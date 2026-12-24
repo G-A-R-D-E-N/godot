@@ -305,13 +305,34 @@ struct StaticShadowInvalidationLog {
 		uint8_t cascade_mask = 0xFF;
 		bool full = true;
 		bool insert_only = false;
+		bool range_end = false;
+
+		uint32_t change() const {
+			if (range_end) {
+				return insert_only ? CHANGE_RANGE_ENTERED : CHANGE_RANGE_LEFT;
+			}
+			return insert_only ? CHANGE_INSERTS : CHANGE_OTHER;
+		}
 	};
 
-	enum Change {
-		CHANGE_NONE,
-		CHANGE_INSERTS,
-		CHANGE_OTHER,
+	enum Change : uint32_t {
+		CHANGE_NONE = 0,
+		CHANGE_INSERTS = 1,
+		CHANGE_RANGE_ENTERED = 2,
+		CHANGE_RANGE_LEFT = 4,
+		CHANGE_OTHER = 8,
 	};
+
+	static bool only_added(uint32_t p_change) {
+		return p_change != CHANGE_NONE && (p_change & (CHANGE_RANGE_LEFT | CHANGE_OTHER)) == 0;
+	}
+
+	static uint32_t redraw_interval_ms(uint32_t p_change, uint32_t p_added_ms, int p_range_end_ms) {
+		if (p_change == CHANGE_NONE || (p_change & CHANGE_OTHER) != 0) {
+			return 0;
+		}
+		return (p_change & CHANGE_INSERTS) != 0 ? p_added_ms : MAX(p_added_ms, uint32_t(MAX(p_range_end_ms, 0)));
+	}
 
 	uint64_t version = 1;
 	uint64_t pending_version = 0;
@@ -319,19 +340,19 @@ struct StaticShadowInvalidationLog {
 	Entry ring[RING_SIZE];
 	SpinLock concurrent_lock;
 
-	void invalidate_aabb_concurrent(const AABB &p_aabb, uint8_t p_cascade_mask = 0xFF, bool p_insert_only = false) {
+	void invalidate_aabb_concurrent(const AABB &p_aabb, uint8_t p_cascade_mask = 0xFF, bool p_insert_only = false, bool p_range_end = false) {
 		concurrent_lock.lock();
-		invalidate_aabb(p_aabb, p_cascade_mask, p_insert_only);
+		invalidate_aabb(p_aabb, p_cascade_mask, p_insert_only, p_range_end);
 		concurrent_lock.unlock();
 	}
 
 	void invalidate_all() {
 		version++;
 		pending_version = 0;
-		ring[version & (RING_SIZE - 1)] = { version, AABB(), 0xFF, true, false };
+		ring[version & (RING_SIZE - 1)] = { version, AABB(), 0xFF, true, false, false };
 	}
 
-	void invalidate_aabb(const AABB &p_aabb, uint8_t p_cascade_mask = 0xFF, bool p_insert_only = false) {
+	void invalidate_aabb(const AABB &p_aabb, uint8_t p_cascade_mask = 0xFF, bool p_insert_only = false, bool p_range_end = false) {
 		if (p_cascade_mask == 0) {
 			return;
 		}
@@ -341,28 +362,28 @@ struct StaticShadowInvalidationLog {
 		}
 		if (pending_version == version && version > 1) {
 			Entry &cur = ring[version & (RING_SIZE - 1)];
-			if (!cur.full && cur.insert_only == p_insert_only && cur.cascade_mask == p_cascade_mask && cur.aabb.intersects_inclusive(p_aabb)) {
+			if (!cur.full && cur.insert_only == p_insert_only && cur.range_end == p_range_end && cur.cascade_mask == p_cascade_mask && cur.aabb.intersects_inclusive(p_aabb)) {
 				cur.aabb.merge_with(p_aabb);
 				return;
 			}
 		}
 		version++;
 		pending_version = version;
-		ring[version & (RING_SIZE - 1)] = { version, p_aabb, p_cascade_mask, false, p_insert_only };
+		ring[version & (RING_SIZE - 1)] = { version, p_aabb, p_cascade_mask, false, p_insert_only, p_range_end };
 	}
 
 	void seal_frame() {
 		pending_version = 0;
 	}
 
-	Change change_since(uint64_t p_cached_version, const DirectionalCascadeCache &p_cc, int p_cascade_idx = -1, bool p_first_is_enough = false) const {
+	uint32_t change_since(uint64_t p_cached_version, const DirectionalCascadeCache &p_cc, int p_cascade_idx = -1, bool p_first_is_enough = false) const {
 		if (p_cached_version == version) {
 			return CHANGE_NONE;
 		}
 		if (version < p_cached_version || (version - p_cached_version) > RING_SIZE) {
 			return CHANGE_OTHER;
 		}
-		Change change = CHANGE_NONE;
+		uint32_t change = CHANGE_NONE;
 		for (uint64_t v = p_cached_version + 1; v <= version; v++) {
 			const Entry &e = ring[v & (RING_SIZE - 1)];
 			if (e.version != v || e.full) {
@@ -371,14 +392,12 @@ struct StaticShadowInvalidationLog {
 			if (p_cascade_idx >= 0 && p_cascade_idx < 8 && (e.cascade_mask & (1u << p_cascade_idx)) == 0) {
 				continue;
 			}
-			if ((!e.insert_only || change == CHANGE_NONE) && p_cc.intersects_world_aabb(e.aabb)) {
-				if (!e.insert_only) {
-					return CHANGE_OTHER;
+			const uint32_t entry_change = e.change();
+			if ((change & entry_change) == 0 && p_cc.intersects_world_aabb(e.aabb)) {
+				change |= entry_change;
+				if (p_first_is_enough || entry_change == CHANGE_OTHER) {
+					return change;
 				}
-				if (p_first_is_enough) {
-					return CHANGE_INSERTS;
-				}
-				change = CHANGE_INSERTS;
 			}
 		}
 		return change;
@@ -483,7 +502,10 @@ inline bool is_range_end_only_visibility(const InstanceT *p_instance) {
 }
 
 template <typename InstanceDataT, typename InstanceT>
-inline void invalidate_static_shadow_on_visibility_range_flip(const InstanceT *p_instance, bool p_was_range_end_only) {
+inline void invalidate_static_shadow_on_visibility_range_flip(const InstanceT *p_instance, bool p_was_range_end_only, bool p_follow_range_ends = true) {
+	if (p_follow_range_ends && p_was_range_end_only != is_range_end_only_visibility(p_instance)) {
+		invalidate_static_shadow_for_instance<InstanceDataT>(p_instance->scenario, p_instance);
+	}
 }
 
 template <typename InstanceT, typename InstanceDataT, typename GeomDataT>
@@ -587,7 +609,19 @@ inline bool is_dynamic_directional_shadow_caster(const InstanceDataT &p_idata, u
 
 template <typename InstanceT>
 inline bool is_range_end_dynamic_for_cascade(const InstanceT *p_instance, real_t p_cascade_split, real_t p_cam_dist = -1.0, real_t p_range_margin = 0.0) {
-	return false;
+	if (!is_range_end_only_visibility(p_instance)) {
+		return false;
+	}
+	const real_t range_end = real_t(p_instance->visibility_range_end);
+	if (p_cam_dist >= 0.0) {
+		return p_cam_dist + real_t(4.0) + p_range_margin >= range_end;
+	}
+	return range_end <= p_cascade_split * 1.5 + 24.0 + p_instance->transformed_aabb.size.length() * 0.5;
+}
+
+template <typename CascadeT, typename InstanceT>
+inline bool is_range_end_caster_missing_from_static(const CascadeT &p_cascade, const InstanceT *p_instance, real_t p_cam_dist) {
+	return (p_cascade.static_cache_hit && !p_cascade.static_cache_append) || is_range_end_dynamic_for_cascade(p_instance, p_cascade.split, p_cam_dist, real_t(p_instance->visibility_range_end_margin));
 }
 
 template <typename CullT>
@@ -620,11 +654,13 @@ inline uint8_t static_shadow_cascade_mask_for_instance(const ShadowT &p_shadow, 
 }
 
 template <typename InstanceDataT, typename GeomDataT, typename ScenarioT>
-inline bool sync_static_shadow_visibility_transition(InstanceDataT &r_idata, ScenarioT *p_scenario, bool p_now_hidden, bool p_any_hit, real_t p_min_cached_split = -1.0, uint8_t p_static_cascade_mask = 0xFF, uint8_t *p_cached_mask = nullptr) {
+inline bool sync_static_shadow_visibility_transition(InstanceDataT &r_idata, ScenarioT *p_scenario, bool p_now_hidden, bool p_any_hit, real_t p_min_cached_split = -1.0, uint8_t p_static_cascade_mask = 0xFF, uint8_t *p_cached_mask = nullptr, bool p_follow_range_ends = true) {
 	const auto *inst = r_idata.instance;
 	const uint8_t cached_bits = p_cached_mask ? *p_cached_mask : 0u;
-	const uint8_t effective_mask = uint8_t(p_static_cascade_mask | cached_bits);
-	if (!inst || effective_mask == 0 || (inst->visibility_parent == nullptr && inst->visibility_range_begin <= 0.0f)) {
+	const bool range_end_only = is_range_end_only_visibility(inst);
+	const bool in_spread_only = range_end_only && p_scenario && cached_bits == 0 && inst->static_shadow_cached_cascades == 0 && !is_absent_from_static_shadow(p_scenario, inst);
+	const uint8_t effective_mask = in_spread_only ? uint8_t(0xFF) : uint8_t(p_static_cascade_mask | cached_bits);
+	if (!inst || (range_end_only ? !p_follow_range_ends : (effective_mask == 0 || (inst->visibility_parent == nullptr && inst->visibility_range_begin <= 0.0f)))) {
 		return false;
 	}
 	const bool was_hidden = (r_idata.flags & InstanceDataT::FLAG_STATIC_SHADOW_VIS_HIDDEN) != 0;
@@ -632,11 +668,11 @@ inline bool sync_static_shadow_visibility_transition(InstanceDataT &r_idata, Sce
 		return false;
 	}
 	const uint32_t shadow_base_type = r_idata.flags & InstanceDataT::FLAG_BASE_TYPE_MASK;
-	const bool cached_in_static = cached_bits != 0;
+	const bool cached_in_static = cached_bits != 0 || in_spread_only;
 	const bool absent = p_scenario && !cached_in_static && is_absent_from_static_shadow(p_scenario, inst);
 	const bool is_dyn = is_always_dynamic_directional_shadow_caster<InstanceDataT, GeomDataT>(r_idata, shadow_base_type) ||
-			(!cached_in_static && (p_min_cached_split < 0.0 ? is_range_end_only_visibility(inst) : is_range_end_dynamic_for_cascade(inst, p_min_cached_split)));
-	if (is_dyn) {
+			(!cached_in_static && (p_min_cached_split < 0.0 ? range_end_only : is_range_end_dynamic_for_cascade(inst, p_min_cached_split)));
+	if (is_dyn && !range_end_only) {
 		return false;
 	}
 	if (p_now_hidden) {
@@ -644,11 +680,14 @@ inline bool sync_static_shadow_visibility_transition(InstanceDataT &r_idata, Sce
 	} else {
 		r_idata.flags &= ~InstanceDataT::FLAG_STATIC_SHADOW_VIS_HIDDEN;
 	}
+	if (is_dyn || effective_mask == 0) {
+		return false;
+	}
 	if (p_cached_mask) {
 		*p_cached_mask = 0;
 	}
 	if (p_any_hit && p_scenario) {
-		p_scenario->static_shadow_invalidation.invalidate_aabb_concurrent(inst->transformed_aabb, effective_mask, absent);
+		p_scenario->static_shadow_invalidation.invalidate_aabb_concurrent(inst->transformed_aabb, effective_mask, absent, range_end_only);
 	}
 	return p_any_hit && !p_now_hidden;
 }
@@ -758,6 +797,7 @@ struct DirectionalShadowLightCacheSession {
 	mutable bool wants_spread = false;
 	int spread_frames = 0;
 	uint32_t added_interval_ms = 0;
+	int range_end_interval_ms = -1;
 	uint32_t rebuilt_mask = 0;
 	mutable const char *miss_reason = "";
 	RID viewport;
@@ -790,6 +830,7 @@ struct DirectionalShadowLightCacheSession {
 		spread_frames = GLOBAL_GET_CACHED(int, "rendering/lights_and_shadows/directional_shadow/redraw_spread_frames");
 		append_inserts = GLOBAL_GET_CACHED(bool, "rendering/lights_and_shadows/directional_shadow/append_new_casters");
 		added_interval_ms = GLOBAL_GET_CACHED(uint32_t, "rendering/lights_and_shadows/directional_shadow/added_redraw_interval_ms");
+		range_end_interval_ms = GLOBAL_GET_CACHED(int, "rendering/lights_and_shadows/directional_shadow/range_end_redraw_interval_ms");
 		if (atlas_owner != light_instance) {
 			invalidate_directional_cascade_cache(caches);
 		}
@@ -867,9 +908,9 @@ struct DirectionalShadowLightCacheSession {
 			return false;
 		}
 		DirectionalCascadeCache &cc = caches[p_q.split_idx];
-		StaticShadowInvalidationLog::Change change = StaticShadowInvalidationLog::CHANGE_NONE;
+		uint32_t change = StaticShadowInvalidationLog::CHANGE_NONE;
 		if (cc.valid && cc.scenario_static_version != scenario_version) {
-			change = invalidation->change_since(cc.scenario_static_version, cc, p_q.split_idx, !append_inserts && added_interval_ms == 0 && !log_redraws());
+			change = invalidation->change_since(cc.scenario_static_version, cc, p_q.split_idx, !append_inserts && added_interval_ms == 0 && range_end_interval_ms < 0 && !log_redraws());
 			if (change == StaticShadowInvalidationLog::CHANGE_NONE) {
 				cc.scenario_static_version = scenario_version;
 			}
@@ -900,7 +941,8 @@ struct DirectionalShadowLightCacheSession {
 		if (!cc.matches(args)) {
 			return false;
 		}
-		if (append_inserts && change == StaticShadowInvalidationLog::CHANGE_INSERTS && cc.append_cooldown_frames == 0) {
+		const bool only_added = StaticShadowInvalidationLog::only_added(change);
+		if (append_inserts && only_added && cc.append_cooldown_frames == 0) {
 			cc.scenario_static_version = scenario_version;
 			take_hit(cc, p_q, r_cascade);
 			cc.append_cooldown_frames = 8;
@@ -910,12 +952,12 @@ struct DirectionalShadowLightCacheSession {
 			}
 			return true;
 		}
-		const bool only_added = change == StaticShadowInvalidationLog::CHANGE_INSERTS;
-		const bool added_too_soon = only_added && added_interval_ms > 0 && OS::get_singleton()->get_ticks_msec() - spread->last_redraw_msec[p_q.split_idx & 7] < added_interval_ms;
-		if (any_rebuilt || cc.invalidation_cooldown_frames > 0 || added_too_soon || (append_inserts && only_added)) {
+		const uint32_t interval_ms = StaticShadowInvalidationLog::redraw_interval_ms(change, added_interval_ms, range_end_interval_ms);
+		const bool too_soon = interval_ms > 0 && OS::get_singleton()->get_ticks_msec() - spread->last_redraw_msec[p_q.split_idx & 7] < interval_ms;
+		if (any_rebuilt || cc.invalidation_cooldown_frames > 0 || too_soon || (append_inserts && only_added)) {
 			return take_hit(cc, p_q, r_cascade);
 		}
-		miss_reason = only_added ? "objects_added" : "objects_changed";
+		miss_reason = only_added ? "objects_added" : ((change & StaticShadowInvalidationLog::CHANGE_OTHER) != 0 ? "objects_changed" : "objects_left_range");
 		if (spread_frames > 0) {
 			return take_hit(cc, p_q, r_cascade, miss_reason);
 		}

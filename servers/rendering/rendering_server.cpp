@@ -4029,6 +4029,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/lights_and_shadows/directional_shadow/static_cache_sun_turn_degrees", PROPERTY_HINT_RANGE, "0.01,1.0,0.001,degrees"), 0.314);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/lights_and_shadows/directional_shadow/least_view_angle", PROPERTY_HINT_RANGE, "0,170,0.1,degrees"), 0.0);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/lights_and_shadows/directional_shadow/added_redraw_interval_ms", PROPERTY_HINT_RANGE, "0,2000,1,suffix:ms"), 0);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/lights_and_shadows/directional_shadow/range_end_redraw_interval_ms", PROPERTY_HINT_RANGE, "-1,2000,1,suffix:ms"), -1);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/lights_and_shadows/directional_shadow/redraw_spread_frames", PROPERTY_HINT_RANGE, "0,16,1"), 0);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/limits/mesh/kept_surface_max_kb", PROPERTY_HINT_RANGE, "0,65536,1,suffix:KB"), 0);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/limits/mesh/kept_surfaces_budget_mb", PROPERTY_HINT_RANGE, "0,4096,1,suffix:MB"), 256);

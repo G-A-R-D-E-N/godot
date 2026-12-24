@@ -1627,7 +1627,7 @@ void RendererSceneCull::instance_geometry_set_visibility_range(RID p_instance, f
 	instance->visibility_range_begin_margin = p_min_margin;
 	instance->visibility_range_end_margin = p_max_margin;
 	instance->visibility_range_fade_mode = p_fade_mode;
-	invalidate_static_shadow_on_visibility_range_flip<InstanceData>(instance, was_range_end_only);
+	invalidate_static_shadow_on_visibility_range_flip<InstanceData>(instance, was_range_end_only, GLOBAL_GET_CACHED(int, "rendering/lights_and_shadows/directional_shadow/range_end_redraw_interval_ms") >= 0);
 	_update_instance_visibility_dependencies(instance);
 	if (instance->scenario && instance->visibility_index != -1) {
 		InstanceVisibilityData &vd = instance->scenario->instance_visibility[instance->visibility_index];
@@ -1665,7 +1665,7 @@ void RendererSceneCull::instance_set_visibility_parent(RID p_instance, RID p_par
 			instance->visibility_parent = nullptr;
 		}
 	}
-	invalidate_static_shadow_on_visibility_range_flip<InstanceData>(instance, was_range_end_only);
+	invalidate_static_shadow_on_visibility_range_flip<InstanceData>(instance, was_range_end_only, GLOBAL_GET_CACHED(int, "rendering/lights_and_shadows/directional_shadow/range_end_redraw_interval_ms") >= 0);
 	_update_instance_visibility_dependencies(instance);
 }
 
@@ -3409,6 +3409,7 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 		}
 	}
 
+	const bool follow_range_ends = GLOBAL_GET_CACHED(int, "rendering/lights_and_shadows/directional_shadow/range_end_redraw_interval_ms") >= 0;
 	uint8_t redrawn_cascades = 0;
 	if (shadow_count > 0) {
 		for (uint32_t k = 0; k < cull_state->shadows[0].cascade_count && k < 8; k++) {
@@ -3788,7 +3789,7 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 				if (unlikely(static_shadow_cache_active && !is_inactive_particle && (idata.visibility_index != -1 || idata.parent_array_index != -1) && ((!vis_ok) != ((idata.flags & InstanceData::FLAG_STATIC_SHADOW_VIS_HIDDEN) != 0)))) {
 					const real_t min_cached_split = cull_state->shadows[0].cascade_count > 0 ? cull_state->shadows[0].cascades[0].split : -1.0;
 					const uint8_t static_cascade_mask = static_shadow_cascade_mask_for_instance(cull_state->shadows[0], idata.instance);
-					popped_in = sync_static_shadow_visibility_transition<InstanceData, InstanceGeometryData>(idata, scenario, !vis_ok, static_shadow_cache_any_hit, min_cached_split, static_cascade_mask, &idata.instance->static_shadow_cached_cascades);
+					popped_in = sync_static_shadow_visibility_transition<InstanceData, InstanceGeometryData>(idata, scenario, !vis_ok, static_shadow_cache_any_hit, min_cached_split, static_cascade_mask, &idata.instance->static_shadow_cached_cascades, follow_range_ends);
 				}
 				if (vis_ok) {
 					const bool skip_static_vis_hit = all_dir_cascades_cached && !popped_in && !promoted_this_frame &&
@@ -3815,11 +3816,11 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 							}
 							bool is_dynamic_caster = always_dynamic;
 							bool dyn_by_range = false;
-							if (!is_dynamic_caster && range_end_only) {
+							if (!is_dynamic_caster && range_end_only && follow_range_ends) {
 								if (cam_dist < 0.0) {
 									cam_dist = idata.instance->transformed_aabb.get_center().distance_to(cull_data.cam_transform.origin);
 								}
-								is_dynamic_caster = is_range_end_dynamic_for_cascade(idata.instance, cull_state->shadows[j].cascades[k].split, cam_dist, real_t(idata.instance->visibility_range_end_margin));
+								is_dynamic_caster = is_range_end_caster_missing_from_static(cull_state->shadows[j].cascades[k], idata.instance, cam_dist);
 								dyn_by_range = is_dynamic_caster;
 							}
 							const uint32_t prev_dyn_sz = unlikely(dir_dbg) ? cull_result.directional_shadows[j].cascade_geometry_instances[k].size() : 0u;
@@ -3850,7 +3851,7 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 					}
 				}
 				}
-				if (unlikely(spread_draw) && uint32_t(idata.base_rid.get_local_index()) % spread_slice_count == spread_slice && !(idata.flags & (InstanceData::FLAG_DYNAMIC_SHADOW_CASTER | InstanceData::FLAG_ALWAYS_DYNAMIC_SHADOW)) && (LAYER_CHECK & cull_state->shadows[0].caster_mask) && IN_FRUSTUM(cull_state->spread.cascade.frustum) && VIS_CHECK) {
+				if (unlikely(spread_draw) && uint32_t(idata.base_rid.get_local_index()) % spread_slice_count == spread_slice && !(idata.flags & (InstanceData::FLAG_DYNAMIC_SHADOW_CASTER | InstanceData::FLAG_ALWAYS_DYNAMIC_SHADOW)) && (LAYER_CHECK & cull_state->shadows[0].caster_mask) && IN_FRUSTUM(cull_state->spread.cascade.frustum) && VIS_CHECK && !(follow_range_ends && idata.visibility_index != -1 && is_range_end_dynamic_for_cascade(idata.instance, 0.0, idata.instance->transformed_aabb.get_center().distance_to(cull_data.cam_transform.origin), real_t(idata.instance->visibility_range_end_margin)))) {
 					idata.instance->static_shadow_spread_id = cull_state->spread.draw_id;
 					cull_result.spread_shadow_instances.push_back(idata.instance_geometry);
 					mesh_visible = true;
@@ -3859,7 +3860,7 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 		} else if (unlikely(static_shadow_cache_active && shadow_count > 0 && (idata.visibility_index != -1 || idata.parent_array_index != -1) && !(idata.flags & InstanceData::FLAG_STATIC_SHADOW_VIS_HIDDEN) && InstanceData::casts_raster_shadow(idata.flags) && ((1 << (idata.flags & InstanceData::FLAG_BASE_TYPE_MASK)) & RSE::INSTANCE_GEOMETRY_MASK))) {
 			const real_t min_cached_split = cull_state->shadows[0].cascade_count > 0 ? cull_state->shadows[0].cascades[0].split : -1.0;
 			const uint8_t static_cascade_mask = static_shadow_cascade_mask_for_instance(cull_state->shadows[0], idata.instance);
-			sync_static_shadow_visibility_transition<InstanceData, InstanceGeometryData>(idata, scenario, true, static_shadow_cache_any_hit, min_cached_split, static_cascade_mask, &idata.instance->static_shadow_cached_cascades);
+			sync_static_shadow_visibility_transition<InstanceData, InstanceGeometryData>(idata, scenario, true, static_shadow_cache_any_hit, min_cached_split, static_cascade_mask, &idata.instance->static_shadow_cached_cascades, follow_range_ends);
 		}
 
 #undef HIDDEN_BY_VISIBILITY_CHECKS

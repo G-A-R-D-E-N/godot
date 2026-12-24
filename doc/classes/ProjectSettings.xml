@@ -3716,6 +3716,10 @@
 		<member name="rendering/lights_and_shadows/directional_shadow/blend_only_existing_splits" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], the last split of a directional light with two shadow splits is not blended into a third split that does not exist. If [code]false[/code], the last tenth of its distance is mixed with an unrelated part of the shadow map.
 		</member>
+		<member name="rendering/lights_and_shadows/directional_shadow/range_end_redraw_interval_ms" type="int" setter="" getter="" default="-1">
+			The minimum time in milliseconds between two redraws of the cached directional shadow map that are only caused by objects crossing the end of their visibility range. Until the redraw, an object that came into range casts its shadow from the map of the current frame. The shadow of an object that left its range stays until the redraw. If [member rendering/lights_and_shadows/directional_shadow/added_redraw_interval_ms] is longer, it is used instead.
+			If [code]-1[/code], such a crossing causes no redraw, and the shadow follows with the next redraw that has another reason.
+		</member>
 		<member name="rendering/lights_and_shadows/directional_shadow/redraw_spread_frames" type="int" setter="" getter="" default="0">
 			If greater than [code]0[/code], a redraw of a cached directional shadow split is spread over this many frames. The new map is drawn next to the current one and takes its place once it is complete. If [code]0[/code], the whole split is redrawn in one frame.
 		</member>
