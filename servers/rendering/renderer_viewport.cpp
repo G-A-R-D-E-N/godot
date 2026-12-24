@@ -1038,6 +1038,7 @@ void RendererViewport::draw_viewports(bool p_swap_buffers) {
 	total_draw_calls_used = draw_calls_used;
 
 	RENDER_TIMESTAMP("< Render Viewports");
+	RENDER_TIMESTAMP("Copy Picture To Window");
 
 	GodotProfileZoneGrouped(_profile_zone, "rasterizer->blit_render_targets_to_screen");
 	const uint64_t to_screen_begin = RSG::frame_times.enabled ? OS::get_singleton()->get_ticks_usec() : 0;
@@ -1054,6 +1055,7 @@ void RendererViewport::draw_viewports(bool p_swap_buffers) {
 			blit_to_screen_list.erase(win_id);
 		}
 	}
+	RENDER_TIMESTAMP("Finish Picture");
 	if (RSG::frame_times.enabled) {
 		RSG::frame_times.usec[RenderFrameTimes::PART_TO_SCREEN] += OS::get_singleton()->get_ticks_usec() - to_screen_begin;
 	}

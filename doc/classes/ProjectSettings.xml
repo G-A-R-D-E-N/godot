@@ -2973,6 +2973,9 @@
 		<member name="rendering/driver/threads/command_wake_batch_kb" type="int" setter="" getter="" default="0">
 			If greater than [code]0[/code], commands sent to a separate render thread are collected and the render thread is only woken each time this many kibibytes are waiting, when a frame is drawn, or when a result is needed. If [code]0[/code], the render thread is woken for every command. Only has an effect if [member rendering/driver/threads/thread_model] is set to [b]Separate[/b].
 		</member>
+		<member name="rendering/driver/threads/multimesh_aabb_without_waiting" type="bool" setter="" getter="" default="false">
+			If [code]true[/code] and the renderer runs on its own thread, the bounding box of a [MultiMesh] is calculated when its buffer is set. [method MultiMesh.get_aabb] then returns at once instead of waiting for the rendering thread.
+		</member>
 		<member name="rendering/driver/threads/send_material_parameters_together" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], all parameters of a new [ShaderMaterial] are sent to the rendering server as one command instead of one command per parameter. Materials loaded on other threads then block the main thread for a shorter time.
 		</member>
@@ -3716,6 +3719,12 @@
 		<member name="rendering/lights_and_shadows/directional_shadow/blend_only_existing_splits" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], the last split of a directional light with two shadow splits is not blended into a third split that does not exist. If [code]false[/code], the last tenth of its distance is mixed with an unrelated part of the shadow map.
 		</member>
+		<member name="rendering/lights_and_shadows/directional_shadow/fade_by_distance" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], directional shadows fade out by the distance to the camera instead of the depth in view direction. The place where the shadow ends then stays the same while the camera turns.
+		</member>
+		<member name="rendering/lights_and_shadows/directional_shadow/least_view_angle" type="float" setter="" getter="" default="0.0">
+			The smallest vertical view angle, in degrees, that is used to size the directional shadow splits. A value above the angle of the camera keeps the splits, and the detail of their shadows, the same while the camera zooms in. [code]0.0[/code] always uses the angle of the camera.
+		</member>
 		<member name="rendering/lights_and_shadows/directional_shadow/range_end_redraw_interval_ms" type="int" setter="" getter="" default="-1">
 			The minimum time in milliseconds between two redraws of the cached directional shadow map that are only caused by objects crossing the end of their visibility range. Until the redraw, an object that came into range casts its shadow from the map of the current frame. The shadow of an object that left its range stays until the redraw. If [member rendering/lights_and_shadows/directional_shadow/added_redraw_interval_ms] is longer, it is used instead.
 			If [code]-1[/code], such a crossing causes no redraw, and the shadow follows with the next redraw that has another reason.
@@ -3746,6 +3755,16 @@
 		<member name="rendering/lights_and_shadows/directional_shadow/soft_shadow_thin_casters" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], shadows of [DirectionalLight3D]s with a [member Light3D.light_angular_distance] above [code]0.0[/code] use a blocker search and filter that follow the receiver's slope and widen the search where it finds no blocker, so casters thinner than the penumbra (railings, poles, foliage) keep a shadow at a distance. If [code]false[/code], the previous percentage-closer soft shadows are used.
 			[b]Note:[/b] Only used by the Forward+ rendering method.
+		</member>
+		<member name="rendering/lights_and_shadows/directional_shadow/split_blend_part" type="float" setter="" getter="" default="0.1">
+			The part of a directional shadow split, measured from its end, in which it blends into the next split. Only used if [member DirectionalLight3D.directional_shadow_blend_splits] is [code]true[/code].
+		</member>
+		<member name="rendering/lights_and_shadows/directional_shadow/static_cache_enabled" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the shadows of objects that do not move are kept in a copy of the directional shadow map, and only drawn again when something in a split changes. Moving objects are added to that copy in every frame.
+			[b]Note:[/b] Only used by the Forward+ renderer.
+		</member>
+		<member name="rendering/lights_and_shadows/directional_shadow/static_cache_sun_turn_degrees" type="float" setter="" getter="" default="0.314">
+			How far a [DirectionalLight3D] can turn, in degrees, before its kept shadow map is drawn again. Lower values let the shadows follow a slowly moving sun in smaller steps, but draw them more often. Only used if [member rendering/lights_and_shadows/directional_shadow/static_cache_enabled] is [code]true[/code].
 		</member>
 		<member name="rendering/lights_and_shadows/multi_bounce_occlusion/enabled" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], approximates local multi-bounce global illumination in ambient occlusion by integrating albedo information.
@@ -3804,6 +3823,22 @@
 		<member name="rendering/limits/forward_renderer/add_objects_when_pipelines_ready" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], a new mesh, multimesh or particle instance is added to the scene once all of its pipelines have been compiled in the background. Instances whose pipelines are already available are added in the same frame. A specialized shader variant that is drawn for the first time is compiled in the background as well, and the ubershader is used until it is ready. If [code]false[/code], the renderer waits for a missing pipeline or shader variant the first time it is drawn.
 		</member>
+		<member name="rendering/limits/forward_renderer/encode_draws_without_materials" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], [member rendering/limits/forward_renderer/encode_lists_on_worker] also records draws that have no material uniform set.
+			[b]Note:[/b] Only used by the Forward+ renderer.
+		</member>
+		<member name="rendering/limits/forward_renderer/encode_lists_on_worker" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the draw commands of the lists that [member rendering/limits/forward_renderer/prepare_lists_on_worker] prepares are also recorded by worker threads. The picture is the same in both cases.
+			[b]Note:[/b] Only used by the Forward+ renderer.
+		</member>
+		<member name="rendering/limits/forward_renderer/fill_lists_on_workers" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], several worker threads sort the visible objects into the render lists. This shortens the work of the rendering thread in scenes with many objects. The picture is the same in both cases.
+			[b]Note:[/b] Only used by the Forward+ renderer.
+		</member>
+		<member name="rendering/limits/forward_renderer/instance_data_on_worker" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], a worker thread writes the transforms and other values of the drawn objects while the rendering thread carries on. The picture is the same in both cases.
+			[b]Note:[/b] Only used by the Forward+ renderer.
+		</member>
 		<member name="rendering/limits/forward_renderer/merge_draws_across_depth" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], opaque instances of the same mesh, material and detail level are drawn together even if they are at different distances from the camera. This lowers the number of draw calls, but instances are only sorted front to back within each such group.
 		</member>
@@ -3813,12 +3848,33 @@
 		<member name="rendering/limits/forward_renderer/precompile_color_without_motion_vectors" type="bool" setter="" getter="" default="true">
 			If [code]true[/code], opaque surfaces always compile a color pipeline without motion vectors in advance. If [code]false[/code], it is only compiled once a view without motion vectors has been rendered.
 		</member>
+		<member name="rendering/limits/forward_renderer/prepare_lists_on_worker" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], worker threads look up the pipelines, buffers and uniform sets of the opaque and depth lists before the rendering thread needs them. The picture is the same in both cases.
+			[b]Note:[/b] Only used by the Forward+ renderer.
+		</member>
+		<member name="rendering/limits/forward_renderer/prepare_lists_tasks" type="int" setter="" getter="" default="1">
+			The number of worker tasks that [member rendering/limits/forward_renderer/prepare_lists_on_worker] splits a list into.
+		</member>
+		<member name="rendering/limits/forward_renderer/read_ahead" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the rendering thread asks the CPU to load the data of the next objects in a list before it reaches them.
+			[b]Note:[/b] Only used by the Forward+ renderer.
+		</member>
 		<member name="rendering/limits/forward_renderer/remember_pipeline_features" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], the rendering features that a session used, such as separate specular light or a subsurface scattering radius, are stored next to the pipeline cache, together with the shader variants it used. The next session prepares pipelines and shader variants for them from the start, instead of preparing them in the first frame that uses such a feature. A feature that a session of at least ten minutes no longer uses is forgotten when that session ends.
+		</member>
+		<member name="rendering/limits/forward_renderer/sort_from_last_order" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], render lists are sorted starting from the order of the previous frame, which is faster when little has changed. The order after sorting is the same in both cases.
+			[b]Note:[/b] Only used by the Forward+ renderer.
 		</member>
 		<member name="rendering/limits/global_shader_variables/buffer_size" type="int" setter="" getter="" default="65536">
 			The maximum number of uniforms that can be used by the global shader uniform buffer. Each item takes up one slot. In other words, a single uniform float and a uniform vec4 will take the same amount of space in the buffer.
 			[b]Note:[/b] When using the Compatibility renderer, most mobile devices (and all web exports) will be limited to a maximum size of 1024 due to hardware constraints.
+		</member>
+		<member name="rendering/limits/mesh/kept_surface_max_kb" type="int" setter="" getter="" default="0">
+			Mesh surfaces up to this size keep a copy of their data in system memory, so reading them back does not have to wait for the GPU. [code]0[/code] keeps no copies.
+		</member>
+		<member name="rendering/limits/mesh/kept_surfaces_budget_mb" type="int" setter="" getter="" default="256">
+			The most system memory that all copies kept by [member rendering/limits/mesh/kept_surface_max_kb] use together.
 		</member>
 		<member name="rendering/limits/meshes/share_equal_buffers" type="bool" setter="" getter="" default="true">
 			If [code]true[/code], mesh surfaces with exactly the same vertex, attribute or index data use one buffer on the graphics card. This saves memory and loading time when many mesh files hold the same model. A surface gets its own copy when its data is changed with [method RenderingServer.mesh_surface_update_vertex_region] or a similar method. Surfaces with skinning, blend shapes or [constant Mesh.ARRAY_FLAG_USE_STORAGE_BUFFER] always have their own buffers.
@@ -3873,6 +3929,98 @@
 			[b]Note:[/b] Depending on the mesh's attributes (vertex colors, blend shapes, ...), a mesh may have fewer levels of LOD generated to avoid visible distortion of the mesh once it is affected by vertex colors or blend shapes. Meshes with a very low vertex count will also not have any LODs generated, which means this setting will not affect them at all. In general, this setting makes the largest impact on static meshes with a high vertex count.
 			[b]Note:[/b] [member rendering/mesh_lod/lod_change/threshold_pixels] does not affect [GeometryInstance3D] visibility ranges (also known as "manual" LOD or hierarchical LOD).
 			[b]Note:[/b] This property is only read when the project starts. To adjust the automatic LOD threshold at runtime, set [member Viewport.mesh_lod_threshold] on the root [Viewport].
+		</member>
+		<member name="rendering/occlusion/cluster_change_wait_msec" type="int" setter="" getter="" default="10000">
+			The longest time, in milliseconds, that clusters stay in their old mode after [member rendering/occlusion/cluster_draw_mode] was changed, while the shaders for the new mode are prepared. [code]0[/code] changes at once, which can pause the project.
+		</member>
+		<member name="rendering/occlusion/cluster_draw_mode" type="int" setter="" getter="" default="0">
+			How surfaces that are drawn from clusters are lit.
+			[b]Own Lighting:[/b] A compute pass lights every visible point once. This is the fastest way.
+			[b]Normal Shader:[/b] The clusters are drawn with the regular shader of their material.
+		</member>
+		<member name="rendering/occlusion/cluster_skip_materials_out_of_view" type="bool" setter="" getter="" default="true">
+			If [code]true[/code], materials without a visible cluster are left out when the clusters are lit.
+		</member>
+		<member name="rendering/occlusion/unified_hiz" type="bool" setter="" getter="" default="true">
+			If [code]true[/code], one depth pyramid is built per frame and shared by occlusion culling and the screen-space effects, instead of one for each of them.
+		</member>
+		<member name="rendering/occlusion/visbuf_compact_geometry" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], clusters keep their positions and other vertex values in a smaller format, which uses about a third of the video memory.
+			[b]Note:[/b] This property is only read when the project starts.
+		</member>
+		<member name="rendering/occlusion/visbuf_debug_view" type="int" setter="" getter="" default="0">
+			Shows clusters, triangles or detail steps of the cluster renderer in different colors.
+		</member>
+		<member name="rendering/occlusion/visbuf_draw_surfaces" type="bool" setter="" getter="" default="true">
+			If [code]true[/code], surfaces that the cluster renderer can draw are drawn from clusters only. If [code]false[/code], they are drawn in the regular way.
+		</member>
+		<member name="rendering/occlusion/visbuf_equal_depth_step" type="float" setter="" getter="" default="3.0">
+			How far surfaces at the same depth are moved apart in the cluster renderer, in ten-millionths of the depth range. This keeps them in a fixed order, so they do not flicker. [code]0.0[/code] does not move them.
+		</member>
+		<member name="rendering/occlusion/visbuf_hybrid" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], opaque surfaces are split into small clusters of triangles with several levels of detail. The GPU then decides for every cluster whether it is visible and how detailed it has to be.
+			[b]Note:[/b] Only used by the Forward+ renderer.
+		</member>
+		<member name="rendering/occlusion/visbuf_keep_surfaces" type="bool" setter="" getter="" default="true">
+			If [code]true[/code], the list of surfaces drawn from clusters is kept on the GPU and only updated for objects that change. If [code]false[/code], it is sent again in every frame.
+		</member>
+		<member name="rendering/occlusion/visbuf_live_hiz" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], clusters that were hidden in the previous frame are tested again against the depth of the current frame, so nothing that just became visible is missing.
+		</member>
+		<member name="rendering/occlusion/visbuf_lock_open_edges" type="bool" setter="" getter="" default="true">
+			If [code]true[/code], the open edges of a mesh keep their shape in the coarser levels of its clusters. This avoids gaps between neighboring meshes.
+		</member>
+		<member name="rendering/occlusion/visbuf_lod_error_px" type="float" setter="" getter="" default="0.0">
+			The largest difference, in pixels, between the drawn level of a cluster and the full detail. [code]0.0[/code] uses the mesh LOD threshold of the viewport.
+		</member>
+		<member name="rendering/occlusion/visbuf_look_again_after_nodes" type="bool" setter="" getter="" default="true">
+			If [code]true[/code], the second test of [member rendering/occlusion/visbuf_live_hiz] also covers clusters whose whole group was hidden in the previous frame.
+		</member>
+		<member name="rendering/occlusion/visbuf_mesh_shaders" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], clusters are drawn with mesh shaders on GPUs that support them. The picture is the same in both cases.
+			[b]Note:[/b] This property is only read when the project starts.
+		</member>
+		<member name="rendering/occlusion/visbuf_near_first" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], near clusters are drawn before distant ones, so more hidden points are skipped.
+		</member>
+		<member name="rendering/occlusion/visbuf_own_light_parts" type="int" setter="" getter="" default="127">
+			The parts of the lighting that are calculated if [member rendering/occlusion/cluster_draw_mode] is [b]Own Lighting[/b]. Leaving out a part is only meant for finding faults.
+		</member>
+		<member name="rendering/occlusion/visbuf_placement_tree" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the objects of the cluster renderer are grouped, so the GPU can skip many hidden objects at once. Needs [member rendering/occlusion/visbuf_keep_surfaces].
+			[b]Note:[/b] This property is only read when the project starts.
+		</member>
+		<member name="rendering/occlusion/visbuf_pool_limit_mb" type="int" setter="" getter="" default="512">
+			The most video memory that the geometry of the cluster renderer uses. Once it is full, coarser levels are drawn instead of the missing ones.
+		</member>
+		<member name="rendering/occlusion/visbuf_pool_start_mb" type="int" setter="" getter="" default="0">
+			The video memory that is reserved at the start for the geometry of the cluster renderer. A value close to what the project needs avoids pauses while the memory grows.
+			[b]Note:[/b] This property is only read when the project starts.
+		</member>
+		<member name="rendering/occlusion/visbuf_shadow_error_texels" type="float" setter="" getter="" default="0.0">
+			The largest difference, in points of the shadow map, between the drawn level of a cluster and the full detail in directional shadows. [code]0.0[/code] uses the mesh LOD threshold. Only used if [member rendering/occlusion/visbuf_shadows] is [code]true[/code].
+		</member>
+		<member name="rendering/occlusion/visbuf_shadows" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], directional shadows of surfaces in the cluster renderer are also drawn from clusters.
+		</member>
+		<member name="rendering/occlusion/visbuf_skip_kept_in_cull" type="bool" setter="" getter="" default="true">
+			If [code]true[/code], culling on the CPU skips objects that are only drawn from clusters and whose shadow is kept.
+		</member>
+		<member name="rendering/occlusion/visbuf_sw_raster" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], small clusters are drawn by a compute shader instead of the rasterizer of the GPU.
+			[b]Note:[/b] This property is only read when the project starts.
+		</member>
+		<member name="rendering/occlusion/visbuf_sw_threshold_px" type="float" setter="" getter="" default="8.0">
+			Clusters below this size, in pixels, are drawn by the compute shader of [member rendering/occlusion/visbuf_sw_raster].
+		</member>
+		<member name="rendering/occlusion/visbuf_tree_pack" type="String" setter="" getter="" default="&quot;&quot;">
+			The file with saved clusters. Meshes that are listed in it load their clusters instead of building them while the project runs.
+		</member>
+		<member name="rendering/occlusion/visbuf_tree_pack_names_root" type="String" setter="" getter="" default="&quot;&quot;">
+			If a mesh is not found in [member rendering/occlusion/visbuf_tree_pack], it is looked up once more with this folder in place of the part of its path before [code]/meshes/[/code]. This finds meshes that were saved under a different folder.
+		</member>
+		<member name="rendering/occlusion/visbuf_trees_before_pipelines" type="bool" setter="" getter="" default="true">
+			If [code]true[/code], the clusters of a mesh are built as soon as it is loaded, instead of after the pipelines of its materials are ready.
 		</member>
 		<member name="rendering/occlusion_culling/bvh_build_quality" type="int" setter="" getter="" default="2">
 			The [url=https://en.wikipedia.org/wiki/Bounding_volume_hierarchy]Bounding Volume Hierarchy[/url] quality to use when rendering the occlusion culling buffer. Higher values will result in more accurate occlusion culling, at the cost of higher CPU usage. See also [member rendering/occlusion_culling/occlusion_rays_per_thread].
@@ -4116,6 +4264,10 @@
 			Try the [url=https://darksylinc.github.io/vsync_simulator/]V-Sync Simulator[/url], an interactive interface that simulates presentation to better understand how it is affected by different variables under various conditions.
 			[b]Note:[/b] This property is only read when the project starts. There is currently no way to change this value at run-time.
 		</member>
+		<member name="rendering/rendering_device/vsync/present_on_own_queue" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], finished frames are handed to the window on a second queue of the GPU, if it has one that supports this. The next frame then does not have to wait for the hand-over.
+			[b]Note:[/b] This property is only read when the project starts. Only used by the Vulkan driver.
+		</member>
 		<member name="rendering/rendering_device/vsync/swapchain_image_count" type="int" setter="" getter="" default="3">
 			The number of images the swapchain will consist of (back buffers + front buffer).
 			[code]2[/code] corresponds to double-buffering and [code]3[/code] to triple-buffering.
@@ -4124,6 +4276,14 @@
 			Try the [url=https://darksylinc.github.io/vsync_simulator/]V-Sync Simulator[/url], an interactive interface that simulates presentation to better understand how it is affected by different variables under various conditions.
 			[b]Note:[/b] Changes to this setting will only be applied on startup or when the swapchain is recreated (e.g. when setting the V-Sync mode).
 			[b]Note:[/b] Some platforms may restrict the actual value.
+		</member>
+		<member name="rendering/rendering_device/vsync/copy_to_window_on_its_own" type="bool" setter="" getter="" default="true">
+			If [code]true[/code], the copy of the finished picture into the window is sent to the GPU as a separate piece of work after the rest of the frame. If [code]false[/code], it is sent together with the frame, which saves the GPU one hand-over per frame, but all color passes of the frame then wait until the window has a free image. The picture is the same in both cases.
+			[b]Note:[/b] This property is only read when the project starts. Only used by the Vulkan driver.
+		</member>
+		<member name="rendering/rendering_device/vsync/test_present_every" type="int" setter="" getter="" default="1">
+			Only every frame with this step is shown in the window. Values above [code]1[/code] are only meant for measuring how much time showing a frame takes.
+			[b]Note:[/b] This property is only read when the project starts.
 		</member>
 		<member name="rendering/rendering_device/vsync/wait_for_window_image_at_copy" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], only the last part of a frame, the copy of the finished picture into the window, waits until the window has a free image. The rest of the frame starts at once. If [code]false[/code], all color passes of the frame wait for that image, so the GPU can stand idle at the start of a frame. The picture is the same in both cases.

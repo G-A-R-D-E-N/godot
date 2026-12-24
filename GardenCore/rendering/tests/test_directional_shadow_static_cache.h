@@ -108,8 +108,8 @@ TEST_CASE("[ShadowCache] Visibility-range static casters stay cached and invalid
 		int array_index = -1;
 		FakeScenario *scenario = nullptr;
 		RID skeleton;
-		uint8_t static_shadow_cached_cascades = 0;
-		uint32_t static_shadow_spread_id = 0;
+		StaticShadowState shadow_state;
+		const StaticShadowState &static_shadow_state() const { return shadow_state; }
 		FakeGeom *base_data = nullptr;
 		AABB transformed_aabb;
 		AABB prev_transformed_aabb;
@@ -228,8 +228,8 @@ TEST_CASE("[ShadowCache] Settled dynamic caster promotes back to static and re-d
 		int array_index = 0;
 		FakeScenario *scenario = nullptr;
 		RID skeleton;
-		uint8_t static_shadow_cached_cascades = 0;
-		uint32_t static_shadow_spread_id = 0;
+		StaticShadowState shadow_state;
+		const StaticShadowState &static_shadow_state() const { return shadow_state; }
 		FakeGeom *base_data = nullptr;
 		AABB transformed_aabb = AABB(Vector3(1.0, 1.0, 0.0), Vector3(2.0, 2.0, 2.0));
 		AABB prev_transformed_aabb;
@@ -306,8 +306,8 @@ TEST_CASE("[ShadowCache] Per-cascade range-end routing caches long-range buildin
 		int array_index = 0;
 		FakeScenario *scenario = nullptr;
 		RID skeleton;
-		uint8_t static_shadow_cached_cascades = 0;
-		uint32_t static_shadow_spread_id = 0;
+		StaticShadowState shadow_state;
+		const StaticShadowState &static_shadow_state() const { return shadow_state; }
 		FakeGeom *base_data = nullptr;
 		AABB transformed_aabb = AABB(Vector3(1.0, 1.0, 0.0), Vector3(4.0, 4.0, 4.0));
 		void *visibility_parent = nullptr;
@@ -404,8 +404,8 @@ TEST_CASE("[ShadowCache] Masked visibility-transition invalidation skips far cas
 		int array_index = 0;
 		FakeScenario *scenario = nullptr;
 		RID skeleton;
-		uint8_t static_shadow_cached_cascades = 0;
-		uint32_t static_shadow_spread_id = 0;
+		StaticShadowState shadow_state;
+		const StaticShadowState &static_shadow_state() const { return shadow_state; }
 		FakeGeom *base_data = nullptr;
 		AABB transformed_aabb = AABB(Vector3(1.0, 1.0, 0.0), Vector3(4.0, 4.0, 4.0));
 		void *visibility_parent = nullptr;
@@ -448,8 +448,8 @@ TEST_CASE("[ShadowCache] Crossing the range end marks only the caster and waits 
 	struct FakeScenario { StaticShadowInvalidationLog static_shadow_invalidation; };
 	struct FakeInst {
 		RID skeleton;
-		uint8_t static_shadow_cached_cascades = 0x01;
-		uint32_t static_shadow_spread_id = 0;
+		StaticShadowState shadow_state = { 0, 0x01 };
+		const StaticShadowState &static_shadow_state() const { return shadow_state; }
 		FakeGeom *base_data = nullptr;
 		AABB transformed_aabb = AABB(Vector3(1.0, 1.0, 0.0), Vector3(4.0, 4.0, 4.0));
 		void *visibility_parent = nullptr;
@@ -467,7 +467,7 @@ TEST_CASE("[ShadowCache] Crossing the range end marks only the caster and waits 
 	FakeInst inst;
 	FakeData data;
 	data.instance = &inst;
-	uint8_t *cached = &inst.static_shadow_cached_cascades;
+	uint8_t *cached = &inst.shadow_state.cached_cascades;
 	const DirectionalCascadeCache near_cascade = make_cascade(10.0, -10.0, 10.0, log.version);
 	DirectionalCascadeCache elsewhere = make_cascade(110.0, 90.0, 110.0, log.version);
 	elsewhere.x_min = 90.0;
@@ -495,7 +495,7 @@ TEST_CASE("[ShadowCache] Crossing the range end marks only the caster and waits 
 	CHECK(log.change_since(after_leaving, near_cascade, 1) == Log::CHANGE_RANGE_LEFT);
 
 	data.flags &= ~uint32_t(FakeData::FLAG_STATIC_SHADOW_VIS_HIDDEN);
-	inst.static_shadow_spread_id = 7;
+	inst.shadow_state.spread_id = 7;
 	log.active_spread_id = 7;
 	const uint64_t in_spread = log.version;
 	CHECK_FALSE(sync_static_shadow_visibility_transition<FakeData, FakeGeom>(data, &sc, true, true, 40.0, 0x00, cached, true));
@@ -692,8 +692,8 @@ TEST_CASE("[ShadowCache] Skinned and particle instances without cached cascades 
 		int array_index = 0;
 		FakeScenario *scenario = nullptr;
 		RID skeleton;
-		uint8_t static_shadow_cached_cascades = 0;
-		uint32_t static_shadow_spread_id = 0;
+		StaticShadowState shadow_state;
+		const StaticShadowState &static_shadow_state() const { return shadow_state; }
 		AABB transformed_aabb;
 		AABB prev_transformed_aabb;
 		uint64_t static_shadow_last_mutated_frame = 0;
@@ -735,7 +735,7 @@ TEST_CASE("[ShadowCache] Skinned and particle instances without cached cascades 
 	scenario.static_shadow_invalidation.seal_frame();
 	CHECK_FALSE(scenario.static_shadow_invalidation.affects_cascade(c0.scenario_static_version, c0));
 
-	skinned.static_shadow_cached_cascades = 0x01;
+	skinned.shadow_state.cached_cascades = 0x01;
 	invalidate_static_shadow_for_instance<FakeInstanceData>(&scenario, &skinned, true);
 	scenario.static_shadow_invalidation.seal_frame();
 	CHECK(scenario.static_shadow_invalidation.affects_cascade(c0.scenario_static_version, c0));
@@ -753,7 +753,7 @@ TEST_CASE("[ShadowCache] Skinned and particle instances without cached cascades 
 	empty_scenario.static_shadow_invalidation.seal_frame();
 	CHECK_FALSE(empty_scenario.static_shadow_invalidation.affects_cascade(c1.scenario_static_version, c1));
 
-	uncached_empty.static_shadow_cached_cascades = 0x01;
+	uncached_empty.shadow_state.cached_cascades = 0x01;
 	invalidate_static_shadow_for_instance<FakeInstanceData>(&empty_scenario, &uncached_empty, true);
 	empty_scenario.static_shadow_invalidation.seal_frame();
 	CHECK(empty_scenario.static_shadow_invalidation.affects_cascade(c1.scenario_static_version, c1));

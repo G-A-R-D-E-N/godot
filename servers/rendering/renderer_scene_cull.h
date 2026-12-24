@@ -336,6 +336,7 @@ public:
 		Instance *instance = nullptr;
 		int32_t parent_array_index = -1;
 		int32_t visibility_index = -1;
+		StaticShadowState static_shadow;
 
 		// Each time occlusion culling determines an instance is visible,
 		// set this to occlusion_frame plus some delay.
@@ -510,8 +511,8 @@ public:
 		bool pair_aabb_valid = false;
 		_FORCE_INLINE_ const AABB &get_pair_aabb() const { return pair_aabb_valid ? pair_aabb : transformed_aabb; }
 		uint64_t static_shadow_last_mutated_frame = 0;
-		uint8_t static_shadow_cached_cascades = 0;
-		uint32_t static_shadow_spread_id = 0;
+		StaticShadowState parked_static_shadow;
+		_FORCE_INLINE_ const StaticShadowState &static_shadow_state() const { return array_index >= 0 ? scenario->instance_data[array_index].static_shadow : parked_static_shadow; }
 
 		InstanceUniforms instance_uniforms;
 

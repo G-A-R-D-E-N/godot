@@ -562,10 +562,16 @@ struct DirectionalShadowSpreadFrame {
 	}
 };
 
+struct StaticShadowState {
+	uint32_t spread_id = 0;
+	uint8_t cached_cascades = 0;
+};
+
 template <typename ScenarioT, typename InstanceT>
 inline bool is_absent_from_static_shadow(const ScenarioT *p_scenario, const InstanceT *p_instance) {
 	const uint32_t spread_id = p_scenario->static_shadow_invalidation.active_spread_id;
-	return p_instance->static_shadow_cached_cascades == 0 && (spread_id == 0 || p_instance->static_shadow_spread_id != spread_id);
+	const StaticShadowState &state = p_instance->static_shadow_state();
+	return state.cached_cascades == 0 && (spread_id == 0 || state.spread_id != spread_id);
 }
 
 template <typename ScenarioT>
@@ -577,7 +583,7 @@ inline void bump_static_shadow_version_if_geometry(ScenarioT *p_scenario, RSE::I
 
 template <typename InstanceDataT, typename ScenarioT, typename InstanceT>
 inline void invalidate_static_shadow_for_instance(ScenarioT *p_scenario, const InstanceT *p_instance, bool p_force = false) {
-	if (!p_scenario || !((1 << p_instance->base_type) & RSE::INSTANCE_GEOMETRY_MASK) || ((p_instance->base_type == RSE::INSTANCE_PARTICLES || p_instance->skeleton.is_valid()) && p_instance->static_shadow_cached_cascades == 0)) {
+	if (!p_scenario || !((1 << p_instance->base_type) & RSE::INSTANCE_GEOMETRY_MASK) || ((p_instance->base_type == RSE::INSTANCE_PARTICLES || p_instance->skeleton.is_valid()) && p_instance->static_shadow_state().cached_cascades == 0)) {
 		return;
 	}
 	if (!p_force && p_instance->array_index >= 0 && !InstanceDataT::casts_raster_shadow(p_scenario->instance_data[p_instance->array_index].flags)) {
@@ -589,7 +595,7 @@ inline void invalidate_static_shadow_for_instance(ScenarioT *p_scenario, const I
 	}
 	if (box.size != Vector3()) {
 		p_scenario->static_shadow_invalidation.invalidate_aabb(box, 0xFF, is_absent_from_static_shadow(p_scenario, p_instance));
-	} else if (p_instance->static_shadow_cached_cascades != 0) {
+	} else if (p_instance->static_shadow_state().cached_cascades != 0) {
 		p_scenario->static_shadow_invalidation.invalidate_all();
 	}
 }
@@ -782,7 +788,7 @@ inline bool sync_static_shadow_visibility_transition(InstanceDataT &r_idata, Sce
 	const auto *inst = r_idata.instance;
 	const uint8_t cached_bits = p_cached_mask ? *p_cached_mask : 0u;
 	const bool range_end_only = is_range_end_only_visibility(inst);
-	const bool in_spread_only = range_end_only && p_scenario && cached_bits == 0 && inst->static_shadow_cached_cascades == 0 && !is_absent_from_static_shadow(p_scenario, inst);
+	const bool in_spread_only = range_end_only && p_scenario && cached_bits == 0 && inst->static_shadow_state().cached_cascades == 0 && !is_absent_from_static_shadow(p_scenario, inst);
 	const uint8_t effective_mask = in_spread_only ? uint8_t(0xFF) : uint8_t(p_static_cascade_mask | cached_bits);
 	if (!inst || (range_end_only ? !p_follow_range_ends : (effective_mask == 0 || (inst->visibility_parent == nullptr && inst->visibility_range_begin <= 0.0f)))) {
 		return false;

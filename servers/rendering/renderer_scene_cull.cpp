@@ -2138,6 +2138,7 @@ void RendererSceneCull::_update_instance(Instance *p_instance) const {
 		idata.parent_array_index = p_instance->visibility_parent ? p_instance->visibility_parent->array_index : -1;
 		idata.visibility_index = p_instance->visibility_index;
 		idata.occlusion_timeout = 0;
+		idata.static_shadow = p_instance->parked_static_shadow;
 
 		for (Instance *E : p_instance->visibility_dependencies) {
 			Instance *dep_instance = E;
@@ -2332,6 +2333,7 @@ void RendererSceneCull::_unpair_instance(Instance *p_instance) {
 
 	//replace this by last
 	int32_t swap_with_index = p_instance->scenario->instance_data.size() - 1;
+	p_instance->parked_static_shadow = p_instance->scenario->instance_data[p_instance->array_index].static_shadow;
 	p_instance->scenario->kept_cull.forget(p_instance->array_index);
 	p_instance->scenario->kept_cull.forget(swap_with_index);
 	if (swap_with_index != p_instance->array_index) {
@@ -3131,7 +3133,7 @@ void RendererSceneCull::render_camera(const Ref<RenderSceneBuffers> &p_render_bu
 
 	static const uint64_t garden_vp_stall_usec = []() -> uint64_t {
 		String env = OS::get_singleton() ? OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS") : String();
-		return env.is_empty() ? 0 : 4000;
+		return env.is_empty() ? 0 : (env.to_float() > 0.0 ? MIN(4000, uint64_t(env.to_float() * 1000.0)) : 4000);
 	}();
 	const uint64_t gvp_t0 = unlikely(garden_vp_stall_usec > 0) ? OS::get_singleton()->get_ticks_usec() : 0;
 	RENDER_TIMESTAMP("Update Occlusion Buffer")
@@ -3447,11 +3449,11 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 
 		InstanceData &idata = scenario->instance_data[i];
 		if (unlikely(spread_adopt_bit != 0)) {
-			uint8_t &cached_cascades = idata.instance->static_shadow_cached_cascades;
-			cached_cascades = idata.instance->static_shadow_spread_id == spread_adopt_id ? uint8_t(cached_cascades | spread_adopt_bit) : uint8_t(cached_cascades & ~spread_adopt_bit);
+			uint8_t &cached_cascades = idata.static_shadow.cached_cascades;
+			cached_cascades = idata.static_shadow.spread_id == spread_adopt_id ? uint8_t(cached_cascades | spread_adopt_bit) : uint8_t(cached_cascades & ~spread_adopt_bit);
 		}
 		if (unlikely(redrawn_cascades != 0) && (idata.visibility_index != -1 || idata.parent_array_index != -1)) {
-			idata.instance->static_shadow_cached_cascades &= uint8_t(~redrawn_cascades);
+			idata.static_shadow.cached_cascades &= uint8_t(~redrawn_cascades);
 		}
 		uint32_t visibility_flags = idata.flags & (InstanceData::FLAG_VISIBILITY_DEPENDENCY_HIDDEN_CLOSE_RANGE | InstanceData::FLAG_VISIBILITY_DEPENDENCY_HIDDEN | InstanceData::FLAG_VISIBILITY_DEPENDENCY_FADE_CHILDREN);
 		int32_t visibility_check = -1;
@@ -3809,7 +3811,7 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 				if (unlikely(static_shadow_cache_active && !is_inactive_particle && (idata.visibility_index != -1 || idata.parent_array_index != -1) && ((!vis_ok) != ((idata.flags & InstanceData::FLAG_STATIC_SHADOW_VIS_HIDDEN) != 0)))) {
 					const real_t min_cached_split = cull_state->shadows[0].cascade_count > 0 ? cull_state->shadows[0].cascades[0].split : -1.0;
 					const uint8_t static_cascade_mask = static_shadow_cascade_mask_for_instance(cull_state->shadows[0], idata.instance);
-					popped_in = sync_static_shadow_visibility_transition<InstanceData, InstanceGeometryData>(idata, scenario, !vis_ok, static_shadow_cache_any_hit, min_cached_split, static_cascade_mask, &idata.instance->static_shadow_cached_cascades, follow_range_ends);
+					popped_in = sync_static_shadow_visibility_transition<InstanceData, InstanceGeometryData>(idata, scenario, !vis_ok, static_shadow_cache_any_hit, min_cached_split, static_cascade_mask, &idata.static_shadow.cached_cascades, follow_range_ends);
 				}
 				if (vis_ok) {
 					const bool skip_static_vis_hit = all_dir_cascades_cached && !popped_in && !promoted_this_frame &&
@@ -3825,9 +3827,9 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 						}
 						const bool always_dynamic = popped_in || promoted_this_frame || ((idata.flags & (InstanceData::FLAG_DYNAMIC_SHADOW_CASTER | InstanceData::FLAG_ALWAYS_DYNAMIC_SHADOW)) != 0);
 						static const bool dir_dbg = getenv("GARDEN_SHADOW_DEBUG") != nullptr;
-						uint8_t *cached_mask = (j == 0 && !always_dynamic) ? &idata.instance->static_shadow_cached_cascades : nullptr;
+						uint8_t *cached_mask = (j == 0 && !always_dynamic) ? &idata.static_shadow.cached_cascades : nullptr;
 						if (j == 0 && always_dynamic) {
-							idata.instance->static_shadow_cached_cascades = 0;
+							idata.static_shadow.cached_cascades = 0;
 						}
 						for (uint32_t k = 0; k < cull_state->shadows[j].cascade_count; k++) {
 							const uint8_t cascade_bit = uint8_t(k < 8 ? (1u << k) : 0u);
@@ -3876,7 +3878,7 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 				}
 				}
 				if (unlikely(spread_draw) && uint32_t(idata.base_rid.get_local_index()) % spread_slice_count == spread_slice && !(idata.flags & (InstanceData::FLAG_DYNAMIC_SHADOW_CASTER | InstanceData::FLAG_ALWAYS_DYNAMIC_SHADOW)) && (LAYER_CHECK & cull_state->shadows[0].caster_mask) && IN_FRUSTUM(cull_state->spread.cascade.frustum) && VIS_CHECK && !(follow_range_ends && idata.visibility_index != -1 && is_range_end_dynamic_for_cascade(idata.instance, 0.0, idata.instance->transformed_aabb.get_center().distance_to(cull_data.cam_transform.origin), real_t(idata.instance->visibility_range_end_margin)))) {
-					idata.instance->static_shadow_spread_id = cull_state->spread.draw_id;
+					idata.static_shadow.spread_id = cull_state->spread.draw_id;
 					cull_result.spread_shadow_instances.push_back(idata.instance_geometry);
 					mesh_visible = true;
 				}
@@ -3884,7 +3886,7 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 		} else if (unlikely(static_shadow_cache_active && shadow_count > 0 && (idata.visibility_index != -1 || idata.parent_array_index != -1) && !(idata.flags & InstanceData::FLAG_STATIC_SHADOW_VIS_HIDDEN) && InstanceData::casts_raster_shadow(idata.flags) && ((1 << (idata.flags & InstanceData::FLAG_BASE_TYPE_MASK)) & RSE::INSTANCE_GEOMETRY_MASK))) {
 			const real_t min_cached_split = cull_state->shadows[0].cascade_count > 0 ? cull_state->shadows[0].cascades[0].split : -1.0;
 			const uint8_t static_cascade_mask = static_shadow_cascade_mask_for_instance(cull_state->shadows[0], idata.instance);
-			sync_static_shadow_visibility_transition<InstanceData, InstanceGeometryData>(idata, scenario, true, static_shadow_cache_any_hit, min_cached_split, static_cascade_mask, &idata.instance->static_shadow_cached_cascades, follow_range_ends);
+			sync_static_shadow_visibility_transition<InstanceData, InstanceGeometryData>(idata, scenario, true, static_shadow_cache_any_hit, min_cached_split, static_cascade_mask, &idata.static_shadow.cached_cascades, follow_range_ends);
 		}
 
 #undef HIDDEN_BY_VISIBILITY_CHECKS
@@ -3935,7 +3937,7 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 
 	static const uint64_t garden_rs_stall_usec = []() -> uint64_t {
 		String env = OS::get_singleton() ? OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS") : String();
-		return env.is_empty() ? 0 : 4000;
+		return env.is_empty() ? 0 : (env.to_float() > 0.0 ? MIN(4000, uint64_t(env.to_float() * 1000.0)) : 4000);
 	}();
 	const bool grs_timing = garden_rs_stall_usec > 0 || RSG::frame_times.enabled;
 	const uint64_t grs_t0 = unlikely(grs_timing) ? OS::get_singleton()->get_ticks_usec() : 0;
