@@ -922,15 +922,12 @@ void VisbufGeometryPool::drain_completed_builds(const CommitTarget &p_target) {
 	LocalVector<AsyncBuildJob *> batch;
 	{
 		MutexLock alock(async_mutex);
-		uint32_t idx = completed_jobs.size();
-		while (idx > 0 && batch_bytes < byte_budget) {
-			idx--;
-			AsyncBuildJob *job = completed_jobs[idx];
-			if (wtp && job->task_id != WorkerThreadPool::INVALID_TASK_ID && !wtp->is_task_completed(job->task_id)) {
+		uint32_t kept = 0;
+		for (AsyncBuildJob *job : completed_jobs) {
+			if (batch_bytes >= byte_budget || (wtp && job->task_id != WorkerThreadPool::INVALID_TASK_ID && !wtp->is_task_completed(job->task_id))) {
+				completed_jobs[kept++] = job;
 				continue;
 			}
-			completed_jobs[idx] = completed_jobs[completed_jobs.size() - 1];
-			completed_jobs.resize(completed_jobs.size() - 1);
 			batch.push_back(job);
 			batch_bytes += job->packed.get_bytes();
 			for (uint32_t j = 0; j < in_flight_jobs.size(); j++) {
@@ -941,6 +938,7 @@ void VisbufGeometryPool::drain_completed_builds(const CommitTarget &p_target) {
 				}
 			}
 		}
+		completed_jobs.resize(kept);
 		if (completed_jobs.is_empty()) {
 			has_completed.store(false, std::memory_order_release);
 		}
