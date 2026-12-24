@@ -45,6 +45,7 @@
 #include "servers/rendering/rendering_device_driver.h"
 #include "servers/rendering/rendering_device_enums.h"
 #include "servers/rendering/rendering_device_graph.h"
+#include "servers/rendering/window_pace.h"
 
 class RDTextureFormat;
 class RDTextureView;
@@ -246,6 +247,23 @@ private:
 	bool split_swapchain_into_its_own_cmd_buffer = true;
 	bool window_waits_at_copy = false;
 	uint32_t test_present_every = 1;
+	WindowPace window_pace;
+	uint64_t window_pace_updated = 0;
+	uint64_t window_pace_frame = 0;
+	bool window_pace_took = true;
+	struct WindowShown {
+		double refresh = 0.0;
+		double newest = 0.0;
+		double last = 0.0;
+		double age_sum = 0.0;
+		double age_worst = 0.0;
+		uint32_t refreshes = 0;
+		uint32_t repeated = 0;
+		uint32_t drawn = 0;
+		uint32_t handed_over = 0;
+	} window_shown;
+	void _update_window_pace(RenderingContextDriver::SurfaceID p_surface);
+	void _window_frame_ready(uint32_t p_frame, double p_ready_usec);
 	uint32_t test_kept_frames = 0;
 	RDD::SwapChainID test_kept_swap_chain;
 	RDD::FramebufferID test_kept_framebuffer;
@@ -1429,6 +1447,7 @@ private:
 public:
 	Error screen_create(DisplayServerEnums::WindowID p_screen = DisplayServerEnums::MAIN_WINDOW_ID);
 	Error screen_prepare_for_drawing(DisplayServerEnums::WindowID p_screen = DisplayServerEnums::MAIN_WINDOW_ID);
+	bool screen_takes_frame(DisplayServerEnums::WindowID p_screen);
 	int screen_get_width(DisplayServerEnums::WindowID p_screen = DisplayServerEnums::MAIN_WINDOW_ID) const;
 	int screen_get_height(DisplayServerEnums::WindowID p_screen = DisplayServerEnums::MAIN_WINDOW_ID) const;
 	int screen_get_pre_rotation_degrees(DisplayServerEnums::WindowID p_screen = DisplayServerEnums::MAIN_WINDOW_ID) const;
@@ -2113,6 +2132,9 @@ private:
 		bool span_begun = false;
 		uint64_t span_submit_usec = 0;
 		uint64_t span_seen_usec = 0;
+		uint64_t window_asked_usec = 0;
+		uint64_t window_input_usec = 0;
+		bool window_took = false;
 
 		// Semaphores the frame must wait on before executing the command buffer.
 		LocalVector<RDD::SemaphoreID> semaphores_to_wait_on;

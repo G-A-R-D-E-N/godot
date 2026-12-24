@@ -47,7 +47,7 @@
 
 void RendererCompositorRD::blit_render_targets_to_screen(DisplayServerEnums::WindowID p_screen, const RenderingServerTypes::BlitToScreen *p_render_targets, int p_amount) {
 	static const bool leave_window_alone = OS::get_singleton()->get_environment("GARDEN_NO_WINDOW_PICTURE") == "1";
-	if (unlikely(leave_window_alone)) {
+	if (unlikely(leave_window_alone) || !RD::get_singleton()->screen_takes_frame(p_screen)) {
 		return;
 	}
 

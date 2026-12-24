@@ -6224,6 +6224,75 @@ Error RenderingDevice::screen_prepare_for_drawing(DisplayServerEnums::WindowID p
 	return OK;
 }
 
+void RenderingDevice::_update_window_pace(RenderingContextDriver::SurfaceID p_surface) {
+	const uint64_t now = OS::get_singleton()->get_ticks_usec();
+	if (window_pace_updated != 0 && now - window_pace_updated < 250000) {
+		return;
+	}
+	window_pace_updated = now;
+	double last_refresh = 0.0;
+	double period = 0.0;
+	if (!context->surface_get_refresh_timing(p_surface, last_refresh, period)) {
+		period = 0.0;
+	}
+	window_pace.set_refresh(last_refresh, period);
+}
+
+bool RenderingDevice::screen_takes_frame(DisplayServerEnums::WindowID p_screen) {
+	_THREAD_SAFE_METHOD_
+
+	const uint32_t per_refresh = GLOBAL_GET_CACHED(uint32_t, "rendering/rendering_device/vsync/hand_overs_per_refresh");
+	if (likely(per_refresh == 0 && !_frame_end_timing_enabled()) || p_screen != DisplayServerEnums::MAIN_WINDOW_ID) {
+		return true;
+	}
+	if (window_pace_frame == frames_drawn) {
+		return window_pace_took;
+	}
+	RenderingContextDriver::SurfaceID surface = context->surface_get_from_window(p_screen);
+	if (surface == 0) {
+		return true;
+	}
+	_update_window_pace(surface);
+	const bool takes_all = OS::get_singleton()->is_in_low_processor_usage_mode() || context->surface_get_vsync_mode(surface) != DisplayServerEnums::VSYNC_DISABLED || context->surface_get_needs_resize(surface);
+	const uint64_t now = OS::get_singleton()->get_ticks_usec();
+	window_pace_frame = frames_drawn;
+	window_pace_took = window_pace.takes_frame(now, takes_all ? 0 : per_refresh);
+	frames[frame].window_asked_usec = now;
+	frames[frame].window_input_usec = frame_end_times.input_usec;
+	frames[frame].window_took = window_pace_took;
+	return window_pace_took;
+}
+
+void RenderingDevice::_window_frame_ready(uint32_t p_frame, double p_ready_usec) {
+	WindowShown &w = window_shown;
+	const double input = frames[p_frame].window_input_usec;
+	frames[p_frame].window_input_usec = 0;
+	if (input <= 0.0 || !window_pace.has_refresh()) {
+		return;
+	}
+	const double period = window_pace.get_refresh_period();
+	if (Math::abs(p_ready_usec - w.refresh) > 1000000.0) {
+		w.refresh = window_pace.get_next_refresh(p_ready_usec);
+		w.newest = 0.0;
+	}
+	while (p_ready_usec > w.refresh) {
+		if (w.newest > 0.0) {
+			const double age = w.refresh - w.newest;
+			w.age_sum += age;
+			w.age_worst = MAX(w.age_worst, age);
+			w.refreshes++;
+			w.repeated += w.newest == w.last;
+			w.last = w.newest;
+		}
+		w.refresh = window_pace.get_next_refresh(w.refresh + period * 0.5);
+	}
+	w.drawn++;
+	if (frames[p_frame].window_took) {
+		w.handed_over++;
+		w.newest = input;
+	}
+}
+
 int RenderingDevice::screen_get_width(DisplayServerEnums::WindowID p_screen) const {
 	_THREAD_SAFE_METHOD_
 
@@ -9549,6 +9618,9 @@ void RenderingDevice::_frame_span_begin(uint32_t p_frame) {
 		const bool valid = begin > 0 && end > begin && f.span_submit_usec != 0;
 		if (valid) {
 			const int64_t submit = int64_t(f.span_submit_usec) * 1000;
+			if (t.clock_offset != INT64_MAX) {
+				_window_frame_ready(p_frame, double(end - t.clock_offset) * 0.001);
+			}
 			t.clock_offset_now = MIN(t.clock_offset_now, begin - submit);
 			if (t.last_end != 0 && begin >= int64_t(t.last_end) && t.clock_offset != INT64_MAX) {
 				const int64_t last_end = t.last_end;
@@ -9590,6 +9662,17 @@ void RenderingDevice::_frame_span_report() {
 				(int64_t)t.frames, (double)(t.busy - MIN(t.busy, t.idle_between)) * scale, (double)t.idle_between * scale, (int64_t)t.parts, (double)t.idle_thread * scale, (double)t.idle_other * scale, (double)t.queued * scale, (int64_t)t.late,
 				t.seen > 0 ? (double)t.seen_after * 0.000001 / t.seen : 0.0, t.seen > 0 ? (double)t.seen_after_least * 0.000001 : 0.0, (int64_t)t.seen));
 	}
+	WindowShown &w = window_shown;
+	if (w.refreshes > 0) {
+		print_line(vformat("[GARDEN_WINDOW] drawn=%d handed_over=%d refreshes=%d repeated=%d age_avg=%.3f age_worst=%.3f refresh=%.3f latency=%.3f", (int64_t)w.drawn, (int64_t)w.handed_over, (int64_t)w.refreshes, (int64_t)w.repeated,
+				w.age_sum * 0.001 / w.refreshes, w.age_worst * 0.001, window_pace.get_refresh_period() * 0.001, window_pace.get_latency() * 0.001));
+	}
+	w.age_sum = 0.0;
+	w.age_worst = 0.0;
+	w.refreshes = 0;
+	w.repeated = 0;
+	w.drawn = 0;
+	w.handed_over = 0;
 	const int64_t clock_offset = t.clock_offset == INT64_MAX ? t.clock_offset_now : MIN(t.clock_offset + 20000, t.clock_offset_now);
 	const int64_t last_end = t.last_end;
 	t = FrameSpanTimes();
@@ -9753,8 +9836,15 @@ void RenderingDevice::_stall_for_frame(uint32_t p_frame, bool p_finish_downloads
 	if (frames[p_frame].fence_signaled) {
 		GodotProfileZoneGroupedFirst(_profile_zone, "driver->fence_wait");
 		const uint64_t wait_begin = unlikely(frames[p_frame].input_usec != 0) ? OS::get_singleton()->get_ticks_usec() : 0;
+		const uint64_t window_asked = frames[p_frame].window_asked_usec;
+		const uint64_t window_wait_begin = unlikely(window_asked != 0) ? OS::get_singleton()->get_ticks_usec() : 0;
 		driver->fence_wait(frames[p_frame].fence);
 		frames[p_frame].fence_signaled = false;
+		if (unlikely(window_asked != 0)) {
+			const uint64_t seen = OS::get_singleton()->get_ticks_usec();
+			window_pace.frame_was_ready(window_asked, seen, seen - window_wait_begin >= 20);
+			frames[p_frame].window_asked_usec = 0;
+		}
 		if (unlikely(wait_begin != 0)) {
 			const uint64_t wait_end = OS::get_singleton()->get_ticks_usec();
 			if (wait_end - wait_begin >= 20) {

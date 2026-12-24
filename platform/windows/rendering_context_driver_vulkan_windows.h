@@ -51,6 +51,8 @@ public:
 
 	RenderingContextDriverVulkanWindows();
 	~RenderingContextDriverVulkanWindows() override;
+
+	bool surface_get_refresh_timing(SurfaceID p_surface, double &r_last_usec, double &r_period_usec) const override final;
 };
 
 #endif // VULKAN_ENABLED
