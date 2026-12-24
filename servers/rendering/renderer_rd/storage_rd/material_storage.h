@@ -351,7 +351,7 @@ private:
 	std::atomic<bool> visbuf_notes_changes = { false };
 	SpinLock visbuf_changes_lock;
 	HashSet<RID> visbuf_changed_materials;
-	void _note_visbuf_change(Material *p_material);
+	void _note_visbuf_change(Material *p_material, bool p_new_version = true);
 
 	static void _material_uniform_set_erased(void *p_material);
 
@@ -543,6 +543,7 @@ public:
 		const Material *material = material_owner.get_or_null(p_material);
 		return material ? material->visbuf_version : 0u;
 	}
+	void visbuf_look_up_again(RID p_material);
 	void visbuf_note_changes(bool p_enabled);
 	void visbuf_take_changed_materials(HashSet<RID> &r_materials);
 	_FORCE_INLINE_ uint64_t get_visbuf_material_epoch() const {

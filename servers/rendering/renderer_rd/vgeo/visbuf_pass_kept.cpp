@@ -74,7 +74,6 @@ bool VisbufPass::keep_batches(KeptBatches &r_kept, uint32_t p_first_pending) {
 	}
 	if (pass.kept_count == 0u) {
 		MaterialStorage::get_singleton()->visbuf_note_changes(true);
-		pass.kept_material_epoch = pass.material_table.get_current_epoch();
 	}
 	for (uint32_t i = p_first_pending; i < end; i++) {
 		uint32_t slot = pass.kept_batches.size();
@@ -152,13 +151,6 @@ void VisbufPass::find_changed_kept_materials(LocalVector<uint32_t> &r_materials)
 			r_materials.push_back(p_id);
 		}
 	};
-	if (pass.kept_material_epoch != pass.material_table.get_current_epoch()) {
-		pass.kept_material_epoch = pass.material_table.get_current_epoch();
-		for (uint32_t id = 0; id < pass.kept_material_users.size(); id++) {
-			check(id);
-		}
-		return;
-	}
 	for (const RID &material : pass.changed_materials) {
 		check(pass.material_table.find_material(material, false));
 		check(pass.material_table.find_material(material, true));

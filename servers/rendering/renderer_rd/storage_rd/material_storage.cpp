@@ -2745,8 +2745,8 @@ MaterialStorage::ShaderData *MaterialStorage::material_get_shader_data(RID p_mat
 	return nullptr;
 }
 
-void MaterialStorage::_note_visbuf_change(Material *p_material) {
-	p_material->visbuf_version++;
+void MaterialStorage::_note_visbuf_change(Material *p_material, bool p_new_version) {
+	p_material->visbuf_version += p_new_version ? 1u : 0u;
 	if (p_material->data) {
 		p_material->data->visbuf_mat_epoch = 0;
 		p_material->data->visbuf_shadow_epoch = 0;
@@ -2755,6 +2755,13 @@ void MaterialStorage::_note_visbuf_change(Material *p_material) {
 		visbuf_changes_lock.lock();
 		visbuf_changed_materials.insert(p_material->self);
 		visbuf_changes_lock.unlock();
+	}
+}
+
+void MaterialStorage::visbuf_look_up_again(RID p_material) {
+	Material *material = material_owner.get_or_null(p_material);
+	if (material) {
+		_note_visbuf_change(material, false);
 	}
 }
 

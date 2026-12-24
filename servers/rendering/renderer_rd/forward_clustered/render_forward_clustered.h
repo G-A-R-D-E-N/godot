@@ -46,6 +46,7 @@
 #include "servers/rendering/renderer_rd/renderer_scene_render_rd.h"
 #include "servers/rendering/renderer_rd/shaders/forward_clustered/best_fit_normal.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/forward_clustered/integrate_dfg.glsl.gen.h"
+#include "servers/rendering/renderer_rd/vgeo/visbuf_bin_order.h"
 #include "servers/rendering/renderer_rd/vgeo/visbuf_pass.h"
 
 #include "modules/modules_enabled.gen.h"
@@ -566,6 +567,7 @@ private:
 		uint32_t skin_from = UINT32_MAX;
 		bool used_lightmap = false;
 		bool used_opaque_stencil = false;
+		bool motion_from_depth = false;
 
 		struct ShadowPass {
 			uint32_t element_from;
@@ -1245,12 +1247,7 @@ protected:
 	};
 
 	struct ClusterDraw {
-		static constexpr uint32_t MAX_WATCHED = 16u;
 		static constexpr uint32_t MOST_WAITING_SURFACES = 1500u;
-		struct Watched {
-			const GeometryInstanceForwardClustered *instance;
-			AABB box;
-		};
 		struct Bin {
 			SceneShaderForwardClustered::ShaderData *shader = nullptr;
 			RID uniform_set;
@@ -1258,8 +1255,7 @@ protected:
 			bool has_feedback = false;
 			SceneShaderForwardClustered::MaterialData *material = nullptr;
 			uint32_t kept_surfaces = 0;
-			LocalVector<Watched> watched;
-			bool has_too_many = false;
+			RendererRD::VisbufBinBoxes kept_boxes;
 			bool is_submitted = false;
 		};
 		struct Upload {
@@ -1274,7 +1270,9 @@ protected:
 		SceneShaderForwardClustered::ShaderSpecialization next_specialization = {};
 		LocalVector<Bin> bins;
 		LocalVector<uint32_t> free_bins;
-		LocalVector<uint64_t> order;
+		RendererRD::VisbufBinOrder order;
+		LocalVector<uint64_t> drawn;
+		uint64_t ready_context = 0;
 		RendererRD::VisbufRangeList rows;
 		LocalVector<Upload> uploads;
 		LocalVector<SceneState::InstanceData> upload_data;
@@ -1352,7 +1350,7 @@ protected:
 	int32_t _end_visbuf_shadow_round(const RenderSceneDataRD &p_light_view, const Size2i &p_size, bool p_flip_cull, bool p_use_pancake);
 	void _restore_visbuf_surfaces_to_opaque_list();
 	bool _prepare_depth_prepass_visbuf(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_rb, RID p_depth_fb, const Vector<Color> &p_clear, bool p_needs_pre_resolve, bool p_using_gi, bool p_visbuf_active, bool p_look_again_later = false);
-	void _execute_visbuf_resolve(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_rb, Ref<RenderBufferDataForwardClustered> p_rb_data, RID p_opaque_fb, BitField<RD::DrawFlags> &r_draw_flags, const Vector<Color> &p_clear, RID p_radiance_texture, bool p_separate_specular, bool p_using_motion_pass);
+	void _execute_visbuf_resolve(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_rb, Ref<RenderBufferDataForwardClustered> p_rb_data, RID p_opaque_fb, BitField<RD::DrawFlags> &r_draw_flags, const Vector<Color> &p_clear, RID p_radiance_texture, bool p_separate_specular, bool p_using_motion_pass, bool p_clear_alpha);
 	virtual void _render_buffers_debug_draw(const RenderDataRD *p_render_data) override;
 
 	virtual void _render_material(const Transform3D &p_cam_transform, const Projection &p_cam_projection, bool p_cam_orthogonal, const PagedArray<RenderGeometryInstance *> &p_instances, RID p_framebuffer, const Rect2i &p_region, float p_exposure_normalization) override;

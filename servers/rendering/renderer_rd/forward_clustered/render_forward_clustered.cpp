@@ -1108,6 +1108,7 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 
 	RenderList *rl = &render_list[p_render_list];
 	_update_dirty_geometry_instances();
+	const uint32_t own_motion_flags = GeometryInstanceSurfaceDataCache::FLAG_USES_MOTION_VECTOR | (scene_state.motion_from_depth ? GeometryInstanceSurfaceDataCache::FLAG_USES_TEMPORAL_REACTIVE : 0);
 	const uint64_t visbuf_epoch = visbuf_live ? RendererRD::VisbufPass::get_live_material_epoch() * 2 + (cluster_draw.mode == CLUSTERS_NORMAL_SHADER ? 1 : 0) : 0;
 	const uint32_t cluster_features = (p_using_opaque_gi ? uint32_t(INSTANCE_DATA_FLAG_USE_GI_BUFFERS) : 0u) | (p_using_sdfgi ? uint32_t(INSTANCE_DATA_FLAG_USE_SDFGI) : 0u) | (p_using_motion_pass ? uint32_t(INSTANCE_DATA_FLAGS_DYNAMIC) : 0u);
 	const bool keeps_clusters = p_render_list == RENDER_LIST_OPAQUE && !p_append && _use_cluster_list(visbuf_live && !debug_overdraw, cluster_features);
@@ -1273,9 +1274,8 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 				bool uses_particles = inst->base_flags & INSTANCE_DATA_FLAG_PARTICLES;
 				bool is_multimesh_with_motion = !uses_particles && (inst->base_flags & INSTANCE_DATA_FLAG_MULTIMESH) && mesh_storage->_multimesh_uses_motion_vectors_offsets(inst->data->base);
 				is_dynamic = transform_changed || has_mesh_instance || uses_particles || is_multimesh_with_motion;
-				if (p_pass_mode == PASS_MODE_COLOR && p_using_motion_pass) {
-					uses_motion = is_dynamic;
-				} else if (is_dynamic) {
+				uses_motion = is_dynamic && p_pass_mode == PASS_MODE_COLOR && p_using_motion_pass;
+				if (is_dynamic) {
 					flags |= INSTANCE_DATA_FLAGS_DYNAMIC;
 				}
 			}
@@ -1381,7 +1381,7 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 					if (uses_gi) {
 						surf->sort.uses_forward_gi = 1;
 					}
-				} else if (p_using_motion_pass && (uses_motion || (surf->flags & GeometryInstanceSurfaceDataCache::FLAG_USES_MOTION_VECTOR))) {
+				} else if (p_using_motion_pass && (uses_motion || (surf->flags & own_motion_flags))) {
 					surf->color_pass_inclusion_mask = COLOR_PASS_FLAG_MOTION_VECTORS;
 					render_list[RENDER_LIST_MOTION].add_element(surf);
 				} else {
@@ -2675,6 +2675,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	bool using_reflection_source = false;
 	const bool motion_from_depth = rb_data.is_valid() && !is_reflection_probe && motion_vectors_required && !using_upscaling && _clusters_want_motion_from_depth(rb);
 	const bool using_motion_pass = rb_data.is_valid() && (using_upscaling || motion_from_depth);
+	scene_state.motion_from_depth = motion_from_depth;
 
 	if (is_reflection_probe) {
 		uint32_t resolution = light_storage->reflection_probe_instance_get_resolution(p_render_data->reflection_probe);
@@ -3189,7 +3190,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 
 	const uint32_t opaque_count = render_list[RENDER_LIST_OPAQUE].elements.size();
 	const bool draws_skin_apart = scene_state.skin_from < opaque_count && using_sss && !load_color && !visbuf_active;
-	uint32_t opaque_pass_uniform_buffer_index = _setup_environment(p_render_data, is_reflection_probe, screen_size, screen_size, p_default_bg_color, true, using_motion_pass || draws_skin_apart);
+	uint32_t opaque_pass_uniform_buffer_index = _setup_environment(p_render_data, is_reflection_probe, screen_size, screen_size, p_default_bg_color, true, using_upscaling || draws_skin_apart);
 
 	RID rp_uniform_set = _setup_render_pass_uniform_set(RENDER_LIST_OPAQUE, p_render_data, is_multiview, radiance_texture, samplers, opaque_pass_uniform_buffer_index, true);
 
@@ -3237,7 +3238,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 					cluster_specialization.use_directional_soft_shadows = p_render_data->directional_light_soft_shadows;
 					_draw_clusters_in_color(rb_data.ptr(), opaque_framebuffer, opaque_draw_flags, c, rp_uniform_set, p_render_data->render_region, cluster_specialization);
 				} else {
-					_execute_visbuf_resolve(p_render_data, rb, rb_data, opaque_framebuffer, opaque_draw_flags, c, radiance_texture, using_separate_specular, using_motion_pass);
+					_execute_visbuf_resolve(p_render_data, rb, rb_data, opaque_framebuffer, opaque_draw_flags, c, radiance_texture, using_separate_specular, using_motion_pass, using_upscaling);
 				}
 				RENDER_TIMESTAMP("Render Opaque Pass");
 				grfc_t_vbr1 = unlikely(grfc_time) ? OS::get_singleton()->get_ticks_usec() : 0;

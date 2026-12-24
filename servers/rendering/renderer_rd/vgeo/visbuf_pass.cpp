@@ -817,7 +817,8 @@ void VisbufPass::_print_last_stats() {
 		used_draws += used;
 		used_bins += used > 0u ? 1u : 0u;
 	}
-	print_line(vformat("[GARDEN_VGEO_BINS] materials=%d with_clusters=%d draws=%d with_clusters=%d", pending_bin_draws.size() / BIN_SIZE_CLASSES, used_bins, pending_bin_draws.size(), used_draws));
+	print_line(vformat("[GARDEN_VGEO_BINS] materials=%d with_clusters=%d draws=%d with_clusters=%d order_rebuilds=%d", pending_bin_draws.size() / BIN_SIZE_CLASSES, used_bins, pending_bin_draws.size(), used_draws, bin_order_rebuilds));
+	bin_order_rebuilds = 0;
 }
 
 void VisbufPass::_use_drawn_count(const Vector<uint8_t> &p_data) {

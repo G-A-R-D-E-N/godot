@@ -406,7 +406,7 @@ bool RenderForwardClustered::_prepare_depth_prepass_visbuf(RenderDataRD *p_rende
 	return visbuf_ran;
 }
 
-void RenderForwardClustered::_execute_visbuf_resolve(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_rb, Ref<RenderBufferDataForwardClustered> p_rb_data, RID p_opaque_fb, BitField<RD::DrawFlags> &r_draw_flags, const Vector<Color> &p_clear, RID p_radiance_texture, bool p_separate_specular, bool p_using_motion_pass) {
+void RenderForwardClustered::_execute_visbuf_resolve(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_rb, Ref<RenderBufferDataForwardClustered> p_rb_data, RID p_opaque_fb, BitField<RD::DrawFlags> &r_draw_flags, const Vector<Color> &p_clear, RID p_radiance_texture, bool p_separate_specular, bool p_using_motion_pass, bool p_clear_alpha) {
 	RENDER_TIMESTAMP("VisBuf Colour Clear");
 	RD::get_singleton()->draw_list_begin(p_opaque_fb, r_draw_flags, p_clear, 0.0f, 0u, p_render_data->render_region);
 	RD::get_singleton()->draw_list_end();
@@ -461,5 +461,5 @@ void RenderForwardClustered::_execute_visbuf_resolve(RenderDataRD *p_render_data
 		haze.volume[1] = scene_state.ubo.volumetric_fog_detail_spread;
 		haze.volume[2] = 1.0f;
 	}
-	RendererRD::VisbufPass::execute_resolve_pass(p_render_data, p_rb, p_rb->get_internal_texture(0), nr_tex, vel_tex, sh_buf, p_radiance_texture, dfg_lut.texture, haze, p_separate_specular, p_using_motion_pass);
+	RendererRD::VisbufPass::execute_resolve_pass(p_render_data, p_rb, p_rb->get_internal_texture(0), nr_tex, vel_tex, sh_buf, p_radiance_texture, dfg_lut.texture, haze, p_separate_specular, p_clear_alpha);
 }

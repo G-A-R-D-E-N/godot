@@ -63,7 +63,7 @@ void RenderForwardClustered::_set_cluster_context(ClusterContext &r_context, Clu
 }
 
 bool RenderForwardClustered::_clusters_want_motion_from_depth(const Ref<RenderSceneBuffersRD> &p_rb) {
-	return RendererRD::VisbufPass::is_visbuf_hybrid_enabled() && p_rb->get_msaa_3d() == RSE::VIEWPORT_MSAA_DISABLED && p_rb->get_view_count() == 1;
+	return RendererRD::VisbufPass::is_visbuf_hybrid_enabled() && p_rb->get_msaa_3d() == RSE::VIEWPORT_MSAA_DISABLED && p_rb->get_view_count() == 1 && !RenderSceneBuffersRD::get_temporal_metadata();
 }
 
 void RenderForwardClustered::_begin_cluster_draw(const RenderDataRD *p_render_data, RenderBufferDataForwardClustered *p_rb_data, uint32_t p_color_pass_flags) {
@@ -169,7 +169,7 @@ bool RenderForwardClustered::_change_cluster_mode(RenderBufferDataForwardCluster
 }
 
 void RenderForwardClustered::_leave_normal_shader_mode(RenderBufferDataForwardClustered::ClusterChange &r_change) {
-	if (GLOBAL_GET_CACHED(int, "rendering/occlusion/cluster_change_wait_msec") == 0) {
+	if (GLOBAL_GET_CACHED(int, "rendering/occlusion/cluster_change_wait_msec") == 0 || (cluster_draw.context->color_pass_flags & (COLOR_PASS_FLAG_BOUNCE_SOURCE | COLOR_PASS_FLAG_REFLECTION_SOURCE)) != 0) {
 		return;
 	}
 	print_verbose(vformat("Clusters keep their own lighting until the normal shaders are ready, %d surfaces wait.", cluster_draw.waiting_surfaces));
@@ -206,7 +206,7 @@ void RenderForwardClustered::_prepare_cluster_mode(RenderBufferDataForwardCluste
 			if (OS::get_singleton()->get_ticks_usec() - start_usec > 500u) {
 				return;
 			}
-			const ClusterDraw::Bin &bin = cluster_draw.bins[uint32_t(cluster_draw.order[r_change.materials_checked])];
+			const ClusterDraw::Bin &bin = cluster_draw.bins[uint32_t(cluster_draw.order.get_sorted()[r_change.materials_checked])];
 			if (bin.shader->visbuf_eligible) {
 				const uint32_t state = RendererRD::VisbufPass::get_live_material_state(bin.material->get_self(), bin.shader->uses_vertex, bin.shader->uses_alpha_clip || bin.shader->uses_discard);
 				r_change.materials_ready = r_change.materials_ready && state != uint32_t(Table::STATE_MATERIAL_REFUSED) + uint32_t(Table::REJECT_TEXTURE_NOT_READY);
@@ -229,7 +229,7 @@ void RenderForwardClustered::_change_cluster_lighting(RenderBufferDataForwardClu
 	bool ready = true;
 	const SceneShaderForwardClustered::ShaderData *last_shader = nullptr;
 	bool last_feedback = false;
-	for (const uint64_t entry : cluster_draw.order) {
+	for (const uint64_t entry : cluster_draw.order.get_sorted()) {
 		const ClusterDraw::Bin &bin = cluster_draw.bins[uint32_t(entry)];
 		if (bin.shader != last_shader || bin.has_feedback != last_feedback) {
 			bool is_waiting = false;
@@ -284,6 +284,7 @@ bool RenderForwardClustered::_prepare_cluster_pipelines(SceneShaderForwardCluste
 	const bool draws_normals = context.depth_format != RD::INVALID_ID;
 	pipelines.context = 0;
 	pipelines.is_waiting = false;
+	cluster_draw.ready_context = 0;
 	pipelines.depth_normal_roughness = draws_normals ? _get_cluster_pipeline(p_shader, p_material_feedback, SceneShaderForwardClustered::PIPELINE_VERSION_CLUSTER_DEPTH_NORMAL_ROUGHNESS, 0, context.depth_format, scene_shader.default_specialization, pipelines.is_waiting) : RID();
 	pipelines.color = _get_cluster_color_pipeline(p_shader, p_material_feedback, context, context.specialization, pipelines.is_waiting);
 	if (pipelines.color.is_null() || (draws_normals && pipelines.depth_normal_roughness.is_null())) {
@@ -329,7 +330,7 @@ void RenderForwardClustered::_use_cluster_bin(uint32_t p_bin) {
 		bin.feedback_index = TextureStreaming::get_singleton()->feedback_buffer_material_index(bin.material->material_feedback_rid);
 	}
 #endif
-	cluster_draw.order.push_back((uint64_t(bin.shader->index) << 32) | p_bin);
+	cluster_draw.order.add(bin.shader->index, p_bin);
 	bin.material->set_as_used();
 	bin.material->cluster_list = cluster_draw.list;
 	bin.material->cluster_bin = p_bin;
@@ -363,6 +364,8 @@ void RenderForwardClustered::_use_kept_bins() {
 
 void RenderForwardClustered::_skip_bins_out_of_view(const RenderSceneDataRD *p_scene_data) {
 	cluster_draw.skipped_bins = 0;
+	LocalVector<uint64_t> &drawn = cluster_draw.drawn;
+	drawn = cluster_draw.order.get_sorted();
 	if (!GLOBAL_GET_CACHED(bool, "rendering/occlusion/cluster_skip_materials_out_of_view")) {
 		return;
 	}
@@ -376,20 +379,15 @@ void RenderForwardClustered::_skip_bins_out_of_view(const RenderSceneDataRD *p_s
 		}
 		return true;
 	};
-	LocalVector<uint64_t> &order = cluster_draw.order;
 	uint32_t count = 0;
-	for (uint32_t i = 0; i < order.size(); i++) {
-		const ClusterDraw::Bin &bin = cluster_draw.bins[uint32_t(order[i])];
-		bool in_view = bin.is_submitted || bin.has_too_many;
-		for (uint32_t j = 0; j < bin.watched.size() && !in_view; j++) {
-			in_view = is_in_view(bin.watched[j].box);
-		}
-		if (in_view) {
-			order[count++] = order[i];
+	for (const uint64_t entry : drawn) {
+		ClusterDraw::Bin &bin = cluster_draw.bins[uint32_t(entry)];
+		if (bin.is_submitted || bin.kept_boxes.has_any(is_in_view)) {
+			drawn[count++] = entry;
 		}
 	}
-	cluster_draw.skipped_bins = order.size() - count;
-	order.resize(MAX(count, 1u));
+	cluster_draw.skipped_bins = drawn.size() - count;
+	drawn.resize(MAX(count, 1u));
 }
 
 uint32_t RenderForwardClustered::_update_cluster_row(GeometryInstanceSurfaceDataCache *p_surf, uint32_t p_feedback_index) {
@@ -476,21 +474,27 @@ bool RenderForwardClustered::_can_draw_clusters(RenderBufferDataForwardClustered
 		return true;
 	}
 	change.lighting_wait_msec = cluster_draw.mode == CLUSTERS_OFF ? 0 : change.lighting_wait_msec;
-	if (cluster_draw.mode == CLUSTERS_OFF || !next.depth_fits || cluster_draw.order.is_empty() || !_flush_cluster_rows()) {
+	if (cluster_draw.mode == CLUSTERS_OFF || !next.depth_fits || cluster_draw.order.size() == 0 || !_flush_cluster_rows()) {
 		change.ready = change.ready || cluster_draw.changes_mode;
 		if (cluster_draw.mode == CLUSTERS_NORMAL_SHADER && next.depth_fits && cluster_draw.waiting_surfaces > ClusterDraw::MOST_WAITING_SURFACES) {
 			_leave_normal_shader_mode(change);
 		}
 		return false;
 	}
-	cluster_draw.order.sort();
+	if (cluster_draw.order.update()) {
+		RendererRD::VisbufPass::note_bin_order_rebuilt();
+	}
 	_change_cluster_lighting(change);
 	if (cluster_draw.changes_mode) {
 		_prepare_cluster_mode(change);
 	}
+	const uint64_t context = cluster_draw.context->version;
+	if (likely(cluster_draw.ready_context == context)) {
+		return true;
+	}
 	bool all_ready = true;
 	bool is_waiting = false;
-	for (const uint64_t entry : cluster_draw.order) {
+	for (const uint64_t entry : cluster_draw.order.get_sorted()) {
 		const ClusterDraw::Bin &bin = cluster_draw.bins[uint32_t(entry)];
 		if (!_prepare_cluster_pipelines(bin.shader, bin.has_feedback)) {
 			all_ready = false;
@@ -503,6 +507,7 @@ bool RenderForwardClustered::_can_draw_clusters(RenderBufferDataForwardClustered
 	if (cluster_draw.waiting_surfaces > ClusterDraw::MOST_WAITING_SURFACES) {
 		_leave_normal_shader_mode(change);
 	}
+	cluster_draw.ready_context = all_ready ? context : 0;
 	return all_ready;
 }
 
@@ -510,7 +515,7 @@ bool RenderForwardClustered::_draw_clusters(RID p_framebuffer, BitField<RD::Draw
 	RD *rd = RD::get_singleton();
 	const ClusterContext &context = *cluster_draw.context;
 	const SceneShaderForwardClustered::PipelineVersion version = p_color ? SceneShaderForwardClustered::PIPELINE_VERSION_CLUSTER_COLOR : SceneShaderForwardClustered::PIPELINE_VERSION_CLUSTER_DEPTH_NORMAL_ROUGHNESS;
-	const RID draw_set = RendererRD::VisbufPass::get_bin_draw_set(cluster_draw.bins[uint32_t(cluster_draw.order[0])].shader->get_shader_variant(version, p_color ? _get_cluster_pipeline_flags(context.color_pass_flags) : 0, false), TRANSFORMS_UNIFORM_SET, cluster_draw.rows_buffer);
+	const RID draw_set = RendererRD::VisbufPass::get_bin_draw_set(cluster_draw.bins[uint32_t(cluster_draw.drawn[0])].shader->get_shader_variant(version, p_color ? _get_cluster_pipeline_flags(context.color_pass_flags) : 0, false), TRANSFORMS_UNIFORM_SET, cluster_draw.rows_buffer);
 	ERR_FAIL_COND_V(draw_set.is_null(), false);
 	const SceneState::PushConstant push_constant = {};
 	bool uses_time = false;
@@ -520,7 +525,7 @@ bool RenderForwardClustered::_draw_clusters(RID p_framebuffer, BitField<RD::Draw
 	rd->draw_list_bind_uniform_set(draw_list, render_base_uniform_set, SCENE_UNIFORM_SET);
 	rd->draw_list_bind_uniform_set(draw_list, p_render_pass_uniform_set, RENDER_PASS_UNIFORM_SET);
 	rd->draw_list_bind_uniform_set(draw_list, draw_set, TRANSFORMS_UNIFORM_SET);
-	for (const uint64_t entry : cluster_draw.order) {
+	for (const uint64_t entry : cluster_draw.drawn) {
 		const uint32_t index = uint32_t(entry);
 		const ClusterDraw::Bin &bin = cluster_draw.bins[index];
 		const SceneShaderForwardClustered::ShaderData::ClusterPipelines &pipelines = bin.shader->cluster_pipelines[bin.has_feedback];
@@ -647,12 +652,7 @@ void RenderForwardClustered::_keep_in_cluster_list(GeometryInstanceForwardCluste
 			surf->kept_bin = surf->material->cluster_bin;
 			ClusterDraw::Bin &bin = cluster_draw.bins[surf->kept_bin];
 			bin.kept_surfaces++;
-			bin.has_too_many = bin.has_too_many || bin.watched.size() == ClusterDraw::MAX_WATCHED;
-			if (bin.has_too_many) {
-				bin.watched.clear();
-			} else {
-				bin.watched.push_back({ p_inst, p_inst->transformed_aabb });
-			}
+			bin.kept_boxes.add(p_inst->transformed_aabb);
 		}
 	}
 	visbuf_submitted_surfaces.resize(p_first_surface);
@@ -683,12 +683,7 @@ void RenderForwardClustered::_leave_cluster_list(GeometryInstanceForwardClustere
 		if (surf->kept_bin != UINT32_MAX) {
 			ClusterDraw::Bin &bin = cluster_draw.bins[surf->kept_bin];
 			bin.kept_surfaces--;
-			for (uint32_t i = 0; i < bin.watched.size(); i++) {
-				if (bin.watched[i].instance == p_inst) {
-					bin.watched.remove_at_unordered(i);
-					break;
-				}
-			}
+			bin.kept_boxes.remove(p_inst->transformed_aabb);
 			surf->kept_bin = UINT32_MAX;
 		}
 	}

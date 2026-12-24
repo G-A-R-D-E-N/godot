@@ -419,6 +419,7 @@ private:
 	};
 	LocalVector<SurfaceBatchGpu> pending_batches;
 	LocalVector<BinDrawGpu> pending_bin_draws;
+	uint32_t bin_order_rebuilds = 0;
 	VisbufRangeList placement_ranges;
 	LocalVector<PlacementUpload> placement_uploads;
 	LocalVector<PlacementGpu> placement_upload_data;
@@ -438,7 +439,6 @@ private:
 	LocalVector<SurfaceBatchGpu> outside_batches;
 	uint32_t outside_from = UINT32_MAX;
 	HashSet<RID> changed_materials;
-	uint64_t kept_material_epoch = 0;
 	uint32_t kept_count = 0;
 	uint64_t kept_cluster_total = 0;
 	uint64_t kept_placement_total = 0;
@@ -588,6 +588,7 @@ public:
 	static void find_changed_kept_materials(LocalVector<uint32_t> &r_materials);
 	static bool uses_material(const KeptBatches &p_kept, const LocalVector<uint32_t> &p_materials);
 	static bool set_bin(uint32_t p_bin);
+	static void note_bin_order_rebuilt() { singleton->bin_order_rebuilds++; }
 	static RID get_bin_draw_set(RID p_shader, uint32_t p_set, RID p_instance_rows);
 	static void draw_bin(RD::DrawListID p_draw_list, uint32_t p_bin);
 	static uint64_t get_live_material_epoch();

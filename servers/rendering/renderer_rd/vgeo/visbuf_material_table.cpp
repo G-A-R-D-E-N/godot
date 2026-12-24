@@ -109,9 +109,6 @@ void VisbufMaterialTable::cleanup() {
 		known.rejected.clear();
 	}
 	texture_retry_materials.clear();
-	last_material_epoch = 0;
-	reclaim_epoch = 0;
-	material_epoch_changed = true;
 	texture_rids.clear();
 	texture_sources.clear();
 	free_texture_slots.clear();
@@ -566,16 +563,13 @@ void VisbufMaterialTable::begin_frame() {
 			for (const RID &material : texture_retry_materials) {
 				known_materials[0].rejected.erase(material);
 				known_materials[1].rejected.erase(material);
+				MaterialStorage::get_singleton()->visbuf_look_up_again(material);
 			}
 			texture_retry_materials.clear();
-			reclaim_epoch++;
 		}
 	}
 	_collect_lost_textures();
 	_sweep_materials();
-	const uint64_t cur_epoch = 1u + reclaim_epoch;
-	material_epoch_changed = (cur_epoch != last_material_epoch);
-	last_material_epoch = cur_epoch;
 }
 
 void VisbufMaterialTable::_mark_material_dirty(uint32_t p_id) {
@@ -690,7 +684,8 @@ uint32_t VisbufMaterialTable::get_or_register_material(RID p_material_rid, bool 
 			return UINT32_MAX;
 		}
 	}
-	if (free_material_ids.is_empty() && materials.size() >= MAX_MATERIALS) {
+	if (free_material_ids.is_empty() && materials.size() >= MAX_MATERIALS - 1u) {
+		texture_retry_materials.push_back(p_material_rid);
 		reject_counts[REJECT_TABLE_FULL]++;
 		return UINT32_MAX;
 	}
@@ -867,7 +862,6 @@ void VisbufMaterialTable::_collect_lost_textures() {
 	if (!any_dead) {
 		return;
 	}
-	bool any_material_changed = false;
 	for (uint32_t mi = 0; mi < materials.size(); mi++) {
 		VisbufMaterialDescGpu &m = materials[mi];
 		bool changed = _clear_dead_tex_ref(m.albedo_tex_index, m.flags, MAT_FLAG_HAS_ALBEDO_TEX, dead, MAX_BINDLESS_TEXTURES);
@@ -877,11 +871,8 @@ void VisbufMaterialTable::_collect_lost_textures() {
 		if (changed) {
 			material_versions[mi] = 0;
 			_mark_material_dirty(mi);
-			any_material_changed = true;
+			MaterialStorage::get_singleton()->visbuf_look_up_again(material_rids[mi]);
 		}
-	}
-	if (any_material_changed) {
-		reclaim_epoch++;
 	}
 }
 
