@@ -255,7 +255,7 @@ bool VulkanDxgiPresent::resize(uint32_t p_width, uint32_t p_height, VkFormat p_f
 	if (d.is_lost) {
 		return false;
 	}
-	GetClientRect(d.window, &d.client);
+	d.client = { 0, 0, LONG(p_width), LONG(p_height) };
 	const bool tears = p_present_mode == VK_PRESENT_MODE_IMMEDIATE_KHR && d.can_tear;
 	d.sync_interval = p_present_mode == VK_PRESENT_MODE_FIFO_KHR || p_present_mode == VK_PRESENT_MODE_FIFO_RELAXED_KHR ? 1 : 0;
 	d.present_flags = tears ? DXGI_PRESENT_ALLOW_TEARING : 0;
