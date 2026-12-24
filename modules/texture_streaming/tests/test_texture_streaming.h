@@ -123,6 +123,23 @@ TEST_CASE("[TextureStreaming] A texture that just got finer keeps its level for 
 	CHECK_FALSE(history.got_finer_within(4000, 7000));
 }
 
+TEST_CASE("[TextureStreaming] Cut outs in view keep the level they ask for and are sharpened first") {
+	CHECK_FALSE(TextureStreaming::coarsens_later(0, 2, 2, 0));
+	CHECK(TextureStreaming::coarsens_later(1, 2, 2, 0));
+	CHECK(TextureStreaming::coarsens_later(1, 3, 2, 0));
+	CHECK_FALSE(TextureStreaming::coarsens_later(1, 1, 2, 0));
+	CHECK_FALSE(TextureStreaming::coarsens_later(1, 2, 2, TextureStreaming::IN_VIEW_MSEC));
+
+	const uint64_t unseen = 5000;
+	for (bool frees_first : { false, true }) {
+		const uint32_t cut_out = TextureStreaming::rank_reload(3, 2, 0, frees_first, 0, true);
+		CHECK(cut_out > TextureStreaming::rank_reload(4, 0, 0, frees_first));
+		CHECK(cut_out > TextureStreaming::rank_reload(0, 4, unseen, frees_first));
+		CHECK(TextureStreaming::rank_reload(3, 2, unseen, frees_first, 0, true) == TextureStreaming::rank_reload(3, 2, unseen, frees_first));
+		CHECK(TextureStreaming::rank_reload(2, 3, 0, frees_first, 0, true) == TextureStreaming::rank_reload(2, 3, 0, frees_first));
+	}
+}
+
 TEST_CASE("[TextureStreaming] Only textures of enough materials keep their level, and none do without a limit") {
 	CHECK_FALSE(TextureStreaming::keeps_level(100000, 0));
 	CHECK_FALSE(TextureStreaming::keeps_level(499, 500));

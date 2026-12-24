@@ -112,6 +112,7 @@ public:
 		void free_parameters_uniform_set(RID p_uniform_set);
 		RID material_feedback_rid;
 		bool measures_texture_size = false;
+		bool cuts_out = false;
 		mutable uint32_t visbuf_mat_id = UINT32_MAX;
 		mutable uint64_t visbuf_mat_epoch = 0;
 		mutable uint32_t visbuf_shadow_id = UINT32_MAX;
@@ -121,7 +122,7 @@ public:
 	private:
 		friend class MaterialStorage;
 
-		void _set_feedback_textures(const Vector<RID> &p_textures);
+		void _set_feedback_textures(const Vector<RID> &p_textures, const Vector<RID> &p_cut_out_textures = Vector<RID>());
 
 		RID self;
 		List<RID>::Element *global_buffer_E = nullptr;

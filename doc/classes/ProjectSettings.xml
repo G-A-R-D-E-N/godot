@@ -4649,6 +4649,9 @@
 		<member name="rendering/textures/streaming/portable_compressed" type="bool" setter="" getter="" default="false">
 			If [code]true[/code] and [member rendering/textures/streaming/enabled] is on, VRAM-compressed [PortableCompressedTexture2D] resources with mipmaps that are loaded from their own file take part in texture streaming like [StreamedTexture2D].
 		</member>
+		<member name="rendering/textures/streaming/prefer_cut_outs" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the color textures of materials with alpha scissor or [code]discard[/code] are sharpened before other textures, and while they are visible they keep the detail they ask for until all other textures are as coarse as they may get. Coarse holes in leaves and fences are far more visible than a slightly softer wall, since their edges turn into steps that flicker while the camera moves. The memory budget does not change.
+		</member>
 		<member name="rendering/textures/streaming/sharpen_only_in_view" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], a texture whose resolution was reduced to stay within [member rendering/textures/streaming/memory_budget_mb] gets its resolution back only once it is visible again. If [code]false[/code], it can also get it back while it is not visible, whenever the budget has room for a moment, and lose it again shortly after.
 			[b]Note:[/b] This has no effect if [member rendering/textures/streaming/memory_budget_enabled] is [code]false[/code].
