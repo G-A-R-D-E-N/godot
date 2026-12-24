@@ -738,7 +738,7 @@ void TextureStreaming::_feedback_buffer_process(uint64_t p_ticks_msec) {
 		uint8_t cached_current_mip = state->current_mip.load(std::memory_order_relaxed);
 		if (cached_fit_mip < INVALID_MIP && cached_fit_mip >= selected_min_lod && cached_fit_mip <= selected_max_lod) {
 			initial_target = start_level(desired_mip, cached_fit_mip, msecs_since_request, holds_unseen);
-			initial_target = held_level(initial_target, cached_fit_mip, p_ticks_msec < state->held_until_msec);
+			initial_target = held_level(initial_target, cached_fit_mip, setting_hold_coarsened_level_msec > 0 && p_ticks_msec < state->held_until_msec);
 		} else if (cached_current_mip < INVALID_MIP) {
 			initial_target = MIN(desired_mip, cached_current_mip);
 		} else {
