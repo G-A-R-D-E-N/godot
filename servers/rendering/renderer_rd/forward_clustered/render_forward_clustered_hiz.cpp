@@ -275,7 +275,7 @@ void RenderForwardClustered::_note_normal_draw(const GeometryInstanceForwardClus
 	} else if (normal_shader && !_mesh_fits_cluster_draw(shader, mesh_storage->mesh_surface_get_format(p_surf->surface), multimesh)) {
 		reason = "mesh_data";
 	} else if (normal_shader && p_surf->material->cluster_bin == UINT32_MAX) {
-		reason = cluster_draw.free_bins.is_empty() && cluster_draw.bins.size() >= Table::MAX_MATERIALS ? "no_place_for_material" : "shader_waiting";
+		reason = cluster_draw.free_bins.is_empty() && cluster_draw.bins.size() >= Table::MAX_MATERIALS ? "no_place" : "shader_waiting";
 	} else {
 		reason = "no_room";
 	}

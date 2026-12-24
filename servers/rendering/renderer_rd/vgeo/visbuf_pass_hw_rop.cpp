@@ -425,7 +425,11 @@ bool VisbufPass::try_submit_surface(Placements &r_placements, const Transform3D 
 }
 
 bool VisbufPass::set_bin(uint32_t p_bin) {
-	if (!singleton || p_bin >= MAX_BINS) {
+	if (!singleton) {
+		return false;
+	}
+	if (p_bin >= MAX_BINS) {
+		WARN_PRINT_ONCE(vformat("All %d material places of the cluster pass are taken. Objects with further materials are drawn one by one, which is much slower.", MAX_BINS));
 		return false;
 	}
 	LocalVector<BinDrawGpu> &draws = singleton->pending_bin_draws;
