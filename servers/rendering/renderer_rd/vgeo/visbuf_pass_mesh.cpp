@@ -59,9 +59,10 @@ void VisbufPass::_init_mesh_shaders() {
 	modes.push_back("\n#define USE_INT64_ATOMIC\n");
 	modes.push_back("\n#define USE_HW_ROP\n");
 	modes.push_back("\n#define USE_HW_ROP\n#define USE_HW_ROP_OPAQUE\n");
-	mesh_vis_shader.initialize(modes, get_geometry_defines() + vformat("\n#define MESH_GROUP_SIZE %d\n", group_size));
-
 	const bool hw_rop = _use_hw_rop();
+	const bool lists_direct = hw_rop && is_mesh_lists_direct_enabled();
+	mesh_vis_shader.initialize(modes, get_geometry_defines() + vformat("\n#define MESH_GROUP_SIZE %d\n", group_size) + (lists_direct ? "\n#define USE_MESH_LISTS\n" : ""));
+
 	const int active = _active_variant();
 	for (int i = 0; i < modes.size(); i++) {
 		mesh_vis_shader.set_variant_enabled(i, i == active || (hw_rop && i == ATOMIC_VARIANT_MAX));
@@ -101,10 +102,13 @@ void VisbufPass::_init_mesh_shaders() {
 	}
 	mesh_draw_args_buffer = rd->storage_buffer_create(8u * HW_DRAW_STRIDE, {}, RD::STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT);
 	mesh_shaders_ready = mesh_draw_args_buffer.is_valid();
+	mesh_lists_ready = mesh_shaders_ready && lists_direct;
 }
 
 void VisbufPass::_free_mesh_shaders() {
 	mesh_shaders_ready = false;
+	mesh_lists_ready = false;
+	mesh_lists_used = false;
 	cached_mesh_args_set.reset();
 	for (int i = 0; i < 2; i++) {
 		cached_mesh_sets[i].reset();
@@ -186,8 +190,10 @@ bool VisbufPass::_rasterize_mesh(Ref<RenderSceneBuffersRD> p_render_buffers, RID
 		ERR_FAIL_V_MSG(false, "The mesh shader pipelines of the visibility pass could not be made. Clusters are drawn with vertex shaders.");
 	}
 
-	_sort_draw_lists(p_inputs, p_second_look);
-	_write_mesh_draw_args(p_second_look);
+	if (!mesh_lists_used) {
+		_sort_draw_lists(p_inputs, p_second_look);
+		_write_mesh_draw_args(p_second_look);
+	}
 
 	RD::DrawListID draw_list = RD::INVALID_ID;
 	if (hw_rop) {
@@ -206,7 +212,8 @@ bool VisbufPass::_rasterize_mesh(Ref<RenderSceneBuffersRD> p_render_buffers, RID
 	const uint32_t look = p_second_look ? 1u : 0u;
 	for (uint32_t kind = first_kind; kind < 4; kind++) {
 		const bool alpha = kind >= 2;
-		const HwVisPushConstant push_constant = _make_hw_vis_push_constant(p_frame.viewport_size, look * DRAW_LISTS + kind * DRAW_KIND_LISTS);
+		HwVisPushConstant push_constant = _make_hw_vis_push_constant(p_frame.viewport_size, look * DRAW_LISTS + kind * DRAW_KIND_LISTS);
+		push_constant.follows_first_look = mesh_lists_used && p_second_look ? 1u : 0u;
 		rd->draw_list_bind_render_pipeline(draw_list, pipelines[kind]);
 		rd->draw_list_bind_uniform_set(draw_list, alpha ? uniform_set : opaque_uniform_set, 0);
 		if (alpha) {

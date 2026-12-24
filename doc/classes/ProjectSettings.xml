@@ -3976,6 +3976,10 @@
 		<member name="rendering/occlusion/visbuf_look_again_after_nodes" type="bool" setter="" getter="" default="true">
 			If [code]true[/code], the second test of [member rendering/occlusion/visbuf_live_hiz] also covers clusters whose whole group was hidden in the previous frame.
 		</member>
+		<member name="rendering/occlusion/visbuf_mesh_lists_direct" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the culling steps of the cluster path write the lists the mesh shaders draw themselves, and three sorting steps per look are skipped. Needs [code]rendering/occlusion/visbuf_mesh_shaders[/code]. It has no effect while [code]rendering/occlusion/visbuf_near_first[/code] is on, or with [code]rendering/occlusion/visbuf_sw_raster[/code]. The same clusters are drawn either way.
+			[b]Note:[/b] This property is only read when the project starts.
+		</member>
 		<member name="rendering/occlusion/visbuf_mesh_shaders" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], clusters are drawn with mesh shaders on GPUs that support them. The picture is the same in both cases.
 			[b]Note:[/b] This property is only read when the project starts.
@@ -3985,6 +3989,10 @@
 		</member>
 		<member name="rendering/occlusion/visbuf_own_light_parts" type="int" setter="" getter="" default="127">
 			The parts of the lighting that are calculated if [member rendering/occlusion/cluster_draw_mode] is [b]Own Lighting[/b]. Leaving out a part is only meant for finding faults.
+		</member>
+		<member name="rendering/occlusion/visbuf_pack_small_batches" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the first culling step of the cluster path tests copies of several batches in one compute group when the batches hold few copies. Otherwise every batch takes a group of 64 threads of its own. The same clusters are drawn either way.
+			[b]Note:[/b] This property is only read when the project starts.
 		</member>
 		<member name="rendering/occlusion/visbuf_placement_tree" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], the objects of the cluster renderer are grouped, so the GPU can skip many hidden objects at once. Needs [member rendering/occlusion/visbuf_keep_surfaces].

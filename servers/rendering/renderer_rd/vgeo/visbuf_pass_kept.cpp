@@ -90,6 +90,12 @@ bool VisbufPass::keep_batches(KeptBatches &r_kept, uint32_t p_first_pending) {
 		r_kept.count++;
 		pass.changed_kept_batches.push_back(slot);
 		pass._count_kept_batch(pass.kept_batches[slot], true);
+		if (packs_small_batches()) {
+			if (pass.kept_order_places.size() <= slot) {
+				pass.kept_order_places.resize(slot + 1u);
+			}
+			pass.kept_order_places[slot] = pass._add_to_batch_order(slot, pass.kept_batches[slot].placement_count);
+		}
 		if (pass.placement_tree) {
 			pass._place_in_tree(slot);
 		}
@@ -107,6 +113,9 @@ void VisbufPass::release_batches(KeptBatches &r_kept) {
 		uint32_t slot = r_kept.first;
 		for (uint32_t i = 0; i < r_kept.count; i++) {
 			pass._count_kept_batch(pass.kept_batches[slot], false);
+			if (packs_small_batches()) {
+				pass._remove_from_batch_order(slot);
+			}
 			if (pass.placement_tree) {
 				pass.placement_tree->release(slot);
 			}
@@ -121,6 +130,7 @@ void VisbufPass::release_batches(KeptBatches &r_kept) {
 			pass.kept_next.clear();
 			pass.free_kept_batches.clear();
 			pass.changed_kept_batches.clear();
+			pass.kept_order_places.clear();
 			pass.kept_links.clear();
 			pass.kept_by_clusters.clear();
 			MaterialStorage::get_singleton()->visbuf_note_changes(false);
@@ -298,6 +308,68 @@ void VisbufPass::_cull_placement_tree(const SceneInputs &p_inputs, const FramePa
 	}
 }
 
+VisbufPass::BatchOrder &VisbufPass::_get_batch_order(uint32_t p_copies) {
+	uint32_t order = 0;
+	while (order < BATCH_ORDERS - 1u && p_copies > (1u << (order * BATCH_ORDER_COPY_BITS))) {
+		order++;
+	}
+	return batch_orders[order];
+}
+
+uint32_t VisbufPass::_add_to_batch_order(uint32_t p_batch, uint32_t p_copies) {
+	BatchOrder &order = _get_batch_order(p_copies);
+	const uint32_t place = order.batches.size();
+	order.batches.push_back(p_batch);
+	order.note_change(place);
+	return place;
+}
+
+void VisbufPass::_remove_from_batch_order(uint32_t p_slot) {
+	BatchOrder &order = _get_batch_order(kept_batches[p_slot].placement_count);
+	const uint32_t place = kept_order_places[p_slot];
+	const uint32_t last_slot = order.batches[order.batches.size() - 1u];
+	order.batches[place] = last_slot;
+	kept_order_places[last_slot] = place;
+	order.batches.resize(order.batches.size() - 1u);
+	order.note_change(place);
+}
+
+bool VisbufPass::_upload_batch_orders(uint32_t p_kept_end) {
+	uint32_t kept_counts[BATCH_ORDERS];
+	uint32_t most_kept = 0;
+	for (uint32_t i = 0; i < BATCH_ORDERS; i++) {
+		kept_counts[i] = batch_orders[i].batches.size();
+		most_kept = MAX(most_kept, kept_counts[i]);
+	}
+	const uint32_t last_capacity = batch_order_capacity;
+	if (!VisbufGeometryPool::ensure_gpu_buffer(batch_order_buffer, batch_order_capacity, most_kept + outside_batches.size() + pending_batches.size(), BATCH_ORDERS * sizeof(uint32_t), 32768u)) {
+		return false;
+	}
+	uint32_t batch = p_kept_end;
+	for (const SurfaceBatchGpu &outside : outside_batches) {
+		_add_to_batch_order(batch++, outside.placement_count);
+	}
+	for (const SurfaceBatchGpu &pending : pending_batches) {
+		_add_to_batch_order(batch++, pending.placement_count);
+	}
+	const bool lists_kept = draws_kept && !placement_tree_used;
+	for (uint32_t i = 0; i < BATCH_ORDERS; i++) {
+		BatchOrder &order = batch_orders[i];
+		const uint32_t skipped = lists_kept ? 0u : kept_counts[i];
+		order.first = i * batch_order_capacity + skipped;
+		order.count = order.batches.size() - skipped;
+		const uint32_t from = batch_order_capacity != last_capacity ? 0u : order.changed_from;
+		const uint32_t end = batch_order_capacity != last_capacity ? order.batches.size() : MIN(order.changed_end, order.batches.size());
+		if (from < end) {
+			RD::get_singleton()->buffer_update(batch_order_buffer, (i * batch_order_capacity + from) * uint32_t(sizeof(uint32_t)), (end - from) * uint32_t(sizeof(uint32_t)), order.batches.ptr() + from);
+		}
+		order.batches.resize(kept_counts[i]);
+		order.changed_from = UINT32_MAX;
+		order.changed_end = 0;
+	}
+	return true;
+}
+
 bool VisbufPass::_upload_batches() {
 	_prepare_placement_tree();
 	const uint32_t kept_end = kept_batches.size();
@@ -323,5 +395,5 @@ bool VisbufPass::_upload_batches() {
 	if (!pending_batches.is_empty()) {
 		rd->buffer_update(batches_buffer, pending_from * uint32_t(sizeof(SurfaceBatchGpu)), pending_batches.size() * uint32_t(sizeof(SurfaceBatchGpu)), pending_batches.ptr());
 	}
-	return true;
+	return !packs_small_batches() || _upload_batch_orders(kept_end);
 }

@@ -70,10 +70,26 @@ layout(set = 0, binding = 8, std140) uniform ClassifyViewUBO {
 	vec4 frustum[6];
 } hiz_ubo;
 
+#ifdef USE_MESH_LISTS
+layout(set = 0, binding = 10, std430) buffer MeshDispatchesBuffer {
+	SwDispatchIndirectCmd items[8];
+} mesh_dispatches;
+
+layout(set = 0, binding = 17, std430) writeonly buffer DrawSlotsBuffer {
+	uint items[];
+} draw_slots;
+#endif
+
 #ifndef STEP_CLUSTERS
 layout(set = 0, binding = 9, std430) readonly buffer SurfaceBatchesBuffer {
 	VisbufSurfaceBatch items[];
 } batches;
+#endif
+
+#if defined(STEP_OBJECTS) && defined(USE_PACKED_BATCHES)
+layout(set = 0, binding = 18, std430) readonly buffer BatchOrderBuffer {
+	uint items[];
+} batch_order;
 #endif
 
 #ifdef STEP_OBJECTS
@@ -122,7 +138,7 @@ layout(push_constant, std430) uniform Params {
 	uint max_clusters;
 	uint flags;
 	uint first_batch;
-	uint pad0;
+	uint copy_bits;
 	uint pad1;
 	uint pad2;
 } params;
@@ -133,6 +149,7 @@ layout(push_constant, std430) uniform Params {
 #define FLAG_SECOND_LOOK 16u
 #define FLAG_NEAR_FIRST 32u
 #define FLAG_TEST_CONES 64u
+#define FLAG_MESH_LISTS 128u
 #define FLAG_LISTED_COPIES 0x40000000u
 
 #define SW_MAX_EXTENT_PX 120.0
@@ -250,6 +267,19 @@ void vgeo_draw_cluster(VisbufClusterRef p_cref, MeshletDesc p_meshlet, vec3 p_ce
 #endif
 
 	uint kind = (p_cref.draw_flags & VGEO_DRAW_DOUBLE_SIDED) + ((params.flags & FLAG_SPLIT_ALPHA) != 0u ? needs_discard * 2u : 2u);
+#ifdef USE_MESH_LISTS
+	if ((params.flags & FLAG_MESH_LISTS) != 0u) {
+		uint counted = kind * VGEO_DRAW_KIND_LISTS + VGEO_DRAW_KIND_LISTS - 1u;
+		uint item = atomicAdd(draw_lists.draws[look * VGEO_DRAW_LISTS + counted].instance_count, 1u);
+		uint first = kind * params.max_clusters + (look == 1u ? draw_lists.draws[counted].instance_count : 0u);
+		draw_slots.items[first + item] = slot;
+		if ((item & 63u) == 0u) {
+			atomicAdd(mesh_dispatches.items[look * 4u + kind].y, 1u);
+		}
+		visible_clusters.clusters[slot] = p_cref;
+		return;
+	}
+#endif
 	uint distance_step = 0u;
 	if ((params.flags & FLAG_NEAR_FIRST) != 0u) {
 		float nearest = max(length(p_center - params.camera_pos.xyz) - p_radius, 1.0);
@@ -452,10 +482,22 @@ void main() {
 		}
 		return;
 	}
+#ifdef USE_PACKED_BATCHES
+	uint row = gl_GlobalInvocationID.x >> params.copy_bits;
+	uint copy_index = gl_GlobalInvocationID.x & ((1u << params.copy_bits) - 1u);
+	if (row >= params.batch_count) {
+		return;
+	}
+	uint batch = batch_order.items[params.first_batch + row];
+	if (copy_index < batches.items[batch].placement_count) {
+		vgeo_test_object(batch, batches.items[batch].placement_offset + copy_index);
+	}
+#else
 	uint row = gl_WorkGroupID.y * 64u + gl_WorkGroupID.x;
 	uint batch = params.first_batch + row;
 	if (row < params.batch_count && gl_LocalInvocationID.x < batches.items[batch].placement_count) {
 		vgeo_test_object(batch, batches.items[batch].placement_offset + gl_LocalInvocationID.x);
 	}
+#endif
 }
 #endif
