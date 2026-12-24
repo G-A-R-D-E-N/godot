@@ -439,7 +439,6 @@ private:
 	LocalVector<SurfaceBatchGpu> outside_batches;
 	uint32_t outside_from = UINT32_MAX;
 	HashSet<RID> changed_materials;
-	uint64_t kept_material_epoch = 0;
 	uint32_t kept_count = 0;
 	uint64_t kept_cluster_total = 0;
 	uint64_t kept_placement_total = 0;
