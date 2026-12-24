@@ -83,6 +83,9 @@ public:
 	static constexpr uint32_t BIN_SIZE_CLASSES = 4u;
 	static constexpr uint32_t BIN_TRIANGLE_STEP = 32u;
 	static constexpr uint32_t CLASSIFY_LISTED_COPIES = 1u << 30u;
+	static constexpr uint32_t BATCH_ORDERS = 4u;
+	static constexpr uint32_t BATCH_ORDER_COPY_BITS = 2u;
+	static_assert(1u << ((BATCH_ORDERS - 1u) * BATCH_ORDER_COPY_BITS) == BATCH_PLACEMENTS);
 
 	struct Placements {
 		uint32_t from = 0;
@@ -254,7 +257,7 @@ private:
 		uint32_t max_clusters;
 		uint32_t flags;
 		uint32_t first_batch;
-		uint32_t pad0;
+		uint32_t copy_bits;
 		uint32_t pad1;
 		uint32_t pad2;
 	};
@@ -487,6 +490,22 @@ private:
 	uint32_t pending_surface_count = 0;
 	uint64_t pending_cluster_total = 0;
 	uint64_t pending_least_drawn = 0;
+	struct BatchOrder {
+		LocalVector<uint32_t> batches;
+		uint32_t changed_from = UINT32_MAX;
+		uint32_t changed_end = 0;
+		uint32_t first = 0;
+		uint32_t count = 0;
+
+		void note_change(uint32_t p_place) {
+			changed_from = MIN(changed_from, p_place);
+			changed_end = MAX(changed_end, p_place + 1u);
+		}
+	};
+	BatchOrder batch_orders[BATCH_ORDERS];
+	LocalVector<uint32_t> kept_order_places;
+	RID batch_order_buffer;
+	uint32_t batch_order_capacity = 0;
 	LocalVector<SurfaceBatchGpu> kept_batches;
 	LocalVector<uint32_t> kept_next;
 	LocalVector<uint32_t> free_kept_batches;
@@ -586,6 +605,10 @@ private:
 	bool _update_placements(Placements &r_placements, const Transform3D &p_xform, RID p_multimesh);
 	bool _flush_placements();
 	bool _upload_batches();
+	BatchOrder &_get_batch_order(uint32_t p_copies);
+	uint32_t _add_to_batch_order(uint32_t p_batch, uint32_t p_copies);
+	void _remove_from_batch_order(uint32_t p_slot);
+	bool _upload_batch_orders(uint32_t p_kept_end);
 	void _count_kept_batch(const SurfaceBatchGpu &p_batch, bool p_added);
 	uint64_t _get_least_kept() const { return get_lod_error_px() > 0.0f ? kept_placement_total : kept_cluster_total; }
 	uint32_t _get_listed_batches() const { return pending_batches.size() + (draws_kept ? kept_count : 0u); }
@@ -630,6 +653,7 @@ public:
 	static bool looks_again_after_nodes();
 	static bool is_stats_enabled();
 	static bool is_placement_tree_enabled();
+	static bool packs_small_batches();
 	static bool is_compact_geometry_enabled();
 	static String get_geometry_defines();
 

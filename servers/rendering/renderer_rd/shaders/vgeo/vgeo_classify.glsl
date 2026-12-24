@@ -76,6 +76,12 @@ layout(set = 0, binding = 9, std430) readonly buffer SurfaceBatchesBuffer {
 } batches;
 #endif
 
+#if defined(STEP_OBJECTS) && defined(USE_PACKED_BATCHES)
+layout(set = 0, binding = 18, std430) readonly buffer BatchOrderBuffer {
+	uint items[];
+} batch_order;
+#endif
+
 #ifdef STEP_OBJECTS
 layout(set = 0, binding = 12, std430) buffer PiecesDispatchBuffer {
 	uint x;
@@ -122,7 +128,7 @@ layout(push_constant, std430) uniform Params {
 	uint max_clusters;
 	uint flags;
 	uint first_batch;
-	uint pad0;
+	uint copy_bits;
 	uint pad1;
 	uint pad2;
 } params;
@@ -452,10 +458,22 @@ void main() {
 		}
 		return;
 	}
+#ifdef USE_PACKED_BATCHES
+	uint row = gl_GlobalInvocationID.x >> params.copy_bits;
+	uint copy_index = gl_GlobalInvocationID.x & ((1u << params.copy_bits) - 1u);
+	if (row >= params.batch_count) {
+		return;
+	}
+	uint batch = batch_order.items[params.first_batch + row];
+	if (copy_index < batches.items[batch].placement_count) {
+		vgeo_test_object(batch, batches.items[batch].placement_offset + copy_index);
+	}
+#else
 	uint row = gl_WorkGroupID.y * 64u + gl_WorkGroupID.x;
 	uint batch = params.first_batch + row;
 	if (row < params.batch_count && gl_LocalInvocationID.x < batches.items[batch].placement_count) {
 		vgeo_test_object(batch, batches.items[batch].placement_offset + gl_LocalInvocationID.x);
 	}
+#endif
 }
 #endif
