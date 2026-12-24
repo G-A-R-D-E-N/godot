@@ -278,6 +278,10 @@ private:
 		float volume_haze[4];
 	};
 
+	struct OwnSurfaceUBO {
+		float glow[4];
+	};
+
 	struct MaterialResolvePushConstant {
 		uint32_t material_bucket;
 		uint32_t max_tiles_per_bucket;
@@ -347,6 +351,7 @@ private:
 	RID material_tile_list_buffer;
 	RID material_dispatch_indirect_buffer;
 	RID resolve_frame_ubo;
+	RID own_surface_ubo;
 	RID classify_hiz_ubo[2];
 	RID view_ubo;
 	RID pieces_buffer;
@@ -463,7 +468,7 @@ private:
 
 	struct CachedPassSet {
 		RID set;
-		RID keys[27];
+		RID keys[48];
 		uint32_t key_count = 0;
 
 		bool matches(const RID *p_keys, uint32_t p_count, RD *p_rd) const {
@@ -522,6 +527,7 @@ private:
 	uint32_t _get_listed_batches() const { return pending_batches.size() + (draws_kept ? kept_count : 0u); }
 	uint64_t _get_listed_clusters() const { return pending_cluster_total + (draws_kept ? kept_cluster_total : 0u); }
 	void _coarsen_when_crowded();
+	void _update_own_surface(float p_exposure_normalization);
 	static void _use_drawn_count(const Vector<uint8_t> &p_data);
 	void _run_classify_step(const SceneInputs &p_inputs, const FrameParams &p_frame, ClassifyStep p_step, bool p_second_look, const ClassifyPushConstant &p_push_constant);
 	void _place_in_tree(uint32_t p_slot);

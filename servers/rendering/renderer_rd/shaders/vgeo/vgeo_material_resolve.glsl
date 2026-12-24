@@ -143,6 +143,8 @@ layout(push_constant, std430) uniform Params {
 	uint pad2;
 } params;
 
+#include "vgeo_own_surface_inc.glsl"
+
 bool fetch_vis_payload(ivec2 p_pixel, out uint r_payload) {
 #ifdef USE_HW_ROP
 	uint raw = imageLoad(visbuf_payload_u32, p_pixel).r;
@@ -635,6 +637,7 @@ void main() {
 	bool no_sky_mirror = false;
 	bool engine_sky = false;
 	bool burley = false;
+	vec3 glow = vec3(0.0);
 
 	if (valid_px) {
 		VisbufPlacement placement = placements.items[cref.placement_index];
@@ -776,6 +779,10 @@ void main() {
 				}
 			}
 
+			if ((mat.extra_flags & 8u) != 0u) {
+				glow = own_glow(mat, cref.batch_index, scaled_uv, scaled_duv_dx, scaled_duv_dy);
+			}
+
 			vec3 to_cam = resolve_frame.camera_pos_exposure.xyz - world_pos;
 			float cam_dist_sq = dot(to_cam, to_cam);
 			float inv_cam_dist = inversesqrt(max(cam_dist_sq, 1e-12));
@@ -841,6 +848,7 @@ void main() {
 	vec3 shaded = shade_pbr_surface(surface, vec2(pixel) + 0.5);
 	vec4 haze = vec4(0.0, 0.0, 0.0, 1.0);
 	if (debug_view == 0u) {
+		shaded += glow;
 		haze = scene_haze((vec2(pixel) + 0.5) * resolve_frame.viewport_params.zw, world_pos, -view_dir, cam_dist);
 	}
 	shaded = shaded * haze.a + haze.rgb;

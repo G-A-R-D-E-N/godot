@@ -30,6 +30,8 @@
 
 #pragma once
 
+#include "core/math/color.h"
+#include "core/math/vector2.h"
 #include "core/templates/hash_map.h"
 #include "core/templates/local_vector.h"
 #include "core/templates/rid.h"
@@ -53,10 +55,15 @@ struct VisbufMaterialDescGpu {
 	uint32_t feedback_index;
 	float specular_ior_min;
 	float metalness_min;
-	uint32_t pad;
+	uint32_t emission_tex_index;
+	float emission_color[3];
+	float emission_min;
+	float emission_max;
+	uint32_t instance_params;
+	uint32_t pad[2];
 };
 
-static_assert(sizeof(VisbufMaterialDescGpu) == 112, "VisbufMaterialDescGpu must be 112 bytes for std430.");
+static_assert(sizeof(VisbufMaterialDescGpu) == 144, "VisbufMaterialDescGpu must be 144 bytes for std430.");
 
 class VisbufMaterialTable {
 public:
@@ -75,13 +82,17 @@ public:
 	static constexpr uint32_t MAT_EXTRA_HAS_SPEC_TEX = 1u << 0;
 	static constexpr uint32_t MAT_EXTRA_SPEC_PACKING_2 = 1u << 1;
 	static constexpr uint32_t MAT_EXTRA_USE_SPEC_WEIGHT_RANGE = 1u << 2;
+	static constexpr uint32_t MAT_EXTRA_GLOWS = 1u << 3;
 	static constexpr uint32_t MAT_EXTRA_ISOTROPIC_ALPHA = 1u << 4;
 	static constexpr uint32_t MAT_EXTRA_NO_SKY_MIRROR = 1u << 5;
 	static constexpr uint32_t MAT_EXTRA_SPECULAR_ADDS = 1u << 6;
 	static constexpr uint32_t MAT_EXTRA_ENGINE_SKY = 1u << 7;
 	static constexpr uint32_t MAT_EXTRA_BURLEY = 1u << 8;
 	static constexpr uint32_t MAT_EXTRA_VERTEX_ALPHA = 1u << 9;
+	static constexpr uint32_t MAT_EXTRA_HAS_EMISSION_TEX = 1u << 10;
 	static constexpr uint32_t MAT_EXTRA_NORMAL_SCALE_SHIFT = 16u;
+
+	static constexpr uint32_t LIGHT_PART_GLOW = 16u;
 
 	enum RejectReason {
 		REJECT_UNSUPPORTED,
@@ -129,6 +140,7 @@ private:
 	uint32_t reject_counts[REJECT_MAX] = {};
 	uint64_t last_material_epoch = 0;
 	uint64_t reclaim_epoch = 0;
+	uint32_t light_parts = 0;
 	bool material_epoch_changed = true;
 
 	struct TextureSource {
@@ -167,6 +179,7 @@ private:
 	uint64_t sampler_change_frame = 0;
 	static RID _get_rd_texture(RID p_texture, bool p_srgb);
 	uint32_t _register_texture(RID p_tex_rid, bool p_srgb);
+	bool _set_emission(VisbufMaterialDescGpu &r_desc, const Color &p_color, const Vector2 &p_strength, RID p_texture, RejectReason &r_reason);
 	bool _extract_material_desc(RID p_material_rid, VisbufMaterialDescGpu &r_desc, const ShaderTraits &p_traits, RejectReason &r_reason);
 	void _reject_material(RID p_material_rid, uint32_t p_version, bool p_depth_only, RejectReason p_reason);
 	void _mark_material_dirty(uint32_t p_id);

@@ -230,7 +230,12 @@ struct VisbufMaterialDesc {
 	uint feedback_index;
 	float specular_ior_min;
 	float metalness_min;
+	uint emission_tex_index;
+	vec4 emission_color_min;
+	float emission_max;
+	uint instance_params;
 	uint pad0;
+	uint pad1;
 };
 
 #define VGEO_MAX_TEXTURES 16384

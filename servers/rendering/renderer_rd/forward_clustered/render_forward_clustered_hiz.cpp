@@ -207,7 +207,7 @@ bool RenderForwardClustered::_try_submit_visbuf_surface(GeometryInstanceForwardC
 	const float eff_fade = p_inst->dithered_fade_cache ? p_fade_alpha : 1.0f;
 	const RID multimesh = (p_inst->base_flags & INSTANCE_DATA_FLAG_MULTIMESH) ? p_inst->data->base : RID();
 	uint32_t bin = 0;
-	uint32_t row = 0;
+	uint32_t row = uint32_t(p_inst->shader_uniforms_offset);
 	if (normal_shader) {
 		if (!_mesh_fits_cluster_draw(sd, p_mesh_storage->mesh_surface_get_format(p_surf->surface), multimesh)) {
 			return false;

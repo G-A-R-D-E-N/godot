@@ -339,6 +339,7 @@ void VisbufPass::initialize() {
 	_init_mesh_shaders();
 
 	resolve_frame_ubo = rd->uniform_buffer_create(sizeof(ResolveFrameUBO));
+	own_surface_ubo = rd->uniform_buffer_create(sizeof(OwnSurfaceUBO));
 	for (RID &ubo : classify_hiz_ubo) {
 		ubo = rd->uniform_buffer_create(sizeof(ClassifyHizUBO));
 	}
@@ -395,6 +396,7 @@ void VisbufPass::_free_work_buffers() {
 		&material_tile_list_buffer,
 		&material_dispatch_indirect_buffer,
 		&resolve_frame_ubo,
+		&own_surface_ubo,
 		&classify_hiz_ubo[0],
 		&classify_hiz_ubo[1],
 		&view_ubo,

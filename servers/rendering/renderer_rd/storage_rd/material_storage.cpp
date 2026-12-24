@@ -2058,6 +2058,14 @@ Variant MaterialStorage::global_shader_parameter_get_internal(const StringName &
 	return variable ? variable->value : Variant();
 }
 
+Variant MaterialStorage::global_shader_parameter_get_shown(const StringName &p_name) const {
+	const GlobalShaderUniforms::Variable *variable = global_shader_uniforms.variables.getptr(p_name);
+	if (!variable) {
+		return Variant();
+	}
+	return variable->override.get_type() != Variant::NIL ? variable->override : variable->value;
+}
+
 RSE::GlobalShaderParameterType MaterialStorage::global_shader_parameter_get_type_internal(const StringName &p_name) const {
 	if (!global_shader_uniforms.variables.has(p_name)) {
 		return RSE::GLOBAL_VAR_TYPE_MAX;
