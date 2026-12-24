@@ -4035,7 +4035,8 @@ void RenderingServer::init() {
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/lights_and_shadows/directional_shadow/added_redraw_interval_ms", PROPERTY_HINT_RANGE, "0,2000,1,suffix:ms"), 0);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/lights_and_shadows/directional_shadow/range_end_redraw_interval_ms", PROPERTY_HINT_RANGE, "-1,2000,1,suffix:ms"), -1);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/lights_and_shadows/directional_shadow/redraw_changed_tiles", PROPERTY_HINT_RANGE, "0,64,1"), 0);
-	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/lights_and_shadows/directional_shadow/redraw_spread_frames", PROPERTY_HINT_RANGE, "0,16,1"), 0);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/lights_and_shadows/directional_shadow/redraw_spread_frames", PROPERTY_HINT_RANGE, "0,64,1"), 0);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/lights_and_shadows/directional_shadow/redraw_spread_msec", PROPERTY_HINT_RANGE, "0,500,1,suffix:ms"), 0);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/limits/mesh/kept_surface_max_kb", PROPERTY_HINT_RANGE, "0,65536,1,suffix:KB"), 0);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/limits/mesh/kept_surfaces_budget_mb", PROPERTY_HINT_RANGE, "0,4096,1,suffix:MB"), 256);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/limits/time/background_free_budget_usec", PROPERTY_HINT_RANGE, "0,20000,1,suffix:us"), 0);

@@ -3726,6 +3726,9 @@
 		<member name="rendering/lights_and_shadows/directional_shadow/redraw_spread_frames" type="int" setter="" getter="" default="0">
 			If greater than [code]0[/code], a redraw of a cached directional shadow split is spread over this many frames. The new map is drawn next to the current one and takes its place once it is complete. If [code]0[/code], the whole split is redrawn in one frame.
 		</member>
+		<member name="rendering/lights_and_shadows/directional_shadow/redraw_spread_msec" type="int" setter="" getter="" default="0">
+			If greater than [code]0[/code], a redraw of a cached directional shadow split is spread over about this many milliseconds, but never over fewer frames than [member rendering/lights_and_shadows/directional_shadow/redraw_spread_frames] or more than 64 frames. This keeps the cost of a single frame low at high frame rates. Has no effect if [member rendering/lights_and_shadows/directional_shadow/redraw_spread_frames] is [code]0[/code].
+		</member>
 		<member name="rendering/lights_and_shadows/directional_shadow/size" type="int" setter="" getter="" default="4096">
 			The directional shadow's size in pixels. Higher values will result in sharper shadows, at the cost of performance. The value is rounded up to the nearest power of 2.
 		</member>

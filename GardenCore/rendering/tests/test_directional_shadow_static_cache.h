@@ -663,6 +663,28 @@ TEST_CASE("[ShadowCache] A change redraws only its own tiles, a new caster is ad
 	CHECK_FALSE(draw_frame(20.0));
 }
 
+TEST_CASE("[ShadowCache] A spread redraw takes more frames when frames are short and never fewer than the set number") {
+	DirectionalShadowSpreadRedraw spread;
+	CHECK(spread.get_slice_count(8, 60) == 8);
+	uint64_t now = 1000;
+	const auto run_frames = [&](uint64_t p_frame_usec) {
+		for (int i = 0; i < 100; i++) {
+			spread.note_frame(now);
+			now += p_frame_usec;
+		}
+	};
+	run_frames(2500);
+	CHECK(spread.get_slice_count(8, 60) == 24);
+	CHECK(spread.get_slice_count(8, 0) == 8);
+	run_frames(16000);
+	CHECK(spread.get_slice_count(8, 60) == 8);
+	run_frames(500);
+	CHECK(spread.get_slice_count(8, 60) == DirectionalShadowSpreadRedraw::MAX_SLICES);
+	now += 5000000;
+	spread.note_frame(now);
+	CHECK(spread.frame_usec <= DirectionalShadowSpreadRedraw::LONGEST_FRAME_USEC);
+}
+
 TEST_CASE("[ShadowCache] Skinned and particle instances without cached cascades do not invalidate static shadows") {
 	struct FakeScenario;
 	struct FakeInstance {

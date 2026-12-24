@@ -519,6 +519,26 @@ struct DirectionalShadowSpreadRedraw {
 	uint32_t id = 0;
 	uint64_t last_redraw_msec[8] = {};
 	int last_part = -1;
+	uint64_t last_frame_usec = 0;
+	uint64_t frame_usec = 0;
+
+	static constexpr int MAX_SLICES = 64;
+	static constexpr uint64_t LONGEST_FRAME_USEC = 100000;
+
+	void note_frame(uint64_t p_usec) {
+		if (last_frame_usec > 0 && p_usec > last_frame_usec) {
+			const uint64_t step = MIN(p_usec - last_frame_usec, LONGEST_FRAME_USEC);
+			frame_usec = frame_usec == 0 ? step : (frame_usec * 7 + step) / 8;
+		}
+		last_frame_usec = p_usec;
+	}
+
+	int get_slice_count(int p_frames, int p_msec) const {
+		if (p_msec <= 0 || frame_usec == 0) {
+			return p_frames;
+		}
+		return MAX(p_frames, int(MIN(uint64_t(p_msec) * 1000 / frame_usec, uint64_t(MAX_SLICES))));
+	}
 
 	void cancel(const StaticShadowInvalidationLog *p_log) {
 		cascade = -1;
@@ -900,6 +920,7 @@ struct DirectionalShadowLightCacheSession {
 	bool append_inserts = false;
 	mutable bool wants_spread = false;
 	int spread_frames = 0;
+	int spread_msec = 0;
 	int tiles_per_frame = 0;
 	mutable bool part_drawn = false;
 	uint32_t added_interval_ms = 0;
@@ -934,6 +955,7 @@ struct DirectionalShadowLightCacheSession {
 		caches = p_light->cascade_cache;
 		spread = &p_light->spread_redraw;
 		spread_frames = GLOBAL_GET_CACHED(int, "rendering/lights_and_shadows/directional_shadow/redraw_spread_frames");
+		spread_msec = GLOBAL_GET_CACHED(int, "rendering/lights_and_shadows/directional_shadow/redraw_spread_msec");
 		tiles_per_frame = GLOBAL_GET_CACHED(int, "rendering/lights_and_shadows/directional_shadow/redraw_changed_tiles");
 		append_inserts = GLOBAL_GET_CACHED(bool, "rendering/lights_and_shadows/directional_shadow/append_new_casters");
 		added_interval_ms = GLOBAL_GET_CACHED(uint32_t, "rendering/lights_and_shadows/directional_shadow/added_redraw_interval_ms");
@@ -951,6 +973,9 @@ struct DirectionalShadowLightCacheSession {
 	template <typename SpreadT>
 	void begin_frame(SpreadT &r_spread) {
 		r_spread.reset();
+		if (active && spread_msec > 0) {
+			spread->note_frame(OS::get_singleton()->get_ticks_usec());
+		}
 		if (!active || spread->cascade < 0) {
 			return;
 		}
@@ -1156,14 +1181,14 @@ struct DirectionalShadowLightCacheSession {
 		store_cascade(spread->cache, p_rec, p_cascade);
 		spread->cascade = p_rec.split_idx;
 		spread->slice = 0;
-		spread->slice_count = spread_frames;
+		spread->slice_count = spread->get_slice_count(spread_frames, spread_msec);
 		spread->last_redraw_msec[p_rec.split_idx & 7] = OS::get_singleton()->get_ticks_msec();
 		last_spread_id = last_spread_id == UINT32_MAX ? 1 : last_spread_id + 1;
 		spread->id = last_spread_id;
 		invalidation->active_spread_id = spread->id;
 		wants_spread = false;
 		if (unlikely(log_redraws())) {
-			print_line(vformat("[GARDEN_SUN_REDRAW] cascade=%d reason=%s over_frames=%d", p_rec.split_idx, miss_reason, spread_frames));
+			print_line(vformat("[GARDEN_SUN_REDRAW] cascade=%d reason=%s over_frames=%d", p_rec.split_idx, miss_reason, spread->slice_count));
 		}
 	}
 
