@@ -68,7 +68,7 @@ vec4 custom3_attrib = vec4(0.0);
 uvec4 bone_attrib = uvec4(0u);
 vec4 weight_attrib = vec4(0.0);
 
-layout(location = 14) out flat uint cluster_front_interp;
+layout(location = 14) out flat uint cluster_mirrored_interp;
 #else
 
 // Always contains vertex position in XYZ, can contain tangent angle in W.
@@ -834,17 +834,13 @@ void main() {
 	MeshletDesc meshlet = cluster_meshlets.items[cluster.meshlet_index];
 	uint triangle_index = uint(gl_VertexIndex) / 3u;
 	uint corner = uint(gl_VertexIndex) % 3u;
-	bool back_copy = triangle_index >= meshlet.triangle_count;
-	if (back_copy) {
-		triangle_index -= meshlet.triangle_count;
-		if (triangle_index >= meshlet.triangle_count || (cluster.draw_flags & VGEO_DRAW_DOUBLE_SIDED) == 0u) {
-			gl_Position = vec4(-2.0, -2.0, 0.0, 1.0);
-			return;
-		}
+	if (triangle_index >= meshlet.triangle_count) {
+		gl_Position = vec4(-2.0, -2.0, 0.0, 1.0);
+		return;
 	}
 	VisbufPlacement placement = cluster_placements.items[cluster.placement_index];
-	bool flip_winding = back_copy != vgeo_is_mirrored(placement);
-	if (flip_winding && corner > 0u) {
+	bool mirrored = vgeo_is_mirrored(placement);
+	if (mirrored && corner > 0u) {
 		corner = 3u - corner;
 	}
 	uint byte_offset = meshlet.triangle_offset + triangle_index * 3u + corner;
@@ -853,7 +849,7 @@ void main() {
 
 	uint instance_index = cluster.instance_row;
 	instance_index_interp = instance_index;
-	cluster_front_interp = flip_winding ? 0u : 1u;
+	cluster_mirrored_interp = mirrored ? 1u : 0u;
 
 	color_attrib = unpackUnorm4x8(resident.color_rgba8);
 	uv_attrib = resident.uv;
@@ -1012,9 +1008,9 @@ void main() {
 
 #ifdef CLUSTER_DRAW
 #define discard
-#define SURFACE_FACES_CAMERA (cluster_front_interp != 0u)
+#define SURFACE_FACES_CAMERA (gl_FrontFacing != (cluster_mirrored_interp != 0u))
 layout(early_fragment_tests) in;
-layout(location = 14) in flat uint cluster_front_interp;
+layout(location = 14) in flat uint cluster_mirrored_interp;
 #else
 #define SURFACE_FACES_CAMERA gl_FrontFacing
 #endif

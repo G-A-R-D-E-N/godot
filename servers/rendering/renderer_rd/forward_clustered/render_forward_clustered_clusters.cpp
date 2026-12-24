@@ -221,7 +221,7 @@ static RID _get_cluster_pipeline(SceneShaderForwardClustered::ShaderData *p_shad
 	p_shader->get_vertex_input_mask(p_version, p_flags, false);
 	SceneShaderForwardClustered::ShaderData::PipelineKey key;
 	key.vertex_format_id = RD::INVALID_ID;
-	key.cull_mode = RD::POLYGON_CULL_BACK;
+	key.cull_mode = p_shader->cull_mode == RSE::CULL_MODE_DISABLED ? RD::POLYGON_CULL_DISABLED : RD::POLYGON_CULL_BACK;
 	key.primitive_type = RSE::PRIMITIVE_TRIANGLES;
 	key.version = p_version;
 	key.color_pass_flags = p_flags;
@@ -266,7 +266,7 @@ uint32_t RenderForwardClustered::_get_cluster_bin(const GeometryInstanceSurfaceD
 	}
 	LocalVector<uint32_t> &free_bins = cluster_draw.free_bins;
 	const uint32_t bin = free_bins.is_empty() ? cluster_draw.bins.size() : free_bins[free_bins.size() - 1];
-	if (!RendererRD::VisbufPass::set_bin(bin, p_surf->shader->cull_mode == RSE::CULL_MODE_DISABLED)) {
+	if (!RendererRD::VisbufPass::set_bin(bin)) {
 		return UINT32_MAX;
 	}
 	if (free_bins.is_empty()) {
@@ -311,7 +311,7 @@ void RenderForwardClustered::_use_kept_bins() {
 	for (uint32_t i = 0; i < cluster_draw.bins.size(); i++) {
 		ClusterDraw::Bin &bin = cluster_draw.bins[i];
 		if (bin.kept_surfaces > 0) {
-			RendererRD::VisbufPass::set_bin(i, bin.shader->cull_mode == RSE::CULL_MODE_DISABLED);
+			RendererRD::VisbufPass::set_bin(i);
 			_use_cluster_bin(i);
 		}
 	}

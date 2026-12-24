@@ -937,7 +937,7 @@ uint32_t RenderForwardClustered::_setup_environment(const RenderDataRD *p_render
 	if (GLOBAL_GET_CACHED(bool, "rendering/lights_and_shadows/skip_unlit_surfaces")) {
 		scene_state.ubo.shading_flags |= SceneState::SHADING_FLAGS_SKIP_UNLIT_SURFACES;
 	}
-	if (GLOBAL_GET_CACHED(bool, "rendering/lights_and_shadows/directional_shadow/blend_only_existing_splits")) {
+	if (GLOBAL_GET_CACHED(bool, "rendering/lights_and_shadows/directional_shadow/blend_only_existing_splits") || GLOBAL_GET_CACHED(float, "rendering/lights_and_shadows/directional_shadow/split_blend_part") > 0.1f) {
 		scene_state.ubo.shading_flags |= SceneState::SHADING_FLAGS_BLEND_ONLY_EXISTING_SPLITS;
 	}
 	if (GLOBAL_GET_CACHED(bool, "rendering/environment/fog/avoid_unneeded_lookups")) {

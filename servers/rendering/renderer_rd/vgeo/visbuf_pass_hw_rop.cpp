@@ -354,7 +354,7 @@ bool VisbufPass::try_submit_surface(Placements &r_placements, const Transform3D 
 	return true;
 }
 
-bool VisbufPass::set_bin(uint32_t p_bin, bool p_double_sided) {
+bool VisbufPass::set_bin(uint32_t p_bin) {
 	if (!singleton || p_bin >= MAX_BINS) {
 		return false;
 	}
@@ -363,7 +363,7 @@ bool VisbufPass::set_bin(uint32_t p_bin, bool p_double_sided) {
 		draws.resize_initialized((p_bin + 1u) * BIN_SIZE_CLASSES);
 	}
 	for (uint32_t size_class = 0; size_class < BIN_SIZE_CLASSES; size_class++) {
-		draws[p_bin * BIN_SIZE_CLASSES + size_class] = { (size_class + 1u) * BIN_TRIANGLE_STEP * (p_double_sided ? 6u : 3u), 0u, 0u, 0u };
+		draws[p_bin * BIN_SIZE_CLASSES + size_class] = { (size_class + 1u) * BIN_TRIANGLE_STEP * 3u, 0u, 0u, 0u };
 	}
 	return true;
 }

@@ -538,7 +538,7 @@ public:
 	static bool draws_kept_batches() { return has_kept_batches() && singleton->draws_kept; }
 	static void find_changed_kept_materials(LocalVector<uint32_t> &r_materials);
 	static bool uses_material(const KeptBatches &p_kept, const LocalVector<uint32_t> &p_materials);
-	static bool set_bin(uint32_t p_bin, bool p_double_sided);
+	static bool set_bin(uint32_t p_bin);
 	static RID get_bin_draw_set(RID p_shader, uint32_t p_set, RID p_instance_rows);
 	static void draw_bin(RD::DrawListID p_draw_list, uint32_t p_bin);
 	static uint64_t get_live_material_epoch();

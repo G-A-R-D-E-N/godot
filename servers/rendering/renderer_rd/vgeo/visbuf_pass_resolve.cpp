@@ -594,7 +594,7 @@ void VisbufPass::execute_resolve_pass(RenderDataRD *p_render_data, Ref<RenderSce
 			ubo.sun_filter[0] = filter.radius;
 			ubo.sun_filter[1] = float(scene_render->directional_soft_shadow_samples_get());
 			ubo.sun_filter[2] = p_render_data->scene_data->taa_frame_count;
-			ubo.sun_filter[3] = float((filter.blend_splits ? 1u : 0u) | (GLOBAL_GET_CACHED(bool, "rendering/lights_and_shadows/directional_shadow/blend_only_existing_splits") ? 2u : 0u) | (filter.fade_by_distance ? 4u : 0u));
+			ubo.sun_filter[3] = float((filter.blend_splits ? 1u : 0u) | (GLOBAL_GET_CACHED(bool, "rendering/lights_and_shadows/directional_shadow/blend_only_existing_splits") || GLOBAL_GET_CACHED(float, "rendering/lights_and_shadows/directional_shadow/split_blend_part") > 0.1f ? 2u : 0u) | (filter.fade_by_distance ? 4u : 0u));
 			ubo.sun_view_dir[3] = filter.split_blend_start;
 			ubo.sun_filter_pixel[0] = p_render_data->scene_data->directional_shadow_pixel_size.x;
 			ubo.sun_filter_pixel[1] = p_render_data->scene_data->directional_shadow_pixel_size.y;
