@@ -45,6 +45,7 @@
 #include "servers/rendering/renderer_rd/storage_rd/particles_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
+#include "servers/rendering/renderer_rd/vgeo/visbuf_seen_depth.h"
 #include "servers/rendering/renderer_rd/vgeo/visbuf_shadow_view.h"
 #include "servers/rendering/rendering_device.h"
 #include "servers/rendering/rendering_server_default.h"
@@ -6998,6 +6999,7 @@ RenderForwardClustered::~RenderForwardClustered() {
 		ss_effects = nullptr;
 	}
 	RendererRD::VisbufShadowView::shutdown_singleton();
+	RendererRD::VisbufSeenDepth::shutdown_singleton();
 	RendererRD::VisbufPass::shutdown_singleton();
 
 #ifdef MODULE_GARDENCORE_ENABLED

@@ -4055,6 +4055,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF("rendering/occlusion/visbuf_live_hiz", false);
 	GLOBAL_DEF("rendering/occlusion/visbuf_hiz_without_copy", false);
 	GLOBAL_DEF("rendering/occlusion/cluster_skip_materials_out_of_view", true);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/occlusion/last_depth_hides", PROPERTY_HINT_FLAGS, "Objects,Lamps"), 0);
 	GLOBAL_DEF("rendering/occlusion/visbuf_shadows", false);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/occlusion/visbuf_shadow_error_texels", PROPERTY_HINT_RANGE, "0,4,0.05"), 0.0);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/occlusion/visbuf_debug_view", PROPERTY_HINT_ENUM, "Disabled,Clusters,Triangles,Detail Steps"), 0);

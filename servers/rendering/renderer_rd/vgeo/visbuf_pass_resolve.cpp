@@ -39,6 +39,7 @@
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 #include "servers/rendering/renderer_rd/vgeo/visbuf_geometry_pool.h"
+#include "servers/rendering/renderer_rd/vgeo/visbuf_seen_depth.h"
 #include "servers/rendering/rendering_server_globals.h"
 #include "servers/rendering/storage/utilities.h"
 
@@ -568,6 +569,7 @@ void VisbufPass::finish_depth_pass(RenderDataRD *p_render_data, Ref<RenderSceneB
 			singleton->pyramid_view_proj = frame.view_proj;
 			p_render_buffers->set_hiz_prev_view_proj(0, p_render_data->scene_data->view_projection[0] * Projection(p_render_data->scene_data->cam_transform.affine_inverse()));
 			_use_pyramid(p_render_buffers, frame.view_proj, frame);
+			VisbufSeenDepth::record(p_render_data, p_render_buffers, frame.hiz_texture, frame.hiz_mipmaps, singleton->nearest_hiz_sampler);
 		} else {
 			frame.hiz_mipmaps = 0;
 		}

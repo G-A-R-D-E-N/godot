@@ -1387,6 +1387,7 @@ public:
 		uint32_t cull_threads = 1;
 		bool skips_cluster_list = false;
 		bool passes_over_kept = false;
+		uint32_t last_depth_types = 0;
 	};
 
 	void _scene_cull_threaded(uint32_t p_thread, CullData *cull_data);

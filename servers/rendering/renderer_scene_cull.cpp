@@ -38,6 +38,7 @@
 #include "core/object/callable_mp.h"
 #include "core/object/worker_thread_pool.h"
 #include "core/os/os.h"
+#include "servers/rendering/renderer_scene_seen_depth.h"
 #include "servers/rendering/rendering_light_culler.h"
 #include "servers/rendering/rendering_server.h"
 #include "servers/rendering/rendering_server_default.h"
@@ -3397,6 +3398,15 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 	uint32_t max_lights_total = scene_render->get_max_lights_total();
 
 	const bool has_occlusion = cull_data.occlusion_buffer != nullptr;
+	const uint32_t last_depth_types = cull_data.last_depth_types;
+	uint32_t last_depth_asked = 0;
+	uint32_t last_depth_hidden = 0;
+	const auto hidden_by_last_depth = [&](const real_t p_bounds[6]) {
+		const bool hidden = RendererSceneSeenDepth::shared.hides(p_bounds);
+		last_depth_asked++;
+		last_depth_hidden += hidden;
+		return hidden;
+	};
 	Transform3D inv_cam_transform;
 	float z_near = 0.0f;
 	bool is_orthogonal = false;
@@ -3465,6 +3475,7 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 #define VIS_PARENT_CHECK (_visibility_parent_check(cull_data, idata))
 #define VIS_CHECK (visibility_check < 0 ? (visibility_check = (visibility_flags != InstanceData::FLAG_VISIBILITY_DEPENDENCY_NEEDS_CHECK || (VIS_RANGE_CHECK && VIS_PARENT_CHECK))) : visibility_check)
 #define OCCLUSION_CULLED (has_occlusion && (idata.flags & InstanceData::FLAG_IGNORE_OCCLUSION_CULLING) == 0 && cull_data.occlusion_buffer->is_occluded(scenario->instance_aabbs[i].bounds, cull_data.cam_transform.origin, inv_cam_transform, *cull_data.camera_matrix, z_near, is_orthogonal, idata.occlusion_timeout))
+#define HIDDEN_BY_LAST_DEPTH ((last_depth_types & (1u << (idata.flags & InstanceData::FLAG_BASE_TYPE_MASK))) != 0 && (idata.flags & InstanceData::FLAG_IGNORE_OCCLUSION_CULLING) == 0 && hidden_by_last_depth(scenario->instance_aabbs[i].bounds))
 
 		if (!HIDDEN_BY_VISIBILITY_CHECKS) {
 			if (has_ray_scene && !(idata.flags & InstanceData::FLAG_RAY_SCENE_EXCLUDE) && LAYER_CHECK) {
@@ -3480,7 +3491,7 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 				}
 			}
 
-			if (!(idata.flags & skipped_in_camera) && InstanceData::draws_in_camera(idata.flags) && ((LAYER_CHECK && IN_FRUSTUM(cull_state->frustum) && VIS_CHECK && !OCCLUSION_CULLED) || (idata.flags & InstanceData::FLAG_IGNORE_ALL_CULLING))) {
+			if (!(idata.flags & skipped_in_camera) && InstanceData::draws_in_camera(idata.flags) && ((LAYER_CHECK && IN_FRUSTUM(cull_state->frustum) && VIS_CHECK && !OCCLUSION_CULLED && !HIDDEN_BY_LAST_DEPTH) || (idata.flags & InstanceData::FLAG_IGNORE_ALL_CULLING))) {
 				uint32_t base_type = idata.flags & InstanceData::FLAG_BASE_TYPE_MASK;
 				if (base_type == RSE::INSTANCE_LIGHT) {
 					cull_result.lights.push_back(idata.instance);
@@ -3896,6 +3907,7 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 #undef VIS_PARENT_CHECK
 #undef VIS_CHECK
 #undef OCCLUSION_CULLED
+#undef HIDDEN_BY_LAST_DEPTH
 
 		for (uint32_t j = 0; j < sdfgi_region_count; j++) {
 			if (scenario->instance_aabbs[i].in_aabb(cull_state->sdfgi.region_aabb[j])) {
@@ -3926,6 +3938,9 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 		if (kept_skip != KeptCullBlocks::SKIP_NONE && (idata.flags & InstanceData::FLAG_IN_CLUSTER_LIST)) {
 			kept_cull.learn(i, InstanceData::casts_raster_shadow(idata.flags), idata.flags & (InstanceData::FLAG_DYNAMIC_SHADOW_CASTER | InstanceData::FLAG_ALWAYS_DYNAMIC_SHADOW));
 		}
+	}
+	if (last_depth_asked > 0) {
+		RendererSceneSeenDepth::shared.count(last_depth_asked, last_depth_hidden);
 	}
 }
 
@@ -4075,6 +4090,10 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 		cull_data.render_reflection_probe = render_reflection_probe;
 		cull_data.occlusion_buffer = RendererSceneOcclusionCull::get_singleton()->buffer_get_ptr(p_viewport);
 		cull_data.camera_matrix = &p_camera_data->main_projection;
+		const int last_depth_hides = GLOBAL_GET_CACHED(int, "rendering/occlusion/last_depth_hides");
+		if (last_depth_hides != 0 && render_reflection_probe == nullptr && p_render_buffers.is_valid() && RendererSceneSeenDepth::shared.prepare(p_render_buffers->get_instance_id(), p_camera_data->main_transform, p_camera_data->main_projection, RSG::rasterizer->get_frame_number(), OS::get_singleton()->get_ticks_usec())) {
+			cull_data.last_depth_types = ((last_depth_hides & RendererSceneSeenDepth::KIND_OBJECTS) ? uint32_t(RSE::INSTANCE_GEOMETRY_MASK) | (1u << RSE::INSTANCE_DECAL) : 0u) | ((last_depth_hides & RendererSceneSeenDepth::KIND_LAMPS) ? 1u << RSE::INSTANCE_LIGHT : 0u);
+		}
 		cull_data.visibility_viewport_mask = scenario->viewport_visibility_masks.has(p_viewport) ? scenario->viewport_visibility_masks[p_viewport] : 0;
 		cull_data.visibility_range_scale = p_camera_data->visibility_range_scale;
 		const float change_fade_seconds = dithered_instance_fade && cull_data.visibility_viewport_mask != 0 && render_reflection_probe == nullptr ? GLOBAL_GET_CACHED(float, "rendering/visibility/range_change_fade_seconds") : 0.0f;
