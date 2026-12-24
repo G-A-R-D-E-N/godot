@@ -56,6 +56,15 @@ class TextureStreaming : public Object {
 	static constexpr uint8_t MAX_FAILED_RELOADS = 3;
 
 public:
+	static constexpr uint64_t IN_VIEW_MSEC = 500;
+	_FORCE_INLINE_ static constexpr uint32_t rank_unseen(uint64_t p_inactivity_msec) {
+		uint32_t rank = 0;
+		for (uint64_t steps = p_inactivity_msec / IN_VIEW_MSEC; steps > 0; steps >>= 1) {
+			rank++;
+		}
+		return rank;
+	}
+
 	static constexpr uint8_t MIN_LOD_LEVEL = 0;
 	static constexpr uint8_t MAX_LOD_LEVEL = 13;
 
@@ -492,8 +501,10 @@ private:
 			}
 
 			// Priority 2: Among same category, prefer longer inactivity
-			if (p_a->inactivity_msec != p_b->inactivity_msec) {
-				return p_a->inactivity_msec < p_b->inactivity_msec; // Inverted
+			const uint32_t a_unseen = rank_unseen(p_a->inactivity_msec);
+			const uint32_t b_unseen = rank_unseen(p_b->inactivity_msec);
+			if (a_unseen != b_unseen) {
+				return a_unseen < b_unseen;
 			}
 
 			// Priority 3: Among equally inactive, prefer larger memory footprint
@@ -518,7 +529,6 @@ private:
 
 		bool operator<(const ReloadRequest &p_other) const { return rank != p_other.rank ? rank > p_other.rank : state < p_other.state; }
 	};
-	static constexpr uint64_t IN_VIEW_MSEC = 500;
 	LocalVector<ReloadRequest> new_reloads;
 	BinaryMutex reload_order_mutex;
 	LocalVector<ReloadRequest> reload_order;
