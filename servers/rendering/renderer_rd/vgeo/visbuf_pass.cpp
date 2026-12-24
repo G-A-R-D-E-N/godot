@@ -798,8 +798,8 @@ void VisbufPass::_use_drawn_count(const Vector<uint8_t> &p_data) {
 	}
 	const uint32_t wanted = *reinterpret_cast<const uint32_t *>(p_data.ptr());
 	float &scale = singleton->crowd_error_scale;
-	if (wanted > MAX_LIVE_CLUSTERS / 10u * 9u) {
-		scale = MIN(scale * MAX(1.25f, float(wanted) / float(MAX_LIVE_CLUSTERS)), 64.0f);
+	if (wanted > MAX_LIVE_CLUSTERS / 4u * 3u) {
+		scale = MIN(scale * MAX(1.05f, float(wanted) / float(MAX_LIVE_CLUSTERS)), 64.0f);
 		print_line(vformat("[GARDEN_VGEO_CROWDED] wanted=%d limit=%d error_scale=%.2f", wanted, MAX_LIVE_CLUSTERS, scale));
 	} else if (wanted < MAX_LIVE_CLUSTERS / 2u) {
 		scale = MAX(scale * 0.95f, 1.0f);
@@ -809,7 +809,7 @@ void VisbufPass::_use_drawn_count(const Vector<uint8_t> &p_data) {
 void VisbufPass::_coarsen_when_crowded() {
 	const bool may_crowd = _get_listed_clusters() > MAX_LIVE_CLUSTERS && get_lod_error_px() > 0.0f;
 	if (!may_crowd) {
-		crowd_error_scale = 1.0f;
+		crowd_error_scale = MAX(crowd_error_scale * 0.99f, 1.0f);
 	} else if ((crowd_check_frame++ % 4u) == 0u) {
 		RD::get_singleton()->buffer_get_data_async(hw_draw_count_buffer, callable_mp_static(&VisbufPass::_use_drawn_count), 4 * sizeof(uint32_t), sizeof(uint32_t));
 	}

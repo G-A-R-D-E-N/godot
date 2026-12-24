@@ -4043,7 +4043,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF("rendering/occlusion/visbuf_draw_surfaces", true);
 	GLOBAL_DEF("rendering/occlusion/visbuf_keep_surfaces", true);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/occlusion/visbuf_lod_error_px", PROPERTY_HINT_RANGE, "0,64,0.1"), 0.0);
-	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/occlusion/visbuf_equal_depth_step", PROPERTY_HINT_RANGE, "0,10,0.1"), 1.2);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/occlusion/visbuf_equal_depth_step", PROPERTY_HINT_RANGE, "0,10,0.1"), 2.4);
 	GLOBAL_DEF("rendering/occlusion/visbuf_live_hiz", false);
 	GLOBAL_DEF("rendering/occlusion/cluster_skip_materials_out_of_view", true);
 	GLOBAL_DEF("rendering/occlusion/visbuf_shadows", false);
@@ -4055,7 +4055,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF("rendering/occlusion/visbuf_trees_before_pipelines", true);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/occlusion/cluster_change_wait_msec", PROPERTY_HINT_RANGE, "0,60000,1,or_greater,suffix:ms"), 10000);
 	GLOBAL_DEF("rendering/occlusion/visbuf_tree_pack", "");
-	GLOBAL_DEF("rendering/occlusion/visbuf_tree_pack_names_root", "res://Converted");
+	GLOBAL_DEF("rendering/occlusion/visbuf_tree_pack_names_root", "");
 	GLOBAL_DEF("rendering/occlusion/visbuf_lock_open_edges", true);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/occlusion/visbuf_pool_limit_mb", PROPERTY_HINT_RANGE, "64,4096,64"), 512);
 	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/occlusion/visbuf_pool_start_mb", PROPERTY_HINT_RANGE, "0,4096,16"), 0);

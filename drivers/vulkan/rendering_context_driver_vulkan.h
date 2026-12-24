@@ -38,8 +38,8 @@
 
 #if defined(DEBUG_ENABLED)
 #define VK_TRACK_DRIVER_MEMORY
-#define VK_TRACK_DEVICE_MEMORY
 #endif
+#define VK_TRACK_DEVICE_MEMORY
 
 #include <drivers/vulkan/godot_vulkan.h>
 

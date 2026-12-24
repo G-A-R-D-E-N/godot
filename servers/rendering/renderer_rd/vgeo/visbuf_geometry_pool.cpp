@@ -162,7 +162,7 @@ VisbufGeometryPool::VisbufGeometryPool() {
 			memdelete(tree_pack);
 			tree_pack = nullptr;
 		}
-		print_line(vformat("[GARDEN_VGEO_PACK] sets=%d", tree_pack ? tree_pack->get_set_count() : 0u));
+		print_verbose(vformat("[GARDEN_VGEO_PACK] sets=%d", tree_pack ? tree_pack->get_set_count() : 0u));
 	}
 }
 
@@ -199,11 +199,13 @@ String VisbufGeometryPool::describe_open_jobs() {
 }
 
 void VisbufGeometryPool::cleanup() {
-	print_line("[GARDEN_VGEO_JOBS] At the end: " + describe_open_jobs());
-	print_line(vformat("[GARDEN_VGEO_POOL] At the end: used_mb=%.1f taken_mb=%.1f vertices_mb=%.1f of %.1f triangles_mb=%.1f of %.1f clusters_mb=%.1f of %.1f", get_used_bytes() / 1048576.0, get_gpu_bytes() / 1048576.0,
-			vertex_ranges.get_used() * double(sizeof(VisbufPackedVertexGpu)) / 1048576.0, gpu_vertex_capacity * double(sizeof(VisbufPackedVertexGpu)) / 1048576.0,
-			triangle_ranges.get_used() / 1048576.0, gpu_tri_byte_capacity / 1048576.0,
-			meshlet_ranges.get_used() * double(sizeof(VisbufMeshletDescGpu)) / 1048576.0, gpu_meshlet_capacity * double(sizeof(VisbufMeshletDescGpu)) / 1048576.0));
+	if (OS::get_singleton()->has_environment("OPENCW_VISBUF_STATS")) {
+		print_line("[GARDEN_VGEO_JOBS] At the end: " + describe_open_jobs());
+		print_line(vformat("[GARDEN_VGEO_POOL] At the end: used_mb=%.1f taken_mb=%.1f vertices_mb=%.1f of %.1f triangles_mb=%.1f of %.1f clusters_mb=%.1f of %.1f", get_used_bytes() / 1048576.0, get_gpu_bytes() / 1048576.0,
+				vertex_ranges.get_used() * double(sizeof(VisbufPackedVertexGpu)) / 1048576.0, gpu_vertex_capacity * double(sizeof(VisbufPackedVertexGpu)) / 1048576.0,
+				triangle_ranges.get_used() / 1048576.0, gpu_tri_byte_capacity / 1048576.0,
+				meshlet_ranges.get_used() * double(sizeof(VisbufMeshletDescGpu)) / 1048576.0, gpu_meshlet_capacity * double(sizeof(VisbufMeshletDescGpu)) / 1048576.0));
+	}
 	shutting_down.store(true, std::memory_order_release);
 	LocalVector<AsyncBuildJob *> jobs_to_wait;
 	{

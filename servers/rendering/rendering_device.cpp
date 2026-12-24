@@ -10004,7 +10004,7 @@ Error RenderingDevice::initialize(RenderingContextDriver *p_context, DisplayServ
 		Vector<uint8_t> cache_data = _load_pipeline_cache();
 		const uint64_t cache_read = OS::get_singleton()->get_ticks_usec();
 		pipeline_cache_enabled = driver->pipeline_cache_create(cache_data);
-		print_line(vformat("[GARDEN_PIPE_FILE] loaded bytes=%d read_ms=%.1f create_ms=%.1f", (int64_t)cache_data.size(), (cache_read - cache_start) / 1000.0, (OS::get_singleton()->get_ticks_usec() - cache_read) / 1000.0));
+		print_verbose(vformat("[GARDEN_PIPE_FILE] loaded bytes=%d read_ms=%.1f create_ms=%.1f", (int64_t)cache_data.size(), (cache_read - cache_start) / 1000.0, (OS::get_singleton()->get_ticks_usec() - cache_read) / 1000.0));
 		if (pipeline_cache_enabled) {
 			pipeline_cache_size = driver->pipeline_cache_query_size();
 			print_verbose(vformat("Startup PSO cache (%.1f MiB)", pipeline_cache_size / (1024.0f * 1024.0f)));
@@ -10203,7 +10203,7 @@ bool RenderingDevice::_save_pipeline_cache_file() {
 		return false;
 	}
 	print_verbose(vformat("Updated PSO cache (%.1f MiB)", cache_blob.size() / (1024.0f * 1024.0f)));
-	print_line(vformat("[GARDEN_PIPE_FILE] saved bytes=%d collect_ms=%.1f write_ms=%.1f apart=%d", (int64_t)cache_blob.size(), (cache_serialized - cache_start) / 1000.0, (OS::get_singleton()->get_ticks_usec() - cache_serialized) / 1000.0, int64_t(pipeline_cache_new_apart)));
+	print_verbose(vformat("[GARDEN_PIPE_FILE] saved bytes=%d collect_ms=%.1f write_ms=%.1f apart=%d", (int64_t)cache_blob.size(), (cache_serialized - cache_start) / 1000.0, (OS::get_singleton()->get_ticks_usec() - cache_serialized) / 1000.0, int64_t(pipeline_cache_new_apart)));
 	return true;
 }
 

@@ -2276,6 +2276,21 @@ void TextureStorage::texture_set_detect_roughness_callback(RID p_texture, Render
 	tex->detect_roughness_callback = p_callback;
 }
 
+void TextureStorage::print_plain_textures() {
+	struct ByBytes {
+		bool operator()(const RenderingServerTypes::TextureInfo &p_a, const RenderingServerTypes::TextureInfo &p_b) const { return p_a.bytes > p_b.bytes; }
+	};
+	List<RenderingServerTypes::TextureInfo> infos;
+	texture_debug_usage(&infos);
+	infos.sort_custom<ByBytes>();
+	uint32_t printed = 0;
+	for (const RenderingServerTypes::TextureInfo &info : infos) {
+		if (info.format < Image::FORMAT_DXT1 && info.bytes >= 1048576 && printed++ < 80) {
+			print_line(vformat("[GARDEN_PLAIN_TEXTURE] mb=%.1f %dx%dx%d %s '%s'", info.bytes / 1048576.0, info.width, info.height, info.depth, Image::get_format_name(info.format), info.path));
+		}
+	}
+}
+
 void TextureStorage::texture_debug_usage(List<RenderingServerTypes::TextureInfo> *r_info) {
 	for (const RID &rid : texture_owner.get_owned_list()) {
 		Texture *t = texture_owner.get_or_null(rid);

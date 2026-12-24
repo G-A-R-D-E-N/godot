@@ -2411,7 +2411,7 @@ bool OS_Windows::keep_frame_cores_free(int p_cores, bool p_all_threads) {
 	frame_cores_all = process_mask;
 	frame_cores_kept = kept;
 	set_thread_off_frame_cores(false);
-	print_line(vformat("[GARDEN_FRAME_CORES] cores=%d kept=0x%x of 0x%x, other threads on %d", (int64_t)cores.size(), (int64_t)kept, (int64_t)process_mask, sets_left));
+	print_verbose(vformat("[GARDEN_FRAME_CORES] cores=%d kept=0x%x of 0x%x, other threads on %d", (int64_t)cores.size(), (int64_t)kept, (int64_t)process_mask, sets_left));
 	return true;
 }
 

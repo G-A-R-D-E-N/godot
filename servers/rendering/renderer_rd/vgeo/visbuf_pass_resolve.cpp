@@ -130,6 +130,7 @@ void VisbufPass::resolve_materials(Ref<RenderSceneBuffersRD> p_render_buffers, c
 	const int active = _active_variant();
 	RID shader = material_resolve_shader.version_get_shader(material_resolve_version, active);
 	if (!material_table.flush_and_prepare(shader)) {
+		WARN_PRINT_ONCE("The material table was not ready after the cluster depth was drawn. The clusters stay unlit in this picture.");
 		return;
 	}
 
@@ -170,6 +171,7 @@ void VisbufPass::resolve_materials(Ref<RenderSceneBuffersRD> p_render_buffers, c
 		water_mask = TextureStorage::get_singleton()->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_BLACK);
 	}
 	if (nr_tex.is_null() || vel_tex.is_null() || alb_tex.is_null()) {
+		WARN_PRINT_ONCE("A picture buffer was missing after the cluster depth was drawn. The clusters stay unlit in this picture.");
 		return;
 	}
 	RID feedback_buffer = material_table.get_feedback_buffer();
@@ -224,6 +226,7 @@ void VisbufPass::resolve_materials(Ref<RenderSceneBuffersRD> p_render_buffers, c
 		cloud_tex = TextureStorage::get_singleton()->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_WHITE);
 	}
 	if (sh_atlas.is_null() || shadow_sampler.is_null() || clamp_linear_sampler.is_null() || sh_buf.is_null() || rad_tex.is_null() || fs_tex[0].is_null() || cloud_tex.is_null() || live_dfg_texture.is_null() || live_aerial_texture.is_null() || live_volume_texture.is_null()) {
+		WARN_PRINT_ONCE("A light texture was missing after the cluster depth was drawn. The clusters stay unlit in this picture.");
 		return;
 	}
 

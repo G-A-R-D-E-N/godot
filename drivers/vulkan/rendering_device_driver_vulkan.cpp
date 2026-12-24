@@ -7742,6 +7742,16 @@ uint64_t RenderingDeviceDriverVulkan::get_total_memory_used() {
 			static uint32_t s_table_count = 0;
 			if (s_table_count++ % 10 == 0) {
 				vma_print_memory_table(allocator, vma_reserve_pools.device_pool, vma_reserve_pools.mappable_pool);
+				String owners;
+				for (uint32_t i = 0; i < context_driver->get_tracked_object_type_count(); i++) {
+					const uint64_t bytes = context_driver->get_device_memory_by_object_type(i);
+					if (bytes >= 1048576u) {
+						owners += vformat(" %s=%.1f(%d)", context_driver->get_tracked_object_name(i), double(bytes) / 1048576.0, context_driver->get_device_allocs_by_object_type(i));
+					}
+				}
+				if (!owners.is_empty()) {
+					print_line(vformat("[GARDEN_DRIVER_MEMORY] total_mb=%.1f%s", double(context_driver->get_device_total_memory()) / 1048576.0, owners));
+				}
 			}
 		}
 	}

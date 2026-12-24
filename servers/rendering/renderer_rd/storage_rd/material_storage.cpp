@@ -2632,7 +2632,7 @@ void MaterialStorage::_update_queued_materials() {
 	while (SelfList<Material> *E = copy.first()) {
 		Material *material = E->self();
 		copy.remove(E);
-		set_log.updates++;
+		set_log.updates += log_sets ? 1 : 0;
 		bool uniforms_changed = false;
 
 		if (material->data) {

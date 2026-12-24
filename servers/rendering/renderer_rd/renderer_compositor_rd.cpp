@@ -145,6 +145,12 @@ void RendererCompositorRD::begin_frame(double frame_step) {
 
 	canvas->set_time(time);
 	scene->set_time(time, frame_step);
+	static const bool prints_textures = OS::get_singleton()->get_environment("OPENCW_VMA_STATS") == "1";
+	static uint64_t next_print_usec = 30000000u;
+	if (unlikely(prints_textures) && OS::get_singleton()->get_ticks_usec() >= next_print_usec) {
+		next_print_usec = OS::get_singleton()->get_ticks_usec() + 60000000u;
+		texture_storage->print_plain_textures();
+	}
 }
 
 void RendererCompositorRD::end_frame(bool p_present) {
