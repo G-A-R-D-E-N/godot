@@ -96,6 +96,8 @@ void VisbufPass::resolve_materials(Ref<RenderSceneBuffersRD> p_render_buffers, c
 	} else {
 		alb_tex = dummy_rgba8_tex;
 	}
+	const RID added_mirror_tex = p_targets.added_mirror_texture.is_valid() ? p_targets.added_mirror_texture : p_targets.color_texture;
+	const RID mirror_weight_tex = p_targets.mirror_weight_texture.is_valid() ? p_targets.mirror_weight_texture : dummy_rgba8_tex;
 	if (p_targets.separate_specular || p_targets.clear_alpha) {
 		output_flags |= 16u;
 	}
@@ -184,7 +186,7 @@ void VisbufPass::resolve_materials(Ref<RenderSceneBuffersRD> p_render_buffers, c
 	const RID vis_tex_a = p_render_buffers->get_texture(RB_SCOPE_VISBUF, _use_hw_rop() ? RB_VISBUF_PAYLOAD32 : (use_int64_atomics ? RB_VISBUF_64 : RB_VISBUF_DEPTH32));
 	const RID vis_tex_b = single_vis_tex ? RID() : p_render_buffers->get_texture(RB_SCOPE_VISBUF, RB_VISBUF_PAYLOAD32);
 	const RID instance_params_buffer = MaterialStorage::get_singleton()->global_shader_uniforms_get_storage_buffer();
-	LocalVector<RID> r_keys = { vis_tex_a, vis_tex_b, p_inputs.visible_clusters_buffer, p_inputs.meshlet_desc_buffer, p_inputs.placements_buffer, p_inputs.resident_vertex_buffer, p_inputs.packed_triangles_buffer, p_inputs.material_table_buffer, p_targets.color_texture, nr_tex, vel_tex, alb_tex, sh_atlas, sh_buf, rad_tex, fs_buf, fs_tex[0], fs_tex[1], fs_tex[2], fs_tex[3], cloud_tex, live_dfg_texture, live_aerial_texture, live_volume_texture, feedback_buffer, water_mask, instance_params_buffer, p_inputs.batches_buffer, own_surface_textures[0], own_surface_textures[1], own_surface_textures[2], own_surface_textures[3] };
+	LocalVector<RID> r_keys = { vis_tex_a, vis_tex_b, p_inputs.visible_clusters_buffer, p_inputs.meshlet_desc_buffer, p_inputs.placements_buffer, p_inputs.resident_vertex_buffer, p_inputs.packed_triangles_buffer, p_inputs.material_table_buffer, p_targets.color_texture, nr_tex, vel_tex, alb_tex, added_mirror_tex, mirror_weight_tex, sh_atlas, sh_buf, rad_tex, fs_buf, fs_tex[0], fs_tex[1], fs_tex[2], fs_tex[3], cloud_tex, live_dfg_texture, live_aerial_texture, live_volume_texture, feedback_buffer, water_mask, instance_params_buffer, p_inputs.batches_buffer, own_surface_textures[0], own_surface_textures[1], own_surface_textures[2], own_surface_textures[3] };
 	for (const RD::Uniform &uniform : live_own_light.uniforms) {
 		for (uint32_t i = 0; i < uniform.get_id_count(); i++) {
 			r_keys.push_back(uniform.get_id(i));
@@ -234,6 +236,8 @@ void VisbufPass::resolve_materials(Ref<RenderSceneBuffersRD> p_render_buffers, c
 			uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 1, vis_tex_b));
 		}
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 30, own_light_ubo));
+		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 55, added_mirror_tex));
+		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 56, mirror_weight_tex));
 		for (const RD::Uniform &uniform : live_own_light.uniforms) {
 			uniforms.push_back(uniform);
 		}
@@ -622,6 +626,14 @@ void VisbufPass::execute_resolve_pass(RenderDataRD *p_render_data, Ref<RenderSce
 	targets.velocity_texture = p_velocity_texture;
 	targets.separate_specular = p_separate_specular;
 	targets.clear_alpha = p_clear_alpha;
+	if (p_own_light.output_flags & OWN_LIGHT_MIRROR_INPUTS) {
+		const BitField<RD::TextureUsageBits> usage = RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_CAN_COPY_TO_BIT;
+		targets.added_mirror_texture = p_render_buffers->create_texture(RB_SCOPE_VISBUF_MIRROR, RB_VISBUF_ADDED_MIRROR, RD::DATA_FORMAT_R16G16B16A16_SFLOAT, usage, RD::TEXTURE_SAMPLES_1, Size2i(0, 0), 1, 1);
+		targets.mirror_weight_texture = p_render_buffers->create_texture(RB_SCOPE_VISBUF_MIRROR, RB_VISBUF_MIRROR_WEIGHT, RD::DATA_FORMAT_R8G8B8A8_UNORM, usage, RD::TEXTURE_SAMPLES_1, Size2i(0, 0), 1, 1);
+		RD::get_singleton()->texture_clear(targets.mirror_weight_texture, Color(0, 0, 0, 0), 0, 1, 0, 1);
+	} else if (!(p_own_light.output_flags & OWN_LIGHT_NORMALS_ONLY) && p_render_buffers->has_texture(RB_SCOPE_VISBUF_MIRROR, RB_VISBUF_MIRROR_WEIGHT)) {
+		p_render_buffers->clear_context(RB_SCOPE_VISBUF_MIRROR);
+	}
 
 	RD *rd = RD::get_singleton();
 	rd->draw_command_begin_label("VGeo VisBuf Live Resolve");
@@ -632,6 +644,50 @@ void VisbufPass::execute_resolve_pass(RenderDataRD *p_render_data, Ref<RenderSce
 	if (!normals_only) {
 		singleton->_log_telemetry(singleton->live_frame_params.viewport_size);
 	}
+}
+
+void VisbufPass::add_screen_mirror(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_color_texture, RID p_mirror, RID p_mirror_levels, RID p_exposure_texture, float p_ss_exposure, bool p_resolves) {
+	struct MirrorAddPushConstant {
+		int32_t size[2];
+		float mirror_level_bias;
+		float exposure;
+		float ss_exposure;
+		uint32_t resolves;
+		uint32_t pad[2];
+	};
+	if (!singleton || !singleton->live_depth_ready || p_mirror.is_null() || !p_render_buffers->has_texture(RB_SCOPE_VISBUF_MIRROR, RB_VISBUF_MIRROR_WEIGHT)) {
+		return;
+	}
+	RD *rd = RD::get_singleton();
+	const RID shader = singleton->mirror_add_shader.version_get_shader(singleton->mirror_add_version, 0);
+	ERR_FAIL_COND(singleton->mirror_add_pipeline.is_null());
+
+	const Size2i size = p_render_buffers->get_internal_size();
+	MirrorAddPushConstant push_constant = {};
+	push_constant.size[0] = size.width;
+	push_constant.size[1] = size.height;
+	push_constant.mirror_level_bias = p_render_buffers->get_sampler_mipmap_bias();
+	push_constant.exposure = singleton->live_frame_params.exposure;
+	push_constant.ss_exposure = p_ss_exposure;
+	push_constant.resolves = p_resolves ? 1u : 0u;
+
+	RD::Uniform u_color(RD::UNIFORM_TYPE_IMAGE, 0, p_color_texture);
+	RD::Uniform u_added(RD::UNIFORM_TYPE_TEXTURE, 1, p_render_buffers->get_texture(RB_SCOPE_VISBUF_MIRROR, RB_VISBUF_ADDED_MIRROR));
+	RD::Uniform u_weight(RD::UNIFORM_TYPE_TEXTURE, 2, p_render_buffers->get_texture(RB_SCOPE_VISBUF_MIRROR, RB_VISBUF_MIRROR_WEIGHT));
+	RD::Uniform u_mirror(RD::UNIFORM_TYPE_TEXTURE, 3, p_mirror);
+	RD::Uniform u_levels(RD::UNIFORM_TYPE_TEXTURE, 4, p_mirror_levels);
+	RD::Uniform u_exposure(RD::UNIFORM_TYPE_TEXTURE, 5, p_exposure_texture);
+	RD::Uniform u_sampler(RD::UNIFORM_TYPE_SAMPLER, 6, singleton->clamp_linear_sampler);
+
+	RENDER_TIMESTAMP("VisBuf Mirror Add");
+	rd->draw_command_begin_label("VisBuf Mirror Add");
+	RD::ComputeListID compute_list = rd->compute_list_begin();
+	rd->compute_list_bind_compute_pipeline(compute_list, singleton->mirror_add_pipeline);
+	rd->compute_list_bind_uniform_set(compute_list, UniformSetCacheRD::get_singleton()->get_cache(shader, 0, u_color, u_added, u_weight, u_mirror, u_levels, u_exposure, u_sampler), 0);
+	rd->compute_list_set_push_constant(compute_list, &push_constant, sizeof(push_constant));
+	rd->compute_list_dispatch_threads(compute_list, size.width, size.height, 1);
+	rd->compute_list_end();
+	rd->draw_command_end_label();
 }
 
 void VisbufPass::shutdown_singleton() {

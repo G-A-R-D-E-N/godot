@@ -511,7 +511,8 @@ vec3 shade_pbr_surface(ShadedSurface p, vec2 p_frag_coord) {
 	}
 	vec3 ambient = (ambient_light * open_share + bounced.rgb) * ambient_weight;
 	const bool has_screen_mirror = has_switch(OWN_LIGHT_SCREEN_MIRROR);
-	if ((resolve_frame.mirror_light.w > 0.5 || probe_mirror.a > 0.0 || has_screen_mirror) && (!p.no_sky_mirror || has_decal)) {
+	const bool gives_mirror = has_switch(OWN_LIGHT_MIRROR_INPUTS);
+	if ((resolve_frame.mirror_light.w > 0.5 || probe_mirror.a > 0.0 || has_screen_mirror || gives_mirror) && (!p.no_sky_mirror || has_decal)) {
 		vec3 refl = reflect(-v, n);
 		refl = mix(refl, n, p.filtered_roughness * p.filtered_roughness);
 		float horizon = min(1.0 + dot(refl, (params.output_flags & 64u) != 0u ? p.geo_normal : n), 1.0);
@@ -547,6 +548,11 @@ vec3 shade_pbr_surface(ShadedSurface p, vec2 p_frag_coord) {
 			vec4 on_screen = own_screen_mirror(p.filtered_roughness, p_frag_coord);
 			own_hidden_mirror = mirrored * on_screen.a - on_screen.rgb * open_weight;
 			ambient -= own_hidden_mirror;
+		}
+		if (gives_mirror) {
+			own_added_mirror = mirrored;
+			own_mirror_weight = open_weight;
+			own_mirror_strength = own_screen_mirror_strength(p.filtered_roughness);
 		}
 	}
 	return (direct + ambient) * resolve_frame.camera_pos_exposure.w;
@@ -980,9 +986,15 @@ void main() {
 		imageStore(out_mirror_source, pixel, vec4(shaded + own_hidden_mirror, -own_vertex.z));
 	}
 	shaded = shaded * haze.a + haze.rgb;
+	const bool gives_mirror = has_switch(OWN_LIGHT_MIRROR_INPUTS);
+	const bool in_front = !gives_mirror || own_is_visible(pixel, resolve_frame.view_proj * vec4(world_pos, 1.0));
+	if (gives_mirror && in_front && own_mirror_strength > 0.0) {
+		imageStore(out_added_mirror, pixel, vec4(own_added_mirror * (resolve_frame.camera_pos_exposure.w * haze.a), 0.0));
+		imageStore(out_mirror_weight, pixel, vec4(sqrt(clamp(own_mirror_weight * haze.a, vec3(0.0), vec3(1.0))), max(own_mirror_strength, 1.0 / 255.0)));
+	}
 	imageStore(out_color, pixel, vec4(shaded, (params.output_flags & 16u) != 0u ? 0.0 : 1.0));
 
-	if ((params.output_flags & 1u) != 0u) {
+	if ((params.output_flags & 1u) != 0u && in_front) {
 		vec3 view_nrm = normalize(mat3(resolve_frame.view_matrix) * world_normal);
 		imageStore(out_normal_roughness, pixel, vec4(view_nrm * 0.5 + 0.5, roughness * (127.0 / 255.0)));
 	}

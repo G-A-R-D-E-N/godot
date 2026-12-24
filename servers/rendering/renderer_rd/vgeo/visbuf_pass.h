@@ -43,6 +43,7 @@
 #include "servers/rendering/renderer_rd/shaders/vgeo/vgeo_material_resolve.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/vgeo/vgeo_mesh_args.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/vgeo/vgeo_mesh_vis.glsl.gen.h"
+#include "servers/rendering/renderer_rd/shaders/vgeo/vgeo_mirror_add.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/vgeo/vgeo_sw_raster.glsl.gen.h"
 #include "servers/rendering/renderer_rd/storage_rd/render_data_rd.h"
 #include "servers/rendering/renderer_rd/storage_rd/render_scene_buffers_rd.h"
@@ -57,6 +58,9 @@
 #define RB_VISBUF_NORMAL_ROUGHNESS SNAME("visbuf_normal_roughness")
 #define RB_VISBUF_VELOCITY SNAME("visbuf_velocity")
 #define RB_VISBUF_ALBEDO SNAME("visbuf_albedo")
+#define RB_SCOPE_VISBUF_MIRROR SNAME("rb_visbuf_mirror")
+#define RB_VISBUF_ADDED_MIRROR SNAME("added_mirror")
+#define RB_VISBUF_MIRROR_WEIGHT SNAME("mirror_weight")
 
 namespace RendererRD {
 
@@ -140,6 +144,8 @@ public:
 		RID normal_roughness_texture;
 		RID velocity_texture;
 		RID albedo_texture;
+		RID added_mirror_texture;
+		RID mirror_weight_texture;
 		RID depth_framebuffer;
 		bool separate_specular = false;
 		bool clear_alpha = false;
@@ -179,6 +185,7 @@ public:
 		OWN_LIGHT_MIRROR_SOURCE = 1 << 25,
 		OWN_LIGHT_SKIP_COVERED = 1 << 26,
 		OWN_LIGHT_FULL_HIGHLIGHTS = 1 << 27,
+		OWN_LIGHT_MIRROR_INPUTS = 1 << 28,
 	};
 
 	struct OwnLightUBO {
@@ -378,12 +385,16 @@ private:
 	RID depth_export_version;
 	PipelineCacheRD depth_export_pipelines[ATOMIC_VARIANT_MAX];
 
+	VgeoMirrorAddShaderRD mirror_add_shader;
+	RID mirror_add_version;
+	RID mirror_add_pipeline;
+
 	VgeoMaterialResolveShaderRD material_resolve_shader;
 	RID material_resolve_version;
 	RID material_resolve_pipelines[ATOMIC_VARIANT_MAX];
 
 	static constexpr uint32_t RESOLVE_DEBUG_VIEW_BITS = 3u << 8;
-	static constexpr uint32_t RESOLVE_VARIANT_SWITCHES = OWN_LIGHT_DECALS | OWN_LIGHT_PROBES | OWN_LIGHT_NORMALS_ONLY | OWN_LIGHT_BOUNCE | OWN_LIGHT_WEATHER | OWN_LIGHT_SCREEN_MIRROR | OWN_LIGHT_BOUNCE_SOURCE | OWN_LIGHT_MIRROR_SOURCE | RESOLVE_DEBUG_VIEW_BITS;
+	static constexpr uint32_t RESOLVE_VARIANT_SWITCHES = OWN_LIGHT_DECALS | OWN_LIGHT_PROBES | OWN_LIGHT_NORMALS_ONLY | OWN_LIGHT_BOUNCE | OWN_LIGHT_WEATHER | OWN_LIGHT_SCREEN_MIRROR | OWN_LIGHT_BOUNCE_SOURCE | OWN_LIGHT_MIRROR_SOURCE | OWN_LIGHT_MIRROR_INPUTS | RESOLVE_DEBUG_VIEW_BITS;
 	struct ResolveVariantKey {
 		RID shader;
 		uint32_t switches = 0;
@@ -707,6 +718,7 @@ public:
 	};
 
 	static void execute_resolve_pass(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_render_buffers, RID p_color_texture, RID p_normal_roughness_texture, RID p_velocity_texture, RID p_sky_sh_buffer, RID p_radiance_texture, RID p_dfg_texture, const HazeInputs &p_haze, const OwnLightInputs &p_own_light, bool p_separate_specular = false, bool p_clear_alpha = false);
+	static void add_screen_mirror(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_color_texture, RID p_mirror, RID p_mirror_levels, RID p_exposure_texture, float p_ss_exposure, bool p_resolves);
 	static void shutdown_singleton();
 };
 

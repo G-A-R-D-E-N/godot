@@ -249,6 +249,12 @@ void VisbufPass::_init_compute_shaders() {
 	}
 	material_resolve_pipelines[active] = rd->compute_pipeline_create(material_resolve_shader.version_get_shader(material_resolve_version, active));
 	material_resolve_variants.set_creation_object_and_function(this, &VisbufPass::_create_resolve_variant);
+
+	Vector<String> mirror_modes;
+	mirror_modes.push_back("\n");
+	mirror_add_shader.initialize(mirror_modes);
+	mirror_add_version = mirror_add_shader.version_create();
+	mirror_add_pipeline = rd->compute_pipeline_create(mirror_add_shader.version_get_shader(mirror_add_version, 0));
 }
 
 void VisbufPass::_create_resolve_variant(ResolveVariantKey p_key) {
@@ -562,6 +568,11 @@ void VisbufPass::cleanup() {
 	if (depth_export_version.is_valid()) {
 		depth_export_shader.version_free(depth_export_version);
 		depth_export_version = RID();
+	}
+	if (mirror_add_version.is_valid()) {
+		mirror_add_shader.version_free(mirror_add_version);
+		mirror_add_version = RID();
+		mirror_add_pipeline = RID();
 	}
 	material_resolve_variants.clear_pipelines();
 	if (material_resolve_version.is_valid()) {

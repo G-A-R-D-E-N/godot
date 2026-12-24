@@ -467,6 +467,10 @@ void RenderForwardClustered::_fill_own_light_inputs(const RenderDataRD *p_render
 		r_inputs.output_flags |= Pass::OWN_LIGHT_SKIP_COVERED;
 		scene_depth = p_rb->get_depth_texture();
 	}
+	if (!p_normals_only && cluster_draw.gives_mirror) {
+		r_inputs.output_flags |= Pass::OWN_LIGHT_MIRROR_INPUTS;
+		scene_depth = p_rb->get_depth_texture();
+	}
 	if (GLOBAL_GET_CACHED(bool, "rendering/occlusion/visbuf_full_highlights")) {
 		r_inputs.output_flags |= Pass::OWN_LIGHT_FULL_HIGHLIGHTS;
 	}
@@ -489,7 +493,7 @@ void RenderForwardClustered::_fill_own_light_inputs(const RenderDataRD *p_render
 			bounced = bounced_light;
 		}
 		const uint32_t mirror_flags = SCREEN_SPACE_EFFECTS_FLAGS_USE_SSR | SCREEN_SPACE_EFFECTS_FLAGS_REFLECT_SSR;
-		const RID mirrored_light = (ubo.ss_effects_flags & mirror_flags) == mirror_flags ? ss_effects->ssr_get_output(p_rb, rb_data->ss_effects_data.ssr) : RID();
+		const RID mirrored_light = !cluster_draw.gives_mirror && (ubo.ss_effects_flags & mirror_flags) == mirror_flags ? ss_effects->ssr_get_output(p_rb, rb_data->ss_effects_data.ssr) : RID();
 		if (mirrored_light.is_valid()) {
 			r_inputs.output_flags |= Pass::OWN_LIGHT_SCREEN_MIRROR;
 			screen_mirror = mirrored_light;
@@ -559,6 +563,37 @@ void RenderForwardClustered::_write_visbuf_normals(RenderDataRD *p_render_data, 
 	RendererRD::VisbufPass::OwnLightInputs own_light;
 	_fill_own_light_inputs(p_render_data, p_rb, p_uniform_buffer_index, true, own_light);
 	RendererRD::VisbufPass::execute_resolve_pass(p_render_data, p_rb, p_rb->get_internal_texture(0), p_rb_data->get_normal_roughness(0), RID(), default_sky_sh_buffer, RID(), dfg_lut.texture, RendererRD::VisbufPass::HazeInputs(), own_light);
+}
+
+bool RenderForwardClustered::_clusters_can_give_mirror(const RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_rb) const {
+	return GLOBAL_GET_CACHED(bool, "rendering/occlusion/visbuf_mirror_inputs") &&
+			cluster_draw.mode == CLUSTERS_RESOLVE &&
+			get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_DISABLED &&
+			!p_rb->get_history_cut() &&
+			(scene_state.ubo.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_REFLECT_SSR) &&
+			GLOBAL_GET_CACHED(int, "rendering/environment/screen_space_reflection/backend") != 1 &&
+			(GLOBAL_GET_CACHED(uint32_t, "rendering/occlusion/visbuf_own_light_parts") & RendererRD::VisbufPass::OWN_LIGHT_PART_SCREEN) &&
+			p_rb->get_view_count() == 1 &&
+			(!environment_get_ssao_enabled(p_render_data->environment) || !_ssao_needs_normals(p_render_data->scene_data->view_projection[0]));
+}
+
+void RenderForwardClustered::_prepare_late_mirror(Ref<RenderSceneBuffersRD> p_rb, Ref<RenderBufferDataForwardClustered> p_rb_data) {
+	if (!p_rb->has_texture(RB_SCOPE_BOUNCE_SOURCE, RB_SOURCE) && !p_rb->has_texture(RB_SCOPE_REFLECTION_SOURCE, RB_SOURCE)) {
+		ss_effects->allocate_last_frame_buffer(p_rb, false, true);
+	}
+	ss_effects->ssr_allocate_buffers(p_rb, p_rb_data->ss_effects_data.ssr, p_rb->get_base_data_format());
+}
+
+void RenderForwardClustered::_draw_late_mirror(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_rb, Ref<RenderBufferDataForwardClustered> p_rb_data) {
+	RID exposure_texture;
+	const float exposure = _get_screen_space_exposure(p_render_data, exposure_texture);
+	const RID normal_roughness = p_rb_data->get_normal_roughness(0);
+	const RenderSceneDataRD *scene_data = p_render_data->scene_data;
+	_process_ssr(p_rb, p_render_data->environment, &normal_roughness, scene_data->view_projection, scene_data->view_eye_offset, scene_data->cam_transform, exposure, exposure_texture, false);
+	const RID black = RendererRD::TextureStorage::get_singleton()->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
+	RendererRD::VisbufPass::add_screen_mirror(p_rb, p_rb->get_internal_texture(0), ss_effects->ssr_get_output(p_rb, p_rb_data->ss_effects_data.ssr),
+			p_rb->has_texture(RB_SCOPE_SSR, RB_MIP_LEVEL) ? p_rb->get_texture(RB_SCOPE_SSR, RB_MIP_LEVEL) : black, exposure_texture, exposure,
+			(scene_state.ubo.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_RESOLVE_SSR) != 0u);
 }
 
 void RenderForwardClustered::_execute_visbuf_resolve(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_rb, Ref<RenderBufferDataForwardClustered> p_rb_data, uint32_t p_uniform_buffer_index, RID p_opaque_fb, BitField<RD::DrawFlags> &r_draw_flags, const Vector<Color> &p_clear, RID p_radiance_texture, bool p_separate_specular, bool p_using_motion_pass, bool p_clear_alpha) {

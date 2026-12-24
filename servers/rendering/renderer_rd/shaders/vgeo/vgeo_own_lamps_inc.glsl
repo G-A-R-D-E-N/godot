@@ -10,6 +10,7 @@
 #define OWN_LIGHT_MIRROR_SOURCE (1u << 25)
 #define OWN_LIGHT_SKIP_COVERED (1u << 26)
 #define OWN_LIGHT_FULL_HIGHLIGHTS (1u << 27)
+#define OWN_LIGHT_MIRROR_INPUTS (1u << 28)
 
 #define MAX_VIEWS 2
 #include "../decal_data_inc.glsl"
@@ -86,6 +87,8 @@ layout(set = 0, binding = 45, std140) uniform DirectionalLights {
 
 layout(rgba16f, set = 0, binding = 53) uniform writeonly image2D out_bounce_source;
 layout(rgba16f, set = 0, binding = 54) uniform writeonly image2D out_mirror_source;
+layout(rgba16f, set = 0, binding = 55) uniform writeonly image2D out_added_mirror;
+layout(rgba8, set = 0, binding = 56) uniform writeonly image2D out_mirror_weight;
 
 #define decal_atlas_srgb own_textures[0]
 #define ao_buffer own_textures[1]
@@ -169,6 +172,9 @@ float own_base_share = 1.0;
 vec3 own_direct_diffuse = vec3(0.0);
 vec3 own_bounce_source = vec3(0.0);
 vec3 own_hidden_mirror = vec3(0.0);
+vec3 own_added_mirror = vec3(0.0);
+vec3 own_mirror_weight = vec3(0.0);
+float own_mirror_strength = 0.0;
 
 #define LIGHT_FRAG_COORD own_frag_coord
 #define LIGHT_BURLEY_CHOICE own_burley
@@ -387,6 +393,10 @@ vec4 own_bounced_light(vec2 p_frag_coord) {
 	return max(textureLod(sampler2D(ssil_buffer, clamp_linear_sampler), p_frag_coord * resolve_frame.viewport_params.zw, 0.0), vec4(0.0));
 }
 
+float own_screen_mirror_strength(float p_roughness) {
+	return (implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_STOCHASTIC_SSR) != 0u ? 1.0 : smoothstep(0.0, 1.0, 1.0 - clamp((p_roughness - 0.6) / (0.7 - 0.6), 0.0, 1.0));
+}
+
 vec4 own_screen_mirror(float p_roughness, vec2 p_frag_coord) {
 	vec2 screen_uv = p_frag_coord * resolve_frame.viewport_params.zw;
 	bool resolves = (implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_RESOLVE_SSR) != 0u;
@@ -395,10 +405,7 @@ vec4 own_screen_mirror(float p_roughness, vec2 p_frag_coord) {
 	if (resolves) {
 		light.rgb *= max(texelFetch(sampler2D(ss_exposure_texture, clamp_linear_sampler), ivec2(0), 0).r, 1e-6) / (max(1.0 - dot(light.rgb, vec3(0.2126, 0.7152, 0.0722)), 1e-4) * implementation_data.ss_exposure);
 	}
-	if ((implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_STOCHASTIC_SSR) == 0u) {
-		light *= smoothstep(0.0, 1.0, 1.0 - clamp((p_roughness - 0.6) / (0.7 - 0.6), 0.0, 1.0));
-	}
-	return light;
+	return light * own_screen_mirror_strength(p_roughness);
 }
 
 bool own_has_bent_normals() {

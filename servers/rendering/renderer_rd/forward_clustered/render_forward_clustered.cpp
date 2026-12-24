@@ -3301,7 +3301,10 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 			RENDER_TIMESTAMP("Render Cluster Normals");
 			_draw_clusters(depth_framebuffer, RD::DRAW_DEFAULT_ALL, Vector<Color>(), _setup_render_pass_uniform_set(RENDER_LIST_OPAQUE, nullptr, is_multiview, RID(), samplers, depth_prepass_uniform_buffer_index, false, true, p_render_data), p_render_data->render_region, false);
 		} else if (visbuf_active && depth_pass_mode != PASS_MODE_DEPTH && (using_ssao || using_ssil || using_ssr) && cluster_draw.mode == CLUSTERS_RESOLVE) {
-			_write_visbuf_normals(p_render_data, rb, rb_data, depth_prepass_uniform_buffer_index);
+			cluster_draw.gives_mirror = using_ssr && !using_ssil && !using_sdfgi && !using_ddgi && !using_direct_lights && !using_pt_signals && !needs_pre_resolve && _clusters_can_give_mirror(p_render_data, rb);
+			if (!cluster_draw.gives_mirror) {
+				_write_visbuf_normals(p_render_data, rb, rb_data, depth_prepass_uniform_buffer_index);
+			}
 		}
 
 		RD::get_singleton()->draw_command_end_label();
@@ -3359,7 +3362,10 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		}
 	}
 	const uint64_t grfc_t3 = unlikely(grfc_time) ? OS::get_singleton()->get_ticks_usec() : 0;
-	_pre_opaque_render(p_render_data, using_ssao, using_ssil, using_ssr, using_sscs, using_sdfgi || using_voxelgi || using_ddgi, normal_roughness_views, voxel_gi_views, using_direct_lights && depth_pre_pass);
+	_pre_opaque_render(p_render_data, using_ssao, using_ssil, using_ssr && !cluster_draw.gives_mirror, using_sscs, using_sdfgi || using_voxelgi || using_ddgi, normal_roughness_views, voxel_gi_views, using_direct_lights && depth_pre_pass);
+	if (cluster_draw.gives_mirror) {
+		_prepare_late_mirror(rb, rb_data);
+	}
 	if (sends_parts) {
 		RD::get_singleton()->send_frame_part(RD::FRAME_PART_SHADOWS);
 	}
@@ -3443,6 +3449,9 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 					_draw_clusters_in_color(rb_data.ptr(), opaque_framebuffer, opaque_draw_flags, c, rp_uniform_set, p_render_data->render_region, cluster_specialization);
 				} else {
 					_execute_visbuf_resolve(p_render_data, rb, rb_data, opaque_pass_uniform_buffer_index, opaque_framebuffer, opaque_draw_flags, c, radiance_texture, using_separate_specular, using_motion_pass, using_upscaling);
+					if (cluster_draw.gives_mirror) {
+						_draw_late_mirror(p_render_data, rb, rb_data);
+					}
 				}
 				RENDER_TIMESTAMP("Render Opaque Pass");
 				grfc_t_vbr1 = unlikely(grfc_time) ? OS::get_singleton()->get_ticks_usec() : 0;

@@ -75,6 +75,7 @@ void RenderForwardClustered::_begin_cluster_draw(const RenderDataRD *p_render_da
 	cluster_draw.changes_mode = false;
 	cluster_draw.lighting_known = false;
 	cluster_draw.waiting_surfaces = 0;
+	cluster_draw.gives_mirror = false;
 	if (p_rb_data == nullptr) {
 		return;
 	}
