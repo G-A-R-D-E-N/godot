@@ -353,6 +353,8 @@ struct DirectionalShadowLiveTiles {
 	static constexpr uint64_t ALL = UINT64_MAX;
 	static constexpr int CASCADES = 4;
 	static constexpr uint32_t FULL_COPY_INTERVAL = 64;
+	static constexpr real_t POSE_REACH = 0.5;
+	static constexpr real_t VERTEX_REACH = 2.0;
 
 	uint64_t stale[CASCADES] = { ALL, ALL, ALL, ALL };
 	uint32_t copies[CASCADES] = { 0, 16, 32, 48 };
@@ -444,7 +446,10 @@ inline void add_shadow_copy_parts(const ShadowPassT &p_pass, LocalVector<Rect2i>
 	}
 	uint64_t tiles = p_pass.copy_tiles;
 	while (tiles != 0) {
-		r_parts.push_back(DirectionalCascadeCache::get_tile_pixels(DirectionalCascadeCache::take_tiles(tiles, DirectionalCascadeCache::TILES_PER_SIDE * DirectionalCascadeCache::TILES_PER_SIDE), map));
+		const Rect2i part = DirectionalCascadeCache::get_tile_pixels(DirectionalCascadeCache::take_tiles(tiles, DirectionalCascadeCache::TILES_PER_SIDE * DirectionalCascadeCache::TILES_PER_SIDE), map);
+		if (part.has_area()) {
+			r_parts.push_back(part);
+		}
 	}
 }
 

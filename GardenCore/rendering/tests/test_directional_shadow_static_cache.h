@@ -622,6 +622,14 @@ TEST_CASE("[ShadowCache] Only the tiles of the shown map that differ from the ke
 	CHECK(parts.size() == 2);
 	CHECK(parts[0] == Rect2i(1024 + 128, 128, 256, 128));
 	CHECK(parts[1] == Rect2i(1024 + 7 * 128, 7 * 128, 128, 128));
+	parts.clear();
+	pass.viewport = Rect2i(4, 0, 4, 4);
+	pass.copy_tiles = UINT64_MAX >> 1;
+	add_shadow_copy_parts(pass, parts);
+	CHECK(!parts.is_empty());
+	for (const Rect2i &part : parts) {
+		CHECK(part.has_area());
+	}
 }
 
 TEST_CASE("[ShadowCache] A change redraws only its own tiles, a new caster is added without clearing") {

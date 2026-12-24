@@ -4210,15 +4210,21 @@ uint64_t RenderForwardClustered::_get_shadow_caster_tiles(const PagedArray<Rende
 			return DirectionalShadowLiveTiles::ALL;
 		}
 		real_t margin = 0.25;
+		real_t reach = inst->mesh_instance.is_valid() ? DirectionalShadowLiveTiles::POSE_REACH : 0.0;
 		for (const GeometryInstanceSurfaceDataCache *surf = inst->surface_caches; surf; surf = surf->next) {
-			if (surf->shader_shadow && surf->shader_shadow->uses_position) {
+			const SceneShaderForwardClustered::ShaderData *shader = surf->shader_shadow;
+			if (!shader) {
+				continue;
+			}
+			if (shader->uses_position || shader->writes_modelview_or_projection || shader->uses_point_size) {
 				return DirectionalShadowLiveTiles::ALL;
 			}
-			if (surf->shader_shadow && surf->shader_shadow->uses_vertex) {
+			if (shader->uses_vertex) {
 				margin = 1.25;
+				reach = DirectionalShadowLiveTiles::VERTEX_REACH;
 			}
 		}
-		tiles |= DirectionalShadowLiveTiles::get_box_tiles(p_camera, p_to_light, inst->transformed_aabb, margin);
+		tiles |= DirectionalShadowLiveTiles::get_box_tiles(p_camera, p_to_light, inst->transformed_aabb.grow(reach), margin);
 	}
 	return tiles;
 }
