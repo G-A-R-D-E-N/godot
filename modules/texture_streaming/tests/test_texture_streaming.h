@@ -43,6 +43,15 @@ TEST_CASE("[TextureStreaming] Textures in view keep one rank, longer unseen ones
 	CHECK(TextureStreaming::rank_unseen(8000) == TextureStreaming::rank_unseen(9000));
 }
 
+TEST_CASE("[TextureStreaming] Only textures in view get finer when unseen ones are held") {
+	const uint64_t unseen = TextureStreaming::IN_VIEW_MSEC;
+	CHECK(TextureStreaming::start_level(0, 3, unseen, false) == 0);
+	CHECK(TextureStreaming::start_level(0, 3, unseen, true) == 3);
+	CHECK(TextureStreaming::start_level(0, 3, unseen - 1, true) == 0);
+	CHECK(TextureStreaming::start_level(3, 1, unseen, true) == 1);
+	CHECK(TextureStreaming::start_level(3, 1, 0, true) == 1);
+}
+
 TEST_CASE("[TextureStreaming] The swap history knows repeated swaps and textures that come back finer") {
 	TextureStreaming::SwapHistory history;
 	CHECK(history.record(3, 1000) == 0);

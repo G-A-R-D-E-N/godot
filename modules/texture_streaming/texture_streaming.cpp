@@ -268,6 +268,7 @@ void TextureStreaming::register_project_settings() {
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/textures/streaming/unseen_lod", PROPERTY_HINT_RANGE, "0,13,1"), 13);
 	GLOBAL_DEF_RST("rendering/textures/streaming/portable_compressed", false);
 	GLOBAL_DEF_RST("rendering/textures/streaming/keep_unmeasured_full", true);
+	GLOBAL_DEF("rendering/textures/streaming/sharpen_only_in_view", false);
 }
 
 TextureStreaming::TextureStreaming() {
@@ -284,6 +285,7 @@ TextureStreaming::TextureStreaming() {
 	setting_budget_enabled = GLOBAL_GET("rendering/textures/streaming/memory_budget_enabled");
 	setting_inactivity_decay_rate_ms = GLOBAL_GET("rendering/textures/streaming/inactivity_decay_rate_ms");
 	setting_unseen_lod = uint8_t(CLAMP(int(GLOBAL_GET("rendering/textures/streaming/unseen_lod")), int(MIN_LOD_LEVEL), int(MAX_LOD_LEVEL)));
+	setting_sharpen_only_in_view = GLOBAL_GET("rendering/textures/streaming/sharpen_only_in_view");
 
 	ProjectSettings::get_singleton()->connect("settings_changed", callable_mp(this, &TextureStreaming::_on_settings_changed));
 
@@ -314,6 +316,7 @@ void TextureStreaming::_on_settings_changed() {
 	setting_budget_enabled = GLOBAL_GET("rendering/textures/streaming/memory_budget_enabled");
 	setting_inactivity_decay_rate_ms = GLOBAL_GET("rendering/textures/streaming/inactivity_decay_rate_ms");
 	setting_unseen_lod = uint8_t(CLAMP(int(GLOBAL_GET("rendering/textures/streaming/unseen_lod")), int(MIN_LOD_LEVEL), int(MAX_LOD_LEVEL)));
+	setting_sharpen_only_in_view = GLOBAL_GET("rendering/textures/streaming/sharpen_only_in_view");
 }
 
 void TextureStreaming::_start_streaming() {
@@ -637,6 +640,7 @@ void TextureStreaming::_feedback_buffer_process(uint64_t p_ticks_msec) {
 	// Phase 1: Build candidate list with initial target mip levels.
 	uint64_t total_requested_bytes = 0;
 	uint32_t full_count = 0;
+	const bool holds_unseen = setting_budget_enabled && setting_sharpen_only_in_view;
 	for (uint32_t i = 0; i < buffers.size(); i++) {
 		StreamingState *state = streaming_info_owner.get_or_null(buffers[i]);
 		if (!state || state->removing.load(std::memory_order_relaxed)) {
@@ -681,12 +685,14 @@ void TextureStreaming::_feedback_buffer_process(uint64_t p_ticks_msec) {
 			desired_mip = MIN(desired_mip, MAX(selected_min_lod, setting_unseen_lod));
 		}
 
+		const uint64_t msecs_since_request = (state->requested_tick_msec > 0) ? (p_ticks_msec - state->requested_tick_msec) : 0;
+
 		// Only allow improvements freely; reductions happen via budget fitting or decay.
 		uint8_t initial_target;
 		uint8_t cached_fit_mip = state->fit_mip.load(std::memory_order_relaxed);
 		uint8_t cached_current_mip = state->current_mip.load(std::memory_order_relaxed);
 		if (cached_fit_mip < INVALID_MIP && cached_fit_mip >= selected_min_lod && cached_fit_mip <= selected_max_lod) {
-			initial_target = MIN(desired_mip, cached_fit_mip);
+			initial_target = start_level(desired_mip, cached_fit_mip, msecs_since_request, holds_unseen);
 		} else if (cached_current_mip < INVALID_MIP) {
 			initial_target = MIN(desired_mip, cached_current_mip);
 		} else {
@@ -694,7 +700,6 @@ void TextureStreaming::_feedback_buffer_process(uint64_t p_ticks_msec) {
 		}
 
 		// Apply inactivity decay.
-		const uint64_t msecs_since_request = (state->requested_tick_msec > 0) ? (p_ticks_msec - state->requested_tick_msec) : 0;
 		if (setting_inactivity_decay_rate_ms > 0 && !setting_budget_enabled) {
 			const uint32_t decay_mips = uint32_t(msecs_since_request / setting_inactivity_decay_rate_ms);
 			if (decay_mips > 0) {

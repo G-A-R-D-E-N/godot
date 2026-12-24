@@ -65,6 +65,10 @@ public:
 		return rank;
 	}
 
+	static constexpr uint8_t start_level(uint8_t p_wanted, uint8_t p_fitted, uint64_t p_inactivity_msec, bool p_holds_unseen) {
+		return p_holds_unseen && p_inactivity_msec >= IN_VIEW_MSEC ? p_fitted : MIN(p_wanted, p_fitted);
+	}
+
 	struct SwapHistory {
 		static constexpr uint64_t WINDOW_MSEC = 20000;
 
@@ -465,6 +469,7 @@ private:
 	uint64_t setting_inactivity_decay_rate_ms = 5000; // Time per mip level of decay (ms)
 	bool setting_portable_compressed = false;
 	bool setting_keep_unmeasured_full = true;
+	bool setting_sharpen_only_in_view = false;
 	std::atomic<uint32_t> reloads_done = 0;
 	std::atomic<uint64_t> reload_usec = 0;
 	uint64_t last_report_msec = 0;
