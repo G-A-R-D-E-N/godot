@@ -85,6 +85,7 @@ static_assert(sizeof(VisbufPackedVertexGpu) == 20, "VisbufPackedVertexGpu must b
 static_assert(sizeof(VisbufMeshletDescGpu) == 128, "VisbufMeshletDescGpu must be 128 bytes for std430.");
 
 class VisbufTreePack;
+struct VisbufStepsPackEntry;
 
 class VisbufRangeList {
 	struct Range {
@@ -204,6 +205,8 @@ class VisbufGeometryPool {
 	static ContentKey _get_content_key(const PackedSurface &p_data);
 	static void _async_build_worker(void *p_userdata);
 	bool _take_saved_tree(AsyncBuildJob &p_job);
+	bool _take_saved_steps(AsyncBuildJob &p_job);
+	static ContentKey _get_step_key(const VisbufStepsPackEntry &p_saved, uint32_t p_surface, uint32_t p_step);
 	void _start_job_locked(AsyncBuildJob *p_job);
 
 public:

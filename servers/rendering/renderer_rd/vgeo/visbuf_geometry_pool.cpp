@@ -58,6 +58,7 @@ struct VisbufGeometryPool::AsyncBuildJob {
 	std::atomic<uint64_t> started_usec = { 0u };
 	uint64_t since_usec = 0;
 	const VisbufTreePackEntry *saved_tree = nullptr;
+	const VisbufStepsPackEntry *saved_steps = nullptr;
 	RenderingServerTypes::SurfaceData surface;
 	AABB mesh_aabb;
 	LocalVector<VisbufResidentVertexGpu> src_verts;
@@ -164,6 +165,10 @@ VisbufGeometryPool::VisbufGeometryPool() {
 	if (!path.is_empty()) {
 		tree_pack = memnew(VisbufTreePack);
 		if (!tree_pack->open(path, GLOBAL_GET("rendering/occlusion/visbuf_tree_pack_names_root"))) {
+			memdelete(tree_pack);
+			tree_pack = nullptr;
+		} else if (tree_pack->has_steps() && !VisbufPass::is_compact_geometry_enabled()) {
+			ERR_PRINT(vformat("The cluster trees in '%s' need rendering/occlusion/visbuf_compact_geometry. They are not used.", path));
 			memdelete(tree_pack);
 			tree_pack = nullptr;
 		}
@@ -675,6 +680,49 @@ bool VisbufGeometryPool::_take_saved_tree(AsyncBuildJob &p_job) {
 	return true;
 }
 
+VisbufGeometryPool::ContentKey VisbufGeometryPool::_get_step_key(const VisbufStepsPackEntry &p_saved, uint32_t p_surface, uint32_t p_step) {
+	ContentKey key;
+	key.part[0] = (p_saved.front << 20u) | (p_surface << 4u) | p_step;
+	key.part[1] = VisbufTreeSteps::PACK_MAGIC;
+	return key;
+}
+
+bool VisbufGeometryPool::_take_saved_steps(AsyncBuildJob &p_job) {
+	const VisbufStepsPackEntry &saved = *p_job.saved_steps;
+	LocalVector<uint8_t> front;
+	LocalVector<uint8_t> back;
+	VisbufTreeSteps::View view;
+	if (!tree_pack->read_front(saved, front, view)) {
+		return false;
+	}
+	uint32_t surface = 0;
+	while (surface < view.head->surface_count && view.surfaces[surface].mesh_surface != p_job.surface_index) {
+		surface++;
+	}
+	if (surface == view.head->surface_count) {
+		return false;
+	}
+	const VisbufStepsSurface &about = view.surfaces[surface];
+	const uint32_t source_corners = p_job.surface.index_count > 0 ? p_job.surface.index_count : p_job.surface.vertex_count;
+	if (about.source_vertices != p_job.vertex_count || about.source_triangles != source_corners / 3u) {
+		unfit_trees.fetch_add(1u, std::memory_order_relaxed);
+		return false;
+	}
+	const uint32_t last_step = view.head->step_count - 1u;
+	LocalVector<VisbufCompactGeometry::Packed> surfaces;
+	if (!tree_pack->read_back(saved, view, last_step, back) || !VisbufTreeSteps::join_steps(view, front.ptr(), back.ptr(), last_step + 1u, surfaces)) {
+		return false;
+	}
+	p_job.packed.compact = std::move(surfaces[surface]);
+	p_job.packed.key = _get_step_key(saved, surface, last_step);
+	saved_trees.fetch_add(1u, std::memory_order_relaxed);
+	dag_total_surfaces.fetch_add(1u, std::memory_order_relaxed);
+	dag_total_tris.fetch_add(about.source_triangles, std::memory_order_relaxed);
+	dag_root_tris.fetch_add(about.root_triangles, std::memory_order_relaxed);
+	dag_full_detail_clusters.fetch_add(about.full_detail_meshlets, std::memory_order_relaxed);
+	return true;
+}
+
 uint64_t VisbufGeometryPool::_get_limit_bytes() {
 	return uint64_t(MAX(GLOBAL_GET_CACHED(int32_t, "rendering/occlusion/visbuf_pool_limit_mb"), 0)) << 20u;
 }
@@ -761,8 +809,9 @@ void VisbufGeometryPool::_async_build_worker(void *p_userdata) {
 		dag_cfg.stop = &pool->shutting_down;
 		const uint64_t start_usec = OS::get_singleton()->get_ticks_usec();
 		job->started_usec.store(start_usec, std::memory_order_relaxed);
-		const bool has_geometry = _extract_surface_geometry(job->surface, job->src_verts, job->src_indices);
-		const bool is_saved = has_geometry && job->saved_tree != nullptr && pool->_take_saved_tree(*job);
+		const bool has_steps = job->saved_steps != nullptr && pool->_take_saved_steps(*job);
+		const bool has_geometry = !has_steps && _extract_surface_geometry(job->surface, job->src_verts, job->src_indices);
+		const bool is_saved = has_steps || (has_geometry && job->saved_tree != nullptr && pool->_take_saved_tree(*job));
 		job->built = is_saved ||
 				(has_geometry &&
 						VisbufClusterDag::build(
@@ -804,7 +853,7 @@ void VisbufGeometryPool::_async_build_worker(void *p_userdata) {
 				print_line(vformat("[GARDEN_VGEO_TREE] tris=%d verts=%d clusters=%d roots=%d root_tris=%d size=%.3f top_error=%.4f levels:%s", tris, job->src_verts.size(), job->dag.clusters.size(), job->dag.root_count, root_tris, job->surface.aabb.size.length(), top_error, levels));
 			}
 		}
-		if (job->built) {
+		if (job->built && !has_steps) {
 			job->packed.key = _get_content_key(job->packed);
 		}
 		job->surface = RenderingServerTypes::SurfaceData();
@@ -834,12 +883,14 @@ void VisbufGeometryPool::name_mesh(RID p_mesh_rid, const String &p_mesh_path) {
 		return;
 	}
 	const VisbufTreePackEntry *saved_tree = tree_pack->find(p_mesh_path);
+	const VisbufStepsPackEntry *saved_steps = tree_pack->find_steps(p_mesh_path);
 	MutexLock alock(async_mutex);
 	for (uint32_t i = nameless_jobs.size(); i > 0u; i--) {
 		AsyncBuildJob *job = nameless_jobs[i - 1u];
 		if (job->mesh_rid == p_mesh_rid) {
 			nameless_jobs.remove_at_unordered(i - 1u);
 			job->saved_tree = saved_tree;
+			job->saved_steps = saved_steps;
 			_start_job_locked(job);
 		}
 	}
@@ -872,6 +923,7 @@ bool VisbufGeometryPool::enqueue_surface_async(const RenderingServerTypes::Surfa
 	job->mesh_path = p_mesh_path;
 	job->vertex_count = p_surface.vertex_count;
 	job->saved_tree = tree_pack ? tree_pack->find(p_mesh_path) : nullptr;
+	job->saved_steps = tree_pack ? tree_pack->find_steps(p_mesh_path) : nullptr;
 	r_pending_token = token;
 	MutexLock alock(async_mutex);
 	if (tree_pack && p_mesh_path.is_empty()) {

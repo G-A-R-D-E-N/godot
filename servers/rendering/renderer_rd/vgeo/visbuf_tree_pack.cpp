@@ -32,48 +32,92 @@
 
 using namespace RendererRD;
 
+template <typename T>
+bool VisbufTreePack::_read_index(uint64_t p_start, uint32_t p_count, LocalVector<T> &r_entries) {
+	const uint64_t bytes = uint64_t(p_count) * sizeof(T);
+	if (p_start > file->get_length() || bytes > file->get_length() - p_start) {
+		return false;
+	}
+	r_entries.resize(p_count);
+	file->seek(p_start);
+	if (file->get_buffer(reinterpret_cast<uint8_t *>(r_entries.ptr()), bytes) != bytes) {
+		r_entries.clear();
+	}
+	return !r_entries.is_empty();
+}
+
 bool VisbufTreePack::open(const String &p_path, const String &p_names_root) {
 	entries.clear();
+	step_entries.clear();
 	names_root = p_names_root;
 	file = FileAccess::open(p_path, FileAccess::READ);
 	ERR_FAIL_COND_V_MSG(file.is_null(), false, vformat("Cannot open the cluster trees in '%s'.", p_path));
-	VisbufTreePackHead head = {};
 	const uint64_t length = file->get_length();
-	const bool readable = file->get_buffer(reinterpret_cast<uint8_t *>(&head), sizeof(head)) == sizeof(head) &&
-			head.magic == VisbufTreeFile::PACK_MAGIC && head.version == VisbufTreeFile::VERSION && head.head_size == sizeof(head) &&
-			head.total_size == length && head.index_start <= length &&
-			uint64_t(head.set_count) * sizeof(VisbufTreePackEntry) <= length - head.index_start;
-	ERR_FAIL_COND_V_MSG(!readable, false, vformat("'%s' does not hold cluster trees of this version.", p_path));
-	entries.resize(head.set_count);
-	file->seek(head.index_start);
-	const uint64_t index_bytes = uint64_t(head.set_count) * sizeof(VisbufTreePackEntry);
-	if (file->get_buffer(reinterpret_cast<uint8_t *>(entries.ptr()), index_bytes) != index_bytes) {
-		entries.clear();
-		ERR_FAIL_V_MSG(false, vformat("Cannot read the list of cluster trees in '%s'.", p_path));
+	bool readable = false;
+	if (file->get_32() == VisbufTreeSteps::PACK_MAGIC) {
+		VisbufStepsPackHead head = {};
+		file->seek(0);
+		readable = file->get_buffer(reinterpret_cast<uint8_t *>(&head), sizeof(head)) == sizeof(head) &&
+				head.version == VisbufTreeSteps::VERSION && head.head_size == sizeof(head) && head.total_size == length &&
+				_read_index(head.index_start, head.name_count, step_entries);
+	} else {
+		VisbufTreePackHead head = {};
+		file->seek(0);
+		readable = file->get_buffer(reinterpret_cast<uint8_t *>(&head), sizeof(head)) == sizeof(head) &&
+				head.magic == VisbufTreeFile::PACK_MAGIC && head.version == VisbufTreeFile::VERSION && head.head_size == sizeof(head) && head.total_size == length &&
+				_read_index(head.index_start, head.set_count, entries);
 	}
-	return !entries.is_empty();
+	ERR_FAIL_COND_V_MSG(!readable, false, vformat("'%s' does not hold cluster trees of this version.", p_path));
+	return true;
 }
 
-const VisbufTreePackEntry *VisbufTreePack::find(const String &p_mesh_path) const {
-	if (entries.is_empty() || p_mesh_path.is_empty()) {
+template <typename T, typename F>
+const T *VisbufTreePack::_find(const LocalVector<T> &p_entries, const String &p_mesh_path, F p_find) const {
+	if (p_entries.is_empty() || p_mesh_path.is_empty()) {
 		return nullptr;
 	}
-	const VisbufTreePackEntry *found = VisbufTreeFile::find_set(entries.ptr(), entries.size(), p_mesh_path.md5_buffer().ptr());
+	const T *found = p_find(p_entries.ptr(), p_entries.size(), p_mesh_path.md5_buffer().ptr());
 	if (found == nullptr && !names_root.is_empty() && !p_mesh_path.begins_with(names_root)) {
 		const int folder = p_mesh_path.find("/meshes/");
 		if (folder >= 0) {
-			found = VisbufTreeFile::find_set(entries.ptr(), entries.size(), (names_root + p_mesh_path.substr(folder)).md5_buffer().ptr());
+			found = p_find(p_entries.ptr(), p_entries.size(), (names_root + p_mesh_path.substr(folder)).md5_buffer().ptr());
 		}
 	}
 	return found;
 }
 
+const VisbufTreePackEntry *VisbufTreePack::find(const String &p_mesh_path) const {
+	return _find(entries, p_mesh_path, &VisbufTreeFile::find_set);
+}
+
+const VisbufStepsPackEntry *VisbufTreePack::find_steps(const String &p_mesh_path) const {
+	return _find(step_entries, p_mesh_path, &VisbufTreeSteps::find_set);
+}
+
+bool VisbufTreePack::_read(uint64_t p_start, uint32_t p_size, LocalVector<uint8_t> &r_bytes) {
+	r_bytes.resize(p_size);
+	MutexLock lock(file_mutex);
+	file->seek(p_start);
+	ERR_FAIL_COND_V_MSG(file->get_buffer(r_bytes.ptr(), p_size) != p_size, false, "Cannot read a saved cluster tree.");
+	return true;
+}
+
+bool VisbufTreePack::read_front(const VisbufStepsPackEntry &p_entry, LocalVector<uint8_t> &r_front, VisbufTreeSteps::View &r_view) {
+	if (!_read(p_entry.front, p_entry.front_bytes, r_front)) {
+		return false;
+	}
+	ERR_FAIL_COND_V_MSG(!VisbufTreeSteps::open_front(r_front.ptr(), r_front.size(), r_view) || r_view.head->back_bytes != p_entry.back_bytes, false, "A saved cluster tree is damaged.");
+	return true;
+}
+
+bool VisbufTreePack::read_back(const VisbufStepsPackEntry &p_entry, const VisbufTreeSteps::View &p_view, uint32_t p_step, LocalVector<uint8_t> &r_back) {
+	ERR_FAIL_COND_V(p_step >= p_view.head->step_count, false);
+	return p_step == 0u || _read(p_entry.back, uint32_t(p_view.steps[p_step].start + p_view.steps[p_step].byte_count), r_back);
+}
+
 bool VisbufTreePack::read_block(const VisbufTreePackEntry &p_entry, uint32_t p_surface, LocalVector<uint8_t> &r_bytes, VisbufTreeFile::View &r_view) {
-	r_bytes.resize(p_entry.size);
-	{
-		MutexLock lock(file_mutex);
-		file->seek(p_entry.start);
-		ERR_FAIL_COND_V_MSG(file->get_buffer(r_bytes.ptr(), p_entry.size) != p_entry.size, false, "Cannot read a saved cluster tree.");
+	if (!_read(p_entry.start, p_entry.size, r_bytes)) {
+		return false;
 	}
 	LocalVector<VisbufTreeFile::View> blocks;
 	ERR_FAIL_COND_V_MSG(!VisbufTreeFile::open_set(r_bytes.ptr(), p_entry.size, blocks), false, "A saved cluster tree is damaged.");
