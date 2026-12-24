@@ -435,6 +435,7 @@ private:
 	uint32_t placements_capacity = 0;
 	RID dummy_rgba8_tex;
 	RID dummy_rg16f_tex;
+	RID dummy_velocity_tex;
 	RID dummy_feedback_buffer;
 	RID shadow_sampler;
 	RID clamp_linear_sampler;

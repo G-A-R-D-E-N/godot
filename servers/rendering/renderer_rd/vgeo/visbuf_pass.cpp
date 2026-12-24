@@ -233,7 +233,7 @@ void VisbufPass::_init_compute_shaders() {
 	resolve_modes.push_back(oct_define + "#define USE_HW_ROP\n");
 
 	sw_raster_shader.initialize(atomic_modes, get_geometry_defines());
-	material_resolve_shader.initialize(resolve_modes, get_geometry_defines());
+	material_resolve_shader.initialize(resolve_modes, get_geometry_defines() + (RenderSceneBuffersRD::get_temporal_metadata() ? "\n#define TEMPORAL_METADATA\n" : ""));
 
 	if (!use_int64_atomics) {
 		sw_raster_shader.set_variant_enabled(ATOMIC_VARIANT_R64, false);
@@ -379,6 +379,9 @@ void VisbufPass::initialize() {
 	tf_rg16f.format = RD::DATA_FORMAT_R16G16_SFLOAT;
 	tf_rg16f.usage_bits = RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_SAMPLING_BIT;
 	dummy_rg16f_tex = rd->texture_create(tf_rg16f, RD::TextureView());
+	RD::TextureFormat tf_velocity = tf_rgba8;
+	tf_velocity.format = RenderSceneBuffersRD::get_velocity_format();
+	dummy_velocity_tex = rd->texture_create(tf_velocity, RD::TextureView());
 	RD::SamplerState hiz_ss;
 	hiz_ss.mag_filter = RD::SAMPLER_FILTER_NEAREST;
 	hiz_ss.min_filter = RD::SAMPLER_FILTER_NEAREST;
@@ -455,6 +458,10 @@ void VisbufPass::_free_work_buffers() {
 	if (dummy_rg16f_tex.is_valid()) {
 		rd->free_rid(dummy_rg16f_tex);
 		dummy_rg16f_tex = RID();
+	}
+	if (dummy_velocity_tex.is_valid()) {
+		rd->free_rid(dummy_velocity_tex);
+		dummy_velocity_tex = RID();
 	}
 	if (shadow_sampler.is_valid()) {
 		rd->free_rid(shadow_sampler);

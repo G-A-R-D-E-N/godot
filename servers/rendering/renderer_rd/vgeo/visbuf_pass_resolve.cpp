@@ -88,7 +88,7 @@ void VisbufPass::resolve_materials(Ref<RenderSceneBuffersRD> p_render_buffers, c
 	if (vel_tex.is_valid()) {
 		output_flags |= 2u;
 	} else {
-		vel_tex = dummy_rg16f_tex;
+		vel_tex = dummy_velocity_tex;
 	}
 	RID alb_tex = p_targets.albedo_texture;
 	if (alb_tex.is_valid()) {

@@ -83,7 +83,11 @@ layout(set = 0, binding = 9, std140) uniform ResolveFrameUniforms {
 
 layout(rgba16f, set = 0, binding = 10) uniform writeonly image2D out_color;
 layout(rgba8, set = 0, binding = 11) uniform writeonly image2D out_normal_roughness;
+#ifdef TEMPORAL_METADATA
+layout(rgba16f, set = 0, binding = 12) uniform writeonly image2D out_velocity;
+#else
 layout(rg16f, set = 0, binding = 12) uniform writeonly image2D out_velocity;
+#endif
 layout(rgba8, set = 0, binding = 13) uniform writeonly image2D out_albedo;
 layout(set = 0, binding = 14) uniform texture2D directional_shadow_atlas;
 layout(set = 0, binding = 15) uniform samplerShadow directional_shadow_sampler;
