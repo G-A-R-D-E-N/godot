@@ -146,6 +146,11 @@ struct DirectionalCascadeCache {
 		return cz + rz >= z_min_cam;
 	}
 
+	static real_t sun_turn_limit(real_t p_part = 1.0) {
+		const real_t degrees = GLOBAL_GET_CACHED(double, "rendering/lights_and_shadows/directional_shadow/static_cache_sun_turn_degrees");
+		return Math::cos(Math::deg_to_rad((degrees > 0.0 ? degrees : real_t(0.314)) * p_part));
+	}
+
 	bool matches(const DirectionalCascadeMatchArgs &p_args) const {
 		if (!valid || viewport != p_args.viewport || light_instance != p_args.light_instance || p_args.atlas_owner != p_args.light_instance) {
 			return false;
@@ -153,9 +158,9 @@ struct DirectionalCascadeCache {
 		if (shadow_mode != p_args.shadow_mode || atlas_generation != p_args.atlas_generation || scenario_static_version != p_args.scenario_version || effective_caster_mask != p_args.effective_caster_mask) {
 			return false;
 		}
-		if (light_basis.get_column(0).dot(p_args.light_basis.get_column(0)) <= 0.999985 ||
-				light_basis.get_column(1).dot(p_args.light_basis.get_column(1)) <= 0.999985 ||
-				light_basis.get_column(2).dot(p_args.light_basis.get_column(2)) <= 0.999985) {
+		if (light_basis.get_column(0).dot(p_args.light_basis.get_column(0)) <= sun_turn_limit() ||
+				light_basis.get_column(1).dot(p_args.light_basis.get_column(1)) <= sun_turn_limit() ||
+				light_basis.get_column(2).dot(p_args.light_basis.get_column(2)) <= sun_turn_limit()) {
 			return false;
 		}
 		return p_args.x_min >= x_min && p_args.x_max <= x_max && p_args.y_min >= y_min && p_args.y_max <= y_max && p_args.z_min >= z_min_cam && p_args.z_max <= z_max;
@@ -169,7 +174,7 @@ struct DirectionalCascadeCache {
 			return "setup";
 		}
 		for (int i = 0; i < 3; i++) {
-			if (light_basis.get_column(i).dot(p_args.light_basis.get_column(i)) <= 0.999985) {
+			if (light_basis.get_column(i).dot(p_args.light_basis.get_column(i)) <= sun_turn_limit()) {
 				return "sun_turned";
 			}
 		}
@@ -198,7 +203,7 @@ struct DirectionalCascadeCache {
 	template <typename QueryT>
 	const char *early_redraw_reason(const QueryT &p_q) const {
 		for (int i = 0; i < 3; i++) {
-			if (light_basis.get_column(i).dot(p_q.light_basis.get_column(i)) <= 0.99999) {
+			if (light_basis.get_column(i).dot(p_q.light_basis.get_column(i)) <= sun_turn_limit(0.8)) {
 				return "sun_turning";
 			}
 		}

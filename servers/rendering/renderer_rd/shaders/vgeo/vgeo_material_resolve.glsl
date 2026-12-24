@@ -330,7 +330,7 @@ float sample_directional_shadow(vec3 p_world_pos, vec3 p_world_normal, vec2 p_fr
 		uint blend = uint(resolve_frame.sun_filter.w);
 		sh = sun_cascade_shadow(cascade, view_pos, light_dir, normal_bias, turn, (blend & 1u) != 0u ? 1.0 : split_ends.x / split_end);
 		if ((blend & 1u) != 0u && cascade < 3u && (cascade != 1u || split_ends.z > 0.0 || (blend & 2u) == 0u)) {
-			float next = smoothstep(split_end * 0.9, split_end, depth_z);
+			float next = smoothstep(split_end * resolve_frame.sun_view_dir.w, split_end, depth_z);
 			if (next > 0.0) {
 				sh = mix(sh, sun_cascade_shadow(cascade + 1u, view_pos, light_dir, normal_bias, turn, 1.0), next);
 			}
@@ -338,7 +338,7 @@ float sample_directional_shadow(vec3 p_world_pos, vec3 p_world_normal, vec2 p_fr
 	}
 	float fade_from = abs(resolve_frame.shadow_params.y);
 	float fade_to = max(abs(resolve_frame.shadow_params.z), fade_from + 0.001);
-	float fade = smoothstep(fade_from, fade_to, depth_z);
+	float fade = smoothstep(fade_from, fade_to, (uint(resolve_frame.sun_filter.w) & 4u) != 0u ? length(view_pos) : depth_z);
 	if (far_shadow.slot_of_light[0].x == 0 && far_shadow.slots[0].level_count > 0u) {
 		vec3 offset = p_world_pos - resolve_frame.camera_pos_exposure.xyz;
 		float world_y = offset.y + far_shadow.slots[0].eye_y;

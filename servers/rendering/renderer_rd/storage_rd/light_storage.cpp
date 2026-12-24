@@ -1126,6 +1126,8 @@ void LightStorage::update_light_buffers(RenderDataRD *p_render_data, const Paged
 
 					int limit = smode == RSE::LIGHT_DIRECTIONAL_SHADOW_ORTHOGONAL ? 0 : (smode == RSE::LIGHT_DIRECTIONAL_SHADOW_PARALLEL_2_SPLITS ? 1 : 3);
 					light_data.blend_splits = (smode != RSE::LIGHT_DIRECTIONAL_SHADOW_ORTHOGONAL) && light->directional_blend_splits;
+					light_data.split_blend_start = 1.0f - CLAMP(GLOBAL_GET_CACHED(float, "rendering/lights_and_shadows/directional_shadow/split_blend_part"), 0.01f, 1.0f);
+					light_data.fade_by_distance = GLOBAL_GET_CACHED(bool, "rendering/lights_and_shadows/directional_shadow/fade_by_distance") && !p_render_data->scene_data->cam_orthogonal && !p_render_data->reflection_probe.is_valid();
 					for (int j = 0; j < 4; j++) {
 						Rect2 atlas_rect = light_instance->shadow_transform[j].atlas_rect;
 						Projection correction;
@@ -3404,6 +3406,8 @@ LightStorage::DirectionalFilter LightStorage::get_primary_directional_filter(uin
 	filter.radius = directional_lights[0].soft_shadow_scale;
 	filter.specular = directional_lights[0].specular;
 	filter.blend_splits = directional_lights[0].blend_splits;
+	filter.split_blend_start = directional_lights[0].split_blend_start;
+	filter.fade_by_distance = directional_lights[0].fade_by_distance;
 	for (uint32_t i = 0; p_count > 1 && i < p_count; i++) {
 		filter.shadowed_lights += directional_lights[i].shadow_opacity > 0.001f ? 1 : 0;
 	}

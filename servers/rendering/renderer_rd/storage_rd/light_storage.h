@@ -243,7 +243,7 @@ private:
 		float fade_from;
 		float fade_to;
 		uint32_t sscs_index;
-		uint32_t pad;
+		float split_blend_start;
 		uint32_t bake_mode;
 		float volumetric_fog_energy;
 		float shadow_bias[4];
@@ -261,7 +261,8 @@ private:
 		float cloud_shadow_v[4];
 		float cloud_shadow_strength;
 		float cloud_shadow_exponent;
-		float cloud_shadow_pad[2];
+		uint32_t fade_by_distance;
+		float cloud_shadow_pad;
 		float cloud_shadow_plane[4];
 	};
 
@@ -964,7 +965,9 @@ public:
 		float radius = 0.0f;
 		float specular = 1.0f;
 		uint32_t shadowed_lights = 0;
+		float split_blend_start = 0.9f;
 		bool blend_splits = false;
+		bool fade_by_distance = false;
 	};
 	DirectionalFilter get_primary_directional_filter(uint32_t p_count) const;
 	bool get_primary_directional_shadow_data(uint32_t p_count, float r_matrices[4][16], float r_splits[4], float r_bias[4], float r_normal_bias[4], float &r_opacity, float &r_fade_from, float &r_fade_to, float r_cloud_u[4], float r_cloud_v[4], float r_cloud_plane[4], float &r_cloud_strength, float &r_cloud_exp, RID &r_cloud_tex) const;

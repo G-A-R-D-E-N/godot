@@ -4024,6 +4024,10 @@ void RenderingServer::init() {
 	GLOBAL_DEF("rendering/environment/fog/avoid_unneeded_lookups", false);
 	GLOBAL_DEF("rendering/lights_and_shadows/directional_shadow/blend_only_existing_splits", false);
 	GLOBAL_DEF("rendering/lights_and_shadows/directional_shadow/append_new_casters", false);
+	GLOBAL_DEF("rendering/lights_and_shadows/directional_shadow/fade_by_distance", false);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/lights_and_shadows/directional_shadow/split_blend_part", PROPERTY_HINT_RANGE, "0.01,1.0,0.01"), 0.1);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/lights_and_shadows/directional_shadow/static_cache_sun_turn_degrees", PROPERTY_HINT_RANGE, "0.01,1.0,0.001,degrees"), 0.314);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/lights_and_shadows/directional_shadow/least_view_angle", PROPERTY_HINT_RANGE, "0,170,0.1,degrees"), 0.0);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/lights_and_shadows/directional_shadow/added_redraw_interval_ms", PROPERTY_HINT_RANGE, "0,2000,1,suffix:ms"), 0);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/lights_and_shadows/directional_shadow/redraw_spread_frames", PROPERTY_HINT_RANGE, "0,16,1"), 0);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/limits/mesh/kept_surface_max_kb", PROPERTY_HINT_RANGE, "0,65536,1,suffix:KB"), 0);

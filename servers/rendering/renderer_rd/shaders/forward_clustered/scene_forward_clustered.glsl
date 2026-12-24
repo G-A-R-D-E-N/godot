@@ -3227,7 +3227,7 @@ void fragment_shader(in SceneData scene_data) {
 				float shadow = 1.0;
 
 				if (directional_lights.data[i].shadow_opacity > 0.001) {
-					float shadow_fade = smoothstep(directional_lights.data[i].fade_from, directional_lights.data[i].fade_to, vertex.z);
+					float shadow_fade = smoothstep(directional_lights.data[i].fade_from, directional_lights.data[i].fade_to, bool(directional_lights.data[i].fade_by_distance) ? -length(vertex) : vertex.z);
 					if (shadow_fade < 1.0) {
 					float depth_z = -vertex.z;
 					vec3 light_dir = directional_lights.data[i].direction;
@@ -3245,7 +3245,7 @@ void fragment_shader(in SceneData scene_data) {
 							uint last_cascade = split_ends.w > 0.0 ? 3u : (split_ends.y > 0.0 ? 1u : 0u);
 							uint cascade = min(depth_z < split_ends.x ? 0u : (depth_z < split_ends.y ? 1u : (depth_z < split_ends.z ? 2u : 3u)), last_cascade);
 							float split_end = cascade == 0u ? split_ends.x : (cascade == 1u ? split_ends.y : (cascade == 2u ? split_ends.z : split_ends.w));
-							float pssm_blend = directional_lights.data[i].blend_splits && cascade < last_cascade ? smoothstep(split_end * 0.9, split_end, depth_z) : 0.0;
+							float pssm_blend = directional_lights.data[i].blend_splits && cascade < last_cascade ? smoothstep(split_end * directional_lights.data[i].split_blend_start, split_end, depth_z) : 0.0;
 
 							for (uint pass = 0u; pass < 2u && depth_z < split_end; pass++) {
 								if (pass == 1u && pssm_blend <= 0.0) {
@@ -3430,13 +3430,13 @@ void fragment_shader(in SceneData scene_data) {
 						if (directional_lights.data[i].blend_splits) {
 							float pssm_blend = 0.0;
 							if (depth_z < split_ends.x) {
-								pssm_blend = smoothstep(split_ends.x * 0.9, split_ends.x, depth_z);
+								pssm_blend = smoothstep(split_ends.x * directional_lights.data[i].split_blend_start, split_ends.x, depth_z);
 							} else if (depth_z < split_ends.y) {
 								if (split_ends.z > 0.0 || !bool(implementation_data.shading_flags & SHADING_FLAGS_BLEND_ONLY_EXISTING_SPLITS)) {
-									pssm_blend = smoothstep(split_ends.y * 0.9, split_ends.y, depth_z);
+									pssm_blend = smoothstep(split_ends.y * directional_lights.data[i].split_blend_start, split_ends.y, depth_z);
 								}
 							} else if (depth_z < split_ends.z) {
-								pssm_blend = smoothstep(split_ends.z * 0.9, split_ends.z, depth_z);
+								pssm_blend = smoothstep(split_ends.z * directional_lights.data[i].split_blend_start, split_ends.z, depth_z);
 							}
 
 							if (pssm_blend > 0.0) {
