@@ -48,6 +48,8 @@ public:
 		Projection projection;
 		Transform3D transform;
 		Size2i size;
+		Rect2 drawn_part = Rect2(0, 0, 1, 1);
+		uint32_t least_batches = 0;
 		bool flips_winding = false;
 		bool flattens_near_casters = false;
 	};
@@ -96,7 +98,8 @@ private:
 
 	struct PushConstant {
 		uint32_t round_index;
-		uint32_t pad[3];
+		float texture_bias;
+		uint32_t pad[2];
 	};
 
 	struct Room {
@@ -143,7 +146,7 @@ private:
 	static VisbufShadowView *singleton;
 
 	bool _make_room(const Room &p_room);
-	static bool _grow_buffer(RID &r_buffer, uint32_t p_bytes, bool p_indirect);
+	static bool _grow_buffers(RID **p_buffers, const uint32_t *p_strides, int p_count, uint32_t p_elements);
 	static void _print_stats(const Vector<uint8_t> &p_data);
 
 	VisbufShadowView();

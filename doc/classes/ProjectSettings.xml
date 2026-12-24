@@ -4048,6 +4048,9 @@
 		<member name="rendering/occlusion/visbuf_shadow_error_texels" type="float" setter="" getter="" default="0.0">
 			The largest difference, in points of the shadow map, between the drawn level of a cluster and the full detail in directional shadows. [code]0.0[/code] uses the mesh LOD threshold. Only used if [member rendering/occlusion/visbuf_shadows] is [code]true[/code].
 		</member>
+		<member name="rendering/occlusion/visbuf_shadow_least_objects" type="int" setter="" getter="" default="16">
+			A part of a directional shadow map whose objects fill fewer groups than this value is drawn the normal way, because clusters cost a fixed amount per part. One object, or up to 64 copies of a [MultiMesh], fill one group. Only used if [member rendering/occlusion/visbuf_shadows] is [code]true[/code].
+		</member>
 		<member name="rendering/occlusion/visbuf_shadows" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], directional shadows of surfaces in the cluster renderer are also drawn from clusters.
 		</member>

@@ -305,12 +305,10 @@ bool VisbufPass::_update_placements(Placements &r_placements, const Transform3D 
 	LocalVector<PlacementGpu> &data = placement_upload_data;
 	const uint32_t first = data.size();
 	data.resize(first + count);
-	if (!xforms) {
-		data[first] = make_placement(p_xform);
-		return true;
-	}
+	r_placements.largest_scale = 0.0f;
 	for (uint32_t i = 0; i < count; i++) {
-		data[first + i] = make_placement(p_xform * _get_copy_xform(xforms + i * stride));
+		data[first + i] = make_placement(xforms ? p_xform * _get_copy_xform(xforms + i * stride) : p_xform);
+		r_placements.largest_scale = MAX(r_placements.largest_scale, Math::abs(data[first + i].signed_scale));
 	}
 	return true;
 }
@@ -346,7 +344,7 @@ bool VisbufPass::_flush_placements() {
 	return true;
 }
 
-bool VisbufPass::has_fine_step(Placements *r_used, const Transform3D &p_xform, RID p_multimesh, const AABB &p_box, float p_scale, uint32_t p_meshlet_offset, float p_tree_error) {
+bool VisbufPass::has_fine_step(Placements *r_used, const Transform3D &p_xform, RID p_multimesh, const AABB &p_box, float p_scale, uint32_t p_meshlet_offset, float p_tree_error, bool p_accepts_missing_room) {
 	const VisbufGeometryPool *pool = VisbufGeometryPool::get_singleton_if_exists();
 	if (!singleton || !pool || !pool->get_step_chooser()) {
 		return true;
@@ -369,13 +367,16 @@ bool VisbufPass::has_fine_step(Placements *r_used, const Transform3D &p_xform, R
 		copies.count = r_used->count;
 		pool->get_step_chooser()->see_once(copies);
 	}
-	if (is_fine || lacks_room) {
+	if (is_fine || (lacks_room && p_accepts_missing_room)) {
 		return true;
 	}
 	uint32_t count = 1;
 	uint32_t stride = 0;
 	const float *xforms = p_multimesh.is_valid() ? MeshStorage::get_singleton()->multimesh_get_visbuf_xforms(p_multimesh, count, stride) : nullptr;
 	if (p_multimesh.is_valid() && !xforms) {
+		return true;
+	}
+	if (xforms && r_used && singleton->_update_placements(*r_used, p_xform, p_multimesh) && p_tree_error * r_used->largest_scale <= (float(distance) - copies.sphere[3] * r_used->largest_scale) * view.error_per_meter) {
 		return true;
 	}
 	is_fine = true;

@@ -4061,6 +4061,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/occlusion/last_depth_hides", PROPERTY_HINT_FLAGS, "Objects,Lamps"), 0);
 	GLOBAL_DEF("rendering/occlusion/visbuf_shadows", false);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/occlusion/visbuf_shadow_error_texels", PROPERTY_HINT_RANGE, "0,4,0.05"), 0.0);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/occlusion/visbuf_shadow_least_objects", PROPERTY_HINT_RANGE, "0,1024,1"), 16);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/occlusion/visbuf_debug_view", PROPERTY_HINT_ENUM, "Disabled,Clusters,Triangles,Detail Steps"), 0);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/occlusion/cluster_draw_mode", PROPERTY_HINT_ENUM, "Own Lighting,Normal Shader"), 0);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/occlusion/visbuf_own_light_parts", PROPERTY_HINT_FLAGS, "Lamps,Occlusion,Decals,Probes,Glow,Wet,Screen"), 127);

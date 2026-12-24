@@ -63,8 +63,11 @@ bool RenderForwardClustered::_try_submit_visbuf_shadow(GeometryInstanceForwardCl
 	}
 	const bool double_sided = shader->cull_mode == RSE::CULL_MODE_DISABLED || (p_surf->flags & GeometryInstanceSurfaceDataCache::FLAG_USES_DOUBLE_SIDED_SHADOWS);
 	const RID multimesh = (p_inst->base_flags & INSTANCE_DATA_FLAG_MULTIMESH) ? p_inst->data->base : RID();
+	if (cut_out && shader->reads_color && multimesh.is_valid() && p_mesh_storage->multimesh_uses_colors(multimesh)) {
+		return false;
+	}
 	const bool is_cached_map = scene_state.shadow_cache_override.override_fb.is_valid();
-	if ((is_cached_map || p_inst->kept_index == UINT32_MAX) && !RendererRD::VisbufPass::has_fine_step(&p_inst->visbuf_placements, p_inst->transform, multimesh, p_inst->transformed_aabb, p_inst->lod_model_scale, meshlet_offset, tree_error)) {
+	if ((is_cached_map || p_inst->kept_index == UINT32_MAX) && !RendererRD::VisbufPass::has_fine_step(&p_inst->visbuf_placements, p_inst->transform, multimesh, p_inst->transformed_aabb, p_inst->lod_model_scale, meshlet_offset, tree_error, !is_cached_map)) {
 		return false;
 	}
 	if (!RendererRD::VisbufShadowView::try_submit_surface(p_inst->visbuf_placements, p_inst->transform, multimesh, meshlet_offset, meshlet_count, tree_error, material_id, double_sided, cut_out)) {
@@ -79,6 +82,12 @@ int32_t RenderForwardClustered::_end_visbuf_shadow_round(const RenderSceneDataRD
 	light.projection = p_light_view.get_cam_projection();
 	light.transform = p_light_view.cam_transform;
 	light.size = p_size;
+	const Rect2i &tiles = scene_state.shadow_cache_override.tiles;
+	if (tiles.has_area()) {
+		const real_t side = DirectionalCascadeCache::TILES_PER_SIDE;
+		light.drawn_part = Rect2(Vector2(tiles.position) / side, Vector2(tiles.size) / side);
+	}
+	light.least_batches = MAX(GLOBAL_GET_CACHED(int, "rendering/occlusion/visbuf_shadow_least_objects"), 0);
 	light.flips_winding = p_flip_cull;
 	light.flattens_near_casters = p_use_pancake;
 	const int32_t round = RendererRD::VisbufShadowView::end_round(light);

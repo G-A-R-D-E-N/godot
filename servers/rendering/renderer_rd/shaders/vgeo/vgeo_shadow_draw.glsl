@@ -34,9 +34,9 @@ layout(set = 0, binding = 5, std430) readonly buffer RoundsBuffer {
 
 layout(push_constant, std430) uniform Params {
 	uint round_index;
+	float texture_bias;
 	uint pad0;
 	uint pad1;
-	uint pad2;
 } params;
 
 #ifdef USE_CUT_OUT
@@ -95,6 +95,13 @@ layout(set = 0, binding = 6, std430) readonly buffer MaterialTableBuffer {
 	VisbufMaterialDesc items[];
 } materials;
 
+layout(push_constant, std430) uniform Params {
+	uint round_index;
+	float texture_bias;
+	uint pad0;
+	uint pad1;
+} params;
+
 layout(set = 1, binding = 0) uniform sampler linear_repeat_sampler;
 layout(set = 1, binding = 1) uniform texture2D bindless_textures[VGEO_MAX_TEXTURES];
 
@@ -112,9 +119,9 @@ void main() {
 			vec2 step_x = dFdx(uv) * texture_size;
 			vec2 step_y = dFdy(uv) * texture_size;
 			float lod = 0.5 * log2(max(max(dot(step_x, step_x), dot(step_y, step_y)), 1e-8));
-			alpha *= textureLod(sampler2D(bindless_textures[nonuniformEXT(texture_index)], linear_repeat_sampler), uv, lod).a;
+			alpha *= textureLod(sampler2D(bindless_textures[nonuniformEXT(texture_index)], linear_repeat_sampler), uv, lod + params.texture_bias).a;
 		} else {
-			alpha *= texture(sampler2D(bindless_textures[nonuniformEXT(texture_index)], linear_repeat_sampler), uv).a;
+			alpha *= texture(sampler2D(bindless_textures[nonuniformEXT(texture_index)], linear_repeat_sampler), uv, params.texture_bias).a;
 		}
 	}
 	if (alpha < float((material.flags >> 8u) & 0xFFu) * (1.0 / 255.0)) {

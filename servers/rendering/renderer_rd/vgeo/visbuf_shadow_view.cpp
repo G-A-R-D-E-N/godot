@@ -93,17 +93,26 @@ void VisbufShadowView::shutdown_singleton() {
 	}
 }
 
-bool VisbufShadowView::_grow_buffer(RID &r_buffer, uint32_t p_bytes, bool p_indirect) {
+bool VisbufShadowView::_grow_buffers(RID **p_buffers, const uint32_t *p_strides, int p_count, uint32_t p_elements) {
 	RD *rd = RD::get_singleton();
-	if (r_buffer.is_valid()) {
-		rd->free_rid(r_buffer);
+	RID grown[2];
+	ERR_FAIL_COND_V(p_count > 2, false);
+	for (int i = 0; i < p_count; i++) {
+		grown[i] = rd->storage_buffer_create(p_elements * p_strides[i], {}, RD::STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT);
+		if (grown[i].is_null()) {
+			for (int j = 0; j < i; j++) {
+				rd->free_rid(grown[j]);
+			}
+			return false;
+		}
 	}
-	BitField<RD::StorageBufferUsage> usage = 0;
-	if (p_indirect) {
-		usage.set_flag(RD::STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT);
+	for (int i = 0; i < p_count; i++) {
+		if (p_buffers[i]->is_valid()) {
+			rd->free_rid(*p_buffers[i]);
+		}
+		*p_buffers[i] = grown[i];
 	}
-	r_buffer = rd->storage_buffer_create(p_bytes, {}, usage);
-	return r_buffer.is_valid();
+	return true;
 }
 
 bool VisbufShadowView::_make_room(const Room &p_room) {
@@ -113,16 +122,18 @@ bool VisbufShadowView::_make_room(const Room &p_room) {
 	const uint32_t cluster_count = p_room.get_clusters();
 	if (cluster_count > clusters_capacity) {
 		const uint32_t capacity = MIN(MAX(cluster_count + cluster_count / 2u, 131072u), MAX_CLUSTERS);
-		clusters_capacity = 0;
-		if (!_grow_buffer(clusters_buffer, capacity * sizeof(VisbufPass::ClusterRefGpu), false) || !_grow_buffer(draws_buffer, capacity * VisbufPass::HW_DRAW_STRIDE, true)) {
+		RID *buffers[2] = { &clusters_buffer, &draws_buffer };
+		const uint32_t strides[2] = { sizeof(VisbufPass::ClusterRefGpu), VisbufPass::HW_DRAW_STRIDE };
+		if (!_grow_buffers(buffers, strides, 2, capacity)) {
 			return false;
 		}
 		clusters_capacity = capacity;
 	}
 	if (p_room.pieces > pieces_capacity || pieces_buffer.is_null()) {
 		const uint32_t capacity = MAX(p_room.pieces + p_room.pieces / 2u, 16384u);
-		pieces_capacity = 0;
-		if (!_grow_buffer(pieces_buffer, capacity * sizeof(VisbufPass::ClusterRefGpu), false)) {
+		RID *buffers[1] = { &pieces_buffer };
+		const uint32_t strides[1] = { sizeof(VisbufPass::ClusterRefGpu) };
+		if (!_grow_buffers(buffers, strides, 1, capacity)) {
 			return false;
 		}
 		pieces_capacity = capacity;
@@ -188,7 +199,8 @@ bool VisbufShadowView::try_submit_surface(VisbufPass::Placements &r_placements, 
 int32_t VisbufShadowView::end_round(const Light &p_light) {
 	const Room open = singleton->open;
 	Room &taken = singleton->taken;
-	if (open.batches == 0) {
+	if (open.batches == 0 || open.batches < p_light.least_batches) {
+		singleton->batches.resize(taken.batches);
 		return NO_ROUND;
 	}
 	Room wanted = taken;
@@ -209,7 +221,9 @@ int32_t VisbufShadowView::end_round(const Light &p_light) {
 	round.view = VisbufPass::make_view(p_light.projection, p_light.transform);
 	const Projection view_proj = p_light.projection * Projection(p_light.transform.affine_inverse());
 	auto row = [&](int p_row) { return Vector4(view_proj.columns[0][p_row], view_proj.columns[1][p_row], view_proj.columns[2][p_row], view_proj.columns[3][p_row]); };
-	const Vector4 planes[6] = { row(3) + row(0), row(3) - row(0), row(3) + row(1), row(3) - row(1), row(2), row(3) - row(2) };
+	const Vector2 from = p_light.drawn_part.position * 2.0 - Vector2(1, 1);
+	const Vector2 to = p_light.drawn_part.get_end() * 2.0 - Vector2(1, 1);
+	const Vector4 planes[6] = { row(0) - row(3) * from.x, row(3) * to.x - row(0), row(1) - row(3) * from.y, row(3) * to.y - row(1), row(2), row(3) - row(2) };
 	const int plane_count = p_light.flattens_near_casters ? 5 : 6;
 	for (int i = 0; i < 6; i++) {
 		const real_t length = Vector3(planes[i].x, planes[i].y, planes[i].z).length();
@@ -333,6 +347,7 @@ void VisbufShadowView::draw_round(int32_t p_round, RID p_framebuffer, const Rect
 	const RID bindless_set = pass->material_table.get_hw_bindless_uniform_set();
 	PushConstant push_constant = {};
 	push_constant.round_index = uint32_t(p_round);
+	push_constant.texture_bias = -pass->material_table.get_sampler_bias();
 
 	RID pipelines[SURFACES_MAX];
 	RID uniform_sets[SURFACES_MAX];

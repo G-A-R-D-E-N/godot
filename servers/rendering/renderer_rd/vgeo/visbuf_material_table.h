@@ -119,6 +119,7 @@ public:
 		STATE_SHADER_REFUSED,
 		STATE_MATERIAL_REFUSED,
 	};
+	float get_sampler_bias() const { return sampler_bias; }
 
 private:
 	LocalVector<VisbufMaterialDescGpu> materials;
