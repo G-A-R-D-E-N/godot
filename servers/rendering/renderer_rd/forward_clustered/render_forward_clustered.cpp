@@ -2651,7 +2651,8 @@ Rect2i RenderForwardClustered::_get_skin_region(const RenderDataRD *p_render_dat
 			return Rect2i();
 		}
 		const bool bends = type == RSE::INSTANCE_MESH && mesh_storage->mesh_get_blend_shape_count(inst->data->base) > 0;
-		const real_t margin = surf->shader->uses_vertex ? DirectionalShadowLiveTiles::VERTEX_REACH : (bends ? blend_shape_margin : least_margin);
+		const bool moves_to_camera = !surf->shader->uses_vertex_time && RendererRD::MaterialStorage::get_singleton()->material_declares_param(surf->material->get_self(), SNAME("depth_offset"));
+		const real_t margin = surf->shader->uses_vertex && !moves_to_camera ? DirectionalShadowLiveTiles::VERTEX_REACH : (bends ? blend_shape_margin : least_margin);
 		const AABB posed = type == RSE::INSTANCE_MESH ? mesh_storage->mesh_get_aabb(inst->data->base, inst->data->skeleton) : mesh_storage->multimesh_get_aabb(inst->data->base);
 		boxes.clear();
 		boxes.push_back(inst->transformed_aabb.merge(inst->transform.xform(posed)).grow(margin));
