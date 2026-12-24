@@ -191,6 +191,7 @@ void prepare_srgb_linear_mip_job(DdsBatchItem &r_item, BakeFormat p_bake_fmt) {
 	r_item.baker_job.linear_mips.height = r_item.height;
 	r_item.baker_job.linear_mips.mip_count = r_item.mip_count;
 	r_item.baker_job.linear_mips.format = p_bake_fmt;
+	r_item.baker_job.linear_mips.skip_top_level_encode = true;
 }
 
 bool setup_partial_mip_rebuild(DdsBatchItem &r_item, BakeFormat p_bake_fmt) {
