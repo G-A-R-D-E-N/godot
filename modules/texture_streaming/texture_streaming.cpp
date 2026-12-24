@@ -500,7 +500,8 @@ void TextureStreaming::_process_material_feedback_buffer(MaterialFeedbackBuffer 
 	const uint32_t *p_data = (uint32_t *)data_ptr;
 	{
 		MutexLock lock(material_mutex);
-		for (uint32_t i = 0; i < p_mb->rid_map.size(); i++) {
+		const uint32_t measured_count = MIN(p_mb->rid_map.size(), uint32_t(p_mb->data.size() / sizeof(uint32_t)));
+		for (uint32_t i = 0; i < measured_count; i++) {
 			RID material_rid = p_mb->rid_map[i];
 			uint32_t material_feedback = p_data[i];
 
