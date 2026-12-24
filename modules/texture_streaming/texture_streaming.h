@@ -450,7 +450,7 @@ private:
 	struct MaterialFeedbackBuffer {
 		RID buffer; // RID for the material feedback buffer.
 		uint32_t buffer_size = 0; // Size of the buffer in bytes.
-		LocalVector<RID> rid_map; // Maps indices in the buffer to texture RIDs.
+		uint64_t turn = 0;
 		RID self;
 
 		PackedByteArray data;
@@ -462,7 +462,12 @@ private:
 		~MaterialFeedbackBuffer();
 	};
 	RID_Owner<MaterialFeedbackBuffer, true> feedback_buffer_owner;
-	uint32_t material_index_end = 0;
+	struct NumberedMaterial {
+		RID material;
+		uint64_t from_turn = 0;
+	};
+	LocalVector<NumberedMaterial> numbered_materials;
+	uint64_t feedback_turn = 0;
 
 	BinaryMutex material_mutex;
 

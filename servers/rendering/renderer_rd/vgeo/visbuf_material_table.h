@@ -74,7 +74,6 @@ public:
 	static constexpr uint32_t INVALID_TEX_INDEX = 0xFFFFFFFFu;
 	static constexpr uint64_t TEXTURE_RETRY_INTERVAL_USEC = 100000u;
 	static constexpr uint64_t MATERIAL_SWEEP_USEC = 500000u;
-	static constexpr uint64_t STREAMED_SWEEP_USEC = 20000u;
 
 	static constexpr uint32_t MAT_FLAG_HAS_ALBEDO_TEX = 1u << 0;
 	static constexpr uint32_t MAT_FLAG_HAS_NORMAL_TEX = 1u << 1;
@@ -136,8 +135,7 @@ private:
 	uint32_t blank_material = UINT32_MAX;
 	uint32_t streamed_materials = 0;
 	uint64_t material_sweep_usec = 0;
-	uint64_t material_sweep_passed_usec = 0;
-	uint64_t material_sweep_frame = 0;
+	LocalVector<RID> feedback_changes;
 	uint32_t material_sweep_at = 0;
 	RID feedback_buffer;
 	struct KnownMaterials {
@@ -200,6 +198,7 @@ private:
 	void _reject_material(RID p_material_rid, uint32_t p_version, bool p_depth_only, RejectReason p_reason);
 	void _mark_material_dirty(uint32_t p_id);
 	void _set_material_feedback(uint32_t p_id);
+	void _refresh_material_feedback(uint32_t p_id);
 	void _sweep_materials();
 	void _read_material_again(uint32_t p_id);
 	void _look_up_refused_again();

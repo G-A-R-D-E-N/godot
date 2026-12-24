@@ -36,8 +36,6 @@
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
 #include "servers/rendering/renderer_rd/vgeo/visbuf_geometry_pool.h"
 #include "servers/rendering/rendering_device.h"
-#include "servers/rendering/renderer_compositor.h"
-#include "servers/rendering/rendering_server_globals.h"
 
 #include "modules/modules_enabled.gen.h"
 
@@ -783,6 +781,14 @@ void VisbufMaterialTable::_set_material_feedback(uint32_t p_id) {
 	material_feedback[p_id] = feedback;
 }
 
+void VisbufMaterialTable::_refresh_material_feedback(uint32_t p_id) {
+	const uint32_t last_index = materials[p_id].feedback_index;
+	_set_material_feedback(p_id);
+	if (materials[p_id].feedback_index != last_index) {
+		_mark_material_dirty(p_id);
+	}
+}
+
 void VisbufMaterialTable::_sweep_materials() {
 	RID current_buffer;
 #ifdef MODULE_TEXTURE_STREAMING_ENABLED
@@ -790,24 +796,23 @@ void VisbufMaterialTable::_sweep_materials() {
 		current_buffer = TextureStreaming::get_singleton()->feedback_buffer_get_uniform_rid();
 	}
 #endif
+	const bool looks_at_all = current_buffer.is_valid() != feedback_buffer.is_valid();
 	feedback_buffer = current_buffer;
+	MaterialStorage::get_singleton()->visbuf_take_feedback_changes(feedback_changes);
+	for (const RID &material : feedback_changes) {
+		for (const KnownMaterials &known : known_materials) {
+			if (const uint32_t *id = known.ids.getptr(material)) {
+				_refresh_material_feedback(*id);
+			}
+		}
+	}
 	const uint32_t count = materials.size();
 	if (count == 0u) {
 		return;
 	}
 	const uint64_t now = OS::get_singleton()->get_ticks_usec();
-	const uint64_t round_usec = feedback_buffer.is_valid() ? STREAMED_SWEEP_USEC : MATERIAL_SWEEP_USEC;
-	uint64_t passed_usec = MIN(now - material_sweep_usec, round_usec);
-	if (VisbufGeometryPool::spreads_new_trees()) {
-		const uint64_t frame = RSG::rasterizer->get_frame_number();
-		if (frame == material_sweep_frame) {
-			return;
-		}
-		material_sweep_frame = frame;
-		passed_usec = VisbufGeometryPool::get_spread_usec(passed_usec, material_sweep_passed_usec);
-	}
-	material_sweep_passed_usec = passed_usec;
-	const uint32_t rows = MIN(uint32_t(uint64_t(count) * passed_usec / round_usec) + 1u, count);
+	const uint64_t passed_usec = looks_at_all ? MATERIAL_SWEEP_USEC : MIN(now - material_sweep_usec, MATERIAL_SWEEP_USEC);
+	const uint32_t rows = MIN(uint32_t(uint64_t(count) * passed_usec / MATERIAL_SWEEP_USEC) + 1u, count);
 	material_sweep_usec = now;
 	const MaterialStorage *ms = MaterialStorage::get_singleton();
 	for (uint32_t i = 0; i < rows; i++) {
@@ -834,13 +839,7 @@ void VisbufMaterialTable::_sweep_materials() {
 			free_material_ids.push_back(id);
 			continue;
 		}
-#ifdef MODULE_TEXTURE_STREAMING_ENABLED
-		const uint32_t last_index = materials[id].feedback_index;
-		_set_material_feedback(id);
-		if (materials[id].feedback_index != last_index) {
-			_mark_material_dirty(id);
-		}
-#endif
+		_refresh_material_feedback(id);
 	}
 }
 

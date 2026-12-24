@@ -65,13 +65,11 @@ TextureStreaming *TextureStreaming::singleton = nullptr;
 
 void TextureStreaming::MaterialFeedbackBuffer::clear() {
 	ERR_NOT_ON_RENDER_THREAD;
-	rid_map.clear();
-
 	RD::get_singleton()->buffer_clear(buffer, 0, buffer_size);
 }
 
 void TextureStreaming::MaterialFeedbackBuffer::resize() {
-	uint32_t material_info_count = MAX(TextureStreaming::get_singleton()->material_info_owner.get_count(), TextureStreaming::get_singleton()->material_index_end);
+	uint32_t material_info_count = MAX(TextureStreaming::get_singleton()->material_info_owner.get_count(), TextureStreaming::get_singleton()->numbered_materials.size());
 	uint32_t material_info_count_bytes = material_info_count * 4;
 	if (buffer_size >= material_info_count_bytes && material_info_count_bytes > 0) {
 		return;
@@ -84,9 +82,6 @@ void TextureStreaming::MaterialFeedbackBuffer::resize() {
 
 	buffer_size = Math::nearest_power_of_2_templated(MAX(4096u, material_info_count_bytes));
 	buffer = RD::get_singleton()->storage_buffer_create(buffer_size, Vector<uint8_t>(), 0, RD::BufferCreationBits::BUFFER_CREATION_AS_STORAGE_BIT);
-
-	// Make the vector match the size of the buffer
-	rid_map.resize(buffer_size / 4);
 }
 
 TextureStreaming::MaterialFeedbackBuffer::MaterialFeedbackBuffer() {}
@@ -98,7 +93,6 @@ TextureStreaming::MaterialFeedbackBuffer::~MaterialFeedbackBuffer() {
 
 	buffer = RID();
 	buffer_size = 0;
-	rid_map.clear();
 }
 
 TextureStreaming *TextureStreaming::get_singleton() {
@@ -235,6 +229,11 @@ RID TextureStreaming::material_set_textures(RID p_feedback_rid, const Vector<RID
 	MaterialInfo *info = nullptr;
 	if (p_feedback_rid.is_null()) {
 		info = material_info_owner.allocate(p_feedback_rid);
+		const uint32_t index = material_info_owner.get_index(p_feedback_rid);
+		if (index >= numbered_materials.size()) {
+			numbered_materials.resize(index + 1);
+		}
+		numbered_materials[index] = { p_feedback_rid, feedback_turn };
 	} else {
 		info = material_info_owner.get_or_null(p_feedback_rid);
 	}
@@ -499,6 +498,7 @@ RID TextureStreaming::_feedback_buffer_get_next() {
 		ERR_FAIL_NULL_V(mb, RID());
 		mb->resize();
 		mb->clear();
+		mb->turn = ++feedback_turn;
 	}
 
 	return buffer;
@@ -508,21 +508,7 @@ uint32_t TextureStreaming::feedback_buffer_material_index(RID p_material) {
 	ERR_NOT_ON_RENDER_THREAD_V(UINT32_MAX);
 	ERR_FAIL_COND_V(p_material.is_null(), UINT32_MAX);
 
-	MaterialFeedbackBuffer *_buffer = current_feedback_buffer.is_valid() ? feedback_buffer_owner.get_or_null(current_feedback_buffer) : nullptr;
-	if (_buffer) {
-		// material_info_owner.get_index() is thread-safe (only reads from RID_Owner which is thread-safe)
-		uint32_t index = material_info_owner.get_index(p_material);
-		if (_buffer->rid_map.size() <= (index + 1)) {
-			_buffer->rid_map.resize(index + 1);
-		}
-
-		_buffer->rid_map[index] = p_material;
-		material_index_end = MAX(material_index_end, index + 1);
-
-		return index;
-	}
-
-	return UINT32_MAX;
+	return current_feedback_buffer.is_valid() ? material_info_owner.get_index(p_material) : UINT32_MAX;
 }
 
 void TextureStreaming::_feedback_handle_data(const PackedByteArray &p_array, RID p_buffer) {
@@ -550,14 +536,14 @@ void TextureStreaming::_process_material_feedback_buffer(MaterialFeedbackBuffer 
 	const float hysteresis = setting_level_hysteresis;
 	{
 		MutexLock lock(material_mutex);
-		const uint32_t measured = MIN(p_mb->rid_map.size(), uint32_t(p_mb->data.size() / 4));
+		const uint32_t measured = MIN(numbered_materials.size(), uint32_t(p_mb->data.size() / 4));
 		for (uint32_t i = 0; i < measured; i++) {
-			RID material_rid = p_mb->rid_map[i];
 			uint32_t material_feedback = p_data[i];
 
-			if (material_feedback == 0) {
+			if (material_feedback == 0 || numbered_materials[i].from_turn > p_mb->turn) {
 				continue;
 			}
+			RID material_rid = numbered_materials[i].material;
 
 			// Undo the bitwise NOT applied in the shader (reverse of ~floatBitsToUint in shader)
 			uint32_t original_bits = ~material_feedback;

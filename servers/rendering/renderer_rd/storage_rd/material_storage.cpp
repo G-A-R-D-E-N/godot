@@ -889,6 +889,7 @@ MaterialStorage::MaterialData::~MaterialData() {
 		Vector<RID> empty_textures;
 		texture_streaming->material_set_textures(material_feedback_rid, empty_textures);
 		material_feedback_rid = RID();
+		material_storage->visbuf_note_feedback_change(self);
 	}
 #endif
 
@@ -1068,7 +1069,11 @@ void MaterialStorage::MaterialData::update_textures(const HashMap<StringName, Va
 		material_feedback_textures.clear();
 	}
 	if (material_feedback_rid.is_valid() || !material_feedback_textures.is_empty()) {
+		const RID last_feedback = material_feedback_rid;
 		material_feedback_rid = TextureStreaming::get_singleton()->material_set_textures(material_feedback_rid, material_feedback_textures);
+		if (material_feedback_rid != last_feedback) {
+			material_storage->visbuf_note_feedback_change(self);
+		}
 	}
 #endif
 
@@ -2748,6 +2753,18 @@ void MaterialStorage::visbuf_look_up_again(RID p_material) {
 	if (material) {
 		_note_visbuf_change(material, false);
 	}
+}
+
+void MaterialStorage::visbuf_note_feedback_change(RID p_material) {
+	if (visbuf_takes_feedback && visbuf_feedback_changes.size() < MAX_VISBUF_FEEDBACK_CHANGES) {
+		visbuf_feedback_changes.push_back(p_material);
+	}
+}
+
+void MaterialStorage::visbuf_take_feedback_changes(LocalVector<RID> &r_materials) {
+	visbuf_takes_feedback = true;
+	r_materials.clear();
+	SWAP(r_materials, visbuf_feedback_changes);
 }
 
 void MaterialStorage::visbuf_note_changes(bool p_enabled) {

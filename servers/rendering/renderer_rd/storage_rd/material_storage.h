@@ -356,6 +356,9 @@ private:
 	std::atomic<bool> visbuf_notes_changes = { false };
 	SpinLock visbuf_changes_lock;
 	HashSet<RID> visbuf_changed_materials;
+	static constexpr uint32_t MAX_VISBUF_FEEDBACK_CHANGES = 65536;
+	bool visbuf_takes_feedback = false;
+	LocalVector<RID> visbuf_feedback_changes;
 	void _note_visbuf_change(Material *p_material, bool p_new_version = true);
 
 	static void _material_uniform_set_erased(void *p_material);
@@ -551,6 +554,8 @@ public:
 	}
 	void visbuf_look_up_again(RID p_material);
 	void visbuf_note_changes(bool p_enabled);
+	void visbuf_note_feedback_change(RID p_material);
+	void visbuf_take_feedback_changes(LocalVector<RID> &r_materials);
 	void visbuf_take_changed_materials(HashSet<RID> &r_materials);
 
 	virtual void material_set_next_pass(RID p_material, RID p_next_material) override;
