@@ -174,6 +174,7 @@ public:
 		OWN_LIGHT_SCREEN_MIRROR = 1 << 23,
 		OWN_LIGHT_BOUNCE_SOURCE = 1 << 24,
 		OWN_LIGHT_MIRROR_SOURCE = 1 << 25,
+		OWN_LIGHT_SKIP_COVERED = 1 << 26,
 	};
 
 	struct OwnLightUBO {

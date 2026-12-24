@@ -722,6 +722,7 @@ void main() {
 	bool engine_sky = false;
 	bool burley = false;
 	vec4 glow = vec4(0.0, 0.0, 0.0, own_surface.glow.z);
+	bool covered = false;
 
 	if (valid_px) {
 		VisbufPlacement placement = placements.items[cref.placement_index];
@@ -758,6 +759,7 @@ void main() {
 		vec4 c0 = resolve_frame.view_proj * vec4(wp0, 1.0);
 		vec4 c1 = resolve_frame.view_proj * vec4(wp1, 1.0);
 		vec4 c2 = resolve_frame.view_proj * vec4(wp2, 1.0);
+		covered = (params.output_flags & OWN_LIGHT_SKIP_COVERED) != 0u && own_is_covered(pixel, c0, c1, c2);
 
 		VisbufBarycentrics bc = vgeo_compute_barycentrics(c0, c1, c2, pixel_ndc, resolve_frame.viewport_params.zw);
 		if (!bc.valid) {
@@ -918,7 +920,7 @@ void main() {
 	memoryBarrierShared();
 	barrier();
 
-	if (!valid_px) {
+	if (!valid_px || covered) {
 		return;
 	}
 

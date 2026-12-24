@@ -458,6 +458,10 @@ void RenderForwardClustered::_fill_own_light_inputs(const RenderDataRD *p_render
 			bent_normal = p_rb->get_texture(RB_SCOPE_GTAO, RB_GTAO_BENT_NORMAL);
 		}
 	}
+	if (!p_normals_only && !scene_state.used_opaque_stencil && GLOBAL_GET_CACHED(bool, "rendering/occlusion/visbuf_skip_covered_pixels")) {
+		r_inputs.output_flags |= Pass::OWN_LIGHT_SKIP_COVERED;
+		scene_depth = p_rb->get_depth_texture();
+	}
 
 	const RID black = texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
 	RID bounced = black;
