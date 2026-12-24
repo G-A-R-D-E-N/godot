@@ -2356,7 +2356,36 @@ String OS_Windows::get_model_name() const {
 
 static DWORD_PTR frame_cores_all = 0;
 static DWORD_PTR frame_cores_kept = 0;
-static LocalVector<ULONG> frame_cores_all_sets;
+static DWORD_PTR frame_cores_used = 0;
+static LocalVector<ULONG> frame_cores_used_sets;
+
+static DWORD_PTR _get_largest_cache_cores() {
+	DWORD length = 0;
+	GetLogicalProcessorInformationEx(RelationCache, nullptr, &length);
+	LocalVector<uint8_t> data;
+	data.resize(length);
+	if (length == 0 || !GetLogicalProcessorInformationEx(RelationCache, (PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX)data.ptr(), &length)) {
+		return 0;
+	}
+	DWORD_PTR cores = 0;
+	DWORD largest = 0;
+	DWORD smallest = UINT32_MAX;
+	for (DWORD at = 0; at < length;) {
+		const PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX entry = (PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX)(data.ptr() + at);
+		if (entry->Cache.Level == 3 && entry->Cache.GroupMask.Group == 0) {
+			if (entry->Cache.CacheSize > largest) {
+				largest = entry->Cache.CacheSize;
+				cores = 0;
+			}
+			if (entry->Cache.CacheSize == largest) {
+				cores |= entry->Cache.GroupMask.Mask;
+			}
+			smallest = MIN(smallest, entry->Cache.CacheSize);
+		}
+		at += entry->Size;
+	}
+	return largest > smallest ? cores : 0;
+}
 
 bool OS_Windows::keep_frame_cores_free(int p_cores, bool p_all_threads) {
 	static constexpr int CORES_LEFT_AT_LEAST = 4;
@@ -2378,13 +2407,25 @@ bool OS_Windows::keep_frame_cores_free(int p_cores, bool p_all_threads) {
 		}
 		at += core->Size;
 	}
-	if ((int)cores.size() < p_cores + CORES_LEFT_AT_LEAST) {
+	DWORD_PTR kept = 0;
+	int cores_kept = p_cores;
+	if (p_cores < 0) {
+		const DWORD_PTR with_largest_cache = _get_largest_cache_cores();
+		cores_kept = 0;
+		for (const DWORD_PTR core : cores) {
+			if (core & with_largest_cache) {
+				kept |= core;
+				cores_kept++;
+			}
+		}
+	}
+	if (cores_kept == 0 || (int)cores.size() < cores_kept + CORES_LEFT_AT_LEAST) {
 		return false;
 	}
-	DWORD_PTR kept = 0;
 	for (int i = 0; i < p_cores; i++) {
 		kept |= cores[i + 1];
 	}
+	const DWORD_PTR used = p_cores < 0 ? kept : process_mask;
 	int sets_left = 0;
 	if (p_all_threads) {
 		ULONG sets_length = 0;
@@ -2395,11 +2436,11 @@ bool OS_Windows::keep_frame_cores_free(int p_cores, bool p_all_threads) {
 			for (ULONG at = 0; at < sets_length;) {
 				const PSYSTEM_CPU_SET_INFORMATION set = (PSYSTEM_CPU_SET_INFORMATION)(data.ptr() + at);
 				const DWORD_PTR bit = set->CpuSet.Group == 0 ? DWORD_PTR(1) << set->CpuSet.LogicalProcessorIndex : 0;
-				if (bit & process_mask) {
-					frame_cores_all_sets.push_back(set->CpuSet.Id);
-					if (!(bit & kept)) {
-						left.push_back(set->CpuSet.Id);
-					}
+				if (bit & used) {
+					frame_cores_used_sets.push_back(set->CpuSet.Id);
+				}
+				if (bit & process_mask & ~kept) {
+					left.push_back(set->CpuSet.Id);
 				}
 				at += set->Size;
 			}
@@ -2410,6 +2451,7 @@ bool OS_Windows::keep_frame_cores_free(int p_cores, bool p_all_threads) {
 	}
 	frame_cores_all = process_mask;
 	frame_cores_kept = kept;
+	frame_cores_used = used;
 	set_thread_off_frame_cores(false);
 	print_verbose(vformat("[GARDEN_FRAME_CORES] cores=%d kept=0x%x of 0x%x, other threads on %d", (int64_t)cores.size(), (int64_t)kept, (int64_t)process_mask, sets_left));
 	return true;
@@ -2419,9 +2461,9 @@ void OS_Windows::set_thread_off_frame_cores(bool p_off) {
 	if (frame_cores_kept == 0) {
 		return;
 	}
-	SetThreadAffinityMask(GetCurrentThread(), p_off ? frame_cores_all & ~frame_cores_kept : frame_cores_all);
-	if (!p_off && !frame_cores_all_sets.is_empty()) {
-		SetThreadSelectedCpuSets(GetCurrentThread(), frame_cores_all_sets.ptr(), frame_cores_all_sets.size());
+	SetThreadAffinityMask(GetCurrentThread(), p_off ? frame_cores_all & ~frame_cores_kept : frame_cores_used);
+	if (!frame_cores_used_sets.is_empty()) {
+		SetThreadSelectedCpuSets(GetCurrentThread(), p_off ? nullptr : frame_cores_used_sets.ptr(), p_off ? 0 : frame_cores_used_sets.size());
 	}
 }
 

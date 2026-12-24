@@ -4535,7 +4535,7 @@
 			[/codeblock]
 		</member>
 		<member name="threading/worker_pool/cores_kept_for_frame" type="int" setter="" getter="" default="0">
-			Number of processor cores that low priority tasks of the [WorkerThreadPool], such as loading, stay away from, so the main thread and the rendering thread do not have to share a core with them. Only used if at least four other cores are left. Only implemented on Windows.
+			Number of processor cores that low priority tasks of the [WorkerThreadPool], such as loading, stay away from, so the main thread and the rendering thread do not have to share a core with them. Only used if at least four other cores are left. If [code]-1[/code], the cores that share the largest level 3 cache are kept, and the main thread, the rendering thread and the other tasks of the [WorkerThreadPool] run only on those. This does nothing if all cores share one cache or if all caches have the same size. Only implemented on Windows.
 			[b]Note:[/b] Changing this property requires a restart to take effect.
 		</member>
 		<member name="threading/worker_pool/cores_kept_from_all_threads" type="bool" setter="" getter="" default="false">
