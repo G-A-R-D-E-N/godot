@@ -184,6 +184,7 @@ void ShaderRD::_lazy_precompile_start(Version *p_version) {
 		slot.version = p_version;
 		slot.variant = variant;
 		slot.placeholder = p_version->variants[variant];
+		p_version->lazy_precompile_started.clear(variant);
 		p_version->lazy_precompile_pending.set(variant);
 		slot.task_id = pool->add_template_task(
 				this,
@@ -300,6 +301,27 @@ bool ShaderRD::version_is_variant_precompiling(RID p_version, int p_variant) {
 	return version->lazy_precompile_pending.is_set(p_variant);
 }
 
+void ShaderRD::_start_awaited_variant(Version *p_version, int p_variant) {
+	if (!WorkerThreadPool::has_awaited_threads() || p_version->lazy_precompile_started.is_set(p_variant) || !p_version->mutex->try_lock()) {
+		return;
+	}
+	WorkerThreadPool::TaskID task_id = WorkerThreadPool::INVALID_TASK_ID;
+	for (uint32_t i = 0; i < p_version->lazy_precompile_slot_count; i++) {
+		if (p_version->lazy_precompile_slots[i].variant == p_variant) {
+			task_id = p_version->lazy_precompile_slots[i].task_id;
+		}
+	}
+	for (const Version::LazyPrecompileSlot *slot : p_version->extra_lazy_slots) {
+		if (slot->variant == p_variant) {
+			task_id = slot->task_id;
+		}
+	}
+	if (task_id == WorkerThreadPool::INVALID_TASK_ID || WorkerThreadPool::get_singleton()->start_awaited_task(task_id)) {
+		p_version->lazy_precompile_started.set(p_variant);
+	}
+	p_version->mutex->unlock();
+}
+
 bool ShaderRD::version_poll_or_start_variant(RID p_version, int p_variant) {
 	if (!per_variant_lazy) {
 		return true;
@@ -313,6 +335,7 @@ bool ShaderRD::version_poll_or_start_variant(RID p_version, int p_variant) {
 		return true;
 	}
 	if (version->lazy_precompile_pending.is_set(p_variant)) {
+		_start_awaited_variant(version, p_variant);
 		return false;
 	}
 	MutexLock lock(*version->mutex);
@@ -352,6 +375,7 @@ bool ShaderRD::version_poll_or_start_variant(RID p_version, int p_variant) {
 		slot->version = version;
 		slot->variant = p_variant;
 		slot->placeholder = version->variants[p_variant];
+		version->lazy_precompile_started.clear(p_variant);
 		version->lazy_precompile_pending.set(p_variant);
 		slot->task_id = pool->add_template_task(
 				this,

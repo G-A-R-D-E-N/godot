@@ -4590,6 +4590,10 @@
 		<member name="threading/worker_pool/max_threads" type="int" setter="" getter="" default="-1">
 			Maximum number of threads to be used by [WorkerThreadPool]. On Web, a value of [code]-1[/code] means [code]1[/code]. On other platforms, it means all [i]logical[/i] CPU cores available (see [method OS.get_processor_count]).
 		</member>
+		<member name="threading/worker_pool/threads_for_awaited_shaders" type="int" setter="" getter="" default="0">
+			The number of additional worker threads that may compile shaders which an object in the scene is held back for. Without it, such a shader waits in line behind all other low priority tasks, see [member threading/worker_pool/low_priority_thread_ratio]. [code]0[/code] turns this off.
+			[b]Note:[/b] Changing this property requires a restart to take effect.
+		</member>
 		<member name="threading/worker_pool/waiting_threads_help_groups" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], a thread of the engine that waits for a group task works on elements of that group itself until none are left, and only then waits. This makes the wait shorter when the worker threads are busy with other tasks. Waits for group tasks added from scripts are not affected. High priority group tasks are also started before all other tasks in the queue.
 		</member>

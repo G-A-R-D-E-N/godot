@@ -92,6 +92,7 @@ private:
 		uint32_t waiting_user = 0;
 		bool low_priority = false;
 		bool waits_for_low_priority_thread = false;
+		bool awaited = false;
 		BaseTemplateUserdata *template_userdata = nullptr;
 		int pool_thread_index = -1;
 		const std::type_info *userdata_type = nullptr;
@@ -177,6 +178,7 @@ private:
 
 	uint32_t max_low_priority_threads = 0;
 	uint32_t low_priority_threads_used = 0;
+	uint32_t awaited_threads_used = 0;
 	uint32_t notify_index = 0; // For rotating across threads, no help distributing load.
 
 	uint64_t last_task = 1;
@@ -189,6 +191,7 @@ private:
 	static constexpr uint64_t LONG_WAIT_USEC = 10000;
 	static bool waiting_threads_help_groups;
 	static bool low_priority_off_frame_cores;
+	static uint32_t max_awaited_threads;
 
 	void _process_group_elements(Group *p_group);
 	void _wait_and_report(const Semaphore &p_semaphore, const char *p_kind, const String &p_description, bool p_progress_main_thread);
@@ -272,6 +275,9 @@ public:
 
 	bool is_task_completed(TaskID p_task_id) const;
 	void move_task_to_front(TaskID p_task_id);
+	bool start_awaited_task(TaskID p_task_id);
+	static bool has_awaited_threads() { return max_awaited_threads > 0; }
+	static void set_max_awaited_threads(uint32_t p_count) { max_awaited_threads = p_count; }
 	Error wait_for_task_completion(TaskID p_task_id, bool p_progress_main_thread = false);
 	Error wait_for_task_completion_bind(TaskID p_task_id);
 	Error wait_for_task_completion_or_run_inline(TaskID p_task_id);

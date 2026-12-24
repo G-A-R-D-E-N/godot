@@ -127,6 +127,49 @@ static void static_legit_task(void *p_arg) {
 	counter[1].add(1);
 }
 
+static void static_count_and_be_busy(void *p_arg) {
+	counter[(uint64_t)p_arg].increment();
+	static_busy_task(nullptr);
+}
+
+TEST_CASE("[WorkerThreadPool] A low priority task that is awaited does not stand in line") {
+	WorkerThreadPool *pool = WorkerThreadPool::get_singleton();
+	exit.clear();
+	counter.clear();
+	counter.resize(3);
+	LocalVector<WorkerThreadPool::TaskID> task_ids;
+	for (int i = 0; i < pool->get_thread_count(); i++) {
+		task_ids.push_back(pool->add_native_task(static_busy_task, nullptr, false));
+	}
+	const WorkerThreadPool::TaskID first = pool->add_native_task(static_count_and_be_busy, (void *)1, false);
+	const WorkerThreadPool::TaskID second = pool->add_native_task(static_count_and_be_busy, (void *)2, false);
+	task_ids.push_back(first);
+	task_ids.push_back(second);
+
+	CHECK_FALSE(pool->start_awaited_task(first));
+	OS::get_singleton()->delay_usec(20000);
+	CHECK(counter[1].get() == 0);
+
+	WorkerThreadPool::set_max_awaited_threads(1);
+	CHECK(pool->start_awaited_task(first));
+	for (int i = 0; i < 5000 && counter[1].get() == 0; i++) {
+		OS::get_singleton()->delay_usec(1000);
+	}
+	CHECK(counter[1].get() == 1);
+	CHECK(pool->start_awaited_task(first));
+	CHECK_FALSE(pool->start_awaited_task(second));
+	CHECK(counter[2].get() == 0);
+
+	exit.set();
+	for (WorkerThreadPool::TaskID task_id : task_ids) {
+		pool->wait_for_task_completion(task_id);
+	}
+	WorkerThreadPool::set_max_awaited_threads(0);
+	CHECK(counter[1].get() == 1);
+	CHECK(counter[2].get() == 1);
+	CHECK(pool->start_awaited_task(second));
+}
+
 TEST_CASE("[WorkerThreadPool] Run a yielding daemon as the only hope for other tasks to run") {
 	exit.clear();
 	counter.clear();

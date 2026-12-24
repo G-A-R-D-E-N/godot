@@ -128,6 +128,7 @@ private:
 		uint32_t lazy_precompile_slot_count = 0;
 		LocalVector<LazyPrecompileSlot *> extra_lazy_slots;
 		LazyPrecompileMask lazy_precompile_pending;
+		LazyPrecompileMask lazy_precompile_started;
 
 		bool valid;
 		bool creation_group_failed = false;
@@ -163,6 +164,7 @@ private:
 	void _compile_single_variant(Version *p_version, int p_variant);
 	void _lazy_precompile_start(Version *p_version);
 	void _lazy_precompile_end(Version *p_version, bool p_discard = false);
+	static void _start_awaited_variant(Version *p_version, int p_variant);
 	inline static std::atomic<uint64_t> lazy_variants_finished = { 1 };
 	void _commit_lazy_precompile_slot(Version *p_version, Version::LazyPrecompileSlot &p_slot, bool p_discard = false);
 	void _compile_lazy_precompile_slot(Version::LazyPrecompileSlot *p_slot);

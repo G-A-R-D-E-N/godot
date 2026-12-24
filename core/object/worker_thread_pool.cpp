@@ -50,6 +50,7 @@ void WorkerThreadPool::Task::free_template_userdata() {
 
 WorkerThreadPool *WorkerThreadPool::singleton = nullptr;
 bool WorkerThreadPool::waiting_threads_help_groups = false;
+uint32_t WorkerThreadPool::max_awaited_threads = 0;
 bool WorkerThreadPool::low_priority_off_frame_cores = false;
 
 #ifdef THREADS_ENABLED
@@ -131,9 +132,11 @@ void WorkerThreadPool::_process_task(Task *p_task) {
 
 #ifdef THREADS_ENABLED
 	bool low_priority = p_task->low_priority;
-	if (low_priority_off_frame_cores && prev_task == nullptr && low_priority != curr_thread.off_frame_cores) {
-		curr_thread.off_frame_cores = low_priority;
-		OS::get_singleton()->set_thread_off_frame_cores(low_priority);
+	const bool awaited = p_task->awaited;
+	const bool off_frame_cores = low_priority || awaited;
+	if (low_priority_off_frame_cores && prev_task == nullptr && off_frame_cores != curr_thread.off_frame_cores) {
+		curr_thread.off_frame_cores = off_frame_cores;
+		OS::get_singleton()->set_thread_off_frame_cores(off_frame_cores);
 	}
 #endif
 
@@ -172,6 +175,9 @@ void WorkerThreadPool::_process_task(Task *p_task) {
 		curr_thread.current_task = prev_task;
 		curr_thread.task_started_usec = prev_task_started_usec;
 		curr_thread.has_pump_task = prev_has_pump_task;
+		if (awaited) {
+			awaited_threads_used--;
+		}
 		if (low_priority) {
 			low_priority_threads_used--;
 
@@ -436,6 +442,27 @@ void WorkerThreadPool::move_task_to_front(TaskID p_task_id) {
 	SelfList<Task>::List &queue = (*task)->waits_for_low_priority_thread ? low_priority_task_queue : task_queue;
 	queue.remove(&(*task)->task_elem);
 	queue.add(&(*task)->task_elem);
+}
+
+bool WorkerThreadPool::start_awaited_task(TaskID p_task_id) {
+	MutexLock task_lock(task_mutex);
+	Task **taskp = tasks.getptr(p_task_id);
+	if (taskp == nullptr || !(*taskp)->waits_for_low_priority_thread) {
+		return true;
+	}
+	if (awaited_threads_used >= max_awaited_threads) {
+		return false;
+	}
+	Task *task = *taskp;
+	low_priority_task_queue.remove(&task->task_elem);
+	task->waits_for_low_priority_thread = false;
+	task->low_priority = false;
+	task->awaited = true;
+	awaited_threads_used++;
+	task_queue.add_last(&task->task_elem);
+	const int caller_index = get_thread_index();
+	_notify_threads(caller_index >= 0 ? &threads[caller_index] : nullptr, 1, 0);
+	return true;
 }
 
 bool WorkerThreadPool::is_task_completed(TaskID p_task_id) const {
