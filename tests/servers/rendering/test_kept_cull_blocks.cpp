@@ -141,9 +141,33 @@ TEST_CASE("[SceneCull] A group outside the camera and the drawn sun parts is pas
 		return (const real_t *)bounds;
 	};
 	kept.tighten(192, 64, bounds_of);
-	CHECK(kept.loose_boxes.is_empty());
 	CHECK(kept.choose(192, KeptCullBlocks::SKIP_SETTLED, false, beyond(0.0, 10.0), always) == 64 + 1 + 1);
 	CHECK(kept.next_chosen(71, 192) == 130);
+}
+
+TEST_CASE("[SceneCull] Groups that grow in every frame do not keep others from getting a tight box") {
+	KeptCullBlocks kept;
+	kept.make_room(256);
+	const auto place = [&kept](uint64_t p_index, real_t p_x) {
+		const real_t bounds[6] = { p_x, 0.0, 0.0, p_x + 1.0, 1.0, 1.0 };
+		kept.take_bounds(p_index, bounds);
+	};
+	const auto bounds_of = [](uint64_t p_index) {
+		static real_t bounds[6] = { 0.0, 0.0, 0.0, 1.0, 1.0, 1.0 };
+		return (const real_t *)bounds;
+	};
+	for (uint64_t i = 0; i < 256; i++) {
+		place(i, 500.0);
+	}
+	for (int frame = 1; frame <= 4; frame++) {
+		for (uint64_t i = 128; i < 256; i += 64) {
+			place(i, 500.0 + frame);
+		}
+		kept.tighten(256, 1, bounds_of);
+	}
+	for (uint32_t i = 0; i < 4; i++) {
+		CHECK(kept.boxes[i].bounds[3] <= (i < 2 ? 1.0 : 505.0));
+	}
 }
 
 TEST_CASE("[SceneCull] A group with bounds that have no end is never outside") {

@@ -77,8 +77,8 @@ struct KeptCullBlocks {
 
 	LocalVector<Block> blocks;
 	LocalVector<Box> boxes;
-	LocalVector<uint32_t> loose_boxes;
 	LocalVector<uint8_t> box_is_loose;
+	uint32_t next_box = 0;
 
 	void make_room(uint64_t p_objects) {
 		const uint32_t needed = uint32_t((p_objects + BLOCK_SIZE - 1) / BLOCK_SIZE);
@@ -112,11 +112,7 @@ struct KeptCullBlocks {
 	}
 
 	void loosen(uint64_t p_index) {
-		const uint32_t index = uint32_t(p_index / BLOCK_SIZE);
-		if (!box_is_loose[index]) {
-			box_is_loose[index] = true;
-			loose_boxes.push_back(index);
-		}
+		box_is_loose[p_index / BLOCK_SIZE] = true;
 	}
 
 	void take_bounds(uint64_t p_index, const real_t p_bounds[6]) {
@@ -128,9 +124,13 @@ struct KeptCullBlocks {
 
 	template <typename BoundsOf>
 	void tighten(uint64_t p_objects, uint32_t p_most_boxes, BoundsOf &&p_bounds_of) {
-		for (; p_most_boxes > 0 && !loose_boxes.is_empty(); p_most_boxes--) {
-			const uint32_t index = loose_boxes[loose_boxes.size() - 1];
-			loose_boxes.resize(loose_boxes.size() - 1);
+		for (uint32_t left = boxes.size(); left > 0 && p_most_boxes > 0; left--) {
+			const uint32_t index = next_box;
+			next_box = next_box + 1 < boxes.size() ? next_box + 1 : 0;
+			if (!box_is_loose[index]) {
+				continue;
+			}
+			p_most_boxes--;
 			box_is_loose[index] = false;
 			Box box;
 			const uint64_t from = uint64_t(index) * BLOCK_SIZE;

@@ -3425,14 +3425,19 @@ uint64_t RendererSceneCull::_choose_objects_to_visit(CullData &r_cull_data, bool
 	if (p_groups_first) {
 		scenario->kept_cull.tighten(objects, 64, [scenario](uint64_t p_index) { return scenario->instance_aabbs[p_index].bounds; });
 	}
+	const auto with_margin = [](const real_t p_bounds[6]) {
+		const real_t margin = 1.0 / 16.0;
+		const real_t bounds[6] = { p_bounds[0] - margin, p_bounds[1] - margin, p_bounds[2] - margin, p_bounds[3] + margin, p_bounds[4] + margin, p_bounds[5] + margin };
+		return InstanceBounds(bounds);
+	};
 	const auto out_of_camera = [&](const real_t p_bounds[6]) {
-		return p_groups_first && !InstanceBounds(p_bounds).in_frustum(state.frustum);
+		return p_groups_first && !with_margin(p_bounds).in_frustum(state.frustum);
 	};
 	const auto out_of_sun = [&](const real_t p_bounds[6]) {
 		if (!p_groups_first || sun_is_redrawn) {
 			return false;
 		}
-		const InstanceBounds bounds(p_bounds);
+		const InstanceBounds bounds = with_margin(p_bounds);
 		for (uint32_t i = 0; i < drawn_sun_count; i++) {
 			if (bounds.in_frustum(*drawn_suns[i])) {
 				return false;
@@ -3989,7 +3994,7 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 		}
 
 		if (kept_skip != KeptCullBlocks::SKIP_NONE && !(idata.flags & InstanceData::FLAG_IGNORE_ALL_CULLING)) {
-			const bool casts = ((1 << (idata.flags & InstanceData::FLAG_BASE_TYPE_MASK)) & RSE::INSTANCE_GEOMETRY_MASK) && InstanceData::casts_raster_shadow(idata.flags);
+			const bool casts = idata.static_shadow.cached_cascades != 0 || (((1 << (idata.flags & InstanceData::FLAG_BASE_TYPE_MASK)) & RSE::INSTANCE_GEOMETRY_MASK) && InstanceData::casts_raster_shadow(idata.flags));
 			const bool still = !(idata.flags & (InstanceData::FLAG_DYNAMIC_SHADOW_CASTER | InstanceData::FLAG_ALWAYS_DYNAMIC_SHADOW)) && idata.visibility_index == -1 && idata.parent_array_index == -1;
 			kept_cull.learn(i, idata.flags & InstanceData::FLAG_IN_CLUSTER_LIST, casts, still);
 		}
