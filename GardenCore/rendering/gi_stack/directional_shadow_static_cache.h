@@ -348,7 +348,7 @@ struct DirectionalCascadeCache {
 		if (p_q.reach > 0) {
 			const real_t width = x_max - x_min;
 			const real_t usual_slack = width * real_t(0.5) - p_q.reach;
-			return get_slack(p_q.cam_origin, p_q.reach) < MAX(width * real_t(0.02), MIN(real_t(2.5), usual_slack * real_t(0.5))) ? "camera_moving" : nullptr;
+			return get_slack(p_q.cam_origin, p_q.reach) < MAX(width * real_t(0.02), MIN(real_t(6.0), usual_slack * real_t(0.5))) ? "camera_moving" : nullptr;
 		}
 		const real_t least_slack = MIN(MIN(MIN(p_q.x_min - x_min, x_max - p_q.x_max), MIN(p_q.y_min - y_min, y_max - p_q.y_max)), MIN(p_q.z_min - z_min_cam, z_max - p_q.z_max));
 		return least_slack < (x_max - x_min) * 0.02 ? "camera_moving" : nullptr;
@@ -380,6 +380,7 @@ struct DirectionalCascadeCache {
 		r_cascade.shadow_texel_size = shadow_texel_size;
 		r_cascade.bias_scale = bias_scale;
 		r_cascade.range_begin = z_max - z_vec.dot(p_q.cam_origin);
+		r_cascade.short_by = p_q.reach > 0 ? MAX(real_t(0.0), p_q.split - get_slack(p_q.cam_origin, 0)) : real_t(0.0);
 		r_cascade.uv_scale = uv_scale;
 		r_cascade.static_cache_hit = true;
 		r_cascade.static_cache_rebuild = false;
@@ -677,6 +678,9 @@ struct DirectionalShadowSpreadRedraw {
 	uint64_t frame_usec = 0;
 	uint64_t drawn_casters = 0;
 	uint64_t casters[8] = {};
+	uint32_t wants = 0;
+	uint32_t wanted = 0;
+	int last_cascade = -1;
 
 	static constexpr int MAX_SLICES = 64;
 	static constexpr uint64_t LONGEST_FRAME_USEC = 100000;
@@ -687,6 +691,16 @@ struct DirectionalShadowSpreadRedraw {
 			frame_usec = frame_usec == 0 ? step : (frame_usec * 7 + step) / 8;
 		}
 		last_frame_usec = p_usec;
+	}
+
+	bool is_next(int p_cascade) const {
+		for (int i = 1; i <= 8; i++) {
+			const int cascade_index = (last_cascade + i) & 7;
+			if (((wants | wanted) & (1u << cascade_index)) != 0) {
+				return cascade_index == p_cascade;
+			}
+		}
+		return true;
 	}
 
 	int get_slice_count_for_casters(int p_cascade, int p_casters_per_frame, int p_frames) const {
@@ -722,11 +736,13 @@ struct DirectionalShadowSpreadFrame {
 	int adopt_cascade = -1;
 	uint32_t adopt_id = 0;
 	uint64_t *drawn_casters = nullptr;
+	uint64_t *casters = nullptr;
 
 	void reset() {
 		draw_cascade = -1;
 		adopt_cascade = -1;
 		drawn_casters = nullptr;
+		casters = nullptr;
 	}
 };
 
@@ -1205,6 +1221,11 @@ struct DirectionalShadowLightCacheSession {
 		if (active && spread_msec > 0) {
 			spread->note_frame(OS::get_singleton()->get_ticks_usec());
 		}
+		if (active) {
+			spread->wanted = spread->wants;
+			spread->wants = 0;
+			r_spread.casters = spread->casters;
+		}
 		if (!active || spread->cascade < 0) {
 			return;
 		}
@@ -1259,10 +1280,14 @@ struct DirectionalShadowLightCacheSession {
 			r_cc.append_cooldown_frames--;
 		}
 		r_cc.apply_hit(r_cascade, p_q);
-		if (spread_frames > 0 && spread->cascade < 0 && !any_rebuilt) {
+		if (spread_frames > 0 && (p_q.reach > 0 || (spread->cascade < 0 && !any_rebuilt))) {
 			const char *early_reason = r_cc.early_redraw_reason(p_q);
-			miss_reason = early_reason ? early_reason : p_redraw_reason;
-			wants_spread = miss_reason != nullptr;
+			const char *reason = early_reason ? early_reason : p_redraw_reason;
+			spread->wants |= reason ? 1u << (p_q.split_idx & 7) : 0u;
+			if (spread->cascade < 0 && !any_rebuilt) {
+				miss_reason = reason;
+				wants_spread = reason != nullptr && (p_q.reach <= 0 || spread->is_next(p_q.split_idx));
+			}
 		}
 		return true;
 	}
@@ -1419,6 +1444,7 @@ struct DirectionalShadowLightCacheSession {
 		static uint32_t last_spread_id = 0;
 		store_cascade(spread->cache, p_rec, p_cascade);
 		spread->cascade = p_rec.split_idx;
+		spread->last_cascade = p_rec.split_idx;
 		spread->slice = 0;
 		spread->slice_count = casters_per_frame > 0 ? spread->get_slice_count_for_casters(p_rec.split_idx, casters_per_frame, spread_frames) : spread->get_slice_count(spread_frames, spread_msec);
 		spread->last_redraw_msec[p_rec.split_idx & 7] = OS::get_singleton()->get_ticks_msec();

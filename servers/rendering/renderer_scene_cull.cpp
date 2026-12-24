@@ -2638,7 +2638,7 @@ void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_in
 			camera_matrix.set_orthogonal(vp_he.y * 2.0, aspect, distances[(i == 0 || !overlap) ? i : i - 1], distances[i + 1], false);
 		} else {
 			real_t fov = MAX(p_cam_projection.get_fov(), real_t(GLOBAL_GET_CACHED(double, "rendering/lights_and_shadows/directional_shadow/least_view_angle")));
-			camera_matrix.set_perspective(fov, aspect, MAX(distances[0], distances[(i == 0 || !overlap) ? i : i - 1] / farthest_part), distances[i + 1], true);
+			camera_matrix.set_perspective(fov, aspect, MAX(distances[0], distances[(i == 0 || !(overlap || round_zones)) ? i : i - 1] / farthest_part), distances[i + 1], true);
 		}
 
 		Vector<Plane> receiver_frustum_planes = camera_matrix.get_projection_planes(p_cam_transform);
@@ -4255,7 +4255,7 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 			for (uint32_t j = 0; j < cull.shadows[i].cascade_count; j++) {
 				const Cull::Shadow::Cascade &c = cull.shadows[i].cascades[j];
 				//			print_line("shadow " + itos(i) + " cascade " + itos(j) + " elements: " + itos(c.cull_result.size()));
-				RSG::light_storage->light_instance_set_shadow_transform(cull.shadows[i].light_instance, c.projection, c.transform, c.zfar, c.split, j, c.shadow_texel_size, c.bias_scale, c.range_begin, c.uv_scale);
+				RSG::light_storage->light_instance_set_shadow_transform(cull.shadows[i].light_instance, c.projection, c.transform, c.zfar, c.split - c.short_by, j, c.shadow_texel_size, c.bias_scale, c.range_begin, c.uv_scale);
 				if (max_shadows_used == MAX_UPDATE_SHADOWS) {
 					continue;
 				}
@@ -4282,7 +4282,12 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 			uint32_t whole_zones = 0;
 			for (int i = 0; i < max_shadows_used; i++) {
 				casters += render_shadow_data[i].static_instances.size();
-				whole_zones += render_shadow_data[i].static_cache_rebuild ? 1 : 0;
+				if (render_shadow_data[i].static_cache_rebuild) {
+					whole_zones++;
+					if (cull.spread.casters && render_shadow_data[i].light == cull.shadows[0].light_instance) {
+						cull.spread.casters[render_shadow_data[i].pass & 7] = render_shadow_data[i].static_instances.size();
+					}
+				}
 			}
 			note_kept_shadow_casters(casters, whole_zones);
 		}

@@ -1337,6 +1337,7 @@ public:
 				real_t shadow_texel_size;
 				real_t bias_scale;
 				real_t range_begin;
+				real_t short_by = 0;
 				Vector2 uv_scale;
 				bool static_cache_hit = false;
 				bool static_cache_rebuild = false;
