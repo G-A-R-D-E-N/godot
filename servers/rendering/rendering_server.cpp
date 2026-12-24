@@ -3781,6 +3781,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/lights_and_shadows/positional_shadow/soft_shadow_filter_quality", PROPERTY_HINT_ENUM, "Hard (Fastest),Soft Very Low (Faster),Soft Low (Fast),Soft Medium (Average),Soft High (Slow),Soft Ultra (Slowest)"), 2);
 	GLOBAL_DEF("rendering/lights_and_shadows/positional_shadow/soft_shadow_filter_quality.mobile", 0);
 	GLOBAL_DEF("rendering/lights_and_shadows/positional_shadow/atlas_16_bits", true);
+	GLOBAL_DEF("rendering/lights_and_shadows/positional_shadow/redraw_once_without_better_slot", true);
 
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/2d/shadow_atlas/size", PROPERTY_HINT_RANGE, "128,16384"), 2048);
 	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/2d/batching/item_buffer_size", PROPERTY_HINT_RANGE, "128,1048576,1"), 16384);
@@ -4064,6 +4065,8 @@ void RenderingServer::init() {
 	GLOBAL_DEF("rendering/global_illumination/ray_scene/skip_additive_surfaces", true);
 	GLOBAL_DEF("rendering/global_illumination/ray_scene/release_blas_build_data", true);
 	GLOBAL_DEF("rendering/global_illumination/ray_scene/compact_blas", true);
+	GLOBAL_DEF("rendering/global_illumination/ray_scene/update_only_changes", true);
+	GLOBAL_DEF_INTERNAL("rendering/global_illumination/ray_scene/debug_check_changes", false);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/global_illumination/ray_scene/skinned_instances", PROPERTY_HINT_RANGE, "0,256,1"), 16);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/global_illumination/ray_scene/skinned_distance", PROPERTY_HINT_RANGE, "0,500,0.5,suffix:m"), 40.0);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/global_illumination/ray_scene/skinned_rebuild_interval", PROPERTY_HINT_RANGE, "1,600,1"), 30);

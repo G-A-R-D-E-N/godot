@@ -3525,6 +3525,9 @@
 		<member name="rendering/global_illumination/ray_scene/skip_additive_surfaces" type="bool" setter="" getter="" default="true">
 			If [code]true[/code], surfaces whose spatial shader uses [code]blend_add[/code] are left out of the GI ray scene: DDGI, surfel and shadow rays pass through them, and they neither block nor bounce light. Additive surfaces add light to what is behind them and hide nothing, so they stand for light (glows, beams, screens), not matter. Their emission is not traced either. If [code]false[/code], they are opaque hits with their base color as albedo. Read on every ray scene update, so a change applies on the next frame.
 		</member>
+		<member name="rendering/global_illumination/ray_scene/update_only_changes" type="bool" setter="" getter="" default="true">
+			If [code]true[/code], the list of light-emitting triangles is only rebuilt when an emitting object, its mesh, its materials or the room grid changed, and moved objects are found by comparing each object with its own last placement. If [code]false[/code], both are redone in full whenever any object in the ray scene moves. The data handed to the shaders is the same either way; this only saves processor time. Read on every ray scene update, so a change applies on the next frame.
+		</member>
 		<member name="rendering/global_illumination/rtgi/atrous_iterations" type="int" setter="" getter="" default="3">
 			Number of edge-aware filter passes the ray-traced global illumination runs on its temporally accumulated result. Each pass doubles the filter step. [code]0[/code] disables the filter.
 		</member>
@@ -3731,6 +3734,9 @@
 		</member>
 		<member name="rendering/lights_and_shadows/positional_shadow/atlas_size.mobile" type="int" setter="" getter="" default="2048">
 			Lower-end override for [member rendering/lights_and_shadows/positional_shadow/atlas_size] on mobile devices, due to performance concerns or driver support.
+		</member>
+		<member name="rendering/lights_and_shadows/positional_shadow/redraw_once_without_better_slot" type="bool" setter="" getter="" default="true">
+			If [code]true[/code], a light whose shadow should move to another part of the shadow atlas, but finds no free place there, redraws its shadow once after a change. If [code]false[/code], it redraws the same shadow in every frame until a place becomes free. The picture is the same.
 		</member>
 		<member name="rendering/lights_and_shadows/positional_shadow/soft_shadow_filter_quality" type="int" setter="" getter="" default="2">
 			Quality setting for shadows cast by [OmniLight3D]s and [SpotLight3D]s. Higher quality settings use more samples when reading from shadow maps and are thus slower. Low quality settings may result in shadows looking grainy.

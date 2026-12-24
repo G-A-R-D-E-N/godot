@@ -270,9 +270,6 @@ private:
 	uint64_t dump_hard_resets = 0;
 	uint64_t dump_dynamic_lamp_frames = 0;
 	String served_request;
-	uint64_t moved_signature = 0;
-	Vector3 moved_anchor;
-	HashMap<uint64_t, AABB> moved_known;
 	LocalVector<AABB> moved;
 	uint64_t moved_frame = 0;
 	uint64_t size_frame = 0;
