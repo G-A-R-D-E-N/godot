@@ -5324,8 +5324,12 @@ void RendererSceneCull::update_dirty_instances() const {
 	uint32_t inst_processed = 0;
 	const bool waits_for_pipelines = GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/add_objects_when_pipelines_ready");
 	_deferred_bounds.clear();
-	_new_instances_budget_usec = waits_for_pipelines && GLOBAL_GET_CACHED(float, "rendering/limits/forward_renderer/add_at_once_above_size") > 0.0f ? CLAMP((inst_t0 - _last_instance_update_usec) / 20, 1500u, 20000u) : 1500u;
-	_new_instances_budget_usec = MAX(_new_instances_budget_usec, _least_new_instances_budget_usec);
+	if (waits_for_pipelines) {
+		_new_instances_budget_usec = GLOBAL_GET_CACHED(float, "rendering/limits/forward_renderer/add_at_once_above_size") > 0.0f ? CLAMP((inst_t0 - _last_instance_update_usec) / 20, 1500u, 20000u) : 1500u;
+		_new_instances_budget_usec = MAX(_new_instances_budget_usec, _least_new_instances_budget_usec);
+	} else {
+		_new_instances_budget_usec = UINT64_MAX;
+	}
 	_last_instance_update_usec = inst_t0;
 	static const bool log_put_off = OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS").to_float() > 0.0;
 	const uint64_t frame = RSG::rasterizer->get_frame_number();
