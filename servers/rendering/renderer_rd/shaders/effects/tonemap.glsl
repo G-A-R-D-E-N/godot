@@ -1004,17 +1004,17 @@ void main() {
 		exposure *= 1.0 / ((isnan(exposure_denom) || isinf(exposure_denom)) ? 1.0 : max(exposure_denom, 1e-6));
 	}
 
-	float local_gain = 1.0;
-	if (bool(params.flags & FLAG_USE_LOCAL_EXPOSURE)) {
-		local_gain = local_exposure_gain(color.rgb, uv_interp, exposure);
-	}
-
 	color.rgb *= exposure;
 
 	// Single-pass FXAA and pre-tonemap glow.
 	if (bool(params.flags & FLAG_USE_FXAA)) {
 		// FXAA must be performed before glow to preserve the "bleed" effect of glow.
 		color.rgb = do_fxaa(color.rgb, exposure, uv_interp);
+	}
+
+	float local_gain = 1.0;
+	if (bool(params.flags & FLAG_USE_LOCAL_EXPOSURE)) {
+		local_gain = local_exposure_gain(color.rgb / max(exposure, 1e-20), uv_interp, exposure);
 	}
 
 	if (bool(params.flags & FLAG_USE_GLOW) && params.glow_mode != GLOW_MODE_SOFTLIGHT) {
