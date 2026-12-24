@@ -48,6 +48,7 @@ namespace TestVisbufTreeSteps {
 using RendererRD::VisbufClusterDag;
 using RendererRD::VisbufCompactGeometry;
 using RendererRD::VisbufCompactMeshletGpu;
+using RendererRD::VisbufGeometryPool;
 using RendererRD::VisbufMeshletDescGpu;
 using RendererRD::VisbufResidentVertexGpu;
 using RendererRD::VisbufStepsPackEntry;
@@ -318,6 +319,19 @@ TEST_CASE("[VisbufTreeSteps] Names are found in the sorted list") {
 	CHECK(wrong == 0u);
 	const uint8_t missing[16] = { 5, 200 };
 	CHECK(VisbufTreeSteps::find_set(entries.ptr(), entries.size(), missing) == nullptr);
+}
+
+TEST_CASE("[VisbufGeometryPool] A long frame does not let the next one catch up at once") {
+	CHECK(VisbufGeometryPool::get_spread_usec(1600, 1600) == 1600);
+	CHECK(VisbufGeometryPool::get_spread_usec(23000, 1600) == 3200);
+	CHECK(VisbufGeometryPool::get_spread_usec(1600, 3200) == 1600);
+	uint64_t usec = 0;
+	int frames = 0;
+	while (usec < 100000 && frames < 100) {
+		usec = VisbufGeometryPool::get_spread_usec(100000, usec);
+		frames++;
+	}
+	CHECK(frames == 8);
 }
 
 } // namespace TestVisbufTreeSteps
