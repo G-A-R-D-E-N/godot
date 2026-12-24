@@ -143,6 +143,9 @@ vec3 own_vertex_ddx = vec3(0.0);
 vec3 own_vertex_ddy = vec3(0.0);
 float own_decal_coverage = 0.0;
 vec3 own_decal_emission = vec3(0.0);
+vec3 own_base_albedo = vec3(0.0);
+float own_base_metallic = 0.0;
+float own_base_share = 1.0;
 
 #define LIGHT_FRAG_COORD own_frag_coord
 #define LIGHT_BURLEY_CHOICE own_burley
@@ -278,6 +281,9 @@ float own_bent_occlusion(ShadedSurface p, vec2 p_frag_coord) {
 #define OWN_DECAL_TEXEL(m_atlas, m_rect) (sc_decal_use_mipmaps() ? textureGrad(sampler2D(m_atlas, decal_sampler), uv_local.xz * m_rect.zw + m_rect.xy, ddx * m_rect.zw, ddy * m_rect.zw) : textureLod(sampler2D(m_atlas, decal_sampler), uv_local.xz * m_rect.zw + m_rect.xy, 0.0))
 
 void own_decals(vec3 p_geo_normal, inout vec3 r_albedo, inout vec3 r_normal, inout float r_roughness, inout float r_metallic, inout float r_ao) {
+	r_albedo = clamp(r_albedo, vec3(0.0), vec3(1.0));
+	own_base_albedo = r_albedo;
+	own_base_metallic = clamp(r_metallic, 0.0, 1.0);
 	uint offset = own_cluster_offset(3u);
 	uvec4 range = own_cluster_range(offset);
 	for (uint i = range.z; i < range.w; i++) {
@@ -306,6 +312,7 @@ void own_decals(vec3 p_geo_normal, inout vec3 r_albedo, inout vec3 r_normal, ino
 				vec4 decal_albedo = OWN_DECAL_TEXEL(decal_atlas_srgb, decals.data[index].albedo_rect) * decals.data[index].modulate;
 				decal_albedo.a *= fade;
 				r_albedo = mix(r_albedo, decal_albedo.rgb, decal_albedo.a * decals.data[index].albedo_mix);
+				own_base_share *= 1.0 - decal_albedo.a * decals.data[index].albedo_mix;
 				own_decal_coverage = mix(own_decal_coverage, 1.0, decal_albedo.a);
 
 				if (decals.data[index].normal_rect != vec4(0.0)) {
