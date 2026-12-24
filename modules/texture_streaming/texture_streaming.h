@@ -402,6 +402,7 @@ private:
 		uint64_t requested_tick_msec = 0;
 		bool keep_full = false;
 		SwapHistory swap_history;
+		uint64_t coarse_since_msec = 0;
 
 		// Helper to get the number of mip levels for this texture
 		_FORCE_INLINE_ uint8_t get_mip_count() const {
@@ -525,7 +526,7 @@ private:
 	};
 	SwapCounts swap_counts;
 	void _report_swaps(uint64_t p_ticks_msec, uint32_t p_queued, uint64_t p_requested_bytes, uint64_t p_fitted_bytes);
-	void _report_coarse_textures();
+	void _report_coarse_textures(uint64_t p_ticks_msec);
 	void _print_coarse_textures(const Array &p_textures);
 	uint32_t setting_budget_mb_override = UINT32_MAX;
 	uint8_t setting_min_lod_override = UINT8_MAX;

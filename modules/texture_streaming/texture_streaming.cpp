@@ -872,7 +872,7 @@ void TextureStreaming::_feedback_buffer_process(uint64_t p_ticks_msec) {
 		print_line(vformat("[GARDEN_TEX_STREAM] textures=%d kept_full=%d sharp=%d waiting=%d memory_mb=%d reloads=%d reload_ms=%.1f",
 				(int64_t)fit_candidates.size(), (int64_t)full_count, (int64_t)sharp_count, (int64_t)waiting_count, (int64_t)(memory >> 20), (int64_t)reloads, (double)usec / 1000.0));
 		_report_swaps(p_ticks_msec, queued_count, total_requested_bytes, assigned_bytes);
-		_report_coarse_textures();
+		_report_coarse_textures(p_ticks_msec);
 	}
 }
 
@@ -911,6 +911,8 @@ void TextureStreaming::_count_swap(const FitCandidate &p_candidate, uint8_t p_cu
 	static constexpr uint64_t SMALL_BYTES = 64 * 1024;
 
 	StreamingState *state = p_candidate.state;
+	const bool is_coarse = state->requested_tick_msec > 0 && p_candidate.inactivity_msec <= IN_VIEW_MSEC && p_current > state->request_mip;
+	state->coarse_since_msec = !is_coarse ? 0 : (state->coarse_since_msec > 0 ? state->coarse_since_msec : p_ticks_msec);
 	const uint8_t previous = state->swap_history.level;
 	const int levels = state->swap_history.record(p_current, p_ticks_msec);
 	if (levels == 0) {
@@ -940,7 +942,8 @@ void TextureStreaming::_report_swaps(uint64_t p_ticks_msec, uint32_t p_queued, u
 	swap_counts = SwapCounts();
 }
 
-void TextureStreaming::_report_coarse_textures() {
+void TextureStreaming::_report_coarse_textures(uint64_t p_ticks_msec) {
+	static constexpr uint64_t LONG_MSEC = 2000;
 	static const uint32_t names_wanted = (uint32_t)MAX((int64_t)0, OS::get_singleton()->get_environment("GARDEN_TEX_COARSE_NAMES").to_int());
 
 	struct Coarse {
@@ -961,6 +964,9 @@ void TextureStreaming::_report_coarse_textures() {
 	uint32_t held_by_budget = 0;
 	uint32_t failed = 0;
 	uint32_t on_the_way = 0;
+	uint32_t far_off = 0;
+	uint32_t for_long = 0;
+	uint32_t far_off_for_long = 0;
 	uint64_t missing_bytes = 0;
 	for (const FitCandidate &candidate : fit_candidates) {
 		const StreamingState *state = candidate.state;
@@ -988,12 +994,18 @@ void TextureStreaming::_report_coarse_textures() {
 			entry.reason = "sharpest level allowed";
 			held_by_level++;
 		}
+		const bool is_far_off = entry.loaded >= entry.wanted + 2;
+		const bool is_for_long = state->coarse_since_msec > 0 && p_ticks_msec - state->coarse_since_msec >= LONG_MSEC;
+		far_off += is_far_off;
+		for_long += is_for_long;
+		far_off_for_long += is_far_off && is_for_long;
 		missing_bytes += state->get_bytes_at_mip(entry.wanted) - state->get_bytes_at_mip(entry.loaded);
 		coarse.push_back(entry);
 	}
-	print_line(vformat("[GARDEN_TEX_COARSE] seen=%d too_coarse=%d sharpest_level_allowed=%d budget=%d failed=%d on_the_way=%d missing_mb=%d level=%d to %d budget_mb=%d",
+	print_line(vformat("[GARDEN_TEX_COARSE] seen=%d too_coarse=%d sharpest_level_allowed=%d budget=%d failed=%d on_the_way=%d missing_mb=%d level=%d to %d budget_mb=%d two_levels=%d over_2s=%d two_levels_over_2s=%d",
 			(int64_t)seen, (int64_t)coarse.size(), (int64_t)held_by_level, (int64_t)held_by_budget, (int64_t)failed, (int64_t)on_the_way, (int64_t)(missing_bytes >> 20),
-			(int64_t)_get_system_min_lod(), (int64_t)_get_system_max_lod(), setting_budget_enabled ? (int64_t)_get_memory_budget_mb() : (int64_t)-1));
+			(int64_t)_get_system_min_lod(), (int64_t)_get_system_max_lod(), setting_budget_enabled ? (int64_t)_get_memory_budget_mb() : (int64_t)-1,
+			(int64_t)far_off, (int64_t)for_long, (int64_t)far_off_for_long));
 	if (names_wanted == 0 || coarse.is_empty()) {
 		return;
 	}
