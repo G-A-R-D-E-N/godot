@@ -1414,7 +1414,7 @@ Error RenderingDeviceDriverVulkan::_add_queue_create_info(LocalVector<VkDeviceQu
 	const uint32_t max_queue_count_per_family = 1;
 	static const float queue_priorities[max_queue_count_per_family] = {};
 	static const VkDeviceQueueGlobalPriorityCreateInfoKHR high_priority = { VK_STRUCTURE_TYPE_DEVICE_QUEUE_GLOBAL_PRIORITY_CREATE_INFO_KHR, nullptr, VK_QUEUE_GLOBAL_PRIORITY_HIGH_KHR };
-	const bool wants_high_priority = enabled_device_extension_names.has(VK_KHR_GLOBAL_PRIORITY_EXTENSION_NAME);
+	const bool wants_high_priority = VulkanHooks::get_singleton() == nullptr && enabled_device_extension_names.has(VK_KHR_GLOBAL_PRIORITY_EXTENSION_NAME);
 	for (uint32_t i = 0; i < queue_family_count; i++) {
 		if ((queue_family_properties[i].queueFlags & queue_flags_mask) == 0) {
 			// We ignore creating queues in families that don't support any of the operations we require.
