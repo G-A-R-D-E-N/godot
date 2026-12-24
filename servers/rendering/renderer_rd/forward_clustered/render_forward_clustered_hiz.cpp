@@ -576,7 +576,7 @@ bool RenderForwardClustered::_clusters_can_give_mirror(const RenderDataRD *p_ren
 			!p_rb->get_history_cut() &&
 			(scene_state.ubo.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_REFLECT_SSR) &&
 			GLOBAL_GET_CACHED(int, "rendering/environment/screen_space_reflection/backend") != 1 &&
-			GLOBAL_GET_CACHED(bool, "rendering/environment/screen_space_lighting/legacy_last_frame_source") &&
+			(ss_effects->ssr_is_half_size() || GLOBAL_GET_CACHED(bool, "rendering/environment/screen_space_lighting/legacy_last_frame_source")) &&
 			(GLOBAL_GET_CACHED(uint32_t, "rendering/occlusion/visbuf_own_light_parts") & RendererRD::VisbufPass::OWN_LIGHT_PART_SCREEN) &&
 			p_rb->get_view_count() == 1 &&
 			(!environment_get_ssao_enabled(p_render_data->environment) || !_ssao_needs_normals(p_render_data->scene_data->view_projection[0]));
@@ -594,7 +594,10 @@ void RenderForwardClustered::_draw_late_mirror(RenderDataRD *p_render_data, Ref<
 	const float exposure = _get_screen_space_exposure(p_render_data, exposure_texture);
 	const RID normal_roughness = p_rb_data->get_normal_roughness(0);
 	const RenderSceneDataRD *scene_data = p_render_data->scene_data;
+	RendererRD::SSEffects::SSRRenderBuffers &ssr_buffers = p_rb_data->ss_effects_data.ssr;
+	ssr_buffers.source_depth_mip = p_rb->has_texture(RB_SCOPE_REFLECTION_SOURCE, RB_SOURCE) ? 1 : 0;
 	_process_ssr(p_rb, p_render_data->environment, &normal_roughness, scene_data->view_projection, scene_data->view_eye_offset, scene_data->cam_transform, exposure, exposure_texture, false);
+	ssr_buffers.source_depth_mip = 0;
 	const RID black = RendererRD::TextureStorage::get_singleton()->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
 	RendererRD::VisbufPass::add_screen_mirror(p_rb, p_rb->get_internal_texture(0), ss_effects->ssr_get_output(p_rb, p_rb_data->ss_effects_data.ssr),
 			p_rb->has_texture(RB_SCOPE_SSR, RB_MIP_LEVEL) ? p_rb->get_texture(RB_SCOPE_SSR, RB_MIP_LEVEL) : black, exposure_texture, exposure,

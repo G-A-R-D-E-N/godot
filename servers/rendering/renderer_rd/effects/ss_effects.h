@@ -290,6 +290,7 @@ public:
 		StringName hiz_scope;
 		StringName normal_scope;
 		uint32_t hiz_base_mip = 0;
+		uint32_t source_depth_mip = 0;
 	};
 
 	struct SSRTemporalData {
