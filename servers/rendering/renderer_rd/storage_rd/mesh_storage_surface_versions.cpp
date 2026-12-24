@@ -187,7 +187,10 @@ void MeshStorage::_make_waiting_buffers(Mesh::Surface &r_surface, uint32_t p_par
 	constexpr uint64_t DRAW_RETRY_MSEC = 5000;
 	const uint64_t now_msec = OS::get_singleton()->get_ticks_msec();
 	if (p_for_draw && now_msec < r_surface.waiting->next_draw_try_msec) {
-		return;
+		p_parts &= ~r_surface.waiting->failed_parts;
+		if (!(waiting_parts & p_parts)) {
+			return;
+		}
 	}
 	const bool makes_parts = r_surface.waiting->makes_parts;
 	const uint32_t parts = makes_parts ? waiting_parts & p_parts : waiting_parts;
@@ -224,6 +227,7 @@ void MeshStorage::_make_waiting_buffers(Mesh::Surface &r_surface, uint32_t p_par
 		r_surface.buffers_failed = true;
 		ERR_PRINT_ONCE(vformat("The %s buffer of a mesh surface could not be created at its first use. The surface will not be drawn.", buffers.first_missing));
 	} else if (unlikely(made != parts)) {
+		r_surface.waiting->failed_parts |= parts & ~made;
 		r_surface.waiting->next_draw_try_msec = now_msec + DRAW_RETRY_MSEC;
 		ERR_PRINT_ONCE("The normals or the attributes of a mesh surface could not be created at their first use. The surface is not drawn by shaders that read them until there is room again.");
 	}

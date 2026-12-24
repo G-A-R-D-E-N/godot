@@ -264,6 +264,7 @@ private:
 
 	struct WaitingBuffers {
 		bool makes_parts = false;
+		uint32_t failed_parts = 0;
 		uint64_t next_draw_try_msec = 0;
 		WaitingBuffer vertex;
 		WaitingBuffer normal;
