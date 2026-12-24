@@ -98,12 +98,15 @@ struct TextureOutput {
 	bool committed = false;
 	BakeJob job;
 	PackedByteArray stex_bytes;
+	Vector<uint8_t> direct_data;
 };
 
 struct DdsTopResult {
 	int width = 0;
 	int height = 0;
 	std::vector<uint8_t> rgba8;
+	size_t bc5_offset = 0;
+	size_t bc5_bytes = 0;
 	String error;
 };
 
@@ -246,13 +249,36 @@ inline void enqueue_unique_output(TextureOutput &r_out, int p_owner, HashMap<Str
 	if (const int *prev = r_seen.getptr(r_out.vpath)) {
 		r_out.dup_owner = *prev;
 		r_out.job.pack.channel_sources.clear();
+		r_out.direct_data.clear();
 		return;
 	}
 	r_seen.insert(r_out.vpath, p_owner);
+	if (!r_out.direct_data.is_empty()) {
+		return;
+	}
 	const int idx = static_cast<int>(r_jobs.size());
 	r_out.job.job_id = static_cast<int32_t>(idx);
 	r_out.job_idx = idx;
 	r_jobs.push_back(r_out.job);
+}
+
+inline void invert_bc4_block(const uint8_t *p_src, uint8_t *r_dst) {
+	static constexpr uint8_t REMAP_8_VALUE[8] = { 1, 0, 7, 6, 5, 4, 3, 2 };
+	static constexpr uint8_t REMAP_6_VALUE[8] = { 1, 0, 5, 4, 3, 2, 7, 6 };
+	const uint8_t *remap = (p_src[0] > p_src[1]) ? REMAP_8_VALUE : REMAP_6_VALUE;
+	uint64_t src_bits = 0;
+	for (int i = 0; i < 6; i++) {
+		src_bits |= static_cast<uint64_t>(p_src[2 + i]) << (i * 8);
+	}
+	uint64_t dst_bits = 0;
+	for (int i = 0; i < 16; i++) {
+		dst_bits |= static_cast<uint64_t>(remap[(src_bits >> (i * 3)) & 7u]) << (i * 3);
+	}
+	r_dst[0] = static_cast<uint8_t>(255 - p_src[1]);
+	r_dst[1] = static_cast<uint8_t>(255 - p_src[0]);
+	for (int i = 0; i < 6; i++) {
+		r_dst[2 + i] = static_cast<uint8_t>((dst_bits >> (i * 8)) & 0xFFu);
+	}
 }
 
 inline void parse_custom_boxes(const Array &p_arr, std::vector<NonSheetingBoxF> &r_out) {
