@@ -1135,10 +1135,16 @@ bool VisbufGeometryPool::get_surface_sphere(uint32_t p_meshlet_offset, float r_s
 }
 
 bool VisbufGeometryPool::_make_buffer_room_locked(uint32_t p_vertex_end, uint32_t p_triangle_end, uint32_t p_meshlet_end) {
-	static const uint64_t start_bytes = uint64_t(MAX(int(GLOBAL_GET("rendering/occlusion/visbuf_pool_start_mb")), 0)) << 20u;
-	const uint32_t vertex_start = MAX(41943040u / vertex_size, uint32_t(start_bytes * 64u / 100u / vertex_size));
-	const uint32_t triangle_start = MAX(16777216u, uint32_t(start_bytes * 27u / 100u));
-	const uint32_t meshlet_start = MAX(131072u, uint32_t(start_bytes * 9u / 100u / meshlet_size));
+	const auto start_bytes = [](const String &p_part, uint64_t p_share) {
+		const uint64_t part_mb = uint64_t(MAX(int(GLOBAL_GET("rendering/occlusion/visbuf_pool_start_" + p_part + "_mb")), 0));
+		return part_mb > 0u ? part_mb << 20u : (uint64_t(MAX(int(GLOBAL_GET("rendering/occlusion/visbuf_pool_start_mb")), 0)) << 20u) * p_share / 100u;
+	};
+	static const uint64_t vertex_bytes = start_bytes("vertices", 64u);
+	static const uint64_t triangle_bytes = start_bytes("triangles", 27u);
+	static const uint64_t meshlet_bytes = start_bytes("clusters", 9u);
+	const uint32_t vertex_start = MAX(41943040u / vertex_size, uint32_t(vertex_bytes / vertex_size));
+	const uint32_t triangle_start = MAX(16777216u, uint32_t(triangle_bytes));
+	const uint32_t meshlet_start = MAX(131072u, uint32_t(meshlet_bytes / meshlet_size));
 	return ensure_gpu_buffer(vertex_buffer, gpu_vertex_capacity, p_vertex_end, vertex_size, vertex_start) &&
 			ensure_gpu_buffer(triangle_buffer, gpu_tri_byte_capacity, p_triangle_end, sizeof(uint8_t), triangle_start) &&
 			ensure_gpu_buffer(meshlet_buffer, gpu_meshlet_capacity, p_meshlet_end, meshlet_size, meshlet_start);

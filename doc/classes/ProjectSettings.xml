@@ -4020,8 +4020,20 @@
 		<member name="rendering/occlusion/visbuf_pool_limit_mb" type="int" setter="" getter="" default="512">
 			The most video memory that the geometry of the cluster renderer uses. Once it is full, coarser levels are drawn instead of the missing ones.
 		</member>
+		<member name="rendering/occlusion/visbuf_pool_start_clusters_mb" type="int" setter="" getter="" default="0">
+			Start size (in MiB) of the cluster descriptions in video memory. If [code]0[/code], the size is 9 percent of [member rendering/occlusion/visbuf_pool_start_mb].
+			[b]Note:[/b] This property is only read when the project starts.
+		</member>
 		<member name="rendering/occlusion/visbuf_pool_start_mb" type="int" setter="" getter="" default="0">
 			The video memory that is reserved at the start for the geometry of the cluster renderer. A value close to what the project needs avoids pauses while the memory grows.
+			[b]Note:[/b] This property is only read when the project starts.
+		</member>
+		<member name="rendering/occlusion/visbuf_pool_start_triangles_mb" type="int" setter="" getter="" default="0">
+			Start size (in MiB) of the cluster corner lists in video memory. If [code]0[/code], the size is 27 percent of [member rendering/occlusion/visbuf_pool_start_mb].
+			[b]Note:[/b] This property is only read when the project starts.
+		</member>
+		<member name="rendering/occlusion/visbuf_pool_start_vertices_mb" type="int" setter="" getter="" default="0">
+			Start size (in MiB) of the cluster corners in video memory. If [code]0[/code], the size is 64 percent of [member rendering/occlusion/visbuf_pool_start_mb].
 			[b]Note:[/b] This property is only read when the project starts.
 		</member>
 		<member name="rendering/occlusion/visbuf_resolve_variants" type="bool" setter="" getter="" default="false">

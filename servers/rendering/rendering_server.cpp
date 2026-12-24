@@ -4077,6 +4077,9 @@ void RenderingServer::init() {
 	GLOBAL_DEF("rendering/occlusion/visbuf_lock_open_edges", true);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/occlusion/visbuf_pool_limit_mb", PROPERTY_HINT_RANGE, "64,4096,64"), 512);
 	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/occlusion/visbuf_pool_start_mb", PROPERTY_HINT_RANGE, "0,4096,16"), 0);
+	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/occlusion/visbuf_pool_start_vertices_mb", PROPERTY_HINT_RANGE, "0,4095,1,suffix:MiB"), 0);
+	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/occlusion/visbuf_pool_start_triangles_mb", PROPERTY_HINT_RANGE, "0,4095,1,suffix:MiB"), 0);
+	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/occlusion/visbuf_pool_start_clusters_mb", PROPERTY_HINT_RANGE, "0,4095,1,suffix:MiB"), 0);
 	GLOBAL_DEF("rendering/occlusion/visbuf_mesh_shaders", false);
 	GLOBAL_DEF_RST("rendering/occlusion/visbuf_mesh_lists_direct", false);
 	GLOBAL_DEF_RST("rendering/occlusion/visbuf_compact_geometry", false);
