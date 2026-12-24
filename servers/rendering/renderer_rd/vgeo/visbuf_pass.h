@@ -132,6 +132,7 @@ public:
 		Projection hiz_view_proj;
 		Size2i hiz_size;
 		uint32_t hiz_mipmaps = 0;
+		uint32_t hiz_first_mip = 0;
 	};
 
 	struct ResolveTargets {
@@ -419,6 +420,7 @@ private:
 	RID hidden_clusters_dispatch_buffer;
 	ObjectID pyramid_owner;
 	Projection pyramid_view_proj;
+	bool pyramid_without_copy = false;
 	RID nearest_hiz_sampler;
 	RID live_clusters_buffer;
 	RID batches_buffer;
@@ -702,7 +704,7 @@ public:
 	static uint32_t get_live_material_state(RID p_material_rid, bool p_uses_vertex, bool p_alpha_clip, bool p_depth_only = false);
 	static bool has_live_submissions();
 	static bool is_hw_rop_active();
-	static bool execute_depth_pass(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_render_buffers, RID p_depth_framebuffer, bool p_clear_depth = false, bool p_look_again_later = false);
+	static bool execute_depth_pass(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_render_buffers, RID p_depth_framebuffer, bool p_clear_depth = false, bool p_look_again_later = false, bool p_pyramid_without_copy = false);
 	static void finish_depth_pass(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_render_buffers, RID p_depth_framebuffer);
 	struct HazeInputs {
 		float color_density[4] = {};

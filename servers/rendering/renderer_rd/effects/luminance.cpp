@@ -96,6 +96,18 @@ void Luminance::LuminanceBuffers::set_prefer_raster_effects(bool p_prefer_raster
 	prefer_raster_effects = p_prefer_raster_effects;
 }
 
+bool Luminance::LuminanceBuffers::start_measurement(bool p_can_skip, uint32_t p_settings_hash, double &r_time) {
+	measured_last_picture = !(p_can_skip && measured_last_picture && settings_hash == p_settings_hash);
+	settings_hash = p_settings_hash;
+	if (!measured_last_picture) {
+		waiting_time = r_time;
+		return false;
+	}
+	r_time += waiting_time;
+	waiting_time = 0.0;
+	return true;
+}
+
 void Luminance::LuminanceBuffers::configure(RenderSceneBuffersRD *p_render_buffers) {
 	Size2i internal_size = p_render_buffers->get_internal_size();
 	if (!prefer_raster_effects) {
@@ -150,6 +162,8 @@ void Luminance::LuminanceBuffers::configure(RenderSceneBuffersRD *p_render_buffe
 }
 
 void Luminance::LuminanceBuffers::free_data() {
+	measured_last_picture = false;
+	waiting_time = 0.0;
 	for (int i = 0; i < reduce.size(); i++) {
 		RD::get_singleton()->free_rid(reduce[i]);
 	}

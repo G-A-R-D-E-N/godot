@@ -411,6 +411,12 @@ SSEffects::SSEffects() {
 			ssr_hiz_modes.push_back("\n#define MODE_MINMAX\n#define MODE_ODD_WIDTH\n#define MODE_ODD_HEIGHT\n");
 			ssr_hiz_modes.push_back("\n#define MODE_MINMAX\n#define MODE_DUAL\n");
 			ssr_hiz_modes.push_back("\n#define MODE_MINMAX\n#define MODE_TAIL\n");
+			ssr_hiz_modes.push_back("\n#define MODE_MINMAX\n#define MODE_TAIL\n#define MODE_TILES\n");
+			ssr_hiz_modes.push_back("\n#define MODE_MINMAX\n#define MODE_FROM_DEPTH\n");
+			ssr_hiz_modes.push_back("\n#define MODE_MINMAX\n#define MODE_FROM_DEPTH\n#define MODE_ODD_WIDTH\n");
+			ssr_hiz_modes.push_back("\n#define MODE_MINMAX\n#define MODE_FROM_DEPTH\n#define MODE_ODD_HEIGHT\n");
+			ssr_hiz_modes.push_back("\n#define MODE_MINMAX\n#define MODE_FROM_DEPTH\n#define MODE_ODD_WIDTH\n#define MODE_ODD_HEIGHT\n");
+			ssr_hiz_modes.push_back("\n#define MODE_MINMAX\n#define MODE_FROM_DEPTH\n#define MODE_DUAL\n");
 
 			ssr.hiz_shader.initialize(ssr_hiz_modes);
 			ssr.hiz_shader_version = ssr.hiz_shader.version_create();

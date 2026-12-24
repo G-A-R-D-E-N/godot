@@ -988,6 +988,7 @@ void VisbufPass::classify_clusters(const SceneInputs &p_inputs, const FrameParam
 	hiz_ubo.size_mips[0] = float(MAX(p_frame.hiz_size.width, 1));
 	hiz_ubo.size_mips[1] = float(MAX(p_frame.hiz_size.height, 1));
 	hiz_ubo.size_mips[2] = float(p_frame.hiz_mipmaps);
+	hiz_ubo.size_mips[3] = float(p_frame.hiz_first_mip);
 	_store_frustum_planes(p_frame.view_proj, hiz_ubo.frustum);
 	rd->buffer_update(classify_hiz_ubo[p_second_look], 0, sizeof(hiz_ubo), &hiz_ubo);
 

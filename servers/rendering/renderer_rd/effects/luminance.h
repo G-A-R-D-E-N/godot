@@ -163,6 +163,9 @@ public:
 		bool prefer_raster_effects;
 		uint32_t current_usage = 0;
 		float current_multiplier = 1.0;
+		bool measured_last_picture = false;
+		double waiting_time = 0.0;
+		uint32_t settings_hash = 0;
 
 	public:
 		Vector<RID> reduce;
@@ -176,6 +179,7 @@ public:
 		~LuminanceBuffers();
 
 		void set_prefer_raster_effects(bool p_prefer_raster_effects);
+		bool start_measurement(bool p_can_skip, uint32_t p_settings_hash, double &r_time);
 	};
 
 	Ref<LuminanceBuffers> get_luminance_buffers(Ref<RenderSceneBuffersRD> p_render_buffers);

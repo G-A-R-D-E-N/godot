@@ -214,7 +214,7 @@ bool vgeo_is_hidden(vec3 p_world_center, float p_world_radius) {
 	uv_min = clamp(uv_min, vec2(0.0), vec2(1.0));
 	uv_max = clamp(uv_max, vec2(0.0), vec2(1.0));
 	vec2 rect_px = (uv_max - uv_min) * hiz_ubo.size_mips.xy;
-	float mip = clamp(ceil(log2(max(max(rect_px.x, rect_px.y), 1.0))), 0.0, hiz_ubo.size_mips.z - 1.0);
+	float mip = clamp(ceil(log2(max(max(rect_px.x, rect_px.y), 1.0))), hiz_ubo.size_mips.w, hiz_ubo.size_mips.z - 1.0);
 	float farthest = min(
 			min(textureLod(hiz_pyramid, uv_min, mip).g, textureLod(hiz_pyramid, vec2(uv_max.x, uv_min.y), mip).g),
 			min(textureLod(hiz_pyramid, vec2(uv_min.x, uv_max.y), mip).g, textureLod(hiz_pyramid, uv_max, mip).g));

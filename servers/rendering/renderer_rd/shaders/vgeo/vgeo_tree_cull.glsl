@@ -183,7 +183,7 @@ bool vgeo_box_is_hidden(TreeBox p_box) {
 	uv_min = clamp(uv_min, vec2(0.0), vec2(1.0));
 	uv_max = clamp(uv_max, vec2(0.0), vec2(1.0));
 	vec2 rect_px = (uv_max - uv_min) * hiz_ubo.size_mips.xy;
-	float mip = ceil(log2(max(max(rect_px.x, rect_px.y), 1.0)));
+	float mip = max(ceil(log2(max(max(rect_px.x, rect_px.y), 1.0))), hiz_ubo.size_mips.w);
 	if (mip > hiz_ubo.size_mips.z - 1.0) {
 		return false;
 	}

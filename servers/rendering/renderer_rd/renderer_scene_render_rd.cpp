@@ -699,25 +699,40 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 
 	float auto_exposure_scale = 1.0;
 
+	bool measures_auto_exposure = false;
+	bool set_immediate = false;
+	double auto_exposure_time = time_step;
+	Ref<RendererRD::Luminance::LuminanceBuffers> luminance_buffers;
+
 	if (can_use_effects && RSG::camera_attributes->camera_attributes_uses_auto_exposure(p_render_data->camera_attributes)) {
+		luminance_buffers = luminance->get_luminance_buffers(rb);
+
+		uint64_t auto_exposure_version = RSG::camera_attributes->camera_attributes_get_auto_exposure_version(p_render_data->camera_attributes);
+		set_immediate = auto_exposure_version != rb->get_auto_exposure_version() || rb->get_history_reset();
+		rb->set_auto_exposure_version(auto_exposure_version);
+
+		const int skip_above_fps = GLOBAL_GET_CACHED(int, "rendering/environment/exposure/measure_every_second_picture_above_fps");
+		const bool can_skip = skip_above_fps > 0 && !set_immediate && time_step * skip_above_fps < Engine::get_singleton()->get_effective_time_scale();
+		measures_auto_exposure = luminance_buffers->start_measurement(can_skip, skip_above_fps > 0 ? RSG::camera_attributes->camera_attributes_get_auto_exposure_settings_hash(p_render_data->camera_attributes) : 0, auto_exposure_time);
+
+		auto_exposure_scale = RSG::camera_attributes->camera_attributes_get_auto_exposure_scale(p_render_data->camera_attributes);
+
+		RenderingServerDefault::redraw_request();
+	}
+
+	if (measures_auto_exposure) {
 		RENDER_TIMESTAMP("Auto exposure");
 
 		RD::get_singleton()->draw_command_begin_label("Auto Exposure");
 
-		Ref<RendererRD::Luminance::LuminanceBuffers> luminance_buffers = luminance->get_luminance_buffers(rb);
-
-		uint64_t auto_exposure_version = RSG::camera_attributes->camera_attributes_get_auto_exposure_version(p_render_data->camera_attributes);
-		bool set_immediate = auto_exposure_version != rb->get_auto_exposure_version() || rb->get_history_reset();
-		rb->set_auto_exposure_version(auto_exposure_version);
-
 		const double auto_exposure_speed = RSG::camera_attributes->camera_attributes_get_auto_exposure_adjust_speed(p_render_data->camera_attributes);
-		double step = auto_exposure_speed * time_step;
+		double step = auto_exposure_speed * auto_exposure_time;
 		const double step_raw = step;
 		if (GLOBAL_GET_CACHED(bool, "rendering/environment/auto_exposure/clamp_adjust")) {
 			step = CLAMP(step, 0.0, 1.0);
 		}
 		const bool auto_exposure_hold = !set_immediate && RSG::camera_attributes->camera_attributes_get_auto_exposure_hold(p_render_data->camera_attributes);
-		const float auto_exposure_light_limit = AutoExposureGuard::light_factor(RSG::camera_attributes->camera_attributes_get_auto_exposure_light_adaptation_limit(p_render_data->camera_attributes), time_step, set_immediate);
+		const float auto_exposure_light_limit = AutoExposureGuard::light_factor(RSG::camera_attributes->camera_attributes_get_auto_exposure_light_adaptation_limit(p_render_data->camera_attributes), auto_exposure_time, set_immediate);
 		float auto_exposure_min_sensitivity = RSG::camera_attributes->camera_attributes_get_auto_exposure_min_sensitivity(p_render_data->camera_attributes);
 		float auto_exposure_max_sensitivity = RSG::camera_attributes->camera_attributes_get_auto_exposure_max_sensitivity(p_render_data->camera_attributes);
 		const bool auto_exposure_log = GLOBAL_GET_CACHED(bool, "rendering/environment/auto_exposure/debug_log");
@@ -734,11 +749,11 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 			histogram_policy.exponential = RSG::camera_attributes->camera_attributes_get_auto_exposure_exponential_response(p_render_data->camera_attributes);
 			histogram_policy.light_limit = auto_exposure_light_limit;
 			histogram_policy.hold = auto_exposure_hold;
-			histogram_policy.highlight_rise = AutoExposureGuard::highlight_rate(RSG::camera_attributes->camera_attributes_get_auto_exposure_highlight_adaptation_time(p_render_data->camera_attributes), time_step, set_immediate);
-			histogram_policy.highlight_fall = AutoExposureGuard::highlight_rate(RSG::camera_attributes->camera_attributes_get_auto_exposure_highlight_release_time(p_render_data->camera_attributes), time_step, set_immediate);
+			histogram_policy.highlight_rise = AutoExposureGuard::highlight_rate(RSG::camera_attributes->camera_attributes_get_auto_exposure_highlight_adaptation_time(p_render_data->camera_attributes), auto_exposure_time, set_immediate);
+			histogram_policy.highlight_fall = AutoExposureGuard::highlight_rate(RSG::camera_attributes->camera_attributes_get_auto_exposure_highlight_release_time(p_render_data->camera_attributes), auto_exposure_time, set_immediate);
 			if (histogram_policy.exponential) {
-				histogram_policy.light_adjust = MIN(MAX(1.0 - Math::exp(-time_step / MAX(RSG::camera_attributes->camera_attributes_get_auto_exposure_light_adaptation_time(p_render_data->camera_attributes), 0.001)), 0.0), 1.0);
-				histogram_policy.dark_adjust = MIN(MAX(1.0 - Math::exp(-time_step / MAX(RSG::camera_attributes->camera_attributes_get_auto_exposure_dark_adaptation_time(p_render_data->camera_attributes), 0.001)), 0.0), 1.0);
+				histogram_policy.light_adjust = MIN(MAX(1.0 - Math::exp(-auto_exposure_time / MAX(RSG::camera_attributes->camera_attributes_get_auto_exposure_light_adaptation_time(p_render_data->camera_attributes), 0.001)), 0.0), 1.0);
+				histogram_policy.dark_adjust = MIN(MAX(1.0 - Math::exp(-auto_exposure_time / MAX(RSG::camera_attributes->camera_attributes_get_auto_exposure_dark_adaptation_time(p_render_data->camera_attributes), 0.001)), 0.0), 1.0);
 			}
 			luminance->luminance_histogram_meter(rb->get_internal_texture(0), rb->get_internal_size(), luminance_buffers, auto_exposure_min_sensitivity, auto_exposure_max_sensitivity, step, set_immediate,
 					RSG::camera_attributes->camera_attributes_get_auto_exposure_clip_low(p_render_data->camera_attributes),
@@ -754,7 +769,7 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 		if (auto_exposure_log) {
 			const float luminance_multiplier = rb->get_luminance_multiplier();
 			String head = vformat("AEX_LOG drawn %d size %dx%d step %s speed %s adjust_raw %s adjust_used %s immediate %d min_l %s max_l %s lum_mult %s scale %s",
-					Engine::get_singleton()->get_frames_drawn(), rb->get_internal_size().x, rb->get_internal_size().y, time_step, auto_exposure_speed, step_raw, step, set_immediate ? 1 : 0,
+					Engine::get_singleton()->get_frames_drawn(), rb->get_internal_size().x, rb->get_internal_size().y, auto_exposure_time, auto_exposure_speed, step_raw, step, set_immediate ? 1 : 0,
 					auto_exposure_min_sensitivity, auto_exposure_max_sensitivity, luminance_multiplier, RSG::camera_attributes->camera_attributes_get_auto_exposure_scale(p_render_data->camera_attributes));
 			head += vformat(" meter %s adaptation %s pivot_l %s light_limit %s hold %d", auto_exposure_histogram ? "log_histogram" : "mean", auto_exposure_adaptation, auto_exposure_adaptation_pivot, auto_exposure_light_limit, auto_exposure_hold ? 1 : 0);
 			if (auto_exposure_log_hdr) {
@@ -774,11 +789,6 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 			}
 		}
 
-		// Swap final reduce with prev luminance.
-
-		auto_exposure_scale = RSG::camera_attributes->camera_attributes_get_auto_exposure_scale(p_render_data->camera_attributes);
-
-		RenderingServerDefault::redraw_request(); // Redraw all the time if auto exposure rendering is on.
 		RD::get_singleton()->draw_command_end_label();
 	}
 

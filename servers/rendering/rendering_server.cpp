@@ -3872,6 +3872,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF("rendering/environment/auto_exposure/debug_log", false);
 	GLOBAL_DEF("rendering/environment/auto_exposure/debug_log_hdr", false);
 	GLOBAL_DEF("rendering/environment/auto_exposure/clamp_adjust", true);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/environment/exposure/measure_every_second_picture_above_fps", PROPERTY_HINT_RANGE, "0,1000,1,or_greater,suffix:FPS"), 0);
 
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/environment/assao/quality", PROPERTY_HINT_ENUM, "Very Low (Fast),Low (Fast),Medium (Average),High (Slow),Ultra (Custom)"), 2);
 	GLOBAL_DEF("rendering/environment/assao/half_size", true);
@@ -4052,6 +4053,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/occlusion/visbuf_lod_error_px", PROPERTY_HINT_RANGE, "0,64,0.1"), 0.0);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/occlusion/visbuf_equal_depth_step", PROPERTY_HINT_RANGE, "0,10,0.1"), 3.0);
 	GLOBAL_DEF("rendering/occlusion/visbuf_live_hiz", false);
+	GLOBAL_DEF("rendering/occlusion/visbuf_hiz_without_copy", false);
 	GLOBAL_DEF("rendering/occlusion/cluster_skip_materials_out_of_view", true);
 	GLOBAL_DEF("rendering/occlusion/visbuf_shadows", false);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/occlusion/visbuf_shadow_error_texels", PROPERTY_HINT_RANGE, "0,4,0.05"), 0.0);

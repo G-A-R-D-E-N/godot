@@ -3160,7 +3160,8 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		bool needs_pre_resolve = _needs_post_prepass_render(p_render_data, using_sdfgi || using_voxelgi || using_ddgi);
 		grfc_t_vbd0 = unlikely(grfc_time) ? OS::get_singleton()->get_ticks_usec() : 0;
 		const bool look_again_later = visbuf_active && !needs_pre_resolve && RendererRD::VisbufPass::looks_again_after_nodes();
-		visbuf_active = _prepare_depth_prepass_visbuf(p_render_data, rb, depth_framebuffer, depth_pass_clear, needs_pre_resolve, using_sdfgi || using_voxelgi || using_ddgi, visbuf_active, look_again_later);
+		const bool pyramid_without_copy = !using_unified_hiz && GLOBAL_GET_CACHED(bool, "rendering/occlusion/visbuf_hiz_without_copy");
+		visbuf_active = _prepare_depth_prepass_visbuf(p_render_data, rb, depth_framebuffer, depth_pass_clear, needs_pre_resolve, using_sdfgi || using_voxelgi || using_ddgi, visbuf_active, look_again_later, pyramid_without_copy);
 		grfc_t_vbd1 = unlikely(grfc_time) ? OS::get_singleton()->get_ticks_usec() : 0;
 
 		RD::get_singleton()->draw_command_begin_label("Render Depth Pre-Pass");
