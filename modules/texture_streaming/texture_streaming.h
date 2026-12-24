@@ -425,6 +425,7 @@ private:
 	uint8_t setting_min_lod = MIN_LOD_LEVEL; // Best quality mip level - 0 = full resolution
 	uint8_t setting_max_lod = 3; // Worst quality mip level - 3 ≈ 128px for 8K texture
 	uint32_t setting_max_ops_per_second = 500; // 60 fps would be ~8 ops/frame
+	uint8_t setting_unseen_lod = MAX_LOD_LEVEL;
 	uint64_t setting_inactivity_decay_rate_ms = 5000; // Time per mip level of decay (ms)
 	bool setting_portable_compressed = false;
 	bool setting_keep_unmeasured_full = true;
@@ -508,6 +509,24 @@ private:
 			return p_a->state < p_b->state;
 		}
 	};
+
+	struct ReloadRequest {
+		RID state;
+		uint32_t rank = 0;
+
+		bool operator<(const ReloadRequest &p_other) const { return rank != p_other.rank ? rank > p_other.rank : state < p_other.state; }
+	};
+	static constexpr uint64_t IN_VIEW_MSEC = 500;
+	LocalVector<ReloadRequest> new_reloads;
+	BinaryMutex reload_order_mutex;
+	LocalVector<ReloadRequest> reload_order;
+	uint32_t reload_order_at = 0;
+	bool reload_step_queued = false;
+
+	static uint32_t _rank_reload(uint8_t p_current, uint8_t p_target, uint64_t p_inactivity_msec, bool p_free_memory_first);
+	void _order_reloads();
+	bool _reload_next();
+	void _reload_step();
 
 	LocalVector<FitCandidate *> reduction_heap; // Heap of candidate pointers for efficient budget fitting
 
