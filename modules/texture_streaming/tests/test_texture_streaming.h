@@ -210,4 +210,19 @@ TEST_CASE("[TextureStreaming] The budget follows the free memory of the card") {
 	}
 }
 
+TEST_CASE("[TextureStreaming] A texture that the budget made coarser waits before it gets finer by one level") {
+	const uint64_t in_view = TextureStreaming::IN_VIEW_MSEC - 1;
+	CHECK(TextureStreaming::starts_hold(1, 2, 1, in_view));
+	CHECK_FALSE_MESSAGE(TextureStreaming::starts_hold(2, 2, 1, in_view), "A level that stays the same does not start a new wait.");
+	CHECK_FALSE_MESSAGE(TextureStreaming::starts_hold(1, 2, 2, in_view), "A level that is only as coarse as wanted does not wait.");
+	CHECK_FALSE_MESSAGE(TextureStreaming::starts_hold(1, 2, 1, TextureStreaming::IN_VIEW_MSEC), "A texture out of view does not wait.");
+	CHECK_FALSE_MESSAGE(TextureStreaming::starts_hold(255, 2, 1, in_view), "The first level of a texture does not start a wait.");
+
+	CHECK(TextureStreaming::held_level(1, 2, true) == 2);
+	CHECK(TextureStreaming::held_level(1, 2, false) == 1);
+	CHECK_MESSAGE(TextureStreaming::held_level(0, 2, true) == 0, "A texture that is wanted two levels finer does not wait.");
+	CHECK(TextureStreaming::held_level(2, 2, true) == 2);
+	CHECK(TextureStreaming::held_level(3, 2, true) == 3);
+}
+
 } // namespace TestTextureStreaming

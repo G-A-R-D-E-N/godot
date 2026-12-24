@@ -4557,6 +4557,9 @@
 			If [code]true[/code], textures that are to be reduced are reduced in the order of the memory that this frees, the largest first. The memory in use then falls below [member rendering/textures/streaming/memory_budget_mb] with fewer operations, and more of the operations that [member rendering/textures/streaming/max_ops_per_second] allows are left for textures that are to become sharper. If [code]false[/code], the ones that lose the most mipmap levels are reduced first, even if they are small.
 			[b]Note:[/b] This has no effect if [member rendering/textures/streaming/memory_budget_enabled] is [code]false[/code].
 		</member>
+		<member name="rendering/textures/streaming/hold_coarsened_level_msec" type="int" setter="" getter="" default="0">
+			How long a texture in view keeps its level after the memory budget made it coarser, in milliseconds. A texture that is wanted one level finer waits until then, one that is wanted two or more levels finer does not wait. This prevents textures from changing back and forth when the budget is short. If [code]0[/code], textures do not wait.
+		</member>
 		<member name="rendering/textures/streaming/inactivity_decay_rate_ms" type="int" setter="" getter="" default="5000">
 			The time (in milliseconds) per mipmap level of quality decay for textures that are no longer visible. When a streamed texture is not requested by the feedback system (e.g., it's off-screen or occluded), its resolution will gradually decrease by one mipmap level for each interval of this duration.
 			For example, with the default value of [code]5000[/code] ms, a texture that hasn't been visible for 10 seconds will have its quality reduced by 2 mipmap levels.

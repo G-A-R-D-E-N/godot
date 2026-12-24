@@ -300,6 +300,7 @@ void TextureStreaming::register_project_settings() {
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/textures/streaming/keep_level_from_materials", PROPERTY_HINT_RANGE, "0,10000,1,or_greater"), 0);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/textures/streaming/keep_finer_level_msec", PROPERTY_HINT_RANGE, "0,60000,100,or_greater"), 0);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/textures/streaming/level_fall_msec", PROPERTY_HINT_RANGE, "100,60000,100,or_greater"), 20000);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/textures/streaming/hold_coarsened_level_msec", PROPERTY_HINT_RANGE, "0,60000,100,or_greater"), 0);
 }
 
 TextureStreaming::TextureStreaming() {
@@ -323,6 +324,7 @@ TextureStreaming::TextureStreaming() {
 	setting_keep_level_from_materials = GLOBAL_GET("rendering/textures/streaming/keep_level_from_materials");
 	setting_keep_finer_level_msec = GLOBAL_GET("rendering/textures/streaming/keep_finer_level_msec");
 	setting_level_fall_msec = MAX(1u, uint32_t(GLOBAL_GET("rendering/textures/streaming/level_fall_msec")));
+	setting_hold_coarsened_level_msec = GLOBAL_GET("rendering/textures/streaming/hold_coarsened_level_msec");
 	setting_budget_grows = GLOBAL_GET("rendering/textures/streaming/memory_budget_grows");
 	setting_budget_least_mb = MAX(1, int(GLOBAL_GET("rendering/textures/streaming/memory_budget_least_mb")));
 	setting_budget_most_mb = MAX(0, int(GLOBAL_GET("rendering/textures/streaming/memory_budget_most_mb")));
@@ -364,6 +366,7 @@ void TextureStreaming::_on_settings_changed() {
 	setting_keep_level_from_materials = GLOBAL_GET("rendering/textures/streaming/keep_level_from_materials");
 	setting_keep_finer_level_msec = GLOBAL_GET("rendering/textures/streaming/keep_finer_level_msec");
 	setting_level_fall_msec = MAX(1u, uint32_t(GLOBAL_GET("rendering/textures/streaming/level_fall_msec")));
+	setting_hold_coarsened_level_msec = GLOBAL_GET("rendering/textures/streaming/hold_coarsened_level_msec");
 	setting_free_largest_first = GLOBAL_GET("rendering/textures/streaming/free_largest_first");
 	setting_budget_grows = GLOBAL_GET("rendering/textures/streaming/memory_budget_grows");
 	setting_budget_least_mb = MAX(1, int(GLOBAL_GET("rendering/textures/streaming/memory_budget_least_mb")));
@@ -735,6 +738,7 @@ void TextureStreaming::_feedback_buffer_process(uint64_t p_ticks_msec) {
 		uint8_t cached_current_mip = state->current_mip.load(std::memory_order_relaxed);
 		if (cached_fit_mip < INVALID_MIP && cached_fit_mip >= selected_min_lod && cached_fit_mip <= selected_max_lod) {
 			initial_target = start_level(desired_mip, cached_fit_mip, msecs_since_request, holds_unseen);
+			initial_target = held_level(initial_target, cached_fit_mip, p_ticks_msec < state->held_until_msec);
 		} else if (cached_current_mip < INVALID_MIP) {
 			initial_target = MIN(desired_mip, cached_current_mip);
 		} else {
@@ -851,6 +855,12 @@ void TextureStreaming::_feedback_buffer_process(uint64_t p_ticks_msec) {
 			continue;
 		}
 
+		if (setting_hold_coarsened_level_msec > 0) {
+			const uint8_t wanted = CLAMP(state->request_mip, candidate.min_lod, candidate.max_lod);
+			if (starts_hold(state->fit_mip.load(std::memory_order_relaxed), candidate.target_mip, wanted, candidate.inactivity_msec)) {
+				state->held_until_msec = p_ticks_msec + setting_hold_coarsened_level_msec;
+			}
+		}
 		state->fit_mip.store(candidate.target_mip, std::memory_order_relaxed);
 
 		uint8_t cur = state->current_mip.load(std::memory_order_relaxed);

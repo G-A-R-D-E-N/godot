@@ -69,6 +69,14 @@ public:
 		return p_holds_unseen && p_inactivity_msec >= IN_VIEW_MSEC ? p_fitted : MIN(p_wanted, p_fitted);
 	}
 
+	static constexpr bool starts_hold(uint8_t p_fitted_before, uint8_t p_fitted, uint8_t p_wanted, uint64_t p_inactivity_msec) {
+		return p_fitted_before != INVALID_MIP && p_fitted > p_fitted_before && p_fitted > p_wanted && p_inactivity_msec < IN_VIEW_MSEC;
+	}
+
+	static constexpr uint8_t held_level(uint8_t p_level, uint8_t p_fitted, bool p_holds) {
+		return p_holds && p_level + 1 == p_fitted ? p_fitted : p_level;
+	}
+
 	static int wanted_level(float p_level, int p_held, float p_hysteresis) {
 		return CLAMP(p_held, int(Math::floor(p_level - p_hysteresis)), int(Math::floor(p_level + p_hysteresis)));
 	}
@@ -441,6 +449,7 @@ private:
 		bool keep_full = false;
 		SwapHistory swap_history;
 		uint64_t coarse_since_msec = 0;
+		uint64_t held_until_msec = 0;
 
 		// Helper to get the number of mip levels for this texture
 		_FORCE_INLINE_ uint8_t get_mip_count() const {
@@ -557,6 +566,7 @@ private:
 	uint32_t setting_keep_level_from_materials = 0;
 	uint32_t setting_keep_finer_level_msec = 0;
 	uint32_t setting_level_fall_msec = 20000;
+	uint32_t setting_hold_coarsened_level_msec = 0;
 	std::atomic<uint32_t> reloads_done = 0;
 	std::atomic<uint64_t> reload_usec = 0;
 	uint64_t last_report_msec = 0;
