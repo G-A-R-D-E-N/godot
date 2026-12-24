@@ -39,6 +39,8 @@
 #include "servers/rendering/renderer_rd/vgeo/visbuf_pass.h"
 #include "servers/rendering/rendering_device.h"
 #include "servers/rendering/rendering_server.h"
+#include "servers/rendering/renderer_compositor.h"
+#include "servers/rendering/rendering_server_globals.h"
 #include "servers/rendering/renderer_rd/vgeo/visbuf_tree_pack.h"
 
 #include <thirdparty/meshoptimizer/meshoptimizer.h>
@@ -1104,6 +1106,11 @@ void VisbufGeometryPool::drain_completed_builds(const CommitTarget &p_target) {
 	}
 	const uint64_t now_usec = OS::get_singleton()->get_ticks_usec();
 	const bool spreads = spreads_new_trees();
+	const uint64_t frame = RSG::rasterizer->get_frame_number();
+	if (spreads && frame == last_drain_frame) {
+		return;
+	}
+	last_drain_frame = frame;
 	const uint64_t elapsed_usec = spreads ? get_spread_usec(now_usec - last_drain_usec, usual_usec) : now_usec - last_drain_usec;
 	usual_usec = elapsed_usec;
 	_free_leftovers();

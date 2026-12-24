@@ -36,6 +36,8 @@
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
 #include "servers/rendering/renderer_rd/vgeo/visbuf_geometry_pool.h"
 #include "servers/rendering/rendering_device.h"
+#include "servers/rendering/renderer_compositor.h"
+#include "servers/rendering/rendering_server_globals.h"
 
 #include "modules/modules_enabled.gen.h"
 
@@ -797,6 +799,11 @@ void VisbufMaterialTable::_sweep_materials() {
 	const uint64_t round_usec = feedback_buffer.is_valid() ? STREAMED_SWEEP_USEC : MATERIAL_SWEEP_USEC;
 	uint64_t passed_usec = MIN(now - material_sweep_usec, round_usec);
 	if (VisbufGeometryPool::spreads_new_trees()) {
+		const uint64_t frame = RSG::rasterizer->get_frame_number();
+		if (frame == material_sweep_frame) {
+			return;
+		}
+		material_sweep_frame = frame;
 		passed_usec = VisbufGeometryPool::get_spread_usec(passed_usec, material_sweep_passed_usec);
 	}
 	material_sweep_passed_usec = passed_usec;

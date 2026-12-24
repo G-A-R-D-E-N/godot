@@ -578,7 +578,7 @@ public:
 	virtual AABB mesh_get_custom_aabb(RID p_mesh) const override;
 
 	virtual AABB mesh_get_aabb(RID p_mesh, RID p_skeleton = RID()) override;
-	bool mesh_surface_get_bone_aabbs(RID p_mesh, uint32_t p_surface, RID p_skeleton, LocalVector<AABB> &r_aabbs) const;
+	bool mesh_surface_get_bone_aabbs(RID p_mesh, uint32_t p_surface, RID p_skeleton, LocalVector<AABB> &r_aabbs, LocalVector<AABB> &r_rest_aabbs) const;
 	virtual void mesh_set_shadow_mesh(RID p_mesh, RID p_shadow_mesh) override;
 
 	virtual void mesh_set_path(RID p_mesh, const String &p_path) override;

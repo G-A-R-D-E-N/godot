@@ -1042,7 +1042,7 @@ AABB MeshStorage::mesh_get_aabb(RID p_mesh, RID p_skeleton) {
 	return aabb;
 }
 
-bool MeshStorage::mesh_surface_get_bone_aabbs(RID p_mesh, uint32_t p_surface, RID p_skeleton, LocalVector<AABB> &r_aabbs) const {
+bool MeshStorage::mesh_surface_get_bone_aabbs(RID p_mesh, uint32_t p_surface, RID p_skeleton, LocalVector<AABB> &r_aabbs, LocalVector<AABB> &r_rest_aabbs) const {
 	const Mesh *mesh = mesh_owner.get_or_null(p_mesh);
 	const Skeleton *skeleton = skeleton_owner.get_or_null(p_skeleton);
 	if (!mesh || !skeleton || skeleton->size == 0 || skeleton->use_2d || mesh->custom_aabb != AABB() || mesh->blend_shape_count > 0 || p_surface >= mesh->surface_count) {
@@ -1053,10 +1053,13 @@ bool MeshStorage::mesh_surface_get_bone_aabbs(RID p_mesh, uint32_t p_surface, RI
 		return false;
 	}
 	r_aabbs.clear();
+	r_rest_aabbs.clear();
 	for (const Mesh::Surface::ActiveBoneAABB &bone : surface.active_bone_aabbs) {
 		const float *d = skeleton->data.ptr() + bone.bone * 12;
 		const Transform3D pose(d[0], d[1], d[2], d[4], d[5], d[6], d[8], d[9], d[10], d[3], d[7], d[11]);
-		const AABB box = pose.xform(AABB(bone.center - bone.half_extents, bone.half_extents * 2.0));
+		const AABB rest(bone.center - bone.half_extents, bone.half_extents * 2.0);
+		const AABB box = pose.xform(rest);
+		r_rest_aabbs.push_back(rest.grow(0.001));
 		r_aabbs.push_back(surface.mesh_to_skeleton_is_identity ? box : surface.skeleton_to_mesh_xform.xform(box));
 	}
 	return true;

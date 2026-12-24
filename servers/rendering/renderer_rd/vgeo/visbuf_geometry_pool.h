@@ -218,6 +218,7 @@ class VisbufGeometryPool {
 	Leftovers leftovers_in_work;
 	WorkerThreadPool::TaskID leftovers_task = WorkerThreadPool::INVALID_TASK_ID;
 	uint64_t usual_usec = 0;
+	uint64_t last_drain_frame = 0;
 	uint64_t flushed_bytes = 0;
 	float usec_per_job = 4.0f;
 	static void _free_leftovers_task(void *p_pool);

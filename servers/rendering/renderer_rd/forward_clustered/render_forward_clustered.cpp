@@ -2579,15 +2579,16 @@ void RenderForwardClustered::_move_skin_to_end() {
 	}
 }
 
-static bool _get_boxes_on_screen(const Projection &p_projection, const Transform3D &p_to_view, const LocalVector<AABB> &p_boxes, Rect2 &r_on_screen) {
-	bool found = false;
-	for (const AABB &box : p_boxes) {
-		Vector2 from(Math::INF, Math::INF);
-		Vector2 to(-Math::INF, -Math::INF);
-		Vector2 behind_from = from;
-		Vector2 behind_to = to;
+struct BoxOnScreen {
+	Vector2 from = Vector2(Math::INF, Math::INF);
+	Vector2 to = Vector2(-Math::INF, -Math::INF);
+	Vector2 behind_from = Vector2(Math::INF, Math::INF);
+	Vector2 behind_to = Vector2(-Math::INF, -Math::INF);
+
+	BoxOnScreen() {}
+	BoxOnScreen(const Projection &p_projection, const Transform3D &p_to_view, const AABB &p_box) {
 		for (int i = 0; i < 8; i++) {
-			const Vector3 corner = p_to_view.xform(box.get_endpoint(i));
+			const Vector3 corner = p_to_view.xform(p_box.get_endpoint(i));
 			const Vector4 clip = p_projection.xform(Vector4(corner.x, corner.y, corner.z, 1.0));
 			const real_t w = Math::abs(clip.w) < CMP_EPSILON ? CMP_EPSILON : clip.w;
 			const Vector2 at = Vector2(clip.x, clip.y) / w;
@@ -2599,16 +2600,45 @@ static bool _get_boxes_on_screen(const Projection &p_projection, const Transform
 				behind_to = behind_to.max(at);
 			}
 		}
+	}
+
+	bool get_hull(const BoxOnScreen &p_other, Rect2 &r_hull) const {
+		Vector2 least = from.min(p_other.from);
+		Vector2 most = to.max(p_other.to);
+		const Vector2 least_behind = behind_from.min(p_other.behind_from);
+		const Vector2 most_behind = behind_to.max(p_other.behind_to);
+		if (least.x > most.x) {
+			return false;
+		}
 		for (int axis = 0; axis < 2; axis++) {
-			from[axis] = behind_to[axis] > from[axis] ? -1.0 : MAX(from[axis], -1.0);
-			to[axis] = behind_from[axis] < to[axis] ? 1.0 : MIN(to[axis], 1.0);
+			const bool opens_below = most_behind[axis] > least[axis];
+			const bool opens_above = least_behind[axis] < most[axis];
+			least[axis] = opens_below ? -1.0 : MAX(least[axis], -1.0);
+			most[axis] = opens_above ? 1.0 : MIN(most[axis], 1.0);
 		}
-		if (from.x >= to.x || from.y >= to.y) {
-			continue;
+		r_hull = Rect2(least, most - least);
+		return least.x < most.x && least.y < most.y;
+	}
+};
+
+static bool _get_boxes_on_screen(const Projection &p_projection, const Transform3D &p_to_view, const LocalVector<AABB> &p_boxes, const LocalVector<AABB> &p_rest_boxes, Rect2 &r_on_screen) {
+	thread_local LocalVector<BoxOnScreen> on_screen;
+	on_screen.clear();
+	for (const AABB &box : p_boxes) {
+		on_screen.push_back(BoxOnScreen(p_projection, p_to_view, box));
+	}
+	bool found = false;
+	for (uint32_t i = 0; i < on_screen.size(); i++) {
+		for (uint32_t j = i; j < on_screen.size(); j++) {
+			if (i != j && !p_rest_boxes[i].intersects_inclusive(p_rest_boxes[j])) {
+				continue;
+			}
+			Rect2 hull;
+			if (on_screen[i].get_hull(on_screen[j], hull)) {
+				r_on_screen = found ? r_on_screen.merge(hull) : hull;
+				found = true;
+			}
 		}
-		const Rect2 part(from, to - from);
-		r_on_screen = found ? r_on_screen.merge(part) : part;
-		found = true;
 	}
 	return found;
 }
@@ -2623,6 +2653,7 @@ Rect2i RenderForwardClustered::_get_skin_region(const RenderDataRD *p_render_dat
 	constexpr real_t large_area = 0.25;
 	const Transform3D to_view = scene_data->cam_transform.affine_inverse();
 	thread_local LocalVector<AABB> boxes;
+	thread_local LocalVector<AABB> rest_boxes;
 	RendererRD::MeshStorage *mesh_storage = RendererRD::MeshStorage::get_singleton();
 	Rect2 region;
 	bool found = false;
@@ -2638,10 +2669,10 @@ Rect2i RenderForwardClustered::_get_skin_region(const RenderDataRD *p_render_dat
 		boxes.clear();
 		boxes.push_back(inst->transformed_aabb.grow(margin));
 		Rect2 on_screen;
-		if (!_get_boxes_on_screen(scene_data->cam_projection, to_view, boxes, on_screen) || (found && region.encloses(on_screen))) {
+		if (!_get_boxes_on_screen(scene_data->cam_projection, to_view, boxes, rest_boxes, on_screen) || (found && region.encloses(on_screen))) {
 			continue;
 		}
-		if (type == RSE::INSTANCE_MESH && on_screen.get_area() > large_area && mesh_storage->mesh_surface_get_bone_aabbs(inst->data->base, surf->surface_index, inst->data->skeleton, boxes)) {
+		if (type == RSE::INSTANCE_MESH && on_screen.get_area() > large_area && mesh_storage->mesh_surface_get_bone_aabbs(inst->data->base, surf->surface_index, inst->data->skeleton, boxes, rest_boxes)) {
 			const Vector3 scale = inst->transform.basis.get_scale_abs();
 			const AABB posed = mesh_storage->mesh_get_aabb(inst->data->base, inst->data->skeleton);
 			const Vector3 extra = (posed.position - inst->data->aabb.position).max(inst->data->aabb.get_end() - posed.get_end()).maxf(0.0);
@@ -2649,7 +2680,7 @@ Rect2i RenderForwardClustered::_get_skin_region(const RenderDataRD *p_render_dat
 			for (AABB &box : boxes) {
 				box.grow_by(reach);
 			}
-			if (!_get_boxes_on_screen(scene_data->cam_projection, to_view * inst->transform, boxes, on_screen)) {
+			if (!_get_boxes_on_screen(scene_data->cam_projection, to_view * inst->transform, boxes, rest_boxes, on_screen)) {
 				continue;
 			}
 		}
