@@ -759,6 +759,10 @@ void MaterialStorage::MaterialData::update_uniform_buffer(const HashMap<StringNa
 	bool uses_global_buffer = false;
 
 	for (const KeyValue<StringName, ShaderLanguage::ShaderNode::Uniform> &E : p_uniforms) {
+		if (changed_params != nullptr && !changed_params->has(E.key)) {
+			continue;
+		}
+
 		if (E.value.is_texture()) {
 			continue; // texture, does not go here
 		}
@@ -843,7 +847,7 @@ void MaterialStorage::MaterialData::update_uniform_buffer(const HashMap<StringNa
 		}
 	}
 
-	if (uses_global_buffer != (global_buffer_E != nullptr)) {
+	if (changed_params == nullptr && uses_global_buffer != (global_buffer_E != nullptr)) {
 		if (uses_global_buffer) {
 			global_buffer_E = material_storage->global_shader_uniforms.materials_using_buffer.push_back(self);
 		} else {
@@ -905,8 +909,8 @@ void MaterialStorage::SetLog::print() {
 	if (updates > 0) {
 		print_line(vformat("[GARDEN_MATERIAL_SETS] updates=%d ms=%.2f sets_made=%d same_as_a_living_one=%d | living=%d different=%d", updates, (double)usec * 0.001, made, same, live_sets, live.size()));
 	}
-	print_line(vformat("[GARDEN_MATERIAL_CHANGES] data_written=%d data_equal=%d changed:", data_written, data_equal) + take_most(changed) + " | set again to the same value:" + take_most(unchanged));
-	updates = made = same = data_written = data_equal = 0;
+	print_line(vformat("[GARDEN_MATERIAL_CHANGES] data_written=%d data_equal=%d checked=%d wrong=%d changed:", data_written, data_equal, checked, wrong) + take_most(changed) + " | set again to the same value:" + take_most(unchanged));
+	updates = made = same = data_written = data_equal = checked = 0;
 	usec = 0;
 }
 
@@ -1268,6 +1272,7 @@ bool MaterialStorage::MaterialData::update_parameters_uniform_set(const HashMap<
 		ubo_data[p_use_linear_color].resize(p_ubo_size);
 		if (ubo_data[p_use_linear_color].size()) {
 			memset(ubo_data[p_use_linear_color].ptrw(), 0, ubo_data[p_use_linear_color].size());
+			changed_params = nullptr;
 			update_uniform_buffer(p_uniforms, p_uniform_offsets, p_parameters, ubo_data[p_use_linear_color].ptrw(), ubo_data[p_use_linear_color].size(), p_use_linear_color);
 			uniform_buffer[p_use_linear_color] = RD::get_singleton()->uniform_buffer_create(ubo_data[p_use_linear_color].size(), ubo_data[p_use_linear_color]);
 			p_uniform_dirty = false;
@@ -1285,6 +1290,16 @@ bool MaterialStorage::MaterialData::update_parameters_uniform_set(const HashMap<
 	if (p_uniform_dirty && ubo_data[p_use_linear_color].size()) {
 		const uint32_t before = set_log.enabled ? hash_murmur3_buffer(ubo_data[p_use_linear_color].ptr(), ubo_data[p_use_linear_color].size()) : 0;
 		update_uniform_buffer(p_uniforms, p_uniform_offsets, p_parameters, ubo_data[p_use_linear_color].ptrw(), ubo_data[p_use_linear_color].size(), p_use_linear_color);
+		static const bool check_data = !OS::get_singleton()->get_environment("GARDEN_MATERIAL_CHECK").is_empty();
+		if (unlikely(check_data)) {
+			Vector<uint8_t> all = ubo_data[p_use_linear_color];
+			const LocalVector<StringName> *names = changed_params;
+			changed_params = nullptr;
+			update_uniform_buffer(p_uniforms, p_uniform_offsets, p_parameters, all.ptrw(), all.size(), p_use_linear_color);
+			changed_params = names;
+			set_log.checked++;
+			set_log.wrong += memcmp(all.ptr(), ubo_data[p_use_linear_color].ptr(), all.size()) != 0;
+		}
 		if (unlikely(set_log.enabled)) {
 			set_log.data_written++;
 			set_log.data_equal += before == hash_murmur3_buffer(ubo_data[p_use_linear_color].ptr(), ubo_data[p_use_linear_color].size());
@@ -2605,8 +2620,16 @@ void MaterialStorage::_material_uniform_set_erased(void *p_material) {
 	}
 }
 
-void MaterialStorage::_material_queue_update(Material *material, bool p_uniform, bool p_texture) {
+void MaterialStorage::_material_queue_update(Material *material, bool p_uniform, bool p_texture, const StringName &p_only_param) {
+	static constexpr uint32_t MOST_CHANGED_PARAMS = 16;
 	MutexLock lock(material_update_list_mutex);
+	if (p_uniform && !material->all_params_changed) {
+		if (p_only_param == StringName() || material->changed_params.size() == MOST_CHANGED_PARAMS) {
+			material->all_params_changed = true;
+		} else {
+			material->changed_params.push_back(p_only_param);
+		}
+	}
 	material->uniform_dirty = material->uniform_dirty || p_uniform;
 	material->texture_dirty = material->texture_dirty || p_texture;
 
@@ -2636,8 +2659,12 @@ void MaterialStorage::_update_queued_materials() {
 		bool uniforms_changed = false;
 
 		if (material->data) {
+			material->data->changed_params = material->all_params_changed ? nullptr : &material->changed_params;
 			uniforms_changed = material->data->update_parameters(material->params, material->uniform_dirty, material->texture_dirty);
+			material->data->changed_params = nullptr;
 		}
+		material->all_params_changed = false;
+		material->changed_params.reset();
 		material->texture_dirty = false;
 		material->uniform_dirty = false;
 
@@ -2812,7 +2839,7 @@ void MaterialStorage::material_set_param(RID p_material, const StringName &p_par
 
 	if (material->shader && material->shader->data) { //shader is valid
 		bool is_texture = material->shader->data->is_parameter_texture(p_param);
-		_material_queue_update(material, !is_texture, is_texture);
+		_material_queue_update(material, !is_texture, is_texture, p_param);
 	} else {
 		_material_queue_update(material, true, true);
 	}
@@ -2822,11 +2849,16 @@ void MaterialStorage::material_set_params(RID p_material, const RenderingServerT
 	Material *material = material_owner.get_or_null(p_material);
 	ERR_FAIL_NULL(material);
 
+	const ShaderData *shader_data = material->shader ? material->shader->data : nullptr;
 	bool changed = false;
+	bool textures_changed = false;
 	for (const Pair<StringName, Variant> &param : p_params) {
 		const Variant::Type type = param.second.get_type();
 		if (type == Variant::NIL) {
-			changed = material->params.erase(param.first) || changed;
+			if (material->params.erase(param.first)) {
+				changed = true;
+				textures_changed = textures_changed || shader_data == nullptr || shader_data->is_parameter_texture(param.first);
+			}
 			continue;
 		}
 		ERR_CONTINUE(type == Variant::OBJECT);
@@ -2839,6 +2871,7 @@ void MaterialStorage::material_set_params(RID p_material, const RenderingServerT
 			*existing = param.second;
 		}
 		changed = true;
+		textures_changed = textures_changed || shader_data == nullptr || shader_data->is_parameter_texture(param.first);
 		if (unlikely(set_log.enabled)) {
 			set_log.changed[param.first]++;
 		}
@@ -2848,7 +2881,7 @@ void MaterialStorage::material_set_params(RID p_material, const RenderingServerT
 	}
 	_note_visbuf_change(material);
 	garden_ray_scene_material_changed(p_material);
-	_material_queue_update(material, true, true);
+	_material_queue_update(material, true, textures_changed);
 }
 
 Variant MaterialStorage::material_get_param(RID p_material, const StringName &p_param) const {
