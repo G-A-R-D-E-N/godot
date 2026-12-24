@@ -412,13 +412,13 @@ void vgeo_test_object(uint p_batch, uint p_placement) {
 		if (vgeo_collects_stats()) {
 			atomicAdd(counters.stat_objects, 1u);
 		}
-		bool too_small = 2.0 * radius * params.viewport_and_thresh.w < params.smallest_object_px * distance(center, params.camera_pos.xyz);
-		if (too_small || !vgeo_sphere_in_frustum(center, radius * 1.25 + 1.0)) {
-			if (vgeo_collects_stats()) {
-				atomicAdd(counters.stat_objects_out_of_view, 1u);
-			}
-			return;
+	}
+	bool too_small = 2.0 * radius * params.viewport_and_thresh.w < params.smallest_object_px * distance(center, params.camera_pos.xyz);
+	if (too_small || (look == 0u && !vgeo_sphere_in_frustum(center, radius * 1.25 + 1.0))) {
+		if (vgeo_collects_stats()) {
+			atomicAdd(counters.stat_objects_out_of_view, 1u);
 		}
+		return;
 	}
 	if ((batch.draw_flags & VGEO_DRAW_DEPTH_OFFSET) == 0u && vgeo_is_hidden(center, radius)) {
 		if (look == 1u) {
