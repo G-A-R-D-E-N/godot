@@ -2580,12 +2580,12 @@ void RenderForwardClustered::_move_skin_to_end() {
 }
 
 static bool _get_boxes_on_screen(const Projection &p_projection, const Transform3D &p_to_view, const LocalVector<AABB> &p_boxes, Rect2 &r_on_screen) {
-	Vector2 from(Math::INF, Math::INF);
-	Vector2 to(-Math::INF, -Math::INF);
-	Vector2 behind_from = from;
-	Vector2 behind_to = to;
-	bool in_front = false;
+	bool found = false;
 	for (const AABB &box : p_boxes) {
+		Vector2 from(Math::INF, Math::INF);
+		Vector2 to(-Math::INF, -Math::INF);
+		Vector2 behind_from = from;
+		Vector2 behind_to = to;
 		for (int i = 0; i < 8; i++) {
 			const Vector3 corner = p_to_view.xform(box.get_endpoint(i));
 			const Vector4 clip = p_projection.xform(Vector4(corner.x, corner.y, corner.z, 1.0));
@@ -2594,22 +2594,23 @@ static bool _get_boxes_on_screen(const Projection &p_projection, const Transform
 			if (w > 0.0) {
 				from = from.min(at);
 				to = to.max(at);
-				in_front = true;
 			} else {
 				behind_from = behind_from.min(at);
 				behind_to = behind_to.max(at);
 			}
 		}
+		for (int axis = 0; axis < 2; axis++) {
+			from[axis] = behind_to[axis] > from[axis] ? -1.0 : MAX(from[axis], -1.0);
+			to[axis] = behind_from[axis] < to[axis] ? 1.0 : MIN(to[axis], 1.0);
+		}
+		if (from.x >= to.x || from.y >= to.y) {
+			continue;
+		}
+		const Rect2 part(from, to - from);
+		r_on_screen = found ? r_on_screen.merge(part) : part;
+		found = true;
 	}
-	for (int axis = 0; axis < 2; axis++) {
-		from[axis] = behind_to[axis] > from[axis] ? -1.0 : MAX(from[axis], -1.0);
-		to[axis] = behind_from[axis] < to[axis] ? 1.0 : MIN(to[axis], 1.0);
-	}
-	if (!in_front || from.x >= to.x || from.y >= to.y) {
-		return false;
-	}
-	r_on_screen = Rect2(from, to - from);
-	return true;
+	return found;
 }
 
 Rect2i RenderForwardClustered::_get_skin_region(const RenderDataRD *p_render_data, uint32_t p_count) const {
