@@ -79,6 +79,12 @@ bool VisbufPass::rasterize_hw(Ref<RenderSceneBuffersRD> p_render_buffers, const 
 	if (mesh_shaders_ready && _rasterize_mesh(p_render_buffers, target_fb, p_inputs, p_frame, p_second_look)) {
 		return true;
 	}
+	if (mesh_lists_used) {
+		if (p_second_look) {
+			return false;
+		}
+		classify_clusters(p_inputs, p_frame);
+	}
 	RD *rd = RD::get_singleton();
 	UniformSetCacheRD *usc = UniformSetCacheRD::get_singleton();
 	ERR_FAIL_NULL_V(usc, false);

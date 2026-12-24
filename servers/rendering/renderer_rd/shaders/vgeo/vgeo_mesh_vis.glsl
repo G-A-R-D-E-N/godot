@@ -56,7 +56,7 @@ layout(set = 0, binding = 10, std430) readonly buffer DrawListsBuffer {
 layout(push_constant, std430) uniform Params {
 	vec2 half_viewport;
 	uint first_list;
-	uint pad0;
+	uint follows_first_look;
 } params;
 
 layout(location = 0) perprimitiveEXT flat out uint v_vis_payload[];
@@ -132,7 +132,15 @@ uint count_drawn_before(uint p_tri) {
 void main() {
 	uint last_list = params.first_list + VGEO_DRAW_KIND_LISTS - 1u;
 	uint item = draw_lists.draws[params.first_list].first_instance + gl_WorkGroupID.y * 64u + gl_WorkGroupID.x;
-	if (item >= draw_lists.draws[last_list].first_instance + draw_lists.draws[last_list].instance_count) {
+	uint item_end = draw_lists.draws[last_list].first_instance + draw_lists.draws[last_list].instance_count;
+#ifdef USE_MESH_LISTS
+	if (params.follows_first_look != 0u) {
+		uint first_look_count = draw_lists.draws[last_list - VGEO_DRAW_LISTS].instance_count;
+		item += first_look_count;
+		item_end += first_look_count;
+	}
+#endif
+	if (item >= item_end) {
 		SetMeshOutputsEXT(0u, 0u);
 		return;
 	}

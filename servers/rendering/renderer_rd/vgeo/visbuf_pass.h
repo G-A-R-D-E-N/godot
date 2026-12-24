@@ -269,7 +269,7 @@ private:
 	struct HwVisPushConstant {
 		float half_viewport[2];
 		uint32_t first_list;
-		uint32_t pad0;
+		uint32_t follows_first_look;
 	};
 
 	struct MeshArgsPushConstant {
@@ -380,6 +380,8 @@ private:
 	RID mesh_args_pipeline;
 	RID mesh_draw_args_buffer;
 	bool mesh_shaders_ready = false;
+	bool mesh_lists_ready = false;
+	bool mesh_lists_used = false;
 
 	VgeoDepthExportShaderRD depth_export_shader;
 	RID depth_export_version;
@@ -647,6 +649,7 @@ public:
 	static bool is_visbuf_hybrid_enabled();
 	static bool is_visbuf_sw_raster_enabled();
 	static bool is_visbuf_mesh_shaders_enabled();
+	static bool is_mesh_lists_direct_enabled();
 	static float get_sw_threshold_px();
 	static float get_lod_error_px();
 	static bool is_live_hiz_enabled();
