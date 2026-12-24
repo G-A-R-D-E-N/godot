@@ -631,7 +631,9 @@ void VisbufPass::execute_resolve_pass(RenderDataRD *p_render_data, Ref<RenderSce
 		targets.added_mirror_texture = p_render_buffers->create_texture(RB_SCOPE_VISBUF_MIRROR, RB_VISBUF_ADDED_MIRROR, RD::DATA_FORMAT_R16G16B16A16_SFLOAT, usage, RD::TEXTURE_SAMPLES_1, Size2i(0, 0), 1, 1);
 		targets.mirror_weight_texture = p_render_buffers->create_texture(RB_SCOPE_VISBUF_MIRROR, RB_VISBUF_MIRROR_WEIGHT, RD::DATA_FORMAT_R8G8B8A8_UNORM, usage, RD::TEXTURE_SAMPLES_1, Size2i(0, 0), 1, 1);
 		RD::get_singleton()->texture_clear(targets.mirror_weight_texture, Color(0, 0, 0, 0), 0, 1, 0, 1);
-	} else if (!(p_own_light.output_flags & OWN_LIGHT_NORMALS_ONLY) && p_render_buffers->has_texture(RB_SCOPE_VISBUF_MIRROR, RB_VISBUF_MIRROR_WEIGHT)) {
+		singleton->mirror_unused_pictures = 0;
+	} else if (!(p_own_light.output_flags & OWN_LIGHT_NORMALS_ONLY) && p_render_buffers->has_texture(RB_SCOPE_VISBUF_MIRROR, RB_VISBUF_MIRROR_WEIGHT) && ++singleton->mirror_unused_pictures > 120) {
+		singleton->mirror_unused_pictures = 0;
 		p_render_buffers->clear_context(RB_SCOPE_VISBUF_MIRROR);
 	}
 

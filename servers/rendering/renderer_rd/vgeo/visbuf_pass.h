@@ -388,6 +388,7 @@ private:
 	VgeoMirrorAddShaderRD mirror_add_shader;
 	RID mirror_add_version;
 	RID mirror_add_pipeline;
+	uint32_t mirror_unused_pictures = 0;
 
 	VgeoMaterialResolveShaderRD material_resolve_shader;
 	RID material_resolve_version;
@@ -556,7 +557,8 @@ private:
 
 	struct CachedPassSet {
 		RID set;
-		RID keys[64];
+		static constexpr uint32_t MOST_KEYS = 96;
+		RID keys[MOST_KEYS];
 		uint32_t key_count = 0;
 
 		bool matches(const RID *p_keys, uint32_t p_count, RD *p_rd) const {
@@ -571,6 +573,7 @@ private:
 			return p_rd->uniform_set_is_valid(set);
 		}
 		void store(RID p_set, const RID *p_keys, uint32_t p_count) {
+			CRASH_COND(p_count > MOST_KEYS);
 			set = p_set;
 			key_count = p_count;
 			for (uint32_t i = 0; i < p_count; i++) {

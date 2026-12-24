@@ -572,6 +572,7 @@ bool RenderForwardClustered::_clusters_can_give_mirror(const RenderDataRD *p_ren
 			!p_rb->get_history_cut() &&
 			(scene_state.ubo.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_REFLECT_SSR) &&
 			GLOBAL_GET_CACHED(int, "rendering/environment/screen_space_reflection/backend") != 1 &&
+			GLOBAL_GET_CACHED(bool, "rendering/environment/screen_space_lighting/legacy_last_frame_source") &&
 			(GLOBAL_GET_CACHED(uint32_t, "rendering/occlusion/visbuf_own_light_parts") & RendererRD::VisbufPass::OWN_LIGHT_PART_SCREEN) &&
 			p_rb->get_view_count() == 1 &&
 			(!environment_get_ssao_enabled(p_render_data->environment) || !_ssao_needs_normals(p_render_data->scene_data->view_projection[0]));

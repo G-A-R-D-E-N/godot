@@ -3301,7 +3301,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 			RENDER_TIMESTAMP("Render Cluster Normals");
 			_draw_clusters(depth_framebuffer, RD::DRAW_DEFAULT_ALL, Vector<Color>(), _setup_render_pass_uniform_set(RENDER_LIST_OPAQUE, nullptr, is_multiview, RID(), samplers, depth_prepass_uniform_buffer_index, false, true, p_render_data), p_render_data->render_region, false);
 		} else if (visbuf_active && depth_pass_mode != PASS_MODE_DEPTH && (using_ssao || using_ssil || using_ssr) && cluster_draw.mode == CLUSTERS_RESOLVE) {
-			cluster_draw.gives_mirror = using_ssr && !using_ssil && !using_sdfgi && !using_ddgi && !using_direct_lights && !using_pt_signals && !needs_pre_resolve && _clusters_can_give_mirror(p_render_data, rb);
+			cluster_draw.gives_mirror = using_ssr && !using_ssil && !using_sdfgi && !using_voxelgi && !using_ddgi && !using_direct_lights && !using_pt_signals && !needs_pre_resolve && !ce_needs_normal_roughness && _clusters_can_give_mirror(p_render_data, rb);
 			if (!cluster_draw.gives_mirror) {
 				_write_visbuf_normals(p_render_data, rb, rb_data, depth_prepass_uniform_buffer_index);
 			}

@@ -4029,7 +4029,7 @@
 			[b]Note:[/b] This property is only read when the project starts.
 		</member>
 		<member name="rendering/occlusion/visbuf_mirror_inputs" type="bool" setter="" getter="" default="false">
-			If [code]true[/code], the cluster renderer writes what screen-space reflections need while it lights its surfaces, and the reflections are added to them afterwards. If [code]false[/code], the materials of all clusters are read in an extra step before the reflections. Has no effect in frames where something else needs the normals of clusters before lighting, such as screen-space indirect lighting, global illumination or ambient occlusion that does not use [member rendering/environment/gtao/normals_from_depth].
+			If [code]true[/code], the cluster renderer writes what screen-space reflections need while it lights its surfaces, and the reflections are added to them afterwards. If [code]false[/code], the materials of all clusters are read in an extra step before the reflections. Has no effect in frames where something else needs the normals of clusters before lighting, such as screen-space indirect lighting, global illumination or ambient occlusion that does not use [member rendering/environment/gtao/normals_from_depth], and in frames with the stochastic reflections or without [member rendering/environment/screen_space_lighting/legacy_last_frame_source].
 		</member>
 		<member name="rendering/occlusion/visbuf_near_first" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], near clusters are drawn before distant ones, so more hidden points are skipped.
