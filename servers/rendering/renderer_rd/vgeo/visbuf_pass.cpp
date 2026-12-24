@@ -113,7 +113,7 @@ float VisbufPass::get_lod_error_px() {
 		if (ProjectSettings::get_singleton() && ProjectSettings::get_singleton()->has_setting("rendering/occlusion/visbuf_lod_error_px")) {
 			return CLAMP(float(ProjectSettings::get_singleton()->get_setting("rendering/occlusion/visbuf_lod_error_px")), 0.0f, 64.0f);
 		}
-		return 0.0f;
+		return 1.0f;
 	}();
 	return err_px;
 }
@@ -123,7 +123,7 @@ bool VisbufPass::is_live_hiz_enabled() {
 	if (live_switches) {
 		return GLOBAL_GET_CACHED(bool, "rendering/occlusion/visbuf_live_hiz");
 	}
-	static const bool enabled = _read_bool_env_or_setting("OPENCW_VISBUF_LIVE_HIZ", "rendering/occlusion/visbuf_live_hiz", false);
+	static const bool enabled = _read_bool_env_or_setting("OPENCW_VISBUF_LIVE_HIZ", "rendering/occlusion/visbuf_live_hiz", true);
 	return enabled;
 }
 
@@ -905,7 +905,7 @@ void VisbufPass::_use_drawn_count(const Vector<uint8_t> &p_data) {
 	float &scale = singleton->crowd_error_scale;
 	if (wanted > MAX_LIVE_CLUSTERS / 4u * 3u) {
 		scale = MIN(scale * MAX(1.05f, float(wanted) / float(MAX_LIVE_CLUSTERS)), 64.0f);
-		print_line(vformat("[GARDEN_VGEO_CROWDED] wanted=%d limit=%d error_scale=%.2f", wanted, MAX_LIVE_CLUSTERS, scale));
+		print_verbose(vformat("[GARDEN_VGEO_CROWDED] wanted=%d limit=%d error_scale=%.2f", wanted, MAX_LIVE_CLUSTERS, scale));
 	} else if (wanted < MAX_LIVE_CLUSTERS / 2u) {
 		scale = MAX(scale * 0.95f, 1.0f);
 	}

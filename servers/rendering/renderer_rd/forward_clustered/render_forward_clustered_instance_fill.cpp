@@ -216,7 +216,7 @@ _FORCE_INLINE_ void RenderForwardClustered::_read_ahead_instance(GeometryInstanc
 	if (p_index + 5 < p_count) {
 		const GeometryInstanceForwardClustered *next = p_surfaces[p_index + 5]->owner;
 		if (p_whole) {
-			prefetch_read(next, offsetof(GeometryInstanceForwardClustered, voxel_gi_instances));
+			prefetch_read(next, uint32_t(reinterpret_cast<uintptr_t>(&next->voxel_gi_instances) - reinterpret_cast<uintptr_t>(next)));
 		} else {
 			prefetch_read(&next->flags_cache);
 			prefetch_read(&next->mirror);

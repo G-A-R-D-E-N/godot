@@ -77,7 +77,7 @@ static bool pack_raw_image(const Ref<Image> &p_image, const String &p_path) {
 		channels = alpha == 255 ? Image::USED_CHANNELS_RGB : Image::USED_CHANNELS_RGBA;
 	}
 	Image::_image_compress_bc_func(p_image.ptr(), channels);
-	print_line(vformat("[GARDEN_PACKED] %dx%d in %.1f ms on_main=%d path=%s", p_image->get_width(), p_image->get_height(), (OS::get_singleton()->get_ticks_usec() - from_usec) * 0.001, int(Thread::is_main_thread()), p_path));
+	print_verbose(vformat("[GARDEN_PACKED] %dx%d in %.1f ms on_main=%d path=%s", p_image->get_width(), p_image->get_height(), (OS::get_singleton()->get_ticks_usec() - from_usec) * 0.001, int(Thread::is_main_thread()), p_path));
 	return p_image->is_compressed();
 }
 

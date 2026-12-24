@@ -1154,7 +1154,8 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 	const auto read_next = [&](int i) {
 		if (read_ahead) {
 			if (i + 8 < instance_count) {
-				prefetch_read(get_instance(i + 8), offsetof(GeometryInstanceForwardClustered, dirty_list_element));
+				const GeometryInstanceForwardClustered *next = get_instance(i + 8);
+				prefetch_read(next, uint32_t(reinterpret_cast<uintptr_t>(&next->dirty_list_element) - reinterpret_cast<uintptr_t>(next)));
 			}
 			if (i + 5 < instance_count) {
 				const GeometryInstanceSurfaceDataCache *first = get_instance(i + 5)->surface_caches;
@@ -6516,6 +6517,7 @@ bool RenderForwardClustered::_mesh_compile_pipelines_for_surface(const SurfacePi
 	if (use_cache) {
 		cache_key.global_key = p_global.key;
 		cache_key.shader_gen = p_surface.shader->pipeline_generation;
+		cache_key.specialization_changes = scene_shader.default_specialization_changes;
 		cache_key.shadow_shader_gen = p_surface.uses_depth ? p_surface.shader_shadow->pipeline_generation : 0;
 		cache_key.surface_format = mesh_storage->mesh_surface_get_format(p_surface.mesh_surface);
 		cache_key.shadow_surface_format = p_surface.uses_depth ? mesh_storage->mesh_surface_get_format(p_surface.mesh_surface_shadow) : 0;
@@ -7346,12 +7348,12 @@ RenderForwardClustered::~RenderForwardClustered() {
 		memdelete(mfx_temporal_effect);
 		mfx_temporal_effect = nullptr;
 	}
+#endif
 
 	if (motion_vectors_store) {
 		memdelete(motion_vectors_store);
 		motion_vectors_store = nullptr;
 	}
-#endif
 
 	RD::get_singleton()->free_rid(shadow_sampler);
 	RSG::light_storage->directional_shadow_atlas_set_size(0);

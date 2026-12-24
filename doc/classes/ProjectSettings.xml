@@ -3777,7 +3777,7 @@
 		<member name="rendering/lights_and_shadows/directional_shadow/16_bits" type="bool" setter="" getter="" default="true">
 			Use 16 bits for the directional shadow depth map. Enabling this results in shadows having less precision and may result in shadow acne, but can lead to performance improvements on some devices.
 		</member>
-		<member name="rendering/lights_and_shadows/directional_shadow/blend_only_existing_splits" type="bool" setter="" getter="" default="false">
+		<member name="rendering/lights_and_shadows/directional_shadow/blend_only_existing_splits" type="bool" setter="" getter="" default="true">
 			If [code]true[/code], the last split of a directional light with two shadow splits is not blended into a third split that does not exist. If [code]false[/code], the last tenth of its distance is mixed with an unrelated part of the shadow map.
 		</member>
 		<member name="rendering/lights_and_shadows/directional_shadow/copy_changed_tiles" type="bool" setter="" getter="" default="false">
@@ -4071,13 +4071,13 @@
 		<member name="rendering/occlusion/visbuf_keep_surfaces" type="bool" setter="" getter="" default="true">
 			If [code]true[/code], the list of surfaces drawn from clusters is kept on the GPU and only updated for objects that change. If [code]false[/code], it is sent again in every frame.
 		</member>
-		<member name="rendering/occlusion/visbuf_live_hiz" type="bool" setter="" getter="" default="false">
+		<member name="rendering/occlusion/visbuf_live_hiz" type="bool" setter="" getter="" default="true">
 			If [code]true[/code], clusters that were hidden in the previous frame are tested again against the depth of the current frame, so nothing that just became visible is missing.
 		</member>
 		<member name="rendering/occlusion/visbuf_lock_open_edges" type="bool" setter="" getter="" default="true">
 			If [code]true[/code], the open edges of a mesh keep their shape in the coarser levels of its clusters. This avoids gaps between neighboring meshes.
 		</member>
-		<member name="rendering/occlusion/visbuf_lod_error_px" type="float" setter="" getter="" default="0.0">
+		<member name="rendering/occlusion/visbuf_lod_error_px" type="float" setter="" getter="" default="1.0">
 			The largest difference, in pixels, between the drawn level of a cluster and the full detail. [code]0.0[/code] uses the mesh LOD threshold of the viewport.
 		</member>
 		<member name="rendering/occlusion/visbuf_look_again_after_nodes" type="bool" setter="" getter="" default="true">

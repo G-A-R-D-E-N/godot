@@ -1039,6 +1039,7 @@ private:
 	struct SurfacePipelineCacheKey {
 		uint64_t global_key = 0;
 		uint64_t shader_gen = 0;
+		uint64_t specialization_changes = 0;
 		uint64_t shadow_shader_gen = 0;
 		uint64_t surface_format = 0;
 		uint64_t shadow_surface_format = 0;
@@ -1048,6 +1049,7 @@ private:
 		bool operator==(const SurfacePipelineCacheKey &p_other) const {
 			return global_key == p_other.global_key &&
 					shader_gen == p_other.shader_gen &&
+					specialization_changes == p_other.specialization_changes &&
 					shadow_shader_gen == p_other.shadow_shader_gen &&
 					surface_format == p_other.surface_format &&
 					shadow_surface_format == p_other.shadow_surface_format &&
@@ -1058,6 +1060,7 @@ private:
 		static uint32_t hash(const SurfacePipelineCacheKey &p_key) {
 			uint32_t h = hash_murmur3_one_64(p_key.global_key);
 			h = hash_murmur3_one_64(p_key.shader_gen, h);
+			h = hash_murmur3_one_64(p_key.specialization_changes, h);
 			h = hash_murmur3_one_64(p_key.shadow_shader_gen, h);
 			h = hash_murmur3_one_64(p_key.surface_format, h);
 			h = hash_murmur3_one_64(p_key.shadow_surface_format, h);

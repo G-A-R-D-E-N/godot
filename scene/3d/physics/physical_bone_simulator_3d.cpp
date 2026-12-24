@@ -57,6 +57,7 @@ void PhysicalBoneSimulator3D::_skeleton_changed(Skeleton3D *p_old, Skeleton3D *p
 
 void PhysicalBoneSimulator3D::_bone_list_changed() {
 	bones.clear();
+	bound_physical_bone_count = 0;
 	Skeleton3D *skeleton = get_skeleton();
 	if (!skeleton) {
 		return;

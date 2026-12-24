@@ -54,10 +54,7 @@
 #define RB_VISBUF_64 SNAME("visbuf_64")
 #define RB_VISBUF_DEPTH32 SNAME("visbuf_depth32")
 #define RB_VISBUF_PAYLOAD32 SNAME("visbuf_payload32")
-#define RB_VISBUF_COLOR SNAME("visbuf_color")
-#define RB_VISBUF_NORMAL_ROUGHNESS SNAME("visbuf_normal_roughness")
-#define RB_VISBUF_VELOCITY SNAME("visbuf_velocity")
-#define RB_VISBUF_ALBEDO SNAME("visbuf_albedo")
+
 #define RB_SCOPE_VISBUF_MIRROR SNAME("rb_visbuf_mirror")
 #define RB_VISBUF_ADDED_MIRROR SNAME("added_mirror")
 #define RB_VISBUF_MIRROR_WEIGHT SNAME("mirror_weight")

@@ -758,13 +758,6 @@ inline bool is_absent_from_static_shadow(const ScenarioT *p_scenario, const Inst
 	return state.cached_cascades == 0 && (spread_id == 0 || state.spread_id != spread_id);
 }
 
-template <typename ScenarioT>
-inline void bump_static_shadow_version_if_geometry(ScenarioT *p_scenario, RSE::InstanceType p_base_type) {
-	if (p_scenario && ((1 << p_base_type) & RSE::INSTANCE_GEOMETRY_MASK)) {
-		p_scenario->static_shadow_invalidation.invalidate_all();
-	}
-}
-
 template <typename InstanceDataT, typename ScenarioT, typename InstanceT>
 inline void invalidate_static_shadow_for_instance(ScenarioT *p_scenario, const InstanceT *p_instance, bool p_force = false) {
 	if (!p_scenario || !((1 << p_instance->base_type) & RSE::INSTANCE_GEOMETRY_MASK) || ((p_instance->base_type == RSE::INSTANCE_PARTICLES || p_instance->skeleton.is_valid()) && p_instance->static_shadow_state().cached_cascades == 0)) {
