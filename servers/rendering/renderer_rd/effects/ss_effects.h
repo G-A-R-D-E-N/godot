@@ -645,7 +645,7 @@ private:
 		float effect_falloff_range;
 
 		float radius_multiplier;
-		float pad0;
+		float thin_surface_relief;
 		float final_value_power;
 		float denoise_blur_beta;
 

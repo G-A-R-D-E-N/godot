@@ -1856,6 +1856,7 @@ void SSEffects::generate_gtao(Ref<RenderSceneBuffersRD> p_render_buffers, GTAORe
 	push_constant.effect_radius = p_settings.radius;
 	push_constant.effect_falloff_range = 0.615f;
 	push_constant.radius_multiplier = 1.457f;
+	push_constant.thin_surface_relief = CLAMP(GLOBAL_GET_CACHED(float, "rendering/environment/gtao/thin_surface_relief"), 0.0f, 1.0f);
 	push_constant.final_value_power = MAX(2.2f * (p_settings.power / 1.5f) * (p_settings.intensity / 2.0f), 0.01f);
 	push_constant.denoise_blur_beta = p_settings.denoise_passes == 0 ? 1e4f : 1.2f;
 	push_constant.sample_distribution_power = 2.0f;

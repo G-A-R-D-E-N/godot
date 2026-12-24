@@ -187,7 +187,8 @@ void main() {
 	}
 
 #ifdef DEPTH_NORMALS
-	vec3 viewspace_normal = XeGTAO_NormalFromDepth(pix_coord, params.consts, source_working_depth);
+	float normal_confidence;
+	vec3 viewspace_normal = XeGTAO_NormalFromDepth(pix_coord, params.consts, source_working_depth, normal_confidence);
 #else
 	vec3 viewspace_normal = normalize(XeGTAO_R11G11B10_UNORM_to_FLOAT3(imageLoad(source_working_normal, ivec2(pix_coord)).x) * 2.0 - 1.0);
 #endif
@@ -196,6 +197,10 @@ void main() {
 	uint ao_term;
 	float edges;
 	XeGTAO_MainPass(pix_coord, params.slice_count, params.steps_per_slice, local_noise, viewspace_normal, params.consts, source_working_depth, ao_term, edges);
+#ifdef DEPTH_NORMALS
+	const float open_term = 255.0 / float(XE_GTAO_OCCLUSION_TERM_SCALE);
+	ao_term = uint(mix(float(ao_term), max(float(ao_term), open_term), params.consts.ThinSurfaceRelief * (1.0 - normal_confidence)) + 0.5);
+#endif
 
 	imageStore(dest_ao_term, ivec2(pix_coord), uvec4(ao_term));
 	imageStore(dest_edges, ivec2(pix_coord), vec4(edges));

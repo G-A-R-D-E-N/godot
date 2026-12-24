@@ -37,7 +37,7 @@ struct GTAOConstants {
 	float EffectFalloffRange;
 
 	float RadiusMultiplier;
-	float Padding0;
+	float ThinSurfaceRelief;
 	float FinalValuePower;
 	float DenoiseBlurBeta;
 
@@ -177,7 +177,7 @@ mat3 XeGTAO_RotFromToMatrix(vec3 from, vec3 to) {
 	return mtx;
 }
 
-vec3 XeGTAO_NormalFromDepth(const uvec2 pixCoord, const GTAOConstants consts, sampler2D sourceViewspaceDepth) {
+vec3 XeGTAO_NormalFromDepth(const uvec2 pixCoord, const GTAOConstants consts, sampler2D sourceViewspaceDepth, out float outConfidence) {
 	vec4 valuesUL = textureGather(sourceViewspaceDepth, vec2(pixCoord) * consts.ViewportPixelSize, 0);
 	vec4 valuesBR = textureGatherOffset(sourceViewspaceDepth, vec2(pixCoord) * consts.ViewportPixelSize, ivec2(1, 1), 0);
 	const vec2 screen_position = (vec2(pixCoord) + vec2(0.5)) * consts.ViewportPixelSize;
@@ -190,9 +190,15 @@ vec3 XeGTAO_NormalFromDepth(const uvec2 pixCoord, const GTAOConstants consts, sa
 	vec3 top = normalize(XeGTAO_ComputeViewspacePosition(screen_position - vec2(0.0, pixel.y), valuesUL.z, consts) - center);
 	vec3 bottom = normalize(XeGTAO_ComputeViewspacePosition(screen_position + vec2(0.0, pixel.y), valuesBR.x, consts) - center);
 
-	vec4 accepted = clamp(vec4(edges.x * edges.z, edges.z * edges.y, edges.y * edges.w, edges.w * edges.x) + 0.01, 0.0, 1.0);
+	vec4 corners = vec4(edges.x * edges.z, edges.z * edges.y, edges.y * edges.w, edges.w * edges.x);
+	outConfidence = max(max(corners.x, corners.y), max(corners.z, corners.w));
+	vec4 accepted = clamp(corners + 0.01, 0.0, 1.0);
 	vec3 normal = accepted.x * cross(left, top) + accepted.y * cross(top, right) + accepted.z * cross(right, bottom) + accepted.w * cross(bottom, left);
-	return normalize(normal + vec3(0.0, 0.0, -1e-6));
+	normal = normalize(normal + vec3(0.0, 0.0, -1e-6));
+	if (consts.ThinSurfaceRelief > 0.0) {
+		normal = normalize(mix(normalize(-center), normal, outConfidence) + vec3(0.0, 0.0, -1e-6));
+	}
+	return normal;
 }
 
 void XeGTAO_MainPass(const uvec2 pixCoord, float sliceCount, float stepsPerSlice, const vec2 localNoise, vec3 viewspaceNormal, const GTAOConstants consts,
