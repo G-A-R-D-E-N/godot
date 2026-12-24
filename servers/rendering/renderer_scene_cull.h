@@ -1327,6 +1327,8 @@ public:
 				bool static_cache_hit = false;
 				bool static_cache_rebuild = false;
 				bool static_cache_append = false;
+				Rect2i static_cache_tiles;
+				Frustum static_cache_tile_frustum;
 
 			} cascades[RendererSceneRender::MAX_DIRECTIONAL_LIGHT_CASCADES]; //max 4 cascades
 			uint32_t cascade_count;

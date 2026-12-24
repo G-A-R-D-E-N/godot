@@ -320,7 +320,7 @@ void VisbufShadowView::_print_stats(const Vector<uint8_t> &p_data) {
 	}
 }
 
-void VisbufShadowView::draw_round(int32_t p_round, RID p_framebuffer, const Rect2i &p_rect) {
+void VisbufShadowView::draw_round(int32_t p_round, RID p_framebuffer, const Rect2i &p_rect, const Rect2i &p_viewport) {
 	if (!singleton || p_round < 0 || uint32_t(p_round) >= singleton->rounds.size()) {
 		return;
 	}
@@ -355,6 +355,7 @@ void VisbufShadowView::draw_round(int32_t p_round, RID p_framebuffer, const Rect
 	}
 
 	const RD::DrawListID list = rd->draw_list_begin(p_framebuffer, RD::DRAW_DEFAULT_ALL, Vector<Color>(), 0.0f, 0, p_rect);
+	rd->draw_list_set_viewport(list, p_viewport);
 	uint32_t first_draw = round.first_cluster;
 	for (int i = 0; i < SURFACES_MAX; i++) {
 		if (pipelines[i].is_valid()) {

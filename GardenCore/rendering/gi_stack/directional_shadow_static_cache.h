@@ -37,6 +37,7 @@
 #include "core/math/projection.h"
 #include "core/math/transform_3d.h"
 #include "core/math/vector2.h"
+#include "core/math/rect2i.h"
 #include "core/math/vector3.h"
 #include "core/os/os.h"
 #include "core/os/spin_lock.h"
@@ -53,6 +54,7 @@ struct ShadowStaticCacheOverride {
 	RID copy_to_tex;
 	bool force_dual_paraboloid = false;
 	int transform_pass = -1;
+	Rect2i tiles;
 };
 
 struct StaticShadowInvalidationLog;
@@ -102,6 +104,8 @@ struct DirectionalCascadeStoreArgs {
 };
 
 struct DirectionalCascadeCache {
+	static constexpr int TILES_PER_SIDE = 8;
+
 	bool valid = false;
 	RID viewport;
 	RID light_instance;
@@ -124,6 +128,82 @@ struct DirectionalCascadeCache {
 	uint64_t scenario_static_version = 0;
 	uint32_t invalidation_cooldown_frames = 0;
 	uint32_t append_cooldown_frames = 0;
+	uint64_t changed_tiles = 0;
+	bool append_waits = false;
+
+	bool has_waiting_parts() const {
+		return valid && (changed_tiles != 0 || append_waits);
+	}
+
+	uint64_t get_tiles(const AABB &p_aabb) const {
+		if (!intersects_world_aabb(p_aabb)) {
+			return 0;
+		}
+		const Vector3 center = p_aabb.get_center();
+		const Vector3 extents = p_aabb.size * 0.5;
+		const real_t least[2] = { x_min, y_min };
+		const real_t size[2] = { x_max - x_min, y_max - y_min };
+		int from[2];
+		int to[2];
+		for (int i = 0; i < 2; i++) {
+			const Vector3 axis = light_basis.get_column(i);
+			const real_t middle = axis.dot(center) - least[i];
+			const real_t radius = axis.abs().dot(extents) + size[i] * real_t(0.002);
+			from[i] = CLAMP(int(Math::floor((middle - radius) / size[i] * TILES_PER_SIDE)), 0, TILES_PER_SIDE - 1);
+			to[i] = CLAMP(int(Math::floor((middle + radius) / size[i] * TILES_PER_SIDE)), 0, TILES_PER_SIDE - 1);
+		}
+		uint64_t tiles = 0;
+		for (int y = from[1]; y <= to[1]; y++) {
+			for (int x = from[0]; x <= to[0]; x++) {
+				tiles |= uint64_t(1) << (y * TILES_PER_SIDE + x);
+			}
+		}
+		return tiles;
+	}
+
+	static Rect2i take_tiles(uint64_t &r_tiles, int p_most) {
+		if (r_tiles == 0) {
+			return Rect2i();
+		}
+		int first = 0;
+		while ((r_tiles & (uint64_t(1) << first)) == 0) {
+			first++;
+		}
+		const int left = first % TILES_PER_SIDE;
+		const int top = first / TILES_PER_SIDE;
+		uint64_t row = 0;
+		int width = 0;
+		while (left + width < TILES_PER_SIDE && width < MAX(p_most, 1) && (r_tiles & (uint64_t(1) << (first + width))) != 0) {
+			row |= uint64_t(1) << (first + width);
+			width++;
+		}
+		int height = 0;
+		while (top + height < TILES_PER_SIDE && (height == 0 || width * (height + 1) <= p_most) && (r_tiles & row) == row) {
+			r_tiles &= ~row;
+			row <<= TILES_PER_SIDE;
+			height++;
+		}
+		return Rect2i(left, top, width, height);
+	}
+
+	static Rect2i get_tile_pixels(const Rect2i &p_tiles, const Rect2i &p_rect) {
+		const Point2i from = p_tiles.position * p_rect.size / TILES_PER_SIDE;
+		const Point2i to = p_tiles.get_end() * p_rect.size / TILES_PER_SIDE;
+		return Rect2i(p_rect.position + from, to - from);
+	}
+
+	Vector<Plane> build_tile_planes(const Rect2i &p_tiles) const {
+		DirectionalCascadeCache part;
+		const real_t width = (x_max - x_min) / TILES_PER_SIDE;
+		const real_t height = (y_max - y_min) / TILES_PER_SIDE;
+		part.x_min = x_min + width * (p_tiles.position.x - real_t(0.02));
+		part.x_max = x_min + width * (p_tiles.get_end().x + real_t(0.02));
+		part.y_min = y_min + height * (p_tiles.position.y - real_t(0.02));
+		part.y_max = y_min + height * (p_tiles.get_end().y + real_t(0.02));
+		part.z_min_cam = z_min_cam;
+		part.z_max = z_max;
+		return part.build_planes(light_basis.get_column(Vector3::AXIS_X), light_basis.get_column(Vector3::AXIS_Y), light_basis.get_column(Vector3::AXIS_Z));
+	}
 
 	bool intersects_world_aabb(const AABB &p_aabb) const {
 		const Vector3 c = p_aabb.get_center();
@@ -238,6 +318,7 @@ struct DirectionalCascadeCache {
 		r_cascade.static_cache_hit = true;
 		r_cascade.static_cache_rebuild = false;
 		r_cascade.static_cache_append = false;
+		r_cascade.static_cache_tiles = Rect2i();
 	}
 
 	void store(const DirectionalCascadeStoreArgs &p_args) {
@@ -263,6 +344,8 @@ struct DirectionalCascadeCache {
 		uv_scale = p_args.uv_scale;
 		invalidation_cooldown_frames = 64;
 		append_cooldown_frames = 0;
+		changed_tiles = 0;
+		append_waits = false;
 	}
 };
 
@@ -403,6 +486,29 @@ struct StaticShadowInvalidationLog {
 		return change;
 	}
 
+	void mark_changes(uint64_t p_cached_version, int p_cascade_idx, DirectionalCascadeCache &r_cc) const {
+		if (version < p_cached_version || (version - p_cached_version) > RING_SIZE) {
+			r_cc.changed_tiles = UINT64_MAX;
+			r_cc.append_waits = true;
+			return;
+		}
+		for (uint64_t v = p_cached_version + 1; v <= version; v++) {
+			const Entry &e = ring[v & (RING_SIZE - 1)];
+			if (e.version != v || e.full) {
+				r_cc.changed_tiles = UINT64_MAX;
+				r_cc.append_waits = true;
+				return;
+			}
+			if (p_cascade_idx >= 0 && p_cascade_idx < 8 && (e.cascade_mask & (1u << p_cascade_idx)) == 0) {
+				continue;
+			}
+			if (!e.insert_only) {
+				r_cc.changed_tiles |= r_cc.get_tiles(e.aabb);
+			}
+			r_cc.append_waits = r_cc.append_waits || r_cc.intersects_world_aabb(e.aabb);
+		}
+	}
+
 	bool affects_cascade(uint64_t p_cached_version, const DirectionalCascadeCache &p_cc, int p_cascade_idx = -1) const {
 		return change_since(p_cached_version, p_cc, p_cascade_idx, true) != CHANGE_NONE;
 	}
@@ -415,6 +521,7 @@ struct DirectionalShadowSpreadRedraw {
 	int slice_count = 0;
 	uint32_t id = 0;
 	uint64_t last_redraw_msec[8] = {};
+	int last_part = -1;
 
 	void cancel(const StaticShadowInvalidationLog *p_log) {
 		cascade = -1;
@@ -796,6 +903,8 @@ struct DirectionalShadowLightCacheSession {
 	bool append_inserts = false;
 	mutable bool wants_spread = false;
 	int spread_frames = 0;
+	int tiles_per_frame = 0;
+	mutable bool part_drawn = false;
 	uint32_t added_interval_ms = 0;
 	int range_end_interval_ms = -1;
 	uint32_t rebuilt_mask = 0;
@@ -828,6 +937,7 @@ struct DirectionalShadowLightCacheSession {
 		caches = p_light->cascade_cache;
 		spread = &p_light->spread_redraw;
 		spread_frames = GLOBAL_GET_CACHED(int, "rendering/lights_and_shadows/directional_shadow/redraw_spread_frames");
+		tiles_per_frame = GLOBAL_GET_CACHED(int, "rendering/lights_and_shadows/directional_shadow/redraw_changed_tiles");
 		append_inserts = GLOBAL_GET_CACHED(bool, "rendering/lights_and_shadows/directional_shadow/append_new_casters");
 		added_interval_ms = GLOBAL_GET_CACHED(uint32_t, "rendering/lights_and_shadows/directional_shadow/added_redraw_interval_ms");
 		range_end_interval_ms = GLOBAL_GET_CACHED(int, "rendering/lights_and_shadows/directional_shadow/range_end_redraw_interval_ms");
@@ -901,6 +1011,53 @@ struct DirectionalShadowLightCacheSession {
 		return true;
 	}
 
+	bool may_draw_part(int p_cascade) const {
+		if (part_drawn || any_rebuilt) {
+			return false;
+		}
+		if (spread->last_part != p_cascade) {
+			return true;
+		}
+		for (int i = 0; i < 4; i++) {
+			if (i != p_cascade && caches[i].has_waiting_parts()) {
+				spread->last_part = -1;
+				return false;
+			}
+		}
+		return true;
+	}
+
+	template <typename CascadeT>
+	bool take_hit_with_parts(DirectionalCascadeCache &r_cc, const DirectionalCascadeHitQuery &p_q, uint32_t p_change, CascadeT &r_cascade) const {
+		const uint32_t interval_ms = StaticShadowInvalidationLog::redraw_interval_ms(p_change, added_interval_ms, range_end_interval_ms);
+		const uint64_t now = interval_ms > 0 ? OS::get_singleton()->get_ticks_msec() : 0;
+		if (p_change != StaticShadowInvalidationLog::CHANGE_NONE && r_cc.append_cooldown_frames == 0 && (interval_ms == 0 || now - spread->last_redraw_msec[p_q.split_idx & 7] >= interval_ms)) {
+			invalidation->mark_changes(r_cc.scenario_static_version, p_q.split_idx, r_cc);
+			r_cc.scenario_static_version = scenario_version;
+			r_cc.append_cooldown_frames = 8;
+			if (interval_ms > 0) {
+				spread->last_redraw_msec[p_q.split_idx & 7] = now;
+			}
+		}
+		take_hit(r_cc, p_q, r_cascade);
+		if (!r_cc.has_waiting_parts() || !may_draw_part(p_q.split_idx)) {
+			return true;
+		}
+		part_drawn = true;
+		spread->last_part = p_q.split_idx;
+		if (r_cc.append_waits) {
+			r_cc.append_waits = false;
+			r_cascade.static_cache_append = true;
+		} else {
+			r_cascade.static_cache_tiles = DirectionalCascadeCache::take_tiles(r_cc.changed_tiles, tiles_per_frame);
+			r_cascade.static_cache_tile_frustum = decltype(r_cascade.static_cache_tile_frustum)(r_cc.build_tile_planes(r_cascade.static_cache_tiles));
+		}
+		if (unlikely(log_redraws())) {
+			print_line(vformat("[GARDEN_SUN_REDRAW] cascade=%d reason=%s tiles=%s waiting=%x", p_q.split_idx, r_cascade.static_cache_append ? "only_added_drawn" : "changed_part_drawn", r_cascade.static_cache_tiles, r_cc.changed_tiles));
+		}
+		return true;
+	}
+
 	template <typename CascadeT>
 	bool try_hit(const DirectionalCascadeHitQuery &p_q, CascadeT &r_cascade) const {
 		wants_spread = false;
@@ -910,7 +1067,7 @@ struct DirectionalShadowLightCacheSession {
 		DirectionalCascadeCache &cc = caches[p_q.split_idx];
 		uint32_t change = StaticShadowInvalidationLog::CHANGE_NONE;
 		if (cc.valid && cc.scenario_static_version != scenario_version) {
-			change = invalidation->change_since(cc.scenario_static_version, cc, p_q.split_idx, !append_inserts && added_interval_ms == 0 && range_end_interval_ms < 0 && !log_redraws());
+			change = invalidation->change_since(cc.scenario_static_version, cc, p_q.split_idx, !append_inserts && tiles_per_frame == 0 && added_interval_ms == 0 && range_end_interval_ms < 0 && !log_redraws());
 			if (change == StaticShadowInvalidationLog::CHANGE_NONE) {
 				cc.scenario_static_version = scenario_version;
 			}
@@ -930,6 +1087,14 @@ struct DirectionalShadowLightCacheSession {
 		args.y_max = p_q.y_max;
 		args.z_min = p_q.z_min;
 		args.z_max = p_q.z_max;
+		if (tiles_per_frame > 0) {
+			args.scenario_version = cc.scenario_static_version;
+			if (cc.matches(args)) {
+				return take_hit_with_parts(cc, p_q, change, r_cascade);
+			}
+			miss_reason = cc.mismatch_reason(args);
+			return false;
+		}
 		if (cc.matches(args)) {
 			return take_hit(cc, p_q, r_cascade);
 		}
@@ -1009,6 +1174,7 @@ struct DirectionalShadowLightCacheSession {
 		r_cascade.static_cache_hit = false;
 		r_cascade.static_cache_rebuild = active;
 		r_cascade.static_cache_append = false;
+		r_cascade.static_cache_tiles = Rect2i();
 		if (!active) {
 			return;
 		}
@@ -1034,7 +1200,8 @@ inline void copy_directional_shadow_static_cache(RenderShadowDataT &r_dst, const
 	r_dst.static_cache_hit = p_cascade.static_cache_hit;
 	r_dst.static_cache_rebuild = p_cascade.static_cache_rebuild;
 	r_dst.static_cache_append = p_cascade.static_cache_append;
-	if (p_cascade.static_cache_rebuild || p_cascade.static_cache_append) {
+	r_dst.static_cache_tiles = p_cascade.static_cache_tiles;
+	if (p_cascade.static_cache_rebuild || p_cascade.static_cache_append || p_cascade.static_cache_tiles.has_area()) {
 		r_dst.static_instances.merge_unordered(p_static_list);
 	}
 }
@@ -1045,6 +1212,7 @@ inline void clear_directional_shadow_static_cache(RenderShadowDataT &r_dst) {
 	r_dst.static_cache_hit = false;
 	r_dst.static_cache_rebuild = false;
 	r_dst.static_cache_append = false;
+	r_dst.static_cache_tiles = Rect2i();
 	r_dst.static_cache_adopt = false;
 	r_dst.spread_slice = -1;
 	r_dst.force_dual_paraboloid = false;
@@ -1056,8 +1224,8 @@ inline ShadowStaticCacheOverride prepare_directional_shadow_static_overlay(const
 		return ShadowStaticCacheOverride();
 	}
 	if (p_light_storage->ensure_directional_shadow_static_atlas()) {
-		if (p_rs.static_cache_rebuild || (p_rs.static_cache_append && p_rs.static_instances.size() > 0)) {
-			p_emit_static({ p_light_storage->directional_shadow_get_static_fb(), RID(), RID() });
+		if (p_rs.static_cache_rebuild || p_rs.static_cache_tiles.has_area() || (p_rs.static_cache_append && p_rs.static_instances.size() > 0)) {
+			p_emit_static({ p_light_storage->directional_shadow_get_static_fb(), RID(), RID(), false, -1, p_rs.static_cache_tiles });
 		}
 		return { RID(), p_light_storage->directional_shadow_get_static_texture(), p_light_storage->directional_shadow_get_texture() };
 	}

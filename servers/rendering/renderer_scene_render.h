@@ -321,6 +321,7 @@ public:
 		bool static_cache_hit = false;
 		bool static_cache_rebuild = false;
 		bool static_cache_append = false;
+		Rect2i static_cache_tiles;
 		bool static_cache_adopt = false;
 		int spread_slice = -1;
 		bool force_dual_paraboloid = false;

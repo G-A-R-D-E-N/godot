@@ -3416,7 +3416,7 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 	bool all_dir_cascades_cached = (shadow_count == 1 && static_shadow_cache_active && cull_state->shadows[0].cascade_count > 0);
 	if (all_dir_cascades_cached) {
 		for (uint32_t k = 0; k < cull_state->shadows[0].cascade_count; k++) {
-			if (!cull_state->shadows[0].cascades[k].static_cache_hit || cull_state->shadows[0].cascades[k].static_cache_append) {
+			if (!cull_state->shadows[0].cascades[k].static_cache_hit || cull_state->shadows[0].cascades[k].static_cache_append || cull_state->shadows[0].cascades[k].static_cache_tiles.has_area()) {
 				all_dir_cascades_cached = false;
 				break;
 			}
@@ -3832,6 +3832,10 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 						for (uint32_t k = 0; k < cull_state->shadows[j].cascade_count; k++) {
 							const uint8_t cascade_bit = uint8_t(k < 8 ? (1u << k) : 0u);
 							if (cull_state->shadows[j].cascades[k].static_cache_hit && cached_mask && cascade_bit != 0 && (*cached_mask & cascade_bit) != 0) {
+								if (cull_state->shadows[j].cascades[k].static_cache_tiles.has_area() && IN_FRUSTUM(cull_state->shadows[j].cascades[k].static_cache_tile_frustum)) {
+									cull_result.directional_shadows[j].static_cascade_geometry_instances[k].push_back(idata.instance_geometry);
+									mesh_visible = true;
+								}
 								continue;
 							}
 							bool is_dynamic_caster = always_dynamic;

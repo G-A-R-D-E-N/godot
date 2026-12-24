@@ -859,11 +859,12 @@ void RenderForwardClustered::_render_list(RenderingDevice::DrawListID p_draw_lis
 	}
 }
 
-void RenderForwardClustered::_render_list_with_draw_list(RenderListParameters *p_params, RID p_framebuffer, BitField<RD::DrawFlags> p_draw_flags, const Vector<Color> &p_clear_color_values, float p_clear_depth_value, uint32_t p_clear_stencil_value, const Rect2 &p_region) {
+void RenderForwardClustered::_render_list_with_draw_list(RenderListParameters *p_params, RID p_framebuffer, BitField<RD::DrawFlags> p_draw_flags, const Vector<Color> &p_clear_color_values, float p_clear_depth_value, uint32_t p_clear_stencil_value, const Rect2 &p_region, const Rect2i &p_viewport) {
 	RD::FramebufferFormatID fb_format = RD::get_singleton()->framebuffer_get_format(p_framebuffer);
 	p_params->framebuffer_format = fb_format;
 
 	RD::DrawListID draw_list = RD::get_singleton()->draw_list_begin(p_framebuffer, p_draw_flags, p_clear_color_values, p_clear_depth_value, p_clear_stencil_value, p_region);
+	RD::get_singleton()->draw_list_set_viewport(draw_list, p_viewport);
 	if (p_params->element_count > 0 && !(p_params->prepared && _render_prepared_list(draw_list, fb_format, p_params))) {
 		_render_list(draw_list, fb_format, p_params, 0, p_params->element_count);
 	}
@@ -4112,6 +4113,14 @@ void RenderForwardClustered::_render_shadow_begin() {
 	// because _fill_instance_data will do that if it detects p_offset == 0u.
 }
 
+void RenderForwardClustered::_limit_shadow_pass_to_tiles(SceneState::ShadowPass &r_shadow_pass) const {
+	const Rect2i &tiles = scene_state.shadow_cache_override.tiles;
+	if (tiles.has_area()) {
+		r_shadow_pass.viewport = r_shadow_pass.rect;
+		r_shadow_pass.rect = DirectionalCascadeCache::get_tile_pixels(tiles, r_shadow_pass.viewport);
+	}
+}
+
 void RenderForwardClustered::_render_shadow_append(RID p_framebuffer, const PagedArray<RenderGeometryInstance *> &p_instances, const Projection &p_projection, const Transform3D &p_transform, float p_zfar, float p_bias, float p_normal_bias, bool p_reverse_cull_face, bool p_use_dp, bool p_use_dp_flip, bool p_use_pancake, float p_lod_distance_multiplier, float p_screen_mesh_lod_threshold, const Rect2i &p_rect, bool p_flip_y, bool p_clear_region, bool p_begin, bool p_end, RenderingServerTypes::RenderInfo *p_render_info, const Size2i &p_viewport_size, const Transform3D &p_main_cam_transform, ShadowFade p_shadow_fade, float p_range_scale) {
 	SceneState::ShadowPass shadow_pass{};
 
@@ -4123,6 +4132,7 @@ void RenderForwardClustered::_render_shadow_append(RID p_framebuffer, const Page
 		shadow_pass.copy_to_tex = scene_state.shadow_cache_override.copy_to_tex;
 		shadow_pass.clear_depth = p_begin || p_clear_region;
 		shadow_pass.rect = p_rect;
+		_limit_shadow_pass_to_tiles(shadow_pass);
 		scene_state.shadow_passes.push_back(shadow_pass);
 		return;
 	}
@@ -4203,6 +4213,7 @@ void RenderForwardClustered::_render_shadow_append(RID p_framebuffer, const Page
 		shadow_pass.copy_to_tex = scene_state.shadow_cache_override.copy_to_tex;
 		shadow_pass.clear_depth = p_begin || p_clear_region;
 		shadow_pass.rect = p_rect;
+		_limit_shadow_pass_to_tiles(shadow_pass);
 
 		shadow_pass.uniform_buffer_index = uniform_buffer_index;
 
@@ -4244,13 +4255,13 @@ void RenderForwardClustered::_render_shadow_end() {
 	for (SceneState::ShadowPass &shadow_pass : scene_state.shadow_passes) {
 		copy_static_shadow_if_needed(shadow_pass, RD::get_singleton());
 		if (shadow_pass.element_count == 0 && !shadow_pass.clear_depth) {
-			RendererRD::VisbufShadowView::draw_round(shadow_pass.visbuf_round, shadow_pass.framebuffer, shadow_pass.rect);
+			RendererRD::VisbufShadowView::draw_round(shadow_pass.visbuf_round, shadow_pass.framebuffer, shadow_pass.rect, shadow_pass.viewport);
 			continue;
 		}
 		sh_elems += shadow_pass.element_count;
 		RenderListParameters render_list_parameters(render_list[RENDER_LIST_SECONDARY].elements.ptr() + shadow_pass.element_from, render_list[RENDER_LIST_SECONDARY].element_info.ptr() + shadow_pass.element_from, shadow_pass.element_count, shadow_pass.flip_cull, shadow_pass.pass_mode, 0, true, false, shadow_pass.rp_uniform_set, false, Vector2(), shadow_pass.lod_distance_multiplier, shadow_pass.screen_mesh_lod_threshold, 1, shadow_pass.element_from);
-		_render_list_with_draw_list(&render_list_parameters, shadow_pass.framebuffer, shadow_pass.clear_depth ? RD::DRAW_CLEAR_DEPTH : RD::DRAW_DEFAULT_ALL, Vector<Color>(), 0.0f, 0, shadow_pass.rect);
-		RendererRD::VisbufShadowView::draw_round(shadow_pass.visbuf_round, shadow_pass.framebuffer, shadow_pass.rect);
+		_render_list_with_draw_list(&render_list_parameters, shadow_pass.framebuffer, shadow_pass.clear_depth ? RD::DRAW_CLEAR_DEPTH : RD::DRAW_DEFAULT_ALL, Vector<Color>(), 0.0f, 0, shadow_pass.rect, shadow_pass.viewport);
+		RendererRD::VisbufShadowView::draw_round(shadow_pass.visbuf_round, shadow_pass.framebuffer, shadow_pass.rect, shadow_pass.viewport);
 	}
 
 	RD::get_singleton()->draw_command_end_label();

@@ -511,6 +511,158 @@ TEST_CASE("[ShadowCache] Crossing the range end marks only the caster and waits 
 	CHECK_FALSE(Log::only_added(Log::CHANGE_NONE));
 }
 
+TEST_CASE("[ShadowCache] A changed box marks every tile it touches and tiles are taken in rectangles of bounded size") {
+	const DirectionalCascadeCache cc = make_cascade(80.0, -80.0, 80.0, 1);
+
+	CHECK(cc.get_tiles(AABB(Vector3(-75.0, -75.0, 0.0), Vector3(5.0, 5.0, 5.0))) == 1);
+	CHECK(cc.get_tiles(AABB(Vector3(70.0, 70.0, 0.0), Vector3(5.0, 5.0, 5.0))) == uint64_t(1) << 63);
+	CHECK(cc.get_tiles(AABB(Vector3(-70.0, -75.0, 0.0), Vector3(20.0, 5.0, 5.0))) == 3);
+	CHECK(cc.get_tiles(AABB(Vector3(-75.0, 5.0, 0.0), Vector3(5.0, 5.0, 5.0))) == uint64_t(1) << 32);
+	CHECK(cc.get_tiles(AABB(Vector3(-500.0, -500.0, -10.0), Vector3(1000.0, 1000.0, 10.0))) == UINT64_MAX);
+	CHECK(cc.get_tiles(AABB(Vector3(200.0, 0.0, 0.0), Vector3(5.0, 5.0, 5.0))) == 0);
+
+	const Rect2i map(Point2i(4096, 0), Size2i(2048, 2048));
+	for (const int most : { 1, 3, 8, 64 }) {
+		uint64_t tiles = UINT64_MAX ^ (uint64_t(0x3C) << 16);
+		uint64_t covered = 0;
+		int rounds = 0;
+		while (tiles != 0 && rounds < 64) {
+			const uint64_t before = tiles;
+			const Rect2i part = DirectionalCascadeCache::take_tiles(tiles, most);
+			CHECK(part.get_area() >= 1);
+			CHECK(part.get_area() <= most);
+			uint64_t part_tiles = 0;
+			for (int y = part.position.y; y < part.get_end().y; y++) {
+				for (int x = part.position.x; x < part.get_end().x; x++) {
+					part_tiles |= uint64_t(1) << (y * DirectionalCascadeCache::TILES_PER_SIDE + x);
+				}
+			}
+			CHECK((part_tiles & covered) == 0);
+			CHECK((before ^ tiles) == part_tiles);
+			CHECK(map.encloses(DirectionalCascadeCache::get_tile_pixels(part, map)));
+			covered |= part_tiles;
+			rounds++;
+		}
+		CHECK(tiles == 0);
+		CHECK(covered == (UINT64_MAX ^ (uint64_t(0x3C) << 16)));
+	}
+	CHECK(DirectionalCascadeCache::get_tile_pixels(Rect2i(2, 1, 3, 1), map) == Rect2i(4608, 256, 768, 256));
+
+	const Vector<Plane> planes = cc.build_tile_planes(Rect2i(2, 1, 1, 1));
+	const auto inside = [&](const Vector3 &p_point) {
+		for (const Plane &plane : planes) {
+			if (plane.is_point_over(p_point)) {
+				return false;
+			}
+		}
+		return true;
+	};
+	CHECK(inside(Vector3(-30.0, -50.0, 0.0)));
+	CHECK(inside(Vector3(-39.9, -59.9, 0.0)));
+	CHECK_FALSE(inside(Vector3(-50.0, -50.0, 0.0)));
+	CHECK_FALSE(inside(Vector3(-30.0, -30.0, 0.0)));
+}
+
+TEST_CASE("[ShadowCache] A change redraws only its own tiles, a new caster is added without clearing") {
+	struct FakeCascade {
+		Vector<Plane> frustum;
+		Projection projection;
+		Transform3D transform;
+		real_t zfar = 0;
+		real_t split = 0;
+		real_t shadow_texel_size = 0;
+		real_t bias_scale = 0;
+		real_t range_begin = 0;
+		Vector2 uv_scale;
+		bool static_cache_hit = false;
+		bool static_cache_rebuild = false;
+		bool static_cache_append = false;
+		Rect2i static_cache_tiles;
+		Vector<Plane> static_cache_tile_frustum;
+	};
+	struct FakeLight {
+		RID instance;
+		DirectionalCascadeCache cascade_cache[4];
+		DirectionalShadowSpreadRedraw spread_redraw;
+	};
+	struct FakeStorage {
+		uint64_t directional_shadow_get_static_atlas_generation() { return 0; }
+		RID directional_shadow_get_static_atlas_owner() { return RID(); }
+	};
+	StaticShadowInvalidationLog log;
+	FakeLight light;
+	FakeStorage storage;
+	light.cascade_cache[0] = make_cascade(10.0, -80.0, 80.0, log.version);
+	light.cascade_cache[1] = make_cascade(80.0, -80.0, 80.0, log.version);
+	FakeCascade cascades[2];
+
+	const auto draw_frame = [&](real_t p_camera_x = 0.0) {
+		log.seal_frame();
+		DirectionalShadowLightCacheSession session(DirectionalShadowCacheContext(), DirectionalShadowSessionKey(), &light, &storage);
+		session.active = true;
+		session.tiles_per_frame = 4;
+		session.invalidation = &log;
+		session.scenario_version = log.version;
+		session.caches = light.cascade_cache;
+		session.spread = &light.spread_redraw;
+		bool hit = true;
+		for (int i = 0; i < 2; i++) {
+			DirectionalCascadeHitQuery query;
+			query.split_idx = i;
+			query.x_min = query.y_min = query.z_min = -1.0;
+			query.x_max = query.y_max = query.z_max = 1.0;
+			query.x_min += p_camera_x;
+			query.x_max += p_camera_x;
+			cascades[i] = FakeCascade();
+			hit = session.try_hit(query, cascades[i]) && hit;
+		}
+		return hit;
+	};
+	const auto count_tiles = [&](int p_cascade, int p_frames) {
+		int tiles = 0;
+		for (int i = 0; i < p_frames; i++) {
+			CHECK(draw_frame());
+			CHECK(cascades[p_cascade].static_cache_tiles.get_area() <= 4);
+			CHECK(cascades[0].static_cache_tiles.get_area() * cascades[1].static_cache_tiles.get_area() == 0);
+			tiles += cascades[p_cascade].static_cache_tiles.get_area();
+		}
+		return tiles;
+	};
+
+	CHECK(draw_frame());
+	CHECK(cascades[1].static_cache_hit);
+	CHECK_FALSE(cascades[1].static_cache_append);
+	CHECK_FALSE(cascades[1].static_cache_tiles.has_area());
+
+	log.invalidate_aabb(AABB(Vector3(45.0, 45.0, 0.0), Vector3(20.0, 5.0, 5.0)));
+	CHECK(count_tiles(1, 20) == 2);
+	CHECK(count_tiles(1, 20) == 0);
+
+	log.invalidate_aabb(AABB(Vector3(45.0, 45.0, 0.0), Vector3(5.0, 5.0, 5.0)), 0xFF, true);
+	int appended = 0;
+	for (int i = 0; i < 20; i++) {
+		CHECK(draw_frame());
+		CHECK_FALSE(cascades[1].static_cache_tiles.has_area());
+		appended += cascades[1].static_cache_append ? 1 : 0;
+	}
+	CHECK(appended == 1);
+
+	log.invalidate_all();
+	int tiles[2] = {};
+	for (int i = 0; i < 80; i++) {
+		CHECK(draw_frame());
+		for (int j = 0; j < 2; j++) {
+			tiles[j] += cascades[j].static_cache_tiles.get_area();
+		}
+	}
+	CHECK(tiles[0] == 64);
+	CHECK(tiles[1] == 64);
+	CHECK_FALSE(light.cascade_cache[0].has_waiting_parts());
+	CHECK_FALSE(light.cascade_cache[1].has_waiting_parts());
+
+	CHECK_FALSE(draw_frame(20.0));
+}
+
 TEST_CASE("[ShadowCache] Skinned and particle instances without cached cascades do not invalidate static shadows") {
 	struct FakeScenario;
 	struct FakeInstance {
