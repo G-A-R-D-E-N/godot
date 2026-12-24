@@ -247,6 +247,7 @@ void RenderingServerDefault::_draw(bool p_swap_buffers, double frame_step) {
 
 	GodotProfileZoneGrouped(_profile_zone, "rasterizer->end_frame");
 	RSG::rasterizer->end_frame(p_swap_buffers);
+	RENDER_TIMESTAMP("Update Between Pictures");
 	const uint64_t gd_t5 = unlikely(timing) ? OS::get_singleton()->get_ticks_usec() : 0;
 
 #ifndef XR_DISABLED
