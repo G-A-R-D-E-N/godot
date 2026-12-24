@@ -4117,6 +4117,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/visibility/zoom_reference_fov", PROPERTY_HINT_RANGE, "1,179,0.1,degrees"), 75.0);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/visibility/zoom_max_scale", PROPERTY_HINT_RANGE, "1,16,0.01,or_greater"), 3.0);
 
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/environment/glow/keep_light_color", PROPERTY_HINT_ENUM, "Disabled,After Night Vision,After Night Vision and Local Exposure"), 0);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/environment/glow/upscale_mode", PROPERTY_HINT_ENUM, "Linear (Fast),Bicubic (Slow)"), 1);
 	GLOBAL_DEF("rendering/environment/glow/upscale_mode.mobile", 0);
 

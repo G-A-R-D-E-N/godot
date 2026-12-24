@@ -149,6 +149,8 @@ void ToneMapper::tonemapper(RID p_source_color, RID p_dst_framebuffer, const Ton
 	tonemap.push_constant.bcs[2] = p_settings.saturation;
 
 	tonemap.push_constant.flags |= p_settings.use_glow ? TONEMAP_FLAG_USE_GLOW : 0;
+	tonemap.push_constant.flags |= p_settings.glow_keeps_color == 1 ? TONEMAP_FLAG_GLOW_AFTER_NIGHT_VISION : 0;
+	tonemap.push_constant.flags |= p_settings.glow_keeps_color == 2 ? TONEMAP_FLAG_GLOW_AFTER_LOCAL_EXPOSURE : 0;
 	tonemap.push_constant.glow_intensity = p_settings.glow_intensity;
 	tonemap.push_constant.glow_map_strength = p_settings.glow_map_strength;
 	tonemap.push_constant.glow_levels[0] = p_settings.glow_levels[0]; // clean this up to just pass by pointer or something

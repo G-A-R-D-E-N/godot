@@ -3052,6 +3052,10 @@
 		<member name="rendering/environment/fog/use_legacy_blending" type="bool" setter="" getter="" default="false">
 			Enables legacy fog blending behaviour from version 4.5 and earlier. This is intended for users who are developing on pre-4.6 versions and want to upgrade to 4.6 with the smallest possible change to their visuals.
 		</member>
+		<member name="rendering/environment/glow/keep_light_color" type="int" setter="" getter="" default="0">
+			Controls whether glow keeps the color of the light it comes from. With [b]After Night Vision[/b], glow is added to the picture after night vision, so a dim halo is not turned gray, and the luminance cap scales all color channels by the same amount instead of clipping each one. With [b]After Night Vision and Local Exposure[/b], a halo is also no longer brightened or darkened with the surface behind it.
+			[b]Note:[/b] Only supported in the Forward+ rendering method. Can be changed at run-time.
+		</member>
 		<member name="rendering/environment/glow/upscale_mode" type="int" setter="" getter="" default="1" keywords="bicubic">
 			Sets how the glow effect is upscaled before being copied onto the screen. Linear is faster, but looks blocky. Bicubic is slower but looks smooth.
 			[b]Note:[/b] [member rendering/environment/glow/upscale_mode] is only effective when using the Forward+ or Mobile rendering methods, as Compatibility uses a different glow implementation.

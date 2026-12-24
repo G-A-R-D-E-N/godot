@@ -85,6 +85,8 @@ local_exposure;
 #define FLAG_AGX_LATE_SHOULDER (1 << 8)
 #define FLAG_USE_LOCAL_EXPOSURE (1 << 9)
 #define FLAG_COLOR_CORRECTION_TO_LINEAR (1 << 10)
+#define FLAG_GLOW_AFTER_NIGHT_VISION (1 << 11)
+#define FLAG_GLOW_AFTER_LOCAL_EXPOSURE (1 << 12)
 
 #define LOCAL_LOG_MIN -20.0
 #define LOCAL_LOG_MAX 16.0
@@ -986,6 +988,17 @@ float local_exposure_gain(vec3 p_unexposed, vec2 p_uv, float p_exposure) {
 	return exp2(local_exposure.strength * shift);
 }
 
+vec3 add_glow(vec3 p_color) {
+	vec3 glow = gather_glow(source_glow, uv_interp) * params.glow_intensity;
+	if (params.glow_map_strength > 0.001) {
+		glow = mix(glow, texture(glow_map, uv_interp).rgb * glow, params.glow_map_strength);
+	}
+	if (params.glow_mode == GLOW_MODE_MIX) {
+		return p_color * (1.0 - params.glow_intensity) + glow;
+	}
+	return apply_glow(p_color, glow, params.white);
+}
+
 void main() {
 #ifdef USE_MULTIVIEW
 	vec4 color = textureLod(source_color, vec3(uv_interp, ViewIndex), 0.0f);
@@ -1017,27 +1030,23 @@ void main() {
 		local_gain = local_exposure_gain(color.rgb / max(exposure, 1e-20), uv_interp, exposure);
 	}
 
-	if (bool(params.flags & FLAG_USE_GLOW) && params.glow_mode != GLOW_MODE_SOFTLIGHT) {
-		vec3 glow = gather_glow(source_glow, uv_interp) * params.glow_intensity;
-		if (params.glow_map_strength > 0.001) {
-			glow = mix(glow, texture(glow_map, uv_interp).rgb * glow, params.glow_map_strength);
-		}
-
-		if (params.glow_mode == GLOW_MODE_MIX) {
-			color.rgb = color.rgb * (1.0 - params.glow_intensity) + glow;
-		} else {
-			color.rgb = apply_glow(color.rgb, glow, params.white);
-		}
+	const bool pre_tonemap_glow = bool(params.flags & FLAG_USE_GLOW) && params.glow_mode != GLOW_MODE_SOFTLIGHT;
+	const uint glow_place = params.flags & (FLAG_GLOW_AFTER_NIGHT_VISION | FLAG_GLOW_AFTER_LOCAL_EXPOSURE);
+	if (pre_tonemap_glow && glow_place == 0u) {
+		color.rgb = add_glow(color.rgb);
 	}
-
 	if (bool(params.flags & FLAG_USE_NIGHT_VISION)) {
 		color.rgb = apply_night_vision(color.rgb, exposure);
-		if (bool(params.flags & FLAG_USE_LOCAL_EXPOSURE)) {
-			color.rgb *= local_gain;
-		}
+	}
+	if (pre_tonemap_glow && glow_place == FLAG_GLOW_AFTER_NIGHT_VISION) {
+		color.rgb = add_glow(color.rgb);
+	}
+	color.rgb *= local_gain;
+	if (pre_tonemap_glow && glow_place == FLAG_GLOW_AFTER_LOCAL_EXPOSURE) {
+		color.rgb = add_glow(color.rgb);
+	}
+	if (bool(params.flags & FLAG_USE_NIGHT_VISION)) {
 		color.rgb = apply_night_highlights(color.rgb, unpackHalf2x16(params.flags >> 16).x);
-	} else if (bool(params.flags & FLAG_USE_LOCAL_EXPOSURE)) {
-		color.rgb *= local_gain;
 	}
 
 	// Tonemap to lower dynamic range.

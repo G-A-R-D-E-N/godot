@@ -18,6 +18,7 @@ layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 #define FLAG_COPY_ALL_SOURCE (1 << 7)
 #define FLAG_ALPHA_TO_ONE (1 << 8)
 #define FLAG_SANITIZE_INF_NAN (1 << 9)
+#define FLAG_GLOW_KEEPS_COLOR (1 << 10)
 
 layout(push_constant, std430) uniform Params {
 	ivec4 section;
@@ -180,7 +181,11 @@ void main() {
 		color *= params.glow_strength;
 		float max_value = max(color.r, max(color.g, color.b));
 		float feedback = max(smoothstep(params.glow_hdr_threshold, params.glow_hdr_threshold + max(params.glow_hdr_scale, 1e-5), max_value), params.glow_bloom);
-		color = min(max(color * feedback, vec4(0.0)), vec4(params.glow_luminance_cap));
+		color = max(color * feedback, vec4(0.0));
+		if (bool(params.flags & FLAG_GLOW_KEEPS_COLOR)) {
+			color *= params.glow_luminance_cap / max(max_value * feedback, params.glow_luminance_cap);
+		}
+		color = min(color, vec4(params.glow_luminance_cap));
 	} else {
 		color *= params.glow_strength;
 	}
