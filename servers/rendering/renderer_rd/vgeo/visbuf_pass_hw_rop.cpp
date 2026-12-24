@@ -161,7 +161,7 @@ bool VisbufPass::rasterize_hw(Ref<RenderSceneBuffersRD> p_render_buffers, const 
 		if (!hw_rop) {
 			rd->draw_list_set_push_constant(dl, &push_constant, sizeof(push_constant));
 		}
-		rd->draw_list_draw_indirect(dl, false, draw_lists_buffer, DRAW_LISTS_HEADER + (first_list + kind * DRAW_SIZE_CLASSES) * HW_DRAW_STRIDE, DRAW_SIZE_CLASSES, HW_DRAW_STRIDE);
+		rd->draw_list_draw_indirect(dl, false, draw_lists_buffer, DRAW_LISTS_HEADER + (first_list + kind * DRAW_KIND_LISTS) * HW_DRAW_STRIDE, DRAW_KIND_LISTS, HW_DRAW_STRIDE);
 	}
 	rd->draw_list_end();
 	return true;

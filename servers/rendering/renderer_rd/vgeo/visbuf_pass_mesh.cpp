@@ -206,7 +206,7 @@ bool VisbufPass::_rasterize_mesh(Ref<RenderSceneBuffersRD> p_render_buffers, RID
 	const uint32_t look = p_second_look ? 1u : 0u;
 	for (uint32_t kind = first_kind; kind < 4; kind++) {
 		const bool alpha = kind >= 2;
-		const HwVisPushConstant push_constant = _make_hw_vis_push_constant(p_frame.viewport_size, look * DRAW_LISTS + kind * DRAW_SIZE_CLASSES);
+		const HwVisPushConstant push_constant = _make_hw_vis_push_constant(p_frame.viewport_size, look * DRAW_LISTS + kind * DRAW_KIND_LISTS);
 		rd->draw_list_bind_render_pipeline(draw_list, pipelines[kind]);
 		rd->draw_list_bind_uniform_set(draw_list, alpha ? uniform_set : opaque_uniform_set, 0);
 		if (alpha) {

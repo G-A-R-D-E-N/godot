@@ -56,7 +56,9 @@ struct VisbufSurfaceBatch {
 
 #define VGEO_DRAW_SIZE_CLASSES 8u
 #define VGEO_DRAW_TRIANGLE_STEP 16u
-#define VGEO_DRAW_LISTS (4u * VGEO_DRAW_SIZE_CLASSES)
+#define VGEO_DRAW_DISTANCE_STEPS 6u
+#define VGEO_DRAW_KIND_LISTS (VGEO_DRAW_DISTANCE_STEPS * VGEO_DRAW_SIZE_CLASSES)
+#define VGEO_DRAW_LISTS (4u * VGEO_DRAW_KIND_LISTS)
 
 float vgeo_get_vertex_alpha(uint p_color) {
 	return float(p_color >> 24u) * (1.0 / 255.0);

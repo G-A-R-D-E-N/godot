@@ -133,7 +133,7 @@ uint count_drawn_before(uint p_tri) {
 }
 
 void main() {
-	uint last_list = params.first_list + VGEO_DRAW_SIZE_CLASSES - 1u;
+	uint last_list = params.first_list + VGEO_DRAW_KIND_LISTS - 1u;
 	uint item = draw_lists.draws[params.first_list].first_instance + gl_WorkGroupID.y * 64u + gl_WorkGroupID.x;
 	if (item >= draw_lists.draws[last_list].first_instance + draw_lists.draws[last_list].instance_count) {
 		SetMeshOutputsEXT(0u, 0u);

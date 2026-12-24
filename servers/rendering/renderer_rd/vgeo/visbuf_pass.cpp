@@ -913,7 +913,7 @@ void VisbufPass::classify_clusters(const SceneInputs &p_inputs, const FrameParam
 	pc.batch_count = p_inputs.batch_count;
 	pc.max_pieces = MAX_PIECES;
 	pc.max_clusters = max_clusters_capacity;
-	pc.flags = (_use_hw_rop() ? 4u : 1u) | (collects_stats ? 8u : 0u) | (p_second_look ? 16u : 0u);
+	pc.flags = (_use_hw_rop() ? 4u : 1u) | (collects_stats ? 8u : 0u) | (p_second_look ? 16u : 0u) | (GLOBAL_GET_CACHED(bool, "rendering/occlusion/visbuf_near_first") ? 32u : 0u);
 
 	_run_classify_step(p_inputs, p_frame, STEP_OBJECTS, p_second_look, pc);
 	_run_classify_step(p_inputs, p_frame, STEP_PIECES, p_second_look, pc);

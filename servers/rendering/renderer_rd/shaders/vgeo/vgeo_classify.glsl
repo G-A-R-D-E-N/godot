@@ -119,6 +119,7 @@ layout(push_constant, std430) uniform Params {
 #define FLAG_SPLIT_ALPHA 4u
 #define FLAG_COLLECT_STATS 8u
 #define FLAG_SECOND_LOOK 16u
+#define FLAG_NEAR_FIRST 32u
 
 #define SW_MAX_EXTENT_PX 120.0
 
@@ -233,7 +234,12 @@ void vgeo_draw_cluster(VisbufClusterRef p_cref, MeshletDesc p_meshlet, vec3 p_ce
 	}
 
 	uint kind = (p_cref.draw_flags & VGEO_DRAW_DOUBLE_SIDED) + ((params.flags & FLAG_SPLIT_ALPHA) != 0u ? needs_discard * 2u : 2u);
-	uint list = kind * VGEO_DRAW_SIZE_CLASSES + min((max(p_meshlet.triangle_count, 1u) - 1u) / VGEO_DRAW_TRIANGLE_STEP, VGEO_DRAW_SIZE_CLASSES - 1u);
+	uint distance_step = 0u;
+	if ((params.flags & FLAG_NEAR_FIRST) != 0u) {
+		float nearest = max(length(p_center - params.camera_pos.xyz) - p_radius, 1.0);
+		distance_step = uint(clamp(log2(nearest) - 1.0, 0.0, float(VGEO_DRAW_DISTANCE_STEPS - 1u)));
+	}
+	uint list = (kind * VGEO_DRAW_DISTANCE_STEPS + distance_step) * VGEO_DRAW_SIZE_CLASSES + min((max(p_meshlet.triangle_count, 1u) - 1u) / VGEO_DRAW_TRIANGLE_STEP, VGEO_DRAW_SIZE_CLASSES - 1u);
 	atomicAdd(draw_lists.draws[look * VGEO_DRAW_LISTS + list].instance_count, 1u);
 	p_cref.draw_flags |= list << 24u;
 	visible_clusters.clusters[slot] = p_cref;

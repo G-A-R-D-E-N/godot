@@ -73,7 +73,9 @@ public:
 	static constexpr uint32_t HW_DRAW_STRIDE = 4u * sizeof(uint32_t);
 	static constexpr uint32_t DRAW_SIZE_CLASSES = 8u;
 	static constexpr uint32_t DRAW_TRIANGLE_STEP = 16u;
-	static constexpr uint32_t DRAW_LISTS = 4u * DRAW_SIZE_CLASSES;
+	static constexpr uint32_t DRAW_DISTANCE_STEPS = 6u;
+	static constexpr uint32_t DRAW_KIND_LISTS = DRAW_DISTANCE_STEPS * DRAW_SIZE_CLASSES;
+	static constexpr uint32_t DRAW_LISTS = 4u * DRAW_KIND_LISTS;
 	static constexpr uint32_t DRAW_LISTS_HEADER = 4u * sizeof(uint32_t);
 	static constexpr uint32_t MAX_BINS = 4096u;
 	static constexpr uint32_t BIN_SIZE_CLASSES = 4u;

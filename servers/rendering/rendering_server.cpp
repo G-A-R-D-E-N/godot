@@ -4050,6 +4050,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/occlusion/visbuf_debug_view", PROPERTY_HINT_ENUM, "Disabled,Clusters,Triangles,Detail Steps"), 0);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/occlusion/cluster_draw_mode", PROPERTY_HINT_ENUM, "Own Lighting,Normal Shader"), 0);
 	GLOBAL_DEF("rendering/occlusion/visbuf_look_again_after_nodes", true);
+	GLOBAL_DEF("rendering/occlusion/visbuf_near_first", false);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/occlusion/cluster_change_wait_msec", PROPERTY_HINT_RANGE, "0,60000,1,or_greater,suffix:ms"), 10000);
 	GLOBAL_DEF("rendering/occlusion/visbuf_tree_pack", "");
 	GLOBAL_DEF("rendering/occlusion/visbuf_tree_pack_names_root", "res://Converted");
