@@ -152,11 +152,13 @@ bool RenderForwardClustered::_change_cluster_mode(RenderBufferDataForwardCluster
 		r_change.mode_wait_msec = now;
 		r_change.materials_checked = 0;
 		r_change.materials_ready = true;
+		r_change.surfaces_found_waiting = 0;
+		r_change.surfaces_waiting = p_normal_shader ? UINT32_MAX : 0;
 		r_change.ready = false;
 	}
 	const uint64_t waited = now - r_change.mode_wait_msec;
 	const uint64_t longest_wait = uint64_t(GLOBAL_GET_CACHED(int, "rendering/occlusion/cluster_change_wait_msec"));
-	if (!p_at_once && longest_wait > 0 && r_change.mode != Change::MODE_NONE && (r_change.ready ? waited < r_change.least_wait_msec : (p_normal_shader || waited < longest_wait))) {
+	if (!p_at_once && longest_wait > 0 && r_change.mode != Change::MODE_NONE && (r_change.ready ? waited < r_change.least_wait_msec : (waited < longest_wait || r_change.surfaces_waiting > ClusterDraw::MOST_WAITING_SURFACES))) {
 		return true;
 	}
 	if (r_change.mode != Change::MODE_NONE) {
@@ -186,21 +188,31 @@ void RenderForwardClustered::_prepare_cluster_mode(RenderBufferDataForwardCluste
 		if (cluster_draw.context->depth_fits && !cluster_draw.lighting_known) {
 			return;
 		}
-		RendererRD::MaterialStorage *material_storage = RendererRD::MaterialStorage::get_singleton();
-		const uint32_t materials = cluster_draw.context->depth_fits ? RendererRD::VisbufPass::get_live_material_count() : 0;
-		for (; r_change.materials_checked < materials; r_change.materials_checked++) {
+		auto check_surface = [&](const GeometryInstanceSurfaceDataCache *p_surf) {
+			const bool has_feedback = p_surf->material->material_feedback_rid.is_valid();
+			if (p_surf->shader->cluster_eligible && !_prepare_cluster_pipelines(p_surf->shader, has_feedback)) {
+				r_change.surfaces_found_waiting += p_surf->shader->cluster_pipelines[has_feedback].is_waiting ? 1u : 0u;
+			}
+		};
+		const uint32_t kept = cluster_draw.context->depth_fits && RendererRD::VisbufPass::draws_kept_batches() ? cluster_list.instances.size() : 0;
+		const uint32_t submitted = cluster_draw.context->depth_fits ? visbuf_submitted_surfaces.size() : 0;
+		for (; r_change.materials_checked < kept + submitted; r_change.materials_checked++) {
 			if (OS::get_singleton()->get_ticks_usec() - start_usec > 100u) {
 				return;
 			}
-			const RID material = RendererRD::VisbufPass::get_live_material(r_change.materials_checked);
-			const SceneShaderForwardClustered::MaterialData *data = material.is_valid() ? static_cast<const SceneShaderForwardClustered::MaterialData *>(material_storage->material_get_data(material, RendererRD::MaterialStorage::SHADER_TYPE_3D)) : nullptr;
-			if (data != nullptr && data->shader_data->is_valid() && data->shader_data->cluster_eligible) {
-				const bool has_feedback = data->material_feedback_rid.is_valid();
-				if (!_prepare_cluster_pipelines(data->shader_data, has_feedback)) {
-					r_change.materials_ready = r_change.materials_ready && !data->shader_data->cluster_pipelines[has_feedback].is_waiting;
+			if (r_change.materials_checked >= kept) {
+				check_surface(visbuf_submitted_surfaces[r_change.materials_checked - kept]);
+				continue;
+			}
+			for (const GeometryInstanceSurfaceDataCache *surf = cluster_list.instances[r_change.materials_checked]->surface_caches; surf; surf = surf->next) {
+				if (surf->in_cluster_list) {
+					check_surface(surf);
 				}
 			}
 		}
+		r_change.surfaces_waiting = r_change.surfaces_found_waiting;
+		r_change.surfaces_found_waiting = 0;
+		r_change.materials_ready = r_change.surfaces_waiting == 0;
 	} else {
 		for (; r_change.materials_checked < cluster_draw.order.size(); r_change.materials_checked++) {
 			if (OS::get_singleton()->get_ticks_usec() - start_usec > 500u) {

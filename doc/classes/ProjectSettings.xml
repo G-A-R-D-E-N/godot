@@ -3947,7 +3947,7 @@
 			[b]Note:[/b] This property is only read when the project starts. To adjust the automatic LOD threshold at runtime, set [member Viewport.mesh_lod_threshold] on the root [Viewport].
 		</member>
 		<member name="rendering/occlusion/cluster_change_wait_msec" type="int" setter="" getter="" default="10000">
-			The longest time, in milliseconds, that clusters stay in their old mode after [member rendering/occlusion/cluster_draw_mode] was changed, while the shaders for the new mode are prepared. [code]0[/code] changes at once, which can pause the project.
+			The longest time, in milliseconds, that clusters stay in their old mode after [member rendering/occlusion/cluster_draw_mode] was changed, while the shaders of the surfaces in the picture are prepared for the new mode. Surfaces whose shader is not ready by then are drawn as separate objects. If there are very many of them, the change waits longer. [code]0[/code] always changes at once.
 		</member>
 		<member name="rendering/occlusion/cluster_draw_mode" type="int" setter="" getter="" default="0">
 			How surfaces that are drawn from clusters are lit.

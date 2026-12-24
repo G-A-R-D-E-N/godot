@@ -351,14 +351,6 @@ uint32_t VisbufPass::get_blank_material_id() {
 	return singleton ? singleton->material_table.get_blank_material() : UINT32_MAX;
 }
 
-uint32_t VisbufPass::get_live_material_count() {
-	return singleton ? singleton->material_table.get_material_count() : 0;
-}
-
-RID VisbufPass::get_live_material(uint32_t p_material_id) {
-	return singleton ? singleton->material_table.get_material(p_material_id) : RID();
-}
-
 uint32_t VisbufPass::get_live_material_state(RID p_material_rid, bool p_uses_vertex, bool p_alpha_clip, bool p_depth_only) {
 	return singleton ? singleton->material_table.get_material_state(p_material_rid, p_uses_vertex, p_alpha_clip, p_depth_only) : uint32_t(VisbufMaterialTable::STATE_PATH_OFF);
 }

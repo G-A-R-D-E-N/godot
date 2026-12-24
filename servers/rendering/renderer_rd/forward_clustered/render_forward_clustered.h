@@ -189,6 +189,8 @@ public:
 			uint64_t lighting_wait_msec = 0;
 			uint32_t least_wait_msec = 0;
 			uint32_t materials_checked = 0;
+			uint32_t surfaces_found_waiting = 0;
+			uint32_t surfaces_waiting = 0;
 			bool materials_ready = true;
 			bool ready = false;
 			SceneShaderForwardClustered::ShaderSpecialization lighting = {};

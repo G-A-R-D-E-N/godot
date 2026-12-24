@@ -227,7 +227,6 @@ public:
 	RID get_bindless_uniform_set() const { return resolve_list.get_set(); }
 	RID get_hw_bindless_uniform_set() const { return hw_list.get_set(); }
 	uint32_t get_material_count() const { return materials.size(); }
-	RID get_material(uint32_t p_id) const { return p_id < material_rids.size() ? material_rids[p_id] : RID(); }
 	uint32_t get_free_material_count() const { return free_material_ids.size(); }
 	uint32_t get_reject_count(RejectReason p_reason) const { return reject_counts[p_reason]; }
 	bool is_material_on_card(uint32_t p_mat_id) const { return p_mat_id < uploaded_materials && (p_mat_id < dirty_material_min || p_mat_id >= dirty_material_max); }
