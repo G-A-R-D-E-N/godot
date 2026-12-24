@@ -89,11 +89,13 @@ bool RendererSceneSeenDepth::prepare(ObjectID p_render_buffers, const Transform3
 		return false;
 	}
 	const float moved = float(p_transform.origin.distance_to(view.transform.origin));
-	if (moved > MAX_MOVED) {
+	const float seconds_old = p_usec > view.usec ? float(double(p_usec - view.usec) * 0.000001) : 0.0f;
+	if (moved > MAX_MOVED || seconds_old > MAX_SECONDS_OLD) {
 		return false;
 	}
 	const Transform3D to_view = Transform3D(view.transform.basis.transposed(), Vector3()) * Transform3D(p_transform.basis, Vector3());
-	turned = false;
+	turned = moved > 0.0f;
+	float shifted = 0.0f;
 	for (int i = 0; i < 4; i++) {
 		const Vector2 corner((i & 1) ? 1.0 : -1.0, (i & 2) ? 1.0 : -1.0);
 		const Vector3 now((corner.x + p_projection.columns[2][0]) / p_projection.columns[0][0], (corner.y + p_projection.columns[2][1]) / p_projection.columns[1][1], -1.0);
@@ -103,11 +105,12 @@ bool RendererSceneSeenDepth::prepare(ObjectID p_render_buffers, const Transform3
 		}
 		const float x = scale_x * float(then.x / -then.z) + offset_x;
 		const float y = scale_y * float(then.y / -then.z) + offset_y;
+		shifted = MAX(shifted, MAX(Math::abs(x - 0.5f * float(corner.x + 1.0) * view.size.x), Math::abs(y - 0.5f * float(1.0 - corner.y) * view.size.y)));
 		turned = turned || x < -MAX_TURNED_PIXELS || y < -MAX_TURNED_PIXELS || x > view.size.x + MAX_TURNED_PIXELS || y > view.size.y + MAX_TURNED_PIXELS;
 	}
-	const float seconds_old = p_usec > view.usec ? float(double(p_usec - view.usec) * 0.000001) : 0.0f;
 	slack = 0.05f + MAX_SPEED * seconds_old;
-	nearest_allowed = moved * MAX(Math::abs(scale_x), Math::abs(scale_y)) / margin;
+	nearest_allowed = (moved + NEAR_THINGS_SPEED * seconds_old) * MAX(Math::abs(scale_x), Math::abs(scale_y)) / margin;
+	nearest_while_turning = shifted > 1.0f ? NEAREST_WHILE_TURNING : 0.0f;
 	ready = true;
 	return true;
 }
@@ -154,6 +157,10 @@ bool RendererSceneSeenDepth::hides(const real_t p_bounds[6]) const {
 		return false;
 	}
 
+	const float wide_x = MAX(Math::abs(min_x - offset_x), Math::abs(max_x - offset_x)) / scale_x;
+	const float wide_y = MAX(Math::abs(min_y - offset_y), Math::abs(max_y - offset_y)) / scale_y;
+	const float nearest = MAX(nearest_while_turning, nearest_allowed * (1.0f + wide_x * wide_x + wide_y * wide_y));
+
 	const float to_cells = 1.0f / float(view.cell_pixels);
 	const Size2i last = level_sizes[0] - Size2i(1, 1);
 	const int from_x = CLAMP(int((MAX(min_x, 0.0f) - margin) * to_cells), 0, last.x);
@@ -176,7 +183,7 @@ bool RendererSceneSeenDepth::hides(const real_t p_bounds[6]) const {
 		for (int y = MIN(from_y >> level, size.y - 1); y <= end_y && covered; y++) {
 			for (int x = MIN(from_x >> level, size.x - 1); x <= end_x && covered; x++) {
 				const Range &cell = cells[y * size.x + x];
-				covered = cell.farthest < distance && cell.nearest > nearest_allowed;
+				covered = cell.farthest < distance && cell.nearest > nearest;
 			}
 		}
 		if (covered) {

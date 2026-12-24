@@ -2958,6 +2958,12 @@ bool MaterialStorage::material_casts_shadows(RID p_material) {
 	return true; //by default everything casts shadows
 }
 
+bool MaterialStorage::material_ignores_depth(RID p_material) {
+	const Material *material = material_owner.get_or_null(p_material);
+	ERR_FAIL_NULL_V(material, false);
+	return (material->shader && material->shader->data && material->shader->data->ignores_depth()) || (material->next_pass.is_valid() && material_ignores_depth(material->next_pass));
+}
+
 RSE::CullMode RendererRD::MaterialStorage::material_get_cull_mode(RID p_material) const {
 	Material *material = material_owner.get_or_null(p_material);
 	ERR_FAIL_NULL_V(material, RSE::CULL_MODE_DISABLED);

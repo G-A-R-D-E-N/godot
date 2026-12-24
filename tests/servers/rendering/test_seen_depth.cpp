@@ -99,9 +99,13 @@ TEST_CASE("[SeenDepth] A camera that moved or turned opens what the older pictur
 	CHECK(_hides(*seen, behind, 1.0));
 	REQUIRE(seen->prepare(BUFFERS, Transform3D(Basis(), Vector3(0.2, 0, 0)), view.projection, 102, 1000000));
 	CHECK_FALSE_MESSAGE(_hides(*seen, behind, 1.0), "A near wall shifts too far when the camera steps aside.");
+	REQUIRE(seen->prepare(BUFFERS, Transform3D(Basis(Vector3(0, 1, 0), 0.01), Vector3()), view.projection, 102, 1000000));
+	CHECK_FALSE_MESSAGE(_hides(*seen, behind, 1.0), "What is held in the hand turns with the camera.");
+	REQUIRE(seen->prepare(BUFFERS, Transform3D(), view.projection, 102, 1008000));
+	CHECK_FALSE_MESSAGE(_hides(*seen, behind, 1.0), "Something near may have stepped aside.");
 
 	_fill_walls(*seen, view, 20.0f, SKY);
-	const Vector3 at_the_edge(-40, 0, -40);
+	const Vector3 at_the_edge(-75, 0, -40);
 	REQUIRE(seen->prepare(BUFFERS, Transform3D(), view.projection, 102, 1000000));
 	CHECK(_hides(*seen, at_the_edge, 3.0));
 	REQUIRE(seen->prepare(BUFFERS, Transform3D(Basis(Vector3(0, 1, 0), 0.05), Vector3()), view.projection, 102, 1000000));
@@ -119,8 +123,7 @@ TEST_CASE("[SeenDepth] Old, foreign and jumped pictures are not used") {
 	CHECK_FALSE(seen->prepare(BUFFERS, Transform3D(), view.projection, 100 + RendererSceneSeenDepth::MAX_PICTURES_OLD + 1, 1000000));
 	CHECK_FALSE(seen->prepare(BUFFERS, Transform3D(Basis(), Vector3(0, 0, 5)), view.projection, 102, 1000000));
 	CHECK_FALSE(seen->prepare(BUFFERS, Transform3D(Basis(Vector3(0, 1, 0), Math::PI), Vector3()), view.projection, 102, 1000000));
-	REQUIRE(seen->prepare(BUFFERS, Transform3D(), view.projection, 102, 2000000));
-	CHECK_FALSE_MESSAGE(_hides(*seen, Vector3(-20, 0, -40), 1.0), "A fast thing may have come out from behind the wall in a whole second.");
+	CHECK_FALSE_MESSAGE(seen->prepare(BUFFERS, Transform3D(), view.projection, 102, 1020000), "Older than a hundredth of a second.");
 	memdelete(seen);
 }
 

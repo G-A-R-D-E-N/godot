@@ -3401,8 +3401,8 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 	const uint32_t last_depth_types = cull_data.last_depth_types;
 	uint32_t last_depth_asked = 0;
 	uint32_t last_depth_hidden = 0;
-	const auto hidden_by_last_depth = [&](const real_t p_bounds[6]) {
-		const bool hidden = RendererSceneSeenDepth::shared.hides(p_bounds);
+	const auto hidden_by_last_depth = [&](const InstanceData &p_data, const real_t p_bounds[6]) {
+		const bool hidden = RendererSceneSeenDepth::shared.hides(p_bounds) && !(((1u << (p_data.flags & InstanceData::FLAG_BASE_TYPE_MASK)) & RSE::INSTANCE_GEOMETRY_MASK) != 0 && p_data.instance->base_data && static_cast<const InstanceGeometryData *>(p_data.instance->base_data)->material_ignores_depth);
 		last_depth_asked++;
 		last_depth_hidden += hidden;
 		return hidden;
@@ -3475,7 +3475,7 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 #define VIS_PARENT_CHECK (_visibility_parent_check(cull_data, idata))
 #define VIS_CHECK (visibility_check < 0 ? (visibility_check = (visibility_flags != InstanceData::FLAG_VISIBILITY_DEPENDENCY_NEEDS_CHECK || (VIS_RANGE_CHECK && VIS_PARENT_CHECK))) : visibility_check)
 #define OCCLUSION_CULLED (has_occlusion && (idata.flags & InstanceData::FLAG_IGNORE_OCCLUSION_CULLING) == 0 && cull_data.occlusion_buffer->is_occluded(scenario->instance_aabbs[i].bounds, cull_data.cam_transform.origin, inv_cam_transform, *cull_data.camera_matrix, z_near, is_orthogonal, idata.occlusion_timeout))
-#define HIDDEN_BY_LAST_DEPTH ((last_depth_types & (1u << (idata.flags & InstanceData::FLAG_BASE_TYPE_MASK))) != 0 && (idata.flags & InstanceData::FLAG_IGNORE_OCCLUSION_CULLING) == 0 && hidden_by_last_depth(scenario->instance_aabbs[i].bounds))
+#define HIDDEN_BY_LAST_DEPTH ((last_depth_types & (1u << (idata.flags & InstanceData::FLAG_BASE_TYPE_MASK))) != 0 && (idata.flags & InstanceData::FLAG_IGNORE_OCCLUSION_CULLING) == 0 && hidden_by_last_depth(idata, scenario->instance_aabbs[i].bounds))
 
 		if (!HIDDEN_BY_VISIBILITY_CHECKS) {
 			if (has_ray_scene && !(idata.flags & InstanceData::FLAG_RAY_SCENE_EXCLUDE) && LAYER_CHECK) {
@@ -4092,7 +4092,7 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 		cull_data.camera_matrix = &p_camera_data->main_projection;
 		const int last_depth_hides = GLOBAL_GET_CACHED(int, "rendering/occlusion/last_depth_hides");
 		if (last_depth_hides != 0 && render_reflection_probe == nullptr && p_render_buffers.is_valid() && RendererSceneSeenDepth::shared.prepare(p_render_buffers->get_instance_id(), p_camera_data->main_transform, p_camera_data->main_projection, RSG::rasterizer->get_frame_number(), OS::get_singleton()->get_ticks_usec())) {
-			cull_data.last_depth_types = ((last_depth_hides & RendererSceneSeenDepth::KIND_OBJECTS) ? uint32_t(RSE::INSTANCE_GEOMETRY_MASK) | (1u << RSE::INSTANCE_DECAL) : 0u) | ((last_depth_hides & RendererSceneSeenDepth::KIND_LAMPS) ? 1u << RSE::INSTANCE_LIGHT : 0u);
+			cull_data.last_depth_types = ((last_depth_hides & RendererSceneSeenDepth::KIND_OBJECTS) ? (uint32_t(RSE::INSTANCE_GEOMETRY_MASK) & ~(1u << RSE::INSTANCE_PARTICLES)) | (1u << RSE::INSTANCE_DECAL) : 0u) | ((last_depth_hides & RendererSceneSeenDepth::KIND_LAMPS) ? 1u << RSE::INSTANCE_LIGHT : 0u);
 		}
 		cull_data.visibility_viewport_mask = scenario->viewport_visibility_masks.has(p_viewport) ? scenario->viewport_visibility_masks[p_viewport] : 0;
 		cull_data.visibility_range_scale = p_camera_data->visibility_range_scale;
@@ -4924,6 +4924,7 @@ void RendererSceneCull::_update_dirty_instance(Instance *p_instance) const {
 
 			bool can_cast_shadows = true;
 			bool is_animated = false;
+			bool ignores_depth = false;
 
 			p_instance->instance_uniforms.materials_start();
 
@@ -4936,6 +4937,7 @@ void RendererSceneCull::_update_dirty_instance(Instance *p_instance) const {
 					can_cast_shadows = false;
 				}
 				is_animated = RSG::material_storage->material_is_animated(p_instance->material_override);
+				ignores_depth = RSG::material_storage->material_ignores_depth(p_instance->material_override);
 				p_instance->instance_uniforms.materials_append(p_instance->material_override);
 			} else {
 				if (p_instance->base_type == RSE::INSTANCE_MESH) {
@@ -4959,6 +4961,8 @@ void RendererSceneCull::_update_dirty_instance(Instance *p_instance) const {
 								}
 
 								p_instance->instance_uniforms.materials_append(mat);
+
+								ignores_depth = ignores_depth || RSG::material_storage->material_ignores_depth(mat);
 
 								RSG::material_storage->material_update_dependency(mat, &p_instance->dependency_tracker);
 							}
@@ -4991,6 +4995,8 @@ void RendererSceneCull::_update_dirty_instance(Instance *p_instance) const {
 								}
 
 								p_instance->instance_uniforms.materials_append(mat);
+
+								ignores_depth = ignores_depth || RSG::material_storage->material_ignores_depth(mat);
 
 								RSG::material_storage->material_update_dependency(mat, &p_instance->dependency_tracker);
 							}
@@ -5030,6 +5036,8 @@ void RendererSceneCull::_update_dirty_instance(Instance *p_instance) const {
 
 								p_instance->instance_uniforms.materials_append(mat);
 
+								ignores_depth = ignores_depth || RSG::material_storage->material_ignores_depth(mat);
+
 								RSG::material_storage->material_update_dependency(mat, &p_instance->dependency_tracker);
 							}
 						}
@@ -5044,6 +5052,7 @@ void RendererSceneCull::_update_dirty_instance(Instance *p_instance) const {
 			if (p_instance->material_overlay.is_valid()) {
 				can_cast_shadows = can_cast_shadows && RSG::material_storage->material_casts_shadows(p_instance->material_overlay);
 				is_animated = is_animated || RSG::material_storage->material_is_animated(p_instance->material_overlay);
+				ignores_depth = ignores_depth || RSG::material_storage->material_ignores_depth(p_instance->material_overlay);
 				p_instance->instance_uniforms.materials_append(p_instance->material_overlay);
 			}
 
@@ -5057,6 +5066,7 @@ void RendererSceneCull::_update_dirty_instance(Instance *p_instance) const {
 			}
 
 			geom->material_is_animated = is_animated;
+			geom->material_ignores_depth = ignores_depth;
 			if (p_instance->scenario && p_instance->array_index >= 0) {
 				if (is_animated || p_instance->base_type == RSE::INSTANCE_PARTICLES || p_instance->skeleton.is_valid()) {
 					p_instance->scenario->instance_data[p_instance->array_index].flags |= InstanceData::FLAG_ALWAYS_DYNAMIC_SHADOW;
