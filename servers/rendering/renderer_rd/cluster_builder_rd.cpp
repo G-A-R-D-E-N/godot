@@ -30,6 +30,7 @@
 
 #include "cluster_builder_rd.h"
 
+#include "core/config/project_settings.h"
 #include "servers/rendering/rendering_device.h"
 #include "servers/rendering/rendering_server_globals.h" // IWYU pragma: keep. RENDER_TIMESTAMP macro uses RSG.
 
@@ -278,6 +279,10 @@ void ClusterBuilderRD::_clear() {
 	cluster_store_uniform_set = RID();
 }
 
+static bool _sizes_by_used_elements() {
+	return GLOBAL_GET_CACHED(bool, "rendering/limits/cluster_builder/size_by_used_elements");
+}
+
 void ClusterBuilderRD::setup(Size2i p_screen_size, uint32_t p_max_elements, RID p_depth_buffer, RID p_depth_buffer_sampler, RID p_color_buffer) {
 	ERR_FAIL_COND(p_max_elements == 0);
 	ERR_FAIL_COND(p_screen_size.x < 1);
@@ -299,12 +304,6 @@ void ClusterBuilderRD::setup(Size2i p_screen_size, uint32_t p_max_elements, RID 
 
 	render_element_max = max_elements_by_type * ELEMENT_TYPE_MAX;
 
-	uint32_t element_tag_bits_size = render_element_max / 32;
-	uint32_t element_tag_depth_bits_size = render_element_max;
-
-	cluster_render_buffer_size = cluster_screen_size.x * cluster_screen_size.y * (element_tag_bits_size + element_tag_depth_bits_size) * 4; // Tag bits (element was used) and tag depth (depth range in which it was used).
-
-	cluster_render_buffer = RD::get_singleton()->storage_buffer_create(cluster_render_buffer_size);
 	cluster_buffer = RD::get_singleton()->storage_buffer_create(cluster_buffer_size);
 	cluster_buffer_cleared = false;
 
@@ -320,6 +319,57 @@ void ClusterBuilderRD::setup(Size2i p_screen_size, uint32_t p_max_elements, RID 
 	} else {
 		framebuffer = RD::get_singleton()->framebuffer_create_empty(fb_size);
 	}
+
+	_make_cluster_render_buffer(_sizes_by_used_elements() ? MIN(render_element_max, 1024u) : render_element_max);
+
+	if (p_color_buffer.is_valid()) {
+		Vector<RD::Uniform> uniforms;
+		{
+			RD::Uniform u;
+			u.uniform_type = RD::UNIFORM_TYPE_STORAGE_BUFFER;
+			u.binding = 1;
+			u.append_id(cluster_buffer);
+			uniforms.push_back(u);
+		}
+		{
+			RD::Uniform u;
+			u.uniform_type = RD::UNIFORM_TYPE_IMAGE;
+			u.binding = 2;
+			u.append_id(p_color_buffer);
+			uniforms.push_back(u);
+		}
+
+		{
+			RD::Uniform u;
+			u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
+			u.binding = 3;
+			u.append_id(p_depth_buffer);
+			uniforms.push_back(u);
+		}
+		{
+			RD::Uniform u;
+			u.uniform_type = RD::UNIFORM_TYPE_SAMPLER;
+			u.binding = 4;
+			u.append_id(p_depth_buffer_sampler);
+			uniforms.push_back(u);
+		}
+
+		debug_uniform_set = RD::get_singleton()->uniform_set_create(uniforms, shared->cluster_debug.shader, 0);
+	} else {
+		debug_uniform_set = RID();
+	}
+}
+
+uint32_t ClusterBuilderRD::_get_cluster_render_size(uint32_t p_elements) const {
+	return cluster_screen_size.x * cluster_screen_size.y * (p_elements / 32 + p_elements) * 4;
+}
+
+void ClusterBuilderRD::_make_cluster_render_buffer(uint32_t p_elements) {
+	if (cluster_render_buffer.is_valid()) {
+		RD::get_singleton()->free_rid(cluster_render_buffer);
+	}
+	cluster_render_room = p_elements;
+	cluster_render_buffer = RD::get_singleton()->storage_buffer_create(_get_cluster_render_size(p_elements));
 
 	{
 		Vector<RD::Uniform> uniforms;
@@ -375,43 +425,6 @@ void ClusterBuilderRD::setup(Size2i p_screen_size, uint32_t p_max_elements, RID 
 
 		cluster_store_uniform_set = RD::get_singleton()->uniform_set_create(uniforms, shared->cluster_store.shader, 0);
 	}
-
-	if (p_color_buffer.is_valid()) {
-		Vector<RD::Uniform> uniforms;
-		{
-			RD::Uniform u;
-			u.uniform_type = RD::UNIFORM_TYPE_STORAGE_BUFFER;
-			u.binding = 1;
-			u.append_id(cluster_buffer);
-			uniforms.push_back(u);
-		}
-		{
-			RD::Uniform u;
-			u.uniform_type = RD::UNIFORM_TYPE_IMAGE;
-			u.binding = 2;
-			u.append_id(p_color_buffer);
-			uniforms.push_back(u);
-		}
-
-		{
-			RD::Uniform u;
-			u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
-			u.binding = 3;
-			u.append_id(p_depth_buffer);
-			uniforms.push_back(u);
-		}
-		{
-			RD::Uniform u;
-			u.uniform_type = RD::UNIFORM_TYPE_SAMPLER;
-			u.binding = 4;
-			u.append_id(p_depth_buffer_sampler);
-			uniforms.push_back(u);
-		}
-
-		debug_uniform_set = RD::get_singleton()->uniform_set_create(uniforms, shared->cluster_debug.shader, 0);
-	} else {
-		debug_uniform_set = RID();
-	}
 }
 
 void ClusterBuilderRD::begin(const Transform3D &p_view_transform, const Projection &p_cam_projection, bool p_flip_y) {
@@ -452,12 +465,17 @@ void ClusterBuilderRD::bake_cluster() {
 
 	RD::get_singleton()->draw_command_begin_label("Bake Light Cluster");
 
+	const uint32_t element_room = _sizes_by_used_elements() ? MIN(render_element_max, Math::next_power_of_2(MAX(render_element_count, 32u))) : render_element_max;
+	if (element_room > cluster_render_room) {
+		_make_cluster_render_buffer(element_room);
+	}
+
 	// Clear cluster buffer.
 	RD::get_singleton()->buffer_clear(cluster_buffer, 0, cluster_buffer_size);
 
 	{
 		// Clear render buffer.
-		RD::get_singleton()->buffer_clear(cluster_render_buffer, 0, cluster_render_buffer_size);
+		RD::get_singleton()->buffer_clear(cluster_render_buffer, 0, _get_cluster_render_size(element_room));
 
 		{
 			StateUniform state = {};
@@ -468,8 +486,8 @@ void ClusterBuilderRD::bake_cluster() {
 			state.screen_to_clusters_shift -= divisor;
 
 			state.cluster_screen_width = cluster_screen_size.x;
-			state.cluster_depth_offset = (render_element_max / 32);
-			state.cluster_data_size = state.cluster_depth_offset + render_element_max;
+			state.cluster_depth_offset = (element_room / 32);
+			state.cluster_data_size = state.cluster_depth_offset + element_room;
 
 			if (!state_uniform_initialized || memcmp(&state, &last_state, sizeof(StateUniform)) != 0) {
 				RD::get_singleton()->buffer_update(state_uniform, 0, sizeof(StateUniform), &state);
@@ -535,8 +553,8 @@ void ClusterBuilderRD::bake_cluster() {
 			RD::get_singleton()->compute_list_bind_uniform_set(compute_list, cluster_store_uniform_set, 0);
 
 			ClusterBuilderSharedDataRD::ClusterStore::PushConstant push_constant;
-			push_constant.cluster_render_data_size = render_element_max / 32 + render_element_max;
-			push_constant.max_render_element_count_div_32 = render_element_max / 32;
+			push_constant.cluster_render_data_size = element_room / 32 + element_room;
+			push_constant.max_render_element_count_div_32 = element_room / 32;
 			push_constant.cluster_screen_size[0] = cluster_screen_size.x;
 			push_constant.cluster_screen_size[1] = cluster_screen_size.y;
 

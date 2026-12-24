@@ -3845,6 +3845,9 @@
 			Decreasing this value may improve GPU performance on certain setups, even if the maximum number of clustered elements is never reached in the project.
 			[b]Note:[/b] This setting is only effective when using the Forward+ rendering method, not Mobile and Compatibility.
 		</member>
+		<member name="rendering/limits/cluster_builder/size_by_used_elements" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the helper buffer that sorts lights, decals and reflection probes into the light grid only has room for the elements in view, not for [member rendering/limits/cluster_builder/max_clustered_elements] of each kind, and only that part is cleared in each frame. The light grid itself does not change.
+		</member>
 		<member name="rendering/limits/forward_renderer/add_at_once_above_size" type="float" setter="" getter="" default="20.0">
 			If greater than [code]0.0[/code] and [member rendering/limits/forward_renderer/add_objects_when_pipelines_ready] is [code]true[/code], instances whose bounds are longer than this size (in meters), and instances that no object is attached to, are added to the scene without waiting for their pipelines. This avoids holes where a new instance replaces an old one, such as terrain tiles.
 		</member>
