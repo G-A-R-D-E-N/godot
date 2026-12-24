@@ -39,6 +39,9 @@
 class RenderingContextDriverVulkanWindows : public RenderingContextDriverVulkan {
 private:
 	const char *_get_platform_surface_extension() const override final;
+	mutable HMONITOR timing_monitor = nullptr;
+	mutable double timing_rate = 0.0;
+	mutable bool timing_fits = false;
 
 protected:
 	SurfaceID surface_create(const void *p_platform_data) override final;

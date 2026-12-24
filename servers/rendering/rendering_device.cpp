@@ -6241,8 +6241,8 @@ void RenderingDevice::_update_window_pace(RenderingContextDriver::SurfaceID p_su
 bool RenderingDevice::screen_takes_frame(DisplayServerEnums::WindowID p_screen) {
 	_THREAD_SAFE_METHOD_
 
-	const uint32_t per_refresh = GLOBAL_GET_CACHED(uint32_t, "rendering/rendering_device/vsync/hand_overs_per_refresh");
-	if (likely(per_refresh == 0 && !_frame_end_timing_enabled()) || p_screen != DisplayServerEnums::MAIN_WINDOW_ID) {
+	const WindowPace::Mode mode = WindowPace::Mode(GLOBAL_GET_CACHED(int, "rendering/rendering_device/vsync/hand_over_frames"));
+	if (likely(mode == WindowPace::MODE_ALL && !_frame_end_timing_enabled()) || p_screen != DisplayServerEnums::MAIN_WINDOW_ID) {
 		return true;
 	}
 	if (window_pace_frame == frames_drawn) {
@@ -6253,10 +6253,14 @@ bool RenderingDevice::screen_takes_frame(DisplayServerEnums::WindowID p_screen) 
 		return true;
 	}
 	_update_window_pace(surface);
-	const bool takes_all = OS::get_singleton()->is_in_low_processor_usage_mode() || context->surface_get_vsync_mode(surface) != DisplayServerEnums::VSYNC_DISABLED || context->surface_get_needs_resize(surface);
+	const bool forced = window_forced_frames.get() > 0;
+	if (forced) {
+		window_forced_frames.decrement();
+	}
+	const bool takes_all = forced || OS::get_singleton()->is_in_low_processor_usage_mode() || context->surface_get_vsync_mode(surface) != DisplayServerEnums::VSYNC_DISABLED || context->surface_get_needs_resize(surface);
 	const uint64_t now = OS::get_singleton()->get_ticks_usec();
 	window_pace_frame = frames_drawn;
-	window_pace_took = window_pace.takes_frame(now, takes_all ? 0 : per_refresh);
+	window_pace_took = window_pace.takes_frame(now, takes_all ? WindowPace::MODE_ALL : mode);
 	frames[frame].window_asked_usec = now;
 	frames[frame].window_input_usec = frame_end_times.input_usec;
 	frames[frame].window_took = window_pace_took;

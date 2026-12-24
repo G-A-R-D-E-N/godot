@@ -392,6 +392,10 @@ SSEffects::SSEffects() {
 			ssr_downsample_modes.push_back("\n#define MODE_NORMAL_ONLY\n#define MODE_ODD_WIDTH\n");
 			ssr_downsample_modes.push_back("\n#define MODE_NORMAL_ONLY\n#define MODE_ODD_HEIGHT\n");
 			ssr_downsample_modes.push_back("\n#define MODE_NORMAL_ONLY\n#define MODE_ODD_WIDTH\n#define MODE_ODD_HEIGHT\n");
+			ssr_downsample_modes.push_back("\n#define MODE_MINMAX\n");
+			ssr_downsample_modes.push_back("\n#define MODE_MINMAX\n#define MODE_ODD_WIDTH\n");
+			ssr_downsample_modes.push_back("\n#define MODE_MINMAX\n#define MODE_ODD_HEIGHT\n");
+			ssr_downsample_modes.push_back("\n#define MODE_MINMAX\n#define MODE_ODD_WIDTH\n#define MODE_ODD_HEIGHT\n");
 
 			ssr.downsample_shader.initialize(ssr_downsample_modes);
 			ssr.downsample_shader_version = ssr.downsample_shader.version_create();

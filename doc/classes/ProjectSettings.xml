@@ -4068,7 +4068,7 @@
 			[b]Note:[/b] This property is only read when the project starts.
 		</member>
 		<member name="rendering/occlusion/visbuf_reflections_share_hiz" type="bool" setter="" getter="" default="false">
-			If [code]true[/code], half-size screen-space reflections use the depth pyramid that was built for the second look of the mesh clusters instead of a new one. Clusters that this second look finds are missing in the pyramid for one frame, as they are in the picture of the frame before that the reflections show. Together with [member rendering/occlusion/visbuf_hiz_without_copy], the full-size level of the pyramid is left out in such frames.
+			If [code]true[/code], half-size screen-space reflections use the depth pyramid that was built for the second look of the mesh clusters instead of a new one. Clusters that this second look finds are missing for one frame in the coarser levels of the pyramid, as they are in the picture of the frame before that the reflections show. Together with [member rendering/occlusion/visbuf_hiz_without_copy], the full-size level of the pyramid is left out in such frames.
 		</member>
 		<member name="rendering/occlusion/visbuf_resolve_variants" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], the pass that lights the mesh clusters uses a pipeline made for the features that the current frame needs, such as decals, reflection probes or wet surfaces, instead of testing them for every pixel. Each pipeline is compiled in the background when its combination of features is first seen. The general pipeline is used until then, so no frame waits. The picture is the same. Only available in the Forward+ renderer.
@@ -4356,9 +4356,12 @@
 			Try the [url=https://darksylinc.github.io/vsync_simulator/]V-Sync Simulator[/url], an interactive interface that simulates presentation to better understand how it is affected by different variables under various conditions.
 			[b]Note:[/b] This property is only read when the project starts. There is currently no way to change this value at run-time.
 		</member>
-		<member name="rendering/rendering_device/vsync/hand_overs_per_refresh" type="int" setter="" getter="" default="0">
-			With [member display/window/vsync/vsync_mode] set to [b]Disabled[/b], the most frames that are handed to the main window for each refresh of the monitor. Each hand-over takes time on the GPU, and the monitor only ever shows the last one. If [code]1[/code], only the newest frame that can be finished before the next refresh is handed over. If [code]2[/code], one more is handed over halfway, in case the last one is late. All frames are drawn completely in every case, so tools that count the frames of the window show a smaller number than [method Performance.get_monitor]. If [code]0[/code], every frame is handed over.
-			[b]Note:[/b] Only used by the Vulkan driver on Windows. Has no effect in low-processor mode.
+		<member name="rendering/rendering_device/vsync/hand_over_frames" type="int" setter="" getter="" default="0">
+			With [member display/window/vsync/vsync_mode] set to [b]Disabled[/b], which frames are handed to the main window. Each hand-over takes time on the GPU, and the monitor only ever shows the last one before each of its refreshes. All frames are drawn completely in every case, so tools that count the frames of the window show a smaller number than [method Performance.get_monitor].
+			[b]All:[/b] Every frame is handed over.
+			[b]Those That May Be Shown:[/b] Frames that will surely be replaced by a newer one before the next refresh are not handed over.
+			[b]One For Each Refresh:[/b] Only the newest frame that will surely be finished before the next refresh is handed over. This saves the most, but the frame can be slightly older when it is shown.
+			[b]Note:[/b] Only used by the Vulkan driver on Windows, and only while the window is on a monitor whose refresh rate is known. Has no effect in low-processor mode. Before code that blocks for a long time, use [method RenderingServer.force_draw], which always hands its frame over.
 		</member>
 		<member name="rendering/rendering_device/vsync/present_on_own_queue" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], finished frames are handed to the window on a second queue of the GPU, if it has one that supports this. The next frame then does not have to wait for the hand-over.

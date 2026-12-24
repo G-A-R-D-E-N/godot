@@ -251,6 +251,7 @@ private:
 	uint64_t window_pace_updated = 0;
 	uint64_t window_pace_frame = 0;
 	bool window_pace_took = true;
+	SafeNumeric<uint32_t> window_forced_frames;
 	struct WindowShown {
 		double refresh = 0.0;
 		double newest = 0.0;
@@ -1448,6 +1449,7 @@ public:
 	Error screen_create(DisplayServerEnums::WindowID p_screen = DisplayServerEnums::MAIN_WINDOW_ID);
 	Error screen_prepare_for_drawing(DisplayServerEnums::WindowID p_screen = DisplayServerEnums::MAIN_WINDOW_ID);
 	bool screen_takes_frame(DisplayServerEnums::WindowID p_screen);
+	void hand_over_next_frames() { window_forced_frames.set(3); }
 	int screen_get_width(DisplayServerEnums::WindowID p_screen = DisplayServerEnums::MAIN_WINDOW_ID) const;
 	int screen_get_height(DisplayServerEnums::WindowID p_screen = DisplayServerEnums::MAIN_WINDOW_ID) const;
 	int screen_get_pre_rotation_degrees(DisplayServerEnums::WindowID p_screen = DisplayServerEnums::MAIN_WINDOW_ID) const;

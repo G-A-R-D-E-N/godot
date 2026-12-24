@@ -1022,6 +1022,7 @@ public:
 	virtual void request_frame_drawn_callback(const Callable &p_callable) = 0;
 
 	virtual void draw(bool p_swap_buffers = true, double frame_step = 0.0) = 0;
+	void force_draw(bool p_swap_buffers, double p_frame_step);
 	virtual void sync() = 0;
 	virtual void finish_background_frees() {}
 	virtual bool has_changed() const = 0;

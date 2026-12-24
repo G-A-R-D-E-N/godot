@@ -250,7 +250,7 @@ void SSEffects::_dispatch_hiz_mip_chain(Ref<RenderSceneBuffersRD> p_render_buffe
 	}
 }
 
-void SSEffects::_ensure_unified_half_normal_roughness(Ref<RenderSceneBuffersRD> p_render_buffers, const Size2i &p_size, const RID *p_normal_roughness_slices, RID p_nearest_sampler, const char *p_label) {
+void SSEffects::_ensure_unified_half_normal_roughness(Ref<RenderSceneBuffersRD> p_render_buffers, const Size2i &p_size, const RID *p_normal_roughness_slices, RID p_nearest_sampler, bool p_write_depth, const char *p_label) {
 	UniformSetCacheRD *uniform_set_cache = UniformSetCacheRD::get_singleton();
 	ERR_FAIL_NULL(uniform_set_cache);
 	ERR_FAIL_NULL(p_normal_roughness_slices);
@@ -288,11 +288,12 @@ void SSEffects::_ensure_unified_half_normal_roughness(Ref<RenderSceneBuffersRD> 
 		RID dest_normal_roughness_texture = p_render_buffers->get_texture_slice(RB_SCOPE_UNIFIED_HIZ, RB_NORMAL_ROUGHNESS, v, 0);
 
 		const int32_t downsample_mode = _odd_mode(
-				RD::get_singleton()->texture_size(source_depth_texture),
-				SCREEN_SPACE_REFLECTION_DOWNSAMPLE_NORMAL_ONLY_DEFAULT,
-				SCREEN_SPACE_REFLECTION_DOWNSAMPLE_NORMAL_ONLY_ODD_WIDTH,
-				SCREEN_SPACE_REFLECTION_DOWNSAMPLE_NORMAL_ONLY_ODD_HEIGHT,
-				SCREEN_SPACE_REFLECTION_DOWNSAMPLE_NORMAL_ONLY_ODD_WIDTH_AND_HEIGHT);
+												RD::get_singleton()->texture_size(source_depth_texture),
+												SCREEN_SPACE_REFLECTION_DOWNSAMPLE_DEFAULT,
+												SCREEN_SPACE_REFLECTION_DOWNSAMPLE_ODD_WIDTH,
+												SCREEN_SPACE_REFLECTION_DOWNSAMPLE_ODD_HEIGHT,
+												SCREEN_SPACE_REFLECTION_DOWNSAMPLE_ODD_WIDTH_AND_HEIGHT) +
+				(p_write_depth ? SCREEN_SPACE_REFLECTION_DOWNSAMPLE_MINMAX_DEFAULT : SCREEN_SPACE_REFLECTION_DOWNSAMPLE_NORMAL_ONLY_DEFAULT);
 		RID downsample_shader = ssr.downsample_shader.version_get_shader(ssr.downsample_shader_version, downsample_mode);
 
 		RD::Uniform u_source_depth(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, p_nearest_sampler, source_depth_texture);
@@ -301,7 +302,12 @@ void SSEffects::_ensure_unified_half_normal_roughness(Ref<RenderSceneBuffersRD> 
 
 		RD::ComputeListID compute_list = RD::get_singleton()->compute_list_begin();
 		RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, ssr.downsample_pipelines[downsample_mode].get_rid());
-		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(downsample_shader, 0, u_source_depth, u_source_normal_roughness, u_dest_normal_roughness), 0);
+		if (p_write_depth) {
+			RD::Uniform u_dest_depth(RD::UNIFORM_TYPE_IMAGE, 2, p_render_buffers->get_texture_slice(RB_SCOPE_UNIFIED_HIZ, RB_HIZ, v, 1));
+			RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(downsample_shader, 0, u_source_depth, u_source_normal_roughness, u_dest_depth, u_dest_normal_roughness), 0);
+		} else {
+			RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(downsample_shader, 0, u_source_depth, u_source_normal_roughness, u_dest_normal_roughness), 0);
+		}
 		RD::get_singleton()->compute_list_set_push_constant(compute_list, &push_constant, sizeof(push_constant));
 		RD::get_singleton()->compute_list_dispatch_threads(compute_list, push_constant.screen_size[0], push_constant.screen_size[1], 1);
 		RD::get_singleton()->compute_list_end();
@@ -456,7 +462,7 @@ DepthPyramidBinding SSEffects::_build_depth_pyramid(Ref<RenderSceneBuffersRD> p_
 		if (unified_mips >= base_mip + p_mipmaps &&
 				p_render_buffers->get_texture_slice_size(RB_SCOPE_UNIFIED_HIZ, RB_HIZ, base_mip) == p_size) {
 			if (p_half_size) {
-				_ensure_unified_half_normal_roughness(p_render_buffers, p_size, p_normal_roughness_slices, nearest_sampler, p_label);
+				_ensure_unified_half_normal_roughness(p_render_buffers, p_size, p_normal_roughness_slices, nearest_sampler, share_first_look, p_label);
 			}
 			binding.hiz_scope = RB_SCOPE_UNIFIED_HIZ;
 			binding.normal_scope = RB_SCOPE_UNIFIED_HIZ;

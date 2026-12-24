@@ -2292,6 +2292,15 @@ void RenderingServer::get_argument_options(const StringName &p_function, int p_i
 }
 #endif
 
+void RenderingServer::force_draw(bool p_swap_buffers, double p_frame_step) {
+#ifdef RD_ENABLED
+	if (RenderingDevice::get_singleton()) {
+		RenderingDevice::get_singleton()->hand_over_next_frames();
+	}
+#endif
+	draw(p_swap_buffers, p_frame_step);
+}
+
 void RenderingServer::_bind_methods() {
 	BIND_CONSTANT(RSE::NO_INDEX_ARRAY);
 	BIND_CONSTANT(RSE::ARRAY_WEIGHTS_SIZE);
@@ -3704,7 +3713,7 @@ void RenderingServer::_bind_methods() {
 	ADD_SIGNAL(MethodInfo("frame_post_draw"));
 
 	ClassDB::bind_method(D_METHOD("force_sync"), &RenderingServer::sync);
-	ClassDB::bind_method(D_METHOD("force_draw", "swap_buffers", "frame_step"), &RenderingServer::draw, DEFVAL(true), DEFVAL(0.0));
+	ClassDB::bind_method(D_METHOD("force_draw", "swap_buffers", "frame_step"), &RenderingServer::force_draw, DEFVAL(true), DEFVAL(0.0));
 #ifdef RD_ENABLED
 	ClassDB::bind_method(D_METHOD("get_rendering_device"), &RenderingServer::get_rendering_device);
 	ClassDB::bind_method(D_METHOD("create_local_rendering_device"), &RenderingServer::create_local_rendering_device);
