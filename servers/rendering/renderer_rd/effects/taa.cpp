@@ -30,6 +30,7 @@
 
 #include "taa.h"
 
+#include "core/config/project_settings.h"
 #include "servers/rendering/renderer_rd/effects/copy_effects.h"
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
@@ -119,6 +120,15 @@ RID TAA::rejected_history_texture(Ref<RenderSceneBuffersRD> p_render_buffers, ui
 	return p_render_buffers->get_texture_slice(RB_SCOPE_REJECTED_HISTORY, RB_REJECTED, p_view, 0);
 }
 
+bool TAA::_can_write_to_blur_texture(const Ref<RenderSceneBuffersRD> &p_render_buffers, RD::DataFormat p_format) {
+	if (!GLOBAL_GET_CACHED(bool, "rendering/anti_aliasing/quality/taa_keep_one_history") || !p_render_buffers->has_texture(RB_SCOPE_BUFFERS, RB_TEX_BLUR_0)) {
+		return false;
+	}
+	const RD::TextureFormat blur = p_render_buffers->get_texture_format(RB_SCOPE_BUFFERS, RB_TEX_BLUR_0);
+	const Size2i size = p_render_buffers->get_internal_size();
+	return blur.format == p_format && (blur.usage_bits & RD::TEXTURE_USAGE_STORAGE_BIT) && int(blur.width) == size.x && int(blur.height) == size.y;
+}
+
 void TAA::process(Ref<RenderSceneBuffersRD> p_render_buffers, RD::DataFormat p_format, float p_z_near, float p_z_far, bool p_garden, bool p_reset, bool p_rejected_history, const RID *p_reactivity) {
 	CopyEffects *copy_effects = CopyEffects::get_singleton();
 
@@ -130,8 +140,6 @@ void TAA::process(Ref<RenderSceneBuffersRD> p_render_buffers, RD::DataFormat p_f
 		uint32_t usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT;
 
 		p_render_buffers->create_texture(SNAME("taa"), SNAME("history"), p_format, usage_bits);
-		p_render_buffers->create_texture(SNAME("taa"), SNAME("temp"), p_format, usage_bits);
-
 		p_render_buffers->create_texture(SNAME("taa"), SNAME("prev_velocity"), RenderSceneBuffersRD::get_velocity_format(), usage_bits);
 
 		just_allocated = true;
@@ -153,8 +161,16 @@ void TAA::process(Ref<RenderSceneBuffersRD> p_render_buffers, RD::DataFormat p_f
 	if (just_allocated || p_reset) {
 		flip = false;
 	}
-	const StringName &read_name = flip ? SNAME("temp") : SNAME("history");
-	const StringName &write_name = flip ? SNAME("history") : SNAME("temp");
+	const bool resolves = !just_allocated && !p_reset;
+	const bool keeps_one = _can_write_to_blur_texture(p_render_buffers, p_format);
+	const bool has_second = p_render_buffers->has_texture(RB_SCOPE_TAA_SECOND, RB_TAA_HISTORY);
+	if (keeps_one && has_second && !flip) {
+		p_render_buffers->clear_context(RB_SCOPE_TAA_SECOND);
+	} else if (!keeps_one && !has_second && resolves) {
+		p_render_buffers->create_texture(RB_SCOPE_TAA_SECOND, RB_TAA_HISTORY, p_format, RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT);
+	}
+	const StringName &read_scope = flip ? RB_SCOPE_TAA_SECOND : SNAME("taa");
+	const StringName &write_scope = flip ? SNAME("taa") : RB_SCOPE_TAA_SECOND;
 
 	RD::get_singleton()->draw_command_begin_label("TAA");
 
@@ -162,16 +178,19 @@ void TAA::process(Ref<RenderSceneBuffersRD> p_render_buffers, RD::DataFormat p_f
 		// Get our (cached) slices
 		RID internal_texture = p_render_buffers->get_internal_texture(v);
 		RID velocity_buffer = p_render_buffers->get_velocity_buffer(false, v);
-		RID taa_history = p_render_buffers->get_texture_slice(SNAME("taa"), read_name, v, 0);
+		RID taa_history = p_render_buffers->get_texture_slice(read_scope, RB_TAA_HISTORY, v, 0);
 		RID taa_prev_velocity = p_render_buffers->get_texture_slice(SNAME("taa"), SNAME("prev_velocity"), v, 0);
 		RID rejected = p_rejected_history ? rejected_history_texture(p_render_buffers, v) : RID();
 
-		if (!just_allocated && !p_reset) {
+		if (resolves) {
 			RID depth_texture = p_render_buffers->get_depth_texture(v);
-			RID taa_write = p_render_buffers->get_texture_slice(SNAME("taa"), write_name, v, 0);
+			RID taa_write = keeps_one ? p_render_buffers->get_texture_slice(RB_SCOPE_BUFFERS, RB_TEX_BLUR_0, v, 0) : p_render_buffers->get_texture_slice(write_scope, RB_TAA_HISTORY, v, 0);
 			RID reactive = p_render_buffers->has_texture(RB_SCOPE_BUFFERS, RB_TEX_REACTIVE) ? p_render_buffers->get_reactive_buffer(false, v) : TextureStorage::get_singleton()->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
 			resolve(internal_texture, taa_write, depth_texture, velocity_buffer, taa_prev_velocity, taa_history, reactive, Size2(internal_size.x, internal_size.y), p_z_near, p_z_far, p_garden, rejected, p_reactivity ? p_reactivity[v] : RID());
 			copy_effects->copy_to_rect(taa_write, internal_texture, Rect2(0, 0, internal_size.x, internal_size.y));
+			if (keeps_one) {
+				copy_effects->copy_to_rect(taa_write, p_render_buffers->get_texture_slice(SNAME("taa"), RB_TAA_HISTORY, v, 0), Rect2(0, 0, internal_size.x, internal_size.y));
+			}
 		} else {
 			if (rejected.is_valid()) {
 				RD::get_singleton()->texture_clear(p_render_buffers->get_texture(RB_SCOPE_REJECTED_HISTORY, RB_REJECTED), Color(1, 1, 1, 1), 0, 1, v, 1);
@@ -182,8 +201,8 @@ void TAA::process(Ref<RenderSceneBuffersRD> p_render_buffers, RD::DataFormat p_f
 		copy_effects->copy_to_rect(velocity_buffer, taa_prev_velocity, Rect2(0, 0, internal_size.x, internal_size.y));
 	}
 
-	if (!just_allocated && !p_reset) {
-		flip = !flip;
+	if (resolves) {
+		flip = !keeps_one && !flip;
 	}
 
 	RD::get_singleton()->draw_command_end_label();

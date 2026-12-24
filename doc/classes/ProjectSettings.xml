@@ -2926,6 +2926,10 @@
 			Sets the sensitivity to edges when using SMAA for antialiasing. Lower values will catch more edges, at a potentially higher performance cost.
 			[b]Note:[/b] This property is only read when the project starts. There is currently no way to change this setting at run-time.
 		</member>
+		<member name="rendering/anti_aliasing/quality/taa_keep_one_history" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], temporal antialiasing keeps one history texture instead of two. The new picture is written to the blur texture that glow and screen-reading materials use, then copied to the history. This saves one color texture of the size of the 3D picture (16 MiB at 1920×1080) and costs one more copy per frame. Two history textures are still used while the blur texture does not exist or has another size, for example with FSR 2. Can be changed at run-time.
+			[b]Note:[/b] Only supported in the Forward+ rendering method, with [member rendering/anti_aliasing/quality/use_taa] or [member Viewport.use_taa].
+		</member>
 		<member name="rendering/anti_aliasing/quality/temporal_transition_metadata" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], the 3D velocity buffer uses the [code]RGBA16F[/code] format instead of [code]RG16F[/code]. Red and green keep the motion vector; blue holds a transition mask and alpha a logical object ID, which spatial shaders write with the fragment built-ins [code]TEMPORAL_MASK[/code] and [code]TEMPORAL_ID[/code] (both [code skip-lint]float[/code]). Draws that use [member rendering/visibility/dithered_instance_fade] default to a mask of [code]1.0[/code], all other draws to [code]0.0[/code]; the ID defaults to [code]0.0[/code], meaning unknown. Use whole numbers from [code]1[/code] to [code]2048[/code] for IDs, which half floats store exactly. The shader preprocessor defines [code]TEMPORAL_METADATA_AVAILABLE[/code] in engines that have these built-ins.
 			[member rendering/anti_aliasing/quality/garden_taa] reads the mask and ID. FSR 2 and MetalFX ignore them.

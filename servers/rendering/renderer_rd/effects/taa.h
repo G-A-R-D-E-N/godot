@@ -36,6 +36,8 @@
 
 #define RB_SCOPE_REJECTED_HISTORY SNAME("rb_rejected_history")
 #define RB_REJECTED SNAME("rejected")
+#define RB_SCOPE_TAA_SECOND SNAME("taa_second")
+#define RB_TAA_HISTORY SNAME("history")
 
 namespace RendererRD {
 
@@ -64,6 +66,7 @@ private:
 	int rejected_variant = 1;
 	HashMap<ObjectID, bool> history_flip;
 
+	static bool _can_write_to_blur_texture(const Ref<RenderSceneBuffersRD> &p_render_buffers, RD::DataFormat p_format);
 	void resolve(RID p_frame, RID p_temp, RID p_depth, RID p_velocity, RID p_prev_velocity, RID p_history, RID p_reactive, Size2 p_resolution, float p_z_near, float p_z_far, bool p_garden, RID p_rejected, RID p_reactivity);
 };
 
