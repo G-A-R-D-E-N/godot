@@ -3156,6 +3156,9 @@ bool LightStorage::shadow_atlas_update_light(RID p_atlas, RID p_light_instance, 
 		return true;
 	}
 
+	if (old_quadrant != SHADOW_INVALID) {
+		should_redraw = shadow_slot_needs_redraw(shadow_atlas->quadrants[old_quadrant].shadows.write[old_shadow].version, p_light_version, GLOBAL_GET_CACHED(bool, "rendering/lights_and_shadows/positional_shadow/redraw_once_without_better_slot"));
+	}
 	return should_redraw;
 }
 
