@@ -315,7 +315,7 @@ float sample_directional_shadow(vec3 p_world_pos, vec3 p_world_normal, vec2 p_fr
 	if (resolve_frame.shadow_params.w < 0.5) {
 		return cloud_shadow(view_pos);
 	}
-	float depth_z = -view_pos.z;
+	float depth_z = (uint(resolve_frame.sun_filter.w) & 8u) != 0u ? length(view_pos) : -view_pos.z;
 	vec4 split_ends = resolve_frame.shadow_split_offsets;
 
 	float sh = 1.0;

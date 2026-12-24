@@ -3226,7 +3226,7 @@ void fragment_shader(in SceneData scene_data) {
 				if (directional_lights.data[i].shadow_opacity > 0.001) {
 					float shadow_fade = smoothstep(directional_lights.data[i].fade_from, directional_lights.data[i].fade_to, bool(directional_lights.data[i].fade_by_distance) ? -length(vertex) : vertex.z);
 					if (shadow_fade < 1.0) {
-					float depth_z = -vertex.z;
+					float depth_z = directional_zone_depth(directional_lights.data[i].fade_by_distance, vertex);
 					vec3 light_dir = directional_lights.data[i].direction;
 					vec3 base_normal_bias = geo_normal * (1.0 - max(0.0, dot(light_dir, -geo_normal)));
 					base_normal_bias -= light_dir * dot(light_dir, base_normal_bias);
@@ -3541,7 +3541,7 @@ void fragment_shader(in SceneData scene_data) {
 			float transmittance_z = transmittance_depth;
 #if !defined(SHADOWS_DISABLED) && !defined(DIRECTIONAL_SHADOWS_DISABLED)
 			if (directional_lights.data[i].shadow_opacity > 0.001) {
-				float depth_z = -vertex.z;
+				float depth_z = directional_zone_depth(directional_lights.data[i].fade_by_distance, vertex);
 
 				if (depth_z < directional_lights.data[i].shadow_split_offsets.x) {
 					vec4 trans_vertex = vec4(vertex - geo_normal * directional_lights.data[i].shadow_transmittance_bias.x, 1.0);
@@ -3612,11 +3612,12 @@ void fragment_shader(in SceneData scene_data) {
 
 #ifdef DEBUG_DRAW_PSSM_SPLITS
 			vec3 tint = vec3(1.0);
-			if (-vertex.z < directional_lights.data[i].shadow_split_offsets.x) {
+			float tint_depth = directional_zone_depth(directional_lights.data[i].fade_by_distance, vertex);
+			if (tint_depth < directional_lights.data[i].shadow_split_offsets.x) {
 				tint = vec3(1.0, 0.0, 0.0);
-			} else if (-vertex.z < directional_lights.data[i].shadow_split_offsets.y) {
+			} else if (tint_depth < directional_lights.data[i].shadow_split_offsets.y) {
 				tint = vec3(0.0, 1.0, 0.0);
-			} else if (-vertex.z < directional_lights.data[i].shadow_split_offsets.z) {
+			} else if (tint_depth < directional_lights.data[i].shadow_split_offsets.z) {
 				tint = vec3(0.0, 0.0, 1.0);
 			} else {
 				tint = vec3(1.0, 1.0, 0.0);

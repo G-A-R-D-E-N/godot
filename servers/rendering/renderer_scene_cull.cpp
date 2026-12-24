@@ -2619,6 +2619,11 @@ void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_in
 	if (p_shadow_index == 0) {
 		cache_session.begin_frame(cull.spread);
 	}
+	const bool round_zones = p_cache_ctx.round_zones;
+	real_t farthest_part = 1.0;
+	if (round_zones) {
+		farthest_part = Math::sqrt(1.0 + p_cam_projection.get_viewport_half_extents().length_squared() / (p_cam_projection.get_z_near() * p_cam_projection.get_z_near()));
+	}
 	for (int i = 0; i < splits; i++) {
 		RENDER_TIMESTAMP("Cull DirectionalLight3D, Split " + itos(i));
 
@@ -2633,7 +2638,7 @@ void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_in
 			camera_matrix.set_orthogonal(vp_he.y * 2.0, aspect, distances[(i == 0 || !overlap) ? i : i - 1], distances[i + 1], false);
 		} else {
 			real_t fov = MAX(p_cam_projection.get_fov(), real_t(GLOBAL_GET_CACHED(double, "rendering/lights_and_shadows/directional_shadow/least_view_angle")));
-			camera_matrix.set_perspective(fov, aspect, distances[(i == 0 || !overlap) ? i : i - 1], distances[i + 1], true);
+			camera_matrix.set_perspective(fov, aspect, MAX(distances[0], distances[(i == 0 || !overlap) ? i : i - 1] / farthest_part), distances[i + 1], true);
 		}
 
 		Vector<Plane> receiver_frustum_planes = camera_matrix.get_projection_planes(p_cam_transform);
@@ -2697,7 +2702,17 @@ void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_in
 			}
 		}
 
-		const bool cache_hit = cache_session.try_hit({ i, transform.basis, x_min, x_max, y_min, y_max, z_min, z_max, x_vec, y_vec, z_vec, p_cam_transform.origin, distances[i + 1] }, cull.shadows[p_shadow_index].cascades[i]);
+		if (round_zones) {
+			const real_t reach = distances[i + 1];
+			x_min = x_vec.dot(p_cam_transform.origin) - reach;
+			x_max = x_min + reach * 2.0;
+			y_min = y_vec.dot(p_cam_transform.origin) - reach;
+			y_max = y_min + reach * 2.0;
+			z_min = z_vec.dot(p_cam_transform.origin) - reach;
+			z_max = z_min + reach * 2.0;
+		}
+
+		const bool cache_hit = cache_session.try_hit({ i, transform.basis, x_min, x_max, y_min, y_max, z_min, z_max, x_vec, y_vec, z_vec, p_cam_transform.origin, distances[i + 1], round_zones ? distances[i + 1] : real_t(0.0) }, cull.shadows[p_shadow_index].cascades[i]);
 		if (cache_hit && !cache_session.wants_spread) {
 			continue;
 		}
@@ -2723,7 +2738,12 @@ void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_in
 				}
 			}
 
-			radius *= (texture_size / (texture_size - 2.0)) * (cache_session.active ? 1.15 : 1.0);
+			if (round_zones) {
+				center = p_cam_transform.origin;
+				radius = distances[i + 1] + (cache_session.active ? DirectionalCascadeCache::get_round_slack(distances[i + 1]) : real_t(0.0));
+			}
+
+			radius *= (texture_size / (texture_size - 2.0)) * (cache_session.active && !round_zones ? 1.15 : 1.0);
 
 			z_min_cam = z_vec.dot(center) - radius;
 
@@ -4106,7 +4126,7 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 		RSG::light_storage->set_directional_shadow_count(lights_with_shadow.size());
 
 		for (int i = 0; i < lights_with_shadow.size(); i++) {
-			_light_instance_setup_directional_shadow(i, lights_with_shadow[i], p_camera_data->main_transform, p_camera_data->main_projection, p_camera_data->is_orthogonal, p_camera_data->vaspect, make_directional_shadow_cache_context(p_viewport, scenario ? &scenario->static_shadow_invalidation : nullptr, p_visible_layers, scenario ? scenario->instance_data.size() : 0, view_pixels, RSG::rasterizer->get_frame_number(), directional_shadow_static_cache_enabled && scene_render->directional_shadow_static_cache_supported() && !render_reflection_probe && p_viewport.is_valid() && scenario != nullptr));
+			_light_instance_setup_directional_shadow(i, lights_with_shadow[i], p_camera_data->main_transform, p_camera_data->main_projection, p_camera_data->is_orthogonal, p_camera_data->vaspect, make_directional_shadow_cache_context(p_viewport, scenario ? &scenario->static_shadow_invalidation : nullptr, p_visible_layers, scenario ? scenario->instance_data.size() : 0, view_pixels, RSG::rasterizer->get_frame_number(), directional_shadow_static_cache_enabled && scene_render->directional_shadow_static_cache_supported() && !render_reflection_probe && p_viewport.is_valid() && scenario != nullptr, has_round_directional_zones(scene_render->directional_shadow_static_cache_supported(), p_camera_data->is_orthogonal, p_camera_data->view_count, render_reflection_probe != nullptr)));
 		}
 	}
 
@@ -4254,7 +4274,17 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 			render_shadow_data[max_shadows_used].pass = cull.spread.draw_cascade;
 			render_shadow_data[max_shadows_used].spread_slice = int(cull.spread.slice);
 			render_shadow_data[max_shadows_used].static_instances.merge_unordered(scene_cull_result.spread_shadow_instances);
+			*cull.spread.drawn_casters += render_shadow_data[max_shadows_used].static_instances.size();
 			max_shadows_used++;
+		}
+		if (cull.shadow_count > 0) {
+			uint64_t casters = 0;
+			uint32_t whole_zones = 0;
+			for (int i = 0; i < max_shadows_used; i++) {
+				casters += render_shadow_data[i].static_instances.size();
+				whole_zones += render_shadow_data[i].static_cache_rebuild ? 1 : 0;
+			}
+			note_kept_shadow_casters(casters, whole_zones);
 		}
 
 		// Positional Shadows

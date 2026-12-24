@@ -287,9 +287,9 @@ float own_other_sun_tap(uint p_index, uint p_cascade, vec3 p_normal_bias, float 
 float own_other_sun_shadow(uint p_index, vec3 p_geo_normal) {
 	float shadow = 1.0;
 	if (directional_lights.data[p_index].shadow_opacity > 0.001) {
-		float fade = smoothstep(directional_lights.data[p_index].fade_from, directional_lights.data[p_index].fade_to, directional_lights.data[p_index].fade_by_distance != 0u ? -length(own_vertex) : own_vertex.z);
+		float fade = smoothstep(directional_lights.data[p_index].fade_from, directional_lights.data[p_index].fade_to, (directional_lights.data[p_index].fade_by_distance & 1u) != 0u ? -length(own_vertex) : own_vertex.z);
 		if (fade < 1.0) {
-			float depth_z = -own_vertex.z;
+			float depth_z = directional_zone_depth(directional_lights.data[p_index].fade_by_distance, own_vertex);
 			vec3 light_dir = directional_lights.data[p_index].direction;
 			vec3 normal_bias = p_geo_normal * (1.0 - max(0.0, dot(light_dir, -p_geo_normal)));
 			normal_bias -= light_dir * dot(light_dir, normal_bias);

@@ -1023,7 +1023,7 @@ vec3 media_lamps(vec3 p, vec3 ray_dir, vec2 p_seg, uint cluster_offset, MediumPo
 vec3 media_sun_shadow(uint i, vec3 p) {
 	vec3 shadow = vec3(1.0);
 	if (directional_lights.data[i].shadow_opacity > 0.001) {
-		float depth_z = -p.z;
+		float depth_z = directional_zone_depth(directional_lights.data[i].fade_by_distance, p);
 		vec4 v = vec4(p, 1.0);
 		vec4 coord;
 		float z_range;

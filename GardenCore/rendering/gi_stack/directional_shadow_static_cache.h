@@ -71,7 +71,37 @@ struct DirectionalShadowCacheContext {
 	uint32_t pixels = 0;
 	uint64_t frame = 0;
 	bool enabled = false;
+	bool round_zones = false;
 };
+
+inline bool has_round_directional_zones(bool p_supported, bool p_orthogonal, uint32_t p_view_count, bool p_reflection_probe) {
+	return p_supported && !p_orthogonal && p_view_count == 1 && !p_reflection_probe && GLOBAL_GET_CACHED(bool, "rendering/lights_and_shadows/directional_shadow/zones_around_camera") && GLOBAL_GET_CACHED(bool, "rendering/lights_and_shadows/directional_shadow/fade_by_distance");
+}
+
+inline void note_kept_shadow_casters(uint64_t p_casters, uint32_t p_whole_zones) {
+	static const bool enabled = OS::get_singleton() && !OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS").is_empty();
+	if (likely(!enabled)) {
+		return;
+	}
+	static uint32_t pictures = 0;
+	static uint32_t drawing = 0;
+	static uint32_t whole_zones = 0;
+	static uint64_t most = 0;
+	static uint64_t total = 0;
+	drawing += p_casters > 0 ? 1 : 0;
+	whole_zones += p_whole_zones;
+	most = MAX(most, p_casters);
+	total += p_casters;
+	if (++pictures < 1000) {
+		return;
+	}
+	print_line(vformat("[GARDEN_SUN_KEPT] pictures=%d drawn_in=%d objects_most=%d objects_mean=%d whole_zones=%d", pictures, drawing, most, total / MAX(1u, drawing), whole_zones));
+	pictures = 0;
+	drawing = 0;
+	whole_zones = 0;
+	most = 0;
+	total = 0;
+}
 
 struct DirectionalCascadeMatchArgs {
 	RID viewport;
@@ -88,6 +118,9 @@ struct DirectionalCascadeMatchArgs {
 	real_t y_max = 0;
 	real_t z_min = 0;
 	real_t z_max = 0;
+	Vector3 center;
+	real_t reach = 0;
+	bool redraw_can_wait = false;
 };
 
 struct DirectionalCascadeStoreArgs {
@@ -112,6 +145,8 @@ struct DirectionalCascadeStoreArgs {
 
 struct DirectionalCascadeCache {
 	static constexpr int TILES_PER_SIDE = 8;
+	static constexpr real_t ROUND_LEAST_PART = 0.85;
+	static constexpr real_t ROUND_LATEST_SUN_TURN = 4.0;
 
 	bool valid = false;
 	RID viewport;
@@ -235,6 +270,24 @@ struct DirectionalCascadeCache {
 		return Math::cos(Math::deg_to_rad((degrees > 0.0 ? degrees : real_t(0.314)) * p_part));
 	}
 
+	static real_t get_round_slack(real_t p_reach) {
+		return MAX(p_reach * real_t(0.15), MIN(real_t(3.0), p_reach * real_t(0.3)));
+	}
+
+	real_t get_slack(const Vector3 &p_center, real_t p_reach) const {
+		const real_t x = light_basis.get_column(0).dot(p_center);
+		const real_t y = light_basis.get_column(1).dot(p_center);
+		const real_t z = light_basis.get_column(2).dot(p_center);
+		return MIN(MIN(MIN(x - x_min, x_max - x), MIN(y - y_min, y_max - y)), MIN(z - z_min_cam, z_max - z)) - p_reach;
+	}
+
+	bool covers(const DirectionalCascadeMatchArgs &p_args) const {
+		if (p_args.reach > 0) {
+			return get_slack(p_args.center, p_args.reach * (p_args.redraw_can_wait ? ROUND_LEAST_PART : real_t(1.0))) >= 0;
+		}
+		return p_args.x_min >= x_min && p_args.x_max <= x_max && p_args.y_min >= y_min && p_args.y_max <= y_max && p_args.z_min >= z_min_cam && p_args.z_max <= z_max;
+	}
+
 	bool matches(const DirectionalCascadeMatchArgs &p_args) const {
 		if (!valid || viewport != p_args.viewport || light_instance != p_args.light_instance || p_args.atlas_owner != p_args.light_instance) {
 			return false;
@@ -242,12 +295,13 @@ struct DirectionalCascadeCache {
 		if (shadow_mode != p_args.shadow_mode || atlas_generation != p_args.atlas_generation || scenario_static_version != p_args.scenario_version || effective_caster_mask != p_args.effective_caster_mask) {
 			return false;
 		}
-		if (light_basis.get_column(0).dot(p_args.light_basis.get_column(0)) <= sun_turn_limit() ||
-				light_basis.get_column(1).dot(p_args.light_basis.get_column(1)) <= sun_turn_limit() ||
-				light_basis.get_column(2).dot(p_args.light_basis.get_column(2)) <= sun_turn_limit()) {
+		const real_t turn_limit = sun_turn_limit(p_args.redraw_can_wait ? ROUND_LATEST_SUN_TURN : real_t(1.0));
+		if (light_basis.get_column(0).dot(p_args.light_basis.get_column(0)) <= turn_limit ||
+				light_basis.get_column(1).dot(p_args.light_basis.get_column(1)) <= turn_limit ||
+				light_basis.get_column(2).dot(p_args.light_basis.get_column(2)) <= turn_limit) {
 			return false;
 		}
-		return p_args.x_min >= x_min && p_args.x_max <= x_max && p_args.y_min >= y_min && p_args.y_max <= y_max && p_args.z_min >= z_min_cam && p_args.z_max <= z_max;
+		return covers(p_args);
 	}
 
 	const char *mismatch_reason(const DirectionalCascadeMatchArgs &p_args) const {
@@ -258,11 +312,11 @@ struct DirectionalCascadeCache {
 			return "setup";
 		}
 		for (int i = 0; i < 3; i++) {
-			if (light_basis.get_column(i).dot(p_args.light_basis.get_column(i)) <= sun_turn_limit()) {
+			if (light_basis.get_column(i).dot(p_args.light_basis.get_column(i)) <= sun_turn_limit(p_args.redraw_can_wait ? ROUND_LATEST_SUN_TURN : real_t(1.0))) {
 				return "sun_turned";
 			}
 		}
-		if (p_args.x_min < x_min || p_args.x_max > x_max || p_args.y_min < y_min || p_args.y_max > y_max || p_args.z_min < z_min_cam || p_args.z_max > z_max) {
+		if (!covers(p_args)) {
 			return "camera_moved";
 		}
 		return "objects_changed";
@@ -291,6 +345,11 @@ struct DirectionalCascadeCache {
 				return "sun_turning";
 			}
 		}
+		if (p_q.reach > 0) {
+			const real_t width = x_max - x_min;
+			const real_t usual_slack = width * real_t(0.5) - p_q.reach;
+			return get_slack(p_q.cam_origin, p_q.reach) < MAX(width * real_t(0.02), MIN(real_t(2.5), usual_slack * real_t(0.5))) ? "camera_moving" : nullptr;
+		}
 		const real_t least_slack = MIN(MIN(MIN(p_q.x_min - x_min, x_max - p_q.x_max), MIN(p_q.y_min - y_min, y_max - p_q.y_max)), MIN(p_q.z_min - z_min_cam, z_max - p_q.z_max));
 		return least_slack < (x_max - x_min) * 0.02 ? "camera_moving" : nullptr;
 	}
@@ -310,14 +369,17 @@ struct DirectionalCascadeCache {
 
 	template <typename CascadeT, typename QueryT>
 	void apply_hit(CascadeT &r_cascade, const QueryT &p_q) const {
-		r_cascade.frustum = decltype(r_cascade.frustum)(build_planes(p_q.x_vec, p_q.y_vec, p_q.z_vec));
+		const Vector3 x_vec = p_q.reach > 0 ? light_basis.get_column(0) : p_q.x_vec;
+		const Vector3 y_vec = p_q.reach > 0 ? light_basis.get_column(1) : p_q.y_vec;
+		const Vector3 z_vec = p_q.reach > 0 ? light_basis.get_column(2) : p_q.z_vec;
+		r_cascade.frustum = decltype(r_cascade.frustum)(build_planes(x_vec, y_vec, z_vec));
 		r_cascade.projection = projection;
 		r_cascade.transform = transform;
 		r_cascade.zfar = zfar;
 		r_cascade.split = p_q.split;
 		r_cascade.shadow_texel_size = shadow_texel_size;
 		r_cascade.bias_scale = bias_scale;
-		r_cascade.range_begin = z_max - p_q.z_vec.dot(p_q.cam_origin);
+		r_cascade.range_begin = z_max - z_vec.dot(p_q.cam_origin);
 		r_cascade.uv_scale = uv_scale;
 		r_cascade.static_cache_hit = true;
 		r_cascade.static_cache_rebuild = false;
@@ -613,6 +675,8 @@ struct DirectionalShadowSpreadRedraw {
 	int last_part = -1;
 	uint64_t last_frame_usec = 0;
 	uint64_t frame_usec = 0;
+	uint64_t drawn_casters = 0;
+	uint64_t casters[8] = {};
 
 	static constexpr int MAX_SLICES = 64;
 	static constexpr uint64_t LONGEST_FRAME_USEC = 100000;
@@ -623,6 +687,14 @@ struct DirectionalShadowSpreadRedraw {
 			frame_usec = frame_usec == 0 ? step : (frame_usec * 7 + step) / 8;
 		}
 		last_frame_usec = p_usec;
+	}
+
+	int get_slice_count_for_casters(int p_cascade, int p_casters_per_frame, int p_frames) const {
+		const uint64_t count = casters[p_cascade & 7];
+		if (p_casters_per_frame <= 0 || count == 0) {
+			return p_frames;
+		}
+		return int(CLAMP((count + p_casters_per_frame - 1) / p_casters_per_frame, uint64_t(1), uint64_t(MAX_SLICES)));
 	}
 
 	int get_slice_count(int p_frames, int p_msec) const {
@@ -649,10 +721,12 @@ struct DirectionalShadowSpreadFrame {
 	uint32_t slice_count = 1;
 	int adopt_cascade = -1;
 	uint32_t adopt_id = 0;
+	uint64_t *drawn_casters = nullptr;
 
 	void reset() {
 		draw_cascade = -1;
 		adopt_cascade = -1;
+		drawn_casters = nullptr;
 	}
 };
 
@@ -1014,7 +1088,7 @@ struct DirectionalShadowStaticAtlas {
 	}
 };
 
-inline DirectionalShadowCacheContext make_directional_shadow_cache_context(RID p_viewport, StaticShadowInvalidationLog *p_invalidation, uint32_t p_visible_layers, uint32_t p_scene_objects, uint32_t p_pixels, uint64_t p_frame, bool p_enabled) {
+inline DirectionalShadowCacheContext make_directional_shadow_cache_context(RID p_viewport, StaticShadowInvalidationLog *p_invalidation, uint32_t p_visible_layers, uint32_t p_scene_objects, uint32_t p_pixels, uint64_t p_frame, bool p_enabled, bool p_round_zones = false) {
 	if (p_invalidation) {
 		p_invalidation->seal_frame();
 	}
@@ -1026,6 +1100,7 @@ inline DirectionalShadowCacheContext make_directional_shadow_cache_context(RID p
 	ctx.pixels = p_pixels;
 	ctx.frame = p_frame;
 	ctx.enabled = p_enabled && p_invalidation != nullptr;
+	ctx.round_zones = p_round_zones;
 	return ctx;
 }
 
@@ -1049,6 +1124,7 @@ struct DirectionalCascadeHitQuery {
 	Vector3 z_vec;
 	Vector3 cam_origin;
 	real_t split = 0;
+	real_t reach = 0;
 };
 
 struct DirectionalCascadeMissRecord {
@@ -1069,6 +1145,7 @@ struct DirectionalShadowLightCacheSession {
 	mutable bool wants_spread = false;
 	int spread_frames = 0;
 	int spread_msec = 0;
+	int casters_per_frame = 0;
 	int tiles_per_frame = 0;
 	mutable bool part_drawn = false;
 	mutable int part_turn = -1;
@@ -1105,6 +1182,7 @@ struct DirectionalShadowLightCacheSession {
 		spread = &p_light->spread_redraw;
 		spread_frames = GLOBAL_GET_CACHED(int, "rendering/lights_and_shadows/directional_shadow/redraw_spread_frames");
 		spread_msec = GLOBAL_GET_CACHED(int, "rendering/lights_and_shadows/directional_shadow/redraw_spread_msec");
+		casters_per_frame = GLOBAL_GET_CACHED(int, "rendering/lights_and_shadows/directional_shadow/redraw_spread_casters");
 		tiles_per_frame = GLOBAL_GET_CACHED(int, "rendering/lights_and_shadows/directional_shadow/redraw_changed_tiles");
 		append_inserts = GLOBAL_GET_CACHED(bool, "rendering/lights_and_shadows/directional_shadow/append_new_casters");
 		added_interval_ms = GLOBAL_GET_CACHED(uint32_t, "rendering/lights_and_shadows/directional_shadow/added_redraw_interval_ms");
@@ -1113,6 +1191,11 @@ struct DirectionalShadowLightCacheSession {
 
 	static bool log_redraws() {
 		static const bool enabled = OS::get_singleton() && OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS").to_float() > 0.0;
+		return enabled;
+	}
+
+	static bool log_whole_redraws() {
+		static const bool enabled = OS::get_singleton() && !OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS").is_empty();
 		return enabled;
 	}
 
@@ -1137,6 +1220,7 @@ struct DirectionalShadowLightCacheSession {
 		}
 		if (spread->slice >= spread->slice_count) {
 			caches[spread->cascade] = spread->cache;
+			spread->casters[spread->cascade & 7] = spread->drawn_casters;
 			r_spread.adopt_cascade = spread->cascade;
 			r_spread.adopt_id = spread->id;
 			spread->cancel(invalidation);
@@ -1158,6 +1242,10 @@ struct DirectionalShadowLightCacheSession {
 		spread->cache.fill_cascade(r_spread.cascade);
 		r_spread.draw_cascade = spread->cascade;
 		r_spread.draw_id = spread->id;
+		if (spread->slice == 0) {
+			spread->drawn_casters = 0;
+		}
+		r_spread.drawn_casters = &spread->drawn_casters;
 		r_spread.slice = spread->slice++;
 		r_spread.slice_count = spread->slice_count;
 	}
@@ -1258,6 +1346,9 @@ struct DirectionalShadowLightCacheSession {
 		args.y_max = p_q.y_max;
 		args.z_min = p_q.z_min;
 		args.z_max = p_q.z_max;
+		args.center = p_q.cam_origin;
+		args.reach = p_q.reach;
+		args.redraw_can_wait = p_q.reach > 0 && spread_frames > 0;
 		if (tiles_per_frame > 0) {
 			args.scenario_version = cc.scenario_static_version;
 			if (cc.matches(args)) {
@@ -1329,7 +1420,7 @@ struct DirectionalShadowLightCacheSession {
 		store_cascade(spread->cache, p_rec, p_cascade);
 		spread->cascade = p_rec.split_idx;
 		spread->slice = 0;
-		spread->slice_count = spread->get_slice_count(spread_frames, spread_msec);
+		spread->slice_count = casters_per_frame > 0 ? spread->get_slice_count_for_casters(p_rec.split_idx, casters_per_frame, spread_frames) : spread->get_slice_count(spread_frames, spread_msec);
 		spread->last_redraw_msec[p_rec.split_idx & 7] = OS::get_singleton()->get_ticks_msec();
 		last_spread_id = last_spread_id == UINT32_MAX ? 1 : last_spread_id + 1;
 		spread->id = last_spread_id;
@@ -1350,7 +1441,7 @@ struct DirectionalShadowLightCacheSession {
 			return;
 		}
 		store_cascade(caches[p_rec.split_idx], p_rec, r_cascade);
-		if (unlikely(log_redraws())) {
+		if (unlikely(log_whole_redraws())) {
 			print_line(vformat("[GARDEN_SUN_REDRAW] cascade=%d reason=%s second_in_frame=%s", p_rec.split_idx, miss_reason, any_rebuilt));
 		}
 		any_rebuilt = true;

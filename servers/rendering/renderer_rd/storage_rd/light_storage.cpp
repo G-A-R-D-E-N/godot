@@ -1128,6 +1128,9 @@ void LightStorage::update_light_buffers(RenderDataRD *p_render_data, const Paged
 					light_data.blend_splits = (smode != RSE::LIGHT_DIRECTIONAL_SHADOW_ORTHOGONAL) && light->directional_blend_splits;
 					light_data.split_blend_start = 1.0f - CLAMP(GLOBAL_GET_CACHED(float, "rendering/lights_and_shadows/directional_shadow/split_blend_part"), 0.01f, 1.0f);
 					light_data.fade_by_distance = GLOBAL_GET_CACHED(bool, "rendering/lights_and_shadows/directional_shadow/fade_by_distance") && !p_render_data->scene_data->cam_orthogonal && !p_render_data->reflection_probe.is_valid();
+					if (has_round_directional_zones(RendererSceneRenderRD::get_singleton()->directional_shadow_static_cache_supported(), p_render_data->scene_data->cam_orthogonal, p_render_data->scene_data->view_count, p_render_data->reflection_probe.is_valid())) {
+						light_data.fade_by_distance |= DIRECTIONAL_ROUND_ZONES;
+					}
 					for (int j = 0; j < 4; j++) {
 						Rect2 atlas_rect = light_instance->shadow_transform[j].atlas_rect;
 						Projection correction;
@@ -3442,7 +3445,8 @@ LightStorage::DirectionalFilter LightStorage::get_primary_directional_filter(uin
 	filter.specular = directional_lights[primary].specular;
 	filter.blend_splits = directional_lights[primary].blend_splits;
 	filter.split_blend_start = directional_lights[primary].split_blend_start;
-	filter.fade_by_distance = directional_lights[primary].fade_by_distance;
+	filter.fade_by_distance = (directional_lights[primary].fade_by_distance & ~DIRECTIONAL_ROUND_ZONES) != 0;
+	filter.round_zones = (directional_lights[primary].fade_by_distance & DIRECTIONAL_ROUND_ZONES) != 0;
 	for (uint32_t i = 0; p_count > 1 && i < p_count; i++) {
 		filter.shadowed_lights += directional_lights[i].shadow_opacity > 0.001f ? 1 : 0;
 	}
