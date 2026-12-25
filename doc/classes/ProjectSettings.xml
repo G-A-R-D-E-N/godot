@@ -4697,6 +4697,9 @@
 			If [code]true[/code], a texture whose resolution was reduced to stay within [member rendering/textures/streaming/memory_budget_mb] gets its resolution back only once it is visible again. If [code]false[/code], it can also get it back while it is not visible, whenever the budget has room for a moment, and lose it again shortly after.
 			[b]Note:[/b] This has no effect if [member rendering/textures/streaming/memory_budget_enabled] is [code]false[/code].
 		</member>
+		<member name="rendering/textures/streaming/stream_uncached_files" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], a [PortableCompressedTexture2D] file that is loaded with [constant ResourceLoader.CACHE_MODE_IGNORE] is streamed like any other. If [code]false[/code], it stays in video memory at its full size and does not count toward [member rendering/textures/streaming/memory_budget_mb].
+		</member>
 		<member name="rendering/textures/streaming/unseen_lod" type="int" setter="" getter="" default="13">
 			The LOD (mipmap level) that streamed textures are loaded at while they have not been visible yet. Textures that are visible are always loaded first. Lower values make objects look sharp sooner when they come into view, at the cost of more memory. The default value of [code]13[/code] keeps unseen textures at [member rendering/textures/streaming/max_lod].
 		</member>
