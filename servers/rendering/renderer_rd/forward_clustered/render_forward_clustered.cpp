@@ -3636,17 +3636,18 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 				render_list_params.prepared = &prepared_lists[PREPARED_PASS_COLOR];
 			}
 			render_list_params.leave_out_unready = leave_out_unready;
-			const auto writes_depth_from = [&](RenderListType p_list, uint32_t p_from) {
+			const auto may_touch_sky_from = [&](RenderListType p_list, uint32_t p_from) {
 				const LocalVector<GeometryInstanceSurfaceDataCache *> &elements = render_list[p_list].elements;
 				for (uint32_t i = p_from; i < elements.size(); i++) {
-					if (elements[i]->shader->writes_depth) {
+					const SceneShaderForwardClustered::ShaderData *shader = elements[i]->shader;
+					if (shader->writes_depth || shader->uses_position || shader->writes_modelview_or_projection) {
 						return true;
 					}
 				}
 				return false;
 			};
 			const bool sky_ends_opaque_pass = fewer_waits && sky_waits && !load_color && opaque_framebuffer == sky_framebuffer && !_has_compositor_effect(RSE::COMPOSITOR_EFFECT_CALLBACK_TYPE_POST_OPAQUE, p_render_data) &&
-					!(draws_skin_apart && writes_depth_from(RENDER_LIST_OPAQUE, scene_state.skin_from)) && !writes_depth_from(RENDER_LIST_MOTION, 0);
+					!(draws_skin_apart && may_touch_sky_from(RENDER_LIST_OPAQUE, scene_state.skin_from)) && !may_touch_sky_from(RENDER_LIST_MOTION, 0);
 			const RD::DrawListID opaque_draw_list = _begin_render_list(&render_list_params, opaque_framebuffer, opaque_draw_flags, c, 0.0f, 0u, p_render_data->render_region, Rect2i());
 			if (sky_ends_opaque_pass) {
 				draw_sky_in_list(opaque_draw_list);
