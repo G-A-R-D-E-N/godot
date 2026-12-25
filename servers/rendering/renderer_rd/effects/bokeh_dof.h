@@ -92,6 +92,8 @@ private:
 		PipelineCacheRD raster_pipelines[BOKEH_MAX];
 	} bokeh;
 
+	void _fit_samples_to_blur_size();
+
 public:
 	struct BokehBuffers {
 		// bokeh buffers

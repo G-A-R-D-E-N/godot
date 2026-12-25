@@ -130,6 +130,7 @@ RID CameraMotionBlur::process(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_
 	push_constant.max_pixels = MAX(1.0f, p_settings.max_height_share * p_size.height);
 	push_constant.sharp_depth = corrected.xform(Vector3(0, 0, -MAX(p_settings.sharp_distance, 0.01f))).z * 0.5 + 0.5;
 	push_constant.samples = CLAMP(p_settings.samples, 2u, 32u);
+	push_constant.least_samples = p_settings.samples_follow_motion ? MIN(3u, push_constant.samples) : push_constant.samples;
 
 	const RID rd_shader = shader.version_get_shader(shader_version, 0);
 	ERR_FAIL_COND_V(rd_shader.is_null(), RID());

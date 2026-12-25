@@ -2991,6 +2991,10 @@
 			If [code]true[/code], depth of field averages colors as bright as they appear on screen instead of in linear light. Small bright lights then blur softly instead of growing into hard discs, and lose brightness the more they are blurred.
 			[b]Note:[/b] Only supported in the Forward+ rendering method. Can be changed at run-time.
 		</member>
+		<member name="rendering/camera/depth_of_field/samples_follow_blur_size" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], depth of field takes only as many samples as its blur is wide, at most the number of [member rendering/camera/depth_of_field/depth_of_field_bokeh_quality]. A blur of a few pixels then costs a fraction and keeps its width. Has no effect on the circle shape.
+			[b]Note:[/b] Only supported in the Forward+ rendering method. Can be changed at run-time.
+		</member>
 		<member name="rendering/camera/motion_blur/enabled" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], the picture is blurred along the path that the camera took while the shutter was open. The motion is derived from the depth buffer and the last camera poses, so no motion vectors are needed; objects that move on their own are not blurred. Costs nothing while the camera stands still. Can be changed at run-time.
 			[b]Note:[/b] Only supported in the Forward+ rendering method, without MSAA, with one view and a perspective camera.
@@ -3000,6 +3004,9 @@
 		</member>
 		<member name="rendering/camera/motion_blur/samples" type="int" setter="" getter="" default="8">
 			The number of samples that [member rendering/camera/motion_blur/enabled] takes along the path of a pixel.
+		</member>
+		<member name="rendering/camera/motion_blur/samples_follow_motion" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], a pixel that moved only a little takes fewer samples than [member rendering/camera/motion_blur/samples], about three for every two pixels of its path. Can be changed at run-time.
 		</member>
 		<member name="rendering/camera/motion_blur/sharp_distance" type="float" setter="" getter="" default="1.0">
 			Surfaces nearer to the camera than this stay sharp with [member rendering/camera/motion_blur/enabled], such as an item held in front of the camera. The blur reaches its full length at twice this distance.
