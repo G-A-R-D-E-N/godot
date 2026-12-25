@@ -302,6 +302,7 @@ void VisbufPass::resolve_materials(Ref<RenderSceneBuffersRD> p_render_buffers, c
 	rd->compute_list_set_push_constant(cl, &pc, sizeof(pc));
 	rd->compute_list_dispatch(cl, uint32_t(allocated_tile_grid.width), uint32_t(allocated_tile_grid.height), 1u);
 	if (lamp_pipeline.is_valid()) {
+		rd->compute_list_add_barrier(cl);
 		rd->compute_list_bind_compute_pipeline(cl, lamp_pipeline);
 		rd->compute_list_set_push_constant(cl, &pc, sizeof(pc));
 		rd->compute_list_dispatch(cl, uint32_t(allocated_tile_grid.width), uint32_t(allocated_tile_grid.height), 1u);
