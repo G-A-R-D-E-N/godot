@@ -1017,6 +1017,9 @@ private:
 
 		int32_t region_from[2];
 		int32_t region_to[2];
+
+		float every_pixel_reach;
+		uint32_t pad[3];
 	};
 
 	struct SubSurfaceScatteringTilesPushConstant {

@@ -3085,6 +3085,7 @@ void SSEffects::sub_surface_scattering(Ref<RenderSceneBuffersRD> p_render_buffer
 		sss.push_constant.region_from[1] = region.position.y;
 		sss.push_constant.region_to[0] = region.get_end().x;
 		sss.push_constant.region_to[1] = region.get_end().y;
+		sss.push_constant.every_pixel_reach = float(GLOBAL_GET_CACHED(int, "rendering/environment/subsurface_scattering/read_every_pixel_up_to"));
 
 		const int mode = sss_quality - 1 + (use_tiles ? int(SUBSURFACE_SCATTERING_MODE_MAX) : 0);
 		RID shader = sss.shader.version_get_shader(sss.shader_version, mode);
