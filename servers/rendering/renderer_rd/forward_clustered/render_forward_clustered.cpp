@@ -1371,8 +1371,9 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 			if (p_pass_mode == PASS_MODE_COLOR && surf->edge_size > 0.0f) {
 				surf->edge_fade = 255;
 				if (px_per_meter > 0.0f && inst->visbuf_placements.count > 0) {
+					const float scale = (inst->base_flags & INSTANCE_DATA_FLAG_MULTIMESH) ? inst->visbuf_placements.largest_scale : inst->lod_model_scale;
 					const float distance = MAX(float(inst->transformed_aabb.distance_to(scene_data->main_cam_transform.origin)), 0.01f);
-					surf->edge_fade = get_blended_edge_fade(surf->edge_size * inst->visbuf_placements.largest_scale * px_per_meter / distance, smallest_edges_px);
+					surf->edge_fade = get_blended_edge_fade(surf->edge_size * scale * px_per_meter / distance, smallest_edges_px);
 				}
 				if (surf->edge_fade == 0) {
 					surf = surf->next;
@@ -6271,8 +6272,12 @@ void RenderForwardClustered::_geometry_instance_add_surface_with_material(Geomet
 
 	sdcache->owner = ginstance;
 
-	sdcache->next = ginstance->surface_caches;
-	ginstance->surface_caches = sdcache;
+	GeometryInstanceSurfaceDataCache **place = &ginstance->surface_caches;
+	while (sdcache->edge_size > 0.0f && *place != nullptr && (*place)->edge_size == 0.0f) {
+		place = &(*place)->next;
+	}
+	sdcache->next = *place;
+	*place = sdcache;
 
 	//sortkey
 

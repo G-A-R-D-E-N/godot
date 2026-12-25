@@ -668,7 +668,11 @@ uint64_t SceneShaderForwardClustered::ShaderData::get_vertex_input_mask(Pipeline
 void SceneShaderForwardClustered::ShaderData::set_path_hint(const String &p_hint) {
 	RendererRD::MaterialStorage::ShaderData::set_path_hint(p_hint);
 	pipeline_hash_map.set_debug_name(p_hint);
-	is_blended_edge = String(GLOBAL_GET("rendering/limits/forward_renderer/blended_edges_shaders")).split(",", false).has(p_hint.get_file().get_basename());
+	const String name = p_hint.get_file().get_basename();
+	is_blended_edge = false;
+	for (const String &edge_name : String(GLOBAL_GET("rendering/limits/forward_renderer/blended_edges_shaders")).split(",", false)) {
+		is_blended_edge = is_blended_edge || edge_name.strip_edges() == name;
+	}
 }
 
 bool SceneShaderForwardClustered::ShaderData::is_valid() const {
