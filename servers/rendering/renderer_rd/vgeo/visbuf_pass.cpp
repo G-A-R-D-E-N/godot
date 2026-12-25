@@ -1047,6 +1047,9 @@ void VisbufPass::classify_clusters(const SceneInputs &p_inputs, const FrameParam
 	if (is_compact_geometry_enabled() && !p_frame.projection.is_orthogonal() && p_frame.cam_transform.basis.determinant() > 0.0) {
 		pc.flags |= 64u;
 	}
+	if (GLOBAL_GET_CACHED(bool, "rendering/occlusion/visbuf_exact_bounds")) {
+		pc.flags |= 256u;
+	}
 
 	if (p_inputs.uses_placement_tree) {
 		_cull_placement_tree(p_inputs, p_frame, p_second_look, pc);
