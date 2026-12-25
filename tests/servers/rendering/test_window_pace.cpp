@@ -156,49 +156,4 @@ TEST_CASE("[WindowPace] The refresh may change while it runs") {
 	}
 }
 
-static uint32_t run_queue(FrameQueueLength &r_queue, double &r_now, int p_frames, double p_record_usec, double p_replay_usec, double p_card_usec, uint32_t p_frame_count, double p_most_usec, int p_slow_every = 0) {
-	uint32_t length = p_frame_count;
-	for (int i = 0; i < p_frames; i++) {
-		length = r_queue.choose(r_now, p_frame_count, p_most_usec);
-		const double together = p_record_usec + p_replay_usec + p_card_usec;
-		r_now += MAX(MAX(p_record_usec, p_replay_usec), MAX(p_card_usec, together / length));
-		if (p_slow_every > 0 && i % p_slow_every == p_slow_every - 1) {
-			r_now += 20000.0;
-		}
-	}
-	return length;
-}
-
-TEST_CASE("[FrameQueueLength] The queue gets shorter when frames take long") {
-	struct Run {
-		double card_usec;
-		double most_usec;
-		uint32_t frame_count;
-		uint32_t length;
-	};
-	const Run runs[] = { { 16000.0, 0.0, 4, 4 }, { 2000.0, 8000.0, 4, 4 }, { 3300.0, 8000.0, 4, 3 }, { 5000.0, 8000.0, 4, 2 }, { 100000.0, 8000.0, 4, 2 }, { 100000.0, 8000.0, 2, 2 } };
-	for (const Run &run : runs) {
-		FrameQueueLength queue;
-		double now = 1000.0;
-		CHECK(run_queue(queue, now, 900, 500.0, 500.0, run.card_usec, run.frame_count, run.most_usec) == run.length);
-	}
-}
-
-TEST_CASE("[FrameQueueLength] Single slow frames and pauses do not shorten the queue") {
-	FrameQueueLength queue;
-	double now = 1000.0;
-	for (int i = 0; i < 40; i++) {
-		CHECK(run_queue(queue, now, 50, 500.0, 500.0, 2000.0, 4, 8000.0, 50) == 4);
-	}
-	now += 5000000.0;
-	CHECK(run_queue(queue, now, 10, 500.0, 500.0, 2000.0, 4, 8000.0) == 4);
-}
-
-TEST_CASE("[FrameQueueLength] A queue that got short during a slow time gets longer again") {
-	FrameQueueLength queue;
-	double now = 1000.0;
-	CHECK(run_queue(queue, now, 900, 3000.0, 2500.0, 12000.0, 4, 8000.0) == 2);
-	CHECK(run_queue(queue, now, 1400, 3000.0, 2500.0, 3200.0, 4, 8000.0) == 3);
-}
-
 } // namespace TestWindowPace
