@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "core/config/project_settings.h"
 #include "core/os/spin_lock.h"
 #include "core/templates/hash_set.h"
 #include "core/templates/rid_owner.h"
