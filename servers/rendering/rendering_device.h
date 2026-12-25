@@ -169,7 +169,6 @@ private:
 		uint64_t frame_used = 0;
 		uint32_t fill_amount = 0;
 		uint8_t *data_ptr = nullptr;
-		bool on_card = false;
 	};
 
 	struct StagingBuffers {
@@ -177,13 +176,10 @@ private:
 		int current = 0;
 		uint32_t block_size = 0;
 		uint64_t max_size = 0;
-		uint64_t card_size_left = 0;
-		bool prefers_card = false;
 		BitField<RDD::BufferUsageBits> usage_bits = {};
 		bool used = false;
 	};
 
-	int _get_next_staging_block(const StagingBuffers &p_staging_buffers) const;
 	Error _staging_buffer_allocate(StagingBuffers &p_staging_buffers, uint32_t p_amount, uint32_t p_required_align, uint32_t &r_alloc_offset, uint32_t &r_alloc_size, StagingRequiredAction &r_required_action, bool p_can_segment = true);
 	void _staging_buffer_execute_required_action(StagingBuffers &p_staging_buffers, StagingRequiredAction p_required_action);
 	Error _insert_staging_block(StagingBuffers &p_staging_buffers);

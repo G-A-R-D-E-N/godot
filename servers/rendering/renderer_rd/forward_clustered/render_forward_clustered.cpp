@@ -1396,7 +1396,7 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 			// LOD
 			if (need_lod && mesh_storage->mesh_surface_has_lod(surf->surface)) {
 				if (lod_distance < 0.0f) {
-					lod_distance = p_render_data->scene_data->cam_orthogonal || p_render_data->scene_data->lod_ignores_distance ? 1.0f : inst->transformed_aabb.distance_to(p_render_data->scene_data->main_cam_transform.origin);
+					lod_distance = p_render_data->scene_data->cam_orthogonal ? 1.0f : inst->transformed_aabb.distance_to(p_render_data->scene_data->main_cam_transform.origin);
 				}
 				uint32_t indices = 0;
 				surf->sort.lod_index = mesh_storage->mesh_surface_get_lod(surf->surface, inst->lod_model_scale * inst->lod_bias, lod_distance * p_render_data->scene_data->lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, indices);
@@ -2352,9 +2352,13 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 
 		for (uint32_t i = 0; i < p_render_data->directional_shadows.size(); i++) {
 			const RenderShadowData &rs = p_render_data->render_shadows[p_render_data->directional_shadows[i]];
+			static const PagedArray<RenderGeometryInstance *> no_instances;
+			if (_live_shadow_zone_rests(rs)) {
+				_render_shadow_pass(rs.light, p_render_data->shadow_atlas, rs.pass, no_instances, lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, false, i == p_render_data->directional_shadows.size() - 1, false, p_render_data->render_info, viewport_size, p_render_data->scene_data->cam_transform, p_render_data->scene_data->visibility_range_scale);
+				continue;
+			}
 			const bool adopts = rs.static_cache_adopt && !rs.static_cache_rebuild && light_storage->ensure_directional_shadow_static_atlas() && light_storage->ensure_directional_shadow_spread_atlas(rs.light);
 			if (adopts) {
-				static const PagedArray<RenderGeometryInstance *> no_instances;
 				scene_state.shadow_cache_override = { RID(), light_storage->directional_shadow_get_spread_texture(), light_storage->directional_shadow_get_static_texture() };
 				scene_state.shadow_cache_override.one_zone = true;
 				_render_shadow_pass(rs.light, p_render_data->shadow_atlas, rs.pass, no_instances, lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, false, false, false, p_render_data->render_info, viewport_size, p_render_data->scene_data->cam_transform, p_render_data->scene_data->visibility_range_scale);
@@ -3574,7 +3578,8 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 				c.push_back(Color(0, 0, 0, 0));
 			}
 			BitField<RD::DrawFlags> opaque_draw_flags = RD::DrawFlags(load_color ? RD::DRAW_DEFAULT_ALL : RD::DRAW_CLEAR_COLOR_ALL) | (depth_pre_pass ? RD::DRAW_DEFAULT_ALL : RD::DRAW_CLEAR_DEPTH);
-			if (RenderSceneBuffersRD::get_temporal_metadata() && (opaque_color_pass_flags & COLOR_PASS_FLAG_MOTION_VECTORS)) {
+			const bool swapped_motion_stays = load_color && GLOBAL_GET_CACHED(bool, "rendering/anti_aliasing/quality/taa_swap_motion");
+			if ((RenderSceneBuffersRD::get_temporal_metadata() || swapped_motion_stays) && (opaque_color_pass_flags & COLOR_PASS_FLAG_MOTION_VECTORS)) {
 				RD::get_singleton()->draw_list_begin(rb_data->get_velocity_only_fb(), RD::DRAW_CLEAR_ALL, Vector<Color>({ Color(0, 0, 0, 0) }));
 				RD::get_singleton()->draw_list_end();
 				opaque_draw_flags.clear_flag(RD::DrawFlags(RD::DRAW_CLEAR_COLOR_0 << ((opaque_color_pass_flags & COLOR_PASS_FLAG_SEPARATE_SPECULAR) ? 2 : 1)));
@@ -4609,6 +4614,19 @@ uint64_t RenderForwardClustered::_get_shadow_caster_tiles(const PagedArray<Rende
 	return tiles;
 }
 
+bool RenderForwardClustered::_live_shadow_zone_rests(const RenderShadowData &p_shadow) const {
+	const int interval_msec = GLOBAL_GET_CACHED(int, "rendering/lights_and_shadows/directional_shadow/moving_casters_interval_ms");
+	if (interval_msec <= 0 || !p_shadow.static_cache_hit || p_shadow.static_cache_rebuild || p_shadow.static_cache_append || p_shadow.static_cache_adopt || p_shadow.static_cache_tiles.has_area()) {
+		return false;
+	}
+	RendererRD::LightStorage *light_storage = RendererRD::LightStorage::get_singleton();
+	if (light_storage->directional_shadow_get_tile_store().active) {
+		return false;
+	}
+	const int first_split = GLOBAL_GET_CACHED(int, "rendering/lights_and_shadows/directional_shadow/moving_casters_interval_from_split");
+	return light_storage->directional_shadow_get_live_tiles().rests(p_shadow.pass, first_split, OS::get_singleton()->get_ticks_usec(), uint64_t(interval_msec) * 1000);
+}
+
 void RenderForwardClustered::_update_live_shadow_tiles(const RenderShadowData &p_shadow, bool p_adopted) {
 	RendererRD::LightStorage *light_storage = RendererRD::LightStorage::get_singleton();
 	ShadowStaticCacheOverride &shadow = scene_state.shadow_cache_override;
@@ -4722,12 +4740,6 @@ void RenderForwardClustered::_render_shadow_append(RID p_framebuffer, const Page
 		scene_data.screen_mesh_lod_threshold = 0.0;
 	} else {
 		scene_data.screen_mesh_lod_threshold = p_screen_mesh_lod_threshold;
-		const float kept_detail_texels = GLOBAL_GET_CACHED(float, "rendering/lights_and_shadows/directional_shadow/kept_detail_texels");
-		if (kept_detail_texels > 0.0f && p_screen_mesh_lod_threshold > 0.0f && p_shadow_fade == SHADOW_FADE_FULL && scene_state.shadow_cache_override.override_fb.is_valid()) {
-			scene_data.lod_ignores_distance = true;
-			scene_data.lod_distance_multiplier = Math::abs(p_projection.get_lod_multiplier());
-			scene_data.screen_mesh_lod_threshold = kept_detail_texels / float(MAX(viewport_size.width, 1));
-		}
 	}
 
 	PassMode pass_mode = p_use_dp ? PASS_MODE_SHADOW_DP : PASS_MODE_SHADOW;

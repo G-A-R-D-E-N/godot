@@ -853,7 +853,7 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 				float(GLOBAL_GET_CACHED(int, "rendering/environment/glow/keep_light_color")),
 				float(max_glow_index),
 			};
-			const bool can_skip = !rb->get_history_reset() && (frame & 1) == 0 && time_step * glow_skip_fps < Engine::get_singleton()->get_effective_time_scale();
+			const bool can_skip = !set_immediate && !rb->get_history_reset() && !rb->get_history_cut() && (frame & 1) == 0 && time_step * glow_skip_fps < Engine::get_singleton()->get_effective_time_scale();
 			draws_glow = rb->start_glow(can_skip, rb->get_texture(RB_SCOPE_BUFFERS, RB_TEX_BLUR_1), hash_murmur3_buffer(glow_settings, sizeof(glow_settings)), frame);
 		}
 		if (!draws_glow) {
@@ -959,7 +959,7 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 			local_exposure_quality.compute_wide = local_exposure_method != 0u || local_exposure_wide_blend > 0.0f;
 
 			const int local_exposure_skip_fps = GLOBAL_GET_CACHED(int, "rendering/environment/local_exposure/update_every_second_picture_above_fps");
-			const bool can_skip_local_exposure = local_exposure_skip_fps > 0 && !rb->get_history_reset() && (local_exposure_quality.frame & 1) == 1 && time_step * local_exposure_skip_fps < Engine::get_singleton()->get_effective_time_scale();
+			const bool can_skip_local_exposure = local_exposure_skip_fps > 0 && !rb->get_history_reset() && !rb->get_history_cut() && (local_exposure_quality.frame & 1) == 1 && time_step * local_exposure_skip_fps < Engine::get_singleton()->get_effective_time_scale();
 			uint32_t local_exposure_hash = hash_murmur3_one_float(local_exposure_quality.spatial_sigma);
 			local_exposure_hash = hash_murmur3_one_float(local_exposure_quality.range_sigma, local_exposure_hash);
 			local_exposure_hash = hash_murmur3_one_float(local_exposure_seconds, local_exposure_hash);

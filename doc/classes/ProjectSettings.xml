@@ -3827,11 +3827,15 @@
 			If [code]true[/code], the kept directional shadow has no second map of the full size. The map in use holds it, and only the parts that moving objects cover are kept aside until the objects are gone. This saves video memory: with a directional shadow size of 8192 and 16 bits, 32 MB for up to 64 parts take the place of 128 MB. The space for the parts grows when it is too small. If other lights or viewports draw into the same shadow map, the second map is made after all.
 			Use it together with [member rendering/lights_and_shadows/directional_shadow/copy_changed_tiles]. Without that setting every moving object covers a whole split.
 		</member>
-		<member name="rendering/lights_and_shadows/directional_shadow/kept_detail_texels" type="float" setter="" getter="" default="0.0">
-			If greater than [code]0.0[/code], the detail level of meshes in the kept part of directional shadows follows from the size of a shadow map texel in that split: no detail that is wider than this many texels is left out. If [code]0.0[/code], it follows from the distance to the camera at the time the shadow was drawn, so a shadow that was drawn from far away stays coarse when the camera comes closer. Needs [member rendering/lights_and_shadows/directional_shadow/static_cache_enabled]. See also [member rendering/occlusion/visbuf_shadow_error_texels].
-		</member>
 		<member name="rendering/lights_and_shadows/directional_shadow/least_view_angle" type="float" setter="" getter="" default="0.0">
 			The smallest vertical view angle, in degrees, that is used to size the directional shadow splits. A value above the angle of the camera keeps the splits, and the detail of their shadows, the same while the camera zooms in. [code]0.0[/code] always uses the angle of the camera.
+		</member>
+		<member name="rendering/lights_and_shadows/directional_shadow/moving_casters_interval_from_split" type="int" setter="" getter="" default="2">
+			The first directional shadow split that [member rendering/lights_and_shadows/directional_shadow/moving_casters_interval_ms] applies to. [code]2[/code] stands for the third and fourth split.
+		</member>
+		<member name="rendering/lights_and_shadows/directional_shadow/moving_casters_interval_ms" type="int" setter="" getter="" default="0">
+			If greater than [code]0[/code], moving objects are drawn into the far directional shadow splits at most once per this many milliseconds, instead of in every frame. The splits take turns. Their shadows are late by up to this time. A split whose kept shadow changes is still drawn at once, and frames that take longer than this time draw every split. Can be changed at run-time.
+			[b]Note:[/b] Only has an effect with [member rendering/lights_and_shadows/directional_shadow/static_cache_enabled], [member rendering/lights_and_shadows/directional_shadow/copy_changed_tiles] and four splits, and not together with [member rendering/lights_and_shadows/directional_shadow/keep_covered_tiles_only].
 		</member>
 		<member name="rendering/lights_and_shadows/directional_shadow/range_end_redraw_interval_ms" type="int" setter="" getter="" default="-1">
 			The minimum time in milliseconds between two redraws of the cached directional shadow map that are only caused by objects crossing the end of their visibility range. Until the redraw, an object that came into range casts its shadow from the map of the current frame. The shadow of an object that left its range stays until the redraw. If [member rendering/lights_and_shadows/directional_shadow/added_redraw_interval_ms] is longer, it is used instead.
@@ -4479,10 +4483,6 @@
 		</member>
 		<member name="rendering/rendering_device/staging_buffer/block_size_kb" type="int" setter="" getter="" default="256">
 			The size of a block allocated in the staging buffers. Staging buffers are the intermediate resources the engine uses to upload or download data to the GPU. This setting determines the max amount of data that can be transferred in a copy operation. Increasing this will result in faster data transfers at the cost of extra memory.
-			[b]Note:[/b] This property is only read when the project starts. There is currently no way to change this value at run-time.
-		</member>
-		<member name="rendering/rendering_device/staging_buffer/card_memory_mb" type="int" setter="" getter="" default="0">
-			The part of the upload staging buffers that is placed in GPU memory the CPU can write to, in MiB. The GPU then reads the many small updates of each frame from its own memory instead of over the PCI Express bus. Blocks beyond this size stay in system memory and are only used when no other block is free. Has no effect if the GPU has no such memory (Resizable BAR). With [code]0[/code], all staging buffers are in system memory.
 			[b]Note:[/b] This property is only read when the project starts. There is currently no way to change this value at run-time.
 		</member>
 		<member name="rendering/rendering_device/staging_buffer/clear_zeros_from_kb" type="int" setter="" getter="" default="0">
