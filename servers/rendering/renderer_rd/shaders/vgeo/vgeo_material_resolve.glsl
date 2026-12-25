@@ -291,6 +291,9 @@ float sun_cascade_shadow(uint p_cascade, vec3 p_view_pos, vec3 p_light_dir, vec3
 	vec2 radius = resolve_frame.sun_filter_pixel.xy * (resolve_frame.sun_filter.x * p_blur);
 	float sum = 0.0;
 	for (uint i = 0u; i < samples; i++) {
+		if (i == uint(resolve_frame.sun_filter_kernel[0].z) && (sum <= 0.0 || sum >= float(i))) {
+			return sum / float(i);
+		}
 		vec2 at = clamp(pos + radius * (p_turn * resolve_frame.sun_filter_kernel[i].xy), bounds.xy, bounds.zw);
 		sum += textureLod(sampler2DShadow(directional_shadow_atlas, directional_shadow_sampler), vec3(at, coord.z), 0.0);
 	}

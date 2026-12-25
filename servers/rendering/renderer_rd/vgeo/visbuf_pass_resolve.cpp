@@ -591,7 +591,7 @@ void VisbufPass::execute_resolve_pass(RenderDataRD *p_render_data, Ref<RenderSce
 			ubo.sun_filter_pixel[1] = p_render_data->scene_data->directional_shadow_pixel_size.y;
 			ubo.sun_filter_pixel[3] = float(filter.shadowed_lights);
 			ubo.surface_params[2] = filter.specular;
-			MaterialStorage::store_soft_shadow_kernel(scene_render->directional_soft_shadow_kernel_get(), ubo.sun_filter_kernel);
+			MaterialStorage::store_soft_shadow_kernel(scene_render->directional_soft_shadow_kernel_get(), ubo.sun_filter_kernel, scene_render->directional_soft_shadow_samples_get());
 			singleton->live_resolve_ubo.cloud_shadow_params[0] = cs_tex.is_valid() ? cs_str : 0.0f;
 			singleton->live_resolve_ubo.cloud_shadow_params[1] = cs_exp;
 		}

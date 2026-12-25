@@ -3888,6 +3888,9 @@
 		<member name="rendering/lights_and_shadows/skip_unlit_surfaces" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], surfaces that face away from a light skip its shadow and its light, and surfaces in full directional shadow skip the light. Only used for materials whose light is exactly zero there, not for materials with their own light function, transmittance, backlight, rim, clearcoat, anisotropy, or wrapped or toon shading. Only used by the Forward+ renderer.
 		</member>
+		<member name="rendering/lights_and_shadows/soft_shadows_stop_early" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], a filtered shadow first takes six samples, one in the middle and five at the edge of the filter, and only takes the others where these do not agree. Fully lit and fully dark places then cost less than half. Shadows that are thinner than the filter can lose a little of their softness. Needs a filter with at least 12 samples, see [member rendering/lights_and_shadows/directional_shadow/soft_shadow_filter_quality] and [member rendering/lights_and_shadows/positional_shadow/soft_shadow_filter_quality]. Can be changed at run-time.
+		</member>
 		<member name="rendering/lights_and_shadows/tighter_shadow_caster_culling" type="bool" setter="" getter="" default="true">
 			If [code]true[/code], items that cannot cast shadows into the view frustum will not be rendered into shadow maps.
 			This can increase performance.

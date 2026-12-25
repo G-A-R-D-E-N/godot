@@ -358,6 +358,9 @@ half sample_directional_pcf_shadow(texture2D shadow, vec2 shadow_pixel_size, vec
 
 	SPEC_CONSTANT_LOOP_ANNOTATION
 	for (uint i = 0; i < sc_directional_soft_shadow_samples(); i++) {
+		if (i == uint(scene_data_block.data.directional_soft_shadow_kernel[0].z) && (avg <= 0.0 || avg >= float(i))) {
+			return half(avg / float(i));
+		}
 		vec2 suv = clamp(pos + shadow_pixel_size * (disk_rotation * scene_data_block.data.directional_soft_shadow_kernel[i].xy), uv_bounds.xy, uv_bounds.zw);
 		avg += textureProj(sampler2DShadow(shadow, shadow_sampler), vec4(suv, depth, 1.0));
 	}
@@ -390,6 +393,9 @@ half sample_pcf_shadow(texture2D shadow, vec2 shadow_pixel_size, vec3 coord, vec
 
 	SPEC_CONSTANT_LOOP_ANNOTATION
 	for (uint i = 0; i < sc_soft_shadow_samples(); i++) {
+		if (i == uint(scene_data_block.data.soft_shadow_kernel[0].z) && (avg <= 0.0 || avg >= float(i))) {
+			return half(avg / float(i));
+		}
 		vec2 suv = clamp(pos + shadow_pixel_size * (disk_rotation * scene_data_block.data.soft_shadow_kernel[i].xy), uv_bounds.xy, uv_bounds.zw);
 		avg += textureProj(sampler2DShadow(shadow, shadow_sampler), vec4(suv, depth, 1.0));
 	}
@@ -427,6 +433,9 @@ half sample_omni_pcf_shadow(texture2D shadow, float blur_scale, vec2 coord, vec4
 
 	SPEC_CONSTANT_LOOP_ANNOTATION
 	for (uint i = 0; i < sc_soft_shadow_samples(); i++) {
+		if (i == uint(scene_data_block.data.soft_shadow_kernel[0].z) && (avg <= 0.0 || avg >= float(i))) {
+			return half(avg / float(i));
+		}
 		vec2 offset = offset_scale * (disk_rotation * scene_data_block.data.soft_shadow_kernel[i].xy);
 		vec2 sample_coord = coord + offset;
 

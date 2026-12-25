@@ -454,6 +454,21 @@ public:
 		}
 	}
 
+	static _FORCE_INLINE_ void store_soft_shadow_kernel(const float *p_kernel, float *p_array, int p_samples) {
+		constexpr int EDGE_SAMPLES = 5;
+		const bool stop_early = p_samples >= 12 && p_samples <= 32 && GLOBAL_GET_CACHED(bool, "rendering/lights_and_shadows/soft_shadows_stop_early");
+		for (int i = 0; i < 32; i++) {
+			int from = i;
+			if (stop_early && i < p_samples) {
+				from = i < EDGE_SAMPLES ? p_samples - 1 - i : i - EDGE_SAMPLES;
+			}
+			p_array[i * 4] = p_kernel[from * 4];
+			p_array[i * 4 + 1] = p_kernel[from * 4 + 1];
+			p_array[i * 4 + 2] = stop_early ? float(EDGE_SAMPLES + 1) : 64.0f;
+			p_array[i * 4 + 3] = 0.0f;
+		}
+	}
+
 	// http://andrewthall.org/papers/df64_qf128.pdf
 #ifdef REAL_T_IS_DOUBLE
 	static _FORCE_INLINE_ void split_double(double a, float *a_hi, float *a_lo) {
