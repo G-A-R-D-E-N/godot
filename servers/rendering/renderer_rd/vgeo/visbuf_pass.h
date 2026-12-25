@@ -548,6 +548,8 @@ private:
 	VisbufStepChooser::View step_view;
 	LocalVector<uint32_t> kept_material_users;
 	LocalVector<bool> kept_material_offsets;
+	LocalVector<bool> kept_material_cut_outs;
+	bool kept_know_holes = false;
 	bool kept_lacks_room = false;
 	VisbufPlacementTree *placement_tree = nullptr;
 	bool placement_tree_used = false;
@@ -681,6 +683,7 @@ public:
 	static bool is_visbuf_sw_raster_enabled();
 	static bool is_visbuf_mesh_shaders_enabled();
 	static bool is_mesh_lists_direct_enabled();
+	static String get_raster_defines();
 	static float get_sw_threshold_px();
 	static float get_lod_error_px();
 	static bool is_live_hiz_enabled();
@@ -727,6 +730,7 @@ public:
 	static uint64_t get_live_material_epoch();
 	static uint32_t resolve_live_material_id(RID p_material_rid, bool p_uses_vertex = false, bool p_alpha_clip = false, bool p_depth_only = false);
 	static uint32_t get_blank_material_id();
+	static bool material_may_have_holes(uint32_t p_material_id);
 	static uint32_t get_live_material_state(RID p_material_rid, bool p_uses_vertex, bool p_alpha_clip, bool p_depth_only = false);
 	static bool has_live_submissions();
 	static bool is_hw_rop_active();

@@ -4041,6 +4041,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF("rendering/occlusion_culling/unified_hiz_for_indirect_draws", true);
 	GLOBAL_DEF("rendering/occlusion_culling/unified_hiz_half_size", false);
 	GLOBAL_DEF("rendering/limits/forward_renderer/merge_draws_across_depth", false);
+	GLOBAL_DEF("rendering/limits/forward_renderer/fewer_waits_around_lighting", false);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/limits/forward_renderer/blended_edges_smallest_px", PROPERTY_HINT_RANGE, "0,256,0.5,or_greater,suffix:px"), 0.0);
 	GLOBAL_DEF_RST("rendering/limits/forward_renderer/blended_edges_shaders", "");
 	GLOBAL_DEF("rendering/limits/forward_renderer/instance_data_on_worker", false);
@@ -4095,6 +4096,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/limits/mesh/kept_surfaces_budget_mb", PROPERTY_HINT_RANGE, "0,4096,1,suffix:MB"), 256);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/limits/time/background_free_budget_usec", PROPERTY_HINT_RANGE, "0,20000,1,suffix:us"), 0);
 	GLOBAL_DEF("rendering/limits/time/background_free_from_main_thread", false);
+	GLOBAL_DEF("rendering/limits/time/viewport_times_hold_nothing_up", false);
 	GLOBAL_DEF_RST("rendering/driver/threads/send_material_parameters_together", false);
 	GLOBAL_DEF("rendering/driver/threads/multimesh_aabb_without_waiting", false);
 	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/driver/threads/command_wake_batch_kb", PROPERTY_HINT_RANGE, "0,1024,1,suffix:KiB"), 0);
@@ -4128,12 +4130,15 @@ void RenderingServer::init() {
 	GLOBAL_DEF("rendering/occlusion/visbuf_resolve_variants_know_all", false);
 	GLOBAL_DEF("rendering/occlusion/visbuf_skip_covered_pixels", false);
 	GLOBAL_DEF("rendering/occlusion/visbuf_skip_covered_textures", false);
+	GLOBAL_DEF("rendering/occlusion/visbuf_solid_without_holes", false);
+	GLOBAL_DEF("rendering/occlusion/visbuf_count_together", false);
 	GLOBAL_DEF("rendering/occlusion/visbuf_full_highlights", false);
 	GLOBAL_DEF("rendering/occlusion/visbuf_mirror_inputs", false);
 	GLOBAL_DEF("rendering/occlusion/visbuf_trees_before_pipelines", true);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/occlusion/cluster_change_wait_msec", PROPERTY_HINT_RANGE, "0,60000,1,or_greater,suffix:ms"), 10000);
 	GLOBAL_DEF("rendering/occlusion/visbuf_placement_tree", false);
 	GLOBAL_DEF_RST("rendering/occlusion/visbuf_pack_small_batches", false);
+	GLOBAL_DEF_RST("rendering/occlusion/visbuf_pack_cut_out_inputs", false);
 	GLOBAL_DEF("rendering/occlusion/visbuf_tree_pack", "");
 	GLOBAL_DEF("rendering/occlusion/visbuf_tree_pack_names_root", "");
 	GLOBAL_DEF("rendering/occlusion/visbuf_lock_open_edges", true);

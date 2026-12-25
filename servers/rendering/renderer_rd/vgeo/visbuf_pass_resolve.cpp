@@ -369,6 +369,10 @@ uint32_t VisbufPass::resolve_live_material_id(RID p_material_rid, bool p_uses_ve
 	return singleton ? singleton->material_table.get_or_register_material(p_material_rid, p_uses_vertex, p_alpha_clip, p_depth_only) : UINT32_MAX;
 }
 
+bool VisbufPass::material_may_have_holes(uint32_t p_material_id) {
+	return !singleton || singleton->material_table.material_may_have_holes(p_material_id);
+}
+
 uint32_t VisbufPass::get_blank_material_id() {
 	return singleton ? singleton->material_table.get_blank_material() : UINT32_MAX;
 }

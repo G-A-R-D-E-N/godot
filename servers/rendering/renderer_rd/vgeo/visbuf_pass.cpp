@@ -161,6 +161,12 @@ String VisbufPass::get_geometry_defines() {
 	return is_compact_geometry_enabled() ? "\n#define VGEO_COMPACT_GEOMETRY\n" : "";
 }
 
+String VisbufPass::get_raster_defines() {
+	static_assert(VisbufMaterialTable::MAX_MATERIALS <= 1u << 14u);
+	static const bool packs_cut_out = GLOBAL_GET("rendering/occlusion/visbuf_pack_cut_out_inputs");
+	return get_geometry_defines() + (packs_cut_out ? "\n#define PACK_CUT_OUT\n" : "");
+}
+
 void VisbufPass::_store_projection(const Projection &p_proj, float r_out[16]) {
 	for (int col = 0; col < 4; col++) {
 		for (int row = 0; row < 4; row++) {
@@ -199,11 +205,12 @@ VisbufPass::~VisbufPass() {
 void VisbufPass::_init_compute_shaders() {
 	RD *rd = RD::get_singleton();
 
+	const bool counts_together = (rd->limit_get(RD::LIMIT_SUBGROUP_IN_SHADERS) & RD::SHADER_STAGE_COMPUTE_BIT) != 0u && (rd->limit_get(RD::LIMIT_SUBGROUP_OPERATIONS) & RD::SUBGROUP_BALLOT_BIT) != 0u;
 	Vector<String> classify_steps;
 	classify_steps.push_back("\n#define STEP_OBJECTS\n");
 	classify_steps.push_back("\n#define STEP_PIECES\n");
 	classify_steps.push_back("\n#define STEP_CLUSTERS\n");
-	classify_shader.initialize(classify_steps, get_geometry_defines() + (_use_hw_rop() ? "" : "\n#define USE_SW_QUEUE\n") + (packs_small_batches() ? "\n#define USE_PACKED_BATCHES\n" : "") + (mesh_lists_ready ? "\n#define USE_MESH_LISTS\n" : ""));
+	classify_shader.initialize(classify_steps, get_geometry_defines() + (_use_hw_rop() ? "" : "\n#define USE_SW_QUEUE\n") + (packs_small_batches() ? "\n#define USE_PACKED_BATCHES\n" : "") + (mesh_lists_ready ? "\n#define USE_MESH_LISTS\n" : "") + (counts_together ? "\n#define USE_SUBGROUPS\n" : ""));
 	classify_version = classify_shader.version_create();
 	for (int step = 0; step < STEP_MAX; step++) {
 		classify_pipelines[step] = rd->compute_pipeline_create(classify_shader.version_get_shader(classify_version, step));
@@ -295,7 +302,7 @@ void VisbufPass::_init_graphics_shaders() {
 	hw_modes.push_back("\n#define USE_HW_ROP\n");
 	hw_modes.push_back("\n#define USE_HW_ROP\n#define USE_HW_ROP_OPAQUE\n");
 
-	hw_vis_shader.initialize(hw_modes, get_geometry_defines());
+	hw_vis_shader.initialize(hw_modes, get_raster_defines());
 	depth_export_shader.initialize(atomic_modes);
 
 	if (!use_int64_atomics) {
@@ -848,8 +855,9 @@ void VisbufPass::_print_cluster_materials(uint32_t p_count) {
 	for (const Entry &entry : entries) {
 		const RID material = material_table.get_material_rid(entry.material);
 		const Variant texture = material.is_valid() ? material_storage->material_get_param(material, "base_color_opacity_texture") : Variant();
-		print_line(vformat("[GARDEN_CLUSTER_MATERIAL] clusters=%d cut_out=%d fading=%d id=%d threshold=%s texture=%s", entry.clusters, entry.cut_out, entry.fading, entry.material,
-				material.is_valid() ? String(material_storage->material_get_param(material, "alpha_scissor_threshold")) : String(), texture.get_type() == Variant::RID && texture_storage->owns_texture(texture) ? texture_storage->texture_get_path(texture) : String("none")));
+		const bool has_picture = texture.get_type() == Variant::RID && texture_storage->owns_texture(texture);
+		print_line(vformat("[GARDEN_CLUSTER_MATERIAL] clusters=%d cut_out=%d fading=%d id=%d format=%s threshold=%s texture=%s", entry.clusters, entry.cut_out, entry.fading, entry.material, has_picture ? Image::get_format_name(texture_storage->texture_get_format(texture)) : String("none"),
+				material.is_valid() ? String(material_storage->material_get_param(material, "alpha_scissor_threshold")) : String(), has_picture ? texture_storage->texture_get_path(texture) : String("none")));
 	}
 }
 
@@ -1069,6 +1077,9 @@ void VisbufPass::classify_clusters(const SceneInputs &p_inputs, const FrameParam
 	}
 	if (GLOBAL_GET_CACHED(bool, "rendering/occlusion/visbuf_finer_hidden_test")) {
 		pc.flags |= 512u;
+	}
+	if (GLOBAL_GET_CACHED(bool, "rendering/occlusion/visbuf_count_together")) {
+		pc.flags |= 1024u;
 	}
 
 	if (p_inputs.uses_placement_tree) {

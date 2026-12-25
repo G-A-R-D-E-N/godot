@@ -4,6 +4,10 @@
 
 #VERSION_DEFINES
 
+#ifdef USE_SUBGROUPS
+#extension GL_KHR_shader_subgroup_ballot : require
+#endif
+
 #include "vgeo_visbuf_inc.glsl"
 
 layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
@@ -152,11 +156,28 @@ layout(push_constant, std430) uniform Params {
 #define FLAG_MESH_LISTS 128u
 #define FLAG_EXACT_BOUNDS 256u
 #define FLAG_FINER_HIDDEN_TEST 512u
+#define FLAG_COUNT_TOGETHER 1024u
 #define FLAG_LISTED_COPIES 0x40000000u
 
 #define SW_MAX_EXTENT_PX 120.0
 
 #define INLINE_CLUSTERS 6u
+
+#ifdef USE_SUBGROUPS
+#define VGEO_TAKE_PLACE(m_counter, r_place) \
+	if ((params.flags & FLAG_COUNT_TOGETHER) != 0u) { \
+		uvec4 together = subgroupBallot(true); \
+		uint first_place = 0u; \
+		if (subgroupElect()) { \
+			first_place = atomicAdd(m_counter, subgroupBallotBitCount(together)); \
+		} \
+		r_place = subgroupBroadcastFirst(first_place) + subgroupBallotExclusiveBitCount(together); \
+	} else { \
+		r_place = atomicAdd(m_counter, 1u); \
+	}
+#else
+#define VGEO_TAKE_PLACE(m_counter, r_place) r_place = atomicAdd(m_counter, 1u);
+#endif
 
 bool vgeo_collects_stats() {
 	return (params.flags & FLAG_COLLECT_STATS) != 0u;
@@ -287,7 +308,8 @@ bool vgeo_is_small_enough_for_compute(MeshletDesc p_meshlet, vec3 p_center, floa
 }
 
 void vgeo_draw_cluster(VisbufClusterRef p_cref, MeshletDesc p_meshlet, vec3 p_center, float p_radius) {
-	uint slot = atomicAdd(counters.slots, 1u);
+	uint slot;
+	VGEO_TAKE_PLACE(counters.slots, slot)
 	if (slot >= params.max_clusters) {
 		if (vgeo_collects_stats()) {
 			atomicAdd(counters.stat_refused, 1u);
@@ -319,7 +341,12 @@ void vgeo_draw_cluster(VisbufClusterRef p_cref, MeshletDesc p_meshlet, vec3 p_ce
 #ifdef USE_MESH_LISTS
 	if ((params.flags & FLAG_MESH_LISTS) != 0u) {
 		uint counted = kind * VGEO_DRAW_KIND_LISTS + VGEO_DRAW_KIND_LISTS - 1u;
-		uint item = atomicAdd(draw_lists.draws[look * VGEO_DRAW_LISTS + counted].instance_count, 1u);
+		uint item = 0u;
+		for (uint i = 0u; i < 4u; i++) {
+			if (i == kind) {
+				VGEO_TAKE_PLACE(draw_lists.draws[look * VGEO_DRAW_LISTS + i * VGEO_DRAW_KIND_LISTS + VGEO_DRAW_KIND_LISTS - 1u].instance_count, item)
+			}
+		}
 		uint first = kind * params.max_clusters + (look == 1u ? draw_lists.draws[counted].instance_count : 0u);
 		draw_slots.items[first + item] = slot;
 		if ((item & 63u) == 0u) {
@@ -404,7 +431,8 @@ void vgeo_test_cluster(VisbufClusterRef p_cref) {
 			}
 			return;
 		}
-		uint index = atomicAdd(counters.hidden_clusters, 1u);
+		uint index;
+		VGEO_TAKE_PLACE(counters.hidden_clusters, index)
 		if (index < params.max_clusters) {
 			hidden_clusters.items[index] = p_cref;
 			if ((index & 63u) == 0u) {
@@ -476,7 +504,8 @@ void vgeo_test_object(uint p_batch, uint p_placement) {
 			}
 			return;
 		}
-		uint index = atomicAdd(counters.hidden_objects, 1u);
+		uint index;
+		VGEO_TAKE_PLACE(counters.hidden_objects, index)
 		if (index < params.max_clusters) {
 			hidden_objects.items[index] = uvec2(p_batch, p_placement);
 			if ((index & 63u) == 0u) {

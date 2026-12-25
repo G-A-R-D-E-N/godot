@@ -41,6 +41,7 @@ void VisbufPass::_count_kept_batch(const SurfaceBatchGpu &p_batch, bool p_added)
 	if (kept_material_users.size() <= p_batch.material_id) {
 		kept_material_users.resize_initialized(p_batch.material_id + 1u);
 		kept_material_offsets.resize_initialized(p_batch.material_id + 1u);
+		kept_material_cut_outs.resize_initialized(p_batch.material_id + 1u);
 	}
 	if (p_added) {
 		kept_count++;
@@ -48,6 +49,7 @@ void VisbufPass::_count_kept_batch(const SurfaceBatchGpu &p_batch, bool p_added)
 		kept_placement_total += p_batch.placement_count;
 		kept_material_users[p_batch.material_id]++;
 		kept_material_offsets[p_batch.material_id] = (p_batch.draw_flags & 4u) != 0u;
+		kept_material_cut_outs[p_batch.material_id] = (p_batch.draw_flags & 2u) != 0u;
 	} else {
 		kept_count--;
 		kept_cluster_total -= clusters;
@@ -236,10 +238,18 @@ void VisbufPass::find_changed_kept_materials(LocalVector<uint32_t> &r_materials)
 	VisbufPass &pass = *singleton;
 	MaterialStorage::get_singleton()->visbuf_take_changed_materials(pass.changed_materials);
 	const auto check = [&](uint32_t p_id) {
-		if (p_id < pass.kept_material_users.size() && pass.kept_material_users[p_id] > 0u && (!pass.material_table.refresh_material(p_id) || pass.material_table.material_has_depth_offset(p_id) != pass.kept_material_offsets[p_id])) {
+		if (p_id < pass.kept_material_users.size() && pass.kept_material_users[p_id] > 0u && (!pass.material_table.refresh_material(p_id) || pass.material_table.material_has_depth_offset(p_id) != pass.kept_material_offsets[p_id] || pass.material_table.material_is_cut_out(p_id) != pass.kept_material_cut_outs[p_id])) {
 			r_materials.push_back(p_id);
 		}
 	};
+	const bool knows_holes = GLOBAL_GET_CACHED(bool, "rendering/occlusion/visbuf_solid_without_holes");
+	if (pass.kept_know_holes != knows_holes) {
+		pass.kept_know_holes = knows_holes;
+		for (uint32_t id = 0; id < pass.kept_material_users.size(); id++) {
+			check(id);
+		}
+		return;
+	}
 	for (const RID &material : pass.changed_materials) {
 		check(pass.material_table.find_material(material, false));
 		check(pass.material_table.find_material(material, true));

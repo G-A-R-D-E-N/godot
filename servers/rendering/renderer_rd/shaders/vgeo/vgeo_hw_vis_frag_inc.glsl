@@ -21,10 +21,20 @@ void main() {
 #include "vgeo_visbuf_inc.glsl"
 
 layout(location = 0) VGEO_TRIANGLE_IN uint v_vis_payload;
+#ifdef PACK_CUT_OUT
+layout(location = 1) flat in uint v_cut_out;
+layout(location = 2) in vec3 v_uv_alpha;
+
+layout(set = 0, binding = 8, std140) uniform ClusterViewUBO {
+	VisbufView data;
+	uint cut_bits;
+} cluster_view;
+#else
 layout(location = 1) flat in float v_fade_alpha;
 layout(location = 2) flat in uint v_mat_id;
 layout(location = 3) flat in uint v_alpha_clip;
 layout(location = 4) in vec3 v_uv_alpha;
+#endif
 
 #ifdef USE_HW_ROP
 layout(location = 0) out uint out_payload;
@@ -44,6 +54,12 @@ layout(set = 1, binding = 1) uniform texture2D bindless_textures[VGEO_MAX_TEXTUR
 
 void main() {
 	ivec2 pixel = ivec2(gl_FragCoord.xy);
+#ifdef PACK_CUT_OUT
+	uint draw_flags = vgeo_unpack_cut_out_flags(v_cut_out);
+	float v_fade_alpha = vgeo_get_fade(draw_flags);
+	uint v_mat_id = v_cut_out & 0x3FFFu;
+	uint v_alpha_clip = (draw_flags & VGEO_DRAW_ALPHA_CLIP) | (vgeo_get_fade_step(cluster_view.data) << 8u) | cluster_view.cut_bits;
+#endif
 	bool gone = v_fade_alpha < 0.999 && vgeo_is_faded_away(pixel, v_fade_alpha, v_alpha_clip >> 8u);
 	if ((v_alpha_clip & VGEO_DRAW_ALPHA_CLIP) != 0u) {
 		VisbufMaterialDesc mat = material_table.materials[v_mat_id];
