@@ -2757,6 +2757,9 @@
 			Which of the two nodes bound by a joint should represent the world when one of the two is omitted, as either [member Joint3D.node_a] or [member Joint3D.node_b]. This can be thought of as having the omitted node be a [StaticBody3D] at the joint's position. Joint limits are more easily expressed when [member Joint3D.node_a] represents the world.
 			[b]Note:[/b] In Godot Physics, only [member Joint3D.node_b] can represent the world.
 		</member>
+		<member name="physics/jolt_physics_3d/limits/free_finished_jobs_when_full" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], a physics step that has no room for another job clears away its own jobs that are already done but still queued behind other tasks of the worker threads. If [code]false[/code], it waits until the worker threads get to them, which can take as long as the tasks they are busy with, such as shader pipelines that are compiled for the first time.
+		</member>
 		<member name="physics/jolt_physics_3d/limits/max_angular_velocity" type="float" setter="" getter="" default="47.12389">
 			The maximum angular velocity that a [RigidBody3D] can reach, in radians per second.
 			This is mainly used as a fail-safe, to prevent the simulation from exploding, as fast-moving objects colliding with complex physics structures can otherwise cause them to go out of control. Fast-moving objects can also cause a lot of stress on the collision detection system, which can slow down the simulation considerably.
@@ -3949,6 +3952,10 @@
 		<member name="rendering/limits/forward_renderer/remember_pipeline_features" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], the rendering features that a session used, such as separate specular light or a subsurface scattering radius, are stored next to the pipeline cache, together with the shader variants it used. The next session prepares pipelines and shader variants for them from the start, instead of preparing them in the first frame that uses such a feature. A feature that a session of at least ten minutes no longer uses is forgotten when that session ends.
 		</member>
+		<member name="rendering/limits/forward_renderer/show_objects_before_motion_pipelines" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], an object is shown as soon as the pipelines without motion vectors are ready. The pipelines with motion vectors are compiled in the background with low priority. Until they are ready, a moving object is drawn without its own motion vectors, so temporal effects may smear it. This shortens the first start after a driver or shader change. Only used when [member rendering/limits/forward_renderer/add_objects_when_pipelines_ready] is enabled and the renderer draws moving objects in a pass of their own.
+			[b]Note:[/b] This property is only read when the project starts.
+		</member>
 		<member name="rendering/limits/forward_renderer/sort_from_last_order" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], render lists are sorted starting from the order of the previous frame, which is faster when little has changed. The order after sorting is the same in both cases.
 			[b]Note:[/b] Only used by the Forward+ renderer.
@@ -4503,7 +4510,11 @@
 			[b]Note:[/b] Changing this property requires a restart to take effect.
 		</member>
 		<member name="rendering/rendering_device/vulkan/separate_images_from_kb" type="int" setter="" getter="" default="0">
-			If not [code]0[/code], textures of at least this size in kibibytes that are not render targets get memory blocks of their own, and half of [member rendering/rendering_device/vulkan/memory_reserve_mb] is reserved for them. Streamed textures come and go all the time. If they share their blocks with many small buffers that stay, each swap leaves a hole that fits nothing else, and the blocks can never be returned.
+			If not [code]0[/code], textures of at least this size in kibibytes that are not render targets get a memory block of their own. The block of a texture that is freed is used again for the next one of exactly the same size, at most one empty block per size is kept. Streamed textures come and go all the time. If they share their blocks with many small buffers that stay, each swap leaves a hole that fits nothing else, and the blocks can never be returned.
+		</member>
+		<member name="rendering/rendering_device/vulkan/skip_optimization_of_general_pipelines" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the general pipelines that stand in until the pipeline for an object's exact features is ready are compiled with [code]VK_PIPELINE_CREATE_DISABLE_OPTIMIZATION_BIT[/code]. The driver may then need less time for them on a first start, but surfaces drawn with them cost more GPU time. Only used by the Forward+ renderer on Vulkan.
+			[b]Note:[/b] This property is only read when the project starts.
 		</member>
 		<member name="rendering/rendering_device/vulkan/trim_command_pools_msec" type="int" setter="" getter="" default="0">
 			How often each command pool gives back the video memory that its last recording did not need, in milliseconds. Without this, a pool keeps the memory of its largest recording for ever, for example from loading a scene. If [code]0[/code], pools keep their memory. Needs Vulkan 1.1.
@@ -4773,7 +4784,7 @@
 			[b]Note:[/b] Changing this property requires a restart to take effect.
 		</member>
 		<member name="threading/worker_pool/threads_free_of_shader_jobs" type="int" setter="" getter="" default="0">
-			The number of worker threads that never compile pipelines. Compiling a pipeline can take many seconds when the driver has not seen the shader before. When all threads are busy with it, short tasks such as those of the physics engine have to wait and the project stops. Pipelines that an object needs are compiled before those that are only made ahead of time. With [code]0[/code], pipelines may use all threads.
+			The number of worker threads that never compile pipelines. Compiling a pipeline can take many seconds when the driver has not seen the shader before. When all threads are busy with it, short tasks such as those of the physics engine have to wait and the project stops. Pipelines that an object needs are compiled before those that are only made ahead of time, and pipelines with the same shader code are not compiled at the same time, because drivers let the second one wait for the first. With [code]0[/code], pipelines may use all threads.
 			[b]Note:[/b] Changing this property requires a restart to take effect.
 		</member>
 		<member name="threading/worker_pool/waiting_threads_help_groups" type="bool" setter="" getter="" default="false">

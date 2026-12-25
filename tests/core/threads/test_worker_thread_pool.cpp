@@ -450,7 +450,7 @@ TEST_CASE("[WorkerThreadPool] Shader jobs leave threads free for other tasks") {
 	ShaderJobTest test;
 	LocalVector<WorkerThreadPool::TaskID> jobs;
 	for (int i = 0; i < 24; i++) {
-		jobs.push_back(pool.add_shader_task(&test, &ShaderJobTest::job, i, i % 2 == 1, "shader job"));
+		jobs.push_back(pool.add_shader_task(&test, &ShaderJobTest::job, i, i % 2 == 1, i + 1, "shader job"));
 	}
 	SafeFlag short_task_ran;
 	WorkerThreadPool::TaskID short_task = pool.add_native_task(static_short_task, &short_task_ran, true);
@@ -477,6 +477,74 @@ TEST_CASE("[WorkerThreadPool] Shader jobs leave threads free for other tasks") {
 	}
 	CHECK_MESSAGE(test.job_by_start[2] == 22, "A shader job that is suddenly needed must be the next one to start.");
 	CHECK_MESSAGE(later_before_last_needed <= 2, "Needed shader jobs must start before those that can wait.");
+	pool.finish();
+}
+
+TEST_CASE("[WorkerThreadPool] Shader jobs with the same code do not run at the same time") {
+	WorkerThreadPool pool(false);
+	WorkerThreadPool::set_threads_free_of_shader_jobs(1);
+	pool.init(4, 0.3);
+	WorkerThreadPool::set_threads_free_of_shader_jobs(0);
+
+	ShaderJobTest test;
+	LocalVector<WorkerThreadPool::TaskID> jobs;
+	for (int i = 0; i < 6; i++) {
+		jobs.push_back(pool.add_shader_task(&test, &ShaderJobTest::job, i, true, i < 5 ? 7 : 8, "shader job"));
+	}
+	for (int i = 0; i < 50000 && test.started.get() < 2; i++) {
+		OS::get_singleton()->delay_usec(100);
+	}
+	OS::get_singleton()->delay_usec(20000);
+	CHECK_MESSAGE(test.started.get() == 2, "One job of each code must run, the third thread stays free.");
+	CHECK(test.job_by_start[0] + test.job_by_start[1] == 5);
+	test.release.set();
+	for (WorkerThreadPool::TaskID job : jobs) {
+		CHECK(pool.wait_for_task_completion(job) == OK);
+	}
+	CHECK(test.finished.get() == 6);
+	CHECK(test.most_running.get() == 2);
+	pool.finish();
+}
+
+static bool static_is_flag_set(void *p_arg) {
+	return static_cast<SafeFlag *>(p_arg)->is_set();
+}
+
+static void static_clear_flag_task(void *p_arg) {
+	static_cast<SafeFlag *>(p_arg)->clear();
+}
+
+TEST_CASE("[WorkerThreadPool] run_finished_queued_tasks only takes queued tasks of one function whose work is done") {
+	low_priority_started.clear();
+	low_priority_release.clear();
+	SafeFlag done;
+	SafeFlag not_done;
+	SafeFlag other;
+	done.set();
+	other.set();
+
+	WorkerThreadPool pool(false);
+	pool.init(1, 0.5);
+
+	WorkerThreadPool::TaskID blocker = pool.add_native_task(static_low_priority_blocker, nullptr, true);
+	CHECK(wait_for_flag(low_priority_started, 5000000));
+
+	WorkerThreadPool::TaskID done_task = pool.add_native_task(static_clear_flag_task, &done, true);
+	WorkerThreadPool::TaskID not_done_task = pool.add_native_task(static_clear_flag_task, &not_done, true);
+	WorkerThreadPool::TaskID other_task = pool.add_native_task(static_set_flag_task, &other, true);
+
+	CHECK(pool.run_finished_queued_tasks(static_clear_flag_task, static_is_flag_set) == 1);
+	CHECK_FALSE(done.is_set());
+	CHECK(pool.is_task_completed(done_task));
+	CHECK_FALSE(pool.is_task_completed(not_done_task));
+	CHECK_FALSE(pool.is_task_completed(other_task));
+	CHECK(pool.run_finished_queued_tasks(static_clear_flag_task, static_is_flag_set) == 0);
+
+	low_priority_release.set();
+	pool.wait_for_task_completion(blocker);
+	pool.wait_for_task_completion(done_task);
+	pool.wait_for_task_completion(not_done_task);
+	pool.wait_for_task_completion(other_task);
 	pool.finish();
 }
 

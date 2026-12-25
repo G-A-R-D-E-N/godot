@@ -4048,6 +4048,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF("rendering/textures/portable_compressed/pack_raw_data", false);
 	GLOBAL_DEF("rendering/limits/forward_renderer/add_objects_when_pipelines_ready", false);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/limits/forward_renderer/leave_out_unready_surfaces", PROPERTY_HINT_ENUM, "Never,Behind Loading Screen,Always"), 0);
+	GLOBAL_DEF_RST("rendering/limits/forward_renderer/show_objects_before_motion_pipelines", false);
 	GLOBAL_DEF_RST("rendering/limits/forward_renderer/needed_pipelines_first", false);
 	GLOBAL_DEF_RST("rendering/limits/meshes/share_equal_buffers", true);
 	GLOBAL_DEF_RST("rendering/limits/meshes/make_buffer_parts_when_used", false);

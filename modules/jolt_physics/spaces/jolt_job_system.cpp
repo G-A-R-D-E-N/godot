@@ -30,6 +30,8 @@
 
 #include "jolt_job_system.h"
 
+#include "../jolt_project_settings.h"
+
 #include "core/debugger/engine_debugger.h"
 #include "core/object/worker_thread_pool.h"
 #include "core/os/os.h"
@@ -59,6 +61,14 @@ void JoltJobSystem::Job::_execute(void *p_user_data) {
 	job->Release();
 }
 
+bool JoltJobSystem::Job::_is_finished(void *p_user_data) {
+	return static_cast<Job *>(p_user_data)->IsDone();
+}
+
+bool JoltJobSystem::Job::run_finished() {
+	return WorkerThreadPool::get_singleton()->run_finished_queued_tasks(&_execute, &_is_finished) > 0;
+}
+
 JoltJobSystem::Job::Job(const char *p_name, JPH::ColorArg p_color, JPH::JobSystem *p_job_system, const JPH::JobSystem::JobFunction &p_job_function, JPH::uint32 p_dependency_count) :
 		JPH::JobSystem::Job(p_name, p_color, p_job_system, p_job_function, p_dependency_count)
 #ifdef DEBUG_ENABLED
@@ -86,12 +96,11 @@ void JoltJobSystem::Job::push_completed(Job *p_job) {
 JoltJobSystem::Job *JoltJobSystem::Job::pop_completed() {
 	Job *prev_head = nullptr;
 
+	pop_lock.lock();
 	do {
-		prev_head = completed_head.load(std::memory_order_relaxed);
-		if (prev_head == nullptr) {
-			return nullptr;
-		}
-	} while (!completed_head.compare_exchange_weak(prev_head, prev_head->completed_next, std::memory_order_acquire, std::memory_order_relaxed));
+		prev_head = completed_head.load(std::memory_order_acquire);
+	} while (prev_head != nullptr && !completed_head.compare_exchange_weak(prev_head, prev_head->completed_next, std::memory_order_acquire, std::memory_order_relaxed));
+	pop_lock.unlock();
 
 	return prev_head;
 }
@@ -119,6 +128,11 @@ JPH::JobHandle JoltJobSystem::CreateJob(const char *p_name, JPH::ColorArg p_colo
 		if (job_index != JPH::FixedSizeFreeList<Job>::cInvalidObjectIndex) {
 			job = &jobs.Get(job_index);
 			break;
+		}
+
+		if (JoltProjectSettings::free_finished_jobs_when_full && Job::run_finished()) {
+			_reclaim_jobs();
+			continue;
 		}
 
 		WARN_PRINT_ONCE("Jolt Physics job system exceeded the maximum number of jobs. This should not happen. Please report this. Waiting for jobs to become available...");

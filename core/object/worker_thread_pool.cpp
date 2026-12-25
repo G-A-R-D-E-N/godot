@@ -136,6 +136,7 @@ void WorkerThreadPool::_process_task(Task *p_task) {
 	const bool awaited = p_task->awaited;
 	const bool shader_thread = p_task->counts_as_shader_thread;
 	const bool later_shader = shader_thread && p_task->shader_job == SHADER_JOB_LATER;
+	const uint64_t shader_code = p_task->shader_code;
 	const bool off_frame_cores = low_priority || awaited || later_shader;
 	if (low_priority_off_frame_cores && prev_task == nullptr && off_frame_cores != curr_thread.off_frame_cores) {
 		curr_thread.off_frame_cores = off_frame_cores;
@@ -195,6 +196,7 @@ void WorkerThreadPool::_process_task(Task *p_task) {
 			if (later_shader) {
 				later_shader_threads_used--;
 			}
+			shader_codes_in_work.erase(shader_code);
 			const uint32_t promoted = _promote_shader_tasks();
 			const uint32_t for_others = prev_task || promoted == 0 ? promoted : promoted - 1;
 			if (for_others > 0) {
@@ -410,6 +412,17 @@ void WorkerThreadPool::_take_waiting_shader_task(Task *p_task) {
 	if (p_task->shader_job == SHADER_JOB_LATER) {
 		later_shader_threads_used++;
 	}
+	shader_codes_in_work.push_back(p_task->shader_code);
+}
+
+SelfList<WorkerThreadPool::Task> *WorkerThreadPool::_find_shader_task(ShaderJob p_job) const {
+	for (SelfList<Task> *E = const_cast<SelfList<Task> *>(shader_task_queues[p_job].first()); E; E = E->next()) {
+		const uint64_t code = E->self()->shader_code;
+		if (code == 0 || !shader_codes_in_work.has(code)) {
+			return E;
+		}
+	}
+	return nullptr;
 }
 
 void WorkerThreadPool::_need_shader_task(Task *p_task) {
@@ -426,9 +439,9 @@ void WorkerThreadPool::_need_shader_task(Task *p_task) {
 uint32_t WorkerThreadPool::_promote_shader_tasks() {
 	uint32_t promoted = 0;
 	while (shader_threads_used < max_shader_threads) {
-		SelfList<Task> *next = shader_task_queues[SHADER_JOB_NEEDED].first();
+		SelfList<Task> *next = _find_shader_task(SHADER_JOB_NEEDED);
 		if (next == nullptr && later_shader_threads_used < max_low_priority_threads) {
-			next = shader_task_queues[SHADER_JOB_LATER].first();
+			next = _find_shader_task(SHADER_JOB_LATER);
 		}
 		if (next == nullptr) {
 			break;
@@ -447,7 +460,7 @@ WorkerThreadPool::TaskID WorkerThreadPool::add_native_task(void (*p_func)(void *
 	return _add_task(Callable(), p_func, p_userdata, nullptr, p_high_priority, p_description);
 }
 
-WorkerThreadPool::TaskID WorkerThreadPool::_add_task(const Callable &p_callable, void (*p_func)(void *), void *p_userdata, BaseTemplateUserdata *p_template_userdata, bool p_high_priority, const String &p_description, bool p_pump_task, ShaderJob p_shader_job) {
+WorkerThreadPool::TaskID WorkerThreadPool::_add_task(const Callable &p_callable, void (*p_func)(void *), void *p_userdata, BaseTemplateUserdata *p_template_userdata, bool p_high_priority, const String &p_description, bool p_pump_task, ShaderJob p_shader_job, uint64_t p_shader_code) {
 	MutexLock<BinaryMutex> lock(task_mutex);
 
 	// Get a free task
@@ -463,6 +476,7 @@ WorkerThreadPool::TaskID WorkerThreadPool::_add_task(const Callable &p_callable,
 	task->userdata_type = p_template_userdata ? &typeid(*p_template_userdata) : nullptr;
 	task->is_native = p_func != nullptr;
 	task->shader_job = max_shader_threads > 0 ? p_shader_job : SHADER_JOB_NONE;
+	task->shader_code = p_shader_code;
 	tasks.insert(id, task);
 
 #ifdef THREADS_ENABLED

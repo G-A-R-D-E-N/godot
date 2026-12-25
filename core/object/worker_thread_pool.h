@@ -101,6 +101,7 @@ private:
 		bool waits_for_low_priority_thread = false;
 		bool awaited = false;
 		ShaderJob shader_job = SHADER_JOB_NONE;
+		uint64_t shader_code = 0;
 		bool waits_for_shader_thread = false;
 		bool counts_as_shader_thread = false;
 		BaseTemplateUserdata *template_userdata = nullptr;
@@ -193,6 +194,7 @@ private:
 	uint32_t max_shader_threads = 0;
 	uint32_t shader_threads_used = 0;
 	uint32_t later_shader_threads_used = 0;
+	LocalVector<uint64_t> shader_codes_in_work;
 	uint32_t notify_index = 0; // For rotating across threads, no help distributing load.
 
 	uint64_t last_task = 1;
@@ -221,6 +223,7 @@ private:
 	void _take_waiting_shader_task(Task *p_task);
 	void _need_shader_task(Task *p_task);
 	uint32_t _promote_shader_tasks();
+	SelfList<Task> *_find_shader_task(ShaderJob p_job) const;
 	void _notify_all_if_draining();
 
 	static WorkerThreadPool *singleton;
@@ -234,7 +237,7 @@ private:
 	static thread_local UnlockableLocks unlockable_locks[MAX_UNLOCKABLE_LOCKS];
 #endif
 
-	TaskID _add_task(const Callable &p_callable, void (*p_func)(void *), void *p_userdata, BaseTemplateUserdata *p_template_userdata, bool p_high_priority, const String &p_description, bool p_pump_task = false, ShaderJob p_shader_job = SHADER_JOB_NONE);
+	TaskID _add_task(const Callable &p_callable, void (*p_func)(void *), void *p_userdata, BaseTemplateUserdata *p_template_userdata, bool p_high_priority, const String &p_description, bool p_pump_task = false, ShaderJob p_shader_job = SHADER_JOB_NONE, uint64_t p_shader_code = 0);
 	GroupID _add_group_task(const Callable &p_callable, void (*p_func)(void *, uint32_t), void *p_userdata, BaseTemplateUserdata *p_template_userdata, int p_elements, int p_tasks, bool p_high_priority, const String &p_description);
 
 	template <typename C, typename M, typename U>
@@ -290,13 +293,13 @@ public:
 		return _add_task(Callable(), nullptr, nullptr, ud, p_high_priority, p_description);
 	}
 	template <typename C, typename M, typename U>
-	TaskID add_shader_task(C *p_instance, M p_method, U p_userdata, bool p_needed, const String &p_description = String()) {
+	TaskID add_shader_task(C *p_instance, M p_method, U p_userdata, bool p_needed, uint64_t p_code, const String &p_description = String()) {
 		typedef TaskUserData<C, M, U> TUD;
 		TUD *ud = memnew(TUD);
 		ud->instance = p_instance;
 		ud->method = p_method;
 		ud->userdata = p_userdata;
-		return _add_task(Callable(), nullptr, nullptr, ud, true, p_description, false, p_needed ? SHADER_JOB_NEEDED : SHADER_JOB_LATER);
+		return _add_task(Callable(), nullptr, nullptr, ud, true, p_description, false, p_needed ? SHADER_JOB_NEEDED : SHADER_JOB_LATER, p_code);
 	}
 	bool limits_shader_threads() const { return max_shader_threads > 0; }
 	static void set_threads_free_of_shader_jobs(uint32_t p_count) { threads_free_of_shader_jobs = p_count; }
@@ -312,6 +315,7 @@ public:
 	Error wait_for_task_completion(TaskID p_task_id, bool p_progress_main_thread = false);
 	Error wait_for_task_completion_bind(TaskID p_task_id);
 	Error wait_for_task_completion_or_run_inline(TaskID p_task_id);
+	uint32_t run_finished_queued_tasks(void (*p_func)(void *), bool (*p_is_finished)(void *));
 
 	void yield();
 	void notify_yield_over(TaskID p_task_id);

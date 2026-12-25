@@ -111,6 +111,11 @@ private:
 		bool high_priority = false;
 	};
 
+	template <typename K>
+	static auto _hash_code_only(const K &p_key, uint32_t p_key_hash, int) -> decltype(p_key.hash_code_only()) { return p_key.hash_code_only(); }
+	template <typename K>
+	static uint32_t _hash_code_only(const K &p_key, uint32_t p_key_hash, long) { return p_key_hash; }
+
 	bool _add_new_pipelines_to_map() {
 		thread_local Vector<uint32_t> hashes_added;
 		hashes_added.clear();
@@ -246,7 +251,7 @@ public:
 		// Queue a background compilation task.
 		WorkerThreadPool::TaskID task_id;
 		if (WorkerThreadPool::get_singleton()->limits_shader_threads()) {
-			task_id = WorkerThreadPool::get_singleton()->add_shader_task(this, p_high_priority ? &PipelineHashMapRD::_compile_queued_pipeline : &PipelineHashMapRD::_compile_background_pipeline, BackgroundCompilation{ p_key, p_key_hash, PipelineQueueTimes::now(), p_high_priority }, p_high_priority, "PipelineCompilation");
+			task_id = WorkerThreadPool::get_singleton()->add_shader_task(this, p_high_priority ? &PipelineHashMapRD::_compile_queued_pipeline : &PipelineHashMapRD::_compile_background_pipeline, BackgroundCompilation{ p_key, p_key_hash, PipelineQueueTimes::now(), p_high_priority }, p_high_priority, hash_murmur3_one_64(uint64_t(this), _hash_code_only(p_key, p_key_hash, 0)), "PipelineCompilation");
 		} else if (p_high_priority) {
 			task_id = WorkerThreadPool::get_singleton()->add_template_task(this, &PipelineHashMapRD::_compile_queued_pipeline, BackgroundCompilation{ p_key, p_key_hash, PipelineQueueTimes::now(), true }, true, "PipelineCompilation");
 			if (PipelineQueueTimes::needed_first()) {
