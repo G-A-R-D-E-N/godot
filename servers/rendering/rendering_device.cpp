@@ -10734,6 +10734,10 @@ void RenderingDevice::finalize() {
 	_submit_transfer_workers();
 	_wait_for_transfer_workers();
 
+	if (pipeline_cache_enabled) {
+		update_pipeline_cache(true);
+	}
+
 	// Delete everything the graph has created.
 	draw_graph.finalize();
 
@@ -10821,7 +10825,6 @@ void RenderingDevice::finalize() {
 	}
 
 	if (pipeline_cache_enabled) {
-		update_pipeline_cache(true);
 		driver->pipeline_cache_free();
 	}
 
