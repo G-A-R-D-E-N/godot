@@ -110,7 +110,7 @@ RayScene::~RayScene() {
 	_print_tlas_rebuilds(true);
 	sharc_cache.release();
 	_hw_free();
-	RID *owned[] = { &blas_node_buffer, &triangle_buffer, &instance_buffer, &tlas_node_buffer, &material_buffer, &light_buffer, &scene_data_buffer, &light_grid_offset_buffer, &light_grid_entry_buffer, &triangle_uv_buffer, &triangle_emitter_buffer, &emission_dummy, &room_grid_dummy };
+	RID *owned[] = { &blas_node_buffer, &triangle_buffer, &instance_buffer, &tlas_node_buffer, &material_buffer, &light_buffer, &direct_light_energy_buffer, &direct_light_exclude_buffer, &emitter_cdf_buffer, &scene_data_buffer, &light_grid_offset_buffer, &light_grid_entry_buffer, &triangle_uv_buffer, &triangle_emitter_buffer, &emission_dummy, &room_grid_dummy };
 	for (RID *rid : owned) {
 		if (rid->is_valid()) {
 			RD::get_singleton()->free_rid(*rid);
@@ -521,6 +521,7 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 	light_list_trimmed = false;
 	census = LightCensus();
 	const uint32_t fired_before = _light_tracker_begin(reset_on, RSG::rasterizer->get_frame_number());
+	direct_energy_by_pad.clear();
 	tracker_region = tracker_region_for(stable, p_camera_position, region_half);
 	for (const RID &light_instance : p_directional_lights) {
 		_pack_light(light_instance, physical_units, exposure, max_lights, lights);
@@ -620,6 +621,7 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 	if (lights.size()) {
 		RD::get_singleton()->buffer_update(light_buffer, 0, lights.size() * sizeof(Light), lights.ptr());
 	}
+	_update_pt_direct_buffers(int(GLOBAL_GET_CACHED(int, "rendering/global_illumination/ray_scene/proxy_emitters")) != 0);
 	_update_light_grid();
 	sharc_cache.sync_settings();
 	if (sharc_cache.is_enabled()) {

@@ -76,6 +76,8 @@ public:
 	bool material_uv2_mode = false;
 	float emissive_exposure_normalization = 0.0;
 	bool shadow_pass = false;
+	bool pt_opaque_gbuffer = false;
+	bool pt_unified_direct = false;
 
 	Size2 shadow_atlas_pixel_size;
 	Size2 directional_shadow_pixel_size;
@@ -128,6 +130,8 @@ private:
 		SCENE_DATA_FLAGS_USE_THIN_CASTER_PCSS = 1 << 10,
 		SCENE_DATA_FLAGS_USE_AMBIENT_SKY_SH = 1 << 11,
 		SCENE_DATA_FLAGS_IN_REFLECTION_PROBE = 1 << 12,
+		SCENE_DATA_FLAGS_PT_GBUFFER = 1 << 13,
+		SCENE_DATA_FLAGS_PT_UNIFIED_DIRECT = 1 << 14,
 		SCENE_DATA_FLAGS_MAX
 	};
 

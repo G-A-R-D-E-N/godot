@@ -9,8 +9,19 @@ Import("env_modules")
 env_pt_denoiser = env_modules.Clone()
 
 if "RD_GLSL" in env["BUILDERS"]:
-    glsl_files = [str(f) for f in Glob("shaders/*.glsl")]
-    env_pt_denoiser.Depends([f + ".gen.h" for f in glsl_files], ["#glsl_builders.py"])
+    gl_include_files = [str(f) for f in Glob("shaders/*_inc.glsl")]
+    glsl_files = [str(f) for f in Glob("shaders/*.glsl") if str(f) not in gl_include_files]
+    env_pt_denoiser.Depends(
+        [f + ".gen.h" for f in glsl_files],
+        gl_include_files
+        + [
+            "#GardenCore/rendering/gi_stack/shaders/ray_scene_inc.glsl",
+            "#GardenCore/rendering/gi_stack/shaders/ray_scene_hw_inc.glsl",
+            "#GardenCore/rendering/gi_stack/shaders/sharc_cache_inc.glsl",
+            "#servers/rendering/renderer_rd/shaders/oct_inc.glsl",
+            "#glsl_builders.py",
+        ],
+    )
     for glsl_file in glsl_files:
         env_pt_denoiser.RD_GLSL(glsl_file)
 

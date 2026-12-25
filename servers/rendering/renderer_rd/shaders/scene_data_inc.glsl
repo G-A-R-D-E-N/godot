@@ -16,6 +16,8 @@
 #define SCENE_DATA_FLAGS_USE_THIN_CASTER_PCSS (1 << 10)
 #define SCENE_DATA_FLAGS_USE_AMBIENT_SKY_SH (1 << 11)
 #define SCENE_DATA_FLAGS_IN_REFLECTION_PROBE (1 << 12)
+#define SCENE_DATA_FLAGS_PT_GBUFFER (1 << 13)
+#define SCENE_DATA_FLAGS_PT_UNIFIED_DIRECT (1 << 14)
 
 struct SceneData {
 	mat4 projection_matrix;

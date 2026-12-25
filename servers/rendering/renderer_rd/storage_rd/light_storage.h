@@ -721,6 +721,31 @@ public:
 #endif
 	}
 
+#ifdef MODULE_GARDENCORE_ENABLED
+	_FORCE_INLINE_ float light_get_direct_clearance(RID p_light) const {
+		const Light *light = light_owner.get_or_null(p_light);
+		ERR_FAIL_NULL_V(light, 0.0);
+		return light->direct.clearance;
+	}
+
+	_FORCE_INLINE_ uint32_t light_get_direct_shells(RID p_light, RID *r_instances, int32_t *r_surfaces, uint32_t p_max) const {
+		const Light *light = light_owner.get_or_null(p_light);
+		ERR_FAIL_NULL_V(light, 0);
+		const uint32_t n = MIN(light->direct.shell_count, p_max);
+		for (uint32_t i = 0; i < n; i++) {
+			r_instances[i] = light->direct.shell_instance[i];
+			r_surfaces[i] = light->direct.shell_surface[i];
+		}
+		return n;
+	}
+
+	_FORCE_INLINE_ bool light_is_direct_owned(RID p_light) const {
+		const Light *light = light_owner.get_or_null(p_light);
+		ERR_FAIL_NULL_V(light, false);
+		return light->direct.owned;
+	}
+#endif
+
 	virtual bool light_get_reverse_cull_face_mode(RID p_light) const override {
 		const Light *light = light_owner.get_or_null(p_light);
 		ERR_FAIL_NULL_V(light, false);

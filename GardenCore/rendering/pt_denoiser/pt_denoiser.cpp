@@ -574,7 +574,24 @@ void PtDenoiser::release() {
 }
 
 void PtDenoiser::register_project_settings() {
+	GLOBAL_DEF("rendering/global_illumination/path_tracing/enabled", false);
+	GLOBAL_DEF("rendering/global_illumination/path_tracing/unified_direct", false);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/global_illumination/path_tracing/bounces", PROPERTY_HINT_RANGE, "1,6,1"), 3);
+	GLOBAL_DEF("rendering/global_illumination/path_tracing/restir_pt", true);
+	GLOBAL_DEF("rendering/global_illumination/path_tracing/sharc", true);
+	GLOBAL_DEF("rendering/global_illumination/path_tracing/composite_fallback", true);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/global_illumination/path_tracing/denoiser_backend", PROPERTY_HINT_ENUM, "Native,NRD,DLSS-RR"), 0);
+}
+
+const char *PtDenoiser::get_backend_name(Backend p_backend) {
+	switch (p_backend) {
+		case BACKEND_EXTERNAL_NRD:
+			return "NRD";
+		case BACKEND_EXTERNAL_DLSS_RR:
+			return "DLSS-RR";
+		default:
+			return "Native";
+	}
 }
 
 PtDenoiser::Backend PtDenoiser::resolve_configured_backend() {
