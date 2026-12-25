@@ -2952,7 +2952,7 @@
 			[b]Note:[/b] Only supported in the Forward+ rendering method, with [member rendering/anti_aliasing/quality/use_taa] or [member Viewport.use_taa].
 		</member>
 		<member name="rendering/anti_aliasing/quality/taa_spread_memory" type="float" setter="" getter="" default="0.0">
-			How slowly temporal anti-aliasing forgets the usual brightness spread around a pixel. With [code]0.9[/code], things thinner than a pixel, such as twigs and wires, stay in the picture when single frames miss them. Can leave short trails behind moving objects. Only used with [member rendering/anti_aliasing/quality/taa_use_exposure]. [code]0.0[/code] remembers nothing.
+			How slowly temporal anti-aliasing forgets the usual brightness spread around a pixel. With [code]0.9[/code], things thinner than a pixel, such as twigs and wires, stay in the picture when single frames miss them. No pixel remembers a larger spread than the average brightness around it at that moment, so lamps do not leave streaks in the dark next to them, and bright wires in front of something dark gain less than dark ones in front of the sky. Can leave short trails behind moving objects. Only used with [member rendering/anti_aliasing/quality/taa_use_exposure]. [code]0.0[/code] remembers nothing.
 		</member>
 		<member name="rendering/anti_aliasing/quality/taa_store_at_once" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], temporal antialiasing writes its result to the picture and to the history in one step instead of two copies. The result is the same. Only used while [member rendering/anti_aliasing/quality/taa_keep_one_history] is in effect. Can be changed at run-time.
