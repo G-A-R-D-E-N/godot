@@ -31,10 +31,12 @@
 #include "taa.h"
 
 #include "core/config/project_settings.h"
+#include "servers/rendering/renderer_compositor.h"
 #include "servers/rendering/renderer_rd/effects/copy_effects.h"
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
+#include "servers/rendering/rendering_server_globals.h"
 
 using namespace RendererRD;
 
@@ -94,9 +96,14 @@ void TAA::resolve(RID p_frame, RID p_temp, RID p_depth, RID p_velocity, RID p_pr
 	push_constant.exposure_scale = p_exposure_scale;
 	push_constant.nearest_motion = GLOBAL_GET_CACHED(bool, "rendering/anti_aliasing/quality/taa_nearest_motion") ? 1 : 0;
 	push_constant.spread_memory = p_exposure_scale > 0.0f ? CLAMP(GLOBAL_GET_CACHED(float, "rendering/anti_aliasing/quality/taa_spread_memory"), 0.0f, 0.98f) : 0.0f;
+	if (p_rounding_step > 0) {
+		push_constant.spread_memory = Math::pow(push_constant.spread_memory, p_new_share * 16.0f);
+	}
 	push_constant.step_ratio = p_step_ratio;
 	push_constant.new_share = p_new_share;
 	push_constant.rounding_step = p_rounding_step;
+	const float travel = GLOBAL_GET_CACHED(float, "rendering/anti_aliasing/quality/taa_memory_travel_pixels");
+	push_constant.share_per_pixel = travel > 0.0f ? 1.0f / travel : 0.0f;
 
 	RD::ComputeListID compute_list = RD::get_singleton()->compute_list_begin();
 	RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, rejected ? (garden ? garden_rejected_pipeline : rejected_pipeline) : (garden ? garden_pipeline : pipeline));
@@ -174,7 +181,7 @@ bool TAA::_can_write_to_blur_texture(const Ref<RenderSceneBuffersRD> &p_render_b
 	return blur.format == p_format && (blur.usage_bits & RD::TEXTURE_USAGE_STORAGE_BIT) && int(blur.width) == size.x && int(blur.height) == size.y;
 }
 
-void TAA::process(Ref<RenderSceneBuffersRD> p_render_buffers, RD::DataFormat p_format, float p_z_near, float p_z_far, bool p_garden, bool p_reset, bool p_rejected_history, const RID *p_reactivity, RID p_average_luminance, float p_exposure_scale, float p_time_step) {
+void TAA::process(Ref<RenderSceneBuffersRD> p_render_buffers, RD::DataFormat p_format, float p_z_near, float p_z_far, bool p_garden, bool p_reset, bool p_rejected_history, const RID *p_reactivity, RID p_average_luminance, float p_exposure_scale) {
 	CopyEffects *copy_effects = CopyEffects::get_singleton();
 
 	uint32_t view_count = p_render_buffers->get_view_count();
@@ -217,12 +224,16 @@ void TAA::process(Ref<RenderSceneBuffersRD> p_render_buffers, RD::DataFormat p_f
 		flip = false;
 	}
 	const bool resolves = !just_allocated && !p_reset;
-	const bool evens_motion = GLOBAL_GET_CACHED(bool, "rendering/anti_aliasing/quality/taa_even_motion") && resolves && p_time_step > 0.0f && kept.time_step > 0.0f;
-	const float step_ratio = evens_motion ? CLAMP(p_time_step / kept.time_step, 0.05f, 20.0f) : 1.0f;
-	kept.time_step = p_time_step;
+	const double time = RSG::rasterizer->get_unscaled_time();
+	const float time_step = float(time - kept.time);
+	const bool evens_motion = GLOBAL_GET_CACHED(bool, "rendering/anti_aliasing/quality/taa_even_motion") && resolves && time_step > 0.0f && kept.time_step > 0.0f;
+	const float step_ratio = evens_motion ? CLAMP(time_step / kept.time_step, 0.05f, 20.0f) : 1.0f;
+	kept.time = time;
+	kept.time_step = resolves ? time_step : 0.0f;
+	kept.remembered = resolves ? MIN(kept.remembered + 1, 64u) : 0;
 	const float memory_step = GLOBAL_GET_CACHED(float, "rendering/anti_aliasing/quality/taa_memory_msec") * 0.001f;
-	const bool remembers_by_time = memory_step > 0.0f && p_time_step > 0.0f;
-	const float new_share = remembers_by_time ? CLAMP(p_time_step / memory_step, 1.0f / 64.0f, 1.0f / 16.0f) : 1.0f / 16.0f;
+	const bool remembers_by_time = memory_step > 0.0f;
+	const float new_share = remembers_by_time ? MAX(CLAMP(time_step / memory_step, 1.0f / 64.0f, 1.0f / 16.0f), 1.0f / (1.0f + float(kept.remembered))) : 1.0f / 16.0f;
 	kept.rounding_step = remembers_by_time ? kept.rounding_step % 64 + 1 : 0;
 	const bool keeps_one = _can_write_to_blur_texture(p_render_buffers, p_format);
 	const bool stores_at_once = keeps_one && p_format == RD::DATA_FORMAT_R16G16B16A16_SFLOAT && GLOBAL_GET_CACHED(bool, "rendering/anti_aliasing/quality/taa_store_at_once");

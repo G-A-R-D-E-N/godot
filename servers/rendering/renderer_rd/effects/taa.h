@@ -46,7 +46,7 @@ public:
 	TAA();
 	~TAA();
 
-	void process(Ref<RenderSceneBuffersRD> p_render_buffers, RD::DataFormat p_format, float p_z_near, float p_z_far, bool p_garden, bool p_reset, bool p_rejected_history, const RID *p_reactivity = nullptr, RID p_average_luminance = RID(), float p_exposure_scale = 0.0f, float p_time_step = 0.0f);
+	void process(Ref<RenderSceneBuffersRD> p_render_buffers, RD::DataFormat p_format, float p_z_near, float p_z_far, bool p_garden, bool p_reset, bool p_rejected_history, const RID *p_reactivity = nullptr, RID p_average_luminance = RID(), float p_exposure_scale = 0.0f);
 	void begin_frame(const Ref<RenderSceneBuffersRD> &p_render_buffers);
 	static RID rejected_history_texture(Ref<RenderSceneBuffersRD> p_render_buffers, uint32_t p_view);
 
@@ -62,7 +62,8 @@ private:
 		float step_ratio;
 		float new_share;
 		uint32_t rounding_step;
-		float unused[2];
+		float share_per_pixel;
+		float unused;
 	};
 
 	TaaResolveShaderRD taa_shader;
@@ -77,8 +78,10 @@ private:
 	struct History {
 		bool flip = false;
 		bool swaps_motion = false;
+		double time = 0.0;
 		float time_step = 0.0f;
 		uint32_t rounding_step = 0;
+		uint32_t remembered = 0;
 	};
 	HashMap<ObjectID, History> histories;
 

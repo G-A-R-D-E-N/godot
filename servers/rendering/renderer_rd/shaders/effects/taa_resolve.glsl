@@ -64,7 +64,6 @@ void main() {
 #define FLT_MAX 32767.0
 #define RPC_9 0.11111111111
 #define RPC_16 0.0625
-#define RPC_64 0.015625
 
 #define DISOCCLUSION_SCALE 0.01 // Scale the weight of this pixel calculated as (change in velocity - threshold) * scale.
 
@@ -98,7 +97,8 @@ layout(push_constant, std430) uniform Params {
 	float step_ratio;
 	float new_share;
 	uint rounding_step;
-	vec2 unused;
+	float share_per_pixel;
+	float unused;
 }
 params;
 
@@ -174,7 +174,7 @@ vec3 expand(vec3 sdr) {
 
 vec3 round_by_chance(vec3 color, vec2 pos) {
 	float chance = fract(52.9829189 * fract(dot(pos + 5.588238 * float(params.rounding_step), vec2(0.06711056, 0.00583715))));
-	vec3 smallest_step = exp2(floor(log2(max(color, vec3(6.2e-5)))) - 10.0);
+	vec3 smallest_step = uintBitsToFloat((floatBitsToUint(max(color, vec3(6.2e-5))) & 0x7F800000u) - (10u << 23u));
 	return min(floor(color / smallest_step + chance) * smallest_step, vec3(65504.0));
 }
 
@@ -510,7 +510,8 @@ vec3 temporal_antialiasing(uvec2 pos_group_top_left, uvec2 pos_group, uvec2 pos_
 	float reactive = (isnan(reactive_raw) || isinf(reactive_raw)) ? 1.0 : clamp(reactive_raw, 0.0, 1.0);
 
 	// Compute blend factor
-	float blend_factor = params.new_share;
+	float new_share = max(params.new_share, min(RPC_16, length(velocity * params.resolution) * params.share_per_pixel));
+	float blend_factor = new_share;
 	{
 		// If re-projected UV is out of screen, converge to current color immediately.
 		float factor_screen = in_screen ? 0.0 : 1.0;
@@ -542,7 +543,7 @@ vec3 temporal_antialiasing(uvec2 pos_group_top_left, uvec2 pos_group, uvec2 pos_
 		diff = mix(diff, 1.0, reactive);
 		blend_factor = mix(0.0, blend_factor, diff);
 		if (params.exposure_scale > 0.0) {
-			blend_factor = max(blend_factor, RPC_64);
+			blend_factor = max(blend_factor, new_share * 0.25);
 		}
 
 		float water_react_raw = textureLod(water_reactivity, uv, 0.0).r;

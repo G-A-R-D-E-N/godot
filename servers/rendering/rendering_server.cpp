@@ -4007,6 +4007,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/anti_aliasing/quality/taa_spread_memory", PROPERTY_HINT_RANGE, "0,0.98,0.01"), 0.0);
 	GLOBAL_DEF("rendering/anti_aliasing/quality/taa_use_exposure", false);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/anti_aliasing/quality/taa_memory_msec", PROPERTY_HINT_RANGE, "0,250,1,suffix:ms"), 0.0);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/anti_aliasing/quality/taa_memory_travel_pixels", PROPERTY_HINT_RANGE, "0,16,0.25,suffix:px"), 1.0);
 	GLOBAL_DEF("rendering/anti_aliasing/quality/history_reset_serial", 0);
 	GLOBAL_DEF("rendering/anti_aliasing/cas/enabled", false);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/anti_aliasing/cas/sharpness", PROPERTY_HINT_RANGE, "0,1,0.01"), 0.0);
