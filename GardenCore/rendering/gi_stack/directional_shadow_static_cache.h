@@ -521,6 +521,8 @@ struct DirectionalShadowTileStore {
 	static constexpr uint32_t LEAST_SLOTS = TILES;
 	static constexpr int SLOTS_PER_ROW = SIDE * 2;
 	static constexpr uint32_t FRAMES_UNTIL_USE = 300;
+	static constexpr uint32_t FRAMES_UNTIL_SMALLER = 1200;
+	static constexpr uint32_t LEAST_SLOTS_LEFT = 128;
 
 	struct Copies {
 		LocalVector<Rect2i> from;
@@ -602,12 +604,13 @@ struct DirectionalShadowTileStore {
 	}
 
 	uint32_t get_smaller_slot_count() {
-		roomy_frames = slot_count > LEAST_SLOTS && get_used_slots() <= slot_count / 4 ? roomy_frames + 1 : 0;
-		if (roomy_frames <= FRAMES_UNTIL_USE) {
+		const uint32_t smaller = MAX(slot_count / 2, LEAST_SLOTS_LEFT);
+		roomy_frames = smaller < slot_count && get_used_slots() <= smaller - smaller / 8 ? roomy_frames + 1 : 0;
+		if (roomy_frames <= FRAMES_UNTIL_SMALLER) {
 			return slot_count;
 		}
 		roomy_frames = 0;
-		return get_slot_count_for(get_used_slots() * 2);
+		return smaller;
 	}
 
 	void move_together(uint32_t p_slots, Copies &r_moves) {

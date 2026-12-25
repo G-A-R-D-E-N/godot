@@ -1219,14 +1219,24 @@ TEST_CASE("[ShadowCache] The store of covered tiles always gives back the still 
 	CHECK(times_smaller > 20);
 	store.clear();
 	store.add_slots(most_slots);
-	for (uint32_t i = 0; i < Store::FRAMES_UNTIL_USE; i++) {
-		CHECK(store.get_smaller_slot_count() == most_slots);
+	store.free_slots.resize(most_slots - 112);
+	int too_early = 0;
+	for (uint32_t i = 0; i < Store::FRAMES_UNTIL_SMALLER; i++) {
+		too_early += store.get_smaller_slot_count() != most_slots ? 1 : 0;
 	}
-	CHECK(store.get_smaller_slot_count() == Store::LEAST_SLOTS);
-	store.free_slots.resize(most_slots / 2);
-	for (uint32_t i = 0; i < Store::FRAMES_UNTIL_USE * 2; i++) {
-		CHECK(store.get_smaller_slot_count() == most_slots);
+	CHECK(too_early == 0);
+	CHECK(store.get_smaller_slot_count() == most_slots / 2);
+	store.free_slots.resize(most_slots - 113);
+	for (uint32_t i = 0; i < Store::FRAMES_UNTIL_SMALLER * 2; i++) {
+		too_early += store.get_smaller_slot_count() != most_slots ? 1 : 0;
 	}
+	CHECK(too_early == 0);
+	store.clear();
+	store.add_slots(Store::LEAST_SLOTS_LEFT);
+	for (uint32_t i = 0; i < Store::FRAMES_UNTIL_SMALLER * 2; i++) {
+		too_early += store.get_smaller_slot_count() != Store::LEAST_SLOTS_LEFT ? 1 : 0;
+	}
+	CHECK(too_early == 0);
 }
 
 } // namespace TestDirectionalShadowStaticCache
