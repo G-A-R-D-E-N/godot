@@ -9,7 +9,7 @@ layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 layout(push_constant, std430) uniform Params {
 	ivec2 screen_size;
 	uint row_groups;
-	uint first_tile;
+	uint pad;
 }
 params;
 
@@ -35,7 +35,7 @@ groups;
 const int TILE_SIZE = 8;
 
 void main() {
-	ivec2 tile = ivec2(gl_GlobalInvocationID.xy) + ivec2(params.first_tile & 0xFFFF, params.first_tile >> 16);
+	ivec2 tile = ivec2(gl_GlobalInvocationID.xy);
 	ivec2 from = tile * TILE_SIZE;
 	if (any(greaterThanEqual(from, params.screen_size))) {
 		return;

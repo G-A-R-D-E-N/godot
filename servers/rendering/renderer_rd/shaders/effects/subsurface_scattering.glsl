@@ -101,10 +101,6 @@ layout(push_constant, std430) uniform Params {
 	float unit_uv_x;
 	float unit_uv_y;
 	uint frame;
-
-	ivec2 region_from;
-	ivec2 region_to;
-
 	bool add_specular;
 	uint pad[3];
 }
@@ -150,22 +146,10 @@ vec3 sss_sanitize_rgb(vec3 p_v) {
 	return mix(clamp(p_v, vec3(0.0), vec3(65000.0)), vec3(0.0), bad);
 }
 
-bool is_outside_region(vec2 p_uv) {
-	vec2 at = p_uv * vec2(params.screen_size);
-	bvec2 before = lessThan(at, vec2(params.region_from + 1));
-	bvec2 after = greaterThan(at, vec2(params.region_to - 1));
-	bvec2 starts_inside = greaterThan(params.region_from, ivec2(0));
-	bvec2 ends_inside = lessThan(params.region_to, params.screen_size);
-	return (before.x && starts_inside.x) || (before.y && starts_inside.y) || (after.x && ends_inside.x) || (after.y && ends_inside.y);
-}
-
 void do_filter_radius(inout vec3 color_accum, inout vec3 divisor, vec2 uv, vec2 px_step, vec3 inv_two_sigma2_log2e, float growth, float log_growth, int taps, float jitter, vec2 gather_shift) {
 	float x = RADIUS_START_PX * exp(log_growth * jitter);
 	for (int i = 0; i < taps; i++, x *= growth) {
 		vec2 at = uv + x * px_step;
-		if (is_outside_region(at)) {
-			break;
-		}
 
 		vec4 footprint = textureGather(source_image, at + gather_shift, 3);
 		if (any(lessThan(abs(params.vertical ? footprint.xw : footprint.zw), vec2(0.001)))) {
@@ -198,9 +182,6 @@ void write_color(ivec2 p_pixel, vec4 p_color) {
 void do_filter(inout vec3 color_accum, inout vec3 divisor, vec2 uv, vec2 step, bool p_skin) {
 	for (int i = 1; i < kernel_size; i++) {
 		vec2 offset = uv + kernel[i].y * step;
-		if (is_outside_region(offset)) {
-			break;
-		}
 		vec4 color = texture(source_image, offset);
 
 		if (abs(color.a) < 0.001) {
@@ -233,10 +214,10 @@ void main() {
 	uint tile = tiles.data[tile_index];
 	ivec2 ssC = ivec2(tile & 0xFFFF, tile >> 16) * 8 + ivec2(gl_LocalInvocationID.xy);
 #else
-	ivec2 ssC = params.region_from + ivec2(gl_GlobalInvocationID.xy);
+	ivec2 ssC = ivec2(gl_GlobalInvocationID.xy);
 #endif
 
-	if (any(greaterThanEqual(ssC, params.region_to))) {
+	if (any(greaterThanEqual(ssC, params.screen_size))) {
 		return;
 	}
 
