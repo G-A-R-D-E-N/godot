@@ -4296,7 +4296,7 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 		cull_data.occlusion_buffer = RendererSceneOcclusionCull::get_singleton()->buffer_get_ptr(p_viewport);
 		cull_data.camera_matrix = &p_camera_data->main_projection;
 		const int last_depth_hides = GLOBAL_GET_CACHED(int, "rendering/occlusion/last_depth_hides");
-		if (last_depth_hides != 0 && render_reflection_probe == nullptr && p_render_buffers.is_valid() && RendererSceneSeenDepth::shared.prepare(p_render_buffers->get_instance_id(), p_camera_data->main_transform, p_camera_data->main_projection, RSG::rasterizer->get_frame_number(), OS::get_singleton()->get_ticks_usec())) {
+		if (last_depth_hides != 0 && render_reflection_probe == nullptr && p_render_buffers.is_valid() && RendererSceneSeenDepth::shared.prepare(p_render_buffers->get_instance_id(), p_camera_data->main_transform, p_camera_data->main_projection, RSG::rasterizer->get_frame_number(), OS::get_singleton()->get_ticks_usec(), (last_depth_hides & RendererSceneSeenDepth::KIND_EDGES) != 0)) {
 			cull_data.last_depth_types = ((last_depth_hides & RendererSceneSeenDepth::KIND_OBJECTS) ? (uint32_t(RSE::INSTANCE_GEOMETRY_MASK) & ~(1u << RSE::INSTANCE_PARTICLES)) | (1u << RSE::INSTANCE_DECAL) : 0u) | ((last_depth_hides & RendererSceneSeenDepth::KIND_LAMPS) ? 1u << RSE::INSTANCE_LIGHT : 0u);
 		}
 		cull_data.visibility_viewport_mask = scenario->viewport_visibility_masks.has(p_viewport) ? scenario->viewport_visibility_masks[p_viewport] : 0;

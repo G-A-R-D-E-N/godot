@@ -83,7 +83,57 @@ void RendererSceneSeenDepth::fill(const View &p_view, const Range *p_ranges) {
 	}
 }
 
-bool RendererSceneSeenDepth::prepare(ObjectID p_render_buffers, const Transform3D &p_transform, const Projection &p_projection, uint64_t p_picture, uint64_t p_usec) {
+void RendererSceneSeenDepth::_find_openings(const Vector2 p_corners[4], const Vector3 &p_step, float p_widest) {
+	const float width = float(view.size.x);
+	const float height = float(view.size.y);
+	const float step_x = scale_x * float(view_x.dot(p_step));
+	const float step_y = scale_y * float(view_y.dot(p_step));
+	const float step_ahead = -float(view_z.dot(p_step));
+	const float inwards[4] = { step_x + offset_x * step_ahead, (width - offset_x) * step_ahead - step_x, step_y + offset_y * step_ahead, (height - offset_y) * step_ahead - step_y };
+	drift = float(p_step.length()) * MAX(Math::abs(scale_x), Math::abs(scale_y)) * (1.0f + p_widest);
+	for (int side = 0; side < 4; side++) {
+		Opening opening;
+		opening.beside = MAX(0.0f, -inwards[side]);
+		const int axis = side >> 1;
+		const float edge = (side & 1) ? (axis == 0 ? width : height) : 0.0f;
+		for (int i = 0; i < 4; i++) {
+			const Vector2 &a = p_corners[i];
+			const Vector2 &b = p_corners[(i + 1) & 3];
+			const float beyond_a = (side & 1) ? float(a[axis]) - edge : -float(a[axis]);
+			const float beyond_b = (side & 1) ? float(b[axis]) - edge : -float(b[axis]);
+			const float across_a = float(a[1 - axis]);
+			if (beyond_a > MAX_TURNED_PIXELS) {
+				opening.from = MIN(opening.from, across_a);
+				opening.to = MAX(opening.to, across_a);
+			}
+			if ((beyond_a > MAX_TURNED_PIXELS) != (beyond_b > MAX_TURNED_PIXELS)) {
+				const float across = across_a + (float(b[1 - axis]) - across_a) * (MAX_TURNED_PIXELS - beyond_a) / (beyond_b - beyond_a);
+				opening.from = MIN(opening.from, across);
+				opening.to = MAX(opening.to, across);
+			}
+		}
+		openings[side] = opening;
+	}
+}
+
+bool RendererSceneSeenDepth::_shows_more(float p_min_x, float p_min_y, float p_max_x, float p_max_y, float p_ahead) const {
+	const float beyond[4] = { -p_min_x, p_max_x - float(view.size.x), -p_min_y, p_max_y - float(view.size.y) };
+	const float drifted = drift / p_ahead;
+	for (int side = 0; side < 4; side++) {
+		if (!(beyond[side] > 0.0f)) {
+			continue;
+		}
+		const Opening &opening = openings[side];
+		const float from = side < 2 ? p_min_y : p_min_x;
+		const float to = side < 2 ? p_max_y : p_max_x;
+		if (opening.beside > MAX_TURNED_PIXELS * p_ahead || (opening.from <= to + drifted && opening.to >= from - drifted)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+bool RendererSceneSeenDepth::prepare(ObjectID p_render_buffers, const Transform3D &p_transform, const Projection &p_projection, uint64_t p_picture, uint64_t p_usec, bool p_follows_edges) {
 	ready = false;
 	if (view.render_buffers.is_null() || view.render_buffers != p_render_buffers || p_picture < view.picture || p_picture - view.picture > MAX_PICTURES_OLD || p_projection.is_orthogonal()) {
 		return false;
@@ -96,6 +146,8 @@ bool RendererSceneSeenDepth::prepare(ObjectID p_render_buffers, const Transform3
 	const Transform3D to_view = Transform3D(view.transform.basis.transposed(), Vector3()) * Transform3D(p_transform.basis, Vector3());
 	turned = moved > 0.0f;
 	float shifted = 0.0f;
+	float widest = 0.0f;
+	Vector2 corners[4];
 	for (int i = 0; i < 4; i++) {
 		const Vector2 corner((i & 1) ? 1.0 : -1.0, (i & 2) ? 1.0 : -1.0);
 		const Vector3 now((corner.x + p_projection.columns[2][0]) / p_projection.columns[0][0], (corner.y + p_projection.columns[2][1]) / p_projection.columns[1][1], -1.0);
@@ -105,8 +157,14 @@ bool RendererSceneSeenDepth::prepare(ObjectID p_render_buffers, const Transform3
 		}
 		const float x = scale_x * float(then.x / -then.z) + offset_x;
 		const float y = scale_y * float(then.y / -then.z) + offset_y;
+		corners[i ^ (i >> 1)] = Vector2(x, y);
+		widest = MAX(widest, float(MAX(Math::abs(then.x), Math::abs(then.y)) / -then.z));
 		shifted = MAX(shifted, MAX(Math::abs(x - 0.5f * float(corner.x + 1.0) * view.size.x), Math::abs(y - 0.5f * float(1.0 - corner.y) * view.size.y)));
 		turned = turned || x < -MAX_TURNED_PIXELS || y < -MAX_TURNED_PIXELS || x > view.size.x + MAX_TURNED_PIXELS || y > view.size.y + MAX_TURNED_PIXELS;
+	}
+	follows_edges = p_follows_edges;
+	if (follows_edges) {
+		_find_openings(corners, p_transform.origin - view.transform.origin, widest);
 	}
 	slack = 0.05f + MAX_SPEED * seconds_old;
 	nearest_allowed = (moved + NEAR_THINGS_SPEED * seconds_old) * MAX(Math::abs(scale_x), Math::abs(scale_y)) / margin;
@@ -133,6 +191,7 @@ bool RendererSceneSeenDepth::hides(const real_t p_bounds[6]) const {
 	float min_y = FLT_MAX;
 	float max_x = -FLT_MAX;
 	float max_y = -FLT_MAX;
+	float least_ahead = FLT_MAX;
 	for (int i = 0; i < 8; i++) {
 		const float x = (i & 1) ? high[0] : low[0];
 		const float y = (i & 2) ? high[1] : low[1];
@@ -141,6 +200,7 @@ bool RendererSceneSeenDepth::hides(const real_t p_bounds[6]) const {
 		if (ahead < 0.05f) {
 			return false;
 		}
+		least_ahead = MIN(least_ahead, ahead);
 		const float pixel_x = scale_x * (float(view_x.x) * x + float(view_x.y) * y + float(view_x.z) * z) / ahead + offset_x;
 		const float pixel_y = scale_y * (float(view_y.x) * x + float(view_y.y) * y + float(view_y.z) * z) / ahead + offset_y;
 		min_x = MIN(min_x, pixel_x);
@@ -153,7 +213,7 @@ bool RendererSceneSeenDepth::hides(const real_t p_bounds[6]) const {
 	if (!(max_x > 0.0f && max_y > 0.0f && min_x < width && min_y < height)) {
 		return false;
 	}
-	if (turned && (min_x < 0.0f || min_y < 0.0f || max_x > width || max_y > height)) {
+	if (turned && (follows_edges ? _shows_more(min_x, min_y, max_x, max_y, least_ahead) : (min_x < 0.0f || min_y < 0.0f || max_x > width || max_y > height))) {
 		return false;
 	}
 
