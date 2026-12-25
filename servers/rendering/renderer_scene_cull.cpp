@@ -871,6 +871,14 @@ void RendererSceneCull::instance_set_base(RID p_instance, RID p_base) {
 	_instance_queue_update(instance, true, true);
 }
 
+template <typename InstanceT>
+static void forget_static_shadow_left_long_ago(InstanceT *p_instance) {
+	constexpr uint64_t LONG_AGO_MSEC = 2000;
+	if (!p_instance->indexer_id.is_valid() && GLOBAL_GET_CACHED(bool, "rendering/lights_and_shadows/directional_shadow/hidden_casters_leave_once") && OS::get_singleton()->get_ticks_msec() > p_instance->left_static_shadow_msec + LONG_AGO_MSEC) {
+		p_instance->parked_static_shadow = StaticShadowState();
+	}
+}
+
 void RendererSceneCull::instance_set_scenario(RID p_instance, RID p_scenario) {
 	Instance *instance = instance_owner.get_or_null(p_instance);
 	ERR_FAIL_NULL(instance);
@@ -887,8 +895,8 @@ void RendererSceneCull::instance_set_scenario(RID p_instance, RID p_scenario) {
 			instance->known_until_frame = RSG::rasterizer->get_frame_number() + 2;
 			_unpair_instance(instance);
 		}
-		if (leaves_once) {
-			instance->parked_static_shadow = StaticShadowState();
+		if (leaves_once && instance->visible) {
+			instance->left_static_shadow_msec = OS::get_singleton()->get_ticks_msec();
 		}
 
 		switch (instance->base_type) {
@@ -958,6 +966,9 @@ void RendererSceneCull::instance_set_scenario(RID p_instance, RID p_scenario) {
 		ERR_FAIL_NULL(scenario);
 
 		instance->scenario = scenario;
+		if (instance->visible) {
+			forget_static_shadow_left_long_ago(instance);
+		}
 
 		scenario->instances.add(&instance->scenario_item);
 
@@ -1238,6 +1249,9 @@ void RendererSceneCull::instance_set_visible(RID p_instance, bool p_visible) {
 	}
 
 	instance->visible = p_visible;
+	if (p_visible) {
+		forget_static_shadow_left_long_ago(instance);
+	}
 	bump_static_shadow_on_visibility<Instance, InstanceData>(instance);
 
 	if (p_visible) {
@@ -1247,7 +1261,7 @@ void RendererSceneCull::instance_set_visible(RID p_instance, bool p_visible) {
 	} else if (instance->indexer_id.is_valid()) {
 		_unpair_instance(instance);
 		if (GLOBAL_GET_CACHED(bool, "rendering/lights_and_shadows/directional_shadow/hidden_casters_leave_once")) {
-			instance->parked_static_shadow = StaticShadowState();
+			instance->left_static_shadow_msec = OS::get_singleton()->get_ticks_msec();
 		}
 	}
 

@@ -523,6 +523,7 @@ public:
 		uint64_t static_shadow_last_mutated_frame = 0;
 		bool moved_in_scenario = false;
 		StaticShadowState parked_static_shadow;
+		uint64_t left_static_shadow_msec = 0;
 		_FORCE_INLINE_ const StaticShadowState &static_shadow_state() const { return array_index >= 0 ? scenario->instance_data[array_index].static_shadow : parked_static_shadow; }
 
 		InstanceUniforms instance_uniforms;

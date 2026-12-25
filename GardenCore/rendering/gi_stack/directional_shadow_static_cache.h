@@ -992,8 +992,11 @@ static constexpr uint64_t STATIC_SHADOW_SETTLE_FRAMES = 120;
 inline uint64_t static_shadow_settle_frames = STATIC_SHADOW_SETTLE_FRAMES;
 
 inline uint64_t static_shadow_settle_frames_for(int p_msec, uint64_t p_frame_usec, uint64_t p_last_frames) {
-	if (p_msec <= 0 || p_frame_usec == 0) {
+	if (p_msec <= 0) {
 		return STATIC_SHADOW_SETTLE_FRAMES;
+	}
+	if (p_frame_usec == 0) {
+		return p_last_frames;
 	}
 	return MAX(STATIC_SHADOW_SETTLE_FRAMES, MAX(uint64_t(p_msec) * 1000 / p_frame_usec, p_last_frames - p_last_frames / 64));
 }

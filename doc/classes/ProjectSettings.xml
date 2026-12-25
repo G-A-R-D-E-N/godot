@@ -3797,7 +3797,7 @@
 			If [code]true[/code], directional shadows fade out by the distance to the camera instead of the depth in view direction. The place where the shadow ends then stays the same while the camera turns.
 		</member>
 		<member name="rendering/lights_and_shadows/directional_shadow/hidden_casters_leave_once" type="bool" setter="" getter="" default="false">
-			If [code]true[/code], a shadow caster is taken out of the cached directional shadow once, when it is hidden or leaves the scene. Freeing a hidden one later does not redraw its part of the shadow a second time, and bringing it back only adds it.
+			If [code]true[/code], a shadow caster is taken out of the cached directional shadow once, when it is hidden or leaves the scene. Freeing a hidden one later does not redraw its part of the shadow a second time, and bringing it back after more than two seconds only adds it.
 		</member>
 		<member name="rendering/lights_and_shadows/directional_shadow/keep_covered_tiles_only" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], the kept directional shadow has no second map of the full size. The map in use holds it, and only the parts that moving objects cover are kept aside until the objects are gone. This saves video memory: with a directional shadow size of 8192 and 16 bits, 32 MB for up to 64 parts take the place of 128 MB. The space for the parts grows when it is too small. If other lights or viewports draw into the same shadow map, the second map is made after all.

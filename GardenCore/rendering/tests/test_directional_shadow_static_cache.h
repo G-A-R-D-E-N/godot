@@ -285,6 +285,7 @@ TEST_CASE("[ShadowCache] Settled dynamic caster promotes back to static and re-d
 	CHECK(static_shadow_settle_frames_for(2000, 16667, STATIC_SHADOW_SETTLE_FRAMES) == STATIC_SHADOW_SETTLE_FRAMES);
 	CHECK(static_shadow_settle_frames_for(2000, 2000, STATIC_SHADOW_SETTLE_FRAMES) == 1000);
 	CHECK(static_shadow_settle_frames_for(2000, 14250, 1000) == 985);
+	CHECK(static_shadow_settle_frames_for(2000, 0, 1000) == 1000);
 	static_shadow_settle_frames = 300;
 	CHECK_FALSE(try_promote_settled_dynamic_shadow_caster<FakeInstanceData, FakeGeom>(scenario.instance_data[0], RSE::INSTANCE_MESH, &scenario, 500 + 299, true));
 	static_shadow_settle_frames = STATIC_SHADOW_SETTLE_FRAMES;
