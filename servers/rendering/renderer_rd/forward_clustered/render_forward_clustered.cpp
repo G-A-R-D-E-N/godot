@@ -698,11 +698,7 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 				if (!pipeline_rd.is_valid()) {
 					if (pipeline_specialization.out_of_lamp_reach && !pipeline_key.ubershader) {
 						pipeline_specialization.out_of_lamp_reach = false;
-						pipeline_key.shader_specialization = pipeline_specialization;
-						if (shader->pipeline_hash_map.was_requested(pipeline_key.hash())) {
-							continue;
-						}
-						pipeline_specialization.out_of_lamp_reach = true;
+						continue;
 					}
 					if (p_params->leave_out_unready && pipeline_key.ubershader) {
 						shader->pipeline_hash_map.move_pipeline_to_front(pipeline_hash);

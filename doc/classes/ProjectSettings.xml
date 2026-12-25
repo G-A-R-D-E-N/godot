@@ -4000,7 +4000,7 @@
 		</member>
 		<member name="rendering/limits/forward_renderer/lamp_code_only_in_reach" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], objects that no omni, spot or area light of the picture can reach are drawn with a smaller program without the code for these lights. The bounds of the object are compared with the bounds of each light, with one meter to spare. Until the smaller program is compiled, the object is drawn with the usual one. The picture stays the same, but up to twice as many programs are compiled.
-			Vertices that a shader moves more than one meter out of the bounds of their object can lose the light of a lamp there.
+			Particles and indirect multimeshes always keep the usual program, because they can leave their bounds. Everything else that is drawn more than one meter outside of the bounds of its object can lose the light of a lamp there, for example vertices moved by a shader or multimesh instances written on the GPU. The same is true for a custom [code]light()[/code] function that ignores [code]ATTENUATION[/code].
 		</member>
 		<member name="rendering/limits/forward_renderer/leave_out_unready_sky" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], the pipelines of a sky are compiled on other threads and the picture is drawn without the sky until they are ready, instead of stopping for them. This happens only until the first sky was drawn and while [method RenderingServer.set_new_instances_budget] is set to more than [code]0[/code], that is while a loading screen covers the view. Until the sky can be drawn, [method RenderingServer.count_instances_waiting_for_pipelines] returns at least [code]1[/code].

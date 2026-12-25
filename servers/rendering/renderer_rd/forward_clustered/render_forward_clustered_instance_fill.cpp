@@ -275,12 +275,9 @@ void RenderForwardClustered::_list_lamp_bounds(const RenderDataRD *p_render_data
 bool RenderForwardClustered::_is_out_of_lamp_reach(GeometryInstanceForwardClustered *p_instance) const {
 	if (p_instance->lamp_bounds_version != lamp_bounds_version) {
 		p_instance->lamp_bounds_version = lamp_bounds_version;
-		p_instance->out_of_lamp_reach = true;
-		for (const AABB &bounds : lamp_bounds) {
-			if (bounds.intersects_inclusive(p_instance->transformed_aabb)) {
-				p_instance->out_of_lamp_reach = false;
-				break;
-			}
+		p_instance->out_of_lamp_reach = !(p_instance->base_flags & (INSTANCE_DATA_FLAG_PARTICLES | INSTANCE_DATA_FLAG_MULTIMESH_INDIRECT));
+		for (uint32_t i = 0; i < lamp_bounds.size() && p_instance->out_of_lamp_reach; i++) {
+			p_instance->out_of_lamp_reach = !lamp_bounds[i].intersects_inclusive(p_instance->transformed_aabb);
 		}
 	}
 	return p_instance->out_of_lamp_reach;
