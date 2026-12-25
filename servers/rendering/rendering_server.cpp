@@ -4131,7 +4131,6 @@ void RenderingServer::init() {
 	GLOBAL_DEF("rendering/occlusion/visbuf_resolve_lamp_tiles", false);
 	GLOBAL_DEF("rendering/occlusion/visbuf_resolve_lamps_last", false);
 	GLOBAL_DEF_RST("rendering/occlusion/visbuf_resolve_read_material_late", false);
-	GLOBAL_DEF_RST("rendering/occlusion/visbuf_resolve_unpack_late", false);
 	GLOBAL_DEF("rendering/occlusion/visbuf_resolve_variants", false);
 	GLOBAL_DEF("rendering/occlusion/visbuf_resolve_variants_know_all", false);
 	GLOBAL_DEF("rendering/occlusion/visbuf_skip_covered_pixels", false);

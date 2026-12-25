@@ -575,42 +575,6 @@ vec3 shade_pbr_surface(ShadedSurface p, vec2 p_frag_coord) {
 	return light * resolve_frame.camera_pos_exposure.w;
 }
 
-#ifdef UNPACK_CORNERS_LATE
-#define Corner PackedVertex
-#define load_corner_vertex(m_place, m_meshlet) vgeo_load_vertex(resident_vertices.vertices, m_place, m_meshlet)
-
-vec3 corner_position(Corner p_corner, MeshletDesc p_meshlet) {
-	return vgeo_unpack_position(p_corner, p_meshlet);
-}
-
-vec3 corner_normal(Corner p_corner) {
-	return vgeo_oct_decode_unit(vgeo_unpack_oct(p_corner.normal_tangent));
-}
-
-vec3 corner_tangent(Corner p_corner) {
-	vec3 normal;
-	vec3 tangent;
-	vgeo_unpack_frame(p_corner.normal_tangent, vgeo_unpack_tangent_angle(p_corner), normal, tangent);
-	return tangent;
-}
-
-float corner_tangent_sign(Corner p_corner) {
-	return vgeo_unpack_tangent_sign(p_corner);
-}
-
-vec2 corner_uv(Corner p_corner, MeshletDesc p_meshlet) {
-	return vgeo_unpack_uv(p_corner, p_meshlet);
-}
-#else
-#define Corner ResidentVertex
-#define load_corner_vertex(m_place, m_meshlet) vgeo_unpack_vertex(vgeo_load_vertex(resident_vertices.vertices, m_place, m_meshlet), m_meshlet)
-#define corner_position(m_corner, m_meshlet) (m_corner).position
-#define corner_normal(m_corner) (m_corner).normal
-#define corner_tangent(m_corner) (m_corner).tangent
-#define corner_tangent_sign(m_corner) (m_corner).tangent_sign
-#define corner_uv(m_corner, m_meshlet) (m_corner).uv
-#endif
-
 shared vec4 s_nrm[VGEO_VISBUF_TILE_SIZE][VGEO_VISBUF_TILE_SIZE];
 shared uint s_lit[VGEO_VISBUF_TILE_SIZE][VGEO_VISBUF_TILE_SIZE];
 shared uint s_near_lamp;
@@ -794,9 +758,9 @@ void main() {
 	vec4 glow = vec4(0.0, 0.0, 0.0, own_surface.glow.z);
 	bool covered = false;
 	VisbufPlacement placement;
-	Corner v0;
-	Corner v1;
-	Corner v2;
+	ResidentVertex v0;
+	ResidentVertex v1;
+	ResidentVertex v2;
 	vec3 wp0;
 	vec3 wp1;
 	vec3 wp2;
@@ -810,13 +774,13 @@ void main() {
 		uint corner0 = vgeo_find_vertex(packed_triangles.packed_bytes, m, vgeo_load_corner(packed_triangles.packed_bytes, m, tri_id, 0u));
 		uint corner1 = vgeo_find_vertex(packed_triangles.packed_bytes, m, vgeo_load_corner(packed_triangles.packed_bytes, m, tri_id, 1u));
 		uint corner2 = vgeo_find_vertex(packed_triangles.packed_bytes, m, vgeo_load_corner(packed_triangles.packed_bytes, m, tri_id, 2u));
-		v0 = load_corner_vertex(corner0, m);
-		v1 = load_corner_vertex(corner1, m);
-		v2 = load_corner_vertex(corner2, m);
+		v0 = vgeo_unpack_vertex(vgeo_load_vertex(resident_vertices.vertices, corner0, m), m);
+		v1 = vgeo_unpack_vertex(vgeo_load_vertex(resident_vertices.vertices, corner1, m), m);
+		v2 = vgeo_unpack_vertex(vgeo_load_vertex(resident_vertices.vertices, corner2, m), m);
 
-		wp0 = vgeo_place(placement, corner_position(v0, m));
-		wp1 = vgeo_place(placement, corner_position(v1, m));
-		wp2 = vgeo_place(placement, corner_position(v2, m));
+		wp0 = vgeo_place(placement, v0.position);
+		wp1 = vgeo_place(placement, v1.position);
+		wp2 = vgeo_place(placement, v2.position);
 		float depth_off = float(material_table.materials[mat_idx].flags >> 24u) * 0.0001;
 		if (depth_off > 0.0) {
 			wp0 = mix(wp0, resolve_frame.camera_pos_exposure.xyz, depth_off);
@@ -839,11 +803,8 @@ void main() {
 			VisbufBarycentrics bc = vgeo_compute_barycentrics(c0, c1, c2, pixel_ndc, resolve_frame.viewport_params.zw);
 			if (bc.valid) {
 				vec2 uv_scale = material_table.materials[mat_idx].uv_scale_offset.xy;
-				vec2 uv0 = corner_uv(v0, m);
-				vec2 uv1 = corner_uv(v1, m);
-				vec2 uv2 = corner_uv(v2, m);
-				vec2 duv_dx = uv0 * bc.dbary_dx.x + uv1 * bc.dbary_dx.y + uv2 * bc.dbary_dx.z;
-				vec2 duv_dy = uv0 * bc.dbary_dy.x + uv1 * bc.dbary_dy.y + uv2 * bc.dbary_dy.z;
+				vec2 duv_dx = v0.uv * bc.dbary_dx.x + v1.uv * bc.dbary_dx.y + v2.uv * bc.dbary_dx.z;
+				vec2 duv_dy = v0.uv * bc.dbary_dy.x + v1.uv * bc.dbary_dy.y + v2.uv * bc.dbary_dy.z;
 				ask_for_texture_size(material_table.materials[mat_idx].feedback_index, pixel, duv_dx * uv_scale, duv_dy * uv_scale);
 			}
 		}
@@ -883,9 +844,9 @@ void main() {
 			bool non_uniform = (abs(c0_sq - c1_sq) + abs(c0_sq - c2_sq)) > (c0_sq * 1e-3);
 			mat3 nrm_mat = (non_uniform && abs(m3_det) > 1e-12) ? transpose(inverse(m3)) : m3;
 			float inv_scale = 1.0 / max(vgeo_get_scale(placement), 1e-4);
-			vec3 ln0 = corner_normal(v0);
-			vec3 ln1 = corner_normal(v1);
-			vec3 ln2 = corner_normal(v2);
+			vec3 ln0 = v0.normal;
+			vec3 ln1 = v1.normal;
+			vec3 ln2 = v2.normal;
 			world_normal = normalize(nrm_mat * (ln0 * bc.bary.x + ln1 * bc.bary.y + ln2 * bc.bary.z));
 			bool seen_from_behind = double_sided && dot(cross(wp2 - wp0, wp1 - wp0), resolve_frame.camera_pos_exposure.xyz - wp0) < 0.0;
 			if (seen_from_behind) {
@@ -896,9 +857,9 @@ void main() {
 			vec3 dnrm_dy = m3 * (ln0 * bc.dbary_dy.x + ln1 * bc.dbary_dy.y + ln2 * bc.dbary_dy.z);
 			normal_var = clamp((dot(dnrm_dx, dnrm_dx) + dot(dnrm_dy, dnrm_dy)) * (inv_scale * inv_scale), 0.0, 1.0);
 
-			vec2 uv0 = corner_uv(v0, m);
-			vec2 uv1 = corner_uv(v1, m);
-			vec2 uv2 = corner_uv(v2, m);
+			vec2 uv0 = v0.uv;
+			vec2 uv1 = v1.uv;
+			vec2 uv2 = v2.uv;
 			vec2 uv = uv0 * bc.bary.x + uv1 * bc.bary.y + uv2 * bc.bary.z;
 			vec2 duv_dx = uv0 * bc.dbary_dx.x + uv1 * bc.dbary_dx.y + uv2 * bc.dbary_dx.z;
 			vec2 duv_dy = uv0 * bc.dbary_dy.x + uv1 * bc.dbary_dy.y + uv2 * bc.dbary_dy.z;
@@ -961,8 +922,8 @@ void main() {
 			}
 
 			if ((mat_flags & 2u) != 0u && mat.normal_tex_index < uint(VGEO_MAX_TEXTURES)) {
-				float sign_w = corner_tangent_sign(v0);
-				vec3 world_tan = m3 * (corner_tangent(v0) * bc.bary.x + corner_tangent(v1) * bc.bary.y + corner_tangent(v2) * bc.bary.z);
+				float sign_w = v0.tangent_sign;
+				vec3 world_tan = m3 * (v0.tangent * bc.bary.x + v1.tangent * bc.bary.y + v2.tangent * bc.bary.z);
 				world_tan -= world_normal * dot(world_normal, world_tan);
 				if (dot(world_tan, world_tan) > 1e-10) {
 					vec3 T = normalize(world_tan);

@@ -4248,10 +4248,6 @@
 			If [code]true[/code], the step that shades the clusters of virtual geometry reads each value of a material where it is used instead of holding the whole material for the length of the step. The picture stays the same. When few kinds of light are in view, the step needs fewer registers.
 			This setting is only read at startup.
 		</member>
-		<member name="rendering/occlusion/visbuf_resolve_unpack_late" type="bool" setter="" getter="" default="false">
-			If [code]true[/code], the step that shades the clusters of virtual geometry keeps the corners of a triangle packed until a pixel needs their normals, tangents and texture coordinates. The picture stays the same. Covered pixels cost less if [member rendering/occlusion/visbuf_skip_covered_textures] is on.
-			This setting is only read at startup.
-		</member>
 		<member name="rendering/occlusion/visbuf_resolve_variants" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], the pass that lights the mesh clusters uses a pipeline made for the features that the current frame needs, such as decals, reflection probes or wet surfaces, instead of testing them for every pixel. Each pipeline is compiled in the background when its combination of features is first seen. The general pipeline is used until then, so no frame waits. The picture is the same. Only available in the Forward+ renderer.
 		</member>
