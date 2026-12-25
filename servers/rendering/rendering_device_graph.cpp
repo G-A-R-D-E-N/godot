@@ -403,6 +403,7 @@ RenderingDeviceGraph::RaytracingListInstruction *RenderingDeviceGraph::_allocate
 void RenderingDeviceGraph::_add_command_to_graph(ResourceTracker **p_resource_trackers, ResourceUsage *p_resource_usages, uint32_t p_resource_count, int32_t p_command_index, RecordedCommand *r_command) {
 	// Assign the next stages derived from the stages the command requires first.
 	r_command->next_stages = r_command->self_stages;
+	const bool shares_transitions = readers_share_transitions && r_command->type != RecordedCommand::TYPE_DRIVER_CALLBACK;
 
 	if (command_label_index >= 0) {
 		// If a label is active, tag the command with the label.
@@ -665,6 +666,13 @@ void RenderingDeviceGraph::_add_command_to_graph(ResourceTracker **p_resource_tr
 			}
 		}
 
+		if (!only_reads) {
+			resource_tracker->write_access = new_usage_access;
+		} else if (readers_share_transitions && resource_tracker->texture_driver_id.id == 0 && resource_tracker->write_command_or_list_index >= 0) {
+			r_command->memory_barrier.src_access = r_command->memory_barrier.src_access | resource_tracker->write_access;
+			r_command->memory_barrier.dst_access = r_command->memory_barrier.dst_access | new_usage_access;
+		}
+
 		// Always update the access of the tracker according to the latest usage.
 		resource_tracker->usage_access = new_usage_access;
 		resource_tracker->usage_stages = r_command->self_stages;
@@ -685,7 +693,7 @@ void RenderingDeviceGraph::_add_command_to_graph(ResourceTracker **p_resource_tr
 			resource_tracker->usage = new_resource_usage;
 		}
 
-		const bool only_transition = readers_share_transitions && only_reads && write_usage;
+		const bool only_transition = shares_transitions && only_reads && write_usage;
 		bool write_usage_has_partial_coverage = !different_usage && _check_command_partial_coverage(resource_tracker, p_command_index);
 		if (search_tracker->write_command_or_list_index >= 0) {
 			if (search_tracker->write_command_list_enabled) {
@@ -702,7 +710,7 @@ void RenderingDeviceGraph::_add_command_to_graph(ResourceTracker **p_resource_tr
 							_check_discardable_attachment_dependency(search_tracker, write_list_node.command_index, p_command_index);
 
 							// Command is dependent on this command. Add this command to the adjacency list of the write command.
-							_add_adjacent_command(write_list_node.command_index, p_command_index, r_command, !write_usage && write_list_node.only_transition);
+							_add_adjacent_command(write_list_node.command_index, p_command_index, r_command, shares_transitions && !write_usage && write_list_node.only_transition);
 
 							if (resource_has_parent && write_usage && search_tracker_rect.encloses(write_list_node.subresources) && !write_usage_has_partial_coverage) {
 								// Eliminate redundant writes from the list.
@@ -728,7 +736,7 @@ void RenderingDeviceGraph::_add_command_to_graph(ResourceTracker **p_resource_tr
 					ERR_FAIL_MSG("Command can't have itself as a dependency.");
 				} else {
 					_check_discardable_attachment_dependency(search_tracker, search_tracker->write_command_or_list_index, p_command_index);
-					_add_adjacent_command(search_tracker->write_command_or_list_index, p_command_index, r_command, !write_usage && search_tracker->write_is_only_transition);
+					_add_adjacent_command(search_tracker->write_command_or_list_index, p_command_index, r_command, shares_transitions && !write_usage && search_tracker->write_is_only_transition);
 				}
 			}
 		}
