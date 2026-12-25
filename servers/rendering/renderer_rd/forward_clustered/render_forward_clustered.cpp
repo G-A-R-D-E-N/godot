@@ -1084,6 +1084,11 @@ bool RenderForwardClustered::_is_left_out(const GeometryInstanceSurfaceDataCache
 	return false;
 }
 
+static uint8_t get_blended_edge_fade(float p_width_px, float p_smallest_px) {
+	constexpr float FADE_PART = 0.5f;
+	return uint8_t(CLAMP((p_width_px / p_smallest_px - 1.0f) / FADE_PART, 0.0f, 1.0f) * 255.0f);
+}
+
 void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, const RenderDataRD *p_render_data, PassMode p_pass_mode, bool p_using_sdfgi, bool p_using_opaque_gi, bool p_using_motion_pass, bool p_append, ShadowFade p_shadow_fade) {
 	RendererRD::MeshStorage *mesh_storage = RendererRD::MeshStorage::get_singleton();
 	uint64_t frame = RSG::rasterizer->get_frame_number();
@@ -1192,6 +1197,8 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 			}
 		}
 	};
+	const float smallest_edges_px = visbuf_live && !cam_orthogonal ? GLOBAL_GET_CACHED(float, "rendering/limits/forward_renderer/blended_edges_smallest_px") : 0.0f;
+	const float px_per_meter = smallest_edges_px > 0.0f ? float(p_render_data->render_buffers->get_internal_size().height) * 0.5f * Math::abs(scene_data->cam_projection.columns[1][1]) : 0.0f;
 	FillPart whole;
 	const auto add_surface = [&](FillPart *p_part, RenderListType p_list, GeometryInstanceSurfaceDataCache *p_surface) {
 		(p_part ? p_part->surfaces[p_list] : render_list[p_list].elements).push_back(p_surface);
@@ -1356,6 +1363,18 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 						fill.primitives += primitives;
 						cluster_primitives += primitives;
 					}
+					surf = surf->next;
+					continue;
+				}
+			}
+
+			if (p_pass_mode == PASS_MODE_COLOR && surf->edge_size > 0.0f) {
+				surf->edge_fade = 255;
+				if (px_per_meter > 0.0f && inst->visbuf_placements.count > 0) {
+					const float distance = MAX(float(inst->transformed_aabb.distance_to(scene_data->main_cam_transform.origin)), 0.01f);
+					surf->edge_fade = get_blended_edge_fade(surf->edge_size * inst->visbuf_placements.largest_scale * px_per_meter / distance, smallest_edges_px);
+				}
+				if (surf->edge_fade == 0) {
 					surf = surf->next;
 					continue;
 				}
@@ -6236,6 +6255,9 @@ void RenderForwardClustered::_geometry_instance_add_surface_with_material(Geomet
 	sdcache->surface = mesh_storage->mesh_get_surface(p_mesh, p_surface);
 	sdcache->primitive = mesh_storage->mesh_surface_get_primitive(sdcache->surface);
 	sdcache->surface_index = p_surface;
+	if (p_material->shader_data->is_blended_edge && (flags & GeometryInstanceSurfaceDataCache::FLAG_PASS_ALPHA) && !(flags & (GeometryInstanceSurfaceDataCache::FLAG_PASS_DEPTH | GeometryInstanceSurfaceDataCache::FLAG_PASS_OPAQUE))) {
+		sdcache->edge_size = mesh_storage->mesh_get_aabb(p_mesh).get_longest_axis_size();
+	}
 
 	//shadow
 	sdcache->shader_shadow = material_shadow->shader_data;

@@ -3929,6 +3929,12 @@
 		<member name="rendering/limits/forward_renderer/add_objects_when_pipelines_ready" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], a new mesh, multimesh or particle instance is added to the scene once all of its pipelines have been compiled in the background. Instances whose pipelines are already available are added in the same frame. A specialized shader variant that is drawn for the first time is compiled in the background as well, and the ubershader is used until it is ready. If [code]false[/code], the renderer waits for a missing pipeline or shader variant the first time it is drawn.
 		</member>
+		<member name="rendering/limits/forward_renderer/blended_edges_shaders" type="String" setter="" getter="" default="&quot;&quot;">
+			The file names, without path and extension and separated by commas, of the shaders that draw blended edges around a solid mesh, such as dirt or grass around its foot. Only surfaces with these shaders are left out by [member rendering/limits/forward_renderer/blended_edges_smallest_px].
+		</member>
+		<member name="rendering/limits/forward_renderer/blended_edges_smallest_px" type="float" setter="" getter="" default="0.0">
+			If greater than [code]0.0[/code], blended edges (see [member rendering/limits/forward_renderer/blended_edges_shaders]) are not drawn once their mesh is smaller than this size on screen, in pixels, and fade out between one and a half times that size and the size. For a multimesh, the largest copy at the nearest point of the bounds counts. Only affects meshes that also have surfaces drawn with virtual geometry, so that their solid part stays.
+		</member>
 		<member name="rendering/limits/forward_renderer/encode_draws_without_materials" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], [member rendering/limits/forward_renderer/encode_lists_on_worker] also records draws that have no material uniform set.
 			[b]Note:[/b] Only used by the Forward+ renderer.

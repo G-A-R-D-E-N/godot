@@ -4038,6 +4038,8 @@ void RenderingServer::init() {
 	GLOBAL_DEF("rendering/occlusion_culling/prepare_on_workers", false);
 	GLOBAL_DEF("rendering/occlusion_culling/unified_hiz_for_indirect_draws", true);
 	GLOBAL_DEF("rendering/limits/forward_renderer/merge_draws_across_depth", false);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/limits/forward_renderer/blended_edges_smallest_px", PROPERTY_HINT_RANGE, "0,256,0.5,or_greater,suffix:px"), 0.0);
+	GLOBAL_DEF_RST("rendering/limits/forward_renderer/blended_edges_shaders", "");
 	GLOBAL_DEF("rendering/limits/forward_renderer/instance_data_on_worker", false);
 	GLOBAL_DEF("rendering/limits/forward_renderer/fill_lists_on_workers", false);
 	GLOBAL_DEF_RST("rendering/limits/forward_renderer/fit_instance_buffers", false);

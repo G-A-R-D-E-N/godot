@@ -340,6 +340,10 @@ void RenderForwardClustered::_fill_instance_data(RenderListType p_render_list, i
 		} else {
 			SceneState::InstanceData instance_data;
 			_store_instance_data(surface, material_feedback_index, bounds, instance_data);
+			if (p_render_list == RENDER_LIST_ALPHA && surface->edge_fade < 255) {
+				const uint32_t fade = (instance_data.flags >> INSTANCE_DATA_FLAGS_FADE_SHIFT) * surface->edge_fade / 255;
+				instance_data.flags = (instance_data.flags & ~INSTANCE_DATA_FLAGS_FADE_MASK) | (fade << INSTANCE_DATA_FLAGS_FADE_SHIFT);
+			}
 			gpu_ptr[i] = instance_data;
 		}
 

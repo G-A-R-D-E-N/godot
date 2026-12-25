@@ -864,6 +864,8 @@ private:
 		bool in_cluster_list = false;
 		bool drawn_with_skin = false;
 		bool ready_with_skin = false;
+		uint8_t edge_fade = 255;
+		float edge_size = 0.0f;
 		uint32_t kept_bin = UINT32_MAX;
 		uint8_t surface_format_hash = 0;
 		uint32_t color_pass_inclusion_mask = 0;
