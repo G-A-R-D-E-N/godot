@@ -1494,6 +1494,7 @@ void SkyRD::update_radiance_buffers(Ref<RenderSceneBuffersRD> p_render_buffers, 
 		if (shader_data->uses_quarter_res && roughness_layers >= 3) {
 			ready &= _order_pipeline(shader_data, SKY_VERSION_OCTMAP_QUARTER_RES, sky->reflection.layers[0].mipmaps[2].framebuffer);
 		}
+		radiance_left_out = !ready;
 		if (!ready) {
 			_set_sky_left_out();
 			return;
@@ -1742,7 +1743,7 @@ void SkyRD::draw_sky(RD::DrawListID p_draw_list, Ref<RenderSceneBuffersRD> p_ren
 			return;
 		}
 	}
-	sky_was_drawn |= background == RSE::ENV_BG_SKY;
+	sky_was_drawn |= background == RSE::ENV_BG_SKY && !radiance_left_out;
 
 	PipelineCacheRD *pipeline = &shader_data->pipelines[version];
 
