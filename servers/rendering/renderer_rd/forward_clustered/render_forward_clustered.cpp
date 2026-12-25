@@ -4566,6 +4566,7 @@ struct SunTileCount {
 static SunTileCount sun_tile_count;
 
 uint64_t RenderForwardClustered::_get_shadow_caster_tiles(const PagedArray<RenderGeometryInstance *> &p_casters, const Projection &p_camera, const Transform3D &p_to_light) const {
+	RendererRD::MeshStorage *mesh_storage = RendererRD::MeshStorage::get_singleton();
 	uint64_t tiles = 0;
 	for (uint64_t i = 0; i < p_casters.size() && tiles != DirectionalShadowLiveTiles::ALL; i++) {
 		const GeometryInstanceForwardClustered *inst = static_cast<const GeometryInstanceForwardClustered *>(p_casters[i]);
@@ -4589,7 +4590,11 @@ uint64_t RenderForwardClustered::_get_shadow_caster_tiles(const PagedArray<Rende
 				reach = DirectionalShadowLiveTiles::VERTEX_REACH;
 			}
 		}
-		const uint64_t own_tiles = DirectionalShadowLiveTiles::get_box_tiles(p_camera, p_to_light, inst->transformed_aabb.grow(reach), margin);
+		AABB box = inst->transformed_aabb;
+		if (inst->data->base_type == RSE::INSTANCE_MULTIMESH) {
+			box.merge_with(inst->transform.xform(mesh_storage->multimesh_get_aabb(inst->data->base)));
+		}
+		const uint64_t own_tiles = DirectionalShadowLiveTiles::get_box_tiles(p_camera, p_to_light, box.grow(reach), margin);
 		tiles |= own_tiles;
 		sun_tile_count.zones[sun_tile_count.zone].casters++;
 		sun_tile_count.zones[sun_tile_count.zone].moved_by_shader += margin > 0.25;
