@@ -1220,9 +1220,13 @@ Error RenderingDevice::_insert_staging_block(StagingBuffers &p_staging_buffers) 
 
 int RenderingDevice::_get_next_staging_block(const StagingBuffers &p_staging_buffers) const {
 	int free_block = -1;
+	int older_block = -1;
 	for (int i = 0; p_staging_buffers.prefers_card && i < p_staging_buffers.blocks.size(); i++) {
 		const StagingBufferBlock &block = p_staging_buffers.blocks[i];
 		if (block.frame_used + frames.size() > frames_drawn) {
+			if (older_block < 0 && block.frame_used != frames_drawn) {
+				older_block = i;
+			}
 			continue;
 		}
 		if (block.on_card) {
@@ -1230,7 +1234,10 @@ int RenderingDevice::_get_next_staging_block(const StagingBuffers &p_staging_buf
 		}
 		free_block = free_block < 0 ? i : free_block;
 	}
-	return free_block >= 0 ? free_block : (p_staging_buffers.current + 1) % p_staging_buffers.blocks.size();
+	if (free_block >= 0) {
+		return free_block;
+	}
+	return older_block >= 0 ? older_block : (p_staging_buffers.current + 1) % p_staging_buffers.blocks.size();
 }
 
 Error RenderingDevice::_staging_buffer_allocate(StagingBuffers &p_staging_buffers, uint32_t p_amount, uint32_t p_required_align, uint32_t &r_alloc_offset, uint32_t &r_alloc_size, StagingRequiredAction &r_required_action, bool p_can_segment) {
@@ -1348,7 +1355,7 @@ void RenderingDevice::_staging_buffer_execute_required_action(StagingBuffers &p_
 				// Clear all blocks but the ones from this frame.
 				int block_idx = (i + p_staging_buffers.current) % p_staging_buffers.blocks.size();
 				if (p_staging_buffers.blocks[block_idx].frame_used == frames_drawn) {
-					break; // Ok, we reached something from this frame, abort.
+					continue;
 				}
 
 				p_staging_buffers.blocks.write[block_idx].frame_used = 0;
