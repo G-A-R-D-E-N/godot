@@ -98,7 +98,9 @@ layout(push_constant, std430) uniform Params {
 	float new_share;
 	uint rounding_step;
 	float share_per_pixel;
-	float unused;
+	float spread_loss_per_pixel;
+	float time_ratio;
+	float pad[3];
 }
 params;
 
@@ -343,7 +345,7 @@ vec3 clip_aabb(vec3 aabb_min, vec3 aabb_max, vec3 p, vec3 q) {
 }
 
 // Clip history to the neighbourhood of the current sample
-vec3 clip_history_3x3(uvec2 group_pos, vec3 color_history, vec2 velocity_closest, float remembered_spread) {
+vec3 clip_history_3x3(uvec2 group_pos, vec3 color_history, vec2 velocity_closest, float remembered_spread, float spread_share) {
 	// Sample a 3x3 neighbourhood
 	vec3 s1 = load_color(group_pos + kOffsets3x3[0]);
 	vec3 s2 = load_color(group_pos + kOffsets3x3[1]);
@@ -361,7 +363,7 @@ vec3 clip_history_3x3(uvec2 group_pos, vec3 color_history, vec2 velocity_closest
 	// Use variance clipping as described in https://developer.download.nvidia.com/gameworks/events/GDC2016/msalvi_temporal_supersampling.pdf
 	float box_size = mix(0.0f, params.variance_dynamic, smoothstep(0.02f, 0.0f, length(velocity_closest)));
 	vec3 spread = sqrt(abs(color_avg2 - (color_avg * color_avg)));
-	spread_out = mix(dot(spread, vec3(0.299, 0.587, 0.114)), remembered_spread, params.spread_memory);
+	spread_out = mix(dot(spread, vec3(0.299, 0.587, 0.114)) * spread_share, remembered_spread, params.spread_memory);
 	vec3 dev = (params.spread_memory > 0.0 ? max(spread, vec3(min(spread_out, dot(color_avg, vec3(0.299, 0.587, 0.114))))) : spread) * box_size;
 	vec3 color_min = color_avg - dev;
 	vec3 color_max = color_avg + dev;
@@ -483,9 +485,17 @@ vec3 temporal_antialiasing(uvec2 pos_group_top_left, uvec2 pos_group, uvec2 pos_
 	float factor_disocclusion = get_factor_disocclusion(uv_reprojected, velocity_own);
 #endif
 	float remembered_spread = 0.0;
+	float spread_share = 1.0;
 	if (params.spread_memory > 0.0 && in_screen) {
-		float kept = texelFetch(tex_history, clamp_reprojected_coord(uv_reprojected), 0).a;
-		remembered_spread = (1.0 / clamp(kept, 0.5, 1.0) - 1.0) * (1.0 - factor_disocclusion);
+		ivec2 last_pos = clamp_reprojected_coord(uv_reprojected);
+		float slip = length((imageLoad(last_velocity_buffer, last_pos).xy * params.time_ratio - velocity_own) * params.resolution);
+		slip = max(slip - 0.25 * length(velocity_own * params.resolution), length((velocity_closest - velocity_own) * params.resolution));
+		spread_share = 1.0 - smoothstep(0.25, 1.0, slip * params.spread_loss_per_pixel);
+		if (isnan(spread_share)) {
+			spread_share = 0.0;
+		}
+		float kept = texelFetch(tex_history, last_pos, 0).a;
+		remembered_spread = (1.0 / clamp(kept, 0.5, 1.0) - 1.0) * (1.0 - factor_disocclusion) * spread_share;
 		remembered_spread *= 1.0 - smoothstep(0.5, 2.0, length((velocity - velocity_own) * params.resolution));
 #ifdef GARDEN_TAA
 		remembered_spread *= 1.0 - mask;
@@ -504,7 +514,7 @@ vec3 temporal_antialiasing(uvec2 pos_group_top_left, uvec2 pos_group, uvec2 pos_
 #endif
 
 	// Clip history to the neighbourhood of the current sample (fixes a lot of the ghosting).
-	color_history = clip_history_3x3(pos_group, color_history, velocity_closest, remembered_spread);
+	color_history = clip_history_3x3(pos_group, color_history, velocity_closest, remembered_spread, spread_share);
 
 	float reactive_raw = texelFetch(reactive_buffer, ivec2(pos_screen), 0).r;
 	float reactive = (isnan(reactive_raw) || isinf(reactive_raw)) ? 1.0 : clamp(reactive_raw, 0.0, 1.0);

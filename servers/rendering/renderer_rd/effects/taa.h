@@ -63,7 +63,9 @@ private:
 		float new_share;
 		uint32_t rounding_step;
 		float share_per_pixel;
-		float unused;
+		float spread_loss_per_pixel;
+		float time_ratio;
+		float pad[3];
 	};
 
 	TaaResolveShaderRD taa_shader;
@@ -88,7 +90,7 @@ private:
 	void _store(RID p_resolved, RID p_picture, RID p_history, Size2i p_size);
 	static bool _can_swap_motion(const Ref<RenderSceneBuffersRD> &p_render_buffers);
 	static bool _can_write_to_blur_texture(const Ref<RenderSceneBuffersRD> &p_render_buffers, RD::DataFormat p_format);
-	void resolve(RID p_frame, RID p_temp, RID p_depth, RID p_velocity, RID p_prev_velocity, RID p_history, RID p_reactive, Size2 p_resolution, float p_z_near, float p_z_far, bool p_garden, RID p_rejected, RID p_reactivity, RID p_average_luminance, float p_exposure_scale, float p_step_ratio, float p_new_share, uint32_t p_rounding_step);
+	void resolve(RID p_frame, RID p_temp, RID p_depth, RID p_velocity, RID p_prev_velocity, RID p_history, RID p_reactive, Size2 p_resolution, float p_z_near, float p_z_far, bool p_garden, RID p_rejected, RID p_reactivity, RID p_average_luminance, float p_exposure_scale, float p_step_ratio, float p_time_ratio, float p_new_share, uint32_t p_rounding_step);
 };
 
 } // namespace RendererRD
