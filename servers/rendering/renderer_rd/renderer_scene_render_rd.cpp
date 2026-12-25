@@ -950,7 +950,7 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 			local_exposure_quality.spatial_sigma = GLOBAL_GET_CACHED(float, "rendering/environment/local_exposure/spatial_sigma");
 			local_exposure_quality.range_sigma = GLOBAL_GET_CACHED(float, "rendering/environment/local_exposure/range_sigma");
 			const float local_exposure_seconds = GLOBAL_GET_CACHED(float, "rendering/environment/local_exposure/temporal_seconds");
-			local_exposure_quality.reset_history = rb->get_history_reset();
+			local_exposure_quality.reset_history = rb->get_history_reset() || rb->get_history_cut();
 			local_exposure_quality.frame = RSG::rasterizer->get_frame_number();
 			local_exposure_frame_median = GLOBAL_GET_CACHED(uint32_t, "rendering/environment/local_exposure/pivot_source") == 1;
 			local_exposure_method = MIN(GLOBAL_GET_CACHED(uint32_t, "rendering/environment/local_exposure/method"), 1u);

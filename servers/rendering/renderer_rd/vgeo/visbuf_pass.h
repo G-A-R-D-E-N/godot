@@ -214,6 +214,7 @@ public:
 	struct OwnLightInputs {
 		OwnLightUBO numbers = {};
 		uint32_t output_flags = 0;
+		uint32_t known_effects = 0;
 		LocalVector<RD::Uniform> uniforms;
 	};
 
@@ -402,7 +403,22 @@ private:
 	static constexpr uint32_t RESOLVE_VARIANT_SWITCHES = OWN_LIGHT_DECALS | OWN_LIGHT_PROBES | OWN_LIGHT_NORMALS_ONLY | OWN_LIGHT_BOUNCE | OWN_LIGHT_WEATHER | OWN_LIGHT_SCREEN_MIRROR | OWN_LIGHT_BOUNCE_SOURCE | OWN_LIGHT_MIRROR_SOURCE | OWN_LIGHT_MIRROR_INPUTS | OWN_LIGHT_SKIP_COVERED_TEXTURES | RESOLVE_DEBUG_VIEW_BITS;
 	struct ResolveVariantKey {
 		RID shader;
+		uint32_t known_switches = 0;
 		uint32_t switches = 0;
+		bool knows_numbers = false;
+		uint32_t shader_choices = 0;
+		uint32_t effects = 0;
+		uint32_t light_facts = 0;
+
+		uint32_t hash() const {
+			uint32_t h = hash_murmur3_one_32(known_switches);
+			h = hash_murmur3_one_32(switches, h);
+			h = hash_murmur3_one_32(knows_numbers, h);
+			h = hash_murmur3_one_32(shader_choices, h);
+			h = hash_murmur3_one_32(effects, h);
+			h = hash_murmur3_one_32(light_facts, h);
+			return hash_fmix32(h);
+		}
 	};
 	PipelineHashMapRD<ResolveVariantKey, VisbufPass, void (VisbufPass::*)(ResolveVariantKey)> material_resolve_variants;
 

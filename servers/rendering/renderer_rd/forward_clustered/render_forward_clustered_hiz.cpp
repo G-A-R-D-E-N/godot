@@ -451,6 +451,7 @@ void RenderForwardClustered::_fill_own_light_inputs(const RenderDataRD *p_render
 	numbers.cluster_type_size = ubo.cluster_type_size;
 	numbers.max_cluster_element_count_div_32 = ubo.max_cluster_element_count_div_32;
 	numbers.ss_effects_flags = ubo.ss_effects_flags;
+	r_inputs.known_effects = SCREEN_SPACE_EFFECTS_FLAGS_HORIZON_GEOMETRIC | SCREEN_SPACE_EFFECTS_FLAGS_LIGHTING_SOURCES | SCREEN_SPACE_EFFECTS_FLAGS_REFLECT_PROBES | SCREEN_SPACE_EFFECTS_FLAGS_RESOLVE_SSR | SCREEN_SPACE_EFFECTS_FLAGS_STOCHASTIC_SSR | SCREEN_SPACE_EFFECTS_FLAGS_UNIFIED_LOOKUP | SCREEN_SPACE_EFFECTS_FLAGS_USE_BENT_NORMALS | SCREEN_SPACE_EFFECTS_FLAGS_USE_SSCS;
 	numbers.shading_flags = ubo.shading_flags;
 	numbers.shader_choices = choices.packed_0;
 	numbers.ssao_light_affect = ubo.ssao_light_affect;
