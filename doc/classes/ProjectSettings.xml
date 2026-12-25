@@ -3974,6 +3974,10 @@
 			If [code]true[/code], the draw commands of the lists that [member rendering/limits/forward_renderer/prepare_lists_on_worker] prepares are also recorded by worker threads. The picture is the same in both cases.
 			[b]Note:[/b] Only used by the Forward+ renderer.
 		</member>
+		<member name="rendering/limits/forward_renderer/fewer_waits_around_lighting" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the graphics card waits less often between the steps around the lighting of opaque surfaces. The motion of the camera is stored beside the first steps that read the depth instead of after the opaque pass, the color is cleared without the depth, and the sky is drawn at the end of the opaque pass instead of in a pass of its own. The sky keeps its own pass while a compositor effect runs after the opaque pass, or while a moving object or skin writes its own depth. The picture stays the same. Has no effect with MSAA, with variable rate shading, with more than one view, in reflection probes, with a debug view, or while [member rendering/driver/depth_prepass/enable] is [code]false[/code].
+			[b]Note:[/b] This setting is only effective when using the Forward+ rendering method, not Mobile or Compatibility.
+		</member>
 		<member name="rendering/limits/forward_renderer/fill_lists_on_workers" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], several worker threads sort the visible objects into the render lists. This shortens the work of the rendering thread in scenes with many objects. The picture is the same in both cases.
 			[b]Note:[/b] Only used by the Forward+ renderer.

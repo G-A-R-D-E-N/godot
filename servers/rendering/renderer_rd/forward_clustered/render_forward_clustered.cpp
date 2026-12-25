@@ -882,7 +882,7 @@ void RenderForwardClustered::_render_list(RenderingDevice::DrawListID p_draw_lis
 	}
 }
 
-void RenderForwardClustered::_render_list_with_draw_list(RenderListParameters *p_params, RID p_framebuffer, BitField<RD::DrawFlags> p_draw_flags, const Vector<Color> &p_clear_color_values, float p_clear_depth_value, uint32_t p_clear_stencil_value, const Rect2 &p_region, const Rect2i &p_viewport) {
+RD::DrawListID RenderForwardClustered::_begin_render_list(RenderListParameters *p_params, RID p_framebuffer, BitField<RD::DrawFlags> p_draw_flags, const Vector<Color> &p_clear_color_values, float p_clear_depth_value, uint32_t p_clear_stencil_value, const Rect2 &p_region, const Rect2i &p_viewport) {
 	RD::FramebufferFormatID fb_format = RD::get_singleton()->framebuffer_get_format(p_framebuffer);
 	p_params->framebuffer_format = fb_format;
 
@@ -891,6 +891,11 @@ void RenderForwardClustered::_render_list_with_draw_list(RenderListParameters *p
 	if (p_params->element_count > 0 && !(p_params->prepared && _render_prepared_list(draw_list, fb_format, p_params))) {
 		_render_list(draw_list, fb_format, p_params, 0, p_params->element_count);
 	}
+	return draw_list;
+}
+
+void RenderForwardClustered::_render_list_with_draw_list(RenderListParameters *p_params, RID p_framebuffer, BitField<RD::DrawFlags> p_draw_flags, const Vector<Color> &p_clear_color_values, float p_clear_depth_value, uint32_t p_clear_stencil_value, const Rect2 &p_region, const Rect2i &p_viewport) {
+	_begin_render_list(p_params, p_framebuffer, p_draw_flags, p_clear_color_values, p_clear_depth_value, p_clear_stencil_value, p_region, p_viewport);
 	RD::get_singleton()->draw_list_end();
 }
 
@@ -3503,6 +3508,25 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		}
 	}
 	const uint64_t grfc_t3 = unlikely(grfc_time) ? OS::get_singleton()->get_ticks_usec() : 0;
+
+	const bool fewer_waits = rb_data.is_valid() && !is_reflection_probe && depth_pre_pass && scene_shader.depth_prepass_enabled && !use_msaa && rb->get_view_count() == 1 && !rb->has_texture(RB_SCOPE_VRS, RB_TEXTURE) && get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_DISABLED && GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/fewer_waits_around_lighting");
+	const auto store_camera_motion = [&]() {
+		if (motion_vectors_store == nullptr) {
+			motion_vectors_store = memnew(RendererRD::MotionVectorsStore);
+		}
+		RENDER_TIMESTAMP("Camera Motion From Depth");
+		motion_vectors_store->process(rb,
+				p_render_data->scene_data->cam_projection, p_render_data->scene_data->cam_transform,
+				p_render_data->scene_data->prev_cam_projection, p_render_data->scene_data->prev_cam_transform);
+		if (motion_from_depth && rb->has_texture(RB_SCOPE_BUFFERS, RB_TEX_REACTIVE)) {
+			RD::get_singleton()->texture_clear(rb->get_texture(RB_SCOPE_BUFFERS, RB_TEX_REACTIVE), Color(0, 0, 0, 0), 0, 1, 0, rb->get_view_count());
+		}
+	};
+	const bool stores_camera_motion = using_motion_pass && (scale_type == SCALE_MFX || motion_from_depth);
+	const bool stores_motion_early = fewer_waits && stores_camera_motion && !using_pt_signals && rb->has_velocity_buffer(false);
+	if (stores_motion_early) {
+		store_camera_motion();
+	}
 	_pre_opaque_render(p_render_data, using_ssao, using_ssil, using_ssr && !cluster_draw.gives_mirror, using_sscs, using_sdfgi || using_voxelgi || using_ddgi, normal_roughness_views, voxel_gi_views, using_direct_lights && depth_pre_pass);
 	if (cluster_draw.gives_mirror) {
 		_prepare_late_mirror(rb, rb_data);
@@ -3545,6 +3569,12 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	uint32_t opaque_pass_uniform_buffer_index = _setup_environment(p_render_data, is_reflection_probe, screen_size, screen_size, p_default_bg_color, true, using_upscaling || draws_skin_apart);
 
 	RID rp_uniform_set = _setup_render_pass_uniform_set(RENDER_LIST_OPAQUE, p_render_data, is_multiview, radiance_texture, samplers, opaque_pass_uniform_buffer_index, true);
+
+	const RID sky_framebuffer = fewer_waits ? rb_data->get_color_pass_fb(0) : color_only_framebuffer;
+	const auto draw_sky_in_list = [&](RD::DrawListID p_draw_list) {
+		sky.draw_sky(p_draw_list, rb, p_render_data->environment, sky_framebuffer, time, sky_luminance_multiplier, sky_brightness_multiplier, p_render_data->water_fog_mask);
+	};
+	bool sky_waits = draw_sky || draw_sky_fog_only;
 
 	{
 		bool render_motion_pass = !render_list[RENDER_LIST_MOTION].elements.is_empty();
@@ -3591,7 +3621,9 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 					cluster_specialization.use_directional_soft_shadows = p_render_data->directional_light_soft_shadows;
 					_draw_clusters_in_color(rb_data.ptr(), opaque_framebuffer, opaque_draw_flags, c, rp_uniform_set, p_render_data->render_region, cluster_specialization);
 				} else {
-					_execute_visbuf_resolve(p_render_data, rb, rb_data, opaque_pass_uniform_buffer_index, opaque_framebuffer, opaque_draw_flags, c, radiance_texture, using_separate_specular, using_motion_pass, using_upscaling);
+					const bool clears_only_color = fewer_waits && !load_color && opaque_framebuffer == sky_framebuffer;
+					const RID clear_framebuffer = clears_only_color ? FramebufferCacheRD::get_singleton()->get_cache_multiview(1, rb->get_internal_texture()) : opaque_framebuffer;
+					_execute_visbuf_resolve(p_render_data, rb, rb_data, opaque_pass_uniform_buffer_index, clear_framebuffer, opaque_draw_flags, clears_only_color ? Vector<Color>({ clear_color }) : c, radiance_texture, using_separate_specular, using_motion_pass, using_upscaling);
 					if (cluster_draw.gives_mirror) {
 						_draw_late_mirror(p_render_data, rb, rb_data);
 					}
@@ -3604,7 +3636,23 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 				render_list_params.prepared = &prepared_lists[PREPARED_PASS_COLOR];
 			}
 			render_list_params.leave_out_unready = leave_out_unready;
-			_render_list_with_draw_list(&render_list_params, opaque_framebuffer, opaque_draw_flags, c, 0.0f, 0u, p_render_data->render_region);
+			const auto writes_depth_from = [&](RenderListType p_list, uint32_t p_from) {
+				const LocalVector<GeometryInstanceSurfaceDataCache *> &elements = render_list[p_list].elements;
+				for (uint32_t i = p_from; i < elements.size(); i++) {
+					if (elements[i]->shader->writes_depth) {
+						return true;
+					}
+				}
+				return false;
+			};
+			const bool sky_ends_opaque_pass = fewer_waits && sky_waits && !load_color && opaque_framebuffer == sky_framebuffer && !_has_compositor_effect(RSE::COMPOSITOR_EFFECT_CALLBACK_TYPE_POST_OPAQUE, p_render_data) &&
+					!(draws_skin_apart && writes_depth_from(RENDER_LIST_OPAQUE, scene_state.skin_from)) && !writes_depth_from(RENDER_LIST_MOTION, 0);
+			const RD::DrawListID opaque_draw_list = _begin_render_list(&render_list_params, opaque_framebuffer, opaque_draw_flags, c, 0.0f, 0u, p_render_data->render_region, Rect2i());
+			if (sky_ends_opaque_pass) {
+				draw_sky_in_list(opaque_draw_list);
+				sky_waits = false;
+			}
+			RD::get_singleton()->draw_list_end();
 			if (draws_skin_apart) {
 				RENDER_TIMESTAMP("Render Skin Pass");
 				RenderListParameters skin_params = render_list_params;
@@ -3627,16 +3675,9 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		RD::get_singleton()->draw_command_end_label();
 
 		if (using_motion_pass) {
-			if (scale_type == SCALE_MFX || motion_from_depth) {
-				if (motion_vectors_store == nullptr) {
-					motion_vectors_store = memnew(RendererRD::MotionVectorsStore);
-				}
-				RENDER_TIMESTAMP("Camera Motion From Depth");
-				motion_vectors_store->process(rb,
-						p_render_data->scene_data->cam_projection, p_render_data->scene_data->cam_transform,
-						p_render_data->scene_data->prev_cam_projection, p_render_data->scene_data->prev_cam_transform);
-				if (motion_from_depth && rb->has_texture(RB_SCOPE_BUFFERS, RB_TEX_REACTIVE)) {
-					RD::get_singleton()->texture_clear(rb->get_texture(RB_SCOPE_BUFFERS, RB_TEX_REACTIVE), Color(0, 0, 0, 0), 0, 1, 0, rb->get_view_count());
+			if (stores_camera_motion) {
+				if (!stores_motion_early) {
+					store_camera_motion();
 				}
 			} else {
 				Vector<Color> motion_vector_clear_colors;
@@ -3726,14 +3767,11 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		_debug_sdfgi_probes(rb, color_only_framebuffer, p_render_data->scene_data->view_count, cms);
 	}
 
-	if (draw_sky || draw_sky_fog_only) {
+	if (sky_waits) {
 		RENDER_TIMESTAMP("Render Sky");
 
 		RD::get_singleton()->draw_command_begin_label("Draw Sky");
-		RD::DrawListID draw_list = RD::get_singleton()->draw_list_begin(color_only_framebuffer, RD::DRAW_DEFAULT_ALL, Vector<Color>(), 1.0f, 0u, p_render_data->render_region);
-
-		sky.draw_sky(draw_list, rb, p_render_data->environment, color_only_framebuffer, time, sky_luminance_multiplier, sky_brightness_multiplier, p_render_data->water_fog_mask);
-
+		draw_sky_in_list(RD::get_singleton()->draw_list_begin(sky_framebuffer, RD::DRAW_DEFAULT_ALL, Vector<Color>(), 1.0f, 0u, p_render_data->render_region));
 		RD::get_singleton()->draw_list_end();
 		RD::get_singleton()->draw_command_end_label();
 	}
