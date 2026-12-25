@@ -1328,6 +1328,8 @@ public:
 	/* DIRECTIONAL SHADOW */
 
 	void _free_directional_shadow_tiles();
+	RID _create_directional_shadow_tiles(uint32_t p_slots) const;
+	void _shrink_directional_shadow_tiles();
 	virtual void directional_shadow_atlas_set_size(int p_size, bool p_16_bits = true) override;
 	virtual int get_directional_light_shadow_size(RID p_light_instance) override;
 	virtual void set_directional_shadow_count(int p_count) override;

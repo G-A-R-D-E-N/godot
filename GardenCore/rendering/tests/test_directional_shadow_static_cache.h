@@ -1134,11 +1134,25 @@ TEST_CASE("[ShadowCache] The store of covered tiles always gives back the still 
 	int wrong_saved = 0;
 	int wrong_kept = 0;
 	uint32_t most_slots = 0;
+	int times_smaller = 0;
 	for (uint32_t i = 0; i < map.size(); i++) {
 		map[i].still = wanted[i] = version;
 	}
 	for (int frame = 0; frame < 4000; frame++) {
 		KeptShadowTiles tiles[Store::CASCADES];
+		const uint32_t fewer_slots = Store::get_slot_count_for(store.get_used_slots());
+		if (below(4) == 0 && fewer_slots < store.slot_count) {
+			Store::Copies moves;
+			const uint32_t used = store.get_used_slots();
+			store.move_together(fewer_slots, moves);
+			LocalVector<int> moved;
+			moved.resize(fewer_slots);
+			for (uint32_t i = 0; i < moves.from.size(); i++) {
+				moved[kept_index(moves.to[i])] = kept[kept_index(moves.from[i].position)];
+			}
+			kept = moved;
+			times_smaller += store.get_used_slots() == used && store.slot_count == fewer_slots ? 1 : 0;
+		}
 		for (int c = 0; c < Store::CASCADES; c++) {
 			tiles[c].cascade = c;
 			tiles[c].drawn_whole = below(20) == 0;
@@ -1201,6 +1215,18 @@ TEST_CASE("[ShadowCache] The store of covered tiles always gives back the still 
 	CHECK(store.get_used_slots() == 0);
 	CHECK(store.get_map_size(Store::LEAST_SLOTS) == Size2i(zone_pixels * 2, zone_pixels / 2));
 	CHECK(store.get_map_size(most_slots) == Size2i(zone_pixels * 2, zone_pixels * 2));
+
+	CHECK(times_smaller > 20);
+	store.clear();
+	store.add_slots(most_slots);
+	for (uint32_t i = 0; i < Store::FRAMES_UNTIL_USE; i++) {
+		CHECK(store.get_smaller_slot_count() == most_slots);
+	}
+	CHECK(store.get_smaller_slot_count() == Store::LEAST_SLOTS);
+	store.free_slots.resize(most_slots / 2);
+	for (uint32_t i = 0; i < Store::FRAMES_UNTIL_USE * 2; i++) {
+		CHECK(store.get_smaller_slot_count() == most_slots);
+	}
 }
 
 } // namespace TestDirectionalShadowStaticCache
