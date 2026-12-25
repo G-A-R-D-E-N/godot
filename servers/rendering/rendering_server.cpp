@@ -4124,6 +4124,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF("rendering/occlusion/visbuf_look_again_after_nodes", true);
 	GLOBAL_DEF("rendering/occlusion/visbuf_near_first", false);
 	GLOBAL_DEF("rendering/occlusion/visbuf_resolve_variants", false);
+	GLOBAL_DEF("rendering/occlusion/visbuf_resolve_variants_know_all", false);
 	GLOBAL_DEF("rendering/occlusion/visbuf_skip_covered_pixels", false);
 	GLOBAL_DEF("rendering/occlusion/visbuf_skip_covered_textures", false);
 	GLOBAL_DEF("rendering/occlusion/visbuf_full_highlights", false);

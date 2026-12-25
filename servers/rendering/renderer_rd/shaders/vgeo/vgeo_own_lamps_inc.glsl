@@ -113,36 +113,56 @@ layout(rgba8, set = 0, binding = 56) uniform writeonly image2D out_mirror_weight
 #define MAX_ROUGHNESS_LOD resolve_frame.radiance_params.z
 #define REFLECTION_MULTIPLIER 1.0
 
+#define OWN_FACT_AREA_LIGHTS (1u << 16)
+#define OWN_FACT_MULTI_BOUNCE (1u << 17)
+#define OWN_FACT_OPENS_ENGINE_MIRROR (1u << 18)
+
+uint own_shader_choices() {
+	return sc_knows_numbers ? sc_shader_choices : implementation_data.shader_choices;
+}
+
+uint own_suns() {
+	return sc_knows_numbers ? sc_light_facts & 0xFFFFu : implementation_data.suns;
+}
+
+bool own_has_effect(uint p_flag) {
+	return ((sc_knows_numbers ? sc_effects : implementation_data.ss_effects_flags) & p_flag) != 0u;
+}
+
+bool own_has_fact(uint p_fact, bool p_value) {
+	return sc_knows_numbers ? (sc_light_facts & p_fact) != 0u : p_value;
+}
+
 bool sc_use_light_projector() {
-	return bitfieldExtract(implementation_data.shader_choices, 1, 1) != 0u;
+	return bitfieldExtract(own_shader_choices(), 1, 1) != 0u;
 }
 
 bool sc_use_light_soft_shadows() {
-	return bitfieldExtract(implementation_data.shader_choices, 2, 1) != 0u;
+	return bitfieldExtract(own_shader_choices(), 2, 1) != 0u;
 }
 
 bool sc_decal_use_mipmaps() {
-	return bitfieldExtract(implementation_data.shader_choices, 4, 1) != 0u;
+	return bitfieldExtract(own_shader_choices(), 4, 1) != 0u;
 }
 
 bool sc_projector_use_mipmaps() {
-	return bitfieldExtract(implementation_data.shader_choices, 5, 1) != 0u;
+	return bitfieldExtract(own_shader_choices(), 5, 1) != 0u;
 }
 
 uint sc_soft_shadow_samples() {
-	return bitfieldExtract(implementation_data.shader_choices, 8, 6);
+	return bitfieldExtract(own_shader_choices(), 8, 6);
 }
 
 uint sc_penumbra_shadow_samples() {
-	return bitfieldExtract(implementation_data.shader_choices, 14, 6);
+	return bitfieldExtract(own_shader_choices(), 14, 6);
 }
 
 uint sc_directional_soft_shadow_samples() {
-	return bitfieldExtract(implementation_data.shader_choices, 20, 6);
+	return bitfieldExtract(own_shader_choices(), 20, 6);
 }
 
 uint sc_directional_penumbra_shadow_samples() {
-	return bitfieldExtract(implementation_data.shader_choices, 26, 6);
+	return bitfieldExtract(own_shader_choices(), 26, 6);
 }
 
 bool sc_use_direct_shadow() {
@@ -221,7 +241,7 @@ vec3 own_lamp_light(ShadedSurface p, vec3 p_f0, vec3 p_energy, vec3 p_diffuse_al
 	vec3 specular_light = vec3(0.0);
 	float alpha = 1.0;
 	own_burley = p.burley;
-	for (uint type = 0u; type < (implementation_data.has_area_lights ? 3u : 2u); type++) {
+	for (uint type = 0u; type < (own_has_fact(OWN_FACT_AREA_LIGHTS, implementation_data.has_area_lights) ? 3u : 2u); type++) {
 		uint offset = own_cluster_offset(type);
 		uvec4 range = own_cluster_range(offset);
 		for (uint i = range.z; i < range.w; i++) {
@@ -250,7 +270,7 @@ vec3 own_lamp_light(ShadedSurface p, vec3 p_f0, vec3 p_energy, vec3 p_diffuse_al
 }
 
 uint own_main_sun() {
-	return bitfieldExtract(implementation_data.suns, 8, 3);
+	return bitfieldExtract(own_suns(), 8, 3);
 }
 
 bool own_main_sun_reaches() {
@@ -259,7 +279,7 @@ bool own_main_sun_reaches() {
 
 float own_sun_contact_shadow(uint p_index, float p_shadow) {
 	uint layer = directional_lights.data[p_index].sscs_index;
-	if (p_shadow <= 0.0 || layer == 0xFFFFFFFFu || (implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_USE_SSCS) == 0u) {
+	if (p_shadow <= 0.0 || layer == 0xFFFFFFFFu || !own_has_effect(SCREEN_SPACE_EFFECTS_FLAGS_USE_SSCS)) {
 		return p_shadow;
 	}
 	return min(p_shadow, textureLod(sampler2DArray(sscs_buffer, clamp_linear_sampler), vec3(own_frag_coord.xy * resolve_frame.viewport_params.zw, float(layer)), 0.0).r);
@@ -327,7 +347,7 @@ vec3 own_other_suns(ShadedSurface p, vec3 p_f0, vec3 p_energy, vec3 p_diffuse_al
 	vec3 specular_light = vec3(0.0);
 	float alpha = 1.0;
 	own_burley = p.burley;
-	uint left = implementation_data.suns & 0xFFu;
+	uint left = own_suns() & 0xFFu;
 	while (left != 0u) {
 		uint index = uint(findLSB(left));
 		left &= left - 1u;
@@ -346,7 +366,7 @@ vec3 own_other_suns(ShadedSurface p, vec3 p_f0, vec3 p_energy, vec3 p_diffuse_al
 
 vec3 own_other_sun_haze(vec3 p_view_ray) {
 	vec3 light = vec3(0.0);
-	uint left = implementation_data.suns & 0xFFu;
+	uint left = own_suns() & 0xFFu;
 	while (left != 0u) {
 		uint index = uint(findLSB(left));
 		left &= left - 1u;
@@ -381,7 +401,7 @@ float own_direct_occlusion(float p_ao) {
 
 vec3 own_ambient_occlusion(float p_ao, vec3 p_albedo) {
 	vec3 x = vec3(p_ao);
-	if (!implementation_data.multi_bounce) {
+	if (!own_has_fact(OWN_FACT_MULTI_BOUNCE, implementation_data.multi_bounce)) {
 		return x;
 	}
 	vec3 a = vec3(2.0404) * p_albedo - vec3(0.3324);
@@ -395,12 +415,12 @@ vec4 own_bounced_light(vec2 p_frag_coord) {
 }
 
 float own_screen_mirror_strength(float p_roughness) {
-	return (implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_STOCHASTIC_SSR) != 0u ? 1.0 : smoothstep(0.0, 1.0, 1.0 - clamp((p_roughness - 0.6) / (0.7 - 0.6), 0.0, 1.0));
+	return own_has_effect(SCREEN_SPACE_EFFECTS_FLAGS_STOCHASTIC_SSR) ? 1.0 : smoothstep(0.0, 1.0, 1.0 - clamp((p_roughness - 0.6) / (0.7 - 0.6), 0.0, 1.0));
 }
 
 vec4 own_screen_mirror(float p_roughness, vec2 p_frag_coord) {
 	vec2 screen_uv = p_frag_coord * resolve_frame.viewport_params.zw;
-	bool resolves = (implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_RESOLVE_SSR) != 0u;
+	bool resolves = own_has_effect(SCREEN_SPACE_EFFECTS_FLAGS_RESOLVE_SSR);
 	float level = resolves ? textureLod(sampler2D(ssr_mip_level_buffer, clamp_linear_sampler), screen_uv, 0.0).x * 14.0 : 0.0;
 	vec4 light = textureLod(sampler2D(ssr_buffer, clamp_linear_sampler), screen_uv, level + implementation_data.mirror_level_bias);
 	if (resolves) {
@@ -410,8 +430,7 @@ vec4 own_screen_mirror(float p_roughness, vec2 p_frag_coord) {
 }
 
 bool own_has_bent_normals() {
-	const uint wanted = OWN_LIGHT_OCCLUSION | 1024u;
-	return (params.output_flags & wanted) == wanted && (implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_USE_BENT_NORMALS) != 0u;
+	return has_switch(OWN_LIGHT_OCCLUSION) && has_switch(1024u) && own_has_effect(SCREEN_SPACE_EFFECTS_FLAGS_USE_BENT_NORMALS);
 }
 
 float specular_occlusion_cone(float p_ao, float p_roughness, vec3 p_bent_normal, vec3 p_reflection) {
@@ -517,8 +536,8 @@ void own_probe_light(ShadedSurface p, inout vec3 r_ambient_light, out vec4 r_mir
 	}
 	mat3 to_view = mat3(resolve_frame.view_matrix);
 	vec3 normal = to_view * p.normal;
-	bool unified_lookup = (implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_UNIFIED_LOOKUP) != 0u;
-	bool horizon_geometric = (implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_HORIZON_GEOMETRIC) != 0u;
+	bool unified_lookup = own_has_effect(SCREEN_SPACE_EFFECTS_FLAGS_UNIFIED_LOOKUP);
+	bool horizon_geometric = own_has_effect(SCREEN_SPACE_EFFECTS_FLAGS_HORIZON_GEOMETRIC);
 	float bend = p.filtered_roughness * p.filtered_roughness;
 	vec3 ref_vec = mix(normalize(reflect(to_view * -p.view, normal)), normal, unified_lookup ? bend : bend * bend);
 	vec4 ambient_accum = vec4(0.0);
@@ -534,7 +553,7 @@ void own_probe_light(ShadedSurface p, inout vec3 r_ambient_light, out vec4 r_mir
 		}
 	}
 	r_ambient_light = r_ambient_light * max(1.0 - ambient_accum.a, 0.0) + ambient_accum.rgb;
-	if ((implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_REFLECT_PROBES) == 0u) {
+	if (!own_has_effect(SCREEN_SPACE_EFFECTS_FLAGS_REFLECT_PROBES)) {
 		r_mirror = vec4(0.0);
 	}
 	if (unified_lookup || horizon_geometric) {

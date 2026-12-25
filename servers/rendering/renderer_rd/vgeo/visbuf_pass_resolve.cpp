@@ -247,8 +247,26 @@ void VisbufPass::resolve_materials(Ref<RenderSceneBuffersRD> p_render_buffers, c
 
 	RID pipeline = material_resolve_pipelines[active];
 	if (GLOBAL_GET_CACHED(bool, "rendering/occlusion/visbuf_resolve_variants")) {
-		const uint32_t switches = output_flags & RESOLVE_VARIANT_SWITCHES;
-		const RID variant = material_resolve_variants.get_pipeline({ shader, switches }, switches, false, RSE::PIPELINE_SOURCE_SPECIALIZATION);
+		ResolveVariantKey key;
+		key.shader = shader;
+		key.known_switches = RESOLVE_VARIANT_SWITCHES;
+		key.switches = output_flags & RESOLVE_VARIANT_SWITCHES;
+		RID variant;
+		if (!normals_only && GLOBAL_GET_CACHED(bool, "rendering/occlusion/visbuf_resolve_variants_know_all")) {
+			const OwnLightUBO &numbers = live_own_light.numbers;
+			ResolveVariantKey full_key;
+			full_key.shader = shader;
+			full_key.known_switches = UINT32_MAX;
+			full_key.switches = output_flags;
+			full_key.knows_numbers = true;
+			full_key.shader_choices = numbers.shader_choices;
+			full_key.effects = numbers.ss_effects_flags & live_own_light.known_effects;
+			full_key.light_facts = numbers.suns | (numbers.has_area_lights << 16) | (numbers.multi_bounce << 17) | (numbers.opens_engine_mirror << 18);
+			variant = material_resolve_variants.get_pipeline(full_key, full_key.hash(), false, RSE::PIPELINE_SOURCE_SPECIALIZATION);
+		}
+		if (variant.is_null()) {
+			variant = material_resolve_variants.get_pipeline(key, key.hash(), false, RSE::PIPELINE_SOURCE_SPECIALIZATION);
+		}
 		if (variant.is_valid()) {
 			pipeline = variant;
 		}
