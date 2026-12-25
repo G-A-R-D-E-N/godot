@@ -3886,7 +3886,7 @@
 			If [code]true[/code], directional lights with an energy of [code]0[/code] or a black color that cast no shadow are left out of the list of lights that every pixel goes through.
 		</member>
 		<member name="rendering/lights_and_shadows/skip_clear_pixels_below" type="float" setter="" getter="" default="0.0">
-			Pixels of a transparent surface whose alpha is below this are dropped before they are lit. They would add nothing to the picture, but cost as much as a visible pixel. A value such as [code]0.0005[/code] drops fully clear pixels only, [code]0[/code] lights all of them. Has no effect on materials that multiply or use premultiplied alpha, that always write depth, or that turn shadows into opacity.
+			Pixels of a transparent surface whose alpha is below this are dropped before they are lit. They would add nothing to the picture, but cost as much as a visible pixel. A value such as [code]0.0005[/code] drops fully clear pixels only, [code]0[/code] lights all of them. Has no effect on materials that multiply or use premultiplied alpha, that always write depth, that write to the stencil buffer, or that turn shadows into opacity.
 			[b]Note:[/b] Only supported in the Forward+ rendering method. A [code]light()[/code] function that raises [code]ALPHA[/code] does not see dropped pixels. Can be changed at run-time.
 		</member>
 		<member name="rendering/lights_and_shadows/skip_unlit_surfaces" type="bool" setter="" getter="" default="false">
