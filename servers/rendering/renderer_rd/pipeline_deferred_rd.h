@@ -73,7 +73,7 @@ protected:
 			waiting = memnew(CreationParameters(c));
 			return;
 		}
-		task = WorkerThreadPool::get_singleton()->add_template_task(this, &PipelineDeferredRD::_create, c, true, "PipelineCompilation");
+		task = WorkerThreadPool::get_singleton()->add_shader_task(this, &PipelineDeferredRD::_create, c, true, 0, "PipelineCompilation");
 	}
 
 	void _make_waiting() {
@@ -93,6 +93,9 @@ protected:
 
 	void _wait() {
 		if (task != WorkerThreadPool::INVALID_TASK_ID) {
+			if (WorkerThreadPool::get_singleton()->limits_shader_threads()) {
+				WorkerThreadPool::get_singleton()->move_task_to_front(task);
+			}
 			WorkerThreadPool::get_singleton()->wait_for_task_completion(task);
 			task = WorkerThreadPool::INVALID_TASK_ID;
 		}

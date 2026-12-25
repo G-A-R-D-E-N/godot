@@ -1119,6 +1119,8 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 
 	RenderList *rl = &render_list[p_render_list];
 	_update_dirty_geometry_instances();
+	const bool motion_comes_later = _do_motion_pipelines_come_later();
+	const bool needs_motion_pipelines = motion_comes_later && p_pass_mode == PASS_MODE_COLOR && !p_using_motion_pass && p_render_data->scene_data->calculate_motion_vectors;
 	const uint32_t own_motion_flags = GeometryInstanceSurfaceDataCache::FLAG_USES_MOTION_VECTOR | (scene_state.motion_from_depth ? GeometryInstanceSurfaceDataCache::FLAG_USES_TEMPORAL_REACTIVE : 0);
 	const uint64_t visbuf_epoch = visbuf_live ? RendererRD::VisbufPass::get_live_material_epoch() * 2 + (cluster_draw.mode == CLUSTERS_NORMAL_SHADER ? 1 : 0) : 0;
 	const uint32_t cluster_features = (p_using_opaque_gi ? uint32_t(INSTANCE_DATA_FLAG_USE_GI_BUFFERS) : 0u) | (p_using_sdfgi ? uint32_t(INSTANCE_DATA_FLAG_USE_SDFGI) : 0u) | (needs_motion ? uint32_t(INSTANCE_DATA_FLAGS_DYNAMIC) : 0u);
@@ -1349,6 +1351,10 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 				surf = surf->next;
 				continue;
 			}
+			if (unlikely(needs_motion_pipelines) && !surf->motion_pipelines_ready) {
+				surf = surf->next;
+				continue;
+			}
 
 			// LOD
 			if (need_lod && mesh_storage->mesh_surface_has_lod(surf->surface)) {
@@ -1393,7 +1399,7 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 					if (uses_gi) {
 						surf->sort.uses_forward_gi = 1;
 					}
-				} else if (p_using_motion_pass && (uses_motion || (surf->flags & own_motion_flags)) && (!motion_pipelines_come_later || surf->motion_pipelines_ready)) {
+				} else if (p_using_motion_pass && (uses_motion || (surf->flags & own_motion_flags)) && (!motion_comes_later || surf->motion_pipelines_ready)) {
 					surf->color_pass_inclusion_mask = COLOR_PASS_FLAG_MOTION_VECTORS;
 					add_surface(p_part, RENDER_LIST_MOTION, surf);
 				} else {
@@ -5822,6 +5828,10 @@ void RenderForwardClustered::GeometryInstanceForwardClustered::_mark_dirty() {
 	RenderForwardClustered::get_singleton()->geometry_instance_dirty_list.add(&dirty_list_element);
 }
 
+bool RenderForwardClustered::_do_motion_pipelines_come_later() const {
+	return motion_pipelines_come_later && GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/add_objects_when_pipelines_ready");
+}
+
 void RenderForwardClustered::_update_global_pipeline_data_requirements_from_project() {
 	const int msaa_3d_mode = GLOBAL_GET_CACHED(int, "rendering/anti_aliasing/quality/msaa_3d");
 	const bool directional_shadow_16_bits = GLOBAL_GET_CACHED(bool, "rendering/lights_and_shadows/directional_shadow/16_bits");
@@ -6559,7 +6569,7 @@ bool RenderForwardClustered::_mesh_compile_pipelines_for_surface(const SurfacePi
 
 	bool all_ready = true;
 	bool motion_ready = true;
-	const bool motion_later = motion_pipelines_come_later && use_cache && p_global.use_motion_vectors && p_global.use_color_without_motion;
+	const bool motion_later = _do_motion_pipelines_come_later() && use_cache && p_global.use_motion_vectors && p_global.use_color_without_motion;
 
 	// Set the attributes common to all pipelines.
 	SceneShaderForwardClustered::ShaderData::PipelineKey pipeline_key;
@@ -6775,7 +6785,7 @@ bool RenderForwardClustered::_mesh_generate_all_pipelines_for_surface_cache(Geom
 
 bool RenderForwardClustered::_update_surface_pipelines(GeometryInstanceSurfaceDataCache *p_surface_cache, const GlobalPipelineData &p_global) {
 	const bool ready = _mesh_generate_all_pipelines_for_surface_cache(p_surface_cache, p_global, &p_surface_cache->motion_pipelines_ready);
-	return ready && (!motion_pipelines_come_later || p_surface_cache->motion_pipelines_ready);
+	return ready && (!_do_motion_pipelines_come_later() || p_surface_cache->motion_pipelines_ready);
 }
 
 void RenderForwardClustered::_update_dirty_geometry_instances() {
@@ -6818,8 +6828,9 @@ void RenderForwardClustered::_update_dirty_geometry_pipelines() {
 			_store_pipeline_features(false);
 		}
 	} else {
-		const uint64_t now_msec = motion_pipelines_come_later ? OS::get_singleton()->get_ticks_msec() : 0;
-		const bool checks_motion = motion_pipelines_come_later && now_msec >= next_motion_pipelines_check_msec;
+		const bool motion_comes_later = _do_motion_pipelines_come_later();
+		const uint64_t now_msec = motion_comes_later ? OS::get_singleton()->get_ticks_msec() : 0;
+		const bool checks_motion = motion_comes_later && now_msec >= next_motion_pipelines_check_msec;
 		if (checks_motion) {
 			next_motion_pipelines_check_msec = now_msec + MOTION_PIPELINES_CHECK_INTERVAL_MSEC;
 		}

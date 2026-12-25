@@ -1826,7 +1826,7 @@ Error RenderingDeviceDriverVulkan::_initialize_allocator() {
 	}
 
 	if (shows_window) {
-		vma_reserve_pools.initialize(allocator, device_local_host_visible_host_coherent_memory_support, block_size);
+		vma_reserve_pools.initialize(allocator, device_local_host_visible_host_coherent_memory_support, block_size, physical_device_properties.limits.maxMemoryAllocationCount);
 	}
 
 	return OK;
@@ -2653,7 +2653,7 @@ RDD::TextureID RenderingDeviceDriverVulkan::texture_create(const TextureFormat &
 		alloc_create_info.pool = small_allocs_pools[mem_type_index];
 	} else if (!(p_format.usage_bits & (TEXTURE_USAGE_COLOR_ATTACHMENT_BIT | TEXTURE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | TEXTURE_USAGE_INPUT_ATTACHMENT_BIT | TEXTURE_USAGE_VRS_ATTACHMENT_BIT | TEXTURE_USAGE_DEPTH_RESOLVE_ATTACHMENT_BIT | TEXTURE_USAGE_TRANSIENT_BIT | TEXTURE_USAGE_CPU_READ_BIT))) {
 		alloc_create_info.pool = vma_reserve_pools.pool_for_device_image(allocator, create_info, alloc_create_info);
-		has_own_block = alloc_create_info.pool != VK_NULL_HANDLE && vma_reserve_pools.image_min_size > 0 && image_size >= vma_reserve_pools.image_min_size && !Engine::get_singleton()->is_extra_gpu_memory_tracking_enabled();
+		has_own_block = vma_reserve_pools.has_own_block(uint64_t(image_size) * p_format.array_layers) && !Engine::get_singleton()->is_extra_gpu_memory_tracking_enabled();
 	} else if (memory_strategy != 0 && image_size >= OWN_MEMORY_MIN_SIZE) {
 		alloc_create_info.flags |= VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;
 	}
@@ -2672,10 +2672,16 @@ RDD::TextureID RenderingDeviceDriverVulkan::texture_create(const TextureFormat &
 		VkMemoryRequirements requirements = {};
 		vkGetImageMemoryRequirements(vk_device, vk_image, &requirements);
 		const VmaPool shared_pool = alloc_create_info.pool;
-		alloc_create_info.pool = vma_reserve_pools.pool_for_images_of_size(allocator, requirements.size);
+		alloc_create_info.pool = vma_reserve_pools.pool_for_image(allocator, requirements, alloc_create_info);
+		has_own_block = alloc_create_info.pool != VK_NULL_HANDLE;
 		err = vmaAllocateMemoryForImage(allocator, vk_image, &alloc_create_info, &allocation, &alloc_info);
-		if (err) {
+		if (err && has_own_block) {
+			has_own_block = false;
 			alloc_create_info.pool = shared_pool;
+			err = vmaAllocateMemoryForImage(allocator, vk_image, &alloc_create_info, &allocation, &alloc_info);
+		}
+		if (err && alloc_create_info.pool != VK_NULL_HANDLE) {
+			alloc_create_info.pool = VK_NULL_HANDLE;
 			err = vmaAllocateMemoryForImage(allocator, vk_image, &alloc_create_info, &allocation, &alloc_info);
 		}
 		if (!err) {
@@ -2758,6 +2764,10 @@ RDD::TextureID RenderingDeviceDriverVulkan::texture_create(const TextureFormat &
 	tex_info->vk_view_create_info = image_view_create_info;
 	tex_info->allocation.handle = allocation;
 	tex_info->is_subsampled = (create_info.flags & VK_IMAGE_CREATE_SUBSAMPLED_BIT_EXT) != 0;
+	tex_info->has_own_block = has_own_block;
+	if (has_own_block) {
+		vma_reserve_pools.own_blocks.increment();
+	}
 #ifdef DEBUG_ENABLED
 	tex_info->transient = (p_format.usage_bits & TEXTURE_USAGE_TRANSIENT_BIT) != 0;
 #endif
@@ -2935,6 +2945,9 @@ void RenderingDeviceDriverVulkan::texture_free(TextureID p_texture) {
 		} else {
 			vkDestroyImage(vk_device, tex_info->vk_image, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_BUFFER));
 			vmaFreeMemory(allocator, tex_info->allocation.handle);
+		}
+		if (tex_info->has_own_block) {
+			vma_reserve_pools.own_blocks.decrement();
 		}
 	}
 	VersatileResource::free(resources_allocator, tex_info);
