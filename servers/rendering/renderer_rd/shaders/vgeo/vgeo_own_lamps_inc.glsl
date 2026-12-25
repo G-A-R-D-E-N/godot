@@ -11,6 +11,7 @@
 #define OWN_LIGHT_SKIP_COVERED (1u << 26)
 #define OWN_LIGHT_FULL_HIGHLIGHTS (1u << 27)
 #define OWN_LIGHT_MIRROR_INPUTS (1u << 28)
+#define OWN_LIGHT_SKIP_COVERED_TEXTURES (1u << 29)
 
 #define MAX_VIEWS 2
 #include "../decal_data_inc.glsl"

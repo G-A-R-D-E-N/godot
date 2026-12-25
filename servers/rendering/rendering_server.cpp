@@ -4112,6 +4112,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF("rendering/occlusion/visbuf_near_first", false);
 	GLOBAL_DEF("rendering/occlusion/visbuf_resolve_variants", false);
 	GLOBAL_DEF("rendering/occlusion/visbuf_skip_covered_pixels", false);
+	GLOBAL_DEF("rendering/occlusion/visbuf_skip_covered_textures", false);
 	GLOBAL_DEF("rendering/occlusion/visbuf_full_highlights", false);
 	GLOBAL_DEF("rendering/occlusion/visbuf_mirror_inputs", false);
 	GLOBAL_DEF("rendering/occlusion/visbuf_trees_before_pipelines", true);

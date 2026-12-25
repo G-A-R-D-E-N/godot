@@ -566,6 +566,16 @@ vec3 shade_pbr_surface(ShadedSurface p, vec2 p_frag_coord) {
 }
 
 shared vec4 s_nrm[VGEO_VISBUF_TILE_SIZE][VGEO_VISBUF_TILE_SIZE];
+shared uint s_lit[VGEO_VISBUF_TILE_SIZE][VGEO_VISBUF_TILE_SIZE];
+
+void ask_for_texture_size(uint p_place, ivec2 p_pixel, vec2 p_duv_dx, vec2 p_duv_dy) {
+	if ((params.output_flags & 32u) != 0u && p_place < material_feedback.data.length() && uint((p_pixel.y & 3) * 4 + (p_pixel.x & 3)) == params.feedback_pixel) {
+		uint wanted_size = ~floatBitsToUint(streaming_footprint_sq(p_duv_dx, p_duv_dy));
+		if (material_feedback.data[p_place] < wanted_size) {
+			atomicMax(material_feedback.data[p_place], wanted_size);
+		}
+	}
+}
 
 vec4 simple_fog(vec3 p_world_pos, vec3 p_ray, float p_view_depth, float p_distance) {
 	vec3 fog_color = resolve_frame.fog_color_density.rgb;
@@ -720,18 +730,61 @@ void main() {
 	bool burley = false;
 	vec4 glow = vec4(0.0, 0.0, 0.0, own_surface.glow.z);
 	bool covered = false;
+	VisbufPlacement placement;
+	ResidentVertex v0;
+	ResidentVertex v1;
+	ResidentVertex v2;
+	vec3 wp0;
+	vec3 wp1;
+	vec3 wp2;
+	vec4 c0;
+	vec4 c1;
+	vec4 c2;
+	uint mat_idx = min(mat_id_raw, max(params.material_count, 1u) - 1u);
 
 	if (valid_px) {
-		VisbufPlacement placement = placements.items[cref.placement_index];
-		bool double_sided = (cref.draw_flags & VGEO_DRAW_DOUBLE_SIDED) != 0u;
+		placement = placements.items[cref.placement_index];
 		uint corner0 = vgeo_find_vertex(packed_triangles.packed_bytes, m, vgeo_load_corner(packed_triangles.packed_bytes, m, tri_id, 0u));
 		uint corner1 = vgeo_find_vertex(packed_triangles.packed_bytes, m, vgeo_load_corner(packed_triangles.packed_bytes, m, tri_id, 1u));
 		uint corner2 = vgeo_find_vertex(packed_triangles.packed_bytes, m, vgeo_load_corner(packed_triangles.packed_bytes, m, tri_id, 2u));
-		ResidentVertex v0 = vgeo_unpack_vertex(vgeo_load_vertex(resident_vertices.vertices, corner0, m), m);
-		ResidentVertex v1 = vgeo_unpack_vertex(vgeo_load_vertex(resident_vertices.vertices, corner1, m), m);
-		ResidentVertex v2 = vgeo_unpack_vertex(vgeo_load_vertex(resident_vertices.vertices, corner2, m), m);
+		v0 = vgeo_unpack_vertex(vgeo_load_vertex(resident_vertices.vertices, corner0, m), m);
+		v1 = vgeo_unpack_vertex(vgeo_load_vertex(resident_vertices.vertices, corner1, m), m);
+		v2 = vgeo_unpack_vertex(vgeo_load_vertex(resident_vertices.vertices, corner2, m), m);
 
-		uint mat_idx = min(mat_id_raw, max(params.material_count, 1u) - 1u);
+		wp0 = vgeo_place(placement, v0.position);
+		wp1 = vgeo_place(placement, v1.position);
+		wp2 = vgeo_place(placement, v2.position);
+		float depth_off = float(material_table.materials[mat_idx].flags >> 24u) * 0.0001;
+		if (depth_off > 0.0) {
+			wp0 = mix(wp0, resolve_frame.camera_pos_exposure.xyz, depth_off);
+			wp1 = mix(wp1, resolve_frame.camera_pos_exposure.xyz, depth_off);
+			wp2 = mix(wp2, resolve_frame.camera_pos_exposure.xyz, depth_off);
+		}
+
+		c0 = resolve_frame.view_proj * vec4(wp0, 1.0);
+		c1 = resolve_frame.view_proj * vec4(wp1, 1.0);
+		c2 = resolve_frame.view_proj * vec4(wp2, 1.0);
+		covered = (params.output_flags & OWN_LIGHT_SKIP_COVERED) != 0u && own_is_covered(pixel, c0, c1, c2);
+	}
+
+	if (has_switch(OWN_LIGHT_SKIP_COVERED_TEXTURES)) {
+		s_lit[ly][lx] = valid_px && !covered ? 1u : 0u;
+		memoryBarrierShared();
+		barrier();
+		if (valid_px && covered && s_lit[ly][lx ^ 1u] == 0u && s_lit[ly ^ 1u][lx] == 0u) {
+			valid_px = false;
+			VisbufBarycentrics bc = vgeo_compute_barycentrics(c0, c1, c2, pixel_ndc, resolve_frame.viewport_params.zw);
+			if (bc.valid) {
+				vec2 uv_scale = material_table.materials[mat_idx].uv_scale_offset.xy;
+				vec2 duv_dx = v0.uv * bc.dbary_dx.x + v1.uv * bc.dbary_dx.y + v2.uv * bc.dbary_dx.z;
+				vec2 duv_dy = v0.uv * bc.dbary_dy.x + v1.uv * bc.dbary_dy.y + v2.uv * bc.dbary_dy.z;
+				ask_for_texture_size(material_table.materials[mat_idx].feedback_index, pixel, duv_dx * uv_scale, duv_dy * uv_scale);
+			}
+		}
+	}
+
+	if (valid_px) {
+		bool double_sided = (cref.draw_flags & VGEO_DRAW_DOUBLE_SIDED) != 0u;
 		VisbufMaterialDesc mat = material_table.materials[mat_idx];
 		if (has_switch(OWN_LIGHT_NORMALS_ONLY) && !has_switch(OWN_LIGHT_WEATHER)) {
 			mat.flags &= ~33u;
@@ -743,20 +796,6 @@ void main() {
 		no_sky_mirror = (mat.extra_flags & 32u) != 0u;
 		engine_sky = (mat.extra_flags & 128u) != 0u;
 		burley = (mat.extra_flags & 256u) != 0u;
-		vec3 wp0 = vgeo_place(placement, v0.position);
-		vec3 wp1 = vgeo_place(placement, v1.position);
-		vec3 wp2 = vgeo_place(placement, v2.position);
-		float depth_off = float(mat.flags >> 24u) * 0.0001;
-		if (depth_off > 0.0) {
-			wp0 = mix(wp0, resolve_frame.camera_pos_exposure.xyz, depth_off);
-			wp1 = mix(wp1, resolve_frame.camera_pos_exposure.xyz, depth_off);
-			wp2 = mix(wp2, resolve_frame.camera_pos_exposure.xyz, depth_off);
-		}
-
-		vec4 c0 = resolve_frame.view_proj * vec4(wp0, 1.0);
-		vec4 c1 = resolve_frame.view_proj * vec4(wp1, 1.0);
-		vec4 c2 = resolve_frame.view_proj * vec4(wp2, 1.0);
-		covered = (params.output_flags & OWN_LIGHT_SKIP_COVERED) != 0u && own_is_covered(pixel, c0, c1, c2);
 
 		VisbufBarycentrics bc = vgeo_compute_barycentrics(c0, c1, c2, pixel_ndc, resolve_frame.viewport_params.zw);
 		if (!bc.valid) {
@@ -795,12 +834,7 @@ void main() {
 			vec2 scaled_uv = uv * mat.uv_scale_offset.xy + mat.uv_scale_offset.zw;
 			vec2 scaled_duv_dx = duv_dx * mat.uv_scale_offset.xy;
 			vec2 scaled_duv_dy = duv_dy * mat.uv_scale_offset.xy;
-			if ((params.output_flags & 32u) != 0u && mat.feedback_index < material_feedback.data.length() && uint((pixel.y & 3) * 4 + (pixel.x & 3)) == params.feedback_pixel) {
-				uint wanted_size = ~floatBitsToUint(streaming_footprint_sq(scaled_duv_dx, scaled_duv_dy));
-				if (material_feedback.data[mat.feedback_index] < wanted_size) {
-					atomicMax(material_feedback.data[mat.feedback_index], wanted_size);
-				}
-			}
+			ask_for_texture_size(mat.feedback_index, pixel, scaled_duv_dx, scaled_duv_dy);
 
 			albedo = mat.base_color_factor.rgb;
 			if ((mat.flags & 1u) != 0u && mat.albedo_tex_index < uint(VGEO_MAX_TEXTURES)) {
