@@ -300,6 +300,7 @@ void TextureStreaming::register_project_settings() {
 	GLOBAL_DEF("rendering/textures/streaming/sharpen_only_in_view", false);
 	GLOBAL_DEF("rendering/textures/streaming/coarsen_unseen_at_once", false);
 	GLOBAL_DEF("rendering/textures/streaming/free_largest_first", false);
+	GLOBAL_DEF("rendering/textures/streaming/free_before_sharpening", false);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/textures/streaming/level_hysteresis", PROPERTY_HINT_RANGE, "0,0.5,0.01"), 0.0);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/textures/streaming/keep_level_from_materials", PROPERTY_HINT_RANGE, "0,10000,1,or_greater"), 0);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/textures/streaming/keep_finer_level_msec", PROPERTY_HINT_RANGE, "0,60000,100,or_greater"), 0);
@@ -326,6 +327,7 @@ TextureStreaming::TextureStreaming() {
 	setting_sharpen_only_in_view = GLOBAL_GET("rendering/textures/streaming/sharpen_only_in_view");
 	setting_coarsen_unseen_at_once = GLOBAL_GET("rendering/textures/streaming/coarsen_unseen_at_once");
 	setting_free_largest_first = GLOBAL_GET("rendering/textures/streaming/free_largest_first");
+	setting_free_before_sharpening = GLOBAL_GET("rendering/textures/streaming/free_before_sharpening");
 	setting_level_hysteresis = CLAMP(float(GLOBAL_GET("rendering/textures/streaming/level_hysteresis")), 0.0f, 0.5f);
 	setting_keep_level_from_materials = GLOBAL_GET("rendering/textures/streaming/keep_level_from_materials");
 	setting_keep_finer_level_msec = GLOBAL_GET("rendering/textures/streaming/keep_finer_level_msec");
@@ -376,6 +378,7 @@ void TextureStreaming::_on_settings_changed() {
 	setting_hold_coarsened_level_msec = GLOBAL_GET("rendering/textures/streaming/hold_coarsened_level_msec");
 	setting_prefer_cut_outs = GLOBAL_GET("rendering/textures/streaming/prefer_cut_outs");
 	setting_free_largest_first = GLOBAL_GET("rendering/textures/streaming/free_largest_first");
+	setting_free_before_sharpening = GLOBAL_GET("rendering/textures/streaming/free_before_sharpening");
 	setting_budget_grows = GLOBAL_GET("rendering/textures/streaming/memory_budget_grows");
 	setting_budget_least_mb = MAX(1, int(GLOBAL_GET("rendering/textures/streaming/memory_budget_least_mb")));
 	setting_budget_most_mb = MAX(0, int(GLOBAL_GET("rendering/textures/streaming/memory_budget_most_mb")));
@@ -899,12 +902,13 @@ void TextureStreaming::_feedback_buffer_process(uint64_t p_ticks_msec) {
 			const uint64_t unseen_msec = state->keep_full ? 0 : (state->requested_tick_msec == 0 ? UINT64_MAX : candidate.inactivity_msec);
 			const uint64_t freed_bytes = setting_free_largest_first && candidate.target_mip > cur ? state->get_bytes_at_mip(cur) - state->get_bytes_at_mip(candidate.target_mip) : 0;
 			const bool is_preferred = setting_prefer_cut_outs && state->cut_out_materials.load(std::memory_order_relaxed) > 0;
+			request.bytes = int64_t(state->get_bytes_at_mip(candidate.target_mip)) - int64_t(state->get_bytes_at_mip(cur));
 			request.rank = rank_reload(cur, candidate.target_mip, unseen_msec, free_memory_first, freed_bytes, is_preferred);
 			new_reloads.push_back(request);
 		}
 	}
 	const uint32_t queued_count = new_reloads.size();
-	_order_reloads();
+	_order_reloads(memory, setting_free_before_sharpening && budget_bytes > 0 ? budget_bytes + budget_bytes / 20 : 0);
 
 	texture_streaming_total_memory.store(memory, std::memory_order_relaxed);
 	textures_waiting.store(waiting_count, std::memory_order_relaxed);
@@ -1121,8 +1125,37 @@ uint32_t TextureStreaming::rank_reload(uint8_t p_current, uint8_t p_target, uint
 	return first | (sharpens != p_free_memory_first ? 1u << 16 : 0u) | ((sharpens ? seen : 1 - seen) << 8) | gain;
 }
 
-void TextureStreaming::_order_reloads() {
+void TextureStreaming::keep_within_budget(LocalVector<ReloadRequest> &r_requests, uint64_t p_memory, uint64_t p_most) {
+	struct FreesMore {
+		bool operator()(const ReloadRequest &p_a, const ReloadRequest &p_b) const { return p_a.bytes != p_b.bytes ? p_a.bytes < p_b.bytes : p_a.state < p_b.state; }
+	};
+	LocalVector<ReloadRequest> sharpens;
+	LocalVector<ReloadRequest> frees;
+	for (const ReloadRequest &request : r_requests) {
+		(request.bytes < 0 ? frees : sharpens).push_back(request);
+	}
+	frees.sort_custom<FreesMore>();
+	r_requests.clear();
+	int64_t memory = int64_t(p_memory);
+	uint32_t next_free = 0;
+	for (const ReloadRequest &request : sharpens) {
+		while (next_free < frees.size() && memory + request.bytes > int64_t(p_most)) {
+			memory += frees[next_free].bytes;
+			r_requests.push_back(frees[next_free++]);
+		}
+		memory += request.bytes;
+		r_requests.push_back(request);
+	}
+	while (next_free < frees.size()) {
+		r_requests.push_back(frees[next_free++]);
+	}
+}
+
+void TextureStreaming::_order_reloads(uint64_t p_memory, uint64_t p_most) {
 	new_reloads.sort();
+	if (p_most > 0) {
+		keep_within_budget(new_reloads, p_memory, p_most);
+	}
 	bool wakes = false;
 	{
 		MutexLock lock(reload_order_mutex);

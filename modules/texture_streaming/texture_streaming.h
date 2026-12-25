@@ -94,6 +94,15 @@ public:
 		}
 	};
 
+	struct ReloadRequest {
+		RID state;
+		uint32_t rank = 0;
+		int64_t bytes = 0;
+
+		bool operator<(const ReloadRequest &p_other) const { return rank != p_other.rank ? rank > p_other.rank : state < p_other.state; }
+	};
+
+	static void keep_within_budget(LocalVector<ReloadRequest> &r_requests, uint64_t p_memory, uint64_t p_most);
 	static uint32_t rank_reload(uint8_t p_current, uint8_t p_target, uint64_t p_inactivity_msec, bool p_free_memory_first, uint64_t p_freed_bytes = 0, bool p_is_preferred = false);
 
 	struct BudgetRoom {
@@ -568,6 +577,7 @@ private:
 	bool setting_sharpen_only_in_view = false;
 	bool setting_coarsen_unseen_at_once = false;
 	bool setting_free_largest_first = false;
+	bool setting_free_before_sharpening = false;
 	float setting_level_hysteresis = 0.0f;
 	uint32_t setting_keep_level_from_materials = 0;
 	uint32_t setting_keep_finer_level_msec = 0;
@@ -675,19 +685,13 @@ private:
 		}
 	};
 
-	struct ReloadRequest {
-		RID state;
-		uint32_t rank = 0;
-
-		bool operator<(const ReloadRequest &p_other) const { return rank != p_other.rank ? rank > p_other.rank : state < p_other.state; }
-	};
 	LocalVector<ReloadRequest> new_reloads;
 	BinaryMutex reload_order_mutex;
 	LocalVector<ReloadRequest> reload_order;
 	uint32_t reload_order_at = 0;
 	bool reload_step_queued = false;
 
-	void _order_reloads();
+	void _order_reloads(uint64_t p_memory, uint64_t p_most);
 	bool _reload_next();
 	void _reload_step();
 
