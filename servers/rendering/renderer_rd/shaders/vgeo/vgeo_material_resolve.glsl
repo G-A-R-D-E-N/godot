@@ -150,6 +150,10 @@ bool has_switch(uint p_flag) {
 	return ((sc_known_switches & p_flag) != 0u ? sc_switches & p_flag : params.output_flags & p_flag) != 0u;
 }
 
+vec3 compat_reflectance(vec3 p_strength) {
+	return clamp(p_strength * mix(0.04, 1.0, smoothstep(0.35, 0.75, max(p_strength.r, max(p_strength.g, p_strength.b)))), vec3(0.0), vec3(1.0));
+}
+
 #include "vgeo_own_surface_inc.glsl"
 
 bool fetch_vis_payload(ivec2 p_pixel, out uint r_payload) {
@@ -394,6 +398,8 @@ struct ShadedSurface {
 	vec3 specular_color;
 	float specular_ior;
 	bool compat_f0;
+	bool compat_diffuse;
+	float edge_share;
 	bool specular_adds;
 	bool no_sky_mirror;
 	bool engine_sky;
@@ -413,13 +419,13 @@ vec3 shade_pbr_surface(ShadedSurface p, vec2 p_frag_coord) {
 	vec3 dielectric;
 	vec3 diffuse_albedo = p.albedo;
 	if (p.compat_f0) {
-		vec3 s = p.specular_color * p.specular_weight;
-		dielectric = clamp(s * mix(0.04, 1.0, smoothstep(0.35, 0.75, max(s.r, max(s.g, s.b)))), vec3(0.0), vec3(1.0));
-		diffuse_albedo *= p.specular_adds ? vec3(1.0) : vec3(1.0) - dielectric;
+		dielectric = compat_reflectance(p.specular_color * p.specular_weight);
 	} else {
 		float r0 = (p.specular_ior - 1.0) / max(p.specular_ior + 1.0, 1e-4);
 		dielectric = vec3(clamp(p.specular_weight * r0 * r0, 0.0, 0.99999));
 	}
+	vec3 diffuse_left = p.compat_diffuse ? vec3(1.0) - (p.compat_f0 ? dielectric : p.specular_color * dielectric) : vec3(1.0);
+	diffuse_albedo *= diffuse_left;
 	float specular_limit = has_switch(OWN_LIGHT_FULL_HIGHLIGHTS) ? 2.5 : 1.0;
 	float specular = clamp(2.5 * sqrt(max(dielectric.r, max(dielectric.g, dielectric.b))), 0.0, specular_limit);
 	vec3 f0 = mix(vec3(0.16 * specular * specular), diffuse_albedo, p.metallic);
@@ -427,7 +433,7 @@ vec3 shade_pbr_surface(ShadedSurface p, vec2 p_frag_coord) {
 	vec3 base_albedo = vec3(0.0);
 	vec3 decaled_albedo = vec3(0.0);
 	if (has_decal) {
-		base_albedo = own_base_albedo * (p.compat_f0 && !p.specular_adds ? vec3(1.0) - dielectric : vec3(1.0));
+		base_albedo = own_base_albedo * diffuse_left;
 		decaled_albedo = p.albedo + (base_albedo - own_base_albedo) * own_base_share;
 		diffuse_albedo = decaled_albedo;
 		f0 = mix(vec3(0.16 * specular * specular), decaled_albedo, p.metallic);
@@ -511,7 +517,7 @@ vec3 shade_pbr_surface(ShadedSurface p, vec2 p_frag_coord) {
 	}
 
 	vec3 gloss = vec3(1.0 - p.roughness);
-	vec3 dielectric_edge = p.compat_f0 ? gloss * clamp(p.specular_color * p.specular_weight, vec3(0.0), vec3(1.0)) : gloss;
+	vec3 dielectric_edge = gloss * (p.compat_f0 ? clamp(p.specular_color * p.specular_weight, vec3(0.0), vec3(1.0)) : vec3(p.edge_share));
 	vec3 dielectric_sky = dielectric + (max(dielectric_edge, dielectric) - dielectric) * fv5;
 	vec3 metal_albedo = has_decal ? own_base_albedo : p.albedo;
 	vec3 metal_sky = metal_albedo + (max(gloss, metal_albedo) - metal_albedo) * fv5;
@@ -752,6 +758,8 @@ void main() {
 	vec3 spec_color = vec3(1.0);
 	float spec_ior = 1.5;
 	bool compat_f0 = false;
+	bool compat_diffuse = false;
+	float edge_share = 1.0;
 	bool specular_adds = false;
 	bool no_sky_mirror = false;
 	bool engine_sky = false;
@@ -901,6 +909,7 @@ void main() {
 			}
 			spec_ior = mix(mat.specular_ior_min, mat.specular_color_ior.w, spec_col_tex.a);
 			compat_f0 = spec_ior < 0.0001;
+			compat_diffuse = compat_f0 && !specular_adds;
 			if ((mat_flags & 4u) != 0u && mat.orm_tex_index < uint(VGEO_MAX_TEXTURES)) {
 				vec4 orm = textureGrad(sampler2D(bindless_textures[nonuniformEXT(mat.orm_tex_index)], linear_repeat_sampler), scaled_uv, scaled_duv_dx, scaled_duv_dy);
 				float r_sample = orm.r;
@@ -966,7 +975,7 @@ void main() {
 				bool coated = (mat_extra_flags & 32768u) != 0u;
 				at.bare_ior = coated ? unpackHalf2x16(mat.base_weight_range).y : spec_ior;
 				at.coat = coated ? unpackHalf2x16(mat.base_weight_tex_index) : vec2(0.0, 1.6);
-				OwnSurface own = OwnSurface(albedo / max(base_weight, 1e-4), world_normal, roughness, metallic, spec_weight, spec_ior);
+				OwnSurface own = OwnSurface(albedo / max(base_weight, 1e-4), world_normal, roughness, metallic, spec_weight, spec_ior, spec_color, 1.0);
 				own_weather(own, at);
 				albedo = own.albedo * base_weight;
 				world_normal = own.normal;
@@ -974,6 +983,8 @@ void main() {
 				metallic = own.metallic;
 				spec_weight = own.specular_weight;
 				spec_ior = own.specular_ior;
+				spec_color = own.specular_color;
+				edge_share = own.edge_share;
 				compat_f0 = spec_ior < 0.0001;
 			}
 			if (has_switch(OWN_LIGHT_DECALS)) {
@@ -1020,6 +1031,8 @@ void main() {
 	surface.specular_color = spec_color;
 	surface.specular_ior = spec_ior;
 	surface.compat_f0 = compat_f0;
+	surface.compat_diffuse = compat_diffuse;
+	surface.edge_share = edge_share;
 	surface.specular_adds = specular_adds;
 	surface.no_sky_mirror = no_sky_mirror;
 	surface.engine_sky = engine_sky;

@@ -226,6 +226,8 @@ struct OwnSurface {
 	float metallic;
 	float specular_weight;
 	float specular_ior;
+	vec3 specular_color;
+	float edge_share;
 };
 
 struct OwnPlace {
@@ -242,6 +244,20 @@ struct OwnPlace {
 	float bare_ior;
 	vec2 coat;
 };
+
+void own_index_from_strength(inout OwnSurface s) {
+	if (s.specular_ior >= 0.0001) {
+		return;
+	}
+	vec3 strength = s.specular_color * s.specular_weight;
+	vec3 mirror = compat_reflectance(strength);
+	float peak = max(mirror.r, max(mirror.g, mirror.b));
+	float root = sqrt(min(peak, 0.9));
+	s.specular_ior = (1.0 + root) / (1.0 - root);
+	s.specular_color = peak > 1e-4 ? mirror / peak : vec3(1.0);
+	s.specular_weight = 1.0;
+	s.edge_share = clamp(max(strength.r, max(strength.g, strength.b)), 0.0, 1.0);
+}
 
 void own_weather(inout OwnSurface s, OwnPlace p_at) {
 	float puddle_level = own_surface.weather.y;
@@ -276,6 +292,8 @@ void own_weather(inout OwnSurface s, OwnPlace p_at) {
 			float porous_matte = smoothstep(0.38, 0.88, porosity);
 			float wet_target_rough = min(dry_rough, mix(0.14, 0.52, porosity) + 0.08 * sloped_drain);
 			s.roughness = mix(s.roughness, wet_target_rough, film * mix(0.78, 0.45, porous_matte));
+			own_index_from_strength(s);
+			s.edge_share = mix(s.edge_share, 1.0, film);
 			s.specular_ior = mix(s.specular_ior, 1.33, film * dielectric * mix(0.75, 0.35, porous_matte));
 			s.specular_weight = max(s.specular_weight, mix(s.specular_weight, 1.0, film * dielectric * (1.0 - 0.55 * porous_matte)));
 			float water_coat = film * mix(0.62, 0.08, porous_matte) * mix(1.0, 0.45, sloped_drain);
@@ -320,6 +338,8 @@ void own_weather(inout OwnSurface s, OwnPlace p_at) {
 		if (puddle > 0.001) {
 			s.albedo *= mix(1.0, 0.76, puddle * dielectric);
 			s.roughness = mix(s.roughness, mix(0.005, 0.015, rain) + 0.005 * micro_h, puddle);
+			own_index_from_strength(s);
+			s.edge_share = mix(s.edge_share, 1.0, puddle);
 			s.specular_ior = mix(s.specular_ior, 1.333, puddle);
 			s.specular_weight = mix(s.specular_weight, 0.98, puddle);
 			s.metallic = mix(s.metallic, s.metallic * 0.25, puddle);
@@ -357,6 +377,8 @@ void own_weather(inout OwnSurface s, OwnPlace p_at) {
 			s.albedo = mix(s.albedo, s.albedo * glaze_tint, ice * dielectric * 0.68);
 			float target_rough = has_textures ? clamp(ice_look.z, 0.025, 0.86) : mix(0.16, 0.028, gloss);
 			s.roughness = mix(s.roughness, min(s.roughness, target_rough), ice * 0.92);
+			own_index_from_strength(s);
+			s.edge_share = mix(s.edge_share, 1.0, ice);
 			s.specular_ior = mix(s.specular_ior, 1.31, ice * dielectric * 0.85);
 			s.specular_weight = mix(s.specular_weight, 0.96, ice * gloss * 0.75);
 			coat_weight = max(coat_weight, ice * mix(0.68, 0.99, gloss) * (1.0 - rime * 0.55));
@@ -399,6 +421,8 @@ void own_weather(inout OwnSurface s, OwnPlace p_at) {
 			s.albedo = mix(s.albedo, mix(vec3(0.68, 0.77, 0.88), vec3(0.93, 0.96, 0.99), crest) + vec3(0.22, 0.25, 0.30) * (glitter * (0.45 + 0.55 * crest)), snow);
 			s.metallic = mix(s.metallic, 0.0, snow);
 			s.roughness = mix(s.roughness, mix(has_textures ? clamp(snow_look.w, 0.38, 0.92) : mix(0.86, 0.74, crest), 0.08, glitter), snow);
+			own_index_from_strength(s);
+			s.edge_share = mix(s.edge_share, 1.0, snow);
 			s.specular_ior = mix(s.specular_ior, 1.31, snow);
 			s.specular_weight = mix(s.specular_weight, mix(0.32, 1.0, glitter), snow);
 			coat_weight = mix(coat_weight, glitter * 0.85, snow);
