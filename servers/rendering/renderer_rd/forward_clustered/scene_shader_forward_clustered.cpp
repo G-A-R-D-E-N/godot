@@ -513,6 +513,8 @@ void SceneShaderForwardClustered::ShaderData::_create_pipeline(PipelineKey p_pip
 	RD::PipelineRasterizationState raster_state;
 	raster_state.cull_mode = p_pipeline_key.cull_mode;
 	raster_state.wireframe = wireframe || p_pipeline_key.wireframe;
+	static const bool skips_optimization = GLOBAL_GET("rendering/rendering_device/vulkan/skip_optimization_of_general_pipelines");
+	raster_state.skip_optimization = skips_optimization && p_pipeline_key.ubershader;
 
 	RD::PipelineMultisampleState multisample_state;
 	multisample_state.sample_count = RD::get_singleton()->framebuffer_format_get_texture_samples(p_pipeline_key.framebuffer_format_id, 0);
