@@ -133,7 +133,15 @@ shared vec3 ray_directions[DDGI_MAX_RAYS];
 void load_rays(uint p_list_index) {
 	uint threads = gl_WorkGroupSize.x * gl_WorkGroupSize.y;
 	for (uint r = gl_LocalInvocationIndex; r < ddgi.rays_per_probe; r += threads) {
-		ray_values[r] = imageLoad(ray_image, ivec2(r, p_list_index));
+		vec4 ray = imageLoad(ray_image, ivec2(r, p_list_index));
+#ifdef MODE_BLEND_IRRADIANCE
+		if (ray.a < 0.0 || any(isnan(ray)) || any(isinf(ray))) {
+			ray = vec4(0.0, 0.0, 0.0, -1.0);
+		} else {
+			ray.rgb = clamp(ray.rgb, vec3(0.0), vec3(65000.0));
+		}
+#endif
+		ray_values[r] = ray;
 		ray_directions[r] = ddgi_ray_direction(r);
 	}
 	barrier();
@@ -162,11 +170,14 @@ void main() {
 		float weight_sum = 0.0;
 		for (uint r = 0; r < ddgi.rays_per_probe; r++) {
 			vec4 ray = ray_values[r];
-			if (ray.a < 0.0 || any(isnan(ray)) || any(isinf(ray))) {
+			if (ray.a < 0.0) {
 				continue;
 			}
-			float weight = max(0.0, dot(direction, ray_directions[r]));
-			sum += weight * clamp(ray.rgb, vec3(0.0), vec3(65000.0));
+			float weight = dot(direction, ray_directions[r]);
+			if (weight <= 0.0) {
+				continue;
+			}
+			sum += weight * ray.rgb;
 			weight_sum += weight;
 		}
 		vec3 result = weight_sum > 0.0 ? clamp(sum / weight_sum, vec3(0.0), vec3(65000.0)) : vec3(0.0);
@@ -193,14 +204,13 @@ void main() {
 		float count = 0.0;
 		for (uint r = 0; r < ddgi.rays_per_probe; r++) {
 			vec4 ray = ray_values[r];
-			if (ray.a < 0.0 || any(isnan(ray)) || any(isinf(ray))) {
+			if (ray.a < 0.0) {
 				continue;
 			}
-			vec3 ray_rgb = clamp(ray.rgb, vec3(0.0), vec3(65000.0));
-			sum += ray_rgb;
-			moment_r += ray_rgb.r * ray_directions[r];
-			moment_g += ray_rgb.g * ray_directions[r];
-			moment_b += ray_rgb.b * ray_directions[r];
+			sum += ray.rgb;
+			moment_r += ray.r * ray_directions[r];
+			moment_g += ray.g * ray_directions[r];
+			moment_b += ray.b * ray_directions[r];
 			count += 1.0;
 		}
 		vec3 result = count > 0.0 ? clamp(sum / count, vec3(0.0), vec3(65000.0)) : vec3(0.0);
@@ -250,8 +260,12 @@ void main() {
 			if (isnan(hit) || isinf(hit)) {
 				continue;
 			}
+			float cos_theta = dot(direction, ray_directions[r]);
+			if (cos_theta <= 0.0) {
+				continue;
+			}
 			float distance = min(hit < 0.0 ? -hit * 0.2 : hit, max_distance);
-			float weight = pow(max(0.0, dot(direction, ray_directions[r])), DDGI_DISTANCE_SHARPNESS);
+			float weight = pow(cos_theta, DDGI_DISTANCE_SHARPNESS);
 			sum += weight * vec2(distance, distance * distance);
 			weight_sum += weight;
 		}
