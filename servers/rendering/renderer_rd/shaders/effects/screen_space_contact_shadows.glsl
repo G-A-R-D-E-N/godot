@@ -75,24 +75,60 @@ void accumulate_shadow_samples(int p_sample_index, float p_start_depth, float p_
 	if (plane_valid) {
 		for (int i = 0; i < HARD_SHADOW_SAMPLES; i++) {
 			r_hard_shadow = occluder_delta_plane_if_closer(p_sample_index + i, i + 1, p_start_depth, p_depth_scale, 0.0, r_hard_shadow);
+			if (r_hard_shadow <= 0.5) {
+				break;
+			}
 		}
-		for (int i = HARD_SHADOW_SAMPLES; i < SAMPLE_COUNT - FADE_OUT_SAMPLES; i++) {
-			r_shadow_value[i & 3] = occluder_delta_plane_if_closer(p_sample_index + i, i + 1, p_start_depth, p_depth_scale, 0.0, r_shadow_value[i & 3]);
-		}
-		for (int i = SAMPLE_COUNT - FADE_OUT_SAMPLES; i < SAMPLE_COUNT; i++) {
-			float fade_out = float(i + 1 - (SAMPLE_COUNT - FADE_OUT_SAMPLES)) * fade_step;
-			r_shadow_value[i & 3] = occluder_delta_plane_if_closer(p_sample_index + i, i + 1, p_start_depth, p_depth_scale, fade_out, r_shadow_value[i & 3]);
+		if (r_hard_shadow > 0.5) {
+			for (int i = HARD_SHADOW_SAMPLES; i < SAMPLE_COUNT - FADE_OUT_SAMPLES; i++) {
+				int bucket = i & 3;
+				float cur = r_shadow_value[bucket];
+				if (cur > 0.5) {
+					r_shadow_value[bucket] = occluder_delta_plane_if_closer(p_sample_index + i, i + 1, p_start_depth, p_depth_scale, 0.0, cur);
+					if (all(lessThanEqual(r_shadow_value, vec4(0.5)))) {
+						break;
+					}
+				}
+			}
+			if (!all(lessThanEqual(r_shadow_value, vec4(0.5)))) {
+				for (int i = SAMPLE_COUNT - FADE_OUT_SAMPLES; i < SAMPLE_COUNT; i++) {
+					int bucket = i & 3;
+					float cur = r_shadow_value[bucket];
+					if (cur > 0.5) {
+						float fade_out = float(i + 1 - (SAMPLE_COUNT - FADE_OUT_SAMPLES)) * fade_step;
+						r_shadow_value[bucket] = occluder_delta_plane_if_closer(p_sample_index + i, i + 1, p_start_depth, p_depth_scale, fade_out, cur);
+					}
+				}
+			}
 		}
 	} else {
 		for (int i = 0; i < HARD_SHADOW_SAMPLES; i++) {
 			r_hard_shadow = min(r_hard_shadow, abs(p_start_depth - DepthData[p_sample_index + i] * p_depth_scale));
+			if (r_hard_shadow <= 0.5) {
+				break;
+			}
 		}
-		for (int i = HARD_SHADOW_SAMPLES; i < SAMPLE_COUNT - FADE_OUT_SAMPLES; i++) {
-			r_shadow_value[i & 3] = min(r_shadow_value[i & 3], abs(p_start_depth - DepthData[p_sample_index + i] * p_depth_scale));
-		}
-		for (int i = SAMPLE_COUNT - FADE_OUT_SAMPLES; i < SAMPLE_COUNT; i++) {
-			float fade_out = float(i + 1 - (SAMPLE_COUNT - FADE_OUT_SAMPLES)) * fade_step;
-			r_shadow_value[i & 3] = min(r_shadow_value[i & 3], abs(p_start_depth - DepthData[p_sample_index + i] * p_depth_scale) + fade_out);
+		if (r_hard_shadow > 0.5) {
+			for (int i = HARD_SHADOW_SAMPLES; i < SAMPLE_COUNT - FADE_OUT_SAMPLES; i++) {
+				int bucket = i & 3;
+				float cur = r_shadow_value[bucket];
+				if (cur > 0.5) {
+					r_shadow_value[bucket] = min(cur, abs(p_start_depth - DepthData[p_sample_index + i] * p_depth_scale));
+					if (all(lessThanEqual(r_shadow_value, vec4(0.5)))) {
+						break;
+					}
+				}
+			}
+			if (!all(lessThanEqual(r_shadow_value, vec4(0.5)))) {
+				for (int i = SAMPLE_COUNT - FADE_OUT_SAMPLES; i < SAMPLE_COUNT; i++) {
+					int bucket = i & 3;
+					float cur = r_shadow_value[bucket];
+					if (cur > 0.5) {
+						float fade_out = float(i + 1 - (SAMPLE_COUNT - FADE_OUT_SAMPLES)) * fade_step;
+						r_shadow_value[bucket] = min(cur, abs(p_start_depth - DepthData[p_sample_index + i] * p_depth_scale) + fade_out);
+					}
+				}
+			}
 		}
 	}
 }
@@ -274,8 +310,7 @@ void main() {
 	memoryBarrierShared();
 	barrier();
 
-	// Check if a pixel is beyond the far plane (can't be shaded)
-	if (sampling_depth[0] <= DEPTH_FAR) {
+	if (any(lessThan(write_xy, ivec2(0))) || any(greaterThanEqual(write_xy, params.screen_size)) || sampling_depth[0] <= DEPTH_FAR) {
 		return;
 	}
 
