@@ -80,6 +80,9 @@ private:
 	RD::DataFormat preferred_data_format = RD::DATA_FORMAT_MAX;
 	RendererRD::VRS *vrs = nullptr;
 	uint64_t auto_exposure_version = 1;
+	RID glow_texture;
+	uint64_t glow_frame = 0;
+	uint32_t glow_settings_hash = 0;
 	int history_reset_serial = 0;
 	float history_exposure_normalization = 1.0;
 	bool history_valid = false;
@@ -282,6 +285,14 @@ public:
 
 	uint64_t get_auto_exposure_version() const { return auto_exposure_version; }
 	void set_auto_exposure_version(const uint64_t p_auto_exposure_version) { auto_exposure_version = p_auto_exposure_version; }
+
+	bool start_glow(bool p_can_skip, RID p_texture, uint32_t p_settings_hash, uint64_t p_frame) {
+		const bool still_there = glow_texture == p_texture && glow_settings_hash == p_settings_hash && p_frame == glow_frame + 1;
+		glow_texture = p_texture;
+		glow_settings_hash = p_settings_hash;
+		glow_frame = p_frame;
+		return !(p_can_skip && still_there);
+	}
 
 	void update_history_reset(uint64_t p_frame, int p_serial, float p_exposure_normalization) {
 		if (p_frame == history_frame) {

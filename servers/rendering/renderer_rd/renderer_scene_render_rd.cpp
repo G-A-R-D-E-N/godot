@@ -835,7 +835,27 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 		glow_max_level = max_glow_index;
 
 		float luminance_multiplier = rb->get_luminance_multiplier();
-		if (can_use_storage) {
+		bool draws_glow = true;
+		const int glow_skip_fps = can_use_storage ? GLOBAL_GET_CACHED(int, "rendering/environment/glow/update_every_second_picture_above_fps") : 0;
+		if (glow_skip_fps > 0) {
+			const uint64_t frame = RSG::rasterizer->get_frame_number();
+			const float glow_settings[] = {
+				environment_get_glow_strength(p_render_data->environment),
+				environment_get_glow_hdr_luminance_cap(p_render_data->environment),
+				environment_get_exposure(p_render_data->environment),
+				environment_get_glow_bloom(p_render_data->environment),
+				environment_get_glow_hdr_bleed_threshold(p_render_data->environment),
+				environment_get_glow_hdr_bleed_scale(p_render_data->environment),
+				auto_exposure_scale,
+				float(GLOBAL_GET_CACHED(int, "rendering/environment/glow/keep_light_color")),
+				float(max_glow_index),
+			};
+			const bool can_skip = !rb->get_history_reset() && (frame & 1) == 0 && time_step * glow_skip_fps < Engine::get_singleton()->get_effective_time_scale();
+			draws_glow = rb->start_glow(can_skip, rb->get_texture(RB_SCOPE_BUFFERS, RB_TEX_BLUR_1), hash_murmur3_buffer(glow_settings, sizeof(glow_settings)), frame);
+		}
+		if (!draws_glow) {
+			RD::get_singleton()->draw_command_insert_label("Keep Glow");
+		} else if (can_use_storage) {
 			RD::get_singleton()->draw_command_begin_label("Gaussian Glow");
 			RID luminance_texture;
 			if (RSG::camera_attributes->camera_attributes_uses_auto_exposure(p_render_data->camera_attributes)) {
