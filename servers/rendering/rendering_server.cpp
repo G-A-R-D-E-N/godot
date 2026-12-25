@@ -4043,6 +4043,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF("rendering/occlusion_culling/unified_hiz_half_size", false);
 	GLOBAL_DEF("rendering/limits/forward_renderer/merge_draws_across_depth", false);
 	GLOBAL_DEF("rendering/limits/forward_renderer/fewer_waits_around_lighting", false);
+	GLOBAL_DEF("rendering/limits/forward_renderer/lamp_code_only_in_reach", false);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/limits/forward_renderer/blended_edges_smallest_px", PROPERTY_HINT_RANGE, "0,256,0.5,or_greater,suffix:px"), 0.0);
 	GLOBAL_DEF_RST("rendering/limits/forward_renderer/blended_edges_shaders", "");
 	GLOBAL_DEF("rendering/limits/forward_renderer/instance_data_on_worker", false);

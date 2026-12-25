@@ -635,6 +635,7 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 		if constexpr (p_pass_mode == PASS_MODE_COLOR) {
 			pipeline_specialization.use_light_soft_shadows = element_info.uses_softshadow;
 			pipeline_specialization.use_light_projector = element_info.uses_projector;
+			pipeline_specialization.out_of_lamp_reach = element_info.out_of_lamp_reach;
 			pipeline_specialization.use_lightmap_specular = element_info.uses_lightmap_specular;
 			if (element_info.uses_lightmap) {
 				pipeline_key.color_pass_flags |= SceneShaderForwardClustered::PIPELINE_COLOR_PASS_FLAG_LIGHTMAP;
@@ -695,6 +696,10 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 				}
 				pipeline_rd = shader->pipeline_hash_map.get_pipeline(pipeline_key, pipeline_hash, pipeline_key.ubershader && !p_params->leave_out_unready, pipeline_source, pipeline_key.ubershader);
 				if (!pipeline_rd.is_valid()) {
+					if (pipeline_specialization.out_of_lamp_reach && !pipeline_key.ubershader) {
+						pipeline_specialization.out_of_lamp_reach = false;
+						continue;
+					}
 					if (p_params->leave_out_unready && pipeline_key.ubershader) {
 						shader->pipeline_hash_map.move_pipeline_to_front(pipeline_hash);
 						should_request_redraw = true;
@@ -3016,6 +3021,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	struct InstanceWriteGuard {
 		~InstanceWriteGuard() { RD::get_singleton()->buffer_write_tasks_wait(); }
 	} instance_write_guard;
+	_list_lamp_bounds(p_render_data);
 	_fill_instance_data(RENDER_LIST_OPAQUE, render_info);
 	const bool prepare_lists = !is_reflection_probe && rb_data.is_valid() && GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/prepare_lists_on_worker");
 	struct PreparedListsGuard {
