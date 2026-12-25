@@ -279,7 +279,7 @@ vec3 di_emitter_to_view(vec3 p_ray) {
 }
 
 float di_emitter_hash(uint p_seed, uint p_salt) {
-	return float(di_hash(p_seed ^ di_hash(p_salt)) >> 8u) / 16777216.0;
+	return float(di_hash(p_seed ^ di_hash(p_salt)) >> 8u) * (1.0 / 16777216.0);
 }
 
 void di_emitter_write(ivec2 p_pixel, vec3 p_point, vec3 p_color, float p_geometric) {

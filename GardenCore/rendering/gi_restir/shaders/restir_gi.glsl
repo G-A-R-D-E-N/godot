@@ -296,7 +296,7 @@ bool rs_similar(Receiver p_r, Receiver p_n, out uint r_reason) {
 		r_reason = REJ_PLANE;
 		return false;
 	}
-	if (abs(dot(p_r.nrm, p_n.pos - p_r.pos)) / p_r.depth >= rf.tol_plane) {
+	if (abs(dot(p_r.nrm, p_n.pos - p_r.pos)) >= rf.tol_plane * p_r.depth) {
 		r_reason = REJ_PLANE;
 		return false;
 	}
