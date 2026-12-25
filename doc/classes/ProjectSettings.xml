@@ -4241,8 +4241,12 @@
 		<member name="rendering/occlusion/visbuf_reflections_share_hiz" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], half-size screen-space reflections use the depth pyramid that was built for the second look of the mesh clusters instead of a new one. Clusters that this second look finds are missing for one frame in the coarser levels of the pyramid, as they are in the picture of the frame before that the reflections show. Together with [member rendering/occlusion/visbuf_hiz_without_copy], the full-size level of the pyramid is left out in such frames.
 		</member>
+		<member name="rendering/occlusion/visbuf_resolve_read_material_late" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the step that shades the clusters of virtual geometry reads each value of a material where it is used instead of holding the whole material for the length of the step. The picture stays the same. When few kinds of light are in view, the step needs fewer registers.
+			This setting is only read at startup.
+		</member>
 		<member name="rendering/occlusion/visbuf_resolve_unpack_late" type="bool" setter="" getter="" default="false">
-			If [code]true[/code], the step that shades the clusters of virtual geometry keeps the corners of a triangle packed until a pixel needs their normals, tangents and texture coordinates. The picture stays the same, the step needs fewer registers and does less work for covered pixels.
+			If [code]true[/code], the step that shades the clusters of virtual geometry keeps the corners of a triangle packed until a pixel needs their normals, tangents and texture coordinates. The picture stays the same. Covered pixels cost less if [member rendering/occlusion/visbuf_skip_covered_textures] is on.
 			This setting is only read at startup.
 		</member>
 		<member name="rendering/occlusion/visbuf_resolve_variants" type="bool" setter="" getter="" default="false">
