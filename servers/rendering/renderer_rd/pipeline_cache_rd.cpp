@@ -32,7 +32,7 @@
 
 #include "core/os/memory.h"
 
-RID PipelineCacheRD::_generate_version(RD::VertexFormatID p_vertex_format_id, RD::FramebufferFormatID p_framebuffer_format_id, bool p_wireframe, uint32_t p_render_pass, uint32_t p_bool_specializations) {
+RID PipelineCacheRD::_create_pipeline(RD::VertexFormatID p_vertex_format_id, RD::FramebufferFormatID p_framebuffer_format_id, bool p_wireframe, uint32_t p_render_pass, uint32_t p_bool_specializations) const {
 	RD::PipelineMultisampleState multisample_state_version = multisample_state;
 	multisample_state_version.sample_count = RD::get_singleton()->framebuffer_format_get_texture_samples(p_framebuffer_format_id, p_render_pass);
 
@@ -55,20 +55,83 @@ RID PipelineCacheRD::_generate_version(RD::VertexFormatID p_vertex_format_id, RD
 		bool_index++;
 	}
 
-	RID pipeline = RD::get_singleton()->render_pipeline_create(shader, p_framebuffer_format_id, p_vertex_format_id, render_primitive, raster_state_version, multisample_state_version, depth_stencil_state, blend_state, dynamic_state_flags, p_render_pass, specialization_constants);
-	ERR_FAIL_COND_V(pipeline.is_null(), RID());
+	return RD::get_singleton()->render_pipeline_create(shader, p_framebuffer_format_id, p_vertex_format_id, render_primitive, raster_state_version, multisample_state_version, depth_stencil_state, blend_state, dynamic_state_flags, p_render_pass, specialization_constants);
+}
+
+void PipelineCacheRD::_add_version(RD::VertexFormatID p_vertex_format_id, RD::FramebufferFormatID p_framebuffer_format_id, bool p_wireframe, uint32_t p_render_pass, uint32_t p_bool_specializations, RID p_pipeline) {
 	versions = static_cast<Version *>(memrealloc(versions, sizeof(Version) * (version_count + 1)));
 	versions[version_count].framebuffer_id = p_framebuffer_format_id;
 	versions[version_count].vertex_id = p_vertex_format_id;
-	versions[version_count].wireframe = wireframe;
-	versions[version_count].pipeline = pipeline;
+	versions[version_count].wireframe = p_wireframe;
+	versions[version_count].pipeline = p_pipeline;
 	versions[version_count].render_pass = p_render_pass;
 	versions[version_count].bool_specializations = p_bool_specializations;
 	version_count++;
+}
+
+RID PipelineCacheRD::_generate_version(RD::VertexFormatID p_vertex_format_id, RD::FramebufferFormatID p_framebuffer_format_id, bool p_wireframe, uint32_t p_render_pass, uint32_t p_bool_specializations) {
+	if (p_vertex_format_id == RD::INVALID_ID && p_wireframe == rasterization_state.wireframe && p_bool_specializations == 0) {
+		for (uint32_t i = 0; i < orders.size(); i++) {
+			if (orders[i]->framebuffer_id == p_framebuffer_format_id && orders[i]->render_pass == p_render_pass) {
+				return _finish_order(i);
+			}
+		}
+	}
+
+	RID pipeline = _create_pipeline(p_vertex_format_id, p_framebuffer_format_id, p_wireframe, p_render_pass, p_bool_specializations);
+	ERR_FAIL_COND_V(pipeline.is_null(), RID());
+	_add_version(p_vertex_format_id, p_framebuffer_format_id, p_wireframe, p_render_pass, p_bool_specializations, pipeline);
 	return pipeline;
 }
 
+void PipelineCacheRD::_make_order(Order *p_order) {
+	p_order->pipeline = _create_pipeline(RD::INVALID_ID, p_order->framebuffer_id, rasterization_state.wireframe, p_order->render_pass, 0);
+}
+
+RID PipelineCacheRD::_finish_order(uint32_t p_index) {
+	Order *order = orders[p_index];
+	orders.remove_at_unordered(p_index);
+	WorkerThreadPool::get_singleton()->wait_for_task_completion(order->task);
+	const RID pipeline = order->pipeline;
+	if (pipeline.is_valid()) {
+		_add_version(RD::INVALID_ID, order->framebuffer_id, rasterization_state.wireframe, order->render_pass, 0, pipeline);
+	}
+	memdelete(order);
+	return pipeline;
+}
+
+bool PipelineCacheRD::order_render_pipeline(RD::FramebufferFormatID p_framebuffer_format_id, uint32_t p_render_pass) {
+	ERR_FAIL_COND_V(shader.is_null(), true);
+
+	for (uint32_t i = 0; i < version_count; i++) {
+		if (versions[i].vertex_id == RD::INVALID_ID && versions[i].framebuffer_id == p_framebuffer_format_id && versions[i].wireframe == rasterization_state.wireframe && versions[i].render_pass == p_render_pass && versions[i].bool_specializations == 0) {
+			return true;
+		}
+	}
+	for (uint32_t i = 0; i < orders.size(); i++) {
+		if (orders[i]->framebuffer_id == p_framebuffer_format_id && orders[i]->render_pass == p_render_pass) {
+			if (!WorkerThreadPool::get_singleton()->is_task_completed(orders[i]->task)) {
+				return false;
+			}
+			spin_lock.lock();
+			_finish_order(i);
+			spin_lock.unlock();
+			return true;
+		}
+	}
+
+	Order *order = memnew(Order);
+	order->framebuffer_id = p_framebuffer_format_id;
+	order->render_pass = p_render_pass;
+	order->task = WorkerThreadPool::get_singleton()->add_shader_task(this, &PipelineCacheRD::_make_order, order, true, 0, "PipelineCompilation");
+	orders.push_back(order);
+	return false;
+}
+
 void PipelineCacheRD::_clear() {
+	while (!orders.is_empty()) {
+		_finish_order(orders.size() - 1);
+	}
 	// TODO: Clear should probably recompile all the variants already compiled instead to avoid stalls? Needs discussion.
 	if (versions) {
 		for (uint32_t i = 0; i < version_count; i++) {

@@ -412,6 +412,8 @@ public:
 
 	uint32_t sky_ggx_samples_quality;
 	bool sky_use_octmap_array;
+	bool sky_was_drawn = false;
+	bool res_buffers_left_out = false;
 
 	Sky *dirty_sky_list = nullptr;
 	mutable RID_Owner<Sky, true> sky_owner;
@@ -437,6 +439,9 @@ public:
 	void invalidate_sky(Sky *p_sky, uint32_t p_reasons);
 	void update_dirty_skys();
 	void _create_radiance_textures(Sky *p_sky, RD::TextureFormat p_format);
+	bool _may_leave_out_sky() const;
+	bool _order_pipeline(SkyShaderData *p_shader_data, SkyVersion p_version, RID p_framebuffer, uint32_t p_render_pass = 0) const;
+	void _set_sky_left_out() const;
 	bool _publish_if_due(Sky *p_sky, uint64_t p_frame);
 	void _sh_create_buffers(Sky *p_sky);
 	void _sh_apply_enabled(Sky *p_sky);

@@ -3950,6 +3950,9 @@
 			If [code]true[/code] and [member rendering/limits/forward_renderer/fit_instance_buffers] is [code]true[/code], a render list keeps one copy in video memory and its buffer is used again once the GPU is done with it. If [code]false[/code], every buffer keeps one copy per frame in flight, also when its list is only drawn once in a while. The picture is the same in both cases.
 			[b]Note:[/b] This property is only read when the project starts. Only used by the Forward+ renderer on Vulkan.
 		</member>
+		<member name="rendering/limits/forward_renderer/leave_out_unready_sky" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the pipelines of a sky are compiled on other threads and the picture is drawn without the sky until they are ready, instead of stopping for them. This happens only until the first sky was drawn and while [method RenderingServer.set_new_instances_budget] is set to more than [code]0[/code], that is while a loading screen covers the view. Until the sky can be drawn, [method RenderingServer.count_instances_waiting_for_pipelines] returns at least [code]1[/code].
+		</member>
 		<member name="rendering/limits/forward_renderer/leave_out_unready_surfaces" type="int" setter="" getter="" default="0">
 			Whether surfaces whose pipeline is still being compiled are left out of the picture instead of stopping it. Their pipelines are compiled first. Shadows and reflection probes always wait, because they are kept for later pictures.
 			[b]Never:[/b] The picture waits for the pipeline.
