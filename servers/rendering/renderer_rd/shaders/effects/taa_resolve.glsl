@@ -333,16 +333,19 @@ vec3 sample_wide_13(sampler2D stex, vec2 uv, vec2 resolution, vec2 inv_resolutio
 	vec2 p4 = (texel + 2.0) * inv_resolution;
 	vec2 p5 = (texel + 3.0) * inv_resolution;
 
-	vec3 sum = textureLod(stex, p23, 0.0).rgb * (w23.x * w23.y);
-	sum += (textureLod(stex, vec2(p0.x, p23.y), 0.0).rgb * w0.x + textureLod(stex, vec2(p1.x, p23.y), 0.0).rgb * w1.x + textureLod(stex, vec2(p4.x, p23.y), 0.0).rgb * w4.x + textureLod(stex, vec2(p5.x, p23.y), 0.0).rgb * w5.x) * w23.y;
-	sum += (textureLod(stex, vec2(p23.x, p0.y), 0.0).rgb * w0.y + textureLod(stex, vec2(p23.x, p1.y), 0.0).rgb * w1.y + textureLod(stex, vec2(p23.x, p4.y), 0.0).rgb * w4.y + textureLod(stex, vec2(p23.x, p5.y), 0.0).rgb * w5.y) * w23.x;
-	sum += (textureLod(stex, p1, 0.0).rgb * w1.x + textureLod(stex, vec2(p4.x, p1.y), 0.0).rgb * w4.x) * w1.y;
-	sum += (textureLod(stex, vec2(p1.x, p4.y), 0.0).rgb * w1.x + textureLod(stex, p4, 0.0).rgb * w4.x) * w4.y;
-
 	vec2 near = w1 + w4;
 	vec2 far = w0 + w5;
-	float total = w23.x * w23.y + (near.x + far.x) * w23.y + (near.y + far.y) * w23.x + near.x * near.y;
-	return max(sum / total, vec3(0.0));
+	vec2 arm = mix(w23, vec2(1.0), 0.25);
+	vec2 corner = 0.8 * vec2(w1.y, w4.y);
+
+	vec3 sum = textureLod(stex, p23, 0.0).rgb * (1.0 - dot(near, w23.yx) - dot(far, arm.yx) - near.x * (corner.x + corner.y));
+	sum += (textureLod(stex, vec2(p1.x, p23.y), 0.0).rgb * w1.x + textureLod(stex, vec2(p4.x, p23.y), 0.0).rgb * w4.x) * w23.y;
+	sum += (textureLod(stex, vec2(p23.x, p1.y), 0.0).rgb * w1.y + textureLod(stex, vec2(p23.x, p4.y), 0.0).rgb * w4.y) * w23.x;
+	sum += (textureLod(stex, vec2(p0.x, p23.y), 0.0).rgb * w0.x + textureLod(stex, vec2(p5.x, p23.y), 0.0).rgb * w5.x) * arm.y;
+	sum += (textureLod(stex, vec2(p23.x, p0.y), 0.0).rgb * w0.y + textureLod(stex, vec2(p23.x, p5.y), 0.0).rgb * w5.y) * arm.x;
+	sum += (textureLod(stex, p1, 0.0).rgb * w1.x + textureLod(stex, vec2(p4.x, p1.y), 0.0).rgb * w4.x) * corner.x;
+	sum += (textureLod(stex, vec2(p1.x, p4.y), 0.0).rgb * w1.x + textureLod(stex, p4, 0.0).rgb * w4.x) * corner.y;
+	return max(sum, vec3(0.0));
 }
 
 /*------------------------------------------------------------------------------
