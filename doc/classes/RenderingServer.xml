@@ -3912,7 +3912,7 @@
 			<return type="void" />
 			<param index="0" name="usec" type="int" />
 			<description>
-				Sets how many microseconds of every frame the rendering thread may at least spend on adding new instances to their scenarios. While a loading screen covers the view, a large value such as [code]100000[/code] lets a loaded area appear in a few frames. Set it back to [code]0[/code] afterwards, which leaves only the automatic budget that keeps frames short.
+				Sets how many microseconds of every frame the rendering thread may at least spend on adding new instances to their scenarios. While a loading screen covers the view, a large value such as [code]100000[/code] lets a loaded area appear in a few frames. Set it back to [code]0[/code] afterwards, which leaves only the automatic budget that keeps frames short. See also [member ProjectSettings.rendering/limits/forward_renderer/leave_out_unready_surfaces].
 			</description>
 		</method>
 		<method name="shader_create">

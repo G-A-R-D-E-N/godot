@@ -417,6 +417,69 @@ TEST_CASE("[WorkerThreadPool] wait_for_task_completion_or_run_inline runs queued
 	pool.finish();
 }
 
+struct ShaderJobTest {
+	SafeFlag release;
+	SafeNumeric<int> running;
+	SafeNumeric<int> most_running;
+	SafeNumeric<int> started;
+	SafeNumeric<int> finished;
+	int job_by_start[24] = {};
+
+	void job(int p_index) {
+		job_by_start[started.postincrement()] = p_index;
+		most_running.exchange_if_greater(running.increment());
+		while (!release.is_set()) {
+			OS::get_singleton()->delay_usec(100);
+		}
+		finished.increment();
+		running.decrement();
+	}
+};
+
+static void static_short_task(void *p_flag) {
+	((SafeFlag *)p_flag)->set();
+}
+
+TEST_CASE("[WorkerThreadPool] Shader jobs leave threads free for other tasks") {
+	WorkerThreadPool pool(false);
+	WorkerThreadPool::set_threads_free_of_shader_jobs(2);
+	pool.init(4, 0.3);
+	WorkerThreadPool::set_threads_free_of_shader_jobs(0);
+	CHECK(pool.limits_shader_threads());
+
+	ShaderJobTest test;
+	LocalVector<WorkerThreadPool::TaskID> jobs;
+	for (int i = 0; i < 24; i++) {
+		jobs.push_back(pool.add_shader_task(&test, &ShaderJobTest::job, i, i % 2 == 1, "shader job"));
+	}
+	SafeFlag short_task_ran;
+	WorkerThreadPool::TaskID short_task = pool.add_native_task(static_short_task, &short_task_ran, true);
+	const bool ran_beside_them = wait_for_flag(short_task_ran, 5000000);
+	CHECK_MESSAGE(ran_beside_them, "A short task must run while shader jobs are waiting.");
+	for (int i = 0; i < 50000 && test.started.get() < 2; i++) {
+		OS::get_singleton()->delay_usec(100);
+	}
+	CHECK(test.started.get() == 2);
+	pool.move_task_to_front(jobs[22]);
+	test.release.set();
+	pool.wait_for_task_completion(short_task);
+	for (WorkerThreadPool::TaskID job : jobs) {
+		CHECK(pool.wait_for_task_completion(job) == OK);
+	}
+	CHECK(test.finished.get() == 24);
+	CHECK(test.most_running.get() <= 2);
+	CHECK(test.running.get() == 0);
+	int later_before_last_needed = 0;
+	for (int i = 0, later = 0; i < 24; i++) {
+		const bool needed = test.job_by_start[i] % 2 == 1;
+		later += needed ? 0 : 1;
+		later_before_last_needed = needed ? later : later_before_last_needed;
+	}
+	CHECK_MESSAGE(test.job_by_start[2] == 22, "A shader job that is suddenly needed must be the next one to start.");
+	CHECK_MESSAGE(later_before_last_needed <= 2, "Needed shader jobs must start before those that can wait.");
+	pool.finish();
+}
+
 static WorkerThreadPool *nested_yield_pool = nullptr;
 static SafeFlag outer_yielding;
 static SafeFlag outer_finished;

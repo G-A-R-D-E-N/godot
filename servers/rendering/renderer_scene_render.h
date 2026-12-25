@@ -32,6 +32,7 @@
 
 #include "core/math/projection.h"
 #include "core/templates/paged_array.h"
+#include "core/templates/safe_refcount.h"
 #include "core/variant/dictionary.h"
 #include "core/variant/variant.h"
 #include "servers/rendering/renderer_geometry_instance.h"
@@ -46,6 +47,16 @@ private:
 	RendererCompositorStorage compositor_storage;
 
 	void _environment_sync_ambient_sky_sh_user(RID p_env);
+
+protected:
+	enum LeaveOutUnready {
+		LEAVE_OUT_NEVER,
+		LEAVE_OUT_BEHIND_LOADING_SCREEN,
+		LEAVE_OUT_ALWAYS,
+	};
+
+	bool covered_by_loading_screen = false;
+	SafeNumeric<uint64_t> left_out_frame;
 
 public:
 	enum {
@@ -373,6 +384,8 @@ public:
 
 	virtual void set_scene_pass(uint64_t p_pass) = 0;
 	virtual void begin_pipelines_ready_checks() {}
+	void set_covered_by_loading_screen(bool p_covered) { covered_by_loading_screen = p_covered; }
+	bool leaves_out_surfaces(uint64_t p_frame) const { return left_out_frame.get() > 0 && p_frame <= left_out_frame.get() + 2; }
 	virtual void set_time(double p_time, double p_step) = 0;
 	virtual void set_debug_draw_mode(RSE::ViewportDebugDraw p_debug_draw) = 0;
 	virtual RSE::ViewportDebugDraw get_debug_draw_mode() const { return RSE::VIEWPORT_DEBUG_DRAW_DISABLED; }
