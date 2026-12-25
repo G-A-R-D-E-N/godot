@@ -31,6 +31,20 @@ void get_sample(float depth, vec3 normal, float roughness, ivec2 pixel_pos, ivec
 	vec3 sample_normal = sample_normal_len2 > 1e-8 ? sample_normal_raw * inversesqrt(sample_normal_len2) : vec3(0.0, 0.0, 1.0);
 	float sample_roughness = min(sample_normal_roughness.w, 1.0 - sample_normal_roughness.w) * (255.0 / 127.0);
 
+	const float DEPTH_FACTOR = 2048.0;
+	const float NORMAL_FACTOR = 32.0;
+	const float ROUGHNESS_FACTOR = 16.0;
+
+	float depth_diff = abs(depth - sample_depth);
+	float normal_diff = clamp(1.0 - dot(normal, sample_normal), 0.0, 1.0);
+	float roughness_diff = abs(roughness - sample_roughness);
+	float exponent = depth_diff * DEPTH_FACTOR + normal_diff * NORMAL_FACTOR + roughness_diff * ROUGHNESS_FACTOR;
+	if (exponent >= 88.7) {
+		color = vec4(0.0);
+		weight = 0.0;
+		return;
+	}
+
 	vec2 uv = (vec2(clamped_pos) + 0.5) * inv_half_size;
 
 	float mip_level = texelFetch(source_mip_level, clamped_pos, 0).x * 14.0;
@@ -45,15 +59,7 @@ void get_sample(float depth, vec3 normal, float roughness, ivec2 pixel_pos, ivec
 	color.rgb *= inv_exposure / max(1.0 - dot(color.rgb, rec709_luminance_weights), 1e-4);
 	color.rgb = clamp(color.rgb, vec3(0.0), vec3(65000.0));
 	color.a = clamp(color.a, 0.0, 1.0);
-
-	const float DEPTH_FACTOR = 2048.0;
-	const float NORMAL_FACTOR = 32.0;
-	const float ROUGHNESS_FACTOR = 16.0;
-
-	float depth_diff = abs(depth - sample_depth);
-	float normal_diff = clamp(1.0 - dot(normal, sample_normal), 0.0, 1.0);
-	float roughness_diff = abs(roughness - sample_roughness);
-	weight = exp(-(depth_diff * DEPTH_FACTOR + normal_diff * NORMAL_FACTOR + roughness_diff * ROUGHNESS_FACTOR));
+	weight = exp(-exponent);
 }
 
 void main() {
@@ -64,6 +70,10 @@ void main() {
 	}
 
 	float depth = texelFetch(source_depth, pixel_pos, 0).x;
+	if (depth == 0.0) {
+		imageStore(output_color, pixel_pos, vec4(0.0));
+		return;
+	}
 	vec4 normal_roughness = texelFetch(source_normal_roughness, pixel_pos, 0);
 	vec3 normal_raw = normal_roughness.xyz * 2.0 - 1.0;
 	float normal_len2 = dot(normal_raw, normal_raw);

@@ -521,22 +521,26 @@ void main() {
 			}
 
 			for (int r = 0; r < params.rays; r++) {
-				vec4 hit = texelFetch(ray_hit, ivec2(trace_pixel.x + r * params.trace_size.x, trace_pixel.y), 0);
-				if (hit.w == 0.0) {
+				ivec2 ray_coord = ivec2(trace_pixel.x + r * params.trace_size.x, trace_pixel.y);
+				vec4 hit = texelFetch(ray_hit, ray_coord, 0);
+				if (hit.w == 0.0 || (!mirror && hit.w < 0.0)) {
 					continue;
 				}
-				vec4 radiance = texelFetch(ray_radiance, ivec2(trace_pixel.x + r * params.trace_size.x, trace_pixel.y), 0);
 				vec3 to_hit = trace_origin + hit.xyz - pos;
+				float n_dot_to_hit = 0.0;
+				if (!mirror) {
+					n_dot_to_hit = dot(normal, to_hit);
+					if (n_dot_to_hit <= 0.0) {
+						continue;
+					}
+				}
 				float hit_dist_sq = dot(to_hit, to_hit);
 				float inv_hit_dist = inversesqrt(hit_dist_sq);
-				vec3 light = to_hit * inv_hit_dist;
 
 				float weight = kernel * geometry;
 				if (!mirror) {
-					float n_dot_l = dot(normal, light);
-					if (hit.w < 0.0 || n_dot_l <= 0.0) {
-						continue;
-					}
+					vec3 light = to_hit * inv_hit_dist;
+					float n_dot_l = n_dot_to_hit * inv_hit_dist;
 					float n_dot_h = clamp(dot(normal, normalize(view + light)), 0.0, 1.0);
 					float g2 = 1.0 / (1.0 + lambda_v + smith_lambda(n_dot_l, alpha));
 					weight *= min(ggx_d(n_dot_h, alpha) * g2 * inv_4_ndv * hit.w, MAX_SAMPLE_WEIGHT);
@@ -544,6 +548,7 @@ void main() {
 				if (weight <= 0.0) {
 					continue;
 				}
+				vec4 radiance = texelFetch(ray_radiance, ray_coord, 0);
 
 				float confidence = max(radiance.a, 0.0);
 				weight_sum += weight;
@@ -668,22 +673,6 @@ void main() {
 	vec3 pos = compute_view_pos(vec3(uv, depth));
 	vec3 view = params.orthogonal ? vec3(0.0, 0.0, 1.0) : normalize(scene_data.eye_offset[params.view_index].xyz - pos);
 
-	int cy = local_pos.y + NEIGHBORHOOD_RADIUS;
-	vec4 moment1 = row_moment1[cy][local_pos.x] * NEIGHBORHOOD_WEIGHTS[0];
-	vec4 moment2 = row_moment2[cy][local_pos.x] * NEIGHBORHOOD_WEIGHTS[0];
-	vec2 noise = row_noise[cy][local_pos.x] * NEIGHBORHOOD_WEIGHTS[0];
-	for (int y = 1; y <= NEIGHBORHOOD_RADIUS; y++) {
-		float wy = NEIGHBORHOOD_WEIGHTS[y];
-		moment1 += (row_moment1[cy - y][local_pos.x] + row_moment1[cy + y][local_pos.x]) * wy;
-		moment2 += (row_moment2[cy - y][local_pos.x] + row_moment2[cy + y][local_pos.x]) * wy;
-		noise += (row_noise[cy - y][local_pos.x] + row_noise[cy + y][local_pos.x]) * wy;
-	}
-	float moment_w = NEIGHBORHOOD_WEIGHTS[0] + 2.0 * (NEIGHBORHOOD_WEIGHTS[1] + NEIGHBORHOOD_WEIGHTS[2] + NEIGHBORHOOD_WEIGHTS[3] + NEIGHBORHOOD_WEIGHTS[4]);
-	float inv_moment_w2 = 1.0 / (moment_w * moment_w);
-	moment1 *= inv_moment_w2;
-	moment2 *= inv_moment_w2;
-	noise *= inv_moment_w2;
-
 	vec4 surface_reprojected = scene_data.reprojection[params.view_index] * vec4(uv * 2.0 - 1.0, depth, 1.0);
 	vec2 history_uv = surface_reprojected.xy / surface_reprojected.w * 0.5 + 0.5;
 	if (hit_distance > 0.0 && !params.orthogonal) {
@@ -720,6 +709,22 @@ void main() {
 	vec4 result = current;
 	float length_out = 1.0;
 	if (history_found) {
+		int cy = local_pos.y + NEIGHBORHOOD_RADIUS;
+		vec4 moment1 = row_moment1[cy][local_pos.x] * NEIGHBORHOOD_WEIGHTS[0];
+		vec4 moment2 = row_moment2[cy][local_pos.x] * NEIGHBORHOOD_WEIGHTS[0];
+		vec2 noise = row_noise[cy][local_pos.x] * NEIGHBORHOOD_WEIGHTS[0];
+		for (int y = 1; y <= NEIGHBORHOOD_RADIUS; y++) {
+			float wy = NEIGHBORHOOD_WEIGHTS[y];
+			moment1 += (row_moment1[cy - y][local_pos.x] + row_moment1[cy + y][local_pos.x]) * wy;
+			moment2 += (row_moment2[cy - y][local_pos.x] + row_moment2[cy + y][local_pos.x]) * wy;
+			noise += (row_noise[cy - y][local_pos.x] + row_noise[cy + y][local_pos.x]) * wy;
+		}
+		float moment_w = NEIGHBORHOOD_WEIGHTS[0] + 2.0 * (NEIGHBORHOOD_WEIGHTS[1] + NEIGHBORHOOD_WEIGHTS[2] + NEIGHBORHOOD_WEIGHTS[3] + NEIGHBORHOOD_WEIGHTS[4]);
+		float inv_moment_w2 = 1.0 / (moment_w * moment_w);
+		moment1 *= inv_moment_w2;
+		moment2 *= inv_moment_w2;
+		noise *= inv_moment_w2;
+
 		vec4 previous = textureLod(history, history_uv, 0.0);
 		float previous_length = floor(texelFetch(history_length, min(ivec2(history_uv * vec2(params.screen_size)), params.screen_size - 1), 0).r * 255.0 + 0.5);
 		vec4 extent = max((1.0 + roughness) * sqrt(max(moment2 - moment1 * moment1, vec4(0.0))), NOISE_SIGMAS * noise.xxxy);
