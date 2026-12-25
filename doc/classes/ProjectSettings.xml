@@ -4507,7 +4507,7 @@
 			[b]Note:[/b] Changing this property requires a restart to take effect.
 		</member>
 		<member name="rendering/rendering_device/vulkan/separate_images_from_kb" type="int" setter="" getter="" default="0">
-			If not [code]0[/code], textures of at least this size in kibibytes that are not render targets get memory blocks of their own, and half of [member rendering/rendering_device/vulkan/memory_reserve_mb] is reserved for them. Streamed textures come and go all the time. If they share their blocks with many small buffers that stay, each swap leaves a hole that fits nothing else, and the blocks can never be returned.
+			If not [code]0[/code], textures of at least this size in kibibytes that are not render targets get a memory block of their own. The block of a texture that is freed is used again for the next one of exactly the same size, at most one empty block per size is kept. Streamed textures come and go all the time. If they share their blocks with many small buffers that stay, each swap leaves a hole that fits nothing else, and the blocks can never be returned.
 		</member>
 		<member name="rendering/rendering_device/vulkan/skip_optimization_of_general_pipelines" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], the general pipelines that stand in until the pipeline for an object's exact features is ready are compiled with [code]VK_PIPELINE_CREATE_DISABLE_OPTIMIZATION_BIT[/code]. The driver may then need less time for them on a first start, but surfaces drawn with them cost more GPU time. Only used by the Forward+ renderer on Vulkan.

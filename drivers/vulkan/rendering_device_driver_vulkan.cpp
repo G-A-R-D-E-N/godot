@@ -2646,12 +2646,14 @@ RDD::TextureID RenderingDeviceDriverVulkan::texture_create(const TextureFormat &
 		alloc_create_info.preferredFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
 	}
 
+	bool has_own_block = false;
 	if (image_size <= SMALL_ALLOCATION_MAX_SIZE) {
 		uint32_t mem_type_index = 0;
 		vmaFindMemoryTypeIndexForImageInfo(allocator, &create_info, &alloc_create_info, &mem_type_index);
 		alloc_create_info.pool = small_allocs_pools[mem_type_index];
 	} else if (!(p_format.usage_bits & (TEXTURE_USAGE_COLOR_ATTACHMENT_BIT | TEXTURE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | TEXTURE_USAGE_INPUT_ATTACHMENT_BIT | TEXTURE_USAGE_VRS_ATTACHMENT_BIT | TEXTURE_USAGE_DEPTH_RESOLVE_ATTACHMENT_BIT | TEXTURE_USAGE_TRANSIENT_BIT | TEXTURE_USAGE_CPU_READ_BIT))) {
-		alloc_create_info.pool = vma_reserve_pools.pool_for_device_image(allocator, create_info, alloc_create_info, image_size);
+		alloc_create_info.pool = vma_reserve_pools.pool_for_device_image(allocator, create_info, alloc_create_info);
+		has_own_block = alloc_create_info.pool != VK_NULL_HANDLE && vma_reserve_pools.image_min_size > 0 && image_size >= vma_reserve_pools.image_min_size && !Engine::get_singleton()->is_extra_gpu_memory_tracking_enabled();
 	} else if (memory_strategy != 0 && image_size >= OWN_MEMORY_MIN_SIZE) {
 		alloc_create_info.flags |= VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;
 	}
@@ -2664,7 +2666,26 @@ RDD::TextureID RenderingDeviceDriverVulkan::texture_create(const TextureFormat &
 	VmaAllocationInfo alloc_info = {};
 	garden_alloc_request = { "texture", image_size, p_format.width, p_format.height, (uint32_t)p_format.format, (uint32_t)create_info.usage };
 
-	if (!Engine::get_singleton()->is_extra_gpu_memory_tracking_enabled()) {
+	if (has_own_block) {
+		VkResult err = vkCreateImage(vk_device, &create_info, nullptr, &vk_image);
+		ERR_FAIL_COND_V_MSG(err, TextureID(), vformat("Couldn't create Vulkan image (VkResult error %d).", err));
+		VkMemoryRequirements requirements = {};
+		vkGetImageMemoryRequirements(vk_device, vk_image, &requirements);
+		const VmaPool shared_pool = alloc_create_info.pool;
+		alloc_create_info.pool = vma_reserve_pools.pool_for_images_of_size(allocator, requirements.size);
+		err = vmaAllocateMemoryForImage(allocator, vk_image, &alloc_create_info, &allocation, &alloc_info);
+		if (err) {
+			alloc_create_info.pool = shared_pool;
+			err = vmaAllocateMemoryForImage(allocator, vk_image, &alloc_create_info, &allocation, &alloc_info);
+		}
+		if (!err) {
+			err = vmaBindImageMemory(allocator, allocation, vk_image);
+		}
+		if (err) {
+			vmaDestroyImage(allocator, vk_image, allocation);
+			ERR_FAIL_V_MSG(TextureID(), vformat("Couldn't allocate memory for Vulkan image (VkResult error %d).", err));
+		}
+	} else if (!Engine::get_singleton()->is_extra_gpu_memory_tracking_enabled()) {
 		alloc_create_info.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
 		VkResult err = vmaCreateImage(allocator, &create_info, &alloc_create_info, &vk_image, &allocation, &alloc_info);
 		if (err && alloc_create_info.pool != VK_NULL_HANDLE) {
