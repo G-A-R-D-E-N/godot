@@ -33,41 +33,6 @@
 #include "core/math/math_funcs.h"
 #include "core/typedefs.h"
 
-class FrameQueueLength {
-	static constexpr uint32_t SETTLE_FRAMES = 64;
-	static constexpr uint32_t TRY_AGAIN_FRAMES = 1024;
-	static constexpr double MOST_SLOWDOWN = 1.5;
-
-	double last = 0.0;
-	double period = 0.0;
-	uint32_t length = 0;
-	uint32_t unchanged = 0;
-
-public:
-	uint32_t choose(double p_now, uint32_t p_frame_count, double p_most_usec) {
-		const double step = last > 0.0 ? p_now - last : 0.0;
-		last = p_now;
-		period = period > 0.0 ? Math::lerp(period, MIN(step, period * 2.0 + 100.0), 0.05) : step;
-		if (p_most_usec <= 0.0 || length == 0) {
-			length = p_frame_count;
-			unchanged = 0;
-			return length;
-		}
-		if (++unchanged < SETTLE_FRAMES) {
-			return length;
-		}
-		const double longer = period * length;
-		if (length > 2 && period * (length - 1) > p_most_usec) {
-			length--;
-			unchanged = 0;
-		} else if (length < p_frame_count && (longer <= p_most_usec * 0.95 || (unchanged >= TRY_AGAIN_FRAMES && longer <= p_most_usec * MOST_SLOWDOWN))) {
-			length++;
-			unchanged = 0;
-		}
-		return length;
-	}
-};
-
 class WindowPace {
 	static constexpr double EARLY_USEC = 200.0;
 	static constexpr double LONGEST_USEC = 50000.0;

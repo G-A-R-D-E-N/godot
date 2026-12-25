@@ -4232,8 +4232,20 @@
 		<member name="rendering/occlusion/visbuf_reflections_share_hiz" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], half-size screen-space reflections use the depth pyramid that was built for the second look of the mesh clusters instead of a new one. Clusters that this second look finds are missing for one frame in the coarser levels of the pyramid, as they are in the picture of the frame before that the reflections show. Together with [member rendering/occlusion/visbuf_hiz_without_copy], the full-size level of the pyramid is left out in such frames.
 		</member>
+		<member name="rendering/occlusion/visbuf_resolve_lamp_tiles" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the step that shades the clusters of virtual geometry runs twice when lamps are in view. The first run uses a program without any lamp code and leaves out tiles of 8 by 8 pixels that a lamp can reach. The second run shades only those tiles. The picture stays the same. This pays off when lamps reach only a small part of the picture.
+			Only has an effect if [member rendering/occlusion/visbuf_resolve_variants], [member rendering/occlusion/visbuf_resolve_variants_know_all] and [member rendering/occlusion/visbuf_skip_covered_pixels] are [code]true[/code], and not while an opaque material in view uses the stencil buffer.
+		</member>
+		<member name="rendering/occlusion/visbuf_resolve_lamps_last" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the step that shades the clusters of virtual geometry adds the light of lamps after the sun, the sky and the mirrored light instead of between them, so it holds fewer values at the same time. The formulas stay the same, only the last bit of a color can differ.
+			Only has an effect if [member rendering/occlusion/visbuf_resolve_variants] and [member rendering/occlusion/visbuf_resolve_variants_know_all] are [code]true[/code], and not while the lit picture is also stored as a source for indirect light.
+		</member>
+		<member name="rendering/occlusion/visbuf_resolve_read_material_late" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the step that shades the clusters of virtual geometry reads each value of a material where it is used instead of holding the whole material for the length of the step. The picture stays the same. When few kinds of light are in view, the step needs fewer registers.
+			This setting is only read at startup.
+		</member>
 		<member name="rendering/occlusion/visbuf_resolve_unpack_late" type="bool" setter="" getter="" default="false">
-			If [code]true[/code], the step that shades the clusters of virtual geometry keeps the corners of a triangle packed until a pixel needs their normals, tangents and texture coordinates. The picture stays the same, the step needs fewer registers and does less work for covered pixels.
+			If [code]true[/code], the step that shades the clusters of virtual geometry keeps the corners of a triangle packed until a pixel needs their normals, tangents and texture coordinates. The picture stays the same. Covered pixels cost less if [member rendering/occlusion/visbuf_skip_covered_textures] is on.
 			This setting is only read at startup.
 		</member>
 		<member name="rendering/occlusion/visbuf_resolve_variants" type="bool" setter="" getter="" default="false">
@@ -4537,9 +4549,6 @@
 			The region size in pixels used to upload texture data from the GPU when using methods like [method RenderingDevice.texture_update].
 			[b]Note:[/b] This property's upper limit is controlled by [member rendering/rendering_device/staging_buffer/block_size_kb] and whether it's possible to allocate a single block of texture data with this region size in the format that is requested.
 			[b]Note:[/b] This property is only read when the project starts. There is currently no way to change this value at run-time.
-		</member>
-		<member name="rendering/rendering_device/vsync/frame_queue_most_msec" type="float" setter="" getter="" default="0.0">
-			The most time in milliseconds that finished frames may wait in the queue of [member rendering/rendering_device/vsync/frame_queue_size]. A long queue covers single slow frames of the CPU, but every frame in it adds the time of one frame between input and picture. When frames take long enough for the queue to go over this time, fewer frames are queued, but at least two are used. Single slow frames do not count. If [code]0[/code], the whole queue is always used.
 		</member>
 		<member name="rendering/rendering_device/vsync/frame_queue_size" type="int" setter="" getter="" default="2">
 			The number of frames to track on the CPU side before stalling to wait for the GPU.
