@@ -30,6 +30,7 @@
 
 #include "utilities.h"
 
+#include "core/config/project_settings.h"
 #include "servers/rendering/renderer_rd/environment/fog.h"
 #include "servers/rendering/renderer_rd/environment/gi.h"
 #include "servers/rendering/renderer_rd/storage_rd/light_storage.h"
@@ -288,6 +289,13 @@ void Utilities::capture_timestamps_begin() {
 }
 
 void Utilities::capture_timestamp(const String &p_name) {
+	if (!capturing_timestamps && GLOBAL_GET_CACHED(bool, "rendering/limits/time/viewport_times_hold_nothing_up")) {
+		const bool begins_viewport = p_name.begins_with("vp_begin_");
+		if (begins_viewport || p_name.begins_with("vp_end_")) {
+			RD::get_singleton()->capture_timestamp_in_passing(p_name, begins_viewport);
+			return;
+		}
+	}
 	RD::get_singleton()->capture_timestamp(p_name);
 }
 

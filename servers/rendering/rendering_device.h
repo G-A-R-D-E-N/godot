@@ -2056,6 +2056,7 @@ private:
 	bool _dependencies_make_mutable(RID p_id, RDG::ResourceTracker *p_resource_tracker);
 
 	RenderingDeviceGraph draw_graph;
+	void _capture_timestamp(const String &p_name, RDG::TimestampOrder p_order);
 
 #ifdef DEBUG_ENABLED
 	bool draw_graph_reorder_commands = true;
@@ -2338,6 +2339,7 @@ public:
 	/****************/
 
 	void capture_timestamp(const String &p_name);
+	void capture_timestamp_in_passing(const String &p_name, bool p_first);
 	uint32_t get_captured_timestamps_count() const;
 	uint64_t get_captured_timestamps_frame() const;
 	uint64_t get_captured_timestamp_gpu_time(uint32_t p_index) const;

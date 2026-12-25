@@ -4094,6 +4094,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/limits/mesh/kept_surfaces_budget_mb", PROPERTY_HINT_RANGE, "0,4096,1,suffix:MB"), 256);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/limits/time/background_free_budget_usec", PROPERTY_HINT_RANGE, "0,20000,1,suffix:us"), 0);
 	GLOBAL_DEF("rendering/limits/time/background_free_from_main_thread", false);
+	GLOBAL_DEF("rendering/limits/time/viewport_times_hold_nothing_up", false);
 	GLOBAL_DEF_RST("rendering/driver/threads/send_material_parameters_together", false);
 	GLOBAL_DEF("rendering/driver/threads/multimesh_aabb_without_waiting", false);
 	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/driver/threads/command_wake_batch_kb", PROPERTY_HINT_RANGE, "0,1024,1,suffix:KiB"), 0);
