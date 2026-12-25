@@ -228,9 +228,14 @@ void main() {
 	bool geometry = in_range && depth != 0.0;
 	vec4 normal_roughness = vec4(0.0);
 	vec3 view_position = vec3(0.0);
+	vec3 view_normal = vec3(0.0);
+	bool prev_pixel_computed = false;
+	bool prev_pixel_valid = false;
+	ivec2 cached_previous_pixel = ivec2(0);
 	if (geometry) {
 		normal_roughness = texelFetch(normal_roughness_texture, pixel, 0);
 		view_position = rtgi_view_position(pixel, depth);
+		view_normal = rtgi_decode_normal(normal_roughness);
 		atomicAdd(shared_geometry, 1u);
 		bool ssgi_valid = (rtgi.flags & RTGI_FRAME_FLAG_SSGI_VALID_TEXTURE) != 0u && texelFetch(ssgi_length_texture, pixel, 0).r * 255.0 >= rtgi.ssgi_min_frames;
 		if (ssgi_valid) {
@@ -240,7 +245,7 @@ void main() {
 		if (ddgi_probe) {
 			mat3 to_world = mat3(rtgi.cam_transform);
 			vec3 world_position = to_world * view_position;
-			vec3 world_normal = normalize(to_world * rtgi_decode_normal(normal_roughness));
+			vec3 world_normal = normalize(to_world * view_normal);
 			uint slot = uint(local.x == 6) + uint(local.y == 6) * 2u;
 			shared_ddgi[slot] = ddgi_sample(world_position, world_normal, -normalize(world_position));
 			atomicOr(shared_ddgi_taps, 1u << slot);
@@ -255,27 +260,32 @@ void main() {
 			}
 		}
 		if ((rtgi.ddgi_wrong_bits & RTGI_DDGI_WRONG_READ) != 0u && all(equal(local, min(ivec2(RTGI_TILE / 2), rtgi.trace_size - 1 - (trace_pixel - local))))) {
-			ivec2 previous_pixel;
-			if (rtgi_previous_trace_pixel(view_position, rtgi_decode_normal(normal_roughness), previous_pixel)) {
-				shared_memory = texelFetch(tile_memory_previous, previous_pixel / RTGI_TILE, 0).r;
+			prev_pixel_computed = true;
+			prev_pixel_valid = rtgi_previous_trace_pixel(view_position, view_normal, cached_previous_pixel);
+			if (prev_pixel_valid) {
+				shared_memory = texelFetch(tile_memory_previous, cached_previous_pixel / RTGI_TILE, 0).r;
 			}
 		}
 	}
 	if ((rtgi.ddgi_wrong_bits & RTGI_DDGI_WRONG_MEMORY) != 0u) {
 		vec3 history_sample = vec3(0.0);
-		ivec2 previous_pixel;
-		if (geometry && rtgi_previous_trace_pixel(view_position, rtgi_decode_normal(normal_roughness), previous_pixel)) {
-			vec4 history = texelFetch(history_previous, previous_pixel, 0);
-			if (history.a > 0.0 && rtgi_is_finite(history.rgb)) {
-				float luma = dot(history.rgb, rtgi_luma);
-				history_sample = vec3(luma, luma * luma, 1.0);
+		if (geometry) {
+			if (!prev_pixel_computed) {
+				prev_pixel_valid = rtgi_previous_trace_pixel(view_position, view_normal, cached_previous_pixel);
+			}
+			if (prev_pixel_valid) {
+				vec4 history = texelFetch(history_previous, cached_previous_pixel, 0);
+				if (history.a > 0.0 && rtgi_is_finite(history.rgb)) {
+					float luma = dot(history.rgb, rtgi_luma);
+					history_sample = vec3(luma, luma * luma, 1.0);
+				}
 			}
 		}
 		shared_history[local_index] = history_sample;
 	}
 	if (in_range) {
 		imageStore(geo_position, trace_pixel, vec4(view_position, geometry ? 1.0 : 0.0));
-		imageStore(geo_normal, trace_pixel, vec4(geometry ? rtgi_decode_normal(normal_roughness) * 0.5 + 0.5 : vec3(0.0), normal_roughness.w));
+		imageStore(geo_normal, trace_pixel, vec4(geometry ? view_normal * 0.5 + 0.5 : vec3(0.0), normal_roughness.w));
 	}
 	barrier();
 
