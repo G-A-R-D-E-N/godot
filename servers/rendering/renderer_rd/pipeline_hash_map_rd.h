@@ -301,7 +301,7 @@ public:
 			static int pipe_stall_ms = -1;
 			if (unlikely(pipe_stall_ms < 0)) {
 				String v = OS::get_singleton() ? OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS") : String();
-				pipe_stall_ms = v.is_empty() ? 0 : MAX(1, v.to_int());
+				pipe_stall_ms = v.to_float() > 0.0 ? MAX(1, v.to_int()) : 0;
 			}
 			uint64_t wait_t0 = unlikely(pipe_stall_ms > 0) ? OS::get_singleton()->get_ticks_usec() : 0;
 			Error wait_err = WorkerThreadPool::get_singleton()->wait_for_task_completion(task_id_to_wait);

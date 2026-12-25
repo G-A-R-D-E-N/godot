@@ -2835,7 +2835,7 @@ bool RenderForwardClustered::_process_sss(Ref<RenderSceneBuffersRD> p_render_buf
 void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Color &p_default_bg_color) {
 	static const uint64_t garden_rfc_stall_usec = []() -> uint64_t {
 		String env = OS::get_singleton() ? OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS") : String();
-		return env.is_empty() ? 0 : (env.to_float() > 0.0 ? MIN(5000, uint64_t(env.to_float() * 1000.0)) : 5000);
+		return env.to_float() > 0.0 ? MIN(5000, uint64_t(env.to_float() * 1000.0)) : 0;
 	}();
 	static const bool garden_rcpu_split = []() -> bool {
 		String env = OS::get_singleton() ? OS::get_singleton()->get_environment("OPENCW_RCPU_SPLIT") : String();
