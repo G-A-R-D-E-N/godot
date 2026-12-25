@@ -259,6 +259,7 @@ public:
 	Size2i get_texture_slice_size(const StringName &p_context, const StringName &p_texture_name, const uint32_t p_mipmap);
 
 	void clear_context(const StringName &p_context);
+	bool swap_textures(const StringName &p_context, const StringName &p_texture_name, const StringName &p_other_context, const StringName &p_other_texture_name);
 
 	// Allocate shared buffers
 	RID get_work_texture(const StringName &p_own_context, const Size2i &p_size);

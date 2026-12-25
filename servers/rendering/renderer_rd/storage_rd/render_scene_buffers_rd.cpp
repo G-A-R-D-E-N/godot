@@ -695,6 +695,16 @@ void RenderSceneBuffersRD::ensure_upscaled() {
 	}
 }
 
+bool RenderSceneBuffersRD::swap_textures(const StringName &p_context, const StringName &p_texture_name, const StringName &p_other_context, const StringName &p_other_texture_name) {
+	NamedTexture *one = named_textures.getptr(NTKey(p_context, p_texture_name));
+	NamedTexture *other = named_textures.getptr(NTKey(p_other_context, p_other_texture_name));
+	if (one == nullptr || other == nullptr || !(one->format == other->format)) {
+		return false;
+	}
+	SWAP(*one, *other);
+	return true;
+}
+
 // Velocity texture.
 
 void RenderSceneBuffersRD::ensure_velocity() {
