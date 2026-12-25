@@ -2376,6 +2376,9 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 	}
 
 #ifdef MODULE_GARDENCORE_ENABLED
+	if (render_gi) {
+		RENDER_TIMESTAMP("Render GI");
+	}
 	if (render_gi && p_normal_roughness_slices && p_normal_roughness_slices[0].is_valid() && rb->has_custom_data(RB_SCOPE_DDGI) && RendererRD::RtgiPass::is_enabled()) {
 		RendererRD::RtgiPass::FrameInputs rtgi_inputs;
 		rtgi_inputs.depth = rb->get_depth_texture(0);
@@ -4386,6 +4389,7 @@ void RenderForwardClustered::_render_shadow_pass(RID p_light, RID p_shadow_atlas
 				atlas_size = shadow_atlas_size;
 
 				if (p_pass == 0) {
+					RENDER_TIMESTAMP("Render OmniLight Shadows");
 					_render_shadow_begin();
 				}
 
