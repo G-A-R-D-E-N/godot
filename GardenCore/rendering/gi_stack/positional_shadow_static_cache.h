@@ -109,6 +109,7 @@ struct PositionalShadowCollectPolicy {
 	bool static_cache_rebuild = false;
 	bool static_only = false;
 	bool dynamic_only = false;
+	uint32_t tracked_layers = UINT32_MAX;
 };
 
 template <typename InstanceT, typename InstanceDataT, typename GeomDataT, typename InstanceListT, typename RenderShadowDataT, typename ParticleInactiveFn, typename MeshUpdateFn>
@@ -136,7 +137,7 @@ inline bool collect_positional_shadow_casters(
 		if (instance->base_type == RSE::INSTANCE_PARTICLES && p_is_particle_inactive(instance->base)) {
 			continue;
 		}
-		const bool is_dyn = is_positional_dynamic_shadow_caster<InstanceT, InstanceDataT, GeomDataT>(instance);
+		const bool is_dyn = !(p_policy.tracked_layers & instance->layer_mask) || is_positional_dynamic_shadow_caster<InstanceT, InstanceDataT, GeomDataT>(instance);
 		animated_found |= geom->material_is_animated;
 		if (p_policy.static_only) {
 			if (!is_dyn) {

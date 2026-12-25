@@ -3194,12 +3194,12 @@ bool RendererSceneCull::_light_instance_update_shadow(Instance *p_instance, cons
 				}
 			};
 			if (static_rebuild) {
-				animated_material_found |= collect_positional_shadow_casters<Instance, InstanceData, InstanceGeometryData>(instance_shadow_cull_result, caster_mask, PositionalShadowCollectPolicy{ false, false, true, false }, shadow_data, is_particle_inactive, check_mesh_update);
+				animated_material_found |= collect_positional_shadow_casters<Instance, InstanceData, InstanceGeometryData>(instance_shadow_cull_result, caster_mask, PositionalShadowCollectPolicy{ false, false, true, false, light->cull_mask }, shadow_data, is_particle_inactive, check_mesh_update);
 			}
 			if (!light->is_shadow_update_full()) {
 				light_culler->cull_regular_light(instance_shadow_cull_result);
 			}
-			animated_material_found |= collect_positional_shadow_casters<Instance, InstanceData, InstanceGeometryData>(instance_shadow_cull_result, caster_mask, PositionalShadowCollectPolicy{ static_hit, false, false, static_rebuild }, shadow_data, is_particle_inactive, check_mesh_update);
+			animated_material_found |= collect_positional_shadow_casters<Instance, InstanceData, InstanceGeometryData>(instance_shadow_cull_result, caster_mask, PositionalShadowCollectPolicy{ static_hit, false, false, static_rebuild, light->cull_mask }, shadow_data, is_particle_inactive, check_mesh_update);
 			if (any_mesh_checked) {
 				RSG::mesh_storage->update_mesh_instances();
 			}

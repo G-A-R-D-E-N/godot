@@ -204,6 +204,25 @@ TEST_CASE("[PositionalShadowCache] Caster collection routes static vs dynamic cl
 	CHECK(rs_hit.instances[1] == 30);
 }
 
+TEST_CASE("[PositionalShadowCache] A still caster on a layer the lamp does not track is never kept") {
+	FakeGeom geom{ true, false, 10 };
+	FakeInstance caster;
+	caster.base_data = &geom;
+	caster.layer_mask = 2;
+	LocalVector<FakeInstance *> list;
+	list.push_back(&caster);
+	for (const uint32_t tracked : { 1u, 3u }) {
+		FakeRenderShadowData kept;
+		collect_positional_shadow_casters<FakeInstance, FakeInstanceData, FakeGeom>(
+				list, 2, PositionalShadowCollectPolicy{ false, false, true, false, tracked }, kept, [](RID) { return false; }, [](const FakeInstance *) {});
+		FakeRenderShadowData live;
+		collect_positional_shadow_casters<FakeInstance, FakeInstanceData, FakeGeom>(
+				list, 2, PositionalShadowCollectPolicy{ true, false, false, false, tracked }, live, [](RID) { return false; }, [](const FakeInstance *) {});
+		CHECK(kept.static_instances.size() == (tracked == 3u ? 1u : 0u));
+		CHECK(live.instances.size() == (tracked == 3u ? 0u : 1u));
+	}
+}
+
 TEST_CASE("[PositionalShadowCache] Overlay preparation emits static pass only on rebuild and preserves force_dual_paraboloid") {
 	FakeLightStorage ls;
 	RID atlas = RID::from_uint64(1);
