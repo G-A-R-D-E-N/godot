@@ -1164,6 +1164,9 @@ TEST_CASE("[ShadowCache] The store of covered tiles always gives back the still 
 				const Point2i at(below(Store::SIDE), below(Store::SIDE));
 				const Size2i size(1 + below(Store::SIDE - at.x), 1 + below(Store::SIDE - at.y));
 				tiles[c].covered = DirectionalShadowLiveTiles::get_rect_tiles(Rect2i(at, size));
+				if (kind < 17) {
+					tiles[c].covered &= (uint64_t(random.rand()) << 32) | random.rand();
+				}
 			}
 			if (frame >= 3990) {
 				tiles[c].covered = 0;

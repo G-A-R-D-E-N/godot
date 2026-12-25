@@ -4618,8 +4618,8 @@ void RenderForwardClustered::_update_live_shadow_tiles(const RenderShadowData &p
 		kept.drawn_whole = p_adopted || p_shadow.static_cache_rebuild;
 		kept.drawn_parts = p_shadow.static_cache_append || p_shadow.static_cache_tiles.has_area();
 		if (p_shadow.instances.size() > 0) {
-			shadow.tiles = has_parts ? DirectionalShadowLiveTiles::get_enclosing_rect(MAX(_get_shadow_caster_tiles(p_shadow.instances, camera, to_light), uint64_t(1))) : Rect2i();
-			kept.covered = has_parts ? DirectionalShadowLiveTiles::get_rect_tiles(shadow.tiles) : DirectionalShadowLiveTiles::ALL;
+			kept.covered = has_parts ? MAX(_get_shadow_caster_tiles(p_shadow.instances, camera, to_light), uint64_t(1)) : DirectionalShadowLiveTiles::ALL;
+			shadow.tiles = has_parts ? DirectionalShadowLiveTiles::get_enclosing_rect(kept.covered) : Rect2i();
 		}
 		shadow.copy_from_tex = RID();
 		shadow.copy_to_tex = RID();
@@ -4834,6 +4834,9 @@ void RenderForwardClustered::_render_shadow_end() {
 		if (shadow_pass.kept_tiles.cascade >= 0) {
 			light_storage->directional_shadow_keep_tiles(shadow_pass.kept_tiles, shadow_pass.viewport.has_area() ? shadow_pass.viewport : shadow_pass.rect);
 		}
+	}
+	if (light_storage->directional_shadow_get_tile_store().active) {
+		RENDER_TIMESTAMP("Copy Sun Shadow Tiles");
 	}
 	light_storage->directional_shadow_restore_tiles();
 
