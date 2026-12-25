@@ -36,6 +36,7 @@
 #include "core/config/project_settings.h"
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
+#include "core/os/os.h"
 #include "scene/3d/camera_3d.h"
 #include "scene/main/scene_tree.h"
 #include "scene/main/window.h"
@@ -273,6 +274,7 @@ void FxServer::_frame_pre_draw() {
 	freed_ids.clear();
 	float lod_scale = MAX(GLOBAL_GET_CACHED(float, "rendering/garden_fx/lod_distance_scale"), 0.0f);
 	float lod_floor = CLAMP(GLOBAL_GET_CACHED(float, "rendering/garden_fx/lod_min_spawn_scale"), 0.0f, 1.0f);
+	bool medium_due = RendererRD::MediaRenderer::take_update(GLOBAL_GET_CACHED(int, "rendering/garden_fx/medium_updates_per_second"), OS::get_singleton()->get_ticks_usec(), medium_updated_usec);
 	RID lod_scenario;
 	Vector3 lod_eye;
 	if (lod_scale > 0.0f) {
@@ -287,6 +289,9 @@ void FxServer::_frame_pre_draw() {
 		if (!inst->visible || !inst->anchored) {
 			for (EmitterState &es : inst->emitters) {
 				es.has_previous = false;
+				es.held_dt = 0.0;
+				es.held_raw_dt = 0.0;
+				es.held_emitting = false;
 			}
 			continue;
 		}
@@ -295,6 +300,16 @@ void FxServer::_frame_pre_draw() {
 		}
 		if (inst->emitters.is_empty()) {
 			continue;
+		}
+		if (!medium_due && inst->preprocess_pending) {
+			bool has_medium = false;
+			for (const EmitterState &es : inst->emitters) {
+				has_medium = has_medium || es.render_mode == FxEmitter::RENDER_MEDIUM;
+			}
+			if (has_medium) {
+				active = true;
+				continue;
+			}
 		}
 		if (packet.emitters.is_empty()) {
 			packet.emitters.reserve(instances.size());
@@ -315,6 +330,20 @@ void FxServer::_frame_pre_draw() {
 		}
 		for (EmitterState &es : inst->emitters) {
 			const Ref<FxEmitter> &em = es.emitter;
+			if (!medium_due && es.render_mode == FxEmitter::RENDER_MEDIUM) {
+				es.held_dt += dt;
+				es.held_raw_dt += raw_dt;
+				es.held_emitting = es.held_emitting || inst->emitting;
+				inst->light_flux += es.light_flux;
+				active = true;
+				continue;
+			}
+			double emitter_dt = dt + es.held_dt;
+			double emitter_raw_dt = raw_dt + es.held_raw_dt;
+			bool emitting = inst->emitting || es.held_emitting;
+			es.held_dt = 0.0;
+			es.held_raw_dt = 0.0;
+			es.held_emitting = false;
 			PacketEmitter pe;
 			pe.id = es.id;
 			pe.capacity = es.capacity;
@@ -362,7 +391,7 @@ void FxServer::_frame_pre_draw() {
 			uint32_t seed = _fx_mix_seed(inst->seed, es.index);
 			Vector3 air = wind * em->get_wind_influence();
 			for (uint32_t it = 0; it < pe.frame_count; it++) {
-				double d = it < pre_iterations ? pre_dt : dt;
+				double d = it < pre_iterations ? pre_dt : emitter_dt;
 				GardenFx::EmitterDynamic dyn;
 				em->fill_dynamic(dyn);
 				if (inst->system.is_valid()) {
@@ -370,7 +399,7 @@ void FxServer::_frame_pre_draw() {
 				}
 				FxTrack::apply_tracks(em->get_tracks(), es.time, dyn);
 				float duration = em->get_emission_duration();
-				bool spawn_now = inst->emitting && dyn.active && (duration <= 0.0f || es.time < double(duration));
+				bool spawn_now = emitting && dyn.active && (duration <= 0.0f || es.time < double(duration));
 				double born = 0.0;
 				if (spawn_now) {
 					born = double(MAX(dyn.spawn_rate, 0.0f)) * d;
@@ -411,7 +440,7 @@ void FxServer::_frame_pre_draw() {
 				em->store_colliders(sim_emitter, f);
 				Vector3 velocity;
 				if (es.has_previous && raw_dt > 0.0 && it == pre_iterations) {
-					velocity = (emit_xform.origin - es.previous_origin) / raw_dt;
+					velocity = (emit_xform.origin - es.previous_origin) / emitter_raw_dt;
 					if (velocity.length_squared() > MAX_INHERIT_SPEED * MAX_INHERIT_SPEED) {
 						velocity = Vector3();
 					}
@@ -842,6 +871,9 @@ void FxServer::instance_restart(RID p_instance) {
 		es.cursor = 0;
 		es.serial = 0;
 		es.time = 0.0;
+		es.held_dt = 0.0;
+		es.held_raw_dt = 0.0;
+		es.held_emitting = false;
 		es.burst_done = false;
 		es.reset = true;
 		es.has_previous = false;

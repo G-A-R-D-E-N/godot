@@ -391,12 +391,17 @@ void MediaRendererRD::_resolve() {
 	RenderingDevice *rd = RD::get_singleton();
 	LocalVector<uint32_t> jobs;
 	LocalVector<uint32_t> resolved_static_indices;
+	const bool hold = !splats_pending && _holds_splats();
 	for (uint32_t i = 0; i < allocations.size(); i++) {
 		const Allocation &a = allocations[i];
 		if (!a.fits) {
 			continue;
 		}
-		if (snapshots[i].source != GardenMediaServer::SOURCE_SPLAT) {
+		if (snapshots[i].source == GardenMediaServer::SOURCE_SPLAT) {
+			if (hold) {
+				continue;
+			}
+		} else {
 			if (a.static_resolved && a.static_resolve_hash == pending_resolve_hashes[i]) {
 				continue;
 			}
@@ -410,7 +415,9 @@ void MediaRendererRD::_resolve() {
 	}
 	uint32_t job_count = jobs.size() / 2u;
 	if (job_count == 0) {
-		_clear_splats();
+		if (!hold) {
+			_clear_splats();
+		}
 		return;
 	}
 	if (!_ensure_buffer(job_buffer, job_capacity, job_count, 8u, "Garden Media Resolve Jobs")) {
@@ -460,20 +467,40 @@ void MediaRendererRD::_clear_splats() {
 	splats_pending = false;
 }
 
-void MediaRendererRD::_refresh(uint64_t p_frame) {
+bool MediaRendererRD::_holds_splats() const {
+	return holds_splats(splat_rate, held_usec);
+}
+
+void MediaRendererRD::_refresh(uint64_t p_frame, bool p_new_splats) {
 	GardenMediaServer *server = GardenMediaServer::get_singleton();
 	_read_settings();
 	snapshot_frame = p_frame;
+	uint64_t now = OS::get_singleton()->get_ticks_usec();
+	held_usec = add_held(splat_rate, now - refreshed_usec, held_usec);
+	refreshed_usec = now;
 	if (!settings.enabled || server == nullptr) {
 		snapshots.clear();
 		return;
 	}
-	uint32_t version = server->snapshot(snapshots);
-	bool relayout = !layout_valid || version != layout_version || allocations.size() != snapshots.size();
-	for (uint32_t i = 0; i < snapshots.size() && !relayout; i++) {
-		relayout = allocations[i].rid != snapshots[i].rid || allocations[i].hot != _wants_heat(snapshots[i]);
+	uint32_t version = server->snapshot(incoming);
+	bool relayout = !layout_valid || version != layout_version || allocations.size() != incoming.size();
+	for (uint32_t i = 0; i < incoming.size() && !relayout; i++) {
+		relayout = allocations[i].rid != incoming[i].rid || allocations[i].hot != _wants_heat(incoming[i]);
 	}
+	const bool hold = !p_new_splats && _holds_splats();
+	if (relayout && hold && layout_valid && snapshots.size() == allocations.size()) {
+		return;
+	}
+	if (!relayout && hold && snapshots.size() == incoming.size()) {
+		for (uint32_t i = 0; i < incoming.size(); i++) {
+			if (incoming[i].source == GardenMediaServer::SOURCE_SPLAT) {
+				incoming[i].transform = snapshots[i].transform;
+			}
+		}
+	}
+	SWAP(snapshots, incoming);
 	if (relayout) {
+		held_usec = NOTHING_HELD;
 		layout_version = version;
 		_layout();
 		if (accum_buffer.is_valid() && accum_used > 0) {
@@ -490,11 +517,13 @@ bool MediaRendererRD::begin_splats() {
 	if (splats_pending) {
 		_clear_splats();
 	}
-	_refresh(RSG::rasterizer->get_frame_number() + 1);
+	_refresh(RSG::rasterizer->get_frame_number() + 1, true);
 	if (!settings.enabled || snapshots.is_empty() || !accum_buffer.is_valid() || accum_used == 0) {
 		return false;
 	}
 	splats_pending = true;
+	splat_rate = GLOBAL_GET_CACHED(int, "rendering/garden_fx/medium_updates_per_second");
+	held_usec = 0;
 	return true;
 }
 
@@ -533,10 +562,10 @@ void MediaRendererRD::render(const RendererRD::MediaFrameView &p_view) {
 
 	if (resolved_frame != p_view.frame) {
 		if (snapshot_frame != p_view.frame) {
-			if (splats_pending) {
+			if (splats_pending && !_holds_splats()) {
 				_clear_splats();
 			}
-			_refresh(p_view.frame);
+			_refresh(p_view.frame, false);
 		}
 		if (!settings.enabled) {
 			return;
@@ -1021,6 +1050,7 @@ void MediaRendererRD::free_device_resources() {
 	lamp_tau_capacity = 0;
 	accum_capacity = 0;
 	layout_valid = false;
+	held_usec = NOTHING_HELD;
 	lamp_budget_frame = UINT64_MAX;
 	device_tried = false;
 	device_ok = false;
