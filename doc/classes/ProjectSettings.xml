@@ -3007,6 +3007,10 @@
 			If [code]true[/code], the picture is blurred along the path that the camera took while the shutter was open. The motion is derived from the depth buffer and the last camera poses, so no motion vectors are needed; objects that move on their own are not blurred. Costs nothing while the camera stands still. Can be changed at run-time.
 			[b]Note:[/b] Only supported in the Forward+ rendering method, without MSAA, with one view and a perspective camera.
 		</member>
+		<member name="rendering/camera/motion_blur/join_tonemap" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], [member rendering/camera/motion_blur/enabled] is computed while the picture is tonemapped instead of in a step of its own, which saves writing and reading a whole picture. The blurred color is no longer rounded to 16 bits before tonemapping. The step of its own is still used with FXAA, with nearest scaling, when the picture is scaled by the tonemapper, and when the night vision of the [Environment] reads neighboring pixels.
+			This setting is only read at startup.
+		</member>
 		<member name="rendering/camera/motion_blur/max_height_share" type="float" setter="" getter="" default="0.03">
 			The longest blur of [member rendering/camera/motion_blur/enabled], as a share of the height of the picture.
 		</member>
@@ -4230,6 +4234,10 @@
 		</member>
 		<member name="rendering/occlusion/visbuf_reflections_share_hiz" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], half-size screen-space reflections use the depth pyramid that was built for the second look of the mesh clusters instead of a new one. Clusters that this second look finds are missing for one frame in the coarser levels of the pyramid, as they are in the picture of the frame before that the reflections show. Together with [member rendering/occlusion/visbuf_hiz_without_copy], the full-size level of the pyramid is left out in such frames.
+		</member>
+		<member name="rendering/occlusion/visbuf_resolve_unpack_late" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the step that shades the clusters of virtual geometry keeps the corners of a triangle packed until a pixel needs their normals, tangents and texture coordinates. The picture stays the same, the step needs fewer registers and does less work for covered pixels.
+			This setting is only read at startup.
 		</member>
 		<member name="rendering/occlusion/visbuf_resolve_variants" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], the pass that lights the mesh clusters uses a pipeline made for the features that the current frame needs, such as decals, reflection probes or wet surfaces, instead of testing them for every pixel. Each pipeline is compiled in the background when its combination of features is first seen. The general pipeline is used until then, so no frame waits. The picture is the same. Only available in the Forward+ renderer.

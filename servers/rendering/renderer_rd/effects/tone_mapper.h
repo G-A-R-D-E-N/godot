@@ -30,6 +30,8 @@
 
 #pragma once
 
+#include "servers/rendering/multi_uma_buffer.h"
+#include "servers/rendering/renderer_rd/effects/camera_motion_blur.h"
 #include "servers/rendering/renderer_rd/pipeline_cache_rd.h"
 #include "servers/rendering/renderer_rd/shaders/effects/tonemap.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/effects/tonemap_mobile.glsl.gen.h"
@@ -51,7 +53,8 @@ private:
 		TONEMAP_MODE_1D_LUT_MULTIVIEW,
 		TONEMAP_MODE_BICUBIC_GLOW_FILTER_1D_LUT_MULTIVIEW,
 
-		TONEMAP_MODE_MAX
+		TONEMAP_MODE_CAMERA_MOTION_BLUR,
+		TONEMAP_MODE_MAX = TONEMAP_MODE_CAMERA_MOTION_BLUR + TONEMAP_MODE_NORMAL_MULTIVIEW
 	};
 
 	enum TonemapModeMobile {
@@ -189,6 +192,7 @@ private:
 		RID local_exposure_uniforms;
 		LocalExposureUniforms prev_local_exposure_uniforms = {};
 		bool prev_local_exposure_valid = false;
+		MultiUmaBuffer<1u> motion_blur_uniforms = MultiUmaBuffer<1u>("ToneMapper::motion_blur_uniforms");
 	} tonemap;
 
 	struct TonemapMobile {
@@ -201,6 +205,8 @@ private:
 public:
 	ToneMapper(bool p_use_mobile_version);
 	~ToneMapper();
+
+	bool can_blur_camera_motion() const;
 
 	struct TonemapSettings {
 		bool use_glow = false;
@@ -247,6 +253,11 @@ public:
 		Vector2i dest_texture_size;
 		uint32_t view_count = 1;
 		bool bilinear_filtering = true;
+
+		bool prepares_camera_motion_blur = false;
+		bool use_camera_motion_blur = false;
+		CameraMotionBlur::Params camera_motion_blur;
+		RID depth_texture;
 
 		bool convert_to_srgb = false;
 

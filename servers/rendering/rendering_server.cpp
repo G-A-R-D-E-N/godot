@@ -3888,6 +3888,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/camera/motion_blur/sharp_distance", PROPERTY_HINT_RANGE, "0.05,20,0.01,suffix:m"), 1.0);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/camera/motion_blur/samples", PROPERTY_HINT_RANGE, "2,32,1"), 8);
 	GLOBAL_DEF("rendering/camera/motion_blur/samples_follow_motion", false);
+	GLOBAL_DEF_RST("rendering/camera/motion_blur/join_tonemap", false);
 
 	GLOBAL_DEF("rendering/environment/auto_exposure/debug_log", false);
 	GLOBAL_DEF("rendering/environment/auto_exposure/debug_log_hdr", false);
@@ -4126,6 +4127,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/occlusion/visbuf_own_light_parts", PROPERTY_HINT_FLAGS, "Lamps,Occlusion,Decals,Probes,Glow,Wet,Screen"), 127);
 	GLOBAL_DEF("rendering/occlusion/visbuf_look_again_after_nodes", true);
 	GLOBAL_DEF("rendering/occlusion/visbuf_near_first", false);
+	GLOBAL_DEF_RST("rendering/occlusion/visbuf_resolve_unpack_late", false);
 	GLOBAL_DEF("rendering/occlusion/visbuf_resolve_variants", false);
 	GLOBAL_DEF("rendering/occlusion/visbuf_resolve_variants_know_all", false);
 	GLOBAL_DEF("rendering/occlusion/visbuf_skip_covered_pixels", false);
