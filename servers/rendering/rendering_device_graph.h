@@ -206,6 +206,8 @@ public:
 		ResourceUsage usage = RESOURCE_USAGE_NONE;
 		BitField<RDD::BarrierAccessBits> usage_access = {};
 		BitField<RDD::BarrierAccessBits> write_access = {};
+		BitField<RDD::PipelineStageBits> write_stages = {};
+		int64_t barrier_frame = -1;
 		BitField<RDD::PipelineStageBits> usage_stages = {};
 		RDD::BufferID buffer_driver_id;
 		RDD::TextureID texture_driver_id;
@@ -975,6 +977,7 @@ private:
 	int32_t _add_to_command_list(int32_t p_command_index, int32_t p_list_index);
 	void _add_adjacent_command(int32_t p_previous_command_index, int32_t p_command_index, RecordedCommand *r_command, bool p_same_level = false);
 	int32_t _add_to_slice_read_list(int32_t p_command_index, Rect2i p_subresources, int32_t p_list_index);
+	void _add_reader_barrier(const ResourceTracker *p_tracker, BitField<RDD::BarrierAccessBits> p_access, RecordedCommand *r_command);
 	int32_t _add_to_write_list(int32_t p_command_index, Rect2i p_subresources, int32_t p_list_index, bool p_partial_coverage, bool p_only_transition);
 	RecordedCommand *_allocate_command(uint32_t p_command_size, int32_t &r_command_index);
 	DrawListInstruction *_allocate_draw_list_instruction(uint32_t p_instruction_size);
