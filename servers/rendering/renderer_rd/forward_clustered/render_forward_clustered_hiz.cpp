@@ -119,8 +119,11 @@ bool RenderForwardClustered::_should_build_unified_hiz(RenderDataRD *p_render_da
 	return GLOBAL_GET_CACHED(bool, "rendering/occlusion_culling/unified_hiz_for_indirect_draws") && _has_indirect_opaque_surfaces(p_depth_pass_mode, false);
 }
 
-bool RenderForwardClustered::_is_half_hiz_enough(RenderDataRD *p_render_data, bool p_using_ssil, PassMode p_depth_pass_mode) {
-	return GLOBAL_GET_CACHED(bool, "rendering/occlusion/visbuf_reflections_share_hiz") && ss_effects->ssr_is_half_size() && !_should_build_unified_hiz(p_render_data, false, p_using_ssil, p_depth_pass_mode);
+bool RenderForwardClustered::_is_half_hiz_enough(RenderDataRD *p_render_data, bool p_using_ssr, bool p_using_ssil, PassMode p_depth_pass_mode) {
+	if (p_using_ssil || (p_using_ssr && !(GLOBAL_GET_CACHED(bool, "rendering/occlusion/visbuf_reflections_share_hiz") && ss_effects->ssr_is_half_size()))) {
+		return false;
+	}
+	return GLOBAL_GET_CACHED(bool, "rendering/occlusion_culling/unified_hiz_half_size") || !_should_build_unified_hiz(p_render_data, false, false, p_depth_pass_mode);
 }
 
 void RenderForwardClustered::_resolve_depth_prepass_msaa(const Pass2PrepassContext &p_ctx, bool p_finish_depth) {

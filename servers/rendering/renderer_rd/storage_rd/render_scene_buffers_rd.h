@@ -206,7 +206,9 @@ private:
 	Size2i hiz_size = Size2i(0, 0);
 	uint32_t hiz_mipmaps = 0;
 	uint32_t hiz_view_count = 0;
+	uint32_t hiz_first_mipmap = 0;
 	bool hiz_valid = false;
+	bool hiz_has_full_size = false;
 	Projection hiz_prev_view_proj[HIZ_MAX_VIEWS];
 
 	void _reset_hiz_metadata();
@@ -404,11 +406,13 @@ public:
 
 	bool has_hiz_pyramid() const;
 	RID get_hiz_texture(uint32_t p_view = 0);
-	Size2i get_hiz_size() const { return hiz_valid ? hiz_size : Size2i(0, 0); }
-	uint32_t get_hiz_mipmaps() const { return hiz_valid ? hiz_mipmaps : 0; }
+	bool gives_half_size_hiz() const { return hiz_first_mipmap > 0; }
+	bool has_full_size_hiz() const { return hiz_valid && hiz_has_full_size; }
+	Size2i get_hiz_size() const { return hiz_valid ? Size2i(MAX(1, hiz_size.width >> hiz_first_mipmap), MAX(1, hiz_size.height >> hiz_first_mipmap)) : Size2i(0, 0); }
+	uint32_t get_hiz_mipmaps() const { return hiz_valid ? hiz_mipmaps - hiz_first_mipmap : 0; }
 	Projection get_hiz_prev_view_proj(uint32_t p_view = 0) const;
 	bool refresh_unified_hiz();
-	void set_hiz_metadata(const Size2i &p_size, uint32_t p_mipmaps, uint32_t p_view_count, bool p_valid);
+	void set_hiz_metadata(const Size2i &p_size, uint32_t p_mipmaps, uint32_t p_view_count, bool p_has_full_size, bool p_give_half_size);
 	void set_hiz_prev_view_proj(uint32_t p_view, const Projection &p_view_proj);
 
 	// Samplers adjusted with the mipmap bias that is best fit for the configuration of these render buffers.

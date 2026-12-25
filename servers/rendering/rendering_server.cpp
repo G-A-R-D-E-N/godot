@@ -4039,6 +4039,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF_RST("rendering/occlusion_culling/front_faces_only", false);
 	GLOBAL_DEF("rendering/occlusion_culling/prepare_on_workers", false);
 	GLOBAL_DEF("rendering/occlusion_culling/unified_hiz_for_indirect_draws", true);
+	GLOBAL_DEF("rendering/occlusion_culling/unified_hiz_half_size", false);
 	GLOBAL_DEF("rendering/limits/forward_renderer/merge_draws_across_depth", false);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/limits/forward_renderer/blended_edges_smallest_px", PROPERTY_HINT_RANGE, "0,256,0.5,or_greater,suffix:px"), 0.0);
 	GLOBAL_DEF_RST("rendering/limits/forward_renderer/blended_edges_shaders", "");
@@ -4054,6 +4055,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/limits/forward_renderer/prepare_lists_tasks", PROPERTY_HINT_RANGE, "1,4,1"), 1);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/textures/portable_compressed/max_size", PROPERTY_HINT_RANGE, "0,16384,1,suffix:px"), 0);
 	GLOBAL_DEF("rendering/textures/portable_compressed/pack_raw_data", false);
+	GLOBAL_DEF("rendering/textures/screen_copy/mipmaps_at_once", false);
 	GLOBAL_DEF("rendering/limits/forward_renderer/add_objects_when_pipelines_ready", false);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/limits/forward_renderer/leave_out_unready_surfaces", PROPERTY_HINT_ENUM, "Never,Behind Loading Screen,Always"), 0);
 	GLOBAL_DEF_RST("rendering/limits/forward_renderer/leave_out_unready_sky", false);

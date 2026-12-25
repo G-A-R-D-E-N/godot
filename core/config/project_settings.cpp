@@ -1871,12 +1871,14 @@ ProjectSettings::ProjectSettings() {
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "gui/common/auto_focus_strategy", PROPERTY_HINT_ENUM, "Legacy,Balloon"), 0);
 
 #ifdef RD_ENABLED
-	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/rendering_device/vsync/frame_queue_size", PROPERTY_HINT_RANGE, "2,3,1"), 2);
+	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/rendering_device/vsync/frame_queue_size", PROPERTY_HINT_RANGE, "2,4,1"), 2);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/rendering_device/vsync/frame_queue_most_msec", PROPERTY_HINT_RANGE, "0,100,0.5,suffix:ms"), 0.0);
 	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/rendering_device/vsync/swapchain_image_count", PROPERTY_HINT_RANGE, "2,4,1"), 3);
 	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/rendering_device/vsync/test_present_every", PROPERTY_HINT_RANGE, "1,16,1"), 1);
 	GLOBAL_DEF_RST("rendering/rendering_device/vsync/wait_for_window_image_at_copy", false);
 	GLOBAL_DEF_RST("rendering/rendering_device/vsync/present_on_own_queue", false);
 	GLOBAL_DEF_RST("rendering/rendering_device/vsync/present_through_dxgi", false);
+	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/rendering_device/vsync/present_through_dxgi_from_memory_mb", PROPERTY_HINT_RANGE, "0,65536,1,or_greater,suffix:MiB"), 0);
 	GLOBAL_DEF_RST("rendering/rendering_device/vsync/present_through_dxgi_size", Vector2i());
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/rendering_device/vsync/hand_over_frames", PROPERTY_HINT_ENUM, "All,Those That May Be Shown,One For Each Refresh"), 0);
 	GLOBAL_DEF_RST("rendering/rendering_device/vsync/copy_to_window_on_its_own", true);

@@ -1455,7 +1455,7 @@ Error RenderingDeviceDriverVulkan::_initialize_device(const LocalVector<VkDevice
 		vulkan_1_2_features.vulkanMemoryModel = vulkan_memory_model_support && vulkan_memory_model_device_scope_support;
 		vulkan_1_2_features.vulkanMemoryModelDeviceScope = vulkan_memory_model_support && vulkan_memory_model_device_scope_support;
 		vulkan_1_2_features.drawIndirectCount = draw_indirect_count_support;
-		dxgi_present_support = VulkanDxgiPresent::is_wanted() && enabled_device_extension_names.has(VulkanDxgiPresent::MEMORY_EXTENSION) && enabled_device_extension_names.has(VulkanDxgiPresent::SEMAPHORE_EXTENSION);
+		dxgi_present_support = VulkanDxgiPresent::is_wanted(physical_device) && enabled_device_extension_names.has(VulkanDxgiPresent::MEMORY_EXTENSION) && enabled_device_extension_names.has(VulkanDxgiPresent::SEMAPHORE_EXTENSION);
 		vulkan_1_2_features.timelineSemaphore = dxgi_present_support;
 		create_info_next = &vulkan_1_2_features;
 	} else {

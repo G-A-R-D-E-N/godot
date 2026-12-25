@@ -9356,6 +9356,14 @@ uint64_t RenderingDevice::get_memory_usage(MemoryType p_type) const {
 	}
 }
 
+void RenderingDevice::_shorten_frame_queue() {
+	const uint32_t frame_count = frames.size();
+	const uint32_t frames_to_queue = frame_queue_length.choose(OS::get_singleton()->get_ticks_usec(), frame_count, GLOBAL_GET_CACHED(double, "rendering/rendering_device/vsync/frame_queue_most_msec") * 1000.0);
+	for (uint32_t i = 1; i <= frame_count - frames_to_queue; i++) {
+		_stall_for_frame((frame + i) % frame_count, true);
+	}
+}
+
 void RenderingDevice::_begin_frame(bool p_presented, bool p_mid_frame) {
 	GodotProfileZoneGroupedFirst(_profile_zone, "_stall_for_frame");
 	static const bool prints_kinds = OS::get_singleton()->get_environment("OPENCW_VMA_STATS") == "1";
@@ -9413,6 +9421,9 @@ void RenderingDevice::_begin_frame(bool p_presented, bool p_mid_frame) {
 	if (finish_downloads_last) {
 		_finish_downloads(frame);
 		_frame_end_step(FrameEndTimes::STEP_CALLBACKS);
+	}
+	if (p_presented && frames.size() > 2) {
+		_shorten_frame_queue();
 	}
 
 	// Advance staging buffers if used.
