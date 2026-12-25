@@ -1000,11 +1000,71 @@ void RendererSceneCull::instance_set_scenario(RID p_instance, RID p_scenario) {
 	}
 }
 
+void RendererSceneCull::_change_layers_in_place(Instance *p_instance, uint32_t p_mask) {
+	const uint32_t before = p_instance->layer_mask;
+	InstanceGeometryData *geom = static_cast<InstanceGeometryData *>(p_instance->base_data);
+	ERR_FAIL_NULL(geom->geometry_instance);
+	const bool casts = InstanceData::casts_raster_shadow(geom->can_cast_shadows, p_instance->no_raster_shadow);
+
+	pairs_with_new_answer.clear();
+	for (const SelfList<InstancePair> *E = p_instance->pairs.first(); E; E = E->next()) {
+		const InstancePair *pair = E->self();
+		Instance *other = pair->a == p_instance ? pair->b : pair->a;
+		uint32_t mask = 0;
+		switch (other->base_type) {
+			case RSE::INSTANCE_LIGHT: {
+				InstanceLightData *light = static_cast<InstanceLightData *>(other->base_data);
+				mask = light->cull_mask;
+				if (casts && (before & mask) && (p_mask & mask) && !shadow_camera_layers.same_shadow(before, p_mask, RSG::light_storage->light_get_shadow_caster_mask(other->base))) {
+					mark_positional_light_shadow_dirty_for_geom<Instance, InstanceData, InstanceGeometryData>(p_instance, light, true);
+				}
+			} break;
+			case RSE::INSTANCE_REFLECTION_PROBE: {
+				mask = RSG::light_storage->reflection_probe_get_reflection_mask(other->base);
+			} break;
+			case RSE::INSTANCE_DECAL: {
+				mask = static_cast<InstanceDecalData *>(other->base_data)->cull_mask;
+			} break;
+			case RSE::INSTANCE_PARTICLES_COLLISION: {
+				mask = static_cast<InstanceParticlesCollisionData *>(other->base_data)->cull_mask;
+			} break;
+			default: {
+			}
+		}
+		if (((before & mask) != 0) != ((p_mask & mask) != 0)) {
+			pairs_with_new_answer.push_back(other);
+		}
+	}
+
+	for (Instance *other : pairs_with_new_answer) {
+		_instance_unpair(p_instance, other);
+	}
+	p_instance->layer_mask = p_mask;
+	p_instance->scenario->instance_data[p_instance->array_index].layer_mask = p_mask;
+	geom->geometry_instance->set_layer_mask(p_mask);
+	for (Instance *other : pairs_with_new_answer) {
+		_instance_pair(p_instance, other);
+	}
+	_visit_kept_again(p_instance);
+
+	for (const Instance *sun : p_instance->scenario->directional_lights) {
+		if (!shadow_camera_layers.same_shadow(before, p_mask, RSG::light_storage->light_get_shadow_caster_mask(sun->base))) {
+			bump_static_shadow_on_visibility<Instance, InstanceData>(p_instance);
+			break;
+		}
+	}
+}
+
 void RendererSceneCull::instance_set_layer_mask(RID p_instance, uint32_t p_mask) {
 	Instance *instance = instance_owner.get_or_null(p_instance);
 	ERR_FAIL_NULL(instance);
 
 	if (instance->layer_mask == p_mask) {
+		return;
+	}
+
+	if (instance->indexer_id.is_valid() && ((1 << instance->base_type) & RSE::INSTANCE_GEOMETRY_MASK) && instance->base_data && GLOBAL_GET_CACHED(bool, "rendering/limits/spatial_indexer/change_layers_in_place")) {
+		_change_layers_in_place(instance, p_mask);
 		return;
 	}
 
@@ -2858,6 +2918,7 @@ void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_in
 }
 
 bool RendererSceneCull::_light_instance_update_shadow(Instance *p_instance, const Transform3D p_cam_transform, const Projection &p_cam_projection, bool p_cam_orthogonal, bool p_cam_vaspect, RID p_shadow_atlas, Scenario *p_scenario, float p_screen_mesh_lod_threshold, uint32_t p_visible_layers) {
+	shadow_camera_layers.note(p_visible_layers);
 	InstanceLightData *light = static_cast<InstanceLightData *>(p_instance->base_data);
 
 	Transform3D light_transform = p_instance->transform;
@@ -4178,6 +4239,9 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 			}
 		}
 		RSG::light_storage->set_directional_shadow_count(lights_with_shadow.size());
+		if (!lights_with_shadow.is_empty()) {
+			shadow_camera_layers.note(p_visible_layers);
+		}
 
 		for (int i = 0; i < lights_with_shadow.size(); i++) {
 			_light_instance_setup_directional_shadow(i, lights_with_shadow[i], p_camera_data->main_transform, p_camera_data->main_projection, p_camera_data->is_orthogonal, p_camera_data->vaspect, make_directional_shadow_cache_context(p_viewport, scenario ? &scenario->static_shadow_invalidation : nullptr, p_visible_layers, scenario ? scenario->instance_data.size() : 0, view_pixels, RSG::rasterizer->get_frame_number(), directional_shadow_static_cache_enabled && scene_render->directional_shadow_static_cache_supported() && !render_reflection_probe && p_viewport.is_valid() && scenario != nullptr, has_round_directional_zones(scene_render->directional_shadow_static_cache_supported(), p_camera_data->is_orthogonal, p_camera_data->view_count, render_reflection_probe != nullptr)));

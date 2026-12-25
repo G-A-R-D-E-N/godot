@@ -1276,4 +1276,34 @@ TEST_CASE("[ShadowCache] The store of covered tiles always gives back the still 
 	CHECK(too_early == 0);
 }
 
+TEST_CASE("[ShadowCache] A layer change matters only where a camera with shadows decides differently") {
+	constexpr uint32_t EVERY = 0xFFFFFFFF;
+	constexpr uint32_t SHELTER = 1u << 20;
+	constexpr uint32_t GRASS = 1u << 8;
+	ShadowCameraLayers cameras;
+	CHECK(cameras.same_shadow(1, SHELTER, EVERY));
+
+	cameras.note(0xFFFFF);
+	cameras.note(0xFFFFF);
+	CHECK(cameras.seen.size() == 1);
+	CHECK(cameras.same_shadow(1, 1 | SHELTER, EVERY));
+	CHECK(cameras.same_shadow(1, 1 | GRASS, ~GRASS));
+	CHECK(cameras.same_shadow(1, GRASS, EVERY));
+	CHECK_FALSE(cameras.same_shadow(1, GRASS, ~GRASS));
+	CHECK_FALSE(cameras.same_shadow(1, SHELTER, EVERY));
+	CHECK_FALSE(cameras.same_shadow(SHELTER, 1 | SHELTER, EVERY));
+
+	cameras.note(SHELTER);
+	CHECK_FALSE(cameras.same_shadow(1, 1 | SHELTER, EVERY));
+	CHECK(cameras.same_shadow(1, 1 | SHELTER, ~SHELTER));
+
+	for (uint32_t i = 0; i < ShadowCameraLayers::MOST; i++) {
+		cameras.note(i + 1);
+	}
+	CHECK(cameras.too_many);
+	CHECK(cameras.seen.size() == ShadowCameraLayers::MOST);
+	CHECK_FALSE(cameras.same_shadow(1, 1 | GRASS, EVERY));
+	CHECK(cameras.same_shadow(1, 1 | GRASS, ~GRASS));
+}
+
 } // namespace TestDirectionalShadowStaticCache

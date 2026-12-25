@@ -460,6 +460,8 @@ public:
 
 	mutable PagedAllocator<InstancePair> pair_allocator;
 	mutable LocalVector<Instance *> pair_candidates;
+	LocalVector<Instance *> pairs_with_new_answer;
+	ShadowCameraLayers shadow_camera_layers;
 	struct UpdateTimes {
 		uint64_t tree_begin = 0;
 		uint64_t pair_begin = 0;
@@ -1274,6 +1276,7 @@ public:
 	virtual void instance_set_in_cluster_list(RID p_instance, bool p_listed) override;
 	static void _take_out_of_cluster_list(Instance *p_instance);
 	static void _visit_kept_again(const Instance *p_instance);
+	void _change_layers_in_place(Instance *p_instance, uint32_t p_mask);
 	virtual int count_instances_waiting_for_pipelines(const AABB &p_box) const;
 	virtual void set_new_instances_budget(int p_usec);
 
