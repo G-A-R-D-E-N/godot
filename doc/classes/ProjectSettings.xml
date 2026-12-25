@@ -4483,10 +4483,6 @@
 			If [code]true[/code], a new resource takes the smallest gap in the video memory blocks that it fits into, and large render targets get their own memory. This leaves less empty video memory behind when the use goes up and down, for example with texture streaming. If [code]false[/code], the first gap that is found quickly is taken.
 			[b]Note:[/b] Changing this property requires a restart to take effect.
 		</member>
-		<member name="rendering/rendering_device/vulkan/high_queue_priority" type="bool" setter="" getter="" default="false">
-			If [code]true[/code], asks the graphics driver to let the GPU work of the project go before that of other programs. This can shorten waits while other programs draw as well, and it can make those programs slower. If the driver does not support or allow it, the normal priority is used.
-			[b]Note:[/b] Changing this property requires a restart to take effect.
-		</member>
 		<member name="rendering/rendering_device/vulkan/mappable_memory_reserve_mb" type="int" setter="" getter="" default="-1">
 			Amount of host-visible video memory (in MiB) to allocate at startup for buffers that are created outside the rendering thread on devices with Resizable BAR. Allocating new video memory blocks while rendering can stall the GPU for tens of milliseconds on some platforms; reserved blocks are reused instead. [code]-1[/code] reserves one sixteenth of the video memory heap on GPUs with at least 10 GiB of video memory, and nothing on smaller GPUs. [code]0[/code] disables the reserve. The reserve never exceeds half of the heap.
 			[b]Note:[/b] Changing this property requires a restart to take effect.
