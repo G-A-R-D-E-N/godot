@@ -1073,6 +1073,7 @@ public:
 		PagedArray<RID> ray_scene_lights;
 		uint32_t dirty_shadow_count = 0;
 		uint32_t dirty_sdfgi_region_count = 0;
+		uint32_t sun_splits_left = 0;
 
 		void clear(uint32_t p_shadow_count = RendererSceneRender::MAX_DIRECTIONAL_LIGHTS, uint32_t p_sdfgi_region_count = SDFGI_MAX_CASCADES * SDFGI_MAX_REGIONS_PER_CASCADE) {
 			geometry_instances.clear();
@@ -1103,6 +1104,7 @@ public:
 			}
 
 			spread_shadow_instances.clear();
+			sun_splits_left = 0;
 			ray_scene_geometry_instances.clear();
 			ray_scene_lights.clear();
 			dirty_shadow_count = MIN(p_shadow_count, (uint32_t)RendererSceneRender::MAX_DIRECTIONAL_LIGHTS);
@@ -1171,6 +1173,7 @@ public:
 			}
 
 			spread_shadow_instances.merge_unordered(p_cull_result.spread_shadow_instances);
+			sun_splits_left |= p_cull_result.sun_splits_left;
 			ray_scene_geometry_instances.merge_unordered(p_cull_result.ray_scene_geometry_instances);
 			ray_scene_lights.merge_unordered(p_cull_result.ray_scene_lights);
 		}

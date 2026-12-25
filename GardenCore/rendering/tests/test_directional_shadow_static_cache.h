@@ -848,6 +848,62 @@ TEST_CASE("[ShadowCache] A spread redraw takes as many frames as its casters nee
 	CHECK(spread.is_next(0));
 }
 
+TEST_CASE("[ShadowCache] One limit holds for slices, changed tiles and added casters") {
+	DirectionalShadowSpreadRedraw spread;
+	spread.casters[3] = 90000;
+	CHECK(spread.get_slice_count_for_casters(3, 900, 24, DirectionalShadowSpreadRedraw::MAX_LIMITED_SLICES) == 100);
+
+	int objects[64] = {};
+	uint32_t found[10] = {};
+	for (int &object : objects) {
+		CHECK(DirectionalShadowSpreadRedraw::get_slice(7, &object, 10, false) == 7);
+		const uint32_t slice = DirectionalShadowSpreadRedraw::get_slice(7, &object, 10, true);
+		REQUIRE(slice < 10);
+		CHECK(DirectionalShadowSpreadRedraw::get_slice(7, &object, 10, true) == slice);
+		found[slice]++;
+	}
+	CHECK(found[7] < 64);
+	CHECK(DirectionalShadowSpreadRedraw::get_slice(7, objects, 1, true) == 0);
+
+	uint64_t tiles = UINT64_MAX;
+	CHECK(spread.take_tiles(3, tiles, 8, 900) == Rect2i(0, 0, 1, 1));
+	spread.note_tiles(3, Rect2i(0, 0, 8, 8), 6400);
+	CHECK(spread.take_tiles(3, tiles, 8, 300) == Rect2i(1, 0, 2, 1));
+	tiles = UINT64_MAX;
+	CHECK(spread.take_tiles(3, tiles, 8, 900) == Rect2i(0, 0, 8, 1));
+	CHECK(spread.take_tiles(3, tiles, 64, 1700) == Rect2i(0, 1, 8, 2));
+	CHECK(tiles == (UINT64_MAX << 24));
+
+	struct FakeCascade {
+		bool static_cache_hit = true;
+		bool static_cache_rebuild = false;
+		bool static_cache_append = true;
+	} cascade;
+	LocalVector<int *> kept;
+	LocalVector<int *> live;
+	bool mesh_visible = false;
+	uint32_t splits_left = 0;
+	uint8_t masks[4] = {};
+	const auto add = [&](int p_index) {
+		route_directional_shadow_caster(cascade, false, DirectionalShadowRouteTarget<LocalVector<int *>, int *>{ &kept, &live, &objects[p_index], &mesh_visible, 2, &splits_left }, []() { return true; }, []() { return true; }, &masks[p_index], uint8_t(4));
+	};
+	add(0);
+	add(1);
+	CHECK(splits_left == 0);
+	add(2);
+	CHECK(kept.size() == 2);
+	CHECK(live.size() == 0);
+	CHECK(masks[1] == 4);
+	CHECK(masks[2] == 0);
+	CHECK(splits_left == 4);
+	cascade.static_cache_hit = false;
+	cascade.static_cache_append = false;
+	cascade.static_cache_rebuild = true;
+	add(3);
+	CHECK(kept.size() == 3);
+	CHECK(masks[3] == 4);
+}
+
 TEST_CASE("[ShadowCache] A spread redraw takes more frames when frames are short and never fewer than the set number") {
 	DirectionalShadowSpreadRedraw spread;
 	CHECK(spread.get_slice_count(8, 60) == 8);
