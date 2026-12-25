@@ -3145,6 +3145,12 @@
 		<member name="rendering/environment/local_exposure/temporal_seconds" type="float" setter="" getter="" default="0.0">
 			Time constant, in seconds, of an exponential filter that smooths the regional base over time. [code]0[/code] disables it and uses each frame's own base. The filter restarts after a history reset and after any frame in which local exposure did not run.
 		</member>
+		<member name="rendering/environment/local_exposure/two_channel_grid" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the grid of local exposure is stored with two channels per cell instead of four. The two channels that are left out are never read, so the picture does not change, and the grid takes half the memory and is faster to blur. Has no effect if the graphics card cannot write to such a texture.
+		</member>
+		<member name="rendering/environment/local_exposure/update_every_second_picture_above_fps" type="int" setter="" getter="" default="0">
+			If greater than [code]0[/code], the regional brightness used by local exposure is measured only in every second frame while the frame rate is above this value, and is at most one frame old. It is always measured after a camera cut, after the scene buffers are created, and in frames where a setting of its filter has changed. Frames in which it is not measured are those in which [member rendering/environment/glow/update_every_second_picture_above_fps] updates the glow. If [code]0[/code], it is measured in every frame.
+		</member>
 		<member name="rendering/environment/local_exposure/wide_blend" type="float" setter="" getter="" default="0.0">
 			For the [code]Bilateral Grid[/code] method: how much of the per-region mean over all luminances is mixed into the edge-following base. [code]0[/code] uses the edge-following base alone.
 		</member>

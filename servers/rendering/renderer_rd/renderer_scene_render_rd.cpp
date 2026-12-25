@@ -927,7 +927,6 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 			local_exposure_quality.spatial_sigma = GLOBAL_GET_CACHED(float, "rendering/environment/local_exposure/spatial_sigma");
 			local_exposure_quality.range_sigma = GLOBAL_GET_CACHED(float, "rendering/environment/local_exposure/range_sigma");
 			const float local_exposure_seconds = GLOBAL_GET_CACHED(float, "rendering/environment/local_exposure/temporal_seconds");
-			local_exposure_quality.temporal_alpha = local_exposure_seconds > 0.0 ? MIN(MAX(1.0 - Math::exp(-time_step / local_exposure_seconds), 0.0), 1.0) : 1.0;
 			local_exposure_quality.reset_history = rb->get_history_reset();
 			local_exposure_quality.frame = RSG::rasterizer->get_frame_number();
 			local_exposure_frame_median = GLOBAL_GET_CACHED(uint32_t, "rendering/environment/local_exposure/pivot_source") == 1;
@@ -935,7 +934,20 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 			local_exposure_wide_blend = CLAMP(GLOBAL_GET_CACHED(float, "rendering/environment/local_exposure/wide_blend"), 0.0f, 1.0f);
 			local_exposure_quality.frame_median = local_exposure_frame_median;
 			local_exposure_quality.compute_wide = local_exposure_method != 0u || local_exposure_wide_blend > 0.0f;
-			local_exposure_grid = local_exposure->process(rb->get_internal_texture(), rb->get_internal_size(), local_exposure_buffers, local_exposure_quality);
+
+			const int local_exposure_skip_fps = GLOBAL_GET_CACHED(int, "rendering/environment/local_exposure/update_every_second_picture_above_fps");
+			const bool can_skip_local_exposure = local_exposure_skip_fps > 0 && !rb->get_history_reset() && (local_exposure_quality.frame & 1) == 1 && time_step * local_exposure_skip_fps < Engine::get_singleton()->get_effective_time_scale();
+			uint32_t local_exposure_hash = hash_murmur3_one_float(local_exposure_quality.spatial_sigma);
+			local_exposure_hash = hash_murmur3_one_float(local_exposure_quality.range_sigma, local_exposure_hash);
+			local_exposure_hash = hash_murmur3_one_float(local_exposure_seconds, local_exposure_hash);
+			local_exposure_hash = hash_murmur3_one_32((local_exposure_quality.frame_median ? 1 : 0) | (local_exposure_quality.compute_wide ? 2 : 0), local_exposure_hash);
+			double local_exposure_time = time_step;
+			if (local_exposure_buffers->start_update(can_skip_local_exposure, local_exposure_hash, local_exposure_quality.frame, local_exposure_time)) {
+				local_exposure_quality.temporal_alpha = local_exposure_seconds > 0.0 ? MIN(MAX(1.0 - Math::exp(-local_exposure_time / local_exposure_seconds), 0.0), 1.0) : 1.0;
+				local_exposure_grid = local_exposure->process(rb->get_internal_texture(), rb->get_internal_size(), local_exposure_buffers, local_exposure_quality);
+			} else {
+				local_exposure_grid = local_exposure_buffers->result;
+			}
 
 			RD::get_singleton()->draw_command_end_label();
 		}

@@ -13,6 +13,14 @@
 #define MEDIAN_NONE 1.0e30
 #define MEDIAN_BATCH 8
 
+#ifdef TWO_CHANNEL_GRID
+#define GRID_FORMAT rg16f
+#define HISTORY_FORMAT rg32f
+#else
+#define GRID_FORMAT rgba16f
+#define HISTORY_FORMAT rgba32f
+#endif
+
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
 #ifdef MODE_DOWNSAMPLE
@@ -22,12 +30,12 @@ layout(r32f, set = 1, binding = 0) uniform restrict writeonly image2D dest_log;
 
 #ifdef MODE_BUILD
 layout(set = 0, binding = 0) uniform sampler2D source_log;
-layout(rgba16f, set = 1, binding = 0) uniform restrict writeonly image3D dest_grid;
+layout(GRID_FORMAT, set = 1, binding = 0) uniform restrict writeonly image3D dest_grid;
 #endif
 
 #ifdef MODE_BLUR
 layout(set = 0, binding = 0) uniform sampler3D source_grid;
-layout(rgba16f, set = 1, binding = 0) uniform restrict writeonly image3D dest_grid;
+layout(GRID_FORMAT, set = 1, binding = 0) uniform restrict writeonly image3D dest_grid;
 #endif
 
 #ifdef MODE_WIDE
@@ -38,7 +46,7 @@ layout(rgba16f, set = 1, binding = 0) uniform restrict writeonly image2D dest_wi
 #ifdef MODE_TEMPORAL
 layout(set = 0, binding = 0) uniform sampler3D source_grid;
 layout(set = 0, binding = 1) uniform sampler3D source_history;
-layout(rgba32f, set = 1, binding = 0) uniform restrict writeonly image3D dest_grid;
+layout(HISTORY_FORMAT, set = 1, binding = 0) uniform restrict writeonly image3D dest_grid;
 #endif
 
 #ifdef MODE_MEDIAN
