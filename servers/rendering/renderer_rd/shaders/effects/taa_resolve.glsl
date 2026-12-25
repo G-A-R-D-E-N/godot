@@ -40,7 +40,7 @@ layout(rgba16f, set = 0, binding = 2) uniform restrict writeonly image2D history
 
 layout(push_constant, std430) uniform Params {
 	vec2 resolution;
-	vec2 unused[3];
+	vec2 unused[5];
 }
 params;
 
@@ -96,6 +96,9 @@ layout(push_constant, std430) uniform Params {
 	uint nearest_motion;
 	float spread_memory;
 	float step_ratio;
+	float new_share;
+	uint rounding_step;
+	vec2 unused;
 }
 params;
 
@@ -167,6 +170,12 @@ vec3 expand(vec3 sdr) {
 		return sanitize_hdr(hdr / picture_exposure);
 	}
 	return sanitize_hdr(reinhard_inverse(sdr));
+}
+
+vec3 round_by_chance(vec3 color, vec2 pos) {
+	float chance = fract(52.9829189 * fract(dot(pos + 5.588238 * float(params.rounding_step), vec2(0.06711056, 0.00583715))));
+	vec3 smallest_step = exp2(floor(log2(max(color, vec3(6.2e-5)))) - 10.0);
+	return min(floor(color / smallest_step + chance) * smallest_step, vec3(65504.0));
 }
 
 float get_depth(ivec2 thread_id) {
@@ -501,7 +510,7 @@ vec3 temporal_antialiasing(uvec2 pos_group_top_left, uvec2 pos_group, uvec2 pos_
 	float reactive = (isnan(reactive_raw) || isinf(reactive_raw)) ? 1.0 : clamp(reactive_raw, 0.0, 1.0);
 
 	// Compute blend factor
-	float blend_factor = RPC_16; // We want to be able to accumulate as many jitter samples as we generated, that is, 16.
+	float blend_factor = params.new_share;
 	{
 		// If re-projected UV is out of screen, converge to current color immediately.
 		float factor_screen = in_screen ? 0.0 : 1.0;
@@ -566,6 +575,9 @@ void main() {
 	const vec2 uv = (vec2(gl_GlobalInvocationID.xy) + 0.5f) * inv_res;
 
 	vec3 result = temporal_antialiasing(pos_group_top_left, pos_group, pos_screen, uv, inv_res, history_buffer);
+	if (params.rounding_step > 0u) {
+		result = round_by_chance(result, vec2(pos_screen));
+	}
 	imageStore(output_buffer, ivec2(gl_GlobalInvocationID.xy), vec4(result, params.spread_memory > 0.0 ? 1.0 / (1.0 + spread_out) : 1.0));
 }
 

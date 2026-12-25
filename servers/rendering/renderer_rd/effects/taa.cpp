@@ -67,7 +67,7 @@ TAA::~TAA() {
 	taa_shader.version_free(shader_version);
 }
 
-void TAA::resolve(RID p_frame, RID p_temp, RID p_depth, RID p_velocity, RID p_prev_velocity, RID p_history, RID p_reactive, Size2 p_resolution, float p_z_near, float p_z_far, bool p_garden, RID p_rejected, RID p_reactivity, RID p_average_luminance, float p_exposure_scale, float p_step_ratio) {
+void TAA::resolve(RID p_frame, RID p_temp, RID p_depth, RID p_velocity, RID p_prev_velocity, RID p_history, RID p_reactive, Size2 p_resolution, float p_z_near, float p_z_far, bool p_garden, RID p_rejected, RID p_reactivity, RID p_average_luminance, float p_exposure_scale, float p_step_ratio, float p_new_share, uint32_t p_rounding_step) {
 	UniformSetCacheRD *uniform_set_cache = UniformSetCacheRD::get_singleton();
 	ERR_FAIL_NULL(uniform_set_cache);
 	MaterialStorage *material_storage = MaterialStorage::get_singleton();
@@ -95,6 +95,8 @@ void TAA::resolve(RID p_frame, RID p_temp, RID p_depth, RID p_velocity, RID p_pr
 	push_constant.nearest_motion = GLOBAL_GET_CACHED(bool, "rendering/anti_aliasing/quality/taa_nearest_motion") ? 1 : 0;
 	push_constant.spread_memory = p_exposure_scale > 0.0f ? CLAMP(GLOBAL_GET_CACHED(float, "rendering/anti_aliasing/quality/taa_spread_memory"), 0.0f, 0.98f) : 0.0f;
 	push_constant.step_ratio = p_step_ratio;
+	push_constant.new_share = p_new_share;
+	push_constant.rounding_step = p_rounding_step;
 
 	RD::ComputeListID compute_list = RD::get_singleton()->compute_list_begin();
 	RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, rejected ? (garden ? garden_rejected_pipeline : rejected_pipeline) : (garden ? garden_pipeline : pipeline));
@@ -218,6 +220,10 @@ void TAA::process(Ref<RenderSceneBuffersRD> p_render_buffers, RD::DataFormat p_f
 	const bool evens_motion = GLOBAL_GET_CACHED(bool, "rendering/anti_aliasing/quality/taa_even_motion") && resolves && p_time_step > 0.0f && kept.time_step > 0.0f;
 	const float step_ratio = evens_motion ? CLAMP(p_time_step / kept.time_step, 0.05f, 20.0f) : 1.0f;
 	kept.time_step = p_time_step;
+	const float memory_step = GLOBAL_GET_CACHED(float, "rendering/anti_aliasing/quality/taa_memory_msec") * 0.001f;
+	const bool remembers_by_time = memory_step > 0.0f && p_time_step > 0.0f;
+	const float new_share = remembers_by_time ? CLAMP(p_time_step / memory_step, 1.0f / 64.0f, 1.0f / 16.0f) : 1.0f / 16.0f;
+	kept.rounding_step = remembers_by_time ? kept.rounding_step % 64 + 1 : 0;
 	const bool keeps_one = _can_write_to_blur_texture(p_render_buffers, p_format);
 	const bool stores_at_once = keeps_one && p_format == RD::DATA_FORMAT_R16G16B16A16_SFLOAT && GLOBAL_GET_CACHED(bool, "rendering/anti_aliasing/quality/taa_store_at_once");
 	kept.swaps_motion = swaps_motion;
@@ -244,7 +250,7 @@ void TAA::process(Ref<RenderSceneBuffersRD> p_render_buffers, RD::DataFormat p_f
 			RID depth_texture = p_render_buffers->get_depth_texture(v);
 			RID taa_write = keeps_one ? p_render_buffers->get_texture_slice(RB_SCOPE_BUFFERS, RB_TEX_BLUR_0, v, 0) : p_render_buffers->get_texture_slice(write_scope, RB_TAA_HISTORY, v, 0);
 			RID reactive = p_render_buffers->has_texture(RB_SCOPE_BUFFERS, RB_TEX_REACTIVE) ? p_render_buffers->get_reactive_buffer(false, v) : TextureStorage::get_singleton()->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
-			resolve(internal_texture, taa_write, depth_texture, velocity_buffer, taa_prev_velocity, taa_history, reactive, Size2(internal_size.x, internal_size.y), p_z_near, p_z_far, p_garden, rejected, p_reactivity ? p_reactivity[v] : RID(), p_average_luminance, p_exposure_scale, step_ratio);
+			resolve(internal_texture, taa_write, depth_texture, velocity_buffer, taa_prev_velocity, taa_history, reactive, Size2(internal_size.x, internal_size.y), p_z_near, p_z_far, p_garden, rejected, p_reactivity ? p_reactivity[v] : RID(), p_average_luminance, p_exposure_scale, step_ratio, new_share, kept.rounding_step);
 			if (stores_at_once) {
 				_store(taa_write, internal_texture, p_render_buffers->get_texture_slice(SNAME("taa"), RB_TAA_HISTORY, v, 0), internal_size);
 			} else {
