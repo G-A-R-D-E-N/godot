@@ -4137,6 +4137,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/occlusion/cluster_change_wait_msec", PROPERTY_HINT_RANGE, "0,60000,1,or_greater,suffix:ms"), 10000);
 	GLOBAL_DEF("rendering/occlusion/visbuf_placement_tree", false);
 	GLOBAL_DEF_RST("rendering/occlusion/visbuf_pack_small_batches", false);
+	GLOBAL_DEF_RST("rendering/occlusion/visbuf_pack_cut_out_inputs", false);
 	GLOBAL_DEF("rendering/occlusion/visbuf_tree_pack", "");
 	GLOBAL_DEF("rendering/occlusion/visbuf_tree_pack_names_root", "");
 	GLOBAL_DEF("rendering/occlusion/visbuf_lock_open_edges", true);

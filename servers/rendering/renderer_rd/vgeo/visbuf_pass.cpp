@@ -161,6 +161,12 @@ String VisbufPass::get_geometry_defines() {
 	return is_compact_geometry_enabled() ? "\n#define VGEO_COMPACT_GEOMETRY\n" : "";
 }
 
+String VisbufPass::get_raster_defines() {
+	static_assert(VisbufMaterialTable::MAX_MATERIALS <= 1u << 14u);
+	static const bool packs_cut_out = GLOBAL_GET("rendering/occlusion/visbuf_pack_cut_out_inputs");
+	return get_geometry_defines() + (packs_cut_out ? "\n#define PACK_CUT_OUT\n" : "");
+}
+
 void VisbufPass::_store_projection(const Projection &p_proj, float r_out[16]) {
 	for (int col = 0; col < 4; col++) {
 		for (int row = 0; row < 4; row++) {
@@ -296,7 +302,7 @@ void VisbufPass::_init_graphics_shaders() {
 	hw_modes.push_back("\n#define USE_HW_ROP\n");
 	hw_modes.push_back("\n#define USE_HW_ROP\n#define USE_HW_ROP_OPAQUE\n");
 
-	hw_vis_shader.initialize(hw_modes, get_geometry_defines());
+	hw_vis_shader.initialize(hw_modes, get_raster_defines());
 	depth_export_shader.initialize(atomic_modes);
 
 	if (!use_int64_atomics) {

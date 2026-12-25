@@ -4203,6 +4203,10 @@
 		<member name="rendering/occlusion/visbuf_own_light_parts" type="int" setter="" getter="" default="127">
 			The parts of the lighting that are calculated if [member rendering/occlusion/cluster_draw_mode] is [b]Own Lighting[/b]. Leaving out a part is only meant for finding faults.
 		</member>
+		<member name="rendering/occlusion/visbuf_pack_cut_out_inputs" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the vertices of clusters that are cut out or fading hand one number to the fragment shader instead of three. The picture stays the same.
+			[b]Note:[/b] This property is only read when the project starts.
+		</member>
 		<member name="rendering/occlusion/visbuf_pack_small_batches" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], the first culling step of the cluster path tests copies of several batches in one compute group when the batches hold few copies. Otherwise every batch takes a group of 64 threads of its own. The same clusters are drawn either way.
 			[b]Note:[/b] This property is only read when the project starts.

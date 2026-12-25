@@ -682,6 +682,7 @@ public:
 	static bool is_visbuf_sw_raster_enabled();
 	static bool is_visbuf_mesh_shaders_enabled();
 	static bool is_mesh_lists_direct_enabled();
+	static String get_raster_defines();
 	static float get_sw_threshold_px();
 	static float get_lod_error_px();
 	static bool is_live_hiz_enabled();
