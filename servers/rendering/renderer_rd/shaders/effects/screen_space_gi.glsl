@@ -526,26 +526,27 @@ void main() {
 			}
 
 			for (int r = 0; r < params.rays; r++) {
-				vec4 hit = texelFetch(ray_hit, ivec2(trace_pixel.x + r * params.trace_size.x, trace_pixel.y), 0);
+				ivec2 ray_coord = ivec2(trace_pixel.x + r * params.trace_size.x, trace_pixel.y);
+				vec4 hit = texelFetch(ray_hit, ray_coord, 0);
 				if (hit.w <= 0.0 || any(isnan(hit)) || any(isinf(hit))) {
 					continue;
 				}
-				vec4 radiance = texelFetch(ray_radiance, ivec2(trace_pixel.x + r * params.trace_size.x, trace_pixel.y), 0);
-				if (any(isnan(radiance)) || any(isinf(radiance))) {
-					continue;
-				}
-				radiance.rgb = clamp(radiance.rgb, vec3(0.0), vec3(65504.0));
 				vec3 hit_point = trace_origin + hit.xyz;
 				vec3 to_hit = hit_point - pos;
+				float n_dot_to_hit = dot(normal, to_hit);
+				if (n_dot_to_hit <= 0.0) {
+					continue;
+				}
 				float to_hit_len2 = dot(to_hit, to_hit);
 				if (to_hit_len2 <= 1e-12) {
 					continue;
 				}
-				vec3 light = to_hit * inversesqrt(to_hit_len2);
-				float n_dot_l = dot(normal, light);
-				if (n_dot_l <= 0.0) {
+				vec4 radiance = texelFetch(ray_radiance, ray_coord, 0);
+				if (any(isnan(radiance)) || any(isinf(radiance))) {
 					continue;
 				}
+				radiance.rgb = clamp(radiance.rgb, vec3(0.0), vec3(65504.0));
+				float n_dot_l = n_dot_to_hit * inversesqrt(to_hit_len2);
 
 				float weight = kernel * geometry * min(n_dot_l / hit.w, MAX_SAMPLE_WEIGHT);
 				float confidence = max(radiance.a, 0.0);
@@ -729,7 +730,11 @@ void main() {
 			int tile_y = local_pos.y + y + NEIGHBORHOOD_RADIUS;
 			for (int x = -NEIGHBORHOOD_RADIUS; x <= NEIGHBORHOOD_RADIUS; x++) {
 				int tile_x = local_pos.x + x + NEIGHBORHOOD_RADIUS;
-				float same_surface = clamp(dot(centre_normal, neighborhood_normal[tile_y][tile_x]), 0.0, 1.0);
+				float same_surface = dot(centre_normal, neighborhood_normal[tile_y][tile_x]);
+				if (same_surface <= 0.0) {
+					continue;
+				}
+				same_surface = min(same_surface, 1.0);
 				same_surface *= same_surface;
 				same_surface *= same_surface;
 				same_surface *= same_surface;
