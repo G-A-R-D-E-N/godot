@@ -4112,14 +4112,22 @@ void RenderingDeviceDriverVulkan::_free_dxgi_present(SwapChain *p_swap_chain) {
 	p_swap_chain->dxgi_present = nullptr;
 }
 
-bool RenderingDeviceDriverVulkan::_resize_dxgi_present(SwapChain *p_swap_chain, VkExtent2D p_extent, uint32_t p_images, VkPresentModeKHR p_present_mode, bool p_opaque) {
+bool RenderingDeviceDriverVulkan::_resize_dxgi_present(SwapChain *p_swap_chain, VkExtent2D &r_extent, uint32_t p_images, VkPresentModeKHR p_present_mode, bool p_opaque) {
 	const RenderingContextDriverVulkan::Surface *surface = (const RenderingContextDriverVulkan::Surface *)(p_swap_chain->surface);
 	const bool fits = dxgi_present_support && p_opaque && !p_swap_chain->dxgi_present_failed && VulkanDxgiPresent::fits(p_swap_chain->format, p_swap_chain->color_space);
 	if (fits && p_swap_chain->dxgi_present == nullptr) {
 		const RenderingContextDriverVulkan::Functions &functions = context_driver->functions_get();
 		p_swap_chain->dxgi_present = VulkanDxgiPresent::create(physical_device, vk_device, functions.GetDeviceProcAddr, functions.GetPhysicalDeviceProperties2, surface->window);
 	}
-	if (fits && p_swap_chain->dxgi_present != nullptr && p_swap_chain->dxgi_present->resize(p_extent.width, p_extent.height, p_swap_chain->format, p_images, p_present_mode)) {
+	p_swap_chain->stretched_size = Size2i();
+	const Size2i window_size(r_extent.width, r_extent.height);
+	const Size2i largest_size = GLOBAL_GET("rendering/rendering_device/vsync/present_through_dxgi_size");
+	const Size2i size = largest_size.x > 0 && largest_size.y > 0 && largest_size.x < window_size.x && largest_size.y < window_size.y ? largest_size : window_size;
+	if (fits && p_swap_chain->dxgi_present != nullptr && p_swap_chain->dxgi_present->resize(size, window_size, p_swap_chain->format, p_images, p_present_mode)) {
+		if (size != window_size) {
+			p_swap_chain->stretched_size = size;
+			r_extent = { uint32_t(size.x), uint32_t(size.y) };
+		}
 		return true;
 	}
 	if (fits) {
@@ -4578,6 +4586,12 @@ int RenderingDeviceDriverVulkan::swap_chain_get_pre_rotation_degrees(SwapChainID
 
 	SwapChain *swap_chain = (SwapChain *)(p_swap_chain.id);
 	return swap_chain->pre_transform_rotation_degrees;
+}
+
+Size2i RenderingDeviceDriverVulkan::swap_chain_get_stretched_size(SwapChainID p_swap_chain) {
+	DEV_ASSERT(p_swap_chain.id != 0);
+
+	return ((const SwapChain *)(p_swap_chain.id))->stretched_size;
 }
 
 RDD::DataFormat RenderingDeviceDriverVulkan::swap_chain_get_format(SwapChainID p_swap_chain) {
