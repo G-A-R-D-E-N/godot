@@ -3179,32 +3179,39 @@ bool RendererSceneCull::_light_instance_update_shadow(Instance *p_instance, cons
 			p_scenario->indexers[Scenario::INDEXER_GEOMETRY].convex_query(planes.ptr(), planes.size(), points.ptr(), points.size(), cull_convex);
 
 			RendererSceneRender::RenderShadowData &shadow_data = render_shadow_data[max_shadows_used++];
-
+			const uint32_t caster_mask = p_visible_layers & RSG::light_storage->light_get_shadow_caster_mask(p_instance->base);
+			bool any_mesh_checked = false;
+			bool static_hit = false;
+			bool static_rebuild = false;
+			if (scene_render->directional_shadow_static_cache_supported() && GLOBAL_GET_CACHED(bool, "rendering/lights_and_shadows/positional_shadow/keep_still_area_light_shadows")) {
+				query_positional_static_shadow_state(RSG::light_storage, p_shadow_atlas, light->instance, light->static_shadow_version, static_hit, static_rebuild);
+			}
+			auto is_particle_inactive = [](RID p_base) { return RSG::particles_storage->particles_is_inactive(p_base); };
+			auto check_mesh_update = [&](const Instance *p_inst) {
+				if (p_inst->mesh_instance.is_valid()) {
+					RSG::mesh_storage->mesh_instance_check_for_update(p_inst->mesh_instance);
+					any_mesh_checked = true;
+				}
+			};
+			if (static_rebuild) {
+				animated_material_found |= collect_positional_shadow_casters<Instance, InstanceData, InstanceGeometryData>(instance_shadow_cull_result, caster_mask, PositionalShadowCollectPolicy{ false, false, true, false }, shadow_data, is_particle_inactive, check_mesh_update);
+			}
 			if (!light->is_shadow_update_full()) {
 				light_culler->cull_regular_light(instance_shadow_cull_result);
 			}
-
-			const uint32_t area_caster_mask = p_visible_layers & RSG::light_storage->light_get_shadow_caster_mask(p_instance->base);
-			bool area_mesh_checked = false;
-			for (int j = 0; j < (int)instance_shadow_cull_result.size(); j++) {
-				Instance *instance = instance_shadow_cull_result[j];
-				if (!instance->visible || !((1 << instance->base_type) & RSE::INSTANCE_GEOMETRY_MASK) || !InstanceData::casts_raster_shadow(static_cast<InstanceGeometryData *>(instance->base_data)->can_cast_shadows, instance->no_raster_shadow) || !(area_caster_mask & instance->layer_mask) || ((instance->base_type == RSE::INSTANCE_PARTICLES) && RSG::particles_storage->particles_is_inactive(instance->base))) {
-					continue;
-				}
-				animated_material_found |= static_cast<InstanceGeometryData *>(instance->base_data)->material_is_animated;
-				if (instance->mesh_instance.is_valid()) {
-					RSG::mesh_storage->mesh_instance_check_for_update(instance->mesh_instance);
-					area_mesh_checked = true;
-				}
-				shadow_data.instances.push_back(static_cast<InstanceGeometryData *>(instance->base_data)->geometry_instance);
-			}
-			if (area_mesh_checked) {
+			animated_material_found |= collect_positional_shadow_casters<Instance, InstanceData, InstanceGeometryData>(instance_shadow_cull_result, caster_mask, PositionalShadowCollectPolicy{ static_hit, false, false, static_rebuild }, shadow_data, is_particle_inactive, check_mesh_update);
+			if (any_mesh_checked) {
 				RSG::mesh_storage->update_mesh_instances();
 			}
 
 			RSG::light_storage->light_instance_set_shadow_transform(light->instance, Projection(), light_transform, radius, 0, 0, 0);
 			shadow_data.light = light->instance;
 			shadow_data.pass = 0;
+			shadow_data.static_cache_hit = static_hit;
+			shadow_data.static_cache_rebuild = static_rebuild;
+			if (static_rebuild) {
+				RSG::light_storage->shadow_atlas_set_light_static_version(p_shadow_atlas, light->instance, light->static_shadow_version);
+			}
 		}
 	}
 

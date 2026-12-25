@@ -715,7 +715,11 @@ RSE::LightDirectionalShadowMode LightStorage::light_directional_get_shadow_mode(
 
 void LightStorage::light_area_set_size(RID p_light, const Vector2 &p_size) {
 	Light *light = light_owner.get_or_null(p_light);
-	light->area_size = p_size.maxf(0.0f);
+	const Vector2 area_size = p_size.maxf(0.0f);
+	if (light->area_size == area_size) {
+		return;
+	}
+	light->area_size = area_size;
 	// The range in which objects are illuminated change, so the z-range of the shadow map needs to adjust accordingly.
 	light->version++;
 	light->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_LIGHT);
