@@ -511,7 +511,8 @@ vec3 shade_pbr_surface(ShadedSurface p, vec2 p_frag_coord) {
 	}
 
 	vec3 gloss = vec3(1.0 - p.roughness);
-	vec3 dielectric_sky = dielectric + (max(gloss, dielectric) - dielectric) * fv5;
+	vec3 dielectric_edge = p.compat_f0 ? gloss * clamp(p.specular_color * p.specular_weight, vec3(0.0), vec3(1.0)) : gloss;
+	vec3 dielectric_sky = dielectric + (max(dielectric_edge, dielectric) - dielectric) * fv5;
 	vec3 metal_albedo = has_decal ? own_base_albedo : p.albedo;
 	vec3 metal_sky = metal_albedo + (max(gloss, metal_albedo) - metal_albedo) * fv5;
 	vec3 base_weight = (has_decal ? own_base_albedo : p.albedo) * (p.specular_adds || p.engine_sky ? vec3(1.0) : vec3(1.0) - dielectric_sky) * (1.0 - (has_decal ? own_base_metallic : p.metallic));
