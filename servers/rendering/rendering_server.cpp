@@ -4002,6 +4002,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF("rendering/anti_aliasing/quality/garden_taa", false);
 	GLOBAL_DEF("rendering/anti_aliasing/quality/taa_keep_one_history", false);
 	GLOBAL_DEF("rendering/anti_aliasing/quality/taa_even_motion", false);
+	GLOBAL_DEF("rendering/anti_aliasing/quality/taa_long_noise", false);
 	GLOBAL_DEF("rendering/anti_aliasing/quality/taa_nearest_motion", false);
 	GLOBAL_DEF("rendering/anti_aliasing/quality/taa_store_at_once", false);
 	GLOBAL_DEF("rendering/anti_aliasing/quality/taa_swap_motion", false);

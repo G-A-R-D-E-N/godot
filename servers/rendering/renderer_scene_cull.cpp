@@ -3239,7 +3239,7 @@ void RendererSceneCull::render_camera(const Ref<RenderSceneBuffers> &p_render_bu
 		}
 
 		jitter = camera_jitter_array[RSG::rasterizer->get_frame_number() % p_jitter_phase_count] / p_viewport_size;
-		taa_frame_count = float(RSG::rasterizer->get_frame_number() % p_jitter_phase_count);
+		taa_frame_count = float(RSG::rasterizer->get_frame_number() % (GLOBAL_GET_CACHED(bool, "rendering/anti_aliasing/quality/taa_long_noise") ? 1024 : p_jitter_phase_count));
 	}
 
 	RendererSceneRender::CameraData camera_data;
