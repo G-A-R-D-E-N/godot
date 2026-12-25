@@ -5423,6 +5423,7 @@ void RendererSceneCull::update_dirty_instances() const {
 
 void RendererSceneCull::set_new_instances_budget(int p_usec) {
 	_least_new_instances_budget_usec = MAX(0, p_usec);
+	scene_render->set_covered_by_loading_screen(p_usec > 0);
 }
 
 bool RendererSceneCull::_add_at_once(const Instance *p_instance) const {
@@ -5455,7 +5456,7 @@ int RendererSceneCull::count_instances_waiting_for_pipelines(const AABB &p_box) 
 	for (const AABB &bounds : _waiting_bounds) {
 		count += p_box.intersects_inclusive(bounds);
 	}
-	return count;
+	return count + int(scene_render->leaves_out_surfaces(RSG::rasterizer->get_frame_number()));
 }
 
 void RendererSceneCull::_update_captures_around(const Instance *p_instance) const {

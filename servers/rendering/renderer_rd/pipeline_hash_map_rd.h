@@ -245,7 +245,9 @@ public:
 
 		// Queue a background compilation task.
 		WorkerThreadPool::TaskID task_id;
-		if (p_high_priority) {
+		if (WorkerThreadPool::get_singleton()->limits_shader_threads()) {
+			task_id = WorkerThreadPool::get_singleton()->add_shader_task(this, p_high_priority ? &PipelineHashMapRD::_compile_queued_pipeline : &PipelineHashMapRD::_compile_background_pipeline, BackgroundCompilation{ p_key, p_key_hash, PipelineQueueTimes::now(), p_high_priority }, p_high_priority, "PipelineCompilation");
+		} else if (p_high_priority) {
 			task_id = WorkerThreadPool::get_singleton()->add_template_task(this, &PipelineHashMapRD::_compile_queued_pipeline, BackgroundCompilation{ p_key, p_key_hash, PipelineQueueTimes::now(), true }, true, "PipelineCompilation");
 			if (PipelineQueueTimes::needed_first()) {
 				WorkerThreadPool::get_singleton()->move_task_to_front(task_id);
@@ -294,6 +296,9 @@ public:
 		}
 
 		if (task_id_to_wait != WorkerThreadPool::INVALID_TASK_ID) {
+			if (WorkerThreadPool::get_singleton()->limits_shader_threads()) {
+				WorkerThreadPool::get_singleton()->move_task_to_front(task_id_to_wait);
+			}
 			static int pipe_stall_ms = -1;
 			if (unlikely(pipe_stall_ms < 0)) {
 				String v = OS::get_singleton() ? OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS") : String();
@@ -329,7 +334,7 @@ public:
 	}
 
 	// Retrieve a pipeline. It'll return an empty pipeline if it's not available yet, but it'll be guaranteed to succeed if 'wait for compilation' is true and stall as necessary. Source is just an optional number to aid debugging.
-	RID get_pipeline(const Key &p_key, uint32_t p_key_hash, bool p_wait_for_compilation, RSE::PipelineSource p_source) {
+	RID get_pipeline(const Key &p_key, uint32_t p_key_hash, bool p_wait_for_compilation, RSE::PipelineSource p_source, bool p_high_priority = false) {
 		if (likely(last_pipeline.is_valid() && last_key_hash == p_key_hash)) {
 			return last_pipeline;
 		}
@@ -343,7 +348,7 @@ public:
 		}
 
 		if (e == nullptr) {
-			compile_pipeline(p_key, p_key_hash, p_source, p_wait_for_compilation);
+			compile_pipeline(p_key, p_key_hash, p_source, p_wait_for_compilation || p_high_priority);
 
 			if (p_wait_for_compilation) {
 				if (!wait_for_pipeline(p_key_hash, p_source)) {

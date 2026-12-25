@@ -693,8 +693,15 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 				if (unlikely(log_late) && pipeline_key.ubershader && !shader->pipeline_hash_map.was_requested(pipeline_hash)) {
 					print_line(vformat("[GARDEN_PIPE_LATE] hash=%d version=%d color_flags=%d fb=%d vf=%d prim=%d global=%d precompiling=%s shader=%s", (int64_t)pipeline_hash, (int)pipeline_key.version, (int64_t)pipeline_key.color_pass_flags, (int64_t)pipeline_key.framebuffer_format_id, (int64_t)pipeline_key.vertex_format_id, (int)pipeline_key.primitive_type, (int64_t)global_pipeline_data_compiled.key, shader->is_shader_variant_precompiling(pipeline_key.version, pipeline_key.color_pass_flags, true), shader->path));
 				}
-				pipeline_rd = shader->pipeline_hash_map.get_pipeline(pipeline_key, pipeline_hash, pipeline_key.ubershader, pipeline_source);
+				pipeline_rd = shader->pipeline_hash_map.get_pipeline(pipeline_key, pipeline_hash, pipeline_key.ubershader && !p_params->leave_out_unready, pipeline_source, pipeline_key.ubershader);
 				if (!pipeline_rd.is_valid()) {
+					if (p_params->leave_out_unready && pipeline_key.ubershader) {
+						shader->pipeline_hash_map.move_pipeline_to_front(pipeline_hash);
+						should_request_redraw = true;
+						if (covered_by_loading_screen) {
+							left_out_frame.set(RSG::rasterizer->get_frame_number());
+						}
+					}
 					pipeline_key.ubershader++;
 					continue;
 				}
@@ -2752,6 +2759,8 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		rb_data = rb->get_custom_data(RB_SCOPE_FORWARD_CLUSTERED);
 	}
 	bool is_reflection_probe = p_render_data->reflection_probe.is_valid();
+	const int leave_out_when = GLOBAL_GET_CACHED(int, "rendering/limits/forward_renderer/leave_out_unready_surfaces");
+	const bool leave_out_unready = !is_reflection_probe && (leave_out_when == LEAVE_OUT_ALWAYS || (leave_out_when == LEAVE_OUT_BEHIND_LOADING_SCREEN && covered_by_loading_screen));
 	bool is_multiview = rb->get_view_count() > 1;
 
 	static const int texture_multisamples[RSE::VIEWPORT_MSAA_MAX] = { 1, 2, 4, 8 };
@@ -3299,6 +3308,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		if (prepare_lists) {
 			render_list_params.prepared = &prepared_lists[PREPARED_PASS_DEPTH];
 		}
+		render_list_params.leave_out_unready = leave_out_unready;
 		_render_list_with_draw_list(&render_list_params, depth_framebuffer, (needs_pre_resolve || visbuf_active) ? RD::DRAW_DEFAULT_ALL : RD::DRAW_CLEAR_ALL, depth_pass_clear, 0.0f, 0u, p_render_data->render_region);
 		if (look_again_later && visbuf_active) {
 			RendererRD::VisbufPass::finish_depth_pass(p_render_data, rb, depth_framebuffer);
@@ -3466,6 +3476,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 			if (prepare_lists) {
 				render_list_params.prepared = &prepared_lists[PREPARED_PASS_COLOR];
 			}
+			render_list_params.leave_out_unready = leave_out_unready;
 			_render_list_with_draw_list(&render_list_params, opaque_framebuffer, opaque_draw_flags, c, 0.0f, 0u, p_render_data->render_region);
 			if (draws_skin_apart) {
 				RENDER_TIMESTAMP("Render Skin Pass");
@@ -3511,6 +3522,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 			rp_uniform_set = _setup_render_pass_uniform_set(RENDER_LIST_MOTION, p_render_data, is_multiview, radiance_texture, samplers, opaque_pass_uniform_buffer_index, true);
 
 			RenderListParameters render_list_params(render_list[RENDER_LIST_MOTION].elements.ptr(), render_list[RENDER_LIST_MOTION].element_info.ptr(), render_list[RENDER_LIST_MOTION].elements.size(), reverse_cull, PASS_MODE_COLOR, color_pass_flags, rb_data.is_null(), p_render_data->directional_light_soft_shadows, rp_uniform_set, get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_WIREFRAME, Vector2(), p_render_data->scene_data->lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, p_render_data->scene_data->view_count, 0, base_specialization, !is_reflection_probe);
+			render_list_params.leave_out_unready = leave_out_unready;
 			_render_list_with_draw_list(&render_list_params, color_framebuffer);
 
 			RD::get_singleton()->draw_command_end_label();
@@ -3820,6 +3832,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		if (prepare_lists) {
 			render_list_params.prepared = &prepared_lists[PREPARED_PASS_ALPHA];
 		}
+		render_list_params.leave_out_unready = leave_out_unready;
 		grfc_t_alpha0 = unlikely(grfc_time) ? OS::get_singleton()->get_ticks_usec() : 0;
 		_render_list_with_draw_list(&render_list_params, alpha_framebuffer, RD::DRAW_DEFAULT_ALL, Vector<Color>(), 0.0f, 0u, p_render_data->render_region);
 		grfc_t_alpha1 = unlikely(grfc_time) ? OS::get_singleton()->get_ticks_usec() : 0;

@@ -3920,6 +3920,12 @@
 			If [code]true[/code] and [member rendering/limits/forward_renderer/fit_instance_buffers] is [code]true[/code], a render list keeps one copy in video memory and its buffer is used again once the GPU is done with it. If [code]false[/code], every buffer keeps one copy per frame in flight, also when its list is only drawn once in a while. The picture is the same in both cases.
 			[b]Note:[/b] This property is only read when the project starts. Only used by the Forward+ renderer on Vulkan.
 		</member>
+		<member name="rendering/limits/forward_renderer/leave_out_unready_surfaces" type="int" setter="" getter="" default="0">
+			Whether surfaces whose pipeline is still being compiled are left out of the picture instead of stopping it. Their pipelines are compiled first. Shadows and reflection probes always wait, because they are kept for later pictures.
+			[b]Never:[/b] The picture waits for the pipeline.
+			[b]Behind Loading Screen:[/b] Surfaces are left out only while [method RenderingServer.set_new_instances_budget] is set to more than [code]0[/code], that is while a loading screen covers the view. Until all of them can be drawn, [method RenderingServer.count_instances_waiting_for_pipelines] returns at least [code]1[/code], so the loading screen can wait for them.
+			[b]Always:[/b] Surfaces are left out in every picture. The project never stops for them, but they appear later.
+		</member>
 		<member name="rendering/limits/forward_renderer/merge_draws_across_depth" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], opaque instances of the same mesh, material and detail level are drawn together even if they are at different distances from the camera. This lowers the number of draw calls, but instances are only sorted front to back within each such group.
 		</member>
@@ -4358,6 +4364,9 @@
 		<member name="rendering/rendering_device/graph/send_frame_in_parts" type="int" setter="" getter="" default="0">
 			If not [code]0[/code], the first part of each frame is submitted to the GPU while the render thread still records the rest, so the GPU starts earlier. [code]1[/code] sends the frame up to the end of the depth prepass, [code]2[/code] up to the end of the shadow passes, [code]3[/code] does the same and also sends the opaque pass as a part of its own. Each part waits on the GPU for the one before it. Works only together with [member rendering/rendering_device/graph/end_frame_on_own_thread] and only in the Forward+ renderer. Requires a restart.
 		</member>
+		<member name="rendering/rendering_device/make_effect_programs_on_first_use" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the programs of effects such as global illumination, screen-space effects, fog and local exposure are made when a frame first needs them, instead of all at once when the renderer starts. Effects that are never switched on then take no video memory in the driver. The first frame that uses an effect takes longer, much longer when the pipeline cache does not hold it yet. Only read when the effects are set up.
+		</member>
 		<member name="rendering/rendering_device/make_replaced_sets_when_bound" type="bool" setter="" getter="" default="true">
 			If [code]true[/code], replacing a texture only marks the uniform sets that use it. Sets that were bound in the last frames are made again once at the start of the next frame, all others when they are bound the next time. This keeps texture streaming cheap in scenes with many materials. If [code]false[/code], every uniform set is made again at once for each replaced texture.
 		</member>
@@ -4761,6 +4770,10 @@
 		</member>
 		<member name="threading/worker_pool/threads_for_awaited_shaders" type="int" setter="" getter="" default="0">
 			The number of additional worker threads that may compile shaders which an object in the scene is held back for. Without it, such a shader waits in line behind all other low priority tasks, see [member threading/worker_pool/low_priority_thread_ratio]. [code]0[/code] turns this off.
+			[b]Note:[/b] Changing this property requires a restart to take effect.
+		</member>
+		<member name="threading/worker_pool/threads_free_of_shader_jobs" type="int" setter="" getter="" default="0">
+			The number of worker threads that never compile pipelines. Compiling a pipeline can take many seconds when the driver has not seen the shader before. When all threads are busy with it, short tasks such as those of the physics engine have to wait and the project stops. Pipelines that an object needs are compiled before those that are only made ahead of time. With [code]0[/code], pipelines may use all threads.
 			[b]Note:[/b] Changing this property requires a restart to take effect.
 		</member>
 		<member name="threading/worker_pool/waiting_threads_help_groups" type="bool" setter="" getter="" default="false">

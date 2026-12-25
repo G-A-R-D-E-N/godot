@@ -51,6 +51,7 @@ void WorkerThreadPool::Task::free_template_userdata() {
 WorkerThreadPool *WorkerThreadPool::singleton = nullptr;
 bool WorkerThreadPool::waiting_threads_help_groups = false;
 uint32_t WorkerThreadPool::max_awaited_threads = 0;
+uint32_t WorkerThreadPool::threads_free_of_shader_jobs = 0;
 bool WorkerThreadPool::low_priority_off_frame_cores = false;
 
 #ifdef THREADS_ENABLED
@@ -133,7 +134,9 @@ void WorkerThreadPool::_process_task(Task *p_task) {
 #ifdef THREADS_ENABLED
 	bool low_priority = p_task->low_priority;
 	const bool awaited = p_task->awaited;
-	const bool off_frame_cores = low_priority || awaited;
+	const bool shader_thread = p_task->counts_as_shader_thread;
+	const bool later_shader = shader_thread && p_task->shader_job == SHADER_JOB_LATER;
+	const bool off_frame_cores = low_priority || awaited || later_shader;
 	if (low_priority_off_frame_cores && prev_task == nullptr && off_frame_cores != curr_thread.off_frame_cores) {
 		curr_thread.off_frame_cores = off_frame_cores;
 		OS::get_singleton()->set_thread_off_frame_cores(off_frame_cores);
@@ -185,6 +188,17 @@ void WorkerThreadPool::_process_task(Task *p_task) {
 				if (prev_task) { // Otherwise, this thread will catch it.
 					_notify_threads(&curr_thread, 1, 0);
 				}
+			}
+		}
+		if (shader_thread) {
+			shader_threads_used--;
+			if (later_shader) {
+				later_shader_threads_used--;
+			}
+			const uint32_t promoted = _promote_shader_tasks();
+			const uint32_t for_others = prev_task || promoted == 0 ? promoted : promoted - 1;
+			if (for_others > 0) {
+				_notify_threads(&curr_thread, for_others, 0);
 			}
 		}
 
@@ -263,6 +277,13 @@ void WorkerThreadPool::_post_tasks(Task **p_tasks, uint32_t p_count, bool p_high
 	uint32_t to_promote = 0;
 
 	for (uint32_t i = 0; i < p_count; i++) {
+		if (p_tasks[i]->shader_job != SHADER_JOB_NONE) {
+			p_tasks[i]->low_priority = false;
+			p_tasks[i]->waits_for_shader_thread = true;
+			shader_task_queues[p_tasks[i]->shader_job].add_last(&p_tasks[i]->task_elem);
+			to_process += _promote_shader_tasks();
+			continue;
+		}
 		p_tasks[i]->low_priority = !p_high_priority;
 		if (p_high_priority && waiting_threads_help_groups && p_tasks[i]->group != nullptr) {
 			task_queue.add(&p_tasks[i]->task_elem);
@@ -349,7 +370,14 @@ void WorkerThreadPool::_notify_threads(const ThreadData *p_current_thread_data, 
 }
 
 void WorkerThreadPool::_wake_unregistered_threads_if_drained() {
-	if (likely(runlevel != RUNLEVEL_PRE_EXIT_LANGUAGES) || task_queue.first() || low_priority_task_queue.first()) {
+	if (task_queue.first()) {
+		return;
+	}
+	_notify_all_if_draining();
+}
+
+void WorkerThreadPool::_notify_all_if_draining() {
+	if (likely(runlevel != RUNLEVEL_PRE_EXIT_LANGUAGES) || low_priority_task_queue.first() || _has_waiting_shader_task()) {
 		return;
 	}
 	for (ThreadData &th : threads) {
@@ -367,25 +395,59 @@ bool WorkerThreadPool::_try_promote_low_priority_task() {
 		low_prio_task->waits_for_low_priority_thread = false;
 		task_queue.add_last(&low_prio_task->task_elem);
 		low_priority_threads_used++;
-		if (runlevel == RUNLEVEL_PRE_EXIT_LANGUAGES && !low_priority_task_queue.first()) {
-			for (ThreadData &th : threads) {
-				if (!th.pre_exited_languages) {
-					th.cond_var.notify_one();
-					th.signaled = true;
-				}
-			}
-		}
+		_notify_all_if_draining();
 		return true;
 	} else {
 		return false;
 	}
 }
 
+void WorkerThreadPool::_take_waiting_shader_task(Task *p_task) {
+	shader_task_queues[p_task->shader_job].remove(&p_task->task_elem);
+	p_task->waits_for_shader_thread = false;
+	p_task->counts_as_shader_thread = true;
+	shader_threads_used++;
+	if (p_task->shader_job == SHADER_JOB_LATER) {
+		later_shader_threads_used++;
+	}
+}
+
+void WorkerThreadPool::_need_shader_task(Task *p_task) {
+	shader_task_queues[p_task->shader_job].remove(&p_task->task_elem);
+	p_task->shader_job = SHADER_JOB_NEEDED;
+	shader_task_queues[SHADER_JOB_NEEDED].add(&p_task->task_elem);
+	const uint32_t promoted = _promote_shader_tasks();
+	if (promoted > 0) {
+		const int caller_index = get_thread_index();
+		_notify_threads(caller_index >= 0 ? &threads[caller_index] : nullptr, promoted, 0);
+	}
+}
+
+uint32_t WorkerThreadPool::_promote_shader_tasks() {
+	uint32_t promoted = 0;
+	while (shader_threads_used < max_shader_threads) {
+		SelfList<Task> *next = shader_task_queues[SHADER_JOB_NEEDED].first();
+		if (next == nullptr && later_shader_threads_used < max_low_priority_threads) {
+			next = shader_task_queues[SHADER_JOB_LATER].first();
+		}
+		if (next == nullptr) {
+			break;
+		}
+		_take_waiting_shader_task(next->self());
+		task_queue.add_last(next);
+		promoted++;
+	}
+	if (promoted > 0) {
+		_notify_all_if_draining();
+	}
+	return promoted;
+}
+
 WorkerThreadPool::TaskID WorkerThreadPool::add_native_task(void (*p_func)(void *), void *p_userdata, bool p_high_priority, const String &p_description) {
 	return _add_task(Callable(), p_func, p_userdata, nullptr, p_high_priority, p_description);
 }
 
-WorkerThreadPool::TaskID WorkerThreadPool::_add_task(const Callable &p_callable, void (*p_func)(void *), void *p_userdata, BaseTemplateUserdata *p_template_userdata, bool p_high_priority, const String &p_description, bool p_pump_task) {
+WorkerThreadPool::TaskID WorkerThreadPool::_add_task(const Callable &p_callable, void (*p_func)(void *), void *p_userdata, BaseTemplateUserdata *p_template_userdata, bool p_high_priority, const String &p_description, bool p_pump_task, ShaderJob p_shader_job) {
 	MutexLock<BinaryMutex> lock(task_mutex);
 
 	// Get a free task
@@ -400,6 +462,7 @@ WorkerThreadPool::TaskID WorkerThreadPool::_add_task(const Callable &p_callable,
 	task->is_pump_task = p_pump_task;
 	task->userdata_type = p_template_userdata ? &typeid(*p_template_userdata) : nullptr;
 	task->is_native = p_func != nullptr;
+	task->shader_job = max_shader_threads > 0 ? p_shader_job : SHADER_JOB_NONE;
 	tasks.insert(id, task);
 
 #ifdef THREADS_ENABLED
@@ -439,6 +502,10 @@ void WorkerThreadPool::move_task_to_front(TaskID p_task_id) {
 	if (task == nullptr || !(*task)->task_elem.in_list() || ((*task)->low_priority && !(*task)->waits_for_low_priority_thread)) {
 		return;
 	}
+	if ((*task)->waits_for_shader_thread) {
+		_need_shader_task(*task);
+		return;
+	}
 	SelfList<Task>::List &queue = (*task)->waits_for_low_priority_thread ? low_priority_task_queue : task_queue;
 	queue.remove(&(*task)->task_elem);
 	queue.add(&(*task)->task_elem);
@@ -447,6 +514,10 @@ void WorkerThreadPool::move_task_to_front(TaskID p_task_id) {
 bool WorkerThreadPool::start_awaited_task(TaskID p_task_id) {
 	MutexLock task_lock(task_mutex);
 	Task **taskp = tasks.getptr(p_task_id);
+	if (taskp != nullptr && (*taskp)->waits_for_shader_thread) {
+		_need_shader_task(*taskp);
+		return true;
+	}
 	if (taskp == nullptr || !(*taskp)->waits_for_low_priority_thread) {
 		return true;
 	}
@@ -659,7 +730,9 @@ void WorkerThreadPool::_wait_collaboratively(ThreadData *p_caller_pool_thread, T
 							}
 						}
 					}
-					if (from_low) {
+					if (p_task->waits_for_shader_thread) {
+						_take_waiting_shader_task(p_task);
+					} else if (from_low) {
 						low_priority_task_queue.remove(&p_task->task_elem);
 						p_task->waits_for_low_priority_thread = false;
 						p_task->low_priority = false;
@@ -722,7 +795,7 @@ bool WorkerThreadPool::_handle_runlevel(ThreadData *p_thread_data, MutexLock<Bin
 		} break;
 		case RUNLEVEL_PRE_EXIT_LANGUAGES: {
 			if (!p_thread_data->pre_exited_languages) {
-				if (p_yielding_pump || (!task_queue.first() && !low_priority_task_queue.first())) {
+				if (p_yielding_pump || (!task_queue.first() && !low_priority_task_queue.first() && !_has_waiting_shader_task())) {
 					p_thread_data->pre_exited_languages = true;
 					runlevel_data.pre_exit_languages.num_idle_threads++;
 					control_cond_var.notify_all();
@@ -896,7 +969,13 @@ String WorkerThreadPool::_describe_running_tasks() const {
 	for (const SelfList<Task> *E = low_priority_task_queue.first(); E; E = E->next()) {
 		queued_low++;
 	}
-	return vformat("queued=%d queued_low=%d%s", queued, queued_low, text);
+	int queued_shaders = 0;
+	for (const SelfList<Task>::List &queue : shader_task_queues) {
+		for (const SelfList<Task> *E = queue.first(); E; E = E->next()) {
+			queued_shaders++;
+		}
+	}
+	return vformat("queued=%d queued_low=%d queued_shaders=%d%s", queued, queued_low, queued_shaders, text);
 }
 
 static bool _reports_long_waits() {
@@ -1070,6 +1149,9 @@ void WorkerThreadPool::init(int p_thread_count, float p_low_priority_task_ratio)
 	}
 
 	max_low_priority_threads = CLAMP(p_thread_count * p_low_priority_task_ratio, 1, p_thread_count - 1);
+	if (threads_free_of_shader_jobs > 0 && p_thread_count > 1) {
+		max_shader_threads = p_thread_count > (int)threads_free_of_shader_jobs ? p_thread_count - threads_free_of_shader_jobs : 1;
+	}
 
 	print_verbose(vformat("WorkerThreadPool: %d threads, %d max low-priority.", p_thread_count, max_low_priority_threads));
 
@@ -1132,6 +1214,11 @@ void WorkerThreadPool::finish() {
 		MutexLock lock(task_mutex);
 		for (const Task &task : low_priority_task_queue) {
 			print_error("Task waiting was never re-claimed: " + task.description);
+		}
+		for (const SelfList<Task>::List &queue : shader_task_queues) {
+			for (const Task &task : queue) {
+				print_error("Shader task waiting was never re-claimed: " + task.description);
+			}
 		}
 
 		_switch_runlevel(RUNLEVEL_EXIT);

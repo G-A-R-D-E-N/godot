@@ -57,11 +57,14 @@ LocalExposure::LocalExposure() {
 	shader_version = shader.version_create();
 
 	for (int i = 0; i < MODE_MAX; i++) {
-		pipelines[i] = RD::get_singleton()->compute_pipeline_create(shader.version_get_shader(shader_version, i));
+		pipelines[i].create_compute_pipeline(shader.version_get_shader(shader_version, i));
 	}
 }
 
 LocalExposure::~LocalExposure() {
+	for (PipelineDeferredRD &pipeline : pipelines) {
+		pipeline.free();
+	}
 	shader.version_free(shader_version);
 }
 
@@ -184,7 +187,7 @@ RID LocalExposure::process(RID p_source_texture, const Size2i p_source_size, Ref
 		push_constant.dest_size[1] = log_size.y;
 		RD::Uniform u_source = _make_sampler_tex(0, linear_sampler, p_source_texture);
 		RD::Uniform u_dest(RD::UNIFORM_TYPE_IMAGE, 0, p_buffers->log_luminance);
-		rd->compute_list_bind_compute_pipeline(compute_list, pipelines[MODE_DOWNSAMPLE]);
+		rd->compute_list_bind_compute_pipeline(compute_list, pipelines[MODE_DOWNSAMPLE].get_rid());
 		rd->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(mode_shader, 0, u_source), 0);
 		rd->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(mode_shader, 1, u_dest), 1);
 		rd->compute_list_set_push_constant(compute_list, &push_constant, sizeof(PushConstant));
@@ -200,7 +203,7 @@ RID LocalExposure::process(RID p_source_texture, const Size2i p_source_size, Ref
 		push_constant.dest_size[1] = grid_size.y;
 		RD::Uniform u_source = _make_sampler_tex(0, nearest_sampler, p_buffers->log_luminance);
 		RD::Uniform u_dest(RD::UNIFORM_TYPE_IMAGE, 0, p_buffers->grid[0]);
-		rd->compute_list_bind_compute_pipeline(compute_list, pipelines[MODE_BUILD]);
+		rd->compute_list_bind_compute_pipeline(compute_list, pipelines[MODE_BUILD].get_rid());
 		rd->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(mode_shader, 0, u_source), 0);
 		rd->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(mode_shader, 1, u_dest), 1);
 		rd->compute_list_set_push_constant(compute_list, &push_constant, sizeof(PushConstant));
@@ -213,7 +216,7 @@ RID LocalExposure::process(RID p_source_texture, const Size2i p_source_size, Ref
 	const int blur_source[3] = { 0, 1, 0 };
 
 	RID blur_shader = shader.version_get_shader(shader_version, MODE_BLUR);
-	rd->compute_list_bind_compute_pipeline(compute_list, pipelines[MODE_BLUR]);
+	rd->compute_list_bind_compute_pipeline(compute_list, pipelines[MODE_BLUR].get_rid());
 	for (int pass = 0; pass < 3; pass++) {
 		push_constant.axis[0] = blur_axis[pass][0];
 		push_constant.axis[1] = blur_axis[pass][1];
@@ -236,7 +239,7 @@ RID LocalExposure::process(RID p_source_texture, const Size2i p_source_size, Ref
 		RD::Uniform u_now = _make_sampler_tex(0, nearest_sampler, p_buffers->grid[1]);
 		RD::Uniform u_before = _make_sampler_tex(1, nearest_sampler, p_buffers->history[p_buffers->history_index]);
 		RD::Uniform u_dest(RD::UNIFORM_TYPE_IMAGE, 0, p_buffers->history[next]);
-		rd->compute_list_bind_compute_pipeline(compute_list, pipelines[MODE_TEMPORAL]);
+		rd->compute_list_bind_compute_pipeline(compute_list, pipelines[MODE_TEMPORAL].get_rid());
 		rd->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(mode_shader, 0, u_now, u_before), 0);
 		rd->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(mode_shader, 1, u_dest), 1);
 		rd->compute_list_set_push_constant(compute_list, &push_constant, sizeof(PushConstant));
@@ -254,7 +257,7 @@ RID LocalExposure::process(RID p_source_texture, const Size2i p_source_size, Ref
 		RID wide_shader = shader.version_get_shader(shader_version, MODE_WIDE);
 		RD::Uniform u_wide_source = _make_sampler_tex(0, nearest_sampler, base_grid);
 		RD::Uniform u_wide_dest(RD::UNIFORM_TYPE_IMAGE, 0, p_buffers->wide);
-		rd->compute_list_bind_compute_pipeline(compute_list, pipelines[MODE_WIDE]);
+		rd->compute_list_bind_compute_pipeline(compute_list, pipelines[MODE_WIDE].get_rid());
 		rd->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(wide_shader, 0, u_wide_source), 0);
 		rd->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(wide_shader, 1, u_wide_dest), 1);
 		rd->compute_list_set_push_constant(compute_list, &push_constant, sizeof(PushConstant));
@@ -265,7 +268,7 @@ RID LocalExposure::process(RID p_source_texture, const Size2i p_source_size, Ref
 		RID median_shader = shader.version_get_shader(shader_version, MODE_MEDIAN);
 		RD::Uniform u_median_source = _make_sampler_tex(0, nearest_sampler, base_grid);
 		RD::Uniform u_median_dest(RD::UNIFORM_TYPE_IMAGE, 0, p_buffers->median);
-		rd->compute_list_bind_compute_pipeline(compute_list, pipelines[MODE_MEDIAN]);
+		rd->compute_list_bind_compute_pipeline(compute_list, pipelines[MODE_MEDIAN].get_rid());
 		rd->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(median_shader, 0, u_median_source), 0);
 		rd->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(median_shader, 1, u_median_dest), 1);
 		rd->compute_list_set_push_constant(compute_list, &push_constant, sizeof(PushConstant));

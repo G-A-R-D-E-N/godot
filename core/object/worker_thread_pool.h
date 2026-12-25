@@ -76,6 +76,13 @@ private:
 		String description;
 	};
 
+	enum ShaderJob : uint8_t {
+		SHADER_JOB_NONE,
+		SHADER_JOB_LATER,
+		SHADER_JOB_NEEDED,
+		SHADER_JOB_MAX,
+	};
+
 	struct Task {
 		TaskID self = -1;
 		Callable callable;
@@ -93,6 +100,9 @@ private:
 		bool low_priority = false;
 		bool waits_for_low_priority_thread = false;
 		bool awaited = false;
+		ShaderJob shader_job = SHADER_JOB_NONE;
+		bool waits_for_shader_thread = false;
+		bool counts_as_shader_thread = false;
 		BaseTemplateUserdata *template_userdata = nullptr;
 		int pool_thread_index = -1;
 		const std::type_info *userdata_type = nullptr;
@@ -114,6 +124,7 @@ private:
 
 	SelfList<Task>::List low_priority_task_queue;
 	SelfList<Task>::List task_queue;
+	SelfList<Task>::List shader_task_queues[SHADER_JOB_MAX];
 
 	BinaryMutex task_mutex;
 
@@ -179,6 +190,9 @@ private:
 	uint32_t max_low_priority_threads = 0;
 	uint32_t low_priority_threads_used = 0;
 	uint32_t awaited_threads_used = 0;
+	uint32_t max_shader_threads = 0;
+	uint32_t shader_threads_used = 0;
+	uint32_t later_shader_threads_used = 0;
 	uint32_t notify_index = 0; // For rotating across threads, no help distributing load.
 
 	uint64_t last_task = 1;
@@ -192,6 +206,7 @@ private:
 	static bool waiting_threads_help_groups;
 	static bool low_priority_off_frame_cores;
 	static uint32_t max_awaited_threads;
+	static uint32_t threads_free_of_shader_jobs;
 
 	void _process_group_elements(Group *p_group);
 	void _wait_and_report(const Semaphore &p_semaphore, const char *p_kind, const String &p_description, bool p_progress_main_thread);
@@ -202,6 +217,11 @@ private:
 	void _notify_threads(const ThreadData *p_current_thread_data, uint32_t p_process_count, uint32_t p_promote_count);
 
 	bool _try_promote_low_priority_task();
+	bool _has_waiting_shader_task() const { return shader_task_queues[SHADER_JOB_NEEDED].first() || shader_task_queues[SHADER_JOB_LATER].first(); }
+	void _take_waiting_shader_task(Task *p_task);
+	void _need_shader_task(Task *p_task);
+	uint32_t _promote_shader_tasks();
+	void _notify_all_if_draining();
 
 	static WorkerThreadPool *singleton;
 
@@ -214,7 +234,7 @@ private:
 	static thread_local UnlockableLocks unlockable_locks[MAX_UNLOCKABLE_LOCKS];
 #endif
 
-	TaskID _add_task(const Callable &p_callable, void (*p_func)(void *), void *p_userdata, BaseTemplateUserdata *p_template_userdata, bool p_high_priority, const String &p_description, bool p_pump_task = false);
+	TaskID _add_task(const Callable &p_callable, void (*p_func)(void *), void *p_userdata, BaseTemplateUserdata *p_template_userdata, bool p_high_priority, const String &p_description, bool p_pump_task = false, ShaderJob p_shader_job = SHADER_JOB_NONE);
 	GroupID _add_group_task(const Callable &p_callable, void (*p_func)(void *, uint32_t), void *p_userdata, BaseTemplateUserdata *p_template_userdata, int p_elements, int p_tasks, bool p_high_priority, const String &p_description);
 
 	template <typename C, typename M, typename U>
@@ -269,6 +289,17 @@ public:
 		ud->userdata = p_userdata;
 		return _add_task(Callable(), nullptr, nullptr, ud, p_high_priority, p_description);
 	}
+	template <typename C, typename M, typename U>
+	TaskID add_shader_task(C *p_instance, M p_method, U p_userdata, bool p_needed, const String &p_description = String()) {
+		typedef TaskUserData<C, M, U> TUD;
+		TUD *ud = memnew(TUD);
+		ud->instance = p_instance;
+		ud->method = p_method;
+		ud->userdata = p_userdata;
+		return _add_task(Callable(), nullptr, nullptr, ud, true, p_description, false, p_needed ? SHADER_JOB_NEEDED : SHADER_JOB_LATER);
+	}
+	bool limits_shader_threads() const { return max_shader_threads > 0; }
+	static void set_threads_free_of_shader_jobs(uint32_t p_count) { threads_free_of_shader_jobs = p_count; }
 	TaskID add_native_task(void (*p_func)(void *), void *p_userdata, bool p_high_priority = false, const String &p_description = String());
 	TaskID add_task(const Callable &p_action, bool p_high_priority = false, const String &p_description = String(), bool p_pump_task = false);
 	TaskID add_task_bind(const Callable &p_action, bool p_high_priority = false, const String &p_description = String());
