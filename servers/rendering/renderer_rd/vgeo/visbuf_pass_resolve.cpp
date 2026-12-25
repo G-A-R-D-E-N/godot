@@ -246,6 +246,7 @@ void VisbufPass::resolve_materials(Ref<RenderSceneBuffersRD> p_render_buffers, c
 	}
 
 	RID pipeline = material_resolve_pipelines[active];
+	RID lamp_pipeline;
 	if (GLOBAL_GET_CACHED(bool, "rendering/occlusion/visbuf_resolve_variants")) {
 		ResolveVariantKey key;
 		key.shader = shader;
@@ -262,7 +263,21 @@ void VisbufPass::resolve_materials(Ref<RenderSceneBuffersRD> p_render_buffers, c
 			full_key.shader_choices = numbers.shader_choices;
 			full_key.effects = numbers.ss_effects_flags & live_own_light.known_effects;
 			full_key.light_facts = numbers.suns | (numbers.has_area_lights << 16) | (numbers.multi_bounce << 17) | (numbers.opens_engine_mirror << 18);
-			variant = material_resolve_variants.get_pipeline(full_key, full_key.hash(), false, RSE::PIPELINE_SOURCE_SPECIALIZATION);
+			if ((output_flags & OWN_LIGHT_LAMPS) && (output_flags & OWN_LIGHT_SKIP_COVERED) && GLOBAL_GET_CACHED(bool, "rendering/occlusion/visbuf_resolve_lamp_tiles")) {
+				ResolveVariantKey tiles_key = full_key;
+				tiles_key.light_facts |= OWN_FACT_TILES_WITH_LAMPS;
+				lamp_pipeline = material_resolve_variants.get_pipeline(tiles_key, tiles_key.hash(), false, RSE::PIPELINE_SOURCE_SPECIALIZATION);
+				tiles_key.switches &= ~OWN_LIGHT_LAMPS;
+				tiles_key.light_facts = full_key.light_facts | OWN_FACT_TILES_WITHOUT_LAMPS;
+				variant = material_resolve_variants.get_pipeline(tiles_key, tiles_key.hash(), false, RSE::PIPELINE_SOURCE_SPECIALIZATION);
+				if (variant.is_null() || lamp_pipeline.is_null()) {
+					variant = RID();
+					lamp_pipeline = RID();
+				}
+			}
+			if (variant.is_null()) {
+				variant = material_resolve_variants.get_pipeline(full_key, full_key.hash(), false, RSE::PIPELINE_SOURCE_SPECIALIZATION);
+			}
 		}
 		if (variant.is_null()) {
 			variant = material_resolve_variants.get_pipeline(key, key.hash(), false, RSE::PIPELINE_SOURCE_SPECIALIZATION);
@@ -283,6 +298,11 @@ void VisbufPass::resolve_materials(Ref<RenderSceneBuffersRD> p_render_buffers, c
 	pc.feedback_pixel = uint32_t(rd->get_frames_drawn() * 7u) & 15u;
 	rd->compute_list_set_push_constant(cl, &pc, sizeof(pc));
 	rd->compute_list_dispatch(cl, uint32_t(allocated_tile_grid.width), uint32_t(allocated_tile_grid.height), 1u);
+	if (lamp_pipeline.is_valid()) {
+		rd->compute_list_bind_compute_pipeline(cl, lamp_pipeline);
+		rd->compute_list_set_push_constant(cl, &pc, sizeof(pc));
+		rd->compute_list_dispatch(cl, uint32_t(allocated_tile_grid.width), uint32_t(allocated_tile_grid.height), 1u);
+	}
 	rd->compute_list_end();
 }
 

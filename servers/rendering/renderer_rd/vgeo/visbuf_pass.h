@@ -211,6 +211,11 @@ public:
 		float pad;
 	};
 
+	enum OwnLightFact : uint32_t {
+		OWN_FACT_TILES_WITHOUT_LAMPS = 1 << 19,
+		OWN_FACT_TILES_WITH_LAMPS = 1 << 20,
+	};
+
 	struct OwnLightInputs {
 		OwnLightUBO numbers = {};
 		uint32_t output_flags = 0;

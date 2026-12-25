@@ -607,6 +607,7 @@ vec2 corner_uv(Corner p_corner, MeshletDesc p_meshlet) {
 
 shared vec4 s_nrm[VGEO_VISBUF_TILE_SIZE][VGEO_VISBUF_TILE_SIZE];
 shared uint s_lit[VGEO_VISBUF_TILE_SIZE][VGEO_VISBUF_TILE_SIZE];
+shared uint s_near_lamp;
 
 void ask_for_texture_size(uint p_place, ivec2 p_pixel, vec2 p_duv_dx, vec2 p_duv_dy) {
 	if (has_switch(32u) && p_place < material_feedback.data.length() && uint((p_pixel.y & 3) * 4 + (p_pixel.x & 3)) == params.feedback_pixel) {
@@ -725,6 +726,22 @@ void main() {
 	uint payload = 0u;
 	if (valid_px && !fetch_vis_payload(pixel, payload)) {
 		valid_px = false;
+	}
+
+	const bool skips_near_lamps = own_has_fact(OWN_FACT_TILES_WITHOUT_LAMPS, false);
+	const bool skips_far_from_lamps = own_has_fact(OWN_FACT_TILES_WITH_LAMPS, false);
+	if (skips_near_lamps || skips_far_from_lamps) {
+		s_near_lamp = 0u;
+		memoryBarrierShared();
+		barrier();
+		if (valid_px && own_is_near_lamp(pixel, skips_near_lamps ? 1.05 : 1.1, skips_near_lamps ? 0.0002 : 0.001)) {
+			atomicOr(s_near_lamp, 1u);
+		}
+		memoryBarrierShared();
+		barrier();
+		if ((s_near_lamp != 0u) == skips_near_lamps) {
+			return;
+		}
 	}
 
 	uint cluster_slot = 0u;
