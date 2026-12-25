@@ -6358,7 +6358,6 @@ void RenderForwardClustered::_geometry_instance_add_surface(GeometryInstanceForw
 
 	ERR_FAIL_NULL(material);
 
-	GeometryInstanceSurfaceDataCache *const caches_before = ginstance->surface_caches;
 	_geometry_instance_add_surface_with_material_chain(ginstance, p_surface, material, m_src, p_mesh);
 
 	if (ginstance->data->material_overlay.is_valid()) {
@@ -6372,10 +6371,13 @@ void RenderForwardClustered::_geometry_instance_add_surface(GeometryInstanceForw
 			_geometry_instance_add_surface_with_material_chain(ginstance, p_surface, material, m_src, p_mesh);
 		}
 	}
-	if (ginstance->surface_caches != caches_before && ginstance->surface_caches->next != caches_before) {
-		for (GeometryInstanceSurfaceDataCache *cache = ginstance->surface_caches; cache != caches_before; cache = cache->next) {
-			cache->drawn_in_passes = true;
-		}
+	const void *const surface = RendererRD::MeshStorage::get_singleton()->mesh_get_surface(p_mesh, p_surface);
+	uint32_t passes = 0;
+	for (const GeometryInstanceSurfaceDataCache *cache = ginstance->surface_caches; cache; cache = cache->next) {
+		passes += cache->surface == surface;
+	}
+	for (GeometryInstanceSurfaceDataCache *cache = passes > 1 ? ginstance->surface_caches : nullptr; cache; cache = cache->next) {
+		cache->drawn_in_passes = cache->drawn_in_passes || cache->surface == surface;
 	}
 }
 
