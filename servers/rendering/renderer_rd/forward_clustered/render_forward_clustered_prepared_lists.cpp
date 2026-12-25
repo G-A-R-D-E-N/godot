@@ -113,6 +113,7 @@ _FORCE_INLINE_ bool RenderForwardClustered::_prepare_element(const PreparedList 
 	if (color) {
 		specialization.use_light_soft_shadows = info.uses_softshadow;
 		specialization.use_light_projector = info.uses_projector;
+		specialization.out_of_lamp_reach = info.out_of_lamp_reach;
 		specialization.use_directional_soft_shadows = params.use_directional_soft_shadow;
 		specialization.use_lightmap_specular = info.uses_lightmap_specular;
 		if (info.uses_lightmap) {

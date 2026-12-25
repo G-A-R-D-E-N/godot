@@ -3698,7 +3698,7 @@ void fragment_shader(in SceneData scene_data) {
 		direct_record_begin(scene_data, vertex);
 	}
 #endif
-	if (bool(implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_HAS_OMNI_LIGHTS)) {
+	if (!sc_out_of_lamp_reach() && bool(implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_HAS_OMNI_LIGHTS)) {
 
 		uint cluster_omni_offset = cluster_offset;
 
@@ -3773,7 +3773,7 @@ void fragment_shader(in SceneData scene_data) {
 		}
 	}
 
-	if (bool(implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_HAS_SPOT_LIGHTS)) {
+	if (!sc_out_of_lamp_reach() && bool(implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_HAS_SPOT_LIGHTS)) {
 
 		uint cluster_spot_offset = cluster_offset + implementation_data.cluster_type_size;
 
@@ -3854,7 +3854,7 @@ void fragment_shader(in SceneData scene_data) {
 #undef DIRECT_ARGS_CLEARCOAT
 #undef DIRECT_ARGS_ANISOTROPY
 
-	if (sc_cluster_has_area_light()) { // area lights
+	if (!sc_out_of_lamp_reach() && sc_cluster_has_area_light()) {
 
 		uint cluster_area_offset = cluster_offset + implementation_data.cluster_type_size * 2;
 
