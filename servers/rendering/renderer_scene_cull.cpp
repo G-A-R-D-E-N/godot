@@ -3547,6 +3547,17 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 	KeptCullBlocks &kept_cull = scenario->kept_cull;
 	const KeptCullBlocks::Skip kept_skip = cull_data.kept_skip;
 
+	uint32_t geometry_dirty_flags = InstanceData::FLAG_GEOM_PROJECTOR_SOFTSHADOW_DIRTY | InstanceData::FLAG_GEOM_VOXEL_GI_DIRTY;
+	if (geometry_instance_pair_mask & (1 << RSE::INSTANCE_LIGHT)) {
+		geometry_dirty_flags |= InstanceData::FLAG_GEOM_LIGHTING_DIRTY;
+	}
+	if (geometry_instance_pair_mask & (1 << RSE::INSTANCE_REFLECTION_PROBE)) {
+		geometry_dirty_flags |= InstanceData::FLAG_GEOM_REFLECTION_DIRTY;
+	}
+	if (geometry_instance_pair_mask & (1 << RSE::INSTANCE_DECAL)) {
+		geometry_dirty_flags |= InstanceData::FLAG_GEOM_DECAL_DIRTY;
+	}
+
 	for (uint64_t i = kept_cull.next_chosen(p_from, p_to); i < p_to; i = kept_cull.next_chosen(i + 1, p_to)) {
 		bool mesh_visible = false;
 
@@ -3682,8 +3693,7 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 						idata.instance_geometry->set_change_fade_alpha(change_fade);
 					}
 
-					constexpr uint32_t GEOM_DIRTY_FLAGS = InstanceData::FLAG_GEOM_LIGHTING_DIRTY | InstanceData::FLAG_GEOM_PROJECTOR_SOFTSHADOW_DIRTY | InstanceData::FLAG_GEOM_REFLECTION_DIRTY | InstanceData::FLAG_GEOM_DECAL_DIRTY | InstanceData::FLAG_GEOM_VOXEL_GI_DIRTY;
-					if (unlikely(idata.flags & GEOM_DIRTY_FLAGS)) {
+					if (unlikely(idata.flags & geometry_dirty_flags)) {
 						if (geometry_instance_pair_mask & (1 << RSE::INSTANCE_LIGHT) && (idata.flags & InstanceData::FLAG_GEOM_LIGHTING_DIRTY)) {
 							InstanceGeometryData *geom = static_cast<InstanceGeometryData *>(idata.instance->base_data);
 							ERR_FAIL_NULL(geom->geometry_instance);
