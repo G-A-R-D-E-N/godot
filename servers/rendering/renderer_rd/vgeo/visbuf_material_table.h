@@ -160,6 +160,7 @@ private:
 	struct TextureSource {
 		RID texture;
 		bool srgb = false;
+		bool has_alpha = true;
 	};
 
 	LocalVector<RID> texture_rids;
@@ -203,6 +204,7 @@ private:
 	void _sweep_materials();
 	void _read_material_again(uint32_t p_id);
 	void _look_up_refused_again();
+	static bool _texture_has_alpha(RID p_texture);
 	void _collect_lost_textures();
 	bool _write_texture_slots(TextureListCopy &r_copy, bool p_all);
 	bool _create_texture_list_copy(TextureList &r_list);
@@ -232,6 +234,8 @@ public:
 	uint32_t get_free_material_count() const { return free_material_ids.size(); }
 	uint32_t get_reject_count(RejectReason p_reason) const { return reject_counts[p_reason]; }
 	bool is_material_on_card(uint32_t p_mat_id) const { return p_mat_id < uploaded_materials && (p_mat_id < dirty_material_min || p_mat_id >= dirty_material_max); }
+	bool material_may_have_holes(uint32_t p_mat_id) const;
+	bool material_is_cut_out(uint32_t p_mat_id) const { return p_mat_id < materials.size() && material_traits[p_mat_id].alpha_clip && material_may_have_holes(p_mat_id); }
 	bool material_has_depth_offset(uint32_t p_mat_id) const { return p_mat_id < materials.size() && (materials[p_mat_id].flags >> 24u) != 0u; }
 	uint64_t get_current_epoch() const { return epoch; }
 };

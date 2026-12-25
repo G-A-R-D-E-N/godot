@@ -848,8 +848,9 @@ void VisbufPass::_print_cluster_materials(uint32_t p_count) {
 	for (const Entry &entry : entries) {
 		const RID material = material_table.get_material_rid(entry.material);
 		const Variant texture = material.is_valid() ? material_storage->material_get_param(material, "base_color_opacity_texture") : Variant();
-		print_line(vformat("[GARDEN_CLUSTER_MATERIAL] clusters=%d cut_out=%d fading=%d id=%d threshold=%s texture=%s", entry.clusters, entry.cut_out, entry.fading, entry.material,
-				material.is_valid() ? String(material_storage->material_get_param(material, "alpha_scissor_threshold")) : String(), texture.get_type() == Variant::RID && texture_storage->owns_texture(texture) ? texture_storage->texture_get_path(texture) : String("none")));
+		const bool has_picture = texture.get_type() == Variant::RID && texture_storage->owns_texture(texture);
+		print_line(vformat("[GARDEN_CLUSTER_MATERIAL] clusters=%d cut_out=%d fading=%d id=%d format=%s threshold=%s texture=%s", entry.clusters, entry.cut_out, entry.fading, entry.material, has_picture ? Image::get_format_name(texture_storage->texture_get_format(texture)) : String("none"),
+				material.is_valid() ? String(material_storage->material_get_param(material, "alpha_scissor_threshold")) : String(), has_picture ? texture_storage->texture_get_path(texture) : String("none")));
 	}
 }
 

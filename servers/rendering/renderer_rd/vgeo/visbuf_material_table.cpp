@@ -141,6 +141,24 @@ RID VisbufMaterialTable::_get_rd_texture(RID p_texture, bool p_srgb) {
 	return p_srgb && texture->rd_texture_srgb.is_valid() ? texture->rd_texture_srgb : texture->rd_texture;
 }
 
+bool VisbufMaterialTable::_texture_has_alpha(RID p_texture) {
+	const TextureStorage::Texture *texture = TextureStorage::get_singleton()->get_texture(p_texture);
+	return texture == nullptr || texture->rd_view.swizzle_a != RD::TEXTURE_SWIZZLE_ONE;
+}
+
+bool VisbufMaterialTable::material_may_have_holes(uint32_t p_mat_id) const {
+	if (p_mat_id >= materials.size() || !GLOBAL_GET_CACHED(bool, "rendering/occlusion/visbuf_solid_without_holes")) {
+		return true;
+	}
+	const VisbufMaterialDescGpu &desc = materials[p_mat_id];
+	const uint32_t threshold = (desc.flags >> 8u) & 0xFFu;
+	const uint32_t opacity = (desc.flags >> 16u) & 0xFFu;
+	if (opacity <= threshold || (desc.extra_flags & MAT_EXTRA_VERTEX_ALPHA) != 0u) {
+		return true;
+	}
+	return (desc.flags & MAT_FLAG_HAS_ALBEDO_TEX) != 0u && (desc.albedo_tex_index >= texture_sources.size() || texture_sources[desc.albedo_tex_index].has_alpha);
+}
+
 uint32_t VisbufMaterialTable::_register_texture(RID p_tex_rid, bool p_srgb) {
 	if (p_tex_rid.is_null()) {
 		return INVALID_TEX_INDEX;
@@ -166,11 +184,11 @@ uint32_t VisbufMaterialTable::_register_texture(RID p_tex_rid, bool p_srgb) {
 		slot = free_texture_slots[free_texture_slots.size() - 1];
 		free_texture_slots.resize(free_texture_slots.size() - 1);
 		texture_rids[slot] = rd_tex;
-		texture_sources[slot] = { p_tex_rid, p_srgb };
+		texture_sources[slot] = { p_tex_rid, p_srgb, _texture_has_alpha(p_tex_rid) };
 	} else if (texture_rids.size() < MAX_BINDLESS_TEXTURES) {
 		slot = texture_rids.size();
 		texture_rids.push_back(rd_tex);
-		texture_sources.push_back({ p_tex_rid, p_srgb });
+		texture_sources.push_back({ p_tex_rid, p_srgb, _texture_has_alpha(p_tex_rid) });
 	} else {
 		return INVALID_TEX_INDEX;
 	}
@@ -1024,8 +1042,10 @@ void VisbufMaterialTable::_collect_lost_textures() {
 	static bool dead[MAX_BINDLESS_TEXTURES];
 	memset(dead, 0, sizeof(dead));
 	bool any_dead = false;
+	thread_local LocalVector<uint32_t> slots_with_other_alpha;
+	slots_with_other_alpha.clear();
 	const auto refresh_slot = [&](uint32_t p_slot) {
-		const TextureSource &source = texture_sources[p_slot];
+		TextureSource &source = texture_sources[p_slot];
 		const RID replacement = _get_rd_texture(source.texture, source.srgb);
 		if (replacement == texture_rids[p_slot]) {
 			return;
@@ -1033,6 +1053,11 @@ void VisbufMaterialTable::_collect_lost_textures() {
 		changed_texture_slots.push_back(p_slot);
 		if (replacement.is_valid() && rd->texture_is_valid(replacement)) {
 			texture_rids[p_slot] = replacement;
+			const bool has_alpha = _texture_has_alpha(source.texture);
+			if (source.has_alpha != has_alpha) {
+				source.has_alpha = has_alpha;
+				slots_with_other_alpha.push_back(p_slot);
+			}
 			if (texture_to_slot.has(replacement)) {
 				doubled_texture_slots.push_back(p_slot);
 			} else {
@@ -1070,6 +1095,13 @@ void VisbufMaterialTable::_collect_lost_textures() {
 			}
 			doubled_texture_slots.remove_at_unordered(i);
 			refresh_slot(slot);
+		}
+	}
+	if (!slots_with_other_alpha.is_empty()) {
+		for (uint32_t mi = 0; mi < materials.size(); mi++) {
+			if ((materials[mi].flags & MAT_FLAG_HAS_ALBEDO_TEX) != 0u && slots_with_other_alpha.has(materials[mi].albedo_tex_index)) {
+				MaterialStorage::get_singleton()->visbuf_look_up_again(material_rids[mi]);
+			}
 		}
 	}
 	if (!any_dead) {
