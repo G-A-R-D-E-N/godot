@@ -221,6 +221,10 @@ bool PortableCompressedTexture2D::_find_in_file(const Vector<uint8_t> &p_data) {
 		return false;
 	}
 
+	if (!GLOBAL_GET_CACHED(bool, "rendering/textures/streaming/stream_uncached_files") && !ResourceCache::has(resource_path)) {
+		return false;
+	}
+
 	const String path = ResourceLoader::path_remap(resource_path);
 	Ref<FileAccess> file = FileAccess::open(path, FileAccess::READ);
 	if (file.is_null()) {

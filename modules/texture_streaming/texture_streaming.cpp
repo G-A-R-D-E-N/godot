@@ -306,6 +306,7 @@ void TextureStreaming::register_project_settings() {
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/textures/streaming/level_fall_msec", PROPERTY_HINT_RANGE, "100,60000,100,or_greater"), 20000);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/textures/streaming/hold_coarsened_level_msec", PROPERTY_HINT_RANGE, "0,60000,100,or_greater"), 0);
 	GLOBAL_DEF("rendering/textures/streaming/prefer_cut_outs", false);
+	GLOBAL_DEF("rendering/textures/streaming/stream_uncached_files", false);
 }
 
 TextureStreaming::TextureStreaming() {

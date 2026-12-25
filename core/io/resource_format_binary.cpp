@@ -737,6 +737,8 @@ Error ResourceLoaderBinary::load() {
 				} else {
 					r->set_path_cache(path);
 				}
+			} else if (main && cache_mode == ResourceFormatLoader::CACHE_MODE_IGNORE) {
+				r->set_path_cache(res_path);
 			}
 			r->set_scene_unique_id(id);
 		}
