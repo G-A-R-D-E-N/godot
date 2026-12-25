@@ -4773,7 +4773,7 @@
 			[b]Note:[/b] Changing this property requires a restart to take effect.
 		</member>
 		<member name="threading/worker_pool/threads_free_of_shader_jobs" type="int" setter="" getter="" default="0">
-			The number of worker threads that never compile pipelines. Compiling a pipeline can take many seconds when the driver has not seen the shader before. When all threads are busy with it, short tasks such as those of the physics engine have to wait and the project stops. Pipelines that an object needs are compiled before those that are only made ahead of time. With [code]0[/code], pipelines may use all threads.
+			The number of worker threads that never compile pipelines. Compiling a pipeline can take many seconds when the driver has not seen the shader before. When all threads are busy with it, short tasks such as those of the physics engine have to wait and the project stops. Pipelines that an object needs are compiled before those that are only made ahead of time, and pipelines with the same shader code are not compiled at the same time, because drivers let the second one wait for the first. With [code]0[/code], pipelines may use all threads.
 			[b]Note:[/b] Changing this property requires a restart to take effect.
 		</member>
 		<member name="threading/worker_pool/waiting_threads_help_groups" type="bool" setter="" getter="" default="false">
