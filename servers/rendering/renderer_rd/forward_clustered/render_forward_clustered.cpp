@@ -3585,6 +3585,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 				if (motion_vectors_store == nullptr) {
 					motion_vectors_store = memnew(RendererRD::MotionVectorsStore);
 				}
+				RENDER_TIMESTAMP("Camera Motion From Depth");
 				motion_vectors_store->process(rb,
 						p_render_data->scene_data->cam_projection, p_render_data->scene_data->cam_transform,
 						p_render_data->scene_data->prev_cam_projection, p_render_data->scene_data->prev_cam_transform);
@@ -4722,7 +4723,9 @@ void RenderForwardClustered::_render_shadow_process() {
 		rd->buffer_flush(scene_state.instance_buffer[RENDER_LIST_SECONDARY]._get(0u));
 	}
 
+	RENDER_TIMESTAMP("Choose Shadow Clusters");
 	RendererRD::VisbufShadowView::classify_rounds();
+	RENDER_TIMESTAMP("Render Directional/SpotLight Shadows");
 
 	//render shadows one after the other, so this can be done un-barriered and the driver can optimize (as well as allow us to run compute at the same time)
 
@@ -4740,9 +4743,11 @@ void RenderForwardClustered::_render_shadow_process() {
 
 void RenderForwardClustered::_draw_shadow_pass(SceneState::ShadowPass &r_shadow_pass) {
 	if (r_shadow_pass.element_count > 0 || r_shadow_pass.clear_depth) {
+		RENDER_TIMESTAMP("Draw Shadow Objects");
 		RenderListParameters render_list_parameters(render_list[RENDER_LIST_SECONDARY].elements.ptr() + r_shadow_pass.element_from, render_list[RENDER_LIST_SECONDARY].element_info.ptr() + r_shadow_pass.element_from, r_shadow_pass.element_count, r_shadow_pass.flip_cull, r_shadow_pass.pass_mode, 0, true, false, r_shadow_pass.rp_uniform_set, false, Vector2(), r_shadow_pass.lod_distance_multiplier, r_shadow_pass.screen_mesh_lod_threshold, 1, r_shadow_pass.element_from);
 		_render_list_with_draw_list(&render_list_parameters, r_shadow_pass.framebuffer, r_shadow_pass.clear_depth ? RD::DRAW_CLEAR_DEPTH : RD::DRAW_DEFAULT_ALL, Vector<Color>(), 0.0f, 0, r_shadow_pass.rect, r_shadow_pass.viewport);
 	}
+	RENDER_TIMESTAMP("Draw Shadow Clusters");
 	RendererRD::VisbufShadowView::draw_round(r_shadow_pass.visbuf_round, r_shadow_pass.framebuffer, r_shadow_pass.rect, r_shadow_pass.viewport);
 }
 
@@ -4770,6 +4775,7 @@ void RenderForwardClustered::_render_shadow_end() {
 		_draw_shadow_pass(shadow_pass);
 	}
 	if (copies) {
+		RENDER_TIMESTAMP("Copy Sun Shadow Tiles");
 		RD::get_singleton()->texture_copy_parts(copies->copy_from_tex, copies->copy_to_tex, copy_parts);
 		for (SceneState::ShadowPass &shadow_pass : scene_state.shadow_passes) {
 			if (shadow_pass.copy_together) {
