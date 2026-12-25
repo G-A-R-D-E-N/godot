@@ -4311,6 +4311,13 @@
 				[b]Note:[/b] If using only the rendering device renderer, it's recommend to use [method RenderingDevice.texture_create_from_extension] together with [method RenderingServer.texture_rd_create], rather than this method. This way, the texture's format and usage can be controlled more effectively.
 			</description>
 		</method>
+		<method name="texture_debug_usage">
+			<return type="Array" />
+			<description>
+				Returns one [Dictionary] for each texture that currently exists on the server, with the keys [code]texture[/code], [code]width[/code], [code]height[/code], [code]depth[/code], [code]format[/code] (see [enum Image.Format]), [code]bytes[/code] and [code]path[/code]. The path is empty for textures that were not loaded from a file.
+				[b]Note:[/b] This waits for the rendering thread. Use it for debugging only.
+			</description>
+		</method>
 		<method name="texture_drawable_blit_rect">
 			<return type="void" />
 			<param index="0" name="textures" type="RID[]" />
