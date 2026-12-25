@@ -69,7 +69,7 @@ private:
 		float blur_size_near;
 		float blur_size_far;
 		float highlight_exposure;
-		uint32_t pad;
+		uint32_t keep_sharp;
 	};
 
 	enum BokehMode {

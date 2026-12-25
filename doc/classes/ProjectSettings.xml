@@ -2992,7 +2992,7 @@
 			[b]Note:[/b] Only supported in the Forward+ rendering method. Can be changed at run-time.
 		</member>
 		<member name="rendering/camera/depth_of_field/samples_follow_blur_size" type="bool" setter="" getter="" default="false">
-			If [code]true[/code], depth of field takes only as many samples as its blur is wide, at most the number of [member rendering/camera/depth_of_field/depth_of_field_bokeh_quality]. A blur of a few pixels then costs a fraction and keeps its width. Has no effect on the circle shape.
+			If [code]true[/code], depth of field takes only as many samples as its blur is wide, at most the number of [member rendering/camera/depth_of_field/depth_of_field_bokeh_quality]. A blur of a few pixels then costs a fraction and keeps its width. Without a near blur, pixels in front of the far blur are also left alone instead of being filtered with a width of zero. The number of samples has no effect on the circle shape.
 			[b]Note:[/b] Only supported in the Forward+ rendering method. Can be changed at run-time.
 		</member>
 		<member name="rendering/camera/motion_blur/enabled" type="bool" setter="" getter="" default="false">

@@ -107,6 +107,9 @@ float get_blur_size(float depth) {
 vec4 weighted_filter_dir(vec2 dir, vec2 uv, vec2 pixel_size) {
 	dir *= pixel_size;
 	vec4 color = sample_source(uv);
+	if (params.keep_sharp && color.a == 0.0) {
+		return color;
+	}
 
 	vec4 accum = color;
 	float total = 1.0;
@@ -260,6 +263,9 @@ void main() {
 
 	uv += pixel_size * 0.5;
 	vec4 color = imageLoad(color_image, pos);
+	if (params.keep_sharp && color.a == 0.0) {
+		return;
+	}
 	vec4 bokeh = texture(source_bokeh, uv);
 	bokeh.rgb = expand_highlights(bokeh.rgb);
 

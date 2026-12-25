@@ -147,6 +147,7 @@ void BokehDOF::bokeh_dof_compute(const BokehBuffers &p_buffers, RID p_camera_att
 
 	bokeh.push_constant.blur_scale = 0.5;
 	bokeh.push_constant.highlight_exposure = p_buffers.highlight_exposure;
+	bokeh.push_constant.keep_sharp = !dof_near && GLOBAL_GET_CACHED(bool, "rendering/camera/depth_of_field/samples_follow_blur_size");
 
 	// setup our uniforms
 	RID default_sampler = material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
