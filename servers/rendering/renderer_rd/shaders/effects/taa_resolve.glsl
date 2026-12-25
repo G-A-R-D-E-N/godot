@@ -40,7 +40,7 @@ layout(rgba16f, set = 0, binding = 2) uniform restrict writeonly image2D history
 
 layout(push_constant, std430) uniform Params {
 	vec2 resolution;
-	vec2 unused[5];
+	vec2 unused[7];
 }
 params;
 
@@ -489,7 +489,7 @@ vec3 temporal_antialiasing(uvec2 pos_group_top_left, uvec2 pos_group, uvec2 pos_
 	if (params.spread_memory > 0.0 && in_screen) {
 		ivec2 last_pos = clamp_reprojected_coord(uv_reprojected);
 		float slip = length((imageLoad(last_velocity_buffer, last_pos).xy * params.time_ratio - velocity_own) * params.resolution);
-		slip = max(slip - 0.25 * length(velocity_own * params.resolution), length((velocity_closest - velocity_own) * params.resolution));
+		slip = max(slip - length(velocity_own * params.resolution), length((velocity_closest - velocity_own) * params.resolution));
 		spread_share = 1.0 - smoothstep(0.25, 1.0, slip * params.spread_loss_per_pixel);
 		if (isnan(spread_share)) {
 			spread_share = 0.0;
