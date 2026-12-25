@@ -4296,7 +4296,7 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 		cull_data.occlusion_buffer = RendererSceneOcclusionCull::get_singleton()->buffer_get_ptr(p_viewport);
 		cull_data.camera_matrix = &p_camera_data->main_projection;
 		const int last_depth_hides = GLOBAL_GET_CACHED(int, "rendering/occlusion/last_depth_hides");
-		if (last_depth_hides != 0 && render_reflection_probe == nullptr && p_render_buffers.is_valid() && RendererSceneSeenDepth::shared.prepare(p_render_buffers->get_instance_id(), p_camera_data->main_transform, p_camera_data->main_projection, RSG::rasterizer->get_frame_number(), OS::get_singleton()->get_ticks_usec())) {
+		if (last_depth_hides != 0 && render_reflection_probe == nullptr && p_render_buffers.is_valid() && RendererSceneSeenDepth::shared.prepare(p_render_buffers->get_instance_id(), p_camera_data->main_transform, p_camera_data->main_projection, RSG::rasterizer->get_frame_number(), OS::get_singleton()->get_ticks_usec(), (last_depth_hides & RendererSceneSeenDepth::KIND_EDGES) != 0)) {
 			cull_data.last_depth_types = ((last_depth_hides & RendererSceneSeenDepth::KIND_OBJECTS) ? (uint32_t(RSE::INSTANCE_GEOMETRY_MASK) & ~(1u << RSE::INSTANCE_PARTICLES)) | (1u << RSE::INSTANCE_DECAL) : 0u) | ((last_depth_hides & RendererSceneSeenDepth::KIND_LAMPS) ? 1u << RSE::INSTANCE_LIGHT : 0u);
 		}
 		cull_data.visibility_viewport_mask = scenario->viewport_visibility_masks.has(p_viewport) ? scenario->viewport_visibility_masks[p_viewport] : 0;
@@ -5615,11 +5615,22 @@ bool RendererSceneCull::_add_ready_instances() const {
 			continue;
 		}
 		InstanceGeometryData *geom = static_cast<InstanceGeometryData *>(inst->base_data);
-		if (inst->update_item.in_list() || (!geom->geometry_instance->are_pipelines_ready() && now_msec - inst->pipeline_wait_start_msec < 30000u)) {
+		if (inst->update_item.in_list() && inst->update_dependencies) {
+			_adding_ready_instances = false;
+			_update_dirty_instance(inst);
+			_adding_ready_instances = true;
+			if (inst->indexer_id.is_valid()) {
+				_instance_pipeline_wait_list.remove(E);
+				_update_captures_around(inst);
+				added++;
+				continue;
+			}
+		}
+		if (!geom->geometry_instance->are_pipelines_ready() && now_msec - inst->pipeline_wait_start_msec < 30000u) {
 			if (unlikely(log_waiting && !inst->pipeline_wait_reported && now_msec - inst->pipeline_wait_start_msec > 1000u)) {
 				inst->pipeline_wait_reported = true;
 				const Vector3 center = inst->transformed_aabb.get_center();
-				print_line(vformat("[GARDEN_OBJECT_WAITS] over 1 s for its %s: %s at (%.1f, %.1f, %.1f) object=%d", inst->update_item.in_list() ? "update" : "shaders", inst->base_type == RSE::INSTANCE_MESH ? RSG::mesh_storage->mesh_get_path(inst->base) : String("no mesh"), center.x, center.y, center.z, (int64_t)(uint64_t)inst->object_id));
+				print_line(vformat("[GARDEN_OBJECT_WAITS] over 1 s for its shaders: %s at (%.1f, %.1f, %.1f) object=%d", inst->base_type == RSE::INSTANCE_MESH ? RSG::mesh_storage->mesh_get_path(inst->base) : String("no mesh"), center.x, center.y, center.z, (int64_t)(uint64_t)inst->object_id));
 			}
 			waiting++;
 			continue;
