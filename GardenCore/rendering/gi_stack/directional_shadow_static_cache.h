@@ -937,6 +937,28 @@ struct StaticShadowState {
 	uint8_t cached_cascades = 0;
 };
 
+inline bool log_static_shadow_marks() {
+	static const bool enabled = OS::get_singleton() && !OS::get_singleton()->get_environment("GARDEN_SUN_MARKS").is_empty();
+	return enabled;
+}
+
+template <typename InstanceT>
+inline auto static_shadow_mark_owner(const InstanceT *p_instance, int) -> decltype(void(p_instance->object_id), void(p_instance->visible), String()) {
+	return vformat("object=%d mesh=%d shown=%s", uint64_t(p_instance->object_id), p_instance->base.get_id(), p_instance->visible ? "true" : "false");
+}
+
+template <typename InstanceT>
+inline String static_shadow_mark_owner(const InstanceT *p_instance, long) {
+	return String();
+}
+
+template <typename InstanceT>
+inline void note_static_shadow_mark(const InstanceT *p_instance, const AABB &p_box, bool p_absent, const char *p_reason) {
+	if (unlikely(log_static_shadow_marks()) && !p_absent) {
+		print_line(vformat("[GARDEN_SUN_MARK] reason=%s %s at=%s size=%s", p_reason, static_shadow_mark_owner(p_instance, 0), p_box.get_center().round(), p_box.size.round()));
+	}
+}
+
 template <typename ScenarioT, typename InstanceT>
 inline bool is_absent_from_static_shadow(const ScenarioT *p_scenario, const InstanceT *p_instance) {
 	const uint32_t spread_id = p_scenario->static_shadow_invalidation.active_spread_id;
@@ -957,8 +979,11 @@ inline void invalidate_static_shadow_for_instance(ScenarioT *p_scenario, const I
 		box = box.size != Vector3() ? box.merge(p_instance->prev_transformed_aabb) : p_instance->prev_transformed_aabb;
 	}
 	if (box.size != Vector3()) {
-		p_scenario->static_shadow_invalidation.invalidate_aabb(box, 0xFF, is_absent_from_static_shadow(p_scenario, p_instance));
+		const bool absent = is_absent_from_static_shadow(p_scenario, p_instance);
+		note_static_shadow_mark(p_instance, box, absent, p_force ? "moved" : "changed");
+		p_scenario->static_shadow_invalidation.invalidate_aabb(box, 0xFF, absent);
 	} else if (p_instance->static_shadow_state().cached_cascades != 0) {
+		note_static_shadow_mark(p_instance, box, false, "everything");
 		p_scenario->static_shadow_invalidation.invalidate_all();
 	}
 }
@@ -1040,7 +1065,9 @@ inline void invalidate_static_shadow_on_bvh_insert(const InstanceT *p_instance) 
 		return;
 	}
 	if (!is_instance_dynamic_shadow_caster<InstanceT, InstanceDataT, GeomDataT>(p_instance)) {
-		p_instance->scenario->static_shadow_invalidation.invalidate_aabb(p_instance->transformed_aabb, 0xFF, is_absent_from_static_shadow(p_instance->scenario, p_instance));
+		const bool absent = is_absent_from_static_shadow(p_instance->scenario, p_instance);
+		note_static_shadow_mark(p_instance, p_instance->transformed_aabb, absent, "shown");
+		p_instance->scenario->static_shadow_invalidation.invalidate_aabb(p_instance->transformed_aabb, 0xFF, absent);
 	}
 }
 
@@ -1075,7 +1102,9 @@ inline bool try_promote_settled_dynamic_shadow_caster(InstanceDataT &r_idata, ui
 	}
 	r_idata.flags &= ~InstanceDataT::FLAG_DYNAMIC_SHADOW_CASTER;
 	if (p_any_hit && p_scenario) {
-		p_scenario->static_shadow_invalidation.invalidate_aabb_concurrent(inst->transformed_aabb, 0xFF, is_absent_from_static_shadow(p_scenario, inst));
+		const bool absent = is_absent_from_static_shadow(p_scenario, inst);
+		note_static_shadow_mark(inst, inst->transformed_aabb, absent, "settled");
+		p_scenario->static_shadow_invalidation.invalidate_aabb_concurrent(inst->transformed_aabb, 0xFF, absent);
 	}
 	return p_any_hit;
 }
@@ -1180,6 +1209,7 @@ inline bool sync_static_shadow_visibility_transition(InstanceDataT &r_idata, Sce
 		*p_cached_mask = 0;
 	}
 	if (p_any_hit && p_scenario) {
+		note_static_shadow_mark(inst, inst->transformed_aabb, absent, "distance");
 		p_scenario->static_shadow_invalidation.invalidate_aabb_concurrent(inst->transformed_aabb, effective_mask, absent, range_end_only);
 	}
 	return p_any_hit && !p_now_hidden;

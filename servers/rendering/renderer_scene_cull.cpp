@@ -877,12 +877,18 @@ void RendererSceneCull::instance_set_scenario(RID p_instance, RID p_scenario) {
 	instance->was_in_scene = false;
 
 	if (instance->scenario) {
-		invalidate_static_shadow_for_instance<InstanceData>(instance->scenario, instance);
+		const bool leaves_once = GLOBAL_GET_CACHED(bool, "rendering/lights_and_shadows/directional_shadow/hidden_casters_leave_once");
+		if (instance->visible || !leaves_once) {
+			invalidate_static_shadow_for_instance<InstanceData>(instance->scenario, instance);
+		}
 		instance->scenario->instances.remove(&instance->scenario_item);
 
 		if (instance->indexer_id.is_valid()) {
 			instance->known_until_frame = RSG::rasterizer->get_frame_number() + 2;
 			_unpair_instance(instance);
+		}
+		if (leaves_once) {
+			instance->parked_static_shadow = StaticShadowState();
 		}
 
 		switch (instance->base_type) {
@@ -1240,6 +1246,9 @@ void RendererSceneCull::instance_set_visible(RID p_instance, bool p_visible) {
 		}
 	} else if (instance->indexer_id.is_valid()) {
 		_unpair_instance(instance);
+		if (GLOBAL_GET_CACHED(bool, "rendering/lights_and_shadows/directional_shadow/hidden_casters_leave_once")) {
+			instance->parked_static_shadow = StaticShadowState();
+		}
 	}
 
 	if (instance->base_type == RSE::INSTANCE_LIGHT) {
