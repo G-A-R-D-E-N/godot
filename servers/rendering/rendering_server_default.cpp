@@ -185,10 +185,7 @@ void RenderingServerDefault::request_frame_drawn_callback(const Callable &p_call
 void RenderingServerDefault::_draw(bool p_swap_buffers, double frame_step, double p_unscaled_step) {
 	static const uint64_t garden_draw_stall_usec = []() -> uint64_t {
 		String env = OS::get_singleton() ? OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS") : String();
-		if (env.is_empty()) {
-			return 0;
-		}
-		return 5000;
+		return env.to_float() > 0.0 ? 5000 : 0;
 	}();
 	RenderFrameTimes &times = RSG::frame_times;
 	static const bool split_enabled = OS::get_singleton()->get_environment("OPENCW_RCPU_SPLIT") == "1";

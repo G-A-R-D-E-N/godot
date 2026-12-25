@@ -862,7 +862,7 @@ void TextureStreaming::_feedback_buffer_process(uint64_t p_ticks_msec) {
 	}
 
 	// Phase 3: Apply fitted mip levels and queue reloads on the I/O thread.
-	static const bool report = OS::get_singleton()->has_environment("GARDEN_FRAME_STALL_MS");
+	static const bool report = OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS").to_float() > 0.0;
 	uint64_t memory = 0;
 	const bool free_memory_first = budget_bytes > 0 && texture_streaming_total_memory.load(std::memory_order_relaxed) > budget_bytes + budget_bytes / 10;
 	uint32_t waiting_count = 0;

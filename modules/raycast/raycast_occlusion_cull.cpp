@@ -412,7 +412,7 @@ void RaycastOcclusionCull::Scenario::free() {
 
 uint64_t RaycastOcclusionCull::_stall_ticks() {
 	static const bool enabled = []() -> bool {
-		return OS::get_singleton() && !OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS").is_empty();
+		return OS::get_singleton() && OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS").to_float() > 0.0;
 	}();
 	return unlikely(enabled) ? OS::get_singleton()->get_ticks_usec() : 0;
 }

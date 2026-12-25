@@ -80,7 +80,7 @@ protected:
 		if (waiting == nullptr) {
 			return;
 		}
-		static const bool logs = !OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS").is_empty();
+		static const bool logs = OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS").to_float() > 0.0;
 		const uint64_t start = logs ? OS::get_singleton()->get_ticks_usec() : 0;
 		_create(*waiting);
 		memdelete(waiting);

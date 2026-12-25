@@ -87,7 +87,7 @@ inline bool has_round_directional_zones(bool p_supported, bool p_orthogonal, uin
 }
 
 inline void note_kept_shadow_casters(uint64_t p_casters, uint32_t p_whole_zones) {
-	static const bool enabled = OS::get_singleton() && !OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS").is_empty();
+	static const bool enabled = OS::get_singleton() && OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS").to_float() > 0.0;
 	if (likely(!enabled)) {
 		return;
 	}
@@ -1467,7 +1467,7 @@ struct DirectionalShadowLightCacheSession {
 	}
 
 	static bool log_whole_redraws() {
-		static const bool enabled = OS::get_singleton() && !OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS").is_empty();
+		static const bool enabled = OS::get_singleton() && OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS").to_float() > 0.0;
 		return enabled;
 	}
 
