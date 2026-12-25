@@ -1396,7 +1396,7 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 			// LOD
 			if (need_lod && mesh_storage->mesh_surface_has_lod(surf->surface)) {
 				if (lod_distance < 0.0f) {
-					lod_distance = p_render_data->scene_data->cam_orthogonal || p_render_data->scene_data->lod_ignores_distance ? 1.0f : inst->transformed_aabb.distance_to(p_render_data->scene_data->main_cam_transform.origin);
+					lod_distance = p_render_data->scene_data->cam_orthogonal ? 1.0f : inst->transformed_aabb.distance_to(p_render_data->scene_data->main_cam_transform.origin);
 				}
 				uint32_t indices = 0;
 				surf->sort.lod_index = mesh_storage->mesh_surface_get_lod(surf->surface, inst->lod_model_scale * inst->lod_bias, lod_distance * p_render_data->scene_data->lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, indices);
@@ -4722,12 +4722,6 @@ void RenderForwardClustered::_render_shadow_append(RID p_framebuffer, const Page
 		scene_data.screen_mesh_lod_threshold = 0.0;
 	} else {
 		scene_data.screen_mesh_lod_threshold = p_screen_mesh_lod_threshold;
-		const float kept_detail_texels = GLOBAL_GET_CACHED(float, "rendering/lights_and_shadows/directional_shadow/kept_detail_texels");
-		if (kept_detail_texels > 0.0f && p_screen_mesh_lod_threshold > 0.0f && p_shadow_fade == SHADOW_FADE_FULL && scene_state.shadow_cache_override.override_fb.is_valid()) {
-			scene_data.lod_ignores_distance = true;
-			scene_data.lod_distance_multiplier = Math::abs(p_projection.get_lod_multiplier());
-			scene_data.screen_mesh_lod_threshold = kept_detail_texels / float(MAX(viewport_size.width, 1));
-		}
 	}
 
 	PassMode pass_mode = p_use_dp ? PASS_MODE_SHADOW_DP : PASS_MODE_SHADOW;
