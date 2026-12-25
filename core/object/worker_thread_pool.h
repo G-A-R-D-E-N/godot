@@ -315,6 +315,7 @@ public:
 	Error wait_for_task_completion(TaskID p_task_id, bool p_progress_main_thread = false);
 	Error wait_for_task_completion_bind(TaskID p_task_id);
 	Error wait_for_task_completion_or_run_inline(TaskID p_task_id);
+	uint32_t run_finished_queued_tasks(void (*p_func)(void *), bool (*p_is_finished)(void *));
 
 	void yield();
 	void notify_yield_over(TaskID p_task_id);

@@ -2757,6 +2757,9 @@
 			Which of the two nodes bound by a joint should represent the world when one of the two is omitted, as either [member Joint3D.node_a] or [member Joint3D.node_b]. This can be thought of as having the omitted node be a [StaticBody3D] at the joint's position. Joint limits are more easily expressed when [member Joint3D.node_a] represents the world.
 			[b]Note:[/b] In Godot Physics, only [member Joint3D.node_b] can represent the world.
 		</member>
+		<member name="physics/jolt_physics_3d/limits/free_finished_jobs_when_full" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], a physics step that has no room for another job clears away its own jobs that are already done but still queued behind other tasks of the worker threads. If [code]false[/code], it waits until the worker threads get to them, which can take as long as the tasks they are busy with, such as shader pipelines that are compiled for the first time.
+		</member>
 		<member name="physics/jolt_physics_3d/limits/max_angular_velocity" type="float" setter="" getter="" default="47.12389">
 			The maximum angular velocity that a [RigidBody3D] can reach, in radians per second.
 			This is mainly used as a fail-safe, to prevent the simulation from exploding, as fast-moving objects colliding with complex physics structures can otherwise cause them to go out of control. Fast-moving objects can also cause a lot of stress on the collision detection system, which can slow down the simulation considerably.

@@ -506,6 +506,48 @@ TEST_CASE("[WorkerThreadPool] Shader jobs with the same code do not run at the s
 	pool.finish();
 }
 
+static bool static_is_flag_set(void *p_arg) {
+	return static_cast<SafeFlag *>(p_arg)->is_set();
+}
+
+static void static_clear_flag_task(void *p_arg) {
+	static_cast<SafeFlag *>(p_arg)->clear();
+}
+
+TEST_CASE("[WorkerThreadPool] run_finished_queued_tasks only takes queued tasks of one function whose work is done") {
+	low_priority_started.clear();
+	low_priority_release.clear();
+	SafeFlag done;
+	SafeFlag not_done;
+	SafeFlag other;
+	done.set();
+
+	WorkerThreadPool pool(false);
+	pool.init(1, 0.5);
+
+	WorkerThreadPool::TaskID blocker = pool.add_native_task(static_low_priority_blocker, nullptr, true);
+	CHECK(wait_for_flag(low_priority_started, 5000000));
+
+	WorkerThreadPool::TaskID done_task = pool.add_native_task(static_clear_flag_task, &done, true);
+	WorkerThreadPool::TaskID not_done_task = pool.add_native_task(static_clear_flag_task, &not_done, true);
+	WorkerThreadPool::TaskID other_task = pool.add_native_task(static_set_flag_task, &other, true);
+
+	CHECK(pool.run_finished_queued_tasks(static_clear_flag_task, static_is_flag_set) == 1);
+	CHECK_FALSE(done.is_set());
+	CHECK(pool.is_task_completed(done_task));
+	CHECK_FALSE(pool.is_task_completed(not_done_task));
+	CHECK_FALSE(pool.is_task_completed(other_task));
+	CHECK(pool.run_finished_queued_tasks(static_clear_flag_task, static_is_flag_set) == 0);
+
+	low_priority_release.set();
+	pool.wait_for_task_completion(blocker);
+	pool.wait_for_task_completion(done_task);
+	pool.wait_for_task_completion(not_done_task);
+	pool.wait_for_task_completion(other_task);
+	CHECK(other.is_set());
+	pool.finish();
+}
+
 static WorkerThreadPool *nested_yield_pool = nullptr;
 static SafeFlag outer_yielding;
 static SafeFlag outer_finished;
