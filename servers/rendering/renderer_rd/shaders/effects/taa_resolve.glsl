@@ -30,6 +30,32 @@
 
 #VERSION_DEFINES
 
+#ifdef MODE_STORE_PICTURE_AND_HISTORY
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(rgba16f, set = 0, binding = 0) uniform restrict readonly image2D resolved_buffer;
+layout(rgba16f, set = 0, binding = 1) uniform restrict writeonly image2D picture_buffer;
+layout(rgba16f, set = 0, binding = 2) uniform restrict writeonly image2D history_buffer;
+
+layout(push_constant, std430) uniform Params {
+	vec2 resolution;
+	vec2 unused[3];
+}
+params;
+
+void main() {
+	ivec2 pos = ivec2(gl_GlobalInvocationID.xy);
+	if (any(greaterThanEqual(vec2(pos), params.resolution))) {
+		return;
+	}
+	vec4 resolved = imageLoad(resolved_buffer, pos);
+	imageStore(picture_buffer, pos, vec4(resolved.rgb, 1.0));
+	imageStore(history_buffer, pos, resolved);
+}
+
+#else
+
 // Based on Spartan Engine's TAA implementation (without TAA upscale).
 // <https://github.com/PanosK92/SpartanEngine/blob/a8338d0609b85dc32f3732a5c27fb4463816a3b9/Data/shaders/temporal_antialiasing.hlsl>
 
@@ -542,3 +568,5 @@ void main() {
 	vec3 result = temporal_antialiasing(pos_group_top_left, pos_group, pos_screen, uv, inv_res, history_buffer);
 	imageStore(output_buffer, ivec2(gl_GlobalInvocationID.xy), vec4(result, params.spread_memory > 0.0 ? 1.0 / (1.0 + spread_out) : 1.0));
 }
+
+#endif
