@@ -449,11 +449,25 @@ struct DirectionalShadowLiveTiles {
 
 	uint64_t stale[CASCADES] = { ALL, ALL, ALL, ALL };
 	uint32_t copies[CASCADES] = { 0, 16, 32, 48 };
+	bool drawn[CASCADES] = {};
+	uint64_t last_turn[CASCADES] = {};
 
 	void mark_all() {
-		for (uint64_t &tiles : stale) {
-			tiles = ALL;
+		for (int i = 0; i < CASCADES; i++) {
+			stale[i] = ALL;
+			drawn[i] = false;
 		}
+	}
+
+	bool rests(int p_cascade, int p_first, uint64_t p_now_usec, uint64_t p_interval_usec) {
+		if (p_interval_usec == 0 || p_first < 1 || p_cascade < p_first || p_cascade >= CASCADES) {
+			return false;
+		}
+		const uint64_t shift = p_interval_usec * uint64_t(p_cascade - p_first) / uint64_t(CASCADES - p_first);
+		const uint64_t turn = (p_now_usec + shift) / p_interval_usec;
+		const bool same_turn = turn == last_turn[p_cascade];
+		last_turn[p_cascade] = turn;
+		return same_turn && drawn[p_cascade];
 	}
 
 	uint64_t take(int p_cascade) {
@@ -462,6 +476,7 @@ struct DirectionalShadowLiveTiles {
 			tiles = ALL;
 		}
 		stale[p_cascade] = 0;
+		drawn[p_cascade] = true;
 		return tiles;
 	}
 
