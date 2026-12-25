@@ -136,6 +136,12 @@ static bool _ss_effects_refresh_unified_hiz(Ref<RenderSceneBuffersRD> p_render_b
 	if (!ss_effects || !SSEffects::is_unified_hiz_enabled()) {
 		return false;
 	}
+	if (GLOBAL_GET_CACHED(bool, "rendering/occlusion_culling/unified_hiz_once_per_picture") && p_render_buffers->has_hiz_pyramid()) {
+		const DepthPyramidCacheEntry wanted = _make_unified_entry(p_render_buffers, p_render_buffers->get_texture_format(RB_SCOPE_UNIFIED_HIZ, RB_HIZ).mipmaps);
+		if (wanted.frame != UINT64_MAX && (s_first_look_hiz.matches(wanted) || s_unified_hiz_cache.matches(wanted))) {
+			return true;
+		}
+	}
 	return ss_effects->build_unified_hiz(p_render_buffers, true, true, p_render_buffers->gives_half_size_hiz() && GLOBAL_GET_CACHED(bool, "rendering/occlusion/visbuf_hiz_without_copy"));
 }
 

@@ -160,7 +160,8 @@ void RenderForwardClustered::_run_pass2_depth_prepass(const Pass2PrepassContext 
 	RD::get_singleton()->draw_command_end_label();
 
 	_resolve_depth_prepass_msaa(p_ctx, true);
-	if (p_ctx.using_unified_hiz) {
+	const bool built_once = GLOBAL_GET_CACHED(bool, "rendering/occlusion_culling/unified_hiz_once_per_picture") && p_ctx.rb->gives_half_size_hiz() && !p_ctx.rb->has_full_size_hiz();
+	if (p_ctx.using_unified_hiz && !built_once) {
 		ss_effects->build_unified_hiz(p_ctx.rb, true);
 	}
 }

@@ -4041,6 +4041,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF("rendering/occlusion_culling/prepare_on_workers", false);
 	GLOBAL_DEF("rendering/occlusion_culling/unified_hiz_for_indirect_draws", true);
 	GLOBAL_DEF("rendering/occlusion_culling/unified_hiz_half_size", false);
+	GLOBAL_DEF("rendering/occlusion_culling/unified_hiz_once_per_picture", false);
 	GLOBAL_DEF("rendering/limits/forward_renderer/merge_draws_across_depth", false);
 	GLOBAL_DEF("rendering/limits/forward_renderer/fewer_waits_around_lighting", false);
 	GLOBAL_DEF("rendering/limits/forward_renderer/lamp_code_only_in_reach", false);
