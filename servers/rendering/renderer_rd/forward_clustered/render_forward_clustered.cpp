@@ -2401,6 +2401,7 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 #endif
 
 	if (render_gi) {
+		RENDER_TIMESTAMP("Render GI");
 		gi.process_gi(rb, p_normal_roughness_slices, p_voxel_gi_buffer_slices, p_render_data->environment, p_render_data->scene_data->view_count, p_render_data->scene_data->view_projection, p_render_data->scene_data->view_eye_offset, p_render_data->scene_data->cam_transform, *p_render_data->voxel_gi_instances);
 	}
 
@@ -4435,6 +4436,7 @@ void RenderForwardClustered::_render_shadow_pass(RID p_light, RID p_shadow_atlas
 		if (finalize_cubemap) {
 			_render_shadow_process();
 			_render_shadow_end();
+			RENDER_TIMESTAMP("Copy Cube Shadow To Atlas");
 			//reblit
 			Rect2 atlas_rect_norm = atlas_rect;
 			atlas_rect_norm.position /= float(atlas_size);
@@ -4725,7 +4727,7 @@ void RenderForwardClustered::_render_shadow_process() {
 
 	RENDER_TIMESTAMP("Choose Shadow Clusters");
 	RendererRD::VisbufShadowView::classify_rounds();
-	RENDER_TIMESTAMP("Render Directional/SpotLight Shadows");
+	RENDER_TIMESTAMP("Set Up Shadow Passes");
 
 	//render shadows one after the other, so this can be done un-barriered and the driver can optimize (as well as allow us to run compute at the same time)
 
@@ -4747,7 +4749,9 @@ void RenderForwardClustered::_draw_shadow_pass(SceneState::ShadowPass &r_shadow_
 		RenderListParameters render_list_parameters(render_list[RENDER_LIST_SECONDARY].elements.ptr() + r_shadow_pass.element_from, render_list[RENDER_LIST_SECONDARY].element_info.ptr() + r_shadow_pass.element_from, r_shadow_pass.element_count, r_shadow_pass.flip_cull, r_shadow_pass.pass_mode, 0, true, false, r_shadow_pass.rp_uniform_set, false, Vector2(), r_shadow_pass.lod_distance_multiplier, r_shadow_pass.screen_mesh_lod_threshold, 1, r_shadow_pass.element_from);
 		_render_list_with_draw_list(&render_list_parameters, r_shadow_pass.framebuffer, r_shadow_pass.clear_depth ? RD::DRAW_CLEAR_DEPTH : RD::DRAW_DEFAULT_ALL, Vector<Color>(), 0.0f, 0, r_shadow_pass.rect, r_shadow_pass.viewport);
 	}
-	RENDER_TIMESTAMP("Draw Shadow Clusters");
+	if (r_shadow_pass.visbuf_round >= 0) {
+		RENDER_TIMESTAMP("Draw Shadow Clusters");
+	}
 	RendererRD::VisbufShadowView::draw_round(r_shadow_pass.visbuf_round, r_shadow_pass.framebuffer, r_shadow_pass.rect, r_shadow_pass.viewport);
 }
 
@@ -4770,6 +4774,9 @@ void RenderForwardClustered::_render_shadow_end() {
 			add_shadow_copy_parts(shadow_pass, copy_parts);
 			copies = &shadow_pass;
 			continue;
+		}
+		if (shadow_pass.copy_from_tex.is_valid() && shadow_pass.copy_to_tex.is_valid()) {
+			RENDER_TIMESTAMP("Copy Kept Shadow");
 		}
 		copy_static_shadow_if_needed(shadow_pass, RD::get_singleton());
 		_draw_shadow_pass(shadow_pass);
