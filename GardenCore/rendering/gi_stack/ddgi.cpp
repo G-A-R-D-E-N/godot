@@ -32,6 +32,7 @@
 
 #include "GardenCore/rendering/garden_render_hooks.h"
 #include "GardenCore/rendering/gi_stack/ddgi_light_tracker.h"
+#include "GardenCore/rendering/gi_stack/gi_epochs.h"
 #include "GardenCore/rendering/gi_stack/ray_scene.h"
 
 #include "core/config/project_settings.h"
@@ -76,6 +77,9 @@ DDGI::Settings DDGI::get_project_settings() {
 	settings.view_bias = GLOBAL_GET_CACHED(float, "rendering/global_illumination/ddgi/view_bias");
 	settings.change_threshold = CLAMP(GLOBAL_GET_CACHED(float, "rendering/global_illumination/ddgi/change_threshold"), 0.05f, 1.0f);
 	settings.light_change_reset = GLOBAL_GET_CACHED(bool, "rendering/global_illumination/ddgi/light_change_reset");
+	settings.geometry_change_reset = GLOBAL_GET_CACHED(bool, "rendering/global_illumination/ddgi/geometry_change_reset");
+	settings.geometry_change_margin = CLAMP(GLOBAL_GET_CACHED(float, "rendering/global_illumination/ddgi/geometry_change_margin"), 0.0f, 8.0f);
+	settings.geometry_change_min_size = CLAMP(GLOBAL_GET_CACHED(float, "rendering/global_illumination/ddgi/geometry_change_min_size"), 0.0f, 16.0f);
 	settings.energy = MAX(GLOBAL_GET_CACHED(float, "rendering/global_illumination/ddgi/energy"), 0.0f);
 	settings.bounce_energy = CLAMP(GLOBAL_GET_CACHED(float, "rendering/global_illumination/ddgi/bounce_energy"), 0.0f, 1.0f);
 	settings.specular_lobe = GLOBAL_GET_CACHED(bool, "rendering/global_illumination/ddgi/specular_fill_lobe");
@@ -152,6 +156,7 @@ void DDGI::Volume::allocate(const Settings &p_settings) {
 	RD::get_singleton()->set_resource_name(dispatch_buffer, "DDGI Dispatch");
 	ubo = RD::get_singleton()->uniform_buffer_create(sizeof(UBO));
 	reset_ubo = RD::get_singleton()->uniform_buffer_create(sizeof(ResetUBO));
+	geometry_reset_ubo = RD::get_singleton()->uniform_buffer_create(sizeof(ResetUBO));
 	RD::get_singleton()->set_resource_name(ubo, "DDGI UBO");
 }
 
@@ -175,7 +180,7 @@ LocalVector<RD::Uniform> DDGI::Volume::gather_medium_uniforms() const {
 }
 
 void DDGI::Volume::free_data() {
-	RID *owned[] = { &irradiance, &distance, &probe_data, &mean, &moment, &rays, &probe_list_buffer, &schedule_groups_buffer, &dispatch_buffer, &ubo, &reset_ubo, &debug_texture, &light_query_buffer, &light_result_buffer };
+	RID *owned[] = { &irradiance, &distance, &probe_data, &mean, &moment, &rays, &probe_list_buffer, &schedule_groups_buffer, &dispatch_buffer, &ubo, &reset_ubo, &geometry_reset_ubo, &debug_texture, &light_query_buffer, &light_result_buffer };
 	for (RID *rid : owned) {
 		if (rid->is_valid()) {
 			RD::get_singleton()->free_rid(*rid);
@@ -359,6 +364,7 @@ void DDGI::update(const Ref<RenderSceneBuffersRD> &p_render_buffers, const Vecto
 		if (volume.is_valid()) {
 			p_render_buffers->set_custom_data(RB_SCOPE_DDGI, Ref<RenderBufferCustomDataRD>());
 		}
+		DDGILightTracker::geometry_begin(false);
 		return;
 	}
 
@@ -455,8 +461,6 @@ void DDGI::_reset_counts(const Ref<Volume> &p_volume, const Vector3 &p_camera_po
 	if (boxes.is_empty()) {
 		return;
 	}
-	UniformSetCacheRD *uniform_set_cache = UniformSetCacheRD::get_singleton();
-	ERR_FAIL_NULL(uniform_set_cache);
 	ResetUBO reset = {};
 	reset.count = MIN(uint32_t(boxes.size()), RESET_BOXES);
 	for (uint32_t i = 0; i < reset.count; i++) {
@@ -479,6 +483,12 @@ void DDGI::_reset_counts(const Ref<Volume> &p_volume, const Vector3 &p_camera_po
 		stats.share_sum += total > 0 ? double(touched) / double(total) : 0.0;
 	}
 
+	_dispatch_reset(p_volume, p_volume->reset_ubo);
+}
+
+void DDGI::_dispatch_reset(const Ref<Volume> &p_volume, RID p_reset_ubo) {
+	UniformSetCacheRD *uniform_set_cache = UniformSetCacheRD::get_singleton();
+	ERR_FAIL_NULL(uniform_set_cache);
 	RID shader_rid = shader.version_get_shader(shader_version, MODE_RESET_COUNTS);
 	LocalVector<RD::Uniform> uniforms;
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, p_volume->ubo));
@@ -487,7 +497,7 @@ void DDGI::_reset_counts(const Ref<Volume> &p_volume, const Vector3 &p_camera_po
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 3, p_volume->irradiance));
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 4, p_volume->distance));
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 5, p_volume->probe_data));
-	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 8, p_volume->reset_ubo));
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 8, p_reset_ubo));
 
 	const Vector3i dims = p_volume->settings.dims;
 	RD::ComputeListID compute_list = RD::get_singleton()->compute_list_begin();
@@ -495,6 +505,68 @@ void DDGI::_reset_counts(const Ref<Volume> &p_volume, const Vector3 &p_camera_po
 	RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache_vec(shader_rid, 0, uniforms), 0);
 	RD::get_singleton()->compute_list_dispatch(compute_list, uint32_t(dims.x * dims.y), uint32_t(dims.z), p_volume->settings.level_count);
 	RD::get_singleton()->compute_list_end();
+}
+
+void DDGI::_reset_geometry(const Ref<Volume> &p_volume, const Vector3 &p_camera_position) {
+	const uint64_t frame = RSG::rasterizer->get_frame_number();
+	if (geometry_frame != frame) {
+		geometry_frame = frame;
+		geometry_boxes.clear();
+		geometry_overflow = DDGILightTracker::take_geometry(geometry_boxes);
+	}
+	if (geometry_boxes.is_empty() && !geometry_overflow) {
+		return;
+	}
+	const Settings &settings = p_volume->settings;
+	ResetUBO reset = {};
+	if (geometry_overflow) {
+		reset.count = 1;
+		reset.boxes[1][0] = 1e30f;
+		reset.boxes[1][1] = 1e30f;
+		reset.boxes[1][2] = 1e30f;
+	} else {
+		const real_t coarse = real_t(settings.spacing) * real_t(1 << (settings.level_count - 1));
+		const Vector3 half = Vector3(settings.dims) * 0.5 * coarse;
+		const Vector3 low = p_camera_position - half;
+		const Vector3 high = p_camera_position + half;
+		LocalVector<AABB> boxes;
+		for (const AABB &box : geometry_boxes) {
+			const Vector3 a = box.position.max(low);
+			const Vector3 b = (box.position + box.size).min(high);
+			if (a.x <= b.x && a.y <= b.y && a.z <= b.z) {
+				boxes.push_back(AABB(a, b - a));
+			}
+		}
+		if (boxes.is_empty()) {
+			return;
+		}
+		real_t distance = real_t(settings.spacing);
+		GIEpochs::merge_boxes(boxes, distance);
+		for (uint32_t pass = 0; boxes.size() > GEOMETRY_BOXES && pass < 24; pass++) {
+			distance *= 2.0;
+			GIEpochs::merge_boxes(boxes, distance);
+		}
+		if (boxes.size() > GEOMETRY_BOXES) {
+			for (uint32_t i = 1; i < boxes.size(); i++) {
+				boxes[0] = boxes[0].merge(boxes[i]);
+			}
+			boxes.resize(1);
+		}
+		reset.count = boxes.size();
+		for (uint32_t i = 0; i < reset.count; i++) {
+			const Vector3 relative = boxes[i].get_center() - p_camera_position;
+			const Vector3 extent = boxes[i].size * 0.5;
+			for (int k = 0; k < 3; k++) {
+				reset.boxes[i * 2][k] = float(relative[k]);
+				reset.boxes[i * 2 + 1][k] = float(extent[k]);
+			}
+		}
+	}
+	reset.pad[0] = 1u;
+	const float margin = settings.geometry_change_margin;
+	memcpy(&reset.pad[1], &margin, sizeof(float));
+	RD::get_singleton()->buffer_update(p_volume->geometry_reset_ubo, 0, sizeof(ResetUBO), &reset);
+	_dispatch_reset(p_volume, p_volume->geometry_reset_ubo);
 }
 
 void DDGI::_trace(TraceMode p_mode, const Ref<Volume> &p_volume, RID p_output, const TracePushConstant &p_push_constant, uint32_t p_x_groups, uint32_t p_y_groups, RID p_indirect_buffer, uint32_t p_indirect_offset, const LocalVector<RD::Uniform> *p_surfel_uniforms, RID p_sky_texture) {
@@ -795,8 +867,12 @@ bool DDGI::trace_reflect(const Ref<Volume> &p_volume, const ReflectInputs &p_inp
 	return true;
 }
 
-void DDGI::process(const Ref<Volume> &p_volume, RID p_environment, SkyRD::Sky *p_sky, RID p_camera_attributes, const Projection &p_projection, const Transform3D &p_camera_transform, const Size2i &p_screen_size) {
+void DDGI::process(const Ref<Volume> &p_volume, RID p_environment, SkyRD::Sky *p_sky, RID p_camera_attributes, const Projection &p_projection, const Transform3D &p_camera_transform, const Size2i &p_screen_size, uint64_t p_source) {
 	RayScene *ray_scene = RayScene::get_singleton();
+	DDGILightTracker::geometry_begin(ray_scene && p_volume->settings.geometry_change_reset, p_volume->settings.geometry_change_min_size);
+	if (p_volume->settings.geometry_change_reset && p_source != 0) {
+		DDGILightTracker::geometry_claim(p_source, RSG::rasterizer->get_frame_number());
+	}
 	if (!ray_scene || !ray_scene->is_ready() || !_trace_usable(ray_scene)) {
 		return;
 	}
@@ -817,6 +893,9 @@ void DDGI::process(const Ref<Volume> &p_volume, RID p_environment, SkyRD::Sky *p
 			print_line(vformat("DDGI_RESET frame %d fired %d dispatched %d pending %d dispatches %d touched %d share_total %.5f share_per_dispatch %.5f", int64_t(p_volume->frame), int64_t(stats.fired), int64_t(stats.dispatched), int64_t(DDGILightTracker::pending_count()), int64_t(stats.dispatches), int64_t(stats.touched), double(stats.touched) / total, per_dispatch));
 			stats = DDGILightTracker::Stats();
 		}
+	}
+	if (p_volume->settings.geometry_change_reset) {
+		_reset_geometry(p_volume, p_camera_transform.origin);
 	}
 	RENDER_TIMESTAMP("DDGI Schedule");
 	_dispatch(MODE_SCHEDULE_COUNT, p_volume, probe_groups);

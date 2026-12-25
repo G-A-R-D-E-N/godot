@@ -4052,6 +4052,9 @@ void RenderingServer::init() {
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/global_illumination/ddgi/change_threshold", PROPERTY_HINT_RANGE, "0.05,1.0,0.01"), 0.25);
 	GLOBAL_DEF("rendering/global_illumination/ddgi/light_change_reset", true);
 	GLOBAL_DEF("rendering/global_illumination/ddgi/light_change_reset_log", false);
+	GLOBAL_DEF("rendering/global_illumination/ddgi/geometry_change_reset", true);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/global_illumination/ddgi/geometry_change_margin", PROPERTY_HINT_RANGE, "0.0,8.0,0.1"), 2.0);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/global_illumination/ddgi/geometry_change_min_size", PROPERTY_HINT_RANGE, "0.0,16.0,0.1,suffix:m"), 1.0);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/global_illumination/ddgi/energy", PROPERTY_HINT_RANGE, "0.0,16.0,0.01"), 1.0);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/global_illumination/ddgi/bounce_energy", PROPERTY_HINT_RANGE, "0.0,1.0,0.01"), 1.0);
 	GLOBAL_DEF("rendering/global_illumination/ddgi/specular_fill_lobe", true);

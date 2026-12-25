@@ -3911,7 +3911,7 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 	}
 
 	if (cull.ray_scene_region.has_volume()) {
-		scene_render->ray_scene_update(scene_cull_result.ray_scene_geometry_instances, scene_cull_result.ray_scene_lights, directional_lights, camera_attributes, p_camera_data->main_transform.origin);
+		scene_render->ray_scene_update(scene_cull_result.ray_scene_geometry_instances, scene_cull_result.ray_scene_lights, directional_lights, camera_attributes, p_camera_data->main_transform.origin, p_render_buffers.is_valid() ? uint64_t(p_render_buffers->get_instance_id()) : 0);
 	}
 
 	RENDER_TIMESTAMP("Render 3D Scene");

@@ -154,7 +154,7 @@ bool RayScene::shell_material_range(RID p_instance, uint32_t &r_offset, uint32_t
 	return true;
 }
 
-void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, const PagedArray<RID> &p_lights, const Vector<RID> &p_directional_lights, RID p_camera_attributes, const Vector3 &p_camera_position) {
+void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, const PagedArray<RID> &p_lights, const Vector<RID> &p_directional_lights, RID p_camera_attributes, const Vector3 &p_camera_position, uint64_t p_source) {
 	MutexLock lock(mesh_mutex);
 	feed_log_mode = CLAMP(int(GLOBAL_GET_CACHED(int, "rendering/global_illumination/ray_scene/debug_dirty_feed")), 0, 2);
 	if (feed_log_mode != 0) {
@@ -268,6 +268,7 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 	if (feed_on || feed_was_on) {
 		_feed_begin();
 	}
+	_geometry_begin(p_source);
 	alpha_counts = AlphaCounts();
 	alpha_store.configure(uint32_t(GLOBAL_GET_CACHED(int, "rendering/global_illumination/ray_scene/max_alpha_layers")), uint32_t(GLOBAL_GET_CACHED(int, "rendering/global_illumination/ray_scene/alpha_layer_size")), uint64_t(GLOBAL_GET_CACHED(int, "rendering/global_illumination/ray_scene/alpha_fill_texels_per_frame")));
 	const uint64_t current_frame = RSG::rasterizer->get_frame_number();
@@ -433,6 +434,9 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 		primitive.index = instances.size();
 		if (feed_on) {
 			_feed_observe(geometry, geometry->transform, mesh_rid, *mesh, hw_instance_usable, feed_state);
+		}
+		if (geometry_on) {
+			_geometry_observe(geometry, geometry->transform, mesh_rid, *mesh, hw_instance_usable, feed_state, !skeletal);
 		}
 		primitives.push_back(primitive);
 		if (collect_instance_names) {
@@ -677,6 +681,7 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 	if (feed_on) {
 		_feed_end();
 	}
+	_geometry_end();
 	GIEpochs::get_singleton()->sync_ray_scene(feed_was_on ? feed_serial : 0);
 	if (feed_was_on) {
 		GIEpochs::get_singleton()->publish_dirty_frame(feed.boxes, feed.overflow, real_t(GLOBAL_GET_CACHED(float, "rendering/global_illumination/ray_scene/dirty_merge_distance")));
