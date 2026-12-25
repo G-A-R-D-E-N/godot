@@ -598,6 +598,16 @@ AutoExposureHdrScan auto_exposure_scan_hdr(RID p_texture, RD::DataFormat p_forma
 }
 } // namespace
 
+static bool _camera_hardly_moved(const RenderSceneDataRD *p_scene_data) {
+	const real_t MOST_SHIFT = 0.002;
+	const real_t NEAREST_LIGHT = 5.0;
+	const Transform3D &now = p_scene_data->cam_transform;
+	const Transform3D &before = p_scene_data->prev_cam_transform;
+	const real_t turn = MAX(now.basis.get_column(2).distance_to(before.basis.get_column(2)), now.basis.get_column(1).distance_to(before.basis.get_column(1)));
+	const real_t shift = (turn + now.origin.distance_to(before.origin) / NEAREST_LIGHT) * p_scene_data->cam_projection.columns[1][1] * 0.5;
+	return shift < MOST_SHIFT;
+}
+
 void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const RenderDataRD *p_render_data, bool p_use_msaa) {
 	RendererRD::TextureStorage *texture_storage = RendererRD::TextureStorage::get_singleton();
 
@@ -862,7 +872,7 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 				float(GLOBAL_GET_CACHED(int, "rendering/environment/glow/keep_light_color")),
 				float(max_glow_index),
 			};
-			const bool can_skip = !set_immediate && !rb->get_history_reset() && !rb->get_history_cut() && (frame & 1) == 0 && time_step * glow_skip_fps < Engine::get_singleton()->get_effective_time_scale();
+			const bool can_skip = !set_immediate && _camera_hardly_moved(p_render_data->scene_data) && !rb->get_history_reset() && !rb->get_history_cut() && (frame & 1) == 0 && time_step * glow_skip_fps < Engine::get_singleton()->get_effective_time_scale();
 			draws_glow = rb->start_glow(can_skip, rb->get_texture(RB_SCOPE_BUFFERS, RB_TEX_BLUR_1), hash_murmur3_buffer(glow_settings, sizeof(glow_settings)), frame);
 		}
 		if (!draws_glow) {
@@ -968,7 +978,7 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 			local_exposure_quality.compute_wide = local_exposure_method != 0u || local_exposure_wide_blend > 0.0f;
 
 			const int local_exposure_skip_fps = GLOBAL_GET_CACHED(int, "rendering/environment/local_exposure/update_every_second_picture_above_fps");
-			const bool can_skip_local_exposure = local_exposure_skip_fps > 0 && !rb->get_history_reset() && !rb->get_history_cut() && (local_exposure_quality.frame & 1) == 1 && time_step * local_exposure_skip_fps < Engine::get_singleton()->get_effective_time_scale();
+			const bool can_skip_local_exposure = local_exposure_skip_fps > 0 && _camera_hardly_moved(p_render_data->scene_data) && !rb->get_history_reset() && !rb->get_history_cut() && (local_exposure_quality.frame & 1) == 1 && time_step * local_exposure_skip_fps < Engine::get_singleton()->get_effective_time_scale();
 			uint32_t local_exposure_hash = hash_murmur3_one_float(local_exposure_quality.spatial_sigma);
 			local_exposure_hash = hash_murmur3_one_float(local_exposure_quality.range_sigma, local_exposure_hash);
 			local_exposure_hash = hash_murmur3_one_float(local_exposure_seconds, local_exposure_hash);
