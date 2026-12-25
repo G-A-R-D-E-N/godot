@@ -513,6 +513,8 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 		} break;
 	}
 	const bool pipeline_motion_vectors = (base_color_pass_flags & SceneShaderForwardClustered::PIPELINE_COLOR_PASS_FLAG_MOTION_VECTORS) != 0;
+	const uint64_t frame_number = RSG::rasterizer->get_frame_number();
+	const bool skips_left_out = !shadow_pass && p_pass_mode != PASS_MODE_COLOR && p_params->leave_out_unready && _was_left_out(last_color_left_out_frame.get(), frame_number);
 
 	for (uint32_t i = p_from_element; i < p_to_element; i++) {
 		if (read_ahead) {
@@ -539,6 +541,11 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 		}
 
 		if (surf->owner->instance_count == 0) {
+			continue;
+		}
+
+		if (unlikely(skips_left_out && _was_left_out(surf->color_left_out_frame, frame_number))) {
+			i += element_info.repeat - 1;
 			continue;
 		}
 
@@ -693,6 +700,13 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 						should_request_redraw = true;
 						if (covered_by_loading_screen) {
 							left_out_frame.set(RSG::rasterizer->get_frame_number());
+						}
+						if constexpr (p_pass_mode == PASS_MODE_COLOR && (p_color_pass_flags & COLOR_PASS_FLAG_TRANSPARENT) == 0) {
+							const uint32_t group_end = MIN(i + element_info.repeat, p_to_element);
+							for (uint32_t j = i; j < group_end; j++) {
+								p_params->elements[j]->color_left_out_frame = frame_number;
+							}
+							last_color_left_out_frame.set(frame_number);
 						}
 					}
 					pipeline_key.ubershader++;

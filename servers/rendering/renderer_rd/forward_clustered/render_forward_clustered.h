@@ -868,6 +868,7 @@ private:
 		uint8_t surface_format_hash = 0;
 		uint32_t color_pass_inclusion_mask = 0;
 		uint32_t sorted_position = UINT32_MAX;
+		uint64_t color_left_out_frame = 0;
 
 		struct FastVertexCache {
 			const void *surface = nullptr;
@@ -1433,6 +1434,8 @@ protected:
 
 	void _note_normal_draw(const GeometryInstanceForwardClustered *p_inst, const GeometryInstanceSurfaceDataCache *p_surf, bool p_instance_fits, bool p_flags_fit);
 	static bool _is_left_out(const GeometryInstanceSurfaceDataCache *p_surf, const Vector<String> &p_kinds);
+	SafeNumeric<uint64_t> last_color_left_out_frame;
+	static constexpr bool _was_left_out(uint64_t p_left_out_frame, uint64_t p_frame) { return p_left_out_frame > 0 && p_left_out_frame + 1 >= p_frame; }
 	void _print_normal_draw_notes();
 	bool _try_submit_visbuf_surface(GeometryInstanceForwardClustered *p_inst, GeometryInstanceSurfaceDataCache *p_surf, float p_fade_alpha, RendererRD::MeshStorage *p_mesh_storage, uint64_t p_visbuf_epoch);
 	bool _try_submit_visbuf_shadow(GeometryInstanceForwardClustered *p_inst, GeometryInstanceSurfaceDataCache *p_surf, const RendererRD::MeshStorage *p_mesh_storage);
