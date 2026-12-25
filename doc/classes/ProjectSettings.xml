@@ -4011,6 +4011,10 @@
 		<member name="rendering/limits/forward_renderer/precompile_color_without_motion_vectors" type="bool" setter="" getter="" default="true">
 			If [code]true[/code], opaque surfaces always compile a color pipeline without motion vectors in advance. If [code]false[/code], it is only compiled once a view without motion vectors has been rendered.
 		</member>
+		<member name="rendering/limits/forward_renderer/precompile_dual_paraboloid_for_cube_shadows" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the dual paraboloid shadow pipelines are compiled in advance as soon as an [OmniLight3D] uses [constant OmniLight3D.SHADOW_CUBE], even if its shadow is turned off. While the shadow of the static objects around such a light is cached, everything that can move or change (moved objects, skinned meshes, particles and animated materials) is drawn into it with these pipelines. If [code]false[/code], they are only compiled in advance once an [OmniLight3D] uses [constant OmniLight3D.SHADOW_DUAL_PARABOLOID]. Without such a light, the project can stutter the first time something like this casts a shadow from a light with [constant OmniLight3D.SHADOW_CUBE].
+			[b]Note:[/b] Only used by the Forward+ renderer. Works best together with [member rendering/limits/forward_renderer/add_objects_when_pipelines_ready]. An [AreaLight3D] does not turn this on by itself.
+		</member>
 		<member name="rendering/limits/forward_renderer/prepare_lists_on_worker" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], worker threads look up the pipelines, buffers and uniform sets of the opaque and depth lists before the rendering thread needs them. The picture is the same in both cases.
 			[b]Note:[/b] Only used by the Forward+ renderer.
