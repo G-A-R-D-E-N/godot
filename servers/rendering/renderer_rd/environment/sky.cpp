@@ -51,6 +51,9 @@ using namespace RendererRD;
 
 #define RB_SCOPE_SKY SNAME("sky_buffers")
 #define RB_HALF_TEXTURE SNAME("half_texture")
+#define RB_HALF_DEPTH SNAME("half_depth")
+#define RB_HALF_HISTORY SNAME("half_history")
+#define RB_HALF_TILE SNAME("half_tile")
 #define RB_QUARTER_TEXTURE SNAME("quarter_texture")
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -1023,6 +1026,24 @@ void sky() {
 
 		material_storage->material_set_shader(sky_scene_state.fog_material, sky_scene_state.fog_shader);
 	}
+
+	{
+		Vector<String> hd_modes;
+		hd_modes.push_back("");
+		sky_half_depth.shader.initialize(hd_modes);
+		sky_half_depth.shader_version = sky_half_depth.shader.version_create();
+		RID hd_shader_rd = sky_half_depth.shader.version_get_shader(sky_half_depth.shader_version, 0);
+		RD::PipelineDepthStencilState ds;
+		ds.enable_depth_test = true;
+		ds.enable_depth_write = true;
+		ds.depth_compare_operator = RD::COMPARE_OP_ALWAYS;
+		sky_half_depth.pipeline.setup(hd_shader_rd, RD::RENDER_PRIMITIVE_TRIANGLES, RD::PipelineRasterizationState(), RD::PipelineMultisampleState(), ds, RD::PipelineColorBlendState::create_disabled(0), 0);
+
+		sky_half_resolve.shader.initialize(hd_modes);
+		sky_half_resolve.shader_version = sky_half_resolve.shader.version_create();
+		RID hr_shader_rd = sky_half_resolve.shader.version_get_shader(sky_half_resolve.shader_version, 0);
+		sky_half_resolve.pipeline.setup(hr_shader_rd, RD::RENDER_PRIMITIVE_TRIANGLES, RD::PipelineRasterizationState(), RD::PipelineMultisampleState(), RD::PipelineDepthStencilState(), RD::PipelineColorBlendState::create_disabled(1), 0);
+	}
 }
 
 RID SkyRD::SkySceneState::get_fog_only_texture_uniform_set(RID p_default_shader_rd, bool p_is_multiview) {
@@ -1071,6 +1092,14 @@ SkyRD::~SkyRD() {
 	sky_sh.tile_pipeline.free();
 	sky_sh.reduce_pipeline.free();
 	sky_sh.shader.version_free(sky_sh.shader_version);
+	sky_half_depth.pipeline.clear();
+	if (sky_half_depth.shader_version.is_valid()) {
+		sky_half_depth.shader.version_free(sky_half_depth.shader_version);
+	}
+	sky_half_resolve.pipeline.clear();
+	if (sky_half_resolve.shader_version.is_valid()) {
+		sky_half_resolve.shader.version_free(sky_half_resolve.shader_version);
+	}
 	if (sky_sh.partial_buffer.is_valid()) {
 		RD::get_singleton()->free_rid(sky_sh.partial_buffer);
 	}
@@ -1374,8 +1403,9 @@ void SkyRD::setup_sky(const RenderDataRD *p_render_data, const Size2i p_screen_s
 	sky_scene_state.view_count = p_render_data->scene_data->view_count;
 	sky_scene_state.cam_transform = p_render_data->scene_data->cam_transform;
 
-	Projection correction;
-	correction.set_depth_correction(p_render_data->scene_data->flip_y, true);
+	Projection correction_unjittered;
+	correction_unjittered.set_depth_correction(p_render_data->scene_data->flip_y, true);
+	Projection correction = correction_unjittered;
 	correction.add_jitter_offset(p_render_data->scene_data->taa_jitter);
 
 	Projection projection = p_render_data->scene_data->cam_projection;
@@ -1392,6 +1422,7 @@ void SkyRD::setup_sky(const RenderDataRD *p_render_data, const Size2i p_screen_s
 	}
 
 	sky_scene_state.cam_projection = correction * projection;
+	sky_scene_state.cam_projection_unjittered = correction_unjittered * projection;
 
 	// Our info in our UBO is only used if we're rendering stereo.
 	for (uint32_t i = 0; i < p_render_data->scene_data->view_count; i++) {
@@ -1599,7 +1630,7 @@ void SkyRD::update_radiance_buffers(Ref<RenderSceneBuffersRD> p_render_buffers, 
 	}
 }
 
-void SkyRD::update_res_buffers(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_env, double p_time, float p_luminance_multiplier, float p_brightness_multiplier) {
+void SkyRD::update_res_buffers(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_env, double p_time, float p_luminance_multiplier, float p_brightness_multiplier, bool p_depth_current) {
 	ERR_FAIL_COND(p_render_buffers.is_null());
 	ERR_FAIL_COND(p_env.is_null());
 
@@ -1649,17 +1680,139 @@ void SkyRD::update_res_buffers(Ref<RenderSceneBuffersRD> p_render_buffers, RID p
 	if (shader_data->uses_half_res) {
 		PipelineCacheRD *pipeline = &shader_data->pipelines[is_multiview ? SKY_VERSION_HALF_RES_MULTIVIEW : SKY_VERSION_HALF_RES];
 
-		// Grab texture and framebuffer from cache, create if needed...
-		uint32_t usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_COLOR_ATTACHMENT_BIT;
+		const bool signed_float_format = (texture_format == RD::DATA_FORMAT_R16G16B16A16_SFLOAT || texture_format == RD::DATA_FORMAT_R32G32B32A32_SFLOAT);
+		uint32_t usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_COLOR_ATTACHMENT_BIT | RD::TEXTURE_USAGE_CAN_COPY_FROM_BIT;
 		Size2i half_size = sky->screen_size / 2;
 		RID texture = p_render_buffers->create_texture(RB_SCOPE_SKY, RB_HALF_TEXTURE, texture_format, usage_bits, RD::TEXTURE_SAMPLES_1, half_size);
-		RID framebuffer = FramebufferCacheRD::get_singleton()->get_cache_multiview(sky_scene_state.view_count, texture);
-
 		RID texture_uniform_set = sky->get_textures(SKY_TEXTURE_SET_HALF_RES, sky_shader.get_default_shader_rd(is_multiview), is_multiview, p_render_buffers);
 
-		RD::DrawListID draw_list = RD::get_singleton()->draw_list_begin(framebuffer, RD::DRAW_IGNORE_COLOR_ALL);
-		_render_sky(draw_list, p_time, framebuffer, pipeline, material_data->uniform_set, texture_uniform_set, projection, sky_transform, sky_scene_state.cam_transform.origin, p_luminance_multiplier, p_brightness_multiplier, sky->uv_border_size);
-		RD::get_singleton()->draw_list_end();
+		if (p_depth_current && signed_float_format && !is_multiview && p_render_buffers->has_depth_texture() && p_render_buffers->get_msaa_3d() == RSE::VIEWPORT_MSAA_DISABLED && half_size.x > 0 && half_size.y > 0) {
+			Size2i tile_size((half_size.x + 3) / 4, (half_size.y + 3) / 4);
+			RID tile_depth = p_render_buffers->create_texture(RB_SCOPE_SKY, RB_HALF_DEPTH, RD::DATA_FORMAT_D32_SFLOAT, RD::TEXTURE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | RD::TEXTURE_USAGE_SAMPLING_BIT, RD::TEXTURE_SAMPLES_1, tile_size);
+			RID tile_texture = p_render_buffers->create_texture(RB_SCOPE_SKY, RB_HALF_TILE, texture_format, RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_COLOR_ATTACHMENT_BIT, RD::TEXTURE_SAMPLES_1, tile_size);
+			RID history_texture = p_render_buffers->create_texture(RB_SCOPE_SKY, RB_HALF_HISTORY, texture_format, RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_CAN_COPY_TO_BIT, RD::TEXTURE_SAMPLES_1, half_size);
+
+			RID nearest = RendererRD::MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
+			RID linear = RendererRD::MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
+			RID src_depth = p_render_buffers->get_depth_texture(0);
+
+			RID depth_fb = FramebufferCacheRD::get_singleton()->get_cache(tile_depth);
+			RID hd_shader_rd = sky_half_depth.shader.version_get_shader(sky_half_depth.shader_version, 0);
+			RD::Uniform u_depth(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>({ nearest, src_depth }));
+			RID hd_set = UniformSetCacheRD::get_singleton()->get_cache(hd_shader_rd, 0, u_depth);
+			RD::FramebufferFormatID depth_fb_fmt = RD::get_singleton()->framebuffer_get_format(depth_fb);
+			RD::DrawListID hd_dl = RD::get_singleton()->draw_list_begin(depth_fb, RD::DRAW_IGNORE_ALL);
+			RD::get_singleton()->draw_list_bind_render_pipeline(hd_dl, sky_half_depth.pipeline.get_render_pipeline(RD::INVALID_ID, depth_fb_fmt));
+			RD::get_singleton()->draw_list_bind_uniform_set(hd_dl, hd_set, 0);
+			RD::get_singleton()->draw_list_draw(hd_dl, false, 1u, 3u);
+			RD::get_singleton()->draw_list_end();
+
+			Vector3 cur_dir0_dir;
+			Vector3 cur_dir0_color;
+			float cur_dir0_energy = 0.0f;
+			if (sky_scene_state.ubo.directional_light_count > 0 && sky_scene_state.directional_lights) {
+				const SkyDirectionalLightData &dl0 = sky_scene_state.directional_lights[0];
+				cur_dir0_dir = Vector3(dl0.direction[0], dl0.direction[1], dl0.direction[2]);
+				cur_dir0_color = Vector3(dl0.color[0], dl0.color[1], dl0.color[2]);
+				cur_dir0_energy = dl0.energy;
+			}
+			bool light_stable = (half_res_temporal.prev_dir_light_count == sky_scene_state.ubo.directional_light_count) &&
+					(cur_dir0_dir - half_res_temporal.prev_dir0_dir).length_squared() < 0.0004f &&
+					(cur_dir0_color - half_res_temporal.prev_dir0_color).length_squared() < 0.0025f &&
+					Math::abs(cur_dir0_energy - half_res_temporal.prev_dir0_energy) <= MAX(0.05f, 0.05f * Math::abs(half_res_temporal.prev_dir0_energy));
+			bool temporal_valid = history_texture.is_valid() &&
+					light_stable &&
+					half_res_temporal.prev_rb == p_render_buffers.ptr() &&
+					half_res_temporal.prev_env == p_env &&
+					half_res_temporal.prev_history == history_texture &&
+					half_res_temporal.prev_material_uniform_set == material_data->uniform_set &&
+					half_res_temporal.prev_size == half_size &&
+					Math::abs(p_time - half_res_temporal.prev_time) < 1.0 &&
+					half_res_temporal.prev_luminance_multiplier > 1e-6f &&
+					(sky_scene_state.cam_transform.origin - half_res_temporal.prev_origin).length_squared() < 100.0f;
+
+			static constexpr uint8_t bayer_xy[16][2] = {
+				{ 0, 0 }, { 2, 2 }, { 2, 0 }, { 0, 2 },
+				{ 1, 1 }, { 3, 3 }, { 3, 1 }, { 1, 3 },
+				{ 1, 0 }, { 3, 2 }, { 3, 0 }, { 1, 2 },
+				{ 0, 1 }, { 2, 3 }, { 2, 1 }, { 0, 3 }
+			};
+			uint32_t slot = half_res_temporal.frame_index & 15u;
+			uint32_t tx = bayer_xy[slot][0];
+			uint32_t ty = bayer_xy[slot][1];
+
+			Projection half_proj = sky_scene_state.cam_projection_unjittered;
+			Projection tile_proj = half_proj;
+			float sx = (4.0f * float(tile_size.x)) / float(half_size.x);
+			float sy = (4.0f * float(tile_size.y)) / float(half_size.y);
+			float bx = (2.0f * (float(tx) + 0.5f) - 4.0f) / float(half_size.x) + (sx - 1.0f);
+			float by = (2.0f * (float(ty) + 0.5f) - 4.0f) / float(half_size.y) + (sy - 1.0f);
+			tile_proj.columns[2][0] = (half_proj.columns[2][0] + bx) / sx;
+			tile_proj.columns[0][0] = half_proj.columns[0][0] / sx;
+			tile_proj.columns[2][1] = (half_proj.columns[2][1] + by) / sy;
+			tile_proj.columns[1][1] = half_proj.columns[1][1] / sy;
+
+			RID tile_fb = FramebufferCacheRD::get_singleton()->get_cache(tile_texture, tile_depth);
+			RD::DrawListID tile_dl = RD::get_singleton()->draw_list_begin(tile_fb, RD::DRAW_CLEAR_COLOR_0, Vector<Color>({ Color(0.0f, 0.0f, 0.0f, -1.0f) }));
+			_render_sky(tile_dl, p_time, tile_fb, pipeline, material_data->uniform_set, texture_uniform_set, tile_proj, sky_transform, sky_scene_state.cam_transform.origin, p_luminance_multiplier, p_brightness_multiplier, sky->uv_border_size);
+			RD::get_singleton()->draw_list_end();
+
+			SkyHalfResolvePushConstant rpc;
+			memset(&rpc, 0, sizeof(rpc));
+			Basis rel_rot = temporal_valid ? (half_res_temporal.prev_orientation.inverse() * sky_transform) : Basis();
+			store_transform_3x3(rel_rot, rpc.rel_rot);
+			rpc.cur_proj[0] = half_proj.columns[2][0];
+			rpc.cur_proj[1] = half_proj.columns[0][0];
+			rpc.cur_proj[2] = half_proj.columns[2][1];
+			rpc.cur_proj[3] = half_proj.columns[1][1];
+			rpc.prev_proj[0] = half_res_temporal.prev_projection.columns[2][0];
+			rpc.prev_proj[1] = half_res_temporal.prev_projection.columns[0][0];
+			rpc.prev_proj[2] = half_res_temporal.prev_projection.columns[2][1];
+			rpc.prev_proj[3] = half_res_temporal.prev_projection.columns[1][1];
+			rpc.inv_half_size[0] = 1.0f / float(half_size.x);
+			rpc.inv_half_size[1] = 1.0f / float(half_size.y);
+			rpc.inv_tile_size[0] = 1.0f / float(tile_size.x);
+			rpc.inv_tile_size[1] = 1.0f / float(tile_size.y);
+			rpc.flags = (temporal_valid ? 1u : 0u) | (tx << 1u) | (ty << 3u);
+			rpc.lum_ratio = temporal_valid ? (p_luminance_multiplier / half_res_temporal.prev_luminance_multiplier) : 1.0f;
+
+			RID resolve_fb = FramebufferCacheRD::get_singleton()->get_cache(texture);
+			RID hr_shader_rd = sky_half_resolve.shader.version_get_shader(sky_half_resolve.shader_version, 0);
+			RD::Uniform u_tile(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>({ linear, tile_texture }));
+			RD::Uniform u_hist(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 1, Vector<RID>({ linear, history_texture }));
+			RD::Uniform u_sdep(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 2, Vector<RID>({ nearest, src_depth }));
+			RD::Uniform u_tdep(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 3, Vector<RID>({ nearest, tile_depth }));
+			RID hr_set = UniformSetCacheRD::get_singleton()->get_cache(hr_shader_rd, 0, u_tile, u_hist, u_sdep, u_tdep);
+			RD::FramebufferFormatID res_fb_fmt = RD::get_singleton()->framebuffer_get_format(resolve_fb);
+			RD::DrawListID res_dl = RD::get_singleton()->draw_list_begin(resolve_fb, RD::DRAW_IGNORE_COLOR_ALL);
+			RD::get_singleton()->draw_list_bind_render_pipeline(res_dl, sky_half_resolve.pipeline.get_render_pipeline(RD::INVALID_ID, res_fb_fmt));
+			RD::get_singleton()->draw_list_bind_uniform_set(res_dl, hr_set, 0);
+			RD::get_singleton()->draw_list_set_push_constant(res_dl, &rpc, sizeof(rpc));
+			RD::get_singleton()->draw_list_draw(res_dl, false, 1u, 3u);
+			RD::get_singleton()->draw_list_end();
+
+			RD::get_singleton()->texture_copy(texture, history_texture, Vector3(), Vector3(), Vector3(half_size.x, half_size.y, 1), 0, 0, 0, 0);
+			half_res_temporal.prev_rb = p_render_buffers.ptr();
+			half_res_temporal.prev_env = p_env;
+			half_res_temporal.prev_history = history_texture;
+			half_res_temporal.prev_material_uniform_set = material_data->uniform_set;
+			half_res_temporal.prev_size = half_size;
+			half_res_temporal.prev_orientation = sky_transform;
+			half_res_temporal.prev_projection = half_proj;
+			half_res_temporal.prev_origin = sky_scene_state.cam_transform.origin;
+			half_res_temporal.prev_time = p_time;
+			half_res_temporal.prev_luminance_multiplier = p_luminance_multiplier;
+			half_res_temporal.prev_dir_light_count = sky_scene_state.ubo.directional_light_count;
+			half_res_temporal.prev_dir0_dir = cur_dir0_dir;
+			half_res_temporal.prev_dir0_color = cur_dir0_color;
+			half_res_temporal.prev_dir0_energy = cur_dir0_energy;
+			half_res_temporal.frame_index++;
+		} else {
+			RID framebuffer = FramebufferCacheRD::get_singleton()->get_cache_multiview(sky_scene_state.view_count, texture);
+			RD::DrawListID draw_list = RD::get_singleton()->draw_list_begin(framebuffer, RD::DRAW_IGNORE_COLOR_ALL);
+			_render_sky(draw_list, p_time, framebuffer, pipeline, material_data->uniform_set, texture_uniform_set, projection, sky_transform, sky_scene_state.cam_transform.origin, p_luminance_multiplier, p_brightness_multiplier, sky->uv_border_size);
+			RD::get_singleton()->draw_list_end();
+		}
 	}
 
 	RD::get_singleton()->draw_command_end_label(); // Setup Sky resolution buffers

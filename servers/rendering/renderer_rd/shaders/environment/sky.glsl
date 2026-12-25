@@ -271,6 +271,7 @@ void main() {
 	half_res_color = textureLod(sampler2DArray(half_res, SAMPLER_LINEAR_CLAMP), vec3(uv, ViewIndex), 0.0) * inv_luminance_multiplier;
 #else
 	half_res_color = textureLod(sampler2D(half_res, SAMPLER_LINEAR_CLAMP), uv, 0.0) * inv_luminance_multiplier;
+	half_res_color.a = clamp(half_res_color.a, 0.0, 1.0);
 #endif
 #endif
 
@@ -291,6 +292,7 @@ void main() {
 	frag_color.rgb = color;
 	frag_color.a = alpha;
 
+#if !defined(USE_HALF_RES_PASS) && !defined(USE_QUARTER_RES_PASS)
 	// Apply environment 'brightness' setting separately before fog to ensure consistent luminance.
 	frag_color.rgb = frag_color.rgb * params.brightness_multiplier;
 
@@ -328,6 +330,7 @@ void main() {
 	}
 
 #endif // DISABLE_FOG
+#endif
 
 	// For mobile renderer we're multiplying by 0.5 as we're using a UNORM buffer.
 	// For both mobile and clustered, we also bake in the exposure value for the environment and camera.
