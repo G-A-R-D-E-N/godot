@@ -1192,7 +1192,14 @@ Error RenderingDevice::_buffer_initialize(Buffer *p_buffer, Span<uint8_t> p_data
 Error RenderingDevice::_insert_staging_block(StagingBuffers &p_staging_buffers) {
 	StagingBufferBlock block;
 
-	block.driver_id = driver->buffer_create(p_staging_buffers.block_size, p_staging_buffers.usage_bits, RDD::MEMORY_ALLOCATION_TYPE_CPU, frames_drawn);
+	if (p_staging_buffers.card_size_left >= p_staging_buffers.block_size) {
+		block.driver_id = driver->buffer_create(p_staging_buffers.block_size, p_staging_buffers.usage_bits, RDD::MEMORY_ALLOCATION_TYPE_GPU_MAPPABLE, frames_drawn);
+		block.on_card = bool(block.driver_id);
+		p_staging_buffers.card_size_left -= block.on_card ? p_staging_buffers.block_size : p_staging_buffers.card_size_left;
+	}
+	if (!block.driver_id) {
+		block.driver_id = driver->buffer_create(p_staging_buffers.block_size, p_staging_buffers.usage_bits, RDD::MEMORY_ALLOCATION_TYPE_CPU, frames_drawn);
+	}
 	ERR_FAIL_COND_V(!block.driver_id, ERR_CANT_CREATE);
 #if DEV_ENABLED
 	driver->set_object_name(RDD::OBJECT_TYPE_BUFFER, block.driver_id, "Staging");
@@ -1209,6 +1216,21 @@ Error RenderingDevice::_insert_staging_block(StagingBuffers &p_staging_buffers) 
 
 	p_staging_buffers.blocks.insert(p_staging_buffers.current, block);
 	return OK;
+}
+
+int RenderingDevice::_get_next_staging_block(const StagingBuffers &p_staging_buffers) const {
+	int free_block = -1;
+	for (int i = 0; p_staging_buffers.prefers_card && i < p_staging_buffers.blocks.size(); i++) {
+		const StagingBufferBlock &block = p_staging_buffers.blocks[i];
+		if (block.frame_used + frames.size() > frames_drawn) {
+			continue;
+		}
+		if (block.on_card) {
+			return i;
+		}
+		free_block = free_block < 0 ? i : free_block;
+	}
+	return free_block >= 0 ? free_block : (p_staging_buffers.current + 1) % p_staging_buffers.blocks.size();
 }
 
 Error RenderingDevice::_staging_buffer_allocate(StagingBuffers &p_staging_buffers, uint32_t p_amount, uint32_t p_required_align, uint32_t &r_alloc_offset, uint32_t &r_alloc_size, StagingRequiredAction &r_required_action, bool p_can_segment) {
@@ -1248,7 +1270,7 @@ Error RenderingDevice::_staging_buffer_allocate(StagingBuffers &p_staging_buffer
 				// Can't fit it into this buffer.
 				// Will need to try next buffer.
 
-				p_staging_buffers.current = (p_staging_buffers.current + 1) % p_staging_buffers.blocks.size();
+				p_staging_buffers.current = _get_next_staging_block(p_staging_buffers);
 
 				// Before doing anything, though, let's check that we didn't manage to fill all blocks.
 				// Possible in a single frame.
@@ -9417,7 +9439,7 @@ void RenderingDevice::_begin_frame(bool p_presented, bool p_mid_frame) {
 
 	// Advance staging buffers if used.
 	if (upload_staging_buffers.used) {
-		upload_staging_buffers.current = (upload_staging_buffers.current + 1) % upload_staging_buffers.blocks.size();
+		upload_staging_buffers.current = _get_next_staging_block(upload_staging_buffers);
 		upload_staging_buffers.used = false;
 	}
 
@@ -10264,6 +10286,11 @@ Error RenderingDevice::initialize(RenderingContextDriver *p_context, DisplayServ
 	upload_staging_buffers.max_size = MAX(1u, upload_staging_buffers.max_size);
 	upload_staging_buffers.max_size *= 1024 * 1024;
 	upload_staging_buffers.max_size = MAX(upload_staging_buffers.max_size, upload_staging_buffers.block_size * 4);
+
+	if (driver->has_feature(SUPPORTS_GPU_MAPPABLE_BUFFER)) {
+		upload_staging_buffers.card_size_left = uint64_t(MAX(0, int(GLOBAL_GET("rendering/rendering_device/staging_buffer/card_memory_mb")))) * 1024 * 1024;
+		upload_staging_buffers.prefers_card = upload_staging_buffers.card_size_left > 0;
+	}
 
 	clear_zeros_from_bytes = uint64_t(MAX(0, int(GLOBAL_GET("rendering/rendering_device/staging_buffer/clear_zeros_from_kb")))) * 1024;
 	if (!driver->api_trait_get(RDD::API_TRAIT_BUFFER_CLEARS_WITH_COPY_ENGINE)) {
