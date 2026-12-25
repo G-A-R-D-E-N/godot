@@ -144,6 +144,18 @@ void TAA::_store(RID p_resolved, RID p_picture, RID p_history, Size2i p_size) {
 	RD::get_singleton()->compute_list_end();
 }
 
+bool TAA::_can_swap_motion(const Ref<RenderSceneBuffersRD> &p_render_buffers) {
+	return p_render_buffers->has_texture(RB_SCOPE_BUFFERS, RB_TEX_VELOCITY) && p_render_buffers->get_velocity_buffer(false) == p_render_buffers->get_texture(RB_SCOPE_BUFFERS, RB_TEX_VELOCITY);
+}
+
+void TAA::begin_frame(const Ref<RenderSceneBuffersRD> &p_render_buffers) {
+	History *kept = histories.getptr(p_render_buffers->get_instance_id());
+	if (kept != nullptr && kept->swaps_motion) {
+		kept->swaps_motion = false;
+		p_render_buffers->swap_textures(RB_SCOPE_BUFFERS, RB_TEX_VELOCITY, SNAME("taa"), SNAME("prev_velocity"));
+	}
+}
+
 RID TAA::rejected_history_texture(Ref<RenderSceneBuffersRD> p_render_buffers, uint32_t p_view) {
 	if (!p_render_buffers->has_texture(RB_SCOPE_REJECTED_HISTORY, RB_REJECTED)) {
 		p_render_buffers->create_texture(RB_SCOPE_REJECTED_HISTORY, RB_REJECTED, RD::DATA_FORMAT_R8G8B8A8_UNORM, RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_CAN_COPY_TO_BIT);
@@ -166,12 +178,21 @@ void TAA::process(Ref<RenderSceneBuffersRD> p_render_buffers, RD::DataFormat p_f
 	uint32_t view_count = p_render_buffers->get_view_count();
 	Size2i internal_size = p_render_buffers->get_internal_size();
 
+	const bool swaps_motion = GLOBAL_GET_CACHED(bool, "rendering/anti_aliasing/quality/taa_swap_motion") && _can_swap_motion(p_render_buffers);
+	if (swaps_motion && p_render_buffers->has_texture(SNAME("taa"), SNAME("prev_velocity")) && !(p_render_buffers->get_texture_format(SNAME("taa"), SNAME("prev_velocity")) == p_render_buffers->get_texture_format(RB_SCOPE_BUFFERS, RB_TEX_VELOCITY))) {
+		p_render_buffers->clear_context(SNAME("taa"));
+	}
+
 	bool just_allocated = false;
 	if (!p_render_buffers->has_texture(SNAME("taa"), SNAME("history"))) {
 		uint32_t usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT;
 
 		p_render_buffers->create_texture(SNAME("taa"), SNAME("history"), p_format, usage_bits);
-		p_render_buffers->create_texture(SNAME("taa"), SNAME("prev_velocity"), RenderSceneBuffersRD::get_velocity_format(), usage_bits);
+		if (swaps_motion) {
+			p_render_buffers->create_texture_from_format(SNAME("taa"), SNAME("prev_velocity"), p_render_buffers->get_texture_format(RB_SCOPE_BUFFERS, RB_TEX_VELOCITY));
+		} else {
+			p_render_buffers->create_texture(SNAME("taa"), SNAME("prev_velocity"), RenderSceneBuffersRD::get_velocity_format(), usage_bits);
+		}
 
 		just_allocated = true;
 	}
@@ -199,6 +220,7 @@ void TAA::process(Ref<RenderSceneBuffersRD> p_render_buffers, RD::DataFormat p_f
 	kept.time_step = p_time_step;
 	const bool keeps_one = _can_write_to_blur_texture(p_render_buffers, p_format);
 	const bool stores_at_once = keeps_one && p_format == RD::DATA_FORMAT_R16G16B16A16_SFLOAT && GLOBAL_GET_CACHED(bool, "rendering/anti_aliasing/quality/taa_store_at_once");
+	kept.swaps_motion = swaps_motion;
 	const bool has_second = p_render_buffers->has_texture(RB_SCOPE_TAA_SECOND, RB_TAA_HISTORY);
 	if (keeps_one && has_second && !flip) {
 		p_render_buffers->clear_context(RB_SCOPE_TAA_SECOND);
@@ -238,7 +260,9 @@ void TAA::process(Ref<RenderSceneBuffersRD> p_render_buffers, RD::DataFormat p_f
 			copy_effects->copy_to_rect(internal_texture, taa_history, Rect2(0, 0, internal_size.x, internal_size.y), false, false, false, false, true);
 		}
 
-		copy_effects->copy_to_rect(velocity_buffer, taa_prev_velocity, Rect2(0, 0, internal_size.x, internal_size.y));
+		if (!swaps_motion) {
+			copy_effects->copy_to_rect(velocity_buffer, taa_prev_velocity, Rect2(0, 0, internal_size.x, internal_size.y));
+		}
 	}
 
 	if (resolves) {

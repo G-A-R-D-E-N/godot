@@ -2950,6 +2950,10 @@
 			If [code]true[/code], temporal antialiasing writes its result to the picture and to the history in one step instead of two copies. The result is the same. Only used while [member rendering/anti_aliasing/quality/taa_keep_one_history] is in effect. Can be changed at run-time.
 			[b]Note:[/b] Only supported in the Forward+ rendering method, with [member rendering/anti_aliasing/quality/use_taa] or [member Viewport.use_taa].
 		</member>
+		<member name="rendering/anti_aliasing/quality/taa_swap_motion" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], temporal antialiasing swaps the motion textures of this frame and the last one instead of copying one to the other. The result is the same. Has no effect while the velocity texture comes from outside, for example from an XR interface. Changing it at run-time drops the history once.
+			[b]Note:[/b] Only supported in the Forward+ rendering method, with [member rendering/anti_aliasing/quality/use_taa] or [member Viewport.use_taa].
+		</member>
 		<member name="rendering/anti_aliasing/quality/taa_use_exposure" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], temporal antialiasing weighs the new and the previous picture after multiplying both by the exposure that tonemapping uses. Without it, small bright dots in a dark scene with a strong exposure stay far above white after averaging and flicker. The history is stored without the exposure, so it stays valid while the exposure changes. Can be changed at run-time.
 			[b]Note:[/b] Only supported in the Forward+ rendering method, with [member rendering/anti_aliasing/quality/use_taa] or [member Viewport.use_taa].
