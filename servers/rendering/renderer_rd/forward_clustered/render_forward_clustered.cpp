@@ -3578,7 +3578,8 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 				c.push_back(Color(0, 0, 0, 0));
 			}
 			BitField<RD::DrawFlags> opaque_draw_flags = RD::DrawFlags(load_color ? RD::DRAW_DEFAULT_ALL : RD::DRAW_CLEAR_COLOR_ALL) | (depth_pre_pass ? RD::DRAW_DEFAULT_ALL : RD::DRAW_CLEAR_DEPTH);
-			if (RenderSceneBuffersRD::get_temporal_metadata() && (opaque_color_pass_flags & COLOR_PASS_FLAG_MOTION_VECTORS)) {
+			const bool swapped_motion_stays = load_color && GLOBAL_GET_CACHED(bool, "rendering/anti_aliasing/quality/taa_swap_motion");
+			if ((RenderSceneBuffersRD::get_temporal_metadata() || swapped_motion_stays) && (opaque_color_pass_flags & COLOR_PASS_FLAG_MOTION_VECTORS)) {
 				RD::get_singleton()->draw_list_begin(rb_data->get_velocity_only_fb(), RD::DRAW_CLEAR_ALL, Vector<Color>({ Color(0, 0, 0, 0) }));
 				RD::get_singleton()->draw_list_end();
 				opaque_draw_flags.clear_flag(RD::DrawFlags(RD::DRAW_CLEAR_COLOR_0 << ((opaque_color_pass_flags & COLOR_PASS_FLAG_SEPARATE_SPECULAR) ? 2 : 1)));
