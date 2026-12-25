@@ -2571,7 +2571,7 @@ bool RenderForwardClustered::_is_sss_below_half_pixel(const GeometryInstanceForw
 	return nearest_depth > 0.0 && 3.0 * largest_radius * pixels_at_one_meter <= 0.5 * nearest_depth;
 }
 
-void RenderForwardClustered::_move_skin_to_end(bool p_move_in_motion_list) {
+void RenderForwardClustered::_move_skin_to_end(bool p_move_in_motion_list, bool p_only_mark) {
 	struct Moved {
 		const GeometryInstanceForwardClustered *instance = nullptr;
 		AABB box;
@@ -2620,7 +2620,8 @@ void RenderForwardClustered::_move_skin_to_end(bool p_move_in_motion_list) {
 			bool moves = is_skin(surf);
 			if (!moves && is_drawn_over_moved(surf)) {
 				surf->drawn_with_skin = true;
-				moves = _update_surface_pipelines(surf, global_pipeline_data_compiled);
+				surf->ready_with_skin = surf->ready_with_skin || _update_surface_pipelines(surf, global_pipeline_data_compiled);
+				moves = surf->ready_with_skin;
 				if (moves) {
 					add_moved(surf);
 				}
@@ -2641,6 +2642,15 @@ void RenderForwardClustered::_move_skin_to_end(bool p_move_in_motion_list) {
 		if (is_skin(surf)) {
 			add_moved(surf);
 		}
+	}
+	if (p_only_mark) {
+		for (GeometryInstanceSurfaceDataCache *surf : render_list[RENDER_LIST_OPAQUE].elements) {
+			if (!is_skin(surf) && is_drawn_over_moved(surf)) {
+				surf->drawn_with_skin = true;
+				add_moved(surf);
+			}
+		}
+		return;
 	}
 	scene_state.skin_from = move_in_list(RENDER_LIST_OPAQUE);
 	if (p_move_in_motion_list) {
@@ -2701,7 +2711,7 @@ static bool _get_boxes_on_screen(const Projection &p_projection, real_t p_near, 
 
 Rect2i RenderForwardClustered::_get_skin_region(const RenderDataRD *p_render_data, uint32_t p_count) const {
 	const RenderSceneDataRD *scene_data = p_render_data->scene_data;
-	if (scene_data->view_count > 1 || p_render_data->render_buffers->get_msaa_3d() != RSE::VIEWPORT_MSAA_DISABLED || p_render_data->render_region != Rect2i() || !GLOBAL_GET_CACHED(bool, "rendering/environment/subsurface_scattering/only_skin_region")) {
+	if (scene_state.opaque_list_restored || scene_data->view_count > 1 || p_render_data->render_buffers->get_msaa_3d() != RSE::VIEWPORT_MSAA_DISABLED || p_render_data->render_region != Rect2i() || !GLOBAL_GET_CACHED(bool, "rendering/environment/subsurface_scattering/only_skin_region")) {
 		return Rect2i();
 	}
 	constexpr real_t least_margin = 0.05;
@@ -3050,8 +3060,9 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	const bool can_draw_skin_apart = (!_has_cluster_surfaces() || cluster_draw.mode == CLUSTERS_RESOLVE) && background != RSE::ENV_BG_KEEP && background != RSE::ENV_BG_CANVAS && ss_effects && ss_effects->sss_get_quality() != RSE::SUB_SURFACE_SCATTERING_QUALITY_DISABLED && rb_data.is_valid() && !is_reflection_probe && !scene_state.used_opaque_stencil && !using_upscaling && (!motion_from_depth || scene_shader.depth_prepass_enabled) && !ce_needs_separate_specular && !p_render_data->transparent_bg && !(color_pass_flags & (COLOR_PASS_FLAG_BOUNCE_SOURCE | COLOR_PASS_FLAG_REFLECTION_SOURCE)) && GLOBAL_GET_CACHED(bool, "rendering/environment/subsurface_scattering/draw_skin_apart");
 	render_list[RENDER_LIST_MOTION].sort_by_key(merge_across_depth);
 	scene_state.motion_skin_from = UINT32_MAX;
-	if (scene_state.used_sss && can_draw_skin_apart && !_is_variant_wait_running(rb_data->separate_specular_wait)) {
-		_move_skin_to_end(true);
+	scene_state.opaque_list_restored = false;
+	if (scene_state.used_sss && can_draw_skin_apart) {
+		_move_skin_to_end(true, _is_variant_wait_running(rb_data->separate_specular_wait));
 	}
 	render_list[RENDER_LIST_FADE].sort_by_key(merge_across_depth);
 	render_list[RENDER_LIST_ALPHA].sort_by_reverse_depth_and_priority();
@@ -3152,8 +3163,9 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		global_pipeline_data_required.use_separate_specular = true;
 		if (!can_draw_skin_apart) {
 			global_pipeline_data_required.use_separate_specular_for_all = true;
-			if (!global_pipeline_data_compiled.use_separate_specular_for_all) {
+			if (!rb_data->separate_specular_wait.covers_all_surfaces) {
 				rb_data->separate_specular_wait = RenderBufferDataForwardClustered::VariantWait();
+				rb_data->separate_specular_wait.covers_all_surfaces = true;
 			}
 		}
 		using_sss = _are_opaque_variants_ready(rb_data->separate_specular_wait, global_pipeline_data_compiled.use_separate_specular && (can_draw_skin_apart || global_pipeline_data_compiled.use_separate_specular_for_all), "separate specular");
@@ -5928,7 +5940,7 @@ void RenderForwardClustered::_update_global_pipeline_data_requirements_from_proj
 	if (GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/precompile_color_without_motion_vectors")) {
 		global_pipeline_data_required.use_color_without_motion = true;
 	}
-	if (!GLOBAL_GET_CACHED(bool, "rendering/environment/subsurface_scattering/draw_skin_apart")) {
+	if (!GLOBAL_GET_CACHED(bool, "rendering/environment/subsurface_scattering/draw_skin_apart") || !GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/add_objects_when_pipelines_ready")) {
 		global_pipeline_data_required.use_separate_specular_for_all = true;
 	}
 	global_pipeline_data_required.use_16_bit_shadows = directional_shadow_16_bits || positional_shadow_16_bits;

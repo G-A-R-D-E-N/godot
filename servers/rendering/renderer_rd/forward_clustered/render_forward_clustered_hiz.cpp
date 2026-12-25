@@ -383,6 +383,10 @@ void RenderForwardClustered::_restore_visbuf_surfaces_to_opaque_list() {
 		return;
 	}
 	_finish_prepared_lists(true);
+	for (PreparedList &list : prepared_lists) {
+		list.chunk_count = 0;
+	}
+	scene_state.opaque_list_restored = true;
 	RD::get_singleton()->buffer_write_tasks_wait();
 	RenderList &rl = render_list[RENDER_LIST_OPAQUE];
 	for (GeometryInstanceSurfaceDataCache *surf : visbuf_submitted_surfaces) {

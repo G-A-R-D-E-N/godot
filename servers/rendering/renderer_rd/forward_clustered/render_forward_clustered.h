@@ -160,6 +160,7 @@ public:
 			uint64_t last_msec = 0;
 			uint64_t next_check_msec = 0;
 			bool over = false;
+			bool covers_all_surfaces = false;
 		};
 		VariantWait sss_radius_wait;
 		VariantWait separate_specular_wait;
@@ -572,6 +573,7 @@ private:
 		bool used_sss_radius = false;
 		uint32_t skin_from = UINT32_MAX;
 		uint32_t motion_skin_from = UINT32_MAX;
+		bool opaque_list_restored = false;
 		bool used_lightmap = false;
 		bool used_opaque_stencil = false;
 		bool motion_from_depth = false;
@@ -772,7 +774,7 @@ private:
 	uint64_t prepared_frames = 0;
 	uint64_t instance_count_changes = 0;
 	void _start_prepared_lists();
-	void _move_skin_to_end(bool p_move_in_motion_list);
+	void _move_skin_to_end(bool p_move_in_motion_list, bool p_only_mark = false);
 	void _finish_prepared_lists(bool p_cancel);
 	static void _run_prepared_lists(void *p_self);
 	static void _prepare_chunk(PreparedList &p_list, uint32_t p_chunk);
@@ -859,6 +861,7 @@ private:
 		bool motion_pipelines_ready = false;
 		bool in_cluster_list = false;
 		bool drawn_with_skin = false;
+		bool ready_with_skin = false;
 		uint32_t kept_bin = UINT32_MAX;
 		uint8_t surface_format_hash = 0;
 		uint32_t color_pass_inclusion_mask = 0;
