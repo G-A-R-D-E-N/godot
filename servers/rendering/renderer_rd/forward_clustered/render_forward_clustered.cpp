@@ -443,7 +443,6 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 	uint64_t prev_input_mask = UINT64_MAX;
 	RD::VertexFormatID prev_vertex_format = -1;
 	RID prev_cached_va_rd;
-	bool prev_pipeline_motion_vectors = false;
 	bool prev_emulate_point_size = false;
 	RendererForwardClusteredFastPath::PipelineLookupCache<SceneShaderForwardClustered::ShaderData, SceneShaderForwardClustered::ShaderSpecialization, RSE::PrimitiveType, RD::PolygonCullMode, RD::VertexFormatID> pipe_cache;
 	pipeline_key.framebuffer_format_id = framebuffer_format;
@@ -453,6 +452,67 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 	static const bool live_switches = !OS::get_singleton()->get_environment("GARDEN_LIVE_SWITCHES").is_empty();
 	const int ubershader_test = unlikely(live_switches) ? int(ProjectSettings::get_singleton()->get_setting("garden_test/draw_with_ubershader", 0)) : 0;
 	const bool draw_with_ubershader = ubershader_test == 1 || (ubershader_test == 2 && p_pass_mode == PASS_MODE_COLOR) || (ubershader_test == 3 && p_pass_mode != PASS_MODE_COLOR);
+
+	SceneShaderForwardClustered::ShaderSpecialization base_specialization = p_params->base_specialization;
+	if constexpr (p_pass_mode == PASS_MODE_COLOR) {
+		base_specialization.use_directional_soft_shadows = p_params->use_directional_soft_shadow;
+	}
+	uint32_t base_color_pass_flags = 0;
+	switch (p_pass_mode) {
+		case PASS_MODE_COLOR: {
+			if constexpr ((p_color_pass_flags & COLOR_PASS_FLAG_SEPARATE_SPECULAR) != 0) {
+				base_color_pass_flags |= SceneShaderForwardClustered::PIPELINE_COLOR_PASS_FLAG_SEPARATE_SPECULAR;
+			}
+			if constexpr ((p_color_pass_flags & COLOR_PASS_FLAG_SSS_RADIUS) != 0) {
+				base_color_pass_flags |= SceneShaderForwardClustered::PIPELINE_COLOR_PASS_FLAG_SSS_RADIUS;
+			}
+			if constexpr ((p_color_pass_flags & COLOR_PASS_FLAG_MOTION_VECTORS) != 0) {
+				base_color_pass_flags |= SceneShaderForwardClustered::PIPELINE_COLOR_PASS_FLAG_MOTION_VECTORS;
+			}
+			if constexpr ((p_color_pass_flags & COLOR_PASS_FLAG_TRANSPARENT) != 0) {
+				base_color_pass_flags |= SceneShaderForwardClustered::PIPELINE_COLOR_PASS_FLAG_TRANSPARENT;
+			}
+			if constexpr ((p_color_pass_flags & COLOR_PASS_FLAG_MULTIVIEW) != 0) {
+				base_color_pass_flags |= SceneShaderForwardClustered::PIPELINE_COLOR_PASS_FLAG_MULTIVIEW;
+			}
+			if (p_params->color_pass_flags & COLOR_PASS_FLAG_BOUNCE_SOURCE) {
+				base_color_pass_flags |= SceneShaderForwardClustered::PIPELINE_COLOR_PASS_FLAG_BOUNCE_SOURCE;
+			}
+			if (p_params->color_pass_flags & COLOR_PASS_FLAG_REFLECTION_SOURCE) {
+				base_color_pass_flags |= SceneShaderForwardClustered::PIPELINE_COLOR_PASS_FLAG_REFLECTION_SOURCE;
+			}
+			pipeline_key.version = SceneShaderForwardClustered::PIPELINE_VERSION_COLOR_PASS;
+		} break;
+		case PASS_MODE_SHADOW:
+		case PASS_MODE_DEPTH: {
+			pipeline_key.version = p_params->view_count > 1 ? SceneShaderForwardClustered::PIPELINE_VERSION_DEPTH_PASS_MULTIVIEW : SceneShaderForwardClustered::PIPELINE_VERSION_DEPTH_PASS;
+		} break;
+		case PASS_MODE_SHADOW_DP: {
+			ERR_FAIL_COND_MSG(p_params->view_count > 1, "Multiview not supported for shadow DP pass");
+			pipeline_key.version = SceneShaderForwardClustered::PIPELINE_VERSION_DEPTH_PASS_DP;
+		} break;
+		case PASS_MODE_DEPTH_NORMAL_ROUGHNESS: {
+			pipeline_key.version = p_params->view_count > 1 ? SceneShaderForwardClustered::PIPELINE_VERSION_DEPTH_PASS_WITH_NORMAL_AND_ROUGHNESS_MULTIVIEW : SceneShaderForwardClustered::PIPELINE_VERSION_DEPTH_PASS_WITH_NORMAL_AND_ROUGHNESS;
+		} break;
+		case PASS_MODE_DEPTH_NORMAL_ROUGHNESS_VOXEL_GI: {
+			pipeline_key.version = p_params->view_count > 1 ? SceneShaderForwardClustered::PIPELINE_VERSION_DEPTH_PASS_WITH_NORMAL_AND_ROUGHNESS_AND_VOXEL_GI_MULTIVIEW : SceneShaderForwardClustered::PIPELINE_VERSION_DEPTH_PASS_WITH_NORMAL_AND_ROUGHNESS_AND_VOXEL_GI;
+		} break;
+		case PASS_MODE_DEPTH_NORMAL_ROUGHNESS_PT_SIGNALS: {
+			pipeline_key.version = SceneShaderForwardClustered::PIPELINE_VERSION_DEPTH_PASS_WITH_NORMAL_AND_ROUGHNESS_AND_PT_SIGNALS;
+		} break;
+		case PASS_MODE_BACK_DEPTH: {
+			pipeline_key.version = p_params->view_count > 1 ? SceneShaderForwardClustered::PIPELINE_VERSION_BACK_DEPTH_MULTIVIEW : SceneShaderForwardClustered::PIPELINE_VERSION_BACK_DEPTH;
+		} break;
+		case PASS_MODE_DEPTH_MATERIAL: {
+			ERR_FAIL_COND_MSG(p_params->view_count > 1, "Multiview not supported for material pass");
+			pipeline_key.version = SceneShaderForwardClustered::PIPELINE_VERSION_DEPTH_PASS_WITH_MATERIAL;
+		} break;
+		case PASS_MODE_SDF: {
+			ERR_FAIL_COND_MSG(p_params->view_count > 1, "Multiview not supported for SDF pass");
+			pipeline_key.version = SceneShaderForwardClustered::PIPELINE_VERSION_DEPTH_PASS_WITH_SDF;
+		} break;
+	}
+	const bool pipeline_motion_vectors = (base_color_pass_flags & SceneShaderForwardClustered::PIPELINE_COLOR_PASS_FLAG_MOTION_VECTORS) != 0;
 
 	for (uint32_t i = p_from_element; i < p_to_element; i++) {
 		if (read_ahead) {
@@ -556,7 +616,7 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 
 		RID xforms_uniform_set = surf->owner->transforms_uniform_set;
 
-		SceneShaderForwardClustered::ShaderSpecialization pipeline_specialization = p_params->base_specialization;
+		SceneShaderForwardClustered::ShaderSpecialization pipeline_specialization = base_specialization;
 		pipeline_specialization.multimesh = bool(surf->owner->base_flags & INSTANCE_DATA_FLAG_MULTIMESH);
 		pipeline_specialization.multimesh_format_2d = bool(surf->owner->base_flags & INSTANCE_DATA_FLAG_MULTIMESH_FORMAT_2D);
 		pipeline_specialization.multimesh_has_color = bool(surf->owner->base_flags & INSTANCE_DATA_FLAG_MULTIMESH_HAS_COLOR);
@@ -564,82 +624,16 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 		pipeline_specialization.material_feedback = p_params->use_material_feedback && surf->material->material_feedback_rid.is_valid();
 		pipeline_specialization.dithered_instance_fade = element_info.uses_dithered_fade;
 
+		pipeline_key.color_pass_flags = base_color_pass_flags;
 		if constexpr (p_pass_mode == PASS_MODE_COLOR) {
 			pipeline_specialization.use_light_soft_shadows = element_info.uses_softshadow;
 			pipeline_specialization.use_light_projector = element_info.uses_projector;
-			pipeline_specialization.use_directional_soft_shadows = p_params->use_directional_soft_shadow;
 			pipeline_specialization.use_lightmap_specular = element_info.uses_lightmap_specular;
-		}
-
-		pipeline_key.color_pass_flags = 0;
-
-		switch (p_pass_mode) {
-			case PASS_MODE_COLOR: {
-				if (element_info.uses_lightmap) {
-					pipeline_key.color_pass_flags |= SceneShaderForwardClustered::PIPELINE_COLOR_PASS_FLAG_LIGHTMAP;
-				} else {
-					pipeline_specialization.use_forward_gi = element_info.uses_forward_gi;
-				}
-
-				if constexpr ((p_color_pass_flags & COLOR_PASS_FLAG_SEPARATE_SPECULAR) != 0) {
-					pipeline_key.color_pass_flags |= SceneShaderForwardClustered::PIPELINE_COLOR_PASS_FLAG_SEPARATE_SPECULAR;
-				}
-
-				if constexpr ((p_color_pass_flags & COLOR_PASS_FLAG_SSS_RADIUS) != 0) {
-					pipeline_key.color_pass_flags |= SceneShaderForwardClustered::PIPELINE_COLOR_PASS_FLAG_SSS_RADIUS;
-				}
-
-				if constexpr ((p_color_pass_flags & COLOR_PASS_FLAG_MOTION_VECTORS) != 0) {
-					pipeline_key.color_pass_flags |= SceneShaderForwardClustered::PIPELINE_COLOR_PASS_FLAG_MOTION_VECTORS;
-				}
-
-				if constexpr ((p_color_pass_flags & COLOR_PASS_FLAG_TRANSPARENT) != 0) {
-					pipeline_key.color_pass_flags |= SceneShaderForwardClustered::PIPELINE_COLOR_PASS_FLAG_TRANSPARENT;
-				}
-
-				if constexpr ((p_color_pass_flags & COLOR_PASS_FLAG_MULTIVIEW) != 0) {
-					pipeline_key.color_pass_flags |= SceneShaderForwardClustered::PIPELINE_COLOR_PASS_FLAG_MULTIVIEW;
-				}
-
-				if (p_params->color_pass_flags & COLOR_PASS_FLAG_BOUNCE_SOURCE) {
-					pipeline_key.color_pass_flags |= SceneShaderForwardClustered::PIPELINE_COLOR_PASS_FLAG_BOUNCE_SOURCE;
-				}
-
-				if (p_params->color_pass_flags & COLOR_PASS_FLAG_REFLECTION_SOURCE) {
-					pipeline_key.color_pass_flags |= SceneShaderForwardClustered::PIPELINE_COLOR_PASS_FLAG_REFLECTION_SOURCE;
-				}
-
-				pipeline_key.version = SceneShaderForwardClustered::PIPELINE_VERSION_COLOR_PASS;
-			} break;
-			case PASS_MODE_SHADOW:
-			case PASS_MODE_DEPTH: {
-				pipeline_key.version = p_params->view_count > 1 ? SceneShaderForwardClustered::PIPELINE_VERSION_DEPTH_PASS_MULTIVIEW : SceneShaderForwardClustered::PIPELINE_VERSION_DEPTH_PASS;
-			} break;
-			case PASS_MODE_SHADOW_DP: {
-				ERR_FAIL_COND_MSG(p_params->view_count > 1, "Multiview not supported for shadow DP pass");
-				pipeline_key.version = SceneShaderForwardClustered::PIPELINE_VERSION_DEPTH_PASS_DP;
-			} break;
-			case PASS_MODE_DEPTH_NORMAL_ROUGHNESS: {
-				pipeline_key.version = p_params->view_count > 1 ? SceneShaderForwardClustered::PIPELINE_VERSION_DEPTH_PASS_WITH_NORMAL_AND_ROUGHNESS_MULTIVIEW : SceneShaderForwardClustered::PIPELINE_VERSION_DEPTH_PASS_WITH_NORMAL_AND_ROUGHNESS;
-			} break;
-			case PASS_MODE_DEPTH_NORMAL_ROUGHNESS_VOXEL_GI: {
-				pipeline_key.version = p_params->view_count > 1 ? SceneShaderForwardClustered::PIPELINE_VERSION_DEPTH_PASS_WITH_NORMAL_AND_ROUGHNESS_AND_VOXEL_GI_MULTIVIEW : SceneShaderForwardClustered::PIPELINE_VERSION_DEPTH_PASS_WITH_NORMAL_AND_ROUGHNESS_AND_VOXEL_GI;
-			} break;
-			case PASS_MODE_DEPTH_NORMAL_ROUGHNESS_PT_SIGNALS: {
-				pipeline_key.version = SceneShaderForwardClustered::PIPELINE_VERSION_DEPTH_PASS_WITH_NORMAL_AND_ROUGHNESS_AND_PT_SIGNALS;
-			} break;
-			case PASS_MODE_BACK_DEPTH: {
-				pipeline_key.version = p_params->view_count > 1 ? SceneShaderForwardClustered::PIPELINE_VERSION_BACK_DEPTH_MULTIVIEW : SceneShaderForwardClustered::PIPELINE_VERSION_BACK_DEPTH;
-			} break;
-			case PASS_MODE_DEPTH_MATERIAL: {
-				ERR_FAIL_COND_MSG(p_params->view_count > 1, "Multiview not supported for material pass");
-				pipeline_key.version = SceneShaderForwardClustered::PIPELINE_VERSION_DEPTH_PASS_WITH_MATERIAL;
-			} break;
-			case PASS_MODE_SDF: {
-				// Note, SDF is prepared in world space, this shouldn't be a multiview buffer even when stereoscopic rendering is used.
-				ERR_FAIL_COND_MSG(p_params->view_count > 1, "Multiview not supported for SDF pass");
-				pipeline_key.version = SceneShaderForwardClustered::PIPELINE_VERSION_DEPTH_PASS_WITH_SDF;
-			} break;
+			if (element_info.uses_lightmap) {
+				pipeline_key.color_pass_flags |= SceneShaderForwardClustered::PIPELINE_COLOR_PASS_FLAG_LIGHTMAP;
+			} else {
+				pipeline_specialization.use_forward_gi = element_info.uses_forward_gi;
+			}
 		}
 
 		const bool specialized_variant_missing = start_variants_in_background ? !shader->poll_or_start_variant(pipeline_key.version, pipeline_key.color_pass_flags, false) : shader->is_shader_variant_precompiling(pipeline_key.version, pipeline_key.color_pass_flags, false);
@@ -658,12 +652,11 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 		bool pipeline_valid = false;
 		while (pipeline_key.ubershader < ubershader_iterations) {
 			RD::VertexFormatID vertex_format = -1;
-			bool pipeline_motion_vectors = pipeline_key.color_pass_flags & SceneShaderForwardClustered::PIPELINE_COLOR_PASS_FLAG_MOTION_VECTORS;
 			uint64_t input_mask = pipe_cache.get_input_mask(shader, pipeline_key.version, pipeline_key.color_pass_flags, pipeline_key.ubershader);
 			if (surf->owner->mesh_instance.is_valid()) {
 				mesh_storage->mesh_instance_surface_get_vertex_arrays_and_format(surf->owner->mesh_instance, surf->surface_index, input_mask, pipeline_motion_vectors, emulate_point_size, vertex_array_rd, vertex_format);
 				prev_mesh_surface = nullptr;
-			} else if (mesh_surface == prev_mesh_surface && input_mask == prev_input_mask && pipeline_motion_vectors == prev_pipeline_motion_vectors && emulate_point_size == prev_emulate_point_size) {
+			} else if (mesh_surface == prev_mesh_surface && input_mask == prev_input_mask && emulate_point_size == prev_emulate_point_size) {
 				vertex_array_rd = prev_cached_va_rd;
 				vertex_format = prev_vertex_format;
 			} else {
@@ -672,7 +665,6 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 				vertex_format = va_res.vertex_format;
 				prev_mesh_surface = mesh_surface;
 				prev_input_mask = input_mask;
-				prev_pipeline_motion_vectors = pipeline_motion_vectors;
 				prev_emulate_point_size = emulate_point_size;
 				prev_cached_va_rd = vertex_array_rd;
 				prev_vertex_format = vertex_format;
