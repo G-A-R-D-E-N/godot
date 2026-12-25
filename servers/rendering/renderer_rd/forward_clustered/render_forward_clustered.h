@@ -571,6 +571,7 @@ private:
 		bool used_sss = false;
 		bool used_sss_radius = false;
 		uint32_t skin_from = UINT32_MAX;
+		uint32_t motion_skin_from = UINT32_MAX;
 		bool used_lightmap = false;
 		bool used_opaque_stencil = false;
 		bool motion_from_depth = false;
@@ -771,7 +772,7 @@ private:
 	uint64_t prepared_frames = 0;
 	uint64_t instance_count_changes = 0;
 	void _start_prepared_lists();
-	void _move_skin_to_end();
+	void _move_skin_to_end(bool p_move_in_motion_list);
 	void _finish_prepared_lists(bool p_cancel);
 	static void _run_prepared_lists(void *p_self);
 	static void _prepare_chunk(PreparedList &p_list, uint32_t p_chunk);
@@ -857,6 +858,7 @@ private:
 		bool drawn_in_passes = false;
 		bool motion_pipelines_ready = false;
 		bool in_cluster_list = false;
+		bool drawn_with_skin = false;
 		uint32_t kept_bin = UINT32_MAX;
 		uint8_t surface_format_hash = 0;
 		uint32_t color_pass_inclusion_mask = 0;
@@ -990,6 +992,7 @@ private:
 		bool uses_depth = false;
 		bool uses_back_depth = false;
 		bool can_use_lightmap = false;
+		bool uses_separate_specular = false;
 	};
 
 	struct GlobalPipelineData {
@@ -1014,6 +1017,7 @@ private:
 				uint32_t use_sss_radius : 1;
 				uint32_t use_pt_signals : 1;
 				uint32_t use_color_without_motion : 1;
+				uint32_t use_separate_specular_for_all : 1;
 			};
 		};
 	};

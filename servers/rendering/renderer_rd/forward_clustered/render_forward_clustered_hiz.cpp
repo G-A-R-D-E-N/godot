@@ -391,7 +391,9 @@ void RenderForwardClustered::_restore_visbuf_surfaces_to_opaque_list() {
 	}
 	_draw_cluster_list_as_nodes();
 	rl.sort_by_key();
-	scene_state.skin_from = UINT32_MAX;
+	if (scene_state.skin_from != UINT32_MAX) {
+		_move_skin_to_end(false);
+	}
 	visbuf_submitted_surfaces.clear();
 	_fill_instance_data(RENDER_LIST_OPAQUE, nullptr);
 	_update_render_base_uniform_set();
