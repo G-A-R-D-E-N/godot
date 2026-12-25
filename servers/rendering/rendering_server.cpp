@@ -4126,6 +4126,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/occlusion/visbuf_own_light_parts", PROPERTY_HINT_FLAGS, "Lamps,Occlusion,Decals,Probes,Glow,Wet,Screen"), 127);
 	GLOBAL_DEF("rendering/occlusion/visbuf_look_again_after_nodes", true);
 	GLOBAL_DEF("rendering/occlusion/visbuf_near_first", false);
+	GLOBAL_DEF_RST("rendering/occlusion/visbuf_resolve_unpack_late", false);
 	GLOBAL_DEF("rendering/occlusion/visbuf_resolve_variants", false);
 	GLOBAL_DEF("rendering/occlusion/visbuf_resolve_variants_know_all", false);
 	GLOBAL_DEF("rendering/occlusion/visbuf_skip_covered_pixels", false);
