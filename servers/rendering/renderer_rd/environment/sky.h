@@ -413,6 +413,7 @@ public:
 	uint32_t sky_ggx_samples_quality;
 	bool sky_use_octmap_array;
 	bool sky_was_drawn = false;
+	bool is_probe_face = false;
 	bool radiance_left_out = false;
 	bool res_buffers_left_out = false;
 

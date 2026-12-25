@@ -134,6 +134,9 @@ void SkyRD::SkyShaderData::set_code(const String &p_code) {
 	print_line("\n**fragment_globals:\n" + gen_code.stage_globals[ShaderCompiler::STAGE_FRAGMENT]);
 #endif
 
+	for (PipelineCacheRD &pipeline : pipelines) {
+		pipeline.clear();
+	}
 	scene_singleton->sky.sky_shader.shader.version_set_code(version, gen_code.code, gen_code.uniforms, gen_code.stage_globals[ShaderCompiler::STAGE_VERTEX], gen_code.stage_globals[ShaderCompiler::STAGE_FRAGMENT], gen_code.defines);
 	ERR_FAIL_COND(!scene_singleton->sky.sky_shader.shader.version_is_valid(version));
 
@@ -181,7 +184,9 @@ Pair<ShaderRD *, RID> SkyRD::SkyShaderData::get_native_shader_and_version() cons
 SkyRD::SkyShaderData::~SkyShaderData() {
 	RendererSceneRenderRD *scene_singleton = static_cast<RendererSceneRenderRD *>(RendererSceneRenderRD::singleton);
 	ERR_FAIL_NULL(scene_singleton);
-	//pipeline variants will clear themselves if shader is gone
+	for (PipelineCacheRD &pipeline : pipelines) {
+		pipeline.clear();
+	}
 	if (version.is_valid()) {
 		scene_singleton->sky.sky_shader.shader.version_free(version);
 	}
@@ -1076,6 +1081,9 @@ SkyRD::~SkyRD() {
 	}
 
 	SkyMaterialData *md = static_cast<SkyMaterialData *>(material_storage->material_get_data(sky_shader.default_material, RendererRD::MaterialStorage::SHADER_TYPE_SKY));
+	for (PipelineCacheRD &pipeline : md->shader_data->pipelines) {
+		pipeline.clear();
+	}
 	sky_shader.shader.version_free(md->shader_data->version);
 	RD::get_singleton()->free_rid(sky_scene_state.directional_light_buffer);
 	RD::get_singleton()->free_rid(sky_scene_state.uniform_buffer);
@@ -1107,6 +1115,7 @@ static bool _sky_lights_match(const SkyRD::SkyDirectionalLightData &p_a, const S
 
 void SkyRD::setup_sky(const RenderDataRD *p_render_data, const Size2i p_screen_size) {
 	RendererRD::LightStorage *light_storage = RendererRD::LightStorage::get_singleton();
+	is_probe_face = p_render_data->reflection_probe.is_valid();
 	ERR_FAIL_COND(p_render_data->environment.is_null());
 
 	ERR_FAIL_COND(p_render_data->render_buffers.is_null());
@@ -1439,7 +1448,7 @@ void SkyRD::setup_sky(const RenderDataRD *p_render_data, const Size2i p_screen_s
 }
 
 bool SkyRD::_may_leave_out_sky() const {
-	return GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/leave_out_unready_sky") && (!sky_was_drawn || RendererSceneRenderRD::get_singleton()->is_covered_by_loading_screen());
+	return !is_probe_face && GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/leave_out_unready_sky") && (!sky_was_drawn || RendererSceneRenderRD::get_singleton()->is_covered_by_loading_screen());
 }
 
 bool SkyRD::_order_pipeline(SkyShaderData *p_shader_data, SkyVersion p_version, RID p_framebuffer, uint32_t p_render_pass) const {
@@ -1486,6 +1495,7 @@ void SkyRD::update_radiance_buffers(Ref<RenderSceneBuffersRD> p_render_buffers, 
 		sky->reflection.dirty = true;
 	}
 
+	radiance_left_out = false;
 	if (sky->reflection.dirty && cycle_can_start && _may_leave_out_sky()) {
 		bool ready = _order_pipeline(shader_data, SKY_VERSION_OCTMAP, sky->reflection.layers[0].mipmaps[0].framebuffer);
 		if (shader_data->uses_half_res && roughness_layers >= 2) {
@@ -1743,7 +1753,7 @@ void SkyRD::draw_sky(RD::DrawListID p_draw_list, Ref<RenderSceneBuffersRD> p_ren
 			return;
 		}
 	}
-	sky_was_drawn |= background == RSE::ENV_BG_SKY && !radiance_left_out;
+	sky_was_drawn |= background == RSE::ENV_BG_SKY && !radiance_left_out && !is_probe_face;
 
 	PipelineCacheRD *pipeline = &shader_data->pipelines[version];
 
