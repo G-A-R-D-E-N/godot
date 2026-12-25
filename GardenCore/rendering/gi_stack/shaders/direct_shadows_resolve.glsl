@@ -79,7 +79,7 @@ uint tile_slot(uint p_texel, uint p_layer) {
 }
 
 float tile_factor(uint p_texel, uint p_layer) {
-	return float((tile_factors[p_texel * TILE_FACTOR_WORDS + (p_layer >> 1u)] >> ((p_layer & 1u) * 16u)) & 0xFFFFu) / 65535.0;
+	return float((tile_factors[p_texel * TILE_FACTOR_WORDS + (p_layer >> 1u)] >> ((p_layer & 1u) * 16u)) & 0xFFFFu) * (1.0 / 65535.0);
 }
 
 #ifdef EXTERNAL_ENTRIES
