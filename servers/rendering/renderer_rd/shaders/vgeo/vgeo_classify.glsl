@@ -151,6 +151,7 @@ layout(push_constant, std430) uniform Params {
 #define FLAG_TEST_CONES 64u
 #define FLAG_MESH_LISTS 128u
 #define FLAG_EXACT_BOUNDS 256u
+#define FLAG_FINER_HIDDEN_TEST 512u
 #define FLAG_LISTED_COPIES 0x40000000u
 
 #define SW_MAX_EXTENT_PX 120.0
@@ -251,7 +252,21 @@ bool vgeo_is_hidden(vec3 p_world_center, float p_world_radius) {
 	float farthest = min(
 			min(textureLod(hiz_pyramid, uv_min, mip).g, textureLod(hiz_pyramid, vec2(uv_max.x, uv_min.y), mip).g),
 			min(textureLod(hiz_pyramid, vec2(uv_min.x, uv_max.y), mip).g, textureLod(hiz_pyramid, uv_max, mip).g));
-	return nearest_z < farthest * 0.9999;
+	if (nearest_z < farthest * 0.9999) {
+		return true;
+	}
+	float finer_mip = mip - 1.0;
+	if ((params.flags & FLAG_FINER_HIDDEN_TEST) == 0u || finer_mip < hiz_ubo.size_mips.w || max(rect_px.x, rect_px.y) > exp2(mip)) {
+		return false;
+	}
+	vec2 uv_step = (uv_max - uv_min) * 0.5;
+	for (int i = 0; i < 9; i++) {
+		vec2 uv = min(uv_min + uv_step * vec2(i % 3, i / 3), uv_max);
+		if (nearest_z >= textureLod(hiz_pyramid, uv, finer_mip).g * 0.9999) {
+			return false;
+		}
+	}
+	return true;
 }
 
 bool vgeo_is_small_enough_for_compute(MeshletDesc p_meshlet, vec3 p_center, float p_radius) {

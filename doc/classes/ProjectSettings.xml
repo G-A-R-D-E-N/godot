@@ -4095,6 +4095,9 @@
 		<member name="rendering/occlusion/visbuf_exact_bounds" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], the cluster renderer tests objects and clusters with the exact outline and the nearest point of their bounding sphere. If [code]false[/code], it tests them with a larger box and a wide margin at the edges of the view, so more clusters are drawn that nobody can see. The picture is the same.
 		</member>
+		<member name="rendering/occlusion/visbuf_finer_hidden_test" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], objects and clusters that the cluster renderer does not find hidden are tested once more against a depth level that is twice as fine. More hidden clusters are skipped this way. The picture is the same.
+		</member>
 		<member name="rendering/occlusion/visbuf_full_highlights" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], lights reflect on non-metallic surfaces in the cluster renderer with up to the full strength that their OpenPBR material asks for. If [code]false[/code], such a surface reflects at most 16 percent of a light, so polished metal that is described by its specular color instead of its metalness looks dull. Shaders outside the cluster renderer get the same result when they write [code]SPECULAR[/code] values up to [code]2.5[/code] instead of [code]1.0[/code].
 		</member>

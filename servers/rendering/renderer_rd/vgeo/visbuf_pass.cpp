@@ -1050,6 +1050,9 @@ void VisbufPass::classify_clusters(const SceneInputs &p_inputs, const FrameParam
 	if (GLOBAL_GET_CACHED(bool, "rendering/occlusion/visbuf_exact_bounds")) {
 		pc.flags |= 256u;
 	}
+	if (GLOBAL_GET_CACHED(bool, "rendering/occlusion/visbuf_finer_hidden_test")) {
+		pc.flags |= 512u;
+	}
 
 	if (p_inputs.uses_placement_tree) {
 		_cull_placement_tree(p_inputs, p_frame, p_second_look, pc);
