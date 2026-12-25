@@ -4170,6 +4170,8 @@ void RenderingServer::init() {
 	GLOBAL_DEF("rendering/scaling_3d/skip_pass_at_same_size", false);
 	GLOBAL_DEF("rendering/environment/subsurface_scattering/only_skin_region", false);
 	GLOBAL_DEF("rendering/environment/subsurface_scattering/only_touched_tiles", false);
+	GLOBAL_DEF("rendering/environment/subsurface_scattering/add_specular_in_tiles", false);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/environment/subsurface_scattering/read_every_pixel_up_to", PROPERTY_HINT_RANGE, "0,64,1,suffix:px"), 0);
 	GLOBAL_DEF("rendering/environment/subsurface_scattering/draw_skin_apart", false);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/environment/subsurface_scattering/subsurface_scattering_scale", PROPERTY_HINT_RANGE, "0.001,1,0.001"), 0.05);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/environment/subsurface_scattering/subsurface_scattering_depth_scale", PROPERTY_HINT_RANGE, "0.001,1,0.001"), 0.01);

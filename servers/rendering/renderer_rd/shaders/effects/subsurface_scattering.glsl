@@ -104,6 +104,10 @@ layout(push_constant, std430) uniform Params {
 
 	ivec2 region_from;
 	ivec2 region_to;
+
+	float every_pixel_reach;
+	bool add_specular;
+	uint pad[2];
 }
 params;
 
@@ -120,6 +124,8 @@ layout(set = 4, binding = 0, std430) restrict readonly buffer Tiles {
 	uint data[];
 }
 tiles;
+
+layout(set = 4, binding = 1) uniform sampler2D source_specular;
 #endif
 
 const int RADIUS_TAPS_MIN = 4;
@@ -175,6 +181,58 @@ void do_filter_radius(inout vec3 color_accum, inout vec3 divisor, vec2 uv, vec2 
 		color_accum += color.rgb * w;
 		divisor += w;
 	}
+}
+
+void do_filter_radius_pixels(inout vec3 color_accum, inout vec3 divisor, vec3 near_color, ivec2 at, ivec2 side, vec3 inv_two_sigma2_log2e, int reach) {
+	vec3 from = exp2(-0.25 * inv_two_sigma2_log2e);
+	vec3 half_step = from * from;
+	vec3 ratio = from * half_step;
+	vec3 quarter = exp2(-0.5625 * inv_two_sigma2_log2e);
+	vec3 to = from * ratio;
+	ratio *= half_step;
+	vec3 near_weight = (0.5 * from + quarter) * (1.0 / 12.0);
+	vec3 far_weight = (0.5 * from + 3.0 * quarter + to) * (1.0 / 12.0);
+
+	bool near_good = true;
+	for (int i = 0; i < reach; i++) {
+		at += side;
+		ivec2 pixel = clamp(at, ivec2(0), params.screen_size - 1);
+		if (any(lessThan(pixel, params.region_from)) || any(greaterThanEqual(pixel, params.region_to))) {
+			break;
+		}
+		vec4 far_color = texelFetch(source_image, pixel, 0);
+		if (abs(far_color.a) < 0.001) {
+			break;
+		}
+		bool far_good = !any(isnan(far_color.rgb)) && !any(isinf(far_color.rgb));
+		if (near_good && far_good) {
+			color_accum += near_color * near_weight + far_color.rgb * far_weight;
+			divisor += near_weight + far_weight;
+		}
+		near_color = far_color.rgb;
+		near_good = far_good;
+
+		from = to;
+		vec3 middle = from * ratio;
+		ratio *= half_step;
+		to = middle * ratio;
+		ratio *= half_step;
+		near_weight = (from + 2.0 * middle) * (1.0 / 6.0);
+		far_weight = (2.0 * middle + to) * (1.0 / 6.0);
+	}
+}
+
+void write_color(ivec2 p_pixel, vec4 p_color) {
+#ifdef USE_TILES
+	if (params.add_specular) {
+		vec4 specular = texelFetch(source_specular, p_pixel, 0);
+		if (any(isnan(specular.rgb)) || any(isinf(specular.rgb))) {
+			specular.rgb = vec3(0.0);
+		}
+		p_color = vec4(p_color.rgb + specular.rgb, specular.a);
+	}
+#endif
+	imageStore(dest_image, p_pixel, p_color);
 }
 
 void do_filter(inout vec3 color_accum, inout vec3 divisor, vec2 uv, vec2 step, bool p_skin) {
@@ -253,23 +311,30 @@ void main() {
 			float px_per_unit = unit_uv * screen_dim;
 			float reach_px = min(RADIUS_REACH * radius_max * px_per_unit, screen_dim);
 			if (reach_px > RADIUS_START_PX) {
-				float span = log(reach_px * (1.0 / RADIUS_START_PX));
-				int taps = clamp(int(ceil(span * (1.0 / log(RADIUS_GROWTH)))), RADIUS_TAPS_MIN, RADIUS_TAPS_MAX);
-				float log_growth = span / float(taps);
-				float growth = exp(log_growth);
-				vec2 px_step = dir * inv_screen_size;
-				vec2 gather_shift = params.vertical ? vec2(0.25 * inv_screen_size.x, 0.0) : vec2(0.0, 0.25 * inv_screen_size.y);
-				vec2 noise_pos = (params.vertical ? vec2(ssC.yx) + 17.0 : vec2(ssC)) + 5.588238 * float(params.frame);
-				float jitter = interleaved_gradient_noise(noise_pos);
 				vec3 sigma_px = max(radius * px_per_unit, vec3(1e-5));
 				vec3 inv_two_sigma2_log2e = (0.5 * 1.44269504) / (sigma_px * sigma_px);
 				vec3 radius_divisor = vec3(1.0);
 				vec3 radius_color = base_color.rgb;
-				do_filter_radius(radius_color, radius_divisor, uv, px_step, inv_two_sigma2_log2e, growth, log_growth, taps, jitter, gather_shift);
-				do_filter_radius(radius_color, radius_divisor, uv, -px_step, inv_two_sigma2_log2e, growth, log_growth, taps, fract(jitter + 0.5), gather_shift);
+				if (reach_px <= params.every_pixel_reach) {
+					ivec2 side = ivec2(dir);
+					int reach = int(ceil(reach_px));
+					do_filter_radius_pixels(radius_color, radius_divisor, base_color.rgb, ssC, side, inv_two_sigma2_log2e, reach);
+					do_filter_radius_pixels(radius_color, radius_divisor, base_color.rgb, ssC, -side, inv_two_sigma2_log2e, reach);
+				} else {
+					float span = log(reach_px * (1.0 / RADIUS_START_PX));
+					int taps = clamp(int(ceil(span * (1.0 / log(RADIUS_GROWTH)))), RADIUS_TAPS_MIN, RADIUS_TAPS_MAX);
+					float log_growth = span / float(taps);
+					float growth = exp(log_growth);
+					vec2 px_step = dir * inv_screen_size;
+					vec2 gather_shift = params.vertical ? vec2(0.25 * inv_screen_size.x, 0.0) : vec2(0.0, 0.25 * inv_screen_size.y);
+					vec2 noise_pos = (params.vertical ? vec2(ssC.yx) + 17.0 : vec2(ssC)) + 5.588238 * float(params.frame);
+					float jitter = interleaved_gradient_noise(noise_pos);
+					do_filter_radius(radius_color, radius_divisor, uv, px_step, inv_two_sigma2_log2e, growth, log_growth, taps, jitter, gather_shift);
+					do_filter_radius(radius_color, radius_divisor, uv, -px_step, inv_two_sigma2_log2e, growth, log_growth, taps, fract(jitter + 0.5), gather_shift);
+				}
 				base_color.rgb = sss_sanitize_rgb(mix(base_color.rgb, radius_color / radius_divisor, strength));
 			}
-			imageStore(dest_image, ssC, base_color);
+			write_color(ssC, base_color);
 			return;
 		}
 
@@ -297,5 +362,5 @@ void main() {
 		base_color.rgb = sss_sanitize_rgb(color / divisor);
 	}
 
-	imageStore(dest_image, ssC, base_color);
+	write_color(ssC, base_color);
 }
