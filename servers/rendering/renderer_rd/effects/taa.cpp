@@ -107,6 +107,7 @@ void TAA::resolve(RID p_frame, RID p_temp, RID p_depth, RID p_velocity, RID p_pr
 	const float spread_travel = GLOBAL_GET_CACHED(float, "rendering/anti_aliasing/quality/taa_spread_travel_pixels");
 	push_constant.spread_loss_per_pixel = spread_travel > 0.0f ? 1.0f / (spread_travel * (1.0f - push_constant.spread_memory)) : 0.0f;
 	push_constant.time_ratio = p_time_ratio;
+	push_constant.sharp_history = GLOBAL_GET_CACHED(bool, "rendering/anti_aliasing/quality/taa_sharp_history") ? 1 : 0;
 
 	RD::ComputeListID compute_list = RD::get_singleton()->compute_list_begin();
 	RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, rejected ? (garden ? garden_rejected_pipeline : rejected_pipeline) : (garden ? garden_pipeline : pipeline));

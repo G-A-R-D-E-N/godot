@@ -65,7 +65,8 @@ private:
 		float share_per_pixel;
 		float spread_loss_per_pixel;
 		float time_ratio;
-		float pad[3];
+		uint32_t sharp_history;
+		float pad[2];
 	};
 
 	TaaResolveShaderRD taa_shader;

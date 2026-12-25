@@ -100,7 +100,8 @@ layout(push_constant, std430) uniform Params {
 	float share_per_pixel;
 	float spread_loss_per_pixel;
 	float time_ratio;
-	float pad[3];
+	uint sharp_history;
+	float pad[2];
 }
 params;
 
@@ -311,6 +312,39 @@ vec3 sample_catmull_rom_9(sampler2D stex, vec2 uv, vec2 resolution, vec2 inv_res
 	return max(row0 * w0.y + row1 * w12.y + row2 * w3.y, 0.0f);
 }
 
+vec3 sample_wide_13(sampler2D stex, vec2 uv, vec2 resolution, vec2 inv_resolution) {
+	vec2 sample_pos = uv * resolution;
+	vec2 texel = floor(sample_pos - 0.5) + 0.5;
+	vec2 f = sample_pos - texel;
+	vec2 g = 1.0 - f;
+	vec2 fg = f * g;
+
+	vec2 w0 = fg * (0.160511 + f * (-0.091676 + f * (-0.199423 + f * 0.142508)));
+	vec2 w1 = fg * (-0.727435 + f * (0.256969 + f * (0.561192 - f * 0.311618)));
+	vec2 w2 = g + fg * (0.895870 + f * (-0.645254 + f * (-0.895558 + f * 0.524970)));
+	vec2 w3 = f + fg * (0.895870 + g * (-0.645254 + g * (-0.895558 + g * 0.524970)));
+	vec2 w4 = fg * (-0.727435 + g * (0.256969 + g * (0.561192 - g * 0.311618)));
+	vec2 w5 = fg * (0.160511 + g * (-0.091676 + g * (-0.199423 + g * 0.142508)));
+	vec2 w23 = w2 + w3;
+
+	vec2 p0 = (texel - 2.0) * inv_resolution;
+	vec2 p1 = (texel - 1.0) * inv_resolution;
+	vec2 p23 = (texel + w3 / w23) * inv_resolution;
+	vec2 p4 = (texel + 2.0) * inv_resolution;
+	vec2 p5 = (texel + 3.0) * inv_resolution;
+
+	vec3 sum = textureLod(stex, p23, 0.0).rgb * (w23.x * w23.y);
+	sum += (textureLod(stex, vec2(p0.x, p23.y), 0.0).rgb * w0.x + textureLod(stex, vec2(p1.x, p23.y), 0.0).rgb * w1.x + textureLod(stex, vec2(p4.x, p23.y), 0.0).rgb * w4.x + textureLod(stex, vec2(p5.x, p23.y), 0.0).rgb * w5.x) * w23.y;
+	sum += (textureLod(stex, vec2(p23.x, p0.y), 0.0).rgb * w0.y + textureLod(stex, vec2(p23.x, p1.y), 0.0).rgb * w1.y + textureLod(stex, vec2(p23.x, p4.y), 0.0).rgb * w4.y + textureLod(stex, vec2(p23.x, p5.y), 0.0).rgb * w5.y) * w23.x;
+	sum += (textureLod(stex, p1, 0.0).rgb * w1.x + textureLod(stex, vec2(p4.x, p1.y), 0.0).rgb * w4.x) * w1.y;
+	sum += (textureLod(stex, vec2(p1.x, p4.y), 0.0).rgb * w1.x + textureLod(stex, p4, 0.0).rgb * w4.x) * w4.y;
+
+	vec2 near = w1 + w4;
+	vec2 far = w0 + w5;
+	float total = w23.x * w23.y + (near.x + far.x) * w23.y + (near.y + far.y) * w23.x + near.x * near.y;
+	return max(sum / total, vec3(0.0));
+}
+
 /*------------------------------------------------------------------------------
 							  HISTORY CLIPPING
 ------------------------------------------------------------------------------*/
@@ -508,7 +542,10 @@ vec3 temporal_antialiasing(uvec2 pos_group_top_left, uvec2 pos_group, uvec2 pos_
 	// Get input color
 	vec3 color_input = load_color(pos_group);
 
-	vec3 color_history = vel_ok ? expose(sanitize_hdr(sample_catmull_rom_9(tex_history, uv_reprojected, params.resolution, inv_res).rgb)) : color_input;
+	vec3 color_history = color_input;
+	if (vel_ok) {
+		color_history = expose(sanitize_hdr(params.sharp_history != 0u ? sample_wide_13(tex_history, uv_reprojected, params.resolution, inv_res) : sample_catmull_rom_9(tex_history, uv_reprojected, params.resolution, inv_res)));
+	}
 #ifdef MODE_REJECTED_HISTORY
 	vec3 history_unclipped = color_history;
 #endif
