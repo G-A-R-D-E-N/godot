@@ -5619,6 +5619,12 @@ bool RendererSceneCull::_add_ready_instances() const {
 			_adding_ready_instances = false;
 			_update_dirty_instance(inst);
 			_adding_ready_instances = true;
+			if (inst->indexer_id.is_valid()) {
+				_instance_pipeline_wait_list.remove(E);
+				_update_captures_around(inst);
+				added++;
+				continue;
+			}
 		}
 		if (!geom->geometry_instance->are_pipelines_ready() && now_msec - inst->pipeline_wait_start_msec < 30000u) {
 			if (unlikely(log_waiting && !inst->pipeline_wait_reported && now_msec - inst->pipeline_wait_start_msec > 1000u)) {
