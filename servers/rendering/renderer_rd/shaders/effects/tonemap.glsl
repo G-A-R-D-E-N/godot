@@ -49,6 +49,22 @@ layout(set = 1, binding = 0) uniform sampler2D source_auto_exposure;
 layout(set = 2, binding = 0) uniform SAMPLER_FORMAT source_glow;
 layout(set = 2, binding = 1) uniform sampler2D glow_map; // TODO needs multiview support
 
+#ifdef USE_CAMERA_MOTION_BLUR
+layout(set = 4, binding = 0) uniform sampler2D motion_blur_depth;
+layout(set = 4, binding = 1, std140) uniform MotionBlur {
+	mat4 reprojection_matrix;
+	vec2 resolution;
+	float max_pixels;
+	float sharp_depth;
+	uint samples;
+	uint least_samples;
+}
+motion_blur;
+
+#define MOTION_BLUR_COLOR source_color
+#include "camera_motion_blur_inc.glsl"
+#endif
+
 #ifdef USE_1D_LUT
 layout(set = 3, binding = 0) uniform sampler2D source_color_correction;
 #else
@@ -1000,7 +1016,9 @@ vec3 add_glow(vec3 p_color) {
 }
 
 void main() {
-#ifdef USE_MULTIVIEW
+#if defined(USE_CAMERA_MOTION_BLUR)
+	vec4 color = camera_motion_blur(ivec2(gl_FragCoord.xy));
+#elif defined(USE_MULTIVIEW)
 	vec4 color = textureLod(source_color, vec3(uv_interp, ViewIndex), 0.0f);
 #else
 	vec4 color = textureLod(source_color, uv_interp, 0.0f);

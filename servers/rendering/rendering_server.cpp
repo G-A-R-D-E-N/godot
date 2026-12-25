@@ -3888,6 +3888,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/camera/motion_blur/sharp_distance", PROPERTY_HINT_RANGE, "0.05,20,0.01,suffix:m"), 1.0);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/camera/motion_blur/samples", PROPERTY_HINT_RANGE, "2,32,1"), 8);
 	GLOBAL_DEF("rendering/camera/motion_blur/samples_follow_motion", false);
+	GLOBAL_DEF_RST("rendering/camera/motion_blur/join_tonemap", false);
 
 	GLOBAL_DEF("rendering/environment/auto_exposure/debug_log", false);
 	GLOBAL_DEF("rendering/environment/auto_exposure/debug_log_hdr", false);
