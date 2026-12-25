@@ -114,6 +114,45 @@ TEST_CASE("[SeenDepth] A camera that moved or turned opens what the older pictur
 	memdelete(seen);
 }
 
+TEST_CASE("[SeenDepth] Things at the edge stay hidden while the view does not open there") {
+	RendererSceneSeenDepth *seen = memnew(RendererSceneSeenDepth);
+	const RendererSceneSeenDepth::View view = _make_view();
+	_fill_walls(*seen, view, 20.0f, SKY);
+	const Vector3 at_the_left(-75, 0, -40);
+	const Vector3 at_the_top(-50, 41, -40);
+	const Vector3 at_the_bottom(-50, -41, -40);
+	const Transform3D forward(Basis(), Vector3(0.002, -0.002, -0.02));
+	const Transform3D to_the_left(Basis(), Vector3(-0.02, 0, 0));
+	const Transform3D turned_left(Basis(Vector3(0, 1, 0), 0.05), Vector3());
+	const Transform3D turned_right(Basis(Vector3(0, 1, 0), -0.05), Vector3());
+
+	REQUIRE(seen->prepare(BUFFERS, forward, view.projection, 102, 1000000));
+	CHECK_FALSE(_hides(*seen, at_the_left, 3.0));
+	REQUIRE(seen->prepare(BUFFERS, forward, view.projection, 102, 1000000, true));
+	CHECK_MESSAGE(_hides(*seen, at_the_left, 3.0), "Walking ahead shows nothing new at the edges.");
+	CHECK(_hides(*seen, at_the_top, 3.0));
+	CHECK(_hides(*seen, at_the_bottom, 3.0));
+	CHECK_FALSE_MESSAGE(_hides(*seen, Vector3(75, 0, -40), 3.0), "Only sky in front of it.");
+	REQUIRE(seen->prepare(BUFFERS, Transform3D(Basis(), Vector3(0, 0, 0.02)), view.projection, 102, 1000000, true));
+	CHECK_FALSE_MESSAGE(_hides(*seen, at_the_left, 3.0), "Walking backwards opens every edge.");
+	CHECK_FALSE(_hides(*seen, at_the_top, 3.0));
+	CHECK_FALSE(_hides(*seen, at_the_bottom, 3.0));
+	CHECK(_hides(*seen, Vector3(-20, 0, -40), 1.0));
+	REQUIRE(seen->prepare(BUFFERS, Transform3D(Basis(), Vector3(0, -0.02, 0)), view.projection, 102, 1000000, true));
+	CHECK_FALSE_MESSAGE(_hides(*seen, at_the_bottom, 3.0), "The camera stepped down.");
+	CHECK(_hides(*seen, at_the_top, 3.0));
+	REQUIRE(seen->prepare(BUFFERS, to_the_left, view.projection, 102, 1000000, true));
+	CHECK_FALSE_MESSAGE(_hides(*seen, at_the_left, 3.0), "The camera stepped towards the edge.");
+	CHECK(_hides(*seen, at_the_top, 3.0));
+	REQUIRE(seen->prepare(BUFFERS, turned_left, view.projection, 102, 1000000, true));
+	CHECK_FALSE_MESSAGE(_hides(*seen, at_the_left, 3.0), "The camera turned towards the edge.");
+	CHECK_FALSE_MESSAGE(_hides(*seen, at_the_top, 3.0), "The upper edge rises on the side the camera turns to.");
+	REQUIRE(seen->prepare(BUFFERS, turned_right, view.projection, 102, 1000000, true));
+	CHECK(_hides(*seen, at_the_left, 3.0));
+	CHECK(_hides(*seen, at_the_top, 3.0));
+	memdelete(seen);
+}
+
 TEST_CASE("[SeenDepth] Old, foreign and jumped pictures are not used") {
 	RendererSceneSeenDepth *seen = memnew(RendererSceneSeenDepth);
 	const RendererSceneSeenDepth::View view = _make_view();

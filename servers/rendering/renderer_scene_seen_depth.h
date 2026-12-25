@@ -44,6 +44,7 @@ public:
 	static constexpr float MAX_MOVED = 1.0f;
 	static constexpr float MAX_SPEED = 40.0f;
 	static constexpr float MAX_TURNED_PIXELS = 0.01f;
+	static constexpr float LEAST_AHEAD = 0.05f;
 	static constexpr float MAX_SECONDS_OLD = 0.01f;
 	static constexpr float NEAR_THINGS_SPEED = 3.0f;
 	static constexpr float NEAREST_WHILE_TURNING = 2.5f;
@@ -51,6 +52,7 @@ public:
 	enum Kind {
 		KIND_OBJECTS = 1,
 		KIND_LAMPS = 2,
+		KIND_EDGES = 4,
 	};
 
 	struct Range {
@@ -69,6 +71,12 @@ public:
 	};
 
 private:
+	struct Opening {
+		float beside = 0.0f;
+		float from = FLT_MAX;
+		float to = -FLT_MAX;
+	};
+
 	Range ranges[MAX_CELLS * MAX_CELLS * 2];
 	Size2i level_sizes[MAX_LEVELS];
 	uint32_t level_starts[MAX_LEVELS] = {};
@@ -86,6 +94,9 @@ private:
 
 	bool ready = false;
 	bool turned = false;
+	bool follows_edges = false;
+	Opening openings[4];
+	float drift = 0.0f;
 	float slack = 0.0f;
 	float nearest_allowed = 0.0f;
 	float nearest_while_turning = 0.0f;
@@ -93,13 +104,16 @@ private:
 	SafeNumeric<uint32_t> asked;
 	SafeNumeric<uint32_t> hidden;
 
+	void _find_openings(const Vector2 p_corners[4], const Vector3 &p_step, float p_widest);
+	bool _shows_more(float p_min_x, float p_min_y, float p_max_x, float p_max_y, float p_ahead) const;
+
 public:
 	static RendererSceneSeenDepth shared;
 
 	static Size2i get_cells(const Size2i &p_size, int p_cell_pixels) { return Size2i(MAX(1, p_size.x / p_cell_pixels), MAX(1, p_size.y / p_cell_pixels)); }
 
 	void fill(const View &p_view, const Range *p_ranges);
-	bool prepare(ObjectID p_render_buffers, const Transform3D &p_transform, const Projection &p_projection, uint64_t p_picture, uint64_t p_usec);
+	bool prepare(ObjectID p_render_buffers, const Transform3D &p_transform, const Projection &p_projection, uint64_t p_picture, uint64_t p_usec, bool p_follows_edges = false);
 	bool hides(const real_t p_bounds[6]) const;
 	void count(uint32_t p_asked, uint32_t p_hidden) {
 		asked.add(p_asked);
