@@ -2283,7 +2283,7 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 
 		if (p_render_data->directional_shadows.size()) {
 			light_storage->update_directional_shadow_atlas();
-			const bool static_atlas_ready = all_directional_shadows_cached(p_render_data) && light_storage->ensure_directional_shadow_static_atlas();
+			const bool static_atlas_ready = light_storage->prepare_directional_shadow_static_atlas(all_directional_shadows_cached(p_render_data));
 			if (!static_atlas_ready) {
 				RD::get_singleton()->draw_list_begin(light_storage->direction_shadow_get_fb(), RD::DRAW_CLEAR_DEPTH, Vector<Color>(), 0.0f);
 				RD::get_singleton()->draw_list_end();
@@ -4511,7 +4511,8 @@ struct SunTileCount {
 			return;
 		}
 		begin = now;
-		String text = "[GARDEN_SUN_TILES]";
+		const DirectionalShadowTileStore &store = RendererRD::LightStorage::get_singleton()->directional_shadow_get_tile_store();
+		String text = vformat("[GARDEN_SUN_TILES] kept_apart=%d of %d", store.get_used_slots(), store.slot_count);
 		for (int i = 0; i < DirectionalShadowLiveTiles::CASCADES; i++) {
 			Zone &c = zones[i];
 			if (c.passes > 0) {
@@ -4566,14 +4567,32 @@ void RenderForwardClustered::_update_live_shadow_tiles(const RenderShadowData &p
 	ShadowStaticCacheOverride &shadow = scene_state.shadow_cache_override;
 	DirectionalShadowLiveTiles &live = light_storage->directional_shadow_get_live_tiles();
 	const bool has_parts = GLOBAL_GET_CACHED(bool, "rendering/lights_and_shadows/directional_shadow/copy_changed_tiles") && shadow.copy_from_tex.is_valid() && p_shadow.pass < DirectionalShadowLiveTiles::CASCADES && light_storage->directional_shadow_get_count() == 1 && light_storage->light_directional_get_shadow_mode(light_storage->light_instance_get_base_light(p_shadow.light)) == RSE::LIGHT_DIRECTIONAL_SHADOW_PARALLEL_4_SPLITS;
-	if (!has_parts) {
+	const DirectionalShadowTileStore &store = light_storage->directional_shadow_get_tile_store();
+	if (!has_parts && !store.active) {
 		live.mark_all();
 		return;
 	}
 	const Projection camera = light_storage->light_instance_get_shadow_camera(p_shadow.light, p_shadow.pass);
 	const Transform3D to_light = light_storage->light_instance_get_shadow_transform(p_shadow.light, p_shadow.pass).affine_inverse();
-	uint64_t &stale = live.stale[p_shadow.pass];
 	sun_tile_count.zone = p_shadow.pass;
+	if (store.active) {
+		KeptShadowTiles &kept = shadow.kept_tiles;
+		kept.cascade = p_shadow.pass;
+		kept.drawn_whole = p_adopted || p_shadow.static_cache_rebuild;
+		kept.drawn_parts = p_shadow.static_cache_append || p_shadow.static_cache_tiles.has_area();
+		if (p_shadow.instances.size() > 0) {
+			shadow.tiles = has_parts ? DirectionalShadowLiveTiles::get_enclosing_rect(MAX(_get_shadow_caster_tiles(p_shadow.instances, camera, to_light), uint64_t(1))) : Rect2i();
+			kept.covered = has_parts ? DirectionalShadowLiveTiles::get_rect_tiles(shadow.tiles) : DirectionalShadowLiveTiles::ALL;
+		}
+		shadow.copy_from_tex = RID();
+		shadow.copy_to_tex = RID();
+		shadow.copy_together = true;
+		if (unlikely(SunTileCount::is_on())) {
+			sun_tile_count.end_pass(kept.drawn_whole ? 0 : store.held[p_shadow.pass], kept.covered);
+		}
+		return;
+	}
+	uint64_t &stale = live.stale[p_shadow.pass];
 	if (p_adopted || p_shadow.static_cache_rebuild) {
 		sun_tile_count.because(p_adopted ? SunTileCount::WHY_ADOPTED : SunTileCount::WHY_REBUILD);
 		stale = DirectionalShadowLiveTiles::ALL;
@@ -4597,6 +4616,7 @@ void RenderForwardClustered::_update_live_shadow_tiles(const RenderShadowData &p
 void RenderForwardClustered::_limit_shadow_pass_to_tiles(SceneState::ShadowPass &r_shadow_pass) const {
 	r_shadow_pass.copy_tiles = scene_state.shadow_cache_override.copy_tiles;
 	r_shadow_pass.copy_together = scene_state.shadow_cache_override.copy_together;
+	r_shadow_pass.kept_tiles = scene_state.shadow_cache_override.kept_tiles;
 	const Rect2i &tiles = scene_state.shadow_cache_override.tiles;
 	if (tiles.has_area()) {
 		r_shadow_pass.viewport = r_shadow_pass.rect;
@@ -4766,13 +4786,23 @@ void RenderForwardClustered::_render_shadow_end() {
 	RD::get_singleton()->draw_command_begin_label("Shadow Render");
 	const uint64_t draw_from_usec = unlikely(fill_times.enabled) ? OS::get_singleton()->get_ticks_usec() : 0;
 
+	RendererRD::LightStorage *light_storage = RendererRD::LightStorage::get_singleton();
+	for (const SceneState::ShadowPass &shadow_pass : scene_state.shadow_passes) {
+		if (shadow_pass.kept_tiles.cascade >= 0) {
+			light_storage->directional_shadow_keep_tiles(shadow_pass.kept_tiles, shadow_pass.viewport.has_area() ? shadow_pass.viewport : shadow_pass.rect);
+		}
+	}
+	light_storage->directional_shadow_restore_tiles();
+
 	LocalVector<Rect2i> copy_parts;
 	const SceneState::ShadowPass *copies = nullptr;
 	for (SceneState::ShadowPass &shadow_pass : scene_state.shadow_passes) {
 		sh_elems += shadow_pass.element_count;
 		if (shadow_pass.copy_together) {
-			add_shadow_copy_parts(shadow_pass, copy_parts);
-			copies = &shadow_pass;
+			if (shadow_pass.kept_tiles.cascade < 0) {
+				add_shadow_copy_parts(shadow_pass, copy_parts);
+				copies = &shadow_pass;
+			}
 			continue;
 		}
 		if (shadow_pass.copy_from_tex.is_valid() && shadow_pass.copy_to_tex.is_valid()) {
@@ -4784,10 +4814,11 @@ void RenderForwardClustered::_render_shadow_end() {
 	if (copies) {
 		RENDER_TIMESTAMP("Copy Sun Shadow Tiles");
 		RD::get_singleton()->texture_copy_parts(copies->copy_from_tex, copies->copy_to_tex, copy_parts);
-		for (SceneState::ShadowPass &shadow_pass : scene_state.shadow_passes) {
-			if (shadow_pass.copy_together) {
-				_draw_shadow_pass(shadow_pass);
-			}
+	}
+	light_storage->directional_shadow_save_tiles();
+	for (SceneState::ShadowPass &shadow_pass : scene_state.shadow_passes) {
+		if (shadow_pass.copy_together) {
+			_draw_shadow_pass(shadow_pass);
 		}
 	}
 

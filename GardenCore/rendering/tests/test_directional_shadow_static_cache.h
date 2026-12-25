@@ -31,6 +31,7 @@
 #pragma once
 
 #include "GardenCore/rendering/gi_stack/directional_shadow_static_cache.h"
+#include "core/math/random_pcg.h"
 #include "core/templates/local_vector.h"
 
 #include "tests/test_macros.h"
@@ -1090,6 +1091,106 @@ TEST_CASE("[ShadowCache] Stopping the spread redraw of one sun leaves that of an
 	CHECK(log.active_spread_id == second.id);
 	second.cancel(&log);
 	CHECK(log.active_spread_id == 0);
+}
+
+TEST_CASE("[ShadowCache] The store of covered tiles always gives back the still shadow") {
+	typedef DirectionalShadowTileStore Store;
+	struct Tile {
+		int still = 0;
+		bool has_mover = false;
+	};
+	const int tile_pixels = 4;
+	const int zone_pixels = tile_pixels * Store::SIDE;
+	const Rect2i zones[Store::CASCADES] = {
+		Rect2i(0, 0, zone_pixels, zone_pixels),
+		Rect2i(zone_pixels, 0, zone_pixels, zone_pixels),
+		Rect2i(0, zone_pixels, zone_pixels, zone_pixels),
+		Rect2i(zone_pixels, zone_pixels, zone_pixels, zone_pixels),
+	};
+	const int map_side = Store::SIDE * 2;
+	LocalVector<Tile> map;
+	map.resize(map_side * map_side);
+	LocalVector<int> wanted;
+	wanted.resize(map.size());
+	LocalVector<int> kept;
+	const auto map_index = [&](const Point2i &p_pixel) { return p_pixel.y / tile_pixels * map_side + p_pixel.x / tile_pixels; };
+	const auto kept_index = [&](const Point2i &p_pixel) { return p_pixel.y / tile_pixels * Store::SIDE + p_pixel.x / tile_pixels; };
+
+	Store store;
+	store.slot_size = Size2i(tile_pixels, tile_pixels);
+	RandomPCG random(1234);
+	const auto below = [&](int p_end) { return int(random.rand() % uint32_t(p_end)); };
+	int version = 1;
+	int wrong_shown = 0;
+	int wrong_saved = 0;
+	int wrong_kept = 0;
+	uint32_t most_slots = 0;
+	for (uint32_t i = 0; i < map.size(); i++) {
+		map[i].still = wanted[i] = version;
+	}
+	for (int frame = 0; frame < 4000; frame++) {
+		KeptShadowTiles tiles[Store::CASCADES];
+		for (int c = 0; c < Store::CASCADES; c++) {
+			tiles[c].cascade = c;
+			tiles[c].drawn_whole = below(20) == 0;
+			tiles[c].drawn_parts = below(8) == 0;
+			const int kind = below(40);
+			if (kind == 0 || frame == 2000) {
+				tiles[c].covered = UINT64_MAX;
+			} else if (kind < 34 && frame < 3990) {
+				const Point2i at(below(Store::SIDE), below(Store::SIDE));
+				const Size2i size(1 + below(Store::SIDE - at.x), 1 + below(Store::SIDE - at.y));
+				tiles[c].covered = DirectionalShadowLiveTiles::get_rect_tiles(Rect2i(at, size));
+			}
+			if (frame >= 3990) {
+				tiles[c].covered = 0;
+			}
+			const uint32_t needed = store.begin(tiles[c], zones[c]);
+			if (needed > store.slot_count) {
+				store.add_slots(Store::get_slot_count_for(needed));
+				kept.resize(store.slot_count);
+			}
+			store.finish(tiles[c]);
+		}
+		most_slots = MAX(most_slots, store.slot_count);
+		for (uint32_t i = 0; i < store.restore.from.size(); i++) {
+			map[map_index(store.restore.to[i])] = Tile{ kept[kept_index(store.restore.from[i].position)], false };
+		}
+		store.restore.clear();
+		for (int c = 0; c < Store::CASCADES; c++) {
+			for (int i = 0; i < Store::TILES; i++) {
+				const int index = map_index(Store::get_tile_pixels(i, zones[c]).position);
+				if (tiles[c].drawn_whole) {
+					map[index] = Tile{ ++version, false };
+					wanted[index] = version;
+				}
+				if (tiles[c].drawn_parts && below(6) == 0) {
+					map[index].still = wanted[index] = ++version;
+				}
+				wrong_shown += map[index].has_mover || map[index].still != wanted[index] ? 1 : 0;
+			}
+		}
+		for (uint32_t i = 0; i < store.save.from.size(); i++) {
+			const Tile &tile = map[map_index(store.save.from[i].position)];
+			wrong_saved += tile.has_mover ? 1 : 0;
+			kept[kept_index(store.save.to[i])] = tile.still;
+		}
+		store.save.clear();
+		for (int c = 0; c < Store::CASCADES; c++) {
+			for (int i = 0; i < Store::TILES; i++) {
+				const bool covered = (tiles[c].covered & (uint64_t(1) << i)) != 0;
+				const int index = map_index(Store::get_tile_pixels(i, zones[c]).position);
+				map[index].has_mover = covered;
+				wrong_kept += covered != ((store.held[c] & (uint64_t(1) << i)) != 0) || (covered && kept[store.slots[c][i]] != wanted[index]) ? 1 : 0;
+			}
+		}
+	}
+	CHECK(wrong_shown == 0);
+	CHECK(wrong_saved == 0);
+	CHECK(wrong_kept == 0);
+	CHECK(most_slots == uint32_t(Store::TILES * Store::CASCADES));
+	CHECK(store.get_used_slots() == 0);
+	CHECK(store.get_map_size(Store::LEAST_SLOTS) == Size2i(zone_pixels, zone_pixels));
 }
 
 } // namespace TestDirectionalShadowStaticCache

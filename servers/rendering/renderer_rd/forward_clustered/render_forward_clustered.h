@@ -595,6 +595,7 @@ private:
 			Rect2i viewport;
 			uint64_t copy_tiles;
 			bool copy_together;
+			KeptShadowTiles kept_tiles;
 			bool copies_one_zone;
 			bool clear_depth;
 			bool flip_cull;

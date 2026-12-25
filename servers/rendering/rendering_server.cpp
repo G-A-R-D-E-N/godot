@@ -4076,6 +4076,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/lights_and_shadows/directional_shadow/range_end_redraw_interval_ms", PROPERTY_HINT_RANGE, "-1,2000,1,suffix:ms"), -1);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/lights_and_shadows/directional_shadow/redraw_changed_tiles", PROPERTY_HINT_RANGE, "0,64,1"), 0);
 	GLOBAL_DEF("rendering/lights_and_shadows/directional_shadow/copy_changed_tiles", false);
+	GLOBAL_DEF("rendering/lights_and_shadows/directional_shadow/keep_covered_tiles_only", false);
 	GLOBAL_DEF("rendering/lights_and_shadows/directional_shadow/redraw_limits_all_changes", false);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/lights_and_shadows/directional_shadow/redraw_spread_frames", PROPERTY_HINT_RANGE, "0,64,1"), 0);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/lights_and_shadows/directional_shadow/redraw_spread_msec", PROPERTY_HINT_RANGE, "0,500,1,suffix:ms"), 0);

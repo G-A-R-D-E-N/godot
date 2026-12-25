@@ -3261,7 +3261,91 @@ void LightStorage::shadow_atlas_set_light_static_version(RID p_atlas, RID p_ligh
 	}
 }
 
+void LightStorage::_free_directional_shadow_tiles() {
+	DirectionalShadowTileStore &store = directional_shadow.tile_store;
+	if (store.depth.is_valid()) {
+		RD::get_singleton()->free_rid(store.depth);
+		store.depth = RID();
+	}
+	store.clear();
+}
+
+bool LightStorage::prepare_directional_shadow_static_atlas(bool p_all_cached) {
+	DirectionalShadowTileStore &store = directional_shadow.tile_store;
+	DirectionalShadowStaticAtlas &kept = directional_shadow.static_atlas;
+	const bool wanted = p_all_cached && GLOBAL_GET_CACHED(bool, "rendering/lights_and_shadows/directional_shadow/keep_covered_tiles_only");
+	store.steady_frames = wanted ? store.steady_frames + 1 : 0;
+	const Vector3 size(directional_shadow.size, directional_shadow.size, 1);
+	if (store.active && !wanted) {
+		for (int i = 0; i < DirectionalShadowTileStore::CASCADES; i++) {
+			store.put_back(i);
+		}
+		directional_shadow_restore_tiles();
+		store.active = false;
+		if (kept.owner.is_valid() && directional_shadow.depth.is_valid() && ensure_directional_shadow_static_atlas()) {
+			RD::get_singleton()->texture_copy(directional_shadow.depth, kept.depth, Vector3(), Vector3(), size, 0, 0, 0, 0);
+		}
+		_free_directional_shadow_tiles();
+		directional_shadow.live_tiles.mark_all();
+	} else if (!store.active && wanted && directional_shadow.depth.is_valid() && (kept.depth.is_null() || store.steady_frames > DirectionalShadowTileStore::FRAMES_UNTIL_USE)) {
+		if (kept.depth.is_valid()) {
+			RD::get_singleton()->texture_copy(kept.depth, directional_shadow.depth, Vector3(), Vector3(), size, 0, 0, 0, 0);
+			kept.free_map(RD::get_singleton());
+		}
+		store.active = true;
+	}
+	return p_all_cached && ensure_directional_shadow_static_atlas();
+}
+
+void LightStorage::directional_shadow_keep_tiles(const KeptShadowTiles &p_tiles, const Rect2i &p_zone) {
+	DirectionalShadowTileStore &store = directional_shadow.tile_store;
+	const Size2i slot_size = (p_zone.size + Size2i(DirectionalShadowTileStore::SIDE - 1, DirectionalShadowTileStore::SIDE - 1)) / DirectionalShadowTileStore::SIDE;
+	if (store.slot_size != slot_size) {
+		_free_directional_shadow_tiles();
+		store.slot_size = slot_size;
+	}
+	const uint32_t needed = store.begin(p_tiles, p_zone);
+	if (needed > store.slot_count) {
+		const uint32_t slots = DirectionalShadowTileStore::get_slot_count_for(needed);
+		const Size2i map_size = store.get_map_size(slots);
+		RD::TextureFormat tf;
+		tf.format = get_shadow_atlas_depth_format(directional_shadow.use_16_bits);
+		tf.width = map_size.x;
+		tf.height = map_size.y;
+		tf.usage_bits = get_shadow_atlas_depth_usage_bits();
+		const RID depth = RD::get_singleton()->texture_create(tf, RD::TextureView());
+		ERR_FAIL_COND_MSG(depth.is_null(), "There is no video memory for the covered parts of the directional shadow.");
+		if (store.depth.is_valid()) {
+			const Size2i old_size = store.get_map_size(store.slot_count);
+			RD::get_singleton()->texture_copy(store.depth, depth, Vector3(), Vector3(), Vector3(old_size.x, old_size.y, 1), 0, 0, 0, 0);
+			RD::get_singleton()->free_rid(store.depth);
+		}
+		store.depth = depth;
+		store.add_slots(slots);
+	}
+	store.finish(p_tiles);
+}
+
+void LightStorage::directional_shadow_restore_tiles() {
+	DirectionalShadowTileStore &store = directional_shadow.tile_store;
+	if (!store.restore.from.is_empty()) {
+		RD::get_singleton()->texture_copy_parts(store.depth, directional_shadow.depth, store.restore.from, &store.restore.to);
+	}
+	store.restore.clear();
+}
+
+void LightStorage::directional_shadow_save_tiles() {
+	DirectionalShadowTileStore &store = directional_shadow.tile_store;
+	if (!store.save.from.is_empty()) {
+		RD::get_singleton()->texture_copy_parts(directional_shadow.depth, store.depth, store.save.from, &store.save.to);
+	}
+	store.save.clear();
+}
+
 bool LightStorage::ensure_directional_shadow_static_atlas() {
+	if (directional_shadow.tile_store.active) {
+		return directional_shadow.depth.is_valid();
+	}
 	return directional_shadow.static_atlas.ensure(RD::get_singleton(), Size2i(directional_shadow.size, directional_shadow.size), get_shadow_atlas_depth_format(directional_shadow.use_16_bits), get_shadow_atlas_depth_usage_bits());
 }
 
@@ -3288,6 +3372,7 @@ void LightStorage::directional_shadow_atlas_set_size(int p_size, bool p_16_bits)
 		directional_shadow.fb = RID();
 		RendererSceneRenderRD::get_singleton()->base_uniforms_changed();
 	}
+	_free_directional_shadow_tiles();
 	directional_shadow.static_atlas.reset(RD::get_singleton());
 	directional_shadow.spread_atlas.reset(RD::get_singleton());
 }

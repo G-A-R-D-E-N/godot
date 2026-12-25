@@ -49,6 +49,13 @@
 
 #include <cstdint>
 
+struct KeptShadowTiles {
+	int cascade = -1;
+	uint64_t covered = 0;
+	bool drawn_whole = false;
+	bool drawn_parts = false;
+};
+
 struct ShadowStaticCacheOverride {
 	RID override_fb;
 	RID copy_from_tex;
@@ -59,6 +66,7 @@ struct ShadowStaticCacheOverride {
 	uint64_t copy_tiles = UINT64_MAX;
 	bool copy_together = false;
 	bool one_zone = false;
+	KeptShadowTiles kept_tiles;
 };
 
 struct StaticShadowInvalidationLog;
@@ -503,6 +511,127 @@ struct DirectionalShadowLiveTiles {
 			to[i] = int(MIN(Math::floor(high), real_t(DirectionalCascadeCache::TILES_PER_SIDE - 1)));
 		}
 		return get_rect_tiles(Rect2i(from[0], from[1], to[0] - from[0] + 1, to[1] - from[1] + 1));
+	}
+};
+
+struct DirectionalShadowTileStore {
+	static constexpr int SIDE = DirectionalCascadeCache::TILES_PER_SIDE;
+	static constexpr int TILES = SIDE * SIDE;
+	static constexpr int CASCADES = DirectionalShadowLiveTiles::CASCADES;
+	static constexpr uint32_t LEAST_SLOTS = TILES;
+	static constexpr uint32_t FRAMES_UNTIL_USE = 300;
+
+	struct Copies {
+		LocalVector<Rect2i> from;
+		LocalVector<Point2i> to;
+
+		void add(const Rect2i &p_from, const Point2i &p_to) {
+			from.push_back(p_from);
+			to.push_back(p_to);
+		}
+		void clear() {
+			from.clear();
+			to.clear();
+		}
+	};
+
+	bool active = false;
+	uint32_t steady_frames = 0;
+	RID depth;
+	Size2i slot_size;
+	uint32_t slot_count = 0;
+	uint64_t held[CASCADES] = {};
+	uint16_t slots[CASCADES][TILES] = {};
+	Rect2i zones[CASCADES];
+	LocalVector<uint16_t> free_slots;
+	Copies restore;
+	Copies save;
+
+	uint32_t get_used_slots() const { return slot_count - free_slots.size(); }
+	Size2i get_map_size(uint32_t p_slots) const { return slot_size * Size2i(SIDE, p_slots / SIDE); }
+	Point2i get_slot_position(uint32_t p_slot) const { return slot_size * Point2i(p_slot % SIDE, p_slot / SIDE); }
+	static Rect2i get_tile_pixels(int p_tile, const Rect2i &p_zone) { return DirectionalCascadeCache::get_tile_pixels(Rect2i(p_tile % SIDE, p_tile / SIDE, 1, 1), p_zone); }
+
+	void forget(int p_cascade) {
+		for (int i = 0; i < TILES; i++) {
+			if ((held[p_cascade] & (uint64_t(1) << i)) != 0) {
+				free_slots.push_back(slots[p_cascade][i]);
+			}
+		}
+		held[p_cascade] = 0;
+	}
+
+	void put_back(int p_cascade) {
+		for (int i = 0; i < TILES; i++) {
+			if ((held[p_cascade] & (uint64_t(1) << i)) != 0) {
+				const Rect2i tile = get_tile_pixels(i, zones[p_cascade]);
+				restore.add(Rect2i(get_slot_position(slots[p_cascade][i]), tile.size), tile.position);
+			}
+		}
+	}
+
+	uint32_t begin(const KeptShadowTiles &p_tiles, const Rect2i &p_zone) {
+		const int cascade = p_tiles.cascade;
+		if (p_tiles.drawn_whole || zones[cascade] != p_zone) {
+			forget(cascade);
+		} else {
+			put_back(cascade);
+		}
+		zones[cascade] = p_zone;
+		uint32_t missing = 0;
+		for (int i = 0; i < TILES; i++) {
+			const uint64_t bit = uint64_t(1) << i;
+			if ((held[cascade] & bit) != 0 && (p_tiles.covered & bit) == 0) {
+				free_slots.push_back(slots[cascade][i]);
+				held[cascade] &= ~bit;
+			}
+			missing += (held[cascade] & bit) == 0 && (p_tiles.covered & bit) != 0 ? 1 : 0;
+		}
+		return missing > free_slots.size() ? get_used_slots() + missing : slot_count;
+	}
+
+	static uint32_t get_slot_count_for(uint32_t p_needed) {
+		uint32_t count = LEAST_SLOTS;
+		while (count < p_needed) {
+			count *= 2;
+		}
+		return count;
+	}
+
+	void add_slots(uint32_t p_slots) {
+		for (uint32_t i = p_slots; i > slot_count; i--) {
+			free_slots.push_back(uint16_t(i - 1));
+		}
+		slot_count = p_slots;
+	}
+
+	void finish(const KeptShadowTiles &p_tiles) {
+		const int cascade = p_tiles.cascade;
+		for (int i = 0; i < TILES; i++) {
+			const uint64_t bit = uint64_t(1) << i;
+			if ((p_tiles.covered & bit) == 0) {
+				continue;
+			}
+			if ((held[cascade] & bit) == 0) {
+				slots[cascade][i] = free_slots[free_slots.size() - 1];
+				free_slots.resize(free_slots.size() - 1);
+				held[cascade] |= bit;
+			} else if (!p_tiles.drawn_parts) {
+				continue;
+			}
+			save.add(get_tile_pixels(i, zones[cascade]), get_slot_position(slots[cascade][i]));
+		}
+	}
+
+	void clear() {
+		for (int i = 0; i < CASCADES; i++) {
+			held[i] = 0;
+			zones[i] = Rect2i();
+		}
+		free_slots.clear();
+		restore.clear();
+		save.clear();
+		slot_count = 0;
 	}
 };
 
@@ -1110,12 +1239,17 @@ struct DirectionalShadowStaticAtlas {
 	}
 
 	template <typename RDT>
-	void reset(RDT *p_rd) {
+	void free_map(RDT *p_rd) {
 		if (depth.is_valid()) {
 			p_rd->free_rid(depth);
 			depth = RID();
 			fb = RID();
 		}
+	}
+
+	template <typename RDT>
+	void reset(RDT *p_rd) {
+		free_map(p_rd);
 		invalidate();
 	}
 

@@ -3506,7 +3506,7 @@ Error RenderingDevice::texture_copy(RID p_from_texture, RID p_to_texture, const 
 	return OK;
 }
 
-Error RenderingDevice::texture_copy_parts(RID p_from_texture, RID p_to_texture, const LocalVector<Rect2i> &p_parts) {
+Error RenderingDevice::texture_copy_parts(RID p_from_texture, RID p_to_texture, const LocalVector<Rect2i> &p_parts, const LocalVector<Point2i> *p_to) {
 	ERR_RENDER_THREAD_GUARD_V(ERR_UNAVAILABLE);
 
 	Texture *src_tex = texture_owner.get_or_null(p_from_texture);
@@ -3515,13 +3515,17 @@ Error RenderingDevice::texture_copy_parts(RID p_from_texture, RID p_to_texture, 
 	ERR_FAIL_NULL_V(dst_tex, ERR_INVALID_PARAMETER);
 	ERR_FAIL_COND_V_MSG(src_tex->bound || dst_tex->bound, ERR_INVALID_PARAMETER, "Textures can't be copied while a draw list that uses one of them as part of a framebuffer is being created.");
 	ERR_FAIL_COND_V(!(src_tex->usage_flags & TEXTURE_USAGE_CAN_COPY_FROM_BIT) || !(dst_tex->usage_flags & TEXTURE_USAGE_CAN_COPY_TO_BIT), ERR_INVALID_PARAMETER);
-	ERR_FAIL_COND_V(src_tex->format != dst_tex->format || src_tex->width != dst_tex->width || src_tex->height != dst_tex->height, ERR_INVALID_PARAMETER);
+	ERR_FAIL_COND_V(src_tex->format != dst_tex->format || (p_to != nullptr && p_to->size() != p_parts.size()), ERR_INVALID_PARAMETER);
 
-	const Rect2i whole(0, 0, src_tex->width, src_tex->height);
+	const Rect2i whole_from(0, 0, src_tex->width, src_tex->height);
+	const Rect2i whole_to(0, 0, dst_tex->width, dst_tex->height);
+	ERR_FAIL_COND_V(p_to == nullptr && whole_from != whole_to, ERR_INVALID_PARAMETER);
 	LocalVector<RDD::TextureCopyRegion> regions;
 	regions.reserve(p_parts.size());
-	for (const Rect2i &part : p_parts) {
-		ERR_FAIL_COND_V(!part.has_area() || !whole.encloses(part), ERR_INVALID_PARAMETER);
+	for (uint32_t i = 0; i < p_parts.size(); i++) {
+		const Rect2i &part = p_parts[i];
+		const Point2i to = p_to != nullptr ? (*p_to)[i] : part.position;
+		ERR_FAIL_COND_V(!part.has_area() || !whole_from.encloses(part) || !whole_to.encloses(Rect2i(to, part.size)), ERR_INVALID_PARAMETER);
 		RDD::TextureCopyRegion region;
 		region.src_subresources.aspect = src_tex->read_aspect_flags;
 		region.src_subresources.mipmap = 0;
@@ -3529,7 +3533,7 @@ Error RenderingDevice::texture_copy_parts(RID p_from_texture, RID p_to_texture, 
 		region.src_subresources.layer_count = 1;
 		region.src_offset = Vector3i(part.position.x, part.position.y, 0);
 		region.dst_subresources = region.src_subresources;
-		region.dst_offset = region.src_offset;
+		region.dst_offset = Vector3i(to.x, to.y, 0);
 		region.size = Vector3i(part.size.x, part.size.y, 1);
 		regions.push_back(region);
 	}
