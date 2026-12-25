@@ -631,7 +631,27 @@ private:
 	RID instance_buffer;
 	RID tlas_node_buffer;
 	RID material_buffer;
+	struct DirectLightInfo {
+		float direct_e = 0.0f;
+		float clearance = 0.0f;
+		float radius = 0.0f;
+		bool casts_shadow = true;
+		uint32_t shell_count = 0;
+		RID shell_instance[4];
+		int32_t shell_surface[4] = {};
+	};
 	RID light_buffer;
+	RID direct_light_energy_buffer;
+	uint32_t direct_light_energy_capacity = 0;
+	RID direct_light_exclude_buffer;
+	uint32_t direct_light_exclude_capacity = 0;
+	RID emitter_cdf_buffer;
+	uint32_t emitter_cdf_capacity = 0;
+	uint32_t emitter_cdf_generation = 0;
+	uint32_t emitter_cdf_count = 0;
+	bool emitter_cdf_proxy_traced = false;
+	HashMap<uint32_t, DirectLightInfo> direct_energy_by_pad;
+	void _update_pt_direct_buffers(bool p_proxy_traced);
 	RID scene_data_buffer;
 	RID light_grid_offset_buffer;
 	RID light_grid_entry_buffer;
@@ -815,6 +835,9 @@ public:
 	RID get_tlas_node_buffer() const { return tlas_node_buffer; }
 	RID get_material_buffer() const { return material_buffer; }
 	RID get_light_buffer() const { return light_buffer; }
+	RID get_direct_light_energy_buffer() const { return direct_light_energy_buffer; }
+	RID get_direct_light_exclude_buffer() const { return direct_light_exclude_buffer; }
+	RID get_emitter_cdf_buffer() const { return emitter_cdf_buffer; }
 	RID get_scene_data_buffer() const { return scene_data_buffer; }
 	RID get_triangle_uv_buffer() const { return triangle_uv_buffer; }
 	RID get_triangle_emitters() const { return triangle_emitter_buffer; }

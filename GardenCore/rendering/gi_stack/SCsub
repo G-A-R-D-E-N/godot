@@ -54,6 +54,7 @@ env_gi_stack.add_source_files(
         "ray_scene_lights.cpp",
         "ray_scene_materials.cpp",
         "ray_scene_pbr.cpp",
+        "ray_scene_pt_direct.cpp",
         "rtgi.cpp",
         "rtgi_restarts.cpp",
         "sharc_cache.cpp",

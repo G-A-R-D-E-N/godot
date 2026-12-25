@@ -53,6 +53,7 @@
 #ifdef MODULE_GARDENCORE_ENABLED
 #include "GardenCore/rendering/gi_stack/direct_shadows.h"
 #include "GardenCore/rendering/pt_denoiser/pt_denoiser.h"
+#include "GardenCore/rendering/pt_denoiser/pt_integrator.h"
 #include "GardenCore/rendering/pt_denoiser/pt_signals.h"
 #endif
 
@@ -180,8 +181,11 @@ public:
 #ifdef MODULE_GARDENCORE_ENABLED
 		RendererRD::PtSignals pt_signals;
 		RendererRD::PtDenoiser pt_denoiser;
+		RendererRD::PtIntegrator pt_integrator;
 		RendererRD::PtSignals &get_pt_signals() { return pt_signals; }
 		const RendererRD::PtSignals &get_pt_signals() const { return pt_signals; }
+		RendererRD::PtIntegrator &get_pt_integrator() { return pt_integrator; }
+		const RendererRD::PtIntegrator &get_pt_integrator() const { return pt_integrator; }
 #endif
 
 #ifdef METAL_MFXTEMPORAL_ENABLED
@@ -220,6 +224,8 @@ private:
 	void _update_render_base_uniform_set();
 #ifdef MODULE_GARDENCORE_ENABLED
 	void _update_pt_signals(const RenderDataRD *p_render_data, bool p_using_ssr, bool p_has_pt_gbuffer);
+	void _fill_pt_sky_inputs(const RenderDataRD *p_render_data, RendererRD::PtIntegrator::FrameInputs &r_inputs);
+	void _render_path_tracing(const RenderDataRD *p_render_data);
 #endif
 	void _render_back_depth_pass(const RenderDataRD *p_render_data, bool p_reverse_cull, bool p_is_multiview, RID p_radiance_texture, const RendererRD::MaterialStorage::Samplers &p_samplers, uint32_t p_uniform_buffer_index, const SceneShaderForwardClustered::ShaderSpecialization &p_base_specialization);
 	RID _setup_sdfgi_render_pass_uniform_set(RID p_albedo_texture, RID p_emission_texture, RID p_emission_aniso_texture, RID p_geom_facing_texture, const RendererRD::MaterialStorage::Samplers &p_samplers, uint32_t p_uniform_buffer_index);
