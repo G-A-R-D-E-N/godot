@@ -6903,11 +6903,12 @@ RDD::PipelineID RenderingDeviceDriverVulkan::render_pipeline_create(
 
 	POWERVR_ROGUE_SHADER_CRASH_WORKAROUND_MUTEX_LOCK
 	bool was_new = false;
+	const uint64_t log_start_usec = logs_pipeline_size ? OS::get_singleton()->get_ticks_usec() : 0;
 	VkResult err = _create_pipeline_from_stores(pipeline_create_info, [&](VkPipelineCache p_cache) { return vkCreateGraphicsPipelines(vk_device, p_cache, 1, &pipeline_create_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_PIPELINE), &vk_pipeline); }, &was_new);
 	POWERVR_ROGUE_SHADER_CRASH_WORKAROUND_MUTEX_UNLOCK
 	vulkan_log_driver_memory(physical_device, allocator, "pipeline", shader_info->name);
 	if (unlikely(logs_pipeline_size)) {
-		vulkan_log_pipeline_size(vk_device, vk_pipeline, shader_info->name);
+		vulkan_log_pipeline_size(vk_device, vk_pipeline, shader_info->name, log_start_usec);
 	}
 
 	if (unlikely(feedback_enabled)) {
@@ -7478,11 +7479,12 @@ RDD::PipelineID RenderingDeviceDriverVulkan::compute_pipeline_create(ShaderID p_
 	VkPipeline vk_pipeline = VK_NULL_HANDLE;
 
 	POWERVR_ROGUE_SHADER_CRASH_WORKAROUND_MUTEX_LOCK
+	const uint64_t log_start_usec = logs_pipeline_size ? OS::get_singleton()->get_ticks_usec() : 0;
 	VkResult err = _create_pipeline_from_stores(pipeline_create_info, [&](VkPipelineCache p_cache) { return vkCreateComputePipelines(vk_device, p_cache, 1, &pipeline_create_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_PIPELINE), &vk_pipeline); });
 	POWERVR_ROGUE_SHADER_CRASH_WORKAROUND_MUTEX_UNLOCK
 	vulkan_log_driver_memory(physical_device, allocator, "pipeline", shader_info->name);
 	if (unlikely(logs_pipeline_size)) {
-		vulkan_log_pipeline_size(vk_device, vk_pipeline, shader_info->name);
+		vulkan_log_pipeline_size(vk_device, vk_pipeline, shader_info->name, log_start_usec);
 	}
 
 	ERR_FAIL_COND_V_MSG(err, PipelineID(), vformat("Couldn't create Vulkan compute pipelines (VkResult error %d).", err));
