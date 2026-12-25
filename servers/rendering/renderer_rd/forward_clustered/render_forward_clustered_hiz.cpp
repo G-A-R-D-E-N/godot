@@ -407,7 +407,7 @@ bool RenderForwardClustered::_prepare_depth_prepass_visbuf(RenderDataRD *p_rende
 	if (p_needs_pre_resolve) {
 		RENDER_TIMESTAMP("GI + Render Depth Pre-Pass (Parallel)");
 	} else {
-		RENDER_TIMESTAMP("Render Depth Pre-Pass");
+		RENDER_TIMESTAMP(p_visbuf_active ? "Prepare VisBuf" : "Render Depth Pre-Pass");
 	}
 	bool visbuf_ran = false;
 	if (p_needs_pre_resolve || p_visbuf_active) {
