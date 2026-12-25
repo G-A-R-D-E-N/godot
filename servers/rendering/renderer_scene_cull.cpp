@@ -3546,7 +3546,7 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 	const uint64_t most_added_casters = cull_state->spread.most_casters;
 	uint64_t most_settling = most_added_casters > 0 ? most_added_casters : UINT64_MAX;
 	for (uint32_t k = 0; cull_state->spread.caches && k < cull_state->shadows[0].cascade_count; k++) {
-		if (cull_state->spread.caches[k].append_waits || cull_state->shadows[0].cascades[k].static_cache_append) {
+		if (cull_state->spread.caches[k].casters_left || cull_state->shadows[0].cascades[k].static_cache_append) {
 			most_settling = 0;
 		}
 	}
@@ -4312,6 +4312,7 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 			for (uint32_t i = 0; cull.spread.caches && i < cull.shadows[0].cascade_count; i++) {
 				if (scene_cull_result.sun_splits_left & (1u << i)) {
 					cull.spread.caches[i].append_waits = true;
+					cull.spread.caches[i].casters_left = true;
 				}
 			}
 			uint64_t casters = 0;

@@ -172,6 +172,7 @@ struct DirectionalCascadeCache {
 	uint32_t append_cooldown_frames = 0;
 	uint64_t changed_tiles = 0;
 	bool append_waits = false;
+	bool casters_left = false;
 	bool tiles_are_next = false;
 
 	bool has_waiting_parts() const {
@@ -426,6 +427,7 @@ struct DirectionalCascadeCache {
 		append_cooldown_frames = 0;
 		changed_tiles = 0;
 		append_waits = false;
+		casters_left = false;
 	}
 };
 
@@ -1352,7 +1354,7 @@ struct DirectionalShadowLightCacheSession {
 	}
 
 	bool may_draw_part(int p_cascade) const {
-		if (part_drawn || any_rebuilt || (limits_all_redraws && spread->cascade >= 0 && spread->slices_since_part < DirectionalShadowSpreadRedraw::SLICES_PER_PART)) {
+		if (part_drawn || any_rebuilt || (limits_all_redraws && spread->cascade >= 0 && spread->cache.viewport == viewport && spread->slices_since_part < DirectionalShadowSpreadRedraw::SLICES_PER_PART)) {
 			return false;
 		}
 		if (part_turn < 0) {
@@ -1390,6 +1392,7 @@ struct DirectionalShadowLightCacheSession {
 		spread->last_part = p_q.split_idx;
 		if (r_cc.append_waits && !(limits_all_redraws && r_cc.tiles_are_next && r_cc.changed_tiles != 0)) {
 			r_cc.append_waits = false;
+			r_cc.casters_left = false;
 			r_cc.tiles_are_next = true;
 			r_cascade.static_cache_append = true;
 		} else {
