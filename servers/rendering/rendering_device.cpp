@@ -9056,7 +9056,7 @@ RenderingDevice::DriverWorkarounds RenderingDevice::get_driver_workarounds() con
 
 bool RenderingDevice::_frame_end_timing_enabled() {
 	static const bool enabled = []() -> bool {
-		return OS::get_singleton() && !OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS").is_empty();
+		return OS::get_singleton() && OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS").to_float() > 0.0;
 	}();
 	return enabled;
 }
