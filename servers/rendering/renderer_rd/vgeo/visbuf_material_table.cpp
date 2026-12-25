@@ -115,6 +115,7 @@ void VisbufMaterialTable::cleanup() {
 	free_material_ids.clear();
 	blank_material = UINT32_MAX;
 	streamed_materials = 0;
+	largest_depth_offset = 0;
 	feedback_buffer = RID();
 	for (KnownMaterials &known : known_materials) {
 		known.ids.clear();
@@ -783,6 +784,7 @@ void VisbufMaterialTable::begin_frame() {
 void VisbufMaterialTable::_mark_material_dirty(uint32_t p_id) {
 	dirty_material_min = MIN(dirty_material_min, p_id);
 	dirty_material_max = MAX(dirty_material_max, p_id + 1u);
+	largest_depth_offset = MAX(largest_depth_offset, materials[p_id].flags >> 24u);
 }
 
 void VisbufMaterialTable::_set_material_feedback(uint32_t p_id) {

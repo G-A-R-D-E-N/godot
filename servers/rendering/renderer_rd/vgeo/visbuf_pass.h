@@ -281,7 +281,7 @@ private:
 		uint32_t first_batch;
 		uint32_t copy_bits;
 		float smallest_object_px;
-		uint32_t pad2;
+		float strongest_pull;
 	};
 
 	struct SwRasterPushConstant {

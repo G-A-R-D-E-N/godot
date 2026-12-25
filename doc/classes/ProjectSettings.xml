@@ -4163,6 +4163,9 @@
 		<member name="rendering/occlusion/visbuf_full_highlights" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], lights reflect on non-metallic surfaces in the cluster renderer with up to the full strength that their OpenPBR material asks for. If [code]false[/code], such a surface reflects at most 16 percent of a light, so polished metal that is described by its specular color instead of its metalness looks dull. Shaders outside the cluster renderer get the same result when they write [code]SPECULAR[/code] values up to [code]2.5[/code] instead of [code]1.0[/code].
 		</member>
+		<member name="rendering/occlusion/visbuf_hide_surfaces_with_depth_offset" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the cluster renderer also skips hidden objects and clusters whose material has a depth offset, such as decals and trims. They are tested at the nearest place that the largest depth offset used so far can pull them to. If [code]false[/code], such surfaces are never tested and are drawn even behind walls. The picture is the same. Has no effect with an orthogonal camera.
+		</member>
 		<member name="rendering/occlusion/visbuf_hiz_without_copy" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], the depth pyramid that is built only for hiding mesh clusters starts at half resolution, straight from the depth texture, and its smaller levels are built in fewer steps. Hidden clusters are then tested against the half-resolution level or a smaller one, so a few more clusters can be drawn, but never fewer. Until something calls [code]refresh_unified_hiz[/code], [RenderSceneBuffersRD] reports that no depth pyramid is available in such frames. Has no effect in frames where screen-space reflections, screen-space indirect lighting, indirect draws or a [CompositorEffect] with resolved depth access use the pyramid.
 		</member>

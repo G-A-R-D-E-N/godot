@@ -172,6 +172,7 @@ private:
 
 	uint32_t uploaded_materials = 0;
 	uint32_t dirty_material_min = UINT32_MAX;
+	uint32_t largest_depth_offset = 0;
 	uint32_t dirty_material_max = 0;
 	struct TextureListCopy {
 		RID set;
@@ -237,6 +238,7 @@ public:
 	bool material_may_have_holes(uint32_t p_mat_id) const;
 	bool material_is_cut_out(uint32_t p_mat_id) const { return p_mat_id < materials.size() && material_traits[p_mat_id].alpha_clip && material_may_have_holes(p_mat_id); }
 	bool material_has_depth_offset(uint32_t p_mat_id) const { return p_mat_id < materials.size() && (materials[p_mat_id].flags >> 24u) != 0u; }
+	uint32_t get_largest_depth_offset() const { return largest_depth_offset; }
 	uint64_t get_current_epoch() const { return epoch; }
 };
 

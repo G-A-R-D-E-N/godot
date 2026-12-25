@@ -144,7 +144,7 @@ layout(push_constant, std430) uniform Params {
 	uint first_batch;
 	uint copy_bits;
 	float smallest_object_px;
-	uint pad2;
+	float strongest_pull;
 } params;
 
 #define FLAG_SW_RASTER 1u
@@ -157,6 +157,7 @@ layout(push_constant, std430) uniform Params {
 #define FLAG_EXACT_BOUNDS 256u
 #define FLAG_FINER_HIDDEN_TEST 512u
 #define FLAG_COUNT_TOGETHER 1024u
+#define FLAG_HIDE_PULLED 2048u
 #define FLAG_LISTED_COPIES 0x40000000u
 
 #define SW_MAX_EXTENT_PX 120.0
@@ -291,6 +292,16 @@ bool vgeo_is_hidden(vec3 p_world_center, float p_world_radius) {
 	return true;
 }
 
+bool vgeo_is_drawn_hidden(vec3 p_center, float p_radius, uint p_draw_flags) {
+	if ((p_draw_flags & VGEO_DRAW_DEPTH_OFFSET) == 0u) {
+		return vgeo_is_hidden(p_center, p_radius);
+	}
+	if ((params.flags & FLAG_HIDE_PULLED) == 0u) {
+		return false;
+	}
+	return vgeo_is_hidden(mix(params.camera_pos.xyz, p_center, params.strongest_pull), p_radius * params.strongest_pull);
+}
+
 bool vgeo_is_small_enough_for_compute(MeshletDesc p_meshlet, vec3 p_center, float p_radius) {
 	vec4 clip = params.view_proj * vec4(p_center, 1.0);
 	vec3 row_x = vec3(params.view_proj[0].x, params.view_proj[1].x, params.view_proj[2].x);
@@ -378,7 +389,7 @@ void main() {
 	VisbufPlacement placement = placements.items[cref.placement_index];
 	vec3 center = vgeo_place(placement, meshlet.bound_sphere.xyz);
 	float radius = meshlet.bound_sphere.w * vgeo_get_scale(placement);
-	if (vgeo_is_hidden(center, radius)) {
+	if (vgeo_is_drawn_hidden(center, radius, cref.draw_flags)) {
 		if (vgeo_collects_stats()) {
 			atomicAdd(counters.stat_hidden, 1u);
 		}
@@ -424,7 +435,7 @@ void vgeo_test_cluster(VisbufClusterRef p_cref) {
 		return;
 	}
 #endif
-	if ((p_cref.draw_flags & VGEO_DRAW_DEPTH_OFFSET) == 0u && vgeo_is_hidden(center, radius)) {
+	if (vgeo_is_drawn_hidden(center, radius, p_cref.draw_flags)) {
 		if (vgeo_get_look() == 1u) {
 			if (vgeo_collects_stats()) {
 				atomicAdd(counters.stat_hidden, 1u);
@@ -497,7 +508,7 @@ void vgeo_test_object(uint p_batch, uint p_placement) {
 		}
 		return;
 	}
-	if ((batch.draw_flags & VGEO_DRAW_DEPTH_OFFSET) == 0u && vgeo_is_hidden(center, radius)) {
+	if (vgeo_is_drawn_hidden(center, radius, batch.draw_flags)) {
 		if (look == 1u) {
 			if (vgeo_collects_stats()) {
 				atomicAdd(counters.stat_objects_hidden, 1u);

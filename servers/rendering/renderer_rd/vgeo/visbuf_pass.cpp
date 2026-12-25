@@ -1081,6 +1081,10 @@ void VisbufPass::classify_clusters(const SceneInputs &p_inputs, const FrameParam
 	if (GLOBAL_GET_CACHED(bool, "rendering/occlusion/visbuf_count_together")) {
 		pc.flags |= 1024u;
 	}
+	if (GLOBAL_GET_CACHED(bool, "rendering/occlusion/visbuf_hide_surfaces_with_depth_offset") && !p_frame.projection.is_orthogonal()) {
+		pc.flags |= 2048u;
+		pc.strongest_pull = 1.0f - float(material_table.get_largest_depth_offset()) * 0.0001f;
+	}
 
 	if (p_inputs.uses_placement_tree) {
 		_cull_placement_tree(p_inputs, p_frame, p_second_look, pc);

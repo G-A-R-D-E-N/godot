@@ -4113,6 +4113,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/occlusion/visbuf_equal_depth_step", PROPERTY_HINT_RANGE, "0,10,0.1"), 3.0);
 	GLOBAL_DEF("rendering/occlusion/visbuf_exact_bounds", false);
 	GLOBAL_DEF("rendering/occlusion/visbuf_finer_hidden_test", false);
+	GLOBAL_DEF("rendering/occlusion/visbuf_hide_surfaces_with_depth_offset", false);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/occlusion/visbuf_soft_cut", PROPERTY_HINT_RANGE, "0,4,0.05"), 0.0);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/occlusion/visbuf_cut_keep_thin", PROPERTY_HINT_RANGE, "0,1,0.05"), 0.0);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/occlusion/visbuf_cut_mip_back", PROPERTY_HINT_RANGE, "0,2,0.05"), 0.0);
