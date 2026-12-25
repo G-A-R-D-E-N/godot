@@ -4533,6 +4533,10 @@
 			While this is in use, [member rendering/rendering_device/vsync/present_on_own_queue] has no effect.
 			[b]Note:[/b] This property is only read when the project starts. Only used by the Vulkan driver on Windows.
 		</member>
+		<member name="rendering/rendering_device/vsync/present_through_dxgi_from_memory_mb" type="int" setter="" getter="" default="0">
+			The least memory of a graphics card for which [member rendering/rendering_device/vsync/present_through_dxgi] is used, in mebibytes. Graphics drivers can reserve several hundred mebibytes more for a window that gets its frames through DXGI, which a small card needs for textures. If [code]0[/code], it is used on every card.
+			[b]Note:[/b] This property is only read when the project starts.
+		</member>
 		<member name="rendering/rendering_device/vsync/present_through_dxgi_size" type="Vector2i" setter="" getter="" default="Vector2i(0, 0)">
 			The largest size of the frames that are handed to a window with [member rendering/rendering_device/vsync/present_through_dxgi]. When the window is wider and higher than this, for example in full screen mode, the frame is made in this size and Windows stretches it over the window. Most graphics cards do that while they send the frame to the monitor, so it costs no rendering time. Use it together with a [member Window.content_scale_mode] of [constant Window.CONTENT_SCALE_MODE_VIEWPORT] and the same [member Window.content_scale_size]. If a component is [code]0[/code], frames always have the size of the window.
 			[b]Note:[/b] This property is only read when the project starts.

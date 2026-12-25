@@ -38,8 +38,22 @@
 
 #ifdef WINDOWS_ENABLED
 
-bool VulkanDxgiPresent::is_wanted() {
-	return GLOBAL_GET("rendering/rendering_device/vsync/present_through_dxgi");
+bool VulkanDxgiPresent::is_wanted(VkPhysicalDevice p_physical_device) {
+	if (!bool(GLOBAL_GET("rendering/rendering_device/vsync/present_through_dxgi"))) {
+		return false;
+	}
+	const uint64_t from_memory = uint64_t(MAX(0, int(GLOBAL_GET("rendering/rendering_device/vsync/present_through_dxgi_from_memory_mb")))) << 20;
+	if (p_physical_device == VK_NULL_HANDLE || from_memory == 0) {
+		return true;
+	}
+	VkPhysicalDeviceMemoryProperties properties = {};
+	vkGetPhysicalDeviceMemoryProperties(p_physical_device, &properties);
+	for (uint32_t i = 0; i < properties.memoryHeapCount; i++) {
+		if ((properties.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) != 0 && properties.memoryHeaps[i].size >= from_memory) {
+			return true;
+		}
+	}
+	return false;
 }
 
 Size2i VulkanDxgiPresent::get_largest_size() {
@@ -415,7 +429,7 @@ VulkanDxgiPresent::~VulkanDxgiPresent() {
 
 struct VulkanDxgiPresent::Data {};
 
-bool VulkanDxgiPresent::is_wanted() {
+bool VulkanDxgiPresent::is_wanted(VkPhysicalDevice p_physical_device) {
 	return false;
 }
 

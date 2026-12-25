@@ -1877,6 +1877,7 @@ ProjectSettings::ProjectSettings() {
 	GLOBAL_DEF_RST("rendering/rendering_device/vsync/wait_for_window_image_at_copy", false);
 	GLOBAL_DEF_RST("rendering/rendering_device/vsync/present_on_own_queue", false);
 	GLOBAL_DEF_RST("rendering/rendering_device/vsync/present_through_dxgi", false);
+	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/rendering_device/vsync/present_through_dxgi_from_memory_mb", PROPERTY_HINT_RANGE, "0,65536,1,or_greater,suffix:MiB"), 0);
 	GLOBAL_DEF_RST("rendering/rendering_device/vsync/present_through_dxgi_size", Vector2i());
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/rendering_device/vsync/hand_over_frames", PROPERTY_HINT_ENUM, "All,Those That May Be Shown,One For Each Refresh"), 0);
 	GLOBAL_DEF_RST("rendering/rendering_device/vsync/copy_to_window_on_its_own", true);
