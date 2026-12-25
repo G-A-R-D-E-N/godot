@@ -77,6 +77,18 @@ public:
 		return p_holds && p_level + 1 == p_fitted ? p_fitted : p_level;
 	}
 
+	static constexpr float LOSS_STEPS = 4.0f;
+	static constexpr float LEAST_LEVEL = -4.0f;
+	static constexpr float MOST_HELD_LOSS = 0.5f;
+
+	static constexpr float visible_loss(float p_seen_level, uint8_t p_level) {
+		return MAX(0.0f, float(p_level) - p_seen_level);
+	}
+
+	static constexpr uint32_t rank_loss(float p_seen_level, uint8_t p_level, bool p_is_coarser_already) {
+		return uint32_t(MAX(0.0f, visible_loss(p_seen_level, p_level) * LOSS_STEPS - (p_is_coarser_already ? 1.0f : 0.0f)));
+	}
+
 	static int wanted_level(float p_level, int p_held, float p_hysteresis) {
 		return CLAMP(p_held, int(Math::floor(p_level - p_hysteresis)), int(Math::floor(p_level + p_hysteresis)));
 	}
@@ -449,6 +461,8 @@ private:
 		// Runtime state (mip levels)
 		uint8_t feedback_mip = INVALID_MIP; // The mip level requested by shader feedback (INVALID_MIP = not requested)
 		uint8_t request_mip = INVALID_MIP; // The mip level after clamping to best/worst
+		float feedback_level = float(INVALID_MIP);
+		float seen_level = 15.0f;
 		std::atomic<uint8_t> fit_mip = INVALID_MIP; // The mip level that fits in the budget
 		std::atomic<uint8_t> current_mip = INVALID_MIP; // The current mip level that has been set
 		std::atomic<uint8_t> pending_reload_mip = INVALID_MIP; // Mip level queued for reload (INVALID_MIP = none pending)
@@ -490,6 +504,8 @@ private:
 			max_lod_override = p_other.max_lod_override;
 			feedback_mip = p_other.feedback_mip;
 			request_mip = p_other.request_mip;
+			feedback_level = p_other.feedback_level;
+			seen_level = p_other.seen_level;
 			fit_mip = p_other.fit_mip.load(std::memory_order_relaxed);
 			current_mip = p_other.current_mip.load(std::memory_order_relaxed);
 			pending_reload_mip = p_other.pending_reload_mip.load(std::memory_order_relaxed);
@@ -510,8 +526,10 @@ private:
 			if (last_update_tick_msec > 0) {
 				uint64_t delta_msec = p_current_tick_msec - last_update_tick_msec;
 				smoothed_mip = MIN(15.0f, smoothed_mip + (float(delta_msec) * p_decay_per_msec));
+				seen_level = MIN(15.0f, seen_level + (float(delta_msec) * p_decay_per_msec));
 			}
 			smoothed_mip = MIN(value, smoothed_mip);
+			seen_level = MAX(LEAST_LEVEL, MIN(feedback_level, seen_level));
 			last_update_tick_msec = p_current_tick_msec;
 
 			return smoothed_mip;
@@ -583,6 +601,7 @@ private:
 	uint32_t setting_keep_finer_level_msec = 0;
 	uint32_t setting_level_fall_msec = 20000;
 	uint32_t setting_hold_coarsened_level_msec = 0;
+	bool setting_coarsen_least_visible_first = false;
 	bool setting_prefer_cut_outs = false;
 	std::atomic<uint32_t> reloads_done = 0;
 	std::atomic<uint64_t> reload_usec = 0;
@@ -631,11 +650,13 @@ private:
 		uint8_t target_mip = 0; // Current target mip level (adjusted during budget fitting)
 		uint64_t inactivity_msec = 0; // Time since last shader request for this texture
 		uint64_t bytes = 0; // Memory footprint at target_mip (updated as target changes)
+		uint32_t loss = 0;
 	};
 	LocalVector<FitCandidate> fit_candidates; // Reused across _feedback_buffer_process calls to reduce allocations
 	LocalVector<UnseenTexture> unseen_textures;
 	void _count_users(const Vector<RID> &p_textures, std::atomic<uint32_t> StreamingState::*p_counter, int p_change);
 	uint64_t _coarsen_unseen(uint64_t p_assigned_bytes, uint64_t p_limit_bytes, uint64_t p_ticks_msec);
+	uint32_t _rank_next_loss(const FitCandidate &p_candidate) const;
 	void _count_swap(const FitCandidate &p_candidate, uint8_t p_current, uint64_t p_ticks_msec);
 
 	struct FitCandidateComparator {
@@ -667,6 +688,10 @@ private:
 			const uint32_t b_unseen = rank_unseen(p_b->inactivity_msec);
 			if (a_unseen != b_unseen) {
 				return a_unseen < b_unseen;
+			}
+
+			if (p_a->loss != p_b->loss) {
+				return p_a->loss > p_b->loss;
 			}
 
 			// Priority 3: Among equally inactive, prefer larger memory footprint

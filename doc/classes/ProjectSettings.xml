@@ -4755,6 +4755,10 @@
 			If [code]true[/code], the copy of the screen that shaders read with [code]hint_screen_texture[/code] and its mipmaps are written five levels at a time. By default, every mipmap waits for the one before it, which keeps the GPU idle for most of the small levels. The values are the same, apart from rounding.
 			[b]Note:[/b] This property is only supported in the Forward+ renderer.
 		</member>
+		<member name="rendering/textures/streaming/coarsen_least_visible_first" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], textures in view that are reduced to stay within [member rendering/textures/streaming/memory_budget_mb] are taken in the order of how little of it can be seen. A texture that is loaded almost one mipmap level finer than its surface needs goes first, and one on a surface close to the camera goes last. No texture loses a second level while others lose none. A texture that is visibly too soft no longer waits for [member rendering/textures/streaming/hold_coarsened_level_msec]. If [code]false[/code], the largest texture is always reduced first, which often is the one closest to the camera.
+			[b]Note:[/b] This has no effect if [member rendering/textures/streaming/memory_budget_enabled] is [code]false[/code].
+		</member>
 		<member name="rendering/textures/streaming/coarsen_unseen_at_once" type="bool" setter="" getter="" default="false">
 			If [code]true[/code] and [member rendering/textures/streaming/memory_budget_mb] is exceeded, textures that are no longer visible are reduced to their lowest allowed resolution in one operation, the ones that have not been visible for the longest time first, before any visible texture is reduced. They get their resolution back only once they are visible again, as with [member rendering/textures/streaming/sharpen_only_in_view]. If [code]false[/code], textures are reduced by one mipmap level at a time, which can take several operations for the same texture.
 			[b]Note:[/b] This has no effect if [member rendering/textures/streaming/memory_budget_enabled] is [code]false[/code].

@@ -242,6 +242,24 @@ TEST_CASE("[TextureStreaming] A texture that the budget made coarser waits befor
 	CHECK(TextureStreaming::held_level(3, 2, true) == 3);
 }
 
+TEST_CASE("[TextureStreaming] The texture that loses the least visible detail is made coarser first") {
+	CHECK_MESSAGE(TextureStreaming::visible_loss(1.9f, 1) == 0.0f, "A level that is finer than needed loses nothing.");
+	CHECK(TextureStreaming::visible_loss(1.75f, 2) == doctest::Approx(0.25f));
+	CHECK_MESSAGE(TextureStreaming::visible_loss(-1.0f, 1) == doctest::Approx(2.0f), "A surface so close that its finest level is stretched loses more.");
+
+	const uint32_t hardly = TextureStreaming::rank_loss(1.9f, 2, false);
+	const uint32_t half = TextureStreaming::rank_loss(1.5f, 2, false);
+	const uint32_t whole = TextureStreaming::rank_loss(1.0f, 2, false);
+	const uint32_t close = TextureStreaming::rank_loss(-2.0f, 1, false);
+	CHECK(hardly == 0);
+	CHECK(hardly < half);
+	CHECK(half < whole);
+	CHECK(whole < close);
+	CHECK_MESSAGE(TextureStreaming::rank_loss(1.5f, 2, true) < half, "A texture that is that coarse already is taken again before another one changes.");
+	CHECK_MESSAGE(TextureStreaming::rank_loss(1.0f, 3, false) > whole, "No texture loses a second level while others lose none.");
+	CHECK(TextureStreaming::rank_loss(5.0f, 2, true) == 0);
+}
+
 TEST_CASE("[TextureStreaming] Textures get finer only as far as others gave their memory back") {
 	const auto order = [](std::initializer_list<int64_t> p_bytes, uint64_t p_memory, uint64_t p_most) {
 		LocalVector<TextureStreaming::ReloadRequest> requests;
