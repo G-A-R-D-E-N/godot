@@ -4450,6 +4450,9 @@
 		<member name="rendering/rendering_device/graph/end_frame_on_own_thread" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], the end of each frame (writing the recorded commands into the command buffer, submitting and presenting it) runs on a dedicated thread while the render thread starts the next frame. One frame is handed over at a time. Has an effect only with Vulkan, at least two frames in the queue ([member rendering/rendering_device/vsync/frame_queue_size]) and without XR. Requires a restart.
 		</member>
+		<member name="rendering/rendering_device/graph/readers_share_transitions" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], commands that only read a texture can run together with the first command that reads it after a write. If [code]false[/code], they wait for that first command, because the change of the texture's layout counts as a write. Fewer waits can make a frame shorter on the GPU. Only has an effect with drivers that use texture layouts, such as Vulkan.
+		</member>
 		<member name="rendering/rendering_device/graph/send_frame_in_parts" type="int" setter="" getter="" default="0">
 			If not [code]0[/code], the first part of each frame is submitted to the GPU while the render thread still records the rest, so the GPU starts earlier. [code]1[/code] sends the frame up to the end of the depth prepass, [code]2[/code] up to the end of the shadow passes, [code]3[/code] does the same and also sends the opaque pass as a part of its own. Each part waits on the GPU for the one before it. Works only together with [member rendering/rendering_device/graph/end_frame_on_own_thread] and only in the Forward+ renderer. Requires a restart.
 		</member>

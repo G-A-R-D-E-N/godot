@@ -145,6 +145,7 @@ void RenderingDeviceGraph::begin_frame(uint32_t p_frame, bool p_new_picture) {
 	if (!p_new_picture) {
 		return;
 	}
+	readers_share_transitions = GLOBAL_GET_CACHED(bool, "rendering/rendering_device/graph/readers_share_transitions");
 	if (unlikely(early_secondary_live_switch)) {
 		early_secondary_recording = GLOBAL_GET("rendering/rendering_device/graph/early_secondary_recording");
 	}

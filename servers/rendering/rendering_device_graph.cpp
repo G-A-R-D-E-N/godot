@@ -286,15 +286,20 @@ int32_t RenderingDeviceGraph::_add_to_command_list(int32_t p_command_index, int3
 	RecordedCommandListNode &new_node = command_list_nodes[next_index];
 	new_node.command_index = p_command_index;
 	new_node.next_list_index = p_list_index;
+	new_node.same_level = false;
 	return next_index;
 }
 
-void RenderingDeviceGraph::_add_adjacent_command(int32_t p_previous_command_index, int32_t p_command_index, RecordedCommand *r_command) {
+void RenderingDeviceGraph::_add_adjacent_command(int32_t p_previous_command_index, int32_t p_command_index, RecordedCommand *r_command, bool p_same_level) {
 	const uint32_t previous_command_data_offset = command_data_offsets[p_previous_command_index];
 	RecordedCommand &previous_command = *reinterpret_cast<RecordedCommand *>(&command_data[previous_command_data_offset]);
 	previous_command.adjacent_command_list_index = _add_to_command_list(p_command_index, previous_command.adjacent_command_list_index);
 	previous_command.next_stages = previous_command.next_stages | r_command->self_stages;
-	r_command->previous_stages = r_command->previous_stages | previous_command.self_stages;
+	if (p_same_level) {
+		command_list_nodes[previous_command.adjacent_command_list_index].same_level = true;
+	} else {
+		r_command->previous_stages = r_command->previous_stages | previous_command.self_stages;
+	}
 }
 
 int32_t RenderingDeviceGraph::_add_to_slice_read_list(int32_t p_command_index, Rect2i p_subresources, int32_t p_list_index) {
@@ -311,7 +316,7 @@ int32_t RenderingDeviceGraph::_add_to_slice_read_list(int32_t p_command_index, R
 	return next_index;
 }
 
-int32_t RenderingDeviceGraph::_add_to_write_list(int32_t p_command_index, Rect2i p_subresources, int32_t p_list_index, bool p_partial_coverage) {
+int32_t RenderingDeviceGraph::_add_to_write_list(int32_t p_command_index, Rect2i p_subresources, int32_t p_list_index, bool p_partial_coverage, bool p_only_transition) {
 	DEV_ASSERT(p_command_index < int32_t(command_count));
 	DEV_ASSERT(p_list_index < int32_t(write_slice_list_nodes.size()));
 
@@ -323,6 +328,7 @@ int32_t RenderingDeviceGraph::_add_to_write_list(int32_t p_command_index, Rect2i
 	new_node.next_list_index = p_list_index;
 	new_node.subresources = p_subresources;
 	new_node.partial_coverage = p_partial_coverage;
+	new_node.only_transition = p_only_transition;
 	return next_index;
 }
 
@@ -451,6 +457,7 @@ void RenderingDeviceGraph::_add_command_to_graph(ResourceTracker **p_resource_tr
 		ResourceTracker *resource_tracker = p_resource_trackers[i];
 		ResourceUsage new_resource_usage = p_resource_usages[i];
 		bool write_usage = _is_write_usage(new_resource_usage);
+		const bool only_reads = !write_usage;
 		BitField<RDD::BarrierAccessBits> new_usage_access = _usage_to_access_bits(new_resource_usage);
 		bool is_resource_a_slice = resource_tracker->parent != nullptr;
 		if (likely(!is_resource_a_slice && resource_tracker->dirty_shared_list == nullptr && !write_usage && resource_tracker->usage == new_resource_usage && resource_tracker->write_command_or_list_index < 0)) {
@@ -678,6 +685,7 @@ void RenderingDeviceGraph::_add_command_to_graph(ResourceTracker **p_resource_tr
 			resource_tracker->usage = new_resource_usage;
 		}
 
+		const bool only_transition = readers_share_transitions && only_reads && write_usage;
 		bool write_usage_has_partial_coverage = !different_usage && _check_command_partial_coverage(resource_tracker, p_command_index);
 		if (search_tracker->write_command_or_list_index >= 0) {
 			if (search_tracker->write_command_list_enabled) {
@@ -694,7 +702,7 @@ void RenderingDeviceGraph::_add_command_to_graph(ResourceTracker **p_resource_tr
 							_check_discardable_attachment_dependency(search_tracker, write_list_node.command_index, p_command_index);
 
 							// Command is dependent on this command. Add this command to the adjacency list of the write command.
-							_add_adjacent_command(write_list_node.command_index, p_command_index, r_command);
+							_add_adjacent_command(write_list_node.command_index, p_command_index, r_command, !write_usage && write_list_node.only_transition);
 
 							if (resource_has_parent && write_usage && search_tracker_rect.encloses(write_list_node.subresources) && !write_usage_has_partial_coverage) {
 								// Eliminate redundant writes from the list.
@@ -720,7 +728,7 @@ void RenderingDeviceGraph::_add_command_to_graph(ResourceTracker **p_resource_tr
 					ERR_FAIL_MSG("Command can't have itself as a dependency.");
 				} else {
 					_check_discardable_attachment_dependency(search_tracker, search_tracker->write_command_or_list_index, p_command_index);
-					_add_adjacent_command(search_tracker->write_command_or_list_index, p_command_index, r_command);
+					_add_adjacent_command(search_tracker->write_command_or_list_index, p_command_index, r_command, !write_usage && search_tracker->write_is_only_transition);
 				}
 			}
 		}
@@ -732,14 +740,15 @@ void RenderingDeviceGraph::_add_command_to_graph(ResourceTracker **p_resource_tr
 					// Write command list was not being used but there was a write command recorded. Add a new node with the entire parent resource's subresources and the recorded command index to the list.
 					const RDD::TextureSubresourceRange &tracker_subresources = search_tracker->texture_subresources;
 					Rect2i tracker_rect(tracker_subresources.base_mipmap, tracker_subresources.base_layer, tracker_subresources.mipmap_count, tracker_subresources.layer_count);
-					search_tracker->write_command_or_list_index = _add_to_write_list(search_tracker->write_command_or_list_index, tracker_rect, -1, false);
+					search_tracker->write_command_or_list_index = _add_to_write_list(search_tracker->write_command_or_list_index, tracker_rect, -1, false, search_tracker->write_is_only_transition);
 				}
 
-				search_tracker->write_command_or_list_index = _add_to_write_list(p_command_index, search_tracker_rect, search_tracker->write_command_or_list_index, write_usage_has_partial_coverage);
+				search_tracker->write_command_or_list_index = _add_to_write_list(p_command_index, search_tracker_rect, search_tracker->write_command_or_list_index, write_usage_has_partial_coverage, only_transition);
 				search_tracker->write_command_list_enabled = true;
 			} else {
 				search_tracker->write_command_or_list_index = p_command_index;
 				search_tracker->write_command_list_enabled = false;
+				search_tracker->write_is_only_transition = only_transition;
 			}
 
 			// We add this command to the adjacency list of all commands that were reading from the entire resource.
@@ -2901,14 +2910,12 @@ void RenderingDeviceGraph::end(bool p_reorder_commands, bool p_full_barriers, RD
 			const int32_t sorted_command_index = sorted_command_indices[i];
 			const uint32_t command_data_offset = command_data_offsets[sorted_command_index];
 			const RecordedCommand &recorded_command = *reinterpret_cast<const RecordedCommand *>(&command_data[command_data_offset]);
-			const uint32_t next_command_level = commands_sorted[sorted_command_index].level + 1;
+			const uint32_t command_level = commands_sorted[sorted_command_index].level;
 			adjacency_list_index = recorded_command.adjacent_command_list_index;
 			while (adjacency_list_index >= 0) {
 				const RecordedCommandListNode &command_list_node = command_list_nodes[adjacency_list_index];
 				uint32_t &adjacent_command_level = commands_sorted[command_list_node.command_index].level;
-				if (adjacent_command_level < next_command_level) {
-					adjacent_command_level = next_command_level;
-				}
+				adjacent_command_level = MAX(adjacent_command_level, command_list_node.same_level ? command_level : command_level + 1);
 
 				adjacency_list_index = command_list_node.next_list_index;
 			}
