@@ -316,6 +316,15 @@ int32_t RenderingDeviceGraph::_add_to_slice_read_list(int32_t p_command_index, R
 	return next_index;
 }
 
+void RenderingDeviceGraph::_add_reader_barrier(const ResourceTracker *p_tracker, BitField<RDD::BarrierAccessBits> p_access, RecordedCommand *r_command) {
+	r_command->previous_stages = r_command->previous_stages | p_tracker->write_stages;
+	r_command->memory_barrier.src_access = r_command->memory_barrier.src_access | p_tracker->write_access;
+	r_command->memory_barrier.dst_access = r_command->memory_barrier.dst_access | p_access;
+	if (p_tracker->acceleration_structure_driver_id.id != 0) {
+		_add_acceleration_structure_barrier_to_command(p_tracker->acceleration_structure_driver_id, p_tracker->write_access, p_access, command_acceleration_structure_barriers, r_command->acceleration_structure_barrier_index, r_command->acceleration_structure_barrier_count);
+	}
+}
+
 int32_t RenderingDeviceGraph::_add_to_write_list(int32_t p_command_index, Rect2i p_subresources, int32_t p_list_index, bool p_partial_coverage, bool p_only_transition) {
 	DEV_ASSERT(p_command_index < int32_t(command_count));
 	DEV_ASSERT(p_list_index < int32_t(write_slice_list_nodes.size()));
@@ -472,6 +481,9 @@ void RenderingDeviceGraph::_add_command_to_graph(ResourceTracker **p_resource_tr
 			if (!resource_tracker->previous_frame_stages.is_empty()) {
 				r_command->previous_stages = r_command->previous_stages | resource_tracker->previous_frame_stages;
 				resource_tracker->previous_frame_stages.clear();
+			}
+			if (readers_share_transitions && resource_tracker->barrier_frame == tracking_frame) {
+				_add_reader_barrier(resource_tracker, new_usage_access, r_command);
 			}
 			resource_tracker->read_full_command_list_index = _add_to_command_list(p_command_index, resource_tracker->read_full_command_list_index);
 			continue;
@@ -670,11 +682,16 @@ void RenderingDeviceGraph::_add_command_to_graph(ResourceTracker **p_resource_tr
 			}
 		}
 
-		if (!only_reads) {
-			resource_tracker->write_access = new_usage_access;
-		} else if (readers_share_transitions && resource_tracker->texture_driver_id.id == 0 && resource_tracker->write_command_or_list_index >= 0) {
-			r_command->memory_barrier.src_access = r_command->memory_barrier.src_access | resource_tracker->write_access;
-			r_command->memory_barrier.dst_access = r_command->memory_barrier.dst_access | new_usage_access;
+		if (resource_tracker->texture_driver_id.id == 0) {
+			if (!only_reads) {
+				resource_tracker->write_access = new_usage_access;
+				resource_tracker->write_stages = r_command->self_stages;
+			} else if (different_usage) {
+				resource_tracker->barrier_frame = tracking_frame;
+			}
+			if (readers_share_transitions && only_reads && resource_tracker->barrier_frame == tracking_frame) {
+				_add_reader_barrier(resource_tracker, new_usage_access, r_command);
+			}
 		}
 
 		// Always update the access of the tracker according to the latest usage.

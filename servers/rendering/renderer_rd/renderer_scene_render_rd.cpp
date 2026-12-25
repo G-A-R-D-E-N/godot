@@ -604,7 +604,9 @@ static bool _camera_hardly_moved(const RenderSceneDataRD *p_scene_data) {
 	const Transform3D &now = p_scene_data->cam_transform;
 	const Transform3D &before = p_scene_data->prev_cam_transform;
 	const real_t turn = MAX(now.basis.get_column(2).distance_to(before.basis.get_column(2)), now.basis.get_column(1).distance_to(before.basis.get_column(1)));
-	const real_t shift = (turn + now.origin.distance_to(before.origin) / NEAREST_LIGHT) * p_scene_data->cam_projection.columns[1][1] * 0.5;
+	const real_t scale = p_scene_data->cam_projection.columns[1][1];
+	const real_t zoom = Math::abs(scale - p_scene_data->prev_cam_projection.columns[1][1]);
+	const real_t shift = (turn + now.origin.distance_to(before.origin) / NEAREST_LIGHT) * scale * 0.5 + zoom;
 	return shift < MOST_SHIFT;
 }
 
