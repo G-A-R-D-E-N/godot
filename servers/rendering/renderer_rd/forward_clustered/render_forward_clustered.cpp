@@ -2708,116 +2708,7 @@ void RenderForwardClustered::_move_skin_to_end(bool p_move_in_motion_list, bool 
 	}
 }
 
-static bool _get_boxes_on_screen(const Projection &p_projection, real_t p_near, const Transform3D &p_to_view, const LocalVector<AABB> &p_boxes, const uint64_t *p_linked_boxes, Rect2 &r_on_screen) {
-	const real_t near_w = p_projection.is_orthogonal() ? 0.0 : MAX(p_near * 0.99, real_t(CMP_EPSILON));
-	thread_local LocalVector<Vector3> corners;
-	thread_local LocalVector<Vector3> seen;
-	thread_local LocalVector<Vector3> hidden;
-	corners.clear();
-	for (const AABB &box : p_boxes) {
-		for (int i = 0; i < 8; i++) {
-			const Vector3 corner = p_to_view.xform(box.get_endpoint(i));
-			const Vector4 clip = p_projection.xform(Vector4(corner.x, corner.y, corner.z, 1.0));
-			corners.push_back(Vector3(clip.x, clip.y, clip.w));
-		}
-	}
-	const uint32_t words = (p_boxes.size() + 63) / 64;
-	bool found = false;
-	for (uint32_t i = 0; i < p_boxes.size(); i++) {
-		seen.clear();
-		hidden.clear();
-		for (uint32_t j = 0; j < p_boxes.size(); j++) {
-			if (i != j && p_linked_boxes != nullptr && !((p_linked_boxes[i * words + j / 64] >> (j % 64)) & 1)) {
-				continue;
-			}
-			for (uint32_t k = j * 8; k < j * 8 + 8; k++) {
-				(corners[k].z < near_w ? hidden : seen).push_back(corners[k]);
-			}
-		}
-		Vector2 least(Math::INF, Math::INF);
-		Vector2 most(-Math::INF, -Math::INF);
-		for (const Vector3 &from : seen) {
-			const Vector2 at = Vector2(from.x, from.y) / from.z;
-			least = least.min(at);
-			most = most.max(at);
-			for (const Vector3 &to : hidden) {
-				const Vector3 cut = to.lerp(from, (near_w - to.z) / (from.z - to.z));
-				const Vector2 cut_at = Vector2(cut.x, cut.y) / near_w;
-				least = least.min(cut_at);
-				most = most.max(cut_at);
-			}
-		}
-		least = least.maxf(-1.0);
-		most = most.minf(1.0);
-		if (least.x >= most.x || least.y >= most.y) {
-			continue;
-		}
-		const Rect2 hull(least, most - least);
-		r_on_screen = found ? r_on_screen.merge(hull) : hull;
-		found = true;
-	}
-	return found;
-}
-
-Rect2i RenderForwardClustered::_get_skin_region(const RenderDataRD *p_render_data, uint32_t p_count) const {
-	const RenderSceneDataRD *scene_data = p_render_data->scene_data;
-	if (scene_state.opaque_list_restored || scene_data->view_count > 1 || p_render_data->render_buffers->get_msaa_3d() != RSE::VIEWPORT_MSAA_DISABLED || p_render_data->render_region != Rect2i() || !GLOBAL_GET_CACHED(bool, "rendering/environment/subsurface_scattering/only_skin_region")) {
-		return Rect2i();
-	}
-	constexpr real_t least_margin = 0.05;
-	constexpr real_t blend_shape_margin = 0.15;
-	constexpr real_t large_area = 0.25;
-	const Transform3D to_view = scene_data->cam_transform.affine_inverse();
-	thread_local LocalVector<AABB> boxes;
-	RendererRD::MeshStorage *mesh_storage = RendererRD::MeshStorage::get_singleton();
-	Rect2 region;
-	bool found = false;
-	for (uint32_t i = scene_state.skin_from; i < p_count; i++) {
-		const GeometryInstanceSurfaceDataCache *surf = render_list[RENDER_LIST_OPAQUE].elements[i];
-		const GeometryInstanceForwardClustered *inst = surf->owner;
-		const RSE::InstanceType type = inst->data->base_type;
-		if ((type != RSE::INSTANCE_MESH && type != RSE::INSTANCE_MULTIMESH) || surf->shader->uses_position || surf->shader->writes_modelview_or_projection || surf->shader->uses_point_size) {
-			return Rect2i();
-		}
-		const bool bends = type == RSE::INSTANCE_MESH && mesh_storage->mesh_get_blend_shape_count(inst->data->base) > 0;
-		const bool moves_to_camera = !surf->shader->uses_vertex_time && RendererRD::MaterialStorage::get_singleton()->material_declares_param(surf->material->get_self(), SNAME("depth_offset"));
-		const real_t margin = surf->shader->uses_vertex && !moves_to_camera ? DirectionalShadowLiveTiles::VERTEX_REACH : (bends ? blend_shape_margin : least_margin);
-		const AABB posed = type == RSE::INSTANCE_MESH ? mesh_storage->mesh_get_aabb(inst->data->base, inst->data->skeleton) : mesh_storage->multimesh_get_aabb(inst->data->base);
-		boxes.clear();
-		boxes.push_back(inst->transformed_aabb.merge(inst->transform.xform(posed)).grow(margin));
-		Rect2 on_screen;
-		if (!_get_boxes_on_screen(scene_data->cam_projection, scene_data->z_near, to_view, boxes, nullptr, on_screen) || (found && region.encloses(on_screen))) {
-			continue;
-		}
-		const uint64_t *linked_bones = nullptr;
-		if (type == RSE::INSTANCE_MESH && on_screen.get_area() > large_area && mesh_storage->mesh_surface_get_bone_aabbs(inst->data->base, surf->surface_index, inst->data->skeleton, boxes, linked_bones)) {
-			const Vector3 scale = inst->transform.basis.get_scale_abs();
-			const Vector3 extra = (posed.position - inst->data->aabb.position).max(inst->data->aabb.get_end() - posed.get_end()).maxf(0.0);
-			const real_t reach = MAX(extra.x, MAX(extra.y, extra.z)) + margin / MAX(MIN(scale.x, MIN(scale.y, scale.z)), real_t(CMP_EPSILON));
-			for (AABB &box : boxes) {
-				box.grow_by(reach);
-			}
-			if (!_get_boxes_on_screen(scene_data->cam_projection, scene_data->z_near, to_view * inst->transform, boxes, linked_bones, on_screen)) {
-				continue;
-			}
-		}
-		region = found ? region.merge(on_screen) : on_screen;
-		found = true;
-	}
-	const Size2i size = p_render_data->render_buffers->get_internal_size();
-	if (!found) {
-		return Rect2i(Point2i(), Size2i(8, 8).min(size));
-	}
-	if (scene_data->flip_y) {
-		region.position.y = -region.get_end().y;
-	}
-	const Point2i from = Point2i((region.position * 0.5 + Vector2(0.5, 0.5)) * Vector2(size) - Vector2(4.0, 4.0)).maxi(0) / 8 * 8;
-	const Point2i to = ((Point2i((region.get_end() * 0.5 + Vector2(0.5, 0.5)) * Vector2(size) + Vector2(5.0, 5.0)) + Point2i(7, 7)) / 8 * 8).min(size);
-	const Rect2i pixels(from, to - from);
-	return pixels.get_area() * 4 > size.x * size.y * 3 ? Rect2i() : pixels;
-}
-
-bool RenderForwardClustered::_process_sss(Ref<RenderSceneBuffersRD> p_render_buffers, const Projection &p_camera, uint32_t p_taa_frame, bool p_sss_radius_written, const Rect2i &p_region, bool p_skin_drawn_apart) {
+bool RenderForwardClustered::_process_sss(Ref<RenderSceneBuffersRD> p_render_buffers, const Projection &p_camera, uint32_t p_taa_frame, bool p_sss_radius_written, bool p_skin_drawn_apart) {
 	ERR_FAIL_COND_V(p_render_buffers.is_null(), false);
 
 	Size2i internal_size = p_render_buffers->get_internal_size();
@@ -2836,7 +2727,7 @@ bool RenderForwardClustered::_process_sss(Ref<RenderSceneBuffersRD> p_render_buf
 	for (uint32_t v = 0; v < p_render_buffers->get_view_count(); v++) {
 		RID internal_texture = p_render_buffers->get_internal_texture(v);
 		RID depth_texture = p_render_buffers->get_depth_texture(v);
-		ss_effects->sub_surface_scattering(p_render_buffers, internal_texture, depth_texture, p_sss_radius_written ? rb_data->get_sss_radius(v) : RendererRD::TextureStorage::get_singleton()->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK), p_camera, internal_size, p_taa_frame, p_region, add_specular ? rb_data->get_specular() : RID());
+		ss_effects->sub_surface_scattering(p_render_buffers, internal_texture, depth_texture, p_sss_radius_written ? rb_data->get_sss_radius(v) : RendererRD::TextureStorage::get_singleton()->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK), p_camera, internal_size, p_taa_frame, add_specular ? rb_data->get_specular() : RID());
 	}
 	return add_specular;
 }
@@ -3564,8 +3455,6 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 
 	const uint32_t opaque_count = render_list[RENDER_LIST_OPAQUE].elements.size();
 	const bool draws_skin_apart = scene_state.skin_from < opaque_count && using_sss && !load_color && (!visbuf_active || cluster_draw.mode == CLUSTERS_RESOLVE);
-	const Rect2i skin_region = draws_skin_apart ? _get_skin_region(p_render_data, opaque_count) : Rect2i();
-	const Rect2i skin_viewport = skin_region.has_area() ? Rect2i(Point2i(), screen_size) : Rect2i();
 	uint32_t opaque_pass_uniform_buffer_index = _setup_environment(p_render_data, is_reflection_probe, screen_size, screen_size, p_default_bg_color, true, using_upscaling || draws_skin_apart);
 
 	RID rp_uniform_set = _setup_render_pass_uniform_set(RENDER_LIST_OPAQUE, p_render_data, is_multiview, radiance_texture, samplers, opaque_pass_uniform_buffer_index, true);
@@ -3668,7 +3557,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 					skin_draw_flags |= (skin_color_pass_flags & COLOR_PASS_FLAG_MOTION_VECTORS) ? RD::DRAW_CLEAR_COLOR_4 : RD::DRAW_CLEAR_COLOR_2;
 				}
 				const Vector<Color> skin_clear = { Color(0, 0, 0, 0), Color(0, 0, 0, 0), Color(0, 0, 0, 0), Color(0, 0, 0, 0), Color(0, 0, 0, 0) };
-				_render_list_with_draw_list(&skin_params, rb_data->get_color_pass_fb(skin_color_pass_flags), RD::DrawFlags(skin_draw_flags), skin_clear, 0.0f, 0u, skin_region.has_area() ? skin_region : p_render_data->render_region, skin_viewport);
+				_render_list_with_draw_list(&skin_params, rb_data->get_color_pass_fb(skin_color_pass_flags), RD::DrawFlags(skin_draw_flags), skin_clear, 0.0f, 0u, p_render_data->render_region);
 			}
 			grfc_t_op1 = unlikely(grfc_time) ? OS::get_singleton()->get_ticks_usec() : 0;
 		}
@@ -3711,7 +3600,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 					skin_params.element_info += motion_skin_from;
 					skin_params.element_count = motion_count - motion_skin_from;
 					skin_params.element_offset = motion_skin_from;
-					_render_list_with_draw_list(&skin_params, color_framebuffer, RD::DRAW_DEFAULT_ALL, Vector<Color>(), 0.0f, 0u, skin_region, skin_viewport);
+					_render_list_with_draw_list(&skin_params, color_framebuffer);
 				}
 			} else {
 				_render_list_with_draw_list(&render_list_params, color_framebuffer);
@@ -3813,14 +3702,14 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		if (using_sss) {
 			RENDER_TIMESTAMP("Sub-Surface Scattering");
 			RD::get_singleton()->draw_command_begin_label("Process Sub-Surface Scattering");
-			specular_added = _process_sss(rb, p_render_data->scene_data->cam_projection, uint32_t(p_render_data->scene_data->taa_frame_count), (color_pass_flags & COLOR_PASS_FLAG_SSS_RADIUS) != 0, skin_region, draws_skin_apart);
+			specular_added = _process_sss(rb, p_render_data->scene_data->cam_projection, uint32_t(p_render_data->scene_data->taa_frame_count), (color_pass_flags & COLOR_PASS_FLAG_SSS_RADIUS) != 0, draws_skin_apart);
 			RD::get_singleton()->draw_command_end_label();
 		}
 
 		if (!specular_added) {
 			//just mix specular back
 			RENDER_TIMESTAMP("Merge Specular");
-			copy_effects->merge_specular(color_only_framebuffer, rb_data->get_specular(), !use_msaa ? RID() : rb->get_internal_texture(), RID(), p_render_data->scene_data->view_count, skin_region);
+			copy_effects->merge_specular(color_only_framebuffer, rb_data->get_specular(), !use_msaa ? RID() : rb->get_internal_texture(), RID(), p_render_data->scene_data->view_count);
 		}
 
 		if (use_msaa && scene_state.transparent_ssr) {

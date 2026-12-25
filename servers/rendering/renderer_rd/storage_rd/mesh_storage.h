@@ -141,7 +141,6 @@ private:
 				Vector3 half_extents;
 			};
 			LocalVector<ActiveBoneAABB> active_bone_aabbs;
-			LocalVector<uint64_t> linked_bones;
 
 			// Transform used in runtime bone AABBs compute.
 			// As bone AABBs are saved in Mesh space, but bones animation is in Skeleton space.
@@ -597,8 +596,6 @@ public:
 	virtual AABB mesh_get_custom_aabb(RID p_mesh) const override;
 
 	virtual AABB mesh_get_aabb(RID p_mesh, RID p_skeleton = RID()) override;
-	static void _link_bones(const RenderingServerTypes::SurfaceData &p_data, Mesh::Surface &r_surface);
-	bool mesh_surface_get_bone_aabbs(RID p_mesh, uint32_t p_surface, RID p_skeleton, LocalVector<AABB> &r_aabbs, const uint64_t *&r_linked_bones) const;
 	virtual void mesh_set_shadow_mesh(RID p_mesh, RID p_shadow_mesh) override;
 
 	virtual void mesh_set_path(RID p_mesh, const String &p_path) override;
