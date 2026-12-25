@@ -377,6 +377,16 @@ public:
 	}
 
 	// Delete all cached pipelines. Can stall if background compilation is in progress.
+	bool has_unfinished_tasks() const {
+		MutexLock local_lock(local_mutex);
+		for (const KeyValue<uint32_t, WorkerThreadPool::TaskID> &task : compilation_tasks) {
+			if (!WorkerThreadPool::get_singleton()->is_task_completed(task.value)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
 	void clear_pipelines() {
 		_wait_for_all_pipelines();
 		_add_new_pipelines_to_map();

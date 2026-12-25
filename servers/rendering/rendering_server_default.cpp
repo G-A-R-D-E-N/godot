@@ -151,8 +151,12 @@ void RenderingServerDefault::_run_background_frees(uint64_t p_until, uint64_t p_
 				background_free_head = 0;
 			}
 		}
-		_free(rid);
-		freed++;
+		if (p_budget_usec > 0 && RSG::material_storage->shader_has_unfinished_pipelines(rid)) {
+			_queue_background_free(rid);
+		} else {
+			_free(rid);
+			freed++;
+		}
 		now = OS::get_singleton()->get_ticks_usec();
 	}
 

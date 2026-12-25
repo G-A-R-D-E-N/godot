@@ -2316,6 +2316,11 @@ void MaterialStorage::shader_initialize(RID p_rid, bool p_embedded) {
 	}
 }
 
+bool MaterialStorage::shader_has_unfinished_pipelines(RID p_shader) const {
+	const Shader *shader = shader_owner.get_or_null(p_shader);
+	return shader && shader->data && shader->data->has_unfinished_pipelines();
+}
+
 void MaterialStorage::shader_free(RID p_rid) {
 	Shader *shader = shader_owner.get_or_null(p_rid);
 	ERR_FAIL_NULL(shader);

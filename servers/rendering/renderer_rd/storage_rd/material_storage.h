@@ -85,6 +85,7 @@ public:
 		virtual bool is_animated() const = 0;
 		virtual bool casts_shadows() const = 0;
 		virtual bool ignores_depth() const { return false; }
+		virtual bool has_unfinished_pipelines() const { return false; }
 		virtual bool blends_additively() const;
 		virtual bool uses_alpha_discard() const;
 		virtual RenderingServerTypes::ShaderNativeSourceCode get_native_source_code() const = 0;
@@ -533,6 +534,7 @@ public:
 	virtual RID shader_allocate() override;
 	virtual void shader_initialize(RID p_shader, bool p_embedded = true) override;
 	virtual void shader_free(RID p_rid) override;
+	virtual bool shader_has_unfinished_pipelines(RID p_shader) const override;
 
 	virtual void shader_set_code(RID p_shader, const String &p_code) override;
 	virtual void shader_set_path_hint(RID p_shader, const String &p_path) override;

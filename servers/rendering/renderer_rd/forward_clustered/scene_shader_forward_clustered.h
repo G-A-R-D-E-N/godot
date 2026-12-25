@@ -406,6 +406,7 @@ public:
 
 		SelfList<ShaderData> shader_list_element;
 		ShaderData();
+		virtual bool has_unfinished_pipelines() const override { return pipeline_hash_map.has_unfinished_tasks(); }
 		virtual ~ShaderData();
 	};
 
