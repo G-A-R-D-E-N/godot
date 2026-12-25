@@ -314,6 +314,7 @@ public:
 			VmaAllocationInfo info = {};
 		} allocation; // All 0/null if just a view.
 		bool is_subsampled = false;
+		bool has_own_block = false;
 #ifdef DEBUG_ENABLED
 		bool created_from_extension = false;
 		bool transient = false;

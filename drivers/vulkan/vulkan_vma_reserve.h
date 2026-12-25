@@ -33,6 +33,7 @@
 #include "core/os/mutex.h"
 #include "core/string/ustring.h"
 #include "core/templates/hash_map.h"
+#include "core/templates/safe_refcount.h"
 
 #include "drivers/vulkan/godot_vulkan.h"
 
@@ -64,13 +65,16 @@ struct VulkanVmaReservePools {
 	uint32_t mappable_type = UINT32_MAX;
 	VkDeviceSize image_min_size = 0;
 	Mutex image_pools_mutex;
-	HashMap<VkDeviceSize, VmaPool> image_pools;
+	HashMap<uint64_t, VmaPool> image_pools;
+	uint32_t max_own_blocks = 0;
+	SafeNumeric<uint32_t> own_blocks;
 
-	void initialize(VmaAllocator p_allocator, bool p_mappable_supported, VkDeviceSize p_block_size);
+	void initialize(VmaAllocator p_allocator, bool p_mappable_supported, VkDeviceSize p_block_size, uint32_t p_max_allocations);
 	void destroy(VmaAllocator p_allocator);
 
 	VmaPool pool_for_device_buffer(VmaAllocator p_allocator, const VkBufferCreateInfo &p_create_info, const VmaAllocationCreateInfo &p_alloc) const;
 	VmaPool pool_for_mappable_buffer(VmaAllocator p_allocator, const VkBufferCreateInfo &p_create_info, const VmaAllocationCreateInfo &p_alloc, VmaMemoryUsage p_vma_usage) const;
 	VmaPool pool_for_device_image(VmaAllocator p_allocator, const VkImageCreateInfo &p_create_info, const VmaAllocationCreateInfo &p_alloc) const;
-	VmaPool pool_for_images_of_size(VmaAllocator p_allocator, VkDeviceSize p_size);
+	bool has_own_block(uint64_t p_size) const { return image_min_size > 0 && p_size >= image_min_size && own_blocks.get() < max_own_blocks; }
+	VmaPool pool_for_image(VmaAllocator p_allocator, const VkMemoryRequirements &p_requirements, const VmaAllocationCreateInfo &p_alloc);
 };

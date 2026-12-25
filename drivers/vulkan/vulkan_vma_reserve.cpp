@@ -283,13 +283,14 @@ static VmaPool _match_buffer_pool(VmaAllocator p_allocator, const VkBufferCreate
 	return p_pool;
 }
 
-void VulkanVmaReservePools::initialize(VmaAllocator p_allocator, bool p_mappable_supported, VkDeviceSize p_block_size) {
+void VulkanVmaReservePools::initialize(VmaAllocator p_allocator, bool p_mappable_supported, VkDeviceSize p_block_size, uint32_t p_max_allocations) {
 	VmaAllocationCreateInfo device_alloc = {};
 	device_alloc.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
 	device_alloc.preferredFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
 	const VkBufferUsageFlags device_usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT;
 	const int64_t reserve_mb = GLOBAL_GET("rendering/rendering_device/vulkan/memory_reserve_mb");
 	image_min_size = VkDeviceSize(MAX(0, int(GLOBAL_GET("rendering/rendering_device/vulkan/separate_images_from_kb")))) * 1024;
+	max_own_blocks = p_max_allocations / 2;
 	_create_reserve_pool(p_allocator, device_alloc, device_usage, reserve_mb, 4, p_block_size, device_pool, device_type);
 	if (p_mappable_supported) {
 		VmaAllocationCreateInfo mappable_alloc = {};
@@ -310,7 +311,7 @@ void VulkanVmaReservePools::destroy(VmaAllocator p_allocator) {
 		vmaDestroyPool(p_allocator, mappable_pool);
 		mappable_pool = VK_NULL_HANDLE;
 	}
-	for (const KeyValue<VkDeviceSize, VmaPool> &E : image_pools) {
+	for (const KeyValue<uint64_t, VmaPool> &E : image_pools) {
 		vmaDestroyPool(p_allocator, E.value);
 	}
 	image_pools.clear();
@@ -342,20 +343,28 @@ VmaPool VulkanVmaReservePools::pool_for_device_image(VmaAllocator p_allocator, c
 	return VK_NULL_HANDLE;
 }
 
-VmaPool VulkanVmaReservePools::pool_for_images_of_size(VmaAllocator p_allocator, VkDeviceSize p_size) {
+VmaPool VulkanVmaReservePools::pool_for_image(VmaAllocator p_allocator, const VkMemoryRequirements &p_requirements, const VmaAllocationCreateInfo &p_alloc) {
+	VmaAllocationCreateInfo wanted = {};
+	wanted.requiredFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+	wanted.preferredFlags = p_alloc.preferredFlags;
+	uint32_t type_index = UINT32_MAX;
+	if (vmaFindMemoryTypeIndex(p_allocator, p_requirements.memoryTypeBits, &wanted, &type_index) != VK_SUCCESS) {
+		return VK_NULL_HANDLE;
+	}
+	const uint64_t key = uint64_t(p_requirements.size) * VK_MAX_MEMORY_TYPES + type_index;
 	MutexLock lock(image_pools_mutex);
-	VmaPool *known = image_pools.getptr(p_size);
+	VmaPool *known = image_pools.getptr(key);
 	if (known != nullptr) {
 		return *known;
 	}
 	VmaPoolCreateInfo pci = {};
-	pci.memoryTypeIndex = device_type;
-	pci.blockSize = p_size;
+	pci.memoryTypeIndex = type_index;
+	pci.blockSize = p_requirements.size;
 	pci.maxBlockCount = SIZE_MAX;
 	pci.priority = 0.5f;
 	VmaPool pool = VK_NULL_HANDLE;
 	const VkResult err = vmaCreatePool(p_allocator, &pci, &pool);
-	ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, VK_NULL_HANDLE, vformat("Couldn't create a memory pool for images of %d bytes (VkResult error %d).", int64_t(p_size), err));
-	image_pools.insert(p_size, pool);
+	ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, VK_NULL_HANDLE, vformat("Couldn't create a memory pool for images of %d bytes (VkResult error %d).", int64_t(p_requirements.size), err));
+	image_pools.insert(key, pool);
 	return pool;
 }
