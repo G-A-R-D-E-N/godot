@@ -2808,26 +2808,28 @@ Rect2i RenderForwardClustered::_get_skin_region(const RenderDataRD *p_render_dat
 	return pixels.get_area() * 4 > size.x * size.y * 3 ? Rect2i() : pixels;
 }
 
-void RenderForwardClustered::_process_sss(Ref<RenderSceneBuffersRD> p_render_buffers, const Projection &p_camera, uint32_t p_taa_frame, bool p_sss_radius_written, const Rect2i &p_region) {
-	ERR_FAIL_COND(p_render_buffers.is_null());
+bool RenderForwardClustered::_process_sss(Ref<RenderSceneBuffersRD> p_render_buffers, const Projection &p_camera, uint32_t p_taa_frame, bool p_sss_radius_written, const Rect2i &p_region, bool p_skin_drawn_apart) {
+	ERR_FAIL_COND_V(p_render_buffers.is_null(), false);
 
 	Size2i internal_size = p_render_buffers->get_internal_size();
 	bool can_use_effects = internal_size.x >= 8 && internal_size.y >= 8;
 
 	if (!can_use_effects) {
 		//just copy
-		return;
+		return false;
 	}
 
 	p_render_buffers->allocate_blur_textures();
 
 	Ref<RenderBufferDataForwardClustered> rb_data = p_render_buffers->get_custom_data(RB_SCOPE_FORWARD_CLUSTERED);
-	ERR_FAIL_COND(rb_data.is_null());
+	ERR_FAIL_COND_V(rb_data.is_null(), false);
+	const bool add_specular = p_skin_drawn_apart && p_render_buffers->get_view_count() == 1 && p_render_buffers->get_msaa_3d() == RSE::VIEWPORT_MSAA_DISABLED && GLOBAL_GET_CACHED(bool, "rendering/environment/subsurface_scattering/only_touched_tiles") && GLOBAL_GET_CACHED(bool, "rendering/environment/subsurface_scattering/add_specular_in_tiles");
 	for (uint32_t v = 0; v < p_render_buffers->get_view_count(); v++) {
 		RID internal_texture = p_render_buffers->get_internal_texture(v);
 		RID depth_texture = p_render_buffers->get_depth_texture(v);
-		ss_effects->sub_surface_scattering(p_render_buffers, internal_texture, depth_texture, p_sss_radius_written ? rb_data->get_sss_radius(v) : RendererRD::TextureStorage::get_singleton()->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK), p_camera, internal_size, p_taa_frame, p_region);
+		ss_effects->sub_surface_scattering(p_render_buffers, internal_texture, depth_texture, p_sss_radius_written ? rb_data->get_sss_radius(v) : RendererRD::TextureStorage::get_singleton()->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK), p_camera, internal_size, p_taa_frame, p_region, add_specular ? rb_data->get_specular() : RID());
 	}
+	return add_specular;
 }
 
 void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Color &p_default_bg_color) {
@@ -3762,14 +3764,15 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	}
 
 	if (using_separate_specular) {
+		bool specular_added = false;
 		if (using_sss) {
 			RENDER_TIMESTAMP("Sub-Surface Scattering");
 			RD::get_singleton()->draw_command_begin_label("Process Sub-Surface Scattering");
-			_process_sss(rb, p_render_data->scene_data->cam_projection, uint32_t(p_render_data->scene_data->taa_frame_count), (color_pass_flags & COLOR_PASS_FLAG_SSS_RADIUS) != 0, skin_region);
+			specular_added = _process_sss(rb, p_render_data->scene_data->cam_projection, uint32_t(p_render_data->scene_data->taa_frame_count), (color_pass_flags & COLOR_PASS_FLAG_SSS_RADIUS) != 0, skin_region, draws_skin_apart);
 			RD::get_singleton()->draw_command_end_label();
 		}
 
-		{
+		if (!specular_added) {
 			//just mix specular back
 			RENDER_TIMESTAMP("Merge Specular");
 			copy_effects->merge_specular(color_only_framebuffer, rb_data->get_specular(), !use_msaa ? RID() : rb->get_internal_texture(), RID(), p_render_data->scene_data->view_count, skin_region);

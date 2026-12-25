@@ -332,7 +332,7 @@ public:
 	RSE::SubSurfaceScatteringQuality sss_get_quality() const;
 	void sss_set_scale(float p_scale, float p_depth_scale);
 
-	void sub_surface_scattering(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_diffuse, RID p_depth, RID p_radius, const Projection &p_camera, const Size2i &p_screen_size, uint32_t p_taa_frame, const Rect2i &p_region = Rect2i());
+	void sub_surface_scattering(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_diffuse, RID p_depth, RID p_radius, const Projection &p_camera, const Size2i &p_screen_size, uint32_t p_taa_frame, const Rect2i &p_region = Rect2i(), RID p_specular = RID());
 
 	/* Screen Space Shadows */
 	struct SSCSRenderBuffers {
@@ -1019,7 +1019,8 @@ private:
 		int32_t region_to[2];
 
 		float every_pixel_reach;
-		uint32_t pad[3];
+		uint32_t add_specular;
+		uint32_t pad[2];
 	};
 
 	struct SubSurfaceScatteringTilesPushConstant {
@@ -1038,7 +1039,7 @@ private:
 
 		SubsurfaceScatteringTilesShaderRD tiles_shader;
 		RID tiles_shader_version;
-		PipelineDeferredRD tiles_pipeline;
+		PipelineDeferredRD tiles_pipelines[2];
 		RID tiles_buffer;
 		RID tiles_groups_buffer;
 		uint32_t tiles_buffer_tiles = 0;

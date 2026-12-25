@@ -14,6 +14,9 @@ layout(push_constant, std430) uniform Params {
 params;
 
 layout(set = 0, binding = 0) uniform sampler2D source_image;
+#ifdef WITH_SPECULAR
+layout(set = 0, binding = 1) uniform sampler2D source_specular;
+#endif
 
 layout(set = 1, binding = 0, std430) restrict buffer Tiles {
 	uint count;
@@ -48,6 +51,15 @@ void main() {
 			touched = touched || !clean;
 		}
 	}
+
+#ifdef WITH_SPECULAR
+	vec2 pixel_size = 1.0 / vec2(params.screen_size);
+	for (int y = 1; y < TILE_SIZE; y += 2) {
+		for (int x = 1; x < TILE_SIZE; x += 2) {
+			touched = touched || any(notEqual(textureLod(source_specular, vec2(from + ivec2(x, y)) * pixel_size, 0.0), vec4(0.0)));
+		}
+	}
+#endif
 
 	if (touched) {
 		uint index = atomicAdd(tiles.count, 1);

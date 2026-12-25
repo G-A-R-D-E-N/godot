@@ -106,7 +106,8 @@ layout(push_constant, std430) uniform Params {
 	ivec2 region_to;
 
 	float every_pixel_reach;
-	uint pad[3];
+	bool add_specular;
+	uint pad[2];
 }
 params;
 
@@ -123,6 +124,8 @@ layout(set = 4, binding = 0, std430) restrict readonly buffer Tiles {
 	uint data[];
 }
 tiles;
+
+layout(set = 4, binding = 1) uniform sampler2D source_specular;
 #endif
 
 const int RADIUS_TAPS_MIN = 4;
@@ -217,6 +220,19 @@ void do_filter_radius_pixels(inout vec3 color_accum, inout vec3 divisor, vec3 ne
 		near_weight = (from + 2.0 * middle) * (1.0 / 6.0);
 		far_weight = (2.0 * middle + to) * (1.0 / 6.0);
 	}
+}
+
+void write_color(ivec2 p_pixel, vec4 p_color) {
+#ifdef USE_TILES
+	if (params.add_specular) {
+		vec4 specular = texelFetch(source_specular, p_pixel, 0);
+		if (any(isnan(specular.rgb)) || any(isinf(specular.rgb))) {
+			specular.rgb = vec3(0.0);
+		}
+		p_color = vec4(p_color.rgb + specular.rgb, specular.a);
+	}
+#endif
+	imageStore(dest_image, p_pixel, p_color);
 }
 
 void do_filter(inout vec3 color_accum, inout vec3 divisor, vec2 uv, vec2 step, bool p_skin) {
@@ -318,7 +334,7 @@ void main() {
 				}
 				base_color.rgb = sss_sanitize_rgb(mix(base_color.rgb, radius_color / radius_divisor, strength));
 			}
-			imageStore(dest_image, ssC, base_color);
+			write_color(ssC, base_color);
 			return;
 		}
 
@@ -346,5 +362,5 @@ void main() {
 		base_color.rgb = sss_sanitize_rgb(color / divisor);
 	}
 
-	imageStore(dest_image, ssC, base_color);
+	write_color(ssC, base_color);
 }
