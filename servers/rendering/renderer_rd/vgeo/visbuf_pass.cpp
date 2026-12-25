@@ -261,15 +261,28 @@ void VisbufPass::_create_resolve_variant(ResolveVariantKey p_key) {
 	Vector<RD::PipelineSpecializationConstant> constants;
 	RD::PipelineSpecializationConstant constant;
 	constant.type = RD::PIPELINE_SPECIALIZATION_CONSTANT_TYPE_INT;
-	constant.constant_id = 0;
-	constant.int_value = RESOLVE_VARIANT_SWITCHES;
-	constants.push_back(constant);
-	constant.constant_id = 1;
-	constant.int_value = p_key.switches;
-	constants.push_back(constant);
+	const uint32_t values[2] = { p_key.known_switches, p_key.switches };
+	for (int i = 0; i < 2; i++) {
+		constant.constant_id = i;
+		constant.int_value = values[i];
+		constants.push_back(constant);
+	}
+	if (p_key.knows_numbers) {
+		const uint32_t numbers[3] = { p_key.shader_choices, p_key.effects, p_key.light_facts };
+		for (int i = 0; i < 3; i++) {
+			constant.constant_id = 3 + i;
+			constant.int_value = numbers[i];
+			constants.push_back(constant);
+		}
+		constant.type = RD::PIPELINE_SPECIALIZATION_CONSTANT_TYPE_BOOL;
+		constant.constant_id = 2;
+		constant.int_value = 0;
+		constant.bool_value = true;
+		constants.push_back(constant);
+	}
 	const RID pipeline = RD::get_singleton()->compute_pipeline_create(p_key.shader, constants);
 	if (pipeline.is_valid()) {
-		material_resolve_variants.add_compiled_pipeline(p_key.switches, pipeline);
+		material_resolve_variants.add_compiled_pipeline(p_key.hash(), pipeline);
 	}
 }
 
