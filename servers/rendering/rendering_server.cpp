@@ -4078,6 +4078,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/lights_and_shadows/directional_shadow/redraw_changed_tiles", PROPERTY_HINT_RANGE, "0,64,1"), 0);
 	GLOBAL_DEF("rendering/lights_and_shadows/directional_shadow/copy_changed_tiles", false);
 	GLOBAL_DEF("rendering/lights_and_shadows/directional_shadow/keep_covered_tiles_only", false);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/lights_and_shadows/directional_shadow/kept_detail_texels", PROPERTY_HINT_RANGE, "0,4,0.05"), 0.0);
 	GLOBAL_DEF("rendering/lights_and_shadows/directional_shadow/redraw_limits_all_changes", false);
 	GLOBAL_DEF("rendering/lights_and_shadows/directional_shadow/hidden_casters_leave_once", false);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/lights_and_shadows/directional_shadow/settle_msec", PROPERTY_HINT_RANGE, "0,10000,1,suffix:ms"), 0);

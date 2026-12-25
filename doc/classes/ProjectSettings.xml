@@ -3803,6 +3803,9 @@
 			If [code]true[/code], the kept directional shadow has no second map of the full size. The map in use holds it, and only the parts that moving objects cover are kept aside until the objects are gone. This saves video memory: with a directional shadow size of 8192 and 16 bits, 32 MB for up to 64 parts take the place of 128 MB. The space for the parts grows when it is too small. If other lights or viewports draw into the same shadow map, the second map is made after all.
 			Use it together with [member rendering/lights_and_shadows/directional_shadow/copy_changed_tiles]. Without that setting every moving object covers a whole split.
 		</member>
+		<member name="rendering/lights_and_shadows/directional_shadow/kept_detail_texels" type="float" setter="" getter="" default="0.0">
+			If greater than [code]0.0[/code], the detail level of meshes in the kept part of directional shadows follows from the size of a shadow map texel in that split: no detail that is wider than this many texels is left out. If [code]0.0[/code], it follows from the distance to the camera at the time the shadow was drawn, so a shadow that was drawn from far away stays coarse when the camera comes closer. Needs [member rendering/lights_and_shadows/directional_shadow/static_cache_enabled]. See also [member rendering/occlusion/visbuf_shadow_error_texels].
+		</member>
 		<member name="rendering/lights_and_shadows/directional_shadow/least_view_angle" type="float" setter="" getter="" default="0.0">
 			The smallest vertical view angle, in degrees, that is used to size the directional shadow splits. A value above the angle of the camera keeps the splits, and the detail of their shadows, the same while the camera zooms in. [code]0.0[/code] always uses the angle of the camera.
 		</member>
