@@ -1502,6 +1502,10 @@ void MeshStorage::mesh_instance_set_canvas_item_transform(RID p_mesh_instance, c
 }
 
 void MeshStorage::update_mesh_instances() {
+	static const bool logs_bytes = !OS::get_singleton()->get_environment("GARDEN_MESH_BYTES").is_empty();
+	if (unlikely(logs_bytes)) {
+		_log_surface_bytes();
+	}
 	while (dirty_mesh_instance_weights.first()) {
 		MeshInstance *mi = dirty_mesh_instance_weights.first()->self();
 
