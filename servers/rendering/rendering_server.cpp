@@ -4061,6 +4061,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF_RST("rendering/limits/forward_renderer/remember_pipeline_features", false);
 	GLOBAL_DEF("rendering/limits/forward_renderer/precompile_color_without_motion_vectors", true);
 	GLOBAL_DEF("rendering/lights_and_shadows/skip_unlit_surfaces", false);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/lights_and_shadows/skip_clear_pixels_below", PROPERTY_HINT_RANGE, "0,0.05,0.0001"), 0.0);
 	GLOBAL_DEF("rendering/lights_and_shadows/skip_dark_directional_lights", false);
 	GLOBAL_DEF("rendering/environment/fog/avoid_unneeded_lookups", false);
 	GLOBAL_DEF("rendering/lights_and_shadows/directional_shadow/blend_only_existing_splits", true);

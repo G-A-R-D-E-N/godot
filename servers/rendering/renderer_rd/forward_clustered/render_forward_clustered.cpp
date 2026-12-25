@@ -945,6 +945,9 @@ uint32_t RenderForwardClustered::_setup_environment(const RenderDataRD *p_render
 
 	scene_state.ubo.shading_flags = 0;
 	scene_state.ubo.aerial_perspective_slices = 0.0f;
+	if (!p_opaque_render_buffers) {
+		scene_state.ubo.shading_flags |= uint32_t(CLAMP(GLOBAL_GET_CACHED(float, "rendering/lights_and_shadows/skip_clear_pixels_below"), 0.0f, 1.0f) * 65535.0f) << SceneState::SHADING_FLAGS_CLEAR_ALPHA_SHIFT;
+	}
 	if (GLOBAL_GET_CACHED(bool, "rendering/lights_and_shadows/skip_unlit_surfaces")) {
 		scene_state.ubo.shading_flags |= SceneState::SHADING_FLAGS_SKIP_UNLIT_SURFACES;
 	}

@@ -1897,6 +1897,12 @@ void fragment_shader(in SceneData scene_data) {
 #endif // USE_OPAQUE_PREPASS || ALPHA_ANTIALIASING_EDGE_USED
 #endif // MODE_RENDER_DEPTH
 
+#if defined(ALPHA_OUTPUT_USED) && !defined(BLEND_KEEPS_CLEAR_PIXELS) && !defined(DEPTH_DRAW_ALWAYS_USED) && !defined(ALPHA_SCISSOR_USED) && !defined(ALPHA_HASH_USED) && !defined(MODE_RENDER_DEPTH) && !defined(MODE_RENDER_MATERIAL) && !defined(MODE_SEPARATE_SPECULAR)
+	if (!fade_blended && alpha < float(uint(implementation_data.shading_flags) >> SHADING_FLAGS_CLEAR_ALPHA_SHIFT) / 65535.0) {
+		discard;
+	}
+#endif
+
 #endif // !USE_SHADOW_TO_OPACITY
 
 #if defined(NORMAL_MAP_USED)
