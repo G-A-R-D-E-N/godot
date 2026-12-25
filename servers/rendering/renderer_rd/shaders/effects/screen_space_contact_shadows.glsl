@@ -54,9 +54,9 @@ vec2 plane_gradient;
 float plane_base;
 float plane_bias;
 
-float occluder_delta(int p_index, int p_offset, float p_start_depth, float p_depth_scale) {
+float occluder_delta(int p_index, int p_offset, float p_start_depth, float p_depth_scale, float p_limit) {
 	float depth_delta = abs(p_start_depth - DepthData[p_index] * p_depth_scale);
-	if (plane_valid && depth_delta < 1.0) {
+	if (plane_valid && depth_delta < p_limit) {
 		float raw_depth = RawDepthData[p_index];
 		float depth_on_plane = plane_base + dot(plane_gradient, SampleCenterData[p_index]);
 		float bias = plane_bias * depth_on_plane * clamp(float(p_offset) * (1.0 / PLANE_BIAS_RAMP_SAMPLES), PLANE_BIAS_RAMP_FLOOR, 1.0);
@@ -238,8 +238,7 @@ void main() {
 	memoryBarrierShared();
 	barrier();
 
-	// Check if a pixel is beyond the far plane (can't be shaded)
-	if (sampling_depth[0] <= DEPTH_FAR) {
+	if (any(lessThan(write_xy, ivec2(0))) || any(greaterThanEqual(write_xy, params.screen_size)) || sampling_depth[0] <= DEPTH_FAR) {
 		return;
 	}
 
@@ -282,21 +281,37 @@ void main() {
 	float hard_shadow = 1.0;
 
 	for (int i = 0; i < HARD_SHADOW_SAMPLES; i++) {
-		float depth_delta = occluder_delta(sample_index + i, i + 1, start_depth, depth_scale);
+		float depth_delta = occluder_delta(sample_index + i, i + 1, start_depth, depth_scale, hard_shadow);
 		hard_shadow = min(hard_shadow, depth_delta);
+		if (hard_shadow <= 0.5) {
+			break;
+		}
 	}
 
-	// Main averaged samples — accumulated into 4 buckets to soften aliasing
-	for (int i = HARD_SHADOW_SAMPLES; i < SAMPLE_COUNT - FADE_OUT_SAMPLES; i++) {
-		float depth_delta = occluder_delta(sample_index + i, i + 1, start_depth, depth_scale);
-		shadow_value[i & 3] = min(shadow_value[i & 3], depth_delta);
-	}
+	if (hard_shadow > 0.5) {
+		for (int i = HARD_SHADOW_SAMPLES; i < SAMPLE_COUNT - FADE_OUT_SAMPLES; i++) {
+			int bucket = i & 3;
+			float cur = shadow_value[bucket];
+			if (cur > 0.5) {
+				float depth_delta = occluder_delta(sample_index + i, i + 1, start_depth, depth_scale, cur);
+				shadow_value[bucket] = min(cur, depth_delta);
+				if (all(lessThanEqual(shadow_value, vec4(0.5)))) {
+					break;
+				}
+			}
+		}
 
-	// Fade out samples — push distant shadow edge toward lit
-	for (int i = SAMPLE_COUNT - FADE_OUT_SAMPLES; i < SAMPLE_COUNT; i++) {
-		float depth_delta = occluder_delta(sample_index + i, i + 1, start_depth, depth_scale);
-		float fade_out = float(i + 1 - (SAMPLE_COUNT - FADE_OUT_SAMPLES)) * (0.75 / float(FADE_OUT_SAMPLES + 1));
-		shadow_value[i & 3] = min(shadow_value[i & 3], depth_delta + fade_out);
+		if (!all(lessThanEqual(shadow_value, vec4(0.5)))) {
+			for (int i = SAMPLE_COUNT - FADE_OUT_SAMPLES; i < SAMPLE_COUNT; i++) {
+				int bucket = i & 3;
+				float cur = shadow_value[bucket];
+				if (cur > 0.5) {
+					float fade_out = float(i + 1 - (SAMPLE_COUNT - FADE_OUT_SAMPLES)) * (0.75 / float(FADE_OUT_SAMPLES + 1));
+					float depth_delta = occluder_delta(sample_index + i, i + 1, start_depth, depth_scale, cur - fade_out);
+					shadow_value[bucket] = min(cur, depth_delta + fade_out);
+				}
+			}
+		}
 	}
 
 	// Increase base shadow contrast

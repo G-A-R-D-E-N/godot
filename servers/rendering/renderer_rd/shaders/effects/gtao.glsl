@@ -256,10 +256,16 @@ void main() {
 		for (int x = 0; x <= 1; x++) {
 			ivec2 tap = clamp(base + ivec2(x, y), ivec2(0), work_max);
 			float bilinear = (x == 0 ? 1.0 - fraction.x : fraction.x) * (y == 0 ? 1.0 - fraction.y : fraction.y);
+			if (bilinear <= 0.0) {
+				continue;
+			}
 			float tap_z = texelFetch(source_working_depth, tap, 0).x;
 			vec3 tap_normal = normalize(XeGTAO_R11G11B10_UNORM_to_FLOAT3(imageLoad(source_working_normal, tap).x) * 2.0 - 1.0);
-			float depth_weight = exp(abs(tap_z - reference_z) * neg_inv_depth_sigma);
 			float normal_weight = clamp(dot(tap_normal, reference_normal), 0.0, 1.0);
+			if (normal_weight <= 0.0) {
+				continue;
+			}
+			float depth_weight = exp(abs(tap_z - reference_z) * neg_inv_depth_sigma);
 			float weight = bilinear * depth_weight * normal_weight * normal_weight;
 			sum += resolve_term(tap) * weight;
 			weight_sum += weight;

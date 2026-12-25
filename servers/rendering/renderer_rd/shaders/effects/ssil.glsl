@@ -222,7 +222,7 @@ void SSIL_tap_inner(const int p_quality_level, inout vec3 r_color_sum, inout flo
 #ifdef VALIDATE_SOURCE
 	const vec4 sample_pos = projection_constants.reprojection * vec4(p_sampling_uv * 2.0 - 1.0, params.depth_ndc.x + params.depth_ndc.y / viewspace_sample_z, 1.0);
 #else
-	const vec4 sample_pos = projection_constants.reprojection * vec4(p_sampling_uv * 2.0 - 1.0, (viewspace_sample_z - params.z_near) / (params.z_far - params.z_near) * 2.0 - 1.0, 1.0);
+	const vec4 sample_pos = projection_constants.reprojection * vec4(p_sampling_uv * 2.0 - 1.0, (viewspace_sample_z - params.z_near) * (2.0 / (params.z_far - params.z_near)) - 1.0, 1.0);
 #endif
 	vec2 reprojected_sampling_uv = (sample_pos.xy / sample_pos.w) * 0.5 + 0.5;
 #ifdef VALIDATE_SOURCE
@@ -237,9 +237,12 @@ void SSIL_tap_inner(const int p_quality_level, inout vec3 r_color_sum, inout flo
 	if (params.normal_rejection_amount > 0.0) {
 		vec3 sample_normal = load_normal(ivec2(p_sampling_uv * vec2(params.screen_size)));
 		normal_weight = mix(1.0, smoothstep(0.0, 0.1, -dot(sample_normal, hit_delta) * inv_len), params.normal_rejection_amount);
+		if (normal_weight <= 0.0) {
+			return;
+		}
 	}
 	vec3 sample_color = textureLod(last_frame, reprojected_sampling_uv, 5.0).rgb * sample_exposure;
-	sample_color /= (1.0 + dot(sample_color, vec3(0.299, 0.587, 0.114)));
+	sample_color *= 1.0 / (1.0 + dot(sample_color, vec3(0.299, 0.587, 0.114)));
 	r_color_sum += sample_color * (obscurance * weight * normal_weight);
 }
 
@@ -363,8 +366,10 @@ void generate_SSIL(out vec3 r_color, out vec4 r_edges, out float r_obscurance, o
 	float norm_xy_length = 0.0;
 	if (p_quality_level >= SSIL_TILT_SAMPLES_ENABLE_AT_QUALITY_PRESET) {
 		norm_xy = vec2(pixel_normal.x, pixel_normal.y);
-		norm_xy_length = length(norm_xy);
-		norm_xy /= vec2(norm_xy_length, -norm_xy_length);
+		float norm_xy_sq = dot(norm_xy, norm_xy);
+		float inv_norm_xy = norm_xy_sq > 1e-12 ? inversesqrt(norm_xy_sq) : 0.0;
+		norm_xy_length = norm_xy_sq * inv_norm_xy;
+		norm_xy *= vec2(inv_norm_xy, -inv_norm_xy);
 		norm_xy_length *= SSIL_TILT_SAMPLES_AMOUNT;
 	}
 
