@@ -1898,7 +1898,6 @@ ProjectSettings::ProjectSettings() {
 	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/rendering_device/vulkan/memory_budget_query_interval_ms", PROPERTY_HINT_RANGE, "0,10000,1"), 0);
 	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/rendering_device/vulkan/memory_reserve_mb", PROPERTY_HINT_RANGE, "-1,65536,1"), -1);
 	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/rendering_device/vulkan/mappable_memory_reserve_mb", PROPERTY_HINT_RANGE, "-1,16384,1"), -1);
-	GLOBAL_DEF_RST("rendering/rendering_device/vulkan/high_queue_priority", false);
 	GLOBAL_DEF_RST("rendering/rendering_device/vulkan/skip_optimization_of_general_pipelines", false);
 	GLOBAL_DEF_RST("rendering/rendering_device/vulkan/fill_memory_gaps_first", false);
 	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/rendering_device/vulkan/separate_images_from_kb", PROPERTY_HINT_RANGE, "0,65536,1,suffix:KiB"), 0);
