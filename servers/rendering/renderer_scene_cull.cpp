@@ -5615,11 +5615,16 @@ bool RendererSceneCull::_add_ready_instances() const {
 			continue;
 		}
 		InstanceGeometryData *geom = static_cast<InstanceGeometryData *>(inst->base_data);
-		if (inst->update_item.in_list() || (!geom->geometry_instance->are_pipelines_ready() && now_msec - inst->pipeline_wait_start_msec < 30000u)) {
+		if (inst->update_item.in_list() && inst->update_dependencies) {
+			_adding_ready_instances = false;
+			_update_dirty_instance(inst);
+			_adding_ready_instances = true;
+		}
+		if (!geom->geometry_instance->are_pipelines_ready() && now_msec - inst->pipeline_wait_start_msec < 30000u) {
 			if (unlikely(log_waiting && !inst->pipeline_wait_reported && now_msec - inst->pipeline_wait_start_msec > 1000u)) {
 				inst->pipeline_wait_reported = true;
 				const Vector3 center = inst->transformed_aabb.get_center();
-				print_line(vformat("[GARDEN_OBJECT_WAITS] over 1 s for its %s: %s at (%.1f, %.1f, %.1f) object=%d", inst->update_item.in_list() ? "update" : "shaders", inst->base_type == RSE::INSTANCE_MESH ? RSG::mesh_storage->mesh_get_path(inst->base) : String("no mesh"), center.x, center.y, center.z, (int64_t)(uint64_t)inst->object_id));
+				print_line(vformat("[GARDEN_OBJECT_WAITS] over 1 s for its shaders: %s at (%.1f, %.1f, %.1f) object=%d", inst->base_type == RSE::INSTANCE_MESH ? RSG::mesh_storage->mesh_get_path(inst->base) : String("no mesh"), center.x, center.y, center.z, (int64_t)(uint64_t)inst->object_id));
 			}
 			waiting++;
 			continue;
