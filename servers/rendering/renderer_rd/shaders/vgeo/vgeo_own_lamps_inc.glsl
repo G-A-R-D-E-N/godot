@@ -118,6 +118,7 @@ layout(rgba8, set = 0, binding = 56) uniform writeonly image2D out_mirror_weight
 #define OWN_FACT_OPENS_ENGINE_MIRROR (1u << 18)
 #define OWN_FACT_TILES_WITHOUT_LAMPS (1u << 19)
 #define OWN_FACT_TILES_WITH_LAMPS (1u << 20)
+#define OWN_FACT_LAMPS_LAST (1u << 21)
 
 uint own_shader_choices() {
 	return sc_knows_numbers ? sc_shader_choices : implementation_data.shader_choices;

@@ -4245,6 +4245,10 @@
 			If [code]true[/code], the step that shades the clusters of virtual geometry runs twice when lamps are in view. The first run uses a program without any lamp code and leaves out tiles of 8 by 8 pixels that a lamp can reach. The second run shades only those tiles. The picture stays the same. This pays off when lamps reach only a small part of the picture.
 			Only has an effect if [member rendering/occlusion/visbuf_resolve_variants], [member rendering/occlusion/visbuf_resolve_variants_know_all] and [member rendering/occlusion/visbuf_skip_covered_pixels] are [code]true[/code], and not while an opaque material in view uses the stencil buffer.
 		</member>
+		<member name="rendering/occlusion/visbuf_resolve_lamps_last" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the step that shades the clusters of virtual geometry adds the light of lamps after the sun, the sky and the mirrored light instead of between them, so it holds fewer values at the same time. The formulas stay the same, only the last bit of a color can differ.
+			Only has an effect if [member rendering/occlusion/visbuf_resolve_variants] and [member rendering/occlusion/visbuf_resolve_variants_know_all] are [code]true[/code], and not while the lit picture is also stored as a source for indirect light.
+		</member>
 		<member name="rendering/occlusion/visbuf_resolve_read_material_late" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], the step that shades the clusters of virtual geometry reads each value of a material where it is used instead of holding the whole material for the length of the step. The picture stays the same. When few kinds of light are in view, the step needs fewer registers.
 			This setting is only read at startup.

@@ -469,12 +469,14 @@ vec3 shade_pbr_surface(ShadedSurface p, vec2 p_frag_coord) {
 	if ((own_suns() & 0xFFu) != 0u) {
 		direct += own_other_suns(p, f0, energy, diffuse_albedo);
 	}
-	if (has_switch(OWN_LIGHT_LAMPS)) {
+	const bool lamps_last = own_has_fact(OWN_FACT_LAMPS_LAST, false) && !has_switch(OWN_LIGHT_BOUNCE_SOURCE);
+	if (has_switch(OWN_LIGHT_LAMPS) && !lamps_last) {
 		direct += own_lamp_light(p, f0, energy, diffuse_albedo);
 	}
 	vec3 open_share = vec3(p.occlusion);
+	float direct_share = 1.0;
 	if (has_switch(OWN_LIGHT_OCCLUSION)) {
-		float direct_share = own_direct_occlusion(p.occlusion);
+		direct_share = own_direct_occlusion(p.occlusion);
 		direct *= direct_share;
 		own_direct_diffuse *= direct_share;
 		open_share = own_ambient_occlusion(p.occlusion, p.albedo);
@@ -566,7 +568,11 @@ vec3 shade_pbr_surface(ShadedSurface p, vec2 p_frag_coord) {
 			own_mirror_strength = own_screen_mirror_strength(p.filtered_roughness);
 		}
 	}
-	return (direct + ambient) * resolve_frame.camera_pos_exposure.w;
+	vec3 light = direct + ambient;
+	if (has_switch(OWN_LIGHT_LAMPS) && lamps_last) {
+		light += own_lamp_light(p, f0, energy, diffuse_albedo) * direct_share;
+	}
+	return light * resolve_frame.camera_pos_exposure.w;
 }
 
 #ifdef UNPACK_CORNERS_LATE

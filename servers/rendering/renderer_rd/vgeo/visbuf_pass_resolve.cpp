@@ -263,12 +263,15 @@ void VisbufPass::resolve_materials(Ref<RenderSceneBuffersRD> p_render_buffers, c
 			full_key.shader_choices = numbers.shader_choices;
 			full_key.effects = numbers.ss_effects_flags & live_own_light.known_effects;
 			full_key.light_facts = numbers.suns | (numbers.has_area_lights << 16) | (numbers.multi_bounce << 17) | (numbers.opens_engine_mirror << 18);
+			if ((output_flags & OWN_LIGHT_LAMPS) && GLOBAL_GET_CACHED(bool, "rendering/occlusion/visbuf_resolve_lamps_last")) {
+				full_key.light_facts |= OWN_FACT_LAMPS_LAST;
+			}
 			if ((output_flags & OWN_LIGHT_LAMPS) && (output_flags & OWN_LIGHT_SKIP_COVERED) && GLOBAL_GET_CACHED(bool, "rendering/occlusion/visbuf_resolve_lamp_tiles")) {
 				ResolveVariantKey tiles_key = full_key;
 				tiles_key.light_facts |= OWN_FACT_TILES_WITH_LAMPS;
 				lamp_pipeline = material_resolve_variants.get_pipeline(tiles_key, tiles_key.hash(), false, RSE::PIPELINE_SOURCE_SPECIALIZATION);
 				tiles_key.switches &= ~OWN_LIGHT_LAMPS;
-				tiles_key.light_facts = full_key.light_facts | OWN_FACT_TILES_WITHOUT_LAMPS;
+				tiles_key.light_facts = (full_key.light_facts & ~OWN_FACT_LAMPS_LAST) | OWN_FACT_TILES_WITHOUT_LAMPS;
 				variant = material_resolve_variants.get_pipeline(tiles_key, tiles_key.hash(), false, RSE::PIPELINE_SOURCE_SPECIALIZATION);
 				if (variant.is_null() || lamp_pipeline.is_null()) {
 					variant = RID();
