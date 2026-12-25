@@ -877,9 +877,7 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 			const bool can_skip = !set_immediate && _camera_hardly_moved(p_render_data->scene_data) && !rb->get_history_reset() && !rb->get_history_cut() && (frame & 1) == 0 && time_step * glow_skip_fps < Engine::get_singleton()->get_effective_time_scale();
 			draws_glow = rb->start_glow(can_skip, rb->get_texture(RB_SCOPE_BUFFERS, RB_TEX_BLUR_1), hash_murmur3_buffer(glow_settings, sizeof(glow_settings)), frame);
 		}
-		if (!draws_glow) {
-			RD::get_singleton()->draw_command_insert_label("Keep Glow");
-		} else if (can_use_storage) {
+		if (draws_glow && can_use_storage) {
 			RD::get_singleton()->draw_command_begin_label("Gaussian Glow");
 			RID luminance_texture;
 			if (RSG::camera_attributes->camera_attributes_uses_auto_exposure(p_render_data->camera_attributes)) {
@@ -899,7 +897,7 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 				}
 			}
 			RD::get_singleton()->draw_command_end_label();
-		} else {
+		} else if (draws_glow) {
 			// For the mobile renderer we blur down and up the mip chain. Which works out to (2*level-1) passes. This
 			// allows us to gather our levels at low resolutions and ultimately save a lot of texture read bandwidth.
 			// The tradeoff is that we need to use single-pass blur to minimize the number of render passes.
