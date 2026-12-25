@@ -120,13 +120,14 @@ bool RendererSceneSeenDepth::_shows_more(float p_min_x, float p_min_y, float p_m
 	const float beyond[4] = { -p_min_x, p_max_x - float(view.size.x), -p_min_y, p_max_y - float(view.size.y) };
 	const float drifted = drift / p_ahead;
 	for (int side = 0; side < 4; side++) {
-		if (!(beyond[side] > 0.0f)) {
+		const Opening &opening = openings[side];
+		const bool steps_out = opening.beside > MAX_TURNED_PIXELS * LEAST_AHEAD;
+		if (!(beyond[side] > (steps_out ? -margin : 0.0f))) {
 			continue;
 		}
-		const Opening &opening = openings[side];
 		const float from = side < 2 ? p_min_y : p_min_x;
 		const float to = side < 2 ? p_max_y : p_max_x;
-		if (opening.beside > MAX_TURNED_PIXELS * p_ahead || (opening.from <= to + drifted && opening.to >= from - drifted)) {
+		if (steps_out || (opening.from <= to + drifted && opening.to >= from - drifted)) {
 			return true;
 		}
 	}
@@ -197,7 +198,7 @@ bool RendererSceneSeenDepth::hides(const real_t p_bounds[6]) const {
 		const float y = (i & 2) ? high[1] : low[1];
 		const float z = (i & 4) ? high[2] : low[2];
 		const float ahead = -(float(view_z.x) * x + float(view_z.y) * y + float(view_z.z) * z);
-		if (ahead < 0.05f) {
+		if (ahead < LEAST_AHEAD) {
 			return false;
 		}
 		least_ahead = MIN(least_ahead, ahead);

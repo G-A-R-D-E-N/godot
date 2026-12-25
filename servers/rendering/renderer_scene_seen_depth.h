@@ -44,6 +44,7 @@ public:
 	static constexpr float MAX_MOVED = 1.0f;
 	static constexpr float MAX_SPEED = 40.0f;
 	static constexpr float MAX_TURNED_PIXELS = 0.01f;
+	static constexpr float LEAST_AHEAD = 0.05f;
 	static constexpr float MAX_SECONDS_OLD = 0.01f;
 	static constexpr float NEAR_THINGS_SPEED = 3.0f;
 	static constexpr float NEAREST_WHILE_TURNING = 2.5f;
