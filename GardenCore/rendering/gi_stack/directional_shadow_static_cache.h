@@ -989,6 +989,14 @@ inline void invalidate_static_shadow_for_instance(ScenarioT *p_scenario, const I
 }
 
 static constexpr uint64_t STATIC_SHADOW_SETTLE_FRAMES = 120;
+inline uint64_t static_shadow_settle_frames = STATIC_SHADOW_SETTLE_FRAMES;
+
+inline uint64_t static_shadow_settle_frames_for(int p_msec, uint64_t p_frame_usec, uint64_t p_last_frames) {
+	if (p_msec <= 0 || p_frame_usec == 0) {
+		return STATIC_SHADOW_SETTLE_FRAMES;
+	}
+	return MAX(STATIC_SHADOW_SETTLE_FRAMES, MAX(uint64_t(p_msec) * 1000 / p_frame_usec, p_last_frames - p_last_frames / 64));
+}
 
 template <typename InstanceT, typename InstanceDataT>
 inline void mark_dynamic_shadow_caster_on_transform(InstanceT *p_instance, uint64_t p_frame = 0) {
@@ -1097,7 +1105,7 @@ inline bool try_promote_settled_dynamic_shadow_caster(InstanceDataT &r_idata, ui
 	if (inst->base_data && static_cast<const GeomDataT *>(inst->base_data)->material_is_animated) {
 		return false;
 	}
-	if (p_frame <= inst->static_shadow_last_mutated_frame || (p_frame - inst->static_shadow_last_mutated_frame) < STATIC_SHADOW_SETTLE_FRAMES) {
+	if (p_frame <= inst->static_shadow_last_mutated_frame || (p_frame - inst->static_shadow_last_mutated_frame) < static_shadow_settle_frames) {
 		return false;
 	}
 	r_idata.flags &= ~InstanceDataT::FLAG_DYNAMIC_SHADOW_CASTER;
@@ -1434,10 +1442,12 @@ struct DirectionalShadowLightCacheSession {
 	template <typename SpreadT>
 	void begin_frame(SpreadT &r_spread) {
 		r_spread.reset();
-		if (active && spread_msec > 0) {
+		const int settle_msec = GLOBAL_GET_CACHED(int, "rendering/lights_and_shadows/directional_shadow/settle_msec");
+		if (active && (spread_msec > 0 || settle_msec > 0)) {
 			spread->note_frame(OS::get_singleton()->get_ticks_usec());
 		}
 		if (active) {
+			static_shadow_settle_frames = static_shadow_settle_frames_for(settle_msec, spread->frame_usec, static_shadow_settle_frames);
 			spread->wanted = spread->wants;
 			spread->wants = 0;
 			r_spread.casters = spread->casters;
