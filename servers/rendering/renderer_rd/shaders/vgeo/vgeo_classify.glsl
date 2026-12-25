@@ -170,8 +170,8 @@ float vgeo_get_exact_radius(float p_radius) {
 	return p_radius * 1.01 + 0.02;
 }
 
-bool vgeo_sphere_in_frustum(vec3 p_center, float p_radius) {
-	float radius = (params.flags & FLAG_EXACT_BOUNDS) != 0u ? vgeo_get_exact_radius(p_radius) : p_radius * 1.25 + 1.0;
+bool vgeo_sphere_in_frustum(vec3 p_center, float p_radius, uint p_draw_flags) {
+	float radius = (params.flags & FLAG_EXACT_BOUNDS) != 0u && (p_draw_flags & VGEO_DRAW_DEPTH_OFFSET) == 0u ? vgeo_get_exact_radius(p_radius) : p_radius * 1.25 + 1.0;
 	for (int i = 0; i < 6; i++) {
 		if (dot(hiz_ubo.frustum[i].xyz, p_center) + hiz_ubo.frustum[i].w < -radius) {
 			return false;
@@ -204,7 +204,8 @@ vec2 vgeo_get_sphere_range(vec3 p_row, vec3 p_row_w, float p_place, float p_plac
 	vec3 turn = cross(p_row, p_row_w);
 	float middle = p_place * p_place_w - radius_squared * dot(p_row, p_row_w);
 	float reach = p_radius * sqrt(max(dot(side, side) - radius_squared * dot(turn, turn), 0.0));
-	return vec2(middle - reach, middle + reach) / (p_place_w * p_place_w - radius_squared * dot(p_row_w, p_row_w));
+	float reach_w = p_radius * length(p_row_w);
+	return vec2(middle - reach, middle + reach) / ((p_place_w - reach_w) * (p_place_w + reach_w));
 }
 
 bool vgeo_is_hidden(vec3 p_world_center, float p_world_radius) {
@@ -262,7 +263,7 @@ bool vgeo_is_hidden(vec3 p_world_center, float p_world_radius) {
 	vec2 uv_step = (uv_max - uv_min) * 0.5;
 	for (int i = 0; i < 9; i++) {
 		vec2 uv = min(uv_min + uv_step * vec2(i % 3, i / 3), uv_max);
-		if (nearest_z >= textureLod(hiz_pyramid, uv, finer_mip).g * 0.9999) {
+		if (!(nearest_z < textureLod(hiz_pyramid, uv, finer_mip).g * 0.9999)) {
 			return false;
 		}
 	}
@@ -382,7 +383,7 @@ void vgeo_test_cluster(VisbufClusterRef p_cref) {
 
 	vec3 center = vgeo_place(placement, meshlet.bound_sphere.xyz);
 	float radius = meshlet.bound_sphere.w * vgeo_get_scale(placement);
-	if (!vgeo_sphere_in_frustum(center, radius)) {
+	if (!vgeo_sphere_in_frustum(center, radius, p_cref.draw_flags)) {
 		if (vgeo_collects_stats()) {
 			atomicAdd(counters.stat_out_of_view, 1u);
 		}
@@ -462,7 +463,7 @@ void vgeo_test_object(uint p_batch, uint p_placement) {
 		}
 	}
 	bool too_small = 2.0 * radius * params.viewport_and_thresh.w < params.smallest_object_px * distance(center, params.camera_pos.xyz);
-	if (too_small || (look == 0u && !vgeo_sphere_in_frustum(center, radius))) {
+	if (too_small || (look == 0u && !vgeo_sphere_in_frustum(center, radius, batch.draw_flags))) {
 		if (vgeo_collects_stats()) {
 			atomicAdd(counters.stat_objects_out_of_view, 1u);
 		}

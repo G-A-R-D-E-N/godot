@@ -457,7 +457,7 @@ bool VisbufPass::execute_depth_pass(RenderDataRD *p_render_data, Ref<RenderScene
 	PictureViewGpu picture_view = { make_view(frame.projection, frame.cam_transform) };
 	ViewGpu &view = picture_view.view;
 	view.camera_high[3] = (singleton->pending_bin_draws.is_empty() ? 63.0f : 7.0f) + float(uint32_t(p_render_data->scene_data->taa_frame_count) & 15u) / 16.0f;
-	view.camera_low[3] = MAX(GLOBAL_GET_CACHED(float, "rendering/occlusion/visbuf_equal_depth_step"), 0.0f) * 1e-7f;
+	view.camera_low[3] = CLAMP(GLOBAL_GET_CACHED(float, "rendering/occlusion/visbuf_equal_depth_step"), 0.0f, 10.0f) * 1e-7f;
 	if (p_render_buffers->get_use_taa() || RSE::scaling_3d_mode_type(p_render_buffers->get_scaling_3d_mode()) == RSE::VIEWPORT_SCALING_3D_TYPE_TEMPORAL) {
 		const float soft_cut = GLOBAL_GET_CACHED(float, "rendering/occlusion/visbuf_soft_cut");
 		const float cut_mip_back = GLOBAL_GET_CACHED(float, "rendering/occlusion/visbuf_cut_mip_back");
