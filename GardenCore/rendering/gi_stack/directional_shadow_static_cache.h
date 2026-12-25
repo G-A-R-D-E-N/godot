@@ -172,6 +172,7 @@ struct DirectionalCascadeCache {
 	uint32_t append_cooldown_frames = 0;
 	uint64_t changed_tiles = 0;
 	bool append_waits = false;
+	bool tiles_are_next = false;
 
 	bool has_waiting_parts() const {
 		return valid && (changed_tiles != 0 || append_waits);
@@ -694,10 +695,12 @@ struct DirectionalShadowSpreadRedraw {
 	uint32_t wants = 0;
 	uint32_t wanted = 0;
 	int last_cascade = -1;
-	bool part_was_drawn = false;
+	bool splits_meshes = false;
+	int slices_since_part = 0;
 
 	static constexpr int MAX_SLICES = 64;
-	static constexpr int MAX_LIMITED_SLICES = 512;
+	static constexpr int MAX_LIMITED_SLICES = 128;
+	static constexpr int SLICES_PER_PART = 3;
 	static constexpr uint64_t LONGEST_FRAME_USEC = 100000;
 
 	void note_frame(uint64_t p_usec) {
@@ -783,6 +786,7 @@ struct DirectionalShadowSpreadFrame {
 	DirectionalShadowSpreadRedraw *redraw = nullptr;
 	DirectionalCascadeCache *caches = nullptr;
 	uint64_t most_casters = 0;
+	bool splits_meshes = false;
 
 	void reset() {
 		draw_cascade = -1;
@@ -1299,9 +1303,6 @@ struct DirectionalShadowLightCacheSession {
 
 	template <typename SpreadT>
 	void end_frame(SpreadT &r_spread) {
-		if (active) {
-			spread->part_was_drawn = part_drawn;
-		}
 		if (!active || spread->cascade < 0 || spread->cache.viewport != viewport) {
 			return;
 		}
@@ -1309,9 +1310,14 @@ struct DirectionalShadowLightCacheSession {
 			spread->cancel(invalidation);
 			return;
 		}
-		if (any_rebuilt || (limits_all_redraws && part_drawn)) {
+		if (any_rebuilt) {
 			return;
 		}
+		if (limits_all_redraws && part_drawn) {
+			spread->slices_since_part = 0;
+			return;
+		}
+		spread->slices_since_part++;
 		spread->cache.fill_cascade(r_spread.cascade);
 		r_spread.draw_cascade = spread->cascade;
 		r_spread.draw_id = spread->id;
@@ -1321,6 +1327,7 @@ struct DirectionalShadowLightCacheSession {
 		r_spread.drawn_casters = &spread->drawn_casters;
 		r_spread.slice = spread->slice++;
 		r_spread.slice_count = spread->slice_count;
+		r_spread.splits_meshes = spread->splits_meshes;
 	}
 
 	template <typename CascadeT>
@@ -1345,7 +1352,7 @@ struct DirectionalShadowLightCacheSession {
 	}
 
 	bool may_draw_part(int p_cascade) const {
-		if (part_drawn || any_rebuilt || (limits_all_redraws && spread->cascade >= 0 && spread->part_was_drawn)) {
+		if (part_drawn || any_rebuilt || (limits_all_redraws && spread->cascade >= 0 && spread->slices_since_part < DirectionalShadowSpreadRedraw::SLICES_PER_PART)) {
 			return false;
 		}
 		if (part_turn < 0) {
@@ -1381,10 +1388,12 @@ struct DirectionalShadowLightCacheSession {
 		}
 		part_drawn = true;
 		spread->last_part = p_q.split_idx;
-		if (r_cc.append_waits) {
+		if (r_cc.append_waits && !(limits_all_redraws && r_cc.tiles_are_next && r_cc.changed_tiles != 0)) {
 			r_cc.append_waits = false;
+			r_cc.tiles_are_next = true;
 			r_cascade.static_cache_append = true;
 		} else {
+			r_cc.tiles_are_next = false;
 			r_cascade.static_cache_tiles = limits_all_redraws ? spread->take_tiles(p_q.split_idx, r_cc.changed_tiles, tiles_per_frame, uint64_t(casters_per_frame)) : DirectionalCascadeCache::take_tiles(r_cc.changed_tiles, tiles_per_frame);
 			r_cascade.static_cache_tile_frustum = decltype(r_cascade.static_cache_tile_frustum)(r_cc.build_tile_planes(r_cascade.static_cache_tiles));
 		}
@@ -1434,11 +1443,12 @@ struct DirectionalShadowLightCacheSession {
 			miss_reason = cc.mismatch_reason(args);
 			return false;
 		}
-		if (cc.matches(args)) {
+		const bool has_waiting_parts = cc.has_waiting_parts();
+		if (!has_waiting_parts && cc.matches(args)) {
 			return take_hit(cc, p_q, r_cascade);
 		}
 		miss_reason = cc.mismatch_reason(args);
-		if (!cc.valid || cc.scenario_static_version == scenario_version) {
+		if (has_waiting_parts || !cc.valid || cc.scenario_static_version == scenario_version) {
 			return false;
 		}
 		args.scenario_version = cc.scenario_static_version;
@@ -1498,6 +1508,8 @@ struct DirectionalShadowLightCacheSession {
 		spread->cascade = p_rec.split_idx;
 		spread->last_cascade = p_rec.split_idx;
 		spread->slice = 0;
+		spread->slices_since_part = 0;
+		spread->splits_meshes = limits_all_redraws;
 		spread->slice_count = casters_per_frame > 0 ? spread->get_slice_count_for_casters(p_rec.split_idx, casters_per_frame, spread_frames, limits_all_redraws ? DirectionalShadowSpreadRedraw::MAX_LIMITED_SLICES : DirectionalShadowSpreadRedraw::MAX_SLICES) : spread->get_slice_count(spread_frames, spread_msec);
 		spread->last_redraw_msec[p_rec.split_idx & 7] = OS::get_singleton()->get_ticks_msec();
 		last_spread_id = last_spread_id == UINT32_MAX ? 1 : last_spread_id + 1;
@@ -1576,6 +1588,7 @@ struct DirectionalShadowRouteTarget {
 	bool *mesh_visible = nullptr;
 	uint64_t most_added = 0;
 	uint32_t *splits_left = nullptr;
+	bool live_while_left = false;
 };
 
 template <typename CascadeT, typename ListT, typename GeomT, typename InFrustumFn, typename LightCullFn>
@@ -1587,6 +1600,10 @@ inline void route_directional_shadow_caster(const CascadeT &p_cc, bool p_is_dyna
 		const bool inside = p_in_frustum();
 		if (inside && !p_cc.static_cache_rebuild && p_target.most_added > 0 && p_target.static_list->size() >= p_target.most_added) {
 			*p_target.splits_left |= p_cascade_bit;
+			if (p_target.live_while_left && p_light_cull()) {
+				p_target.dyn_list->push_back(p_target.geom);
+				*p_target.mesh_visible = true;
+			}
 			return;
 		}
 		if (p_cached_mask) {

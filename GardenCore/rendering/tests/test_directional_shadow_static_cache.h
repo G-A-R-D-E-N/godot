@@ -883,9 +883,10 @@ TEST_CASE("[ShadowCache] One limit holds for slices, changed tiles and added cas
 	LocalVector<int *> live;
 	bool mesh_visible = false;
 	uint32_t splits_left = 0;
+	bool stays_live = false;
 	uint8_t masks[4] = {};
 	const auto add = [&](int p_index) {
-		route_directional_shadow_caster(cascade, false, DirectionalShadowRouteTarget<LocalVector<int *>, int *>{ &kept, &live, &objects[p_index], &mesh_visible, 2, &splits_left }, []() { return true; }, []() { return true; }, &masks[p_index], uint8_t(4));
+		route_directional_shadow_caster(cascade, false, DirectionalShadowRouteTarget<LocalVector<int *>, int *>{ &kept, &live, &objects[p_index], &mesh_visible, 2, &splits_left, stays_live }, []() { return true; }, []() { return true; }, &masks[p_index], uint8_t(4));
 	};
 	add(0);
 	add(1);
@@ -893,6 +894,11 @@ TEST_CASE("[ShadowCache] One limit holds for slices, changed tiles and added cas
 	add(2);
 	CHECK(kept.size() == 2);
 	CHECK(live.size() == 0);
+	stays_live = true;
+	add(2);
+	CHECK(kept.size() == 2);
+	CHECK(live.size() == 1);
+	stays_live = false;
 	CHECK(masks[1] == 4);
 	CHECK(masks[2] == 0);
 	CHECK(splits_left == 4);
