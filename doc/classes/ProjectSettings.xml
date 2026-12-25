@@ -3949,6 +3949,10 @@
 		<member name="rendering/limits/forward_renderer/remember_pipeline_features" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], the rendering features that a session used, such as separate specular light or a subsurface scattering radius, are stored next to the pipeline cache, together with the shader variants it used. The next session prepares pipelines and shader variants for them from the start, instead of preparing them in the first frame that uses such a feature. A feature that a session of at least ten minutes no longer uses is forgotten when that session ends.
 		</member>
+		<member name="rendering/limits/forward_renderer/show_objects_before_motion_pipelines" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], an object is shown as soon as the pipelines without motion vectors are ready. The pipelines with motion vectors are compiled in the background with low priority. Until they are ready, a moving object is drawn without its own motion vectors, so temporal effects may smear it. This shortens the first start after a driver or shader change. Only used when [member rendering/limits/forward_renderer/add_objects_when_pipelines_ready] is enabled and the renderer draws moving objects in a pass of their own.
+			[b]Note:[/b] This property is only read when the project starts.
+		</member>
 		<member name="rendering/limits/forward_renderer/sort_from_last_order" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], render lists are sorted starting from the order of the previous frame, which is faster when little has changed. The order after sorting is the same in both cases.
 			[b]Note:[/b] Only used by the Forward+ renderer.
