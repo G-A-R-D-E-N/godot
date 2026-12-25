@@ -240,7 +240,7 @@ void VisbufPass::_init_compute_shaders() {
 	resolve_modes.push_back(oct_define + "#define USE_HW_ROP\n");
 
 	sw_raster_shader.initialize(atomic_modes, get_geometry_defines());
-	material_resolve_shader.initialize(resolve_modes, get_geometry_defines() + (RenderSceneBuffersRD::get_temporal_metadata() ? "\n#define TEMPORAL_METADATA\n" : "") + (GLOBAL_GET("rendering/occlusion/visbuf_resolve_unpack_late") ? "\n#define UNPACK_CORNERS_LATE\n" : "") + (GLOBAL_GET("rendering/occlusion/visbuf_resolve_read_material_late") ? "\n#define READ_MATERIAL_LATE\n" : ""));
+	material_resolve_shader.initialize(resolve_modes, get_geometry_defines() + (RenderSceneBuffersRD::get_temporal_metadata() ? "\n#define TEMPORAL_METADATA\n" : "") + (GLOBAL_GET("rendering/occlusion/visbuf_resolve_read_material_late") ? "\n#define READ_MATERIAL_LATE\n" : ""));
 
 	if (!use_int64_atomics) {
 		sw_raster_shader.set_variant_enabled(ATOMIC_VARIANT_R64, false);
