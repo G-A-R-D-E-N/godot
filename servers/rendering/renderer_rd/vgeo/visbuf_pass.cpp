@@ -945,7 +945,7 @@ static void _store_frustum_planes(const Projection &p_view_proj, float r_planes[
 	}
 }
 
-void VisbufPass::_run_classify_step(const SceneInputs &p_inputs, const FrameParams &p_frame, ClassifyStep p_step, bool p_second_look, const ClassifyPushConstant &p_push_constant) {
+void VisbufPass::_add_classify_step(RD::ComputeListID p_list, const SceneInputs &p_inputs, const FrameParams &p_frame, ClassifyStep p_step, bool p_second_look, const ClassifyPushConstant &p_push_constant) {
 	RD *rd = RD::get_singleton();
 	const RID pyramid = p_frame.hiz_mipmaps > 0 ? p_frame.hiz_texture : dummy_rg16f_tex;
 	const RID keys[6] = { p_inputs.meshlet_desc_buffer, p_inputs.placements_buffer, p_inputs.batches_buffer, pyramid, p_inputs.visible_clusters_buffer, batch_order_buffer };
@@ -979,18 +979,17 @@ void VisbufPass::_run_classify_step(const SceneInputs &p_inputs, const FramePara
 		RID shader = classify_shader.version_get_shader(classify_version, p_step);
 		cached_set.store(UniformSetCacheRD::get_singleton()->get_cache_vec(shader, 0, uniforms), keys, 6);
 	}
-	const RD::ComputeListID list = rd->compute_list_begin();
-	rd->compute_list_bind_compute_pipeline(list, classify_pipelines[p_step]);
-	rd->compute_list_bind_uniform_set(list, cached_set.set, 0);
-	rd->compute_list_set_push_constant(list, &p_push_constant, sizeof(p_push_constant));
+	rd->compute_list_bind_compute_pipeline(p_list, classify_pipelines[p_step]);
+	rd->compute_list_bind_uniform_set(p_list, cached_set.set, 0);
+	rd->compute_list_set_push_constant(p_list, &p_push_constant, sizeof(p_push_constant));
 	if (p_step == STEP_PIECES) {
-		rd->compute_list_dispatch_indirect(list, pieces_dispatch_buffer[p_second_look], 0);
+		rd->compute_list_dispatch_indirect(p_list, pieces_dispatch_buffer[p_second_look], 0);
 	} else if (p_step == STEP_CLUSTERS) {
-		rd->compute_list_dispatch_indirect(list, hidden_clusters_dispatch_buffer, 0);
+		rd->compute_list_dispatch_indirect(p_list, hidden_clusters_dispatch_buffer, 0);
 	} else if (p_second_look) {
-		rd->compute_list_dispatch_indirect(list, hidden_objects_dispatch_buffer, 0);
+		rd->compute_list_dispatch_indirect(p_list, hidden_objects_dispatch_buffer, 0);
 	} else if (p_push_constant.flags & CLASSIFY_LISTED_COPIES) {
-		rd->compute_list_dispatch_indirect(list, placement_tree->get_listed_dispatch_buffer(), 0);
+		rd->compute_list_dispatch_indirect(p_list, placement_tree->get_listed_dispatch_buffer(), 0);
 	} else if (packs_small_batches()) {
 		ClassifyPushConstant push_constant = p_push_constant;
 		for (uint32_t i = 0; i < BATCH_ORDERS; i++) {
@@ -1000,13 +999,18 @@ void VisbufPass::_run_classify_step(const SceneInputs &p_inputs, const FramePara
 			push_constant.first_batch = batch_orders[i].first;
 			push_constant.batch_count = batch_orders[i].count;
 			push_constant.copy_bits = i * BATCH_ORDER_COPY_BITS;
-			rd->compute_list_set_push_constant(list, &push_constant, sizeof(push_constant));
-			rd->compute_list_dispatch(list, ((push_constant.batch_count << push_constant.copy_bits) + 63u) / 64u, 1u, 1u);
+			rd->compute_list_set_push_constant(p_list, &push_constant, sizeof(push_constant));
+			rd->compute_list_dispatch(p_list, ((push_constant.batch_count << push_constant.copy_bits) + 63u) / 64u, 1u, 1u);
 		}
 	} else {
-		rd->compute_list_dispatch(list, 64u, (p_inputs.batch_count + 63u) / 64u, 1u);
+		rd->compute_list_dispatch(p_list, 64u, (p_inputs.batch_count + 63u) / 64u, 1u);
 	}
-	rd->compute_list_end();
+}
+
+void VisbufPass::_run_classify_step(const SceneInputs &p_inputs, const FrameParams &p_frame, ClassifyStep p_step, bool p_second_look, const ClassifyPushConstant &p_push_constant) {
+	const RD::ComputeListID list = RD::get_singleton()->compute_list_begin();
+	_add_classify_step(list, p_inputs, p_frame, p_step, p_second_look, p_push_constant);
+	RD::get_singleton()->compute_list_end();
 }
 
 void VisbufPass::classify_clusters(const SceneInputs &p_inputs, const FrameParams &p_frame, bool p_second_look) {
@@ -1070,13 +1074,15 @@ void VisbufPass::classify_clusters(const SceneInputs &p_inputs, const FrameParam
 	if (p_inputs.uses_placement_tree) {
 		_cull_placement_tree(p_inputs, p_frame, p_second_look, pc);
 	}
-	if (p_second_look || p_inputs.batch_count > 0) {
-		_run_classify_step(p_inputs, p_frame, STEP_OBJECTS, p_second_look, pc);
+	if (p_second_look) {
+		const RD::ComputeListID list = rd->compute_list_begin();
+		_add_classify_step(list, p_inputs, p_frame, STEP_OBJECTS, true, pc);
+		_add_classify_step(list, p_inputs, p_frame, STEP_CLUSTERS, true, pc);
+		rd->compute_list_end();
+	} else if (p_inputs.batch_count > 0) {
+		_run_classify_step(p_inputs, p_frame, STEP_OBJECTS, false, pc);
 	}
 	_run_classify_step(p_inputs, p_frame, STEP_PIECES, p_second_look, pc);
-	if (p_second_look) {
-		_run_classify_step(p_inputs, p_frame, STEP_CLUSTERS, p_second_look, pc);
-	}
 }
 
 void VisbufPass::_sort_draw_lists(const SceneInputs &p_inputs, bool p_second_look) {

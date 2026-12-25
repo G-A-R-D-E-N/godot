@@ -645,6 +645,7 @@ private:
 	void _coarsen_when_crowded();
 	void _update_own_surface(float p_exposure_normalization);
 	static void _use_drawn_count(const Vector<uint8_t> &p_data);
+	void _add_classify_step(RD::ComputeListID p_list, const SceneInputs &p_inputs, const FrameParams &p_frame, ClassifyStep p_step, bool p_second_look, const ClassifyPushConstant &p_push_constant);
 	void _run_classify_step(const SceneInputs &p_inputs, const FrameParams &p_frame, ClassifyStep p_step, bool p_second_look, const ClassifyPushConstant &p_push_constant);
 	void _place_in_tree(uint32_t p_slot);
 	void _link_kept_batch(uint32_t p_slot);
