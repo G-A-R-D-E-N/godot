@@ -121,6 +121,9 @@ public:
 		float view_bias = 0.25;
 		float change_threshold = 0.25;
 		bool light_change_reset = true;
+		bool geometry_change_reset = true;
+		float geometry_change_margin = 2.0;
+		float geometry_change_min_size = 1.0;
 		float energy = 1.0;
 		float bounce_energy = 1.0;
 		bool specular_lobe = true;
@@ -167,6 +170,7 @@ public:
 	};
 
 	static constexpr uint32_t RESET_BOXES = 32;
+	static constexpr uint32_t GEOMETRY_BOXES = RESET_BOXES / 2;
 
 	struct ResetUBO {
 		float boxes[RESET_BOXES][4];
@@ -240,6 +244,7 @@ public:
 		RID dispatch_buffer;
 		RID ubo;
 		RID reset_ubo;
+		RID geometry_reset_ubo;
 		RID debug_texture;
 		Size2i debug_size;
 		RID sky_texture;
@@ -274,6 +279,9 @@ private:
 	bool trace_hw_valid = false;
 	bool use_octmap_array = false;
 	RID reflect_ubo;
+	LocalVector<AABB> geometry_boxes;
+	bool geometry_overflow = false;
+	uint64_t geometry_frame = UINT64_MAX;
 
 	static Vector<ShaderRD::VariantDefine> _trace_modes();
 	bool _ensure_trace_hw();
@@ -282,6 +290,8 @@ private:
 
 	void _dispatch(Mode p_mode, const Ref<Volume> &p_volume, uint32_t p_x_groups, int32_t p_indirect_offset = -1);
 	void _reset_counts(const Ref<Volume> &p_volume, const Vector3 &p_camera_position);
+	void _reset_geometry(const Ref<Volume> &p_volume, const Vector3 &p_camera_position);
+	void _dispatch_reset(const Ref<Volume> &p_volume, RID p_reset_ubo);
 	void _trace(TraceMode p_mode, const Ref<Volume> &p_volume, RID p_output, const TracePushConstant &p_push_constant, uint32_t p_x_groups, uint32_t p_y_groups, RID p_indirect_buffer = RID(), uint32_t p_indirect_offset = 0, const LocalVector<RD::Uniform> *p_surfel_uniforms = nullptr, RID p_sky_texture = RID());
 	void _fill_sky(TracePushConstant &r_push_constant, RID &r_sky_texture, RID p_environment, SkyRD::Sky *p_sky, RID p_camera_attributes, bool p_force_sky = false) const;
 	void _fill_light_query_ambient(GiLightQuery::QueryHeader &r_header, RID p_environment, RID p_camera_attributes) const;
@@ -298,7 +308,7 @@ public:
 	bool trace_rtgi(const Ref<Volume> &p_volume, RID p_output, const LocalVector<RD::Uniform> &p_uniforms, uint32_t p_x_groups, uint32_t p_y_groups);
 	bool trace_light_queries(const Ref<Volume> &p_volume, RID p_render_target, RID p_environment, SkyRD::Sky *p_sky, RID p_camera_attributes, uint32_t p_flags);
 	bool trace_reflect(const Ref<Volume> &p_volume, const ReflectInputs &p_inputs);
-	void process(const Ref<Volume> &p_volume, RID p_environment, SkyRD::Sky *p_sky, RID p_camera_attributes, const Projection &p_projection, const Transform3D &p_camera_transform, const Size2i &p_screen_size);
+	void process(const Ref<Volume> &p_volume, RID p_environment, SkyRD::Sky *p_sky, RID p_camera_attributes, const Projection &p_projection, const Transform3D &p_camera_transform, const Size2i &p_screen_size, uint64_t p_source = 0);
 };
 
 } // namespace RendererRD

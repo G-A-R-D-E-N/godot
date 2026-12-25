@@ -1671,7 +1671,7 @@ void RendererSceneRenderRD::_post_prepass_render(RenderDataRD *p_render_data, bo
 #ifdef MODULE_GARDENCORE_ENABLED
 	if (p_render_data->render_buffers->has_custom_data(RB_SCOPE_DDGI)) {
 		Ref<RendererRD::DDGI::Volume> volume = p_render_data->render_buffers->get_custom_data(RB_SCOPE_DDGI);
-		ddgi.process(volume, p_render_data->environment, render_sky, p_render_data->camera_attributes, p_render_data->scene_data->cam_projection, p_render_data->scene_data->cam_transform, p_render_data->render_buffers->get_internal_size());
+		ddgi.process(volume, p_render_data->environment, render_sky, p_render_data->camera_attributes, p_render_data->scene_data->cam_projection, p_render_data->scene_data->cam_transform, p_render_data->render_buffers->get_internal_size(), uint64_t(p_render_data->render_buffers->get_instance_id()));
 		const bool surfels_on = p_render_data->render_buffers->has_custom_data(RB_SCOPE_SURFELS);
 		if (surfels_on) {
 			Ref<RendererRD::SurfelGI::SurfelVolume> surfels = p_render_data->render_buffers->get_custom_data(RB_SCOPE_SURFELS);
@@ -1710,9 +1710,9 @@ AABB RendererSceneRenderRD::ray_scene_get_light_region(const Vector3 &p_camera_p
 #endif
 }
 
-void RendererSceneRenderRD::ray_scene_update(const PagedArray<RenderGeometryInstance *> &p_instances, const PagedArray<RID> &p_lights, const Vector<RID> &p_directional_lights, RID p_camera_attributes, const Vector3 &p_camera_position) {
+void RendererSceneRenderRD::ray_scene_update(const PagedArray<RenderGeometryInstance *> &p_instances, const PagedArray<RID> &p_lights, const Vector<RID> &p_directional_lights, RID p_camera_attributes, const Vector3 &p_camera_position, uint64_t p_source) {
 #ifdef MODULE_GARDENCORE_ENABLED
-	RendererRD::RayScene::get_singleton()->update(p_instances, p_lights, p_directional_lights, p_camera_attributes, p_camera_position);
+	RendererRD::RayScene::get_singleton()->update(p_instances, p_lights, p_directional_lights, p_camera_attributes, p_camera_position, p_source);
 #endif
 }
 

@@ -32,6 +32,7 @@
 
 #include "GardenCore/rendering/gi_stack/ray_scene.h"
 
+#include "core/math/aabb.h"
 #include "core/math/vector3.h"
 #include "core/templates/local_vector.h"
 #include "core/templates/rid.h"
@@ -72,6 +73,15 @@ public:
 	static uint32_t pending_count();
 	static uint64_t events_since(uint64_t p_serial, LocalVector<Event> &r_events);
 	static Stats &stats();
+	static constexpr uint32_t MAX_GEOMETRY = 4096;
+	static void geometry_begin(bool p_enabled, float p_min_size = 0.0f);
+	static void post_geometry_all();
+	static bool geometry_counts(const AABB &p_box);
+	static void geometry_claim(uint64_t p_source, uint64_t p_frame);
+	static bool geometry_tracking();
+	static uint64_t geometry_source();
+	static void post_geometry(const AABB &p_box);
+	static bool take_geometry(LocalVector<AABB> &r_boxes);
 };
 
 } // namespace RendererRD
