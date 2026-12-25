@@ -45,6 +45,7 @@ public:
 		float max_height_share = 0.03;
 		float sharp_distance = 1.0;
 		uint32_t samples = 8;
+		bool samples_follow_motion = false;
 	};
 
 	class PoseHistory {
@@ -73,7 +74,8 @@ private:
 		float max_pixels;
 		float sharp_depth;
 		uint32_t samples;
-		uint32_t pad[3];
+		uint32_t least_samples;
+		uint32_t pad[2];
 	};
 
 	CameraMotionBlurShaderRD shader;

@@ -513,6 +513,8 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 		} break;
 	}
 	const bool pipeline_motion_vectors = (base_color_pass_flags & SceneShaderForwardClustered::PIPELINE_COLOR_PASS_FLAG_MOTION_VECTORS) != 0;
+	const uint64_t frame_number = RSG::rasterizer->get_frame_number();
+	const bool skips_left_out = !shadow_pass && p_pass_mode != PASS_MODE_COLOR && p_params->leave_out_unready && _was_left_out(last_color_left_out_frame.get(), frame_number);
 
 	for (uint32_t i = p_from_element; i < p_to_element; i++) {
 		if (read_ahead) {
@@ -539,6 +541,11 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 		}
 
 		if (surf->owner->instance_count == 0) {
+			continue;
+		}
+
+		if (unlikely(skips_left_out && _was_left_out(surf->color_left_out_frame, frame_number))) {
+			i += element_info.repeat - 1;
 			continue;
 		}
 
@@ -693,6 +700,13 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 						should_request_redraw = true;
 						if (covered_by_loading_screen) {
 							left_out_frame.set(RSG::rasterizer->get_frame_number());
+						}
+						if constexpr (p_pass_mode == PASS_MODE_COLOR && (p_color_pass_flags & COLOR_PASS_FLAG_TRANSPARENT) == 0) {
+							const uint32_t group_end = MIN(i + element_info.repeat, p_to_element);
+							for (uint32_t j = i; j < group_end; j++) {
+								p_params->elements[j]->color_left_out_frame = frame_number;
+							}
+							last_color_left_out_frame.set(frame_number);
 						}
 					}
 					pipeline_key.ubershader++;
@@ -945,6 +959,9 @@ uint32_t RenderForwardClustered::_setup_environment(const RenderDataRD *p_render
 
 	scene_state.ubo.shading_flags = 0;
 	scene_state.ubo.aerial_perspective_slices = 0.0f;
+	if (!p_opaque_render_buffers) {
+		scene_state.ubo.shading_flags |= uint32_t(CLAMP(GLOBAL_GET_CACHED(float, "rendering/lights_and_shadows/skip_clear_pixels_below"), 0.0f, 1.0f) * 65535.0f) << SceneState::SHADING_FLAGS_CLEAR_ALPHA_SHIFT;
+	}
 	if (GLOBAL_GET_CACHED(bool, "rendering/lights_and_shadows/skip_unlit_surfaces")) {
 		scene_state.ubo.shading_flags |= SceneState::SHADING_FLAGS_SKIP_UNLIT_SURFACES;
 	}
@@ -2280,7 +2297,7 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 
 		if (p_render_data->directional_shadows.size()) {
 			light_storage->update_directional_shadow_atlas();
-			const bool static_atlas_ready = all_directional_shadows_cached(p_render_data) && light_storage->ensure_directional_shadow_static_atlas();
+			const bool static_atlas_ready = light_storage->prepare_directional_shadow_static_atlas(all_directional_shadows_cached(p_render_data));
 			if (!static_atlas_ready) {
 				RD::get_singleton()->draw_list_begin(light_storage->direction_shadow_get_fb(), RD::DRAW_CLEAR_DEPTH, Vector<Color>(), 0.0f);
 				RD::get_singleton()->draw_list_end();
@@ -2373,6 +2390,9 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 	}
 
 #ifdef MODULE_GARDENCORE_ENABLED
+	if (render_gi) {
+		RENDER_TIMESTAMP("Render GI");
+	}
 	if (render_gi && p_normal_roughness_slices && p_normal_roughness_slices[0].is_valid() && rb->has_custom_data(RB_SCOPE_DDGI) && RendererRD::RtgiPass::is_enabled()) {
 		RendererRD::RtgiPass::FrameInputs rtgi_inputs;
 		rtgi_inputs.depth = rb->get_depth_texture(0);
@@ -2398,6 +2418,7 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 #endif
 
 	if (render_gi) {
+		RENDER_TIMESTAMP("Render GI");
 		gi.process_gi(rb, p_normal_roughness_slices, p_voxel_gi_buffer_slices, p_render_data->environment, p_render_data->scene_data->view_count, p_render_data->scene_data->view_projection, p_render_data->scene_data->view_eye_offset, p_render_data->scene_data->cam_transform, *p_render_data->voxel_gi_instances);
 	}
 
@@ -2571,28 +2592,90 @@ bool RenderForwardClustered::_is_sss_below_half_pixel(const GeometryInstanceForw
 	return nearest_depth > 0.0 && 3.0 * largest_radius * pixels_at_one_meter <= 0.5 * nearest_depth;
 }
 
-void RenderForwardClustered::_move_skin_to_end() {
+void RenderForwardClustered::_move_skin_to_end(bool p_move_in_motion_list, bool p_only_mark) {
+	struct Moved {
+		const GeometryInstanceForwardClustered *instance = nullptr;
+		AABB box;
+		uint32_t priority = 0;
+	};
+	constexpr real_t box_margin = 0.05;
+	static constexpr uint32_t skin_flags = GeometryInstanceSurfaceDataCache::FLAG_USES_SUBSURFACE_SCATTERING | GeometryInstanceSurfaceDataCache::FLAG_USES_SSS_RADIUS | GeometryInstanceSurfaceDataCache::FLAG_USES_TEMPORAL_REACTIVE;
 	thread_local LocalVector<GeometryInstanceSurfaceDataCache *> skin;
-	skin.clear();
-	LocalVector<GeometryInstanceSurfaceDataCache *> &elements = render_list[RENDER_LIST_OPAQUE].elements;
-	constexpr uint32_t skin_flags = GeometryInstanceSurfaceDataCache::FLAG_USES_SUBSURFACE_SCATTERING | GeometryInstanceSurfaceDataCache::FLAG_USES_SSS_RADIUS;
-	uint32_t lowest_skin_priority = UINT32_MAX;
-	for (const GeometryInstanceSurfaceDataCache *surf : elements) {
-		if (surf->flags & skin_flags) {
-			lowest_skin_priority = MIN(lowest_skin_priority, uint32_t(surf->sort.priority));
-		}
-	}
-	uint32_t others = 0;
-	for (GeometryInstanceSurfaceDataCache *surf : elements) {
-		if ((surf->flags & (skin_flags | GeometryInstanceSurfaceDataCache::FLAG_USES_TEMPORAL_REACTIVE)) || uint32_t(surf->sort.priority) > lowest_skin_priority) {
-			skin.push_back(surf);
+	thread_local LocalVector<Moved> moved;
+	moved.clear();
+	uint32_t lowest_priority = UINT32_MAX;
+	const auto is_skin = [](const GeometryInstanceSurfaceDataCache *p_surface) {
+		return (p_surface->flags & skin_flags) && !(p_surface->color_pass_inclusion_mask & COLOR_PASS_FLAG_TRANSPARENT);
+	};
+	const auto add_moved = [&](const GeometryInstanceSurfaceDataCache *p_surface) {
+		const uint32_t priority = p_surface->sort.priority;
+		lowest_priority = MIN(lowest_priority, priority);
+		if (!moved.is_empty() && moved[moved.size() - 1].instance == p_surface->owner) {
+			moved[moved.size() - 1].priority = MIN(moved[moved.size() - 1].priority, priority);
 		} else {
+			moved.push_back({ p_surface->owner, p_surface->owner->transformed_aabb.grow(box_margin), priority });
+		}
+	};
+	const auto is_drawn_over_moved = [&](const GeometryInstanceSurfaceDataCache *p_surface) {
+		const uint32_t priority = p_surface->sort.priority;
+		if (priority <= lowest_priority || (p_surface->color_pass_inclusion_mask & COLOR_PASS_FLAG_TRANSPARENT)) {
+			return false;
+		}
+		const GeometryInstanceForwardClustered *inst = p_surface->owner;
+		const bool is_multimesh = inst->data->base_type == RSE::INSTANCE_MULTIMESH;
+		for (const Moved &other : moved) {
+			if (priority <= other.priority) {
+				continue;
+			}
+			if (other.instance == inst || (inst->data->skeleton.is_valid() && other.instance->data->skeleton == inst->data->skeleton) || (!is_multimesh && other.instance->data->base_type != RSE::INSTANCE_MULTIMESH && other.box.intersects(inst->transformed_aabb))) {
+				return true;
+			}
+		}
+		return false;
+	};
+	const auto move_in_list = [&](RenderListType p_render_list) {
+		LocalVector<GeometryInstanceSurfaceDataCache *> &elements = render_list[p_render_list].elements;
+		skin.clear();
+		uint32_t others = 0;
+		for (GeometryInstanceSurfaceDataCache *surf : elements) {
+			bool moves = is_skin(surf);
+			if (!moves && is_drawn_over_moved(surf)) {
+				surf->drawn_with_skin = true;
+				surf->ready_with_skin = surf->ready_with_skin || _update_surface_pipelines(surf, global_pipeline_data_compiled);
+				moves = surf->ready_with_skin;
+				if (moves) {
+					add_moved(surf);
+				}
+			}
+			if (moves) {
+				skin.push_back(surf);
+			} else {
+				elements[others++] = surf;
+			}
+		}
+		const uint32_t skin_from = others;
+		for (GeometryInstanceSurfaceDataCache *surf : skin) {
 			elements[others++] = surf;
 		}
+		return skin_from;
+	};
+	for (const GeometryInstanceSurfaceDataCache *surf : render_list[RENDER_LIST_OPAQUE].elements) {
+		if (is_skin(surf)) {
+			add_moved(surf);
+		}
 	}
-	scene_state.skin_from = others;
-	for (GeometryInstanceSurfaceDataCache *surf : skin) {
-		elements[others++] = surf;
+	if (p_only_mark) {
+		for (GeometryInstanceSurfaceDataCache *surf : render_list[RENDER_LIST_OPAQUE].elements) {
+			if (!is_skin(surf) && is_drawn_over_moved(surf)) {
+				surf->drawn_with_skin = true;
+				add_moved(surf);
+			}
+		}
+		return;
+	}
+	scene_state.skin_from = move_in_list(RENDER_LIST_OPAQUE);
+	if (p_move_in_motion_list) {
+		scene_state.motion_skin_from = move_in_list(RENDER_LIST_MOTION);
 	}
 }
 
@@ -2649,7 +2732,7 @@ static bool _get_boxes_on_screen(const Projection &p_projection, real_t p_near, 
 
 Rect2i RenderForwardClustered::_get_skin_region(const RenderDataRD *p_render_data, uint32_t p_count) const {
 	const RenderSceneDataRD *scene_data = p_render_data->scene_data;
-	if (scene_data->view_count > 1 || p_render_data->render_buffers->get_msaa_3d() != RSE::VIEWPORT_MSAA_DISABLED || p_render_data->render_region != Rect2i() || !GLOBAL_GET_CACHED(bool, "rendering/environment/subsurface_scattering/only_skin_region")) {
+	if (scene_state.opaque_list_restored || scene_data->view_count > 1 || p_render_data->render_buffers->get_msaa_3d() != RSE::VIEWPORT_MSAA_DISABLED || p_render_data->render_region != Rect2i() || !GLOBAL_GET_CACHED(bool, "rendering/environment/subsurface_scattering/only_skin_region")) {
 		return Rect2i();
 	}
 	constexpr real_t least_margin = 0.05;
@@ -2995,10 +3078,13 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	}
 	scene_state.skin_from = UINT32_MAX;
 	const RSE::EnvironmentBG background = is_environment(p_render_data->environment) ? environment_get_background(p_render_data->environment) : RSE::ENV_BG_CLEAR_COLOR;
-	if (scene_state.used_sss && (!_has_cluster_surfaces() || cluster_draw.mode == CLUSTERS_RESOLVE) && background != RSE::ENV_BG_KEEP && background != RSE::ENV_BG_CANVAS && ss_effects && ss_effects->sss_get_quality() != RSE::SUB_SURFACE_SCATTERING_QUALITY_DISABLED && rb_data.is_valid() && !is_reflection_probe && !_is_variant_wait_running(rb_data->separate_specular_wait) && !scene_state.used_opaque_stencil && !using_motion_pass && !ce_needs_separate_specular && !p_render_data->transparent_bg && !(color_pass_flags & (COLOR_PASS_FLAG_MOTION_VECTORS | COLOR_PASS_FLAG_BOUNCE_SOURCE | COLOR_PASS_FLAG_REFLECTION_SOURCE)) && GLOBAL_GET_CACHED(bool, "rendering/environment/subsurface_scattering/draw_skin_apart")) {
-		_move_skin_to_end();
-	}
+	const bool can_draw_skin_apart = (!_has_cluster_surfaces() || cluster_draw.mode == CLUSTERS_RESOLVE) && background != RSE::ENV_BG_KEEP && background != RSE::ENV_BG_CANVAS && ss_effects && ss_effects->sss_get_quality() != RSE::SUB_SURFACE_SCATTERING_QUALITY_DISABLED && rb_data.is_valid() && !is_reflection_probe && !scene_state.used_opaque_stencil && !using_upscaling && (!motion_from_depth || scene_shader.depth_prepass_enabled) && !ce_needs_separate_specular && !p_render_data->transparent_bg && !(color_pass_flags & (COLOR_PASS_FLAG_BOUNCE_SOURCE | COLOR_PASS_FLAG_REFLECTION_SOURCE)) && GLOBAL_GET_CACHED(bool, "rendering/environment/subsurface_scattering/draw_skin_apart");
 	render_list[RENDER_LIST_MOTION].sort_by_key(merge_across_depth);
+	scene_state.motion_skin_from = UINT32_MAX;
+	scene_state.opaque_list_restored = false;
+	if (scene_state.used_sss && can_draw_skin_apart) {
+		_move_skin_to_end(true, _is_variant_wait_running(rb_data->separate_specular_wait));
+	}
 	render_list[RENDER_LIST_FADE].sort_by_key(merge_across_depth);
 	render_list[RENDER_LIST_ALPHA].sort_by_reverse_depth_and_priority();
 	grfc_t_sort = unlikely(grfc_time) ? OS::get_singleton()->get_ticks_usec() : 0;
@@ -3096,7 +3182,17 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	}
 	if (using_sss && !using_separate_specular && !ce_needs_separate_specular) {
 		global_pipeline_data_required.use_separate_specular = true;
-		using_sss = _are_opaque_variants_ready(rb_data->separate_specular_wait, global_pipeline_data_compiled.use_separate_specular, "separate specular");
+		if (!can_draw_skin_apart) {
+			global_pipeline_data_required.use_separate_specular_for_all = true;
+			if (!rb_data->separate_specular_wait.covers_all_surfaces) {
+				rb_data->separate_specular_wait = RenderBufferDataForwardClustered::VariantWait();
+				rb_data->separate_specular_wait.covers_all_surfaces = true;
+			}
+		}
+		using_sss = _are_opaque_variants_ready(rb_data->separate_specular_wait, global_pipeline_data_compiled.use_separate_specular && (can_draw_skin_apart || global_pipeline_data_compiled.use_separate_specular_for_all), "separate specular");
+		if (can_draw_skin_apart) {
+			using_sss = using_sss && scene_state.skin_from < render_list[RENDER_LIST_OPAQUE].elements.size();
+		}
 	}
 
 	bool sss_radius_ready = false;
@@ -3113,6 +3209,9 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 			color_pass_flags |= COLOR_PASS_FLAG_SSS_RADIUS;
 		}
 		color_framebuffer = rb_data->get_color_pass_fb(color_pass_flags);
+		if (!can_draw_skin_apart) {
+			global_pipeline_data_required.use_separate_specular_for_all = true;
+		}
 	}
 
 	// Ensure this is allocated so we don't get a stutter the first time an object with SSS appears on screen.
@@ -3415,6 +3514,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	const uint32_t opaque_count = render_list[RENDER_LIST_OPAQUE].elements.size();
 	const bool draws_skin_apart = scene_state.skin_from < opaque_count && using_sss && !load_color && (!visbuf_active || cluster_draw.mode == CLUSTERS_RESOLVE);
 	const Rect2i skin_region = draws_skin_apart ? _get_skin_region(p_render_data, opaque_count) : Rect2i();
+	const Rect2i skin_viewport = skin_region.has_area() ? Rect2i(Point2i(), screen_size) : Rect2i();
 	uint32_t opaque_pass_uniform_buffer_index = _setup_environment(p_render_data, is_reflection_probe, screen_size, screen_size, p_default_bg_color, true, using_upscaling || draws_skin_apart);
 
 	RID rp_uniform_set = _setup_render_pass_uniform_set(RENDER_LIST_OPAQUE, p_render_data, is_multiview, radiance_texture, samplers, opaque_pass_uniform_buffer_index, true);
@@ -3486,8 +3586,12 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 				skin_params.element_offset = scene_state.skin_from;
 				skin_params.color_pass_flags = skin_color_pass_flags;
 				skin_params.prepared = nullptr;
-				const Vector<Color> skin_clear = { Color(0, 0, 0, 0), Color(0, 0, 0, 0), Color(0, 0, 0, 0) };
-				_render_list_with_draw_list(&skin_params, rb_data->get_color_pass_fb(skin_color_pass_flags), RD::DrawFlags(RD::DRAW_CLEAR_COLOR_1 | RD::DRAW_CLEAR_COLOR_2), skin_clear, 0.0f, 0u, skin_region.has_area() ? skin_region : p_render_data->render_region, skin_region.has_area() ? Rect2i(Point2i(), screen_size) : Rect2i());
+				uint32_t skin_draw_flags = RD::DRAW_CLEAR_COLOR_1;
+				if (skin_color_pass_flags & COLOR_PASS_FLAG_SSS_RADIUS) {
+					skin_draw_flags |= (skin_color_pass_flags & COLOR_PASS_FLAG_MOTION_VECTORS) ? RD::DRAW_CLEAR_COLOR_4 : RD::DRAW_CLEAR_COLOR_2;
+				}
+				const Vector<Color> skin_clear = { Color(0, 0, 0, 0), Color(0, 0, 0, 0), Color(0, 0, 0, 0), Color(0, 0, 0, 0), Color(0, 0, 0, 0) };
+				_render_list_with_draw_list(&skin_params, rb_data->get_color_pass_fb(skin_color_pass_flags), RD::DrawFlags(skin_draw_flags), skin_clear, 0.0f, 0u, skin_region.has_area() ? skin_region : p_render_data->render_region, skin_viewport);
 			}
 			grfc_t_op1 = unlikely(grfc_time) ? OS::get_singleton()->get_ticks_usec() : 0;
 		}
@@ -3499,6 +3603,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 				if (motion_vectors_store == nullptr) {
 					motion_vectors_store = memnew(RendererRD::MotionVectorsStore);
 				}
+				RENDER_TIMESTAMP("Camera Motion From Depth");
 				motion_vectors_store->process(rb,
 						p_render_data->scene_data->cam_projection, p_render_data->scene_data->cam_transform,
 						p_render_data->scene_data->prev_cam_projection, p_render_data->scene_data->prev_cam_transform);
@@ -3522,7 +3627,25 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 
 			RenderListParameters render_list_params(render_list[RENDER_LIST_MOTION].elements.ptr(), render_list[RENDER_LIST_MOTION].element_info.ptr(), render_list[RENDER_LIST_MOTION].elements.size(), reverse_cull, PASS_MODE_COLOR, color_pass_flags, rb_data.is_null(), p_render_data->directional_light_soft_shadows, rp_uniform_set, get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_WIREFRAME, Vector2(), p_render_data->scene_data->lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, p_render_data->scene_data->view_count, 0, base_specialization, !is_reflection_probe);
 			render_list_params.leave_out_unready = leave_out_unready;
-			_render_list_with_draw_list(&render_list_params, color_framebuffer);
+			if (draws_skin_apart) {
+				const uint32_t motion_count = render_list_params.element_count;
+				const uint32_t motion_skin_from = MIN(scene_state.motion_skin_from, motion_count);
+				RenderListParameters skin_params = render_list_params;
+				if (motion_skin_from > 0) {
+					render_list_params.element_count = motion_skin_from;
+					render_list_params.color_pass_flags &= ~uint32_t(COLOR_PASS_FLAG_SEPARATE_SPECULAR | COLOR_PASS_FLAG_SSS_RADIUS);
+					_render_list_with_draw_list(&render_list_params, rb_data->get_color_pass_fb(render_list_params.color_pass_flags));
+				}
+				if (motion_skin_from < motion_count) {
+					skin_params.elements += motion_skin_from;
+					skin_params.element_info += motion_skin_from;
+					skin_params.element_count = motion_count - motion_skin_from;
+					skin_params.element_offset = motion_skin_from;
+					_render_list_with_draw_list(&skin_params, color_framebuffer, RD::DRAW_DEFAULT_ALL, Vector<Color>(), 0.0f, 0u, skin_region, skin_viewport);
+				}
+			} else {
+				_render_list_with_draw_list(&render_list_params, color_framebuffer);
+			}
 
 			RD::get_singleton()->draw_command_end_label();
 		}
@@ -4280,6 +4403,7 @@ void RenderForwardClustered::_render_shadow_pass(RID p_light, RID p_shadow_atlas
 				atlas_size = shadow_atlas_size;
 
 				if (p_pass == 0) {
+					RENDER_TIMESTAMP("Render OmniLight Shadows");
 					_render_shadow_begin();
 				}
 
@@ -4330,6 +4454,7 @@ void RenderForwardClustered::_render_shadow_pass(RID p_light, RID p_shadow_atlas
 		if (finalize_cubemap) {
 			_render_shadow_process();
 			_render_shadow_end();
+			RENDER_TIMESTAMP("Copy Cube Shadow To Atlas");
 			//reblit
 			Rect2 atlas_rect_norm = atlas_rect;
 			atlas_rect_norm.position /= float(atlas_size);
@@ -4404,7 +4529,8 @@ struct SunTileCount {
 			return;
 		}
 		begin = now;
-		String text = "[GARDEN_SUN_TILES]";
+		const DirectionalShadowTileStore &store = RendererRD::LightStorage::get_singleton()->directional_shadow_get_tile_store();
+		String text = vformat("[GARDEN_SUN_TILES] kept_apart=%d of %d", store.get_used_slots(), store.slot_count);
 		for (int i = 0; i < DirectionalShadowLiveTiles::CASCADES; i++) {
 			Zone &c = zones[i];
 			if (c.passes > 0) {
@@ -4459,14 +4585,32 @@ void RenderForwardClustered::_update_live_shadow_tiles(const RenderShadowData &p
 	ShadowStaticCacheOverride &shadow = scene_state.shadow_cache_override;
 	DirectionalShadowLiveTiles &live = light_storage->directional_shadow_get_live_tiles();
 	const bool has_parts = GLOBAL_GET_CACHED(bool, "rendering/lights_and_shadows/directional_shadow/copy_changed_tiles") && shadow.copy_from_tex.is_valid() && p_shadow.pass < DirectionalShadowLiveTiles::CASCADES && light_storage->directional_shadow_get_count() == 1 && light_storage->light_directional_get_shadow_mode(light_storage->light_instance_get_base_light(p_shadow.light)) == RSE::LIGHT_DIRECTIONAL_SHADOW_PARALLEL_4_SPLITS;
-	if (!has_parts) {
+	const DirectionalShadowTileStore &store = light_storage->directional_shadow_get_tile_store();
+	if (!has_parts && !store.active) {
 		live.mark_all();
 		return;
 	}
 	const Projection camera = light_storage->light_instance_get_shadow_camera(p_shadow.light, p_shadow.pass);
 	const Transform3D to_light = light_storage->light_instance_get_shadow_transform(p_shadow.light, p_shadow.pass).affine_inverse();
-	uint64_t &stale = live.stale[p_shadow.pass];
 	sun_tile_count.zone = p_shadow.pass;
+	if (store.active) {
+		KeptShadowTiles &kept = shadow.kept_tiles;
+		kept.cascade = p_shadow.pass;
+		kept.drawn_whole = p_adopted || p_shadow.static_cache_rebuild;
+		kept.drawn_parts = p_shadow.static_cache_append || p_shadow.static_cache_tiles.has_area();
+		if (p_shadow.instances.size() > 0) {
+			shadow.tiles = has_parts ? DirectionalShadowLiveTiles::get_enclosing_rect(MAX(_get_shadow_caster_tiles(p_shadow.instances, camera, to_light), uint64_t(1))) : Rect2i();
+			kept.covered = has_parts ? DirectionalShadowLiveTiles::get_rect_tiles(shadow.tiles) : DirectionalShadowLiveTiles::ALL;
+		}
+		shadow.copy_from_tex = RID();
+		shadow.copy_to_tex = RID();
+		shadow.copy_together = true;
+		if (unlikely(SunTileCount::is_on())) {
+			sun_tile_count.end_pass(kept.drawn_whole ? 0 : store.held[p_shadow.pass], kept.covered);
+		}
+		return;
+	}
+	uint64_t &stale = live.stale[p_shadow.pass];
 	if (p_adopted || p_shadow.static_cache_rebuild) {
 		sun_tile_count.because(p_adopted ? SunTileCount::WHY_ADOPTED : SunTileCount::WHY_REBUILD);
 		stale = DirectionalShadowLiveTiles::ALL;
@@ -4490,6 +4634,7 @@ void RenderForwardClustered::_update_live_shadow_tiles(const RenderShadowData &p
 void RenderForwardClustered::_limit_shadow_pass_to_tiles(SceneState::ShadowPass &r_shadow_pass) const {
 	r_shadow_pass.copy_tiles = scene_state.shadow_cache_override.copy_tiles;
 	r_shadow_pass.copy_together = scene_state.shadow_cache_override.copy_together;
+	r_shadow_pass.kept_tiles = scene_state.shadow_cache_override.kept_tiles;
 	const Rect2i &tiles = scene_state.shadow_cache_override.tiles;
 	if (tiles.has_area()) {
 		r_shadow_pass.viewport = r_shadow_pass.rect;
@@ -4618,7 +4763,9 @@ void RenderForwardClustered::_render_shadow_process() {
 		rd->buffer_flush(scene_state.instance_buffer[RENDER_LIST_SECONDARY]._get(0u));
 	}
 
+	RENDER_TIMESTAMP("Choose Shadow Clusters");
 	RendererRD::VisbufShadowView::classify_rounds();
+	RENDER_TIMESTAMP("Set Up Shadow Passes");
 
 	//render shadows one after the other, so this can be done un-barriered and the driver can optimize (as well as allow us to run compute at the same time)
 
@@ -4636,8 +4783,12 @@ void RenderForwardClustered::_render_shadow_process() {
 
 void RenderForwardClustered::_draw_shadow_pass(SceneState::ShadowPass &r_shadow_pass) {
 	if (r_shadow_pass.element_count > 0 || r_shadow_pass.clear_depth) {
+		RENDER_TIMESTAMP("Draw Shadow Objects");
 		RenderListParameters render_list_parameters(render_list[RENDER_LIST_SECONDARY].elements.ptr() + r_shadow_pass.element_from, render_list[RENDER_LIST_SECONDARY].element_info.ptr() + r_shadow_pass.element_from, r_shadow_pass.element_count, r_shadow_pass.flip_cull, r_shadow_pass.pass_mode, 0, true, false, r_shadow_pass.rp_uniform_set, false, Vector2(), r_shadow_pass.lod_distance_multiplier, r_shadow_pass.screen_mesh_lod_threshold, 1, r_shadow_pass.element_from);
 		_render_list_with_draw_list(&render_list_parameters, r_shadow_pass.framebuffer, r_shadow_pass.clear_depth ? RD::DRAW_CLEAR_DEPTH : RD::DRAW_DEFAULT_ALL, Vector<Color>(), 0.0f, 0, r_shadow_pass.rect, r_shadow_pass.viewport);
+	}
+	if (r_shadow_pass.visbuf_round >= 0) {
+		RENDER_TIMESTAMP("Draw Shadow Clusters");
 	}
 	RendererRD::VisbufShadowView::draw_round(r_shadow_pass.visbuf_round, r_shadow_pass.framebuffer, r_shadow_pass.rect, r_shadow_pass.viewport);
 }
@@ -4653,24 +4804,39 @@ void RenderForwardClustered::_render_shadow_end() {
 	RD::get_singleton()->draw_command_begin_label("Shadow Render");
 	const uint64_t draw_from_usec = unlikely(fill_times.enabled) ? OS::get_singleton()->get_ticks_usec() : 0;
 
+	RendererRD::LightStorage *light_storage = RendererRD::LightStorage::get_singleton();
+	for (const SceneState::ShadowPass &shadow_pass : scene_state.shadow_passes) {
+		if (shadow_pass.kept_tiles.cascade >= 0) {
+			light_storage->directional_shadow_keep_tiles(shadow_pass.kept_tiles, shadow_pass.viewport.has_area() ? shadow_pass.viewport : shadow_pass.rect);
+		}
+	}
+	light_storage->directional_shadow_restore_tiles();
+
 	LocalVector<Rect2i> copy_parts;
 	const SceneState::ShadowPass *copies = nullptr;
 	for (SceneState::ShadowPass &shadow_pass : scene_state.shadow_passes) {
 		sh_elems += shadow_pass.element_count;
 		if (shadow_pass.copy_together) {
-			add_shadow_copy_parts(shadow_pass, copy_parts);
-			copies = &shadow_pass;
+			if (shadow_pass.kept_tiles.cascade < 0) {
+				add_shadow_copy_parts(shadow_pass, copy_parts);
+				copies = &shadow_pass;
+			}
 			continue;
+		}
+		if (shadow_pass.copy_from_tex.is_valid() && shadow_pass.copy_to_tex.is_valid()) {
+			RENDER_TIMESTAMP("Copy Kept Shadow");
 		}
 		copy_static_shadow_if_needed(shadow_pass, RD::get_singleton());
 		_draw_shadow_pass(shadow_pass);
 	}
 	if (copies) {
+		RENDER_TIMESTAMP("Copy Sun Shadow Tiles");
 		RD::get_singleton()->texture_copy_parts(copies->copy_from_tex, copies->copy_to_tex, copy_parts);
-		for (SceneState::ShadowPass &shadow_pass : scene_state.shadow_passes) {
-			if (shadow_pass.copy_together) {
-				_draw_shadow_pass(shadow_pass);
-			}
+	}
+	light_storage->directional_shadow_save_tiles();
+	for (SceneState::ShadowPass &shadow_pass : scene_state.shadow_passes) {
+		if (shadow_pass.copy_together) {
+			_draw_shadow_pass(shadow_pass);
 		}
 	}
 
@@ -5839,6 +6005,9 @@ void RenderForwardClustered::_update_global_pipeline_data_requirements_from_proj
 	if (GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/precompile_color_without_motion_vectors")) {
 		global_pipeline_data_required.use_color_without_motion = true;
 	}
+	if (!GLOBAL_GET_CACHED(bool, "rendering/environment/subsurface_scattering/draw_skin_apart") || !GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/add_objects_when_pipelines_ready")) {
+		global_pipeline_data_required.use_separate_specular_for_all = true;
+	}
 	global_pipeline_data_required.use_16_bit_shadows = directional_shadow_16_bits || positional_shadow_16_bits;
 	global_pipeline_data_required.use_32_bit_shadows = !directional_shadow_16_bits || !positional_shadow_16_bits;
 	global_pipeline_data_required.texture_samples = RenderSceneBuffersRD::msaa_to_samples(RenderSceneBuffersRD::get_nearest_supported_msaa_3d(RSE::ViewportMSAA(msaa_3d_mode), _render_buffers_can_be_storage()));
@@ -6550,7 +6719,8 @@ bool RenderForwardClustered::_mesh_compile_pipelines_for_surface(const SurfacePi
 				(p_surface.uses_transparent ? 4u : 0u) |
 				(p_surface.uses_back_depth ? 8u : 0u) |
 				(p_surface.uses_depth ? 16u : 0u) |
-				(p_surface.can_use_lightmap ? 32u : 0u);
+				(p_surface.can_use_lightmap ? 32u : 0u) |
+				(p_surface.uses_separate_specular ? 64u : 0u);
 		MutexLock cache_lock(surface_pipeline_cache_mutex);
 		const bool *pending = compiled_surface_pipeline_cache.has(cache_key) ? nullptr : pending_surface_pipeline_cache.getptr(cache_key);
 		if (pending != nullptr) {
@@ -6616,7 +6786,7 @@ bool RenderForwardClustered::_mesh_compile_pipelines_for_surface(const SurfacePi
 				}
 
 				// Generate all the possible variants used during the advanced color passes.
-				const uint32_t separate_specular_iterations = p_global.use_separate_specular ? 2 : 1;
+				const uint32_t separate_specular_iterations = p_global.use_separate_specular && (p_global.use_separate_specular_for_all || p_surface.uses_separate_specular) ? 2 : 1;
 				const uint32_t motion_vectors_iterations = p_global.use_motion_vectors ? 2 : 1;
 				const uint32_t source_combos = (p_global.used_source_combos >> (multiview ? 3 : 0)) & 7;
 				uint32_t base_color_pass_flags = pipeline_key.color_pass_flags;
@@ -6780,6 +6950,7 @@ bool RenderForwardClustered::_mesh_generate_all_pipelines_for_surface_cache(Geom
 	surface.uses_back_depth = (p_surface_cache->flags & GeometryInstanceSurfaceDataCache::FLAG_USES_BACK_DEPTH_TEXTURE) != 0;
 	surface.uses_depth = (p_surface_cache->flags & (GeometryInstanceSurfaceDataCache::FLAG_PASS_DEPTH | GeometryInstanceSurfaceDataCache::FLAG_PASS_OPAQUE | GeometryInstanceSurfaceDataCache::FLAG_PASS_SHADOW)) != 0;
 	surface.can_use_lightmap = p_surface_cache->owner->lightmap_instance.is_valid() || p_surface_cache->owner->lightmap_sh;
+	surface.uses_separate_specular = p_surface_cache->drawn_with_skin || (surface.instanced && surface.uses_opaque && int(p_surface_cache->sort.priority) > -RSE::MATERIAL_RENDER_PRIORITY_MIN) || (p_surface_cache->flags & (GeometryInstanceSurfaceDataCache::FLAG_USES_SUBSURFACE_SCATTERING | GeometryInstanceSurfaceDataCache::FLAG_USES_SSS_RADIUS | GeometryInstanceSurfaceDataCache::FLAG_USES_TEMPORAL_REACTIVE)) != 0;
 	return _mesh_compile_pipelines_for_surface(surface, p_global, RSE::PIPELINE_SOURCE_SURFACE, nullptr, r_motion_ready);
 }
 
@@ -7054,6 +7225,7 @@ void RenderForwardClustered::mesh_generate_pipelines(RID p_mesh, bool p_backgrou
 		surface.uses_transparent = material->shader_data->uses_alpha_pass();
 		surface.uses_depth = surface.uses_opaque || (surface.uses_transparent && material->shader_data->uses_depth_in_alpha_pass());
 		surface.can_use_lightmap = mesh_storage->mesh_surface_get_format(mesh_surface) & RSE::ARRAY_FORMAT_TEX_UV2;
+		surface.uses_separate_specular = shader->uses_sss || shader->uses_sss_radius || shader->uses_temporal_reactive;
 		_mesh_compile_pipelines_for_surface(surface, global_pipeline_data_required, RSE::PIPELINE_SOURCE_MESH, nullptr);
 	}
 }

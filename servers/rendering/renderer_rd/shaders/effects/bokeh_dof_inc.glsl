@@ -26,7 +26,7 @@ layout(push_constant, std430) uniform Params {
 	float blur_size_near;
 	float blur_size_far;
 	float highlight_exposure;
-	uint pad;
+	bool keep_sharp;
 }
 params;
 

@@ -523,6 +523,7 @@ public:
 		uint64_t static_shadow_last_mutated_frame = 0;
 		bool moved_in_scenario = false;
 		StaticShadowState parked_static_shadow;
+		uint64_t left_static_shadow_msec = 0;
 		_FORCE_INLINE_ const StaticShadowState &static_shadow_state() const { return array_index >= 0 ? scenario->instance_data[array_index].static_shadow : parked_static_shadow; }
 
 		InstanceUniforms instance_uniforms;
@@ -1073,6 +1074,7 @@ public:
 		PagedArray<RID> ray_scene_lights;
 		uint32_t dirty_shadow_count = 0;
 		uint32_t dirty_sdfgi_region_count = 0;
+		uint32_t sun_splits_left = 0;
 
 		void clear(uint32_t p_shadow_count = RendererSceneRender::MAX_DIRECTIONAL_LIGHTS, uint32_t p_sdfgi_region_count = SDFGI_MAX_CASCADES * SDFGI_MAX_REGIONS_PER_CASCADE) {
 			geometry_instances.clear();
@@ -1103,6 +1105,7 @@ public:
 			}
 
 			spread_shadow_instances.clear();
+			sun_splits_left = 0;
 			ray_scene_geometry_instances.clear();
 			ray_scene_lights.clear();
 			dirty_shadow_count = MIN(p_shadow_count, (uint32_t)RendererSceneRender::MAX_DIRECTIONAL_LIGHTS);
@@ -1171,6 +1174,7 @@ public:
 			}
 
 			spread_shadow_instances.merge_unordered(p_cull_result.spread_shadow_instances);
+			sun_splits_left |= p_cull_result.sun_splits_left;
 			ray_scene_geometry_instances.merge_unordered(p_cull_result.ray_scene_geometry_instances);
 			ray_scene_lights.merge_unordered(p_cull_result.ray_scene_lights);
 		}

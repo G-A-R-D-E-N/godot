@@ -478,6 +478,7 @@ private:
 		uint32_t own_present_family = UINT32_MAX;
 		VulkanDxgiPresent *dxgi_present = nullptr;
 		bool dxgi_present_failed = false;
+		Size2i stretched_size;
 		CommandQueue *dxgi_command_queue = nullptr;
 		Queue *last_present_queue = nullptr;
 #ifdef ANDROID_ENABLED
@@ -488,7 +489,7 @@ private:
 	bool _determine_swap_chain_format(RenderingContextDriver::SurfaceID p_surface, VkFormat &r_format, VkColorSpaceKHR &r_color_space, RDD::ColorSpace &r_rdd_color_space);
 	void _swap_chain_release(SwapChain *p_swap_chain);
 	void _free_dxgi_present(SwapChain *p_swap_chain);
-	bool _resize_dxgi_present(SwapChain *p_swap_chain, VkExtent2D p_extent, uint32_t p_images, VkPresentModeKHR p_present_mode, bool p_opaque);
+	bool _resize_dxgi_present(SwapChain *p_swap_chain, VkExtent2D &r_extent, uint32_t p_images, VkPresentModeKHR p_present_mode, bool p_opaque);
 
 public:
 	virtual SwapChainID swap_chain_create(RenderingContextDriver::SurfaceID p_surface) override final;
@@ -496,6 +497,7 @@ public:
 	virtual FramebufferID swap_chain_acquire_framebuffer(CommandQueueID p_cmd_queue, SwapChainID p_swap_chain, bool &r_resize_required) override final;
 	virtual RenderPassID swap_chain_get_render_pass(SwapChainID p_swap_chain) override final;
 	virtual int swap_chain_get_pre_rotation_degrees(SwapChainID p_swap_chain) override final;
+	virtual Size2i swap_chain_get_stretched_size(SwapChainID p_swap_chain) override final;
 	virtual DataFormat swap_chain_get_format(SwapChainID p_swap_chain) override final;
 	virtual ColorSpace swap_chain_get_color_space(SwapChainID p_swap_chain) override final;
 	virtual bool swap_chain_get_hdr_output_supported(SwapChainID p_swap_chain) override final;

@@ -306,6 +306,7 @@ private:
 	bool _own_surface_buffer(Mesh *p_mesh, Mesh::Surface &r_surface, RID &r_buffer, SurfaceBufferKind p_kind);
 	void _free_surface_arrays(Mesh::Surface &r_surface);
 	void _note_surface_arrays_changed(Mesh *p_mesh, Mesh::Surface &r_surface);
+	void _log_surface_bytes();
 
 	/* Mesh Instance API */
 

@@ -172,17 +172,13 @@ private:
 		}
 	}
 
-	void _compile_background_pipeline(BackgroundCompilation p_compilation) {
+	void _compile_queued_pipeline(BackgroundCompilation p_compilation) {
 		if (RD::is_background_pipeline_compilation_abandoned()) {
 			MutexLock local_lock(local_mutex);
 			compilation_set.erase(p_compilation.key_hash);
 			return;
 		}
 
-		_compile_queued_pipeline(p_compilation);
-	}
-
-	void _compile_queued_pipeline(BackgroundCompilation p_compilation) {
 		const uint64_t start_usec = p_compilation.queued_usec == 0 ? 0 : OS::get_singleton()->get_ticks_usec();
 		(creation_object->*creation_function)(p_compilation.key);
 		if (unlikely(start_usec != 0)) {
@@ -204,7 +200,7 @@ public:
 		if (shutting_down.load(std::memory_order_acquire)) {
 			return;
 		}
-		if (!p_high_priority && RD::is_background_pipeline_compilation_abandoned()) {
+		if (RD::is_background_pipeline_compilation_abandoned()) {
 			return;
 		}
 
@@ -251,14 +247,12 @@ public:
 		// Queue a background compilation task.
 		WorkerThreadPool::TaskID task_id;
 		if (WorkerThreadPool::get_singleton()->limits_shader_threads()) {
-			task_id = WorkerThreadPool::get_singleton()->add_shader_task(this, p_high_priority ? &PipelineHashMapRD::_compile_queued_pipeline : &PipelineHashMapRD::_compile_background_pipeline, BackgroundCompilation{ p_key, p_key_hash, PipelineQueueTimes::now(), p_high_priority }, p_high_priority, hash_murmur3_one_64(uint64_t(this), _hash_code_only(p_key, p_key_hash, 0)), "PipelineCompilation");
-		} else if (p_high_priority) {
-			task_id = WorkerThreadPool::get_singleton()->add_template_task(this, &PipelineHashMapRD::_compile_queued_pipeline, BackgroundCompilation{ p_key, p_key_hash, PipelineQueueTimes::now(), true }, true, "PipelineCompilation");
-			if (PipelineQueueTimes::needed_first()) {
+			task_id = WorkerThreadPool::get_singleton()->add_shader_task(this, &PipelineHashMapRD::_compile_queued_pipeline, BackgroundCompilation{ p_key, p_key_hash, PipelineQueueTimes::now(), p_high_priority }, p_high_priority, hash_murmur3_one_64(uint64_t(this), _hash_code_only(p_key, p_key_hash, 0)), "PipelineCompilation");
+		} else {
+			task_id = WorkerThreadPool::get_singleton()->add_template_task(this, &PipelineHashMapRD::_compile_queued_pipeline, BackgroundCompilation{ p_key, p_key_hash, PipelineQueueTimes::now(), p_high_priority }, p_high_priority, "PipelineCompilation");
+			if (p_high_priority && PipelineQueueTimes::needed_first()) {
 				WorkerThreadPool::get_singleton()->move_task_to_front(task_id);
 			}
-		} else {
-			task_id = WorkerThreadPool::get_singleton()->add_template_task(this, &PipelineHashMapRD::_compile_background_pipeline, BackgroundCompilation{ p_key, p_key_hash, PipelineQueueTimes::now(), false }, false, "PipelineCompilation");
 		}
 		compilation_tasks.insert(p_key_hash, task_id);
 	}

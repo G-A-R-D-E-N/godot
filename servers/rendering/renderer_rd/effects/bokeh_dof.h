@@ -69,7 +69,7 @@ private:
 		float blur_size_near;
 		float blur_size_far;
 		float highlight_exposure;
-		uint32_t pad;
+		uint32_t keep_sharp;
 	};
 
 	enum BokehMode {
@@ -91,6 +91,8 @@ private:
 		PipelineDeferredRD compute_pipelines[BOKEH_MAX];
 		PipelineCacheRD raster_pipelines[BOKEH_MAX];
 	} bokeh;
+
+	void _fit_samples_to_blur_size();
 
 public:
 	struct BokehBuffers {

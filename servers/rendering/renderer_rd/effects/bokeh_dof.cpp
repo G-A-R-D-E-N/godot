@@ -90,6 +90,16 @@ BokehDOF::~BokehDOF() {
 	}
 }
 
+void BokehDOF::_fit_samples_to_blur_size() {
+	if (!GLOBAL_GET_CACHED(bool, "rendering/camera/depth_of_field/samples_follow_blur_size")) {
+		return;
+	}
+	const int most = int(bokeh.push_constant.steps);
+	const int steps = CLAMP(int(Math::ceil(bokeh.push_constant.blur_size * 2.0f)), 2, most);
+	bokeh.push_constant.blur_size *= float(steps * (2 * most + 1)) / float(most * (2 * steps + 1));
+	bokeh.push_constant.steps = steps;
+}
+
 void BokehDOF::bokeh_dof_compute(const BokehBuffers &p_buffers, RID p_camera_attributes, float p_cam_znear, float p_cam_zfar, bool p_cam_orthogonal) {
 	ERR_FAIL_COND_MSG(prefer_raster_effects, "Can't use compute version of bokeh depth of field with the mobile renderer.");
 
@@ -137,6 +147,7 @@ void BokehDOF::bokeh_dof_compute(const BokehBuffers &p_buffers, RID p_camera_att
 
 	bokeh.push_constant.blur_scale = 0.5;
 	bokeh.push_constant.highlight_exposure = p_buffers.highlight_exposure;
+	bokeh.push_constant.keep_sharp = !dof_near && GLOBAL_GET_CACHED(bool, "rendering/camera/depth_of_field/samples_follow_blur_size");
 
 	// setup our uniforms
 	RID default_sampler = material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
@@ -213,8 +224,10 @@ void BokehDOF::bokeh_dof_compute(const BokehBuffers &p_buffers, RID p_camera_att
 			bokeh.push_constant.size[1] = p_buffers.base_texture_size.y >> 1;
 			bokeh.push_constant.half_size = true;
 			bokeh.push_constant.blur_size *= 0.5;
+			_fit_samples_to_blur_size();
 
 		} else {
+			_fit_samples_to_blur_size();
 			//medium and high quality use full size
 			RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shape_shader, 0, u_secondary_image), 0);
 			RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shape_shader, 1, u_base_texture), 1);

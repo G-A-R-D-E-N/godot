@@ -18,7 +18,8 @@ layout(push_constant, std430) uniform Params {
 	float max_pixels;
 	float sharp_depth;
 	uint samples;
-	uint pad[3];
+	uint least_samples;
+	uint pad[2];
 }
 params;
 
@@ -46,11 +47,12 @@ void main() {
 		float len = length(pixels);
 		if (len > 0.5) {
 			motion = pixels * min(1.0, params.max_pixels / len) / params.resolution;
+			uint samples = clamp(uint(min(len, params.max_pixels) * 1.5) + 1u, params.least_samples, params.samples);
 			float offset = interleaved_gradient_noise(vec2(pos));
 			vec3 sum = vec3(0.0);
 			float weight = 0.0;
-			for (uint i = 0u; i < params.samples; i++) {
-				vec2 sample_uv = uv + motion * ((float(i) + offset) / float(params.samples) - 0.5);
+			for (uint i = 0u; i < samples; i++) {
+				vec2 sample_uv = uv + motion * ((float(i) + offset) / float(samples) - 0.5);
 				if (any(lessThan(sample_uv, vec2(0.0))) || any(greaterThan(sample_uv, vec2(1.0)))) {
 					continue;
 				}

@@ -952,6 +952,7 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 		motion_blur.max_height_share = GLOBAL_GET_CACHED(float, "rendering/camera/motion_blur/max_height_share");
 		motion_blur.sharp_distance = GLOBAL_GET_CACHED(float, "rendering/camera/motion_blur/sharp_distance");
 		motion_blur.samples = GLOBAL_GET_CACHED(uint32_t, "rendering/camera/motion_blur/samples");
+		motion_blur.samples_follow_motion = GLOBAL_GET_CACHED(bool, "rendering/camera/motion_blur/samples_follow_motion");
 		const RID blurred = camera_motion_blur->process(rb, color_texture, color_size, p_render_data->scene_data->cam_projection, p_render_data->scene_data->cam_transform, RSG::rasterizer->get_unscaled_time(), rb->get_history_reset() || rb->get_history_cut(), motion_blur);
 		if (blurred.is_valid()) {
 			color_texture = blurred;

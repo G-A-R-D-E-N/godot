@@ -383,6 +383,10 @@ void RenderForwardClustered::_restore_visbuf_surfaces_to_opaque_list() {
 		return;
 	}
 	_finish_prepared_lists(true);
+	for (PreparedList &list : prepared_lists) {
+		list.chunk_count = 0;
+	}
+	scene_state.opaque_list_restored = true;
 	RD::get_singleton()->buffer_write_tasks_wait();
 	RenderList &rl = render_list[RENDER_LIST_OPAQUE];
 	for (GeometryInstanceSurfaceDataCache *surf : visbuf_submitted_surfaces) {
@@ -391,7 +395,9 @@ void RenderForwardClustered::_restore_visbuf_surfaces_to_opaque_list() {
 	}
 	_draw_cluster_list_as_nodes();
 	rl.sort_by_key();
-	scene_state.skin_from = UINT32_MAX;
+	if (scene_state.skin_from != UINT32_MAX) {
+		_move_skin_to_end(false);
+	}
 	visbuf_submitted_surfaces.clear();
 	_fill_instance_data(RENDER_LIST_OPAQUE, nullptr);
 	_update_render_base_uniform_set();
@@ -401,7 +407,7 @@ bool RenderForwardClustered::_prepare_depth_prepass_visbuf(RenderDataRD *p_rende
 	if (p_needs_pre_resolve) {
 		RENDER_TIMESTAMP("GI + Render Depth Pre-Pass (Parallel)");
 	} else {
-		RENDER_TIMESTAMP("Render Depth Pre-Pass");
+		RENDER_TIMESTAMP(p_visbuf_active ? "Prepare VisBuf" : "Render Depth Pre-Pass");
 	}
 	bool visbuf_ran = false;
 	if (p_needs_pre_resolve || p_visbuf_active) {
@@ -469,6 +475,9 @@ void RenderForwardClustered::_fill_own_light_inputs(const RenderDataRD *p_render
 	}
 	if (!p_normals_only && !scene_state.used_opaque_stencil && GLOBAL_GET_CACHED(bool, "rendering/occlusion/visbuf_skip_covered_pixels")) {
 		r_inputs.output_flags |= Pass::OWN_LIGHT_SKIP_COVERED;
+		if (GLOBAL_GET_CACHED(bool, "rendering/occlusion/visbuf_skip_covered_textures")) {
+			r_inputs.output_flags |= Pass::OWN_LIGHT_SKIP_COVERED_TEXTURES;
+		}
 		scene_depth = p_rb->get_depth_texture();
 	}
 	if (!p_normals_only && cluster_draw.gives_mirror) {

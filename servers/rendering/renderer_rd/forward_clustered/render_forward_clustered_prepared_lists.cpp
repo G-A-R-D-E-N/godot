@@ -267,6 +267,7 @@ void RenderForwardClustered::_start_prepared_lists() {
 	bool any = false;
 
 	ERR_FAIL_COND(prepared_task_count != 0);
+	const bool leaves_depth_out = _was_left_out(last_color_left_out_frame.get(), RSG::rasterizer->get_frame_number());
 	for (PreparedList &list : prepared_lists) {
 		if (list.specialization_changes != scene_shader.default_specialization_changes || list.pipelines.size() > MAX_PIPELINES) {
 			list.pipelines.clear();
@@ -294,7 +295,7 @@ void RenderForwardClustered::_start_prepared_lists() {
 		list.cancelled.store(false, std::memory_order_relaxed);
 
 		const PassMode mode = list.params.pass_mode;
-		if (list.element_count < MIN_ELEMENTS || list.pipelines.is_empty() || draw_with_ubershader || get_debug_draw_mode() != RSE::VIEWPORT_DEBUG_DRAW_DISABLED || (mode != PASS_MODE_COLOR && mode != PASS_MODE_DEPTH && mode != PASS_MODE_DEPTH_NORMAL_ROUGHNESS)) {
+		if ((leaves_depth_out && &list == &prepared_lists[PREPARED_PASS_DEPTH]) || list.element_count < MIN_ELEMENTS || list.pipelines.is_empty() || draw_with_ubershader || get_debug_draw_mode() != RSE::VIEWPORT_DEBUG_DRAW_DISABLED || (mode != PASS_MODE_COLOR && mode != PASS_MODE_DEPTH && mode != PASS_MODE_DEPTH_NORMAL_ROUGHNESS)) {
 			continue;
 		}
 		list.items.resize_uninitialized(list.element_count);

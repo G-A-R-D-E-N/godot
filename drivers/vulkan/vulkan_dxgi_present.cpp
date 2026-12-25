@@ -32,12 +32,19 @@
 
 #include "core/config/project_settings.h"
 #include "core/os/memory.h"
+#include "core/os/os.h"
+#include "core/string/print_string.h"
 #include "core/templates/local_vector.h"
 
 #ifdef WINDOWS_ENABLED
 
 bool VulkanDxgiPresent::is_wanted() {
 	return GLOBAL_GET("rendering/rendering_device/vsync/present_through_dxgi");
+}
+
+Size2i VulkanDxgiPresent::get_largest_size() {
+	static const Size2i largest_size = GLOBAL_GET("rendering/rendering_device/vsync/present_through_dxgi_size");
+	return largest_size;
 }
 
 #include <d3d11_4.h>
@@ -249,13 +256,15 @@ bool VulkanDxgiPresent::_create_image(uint32_t p_width, uint32_t p_height, VkFor
 	return err == VK_SUCCESS;
 }
 
-bool VulkanDxgiPresent::resize(uint32_t p_width, uint32_t p_height, VkFormat p_format, uint32_t p_images, VkPresentModeKHR p_present_mode) {
+bool VulkanDxgiPresent::resize(const Size2i &p_size, const Size2i &p_window_size, VkFormat p_format, uint32_t p_images, VkPresentModeKHR p_present_mode) {
 	Data &d = *data;
 	release_images();
 	if (d.is_lost) {
 		return false;
 	}
-	d.client = { 0, 0, LONG(p_width), LONG(p_height) };
+	const UINT width = p_size.x;
+	const UINT height = p_size.y;
+	d.client = { 0, 0, LONG(p_window_size.x), LONG(p_window_size.y) };
 	const bool tears = p_present_mode == VK_PRESENT_MODE_IMMEDIATE_KHR && d.can_tear;
 	d.sync_interval = p_present_mode == VK_PRESENT_MODE_FIFO_KHR || p_present_mode == VK_PRESENT_MODE_FIFO_RELAXED_KHR ? 1 : 0;
 	d.present_flags = tears ? DXGI_PRESENT_ALLOW_TEARING : 0;
@@ -263,13 +272,13 @@ bool VulkanDxgiPresent::resize(uint32_t p_width, uint32_t p_height, VkFormat p_f
 	if (d.swap_chain == nullptr) {
 		d.swap_chain_flags = d.can_tear ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0;
 		DXGI_SWAP_CHAIN_DESC1 info = {};
-		info.Width = p_width;
-		info.Height = p_height;
+		info.Width = width;
+		info.Height = height;
 		info.Format = _get_dxgi_format(p_format);
 		info.SampleDesc.Count = 1;
 		info.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
 		info.BufferCount = buffers;
-		info.Scaling = DXGI_SCALING_NONE;
+		info.Scaling = get_largest_size() != Size2i() ? DXGI_SCALING_STRETCH : DXGI_SCALING_NONE;
 		info.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
 		info.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
 		info.Flags = d.swap_chain_flags;
@@ -277,11 +286,11 @@ bool VulkanDxgiPresent::resize(uint32_t p_width, uint32_t p_height, VkFormat p_f
 			return false;
 		}
 		d.factory->MakeWindowAssociation(d.window, DXGI_MWA_NO_WINDOW_CHANGES | DXGI_MWA_NO_ALT_ENTER);
-	} else if (FAILED(d.swap_chain->ResizeBuffers(buffers, p_width, p_height, _get_dxgi_format(p_format), d.swap_chain_flags))) {
+	} else if (FAILED(d.swap_chain->ResizeBuffers(buffers, width, height, _get_dxgi_format(p_format), d.swap_chain_flags))) {
 		return false;
 	}
 	for (uint32_t i = 0; i < p_images; i++) {
-		if (!_create_image(p_width, p_height, p_format)) {
+		if (!_create_image(width, height, p_format)) {
 			release_images();
 			return false;
 		}
@@ -355,6 +364,15 @@ uint64_t VulkanDxgiPresent::get_next_picture() const {
 	return data->last_picture + 1;
 }
 
+void VulkanDxgiPresent::_print_how_it_is_shown() const {
+	ComPtr<IDXGISwapChainMedia> media;
+	DXGI_FRAME_STATISTICS_MEDIA statistics = {};
+	const bool known = SUCCEEDED(data->swap_chain.As(&media)) && SUCCEEDED(media->GetFrameStatisticsMedia(&statistics));
+	const char *names[] = { "composed by the desktop", "overlay", "not told", "composition failure" };
+	const uint32_t mode = uint32_t(statistics.CompositionMode);
+	print_line(vformat("[GARDEN_WINDOW] shown=%s", known && mode < 4 ? names[mode] : "unknown"));
+}
+
 bool VulkanDxgiPresent::present(uint32_t p_image) {
 	Data &d = *data;
 	const uint64_t picture = ++d.last_picture;
@@ -369,6 +387,10 @@ bool VulkanDxgiPresent::present(uint32_t p_image) {
 	d.context->Signal(d.copied_fence.Get(), picture);
 	if (SUCCEEDED(result)) {
 		result = d.swap_chain->Present(d.sync_interval, d.present_flags);
+	}
+	static const bool prints = !OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS").is_empty();
+	if (unlikely(prints && picture % 5000 == 0)) {
+		_print_how_it_is_shown();
 	}
 	if (FAILED(result)) {
 		d.context->Flush();
@@ -397,6 +419,10 @@ bool VulkanDxgiPresent::is_wanted() {
 	return false;
 }
 
+Size2i VulkanDxgiPresent::get_largest_size() {
+	return Size2i();
+}
+
 bool VulkanDxgiPresent::fits(VkFormat p_format, VkColorSpaceKHR p_color_space) {
 	return false;
 }
@@ -405,7 +431,7 @@ VulkanDxgiPresent *VulkanDxgiPresent::create(VkPhysicalDevice p_physical_device,
 	return nullptr;
 }
 
-bool VulkanDxgiPresent::resize(uint32_t p_width, uint32_t p_height, VkFormat p_format, uint32_t p_images, VkPresentModeKHR p_present_mode) {
+bool VulkanDxgiPresent::resize(const Size2i &p_size, const Size2i &p_window_size, VkFormat p_format, uint32_t p_images, VkPresentModeKHR p_present_mode) {
 	return false;
 }
 

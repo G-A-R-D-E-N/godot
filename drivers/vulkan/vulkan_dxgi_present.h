@@ -30,6 +30,8 @@
 
 #pragma once
 
+#include "core/math/vector2i.h"
+
 #include <drivers/vulkan/godot_vulkan.h>
 
 class VulkanDxgiPresent {
@@ -43,16 +45,18 @@ private:
 	bool _initialize(VkPhysicalDevice p_physical_device, VkDevice p_device, PFN_vkGetDeviceProcAddr p_get_device_proc, PFN_vkGetPhysicalDeviceProperties2 p_get_properties, void *p_window);
 	bool _create_image(uint32_t p_width, uint32_t p_height, VkFormat p_format);
 	void _wait_for_copies();
+	void _print_how_it_is_shown() const;
 
 public:
 	static constexpr const char *MEMORY_EXTENSION = "VK_KHR_external_memory_win32";
 	static constexpr const char *SEMAPHORE_EXTENSION = "VK_KHR_external_semaphore_win32";
 
 	static bool is_wanted();
+	static Size2i get_largest_size();
 	static bool fits(VkFormat p_format, VkColorSpaceKHR p_color_space);
 	static VulkanDxgiPresent *create(VkPhysicalDevice p_physical_device, VkDevice p_device, PFN_vkGetDeviceProcAddr p_get_device_proc, PFN_vkGetPhysicalDeviceProperties2 p_get_properties, void *p_window);
 
-	bool resize(uint32_t p_width, uint32_t p_height, VkFormat p_format, uint32_t p_images, VkPresentModeKHR p_present_mode);
+	bool resize(const Size2i &p_size, const Size2i &p_window_size, VkFormat p_format, uint32_t p_images, VkPresentModeKHR p_present_mode);
 	void release_images();
 	uint32_t get_image_count() const;
 	VkImage get_image(uint32_t p_image) const;

@@ -160,6 +160,7 @@ public:
 			uint64_t last_msec = 0;
 			uint64_t next_check_msec = 0;
 			bool over = false;
+			bool covers_all_surfaces = false;
 		};
 		VariantWait sss_radius_wait;
 		VariantWait separate_specular_wait;
@@ -435,6 +436,7 @@ private:
 			SHADING_FLAGS_SKIP_UNLIT_SURFACES = 1 << 0,
 			SHADING_FLAGS_NO_WATER_FOG_MASK = 1 << 1,
 			SHADING_FLAGS_BLEND_ONLY_EXISTING_SPLITS = 1 << 2,
+			SHADING_FLAGS_CLEAR_ALPHA_SHIFT = 16,
 		};
 
 		struct UBO {
@@ -571,6 +573,8 @@ private:
 		bool used_sss = false;
 		bool used_sss_radius = false;
 		uint32_t skin_from = UINT32_MAX;
+		uint32_t motion_skin_from = UINT32_MAX;
+		bool opaque_list_restored = false;
 		bool used_lightmap = false;
 		bool used_opaque_stencil = false;
 		bool motion_from_depth = false;
@@ -591,6 +595,7 @@ private:
 			Rect2i viewport;
 			uint64_t copy_tiles;
 			bool copy_together;
+			KeptShadowTiles kept_tiles;
 			bool copies_one_zone;
 			bool clear_depth;
 			bool flip_cull;
@@ -771,7 +776,7 @@ private:
 	uint64_t prepared_frames = 0;
 	uint64_t instance_count_changes = 0;
 	void _start_prepared_lists();
-	void _move_skin_to_end();
+	void _move_skin_to_end(bool p_move_in_motion_list, bool p_only_mark = false);
 	void _finish_prepared_lists(bool p_cancel);
 	static void _run_prepared_lists(void *p_self);
 	static void _prepare_chunk(PreparedList &p_list, uint32_t p_chunk);
@@ -857,10 +862,13 @@ private:
 		bool drawn_in_passes = false;
 		bool motion_pipelines_ready = false;
 		bool in_cluster_list = false;
+		bool drawn_with_skin = false;
+		bool ready_with_skin = false;
 		uint32_t kept_bin = UINT32_MAX;
 		uint8_t surface_format_hash = 0;
 		uint32_t color_pass_inclusion_mask = 0;
 		uint32_t sorted_position = UINT32_MAX;
+		uint64_t color_left_out_frame = 0;
 
 		struct FastVertexCache {
 			const void *surface = nullptr;
@@ -990,6 +998,7 @@ private:
 		bool uses_depth = false;
 		bool uses_back_depth = false;
 		bool can_use_lightmap = false;
+		bool uses_separate_specular = false;
 	};
 
 	struct GlobalPipelineData {
@@ -1014,6 +1023,7 @@ private:
 				uint32_t use_sss_radius : 1;
 				uint32_t use_pt_signals : 1;
 				uint32_t use_color_without_motion : 1;
+				uint32_t use_separate_specular_for_all : 1;
 			};
 		};
 	};
@@ -1424,6 +1434,8 @@ protected:
 
 	void _note_normal_draw(const GeometryInstanceForwardClustered *p_inst, const GeometryInstanceSurfaceDataCache *p_surf, bool p_instance_fits, bool p_flags_fit);
 	static bool _is_left_out(const GeometryInstanceSurfaceDataCache *p_surf, const Vector<String> &p_kinds);
+	SafeNumeric<uint64_t> last_color_left_out_frame;
+	static constexpr bool _was_left_out(uint64_t p_left_out_frame, uint64_t p_frame) { return p_left_out_frame > 0 && p_left_out_frame + 1 >= p_frame; }
 	void _print_normal_draw_notes();
 	bool _try_submit_visbuf_surface(GeometryInstanceForwardClustered *p_inst, GeometryInstanceSurfaceDataCache *p_surf, float p_fade_alpha, RendererRD::MeshStorage *p_mesh_storage, uint64_t p_visbuf_epoch);
 	bool _try_submit_visbuf_shadow(GeometryInstanceForwardClustered *p_inst, GeometryInstanceSurfaceDataCache *p_surf, const RendererRD::MeshStorage *p_mesh_storage);

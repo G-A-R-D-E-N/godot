@@ -2352,6 +2352,7 @@ void RenderingServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("texture_rd_create", "rd_texture", "layer_type"), &RenderingServer::texture_rd_create, DEFVAL(RSE::TEXTURE_LAYERED_2D_ARRAY));
 	ClassDB::bind_method(D_METHOD("texture_get_rd_texture", "texture", "srgb"), &RenderingServer::texture_get_rd_texture, DEFVAL(false));
 	ClassDB::bind_method(D_METHOD("texture_get_native_handle", "texture", "srgb"), &RenderingServer::texture_get_native_handle, DEFVAL(false));
+	ClassDB::bind_method(D_METHOD("texture_debug_usage"), &RenderingServer::_texture_debug_usage_bind);
 
 	BIND_ENUM_CONSTANT(RSE::TEXTURE_TYPE_2D);
 	BIND_ENUM_CONSTANT(RSE::TEXTURE_TYPE_LAYERED);
@@ -3835,6 +3836,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/lights_and_shadows/positional_shadow/soft_shadow_filter_quality", PROPERTY_HINT_ENUM, "Hard (Fastest),Soft Very Low (Faster),Soft Low (Fast),Soft Medium (Average),Soft High (Slow),Soft Ultra (Slowest)"), 2);
 	GLOBAL_DEF("rendering/lights_and_shadows/positional_shadow/soft_shadow_filter_quality.mobile", 0);
 	GLOBAL_DEF("rendering/lights_and_shadows/positional_shadow/atlas_16_bits", true);
+	GLOBAL_DEF("rendering/lights_and_shadows/soft_shadows_stop_early", false);
 
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/2d/shadow_atlas/size", PROPERTY_HINT_RANGE, "128,16384"), 2048);
 	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/2d/batching/item_buffer_size", PROPERTY_HINT_RANGE, "128,1048576,1"), 16384);
@@ -3878,12 +3880,14 @@ void RenderingServer::init() {
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/camera/depth_of_field/depth_of_field_bokeh_quality", PROPERTY_HINT_ENUM, "Very Low (Fastest),Low (Fast),Medium (Average),High (Slow)"), 1);
 	GLOBAL_DEF("rendering/camera/depth_of_field/depth_of_field_use_jitter", false);
 	GLOBAL_DEF("rendering/camera/depth_of_field/limit_highlights", false);
+	GLOBAL_DEF("rendering/camera/depth_of_field/samples_follow_blur_size", false);
 
 	GLOBAL_DEF("rendering/camera/motion_blur/enabled", false);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/camera/motion_blur/shutter_milliseconds", PROPERTY_HINT_RANGE, "0.5,50,0.1,suffix:ms"), 8.3);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/camera/motion_blur/max_height_share", PROPERTY_HINT_RANGE, "0.001,0.2,0.001"), 0.03);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/camera/motion_blur/sharp_distance", PROPERTY_HINT_RANGE, "0.05,20,0.01,suffix:m"), 1.0);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/camera/motion_blur/samples", PROPERTY_HINT_RANGE, "2,32,1"), 8);
+	GLOBAL_DEF("rendering/camera/motion_blur/samples_follow_motion", false);
 
 	GLOBAL_DEF("rendering/environment/auto_exposure/debug_log", false);
 	GLOBAL_DEF("rendering/environment/auto_exposure/debug_log_hdr", false);
@@ -4057,6 +4061,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF_RST("rendering/limits/forward_renderer/remember_pipeline_features", false);
 	GLOBAL_DEF("rendering/limits/forward_renderer/precompile_color_without_motion_vectors", true);
 	GLOBAL_DEF("rendering/lights_and_shadows/skip_unlit_surfaces", false);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/lights_and_shadows/skip_clear_pixels_below", PROPERTY_HINT_RANGE, "0,0.05,0.0001"), 0.0);
 	GLOBAL_DEF("rendering/lights_and_shadows/skip_dark_directional_lights", false);
 	GLOBAL_DEF("rendering/environment/fog/avoid_unneeded_lookups", false);
 	GLOBAL_DEF("rendering/lights_and_shadows/directional_shadow/blend_only_existing_splits", true);
@@ -4071,6 +4076,10 @@ void RenderingServer::init() {
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/lights_and_shadows/directional_shadow/range_end_redraw_interval_ms", PROPERTY_HINT_RANGE, "-1,2000,1,suffix:ms"), -1);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/lights_and_shadows/directional_shadow/redraw_changed_tiles", PROPERTY_HINT_RANGE, "0,64,1"), 0);
 	GLOBAL_DEF("rendering/lights_and_shadows/directional_shadow/copy_changed_tiles", false);
+	GLOBAL_DEF("rendering/lights_and_shadows/directional_shadow/keep_covered_tiles_only", false);
+	GLOBAL_DEF("rendering/lights_and_shadows/directional_shadow/redraw_limits_all_changes", false);
+	GLOBAL_DEF("rendering/lights_and_shadows/directional_shadow/hidden_casters_leave_once", false);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/lights_and_shadows/directional_shadow/settle_msec", PROPERTY_HINT_RANGE, "0,10000,1,suffix:ms"), 0);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/lights_and_shadows/directional_shadow/redraw_spread_frames", PROPERTY_HINT_RANGE, "0,64,1"), 0);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/lights_and_shadows/directional_shadow/redraw_spread_msec", PROPERTY_HINT_RANGE, "0,500,1,suffix:ms"), 0);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/limits/mesh/kept_surface_max_kb", PROPERTY_HINT_RANGE, "0,65536,1,suffix:KB"), 0);
@@ -4088,6 +4097,8 @@ void RenderingServer::init() {
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/occlusion/visbuf_smallest_object_px", PROPERTY_HINT_RANGE, "0,16,0.1"), 0.0);
 	GLOBAL_DEF("rendering/occlusion/visbuf_spread_new_trees", false);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/occlusion/visbuf_equal_depth_step", PROPERTY_HINT_RANGE, "0,10,0.1"), 3.0);
+	GLOBAL_DEF("rendering/occlusion/visbuf_exact_bounds", false);
+	GLOBAL_DEF("rendering/occlusion/visbuf_finer_hidden_test", false);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/occlusion/visbuf_soft_cut", PROPERTY_HINT_RANGE, "0,4,0.05"), 0.0);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/occlusion/visbuf_cut_keep_thin", PROPERTY_HINT_RANGE, "0,1,0.05"), 0.0);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/occlusion/visbuf_cut_mip_back", PROPERTY_HINT_RANGE, "0,2,0.05"), 0.0);
@@ -4106,6 +4117,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF("rendering/occlusion/visbuf_near_first", false);
 	GLOBAL_DEF("rendering/occlusion/visbuf_resolve_variants", false);
 	GLOBAL_DEF("rendering/occlusion/visbuf_skip_covered_pixels", false);
+	GLOBAL_DEF("rendering/occlusion/visbuf_skip_covered_textures", false);
 	GLOBAL_DEF("rendering/occlusion/visbuf_full_highlights", false);
 	GLOBAL_DEF("rendering/occlusion/visbuf_mirror_inputs", false);
 	GLOBAL_DEF("rendering/occlusion/visbuf_trees_before_pipelines", true);

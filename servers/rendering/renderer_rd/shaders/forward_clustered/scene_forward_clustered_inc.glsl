@@ -372,6 +372,7 @@ scene_data_block;
 #define SHADING_FLAGS_SKIP_UNLIT_SURFACES (1 << 0)
 #define SHADING_FLAGS_NO_WATER_FOG_MASK (1 << 1)
 #define SHADING_FLAGS_BLEND_ONLY_EXISTING_SPLITS (1 << 2)
+#define SHADING_FLAGS_CLEAR_ALPHA_SHIFT 16
 
 struct ImplementationData {
 	uint cluster_shift;

@@ -4112,14 +4112,22 @@ void RenderingDeviceDriverVulkan::_free_dxgi_present(SwapChain *p_swap_chain) {
 	p_swap_chain->dxgi_present = nullptr;
 }
 
-bool RenderingDeviceDriverVulkan::_resize_dxgi_present(SwapChain *p_swap_chain, VkExtent2D p_extent, uint32_t p_images, VkPresentModeKHR p_present_mode, bool p_opaque) {
+bool RenderingDeviceDriverVulkan::_resize_dxgi_present(SwapChain *p_swap_chain, VkExtent2D &r_extent, uint32_t p_images, VkPresentModeKHR p_present_mode, bool p_opaque) {
 	const RenderingContextDriverVulkan::Surface *surface = (const RenderingContextDriverVulkan::Surface *)(p_swap_chain->surface);
 	const bool fits = dxgi_present_support && p_opaque && !p_swap_chain->dxgi_present_failed && VulkanDxgiPresent::fits(p_swap_chain->format, p_swap_chain->color_space);
 	if (fits && p_swap_chain->dxgi_present == nullptr) {
 		const RenderingContextDriverVulkan::Functions &functions = context_driver->functions_get();
 		p_swap_chain->dxgi_present = VulkanDxgiPresent::create(physical_device, vk_device, functions.GetDeviceProcAddr, functions.GetPhysicalDeviceProperties2, surface->window);
 	}
-	if (fits && p_swap_chain->dxgi_present != nullptr && p_swap_chain->dxgi_present->resize(p_extent.width, p_extent.height, p_swap_chain->format, p_images, p_present_mode)) {
+	p_swap_chain->stretched_size = Size2i();
+	const Size2i window_size(r_extent.width, r_extent.height);
+	const Size2i largest_size = VulkanDxgiPresent::get_largest_size();
+	const Size2i size = largest_size.x > 0 && largest_size.y > 0 && largest_size.x < window_size.x && largest_size.y < window_size.y ? largest_size : window_size;
+	if (fits && p_swap_chain->dxgi_present != nullptr && p_swap_chain->dxgi_present->resize(size, window_size, p_swap_chain->format, p_images, p_present_mode)) {
+		if (size != window_size) {
+			p_swap_chain->stretched_size = size;
+			r_extent = { uint32_t(size.x), uint32_t(size.y) };
+		}
 		return true;
 	}
 	if (fits) {
@@ -4578,6 +4586,12 @@ int RenderingDeviceDriverVulkan::swap_chain_get_pre_rotation_degrees(SwapChainID
 
 	SwapChain *swap_chain = (SwapChain *)(p_swap_chain.id);
 	return swap_chain->pre_transform_rotation_degrees;
+}
+
+Size2i RenderingDeviceDriverVulkan::swap_chain_get_stretched_size(SwapChainID p_swap_chain) {
+	DEV_ASSERT(p_swap_chain.id != 0);
+
+	return ((const SwapChain *)(p_swap_chain.id))->stretched_size;
 }
 
 RDD::DataFormat RenderingDeviceDriverVulkan::swap_chain_get_format(SwapChainID p_swap_chain) {
@@ -6889,11 +6903,12 @@ RDD::PipelineID RenderingDeviceDriverVulkan::render_pipeline_create(
 
 	POWERVR_ROGUE_SHADER_CRASH_WORKAROUND_MUTEX_LOCK
 	bool was_new = false;
+	const uint64_t log_start_usec = logs_pipeline_size ? OS::get_singleton()->get_ticks_usec() : 0;
 	VkResult err = _create_pipeline_from_stores(pipeline_create_info, [&](VkPipelineCache p_cache) { return vkCreateGraphicsPipelines(vk_device, p_cache, 1, &pipeline_create_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_PIPELINE), &vk_pipeline); }, &was_new);
 	POWERVR_ROGUE_SHADER_CRASH_WORKAROUND_MUTEX_UNLOCK
 	vulkan_log_driver_memory(physical_device, allocator, "pipeline", shader_info->name);
 	if (unlikely(logs_pipeline_size)) {
-		vulkan_log_pipeline_size(vk_device, vk_pipeline, shader_info->name);
+		vulkan_log_pipeline_size(vk_device, vk_pipeline, shader_info->name, log_start_usec);
 	}
 
 	if (unlikely(feedback_enabled)) {
@@ -7464,11 +7479,12 @@ RDD::PipelineID RenderingDeviceDriverVulkan::compute_pipeline_create(ShaderID p_
 	VkPipeline vk_pipeline = VK_NULL_HANDLE;
 
 	POWERVR_ROGUE_SHADER_CRASH_WORKAROUND_MUTEX_LOCK
+	const uint64_t log_start_usec = logs_pipeline_size ? OS::get_singleton()->get_ticks_usec() : 0;
 	VkResult err = _create_pipeline_from_stores(pipeline_create_info, [&](VkPipelineCache p_cache) { return vkCreateComputePipelines(vk_device, p_cache, 1, &pipeline_create_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_PIPELINE), &vk_pipeline); });
 	POWERVR_ROGUE_SHADER_CRASH_WORKAROUND_MUTEX_UNLOCK
 	vulkan_log_driver_memory(physical_device, allocator, "pipeline", shader_info->name);
 	if (unlikely(logs_pipeline_size)) {
-		vulkan_log_pipeline_size(vk_device, vk_pipeline, shader_info->name);
+		vulkan_log_pipeline_size(vk_device, vk_pipeline, shader_info->name, log_start_usec);
 	}
 
 	ERR_FAIL_COND_V_MSG(err, PipelineID(), vformat("Couldn't create Vulkan compute pipelines (VkResult error %d).", err));

@@ -113,7 +113,8 @@ bool vulkan_logs_pipeline_sizes() {
 	return logs;
 }
 
-void vulkan_log_pipeline_size(VkDevice p_device, VkPipeline p_pipeline, const String &p_name) {
+void vulkan_log_pipeline_size(VkDevice p_device, VkPipeline p_pipeline, const String &p_name, uint64_t p_start_usec) {
+	const uint64_t end_usec = OS::get_singleton()->get_ticks_usec();
 	if (p_pipeline == VK_NULL_HANDLE || vkGetPipelineExecutablePropertiesKHR == nullptr || vkGetPipelineExecutableStatisticsKHR == nullptr) {
 		return;
 	}
@@ -149,7 +150,7 @@ void vulkan_log_pipeline_size(VkDevice p_device, VkPipeline p_pipeline, const St
 			const bool is_real = value.format == VK_PIPELINE_EXECUTABLE_STATISTIC_FORMAT_FLOAT64_KHR;
 			line += " | " + String(value.name) + "=" + (is_real ? rtos(value.value.f64) : itos(value.format == VK_PIPELINE_EXECUTABLE_STATISTIC_FORMAT_BOOL32_KHR ? int64_t(value.value.b32) : value.value.i64));
 		}
-		print_line(vformat("[GARDEN_PIPELINE_SIZE] thread=%d name=%s part=%s stages=%x", int64_t(Thread::get_caller_id()), p_name, String(programs[i].name), int64_t(programs[i].stages)) + line);
+		print_line(vformat("[GARDEN_PIPELINE_SIZE] thread=%d at_ms=%d ms=%.1f name=%s part=%s stages=%x", int64_t(Thread::get_caller_id()), end_usec / 1000, double(end_usec - p_start_usec) * 0.001, p_name, String(programs[i].name), int64_t(programs[i].stages)) + line);
 	}
 }
 

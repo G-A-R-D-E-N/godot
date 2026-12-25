@@ -272,6 +272,72 @@ void MeshStorage::_note_surface_arrays_changed(Mesh *p_mesh, Mesh::Surface &r_su
 	}
 }
 
+void MeshStorage::_log_surface_bytes() {
+	static uint64_t next_msec = 0;
+	const uint64_t now_msec = OS::get_singleton()->get_ticks_msec();
+	if (now_msec < next_msec) {
+		return;
+	}
+	next_msec = now_msec + 15000;
+	enum { DRAWN, SHAPE_ONLY, NOT_ON_CARD, WITH_BONES, WITH_STORAGE, CHANGED_OFTEN, OTHER, KIND_MAX };
+	static const char *names[KIND_MAX] = { "drawn", "shape_only", "not_on_card", "bones", "storage", "changed_often", "other" };
+	uint32_t counts[KIND_MAX] = {};
+	uint64_t bytes[KIND_MAX] = {};
+	HashSet<RID> seen;
+	uint64_t kind_bytes = 0;
+	const auto add = [&](RID p_buffer, uint64_t p_bytes) {
+		if (p_buffer.is_valid() && !seen.has(p_buffer)) {
+			seen.insert(p_buffer);
+			kind_bytes += p_bytes;
+		}
+	};
+	for (const RID &rid : mesh_owner.get_owned_list()) {
+		const Mesh *mesh = mesh_owner.get_or_null(rid);
+		for (uint32_t i = 0; mesh != nullptr && i < mesh->surface_count; i++) {
+			const Mesh::Surface &s = *mesh->surfaces[i];
+			const uint32_t waiting = s.waiting_parts.load(std::memory_order_relaxed);
+			uint32_t kind = OTHER;
+			if (s.skin_buffer.is_valid() || mesh->blend_shape_count > 0) {
+				kind = WITH_BONES;
+			} else if (s.format & RSE::ARRAY_FLAG_USE_STORAGE_BUFFER) {
+				kind = WITH_STORAGE;
+			} else if (s.format & RSE::ARRAY_FLAG_USE_DYNAMIC_UPDATE) {
+				kind = CHANGED_OFTEN;
+			} else if (s.shares_buffers) {
+				kind = (waiting & SURFACE_PART_SHAPE) ? NOT_ON_CARD : (waiting != 0u ? SHAPE_ONLY : DRAWN);
+			}
+			kind_bytes = 0;
+			add(s.vertex_buffer, s.vertex_buffer_size);
+			add(s.attribute_buffer, s.attribute_buffer_size);
+			add(s.skin_buffer, s.skin_buffer_size);
+			add(s.index_buffer, s.index_buffer_size);
+			for (uint32_t j = 0; j < s.lod_count; j++) {
+				add(s.lods[j].index_buffer, s.lods[j].index_buffer_size);
+			}
+			counts[kind]++;
+			bytes[kind] += kind == NOT_ON_CARD ? uint64_t(s.vertex_buffer_size) + s.attribute_buffer_size + s.index_buffer_size : kind_bytes;
+		}
+	}
+	uint32_t instance_buffers = 0;
+	uint64_t instance_bytes = 0;
+	for (const RID &rid : mesh_instance_owner.get_owned_list()) {
+		const MeshInstance *mi = mesh_instance_owner.get_or_null(rid);
+		for (uint32_t i = 0; mi != nullptr && i < mi->surfaces.size(); i++) {
+			for (const RID &buffer : mi->surfaces[i].vertex_buffer) {
+				if (buffer.is_valid()) {
+					instance_buffers++;
+					instance_bytes += mi->mesh->surfaces[i]->vertex_buffer_size;
+				}
+			}
+		}
+	}
+	String line;
+	for (uint32_t i = 0; i < KIND_MAX; i++) {
+		line += vformat(" %s=%d/%.1fMB", names[i], counts[i], double(bytes[i]) / 1048576.0);
+	}
+	print_line(vformat("[GARDEN_MESH_BYTES] at_ms=%d", now_msec) + line + vformat(" moving_copies=%d/%.1fMB", instance_buffers, double(instance_bytes) / 1048576.0));
+}
+
 void MeshStorage::_free_surface_buffer(RID p_buffer) {
 	{
 		MutexLock lock(shared_buffers_mutex);

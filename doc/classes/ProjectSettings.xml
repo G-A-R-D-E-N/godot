@@ -2991,6 +2991,10 @@
 			If [code]true[/code], depth of field averages colors as bright as they appear on screen instead of in linear light. Small bright lights then blur softly instead of growing into hard discs, and lose brightness the more they are blurred.
 			[b]Note:[/b] Only supported in the Forward+ rendering method. Can be changed at run-time.
 		</member>
+		<member name="rendering/camera/depth_of_field/samples_follow_blur_size" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], depth of field takes only as many samples as its blur is wide, at most the number of [member rendering/camera/depth_of_field/depth_of_field_bokeh_quality]. A blur of a few pixels then costs a fraction and keeps its width. Without a near blur, pixels in front of the far blur are also left alone instead of being filtered with a width of zero. The number of samples has no effect on the circle shape.
+			[b]Note:[/b] Only supported in the Forward+ rendering method. Can be changed at run-time.
+		</member>
 		<member name="rendering/camera/motion_blur/enabled" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], the picture is blurred along the path that the camera took while the shutter was open. The motion is derived from the depth buffer and the last camera poses, so no motion vectors are needed; objects that move on their own are not blurred. Costs nothing while the camera stands still. Can be changed at run-time.
 			[b]Note:[/b] Only supported in the Forward+ rendering method, without MSAA, with one view and a perspective camera.
@@ -3000,6 +3004,9 @@
 		</member>
 		<member name="rendering/camera/motion_blur/samples" type="int" setter="" getter="" default="8">
 			The number of samples that [member rendering/camera/motion_blur/enabled] takes along the path of a pixel.
+		</member>
+		<member name="rendering/camera/motion_blur/samples_follow_motion" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], a pixel that moved only a little takes fewer samples than [member rendering/camera/motion_blur/samples], about three for every two pixels of its path. Can be changed at run-time.
 		</member>
 		<member name="rendering/camera/motion_blur/sharp_distance" type="float" setter="" getter="" default="1.0">
 			Surfaces nearer to the camera than this stay sharp with [member rendering/camera/motion_blur/enabled], such as an item held in front of the camera. The blur reaches its full length at twice this distance.
@@ -3231,7 +3238,7 @@
 			The largest [code]SSS_RADIUS[/code] that any material of the project writes, in meters. If greater than [code]0.0[/code], the subsurface scattering pass is skipped while every material that writes [code]SSS_RADIUS[/code] is so far away that this radius covers less than half a pixel, where the pass has no effect. If [code]0.0[/code], the pass runs whenever such a material is in view. A material that writes [code]SSS_RADIUS[/code] must write an [code]SSS_STRENGTH[/code] of [code]0.0[/code] wherever its radius is [code]0.0[/code], otherwise these pixels lose their blur at a distance.
 		</member>
 		<member name="rendering/environment/subsurface_scattering/draw_skin_apart" type="bool" setter="" getter="" default="false">
-			If [code]true[/code], only the surfaces with subsurface scattering are drawn into separate diffuse and specular targets, in a render pass of their own after all other opaque surfaces. If [code]false[/code], one visible surface with subsurface scattering makes the whole opaque pass write both targets, which takes longer on the GPU. Not used together with temporal upscaling, screen-space reflections, screen-space indirect lighting, compositor effects that need the specular target or clusters drawn with the Normal Shader mode of [code]rendering/occlusion/cluster_draw_mode[/code]. Only available in the Forward+ renderer.
+			If [code]true[/code], only the surfaces with subsurface scattering are drawn into separate diffuse and specular targets, in a render pass of their own after all other opaque surfaces. A surface with a higher render priority that touches such a surface is drawn with it. If [member rendering/limits/forward_renderer/add_objects_when_pipelines_ready] is [code]true[/code] as well, the pipelines for these targets are only made for the surfaces that need them, instead of for every surface in the scene. If [code]false[/code], one visible surface with subsurface scattering makes the whole opaque pass write both targets, which takes longer on the GPU. Not used together with temporal upscaling, screen-space reflections, screen-space indirect lighting, compositor effects that need the specular target or clusters drawn with the Normal Shader mode of [code]rendering/occlusion/cluster_draw_mode[/code]. Only available in the Forward+ renderer.
 		</member>
 		<member name="rendering/environment/subsurface_scattering/only_skin_region" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], materials with subsurface scattering are only drawn, blurred and combined inside the part of the screen that their bounds cover, instead of working on the whole screen three times. Only has an effect together with [member rendering/environment/subsurface_scattering/draw_skin_apart], without MSAA and with one view. A shader that moves vertices more than 2 meters out of the bounds of the mesh, or a blend shape that moves them more than 15 centimeters, needs [member GeometryInstance3D.extra_cull_margin] or a larger custom AABB, or the material is cut off at the edge of that part. Colors that are not valid numbers are only replaced inside that part. Skinned meshes that are loaded while this setting is off use one larger part around the whole mesh when it is turned on later. Only available in the Forward+ renderer.
@@ -3789,6 +3796,13 @@
 		<member name="rendering/lights_and_shadows/directional_shadow/fade_by_distance" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], directional shadows fade out by the distance to the camera instead of the depth in view direction. The place where the shadow ends then stays the same while the camera turns.
 		</member>
+		<member name="rendering/lights_and_shadows/directional_shadow/hidden_casters_leave_once" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], a shadow caster is taken out of the cached directional shadow once, when it is hidden or leaves the scene. Freeing a hidden one later does not redraw its part of the shadow a second time, and bringing it back after more than two seconds only adds it.
+		</member>
+		<member name="rendering/lights_and_shadows/directional_shadow/keep_covered_tiles_only" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the kept directional shadow has no second map of the full size. The map in use holds it, and only the parts that moving objects cover are kept aside until the objects are gone. This saves video memory: with a directional shadow size of 8192 and 16 bits, 32 MB for up to 64 parts take the place of 128 MB. The space for the parts grows when it is too small. If other lights or viewports draw into the same shadow map, the second map is made after all.
+			Use it together with [member rendering/lights_and_shadows/directional_shadow/copy_changed_tiles]. Without that setting every moving object covers a whole split.
+		</member>
 		<member name="rendering/lights_and_shadows/directional_shadow/least_view_angle" type="float" setter="" getter="" default="0.0">
 			The smallest vertical view angle, in degrees, that is used to size the directional shadow splits. A value above the angle of the camera keeps the splits, and the detail of their shadows, the same while the camera zooms in. [code]0.0[/code] always uses the angle of the camera.
 		</member>
@@ -3799,6 +3813,9 @@
 		<member name="rendering/lights_and_shadows/directional_shadow/redraw_changed_tiles" type="int" setter="" getter="" default="0">
 			The kept part of a directional shadow split is divided into 64 tiles. When an object that casts a shadow disappears or changes, only the tiles it touches are drawn again, at most this many of them in one frame. New objects are added to the kept shadow without clearing it. With [code]0[/code] the whole split is drawn again in one frame, which can make that frame many times longer in a large scene.
 		</member>
+		<member name="rendering/lights_and_shadows/directional_shadow/redraw_limits_all_changes" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], [member rendering/lights_and_shadows/directional_shadow/redraw_spread_casters] limits every kind of redraw of a kept directional shadow split, not only the one that is spread over several frames. Fewer changed tiles are drawn in one frame where many objects stand, a large group of new objects is added over several frames, and a frame never draws two kinds of redraw. A spread redraw can take up to 128 frames and is divided more evenly. The limit is an estimate: one tile, or the new objects found by one thread, can exceed it. Shadows of objects that appear or disappear can follow a few frames later. Only has an effect if [member rendering/lights_and_shadows/directional_shadow/redraw_spread_casters], [member rendering/lights_and_shadows/directional_shadow/redraw_spread_frames] and [member rendering/lights_and_shadows/directional_shadow/redraw_changed_tiles] are all greater than [code]0[/code].
+		</member>
 		<member name="rendering/lights_and_shadows/directional_shadow/redraw_spread_casters" type="int" setter="" getter="" default="0">
 			If greater than [code]0[/code], a spread redraw of a cached directional shadow split draws about this many objects per frame. A split with few objects is then complete after a few frames, a split with many objects takes up to 64 frames. The number of objects is taken from the last spread redraw of the split; before the first one, [member rendering/lights_and_shadows/directional_shadow/redraw_spread_frames] is used. Has no effect if [member rendering/lights_and_shadows/directional_shadow/redraw_spread_frames] is [code]0[/code].
 		</member>
@@ -3807,6 +3824,9 @@
 		</member>
 		<member name="rendering/lights_and_shadows/directional_shadow/redraw_spread_msec" type="int" setter="" getter="" default="0">
 			If greater than [code]0[/code], a redraw of a cached directional shadow split is spread over about this many milliseconds, but never over fewer frames than [member rendering/lights_and_shadows/directional_shadow/redraw_spread_frames] or more than 64 frames. This keeps the cost of a single frame low at high frame rates. Has no effect if [member rendering/lights_and_shadows/directional_shadow/redraw_spread_frames] is [code]0[/code].
+		</member>
+		<member name="rendering/lights_and_shadows/directional_shadow/settle_msec" type="int" setter="" getter="" default="0">
+			If greater than [code]0[/code], a shadow caster that moved goes back into the cached directional shadow after about this many milliseconds without a change, but never after fewer than 120 frames. If [code]0[/code], it goes back after 120 frames. At high frame rates 120 frames are a fraction of a second, so casters that pause between two movements enter and leave the cache again and again.
 		</member>
 		<member name="rendering/lights_and_shadows/directional_shadow/size" type="int" setter="" getter="" default="4096">
 			The directional shadow's size in pixels. Higher values will result in sharper shadows, at the cost of performance. The value is rounded up to the nearest power of 2.
@@ -3875,8 +3895,15 @@
 		<member name="rendering/lights_and_shadows/skip_dark_directional_lights" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], directional lights with an energy of [code]0[/code] or a black color that cast no shadow are left out of the list of lights that every pixel goes through.
 		</member>
+		<member name="rendering/lights_and_shadows/skip_clear_pixels_below" type="float" setter="" getter="" default="0.0">
+			Pixels of a transparent surface whose alpha is below this are dropped before they are lit. They would add nothing to the picture, but cost as much as a visible pixel. A value such as [code]0.0005[/code] drops fully clear pixels only, [code]0[/code] lights all of them. Has no effect on materials that multiply or use premultiplied alpha, that always write depth, that write to the stencil buffer, or that turn shadows into opacity.
+			[b]Note:[/b] Only supported in the Forward+ rendering method. A [code]light()[/code] function that raises [code]ALPHA[/code] does not see dropped pixels. Can be changed at run-time.
+		</member>
 		<member name="rendering/lights_and_shadows/skip_unlit_surfaces" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], surfaces that face away from a light skip its shadow and its light, and surfaces in full directional shadow skip the light. Only used for materials whose light is exactly zero there, not for materials with their own light function, transmittance, backlight, rim, clearcoat, anisotropy, or wrapped or toon shading. Only used by the Forward+ renderer.
+		</member>
+		<member name="rendering/lights_and_shadows/soft_shadows_stop_early" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], a filtered shadow first takes six samples, one in the middle and five at the edge of the filter, and only takes the others where these do not agree. Fully lit and fully dark places then cost less than half. Shadows that are thinner than the filter can lose a little of their softness. Needs a filter with at least 12 samples, see [member rendering/lights_and_shadows/directional_shadow/soft_shadow_filter_quality] and [member rendering/lights_and_shadows/positional_shadow/soft_shadow_filter_quality]. Can be changed at run-time.
 		</member>
 		<member name="rendering/lights_and_shadows/tighter_shadow_caster_culling" type="bool" setter="" getter="" default="true">
 			If [code]true[/code], items that cannot cast shadows into the view frustum will not be rendered into shadow maps.
@@ -4071,6 +4098,12 @@
 		<member name="rendering/occlusion/visbuf_equal_depth_step" type="float" setter="" getter="" default="3.0">
 			How far surfaces at the same depth are moved apart in the cluster renderer, in ten-millionths of the depth range. This keeps them in a fixed order, so they do not flicker. [code]0.0[/code] does not move them.
 		</member>
+		<member name="rendering/occlusion/visbuf_exact_bounds" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the cluster renderer tests objects and clusters with the exact outline and the nearest point of their bounding sphere. If [code]false[/code], it tests them with a larger box and a wide margin at the edges of the view, so more clusters are drawn that nobody can see. The picture is the same.
+		</member>
+		<member name="rendering/occlusion/visbuf_finer_hidden_test" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], objects and clusters that the cluster renderer does not find hidden are tested once more against a depth level that is twice as fine. More hidden clusters are skipped this way. The picture is the same.
+		</member>
 		<member name="rendering/occlusion/visbuf_full_highlights" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], lights reflect on non-metallic surfaces in the cluster renderer with up to the full strength that their OpenPBR material asks for. If [code]false[/code], such a surface reflects at most 16 percent of a light, so polished metal that is described by its specular color instead of its metalness looks dull. Shaders outside the cluster renderer get the same result when they write [code]SPECULAR[/code] values up to [code]2.5[/code] instead of [code]1.0[/code].
 		</member>
@@ -4157,6 +4190,9 @@
 		</member>
 		<member name="rendering/occlusion/visbuf_skip_covered_pixels" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], the pass that lights the mesh clusters leaves out the pixels where another opaque object, such as terrain, a plant or a person, is in front of the whole cluster triangle and is drawn over it later. A triangle that reaches in front of the other object is still lit. Has no effect while an opaque material with a stencil mode is visible. Only available in the Forward+ renderer.
+		</member>
+		<member name="rendering/occlusion/visbuf_skip_covered_textures" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], pixels left out by [member rendering/occlusion/visbuf_skip_covered_pixels] also skip reading their textures, weather and decals, except where a lit pixel next to them needs their normal. The picture and the texture streaming stay the same. Has no effect while [member rendering/occlusion/visbuf_skip_covered_pixels] is [code]false[/code]. Only available in the Forward+ renderer.
 		</member>
 		<member name="rendering/occlusion/visbuf_smallest_object_px" type="float" setter="" getter="" default="0.0">
 			Surfaces drawn as clusters whose bounding sphere covers fewer points of the picture than this value are left out of the main view. Many small surfaces next to each other can form one large thing, so values above [code]1.0[/code] can take visible parts out of far buildings. If [code]0.0[/code], nothing is left out.
@@ -4451,6 +4487,10 @@
 			While this is in use, [member rendering/rendering_device/vsync/present_on_own_queue] has no effect.
 			[b]Note:[/b] This property is only read when the project starts. Only used by the Vulkan driver on Windows.
 		</member>
+		<member name="rendering/rendering_device/vsync/present_through_dxgi_size" type="Vector2i" setter="" getter="" default="Vector2i(0, 0)">
+			The largest size of the frames that are handed to a window with [member rendering/rendering_device/vsync/present_through_dxgi]. When the window is wider and higher than this, for example in full screen mode, the frame is made in this size and Windows stretches it over the window. Most graphics cards do that while they send the frame to the monitor, so it costs no rendering time. Use it together with a [member Window.content_scale_mode] of [constant Window.CONTENT_SCALE_MODE_VIEWPORT] and the same [member Window.content_scale_size]. If a component is [code]0[/code], frames always have the size of the window.
+			[b]Note:[/b] This property is only read when the project starts.
+		</member>
 		<member name="rendering/rendering_device/vsync/swapchain_image_count" type="int" setter="" getter="" default="3">
 			The number of images the swapchain will consist of (back buffers + front buffer).
 			[code]2[/code] corresponds to double-buffering and [code]3[/code] to triple-buffering.
@@ -4683,6 +4723,9 @@
 		<member name="rendering/textures/streaming/sharpen_only_in_view" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], a texture whose resolution was reduced to stay within [member rendering/textures/streaming/memory_budget_mb] gets its resolution back only once it is visible again. If [code]false[/code], it can also get it back while it is not visible, whenever the budget has room for a moment, and lose it again shortly after.
 			[b]Note:[/b] This has no effect if [member rendering/textures/streaming/memory_budget_enabled] is [code]false[/code].
+		</member>
+		<member name="rendering/textures/streaming/stream_uncached_files" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], a [PortableCompressedTexture2D] file that is loaded with [constant ResourceLoader.CACHE_MODE_IGNORE] is streamed like any other. If [code]false[/code], it stays in video memory at its full size and does not count toward [member rendering/textures/streaming/memory_budget_mb].
 		</member>
 		<member name="rendering/textures/streaming/unseen_lod" type="int" setter="" getter="" default="13">
 			The LOD (mipmap level) that streamed textures are loaded at while they have not been visible yet. Textures that are visible are always loaded first. Lower values make objects look sharp sooner when they come into view, at the cost of more memory. The default value of [code]13[/code] keeps unseen textures at [member rendering/textures/streaming/max_lod].

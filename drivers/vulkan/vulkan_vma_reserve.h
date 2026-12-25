@@ -54,7 +54,7 @@ bool vulkan_logs_driver_memory();
 bool vulkan_logs_pipeline_sizes();
 bool vulkan_traces_memory();
 void vulkan_trace_memory(VmaAllocation p_allocation, const VmaAllocationInfo *p_info, uint32_t p_alignment, uint32_t p_kind);
-void vulkan_log_pipeline_size(VkDevice p_device, VkPipeline p_pipeline, const String &p_name);
+void vulkan_log_pipeline_size(VkDevice p_device, VkPipeline p_pipeline, const String &p_name, uint64_t p_start_usec);
 void vulkan_log_driver_memory(VkPhysicalDevice p_device, VmaAllocator p_allocator, const char *p_after, const String &p_name);
 VKAPI_ATTR void VKAPI_CALL vulkan_query_memory_budget(VkPhysicalDevice p_device, VkPhysicalDeviceMemoryProperties2 *r_properties);
 

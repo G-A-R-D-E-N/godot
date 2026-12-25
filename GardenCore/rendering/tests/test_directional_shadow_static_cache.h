@@ -31,6 +31,7 @@
 #pragma once
 
 #include "GardenCore/rendering/gi_stack/directional_shadow_static_cache.h"
+#include "core/math/random_pcg.h"
 #include "core/templates/local_vector.h"
 
 #include "tests/test_macros.h"
@@ -279,6 +280,15 @@ TEST_CASE("[ShadowCache] Settled dynamic caster promotes back to static and re-d
 	CHECK((scenario.instance_data[0].flags & FakeInstanceData::FLAG_DYNAMIC_SHADOW_CASTER) != 0);
 	scenario.static_shadow_invalidation.seal_frame();
 	CHECK(scenario.static_shadow_invalidation.affects_cascade(c0.scenario_static_version, c0));
+
+	CHECK(static_shadow_settle_frames_for(0, 2000, 1000) == STATIC_SHADOW_SETTLE_FRAMES);
+	CHECK(static_shadow_settle_frames_for(2000, 16667, STATIC_SHADOW_SETTLE_FRAMES) == STATIC_SHADOW_SETTLE_FRAMES);
+	CHECK(static_shadow_settle_frames_for(2000, 2000, STATIC_SHADOW_SETTLE_FRAMES) == 1000);
+	CHECK(static_shadow_settle_frames_for(2000, 14250, 1000) == 985);
+	CHECK(static_shadow_settle_frames_for(2000, 0, 1000) == 1000);
+	static_shadow_settle_frames = 300;
+	CHECK_FALSE(try_promote_settled_dynamic_shadow_caster<FakeInstanceData, FakeGeom>(scenario.instance_data[0], RSE::INSTANCE_MESH, &scenario, 500 + 299, true));
+	static_shadow_settle_frames = STATIC_SHADOW_SETTLE_FRAMES;
 
 	geom.material_is_animated = true;
 	CHECK_FALSE(try_promote_settled_dynamic_shadow_caster<FakeInstanceData, FakeGeom>(scenario.instance_data[0], RSE::INSTANCE_MESH, &scenario, 1000, true));
@@ -848,6 +858,68 @@ TEST_CASE("[ShadowCache] A spread redraw takes as many frames as its casters nee
 	CHECK(spread.is_next(0));
 }
 
+TEST_CASE("[ShadowCache] One limit holds for slices, changed tiles and added casters") {
+	DirectionalShadowSpreadRedraw spread;
+	spread.casters[3] = 90000;
+	CHECK(spread.get_slice_count_for_casters(3, 900, 24, DirectionalShadowSpreadRedraw::MAX_LIMITED_SLICES) == 100);
+
+	int objects[64] = {};
+	uint32_t found[10] = {};
+	for (int &object : objects) {
+		CHECK(DirectionalShadowSpreadRedraw::get_slice(7, &object, 10, false) == 7);
+		const uint32_t slice = DirectionalShadowSpreadRedraw::get_slice(7, &object, 10, true);
+		REQUIRE(slice < 10);
+		CHECK(DirectionalShadowSpreadRedraw::get_slice(7, &object, 10, true) == slice);
+		found[slice]++;
+	}
+	CHECK(found[7] < 64);
+	CHECK(DirectionalShadowSpreadRedraw::get_slice(7, objects, 1, true) == 0);
+
+	uint64_t tiles = UINT64_MAX;
+	CHECK(spread.take_tiles(3, tiles, 8, 900) == Rect2i(0, 0, 1, 1));
+	spread.note_tiles(3, Rect2i(0, 0, 8, 8), 6400);
+	CHECK(spread.take_tiles(3, tiles, 8, 300) == Rect2i(1, 0, 2, 1));
+	tiles = UINT64_MAX;
+	CHECK(spread.take_tiles(3, tiles, 8, 900) == Rect2i(0, 0, 8, 1));
+	CHECK(spread.take_tiles(3, tiles, 64, 1700) == Rect2i(0, 1, 8, 2));
+	CHECK(tiles == (UINT64_MAX << 24));
+
+	struct FakeCascade {
+		bool static_cache_hit = true;
+		bool static_cache_rebuild = false;
+		bool static_cache_append = true;
+	} cascade;
+	LocalVector<int *> kept;
+	LocalVector<int *> live;
+	bool mesh_visible = false;
+	uint32_t splits_left = 0;
+	bool stays_live = false;
+	uint8_t masks[4] = {};
+	const auto add = [&](int p_index) {
+		route_directional_shadow_caster(cascade, false, DirectionalShadowRouteTarget<LocalVector<int *>, int *>{ &kept, &live, &objects[p_index], &mesh_visible, 2, &splits_left, stays_live }, []() { return true; }, []() { return true; }, &masks[p_index], uint8_t(4));
+	};
+	add(0);
+	add(1);
+	CHECK(splits_left == 0);
+	add(2);
+	CHECK(kept.size() == 2);
+	CHECK(live.size() == 0);
+	stays_live = true;
+	add(2);
+	CHECK(kept.size() == 2);
+	CHECK(live.size() == 1);
+	stays_live = false;
+	CHECK(masks[1] == 4);
+	CHECK(masks[2] == 0);
+	CHECK(splits_left == 4);
+	cascade.static_cache_hit = false;
+	cascade.static_cache_append = false;
+	cascade.static_cache_rebuild = true;
+	add(3);
+	CHECK(kept.size() == 3);
+	CHECK(masks[3] == 4);
+}
+
 TEST_CASE("[ShadowCache] A spread redraw takes more frames when frames are short and never fewer than the set number") {
 	DirectionalShadowSpreadRedraw spread;
 	CHECK(spread.get_slice_count(8, 60) == 8);
@@ -1028,6 +1100,107 @@ TEST_CASE("[ShadowCache] Stopping the spread redraw of one sun leaves that of an
 	CHECK(log.active_spread_id == second.id);
 	second.cancel(&log);
 	CHECK(log.active_spread_id == 0);
+}
+
+TEST_CASE("[ShadowCache] The store of covered tiles always gives back the still shadow") {
+	typedef DirectionalShadowTileStore Store;
+	struct Tile {
+		int still = 0;
+		bool has_mover = false;
+	};
+	const int tile_pixels = 4;
+	const int zone_pixels = tile_pixels * Store::SIDE;
+	const Rect2i zones[Store::CASCADES] = {
+		Rect2i(0, 0, zone_pixels, zone_pixels),
+		Rect2i(zone_pixels, 0, zone_pixels, zone_pixels),
+		Rect2i(0, zone_pixels, zone_pixels, zone_pixels),
+		Rect2i(zone_pixels, zone_pixels, zone_pixels, zone_pixels),
+	};
+	const int map_side = Store::SIDE * 2;
+	LocalVector<Tile> map;
+	map.resize(map_side * map_side);
+	LocalVector<int> wanted;
+	wanted.resize(map.size());
+	LocalVector<int> kept;
+	const auto map_index = [&](const Point2i &p_pixel) { return p_pixel.y / tile_pixels * map_side + p_pixel.x / tile_pixels; };
+	const auto kept_index = [&](const Point2i &p_pixel) { return p_pixel.y / tile_pixels * Store::SLOTS_PER_ROW + p_pixel.x / tile_pixels; };
+
+	Store store;
+	store.slot_size = Size2i(tile_pixels, tile_pixels);
+	RandomPCG random(1234);
+	const auto below = [&](int p_end) { return int(random.rand() % uint32_t(p_end)); };
+	int version = 1;
+	int wrong_shown = 0;
+	int wrong_saved = 0;
+	int wrong_kept = 0;
+	uint32_t most_slots = 0;
+	for (uint32_t i = 0; i < map.size(); i++) {
+		map[i].still = wanted[i] = version;
+	}
+	for (int frame = 0; frame < 4000; frame++) {
+		KeptShadowTiles tiles[Store::CASCADES];
+		for (int c = 0; c < Store::CASCADES; c++) {
+			tiles[c].cascade = c;
+			tiles[c].drawn_whole = below(20) == 0;
+			tiles[c].drawn_parts = below(8) == 0;
+			const int kind = below(40);
+			if (kind == 0 || frame == 2000) {
+				tiles[c].covered = UINT64_MAX;
+			} else if (kind < 34 && frame < 3990) {
+				const Point2i at(below(Store::SIDE), below(Store::SIDE));
+				const Size2i size(1 + below(Store::SIDE - at.x), 1 + below(Store::SIDE - at.y));
+				tiles[c].covered = DirectionalShadowLiveTiles::get_rect_tiles(Rect2i(at, size));
+			}
+			if (frame >= 3990) {
+				tiles[c].covered = 0;
+			}
+			const uint32_t needed = store.begin(tiles[c], zones[c]);
+			if (needed > store.slot_count) {
+				store.add_slots(Store::get_slot_count_for(needed));
+				kept.resize(store.slot_count);
+			}
+			store.finish(tiles[c]);
+		}
+		most_slots = MAX(most_slots, store.slot_count);
+		for (uint32_t i = 0; i < store.restore.from.size(); i++) {
+			map[map_index(store.restore.to[i])] = Tile{ kept[kept_index(store.restore.from[i].position)], false };
+		}
+		store.restore.clear();
+		for (int c = 0; c < Store::CASCADES; c++) {
+			for (int i = 0; i < Store::TILES; i++) {
+				const int index = map_index(Store::get_tile_pixels(i, zones[c]).position);
+				if (tiles[c].drawn_whole) {
+					map[index] = Tile{ ++version, false };
+					wanted[index] = version;
+				}
+				if (tiles[c].drawn_parts && below(6) == 0) {
+					map[index].still = wanted[index] = ++version;
+				}
+				wrong_shown += map[index].has_mover || map[index].still != wanted[index] ? 1 : 0;
+			}
+		}
+		for (uint32_t i = 0; i < store.save.from.size(); i++) {
+			const Tile &tile = map[map_index(store.save.from[i].position)];
+			wrong_saved += tile.has_mover ? 1 : 0;
+			kept[kept_index(store.save.to[i])] = tile.still;
+		}
+		store.save.clear();
+		for (int c = 0; c < Store::CASCADES; c++) {
+			for (int i = 0; i < Store::TILES; i++) {
+				const bool covered = (tiles[c].covered & (uint64_t(1) << i)) != 0;
+				const int index = map_index(Store::get_tile_pixels(i, zones[c]).position);
+				map[index].has_mover = covered;
+				wrong_kept += covered != ((store.held[c] & (uint64_t(1) << i)) != 0) || (covered && kept[store.slots[c][i]] != wanted[index]) ? 1 : 0;
+			}
+		}
+	}
+	CHECK(wrong_shown == 0);
+	CHECK(wrong_saved == 0);
+	CHECK(wrong_kept == 0);
+	CHECK(most_slots == uint32_t(Store::TILES * Store::CASCADES));
+	CHECK(store.get_used_slots() == 0);
+	CHECK(store.get_map_size(Store::LEAST_SLOTS) == Size2i(zone_pixels * 2, zone_pixels / 2));
+	CHECK(store.get_map_size(most_slots) == Size2i(zone_pixels * 2, zone_pixels * 2));
 }
 
 } // namespace TestDirectionalShadowStaticCache
