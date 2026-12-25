@@ -2352,9 +2352,13 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 
 		for (uint32_t i = 0; i < p_render_data->directional_shadows.size(); i++) {
 			const RenderShadowData &rs = p_render_data->render_shadows[p_render_data->directional_shadows[i]];
+			static const PagedArray<RenderGeometryInstance *> no_instances;
+			if (_live_shadow_zone_rests(rs)) {
+				_render_shadow_pass(rs.light, p_render_data->shadow_atlas, rs.pass, no_instances, lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, false, i == p_render_data->directional_shadows.size() - 1, false, p_render_data->render_info, viewport_size, p_render_data->scene_data->cam_transform, p_render_data->scene_data->visibility_range_scale);
+				continue;
+			}
 			const bool adopts = rs.static_cache_adopt && !rs.static_cache_rebuild && light_storage->ensure_directional_shadow_static_atlas() && light_storage->ensure_directional_shadow_spread_atlas(rs.light);
 			if (adopts) {
-				static const PagedArray<RenderGeometryInstance *> no_instances;
 				scene_state.shadow_cache_override = { RID(), light_storage->directional_shadow_get_spread_texture(), light_storage->directional_shadow_get_static_texture() };
 				scene_state.shadow_cache_override.one_zone = true;
 				_render_shadow_pass(rs.light, p_render_data->shadow_atlas, rs.pass, no_instances, lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, false, false, false, p_render_data->render_info, viewport_size, p_render_data->scene_data->cam_transform, p_render_data->scene_data->visibility_range_scale);
@@ -4607,6 +4611,19 @@ uint64_t RenderForwardClustered::_get_shadow_caster_tiles(const PagedArray<Rende
 		}
 	}
 	return tiles;
+}
+
+bool RenderForwardClustered::_live_shadow_zone_rests(const RenderShadowData &p_shadow) const {
+	const int interval_msec = GLOBAL_GET_CACHED(int, "rendering/lights_and_shadows/directional_shadow/moving_casters_interval_ms");
+	if (interval_msec <= 0 || !p_shadow.static_cache_hit || p_shadow.static_cache_rebuild || p_shadow.static_cache_append || p_shadow.static_cache_adopt || p_shadow.static_cache_tiles.has_area()) {
+		return false;
+	}
+	RendererRD::LightStorage *light_storage = RendererRD::LightStorage::get_singleton();
+	if (light_storage->directional_shadow_get_tile_store().active) {
+		return false;
+	}
+	const int first_split = GLOBAL_GET_CACHED(int, "rendering/lights_and_shadows/directional_shadow/moving_casters_interval_from_split");
+	return light_storage->directional_shadow_get_live_tiles().rests(p_shadow.pass, first_split, OS::get_singleton()->get_ticks_usec(), uint64_t(interval_msec) * 1000);
 }
 
 void RenderForwardClustered::_update_live_shadow_tiles(const RenderShadowData &p_shadow, bool p_adopted) {

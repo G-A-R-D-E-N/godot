@@ -3833,6 +3833,13 @@
 		<member name="rendering/lights_and_shadows/directional_shadow/least_view_angle" type="float" setter="" getter="" default="0.0">
 			The smallest vertical view angle, in degrees, that is used to size the directional shadow splits. A value above the angle of the camera keeps the splits, and the detail of their shadows, the same while the camera zooms in. [code]0.0[/code] always uses the angle of the camera.
 		</member>
+		<member name="rendering/lights_and_shadows/directional_shadow/moving_casters_interval_from_split" type="int" setter="" getter="" default="2">
+			The first directional shadow split that [member rendering/lights_and_shadows/directional_shadow/moving_casters_interval_ms] applies to. [code]2[/code] stands for the third and fourth split.
+		</member>
+		<member name="rendering/lights_and_shadows/directional_shadow/moving_casters_interval_ms" type="int" setter="" getter="" default="0">
+			If greater than [code]0[/code], moving objects are drawn into the far directional shadow splits at most once per this many milliseconds, instead of in every frame. The splits take turns. Their shadows are late by up to this time. A split whose kept shadow changes is still drawn at once, and frames that take longer than this time draw every split. Can be changed at run-time.
+			[b]Note:[/b] Only has an effect with [member rendering/lights_and_shadows/directional_shadow/static_cache_enabled], [member rendering/lights_and_shadows/directional_shadow/copy_changed_tiles] and four splits, and not together with [member rendering/lights_and_shadows/directional_shadow/keep_covered_tiles_only].
+		</member>
 		<member name="rendering/lights_and_shadows/directional_shadow/range_end_redraw_interval_ms" type="int" setter="" getter="" default="-1">
 			The minimum time in milliseconds between two redraws of the cached directional shadow map that are only caused by objects crossing the end of their visibility range. Until the redraw, an object that came into range casts its shadow from the map of the current frame. The shadow of an object that left its range stays until the redraw. If [member rendering/lights_and_shadows/directional_shadow/added_redraw_interval_ms] is longer, it is used instead.
 			If [code]-1[/code], such a crossing causes no redraw, and the shadow follows with the next redraw that has another reason.

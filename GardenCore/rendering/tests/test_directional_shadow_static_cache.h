@@ -1102,6 +1102,40 @@ TEST_CASE("[ShadowCache] Stopping the spread redraw of one sun leaves that of an
 	CHECK(log.active_spread_id == 0);
 }
 
+TEST_CASE("[ShadowCache] Far splits rest between two turns and take turns") {
+	DirectionalShadowLiveTiles live;
+	int draws[DirectionalShadowLiveTiles::CASCADES] = {};
+	int together = 0;
+	for (uint64_t usec = 0; usec < 80000; usec += 2000) {
+		int far_draws = 0;
+		for (int i = 0; i < DirectionalShadowLiveTiles::CASCADES; i++) {
+			if (!live.rests(i, 2, usec, 8000)) {
+				live.take(i);
+				draws[i]++;
+				far_draws += i >= 2 ? 1 : 0;
+			}
+		}
+		together += usec > 0 && far_draws == 2 ? 1 : 0;
+	}
+	CHECK(draws[0] == 40);
+	CHECK(draws[1] == 40);
+	CHECK(draws[2] == 10);
+	CHECK(draws[3] == 11);
+	CHECK(together == 0);
+
+	CHECK(live.rests(2, 2, 78000, 8000));
+	live.mark_all();
+	CHECK_FALSE(live.rests(2, 2, 78000, 8000));
+	live.take(2);
+	CHECK(live.rests(2, 2, 78000, 8000));
+	CHECK_FALSE(live.rests(2, 2, 78000, 0));
+	int slow_rests = 0;
+	for (uint64_t usec = 100000; usec < 400000; usec += 10000) {
+		slow_rests += live.rests(2, 2, usec, 8000) ? 1 : 0;
+	}
+	CHECK(slow_rests == 0);
+}
+
 TEST_CASE("[ShadowCache] The store of covered tiles always gives back the still shadow") {
 	typedef DirectionalShadowTileStore Store;
 	struct Tile {
