@@ -864,6 +864,8 @@ private:
 		bool in_cluster_list = false;
 		bool drawn_with_skin = false;
 		bool ready_with_skin = false;
+		uint8_t edge_fade = 255;
+		float edge_size = 0.0f;
 		uint32_t kept_bin = UINT32_MAX;
 		uint8_t surface_format_hash = 0;
 		uint32_t color_pass_inclusion_mask = 0;
@@ -1274,7 +1276,7 @@ private:
 	void _pre_opaque_render(RenderDataRD *p_render_data, bool p_use_ssao, bool p_use_ssil, bool p_use_ssr, bool p_use_sscs, bool p_use_gi, const RID *p_normal_roughness_slices, const RID *p_voxel_gi_buffer_slices, bool p_use_direct_lights);
 	bool _is_sss_below_half_pixel(const GeometryInstanceForwardClustered *p_instance, const RenderDataRD *p_render_data) const;
 	Rect2i _get_skin_region(const RenderDataRD *p_render_data, uint32_t p_count) const;
-	void _process_sss(Ref<RenderSceneBuffersRD> p_render_buffers, const Projection &p_camera, uint32_t p_taa_frame, bool p_sss_radius_written, const Rect2i &p_region);
+	bool _process_sss(Ref<RenderSceneBuffersRD> p_render_buffers, const Projection &p_camera, uint32_t p_taa_frame, bool p_sss_radius_written, const Rect2i &p_region, bool p_skin_drawn_apart);
 
 	/* Debug */
 	void _debug_draw_cluster(Ref<RenderSceneBuffersRD> p_render_buffers);

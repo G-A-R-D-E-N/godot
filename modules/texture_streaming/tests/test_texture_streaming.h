@@ -242,4 +242,27 @@ TEST_CASE("[TextureStreaming] A texture that the budget made coarser waits befor
 	CHECK(TextureStreaming::held_level(3, 2, true) == 3);
 }
 
+TEST_CASE("[TextureStreaming] Textures get finer only as far as others gave their memory back") {
+	const auto order = [](std::initializer_list<int64_t> p_bytes, uint64_t p_memory, uint64_t p_most) {
+		LocalVector<TextureStreaming::ReloadRequest> requests;
+		for (int64_t bytes : p_bytes) {
+			TextureStreaming::ReloadRequest request;
+			request.state = RID::from_uint64(requests.size() + 1);
+			request.bytes = bytes;
+			requests.push_back(request);
+		}
+		TextureStreaming::keep_within_budget(requests, p_memory, p_most);
+		Vector<int64_t> result;
+		for (const TextureStreaming::ReloadRequest &request : requests) {
+			result.push_back(request.bytes);
+		}
+		return result;
+	};
+	CHECK_MESSAGE(order({ 40, 30, -10, -50 }, 0, 100) == Vector<int64_t>({ 40, 30, -50, -10 }), "With room for all of them the order of the finer ones stays, and the largest one is reduced first.");
+	CHECK(order({ 40, 30, -10, -50 }, 100, 100) == Vector<int64_t>({ -50, 40, -10, 30 }));
+	CHECK(order({ 40, 30, -10, -50 }, 50, 100) == Vector<int64_t>({ 40, -50, 30, -10 }));
+	CHECK_MESSAGE(order({ 40, 30, -10 }, 200, 100) == Vector<int64_t>({ -10, 40, 30 }), "Nothing is left out when there is nothing more to reduce.");
+	CHECK(order({}, 200, 100).is_empty());
+}
+
 } // namespace TestTextureStreaming

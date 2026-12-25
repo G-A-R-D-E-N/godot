@@ -556,6 +556,7 @@ SSEffects::SSEffects() {
 
 		Vector<String> tiles_modes;
 		tiles_modes.push_back("");
+		tiles_modes.push_back("\n#define WITH_SPECULAR\n");
 		sss.tiles_shader.initialize(tiles_modes);
 		sss.tiles_shader_version = sss.tiles_shader.version_create();
 		if (GLOBAL_GET("rendering/environment/subsurface_scattering/only_touched_tiles")) {
@@ -786,7 +787,9 @@ SSEffects::~SSEffects() {
 		for (PipelineDeferredRD &pipeline : sss.pipelines) {
 			pipeline.free();
 		}
-		sss.tiles_pipeline.free();
+		for (PipelineDeferredRD &pipeline : sss.tiles_pipelines) {
+			pipeline.free();
+		}
 		if (sss.tiles_buffer.is_valid()) {
 			RD::get_singleton()->free_rid(sss.tiles_buffer);
 			RD::get_singleton()->free_rid(sss.tiles_groups_buffer);
@@ -3007,7 +3010,9 @@ void SSEffects::_sss_create_tile_pipelines() {
 	for (int i = SUBSURFACE_SCATTERING_MODE_MAX; i < SUBSURFACE_SCATTERING_MODE_MAX * 2; i++) {
 		sss.pipelines[i].create_compute_pipeline(sss.shader.version_get_shader(sss.shader_version, i));
 	}
-	sss.tiles_pipeline.create_compute_pipeline(sss.tiles_shader.version_get_shader(sss.tiles_shader_version, 0));
+	for (int i = 0; i < 2; i++) {
+		sss.tiles_pipelines[i].create_compute_pipeline(sss.tiles_shader.version_get_shader(sss.tiles_shader_version, i));
+	}
 }
 
 void SSEffects::_sss_reset_tiles(const Size2i &p_tiles) {
@@ -3028,7 +3033,7 @@ void SSEffects::_sss_reset_tiles(const Size2i &p_tiles) {
 	RD::get_singleton()->buffer_update(sss.tiles_groups_buffer, 0, sizeof(no_groups), no_groups);
 }
 
-void SSEffects::sub_surface_scattering(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_diffuse, RID p_depth, RID p_radius, const Projection &p_camera, const Size2i &p_screen_size, uint32_t p_taa_frame, const Rect2i &p_region) {
+void SSEffects::sub_surface_scattering(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_diffuse, RID p_depth, RID p_radius, const Projection &p_camera, const Size2i &p_screen_size, uint32_t p_taa_frame, const Rect2i &p_region, RID p_specular) {
 	UniformSetCacheRD *uniform_set_cache = UniformSetCacheRD::get_singleton();
 	ERR_FAIL_NULL(uniform_set_cache);
 	MaterialStorage *material_storage = MaterialStorage::get_singleton();
@@ -3043,6 +3048,7 @@ void SSEffects::sub_surface_scattering(Ref<RenderSceneBuffersRD> p_render_buffer
 	float unit_size = p.normal.x;
 
 	const bool use_tiles = GLOBAL_GET_CACHED(bool, "rendering/environment/subsurface_scattering/only_touched_tiles");
+	const bool add_specular = use_tiles && p_specular.is_valid();
 	const Rect2i region = p_region.has_area() ? p_region : Rect2i(Point2i(), p_screen_size);
 	const Size2i tiles((region.size.x + 7) / 8, (region.size.y + 7) / 8);
 	if (use_tiles) {
@@ -3059,9 +3065,15 @@ void SSEffects::sub_surface_scattering(Ref<RenderSceneBuffersRD> p_render_buffer
 			tiles_push_constant.screen_size[1] = p_screen_size.y;
 			tiles_push_constant.row_groups = SSS_TILE_ROW_GROUPS;
 			tiles_push_constant.first_tile = uint32_t(region.position.x / 8) | (uint32_t(region.position.y / 8) << 16);
-			RID tiles_shader = sss.tiles_shader.version_get_shader(sss.tiles_shader_version, 0);
-			RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, sss.tiles_pipeline.get_rid());
-			RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(tiles_shader, 0, RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, default_sampler, p_diffuse)), 0);
+			RID tiles_shader = sss.tiles_shader.version_get_shader(sss.tiles_shader_version, add_specular ? 1 : 0);
+			RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, sss.tiles_pipelines[add_specular ? 1 : 0].get_rid());
+			RD::Uniform u_tiles_diffuse(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, default_sampler, p_diffuse);
+			if (add_specular) {
+				RD::Uniform u_tiles_specular(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 1, default_sampler, p_specular);
+				RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(tiles_shader, 0, u_tiles_diffuse, u_tiles_specular), 0);
+			} else {
+				RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(tiles_shader, 0, u_tiles_diffuse), 0);
+			}
 			RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(tiles_shader, 1, RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, sss.tiles_buffer), RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, sss.tiles_groups_buffer)), 1);
 			RD::get_singleton()->compute_list_set_push_constant(compute_list, &tiles_push_constant, sizeof(SubSurfaceScatteringTilesPushConstant));
 			RD::get_singleton()->compute_list_dispatch_threads(compute_list, tiles.x, tiles.y, 1);
@@ -3085,12 +3097,14 @@ void SSEffects::sub_surface_scattering(Ref<RenderSceneBuffersRD> p_render_buffer
 		sss.push_constant.region_from[1] = region.position.y;
 		sss.push_constant.region_to[0] = region.get_end().x;
 		sss.push_constant.region_to[1] = region.get_end().y;
+		sss.push_constant.every_pixel_reach = float(GLOBAL_GET_CACHED(int, "rendering/environment/subsurface_scattering/read_every_pixel_up_to"));
+		sss.push_constant.add_specular = false;
 
 		const int mode = sss_quality - 1 + (use_tiles ? int(SUBSURFACE_SCATTERING_MODE_MAX) : 0);
 		RID shader = sss.shader.version_get_shader(sss.shader_version, mode);
 		RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, sss.pipelines[mode].get_rid());
 		if (use_tiles) {
-			RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 4, RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, sss.tiles_buffer)), 4);
+			RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 4, RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, sss.tiles_buffer), RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 1, default_sampler, add_specular ? p_specular : TextureStorage::get_singleton()->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_BLACK))), 4);
 		}
 
 		RD::Uniform u_diffuse_with_sampler(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, default_sampler, p_diffuse);
@@ -3125,6 +3139,7 @@ void SSEffects::sub_surface_scattering(Ref<RenderSceneBuffersRD> p_render_buffer
 		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 3, u_radius_with_sampler), 3);
 
 		sss.push_constant.vertical = true;
+		sss.push_constant.add_specular = add_specular;
 		RD::get_singleton()->compute_list_set_push_constant(compute_list, &sss.push_constant, sizeof(SubSurfaceScatteringPushConstant));
 
 		if (use_tiles) {

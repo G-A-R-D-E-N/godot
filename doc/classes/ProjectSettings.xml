@@ -2946,6 +2946,14 @@
 		<member name="rendering/anti_aliasing/quality/taa_spread_memory" type="float" setter="" getter="" default="0.0">
 			How slowly temporal anti-aliasing forgets the usual brightness spread around a pixel. With [code]0.9[/code], things thinner than a pixel, such as twigs and wires, stay in the picture when single frames miss them. Can leave short trails behind moving objects. Only used with [member rendering/anti_aliasing/quality/taa_use_exposure]. [code]0.0[/code] remembers nothing.
 		</member>
+		<member name="rendering/anti_aliasing/quality/taa_store_at_once" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], temporal antialiasing writes its result to the picture and to the history in one step instead of two copies. The result is the same. Only used while [member rendering/anti_aliasing/quality/taa_keep_one_history] is in effect. Can be changed at run-time.
+			[b]Note:[/b] Only supported in the Forward+ rendering method, with [member rendering/anti_aliasing/quality/use_taa] or [member Viewport.use_taa].
+		</member>
+		<member name="rendering/anti_aliasing/quality/taa_swap_motion" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], temporal antialiasing swaps the motion textures of this frame and the last one instead of copying one to the other. The result is the same. Has no effect while the velocity texture comes from outside, for example from an XR interface. Changing it at run-time drops the history once.
+			[b]Note:[/b] Only supported in the Forward+ rendering method, with [member rendering/anti_aliasing/quality/use_taa] or [member Viewport.use_taa].
+		</member>
 		<member name="rendering/anti_aliasing/quality/taa_use_exposure" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], temporal antialiasing weighs the new and the previous picture after multiplying both by the exposure that tonemapping uses. Without it, small bright dots in a dark scene with a strong exposure stay far above white after averaging and flicker. The history is stored without the exposure, so it stays valid while the exposure changes. Can be changed at run-time.
 			[b]Note:[/b] Only supported in the Forward+ rendering method, with [member rendering/anti_aliasing/quality/use_taa] or [member Viewport.use_taa].
@@ -3095,6 +3103,10 @@
 			Controls whether glow keeps the color of the light it comes from. With [b]After Night Vision[/b], glow is added to the picture after night vision, so a dim halo is not turned gray, and the luminance cap scales all color channels by the same amount instead of clipping each one. With [b]After Night Vision and Local Exposure[/b], a halo is also no longer brightened or darkened with the surface behind it.
 			[b]Note:[/b] Only supported in the Forward+ rendering method. Can be changed at run-time.
 		</member>
+		<member name="rendering/environment/glow/update_every_second_picture_above_fps" type="int" setter="" getter="" default="0">
+			If greater than [code]0[/code], glow is drawn only in every second frame while the frame rate is above this value, and is at most one frame old. It is always drawn after a camera cut, after the scene buffers are created, and in frames where a setting of glow has changed. Frames in which it is not drawn are those in which [member rendering/environment/local_exposure/update_every_second_picture_above_fps] measures the brightness. If [code]0[/code], it is drawn in every frame.
+			[b]Note:[/b] Only supported in the Forward+ rendering method. Can be changed at run-time.
+		</member>
 		<member name="rendering/environment/glow/upscale_mode" type="int" setter="" getter="" default="1" keywords="bicubic">
 			Sets how the glow effect is upscaled before being copied onto the screen. Linear is faster, but looks blocky. Bicubic is slower but looks smooth.
 			[b]Note:[/b] [member rendering/environment/glow/upscale_mode] is only effective when using the Forward+ or Mobile rendering methods, as Compatibility uses a different glow implementation.
@@ -3144,6 +3156,12 @@
 		</member>
 		<member name="rendering/environment/local_exposure/temporal_seconds" type="float" setter="" getter="" default="0.0">
 			Time constant, in seconds, of an exponential filter that smooths the regional base over time. [code]0[/code] disables it and uses each frame's own base. The filter restarts after a history reset and after any frame in which local exposure did not run.
+		</member>
+		<member name="rendering/environment/local_exposure/two_channel_grid" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the grid of local exposure is stored with two channels per cell instead of four. The two channels that are left out are never read, so the picture does not change, and the grid takes half the memory and is faster to blur. Has no effect if the graphics card cannot write to such a texture.
+		</member>
+		<member name="rendering/environment/local_exposure/update_every_second_picture_above_fps" type="int" setter="" getter="" default="0">
+			If greater than [code]0[/code], the regional brightness used by local exposure is measured only in every second frame while the frame rate is above this value, and is at most one frame old. It is always measured after a camera cut, after the scene buffers are created, and in frames where a setting of its filter has changed. Frames in which it is not measured are those in which [member rendering/environment/glow/update_every_second_picture_above_fps] updates the glow. If [code]0[/code], it is measured in every frame.
 		</member>
 		<member name="rendering/environment/local_exposure/wide_blend" type="float" setter="" getter="" default="0.0">
 			For the [code]Bilateral Grid[/code] method: how much of the per-region mean over all luminances is mixed into the edge-following base. [code]0[/code] uses the edge-following base alone.
@@ -3237,6 +3255,9 @@
 		<member name="rendering/environment/subsurface_scattering/largest_radius" type="float" setter="" getter="" default="0.0">
 			The largest [code]SSS_RADIUS[/code] that any material of the project writes, in meters. If greater than [code]0.0[/code], the subsurface scattering pass is skipped while every material that writes [code]SSS_RADIUS[/code] is so far away that this radius covers less than half a pixel, where the pass has no effect. If [code]0.0[/code], the pass runs whenever such a material is in view. A material that writes [code]SSS_RADIUS[/code] must write an [code]SSS_STRENGTH[/code] of [code]0.0[/code] wherever its radius is [code]0.0[/code], otherwise these pixels lose their blur at a distance.
 		</member>
+		<member name="rendering/environment/subsurface_scattering/add_specular_in_tiles" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the separate specular light of materials with subsurface scattering is added by the last scattering step, only in the 8×8 pixel tiles that show such a material, instead of by a pass over the whole screen. Needs [member rendering/environment/subsurface_scattering/only_touched_tiles] and [member rendering/environment/subsurface_scattering/draw_skin_apart], no MSAA and one view. Only available in the Forward+ renderer.
+		</member>
 		<member name="rendering/environment/subsurface_scattering/draw_skin_apart" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], only the surfaces with subsurface scattering are drawn into separate diffuse and specular targets, in a render pass of their own after all other opaque surfaces. A surface with a higher render priority that touches such a surface is drawn with it. If [member rendering/limits/forward_renderer/add_objects_when_pipelines_ready] is [code]true[/code] as well, the pipelines for these targets are only made for the surfaces that need them, instead of for every surface in the scene. If [code]false[/code], one visible surface with subsurface scattering makes the whole opaque pass write both targets, which takes longer on the GPU. Not used together with temporal upscaling, screen-space reflections, screen-space indirect lighting, compositor effects that need the specular target or clusters drawn with the Normal Shader mode of [code]rendering/occlusion/cluster_draw_mode[/code]. Only available in the Forward+ renderer.
 		</member>
@@ -3245,6 +3266,9 @@
 		</member>
 		<member name="rendering/environment/subsurface_scattering/only_touched_tiles" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], subsurface scattering only works on the 8×8 pixel tiles that show a material with subsurface scattering, instead of copying the whole screen twice. The picture is the same. Only available in the Forward+ renderer.
+		</member>
+		<member name="rendering/environment/subsurface_scattering/read_every_pixel_up_to" type="int" setter="" getter="" default="0">
+			The farthest that light may scatter on the screen, in pixels, for materials that write [code]SSS_RADIUS[/code] to be blurred by reading every pixel once instead of reading a random set of points. The result is the average of the random way without its noise, and needs fewer texture reads while the distance is short. Farther scattering uses the random way. A good value is [code]24[/code] for the low quality, [code]32[/code] for medium and [code]48[/code] for high. If [code]0[/code], the random way is always used. Only available in the Forward+ renderer.
 		</member>
 		<member name="rendering/environment/subsurface_scattering/subsurface_scattering_depth_scale" type="float" setter="" getter="" default="0.01">
 			Scales the depth over which the subsurface scattering effect is applied. A high value may allow light to scatter into a part of the mesh or another mesh that is close in screen space but far in depth. See also [member rendering/environment/subsurface_scattering/subsurface_scattering_scale].
@@ -3803,6 +3827,9 @@
 			If [code]true[/code], the kept directional shadow has no second map of the full size. The map in use holds it, and only the parts that moving objects cover are kept aside until the objects are gone. This saves video memory: with a directional shadow size of 8192 and 16 bits, 32 MB for up to 64 parts take the place of 128 MB. The space for the parts grows when it is too small. If other lights or viewports draw into the same shadow map, the second map is made after all.
 			Use it together with [member rendering/lights_and_shadows/directional_shadow/copy_changed_tiles]. Without that setting every moving object covers a whole split.
 		</member>
+		<member name="rendering/lights_and_shadows/directional_shadow/kept_detail_texels" type="float" setter="" getter="" default="0.0">
+			If greater than [code]0.0[/code], the detail level of meshes in the kept part of directional shadows follows from the size of a shadow map texel in that split: no detail that is wider than this many texels is left out. If [code]0.0[/code], it follows from the distance to the camera at the time the shadow was drawn, so a shadow that was drawn from far away stays coarse when the camera comes closer. Needs [member rendering/lights_and_shadows/directional_shadow/static_cache_enabled]. See also [member rendering/occlusion/visbuf_shadow_error_texels].
+		</member>
 		<member name="rendering/lights_and_shadows/directional_shadow/least_view_angle" type="float" setter="" getter="" default="0.0">
 			The smallest vertical view angle, in degrees, that is used to size the directional shadow splits. A value above the angle of the camera keeps the splits, and the detail of their shadows, the same while the camera zooms in. [code]0.0[/code] always uses the angle of the camera.
 		</member>
@@ -3926,6 +3953,12 @@
 		<member name="rendering/limits/forward_renderer/add_objects_when_pipelines_ready" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], a new mesh, multimesh or particle instance is added to the scene once all of its pipelines have been compiled in the background. Instances whose pipelines are already available are added in the same frame. A specialized shader variant that is drawn for the first time is compiled in the background as well, and the ubershader is used until it is ready. If [code]false[/code], the renderer waits for a missing pipeline or shader variant the first time it is drawn.
 		</member>
+		<member name="rendering/limits/forward_renderer/blended_edges_shaders" type="String" setter="" getter="" default="&quot;&quot;">
+			The file names, without path and extension and separated by commas, of the shaders that draw blended edges around a solid mesh, such as dirt or grass around its foot. Only surfaces with these shaders are left out by [member rendering/limits/forward_renderer/blended_edges_smallest_px].
+		</member>
+		<member name="rendering/limits/forward_renderer/blended_edges_smallest_px" type="float" setter="" getter="" default="0.0">
+			If greater than [code]0.0[/code], blended edges (see [member rendering/limits/forward_renderer/blended_edges_shaders]) are not drawn once their mesh is smaller than this size on screen, in pixels, and fade out between one and a half times that size and the size. For a multimesh, the largest copy at the nearest point of the bounds counts. Only affects meshes that also have surfaces drawn with virtual geometry, so that their solid part stays.
+		</member>
 		<member name="rendering/limits/forward_renderer/encode_draws_without_materials" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], [member rendering/limits/forward_renderer/encode_lists_on_worker] also records draws that have no material uniform set.
 			[b]Note:[/b] Only used by the Forward+ renderer.
@@ -3949,6 +3982,9 @@
 		<member name="rendering/limits/forward_renderer/keep_one_copy_of_instance_buffers" type="bool" setter="" getter="" default="false">
 			If [code]true[/code] and [member rendering/limits/forward_renderer/fit_instance_buffers] is [code]true[/code], a render list keeps one copy in video memory and its buffer is used again once the GPU is done with it. If [code]false[/code], every buffer keeps one copy per frame in flight, also when its list is only drawn once in a while. The picture is the same in both cases.
 			[b]Note:[/b] This property is only read when the project starts. Only used by the Forward+ renderer on Vulkan.
+		</member>
+		<member name="rendering/limits/forward_renderer/leave_out_unready_sky" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the pipelines of a sky are compiled on other threads and the picture is drawn without the sky until they are ready, instead of stopping for them. This happens only until the first sky was drawn and while [method RenderingServer.set_new_instances_budget] is set to more than [code]0[/code], that is while a loading screen covers the view. Until the sky can be drawn, [method RenderingServer.count_instances_waiting_for_pipelines] returns at least [code]1[/code].
 		</member>
 		<member name="rendering/limits/forward_renderer/leave_out_unready_surfaces" type="int" setter="" getter="" default="0">
 			Whether surfaces whose pipeline is still being compiled are left out of the picture instead of stopping it. Their pipelines are compiled first. Shadows and reflection probes always wait, because they are kept for later pictures.
@@ -4445,6 +4481,10 @@
 			The size of a block allocated in the staging buffers. Staging buffers are the intermediate resources the engine uses to upload or download data to the GPU. This setting determines the max amount of data that can be transferred in a copy operation. Increasing this will result in faster data transfers at the cost of extra memory.
 			[b]Note:[/b] This property is only read when the project starts. There is currently no way to change this value at run-time.
 		</member>
+		<member name="rendering/rendering_device/staging_buffer/card_memory_mb" type="int" setter="" getter="" default="0">
+			The part of the upload staging buffers that is placed in GPU memory the CPU can write to, in MiB. The GPU then reads the many small updates of each frame from its own memory instead of over the PCI Express bus. Blocks beyond this size stay in system memory and are only used when no other block is free. Has no effect if the GPU has no such memory (Resizable BAR). With [code]0[/code], all staging buffers are in system memory.
+			[b]Note:[/b] This property is only read when the project starts. There is currently no way to change this value at run-time.
+		</member>
 		<member name="rendering/rendering_device/staging_buffer/clear_zeros_from_kb" type="int" setter="" getter="" default="0">
 			Vertex, index and storage buffers of at least this size whose initial data is all zero are cleared by the GPU instead of receiving the zeros as an upload, and they are placed in regular GPU memory. [code]0[/code] always uploads. Has no effect on drivers that cannot clear buffers on a copy queue (Direct3D 12). Requires a restart.
 		</member>
@@ -4651,6 +4691,10 @@
 		</member>
 		<member name="rendering/textures/streaming/enabled" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], enables texture streaming. This system dynamically loads and unloads texture mipmaps based on visibility, reducing VRAM usage. Useful for projects with many large textures.
+		</member>
+		<member name="rendering/textures/streaming/free_before_sharpening" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], a texture becomes sharper only once other textures were reduced so far that the memory in use stays below [member rendering/textures/streaming/memory_budget_mb] plus 5 percent. The largest ones are reduced first. When many new textures come into view at once, the memory in use then no longer rises far above the budget for some seconds, and some textures become sharp a little later. If nothing is left to reduce, textures become sharper as if this was [code]false[/code].
+			[b]Note:[/b] This has no effect if [member rendering/textures/streaming/memory_budget_enabled] is [code]false[/code].
 		</member>
 		<member name="rendering/textures/streaming/free_largest_first" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], textures that are to be reduced are reduced in the order of the memory that this frees, the largest first. The memory in use then falls below [member rendering/textures/streaming/memory_budget_mb] with fewer operations, and more of the operations that [member rendering/textures/streaming/max_ops_per_second] allows are left for textures that are to become sharper. If [code]false[/code], the ones that lose the most mipmap levels are reduced first, even if they are small.

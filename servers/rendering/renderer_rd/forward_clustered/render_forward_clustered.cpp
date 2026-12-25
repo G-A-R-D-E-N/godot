@@ -1084,6 +1084,11 @@ bool RenderForwardClustered::_is_left_out(const GeometryInstanceSurfaceDataCache
 	return false;
 }
 
+static uint8_t get_blended_edge_fade(float p_width_px, float p_smallest_px) {
+	constexpr float FADE_PART = 0.5f;
+	return uint8_t(CLAMP((p_width_px / p_smallest_px - 1.0f) / FADE_PART, 0.0f, 1.0f) * 255.0f);
+}
+
 void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, const RenderDataRD *p_render_data, PassMode p_pass_mode, bool p_using_sdfgi, bool p_using_opaque_gi, bool p_using_motion_pass, bool p_append, ShadowFade p_shadow_fade) {
 	RendererRD::MeshStorage *mesh_storage = RendererRD::MeshStorage::get_singleton();
 	uint64_t frame = RSG::rasterizer->get_frame_number();
@@ -1192,6 +1197,8 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 			}
 		}
 	};
+	const float smallest_edges_px = visbuf_live && !cam_orthogonal ? GLOBAL_GET_CACHED(float, "rendering/limits/forward_renderer/blended_edges_smallest_px") : 0.0f;
+	const float px_per_meter = smallest_edges_px > 0.0f ? float(p_render_data->render_buffers->get_internal_size().height) * 0.5f * Math::abs(scene_data->cam_projection.columns[1][1]) : 0.0f;
 	FillPart whole;
 	const auto add_surface = [&](FillPart *p_part, RenderListType p_list, GeometryInstanceSurfaceDataCache *p_surface) {
 		(p_part ? p_part->surfaces[p_list] : render_list[p_list].elements).push_back(p_surface);
@@ -1361,6 +1368,19 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 				}
 			}
 
+			if (p_pass_mode == PASS_MODE_COLOR && surf->edge_size > 0.0f) {
+				surf->edge_fade = 255;
+				if (px_per_meter > 0.0f && inst->visbuf_placements.count > 0) {
+					const float scale = (inst->base_flags & INSTANCE_DATA_FLAG_MULTIMESH) ? inst->visbuf_placements.largest_scale : inst->lod_model_scale;
+					const float distance = MAX(float(inst->transformed_aabb.distance_to(scene_data->main_cam_transform.origin)), 0.01f);
+					surf->edge_fade = get_blended_edge_fade(surf->edge_size * scale * px_per_meter / distance, smallest_edges_px);
+				}
+				if (surf->edge_fade == 0) {
+					surf = surf->next;
+					continue;
+				}
+			}
+
 			if (unlikely(notes_normal_draws)) {
 				_note_normal_draw(inst, surf, vb_inst_ok, (surf->flags & (VB_SKIP | (needs_motion ? own_motion_flags : 0u))) == 0);
 			}
@@ -1376,7 +1396,7 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 			// LOD
 			if (need_lod && mesh_storage->mesh_surface_has_lod(surf->surface)) {
 				if (lod_distance < 0.0f) {
-					lod_distance = p_render_data->scene_data->cam_orthogonal ? 1.0f : inst->transformed_aabb.distance_to(p_render_data->scene_data->main_cam_transform.origin);
+					lod_distance = p_render_data->scene_data->cam_orthogonal || p_render_data->scene_data->lod_ignores_distance ? 1.0f : inst->transformed_aabb.distance_to(p_render_data->scene_data->main_cam_transform.origin);
 				}
 				uint32_t indices = 0;
 				surf->sort.lod_index = mesh_storage->mesh_surface_get_lod(surf->surface, inst->lod_model_scale * inst->lod_bias, lod_distance * p_render_data->scene_data->lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, indices);
@@ -2788,32 +2808,34 @@ Rect2i RenderForwardClustered::_get_skin_region(const RenderDataRD *p_render_dat
 	return pixels.get_area() * 4 > size.x * size.y * 3 ? Rect2i() : pixels;
 }
 
-void RenderForwardClustered::_process_sss(Ref<RenderSceneBuffersRD> p_render_buffers, const Projection &p_camera, uint32_t p_taa_frame, bool p_sss_radius_written, const Rect2i &p_region) {
-	ERR_FAIL_COND(p_render_buffers.is_null());
+bool RenderForwardClustered::_process_sss(Ref<RenderSceneBuffersRD> p_render_buffers, const Projection &p_camera, uint32_t p_taa_frame, bool p_sss_radius_written, const Rect2i &p_region, bool p_skin_drawn_apart) {
+	ERR_FAIL_COND_V(p_render_buffers.is_null(), false);
 
 	Size2i internal_size = p_render_buffers->get_internal_size();
 	bool can_use_effects = internal_size.x >= 8 && internal_size.y >= 8;
 
 	if (!can_use_effects) {
 		//just copy
-		return;
+		return false;
 	}
 
 	p_render_buffers->allocate_blur_textures();
 
 	Ref<RenderBufferDataForwardClustered> rb_data = p_render_buffers->get_custom_data(RB_SCOPE_FORWARD_CLUSTERED);
-	ERR_FAIL_COND(rb_data.is_null());
+	ERR_FAIL_COND_V(rb_data.is_null(), false);
+	const bool add_specular = p_skin_drawn_apart && p_render_buffers->get_view_count() == 1 && p_render_buffers->get_msaa_3d() == RSE::VIEWPORT_MSAA_DISABLED && GLOBAL_GET_CACHED(bool, "rendering/environment/subsurface_scattering/only_touched_tiles") && GLOBAL_GET_CACHED(bool, "rendering/environment/subsurface_scattering/add_specular_in_tiles");
 	for (uint32_t v = 0; v < p_render_buffers->get_view_count(); v++) {
 		RID internal_texture = p_render_buffers->get_internal_texture(v);
 		RID depth_texture = p_render_buffers->get_depth_texture(v);
-		ss_effects->sub_surface_scattering(p_render_buffers, internal_texture, depth_texture, p_sss_radius_written ? rb_data->get_sss_radius(v) : RendererRD::TextureStorage::get_singleton()->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK), p_camera, internal_size, p_taa_frame, p_region);
+		ss_effects->sub_surface_scattering(p_render_buffers, internal_texture, depth_texture, p_sss_radius_written ? rb_data->get_sss_radius(v) : RendererRD::TextureStorage::get_singleton()->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK), p_camera, internal_size, p_taa_frame, p_region, add_specular ? rb_data->get_specular() : RID());
 	}
+	return add_specular;
 }
 
 void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Color &p_default_bg_color) {
 	static const uint64_t garden_rfc_stall_usec = []() -> uint64_t {
 		String env = OS::get_singleton() ? OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS") : String();
-		return env.is_empty() ? 0 : (env.to_float() > 0.0 ? MIN(5000, uint64_t(env.to_float() * 1000.0)) : 5000);
+		return env.to_float() > 0.0 ? MIN(5000, uint64_t(env.to_float() * 1000.0)) : 0;
 	}();
 	static const bool garden_rcpu_split = []() -> bool {
 		String env = OS::get_singleton() ? OS::get_singleton()->get_environment("OPENCW_RCPU_SPLIT") : String();
@@ -2840,6 +2862,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		// This will not be available when rendering reflection probes.
 		rb_data = rb->get_custom_data(RB_SCOPE_FORWARD_CLUSTERED);
 	}
+	taa->begin_frame(rb);
 	bool is_reflection_probe = p_render_data->reflection_probe.is_valid();
 	const int leave_out_when = GLOBAL_GET_CACHED(int, "rendering/limits/forward_renderer/leave_out_unready_surfaces");
 	const bool leave_out_unready = !is_reflection_probe && (leave_out_when == LEAVE_OUT_ALWAYS || (leave_out_when == LEAVE_OUT_BEHIND_LOADING_SCREEN && covered_by_loading_screen));
@@ -3742,14 +3765,15 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	}
 
 	if (using_separate_specular) {
+		bool specular_added = false;
 		if (using_sss) {
 			RENDER_TIMESTAMP("Sub-Surface Scattering");
 			RD::get_singleton()->draw_command_begin_label("Process Sub-Surface Scattering");
-			_process_sss(rb, p_render_data->scene_data->cam_projection, uint32_t(p_render_data->scene_data->taa_frame_count), (color_pass_flags & COLOR_PASS_FLAG_SSS_RADIUS) != 0, skin_region);
+			specular_added = _process_sss(rb, p_render_data->scene_data->cam_projection, uint32_t(p_render_data->scene_data->taa_frame_count), (color_pass_flags & COLOR_PASS_FLAG_SSS_RADIUS) != 0, skin_region, draws_skin_apart);
 			RD::get_singleton()->draw_command_end_label();
 		}
 
-		{
+		if (!specular_added) {
 			//just mix specular back
 			RENDER_TIMESTAMP("Merge Specular");
 			copy_effects->merge_specular(color_only_framebuffer, rb_data->get_specular(), !use_msaa ? RID() : rb->get_internal_texture(), RID(), p_render_data->scene_data->view_count, skin_region);
@@ -4546,6 +4570,7 @@ struct SunTileCount {
 static SunTileCount sun_tile_count;
 
 uint64_t RenderForwardClustered::_get_shadow_caster_tiles(const PagedArray<RenderGeometryInstance *> &p_casters, const Projection &p_camera, const Transform3D &p_to_light) const {
+	RendererRD::MeshStorage *mesh_storage = RendererRD::MeshStorage::get_singleton();
 	uint64_t tiles = 0;
 	for (uint64_t i = 0; i < p_casters.size() && tiles != DirectionalShadowLiveTiles::ALL; i++) {
 		const GeometryInstanceForwardClustered *inst = static_cast<const GeometryInstanceForwardClustered *>(p_casters[i]);
@@ -4569,7 +4594,11 @@ uint64_t RenderForwardClustered::_get_shadow_caster_tiles(const PagedArray<Rende
 				reach = DirectionalShadowLiveTiles::VERTEX_REACH;
 			}
 		}
-		const uint64_t own_tiles = DirectionalShadowLiveTiles::get_box_tiles(p_camera, p_to_light, inst->transformed_aabb.grow(reach), margin);
+		AABB box = inst->transformed_aabb;
+		if (inst->data->base_type == RSE::INSTANCE_MULTIMESH) {
+			box.merge_with(inst->transform.xform(mesh_storage->multimesh_get_aabb(inst->data->base)));
+		}
+		const uint64_t own_tiles = DirectionalShadowLiveTiles::get_box_tiles(p_camera, p_to_light, box.grow(reach), margin);
 		tiles |= own_tiles;
 		sun_tile_count.zones[sun_tile_count.zone].casters++;
 		sun_tile_count.zones[sun_tile_count.zone].moved_by_shader += margin > 0.25;
@@ -4599,8 +4628,8 @@ void RenderForwardClustered::_update_live_shadow_tiles(const RenderShadowData &p
 		kept.drawn_whole = p_adopted || p_shadow.static_cache_rebuild;
 		kept.drawn_parts = p_shadow.static_cache_append || p_shadow.static_cache_tiles.has_area();
 		if (p_shadow.instances.size() > 0) {
-			shadow.tiles = has_parts ? DirectionalShadowLiveTiles::get_enclosing_rect(MAX(_get_shadow_caster_tiles(p_shadow.instances, camera, to_light), uint64_t(1))) : Rect2i();
-			kept.covered = has_parts ? DirectionalShadowLiveTiles::get_rect_tiles(shadow.tiles) : DirectionalShadowLiveTiles::ALL;
+			kept.covered = has_parts ? MAX(_get_shadow_caster_tiles(p_shadow.instances, camera, to_light), uint64_t(1)) : DirectionalShadowLiveTiles::ALL;
+			shadow.tiles = has_parts ? DirectionalShadowLiveTiles::get_enclosing_rect(kept.covered) : Rect2i();
 		}
 		shadow.copy_from_tex = RID();
 		shadow.copy_to_tex = RID();
@@ -4693,6 +4722,12 @@ void RenderForwardClustered::_render_shadow_append(RID p_framebuffer, const Page
 		scene_data.screen_mesh_lod_threshold = 0.0;
 	} else {
 		scene_data.screen_mesh_lod_threshold = p_screen_mesh_lod_threshold;
+		const float kept_detail_texels = GLOBAL_GET_CACHED(float, "rendering/lights_and_shadows/directional_shadow/kept_detail_texels");
+		if (kept_detail_texels > 0.0f && p_screen_mesh_lod_threshold > 0.0f && p_shadow_fade == SHADOW_FADE_FULL && scene_state.shadow_cache_override.override_fb.is_valid()) {
+			scene_data.lod_ignores_distance = true;
+			scene_data.lod_distance_multiplier = Math::abs(p_projection.get_lod_multiplier());
+			scene_data.screen_mesh_lod_threshold = kept_detail_texels / float(MAX(viewport_size.width, 1));
+		}
 	}
 
 	PassMode pass_mode = p_use_dp ? PASS_MODE_SHADOW_DP : PASS_MODE_SHADOW;
@@ -4809,6 +4844,9 @@ void RenderForwardClustered::_render_shadow_end() {
 		if (shadow_pass.kept_tiles.cascade >= 0) {
 			light_storage->directional_shadow_keep_tiles(shadow_pass.kept_tiles, shadow_pass.viewport.has_area() ? shadow_pass.viewport : shadow_pass.rect);
 		}
+	}
+	if (light_storage->directional_shadow_get_tile_store().active) {
+		RENDER_TIMESTAMP("Copy Sun Shadow Tiles");
 	}
 	light_storage->directional_shadow_restore_tiles();
 
@@ -6230,6 +6268,9 @@ void RenderForwardClustered::_geometry_instance_add_surface_with_material(Geomet
 	sdcache->surface = mesh_storage->mesh_get_surface(p_mesh, p_surface);
 	sdcache->primitive = mesh_storage->mesh_surface_get_primitive(sdcache->surface);
 	sdcache->surface_index = p_surface;
+	if (p_material->shader_data->is_blended_edge && (flags & GeometryInstanceSurfaceDataCache::FLAG_PASS_ALPHA) && !(flags & (GeometryInstanceSurfaceDataCache::FLAG_PASS_DEPTH | GeometryInstanceSurfaceDataCache::FLAG_PASS_OPAQUE))) {
+		sdcache->edge_size = mesh_storage->mesh_get_aabb(p_mesh).get_longest_axis_size();
+	}
 
 	//shadow
 	sdcache->shader_shadow = material_shadow->shader_data;
@@ -6240,8 +6281,12 @@ void RenderForwardClustered::_geometry_instance_add_surface_with_material(Geomet
 
 	sdcache->owner = ginstance;
 
-	sdcache->next = ginstance->surface_caches;
-	ginstance->surface_caches = sdcache;
+	GeometryInstanceSurfaceDataCache **place = &ginstance->surface_caches;
+	while (sdcache->edge_size > 0.0f && *place != nullptr && (*place)->edge_size == 0.0f) {
+		place = &(*place)->next;
+	}
+	sdcache->next = *place;
+	*place = sdcache;
 
 	//sortkey
 
@@ -6317,7 +6362,6 @@ void RenderForwardClustered::_geometry_instance_add_surface(GeometryInstanceForw
 
 	ERR_FAIL_NULL(material);
 
-	GeometryInstanceSurfaceDataCache *const caches_before = ginstance->surface_caches;
 	_geometry_instance_add_surface_with_material_chain(ginstance, p_surface, material, m_src, p_mesh);
 
 	if (ginstance->data->material_overlay.is_valid()) {
@@ -6331,10 +6375,13 @@ void RenderForwardClustered::_geometry_instance_add_surface(GeometryInstanceForw
 			_geometry_instance_add_surface_with_material_chain(ginstance, p_surface, material, m_src, p_mesh);
 		}
 	}
-	if (ginstance->surface_caches != caches_before && ginstance->surface_caches->next != caches_before) {
-		for (GeometryInstanceSurfaceDataCache *cache = ginstance->surface_caches; cache != caches_before; cache = cache->next) {
-			cache->drawn_in_passes = true;
-		}
+	const void *const surface = RendererRD::MeshStorage::get_singleton()->mesh_get_surface(p_mesh, p_surface);
+	uint32_t passes = 0;
+	for (const GeometryInstanceSurfaceDataCache *cache = ginstance->surface_caches; cache; cache = cache->next) {
+		passes += cache->surface == surface;
+	}
+	for (GeometryInstanceSurfaceDataCache *cache = passes > 1 ? ginstance->surface_caches : nullptr; cache; cache = cache->next) {
+		cache->drawn_in_passes = cache->drawn_in_passes || cache->surface == surface;
 	}
 }
 

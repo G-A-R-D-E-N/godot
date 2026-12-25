@@ -460,7 +460,6 @@ TEST_CASE("[WorkerThreadPool] Shader jobs leave threads free for other tasks") {
 		OS::get_singleton()->delay_usec(100);
 	}
 	CHECK(test.started.get() == 2);
-	pool.move_task_to_front(jobs[22]);
 	test.release.set();
 	pool.wait_for_task_completion(short_task);
 	for (WorkerThreadPool::TaskID job : jobs) {
@@ -469,14 +468,39 @@ TEST_CASE("[WorkerThreadPool] Shader jobs leave threads free for other tasks") {
 	CHECK(test.finished.get() == 24);
 	CHECK(test.most_running.get() <= 2);
 	CHECK(test.running.get() == 0);
+	pool.finish();
+}
+
+TEST_CASE("[WorkerThreadPool] Needed shader jobs start before those that can wait") {
+	WorkerThreadPool pool(false);
+	WorkerThreadPool::set_threads_free_of_shader_jobs(3);
+	pool.init(4, 0.3);
+	WorkerThreadPool::set_threads_free_of_shader_jobs(0);
+
+	ShaderJobTest test;
+	LocalVector<WorkerThreadPool::TaskID> jobs;
+	for (int i = 0; i < 24; i++) {
+		jobs.push_back(pool.add_shader_task(&test, &ShaderJobTest::job, i, i % 2 == 1, i + 1, "shader job"));
+	}
+	for (int i = 0; i < 50000 && test.started.get() < 1; i++) {
+		OS::get_singleton()->delay_usec(100);
+	}
+	CHECK(test.started.get() == 1);
+	pool.move_task_to_front(jobs[22]);
+	test.release.set();
+	for (WorkerThreadPool::TaskID job : jobs) {
+		CHECK(pool.wait_for_task_completion(job) == OK);
+	}
+	CHECK(test.finished.get() == 24);
+	CHECK(test.most_running.get() == 1);
 	int later_before_last_needed = 0;
 	for (int i = 0, later = 0; i < 24; i++) {
 		const bool needed = test.job_by_start[i] % 2 == 1;
 		later += needed ? 0 : 1;
 		later_before_last_needed = needed ? later : later_before_last_needed;
 	}
-	CHECK_MESSAGE(test.job_by_start[2] == 22, "A shader job that is suddenly needed must be the next one to start.");
-	CHECK_MESSAGE(later_before_last_needed <= 2, "Needed shader jobs must start before those that can wait.");
+	CHECK_MESSAGE(test.job_by_start[1] == 22, "A shader job that is suddenly needed must be the next one to start.");
+	CHECK_MESSAGE(later_before_last_needed == 2, "Needed shader jobs must start before those that can wait.");
 	pool.finish();
 }
 

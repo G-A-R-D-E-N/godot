@@ -71,7 +71,11 @@ public:
 		int history_index = 0;
 		bool history_valid = false;
 		uint64_t last_frame = 0;
+		RID result;
+		uint32_t settings_hash = 0;
+		double waiting_time = 0.0;
 
+		bool start_update(bool p_can_skip, uint32_t p_settings_hash, uint64_t p_frame, double &r_time);
 		virtual void configure(RenderSceneBuffersRD *p_render_buffers) override;
 		virtual void free_data() override;
 	};
@@ -97,6 +101,7 @@ private:
 	LocalExposureShaderRD shader;
 	RID shader_version;
 	PipelineDeferredRD pipelines[MODE_MAX];
+	inline static bool two_channel_grid = false;
 
 public:
 	LocalExposure();

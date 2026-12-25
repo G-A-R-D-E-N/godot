@@ -87,7 +87,7 @@ inline bool has_round_directional_zones(bool p_supported, bool p_orthogonal, uin
 }
 
 inline void note_kept_shadow_casters(uint64_t p_casters, uint32_t p_whole_zones) {
-	static const bool enabled = OS::get_singleton() && !OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS").is_empty();
+	static const bool enabled = OS::get_singleton() && OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS").to_float() > 0.0;
 	if (likely(!enabled)) {
 		return;
 	}
@@ -521,6 +521,8 @@ struct DirectionalShadowTileStore {
 	static constexpr uint32_t LEAST_SLOTS = TILES;
 	static constexpr int SLOTS_PER_ROW = SIDE * 2;
 	static constexpr uint32_t FRAMES_UNTIL_USE = 300;
+	static constexpr uint32_t FRAMES_UNTIL_SMALLER = 1200;
+	static constexpr uint32_t LEAST_SLOTS_LEFT = 128;
 
 	struct Copies {
 		LocalVector<Rect2i> from;
@@ -539,6 +541,7 @@ struct DirectionalShadowTileStore {
 	bool active = false;
 	bool has_no_memory = false;
 	uint32_t steady_frames = 0;
+	uint32_t roomy_frames = 0;
 	RID depth;
 	Size2i slot_size;
 	uint32_t slot_count = 0;
@@ -600,6 +603,31 @@ struct DirectionalShadowTileStore {
 		return count;
 	}
 
+	uint32_t get_smaller_slot_count() {
+		const uint32_t smaller = MAX(slot_count / 2, LEAST_SLOTS_LEFT);
+		roomy_frames = smaller < slot_count && get_used_slots() <= smaller - smaller / 8 ? roomy_frames + 1 : 0;
+		if (roomy_frames <= FRAMES_UNTIL_SMALLER) {
+			return slot_count;
+		}
+		roomy_frames = 0;
+		return smaller;
+	}
+
+	void move_together(uint32_t p_slots, Copies &r_moves) {
+		uint16_t next = 0;
+		for (int i = 0; i < CASCADES; i++) {
+			for (int j = 0; j < TILES; j++) {
+				if ((held[i] & (uint64_t(1) << j)) != 0) {
+					r_moves.add(Rect2i(get_slot_position(slots[i][j]), slot_size), get_slot_position(next));
+					slots[i][j] = next++;
+				}
+			}
+		}
+		free_slots.clear();
+		slot_count = next;
+		add_slots(p_slots);
+	}
+
 	void add_slots(uint32_t p_slots) {
 		for (uint32_t i = p_slots; i > slot_count; i--) {
 			free_slots.push_back(uint16_t(i - 1));
@@ -634,6 +662,7 @@ struct DirectionalShadowTileStore {
 		restore.clear();
 		save.clear();
 		slot_count = 0;
+		roomy_frames = 0;
 	}
 };
 
@@ -1438,7 +1467,7 @@ struct DirectionalShadowLightCacheSession {
 	}
 
 	static bool log_whole_redraws() {
-		static const bool enabled = OS::get_singleton() && !OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS").is_empty();
+		static const bool enabled = OS::get_singleton() && OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS").to_float() > 0.0;
 		return enabled;
 	}
 

@@ -44,6 +44,11 @@ LocalExposure::LocalExposure() {
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/environment/local_exposure/edge_range", PROPERTY_HINT_RANGE, "0.1,6,0.01"), 1.0);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/environment/local_exposure/temporal_seconds", PROPERTY_HINT_RANGE, "0,2,0.01"), 0.0);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/environment/local_exposure/pivot_source", PROPERTY_HINT_ENUM, "Fixed,Frame Median"), 0);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/environment/local_exposure/update_every_second_picture_above_fps", PROPERTY_HINT_RANGE, "0,1000,1,or_greater,suffix:FPS"), 0);
+	const BitField<RD::TextureUsageBits> grid_usage = RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_SAMPLING_BIT;
+	two_channel_grid = bool(GLOBAL_DEF_RST("rendering/environment/local_exposure/two_channel_grid", false)) &&
+			RD::get_singleton()->texture_is_format_supported_for_usage(RD::DATA_FORMAT_R16G16_SFLOAT, grid_usage) &&
+			RD::get_singleton()->texture_is_format_supported_for_usage(RD::DATA_FORMAT_R32G32_SFLOAT, grid_usage);
 
 	Vector<String> modes;
 	modes.push_back("\n#define MODE_DOWNSAMPLE\n");
@@ -53,7 +58,7 @@ LocalExposure::LocalExposure() {
 	modes.push_back("\n#define MODE_TEMPORAL\n");
 	modes.push_back("\n#define MODE_MEDIAN\n");
 
-	shader.initialize(modes);
+	shader.initialize(modes, two_channel_grid ? "\n#define TWO_CHANNEL_GRID\n" : "");
 	shader_version = shader.version_create();
 
 	for (int i = 0; i < MODE_MAX; i++) {
@@ -96,8 +101,11 @@ void LocalExposure::Buffers::configure(RenderSceneBuffersRD *p_render_buffers) {
 
 	tf.texture_type = RD::TEXTURE_TYPE_3D;
 	tf.depth = GRID_DEPTH;
+	if (two_channel_grid) {
+		tf.format = RD::DATA_FORMAT_R16G16_SFLOAT;
+	}
 	RD::TextureFormat history_format = tf;
-	history_format.format = RD::DATA_FORMAT_R32G32B32A32_SFLOAT;
+	history_format.format = two_channel_grid ? RD::DATA_FORMAT_R32G32_SFLOAT : RD::DATA_FORMAT_R32G32B32A32_SFLOAT;
 	for (int i = 0; i < 2; i++) {
 		grid[i] = RD::get_singleton()->texture_create(tf, RD::TextureView());
 		RD::get_singleton()->set_resource_name(grid[i], "Local exposure grid");
@@ -132,6 +140,23 @@ void LocalExposure::Buffers::free_data() {
 		}
 	}
 	history_valid = false;
+	result = RID();
+}
+
+bool LocalExposure::Buffers::start_update(bool p_can_skip, uint32_t p_settings_hash, uint64_t p_frame, double &r_time) {
+	const bool follows_last_picture = result.is_valid() && p_frame == last_frame + 1;
+	const bool same_settings = settings_hash == p_settings_hash;
+	settings_hash = p_settings_hash;
+	if (p_can_skip && follows_last_picture && same_settings) {
+		last_frame = p_frame;
+		waiting_time = r_time;
+		return false;
+	}
+	if (follows_last_picture) {
+		r_time += waiting_time;
+	}
+	waiting_time = 0.0;
+	return true;
 }
 
 Ref<LocalExposure::Buffers> LocalExposure::get_buffers(Ref<RenderSceneBuffersRD> p_render_buffers) {
@@ -277,5 +302,6 @@ RID LocalExposure::process(RID p_source_texture, const Size2i p_source_size, Ref
 
 	rd->compute_list_end();
 
+	p_buffers->result = result;
 	return result;
 }

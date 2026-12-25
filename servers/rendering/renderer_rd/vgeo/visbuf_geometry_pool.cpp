@@ -310,7 +310,7 @@ bool VisbufGeometryPool::ensure_gpu_buffer(RID &r_buf, uint32_t &r_cap, uint32_t
 		}
 		rd->free_rid(r_buf);
 	}
-	static const bool prints_growth = !OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS").is_empty();
+	static const bool prints_growth = OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS").to_float() > 0.0;
 	if (prints_growth) {
 		print_line(vformat("[GARDEN_POOL_GROW] elem=%d old_cap=%d new_cap=%d new_mb=%.1f ms=%.2f", p_elem_size, r_cap, new_cap, double(new_cap * p_elem_size) / 1048576.0, double(OS::get_singleton()->get_ticks_usec() - start_usec) * 0.001));
 	}

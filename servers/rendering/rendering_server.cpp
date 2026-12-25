@@ -4001,6 +4001,8 @@ void RenderingServer::init() {
 	GLOBAL_DEF("rendering/anti_aliasing/quality/taa_keep_one_history", false);
 	GLOBAL_DEF("rendering/anti_aliasing/quality/taa_even_motion", false);
 	GLOBAL_DEF("rendering/anti_aliasing/quality/taa_nearest_motion", false);
+	GLOBAL_DEF("rendering/anti_aliasing/quality/taa_store_at_once", false);
+	GLOBAL_DEF("rendering/anti_aliasing/quality/taa_swap_motion", false);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/anti_aliasing/quality/taa_spread_memory", PROPERTY_HINT_RANGE, "0,0.98,0.01"), 0.0);
 	GLOBAL_DEF("rendering/anti_aliasing/quality/taa_use_exposure", false);
 	GLOBAL_DEF("rendering/anti_aliasing/quality/history_reset_serial", 0);
@@ -4038,6 +4040,8 @@ void RenderingServer::init() {
 	GLOBAL_DEF("rendering/occlusion_culling/prepare_on_workers", false);
 	GLOBAL_DEF("rendering/occlusion_culling/unified_hiz_for_indirect_draws", true);
 	GLOBAL_DEF("rendering/limits/forward_renderer/merge_draws_across_depth", false);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/limits/forward_renderer/blended_edges_smallest_px", PROPERTY_HINT_RANGE, "0,256,0.5,or_greater,suffix:px"), 0.0);
+	GLOBAL_DEF_RST("rendering/limits/forward_renderer/blended_edges_shaders", "");
 	GLOBAL_DEF("rendering/limits/forward_renderer/instance_data_on_worker", false);
 	GLOBAL_DEF("rendering/limits/forward_renderer/fill_lists_on_workers", false);
 	GLOBAL_DEF_RST("rendering/limits/forward_renderer/fit_instance_buffers", false);
@@ -4052,6 +4056,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF("rendering/textures/portable_compressed/pack_raw_data", false);
 	GLOBAL_DEF("rendering/limits/forward_renderer/add_objects_when_pipelines_ready", false);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/limits/forward_renderer/leave_out_unready_surfaces", PROPERTY_HINT_ENUM, "Never,Behind Loading Screen,Always"), 0);
+	GLOBAL_DEF_RST("rendering/limits/forward_renderer/leave_out_unready_sky", false);
 	GLOBAL_DEF_RST("rendering/limits/forward_renderer/show_objects_before_motion_pipelines", false);
 	GLOBAL_DEF_RST("rendering/limits/forward_renderer/needed_pipelines_first", false);
 	GLOBAL_DEF_RST("rendering/limits/meshes/share_equal_buffers", true);
@@ -4077,6 +4082,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/lights_and_shadows/directional_shadow/redraw_changed_tiles", PROPERTY_HINT_RANGE, "0,64,1"), 0);
 	GLOBAL_DEF("rendering/lights_and_shadows/directional_shadow/copy_changed_tiles", false);
 	GLOBAL_DEF("rendering/lights_and_shadows/directional_shadow/keep_covered_tiles_only", false);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/lights_and_shadows/directional_shadow/kept_detail_texels", PROPERTY_HINT_RANGE, "0,4,0.05"), 0.0);
 	GLOBAL_DEF("rendering/lights_and_shadows/directional_shadow/redraw_limits_all_changes", false);
 	GLOBAL_DEF("rendering/lights_and_shadows/directional_shadow/hidden_casters_leave_once", false);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/lights_and_shadows/directional_shadow/settle_msec", PROPERTY_HINT_RANGE, "0,10000,1,suffix:ms"), 0);
@@ -4146,6 +4152,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/visibility/zoom_max_scale", PROPERTY_HINT_RANGE, "1,16,0.01,or_greater"), 3.0);
 
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/environment/glow/keep_light_color", PROPERTY_HINT_ENUM, "Disabled,After Night Vision,After Night Vision and Local Exposure"), 0);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/environment/glow/update_every_second_picture_above_fps", PROPERTY_HINT_RANGE, "0,1000,1,or_greater,suffix:FPS"), 0);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/environment/glow/upscale_mode", PROPERTY_HINT_ENUM, "Linear (Fast),Bicubic (Slow)"), 1);
 	GLOBAL_DEF("rendering/environment/glow/upscale_mode.mobile", 0);
 
@@ -4165,6 +4172,8 @@ void RenderingServer::init() {
 	GLOBAL_DEF("rendering/scaling_3d/skip_pass_at_same_size", false);
 	GLOBAL_DEF("rendering/environment/subsurface_scattering/only_skin_region", false);
 	GLOBAL_DEF("rendering/environment/subsurface_scattering/only_touched_tiles", false);
+	GLOBAL_DEF("rendering/environment/subsurface_scattering/add_specular_in_tiles", false);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/environment/subsurface_scattering/read_every_pixel_up_to", PROPERTY_HINT_RANGE, "0,64,1,suffix:px"), 0);
 	GLOBAL_DEF("rendering/environment/subsurface_scattering/draw_skin_apart", false);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/environment/subsurface_scattering/subsurface_scattering_scale", PROPERTY_HINT_RANGE, "0.001,1,0.001"), 0.05);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/environment/subsurface_scattering/subsurface_scattering_depth_scale", PROPERTY_HINT_RANGE, "0.001,1,0.001"), 0.01);

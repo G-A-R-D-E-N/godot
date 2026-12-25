@@ -385,6 +385,8 @@ public:
 	virtual void set_scene_pass(uint64_t p_pass) = 0;
 	virtual void begin_pipelines_ready_checks() {}
 	void set_covered_by_loading_screen(bool p_covered) { covered_by_loading_screen = p_covered; }
+	bool is_covered_by_loading_screen() const { return covered_by_loading_screen; }
+	void set_left_out(uint64_t p_frame) { left_out_frame.set(p_frame); }
 	bool leaves_out_surfaces(uint64_t p_frame) const { return left_out_frame.get() > 0 && p_frame <= left_out_frame.get() + 2; }
 	virtual void set_time(double p_time, double p_step) = 0;
 	virtual void set_debug_draw_mode(RSE::ViewportDebugDraw p_debug_draw) = 0;

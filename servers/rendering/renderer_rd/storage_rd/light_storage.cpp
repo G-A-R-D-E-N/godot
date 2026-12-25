@@ -3270,6 +3270,38 @@ void LightStorage::_free_directional_shadow_tiles() {
 	store.clear();
 }
 
+RID LightStorage::_create_directional_shadow_tiles(uint32_t p_slots) const {
+	const Size2i map_size = directional_shadow.tile_store.get_map_size(p_slots);
+	RD::TextureFormat tf;
+	tf.format = get_shadow_atlas_depth_format(directional_shadow.use_16_bits);
+	tf.width = map_size.x;
+	tf.height = map_size.y;
+	tf.usage_bits = get_shadow_atlas_depth_usage_bits();
+	return RD::get_singleton()->texture_create(tf, RD::TextureView());
+}
+
+void LightStorage::_shrink_directional_shadow_tiles() {
+	DirectionalShadowTileStore &store = directional_shadow.tile_store;
+	if (!store.restore.from.is_empty() || !store.save.from.is_empty()) {
+		return;
+	}
+	const uint32_t slots = store.get_smaller_slot_count();
+	if (slots >= store.slot_count) {
+		return;
+	}
+	const RID depth = _create_directional_shadow_tiles(slots);
+	if (depth.is_null()) {
+		return;
+	}
+	DirectionalShadowTileStore::Copies moves;
+	store.move_together(slots, moves);
+	if (!moves.from.is_empty()) {
+		RD::get_singleton()->texture_copy_parts(store.depth, depth, moves.from, &moves.to);
+	}
+	RD::get_singleton()->free_rid(store.depth);
+	store.depth = depth;
+}
+
 bool LightStorage::prepare_directional_shadow_static_atlas(bool p_all_cached) {
 	DirectionalShadowTileStore &store = directional_shadow.tile_store;
 	DirectionalShadowStaticAtlas &kept = directional_shadow.static_atlas;
@@ -3293,6 +3325,8 @@ bool LightStorage::prepare_directional_shadow_static_atlas(bool p_all_cached) {
 			kept.free_map(RD::get_singleton());
 		}
 		store.active = true;
+	} else if (store.active) {
+		_shrink_directional_shadow_tiles();
 	}
 	return p_all_cached && ensure_directional_shadow_static_atlas();
 }
@@ -3307,13 +3341,7 @@ void LightStorage::directional_shadow_keep_tiles(const KeptShadowTiles &p_tiles,
 	const uint32_t needed = store.begin(p_tiles, p_zone);
 	if (needed > store.slot_count) {
 		const uint32_t slots = DirectionalShadowTileStore::get_slot_count_for(needed);
-		const Size2i map_size = store.get_map_size(slots);
-		RD::TextureFormat tf;
-		tf.format = get_shadow_atlas_depth_format(directional_shadow.use_16_bits);
-		tf.width = map_size.x;
-		tf.height = map_size.y;
-		tf.usage_bits = get_shadow_atlas_depth_usage_bits();
-		const RID depth = RD::get_singleton()->texture_create(tf, RD::TextureView());
+		const RID depth = _create_directional_shadow_tiles(slots);
 		if (depth.is_null()) {
 			store.has_no_memory = true;
 			directional_shadow.static_atlas.invalidate();

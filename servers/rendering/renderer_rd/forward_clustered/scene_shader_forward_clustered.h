@@ -294,6 +294,7 @@ public:
 		int alpha_antialiasing_mode = ALPHA_ANTIALIASING_OFF;
 
 		bool uses_point_size = false;
+		bool is_blended_edge = false;
 		bool visbuf_eligible = false;
 		bool cluster_eligible = false;
 		bool reads_draw_index = false;

@@ -3200,7 +3200,7 @@ void RendererSceneCull::render_camera(const Ref<RenderSceneBuffers> &p_render_bu
 
 	static const uint64_t garden_vp_stall_usec = []() -> uint64_t {
 		String env = OS::get_singleton() ? OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS") : String();
-		return env.is_empty() ? 0 : (env.to_float() > 0.0 ? MIN(4000, uint64_t(env.to_float() * 1000.0)) : 4000);
+		return env.to_float() > 0.0 ? MIN(4000, uint64_t(env.to_float() * 1000.0)) : 0;
 	}();
 	const uint64_t gvp_t0 = unlikely(garden_vp_stall_usec > 0) ? OS::get_singleton()->get_ticks_usec() : 0;
 	RENDER_TIMESTAMP("Update Occlusion Buffer")
@@ -4094,7 +4094,7 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 
 	static const uint64_t garden_rs_stall_usec = []() -> uint64_t {
 		String env = OS::get_singleton() ? OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS") : String();
-		return env.is_empty() ? 0 : (env.to_float() > 0.0 ? MIN(4000, uint64_t(env.to_float() * 1000.0)) : 4000);
+		return env.to_float() > 0.0 ? MIN(4000, uint64_t(env.to_float() * 1000.0)) : 0;
 	}();
 	const bool grs_timing = garden_rs_stall_usec > 0 || RSG::frame_times.enabled;
 	const uint64_t grs_t0 = unlikely(grs_timing) ? OS::get_singleton()->get_ticks_usec() : 0;
@@ -5581,7 +5581,7 @@ bool RendererSceneCull::_add_ready_instances() const {
 void RendererSceneCull::update() {
 	static const uint64_t garden_upd_stall_usec = []() -> uint64_t {
 		String env = OS::get_singleton() ? OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS") : String();
-		return env.is_empty() ? 0 : 3000;
+		return env.to_float() > 0.0 ? 3000 : 0;
 	}();
 	const uint64_t gu_t0 = unlikely(garden_upd_stall_usec > 0) ? OS::get_singleton()->get_ticks_usec() : 0;
 

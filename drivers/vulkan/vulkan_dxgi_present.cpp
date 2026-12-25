@@ -388,7 +388,7 @@ bool VulkanDxgiPresent::present(uint32_t p_image) {
 	if (SUCCEEDED(result)) {
 		result = d.swap_chain->Present(d.sync_interval, d.present_flags);
 	}
-	static const bool prints = !OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS").is_empty();
+	static const bool prints = OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS").to_float() > 0.0;
 	if (unlikely(prints && picture % 5000 == 0)) {
 		_print_how_it_is_shown();
 	}
