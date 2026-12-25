@@ -43,6 +43,7 @@
 class JoltJobSystem final : public JPH::JobSystemWithBarrier {
 	class Job : public JPH::JobSystem::Job {
 		inline static std::atomic<Job *> completed_head = nullptr;
+		inline static SpinLock pop_lock;
 
 #ifdef DEBUG_ENABLED
 		const char *name = nullptr;

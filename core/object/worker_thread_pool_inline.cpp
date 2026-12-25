@@ -46,14 +46,15 @@ Error WorkerThreadPool::wait_for_task_completion_or_run_inline(TaskID p_task_id)
 }
 
 uint32_t WorkerThreadPool::run_finished_queued_tasks(void (*p_func)(void *), bool (*p_is_finished)(void *)) {
-	LocalVector<Task *> finished;
+	LocalVector<void *> finished;
 	MutexLock<BinaryMutex> lock(task_mutex);
 	for (SelfList<Task> *E = task_queue.first(); E;) {
 		SelfList<Task> *next = E->next();
 		Task *task = E->self();
 		if (task->native_func == p_func && task->group == nullptr && !task->low_priority && !task->awaited && p_is_finished(task->native_func_userdata)) {
 			task_queue.remove(E);
-			finished.push_back(task);
+			finished.push_back(task->native_func_userdata);
+			_complete_single_task_locked(task, 0);
 		}
 		E = next;
 	}
@@ -61,15 +62,12 @@ uint32_t WorkerThreadPool::run_finished_queued_tasks(void (*p_func)(void *), boo
 		return 0;
 	}
 
+	_wake_unregistered_threads_if_drained();
+
 	lock.temp_unlock();
-	for (Task *task : finished) {
-		p_func(task->native_func_userdata);
+	for (void *userdata : finished) {
+		p_func(userdata);
 	}
 	lock.temp_relock();
-
-	for (Task *task : finished) {
-		_complete_single_task_locked(task, 0);
-	}
-	_wake_unregistered_threads_if_drained();
 	return finished.size();
 }
