@@ -199,11 +199,12 @@ VisbufPass::~VisbufPass() {
 void VisbufPass::_init_compute_shaders() {
 	RD *rd = RD::get_singleton();
 
+	const bool counts_together = (rd->limit_get(RD::LIMIT_SUBGROUP_IN_SHADERS) & RD::SHADER_STAGE_COMPUTE_BIT) != 0u && (rd->limit_get(RD::LIMIT_SUBGROUP_OPERATIONS) & RD::SUBGROUP_BALLOT_BIT) != 0u;
 	Vector<String> classify_steps;
 	classify_steps.push_back("\n#define STEP_OBJECTS\n");
 	classify_steps.push_back("\n#define STEP_PIECES\n");
 	classify_steps.push_back("\n#define STEP_CLUSTERS\n");
-	classify_shader.initialize(classify_steps, get_geometry_defines() + (_use_hw_rop() ? "" : "\n#define USE_SW_QUEUE\n") + (packs_small_batches() ? "\n#define USE_PACKED_BATCHES\n" : "") + (mesh_lists_ready ? "\n#define USE_MESH_LISTS\n" : ""));
+	classify_shader.initialize(classify_steps, get_geometry_defines() + (_use_hw_rop() ? "" : "\n#define USE_SW_QUEUE\n") + (packs_small_batches() ? "\n#define USE_PACKED_BATCHES\n" : "") + (mesh_lists_ready ? "\n#define USE_MESH_LISTS\n" : "") + (counts_together ? "\n#define USE_SUBGROUPS\n" : ""));
 	classify_version = classify_shader.version_create();
 	for (int step = 0; step < STEP_MAX; step++) {
 		classify_pipelines[step] = rd->compute_pipeline_create(classify_shader.version_get_shader(classify_version, step));
@@ -1066,6 +1067,9 @@ void VisbufPass::classify_clusters(const SceneInputs &p_inputs, const FrameParam
 	}
 	if (GLOBAL_GET_CACHED(bool, "rendering/occlusion/visbuf_finer_hidden_test")) {
 		pc.flags |= 512u;
+	}
+	if (GLOBAL_GET_CACHED(bool, "rendering/occlusion/visbuf_count_together")) {
+		pc.flags |= 1024u;
 	}
 
 	if (p_inputs.uses_placement_tree) {
