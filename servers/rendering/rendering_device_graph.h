@@ -153,6 +153,12 @@ public:
 		RDD::BufferTextureCopyRegion region;
 	};
 
+	enum TimestampOrder {
+		TIMESTAMP_ORDER_STRICT,
+		TIMESTAMP_ORDER_FIRST,
+		TIMESTAMP_ORDER_AFTER_EARLIER,
+	};
+
 	enum ResourceUsage {
 		RESOURCE_USAGE_NONE,
 		RESOURCE_USAGE_COPY_FROM,
@@ -199,6 +205,7 @@ public:
 		ResourceUsage raytracing_list_usage = RESOURCE_USAGE_NONE;
 		ResourceUsage usage = RESOURCE_USAGE_NONE;
 		BitField<RDD::BarrierAccessBits> usage_access = {};
+		BitField<RDD::BarrierAccessBits> write_access = {};
 		BitField<RDD::PipelineStageBits> usage_stages = {};
 		RDD::BufferID buffer_driver_id;
 		RDD::TextureID texture_driver_id;
@@ -213,6 +220,7 @@ public:
 		Rect2i texture_slice_or_dirty_rect;
 		bool in_parent_dirty_list = false;
 		bool write_command_list_enabled = false;
+		bool write_is_only_transition = false;
 		bool is_discardable = false;
 
 		_FORCE_INLINE_ void reset_if_outdated(int64_t new_command_frame) {
@@ -357,6 +365,7 @@ private:
 	struct RecordedCommandListNode {
 		int32_t command_index = -1;
 		int32_t next_list_index = -1;
+		bool same_level = false;
 	};
 
 	struct RecordedSliceListNode {
@@ -364,6 +373,7 @@ private:
 		int32_t next_list_index = -1;
 		Rect2i subresources;
 		bool partial_coverage = false;
+		bool only_transition = false;
 	};
 
 	struct RecordedBottomLevelAccelerationStructureBuildCommand : RecordedCommand {
@@ -579,6 +589,7 @@ private:
 	struct RecordedCaptureTimestampCommand : RecordedCommand {
 		RDD::QueryPoolID pool;
 		uint32_t index = 0;
+		TimestampOrder order = TIMESTAMP_ORDER_STRICT;
 	};
 
 	struct DrawListBindIndexBufferInstruction : DrawListInstruction {
@@ -944,6 +955,7 @@ private:
 	bool driver_buffer_clears_with_copy_engine : 1;
 	bool driver_texture_clears_with_copy_engine : 1;
 	bool driver_buffers_require_transitions : 1;
+	bool readers_share_transitions = false;
 	bool driver_textures_require_layout_transitions : 1;
 	WorkaroundsState workarounds_state;
 	TightLocalVector<Frame> frames;
@@ -961,9 +973,9 @@ private:
 	bool _check_command_intersection(ResourceTracker *p_resource_tracker, int32_t p_previous_command_index, int32_t p_command_index) const;
 	bool _check_command_partial_coverage(ResourceTracker *p_resource_tracker, int32_t p_command_index) const;
 	int32_t _add_to_command_list(int32_t p_command_index, int32_t p_list_index);
-	void _add_adjacent_command(int32_t p_previous_command_index, int32_t p_command_index, RecordedCommand *r_command);
+	void _add_adjacent_command(int32_t p_previous_command_index, int32_t p_command_index, RecordedCommand *r_command, bool p_same_level = false);
 	int32_t _add_to_slice_read_list(int32_t p_command_index, Rect2i p_subresources, int32_t p_list_index);
-	int32_t _add_to_write_list(int32_t p_command_index, Rect2i p_subresources, int32_t p_list_index, bool p_partial_coverage);
+	int32_t _add_to_write_list(int32_t p_command_index, Rect2i p_subresources, int32_t p_list_index, bool p_partial_coverage, bool p_only_transition);
 	RecordedCommand *_allocate_command(uint32_t p_command_size, int32_t &r_command_index);
 	DrawListInstruction *_allocate_draw_list_instruction(uint32_t p_instruction_size);
 	template <typename T>
@@ -1094,7 +1106,7 @@ public:
 	void add_texture_get_data(RDD::TextureID p_src, ResourceTracker *p_src_tracker, RDD::BufferID p_dst, VectorView<RDD::BufferTextureCopyRegion> p_buffer_texture_copy_regions, ResourceTracker *p_dst_tracker = nullptr);
 	void add_texture_resolve(RDD::TextureID p_src, ResourceTracker *p_src_tracker, RDD::TextureID p_dst, ResourceTracker *p_dst_tracker, uint32_t p_src_layer, uint32_t p_src_mipmap, uint32_t p_dst_layer, uint32_t p_dst_mipmap);
 	void add_texture_update(RDD::TextureID p_dst, ResourceTracker *p_dst_tracker, VectorView<RecordedBufferToTextureCopy> p_buffer_copies, VectorView<ResourceTracker *> p_buffer_trackers = VectorView<ResourceTracker *>());
-	void add_capture_timestamp(RDD::QueryPoolID p_query_pool, uint32_t p_index);
+	void add_capture_timestamp(RDD::QueryPoolID p_query_pool, uint32_t p_index, TimestampOrder p_order = TIMESTAMP_ORDER_STRICT);
 	void add_synchronization();
 	void begin_label(const Span<char> &p_label_name, const Color &p_color);
 	void end_label();

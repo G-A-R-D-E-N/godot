@@ -3007,6 +3007,10 @@
 			If [code]true[/code], the picture is blurred along the path that the camera took while the shutter was open. The motion is derived from the depth buffer and the last camera poses, so no motion vectors are needed; objects that move on their own are not blurred. Costs nothing while the camera stands still. Can be changed at run-time.
 			[b]Note:[/b] Only supported in the Forward+ rendering method, without MSAA, with one view and a perspective camera.
 		</member>
+		<member name="rendering/camera/motion_blur/join_tonemap" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], [member rendering/camera/motion_blur/enabled] is computed while the picture is tonemapped instead of in a step of its own, which saves writing and reading a whole picture. The blurred color is no longer rounded to 16 bits before tonemapping. The step of its own is still used with FXAA, with nearest scaling, when the picture is scaled by the tonemapper, and when the night vision of the [Environment] reads neighboring pixels.
+			This setting is only read at startup.
+		</member>
 		<member name="rendering/camera/motion_blur/max_height_share" type="float" setter="" getter="" default="0.03">
 			The longest blur of [member rendering/camera/motion_blur/enabled], as a share of the height of the picture.
 		</member>
@@ -3104,7 +3108,7 @@
 			[b]Note:[/b] Only supported in the Forward+ rendering method. Can be changed at run-time.
 		</member>
 		<member name="rendering/environment/glow/update_every_second_picture_above_fps" type="int" setter="" getter="" default="0">
-			If greater than [code]0[/code], glow is drawn only in every second frame while the frame rate is above this value, and is at most one frame old. It is always drawn after a camera cut, after the scene buffers are created, and in frames where a setting of glow has changed. Frames in which it is not drawn are those in which [member rendering/environment/local_exposure/update_every_second_picture_above_fps] measures the brightness. If [code]0[/code], it is drawn in every frame.
+			If greater than [code]0[/code], glow is drawn only in every second frame while the frame rate is above this value, and is at most one frame old. It is always drawn while the camera turns or moves by more than about 2 pixels per frame, after a camera cut, after the scene buffers are created, and in frames where a setting of glow has changed. Frames in which it is not drawn are those in which [member rendering/environment/local_exposure/update_every_second_picture_above_fps] measures the brightness. If [code]0[/code], it is drawn in every frame.
 			[b]Note:[/b] Only supported in the Forward+ rendering method. Can be changed at run-time.
 		</member>
 		<member name="rendering/environment/glow/upscale_mode" type="int" setter="" getter="" default="1" keywords="bicubic">
@@ -3161,7 +3165,7 @@
 			If [code]true[/code], the grid of local exposure is stored with two channels per cell instead of four. The two channels that are left out are never read, so the picture does not change, and the grid takes half the memory and is faster to blur. Has no effect if the graphics card cannot write to such a texture.
 		</member>
 		<member name="rendering/environment/local_exposure/update_every_second_picture_above_fps" type="int" setter="" getter="" default="0">
-			If greater than [code]0[/code], the regional brightness used by local exposure is measured only in every second frame while the frame rate is above this value, and is at most one frame old. It is always measured after a camera cut, after the scene buffers are created, and in frames where a setting of its filter has changed. Frames in which it is not measured are those in which [member rendering/environment/glow/update_every_second_picture_above_fps] updates the glow. If [code]0[/code], it is measured in every frame.
+			If greater than [code]0[/code], the regional brightness used by local exposure is measured only in every second frame while the frame rate is above this value, and is at most one frame old. It is always measured while the camera turns or moves by more than about 2 pixels per frame, after a camera cut, after the scene buffers are created, and in frames where a setting of its filter has changed. Frames in which it is not measured are those in which [member rendering/environment/glow/update_every_second_picture_above_fps] updates the glow. If [code]0[/code], it is measured in every frame.
 		</member>
 		<member name="rendering/environment/local_exposure/wide_blend" type="float" setter="" getter="" default="0.0">
 			For the [code]Bilateral Grid[/code] method: how much of the per-region mean over all luminances is mixed into the edge-following base. [code]0[/code] uses the edge-following base alone.
@@ -3266,9 +3270,6 @@
 		</member>
 		<member name="rendering/environment/subsurface_scattering/only_touched_tiles" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], subsurface scattering only works on the 8×8 pixel tiles that show a material with subsurface scattering, instead of copying the whole screen twice. The picture is the same. Only available in the Forward+ renderer.
-		</member>
-		<member name="rendering/environment/subsurface_scattering/read_every_pixel_up_to" type="int" setter="" getter="" default="0">
-			The farthest that light may scatter on the screen, in pixels, for materials that write [code]SSS_RADIUS[/code] to be blurred by reading every pixel once instead of reading a random set of points. The result is the average of the random way without its noise, and needs fewer texture reads while the distance is short. Farther scattering uses the random way. A good value is [code]24[/code] for the low quality, [code]32[/code] for medium and [code]48[/code] for high. If [code]0[/code], the random way is always used. Only available in the Forward+ renderer.
 		</member>
 		<member name="rendering/environment/subsurface_scattering/subsurface_scattering_depth_scale" type="float" setter="" getter="" default="0.01">
 			Scales the depth over which the subsurface scattering effect is applied. A high value may allow light to scatter into a part of the mesh or another mesh that is close in screen space but far in depth. See also [member rendering/environment/subsurface_scattering/subsurface_scattering_scale].
@@ -3971,6 +3972,10 @@
 			If [code]true[/code], the draw commands of the lists that [member rendering/limits/forward_renderer/prepare_lists_on_worker] prepares are also recorded by worker threads. The picture is the same in both cases.
 			[b]Note:[/b] Only used by the Forward+ renderer.
 		</member>
+		<member name="rendering/limits/forward_renderer/fewer_waits_around_lighting" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the graphics card waits less often between the steps around the lighting of opaque surfaces. The motion of the camera is stored beside the first steps that read the depth instead of after the opaque pass, the color is cleared without the depth, and the sky is drawn at the end of the opaque pass instead of in a pass of its own. The sky keeps its own pass while a compositor effect runs after the opaque pass, or while the shader of a moving object or skin writes its own depth or its own place on the screen. The picture stays the same. Has no effect with MSAA, with variable rate shading, with more than one view, in reflection probes, with a debug view, or while [member rendering/driver/depth_prepass/enable] is [code]false[/code].
+			[b]Note:[/b] This setting is only effective when using the Forward+ rendering method, not Mobile or Compatibility.
+		</member>
 		<member name="rendering/limits/forward_renderer/fill_lists_on_workers" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], several worker threads sort the visible objects into the render lists. This shortens the work of the rendering thread in scenes with many objects. The picture is the same in both cases.
 			[b]Note:[/b] Only used by the Forward+ renderer.
@@ -4099,6 +4104,10 @@
 			Maximum time (in seconds) before the [code]TIME[/code] shader built-in variable rolls over. The [code]TIME[/code] variable increments by [code]delta[/code] each frame, and when it exceeds this value, it rolls over to [code]0.0[/code]. Since large floating-point values are less precise than small floating-point values, this should be set as low as possible to maximize the precision of the [code]TIME[/code] built-in variable in shaders. This is especially important on mobile platforms where precision in shaders is significantly reduced. However, if this is set too low, shader animations may appear to restart from the beginning while the project is running.
 			On desktop platforms, values below [code]4096[/code] are recommended, ideally below [code]2048[/code]. On mobile platforms, values below [code]64[/code] are recommended, ideally below [code]32[/code].
 		</member>
+		<member name="rendering/limits/time/viewport_times_hold_nothing_up" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], measuring the render time of a viewport (see [method RenderingServer.viewport_set_measure_render_time]) no longer separates the work of the graphics card that comes before the viewport from the work inside it, and the work inside it from the work after it. The two times are then taken in passing: the first one at the start of the frame, the second one when everything recorded up to the end of the viewport is done. The picture stays the same. The measured time of the graphics card then also contains work that the frame does before the viewport, such as skinning. Has no effect while the visual profiler records.
+			[b]Note:[/b] This setting is only effective when using the Forward+ and Mobile rendering methods, not Compatibility.
+		</member>
 		<member name="rendering/mesh_lod/lod_change/threshold_pixels" type="float" setter="" getter="" default="1.0">
 			The automatic LOD bias to use for meshes rendered within the [ReflectionProbe]. Higher values will use less detailed versions of meshes that have LOD variations generated. If set to [code]0.0[/code], automatic LOD is disabled. Increase [member rendering/mesh_lod/lod_change/threshold_pixels] to improve performance at the cost of geometry detail.
 			[b]Note:[/b] Depending on the mesh's attributes (vertex colors, blend shapes, ...), a mesh may have fewer levels of LOD generated to avoid visible distortion of the mesh once it is affected by vertex colors or blend shapes. Meshes with a very low vertex count will also not have any LODs generated, which means this setting will not affect them at all. In general, this setting makes the largest impact on static meshes with a high vertex count.
@@ -4125,6 +4134,9 @@
 		<member name="rendering/occlusion/visbuf_compact_geometry" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], clusters keep their positions and other vertex values in a smaller format, which uses about a third of the video memory.
 			[b]Note:[/b] This property is only read when the project starts.
+		</member>
+		<member name="rendering/occlusion/visbuf_count_together" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the threads of the culling steps of the cluster path take their places in the shared lists in groups, with one change to the shared counter per group instead of one per object or cluster. The same clusters are drawn. Has no effect on graphics cards without ballot operations in compute shaders.
 		</member>
 		<member name="rendering/occlusion/visbuf_cut_keep_thin" type="float" setter="" getter="" default="0.0">
 			How far cut out surfaces of the cluster renderer that are drawn smaller than their texture keep parts thinner than a pixel, such as twigs. At [code]1.0[/code] such a part covers as many dots as its alpha says instead of vanishing below the cut. Only used while temporal anti-aliasing is on. Shadows are not changed.
@@ -4189,6 +4201,10 @@
 		<member name="rendering/occlusion/visbuf_own_light_parts" type="int" setter="" getter="" default="127">
 			The parts of the lighting that are calculated if [member rendering/occlusion/cluster_draw_mode] is [b]Own Lighting[/b]. Leaving out a part is only meant for finding faults.
 		</member>
+		<member name="rendering/occlusion/visbuf_pack_cut_out_inputs" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the vertices of clusters that are cut out or fading hand one number to the fragment shader instead of three. The picture stays the same.
+			[b]Note:[/b] This property is only read when the project starts.
+		</member>
 		<member name="rendering/occlusion/visbuf_pack_small_batches" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], the first culling step of the cluster path tests copies of several batches in one compute group when the batches hold few copies. Otherwise every batch takes a group of 64 threads of its own. The same clusters are drawn either way.
 			[b]Note:[/b] This property is only read when the project starts.
@@ -4219,6 +4235,10 @@
 		<member name="rendering/occlusion/visbuf_reflections_share_hiz" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], half-size screen-space reflections use the depth pyramid that was built for the second look of the mesh clusters instead of a new one. Clusters that this second look finds are missing for one frame in the coarser levels of the pyramid, as they are in the picture of the frame before that the reflections show. Together with [member rendering/occlusion/visbuf_hiz_without_copy], the full-size level of the pyramid is left out in such frames.
 		</member>
+		<member name="rendering/occlusion/visbuf_resolve_unpack_late" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the step that shades the clusters of virtual geometry keeps the corners of a triangle packed until a pixel needs their normals, tangents and texture coordinates. The picture stays the same, the step needs fewer registers and does less work for covered pixels.
+			This setting is only read at startup.
+		</member>
 		<member name="rendering/occlusion/visbuf_resolve_variants" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], the pass that lights the mesh clusters uses a pipeline made for the features that the current frame needs, such as decals, reflection probes or wet surfaces, instead of testing them for every pixel. Each pipeline is compiled in the background when its combination of features is first seen. The general pipeline is used until then, so no frame waits. The picture is the same. Only available in the Forward+ renderer.
 		</member>
@@ -4245,6 +4265,9 @@
 		</member>
 		<member name="rendering/occlusion/visbuf_soft_cut" type="float" setter="" getter="" default="0.0">
 			Width in pixels of the soft edge of cut out surfaces in the cluster renderer, such as leaves. The edge is drawn as dots that change every frame, so that temporal anti-aliasing can average them. Only used while temporal anti-aliasing is on. Shadows are not changed. [code]0.0[/code] cuts hard.
+		</member>
+		<member name="rendering/occlusion/visbuf_solid_without_holes" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], surfaces drawn as clusters whose material cuts holes by the opacity of its picture are drawn as solid surfaces when that picture has no opacity channel, or when the material has no picture, and its opacity is above the cut. Such a material cannot have holes, so the picture stays the same, but its surfaces no longer read the picture once more to find them. Also used for shadows drawn as clusters. Only available in the Forward+ renderer.
 		</member>
 		<member name="rendering/occlusion/visbuf_spread_new_trees" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], the rendering thread spends at most about an eighth of a frame on taking over finished cluster trees, and one long frame does not make the next frame catch up at once. Finer steps get what new clusters leave of 1 MB per frame, but at least 256 KB. Their data is freed on a worker thread. Surfaces that wait longer for their clusters are drawn with their mesh until then.
@@ -4452,6 +4475,9 @@
 		</member>
 		<member name="rendering/rendering_device/graph/end_frame_on_own_thread" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], the end of each frame (writing the recorded commands into the command buffer, submitting and presenting it) runs on a dedicated thread while the render thread starts the next frame. One frame is handed over at a time. Has an effect only with Vulkan, at least two frames in the queue ([member rendering/rendering_device/vsync/frame_queue_size]) and without XR. Requires a restart.
+		</member>
+		<member name="rendering/rendering_device/graph/readers_share_transitions" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], commands that only read a texture can run together with the first command that reads it after a write. If [code]false[/code], they wait for that first command, because the change of the texture's layout counts as a write. Fewer waits can make a frame shorter on the GPU. Only has an effect with drivers that use texture layouts, such as Vulkan.
 		</member>
 		<member name="rendering/rendering_device/graph/send_frame_in_parts" type="int" setter="" getter="" default="0">
 			If not [code]0[/code], the first part of each frame is submitted to the GPU while the render thread still records the rest, so the GPU starts earlier. [code]1[/code] sends the frame up to the end of the depth prepass, [code]2[/code] up to the end of the shadow passes, [code]3[/code] does the same and also sends the opaque pass as a part of its own. Each part waits on the GPU for the one before it. Works only together with [member rendering/rendering_device/graph/end_frame_on_own_thread] and only in the Forward+ renderer. Requires a restart.

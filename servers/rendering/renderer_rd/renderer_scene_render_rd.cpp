@@ -598,6 +598,16 @@ AutoExposureHdrScan auto_exposure_scan_hdr(RID p_texture, RD::DataFormat p_forma
 }
 } // namespace
 
+static bool _camera_hardly_moved(const RenderSceneDataRD *p_scene_data) {
+	const real_t MOST_SHIFT = 0.002;
+	const real_t NEAREST_LIGHT = 5.0;
+	const Transform3D &now = p_scene_data->cam_transform;
+	const Transform3D &before = p_scene_data->prev_cam_transform;
+	const real_t turn = MAX(now.basis.get_column(2).distance_to(before.basis.get_column(2)), now.basis.get_column(1).distance_to(before.basis.get_column(1)));
+	const real_t shift = (turn + now.origin.distance_to(before.origin) / NEAREST_LIGHT) * p_scene_data->cam_projection.columns[1][1] * 0.5;
+	return shift < MOST_SHIFT;
+}
+
 void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const RenderDataRD *p_render_data, bool p_use_msaa) {
 	RendererRD::TextureStorage *texture_storage = RendererRD::TextureStorage::get_singleton();
 
@@ -862,7 +872,7 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 				float(GLOBAL_GET_CACHED(int, "rendering/environment/glow/keep_light_color")),
 				float(max_glow_index),
 			};
-			const bool can_skip = !set_immediate && !rb->get_history_reset() && !rb->get_history_cut() && (frame & 1) == 0 && time_step * glow_skip_fps < Engine::get_singleton()->get_effective_time_scale();
+			const bool can_skip = !set_immediate && _camera_hardly_moved(p_render_data->scene_data) && !rb->get_history_reset() && !rb->get_history_cut() && (frame & 1) == 0 && time_step * glow_skip_fps < Engine::get_singleton()->get_effective_time_scale();
 			draws_glow = rb->start_glow(can_skip, rb->get_texture(RB_SCOPE_BUFFERS, RB_TEX_BLUR_1), hash_murmur3_buffer(glow_settings, sizeof(glow_settings)), frame);
 		}
 		if (!draws_glow) {
@@ -968,7 +978,7 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 			local_exposure_quality.compute_wide = local_exposure_method != 0u || local_exposure_wide_blend > 0.0f;
 
 			const int local_exposure_skip_fps = GLOBAL_GET_CACHED(int, "rendering/environment/local_exposure/update_every_second_picture_above_fps");
-			const bool can_skip_local_exposure = local_exposure_skip_fps > 0 && !rb->get_history_reset() && !rb->get_history_cut() && (local_exposure_quality.frame & 1) == 1 && time_step * local_exposure_skip_fps < Engine::get_singleton()->get_effective_time_scale();
+			const bool can_skip_local_exposure = local_exposure_skip_fps > 0 && _camera_hardly_moved(p_render_data->scene_data) && !rb->get_history_reset() && !rb->get_history_cut() && (local_exposure_quality.frame & 1) == 1 && time_step * local_exposure_skip_fps < Engine::get_singleton()->get_effective_time_scale();
 			uint32_t local_exposure_hash = hash_murmur3_one_float(local_exposure_quality.spatial_sigma);
 			local_exposure_hash = hash_murmur3_one_float(local_exposure_quality.range_sigma, local_exposure_hash);
 			local_exposure_hash = hash_murmur3_one_float(local_exposure_seconds, local_exposure_hash);
@@ -986,6 +996,9 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 	}
 #endif
 
+	bool can_blur_in_tonemap = false;
+	bool blurs_in_tonemap = false;
+	RendererRD::CameraMotionBlur::Params motion_blur_params;
 	if (can_use_effects && can_use_storage && rb->get_view_count() == 1 && !p_use_msaa && !p_render_data->scene_data->cam_orthogonal && GLOBAL_GET_CACHED(bool, "rendering/camera/motion_blur/enabled")) {
 		RENDER_TIMESTAMP("Camera Motion Blur");
 		if (!camera_motion_blur) {
@@ -997,9 +1010,19 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 		motion_blur.sharp_distance = GLOBAL_GET_CACHED(float, "rendering/camera/motion_blur/sharp_distance");
 		motion_blur.samples = GLOBAL_GET_CACHED(uint32_t, "rendering/camera/motion_blur/samples");
 		motion_blur.samples_follow_motion = GLOBAL_GET_CACHED(bool, "rendering/camera/motion_blur/samples_follow_motion");
-		const RID blurred = camera_motion_blur->process(rb, color_texture, color_size, p_render_data->scene_data->cam_projection, p_render_data->scene_data->cam_transform, RSG::rasterizer->get_unscaled_time(), rb->get_history_reset() || rb->get_history_cut(), motion_blur);
-		if (blurred.is_valid()) {
-			color_texture = blurred;
+		if (GLOBAL_GET_CACHED(bool, "rendering/camera/motion_blur/join_tonemap") && tone_mapper->can_blur_camera_motion() && !use_fxaa) {
+			const bool writes_own_texture = using_scaling_pass || use_smaa;
+			const bool reads_neighbors = p_render_data->environment.is_valid() && environment_get_night_vision(p_render_data->environment).enabled && environment_get_night_vision(p_render_data->environment).acuity_radius > 0.0f;
+			can_blur_in_tonemap = !reads_neighbors && (writes_own_texture || (scale_mode != RSE::VIEWPORT_SCALING_3D_MODE_NEAREST && texture_storage->render_target_get_size(render_target) == color_size));
+		}
+		if (camera_motion_blur->moves(rb, color_size, p_render_data->scene_data->cam_projection, p_render_data->scene_data->cam_transform, RSG::rasterizer->get_unscaled_time(), rb->get_history_reset() || rb->get_history_cut(), motion_blur, motion_blur_params)) {
+			blurs_in_tonemap = can_blur_in_tonemap;
+			if (!blurs_in_tonemap) {
+				const RID blurred = camera_motion_blur->process(rb, color_texture, color_size, motion_blur_params);
+				if (blurred.is_valid()) {
+					color_texture = blurred;
+				}
+			}
 		}
 	}
 
@@ -1055,6 +1078,12 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 
 		tonemap.use_fxaa = use_fxaa;
 		tonemap.texture_size = Vector2i(color_size.x, color_size.y);
+		tonemap.prepares_camera_motion_blur = can_blur_in_tonemap;
+		tonemap.use_camera_motion_blur = blurs_in_tonemap;
+		if (blurs_in_tonemap) {
+			tonemap.camera_motion_blur = motion_blur_params;
+			tonemap.depth_texture = rb->get_depth_texture(0);
+		}
 
 		if (p_render_data->environment.is_valid()) {
 			// When we are using RGB10A2 render buffer format, our scene

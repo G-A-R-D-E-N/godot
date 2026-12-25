@@ -123,6 +123,14 @@ float vgeo_get_fade(uint p_draw_flags) {
 	return float((p_draw_flags >> 8u) & 0xFFFFu) * (1.0 / 65535.0);
 }
 
+uint vgeo_pack_cut_out(uint p_draw_flags, uint p_material_id) {
+	return min(p_material_id, 0x3FFFu) | ((p_draw_flags & VGEO_DRAW_ALPHA_CLIP) << 13u) | ((p_draw_flags & 0xFFFF00u) << 8u);
+}
+
+uint vgeo_unpack_cut_out_flags(uint p_packed) {
+	return ((p_packed >> 13u) & VGEO_DRAW_ALPHA_CLIP) | ((p_packed >> 8u) & 0xFFFF00u);
+}
+
 uint vgeo_get_fade_step(VisbufView p_view) {
 	return uint(fract(p_view.camera_high.w) * 16.0) * 7u;
 }
@@ -349,8 +357,12 @@ vec3 vgeo_oct_decode_unit(vec2 p_e) {
 	return normalize(v);
 }
 
+vec2 vgeo_unpack_oct(uint p_packed) {
+	return (vec2(p_packed & 2047u, (p_packed >> 11u) & 2047u) - 1023.0) * (1.0 / 1023.0);
+}
+
 void vgeo_unpack_frame(uint p_packed, float p_angle, out vec3 r_normal, out vec3 r_tangent) {
-	vec2 oct = (vec2(p_packed & 2047u, (p_packed >> 11u) & 2047u) - 1023.0) * (1.0 / 1023.0);
+	vec2 oct = vgeo_unpack_oct(p_packed);
 	float side = 1.0 - abs(oct.x) - abs(oct.y) > -0.5 / 1023.0 ? 1.0 : -1.0;
 	vec3 n = vgeo_oct_decode_unit(oct);
 	float a = -1.0 / (side + n.z);
@@ -453,11 +465,19 @@ vec2 vgeo_unpack_uv(PackedVertex p_vertex, MeshletDesc p_meshlet) {
 }
 #endif
 
+float vgeo_unpack_tangent_angle(PackedVertex p_vertex) {
+	return float(p_vertex.normal_tangent >> 22u) * (6.28318530717958647692 / 1024.0);
+}
+
+float vgeo_unpack_tangent_sign(PackedVertex p_vertex) {
+	return (p_vertex.position_high & 0x80000000u) != 0u ? 1.0 : -1.0;
+}
+
 ResidentVertex vgeo_unpack_vertex(PackedVertex p_vertex, MeshletDesc p_meshlet) {
 	ResidentVertex vertex;
 	vertex.position = vgeo_unpack_position(p_vertex, p_meshlet);
-	vgeo_unpack_frame(p_vertex.normal_tangent, float(p_vertex.normal_tangent >> 22u) * (6.28318530717958647692 / 1024.0), vertex.normal, vertex.tangent);
-	vertex.tangent_sign = (p_vertex.position_high & 0x80000000u) != 0u ? 1.0 : -1.0;
+	vgeo_unpack_frame(p_vertex.normal_tangent, vgeo_unpack_tangent_angle(p_vertex), vertex.normal, vertex.tangent);
+	vertex.tangent_sign = vgeo_unpack_tangent_sign(p_vertex);
 	vertex.uv = vgeo_unpack_uv(p_vertex, p_meshlet);
 	vertex.color_rgba8 = p_vertex.color_rgba8;
 	return vertex;
