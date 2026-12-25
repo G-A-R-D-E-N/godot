@@ -1059,6 +1059,36 @@ inline void mark_dynamic_shadow_caster_on_transform(InstanceT *p_instance, uint6
 	}
 }
 
+struct ShadowCameraLayers {
+	static constexpr uint32_t MOST = 16;
+
+	LocalVector<uint32_t> seen;
+	bool too_many = false;
+
+	void note(uint32_t p_layers) {
+		if (too_many || seen.has(p_layers)) {
+			return;
+		}
+		if (seen.size() == MOST) {
+			too_many = true;
+			return;
+		}
+		seen.push_back(p_layers);
+	}
+
+	bool same_shadow(uint32_t p_before, uint32_t p_after, uint32_t p_caster_mask) const {
+		if (too_many) {
+			return (p_before & p_caster_mask) == (p_after & p_caster_mask);
+		}
+		for (const uint32_t layers : seen) {
+			if (((p_before & layers & p_caster_mask) != 0) != ((p_after & layers & p_caster_mask) != 0)) {
+				return false;
+			}
+		}
+		return true;
+	}
+};
+
 template <typename InstanceT, typename InstanceDataT>
 inline void bump_static_shadow_on_visibility(InstanceT *p_instance, bool p_force = false) {
 	if (p_instance->scenario && ((1 << p_instance->base_type) & RSE::INSTANCE_GEOMETRY_MASK)) {

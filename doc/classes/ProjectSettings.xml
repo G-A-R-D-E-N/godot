@@ -4072,6 +4072,9 @@
 		<member name="rendering/limits/spatial_indexer/caller_helps_workers" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], the thread that renders the scene takes part in threaded culling instead of only waiting for the worker threads. Culling then also finishes while all worker threads are busy with other tasks, such as loading.
 		</member>
+		<member name="rendering/limits/spatial_indexer/change_layers_in_place" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], an object whose render layers change stays in the scene, and only its links to lights, decals and probes that treat it differently from now on are changed. The kept shadows of the sun and of lamps are drawn again only if a camera with shadows sees the object cast one before the change and not after it, or the other way around. If [code]false[/code], every change of the layers takes the object out of the scene and puts it back, which redraws every shadow it touches.
+		</member>
 		<member name="rendering/limits/spatial_indexer/cull_groups_first" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], objects are culled in groups of 64 first. A group outside the camera's view, and outside every part of a directional shadow that is drawn in this frame, is passed over with a single test. The result is the same. Makes culling cheaper in scenes with tens of thousands of objects.
 		</member>

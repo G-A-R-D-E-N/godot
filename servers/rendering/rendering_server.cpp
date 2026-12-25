@@ -4342,6 +4342,7 @@ void RenderingServer::init() {
 
 	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/limits/spatial_indexer/update_iterations_per_frame", PROPERTY_HINT_RANGE, "0,1024,1"), 10);
 	GLOBAL_DEF_RST("rendering/limits/spatial_indexer/caller_helps_workers", false);
+	GLOBAL_DEF("rendering/limits/spatial_indexer/change_layers_in_place", false);
 	GLOBAL_DEF("rendering/limits/spatial_indexer/cull_groups_first", false);
 	GLOBAL_DEF("rendering/limits/spatial_indexer/keep_unchanged_pairs", false);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/limits/spatial_indexer/light_pair_margin", PROPERTY_HINT_RANGE, "0,2,0.01,or_greater,suffix:m"), 0.0);
