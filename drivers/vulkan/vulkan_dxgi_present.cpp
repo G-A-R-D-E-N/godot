@@ -42,6 +42,11 @@ bool VulkanDxgiPresent::is_wanted() {
 	return GLOBAL_GET("rendering/rendering_device/vsync/present_through_dxgi");
 }
 
+Size2i VulkanDxgiPresent::get_largest_size() {
+	static const Size2i largest_size = GLOBAL_GET("rendering/rendering_device/vsync/present_through_dxgi_size");
+	return largest_size;
+}
+
 #include <d3d11_4.h>
 #include <dxgi1_6.h>
 #include <wrl/client.h>
@@ -273,7 +278,7 @@ bool VulkanDxgiPresent::resize(const Size2i &p_size, const Size2i &p_window_size
 		info.SampleDesc.Count = 1;
 		info.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
 		info.BufferCount = buffers;
-		info.Scaling = Size2i(GLOBAL_GET("rendering/rendering_device/vsync/present_through_dxgi_size")) != Size2i() ? DXGI_SCALING_STRETCH : DXGI_SCALING_NONE;
+		info.Scaling = get_largest_size() != Size2i() ? DXGI_SCALING_STRETCH : DXGI_SCALING_NONE;
 		info.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
 		info.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
 		info.Flags = d.swap_chain_flags;
@@ -412,6 +417,10 @@ struct VulkanDxgiPresent::Data {};
 
 bool VulkanDxgiPresent::is_wanted() {
 	return false;
+}
+
+Size2i VulkanDxgiPresent::get_largest_size() {
+	return Size2i();
 }
 
 bool VulkanDxgiPresent::fits(VkFormat p_format, VkColorSpaceKHR p_color_space) {

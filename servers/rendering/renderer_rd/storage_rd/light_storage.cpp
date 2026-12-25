@@ -3273,7 +3273,7 @@ void LightStorage::_free_directional_shadow_tiles() {
 bool LightStorage::prepare_directional_shadow_static_atlas(bool p_all_cached) {
 	DirectionalShadowTileStore &store = directional_shadow.tile_store;
 	DirectionalShadowStaticAtlas &kept = directional_shadow.static_atlas;
-	const bool wanted = p_all_cached && GLOBAL_GET_CACHED(bool, "rendering/lights_and_shadows/directional_shadow/keep_covered_tiles_only");
+	const bool wanted = p_all_cached && !store.has_no_memory && GLOBAL_GET_CACHED(bool, "rendering/lights_and_shadows/directional_shadow/keep_covered_tiles_only");
 	store.steady_frames = wanted ? store.steady_frames + 1 : 0;
 	const Vector3 size(directional_shadow.size, directional_shadow.size, 1);
 	if (store.active && !wanted) {
@@ -3314,7 +3314,11 @@ void LightStorage::directional_shadow_keep_tiles(const KeptShadowTiles &p_tiles,
 		tf.height = map_size.y;
 		tf.usage_bits = get_shadow_atlas_depth_usage_bits();
 		const RID depth = RD::get_singleton()->texture_create(tf, RD::TextureView());
-		ERR_FAIL_COND_MSG(depth.is_null(), "There is no video memory for the covered parts of the directional shadow.");
+		if (depth.is_null()) {
+			store.has_no_memory = true;
+			directional_shadow.static_atlas.invalidate();
+			ERR_FAIL_MSG("There is no video memory for the covered parts of the directional shadow. A whole second map is used.");
+		}
 		if (store.depth.is_valid()) {
 			const Size2i old_size = store.get_map_size(store.slot_count);
 			RD::get_singleton()->texture_copy(store.depth, depth, Vector3(), Vector3(), Vector3(old_size.x, old_size.y, 1), 0, 0, 0, 0);
@@ -3373,6 +3377,7 @@ void LightStorage::directional_shadow_atlas_set_size(int p_size, bool p_16_bits)
 		RendererSceneRenderRD::get_singleton()->base_uniforms_changed();
 	}
 	_free_directional_shadow_tiles();
+	directional_shadow.tile_store.has_no_memory = false;
 	directional_shadow.static_atlas.reset(RD::get_singleton());
 	directional_shadow.spread_atlas.reset(RD::get_singleton());
 }

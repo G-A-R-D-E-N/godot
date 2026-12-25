@@ -1114,7 +1114,7 @@ TEST_CASE("[ShadowCache] The store of covered tiles always gives back the still 
 	wanted.resize(map.size());
 	LocalVector<int> kept;
 	const auto map_index = [&](const Point2i &p_pixel) { return p_pixel.y / tile_pixels * map_side + p_pixel.x / tile_pixels; };
-	const auto kept_index = [&](const Point2i &p_pixel) { return p_pixel.y / tile_pixels * Store::SIDE + p_pixel.x / tile_pixels; };
+	const auto kept_index = [&](const Point2i &p_pixel) { return p_pixel.y / tile_pixels * Store::SLOTS_PER_ROW + p_pixel.x / tile_pixels; };
 
 	Store store;
 	store.slot_size = Size2i(tile_pixels, tile_pixels);
@@ -1190,7 +1190,8 @@ TEST_CASE("[ShadowCache] The store of covered tiles always gives back the still 
 	CHECK(wrong_kept == 0);
 	CHECK(most_slots == uint32_t(Store::TILES * Store::CASCADES));
 	CHECK(store.get_used_slots() == 0);
-	CHECK(store.get_map_size(Store::LEAST_SLOTS) == Size2i(zone_pixels, zone_pixels));
+	CHECK(store.get_map_size(Store::LEAST_SLOTS) == Size2i(zone_pixels * 2, zone_pixels / 2));
+	CHECK(store.get_map_size(most_slots) == Size2i(zone_pixels * 2, zone_pixels * 2));
 }
 
 } // namespace TestDirectionalShadowStaticCache

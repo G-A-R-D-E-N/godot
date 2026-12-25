@@ -4121,7 +4121,7 @@ bool RenderingDeviceDriverVulkan::_resize_dxgi_present(SwapChain *p_swap_chain, 
 	}
 	p_swap_chain->stretched_size = Size2i();
 	const Size2i window_size(r_extent.width, r_extent.height);
-	const Size2i largest_size = GLOBAL_GET("rendering/rendering_device/vsync/present_through_dxgi_size");
+	const Size2i largest_size = VulkanDxgiPresent::get_largest_size();
 	const Size2i size = largest_size.x > 0 && largest_size.y > 0 && largest_size.x < window_size.x && largest_size.y < window_size.y ? largest_size : window_size;
 	if (fits && p_swap_chain->dxgi_present != nullptr && p_swap_chain->dxgi_present->resize(size, window_size, p_swap_chain->format, p_images, p_present_mode)) {
 		if (size != window_size) {

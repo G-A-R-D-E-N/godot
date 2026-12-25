@@ -519,6 +519,7 @@ struct DirectionalShadowTileStore {
 	static constexpr int TILES = SIDE * SIDE;
 	static constexpr int CASCADES = DirectionalShadowLiveTiles::CASCADES;
 	static constexpr uint32_t LEAST_SLOTS = TILES;
+	static constexpr int SLOTS_PER_ROW = SIDE * 2;
 	static constexpr uint32_t FRAMES_UNTIL_USE = 300;
 
 	struct Copies {
@@ -536,6 +537,7 @@ struct DirectionalShadowTileStore {
 	};
 
 	bool active = false;
+	bool has_no_memory = false;
 	uint32_t steady_frames = 0;
 	RID depth;
 	Size2i slot_size;
@@ -548,8 +550,8 @@ struct DirectionalShadowTileStore {
 	Copies save;
 
 	uint32_t get_used_slots() const { return slot_count - free_slots.size(); }
-	Size2i get_map_size(uint32_t p_slots) const { return slot_size * Size2i(SIDE, p_slots / SIDE); }
-	Point2i get_slot_position(uint32_t p_slot) const { return slot_size * Point2i(p_slot % SIDE, p_slot / SIDE); }
+	Size2i get_map_size(uint32_t p_slots) const { return slot_size * Size2i(SLOTS_PER_ROW, p_slots / SLOTS_PER_ROW); }
+	Point2i get_slot_position(uint32_t p_slot) const { return slot_size * Point2i(p_slot % SLOTS_PER_ROW, p_slot / SLOTS_PER_ROW); }
 	static Rect2i get_tile_pixels(int p_tile, const Rect2i &p_zone) { return DirectionalCascadeCache::get_tile_pixels(Rect2i(p_tile % SIDE, p_tile / SIDE, 1, 1), p_zone); }
 
 	void forget(int p_cascade) {
