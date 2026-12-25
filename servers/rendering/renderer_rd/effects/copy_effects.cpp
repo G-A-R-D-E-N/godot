@@ -111,6 +111,10 @@ CopyEffects::CopyEffects(BitField<RasterEffects> p_raster_effects) {
 				copy.pipelines[i].create_compute_pipeline(copy.shader.version_get_shader(copy.shader_version, i));
 			}
 		}
+
+		if (!raster_effects.has_flag(RASTER_EFFECT_COPY) && GLOBAL_GET("rendering/textures/screen_copy/mipmaps_at_once")) {
+			_make_copy_mipmaps();
+		}
 	}
 
 	{
@@ -362,6 +366,7 @@ CopyEffects::~CopyEffects() {
 	for (int i = 0; i < COPY_MODE_MAX; i++) {
 		copy.pipelines[i].free();
 	}
+	copy_mipmaps.pipeline.free();
 
 	if (raster_effects.has_flag(RASTER_EFFECT_GAUSSIAN_BLUR)) {
 		blur_raster.shader.version_free(blur_raster.shader_version);
@@ -392,6 +397,9 @@ CopyEffects::~CopyEffects() {
 	}
 
 	copy.shader.version_free(copy.shader_version);
+	if (copy_mipmaps.shader_version.is_valid()) {
+		copy_mipmaps.shader.version_free(copy_mipmaps.shader_version);
+	}
 	specular_merge.shader.version_free(specular_merge.shader_version);
 
 	RD::get_singleton()->free_rid(filter.coefficient_buffer);
@@ -987,6 +995,49 @@ void CopyEffects::make_mipmap(RID p_source_rd_texture, RID p_dest_texture, const
 	RD::get_singleton()->compute_list_set_push_constant(compute_list, &copy.push_constant, sizeof(CopyPushConstant));
 	RD::get_singleton()->compute_list_dispatch_threads(compute_list, p_size.width, p_size.height, 1);
 	RD::get_singleton()->compute_list_end();
+}
+
+void CopyEffects::_make_copy_mipmaps() {
+	copy_mipmaps.shader.initialize({ "" });
+	copy_mipmaps.shader_version = copy_mipmaps.shader.version_create();
+	copy_mipmaps.pipeline.create_compute_pipeline(copy_mipmaps.shader.version_get_shader(copy_mipmaps.shader_version, 0));
+}
+
+void CopyEffects::copy_with_mipmaps(RID p_source_rd_texture, const LocalVector<RID> &p_dest_levels, const Size2i &p_size) {
+	ERR_FAIL_COND_MSG(raster_effects.has_flag(RASTER_EFFECT_COPY), "Can't use the compute version of the copy_with_mipmaps shader.");
+
+	UniformSetCacheRD *uniform_set_cache = UniformSetCacheRD::get_singleton();
+	ERR_FAIL_NULL(uniform_set_cache);
+	MaterialStorage *material_storage = MaterialStorage::get_singleton();
+	ERR_FAIL_NULL(material_storage);
+
+	RID default_sampler = material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
+	if (copy_mipmaps.shader_version.is_null()) {
+		_make_copy_mipmaps();
+	}
+	RID shader = copy_mipmaps.shader.version_get_shader(copy_mipmaps.shader_version, 0);
+	ERR_FAIL_COND(shader.is_null());
+
+	for (uint32_t first = 0; first < p_dest_levels.size(); first += CopyMipmaps::LEVELS_AT_ONCE) {
+		CopyMipmapsPushConstant push_constant;
+		push_constant.size[0] = MAX(1, p_size.width >> first);
+		push_constant.size[1] = MAX(1, p_size.height >> first);
+		push_constant.levels = MIN(p_dest_levels.size() - first, CopyMipmaps::LEVELS_AT_ONCE);
+		push_constant.copies_source = first == 0;
+
+		RD::Uniform u_source(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, default_sampler, first == 0 ? p_source_rd_texture : p_dest_levels[first - 1]);
+		RD::Uniform u_levels[CopyMipmaps::LEVELS_AT_ONCE];
+		for (uint32_t i = 0; i < CopyMipmaps::LEVELS_AT_ONCE; i++) {
+			u_levels[i] = RD::Uniform(RD::UNIFORM_TYPE_IMAGE, i + 1, p_dest_levels[first + MIN(i, uint32_t(push_constant.levels) - 1)]);
+		}
+
+		RD::ComputeListID compute_list = RD::get_singleton()->compute_list_begin();
+		RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, copy_mipmaps.pipeline.get_rid());
+		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 0, u_source, u_levels[0], u_levels[1], u_levels[2], u_levels[3], u_levels[4]), 0);
+		RD::get_singleton()->compute_list_set_push_constant(compute_list, &push_constant, sizeof(CopyMipmapsPushConstant));
+		RD::get_singleton()->compute_list_dispatch(compute_list, Math::division_round_up(push_constant.size[0], CopyMipmaps::GROUP_SIZE), Math::division_round_up(push_constant.size[1], CopyMipmaps::GROUP_SIZE), 1);
+		RD::get_singleton()->compute_list_end();
+	}
 }
 
 void CopyEffects::make_mipmap_raster(RID p_source_rd_texture, RID p_dest_texture, const Size2i &p_size) {

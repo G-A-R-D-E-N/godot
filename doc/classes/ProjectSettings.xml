@@ -4291,6 +4291,9 @@
 		<member name="rendering/occlusion_culling/unified_hiz_for_indirect_draws" type="bool" setter="" getter="" default="true">
 			If [code]true[/code], the depth pyramid is built whenever a mesh surface with indirect draws is visible. If [code]false[/code], it is only built when an effect that reads it is active, and the second indirect depth pass is skipped when it is not built.
 		</member>
+		<member name="rendering/occlusion_culling/unified_hiz_half_size" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the depth pyramid that [method RenderSceneBuffersRD.get_hiz_texture] returns begins at half the size of the picture. Together with [member rendering/occlusion/visbuf_hiz_without_copy], the full-size level is then left out, as long as no other effect needs it, which saves the GPU a step that the rest of the pyramid has to wait for. Occlusion culling that reads the pyramid can hide a little less, because its finest level is coarser. It never hides more.
+		</member>
 		<member name="rendering/occlusion_culling/use_occlusion_culling" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], [OccluderInstance3D] nodes will be usable for occlusion culling in 3D in the root viewport. In custom viewports, [member Viewport.use_occlusion_culling] must be set to [code]true[/code] instead.
 			[b]Note:[/b] Enabling occlusion culling has a cost on the CPU. Only enable occlusion culling if you actually plan to use it. Large open scenes with few or no objects blocking the view will generally not benefit much from occlusion culling. Large open scenes generally benefit more from mesh LOD and visibility ranges ([member GeometryInstance3D.visibility_range_begin] and [member GeometryInstance3D.visibility_range_end]) compared to occlusion culling.
@@ -4512,6 +4515,9 @@
 			[b]Note:[/b] This property's upper limit is controlled by [member rendering/rendering_device/staging_buffer/block_size_kb] and whether it's possible to allocate a single block of texture data with this region size in the format that is requested.
 			[b]Note:[/b] This property is only read when the project starts. There is currently no way to change this value at run-time.
 		</member>
+		<member name="rendering/rendering_device/vsync/frame_queue_most_msec" type="float" setter="" getter="" default="0.0">
+			The most time in milliseconds that finished frames may wait in the queue of [member rendering/rendering_device/vsync/frame_queue_size]. A long queue covers single slow frames of the CPU, but every frame in it adds the time of one frame between input and picture. When frames take long enough for the queue to go over this time, fewer frames are queued, but at least two are used. Single slow frames do not count. If [code]0[/code], the whole queue is always used.
+		</member>
 		<member name="rendering/rendering_device/vsync/frame_queue_size" type="int" setter="" getter="" default="2">
 			The number of frames to track on the CPU side before stalling to wait for the GPU.
 			Try the [url=https://darksylinc.github.io/vsync_simulator/]V-Sync Simulator[/url], an interactive interface that simulates presentation to better understand how it is affected by different variables under various conditions.
@@ -4694,6 +4700,10 @@
 		</member>
 		<member name="rendering/textures/portable_compressed/pack_raw_data" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], a [PortableCompressedTexture2D] that is marked as S3TC but holds uncompressed pixels is compressed while it is loaded. Such files are written by an engine that has no S3TC compressor. This needs a quarter to an eighth of the video memory and some time on the thread that loads the texture.
+		</member>
+		<member name="rendering/textures/screen_copy/mipmaps_at_once" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the copy of the screen that shaders read with [code]hint_screen_texture[/code] and its mipmaps are written five levels at a time. By default, every mipmap waits for the one before it, which keeps the GPU idle for most of the small levels. The values are the same, apart from rounding.
+			[b]Note:[/b] This property is only supported in the Forward+ renderer.
 		</member>
 		<member name="rendering/textures/streaming/coarsen_unseen_at_once" type="bool" setter="" getter="" default="false">
 			If [code]true[/code] and [member rendering/textures/streaming/memory_budget_mb] is exceeded, textures that are no longer visible are reduced to their lowest allowed resolution in one operation, the ones that have not been visible for the longest time first, before any visible texture is reduced. They get their resolution back only once they are visible again, as with [member rendering/textures/streaming/sharpen_only_in_view]. If [code]false[/code], textures are reduced by one mipmap level at a time, which can take several operations for the same texture.

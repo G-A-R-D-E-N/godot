@@ -390,7 +390,7 @@ static void _use_pyramid(const Ref<RenderSceneBuffersRD> &p_render_buffers, cons
 	r_frame.hiz_texture = p_render_buffers->get_texture_slice(RB_SCOPE_UNIFIED_HIZ, RB_TEX_HIZ, 0, 0, 1, format.mipmaps);
 	r_frame.hiz_size = Size2i(format.width, format.height);
 	r_frame.hiz_mipmaps = format.mipmaps;
-	r_frame.hiz_first_mip = p_render_buffers->has_hiz_pyramid() ? 0u : 1u;
+	r_frame.hiz_first_mip = p_render_buffers->has_full_size_hiz() ? 0u : 1u;
 	r_frame.hiz_view_proj = p_view_proj;
 }
 

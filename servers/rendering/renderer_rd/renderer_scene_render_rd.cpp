@@ -419,6 +419,15 @@ void RendererSceneRenderRD::_render_buffers_copy_screen_texture(const RenderData
 		int mipmaps = int(rb->get_texture_format(RB_SCOPE_BUFFERS, texture_name).mipmaps);
 		RID dest = rb->get_texture_slice(RB_SCOPE_BUFFERS, texture_name, v, 0);
 
+		if (can_use_storage && GLOBAL_GET_CACHED(bool, "rendering/textures/screen_copy/mipmaps_at_once")) {
+			LocalVector<RID> levels;
+			for (int i = 0; i < mipmaps; i++) {
+				levels.push_back(rb->get_texture_slice(RB_SCOPE_BUFFERS, texture_name, v, i));
+			}
+			copy_effects->copy_with_mipmaps(texture, levels, size);
+			continue;
+		}
+
 		if (can_use_storage) {
 			copy_effects->copy_to_rect(texture, dest, Rect2i(0, 0, size.x, size.y));
 		} else {

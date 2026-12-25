@@ -2265,6 +2265,8 @@ public:
 	void _frame_end_report();
 	static String _frame_end_list(const uint64_t *p_usec, double p_scale);
 	void _begin_frame(bool p_presented = false, bool p_mid_frame = false);
+	void _shorten_frame_queue();
+	FrameQueueLength frame_queue_length;
 	RDD::CommandBufferID _finish_recording();
 	void _replay_frame(RDG &p_graph, uint32_t p_frame, RDD::CommandBufferID p_command_buffer, uint32_t p_span_stamp = 1);
 	void _end_frame();
