@@ -3998,6 +3998,10 @@
 			If [code]true[/code] and [member rendering/limits/forward_renderer/fit_instance_buffers] is [code]true[/code], a render list keeps one copy in video memory and its buffer is used again once the GPU is done with it. If [code]false[/code], every buffer keeps one copy per frame in flight, also when its list is only drawn once in a while. The picture is the same in both cases.
 			[b]Note:[/b] This property is only read when the project starts. Only used by the Forward+ renderer on Vulkan.
 		</member>
+		<member name="rendering/limits/forward_renderer/lamp_code_only_in_reach" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], objects that no omni, spot or area light of the picture can reach are drawn with a smaller program without the code for these lights. The bounds of the object are compared with the bounds of each light, with one meter to spare. Until the smaller program is compiled, the object is drawn with the usual one. The picture stays the same, but up to twice as many programs are compiled.
+			Vertices that a shader moves more than one meter out of the bounds of their object can lose the light of a lamp there.
+		</member>
 		<member name="rendering/limits/forward_renderer/leave_out_unready_sky" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], the pipelines of a sky are compiled on other threads and the picture is drawn without the sky until they are ready, instead of stopping for them. This happens only until the first sky was drawn and while [method RenderingServer.set_new_instances_budget] is set to more than [code]0[/code], that is while a loading screen covers the view. Until the sky can be drawn, [method RenderingServer.count_instances_waiting_for_pipelines] returns at least [code]1[/code].
 		</member>

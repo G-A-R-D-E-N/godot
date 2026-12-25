@@ -634,6 +634,7 @@ private:
 				// This value is not part of the sort key as there are no more available bits.
 				uint32_t uses_lightmap_specular : 1;
 				uint32_t uses_dithered_fade : 1;
+				uint32_t out_of_lamp_reach : 1;
 			};
 			uint32_t value;
 		};
@@ -664,6 +665,9 @@ private:
 		LocalVector<SceneState::InstanceData> expected;
 	};
 	InstanceWriteJob instance_write_job;
+	LocalVector<AABB> lamp_bounds;
+	uint64_t lamp_bounds_version = 0;
+	bool checks_lamp_reach = false;
 
 	struct PreparedList {
 		static constexpr uint32_t CHUNK_ELEMENTS = 128;
@@ -785,6 +789,7 @@ private:
 	bool _render_prepared_list(RD::DrawListID p_draw_list, RD::FramebufferFormatID p_framebuffer_format, RenderListParameters *p_params);
 	static void _store_instance_data(const GeometryInstanceSurfaceDataCache *p_surface, uint32_t p_feedback_index, InstanceSurfaceBounds &r_bounds, SceneState::InstanceData &r_data);
 	static void _run_instance_write_job(void *p_job);
+	void _list_lamp_bounds(const RenderDataRD *p_render_data);
 	static void _read_ahead_instance(GeometryInstanceSurfaceDataCache *const *p_surfaces, uint32_t p_index, uint32_t p_count, bool p_whole);
 	void _fill_render_list(RenderListType p_render_list, const RenderDataRD *p_render_data, PassMode p_pass_mode, bool p_using_sdfgi = false, bool p_using_opaque_gi = false, bool p_using_motion_pass = false, bool p_append = false, ShadowFade p_shadow_fade = SHADOW_FADE_NONE);
 
@@ -792,6 +797,7 @@ private:
 
 	struct GeometryInstanceData;
 	class GeometryInstanceForwardClustered;
+	bool _is_out_of_lamp_reach(GeometryInstanceForwardClustered *p_instance) const;
 
 	struct ClusterRow {
 		uint32_t row = UINT32_MAX;
@@ -947,6 +953,8 @@ private:
 		bool cluster_list_refused = false;
 		uint32_t transform_version = 0;
 		bool pipelines_ready = false;
+		bool out_of_lamp_reach = false;
+		uint64_t lamp_bounds_version = 0;
 
 		GeometryInstanceForwardClustered() :
 				dirty_list_element(this) {}

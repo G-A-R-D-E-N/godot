@@ -256,6 +256,36 @@ void RenderForwardClustered::_run_instance_write_job(void *p_job) {
 	}
 }
 
+void RenderForwardClustered::_list_lamp_bounds(const RenderDataRD *p_render_data) {
+	lamp_bounds.clear();
+	lamp_bounds_version++;
+	checks_lamp_reach = p_render_data->lights != nullptr && GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/lamp_code_only_in_reach");
+	if (!checks_lamp_reach) {
+		return;
+	}
+	RendererRD::LightStorage *light_storage = RendererRD::LightStorage::get_singleton();
+	for (uint32_t i = 0; i < p_render_data->lights->size(); i++) {
+		const RID light = (*p_render_data->lights)[i];
+		if (light_storage->owns_light_instance(light) && light_storage->light_get_type(light_storage->light_instance_get_base_light(light)) != RSE::LIGHT_DIRECTIONAL) {
+			lamp_bounds.push_back(light_storage->light_instance_get_base_aabb(light).abs().grow(1.0));
+		}
+	}
+}
+
+bool RenderForwardClustered::_is_out_of_lamp_reach(GeometryInstanceForwardClustered *p_instance) const {
+	if (p_instance->lamp_bounds_version != lamp_bounds_version) {
+		p_instance->lamp_bounds_version = lamp_bounds_version;
+		p_instance->out_of_lamp_reach = true;
+		for (const AABB &bounds : lamp_bounds) {
+			if (bounds.intersects_inclusive(p_instance->transformed_aabb)) {
+				p_instance->out_of_lamp_reach = false;
+				break;
+			}
+		}
+	}
+	return p_instance->out_of_lamp_reach;
+}
+
 void RenderForwardClustered::_fill_instance_data(RenderListType p_render_list, int *p_render_info, uint32_t p_offset, int32_t p_max_elements, bool p_update_buffer, bool p_shadow_merge) {
 	RenderList *rl = &render_list[p_render_list];
 	uint32_t element_total = p_max_elements >= 0 ? uint32_t(p_max_elements) : rl->elements.size();
@@ -308,6 +338,8 @@ void RenderForwardClustered::_fill_instance_data(RenderListType p_render_list, i
 	uint32_t repeats = 0;
 	GeometryInstanceSurfaceDataCache *prev_surface = nullptr;
 	bool prev_dithered_fade = false;
+	bool prev_out_of_reach = false;
+	const bool checks_reach = checks_lamp_reach && p_render_list != RENDER_LIST_SECONDARY;
 	const bool merge_across_depth = (p_render_list == RENDER_LIST_OPAQUE || p_render_list == RENDER_LIST_MOTION) && GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/merge_draws_across_depth");
 	const uint64_t merge_key_mask = merge_across_depth ? ~uint64_t(0xF000) : ~uint64_t(0);
 	const uint32_t skin_from = p_render_list == RENDER_LIST_OPAQUE ? scene_state.skin_from : (p_render_list == RENDER_LIST_MOTION ? scene_state.motion_skin_from : UINT32_MAX);
@@ -350,10 +382,12 @@ void RenderForwardClustered::_fill_instance_data(RenderListType p_render_list, i
 		const bool cant_repeat = inst->flags_cache & INSTANCE_DATA_FLAG_MULTIMESH || inst->mesh_instance.is_valid();
 		const bool dithered_fade = inst->dithered_fade_cache && p_render_list != RENDER_LIST_ALPHA && (p_render_list == RENDER_LIST_SECONDARY || !(surface->flags & GeometryInstanceSurfaceDataCache::FLAG_PASS_ALPHA));
 
+		const bool out_of_reach = checks_reach && _is_out_of_lamp_reach(inst);
+
 		constexpr uint32_t SHADOW_MERGE_BASE_FLAGS_MASK = INSTANCE_DATA_FLAG_MULTIMESH | INSTANCE_DATA_FLAG_MULTIMESH_FORMAT_2D | INSTANCE_DATA_FLAG_MULTIMESH_HAS_COLOR | INSTANCE_DATA_FLAG_MULTIMESH_HAS_CUSTOM_DATA | INSTANCE_DATA_FLAG_PARTICLES | INSTANCE_DATA_FLAG_MULTIMESH_INDIRECT;
 		const bool can_merge = !cant_repeat && p_offset + i != skin_from && (p_shadow_merge
 				? RendererForwardClusteredFastPath::can_merge_shadow_surface<GeometryInstanceSurfaceDataCache, GeometryInstanceSurfaceDataCache::FLAG_USES_DOUBLE_SIDED_SHADOWS, GeometryInstanceSurfaceDataCache::FLAG_USES_PARTICLE_TRAILS, SHADOW_MERGE_BASE_FLAGS_MASK>(prev_surface, surface, prev_dithered_fade, dithered_fade, repeats, RenderElementInfo::MAX_REPEATS)
-				: (prev_surface != nullptr && ((prev_surface->sort.sort_key1 ^ surface->sort.sort_key1) & merge_key_mask) == 0 && prev_surface->sort.sort_key2 == surface->sort.sort_key2 && prev_surface->uses_lightmap_specular == surface->uses_lightmap_specular && inst->mirror == prev_surface->owner->mirror && dithered_fade == prev_dithered_fade && repeats < RenderElementInfo::MAX_REPEATS));
+				: (prev_surface != nullptr && ((prev_surface->sort.sort_key1 ^ surface->sort.sort_key1) & merge_key_mask) == 0 && prev_surface->sort.sort_key2 == surface->sort.sort_key2 && prev_surface->uses_lightmap_specular == surface->uses_lightmap_specular && inst->mirror == prev_surface->owner->mirror && dithered_fade == prev_dithered_fade && out_of_reach == prev_out_of_reach && repeats < RenderElementInfo::MAX_REPEATS));
 		if (can_merge) {
 			repeats++;
 		} else {
@@ -366,9 +400,10 @@ void RenderForwardClustered::_fill_instance_data(RenderListType p_render_list, i
 			}
 		}
 
-		rl->element_info[p_offset + i].value = uint32_t(surface->sort.sort_key1 & 0xFFF) | (uint32_t(surface->uses_lightmap_specular) << 12) | (uint32_t(dithered_fade) << 13);
+		rl->element_info[p_offset + i].value = uint32_t(surface->sort.sort_key1 & 0xFFF) | (uint32_t(surface->uses_lightmap_specular) << 12) | (uint32_t(dithered_fade) << 13) | (uint32_t(out_of_reach) << 14);
 		prev_surface = cant_repeat ? nullptr : surface;
 		prev_dithered_fade = dithered_fade;
+		prev_out_of_reach = out_of_reach;
 	}
 
 	if (repeats > 0) {
