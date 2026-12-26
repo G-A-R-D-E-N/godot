@@ -338,7 +338,7 @@ void VisbufShadowView::_choose_list(uint32_t p_list) {
 	bool has_pieces = false;
 	uint32_t dispatches[MAX_PARTS][4];
 	while (to < parts.size() && parts[to].list == p_list) {
-		has_pieces = has_pieces || parts[to].room.pieces > 0;
+		has_pieces = has_pieces || (parts[to].room.pieces > 0 && !parts[to].is_drawn);
 		uint32_t *dispatch = dispatches[to - from];
 		dispatch[0] = 64u;
 		dispatch[1] = 0u;
@@ -376,7 +376,7 @@ void VisbufShadowView::_choose_list(uint32_t p_list) {
 		rd->compute_list_bind_uniform_set(compute_list, uniform_set, 0);
 		for (uint32_t i = from; i < to; i++) {
 			const Room &room = parts[i].room;
-			if (step == STEP_PIECES && room.pieces == 0) {
+			if (parts[i].is_drawn || (step == STEP_PIECES && room.pieces == 0)) {
 				continue;
 			}
 			PushConstant push_constant = {};
@@ -415,6 +415,7 @@ void VisbufShadowView::draw_round(int32_t p_round, RID p_framebuffer, const Rect
 			singleton->_choose_list(singleton->parts[i].list);
 		}
 		singleton->_draw_part(i, p_framebuffer, p_rect, p_viewport);
+		singleton->parts[i].is_drawn = true;
 	}
 }
 

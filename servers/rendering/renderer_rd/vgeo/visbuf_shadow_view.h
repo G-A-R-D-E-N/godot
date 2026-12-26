@@ -118,6 +118,7 @@ private:
 		uint32_t first_cluster = 0;
 		uint32_t first_piece = 0;
 		uint32_t list = 0;
+		bool is_drawn = false;
 	};
 
 	struct Round {
