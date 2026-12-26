@@ -512,9 +512,11 @@ SSEffects::SSEffects() {
 		{
 			Vector<String> combine_modes;
 			combine_modes.push_back("\n");
+			combine_modes.push_back("\n#define MODE_UPSAMPLE\n");
 			sscs.combine_shader.initialize(combine_modes);
 			sscs.combine_shader_version = sscs.combine_shader.version_create();
 			sscs.combine_pipeline.create_compute_pipeline(sscs.combine_shader.version_get_shader(sscs.combine_shader_version, 0));
+			sscs.upsample_pipeline.create_compute_pipeline(sscs.combine_shader.version_get_shader(sscs.combine_shader_version, 1));
 		}
 	}
 
@@ -688,6 +690,7 @@ SSEffects::~SSEffects() {
 		}
 		sscs.sscs_shader.version_free(sscs.sscs_shader_version);
 		sscs.combine_pipeline.free();
+		sscs.upsample_pipeline.free();
 		sscs.combine_shader.version_free(sscs.combine_shader_version);
 
 		RD::get_singleton()->free_rid(sscs.border_sampler);
@@ -2834,6 +2837,17 @@ void SSEffects::screen_space_contact_shadows(Ref<RenderSceneBuffersRD> p_render_
 
 	uint32_t view_count = p_render_buffers->get_view_count();
 	RID sscs_shader = sscs.sscs_shader.version_get_shader(sscs.sscs_shader_version, 0);
+	const bool half_size = p_settings.half_size && p_sscs_buffers.size.width > 1 && p_sscs_buffers.size.height > 1;
+	const Size2i trace_size = half_size ? Size2i(MAX(1, (p_sscs_buffers.size.width + 1) / 2), MAX(1, (p_sscs_buffers.size.height + 1) / 2)) : p_sscs_buffers.size;
+	int quality_index = CLAMP(int(p_settings.quality), 0, int(std_size(sscs.sscs_pipelines)) - 1);
+	if (half_size && quality_index > 0) {
+		quality_index--;
+	}
+	RID half_texture;
+	if (half_size) {
+		const StringName half_name = SNAME("sscs_half");
+		half_texture = p_render_buffers->create_texture(RB_SCOPE_SSCS, half_name, RD::DATA_FORMAT_R8_UNORM, RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_CAN_COPY_TO_BIT, RD::TEXTURE_SAMPLES_1, trace_size, 1);
+	}
 
 	Projection correction;
 	correction.set_depth_correction(true);
@@ -2850,21 +2864,21 @@ void SSEffects::screen_space_contact_shadows(Ref<RenderSceneBuffersRD> p_render_
 		if (Math::abs(projected_light.w) > 1e-6) {
 			// Need precise XY pixel coordinates of the light
 			light = Vector4(
-					(projected_light.x / projected_light.w * 0.5f + 0.5f) * p_sscs_buffers.size.width,
-					(projected_light.y / projected_light.w * 0.5f + 0.5f) * p_sscs_buffers.size.height,
+					(projected_light.x / projected_light.w * 0.5f + 0.5f) * trace_size.width,
+					(projected_light.y / projected_light.w * 0.5f + 0.5f) * trace_size.height,
 					projected_light.z / projected_light.w,
 					projected_light.w > 0 ? 1 : -1);
 			bound_start = Vector2i(
 					Math::floor(-light.x / wave_size) - 1,
 					Math::floor(-light.y / wave_size) - 1);
 			bound_end = Vector2i(
-					Math::ceil((p_sscs_buffers.size.width - light.x) / wave_size) + 2,
-					Math::ceil((p_sscs_buffers.size.height - light.y) / wave_size) + 2);
+					Math::ceil((trace_size.width - light.x) / wave_size) + 2,
+					Math::ceil((trace_size.height - light.y) / wave_size) + 2);
 		} else {
 			// Light rays are (or nearly) parallel lines in screen space. This is a special case and requires special handling in the SSCS shader as well.
 			light = Vector4(
-					projected_light.x * p_sscs_buffers.size.width * 0.5,
-					projected_light.y * p_sscs_buffers.size.height * 0.5,
+					projected_light.x * trace_size.width * 0.5,
+					projected_light.y * trace_size.height * 0.5,
 					projected_light.z,
 					0);
 			const float longest = MAX(Math::abs(light.x), Math::abs(light.y));
@@ -2877,20 +2891,28 @@ void SSEffects::screen_space_contact_shadows(Ref<RenderSceneBuffersRD> p_render_
 					light.x > 0 && light.x < Math::abs(light.y) ? -1 : 0,
 					light.y > 0 && light.y < Math::abs(light.x) ? -1 : 0);
 			bound_end = Vector2i(
-					Math::ceil(p_sscs_buffers.size.width / float(wave_size)) + (light.x < 0 ? 1 : 0),
-					Math::ceil(p_sscs_buffers.size.height / float(wave_size)) + (light.y < 0 ? 1 : 0));
+					Math::ceil(trace_size.width / float(wave_size)) + (light.x < 0 ? 1 : 0),
+					Math::ceil(trace_size.height / float(wave_size)) + (light.y < 0 ? 1 : 0));
 		}
 
 		Size2i bound_size = bound_end - bound_start;
 
+		RID depth_buffer = p_render_buffers->get_depth_texture(v);
+		uint32_t layer = p_light_index * view_count + v;
+		RID sscs_texture = p_render_buffers->get_texture_slice(RB_SCOPE_SSCS, RB_SSCS, layer, 0);
+		RID trace_target = half_size ? half_texture : sscs_texture;
+		if (half_size) {
+			RD::get_singleton()->texture_clear(half_texture, Color(1, 0, 0, 0.0), 0, 1, 0, 1);
+		}
+
 		RD::ComputeListID compute_list = RD::get_singleton()->compute_list_begin();
-		RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, sscs.sscs_pipelines[CLAMP(int(p_settings.quality), 0, int(std_size(sscs.sscs_pipelines)) - 1)].get_rid());
+		RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, sscs.sscs_pipelines[quality_index].get_rid());
 
 		ScreenSpaceContactShadowsPushConstant push_constant = {};
 		push_constant.ray_confidence = p_settings.ray_confidence;
 		push_constant.plane_rejection = p_settings.plane_rejection;
-		push_constant.screen_size[0] = p_sscs_buffers.size.width;
-		push_constant.screen_size[1] = p_sscs_buffers.size.height;
+		push_constant.screen_size[0] = trace_size.width;
+		push_constant.screen_size[1] = trace_size.height;
 		push_constant.surface_thickness = p_settings.surface_thickness;
 		push_constant.blur = p_blur;
 		push_constant.taa_frame_count = p_taa_frame_count;
@@ -2901,18 +2923,34 @@ void SSEffects::screen_space_contact_shadows(Ref<RenderSceneBuffersRD> p_render_
 		push_constant.light_offset[0] = bound_start.x * wave_size;
 		push_constant.light_offset[1] = bound_start.y * wave_size;
 
-		RID depth_buffer = p_render_buffers->get_depth_texture(v);
-		uint32_t layer = p_light_index * view_count + v;
-		RID sscs_texture = p_render_buffers->get_texture_slice(RB_SCOPE_SSCS, RB_SSCS, layer, 0);
-
 		RD::Uniform u_depth_buffer(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, sscs.border_sampler, depth_buffer);
-		RD::Uniform u_sscs(RD::UNIFORM_TYPE_IMAGE, 1, sscs_texture);
+		RD::Uniform u_sscs(RD::UNIFORM_TYPE_IMAGE, 1, trace_target);
 
 		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(sscs_shader, 0, u_depth_buffer, u_sscs), 0);
 
 		RD::get_singleton()->compute_list_set_push_constant(compute_list, &push_constant, sizeof(push_constant));
 		RD::get_singleton()->compute_list_dispatch(compute_list, wave_size, bound_size.x, bound_size.y);
 		RD::get_singleton()->compute_list_end();
+
+		if (half_size) {
+			RID upsample_shader = sscs.combine_shader.version_get_shader(sscs.combine_shader_version, 1);
+			ScreenSpaceContactShadowsCombinePushConstant upsample_pc = {};
+			upsample_pc.screen_size[0] = p_sscs_buffers.size.width;
+			upsample_pc.screen_size[1] = p_sscs_buffers.size.height;
+			upsample_pc.layer_count = uint32_t(trace_size.width);
+			upsample_pc.layer_stride = uint32_t(trace_size.height);
+
+			RD::Uniform u_half(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, sscs.border_sampler, half_texture);
+			RD::Uniform u_depth_up(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 1, sscs.border_sampler, depth_buffer);
+			RD::Uniform u_out(RD::UNIFORM_TYPE_IMAGE, 2, sscs_texture);
+
+			RD::ComputeListID up_list = RD::get_singleton()->compute_list_begin();
+			RD::get_singleton()->compute_list_bind_compute_pipeline(up_list, sscs.upsample_pipeline.get_rid());
+			RD::get_singleton()->compute_list_bind_uniform_set(up_list, uniform_set_cache->get_cache(upsample_shader, 0, u_half, u_depth_up, u_out), 0);
+			RD::get_singleton()->compute_list_set_push_constant(up_list, &upsample_pc, sizeof(upsample_pc));
+			RD::get_singleton()->compute_list_dispatch_threads(up_list, p_sscs_buffers.size.width, p_sscs_buffers.size.height, 1);
+			RD::get_singleton()->compute_list_end();
+		}
 	}
 
 	RD::get_singleton()->draw_command_end_label();

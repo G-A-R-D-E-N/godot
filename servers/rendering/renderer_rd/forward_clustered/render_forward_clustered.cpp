@@ -1920,6 +1920,7 @@ void RenderForwardClustered::_process_sscs(Ref<RenderSceneBuffersRD> p_render_bu
 	settings.surface_thickness = GLOBAL_GET_CACHED(float, "rendering/lights_and_shadows/contact_shadow/surface_thickness");
 	settings.ray_confidence = GLOBAL_GET_CACHED(bool, "rendering/lights_and_shadows/contact_shadow/ray_completion_confidence");
 	settings.plane_rejection = GLOBAL_GET_CACHED(bool, "rendering/lights_and_shadows/contact_shadow/receiver_plane_rejection");
+	settings.half_size = GLOBAL_GET_CACHED(bool, "rendering/lights_and_shadows/contact_shadow/half_size");
 
 	Transform3D inverse_transform = p_transform.affine_inverse();
 
