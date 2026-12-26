@@ -409,6 +409,7 @@ private:
 		AABB custom_aabb;
 		bool aabb_dirty = false;
 		bool buffer_set = false;
+		bool gpu_wrote_places = false;
 		uint64_t first_fill_frame = UINT64_MAX;
 		bool indirect = false;
 		bool motion_vectors_enabled = false;

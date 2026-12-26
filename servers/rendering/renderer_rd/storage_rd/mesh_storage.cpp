@@ -2415,7 +2415,12 @@ static bool _is_copy_off(const float *p_place) {
 
 static bool _has_moved_copy(const float *p_before, const float *p_now, uint32_t p_count, uint32_t p_stride, uint32_t p_compared) {
 	for (uint32_t i = 0; i < p_count; i++, p_before += p_stride, p_now += p_stride) {
-		if (memcmp(p_before, p_now, p_compared * sizeof(float)) != 0 && !_is_copy_off(p_before) && !_is_copy_off(p_now)) {
+		if (memcmp(p_before, p_now, p_compared * sizeof(float)) == 0) {
+			continue;
+		}
+		const bool was_off = _is_copy_off(p_before);
+		const bool is_off = _is_copy_off(p_now);
+		if (was_off == is_off && (!is_off || memcmp(p_before + 12, p_now + 12, (p_compared - 12) * sizeof(float)) != 0)) {
 			return true;
 		}
 	}
@@ -2429,7 +2434,7 @@ void MeshStorage::_multimesh_set_buffer(RID p_multimesh, const Vector<float> &p_
 
 	bool uses_motion_vectors = (RSG::viewport->get_num_viewports_with_motion_vectors() > 0) || (RendererCompositorStorage::get_singleton()->get_num_compositor_effects_with_motion_vectors() > 0);
 	const uint64_t frame_now = RSG::rasterizer->get_frame_number();
-	const bool knows_places = multimesh->buffer_set && multimesh->xform_format == RSE::MULTIMESH_TRANSFORM_3D && multimesh->data_cache.is_empty() && multimesh->visbuf_buffer_copy.size() == uint32_t(p_buffer.size());
+	const bool knows_places = multimesh->buffer_set && !multimesh->gpu_wrote_places && multimesh->xform_format == RSE::MULTIMESH_TRANSFORM_3D && multimesh->data_cache.is_empty() && multimesh->visbuf_buffer_copy.size() == uint32_t(p_buffer.size());
 	const uint32_t compared = GLOBAL_GET_CACHED(bool, "rendering/limits/meshes/multimesh_data_counts_as_movement") ? multimesh->stride_cache : 12;
 	const bool moved = !knows_places || !GLOBAL_GET_CACHED(bool, "rendering/limits/meshes/multimesh_moves_only_with_copies") || _has_moved_copy(multimesh->visbuf_buffer_copy.ptr(), p_buffer.ptr(), multimesh->instances, multimesh->stride_cache, compared);
 	if (!multimesh->buffer_set) {
@@ -2450,6 +2455,7 @@ void MeshStorage::_multimesh_set_buffer(RID p_multimesh, const Vector<float> &p_
 		const float *r = p_buffer.ptr();
 		RD::get_singleton()->buffer_update(multimesh->buffer, multimesh->motion_vectors_current_offset * multimesh->stride_cache * sizeof(float), p_buffer.size() * sizeof(float), r);
 		multimesh->buffer_set = true;
+		multimesh->gpu_wrote_places = false;
 		if (VisbufPass::is_visbuf_hybrid_enabled() && multimesh->xform_format == RSE::MULTIMESH_TRANSFORM_3D) {
 			multimesh->visbuf_buffer_copy.resize(p_buffer.size());
 			memcpy(multimesh->visbuf_buffer_copy.ptr(), r, uint64_t(p_buffer.size()) * sizeof(float));
@@ -2504,6 +2510,7 @@ bool MeshStorage::multimesh_gpu_write_begin(RID p_multimesh, RID &r_buffer, uint
 		}
 	}
 	multimesh->buffer_set = true;
+	multimesh->gpu_wrote_places = true;
 	r_buffer = multimesh->buffer;
 	r_current_offset = multimesh->motion_vectors_current_offset;
 	r_previous_offset = multimesh->motion_vectors_enabled ? multimesh->motion_vectors_previous_offset : multimesh->motion_vectors_current_offset;

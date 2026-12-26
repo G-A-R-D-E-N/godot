@@ -2884,6 +2884,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		if (ends_after_depth) {
 			using_ssao = false;
 			using_ssil = false;
+			using_ssgi = false;
 			using_ssr = false;
 			using_sscs = false;
 			using_sdfgi = false;
@@ -3263,7 +3264,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		if (visbuf_active && cluster_draw.mode == CLUSTERS_NORMAL_SHADER && depth_pass_mode == PASS_MODE_DEPTH_NORMAL_ROUGHNESS) {
 			RENDER_TIMESTAMP("Render Cluster Normals");
 			_draw_clusters(depth_framebuffer, RD::DRAW_DEFAULT_ALL, Vector<Color>(), _setup_render_pass_uniform_set(RENDER_LIST_OPAQUE, nullptr, is_multiview, RID(), samplers, depth_prepass_uniform_buffer_index, false, true, p_render_data), p_render_data->render_region, false);
-		} else if (visbuf_active && depth_pass_mode != PASS_MODE_DEPTH && (using_ssao || using_ssil || using_ssgi || using_ssr) && cluster_draw.mode == CLUSTERS_RESOLVE) {
+		} else if (visbuf_active && depth_pass_mode != PASS_MODE_DEPTH && (using_ssao || using_ssil || using_ssgi || using_ssr || (ends_after_depth && ce_needs_normal_roughness)) && cluster_draw.mode == CLUSTERS_RESOLVE) {
 			cluster_draw.gives_mirror = using_ssr && !using_ssil && !using_ssgi && !using_sdfgi && !using_voxelgi && !using_ddgi && !using_direct_lights && !using_pt_signals && !needs_pre_resolve && !ce_needs_normal_roughness && _clusters_can_give_mirror(p_render_data, rb);
 			if (!cluster_draw.gives_mirror) {
 				_write_visbuf_normals(p_render_data, rb, rb_data, depth_prepass_uniform_buffer_index);
@@ -6755,14 +6756,15 @@ void RenderForwardClustered::GeometryInstanceForwardClustered::set_surface_mater
 void RenderForwardClustered::GeometryInstanceForwardClustered::set_transform(const Transform3D &p_transform, const AABB &p_aabb, const AABB &p_transformed_aabb) {
 	const bool counts_for_next_frame = GLOBAL_GET_CACHED(bool, "rendering/limits/spatial_indexer/moves_count_for_next_frame");
 	const uint64_t frame = counts_for_next_frame ? RSG::rasterizer->get_next_drawn_frame_number() : RSG::rasterizer->get_frame_number();
-	const bool stays = p_transform == transform && GLOBAL_GET_CACHED(bool, "rendering/limits/spatial_indexer/ignore_moves_to_same_place");
+	const bool stays = p_transform == transform && (GLOBAL_GET_CACHED(bool, "rendering/limits/spatial_indexer/ignore_moves_to_same_place") || (data->base_type == RSE::INSTANCE_MULTIMESH && GLOBAL_GET_CACHED(bool, "rendering/limits/meshes/multimesh_moves_only_with_copies")));
 	if (unlikely(prev_transform_change_frame == 0xFFFFFFFF)) {
 		prev_transform = p_transform;
 	} else if (!stays && frame != prev_transform_change_frame) {
 		const uint64_t rest_frames = GLOBAL_GET_CACHED(uint32_t, "rendering/occlusion/visbuf_moving_objects_rest_frames");
-		if (frame - prev_transform_change_frame <= rest_frames) {
+		if (last_move_frame > 0 && frame - last_move_frame <= rest_frames) {
 			moves_until_frame = frame + rest_frames;
 		}
+		last_move_frame = frame;
 		prev_transform = transform;
 		prev_transform_change_frame = frame;
 		transform_status = TransformStatus::MOVED;
