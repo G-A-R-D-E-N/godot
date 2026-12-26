@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "GardenCore/rendering/gi_stack/ddgi_light_tracker.h"
 #include "GardenCore/rendering/gi_stack/shaders/ddgi.glsl.gen.h"
 #include "GardenCore/rendering/gi_stack/shaders/ddgi_trace.glsl.gen.h"
 
@@ -279,6 +280,8 @@ private:
 	bool trace_hw_valid = false;
 	bool use_octmap_array = false;
 	RID reflect_ubo;
+	LocalVector<DDGILightTracker::Box> light_reset_boxes;
+	uint64_t light_reset_frame = UINT64_MAX;
 	LocalVector<AABB> geometry_boxes;
 	bool geometry_overflow = false;
 	uint64_t geometry_frame = UINT64_MAX;
