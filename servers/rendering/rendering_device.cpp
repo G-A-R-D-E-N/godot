@@ -9487,8 +9487,39 @@ void RenderingDevice::_stall_for_frame(uint32_t p_frame, bool p_finish_downloads
 	}
 }
 
+static PackedByteArray &_get_read_back_array(uint32_t p_size) {
+	static constexpr uint32_t KEPT_ARRAYS = 8;
+	static constexpr uint32_t KEPT_ARRAY_MAX_BYTES = 4 * 1024 * 1024;
+	thread_local PackedByteArray kept[KEPT_ARRAYS];
+	thread_local uint64_t used[KEPT_ARRAYS] = {};
+	thread_local PackedByteArray large;
+	thread_local uint64_t turn = 0;
+
+	if (p_size > KEPT_ARRAY_MAX_BYTES) {
+		large.resize(p_size);
+		return large;
+	}
+	large.clear();
+
+	uint32_t index = 0;
+	for (uint32_t i = 0; i < KEPT_ARRAYS; i++) {
+		if (kept[i].size() == int64_t(p_size)) {
+			index = i;
+			break;
+		}
+		if (used[i] < used[index]) {
+			index = i;
+		}
+	}
+	used[index] = ++turn;
+	if (kept[index].size() != int64_t(p_size)) {
+		kept[index].clear();
+		kept[index].resize(p_size);
+	}
+	return kept[index];
+}
+
 void RenderingDevice::_finish_downloads(uint32_t p_frame) {
-	thread_local PackedByteArray packed_byte_array;
 	GodotProfileZoneGroupedFirst(_profile_zone, "_finish_downloads");
 
 	// Flush any pending requests for asynchronous buffer downloads.
@@ -9496,7 +9527,7 @@ void RenderingDevice::_finish_downloads(uint32_t p_frame) {
 		GodotProfileZoneGrouped(_profile_zone, "flush asynchronous buffer downloads");
 		for (uint32_t i = 0; i < frames[p_frame].download_buffer_get_data_requests.size(); i++) {
 			const BufferGetDataRequest &request = frames[p_frame].download_buffer_get_data_requests[i];
-			packed_byte_array.resize(request.size);
+			PackedByteArray &packed_byte_array = _get_read_back_array(request.size);
 
 			uint32_t array_offset = 0;
 			for (uint32_t j = 0; j < request.frame_local_count; j++) {
@@ -9522,7 +9553,7 @@ void RenderingDevice::_finish_downloads(uint32_t p_frame) {
 		for (uint32_t i = 0; i < frames[p_frame].download_texture_get_data_requests.size(); i++) {
 			const TextureGetDataRequest &request = frames[p_frame].download_texture_get_data_requests[i];
 			uint32_t texture_size = get_image_format_required_size(request.format, request.width, request.height, request.depth, request.mipmaps);
-			packed_byte_array.resize(texture_size);
+			PackedByteArray &packed_byte_array = _get_read_back_array(texture_size);
 
 			// Find the block size of the texture's format.
 			uint32_t block_w = 0;
