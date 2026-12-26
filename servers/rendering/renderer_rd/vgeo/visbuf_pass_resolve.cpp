@@ -406,7 +406,7 @@ bool VisbufPass::execute_depth_pass(RenderDataRD *p_render_data, Ref<RenderScene
 	if (!singleton->ensure_buffers(p_render_buffers, internal_size) || (!singleton->_use_hw_rop() && !singleton->use_int64_atomics)) {
 		return false;
 	}
-	singleton->material_table.set_texture_filter(p_render_buffers->get_sampler_mipmap_bias(), uint32_t(p_render_buffers->get_sampler_anisotropy()));
+	singleton->material_table.set_texture_filter(p_render_buffers->get_sampler_mipmap_bias(), uint32_t(p_render_buffers->get_sampler_anisotropy()), uint32_t(internal_size.x) * uint32_t(internal_size.y));
 	const int active = singleton->_active_variant();
 	RID resolve_shader = singleton->material_resolve_shader.version_get_shader(singleton->material_resolve_version, active);
 	RID hw_shader = singleton->hw_vis_shader.version_get_shader(singleton->hw_vis_version, active);

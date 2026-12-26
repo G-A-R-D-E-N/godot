@@ -685,19 +685,25 @@ void VisbufMaterialTable::_reject_material(RID p_material_rid, uint32_t p_versio
 	reject_counts[p_reason]++;
 }
 
-void VisbufMaterialTable::set_texture_filter(float p_mipmap_bias, uint32_t p_anisotropy_level) {
+void VisbufMaterialTable::set_texture_filter(float p_mipmap_bias, uint32_t p_anisotropy_level, uint32_t p_pixels) {
 	RD *rd = RD::get_singleton();
+	const uint64_t now = rd->get_frames_drawn();
+	if (p_pixels < sampler_pixels && now < sampler_used_frame + 60u) {
+		return;
+	}
+	sampler_pixels = p_pixels;
+	sampler_used_frame = now;
 	if (sampler_bias == p_mipmap_bias && sampler_anisotropy == p_anisotropy_level) {
 		return;
 	}
 	if (linear_sampler.is_valid()) {
-		if (rd->get_frames_drawn() < sampler_change_frame + 60u) {
+		if (now < sampler_change_frame + 60u) {
 			return;
 		}
 		rd->free_rid(linear_sampler);
 		linear_sampler = RID();
 	}
-	sampler_change_frame = rd->get_frames_drawn();
+	sampler_change_frame = now;
 	sampler_bias = p_mipmap_bias;
 	sampler_anisotropy = p_anisotropy_level;
 }

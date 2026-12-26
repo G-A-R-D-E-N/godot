@@ -196,6 +196,8 @@ private:
 	float sampler_bias = 0.0f;
 	uint32_t sampler_anisotropy = 4;
 	uint64_t sampler_change_frame = 0;
+	uint32_t sampler_pixels = 0;
+	uint64_t sampler_used_frame = 0;
 	static RID _get_rd_texture(RID p_texture, bool p_srgb);
 	uint32_t _register_texture(RID p_tex_rid, bool p_srgb);
 	bool _is_full_shader(RID p_material_rid);
@@ -218,7 +220,7 @@ public:
 	~VisbufMaterialTable();
 
 	void begin_frame();
-	void set_texture_filter(float p_mipmap_bias, uint32_t p_anisotropy_level);
+	void set_texture_filter(float p_mipmap_bias, uint32_t p_anisotropy_level, uint32_t p_pixels);
 	uint32_t get_texture_count() const { return texture_rids.size() - free_texture_slots.size(); }
 	uint32_t get_or_register_material(RID p_material_rid, bool p_uses_vertex = false, bool p_alpha_clip = false, bool p_depth_only = false);
 	uint32_t get_material_state(RID p_material_rid, bool p_uses_vertex, bool p_alpha_clip, bool p_depth_only = false);
