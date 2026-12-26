@@ -484,7 +484,7 @@ Node *SceneState::_instantiate(GenEditState p_edit_state, LocalVector<DeferredNo
 				if (unlikely(!missing_resource_properties.is_empty())) {
 					missing_resource_properties.clear();
 				}
-				const bool fast_3d_ok = !is_editor && !missing_node && node->get_script_instance() == nullptr;
+				bool fast_3d_ok = !is_editor && !missing_node && node->get_script_instance() == nullptr && node->_get_extension() == nullptr;
 
 				for (int j = 0; j < nprop_count; j++) {
 					bool valid;
@@ -548,6 +548,7 @@ Node *SceneState::_instantiate(GenEditState p_edit_state, LocalVector<DeferredNo
 						for (const Pair<StringName, Variant> &E : old_state) {
 							node->set(E.first, E.second);
 						}
+						fast_3d_ok = fast_3d_ok && node->get_script_instance() == nullptr;
 					} else {
 						const Variant *val_ptr = &props[nprops[j].value];
 						Variant value_copy;
