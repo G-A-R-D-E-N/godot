@@ -869,6 +869,8 @@ void SkyRD::init() {
 		uint32_t directional_light_buffer_size = sky_scene_state.max_directional_lights * sizeof(SkyDirectionalLightData);
 		sky_scene_state.directional_lights = memnew_arr(SkyDirectionalLightData, sky_scene_state.max_directional_lights);
 		sky_scene_state.last_frame_directional_lights = memnew_arr(SkyDirectionalLightData, sky_scene_state.max_directional_lights);
+		memset(sky_scene_state.directional_lights, 0, directional_light_buffer_size);
+		memset(sky_scene_state.last_frame_directional_lights, 0, directional_light_buffer_size);
 		sky_scene_state.last_frame_directional_light_count = sky_scene_state.max_directional_lights + 1;
 		sky_scene_state.directional_light_buffer = RD::get_singleton()->uniform_buffer_create(directional_light_buffer_size);
 
@@ -1765,8 +1767,8 @@ void SkyRD::update_res_buffers(Ref<RenderSceneBuffersRD> p_render_buffers, RID p
 			Vector3 cur_dir0_dir;
 			Vector3 cur_dir0_color;
 			float cur_dir0_energy = 0.0f;
-			if (sky_scene_state.ubo.directional_light_count > 0 && sky_scene_state.directional_lights) {
-				const SkyDirectionalLightData &dl0 = sky_scene_state.directional_lights[0];
+			if (sky_scene_state.ubo.directional_light_count > 0 && sky_scene_state.last_frame_directional_lights) {
+				const SkyDirectionalLightData &dl0 = sky_scene_state.last_frame_directional_lights[0];
 				cur_dir0_dir = Vector3(dl0.direction[0], dl0.direction[1], dl0.direction[2]);
 				cur_dir0_color = Vector3(dl0.color[0], dl0.color[1], dl0.color[2]);
 				cur_dir0_energy = dl0.energy;

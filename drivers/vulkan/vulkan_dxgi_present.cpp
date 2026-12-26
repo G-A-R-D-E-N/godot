@@ -84,6 +84,8 @@ struct VulkanDxgiPresent::Data {
 	VkSemaphore drawn_semaphore = VK_NULL_HANDLE;
 	VkSemaphore copied_semaphore = VK_NULL_HANDLE;
 
+	HMODULE dxgi_module = nullptr;
+	HMODULE d3d11_module = nullptr;
 	ComPtr<IDXGIFactory5> factory;
 	ComPtr<ID3D11Device5> device;
 	ComPtr<ID3D11DeviceContext4> context;
@@ -167,13 +169,13 @@ bool VulkanDxgiPresent::_initialize(VkPhysicalDevice p_physical_device, VkDevice
 		return false;
 	}
 
-	const HMODULE dxgi_library = LoadLibraryExW(L"dxgi.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
-	const HMODULE d3d11_library = LoadLibraryExW(L"d3d11.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
-	if (dxgi_library == nullptr || d3d11_library == nullptr) {
+	d.dxgi_module = LoadLibraryExW(L"dxgi.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+	d.d3d11_module = LoadLibraryExW(L"d3d11.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+	if (d.dxgi_module == nullptr || d.d3d11_module == nullptr) {
 		return false;
 	}
-	const CreateFactoryFunction create_factory = CreateFactoryFunction((void *)GetProcAddress(dxgi_library, "CreateDXGIFactory2"));
-	const PFN_D3D11_CREATE_DEVICE create_device = PFN_D3D11_CREATE_DEVICE((void *)GetProcAddress(d3d11_library, "D3D11CreateDevice"));
+	const CreateFactoryFunction create_factory = CreateFactoryFunction((void *)GetProcAddress(d.dxgi_module, "CreateDXGIFactory2"));
+	const PFN_D3D11_CREATE_DEVICE create_device = PFN_D3D11_CREATE_DEVICE((void *)GetProcAddress(d.d3d11_module, "D3D11CreateDevice"));
 	if (create_factory == nullptr || create_device == nullptr || FAILED(create_factory(0, IID_PPV_ARGS(&d.factory)))) {
 		return false;
 	}
@@ -409,7 +411,15 @@ VulkanDxgiPresent::~VulkanDxgiPresent() {
 		data->context->ClearState();
 		data->context->Flush();
 	}
+	const HMODULE d3d11_module = data->d3d11_module;
+	const HMODULE dxgi_module = data->dxgi_module;
 	memdelete(data);
+	if (d3d11_module != nullptr) {
+		FreeLibrary(d3d11_module);
+	}
+	if (dxgi_module != nullptr) {
+		FreeLibrary(dxgi_module);
+	}
 }
 
 #else
