@@ -895,7 +895,7 @@ void ResourceCache::get_cached_resources(List<Ref<Resource>> *p_resources) {
 		if (ref.is_null()) {
 			if (current && *current == raw_res) {
 				// This resource is in the process of being deleted, ignore its existence.
-				(*current)->path_cache = String();
+				// Do not mutate path_cache here because ~Resource() reads it before locking.
 				resources.erase(path);
 			}
 			continue;

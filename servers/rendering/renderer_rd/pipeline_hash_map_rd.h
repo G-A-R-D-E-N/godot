@@ -121,19 +121,22 @@ private:
 			for (KeyValue<uint32_t, WorkerThreadPool::TaskID> key_value : compilation_tasks) {
 				tasks_to_wait.push_back({ key_value.key, key_value.value });
 			}
+			compilation_tasks.clear();
 		}
 
-		for (Pair<uint32_t, WorkerThreadPool::TaskID> &task : tasks_to_wait) {
+		LocalVector<Pair<uint32_t, WorkerThreadPool::TaskID>> busy_tasks;
+		for (const Pair<uint32_t, WorkerThreadPool::TaskID> &task : tasks_to_wait) {
 			if (WorkerThreadPool::get_singleton()->wait_for_task_completion(task.second) == ERR_BUSY) {
-				task.second = WorkerThreadPool::INVALID_TASK_ID;
+				busy_tasks.push_back(task);
 			}
 		}
 
-		MutexLock local_lock(local_mutex);
-		for (const Pair<uint32_t, WorkerThreadPool::TaskID> &task : tasks_to_wait) {
-			HashMap<uint32_t, WorkerThreadPool::TaskID>::Iterator task_it = compilation_tasks.find(task.first);
-			if (task_it != compilation_tasks.end() && task_it->value == task.second) {
-				compilation_tasks.remove(task_it);
+		if (!busy_tasks.is_empty()) {
+			MutexLock local_lock(local_mutex);
+			for (const Pair<uint32_t, WorkerThreadPool::TaskID> &task : busy_tasks) {
+				if (!compilation_tasks.has(task.first)) {
+					compilation_tasks.insert(task.first, task.second);
+				}
 			}
 		}
 	}

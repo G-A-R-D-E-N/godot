@@ -37,7 +37,51 @@
 
 #include <utility>
 
+namespace {
+Mutex s_abandoned_tasks_mutex;
+LocalVector<WorkerThreadPool::TaskID> s_abandoned_tasks;
+
+void _reclaim_abandoned_tasks() {
+	WorkerThreadPool *pool = WorkerThreadPool::get_singleton();
+	if (pool == nullptr) {
+		return;
+	}
+
+	LocalVector<WorkerThreadPool::TaskID> completed;
+	{
+		MutexLock lock(s_abandoned_tasks_mutex);
+		uint32_t write_idx = 0;
+		for (uint32_t i = 0; i < s_abandoned_tasks.size(); i++) {
+			const WorkerThreadPool::TaskID id = s_abandoned_tasks[i];
+			if (pool->is_task_completed(id)) {
+				completed.push_back(id);
+			} else {
+				s_abandoned_tasks[write_idx++] = id;
+			}
+		}
+		s_abandoned_tasks.resize(write_idx);
+	}
+
+	LocalVector<WorkerThreadPool::TaskID> retry;
+	for (uint32_t i = 0; i < completed.size(); i++) {
+		const WorkerThreadPool::TaskID id = completed[i];
+		if (pool->wait_for_task_completion(id) == ERR_BUSY) {
+			retry.push_back(id);
+		}
+	}
+
+	if (!retry.is_empty()) {
+		MutexLock lock(s_abandoned_tasks_mutex);
+		for (uint32_t i = 0; i < retry.size(); i++) {
+			s_abandoned_tasks.push_back(retry[i]);
+		}
+	}
+}
+} // namespace
+
 MeshletDagCache::~MeshletDagCache() {
+	_reclaim_abandoned_tasks();
+
 	LocalVector<AsyncJob *> pending;
 	{
 		MutexLock lock(job_mutex);
@@ -53,6 +97,10 @@ MeshletDagCache::~MeshletDagCache() {
 		if (pool != nullptr && job->task_id != WorkerThreadPool::INVALID_TASK_ID) {
 			const Error err = pool->wait_for_task_completion(job->task_id);
 			if (err == ERR_BUSY) {
+				{
+					MutexLock lock(s_abandoned_tasks_mutex);
+					s_abandoned_tasks.push_back(job->task_id);
+				}
 				if ((job->lifetime_flags.fetch_or(2u, std::memory_order_acq_rel) & 1u) != 0u) {
 					memdelete(job);
 				}
@@ -297,6 +345,7 @@ PackedByteArray MeshletDagCache::build_sync(const PackedVector3Array &p_position
 }
 
 int64_t MeshletDagCache::build_async(const PackedVector3Array &p_positions, const PackedInt32Array &p_indices, int p_max_vertices, int p_max_triangles) {
+	_reclaim_abandoned_tasks();
 	if (!is_enabled()) {
 		return -1;
 	}
@@ -363,6 +412,7 @@ bool MeshletDagCache::is_job_complete(int64_t p_job_id) const {
 }
 
 PackedByteArray MeshletDagCache::take_job_result(int64_t p_job_id) {
+	_reclaim_abandoned_tasks();
 	AsyncJob *job = nullptr;
 	{
 		MutexLock lock(job_mutex);
