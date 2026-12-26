@@ -1109,6 +1109,7 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 	const float inv_z_max_16 = z_max > 0.0f ? (16.0f / z_max) : 0.0f;
 	const bool need_lod = scene_data->screen_mesh_lod_threshold > 0.0;
 	const bool track_dynamic = p_pass_mode == PASS_MODE_DEPTH_NORMAL_ROUGHNESS || p_pass_mode == PASS_MODE_DEPTH_NORMAL_ROUGHNESS_VOXEL_GI || p_pass_mode == PASS_MODE_DEPTH_NORMAL_ROUGHNESS_PT_SIGNALS || p_pass_mode == PASS_MODE_COLOR;
+	const bool old_moves_are_over = track_dynamic && GLOBAL_GET_CACHED(bool, "rendering/limits/spatial_indexer/moves_count_for_next_frame");
 	const bool needs_motion = p_using_motion_pass || (visbuf_live && p_render_data->scene_data->calculate_motion_vectors);
 #ifdef DEBUG_ENABLED
 	const bool debug_overdraw = unlikely(get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_OVERDRAW);
@@ -1293,7 +1294,7 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 				}
 			}
 			if (track_dynamic) {
-				bool transform_changed = inst->transform_status == GeometryInstanceForwardClustered::TransformStatus::MOVED;
+				bool transform_changed = inst->transform_status == GeometryInstanceForwardClustered::TransformStatus::MOVED && !(old_moves_are_over && frame > inst->prev_transform_change_frame);
 				bool has_mesh_instance = inst->mesh_instance.is_valid();
 				bool uses_particles = inst->base_flags & INSTANCE_DATA_FLAG_PARTICLES;
 				bool is_multimesh_with_motion = !uses_particles && (inst->base_flags & INSTANCE_DATA_FLAG_MULTIMESH) && mesh_storage->_multimesh_uses_motion_vectors_offsets(inst->data->base);
