@@ -192,13 +192,14 @@ bool MediaRendererRD::_ensure_device() {
 	march_modes.push_back("\n#define MODE_AMBIENT\n#define USE_DDGI\n");
 	march_modes.push_back("\n#define MODE_LAMP_PICK\n");
 	uint32_t device_threads = uint32_t(MIN(rd->limit_get(RD::LIMIT_MAX_COMPUTE_WORKGROUP_INVOCATIONS), rd->limit_get(RD::LIMIT_MAX_COMPUTE_WORKGROUP_SIZE_X)));
-	uint32_t grid_threads = MAX(64u, MIN(uint32_t(CLAMP(int(GLOBAL_GET(GARDEN_MEDIA_SETTING("multi_scatter_grid_threads"))), 64, 256)), device_threads) / 64u * 64u);
+	uint32_t wanted_threads = uint32_t(CLAMP(int(GLOBAL_GET(GARDEN_MEDIA_SETTING("multi_scatter_grid_threads"))), 64, 1024));
+	uint32_t solve_threads = MAX(64u, MIN(MIN(wanted_threads, device_threads), rd->get_device_api_name() == "Metal" ? 256u : 1024u) / 64u * 64u);
+	uint32_t grid_threads = MIN(solve_threads, 256u);
 	march_modes.push_back("\n#define MODE_MULTISCATTER\n#define MEDIA_GRID_THREADS " + itos(grid_threads) + "\n");
 	march_modes.push_back("\n#define MODE_MARCH_LOW\n");
 	march_modes.push_back("\n#define MODE_UPSAMPLE\n");
 	march_modes.push_back("\n#define MODE_MULTISCATTER\n#define MEDIA_MS_INIT\n#define MEDIA_GRID_THREADS " + itos(MS_INIT_THREADS) + "\n");
 	uint32_t shared_cells = CLAMP((uint32_t(rd->limit_get(RD::LIMIT_MAX_COMPUTE_SHARED_MEMORY_SIZE)) - 16u) / 16u, 1u, MS_SHARED_MAX_CELLS);
-	uint32_t solve_threads = grid_threads == 256u && device_threads >= MS_SOLVE_THREADS ? MS_SOLVE_THREADS : grid_threads;
 	march_modes.push_back("\n#define MODE_MULTISCATTER\n#define MEDIA_MS_SOLVE\n#define MEDIA_GRID_THREADS " + itos(solve_threads) + "\n#define MEDIA_MS_SHARED_CELLS " + itos(shared_cells) + "\n");
 	uint32_t max_directional = MAX(RendererRD::LightStorage::get_singleton()->get_max_directional_lights(), 1u);
 	march_defines = "\n#define MAX_DIRECTIONAL_LIGHT_DATA_STRUCTS " + itos(max_directional) + "\n#define MEDIA_MAX_DIRECTIONAL_LIGHTS " + itos(RendererSceneRender::MAX_DIRECTIONAL_LIGHTS) + "\n";

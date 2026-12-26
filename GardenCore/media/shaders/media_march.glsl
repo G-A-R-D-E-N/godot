@@ -743,6 +743,7 @@ vec3 media_optical_depth(vec3 p_from, vec3 p_to) {
 		uint n = clamp(uint(ceil((t1 - t0) / (voxel * 2.0))), 1u, max(uint(params.shadow_steps), 1u));
 		float ds = (t1 - t0) / float(n);
 		float sum = 0.0;
+#ifdef MEDIA_MS_INIT
 		uvec4 bricks = instances.data[index].bricks;
 		for (uint k = 0u; k < n; k += 4u) {
 			vec4 at = t0 + (vec4(float(k)) + vec4(0.5, 1.5, 2.5, 3.5)) * ds;
@@ -750,6 +751,11 @@ vec3 media_optical_depth(vec3 p_from, vec3 p_to) {
 			rho = mix(vec4(0.0), rho, lessThan(uvec4(k) + uvec4(0u, 1u, 2u, 3u), uvec4(n)));
 			sum = sum + rho.x + rho.y + rho.z + rho.w;
 		}
+#else
+		for (uint k = 0u; k < n; k++) {
+			sum += media_density(index, o + d * (t0 + (float(k) + 0.5) * ds));
+		}
+#endif
 		tau += (instances.data[index].medium.sigma_s.rgb + instances.data[index].medium.sigma_a.rgb) * (sum * ds);
 		}
 	}
