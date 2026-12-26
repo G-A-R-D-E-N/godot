@@ -2422,7 +2422,7 @@ Variant MaterialStorage::material_get_declared_param(RID p_material, const Strin
 	if (value) {
 		return *value;
 	}
-	if (uniform->array_size == 0) {
+	if (uniform->is_texture() && uniform->array_size == 0 && uniform->scope != ShaderLanguage::ShaderNode::Uniform::SCOPE_GLOBAL) {
 		HashMap<StringName, HashMap<int, RID>>::ConstIterator default_tex = material->shader->default_texture_parameter.find(p_param);
 		if (default_tex && default_tex->value.has(0)) {
 			return default_tex->value[0];
