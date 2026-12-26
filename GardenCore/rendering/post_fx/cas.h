@@ -60,7 +60,8 @@ private:
 		float source_size[2];
 		float dest_size[2];
 		float sharpness;
-		float pad[3];
+		float amount;
+		float pad[2];
 	};
 
 	CasShaderRD cas_shader;

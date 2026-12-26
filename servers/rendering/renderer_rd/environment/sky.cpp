@@ -134,6 +134,9 @@ void SkyRD::SkyShaderData::set_code(const String &p_code) {
 	print_line("\n**fragment_globals:\n" + gen_code.stage_globals[ShaderCompiler::STAGE_FRAGMENT]);
 #endif
 
+	for (PipelineCacheRD &pipeline : pipelines) {
+		pipeline.clear();
+	}
 	scene_singleton->sky.sky_shader.shader.version_set_code(version, gen_code.code, gen_code.uniforms, gen_code.stage_globals[ShaderCompiler::STAGE_VERTEX], gen_code.stage_globals[ShaderCompiler::STAGE_FRAGMENT], gen_code.defines);
 	ERR_FAIL_COND(!scene_singleton->sky.sky_shader.shader.version_is_valid(version));
 
@@ -181,7 +184,9 @@ Pair<ShaderRD *, RID> SkyRD::SkyShaderData::get_native_shader_and_version() cons
 SkyRD::SkyShaderData::~SkyShaderData() {
 	RendererSceneRenderRD *scene_singleton = static_cast<RendererSceneRenderRD *>(RendererSceneRenderRD::singleton);
 	ERR_FAIL_NULL(scene_singleton);
-	//pipeline variants will clear themselves if shader is gone
+	for (PipelineCacheRD &pipeline : pipelines) {
+		pipeline.clear();
+	}
 	if (version.is_valid()) {
 		scene_singleton->sky.sky_shader.shader.version_free(version);
 	}
@@ -1076,6 +1081,9 @@ SkyRD::~SkyRD() {
 	}
 
 	SkyMaterialData *md = static_cast<SkyMaterialData *>(material_storage->material_get_data(sky_shader.default_material, RendererRD::MaterialStorage::SHADER_TYPE_SKY));
+	for (PipelineCacheRD &pipeline : md->shader_data->pipelines) {
+		pipeline.clear();
+	}
 	sky_shader.shader.version_free(md->shader_data->version);
 	RD::get_singleton()->free_rid(sky_scene_state.directional_light_buffer);
 	RD::get_singleton()->free_rid(sky_scene_state.uniform_buffer);
@@ -1107,6 +1115,7 @@ static bool _sky_lights_match(const SkyRD::SkyDirectionalLightData &p_a, const S
 
 void SkyRD::setup_sky(const RenderDataRD *p_render_data, const Size2i p_screen_size) {
 	RendererRD::LightStorage *light_storage = RendererRD::LightStorage::get_singleton();
+	is_probe_face = p_render_data->reflection_probe.is_valid();
 	ERR_FAIL_COND(p_render_data->environment.is_null());
 
 	ERR_FAIL_COND(p_render_data->render_buffers.is_null());
@@ -1438,6 +1447,18 @@ void SkyRD::setup_sky(const RenderDataRD *p_render_data, const Size2i p_screen_s
 	}
 }
 
+bool SkyRD::_may_leave_out_sky() const {
+	return !is_probe_face && GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/leave_out_unready_sky") && (!sky_was_drawn || RendererSceneRenderRD::get_singleton()->is_covered_by_loading_screen());
+}
+
+bool SkyRD::_order_pipeline(SkyShaderData *p_shader_data, SkyVersion p_version, RID p_framebuffer, uint32_t p_render_pass) const {
+	return p_shader_data->pipelines[p_version].order_render_pipeline(RD::get_singleton()->framebuffer_get_format(p_framebuffer), p_render_pass);
+}
+
+void SkyRD::_set_sky_left_out() const {
+	RendererSceneRenderRD::get_singleton()->set_left_out(RSG::rasterizer->get_frame_number());
+}
+
 void SkyRD::update_radiance_buffers(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_env, const Vector3 &p_global_pos, double p_time, float p_luminance_multiplier, float p_brightness_multiplier) {
 	ERR_FAIL_COND(p_render_buffers.is_null());
 	ERR_FAIL_COND(p_env.is_null());
@@ -1472,6 +1493,22 @@ void SkyRD::update_radiance_buffers(Ref<RenderSceneBuffersRD> p_render_buffers, 
 	const bool cycle_can_start = sky->processing_layer >= max_processing_layer || update_single_frame;
 	if (sky->update_requested && cycle_can_start) {
 		sky->reflection.dirty = true;
+	}
+
+	radiance_left_out = false;
+	if (sky->reflection.dirty && cycle_can_start && _may_leave_out_sky()) {
+		bool ready = _order_pipeline(shader_data, SKY_VERSION_OCTMAP, sky->reflection.layers[0].mipmaps[0].framebuffer);
+		if (shader_data->uses_half_res && roughness_layers >= 2) {
+			ready &= _order_pipeline(shader_data, SKY_VERSION_OCTMAP_HALF_RES, sky->reflection.layers[0].mipmaps[1].framebuffer);
+		}
+		if (shader_data->uses_quarter_res && roughness_layers >= 3) {
+			ready &= _order_pipeline(shader_data, SKY_VERSION_OCTMAP_QUARTER_RES, sky->reflection.layers[0].mipmaps[2].framebuffer);
+		}
+		radiance_left_out = !ready;
+		if (!ready) {
+			_set_sky_left_out();
+			return;
+		}
 	}
 
 	// Update radiance octmap
@@ -1610,6 +1647,7 @@ void SkyRD::update_res_buffers(Ref<RenderSceneBuffersRD> p_render_buffers, RID p
 	SkyShaderData *shader_data = material_data->shader_data;
 	ERR_FAIL_NULL(shader_data);
 
+	res_buffers_left_out = false;
 	if (!shader_data->uses_quarter_res && !shader_data->uses_half_res) {
 		return;
 	}
@@ -1618,6 +1656,23 @@ void SkyRD::update_res_buffers(Ref<RenderSceneBuffersRD> p_render_buffers, RID p
 	ERR_FAIL_NULL(sky);
 
 	material_data->set_as_used();
+
+	if (_may_leave_out_sky()) {
+		const bool multiview = sky_scene_state.view_count > 1;
+		const uint32_t usage = RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_COLOR_ATTACHMENT_BIT;
+		if (shader_data->uses_quarter_res) {
+			RID texture = p_render_buffers->create_texture(RB_SCOPE_SKY, RB_QUARTER_TEXTURE, texture_format, usage, RD::TEXTURE_SAMPLES_1, sky->screen_size / 4);
+			res_buffers_left_out |= !_order_pipeline(shader_data, multiview ? SKY_VERSION_QUARTER_RES_MULTIVIEW : SKY_VERSION_QUARTER_RES, FramebufferCacheRD::get_singleton()->get_cache_multiview(sky_scene_state.view_count, texture));
+		}
+		if (shader_data->uses_half_res) {
+			RID texture = p_render_buffers->create_texture(RB_SCOPE_SKY, RB_HALF_TEXTURE, texture_format, usage, RD::TEXTURE_SAMPLES_1, sky->screen_size / 2);
+			res_buffers_left_out |= !_order_pipeline(shader_data, multiview ? SKY_VERSION_HALF_RES_MULTIVIEW : SKY_VERSION_HALF_RES, FramebufferCacheRD::get_singleton()->get_cache_multiview(sky_scene_state.view_count, texture));
+		}
+		if (res_buffers_left_out) {
+			_set_sky_left_out();
+			return;
+		}
+	}
 
 	RENDER_TIMESTAMP("Setup Sky Resolution Buffers");
 	RD::get_singleton()->draw_command_begin_label("Setup Sky Resolution Buffers");
@@ -1690,7 +1745,17 @@ void SkyRD::draw_sky(RD::DrawListID p_draw_list, Ref<RenderSceneBuffersRD> p_ren
 
 	bool is_multiview = sky_scene_state.view_count > 1;
 
-	PipelineCacheRD *pipeline = &shader_data->pipelines[is_multiview ? SKY_VERSION_BACKGROUND_MULTIVIEW : SKY_VERSION_BACKGROUND];
+	const SkyVersion version = is_multiview ? SKY_VERSION_BACKGROUND_MULTIVIEW : SKY_VERSION_BACKGROUND;
+	if (_may_leave_out_sky()) {
+		const bool ready = _order_pipeline(shader_data, version, p_fb, RD::get_singleton()->draw_list_get_current_pass());
+		if (!ready || res_buffers_left_out) {
+			_set_sky_left_out();
+			return;
+		}
+	}
+	sky_was_drawn |= background == RSE::ENV_BG_SKY && !radiance_left_out && !is_probe_face;
+
+	PipelineCacheRD *pipeline = &shader_data->pipelines[version];
 
 	RID default_shader_rd = sky_shader.get_default_shader_rd(is_multiview);
 
@@ -1734,10 +1799,14 @@ void SkyRD::invalidate_sky(Sky *p_sky, uint32_t p_reasons) {
 
 void SkyRD::_create_radiance_textures(Sky *p_sky, RD::TextureFormat p_format) {
 	const bool use_working = p_sky->uses_working_radiance();
-	if (use_working) {
+	const bool starts_black = GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/leave_out_unready_sky");
+	if (use_working || starts_black) {
 		p_format.usage_bits |= RD::TEXTURE_USAGE_CAN_COPY_TO_BIT;
 	}
 	p_sky->radiance = RD::get_singleton()->texture_create(p_format, RD::TextureView());
+	if (starts_black) {
+		RD::get_singleton()->texture_clear(p_sky->radiance, Color(0, 0, 0, 0), 0, p_format.mipmaps, 0, p_format.array_layers);
+	}
 	if (use_working) {
 		p_format.usage_bits &= ~RD::TEXTURE_USAGE_CAN_COPY_TO_BIT;
 		p_format.usage_bits |= RD::TEXTURE_USAGE_CAN_COPY_FROM_BIT;

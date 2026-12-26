@@ -59,6 +59,7 @@ class Performance : public Object {
 	double _process_time;
 	double _physics_process_time;
 	double _navigation_process_time;
+	double _render_thread_wait_time = 0.0;
 
 public:
 	enum Monitor {
@@ -127,6 +128,7 @@ public:
 #ifdef MODULE_TEXTURE_STREAMING_ENABLED
 		RENDER_STREAMING_TEXTURE_MEM_USED,
 #endif
+		TIME_RENDER_THREAD_WAIT,
 		MONITOR_MAX
 	};
 
@@ -145,6 +147,7 @@ public:
 	void set_process_time(double p_pt);
 	void set_physics_process_time(double p_pt);
 	void set_navigation_process_time(double p_pt);
+	void set_render_thread_wait_time(double p_time) { _render_thread_wait_time = p_time; }
 
 	void add_custom_monitor(const StringName &p_id, const Callable &p_callable, const Vector<Variant> &p_args, MonitorType p_type = MONITOR_TYPE_QUANTITY);
 	void remove_custom_monitor(const StringName &p_id);

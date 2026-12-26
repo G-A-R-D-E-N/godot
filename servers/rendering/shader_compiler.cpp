@@ -658,19 +658,8 @@ String ShaderCompiler::_dump_node_code(const SL::Node *p_node, int p_level, Gene
 						uniform_sizes.write[uniform.order] = ShaderLanguage::get_datatype_size(ShaderLanguage::TYPE_UINT);
 						uniform_alignments.write[uniform.order] = _get_datatype_alignment(ShaderLanguage::TYPE_UINT);
 					} else {
-						// The following code enforces a 16-byte alignment of uniform arrays.
-						if (uniform.array_size > 0) {
-							int size = ShaderLanguage::get_datatype_size(uniform.type) * uniform.array_size;
-							int m = (16 * uniform.array_size);
-							if ((size % m) != 0) {
-								size += m - (size % m);
-							}
-							uniform_sizes.write[uniform.order] = size;
-							uniform_alignments.write[uniform.order] = 16;
-						} else {
-							uniform_sizes.write[uniform.order] = ShaderLanguage::get_datatype_size(uniform.type);
-							uniform_alignments.write[uniform.order] = _get_datatype_alignment(uniform.type);
-						}
+						uniform_sizes.write[uniform.order] = ShaderLanguage::get_uniform_size(uniform.type, uniform.array_size);
+						uniform_alignments.write[uniform.order] = uniform.array_size > 0 ? 16 : _get_datatype_alignment(uniform.type);
 					}
 				}
 

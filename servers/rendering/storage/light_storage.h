@@ -214,13 +214,15 @@ public:
 	virtual void shadow_atlas_set_size(RID p_atlas, int p_size, bool p_use_16_bits = true) = 0;
 	virtual void shadow_atlas_set_quadrant_subdivision(RID p_atlas, int p_quadrant, int p_subdivision) = 0;
 	virtual bool shadow_atlas_update_light(RID p_atlas, RID p_light_instance, float p_coverage, uint64_t p_light_version) = 0;
+	virtual bool shadow_atlas_is_light_static_valid(RID p_atlas, RID p_light_instance, uint64_t p_static_version) { return false; }
+	virtual void shadow_atlas_set_light_static_version(RID p_atlas, RID p_light_instance, uint64_t p_static_version) {}
 
 	virtual void shadow_atlas_update(RID p_atlas) = 0;
 
 	virtual void directional_shadow_atlas_set_size(int p_size, bool p_16_bits = true) = 0;
 	virtual uint64_t directional_shadow_get_static_atlas_generation() const { return 0; }
 	virtual RID directional_shadow_get_static_atlas_owner() const { return RID(); }
-	virtual void directional_shadow_set_static_atlas_owner(RID p_light_instance) {}
+	virtual bool directional_shadow_claim_static_atlas(RID p_light_instance, RID p_viewport, RSE::LightDirectionalShadowMode p_shadow_mode, uint32_t p_scene_objects, uint32_t p_pixels, uint64_t p_frame) { return false; }
 	virtual int get_directional_light_shadow_size(RID p_light_instance) = 0;
 	virtual void set_directional_shadow_count(int p_count) = 0;
 };

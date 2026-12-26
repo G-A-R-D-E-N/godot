@@ -84,16 +84,33 @@ static bool _write_single_variant_cache_payload(const Ref<FileAccess> &p_file, c
 	return ok && p_file->get_error() == OK;
 }
 
-void ShaderRD::register_lazy_precompile_variant(int p_variant) {
+void ShaderRD::register_lazy_precompile_variant(int p_variant, bool p_requested) {
 	if (p_variant < 0 || p_variant >= variant_defines.size() || !variants_enabled[p_variant]) {
 		return;
 	}
 	MutexLock lock(lazy_precompile_mutex);
-	if (uint32_t(p_variant) >= lazy_precompile_registered.size() || lazy_precompile_registered[p_variant]) {
+	if (uint32_t(p_variant) >= lazy_precompile_registered.size()) {
+		return;
+	}
+	if (p_requested) {
+		lazy_precompile_requested[p_variant] = 1;
+	}
+	if (lazy_precompile_registered[p_variant]) {
 		return;
 	}
 	lazy_precompile_registered[p_variant] = 1;
 	lazy_precompile_variants.push_back(p_variant);
+}
+
+Vector<int> ShaderRD::get_lazy_precompile_variants(bool p_only_requested) {
+	Vector<int> variants;
+	MutexLock lock(lazy_precompile_mutex);
+	for (uint32_t i = 0; i < lazy_precompile_registered.size(); i++) {
+		if (p_only_requested ? lazy_precompile_requested[i] : lazy_precompile_registered[i]) {
+			variants.push_back(i);
+		}
+	}
+	return variants;
 }
 
 void ShaderRD::_initialize_lazy_version(Version *p_version, bool p_start_async) {
@@ -167,6 +184,8 @@ void ShaderRD::_lazy_precompile_start(Version *p_version) {
 		slot.version = p_version;
 		slot.variant = variant;
 		slot.placeholder = p_version->variants[variant];
+		p_version->lazy_precompile_started.clear(variant);
+		p_version->lazy_precompile_pending.set(variant);
 		slot.task_id = pool->add_template_task(
 				this,
 				&ShaderRD::_compile_lazy_precompile_slot,
@@ -177,17 +196,19 @@ void ShaderRD::_lazy_precompile_start(Version *p_version) {
 #endif
 }
 
-void ShaderRD::_commit_lazy_precompile_slot(Version *p_version, Version::LazyPrecompileSlot &p_slot) {
+void ShaderRD::_commit_lazy_precompile_slot(Version *p_version, Version::LazyPrecompileSlot &p_slot, bool p_discard) {
 	if (p_slot.committed) {
 		return;
 	}
 	p_slot.committed = true;
 
 	if (p_slot.claimed.set_if_clear()) {
-		p_slot.failed = !_compile_variant_into_rid(p_version, p_slot.variant, p_slot.placeholder, p_slot.shader);
+		p_slot.failed = p_discard || !_compile_variant_into_rid(p_version, p_slot.variant, p_slot.placeholder, p_slot.shader);
 	} else {
 		p_slot.compiled.wait();
 	}
+	p_version->lazy_precompile_pending.clear(p_slot.variant);
+	lazy_variants_finished.fetch_add(1, std::memory_order_acq_rel);
 
 	p_version->variant_compiled.write[p_slot.variant] = true;
 	if (p_slot.failed || p_slot.shader.is_null()) {
@@ -197,21 +218,32 @@ void ShaderRD::_commit_lazy_precompile_slot(Version *p_version, Version::LazyPre
 	}
 }
 
-void ShaderRD::_lazy_precompile_end(Version *p_version) {
-	if (p_version->lazy_precompile_slots == nullptr) {
-		return;
+void ShaderRD::_lazy_precompile_end(Version *p_version, bool p_discard) {
+	if (p_version->lazy_precompile_slots != nullptr) {
+		uint32_t count = p_version->lazy_precompile_slot_count;
+		for (uint32_t i = 0; i < count; i++) {
+			_commit_lazy_precompile_slot(p_version, p_version->lazy_precompile_slots[i], p_discard);
+		}
+
+		MutexLock lock(lazy_precompile_mutex);
+		lazy_precompile_retired.push_back({ p_version->lazy_precompile_slots, count });
+		p_version->lazy_precompile_slots = nullptr;
+		p_version->lazy_precompile_slot_count = 0;
+		_retire_lazy_precompile_slots(false);
 	}
 
-	uint32_t count = p_version->lazy_precompile_slot_count;
-	for (uint32_t i = 0; i < count; i++) {
-		_commit_lazy_precompile_slot(p_version, p_version->lazy_precompile_slots[i]);
-	}
+	if (!p_version->extra_lazy_slots.is_empty()) {
+		for (uint32_t i = 0; i < p_version->extra_lazy_slots.size(); i++) {
+			_commit_lazy_precompile_slot(p_version, *p_version->extra_lazy_slots[i], p_discard);
+		}
 
-	MutexLock lock(lazy_precompile_mutex);
-	lazy_precompile_retired.push_back({ p_version->lazy_precompile_slots, count });
-	p_version->lazy_precompile_slots = nullptr;
-	p_version->lazy_precompile_slot_count = 0;
-	_retire_lazy_precompile_slots(false);
+		MutexLock lock(lazy_precompile_mutex);
+		for (uint32_t i = 0; i < p_version->extra_lazy_slots.size(); i++) {
+			lazy_precompile_retired.push_back({ p_version->extra_lazy_slots[i], 1u });
+		}
+		p_version->extra_lazy_slots.clear();
+		_retire_lazy_precompile_slots(false);
+	}
 }
 
 void ShaderRD::_retire_lazy_precompile_slots(bool p_wait) {
@@ -246,7 +278,117 @@ void ShaderRD::_compile_lazy_precompile_slot(Version::LazyPrecompileSlot *p_slot
 		return;
 	}
 	p_slot->failed = !_compile_variant_into_rid(p_slot->version, p_slot->variant, p_slot->placeholder, p_slot->shader);
+	p_slot->version->lazy_precompile_pending.clear(p_slot->variant);
+	lazy_variants_finished.fetch_add(1, std::memory_order_acq_rel);
 	p_slot->compiled.post();
+}
+
+bool ShaderRD::version_is_variant_precompiling(RID p_version, int p_variant) {
+	if (!per_variant_lazy) {
+		return false;
+	}
+	Version *version = version_owner.get_or_null(p_version);
+	if (!version) {
+		return false;
+	}
+	if (version->dirty) {
+		register_lazy_precompile_variant(p_variant);
+		MutexLock lock(*version->mutex);
+		if (version->dirty) {
+			_initialize_lazy_version(version, false);
+		}
+	}
+	return version->lazy_precompile_pending.is_set(p_variant);
+}
+
+void ShaderRD::_start_awaited_variant(Version *p_version, int p_variant) {
+	if (!WorkerThreadPool::has_awaited_threads() || p_version->lazy_precompile_started.is_set(p_variant) || !p_version->mutex->try_lock()) {
+		return;
+	}
+	WorkerThreadPool::TaskID task_id = WorkerThreadPool::INVALID_TASK_ID;
+	for (uint32_t i = 0; i < p_version->lazy_precompile_slot_count; i++) {
+		if (p_version->lazy_precompile_slots[i].variant == p_variant) {
+			task_id = p_version->lazy_precompile_slots[i].task_id;
+		}
+	}
+	for (const Version::LazyPrecompileSlot *slot : p_version->extra_lazy_slots) {
+		if (slot->variant == p_variant) {
+			task_id = slot->task_id;
+		}
+	}
+	if (task_id == WorkerThreadPool::INVALID_TASK_ID || WorkerThreadPool::get_singleton()->start_awaited_task(task_id)) {
+		p_version->lazy_precompile_started.set(p_variant);
+	}
+	p_version->mutex->unlock();
+}
+
+bool ShaderRD::version_poll_or_start_variant(RID p_version, int p_variant) {
+	if (!per_variant_lazy) {
+		return true;
+	}
+	if (p_variant < 0 || p_variant >= variant_defines.size() || !variants_enabled[p_variant]) {
+		return true;
+	}
+	register_lazy_precompile_variant(p_variant);
+	Version *version = version_owner.get_or_null(p_version);
+	if (!version) {
+		return true;
+	}
+	if (version->lazy_precompile_pending.is_set(p_variant)) {
+		_start_awaited_variant(version, p_variant);
+		return false;
+	}
+	MutexLock lock(*version->mutex);
+	if (version->dirty) {
+		_initialize_lazy_version(version, true);
+	}
+	if (!version->valid || version->variant_compiled.size() <= p_variant) {
+		return true;
+	}
+	if (version->variant_compiled[p_variant]) {
+		return true;
+	}
+	if (version->lazy_precompile_slots != nullptr) {
+		for (uint32_t i = 0; i < version->lazy_precompile_slot_count; i++) {
+			if (version->lazy_precompile_slots[i].variant == p_variant) {
+				if (version->lazy_precompile_pending.is_set(p_variant)) {
+					return false;
+				}
+				_commit_lazy_precompile_slot(version, version->lazy_precompile_slots[i]);
+				return true;
+			}
+		}
+	}
+	for (uint32_t i = 0; i < version->extra_lazy_slots.size(); i++) {
+		if (version->extra_lazy_slots[i]->variant == p_variant) {
+			if (version->lazy_precompile_pending.is_set(p_variant)) {
+				return false;
+			}
+			_commit_lazy_precompile_slot(version, *version->extra_lazy_slots[i]);
+			return true;
+		}
+	}
+#ifdef THREADS_ENABLED
+	WorkerThreadPool *pool = WorkerThreadPool::get_singleton();
+	if (pool != nullptr && pool->get_thread_count() > 0) {
+		Version::LazyPrecompileSlot *slot = memnew_arr(Version::LazyPrecompileSlot, 1);
+		slot->version = version;
+		slot->variant = p_variant;
+		slot->placeholder = version->variants[p_variant];
+		version->lazy_precompile_started.clear(p_variant);
+		version->lazy_precompile_pending.set(p_variant);
+		slot->task_id = pool->add_template_task(
+				this,
+				&ShaderRD::_compile_lazy_precompile_slot,
+				slot,
+				false,
+				SNAME("ShaderLazyPrecompile"));
+		pool->move_task_to_front(slot->task_id);
+		version->extra_lazy_slots.push_back(slot);
+		return false;
+	}
+#endif
+	return true;
 }
 
 RID ShaderRD::_version_get_lazy_shader(Version *p_version, int p_variant) {
@@ -260,6 +402,12 @@ RID ShaderRD::_version_get_lazy_shader(Version *p_version, int p_variant) {
 				_commit_lazy_precompile_slot(p_version, p_version->lazy_precompile_slots[i]);
 				break;
 			}
+		}
+	}
+	for (uint32_t i = 0; i < p_version->extra_lazy_slots.size(); i++) {
+		if (p_version->extra_lazy_slots[i]->variant == p_variant) {
+			_commit_lazy_precompile_slot(p_version, *p_version->extra_lazy_slots[i]);
+			break;
 		}
 	}
 	if (!p_version->variant_compiled[p_variant]) {

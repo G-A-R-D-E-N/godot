@@ -37,7 +37,7 @@ struct GTAOConstants {
 	float EffectFalloffRange;
 
 	float RadiusMultiplier;
-	float Padding0;
+	float ThinSurfaceRelief;
 	float FinalValuePower;
 	float DenoiseBlurBeta;
 
@@ -168,6 +168,30 @@ mat3 XeGTAO_RotFromToMatrix(vec3 from, vec3 to) {
 	return mtx;
 }
 
+vec3 XeGTAO_NormalFromDepth(const uvec2 pixCoord, const GTAOConstants consts, sampler2D sourceViewspaceDepth, out float outConfidence) {
+	vec4 valuesUL = textureGather(sourceViewspaceDepth, vec2(pixCoord) * consts.ViewportPixelSize, 0);
+	vec4 valuesBR = textureGatherOffset(sourceViewspaceDepth, vec2(pixCoord) * consts.ViewportPixelSize, ivec2(1, 1), 0);
+	const vec2 screen_position = (vec2(pixCoord) + vec2(0.5)) * consts.ViewportPixelSize;
+	const vec2 pixel = consts.ViewportPixelSize;
+	vec4 edges = XeGTAO_CalculateEdges(valuesUL.y, valuesUL.x, valuesBR.z, valuesUL.z, valuesBR.x);
+
+	vec3 center = XeGTAO_ComputeViewspacePosition(screen_position, valuesUL.y, consts);
+	vec3 left = normalize(XeGTAO_ComputeViewspacePosition(screen_position - vec2(pixel.x, 0.0), valuesUL.x, consts) - center);
+	vec3 right = normalize(XeGTAO_ComputeViewspacePosition(screen_position + vec2(pixel.x, 0.0), valuesBR.z, consts) - center);
+	vec3 top = normalize(XeGTAO_ComputeViewspacePosition(screen_position - vec2(0.0, pixel.y), valuesUL.z, consts) - center);
+	vec3 bottom = normalize(XeGTAO_ComputeViewspacePosition(screen_position + vec2(0.0, pixel.y), valuesBR.x, consts) - center);
+
+	vec4 corners = vec4(edges.x * edges.z, edges.z * edges.y, edges.y * edges.w, edges.w * edges.x);
+	outConfidence = max(max(corners.x, corners.y), max(corners.z, corners.w));
+	vec4 accepted = clamp(corners + 0.01, 0.0, 1.0);
+	vec3 normal = accepted.x * cross(left, top) + accepted.y * cross(top, right) + accepted.z * cross(right, bottom) + accepted.w * cross(bottom, left);
+	normal = normalize(normal + vec3(0.0, 0.0, -1e-6));
+	if (consts.ThinSurfaceRelief > 0.0) {
+		normal = normalize(mix(normalize(-center), normal, outConfidence) + vec3(0.0, 0.0, -1e-6));
+	}
+	return normal;
+}
+
 void XeGTAO_MainPass(const uvec2 pixCoord, float sliceCount, float stepsPerSlice, const vec2 localNoise, vec3 viewspaceNormal, const GTAOConstants consts,
 		sampler2D sourceViewspaceDepth, out uint outWorkingAOTerm, out float outWorkingEdges) {
 	vec2 normalizedScreenPos = (vec2(pixCoord) + vec2(0.5)) * consts.ViewportPixelSize;
@@ -184,6 +208,11 @@ void XeGTAO_MainPass(const uvec2 pixCoord, float sliceCount, float stepsPerSlice
 
 	vec4 edgesLRTB = XeGTAO_CalculateEdges(viewspaceZ, pixLZ, pixRZ, pixTZ, pixBZ);
 	outWorkingEdges = XeGTAO_PackEdges(edgesLRTB);
+	const float raw_sky_z = abs(consts.DepthUnpackConsts.y) > 1e-6 ? XeGTAO_ScreenSpaceToViewSpaceDepth(0.0, consts) : 65504.0;
+	if (viewspaceZ >= clamp(raw_sky_z, 0.0, 65504.0) * 0.999) {
+		outWorkingAOTerm = XeGTAO_OutputWorkingTerm(1.0, viewspaceNormal);
+		return;
+	}
 
 	viewspaceZ *= 0.99999;
 
@@ -224,6 +253,8 @@ void XeGTAO_MainPass(const uvec2 pixCoord, float sliceCount, float stepsPerSlice
 		visibility += clamp((10.0 - screenspaceRadius) * 0.01, 0.0, 1.0) * 0.5;
 
 		const float minS = pixelTooCloseThreshold / screenspaceRadius;
+		const bool pow2_dist = (sampleDistributionPower == 2.0);
+		const bool no_thin_comp = (consts.ThinOccluderCompensation == 0.0);
 
 		for (float slice = 0.0; slice < sliceCount; slice++) {
 			float sliceK = (slice + noiseSlice) * inv_slices;
@@ -262,7 +293,7 @@ void XeGTAO_MainPass(const uvec2 pixCoord, float sliceCount, float stepsPerSlice
 
 				float s = (stepIndex + stepNoise) * inv_steps;
 
-				s = pow(s, sampleDistributionPower);
+				s = pow2_dist ? (s * s) : pow(s, sampleDistributionPower);
 
 				s += minS;
 
@@ -286,13 +317,22 @@ void XeGTAO_MainPass(const uvec2 pixCoord, float sliceCount, float stepsPerSlice
 				vec3 sampleDelta1 = (samplePos1 - pixCenterPos);
 				float xy_sq0 = dot(sampleDelta0.xy, sampleDelta0.xy);
 				float xy_sq1 = dot(sampleDelta1.xy, sampleDelta1.xy);
-				float inv_dist0 = inversesqrt(max(xy_sq0 + sampleDelta0.z * sampleDelta0.z, 1e-12));
-				float inv_dist1 = inversesqrt(max(xy_sq1 + sampleDelta1.z * sampleDelta1.z, 1e-12));
+				float dist_sq0 = xy_sq0 + sampleDelta0.z * sampleDelta0.z;
+				float dist_sq1 = xy_sq1 + sampleDelta1.z * sampleDelta1.z;
+				float inv_dist0 = inversesqrt(max(dist_sq0, 1e-12));
+				float inv_dist1 = inversesqrt(max(dist_sq1, 1e-12));
 
-				float z_thin0 = sampleDelta0.z * thin_scale;
-				float z_thin1 = sampleDelta1.z * thin_scale;
-				float falloffBase0 = sqrt(xy_sq0 + z_thin0 * z_thin0);
-				float falloffBase1 = sqrt(xy_sq1 + z_thin1 * z_thin1);
+				float falloffBase0;
+				float falloffBase1;
+				if (no_thin_comp) {
+					falloffBase0 = dist_sq0 * inv_dist0;
+					falloffBase1 = dist_sq1 * inv_dist1;
+				} else {
+					float z_thin0 = sampleDelta0.z * thin_scale;
+					float z_thin1 = sampleDelta1.z * thin_scale;
+					falloffBase0 = sqrt(xy_sq0 + z_thin0 * z_thin0);
+					falloffBase1 = sqrt(xy_sq1 + z_thin1 * z_thin1);
+				}
 				float weight0 = clamp(falloffBase0 * falloffMul + falloffAdd, 0.0, 1.0);
 				float weight1 = clamp(falloffBase1 * falloffMul + falloffAdd, 0.0, 1.0);
 

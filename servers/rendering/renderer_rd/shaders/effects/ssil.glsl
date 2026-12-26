@@ -237,6 +237,9 @@ void SSIL_tap_inner(const int p_quality_level, inout vec3 r_color_sum, inout flo
 	if (params.normal_rejection_amount > 0.0) {
 		vec3 sample_normal = load_normal(ivec2(p_sampling_uv * vec2(params.screen_size)));
 		normal_weight = mix(1.0, smoothstep(0.0, 0.1, -dot(sample_normal, hit_delta) * inv_len), params.normal_rejection_amount);
+		if (normal_weight <= 0.0) {
+			return;
+		}
 	}
 	vec3 sample_color = textureLod(last_frame, reprojected_sampling_uv, 5.0).rgb * sample_exposure;
 	sample_color /= (1.0 + dot(sample_color, vec3(0.299, 0.587, 0.114)));
@@ -284,10 +287,6 @@ void SSILTap(const int p_quality_level, inout vec3 r_color_sum, inout float r_ob
 }
 
 void generate_SSIL(out vec3 r_color, out vec4 r_edges, out float r_obscurance, out float r_weight, const vec2 p_pos, int p_quality_level, bool p_adaptive_base) {
-	sample_exposure = params.exposure / max(texelFetch(source_exposure, ivec2(0, 0), 0).r, 1e-6);
-#ifdef VALIDATE_SOURCE
-	inv_prev_depth_size = 1.0 / vec2(textureSize(previous_depth_mipmaps, 0).xy);
-#endif
 	vec2 pos_rounded = trunc(p_pos);
 	uvec2 upos = uvec2(pos_rounded);
 
@@ -297,14 +296,28 @@ void generate_SSIL(out vec3 r_color, out vec4 r_edges, out float r_obscurance, o
 	vec4 valuesUL = textureGather(source_depth_mipmaps, vec3(pos_rounded * params.half_screen_pixel_size, params.pass));
 	vec4 valuesBR = textureGather(source_depth_mipmaps, vec3((pos_rounded + vec2(1.0)) * params.half_screen_pixel_size, params.pass));
 
-	// get this pixel's viewspace depth
 	pix_z = valuesUL.y;
-
-	// get left right top bottom neighboring pixels for edge detection (gets compiled out on quality_level == 0)
 	pix_left_z = valuesUL.x;
 	pix_top_z = valuesUL.z;
 	pix_right_z = valuesBR.z;
 	pix_bottom_z = valuesBR.x;
+
+	vec4 edgesLRTB = vec4(1.0, 1.0, 1.0, 1.0);
+	if (!p_adaptive_base && (p_quality_level >= SSIL_DEPTH_BASED_EDGES_ENABLE_AT_QUALITY_PRESET)) {
+		edgesLRTB = calculate_edges(pix_z, pix_left_z, pix_right_z, pix_top_z, pix_bottom_z);
+	}
+	if (pix_z >= min(params.z_far, 65504.0) * 0.999) {
+		r_color = vec3(0.0);
+		r_edges = p_adaptive_base ? vec4(0.0) : edgesLRTB;
+		r_obscurance = 0.0;
+		r_weight = 0.0;
+		return;
+	}
+
+	sample_exposure = params.exposure / max(texelFetch(source_exposure, ivec2(0, 0), 0).r, 1e-6);
+#ifdef VALIDATE_SOURCE
+	inv_prev_depth_size = 1.0 / vec2(textureSize(previous_depth_mipmaps, 0).xy);
+#endif
 
 	vec2 normalized_screen_pos = pos_rounded * params.half_screen_pixel_size + params.half_screen_pixel_size_x025;
 	vec3 pix_center_pos = NDC_to_view_space(normalized_screen_pos, pix_z);
@@ -346,15 +359,8 @@ void generate_SSIL(out vec3 r_color, out vec4 r_edges, out float r_obscurance, o
 	float obscurance_sum = 0.0;
 	float weight_sum = 0.0;
 
-	// edge mask for between this and left/right/top/bottom neighbor pixels - not used in quality level 0 so initialize to "no edge" (1 is no edge, 0 is edge)
-	vec4 edgesLRTB = vec4(1.0, 1.0, 1.0, 1.0);
-
 	// Move center pixel slightly towards camera to avoid imprecision artifacts due to using of 16bit depth buffer.
 	pix_center_pos *= 0.99;
-
-	if (!p_adaptive_base && (p_quality_level >= SSIL_DEPTH_BASED_EDGES_ENABLE_AT_QUALITY_PRESET)) {
-		edgesLRTB = calculate_edges(pix_z, pix_left_z, pix_right_z, pix_top_z, pix_bottom_z);
-	}
 
 	const float global_mip_offset = SSIL_DEPTH_MIPS_GLOBAL_OFFSET;
 	float mip_offset = (p_quality_level < SSIL_DEPTH_MIPS_ENABLE_AT_QUALITY_PRESET) ? (0) : (log2(pixel_lookup_radius) + global_mip_offset);

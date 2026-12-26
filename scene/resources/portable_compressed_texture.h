@@ -73,6 +73,25 @@ private:
 
 	Image::BasisUniversalPackerParams basisu_params;
 
+	static constexpr uint32_t HEADER_SIZE = 20;
+
+	struct StreamedFile {
+		String path;
+		uint64_t payload_offset = 0;
+		uint32_t payload_size = 0;
+		uint32_t mip = 0;
+		uint32_t first_mip = 0;
+		uint8_t header[HEADER_SIZE] = {};
+	};
+	StreamedFile streamed_file;
+	RID streaming_state;
+
+	bool _find_in_file(const Vector<uint8_t> &p_data);
+	Ref<Image> _load_from_mip(uint32_t p_mip) const;
+	bool _stream_to_mip(uint8_t p_mip);
+	void _stop_streaming();
+	void _apply_data(const Vector<uint8_t> &p_data, bool p_can_stream);
+
 protected:
 	Vector<uint8_t> _get_data() const;
 	void _set_data(const Vector<uint8_t> &p_data);

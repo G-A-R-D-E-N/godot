@@ -44,6 +44,11 @@ LocalExposure::LocalExposure() {
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/environment/local_exposure/edge_range", PROPERTY_HINT_RANGE, "0.1,6,0.01"), 1.0);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/environment/local_exposure/temporal_seconds", PROPERTY_HINT_RANGE, "0,2,0.01"), 0.0);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/environment/local_exposure/pivot_source", PROPERTY_HINT_ENUM, "Fixed,Frame Median"), 0);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/environment/local_exposure/update_every_second_picture_above_fps", PROPERTY_HINT_RANGE, "0,1000,1,or_greater,suffix:FPS"), 0);
+	const BitField<RD::TextureUsageBits> grid_usage = RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_SAMPLING_BIT;
+	two_channel_grid = bool(GLOBAL_DEF_RST("rendering/environment/local_exposure/two_channel_grid", false)) &&
+			RD::get_singleton()->texture_is_format_supported_for_usage(RD::DATA_FORMAT_R16G16_SFLOAT, grid_usage) &&
+			RD::get_singleton()->texture_is_format_supported_for_usage(RD::DATA_FORMAT_R32G32_SFLOAT, grid_usage);
 
 	Vector<String> modes;
 	modes.push_back("\n#define MODE_DOWNSAMPLE\n");
@@ -53,15 +58,18 @@ LocalExposure::LocalExposure() {
 	modes.push_back("\n#define MODE_TEMPORAL\n");
 	modes.push_back("\n#define MODE_MEDIAN\n");
 
-	shader.initialize(modes);
+	shader.initialize(modes, two_channel_grid ? "\n#define TWO_CHANNEL_GRID\n" : "");
 	shader_version = shader.version_create();
 
 	for (int i = 0; i < MODE_MAX; i++) {
-		pipelines[i] = RD::get_singleton()->compute_pipeline_create(shader.version_get_shader(shader_version, i));
+		pipelines[i].create_compute_pipeline(shader.version_get_shader(shader_version, i));
 	}
 }
 
 LocalExposure::~LocalExposure() {
+	for (PipelineDeferredRD &pipeline : pipelines) {
+		pipeline.free();
+	}
 	shader.version_free(shader_version);
 }
 
@@ -93,8 +101,11 @@ void LocalExposure::Buffers::configure(RenderSceneBuffersRD *p_render_buffers) {
 
 	tf.texture_type = RD::TEXTURE_TYPE_3D;
 	tf.depth = GRID_DEPTH;
+	if (two_channel_grid) {
+		tf.format = RD::DATA_FORMAT_R16G16_SFLOAT;
+	}
 	RD::TextureFormat history_format = tf;
-	history_format.format = RD::DATA_FORMAT_R32G32B32A32_SFLOAT;
+	history_format.format = two_channel_grid ? RD::DATA_FORMAT_R32G32_SFLOAT : RD::DATA_FORMAT_R32G32B32A32_SFLOAT;
 	for (int i = 0; i < 2; i++) {
 		grid[i] = RD::get_singleton()->texture_create(tf, RD::TextureView());
 		RD::get_singleton()->set_resource_name(grid[i], "Local exposure grid");
@@ -129,6 +140,23 @@ void LocalExposure::Buffers::free_data() {
 		}
 	}
 	history_valid = false;
+	result = RID();
+}
+
+bool LocalExposure::Buffers::start_update(bool p_can_skip, uint32_t p_settings_hash, uint64_t p_frame, double &r_time) {
+	const bool follows_last_picture = result.is_valid() && p_frame == last_frame + 1;
+	const bool same_settings = settings_hash == p_settings_hash;
+	settings_hash = p_settings_hash;
+	if (p_can_skip && follows_last_picture && same_settings) {
+		last_frame = p_frame;
+		waiting_time = r_time;
+		return false;
+	}
+	if (follows_last_picture) {
+		r_time += waiting_time;
+	}
+	waiting_time = 0.0;
+	return true;
 }
 
 Ref<LocalExposure::Buffers> LocalExposure::get_buffers(Ref<RenderSceneBuffersRD> p_render_buffers) {
@@ -184,7 +212,7 @@ RID LocalExposure::process(RID p_source_texture, const Size2i p_source_size, Ref
 		push_constant.dest_size[1] = log_size.y;
 		RD::Uniform u_source = _make_sampler_tex(0, linear_sampler, p_source_texture);
 		RD::Uniform u_dest(RD::UNIFORM_TYPE_IMAGE, 0, p_buffers->log_luminance);
-		rd->compute_list_bind_compute_pipeline(compute_list, pipelines[MODE_DOWNSAMPLE]);
+		rd->compute_list_bind_compute_pipeline(compute_list, pipelines[MODE_DOWNSAMPLE].get_rid());
 		rd->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(mode_shader, 0, u_source), 0);
 		rd->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(mode_shader, 1, u_dest), 1);
 		rd->compute_list_set_push_constant(compute_list, &push_constant, sizeof(PushConstant));
@@ -200,7 +228,7 @@ RID LocalExposure::process(RID p_source_texture, const Size2i p_source_size, Ref
 		push_constant.dest_size[1] = grid_size.y;
 		RD::Uniform u_source = _make_sampler_tex(0, nearest_sampler, p_buffers->log_luminance);
 		RD::Uniform u_dest(RD::UNIFORM_TYPE_IMAGE, 0, p_buffers->grid[0]);
-		rd->compute_list_bind_compute_pipeline(compute_list, pipelines[MODE_BUILD]);
+		rd->compute_list_bind_compute_pipeline(compute_list, pipelines[MODE_BUILD].get_rid());
 		rd->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(mode_shader, 0, u_source), 0);
 		rd->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(mode_shader, 1, u_dest), 1);
 		rd->compute_list_set_push_constant(compute_list, &push_constant, sizeof(PushConstant));
@@ -213,7 +241,7 @@ RID LocalExposure::process(RID p_source_texture, const Size2i p_source_size, Ref
 	const int blur_source[3] = { 0, 1, 0 };
 
 	RID blur_shader = shader.version_get_shader(shader_version, MODE_BLUR);
-	rd->compute_list_bind_compute_pipeline(compute_list, pipelines[MODE_BLUR]);
+	rd->compute_list_bind_compute_pipeline(compute_list, pipelines[MODE_BLUR].get_rid());
 	for (int pass = 0; pass < 3; pass++) {
 		push_constant.axis[0] = blur_axis[pass][0];
 		push_constant.axis[1] = blur_axis[pass][1];
@@ -236,7 +264,7 @@ RID LocalExposure::process(RID p_source_texture, const Size2i p_source_size, Ref
 		RD::Uniform u_now = _make_sampler_tex(0, nearest_sampler, p_buffers->grid[1]);
 		RD::Uniform u_before = _make_sampler_tex(1, nearest_sampler, p_buffers->history[p_buffers->history_index]);
 		RD::Uniform u_dest(RD::UNIFORM_TYPE_IMAGE, 0, p_buffers->history[next]);
-		rd->compute_list_bind_compute_pipeline(compute_list, pipelines[MODE_TEMPORAL]);
+		rd->compute_list_bind_compute_pipeline(compute_list, pipelines[MODE_TEMPORAL].get_rid());
 		rd->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(mode_shader, 0, u_now, u_before), 0);
 		rd->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(mode_shader, 1, u_dest), 1);
 		rd->compute_list_set_push_constant(compute_list, &push_constant, sizeof(PushConstant));
@@ -250,11 +278,11 @@ RID LocalExposure::process(RID p_source_texture, const Size2i p_source_size, Ref
 	}
 
 	const RID base_grid = p_settings.temporal_alpha < 1.0 ? result : p_buffers->grid[0];
-	{
+	if (p_settings.compute_wide) {
 		RID wide_shader = shader.version_get_shader(shader_version, MODE_WIDE);
 		RD::Uniform u_wide_source = _make_sampler_tex(0, nearest_sampler, base_grid);
 		RD::Uniform u_wide_dest(RD::UNIFORM_TYPE_IMAGE, 0, p_buffers->wide);
-		rd->compute_list_bind_compute_pipeline(compute_list, pipelines[MODE_WIDE]);
+		rd->compute_list_bind_compute_pipeline(compute_list, pipelines[MODE_WIDE].get_rid());
 		rd->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(wide_shader, 0, u_wide_source), 0);
 		rd->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(wide_shader, 1, u_wide_dest), 1);
 		rd->compute_list_set_push_constant(compute_list, &push_constant, sizeof(PushConstant));
@@ -265,7 +293,7 @@ RID LocalExposure::process(RID p_source_texture, const Size2i p_source_size, Ref
 		RID median_shader = shader.version_get_shader(shader_version, MODE_MEDIAN);
 		RD::Uniform u_median_source = _make_sampler_tex(0, nearest_sampler, base_grid);
 		RD::Uniform u_median_dest(RD::UNIFORM_TYPE_IMAGE, 0, p_buffers->median);
-		rd->compute_list_bind_compute_pipeline(compute_list, pipelines[MODE_MEDIAN]);
+		rd->compute_list_bind_compute_pipeline(compute_list, pipelines[MODE_MEDIAN].get_rid());
 		rd->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(median_shader, 0, u_median_source), 0);
 		rd->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(median_shader, 1, u_median_dest), 1);
 		rd->compute_list_set_push_constant(compute_list, &push_constant, sizeof(PushConstant));
@@ -274,5 +302,6 @@ RID LocalExposure::process(RID p_source_texture, const Size2i p_source_size, Ref
 
 	rd->compute_list_end();
 
+	p_buffers->result = result;
 	return result;
 }

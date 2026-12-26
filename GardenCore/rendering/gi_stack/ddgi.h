@@ -276,6 +276,7 @@ private:
 	RID reflect_ubo;
 
 	static Vector<ShaderRD::VariantDefine> _trace_modes();
+	void _ensure_trace();
 	bool _ensure_trace_hw();
 	bool _trace_usable(RayScene *p_ray_scene);
 	bool _light_query_pipeline_ready(bool p_hardware);

@@ -268,6 +268,23 @@ public:
 		ATTACHMENT_OPERATION_IGNORE,
 	};
 
+	struct EncodedDraws {
+		static constexpr uint32_t RECENT = 64;
+		LocalVector<uint8_t> data;
+		LocalVector<ResourceTracker *> trackers;
+		LocalVector<ResourceUsage> usages;
+		BitField<RDD::PipelineStageBits> stages = {};
+		uint32_t recent[RECENT] = {};
+
+		void clear() {
+			data.clear();
+			trackers.clear();
+			usages.clear();
+			stages.clear();
+			memset(recent, 0, sizeof(recent));
+		}
+	};
+
 private:
 	struct InstructionList {
 		LocalVector<uint8_t> data;
@@ -447,6 +464,7 @@ private:
 		bool has_subpasses = false;
 		int32_t secondary_indices[MAX_SECONDARY_PER_DRAW_LIST] = { -1, -1, -1, -1 };
 		uint8_t secondary_count = 0;
+		uint8_t *early_instruction_data = nullptr;
 
 		_FORCE_INLINE_ RDD::RenderPassClearValue *clear_values() {
 			return reinterpret_cast<RDD::RenderPassClearValue *>(&this[1]);
@@ -481,11 +499,11 @@ private:
 		}
 
 		_FORCE_INLINE_ uint8_t *instruction_data() {
-			return reinterpret_cast<uint8_t *>(&store_ops()[trackers_count]);
+			return early_instruction_data != nullptr ? early_instruction_data : reinterpret_cast<uint8_t *>(&store_ops()[trackers_count]);
 		}
 
 		_FORCE_INLINE_ const uint8_t *instruction_data() const {
-			return reinterpret_cast<const uint8_t *>(&store_ops()[trackers_count]);
+			return early_instruction_data != nullptr ? early_instruction_data : reinterpret_cast<const uint8_t *>(&store_ops()[trackers_count]);
 		}
 	};
 
@@ -845,12 +863,18 @@ private:
 		RDD::RenderPassID render_pass;
 		RDD::FramebufferID framebuffer;
 		WorkerThreadPool::TaskID task;
+		uint32_t chunk_index = 0;
+		uint32_t chunk_count = 1;
 		bool recorded = false;
+		bool empty = false;
 	};
 
 	struct Frame {
+		static constexpr uint32_t MAX_EARLY_DRAW_LISTS = 16;
 		TightLocalVector<SecondaryCommandBuffer> secondary_command_buffers;
 		uint32_t secondary_command_buffers_used = 0;
+		LocalVector<uint8_t> early_draw_lists[MAX_EARLY_DRAW_LISTS];
+		uint32_t early_draw_lists_used = 0;
 	};
 
 	RDD *driver = nullptr;
@@ -868,6 +892,9 @@ private:
 	LocalVector<uint32_t> command_label_offsets;
 	int32_t command_label_index = -1;
 	DrawInstructionList draw_instruction_list;
+	bool early_secondary_recording = false;
+	uint32_t early_secondary_min_bytes = 0;
+	uint32_t early_secondary_chunk_bytes = 0;
 	ComputeInstructionList compute_instruction_list;
 	RaytracingInstructionList raytracing_instruction_list;
 	uint32_t command_count = 0;
@@ -878,6 +905,8 @@ private:
 	int32_t command_timestamp_index = -1;
 	int32_t command_synchronization_index = -1;
 	bool command_synchronization_pending = false;
+	bool driver_callback_recorded = false;
+	bool keep_discardable_attachments = false;
 	BarrierGroup barrier_group;
 	bool driver_honors_barriers : 1;
 	bool driver_buffer_clears_with_copy_engine : 1;
@@ -887,6 +916,7 @@ private:
 	WorkaroundsState workarounds_state;
 	TightLocalVector<Frame> frames;
 	uint32_t frame = 0;
+	static BinaryMutex framebuffer_storage_mutex;
 
 #ifdef DEV_ENABLED
 	RBMap<ResourceTracker *, uint32_t> write_dependency_counters;
@@ -904,6 +934,8 @@ private:
 	int32_t _add_to_write_list(int32_t p_command_index, Rect2i p_subresources, int32_t p_list_index, bool p_partial_coverage);
 	RecordedCommand *_allocate_command(uint32_t p_command_size, int32_t &r_command_index);
 	DrawListInstruction *_allocate_draw_list_instruction(uint32_t p_instruction_size);
+	template <typename T>
+	static T *_encode_instruction(EncodedDraws &r_draws, DrawListInstruction::Type p_type, uint32_t p_extra_bytes = 0);
 	ComputeListInstruction *_allocate_compute_list_instruction(uint32_t p_instruction_size);
 	void _check_discardable_attachment_dependency(ResourceTracker *p_resource_tracker, int32_t p_previous_command_index, int32_t p_command_index);
 	RaytracingListInstruction *_allocate_raytracing_list_instruction(uint32_t p_instruction_size);
@@ -920,9 +952,13 @@ private:
 	void _add_draw_list_begin(FramebufferCache *p_framebuffer_cache, RDD::RenderPassID p_render_pass, RDD::FramebufferID p_framebuffer, Rect2i p_region, VectorView<AttachmentOperation> p_attachment_operations, VectorView<RDD::RenderPassClearValue> p_attachment_clear_values, BitField<RDD::PipelineStageBits> p_stages, uint32_t p_breadcrumb, bool p_split_cmd_buffer);
 	static void _run_secondary_command_buffer_task_static(void *p_userdata);
 	void _run_secondary_command_buffer_task(SecondaryCommandBuffer *p_secondary);
+	bool _record_secondary_command_buffer(SecondaryCommandBuffer *p_secondary);
+	uint32_t _get_early_secondary_slots() const;
+	void _record_draw_list_early(RecordedDrawListCommand *p_draw_list_command);
 	struct DrawListSplitState;
 	void _dispatch_secondary_draw_lists(const RecordedCommandSort *p_sorted_commands, uint32_t p_sorted_commands_count, RunDrawListCallback p_run_cb, ResolveDrawListRpFbCallback p_resolve_cb);
 	void _wait_for_secondary_command_buffer_tasks();
+	void _next_command_buffer(RDD::CommandBufferID &r_command_buffer, CommandBufferPool &r_command_buffer_pool);
 	void _run_render_commands(int32_t p_level, const RecordedCommandSort *p_sorted_commands, uint32_t p_sorted_commands_count, RDD::CommandBufferID &r_command_buffer, CommandBufferPool &r_command_buffer_pool, int32_t &r_current_label_index, int32_t &r_current_label_level);
 	void _run_label_command_change(RDD::CommandBufferID p_command_buffer, int32_t p_new_label_index, int32_t p_new_level, bool p_ignore_previous_value, bool p_use_label_for_empty, const RecordedCommandSort *p_sorted_commands, uint32_t p_sorted_commands_count, int32_t &r_current_label_index, int32_t &r_current_label_level);
 	void _boost_priority_for_render_commands(RecordedCommandSort *p_sorted_commands, uint32_t p_sorted_commands_count, uint32_t &r_boosted_priority);
@@ -935,7 +971,13 @@ private:
 public:
 	RenderingDeviceGraph();
 	~RenderingDeviceGraph();
-	void initialize(RDD *p_driver, RenderPassCreationFunction p_render_pass_creation_function, uint32_t p_frame_count, RDD::CommandQueueFamilyID p_secondary_command_queue_family, uint32_t p_secondary_command_buffers_per_frame);
+	void initialize(RDD *p_driver, RenderPassCreationFunction p_render_pass_creation_function, uint32_t p_frame_count, RDD::CommandQueueFamilyID p_secondary_command_queue_family, uint32_t p_secondary_command_buffers_per_frame, bool p_early_secondary_recording);
+	void initialize_replay(const RenderingDeviceGraph &p_recording);
+	void hand_over(RenderingDeviceGraph &r_replay);
+	void take_back(RenderingDeviceGraph &r_replay);
+	_FORCE_INLINE_ bool has_driver_callback() const { return driver_callback_recorded; }
+	_FORCE_INLINE_ bool has_commands() const { return command_count > 0; }
+	void set_keep_discardable_attachments(bool p_keep) { keep_discardable_attachments = p_keep; }
 	void finalize();
 	void begin_frame(uint32_t p_frame);
 	void begin();
@@ -994,6 +1036,15 @@ public:
 	void add_draw_list_set_scissor(Rect2i p_rect);
 	void add_draw_list_set_viewport(Rect2i p_rect);
 	void add_draw_list_uniform_set_prepare_for_use(RDD::ShaderID p_shader, RDD::UniformSetID p_uniform_set, uint32_t set_index);
+	static uint32_t encoded_size(const EncodedDraws &p_draws);
+	static void encode_bind_vertex_buffers(EncodedDraws &r_draws, Span<RDD::BufferID> p_buffers, Span<uint64_t> p_offsets);
+	static void encode_bind_index_buffer(EncodedDraws &r_draws, RDD::BufferID p_buffer, RDD::IndexBufferFormat p_format, uint32_t p_offset);
+	static void encode_bind_pipeline(EncodedDraws &r_draws, RDD::PipelineID p_pipeline, BitField<RDD::PipelineStageBits> p_stages);
+	static void encode_bind_uniform_set(EncodedDraws &r_draws, RDD::ShaderID p_shader, RDD::UniformSetID p_uniform_set, uint32_t p_set_index);
+	static void encode_push_and_draw_indexed(EncodedDraws &r_draws, RDD::ShaderID p_shader, const void *p_data, uint32_t p_data_size, uint32_t p_index_count, uint32_t p_instance_count);
+	static void encode_usage(EncodedDraws &r_draws, ResourceTracker *p_tracker, ResourceUsage p_usage);
+	void add_draw_list_encoded_usages(const EncodedDraws &p_draws);
+	void add_draw_list_encoded(const EncodedDraws &p_draws, uint32_t p_from, uint32_t p_to);
 	void add_draw_list_usage(ResourceTracker *p_tracker, ResourceUsage p_usage);
 	void add_draw_list_usages(VectorView<ResourceTracker *> p_trackers, VectorView<ResourceUsage> p_usages);
 	void add_draw_list_end();

@@ -24,7 +24,7 @@ namespace Godot.Collections
     {
         internal godot_dictionary.movable NativeValue;
 
-        private WeakReference<IDisposable>? _weakReferenceToSelf;
+        private int _trackerSlot;
 
         /// <summary>
         /// Constructs a new empty <see cref="Dictionary"/>.
@@ -32,7 +32,7 @@ namespace Godot.Collections
         public Dictionary()
         {
             NativeValue = (godot_dictionary.movable)NativeFuncs.godotsharp_dictionary_new();
-            _weakReferenceToSelf = DisposablesTracker.RegisterDisposable(this);
+            _trackerSlot = DisposablesTracker.RegisterDisposable(this);
         }
 
         private Dictionary(godot_dictionary nativeValueToOwn)
@@ -40,7 +40,7 @@ namespace Godot.Collections
             NativeValue = (godot_dictionary.movable)(nativeValueToOwn.IsAllocated ?
                 nativeValueToOwn :
                 NativeFuncs.godotsharp_dictionary_new());
-            _weakReferenceToSelf = DisposablesTracker.RegisterDisposable(this);
+            _trackerSlot = DisposablesTracker.RegisterDisposable(this);
         }
 
         // Explicit name to make it very clear
@@ -69,10 +69,7 @@ namespace Godot.Collections
             // Always dispose `NativeValue` even if disposing is true
             NativeValue.DangerousSelfRef.Dispose();
 
-            if (_weakReferenceToSelf != null)
-            {
-                DisposablesTracker.UnregisterDisposable(_weakReferenceToSelf);
-            }
+            DisposablesTracker.UnregisterDisposable(ref _trackerSlot);
         }
 
         /// <summary>

@@ -145,6 +145,7 @@ private:
 	bool debug_navigation_hint = false;
 #endif
 	bool paused = false;
+	bool finalizing = false;
 	bool suspended = false;
 
 	HashMap<StringName, SceneTreeGroup> group_map;

@@ -36,6 +36,8 @@
 
 #include <drivers/vulkan/godot_vulkan.h>
 
+#include <dwmapi.h>
+
 const char *RenderingContextDriverVulkanWindows::_get_platform_surface_extension() const {
 	return VK_KHR_WIN32_SURFACE_EXTENSION_NAME;
 }
@@ -65,7 +67,36 @@ RenderingContextDriver::SurfaceID RenderingContextDriverVulkanWindows::surface_c
 
 	Surface *surface = memnew(Surface);
 	surface->vk_surface = vk_surface;
+	surface->window = wpd->window;
 	return SurfaceID(surface);
+}
+
+bool RenderingContextDriverVulkanWindows::surface_get_refresh_timing(SurfaceID p_surface, double &r_last_usec, double &r_period_usec) const {
+	DWM_TIMING_INFO info = {};
+	info.cbSize = sizeof(info);
+	LARGE_INTEGER frequency;
+	LARGE_INTEGER counter;
+	if (FAILED(DwmGetCompositionTimingInfo(nullptr, &info)) || !QueryPerformanceFrequency(&frequency) || !QueryPerformanceCounter(&counter) || info.qpcRefreshPeriod == 0) {
+		return false;
+	}
+	const double to_usec = 1000000.0 / double(frequency.QuadPart);
+	const double rate = double(frequency.QuadPart) / double(info.qpcRefreshPeriod);
+	const HMONITOR monitor = MonitorFromWindow(HWND(reinterpret_cast<const Surface *>(p_surface)->window), MONITOR_DEFAULTTONEAREST);
+	if (monitor != timing_monitor || Math::abs(rate - timing_rate) > rate * 0.01) {
+		MONITORINFOEXW monitor_info = {};
+		monitor_info.cbSize = sizeof(monitor_info);
+		DEVMODEW mode = {};
+		mode.dmSize = sizeof(mode);
+		timing_fits = GetMonitorInfoW(monitor, &monitor_info) && EnumDisplaySettingsW(monitor_info.szDevice, ENUM_CURRENT_SETTINGS, &mode) && Math::abs(double(mode.dmDisplayFrequency) - rate) < rate * 0.02;
+		timing_monitor = monitor;
+		timing_rate = rate;
+	}
+	if (!timing_fits) {
+		return false;
+	}
+	r_last_usec = double(OS::get_singleton()->get_ticks_usec()) - double(counter.QuadPart - int64_t(info.qpcVBlank)) * to_usec;
+	r_period_usec = double(info.qpcRefreshPeriod) * to_usec;
+	return true;
 }
 
 #endif // WINDOWS_ENABLED && VULKAN_ENABLED

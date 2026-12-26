@@ -126,6 +126,7 @@ public:
 	}
 	// get the ID of the main thread
 	_FORCE_INLINE_ static ID get_main_id() { return MAIN_ID; }
+	static bool is_started_by_engine();
 
 	_FORCE_INLINE_ static bool is_main_thread() { return caller_id == MAIN_ID; } // Gain a tiny bit of perf here because there is no need to validate caller_id here, because only main thread will be set as 1.
 	static void make_main_thread();
@@ -188,6 +189,7 @@ public:
 	_FORCE_INLINE_ ID get_id() const { return 0; }
 	_FORCE_INLINE_ static ID get_caller_id() { return MAIN_ID; }
 	_FORCE_INLINE_ static ID get_main_id() { return MAIN_ID; }
+	_FORCE_INLINE_ static bool is_started_by_engine() { return true; }
 
 	_FORCE_INLINE_ static bool is_main_thread() { return true; }
 	static void make_main_thread() {}

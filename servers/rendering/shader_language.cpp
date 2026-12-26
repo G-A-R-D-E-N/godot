@@ -5357,6 +5357,11 @@ uint32_t ShaderLanguage::get_datatype_size(ShaderLanguage::DataType p_type) {
 	ERR_FAIL_V(0);
 }
 
+uint32_t ShaderLanguage::get_uniform_size(DataType p_type, int p_array_size) {
+	const uint32_t size = get_datatype_size(p_type);
+	return p_array_size > 0 ? ((size + 15) & ~15U) * p_array_size : size;
+}
+
 uint32_t ShaderLanguage::get_datatype_component_count(ShaderLanguage::DataType p_type) {
 	switch (p_type) {
 		case TYPE_BOOL:
@@ -9886,16 +9891,7 @@ Error ShaderLanguage::_parse_shader(const HashMap<StringName, FunctionInfo> &p_f
 							uniform.prop_order = prop_index++;
 #ifdef DEBUG_ENABLED
 							if (check_device_limit_warnings) {
-								if (uniform.array_size > 0) {
-									int size = get_datatype_size(uniform.type) * uniform.array_size;
-									int m = (16 * uniform.array_size);
-									if ((size % m) != 0U) {
-										size += m - (size % m);
-									}
-									uniform_buffer_size += size;
-								} else {
-									uniform_buffer_size += get_datatype_size(uniform.type);
-								}
+								uniform_buffer_size += get_uniform_size(uniform.type, uniform.array_size);
 
 								if (uniform_buffer_exceeded_line == -1 && uniform_buffer_size > max_uniform_buffer_size) {
 									uniform_buffer_exceeded_line = tk_line;

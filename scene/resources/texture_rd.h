@@ -61,7 +61,7 @@ public:
 	RID get_texture_rd_rid() const;
 
 	// Internal function that should only be called from the rendering thread.
-	void _set_texture_rd_rid(RID p_texture_rd_rid);
+	void _set_texture_rd_rid(RID p_texture_rd_rid, RID p_expected_texture);
 
 	Texture2DRD();
 	~Texture2DRD();
@@ -98,7 +98,7 @@ public:
 	RID get_texture_rd_rid() const;
 
 	// Internal function that should only be called from the rendering thread.
-	void _set_texture_rd_rid(RID p_texture_rd_rid);
+	void _set_texture_rd_rid(RID p_texture_rd_rid, RID p_expected_texture);
 
 	TextureLayeredRD(LayeredType p_layer_type);
 	~TextureLayeredRD();
@@ -153,7 +153,7 @@ public:
 	RID get_texture_rd_rid() const;
 
 	// Internal function that should only be called from the rendering thread.
-	void _set_texture_rd_rid(RID p_texture_rd_rid);
+	void _set_texture_rd_rid(RID p_texture_rd_rid, RID p_expected_texture);
 
 	Texture3DRD();
 	~Texture3DRD();

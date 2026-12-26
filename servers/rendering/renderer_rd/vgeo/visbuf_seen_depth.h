@@ -1,0 +1,74 @@
+/**************************************************************************/
+/*  visbuf_seen_depth.h                                                   */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#pragma once
+
+#include "servers/rendering/renderer_rd/shaders/vgeo/vgeo_seen_depth.glsl.gen.h"
+#include "servers/rendering/renderer_rd/storage_rd/render_data_rd.h"
+#include "servers/rendering/renderer_scene_seen_depth.h"
+
+namespace RendererRD {
+
+class VisbufSeenDepth {
+	static constexpr uint32_t TICKETS = 8u;
+
+	struct PushConstant {
+		int32_t cells[2];
+		int32_t mip;
+		uint32_t ticket;
+		float ray_scale[2];
+		float ray_offset[2];
+		float size[2];
+		float depth_scale;
+		float depth_offset;
+	};
+
+	VgeoSeenDepthShaderRD shader;
+	RID version;
+	RID pipeline;
+	RID buffer;
+	uint32_t buffer_bytes = 0;
+
+	RendererSceneSeenDepth::View views[TICKETS];
+	uint32_t ticket = 0;
+
+	static VisbufSeenDepth *singleton;
+
+	VisbufSeenDepth();
+	static void _use(const Vector<uint8_t> &p_data);
+
+public:
+	~VisbufSeenDepth();
+
+	static void record(const RenderDataRD *p_render_data, const Ref<RenderSceneBuffersRD> &p_render_buffers, RID p_pyramid, uint32_t p_mipmaps, RID p_sampler);
+	static void shutdown_singleton();
+};
+
+}

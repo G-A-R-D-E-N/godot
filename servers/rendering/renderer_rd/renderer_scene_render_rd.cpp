@@ -419,6 +419,15 @@ void RendererSceneRenderRD::_render_buffers_copy_screen_texture(const RenderData
 		int mipmaps = int(rb->get_texture_format(RB_SCOPE_BUFFERS, texture_name).mipmaps);
 		RID dest = rb->get_texture_slice(RB_SCOPE_BUFFERS, texture_name, v, 0);
 
+		if (can_use_storage && GLOBAL_GET_CACHED(bool, "rendering/textures/screen_copy/mipmaps_at_once")) {
+			LocalVector<RID> levels;
+			for (int i = 0; i < mipmaps; i++) {
+				levels.push_back(rb->get_texture_slice(RB_SCOPE_BUFFERS, texture_name, v, i));
+			}
+			copy_effects->copy_with_mipmaps(texture, levels, size);
+			continue;
+		}
+
 		if (can_use_storage) {
 			copy_effects->copy_to_rect(texture, dest, Rect2i(0, 0, size.x, size.y));
 		} else {
@@ -589,6 +598,18 @@ AutoExposureHdrScan auto_exposure_scan_hdr(RID p_texture, RD::DataFormat p_forma
 }
 } // namespace
 
+static bool _camera_hardly_moved(const RenderSceneDataRD *p_scene_data) {
+	const real_t MOST_SHIFT = 0.002;
+	const real_t NEAREST_LIGHT = 5.0;
+	const Transform3D &now = p_scene_data->cam_transform;
+	const Transform3D &before = p_scene_data->prev_cam_transform;
+	const real_t turn = MAX(now.basis.get_column(2).distance_to(before.basis.get_column(2)), now.basis.get_column(1).distance_to(before.basis.get_column(1)));
+	const real_t scale = p_scene_data->cam_projection.columns[1][1];
+	const real_t zoom = Math::abs(scale - p_scene_data->prev_cam_projection.columns[1][1]);
+	const real_t shift = (turn + now.origin.distance_to(before.origin) / NEAREST_LIGHT) * scale * 0.5 + zoom;
+	return shift < MOST_SHIFT;
+}
+
 void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const RenderDataRD *p_render_data, bool p_use_msaa) {
 	RendererRD::TextureStorage *texture_storage = RendererRD::TextureStorage::get_singleton();
 
@@ -630,7 +651,8 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 	bool use_fxaa = rb->get_screen_space_aa() == RSE::VIEWPORT_SCREEN_SPACE_AA_FXAA;
 	bool use_smaa = smaa && rb->get_screen_space_aa() == RSE::VIEWPORT_SCREEN_SPACE_AA_SMAA;
 	// If doing bilinear or nearest scaling + FXAA / SMAA, the framebuffer must be scaled in a framebuffer copy after AA is applied.
-	bool using_scaling_pass = spatial_upscaler || ((use_fxaa || use_smaa) && (scale_mode == RSE::VIEWPORT_SCALING_3D_MODE_BILINEAR || scale_mode == RSE::VIEWPORT_SCALING_3D_MODE_NEAREST));
+	const bool same_size = rb->get_internal_size() == target_size && GLOBAL_GET_CACHED(bool, "rendering/scaling_3d/skip_pass_at_same_size");
+	bool using_scaling_pass = spatial_upscaler || (!same_size && (use_fxaa || use_smaa) && (scale_mode == RSE::VIEWPORT_SCALING_3D_MODE_BILINEAR || scale_mode == RSE::VIEWPORT_SCALING_3D_MODE_NEAREST));
 
 	RID render_target = rb->get_render_target();
 	RID color_texture = use_upscaled_texture ? rb->get_upscaled_texture() : rb->get_internal_texture();
@@ -657,9 +679,23 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 		buffers.base_texture_size = color_size;
 		buffers.secondary_texture = rb->get_texture_slice(RB_SCOPE_BUFFERS, RB_TEX_BLUR_0, 0, 0);
 		buffers.half_texture[0] = rb->get_texture_slice(RB_SCOPE_BUFFERS, RB_TEX_BLUR_1, 0, 0);
+		if (can_use_storage && GLOBAL_GET_CACHED(int, "rendering/environment/glow/update_every_second_picture_above_fps") > 0) {
+			buffers.half_texture[0] = rb->create_texture(RB_SCOPE_BUFFERS, SNAME("dof_half"), rb->get_base_data_format(), RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT, RD::TEXTURE_SAMPLES_1, rb->get_texture_slice_size(RB_SCOPE_BUFFERS, RB_TEX_BLUR_1, 0), 1);
+		}
 		buffers.half_texture[1] = rb->get_texture_slice(RB_SCOPE_BUFFERS, RB_TEX_BLUR_0, 0, 1);
 
 		if (can_use_storage) {
+			buffers.luminance_texture = texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_WHITE);
+			if (GLOBAL_GET_CACHED(bool, "rendering/camera/depth_of_field/limit_highlights")) {
+				buffers.highlight_exposure = p_render_data->environment.is_valid() ? environment_get_exposure(p_render_data->environment) : 1.0;
+				const RID luminance_texture = RSG::camera_attributes->camera_attributes_uses_auto_exposure(p_render_data->camera_attributes) ? luminance->get_current_luminance_buffer(rb) : RID();
+				if (luminance_texture.is_valid()) {
+					buffers.luminance_texture = luminance_texture;
+					buffers.highlight_exposure *= RSG::camera_attributes->camera_attributes_get_auto_exposure_scale(p_render_data->camera_attributes);
+				} else {
+					buffers.highlight_exposure *= rb->get_luminance_multiplier();
+				}
+			}
 			for (uint32_t i = 0; i < rb->get_view_count(); i++) {
 				buffers.base_texture = use_upscaled_texture ? rb->get_upscaled_texture(i) : rb->get_internal_texture(i);
 				buffers.depth_texture = rb->get_depth_texture(i);
@@ -698,25 +734,40 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 
 	float auto_exposure_scale = 1.0;
 
+	bool measures_auto_exposure = false;
+	bool set_immediate = false;
+	double auto_exposure_time = time_step;
+	Ref<RendererRD::Luminance::LuminanceBuffers> luminance_buffers;
+
 	if (can_use_effects && RSG::camera_attributes->camera_attributes_uses_auto_exposure(p_render_data->camera_attributes)) {
+		luminance_buffers = luminance->get_luminance_buffers(rb);
+
+		uint64_t auto_exposure_version = RSG::camera_attributes->camera_attributes_get_auto_exposure_version(p_render_data->camera_attributes);
+		set_immediate = auto_exposure_version != rb->get_auto_exposure_version() || rb->get_history_reset();
+		rb->set_auto_exposure_version(auto_exposure_version);
+
+		const int skip_above_fps = GLOBAL_GET_CACHED(int, "rendering/environment/exposure/measure_every_second_picture_above_fps");
+		const bool can_skip = skip_above_fps > 0 && !set_immediate && time_step * skip_above_fps < Engine::get_singleton()->get_effective_time_scale();
+		measures_auto_exposure = luminance_buffers->start_measurement(can_skip, skip_above_fps > 0 ? RSG::camera_attributes->camera_attributes_get_auto_exposure_settings_hash(p_render_data->camera_attributes) : 0, auto_exposure_time);
+
+		auto_exposure_scale = RSG::camera_attributes->camera_attributes_get_auto_exposure_scale(p_render_data->camera_attributes);
+
+		RenderingServerDefault::redraw_request();
+	}
+
+	if (measures_auto_exposure) {
 		RENDER_TIMESTAMP("Auto exposure");
 
 		RD::get_singleton()->draw_command_begin_label("Auto Exposure");
 
-		Ref<RendererRD::Luminance::LuminanceBuffers> luminance_buffers = luminance->get_luminance_buffers(rb);
-
-		uint64_t auto_exposure_version = RSG::camera_attributes->camera_attributes_get_auto_exposure_version(p_render_data->camera_attributes);
-		bool set_immediate = auto_exposure_version != rb->get_auto_exposure_version() || rb->get_history_reset();
-		rb->set_auto_exposure_version(auto_exposure_version);
-
 		const double auto_exposure_speed = RSG::camera_attributes->camera_attributes_get_auto_exposure_adjust_speed(p_render_data->camera_attributes);
-		double step = auto_exposure_speed * time_step;
+		double step = auto_exposure_speed * auto_exposure_time;
 		const double step_raw = step;
 		if (GLOBAL_GET_CACHED(bool, "rendering/environment/auto_exposure/clamp_adjust")) {
 			step = CLAMP(step, 0.0, 1.0);
 		}
 		const bool auto_exposure_hold = !set_immediate && RSG::camera_attributes->camera_attributes_get_auto_exposure_hold(p_render_data->camera_attributes);
-		const float auto_exposure_light_limit = AutoExposureGuard::light_factor(RSG::camera_attributes->camera_attributes_get_auto_exposure_light_adaptation_limit(p_render_data->camera_attributes), time_step, set_immediate);
+		const float auto_exposure_light_limit = AutoExposureGuard::light_factor(RSG::camera_attributes->camera_attributes_get_auto_exposure_light_adaptation_limit(p_render_data->camera_attributes), auto_exposure_time, set_immediate);
 		float auto_exposure_min_sensitivity = RSG::camera_attributes->camera_attributes_get_auto_exposure_min_sensitivity(p_render_data->camera_attributes);
 		float auto_exposure_max_sensitivity = RSG::camera_attributes->camera_attributes_get_auto_exposure_max_sensitivity(p_render_data->camera_attributes);
 		const bool auto_exposure_log = GLOBAL_GET_CACHED(bool, "rendering/environment/auto_exposure/debug_log");
@@ -733,11 +784,11 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 			histogram_policy.exponential = RSG::camera_attributes->camera_attributes_get_auto_exposure_exponential_response(p_render_data->camera_attributes);
 			histogram_policy.light_limit = auto_exposure_light_limit;
 			histogram_policy.hold = auto_exposure_hold;
-			histogram_policy.highlight_rise = AutoExposureGuard::highlight_rate(RSG::camera_attributes->camera_attributes_get_auto_exposure_highlight_adaptation_time(p_render_data->camera_attributes), time_step, set_immediate);
-			histogram_policy.highlight_fall = AutoExposureGuard::highlight_rate(RSG::camera_attributes->camera_attributes_get_auto_exposure_highlight_release_time(p_render_data->camera_attributes), time_step, set_immediate);
+			histogram_policy.highlight_rise = AutoExposureGuard::highlight_rate(RSG::camera_attributes->camera_attributes_get_auto_exposure_highlight_adaptation_time(p_render_data->camera_attributes), auto_exposure_time, set_immediate);
+			histogram_policy.highlight_fall = AutoExposureGuard::highlight_rate(RSG::camera_attributes->camera_attributes_get_auto_exposure_highlight_release_time(p_render_data->camera_attributes), auto_exposure_time, set_immediate);
 			if (histogram_policy.exponential) {
-				histogram_policy.light_adjust = MIN(MAX(1.0 - Math::exp(-time_step / MAX(RSG::camera_attributes->camera_attributes_get_auto_exposure_light_adaptation_time(p_render_data->camera_attributes), 0.001)), 0.0), 1.0);
-				histogram_policy.dark_adjust = MIN(MAX(1.0 - Math::exp(-time_step / MAX(RSG::camera_attributes->camera_attributes_get_auto_exposure_dark_adaptation_time(p_render_data->camera_attributes), 0.001)), 0.0), 1.0);
+				histogram_policy.light_adjust = MIN(MAX(1.0 - Math::exp(-auto_exposure_time / MAX(RSG::camera_attributes->camera_attributes_get_auto_exposure_light_adaptation_time(p_render_data->camera_attributes), 0.001)), 0.0), 1.0);
+				histogram_policy.dark_adjust = MIN(MAX(1.0 - Math::exp(-auto_exposure_time / MAX(RSG::camera_attributes->camera_attributes_get_auto_exposure_dark_adaptation_time(p_render_data->camera_attributes), 0.001)), 0.0), 1.0);
 			}
 			luminance->luminance_histogram_meter(rb->get_internal_texture(0), rb->get_internal_size(), luminance_buffers, auto_exposure_min_sensitivity, auto_exposure_max_sensitivity, step, set_immediate,
 					RSG::camera_attributes->camera_attributes_get_auto_exposure_clip_low(p_render_data->camera_attributes),
@@ -748,12 +799,21 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 			if (auto_exposure_meter == RSE::AUTO_EXPOSURE_METER_LOG_HISTOGRAM) {
 				WARN_PRINT_ONCE("The log histogram auto-exposure meter needs the compute effects path; using the mean meter.");
 			}
-			luminance->luminance_reduction(rb->get_internal_texture(0), rb->get_internal_size(), luminance_buffers, auto_exposure_min_sensitivity, auto_exposure_max_sensitivity, step, set_immediate, RSG::camera_attributes->camera_attributes_get_auto_exposure_highlight_limit(p_render_data->camera_attributes), auto_exposure_adaptation, auto_exposure_adaptation_pivot, auto_exposure_light_limit, auto_exposure_hold);
+			RID skip_depth;
+			float near_depth = 0.0f;
+			const double skip_nearer_than = GLOBAL_GET_CACHED(double, "rendering/environment/auto_exposure/skip_nearer_than");
+			const double z_near = p_render_data->scene_data->view_projection[0].get_z_near();
+			const double z_far = p_render_data->scene_data->view_projection[0].get_z_far();
+			if (skip_nearer_than > z_near && skip_nearer_than < z_far && !p_render_data->scene_data->cam_orthogonal) {
+				skip_depth = rb->get_depth_texture(0);
+				near_depth = z_near * (z_far - skip_nearer_than) / (skip_nearer_than * (z_far - z_near));
+			}
+			luminance->luminance_reduction(rb->get_internal_texture(0), rb->get_internal_size(), luminance_buffers, auto_exposure_min_sensitivity, auto_exposure_max_sensitivity, step, set_immediate, RSG::camera_attributes->camera_attributes_get_auto_exposure_highlight_limit(p_render_data->camera_attributes), auto_exposure_adaptation, auto_exposure_adaptation_pivot, auto_exposure_light_limit, auto_exposure_hold, skip_depth, near_depth);
 		}
 		if (auto_exposure_log) {
 			const float luminance_multiplier = rb->get_luminance_multiplier();
 			String head = vformat("AEX_LOG drawn %d size %dx%d step %s speed %s adjust_raw %s adjust_used %s immediate %d min_l %s max_l %s lum_mult %s scale %s",
-					Engine::get_singleton()->get_frames_drawn(), rb->get_internal_size().x, rb->get_internal_size().y, time_step, auto_exposure_speed, step_raw, step, set_immediate ? 1 : 0,
+					Engine::get_singleton()->get_frames_drawn(), rb->get_internal_size().x, rb->get_internal_size().y, auto_exposure_time, auto_exposure_speed, step_raw, step, set_immediate ? 1 : 0,
 					auto_exposure_min_sensitivity, auto_exposure_max_sensitivity, luminance_multiplier, RSG::camera_attributes->camera_attributes_get_auto_exposure_scale(p_render_data->camera_attributes));
 			head += vformat(" meter %s adaptation %s pivot_l %s light_limit %s hold %d", auto_exposure_histogram ? "log_histogram" : "mean", auto_exposure_adaptation, auto_exposure_adaptation_pivot, auto_exposure_light_limit, auto_exposure_hold ? 1 : 0);
 			if (auto_exposure_log_hdr) {
@@ -773,11 +833,6 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 			}
 		}
 
-		// Swap final reduce with prev luminance.
-
-		auto_exposure_scale = RSG::camera_attributes->camera_attributes_get_auto_exposure_scale(p_render_data->camera_attributes);
-
-		RenderingServerDefault::redraw_request(); // Redraw all the time if auto exposure rendering is on.
 		RD::get_singleton()->draw_command_end_label();
 	}
 
@@ -804,7 +859,25 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 		glow_max_level = max_glow_index;
 
 		float luminance_multiplier = rb->get_luminance_multiplier();
-		if (can_use_storage) {
+		bool draws_glow = true;
+		const int glow_skip_fps = can_use_storage ? GLOBAL_GET_CACHED(int, "rendering/environment/glow/update_every_second_picture_above_fps") : 0;
+		if (glow_skip_fps > 0) {
+			const uint64_t frame = RSG::rasterizer->get_frame_number();
+			const float glow_settings[] = {
+				environment_get_glow_strength(p_render_data->environment),
+				environment_get_glow_hdr_luminance_cap(p_render_data->environment),
+				environment_get_exposure(p_render_data->environment),
+				environment_get_glow_bloom(p_render_data->environment),
+				environment_get_glow_hdr_bleed_threshold(p_render_data->environment),
+				environment_get_glow_hdr_bleed_scale(p_render_data->environment),
+				auto_exposure_scale,
+				float(GLOBAL_GET_CACHED(int, "rendering/environment/glow/keep_light_color")),
+				float(max_glow_index),
+			};
+			const bool can_skip = !set_immediate && _camera_hardly_moved(p_render_data->scene_data) && !rb->get_history_reset() && !rb->get_history_cut() && (frame & 1) == 0 && time_step * glow_skip_fps < Engine::get_singleton()->get_effective_time_scale();
+			draws_glow = rb->start_glow(can_skip, rb->get_texture(RB_SCOPE_BUFFERS, RB_TEX_BLUR_1), hash_murmur3_buffer(glow_settings, sizeof(glow_settings)), frame);
+		}
+		if (draws_glow && can_use_storage) {
 			RD::get_singleton()->draw_command_begin_label("Gaussian Glow");
 			RID luminance_texture;
 			if (RSG::camera_attributes->camera_attributes_uses_auto_exposure(p_render_data->camera_attributes)) {
@@ -814,7 +887,7 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 				Size2i vp_size = rb->get_texture_slice_size(RB_SCOPE_BUFFERS, RB_TEX_BLUR_1, 0);
 				RID source = rb->get_internal_texture(l);
 				RID dest = rb->get_texture_slice(RB_SCOPE_BUFFERS, RB_TEX_BLUR_1, l, 0);
-				copy_effects->gaussian_glow(source, dest, vp_size, environment_get_glow_strength(p_render_data->environment), true, environment_get_glow_hdr_luminance_cap(p_render_data->environment), environment_get_exposure(p_render_data->environment), environment_get_glow_bloom(p_render_data->environment), environment_get_glow_hdr_bleed_threshold(p_render_data->environment), environment_get_glow_hdr_bleed_scale(p_render_data->environment), luminance_texture, auto_exposure_scale);
+				copy_effects->gaussian_glow(source, dest, vp_size, environment_get_glow_strength(p_render_data->environment), true, environment_get_glow_hdr_luminance_cap(p_render_data->environment), environment_get_exposure(p_render_data->environment), environment_get_glow_bloom(p_render_data->environment), environment_get_glow_hdr_bleed_threshold(p_render_data->environment), environment_get_glow_hdr_bleed_scale(p_render_data->environment), luminance_texture, auto_exposure_scale, GLOBAL_GET_CACHED(int, "rendering/environment/glow/keep_light_color") > 0);
 
 				for (int i = 1; i < (max_glow_index + 1); i++) {
 					source = dest;
@@ -824,7 +897,7 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 				}
 			}
 			RD::get_singleton()->draw_command_end_label();
-		} else {
+		} else if (draws_glow) {
 			// For the mobile renderer we blur down and up the mip chain. Which works out to (2*level-1) passes. This
 			// allows us to gather our levels at low resolutions and ultimately save a lot of texture read bandwidth.
 			// The tradeoff is that we need to use single-pass blur to minimize the number of render passes.
@@ -883,6 +956,8 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 	RID local_exposure_grid;
 	RendererEnvironmentStorage::LocalExposure local_exposure_settings;
 	bool local_exposure_frame_median = false;
+	uint32_t local_exposure_method = 0;
+	float local_exposure_wide_blend = 0.0f;
 	if (local_exposure && can_use_effects && can_use_storage && rb->get_view_count() == 1 && p_render_data->environment.is_valid()) {
 		local_exposure_settings = environment_get_local_exposure(p_render_data->environment);
 		if (local_exposure_settings.enabled && local_exposure_settings.strength > 0.0) {
@@ -894,17 +969,49 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 			local_exposure_quality.spatial_sigma = GLOBAL_GET_CACHED(float, "rendering/environment/local_exposure/spatial_sigma");
 			local_exposure_quality.range_sigma = GLOBAL_GET_CACHED(float, "rendering/environment/local_exposure/range_sigma");
 			const float local_exposure_seconds = GLOBAL_GET_CACHED(float, "rendering/environment/local_exposure/temporal_seconds");
-			local_exposure_quality.temporal_alpha = local_exposure_seconds > 0.0 ? MIN(MAX(1.0 - Math::exp(-time_step / local_exposure_seconds), 0.0), 1.0) : 1.0;
-			local_exposure_quality.reset_history = rb->get_history_reset();
+			local_exposure_quality.reset_history = rb->get_history_reset() || rb->get_history_cut();
 			local_exposure_quality.frame = RSG::rasterizer->get_frame_number();
 			local_exposure_frame_median = GLOBAL_GET_CACHED(uint32_t, "rendering/environment/local_exposure/pivot_source") == 1;
+			local_exposure_method = MIN(GLOBAL_GET_CACHED(uint32_t, "rendering/environment/local_exposure/method"), 1u);
+			local_exposure_wide_blend = CLAMP(GLOBAL_GET_CACHED(float, "rendering/environment/local_exposure/wide_blend"), 0.0f, 1.0f);
 			local_exposure_quality.frame_median = local_exposure_frame_median;
-			local_exposure_grid = local_exposure->process(rb->get_internal_texture(), rb->get_internal_size(), local_exposure_buffers, local_exposure_quality);
+			local_exposure_quality.compute_wide = local_exposure_method != 0u || local_exposure_wide_blend > 0.0f;
+
+			const int local_exposure_skip_fps = GLOBAL_GET_CACHED(int, "rendering/environment/local_exposure/update_every_second_picture_above_fps");
+			const bool can_skip_local_exposure = local_exposure_skip_fps > 0 && _camera_hardly_moved(p_render_data->scene_data) && !rb->get_history_reset() && !rb->get_history_cut() && (local_exposure_quality.frame & 1) == 1 && time_step * local_exposure_skip_fps < Engine::get_singleton()->get_effective_time_scale();
+			uint32_t local_exposure_hash = hash_murmur3_one_float(local_exposure_quality.spatial_sigma);
+			local_exposure_hash = hash_murmur3_one_float(local_exposure_quality.range_sigma, local_exposure_hash);
+			local_exposure_hash = hash_murmur3_one_float(local_exposure_seconds, local_exposure_hash);
+			local_exposure_hash = hash_murmur3_one_32((local_exposure_quality.frame_median ? 1 : 0) | (local_exposure_quality.compute_wide ? 2 : 0), local_exposure_hash);
+			double local_exposure_time = time_step;
+			if (local_exposure_buffers->start_update(can_skip_local_exposure, local_exposure_hash, local_exposure_quality.frame, local_exposure_time)) {
+				local_exposure_quality.temporal_alpha = local_exposure_seconds > 0.0 ? MIN(MAX(1.0 - Math::exp(-local_exposure_time / local_exposure_seconds), 0.0), 1.0) : 1.0;
+				local_exposure_grid = local_exposure->process(rb->get_internal_texture(), rb->get_internal_size(), local_exposure_buffers, local_exposure_quality);
+			} else {
+				local_exposure_grid = local_exposure_buffers->result;
+			}
 
 			RD::get_singleton()->draw_command_end_label();
 		}
 	}
 #endif
+
+	if (can_use_effects && can_use_storage && rb->get_view_count() == 1 && !p_use_msaa && !p_render_data->scene_data->cam_orthogonal && GLOBAL_GET_CACHED(bool, "rendering/camera/motion_blur/enabled")) {
+		RENDER_TIMESTAMP("Camera Motion Blur");
+		if (!camera_motion_blur) {
+			camera_motion_blur = memnew(RendererRD::CameraMotionBlur);
+		}
+		RendererRD::CameraMotionBlur::Settings motion_blur;
+		motion_blur.shutter_seconds = GLOBAL_GET_CACHED(double, "rendering/camera/motion_blur/shutter_milliseconds") * 0.001;
+		motion_blur.max_height_share = GLOBAL_GET_CACHED(float, "rendering/camera/motion_blur/max_height_share");
+		motion_blur.sharp_distance = GLOBAL_GET_CACHED(float, "rendering/camera/motion_blur/sharp_distance");
+		motion_blur.samples = GLOBAL_GET_CACHED(uint32_t, "rendering/camera/motion_blur/samples");
+		motion_blur.samples_follow_motion = GLOBAL_GET_CACHED(bool, "rendering/camera/motion_blur/samples_follow_motion");
+		const RID blurred = camera_motion_blur->process(rb, color_texture, color_size, p_render_data->scene_data->cam_projection, p_render_data->scene_data->cam_transform, RSG::rasterizer->get_unscaled_time(), rb->get_history_reset() || rb->get_history_cut(), motion_blur);
+		if (blurred.is_valid()) {
+			color_texture = blurred;
+		}
+	}
 
 	{
 		RENDER_TIMESTAMP("Tonemap");
@@ -935,6 +1042,7 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 			tonemap.glow_texture_size.x = msize.width;
 			tonemap.glow_texture_size.y = msize.height;
 			tonemap.glow_use_bicubic_upscale = glow_bicubic_upscale;
+			tonemap.glow_keeps_color = GLOBAL_GET_CACHED(int, "rendering/environment/glow/keep_light_color");
 
 			if (can_use_storage) {
 				tonemap.glow_texture = rb->get_texture(RB_SCOPE_BUFFERS, RB_TEX_BLUR_1);
@@ -1020,11 +1128,11 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 			tonemap.use_local_exposure = true;
 			tonemap.local_exposure = local_exposure_settings;
 			tonemap.local_exposure_grid = local_exposure_grid;
-			tonemap.local_exposure_wide = local_exposure_buffers->wide;
+			tonemap.local_exposure_wide = (local_exposure_method != 0u || local_exposure_wide_blend > 0.0f) ? local_exposure_buffers->wide : texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
 			tonemap.local_exposure_pivot_source = local_exposure_frame_median ? 1 : 0;
 			tonemap.local_exposure_median = local_exposure_frame_median ? local_exposure_buffers->median : RID();
-			tonemap.local_exposure_method = MIN(GLOBAL_GET_CACHED(uint32_t, "rendering/environment/local_exposure/method"), 1u);
-			tonemap.local_exposure_wide_blend = CLAMP(GLOBAL_GET_CACHED(float, "rendering/environment/local_exposure/wide_blend"), 0.0f, 1.0f);
+			tonemap.local_exposure_method = local_exposure_method;
+			tonemap.local_exposure_wide_blend = local_exposure_wide_blend;
 			tonemap.local_exposure_edge_range = CLAMP(GLOBAL_GET_CACHED(float, "rendering/environment/local_exposure/edge_range"), 0.1f, 6.0f);
 		}
 #endif
@@ -1738,6 +1846,10 @@ void RendererSceneRenderRD::render_scene(const Ref<RenderSceneBuffers> &p_render
 		scene_data.camera_visible_layers = p_camera_data->visible_layers;
 		scene_data.taa_jitter = p_camera_data->taa_jitter;
 		scene_data.taa_frame_count = p_camera_data->taa_frame_count;
+		scene_data.transition_frame = p_camera_data->taa_frame_count;
+		if (p_camera_data->taa_jitter == Vector2() && !p_reflection_probe.is_valid() && GLOBAL_GET_CACHED(bool, "rendering/visibility/dithered_fade_without_taa")) {
+			scene_data.transition_frame = float(RSG::rasterizer->get_frame_number() & 255);
+		}
 		scene_data.main_cam_transform = p_camera_data->main_transform;
 		scene_data.visibility_range_scale = p_camera_data->visibility_range_scale;
 		scene_data.flip_y = !p_reflection_probe.is_valid();
@@ -2301,6 +2413,9 @@ RendererSceneRenderRD::~RendererSceneRenderRD() {
 	memdelete(forward_id_storage);
 
 	memdelete(bokeh_dof);
+	if (camera_motion_blur) {
+		memdelete(camera_motion_blur);
+	}
 	memdelete(copy_effects);
 	memdelete(debug_effects);
 	memdelete(luminance);

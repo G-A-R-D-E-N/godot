@@ -57,6 +57,7 @@ void initialize_garden_fx_module(ModuleInitializationLevel p_level) {
 	}
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/garden_fx/lod_distance_scale", PROPERTY_HINT_RANGE, "0,16,0.01"), 1.0);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/garden_fx/lod_min_spawn_scale", PROPERTY_HINT_RANGE, "0,1,0.001"), 0.1);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/garden_fx/medium_updates_per_second", PROPERTY_HINT_RANGE, "0,240,1"), 0);
 	GDREGISTER_CLASS(FxTrack);
 	GDREGISTER_CLASS(FxForce);
 	GDREGISTER_CLASS(FxCollider);

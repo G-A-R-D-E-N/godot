@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "core/object/worker_thread_pool.h"
 #include "core/templates/hash_set.h"
 #include "core/templates/local_vector.h"
 #include "core/templates/rid_owner.h"
@@ -44,9 +45,7 @@ class RaycastOcclusionCull : public RendererSceneOcclusionCull {
 
 public:
 	class RaycastHZBuffer : public HZBuffer {
-	private:
-		Size2i tile_grid_size;
-
+	public:
 		struct CameraRayThreadData {
 			int thread_count;
 			float z_near;
@@ -59,6 +58,9 @@ public:
 			bool camera_orthogonal;
 			Size2i buffer_size;
 		};
+
+	private:
+		Size2i tile_grid_size;
 
 		void _camera_rays_threaded(uint32_t p_thread, const CameraRayThreadData *p_data);
 		void _generate_camera_rays(const CameraRayThreadData *p_data, int p_from, int p_to);
@@ -75,6 +77,9 @@ public:
 		virtual void resize(const Size2i &p_size) override;
 		void sort_rays(const Vector3 &p_camera_dir, bool p_orthogonal);
 		void update_camera_rays(const Transform3D &p_cam_transform, const Vector3 &p_near_bottom_left, const Vector2 &p_near_extents, real_t p_z_far, bool p_cam_orthogonal);
+		CameraRayThreadData get_camera_ray_data(const Transform3D &p_cam_transform, const Vector3 &p_near_bottom_left, const Vector2 &p_near_extents, real_t p_z_far, bool p_cam_orthogonal);
+		const LocalVector<float> &get_depths() const { return data; }
+		void generate_camera_rays(const CameraRayThreadData &p_data, int p_from, int p_to) { _generate_camera_rays(&p_data, p_from, p_to); }
 
 		~RaycastHZBuffer();
 	};
@@ -127,12 +132,21 @@ private:
 			float *write = nullptr;
 		};
 
+		struct CommitGeometry {
+			const float *vertices = nullptr;
+			uint32_t vertex_count = 0;
+			const uint32_t *indices = nullptr;
+			uint32_t triangle_count = 0;
+		};
+
 		Thread *commit_thread = nullptr;
 		bool commit_done = true;
 		bool dirty = false;
 
 		RTCScene ebr_scene[2] = { nullptr, nullptr };
 		int current_scene_idx = 0;
+		RTCBuildQuality pending_build_quality = RTC_BUILD_QUALITY_MEDIUM;
+		LocalVector<CommitGeometry> pending_geoms;
 
 		HashMap<RID, OccluderInstance> instances;
 		HashSet<RID> dirty_instances; // To avoid duplicates
@@ -140,7 +154,7 @@ private:
 		LocalVector<RID> removed_instances;
 
 		void _update_dirty_instance_thread(int p_idx, RID *p_instances);
-		void _update_dirty_instance(int p_idx, RID *p_instances);
+		void _update_dirty_instance(int p_idx, RID *p_instances, bool p_in_worker = false);
 		void _transform_vertices_thread(uint32_t p_thread, TransformThreadData *p_data);
 		void _transform_vertices_range(const Vector3 *p_read, float *p_write, const Transform3D &p_xform, int p_from, int p_to);
 		static void _commit_scene(void *p_ud);
@@ -162,8 +176,30 @@ private:
 	HashMap<RID, RaycastHZBuffer> buffers;
 	RSE::ViewportOcclusionCullingBuildQuality build_quality;
 	bool _jitter_enabled = false;
+	int _embree_threads = 2;
+	bool _caller_helps = true;
+	bool _front_faces_only = false;
+
+	struct Prepared {
+		WorkerThreadPool::GroupID group = WorkerThreadPool::INVALID_TASK_ID;
+		RID buffer_rid;
+		Transform3D transform;
+		Projection projection;
+		bool orthogonal = false;
+		RaycastHZBuffer *buffer = nullptr;
+		const Scenario *scenario = nullptr;
+		RaycastHZBuffer::CameraRayThreadData ray_data;
+		Scenario::RaycastThreadData cast_data;
+		SafeNumeric<uint32_t> chunks_left;
+	} prepared;
+
+	static constexpr uint32_t PREPARED_CHUNKS = 16;
+	static constexpr int PREPARED_TASKS = 4;
+	void _prepare_chunk(uint32_t p_chunk, void *p_unused);
+	bool _finish_prepared(RID p_buffer = RID(), const Transform3D &p_cam_transform = Transform3D(), const Projection &p_cam_projection = Projection(), bool p_cam_orthogonal = false);
 
 	void _init_embree();
+	static void _finish_group(WorkerThreadPool::GroupID p_group);
 	Vector2 _get_jitter(const Rect2 &p_viewport_rect, const Size2i &p_buffer_size);
 
 public:
@@ -184,10 +220,12 @@ public:
 	virtual void buffer_set_scenario(RID p_buffer, RID p_scenario) override;
 	virtual void buffer_set_size(RID p_buffer, const Vector2i &p_size) override;
 	virtual void buffer_update(RID p_buffer, const Transform3D &p_cam_transform, const Projection &p_cam_projection, bool p_cam_orthogonal) override;
+	virtual void buffer_prepare(RID p_buffer, const Transform3D &p_cam_transform, const Projection &p_cam_projection, bool p_cam_orthogonal) override;
 
 	virtual RID buffer_get_debug_texture(RID p_buffer) override;
 
 	virtual void set_build_quality(RSE::ViewportOcclusionCullingBuildQuality p_quality) override;
+	virtual void set_front_faces_only(bool p_enable) override { _front_faces_only = p_enable; }
 
 	RaycastOcclusionCull();
 	~RaycastOcclusionCull();

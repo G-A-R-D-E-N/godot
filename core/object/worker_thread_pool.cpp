@@ -49,16 +49,57 @@ void WorkerThreadPool::Task::free_template_userdata() {
 }
 
 WorkerThreadPool *WorkerThreadPool::singleton = nullptr;
+bool WorkerThreadPool::waiting_threads_help_groups = false;
+uint32_t WorkerThreadPool::max_awaited_threads = 0;
+uint32_t WorkerThreadPool::threads_free_of_shader_jobs = 0;
+bool WorkerThreadPool::low_priority_off_frame_cores = false;
 
 #ifdef THREADS_ENABLED
 thread_local WorkerThreadPool::UnlockableLocks WorkerThreadPool::unlockable_locks[MAX_UNLOCKABLE_LOCKS];
 #endif
+
+void WorkerThreadPool::_process_group_elements(Group *p_group) {
+	bool do_post = false;
+
+	while (true) {
+		uint32_t work_index = p_group->index.postincrement();
+
+		if (work_index >= p_group->max) {
+			break;
+		}
+		if (p_group->native_group_func) {
+			p_group->native_group_func(p_group->native_func_userdata, work_index);
+		} else if (p_group->template_userdata) {
+			p_group->template_userdata->callback_indexed(work_index);
+		} else {
+			p_group->callable.call(work_index);
+		}
+
+		uint32_t completed_amount = p_group->completed_index.increment();
+
+		if (completed_amount == p_group->max) {
+			do_post = true;
+		}
+	}
+
+	if (do_post && p_group->template_userdata) {
+		memdelete(p_group->template_userdata);
+	}
+
+	Callable finished_callable;
+	if (do_post) {
+		SWAP(finished_callable, p_group->callable);
+		p_group->done_semaphore.post();
+		p_group->completed.set_to(true);
+	}
+}
 
 void WorkerThreadPool::_process_task(Task *p_task) {
 #ifdef THREADS_ENABLED
 	int pool_thread_index = thread_ids[Thread::get_caller_id()];
 	ThreadData &curr_thread = threads[pool_thread_index];
 	Task *prev_task = nullptr; // In case this is recursively called.
+	bool prev_has_pump_task = false;
 
 	bool safe_for_nodes_backup = is_current_thread_safe_for_nodes();
 	CallQueue *call_queue_backup = MessageQueue::get_singleton() != MessageQueue::get_main_singleton() ? MessageQueue::get_singleton() : nullptr;
@@ -78,7 +119,8 @@ void WorkerThreadPool::_process_task(Task *p_task) {
 		p_task->pool_thread_index = pool_thread_index;
 		prev_task = curr_thread.current_task;
 		curr_thread.current_task = p_task;
-		curr_thread.has_pump_task = p_task->is_pump_task;
+		prev_has_pump_task = curr_thread.has_pump_task;
+		curr_thread.has_pump_task = prev_has_pump_task || p_task->is_pump_task;
 		if (p_task->pending_notify_yield_over) {
 			curr_thread.yield_is_over = true;
 		}
@@ -88,42 +130,20 @@ void WorkerThreadPool::_process_task(Task *p_task) {
 
 #ifdef THREADS_ENABLED
 	bool low_priority = p_task->low_priority;
+	const bool awaited = p_task->awaited;
+	const bool shader_thread = p_task->counts_as_shader_thread;
+	const bool later_shader = shader_thread && p_task->shader_job == SHADER_JOB_LATER;
+	const uint64_t shader_code = p_task->shader_code;
+	const bool off_frame_cores = low_priority || awaited || later_shader;
+	if (low_priority_off_frame_cores && prev_task == nullptr && off_frame_cores != curr_thread.off_frame_cores) {
+		curr_thread.off_frame_cores = off_frame_cores;
+		OS::get_singleton()->set_thread_off_frame_cores(off_frame_cores);
+	}
 #endif
 
 	if (p_task->group) {
 		// Handling a group
-		bool do_post = false;
-
-		while (true) {
-			uint32_t work_index = p_task->group->index.postincrement();
-
-			if (work_index >= p_task->group->max) {
-				break;
-			}
-			if (p_task->native_group_func) {
-				p_task->native_group_func(p_task->native_func_userdata, work_index);
-			} else if (p_task->template_userdata) {
-				p_task->template_userdata->callback_indexed(work_index);
-			} else {
-				p_task->callable.call(work_index);
-			}
-
-			// This is the only way to ensure posting is done when all tasks are really complete.
-			uint32_t completed_amount = p_task->group->completed_index.increment();
-
-			if (completed_amount == p_task->group->max) {
-				do_post = true;
-			}
-		}
-
-		if (do_post && p_task->template_userdata) {
-			memdelete(p_task->template_userdata); // This is no longer needed at this point, so get rid of it.
-		}
-
-		if (do_post) {
-			p_task->group->done_semaphore.post();
-			p_task->group->completed.set_to(true);
-		}
+		_process_group_elements(p_task->group);
 		uint32_t max_users = p_task->group->tasks_used + 1; // Add 1 because the thread waiting for it is also user. Read before to avoid another thread freeing task after increment.
 		uint32_t finished_users = p_task->group->finished.increment();
 
@@ -154,6 +174,10 @@ void WorkerThreadPool::_process_task(Task *p_task) {
 #ifdef THREADS_ENABLED
 	{
 		curr_thread.current_task = prev_task;
+		curr_thread.has_pump_task = prev_has_pump_task;
+		if (awaited) {
+			awaited_threads_used--;
+		}
 		if (low_priority) {
 			low_priority_threads_used--;
 
@@ -161,6 +185,18 @@ void WorkerThreadPool::_process_task(Task *p_task) {
 				if (prev_task) { // Otherwise, this thread will catch it.
 					_notify_threads(&curr_thread, 1, 0);
 				}
+			}
+		}
+		if (shader_thread) {
+			shader_threads_used--;
+			if (later_shader) {
+				later_shader_threads_used--;
+			}
+			shader_codes_in_work.erase(shader_code);
+			const uint32_t promoted = _promote_shader_tasks();
+			const uint32_t for_others = prev_task || promoted == 0 ? promoted : promoted - 1;
+			if (for_others > 0) {
+				_notify_threads(&curr_thread, for_others, 0);
 			}
 		}
 
@@ -175,6 +211,9 @@ void WorkerThreadPool::_process_task(Task *p_task) {
 void WorkerThreadPool::_thread_function(void *p_user) {
 	ThreadData *thread_data = (ThreadData *)p_user;
 	Thread::set_name(vformat("WorkerThread %d", thread_data->index));
+	if (low_priority_off_frame_cores) {
+		OS::get_singleton()->set_thread_off_frame_cores(false);
+	}
 
 	while (true) {
 		Task *task_to_process = nullptr;
@@ -226,18 +265,28 @@ void WorkerThreadPool::_post_tasks(Task **p_tasks, uint32_t p_count, bool p_high
 		return;
 	}
 
-	while (runlevel == RUNLEVEL_EXIT_LANGUAGES) {
+	ThreadData *caller_pool_thread = thread_ids.has(Thread::get_caller_id()) ? &threads[thread_ids[Thread::get_caller_id()]] : nullptr;
+
+	while (runlevel == RUNLEVEL_EXIT_LANGUAGES && (caller_pool_thread == nullptr || caller_pool_thread->exited_languages)) {
 		control_cond_var.wait(p_lock);
 	}
 
 	uint32_t to_process = 0;
 	uint32_t to_promote = 0;
 
-	ThreadData *caller_pool_thread = thread_ids.has(Thread::get_caller_id()) ? &threads[thread_ids[Thread::get_caller_id()]] : nullptr;
-
 	for (uint32_t i = 0; i < p_count; i++) {
+		if (p_tasks[i]->shader_job != SHADER_JOB_NONE) {
+			p_tasks[i]->low_priority = false;
+			p_tasks[i]->waits_for_shader_thread = true;
+			shader_task_queues[p_tasks[i]->shader_job].add_last(&p_tasks[i]->task_elem);
+			to_process += _promote_shader_tasks();
+			continue;
+		}
 		p_tasks[i]->low_priority = !p_high_priority;
-		if (p_high_priority || low_priority_threads_used < max_low_priority_threads) {
+		if (p_high_priority && waiting_threads_help_groups && p_tasks[i]->group != nullptr) {
+			task_queue.add(&p_tasks[i]->task_elem);
+			to_process++;
+		} else if (p_high_priority || low_priority_threads_used < max_low_priority_threads) {
 			task_queue.add_last(&p_tasks[i]->task_elem);
 			if (!p_high_priority) {
 				low_priority_threads_used++;
@@ -246,6 +295,7 @@ void WorkerThreadPool::_post_tasks(Task **p_tasks, uint32_t p_count, bool p_high
 		} else {
 			// Too many threads using low priority, must go to queue.
 			low_priority_task_queue.add_last(&p_tasks[i]->task_elem);
+			p_tasks[i]->waits_for_low_priority_thread = true;
 			to_promote++;
 		}
 	}
@@ -307,7 +357,7 @@ void WorkerThreadPool::_notify_threads(const ThreadData *p_current_thread_data, 
 		if (th.signaled) {
 			continue;
 		}
-		if (th.awaited_task) {
+		if (th.awaited_task && !th.has_pump_task) {
 			if (likely(&th != p_current_thread_data)) {
 				th.cond_var.notify_one();
 			}
@@ -317,31 +367,96 @@ void WorkerThreadPool::_notify_threads(const ThreadData *p_current_thread_data, 
 	}
 }
 
+void WorkerThreadPool::_wake_unregistered_threads_if_drained() {
+	if (task_queue.first()) {
+		return;
+	}
+	_notify_all_if_draining();
+}
+
+void WorkerThreadPool::_notify_all_if_draining() {
+	if (likely(runlevel != RUNLEVEL_PRE_EXIT_LANGUAGES) || low_priority_task_queue.first() || _has_waiting_shader_task()) {
+		return;
+	}
+	for (ThreadData &th : threads) {
+		if (!th.pre_exited_languages) {
+			th.cond_var.notify_one();
+			th.signaled = true;
+		}
+	}
+}
+
 bool WorkerThreadPool::_try_promote_low_priority_task() {
 	if (low_priority_task_queue.first()) {
 		Task *low_prio_task = low_priority_task_queue.first()->self();
 		low_priority_task_queue.remove(low_priority_task_queue.first());
+		low_prio_task->waits_for_low_priority_thread = false;
 		task_queue.add_last(&low_prio_task->task_elem);
 		low_priority_threads_used++;
-		if (runlevel == RUNLEVEL_PRE_EXIT_LANGUAGES && !low_priority_task_queue.first()) {
-			for (ThreadData &th : threads) {
-				if (!th.pre_exited_languages) {
-					th.cond_var.notify_one();
-					th.signaled = true;
-				}
-			}
-		}
+		_notify_all_if_draining();
 		return true;
 	} else {
 		return false;
 	}
 }
 
+void WorkerThreadPool::_take_waiting_shader_task(Task *p_task) {
+	shader_task_queues[p_task->shader_job].remove(&p_task->task_elem);
+	p_task->waits_for_shader_thread = false;
+	p_task->counts_as_shader_thread = true;
+	shader_threads_used++;
+	if (p_task->shader_job == SHADER_JOB_LATER) {
+		later_shader_threads_used++;
+	}
+	shader_codes_in_work.push_back(p_task->shader_code);
+}
+
+SelfList<WorkerThreadPool::Task> *WorkerThreadPool::_find_shader_task(ShaderJob p_job) const {
+	for (SelfList<Task> *E = const_cast<SelfList<Task> *>(shader_task_queues[p_job].first()); E; E = E->next()) {
+		const uint64_t code = E->self()->shader_code;
+		if (code == 0 || !shader_codes_in_work.has(code)) {
+			return E;
+		}
+	}
+	return nullptr;
+}
+
+void WorkerThreadPool::_need_shader_task(Task *p_task) {
+	shader_task_queues[p_task->shader_job].remove(&p_task->task_elem);
+	p_task->shader_job = SHADER_JOB_NEEDED;
+	shader_task_queues[SHADER_JOB_NEEDED].add(&p_task->task_elem);
+	const uint32_t promoted = _promote_shader_tasks();
+	if (promoted > 0) {
+		const int caller_index = get_thread_index();
+		_notify_threads(caller_index >= 0 ? &threads[caller_index] : nullptr, promoted, 0);
+	}
+}
+
+uint32_t WorkerThreadPool::_promote_shader_tasks() {
+	uint32_t promoted = 0;
+	while (shader_threads_used < max_shader_threads) {
+		SelfList<Task> *next = _find_shader_task(SHADER_JOB_NEEDED);
+		if (next == nullptr && later_shader_threads_used < max_low_priority_threads) {
+			next = _find_shader_task(SHADER_JOB_LATER);
+		}
+		if (next == nullptr) {
+			break;
+		}
+		_take_waiting_shader_task(next->self());
+		task_queue.add_last(next);
+		promoted++;
+	}
+	if (promoted > 0) {
+		_notify_all_if_draining();
+	}
+	return promoted;
+}
+
 WorkerThreadPool::TaskID WorkerThreadPool::add_native_task(void (*p_func)(void *), void *p_userdata, bool p_high_priority, const String &p_description) {
 	return _add_task(Callable(), p_func, p_userdata, nullptr, p_high_priority, p_description);
 }
 
-WorkerThreadPool::TaskID WorkerThreadPool::_add_task(const Callable &p_callable, void (*p_func)(void *), void *p_userdata, BaseTemplateUserdata *p_template_userdata, bool p_high_priority, const String &p_description, bool p_pump_task) {
+WorkerThreadPool::TaskID WorkerThreadPool::_add_task(const Callable &p_callable, void (*p_func)(void *), void *p_userdata, BaseTemplateUserdata *p_template_userdata, bool p_high_priority, const String &p_description, bool p_pump_task, ShaderJob p_shader_job, uint64_t p_shader_code) {
 	MutexLock<BinaryMutex> lock(task_mutex);
 
 	// Get a free task
@@ -354,6 +469,10 @@ WorkerThreadPool::TaskID WorkerThreadPool::_add_task(const Callable &p_callable,
 	task->description = p_description;
 	task->template_userdata = p_template_userdata;
 	task->is_pump_task = p_pump_task;
+	task->userdata_type = p_template_userdata ? &typeid(*p_template_userdata) : nullptr;
+	task->is_native = p_func != nullptr;
+	task->shader_job = max_shader_threads > 0 ? p_shader_job : SHADER_JOB_NONE;
+	task->shader_code = p_shader_code;
 	tasks.insert(id, task);
 
 #ifdef THREADS_ENABLED
@@ -387,6 +506,46 @@ WorkerThreadPool::TaskID WorkerThreadPool::add_task_bind(const Callable &p_actio
 	return _add_task(p_action, nullptr, nullptr, nullptr, p_high_priority, p_description, false);
 }
 
+void WorkerThreadPool::move_task_to_front(TaskID p_task_id) {
+	MutexLock task_lock(task_mutex);
+	Task **task = tasks.getptr(p_task_id);
+	if (task == nullptr || !(*task)->task_elem.in_list() || ((*task)->low_priority && !(*task)->waits_for_low_priority_thread)) {
+		return;
+	}
+	if ((*task)->waits_for_shader_thread) {
+		_need_shader_task(*task);
+		return;
+	}
+	SelfList<Task>::List &queue = (*task)->waits_for_low_priority_thread ? low_priority_task_queue : task_queue;
+	queue.remove(&(*task)->task_elem);
+	queue.add(&(*task)->task_elem);
+}
+
+bool WorkerThreadPool::start_awaited_task(TaskID p_task_id) {
+	MutexLock task_lock(task_mutex);
+	Task **taskp = tasks.getptr(p_task_id);
+	if (taskp != nullptr && (*taskp)->waits_for_shader_thread) {
+		_need_shader_task(*taskp);
+		return true;
+	}
+	if (taskp == nullptr || !(*taskp)->waits_for_low_priority_thread) {
+		return true;
+	}
+	if (awaited_threads_used >= max_awaited_threads) {
+		return false;
+	}
+	Task *task = *taskp;
+	low_priority_task_queue.remove(&task->task_elem);
+	task->waits_for_low_priority_thread = false;
+	task->low_priority = false;
+	task->awaited = true;
+	awaited_threads_used++;
+	task_queue.add_last(&task->task_elem);
+	const int caller_index = get_thread_index();
+	_notify_threads(caller_index >= 0 ? &threads[caller_index] : nullptr, 1, 0);
+	return true;
+}
+
 bool WorkerThreadPool::is_task_completed(TaskID p_task_id) const {
 	MutexLock task_lock(task_mutex);
 	const Task *const *taskp = tasks.getptr(p_task_id);
@@ -397,7 +556,37 @@ bool WorkerThreadPool::is_task_completed(TaskID p_task_id) const {
 	return (*taskp)->completed;
 }
 
-Error WorkerThreadPool::wait_for_task_completion(TaskID p_task_id) {
+void WorkerThreadPool::_progress_main_thread_wait() {
+#ifdef THREADS_ENABLED
+	UnlockableLocks locks_backup[MAX_UNLOCKABLE_LOCKS];
+	for (uint32_t i = 0; i < MAX_UNLOCKABLE_LOCKS; i++) {
+		locks_backup[i] = unlockable_locks[i];
+		unlockable_locks[i] = UnlockableLocks();
+	}
+	main_thread_wait_callback();
+	for (uint32_t i = 0; i < MAX_UNLOCKABLE_LOCKS; i++) {
+		unlockable_locks[i] = locks_backup[i];
+	}
+#endif
+}
+
+void WorkerThreadPool::_wait_for_semaphore(const Semaphore &p_semaphore, bool p_progress_main_thread) {
+#ifdef THREADS_ENABLED
+	if (p_progress_main_thread && main_thread_wait_callback && Thread::is_main_thread()) {
+		while (!p_semaphore.wait_for_usec(1000)) {
+			_progress_main_thread_wait();
+		}
+		return;
+	}
+#endif
+	p_semaphore.wait();
+}
+
+Error WorkerThreadPool::wait_for_task_completion_bind(TaskID p_task_id) {
+	return wait_for_task_completion(p_task_id, true);
+}
+
+Error WorkerThreadPool::wait_for_task_completion(TaskID p_task_id, bool p_progress_main_thread) {
 	task_mutex.lock();
 	Task **taskp = tasks.getptr(p_task_id);
 	if (!taskp) {
@@ -449,7 +638,7 @@ Error WorkerThreadPool::wait_for_task_completion(TaskID p_task_id) {
 		}
 	} else {
 		task_mutex.unlock();
-		task->done_semaphore.wait();
+		_wait_for_semaphore(task->done_semaphore, p_progress_main_thread);
 		task_mutex.lock();
 		task->waiting_user--;
 		if (task->waiting_pool == 0 && task->waiting_user == 0) {
@@ -485,6 +674,12 @@ void WorkerThreadPool::_unlock_unlockable_mutexes() {
 void WorkerThreadPool::_wait_collaboratively(ThreadData *p_caller_pool_thread, Task *p_task) {
 	// Keep processing tasks until the condition to stop waiting is met.
 
+	uint32_t yields_over_at_start = 0;
+	if (p_task == ThreadData::YIELDING) {
+		MutexLock lock(task_mutex);
+		yields_over_at_start = p_caller_pool_thread->yields_over;
+	}
+
 	while (true) {
 		Task *task_to_process = nullptr;
 		bool relock_unlockables = false;
@@ -494,14 +689,14 @@ void WorkerThreadPool::_wait_collaboratively(ThreadData *p_caller_pool_thread, T
 			bool was_signaled = p_caller_pool_thread->signaled;
 			p_caller_pool_thread->signaled = false;
 
-			bool exit = _handle_runlevel(p_caller_pool_thread, lock);
+			bool exit = _handle_runlevel(p_caller_pool_thread, lock, p_caller_pool_thread->has_pump_task && p_task == ThreadData::YIELDING);
 			if (unlikely(exit)) {
 				break;
 			}
 
 			bool wait_is_over = false;
 			if (unlikely(p_task == ThreadData::YIELDING)) {
-				if (p_caller_pool_thread->yield_is_over) {
+				if (p_caller_pool_thread->yield_is_over || p_caller_pool_thread->yields_over != yields_over_at_start) {
 					p_caller_pool_thread->yield_is_over = false;
 					wait_is_over = true;
 				}
@@ -533,9 +728,32 @@ void WorkerThreadPool::_wait_collaboratively(ThreadData *p_caller_pool_thread, T
 				}
 			}
 
-			if (p_caller_pool_thread->pool->task_queue.first()) {
+			if (p_caller_pool_thread->has_pump_task) {
+				if (p_task != ThreadData::YIELDING && p_task->task_elem.in_list()) {
+					bool from_low = false;
+					if (p_task->low_priority) {
+						for (SelfList<Task> *E = low_priority_task_queue.first(); E; E = E->next()) {
+							if (E == &p_task->task_elem) {
+								from_low = true;
+								break;
+							}
+						}
+					}
+					if (p_task->waits_for_shader_thread) {
+						_take_waiting_shader_task(p_task);
+					} else if (from_low) {
+						low_priority_task_queue.remove(&p_task->task_elem);
+						p_task->waits_for_low_priority_thread = false;
+						p_task->low_priority = false;
+					} else {
+						task_queue.remove(&p_task->task_elem);
+					}
+					task_to_process = p_task;
+					_wake_unregistered_threads_if_drained();
+				}
+			} else if (p_caller_pool_thread->pool->task_queue.first()) {
 				task_to_process = task_queue.first()->self();
-				if ((p_task == ThreadData::YIELDING || p_caller_pool_thread->has_pump_task == true) && task_to_process->is_pump_task) {
+				if (p_task == ThreadData::YIELDING && task_to_process->is_pump_task) {
 					task_to_process = nullptr;
 					_notify_threads(p_caller_pool_thread, 1, 0);
 				} else {
@@ -579,14 +797,14 @@ void WorkerThreadPool::_switch_runlevel(Runlevel p_runlevel) {
 }
 
 // Returns whether threads have to exit. This may perform the check about handling needed.
-bool WorkerThreadPool::_handle_runlevel(ThreadData *p_thread_data, MutexLock<BinaryMutex> &p_lock) {
+bool WorkerThreadPool::_handle_runlevel(ThreadData *p_thread_data, MutexLock<BinaryMutex> &p_lock, bool p_yielding_pump) {
 	bool exit = false;
 	switch (runlevel) {
 		case RUNLEVEL_NORMAL: {
 		} break;
 		case RUNLEVEL_PRE_EXIT_LANGUAGES: {
 			if (!p_thread_data->pre_exited_languages) {
-				if (!task_queue.first() && !low_priority_task_queue.first()) {
+				if (p_yielding_pump || (!task_queue.first() && !low_priority_task_queue.first() && !_has_waiting_shader_task())) {
 					p_thread_data->pre_exited_languages = true;
 					runlevel_data.pre_exit_languages.num_idle_threads++;
 					control_cond_var.notify_all();
@@ -643,10 +861,20 @@ void WorkerThreadPool::notify_yield_over(TaskID p_task_id) {
 		return;
 	}
 
-	ThreadData &td = threads[task->pool_thread_index];
-	td.yield_is_over = true;
-	td.signaled = true;
-	td.cond_var.notify_one();
+	_notify_thread_yield_over_locked(threads[task->pool_thread_index]);
+}
+
+void WorkerThreadPool::notify_thread_yield_over(int p_thread_index) {
+	MutexLock task_lock(task_mutex);
+	ERR_FAIL_INDEX(p_thread_index, (int)threads.size());
+	_notify_thread_yield_over_locked(threads[p_thread_index]);
+}
+
+void WorkerThreadPool::_notify_thread_yield_over_locked(ThreadData &p_thread_data) {
+	p_thread_data.yield_is_over = true;
+	p_thread_data.yields_over++;
+	p_thread_data.signaled = true;
+	p_thread_data.cond_var.notify_one();
 }
 
 WorkerThreadPool::GroupID WorkerThreadPool::_add_group_task(const Callable &p_callable, void (*p_func)(void *, uint32_t), void *p_userdata, BaseTemplateUserdata *p_template_userdata, int p_elements, int p_tasks, bool p_high_priority, const String &p_description) {
@@ -661,6 +889,11 @@ WorkerThreadPool::GroupID WorkerThreadPool::_add_group_task(const Callable &p_ca
 	GroupID id = last_task++;
 	group->max = p_elements;
 	group->self = id;
+	group->callable = p_callable;
+	group->native_group_func = p_func;
+	group->native_func_userdata = p_userdata;
+	group->template_userdata = p_elements > 0 ? p_template_userdata : nullptr;
+	group->description = p_description;
 
 	Task **tasks_posted = nullptr;
 	if (p_elements == 0) {
@@ -676,12 +909,10 @@ WorkerThreadPool::GroupID WorkerThreadPool::_add_group_task(const Callable &p_ca
 		tasks_posted = (Task **)alloca(sizeof(Task *) * p_tasks);
 		for (int i = 0; i < p_tasks; i++) {
 			Task *task = task_allocator.alloc();
-			task->native_group_func = p_func;
-			task->native_func_userdata = p_userdata;
 			task->description = p_description;
+			task->userdata_type = p_template_userdata ? &typeid(*p_template_userdata) : nullptr;
+			task->is_native = p_func != nullptr;
 			task->group = group;
-			task->callable = p_callable;
-			task->template_userdata = p_template_userdata;
 			tasks_posted[i] = task;
 			// No task ID is used.
 		}
@@ -719,7 +950,49 @@ bool WorkerThreadPool::is_group_task_completed(GroupID p_group) const {
 	return (*groupp)->completed.is_set();
 }
 
-void WorkerThreadPool::wait_for_group_task_completion(GroupID p_group) {
+void WorkerThreadPool::help_and_wait_for_group_task_completion(GroupID p_group) {
+#ifdef THREADS_ENABLED
+	Group *group = nullptr;
+	{
+		MutexLock task_lock(task_mutex);
+		Group **groupp = groups.getptr(p_group);
+		ERR_FAIL_NULL_MSG(groupp, "Invalid Group ID.");
+		group = *groupp;
+	}
+	if (this == singleton) {
+		_unlock_unlockable_mutexes();
+	}
+	_process_group_elements(group);
+	if (this == singleton) {
+		_lock_unlockable_mutexes();
+	}
+#endif
+	wait_for_group_task_completion_without_help(p_group);
+}
+
+void WorkerThreadPool::wait_for_group_task_completion_bind(GroupID p_group) {
+	wait_for_group_task_completion(p_group, true);
+}
+
+void WorkerThreadPool::wait_for_group_task_completion(GroupID p_group, bool p_progress_main_thread) {
+#ifdef THREADS_ENABLED
+	if (waiting_threads_help_groups) {
+		bool is_native = false;
+		{
+			MutexLock task_lock(task_mutex);
+			Group **groupp = groups.getptr(p_group);
+			is_native = groupp && ((*groupp)->native_group_func || (*groupp)->template_userdata);
+		}
+		if (is_native) {
+			help_and_wait_for_group_task_completion(p_group);
+			return;
+		}
+	}
+#endif
+	wait_for_group_task_completion_without_help(p_group, p_progress_main_thread);
+}
+
+void WorkerThreadPool::wait_for_group_task_completion_without_help(GroupID p_group, bool p_progress_main_thread) {
 #ifdef THREADS_ENABLED
 	task_mutex.lock();
 	Group **groupp = groups.getptr(p_group);
@@ -734,7 +1007,7 @@ void WorkerThreadPool::wait_for_group_task_completion(GroupID p_group) {
 		if (this == singleton) {
 			_unlock_unlockable_mutexes();
 		}
-		group->done_semaphore.wait();
+		_wait_for_semaphore(group->done_semaphore, p_progress_main_thread);
 		if (this == singleton) {
 			_lock_unlockable_mutexes();
 		}
@@ -813,6 +1086,9 @@ void WorkerThreadPool::init(int p_thread_count, float p_low_priority_task_ratio)
 	}
 
 	max_low_priority_threads = CLAMP(p_thread_count * p_low_priority_task_ratio, 1, p_thread_count - 1);
+	if (threads_free_of_shader_jobs > 0 && p_thread_count > 1) {
+		max_shader_threads = p_thread_count > (int)threads_free_of_shader_jobs ? p_thread_count - threads_free_of_shader_jobs : 1;
+	}
 
 	print_verbose(vformat("WorkerThreadPool: %d threads, %d max low-priority.", p_thread_count, max_low_priority_threads));
 
@@ -876,6 +1152,11 @@ void WorkerThreadPool::finish() {
 		for (const Task &task : low_priority_task_queue) {
 			print_error("Task waiting was never re-claimed: " + task.description);
 		}
+		for (const SelfList<Task>::List &queue : shader_task_queues) {
+			for (const Task &task : queue) {
+				print_error("Shader task waiting was never re-claimed: " + task.description);
+			}
+		}
 
 		_switch_runlevel(RUNLEVEL_EXIT);
 	}
@@ -897,13 +1178,13 @@ void WorkerThreadPool::finish() {
 void WorkerThreadPool::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("add_task", "action", "high_priority", "description"), &WorkerThreadPool::add_task_bind, DEFVAL(false), DEFVAL(String()));
 	ClassDB::bind_method(D_METHOD("is_task_completed", "task_id"), &WorkerThreadPool::is_task_completed);
-	ClassDB::bind_method(D_METHOD("wait_for_task_completion", "task_id"), &WorkerThreadPool::wait_for_task_completion);
+	ClassDB::bind_method(D_METHOD("wait_for_task_completion", "task_id"), &WorkerThreadPool::wait_for_task_completion_bind);
 	ClassDB::bind_method(D_METHOD("get_caller_task_id"), &WorkerThreadPool::get_caller_task_id);
 
 	ClassDB::bind_method(D_METHOD("add_group_task", "action", "elements", "tasks_needed", "high_priority", "description"), &WorkerThreadPool::add_group_task, DEFVAL(-1), DEFVAL(false), DEFVAL(String()));
 	ClassDB::bind_method(D_METHOD("is_group_task_completed", "group_id"), &WorkerThreadPool::is_group_task_completed);
 	ClassDB::bind_method(D_METHOD("get_group_processed_element_count", "group_id"), &WorkerThreadPool::get_group_processed_element_count);
-	ClassDB::bind_method(D_METHOD("wait_for_group_task_completion", "group_id"), &WorkerThreadPool::wait_for_group_task_completion);
+	ClassDB::bind_method(D_METHOD("wait_for_group_task_completion", "group_id"), &WorkerThreadPool::wait_for_group_task_completion_bind);
 	ClassDB::bind_method(D_METHOD("get_caller_group_id"), &WorkerThreadPool::get_caller_group_id);
 }
 

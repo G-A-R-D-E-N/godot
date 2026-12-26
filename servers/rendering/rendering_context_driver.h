@@ -118,6 +118,7 @@ public:
 	virtual uint32_t surface_get_height(SurfaceID p_surface) const = 0;
 	virtual void surface_set_needs_resize(SurfaceID p_surface, bool p_needs_resize) = 0;
 	virtual bool surface_get_needs_resize(SurfaceID p_surface) const = 0;
+	virtual bool surface_get_refresh_timing(SurfaceID p_surface, double &r_last_usec, double &r_period_usec) const { return false; }
 	virtual void surface_destroy(SurfaceID p_surface) = 0;
 	virtual bool is_debug_utils_enabled() const = 0;
 

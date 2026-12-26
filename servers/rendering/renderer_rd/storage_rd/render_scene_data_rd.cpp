@@ -120,6 +120,7 @@ void RenderSceneDataRD::update_ubo(RID p_uniform_buffer, RSE::ViewportDebugDraw 
 	ubo.taa_jitter[0] = taa_jitter.x;
 	ubo.taa_jitter[1] = taa_jitter.y;
 	ubo.taa_frame_count = taa_frame_count;
+	ubo.transition_frame = transition_frame;
 
 	ubo.z_far = z_far;
 	ubo.z_near = z_near;
@@ -130,9 +131,9 @@ void RenderSceneDataRD::update_ubo(RID p_uniform_buffer, RSE::ViewportDebugDraw 
 
 	if (!shadow_pass) {
 		RendererRD::MaterialStorage::store_soft_shadow_kernel(render_scene_render->directional_penumbra_shadow_kernel_get(), ubo.directional_penumbra_shadow_kernel);
-		RendererRD::MaterialStorage::store_soft_shadow_kernel(render_scene_render->directional_soft_shadow_kernel_get(), ubo.directional_soft_shadow_kernel);
+		RendererRD::MaterialStorage::store_soft_shadow_kernel(render_scene_render->directional_soft_shadow_kernel_get(), ubo.directional_soft_shadow_kernel, render_scene_render->directional_soft_shadow_samples_get());
 		RendererRD::MaterialStorage::store_soft_shadow_kernel(render_scene_render->penumbra_shadow_kernel_get(), ubo.penumbra_shadow_kernel);
-		RendererRD::MaterialStorage::store_soft_shadow_kernel(render_scene_render->soft_shadow_kernel_get(), ubo.soft_shadow_kernel);
+		RendererRD::MaterialStorage::store_soft_shadow_kernel(render_scene_render->soft_shadow_kernel_get(), ubo.soft_shadow_kernel, render_scene_render->soft_shadow_samples_get());
 	}
 	ubo.camera_visible_layers = camera_visible_layers;
 	ubo.pass_alpha_multiplier = p_opaque_render_buffers && p_apply_alpha_multiplier ? 0.0f : 1.0f;
@@ -330,6 +331,15 @@ void RenderSceneDataRD::update_ubo(RID p_uniform_buffer, RSE::ViewportDebugDraw 
 			current_ambient.sky_mix = ubo.ambient_color_sky_mix;
 			current_ambient.sky_energy = ubo.ambient_light_color_energy[3] * ubo.IBL_exposure_normalization;
 		}
+	}
+	if (ubo.flags & SCENE_DATA_FLAGS_USE_REFLECTION_CUBEMAP) {
+		for (int i = 0; i < 3; i++) {
+			current_ambient.mirror_light[i] = ubo.ambient_light_color_energy[3] * ubo.IBL_exposure_normalization;
+		}
+		current_ambient.mirror_light[3] = 1.0f;
+	} else if (ubo.flags & SCENE_DATA_FLAGS_USE_REFLECTION_COLOR) {
+		memcpy(current_ambient.mirror_light, ubo.reflection_color, 3 * sizeof(float));
+		current_ambient.mirror_light[3] = 2.0f;
 	}
 	RD::get_singleton()->buffer_update(uniform_buffer, 0, calculate_motion_vectors ? sizeof(UBODATA) : sizeof(UBO), &ubo);
 }

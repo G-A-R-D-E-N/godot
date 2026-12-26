@@ -271,14 +271,6 @@ void DDGI::init(SkyRD *p_sky) {
 
 	use_octmap_array = p_sky->sky_use_octmap_array;
 	trace_defines = vformat("\n#define RAY_SCENE_BLAS_STACK_SIZE %d\n#define RAY_SCENE_TLAS_STACK_SIZE %d\n", RayScene::BLAS_MAX_DEPTH, RayScene::TLAS_MAX_DEPTH) + (use_octmap_array ? "\n#define USE_RADIANCE_OCTMAP_ARRAY\n" : "") + RayScene::alpha_shader_defines();
-	trace_shader.initialize(_trace_modes(), trace_defines);
-	trace_shader_version = trace_shader.version_create();
-	for (int i = 0; i < TRACE_MODE_MAX; i++) {
-		if (trace_mode_lazy(i)) {
-			continue;
-		}
-		trace_pipelines[i].create_compute_pipeline(trace_shader.version_get_shader(trace_shader_version, i));
-	}
 }
 
 Vector<ShaderRD::VariantDefine> DDGI::_trace_modes() {
@@ -290,6 +282,20 @@ Vector<ShaderRD::VariantDefine> DDGI::_trace_modes() {
 	trace_modes.push_back(ShaderRD::VariantDefine(TRACE_GROUP_LIGHT_QUERY, "\n#define MODE_LIGHT_QUERY\n" + GiLightQuery::shader_defines() + vformat("#define GI_LIGHT_QUERY_MAX_LIGHTS %d\n", int64_t(RayScene::MAX_LIGHTS)), false));
 	trace_modes.push_back(ShaderRD::VariantDefine(TRACE_GROUP_REFLECT, "\n#define MODE_REFLECT\n", false));
 	return trace_modes;
+}
+
+void DDGI::_ensure_trace() {
+	if (trace_shader_version.is_valid()) {
+		return;
+	}
+	trace_shader.initialize(_trace_modes(), trace_defines);
+	trace_shader_version = trace_shader.version_create();
+	for (int i = 0; i < TRACE_MODE_MAX; i++) {
+		if (trace_mode_lazy(i)) {
+			continue;
+		}
+		trace_pipelines[i].create_compute_pipeline(trace_shader.version_get_shader(trace_shader_version, i));
+	}
 }
 
 bool DDGI::_ensure_trace_hw() {
@@ -314,7 +320,11 @@ bool DDGI::_ensure_trace_hw() {
 }
 
 bool DDGI::_trace_usable(RayScene *p_ray_scene) {
-	if (!p_ray_scene->uses_hardware() || _ensure_trace_hw()) {
+	if (!p_ray_scene->uses_hardware()) {
+		_ensure_trace();
+		return true;
+	}
+	if (_ensure_trace_hw()) {
 		return true;
 	}
 	p_ray_scene->refuse_hardware("the hardware trace shader or its pipelines could not be made");

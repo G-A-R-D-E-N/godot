@@ -25,6 +25,52 @@
 
 /* INPUT ATTRIBS */
 
+#ifdef CLUSTER_DRAW
+#include "../vgeo/vgeo_visbuf_inc.glsl"
+
+layout(set = 2, binding = 0, std430) restrict readonly buffer SortedClusters {
+	VisbufSortedCluster items[];
+}
+sorted_clusters;
+
+layout(set = 2, binding = 1, std430) restrict readonly buffer ClusterMeshlets {
+	StoredMeshlet items[];
+}
+cluster_meshlets;
+
+layout(set = 2, binding = 2, std430) restrict readonly buffer ClusterPlacements {
+	VisbufPlacement items[];
+}
+cluster_placements;
+
+layout(set = 2, binding = 3, std430) restrict readonly buffer ClusterVertices {
+	StoredVertex items[];
+}
+cluster_vertices;
+
+layout(set = 2, binding = 4, std430) restrict readonly buffer ClusterTriangles {
+	uint packed_bytes[];
+}
+cluster_triangles;
+
+layout(set = 2, binding = 5, std140) uniform ClusterView {
+	VisbufView data;
+}
+cluster_view;
+
+vec4 color_attrib = vec4(1.0);
+vec2 uv_attrib = vec2(0.0);
+vec2 uv2_attrib = vec2(0.0);
+vec4 custom0_attrib = vec4(0.0);
+vec4 custom1_attrib = vec4(0.0);
+vec4 custom2_attrib = vec4(0.0);
+vec4 custom3_attrib = vec4(0.0);
+uvec4 bone_attrib = uvec4(0u);
+vec4 weight_attrib = vec4(0.0);
+
+layout(location = 14) out flat uint cluster_mirrored_interp;
+#else
+
 // Always contains vertex position in XYZ, can contain tangent angle in W.
 layout(location = 0) in vec4 vertex_angle_attrib;
 
@@ -81,6 +127,8 @@ layout(location = 13) in vec4 previous_normal_attrib;
 #endif
 
 #endif // MOTION_VECTORS
+
+#endif
 
 void axis_angle_to_tbn(vec3 axis, float angle, out vec3 tangent, out vec3 binormal, out vec3 normal) {
 	float c = cos(angle);
@@ -268,6 +316,7 @@ void vertex_shader(vec3 vertex_input,
 	mat4 matrix;
 	mat4 read_model_matrix = model_matrix;
 
+#ifndef CLUSTER_DRAW
 	if (sc_multimesh()) {
 		//multimesh, instances are for it
 
@@ -351,6 +400,7 @@ void vertex_shader(vec3 vertex_input,
 #endif // !defined(USE_DOUBLE_PRECISION) || defined(SKIP_TRANSFORM_USED) || defined(VERTEX_WORLD_COORDS_USED) || defined(MODEL_MATRIX_USED)
 		model_normal_matrix = model_normal_matrix * mat3(matrix);
 	}
+#endif
 
 	vec3 vertex = vertex_input;
 #ifdef NORMAL_USED
@@ -370,7 +420,11 @@ void vertex_shader(vec3 vertex_input,
 	uv2_interp = uv2_attrib;
 #endif
 
+#ifdef CLUSTER_DRAW
+	vec4 uv_scale = vec4(0.0);
+#else
 	vec4 uv_scale = instances.data[instance_index].uv_scale;
+#endif
 
 	if (uv_scale != vec4(0.0)) { // Compression enabled
 #ifdef UV_USED
@@ -431,12 +485,14 @@ void vertex_shader(vec3 vertex_input,
 	// Then we combine the translations from the model matrix and the view matrix using emulated doubles.
 	// We add the result to the vertex and ignore the final lost precision.
 	vec3 model_origin = model_matrix[3].xyz;
+#ifndef CLUSTER_DRAW
 	if (sc_multimesh()) {
 		modelview = modelview * matrix;
 
 		vec3 instance_origin = mat3(model_matrix) * matrix[3].xyz;
 		model_origin = double_add_vec3(model_origin, model_precision, instance_origin, vec3(0.0), model_precision);
 	}
+#endif
 
 	// Overwrite the translation part of modelview with improved precision.
 	vec3 temp_precision; // Will be ignored.
@@ -772,6 +828,61 @@ void _unpack_vertex_attributes(vec4 p_vertex_in, vec3 p_compressed_aabb_position
 #endif
 }
 
+#ifdef CLUSTER_DRAW
+void main() {
+	VisbufSortedCluster cluster = sorted_clusters.items[gl_InstanceIndex];
+	MeshletDesc meshlet = vgeo_load_meshlet(cluster_meshlets.items[cluster.meshlet_index]);
+	uint triangle_index = uint(gl_VertexIndex) / 3u;
+	uint corner = uint(gl_VertexIndex) % 3u;
+	if (triangle_index >= meshlet.triangle_count) {
+		gl_Position = vec4(-2.0, -2.0, 0.0, 1.0);
+		return;
+	}
+	VisbufPlacement placement = cluster_placements.items[cluster.placement_index];
+	bool mirrored = vgeo_is_mirrored(placement);
+	if (mirrored && corner > 0u) {
+		corner = 3u - corner;
+	}
+	uint local_vertex = vgeo_load_corner(cluster_triangles.packed_bytes, meshlet, triangle_index, corner);
+	uint vertex_place = vgeo_find_vertex(cluster_triangles.packed_bytes, meshlet, local_vertex);
+	ResidentVertex resident = vgeo_unpack_vertex(vgeo_load_vertex(cluster_vertices.items, vertex_place, meshlet), meshlet);
+
+	uint instance_index = cluster.instance_row;
+	instance_index_interp = instance_index;
+	cluster_mirrored_interp = mirrored ? 1u : 0u;
+
+	color_attrib = unpackUnorm4x8(resident.color_rgba8);
+	uv_attrib = resident.uv;
+	vec3 vertex = resident.position;
+#if defined(NORMAL_USED) || defined(TANGENT_USED)
+	vec3 normal = resident.normal;
+#endif
+#ifdef TANGENT_USED
+	vec3 tangent = resident.tangent;
+	vec3 binormal = normalize(cross(normal, tangent) * resident.tangent_sign);
+#endif
+
+	vec4 screen_position;
+	global_time = scene_data_block.data.time;
+	in_previous_frame = false;
+	vertex_shader(vertex,
+#ifdef NORMAL_USED
+			normal,
+#endif
+#ifdef TANGENT_USED
+			tangent,
+			binormal,
+#endif
+			instance_index, 0u, scene_data_block.data, mat3x4(placement.rows[0], placement.rows[1], placement.rows[2]),
+#ifdef USE_DOUBLE_PRECISION
+			placement.low_origin_scale.xyz,
+#endif
+			screen_position);
+	precise vec4 clip = vgeo_project_vertex(placement, cluster_view.data, vertex, vgeo_get_pull(cluster.draw_flags >> 24u));
+	precise float clip_z = clip.z * vgeo_get_depth_rank(cluster_view.data, cluster.placement_index, 0u);
+	gl_Position = vec4(clip.xy, clip_z, clip.w);
+}
+#else
 void main() {
 	uint instance_index = draw_call.instance_index;
 	if (!sc_multimesh()) {
@@ -867,6 +978,7 @@ void main() {
 
 			screen_position);
 }
+#endif
 
 #[fragment]
 
@@ -895,7 +1007,16 @@ void main() {
 
 /* Varyings */
 
-#if defined(TEXTURE_STREAMING) && !defined(MODE_RENDER_DEPTH) && (defined(UV_USED) || defined(STREAMING_LOD_USED))
+#ifdef CLUSTER_DRAW
+#define discard
+#define SURFACE_FACES_CAMERA (gl_FrontFacing != (cluster_mirrored_interp != 0u))
+layout(early_fragment_tests) in;
+layout(location = 14) in flat uint cluster_mirrored_interp;
+#else
+#define SURFACE_FACES_CAMERA gl_FrontFacing
+#endif
+
+#if !defined(CLUSTER_DRAW) && defined(TEXTURE_STREAMING) && !defined(MODE_RENDER_DEPTH) && (defined(UV_USED) || defined(STREAMING_LOD_USED))
 // Since material feedback writes to a ssbo buffer, early fragment tests likely get disabled by the
 // driver so unless we want really bad performance, we need to force enable it again.
 //
@@ -1226,7 +1347,11 @@ vec4 fog_process(vec3 vertex) {
 	}
 
 	if (abs(scene_data_block.data.fog_height_density) >= 0.0001) {
-		float y = dot(scene_data_block.data.inv_view_matrix[1], vec4(vertex, 1.0));
+		float camera_y = scene_data_block.data.inv_view_matrix[1].w;
+#ifdef USE_DOUBLE_PRECISION
+		camera_y = -camera_y;
+#endif
+		float y = dot(scene_data_block.data.inv_view_matrix[1].xyz, vertex) + camera_y;
 		float y_dist = y - scene_data_block.data.fog_height;
 		float vfog_amount = 1.0 - exp(min(0.0, y_dist * scene_data_block.data.fog_height_density));
 		fog_amount = max(vfog_amount, fog_amount);
@@ -1527,10 +1652,15 @@ void fragment_shader(in SceneData scene_data) {
 
 	float alpha_highp = float(instances.data[instance_index].flags >> INSTANCE_FLAGS_FADE_SHIFT) / float(255.0);
 	float dithered_fade_alpha = alpha_highp;
+	bool fade_blended = sc_dithered_instance_fade() && bool(instances.data[instance_index].flags & INSTANCE_FLAGS_FADE_BLENDED);
 
+#ifdef CLUSTER_DRAW
+	alpha_highp = 1.0;
+#else
 	if (sc_dithered_instance_fade()) {
 		alpha_highp = 1.0;
 	}
+#endif
 
 #ifdef TANGENT_USED
 	vec3 binormal = binormal_interp;
@@ -1543,7 +1673,7 @@ void fragment_shader(in SceneData scene_data) {
 #ifdef NORMAL_USED
 	vec3 normal_highp = normal_interp;
 #if defined(DO_SIDE_CHECK)
-	if (!gl_FrontFacing) {
+	if (!SURFACE_FACES_CAMERA) {
 		normal_highp = -normal_highp;
 	}
 #endif // DO_SIDE_CHECK
@@ -1634,7 +1764,7 @@ void fragment_shader(in SceneData scene_data) {
 #CODE : FRAGMENT
 	}
 
-	if (sc_dithered_instance_fade() && dithered_instance_fade_noise(gl_FragCoord.xy + vec2(scene_data_block.data.taa_frame_count * 5.588238)) >= dithered_fade_alpha) {
+	if (sc_dithered_instance_fade() && !fade_blended && dithered_instance_fade_noise(gl_FragCoord.xy + vec2(scene_data_block.data.transition_frame * 5.588238)) >= dithered_fade_alpha) {
 		discard;
 	}
 
@@ -1767,6 +1897,12 @@ void fragment_shader(in SceneData scene_data) {
 #endif // USE_OPAQUE_PREPASS || ALPHA_ANTIALIASING_EDGE_USED
 #endif // MODE_RENDER_DEPTH
 
+#if defined(ALPHA_OUTPUT_USED) && !defined(BLEND_KEEPS_CLEAR_PIXELS) && !defined(DEPTH_DRAW_ALWAYS_USED) && !defined(STENCIL_WRITE_USED) && !defined(ALPHA_SCISSOR_USED) && !defined(ALPHA_HASH_USED) && !defined(MODE_RENDER_DEPTH) && !defined(MODE_RENDER_MATERIAL) && !defined(MODE_SEPARATE_SPECULAR)
+	if (!fade_blended && max(alpha, 0.0) < float(uint(implementation_data.shading_flags) >> SHADING_FLAGS_CLEAR_ALPHA_SHIFT) / 65535.0) {
+		discard;
+	}
+#endif
+
 #endif // !USE_SHADOW_TO_OPACITY
 
 #if defined(NORMAL_MAP_USED)
@@ -1839,7 +1975,7 @@ void fragment_shader(in SceneData scene_data) {
 		vec3 aerial_perspective_uvw = vec3(screen_uv, length(vertex) * implementation_data.aerial_perspective_inv_distance);
 #endif
 		vec4 aerial_perspective = textureLod(sampler3D(aerial_perspective_texture, SAMPLER_LINEAR_CLAMP), aerial_perspective_uvw, 0.0);
-		float aerial_perspective_slices = float(textureSize(sampler3D(aerial_perspective_texture, SAMPLER_LINEAR_CLAMP), 0).z);
+		float aerial_perspective_slices = implementation_data.aerial_perspective_slices > 0.0 ? implementation_data.aerial_perspective_slices : float(textureSize(sampler3D(aerial_perspective_texture, SAMPLER_LINEAR_CLAMP), 0).z);
 		aerial_perspective = mix(vec4(0.0, 0.0, 0.0, 1.0), aerial_perspective, clamp(aerial_perspective_uvw.z * aerial_perspective_slices * 2.0, 0.0, 1.0));
 		fog = vec4(aerial_perspective.rgb * implementation_data.aerial_perspective_exposure * fog.a + fog.rgb, aerial_perspective.a * fog.a);
 	}
@@ -1868,7 +2004,7 @@ void fragment_shader(in SceneData scene_data) {
 		}
 		fog = res;
 	}
-	if (fog.a < 1.0 || any(greaterThan(fog.rgb, vec3(0.0)))) {
+	if (!bool(implementation_data.shading_flags & SHADING_FLAGS_NO_WATER_FOG_MASK) && (fog.a < 1.0 || any(greaterThan(fog.rgb, vec3(0.0))))) {
 #ifdef USE_MULTIVIEW
 		float water_owns_fog = textureLod(sampler2DArray(water_fog_mask, SAMPLER_NEAREST_CLAMP), vec3(screen_uv, ViewIndex), 0.0).r;
 #else
@@ -2764,127 +2900,123 @@ void fragment_shader(in SceneData scene_data) {
 			ssil.rgb = max(ssil.rgb, vec3(0.0));
 			ambient_occlusion = min(ambient_ao, mix(1.0 - ssil.a, 1.0, ambient_source.y));
 		}
-		vec3 policy_ambient_light = ambient_light;
+		const bool lighting_sources = bool(implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_LIGHTING_SOURCES);
+		const bool reflect_spec_occ = bool(implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_REFLECT_SPECULAR_OCCLUSION);
+		const bool use_bent_normals = bool(implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_USE_BENT_NORMALS);
+		const float final_ao = lighting_sources ? ambient_occlusion : ambient_ao;
+#if !defined(BENT_NORMAL_MAP_USED) && !defined(SPECULAR_OCCLUSION_COMBINED) && !defined(SPECULAR_OCCLUSION_DISABLED)
+		vec3 spec_occ_ambient_light = ambient_light;
+#endif
 #ifdef MULTI_BOUNCE_OCCLUSION_ENABLED
-		// Apply multi-bounce ambient-occlusion approximation to ambient light:
-		// https://blog.selfshadow.com/publications/s2016-shading-course/activision/s2016_pbs_activision_occlusion.pdf#page=78
 		{
 			vec3 a = vec3(2.0404) * albedo - vec3(0.3324);
 			vec3 b = vec3(-4.7951) * albedo + vec3(0.6417);
 			vec3 c = vec3(2.7552) * albedo + vec3(0.6903);
-			vec3 x = vec3(ambient_ao);
-			vec3 bounce_occlusion = max(x, ((x * a + b) * x + c) * x);
-			ambient_light *= bounce_occlusion;
-			x = vec3(ambient_occlusion);
-			policy_ambient_light *= max(x, ((x * a + b) * x + c) * x);
-		}
-#else // MULTI_BOUNCE_OCCLUSION_ENABLED
-		ambient_light *= ambient_ao;
-		policy_ambient_light *= ambient_occlusion;
-#endif // MULTI_BOUNCE_OCCLUSION_ENABLED
-		const vec3 pre_occlusion_specular = indirect_specular_light;
-#if defined(INDIRECT_COAT_USED) && !defined(AMBIENT_LIGHT_DISABLED)
-		const vec3 pre_occlusion_cc_specular = cc_specular_light;
-#endif
-#if !defined(SPECULAR_OCCLUSION_DISABLED) || defined(SPECULAR_OCCLUSION_COMBINED)
-#ifdef BENT_NORMAL_MAP_USED
-		// Apply cone to cone intersection with cosine weighted assumption:
-		// https://blog.selfshadow.com/publications/s2016-shading-course/activision/s2016_pbs_activision_occlusion.pdf
-		// Intersection between the spherical caps of the visibility and specular cone.
-		// Based on Christopher Oat and Pedro V. Sander's "Ambient aperture lighting":
-		// https://advances.realtimerendering.com/s2006/Chapter8-Ambient_Aperture_Lighting.pdf
-		float specular_occlusion = specular_occlusion_cone(specular_ao, roughness, bent_normal_vector, reflect(-view, normal));
-		indirect_specular_light -= ibl_specular_light * ibl_probe_share * (1.0 - specular_occlusion);
-		reflection_debug.w = specular_occlusion;
-#if defined(INDIRECT_COAT_USED) && !defined(AMBIENT_LIGHT_DISABLED)
-#ifdef INDIRECT_COAT_NORMAL_ACTIVE
-		cc_specular_light -= cc_ibl_specular_light * cc_ibl_probe_share * (1.0 - (cc_custom ? specular_occlusion_cone(specular_ao, indirect_coat_roughness, bent_normal_vector, reflect(-view, cc_normal)) : specular_occlusion));
-#else
-		cc_specular_light -= cc_ibl_specular_light * cc_ibl_probe_share * (1.0 - specular_occlusion);
-#endif
-#endif
-#else // BENT_NORMAL_MAP_USED
-#ifdef SPECULAR_OCCLUSION_COMBINED
-		float specular_occlusion = specular_occlusion_lagarde(clamp(dot(normal, view), 0.0, 1.0), specular_ao, roughness * roughness);
-#else
-		float specular_occlusion = (ambient_light.r * 0.3 + ambient_light.g * 0.59 + ambient_light.b * 0.11) * 2.0; // Luminance of ambient light.
-		specular_occlusion = min(specular_occlusion * 4.0, 1.0); // This multiplication preserves speculars on bright areas.
-
-		float reflective_f = (1.0 - roughness) * metallic;
-		// 10.0 is a magic number, it gives the intended effect in most scenarios.
-		// Low enough for occlusion, high enough for reaction to lights and shadows.
-		specular_occlusion = max(min(reflective_f * specular_occlusion * 10.0, 1.0), specular_occlusion);
-		specular_occlusion = bool(scene_data.flags & SCENE_DATA_FLAGS_USE_PHYSICAL_LIGHT_UNITS) && bool(implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_LIGHTING_SOURCES) ? 1.0 : specular_occlusion;
-#endif
-#if defined(INDIRECT_COAT_USED) && !defined(AMBIENT_LIGHT_DISABLED)
-		float cc_specular_occlusion = specular_occlusion;
-#ifdef SPECULAR_OCCLUSION_COMBINED
-		if (has_coat) {
-			cc_specular_occlusion = specular_occlusion_lagarde(clamp(dot(CLEARCOAT_NORMAL, view), 0.0, 1.0), specular_ao, indirect_coat_roughness * indirect_coat_roughness);
-		}
-#endif
-#endif
-		if (bool(implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_USE_BENT_NORMALS)) {
-#ifdef USE_MULTIVIEW
-			vec3 occlusion_bent_normal = textureLod(sampler2DArray(gtao_bent_normal_buffer, SAMPLER_LINEAR_CLAMP), vec3(screen_uv, ViewIndex), 0.0).xyz * 2.0 - 1.0;
-#else
-			vec3 occlusion_bent_normal = textureLod(sampler2D(gtao_bent_normal_buffer, SAMPLER_LINEAR_CLAMP), screen_uv, 0.0).xyz * 2.0 - 1.0;
-#endif
-			occlusion_bent_normal = dot(occlusion_bent_normal, occlusion_bent_normal) > 0.0 ? normalize(occlusion_bent_normal) : normal;
-			specular_occlusion = specular_occlusion_cone(specular_ao, roughness, occlusion_bent_normal, reflect(-view, normal));
-#if defined(INDIRECT_COAT_USED) && !defined(AMBIENT_LIGHT_DISABLED)
-			if (has_coat) {
-#ifdef SPECULAR_OCCLUSION_COMBINED
-				cc_specular_occlusion = specular_occlusion_cone(specular_ao, indirect_coat_roughness, occlusion_bent_normal, reflect(-view, CLEARCOAT_NORMAL));
-#else
-				cc_specular_occlusion = specular_occlusion;
-#ifdef INDIRECT_COAT_NORMAL_ACTIVE
-				if (cc_custom) {
-					cc_specular_occlusion = specular_occlusion_cone(specular_ao, indirect_coat_roughness, occlusion_bent_normal, reflect(-view, cc_normal));
-				}
-#endif
-#endif
+			vec3 x = vec3(final_ao);
+			ambient_light *= max(x, ((x * a + b) * x + c) * x);
+#if !defined(BENT_NORMAL_MAP_USED) && !defined(SPECULAR_OCCLUSION_COMBINED) && !defined(SPECULAR_OCCLUSION_DISABLED)
+			if (reflect_spec_occ && !use_bent_normals && !(bool(scene_data.flags & SCENE_DATA_FLAGS_USE_PHYSICAL_LIGHT_UNITS) && lighting_sources)) {
+				vec3 x0 = vec3(ambient_ao);
+				spec_occ_ambient_light *= max(x0, ((x0 * a + b) * x0 + c) * x0);
 			}
 #endif
 		}
-		indirect_specular_light -= ibl_specular_light * ibl_probe_share * (1.0 - specular_occlusion);
-		reflection_debug.w = specular_occlusion;
+#else
+#if !defined(BENT_NORMAL_MAP_USED) && !defined(SPECULAR_OCCLUSION_COMBINED) && !defined(SPECULAR_OCCLUSION_DISABLED)
+		spec_occ_ambient_light *= ambient_ao;
+#endif
+		ambient_light *= final_ao;
+#endif
+#if !defined(SPECULAR_OCCLUSION_DISABLED) || defined(SPECULAR_OCCLUSION_COMBINED)
+		if (reflect_spec_occ) {
+#ifdef BENT_NORMAL_MAP_USED
+			float specular_occlusion = specular_occlusion_cone(specular_ao, roughness, bent_normal_vector, reflect(-view, normal));
+			indirect_specular_light -= ibl_specular_light * ibl_probe_share * (1.0 - specular_occlusion);
+			if (sc_debug_lighting_component() != 0u) {
+				reflection_debug.w = specular_occlusion;
+			}
 #if defined(INDIRECT_COAT_USED) && !defined(AMBIENT_LIGHT_DISABLED)
-		if (has_coat) {
-#ifdef SPECULAR_OCCLUSION_COMBINED
-			cc_specular_light -= cc_ibl_specular_light * cc_ibl_probe_share * (1.0 - cc_specular_occlusion);
-#elif defined(INDIRECT_COAT_NORMAL_ACTIVE)
-			cc_specular_light -= cc_ibl_specular_light * cc_ibl_probe_share * (1.0 - cc_specular_occlusion);
+#ifdef INDIRECT_COAT_NORMAL_ACTIVE
+			cc_specular_light -= cc_ibl_specular_light * cc_ibl_probe_share * (1.0 - (cc_custom ? specular_occlusion_cone(specular_ao, indirect_coat_roughness, bent_normal_vector, reflect(-view, cc_normal)) : specular_occlusion));
 #else
 			cc_specular_light -= cc_ibl_specular_light * cc_ibl_probe_share * (1.0 - specular_occlusion);
 #endif
-		}
 #endif
-#endif // BENT_NORMAL_MAP_USED
-#endif // SPECULAR_OCCLUSION_DISABLED
-		if (!bool(implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_REFLECT_SPECULAR_OCCLUSION)) {
-			indirect_specular_light = pre_occlusion_specular;
+#else // BENT_NORMAL_MAP_USED
+			float specular_occlusion;
 #if defined(INDIRECT_COAT_USED) && !defined(AMBIENT_LIGHT_DISABLED)
-			cc_specular_light = pre_occlusion_cc_specular;
+			float cc_specular_occlusion;
 #endif
-			reflection_debug.w = 1.0;
+			if (use_bent_normals) {
+#ifdef USE_MULTIVIEW
+				vec3 occlusion_bent_normal = textureLod(sampler2DArray(gtao_bent_normal_buffer, SAMPLER_LINEAR_CLAMP), vec3(screen_uv, ViewIndex), 0.0).xyz * 2.0 - 1.0;
+#else
+				vec3 occlusion_bent_normal = textureLod(sampler2D(gtao_bent_normal_buffer, SAMPLER_LINEAR_CLAMP), screen_uv, 0.0).xyz * 2.0 - 1.0;
+#endif
+				occlusion_bent_normal = dot(occlusion_bent_normal, occlusion_bent_normal) > 0.0 ? normalize(occlusion_bent_normal) : normal;
+				specular_occlusion = specular_occlusion_cone(specular_ao, roughness, occlusion_bent_normal, reflect(-view, normal));
+#if defined(INDIRECT_COAT_USED) && !defined(AMBIENT_LIGHT_DISABLED)
+				cc_specular_occlusion = specular_occlusion;
+				if (has_coat) {
+#ifdef SPECULAR_OCCLUSION_COMBINED
+					cc_specular_occlusion = specular_occlusion_cone(specular_ao, indirect_coat_roughness, occlusion_bent_normal, reflect(-view, CLEARCOAT_NORMAL));
+#elif defined(INDIRECT_COAT_NORMAL_ACTIVE)
+					if (cc_custom) {
+						cc_specular_occlusion = specular_occlusion_cone(specular_ao, indirect_coat_roughness, occlusion_bent_normal, reflect(-view, cc_normal));
+					}
+#endif
+				}
+#endif
+			} else {
+#ifdef SPECULAR_OCCLUSION_COMBINED
+				specular_occlusion = specular_occlusion_lagarde(clamp(dot(normal, view), 0.0, 1.0), specular_ao, roughness * roughness);
+#if defined(INDIRECT_COAT_USED) && !defined(AMBIENT_LIGHT_DISABLED)
+				cc_specular_occlusion = has_coat ? specular_occlusion_lagarde(clamp(dot(CLEARCOAT_NORMAL, view), 0.0, 1.0), specular_ao, indirect_coat_roughness * indirect_coat_roughness) : specular_occlusion;
+#endif
+#else
+				if (bool(scene_data.flags & SCENE_DATA_FLAGS_USE_PHYSICAL_LIGHT_UNITS) && lighting_sources) {
+					specular_occlusion = 1.0;
+				} else {
+					specular_occlusion = (spec_occ_ambient_light.r * 0.3 + spec_occ_ambient_light.g * 0.59 + spec_occ_ambient_light.b * 0.11) * 2.0;
+					specular_occlusion = min(specular_occlusion * 4.0, 1.0);
+					float reflective_f = (1.0 - roughness) * metallic;
+					specular_occlusion = max(min(reflective_f * specular_occlusion * 10.0, 1.0), specular_occlusion);
+				}
+#if defined(INDIRECT_COAT_USED) && !defined(AMBIENT_LIGHT_DISABLED)
+				cc_specular_occlusion = specular_occlusion;
+#endif
+#endif
+			}
+			indirect_specular_light -= ibl_specular_light * ibl_probe_share * (1.0 - specular_occlusion);
+			if (sc_debug_lighting_component() != 0u) {
+				reflection_debug.w = specular_occlusion;
+			}
+#if defined(INDIRECT_COAT_USED) && !defined(AMBIENT_LIGHT_DISABLED)
+			if (has_coat) {
+#if defined(SPECULAR_OCCLUSION_COMBINED) || defined(INDIRECT_COAT_NORMAL_ACTIVE)
+				cc_specular_light -= cc_ibl_specular_light * cc_ibl_probe_share * (1.0 - cc_specular_occlusion);
+#else
+				cc_specular_light -= cc_ibl_specular_light * cc_ibl_probe_share * (1.0 - specular_occlusion);
+#endif
+			}
+#endif
+#endif
 		}
+#endif
 #ifdef INDIRECT_DIFFUSE_WEIGHT_USED
 		vec3 ambient_weight = indirect_diffuse_weight * (1.0 - decal_coverage) + (albedo.rgb - decal_base_albedo * (1.0 - decal_coverage)) * (1.0 - metallic);
 #else
 		vec3 ambient_weight = albedo.rgb;
 #endif
-		const bool lighting_sources = bool(implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_LIGHTING_SOURCES);
-		if (lighting_sources) {
-			ambient_light = policy_ambient_light;
-		}
 		ambient_light *= ambient_weight;
 
 		if (bool(implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_USE_SSIL)) {
 			ambient_light *= lighting_sources ? 1.0 : mix(1.0 - ssil.a, 1.0, ambient_source.y);
 			ambient_light += ssil.rgb * ambient_weight;
-			float ssil_share = dot(ssil.rgb * ambient_weight, vec3(0.2126, 0.7152, 0.0722)) / max(dot(ambient_light, vec3(0.2126, 0.7152, 0.0722)), 1e-6);
-			ambient_source = ambient_source * (1.0 - ssil_share) + vec4(0.0, 0.0, 0.0, ssil_share);
+			if (sc_debug_lighting_component() != 0u) {
+				float ssil_share = dot(ssil.rgb * ambient_weight, vec3(0.2126, 0.7152, 0.0722)) / max(dot(ambient_light, vec3(0.2126, 0.7152, 0.0722)), 1e-6);
+				ambient_source = ambient_source * (1.0 - ssil_share) + vec4(0.0, 0.0, 0.0, ssil_share);
+			}
 		}
 
 #ifdef MODE_REFLECTION_SOURCE
@@ -2894,7 +3026,9 @@ void fragment_shader(in SceneData scene_data) {
 #endif
 #endif
 
-		reflection_debug.xyz = specular_source.xyz;
+		if (sc_debug_lighting_component() != 0u) {
+			reflection_debug.xyz = specular_source.xyz;
+		}
 
 		//process ssr
 		const bool transparent_ssr = bool(implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_TRANSPARENT_SSR);
@@ -2926,8 +3060,7 @@ void fragment_shader(in SceneData scene_data) {
 
 				if (resolve_ssr) {
 					const vec3 rec709_luminance_weights = vec3(0.2126, 0.7152, 0.0722);
-					ssr.rgb /= max(1.0 - dot(ssr.rgb, rec709_luminance_weights), 1e-4);
-					ssr.rgb /= implementation_data.ss_exposure / max(texelFetch(sampler2D(ss_exposure_texture, SAMPLER_NEAREST_CLAMP), ivec2(0, 0), 0).r, 1e-6);
+					ssr.rgb *= max(texelFetch(sampler2D(ss_exposure_texture, SAMPLER_NEAREST_CLAMP), ivec2(0, 0), 0).r, 1e-6) / (max(1.0 - dot(ssr.rgb, rec709_luminance_weights), 1e-4) * implementation_data.ss_exposure);
 				}
 			}
 
@@ -3088,12 +3221,18 @@ void fragment_shader(in SceneData scene_data) {
 					continue; // Statically baked light and object uses lightmap, skip
 				}
 
+#ifdef LIGHT_ENDS_AT_HORIZON
+				if (light_skips_surface(normal, hvec3(directional_lights.data[i].direction), sc_use_directional_soft_shadows() ? half(directional_lights.data[i].size) : half(0.0))) {
+					continue;
+				}
+#endif
+
 				float shadow = 1.0;
 
 				if (directional_lights.data[i].shadow_opacity > 0.001) {
-					float shadow_fade = smoothstep(directional_lights.data[i].fade_from, directional_lights.data[i].fade_to, vertex.z);
+					float shadow_fade = smoothstep(directional_lights.data[i].fade_from, directional_lights.data[i].fade_to, bool(directional_lights.data[i].fade_by_distance) ? -length(vertex) : vertex.z);
 					if (shadow_fade < 1.0) {
-					float depth_z = -vertex.z;
+					float depth_z = directional_zone_depth(directional_lights.data[i].fade_by_distance, vertex);
 					vec3 light_dir = directional_lights.data[i].direction;
 					vec3 base_normal_bias = geo_normal * (1.0 - max(0.0, dot(light_dir, -geo_normal)));
 					base_normal_bias -= light_dir * dot(light_dir, base_normal_bias);
@@ -3109,7 +3248,7 @@ void fragment_shader(in SceneData scene_data) {
 							uint last_cascade = split_ends.w > 0.0 ? 3u : (split_ends.y > 0.0 ? 1u : 0u);
 							uint cascade = min(depth_z < split_ends.x ? 0u : (depth_z < split_ends.y ? 1u : (depth_z < split_ends.z ? 2u : 3u)), last_cascade);
 							float split_end = cascade == 0u ? split_ends.x : (cascade == 1u ? split_ends.y : (cascade == 2u ? split_ends.z : split_ends.w));
-							float pssm_blend = directional_lights.data[i].blend_splits && cascade < last_cascade ? smoothstep(split_end * 0.9, split_end, depth_z) : 0.0;
+							float pssm_blend = directional_lights.data[i].blend_splits && cascade < last_cascade ? smoothstep(split_end * directional_lights.data[i].split_blend_start, split_end, depth_z) : 0.0;
 
 							for (uint pass = 0u; pass < 2u && depth_z < split_end; pass++) {
 								if (pass == 1u && pssm_blend <= 0.0) {
@@ -3248,81 +3387,76 @@ void fragment_shader(in SceneData scene_data) {
 									shadow_dir_count++;
 								}
 							}
-							uint dir_split_h = 1u;
-							uint dir_split_v = 1u;
-							while (dir_split_h * dir_split_v < shadow_dir_count) {
-								if (dir_split_h == dir_split_v) {
-									dir_split_h <<= 1u;
-								} else {
-									dir_split_v <<= 1u;
-								}
-							}
-							pcf_atlas_size = vec2(1.0 / float(dir_split_h), 1.0 / float(dir_split_v));
+							pcf_atlas_size = vec2(shadow_dir_count <= 1u ? 1.0 : (shadow_dir_count <= 4u ? 0.5 : 0.25), shadow_dir_count <= 2u ? 1.0 : 0.5);
 						}
 						vec4 split_ends = directional_lights.data[i].shadow_split_offsets;
 
 						vec4 pssm_coord;
-						float blur_factor;
+						float blur_factor = 1.0;
 						uint cascade = 0u;
 
-						if (depth_z < directional_lights.data[i].shadow_split_offsets.x) {
+						if (depth_z < split_ends.x) {
 							vec4 v = vec4(vertex, 1.0);
-
 							BIAS_FUNC(v, 0)
-
 							pssm_coord = (directional_lights.data[i].shadow_matrix1 * v);
-							blur_factor = 1.0;
-							cascade = 0u;
-						} else if (depth_z < directional_lights.data[i].shadow_split_offsets.y) {
+						} else if (depth_z < split_ends.y) {
 							vec4 v = vec4(vertex, 1.0);
-
 							BIAS_FUNC(v, 1)
-
 							pssm_coord = (directional_lights.data[i].shadow_matrix2 * v);
-							// Adjust shadow blur with reference to the first split to reduce discrepancy between shadow splits.
-							blur_factor = directional_lights.data[i].shadow_split_offsets.x / directional_lights.data[i].shadow_split_offsets.y;
+							if (!directional_lights.data[i].blend_splits) {
+								blur_factor = split_ends.x / split_ends.y;
+							}
 							cascade = 1u;
-						} else if (depth_z < directional_lights.data[i].shadow_split_offsets.z) {
+						} else if (depth_z < split_ends.z) {
 							vec4 v = vec4(vertex, 1.0);
-
 							BIAS_FUNC(v, 2)
-
 							pssm_coord = (directional_lights.data[i].shadow_matrix3 * v);
-							// Adjust shadow blur with reference to the first split to reduce discrepancy between shadow splits.
-							blur_factor = directional_lights.data[i].shadow_split_offsets.x / directional_lights.data[i].shadow_split_offsets.z;
+							if (!directional_lights.data[i].blend_splits) {
+								blur_factor = split_ends.x / split_ends.z;
+							}
 							cascade = 2u;
 						} else {
 							vec4 v = vec4(vertex, 1.0);
-
 							BIAS_FUNC(v, 3)
-
 							pssm_coord = (directional_lights.data[i].shadow_matrix4 * v);
-							// Adjust shadow blur with reference to the first split to reduce discrepancy between shadow splits.
-							blur_factor = directional_lights.data[i].shadow_split_offsets.x / directional_lights.data[i].shadow_split_offsets.w;
+							if (!directional_lights.data[i].blend_splits) {
+								blur_factor = split_ends.x / split_ends.w;
+							}
 							cascade = 3u;
 						}
 
 						pssm_coord /= pssm_coord.w;
 
 						vec4 uv_bounds = directional_shadow_pcf_bounds(pssm_coord.xy, split_ends, cascade, pcf_atlas_size, scene_data.directional_shadow_pixel_size);
-						shadow = sample_directional_pcf_shadow(directional_shadow_atlas, scene_data.directional_shadow_pixel_size * directional_lights.data[i].soft_shadow_scale * (blur_factor + (1.0 - blur_factor) * float(directional_lights.data[i].blend_splits)), pssm_coord, uv_bounds, scene_data.taa_frame_count);
+						shadow = sample_directional_pcf_shadow(directional_shadow_atlas, scene_data.directional_shadow_pixel_size * directional_lights.data[i].soft_shadow_scale * blur_factor, pssm_coord, uv_bounds, scene_data.taa_frame_count);
 
-						uint last_cascade = split_ends.w > 0.0 ? 3u : (split_ends.y > 0.0 ? 1u : 0u);
-						if (directional_lights.data[i].blend_splits && cascade < last_cascade) {
-							float split_end = cascade == 0u ? split_ends.x : (cascade == 1u ? split_ends.y : split_ends.z);
-							float pssm_blend = smoothstep(split_end * 0.9, split_end, depth_z);
+						if (directional_lights.data[i].blend_splits) {
+							float pssm_blend = 0.0;
+							if (depth_z < split_ends.x) {
+								pssm_blend = smoothstep(split_ends.x * directional_lights.data[i].split_blend_start, split_ends.x, depth_z);
+							} else if (depth_z < split_ends.y) {
+								if (split_ends.z > 0.0 || !bool(implementation_data.shading_flags & SHADING_FLAGS_BLEND_ONLY_EXISTING_SPLITS)) {
+									pssm_blend = smoothstep(split_ends.y * directional_lights.data[i].split_blend_start, split_ends.y, depth_z);
+								}
+							} else if (depth_z < split_ends.z) {
+								pssm_blend = smoothstep(split_ends.z * directional_lights.data[i].split_blend_start, split_ends.z, depth_z);
+							}
+
 							if (pssm_blend > 0.0) {
-								uint cascade2 = cascade + 1u;
+								uint cascade2;
 								vec4 v = vec4(vertex, 1.0);
-								if (cascade2 == 1u) {
+								if (depth_z < split_ends.x) {
 									BIAS_FUNC(v, 1)
 									pssm_coord = (directional_lights.data[i].shadow_matrix2 * v);
-								} else if (cascade2 == 2u) {
+									cascade2 = 1u;
+								} else if (depth_z < split_ends.y) {
 									BIAS_FUNC(v, 2)
 									pssm_coord = (directional_lights.data[i].shadow_matrix3 * v);
+									cascade2 = 2u;
 								} else {
 									BIAS_FUNC(v, 3)
 									pssm_coord = (directional_lights.data[i].shadow_matrix4 * v);
+									cascade2 = 3u;
 								}
 
 								pssm_coord /= pssm_coord.w;
@@ -3403,11 +3537,17 @@ void fragment_shader(in SceneData scene_data) {
 				continue; // Statically baked light and object uses lightmap, skip
 			}
 
+#ifdef LIGHT_ENDS_AT_HORIZON
+			if (light_skips_surface(normal, hvec3(directional_lights.data[i].direction), sc_use_directional_soft_shadows() ? half(directional_lights.data[i].size) : half(0.0))) {
+				continue;
+			}
+#endif
+
 #ifdef LIGHT_TRANSMITTANCE_USED
 			float transmittance_z = transmittance_depth;
 #if !defined(SHADOWS_DISABLED) && !defined(DIRECTIONAL_SHADOWS_DISABLED)
 			if (directional_lights.data[i].shadow_opacity > 0.001) {
-				float depth_z = -vertex.z;
+				float depth_z = directional_zone_depth(directional_lights.data[i].fade_by_distance, vertex);
 
 				if (depth_z < directional_lights.data[i].shadow_split_offsets.x) {
 					vec4 trans_vertex = vec4(vertex - geo_normal * directional_lights.data[i].shadow_transmittance_bias.x, 1.0);
@@ -3457,9 +3597,9 @@ void fragment_shader(in SceneData scene_data) {
 			float shadow = 1.0;
 #if !defined(SHADOWS_DISABLED) && !defined(DIRECTIONAL_SHADOWS_DISABLED)
 			if (i < 4) {
-				shadow = float(shadow0 >> (i * 8u) & 0xFFu) / 255.0;
+				shadow = float(shadow0 >> (i * 8u) & 0xFFu) * (1.0 / 255.0);
 			} else {
-				shadow = float(shadow1 >> ((i - 4u) * 8u) & 0xFFu) / 255.0;
+				shadow = float(shadow1 >> ((i - 4u) * 8u) & 0xFFu) * (1.0 / 255.0);
 			}
 
 			shadow = mix(1.0, shadow, directional_lights.data[i].shadow_opacity);
@@ -3470,13 +3610,20 @@ void fragment_shader(in SceneData scene_data) {
 
 			blur_shadow(shadow);
 
+#ifdef LIGHT_ENDS_AT_HORIZON
+			if (shadow <= 0.0 && bool(implementation_data.shading_flags & SHADING_FLAGS_SKIP_UNLIT_SURFACES)) {
+				continue;
+			}
+#endif
+
 #ifdef DEBUG_DRAW_PSSM_SPLITS
 			vec3 tint = vec3(1.0);
-			if (-vertex.z < directional_lights.data[i].shadow_split_offsets.x) {
+			float tint_depth = directional_zone_depth(directional_lights.data[i].fade_by_distance, vertex);
+			if (tint_depth < directional_lights.data[i].shadow_split_offsets.x) {
 				tint = vec3(1.0, 0.0, 0.0);
-			} else if (-vertex.z < directional_lights.data[i].shadow_split_offsets.y) {
+			} else if (tint_depth < directional_lights.data[i].shadow_split_offsets.y) {
 				tint = vec3(0.0, 1.0, 0.0);
-			} else if (-vertex.z < directional_lights.data[i].shadow_split_offsets.z) {
+			} else if (tint_depth < directional_lights.data[i].shadow_split_offsets.z) {
 				tint = vec3(0.0, 0.0, 1.0);
 			} else {
 				tint = vec3(1.0, 1.0, 0.0);
@@ -3487,7 +3634,7 @@ void fragment_shader(in SceneData scene_data) {
 
 			float size_A = sc_use_directional_soft_shadows() ? directional_lights.data[i].size : 0.0;
 
-			light_compute(normal, directional_lights.data[i].direction, normalize(view), size_A,
+			light_compute(normal, directional_lights.data[i].direction, view, size_A,
 #ifndef DEBUG_DRAW_PSSM_SPLITS
 					directional_lights.data[i].color * directional_lights.data[i].energy,
 #else
@@ -3707,7 +3854,7 @@ void fragment_shader(in SceneData scene_data) {
 #undef DIRECT_ARGS_CLEARCOAT
 #undef DIRECT_ARGS_ANISOTROPY
 
-	if (sc_cluster_has_area_light()) { // area lights
+	if (sc_cluster_has_area_light()) {
 
 		uint cluster_area_offset = cluster_offset + implementation_data.cluster_type_size * 2;
 
@@ -4101,6 +4248,10 @@ void fragment_shader(in SceneData scene_data) {
 #if defined(PREMUL_ALPHA_USED) && !defined(MODE_RENDER_DEPTH)
 	frag_color.rgb *= premul_alpha;
 #endif //PREMUL_ALPHA_USED
+
+	if (fade_blended) {
+		frag_color.a = dithered_fade_alpha;
+	}
 
 #endif //MODE_SEPARATE_SPECULAR
 

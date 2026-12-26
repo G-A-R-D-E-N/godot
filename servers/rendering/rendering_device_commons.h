@@ -821,6 +821,7 @@ public:
 		float depth_bias_slope_factor = 0.0f;
 		float line_width = 1.0f;
 		uint32_t patch_control_points = 1;
+		bool skip_optimization = false;
 	};
 
 	struct PipelineMultisampleState {

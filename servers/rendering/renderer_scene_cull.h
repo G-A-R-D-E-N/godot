@@ -34,6 +34,7 @@
 
 #include "core/math/dynamic_bvh.h"
 #include "core/math/transform_interpolator.h"
+#include "core/object/worker_thread_pool.h"
 #include "core/templates/bin_sorted_array.h"
 #include "core/templates/local_vector.h"
 #include "core/templates/paged_allocator.h"
@@ -43,6 +44,7 @@
 #include "core/templates/self_list.h"
 #include "servers/rendering/instance_uniforms.h"
 #include "servers/rendering/renderer_scene_cull_frustum.h"
+#include "servers/rendering/renderer_scene_cull_kept.h"
 #include "servers/rendering/renderer_scene_occlusion_cull.h"
 #include "servers/rendering/renderer_scene_render.h"
 #include "servers/rendering/rendering_method.h"
@@ -213,6 +215,10 @@ public:
 		real_t bounds[6];
 		_ALWAYS_INLINE_ InstanceBounds() {}
 
+		_ALWAYS_INLINE_ explicit InstanceBounds(const real_t p_bounds[6]) {
+			memcpy(bounds, p_bounds, sizeof(bounds));
+		}
+
 		_ALWAYS_INLINE_ InstanceBounds(const AABB &p_aabb) {
 			bounds[0] = p_aabb.position.x;
 			bounds[1] = p_aabb.position.y;
@@ -272,7 +278,8 @@ public:
 		// Store instance pointer as well as common instance processing information,
 		// to make processing more cache friendly.
 		enum Flags : uint32_t {
-			FLAG_BASE_TYPE_MASK = 0xFF,
+			FLAG_BASE_TYPE_MASK = 0x0F,
+			FLAG_IN_CLUSTER_LIST = (1 << 4),
 			FLAG_CAST_SHADOWS = (1 << 8),
 			FLAG_CAST_SHADOWS_ONLY = (1 << 9),
 			FLAG_REDRAW_IF_VISIBLE = (1 << 10),
@@ -297,10 +304,17 @@ public:
 			FLAG_DYNAMIC_SHADOW_CASTER = (1 << 28),
 			FLAG_STATIC_SHADOW_VIS_HIDDEN = (1 << 29),
 			FLAG_STATIC_SHADOW_DEP_SEEN = (1 << 30),
+			FLAG_ALWAYS_DYNAMIC_SHADOW = (1u << 31),
 		};
+
+		static_assert(RSE::INSTANCE_MAX <= FLAG_BASE_TYPE_MASK + 1);
 
 		static constexpr bool draws_in_camera(uint32_t p_flags) {
 			return !(p_flags & FLAG_RAY_SCENE_ONLY);
+		}
+
+		static constexpr bool can_stay_in_cluster_list(uint32_t p_flags) {
+			return !(p_flags & (FLAG_CAST_SHADOWS_ONLY | FLAG_REDRAW_IF_VISIBLE | FLAG_LIGHTMAP_CAPTURE | FLAG_USES_MESH_INSTANCE | FLAG_IGNORE_ALL_CULLING | FLAG_RAY_SCENE_ONLY));
 		}
 
 		static constexpr bool enters_ray_scene(uint32_t p_flags) {
@@ -326,6 +340,7 @@ public:
 		Instance *instance = nullptr;
 		int32_t parent_array_index = -1;
 		int32_t visibility_index = -1;
+		StaticShadowState static_shadow;
 
 		// Each time occlusion culling determines an instance is visible,
 		// set this to occlusion_frame plus some delay.
@@ -346,6 +361,9 @@ public:
 		float range_begin_margin = 0.0f;
 		float range_end_margin = 0.0f;
 		float children_fade_alpha = 1.0f;
+		float change_alpha = 1.0f;
+		float change_hold = 0.0f;
+		uint64_t change_frame = 0;
 	};
 
 	class VisibilityArray : public BinSortedArray<InstanceVisibilityData> {
@@ -382,6 +400,8 @@ public:
 		RID reflection_atlas;
 		uint64_t used_viewport_visibility_bits;
 		HashMap<RID, uint64_t> viewport_visibility_masks;
+		RID change_fade_viewport;
+		uint64_t change_fade_viewport_frame = 0;
 
 		SelfList<Instance>::List instances;
 
@@ -389,6 +409,13 @@ public:
 
 		PagedArray<InstanceBounds> instance_aabbs;
 		PagedArray<InstanceData> instance_data;
+		KeptCullBlocks kept_cull;
+
+		void set_bounds(uint64_t p_index, const InstanceBounds &p_bounds) {
+			instance_aabbs[p_index] = p_bounds;
+			kept_cull.take_bounds(p_index, p_bounds.bounds);
+		}
+
 		VisibilityArray instance_visibility;
 
 		Scenario() {
@@ -432,6 +459,9 @@ public:
 	};
 
 	mutable PagedAllocator<InstancePair> pair_allocator;
+	mutable LocalVector<Instance *> pair_candidates;
+	LocalVector<Instance *> pairs_with_new_answer;
+	ShadowCameraLayers shadow_camera_layers;
 
 	struct InstanceBaseData {
 		virtual ~InstanceBaseData() {}
@@ -481,8 +511,14 @@ public:
 		AABB aabb;
 		AABB transformed_aabb;
 		AABB prev_transformed_aabb;
+		AABB pair_aabb;
+		bool pair_aabb_valid = false;
+		_FORCE_INLINE_ const AABB &get_pair_aabb() const { return pair_aabb_valid ? pair_aabb : transformed_aabb; }
 		uint64_t static_shadow_last_mutated_frame = 0;
-		uint8_t static_shadow_cached_cascades = 0;
+		bool moved_in_scenario = false;
+		StaticShadowState parked_static_shadow;
+		uint64_t left_static_shadow_msec = 0;
+		_FORCE_INLINE_ const StaticShadowState &static_shadow_state() const { return array_index >= 0 ? scenario->instance_data[array_index].static_shadow : parked_static_shadow; }
 
 		InstanceUniforms instance_uniforms;
 
@@ -502,6 +538,7 @@ public:
 		HashSet<Instance *> visibility_dependencies;
 		uint32_t visibility_dependencies_depth = 0;
 		float transparency = 0.0f;
+		uint8_t fade_group = 0;
 		Scenario *scenario = nullptr;
 		SelfList<Instance> scenario_item;
 
@@ -510,6 +547,10 @@ public:
 		bool update_dependencies;
 
 		SelfList<Instance> update_item;
+		SelfList<Instance> pipeline_wait_item;
+		uint64_t pipeline_wait_start_msec = 0;
+		std::atomic<bool> was_in_scene = { false };
+		uint64_t known_until_frame = 0;
 
 		AABB *custom_aabb = nullptr; // <Zylann> would using aabb directly with a bool be better?
 		float extra_margin;
@@ -540,6 +581,9 @@ public:
 				case Dependency::DEPENDENCY_CHANGED_AABB: {
 					singleton->_instance_queue_update(instance, true, false);
 
+				} break;
+				case Dependency::DEPENDENCY_CHANGED_CLUSTER_DATA: {
+					RendererSceneCull::_take_out_of_cluster_list(instance);
 				} break;
 				case Dependency::DEPENDENCY_CHANGED_MULTIMESH_VISIBLE_INSTANCES:
 				case Dependency::DEPENDENCY_CHANGED_MATERIAL: {
@@ -605,7 +649,8 @@ public:
 
 		Instance() :
 				scenario_item(this),
-				update_item(this) {
+				update_item(this),
+				pipeline_wait_item(this) {
 			base_type = RSE::INSTANCE_NONE;
 			cast_shadows = RSE::SHADOW_CASTING_SETTING_ON;
 			receive_shadows = true;
@@ -657,6 +702,17 @@ public:
 	};
 
 	mutable SelfList<Instance>::List _instance_update_list;
+	mutable SelfList<Instance>::List _instance_pipeline_wait_list;
+	static constexpr uint32_t LEAST_NEW_INSTANCES = 32u;
+	mutable bool _adding_ready_instances = false;
+	mutable BinaryMutex _waiting_bounds_mutex;
+	mutable LocalVector<AABB> _waiting_bounds;
+	mutable LocalVector<AABB> _deferred_bounds;
+	mutable uint64_t _last_instance_update_usec = 0;
+	mutable uint64_t _new_instances_budget_usec = 1500;
+	uint64_t _least_new_instances_budget_usec = 0;
+	bool _add_at_once(const Instance *p_instance) const;
+	void _publish_waiting_bounds() const;
 	void _instance_queue_update(Instance *p_instance, bool p_update_aabb, bool p_update_dependencies = false) const;
 
 	struct InstanceGeometryData : public InstanceBaseData {
@@ -664,6 +720,7 @@ public:
 		HashSet<Instance *> lights;
 		bool can_cast_shadows;
 		bool material_is_animated;
+		bool material_ignores_depth = false;
 		uint32_t projector_count = 0;
 		uint32_t softshadow_count = 0;
 
@@ -736,6 +793,7 @@ public:
 
 		bool uses_projector = false;
 		bool uses_softshadow = false;
+		bool pair_needs_geometry = false;
 
 		HashSet<Instance *> geometries;
 
@@ -746,6 +804,12 @@ public:
 		uint32_t cull_mask = 0xFFFFFFFF;
 
 		DirectionalCascadeCache cascade_cache[RendererSceneRender::MAX_DIRECTIONAL_LIGHT_CASCADES];
+		DirectionalShadowSpreadRedraw spread_redraw;
+		uint64_t static_shadow_version = 1;
+		Transform3D static_shadow_xform;
+		AABB static_shadow_aabb;
+		uint64_t static_shadow_light_version = 0;
+		bool static_shadow_bounds_valid = false;
 
 	private:
 		// Instead of a single dirty flag, we maintain a count
@@ -760,6 +824,10 @@ public:
 	public:
 		bool is_shadow_dirty() const { return shadow_dirty_count != 0; }
 		void make_shadow_dirty() { shadow_dirty_count = light_intersects_multiple_cameras ? 1 : 2; }
+		void make_static_shadow_dirty() {
+			static_shadow_version++;
+			make_shadow_dirty();
+		}
 		void detect_light_intersects_multiple_cameras(uint32_t p_frame_id) {
 			// We need to detect the case where shadow updates are occurring
 			// more than once per frame. In this case, we need to turn off
@@ -867,13 +935,21 @@ public:
 		DynamicBVH *bvh2 = nullptr; //some may need to cull in two
 		uint32_t pair_mask;
 		uint64_t pair_pass;
+		bool skip_non_shadow_lights = false;
+		LocalVector<Instance *> *candidates = nullptr;
 
 		_FORCE_INLINE_ bool operator()(void *p_data) {
 			Instance *p_instance = (Instance *)p_data;
 
-			if (instance != p_instance && instance->transformed_aabb.intersects(p_instance->transformed_aabb) && (pair_mask & (1 << p_instance->base_type))) {
-				//test is more coarse in indexer
+			if (instance != p_instance && (pair_mask & (1 << p_instance->base_type)) && instance->get_pair_aabb().intersects(p_instance->get_pair_aabb())) {
+				if (skip_non_shadow_lights && p_instance->base_type == RSE::INSTANCE_LIGHT && !static_cast<const InstanceLightData *>(p_instance->base_data)->pair_needs_geometry) {
+					return false;
+				}
 				p_instance->pair_check = pair_pass;
+				if (candidates) {
+					candidates->push_back(p_instance);
+					return false;
+				}
 				InstancePair *pair = pair_allocator->alloc();
 				pair->a = instance;
 				pair->b = p_instance;
@@ -884,10 +960,38 @@ public:
 
 		void pair() {
 			if (bvh) {
-				bvh->aabb_query(instance->transformed_aabb, *this);
+				bvh->aabb_query(instance->get_pair_aabb(), *this);
 			}
 			if (bvh2) {
-				bvh2->aabb_query(instance->transformed_aabb, *this);
+				bvh2->aabb_query(instance->get_pair_aabb(), *this);
+			}
+			if (candidates) {
+				SelfList<InstancePair> *E = instance->pairs.first();
+				while (E) {
+					SelfList<InstancePair> *next = E->next();
+					InstancePair *pair = E->self();
+					Instance *other_instance = instance == pair->a ? pair->b : pair->a;
+					if (other_instance->pair_check != pair_pass) {
+						_instance_unpair(instance, other_instance);
+						pair_allocator->free(pair);
+					} else {
+						other_instance->pair_check = 0;
+					}
+					E = next;
+				}
+				for (uint32_t i = candidates->size(); i > 0; i--) {
+					Instance *other_instance = (*candidates)[i - 1];
+					if (other_instance->pair_check == pair_pass) {
+						_instance_pair(instance, other_instance);
+						InstancePair *pair = pair_allocator->alloc();
+						pair->a = instance;
+						pair->b = other_instance;
+						pair->a->pairs.add(&pair->list_a);
+						pair->b->pairs.add(&pair->list_b);
+					}
+				}
+				candidates->clear();
+				return;
 			}
 			while (instance->pairs.first()) {
 				InstancePair *pair = instance->pairs.first()->self();
@@ -940,14 +1044,18 @@ public:
 			PagedArray<RenderGeometryInstance *> cascade_geometry_instances[RendererSceneRender::MAX_DIRECTIONAL_LIGHT_CASCADES];
 			PagedArray<RenderGeometryInstance *> static_cascade_geometry_instances[RendererSceneRender::MAX_DIRECTIONAL_LIGHT_CASCADES];
 		} directional_shadows[RendererSceneRender::MAX_DIRECTIONAL_LIGHTS];
+		PagedArray<RenderGeometryInstance *> spread_shadow_instances;
 
 		PagedArray<RenderGeometryInstance *> sdfgi_region_geometry_instances[SDFGI_MAX_CASCADES * SDFGI_MAX_REGIONS_PER_CASCADE];
 		PagedArray<RID> sdfgi_cascade_lights[SDFGI_MAX_CASCADES];
 
 		PagedArray<RenderGeometryInstance *> ray_scene_geometry_instances;
 		PagedArray<RID> ray_scene_lights;
+		uint32_t dirty_shadow_count = 0;
+		uint32_t dirty_sdfgi_region_count = 0;
+		uint32_t sun_splits_left = 0;
 
-		void clear() {
+		void clear(uint32_t p_shadow_count = RendererSceneRender::MAX_DIRECTIONAL_LIGHTS, uint32_t p_sdfgi_region_count = SDFGI_MAX_CASCADES * SDFGI_MAX_REGIONS_PER_CASCADE) {
 			geometry_instances.clear();
 			lights.clear();
 			light_instances.clear();
@@ -957,26 +1065,35 @@ public:
 			voxel_gi_instances.clear();
 			mesh_instances.clear();
 			fog_volumes.clear();
-			for (int i = 0; i < RendererSceneRender::MAX_DIRECTIONAL_LIGHTS; i++) {
+			const uint32_t clear_shadows = MIN(MAX(dirty_shadow_count, p_shadow_count), (uint32_t)RendererSceneRender::MAX_DIRECTIONAL_LIGHTS);
+			for (uint32_t i = 0; i < clear_shadows; i++) {
 				for (int j = 0; j < RendererSceneRender::MAX_DIRECTIONAL_LIGHT_CASCADES; j++) {
 					directional_shadows[i].cascade_geometry_instances[j].clear();
 					directional_shadows[i].static_cascade_geometry_instances[j].clear();
 				}
 			}
 
-			for (int i = 0; i < SDFGI_MAX_CASCADES * SDFGI_MAX_REGIONS_PER_CASCADE; i++) {
-				sdfgi_region_geometry_instances[i].clear();
+			const uint32_t clear_sdfgi = MIN(MAX(dirty_sdfgi_region_count, p_sdfgi_region_count), (uint32_t)(SDFGI_MAX_CASCADES * SDFGI_MAX_REGIONS_PER_CASCADE));
+			if (clear_sdfgi > 0) {
+				for (uint32_t i = 0; i < clear_sdfgi; i++) {
+					sdfgi_region_geometry_instances[i].clear();
+				}
+				for (int i = 0; i < SDFGI_MAX_CASCADES; i++) {
+					sdfgi_cascade_lights[i].clear();
+				}
 			}
 
-			for (int i = 0; i < SDFGI_MAX_CASCADES; i++) {
-				sdfgi_cascade_lights[i].clear();
-			}
-
+			spread_shadow_instances.clear();
+			sun_splits_left = 0;
 			ray_scene_geometry_instances.clear();
 			ray_scene_lights.clear();
+			dirty_shadow_count = MIN(p_shadow_count, (uint32_t)RendererSceneRender::MAX_DIRECTIONAL_LIGHTS);
+			dirty_sdfgi_region_count = MIN(p_sdfgi_region_count, (uint32_t)(SDFGI_MAX_CASCADES * SDFGI_MAX_REGIONS_PER_CASCADE));
 		}
 
 		void reset() {
+			dirty_shadow_count = 0;
+			dirty_sdfgi_region_count = 0;
 			geometry_instances.reset();
 			lights.reset();
 			light_instances.reset();
@@ -1001,6 +1118,7 @@ public:
 				sdfgi_cascade_lights[i].reset();
 			}
 
+			spread_shadow_instances.reset();
 			ray_scene_geometry_instances.reset();
 			ray_scene_lights.reset();
 		}
@@ -1034,6 +1152,8 @@ public:
 				}
 			}
 
+			spread_shadow_instances.merge_unordered(p_cull_result.spread_shadow_instances);
+			sun_splits_left |= p_cull_result.sun_splits_left;
 			ray_scene_geometry_instances.merge_unordered(p_cull_result.ray_scene_geometry_instances);
 			ray_scene_lights.merge_unordered(p_cull_result.ray_scene_lights);
 		}
@@ -1063,13 +1183,16 @@ public:
 				sdfgi_cascade_lights[i].set_page_pool(p_rid_pool);
 			}
 
+			spread_shadow_instances.set_page_pool(p_geometry_instance_pool);
 			ray_scene_geometry_instances.set_page_pool(p_geometry_instance_pool);
 			ray_scene_lights.set_page_pool(p_rid_pool);
 		}
 	};
 
 	InstanceCullResult scene_cull_result;
+	LocalVector<uint32_t> cull_part_starts;
 	LocalVector<InstanceCullResult> scene_cull_result_threads;
+	LocalVector<RID> visible_particles;
 
 	RendererSceneRender::RenderShadowData render_shadow_data[MAX_UPDATE_SHADOWS];
 	uint32_t max_shadows_used = 0;
@@ -1078,10 +1201,29 @@ public:
 	RendererSceneRender::RenderSDFGIUpdateData sdfgi_update_data;
 
 	uint32_t thread_cull_threshold = 200;
+	bool cull_caller_helps = false;
+	void _finish_cull_group(WorkerThreadPool::GroupID p_group) const;
 	bool dithered_instance_fade = false;
+	bool change_fade_used = false;
+	uint64_t change_fade_time_frame = 0;
+	uint64_t change_fade_time_usec = 0;
+	float change_fade_time_step = 0.0f;
+	float _change_fade_seconds_passed(uint64_t p_frame);
 	bool directional_shadow_static_cache_enabled = false;
 
 	mutable RID_Owner<Instance, true> instance_owner{ 65536, 4194304 };
+
+	struct FadeGroup {
+		LocalVector<RID> members;
+		float transparency = 0.0f;
+		int shadow_step = 0;
+	};
+
+	FadeGroup fade_groups[RenderGeometryInstanceBase::FADE_GROUP_MAX];
+
+	static int _fade_shadow_step(float p_transparency);
+	void _mark_fade_shadow_dirty(Instance *p_instance);
+	void _leave_fade_group(Instance *p_instance);
 
 	uint32_t geometry_instance_pair_mask = 0; // used in traditional forward, unnecessary on clustered
 
@@ -1101,8 +1243,19 @@ public:
 	virtual void instance_set_surface_override_material(RID p_instance, int p_surface, RID p_material);
 	virtual void instance_set_visible(RID p_instance, bool p_visible);
 	virtual void instance_geometry_set_transparency(RID p_instance, float p_transparency);
+	virtual void instances_set_fade_group(const PackedInt64Array &p_instances, int p_group);
+	virtual void fade_group_set_transparency(int p_group, float p_transparency);
+	virtual void fade_group_release(int p_group);
 
 	virtual void instance_teleport(RID p_instance);
+	virtual bool instance_waits_for_pipelines(RID p_instance) const;
+	virtual bool instance_can_stay_in_cluster_list(RID p_instance) const override;
+	virtual void instance_set_in_cluster_list(RID p_instance, bool p_listed) override;
+	static void _take_out_of_cluster_list(Instance *p_instance);
+	static void _visit_kept_again(const Instance *p_instance);
+	void _change_layers_in_place(Instance *p_instance, uint32_t p_mask);
+	virtual int count_instances_waiting_for_pipelines(const AABB &p_box) const;
+	virtual void set_new_instances_budget(int p_usec);
 
 	virtual void instance_set_custom_aabb(RID p_instance, AABB p_aabb);
 
@@ -1147,6 +1300,7 @@ public:
 	_FORCE_INLINE_ void _update_instance_lightmap_captures(Instance *p_instance) const;
 	void _unpair_instance(Instance *p_instance);
 
+	uint32_t view_pixels = 0;
 	void _light_instance_setup_directional_shadow(int p_shadow_index, Instance *p_instance, const Transform3D p_cam_transform, const Projection &p_cam_projection, bool p_cam_orthogonal, bool p_cam_vaspect, const DirectionalShadowCacheContext &p_cache_ctx = DirectionalShadowCacheContext());
 
 	_FORCE_INLINE_ bool _light_instance_update_shadow(Instance *p_instance, const Transform3D p_cam_transform, const Projection &p_cam_projection, bool p_cam_orthogonal, bool p_cam_vaspect, RID p_shadow_atlas, Scenario *p_scenario, float p_screen_mesh_lod_threshold, uint32_t p_visible_layers = 0xFFFFFF);
@@ -1168,9 +1322,13 @@ public:
 				real_t shadow_texel_size;
 				real_t bias_scale;
 				real_t range_begin;
+				real_t short_by = 0;
 				Vector2 uv_scale;
 				bool static_cache_hit = false;
 				bool static_cache_rebuild = false;
+				bool static_cache_append = false;
+				Rect2i static_cache_tiles;
+				Frustum static_cache_tile_frustum;
 
 			} cascades[RendererSceneRender::MAX_DIRECTIONAL_LIGHT_CASCADES]; //max 4 cascades
 			uint32_t cascade_count;
@@ -1178,6 +1336,7 @@ public:
 		} shadows[RendererSceneRender::MAX_DIRECTIONAL_LIGHTS];
 
 		uint32_t shadow_count;
+		DirectionalShadowSpreadFrame<Shadow::Cascade> spread;
 
 		struct SDFGI {
 			//have arrays here because SDFGI functions expects this, plus regions can have areas
@@ -1223,11 +1382,17 @@ public:
 		const Projection *camera_matrix;
 		uint64_t visibility_viewport_mask;
 		float visibility_range_scale = 1.0f;
+		float change_fade_step = 0.0f;
+		bool skips_cluster_list = false;
+		KeptCullBlocks::Skip kept_skip = KeptCullBlocks::SKIP_NONE;
+		uint32_t last_depth_types = 0;
 	};
 
+	static bool _are_all_sun_shadows_kept(const Cull &p_cull);
+	uint64_t _choose_objects_to_visit(CullData &r_cull_data, bool p_groups_first);
 	void _scene_cull_threaded(uint32_t p_thread, CullData *cull_data);
 	void _scene_cull(CullData &cull_data, InstanceCullResult &cull_result, uint64_t p_from, uint64_t p_to);
-	static void _scene_particles_set_view_axis(RID p_particles, const Vector3 &p_axis, const Vector3 &p_up_axis);
+	_FORCE_INLINE_ bool _visibility_change_fade(InstanceVisibilityData &r_vis_data, bool p_has_parent, bool p_in_range, const CullData &p_cull_data, uint64_t p_frame);
 	_FORCE_INLINE_ bool _visibility_parent_check(const CullData &p_cull_data, const InstanceData &p_instance_data);
 
 	bool _render_reflection_probe_step(Instance *p_instance, int p_step);
@@ -1236,8 +1401,12 @@ public:
 	void render_empty_scene(const Ref<RenderSceneBuffers> &p_render_buffers, RID p_scenario, RID p_shadow_atlas, float p_window_output_max_value);
 
 	static float zoom_visibility_range_scale(const Projection &p_projection, bool p_orthogonal, float p_reference_fov, float p_max_scale);
+	bool _camera_update_projections(Camera *camera, Size2 p_viewport_size);
+	virtual void prepare_occlusion(RID p_camera, RID p_viewport, Size2 p_viewport_size) override;
 	void render_camera(const Ref<RenderSceneBuffers> &p_render_buffers, RID p_camera, RID p_scenario, RID p_viewport, Size2 p_viewport_size, uint32_t p_jitter_phase_count, float p_screen_mesh_lod_threshold, RID p_shadow_atlas, float p_window_output_max_value, RenderingServerTypes::RenderInfo *r_render_info = nullptr);
 	void update_dirty_instances() const;
+	bool _add_ready_instances() const;
+	void _update_captures_around(const Instance *p_instance) const;
 
 	void render_particle_colliders();
 	virtual void render_probes();
@@ -1265,6 +1434,7 @@ public:
 	PASS2(sky_set_radiance_size, RID, int)
 	PASS2(sky_set_mode, RID, RSE::SkyMode)
 	PASS2(sky_set_material, RID, RID)
+	PASS3R(PackedInt32Array, mesh_surfaces_get_cluster_states, const TypedArray<RID> &, const PackedInt32Array &, const TypedArray<RID> &)
 	PASS4R(Ref<Image>, sky_bake_panorama, RID, float, bool, const Size2i &)
 	PASS5(sky_bake_panorama_async, RID, float, bool, const Size2i &, const Callable &)
 	PASS1RC(Dictionary, sky_get_update_stats, RID)

@@ -31,9 +31,12 @@
 #include "visbuf_pass.h"
 
 #include "core/config/project_settings.h"
+#include "core/object/callable_mp.h"
 #include "core/os/os.h"
 #include "servers/rendering/renderer_rd/renderer_scene_render_rd.h"
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
+#include "servers/rendering/renderer_rd/vgeo/visbuf_geometry_pool.h"
+#include "servers/rendering/renderer_rd/vgeo/visbuf_placement_tree.h"
 
 using namespace RendererRD;
 
@@ -56,8 +59,9 @@ static bool _read_bool_env_or_setting(const char *p_env_name, const char *p_sett
 }
 
 bool VisbufPass::is_visbuf_hybrid_enabled() {
-	static const bool enabled = _read_bool_env_or_setting("OPENCW_VISBUF_HYBRID", "rendering/occlusion/visbuf_hybrid", false);
-	return enabled;
+	static const bool forced = OS::get_singleton()->has_environment("OPENCW_VISBUF_HYBRID");
+	static const bool forced_on = forced && _read_bool_env_or_setting("OPENCW_VISBUF_HYBRID", "rendering/occlusion/visbuf_hybrid", false);
+	return forced ? forced_on : GLOBAL_GET_CACHED(bool, "rendering/occlusion/visbuf_hybrid");
 }
 
 bool VisbufPass::is_visbuf_sw_raster_enabled() {
@@ -65,6 +69,16 @@ bool VisbufPass::is_visbuf_sw_raster_enabled() {
 		return false;
 	}
 	static const bool enabled = _read_bool_env_or_setting("OPENCW_VISBUF_SW_RASTER", "rendering/occlusion/visbuf_sw_raster", false);
+	return enabled;
+}
+
+bool VisbufPass::is_visbuf_mesh_shaders_enabled() {
+	static const bool enabled = _read_bool_env_or_setting("OPENCW_VISBUF_MESH_SHADERS", "rendering/occlusion/visbuf_mesh_shaders", false);
+	return enabled;
+}
+
+bool VisbufPass::is_mesh_lists_direct_enabled() {
+	static const bool enabled = _read_bool_env_or_setting("OPENCW_VISBUF_MESH_LISTS_DIRECT", "rendering/occlusion/visbuf_mesh_lists_direct", false);
 	return enabled;
 }
 
@@ -100,6 +114,45 @@ float VisbufPass::get_lod_error_px() {
 	return err_px;
 }
 
+bool VisbufPass::is_live_hiz_enabled() {
+	static const bool enabled = _read_bool_env_or_setting("OPENCW_VISBUF_LIVE_HIZ", "rendering/occlusion/visbuf_live_hiz", true);
+	return enabled;
+}
+
+bool VisbufPass::looks_again_after_nodes() {
+	if (!GLOBAL_GET_CACHED(bool, "rendering/occlusion/visbuf_look_again_after_nodes") || !is_live_hiz_enabled()) {
+		return false;
+	}
+	if (singleton && singleton->initialized && !singleton->_use_hw_rop()) {
+		WARN_PRINT_ONCE("rendering/occlusion/visbuf_look_again_after_nodes does not work with rendering/occlusion/visbuf_sw_raster. Hidden clusters are looked at again before other objects are drawn.");
+	}
+	return is_hw_rop_active();
+}
+
+bool VisbufPass::is_stats_enabled() {
+	static const bool enabled = _read_bool_env_or_setting("OPENCW_VISBUF_STATS", "rendering/occlusion/visbuf_stats", false);
+	return enabled;
+}
+
+bool VisbufPass::is_placement_tree_enabled() {
+	static const bool enabled = _read_bool_env_or_setting("OPENCW_VISBUF_PLACEMENT_TREE", "rendering/occlusion/visbuf_placement_tree", false);
+	return enabled;
+}
+
+bool VisbufPass::packs_small_batches() {
+	static const bool enabled = _read_bool_env_or_setting("OPENCW_VISBUF_PACK_SMALL_BATCHES", "rendering/occlusion/visbuf_pack_small_batches", false);
+	return enabled;
+}
+
+bool VisbufPass::is_compact_geometry_enabled() {
+	static const bool enabled = _read_bool_env_or_setting("OPENCW_VISBUF_COMPACT_GEOMETRY", "rendering/occlusion/visbuf_compact_geometry", false);
+	return enabled;
+}
+
+String VisbufPass::get_geometry_defines() {
+	return is_compact_geometry_enabled() ? "\n#define VGEO_COMPACT_GEOMETRY\n" : "";
+}
+
 void VisbufPass::_store_projection(const Projection &p_proj, float r_out[16]) {
 	for (int col = 0; col < 4; col++) {
 		for (int row = 0; row < 4; row++) {
@@ -122,60 +175,107 @@ bool VisbufPass::_probe_int64_image_atomics() const {
 }
 
 VisbufPass::VisbufPass() {
+	if (is_placement_tree_enabled() && RD::get_singleton()) {
+		placement_tree = memnew(VisbufPlacementTree);
+	}
 }
 
 VisbufPass::~VisbufPass() {
+	if (placement_tree) {
+		memdelete(placement_tree);
+		placement_tree = nullptr;
+	}
 	cleanup();
 }
 
 void VisbufPass::_init_compute_shaders() {
 	RD *rd = RD::get_singleton();
 
-	Vector<String> single_mode;
-	single_mode.push_back("\n");
-	classify_shader.initialize(single_mode);
+	Vector<String> classify_steps;
+	classify_steps.push_back("\n#define STEP_OBJECTS\n");
+	classify_steps.push_back("\n#define STEP_PIECES\n");
+	classify_steps.push_back("\n#define STEP_CLUSTERS\n");
+	classify_shader.initialize(classify_steps, get_geometry_defines() + (_use_hw_rop() ? "" : "\n#define USE_SW_QUEUE\n") + (packs_small_batches() ? "\n#define USE_PACKED_BATCHES\n" : "") + (mesh_lists_ready ? "\n#define USE_MESH_LISTS\n" : ""));
 	classify_version = classify_shader.version_create();
-	classify_pipeline = rd->compute_pipeline_create(classify_shader.version_get_shader(classify_version, 0));
+	for (int step = 0; step < STEP_MAX; step++) {
+		classify_pipelines[step] = rd->compute_pipeline_create(classify_shader.version_get_shader(classify_version, step));
+	}
+
+	bin_shader.initialize({ "\n#define STEP_PREPARE\n", "\n#define STEP_COUNT\n", "\n#define STEP_OFFSETS\n", "\n#define STEP_SORT\n" }, get_geometry_defines());
+	bin_version = bin_shader.version_create();
+
+	draw_lists_shader.initialize({ "\n#define STEP_OFFSETS\n", "\n" });
+	draw_lists_version = draw_lists_shader.version_create();
+	for (int step = 0; step < 2; step++) {
+		draw_lists_pipelines[step] = rd->compute_pipeline_create(draw_lists_shader.version_get_shader(draw_lists_version, step));
+	}
 
 	Vector<String> atomic_modes;
 	atomic_modes.push_back("\n");
 	atomic_modes.push_back("\n#define USE_INT64_ATOMIC\n");
 
-	const bool use_tile_subgroup = (rd->limit_get(RD::LIMIT_SUBGROUP_IN_SHADERS) & RD::SHADER_STAGE_COMPUTE_BIT) != 0 &&
-			(rd->limit_get(RD::LIMIT_SUBGROUP_OPERATIONS) & (RD::SUBGROUP_BASIC_BIT | RD::SUBGROUP_ARITHMETIC_BIT)) == (RD::SUBGROUP_BASIC_BIT | RD::SUBGROUP_ARITHMETIC_BIT);
-	const String sg_define = use_tile_subgroup ? "\n#define USE_SUBGROUP_REDUCE\n" : "\n";
-	Vector<String> tile_modes;
-	tile_modes.push_back(sg_define);
-	tile_modes.push_back(sg_define + "#define USE_INT64_ATOMIC\n");
-	tile_modes.push_back(sg_define + "#define USE_HW_ROP\n");
-
 	use_radiance_octmap_array = RendererSceneRenderRD::get_singleton() && RendererSceneRenderRD::get_singleton()->is_using_radiance_octmap_array();
 	String oct_define = use_radiance_octmap_array ? "\n#define USE_RADIANCE_OCTMAP_ARRAY\n" : "\n";
+#ifdef REAL_T_IS_DOUBLE
+	oct_define += "#define USE_DOUBLE_PRECISION\n";
+#endif
 	Vector<String> resolve_modes;
 	resolve_modes.push_back(oct_define);
 	resolve_modes.push_back(oct_define + "#define USE_INT64_ATOMIC\n");
 	resolve_modes.push_back(oct_define + "#define USE_HW_ROP\n");
 
-	sw_raster_shader.initialize(atomic_modes);
-	tile_classify_shader.initialize(tile_modes);
-	material_resolve_shader.initialize(resolve_modes);
+	sw_raster_shader.initialize(atomic_modes, get_geometry_defines());
+	material_resolve_shader.initialize(resolve_modes, get_geometry_defines() + (RenderSceneBuffersRD::get_temporal_metadata() ? "\n#define TEMPORAL_METADATA\n" : ""));
 
 	if (!use_int64_atomics) {
 		sw_raster_shader.set_variant_enabled(ATOMIC_VARIANT_R64, false);
-		tile_classify_shader.set_variant_enabled(ATOMIC_VARIANT_R64, false);
 		material_resolve_shader.set_variant_enabled(ATOMIC_VARIANT_R64, false);
 	}
 
 	sw_raster_version = sw_raster_shader.version_create();
-	tile_classify_version = tile_classify_shader.version_create();
 	material_resolve_version = material_resolve_shader.version_create();
 
 	const int active = _active_variant();
 	if (!_use_hw_rop()) {
 		sw_raster_pipelines[active] = rd->compute_pipeline_create(sw_raster_shader.version_get_shader(sw_raster_version, active));
 	}
-	tile_classify_pipelines[active] = rd->compute_pipeline_create(tile_classify_shader.version_get_shader(tile_classify_version, active));
 	material_resolve_pipelines[active] = rd->compute_pipeline_create(material_resolve_shader.version_get_shader(material_resolve_version, active));
+	material_resolve_variants.set_creation_object_and_function(this, &VisbufPass::_create_resolve_variant);
+
+	Vector<String> mirror_modes;
+	mirror_modes.push_back("\n");
+	mirror_add_shader.initialize(mirror_modes);
+	mirror_add_version = mirror_add_shader.version_create();
+	mirror_add_pipeline = rd->compute_pipeline_create(mirror_add_shader.version_get_shader(mirror_add_version, 0));
+}
+
+void VisbufPass::_create_resolve_variant(ResolveVariantKey p_key) {
+	Vector<RD::PipelineSpecializationConstant> constants;
+	RD::PipelineSpecializationConstant constant;
+	constant.type = RD::PIPELINE_SPECIALIZATION_CONSTANT_TYPE_INT;
+	const uint32_t values[2] = { p_key.known_switches, p_key.switches };
+	for (int i = 0; i < 2; i++) {
+		constant.constant_id = i;
+		constant.int_value = values[i];
+		constants.push_back(constant);
+	}
+	if (p_key.knows_numbers) {
+		const uint32_t numbers[3] = { p_key.shader_choices, p_key.effects, p_key.light_facts };
+		for (int i = 0; i < 3; i++) {
+			constant.constant_id = 3 + i;
+			constant.int_value = numbers[i];
+			constants.push_back(constant);
+		}
+		constant.type = RD::PIPELINE_SPECIALIZATION_CONSTANT_TYPE_BOOL;
+		constant.constant_id = 2;
+		constant.int_value = 0;
+		constant.bool_value = true;
+		constants.push_back(constant);
+	}
+	const RID pipeline = RD::get_singleton()->compute_pipeline_create(p_key.shader, constants);
+	if (pipeline.is_valid()) {
+		material_resolve_variants.add_compiled_pipeline(p_key.hash(), pipeline);
+	}
 }
 
 void VisbufPass::_init_graphics_shaders() {
@@ -187,7 +287,7 @@ void VisbufPass::_init_graphics_shaders() {
 	hw_modes.push_back("\n#define USE_HW_ROP\n");
 	hw_modes.push_back("\n#define USE_HW_ROP\n#define USE_HW_ROP_OPAQUE\n");
 
-	hw_vis_shader.initialize(hw_modes);
+	hw_vis_shader.initialize(hw_modes, get_geometry_defines());
 	depth_export_shader.initialize(atomic_modes);
 
 	if (!use_int64_atomics) {
@@ -201,7 +301,6 @@ void VisbufPass::_init_graphics_shaders() {
 	const int active = _active_variant();
 
 	RD::PipelineRasterizationState hw_raster_state;
-	hw_raster_state.cull_mode = RD::POLYGON_CULL_BACK;
 	hw_raster_state.front_face = RD::POLYGON_FRONT_FACE_CLOCKWISE;
 
 	RD::PipelineDepthStencilState hw_depth_state;
@@ -214,23 +313,26 @@ void VisbufPass::_init_graphics_shaders() {
 		hw_depth_state.enable_depth_write = false;
 	}
 
-	hw_vis_pipelines[active].setup(
-			hw_vis_shader.version_get_shader(hw_vis_version, active),
-			RD::RENDER_PRIMITIVE_TRIANGLES,
-			hw_raster_state,
-			RD::PipelineMultisampleState(),
-			hw_depth_state,
-			RD::PipelineColorBlendState::create_disabled(_use_hw_rop() ? 1 : 0),
-			0);
-	if (_use_hw_rop()) {
-		hw_vis_opaque_pipeline.setup(
-				hw_vis_shader.version_get_shader(hw_vis_version, ATOMIC_VARIANT_MAX),
+	for (int two_sided = 0; two_sided < 2; two_sided++) {
+		hw_raster_state.cull_mode = two_sided ? RD::POLYGON_CULL_DISABLED : RD::POLYGON_CULL_BACK;
+		hw_vis_pipelines[two_sided].setup(
+				hw_vis_shader.version_get_shader(hw_vis_version, active),
 				RD::RENDER_PRIMITIVE_TRIANGLES,
 				hw_raster_state,
 				RD::PipelineMultisampleState(),
 				hw_depth_state,
-				RD::PipelineColorBlendState::create_disabled(1),
+				RD::PipelineColorBlendState::create_disabled(_use_hw_rop() ? 1 : 0),
 				0);
+		if (_use_hw_rop()) {
+			hw_vis_opaque_pipelines[two_sided].setup(
+					hw_vis_shader.version_get_shader(hw_vis_version, ATOMIC_VARIANT_MAX),
+					RD::RENDER_PRIMITIVE_TRIANGLES,
+					hw_raster_state,
+					RD::PipelineMultisampleState(),
+					hw_depth_state,
+					RD::PipelineColorBlendState::create_disabled(1),
+					0);
+		}
 	}
 
 	if (!_use_hw_rop()) {
@@ -258,11 +360,20 @@ void VisbufPass::initialize() {
 	ERR_FAIL_NULL(rd);
 
 	use_int64_atomics = _probe_int64_image_atomics();
+	if (!use_int64_atomics && is_visbuf_sw_raster_enabled()) {
+		WARN_PRINT("The device has no 64 bit image atomics, which rendering/occlusion/visbuf_sw_raster needs. All clusters are drawn by the rasterizer of the device.");
+	}
+	_init_mesh_shaders();
 	_init_compute_shaders();
 	_init_graphics_shaders();
 
 	resolve_frame_ubo = rd->uniform_buffer_create(sizeof(ResolveFrameUBO));
-	classify_hiz_ubo = rd->uniform_buffer_create(sizeof(ClassifyHizUBO));
+	own_light_ubo = rd->uniform_buffer_create(sizeof(OwnLightUBO));
+	own_surface_ubo = rd->uniform_buffer_create(sizeof(OwnSurfaceUBO));
+	for (RID &ubo : classify_hiz_ubo) {
+		ubo = rd->uniform_buffer_create(sizeof(ClassifyHizUBO));
+	}
+	view_ubo = rd->uniform_buffer_create(sizeof(PictureViewGpu));
 	RD::TextureFormat tf_rgba8;
 	tf_rgba8.format = RD::DATA_FORMAT_R8G8B8A8_UNORM;
 	tf_rgba8.width = 1;
@@ -273,6 +384,9 @@ void VisbufPass::initialize() {
 	tf_rg16f.format = RD::DATA_FORMAT_R16G16_SFLOAT;
 	tf_rg16f.usage_bits = RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_SAMPLING_BIT;
 	dummy_rg16f_tex = rd->texture_create(tf_rg16f, RD::TextureView());
+	RD::TextureFormat tf_velocity = tf_rgba8;
+	tf_velocity.format = RenderSceneBuffersRD::get_velocity_format();
+	dummy_velocity_tex = rd->texture_create(tf_velocity, RD::TextureView());
 	RD::SamplerState hiz_ss;
 	hiz_ss.mag_filter = RD::SAMPLER_FILTER_NEAREST;
 	hiz_ss.min_filter = RD::SAMPLER_FILTER_NEAREST;
@@ -295,7 +409,7 @@ void VisbufPass::initialize() {
 	cl_ss.repeat_v = RD::SAMPLER_REPEAT_MODE_CLAMP_TO_EDGE;
 	cl_ss.repeat_w = RD::SAMPLER_REPEAT_MODE_CLAMP_TO_EDGE;
 	clamp_linear_sampler = rd->sampler_create(cl_ss);
-	_ensure_cluster_buffers(DEFAULT_MAX_CLUSTERS);
+	_ensure_cluster_buffers();
 	initialized = true;
 }
 
@@ -307,20 +421,30 @@ void VisbufPass::_free_work_buffers() {
 	RID *buffers[] = {
 		&sw_cluster_queue_buffer,
 		&sw_dispatch_indirect_buffer,
-		&hw_indirect_draws_buffer,
-		&hw_alpha_indirect_draws_buffer,
+		&draw_lists_buffer,
+		&draw_slots_buffer,
+		&draw_lists_dispatch_buffer,
 		&hw_draw_count_buffer,
-		&tile_material_masks_buffer,
-		&material_tile_list_buffer,
-		&material_dispatch_indirect_buffer,
 		&resolve_frame_ubo,
-		&classify_hiz_ubo,
+		&own_light_ubo,
+		&own_surface_ubo,
+		&classify_hiz_ubo[0],
+		&classify_hiz_ubo[1],
+		&view_ubo,
+		&pieces_buffer,
+		&pieces_dispatch_buffer[0],
+		&pieces_dispatch_buffer[1],
+		&hidden_objects_buffer,
+		&hidden_objects_dispatch_buffer,
+		&hidden_clusters_buffer,
+		&hidden_clusters_dispatch_buffer,
 		&live_clusters_buffer,
-		&live_surfaces_buffer,
-		&live_meshlets_buffer,
-		&live_instances_buffer,
-		&live_vertices_buffer,
-		&live_triangles_buffer,
+		&batches_buffer,
+		&batch_order_buffer,
+		&sorted_clusters_buffer,
+		&bin_draws_buffer,
+		&bin_dispatch_buffer,
+		&placements_buffer,
 	};
 	for (RID *buf : buffers) {
 		if (buf->is_valid()) {
@@ -332,9 +456,17 @@ void VisbufPass::_free_work_buffers() {
 		rd->free_rid(dummy_rgba8_tex);
 		dummy_rgba8_tex = RID();
 	}
+	if (dummy_feedback_buffer.is_valid()) {
+		rd->free_rid(dummy_feedback_buffer);
+		dummy_feedback_buffer = RID();
+	}
 	if (dummy_rg16f_tex.is_valid()) {
 		rd->free_rid(dummy_rg16f_tex);
 		dummy_rg16f_tex = RID();
+	}
+	if (dummy_velocity_tex.is_valid()) {
+		rd->free_rid(dummy_velocity_tex);
+		dummy_velocity_tex = RID();
 	}
 	if (shadow_sampler.is_valid()) {
 		rd->free_rid(shadow_sampler);
@@ -369,13 +501,26 @@ void VisbufPass::_free_work_buffers() {
 	}
 	hw_rop_payload_texture = RID();
 	hw_rop_depth_texture = RID();
-	cached_classify_set.reset();
+	for (int step = 0; step < STEP_MAX; step++) {
+		cached_classify_set[step][0].reset();
+		cached_classify_set[step][1].reset();
+	}
+	for (CachedPassSet &cached_set : cached_bin_sets) {
+		cached_set.reset();
+	}
+	for (CachedPassSet &cached_set : cached_draw_lists_sets) {
+		cached_set.reset();
+	}
+	cached_draw_set.reset();
+	batches_capacity = 0;
+	batch_order_capacity = 0;
+	placements_capacity = 0;
 	cached_sw_set.reset();
 	cached_hw_set.reset();
 	cached_hw_opaque_set.reset();
 	cached_export_set.reset();
-	cached_tile_set.reset();
 	cached_resolve_set.reset();
+	cached_normals_set.reset();
 	max_clusters_capacity = 0;
 	allocated_tile_grid = Size2i();
 	empty_hw_fb_size = Size2i();
@@ -386,25 +531,43 @@ void VisbufPass::cleanup() {
 		return;
 	}
 	_free_work_buffers();
+	_free_mesh_shaders();
 	material_table.cleanup();
-	pending_clusters.clear();
-	pending_instances.clear();
+	pending_batches.clear();
+	pending_bin_draws.clear();
 	pending_surface_count = 0;
+	pending_least_drawn = 0;
+	draws_kept = false;
 	live_depth_ready = false;
 
 	for (int i = 0; i < ATOMIC_VARIANT_MAX; i++) {
-		hw_vis_pipelines[i].clear();
 		depth_export_pipelines[i].clear();
 		sw_raster_pipelines[i] = RID();
-		tile_classify_pipelines[i] = RID();
 		material_resolve_pipelines[i] = RID();
 	}
-	hw_vis_opaque_pipeline.clear();
-	classify_pipeline = RID();
+	for (int i = 0; i < 2; i++) {
+		hw_vis_pipelines[i].clear();
+		hw_vis_opaque_pipelines[i].clear();
+		draw_lists_pipelines[i] = RID();
+	}
+	for (RID &pipeline : classify_pipelines) {
+		pipeline = RID();
+	}
+	for (RID &pipeline : bin_pipelines) {
+		pipeline = RID();
+	}
 
 	if (classify_version.is_valid()) {
 		classify_shader.version_free(classify_version);
 		classify_version = RID();
+	}
+	if (bin_version.is_valid()) {
+		bin_shader.version_free(bin_version);
+		bin_version = RID();
+	}
+	if (draw_lists_version.is_valid()) {
+		draw_lists_shader.version_free(draw_lists_version);
+		draw_lists_version = RID();
 	}
 	if (sw_raster_version.is_valid()) {
 		sw_raster_shader.version_free(sw_raster_version);
@@ -418,10 +581,12 @@ void VisbufPass::cleanup() {
 		depth_export_shader.version_free(depth_export_version);
 		depth_export_version = RID();
 	}
-	if (tile_classify_version.is_valid()) {
-		tile_classify_shader.version_free(tile_classify_version);
-		tile_classify_version = RID();
+	if (mirror_add_version.is_valid()) {
+		mirror_add_shader.version_free(mirror_add_version);
+		mirror_add_version = RID();
+		mirror_add_pipeline = RID();
 	}
+	material_resolve_variants.clear_pipelines();
 	if (material_resolve_version.is_valid()) {
 		material_resolve_shader.version_free(material_resolve_version);
 		material_resolve_version = RID();
@@ -429,62 +594,32 @@ void VisbufPass::cleanup() {
 	initialized = false;
 }
 
-void VisbufPass::_ensure_cluster_buffers(uint32_t p_cluster_capacity) {
-	uint32_t target = MAX(p_cluster_capacity, DEFAULT_MAX_CLUSTERS);
-	if (target <= max_clusters_capacity && sw_cluster_queue_buffer.is_valid()) {
+void VisbufPass::_ensure_cluster_buffers() {
+	if (max_clusters_capacity > 0) {
 		return;
 	}
 	RD *rd = RD::get_singleton();
 	ERR_FAIL_NULL(rd);
 
-	if (sw_cluster_queue_buffer.is_valid()) {
-		rd->free_rid(sw_cluster_queue_buffer);
+	const uint32_t dispatch_args_size = 4u * sizeof(uint32_t);
+	if (!_use_hw_rop()) {
+		sw_cluster_queue_buffer = rd->storage_buffer_create((MAX_LIVE_CLUSTERS + 1u) * sizeof(uint32_t));
+	} else {
+		sw_cluster_queue_buffer = rd->storage_buffer_create(sizeof(uint32_t));
 	}
-	if (sw_dispatch_indirect_buffer.is_valid()) {
-		rd->free_rid(sw_dispatch_indirect_buffer);
+	sw_dispatch_indirect_buffer = rd->storage_buffer_create(dispatch_args_size, {}, RD::STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT);
+	draw_lists_buffer = rd->storage_buffer_create(DRAW_LISTS_HEADER + 2 * DRAW_LISTS * HW_DRAW_STRIDE, {}, RD::STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT);
+	draw_lists_dispatch_buffer = rd->storage_buffer_create(dispatch_args_size, {}, RD::STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT);
+	draw_slots_buffer = rd->storage_buffer_create((mesh_lists_ready ? 4u : 1u) * MAX_LIVE_CLUSTERS * sizeof(uint32_t));
+	hw_draw_count_buffer = rd->storage_buffer_create(_get_counters_size(), {}, RD::STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT);
+	live_clusters_buffer = rd->storage_buffer_create(MAX_LIVE_CLUSTERS * sizeof(ClusterRefGpu));
+	pieces_buffer = rd->storage_buffer_create(2 * MAX_PIECES * sizeof(ClusterRefGpu));
+	hidden_objects_buffer = rd->storage_buffer_create(MAX_LIVE_CLUSTERS * (is_placement_tree_enabled() ? 4 : 2) * sizeof(uint32_t));
+	hidden_clusters_buffer = rd->storage_buffer_create(MAX_LIVE_CLUSTERS * sizeof(ClusterRefGpu));
+	for (RID *args : { &pieces_dispatch_buffer[0], &pieces_dispatch_buffer[1], &hidden_objects_dispatch_buffer, &hidden_clusters_dispatch_buffer }) {
+		*args = rd->storage_buffer_create(dispatch_args_size, {}, RD::STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT);
 	}
-	if (hw_indirect_draws_buffer.is_valid()) {
-		rd->free_rid(hw_indirect_draws_buffer);
-	}
-	if (hw_alpha_indirect_draws_buffer.is_valid()) {
-		rd->free_rid(hw_alpha_indirect_draws_buffer);
-	}
-	if (hw_draw_count_buffer.is_valid()) {
-		rd->free_rid(hw_draw_count_buffer);
-	}
-
-	sw_cluster_queue_buffer = rd->storage_buffer_create(target * sizeof(uint32_t));
-	sw_dispatch_indirect_buffer = rd->storage_buffer_create(4 * sizeof(uint32_t), {}, RD::STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT);
-	hw_indirect_draws_buffer = rd->storage_buffer_create(target * 4 * sizeof(uint32_t), {}, RD::STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT);
-	hw_alpha_indirect_draws_buffer = rd->storage_buffer_create(target * 4 * sizeof(uint32_t), {}, RD::STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT);
-	hw_draw_count_buffer = rd->storage_buffer_create(4 * sizeof(uint32_t), {}, RD::STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT);
-	max_clusters_capacity = target;
-}
-
-void VisbufPass::_ensure_tile_buffers(const Size2i &p_viewport_size) {
-	Size2i grid((p_viewport_size.width + int(TILE_SIZE) - 1) / int(TILE_SIZE),
-			(p_viewport_size.height + int(TILE_SIZE) - 1) / int(TILE_SIZE));
-	if (grid == allocated_tile_grid && tile_material_masks_buffer.is_valid()) {
-		return;
-	}
-	RD *rd = RD::get_singleton();
-	ERR_FAIL_NULL(rd);
-
-	if (tile_material_masks_buffer.is_valid()) {
-		rd->free_rid(tile_material_masks_buffer);
-	}
-	if (material_tile_list_buffer.is_valid()) {
-		rd->free_rid(material_tile_list_buffer);
-	}
-	if (material_dispatch_indirect_buffer.is_valid()) {
-		rd->free_rid(material_dispatch_indirect_buffer);
-	}
-
-	const uint32_t total_tiles = uint32_t(MAX(grid.width, 1)) * uint32_t(MAX(grid.height, 1));
-	tile_material_masks_buffer = rd->storage_buffer_create(total_tiles * 2 * sizeof(uint32_t));
-	material_tile_list_buffer = rd->storage_buffer_create(total_tiles * MAX_MATERIAL_BUCKETS * sizeof(uint32_t));
-	material_dispatch_indirect_buffer = rd->storage_buffer_create(MAX_MATERIAL_BUCKETS * 4 * sizeof(uint32_t), {}, RD::STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT);
-	allocated_tile_grid = grid;
+	max_clusters_capacity = MAX_LIVE_CLUSTERS;
 }
 
 void VisbufPass::_ensure_empty_hw_framebuffer(const Size2i &p_viewport_size) {
@@ -536,14 +671,14 @@ void VisbufPass::_log_telemetry(const Size2i &p_viewport_size) {
 		return;
 	}
 	if (telemetry_frames == 1 || (telemetry_frames % 120) == 0) {
-		print_line(vformat("VGEO_VISBUF_TELEMETRY active=1 atomic64=%d sw_raster=%d size=%dx%d frames=%d live_surf=%d live_clusters=%d live_mats=%d bindless=%d sun_e=%.3f amb=%.3f sh_en=%.0f sh_op=%.2f splits=%.0f/%.0f/%.0f/%.0f far=%d depth_exports=%d",
+		print_line(vformat("VGEO_VISBUF_TELEMETRY active=1 atomic64=%d sw_raster=%d size=%dx%d frames=%d live_surf=%d live_clusters=%d live_mats=%d bindless=%d sun_e=%.3f amb=%.3f sh_en=%.0f sh_op=%.2f splits=%.0f/%.0f/%.0f/%.0f far=%d depth_exports=%d textures=%d streamed=%d rejected=%d/%d/%d/%d/%d",
 				use_int64_atomics ? 1 : 0,
-				is_visbuf_sw_raster_enabled() ? 1 : 0,
+				_use_hw_rop() ? 0 : 1,
 				p_viewport_size.width,
 				p_viewport_size.height,
 				int64_t(telemetry_frames),
 				int64_t(pending_surface_count),
-				int64_t(pending_clusters.size()),
+				int64_t(_get_listed_clusters()),
 				int64_t(material_table.get_material_count()),
 				material_table.get_bindless_uniform_set().is_valid() ? 1 : 0,
 				live_frame_params.sun_intensity,
@@ -555,7 +690,14 @@ void VisbufPass::_log_telemetry(const Size2i &p_viewport_size) {
 				live_resolve_ubo.shadow_split_offsets[2],
 				live_resolve_ubo.shadow_split_offsets[3],
 				live_far_shadow_buffer.is_valid() ? 1 : 0,
-				int64_t(telemetry_depth_exports)));
+				int64_t(telemetry_depth_exports),
+				material_table.get_texture_count(),
+				material_table.get_feedback_buffer().is_valid() ? 1 : 0,
+				material_table.get_reject_count(VisbufMaterialTable::REJECT_UNSUPPORTED),
+				material_table.get_reject_count(VisbufMaterialTable::REJECT_TEXTURE_NOT_READY),
+				material_table.get_reject_count(VisbufMaterialTable::REJECT_OPACITY_RANGE),
+				material_table.get_reject_count(VisbufMaterialTable::REJECT_BASE_WEIGHT_TEXTURE),
+				material_table.get_reject_count(VisbufMaterialTable::REJECT_TABLE_FULL)));
 	}
 }
 
@@ -591,7 +733,8 @@ bool VisbufPass::ensure_buffers(Ref<RenderSceneBuffersRD> p_render_buffers, cons
 		}
 	}
 
-	_ensure_tile_buffers(p_viewport_size);
+	allocated_tile_grid = Size2i((p_viewport_size.width + int(TILE_SIZE) - 1) / int(TILE_SIZE),
+			(p_viewport_size.height + int(TILE_SIZE) - 1) / int(TILE_SIZE));
 	if (!_use_hw_rop()) {
 		_ensure_empty_hw_framebuffer(p_viewport_size);
 	}
@@ -624,61 +767,229 @@ void VisbufPass::clear_visbuf(Ref<RenderSceneBuffersRD> p_render_buffers) {
 	}
 }
 
+void VisbufPass::_reset_sw_queue() {
+	if (_use_hw_rop()) {
+		return;
+	}
+	RD *rd = RD::get_singleton();
+	const uint32_t sw_init[4] = { 64u, 0u, 1u, 0u };
+	rd->buffer_update(sw_dispatch_indirect_buffer, 0, sizeof(sw_init), sw_init);
+	rd->buffer_clear(sw_cluster_queue_buffer, 0, sizeof(uint32_t));
+}
+
 void VisbufPass::_reset_indirect_counters() {
 	RD *rd = RD::get_singleton();
-	if (!_use_hw_rop()) {
-		uint32_t sw_init[4] = { 0u, 1u, 1u, 0u };
-		rd->buffer_update(sw_dispatch_indirect_buffer, 0, sizeof(sw_init), sw_init);
+	const uint32_t one_row[4] = { 0u, 1u, 1u, 0u };
+	rd->buffer_update(hidden_objects_dispatch_buffer, 0, sizeof(one_row), one_row);
+	rd->buffer_update(hidden_clusters_dispatch_buffer, 0, sizeof(one_row), one_row);
+	const uint32_t rows_of_64[4] = { 64u, 0u, 1u, 0u };
+	rd->buffer_update(pieces_dispatch_buffer[0], 0, sizeof(rows_of_64), rows_of_64);
+	rd->buffer_update(pieces_dispatch_buffer[1], 0, sizeof(rows_of_64), rows_of_64);
+	rd->buffer_clear(hw_draw_count_buffer, 0, _get_counters_size());
+	uint32_t lists[DRAW_LISTS_HEADER / sizeof(uint32_t) + 2 * DRAW_LISTS * 4u] = {};
+	for (uint32_t i = 0; i < 2 * DRAW_LISTS; i++) {
+		lists[DRAW_LISTS_HEADER / sizeof(uint32_t) + i * 4u] = (i % DRAW_SIZE_CLASSES + 1u) * DRAW_TRIANGLE_STEP * 3u;
+		if (mesh_lists_used) {
+			lists[DRAW_LISTS_HEADER / sizeof(uint32_t) + i * 4u + 3u] = i % DRAW_LISTS / DRAW_KIND_LISTS * max_clusters_capacity;
+		}
 	}
-	rd->buffer_clear(hw_draw_count_buffer, 0, 4 * sizeof(uint32_t));
-	if (!rd->has_feature(RD::SUPPORTS_DRAW_INDIRECT_COUNT) && hw_indirect_draws_buffer.is_valid() && max_clusters_capacity > 0) {
-		rd->buffer_clear(hw_indirect_draws_buffer, 0, max_clusters_capacity * 4 * sizeof(uint32_t));
-		if (hw_alpha_indirect_draws_buffer.is_valid()) {
-			rd->buffer_clear(hw_alpha_indirect_draws_buffer, 0, max_clusters_capacity * 4 * sizeof(uint32_t));
+	rd->buffer_update(draw_lists_buffer, 0, sizeof(lists), lists);
+	if (mesh_lists_used) {
+		uint32_t dispatches[8u * 4u];
+		for (uint32_t i = 0; i < 8u * 4u; i++) {
+			dispatches[i] = rows_of_64[i % 4u];
+		}
+		rd->buffer_update(mesh_draw_args_buffer, 0, sizeof(dispatches), dispatches);
+	}
+}
+
+void VisbufPass::_print_last_stats() {
+	Vector<uint8_t> raw = RD::get_singleton()->buffer_get_data(hw_draw_count_buffer, 0, _get_counters_size());
+	VisbufGeometryPool *pool = VisbufGeometryPool::get_singleton_if_exists();
+	if (raw.size() < int(_get_counters_size()) || !pool) {
+		return;
+	}
+	const uint32_t *st = reinterpret_cast<const uint32_t *>(raw.ptr());
+	uint32_t surfaces = 0;
+	uint32_t stuck_surfaces = 0;
+	uint64_t full_tris = 0;
+	uint64_t root_tris = 0;
+	pool->get_dag_stats(surfaces, stuck_surfaces, full_tris, root_tris);
+	print_line(vformat("[GARDEN_VGEO_TREES] build_ms=%.1f surfaces_built=%d from_pack=%d unfit=%d stuck=%d full_tris=%d root_tris=%d surfaces_held=%d surfaces_shared=%d no_room=%d clusters=%d full_detail_clusters=%d used_mb=%.1f gpu_mb=%.1f holes=%d lod_error_px=%.2f %s",
+			pool->get_dag_build_usec() / 1000.0, surfaces, pool->get_saved_tree_count(), pool->get_unfit_tree_count(), stuck_surfaces, full_tris, root_tris, pool->get_surface_count(), pool->get_shared_surface_count(), pool->get_refused_surface_count(), pool->get_meshlet_count(), pool->get_dag_full_detail_clusters(),
+			pool->get_used_bytes() / 1048576.0, pool->get_gpu_bytes() / 1048576.0, pool->get_hole_count(), get_lod_error_px(), pool->describe_open_jobs()));
+	print_line(vformat("[GARDEN_VGEO_STATS] objects=%d objects_out_of_view=%d objects_hidden=%d objects_looked_again=%d tested=%d out_of_view=%d hidden=%d looked_again=%d drawn=%d tris=%d opaque=%d+%d alpha=%d+%d pieces=%d+%d refused=%d without_piece=%d batches=%d placements=%d placements_written=%d listed=%d kept=%d kept_slots=%d mesh_shaders=%d",
+			st[9], st[10], st[11], st[7], st[12], st[13], st[14], st[8], st[15], st[16], st[0], st[1], st[2], st[3], st[5], st[6], st[17], st[18],
+			pending_batches.size(), placement_ranges.get_used(), placements_written, _get_listed_clusters(), draws_kept ? kept_count : 0u, kept_batches.size(), mesh_shaders_ready ? 1 : 0));
+	if (is_compact_geometry_enabled()) {
+		print_line(vformat("[GARDEN_VGEO_CONES] faces_away=%d", st[20]));
+	}
+	if (packs_small_batches()) {
+		uint32_t groups = 0;
+		for (uint32_t i = 0; i < BATCH_ORDERS; i++) {
+			groups += ((batch_orders[i].count << (i * BATCH_ORDER_COPY_BITS)) + 63u) / 64u;
+		}
+		print_line(vformat("[GARDEN_VGEO_PACKED] one_copy=%d up_to_4=%d up_to_16=%d up_to_64=%d groups=%d", batch_orders[0].count, batch_orders[1].count, batch_orders[2].count, batch_orders[3].count, groups));
+	}
+	if (mesh_lists_ready) {
+		print_line(vformat("[GARDEN_VGEO_MESH_LISTS] direct=%d", mesh_lists_used ? 1 : 0));
+	}
+	if (placement_tree) {
+		placement_tree->print_stats();
+	}
+	if (pending_bin_draws.is_empty() || bin_draws_buffer.is_null()) {
+		return;
+	}
+	raw = RD::get_singleton()->buffer_get_data(bin_draws_buffer, 0, pending_bin_draws.size() * sizeof(BinDrawGpu));
+	const BinDrawGpu *draws = reinterpret_cast<const BinDrawGpu *>(raw.ptr());
+	uint32_t used_draws = 0;
+	uint32_t used_bins = 0;
+	for (uint32_t bin = 0; bin < raw.size() / (BIN_SIZE_CLASSES * sizeof(BinDrawGpu)); bin++) {
+		uint32_t used = 0;
+		for (uint32_t i = 0; i < BIN_SIZE_CLASSES; i++) {
+			used += draws[bin * BIN_SIZE_CLASSES + i].instance_count > 0u ? 1u : 0u;
+		}
+		used_draws += used;
+		used_bins += used > 0u ? 1u : 0u;
+	}
+	print_line(vformat("[GARDEN_VGEO_BINS] materials=%d with_clusters=%d draws=%d with_clusters=%d order_rebuilds=%d", pending_bin_draws.size() / BIN_SIZE_CLASSES, used_bins, pending_bin_draws.size(), used_draws, bin_order_rebuilds));
+	bin_order_rebuilds = 0;
+}
+
+void VisbufPass::_use_drawn_count(const Vector<uint8_t> &p_data) {
+	if (!singleton || p_data.size() < int(sizeof(uint32_t))) {
+		return;
+	}
+	const uint32_t wanted = *reinterpret_cast<const uint32_t *>(p_data.ptr());
+	float &scale = singleton->crowd_error_scale;
+	if (wanted > MAX_LIVE_CLUSTERS / 4u * 3u) {
+		scale = MIN(scale * MAX(1.05f, float(wanted) / float(MAX_LIVE_CLUSTERS)), 64.0f);
+		print_verbose(vformat("[GARDEN_VGEO_CROWDED] wanted=%d limit=%d error_scale=%.2f", wanted, MAX_LIVE_CLUSTERS, scale));
+	} else if (wanted < MAX_LIVE_CLUSTERS / 2u) {
+		scale = MAX(scale * 0.95f, 1.0f);
+	}
+}
+
+void VisbufPass::_coarsen_when_crowded() {
+	const bool may_crowd = _get_listed_clusters() > MAX_LIVE_CLUSTERS && get_lod_error_px() > 0.0f;
+	if (!may_crowd) {
+		crowd_error_scale = MAX(crowd_error_scale * 0.99f, 1.0f);
+	} else if ((crowd_check_frame++ % 4u) == 0u) {
+		RD::get_singleton()->buffer_get_data_async(hw_draw_count_buffer, callable_mp_static(&VisbufPass::_use_drawn_count), 4 * sizeof(uint32_t), sizeof(uint32_t));
+	}
+}
+
+static void _store_frustum_planes(const Projection &p_view_proj, float r_planes[6][4]) {
+	auto row = [&](int p_row) { return Vector4(p_view_proj.columns[0][p_row], p_view_proj.columns[1][p_row], p_view_proj.columns[2][p_row], p_view_proj.columns[3][p_row]); };
+	const Vector4 planes[6] = { row(3) + row(0), row(3) - row(0), row(3) + row(1), row(3) - row(1), row(2), row(3) - row(2) };
+	for (int i = 0; i < 6; i++) {
+		const real_t length = Vector3(planes[i].x, planes[i].y, planes[i].z).length();
+		const Vector4 plane = length > 1e-6 ? planes[i] / length : Vector4(0, 0, 0, 1);
+		for (int k = 0; k < 4; k++) {
+			r_planes[i][k] = plane[k];
 		}
 	}
 }
 
-void VisbufPass::classify_clusters(const SceneInputs &p_inputs, const FrameParams &p_frame) {
-	if (!initialized || p_inputs.visible_cluster_count == 0) {
+void VisbufPass::_add_classify_step(RD::ComputeListID p_list, const SceneInputs &p_inputs, const FrameParams &p_frame, ClassifyStep p_step, bool p_second_look, const ClassifyPushConstant &p_push_constant) {
+	RD *rd = RD::get_singleton();
+	const RID pyramid = p_frame.hiz_mipmaps > 0 ? p_frame.hiz_texture : dummy_rg16f_tex;
+	const RID keys[6] = { p_inputs.meshlet_desc_buffer, p_inputs.placements_buffer, p_inputs.batches_buffer, pyramid, p_inputs.visible_clusters_buffer, batch_order_buffer };
+	CachedPassSet &cached_set = cached_classify_set[p_step][p_second_look];
+	if (!cached_set.matches(keys, 6, rd)) {
+		LocalVector<RD::Uniform> uniforms;
+		auto add_buffer = [&](int p_binding, RID p_buffer) { uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, p_binding, p_buffer)); };
+		add_buffer(0, p_inputs.visible_clusters_buffer);
+		add_buffer(1, p_inputs.meshlet_desc_buffer);
+		add_buffer(2, p_inputs.placements_buffer);
+		add_buffer(3, sw_cluster_queue_buffer);
+		add_buffer(4, sw_dispatch_indirect_buffer);
+		add_buffer(5, draw_lists_buffer);
+		add_buffer(6, hw_draw_count_buffer);
+		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 7, nearest_hiz_sampler, pyramid));
+		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 8, classify_hiz_ubo[p_second_look]));
+		add_buffer(9, p_inputs.batches_buffer);
+		add_buffer(11, hidden_clusters_buffer);
+		add_buffer(12, pieces_dispatch_buffer[p_second_look]);
+		add_buffer(13, p_second_look ? sw_dispatch_indirect_buffer : hidden_clusters_dispatch_buffer);
+		add_buffer(14, pieces_buffer);
+		add_buffer(15, hidden_objects_buffer);
+		add_buffer(16, p_second_look ? sw_dispatch_indirect_buffer : hidden_objects_dispatch_buffer);
+		if (mesh_lists_ready) {
+			add_buffer(10, mesh_draw_args_buffer);
+			add_buffer(17, draw_slots_buffer);
+		}
+		if (packs_small_batches()) {
+			add_buffer(18, batch_order_buffer);
+		}
+		RID shader = classify_shader.version_get_shader(classify_version, p_step);
+		cached_set.store(UniformSetCacheRD::get_singleton()->get_cache_vec(shader, 0, uniforms), keys, 6);
+	}
+	rd->compute_list_bind_compute_pipeline(p_list, classify_pipelines[p_step]);
+	rd->compute_list_bind_uniform_set(p_list, cached_set.set, 0);
+	rd->compute_list_set_push_constant(p_list, &p_push_constant, sizeof(p_push_constant));
+	if (p_step == STEP_PIECES) {
+		rd->compute_list_dispatch_indirect(p_list, pieces_dispatch_buffer[p_second_look], 0);
+	} else if (p_step == STEP_CLUSTERS) {
+		rd->compute_list_dispatch_indirect(p_list, hidden_clusters_dispatch_buffer, 0);
+	} else if (p_second_look) {
+		rd->compute_list_dispatch_indirect(p_list, hidden_objects_dispatch_buffer, 0);
+	} else if (p_push_constant.flags & CLASSIFY_LISTED_COPIES) {
+		rd->compute_list_dispatch_indirect(p_list, placement_tree->get_listed_dispatch_buffer(), 0);
+	} else if (packs_small_batches()) {
+		ClassifyPushConstant push_constant = p_push_constant;
+		for (uint32_t i = 0; i < BATCH_ORDERS; i++) {
+			if (batch_orders[i].count == 0u) {
+				continue;
+			}
+			push_constant.first_batch = batch_orders[i].first;
+			push_constant.batch_count = batch_orders[i].count;
+			push_constant.copy_bits = i * BATCH_ORDER_COPY_BITS;
+			rd->compute_list_set_push_constant(p_list, &push_constant, sizeof(push_constant));
+			rd->compute_list_dispatch(p_list, ((push_constant.batch_count << push_constant.copy_bits) + 63u) / 64u, 1u, 1u);
+		}
+	} else {
+		rd->compute_list_dispatch(p_list, 64u, (p_inputs.batch_count + 63u) / 64u, 1u);
+	}
+}
+
+void VisbufPass::_run_classify_step(const SceneInputs &p_inputs, const FrameParams &p_frame, ClassifyStep p_step, bool p_second_look, const ClassifyPushConstant &p_push_constant) {
+	const RD::ComputeListID list = RD::get_singleton()->compute_list_begin();
+	_add_classify_step(list, p_inputs, p_frame, p_step, p_second_look, p_push_constant);
+	RD::get_singleton()->compute_list_end();
+}
+
+void VisbufPass::classify_clusters(const SceneInputs &p_inputs, const FrameParams &p_frame, bool p_second_look) {
+	if (!initialized || (p_inputs.batch_count == 0 && !p_inputs.uses_placement_tree)) {
 		return;
 	}
-	_ensure_cluster_buffers(p_inputs.visible_cluster_count);
-	_reset_indirect_counters();
 	RD *rd = RD::get_singleton();
-	UniformSetCacheRD *usc = UniformSetCacheRD::get_singleton();
-	ERR_FAIL_NULL(usc);
+	const bool near_first = GLOBAL_GET_CACHED(bool, "rendering/occlusion/visbuf_near_first");
+	static bool collects_stats = false;
+	if (!p_second_look) {
+		mesh_lists_used = mesh_lists_ready && mesh_shaders_ready && !near_first;
+		static uint64_t last_stats_usec = 0;
+		if (collects_stats) {
+			_print_last_stats();
+			collects_stats = false;
+		}
+		if (unlikely(is_stats_enabled()) && OS::get_singleton()->get_ticks_usec() - last_stats_usec >= 1000000u) {
+			last_stats_usec = OS::get_singleton()->get_ticks_usec();
+			collects_stats = true;
+		}
+		_coarsen_when_crowded();
+		_reset_indirect_counters();
+	}
+	_reset_sw_queue();
 
 	ClassifyHizUBO hiz_ubo = {};
-	_store_projection(p_frame.prev_view_proj, hiz_ubo.prev_view_proj);
-	const bool hiz_ready = p_frame.hiz_texture.is_valid() && p_frame.hiz_size.width > 0 && p_frame.hiz_size.height > 0 && p_frame.hiz_mipmaps > 0;
-	hiz_ubo.hiz_size_mips[0] = float(MAX(p_frame.hiz_size.width, 1));
-	hiz_ubo.hiz_size_mips[1] = float(MAX(p_frame.hiz_size.height, 1));
-	hiz_ubo.hiz_size_mips[2] = hiz_ready ? float(p_frame.hiz_mipmaps) : 0.0f;
-	hiz_ubo.hiz_size_mips[3] = 0.0f;
-	rd->buffer_update(classify_hiz_ubo, 0, sizeof(hiz_ubo), &hiz_ubo);
-
-	const RID hiz_tex_rid = hiz_ready ? p_frame.hiz_texture : dummy_rg16f_tex;
-	const bool gpu_expand = (p_inputs.live_surface_count > 0 && p_inputs.live_surfaces_buffer.is_valid());
-	const RID surf_buf_rid = gpu_expand ? p_inputs.live_surfaces_buffer : p_inputs.visible_clusters_buffer;
-	const RID c_keys[8] = { p_inputs.visible_clusters_buffer, p_inputs.meshlet_desc_buffer, p_inputs.instance_desc_buffer, sw_cluster_queue_buffer, hw_indirect_draws_buffer, hiz_tex_rid, surf_buf_rid, hw_alpha_indirect_draws_buffer };
-	RID classify_us = cached_classify_set.set;
-	if (!cached_classify_set.matches(c_keys, 8, rd)) {
-		RID shader = classify_shader.version_get_shader(classify_version, 0);
-		RD::Uniform u0(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, p_inputs.visible_clusters_buffer);
-		RD::Uniform u1(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, p_inputs.meshlet_desc_buffer);
-		RD::Uniform u2(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, p_inputs.instance_desc_buffer);
-		RD::Uniform u3(RD::UNIFORM_TYPE_STORAGE_BUFFER, 3, sw_cluster_queue_buffer);
-		RD::Uniform u4(RD::UNIFORM_TYPE_STORAGE_BUFFER, 4, sw_dispatch_indirect_buffer);
-		RD::Uniform u5(RD::UNIFORM_TYPE_STORAGE_BUFFER, 5, hw_indirect_draws_buffer);
-		RD::Uniform u6(RD::UNIFORM_TYPE_STORAGE_BUFFER, 6, hw_draw_count_buffer);
-		RD::Uniform u7(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 7, nearest_hiz_sampler, hiz_tex_rid);
-		RD::Uniform u8(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 8, classify_hiz_ubo);
-		RD::Uniform u9(RD::UNIFORM_TYPE_STORAGE_BUFFER, 9, surf_buf_rid);
-		RD::Uniform u10(RD::UNIFORM_TYPE_STORAGE_BUFFER, 10, hw_alpha_indirect_draws_buffer);
-		classify_us = usc->get_cache(shader, 0, u0, u1, u2, u3, u4, u5, u6, u7, u8, u9, u10);
-		cached_classify_set.store(classify_us, c_keys, 8);
-	}
+	_store_projection(p_frame.hiz_view_proj, hiz_ubo.view_proj);
+	hiz_ubo.size_mips[0] = float(MAX(p_frame.hiz_size.width, 1));
+	hiz_ubo.size_mips[1] = float(MAX(p_frame.hiz_size.height, 1));
+	hiz_ubo.size_mips[2] = float(p_frame.hiz_mipmaps);
+	hiz_ubo.size_mips[3] = float(p_frame.hiz_first_mip);
+	_store_frustum_planes(p_frame.view_proj, hiz_ubo.frustum);
+	rd->buffer_update(classify_hiz_ubo[p_second_look], 0, sizeof(hiz_ubo), &hiz_ubo);
 
 	ClassifyPushConstant pc = {};
 	_store_projection(p_frame.view_proj, pc.view_proj);
@@ -689,23 +1000,118 @@ void VisbufPass::classify_clusters(const SceneInputs &p_inputs, const FrameParam
 	pc.camera_pos[0] = float(p_frame.camera_position.x);
 	pc.camera_pos[1] = float(p_frame.camera_position.y);
 	pc.camera_pos[2] = float(p_frame.camera_position.z);
-	pc.camera_pos[3] = get_lod_error_px();
-	const uint32_t expand_groups = MIN(p_inputs.live_surface_count, 65535u);
-	pc.visible_cluster_count = gpu_expand ? expand_groups : p_inputs.visible_cluster_count;
-	pc.max_sw_clusters = max_clusters_capacity;
-	pc.max_hw_draws = MIN(max_clusters_capacity, p_inputs.visible_cluster_count);
-	pc.flags = (is_visbuf_sw_raster_enabled() ? 1u : 0u) | (gpu_expand ? 2u : 0u) | (_use_hw_rop() ? 4u : 0u);
+	pc.camera_pos[3] = get_lod_error_px() * crowd_error_scale;
+	pc.first_batch = p_inputs.first_batch;
+	pc.batch_count = p_inputs.batch_count;
+	pc.max_pieces = MAX_PIECES;
+	pc.max_clusters = max_clusters_capacity;
+	pc.smallest_object_px = p_frame.projection.is_orthogonal() ? 0.0f : MAX(GLOBAL_GET_CACHED(float, "rendering/occlusion/visbuf_smallest_object_px"), 0.0f);
+	pc.flags = (_use_hw_rop() ? 4u : 1u) | (collects_stats ? 8u : 0u) | (p_second_look ? 16u : 0u) | (near_first ? 32u : 0u) | (mesh_lists_used ? 128u : 0u);
+	if (is_compact_geometry_enabled() && !p_frame.projection.is_orthogonal() && p_frame.cam_transform.basis.determinant() > 0.0) {
+		pc.flags |= 64u;
+	}
+	if (GLOBAL_GET_CACHED(bool, "rendering/occlusion/visbuf_exact_bounds")) {
+		pc.flags |= 256u;
+	}
+	if (GLOBAL_GET_CACHED(bool, "rendering/occlusion/visbuf_finer_hidden_test")) {
+		pc.flags |= 512u;
+	}
+	if (GLOBAL_GET_CACHED(bool, "rendering/occlusion/visbuf_hide_surfaces_with_depth_offset") && !p_frame.projection.is_orthogonal()) {
+		pc.flags |= 2048u;
+		pc.strongest_pull = 1.0f - float(material_table.get_largest_depth_offset()) * 0.0001f;
+	}
 
-	RD::ComputeListID cl = rd->compute_list_begin();
-	rd->compute_list_bind_compute_pipeline(cl, classify_pipeline);
-	rd->compute_list_bind_uniform_set(cl, classify_us, 0);
-	rd->compute_list_set_push_constant(cl, &pc, sizeof(pc));
-	rd->compute_list_dispatch(cl, gpu_expand ? expand_groups : ((p_inputs.visible_cluster_count + 63u) / 64u), 1u, 1u);
-	rd->compute_list_end();
+	if (p_inputs.uses_placement_tree) {
+		_cull_placement_tree(p_inputs, p_frame, p_second_look, pc);
+	}
+	if (p_second_look) {
+		const RD::ComputeListID list = rd->compute_list_begin();
+		_add_classify_step(list, p_inputs, p_frame, STEP_OBJECTS, true, pc);
+		_add_classify_step(list, p_inputs, p_frame, STEP_CLUSTERS, true, pc);
+		rd->compute_list_end();
+	} else if (p_inputs.batch_count > 0) {
+		_run_classify_step(p_inputs, p_frame, STEP_OBJECTS, false, pc);
+	}
+	_run_classify_step(p_inputs, p_frame, STEP_PIECES, p_second_look, pc);
+}
+
+void VisbufPass::_sort_draw_lists(const SceneInputs &p_inputs, bool p_second_look) {
+	RD *rd = RD::get_singleton();
+	const DrawListsPushConstant push_constant = { p_second_look ? 1u : 0u, max_clusters_capacity, 0u, 0u };
+	for (int step = 0; step < 2; step++) {
+		CachedPassSet &cached_set = cached_draw_lists_sets[step];
+		if (!cached_set.matches(&p_inputs.visible_clusters_buffer, 1, rd)) {
+			const RID shader = draw_lists_shader.version_get_shader(draw_lists_version, step);
+			const RD::Uniform u0(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, draw_lists_buffer);
+			const RD::Uniform u1(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, step == 0 ? hw_draw_count_buffer : p_inputs.visible_clusters_buffer);
+			const RD::Uniform u2(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, step == 0 ? draw_lists_dispatch_buffer : draw_slots_buffer);
+			cached_set.store(UniformSetCacheRD::get_singleton()->get_cache(shader, 0, u0, u1, u2), &p_inputs.visible_clusters_buffer, 1);
+		}
+		const RD::ComputeListID list = rd->compute_list_begin();
+		rd->compute_list_bind_compute_pipeline(list, draw_lists_pipelines[step]);
+		rd->compute_list_bind_uniform_set(list, cached_set.set, 0);
+		rd->compute_list_set_push_constant(list, &push_constant, sizeof(push_constant));
+		if (step == 0) {
+			rd->compute_list_dispatch(list, 1u, 1u, 1u);
+		} else {
+			rd->compute_list_dispatch_indirect(list, draw_lists_dispatch_buffer, 0);
+		}
+		rd->compute_list_end();
+	}
+}
+
+void VisbufPass::_sort_into_bins(const SceneInputs &p_inputs) {
+	RD *rd = RD::get_singleton();
+	if (sorted_clusters_buffer.is_null()) {
+		sorted_clusters_buffer = rd->storage_buffer_create(MAX_LIVE_CLUSTERS * sizeof(SortedClusterGpu));
+		bin_draws_buffer = rd->storage_buffer_create(MAX_BINS * BIN_SIZE_CLASSES * sizeof(BinDrawGpu), {}, RD::STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT);
+		bin_dispatch_buffer = rd->storage_buffer_create(4u * sizeof(uint32_t), {}, RD::STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT);
+		for (int step = 0; step < BIN_STEP_MAX; step++) {
+			bin_pipelines[step] = rd->compute_pipeline_create(bin_shader.version_get_shader(bin_version, step));
+		}
+	}
+	rd->buffer_update(bin_draws_buffer, 0, pending_bin_draws.size() * sizeof(BinDrawGpu), pending_bin_draws.ptr());
+
+	BinPushConstant push_constant = {};
+	push_constant.max_clusters = max_clusters_capacity;
+	push_constant.draw_count = pending_bin_draws.size();
+	const RID keys[4] = { p_inputs.visible_clusters_buffer, p_inputs.meshlet_desc_buffer, p_inputs.batches_buffer, p_inputs.material_table_buffer };
+	for (int step = 0; step < BIN_STEP_MAX; step++) {
+		CachedPassSet &cached_set = cached_bin_sets[step];
+		if (!cached_set.matches(keys, 4, rd)) {
+			LocalVector<RD::Uniform> uniforms;
+			auto add_buffer = [&](int p_binding, RID p_buffer) { uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, p_binding, p_buffer)); };
+			add_buffer(0, hw_draw_count_buffer);
+			if (step == BIN_PREPARE || step == BIN_OFFSETS) {
+				add_buffer(1, bin_dispatch_buffer);
+			}
+			add_buffer(2, bin_draws_buffer);
+			if (step == BIN_COUNT || step == BIN_SORT) {
+				add_buffer(3, p_inputs.visible_clusters_buffer);
+				add_buffer(4, p_inputs.meshlet_desc_buffer);
+				add_buffer(5, p_inputs.batches_buffer);
+			}
+			if (step == BIN_SORT) {
+				add_buffer(6, sorted_clusters_buffer);
+				add_buffer(7, p_inputs.material_table_buffer);
+			}
+			cached_set.store(UniformSetCacheRD::get_singleton()->get_cache_vec(bin_shader.version_get_shader(bin_version, step), 0, uniforms), keys, 4);
+		}
+		const RD::ComputeListID list = rd->compute_list_begin();
+		rd->compute_list_bind_compute_pipeline(list, bin_pipelines[step]);
+		rd->compute_list_bind_uniform_set(list, cached_set.set, 0);
+		rd->compute_list_set_push_constant(list, &push_constant, sizeof(push_constant));
+		if (step == BIN_COUNT || step == BIN_SORT) {
+			rd->compute_list_dispatch_indirect(list, bin_dispatch_buffer, 0);
+		} else {
+			rd->compute_list_dispatch(list, step == BIN_OFFSETS ? (push_constant.draw_count + 63u) / 64u : 1u, 1u, 1u);
+		}
+		rd->compute_list_end();
+	}
 }
 
 void VisbufPass::rasterize_sw(Ref<RenderSceneBuffersRD> p_render_buffers, const SceneInputs &p_inputs, const FrameParams &p_frame) {
-	if (!initialized || !is_visbuf_sw_raster_enabled() || p_inputs.visible_cluster_count == 0) {
+	if (!initialized || _use_hw_rop() || p_inputs.visible_cluster_count == 0) {
 		return;
 	}
 	RD *rd = RD::get_singleton();
@@ -715,34 +1121,33 @@ void VisbufPass::rasterize_sw(Ref<RenderSceneBuffersRD> p_render_buffers, const 
 	const int active = use_int64_atomics ? ATOMIC_VARIANT_R64 : ATOMIC_VARIANT_R32_PAIR;
 	const RID vis_tex_a = p_render_buffers->get_texture(RB_SCOPE_VISBUF, use_int64_atomics ? RB_VISBUF_64 : RB_VISBUF_DEPTH32);
 	const RID vis_tex_b = use_int64_atomics ? RID() : p_render_buffers->get_texture(RB_SCOPE_VISBUF, RB_VISBUF_PAYLOAD32);
-	const RID sw_keys[8] = { sw_cluster_queue_buffer, p_inputs.visible_clusters_buffer, p_inputs.meshlet_desc_buffer, p_inputs.instance_desc_buffer, p_inputs.resident_vertex_buffer, p_inputs.packed_triangles_buffer, vis_tex_a, vis_tex_b };
+	const RID sw_keys[9] = { sw_cluster_queue_buffer, p_inputs.visible_clusters_buffer, p_inputs.meshlet_desc_buffer, p_inputs.placements_buffer, p_inputs.resident_vertex_buffer, p_inputs.packed_triangles_buffer, vis_tex_a, vis_tex_b, view_ubo };
 	RID uniform_set = cached_sw_set.set;
-	if (!cached_sw_set.matches(sw_keys, 8, rd)) {
+	if (!cached_sw_set.matches(sw_keys, 9, rd)) {
 		RID shader = sw_raster_shader.version_get_shader(sw_raster_version, active);
 		RD::Uniform u0(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, sw_cluster_queue_buffer);
 		RD::Uniform u1(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, p_inputs.visible_clusters_buffer);
 		RD::Uniform u2(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, p_inputs.meshlet_desc_buffer);
-		RD::Uniform u3(RD::UNIFORM_TYPE_STORAGE_BUFFER, 3, p_inputs.instance_desc_buffer);
+		RD::Uniform u3(RD::UNIFORM_TYPE_STORAGE_BUFFER, 3, p_inputs.placements_buffer);
 		RD::Uniform u4(RD::UNIFORM_TYPE_STORAGE_BUFFER, 4, p_inputs.resident_vertex_buffer);
 		RD::Uniform u5(RD::UNIFORM_TYPE_STORAGE_BUFFER, 5, p_inputs.packed_triangles_buffer);
+		RD::Uniform u8(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 8, view_ubo);
 		if (use_int64_atomics) {
 			RD::Uniform u6(RD::UNIFORM_TYPE_IMAGE, 6, vis_tex_a);
-			uniform_set = usc->get_cache(shader, 0, u0, u1, u2, u3, u4, u5, u6);
+			uniform_set = usc->get_cache(shader, 0, u0, u1, u2, u3, u4, u5, u6, u8);
 		} else {
 			RD::Uniform u6(RD::UNIFORM_TYPE_IMAGE, 6, vis_tex_a);
 			RD::Uniform u7(RD::UNIFORM_TYPE_IMAGE, 7, vis_tex_b);
-			uniform_set = usc->get_cache(shader, 0, u0, u1, u2, u3, u4, u5, u6, u7);
+			uniform_set = usc->get_cache(shader, 0, u0, u1, u2, u3, u4, u5, u6, u7, u8);
 		}
-		cached_sw_set.store(uniform_set, sw_keys, 8);
+		cached_sw_set.store(uniform_set, sw_keys, 9);
 	}
 
 	SwRasterPushConstant pc = {};
-	_store_projection(p_frame.view_proj, pc.view_proj);
 	pc.viewport_params[0] = float(p_frame.viewport_size.width);
 	pc.viewport_params[1] = float(p_frame.viewport_size.height);
 	pc.viewport_params[2] = 1.0f / float(MAX(p_frame.viewport_size.width, 1));
 	pc.viewport_params[3] = 1.0f / float(MAX(p_frame.viewport_size.height, 1));
-	pc.sw_cluster_count = max_clusters_capacity;
 
 	RD::ComputeListID cl = rd->compute_list_begin();
 	rd->compute_list_bind_compute_pipeline(cl, sw_raster_pipelines[active]);

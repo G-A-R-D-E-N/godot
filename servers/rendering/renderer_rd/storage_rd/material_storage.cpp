@@ -35,6 +35,7 @@
 #include "core/config/project_settings.h"
 #include "core/io/resource_loader.h"
 #include "core/math/projection.h"
+#include "core/os/os.h"
 #include "core/templates/local_vector.h"
 #include "servers/rendering/renderer_rd/forward_clustered/scene_shader_forward_clustered.h"
 #include "servers/rendering/renderer_rd/forward_mobile/scene_shader_forward_mobile.h"
@@ -516,51 +517,6 @@ _FORCE_INLINE_ static void _fill_std140_ubo_value(ShaderLanguage::DataType type,
 	}
 }
 
-_FORCE_INLINE_ static void _fill_std140_ubo_empty(ShaderLanguage::DataType type, int p_array_size, uint8_t *data) {
-	if (p_array_size <= 0) {
-		p_array_size = 1;
-	}
-
-	switch (type) {
-		case ShaderLanguage::TYPE_BOOL:
-		case ShaderLanguage::TYPE_INT:
-		case ShaderLanguage::TYPE_UINT:
-		case ShaderLanguage::TYPE_FLOAT: {
-			memset(data, 0, 4 * p_array_size);
-		} break;
-		case ShaderLanguage::TYPE_BVEC2:
-		case ShaderLanguage::TYPE_IVEC2:
-		case ShaderLanguage::TYPE_UVEC2:
-		case ShaderLanguage::TYPE_VEC2: {
-			memset(data, 0, 8 * p_array_size);
-		} break;
-		case ShaderLanguage::TYPE_BVEC3:
-		case ShaderLanguage::TYPE_IVEC3:
-		case ShaderLanguage::TYPE_UVEC3:
-		case ShaderLanguage::TYPE_VEC3: {
-			memset(data, 0, 12 * p_array_size);
-		} break;
-		case ShaderLanguage::TYPE_BVEC4:
-		case ShaderLanguage::TYPE_IVEC4:
-		case ShaderLanguage::TYPE_UVEC4:
-		case ShaderLanguage::TYPE_VEC4: {
-			memset(data, 0, 16 * p_array_size);
-		} break;
-		case ShaderLanguage::TYPE_MAT2: {
-			memset(data, 0, 32 * p_array_size);
-		} break;
-		case ShaderLanguage::TYPE_MAT3: {
-			memset(data, 0, 48 * p_array_size);
-		} break;
-		case ShaderLanguage::TYPE_MAT4: {
-			memset(data, 0, 64 * p_array_size);
-		} break;
-
-		default: {
-		}
-	}
-}
-
 ///////////////////////////////////////////////////////////////////////////
 // MaterialStorage::ShaderData
 
@@ -758,6 +714,10 @@ void MaterialStorage::MaterialData::update_uniform_buffer(const HashMap<StringNa
 	bool uses_global_buffer = false;
 
 	for (const KeyValue<StringName, ShaderLanguage::ShaderNode::Uniform> &E : p_uniforms) {
+		if (changed_params != nullptr && !changed_params->has(E.key)) {
+			continue;
+		}
+
 		if (E.value.is_texture()) {
 			continue; // texture, does not go here
 		}
@@ -792,18 +752,8 @@ void MaterialStorage::MaterialData::update_uniform_buffer(const HashMap<StringNa
 
 		//regular uniform
 		uint32_t offset = p_uniform_offsets[E.value.order];
+		const uint32_t size = ShaderLanguage::get_uniform_size(E.value.type, E.value.array_size);
 #ifdef DEBUG_ENABLED
-		uint32_t size = 0U;
-		// The following code enforces a 16-byte alignment of uniform arrays.
-		if (E.value.array_size > 0) {
-			size = ShaderLanguage::get_datatype_size(E.value.type) * E.value.array_size;
-			int m = (16 * E.value.array_size);
-			if ((size % m) != 0U) {
-				size += m - (size % m);
-			}
-		} else {
-			size = ShaderLanguage::get_datatype_size(E.value.type);
-		}
 		ERR_CONTINUE(offset + size > p_buffer_size);
 #endif
 		uint8_t *data = &p_buffer[offset];
@@ -837,12 +787,12 @@ void MaterialStorage::MaterialData::update_uniform_buffer(const HashMap<StringNa
 				_fill_std140_variant_ubo_value(E.value.type, E.value.array_size, Projection(), data, false);
 			} else {
 				//else just zero it out
-				_fill_std140_ubo_empty(E.value.type, E.value.array_size, data);
+				memset(data, 0, size);
 			}
 		}
 	}
 
-	if (uses_global_buffer != (global_buffer_E != nullptr)) {
+	if (changed_params == nullptr && uses_global_buffer != (global_buffer_E != nullptr)) {
 		if (uses_global_buffer) {
 			global_buffer_E = material_storage->global_shader_uniforms.materials_using_buffer.push_back(self);
 		} else {
@@ -851,6 +801,21 @@ void MaterialStorage::MaterialData::update_uniform_buffer(const HashMap<StringNa
 		}
 	}
 }
+
+#ifdef MODULE_TEXTURE_STREAMING_ENABLED
+void MaterialStorage::MaterialData::_set_feedback_textures(const Vector<RID> &p_textures, const Vector<RID> &p_cut_out_textures) {
+	MaterialStorage *material_storage = MaterialStorage::get_singleton();
+	const RID last_feedback = material_feedback_rid;
+	RID renumbered;
+	material_feedback_rid = TextureStreaming::get_singleton()->material_set_textures(last_feedback, p_textures, p_cut_out_textures, self, renumbered);
+	if (material_feedback_rid != last_feedback) {
+		material_storage->visbuf_note_feedback_change(self);
+	}
+	if (renumbered.is_valid()) {
+		material_storage->visbuf_note_feedback_change(renumbered);
+	}
+}
+#endif
 
 MaterialStorage::MaterialData::~MaterialData() {
 	MaterialStorage *material_storage = MaterialStorage::get_singleton();
@@ -874,10 +839,8 @@ MaterialStorage::MaterialData::~MaterialData() {
 	}
 
 #ifdef MODULE_TEXTURE_STREAMING_ENABLED
-	if (material_feedback_rid.is_valid()) {
-		Vector<RID> empty_textures;
-		TextureStreaming::get_singleton()->material_set_textures(material_feedback_rid, empty_textures);
-		material_feedback_rid = RID();
+	if (material_feedback_rid.is_valid() && TextureStreaming::get_singleton() != nullptr) {
+		_set_feedback_textures(Vector<RID>());
 	}
 #endif
 
@@ -900,6 +863,7 @@ void MaterialStorage::MaterialData::update_textures(const HashMap<StringName, Va
 	bool uses_global_textures = false;
 	global_textures_pass++;
 	Vector<RID> material_feedback_textures;
+	Vector<RID> cut_out_feedback_textures;
 
 	for (int i = 0, k = 0; i < p_texture_uniforms.size(); i++) {
 		const StringName &uniform_name = p_texture_uniforms[i].name;
@@ -1011,6 +975,9 @@ void MaterialStorage::MaterialData::update_textures(const HashMap<StringName, Va
 					rd_texture = (srgb && tex->rd_texture_srgb.is_valid()) ? tex->rd_texture_srgb : tex->rd_texture;
 					if (tex->streaming_state.is_valid()) {
 						material_feedback_textures.push_back(tex->streaming_state);
+						if (cuts_out && p_texture_uniforms[i].use_color) {
+							cut_out_feedback_textures.push_back(tex->streaming_state);
+						}
 					}
 #ifdef TOOLS_ENABLED
 					if (tex->detect_3d_callback && p_3d_material) {
@@ -1050,8 +1017,15 @@ void MaterialStorage::MaterialData::update_textures(const HashMap<StringName, Va
 	}
 
 #ifdef MODULE_TEXTURE_STREAMING_ENABLED
+	if (!measures_texture_size && !material_feedback_textures.is_empty() && TextureStreaming::get_singleton()->keeps_unmeasured_full()) {
+		for (const RID &state : material_feedback_textures) {
+			TextureStreaming::get_singleton()->texture_keep_full(state);
+		}
+		material_feedback_textures.clear();
+		cut_out_feedback_textures.clear();
+	}
 	if (material_feedback_rid.is_valid() || !material_feedback_textures.is_empty()) {
-		material_feedback_rid = TextureStreaming::get_singleton()->material_set_textures(material_feedback_rid, material_feedback_textures);
+		_set_feedback_textures(material_feedback_textures, cut_out_feedback_textures);
 	}
 #endif
 
@@ -1200,6 +1174,7 @@ bool MaterialStorage::MaterialData::update_parameters_uniform_set(const HashMap<
 		ubo_data[p_use_linear_color].resize(p_ubo_size);
 		if (ubo_data[p_use_linear_color].size()) {
 			memset(ubo_data[p_use_linear_color].ptrw(), 0, ubo_data[p_use_linear_color].size());
+			changed_params = nullptr;
 			update_uniform_buffer(p_uniforms, p_uniform_offsets, p_parameters, ubo_data[p_use_linear_color].ptrw(), ubo_data[p_use_linear_color].size(), p_use_linear_color);
 			uniform_buffer[p_use_linear_color] = RD::get_singleton()->uniform_buffer_create(ubo_data[p_use_linear_color].size(), ubo_data[p_use_linear_color]);
 			p_uniform_dirty = false;
@@ -1970,6 +1945,14 @@ Variant MaterialStorage::global_shader_parameter_get_internal(const StringName &
 	return variable ? variable->value : Variant();
 }
 
+Variant MaterialStorage::global_shader_parameter_get_shown(const StringName &p_name) const {
+	const GlobalShaderUniforms::Variable *variable = global_shader_uniforms.variables.getptr(p_name);
+	if (!variable) {
+		return Variant();
+	}
+	return variable->override.get_type() != Variant::NIL ? variable->override : variable->value;
+}
+
 RSE::GlobalShaderParameterType MaterialStorage::global_shader_parameter_get_type_internal(const StringName &p_name) const {
 	if (!global_shader_uniforms.variables.has(p_name)) {
 		return RSE::GLOBAL_VAR_TYPE_MAX;
@@ -2243,6 +2226,11 @@ void MaterialStorage::shader_initialize(RID p_rid, bool p_embedded) {
 	}
 }
 
+bool MaterialStorage::shader_has_unfinished_pipelines(RID p_shader) const {
+	const Shader *shader = shader_owner.get_or_null(p_shader);
+	return shader && shader->data && shader->data->has_unfinished_pipelines();
+}
+
 void MaterialStorage::shader_free(RID p_rid) {
 	Shader *shader = shader_owner.get_or_null(p_rid);
 	ERR_FAIL_NULL(shader);
@@ -2347,6 +2335,7 @@ void MaterialStorage::shader_set_code(RID p_shader, const String &p_code) {
 
 	for (Material *E : shader->owners) {
 		Material *material = E;
+		_note_visbuf_change(material);
 		material->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_MATERIAL);
 		_material_queue_update(material, true, true);
 	}
@@ -2431,6 +2420,16 @@ Variant MaterialStorage::material_get_declared_param(RID p_material, const Strin
 	return material->shader->data->get_default_parameter(p_param);
 }
 
+bool MaterialStorage::material_declares_param(RID p_material, const StringName &p_param) const {
+	const Material *material = material_owner.get_or_null(p_material);
+	return material && material->shader && material->shader->data && material->shader->data->uniforms.has(p_param);
+}
+
+String MaterialStorage::material_get_shader_code(RID p_material) const {
+	Material *material = material_owner.get_or_null(p_material);
+	return material && material->shader ? material->shader->code : String();
+}
+
 int32_t MaterialStorage::material_get_instance_float_index(RID p_material, const StringName &p_param) const {
 	Material *material = material_owner.get_or_null(p_material);
 	if (!material || !material->shader || !material->shader->data) {
@@ -2511,8 +2510,16 @@ void MaterialStorage::_material_uniform_set_erased(void *p_material) {
 	}
 }
 
-void MaterialStorage::_material_queue_update(Material *material, bool p_uniform, bool p_texture) {
+void MaterialStorage::_material_queue_update(Material *material, bool p_uniform, bool p_texture, const StringName &p_only_param) {
+	static constexpr uint32_t MOST_CHANGED_PARAMS = 16;
 	MutexLock lock(material_update_list_mutex);
+	if (p_uniform && !material->all_params_changed) {
+		if (p_only_param == StringName() || material->changed_params.size() == MOST_CHANGED_PARAMS) {
+			material->all_params_changed = true;
+		} else {
+			material->changed_params.push_back(p_only_param);
+		}
+	}
 	material->uniform_dirty = material->uniform_dirty || p_uniform;
 	material->texture_dirty = material->texture_dirty || p_texture;
 
@@ -2538,8 +2545,12 @@ void MaterialStorage::_update_queued_materials() {
 		bool uniforms_changed = false;
 
 		if (material->data) {
+			material->data->changed_params = material->all_params_changed ? nullptr : &material->changed_params;
 			uniforms_changed = material->data->update_parameters(material->params, material->uniform_dirty, material->texture_dirty);
+			material->data->changed_params = nullptr;
 		}
+		material->all_params_changed = false;
+		material->changed_params.reset();
 		material->texture_dirty = false;
 		material->uniform_dirty = false;
 
@@ -2587,7 +2598,6 @@ void MaterialStorage::material_set_shader(RID p_material, RID p_shader) {
 	ERR_FAIL_NULL(material);
 	garden_ray_scene_material_changed(p_material);
 	material->visbuf_version++;
-	visbuf_material_epoch.fetch_add(1, std::memory_order_relaxed);
 
 	if (material->data) {
 		memdelete(material->data);
@@ -2644,6 +2654,52 @@ MaterialStorage::ShaderData *MaterialStorage::material_get_shader_data(RID p_mat
 	return nullptr;
 }
 
+void MaterialStorage::_note_visbuf_change(Material *p_material, bool p_new_version) {
+	p_material->visbuf_version += p_new_version ? 1u : 0u;
+	if (p_material->data) {
+		p_material->data->visbuf_mat_epoch = 0;
+		p_material->data->visbuf_shadow_epoch = 0;
+	}
+	if (visbuf_notes_changes.load(std::memory_order_relaxed)) {
+		visbuf_changes_lock.lock();
+		visbuf_changed_materials.insert(p_material->self);
+		visbuf_changes_lock.unlock();
+	}
+}
+
+void MaterialStorage::visbuf_look_up_again(RID p_material) {
+	Material *material = material_owner.get_or_null(p_material);
+	if (material) {
+		_note_visbuf_change(material, false);
+	}
+}
+
+void MaterialStorage::visbuf_note_feedback_change(RID p_material) {
+	if (visbuf_takes_feedback && visbuf_feedback_changes.size() < MAX_VISBUF_FEEDBACK_CHANGES) {
+		visbuf_feedback_changes.push_back(p_material);
+	}
+}
+
+void MaterialStorage::visbuf_take_feedback_changes(LocalVector<RID> &r_materials) {
+	visbuf_takes_feedback = true;
+	r_materials.clear();
+	SWAP(r_materials, visbuf_feedback_changes);
+}
+
+void MaterialStorage::visbuf_note_changes(bool p_enabled) {
+	visbuf_changes_lock.lock();
+	visbuf_changed_materials.clear();
+	visbuf_notes_changes.store(p_enabled, std::memory_order_relaxed);
+	visbuf_changes_lock.unlock();
+}
+
+void MaterialStorage::visbuf_take_changed_materials(HashSet<RID> &r_materials) {
+	r_materials.clear();
+	visbuf_changes_lock.lock();
+	SWAP(r_materials, visbuf_changed_materials);
+	visbuf_changes_lock.unlock();
+}
+
 void MaterialStorage::material_set_param(RID p_material, const StringName &p_param, const Variant &p_value) {
 	Material *material = material_owner.get_or_null(p_material);
 	ERR_FAIL_NULL(material);
@@ -2666,16 +2722,51 @@ void MaterialStorage::material_set_param(RID p_material, const StringName &p_par
 			material->params.insert(p_param, p_value);
 		}
 	}
-	material->visbuf_version++;
-	visbuf_material_epoch.fetch_add(1, std::memory_order_relaxed);
+	_note_visbuf_change(material);
 	garden_ray_scene_material_changed(p_material);
 
 	if (material->shader && material->shader->data) { //shader is valid
 		bool is_texture = material->shader->data->is_parameter_texture(p_param);
-		_material_queue_update(material, !is_texture, is_texture);
+		_material_queue_update(material, !is_texture, is_texture, p_param);
 	} else {
 		_material_queue_update(material, true, true);
 	}
+}
+
+void MaterialStorage::material_set_params(RID p_material, const RenderingServerTypes::MaterialParams &p_params) {
+	Material *material = material_owner.get_or_null(p_material);
+	ERR_FAIL_NULL(material);
+
+	const ShaderData *shader_data = material->shader ? material->shader->data : nullptr;
+	bool changed = false;
+	bool textures_changed = false;
+	for (const Pair<StringName, Variant> &param : p_params) {
+		const Variant::Type type = param.second.get_type();
+		if (type == Variant::NIL) {
+			if (material->params.erase(param.first)) {
+				changed = true;
+				textures_changed = textures_changed || shader_data == nullptr || shader_data->is_parameter_texture(param.first);
+			}
+			continue;
+		}
+		ERR_CONTINUE(type == Variant::OBJECT);
+		Variant *existing = material->params.getptr(param.first);
+		if (existing == nullptr) {
+			material->params.insert(param.first, param.second);
+		} else if (type <= Variant::RID && existing->get_type() == type && existing->hash_compare(param.second)) {
+			continue;
+		} else {
+			*existing = param.second;
+		}
+		changed = true;
+		textures_changed = textures_changed || shader_data == nullptr || shader_data->is_parameter_texture(param.first);
+	}
+	if (!changed) {
+		return;
+	}
+	_note_visbuf_change(material);
+	garden_ray_scene_material_changed(p_material);
+	_material_queue_update(material, true, textures_changed);
 }
 
 Variant MaterialStorage::material_get_param(RID p_material, const StringName &p_param) const {
@@ -2737,6 +2828,12 @@ bool MaterialStorage::material_casts_shadows(RID p_material) {
 		}
 	}
 	return true; //by default everything casts shadows
+}
+
+bool MaterialStorage::material_ignores_depth(RID p_material) {
+	const Material *material = material_owner.get_or_null(p_material);
+	ERR_FAIL_NULL_V(material, false);
+	return (material->shader && material->shader->data && material->shader->data->ignores_depth()) || (material->next_pass.is_valid() && material_ignores_depth(material->next_pass));
 }
 
 RSE::CullMode RendererRD::MaterialStorage::material_get_cull_mode(RID p_material) const {

@@ -527,6 +527,11 @@ bool ray_scene_box(vec3 p_origin, vec3 p_inv_direction, vec3 p_min, vec3 p_max, 
 	return r_t_near <= t_far;
 }
 
+bool ray_scene_finite(vec3 p_value) {
+	uvec3 exponent = floatBitsToUint(p_value) & 0x7f800000u;
+	return all(notEqual(exponent, uvec3(0x7f800000u)));
+}
+
 #ifndef RAY_SCENE_HW
 void ray_scene_trace_blas(uint p_root, uint p_material_offset, uint p_instance, vec3 p_origin, vec3 p_direction, bool p_any, bool p_shadow, uint p_skip, uint p_seed, bool p_band, float p_tie_scale, float p_near_backface, inout RaySceneHit r_hit) {
 	vec3 inv_direction = ray_scene_safe_inverse(p_direction);
@@ -862,11 +867,6 @@ float ray_scene_omni_attenuation(float p_distance, float p_inv_range, float p_de
 bool ray_scene_unshadowed(vec3 p_position, vec3 p_normal, float p_bias, vec3 p_to_light, float p_distance, uint p_caster_mask, uint p_seed) {
 	RaySceneHit shadow;
 	return !ray_scene_trace_masked_near(p_position + p_normal * p_bias, p_to_light, max(p_distance - p_bias, 0.0), true, true, 0u, p_caster_mask, p_seed, 0.25 * p_bias, shadow);
-}
-
-bool ray_scene_finite(vec3 p_value) {
-	uvec3 exponent = floatBitsToUint(p_value) & 0x7f800000u;
-	return all(notEqual(exponent, uvec3(0x7f800000u)));
 }
 
 uint ray_scene_light_list(vec3 p_position, out uint r_start, out bool r_listed) {

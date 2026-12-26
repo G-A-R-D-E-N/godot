@@ -27,6 +27,41 @@ layout(set = 1, binding = 0) uniform sampler2D source_bokeh;
 
 #include "bokeh_dof_inc.glsl"
 
+#ifndef MODE_GEN_BLUR_SIZE
+
+layout(set = 2, binding = 0) uniform sampler2D source_auto_exposure;
+
+float highlight_scale() {
+	return params.highlight_exposure > 0.0 ? params.highlight_exposure / max(texelFetch(source_auto_exposure, ivec2(0), 0).r, 1e-6) : 0.0;
+}
+
+vec3 compress_highlights(vec3 color) {
+	float scale = highlight_scale();
+	if (scale <= 0.0) {
+		return color;
+	}
+	color = min(color, vec3(65504.0));
+	return color / (1.0 + scale * max(color.r, max(color.g, color.b)));
+}
+
+vec3 expand_highlights(vec3 color) {
+	return color / max(1.0 - highlight_scale() * max(color.r, max(color.g, color.b)), 1e-3);
+}
+
+#endif
+
+#if defined(MODE_BOKEH_BOX) || defined(MODE_BOKEH_HEXAGONAL) || defined(MODE_BOKEH_CIRCULAR)
+
+vec4 sample_source(vec2 uv) {
+	vec4 color = texture(color_texture, uv);
+	if (!params.second_pass) {
+		color.rgb = compress_highlights(color.rgb);
+	}
+	return color;
+}
+
+#endif
+
 #ifdef MODE_GEN_BLUR_SIZE
 
 float get_depth_at_pos(vec2 uv) {
@@ -71,7 +106,10 @@ float get_blur_size(float depth) {
 
 vec4 weighted_filter_dir(vec2 dir, vec2 uv, vec2 pixel_size) {
 	dir *= pixel_size;
-	vec4 color = texture(color_texture, uv);
+	vec4 color = sample_source(uv);
+	if (params.keep_sharp && color.a == 0.0) {
+		return color;
+	}
 
 	vec4 accum = color;
 	float total = 1.0;
@@ -90,7 +128,7 @@ vec4 weighted_filter_dir(vec2 dir, vec2 uv, vec2 pixel_size) {
 		vec2 suv = uv + dir * radius;
 		radius = abs(radius);
 
-		vec4 sample_color = texture(color_texture, suv);
+		vec4 sample_color = sample_source(suv);
 		float limit;
 
 		if (sample_color.a < color.a) {
@@ -146,6 +184,9 @@ void main() {
 	vec2 dir = (params.second_pass ? vec2(0.0, 1.0) : vec2(1.0, 0.0));
 
 	vec4 color = weighted_filter_dir(dir, uv, pixel_size);
+	if (params.second_pass && !params.half_size) {
+		color.rgb = expand_highlights(color.rgb);
+	}
 
 	imageStore(bokeh_image, pos, color);
 
@@ -172,6 +213,9 @@ void main() {
 		color.rgb = min(color.rgb, color2.rgb);
 		color.a = (color.a + color2.a) * 0.5;
 	}
+	if (params.second_pass && !params.half_size) {
+		color.rgb = expand_highlights(color.rgb);
+	}
 
 	imageStore(bokeh_image, pos, color);
 
@@ -185,7 +229,7 @@ void main() {
 
 	uv += pixel_size * 0.5; //half pixel to read centers
 
-	vec4 color = texture(color_texture, uv);
+	vec4 color = sample_source(uv);
 	float initial_blur = color.a;
 	float max_initial_blur = abs(initial_blur) * 2.0;
 	float accum = 1.0;
@@ -198,7 +242,7 @@ void main() {
 
 	for (; radius < params.blur_size; spiral_dir = rot_ga * spiral_dir) {
 		vec2 suv = uv + spiral_dir * pixel_size * radius;
-		vec4 sample_color = texture(color_texture, suv);
+		vec4 sample_color = sample_source(suv);
 		float sample_size = abs(sample_color.a);
 		if (sample_color.a > initial_blur) {
 			sample_size = clamp(sample_size, 0.0, max_initial_blur);
@@ -219,7 +263,11 @@ void main() {
 
 	uv += pixel_size * 0.5;
 	vec4 color = imageLoad(color_image, pos);
+	if (params.keep_sharp && color.a == 0.0) {
+		return;
+	}
 	vec4 bokeh = texture(source_bokeh, uv);
+	bokeh.rgb = expand_highlights(bokeh.rgb);
 
 	float mix_amount;
 	if (bokeh.a < color.a) {

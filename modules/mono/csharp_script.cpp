@@ -30,6 +30,7 @@
 
 #include "csharp_script.h"
 
+#include "glue/runtime_interop.h"
 #include "godotsharp_defs.h"
 #include "godotsharp_dirs.h"
 #include "mono_gd/gd_mono_cache.h"
@@ -232,6 +233,7 @@ void CSharpLanguage::finalize() {
 	if (gdmono && gdmono->is_runtime_initialized() && GDMonoCache::godot_api_cache_updated) {
 		GDMonoCache::managed_callbacks.DisposablesTracker_OnGodotShuttingDown();
 	}
+	godotsharp::close_for_foreign_threads();
 
 	finalizing = true;
 
@@ -274,7 +276,9 @@ void CSharpLanguage::finalize() {
 	}
 #endif // DEBUG_ENABLED
 
-	memdelete(managed_callable_middleman);
+	ManagedCallableMiddleman *middleman = managed_callable_middleman;
+	managed_callable_middleman = nullptr;
+	memdelete(middleman);
 
 	finalizing = false;
 	finalized = true;
@@ -2978,6 +2982,11 @@ Variant CSharpScript::callp(const StringName &p_method, const Variant **p_args, 
 Error CSharpScript::reload(bool p_keep_state) {
 	if (!reload_invalidated) {
 		return OK;
+	}
+	if (!GDMonoCache::godot_api_cache_updated) {
+		valid = false;
+		ERR_PRINT_ONCE("C# scripts can't be loaded because .NET was not started. An exported project needs the feature 'dotnet', for example _custom_features=\"dotnet\" in override.cfg.");
+		return ERR_UNAVAILABLE;
 	}
 
 	// In the case of C#, reload doesn't really do any script reloading.
