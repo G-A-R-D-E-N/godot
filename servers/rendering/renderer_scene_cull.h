@@ -735,6 +735,7 @@ public:
 		}
 	};
 
+	static constexpr uint32_t PROBE_SETTLE_FRAMES = 6;
 	struct InstanceReflectionProbeData : public InstanceBaseData {
 		Instance *owner = nullptr;
 
@@ -749,6 +750,12 @@ public:
 		uint64_t holes_since_msec = 0;
 		uint64_t look_again_msec = 0;
 		uint32_t settle_frames = 0;
+
+		void settle_before_drawing() {
+			if (!update_list.in_list() || render_step > 0) {
+				settle_frames = PROBE_SETTLE_FRAMES;
+			}
+		}
 
 		InstanceReflectionProbeData() :
 				update_list(this), holes_item(this) {
@@ -770,7 +777,6 @@ public:
 	SelfList<InstanceReflectionProbeData>::List reflection_probe_render_list;
 	SelfList<InstanceReflectionProbeData>::List reflection_probes_with_holes;
 	SafeNumeric<uint32_t> reflection_probes_in_work;
-	static constexpr uint32_t PROBE_SETTLE_FRAMES = 6;
 
 	struct InstanceParticlesCollisionData : public InstanceBaseData {
 		RID instance;

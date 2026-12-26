@@ -2052,6 +2052,7 @@ void RendererSceneCull::_update_instance(Instance *p_instance) const {
 		if (p_instance->scenario && p_instance->array_index >= 0) {
 			InstanceData &idata = p_instance->scenario->instance_data[p_instance->array_index];
 			idata.flags |= InstanceData::FLAG_REFLECTION_PROBE_DIRTY;
+			reflection_probe->settle_before_drawing();
 		}
 	} else if (p_instance->base_type == RSE::INSTANCE_DECAL) {
 		InstanceDecalData *decal = static_cast<InstanceDecalData *>(p_instance->base_data);
@@ -3644,6 +3645,9 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 							cull_data.cull->lock.lock();
 							if (!reflection_probe->update_list.in_list()) {
 								reflection_probe->render_step = 0;
+								if (!(idata.flags & InstanceData::FLAG_REFLECTION_PROBE_DIRTY)) {
+									reflection_probe->settle_before_drawing();
+								}
 								reflection_probe_render_list.add_last(&reflection_probe->update_list);
 								idata.flags &= ~InstanceData::FLAG_REFLECTION_PROBE_DIRTY;
 							}
@@ -4698,7 +4702,7 @@ void RendererSceneCull::_look_again_at_reflection_probes() {
 			continue;
 		}
 		reflection_probes_with_holes.remove(E);
-		E->self()->settle_frames = PROBE_SETTLE_FRAMES;
+		E->self()->settle_before_drawing();
 		const Instance *owner = E->self()->owner;
 		if (owner->scenario != nullptr && owner->array_index >= 0) {
 			owner->scenario->instance_data[owner->array_index].flags |= InstanceData::FLAG_REFLECTION_PROBE_DIRTY;
@@ -5375,7 +5379,7 @@ void RendererSceneCull::_update_captures_around(const Instance *p_instance) cons
 			Instance *volume = (Instance *)p_data;
 			if (volume->base_type == RSE::INSTANCE_REFLECTION_PROBE) {
 				volume->scenario->instance_data[volume->array_index].flags |= InstanceData::FLAG_REFLECTION_PROBE_DIRTY;
-				static_cast<InstanceReflectionProbeData *>(volume->base_data)->settle_frames = PROBE_SETTLE_FRAMES;
+				static_cast<InstanceReflectionProbeData *>(volume->base_data)->settle_before_drawing();
 			} else if (volume->base_type == RSE::INSTANCE_PARTICLES_COLLISION && RSG::particles_storage->particles_collision_is_heightfield(volume->base)) {
 				cull->heightfield_particle_colliders_update_list.insert(volume);
 			}

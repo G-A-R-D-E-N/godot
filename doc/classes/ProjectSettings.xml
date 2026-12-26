@@ -4005,7 +4005,7 @@
 			[b]Note:[/b] This property is only read when the project starts. Only used by the Forward+ renderer on Vulkan.
 		</member>
 		<member name="rendering/limits/forward_renderer/leave_out_unready_in_reflection_probes" type="bool" setter="" getter="" default="false">
-			If [code]true[/code], [member rendering/limits/forward_renderer/leave_out_unready_surfaces] also holds for reflection probes. A probe that had to leave surfaces out is drawn again, first after half a second and then less often the longer it takes, until nothing is missing. If [code]false[/code], the whole project stops when a probe is drawn whose pipelines are not ready.
+			If [code]true[/code], [member rendering/limits/forward_renderer/leave_out_unready_surfaces] also holds for reflection probes. A probe that had to leave surfaces out is drawn again, first after two seconds and then less often the longer it takes, until nothing is missing. If [code]false[/code], the whole project stops when a probe is drawn whose pipelines are not ready.
 		</member>
 		<member name="rendering/limits/forward_renderer/leave_out_unready_sky" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], the pipelines of a sky are compiled on other threads and the picture is drawn without the sky until they are ready, instead of stopping for them. This happens only until the first sky was drawn and while [method RenderingServer.set_new_instances_budget] is set to more than [code]0[/code], that is while a loading screen covers the view. Until the sky can be drawn, [method RenderingServer.count_instances_waiting_for_pipelines] returns at least [code]1[/code].
