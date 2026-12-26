@@ -545,12 +545,13 @@ void SSEffects::allocate_last_frame_buffer(Ref<RenderSceneBuffersRD> p_render_bu
 	uint32_t mipmaps = 1;
 	uint32_t view_count = p_render_buffers->get_view_count();
 
-	if (!p_use_ssil && p_use_ssr && ssr_half_size) {
+	const bool half_last_frame = (!p_use_ssil || ssil_half_size) && (!p_use_ssr || ssr_half_size);
+	if (half_last_frame) {
 		last_frame_size /= 2;
 	}
 
 	if (p_use_ssil) {
-		mipmaps = 6;
+		mipmaps = half_last_frame ? 5 : 6;
 	}
 
 	bool should_create = true;
