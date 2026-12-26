@@ -39,6 +39,7 @@ namespace RendererRD {
 class VisbufShadowView {
 public:
 	static constexpr uint32_t MAX_ROUNDS = 32u;
+	static constexpr uint32_t MAX_PARTS = 64u;
 	static constexpr uint32_t MAX_CLUSTERS = 1048576u;
 	static constexpr uint32_t INLINE_CLUSTERS = 6u;
 	static constexpr uint32_t PIECE_CLUSTERS = 64u;
@@ -111,9 +112,17 @@ private:
 		uint32_t get_clusters() const { return clusters[SURFACES_OPAQUE] + clusters[SURFACES_CUT_OUT]; }
 	};
 
-	struct Round {
+	struct Part {
 		Room room;
+		uint32_t first_batch = 0;
 		uint32_t first_cluster = 0;
+		uint32_t first_piece = 0;
+		uint32_t list = 0;
+	};
+
+	struct Round {
+		uint32_t first_part = 0;
+		uint32_t part_count = 0;
 	};
 
 	VgeoShadowClassifyShaderRD classify_shader;
@@ -138,15 +147,26 @@ private:
 
 	LocalVector<VisbufPass::SurfaceBatchGpu> batches;
 	LocalVector<RoundGpu> rounds_gpu;
+	LocalVector<Part> parts;
 	LocalVector<Round> rounds;
+	LocalVector<Part> open_parts;
 	Room taken;
 	Room open;
+	Room taken_before_round;
+	uint32_t list = 0;
+	uint32_t list_before_round = 0;
+	uint32_t chosen_list = UINT32_MAX;
+	bool reads_stats = false;
 	uint32_t refused_surfaces = 0;
 	uint64_t last_stats_usec = 0;
 
 	static VisbufShadowView *singleton;
 
 	bool _make_room(const Room &p_room);
+	void _close_part();
+	bool _begin_next_list();
+	void _choose_list(uint32_t p_list);
+	void _draw_part(uint32_t p_part, RID p_framebuffer, const Rect2i &p_rect, const Rect2i &p_viewport);
 	static bool _grow_buffers(RID **p_buffers, const uint32_t *p_strides, int p_count, uint32_t p_elements);
 	static void _print_stats(const Vector<uint8_t> &p_data);
 

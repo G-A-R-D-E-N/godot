@@ -4262,6 +4262,9 @@
 		<member name="rendering/occlusion/visbuf_shadow_least_objects" type="int" setter="" getter="" default="16">
 			A part of a directional shadow map whose surfaces fill fewer groups than this value is drawn the normal way, because clusters cost a fixed amount per part. One surface of an object, or of up to 64 copies of a [MultiMesh], fills one group. Only used if [member rendering/occlusion/visbuf_shadows] is [code]true[/code].
 		</member>
+		<member name="rendering/occlusion/visbuf_shadow_more_lists" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], shadow maps with more clusters than fit into the shared list are drawn from several lists, one after the other in the same memory. If [code]false[/code], every surface that no longer fits is drawn the normal way with its own draw call, which can make a frame many times longer when a large shadow map is drawn again. Only used if [member rendering/occlusion/visbuf_shadows] is [code]true[/code].
+		</member>
 		<member name="rendering/occlusion/visbuf_shadows" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], directional shadows of surfaces in the cluster renderer are also drawn from clusters.
 		</member>
