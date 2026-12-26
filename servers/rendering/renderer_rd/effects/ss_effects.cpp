@@ -1371,26 +1371,21 @@ void SSEffects::screen_space_indirect_lighting(Ref<RenderSceneBuffersRD> p_rende
 
 	RD::get_singleton()->compute_list_end();
 
-	int zero[1] = { 0 };
-	RD::get_singleton()->buffer_update(ssil.importance_map_load_counter, 0, sizeof(uint32_t), &zero);
+	if (ssil_quality == RSE::ENV_SSIL_QUALITY_ULTRA) {
+		int zero[1] = { 0 };
+		RD::get_singleton()->buffer_update(ssil.importance_map_load_counter, 0, sizeof(uint32_t), &zero);
+	}
 }
 
 void SSEffects::ssil_store_previous_depth(Ref<RenderSceneBuffersRD> p_render_buffers) {
 	if (!p_render_buffers->has_texture(RB_SCOPE_SSDS, RB_LINEAR_DEPTH)) {
 		return;
 	}
-	const RD::TextureFormat format = p_render_buffers->get_texture_format(RB_SCOPE_SSDS, RB_LINEAR_DEPTH);
 	if (!p_render_buffers->has_texture(RB_SCOPE_SSDS, RB_LINEAR_DEPTH_PREVIOUS)) {
-		p_render_buffers->create_texture(RB_SCOPE_SSDS, RB_LINEAR_DEPTH_PREVIOUS, format.format, RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_CAN_COPY_TO_BIT, RD::TEXTURE_SAMPLES_1, Size2i(format.width, format.height), format.array_layers, format.mipmaps);
+		const RD::TextureFormat format = p_render_buffers->get_texture_format(RB_SCOPE_SSDS, RB_LINEAR_DEPTH);
+		p_render_buffers->create_texture(RB_SCOPE_SSDS, RB_LINEAR_DEPTH_PREVIOUS, format.format, format.usage_bits, format.samples, Size2i(format.width, format.height), format.array_layers, format.mipmaps);
 	}
-	RID source = p_render_buffers->get_texture(RB_SCOPE_SSDS, RB_LINEAR_DEPTH);
-	RID destination = p_render_buffers->get_texture(RB_SCOPE_SSDS, RB_LINEAR_DEPTH_PREVIOUS);
-	for (uint32_t m = 0; m < format.mipmaps; m++) {
-		Vector3 size(MAX(1u, format.width >> m), MAX(1u, format.height >> m), 1);
-		for (uint32_t layer = 0; layer < format.array_layers; layer++) {
-			RD::get_singleton()->texture_copy(source, destination, Vector3(), Vector3(), size, m, m, layer, layer);
-		}
-	}
+	p_render_buffers->swap_textures(RB_SCOPE_SSDS, RB_LINEAR_DEPTH, RB_SCOPE_SSDS, RB_LINEAR_DEPTH_PREVIOUS);
 }
 
 /* SSAO */
