@@ -138,7 +138,6 @@ public:
 		String user_path;
 		uint32_t user_rc = 0; // Having user RC implies regular RC incremented in one, until the user RC reaches zero.
 		ThreadLoadTask *task_if_unregistered = nullptr;
-		bool native_task_finished = false;
 
 		void clear();
 
@@ -279,7 +278,11 @@ private:
 	friend SafeBinaryMutex<BINARY_MUTEX_TAG> &_get_res_loader_mutex();
 
 	static HashMap<String, ThreadLoadTask> thread_load_tasks;
-	static HashMap<WorkerThreadPool::TaskID, Ref<LoadToken>> native_load_tasks;
+	struct NativeLoadTask {
+		Ref<LoadToken> load_token;
+		bool finished = false;
+	};
+	static HashMap<WorkerThreadPool::TaskID, NativeLoadTask> native_load_tasks;
 	struct ThreadWait {
 		String path;
 		bool passive = false;
