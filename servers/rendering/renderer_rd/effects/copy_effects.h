@@ -400,7 +400,7 @@ public:
 	void gaussian_glow_upsample_raster(RID p_source_rd_texture, RID p_dest_texture, RID p_blend_texture, float p_luminance_multiplier, const Size2i &p_source_size, const Size2i &p_dest_size, float p_level, float p_base_strength, bool p_use_debanding);
 
 	void make_mipmap(RID p_source_rd_texture, RID p_dest_texture, const Size2i &p_size);
-	void copy_with_mipmaps(RID p_source_rd_texture, const LocalVector<RID> &p_dest_levels, const Size2i &p_size);
+	void copy_with_mipmaps(RID p_source_rd_texture, const LocalVector<RID> &p_dest_levels, const Size2i &p_size, bool p_copies_source = true);
 	void make_mipmap_raster(RID p_source_rd_texture, RID p_dest_texture, const Size2i &p_size);
 
 	void set_color(RID p_dest_texture, const Color &p_color, const Rect2i &p_region, bool p_8bit_dst = false);

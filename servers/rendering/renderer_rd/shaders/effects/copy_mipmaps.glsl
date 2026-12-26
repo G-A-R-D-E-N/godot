@@ -28,6 +28,10 @@ vec4 average(vec4 p_sum) {
 	return mix(color, vec4(100.0, 100.0, 100.0, 1.0), isnan(color));
 }
 
+vec4 as_stored(vec4 p_color) {
+	return vec4(unpackHalf2x16(packHalf2x16(p_color.xy)), unpackHalf2x16(packHalf2x16(p_color.zw)));
+}
+
 void store(int p_level, ivec2 p_pos, vec4 p_color) {
 	if (p_level == 1) {
 		imageStore(dest_level1, p_pos, p_color);
@@ -58,7 +62,7 @@ void main() {
 			color += texelFetch(source_color, ivec2(a.x, b.y), 0);
 			color += texelFetch(source_color, ivec2(b.x, a.y), 0);
 			color += texelFetch(source_color, b, 0);
-			color = average(color);
+			color = as_stored(average(color));
 		}
 		imageStore(dest_level0, pos, color);
 	}
@@ -75,6 +79,9 @@ void main() {
 			ivec2 a = min(local << 1, last);
 			ivec2 b = min((local << 1) + ivec2(1), last);
 			color = average(texels[a.y][a.x] + texels[b.y][a.x] + texels[a.y][b.x] + texels[b.y][b.x]);
+			if (params.copies_source == 0u) {
+				color = as_stored(color);
+			}
 			store(level, pos, color);
 		}
 		memoryBarrierShared();

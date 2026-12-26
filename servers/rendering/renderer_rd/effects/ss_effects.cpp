@@ -660,12 +660,15 @@ void SSEffects::build_lighting_source_mipmaps(Ref<RenderSceneBuffersRD> p_render
 			continue;
 		}
 		uint32_t mipmaps = p_render_buffers->get_texture_format(context, RB_SOURCE).mipmaps;
+		if (mipmaps < 2) {
+			continue;
+		}
 		for (uint32_t v = 0; v < p_render_buffers->get_view_count(); v++) {
+			LocalVector<RID> levels;
 			for (uint32_t m = 1; m < mipmaps; m++) {
-				RID source = p_render_buffers->get_texture_slice(context, RB_SOURCE, v, m - 1);
-				RID dest = p_render_buffers->get_texture_slice(context, RB_SOURCE, v, m);
-				p_copy_effects.make_mipmap(source, dest, RD::get_singleton()->texture_size(dest));
+				levels.push_back(p_render_buffers->get_texture_slice(context, RB_SOURCE, v, m));
 			}
+			p_copy_effects.copy_with_mipmaps(p_render_buffers->get_texture_slice(context, RB_SOURCE, v, 0), levels, RD::get_singleton()->texture_size(levels[0]), false);
 		}
 	}
 }
