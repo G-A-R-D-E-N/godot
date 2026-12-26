@@ -2426,7 +2426,6 @@ bool OS_Windows::keep_frame_cores_free(int p_cores, bool p_all_threads) {
 		kept |= cores[i + 1];
 	}
 	const DWORD_PTR used = p_cores < 0 ? kept : process_mask;
-	int sets_left = 0;
 	if (p_all_threads) {
 		ULONG sets_length = 0;
 		GetSystemCpuSetInformation(nullptr, 0, &sets_length, GetCurrentProcess(), 0);
@@ -2444,8 +2443,8 @@ bool OS_Windows::keep_frame_cores_free(int p_cores, bool p_all_threads) {
 				}
 				at += set->Size;
 			}
-			if (!left.is_empty() && SetProcessDefaultCpuSets(GetCurrentProcess(), left.ptr(), left.size())) {
-				sets_left = left.size();
+			if (!left.is_empty()) {
+				SetProcessDefaultCpuSets(GetCurrentProcess(), left.ptr(), left.size());
 			}
 		}
 	}
@@ -2453,7 +2452,6 @@ bool OS_Windows::keep_frame_cores_free(int p_cores, bool p_all_threads) {
 	frame_cores_kept = kept;
 	frame_cores_used = used;
 	set_thread_off_frame_cores(false);
-	print_verbose(vformat("[GARDEN_FRAME_CORES] cores=%d kept=0x%x of 0x%x, other threads on %d", (int64_t)cores.size(), (int64_t)kept, (int64_t)process_mask, sets_left));
 	return true;
 }
 

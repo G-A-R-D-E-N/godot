@@ -146,10 +146,4 @@ void VisbufSeenDepth::record(const RenderDataRD *p_render_data, const Ref<Render
 	rd->compute_list_dispatch_threads(list, cells.x, cells.y, 1);
 	rd->compute_list_end();
 	rd->buffer_get_data_async(singleton->buffer, callable_mp_static(&VisbufSeenDepth::_use));
-
-	static const bool prints = OS::get_singleton()->has_environment("OPENCW_RCPU_SPLIT");
-	if (prints && view.usec - singleton->last_print_usec > 1000000u) {
-		singleton->last_print_usec = view.usec;
-		print_line(vformat("[GARDEN_SEEN_DEPTH] pictures=%d asked=%d hidden=%d", int64_t(view.picture), RendererSceneSeenDepth::shared.get_asked(), RendererSceneSeenDepth::shared.get_hidden()));
-	}
 }

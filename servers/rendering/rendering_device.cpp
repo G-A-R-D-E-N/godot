@@ -356,9 +356,6 @@ void RenderingDevice::_blas_remove_tlas_dependencies(AccelerationStructure *p_bl
 }
 
 void RenderingDevice::_tlas_remove_blas_dependencies(AccelerationStructure *p_tlas, RID p_tlas_id) {
-	p_tlas->bottom_level_buffers.clear();
-	cluster_rays_top_levels.erase(p_tlas_id);
-
 	for (RID id : p_tlas->acceleration_structure_dependencies) {
 		AccelerationStructure *blas = acceleration_structure_owner.get_or_null(id);
 		ERR_FAIL_NULL(blas);
@@ -685,11 +682,6 @@ Error RenderingDevice::tlas_build(RID p_tlas, Span<AccelerationStructureInstance
 	for (uint32_t i = 0; i < p_instances.size(); i++) {
 		const AccelerationStructureInstance &rd_instance = p_instances[i];
 		if (!rd_instance.blas.is_valid()) {
-			if (rd_instance.bottom_level_address != 0) {
-				const Buffer *bottom_level_buffer = storage_buffer_owner.get_or_null(rd_instance.bottom_level_buffer);
-				ERR_FAIL_COND_V_MSG(bottom_level_buffer == nullptr || !bottom_level_buffer->usage.has_flag(RDD::BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT), ERR_INVALID_PARAMETER, "Instance " + itos(i) + " has a bottom level address without the buffer that holds it.");
-				ERR_FAIL_COND_V_MSG(!tlas->ray_query_only && !rd_instance.hit_sbt_range, ERR_INVALID_PARAMETER, "Instance " + itos(i) + " has an invalid hit shader binding table range.");
-			}
 			continue;
 		}
 		ERR_FAIL_COND_V_MSG(!tlas->ray_query_only && !rd_instance.hit_sbt_range, ERR_INVALID_PARAMETER, "Instance " + itos(i) + " has an invalid hit shader binding table range.");
@@ -775,14 +767,6 @@ Error RenderingDevice::tlas_build(RID p_tlas, Span<AccelerationStructureInstance
 				if (blas->draw_tracker != nullptr) {
 					draw_trackers.push_back(blas->draw_tracker);
 				}
-			}
-		} else if (rd_instance.bottom_level_address != 0) {
-			rdd_instance.bottom_level_address = rd_instance.bottom_level_address;
-
-			if (!tlas->bottom_level_buffers.has(rd_instance.bottom_level_buffer)) {
-				tlas->bottom_level_buffers.insert(rd_instance.bottom_level_buffer);
-				cluster_rays_top_levels.insert(p_tlas);
-				draw_trackers.push_back(storage_buffer_owner.get_or_null(rd_instance.bottom_level_buffer)->draw_tracker);
 			}
 		}
 
@@ -1117,26 +1101,15 @@ bool RenderingDevice::_is_cleared_on_gpu(Span<uint8_t> p_data) const {
 	return true;
 }
 
-bool RenderingDevice::_buffer_create_and_fill(Buffer *p_buffer, Span<uint8_t> p_data, const char *p_kind) {
-	static const bool log_large = !OS::get_singleton()->get_environment("GARDEN_LARGE_BUFFERS").is_empty();
-	const bool log = unlikely(log_large) && p_buffer->size >= 1024 * 1024;
-	const uint64_t start = log ? OS::get_singleton()->get_ticks_usec() : 0;
-
+bool RenderingDevice::_buffer_create_and_fill(Buffer *p_buffer, Span<uint8_t> p_data) {
 	const bool clear = p_buffer->usage.has_flag(RDD::BUFFER_USAGE_TRANSFER_TO_BIT) && _is_cleared_on_gpu(p_data);
-	const uint64_t checked = log ? OS::get_singleton()->get_ticks_usec() : 0;
 	p_buffer->alloc_type = _get_buffer_alloc_type(!p_data.is_empty() && !clear, Thread::get_caller_id());
 	p_buffer->driver_id = driver->buffer_create(p_buffer->size, p_buffer->usage, p_buffer->alloc_type, frames_drawn);
 	if (!p_buffer->driver_id) {
 		return false;
 	}
-	const uint64_t created = log ? OS::get_singleton()->get_ticks_usec() : 0;
 	if (p_data.size()) {
 		_buffer_initialize(p_buffer, p_data, 32, clear);
-	}
-	if (log) {
-		const uint64_t filled = OS::get_singleton()->get_ticks_usec();
-		const Thread::ID thread = Thread::get_caller_id();
-		print_line(vformat("[GARDEN_LARGE_BUFFER] %s kb=%d cleared=%d mappable=%d check_us=%d create_us=%d fill_us=%d thread=%s", p_kind, int64_t(p_buffer->size / 1024), int64_t(clear ? 1 : 0), int64_t(p_buffer->alloc_type == RDD::MEMORY_ALLOCATION_TYPE_GPU_MAPPABLE ? 1 : 0), int64_t(checked - start), int64_t(created - checked), int64_t(filled - created), thread == render_thread_id ? "render" : (thread == Thread::get_main_id() ? "main" : "other")));
 	}
 	return true;
 }
@@ -1953,7 +1926,7 @@ RID RenderingDevice::storage_buffer_create(uint32_t p_size_bytes, Span<uint8_t> 
 		buffer.usage.set_flag(RDD::BUFFER_USAGE_MICROMAP_BUILD_INPUT_READ_ONLY_BIT);
 	}
 
-	ERR_FAIL_COND_V(!_buffer_create_and_fill(&buffer, p_data, "storage"), RID());
+	ERR_FAIL_COND_V(!_buffer_create_and_fill(&buffer, p_data), RID());
 
 	// Storage buffers are assumed to be mutable.
 	buffer.draw_tracker = RDG::resource_tracker_create();
@@ -4396,7 +4369,7 @@ RID RenderingDevice::vertex_buffer_create(uint32_t p_size_bytes, Span<uint8_t> p
 		buffer.usage.set_flag(RDD::BUFFER_USAGE_MICROMAP_BUILD_INPUT_READ_ONLY_BIT);
 	}
 
-	ERR_FAIL_COND_V(!_buffer_create_and_fill(&buffer, p_data, "vertex"), RID());
+	ERR_FAIL_COND_V(!_buffer_create_and_fill(&buffer, p_data), RID());
 
 	// Vertex buffers are assumed to be immutable unless they don't have initial data or they've been marked for storage explicitly.
 	if (p_data.is_empty() || p_creation_bits.has_flag(BUFFER_CREATION_AS_STORAGE_BIT) || p_creation_bits.has_flag(BUFFER_CREATION_DYNAMIC_PERSISTENT_BIT)) {
@@ -4611,7 +4584,7 @@ RID RenderingDevice::index_buffer_create(uint32_t p_index_count, IndexBufferForm
 		index_buffer.usage.set_flag(RDD::BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT);
 	}
 
-	ERR_FAIL_COND_V(!_buffer_create_and_fill(&index_buffer, p_data, "index"), RID());
+	ERR_FAIL_COND_V(!_buffer_create_and_fill(&index_buffer, p_data), RID());
 
 	// Index buffers are assumed to be immutable unless they don't have initial data.
 	if (p_data.is_empty()) {
@@ -4931,7 +4904,6 @@ bool RenderingDevice::_uniform_set_make_again(RID p_uniform_set, const UniformSe
 	_THREAD_SAFE_METHOD_
 
 	const VectorView<Uniform> uniforms(p_set->bound_uniforms.ptr(), p_set->bound_uniforms.size());
-	replaced_texture_log.sets_made++;
 	const bool made = _uniform_set_make(uniforms, p_set->shader_id, p_set->shader_set, p_set->is_linear_pool, p_uniform_set) == p_uniform_set;
 	if (unlikely(!made)) {
 		uniform_sets_to_make.push_back(p_uniform_set);
@@ -4958,7 +4930,6 @@ void RenderingDevice::_uniform_set_wait_for_bind(RID p_uniform_set, UniformSet *
 	p_set->shared_textures_to_update.clear();
 	p_set->pending_clear_textures.clear();
 	p_set->waits_for_bind = true;
-	replaced_texture_log.sets_waiting++;
 	if (p_set->last_bound_frame + RECENTLY_BOUND_FRAMES >= frames_drawn) {
 		uniform_sets_to_make.push_back(p_uniform_set);
 	}
@@ -4967,7 +4938,6 @@ void RenderingDevice::_uniform_set_wait_for_bind(RID p_uniform_set, UniformSet *
 void RenderingDevice::uniform_sets_make_recently_bound() {
 	_THREAD_SAFE_METHOD_
 
-	const uint64_t begin_usec = OS::get_singleton()->get_ticks_usec();
 	for (uint32_t i = 0, count = uniform_sets_to_make.size(); i < count; i++) {
 		const RID uniform_set = uniform_sets_to_make[i];
 		const UniformSet *us = uniform_set_owner.get_or_null(uniform_set);
@@ -4976,15 +4946,6 @@ void RenderingDevice::uniform_sets_make_recently_bound() {
 		}
 	}
 	uniform_sets_to_make.clear();
-
-	static const bool log_replaced = OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS").to_float() > 0.0;
-	ReplacedTextureLog &log = replaced_texture_log;
-	log.usec += OS::get_singleton()->get_ticks_usec() - begin_usec;
-	if (unlikely(log_replaced) && log.textures > 0 && begin_usec - log.printed_usec >= 1000000u) {
-		print_line(vformat("[GARDEN_TEXTURE_SWAPS] textures=%d users=%d sets_waiting=%d sets_made=%d ms=%.2f", log.textures, log.users, log.sets_waiting, log.sets_made, double(log.usec) / 1000.0));
-		log = ReplacedTextureLog();
-		log.printed_usec = begin_usec;
-	}
 }
 
 RID RenderingDevice::_uniform_set_make(const VectorView<RD::Uniform> &p_uniforms, RID p_shader, uint32_t p_shader_set, bool p_linear_pool, RID p_made_again) {
@@ -6185,17 +6146,6 @@ Error RenderingDevice::screen_prepare_for_drawing(DisplayServerEnums::WindowID p
 		}
 	}
 
-	const bool test_keep = unlikely(test_present_every > 1) && p_screen == DisplayServerEnums::MAIN_WINDOW_ID;
-	if (test_keep && test_kept_framebuffer && test_kept_swap_chain == it->value && !context->surface_get_needs_resize(context->surface_get_from_window(p_screen))) {
-		screen_framebuffers[p_screen] = test_kept_framebuffer;
-		test_kept_frames++;
-		if (test_kept_frames >= test_present_every) {
-			frames[frame].swap_chains_to_present.push_back(it->value);
-			test_kept_framebuffer = RDD::FramebufferID();
-		}
-		return OK;
-	}
-
 	bool resize_required = false;
 	RDD::FramebufferID framebuffer = driver->swap_chain_acquire_framebuffer(main_queue, it->value, resize_required);
 	if (resize_required) {
@@ -6220,12 +6170,6 @@ Error RenderingDevice::screen_prepare_for_drawing(DisplayServerEnums::WindowID p
 
 	// Store the framebuffer that will be used next to draw to this screen.
 	screen_framebuffers[p_screen] = framebuffer;
-	if (test_keep) {
-		test_kept_frames = 1;
-		test_kept_swap_chain = it->value;
-		test_kept_framebuffer = framebuffer;
-		return OK;
-	}
 	frames[frame].swap_chains_to_present.push_back(it->value);
 
 	return OK;
@@ -6249,7 +6193,7 @@ bool RenderingDevice::screen_takes_frame(DisplayServerEnums::WindowID p_screen) 
 	_THREAD_SAFE_METHOD_
 
 	const WindowPace::Mode mode = WindowPace::Mode(GLOBAL_GET_CACHED(int, "rendering/rendering_device/vsync/hand_over_frames"));
-	if (likely(mode == WindowPace::MODE_ALL && !_frame_end_timing_enabled()) || p_screen != DisplayServerEnums::MAIN_WINDOW_ID) {
+	if (likely(mode == WindowPace::MODE_ALL) || p_screen != DisplayServerEnums::MAIN_WINDOW_ID) {
 		return true;
 	}
 	if (window_pace_frame == frames_drawn) {
@@ -6269,39 +6213,7 @@ bool RenderingDevice::screen_takes_frame(DisplayServerEnums::WindowID p_screen) 
 	window_pace_frame = frames_drawn;
 	window_pace_took = window_pace.takes_frame(now, takes_all ? WindowPace::MODE_ALL : mode);
 	frames[frame].window_asked_usec = now;
-	frames[frame].window_input_usec = frame_end_times.input_usec;
-	frames[frame].window_took = window_pace_took;
 	return window_pace_took;
-}
-
-void RenderingDevice::_window_frame_ready(uint32_t p_frame, double p_ready_usec) {
-	WindowShown &w = window_shown;
-	const double input = frames[p_frame].window_input_usec;
-	frames[p_frame].window_input_usec = 0;
-	if (input <= 0.0 || !window_pace.has_refresh()) {
-		return;
-	}
-	const double period = window_pace.get_refresh_period();
-	if (Math::abs(p_ready_usec - w.refresh) > 1000000.0) {
-		w.refresh = window_pace.get_next_refresh(p_ready_usec);
-		w.newest = 0.0;
-	}
-	while (p_ready_usec > w.refresh) {
-		if (w.newest > 0.0) {
-			const double age = w.refresh - w.newest;
-			w.age_sum += age;
-			w.age_worst = MAX(w.age_worst, age);
-			w.refreshes++;
-			w.repeated += w.newest == w.last;
-			w.last = w.newest;
-		}
-		w.refresh = window_pace.get_next_refresh(w.refresh + period * 0.5);
-	}
-	w.drawn++;
-	if (frames[p_frame].window_took) {
-		w.handed_over++;
-		w.newest = input;
-	}
 }
 
 int RenderingDevice::screen_get_width(DisplayServerEnums::WindowID p_screen) const {
@@ -6379,10 +6291,6 @@ Error RenderingDevice::screen_free(DisplayServerEnums::WindowID p_screen) {
 	const DisplayServerEnums::WindowID screen = it->key;
 	const RDD::SwapChainID swap_chain = it->value;
 	driver->swap_chain_free(swap_chain);
-	if (test_kept_swap_chain == swap_chain) {
-		test_kept_swap_chain = RDD::SwapChainID();
-		test_kept_framebuffer = RDD::FramebufferID();
-	}
 	screen_framebuffers.erase(screen);
 	screen_swap_chains.erase(screen);
 
@@ -8335,11 +8243,7 @@ void RenderingDevice::_submit_transfer_workers(RDD::CommandBufferID p_draw_comma
 		}
 
 		{
-			const uint64_t lock_start = unlikely(p_draw_command_buffer && frame_end_times.mark != 0) ? OS::get_singleton()->get_ticks_usec() : 0;
 			MutexLock lock(worker->thread_mutex);
-			if (unlikely(lock_start != 0)) {
-				frame_end_times.lock_usec += OS::get_singleton()->get_ticks_usec() - lock_start;
-			}
 			if (worker->recording) {
 				VectorView<RDD::SemaphoreID> semaphores = p_draw_command_buffer ? frames[frame].transfer_worker_semaphores[i] : VectorView<RDD::SemaphoreID>();
 				_end_transfer_worker(worker);
@@ -8683,7 +8587,6 @@ void RenderingDevice::_free_internal(RID p_id) {
 	} else if (storage_buffer_owner.owns(p_id)) {
 		Buffer *storage_buffer = storage_buffer_owner.get_or_null(p_id);
 		_check_transfer_worker_buffer(storage_buffer);
-		_cluster_rays_forget_buffer(p_id);
 
 		RDG::resource_tracker_free(storage_buffer->draw_tracker);
 		frames[frame].buffers_to_dispose_of.push_back(*storage_buffer);
@@ -8776,8 +8679,6 @@ void RenderingDevice::texture_replace_rid(RID p_old_texture, RID p_new_texture) 
 	}
 
 	const bool make_at_bind = GLOBAL_GET_CACHED(bool, "rendering/rendering_device/make_replaced_sets_when_bound");
-	const uint64_t begin_usec = OS::get_singleton()->get_ticks_usec();
-	replaced_texture_log.users += dependent_uniform_sets.size();
 	for (const RID &us_rid : dependent_uniform_sets) {
 		UniformSet *us = uniform_set_owner.get_or_null(us_rid);
 		ERR_CONTINUE(!us);
@@ -8821,8 +8722,6 @@ void RenderingDevice::texture_replace_rid(RID p_old_texture, RID p_new_texture) 
 			_uniform_set_make_again_or_free(us_rid, us);
 		}
 	}
-	replaced_texture_log.textures++;
-	replaced_texture_log.usec += OS::get_singleton()->get_ticks_usec() - begin_usec;
 
 	free_rid(p_old_texture);
 
@@ -8844,7 +8743,6 @@ void RenderingDevice::_texture_renew_users(RID p_texture, RID p_except) {
 			_uniform_set_wait_for_bind(user, us);
 		}
 	}
-	replaced_texture_log.users += users->size();
 	for (const RID &user : others) {
 		users = dependency_map.getptr(p_texture);
 		if (user == p_except || users == nullptr || !users->has(user) || _uniform_set_lose_texture(user, p_texture)) {
@@ -8884,7 +8782,6 @@ bool RenderingDevice::texture_take_contents(RID p_texture, RID p_view, RID p_fro
 		return false;
 	}
 
-	const uint64_t begin_usec = OS::get_singleton()->get_ticks_usec();
 	{
 		DrawResourceChange change(this);
 		for (int i = 0; i < 2; i++) {
@@ -8895,8 +8792,6 @@ bool RenderingDevice::texture_take_contents(RID p_texture, RID p_view, RID p_fro
 			}
 		}
 	}
-	replaced_texture_log.textures++;
-	replaced_texture_log.usec += OS::get_singleton()->get_ticks_usec() - begin_usec;
 
 	if (p_from_view.is_valid()) {
 		free_rid(p_from_view);
@@ -9025,91 +8920,8 @@ RenderingDevice::DriverWorkarounds RenderingDevice::get_driver_workarounds() con
 	return driver->get_driver_workarounds();
 }
 
-bool RenderingDevice::_frame_end_timing_enabled() {
-	static const bool enabled = []() -> bool {
-		return OS::get_singleton() && OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS").to_float() > 0.0;
-	}();
-	return enabled;
-}
-
-void RenderingDevice::_frame_end_step(FrameEndTimes::Step p_step) {
-	if (likely(frame_end_times.mark == 0)) {
-		return;
-	}
-	const uint64_t now = OS::get_singleton()->get_ticks_usec();
-	frame_end_times.frame[p_step] += now - frame_end_times.mark;
-	frame_end_times.mark = now;
-}
-
-String RenderingDevice::_frame_end_list(const uint64_t *p_usec, double p_scale) {
-	static const char *names[FrameEndTimes::STEP_MAX] = { "transfer", "graph", "end", "submit", "fence", "callbacks", "begin", "free", "rest" };
-	String list;
-	for (int i = 0; i < FrameEndTimes::STEP_MAX; i++) {
-		list += vformat(" %s=%.3f", names[i], (double)p_usec[i] * p_scale);
-	}
-	return list;
-}
-
-void RenderingDevice::_frame_end_report() {
-	FrameEndTimes &t = frame_end_times;
-	const uint64_t now = t.mark;
-	t.mark = 0;
-	uint64_t total = 0;
-	for (int i = 0; i < FrameEndTimes::STEP_MAX; i++) {
-		total += t.frame[i];
-		t.sum[i] += t.frame[i];
-		t.worst[i] = MAX(t.worst[i], t.frame[i]);
-	}
-	t.frames++;
-	t.lock_worst = MAX(t.lock_worst, t.lock_usec);
-	if (t.last_report > 0 && t.frame[FrameEndTimes::STEP_FENCE] < 50) {
-		t.not_held_frames++;
-		t.not_held_usec += now - t.last_report;
-	}
-	t.last_report = now;
-	if (total >= 3000) {
-		print_line(vformat("[GARDEN_END_STALL] total=%.2fms of_transfer_lock=%.2fms", (double)total * 0.001, (double)t.lock_usec * 0.001) + _frame_end_list(t.frame, 0.001));
-	}
-	if (t.window_start == 0) {
-		t.window_start = now;
-	}
-	if (now - t.window_start >= 1000000) {
-		print_line(vformat("[GARDEN_END_SPLIT] f=%d avg_ms", (int64_t)t.frames) + _frame_end_list(t.sum, 0.001 / (double)t.frames) + vformat(" | fence under 0.05 ms: frames=%d ms=%d of %d", (int64_t)t.not_held_frames, (int64_t)(t.not_held_usec / 1000), (int64_t)((now - t.window_start) / 1000)));
-		t.not_held_frames = t.not_held_usec = 0;
-		if (t.age_frames > 0) {
-			print_line(vformat("[GARDEN_PICTURE_AGE] f=%d waited=%d avg_ms=%.3f worst_ms=%.3f", (int64_t)t.frames, (int64_t)t.age_frames, (double)t.age_sum * 0.001 / (double)t.age_frames, (double)t.age_worst * 0.001));
-			t.age_sum = t.age_worst = t.age_frames = 0;
-		}
-		_frame_span_report();
-		print_line(vformat("[GARDEN_END_WORST] ms transfer_lock=%.3f", (double)t.lock_worst * 0.001) + _frame_end_list(t.worst, 0.001));
-		if (frame_end_thread.frames > 0) {
-			FrameEndThread &own = frame_end_thread;
-			const double scale = 0.001 / own.frames;
-			print_line(vformat("[GARDEN_END_THREAD] f=%d avg_ms work=%.3f wake=%.3f joined_for=%.3f worst_ms work=%.3f joined_for=%.3f", (int64_t)own.frames, (double)own.work_usec * scale, (double)own.wake_usec * scale, (double)own.join_usec * scale, (double)own.work_worst * 0.001, (double)own.join_worst * 0.001));
-			own.work_usec = own.wake_usec = own.join_usec = own.work_worst = own.join_worst = 0;
-			own.frames = 0;
-		}
-		t.lock_worst = 0;
-		t.window_start = now;
-		t.frames = 0;
-		for (int i = 0; i < FrameEndTimes::STEP_MAX; i++) {
-			t.sum[i] = 0;
-			t.worst[i] = 0;
-		}
-	}
-	for (int i = 0; i < FrameEndTimes::STEP_MAX; i++) {
-		t.frame[i] = 0;
-	}
-	t.lock_usec = 0;
-}
-
 void RenderingDevice::swap_buffers(bool p_present) {
 	ERR_RENDER_THREAD_GUARD();
-
-	if (unlikely(_frame_end_timing_enabled()) && is_main_instance) {
-		frame_end_times.mark = OS::get_singleton()->get_ticks_usec();
-		frames[frame].input_usec = frame_end_times.input_usec;
-	}
 
 	GodotProfileZoneGroupedFirst(_profile_zone, "_end_frame");
 	if (!_frame_end_hand_over(p_present)) {
@@ -9118,17 +8930,12 @@ void RenderingDevice::swap_buffers(bool p_present) {
 		GodotProfileZoneGrouped(_profile_zone, "_execute_frame");
 		_execute_frame(frame, p_present);
 	}
-	_frame_end_step(FrameEndTimes::STEP_SUBMIT);
 
 	// Advance to the next frame and begin recording again.
 	frame = (frame + 1) % frames.size();
 
 	GodotProfileZoneGrouped(_profile_zone, "_begin_frame");
 	_begin_frame(true);
-	_frame_end_step(FrameEndTimes::STEP_REST);
-	if (unlikely(frame_end_times.mark != 0)) {
-		_frame_end_report();
-	}
 }
 
 void RenderingDevice::submit() {
@@ -9279,59 +9086,6 @@ bool RenderingDevice::supports_one_persistent_copy() const {
 	return driver->api_trait_get(RDD::API_TRAIT_ONE_PERSISTENT_COPY) != 0;
 }
 
-void RenderingDevice::print_memory_by_kind() {
-	_THREAD_SAFE_METHOD_
-
-	struct Kind {
-		String name;
-		uint64_t bytes = 0;
-		uint32_t count = 0;
-		bool operator<(const Kind &p_other) const { return bytes > p_other.bytes; }
-	};
-	HashMap<String, Kind> kinds;
-	uint64_t total_bytes = 0;
-	const auto add = [&](const String &p_name, uint64_t p_bytes) {
-		Kind &kind = kinds[p_name];
-		kind.name = p_name;
-		kind.bytes += p_bytes;
-		kind.count++;
-		total_bytes += p_bytes;
-	};
-	for (const RID &rid : texture_owner.get_owned_list()) {
-		const Texture *texture = texture_owner.get_or_null(rid);
-		if (texture == nullptr || texture->owner.is_valid() || !texture->driver_id) {
-			continue;
-		}
-		add(vformat("texture %dx%dx%d layers=%d mips=%d %s usage=%d", texture->width, texture->height, texture->depth, texture->layers, texture->mipmaps, FORMAT_NAMES[texture->format], texture->usage_flags), driver->texture_get_allocation_size(texture->driver_id));
-	}
-	const auto add_buffer = [&](const char *p_type, const Buffer *p_buffer) {
-		if (p_buffer != nullptr && p_buffer->driver_id) {
-			add(p_buffer->size >= 4194304u ? vformat("%s of %.1f MB", p_type, p_buffer->size / 1048576.0) : vformat("%s below 4 MB", p_type), p_buffer->size);
-		}
-	};
-	for (const RID &rid : vertex_buffer_owner.get_owned_list()) {
-		add_buffer("vertex buffer", vertex_buffer_owner.get_or_null(rid));
-	}
-	for (const RID &rid : index_buffer_owner.get_owned_list()) {
-		add_buffer("index buffer", index_buffer_owner.get_or_null(rid));
-	}
-	for (const RID &rid : storage_buffer_owner.get_owned_list()) {
-		add_buffer("storage buffer", storage_buffer_owner.get_or_null(rid));
-	}
-	for (const RID &rid : uniform_buffer_owner.get_owned_list()) {
-		add_buffer("uniform buffer", uniform_buffer_owner.get_or_null(rid));
-	}
-	LocalVector<Kind> sorted;
-	for (const KeyValue<String, Kind> &entry : kinds) {
-		sorted.push_back(entry.value);
-	}
-	sorted.sort();
-	print_line(vformat("[GARDEN_GPU_KIND] total_mb=%.1f kinds=%d", total_bytes / 1048576.0, sorted.size()));
-	for (uint32_t i = 0; i < MIN(sorted.size(), 60u); i++) {
-		print_line(vformat("[GARDEN_GPU_KIND] mb=%.1f count=%d %s", sorted[i].bytes / 1048576.0, sorted[i].count, sorted[i].name));
-	}
-}
-
 uint64_t RenderingDevice::get_memory_usage(MemoryType p_type) const {
 	switch (p_type) {
 		case MEMORY_BUFFERS: {
@@ -9358,16 +9112,9 @@ uint64_t RenderingDevice::get_memory_usage(MemoryType p_type) const {
 
 void RenderingDevice::_begin_frame(bool p_presented, bool p_mid_frame) {
 	GodotProfileZoneGroupedFirst(_profile_zone, "_stall_for_frame");
-	static const bool prints_kinds = OS::get_singleton()->get_environment("OPENCW_VMA_STATS") == "1";
-	static uint64_t next_usec = 20000000u;
-	if (unlikely(prints_kinds) && this == singleton && OS::get_singleton()->get_ticks_usec() >= next_usec) {
-		next_usec = OS::get_singleton()->get_ticks_usec() + 20000000u;
-		print_memory_by_kind();
-	}
 	// Before writing to this frame, wait for it to be finished.
 	const bool finish_downloads_last = frame_end_thread.pending;
 	_stall_for_frame(frame, !finish_downloads_last);
-	_frame_end_step(FrameEndTimes::STEP_CALLBACKS);
 
 	if (command_pool_reset_enabled) {
 		GodotProfileZoneGrouped(_profile_zone, "driver->command_pool_reset");
@@ -9390,11 +9137,6 @@ void RenderingDevice::_begin_frame(bool p_presented, bool p_mid_frame) {
 	driver->begin_segment(frame, frames_drawn++);
 	GodotProfileZoneGrouped(_profile_zone, "driver->command_buffer_begin");
 	driver->command_buffer_begin(frames[frame].command_buffer);
-	if (p_mid_frame && frames[frame].parts_sent > 0) {
-		frames[frame].span_begun = false;
-	} else if (unlikely(_frame_end_timing_enabled()) && is_main_instance) {
-		_frame_span_begin(frame);
-	}
 
 	// Reset the graph.
 	GodotProfileZoneGrouped(_profile_zone, "draw_graph.begin");
@@ -9404,15 +9146,12 @@ void RenderingDevice::_begin_frame(bool p_presented, bool p_mid_frame) {
 		draw_graph.begin_frame(frame * (frame_parts_max + 1));
 	}
 	draw_graph.begin();
-	_frame_end_step(FrameEndTimes::STEP_BEGIN);
 
 	// Erase pending resources.
 	GodotProfileZoneGrouped(_profile_zone, "_free_pending_resources");
 	_free_pending_resources(frame);
-	_frame_end_step(FrameEndTimes::STEP_FREE);
 	if (finish_downloads_last) {
 		_finish_downloads(frame);
-		_frame_end_step(FrameEndTimes::STEP_CALLBACKS);
 	}
 
 	// Advance staging buffers if used.
@@ -9461,22 +9200,18 @@ void RenderingDevice::_frame_end_thread_main(void *p_device) {
 	OS::get_singleton()->set_thread_off_frame_cores(false);
 	RenderingDevice *device = static_cast<RenderingDevice *>(p_device);
 	FrameEndThread &t = device->frame_end_thread;
-	t.graph.set_draw_list_times_owner(Thread::get_caller_id());
 	while (true) {
 		t.start.wait();
 		if (t.exit) {
 			return;
 		}
-		const bool timed = unlikely(t.handed_over != 0);
-		t.begin = timed ? OS::get_singleton()->get_ticks_usec() : 0;
 		if (t.part_done) {
-			device->_replay_frame(t.graph, t.frame, t.command_buffer, 2 + t.part * 2);
+			device->_replay_frame(t.graph, t.frame, t.command_buffer);
 			device->_execute_frame_part();
 		} else {
 			device->_replay_frame(t.graph, t.frame, t.command_buffer);
 			device->_execute_frame(t.frame, t.present);
 		}
-		t.end = timed ? OS::get_singleton()->get_ticks_usec() : 0;
 		t.done.post();
 	}
 }
@@ -9484,10 +9219,6 @@ void RenderingDevice::_frame_end_thread_main(void *p_device) {
 bool RenderingDevice::_frame_end_hand_over(bool p_present) {
 	FrameEndThread &t = frame_end_thread;
 	_frame_end_join();
-	if (unlikely(t.live_switch)) {
-		t.enabled = GLOBAL_GET("rendering/rendering_device/graph/end_frame_on_own_thread");
-		frame_parts_mode = frame_parts_max > 0 ? int(GLOBAL_GET("rendering/rendering_device/graph/send_frame_in_parts")) : 0;
-	}
 	if (!t.enabled || !t.thread.is_started() || draw_graph.has_driver_callback()) {
 		return false;
 	}
@@ -9495,7 +9226,6 @@ bool RenderingDevice::_frame_end_hand_over(bool p_present) {
 	t.command_buffer = _finish_recording();
 	t.frame = frame;
 	t.present = p_present;
-	t.handed_over = unlikely(frame_end_times.mark != 0) ? OS::get_singleton()->get_ticks_usec() : 0;
 	draw_graph.hand_over(t.graph);
 	t.pending = true;
 	t.start.post();
@@ -9520,10 +9250,8 @@ void RenderingDevice::send_frame_part(FramePartEnd p_end) {
 	t.part_waits = f.semaphores_to_wait_on;
 	f.semaphores_to_wait_on.clear();
 	t.part_done = part.done;
-	t.part = f.parts_sent;
 	t.frame = frame;
 	t.present = false;
-	t.handed_over = 0;
 	draw_graph.hand_over(t.graph);
 	t.pending = true;
 	t.start.post();
@@ -9534,18 +9262,12 @@ void RenderingDevice::send_frame_part(FramePartEnd p_end) {
 	f.semaphores_to_wait_on.push_back(part.done);
 	f.parts_sent++;
 	driver->command_buffer_begin(f.command_buffer);
-	if (unlikely(f.span_begun)) {
-		driver->command_timestamp_write(f.command_buffer, f.span_pool, 1 + f.parts_sent * 2);
-	}
-	draw_graph.begin_frame(frame * (frame_parts_max + 1) + f.parts_sent, false);
+	draw_graph.begin_frame(frame * (frame_parts_max + 1) + f.parts_sent);
 	draw_graph.begin();
 }
 
 void RenderingDevice::_execute_frame_part() {
 	FrameEndThread &t = frame_end_thread;
-	if (unlikely(frames[t.frame].span_begun) && t.part == 0) {
-		frames[t.frame].span_submit_usec = OS::get_singleton()->get_ticks_usec();
-	}
 	driver->command_queue_execute_and_present(main_queue, t.part_waits, t.command_buffer, t.part_done, RDD::FenceID(), {});
 	t.part_done = RDD::SemaphoreID();
 }
@@ -9592,108 +9314,21 @@ void RenderingDevice::_frame_end_join() {
 	if (!t.pending) {
 		return;
 	}
-	const uint64_t begin = unlikely(t.handed_over != 0) ? OS::get_singleton()->get_ticks_usec() : 0;
 	t.done.wait();
 	t.pending = false;
 	draw_graph.take_back(t.graph);
-	if (unlikely(begin != 0)) {
-		const uint64_t joined = OS::get_singleton()->get_ticks_usec() - begin;
-		const uint64_t work = t.end - t.begin;
-		t.join_usec += joined;
-		t.join_worst = MAX(t.join_worst, joined);
-		t.wake_usec += t.begin - t.handed_over;
-		t.work_usec += work;
-		t.work_worst = MAX(t.work_worst, work);
-		t.frames++;
-	}
 }
 
 void RenderingDevice::_frame_end_thread_stop() {
 	FrameEndThread &t = frame_end_thread;
 	_frame_end_join();
 	t.enabled = false;
-	t.live_switch = false;
 	if (t.thread.is_started()) {
 		t.exit = true;
 		t.start.post();
 		t.thread.wait_to_finish();
 		t.exit = false;
 	}
-}
-
-void RenderingDevice::_frame_span_begin(uint32_t p_frame) {
-	Frame &f = frames[p_frame];
-	FrameSpanTimes &t = frame_span_times;
-	if (!f.span_pool) {
-		f.span_pool = driver->timestamp_query_pool_create(2 + frame_parts_max * 2);
-	} else if (f.span_begun) {
-		uint64_t stamps[2 + MAX_FRAME_PARTS * 2] = {};
-		driver->timestamp_query_pool_get_results(f.span_pool, 2 + f.parts_sent * 2, stamps);
-		const int64_t begin = driver->timestamp_query_result_to_time(stamps[0]);
-		const int64_t end = driver->timestamp_query_result_to_time(stamps[1]);
-		const bool valid = begin > 0 && end > begin && f.span_submit_usec != 0;
-		if (valid) {
-			const int64_t submit = int64_t(f.span_submit_usec) * 1000;
-			if (t.clock_offset != INT64_MAX) {
-				_window_frame_ready(p_frame, double(end - t.clock_offset) * 0.001);
-			}
-			t.clock_offset_now = MIN(t.clock_offset_now, begin - submit);
-			if (t.last_end != 0 && begin >= int64_t(t.last_end) && t.clock_offset != INT64_MAX) {
-				const int64_t last_end = t.last_end;
-				const int64_t submitted = MIN(submit + t.clock_offset, begin);
-				t.busy += end - begin;
-				for (uint32_t i = 0; i < f.parts_sent; i++) {
-					const int64_t part_end = driver->timestamp_query_result_to_time(stamps[2 + i * 2]);
-					const int64_t next_begin = driver->timestamp_query_result_to_time(stamps[3 + i * 2]);
-					t.idle_between += MAX(next_begin - part_end, int64_t(0));
-					t.parts++;
-				}
-				t.idle_thread += MAX(submitted - last_end, int64_t(0));
-				t.idle_other += MAX(begin - MAX(submitted, last_end), int64_t(0));
-				t.queued += MAX(last_end - submitted, int64_t(0));
-				t.late += submitted > last_end;
-				t.frames++;
-				if (f.span_seen_usec != 0) {
-					const int64_t seen_after = int64_t(f.span_seen_usec) * 1000 + t.clock_offset - end;
-					t.seen_after += MAX(seen_after, int64_t(0));
-					t.seen_after_least = MIN(t.seen_after_least, seen_after);
-					t.seen++;
-				}
-			}
-		}
-		t.last_end = valid ? MAX(uint64_t(end), t.last_end) : 0;
-	}
-	f.span_begun = true;
-	f.span_submit_usec = 0;
-	f.span_seen_usec = 0;
-	driver->command_timestamp_query_pool_reset(f.command_buffer, f.span_pool, 2 + frame_parts_max * 2);
-	driver->command_timestamp_write(f.command_buffer, f.span_pool, 0);
-}
-
-void RenderingDevice::_frame_span_report() {
-	FrameSpanTimes &t = frame_span_times;
-	if (t.frames > 0) {
-		const double scale = 0.000001 / t.frames;
-		print_line(vformat("[GARDEN_CARD_SPAN] f=%d avg_ms card=%.3f idle_between=%.3f parts=%d idle_for_thread=%.3f idle_other=%.3f in_line=%.3f late=%d seen_after_end=%.3f least=%.3f seen=%d",
-				(int64_t)t.frames, (double)(t.busy - MIN(t.busy, t.idle_between)) * scale, (double)t.idle_between * scale, (int64_t)t.parts, (double)t.idle_thread * scale, (double)t.idle_other * scale, (double)t.queued * scale, (int64_t)t.late,
-				t.seen > 0 ? (double)t.seen_after * 0.000001 / t.seen : 0.0, t.seen > 0 ? (double)t.seen_after_least * 0.000001 : 0.0, (int64_t)t.seen));
-	}
-	WindowShown &w = window_shown;
-	if (w.refreshes > 0) {
-		print_line(vformat("[GARDEN_WINDOW] drawn=%d handed_over=%d refreshes=%d repeated=%d age_avg=%.3f age_worst=%.3f refresh=%.3f latency=%.3f", (int64_t)w.drawn, (int64_t)w.handed_over, (int64_t)w.refreshes, (int64_t)w.repeated,
-				w.age_sum * 0.001 / w.refreshes, w.age_worst * 0.001, window_pace.get_refresh_period() * 0.001, window_pace.get_latency() * 0.001));
-	}
-	w.age_sum = 0.0;
-	w.age_worst = 0.0;
-	w.refreshes = 0;
-	w.repeated = 0;
-	w.drawn = 0;
-	w.handed_over = 0;
-	const int64_t clock_offset = t.clock_offset == INT64_MAX ? t.clock_offset_now : MIN(t.clock_offset + 20000, t.clock_offset_now);
-	const int64_t last_end = t.last_end;
-	t = FrameSpanTimes();
-	t.clock_offset = clock_offset;
-	t.last_end = last_end;
 }
 
 void RenderingDevice::_end_frame() {
@@ -9720,13 +9355,11 @@ RDD::CommandBufferID RenderingDevice::_finish_recording() {
 	_submit_transfer_workers(command_buffer);
 	GodotProfileZoneGrouped(_profile_zone, "_submit_transfer_barriers");
 	_submit_transfer_barriers(command_buffer);
-	_frame_end_step(FrameEndTimes::STEP_TRANSFER);
 	return command_buffer;
 }
 
-void RenderingDevice::_replay_frame(RDG &p_graph, uint32_t p_frame, RDD::CommandBufferID p_command_buffer, uint32_t p_span_stamp) {
+void RenderingDevice::_replay_frame(RDG &p_graph, uint32_t p_frame, RDD::CommandBufferID p_command_buffer) {
 	RDD::CommandBufferID command_buffer = p_command_buffer;
-	const bool on_render_thread = &p_graph == &draw_graph;
 
 #ifdef DEBUG_ENABLED
 	bool reorder_commands = draw_graph_reorder_commands;
@@ -9738,19 +9371,10 @@ void RenderingDevice::_replay_frame(RDG &p_graph, uint32_t p_frame, RDD::Command
 
 	GodotProfileZoneGroupedFirst(_profile_zone, "draw_graph.end");
 	p_graph.end(reorder_commands, full_barriers, command_buffer, frames[p_frame].command_buffer_pool);
-	if (on_render_thread) {
-		_frame_end_step(FrameEndTimes::STEP_GRAPH);
-	}
-	if (unlikely(frames[p_frame].span_begun)) {
-		driver->command_timestamp_write(command_buffer, frames[p_frame].span_pool, p_span_stamp);
-	}
 	GodotProfileZoneGrouped(_profile_zone, "driver->command_buffer_end");
 	driver->command_buffer_end(command_buffer);
 	GodotProfileZoneGrouped(_profile_zone, "driver->end_segment");
 	driver->end_segment();
-	if (on_render_thread) {
-		_frame_end_step(FrameEndTimes::STEP_END);
-	}
 }
 
 void RenderingDevice::execute_chained_cmds(uint32_t p_frame, bool p_present_swap_chain, RenderingDeviceDriver::FenceID p_draw_fence,
@@ -9826,9 +9450,6 @@ void RenderingDevice::_execute_frame(uint32_t p_frame, bool p_present) {
 			: RDD::SemaphoreID(nullptr);
 	const bool present_swap_chain = frame_can_present && !separate_present_queue;
 
-	if (unlikely(frames[p_frame].span_begun) && frames[p_frame].span_submit_usec == 0) {
-		frames[p_frame].span_submit_usec = OS::get_singleton()->get_ticks_usec();
-	}
 	execute_chained_cmds(p_frame, present_swap_chain, frames[p_frame].fence, semaphore);
 	// Indicate the fence has been signaled so the next time the frame's contents need to be
 	// used, the CPU needs to wait on the work to be completed.
@@ -9851,7 +9472,6 @@ void RenderingDevice::_stall_for_frame(uint32_t p_frame, bool p_finish_downloads
 
 	if (frames[p_frame].fence_signaled) {
 		GodotProfileZoneGroupedFirst(_profile_zone, "driver->fence_wait");
-		const uint64_t wait_begin = unlikely(frames[p_frame].input_usec != 0) ? OS::get_singleton()->get_ticks_usec() : 0;
 		const uint64_t window_asked = frames[p_frame].window_asked_usec;
 		const uint64_t window_wait_begin = unlikely(window_asked != 0) ? OS::get_singleton()->get_ticks_usec() : 0;
 		driver->fence_wait(frames[p_frame].fence);
@@ -9861,18 +9481,6 @@ void RenderingDevice::_stall_for_frame(uint32_t p_frame, bool p_finish_downloads
 			window_pace.frame_was_ready(window_asked, seen, seen - window_wait_begin >= 20);
 			frames[p_frame].window_asked_usec = 0;
 		}
-		if (unlikely(wait_begin != 0)) {
-			const uint64_t wait_end = OS::get_singleton()->get_ticks_usec();
-			if (wait_end - wait_begin >= 20) {
-				frames[p_frame].span_seen_usec = wait_end;
-				const uint64_t age = wait_end - frames[p_frame].input_usec;
-				frame_end_times.age_sum += age;
-				frame_end_times.age_worst = MAX(frame_end_times.age_worst, age);
-				frame_end_times.age_frames++;
-			}
-			frames[p_frame].input_usec = 0;
-		}
-		_frame_end_step(FrameEndTimes::STEP_FENCE);
 		if (p_finish_downloads) {
 			_finish_downloads(p_frame);
 		}
@@ -10206,8 +9814,7 @@ Error RenderingDevice::initialize(RenderingContextDriver *p_context, DisplayServ
 	const bool early_secondary_recording = is_main_instance && bool(GLOBAL_GET("rendering/rendering_device/graph/early_secondary_recording"));
 	if (is_main_instance && frames.size() > 1 && main_queue == present_queue && driver_honors_pipeline_barriers && driver->get_api_name() == "Vulkan" && !driver->get_driver_workarounds().avoid_compute_after_draw) {
 		frame_parts_mode = MAX(0, int(GLOBAL_GET("rendering/rendering_device/graph/send_frame_in_parts")));
-		const bool live_switches = !OS::get_singleton()->get_environment("GARDEN_LIVE_SWITCHES").is_empty();
-		if (live_switches || (frame_parts_mode > 0 && bool(GLOBAL_GET("rendering/rendering_device/graph/end_frame_on_own_thread")))) {
+		if (frame_parts_mode > 0 && bool(GLOBAL_GET("rendering/rendering_device/graph/end_frame_on_own_thread"))) {
 			frame_parts_max = MAX_FRAME_PARTS;
 			for (Frame &f : frames) {
 				if (!_frame_part_buffers_create(f)) {
@@ -10230,18 +9837,15 @@ Error RenderingDevice::initialize(RenderingContextDriver *p_context, DisplayServ
 	draw_graph.begin();
 
 	if (is_main_instance && frames.size() > 1 && main_queue == present_queue && driver->get_api_name() == "Vulkan") {
-		frame_end_thread.live_switch = !OS::get_singleton()->get_environment("GARDEN_LIVE_SWITCHES").is_empty();
 		frame_end_thread.enabled = GLOBAL_GET("rendering/rendering_device/graph/end_frame_on_own_thread");
 		split_swapchain_into_its_own_cmd_buffer = GLOBAL_GET("rendering/rendering_device/vsync/copy_to_window_on_its_own");
 		window_waits_at_copy = split_swapchain_into_its_own_cmd_buffer && bool(GLOBAL_GET("rendering/rendering_device/vsync/wait_for_window_image_at_copy"));
-		test_present_every = MAX(1, int(GLOBAL_GET("rendering/rendering_device/vsync/test_present_every")));
 #ifndef XR_DISABLED
-		if ((frame_end_thread.enabled || frame_end_thread.live_switch) && (XRServer::get_xr_mode() == XRServer::XRMODE_ON || (XRServer::get_xr_mode() == XRServer::XRMODE_DEFAULT && ProjectSettings::get_singleton()->has_setting("xr/openxr/enabled") && bool(GLOBAL_GET("xr/openxr/enabled"))))) {
-			frame_end_thread.live_switch = false;
+		if (frame_end_thread.enabled && (XRServer::get_xr_mode() == XRServer::XRMODE_ON || (XRServer::get_xr_mode() == XRServer::XRMODE_DEFAULT && ProjectSettings::get_singleton()->has_setting("xr/openxr/enabled") && bool(GLOBAL_GET("xr/openxr/enabled"))))) {
 			frame_end_thread.enabled = false;
 		}
 #endif
-		if (frame_end_thread.enabled || frame_end_thread.live_switch) {
+		if (frame_end_thread.enabled) {
 			frame_end_thread.graph.initialize_replay(draw_graph);
 			Thread::Settings settings;
 			settings.priority = Thread::PRIORITY_HIGH;
@@ -10322,11 +9926,8 @@ Error RenderingDevice::initialize(RenderingContextDriver *p_context, DisplayServ
 		}
 		pipeline_cache_file_path += ".cache";
 
-		const uint64_t cache_start = OS::get_singleton()->get_ticks_usec();
 		Vector<uint8_t> cache_data = _load_pipeline_cache();
-		const uint64_t cache_read = OS::get_singleton()->get_ticks_usec();
 		pipeline_cache_enabled = driver->pipeline_cache_create(cache_data);
-		print_verbose(vformat("[GARDEN_PIPE_FILE] loaded bytes=%d read_ms=%.1f create_ms=%.1f", (int64_t)cache_data.size(), (cache_read - cache_start) / 1000.0, (OS::get_singleton()->get_ticks_usec() - cache_read) / 1000.0));
 		if (pipeline_cache_enabled) {
 			pipeline_cache_size = driver->pipeline_cache_query_size();
 			print_verbose(vformat("Startup PSO cache (%.1f MiB)", pipeline_cache_size / (1024.0f * 1024.0f)));
@@ -10411,20 +10012,7 @@ void RenderingDevice::update_pipeline_cache(bool p_closing) {
 	}
 
 	{
-		static const bool feedback = !OS::get_singleton()->get_environment("GARDEN_PIPE_FEEDBACK").is_empty();
-		const uint64_t size_start = unlikely(feedback) ? OS::get_singleton()->get_ticks_usec() : 0;
 		size_t new_pipelines_cache_size = driver->pipeline_cache_query_size();
-		if (unlikely(feedback)) {
-			const uint64_t size_usec = OS::get_singleton()->get_ticks_usec() - size_start;
-			static uint64_t size_total = 0;
-			static uint64_t size_longest = 0;
-			static uint32_t size_questions = 0;
-			size_total += size_usec;
-			size_longest = MAX(size_longest, size_usec);
-			if (++size_questions % 50 == 0 || p_closing || size_usec >= 1000) {
-				print_line(vformat("[GARDEN_PIPE_FILE] size questions=%d total_ms=%.2f longest_ms=%.2f this_ms=%.2f bytes=%d apart=%d", (int64_t)size_questions, size_total / 1000.0, size_longest / 1000.0, size_usec / 1000.0, (int64_t)new_pipelines_cache_size, int64_t(pipeline_cache_new_apart)));
-			}
-		}
 		ERR_FAIL_COND(!new_pipelines_cache_size);
 		const int64_t max_size_mb = GLOBAL_GET("rendering/rendering_device/pipeline_cache/max_size_mb");
 		const size_t whole_size = new_pipelines_cache_size + pipeline_cache_base_size;
@@ -10496,9 +10084,7 @@ void RenderingDevice::_save_pipeline_cache(void *p_data) {
 }
 
 bool RenderingDevice::_save_pipeline_cache_file() {
-	const uint64_t cache_start = OS::get_singleton()->get_ticks_usec();
 	Vector<uint8_t> cache_blob = driver->pipeline_cache_serialize();
-	const uint64_t cache_serialized = OS::get_singleton()->get_ticks_usec();
 
 	if (cache_blob.is_empty()) {
 		return false;
@@ -10525,7 +10111,6 @@ bool RenderingDevice::_save_pipeline_cache_file() {
 		return false;
 	}
 	print_verbose(vformat("Updated PSO cache (%.1f MiB)", cache_blob.size() / (1024.0f * 1024.0f)));
-	print_verbose(vformat("[GARDEN_PIPE_FILE] saved bytes=%d collect_ms=%.1f write_ms=%.1f apart=%d", (int64_t)cache_blob.size(), (cache_serialized - cache_start) / 1000.0, (OS::get_singleton()->get_ticks_usec() - cache_serialized) / 1000.0, int64_t(pipeline_cache_new_apart)));
 	return true;
 }
 
@@ -10550,14 +10135,6 @@ void RenderingDevice::_free_rids(T &p_owner, const char *p_type) {
 }
 
 void RenderingDevice::capture_timestamp(const String &p_name) {
-	_capture_timestamp(p_name, RDG::TIMESTAMP_ORDER_STRICT);
-}
-
-void RenderingDevice::capture_timestamp_in_passing(const String &p_name, bool p_first) {
-	_capture_timestamp(p_name, p_first ? RDG::TIMESTAMP_ORDER_FIRST : RDG::TIMESTAMP_ORDER_AFTER_EARLIER);
-}
-
-void RenderingDevice::_capture_timestamp(const String &p_name, RDG::TimestampOrder p_order) {
 	ERR_RENDER_THREAD_GUARD();
 
 	ERR_FAIL_COND_MSG(draw_list.active && draw_list.state.draw_count > 0, "Capturing timestamps during draw list creation is not allowed. Offending timestamp was: " + p_name);
@@ -10565,7 +10142,7 @@ void RenderingDevice::_capture_timestamp(const String &p_name, RDG::TimestampOrd
 	ERR_FAIL_COND_MSG(raytracing_list.active && raytracing_list.state.trace_count > 0, "Capturing timestamps during raytracing list creation is not allowed. Offending timestamp was: " + p_name);
 	ERR_FAIL_COND_MSG(frames[frame].timestamp_count >= max_timestamp_query_elements, vformat("Tried capturing more timestamps than the configured maximum (%d). You can increase this limit in the project settings under 'Debug/Settings' called 'Max Timestamp Query Elements'.", max_timestamp_query_elements));
 
-	draw_graph.add_capture_timestamp(frames[frame].timestamp_pool, frames[frame].timestamp_count, p_order);
+	draw_graph.add_capture_timestamp(frames[frame].timestamp_pool, frames[frame].timestamp_count);
 
 	frames[frame].timestamp_names[frames[frame].timestamp_count] = p_name;
 	frames[frame].timestamp_cpu_values[frames[frame].timestamp_count] = OS::get_singleton()->get_ticks_usec();
@@ -10808,9 +10385,6 @@ void RenderingDevice::finalize() {
 		driver->command_pool_free(frames[i].command_pool);
 		_frame_part_buffers_free(frames[i]);
 		driver->timestamp_query_pool_free(frames[i].timestamp_pool);
-		if (frames[i].span_pool) {
-			driver->timestamp_query_pool_free(frames[i].span_pool);
-		}
 		driver->semaphore_free(frames[i].semaphore);
 		driver->fence_free(frames[i].fence);
 
@@ -11660,8 +11234,6 @@ void RenderingDevice::_bind_methods() {
 	BIND_ENUM_CONSTANT(SUPPORTS_HDR_OUTPUT);
 	BIND_ENUM_CONSTANT(SUPPORTS_RASTERIZATION_RATE_MAP);
 	BIND_ENUM_CONSTANT(SUPPORTS_MESH_SHADERS);
-	BIND_ENUM_CONSTANT(SUPPORTS_CLUSTER_ACCELERATION_STRUCTURE);
-	BIND_ENUM_CONSTANT(SUPPORTS_PARTITIONED_ACCELERATION_STRUCTURE);
 
 	BIND_ENUM_CONSTANT(LIMIT_MAX_BOUND_UNIFORM_SETS);
 	BIND_ENUM_CONSTANT(LIMIT_MAX_FRAMEBUFFER_COLOR_ATTACHMENTS);

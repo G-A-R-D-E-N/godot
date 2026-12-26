@@ -99,10 +99,6 @@ float VisbufPass::get_sw_threshold_px() {
 }
 
 float VisbufPass::get_lod_error_px() {
-	static const bool live_switches = !OS::get_singleton()->get_environment("GARDEN_LIVE_SWITCHES").is_empty();
-	if (live_switches) {
-		return CLAMP(GLOBAL_GET_CACHED(float, "rendering/occlusion/visbuf_lod_error_px"), 0.0f, 64.0f);
-	}
 	static const float err_px = []() -> float {
 		if (OS::get_singleton() && OS::get_singleton()->has_environment("OPENCW_VISBUF_LOD_ERROR_PX")) {
 			String val = OS::get_singleton()->get_environment("OPENCW_VISBUF_LOD_ERROR_PX").strip_edges();
@@ -119,10 +115,6 @@ float VisbufPass::get_lod_error_px() {
 }
 
 bool VisbufPass::is_live_hiz_enabled() {
-	static const bool live_switches = !OS::get_singleton()->get_environment("GARDEN_LIVE_SWITCHES").is_empty();
-	if (live_switches) {
-		return GLOBAL_GET_CACHED(bool, "rendering/occlusion/visbuf_live_hiz");
-	}
 	static const bool enabled = _read_bool_env_or_setting("OPENCW_VISBUF_LIVE_HIZ", "rendering/occlusion/visbuf_live_hiz", true);
 	return enabled;
 }
@@ -159,12 +151,6 @@ bool VisbufPass::is_compact_geometry_enabled() {
 
 String VisbufPass::get_geometry_defines() {
 	return is_compact_geometry_enabled() ? "\n#define VGEO_COMPACT_GEOMETRY\n" : "";
-}
-
-String VisbufPass::get_raster_defines() {
-	static_assert(VisbufMaterialTable::MAX_MATERIALS <= 1u << 14u);
-	static const bool packs_cut_out = GLOBAL_GET("rendering/occlusion/visbuf_pack_cut_out_inputs");
-	return get_geometry_defines() + (packs_cut_out ? "\n#define PACK_CUT_OUT\n" : "");
 }
 
 void VisbufPass::_store_projection(const Projection &p_proj, float r_out[16]) {
@@ -205,12 +191,11 @@ VisbufPass::~VisbufPass() {
 void VisbufPass::_init_compute_shaders() {
 	RD *rd = RD::get_singleton();
 
-	const bool counts_together = (rd->limit_get(RD::LIMIT_SUBGROUP_IN_SHADERS) & RD::SHADER_STAGE_COMPUTE_BIT) != 0u && (rd->limit_get(RD::LIMIT_SUBGROUP_OPERATIONS) & RD::SUBGROUP_BALLOT_BIT) != 0u;
 	Vector<String> classify_steps;
 	classify_steps.push_back("\n#define STEP_OBJECTS\n");
 	classify_steps.push_back("\n#define STEP_PIECES\n");
 	classify_steps.push_back("\n#define STEP_CLUSTERS\n");
-	classify_shader.initialize(classify_steps, get_geometry_defines() + (_use_hw_rop() ? "" : "\n#define USE_SW_QUEUE\n") + (packs_small_batches() ? "\n#define USE_PACKED_BATCHES\n" : "") + (mesh_lists_ready ? "\n#define USE_MESH_LISTS\n" : "") + (counts_together ? "\n#define USE_SUBGROUPS\n" : ""));
+	classify_shader.initialize(classify_steps, get_geometry_defines() + (_use_hw_rop() ? "" : "\n#define USE_SW_QUEUE\n") + (packs_small_batches() ? "\n#define USE_PACKED_BATCHES\n" : "") + (mesh_lists_ready ? "\n#define USE_MESH_LISTS\n" : ""));
 	classify_version = classify_shader.version_create();
 	for (int step = 0; step < STEP_MAX; step++) {
 		classify_pipelines[step] = rd->compute_pipeline_create(classify_shader.version_get_shader(classify_version, step));
@@ -240,7 +225,7 @@ void VisbufPass::_init_compute_shaders() {
 	resolve_modes.push_back(oct_define + "#define USE_HW_ROP\n");
 
 	sw_raster_shader.initialize(atomic_modes, get_geometry_defines());
-	material_resolve_shader.initialize(resolve_modes, get_geometry_defines() + (RenderSceneBuffersRD::get_temporal_metadata() ? "\n#define TEMPORAL_METADATA\n" : "") + (GLOBAL_GET("rendering/occlusion/visbuf_resolve_read_material_late") ? "\n#define READ_MATERIAL_LATE\n" : ""));
+	material_resolve_shader.initialize(resolve_modes, get_geometry_defines() + (RenderSceneBuffersRD::get_temporal_metadata() ? "\n#define TEMPORAL_METADATA\n" : ""));
 
 	if (!use_int64_atomics) {
 		sw_raster_shader.set_variant_enabled(ATOMIC_VARIANT_R64, false);
@@ -302,7 +287,7 @@ void VisbufPass::_init_graphics_shaders() {
 	hw_modes.push_back("\n#define USE_HW_ROP\n");
 	hw_modes.push_back("\n#define USE_HW_ROP\n#define USE_HW_ROP_OPAQUE\n");
 
-	hw_vis_shader.initialize(hw_modes, get_raster_defines());
+	hw_vis_shader.initialize(hw_modes, get_geometry_defines());
 	depth_export_shader.initialize(atomic_modes);
 
 	if (!use_int64_atomics) {
@@ -818,49 +803,6 @@ void VisbufPass::_reset_indirect_counters() {
 	}
 }
 
-void VisbufPass::_print_cluster_materials(uint32_t p_count) {
-	const uint32_t count = MIN(p_count, MAX_LIVE_CLUSTERS);
-	if (count == 0) {
-		return;
-	}
-	const Vector<uint8_t> raw = RD::get_singleton()->buffer_get_data(live_clusters_buffer, 0, count * sizeof(ClusterRefGpu));
-	if (raw.size() < int(count * sizeof(ClusterRefGpu))) {
-		return;
-	}
-	struct Entry {
-		uint32_t material = 0;
-		uint32_t clusters = 0;
-		uint32_t cut_out = 0;
-		uint32_t fading = 0;
-		bool operator<(const Entry &p_other) const { return clusters > p_other.clusters; }
-	};
-	HashMap<uint32_t, Entry> found;
-	const uint32_t *words = reinterpret_cast<const uint32_t *>(raw.ptr());
-	const uint32_t step = sizeof(ClusterRefGpu) / sizeof(uint32_t);
-	for (uint32_t i = 0; i < count; i++) {
-		const uint32_t flags = words[i * step + 2u];
-		Entry &entry = found[words[i * step + 3u]];
-		entry.material = words[i * step + 3u];
-		entry.clusters++;
-		entry.cut_out += (flags & 2u) ? 1u : 0u;
-		entry.fading += ((flags >> 8u) & 0xFFFFu) < 65469u ? 1u : 0u;
-	}
-	LocalVector<Entry> entries;
-	for (const KeyValue<uint32_t, Entry> &E : found) {
-		entries.push_back(E.value);
-	}
-	entries.sort();
-	MaterialStorage *material_storage = MaterialStorage::get_singleton();
-	TextureStorage *texture_storage = TextureStorage::get_singleton();
-	for (const Entry &entry : entries) {
-		const RID material = material_table.get_material_rid(entry.material);
-		const Variant texture = material.is_valid() ? material_storage->material_get_param(material, "base_color_opacity_texture") : Variant();
-		const bool has_picture = texture.get_type() == Variant::RID && texture_storage->owns_texture(texture);
-		print_line(vformat("[GARDEN_CLUSTER_MATERIAL] clusters=%d cut_out=%d fading=%d id=%d format=%s threshold=%s texture=%s", entry.clusters, entry.cut_out, entry.fading, entry.material, has_picture ? Image::get_format_name(texture_storage->texture_get_format(texture)) : String("none"),
-				material.is_valid() ? String(material_storage->material_get_param(material, "alpha_scissor_threshold")) : String(), has_picture ? texture_storage->texture_get_path(texture) : String("none")));
-	}
-}
-
 void VisbufPass::_print_last_stats() {
 	Vector<uint8_t> raw = RD::get_singleton()->buffer_get_data(hw_draw_count_buffer, 0, _get_counters_size());
 	VisbufGeometryPool *pool = VisbufGeometryPool::get_singleton_if_exists();
@@ -879,10 +821,6 @@ void VisbufPass::_print_last_stats() {
 	print_line(vformat("[GARDEN_VGEO_STATS] objects=%d objects_out_of_view=%d objects_hidden=%d objects_looked_again=%d tested=%d out_of_view=%d hidden=%d looked_again=%d drawn=%d tris=%d opaque=%d+%d alpha=%d+%d pieces=%d+%d refused=%d without_piece=%d batches=%d placements=%d placements_written=%d listed=%d kept=%d kept_slots=%d mesh_shaders=%d",
 			st[9], st[10], st[11], st[7], st[12], st[13], st[14], st[8], st[15], st[16], st[0], st[1], st[2], st[3], st[5], st[6], st[17], st[18],
 			pending_batches.size(), placement_ranges.get_used(), placements_written, _get_listed_clusters(), draws_kept ? kept_count : 0u, kept_batches.size(), mesh_shaders_ready ? 1 : 0));
-	static const bool lists_materials = !OS::get_singleton()->get_environment("GARDEN_CLUSTER_MATERIALS").is_empty();
-	if (lists_materials) {
-		_print_cluster_materials(st[4]);
-	}
 	if (is_compact_geometry_enabled()) {
 		print_line(vformat("[GARDEN_VGEO_CONES] faces_away=%d", st[20]));
 	}
@@ -1077,9 +1015,6 @@ void VisbufPass::classify_clusters(const SceneInputs &p_inputs, const FrameParam
 	}
 	if (GLOBAL_GET_CACHED(bool, "rendering/occlusion/visbuf_finer_hidden_test")) {
 		pc.flags |= 512u;
-	}
-	if (GLOBAL_GET_CACHED(bool, "rendering/occlusion/visbuf_count_together")) {
-		pc.flags |= 1024u;
 	}
 	if (GLOBAL_GET_CACHED(bool, "rendering/occlusion/visbuf_hide_surfaces_with_depth_offset") && !p_frame.projection.is_orthogonal()) {
 		pc.flags |= 2048u;

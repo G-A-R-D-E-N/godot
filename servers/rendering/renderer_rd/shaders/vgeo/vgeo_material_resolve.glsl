@@ -475,14 +475,12 @@ vec3 shade_pbr_surface(ShadedSurface p, vec2 p_frag_coord) {
 	if ((own_suns() & 0xFFu) != 0u) {
 		direct += own_other_suns(p, f0, energy, diffuse_albedo);
 	}
-	const bool lamps_last = own_has_fact(OWN_FACT_LAMPS_LAST, false) && !has_switch(OWN_LIGHT_BOUNCE_SOURCE);
-	if (has_switch(OWN_LIGHT_LAMPS) && !lamps_last) {
+	if (has_switch(OWN_LIGHT_LAMPS)) {
 		direct += own_lamp_light(p, f0, energy, diffuse_albedo);
 	}
 	vec3 open_share = vec3(p.occlusion);
-	float direct_share = 1.0;
 	if (has_switch(OWN_LIGHT_OCCLUSION)) {
-		direct_share = own_direct_occlusion(p.occlusion);
+		float direct_share = own_direct_occlusion(p.occlusion);
 		direct *= direct_share;
 		own_direct_diffuse *= direct_share;
 		open_share = own_ambient_occlusion(p.occlusion, p.albedo);
@@ -575,16 +573,11 @@ vec3 shade_pbr_surface(ShadedSurface p, vec2 p_frag_coord) {
 			own_mirror_strength = own_screen_mirror_strength(p.filtered_roughness);
 		}
 	}
-	vec3 light = direct + ambient;
-	if (has_switch(OWN_LIGHT_LAMPS) && lamps_last) {
-		light += own_lamp_light(p, f0, energy, diffuse_albedo) * direct_share;
-	}
-	return light * resolve_frame.camera_pos_exposure.w;
+	return (direct + ambient) * resolve_frame.camera_pos_exposure.w;
 }
 
 shared vec4 s_nrm[VGEO_VISBUF_TILE_SIZE][VGEO_VISBUF_TILE_SIZE];
 shared uint s_lit[VGEO_VISBUF_TILE_SIZE][VGEO_VISBUF_TILE_SIZE];
-shared uint s_near_lamp;
 
 void ask_for_texture_size(uint p_place, ivec2 p_pixel, vec2 p_duv_dx, vec2 p_duv_dy) {
 	if (has_switch(32u) && p_place < material_feedback.data.length() && uint((p_pixel.y & 3) * 4 + (p_pixel.x & 3)) == params.feedback_pixel) {
@@ -705,22 +698,6 @@ void main() {
 		valid_px = false;
 	}
 
-	const bool skips_near_lamps = own_has_fact(OWN_FACT_TILES_WITHOUT_LAMPS, false);
-	const bool skips_far_from_lamps = own_has_fact(OWN_FACT_TILES_WITH_LAMPS, false);
-	if (skips_near_lamps || skips_far_from_lamps) {
-		s_near_lamp = 0u;
-		memoryBarrierShared();
-		barrier();
-		if (valid_px && own_is_near_lamp(pixel, skips_near_lamps ? 1.05 : 1.1, skips_near_lamps ? 0.0002 : 0.001)) {
-			atomicOr(s_near_lamp, 1u);
-		}
-		memoryBarrierShared();
-		barrier();
-		if ((s_near_lamp != 0u) == skips_near_lamps) {
-			return;
-		}
-	}
-
 	uint cluster_slot = 0u;
 	uint tri_id = 0u;
 	if (valid_px) {
@@ -821,23 +798,17 @@ void main() {
 
 	if (valid_px) {
 		bool double_sided = (cref.draw_flags & VGEO_DRAW_DOUBLE_SIDED) != 0u;
-#ifdef READ_MATERIAL_LATE
-#define mat material_table.materials[mat_idx]
-#else
 		VisbufMaterialDesc mat = material_table.materials[mat_idx];
-#endif
-		uint mat_flags = mat.flags;
-		uint mat_extra_flags = mat.extra_flags;
 		if (has_switch(OWN_LIGHT_NORMALS_ONLY) && !has_switch(OWN_LIGHT_WEATHER)) {
-			mat_flags &= ~33u;
-			mat_extra_flags &= ~1u;
+			mat.flags &= ~33u;
+			mat.extra_flags &= ~1u;
 		}
 		spec_weight = mat.metallic_roughness_emissive.w;
 		spec_color = mat.specular_color_ior.rgb;
-		specular_adds = (mat_extra_flags & 64u) != 0u;
-		no_sky_mirror = (mat_extra_flags & 32u) != 0u;
-		engine_sky = (mat_extra_flags & 128u) != 0u;
-		burley = (mat_extra_flags & 256u) != 0u;
+		specular_adds = (mat.extra_flags & 64u) != 0u;
+		no_sky_mirror = (mat.extra_flags & 32u) != 0u;
+		engine_sky = (mat.extra_flags & 128u) != 0u;
+		burley = (mat.extra_flags & 256u) != 0u;
 
 		VisbufBarycentrics bc = vgeo_compute_barycentrics(c0, c1, c2, pixel_ndc, resolve_frame.viewport_params.zw);
 		if (!bc.valid) {
@@ -879,21 +850,21 @@ void main() {
 			ask_for_texture_size(mat.feedback_index, pixel, scaled_duv_dx, scaled_duv_dy);
 
 			albedo = mat.base_color_factor.rgb;
-			if ((mat_flags & 1u) != 0u && mat.albedo_tex_index < uint(VGEO_MAX_TEXTURES)) {
+			if ((mat.flags & 1u) != 0u && mat.albedo_tex_index < uint(VGEO_MAX_TEXTURES)) {
 				vec3 tex_col = textureGrad(sampler2D(bindless_textures[nonuniformEXT(mat.albedo_tex_index)], linear_repeat_sampler), scaled_uv, scaled_duv_dx, scaled_duv_dy).rgb;
 				albedo *= tex_col;
 			}
 			float base_weight = unpackHalf2x16(mat.base_weight_range).x;
-			if ((mat_extra_flags & 2048u) != 0u && mat.base_weight_tex_index < uint(VGEO_MAX_TEXTURES)) {
+			if ((mat.extra_flags & 2048u) != 0u && mat.base_weight_tex_index < uint(VGEO_MAX_TEXTURES)) {
 				vec2 weight_range = unpackHalf2x16(mat.base_weight_range);
 				base_weight = mix(weight_range.x, weight_range.y, textureGrad(sampler2D(bindless_textures[nonuniformEXT(mat.base_weight_tex_index)], linear_repeat_sampler), scaled_uv, scaled_duv_dx, scaled_duv_dy).b);
 				albedo *= base_weight;
 			}
-			if ((mat_flags & 32u) != 0u) {
+			if ((mat.flags & 32u) != 0u) {
 				vec3 vc = unpackUnorm4x8(v0.color_rgba8).rgb * bc.bary.x +
 						unpackUnorm4x8(v1.color_rgba8).rgb * bc.bary.y +
 						unpackUnorm4x8(v2.color_rgba8).rgb * bc.bary.z;
-				if ((mat_flags & 128u) != 0u) {
+				if ((mat.flags & 128u) != 0u) {
 					vc = mix(vc / 12.92, pow((vc + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), vc));
 				}
 				albedo *= vc;
@@ -903,27 +874,27 @@ void main() {
 			metallic = mat.metallic_roughness_emissive.x;
 			ao = 1.0;
 			vec4 spec_col_tex = vec4(1.0);
-			if ((mat_extra_flags & 1u) != 0u && mat.spec_tex_index < uint(VGEO_MAX_TEXTURES)) {
+			if ((mat.extra_flags & 1u) != 0u && mat.spec_tex_index < uint(VGEO_MAX_TEXTURES)) {
 				spec_col_tex = textureGrad(sampler2D(bindless_textures[nonuniformEXT(mat.spec_tex_index)], linear_repeat_sampler), scaled_uv, scaled_duv_dx, scaled_duv_dy);
 				spec_color *= spec_col_tex.rgb;
 			}
 			spec_ior = mix(mat.specular_ior_min, mat.specular_color_ior.w, spec_col_tex.a);
 			compat_f0 = spec_ior < 0.0001;
 			compat_diffuse = compat_f0 && !specular_adds;
-			if ((mat_flags & 4u) != 0u && mat.orm_tex_index < uint(VGEO_MAX_TEXTURES)) {
+			if ((mat.flags & 4u) != 0u && mat.orm_tex_index < uint(VGEO_MAX_TEXTURES)) {
 				vec4 orm = textureGrad(sampler2D(bindless_textures[nonuniformEXT(mat.orm_tex_index)], linear_repeat_sampler), scaled_uv, scaled_duv_dx, scaled_duv_dy);
 				float r_sample = orm.r;
-				float m_sample = (mat_flags & 16u) != 0u ? 0.0 : orm.g;
-				float ao_sample = (mat_flags & 16u) != 0u ? 1.0 : orm.b;
-				float w_sample = ((mat_flags & 16u) != 0u) ? (((mat_extra_flags & 2u) != 0u) ? dot(spec_col_tex.rgb, vec3(0.2126, 0.7152, 0.0722)) : orm.g) : orm.a;
-				if ((mat_flags & 64u) != 0u) {
+				float m_sample = (mat.flags & 16u) != 0u ? 0.0 : orm.g;
+				float ao_sample = (mat.flags & 16u) != 0u ? 1.0 : orm.b;
+				float w_sample = ((mat.flags & 16u) != 0u) ? (((mat.extra_flags & 2u) != 0u) ? dot(spec_col_tex.rgb, vec3(0.2126, 0.7152, 0.0722)) : orm.g) : orm.a;
+				if ((mat.flags & 64u) != 0u) {
 					roughness = mix(mat.base_color_factor.a, mat.metallic_roughness_emissive.y, r_sample);
 					metallic = mix(mat.metalness_min, mat.metallic_roughness_emissive.x, m_sample);
 				} else {
 					roughness = mat.metallic_roughness_emissive.y * r_sample;
 					metallic = mat.metallic_roughness_emissive.x * m_sample;
 				}
-				if ((mat_extra_flags & 4u) != 0u) {
+				if ((mat.extra_flags & 4u) != 0u) {
 					spec_weight = mix(mat.specular_weight_range.x, mat.specular_weight_range.y, w_sample);
 				} else {
 					spec_weight *= w_sample;
@@ -931,7 +902,7 @@ void main() {
 				ao = mix(1.0, ao_sample, mat.metallic_roughness_emissive.z);
 			}
 
-			if ((mat_flags & 2u) != 0u && mat.normal_tex_index < uint(VGEO_MAX_TEXTURES)) {
+			if ((mat.flags & 2u) != 0u && mat.normal_tex_index < uint(VGEO_MAX_TEXTURES)) {
 				float sign_w = v0.tangent_sign;
 				vec3 world_tan = m3 * (v0.tangent * bc.bary.x + v1.tangent * bc.bary.y + v2.tangent * bc.bary.z);
 				world_tan -= world_normal * dot(world_normal, world_tan);
@@ -939,17 +910,17 @@ void main() {
 					vec3 T = normalize(world_tan);
 					vec3 B = cross(world_normal, T) * (((m3_det < 0.0) != seen_from_behind) ? -sign_w : sign_w);
 					vec2 nm_xy = textureGrad(sampler2D(bindless_textures[nonuniformEXT(mat.normal_tex_index)], linear_repeat_sampler), scaled_uv, scaled_duv_dx, scaled_duv_dy).rg * 2.0 - 1.0;
-					if ((mat_flags & 8u) != 0u) {
+					if ((mat.flags & 8u) != 0u) {
 						nm_xy.y = -nm_xy.y;
 					}
 					vec3 nm = vec3(nm_xy, sqrt(max(1.0 - dot(nm_xy, nm_xy), 0.0)));
-					float normal_scale = unpackHalf2x16(mat_extra_flags).y;
+					float normal_scale = unpackHalf2x16(mat.extra_flags).y;
 					nm = normalize(normal_scale < 1.0 || engine_sky ? mix(vec3(0.0, 0.0, 1.0), nm, normal_scale) : vec3(nm.xy * normal_scale, nm.z));
 					world_normal = normalize(T * nm.x + B * nm.y + world_normal * nm.z);
 				}
 			}
 
-			if ((mat_extra_flags & 8u) != 0u) {
+			if ((mat.extra_flags & 8u) != 0u) {
 				glow = own_glow(mat, cref.batch_index, scaled_uv, scaled_duv_dx, scaled_duv_dy);
 			}
 
@@ -959,7 +930,7 @@ void main() {
 			cam_dist = cam_dist_sq * inv_cam_dist;
 			view_dir = to_cam * inv_cam_dist;
 			own_light_begin(cref.batch_index, vec2(pixel) + 0.5, -to_cam, (wp1 - wp0) * bc.dbary_dx.y + (wp2 - wp0) * bc.dbary_dx.z, (wp1 - wp0) * bc.dbary_dy.y + (wp2 - wp0) * bc.dbary_dy.z);
-			if (has_switch(OWN_LIGHT_WEATHER) && (mat_extra_flags & 4096u) != 0u) {
+			if (has_switch(OWN_LIGHT_WEATHER) && (mat.extra_flags & 4096u) != 0u) {
 				OwnPlace at;
 				at.position = world_pos;
 				at.geo_normal = geo_normal;
@@ -971,8 +942,8 @@ void main() {
 				at.normal_dy = (dnrm_dy - geo_normal * dot(geo_normal, dnrm_dy)) * turned_scale;
 				at.occlusion = ao;
 				at.distance = cam_dist;
-				at.allow_puddles = (mat_extra_flags & 8192u) == 0u;
-				bool coated = (mat_extra_flags & 32768u) != 0u;
+				at.allow_puddles = (mat.extra_flags & 8192u) == 0u;
+				bool coated = (mat.extra_flags & 32768u) != 0u;
 				at.bare_ior = coated ? unpackHalf2x16(mat.base_weight_range).y : spec_ior;
 				at.coat = coated ? unpackHalf2x16(mat.base_weight_tex_index) : vec2(0.0, 1.6);
 				OwnSurface own = OwnSurface(albedo / max(base_weight, 1e-4), world_normal, roughness, metallic, spec_weight, spec_ior, spec_color, 1.0);

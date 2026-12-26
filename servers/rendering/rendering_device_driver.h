@@ -49,7 +49,6 @@
 #include "core/templates/paged_allocator.h"
 #include "servers/rendering/device_memory_budget.h"
 #include "servers/rendering/rendering_context_driver.h"
-#include "servers/rendering/rendering_device_cluster_rays.h"
 #include "servers/rendering/rendering_device_commons.h"
 
 class RenderingShaderContainer;
@@ -812,7 +811,6 @@ public:
 		uint32_t hit_sbt_offset = 0;
 		BitField<AccelerationStructureInstanceFlagBits> flags = {};
 		AccelerationStructureID blas;
-		uint64_t bottom_level_address = 0;
 	};
 
 	virtual AccelerationStructureID tlas_create(uint32_t p_max_instance_count, BitField<AccelerationStructureFlagBits> p_flags) = 0;
@@ -825,19 +823,6 @@ public:
 	virtual QueryPoolID acceleration_structure_size_query_pool_create(uint32_t p_query_count) = 0;
 	virtual void acceleration_structure_size_query_pool_free(QueryPoolID p_pool_id) = 0;
 	virtual bool acceleration_structure_size_query_get_result(QueryPoolID p_pool_id, uint32_t p_index, uint64_t *r_size) = 0;
-
-	virtual uint64_t acceleration_structure_get_device_address(AccelerationStructureID p_acceleration_structure) { return 0; }
-	virtual ClusterRays::Limits cluster_rays_get_limits() { return ClusterRays::Limits(); }
-	virtual ClusterRays::BuildSizes cluster_rays_get_build_sizes(const ClusterRays::BuildInput &p_input) { return ClusterRays::BuildSizes(); }
-	virtual ClusterRays::BuildSizes cluster_rays_get_top_level_sizes(const ClusterRays::TopLevelInput &p_input) { return ClusterRays::BuildSizes(); }
-	virtual bool cluster_rays_write_record(uint8_t *r_record, const ClusterRays::ClusterRecord &p_record, const ClusterRays::BuildInput &p_input) { ERR_FAIL_V_MSG(false, "Cluster acceleration structures are not supported by this rendering device driver."); }
-	virtual bool cluster_rays_write_record(uint8_t *r_record, const ClusterRays::BottomLevelRecord &p_record) { ERR_FAIL_V_MSG(false, "Cluster acceleration structures are not supported by this rendering device driver."); }
-	virtual bool cluster_rays_write_record(uint8_t *r_record, const ClusterRays::InstanceRecord &p_record) { ERR_FAIL_V_MSG(false, "Partitioned acceleration structures are not supported by this rendering device driver."); }
-	virtual bool cluster_rays_write_record(uint8_t *r_record, const ClusterRays::InstanceBottomLevelRecord &p_record) { ERR_FAIL_V_MSG(false, "Partitioned acceleration structures are not supported by this rendering device driver."); }
-	virtual bool cluster_rays_write_record(uint8_t *r_record, const ClusterRays::PartitionOffsetRecord &p_record) { ERR_FAIL_V_MSG(false, "Partitioned acceleration structures are not supported by this rendering device driver."); }
-	virtual bool cluster_rays_write_record(uint8_t *r_record, const ClusterRays::TopLevelCommand &p_record) { ERR_FAIL_V_MSG(false, "Partitioned acceleration structures are not supported by this rendering device driver."); }
-	virtual void command_cluster_rays_build(CommandBufferID p_cmd_buffer, const ClusterRays::BuildInput &p_input, const ClusterRays::BuildAddresses &p_addresses) { ERR_FAIL_MSG("Cluster acceleration structures are not supported by this rendering device driver."); }
-	virtual void command_cluster_rays_build_top_level(CommandBufferID p_cmd_buffer, const ClusterRays::TopLevelInput &p_input, const ClusterRays::TopLevelAddresses &p_addresses) { ERR_FAIL_MSG("Partitioned acceleration structures are not supported by this rendering device driver."); }
 
 	// ----- PIPELINE -----
 

@@ -2285,56 +2285,6 @@ void TextureStorage::texture_set_detect_roughness_callback(RID p_texture, Render
 	tex->detect_roughness_callback = p_callback;
 }
 
-void TextureStorage::print_plain_textures() {
-	struct Entry {
-		String name;
-		uint64_t bytes = 0;
-		uint32_t count = 0;
-		bool operator<(const Entry &p_other) const { return bytes > p_other.bytes; }
-	};
-	LocalVector<Entry> large;
-	HashMap<String, Entry> folders;
-	uint64_t streamed = 0;
-	uint64_t whole = 0;
-	for (const RID &rid : texture_owner.get_owned_list()) {
-		const Texture *t = texture_owner.get_or_null(rid);
-		if (t == nullptr || t->is_proxy || t->is_render_target || !t->rd_texture.is_valid()) {
-			continue;
-		}
-		const uint64_t bytes = uint64_t(Image::get_image_data_size(t->width, t->height, t->format, t->mipmaps > 1)) * MAX(1, MAX(t->depth, t->layers));
-		if (t->streaming_state.is_valid()) {
-			streamed += t->streaming_kept_full ? 0 : bytes;
-			if (!t->streaming_kept_full) {
-				continue;
-			}
-		}
-		whole += bytes;
-		Entry &folder = folders[(t->path.is_empty() ? String("no path ") + Image::get_format_name(t->format) : t->path.get_base_dir())];
-		folder.bytes += bytes;
-		folder.count++;
-		if (bytes >= 1048576) {
-			Entry entry;
-			entry.bytes = bytes;
-			entry.name = vformat("%dx%dx%d %s kept_full=%s '%s'", t->width, t->height, MAX(t->depth, t->layers), Image::get_format_name(t->format), t->streaming_kept_full, t->path);
-			large.push_back(entry);
-		}
-	}
-	print_line(vformat("[GARDEN_WHOLE_TEXTURES] whole_mb=%.1f streamed_at_full_size_mb=%.1f above_1_mb=%d", whole / 1048576.0, streamed / 1048576.0, large.size()));
-	large.sort();
-	for (uint32_t i = 0; i < MIN(large.size(), 150u); i++) {
-		print_line(vformat("[GARDEN_WHOLE_TEXTURE] mb=%.1f %s", large[i].bytes / 1048576.0, large[i].name));
-	}
-	LocalVector<Entry> sorted;
-	for (const KeyValue<String, Entry> &entry : folders) {
-		sorted.push_back(entry.value);
-		sorted[sorted.size() - 1].name = entry.key;
-	}
-	sorted.sort();
-	for (uint32_t i = 0; i < MIN(sorted.size(), 40u); i++) {
-		print_line(vformat("[GARDEN_WHOLE_FOLDER] mb=%.1f count=%d %s", sorted[i].bytes / 1048576.0, sorted[i].count, sorted[i].name));
-	}
-}
-
 void TextureStorage::texture_debug_usage(List<RenderingServerTypes::TextureInfo> *r_info) {
 	for (const RID &rid : texture_owner.get_owned_list()) {
 		Texture *t = texture_owner.get_or_null(rid);

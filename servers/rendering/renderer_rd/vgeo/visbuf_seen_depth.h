@@ -58,7 +58,6 @@ class VisbufSeenDepth {
 
 	RendererSceneSeenDepth::View views[TICKETS];
 	uint32_t ticket = 0;
-	uint64_t last_print_usec = 0;
 
 	static VisbufSeenDepth *singleton;
 

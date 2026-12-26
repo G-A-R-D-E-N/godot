@@ -172,7 +172,6 @@ public:
 				uint32_t use_direct_shadow : 1;
 				uint32_t use_direct_resampled : 1;
 				uint32_t use_direct_emitters : 1;
-				uint32_t out_of_lamp_reach : 1;
 			};
 		};
 

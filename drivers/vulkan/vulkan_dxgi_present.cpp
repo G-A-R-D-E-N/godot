@@ -378,15 +378,6 @@ uint64_t VulkanDxgiPresent::get_next_picture() const {
 	return data->last_picture + 1;
 }
 
-void VulkanDxgiPresent::_print_how_it_is_shown() const {
-	ComPtr<IDXGISwapChainMedia> media;
-	DXGI_FRAME_STATISTICS_MEDIA statistics = {};
-	const bool known = SUCCEEDED(data->swap_chain.As(&media)) && SUCCEEDED(media->GetFrameStatisticsMedia(&statistics));
-	const char *names[] = { "composed by the desktop", "overlay", "not told", "composition failure" };
-	const uint32_t mode = uint32_t(statistics.CompositionMode);
-	print_line(vformat("[GARDEN_WINDOW] shown=%s", known && mode < 4 ? names[mode] : "unknown"));
-}
-
 bool VulkanDxgiPresent::present(uint32_t p_image) {
 	Data &d = *data;
 	const uint64_t picture = ++d.last_picture;
@@ -401,10 +392,6 @@ bool VulkanDxgiPresent::present(uint32_t p_image) {
 	d.context->Signal(d.copied_fence.Get(), picture);
 	if (SUCCEEDED(result)) {
 		result = d.swap_chain->Present(d.sync_interval, d.present_flags);
-	}
-	static const bool prints = OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS").to_float() > 0.0;
-	if (unlikely(prints && picture % 5000 == 0)) {
-		_print_how_it_is_shown();
 	}
 	if (FAILED(result)) {
 		d.context->Flush();

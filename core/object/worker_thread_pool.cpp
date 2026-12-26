@@ -99,7 +99,6 @@ void WorkerThreadPool::_process_task(Task *p_task) {
 	int pool_thread_index = thread_ids[Thread::get_caller_id()];
 	ThreadData &curr_thread = threads[pool_thread_index];
 	Task *prev_task = nullptr; // In case this is recursively called.
-	uint64_t prev_task_started_usec = 0;
 	bool prev_has_pump_task = false;
 
 	bool safe_for_nodes_backup = is_current_thread_safe_for_nodes();
@@ -119,9 +118,7 @@ void WorkerThreadPool::_process_task(Task *p_task) {
 		task_mutex.lock();
 		p_task->pool_thread_index = pool_thread_index;
 		prev_task = curr_thread.current_task;
-		prev_task_started_usec = curr_thread.task_started_usec;
 		curr_thread.current_task = p_task;
-		curr_thread.task_started_usec = OS::get_singleton()->get_ticks_usec();
 		prev_has_pump_task = curr_thread.has_pump_task;
 		curr_thread.has_pump_task = prev_has_pump_task || p_task->is_pump_task;
 		if (p_task->pending_notify_yield_over) {
@@ -177,7 +174,6 @@ void WorkerThreadPool::_process_task(Task *p_task) {
 #ifdef THREADS_ENABLED
 	{
 		curr_thread.current_task = prev_task;
-		curr_thread.task_started_usec = prev_task_started_usec;
 		curr_thread.has_pump_task = prev_has_pump_task;
 		if (awaited) {
 			awaited_threads_used--;
@@ -641,9 +637,8 @@ Error WorkerThreadPool::wait_for_task_completion(TaskID p_task_id, bool p_progre
 			task_allocator.free(task);
 		}
 	} else {
-		const String description = task->description;
 		task_mutex.unlock();
-		_wait_and_report(task->done_semaphore, "task", description, p_progress_main_thread);
+		_wait_for_semaphore(task->done_semaphore, p_progress_main_thread);
 		task_mutex.lock();
 		task->waiting_user--;
 		if (task->waiting_pool == 0 && task->waiting_user == 0) {
@@ -955,78 +950,6 @@ bool WorkerThreadPool::is_group_task_completed(GroupID p_group) const {
 	return (*groupp)->completed.is_set();
 }
 
-String WorkerThreadPool::_describe_running_tasks() const {
-	String text;
-	MutexLock lock(task_mutex);
-	const uint64_t now = OS::get_singleton()->get_ticks_usec();
-	for (const ThreadData &th : threads) {
-		text += vformat(" | %d:", (int)th.index);
-		const Task *task = th.current_task;
-		if (!task) {
-			text += "idle";
-			continue;
-		}
-		if (!task->description.is_empty()) {
-			text += task->description;
-		} else if (task->userdata_type) {
-			text += String(task->userdata_type->name()).get_slicec(',', 0);
-		} else {
-			text += task->is_native ? "native" : "script";
-		}
-		text += vformat(" %.1fms%s%s", (double)(now - th.task_started_usec) / 1000.0, task->low_priority ? " low" : "", th.awaited_task ? " waiting" : "");
-	}
-	int queued = 0;
-	for (const SelfList<Task> *E = task_queue.first(); E; E = E->next()) {
-		queued++;
-	}
-	int queued_low = 0;
-	for (const SelfList<Task> *E = low_priority_task_queue.first(); E; E = E->next()) {
-		queued_low++;
-	}
-	int queued_shaders = 0;
-	for (const SelfList<Task>::List &queue : shader_task_queues) {
-		for (const SelfList<Task> *E = queue.first(); E; E = E->next()) {
-			queued_shaders++;
-		}
-	}
-	return vformat("queued=%d queued_low=%d queued_shaders=%d%s", queued, queued_low, queued_shaders, text);
-}
-
-static bool _reports_long_waits() {
-	static const bool enabled = OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS").to_float() > 0.0;
-	return enabled;
-}
-
-void WorkerThreadPool::_wait_and_report(const Semaphore &p_semaphore, const char *p_kind, const String &p_description, bool p_progress_main_thread) {
-	if (likely(!_reports_long_waits())) {
-		_wait_for_semaphore(p_semaphore, p_progress_main_thread);
-		return;
-	}
-#ifdef THREADS_ENABLED
-	const uint64_t start = OS::get_singleton()->get_ticks_usec();
-	if (p_progress_main_thread) {
-		_wait_for_semaphore(p_semaphore, true);
-		report_long_wait(p_kind, OS::get_singleton()->get_ticks_usec() - start);
-		return;
-	}
-	if (likely(p_semaphore.wait_for_usec(LONG_WAIT_USEC))) {
-		return;
-	}
-	const String running = _describe_running_tasks();
-	p_semaphore.wait();
-	print_line(vformat("[GARDEN_POOL_WAIT] ms=%.1f thread=%d for=%s name=%s at_10ms: %s", (double)(OS::get_singleton()->get_ticks_usec() - start) / 1000.0, (int64_t)Thread::get_caller_id(), p_kind, p_description, running));
-#else
-	_wait_for_semaphore(p_semaphore, p_progress_main_thread);
-#endif
-}
-
-void WorkerThreadPool::report_long_wait(const char *p_kind, uint64_t p_waited_usec) const {
-	if (likely(p_waited_usec < LONG_WAIT_USEC || !_reports_long_waits())) {
-		return;
-	}
-	print_line(vformat("[GARDEN_POOL_WAIT] ms=%.1f thread=%d for=%s at_end: %s", (double)p_waited_usec / 1000.0, (int64_t)Thread::get_caller_id(), p_kind, _describe_running_tasks()));
-}
-
 void WorkerThreadPool::help_and_wait_for_group_task_completion(GroupID p_group) {
 #ifdef THREADS_ENABLED
 	Group *group = nullptr;
@@ -1084,7 +1007,7 @@ void WorkerThreadPool::wait_for_group_task_completion_without_help(GroupID p_gro
 		if (this == singleton) {
 			_unlock_unlockable_mutexes();
 		}
-		_wait_and_report(group->done_semaphore, "group", group->description, p_progress_main_thread);
+		_wait_for_semaphore(group->done_semaphore, p_progress_main_thread);
 		if (this == singleton) {
 			_lock_unlockable_mutexes();
 		}

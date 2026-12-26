@@ -31,160 +31,10 @@
 #include "vulkan_vma_reserve.h"
 
 #include "core/config/project_settings.h"
-#include "core/io/file_access.h"
 #include "core/os/mutex.h"
 #include "core/os/os.h"
-#include "core/os/thread.h"
 #include "core/string/print_string.h"
-#include "core/templates/local_vector.h"
 #include "core/variant/variant.h"
-
-static String _vma_statistics_text(const VmaDetailedStatistics &p_statistics) {
-	const VmaStatistics &sum = p_statistics.statistics;
-	const double mb = 1.0 / 1048576.0;
-	return vformat("taken_mb=%.1f used_mb=%.1f empty_mb=%.1f blocks=%d pieces=%d holes=%d biggest_hole_mb=%.1f biggest_piece_mb=%.1f", double(sum.blockBytes) * mb, double(sum.allocationBytes) * mb, double(sum.blockBytes - sum.allocationBytes) * mb, sum.blockCount, sum.allocationCount, p_statistics.unusedRangeCount, double(p_statistics.unusedRangeSizeMax) * mb, double(p_statistics.allocationSizeMax) * mb);
-}
-
-void vma_print_memory_table(VmaAllocator p_allocator, VmaPool p_device_pool, VmaPool p_mappable_pool) {
-	const VkPhysicalDeviceMemoryProperties *memory_properties = nullptr;
-	vmaGetMemoryProperties(p_allocator, &memory_properties);
-	VmaTotalStatistics table = {};
-	vmaCalculateStatistics(p_allocator, &table);
-	for (uint32_t i = 0; i < memory_properties->memoryTypeCount; i++) {
-		if (table.memoryType[i].statistics.blockBytes > 0) {
-			print_line(vformat("[GARDEN_VMA_TYPE] type=%d heap=%d flags=%d %s", i, memory_properties->memoryTypes[i].heapIndex, int64_t(memory_properties->memoryTypes[i].propertyFlags), _vma_statistics_text(table.memoryType[i])));
-		}
-	}
-	const VmaPool pools[2] = { p_device_pool, p_mappable_pool };
-	const char *names[2] = { "device", "mappable" };
-	for (uint32_t i = 0; i < 2; i++) {
-		if (pools[i] != VK_NULL_HANDLE) {
-			VmaDetailedStatistics statistics = {};
-			vmaCalculatePoolStatistics(p_allocator, pools[i], &statistics);
-			print_line(vformat("[GARDEN_VMA_RESERVE] %s %s", names[i], _vma_statistics_text(statistics)));
-		}
-	}
-}
-
-bool vulkan_logs_driver_memory() {
-	static const bool logs = !OS::get_singleton()->get_environment("GARDEN_DRIVER_MEMORY").is_empty();
-	return logs;
-}
-
-bool vulkan_traces_memory() {
-	static const bool traces = !OS::get_singleton()->get_environment("GARDEN_MEMORY_TRACE").is_empty();
-	return traces;
-}
-
-void vulkan_trace_memory(VmaAllocation p_allocation, const VmaAllocationInfo *p_info, uint32_t p_alignment, uint32_t p_kind) {
-	struct Record {
-		uint64_t allocation = 0;
-		uint64_t size = 0;
-		uint32_t msec = 0;
-		uint32_t alignment = 0;
-		uint32_t kind = 0;
-		uint32_t type = 0;
-	};
-	static Mutex mutex;
-	static Ref<FileAccess> &file = *memnew(Ref<FileAccess>(FileAccess::open(OS::get_singleton()->get_environment("GARDEN_MEMORY_TRACE"), FileAccess::WRITE)));
-	static LocalVector<Record> &records = *memnew(LocalVector<Record>);
-	Record record;
-	record.allocation = uint64_t(p_allocation);
-	record.msec = uint32_t(OS::get_singleton()->get_ticks_msec());
-	record.alignment = p_alignment;
-	record.kind = p_kind;
-	if (p_info != nullptr) {
-		record.size = p_info->size;
-		record.type = p_info->memoryType;
-	}
-	MutexLock lock(mutex);
-	records.push_back(record);
-	if (records.size() >= 4096) {
-		if (file.is_valid()) {
-			file->store_buffer(reinterpret_cast<const uint8_t *>(records.ptr()), records.size() * sizeof(Record));
-			file->flush();
-		}
-		records.clear();
-	}
-}
-
-bool vulkan_logs_pipeline_sizes() {
-	static const bool logs = !OS::get_singleton()->get_environment("GARDEN_PIPELINE_SIZES").is_empty();
-	return logs;
-}
-
-void vulkan_log_pipeline_size(VkDevice p_device, VkPipeline p_pipeline, const String &p_name, uint64_t p_start_usec) {
-	const uint64_t end_usec = OS::get_singleton()->get_ticks_usec();
-	if (p_pipeline == VK_NULL_HANDLE || vkGetPipelineExecutablePropertiesKHR == nullptr || vkGetPipelineExecutableStatisticsKHR == nullptr) {
-		return;
-	}
-	VkPipelineInfoKHR pipeline_info = {};
-	pipeline_info.sType = VK_STRUCTURE_TYPE_PIPELINE_INFO_KHR;
-	pipeline_info.pipeline = p_pipeline;
-	uint32_t count = 0;
-	vkGetPipelineExecutablePropertiesKHR(p_device, &pipeline_info, &count, nullptr);
-	LocalVector<VkPipelineExecutablePropertiesKHR> programs;
-	programs.resize(count);
-	for (VkPipelineExecutablePropertiesKHR &program : programs) {
-		program = {};
-		program.sType = VK_STRUCTURE_TYPE_PIPELINE_EXECUTABLE_PROPERTIES_KHR;
-	}
-	vkGetPipelineExecutablePropertiesKHR(p_device, &pipeline_info, &count, programs.ptr());
-	for (uint32_t i = 0; i < count; i++) {
-		VkPipelineExecutableInfoKHR info = {};
-		info.sType = VK_STRUCTURE_TYPE_PIPELINE_EXECUTABLE_INFO_KHR;
-		info.pipeline = p_pipeline;
-		info.executableIndex = i;
-		uint32_t value_count = 0;
-		vkGetPipelineExecutableStatisticsKHR(p_device, &info, &value_count, nullptr);
-		LocalVector<VkPipelineExecutableStatisticKHR> values;
-		values.resize(value_count);
-		for (VkPipelineExecutableStatisticKHR &value : values) {
-			value = {};
-			value.sType = VK_STRUCTURE_TYPE_PIPELINE_EXECUTABLE_STATISTIC_KHR;
-		}
-		vkGetPipelineExecutableStatisticsKHR(p_device, &info, &value_count, values.ptr());
-		String line;
-		for (uint32_t j = 0; j < value_count; j++) {
-			const VkPipelineExecutableStatisticKHR &value = values[j];
-			const bool is_real = value.format == VK_PIPELINE_EXECUTABLE_STATISTIC_FORMAT_FLOAT64_KHR;
-			line += " | " + String(value.name) + "=" + (is_real ? rtos(value.value.f64) : itos(value.format == VK_PIPELINE_EXECUTABLE_STATISTIC_FORMAT_BOOL32_KHR ? int64_t(value.value.b32) : value.value.i64));
-		}
-		print_line(vformat("[GARDEN_PIPELINE_SIZE] thread=%d at_ms=%d ms=%.1f name=%s part=%s stages=%x", int64_t(Thread::get_caller_id()), end_usec / 1000, double(end_usec - p_start_usec) * 0.001, p_name, String(programs[i].name), int64_t(programs[i].stages)) + line);
-	}
-}
-
-void vulkan_log_driver_memory(VkPhysicalDevice p_device, VmaAllocator p_allocator, const char *p_after, const String &p_name) {
-	if (likely(!vulkan_logs_driver_memory())) {
-		return;
-	}
-	static const double step_mb = MAX(OS::get_singleton()->get_environment("GARDEN_DRIVER_MEMORY").to_float(), 1.0);
-	static Mutex mutex;
-	static double last_mb = 0.0;
-	static uint32_t pipelines = 0;
-	static uint32_t pools = 0;
-	MutexLock lock(mutex);
-	pipelines += p_after[0] == 'p';
-	pools += p_after[0] == 'd';
-	VkPhysicalDeviceMemoryBudgetPropertiesEXT budget = {};
-	budget.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT;
-	VkPhysicalDeviceMemoryProperties2 properties = {};
-	properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2;
-	properties.pNext = &budget;
-	vkGetPhysicalDeviceMemoryProperties2(p_device, &properties);
-	uint64_t blocks = 0;
-	if (p_allocator != nullptr) {
-		VmaBudget budgets[VK_MAX_MEMORY_HEAPS] = {};
-		vmaGetHeapBudgets(p_allocator, budgets);
-		blocks = budgets[0].statistics.blockBytes;
-	}
-	const double driver_mb = (double(budget.heapUsage[0]) - double(blocks)) / 1048576.0;
-	if (Math::abs(driver_mb - last_mb) < step_mb) {
-		return;
-	}
-	print_line(vformat("[GARDEN_DRIVER_STEP] mb=%.1f step=%.1f after=%s pipelines=%d pools=%d at_ms=%d name=%s", driver_mb, driver_mb - last_mb, p_after, pipelines, pools, int64_t(OS::get_singleton()->get_ticks_msec()), p_name));
-	last_mb = driver_mb;
-}
 
 VKAPI_ATTR void VKAPI_CALL vulkan_query_memory_budget(VkPhysicalDevice p_device, VkPhysicalDeviceMemoryProperties2 *r_properties) {
 	struct Query {
@@ -192,15 +42,9 @@ VKAPI_ATTR void VKAPI_CALL vulkan_query_memory_budget(VkPhysicalDevice p_device,
 		VkPhysicalDeviceMemoryBudgetPropertiesEXT last = {};
 		uint64_t last_usec = 0;
 		bool running = false;
-		uint32_t calls = 0;
-		uint32_t reused = 0;
-		uint64_t usec = 0;
-		uint64_t worst = 0;
-		uint64_t last_print = 0;
 	};
 	static Query query;
 	static const uint64_t interval = uint64_t(MAX(0, int(GLOBAL_GET("rendering/rendering_device/vulkan/memory_budget_query_interval_ms")))) * 1000;
-	static const bool log = OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS").to_float() > 0.0;
 	VkPhysicalDeviceMemoryBudgetPropertiesEXT *budget = static_cast<VkPhysicalDeviceMemoryBudgetPropertiesEXT *>(r_properties->pNext);
 	if (budget == nullptr || budget->sType != VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT || budget->pNext != nullptr) {
 		vkGetPhysicalDeviceMemoryProperties2(p_device, r_properties);
@@ -211,7 +55,6 @@ VKAPI_ATTR void VKAPI_CALL vulkan_query_memory_budget(VkPhysicalDevice p_device,
 		MutexLock lock(query.mutex);
 		if (interval > 0 && query.last_usec != 0 && (query.running || begin - query.last_usec < interval)) {
 			*budget = query.last;
-			query.reused++;
 			return;
 		}
 		query.running = true;
@@ -222,18 +65,6 @@ VKAPI_ATTR void VKAPI_CALL vulkan_query_memory_budget(VkPhysicalDevice p_device,
 	query.last = *budget;
 	query.last_usec = end;
 	query.running = false;
-	if (!log) {
-		return;
-	}
-	query.calls++;
-	query.usec += end - begin;
-	query.worst = MAX(query.worst, end - begin);
-	if (end - begin >= 5000 || end - query.last_print >= 1000000) {
-		print_line(vformat("[GARDEN_BUDGET_QUERY] calls=%d ms=%.2f worst_ms=%.2f reused=%d last_on=%s", query.calls, (double)query.usec * 0.001, (double)query.worst * 0.001, query.reused, Thread::is_main_thread() ? "main" : "other"));
-		query.calls = query.reused = 0;
-		query.usec = query.worst = 0;
-		query.last_print = end;
-	}
 }
 
 static void _create_reserve_pool(VmaAllocator p_allocator, const VmaAllocationCreateInfo &p_alloc, VkBufferUsageFlags p_usage, int64_t p_setting_mb, uint32_t p_auto_sixteenths, VkDeviceSize p_block_size, VmaPool &r_pool, uint32_t &r_type) {

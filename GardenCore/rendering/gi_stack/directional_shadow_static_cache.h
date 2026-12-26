@@ -86,31 +86,6 @@ inline bool has_round_directional_zones(bool p_supported, bool p_orthogonal, uin
 	return p_supported && !p_orthogonal && p_view_count == 1 && !p_reflection_probe && GLOBAL_GET_CACHED(bool, "rendering/lights_and_shadows/directional_shadow/zones_around_camera") && GLOBAL_GET_CACHED(bool, "rendering/lights_and_shadows/directional_shadow/fade_by_distance");
 }
 
-inline void note_kept_shadow_casters(uint64_t p_casters, uint32_t p_whole_zones) {
-	static const bool enabled = OS::get_singleton() && OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS").to_float() > 0.0;
-	if (likely(!enabled)) {
-		return;
-	}
-	static uint32_t pictures = 0;
-	static uint32_t drawing = 0;
-	static uint32_t whole_zones = 0;
-	static uint64_t most = 0;
-	static uint64_t total = 0;
-	drawing += p_casters > 0 ? 1 : 0;
-	whole_zones += p_whole_zones;
-	most = MAX(most, p_casters);
-	total += p_casters;
-	if (++pictures < 1000) {
-		return;
-	}
-	print_line(vformat("[GARDEN_SUN_KEPT] pictures=%d drawn_in=%d objects_most=%d objects_mean=%d whole_zones=%d", pictures, drawing, most, total / MAX(1u, drawing), whole_zones));
-	pictures = 0;
-	drawing = 0;
-	whole_zones = 0;
-	most = 0;
-	total = 0;
-}
-
 struct DirectionalCascadeMatchArgs {
 	RID viewport;
 	RID light_instance;
@@ -981,28 +956,6 @@ struct StaticShadowState {
 	uint8_t cached_cascades = 0;
 };
 
-inline bool log_static_shadow_marks() {
-	static const bool enabled = OS::get_singleton() && !OS::get_singleton()->get_environment("GARDEN_SUN_MARKS").is_empty();
-	return enabled;
-}
-
-template <typename InstanceT>
-inline auto static_shadow_mark_owner(const InstanceT *p_instance, int) -> decltype(void(p_instance->object_id), void(p_instance->visible), String()) {
-	return vformat("object=%d mesh=%d shown=%s", uint64_t(p_instance->object_id), p_instance->base.get_id(), p_instance->visible ? "true" : "false");
-}
-
-template <typename InstanceT>
-inline String static_shadow_mark_owner(const InstanceT *p_instance, long) {
-	return String();
-}
-
-template <typename InstanceT>
-inline void note_static_shadow_mark(const InstanceT *p_instance, const AABB &p_box, bool p_absent, const char *p_reason) {
-	if (unlikely(log_static_shadow_marks()) && !p_absent) {
-		print_line(vformat("[GARDEN_SUN_MARK] reason=%s %s at=%s size=%s", p_reason, static_shadow_mark_owner(p_instance, 0), p_box.get_center().round(), p_box.size.round()));
-	}
-}
-
 template <typename ScenarioT, typename InstanceT>
 inline bool is_absent_from_static_shadow(const ScenarioT *p_scenario, const InstanceT *p_instance) {
 	const uint32_t spread_id = p_scenario->static_shadow_invalidation.active_spread_id;
@@ -1024,10 +977,8 @@ inline void invalidate_static_shadow_for_instance(ScenarioT *p_scenario, const I
 	}
 	if (box.size != Vector3()) {
 		const bool absent = is_absent_from_static_shadow(p_scenario, p_instance);
-		note_static_shadow_mark(p_instance, box, absent, p_force ? "moved" : "changed");
 		p_scenario->static_shadow_invalidation.invalidate_aabb(box, 0xFF, absent);
 	} else if (p_instance->static_shadow_state().cached_cascades != 0) {
-		note_static_shadow_mark(p_instance, box, false, "everything");
 		p_scenario->static_shadow_invalidation.invalidate_all();
 	}
 }
@@ -1151,7 +1102,6 @@ inline void invalidate_static_shadow_on_bvh_insert(const InstanceT *p_instance) 
 	}
 	if (!is_instance_dynamic_shadow_caster<InstanceT, InstanceDataT, GeomDataT>(p_instance)) {
 		const bool absent = is_absent_from_static_shadow(p_instance->scenario, p_instance);
-		note_static_shadow_mark(p_instance, p_instance->transformed_aabb, absent, "shown");
 		p_instance->scenario->static_shadow_invalidation.invalidate_aabb(p_instance->transformed_aabb, 0xFF, absent);
 	}
 }
@@ -1188,7 +1138,6 @@ inline bool try_promote_settled_dynamic_shadow_caster(InstanceDataT &r_idata, ui
 	r_idata.flags &= ~InstanceDataT::FLAG_DYNAMIC_SHADOW_CASTER;
 	if (p_any_hit && p_scenario) {
 		const bool absent = is_absent_from_static_shadow(p_scenario, inst);
-		note_static_shadow_mark(inst, inst->transformed_aabb, absent, "settled");
 		p_scenario->static_shadow_invalidation.invalidate_aabb_concurrent(inst->transformed_aabb, 0xFF, absent);
 	}
 	return p_any_hit;
@@ -1294,7 +1243,6 @@ inline bool sync_static_shadow_visibility_transition(InstanceDataT &r_idata, Sce
 		*p_cached_mask = 0;
 	}
 	if (p_any_hit && p_scenario) {
-		note_static_shadow_mark(inst, inst->transformed_aabb, absent, "distance");
 		p_scenario->static_shadow_invalidation.invalidate_aabb_concurrent(inst->transformed_aabb, effective_mask, absent, range_end_only);
 	}
 	return p_any_hit && !p_now_hidden;
@@ -1506,16 +1454,6 @@ struct DirectionalShadowLightCacheSession {
 		range_end_interval_ms = GLOBAL_GET_CACHED(int, "rendering/lights_and_shadows/directional_shadow/range_end_redraw_interval_ms");
 	}
 
-	static bool log_redraws() {
-		static const bool enabled = OS::get_singleton() && OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS").to_float() > 0.0;
-		return enabled;
-	}
-
-	static bool log_whole_redraws() {
-		static const bool enabled = OS::get_singleton() && OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS").to_float() > 0.0;
-		return enabled;
-	}
-
 	template <typename SpreadT>
 	void begin_frame(SpreadT &r_spread) {
 		r_spread.reset();
@@ -1653,9 +1591,6 @@ struct DirectionalShadowLightCacheSession {
 			r_cascade.static_cache_tiles = limits_all_redraws ? spread->take_tiles(p_q.split_idx, r_cc.changed_tiles, tiles_per_frame, uint64_t(casters_per_frame)) : DirectionalCascadeCache::take_tiles(r_cc.changed_tiles, tiles_per_frame);
 			r_cascade.static_cache_tile_frustum = decltype(r_cascade.static_cache_tile_frustum)(r_cc.build_tile_planes(r_cascade.static_cache_tiles));
 		}
-		if (unlikely(log_redraws())) {
-			print_line(vformat("[GARDEN_SUN_REDRAW] cascade=%d reason=%s tiles=%s waiting=%x", p_q.split_idx, r_cascade.static_cache_append ? "only_added_drawn" : "changed_part_drawn", r_cascade.static_cache_tiles, r_cc.changed_tiles));
-		}
 		return true;
 	}
 
@@ -1668,7 +1603,7 @@ struct DirectionalShadowLightCacheSession {
 		DirectionalCascadeCache &cc = caches[p_q.split_idx];
 		uint32_t change = StaticShadowInvalidationLog::CHANGE_NONE;
 		if (cc.valid && cc.scenario_static_version != scenario_version) {
-			change = invalidation->change_since(cc.scenario_static_version, cc, p_q.split_idx, !append_inserts && tiles_per_frame == 0 && added_interval_ms == 0 && range_end_interval_ms < 0 && !log_redraws());
+			change = invalidation->change_since(cc.scenario_static_version, cc, p_q.split_idx, !append_inserts && tiles_per_frame == 0 && added_interval_ms == 0 && range_end_interval_ms < 0);
 			if (change == StaticShadowInvalidationLog::CHANGE_NONE) {
 				cc.scenario_static_version = scenario_version;
 			}
@@ -1717,9 +1652,6 @@ struct DirectionalShadowLightCacheSession {
 			take_hit(cc, p_q, r_cascade);
 			cc.append_cooldown_frames = 8;
 			r_cascade.static_cache_append = true;
-			if (unlikely(log_redraws())) {
-				print_line(vformat("[GARDEN_SUN_REDRAW] cascade=%d reason=only_added_drawn", p_q.split_idx));
-			}
 			return true;
 		}
 		const uint32_t interval_ms = StaticShadowInvalidationLog::redraw_interval_ms(change, added_interval_ms, range_end_interval_ms);
@@ -1772,9 +1704,6 @@ struct DirectionalShadowLightCacheSession {
 		spread->id = last_spread_id;
 		invalidation->active_spread_id = spread->id;
 		wants_spread = false;
-		if (unlikely(log_redraws())) {
-			print_line(vformat("[GARDEN_SUN_REDRAW] cascade=%d reason=%s over_frames=%d", p_rec.split_idx, miss_reason, spread->slice_count));
-		}
 	}
 
 	template <typename CascadeT>
@@ -1787,9 +1716,6 @@ struct DirectionalShadowLightCacheSession {
 			return;
 		}
 		store_cascade(caches[p_rec.split_idx], p_rec, r_cascade);
-		if (unlikely(log_whole_redraws())) {
-			print_line(vformat("[GARDEN_SUN_REDRAW] cascade=%d reason=%s second_in_frame=%s", p_rec.split_idx, miss_reason, any_rebuilt));
-		}
 		any_rebuilt = true;
 		rebuilt_mask |= 1u << p_rec.split_idx;
 		spread->last_redraw_msec[p_rec.split_idx & 7] = OS::get_singleton()->get_ticks_msec();

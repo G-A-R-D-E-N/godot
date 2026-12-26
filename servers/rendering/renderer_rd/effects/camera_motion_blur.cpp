@@ -95,7 +95,12 @@ CameraMotionBlur::~CameraMotionBlur() {
 	shader.version_free(shader_version);
 }
 
-bool CameraMotionBlur::moves(Ref<RenderSceneBuffersRD> p_render_buffers, const Size2i &p_size, const Projection &p_projection, const Transform3D &p_transform, double p_time, bool p_reset, const Settings &p_settings, Params &r_params) {
+RID CameraMotionBlur::process(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_color, const Size2i &p_size, const Projection &p_projection, const Transform3D &p_transform, double p_time, bool p_reset, const Settings &p_settings) {
+	UniformSetCacheRD *uniform_set_cache = UniformSetCacheRD::get_singleton();
+	ERR_FAIL_NULL_V(uniform_set_cache, RID());
+	MaterialStorage *material_storage = MaterialStorage::get_singleton();
+	ERR_FAIL_NULL_V(material_storage, RID());
+
 	const ObjectID buffers_id = p_render_buffers->get_instance_id();
 	if (histories.size() > 64 && !histories.has(buffers_id)) {
 		histories.clear();
@@ -106,33 +111,26 @@ bool CameraMotionBlur::moves(Ref<RenderSceneBuffersRD> p_render_buffers, const S
 	}
 	const Transform3D open_transform = history.advance(p_time, p_transform, p_settings.shutter_seconds);
 	if (max_motion_pixels(p_projection, p_transform, open_transform, p_settings.sharp_distance, p_size) < MIN_MOTION_PIXELS) {
-		return false;
+		return RID();
 	}
+
+	const RD::DataFormat format = p_render_buffers->get_base_data_format();
+	ERR_FAIL_COND_V(format != RD::DATA_FORMAT_R16G16B16A16_SFLOAT, RID());
+	const RID blurred = p_render_buffers->get_work_texture(RB_SCOPE_CAMERA_MOTION_BLUR, p_size);
 
 	Projection correction;
 	correction.set_depth_correction(true, true, false);
 	const Projection corrected = correction * p_projection;
 
-	r_params = {};
-	MaterialStorage::store_camera(corrected * Projection(open_transform.affine_inverse() * p_transform) * corrected.inverse(), r_params.reprojection_matrix);
-	r_params.resolution[0] = p_size.width;
-	r_params.resolution[1] = p_size.height;
-	r_params.max_pixels = MAX(1.0f, p_settings.max_height_share * p_size.height);
-	r_params.sharp_depth = corrected.xform(Vector3(0, 0, -MAX(p_settings.sharp_distance, 0.01f))).z * 0.5 + 0.5;
-	r_params.samples = CLAMP(p_settings.samples, 2u, 32u);
-	r_params.least_samples = p_settings.samples_follow_motion ? MIN(3u, r_params.samples) : r_params.samples;
-	return true;
-}
-
-RID CameraMotionBlur::process(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_color, const Size2i &p_size, const Params &p_params) {
-	UniformSetCacheRD *uniform_set_cache = UniformSetCacheRD::get_singleton();
-	ERR_FAIL_NULL_V(uniform_set_cache, RID());
-	MaterialStorage *material_storage = MaterialStorage::get_singleton();
-	ERR_FAIL_NULL_V(material_storage, RID());
-
-	const RD::DataFormat format = p_render_buffers->get_base_data_format();
-	ERR_FAIL_COND_V(format != RD::DATA_FORMAT_R16G16B16A16_SFLOAT, RID());
-	const RID blurred = p_render_buffers->get_work_texture(RB_SCOPE_CAMERA_MOTION_BLUR, p_size);
+	PushConstant push_constant;
+	memset(&push_constant, 0, sizeof(PushConstant));
+	MaterialStorage::store_camera(corrected * Projection(open_transform.affine_inverse() * p_transform) * corrected.inverse(), push_constant.reprojection_matrix);
+	push_constant.resolution[0] = p_size.width;
+	push_constant.resolution[1] = p_size.height;
+	push_constant.max_pixels = MAX(1.0f, p_settings.max_height_share * p_size.height);
+	push_constant.sharp_depth = corrected.xform(Vector3(0, 0, -MAX(p_settings.sharp_distance, 0.01f))).z * 0.5 + 0.5;
+	push_constant.samples = CLAMP(p_settings.samples, 2u, 32u);
+	push_constant.least_samples = p_settings.samples_follow_motion ? MIN(3u, push_constant.samples) : push_constant.samples;
 
 	const RID rd_shader = shader.version_get_shader(shader_version, 0);
 	ERR_FAIL_COND_V(rd_shader.is_null(), RID());
@@ -146,7 +144,7 @@ RID CameraMotionBlur::process(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_
 	RD::ComputeListID compute_list = RD::get_singleton()->compute_list_begin();
 	RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, pipeline);
 	RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(rd_shader, 0, u_color, u_depth, u_blurred), 0);
-	RD::get_singleton()->compute_list_set_push_constant(compute_list, &p_params, sizeof(Params));
+	RD::get_singleton()->compute_list_set_push_constant(compute_list, &push_constant, sizeof(PushConstant));
 	RD::get_singleton()->compute_list_dispatch_threads(compute_list, p_size.width, p_size.height, 1);
 	RD::get_singleton()->compute_list_end();
 	RD::get_singleton()->draw_command_end_label();

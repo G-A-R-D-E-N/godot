@@ -1873,7 +1873,6 @@ ProjectSettings::ProjectSettings() {
 #ifdef RD_ENABLED
 	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/rendering_device/vsync/frame_queue_size", PROPERTY_HINT_RANGE, "2,3,1"), 2);
 	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/rendering_device/vsync/swapchain_image_count", PROPERTY_HINT_RANGE, "2,4,1"), 3);
-	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/rendering_device/vsync/test_present_every", PROPERTY_HINT_RANGE, "1,16,1"), 1);
 	GLOBAL_DEF_RST("rendering/rendering_device/vsync/wait_for_window_image_at_copy", false);
 	GLOBAL_DEF_RST("rendering/rendering_device/vsync/present_on_own_queue", false);
 	GLOBAL_DEF_RST("rendering/rendering_device/vsync/present_through_dxgi", false);
@@ -1894,7 +1893,6 @@ ProjectSettings::ProjectSettings() {
 	GLOBAL_DEF_RST(PropertyInfo(Variant::BOOL, "rendering/rendering_device/pipeline_cache/save_while_running"), true);
 	GLOBAL_DEF_RST(PropertyInfo(Variant::STRING, "rendering/rendering_device/pipeline_cache/file_key"), "");
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/rendering_device/pipeline_cache/save_chunk_size_mb", PROPERTY_HINT_RANGE, "0.000001,64.0,0.001,or_greater"), 3.0);
-	GLOBAL_DEF_RST(PropertyInfo(Variant::BOOL, "rendering/rendering_device/vulkan/cluster_rays"), false);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/rendering_device/vulkan/max_descriptors_per_pool", PROPERTY_HINT_RANGE, "1,256,1,or_greater"), 64);
 	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/rendering_device/vulkan/max_descriptors_per_grown_pool", PROPERTY_HINT_RANGE, "0,4096,1,or_greater"), 0);
 	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/rendering_device/vulkan/memory_budget_query_interval_ms", PROPERTY_HINT_RANGE, "0,10000,1"), 0);

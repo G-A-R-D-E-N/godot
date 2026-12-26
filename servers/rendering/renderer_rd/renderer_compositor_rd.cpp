@@ -46,8 +46,7 @@
 #endif
 
 void RendererCompositorRD::blit_render_targets_to_screen(DisplayServerEnums::WindowID p_screen, const RenderingServerTypes::BlitToScreen *p_render_targets, int p_amount) {
-	static const bool leave_window_alone = OS::get_singleton()->get_environment("GARDEN_NO_WINDOW_PICTURE") == "1";
-	if (unlikely(leave_window_alone) || !RD::get_singleton()->screen_takes_frame(p_screen)) {
+	if (!RD::get_singleton()->screen_takes_frame(p_screen)) {
 		return;
 	}
 
@@ -146,13 +145,6 @@ void RendererCompositorRD::begin_frame(double frame_step) {
 	RD::get_singleton()->uniform_sets_make_recently_bound();
 	canvas->set_time(time);
 	scene->set_time(time, frame_step);
-	static const bool prints_textures = OS::get_singleton()->get_environment("OPENCW_VMA_STATS") == "1";
-	static uint64_t next_print_usec = 30000000u;
-	if (unlikely(prints_textures) && OS::get_singleton()->get_ticks_usec() >= next_print_usec) {
-		next_print_usec = OS::get_singleton()->get_ticks_usec() + 60000000u;
-		texture_storage->print_plain_textures();
-		mesh_storage->print_shared_buffers();
-	}
 }
 
 void RendererCompositorRD::end_frame(bool p_present) {

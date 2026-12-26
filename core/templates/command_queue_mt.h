@@ -33,13 +33,9 @@
 #include "core/object/worker_thread_pool.h"
 #include "core/os/condition_variable.h"
 #include "core/os/mutex.h"
-#include "core/os/os.h"
-#include "core/templates/command_queue_sync_log.h"
 #include "core/templates/local_vector.h"
 #include "core/templates/tuple.h"
 #include "core/typedefs.h"
-
-#include <typeinfo>
 
 class CommandQueueMT {
 	static const size_t MAX_COMMAND_SIZE = 1024;
@@ -189,26 +185,6 @@ class CommandQueueMT {
 
 		alignas(uint64_t) char cmd_local_mem[MAX_COMMAND_SIZE];
 
-		static const bool diag_flush = []() -> bool {
-			String env = OS::get_singleton() ? OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS") : String();
-			return env.to_float() > 0.0 && env.to_float() <= 20.0;
-		}();
-		const uint64_t fl_t0 = unlikely(diag_flush) ? OS::get_singleton()->get_ticks_usec() : 0;
-		const bool time_commands = unlikely(diag_flush || CommandQueueSyncLog::is_enabled());
-		const uint64_t sync_log_t0 = unlikely(CommandQueueSyncLog::is_enabled()) ? CommandQueueSyncLog::now_ns() : 0;
-		uint64_t sync_log_commands = 0;
-		uint64_t fl_cmds = 0;
-		uint64_t fl_bytes = 0;
-		uint64_t fl_max_us = 0;
-		const uint64_t fl_bytes_at_start = command_mem.size();
-		struct FlushKind {
-			const std::type_info *type = nullptr;
-			uint32_t count = 0;
-			uint64_t usec = 0;
-		};
-		static constexpr uint32_t FLUSH_KINDS = 64;
-		FlushKind fl_kinds[FLUSH_KINDS];
-
 		while (flush_read_ptr < command_mem.size()) {
 			uint64_t size = *(uint64_t *)&command_mem[flush_read_ptr];
 			flush_read_ptr += sizeof(uint64_t);
@@ -218,26 +194,9 @@ class CommandQueueMT {
 			memcpy(cmd_local_mem, (char *)cmd_original, size);
 
 			lock.temp_unlock();
-			const uint64_t c0 = unlikely(time_commands) ? OS::get_singleton()->get_ticks_usec() : 0;
 			cmd_local->call();
 			const bool needs_sync = cmd_local->sync;
-			const std::type_info *fl_type = unlikely(time_commands) ? &typeid(*cmd_local) : nullptr;
 			cmd_local->~CommandBase();
-			if (unlikely(time_commands)) {
-				const uint64_t cdt = OS::get_singleton()->get_ticks_usec() - c0;
-				if (cdt > fl_max_us) {
-					fl_max_us = cdt;
-				}
-				fl_cmds++;
-				fl_bytes += size;
-				uint32_t kind = 0;
-				while (kind + 1 < FLUSH_KINDS && fl_kinds[kind].type != nullptr && fl_kinds[kind].type != fl_type) {
-					kind++;
-				}
-				fl_kinds[kind].type = fl_type;
-				fl_kinds[kind].count++;
-				fl_kinds[kind].usec += cdt;
-			}
 			lock.temp_relock();
 
 			if (unlikely(needs_sync)) {
@@ -248,20 +207,6 @@ class CommandQueueMT {
 			}
 
 			flush_read_ptr += size;
-			sync_log_commands++;
-		}
-		if (unlikely(sync_log_t0 != 0)) {
-			CommandQueueSyncLog::record_flush(CommandQueueSyncLog::now_ns() - sync_log_t0, sync_log_commands);
-			for (const FlushKind &kind : fl_kinds) {
-				if (kind.count == 0) {
-					break;
-				}
-				CommandQueueSyncLog::record_kind(kind.type, kind.count, kind.usec);
-			}
-		}
-		uint64_t fl_dt = 0;
-		if (unlikely(diag_flush) && fl_cmds > 0u) {
-			fl_dt = OS::get_singleton()->get_ticks_usec() - fl_t0;
 		}
 
 		command_mem.clear();
@@ -271,40 +216,15 @@ class CommandQueueMT {
 		_prevent_sync_wraparound();
 
 		flushing = false;
-		if (unlikely(fl_dt >= 5000u)) {
-			lock.temp_unlock();
-			print_line(vformat("[GARDEN_CMDQ_FLUSH] q=%s ms=%.2f cmds=%d bytes=%d max_cmd=%.2fms bytes_at_start=%d",
-					debug_name, (double)fl_dt * 0.001, (int)fl_cmds, (int)fl_bytes, (double)fl_max_us * 0.001, (int64_t)fl_bytes_at_start));
-			for (int shown = 0; shown < 6; shown++) {
-				FlushKind *best = nullptr;
-				for (FlushKind &kind : fl_kinds) {
-					if (kind.count > 0 && (best == nullptr || kind.usec > best->usec)) {
-						best = &kind;
-					}
-				}
-				if (best == nullptr) {
-					break;
-				}
-				print_line(vformat("[GARDEN_CMDQ_KIND] n=%d ms=%.2f %s", (int)best->count, (double)best->usec * 0.001, best->type->name()));
-				best->count = 0;
-			}
-			lock.temp_relock();
-		}
 	}
 
 	_FORCE_INLINE_ void _wait_for_sync(MutexLock<BinaryMutex> &p_lock) {
-		const char *sync_log_call = CommandQueueSyncLog::call_name;
-		CommandQueueSyncLog::call_name = nullptr;
-		const uint64_t sync_log_t0 = unlikely(CommandQueueSyncLog::is_enabled()) ? CommandQueueSyncLog::now_ns() : 0;
 		sync_awaiters++;
 		uint32_t sync_head_goal = sync_tail;
 		do {
 			sync_cond_var.wait(p_lock);
 		} while (sync_head < sync_head_goal);
 		sync_awaiters--;
-		if (unlikely(sync_log_t0 != 0)) {
-			CommandQueueSyncLog::record_wait(debug_name, sync_log_call, CommandQueueSyncLog::now_ns() - sync_log_t0);
-		}
 		_prevent_sync_wraparound();
 	}
 
@@ -313,17 +233,11 @@ class CommandQueueMT {
 public:
 	template <typename T, typename M, typename... Args>
 	void push(T *p_instance, M p_method, Args &&...p_args) {
-		const uint64_t sync_log_t0 = unlikely(CommandQueueSyncLog::is_enabled()) ? CommandQueueSyncLog::now_ns() : 0;
-		{
-			MutexLock lock(mutex);
-			// Standard command, no sync.
-			using CommandType = Command<T, M, false, Args...>;
-			static_assert(sizeof(CommandType) <= MAX_COMMAND_SIZE);
-			_push_internal<CommandType, false>(lock, p_instance, p_method, std::forward<Args>(p_args)...);
-		}
-		if (unlikely(sync_log_t0 != 0)) {
-			CommandQueueSyncLog::record_push(CommandQueueSyncLog::now_ns() - sync_log_t0);
-		}
+		MutexLock lock(mutex);
+		// Standard command, no sync.
+		using CommandType = Command<T, M, false, Args...>;
+		static_assert(sizeof(CommandType) <= MAX_COMMAND_SIZE);
+		_push_internal<CommandType, false>(lock, p_instance, p_method, std::forward<Args>(p_args)...);
 	}
 
 	template <typename T, typename M, typename... Args>
@@ -384,11 +298,6 @@ public:
 	void set_pump_task_id(WorkerThreadPool::TaskID p_task_id) {
 		MutexLock lock(mutex);
 		pump_task_id = p_task_id;
-	}
-
-	const char *debug_name = "cmdq";
-	void set_debug_name(const char *p_name) {
-		debug_name = p_name ? p_name : "cmdq";
 	}
 
 	CommandQueueMT() {

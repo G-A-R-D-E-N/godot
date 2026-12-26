@@ -33,7 +33,6 @@
 #include "core/config/project_settings.h"
 #include "core/math/convex_hull.h"
 #include "core/object/class_db.h"
-#include "core/os/os.h"
 #include "core/templates/pair.h"
 #include "scene/resources/surface_tool.h"
 #include "servers/rendering/rendering_server.h"
@@ -1599,14 +1598,7 @@ RenderingServerTypes::SurfaceData ArrayMesh::_get_surface_data(int p_surface) co
 	if (surfaces[p_surface].copy.is_valid() && surfaces[p_surface].copy->read(data)) {
 		return data;
 	}
-	static const bool log_reads = OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS").to_float() > 0.0;
-	if (likely(!log_reads)) {
-		return RS::get_singleton()->mesh_get_surface(mesh, p_surface);
-	}
-	const uint64_t start_usec = OS::get_singleton()->get_ticks_usec();
-	data = RS::get_singleton()->mesh_get_surface(mesh, p_surface);
-	print_line(vformat("[GARDEN_MESH_READ] ms=%.2f vertices=%d kb=%d surface=%d kept_mb=%.1f path=%s", (OS::get_singleton()->get_ticks_usec() - start_usec) / 1000.0, data.vertex_count, (data.vertex_data.size() + data.attribute_data.size() + data.skin_data.size() + data.index_data.size()) / 1024, p_surface, SurfaceCopy::total_bytes / 1048576.0, get_path()));
-	return data;
+	return RS::get_singleton()->mesh_get_surface(mesh, p_surface);
 }
 
 Array ArrayMesh::_get_surfaces() const {

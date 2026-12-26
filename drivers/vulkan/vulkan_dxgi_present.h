@@ -45,7 +45,6 @@ private:
 	bool _initialize(VkPhysicalDevice p_physical_device, VkDevice p_device, PFN_vkGetDeviceProcAddr p_get_device_proc, PFN_vkGetPhysicalDeviceProperties2 p_get_properties, void *p_window);
 	bool _create_image(uint32_t p_width, uint32_t p_height, VkFormat p_format);
 	void _wait_for_copies();
-	void _print_how_it_is_shown() const;
 
 public:
 	static constexpr const char *MEMORY_EXTENSION = "VK_KHR_external_memory_win32";

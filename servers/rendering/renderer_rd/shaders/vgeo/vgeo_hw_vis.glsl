@@ -55,15 +55,10 @@ layout(set = 0, binding = 9, std430) readonly buffer DrawSlotsBuffer {
 
 layout(location = 0) flat out uint v_vis_payload;
 #ifndef USE_HW_ROP_OPAQUE
-#ifdef PACK_CUT_OUT
-layout(location = 1) flat out uint v_cut_out;
-layout(location = 2) out vec3 v_uv_alpha;
-#else
 layout(location = 1) flat out float v_fade_alpha;
 layout(location = 2) flat out uint v_mat_id;
 layout(location = 3) flat out uint v_alpha_clip;
 layout(location = 4) out vec3 v_uv_alpha;
-#endif
 #endif
 
 void main() {
@@ -78,13 +73,9 @@ void main() {
 		gl_Position = vec4(-2.0, -2.0, 0.0, 1.0);
 		v_vis_payload = 0u;
 #ifndef USE_HW_ROP_OPAQUE
-#ifdef PACK_CUT_OUT
-		v_cut_out = 0u;
-#else
 		v_fade_alpha = 0.0;
 		v_mat_id = 0u;
 		v_alpha_clip = 0u;
-#endif
 		v_uv_alpha = vec3(0.0);
 #endif
 		return;
@@ -109,13 +100,9 @@ void main() {
 #endif
 	v_vis_payload = vgeo_pack_payload32(slot, tri_id);
 #ifndef USE_HW_ROP_OPAQUE
-#ifdef PACK_CUT_OUT
-	v_cut_out = vgeo_pack_cut_out(cref.draw_flags, cref.material_id);
-#else
 	v_fade_alpha = vgeo_get_fade(cref.draw_flags);
 	v_mat_id = cref.material_id;
 	v_alpha_clip = (cref.draw_flags & VGEO_DRAW_ALPHA_CLIP) | (vgeo_get_fade_step(cluster_view.data) << 8u) | cluster_view.cut_bits;
-#endif
 	v_uv_alpha = vec3(vgeo_unpack_uv(packed_vertex, m), vgeo_get_vertex_alpha(packed_vertex.color_rgba8));
 #endif
 }

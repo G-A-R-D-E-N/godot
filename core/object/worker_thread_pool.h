@@ -143,7 +143,6 @@ private:
 		bool off_frame_cores = false;
 		Task *current_task = nullptr;
 		Task *awaited_task = nullptr; // Null if not awaiting the condition variable, or special value (YIELDING).
-		uint64_t task_started_usec = 0;
 		ConditionVariable cond_var;
 		WorkerThreadPool *pool = nullptr;
 
@@ -204,15 +203,12 @@ private:
 
 	static void _thread_function(void *p_user);
 
-	static constexpr uint64_t LONG_WAIT_USEC = 10000;
 	static bool waiting_threads_help_groups;
 	static bool low_priority_off_frame_cores;
 	static uint32_t max_awaited_threads;
 	static uint32_t threads_free_of_shader_jobs;
 
 	void _process_group_elements(Group *p_group);
-	void _wait_and_report(const Semaphore &p_semaphore, const char *p_kind, const String &p_description, bool p_progress_main_thread);
-	String _describe_running_tasks() const;
 	void _process_task(Task *p_task);
 
 	void _post_tasks(Task **p_tasks, uint32_t p_count, bool p_high_priority, MutexLock<BinaryMutex> &p_lock, bool p_pump_task);
@@ -341,7 +337,6 @@ public:
 	void wait_for_group_task_completion_without_help(GroupID p_group, bool p_progress_main_thread = false);
 	static void set_waiting_threads_help_groups(bool p_enabled) { waiting_threads_help_groups = p_enabled; }
 	static void set_low_priority_off_frame_cores(bool p_enabled) { low_priority_off_frame_cores = p_enabled; }
-	void report_long_wait(const char *p_kind, uint64_t p_waited_usec) const;
 
 	_FORCE_INLINE_ int get_thread_count() const {
 #ifdef THREADS_ENABLED

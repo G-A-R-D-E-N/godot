@@ -91,7 +91,6 @@ class JoltJobSystem final : public JPH::JobSystemWithBarrier {
 	virtual void QueueJob(JPH::JobSystem::Job *p_job) override;
 	virtual void QueueJobs(JPH::JobSystem::Job **p_jobs, JPH::uint p_job_count) override;
 	virtual void FreeJob(JPH::JobSystem::Job *p_job) override;
-	virtual void WaitForJobs(Barrier *p_barrier) override;
 
 	void _reclaim_jobs();
 

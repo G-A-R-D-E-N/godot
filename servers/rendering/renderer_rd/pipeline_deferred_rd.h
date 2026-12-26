@@ -31,7 +31,6 @@
 #pragma once
 
 #include "core/config/project_settings.h"
-#include "core/os/os.h"
 #include "servers/rendering/rendering_device.h"
 
 // Helper class for automatically deferring compilation of a pipeline to a background task.
@@ -80,15 +79,9 @@ protected:
 		if (waiting == nullptr) {
 			return;
 		}
-		static const bool logs = OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS").to_float() > 0.0;
-		const uint64_t start = logs ? OS::get_singleton()->get_ticks_usec() : 0;
 		_create(*waiting);
 		memdelete(waiting);
 		waiting = nullptr;
-		if (unlikely(logs)) {
-			const uint64_t end = OS::get_singleton()->get_ticks_usec();
-			print_line(vformat("[GARDEN_FIRST_USE] at_ms=%d ms=%.2f", end / 1000, double(end - start) * 0.001));
-		}
 	}
 
 	void _wait() {

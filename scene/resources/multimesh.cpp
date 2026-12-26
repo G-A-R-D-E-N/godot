@@ -371,20 +371,6 @@ AABB MultiMesh::get_aabb() const {
 	if (!aabb_known || rid_handed_out.is_set()) {
 		return RenderingServer::get_singleton()->multimesh_get_aabb(multimesh);
 	}
-	static const bool check = !OS::get_singleton()->get_environment("GARDEN_AABB_CHECK").is_empty();
-	if (unlikely(check)) {
-		static SafeNumeric<uint32_t> compared;
-		static SafeNumeric<uint32_t> wrong;
-		const AABB server_aabb = RenderingServer::get_singleton()->multimesh_get_aabb(multimesh);
-		const uint32_t n = compared.increment();
-		if (server_aabb != known_aabb) {
-			wrong.increment();
-			print_line(vformat("[GARDEN_AABB_CHECK] WRONG instances=%d here=%s server=%s", instance_count, String(known_aabb), String(server_aabb)));
-		}
-		if (n % 100 == 0) {
-			print_line(vformat("[GARDEN_AABB_CHECK] compared=%d wrong=%d", (int64_t)n, (int64_t)wrong.get()));
-		}
-	}
 	return known_aabb;
 }
 

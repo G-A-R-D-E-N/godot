@@ -282,8 +282,6 @@ private:
 	HashMap<BufferContent, HeldBytes> held_bytes_by_content;
 	HashMap<BufferContent, RID> buffers_by_content;
 	HashMap<RID, SharedBuffer> shared_buffers;
-	uint64_t shared_buffer_bytes = 0;
-	uint32_t shared_buffer_uses = 0;
 
 	static BufferContent _get_buffer_content(SurfaceBufferKind p_kind, const Vector<uint8_t> &p_data);
 	static RID _create_buffer(SurfaceBufferKind p_kind, const Vector<uint8_t> &p_data, uint32_t p_size, BitField<RD::BufferCreationBits> p_flags);
@@ -305,7 +303,6 @@ private:
 	bool _own_surface_buffer(Mesh *p_mesh, Mesh::Surface &r_surface, RID &r_buffer, SurfaceBufferKind p_kind);
 	void _free_surface_arrays(Mesh::Surface &r_surface);
 	void _note_surface_arrays_changed(Mesh *p_mesh, Mesh::Surface &r_surface);
-	void _log_surface_bytes();
 
 	/* Mesh Instance API */
 
@@ -585,7 +582,6 @@ public:
 	virtual RenderingServerTypes::SurfaceData mesh_get_surface(RID p_mesh, int p_surface) const override;
 
 	virtual RID mesh_surface_get_vertex_buffer_rd_rid(RID p_mesh, int p_surface) const override;
-	void print_shared_buffers();
 	virtual RID mesh_surface_get_attribute_buffer_rd_rid(RID p_mesh, int p_surface) const override;
 	virtual RID mesh_surface_get_skin_buffer_rd_rid(RID p_mesh, int p_surface) const override;
 	virtual RID mesh_surface_get_index_buffer_rd_rid(RID p_mesh, int p_surface) const override;

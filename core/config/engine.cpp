@@ -306,10 +306,6 @@ bool Engine::is_mesh_shaders_disabled() const {
 	return false;
 }
 
-bool Engine::is_cluster_rays_requested() const {
-	return cluster_rays;
-}
-
 #if defined(DEBUG_ENABLED) || defined(DEV_ENABLED)
 bool Engine::is_accurate_breadcrumbs_enabled() const {
 	return accurate_breadcrumbs;

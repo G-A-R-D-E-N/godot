@@ -203,7 +203,7 @@ private:
 
 	Buffer *_get_buffer_from_owner(RID p_buffer);
 	Error _buffer_initialize(Buffer *p_buffer, Span<uint8_t> p_data, uint32_t p_required_align = 32, bool p_clear = false);
-	bool _buffer_create_and_fill(Buffer *p_buffer, Span<uint8_t> p_data, const char *p_kind);
+	bool _buffer_create_and_fill(Buffer *p_buffer, Span<uint8_t> p_data);
 	bool _is_cleared_on_gpu(Span<uint8_t> p_data) const;
 	uint64_t clear_zeros_from_bytes = 0;
 
@@ -218,8 +218,6 @@ private:
 	uint8_t draw_resource_readers_line_end[64] = {};
 	std::atomic<uint32_t> draw_resource_writers = { 0 };
 	std::atomic<uint64_t> draw_resource_changes = { 1 };
-	std::atomic<uint32_t> draw_resource_waits = { 0 };
-	std::atomic<uint32_t> draw_resource_longest_wait_usec = { 0 };
 
 	void _wait_for_draw_resource_readers();
 	class DrawResourceChange {
@@ -246,28 +244,12 @@ private:
 	// swapchain semaphore to be signaled (which causes bubbles).
 	bool split_swapchain_into_its_own_cmd_buffer = true;
 	bool window_waits_at_copy = false;
-	uint32_t test_present_every = 1;
 	WindowPace window_pace;
 	uint64_t window_pace_updated = 0;
 	uint64_t window_pace_frame = 0;
 	bool window_pace_took = true;
 	SafeNumeric<uint32_t> window_forced_frames;
-	struct WindowShown {
-		double refresh = 0.0;
-		double newest = 0.0;
-		double last = 0.0;
-		double age_sum = 0.0;
-		double age_worst = 0.0;
-		uint32_t refreshes = 0;
-		uint32_t repeated = 0;
-		uint32_t drawn = 0;
-		uint32_t handed_over = 0;
-	} window_shown;
 	void _update_window_pace(RenderingContextDriver::SurfaceID p_surface);
-	void _window_frame_ready(uint32_t p_frame, double p_ready_usec);
-	uint32_t test_kept_frames = 0;
-	RDD::SwapChainID test_kept_swap_chain;
-	RDD::FramebufferID test_kept_framebuffer;
 	uint32_t gpu_copy_count = 0;
 	uint32_t direct_copy_count = 0;
 	uint32_t copy_bytes_count = 0;
@@ -1271,16 +1253,7 @@ private:
 	RID_Owner<UniformSet, true> uniform_set_owner;
 
 	static constexpr uint64_t RECENTLY_BOUND_FRAMES = 8;
-	struct ReplacedTextureLog {
-		uint32_t textures = 0;
-		uint32_t users = 0;
-		uint32_t sets_waiting = 0;
-		uint32_t sets_made = 0;
-		uint64_t usec = 0;
-		uint64_t printed_usec = 0;
-	};
 	LocalVector<RID> uniform_sets_to_make;
-	ReplacedTextureLog replaced_texture_log;
 
 	RID _uniform_set_make(const VectorView<Uniform> &p_uniforms, RID p_shader, uint32_t p_shader_set, bool p_linear_pool, RID p_made_again);
 	bool _uniform_set_make_again(RID p_uniform_set, const UniformSet *p_set);
@@ -1490,7 +1463,6 @@ private:
 		// --- Top Level ---
 		uint32_t max_instance_count = 0;
 		bool ray_query_only = false;
-		HashSet<RID> bottom_level_buffers;
 
 		struct InstanceBuffer {
 			RDD::BufferID driver_id;
@@ -1564,8 +1536,6 @@ public:
 		HitShaderBindingTableRange hit_sbt_range = 0;
 		BitField<AccelerationStructureInstanceFlagBits> flags = {};
 		RID blas;
-		uint64_t bottom_level_address = 0;
-		RID bottom_level_buffer;
 	};
 
 	Error blas_build(RID p_blas);
@@ -1576,67 +1546,7 @@ public:
 	uint64_t acceleration_structure_get_size_bytes(RID p_acceleration_structure);
 	Error tlas_build(RID p_tlas, Span<AccelerationStructureInstance> p_instances);
 
-	struct ClusterRaysBufferRange {
-		RID buffer;
-		uint32_t offset = 0;
-	};
-
-	struct ClusterRaysBuildBuffers {
-		ClusterRaysBufferRange records;
-		uint32_t records_stride = 0;
-		ClusterRaysBufferRange count;
-		ClusterRaysBufferRange destination;
-		ClusterRaysBufferRange structure_addresses;
-		ClusterRaysBufferRange structure_sizes;
-		ClusterRaysBufferRange scratch;
-		Span<RID> sources;
-	};
-
-	struct ClusterRaysTopLevelBuffers {
-		ClusterRaysBufferRange source;
-		ClusterRaysBufferRange destination;
-		ClusterRaysBufferRange scratch;
-		ClusterRaysBufferRange commands;
-		ClusterRaysBufferRange command_count;
-		uint32_t max_commands = 1;
-		bool command_count_from_buffer = false;
-		Span<RID> sources;
-	};
-
-	ClusterRays::Limits cluster_rays_get_limits() const;
-	ClusterRays::BuildSizes cluster_rays_get_build_sizes(const ClusterRays::BuildInput &p_input) const;
-	ClusterRays::BuildSizes cluster_rays_get_top_level_sizes(const ClusterRays::TopLevelInput &p_input) const;
-	RID cluster_rays_buffer_create(uint32_t p_size_bytes, Span<uint8_t> p_data = {});
-	Error cluster_rays_build(const ClusterRays::BuildInput &p_input, const ClusterRaysBuildBuffers &p_buffers);
-	Error cluster_rays_build_top_level(const ClusterRays::TopLevelInput &p_input, const ClusterRaysTopLevelBuffers &p_buffers);
-	uint64_t acceleration_structure_get_device_address(RID p_acceleration_structure);
-
-	[[nodiscard]] bool cluster_rays_write_record(uint8_t *r_record, const ClusterRays::ClusterRecord &p_record, const ClusterRays::BuildInput &p_input) {
-		return driver->cluster_rays_write_record(r_record, p_record, p_input);
-	}
-
-	template <typename T>
-	[[nodiscard]] bool cluster_rays_write_record(uint8_t *r_record, const T &p_record) {
-		return driver->cluster_rays_write_record(r_record, p_record);
-	}
-
 private:
-	struct ClusterRaysUses {
-		LocalVector<RDG::ResourceTracker *> trackers;
-		LocalVector<RDG::ResourceUsage> usages;
-
-		void add(RDG::ResourceTracker *p_tracker, bool p_write);
-	};
-
-	HashSet<RID> cluster_rays_top_levels;
-	HashMap<RID, HashSet<RID>> cluster_rays_cluster_buffers;
-
-	uint64_t _cluster_rays_use_range(const ClusterRaysBufferRange &p_range, uint64_t p_size, uint32_t p_alignment, bool p_structure, bool p_write, ClusterRaysUses &r_uses);
-	bool _cluster_rays_use_sources(Span<RID> p_sources, ClusterRaysUses &r_uses);
-	void _cluster_rays_use_top_levels(RID p_buffer, ClusterRaysUses &r_uses);
-	void _cluster_rays_forget_buffer(RID p_buffer);
-	Error _cluster_rays_check_build(Features p_feature);
-
 	/**********************************/
 	/**** HIT SHADER BINDING TABLE ****/
 	/**********************************/
@@ -1834,11 +1744,8 @@ public:
 	bool encode_fast_draws_begin(FastDrawEncoding &r_encoding, bool p_without_material_set);
 	bool encode_fast_draws(const FastDrawItem *p_items, uint32_t p_from, uint32_t p_to, uint32_t p_xforms_set_index, uint32_t p_material_set_index, uint32_t p_push_size, FastDrawEncoding &r_encoding);
 	void encode_fast_draws_end();
-	void take_encoding_waits(uint32_t &r_waits, uint32_t &r_longest_usec);
-	bool draw_list_use_encoding(const FastDrawEncoding &p_encoding, bool p_check_only = false);
+	bool draw_list_use_encoding(const FastDrawEncoding &p_encoding);
 	uint32_t draw_list_submit_fast_run(DrawListID p_list, const FastDrawItem *p_items, const FastDrawEncoding &p_encoding, uint32_t p_run, uint32_t p_xforms_set_index, uint32_t p_material_set_index, uint32_t p_push_size);
-	uint32_t draw_list_check_fast_run(DrawListID p_list, const FastDrawItem *p_items, const FastDrawEncoding &p_encoding, uint32_t p_run, uint32_t p_xforms_set_index, uint32_t p_material_set_index, uint32_t p_push_size);
-	uint32_t draw_list_check_encoding(const FastDrawEncoding &p_encoding) const;
 
 private:
 	void _set_fast_run_state(const FastDrawItem &p_last, const FastDrawRun &p_run, uint32_t p_xforms_set_index, uint32_t p_material_set_index);
@@ -2056,7 +1963,6 @@ private:
 	bool _dependencies_make_mutable(RID p_id, RDG::ResourceTracker *p_resource_tracker);
 
 	RenderingDeviceGraph draw_graph;
-	void _capture_timestamp(const String &p_name, RDG::TimestampOrder p_order);
 
 #ifdef DEBUG_ENABLED
 	bool draw_graph_reorder_commands = true;
@@ -2131,14 +2037,7 @@ private:
 		// Signaled by the command buffer submission. Must wait on this fence before beginning command recording for the frame.
 		RDD::FenceID fence;
 		bool fence_signaled = false;
-		uint64_t input_usec = 0;
-		RDD::QueryPoolID span_pool;
-		bool span_begun = false;
-		uint64_t span_submit_usec = 0;
-		uint64_t span_seen_usec = 0;
 		uint64_t window_asked_usec = 0;
-		uint64_t window_input_usec = 0;
-		bool window_took = false;
 
 		// Semaphores the frame must wait on before executing the command buffer.
 		LocalVector<RDD::SemaphoreID> semaphores_to_wait_on;
@@ -2213,61 +2112,10 @@ protected:
 
 public:
 	void _free_internal(RID p_id);
-	struct FrameEndTimes {
-		enum Step {
-			STEP_TRANSFER,
-			STEP_GRAPH,
-			STEP_END,
-			STEP_SUBMIT,
-			STEP_FENCE,
-			STEP_CALLBACKS,
-			STEP_BEGIN,
-			STEP_FREE,
-			STEP_REST,
-			STEP_MAX,
-		};
-		uint64_t mark = 0;
-		uint64_t lock_usec = 0;
-		uint64_t lock_worst = 0;
-		uint64_t frame[STEP_MAX] = {};
-		uint64_t sum[STEP_MAX] = {};
-		uint64_t worst[STEP_MAX] = {};
-		uint64_t window_start = 0;
-		uint64_t frames = 0;
-		uint64_t input_usec = 0;
-		uint64_t age_sum = 0;
-		uint64_t age_worst = 0;
-		uint64_t age_frames = 0;
-		uint64_t last_report = 0;
-		uint64_t not_held_frames = 0;
-		uint64_t not_held_usec = 0;
-	} frame_end_times;
 
-	struct FrameSpanTimes {
-		uint64_t last_end = 0;
-		int64_t clock_offset = INT64_MAX;
-		int64_t clock_offset_now = INT64_MAX;
-		uint64_t busy = 0;
-		uint64_t idle_thread = 0;
-		uint64_t idle_other = 0;
-		uint64_t idle_between = 0;
-		uint32_t parts = 0;
-		uint64_t queued = 0;
-		uint64_t seen_after = 0;
-		int64_t seen_after_least = INT64_MAX;
-		uint32_t frames = 0;
-		uint32_t seen = 0;
-		uint32_t late = 0;
-	} frame_span_times;
-	void _frame_span_begin(uint32_t p_frame);
-	void _frame_span_report();
-	static bool _frame_end_timing_enabled();
-	void _frame_end_step(FrameEndTimes::Step p_step);
-	void _frame_end_report();
-	static String _frame_end_list(const uint64_t *p_usec, double p_scale);
 	void _begin_frame(bool p_presented = false, bool p_mid_frame = false);
 	RDD::CommandBufferID _finish_recording();
-	void _replay_frame(RDG &p_graph, uint32_t p_frame, RDD::CommandBufferID p_command_buffer, uint32_t p_span_stamp = 1);
+	void _replay_frame(RDG &p_graph, uint32_t p_frame, RDD::CommandBufferID p_command_buffer);
 	void _end_frame();
 	void _execute_frame(uint32_t p_frame, bool p_present);
 
@@ -2279,22 +2127,11 @@ public:
 		RDD::CommandBufferID command_buffer;
 		LocalVector<RDD::SemaphoreID> part_waits;
 		RDD::SemaphoreID part_done;
-		uint32_t part = 0;
 		uint32_t frame = 0;
 		bool present = false;
 		bool exit = false;
 		bool enabled = false;
-		bool live_switch = false;
 		bool pending = false;
-		uint64_t handed_over = 0;
-		uint64_t begin = 0;
-		uint64_t end = 0;
-		uint64_t wake_usec = 0;
-		uint64_t work_usec = 0;
-		uint64_t work_worst = 0;
-		uint64_t join_usec = 0;
-		uint64_t join_worst = 0;
-		uint32_t frames = 0;
 	} frame_end_thread;
 	static constexpr uint32_t MAX_FRAME_PARTS = 2;
 	uint32_t frame_parts_mode = 0;
@@ -2339,7 +2176,6 @@ public:
 	/****************/
 
 	void capture_timestamp(const String &p_name);
-	void capture_timestamp_in_passing(const String &p_name, bool p_first);
 	uint32_t get_captured_timestamps_count() const;
 	uint64_t get_captured_timestamps_frame() const;
 	uint64_t get_captured_timestamp_gpu_time(uint32_t p_index) const;
@@ -2369,7 +2205,6 @@ public:
 	};
 
 	uint64_t get_memory_usage(MemoryType p_type) const;
-	void print_memory_by_kind();
 
 	RenderingDevice *create_local_device();
 
@@ -2423,7 +2258,6 @@ public:
 		FRAME_PART_COLOR,
 	};
 	void send_frame_part(FramePartEnd p_end);
-	void set_frame_input_usec(uint64_t p_usec) { frame_end_times.input_usec = p_usec; }
 
 	RenderingDevice();
 	~RenderingDevice();

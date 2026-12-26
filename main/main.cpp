@@ -574,7 +574,6 @@ void Main::print_help(const char *p_binary) {
 	print_help_option("--rendering-driver <driver>", "Rendering driver (depends on display driver).\n");
 	print_help_option("--gpu-index <device_index>", "Use a specific GPU (only available on the Forward+/Mobile renderers; run with --verbose to get a list of available devices).\n");
 	print_help_option("--disable-mesh-shaders", "Disable Vulkan hardware mesh shaders (VK_EXT_mesh_shader) and fall back to MDI compute culling.\n");
-	print_help_option("--cluster-rays", "Enable Vulkan cluster and partitioned acceleration structures (VK_NV_cluster_acceleration_structure, VK_NV_partitioned_acceleration_structure) if the GPU supports them.\n");
 	print_help_option("--text-driver <driver>", "Text driver (used for font rendering, bidirectional support and shaping).\n");
 	print_help_option("--tablet-driver <driver>", "Pen tablet input driver.\n");
 	print_help_option("--headless", "Enable headless mode (--display-driver headless --audio-driver Dummy). Useful for servers and with --script.\n");
@@ -1178,7 +1177,7 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
 				forwardable_cli_arguments[CLI_SCOPE_PROJECT].push_back(next_arg);
 			}
 		}
-		if (arg == "--disable-mesh-shaders" || arg == "--cluster-rays") {
+		if (arg == "--disable-mesh-shaders") {
 			forwardable_cli_arguments[CLI_SCOPE_TOOL].push_back(arg);
 			forwardable_cli_arguments[CLI_SCOPE_PROJECT].push_back(arg);
 		}
@@ -1334,8 +1333,6 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
 			Engine::singleton->use_validation_layers = true;
 		} else if (arg == "--disable-mesh-shaders") {
 			Engine::singleton->disable_mesh_shaders = true;
-		} else if (arg == "--cluster-rays") {
-			Engine::singleton->cluster_rays = true;
 #ifdef DEBUG_ENABLED
 		} else if (arg == "--gpu-abort") {
 			Engine::singleton->abort_on_gpu_errors = true;
@@ -2425,7 +2422,6 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
 		GLOBAL_DEF_RST("rendering/rendering_device/fallback_to_opengl3", true);
 		GLOBAL_DEF_RST("rendering/rendering_device/graph/early_secondary_recording", false);
 		GLOBAL_DEF_RST("rendering/rendering_device/graph/end_frame_on_own_thread", false);
-		GLOBAL_DEF("rendering/rendering_device/graph/readers_share_transitions", false);
 		GLOBAL_DEF("rendering/rendering_device/make_effect_programs_on_first_use", false);
 		GLOBAL_DEF("rendering/rendering_device/make_replaced_sets_when_bound", true);
 		GLOBAL_DEF("rendering/rendering_device/replace_texture_contents", false);
@@ -5052,20 +5048,7 @@ bool Main::iteration() {
 	XRServer::get_singleton()->_process();
 #endif // XR_DISABLED
 
-	static const uint64_t garden_stall_usec = []() -> uint64_t {
-		String env = OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS");
-		if (env.is_empty()) {
-			return 0;
-		}
-		double ms = env.to_float();
-		return ms > 0.0 ? (uint64_t)(ms * 1000.0) : 0;
-	}();
-	uint64_t garden_phys_total_usec = 0;
-	uint64_t garden_phys_scripts_usec = 0;
-	uint64_t garden_phys_step_usec = 0;
-
 	GodotProfileZoneGrouped(_profile_zone, "physics");
-	const uint64_t garden_phys_start = unlikely(garden_stall_usec > 0) ? OS::get_singleton()->get_ticks_usec() : 0;
 	for (int iters = 0; iters < advance.physics_steps; ++iters) {
 		GodotProfileZone("Physics Step");
 		GodotProfileZoneGroupedFirst(_physics_zone, "setup");
@@ -5097,10 +5080,7 @@ bool Main::iteration() {
 #endif // PHYSICS_2D_DISABLED
 
 		GodotProfileZoneGrouped(_physics_zone, "physics_process");
-		const uint64_t garden_scripts_begin = OS::get_singleton()->get_ticks_usec();
-		const bool garden_wants_exit = OS::get_singleton()->get_main_loop()->physics_process(physics_step * time_scale);
-		garden_phys_scripts_usec += OS::get_singleton()->get_ticks_usec() - garden_scripts_begin;
-		if (garden_wants_exit) {
+		if (OS::get_singleton()->get_main_loop()->physics_process(physics_step * time_scale)) {
 #ifndef PHYSICS_3D_DISABLED
 			PhysicsServer3D::get_singleton()->end_sync();
 #endif // PHYSICS_3D_DISABLED
@@ -5134,9 +5114,7 @@ bool Main::iteration() {
 #ifndef PHYSICS_3D_DISABLED
 		GodotProfileZoneGrouped(_profile_zone, "3D physics");
 		PhysicsServer3D::get_singleton()->end_sync();
-		const uint64_t garden_step_begin = OS::get_singleton()->get_ticks_usec();
 		PhysicsServer3D::get_singleton()->step(physics_step * time_scale);
-		garden_phys_step_usec += OS::get_singleton()->get_ticks_usec() - garden_step_begin;
 #endif // PHYSICS_3D_DISABLED
 
 #ifndef PHYSICS_2D_DISABLED
@@ -5155,9 +5133,6 @@ bool Main::iteration() {
 
 		Engine::get_singleton()->_in_physics = false;
 	}
-	if (unlikely(garden_stall_usec > 0)) {
-		garden_phys_total_usec = OS::get_singleton()->get_ticks_usec() - garden_phys_start;
-	}
 
 	if (Input::get_singleton()->is_agile_input_event_flushing()) {
 		Input::get_singleton()->flush_buffered_events();
@@ -5169,9 +5144,7 @@ bool Main::iteration() {
 	if (OS::get_singleton()->get_main_loop()->process(process_step * time_scale)) {
 		exit = true;
 	}
-	const uint64_t garden_after_proc = unlikely(garden_stall_usec > 0) ? OS::get_singleton()->get_ticks_usec() : 0;
 	message_queue->flush();
-	const uint64_t garden_after_msg = unlikely(garden_stall_usec > 0) ? OS::get_singleton()->get_ticks_usec() : 0;
 
 #ifndef NAVIGATION_2D_DISABLED
 	GodotProfileZoneGrouped(_profile_zone, "process 2D navigation");
@@ -5181,13 +5154,11 @@ bool Main::iteration() {
 	GodotProfileZoneGrouped(_profile_zone, "process 3D navigation");
 	NavigationServer3D::get_singleton()->process(process_step * time_scale);
 #endif // NAVIGATION_3D_DISABLED
-	const uint64_t garden_after_nav = unlikely(garden_stall_usec > 0) ? OS::get_singleton()->get_ticks_usec() : 0;
 
 	GodotProfileZoneGrouped(_profile_zone, "RenderingServer::sync");
 	const uint64_t render_wait_begin = OS::get_singleton()->get_ticks_usec();
 	RenderingServer::get_singleton()->sync(); //sync if still drawing from previous frames.
 	performance->set_render_thread_wait_time(RenderingServer::get_singleton()->is_on_render_thread() ? 0.0 : USEC_TO_SEC(OS::get_singleton()->get_ticks_usec() - render_wait_begin));
-	const uint64_t garden_after_sync = unlikely(garden_stall_usec > 0) ? OS::get_singleton()->get_ticks_usec() : 0;
 
 	GodotProfileZoneGrouped(_profile_zone, "RenderingServer::draw");
 #ifdef RD_ENABLED
@@ -5215,7 +5186,6 @@ bool Main::iteration() {
 
 	process_ticks = OS::get_singleton()->get_ticks_usec() - process_begin;
 	process_max = MAX(process_ticks, process_max);
-	const uint64_t garden_after_draw = unlikely(garden_stall_usec > 0) ? OS::get_singleton()->get_ticks_usec() : 0;
 	uint64_t frame_time = OS::get_singleton()->get_ticks_usec() - ticks;
 
 	GodotProfileZoneGrouped(_profile_zone, "GDExtensionManager::frame");
@@ -5228,26 +5198,6 @@ bool Main::iteration() {
 
 	GodotProfileZoneGrouped(_profile_zone, "AudioServer::update");
 	AudioServer::get_singleton()->update();
-
-	if (unlikely(garden_stall_usec > 0)) {
-		const uint64_t garden_end = OS::get_singleton()->get_ticks_usec();
-		const uint64_t total_usec = garden_end - ticks;
-		if (total_usec >= garden_stall_usec) {
-			print_line(vformat("[GARDEN_STALL] frame=%d total=%.2fms phys=%.2fms(%d scripts=%.2f step=%.2f) proc=%.2fms msg=%.2fms nav=%.2fms rs_sync=%.2fms draw=%.2fms tail=%.2fms",
-					(int64_t)Engine::get_singleton()->_process_frames,
-					(double)total_usec / 1000.0,
-					(double)garden_phys_total_usec / 1000.0,
-					advance.physics_steps,
-					(double)garden_phys_scripts_usec / 1000.0,
-					(double)garden_phys_step_usec / 1000.0,
-					(double)(garden_after_proc - process_begin) / 1000.0,
-					(double)(garden_after_msg - garden_after_proc) / 1000.0,
-					(double)(garden_after_nav - garden_after_msg) / 1000.0,
-					(double)(garden_after_sync - garden_after_nav) / 1000.0,
-					(double)(garden_after_draw - garden_after_sync) / 1000.0,
-					(double)(garden_end - garden_after_draw) / 1000.0));
-		}
-	}
 
 	if (EngineDebugger::is_active()) {
 		EngineDebugger::get_singleton()->iteration(frame_time, process_ticks, physics_process_ticks, physics_step);

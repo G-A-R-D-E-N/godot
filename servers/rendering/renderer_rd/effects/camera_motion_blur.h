@@ -48,16 +48,6 @@ public:
 		bool samples_follow_motion = false;
 	};
 
-	struct Params {
-		float reprojection_matrix[16];
-		float resolution[2];
-		float max_pixels;
-		float sharp_depth;
-		uint32_t samples;
-		uint32_t least_samples;
-		uint32_t pad[2];
-	};
-
 	class PoseHistory {
 		struct Pose {
 			double time = 0.0;
@@ -75,10 +65,19 @@ public:
 	CameraMotionBlur();
 	~CameraMotionBlur();
 
-	bool moves(Ref<RenderSceneBuffersRD> p_render_buffers, const Size2i &p_size, const Projection &p_projection, const Transform3D &p_transform, double p_time, bool p_reset, const Settings &p_settings, Params &r_params);
-	RID process(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_color, const Size2i &p_size, const Params &p_params);
+	RID process(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_color, const Size2i &p_size, const Projection &p_projection, const Transform3D &p_transform, double p_time, bool p_reset, const Settings &p_settings);
 
 private:
+	struct PushConstant {
+		float reprojection_matrix[16];
+		float resolution[2];
+		float max_pixels;
+		float sharp_depth;
+		uint32_t samples;
+		uint32_t least_samples;
+		uint32_t pad[2];
+	};
+
 	CameraMotionBlurShaderRD shader;
 	RID shader_version;
 	RID pipeline;

@@ -123,14 +123,6 @@ float vgeo_get_fade(uint p_draw_flags) {
 	return float((p_draw_flags >> 8u) & 0xFFFFu) * (1.0 / 65535.0);
 }
 
-uint vgeo_pack_cut_out(uint p_draw_flags, uint p_material_id) {
-	return min(p_material_id, 0x3FFFu) | ((p_draw_flags & VGEO_DRAW_ALPHA_CLIP) << 13u) | ((p_draw_flags & 0xFFFF00u) << 8u);
-}
-
-uint vgeo_unpack_cut_out_flags(uint p_packed) {
-	return ((p_packed >> 13u) & VGEO_DRAW_ALPHA_CLIP) | ((p_packed >> 8u) & 0xFFFF00u);
-}
-
 uint vgeo_get_fade_step(VisbufView p_view) {
 	return uint(fract(p_view.camera_high.w) * 16.0) * 7u;
 }

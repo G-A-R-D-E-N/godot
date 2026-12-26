@@ -79,7 +79,6 @@ private:
 	bool generate_spirv_debug_info = false;
 	bool extra_gpu_memory_tracking = false;
 	bool disable_mesh_shaders = false;
-	bool cluster_rays = false;
 #if defined(DEBUG_ENABLED) || defined(DEV_ENABLED)
 	bool accurate_breadcrumbs = false;
 #endif
@@ -215,7 +214,6 @@ public:
 	bool is_generate_spirv_debug_info_enabled() const;
 	bool is_extra_gpu_memory_tracking_enabled() const;
 	bool is_mesh_shaders_disabled() const;
-	bool is_cluster_rays_requested() const;
 #if defined(DEBUG_ENABLED) || defined(DEV_ENABLED)
 	bool is_accurate_breadcrumbs_enabled() const;
 #endif

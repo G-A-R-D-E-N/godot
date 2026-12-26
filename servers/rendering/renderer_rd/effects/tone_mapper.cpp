@@ -81,7 +81,7 @@ ToneMapper::ToneMapper(bool p_use_mobile_version) {
 
 		tonemap_mobile.shader_version = tonemap_mobile.shader.version_create();
 
-		for (int i = 0; i < TONEMAP_MOBILE_MODE_MAX; i++) {
+		for (int i = 0; i < TONEMAP_MODE_MAX; i++) {
 			if (tonemap_mobile.shader.is_variant_enabled(i)) {
 				tonemap_mobile.pipelines[i].setup(tonemap_mobile.shader.version_get_shader(tonemap_mobile.shader_version, i), RD::RENDER_PRIMITIVE_TRIANGLES, RD::PipelineRasterizationState(), RD::PipelineMultisampleState(), RD::PipelineDepthStencilState(), RD::PipelineColorBlendState::create_disabled(), 0);
 			} else {
@@ -103,17 +103,7 @@ ToneMapper::ToneMapper(bool p_use_mobile_version) {
 		tonemap_modes.push_back("\n#define USE_MULTIVIEW\n#define USE_1D_LUT\n");
 		tonemap_modes.push_back("\n#define USE_MULTIVIEW\n#define USE_GLOW_FILTER_BICUBIC\n#define USE_1D_LUT\n");
 
-		for (int i = 0; i < TONEMAP_MODE_NORMAL_MULTIVIEW; i++) {
-			tonemap_modes.push_back("\n#define USE_CAMERA_MOTION_BLUR\n" + tonemap_modes[i]);
-		}
-
-		tonemap.shader.initialize(tonemap_modes, "", Vector<RD::PipelineImmutableSampler>(), { ShaderRD::DynamicBuffer::encode(4, 1) });
-
-		if (!GLOBAL_GET("rendering/camera/motion_blur/join_tonemap")) {
-			for (int i = TONEMAP_MODE_CAMERA_MOTION_BLUR; i < TONEMAP_MODE_MAX; i++) {
-				tonemap.shader.set_variant_enabled(i, false);
-			}
-		}
+		tonemap.shader.initialize(tonemap_modes);
 
 		if (!RendererCompositorRD::get_singleton()->is_xr_enabled()) {
 			tonemap.shader.set_variant_enabled(TONEMAP_MODE_NORMAL_MULTIVIEW, false);
@@ -124,7 +114,6 @@ ToneMapper::ToneMapper(bool p_use_mobile_version) {
 
 		tonemap.shader_version = tonemap.shader.version_create();
 		tonemap.local_exposure_uniforms = RD::get_singleton()->uniform_buffer_create(sizeof(LocalExposureUniforms));
-		tonemap.motion_blur_uniforms.set_uniform_size(0u, sizeof(CameraMotionBlur::Params));
 
 		for (int i = 0; i < TONEMAP_MODE_MAX; i++) {
 			if (tonemap.shader.is_variant_enabled(i)) {
@@ -142,12 +131,7 @@ ToneMapper::~ToneMapper() {
 	} else {
 		tonemap.shader.version_free(tonemap.shader_version);
 		RD::get_singleton()->free_rid(tonemap.local_exposure_uniforms);
-		tonemap.motion_blur_uniforms.uninit();
 	}
-}
-
-bool ToneMapper::can_blur_camera_motion() const {
-	return !using_mobile_version && tonemap.shader.is_variant_enabled(TONEMAP_MODE_CAMERA_MOTION_BLUR);
 }
 
 void ToneMapper::tonemapper(RID p_source_color, RID p_dst_framebuffer, const TonemapSettings &p_settings) {
@@ -254,15 +238,6 @@ void ToneMapper::tonemapper(RID p_source_color, RID p_dst_framebuffer, const Ton
 	const bool use_local_median = use_local_exposure && p_settings.local_exposure_median.is_valid();
 	RD::Uniform u_local_median(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 4, nearest_sampler, use_local_median ? p_settings.local_exposure_median : texture_storage->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_WHITE));
 
-	if (p_settings.prepares_camera_motion_blur) {
-		tonemap.pipelines[mode + TONEMAP_MODE_CAMERA_MOTION_BLUR].get_render_pipeline(RD::INVALID_ID, RD::get_singleton()->framebuffer_get_format(p_dst_framebuffer));
-	}
-	if (p_settings.use_camera_motion_blur) {
-		mode += TONEMAP_MODE_CAMERA_MOTION_BLUR;
-		tonemap.motion_blur_uniforms.prepare_for_upload();
-		tonemap.motion_blur_uniforms.upload(0u, &p_settings.camera_motion_blur, sizeof(CameraMotionBlur::Params));
-	}
-
 	RD::Uniform u_source_color(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, p_settings.bilinear_filtering ? default_sampler : nearest_sampler, p_source_color);
 
 	RD::Uniform u_exposure_texture(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, default_sampler, p_settings.exposure_texture);
@@ -279,11 +254,6 @@ void ToneMapper::tonemapper(RID p_source_color, RID p_dst_framebuffer, const Ton
 	RD::get_singleton()->draw_list_bind_uniform_set(draw_list, uniform_set_cache->get_cache(shader, 1, u_exposure_texture), 1);
 	RD::get_singleton()->draw_list_bind_uniform_set(draw_list, uniform_set_cache->get_cache(shader, 2, u_glow_texture, u_glow_map), 2);
 	RD::get_singleton()->draw_list_bind_uniform_set(draw_list, uniform_set_cache->get_cache(shader, 3, u_color_correction_texture, u_local_grid, u_local_wide, u_local_uniforms, u_local_median), 3);
-	if (p_settings.use_camera_motion_blur) {
-		RD::Uniform u_depth(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, nearest_sampler, p_settings.depth_texture);
-		RD::Uniform u_motion_blur(RD::UNIFORM_TYPE_UNIFORM_BUFFER_DYNAMIC, 1, tonemap.motion_blur_uniforms._get(0u));
-		RD::get_singleton()->draw_list_bind_uniform_set(draw_list, uniform_set_cache->get_cache(shader, 4, u_depth, u_motion_blur), 4);
-	}
 
 	RD::get_singleton()->draw_list_set_push_constant(draw_list, &tonemap.push_constant, sizeof(TonemapPushConstant));
 	RD::get_singleton()->draw_list_draw(draw_list, false, 1u, 3u);

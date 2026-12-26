@@ -634,7 +634,6 @@ private:
 				// This value is not part of the sort key as there are no more available bits.
 				uint32_t uses_lightmap_specular : 1;
 				uint32_t uses_dithered_fade : 1;
-				uint32_t out_of_lamp_reach : 1;
 			};
 			uint32_t value;
 		};
@@ -647,7 +646,6 @@ private:
 	template <PassMode p_pass_mode, uint32_t p_color_pass_flags = 0>
 	_FORCE_INLINE_ void _render_list_template(RenderingDevice::DrawListID p_draw_list, RenderingDevice::FramebufferFormatID p_framebuffer_Format, RenderListParameters *p_params, uint32_t p_from_element, uint32_t p_to_element);
 	void _render_list(RenderingDevice::DrawListID p_draw_list, RenderingDevice::FramebufferFormatID p_framebuffer_Format, RenderListParameters *p_params, uint32_t p_from_element, uint32_t p_to_element);
-	RD::DrawListID _begin_render_list(RenderListParameters *p_params, RID p_framebuffer, BitField<RD::DrawFlags> p_draw_flags, const Vector<Color> &p_clear_color_values, float p_clear_depth_value, uint32_t p_clear_stencil_value, const Rect2 &p_region, const Rect2i &p_viewport);
 	void _render_list_with_draw_list(RenderListParameters *p_params, RID p_framebuffer, BitField<RD::DrawFlags> p_draw_flags = RD::DRAW_DEFAULT_ALL, const Vector<Color> &p_clear_color_values = Vector<Color>(), float p_clear_depth_value = 0.0, uint32_t p_clear_stencil_value = 0, const Rect2 &p_region = Rect2(), const Rect2i &p_viewport = Rect2i());
 
 	void _fill_instance_data(RenderListType p_render_list, int *p_render_info = nullptr, uint32_t p_offset = 0, int32_t p_max_elements = -1, bool p_update_buffer = true, bool p_shadow_merge = false);
@@ -662,12 +660,8 @@ private:
 		uint32_t count = 0;
 		bool read_ahead = false;
 		LocalVector<uint32_t> feedback_indices;
-		LocalVector<SceneState::InstanceData> expected;
 	};
 	InstanceWriteJob instance_write_job;
-	LocalVector<AABB> lamp_bounds;
-	uint64_t lamp_bounds_version = 0;
-	bool checks_lamp_reach = false;
 
 	struct PreparedList {
 		static constexpr uint32_t CHUNK_ELEMENTS = 128;
@@ -734,10 +728,6 @@ private:
 		bool emulate_point_size = false;
 		bool encode = false;
 		bool encode_without_materials = false;
-		int checking = 0;
-		bool comparing = false;
-		uint32_t compare_expected = 0;
-		uint32_t compare_matched = 0;
 		std::atomic<bool> cancelled = { false };
 		Params params;
 		Params last_params;
@@ -748,24 +738,9 @@ private:
 		uint64_t specialization_changes = 0;
 		uint64_t instance_count_changes = 0;
 
-		uint64_t stat_ready = 0;
-		uint64_t stat_taken = 0;
-		uint64_t stat_late = 0;
-		uint64_t stat_items = 0;
-		uint64_t stat_slow = 0;
-		uint64_t stat_wrong_params = 0;
-		uint64_t stat_checked = 0;
-		uint64_t stat_wrong = 0;
-		uint64_t stat_submit_usec = 0;
-		uint64_t stat_slow_usec = 0;
-		uint64_t stat_copied = 0;
-		uint64_t stat_runs = 0;
-		uint64_t stat_outdated = 0;
-
 		void learn(uint64_t p_shader_generation, uint32_t p_hash, RID p_pipeline) {
 			learned.push_back({ { p_shader_generation, p_hash }, p_pipeline });
 		}
-		void check(uint32_t p_element, const RD::FastDrawItem &p_item, const void *p_push);
 	};
 	enum PreparedPass {
 		PREPARED_PASS_DEPTH,
@@ -777,8 +752,6 @@ private:
 	static constexpr uint32_t MAX_PREPARED_TASKS = 4;
 	WorkerThreadPool::TaskID prepared_tasks[MAX_PREPARED_TASKS] = {};
 	uint32_t prepared_task_count = 0;
-	uint64_t prepared_log_usec = 0;
-	uint64_t prepared_frames = 0;
 	uint64_t instance_count_changes = 0;
 	void _start_prepared_lists();
 	void _move_skin_to_end(bool p_move_in_motion_list, bool p_only_mark = false);
@@ -789,7 +762,6 @@ private:
 	bool _render_prepared_list(RD::DrawListID p_draw_list, RD::FramebufferFormatID p_framebuffer_format, RenderListParameters *p_params);
 	static void _store_instance_data(const GeometryInstanceSurfaceDataCache *p_surface, uint32_t p_feedback_index, InstanceSurfaceBounds &r_bounds, SceneState::InstanceData &r_data);
 	static void _run_instance_write_job(void *p_job);
-	void _list_lamp_bounds(const RenderDataRD *p_render_data);
 	static void _read_ahead_instance(GeometryInstanceSurfaceDataCache *const *p_surfaces, uint32_t p_index, uint32_t p_count, bool p_whole);
 	void _fill_render_list(RenderListType p_render_list, const RenderDataRD *p_render_data, PassMode p_pass_mode, bool p_using_sdfgi = false, bool p_using_opaque_gi = false, bool p_using_motion_pass = false, bool p_append = false, ShadowFade p_shadow_fade = SHADOW_FADE_NONE);
 
@@ -797,7 +769,6 @@ private:
 
 	struct GeometryInstanceData;
 	class GeometryInstanceForwardClustered;
-	bool _is_out_of_lamp_reach(GeometryInstanceForwardClustered *p_instance) const;
 
 	struct ClusterRow {
 		uint32_t row = UINT32_MAX;
@@ -953,8 +924,6 @@ private:
 		bool cluster_list_refused = false;
 		uint32_t transform_version = 0;
 		bool pipelines_ready = false;
-		bool out_of_lamp_reach = false;
-		uint64_t lamp_bounds_version = 0;
 
 		GeometryInstanceForwardClustered() :
 				dirty_list_element(this) {}
@@ -1203,21 +1172,6 @@ private:
 		void wait_for_turn(GeometryInstanceForwardClustered *p_instance);
 		void move_to(RenderList *p_lists, uint32_t *r_taken, const uint32_t *p_until) const;
 	};
-	struct FillTimes {
-		bool enabled = false;
-		uint32_t changed_objects = 0;
-		uint32_t left_kept = 0;
-		uint32_t in_turn = 0;
-		uint64_t changed_usec = 0;
-		uint64_t pipelines_usec = 0;
-		uint64_t kept_usec = 0;
-		uint64_t loop_usec = 0;
-		uint32_t shadow_surfaces = 0;
-		uint64_t shadow_fill_usec = 0;
-		uint64_t shadow_sort_usec = 0;
-		uint64_t shadow_data_usec = 0;
-		uint64_t shadow_draw_usec = 0;
-	} fill_times;
 	static constexpr uint32_t MAX_FILL_PARTS = 16;
 	static constexpr uint32_t MIN_INSTANCES_PER_FILL_PART = 96;
 	FillPart fill_parts[MAX_FILL_PARTS];
@@ -1444,7 +1398,6 @@ protected:
 	} normal_draw_notes;
 
 	void _note_normal_draw(const GeometryInstanceForwardClustered *p_inst, const GeometryInstanceSurfaceDataCache *p_surf, bool p_instance_fits, bool p_flags_fit);
-	static bool _is_left_out(const GeometryInstanceSurfaceDataCache *p_surf, const Vector<String> &p_kinds);
 	SafeNumeric<uint64_t> last_color_left_out_frame;
 	static constexpr bool _was_left_out(uint64_t p_left_out_frame, uint64_t p_frame) { return p_left_out_frame > 0 && p_left_out_frame + 1 >= p_frame; }
 	void _print_normal_draw_notes();

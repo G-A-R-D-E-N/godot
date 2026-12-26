@@ -107,7 +107,6 @@ void RenderingServerDefault::finish_background_frees() {
 }
 
 void RenderingServerDefault::_run_background_frees(uint64_t p_until, uint64_t p_budget_usec) {
-	static const bool print_stats = OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS").to_float() > 0.0;
 	const uint64_t start = OS::get_singleton()->get_ticks_usec();
 	uint64_t budget = p_budget_usec;
 	uint32_t waiting = 0;
@@ -124,10 +123,8 @@ void RenderingServerDefault::_run_background_frees(uint64_t p_until, uint64_t p_
 	} else if (background_free_steps > 0) {
 		background_free_steps--;
 	}
-	const uint32_t steps = background_free_steps;
-	budget += budget * steps;
+	budget += budget * background_free_steps;
 
-	uint32_t freed = 0;
 	uint64_t now = start;
 	while (p_budget_usec == 0 || now - start < budget) {
 		RID rid;
@@ -155,28 +152,8 @@ void RenderingServerDefault::_run_background_frees(uint64_t p_until, uint64_t p_
 			_queue_background_free(rid);
 		} else {
 			_free(rid);
-			freed++;
 		}
 		now = OS::get_singleton()->get_ticks_usec();
-	}
-
-	if (likely(!print_stats)) {
-		return;
-	}
-	BackgroundFreeStats &st = background_free_stats;
-	st.used_usec += now - start;
-	st.worst_usec = MAX(st.worst_usec, now - start);
-	st.oldest_usec = MAX(st.oldest_usec, oldest);
-	st.longest = MAX(st.longest, waiting);
-	st.freed += freed;
-	st.steps = MAX(st.steps, steps);
-	if (now - st.last_print_usec >= 1000000) {
-		if (st.freed > 0) {
-			print_line(vformat("[GARDEN_FREE_QUEUE] freed=%d longest=%d oldest=%.1fms used=%.2fms worst_frame=%.2fms steps=%d",
-					(int)st.freed, (int)st.longest, (double)st.oldest_usec * 0.001, (double)st.used_usec * 0.001, (double)st.worst_usec * 0.001, (int)st.steps));
-		}
-		st = BackgroundFreeStats();
-		st.last_print_usec = now;
 	}
 }
 
@@ -187,24 +164,9 @@ void RenderingServerDefault::request_frame_drawn_callback(const Callable &p_call
 }
 
 void RenderingServerDefault::_draw(bool p_swap_buffers, double frame_step, double p_unscaled_step) {
-	static const uint64_t garden_draw_stall_usec = []() -> uint64_t {
-		String env = OS::get_singleton() ? OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS") : String();
-		return env.to_float() > 0.0 ? 5000 : 0;
-	}();
-	RenderFrameTimes &times = RSG::frame_times;
-	static const bool split_enabled = OS::get_singleton()->get_environment("OPENCW_RCPU_SPLIT") == "1";
-	times.enabled = split_enabled;
-	const bool timing = garden_draw_stall_usec > 0 || split_enabled;
-	const uint64_t gd_t0 = unlikely(timing) ? OS::get_singleton()->get_ticks_usec() : 0;
-#ifdef RD_ENABLED
-	if (unlikely(draw_input_usec != 0) && RD::get_singleton()) {
-		RD::get_singleton()->set_frame_input_usec(draw_input_usec);
-	}
-#endif
 	GodotProfileZoneGroupedFirst(_profile_zone, "rasterizer->begin_frame");
 	RSG::rasterizer->advance_unscaled_time(p_unscaled_step);
 	RSG::rasterizer->begin_frame(frame_step);
-	const uint64_t gd_t1 = unlikely(timing) ? OS::get_singleton()->get_ticks_usec() : 0;
 
 	TIMESTAMP_BEGIN()
 
@@ -226,7 +188,6 @@ void RenderingServerDefault::_draw(bool p_swap_buffers, double frame_step, doubl
 
 	GodotProfileZoneGrouped(_profile_zone, "scene->update");
 	RSG::scene->update();
-	const uint64_t gd_t2 = unlikely(timing) ? OS::get_singleton()->get_ticks_usec() : 0;
 	GodotProfileZoneGrouped(_profile_zone, "canvas->update");
 	RSG::canvas->update();
 
@@ -237,20 +198,16 @@ void RenderingServerDefault::_draw(bool p_swap_buffers, double frame_step, doubl
 
 	GodotProfileZoneGrouped(_profile_zone, "scene->render_probes");
 	RSG::scene->render_probes();
-	const uint64_t gd_t3 = unlikely(timing) ? OS::get_singleton()->get_ticks_usec() : 0;
 
 	GodotProfileZoneGrouped(_profile_zone, "viewport->draw_viewports");
 	RSG::viewport->draw_viewports(p_swap_buffers);
-	const uint64_t gd_t4 = unlikely(timing) ? OS::get_singleton()->get_ticks_usec() : 0;
 
 	GodotProfileZoneGrouped(_profile_zone, "canvas_render->update");
 	RSG::canvas_render->update();
-	const uint64_t gd_t4b = unlikely(timing) ? OS::get_singleton()->get_ticks_usec() : 0;
 
 	GodotProfileZoneGrouped(_profile_zone, "rasterizer->end_frame");
 	RSG::rasterizer->end_frame(p_swap_buffers);
 	RENDER_TIMESTAMP("Update Between Pictures");
-	const uint64_t gd_t5 = unlikely(timing) ? OS::get_singleton()->get_ticks_usec() : 0;
 
 #ifndef XR_DISABLED
 	if (xr_server != nullptr) {
@@ -269,47 +226,6 @@ void RenderingServerDefault::_draw(bool p_swap_buffers, double frame_step, doubl
 		callable_mp(this, &RenderingServerDefault::_run_post_draw_steps).call_deferred();
 	} else {
 		_run_post_draw_steps();
-	}
-	if (unlikely(timing)) {
-		const uint64_t gd_t6 = OS::get_singleton()->get_ticks_usec();
-		if (split_enabled) {
-			if (times.last_draw_end != 0) {
-				times.usec[RenderFrameTimes::PART_BETWEEN_DRAWS] += gd_t0 - times.last_draw_end;
-			}
-			times.usec[RenderFrameTimes::PART_BEGIN] += gd_t1 - gd_t0;
-			times.usec[RenderFrameTimes::PART_SCENE_UPDATE] += gd_t2 - gd_t1;
-			times.usec[RenderFrameTimes::PART_CANVAS_AND_PROBES] += gd_t3 - gd_t2;
-			times.usec[RenderFrameTimes::PART_VIEWPORTS] += gd_t4 - gd_t3;
-			times.usec[RenderFrameTimes::PART_CANVAS_END] += gd_t4b - gd_t4;
-			times.usec[RenderFrameTimes::PART_END_FRAME] += gd_t5 - gd_t4b;
-			times.usec[RenderFrameTimes::PART_POST] += gd_t6 - gd_t5;
-			times.last_draw_end = gd_t6;
-			times.frames++;
-			if (gd_t6 - times.last_print >= 1000000) {
-				static const char *names[RenderFrameTimes::PART_MAX] = { "between", "begin", "scene_update", "canvas_probes", "visibility", "cull_setup", "cull", "meshes", "shadow_lists", "render_scene", "canvas", "to_screen", "viewports", "canvas_end", "end_frame", "post" };
-				String line = vformat("[GARDEN_FRAME_TIMES] frames=%d", (int64_t)times.frames);
-				for (int i = 0; i < RenderFrameTimes::PART_MAX; i++) {
-					line += vformat(" %s=%.3f", names[i], (double)times.usec[i] * 0.001 / (double)times.frames);
-					times.usec[i] = 0;
-				}
-				line += vformat(" cull_instances=%d cull_chunks=%d", times.cull_instances, times.cull_chunks);
-				times.cull_instances = times.cull_chunks = 0;
-				print_line(line);
-				times.frames = 0;
-				times.last_print = gd_t6;
-			}
-		}
-		if (garden_draw_stall_usec > 0 && (gd_t6 - gd_t0) >= garden_draw_stall_usec) {
-			print_line(vformat("[GARDEN_DRAW_STALL] total=%.2fms begin=%.2fms scene_upd=%.2fms probes=%.2fms vp=%.2fms end=%.2fms post=%.2fms of_end_canvas=%.2fms",
-					(double)(gd_t6 - gd_t0) * 0.001,
-					(double)(gd_t1 - gd_t0) * 0.001,
-					(double)(gd_t2 - gd_t1) * 0.001,
-					(double)(gd_t3 - gd_t2) * 0.001,
-					(double)(gd_t4 - gd_t3) * 0.001,
-					(double)(gd_t5 - gd_t4) * 0.001,
-					(double)(gd_t6 - gd_t5) * 0.001,
-					(double)(gd_t4b - gd_t4) * 0.001));
-		}
 	}
 
 	if (RSG::utilities->get_captured_timestamps_count()) {
@@ -349,11 +265,10 @@ void RenderingServerDefault::_draw(bool p_swap_buffers, double frame_step, doubl
 			print_frame_profile_ticks_from = OS::get_singleton()->get_ticks_usec();
 		}
 		double total_time = 0.0;
-		static const bool print_groups = !OS::get_singleton()->get_environment("GARDEN_GPU_PROFILE_GROUPS").is_empty();
 
 		for (int i = 0; i < frame_profile.size() - 1; i++) {
 			String name = frame_profile[i].name;
-			if (!print_groups && (name[0] == '<' || name[0] == '>')) {
+			if (name[0] == '<' || name[0] == '>') {
 				continue;
 			}
 
@@ -375,7 +290,7 @@ void RenderingServerDefault::_draw(bool p_swap_buffers, double frame_step, doubl
 		if (ticks_elapsed > 1000000) {
 			print_line("GPU PROFILE (total " + rtos(total_time) + "ms): ");
 
-			const float print_threshold = print_groups ? 0.001 : 0.01;
+			float print_threshold = 0.01;
 			for (const KeyValue<String, float> &E : print_gpu_profile_task_time) {
 				double time = E.value / double(print_frame_profile_frame_count);
 				if (time > print_threshold) {
@@ -389,11 +304,7 @@ void RenderingServerDefault::_draw(bool p_swap_buffers, double frame_step, doubl
 	}
 
 	GodotProfileZoneGrouped(_profile_zone, "memory_info");
-	const uint64_t memory_begin = unlikely(timing) ? OS::get_singleton()->get_ticks_usec() : 0;
 	RSG::utilities->update_memory_info();
-	if (unlikely(timing) && OS::get_singleton()->get_ticks_usec() - memory_begin >= 2000) {
-		print_line(vformat("[GARDEN_DRAW_GAP] memory_info=%.2fms", (double)(OS::get_singleton()->get_ticks_usec() - memory_begin) * 0.001));
-	}
 }
 
 void RenderingServerDefault::_run_post_draw_steps() {
@@ -626,11 +537,7 @@ void RenderingServerDefault::_thread_loop() {
 	OS::get_singleton()->set_thread_off_frame_cores(false);
 
 	while (!exit) {
-		const uint64_t sync_log_t0 = unlikely(CommandQueueSyncLog::is_enabled()) ? CommandQueueSyncLog::now_ns() : 0;
 		WorkerThreadPool::get_singleton()->yield();
-		if (unlikely(sync_log_t0 != 0)) {
-			CommandQueueSyncLog::record_pump_idle(CommandQueueSyncLog::now_ns() - sync_log_t0);
-		}
 		command_queue.flush_all();
 	}
 
@@ -656,28 +563,18 @@ void RenderingServerDefault::sync() {
 		drawn_since_sync = false;
 	}
 	if (create_thread) {
-		CommandQueueSyncLog::call_name = "frame_end_sync";
 		command_queue.sync();
 	} else {
 		command_queue.flush_all(); // Flush all pending from other threads.
-	}
-	if (unlikely(CommandQueueSyncLog::is_enabled()) && Thread::is_main_thread()) {
-		CommandQueueSyncLog::frame_mark();
 	}
 }
 
 void RenderingServerDefault::draw(bool p_present, double frame_step) {
 	ERR_FAIL_COND_MSG(!Thread::is_main_thread(), "Manually triggering the draw function from the RenderingServer can only be done on the main thread. Call this function from the main thread or use call_deferred().");
 	// Needs to be done before changes is reset to 0, to not force the editor to redraw.
-	static const bool log_gaps = OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS").to_float() > 0.0;
-	const uint64_t signal_begin = log_gaps ? OS::get_singleton()->get_ticks_usec() : 0;
 	RS::get_singleton()->emit_signal(SNAME("frame_pre_draw"));
-	if (log_gaps && OS::get_singleton()->get_ticks_usec() - signal_begin >= 5000) {
-		print_line(vformat("[GARDEN_DRAW_GAP] frame_pre_draw=%.2fms", (double)(OS::get_singleton()->get_ticks_usec() - signal_begin) * 0.001));
-	}
 	changes = 0;
 	drawn_since_sync = true;
-	draw_input_usec = log_gaps ? Engine::get_singleton()->get_frame_ticks() : 0;
 	_spend_background_free_budget();
 	const double unscaled_step = Engine::get_singleton()->get_process_step();
 	if (create_thread) {
@@ -705,7 +602,6 @@ RenderingServerDefault::RenderingServerDefault(bool p_create_thread) {
 	RenderingServer::init();
 
 	create_thread = p_create_thread;
-	command_queue.set_debug_name("rendering");
 	command_queue.set_wake_batch_bytes(MAX(0, (int)GLOBAL_GET("rendering/driver/threads/command_wake_batch_kb")) * 1024);
 }
 

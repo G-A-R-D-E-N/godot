@@ -449,9 +449,6 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 	pipeline_key.wireframe = p_params->force_wireframe;
 	const bool read_ahead = GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/read_ahead");
 	const bool start_variants_in_background = GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/add_objects_when_pipelines_ready");
-	static const bool live_switches = !OS::get_singleton()->get_environment("GARDEN_LIVE_SWITCHES").is_empty();
-	const int ubershader_test = unlikely(live_switches) ? int(ProjectSettings::get_singleton()->get_setting("garden_test/draw_with_ubershader", 0)) : 0;
-	const bool draw_with_ubershader = ubershader_test == 1 || (ubershader_test == 2 && p_pass_mode == PASS_MODE_COLOR) || (ubershader_test == 3 && p_pass_mode != PASS_MODE_COLOR);
 
 	SceneShaderForwardClustered::ShaderSpecialization base_specialization = p_params->base_specialization;
 	if constexpr (p_pass_mode == PASS_MODE_COLOR) {
@@ -635,7 +632,6 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 		if constexpr (p_pass_mode == PASS_MODE_COLOR) {
 			pipeline_specialization.use_light_soft_shadows = element_info.uses_softshadow;
 			pipeline_specialization.use_light_projector = element_info.uses_projector;
-			pipeline_specialization.out_of_lamp_reach = element_info.out_of_lamp_reach;
 			pipeline_specialization.use_lightmap_specular = element_info.uses_lightmap_specular;
 			if (element_info.uses_lightmap) {
 				pipeline_key.color_pass_flags |= SceneShaderForwardClustered::PIPELINE_COLOR_PASS_FLAG_LIGHTMAP;
@@ -645,7 +641,7 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 		}
 
 		const bool specialized_variant_missing = start_variants_in_background ? !shader->poll_or_start_variant(pipeline_key.version, pipeline_key.color_pass_flags, false) : shader->is_shader_variant_precompiling(pipeline_key.version, pipeline_key.color_pass_flags, false);
-		pipeline_key.ubershader = specialized_variant_missing || draw_with_ubershader ? 1 : 0;
+		pipeline_key.ubershader = specialized_variant_missing ? 1 : 0;
 
 		bool emulate_point_size = shader->uses_point_size && scene_shader.emulate_point_size;
 
@@ -690,16 +686,8 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 
 			if (shader != prev_shader || pipeline_hash != prev_pipeline_hash) {
 				RSE::PipelineSource pipeline_source = pipeline_key.ubershader ? RSE::PIPELINE_SOURCE_DRAW : RSE::PIPELINE_SOURCE_SPECIALIZATION;
-				static const bool log_late = OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS").to_float() > 0.0;
-				if (unlikely(log_late) && pipeline_key.ubershader && !shader->pipeline_hash_map.was_requested(pipeline_hash)) {
-					print_line(vformat("[GARDEN_PIPE_LATE] hash=%d version=%d color_flags=%d fb=%d vf=%d prim=%d global=%d precompiling=%s shader=%s", (int64_t)pipeline_hash, (int)pipeline_key.version, (int64_t)pipeline_key.color_pass_flags, (int64_t)pipeline_key.framebuffer_format_id, (int64_t)pipeline_key.vertex_format_id, (int)pipeline_key.primitive_type, (int64_t)global_pipeline_data_compiled.key, shader->is_shader_variant_precompiling(pipeline_key.version, pipeline_key.color_pass_flags, true), shader->path));
-				}
 				pipeline_rd = shader->pipeline_hash_map.get_pipeline(pipeline_key, pipeline_hash, pipeline_key.ubershader && !p_params->leave_out_unready, pipeline_source, pipeline_key.ubershader);
 				if (!pipeline_rd.is_valid()) {
-					if (pipeline_specialization.out_of_lamp_reach && !pipeline_key.ubershader) {
-						pipeline_specialization.out_of_lamp_reach = false;
-						continue;
-					}
 					if (p_params->leave_out_unready && pipeline_key.ubershader) {
 						shader->pipeline_hash_map.move_pipeline_to_front(pipeline_hash);
 						should_request_redraw = true;
@@ -755,9 +743,6 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 			const bool has_mesh_indirect = RendererForwardClusteredFastPath::resolve_surface_indirect(mesh_storage, surf, indirect_gen, shadow_pass, p_params->indirect_pass2_only);
 
 			if (likely(!emulate_point_size && !indirect && !has_mesh_indirect && !pipeline_key.ubershader)) {
-				if (unlikely(p_params->prepared && p_params->prepared->comparing)) {
-					p_params->prepared->check(i, { vertex_array_rd, index_array_rd, active_pipeline_rd, xforms_uniform_set, material_uniform_set, {}, instance_count, uint8_t(index_array_rd.is_valid() ? 1 : 0) }, &push_constant);
-				}
 				fast_batch.push({ vertex_array_rd, index_array_rd, active_pipeline_rd, xforms_uniform_set, material_uniform_set, {}, instance_count, uint8_t(index_array_rd.is_valid() ? 1 : 0) }, &push_constant);
 			} else {
 				if (fast_batch.flush(rd, draw_list)) { prev_vertex_array_rd = prev_index_array_rd = prev_pipeline_rd = prev_xforms_uniform_set = prev_material_uniform_set = RID(); }
@@ -887,7 +872,7 @@ void RenderForwardClustered::_render_list(RenderingDevice::DrawListID p_draw_lis
 	}
 }
 
-RD::DrawListID RenderForwardClustered::_begin_render_list(RenderListParameters *p_params, RID p_framebuffer, BitField<RD::DrawFlags> p_draw_flags, const Vector<Color> &p_clear_color_values, float p_clear_depth_value, uint32_t p_clear_stencil_value, const Rect2 &p_region, const Rect2i &p_viewport) {
+void RenderForwardClustered::_render_list_with_draw_list(RenderListParameters *p_params, RID p_framebuffer, BitField<RD::DrawFlags> p_draw_flags, const Vector<Color> &p_clear_color_values, float p_clear_depth_value, uint32_t p_clear_stencil_value, const Rect2 &p_region, const Rect2i &p_viewport) {
 	RD::FramebufferFormatID fb_format = RD::get_singleton()->framebuffer_get_format(p_framebuffer);
 	p_params->framebuffer_format = fb_format;
 
@@ -896,11 +881,6 @@ RD::DrawListID RenderForwardClustered::_begin_render_list(RenderListParameters *
 	if (p_params->element_count > 0 && !(p_params->prepared && _render_prepared_list(draw_list, fb_format, p_params))) {
 		_render_list(draw_list, fb_format, p_params, 0, p_params->element_count);
 	}
-	return draw_list;
-}
-
-void RenderForwardClustered::_render_list_with_draw_list(RenderListParameters *p_params, RID p_framebuffer, BitField<RD::DrawFlags> p_draw_flags, const Vector<Color> &p_clear_color_values, float p_clear_depth_value, uint32_t p_clear_stencil_value, const Rect2 &p_region, const Rect2i &p_viewport) {
-	_begin_render_list(p_params, p_framebuffer, p_draw_flags, p_clear_color_values, p_clear_depth_value, p_clear_stencil_value, p_region, p_viewport);
 	RD::get_singleton()->draw_list_end();
 }
 
@@ -1080,19 +1060,6 @@ _FORCE_INLINE_ static uint32_t _indices_to_primitives(RSE::PrimitiveType p_primi
 	static const uint32_t subtractor[RSE::PRIMITIVE_MAX] = { 0, 0, 1, 0, 2 };
 	return (p_indices - subtractor[p_primitive]) / divisor[p_primitive];
 }
-bool RenderForwardClustered::_is_left_out(const GeometryInstanceSurfaceDataCache *p_surf, const Vector<String> &p_kinds) {
-	for (const String &kind : p_kinds) {
-		const bool matches = kind == "skinned" ? p_surf->owner->mesh_instance.is_valid()
-				: kind == "multimesh"		   ? (p_surf->owner->base_flags & INSTANCE_DATA_FLAG_MULTIMESH) != 0
-				: kind == "cutout"			   ? p_surf->shader && (p_surf->shader->uses_alpha_clip || p_surf->shader->uses_discard)
-				: kind == "seethrough"		   ? (p_surf->flags & GeometryInstanceSurfaceDataCache::FLAG_PASS_ALPHA) != 0
-											   : p_surf->shader && p_surf->shader->path.contains(kind);
-		if (matches) {
-			return true;
-		}
-	}
-	return false;
-}
 
 static uint8_t get_blended_edge_fade(float p_width_px, float p_smallest_px) {
 	constexpr float FADE_PART = 0.5f;
@@ -1156,12 +1123,7 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 	const uint32_t own_motion_flags = GeometryInstanceSurfaceDataCache::FLAG_USES_MOTION_VECTOR | (scene_state.motion_from_depth ? GeometryInstanceSurfaceDataCache::FLAG_USES_TEMPORAL_REACTIVE : 0);
 	const uint64_t visbuf_epoch = visbuf_live ? RendererRD::VisbufPass::get_live_material_epoch() * 2 + (cluster_draw.mode == CLUSTERS_NORMAL_SHADER ? 1 : 0) : 0;
 	const uint32_t cluster_features = (p_using_opaque_gi ? uint32_t(INSTANCE_DATA_FLAG_USE_GI_BUFFERS) : 0u) | (p_using_sdfgi ? uint32_t(INSTANCE_DATA_FLAG_USE_SDFGI) : 0u) | (needs_motion ? uint32_t(INSTANCE_DATA_FLAGS_DYNAMIC) : 0u);
-	const uint64_t kept_from_usec = unlikely(fill_times.enabled) ? OS::get_singleton()->get_ticks_usec() : 0;
-	const uint32_t kept_before = cluster_list.instances.size();
 	const bool keeps_clusters = p_render_list == RENDER_LIST_OPAQUE && !p_append && _use_cluster_list(visbuf_live && !debug_overdraw, cluster_features);
-	const uint64_t loop_from_usec = unlikely(fill_times.enabled) ? OS::get_singleton()->get_ticks_usec() : 0;
-	fill_times.left_kept += kept_before - cluster_list.instances.size();
-	fill_times.kept_usec += loop_from_usec - kept_from_usec;
 	const bool notes_normal_draws = visbuf_live && unlikely(RendererRD::VisbufPass::is_stats_enabled()) && OS::get_singleton()->get_ticks_usec() - normal_draw_notes.printed_usec >= 1000000u;
 
 	if (!p_append) {
@@ -1174,8 +1136,6 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 		}
 	}
 
-	static const bool live_switches = !OS::get_singleton()->get_environment("GARDEN_LIVE_SWITCHES").is_empty();
-	const Vector<String> left_out = unlikely(live_switches) && p_pass_mode == PASS_MODE_COLOR ? String(ProjectSettings::get_singleton()->get_setting("garden_test/leave_out", "")).split(",", false) : Vector<String>();
 	const uint64_t cluster_list_primitives = keeps_clusters ? cluster_list.primitives : 0u;
 
 	const int culled_count = (int)p_render_data->instances->size();
@@ -1394,10 +1354,6 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 			if (unlikely(notes_normal_draws)) {
 				_note_normal_draw(inst, surf, vb_inst_ok, (surf->flags & (VB_SKIP | (needs_motion ? own_motion_flags : 0u))) == 0);
 			}
-			if (unlikely(!left_out.is_empty()) && _is_left_out(surf, left_out)) {
-				surf = surf->next;
-				continue;
-			}
 			if (unlikely(needs_motion_pipelines) && !surf->motion_pipelines_ready) {
 				surf = surf->next;
 				continue;
@@ -1546,7 +1502,6 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 				fill_instance(turn.instance, nullptr);
 			}
 			part.move_to(render_list, taken, nullptr);
-			fill_times.in_turn += part.turns.size();
 			whole.used |= part.used;
 			whole.primitives += part.primitives;
 		}
@@ -1557,7 +1512,6 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 		fill_instance(get_instance(i), nullptr);
 	}
 
-	fill_times.loop_usec += unlikely(fill_times.enabled) ? OS::get_singleton()->get_ticks_usec() - loop_from_usec : 0;
 	if (p_render_data->render_info && (p_render_list == RENDER_LIST_OPAQUE || p_render_list == RENDER_LIST_SECONDARY)) {
 		p_render_data->render_info->info[p_render_list == RENDER_LIST_OPAQUE ? RSE::VIEWPORT_RENDER_INFO_TYPE_VISIBLE : RSE::VIEWPORT_RENDER_INFO_TYPE_SHADOW][RSE::VIEWPORT_RENDER_INFO_PRIMITIVES_IN_FRAME] += whole.primitives;
 	}
@@ -2394,33 +2348,6 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 		});
 
 		_render_shadow_process();
-		static const bool shadow_dbg = getenv("GARDEN_SHADOW_DEBUG") != nullptr;
-		if (unlikely(shadow_dbg)) {
-			static uint32_t dbg_frame = 0;
-			if ((dbg_frame++ % 60u) == 0u) {
-				uint32_t ds = 0, dd = 0, oc = 0, ps = 0, pd = 0, d_hits = 0, d_rebuilds = 0, p_hits = 0, p_rebuilds = 0;
-				for (uint32_t i = 0; i < p_render_data->directional_shadows.size(); i++) {
-					const RenderShadowData &rs = p_render_data->render_shadows[p_render_data->directional_shadows[i]];
-					ds += rs.static_instances.size();
-					dd += rs.instances.size();
-					d_hits += rs.static_cache_hit ? 1u : 0u;
-					d_rebuilds += rs.static_cache_rebuild ? 1u : 0u;
-				}
-				for (const int &idx : p_render_data->cube_shadows) {
-					const RenderShadowData &rs = p_render_data->render_shadows[idx];
-					oc += rs.static_cache_rebuild ? rs.static_instances.size() : rs.instances.size();
-				}
-				for (uint32_t i = 0; i < p_render_data->shadows.size(); i++) {
-					const RenderShadowData &rs = p_render_data->render_shadows[p_render_data->shadows[i]];
-					ps += rs.static_instances.size();
-					pd += rs.instances.size();
-					p_hits += rs.static_cache_hit ? 1u : 0u;
-					p_rebuilds += rs.static_cache_rebuild ? 1u : 0u;
-				}
-				print_line(vformat("[GARDEN_SHADOW_DEBUG] dir(passes=%d hits=%d reb=%d static=%d dyn=%d) cube(passes=%d inst=%d) pos(passes=%d hits=%d reb=%d static=%d dyn=%d)",
-						p_render_data->directional_shadows.size(), d_hits, d_rebuilds, ds, dd, p_render_data->cube_shadows.size(), oc, p_render_data->shadows.size(), p_hits, p_rebuilds, ps, pd));
-			}
-		}
 	}
 
 #ifdef MODULE_GARDENCORE_ENABLED
@@ -2738,20 +2665,6 @@ bool RenderForwardClustered::_process_sss(Ref<RenderSceneBuffersRD> p_render_buf
 }
 
 void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Color &p_default_bg_color) {
-	static const uint64_t garden_rfc_stall_usec = []() -> uint64_t {
-		String env = OS::get_singleton() ? OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS") : String();
-		return env.to_float() > 0.0 ? MIN(5000, uint64_t(env.to_float() * 1000.0)) : 0;
-	}();
-	static const bool garden_rcpu_split = []() -> bool {
-		String env = OS::get_singleton() ? OS::get_singleton()->get_environment("OPENCW_RCPU_SPLIT") : String();
-		return env == "1" || env == "true" || env == "on";
-	}();
-	const bool grfc_time = (garden_rfc_stall_usec > 0) || garden_rcpu_split;
-	const uint64_t grfc_t0 = unlikely(grfc_time) ? OS::get_singleton()->get_ticks_usec() : 0;
-	fill_times = FillTimes();
-	fill_times.enabled = grfc_time;
-	uint64_t grfc_t_list = 0, grfc_t_sort = 0;
-	uint64_t grfc_t_vbd0 = 0, grfc_t_vbd1 = 0, grfc_t_vbr0 = 0, grfc_t_vbr1 = 0, grfc_t_op1 = 0, grfc_t_alpha0 = 0, grfc_t_alpha1 = 0;
 	scene_state.used_uniform_buffer_count = 0;
 	scene_state.transparent_ssr = false;
 
@@ -2991,13 +2904,11 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	// May have changed due to the above (light buffer enlarged, as an example).
 	_update_render_base_uniform_set();
 
-	const uint64_t grfc_t1 = unlikely(grfc_time) ? OS::get_singleton()->get_ticks_usec() : 0;
 	blends_fades = dithered_instance_fade && rb_data.is_valid() && !is_reflection_probe && !(color_pass_flags & (COLOR_PASS_FLAG_MOTION_VECTORS | COLOR_PASS_FLAG_MULTIVIEW)) && !p_render_data->transparent_bg && rb->get_msaa_3d() == RSE::VIEWPORT_MSAA_DISABLED && !rb->has_texture(RB_SCOPE_VRS, RB_TEXTURE) && rb->get_base_data_format() == RD::DATA_FORMAT_R16G16B16A16_SFLOAT && GLOBAL_GET_CACHED(bool, "rendering/visibility/blended_instance_fade");
 	const RID fade_layer_framebuffer = blends_fades ? rb_data->get_fade_layer_fb() : RID();
 	const uint32_t cluster_motion_flags = using_motion_pass ? COLOR_PASS_FLAG_MOTION_VECTORS : 0;
 	_begin_cluster_draw(p_render_data, is_reflection_probe ? nullptr : rb_data.ptr(), color_pass_flags & ~cluster_motion_flags);
 	_fill_render_list(RENDER_LIST_OPAQUE, p_render_data, PASS_MODE_COLOR, using_sdfgi, using_sdfgi || using_voxelgi || using_ddgi, using_motion_pass);
-	grfc_t_list = unlikely(grfc_time) ? OS::get_singleton()->get_ticks_usec() : 0;
 	const bool merge_across_depth = GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/merge_draws_across_depth");
 	if (GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/sort_from_last_order")) {
 		render_list[RENDER_LIST_OPAQUE].sort_by_key_from_last_order(merge_across_depth);
@@ -3015,13 +2926,11 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	}
 	render_list[RENDER_LIST_FADE].sort_by_key(merge_across_depth);
 	render_list[RENDER_LIST_ALPHA].sort_by_reverse_depth_and_priority();
-	grfc_t_sort = unlikely(grfc_time) ? OS::get_singleton()->get_ticks_usec() : 0;
 
 	int *render_info = p_render_data->render_info ? p_render_data->render_info->info[RSE::VIEWPORT_RENDER_INFO_TYPE_VISIBLE] : (int *)nullptr;
 	struct InstanceWriteGuard {
 		~InstanceWriteGuard() { RD::get_singleton()->buffer_write_tasks_wait(); }
 	} instance_write_guard;
-	_list_lamp_bounds(p_render_data);
 	_fill_instance_data(RENDER_LIST_OPAQUE, render_info);
 	const bool prepare_lists = !is_reflection_probe && rb_data.is_valid() && GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/prepare_lists_on_worker");
 	struct PreparedListsGuard {
@@ -3039,10 +2948,6 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	}
 	_fill_instance_data(RENDER_LIST_MOTION, render_info);
 	_fill_instance_data(RENDER_LIST_FADE, render_info);
-	const uint64_t grfc_t2 = unlikely(grfc_time) ? OS::get_singleton()->get_ticks_usec() : 0;
-	const FillTimes fill_before_shadows = fill_times;
-	fill_times = FillTimes();
-	fill_times.enabled = grfc_time;
 
 	RD::get_singleton()->draw_command_end_label();
 
@@ -3321,11 +3226,9 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 
 	if (depth_pre_pass) {
 		bool needs_pre_resolve = _needs_post_prepass_render(p_render_data, using_sdfgi || using_voxelgi || using_ddgi);
-		grfc_t_vbd0 = unlikely(grfc_time) ? OS::get_singleton()->get_ticks_usec() : 0;
 		const bool look_again_later = visbuf_active && !needs_pre_resolve && RendererRD::VisbufPass::looks_again_after_nodes();
 		const bool pyramid_without_copy = GLOBAL_GET_CACHED(bool, "rendering/occlusion/visbuf_hiz_without_copy") && (!using_unified_hiz || (look_again_later && _is_half_hiz_enough(p_render_data, using_ssr, using_ssil, depth_pass_mode)));
 		visbuf_active = _prepare_depth_prepass_visbuf(p_render_data, rb, depth_framebuffer, depth_pass_clear, needs_pre_resolve, using_sdfgi || using_voxelgi || using_ddgi, visbuf_active, look_again_later, pyramid_without_copy);
-		grfc_t_vbd1 = unlikely(grfc_time) ? OS::get_singleton()->get_ticks_usec() : 0;
 
 		RD::get_singleton()->draw_command_begin_label("Render Depth Pre-Pass");
 
@@ -3358,9 +3261,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		}
 	}
 
-	const uint64_t grfc_t_wait0 = unlikely(grfc_time) ? OS::get_singleton()->get_ticks_usec() : 0;
 	RD::get_singleton()->buffer_write_tasks_wait();
-	const uint64_t grfc_t_wait1 = unlikely(grfc_time) ? OS::get_singleton()->get_ticks_usec() : 0;
 
 	{
 		if (ce_pre_opaque_resolved_color) {
@@ -3404,26 +3305,6 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 			}
 		}
 	}
-	const uint64_t grfc_t3 = unlikely(grfc_time) ? OS::get_singleton()->get_ticks_usec() : 0;
-
-	const bool fewer_waits = rb_data.is_valid() && !is_reflection_probe && depth_pre_pass && scene_shader.depth_prepass_enabled && !use_msaa && rb->get_view_count() == 1 && !rb->has_texture(RB_SCOPE_VRS, RB_TEXTURE) && get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_DISABLED && GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/fewer_waits_around_lighting");
-	const auto store_camera_motion = [&]() {
-		if (motion_vectors_store == nullptr) {
-			motion_vectors_store = memnew(RendererRD::MotionVectorsStore);
-		}
-		RENDER_TIMESTAMP("Camera Motion From Depth");
-		motion_vectors_store->process(rb,
-				p_render_data->scene_data->cam_projection, p_render_data->scene_data->cam_transform,
-				p_render_data->scene_data->prev_cam_projection, p_render_data->scene_data->prev_cam_transform);
-		if (motion_from_depth && rb->has_texture(RB_SCOPE_BUFFERS, RB_TEX_REACTIVE)) {
-			RD::get_singleton()->texture_clear(rb->get_texture(RB_SCOPE_BUFFERS, RB_TEX_REACTIVE), Color(0, 0, 0, 0), 0, 1, 0, rb->get_view_count());
-		}
-	};
-	const bool stores_camera_motion = using_motion_pass && (scale_type == SCALE_MFX || motion_from_depth);
-	const bool stores_motion_early = fewer_waits && stores_camera_motion && !using_pt_signals && rb->has_velocity_buffer(false);
-	if (stores_motion_early) {
-		store_camera_motion();
-	}
 	_pre_opaque_render(p_render_data, using_ssao, using_ssil, using_ssr && !cluster_draw.gives_mirror, using_sscs, using_sdfgi || using_voxelgi || using_ddgi, normal_roughness_views, voxel_gi_views, using_direct_lights && depth_pre_pass);
 	if (cluster_draw.gives_mirror) {
 		_prepare_late_mirror(rb, rb_data);
@@ -3431,7 +3312,6 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	if (sends_parts) {
 		RD::get_singleton()->send_frame_part(RD::FRAME_PART_SHADOWS);
 	}
-	const uint64_t grfc_t4 = unlikely(grfc_time) ? OS::get_singleton()->get_ticks_usec() : 0;
 
 	base_specialization.use_far_shadow = light_storage->has_far_shadow();
 	base_specialization.use_direct_shadow = direct_shadow_factors.is_valid();
@@ -3464,12 +3344,6 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	uint32_t opaque_pass_uniform_buffer_index = _setup_environment(p_render_data, is_reflection_probe, screen_size, screen_size, p_default_bg_color, true, using_upscaling || draws_skin_apart);
 
 	RID rp_uniform_set = _setup_render_pass_uniform_set(RENDER_LIST_OPAQUE, p_render_data, is_multiview, radiance_texture, samplers, opaque_pass_uniform_buffer_index, true);
-
-	const RID sky_framebuffer = fewer_waits ? rb_data->get_color_pass_fb(0) : color_only_framebuffer;
-	const auto draw_sky_in_list = [&](RD::DrawListID p_draw_list) {
-		sky.draw_sky(p_draw_list, rb, p_render_data->environment, sky_framebuffer, time, sky_luminance_multiplier, sky_brightness_multiplier, p_render_data->water_fog_mask);
-	};
-	bool sky_waits = draw_sky || draw_sky_fog_only;
 
 	{
 		bool render_motion_pass = !render_list[RENDER_LIST_MOTION].elements.is_empty();
@@ -3510,45 +3384,24 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 				opaque_draw_flags.clear_flag(RD::DrawFlags(RD::DRAW_CLEAR_COLOR_0 << ((opaque_color_pass_flags & COLOR_PASS_FLAG_SEPARATE_SPECULAR) ? 2 : 1)));
 			}
 			if (visbuf_active) {
-				grfc_t_vbr0 = unlikely(grfc_time) ? OS::get_singleton()->get_ticks_usec() : 0;
 				if (cluster_draw.mode == CLUSTERS_NORMAL_SHADER) {
 					SceneShaderForwardClustered::ShaderSpecialization cluster_specialization = base_specialization;
 					cluster_specialization.use_directional_soft_shadows = p_render_data->directional_light_soft_shadows;
 					_draw_clusters_in_color(rb_data.ptr(), opaque_framebuffer, opaque_draw_flags, c, rp_uniform_set, p_render_data->render_region, cluster_specialization);
 				} else {
-					const bool clears_only_color = fewer_waits && !load_color && opaque_framebuffer == sky_framebuffer;
-					const RID clear_framebuffer = clears_only_color ? FramebufferCacheRD::get_singleton()->get_cache_multiview(1, rb->get_internal_texture()) : opaque_framebuffer;
-					_execute_visbuf_resolve(p_render_data, rb, rb_data, opaque_pass_uniform_buffer_index, clear_framebuffer, opaque_draw_flags, clears_only_color ? Vector<Color>({ clear_color }) : c, radiance_texture, using_separate_specular, using_motion_pass, using_upscaling);
+					_execute_visbuf_resolve(p_render_data, rb, rb_data, opaque_pass_uniform_buffer_index, opaque_framebuffer, opaque_draw_flags, c, radiance_texture, using_separate_specular, using_motion_pass, using_upscaling);
 					if (cluster_draw.gives_mirror) {
 						_draw_late_mirror(p_render_data, rb, rb_data);
 					}
 				}
 				RENDER_TIMESTAMP("Render Opaque Pass");
-				grfc_t_vbr1 = unlikely(grfc_time) ? OS::get_singleton()->get_ticks_usec() : 0;
 			}
 			RenderListParameters render_list_params(render_list[RENDER_LIST_OPAQUE].elements.ptr(), render_list[RENDER_LIST_OPAQUE].element_info.ptr(), draws_skin_apart ? scene_state.skin_from : opaque_count, reverse_cull, PASS_MODE_COLOR, opaque_color_pass_flags, rb_data.is_null(), p_render_data->directional_light_soft_shadows, rp_uniform_set, get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_WIREFRAME, Vector2(), p_render_data->scene_data->lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, p_render_data->scene_data->view_count, 0, base_specialization, !is_reflection_probe);
 			if (prepare_lists) {
 				render_list_params.prepared = &prepared_lists[PREPARED_PASS_COLOR];
 			}
 			render_list_params.leave_out_unready = leave_out_unready;
-			const auto may_touch_sky_from = [&](RenderListType p_list, uint32_t p_from) {
-				const LocalVector<GeometryInstanceSurfaceDataCache *> &elements = render_list[p_list].elements;
-				for (uint32_t i = p_from; i < elements.size(); i++) {
-					const SceneShaderForwardClustered::ShaderData *shader = elements[i]->shader;
-					if (shader->writes_depth || shader->uses_position || shader->writes_modelview_or_projection) {
-						return true;
-					}
-				}
-				return false;
-			};
-			const bool sky_ends_opaque_pass = fewer_waits && sky_waits && !load_color && opaque_framebuffer == sky_framebuffer && !_has_compositor_effect(RSE::COMPOSITOR_EFFECT_CALLBACK_TYPE_POST_OPAQUE, p_render_data) &&
-					!(draws_skin_apart && may_touch_sky_from(RENDER_LIST_OPAQUE, scene_state.skin_from)) && !may_touch_sky_from(RENDER_LIST_MOTION, 0);
-			const RD::DrawListID opaque_draw_list = _begin_render_list(&render_list_params, opaque_framebuffer, opaque_draw_flags, c, 0.0f, 0u, p_render_data->render_region, Rect2i());
-			if (sky_ends_opaque_pass) {
-				draw_sky_in_list(opaque_draw_list);
-				sky_waits = false;
-			}
-			RD::get_singleton()->draw_list_end();
+			_render_list_with_draw_list(&render_list_params, opaque_framebuffer, opaque_draw_flags, c, 0.0f, 0u, p_render_data->render_region);
 			if (draws_skin_apart) {
 				RENDER_TIMESTAMP("Render Skin Pass");
 				RenderListParameters skin_params = render_list_params;
@@ -3565,15 +3418,21 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 				const Vector<Color> skin_clear = { Color(0, 0, 0, 0), Color(0, 0, 0, 0), Color(0, 0, 0, 0), Color(0, 0, 0, 0), Color(0, 0, 0, 0) };
 				_render_list_with_draw_list(&skin_params, rb_data->get_color_pass_fb(skin_color_pass_flags), RD::DrawFlags(skin_draw_flags), skin_clear, 0.0f, 0u, p_render_data->render_region);
 			}
-			grfc_t_op1 = unlikely(grfc_time) ? OS::get_singleton()->get_ticks_usec() : 0;
 		}
 
 		RD::get_singleton()->draw_command_end_label();
 
 		if (using_motion_pass) {
-			if (stores_camera_motion) {
-				if (!stores_motion_early) {
-					store_camera_motion();
+			if (scale_type == SCALE_MFX || motion_from_depth) {
+				if (motion_vectors_store == nullptr) {
+					motion_vectors_store = memnew(RendererRD::MotionVectorsStore);
+				}
+				RENDER_TIMESTAMP("Camera Motion From Depth");
+				motion_vectors_store->process(rb,
+						p_render_data->scene_data->cam_projection, p_render_data->scene_data->cam_transform,
+						p_render_data->scene_data->prev_cam_projection, p_render_data->scene_data->prev_cam_transform);
+				if (motion_from_depth && rb->has_texture(RB_SCOPE_BUFFERS, RB_TEX_REACTIVE)) {
+					RD::get_singleton()->texture_clear(rb->get_texture(RB_SCOPE_BUFFERS, RB_TEX_REACTIVE), Color(0, 0, 0, 0), 0, 1, 0, rb->get_view_count());
 				}
 			} else {
 				Vector<Color> motion_vector_clear_colors;
@@ -3663,11 +3522,14 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		_debug_sdfgi_probes(rb, color_only_framebuffer, p_render_data->scene_data->view_count, cms);
 	}
 
-	if (sky_waits) {
+	if (draw_sky || draw_sky_fog_only) {
 		RENDER_TIMESTAMP("Render Sky");
 
 		RD::get_singleton()->draw_command_begin_label("Draw Sky");
-		draw_sky_in_list(RD::get_singleton()->draw_list_begin(sky_framebuffer, RD::DRAW_DEFAULT_ALL, Vector<Color>(), 1.0f, 0u, p_render_data->render_region));
+		RD::DrawListID draw_list = RD::get_singleton()->draw_list_begin(color_only_framebuffer, RD::DRAW_DEFAULT_ALL, Vector<Color>(), 1.0f, 0u, p_render_data->render_region);
+
+		sky.draw_sky(draw_list, rb, p_render_data->environment, color_only_framebuffer, time, sky_luminance_multiplier, sky_brightness_multiplier, p_render_data->water_fog_mask);
+
 		RD::get_singleton()->draw_list_end();
 		RD::get_singleton()->draw_command_end_label();
 	}
@@ -3918,9 +3780,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 			render_list_params.prepared = &prepared_lists[PREPARED_PASS_ALPHA];
 		}
 		render_list_params.leave_out_unready = leave_out_unready;
-		grfc_t_alpha0 = unlikely(grfc_time) ? OS::get_singleton()->get_ticks_usec() : 0;
 		_render_list_with_draw_list(&render_list_params, alpha_framebuffer, RD::DRAW_DEFAULT_ALL, Vector<Color>(), 0.0f, 0u, p_render_data->render_region);
-		grfc_t_alpha1 = unlikely(grfc_time) ? OS::get_singleton()->get_ticks_usec() : 0;
 	}
 	if (prepare_lists) {
 		_finish_prepared_lists(true);
@@ -4105,134 +3965,6 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 			}
 
 			sdfgi->debug_draw(p_render_data->scene_data->view_count, p_render_data->scene_data->view_projection, p_render_data->scene_data->cam_transform, size.x, size.y, rb->get_render_target(), source_texture, view_rids);
-		}
-	}
-	if (unlikely(grfc_time)) {
-		const uint64_t grfc_t6 = OS::get_singleton()->get_ticks_usec();
-		if (garden_rfc_stall_usec > 0 && (grfc_t6 - grfc_t0) >= garden_rfc_stall_usec) {
-			print_line(vformat("[GARDEN_RFC_STALL] total=%.2fms setup=%.2fms fill=%.2fms prepass=%.2fms pre_op=%.2fms opaque_post=%.2fms",
-					(double)(grfc_t6 - grfc_t0) * 0.001,
-					(double)(grfc_t1 - grfc_t0) * 0.001,
-					(double)(grfc_t2 - grfc_t1) * 0.001,
-					(double)(grfc_t3 - grfc_t2) * 0.001,
-					(double)(grfc_t4 - grfc_t3) * 0.001,
-					(double)(grfc_t6 - grfc_t4) * 0.001));
-			print_line(vformat("[GARDEN_FILL_SPLIT] changed=%d in %.2fms pipelines=%.2fms kept=%.2fms left=%d loop=%.2fms objects=%d in_turn=%d | shadows: changed=%d in %.2fms pipelines=%.2fms loop=%.2fms surfaces=%d fill=%.2fms sort=%.2fms data=%.2fms draw=%.2fms",
-					fill_before_shadows.changed_objects, fill_before_shadows.changed_usec * 0.001, fill_before_shadows.pipelines_usec * 0.001, fill_before_shadows.kept_usec * 0.001, fill_before_shadows.left_kept, fill_before_shadows.loop_usec * 0.001, (int64_t)p_render_data->instances->size(), fill_before_shadows.in_turn,
-					fill_times.changed_objects, fill_times.changed_usec * 0.001, fill_times.pipelines_usec * 0.001, fill_times.loop_usec * 0.001,
-					fill_times.shadow_surfaces, fill_times.shadow_fill_usec * 0.001, fill_times.shadow_sort_usec * 0.001, fill_times.shadow_data_usec * 0.001, fill_times.shadow_draw_usec * 0.001));
-		}
-		if (garden_rcpu_split && !is_reflection_probe) {
-			static uint64_t s_win = 0, s_n = 0, s_tot = 0, s_set = 0, s_fill = 0, s_vbd = 0, s_pre = 0, s_preop = 0, s_vbr = 0, s_op = 0, s_post = 0, s_list = 0, s_sort = 0, s_inst = 0, s_wait = 0, s_alpha = 0, s_before_alpha = 0;
-			if (s_win == 0) {
-				s_win = grfc_t6;
-			}
-			const uint64_t vbd_us = (grfc_t_vbd1 >= grfc_t_vbd0) ? (grfc_t_vbd1 - grfc_t_vbd0) : 0;
-			const uint64_t vbr_us = (grfc_t_vbr1 >= grfc_t_vbr0) ? (grfc_t_vbr1 - grfc_t_vbr0) : 0;
-			const uint64_t pre_tot = (grfc_t3 >= grfc_t2) ? (grfc_t3 - grfc_t2) : 0;
-			const uint64_t op_tot = (grfc_t_op1 >= grfc_t4) ? (grfc_t_op1 - grfc_t4) : 0;
-			s_tot += (grfc_t6 - grfc_t0);
-			s_set += (grfc_t1 - grfc_t0);
-			s_fill += (grfc_t2 - grfc_t1);
-			s_list += (grfc_t_list - grfc_t1);
-			s_sort += (grfc_t_sort - grfc_t_list);
-			s_inst += p_render_data->instances->size();
-			s_wait += grfc_t_wait1 - grfc_t_wait0;
-			s_alpha += grfc_t_alpha1 - grfc_t_alpha0;
-			s_before_alpha += grfc_t_op1 > 0 ? grfc_t_alpha0 - grfc_t_op1 : 0;
-			s_vbd += vbd_us;
-			s_pre += (pre_tot >= vbd_us) ? (pre_tot - vbd_us) : 0;
-			s_preop += (grfc_t4 - grfc_t3);
-			s_vbr += vbr_us;
-			s_op += (op_tot >= vbr_us) ? (op_tot - vbr_us) : 0;
-			s_post += (grfc_t_op1 > 0 && grfc_t6 >= grfc_t_op1) ? (grfc_t6 - grfc_t_op1) : (grfc_t6 - grfc_t4);
-			s_n++;
-			if (grfc_t6 - s_win >= 1000000u) {
-				const double inv = 0.001 / (double)MAX(s_n, 1u);
-				print_line(vformat("[GARDEN_RCPU_SPLIT] win_ms=%.0f f=%d tot=%.3f setup=%.3f fill=%.3f vbd=%.3f pre=%.3f preop=%.3f vbr=%.3f op=%.3f post=%.3f op_el=%d fill_list=%.3f fill_sort=%.3f fill_data=%.3f instances=%d fill_wait=%.3f before_alpha=%.3f alpha=%.3f",
-						(double)(grfc_t6 - s_win) * 0.001, (int)s_n,
-						s_tot * inv, s_set * inv, s_fill * inv, s_vbd * inv, s_pre * inv, s_preop * inv, s_vbr * inv, s_op * inv, s_post * inv,
-						(int)render_list[RENDER_LIST_OPAQUE].elements.size(),
-						s_list * inv, s_sort * inv, (s_fill - s_list - s_sort) * inv, (int64_t)(s_inst / MAX(s_n, 1u)), s_wait * inv, s_before_alpha * inv, s_alpha * inv));
-				uint32_t skinned = 0;
-				uint32_t multimesh = 0;
-				uint32_t particles = 0;
-				uint32_t draws = 0;
-				for (const GeometryInstanceSurfaceDataCache *surf : render_list[RENDER_LIST_OPAQUE].elements) {
-					skinned += surf->owner->mesh_instance.is_valid();
-					multimesh += surf->owner->data->base_type == RSE::INSTANCE_MULTIMESH;
-					particles += surf->owner->data->base_type == RSE::INSTANCE_PARTICLES;
-				}
-				const LocalVector<RenderElementInfo> &infos = render_list[RENDER_LIST_OPAQUE].element_info;
-				for (uint32_t i = 0; i < infos.size(); i += MAX(1u, uint32_t(infos[i].repeat))) {
-					draws++;
-				}
-				print_line(vformat("[GARDEN_OPAQUE_KINDS] opaque=%d skinned=%d multimesh=%d particles=%d draws=%d motion=%d alpha=%d depth_pass=%d depth_mode=%d unified_hiz=%d visbuf=%d",
-						(int64_t)render_list[RENDER_LIST_OPAQUE].elements.size(), skinned, multimesh, particles, draws,
-						(int64_t)render_list[RENDER_LIST_MOTION].elements.size(), (int64_t)render_list[RENDER_LIST_ALPHA].elements.size(),
-						int(depth_pre_pass), int(depth_pass_mode), int(using_unified_hiz), int(visbuf_active)));
-				const RendererRD::MeshStorage *meshes = RendererRD::MeshStorage::get_singleton();
-				HashMap<RID, uint64_t> by_mesh;
-				uint64_t drawn = 0;
-				uint64_t full_detail = 0;
-				uint64_t without_lods = 0;
-				uint64_t skinned_drawn = 0;
-				uint32_t indirect = 0;
-				for (uint32_t i = 0; i < infos.size(); i++) {
-					const GeometryInstanceSurfaceDataCache *surf = render_list[RENDER_LIST_OPAQUE].elements[i];
-					if (surf->indirect_flags & 5u) {
-						indirect++;
-						continue;
-					}
-					const uint64_t copies = MAX(1u, surf->owner->instance_count);
-					const uint64_t triangles = meshes->mesh_surface_get_lod_index_count(surf->surface, infos[i].lod_index) / 3 * copies;
-					drawn += triangles;
-					full_detail += meshes->mesh_surface_get_lod_index_count(surf->surface, 0) / 3 * copies;
-					without_lods += meshes->mesh_surface_get_lod_count(surf->surface) == 0 ? triangles : 0;
-					skinned_drawn += surf->owner->mesh_instance.is_valid() ? triangles : 0;
-					const RSE::InstanceType kind = surf->owner->data->base_type;
-					if (kind != RSE::INSTANCE_MESH && kind != RSE::INSTANCE_MULTIMESH) {
-						continue;
-					}
-					const RID base = surf->owner->data->base;
-					by_mesh[kind == RSE::INSTANCE_MULTIMESH ? meshes->multimesh_get_mesh(base) : base] += triangles;
-				}
-				String heaviest;
-				for (int i = 0; i < 12 && !by_mesh.is_empty(); i++) {
-					HashMap<RID, uint64_t>::Iterator most = by_mesh.begin();
-					for (HashMap<RID, uint64_t>::Iterator E = by_mesh.begin(); E; ++E) {
-						if (E->value > most->value) {
-							most = E;
-						}
-					}
-					heaviest += vformat(" | %d %s", (int64_t)most->value, RSG::mesh_storage->mesh_get_path(most->key));
-					by_mesh.remove(most);
-				}
-				print_line(vformat("[GARDEN_TRIANGLES] drawn=%d full_detail=%d without_lods=%d skinned=%d indirect_draws=%d", (int64_t)drawn, (int64_t)full_detail, (int64_t)without_lods, (int64_t)skinned_drawn, indirect) + heaviest);
-				using Surface = GeometryInstanceSurfaceDataCache;
-				static const uint32_t reader_flags[5] = { Surface::FLAG_USES_SUBSURFACE_SCATTERING, Surface::FLAG_USES_SCREEN_TEXTURE, Surface::FLAG_USES_DEPTH_TEXTURE, Surface::FLAG_USES_BACK_DEPTH_TEXTURE, UINT32_MAX };
-				static const char *reader_names[5] = { "skin_light", "screen_copy", "depth_copy", "back_faces", "all" };
-				String readers;
-				for (int k = 0; k < 5; k++) {
-					HashMap<String, Pair<uint32_t, float>> by_shader;
-					for (RenderListType list : { RENDER_LIST_OPAQUE, RENDER_LIST_MOTION, RENDER_LIST_ALPHA }) {
-						for (const Surface *surf : render_list[list].elements) {
-							if (surf->flags & reader_flags[k]) {
-								Pair<uint32_t, float> &entry = by_shader[surf->shader->path];
-								entry.second = entry.first == 0 ? surf->owner->depth : MIN(entry.second, surf->owner->depth);
-								entry.first++;
-							}
-						}
-					}
-					readers += vformat(" | %s", reader_names[k]);
-					for (const KeyValue<String, Pair<uint32_t, float>> &E : by_shader) {
-						readers += vformat(" [%s n=%d nearest=%.1fm]", E.key, (int64_t)E.value.first, (double)E.value.second);
-					}
-				}
-				print_line("[GARDEN_PASS_READERS]" + readers);
-				s_win = grfc_t6;
-				s_n = s_tot = s_set = s_fill = s_vbd = s_pre = s_preop = s_vbr = s_op = s_post = s_list = s_sort = s_inst = s_wait = s_alpha = s_before_alpha = 0;
-			}
 		}
 	}
 }
@@ -4448,73 +4180,12 @@ void RenderForwardClustered::_render_shadow_begin() {
 	// because _fill_instance_data will do that if it detects p_offset == 0u.
 }
 
-struct SunTileCount {
-	enum Why {
-		WHY_TYPE,
-		WHY_SHADER,
-		WHY_NUMBER,
-		WHY_ADOPTED,
-		WHY_REBUILD,
-		WHY_MAX,
-	};
-	struct Zone {
-		uint32_t passes = 0;
-		uint32_t whole = 0;
-		uint64_t copied = 0;
-		uint64_t drawn = 0;
-		uint64_t casters = 0;
-		uint64_t moved_by_shader = 0;
-		uint32_t why[WHY_MAX] = {};
-	};
-	Zone zones[DirectionalShadowLiveTiles::CASCADES];
-	uint64_t begin = 0;
-	int zone = 0;
-
-	static bool is_on() {
-		static const bool on = !OS::get_singleton()->get_environment("GARDEN_SUN_TILES").is_empty();
-		return on;
-	}
-	void because(Why p_why) {
-		zones[zone].why[p_why]++;
-	}
-	void end_pass(uint64_t p_copied, uint64_t p_drawn) {
-		Zone &z = zones[zone];
-		z.passes++;
-		z.whole += p_copied == DirectionalShadowLiveTiles::ALL;
-		for (uint64_t t = p_copied; t != 0; t &= t - 1) {
-			z.copied++;
-		}
-		for (uint64_t t = p_drawn; t != 0; t &= t - 1) {
-			z.drawn++;
-		}
-		const uint64_t now = OS::get_singleton()->get_ticks_usec();
-		if (now - begin < 2000000) {
-			return;
-		}
-		begin = now;
-		const DirectionalShadowTileStore &store = RendererRD::LightStorage::get_singleton()->directional_shadow_get_tile_store();
-		String text = vformat("[GARDEN_SUN_TILES] kept_apart=%d of %d", store.get_used_slots(), store.slot_count);
-		for (int i = 0; i < DirectionalShadowLiveTiles::CASCADES; i++) {
-			Zone &c = zones[i];
-			if (c.passes > 0) {
-				const double n = c.passes;
-				text += vformat(" zone%d passes=%d whole=%d copied=%.1f drawn=%.1f casters=%.1f by_shader=%.1f why(type=%d shader=%d number=%d adopted=%d rebuild=%d)", i, c.passes, c.whole, c.copied / n, c.drawn / n, c.casters / n, c.moved_by_shader / n, c.why[0], c.why[1], c.why[2], c.why[3], c.why[4]);
-			}
-			c = Zone();
-		}
-		print_line(text);
-	}
-};
-
-static SunTileCount sun_tile_count;
-
 uint64_t RenderForwardClustered::_get_shadow_caster_tiles(const PagedArray<RenderGeometryInstance *> &p_casters, const Projection &p_camera, const Transform3D &p_to_light) const {
 	RendererRD::MeshStorage *mesh_storage = RendererRD::MeshStorage::get_singleton();
 	uint64_t tiles = 0;
 	for (uint64_t i = 0; i < p_casters.size() && tiles != DirectionalShadowLiveTiles::ALL; i++) {
 		const GeometryInstanceForwardClustered *inst = static_cast<const GeometryInstanceForwardClustered *>(p_casters[i]);
 		if (inst->data->base_type != RSE::INSTANCE_MESH && inst->data->base_type != RSE::INSTANCE_MULTIMESH) {
-			sun_tile_count.because(SunTileCount::WHY_TYPE);
 			return DirectionalShadowLiveTiles::ALL;
 		}
 		real_t margin = 0.25;
@@ -4525,7 +4196,6 @@ uint64_t RenderForwardClustered::_get_shadow_caster_tiles(const PagedArray<Rende
 				continue;
 			}
 			if (shader->uses_position || shader->writes_modelview_or_projection || shader->uses_point_size) {
-				sun_tile_count.because(SunTileCount::WHY_SHADER);
 				return DirectionalShadowLiveTiles::ALL;
 			}
 			if (shader->uses_vertex) {
@@ -4537,13 +4207,7 @@ uint64_t RenderForwardClustered::_get_shadow_caster_tiles(const PagedArray<Rende
 		if (inst->data->base_type == RSE::INSTANCE_MULTIMESH) {
 			box.merge_with(inst->transform.xform(mesh_storage->multimesh_get_aabb(inst->data->base)));
 		}
-		const uint64_t own_tiles = DirectionalShadowLiveTiles::get_box_tiles(p_camera, p_to_light, box.grow(reach), margin);
-		tiles |= own_tiles;
-		sun_tile_count.zones[sun_tile_count.zone].casters++;
-		sun_tile_count.zones[sun_tile_count.zone].moved_by_shader += margin > 0.25;
-		if (own_tiles == DirectionalShadowLiveTiles::ALL) {
-			sun_tile_count.because(SunTileCount::WHY_NUMBER);
-		}
+		tiles |= DirectionalShadowLiveTiles::get_box_tiles(p_camera, p_to_light, box.grow(reach), margin);
 	}
 	return tiles;
 }
@@ -4573,7 +4237,6 @@ void RenderForwardClustered::_update_live_shadow_tiles(const RenderShadowData &p
 	}
 	const Projection camera = light_storage->light_instance_get_shadow_camera(p_shadow.light, p_shadow.pass);
 	const Transform3D to_light = light_storage->light_instance_get_shadow_transform(p_shadow.light, p_shadow.pass).affine_inverse();
-	sun_tile_count.zone = p_shadow.pass;
 	if (store.active) {
 		KeptShadowTiles &kept = shadow.kept_tiles;
 		kept.cascade = p_shadow.pass;
@@ -4586,14 +4249,10 @@ void RenderForwardClustered::_update_live_shadow_tiles(const RenderShadowData &p
 		shadow.copy_from_tex = RID();
 		shadow.copy_to_tex = RID();
 		shadow.copy_together = true;
-		if (unlikely(SunTileCount::is_on())) {
-			sun_tile_count.end_pass(kept.drawn_whole ? 0 : store.held[p_shadow.pass], kept.covered);
-		}
 		return;
 	}
 	uint64_t &stale = live.stale[p_shadow.pass];
 	if (p_adopted || p_shadow.static_cache_rebuild) {
-		sun_tile_count.because(p_adopted ? SunTileCount::WHY_ADOPTED : SunTileCount::WHY_REBUILD);
 		stale = DirectionalShadowLiveTiles::ALL;
 	} else if (p_shadow.static_cache_tiles.has_area()) {
 		stale |= DirectionalShadowLiveTiles::get_rect_tiles(p_shadow.static_cache_tiles);
@@ -4606,9 +4265,6 @@ void RenderForwardClustered::_update_live_shadow_tiles(const RenderShadowData &p
 		stale = _get_shadow_caster_tiles(p_shadow.instances, camera, to_light);
 		stale = MAX(stale, uint64_t(1));
 		shadow.tiles = DirectionalShadowLiveTiles::get_enclosing_rect(stale);
-	}
-	if (unlikely(SunTileCount::is_on())) {
-		sun_tile_count.end_pass(shadow.copy_tiles, p_shadow.instances.size() > 0 ? stale : 0);
 	}
 }
 
@@ -4679,7 +4335,6 @@ void RenderForwardClustered::_render_shadow_append(RID p_framebuffer, const Page
 	PassMode pass_mode = p_use_dp ? PASS_MODE_SHADOW_DP : PASS_MODE_SHADOW;
 
 	uint32_t render_list_from = render_list[RENDER_LIST_SECONDARY].elements.size();
-	const uint64_t fill_from_usec = unlikely(fill_times.enabled) ? OS::get_singleton()->get_ticks_usec() : 0;
 	visbuf_shadow_open = p_shadow_fade == SHADOW_FADE_FULL && !p_use_dp && RendererRD::VisbufShadowView::begin_round();
 	_fill_render_list(RENDER_LIST_SECONDARY, &render_data, pass_mode, false, false, false, true, p_shadow_fade);
 	if (visbuf_shadow_open) {
@@ -4689,16 +4344,8 @@ void RenderForwardClustered::_render_shadow_append(RID p_framebuffer, const Page
 	uint32_t render_list_size = render_list[RENDER_LIST_SECONDARY].elements.size() - render_list_from;
 	normal_draw_notes.shadow_lists++;
 	normal_draw_notes.shadow_surfaces += render_list_size;
-	const uint64_t sort_from_usec = unlikely(fill_times.enabled) ? OS::get_singleton()->get_ticks_usec() : 0;
 	render_list[RENDER_LIST_SECONDARY].sort_by_shadow_key_range(render_list_from, render_list_size);
-	const uint64_t data_from_usec = unlikely(fill_times.enabled) ? OS::get_singleton()->get_ticks_usec() : 0;
 	_fill_instance_data(RENDER_LIST_SECONDARY, p_render_info ? p_render_info->info[RSE::VIEWPORT_RENDER_INFO_TYPE_SHADOW] : (int *)nullptr, render_list_from, render_list_size, false, true);
-	if (unlikely(fill_times.enabled)) {
-		fill_times.shadow_surfaces += render_list_size;
-		fill_times.shadow_fill_usec += sort_from_usec - fill_from_usec;
-		fill_times.shadow_sort_usec += data_from_usec - sort_from_usec;
-		fill_times.shadow_data_usec += OS::get_singleton()->get_ticks_usec() - data_from_usec;
-	}
 
 	{
 		//regular forward for now
@@ -4775,15 +4422,7 @@ void RenderForwardClustered::_draw_shadow_pass(SceneState::ShadowPass &r_shadow_
 }
 
 void RenderForwardClustered::_render_shadow_end() {
-	static const bool garden_rcpu_split = []() -> bool {
-		String env = OS::get_singleton() ? OS::get_singleton()->get_environment("OPENCW_RCPU_SPLIT") : String();
-		return env == "1" || env == "true" || env == "on";
-	}();
-	const uint64_t sh_t0 = unlikely(garden_rcpu_split) ? OS::get_singleton()->get_ticks_usec() : 0;
-	uint32_t sh_elems = 0;
-
 	RD::get_singleton()->draw_command_begin_label("Shadow Render");
-	const uint64_t draw_from_usec = unlikely(fill_times.enabled) ? OS::get_singleton()->get_ticks_usec() : 0;
 
 	RendererRD::LightStorage *light_storage = RendererRD::LightStorage::get_singleton();
 	for (const SceneState::ShadowPass &shadow_pass : scene_state.shadow_passes) {
@@ -4799,7 +4438,6 @@ void RenderForwardClustered::_render_shadow_end() {
 	LocalVector<Rect2i> copy_parts;
 	const SceneState::ShadowPass *copies = nullptr;
 	for (SceneState::ShadowPass &shadow_pass : scene_state.shadow_passes) {
-		sh_elems += shadow_pass.element_count;
 		if (shadow_pass.copy_together) {
 			if (shadow_pass.kept_tiles.cascade < 0) {
 				add_shadow_copy_parts(shadow_pass, copy_parts);
@@ -4825,25 +4463,6 @@ void RenderForwardClustered::_render_shadow_end() {
 	}
 
 	RD::get_singleton()->draw_command_end_label();
-	fill_times.shadow_draw_usec += unlikely(fill_times.enabled) ? OS::get_singleton()->get_ticks_usec() - draw_from_usec : 0;
-	if (unlikely(garden_rcpu_split)) {
-		const uint64_t sh_t1 = OS::get_singleton()->get_ticks_usec();
-		static uint64_t s_win = 0, s_n = 0, s_us = 0, s_p = 0, s_el = 0;
-		if (s_win == 0) {
-			s_win = sh_t1;
-		}
-		s_us += (sh_t1 - sh_t0);
-		s_p += scene_state.shadow_passes.size();
-		s_el += sh_elems;
-		s_n++;
-		if (sh_t1 - s_win >= 1000000u) {
-			const double inv = 1.0 / (double)MAX(s_n, 1u);
-			print_line(vformat("[GARDEN_SHD_SPLIT] win_ms=%.0f f=%d shd_ms=%.3f passes=%.1f elems=%.1f",
-					(double)(sh_t1 - s_win) * 0.001, (int)s_n, s_us * 0.001 * inv, s_p * inv, s_el * inv));
-			s_win = sh_t1;
-			s_n = s_us = s_p = s_el = 0;
-		}
-	}
 }
 
 void RenderForwardClustered::_render_particle_collider_heightfield(RID p_fb, const Transform3D &p_cam_transform, const Projection &p_cam_projection, const PagedArray<RenderGeometryInstance *> &p_instances) {
@@ -6024,9 +5643,6 @@ bool RenderForwardClustered::_are_opaque_variants_ready(RenderBufferDataForwardC
 		}
 	}
 	r_wait.over = true;
-	if (unlikely(OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS").to_float() > 0.0)) {
-		print_line(vformat("[GARDEN_VARIANT_WAIT] %s on after %d ms, %d opaque elements in view", p_name, (int64_t)r_wait.waited_msec, (int64_t)render_list[RENDER_LIST_OPAQUE].elements.size()));
-	}
 	return true;
 }
 
@@ -6949,18 +6565,11 @@ bool RenderForwardClustered::_update_surface_pipelines(GeometryInstanceSurfaceDa
 }
 
 void RenderForwardClustered::_update_dirty_geometry_instances() {
-	const uint64_t from_usec = unlikely(fill_times.enabled) ? OS::get_singleton()->get_ticks_usec() : 0;
 	while (geometry_instance_dirty_list.first()) {
-		fill_times.changed_objects++;
 		_geometry_instance_update(geometry_instance_dirty_list.first()->self());
 	}
-	const uint64_t changed_usec = unlikely(fill_times.enabled) ? OS::get_singleton()->get_ticks_usec() : 0;
 
 	_update_dirty_geometry_pipelines();
-	if (unlikely(fill_times.enabled)) {
-		fill_times.changed_usec += changed_usec - from_usec;
-		fill_times.pipelines_usec += OS::get_singleton()->get_ticks_usec() - changed_usec;
-	}
 }
 
 void RenderForwardClustered::_update_dirty_geometry_pipelines() {
@@ -6971,9 +6580,6 @@ void RenderForwardClustered::_update_dirty_geometry_pipelines() {
 	}
 	const GlobalPipelineData global_pipeline_data_wanted = _get_wanted_pipeline_data();
 	if (global_pipeline_data_wanted.key != global_pipeline_data_compiled.key) {
-		if (unlikely(OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS").to_float() > 0.0)) {
-			print_line(vformat("[GARDEN_PIPE_FEATURES] %d -> %d", (int64_t)global_pipeline_data_compiled.key, (int64_t)global_pipeline_data_wanted.key));
-		}
 		// Go through the entire list of surfaces and compile pipelines for everything again.
 		for (GeometryInstanceSurfaceDataCache &surface_cache : geometry_surface_compilation_all_list) {
 			const bool ready = _update_surface_pipelines(&surface_cache, global_pipeline_data_wanted);

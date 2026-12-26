@@ -196,12 +196,9 @@ private:
 	static constexpr uint32_t PREPARED_CHUNKS = 16;
 	static constexpr int PREPARED_TASKS = 4;
 	void _prepare_chunk(uint32_t p_chunk, void *p_unused);
-	void _check_prepared(RaycastHZBuffer &p_buffer, const Scenario &p_scenario);
-	static void _note_search_time(uint64_t p_usec, bool p_here);
 	bool _finish_prepared(RID p_buffer = RID(), const Transform3D &p_cam_transform = Transform3D(), const Projection &p_cam_projection = Projection(), bool p_cam_orthogonal = false);
 
 	void _init_embree();
-	static uint64_t _stall_ticks();
 	static void _finish_group(WorkerThreadPool::GroupID p_group);
 	Vector2 _get_jitter(const Rect2 &p_viewport_rect, const Size2i &p_buffer_size);
 

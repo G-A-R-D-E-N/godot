@@ -32,9 +32,7 @@
 
 #include "core/config/engine.h"
 #include "core/config/project_settings.h"
-#include "core/object/worker_thread_pool.h"
 #include "core/os/os.h"
-#include "core/os/thread.h"
 #include "core/templates/fixed_vector.h"
 #include "drivers/vulkan/vulkan_hooks.h"
 
@@ -560,11 +558,6 @@ String RenderingDeviceDriverVulkan::SubgroupCapabilities::supported_operations_d
 /**** GENERIC ****/
 /*****************/
 
-static bool _is_pipeline_feedback_enabled() {
-	static const bool enabled = !OS::get_singleton()->get_environment("GARDEN_PIPE_FEEDBACK").is_empty();
-	return enabled;
-}
-
 void RenderingDeviceDriverVulkan::_register_requested_device_extension(const CharString &p_extension_name, bool p_required) {
 	ERR_FAIL_COND(requested_device_extensions.has(p_extension_name));
 	requested_device_extensions[p_extension_name] = p_required;
@@ -586,9 +579,6 @@ Error RenderingDeviceDriverVulkan::_initialize_device_extensions() {
 	_register_requested_device_extension(VK_KHR_IMAGE_FORMAT_LIST_EXTENSION_NAME, false);
 	_register_requested_device_extension(VK_KHR_MAINTENANCE_2_EXTENSION_NAME, false);
 	_register_requested_device_extension(VK_EXT_PIPELINE_CREATION_CACHE_CONTROL_EXTENSION_NAME, false);
-	if (_is_pipeline_feedback_enabled()) {
-		_register_requested_device_extension(VK_EXT_PIPELINE_CREATION_FEEDBACK_EXTENSION_NAME, false);
-	}
 	_register_requested_device_extension(VK_EXT_SUBGROUP_SIZE_CONTROL_EXTENSION_NAME, false);
 	_register_requested_device_extension(VK_EXT_ASTC_DECODE_MODE_EXTENSION_NAME, false);
 	_register_requested_device_extension(VK_KHR_BUFFER_DEVICE_ADDRESS_EXTENSION_NAME, false);
@@ -611,10 +601,6 @@ Error RenderingDeviceDriverVulkan::_initialize_device_extensions() {
 	_register_requested_device_extension(VK_KHR_SPIRV_1_4_EXTENSION_NAME, false);
 	if (vulkan_mesh_shader_enabled_by_config()) {
 		_register_requested_device_extension(VK_EXT_MESH_SHADER_EXTENSION_NAME, false);
-	}
-	if (vulkan_cluster_rays_enabled_by_config()) {
-		_register_requested_device_extension(VK_NV_CLUSTER_ACCELERATION_STRUCTURE_EXTENSION_NAME, false);
-		_register_requested_device_extension(VK_NV_PARTITIONED_ACCELERATION_STRUCTURE_EXTENSION_NAME, false);
 	}
 	_register_requested_device_extension(VK_NVX_BINARY_IMPORT_EXTENSION_NAME, false);
 	_register_requested_device_extension(VK_NVX_IMAGE_VIEW_HANDLE_EXTENSION_NAME, false);
@@ -639,9 +625,6 @@ Error RenderingDeviceDriverVulkan::_initialize_device_extensions() {
 	}
 #endif
 	_register_requested_device_extension(VK_EXT_DEVICE_FAULT_EXTENSION_NAME, false);
-	if (vulkan_logs_pipeline_sizes()) {
-		_register_requested_device_extension(VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME, false);
-	}
 	_register_requested_device_extension(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME, false);
 
 	{
@@ -1376,17 +1359,6 @@ Error RenderingDeviceDriverVulkan::_check_device_capabilities() {
 	vulkan_mesh_shader_probe_capabilities(physical_device, context_driver->functions_get().GetPhysicalDeviceFeatures2, context_driver->functions_get().GetPhysicalDeviceProperties2, enabled_device_extension_names.has(VK_EXT_MESH_SHADER_EXTENSION_NAME), (physical_device_properties.apiVersion >= VK_API_VERSION_1_2) || enabled_device_extension_names.has(VK_KHR_SPIRV_1_4_EXTENSION_NAME), mesh_shader_capabilities);
 	vulkan_mesh_shader_log_probe(vulkan_mesh_shader_enabled_by_config(), mesh_shader_capabilities);
 
-	VulkanClusterRaysProbeArgs cluster_rays_args;
-	cluster_rays_args.physical_device = physical_device;
-	cluster_rays_args.get_features2 = context_driver->functions_get().GetPhysicalDeviceFeatures2;
-	cluster_rays_args.get_properties2 = context_driver->functions_get().GetPhysicalDeviceProperties2;
-	cluster_rays_args.cluster_extension_enabled = enabled_device_extension_names.has(VK_NV_CLUSTER_ACCELERATION_STRUCTURE_EXTENSION_NAME);
-	cluster_rays_args.partitioned_extension_enabled = enabled_device_extension_names.has(VK_NV_PARTITIONED_ACCELERATION_STRUCTURE_EXTENSION_NAME);
-	cluster_rays_args.acceleration_structures_supported = acceleration_structure_capabilities.acceleration_structure_support && buffer_device_address_support;
-	cluster_rays_args.scratch_alignment = acceleration_structure_capabilities.min_acceleration_structure_scratch_offset_alignment;
-	vulkan_cluster_rays_probe_capabilities(cluster_rays_args, cluster_rays_capabilities);
-	vulkan_cluster_rays_log_probe(vulkan_cluster_rays_enabled_by_config(), cluster_rays_capabilities);
-
 	return OK;
 }
 
@@ -1526,14 +1498,6 @@ Error RenderingDeviceDriverVulkan::_initialize_device(const LocalVector<VkDevice
 		create_info_next = &device_fault_features;
 	}
 
-	VkPhysicalDevicePipelineExecutablePropertiesFeaturesKHR pipeline_size_features = {};
-	if (enabled_device_extension_names.has(VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME)) {
-		pipeline_size_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_EXECUTABLE_PROPERTIES_FEATURES_KHR;
-		pipeline_size_features.pNext = create_info_next;
-		pipeline_size_features.pipelineExecutableInfo = VK_TRUE;
-		create_info_next = &pipeline_size_features;
-	}
-
 #if defined(VK_TRACK_DEVICE_MEMORY)
 	VkDeviceDeviceMemoryReportCreateInfoEXT memory_report_info = {};
 	if (device_memory_report_support) {
@@ -1593,8 +1557,6 @@ Error RenderingDeviceDriverVulkan::_initialize_device(const LocalVector<VkDevice
 	ser_device_chain.attach_device_create_pnext(ser_caps, create_info_next);
 	VulkanMeshShaderDeviceChain mesh_shader_device_chain;
 	mesh_shader_device_chain.attach_device_create_pnext(mesh_shader_capabilities, create_info_next);
-	VulkanClusterRaysDeviceChain cluster_rays_device_chain;
-	cluster_rays_device_chain.attach_device_create_pnext(cluster_rays_capabilities, create_info_next);
 
 	VkPhysicalDeviceVulkan11Features vulkan_1_1_features = {};
 	VkPhysicalDevice16BitStorageFeaturesKHR storage_features = {};
@@ -1705,31 +1667,9 @@ Error RenderingDeviceDriverVulkan::_initialize_device(const LocalVector<VkDevice
 
 		_load_opacity_micromap_functions();
 		vulkan_mesh_shader_load_functions(vk_device, functions.GetDeviceProcAddr, mesh_shader_capabilities, device_functions.mesh_shader);
-		vulkan_cluster_rays_load_functions(vk_device, functions.GetDeviceProcAddr, cluster_rays_capabilities, device_functions.cluster_rays);
 	}
 
 	return OK;
-}
-
-struct GardenAllocRequest {
-	const char *kind = "other";
-	uint64_t size = 0;
-	uint32_t width = 0;
-	uint32_t height = 0;
-	uint32_t format = 0;
-	uint32_t usage = 0;
-};
-static thread_local GardenAllocRequest garden_alloc_request;
-
-static VKAPI_ATTR VkResult VKAPI_CALL _garden_allocate_memory(VkDevice p_device, const VkMemoryAllocateInfo *p_info, const VkAllocationCallbacks *p_callbacks, VkDeviceMemory *r_memory) {
-	const uint64_t start = OS::get_singleton()->get_ticks_usec();
-	const VkResult err = vkAllocateMemory(p_device, p_info, p_callbacks, r_memory);
-	const uint64_t end = OS::get_singleton()->get_ticks_usec();
-	print_line(vformat("[GARDEN_GPU_BLOCK] mb=%.1f type=%d took=%.2fms result=%d thread=%s at=%.3fs frame=%d for=%s kb=%d size=%dx%d format=%d usage=0x%x",
-			(double)p_info->allocationSize / 1048576.0, (int)p_info->memoryTypeIndex, (double)(end - start) * 0.001, (int)err,
-			Thread::is_main_thread() ? String("main") : "pool " + itos(WorkerThreadPool::get_singleton()->get_thread_index()), (double)end * 0.000001, (int64_t)Engine::get_singleton()->get_process_frames(),
-			garden_alloc_request.kind, (int64_t)(garden_alloc_request.size / 1024), (int)garden_alloc_request.width, (int)garden_alloc_request.height, (int)garden_alloc_request.format, (int64_t)garden_alloc_request.usage));
-	return err;
 }
 
 Error RenderingDeviceDriverVulkan::_initialize_allocator() {
@@ -1752,14 +1692,10 @@ Error RenderingDeviceDriverVulkan::_initialize_allocator() {
 	if (physical_device_properties.vendorID == RenderingContextDriver::Vendor::VENDOR_AMD && physical_device_properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU) {
 		allocator_info.flags |= VMA_ALLOCATOR_CREATE_IGNORE_MAX_MEMORY_ALLOCATION_COUNT_BIT;
 	}
-	VmaVulkanFunctions logged_functions = {};
-	if (OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS").to_float() > 0.0) {
-		logged_functions.vkAllocateMemory = _garden_allocate_memory;
-		allocator_info.pVulkanFunctions = &logged_functions;
-	}
+	VmaVulkanFunctions budget_functions = {};
 	if (memory_budget_support && vkGetPhysicalDeviceMemoryProperties2 != nullptr) {
-		logged_functions.vkGetPhysicalDeviceMemoryProperties2KHR = vulkan_query_memory_budget;
-		allocator_info.pVulkanFunctions = &logged_functions;
+		budget_functions.vkGetPhysicalDeviceMemoryProperties2KHR = vulkan_query_memory_budget;
+		allocator_info.pVulkanFunctions = &budget_functions;
 	}
 	const bool shows_window = frame_count > 1;
 	const VkDeviceSize block_size = VkDeviceSize(shows_window ? CLAMP(int(GLOBAL_GET("rendering/rendering_device/vulkan/memory_block_size_mb")), 32, 1024) : 32) * 1024 * 1024;
@@ -2264,7 +2200,6 @@ RDD::BufferID RenderingDeviceDriverVulkan::buffer_create(uint64_t p_size, BitFie
 	VkBuffer vk_buffer = VK_NULL_HANDLE;
 	VmaAllocation allocation = nullptr;
 	VmaAllocationInfo alloc_info = {};
-	garden_alloc_request = { p_allocation_type == MEMORY_ALLOCATION_TYPE_GPU ? "buffer" : (p_allocation_type == MEMORY_ALLOCATION_TYPE_CPU ? "staging" : "mappable"), p_size, 0, 0, 0, (uint32_t)create_info.usage };
 
 	if (!Engine::get_singleton()->is_extra_gpu_memory_tracking_enabled()) {
 		alloc_create_info.preferredFlags &= ~vma_flags_to_remove;
@@ -2310,12 +2245,6 @@ RDD::BufferID RenderingDeviceDriverVulkan::buffer_create(uint64_t p_size, BitFie
 	buf_info->allocation.handle = allocation;
 	buf_info->allocation.size = alloc_info.size;
 	buf_info->size = original_size;
-	if (unlikely(vulkan_traces_memory())) {
-		VkMemoryRequirements requirements = {};
-		vkGetBufferMemoryRequirements(vk_device, vk_buffer, &requirements);
-		const uint32_t dedicated = (alloc_create_info.flags & VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT) != 0 ? 4 : 0;
-		vulkan_trace_memory(allocation, &alloc_info, uint32_t(requirements.alignment), 1 | dedicated | (alloc_create_info.pool != VK_NULL_HANDLE ? 8 : 0));
-	}
 
 	return BufferID(buf_info);
 }
@@ -2347,9 +2276,6 @@ void RenderingDeviceDriverVulkan::buffer_free(BufferID p_buffer) {
 		vmaUnmapMemory(allocator, buf_info->allocation.handle);
 	}
 
-	if (unlikely(vulkan_traces_memory())) {
-		vulkan_trace_memory(buf_info->allocation.handle, nullptr, 0, 0);
-	}
 	if (!Engine::get_singleton()->is_extra_gpu_memory_tracking_enabled()) {
 		vmaDestroyBuffer(allocator, buf_info->vk_buffer, buf_info->allocation.handle);
 	} else {
@@ -2649,7 +2575,6 @@ RDD::TextureID RenderingDeviceDriverVulkan::texture_create(const TextureFormat &
 	VkImage vk_image = VK_NULL_HANDLE;
 	VmaAllocation allocation = nullptr;
 	VmaAllocationInfo alloc_info = {};
-	garden_alloc_request = { "texture", image_size, p_format.width, p_format.height, (uint32_t)p_format.format, (uint32_t)create_info.usage };
 
 	if (has_own_block) {
 		VkResult err = vkCreateImage(vk_device, &create_info, nullptr, &vk_image);
@@ -2757,12 +2682,6 @@ RDD::TextureID RenderingDeviceDriverVulkan::texture_create(const TextureFormat &
 	tex_info->transient = (p_format.usage_bits & TEXTURE_USAGE_TRANSIENT_BIT) != 0;
 #endif
 	vmaGetAllocationInfo(allocator, tex_info->allocation.handle, &tex_info->allocation.info);
-	if (unlikely(vulkan_traces_memory())) {
-		VkMemoryRequirements requirements = {};
-		vkGetImageMemoryRequirements(vk_device, vk_image, &requirements);
-		const uint32_t dedicated = (alloc_create_info.flags & VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT) != 0 ? 4 : 0;
-		vulkan_trace_memory(allocation, &alloc_info, uint32_t(requirements.alignment), 2 | dedicated | (alloc_create_info.pool != VK_NULL_HANDLE ? 8 : 0));
-	}
 
 #if PRINT_NATIVE_COMMANDS
 	print_line(vformat("vkCreateImageView: 0x%uX for 0x%uX", uint64_t(vk_image_view), uint64_t(vk_image)));
@@ -2922,9 +2841,6 @@ void RenderingDeviceDriverVulkan::texture_free(TextureID p_texture) {
 	TextureInfo *tex_info = (TextureInfo *)p_texture.id;
 	vkDestroyImageView(vk_device, tex_info->vk_view, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_IMAGE_VIEW));
 	if (tex_info->allocation.handle) {
-		if (unlikely(vulkan_traces_memory())) {
-			vulkan_trace_memory(tex_info->allocation.handle, nullptr, 0, 0);
-		}
 		if (!Engine::get_singleton()->is_extra_gpu_memory_tracking_enabled()) {
 			vmaDestroyImage(allocator, tex_info->vk_view_create_info.image, tex_info->allocation.handle);
 		} else {
@@ -3649,7 +3565,6 @@ Error RenderingDeviceDriverVulkan::command_queue_execute_and_present(CommandQueu
 		device_queue.submit_mutex.lock();
 		err = vkQueueSubmit(device_queue.queue, 1, &submit_info, vk_fence);
 		device_queue.submit_mutex.unlock();
-		vulkan_log_driver_memory(physical_device, allocator, "submit", itos(int64_t(p_cmd_queue.id)));
 
 		if (err == VK_ERROR_DEVICE_LOST) {
 			print_lost_device_info();
@@ -4338,9 +4253,6 @@ Error RenderingDeviceDriverVulkan::swap_chain_resize(CommandQueueID p_cmd_queue,
 		err = device_functions.CreateSwapchainKHR(vk_device, &swap_create_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_SWAPCHAIN_KHR), &swap_chain->vk_swapchain);
 	}
 	ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, ERR_CANT_CREATE, vformat("Couldn't create Vulkan swapchain (VkResult error %d).", err));
-	if (OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS").to_float() > 0.0) {
-		print_line(vformat("[GARDEN_WINDOW] images=%d format=%d color_space=%d present_mode=%d size=%dx%d own_queue_family=%d dxgi=%s", (int64_t)desired_swapchain_images, (int64_t)swap_chain->format, (int64_t)swap_chain->color_space, (int64_t)present_mode, (int64_t)extent.width, (int64_t)extent.height, (int64_t)(int32_t)swap_chain->own_present_family, uses_dxgi));
-	}
 
 #if defined(SWAPPY_FRAME_PACING_ENABLED)
 	if (swappy_frame_pacer_enable) {
@@ -4399,10 +4311,6 @@ Error RenderingDeviceDriverVulkan::swap_chain_resize(CommandQueueID p_cmd_queue,
 	view_create_info.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
 	view_create_info.subresourceRange.levelCount = 1;
 	view_create_info.subresourceRange.layerCount = 1;
-
-	if (OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS").to_float() > 0.0) {
-		print_line(vformat("[GARDEN_WINDOW] vsync=%s present_mode=%d images=%d (asked %d) size=%dx%d", present_mode_name, (int)present_mode, image_count, desired_swapchain_images, extent.width, extent.height));
-	}
 
 	swap_chain->image_views.reserve(image_count);
 
@@ -5181,7 +5089,6 @@ VkDescriptorPool RenderingDeviceDriverVulkan::_descriptor_set_pool_create(const 
 
 	VkDescriptorPool vk_pool = VK_NULL_HANDLE;
 	VkResult res = vkCreateDescriptorPool(vk_device, &descriptor_set_pool_create_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_DESCRIPTOR_POOL), &vk_pool);
-	vulkan_log_driver_memory(physical_device, allocator, "descriptor pool", String());
 	if (res) {
 		ERR_FAIL_COND_V_MSG(res, VK_NULL_HANDLE, vformat("Couldn't create Vulkan descriptor pool (VkResult error %d).", res));
 	}
@@ -6755,11 +6662,6 @@ RDD::PipelineID RenderingDeviceDriverVulkan::render_pipeline_create(
 	respv_shader_modules.clear();
 	specialization_entries.clear();
 
-	const bool feedback_enabled = _is_pipeline_feedback_enabled();
-	const uint64_t rewrite_start = unlikely(feedback_enabled) ? OS::get_singleton()->get_ticks_usec() : 0;
-	uint32_t rewrite_hash = HASH_MURMUR3_SEED;
-	uint64_t rewrite_bytes = 0;
-
 	for (uint32_t i = 0; i < shader_info->vk_stages_create_info.size(); i++) {
 		vk_pipeline_stages[i] = shader_info->vk_stages_create_info[i];
 
@@ -6818,10 +6720,6 @@ RDD::PipelineID RenderingDeviceDriverVulkan::render_pipeline_create(
 						vk_pipeline_stages[i].module = shader_module;
 						respv_shader_modules.push_back(shader_module);
 						use_pipeline_spec_constants = false;
-						if (unlikely(feedback_enabled)) {
-							rewrite_hash = hash_murmur3_buffer(respv_optimized_data.data(), respv_optimized_data.size(), rewrite_hash);
-							rewrite_bytes += respv_optimized_data.size();
-						}
 					}
 
 #if RECORD_PIPELINE_STATISTICS
@@ -6881,47 +6779,11 @@ RDD::PipelineID RenderingDeviceDriverVulkan::render_pipeline_create(
 	if (p_rasterization_state.skip_optimization) {
 		pipeline_create_info.flags |= VK_PIPELINE_CREATE_DISABLE_OPTIMIZATION_BIT;
 	}
-	const bool logs_pipeline_size = vulkan_logs_pipeline_sizes() && enabled_device_extension_names.has(VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME);
-	if (unlikely(logs_pipeline_size)) {
-		pipeline_create_info.flags |= VK_PIPELINE_CREATE_CAPTURE_STATISTICS_BIT_KHR;
-	}
 	VkPipeline vk_pipeline = VK_NULL_HANDLE;
 
-	VkPipelineCreationFeedback creation_feedback = {};
-	VkPipelineCreationFeedbackCreateInfo creation_feedback_info = {};
-	const uint64_t driver_start = unlikely(feedback_enabled) ? OS::get_singleton()->get_ticks_usec() : 0;
-	if (unlikely(feedback_enabled)) {
-		creation_feedback_info.sType = VK_STRUCTURE_TYPE_PIPELINE_CREATION_FEEDBACK_CREATE_INFO;
-		creation_feedback_info.pNext = pipeline_create_info.pNext;
-		creation_feedback_info.pPipelineCreationFeedback = &creation_feedback;
-		creation_feedback_info.pipelineStageCreationFeedbackCount = pipeline_create_info.stageCount;
-		VkPipelineCreationFeedback *stage_feedback = ALLOCA_ARRAY(VkPipelineCreationFeedback, pipeline_create_info.stageCount);
-		memset(stage_feedback, 0, sizeof(VkPipelineCreationFeedback) * pipeline_create_info.stageCount);
-		creation_feedback_info.pPipelineStageCreationFeedbacks = stage_feedback;
-		pipeline_create_info.pNext = &creation_feedback_info;
-	}
-
 	POWERVR_ROGUE_SHADER_CRASH_WORKAROUND_MUTEX_LOCK
-	bool was_new = false;
-	const uint64_t log_start_usec = logs_pipeline_size ? OS::get_singleton()->get_ticks_usec() : 0;
-	VkResult err = _create_pipeline_from_stores(pipeline_create_info, [&](VkPipelineCache p_cache) { return vkCreateGraphicsPipelines(vk_device, p_cache, 1, &pipeline_create_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_PIPELINE), &vk_pipeline); }, &was_new);
+	VkResult err = _create_pipeline_from_stores(pipeline_create_info, [&](VkPipelineCache p_cache) { return vkCreateGraphicsPipelines(vk_device, p_cache, 1, &pipeline_create_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_PIPELINE), &vk_pipeline); });
 	POWERVR_ROGUE_SHADER_CRASH_WORKAROUND_MUTEX_UNLOCK
-	vulkan_log_driver_memory(physical_device, allocator, "pipeline", shader_info->name);
-	if (unlikely(logs_pipeline_size)) {
-		vulkan_log_pipeline_size(vk_device, vk_pipeline, shader_info->name, log_start_usec);
-	}
-
-	if (unlikely(feedback_enabled)) {
-		const uint64_t driver_end = OS::get_singleton()->get_ticks_usec();
-		uint32_t constants_hash = HASH_MURMUR3_SEED;
-		for (uint32_t i = 0; i < p_specialization_constants.size(); i++) {
-			constants_hash = hash_murmur3_one_32(p_specialization_constants[i].int_value, hash_murmur3_one_32(p_specialization_constants[i].constant_id, constants_hash));
-		}
-		print_line(vformat("[GARDEN_PIPE_CREATE] rewrite_ms=%.2f driver_ms=%.2f hit=%d valid=%d second_store=%d code=%d code_kb=%d constants=%d formats=%d at_ms=%d shader=%s",
-				(driver_start - rewrite_start) / 1000.0, (driver_end - driver_start) / 1000.0,
-				int64_t((creation_feedback.flags & VK_PIPELINE_CREATION_FEEDBACK_APPLICATION_PIPELINE_CACHE_HIT_BIT) != 0), int64_t((creation_feedback.flags & VK_PIPELINE_CREATION_FEEDBACK_VALID_BIT) != 0), int64_t(was_new),
-				(int64_t)hash_fmix32(rewrite_hash), (int64_t)(rewrite_bytes / 1024), (int64_t)hash_fmix32(constants_hash), (int64_t)p_color_attachments.size(), (int64_t)(driver_end / 1000), shader_info->name));
-	}
 
 	// Don't print error for VK_ERROR_UNKNOWN on Adreno 660.
 	if (unlikely(err == VK_ERROR_UNKNOWN && driver_workarounds.dont_print_on_render_pipeline_creation_failure)) {
@@ -7110,7 +6972,7 @@ void RenderingDeviceDriverVulkan::acceleration_structure_instance_write(uint8_t 
 		const AccelerationStructureInfo *blas_info = (const AccelerationStructureInfo *)p_instance.blas.id;
 		vk_instance.accelerationStructureReference = blas_info->device_address;
 	} else {
-		vk_instance.accelerationStructureReference = p_instance.bottom_level_address;
+		vk_instance.accelerationStructureReference = 0;
 	}
 
 	// Due to VkAccelerationStructureInstanceKHR containing bit fields, the compiler may generate
@@ -7380,8 +7242,6 @@ RDD::RaytracingPipelineID RenderingDeviceDriverVulkan::raytracing_pipeline_creat
 	pipeline_create_info.groupCount = shader_group_count;
 	pipeline_create_info.pGroups = shader_groups;
 	pipeline_create_info.maxPipelineRayRecursionDepth = p_max_trace_recursion_depth;
-	VulkanClusterRaysPipelineChain cluster_rays_pipeline_chain;
-	cluster_rays_pipeline_chain.attach_pipeline_create_pnext(cluster_rays_capabilities, pipeline_create_info.pNext);
 
 	VkPipeline vk_pipeline = VK_NULL_HANDLE;
 	VkResult err = _create_pipeline_from_stores(pipeline_create_info, [&](VkPipelineCache p_cache) { return device_functions.CreateRaytracingPipelinesKHR(vk_device, VK_NULL_HANDLE, p_cache, 1, &pipeline_create_info, nullptr, &vk_pipeline); });
@@ -7472,20 +7332,11 @@ RDD::PipelineID RenderingDeviceDriverVulkan::compute_pipeline_create(ShaderID p_
 		pipeline_create_info.stage.pSpecializationInfo = specialization_info;
 	}
 
-	const bool logs_pipeline_size = vulkan_logs_pipeline_sizes() && enabled_device_extension_names.has(VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME);
-	if (unlikely(logs_pipeline_size)) {
-		pipeline_create_info.flags |= VK_PIPELINE_CREATE_CAPTURE_STATISTICS_BIT_KHR;
-	}
 	VkPipeline vk_pipeline = VK_NULL_HANDLE;
 
 	POWERVR_ROGUE_SHADER_CRASH_WORKAROUND_MUTEX_LOCK
-	const uint64_t log_start_usec = logs_pipeline_size ? OS::get_singleton()->get_ticks_usec() : 0;
 	VkResult err = _create_pipeline_from_stores(pipeline_create_info, [&](VkPipelineCache p_cache) { return vkCreateComputePipelines(vk_device, p_cache, 1, &pipeline_create_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_PIPELINE), &vk_pipeline); });
 	POWERVR_ROGUE_SHADER_CRASH_WORKAROUND_MUTEX_UNLOCK
-	vulkan_log_driver_memory(physical_device, allocator, "pipeline", shader_info->name);
-	if (unlikely(logs_pipeline_size)) {
-		vulkan_log_pipeline_size(vk_device, vk_pipeline, shader_info->name, log_start_usec);
-	}
 
 	ERR_FAIL_COND_V_MSG(err, PipelineID(), vformat("Couldn't create Vulkan compute pipelines (VkResult error %d).", err));
 
@@ -7998,50 +7849,6 @@ uint64_t RenderingDeviceDriverVulkan::get_resource_native_handle(DriverResource 
 }
 
 uint64_t RenderingDeviceDriverVulkan::get_total_memory_used() {
-	static const bool vma_stats = []() -> bool {
-		if (OS::get_singleton() && OS::get_singleton()->has_environment("OPENCW_VMA_STATS")) {
-			String v = OS::get_singleton()->get_environment("OPENCW_VMA_STATS").strip_edges().to_lower();
-			return v == "1" || v == "true" || v == "on";
-		}
-		return false;
-	}();
-	if (unlikely(vma_stats) && OS::get_singleton()) {
-		static uint64_t s_last_vma_us = 0;
-		const uint64_t now_us = OS::get_singleton()->get_ticks_usec();
-		if (now_us - s_last_vma_us >= 1000000u) {
-			s_last_vma_us = now_us;
-			const VkPhysicalDeviceMemoryProperties *memory_properties = nullptr;
-			vmaGetMemoryProperties(allocator, &memory_properties);
-			VmaBudget *budgets = ALLOCA_ARRAY(VmaBudget, memory_properties->memoryHeapCount);
-			vmaGetHeapBudgets(allocator, budgets);
-			for (uint32_t i = 0; i < memory_properties->memoryHeapCount; i++) {
-				const bool dev_local = (memory_properties->memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) != 0;
-				const double blk_mb = (double)budgets[i].statistics.blockBytes / (1024.0 * 1024.0);
-				const double alloc_mb = (double)budgets[i].statistics.allocationBytes / (1024.0 * 1024.0);
-				const double unused_mb = blk_mb - alloc_mb;
-				const double usage_mb = (double)budgets[i].usage / (1024.0 * 1024.0);
-				const double budget_mb = (double)budgets[i].budget / (1024.0 * 1024.0);
-				print_line(vformat("[GARDEN_VMA_HEAP] h=%d dev=%d blk_mb=%.1f alloc_mb=%.1f unused_mb=%.1f usage_mb=%.1f budget_mb=%.1f allocs=%d blks=%d",
-						(int)i, dev_local ? 1 : 0, blk_mb, alloc_mb, unused_mb, usage_mb, budget_mb,
-						(int)budgets[i].statistics.allocationCount, (int)budgets[i].statistics.blockCount));
-			}
-			static uint32_t s_table_count = 0;
-			if (s_table_count++ % 10 == 0) {
-				vma_print_memory_table(allocator, vma_reserve_pools.device_pool, vma_reserve_pools.mappable_pool);
-				String owners;
-				for (uint32_t i = 0; i < context_driver->get_tracked_object_type_count(); i++) {
-					const uint64_t bytes = context_driver->get_device_memory_by_object_type(i);
-					if (bytes >= 1048576u) {
-						owners += vformat(" %s=%.1f(%d)", context_driver->get_tracked_object_name(i), double(bytes) / 1048576.0, context_driver->get_device_allocs_by_object_type(i));
-					}
-				}
-				if (!owners.is_empty()) {
-					print_line(vformat("[GARDEN_DRIVER_MEMORY] total_mb=%.1f%s", double(context_driver->get_device_total_memory()) / 1048576.0, owners));
-				}
-			}
-		}
-	}
-
 	return vma_get_allocated_bytes(allocator);
 }
 
@@ -8257,10 +8064,6 @@ bool RenderingDeviceDriverVulkan::has_feature(Features p_feature) {
 			return device_local_host_visible_host_coherent_memory_support;
 		case SUPPORTS_MESH_SHADERS:
 			return mesh_shader_capabilities.supported;
-		case SUPPORTS_CLUSTER_ACCELERATION_STRUCTURE:
-			return cluster_rays_capabilities.clusters_supported;
-		case SUPPORTS_PARTITIONED_ACCELERATION_STRUCTURE:
-			return cluster_rays_capabilities.partitioned_supported;
 		default:
 			return false;
 	}

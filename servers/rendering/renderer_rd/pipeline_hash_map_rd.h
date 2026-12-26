@@ -33,7 +33,6 @@
 #include "core/config/project_settings.h"
 #include "core/object/worker_thread_pool.h"
 #include "core/os/mutex.h"
-#include "core/os/os.h"
 #include "core/templates/hash_map.h"
 #include "core/templates/hash_set.h"
 #include "core/templates/local_vector.h"
@@ -43,48 +42,6 @@
 #include "servers/rendering/rendering_server_enums.h"
 
 #define PRINT_PIPELINE_COMPILATION_KEYS 0
-
-struct PipelineQueueTimes {
-	static uint64_t now() {
-		static const bool enabled = OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS").to_float() > 0.0;
-		return unlikely(enabled) ? OS::get_singleton()->get_ticks_usec() : 0;
-	}
-
-	static bool needed_first() {
-		static const bool enabled = GLOBAL_GET("rendering/limits/forward_renderer/needed_pipelines_first");
-		return enabled;
-	}
-
-	struct Kind {
-		uint64_t count = 0, waited = 0, worst_waited = 0, built = 0, worst_built = 0;
-	};
-
-	static void add(bool p_high_priority, uint64_t p_waited_usec, uint64_t p_built_usec) {
-		static BinaryMutex mutex;
-		static Kind kinds[2];
-		static uint64_t printed_usec = 0;
-		MutexLock lock(mutex);
-		Kind &kind = kinds[p_high_priority ? 0 : 1];
-		kind.count++;
-		kind.waited += p_waited_usec;
-		kind.worst_waited = MAX(kind.worst_waited, p_waited_usec);
-		kind.built += p_built_usec;
-		kind.worst_built = MAX(kind.worst_built, p_built_usec);
-		const uint64_t now_usec = OS::get_singleton()->get_ticks_usec();
-		if (now_usec - printed_usec >= 1000000) {
-			String text;
-			for (int i = 0; i < 2; i++) {
-				const Kind &k = kinds[i];
-				if (k.count > 0) {
-					text += vformat(" | %s n=%d waited_ms avg=%.1f worst=%.1f built_ms avg=%.1f worst=%.1f", i == 0 ? "needed" : "later", (int64_t)k.count, k.waited / 1000.0 / k.count, k.worst_waited / 1000.0, k.built / 1000.0 / k.count, k.worst_built / 1000.0);
-				}
-				kinds[i] = Kind();
-			}
-			print_line("[GARDEN_PIPE_QUEUE]" + text);
-			printed_usec = now_usec;
-		}
-	}
-};
 
 template <typename Key, typename CreationClass, typename CreationFunction>
 class PipelineHashMapRD {
@@ -101,14 +58,11 @@ private:
 	HashSet<uint32_t> compilation_set;
 	HashMap<uint32_t, WorkerThreadPool::TaskID> compilation_tasks;
 	Mutex local_mutex;
-	String debug_name;
 	std::atomic<bool> shutting_down = { false };
 
 	struct BackgroundCompilation {
 		Key key;
 		uint32_t key_hash = 0;
-		uint64_t queued_usec = 0;
-		bool high_priority = false;
 	};
 
 	template <typename K>
@@ -179,11 +133,7 @@ private:
 			return;
 		}
 
-		const uint64_t start_usec = p_compilation.queued_usec == 0 ? 0 : OS::get_singleton()->get_ticks_usec();
 		(creation_object->*creation_function)(p_compilation.key);
-		if (unlikely(start_usec != 0)) {
-			PipelineQueueTimes::add(p_compilation.high_priority, start_usec - p_compilation.queued_usec, OS::get_singleton()->get_ticks_usec() - start_usec);
-		}
 	}
 
 public:
@@ -247,10 +197,11 @@ public:
 		// Queue a background compilation task.
 		WorkerThreadPool::TaskID task_id;
 		if (WorkerThreadPool::get_singleton()->limits_shader_threads()) {
-			task_id = WorkerThreadPool::get_singleton()->add_shader_task(this, &PipelineHashMapRD::_compile_queued_pipeline, BackgroundCompilation{ p_key, p_key_hash, PipelineQueueTimes::now(), p_high_priority }, p_high_priority, hash_murmur3_one_64(uint64_t(this), _hash_code_only(p_key, p_key_hash, 0)), "PipelineCompilation");
+			task_id = WorkerThreadPool::get_singleton()->add_shader_task(this, &PipelineHashMapRD::_compile_queued_pipeline, BackgroundCompilation{ p_key, p_key_hash }, p_high_priority, hash_murmur3_one_64(uint64_t(this), _hash_code_only(p_key, p_key_hash, 0)), "PipelineCompilation");
 		} else {
-			task_id = WorkerThreadPool::get_singleton()->add_template_task(this, &PipelineHashMapRD::_compile_queued_pipeline, BackgroundCompilation{ p_key, p_key_hash, PipelineQueueTimes::now(), p_high_priority }, p_high_priority, "PipelineCompilation");
-			if (p_high_priority && PipelineQueueTimes::needed_first()) {
+			task_id = WorkerThreadPool::get_singleton()->add_template_task(this, &PipelineHashMapRD::_compile_queued_pipeline, BackgroundCompilation{ p_key, p_key_hash }, p_high_priority, "PipelineCompilation");
+			static const bool needed_first = GLOBAL_GET("rendering/limits/forward_renderer/needed_pipelines_first");
+			if (p_high_priority && needed_first) {
 				WorkerThreadPool::get_singleton()->move_task_to_front(task_id);
 			}
 		}
@@ -276,7 +227,7 @@ public:
 		}
 	}
 
-	bool wait_for_pipeline(uint32_t p_key_hash, RSE::PipelineSource p_source = RSE::PIPELINE_SOURCE_MAX) {
+	bool wait_for_pipeline(uint32_t p_key_hash) {
 		WorkerThreadPool::TaskID task_id_to_wait = WorkerThreadPool::INVALID_TASK_ID;
 
 		{
@@ -298,30 +249,14 @@ public:
 			if (WorkerThreadPool::get_singleton()->limits_shader_threads()) {
 				WorkerThreadPool::get_singleton()->move_task_to_front(task_id_to_wait);
 			}
-			static int pipe_stall_ms = -1;
-			if (unlikely(pipe_stall_ms < 0)) {
-				String v = OS::get_singleton() ? OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS") : String();
-				pipe_stall_ms = v.to_float() > 0.0 ? MAX(1, v.to_int()) : 0;
-			}
-			uint64_t wait_t0 = unlikely(pipe_stall_ms > 0) ? OS::get_singleton()->get_ticks_usec() : 0;
 			Error wait_err = WorkerThreadPool::get_singleton()->wait_for_task_completion(task_id_to_wait);
 			if (wait_err == ERR_BUSY) {
 				MutexLock local_lock(local_mutex);
 				compilation_tasks.insert(p_key_hash, task_id_to_wait);
 				return false;
 			}
-			if (unlikely(pipe_stall_ms > 0)) {
-				double wait_ms = (OS::get_singleton()->get_ticks_usec() - wait_t0) * 0.001;
-				if (wait_ms >= 2.0) {
-					print_line(vformat("[GARDEN_PIPE_WAIT] ms=%.2f hash=%d src=%d shader=%s", wait_ms, (int64_t)p_key_hash, (int)p_source, debug_name));
-				}
-			}
 		}
 		return true;
-	}
-
-	void set_debug_name(const String &p_name) {
-		debug_name = p_name;
 	}
 
 	void shutdown_pipelines() {
@@ -350,7 +285,7 @@ public:
 			compile_pipeline(p_key, p_key_hash, p_source, p_wait_for_compilation || p_high_priority);
 
 			if (p_wait_for_compilation) {
-				if (!wait_for_pipeline(p_key_hash, p_source)) {
+				if (!wait_for_pipeline(p_key_hash)) {
 					(creation_object->*creation_function)(p_key);
 				}
 				_add_new_pipelines_to_map();

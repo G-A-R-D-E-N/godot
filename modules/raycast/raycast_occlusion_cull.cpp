@@ -410,13 +410,6 @@ void RaycastOcclusionCull::Scenario::free() {
 	}
 }
 
-uint64_t RaycastOcclusionCull::_stall_ticks() {
-	static const bool enabled = []() -> bool {
-		return OS::get_singleton() && OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS").to_float() > 0.0;
-	}();
-	return unlikely(enabled) ? OS::get_singleton()->get_ticks_usec() : 0;
-}
-
 void RaycastOcclusionCull::_finish_group(WorkerThreadPool::GroupID p_group) {
 	if (raycast_singleton->_caller_helps) {
 		WorkerThreadPool::get_singleton()->help_and_wait_for_group_task_completion(p_group);
@@ -427,8 +420,6 @@ void RaycastOcclusionCull::_finish_group(WorkerThreadPool::GroupID p_group) {
 
 void RaycastOcclusionCull::Scenario::_commit_scene(void *p_ud) {
 	Scenario *scenario = (Scenario *)p_ud;
-	const uint64_t commit_t0 = _stall_ticks();
-	uint64_t commit_triangles = 0;
 	int commit_idx = 1 - (scenario->current_scene_idx);
 	RTCScene &next_scene = scenario->ebr_scene[commit_idx];
 	if (next_scene) {
@@ -444,12 +435,8 @@ void RaycastOcclusionCull::Scenario::_commit_scene(void *p_ud) {
 		rtcCommitGeometry(geom);
 		rtcAttachGeometry(next_scene, geom);
 		rtcReleaseGeometry(geom);
-		commit_triangles += cg.triangle_count;
 	}
 	rtcCommitScene(next_scene);
-	if (unlikely(commit_t0 != 0)) {
-		print_line(vformat("[GARDEN_OCC_COMMIT] ms=%.2f geoms=%d tris=%d threads=%d", (double)(_stall_ticks() - commit_t0) * 0.001, (int64_t)scenario->pending_geoms.size(), (int64_t)commit_triangles, raycast_singleton->_embree_threads));
-	}
 	scenario->commit_done = true;
 }
 
@@ -665,24 +652,12 @@ void RaycastOcclusionCull::buffer_update(RID p_buffer, const Transform3D &p_cam_
 		return;
 	}
 
-	const uint64_t wait_start = _stall_ticks();
-	const bool ready = _finish_prepared(p_buffer, p_cam_transform, p_cam_projection, p_cam_orthogonal);
-	Scenario &scenario = scenarios[buffer.scenario_rid];
-	if (ready) {
-		if (unlikely(wait_start != 0)) {
-			_note_search_time(_stall_ticks() - wait_start, false);
-		}
-		static const bool check = !OS::get_singleton()->get_environment("GARDEN_OCC_CHECK").is_empty();
-		if (unlikely(check)) {
-			_check_prepared(buffer, scenario);
-		}
+	if (_finish_prepared(p_buffer, p_cam_transform, p_cam_projection, p_cam_orthogonal)) {
 		return;
 	}
 
-	const uint64_t t0 = _stall_ticks();
-	const uint32_t dirty_count = scenario.dirty_instances_array.size();
+	Scenario &scenario = scenarios[buffer.scenario_rid];
 	scenario.update();
-	const uint64_t t1 = _stall_ticks();
 
 	Rect2 vp_rect = _get_viewport_rect(p_cam_projection);
 	Vector2 bottom_left = vp_rect.position;
@@ -690,52 +665,10 @@ void RaycastOcclusionCull::buffer_update(RID p_buffer, const Transform3D &p_cam_
 	Vector3 near_bottom_left = Vector3(bottom_left.x, bottom_left.y, -p_cam_projection.get_z_near());
 
 	buffer.update_camera_rays(p_cam_transform, near_bottom_left, vp_rect.get_size(), p_cam_projection.get_z_far(), p_cam_orthogonal);
-	const uint64_t t2 = _stall_ticks();
 
 	scenario.raycast(buffer.camera_rays, buffer.camera_ray_masks, buffer.camera_rays_tile_count);
-	const uint64_t t3 = _stall_ticks();
 	buffer.sort_rays(-p_cam_transform.basis.get_column(2), p_cam_orthogonal);
 	buffer.update_mips();
-	if (unlikely(t0 != 0)) {
-		const uint64_t t4 = _stall_ticks();
-		_note_search_time(t4 - t0, true);
-		if (t4 - t0 >= 1500) {
-			print_line(vformat("[GARDEN_OCC_STALL] total=%.2fms update=%.2fms dirty=%d rays=%.2fms cast=%.2fms sort_mips=%.2fms committing=%d", (double)(t4 - t0) * 0.001, (double)(t1 - t0) * 0.001, dirty_count, (double)(t2 - t1) * 0.001, (double)(t3 - t2) * 0.001, (double)(t4 - t3) * 0.001, scenario.commit_done ? 0 : 1));
-		}
-	}
-}
-
-void RaycastOcclusionCull::_note_search_time(uint64_t p_usec, bool p_here) {
-	static LocalVector<uint32_t> times;
-	static uint32_t here = 0;
-	times.push_back(uint32_t(MIN(p_usec, uint64_t(UINT32_MAX))));
-	here += p_here;
-	if (times.size() < 1000) {
-		return;
-	}
-	times.sort();
-	print_line(vformat("[GARDEN_OCC_TIME] pictures=%d searched_on_this_thread=%d median_us=%d worst_tenth_us=%d worst_hundredth_us=%d longest_us=%d", (int64_t)times.size(), (int64_t)here, (int64_t)times[500], (int64_t)times[900], (int64_t)times[990], (int64_t)times[999]));
-	times.clear();
-	here = 0;
-}
-
-void RaycastOcclusionCull::_check_prepared(RaycastHZBuffer &p_buffer, const Scenario &p_scenario) {
-	const LocalVector<float> depths(p_buffer.get_depths());
-	p_buffer.generate_camera_rays(prepared.ray_data, 0, p_buffer.camera_rays_tile_count);
-	p_scenario.raycast(p_buffer.camera_rays, p_buffer.camera_ray_masks, p_buffer.camera_rays_tile_count);
-	p_buffer.sort_rays(prepared.ray_data.camera_dir, prepared.orthogonal);
-	p_buffer.update_mips();
-	static uint64_t frames = 0;
-	static uint64_t wrong = 0;
-	static uint64_t hits = 0;
-	const LocalVector<float> &again = p_buffer.get_depths();
-	for (uint32_t i = 0; i < depths.size(); i++) {
-		wrong += memcmp(&depths[i], &again[i], sizeof(float)) != 0;
-		hits += again[i] < prepared.ray_data.z_far;
-	}
-	if (++frames % 1000 == 0) {
-		print_line(vformat("[GARDEN_OCC_CHECK] frames=%d values=%d hits=%d wrong=%d", (int64_t)frames, (int64_t)depths.size(), (int64_t)hits, (int64_t)wrong));
-	}
 }
 
 void RaycastOcclusionCull::buffer_prepare(RID p_buffer, const Transform3D &p_cam_transform, const Projection &p_cam_projection, bool p_cam_orthogonal) {

@@ -70,7 +70,7 @@ static_assert(sizeof(SafeRefCount) == sizeof(uint32_t));
 
 typedef Object *(*godotsharp_class_creation_func)(bool);
 
-static std::atomic<bool> garden_interop_closed = false;
+static std::atomic<bool> interop_closed = false;
 
 static _NO_INLINE_ void _stop_thread_forever() {
 	while (true) {
@@ -79,7 +79,7 @@ static _NO_INLINE_ void _stop_thread_forever() {
 }
 
 static _FORCE_INLINE_ void _stop_foreign_thread_after_close() {
-	if (unlikely(garden_interop_closed.load(std::memory_order_acquire)) && !Thread::is_started_by_engine()) {
+	if (unlikely(interop_closed.load(std::memory_order_acquire)) && !Thread::is_started_by_engine()) {
 		_stop_thread_forever();
 	}
 }
@@ -189,45 +189,6 @@ void godotsharp_internal_object_disposed(Object *p_ptr, GCHandleIntPtr p_gchandl
 	}
 }
 
-static void garden_count_released(const RefCounted *p_ref, bool p_is_finalizer) {
-	static const bool enabled = OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS").to_float() > 0.0;
-	if (likely(!enabled)) {
-		return;
-	}
-	static BinaryMutex mutex;
-	static HashMap<StringName, uint32_t> counts[2];
-	static uint32_t total = 0;
-	static uint64_t last_usec = 0;
-	MutexLock lock(mutex);
-	const uint64_t now = OS::get_singleton()->get_ticks_usec();
-	if (total >= 100 && now - last_usec >= 500000) {
-		for (int i = 0; i < 2; i++) {
-			String line;
-			for (int shown = 0; shown < 10; shown++) {
-				KeyValue<StringName, uint32_t> *best = nullptr;
-				for (KeyValue<StringName, uint32_t> &E : counts[i]) {
-					if (E.value > 0 && (best == nullptr || E.value > best->value)) {
-						best = &E;
-					}
-				}
-				if (best == nullptr) {
-					break;
-				}
-				line += " " + String(best->key) + "=" + itos(best->value);
-				best->value = 0;
-			}
-			if (!line.is_empty()) {
-				print_line(String("[GARDEN_CS_RELEASED] by=") + (i == 1 ? "collector" : "dispose") + line);
-			}
-			counts[i].clear();
-		}
-		total = 0;
-		last_usec = now;
-	}
-	total++;
-	counts[p_is_finalizer ? 1 : 0][p_ref->get_class_name()]++;
-}
-
 void godotsharp_internal_refcounted_disposed(Object *p_ptr, GCHandleIntPtr p_gchandle_to_free, bool p_is_finalizer) {
 	_stop_foreign_thread_after_close();
 #ifdef DEBUG_ENABLED
@@ -264,7 +225,6 @@ void godotsharp_internal_refcounted_disposed(Object *p_ptr, GCHandleIntPtr p_gch
 					delete_owner = rc->unreference();
 				}
 				if (delete_owner) {
-					garden_count_released(rc, p_is_finalizer);
 					memdelete(rc);
 				}
 			}
@@ -288,7 +248,6 @@ void godotsharp_internal_refcounted_disposed(Object *p_ptr, GCHandleIntPtr p_gch
 
 	CSharpLanguage::get_singleton()->pre_unsafe_unreference(rc);
 	if (rc->unreference()) {
-		garden_count_released(rc, p_is_finalizer);
 		memdelete(rc);
 	}
 }
@@ -1930,5 +1889,5 @@ const void **godotsharp::get_runtime_interop_funcs(int32_t &r_size) {
 }
 
 void godotsharp::close_for_foreign_threads() {
-	garden_interop_closed.store(true, std::memory_order_release);
+	interop_closed.store(true, std::memory_order_release);
 }

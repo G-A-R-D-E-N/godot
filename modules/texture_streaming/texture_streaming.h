@@ -476,7 +476,6 @@ private:
 		uint64_t requested_tick_msec = 0;
 		bool keep_full = false;
 		SwapHistory swap_history;
-		uint64_t coarse_since_msec = 0;
 		uint64_t held_until_msec = 0;
 
 		// Helper to get the number of mip levels for this texture
@@ -603,22 +602,6 @@ private:
 	uint32_t setting_hold_coarsened_level_msec = 0;
 	bool setting_coarsen_least_visible_first = false;
 	bool setting_prefer_cut_outs = false;
-	std::atomic<uint32_t> reloads_done = 0;
-	std::atomic<uint64_t> reload_usec = 0;
-	uint64_t last_report_msec = 0;
-	struct SwapCounts {
-		uint32_t finer = 0;
-		uint32_t coarser = 0;
-		uint32_t levels = 0;
-		uint32_t back_finer = 0;
-		uint32_t unseen_finer = 0;
-		uint32_t unseen_coarser = 0;
-		uint32_t small = 0;
-	};
-	SwapCounts swap_counts;
-	void _report_swaps(uint64_t p_ticks_msec, uint32_t p_queued, uint64_t p_requested_bytes, uint64_t p_fitted_bytes);
-	void _report_coarse_textures(uint64_t p_ticks_msec);
-	void _print_coarse_textures(const Array &p_textures);
 	uint32_t setting_budget_mb_override = UINT32_MAX;
 	uint8_t setting_min_lod_override = UINT8_MAX;
 	uint8_t setting_max_lod_override = UINT8_MAX;
@@ -657,7 +640,6 @@ private:
 	void _count_users(const Vector<RID> &p_textures, std::atomic<uint32_t> StreamingState::*p_counter, int p_change);
 	uint64_t _coarsen_unseen(uint64_t p_assigned_bytes, uint64_t p_limit_bytes, uint64_t p_ticks_msec);
 	uint32_t _rank_next_loss(const FitCandidate &p_candidate) const;
-	void _count_swap(const FitCandidate &p_candidate, uint8_t p_current, uint64_t p_ticks_msec);
 
 	struct FitCandidateComparator {
 		_FORCE_INLINE_ bool operator()(const FitCandidate *p_a, const FitCandidate *p_b) const {

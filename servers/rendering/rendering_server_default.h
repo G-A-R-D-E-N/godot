@@ -88,15 +88,6 @@ class RenderingServerDefault : public RenderingServer {
 		RID rid;
 		uint64_t queued_usec = 0;
 	};
-	struct BackgroundFreeStats {
-		uint64_t last_print_usec = 0;
-		uint64_t used_usec = 0;
-		uint64_t worst_usec = 0;
-		uint64_t oldest_usec = 0;
-		uint32_t longest = 0;
-		uint32_t freed = 0;
-		uint32_t steps = 0;
-	};
 	static constexpr uint32_t BACKGROUND_FREE_MAX_COUNT = 5000;
 	static constexpr uint64_t BACKGROUND_FREE_MAX_AGE_USEC = 2000000;
 	BinaryMutex background_free_mutex;
@@ -107,10 +98,8 @@ class RenderingServerDefault : public RenderingServer {
 	std::atomic<bool> background_free_enabled{ false };
 	std::atomic<bool> background_free_from_main{ false };
 	bool background_free_stopped = false;
-	uint64_t draw_input_usec = 0;
 	bool drawn_since_sync = false;
 	uint64_t last_sync_free_frame = UINT64_MAX;
-	BackgroundFreeStats background_free_stats;
 
 	void _queue_background_free(RID p_rid);
 	uint64_t _mark_background_frees();
@@ -301,7 +290,6 @@ public:
 	virtual RID texture_get_rd_texture(RID p_texture, bool p_srgb) const override {
 		if (ASYNC_COND_PUSH_AND_RET) {
 			RID ret;
-			CommandQueueSyncLog::call_name = "texture_get_rd_texture_for_export";
 			command_queue.push_and_ret(server_name, &ServerName::texture_get_rd_texture_for_export, &ret, p_texture, p_srgb);
 			SYNC_DEBUG
 			MAIN_THREAD_SYNC_CHECK

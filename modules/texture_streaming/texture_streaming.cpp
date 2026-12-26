@@ -698,7 +698,6 @@ void TextureStreaming::_feedback_buffer_process(uint64_t p_ticks_msec) {
 
 	// Phase 1: Build candidate list with initial target mip levels.
 	uint64_t total_requested_bytes = 0;
-	uint32_t full_count = 0;
 	const bool coarsens_unseen = setting_coarsen_unseen_at_once;
 	const bool holds_unseen = setting_budget_enabled && (setting_sharpen_only_in_view || coarsens_unseen);
 	for (uint32_t i = 0; i < buffers.size(); i++) {
@@ -735,7 +734,6 @@ void TextureStreaming::_feedback_buffer_process(uint64_t p_ticks_msec) {
 		const uint8_t loaded_lod = selected_max_lod;
 		if (state->keep_full) {
 			selected_max_lod = selected_min_lod;
-			full_count++;
 		}
 
 		uint8_t raw_request_mip = state->feedback_mip;
@@ -870,11 +868,9 @@ void TextureStreaming::_feedback_buffer_process(uint64_t p_ticks_msec) {
 	}
 
 	// Phase 3: Apply fitted mip levels and queue reloads on the I/O thread.
-	static const bool report = OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS").to_float() > 0.0;
 	uint64_t memory = 0;
 	const bool free_memory_first = budget_bytes > 0 && texture_streaming_total_memory.load(std::memory_order_relaxed) > budget_bytes + budget_bytes / 10;
 	uint32_t waiting_count = 0;
-	uint32_t sharp_count = 0;
 	for (uint32_t i = 0; i < fit_candidates.size(); i++) {
 		FitCandidate &candidate = fit_candidates[i];
 		StreamingState *state = candidate.state;
@@ -895,11 +891,10 @@ void TextureStreaming::_feedback_buffer_process(uint64_t p_ticks_msec) {
 			state->current_mip.store(candidate.loaded_lod, std::memory_order_relaxed);
 			cur = candidate.loaded_lod;
 		}
-		_count_swap(candidate, cur, p_ticks_msec);
+		state->swap_history.record(cur, p_ticks_msec);
 
 		memory += state->get_bytes_at_mip(cur);
 		waiting_count += cur > candidate.target_mip && state->failed_reloads.load(std::memory_order_relaxed) < MAX_FAILED_RELOADS;
-		sharp_count += cur == candidate.min_lod;
 
 		// Queue a reload if the current mip still differs from fit_mip.
 		// Use candidate.target_mip directly — this thread is the sole writer of fit_mip.
@@ -915,21 +910,10 @@ void TextureStreaming::_feedback_buffer_process(uint64_t p_ticks_msec) {
 			new_reloads.push_back(request);
 		}
 	}
-	const uint32_t queued_count = new_reloads.size();
 	_order_reloads(memory, setting_free_before_sharpening && budget_bytes > 0 ? budget_bytes + budget_bytes / 20 : 0);
 
 	texture_streaming_total_memory.store(memory, std::memory_order_relaxed);
 	textures_waiting.store(waiting_count, std::memory_order_relaxed);
-
-	if (report && p_ticks_msec - last_report_msec >= 1000) {
-		last_report_msec = p_ticks_msec;
-		const uint32_t reloads = reloads_done.exchange(0);
-		const uint64_t usec = reload_usec.exchange(0);
-		print_line(vformat("[GARDEN_TEX_STREAM] textures=%d kept_full=%d sharp=%d waiting=%d memory_mb=%d reloads=%d reload_ms=%.1f",
-				(int64_t)fit_candidates.size(), (int64_t)full_count, (int64_t)sharp_count, (int64_t)waiting_count, (int64_t)(memory >> 20), (int64_t)reloads, (double)usec / 1000.0));
-		_report_swaps(p_ticks_msec, queued_count, total_requested_bytes, assigned_bytes);
-		_report_coarse_textures(p_ticks_msec);
-	}
 }
 
 void TextureStreaming::_update_grown_budget(uint64_t p_ticks_msec) {
@@ -994,138 +978,6 @@ uint64_t TextureStreaming::_coarsen_unseen(uint64_t p_assigned_bytes, uint64_t p
 		p_assigned_bytes -= unseen.saved_bytes;
 	}
 	return p_assigned_bytes;
-}
-
-void TextureStreaming::_count_swap(const FitCandidate &p_candidate, uint8_t p_current, uint64_t p_ticks_msec) {
-	static constexpr uint64_t UNSEEN_MSEC = 1000;
-	static constexpr uint64_t SMALL_BYTES = 64 * 1024;
-
-	StreamingState *state = p_candidate.state;
-	const bool is_coarse = state->requested_tick_msec > 0 && p_candidate.inactivity_msec <= IN_VIEW_MSEC && p_current > state->request_mip;
-	state->coarse_since_msec = !is_coarse ? 0 : (state->coarse_since_msec > 0 ? state->coarse_since_msec : p_ticks_msec);
-	const uint8_t previous = state->swap_history.level;
-	const int levels = state->swap_history.record(p_current, p_ticks_msec);
-	if (levels == 0) {
-		return;
-	}
-	const bool finer = levels < 0;
-	const bool unseen = !state->keep_full && (state->requested_tick_msec == 0 || p_candidate.inactivity_msec > UNSEEN_MSEC);
-	swap_counts.finer += finer;
-	swap_counts.coarser += !finer;
-	swap_counts.levels += Math::abs(levels);
-	swap_counts.back_finer += finer && state->swap_history.was_coarsened(p_ticks_msec);
-	swap_counts.unseen_finer += unseen && finer;
-	swap_counts.unseen_coarser += unseen && !finer;
-	swap_counts.small += state->get_bytes_at_mip(MIN(previous, p_current)) - state->get_bytes_at_mip(MAX(previous, p_current)) < SMALL_BYTES;
-}
-
-void TextureStreaming::_report_swaps(uint64_t p_ticks_msec, uint32_t p_queued, uint64_t p_requested_bytes, uint64_t p_fitted_bytes) {
-	uint32_t swapped_again = 0;
-	for (const FitCandidate &candidate : fit_candidates) {
-		swapped_again += candidate.state && candidate.state->swap_history.swapped_again(p_ticks_msec);
-	}
-	const uint32_t swaps = swap_counts.finer + swap_counts.coarser;
-	print_line(vformat("[GARDEN_TEX_CHURN] finer=%d coarser=%d levels_per_swap=%.2f swapped_again_20s=%d back_finer_20s=%d unseen_finer=%d unseen_coarser=%d under_64kb=%d queued=%d requested_mb=%d fitted_mb=%d budget_mb=%d",
-			(int64_t)swap_counts.finer, (int64_t)swap_counts.coarser, swaps > 0 ? double(swap_counts.levels) / swaps : 0.0, (int64_t)swapped_again, (int64_t)swap_counts.back_finer,
-			(int64_t)swap_counts.unseen_finer, (int64_t)swap_counts.unseen_coarser, (int64_t)swap_counts.small, (int64_t)p_queued,
-			(int64_t)(p_requested_bytes >> 20), (int64_t)(p_fitted_bytes >> 20), setting_budget_enabled ? (int64_t)_get_memory_budget_mb() : (int64_t)-1));
-	swap_counts = SwapCounts();
-}
-
-void TextureStreaming::_report_coarse_textures(uint64_t p_ticks_msec) {
-	static constexpr uint64_t LONG_MSEC = 2000;
-	static const uint32_t names_wanted = (uint32_t)MAX((int64_t)0, OS::get_singleton()->get_environment("GARDEN_TEX_COARSE_NAMES").to_int());
-
-	struct Coarse {
-		const FitCandidate *candidate = nullptr;
-		const char *reason = nullptr;
-		uint8_t wanted = 0;
-		uint8_t loaded = 0;
-
-		bool operator<(const Coarse &p_other) const {
-			const int gap = loaded - wanted;
-			const int other_gap = p_other.loaded - p_other.wanted;
-			return gap != other_gap ? gap > other_gap : candidate->state_rid < p_other.candidate->state_rid;
-		}
-	};
-	LocalVector<Coarse> coarse;
-	uint32_t seen = 0;
-	uint32_t held_by_level = 0;
-	uint32_t held_by_budget = 0;
-	uint32_t failed = 0;
-	uint32_t on_the_way = 0;
-	uint32_t far_off = 0;
-	uint32_t for_long = 0;
-	uint32_t far_off_for_long = 0;
-	uint64_t missing_bytes = 0;
-	uint32_t cut_outs = 0;
-	uint32_t coarse_cut_outs = 0;
-	uint64_t cut_out_bytes = 0;
-	for (const FitCandidate &candidate : fit_candidates) {
-		const StreamingState *state = candidate.state;
-		if (!state || state->requested_tick_msec == 0 || candidate.inactivity_msec > IN_VIEW_MSEC) {
-			continue;
-		}
-		seen++;
-		Coarse entry;
-		entry.candidate = &candidate;
-		entry.wanted = state->request_mip;
-		entry.loaded = state->current_mip.load(std::memory_order_relaxed);
-		if (state->cut_out_materials.load(std::memory_order_relaxed) > 0) {
-			cut_outs++;
-			coarse_cut_outs += entry.loaded > entry.wanted;
-			cut_out_bytes += state->get_bytes_at_mip(entry.wanted);
-		}
-		if (entry.loaded <= entry.wanted) {
-			continue;
-		}
-		if (state->failed_reloads.load(std::memory_order_relaxed) >= MAX_FAILED_RELOADS) {
-			entry.reason = "reading failed";
-			failed++;
-		} else if (entry.loaded > candidate.target_mip) {
-			entry.reason = "on the way";
-			on_the_way++;
-		} else if (candidate.target_mip > candidate.min_lod) {
-			entry.reason = "budget";
-			held_by_budget++;
-		} else {
-			entry.reason = "sharpest level allowed";
-			held_by_level++;
-		}
-		const bool is_far_off = entry.loaded >= entry.wanted + 2;
-		const bool is_for_long = state->coarse_since_msec > 0 && p_ticks_msec - state->coarse_since_msec >= LONG_MSEC;
-		far_off += is_far_off;
-		for_long += is_for_long;
-		far_off_for_long += is_far_off && is_for_long;
-		missing_bytes += state->get_bytes_at_mip(entry.wanted) - state->get_bytes_at_mip(entry.loaded);
-		coarse.push_back(entry);
-	}
-	print_line(vformat("[GARDEN_TEX_COARSE] seen=%d too_coarse=%d sharpest_level_allowed=%d budget=%d failed=%d on_the_way=%d missing_mb=%d level=%d to %d budget_mb=%d two_levels=%d over_2s=%d two_levels_over_2s=%d cut_outs=%d cut_outs_too_coarse=%d cut_outs_wanted_mb=%d",
-			(int64_t)seen, (int64_t)coarse.size(), (int64_t)held_by_level, (int64_t)held_by_budget, (int64_t)failed, (int64_t)on_the_way, (int64_t)(missing_bytes >> 20),
-			(int64_t)_get_system_min_lod(), (int64_t)_get_system_max_lod(), setting_budget_enabled ? (int64_t)_get_memory_budget_mb() : (int64_t)-1,
-			(int64_t)far_off, (int64_t)for_long, (int64_t)far_off_for_long, (int64_t)cut_outs, (int64_t)coarse_cut_outs, (int64_t)(cut_out_bytes >> 20)));
-	if (names_wanted == 0 || coarse.is_empty()) {
-		return;
-	}
-
-	coarse.sort();
-	Array textures;
-	for (uint32_t i = 0; i < MIN(names_wanted, coarse.size()); i++) {
-		const StreamingState *state = coarse[i].candidate->state;
-		textures.push_back(state->texture);
-		textures.push_back(vformat("%dx%d loaded=%d wanted=%d (%s)", state->width, state->height, coarse[i].loaded, coarse[i].wanted, coarse[i].reason));
-	}
-	RS::get_singleton()->call_on_render_thread(callable_mp(this, &TextureStreaming::_print_coarse_textures).bind(textures));
-}
-
-void TextureStreaming::_print_coarse_textures(const Array &p_textures) {
-	const RendererRD::TextureStorage *storage = RendererRD::TextureStorage::get_singleton();
-	for (int i = 0; i + 1 < p_textures.size(); i += 2) {
-		const RID texture = p_textures[i];
-		if (storage->owns_texture(texture)) {
-			print_line(vformat("[GARDEN_TEX_COARSE] %s %s", String(p_textures[i + 1]), storage->texture_get_path(texture)));
-		}
-	}
 }
 
 uint32_t TextureStreaming::rank_reload(uint8_t p_current, uint8_t p_target, uint64_t p_inactivity_msec, bool p_free_memory_first, uint64_t p_freed_bytes, bool p_is_preferred) {
@@ -1282,11 +1134,8 @@ void TextureStreaming::_do_texture_reload(RID p_state_rid) {
 		}
 		reloading_state = p_state_rid;
 	}
-	const uint64_t reload_begin = OS::get_singleton()->get_ticks_usec();
 	const Variant result = state->reload_callable.call(next_mip);
 	const bool failed = result.get_type() == Variant::BOOL && !bool(result);
-	reload_usec += OS::get_singleton()->get_ticks_usec() - reload_begin;
-	reloads_done++;
 
 	MutexLock<BinaryMutex> lock(reload_mutex);
 	reloading_state = RID();

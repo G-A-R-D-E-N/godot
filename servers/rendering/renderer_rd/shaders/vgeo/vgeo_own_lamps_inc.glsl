@@ -116,9 +116,6 @@ layout(rgba8, set = 0, binding = 56) uniform writeonly image2D out_mirror_weight
 #define OWN_FACT_AREA_LIGHTS (1u << 16)
 #define OWN_FACT_MULTI_BOUNCE (1u << 17)
 #define OWN_FACT_OPENS_ENGINE_MIRROR (1u << 18)
-#define OWN_FACT_TILES_WITHOUT_LAMPS (1u << 19)
-#define OWN_FACT_TILES_WITH_LAMPS (1u << 20)
-#define OWN_FACT_LAMPS_LAST (1u << 21)
 
 uint own_shader_choices() {
 	return sc_knows_numbers ? sc_shader_choices : implementation_data.shader_choices;
@@ -232,41 +229,6 @@ uint own_cluster_mask(uint p_offset, uint p_word, uvec4 p_range) {
 	int local_min = clamp(int(p_range.x) - int(p_word) * 32, 0, 31);
 	int mask_width = min(int(p_range.y) - int(p_range.x), 32 - local_min);
 	return cluster_buffer.data[p_offset + p_word] & bitfieldInsert(0u, 0xFFFFFFFFu, local_min, mask_width);
-}
-
-bool own_is_in_reach(vec4 p_reach, float p_slack) {
-	vec3 to_lamp = (p_reach.xyz - own_vertex) * p_reach.w;
-	return dot(to_lamp, to_lamp) < p_slack;
-}
-
-bool own_is_near_lamp(ivec2 p_pixel, float p_slack, float p_depth_slack) {
-	own_frag_coord = vec4(vec2(p_pixel) + 0.5, 0.0, 1.0);
-	float depth = texelFetch(sampler2D(scene_depth_buffer, clamp_linear_sampler), p_pixel, 0).r;
-	vec4 place = scene_data_block.data.inv_projection_matrix * vec4(own_frag_coord.xy * resolve_frame.viewport_params.zw * 2.0 - 1.0, depth, 1.0);
-	if (place.w <= 0.0) {
-		return false;
-	}
-	vec3 seen = place.xyz / place.w;
-	for (uint type = 0u; type < (own_has_fact(OWN_FACT_AREA_LIGHTS, implementation_data.has_area_lights) ? 3u : 2u); type++) {
-		uint offset = own_cluster_offset(type);
-		own_vertex = seen * (1.0 - p_depth_slack);
-		uvec4 front = own_cluster_range(offset);
-		own_vertex = seen * (1.0 + p_depth_slack);
-		uvec4 back = own_cluster_range(offset);
-		own_vertex = seen;
-		for (uint i = min(front.z, back.z); i < max(front.w, back.w); i++) {
-			uint mask = own_cluster_mask(offset, i, front) | own_cluster_mask(offset, i, back);
-			while (mask != 0u) {
-				uint bit = uint(findMSB(mask));
-				mask &= ~(1u << bit);
-				uint index = 32u * i + bit;
-				if (type == 2u || own_is_in_reach(type == 0u ? vec4(omni_lights.data[index].position, omni_lights.data[index].inv_radius) : vec4(spot_lights.data[index].position, spot_lights.data[index].inv_radius), p_slack)) {
-					return true;
-				}
-			}
-		}
-	}
-	return false;
 }
 
 vec3 own_lamp_light(ShadedSurface p, vec3 p_f0, vec3 p_energy, vec3 p_diffuse_albedo) {

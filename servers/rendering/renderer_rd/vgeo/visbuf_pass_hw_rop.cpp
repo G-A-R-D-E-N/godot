@@ -409,7 +409,7 @@ bool VisbufPass::try_submit_surface(Placements &r_placements, const Transform3D 
 	batch.meshlet_offset = p_meshlet_offset;
 	batch.meshlet_count = p_meshlet_count;
 	batch.material_id = p_material_id;
-	batch.draw_flags = (p_double_sided ? 1u : 0u) | (p_alpha_clip && singleton->material_table.material_may_have_holes(p_material_id) ? 2u : 0u) | (singleton->material_table.material_has_depth_offset(p_material_id) ? 4u : 0u) |
+	batch.draw_flags = (p_double_sided ? 1u : 0u) | (p_alpha_clip ? 2u : 0u) | (singleton->material_table.material_has_depth_offset(p_material_id) ? 4u : 0u) |
 			(uint32_t(Math::round(CLAMP(p_fade_alpha, 0.0f, 1.0f) * 65535.0f)) << 8u);
 	batch.instance_row = p_instance_row;
 	batch.bin = p_bin;

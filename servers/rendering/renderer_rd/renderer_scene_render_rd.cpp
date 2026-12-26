@@ -996,9 +996,6 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 	}
 #endif
 
-	bool can_blur_in_tonemap = false;
-	bool blurs_in_tonemap = false;
-	RendererRD::CameraMotionBlur::Params motion_blur_params;
 	if (can_use_effects && can_use_storage && rb->get_view_count() == 1 && !p_use_msaa && !p_render_data->scene_data->cam_orthogonal && GLOBAL_GET_CACHED(bool, "rendering/camera/motion_blur/enabled")) {
 		RENDER_TIMESTAMP("Camera Motion Blur");
 		if (!camera_motion_blur) {
@@ -1010,19 +1007,9 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 		motion_blur.sharp_distance = GLOBAL_GET_CACHED(float, "rendering/camera/motion_blur/sharp_distance");
 		motion_blur.samples = GLOBAL_GET_CACHED(uint32_t, "rendering/camera/motion_blur/samples");
 		motion_blur.samples_follow_motion = GLOBAL_GET_CACHED(bool, "rendering/camera/motion_blur/samples_follow_motion");
-		if (GLOBAL_GET_CACHED(bool, "rendering/camera/motion_blur/join_tonemap") && tone_mapper->can_blur_camera_motion() && !use_fxaa) {
-			const bool writes_own_texture = using_scaling_pass || use_smaa;
-			const bool reads_neighbors = p_render_data->environment.is_valid() && environment_get_night_vision(p_render_data->environment).enabled && environment_get_night_vision(p_render_data->environment).acuity_radius > 0.0f;
-			can_blur_in_tonemap = !reads_neighbors && (writes_own_texture || (scale_mode != RSE::VIEWPORT_SCALING_3D_MODE_NEAREST && texture_storage->render_target_get_size(render_target) == color_size));
-		}
-		if (camera_motion_blur->moves(rb, color_size, p_render_data->scene_data->cam_projection, p_render_data->scene_data->cam_transform, RSG::rasterizer->get_unscaled_time(), rb->get_history_reset() || rb->get_history_cut(), motion_blur, motion_blur_params)) {
-			blurs_in_tonemap = can_blur_in_tonemap;
-			if (!blurs_in_tonemap) {
-				const RID blurred = camera_motion_blur->process(rb, color_texture, color_size, motion_blur_params);
-				if (blurred.is_valid()) {
-					color_texture = blurred;
-				}
-			}
+		const RID blurred = camera_motion_blur->process(rb, color_texture, color_size, p_render_data->scene_data->cam_projection, p_render_data->scene_data->cam_transform, RSG::rasterizer->get_unscaled_time(), rb->get_history_reset() || rb->get_history_cut(), motion_blur);
+		if (blurred.is_valid()) {
+			color_texture = blurred;
 		}
 	}
 
@@ -1078,12 +1065,6 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 
 		tonemap.use_fxaa = use_fxaa;
 		tonemap.texture_size = Vector2i(color_size.x, color_size.y);
-		tonemap.prepares_camera_motion_blur = can_blur_in_tonemap;
-		tonemap.use_camera_motion_blur = blurs_in_tonemap;
-		if (blurs_in_tonemap) {
-			tonemap.camera_motion_blur = motion_blur_params;
-			tonemap.depth_texture = rb->get_depth_texture(0);
-		}
 
 		if (p_render_data->environment.is_valid()) {
 			// When we are using RGB10A2 render buffer format, our scene

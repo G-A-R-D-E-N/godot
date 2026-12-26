@@ -119,9 +119,6 @@ struct LastOrder {
 	LocalVector<uint32_t> kept;
 	LocalVector<uint32_t> moved;
 	uint32_t count = 0;
-	uint64_t total = 0;
-	uint64_t total_moved = 0;
-	uint64_t full_sorts = 0;
 };
 
 template <typename TElement>
@@ -178,10 +175,7 @@ static void sort_by_key_from_last_order(TElement **p_elements, uint32_t p_size, 
 	}
 
 	r_order.count = p_size;
-	r_order.total += p_size;
-	r_order.total_moved += moved_count;
 	if (moved_count > p_size / 4) {
-		r_order.full_sorts++;
 		SortArray<FlatSortEntry<TElement>, FlatSortEntryComparator<TElement>> sorter;
 		sorter.sort(entries, p_size);
 		for (uint32_t i = 0; i < p_size; i++) {
@@ -202,17 +196,6 @@ static void sort_by_key_from_last_order(TElement **p_elements, uint32_t p_size, 
 		p_elements[i] = e;
 		e->sorted_position = i;
 	}
-}
-
-template <typename TElement>
-static uint32_t count_out_of_order(TElement *const *p_elements, uint32_t p_size, LocalVector<FlatSortEntry<TElement>> &p_scratch, bool p_depth_last) {
-	p_scratch.resize_uninitialized(p_size);
-	fill_flat_sort_entries(p_elements, p_size, p_scratch.ptr(), p_depth_last);
-	uint32_t wrong = 0;
-	for (uint32_t i = 1; i < p_size; i++) {
-		wrong += FlatSortEntryComparator<TElement>()(p_scratch[i], p_scratch[i - 1]);
-	}
-	return wrong;
 }
 
 template <typename TElement>

@@ -117,25 +117,6 @@ uint32_t RenderForwardClustered::_get_fill_part_count(uint32_t p_instances) {
 }
 
 void RenderForwardClustered::RenderList::sort_by_key_from_last_order(bool p_depth_last) {
-	static const bool check = !OS::get_singleton()->get_environment("GARDEN_SORT_CHECK").is_empty();
-	if (unlikely(check)) {
-		static uint64_t lists = 0;
-		static uint64_t wrong = 0;
-		uint64_t before = 0;
-		uint64_t after = 0;
-		for (const GeometryInstanceSurfaceDataCache *surface : elements) {
-			before += uint64_t(hash_murmur3_one_64(uint64_t(surface)));
-		}
-		RendererForwardClusteredFastPath::sort_by_key_from_last_order(elements.ptr(), elements.size(), sort_scratch, last_order, p_depth_last);
-		for (const GeometryInstanceSurfaceDataCache *surface : elements) {
-			after += uint64_t(hash_murmur3_one_64(uint64_t(surface)));
-		}
-		wrong += RendererForwardClusteredFastPath::count_out_of_order(elements.ptr(), elements.size(), sort_scratch, p_depth_last) + (before != after);
-		if (++lists % 1000 == 0) {
-			print_line(vformat("[GARDEN_SORT_CHECK] lists=%d wrong=%d surfaces=%d moved=%d full_sorts=%d", (int64_t)lists, (int64_t)wrong, (int64_t)last_order.total, (int64_t)last_order.total_moved, (int64_t)last_order.full_sorts));
-		}
-		return;
-	}
 	RendererForwardClusteredFastPath::sort_by_key_from_last_order(elements.ptr(), elements.size(), sort_scratch, last_order, p_depth_last);
 }
 
@@ -227,60 +208,15 @@ _FORCE_INLINE_ void RenderForwardClustered::_read_ahead_instance(GeometryInstanc
 
 void RenderForwardClustered::_run_instance_write_job(void *p_job) {
 	const InstanceWriteJob *job = static_cast<const InstanceWriteJob *>(p_job);
-	const bool check = !job->expected.is_empty();
-	uint32_t wrong = 0;
 	InstanceSurfaceBounds bounds;
 	for (uint32_t i = 0; i < job->count; i++) {
 		if (job->read_ahead) {
 			_read_ahead_instance(job->surfaces, i, job->count, true);
 		}
 		SceneState::InstanceData data;
-		if (unlikely(check)) {
-			memset(&data, 0, sizeof(data));
-		}
 		_store_instance_data(job->surfaces[i], job->feedback_indices[i], bounds, data);
-		if (unlikely(check)) {
-			wrong += memcmp(&data, &job->expected[i], sizeof(data)) != 0;
-		}
 		job->destination[i] = data;
 	}
-	if (unlikely(check)) {
-		static SafeNumeric<uint64_t> jobs;
-		static SafeNumeric<uint64_t> total;
-		static SafeNumeric<uint64_t> total_wrong;
-		total.add(job->count);
-		total_wrong.add(wrong);
-		if (jobs.increment() % 500 == 0 || wrong > 0) {
-			print_line(vformat("[GARDEN_FILL_CHECK] objects=%d wrong=%d", (int64_t)total.get(), (int64_t)total_wrong.get()));
-		}
-	}
-}
-
-void RenderForwardClustered::_list_lamp_bounds(const RenderDataRD *p_render_data) {
-	lamp_bounds.clear();
-	lamp_bounds_version++;
-	checks_lamp_reach = p_render_data->lights != nullptr && GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/lamp_code_only_in_reach");
-	if (!checks_lamp_reach) {
-		return;
-	}
-	RendererRD::LightStorage *light_storage = RendererRD::LightStorage::get_singleton();
-	for (uint32_t i = 0; i < p_render_data->lights->size(); i++) {
-		const RID light = (*p_render_data->lights)[i];
-		if (light_storage->owns_light_instance(light) && light_storage->light_get_type(light_storage->light_instance_get_base_light(light)) != RSE::LIGHT_DIRECTIONAL) {
-			lamp_bounds.push_back(light_storage->light_instance_get_base_aabb(light).abs().grow(1.0));
-		}
-	}
-}
-
-bool RenderForwardClustered::_is_out_of_lamp_reach(GeometryInstanceForwardClustered *p_instance) const {
-	if (p_instance->lamp_bounds_version != lamp_bounds_version) {
-		p_instance->lamp_bounds_version = lamp_bounds_version;
-		p_instance->out_of_lamp_reach = !(p_instance->base_flags & (INSTANCE_DATA_FLAG_PARTICLES | INSTANCE_DATA_FLAG_MULTIMESH_INDIRECT));
-		for (uint32_t i = 0; i < lamp_bounds.size() && p_instance->out_of_lamp_reach; i++) {
-			p_instance->out_of_lamp_reach = !lamp_bounds[i].intersects_inclusive(p_instance->transformed_aabb);
-		}
-	}
-	return p_instance->out_of_lamp_reach;
 }
 
 void RenderForwardClustered::_fill_instance_data(RenderListType p_render_list, int *p_render_info, uint32_t p_offset, int32_t p_max_elements, bool p_update_buffer, bool p_shadow_merge) {
@@ -321,7 +257,6 @@ void RenderForwardClustered::_fill_instance_data(RenderListType p_render_list, i
 
 	static constexpr uint32_t MIN_WORKER_ELEMENTS = 256;
 	const bool on_worker = p_render_list == RENDER_LIST_OPAQUE && p_update_buffer && element_total >= MIN_WORKER_ELEMENTS && GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/instance_data_on_worker");
-	static const bool check_worker = !OS::get_singleton()->get_environment("GARDEN_FILL_CHECK").is_empty();
 	const bool read_ahead = GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/read_ahead");
 	if (on_worker) {
 		instance_write_job.surfaces = rl->elements.ptr() + p_offset;
@@ -329,14 +264,11 @@ void RenderForwardClustered::_fill_instance_data(RenderListType p_render_list, i
 		instance_write_job.count = element_total;
 		instance_write_job.read_ahead = read_ahead;
 		instance_write_job.feedback_indices.resize(element_total);
-		instance_write_job.expected.resize(check_worker ? element_total : 0);
 	}
 
 	uint32_t repeats = 0;
 	GeometryInstanceSurfaceDataCache *prev_surface = nullptr;
 	bool prev_dithered_fade = false;
-	bool prev_out_of_reach = false;
-	const bool checks_reach = checks_lamp_reach && p_render_list != RENDER_LIST_SECONDARY;
 	const bool merge_across_depth = (p_render_list == RENDER_LIST_OPAQUE || p_render_list == RENDER_LIST_MOTION) && GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/merge_draws_across_depth");
 	const uint64_t merge_key_mask = merge_across_depth ? ~uint64_t(0xF000) : ~uint64_t(0);
 	const uint32_t skin_from = p_render_list == RENDER_LIST_OPAQUE ? scene_state.skin_from : (p_render_list == RENDER_LIST_MOTION ? scene_state.motion_skin_from : UINT32_MAX);
@@ -362,10 +294,6 @@ void RenderForwardClustered::_fill_instance_data(RenderListType p_render_list, i
 
 		if (on_worker) {
 			instance_write_job.feedback_indices[i] = material_feedback_index;
-			if (unlikely(check_worker)) {
-				memset(&instance_write_job.expected[i], 0, sizeof(SceneState::InstanceData));
-				_store_instance_data(surface, material_feedback_index, bounds, instance_write_job.expected[i]);
-			}
 		} else {
 			SceneState::InstanceData instance_data;
 			_store_instance_data(surface, material_feedback_index, bounds, instance_data);
@@ -379,12 +307,10 @@ void RenderForwardClustered::_fill_instance_data(RenderListType p_render_list, i
 		const bool cant_repeat = inst->flags_cache & INSTANCE_DATA_FLAG_MULTIMESH || inst->mesh_instance.is_valid();
 		const bool dithered_fade = inst->dithered_fade_cache && p_render_list != RENDER_LIST_ALPHA && (p_render_list == RENDER_LIST_SECONDARY || !(surface->flags & GeometryInstanceSurfaceDataCache::FLAG_PASS_ALPHA));
 
-		const bool out_of_reach = checks_reach && _is_out_of_lamp_reach(inst);
-
 		constexpr uint32_t SHADOW_MERGE_BASE_FLAGS_MASK = INSTANCE_DATA_FLAG_MULTIMESH | INSTANCE_DATA_FLAG_MULTIMESH_FORMAT_2D | INSTANCE_DATA_FLAG_MULTIMESH_HAS_COLOR | INSTANCE_DATA_FLAG_MULTIMESH_HAS_CUSTOM_DATA | INSTANCE_DATA_FLAG_PARTICLES | INSTANCE_DATA_FLAG_MULTIMESH_INDIRECT;
 		const bool can_merge = !cant_repeat && p_offset + i != skin_from && (p_shadow_merge
 				? RendererForwardClusteredFastPath::can_merge_shadow_surface<GeometryInstanceSurfaceDataCache, GeometryInstanceSurfaceDataCache::FLAG_USES_DOUBLE_SIDED_SHADOWS, GeometryInstanceSurfaceDataCache::FLAG_USES_PARTICLE_TRAILS, SHADOW_MERGE_BASE_FLAGS_MASK>(prev_surface, surface, prev_dithered_fade, dithered_fade, repeats, RenderElementInfo::MAX_REPEATS)
-				: (prev_surface != nullptr && ((prev_surface->sort.sort_key1 ^ surface->sort.sort_key1) & merge_key_mask) == 0 && prev_surface->sort.sort_key2 == surface->sort.sort_key2 && prev_surface->uses_lightmap_specular == surface->uses_lightmap_specular && inst->mirror == prev_surface->owner->mirror && dithered_fade == prev_dithered_fade && out_of_reach == prev_out_of_reach && repeats < RenderElementInfo::MAX_REPEATS));
+				: (prev_surface != nullptr && ((prev_surface->sort.sort_key1 ^ surface->sort.sort_key1) & merge_key_mask) == 0 && prev_surface->sort.sort_key2 == surface->sort.sort_key2 && prev_surface->uses_lightmap_specular == surface->uses_lightmap_specular && inst->mirror == prev_surface->owner->mirror && dithered_fade == prev_dithered_fade && repeats < RenderElementInfo::MAX_REPEATS));
 		if (can_merge) {
 			repeats++;
 		} else {
@@ -397,10 +323,9 @@ void RenderForwardClustered::_fill_instance_data(RenderListType p_render_list, i
 			}
 		}
 
-		rl->element_info[p_offset + i].value = uint32_t(surface->sort.sort_key1 & 0xFFF) | (uint32_t(surface->uses_lightmap_specular) << 12) | (uint32_t(dithered_fade) << 13) | (uint32_t(out_of_reach) << 14);
+		rl->element_info[p_offset + i].value = uint32_t(surface->sort.sort_key1 & 0xFFF) | (uint32_t(surface->uses_lightmap_specular) << 12) | (uint32_t(dithered_fade) << 13);
 		prev_surface = cant_repeat ? nullptr : surface;
 		prev_dithered_fade = dithered_fade;
-		prev_out_of_reach = out_of_reach;
 	}
 
 	if (repeats > 0) {

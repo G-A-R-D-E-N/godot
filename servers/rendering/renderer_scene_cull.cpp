@@ -1983,36 +1983,6 @@ void RendererSceneCull::instance_geometry_get_shader_parameter_list(RID p_instan
 	instance->instance_uniforms.get_property_list(*p_parameters);
 }
 
-void RendererSceneCull::_check_light_pairs(const Instance *p_light) const {
-	if (!static_cast<const InstanceLightData *>(p_light->base_data)->pair_needs_geometry) {
-		return;
-	}
-	struct CountTouched {
-		const Instance *light = nullptr;
-		uint64_t pass = 0;
-		uint32_t touched = 0;
-		uint32_t linked = 0;
-		_FORCE_INLINE_ bool operator()(void *p_data) {
-			const Instance *geometry = static_cast<const Instance *>(p_data);
-			if (geometry->transformed_aabb.intersects(light->transformed_aabb)) {
-				touched++;
-				linked += geometry->pair_check == pass;
-			}
-			return false;
-		}
-	};
-	CountTouched count;
-	count.light = p_light;
-	count.pass = ++pair_pass;
-	for (const SelfList<InstancePair> *E = p_light->pairs.first(); E; E = E->next()) {
-		Instance *other = E->self()->a == p_light ? E->self()->b : E->self()->a;
-		other->pair_check = pair_pass;
-	}
-	p_light->scenario->indexers[Scenario::INDEXER_GEOMETRY].aabb_query(p_light->transformed_aabb, count);
-	update_times->found = count.touched;
-	update_times->pairs = count.linked;
-}
-
 void RendererSceneCull::_update_instance(Instance *p_instance) const {
 	p_instance->version++;
 
@@ -2197,9 +2167,6 @@ void RendererSceneCull::_update_instance(Instance *p_instance) const {
 				p_instance->scenario->instance_visibility[p_instance->visibility_index].bounds = p_instance->transformed_aabb;
 			}
 			p_instance->prev_transformed_aabb = p_instance->transformed_aabb;
-			if (unlikely(update_times) && (p_instance->version & 15) == 0) {
-				_check_light_pairs(p_instance);
-			}
 			return;
 		}
 		p_instance->pair_aabb = p_instance->transformed_aabb.grow(light_margin);
@@ -2207,14 +2174,10 @@ void RendererSceneCull::_update_instance(Instance *p_instance) const {
 	}
 	p_instance->pair_aabb_valid = light_margin > 0.0f;
 
-	if (unlikely(update_times)) {
-		update_times->tree_begin = OS::get_singleton()->get_ticks_usec();
-	}
 	if (!p_instance->indexer_id.is_valid()) {
 		if (!_adding_ready_instances && !p_instance->was_in_scene && p_instance->base_type != RSE::INSTANCE_PARTICLES && ((1 << p_instance->base_type) & RSE::INSTANCE_GEOMETRY_MASK) && GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/add_objects_when_pipelines_ready") && !_add_at_once(p_instance)) {
 			if (!p_instance->pipeline_wait_item.in_list()) {
 				p_instance->pipeline_wait_start_msec = OS::get_singleton()->get_ticks_msec();
-				p_instance->pipeline_wait_reported = false;
 				_instance_pipeline_wait_list.add_last(&p_instance->pipeline_wait_item);
 			}
 			p_instance->prev_transformed_aabb = p_instance->transformed_aabb;
@@ -2351,9 +2314,6 @@ void RendererSceneCull::_update_instance(Instance *p_instance) const {
 	if (GLOBAL_GET_CACHED(bool, "rendering/limits/spatial_indexer/keep_unchanged_pairs")) {
 		pair.candidates = &pair_candidates;
 	}
-	if (unlikely(update_times)) {
-		update_times->pair_begin = OS::get_singleton()->get_ticks_usec();
-	}
 
 	if ((1 << p_instance->base_type) & RSE::INSTANCE_GEOMETRY_MASK) {
 		pair.pair_mask |= 1 << RSE::INSTANCE_LIGHT;
@@ -2399,13 +2359,6 @@ void RendererSceneCull::_update_instance(Instance *p_instance) const {
 	}
 
 	pair.pair();
-	if (unlikely(update_times)) {
-		update_times->pair_end = OS::get_singleton()->get_ticks_usec();
-		for (const SelfList<InstancePair> *E = p_instance->pairs.first(); E; E = E->next()) {
-			update_times->pairs++;
-		}
-		update_times->found = pair.found;
-	}
 
 	p_instance->prev_transformed_aabb = p_instance->transformed_aabb;
 }
@@ -2940,15 +2893,6 @@ bool RendererSceneCull::_light_instance_update_shadow(Instance *p_instance, cons
 				query_positional_static_shadow_state(RSG::light_storage, p_shadow_atlas, light->instance, light->static_shadow_version, static_hit, static_rebuild);
 			}
 			const bool want_cube = shadow_mode != RSE::LIGHT_OMNI_SHADOW_DUAL_PARABOLOID && RSG::light_storage->light_instances_can_render_shadow_cube();
-			static const bool omni_reb_dbg = getenv("GARDEN_SHADOW_DEBUG") != nullptr;
-			if (unlikely(omni_reb_dbg && static_rebuild)) {
-				static uint32_t reb_cnt = 0;
-				if (reb_cnt++ < 40u || (reb_cnt % 30u) == 0u) {
-					print_line(vformat("[GARDEN_OMNI_REB] #%d rid=%d ver=%d want_cube=%d dirty=%d pos=(%.1f,%.1f,%.1f) r=%.1f",
-							(int64_t)reb_cnt, (int64_t)light->instance.get_id(), (int64_t)light->static_shadow_version, want_cube ? 1 : 0, light->is_shadow_dirty() ? 1 : 0,
-							(double)light_transform.origin.x, (double)light_transform.origin.y, (double)light_transform.origin.z, (double)radius));
-				}
-			}
 			auto is_particle_inactive = [](RID p_base) { return RSG::particles_storage->particles_is_inactive(p_base); };
 			auto check_mesh_update = [&](const Instance *p_inst) {
 				if (p_inst->mesh_instance.is_valid()) {
@@ -3266,26 +3210,11 @@ void RendererSceneCull::render_camera(const Ref<RenderSceneBuffers> &p_render_bu
 	RID environment = _render_get_environment(p_camera, p_scenario);
 	RID compositor = _render_get_compositor(p_camera, p_scenario);
 
-	static const uint64_t garden_vp_stall_usec = []() -> uint64_t {
-		String env = OS::get_singleton() ? OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS") : String();
-		return env.to_float() > 0.0 ? MIN(4000, uint64_t(env.to_float() * 1000.0)) : 0;
-	}();
-	const uint64_t gvp_t0 = unlikely(garden_vp_stall_usec > 0) ? OS::get_singleton()->get_ticks_usec() : 0;
 	RENDER_TIMESTAMP("Update Occlusion Buffer")
 
 	RendererSceneOcclusionCull::get_singleton()->buffer_update(p_viewport, camera_data.main_transform, camera_data.main_projection, camera_data.is_orthogonal);
-	const uint64_t gvp_t1 = unlikely(garden_vp_stall_usec > 0) ? OS::get_singleton()->get_ticks_usec() : 0;
 
 	_render_scene(&camera_data, p_render_buffers, environment, camera->attributes, compositor, camera->visible_layers, p_scenario, p_viewport, p_shadow_atlas, RID(), -1, p_screen_mesh_lod_threshold, p_window_output_max_value, debug_draw_mode != RSE::VIEWPORT_DEBUG_DRAW_UNSHADED, r_render_info);
-	if (unlikely(garden_vp_stall_usec > 0)) {
-		const uint64_t gvp_t2 = OS::get_singleton()->get_ticks_usec();
-		if ((gvp_t2 - gvp_t0) >= garden_vp_stall_usec) {
-			print_line(vformat("[GARDEN_VP_STALL] total=%.2fms occ=%.2fms render_scene=%.2fms",
-					(double)(gvp_t2 - gvp_t0) * 0.001,
-					(double)(gvp_t1 - gvp_t0) * 0.001,
-					(double)(gvp_t2 - gvp_t1) * 0.001));
-		}
-	}
 #endif
 }
 
@@ -4045,7 +3974,6 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 							continue;
 						}
 						const bool always_dynamic = popped_in || promoted_this_frame || ((idata.flags & (InstanceData::FLAG_DYNAMIC_SHADOW_CASTER | InstanceData::FLAG_ALWAYS_DYNAMIC_SHADOW)) != 0);
-						static const bool dir_dbg = getenv("GARDEN_SHADOW_DEBUG") != nullptr;
 						uint8_t *cached_mask = (j == 0 && !always_dynamic) ? &idata.static_shadow.cached_cascades : nullptr;
 						if (j == 0 && always_dynamic) {
 							idata.static_shadow.cached_cascades = 0;
@@ -4060,37 +3988,13 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 								continue;
 							}
 							bool is_dynamic_caster = always_dynamic;
-							bool dyn_by_range = false;
 							if (!is_dynamic_caster && range_end_only && follow_range_ends) {
 								if (cam_dist < 0.0) {
 									cam_dist = idata.instance->transformed_aabb.get_center().distance_to(cull_data.cam_transform.origin);
 								}
 								is_dynamic_caster = is_range_end_caster_missing_from_static(cull_state->shadows[j].cascades[k], idata.instance, cam_dist);
-								dyn_by_range = is_dynamic_caster;
 							}
-							const uint32_t prev_dyn_sz = unlikely(dir_dbg) ? cull_result.directional_shadows[j].cascade_geometry_instances[k].size() : 0u;
 							route_directional_shadow_caster(cull_state->shadows[j].cascades[k], is_dynamic_caster, DirectionalShadowRouteTarget<PagedArray<RenderGeometryInstance *>, RenderGeometryInstance *>{ &cull_result.directional_shadows[j].static_cascade_geometry_instances[k], &cull_result.directional_shadows[j].cascade_geometry_instances[k], idata.instance_geometry, &mesh_visible, j == 0 && k < 8 ? most_added_casters : uint64_t(0), &cull_result.sun_splits_left, range_end_only && follow_range_ends }, [&]() { return IN_FRUSTUM(cull_state->shadows[j].cascades[k].frustum); }, [&]() { return light_culler->cull_directional_light(sb, j, k); }, cached_mask, cascade_bit);
-							if (unlikely(dir_dbg && j == 0 && cull_result.directional_shadows[j].cascade_geometry_instances[k].size() > prev_dyn_sz)) {
-								static std::atomic<uint32_t> c_flag{ 0 }, c_skel{ 0 }, c_anim{ 0 }, c_range{ 0 }, c_part{ 0 }, c_pop{ 0 }, c_tot{ 0 };
-								if (popped_in || promoted_this_frame) {
-									c_pop.fetch_add(1, std::memory_order_relaxed);
-								} else if (idata.flags & InstanceData::FLAG_DYNAMIC_SHADOW_CASTER) {
-									c_flag.fetch_add(1, std::memory_order_relaxed);
-								} else if (shadow_base_type == RSE::INSTANCE_PARTICLES) {
-									c_part.fetch_add(1, std::memory_order_relaxed);
-								} else if (idata.instance->skeleton.is_valid()) {
-									c_skel.fetch_add(1, std::memory_order_relaxed);
-								} else if (idata.instance->base_data && static_cast<const InstanceGeometryData *>(idata.instance->base_data)->material_is_animated) {
-									c_anim.fetch_add(1, std::memory_order_relaxed);
-								} else if (dyn_by_range) {
-									c_range.fetch_add(1, std::memory_order_relaxed);
-								}
-								uint32_t n = c_tot.fetch_add(1, std::memory_order_relaxed) + 1;
-								if ((n % 60000u) == 0u) {
-									print_line(vformat("[GARDEN_DIR_DYN] tot=%d flag=%d skel=%d anim=%d range=%d part=%d pop=%d",
-											n, c_flag.load(), c_skel.load(), c_anim.load(), c_range.load(), c_part.load(), c_pop.load()));
-								}
-							}
 						}
 					}
 					}
@@ -4160,12 +4064,6 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 	// Prepare the light - camera volume culling system.
 	light_culler->prepare_camera(p_camera_data->main_transform, p_camera_data->main_projection);
 
-	static const uint64_t garden_rs_stall_usec = []() -> uint64_t {
-		String env = OS::get_singleton() ? OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS") : String();
-		return env.to_float() > 0.0 ? MIN(4000, uint64_t(env.to_float() * 1000.0)) : 0;
-	}();
-	const bool grs_timing = garden_rs_stall_usec > 0 || RSG::frame_times.enabled;
-	const uint64_t grs_t0 = unlikely(grs_timing) ? OS::get_singleton()->get_ticks_usec() : 0;
 	Scenario *scenario = scenario_owner.get_or_null(p_scenario);
 	ERR_FAIL_NULL(scenario);
 	Vector3 camera_position = p_camera_data->main_transform.origin;
@@ -4214,7 +4112,6 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 		}
 	}
 
-	const uint64_t grs_t_visibility = unlikely(grs_timing) ? OS::get_singleton()->get_ticks_usec() : 0;
 	RENDER_TIMESTAMP("Cull 3D Scene");
 
 	//rasterizer->set_camera(p_camera_data->main_transform, p_camera_data.main_projection, p_camera_data.is_orthogonal);
@@ -4285,8 +4182,6 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 
 	scene_cull_result.clear(cull.shadow_count, cull.sdfgi.region_count);
 
-	const uint64_t grs_t_setup = unlikely(grs_timing) ? OS::get_singleton()->get_ticks_usec() : 0;
-	uint64_t grs_t_cull = 0;
 	{
 		uint64_t cull_from = 0;
 		uint64_t cull_to = scenario->instance_data.size();
@@ -4322,8 +4217,6 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 		const bool groups_first = GLOBAL_GET_CACHED(bool, "rendering/limits/spatial_indexer/cull_groups_first");
 		const uint64_t objects_to_visit = _choose_objects_to_visit(cull_data, groups_first);
 		const uint32_t active_cull_threads = MIN((uint32_t)scene_cull_result_threads.size(), MAX(1u, groups_first ? uint32_t((objects_to_visit + 1023u) / 1024u) : uint32_t((cull_to + 2047u) / 2048u)));
-		RSG::frame_times.cull_instances = MAX(RSG::frame_times.cull_instances, uint32_t(cull_to));
-		RSG::frame_times.cull_chunks = MAX(RSG::frame_times.cull_chunks, active_cull_threads);
 #ifdef DEBUG_CULL_TIME
 		uint64_t time_from = OS::get_singleton()->get_ticks_usec();
 #endif
@@ -4358,7 +4251,6 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 		print_line("time taken: " + rtos(time_avg / time_count));
 #endif
 
-		grs_t_cull = unlikely(grs_timing) ? OS::get_singleton()->get_ticks_usec() : 0;
 		if (scene_cull_result.mesh_instances.size()) {
 			for (uint64_t i = 0; i < scene_cull_result.mesh_instances.size(); i++) {
 				RSG::mesh_storage->mesh_instance_check_for_update(scene_cull_result.mesh_instances[i]);
@@ -4367,7 +4259,6 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 		}
 	}
 
-	const uint64_t grs_t_meshes = unlikely(grs_timing) ? OS::get_singleton()->get_ticks_usec() : 0;
 	//render shadows
 
 	max_shadows_used = 0;
@@ -4409,21 +4300,14 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 					cull.spread.caches[i].casters_left = true;
 				}
 			}
-			uint64_t casters = 0;
-			uint32_t whole_zones = 0;
 			for (int i = 0; i < max_shadows_used; i++) {
-				casters += render_shadow_data[i].static_instances.size();
 				if (cull.spread.redraw && render_shadow_data[i].spread_slice < 0 && render_shadow_data[i].static_cache_tiles.has_area() && render_shadow_data[i].light == cull.shadows[0].light_instance) {
 					cull.spread.redraw->note_tiles(render_shadow_data[i].pass, render_shadow_data[i].static_cache_tiles, render_shadow_data[i].static_instances.size());
 				}
-				if (render_shadow_data[i].static_cache_rebuild) {
-					whole_zones++;
-					if (cull.spread.casters && render_shadow_data[i].light == cull.shadows[0].light_instance) {
-						cull.spread.casters[render_shadow_data[i].pass & 7] = render_shadow_data[i].static_instances.size();
-					}
+				if (render_shadow_data[i].static_cache_rebuild && cull.spread.casters && render_shadow_data[i].light == cull.shadows[0].light_instance) {
+					cull.spread.casters[render_shadow_data[i].pass & 7] = render_shadow_data[i].static_instances.size();
 				}
 			}
-			note_kept_shadow_casters(casters, whole_zones);
 		}
 
 		// Positional Shadows
@@ -4640,32 +4524,8 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 		scene_render->ray_scene_update(scene_cull_result.ray_scene_geometry_instances, scene_cull_result.ray_scene_lights, directional_lights, camera_attributes, p_camera_data->main_transform.origin);
 	}
 
-	const uint64_t grs_t_pre_rs = unlikely(grs_timing) ? OS::get_singleton()->get_ticks_usec() : 0;
 	RENDER_TIMESTAMP("Render 3D Scene");
 	scene_render->render_scene(p_render_buffers, p_camera_data, prev_camera_data, scene_cull_result.geometry_instances, scene_cull_result.light_instances, scene_cull_result.reflections, scene_cull_result.voxel_gi_instances, scene_cull_result.decals, scene_cull_result.lightmaps, scene_cull_result.fog_volumes, p_environment, camera_attributes, p_compositor, p_shadow_atlas, occluders_tex, p_reflection_probe.is_valid() ? RID() : scenario->reflection_atlas, p_reflection_probe, p_reflection_probe_pass, p_screen_mesh_lod_threshold, render_shadow_data, max_shadows_used, render_sdfgi_data, cull.sdfgi.region_count, p_window_output_max_value, &sdfgi_update_data, r_render_info);
-	if (unlikely(grs_timing)) {
-		const uint64_t grs_t_end = OS::get_singleton()->get_ticks_usec();
-		uint64_t *times = RSG::frame_times.usec;
-		times[RenderFrameTimes::PART_VISIBILITY] += grs_t_visibility - grs_t0;
-		times[RenderFrameTimes::PART_CULL_SETUP] += grs_t_setup - grs_t_visibility;
-		times[RenderFrameTimes::PART_CULL] += grs_t_cull - grs_t_setup;
-		times[RenderFrameTimes::PART_MESHES] += grs_t_meshes - grs_t_cull;
-		times[RenderFrameTimes::PART_SHADOW_LISTS] += grs_t_pre_rs - grs_t_meshes;
-		times[RenderFrameTimes::PART_RENDER_SCENE] += grs_t_end - grs_t_pre_rs;
-		if (garden_rs_stall_usec > 0 && (grs_t_end - grs_t0) >= garden_rs_stall_usec) {
-			print_line(vformat("[GARDEN_RS_STALL] total=%.2fms pre_rs=%.2fms (visibility=%.2f setup=%.2f cull=%.2f meshes=%.2f lights=%.2f) rs_render=%.2fms shd_passes=%d geom=%d",
-					(double)(grs_t_end - grs_t0) * 0.001,
-					(double)(grs_t_pre_rs - grs_t0) * 0.001,
-					(double)(grs_t_visibility - grs_t0) * 0.001,
-					(double)(grs_t_setup - grs_t_visibility) * 0.001,
-					(double)(grs_t_cull - grs_t_setup) * 0.001,
-					(double)(grs_t_meshes - grs_t_cull) * 0.001,
-					(double)(grs_t_pre_rs - grs_t_meshes) * 0.001,
-					(double)(grs_t_end - grs_t_pre_rs) * 0.001,
-					(int64_t)max_shadows_used,
-					(int64_t)scene_cull_result.geometry_instances.size()));
-		}
-	}
 
 	if (p_viewport.is_valid()) {
 		RSG::viewport->viewport_set_prev_camera_data(p_viewport, p_camera_data);
@@ -5110,15 +4970,9 @@ void RendererSceneCull::render_particle_colliders() {
 }
 
 void RendererSceneCull::_update_dirty_instance(Instance *p_instance) const {
-	static const bool diag_split = []() -> bool {
-		String env = OS::get_singleton() ? OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS") : String();
-		return env.to_float() > 0.0 && env.to_float() <= 20.0;
-	}();
-	const uint64_t t0 = unlikely(diag_split) ? OS::get_singleton()->get_ticks_usec() : 0;
 	if (p_instance->update_aabb) {
 		_update_instance_aabb(p_instance);
 	}
-	const uint64_t t1 = unlikely(diag_split) ? OS::get_singleton()->get_ticks_usec() : 0;
 
 	if (p_instance->update_dependencies) {
 		p_instance->dependency_tracker.update_begin();
@@ -5336,117 +5190,17 @@ void RendererSceneCull::_update_dirty_instance(Instance *p_instance) const {
 		}
 	}
 
-	const uint64_t t2 = unlikely(diag_split) ? OS::get_singleton()->get_ticks_usec() : 0;
-	p_instance->put_off_since_usec = 0;
 	_instance_update_list.remove(&p_instance->update_item);
 
-	UpdateTimes parts;
-	update_times = unlikely(diag_split) ? &parts : nullptr;
 	_update_instance(p_instance);
-	update_times = nullptr;
 
 	p_instance->teleported = false;
 	p_instance->update_aabb = false;
 	p_instance->update_dependencies = false;
-	if (unlikely(diag_split)) {
-		const uint64_t t3 = OS::get_singleton()->get_ticks_usec();
-		static uint64_t s_win = 0;
-		static uint64_t s_aabb = 0;
-		static uint64_t s_deps = 0;
-		static uint64_t s_upd = 0;
-		static uint32_t s_n = 0;
-		if (s_win == 0) {
-			s_win = t3;
-		}
-		s_aabb += (t1 - t0);
-		s_deps += (t2 - t1);
-		s_upd += (t3 - t2);
-		s_n++;
-		enum UpdateKind {
-			KIND_LIGHT,
-			KIND_SKINNED,
-			KIND_MESH,
-			KIND_MULTIMESH,
-			KIND_PARTICLES,
-			KIND_OTHER,
-			KIND_MAX,
-		};
-		struct KindTimes {
-			uint32_t n = 0;
-			uint32_t moved = 0;
-			uint64_t head = 0;
-			uint64_t tree = 0;
-			uint64_t pair = 0;
-			uint64_t pairs = 0;
-			uint32_t wrong = 0;
-			uint64_t checked = 0;
-		};
-		static KindTimes s_kinds[KIND_MAX];
-		static const char *kind_names[KIND_MAX] = { "light", "skinned", "mesh", "multimesh", "particles", "other" };
-		UpdateKind kind = KIND_OTHER;
-		if (p_instance->base_type == RSE::INSTANCE_LIGHT) {
-			kind = KIND_LIGHT;
-		} else if (p_instance->base_type == RSE::INSTANCE_MESH) {
-			kind = p_instance->mesh_instance.is_valid() ? KIND_SKINNED : KIND_MESH;
-		} else if (p_instance->base_type == RSE::INSTANCE_MULTIMESH) {
-			kind = KIND_MULTIMESH;
-		} else if (p_instance->base_type == RSE::INSTANCE_PARTICLES) {
-			kind = KIND_PARTICLES;
-		}
-		KindTimes &k = s_kinds[kind];
-		static HashMap<RID, uint32_t> s_meshes;
-		if (kind == KIND_MESH || kind == KIND_SKINNED || kind == KIND_MULTIMESH) {
-			const RID mesh = kind == KIND_MULTIMESH ? RSG::mesh_storage->multimesh_get_mesh(p_instance->base) : p_instance->base;
-			s_meshes[mesh]++;
-		}
-		k.n++;
-		if (parts.pair_begin != 0) {
-			k.moved++;
-			k.head += parts.tree_begin - t2;
-			k.tree += parts.pair_begin - parts.tree_begin;
-			k.pair += parts.pair_end - parts.pair_begin;
-			k.pairs += parts.pairs;
-		} else {
-			k.head += t3 - t2;
-			k.checked += parts.found;
-		}
-		k.wrong += parts.pairs != parts.found;
-		if (t3 - s_win >= 1000000u) {
-			String kinds;
-			for (int i = 0; i < KIND_MAX; i++) {
-				if (s_kinds[i].n > 0) {
-					kinds += vformat(" | %s n=%d moved=%d head=%.2f tree=%.2f pair=%.2f pairs=%d checked=%d wrong=%d", kind_names[i], s_kinds[i].n, s_kinds[i].moved, (double)s_kinds[i].head * 0.001, (double)s_kinds[i].tree * 0.001, (double)s_kinds[i].pair * 0.001, (int64_t)s_kinds[i].pairs, (int64_t)s_kinds[i].checked, s_kinds[i].wrong);
-				}
-				s_kinds[i] = KindTimes();
-			}
-			print_line(vformat("[GARDEN_DIRTY_KIND] ms per second%s", kinds));
-			String names;
-			for (int i = 0; i < 6 && !s_meshes.is_empty(); i++) {
-				HashMap<RID, uint32_t>::Iterator most = s_meshes.begin();
-				for (HashMap<RID, uint32_t>::Iterator E = s_meshes.begin(); E; ++E) {
-					if (E->value > most->value) {
-						most = E;
-					}
-				}
-				names += vformat(" | %d %s", most->value, RSG::mesh_storage->mesh_get_path(most->key));
-				s_meshes.remove(most);
-			}
-			s_meshes.clear();
-			print_line("[GARDEN_DIRTY_MESH]" + names);
-			print_line(vformat("[GARDEN_DIRTY_SPLIT] win_ms=%.0f n=%d aabb=%.2fms deps=%.2fms upd=%.2fms",
-					(double)(t3 - s_win) * 0.001, (int)s_n, (double)s_aabb * 0.001, (double)s_deps * 0.001, (double)s_upd * 0.001));
-			s_win = t3;
-			s_aabb = 0;
-			s_deps = 0;
-			s_upd = 0;
-			s_n = 0;
-		}
-	}
 }
 
 void RendererSceneCull::update_dirty_instances() const {
 	const uint64_t inst_t0 = OS::get_singleton() ? OS::get_singleton()->get_ticks_usec() : 0;
-	uint32_t inst_processed = 0;
 	const bool waits_for_pipelines = GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/add_objects_when_pipelines_ready");
 	_deferred_bounds.clear();
 	if (waits_for_pipelines) {
@@ -5456,7 +5210,6 @@ void RendererSceneCull::update_dirty_instances() const {
 		_new_instances_budget_usec = UINT64_MAX;
 	}
 	_last_instance_update_usec = inst_t0;
-	static const bool log_put_off = OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS").to_float() > 0.0;
 	const uint64_t frame = RSG::rasterizer->get_frame_number();
 	SelfList<Instance>::List new_instances;
 	SelfList<Instance>::List new_unseen_instances;
@@ -5468,11 +5221,7 @@ void RendererSceneCull::update_dirty_instances() const {
 				(inst->visible && inst->scenario != nullptr ? new_instances : new_unseen_instances).add(&inst->update_item);
 				continue;
 			}
-			if (unlikely(log_put_off) && inst_processed >= 64u && !inst->indexer_id.is_valid() && inst->visible && inst->scenario != nullptr && (inst->base_type == RSE::INSTANCE_MESH || inst->base_type == RSE::INSTANCE_MULTIMESH) && OS::get_singleton()->get_ticks_usec() - inst_t0 >= _new_instances_budget_usec) {
-				_put_off_log.shown_again_late++;
-			}
 			_update_dirty_instance(inst);
-			inst_processed++;
 		}
 	};
 	update_known_instances();
@@ -5485,9 +5234,6 @@ void RendererSceneCull::update_dirty_instances() const {
 		Instance *inst = E->self();
 		new_instances.remove(E);
 		_instance_update_list.add(E);
-		if (inst->put_off_since_usec > 0u) {
-			_put_off_log.longest_usec = MAX(_put_off_log.longest_usec, new_t0 - inst->put_off_since_usec);
-		}
 		_update_dirty_instance(inst);
 		new_added++;
 	}
@@ -5499,41 +5245,20 @@ void RendererSceneCull::update_dirty_instances() const {
 		_instance_update_list.add(E);
 		_update_dirty_instance(E->self());
 	}
-	if (unlikely(log_put_off) && new_added > 0u) {
-		const uint64_t work_usec = OS::get_singleton()->get_ticks_usec() - new_t0;
-		if (work_usec > _put_off_log.most_work_usec) {
-			_put_off_log.most_work_usec = work_usec;
-			_put_off_log.most_work_objects = new_added;
-		}
-	}
 	update_known_instances();
 	while (SelfList<Instance> *E = new_unseen_instances.first()) {
 		new_unseen_instances.remove(E);
 		_instance_update_list.add(E);
 	}
-	uint32_t put_off = 0;
 	while (SelfList<Instance> *E = new_instances.first()) {
 		Instance *inst = E->self();
 		new_instances.remove(E);
 		_instance_update_list.add(E);
-		inst->put_off_since_usec = inst->put_off_since_usec > 0u ? inst->put_off_since_usec : inst_t0;
-		put_off++;
 		if (waits_for_pipelines) {
 			if (inst->update_aabb) {
 				_update_instance_aabb(inst);
 			}
 			_deferred_bounds.push_back(inst->transform.xform(inst->aabb));
-		}
-	}
-	if (unlikely(log_put_off)) {
-		_put_off_log.most_in_picture = MAX(_put_off_log.most_in_picture, put_off);
-		_put_off_log.pictures += put_off > 0u ? 1u : 0u;
-		if (inst_t0 - _put_off_log.printed_usec >= 1000000u) {
-			if (_put_off_log.pictures > 0u || _put_off_log.shown_again_late > 0u || _put_off_log.most_work_usec > 0u) {
-				print_line(vformat("[GARDEN_PUT_OFF] new objects waiting now=%d most in one picture=%d pictures with waiting=%d longest wait=%.1f ms, most work in one picture=%.2f ms for %d new objects, shown again when the time was used up=%d", put_off, _put_off_log.most_in_picture, _put_off_log.pictures, _put_off_log.longest_usec * 0.001, _put_off_log.most_work_usec * 0.001, _put_off_log.most_work_objects, _put_off_log.shown_again_late));
-			}
-			_put_off_log = PutOffLog();
-			_put_off_log.printed_usec = inst_t0;
 		}
 	}
 
@@ -5606,9 +5331,7 @@ bool RendererSceneCull::_add_ready_instances() const {
 	const uint64_t start_usec = OS::get_singleton()->get_ticks_usec();
 	scene_render->begin_pipelines_ready_checks();
 	uint32_t added = 0;
-	uint32_t waiting = 0;
 	const uint64_t now_msec = OS::get_singleton()->get_ticks_msec();
-	static const bool log_waiting = OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS").to_float() > 0.0;
 	_adding_ready_instances = true;
 	SelfList<Instance> *next = nullptr;
 	for (SelfList<Instance> *E = _instance_pipeline_wait_list.first(); E != nullptr; E = next) {
@@ -5634,41 +5357,22 @@ bool RendererSceneCull::_add_ready_instances() const {
 			}
 		}
 		if (!geom->geometry_instance->are_pipelines_ready() && now_msec - inst->pipeline_wait_start_msec < 30000u) {
-			if (unlikely(log_waiting && !inst->pipeline_wait_reported && now_msec - inst->pipeline_wait_start_msec > 1000u)) {
-				inst->pipeline_wait_reported = true;
-				const Vector3 center = inst->transformed_aabb.get_center();
-				print_line(vformat("[GARDEN_OBJECT_WAITS] over 1 s for its shaders: %s at (%.1f, %.1f, %.1f) object=%d", inst->base_type == RSE::INSTANCE_MESH ? RSG::mesh_storage->mesh_get_path(inst->base) : String("no mesh"), center.x, center.y, center.z, (int64_t)(uint64_t)inst->object_id));
-			}
-			waiting++;
 			continue;
 		}
 		_instance_pipeline_wait_list.remove(E);
 		_update_instance(inst);
-		if (unlikely(inst->pipeline_wait_reported)) {
-			print_line(vformat("[GARDEN_OBJECT_WAITS] added after %d ms, object=%d", (int64_t)(now_msec - inst->pipeline_wait_start_msec), (int64_t)(uint64_t)inst->object_id));
-		}
 		if (now_msec > inst->pipeline_wait_start_msec && inst->indexer_id.is_valid()) {
 			_update_captures_around(inst);
 		}
 		added++;
 	}
 	_adding_ready_instances = false;
-	if (unlikely(log_waiting) && waiting != _instances_waiting_logged) {
-		print_line(vformat("[GARDEN_WAITING_OBJECTS] n=%d added=%d", (int)waiting, (int)added));
-	}
-	_instances_waiting_logged = waiting;
 	return added > 0;
 }
 
 void RendererSceneCull::update() {
-	static const uint64_t garden_upd_stall_usec = []() -> uint64_t {
-		String env = OS::get_singleton() ? OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS") : String();
-		return env.to_float() > 0.0 ? 3000 : 0;
-	}();
-	const uint64_t gu_t0 = unlikely(garden_upd_stall_usec > 0) ? OS::get_singleton()->get_ticks_usec() : 0;
-
-	static uint32_t garden_bvh_opt_tick = 0;
-	if ((garden_bvh_opt_tick++ & 3u) == 0u) {
+	static uint32_t bvh_optimize_tick = 0;
+	if ((bvh_optimize_tick++ & 3u) == 0u) {
 		uint32_t rid_count = scenario_owner.get_rid_count();
 		RID *rids = (RID *)alloca(sizeof(RID) * rid_count);
 		scenario_owner.fill_owned_buffer(rids);
@@ -5678,23 +5382,9 @@ void RendererSceneCull::update() {
 			s->indexers[Scenario::INDEXER_VOLUMES].optimize_incremental(indexer_update_iterations);
 		}
 	}
-	const uint64_t gu_t1 = unlikely(garden_upd_stall_usec > 0) ? OS::get_singleton()->get_ticks_usec() : 0;
 	scene_render->update();
-	const uint64_t gu_t2 = unlikely(garden_upd_stall_usec > 0) ? OS::get_singleton()->get_ticks_usec() : 0;
 	update_dirty_instances();
-	const uint64_t gu_t3 = unlikely(garden_upd_stall_usec > 0) ? OS::get_singleton()->get_ticks_usec() : 0;
 	render_particle_colliders();
-	if (unlikely(garden_upd_stall_usec > 0)) {
-		const uint64_t gu_t4 = OS::get_singleton()->get_ticks_usec();
-		if ((gu_t4 - gu_t0) >= garden_upd_stall_usec) {
-			print_line(vformat("[GARDEN_UPD_STALL] total=%.2fms opt=%.2fms sr_upd=%.2fms dirty_inst=%.2fms pcoll=%.2fms",
-					(double)(gu_t4 - gu_t0) * 0.001,
-					(double)(gu_t1 - gu_t0) * 0.001,
-					(double)(gu_t2 - gu_t1) * 0.001,
-					(double)(gu_t3 - gu_t2) * 0.001,
-					(double)(gu_t4 - gu_t3) * 0.001));
-		}
-	}
 }
 
 bool RendererSceneCull::free(RID p_rid) {
@@ -5731,25 +5421,12 @@ bool RendererSceneCull::free(RID p_rid) {
 		if (instance->update_item.in_list()) {
 			_instance_update_list.remove(&instance->update_item);
 		}
-		static const bool diag_free = []() -> bool {
-			String env = OS::get_singleton() ? OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS") : String();
-			return env.to_float() > 0.0 && env.to_float() <= 20.0;
-		}();
-		const uint64_t fd0 = unlikely(diag_free) ? OS::get_singleton()->get_ticks_usec() : 0;
-		uint32_t fd_cnt = 0;
 		const bool update_all = GLOBAL_GET_CACHED(bool, "rendering/limits/spatial_indexer/update_all_on_free");
 		while (!update_all && !instance->visibility_dependencies.is_empty()) {
 			instance_set_visibility_parent((*instance->visibility_dependencies.begin())->self, RID());
 		}
 		while (update_all && _instance_update_list.first()) {
 			_update_dirty_instance(_instance_update_list.first()->self());
-			fd_cnt++;
-		}
-		if (unlikely(diag_free) && fd_cnt > 0u) {
-			const uint64_t fdt = OS::get_singleton()->get_ticks_usec() - fd0;
-			if (fdt >= 2000u) {
-				print_line(vformat("[GARDEN_FREE_DRAIN] ms=%.2f n=%d", (double)fdt * 0.001, (int)fd_cnt));
-			}
 		}
 
 		instance_geometry_set_lightmap(p_rid, RID(), Rect2(), 0);

@@ -70,7 +70,7 @@ bool RenderForwardClustered::_try_submit_visbuf_shadow(GeometryInstanceForwardCl
 	if ((is_cached_map || p_inst->kept_index == UINT32_MAX) && !RendererRD::VisbufPass::has_fine_step(&p_inst->visbuf_placements, p_inst->transform, multimesh, p_inst->transformed_aabb, p_inst->lod_model_scale, meshlet_offset, tree_error, !is_cached_map)) {
 		return false;
 	}
-	if (!RendererRD::VisbufShadowView::try_submit_surface(p_inst->visbuf_placements, p_inst->transform, multimesh, meshlet_offset, meshlet_count, tree_error, material_id, double_sided, cut_out && RendererRD::VisbufPass::material_may_have_holes(material_id))) {
+	if (!RendererRD::VisbufShadowView::try_submit_surface(p_inst->visbuf_placements, p_inst->transform, multimesh, meshlet_offset, meshlet_count, tree_error, material_id, double_sided, cut_out)) {
 		return false;
 	}
 	visbuf_shadow_surfaces.push_back(p_surf);

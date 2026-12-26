@@ -62,15 +62,10 @@ layout(push_constant, std430) uniform Params {
 
 layout(location = 0) perprimitiveEXT flat out uint v_vis_payload[];
 #ifndef USE_HW_ROP_OPAQUE
-#ifdef PACK_CUT_OUT
-layout(location = 1) flat out uint v_cut_out[];
-layout(location = 2) out vec3 v_uv_alpha[];
-#else
 layout(location = 1) flat out float v_fade_alpha[];
 layout(location = 2) flat out uint v_mat_id[];
 layout(location = 3) flat out uint v_alpha_clip[];
 layout(location = 4) out vec3 v_uv_alpha[];
-#endif
 #endif
 
 #define GROUP_SIZE uint(MESH_GROUP_SIZE)
@@ -206,13 +201,9 @@ void main() {
 	for (uint v = tid; v < vertex_count; v += GROUP_SIZE) {
 		gl_MeshVerticesEXT[v].gl_Position = s_clip[v];
 #ifndef USE_HW_ROP_OPAQUE
-#ifdef PACK_CUT_OUT
-		v_cut_out[v] = vgeo_pack_cut_out(cref.draw_flags, cref.material_id);
-#else
 		v_fade_alpha[v] = vgeo_get_fade(cref.draw_flags);
 		v_mat_id[v] = cref.material_id;
 		v_alpha_clip[v] = (cref.draw_flags & VGEO_DRAW_ALPHA_CLIP) | (vgeo_get_fade_step(cluster_view.data) << 8u) | cluster_view.cut_bits;
-#endif
 		uint vertex_place = vgeo_find_vertex(packed_triangles.packed_bytes, m, v);
 		PackedVertex packed_vertex = vgeo_load_vertex(resident_vertices.vertices, vertex_place, m);
 		v_uv_alpha[v] = vec3(vgeo_unpack_uv(packed_vertex, m), vgeo_get_vertex_alpha(packed_vertex.color_rgba8));

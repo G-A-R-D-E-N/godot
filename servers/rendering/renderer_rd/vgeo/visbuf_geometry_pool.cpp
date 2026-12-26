@@ -163,10 +163,7 @@ VisbufGeometryPool::VisbufGeometryPool() {
 		vertex_size = sizeof(uint32_t);
 		meshlet_size = sizeof(VisbufCompactMeshletGpu);
 	}
-	String path = OS::get_singleton()->get_environment("OPENCW_VISBUF_TREE_PACK");
-	if (path.is_empty()) {
-		path = GLOBAL_GET("rendering/occlusion/visbuf_tree_pack");
-	}
+	const String path = GLOBAL_GET("rendering/occlusion/visbuf_tree_pack");
 	if (!path.is_empty()) {
 		tree_pack = memnew(VisbufTreePack);
 		if (!tree_pack->open(path, GLOBAL_GET("rendering/occlusion/visbuf_tree_pack_names_root"))) {
@@ -215,13 +212,6 @@ String VisbufGeometryPool::describe_open_jobs() {
 }
 
 void VisbufGeometryPool::cleanup() {
-	if (OS::get_singleton()->has_environment("OPENCW_VISBUF_STATS")) {
-		print_line("[GARDEN_VGEO_JOBS] At the end: " + describe_open_jobs());
-		print_line(vformat("[GARDEN_VGEO_POOL] At the end: used_mb=%.1f taken_mb=%.1f vertices_mb=%.1f of %.1f triangles_mb=%.1f of %.1f clusters_mb=%.1f of %.1f", get_used_bytes() / 1048576.0, get_gpu_bytes() / 1048576.0,
-				vertex_ranges.get_used() * double(vertex_size) / 1048576.0, gpu_vertex_capacity * double(vertex_size) / 1048576.0,
-				triangle_ranges.get_used() / 1048576.0, gpu_tri_byte_capacity / 1048576.0,
-				meshlet_ranges.get_used() * double(meshlet_size) / 1048576.0, gpu_meshlet_capacity * double(meshlet_size) / 1048576.0));
-	}
 	shutting_down.store(true, std::memory_order_release);
 	LocalVector<AsyncBuildJob *> jobs_to_wait;
 	{
@@ -299,7 +289,6 @@ bool VisbufGeometryPool::ensure_gpu_buffer(RID &r_buf, uint32_t &r_cap, uint32_t
 		new_cap += MIN(new_cap / 2u, MOST_GROWTH_BYTES / p_elem_size);
 	}
 	new_cap = MIN(new_cap, uint64_t(max_cap)) & ~uint64_t(3);
-	const uint64_t start_usec = OS::get_singleton()->get_ticks_usec();
 	RID new_buf = rd->storage_buffer_create(uint32_t(new_cap * p_elem_size));
 	ERR_FAIL_COND_V(new_buf.is_null(), false);
 	if (r_buf.is_valid()) {
@@ -309,10 +298,6 @@ bool VisbufGeometryPool::ensure_gpu_buffer(RID &r_buf, uint32_t &r_cap, uint32_t
 			ERR_FAIL_V_MSG(false, "Could not move the cluster geometry into a larger buffer.");
 		}
 		rd->free_rid(r_buf);
-	}
-	static const bool prints_growth = OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS").to_float() > 0.0;
-	if (prints_growth) {
-		print_line(vformat("[GARDEN_POOL_GROW] elem=%d old_cap=%d new_cap=%d new_mb=%.1f ms=%.2f", p_elem_size, r_cap, new_cap, double(new_cap * p_elem_size) / 1048576.0, double(OS::get_singleton()->get_ticks_usec() - start_usec) * 0.001));
 	}
 	r_buf = new_buf;
 	r_cap = uint32_t(new_cap);
@@ -877,21 +862,6 @@ void VisbufGeometryPool::_async_build_worker(void *p_userdata) {
 			pool->dag_full_detail_clusters.fetch_add(job->dag.lod0_count, std::memory_order_relaxed);
 			if (root_tris * 2u > tris && root_tris > MAX_MESHLET_TRIS) {
 				pool->dag_stuck_surfaces.fetch_add(1u, std::memory_order_relaxed);
-			}
-			static const bool prints_trees = !OS::get_singleton()->get_environment("GARDEN_VGEO_TREE_LOG").is_empty();
-			if (prints_trees) {
-				LocalVector<uint32_t> level_tris;
-				level_tris.resize_initialized(job->dag.level_count);
-				float top_error = 0.0f;
-				for (const VisbufClusterDag::Cluster &cluster : job->dag.clusters) {
-					level_tris[cluster.lod_level] += cluster.triangles.size() / 3u;
-					top_error = MAX(top_error, cluster.lod_error);
-				}
-				String levels;
-				for (uint32_t level : level_tris) {
-					levels += " " + itos(level);
-				}
-				print_line(vformat("[GARDEN_VGEO_TREE] tris=%d verts=%d clusters=%d roots=%d root_tris=%d size=%.3f top_error=%.4f levels:%s", tris, job->src_verts.size(), job->dag.clusters.size(), job->dag.root_count, root_tris, job->surface.aabb.size.length(), top_error, levels));
 			}
 		}
 		if (job->built && !has_steps) {

@@ -29,7 +29,6 @@
 /**************************************************************************/
 
 #include "rendering_device_graph.h"
-#include "core/os/os.h"
 #include "servers/rendering/rendering_device_graph_mesh.h"
 
 #if defined(_MSC_VER) && (defined(_M_IX86) || (defined(_M_X64) && !defined(_M_ARM64EC)))
@@ -286,20 +285,15 @@ int32_t RenderingDeviceGraph::_add_to_command_list(int32_t p_command_index, int3
 	RecordedCommandListNode &new_node = command_list_nodes[next_index];
 	new_node.command_index = p_command_index;
 	new_node.next_list_index = p_list_index;
-	new_node.same_level = false;
 	return next_index;
 }
 
-void RenderingDeviceGraph::_add_adjacent_command(int32_t p_previous_command_index, int32_t p_command_index, RecordedCommand *r_command, bool p_same_level) {
+void RenderingDeviceGraph::_add_adjacent_command(int32_t p_previous_command_index, int32_t p_command_index, RecordedCommand *r_command) {
 	const uint32_t previous_command_data_offset = command_data_offsets[p_previous_command_index];
 	RecordedCommand &previous_command = *reinterpret_cast<RecordedCommand *>(&command_data[previous_command_data_offset]);
 	previous_command.adjacent_command_list_index = _add_to_command_list(p_command_index, previous_command.adjacent_command_list_index);
 	previous_command.next_stages = previous_command.next_stages | r_command->self_stages;
-	if (p_same_level) {
-		command_list_nodes[previous_command.adjacent_command_list_index].same_level = true;
-	} else {
-		r_command->previous_stages = r_command->previous_stages | previous_command.self_stages;
-	}
+	r_command->previous_stages = r_command->previous_stages | previous_command.self_stages;
 }
 
 int32_t RenderingDeviceGraph::_add_to_slice_read_list(int32_t p_command_index, Rect2i p_subresources, int32_t p_list_index) {
@@ -316,16 +310,7 @@ int32_t RenderingDeviceGraph::_add_to_slice_read_list(int32_t p_command_index, R
 	return next_index;
 }
 
-void RenderingDeviceGraph::_add_reader_barrier(const ResourceTracker *p_tracker, BitField<RDD::BarrierAccessBits> p_access, RecordedCommand *r_command) {
-	r_command->previous_stages = r_command->previous_stages | p_tracker->write_stages;
-	r_command->memory_barrier.src_access = r_command->memory_barrier.src_access | p_tracker->write_access;
-	r_command->memory_barrier.dst_access = r_command->memory_barrier.dst_access | p_access;
-	if (p_tracker->acceleration_structure_driver_id.id != 0) {
-		_add_acceleration_structure_barrier_to_command(p_tracker->acceleration_structure_driver_id, p_tracker->write_access, p_access, command_acceleration_structure_barriers, r_command->acceleration_structure_barrier_index, r_command->acceleration_structure_barrier_count);
-	}
-}
-
-int32_t RenderingDeviceGraph::_add_to_write_list(int32_t p_command_index, Rect2i p_subresources, int32_t p_list_index, bool p_partial_coverage, bool p_only_transition) {
+int32_t RenderingDeviceGraph::_add_to_write_list(int32_t p_command_index, Rect2i p_subresources, int32_t p_list_index, bool p_partial_coverage) {
 	DEV_ASSERT(p_command_index < int32_t(command_count));
 	DEV_ASSERT(p_list_index < int32_t(write_slice_list_nodes.size()));
 
@@ -337,7 +322,6 @@ int32_t RenderingDeviceGraph::_add_to_write_list(int32_t p_command_index, Rect2i
 	new_node.next_list_index = p_list_index;
 	new_node.subresources = p_subresources;
 	new_node.partial_coverage = p_partial_coverage;
-	new_node.only_transition = p_only_transition;
 	return next_index;
 }
 
@@ -412,26 +396,21 @@ RenderingDeviceGraph::RaytracingListInstruction *RenderingDeviceGraph::_allocate
 void RenderingDeviceGraph::_add_command_to_graph(ResourceTracker **p_resource_trackers, ResourceUsage *p_resource_usages, uint32_t p_resource_count, int32_t p_command_index, RecordedCommand *r_command) {
 	// Assign the next stages derived from the stages the command requires first.
 	r_command->next_stages = r_command->self_stages;
-	const bool shares_transitions = readers_share_transitions && r_command->type != RecordedCommand::TYPE_DRIVER_CALLBACK;
 
 	if (command_label_index >= 0) {
 		// If a label is active, tag the command with the label.
 		r_command->label_index = command_label_index;
 	}
 
-	const bool is_timestamp = r_command->type == RecordedCommand::TYPE_CAPTURE_TIMESTAMP;
-	const TimestampOrder timestamp_order = is_timestamp ? static_cast<const RecordedCaptureTimestampCommand *>(r_command)->order : TIMESTAMP_ORDER_STRICT;
-	if (is_timestamp && timestamp_order != TIMESTAMP_ORDER_FIRST) {
+	if (r_command->type == RecordedCommand::TYPE_CAPTURE_TIMESTAMP) {
 		// All previous commands starting from the previous timestamp should be adjacent to this command.
 		int32_t start_command_index = uint32_t(MAX(command_timestamp_index, 0));
 		for (int32_t i = start_command_index; i < p_command_index; i++) {
 			_add_adjacent_command(i, p_command_index, r_command);
 		}
 
-		if (timestamp_order == TIMESTAMP_ORDER_STRICT) {
-			// Make this command the new active timestamp command.
-			command_timestamp_index = p_command_index;
-		}
+		// Make this command the new active timestamp command.
+		command_timestamp_index = p_command_index;
 	} else if (command_timestamp_index >= 0) {
 		// Timestamp command should be adjacent to this command.
 		_add_adjacent_command(command_timestamp_index, p_command_index, r_command);
@@ -471,7 +450,6 @@ void RenderingDeviceGraph::_add_command_to_graph(ResourceTracker **p_resource_tr
 		ResourceTracker *resource_tracker = p_resource_trackers[i];
 		ResourceUsage new_resource_usage = p_resource_usages[i];
 		bool write_usage = _is_write_usage(new_resource_usage);
-		const bool only_reads = !write_usage;
 		BitField<RDD::BarrierAccessBits> new_usage_access = _usage_to_access_bits(new_resource_usage);
 		bool is_resource_a_slice = resource_tracker->parent != nullptr;
 		if (likely(!is_resource_a_slice && resource_tracker->dirty_shared_list == nullptr && !write_usage && resource_tracker->usage == new_resource_usage && resource_tracker->write_command_or_list_index < 0)) {
@@ -481,9 +459,6 @@ void RenderingDeviceGraph::_add_command_to_graph(ResourceTracker **p_resource_tr
 			if (!resource_tracker->previous_frame_stages.is_empty()) {
 				r_command->previous_stages = r_command->previous_stages | resource_tracker->previous_frame_stages;
 				resource_tracker->previous_frame_stages.clear();
-			}
-			if (readers_share_transitions && resource_tracker->barrier_frame == tracking_frame) {
-				_add_reader_barrier(resource_tracker, new_usage_access, r_command);
 			}
 			resource_tracker->read_full_command_list_index = _add_to_command_list(p_command_index, resource_tracker->read_full_command_list_index);
 			continue;
@@ -682,18 +657,6 @@ void RenderingDeviceGraph::_add_command_to_graph(ResourceTracker **p_resource_tr
 			}
 		}
 
-		if (resource_tracker->texture_driver_id.id == 0) {
-			if (!only_reads) {
-				resource_tracker->write_access = new_usage_access;
-				resource_tracker->write_stages = r_command->self_stages;
-			} else if (different_usage) {
-				resource_tracker->barrier_frame = tracking_frame;
-			}
-			if (readers_share_transitions && only_reads && resource_tracker->barrier_frame == tracking_frame) {
-				_add_reader_barrier(resource_tracker, new_usage_access, r_command);
-			}
-		}
-
 		// Always update the access of the tracker according to the latest usage.
 		resource_tracker->usage_access = new_usage_access;
 		resource_tracker->usage_stages = r_command->self_stages;
@@ -714,7 +677,6 @@ void RenderingDeviceGraph::_add_command_to_graph(ResourceTracker **p_resource_tr
 			resource_tracker->usage = new_resource_usage;
 		}
 
-		const bool only_transition = shares_transitions && only_reads && write_usage;
 		bool write_usage_has_partial_coverage = !different_usage && _check_command_partial_coverage(resource_tracker, p_command_index);
 		if (search_tracker->write_command_or_list_index >= 0) {
 			if (search_tracker->write_command_list_enabled) {
@@ -731,7 +693,7 @@ void RenderingDeviceGraph::_add_command_to_graph(ResourceTracker **p_resource_tr
 							_check_discardable_attachment_dependency(search_tracker, write_list_node.command_index, p_command_index);
 
 							// Command is dependent on this command. Add this command to the adjacency list of the write command.
-							_add_adjacent_command(write_list_node.command_index, p_command_index, r_command, shares_transitions && !write_usage && write_list_node.only_transition);
+							_add_adjacent_command(write_list_node.command_index, p_command_index, r_command);
 
 							if (resource_has_parent && write_usage && search_tracker_rect.encloses(write_list_node.subresources) && !write_usage_has_partial_coverage) {
 								// Eliminate redundant writes from the list.
@@ -757,7 +719,7 @@ void RenderingDeviceGraph::_add_command_to_graph(ResourceTracker **p_resource_tr
 					ERR_FAIL_MSG("Command can't have itself as a dependency.");
 				} else {
 					_check_discardable_attachment_dependency(search_tracker, search_tracker->write_command_or_list_index, p_command_index);
-					_add_adjacent_command(search_tracker->write_command_or_list_index, p_command_index, r_command, shares_transitions && !write_usage && search_tracker->write_is_only_transition);
+					_add_adjacent_command(search_tracker->write_command_or_list_index, p_command_index, r_command);
 				}
 			}
 		}
@@ -769,15 +731,14 @@ void RenderingDeviceGraph::_add_command_to_graph(ResourceTracker **p_resource_tr
 					// Write command list was not being used but there was a write command recorded. Add a new node with the entire parent resource's subresources and the recorded command index to the list.
 					const RDD::TextureSubresourceRange &tracker_subresources = search_tracker->texture_subresources;
 					Rect2i tracker_rect(tracker_subresources.base_mipmap, tracker_subresources.base_layer, tracker_subresources.mipmap_count, tracker_subresources.layer_count);
-					search_tracker->write_command_or_list_index = _add_to_write_list(search_tracker->write_command_or_list_index, tracker_rect, -1, false, search_tracker->write_is_only_transition);
+					search_tracker->write_command_or_list_index = _add_to_write_list(search_tracker->write_command_or_list_index, tracker_rect, -1, false);
 				}
 
-				search_tracker->write_command_or_list_index = _add_to_write_list(p_command_index, search_tracker_rect, search_tracker->write_command_or_list_index, write_usage_has_partial_coverage, only_transition);
+				search_tracker->write_command_or_list_index = _add_to_write_list(p_command_index, search_tracker_rect, search_tracker->write_command_or_list_index, write_usage_has_partial_coverage);
 				search_tracker->write_command_list_enabled = true;
 			} else {
 				search_tracker->write_command_or_list_index = p_command_index;
 				search_tracker->write_command_list_enabled = false;
-				search_tracker->write_is_only_transition = only_transition;
 			}
 
 			// We add this command to the adjacency list of all commands that were reading from the entire resource.
@@ -1288,19 +1249,13 @@ void RenderingDeviceGraph::_run_render_commands(int32_t p_level, const RecordedC
 				}
 
 				if (framebuffer && render_pass) {
-					const uint64_t replay_start = unlikely(draw_list_times.enabled) ? OS::get_singleton()->get_ticks_usec() : 0;
-					const uint64_t replay_wait = draw_list_times.wait_usec;
 					if (draw_list_command->secondary_count > 0) {
 						bool all_recorded = true;
 						for (uint32_t s = 0; s < draw_list_command->secondary_count; s++) {
 							SecondaryCommandBuffer &sec = frames[frame].secondary_command_buffers[draw_list_command->secondary_indices[s]];
 							if (sec.task != WorkerThreadPool::INVALID_TASK_ID) {
-								const uint64_t wait_start = unlikely(draw_list_times.enabled) ? OS::get_singleton()->get_ticks_usec() : 0;
 								WorkerThreadPool::get_singleton()->wait_for_task_completion_or_run_inline(sec.task);
 								sec.task = WorkerThreadPool::INVALID_TASK_ID;
-								if (unlikely(draw_list_times.enabled)) {
-									draw_list_times.wait_usec += OS::get_singleton()->get_ticks_usec() - wait_start;
-								}
 							}
 							if (!sec.recorded) {
 								all_recorded = false;
@@ -1324,9 +1279,6 @@ void RenderingDeviceGraph::_run_render_commands(int32_t p_level, const RecordedC
 						driver->command_begin_render_pass(r_command_buffer, render_pass, framebuffer, draw_list_command->command_buffer_type, draw_list_command->region, clear_values);
 						_run_draw_list_command(r_command_buffer, draw_list_command->instruction_data(), draw_list_command->instruction_data_size);
 						driver->command_end_render_pass(r_command_buffer);
-					}
-					if (unlikely(draw_list_times.enabled)) {
-						draw_list_times.replay_usec += OS::get_singleton()->get_ticks_usec() - replay_start - (draw_list_times.wait_usec - replay_wait);
 					}
 				}
 			} break;
@@ -2094,14 +2046,13 @@ void RenderingDeviceGraph::add_buffer_update(RDD::BufferID p_dst, ResourceTracke
 	_add_command_to_graph(&p_dst_tracker, &buffer_usage, 1, command_index, command);
 }
 
-void RenderingDeviceGraph::add_driver_callback(RDD::DriverCallback p_callback, void *p_userdata, VectorView<ResourceTracker *> p_trackers, VectorView<RenderingDeviceGraph::ResourceUsage> p_usages, BitField<RDD::PipelineStageBits> p_self_stages, bool p_any_thread) {
+void RenderingDeviceGraph::add_driver_callback(RDD::DriverCallback p_callback, void *p_userdata, VectorView<ResourceTracker *> p_trackers, VectorView<RenderingDeviceGraph::ResourceUsage> p_usages) {
 	DEV_ASSERT(p_trackers.size() == p_usages.size());
 
 	int32_t command_index;
 	RecordedDriverCallbackCommand *command = static_cast<RecordedDriverCallbackCommand *>(_allocate_command(sizeof(RecordedDriverCallbackCommand), command_index));
 	command->type = RecordedCommand::TYPE_DRIVER_CALLBACK;
-	command->self_stages = p_self_stages;
-	driver_callback_recorded = driver_callback_recorded || !p_any_thread;
+	driver_callback_recorded = true;
 	command->callback = p_callback;
 	command->userdata = p_userdata;
 	_add_command_to_graph((ResourceTracker **)p_trackers.ptr(), (ResourceUsage *)p_usages.ptr(), p_trackers.size(), command_index, command);
@@ -2628,21 +2579,10 @@ void RenderingDeviceGraph::add_draw_list_end() {
 		clear_values[i] = draw_instruction_list.attachment_clear_values[i];
 	}
 
-	const uint64_t copy_start = unlikely(draw_list_times.enabled) ? OS::get_singleton()->get_ticks_usec() : 0;
 	if (record_early) {
 		_record_draw_list_early(command);
 	} else {
 		memcpy(command->instruction_data(), draw_instruction_list.data.ptr(), instruction_data_size);
-	}
-	if (unlikely(draw_list_times.enabled)) {
-		const uint64_t usec = OS::get_singleton()->get_ticks_usec() - copy_start;
-		(record_early ? draw_list_times.post_usec : draw_list_times.copy_usec) += usec;
-		draw_list_times.lists++;
-		draw_list_times.bytes += instruction_data_size;
-		if (instruction_data_size >= 16384 && draw_list_times.sizes_used < DrawListTimes::MAX_SIZES) {
-			draw_list_times.sizes_early[draw_list_times.sizes_used] = record_early;
-			draw_list_times.sizes[draw_list_times.sizes_used++] = instruction_data_size;
-		}
 	}
 	_add_command_to_graph(draw_instruction_list.command_trackers.ptr(), draw_instruction_list.command_tracker_usages.ptr(), draw_instruction_list.command_trackers.size(), command_index, command);
 }
@@ -2809,14 +2749,13 @@ void RenderingDeviceGraph::add_texture_update(RDD::TextureID p_dst, ResourceTrac
 	}
 }
 
-void RenderingDeviceGraph::add_capture_timestamp(RDD::QueryPoolID p_query_pool, uint32_t p_index, TimestampOrder p_order) {
+void RenderingDeviceGraph::add_capture_timestamp(RDD::QueryPoolID p_query_pool, uint32_t p_index) {
 	int32_t command_index;
 	RecordedCaptureTimestampCommand *command = static_cast<RecordedCaptureTimestampCommand *>(_allocate_command(sizeof(RecordedCaptureTimestampCommand), command_index));
 	command->type = RecordedCommand::TYPE_CAPTURE_TIMESTAMP;
 	command->self_stages = 0;
 	command->pool = p_query_pool;
 	command->index = p_index;
-	command->order = p_order;
 	_add_command_to_graph(nullptr, nullptr, 0, command_index, command);
 }
 
@@ -2848,9 +2787,6 @@ void RenderingDeviceGraph::end(bool p_reorder_commands, bool p_full_barriers, RD
 		// No commands have been logged, do nothing.
 		return;
 	}
-
-	static const bool garden_rdg_prof = OS::get_singleton() && !OS::get_singleton()->get_environment("GARDEN_END_PROF").is_empty();
-	const uint64_t grdg_t0 = unlikely(garden_rdg_prof) ? OS::get_singleton()->get_ticks_usec() : 0;
 
 	thread_local LocalVector<RecordedCommandSort> commands_sorted;
 	if (p_reorder_commands) {
@@ -2940,12 +2876,14 @@ void RenderingDeviceGraph::end(bool p_reorder_commands, bool p_full_barriers, RD
 			const int32_t sorted_command_index = sorted_command_indices[i];
 			const uint32_t command_data_offset = command_data_offsets[sorted_command_index];
 			const RecordedCommand &recorded_command = *reinterpret_cast<const RecordedCommand *>(&command_data[command_data_offset]);
-			const uint32_t command_level = commands_sorted[sorted_command_index].level;
+			const uint32_t next_command_level = commands_sorted[sorted_command_index].level + 1;
 			adjacency_list_index = recorded_command.adjacent_command_list_index;
 			while (adjacency_list_index >= 0) {
 				const RecordedCommandListNode &command_list_node = command_list_nodes[adjacency_list_index];
 				uint32_t &adjacent_command_level = commands_sorted[command_list_node.command_index].level;
-				adjacent_command_level = MAX(adjacent_command_level, command_list_node.same_level ? command_level : command_level + 1);
+				if (adjacent_command_level < next_command_level) {
+					adjacent_command_level = next_command_level;
+				}
 
 				adjacency_list_index = command_list_node.next_list_index;
 			}
@@ -2961,13 +2899,6 @@ void RenderingDeviceGraph::end(bool p_reorder_commands, bool p_full_barriers, RD
 			commands_sorted[i].index = i;
 		}
 	}
-
-	const uint64_t grdg_t1 = unlikely(garden_rdg_prof) ? OS::get_singleton()->get_ticks_usec() : 0;
-
-	uint64_t grdg_sort_us = 0;
-	uint64_t grdg_bar_us = 0;
-	uint64_t grdg_run_us = 0;
-	uint32_t grdg_levels = 0;
 
 	if (command_count > 0) {
 		int32_t current_label_index = -1;
@@ -2989,18 +2920,10 @@ void RenderingDeviceGraph::end(bool p_reorder_commands, bool p_full_barriers, RD
 			_print_render_commands(commands_sorted.ptr(), command_count);
 #endif
 
-			const uint64_t gs0 = unlikely(garden_rdg_prof) ? OS::get_singleton()->get_ticks_usec() : 0;
 			commands_sorted.sort();
 			auto run_dl_cb = [](RenderingDeviceGraph *p_g, RDD::CommandBufferID p_cb, const uint8_t *p_data, uint32_t p_sz) { p_g->_run_draw_list_command(p_cb, p_data, p_sz); };
 			auto res_rp_cb = [](RenderingDeviceGraph *p_g, const RecordedDrawListCommand *p_dl, RDD::RenderPassID &r_rp, RDD::FramebufferID &r_fb) { p_g->_get_draw_list_render_pass_and_framebuffer(p_dl, r_rp, r_fb); };
-			const uint64_t dispatch_start = unlikely(draw_list_times.enabled) ? OS::get_singleton()->get_ticks_usec() : 0;
 			_dispatch_secondary_draw_lists(commands_sorted.ptr(), command_count, run_dl_cb, res_rp_cb);
-			if (unlikely(draw_list_times.enabled)) {
-				draw_list_times.dispatch_usec += OS::get_singleton()->get_ticks_usec() - dispatch_start;
-			}
-			if (unlikely(garden_rdg_prof)) {
-				grdg_sort_us = OS::get_singleton()->get_ticks_usec() - gs0;
-			}
 
 #if PRINT_RENDER_GRAPH
 			print_line("AFTER SORT");
@@ -3019,16 +2942,8 @@ void RenderingDeviceGraph::end(bool p_reorder_commands, bool p_full_barriers, RD
 					RecordedCommandSort *level_command_ptr = &commands_sorted[current_level_start];
 					uint32_t level_command_count = i - current_level_start;
 					_boost_priority_for_render_commands(level_command_ptr, level_command_count, boosted_priority);
-					const uint64_t gb0 = unlikely(garden_rdg_prof) ? OS::get_singleton()->get_ticks_usec() : 0;
 					_group_barriers_for_render_commands(r_command_buffer, level_command_ptr, level_command_count, p_full_barriers);
-					const uint64_t gb1 = unlikely(garden_rdg_prof) ? OS::get_singleton()->get_ticks_usec() : 0;
 					_run_render_commands(current_level, level_command_ptr, level_command_count, r_command_buffer, r_command_buffer_pool, current_label_index, current_label_level);
-					if (unlikely(garden_rdg_prof)) {
-						const uint64_t gb2 = OS::get_singleton()->get_ticks_usec();
-						grdg_bar_us += (gb1 - gb0);
-						grdg_run_us += (gb2 - gb1);
-						grdg_levels++;
-					}
 					current_level = commands_sorted[i].level;
 					current_level_start = i;
 				}
@@ -3037,16 +2952,8 @@ void RenderingDeviceGraph::end(bool p_reorder_commands, bool p_full_barriers, RD
 			RecordedCommandSort *level_command_ptr = &commands_sorted[current_level_start];
 			uint32_t level_command_count = command_count - current_level_start;
 			_boost_priority_for_render_commands(level_command_ptr, level_command_count, boosted_priority);
-			const uint64_t gb0 = unlikely(garden_rdg_prof) ? OS::get_singleton()->get_ticks_usec() : 0;
 			_group_barriers_for_render_commands(r_command_buffer, level_command_ptr, level_command_count, p_full_barriers);
-			const uint64_t gb1 = unlikely(garden_rdg_prof) ? OS::get_singleton()->get_ticks_usec() : 0;
 			_run_render_commands(current_level, level_command_ptr, level_command_count, r_command_buffer, r_command_buffer_pool, current_label_index, current_label_level);
-			if (unlikely(garden_rdg_prof)) {
-				const uint64_t gb2 = OS::get_singleton()->get_ticks_usec();
-				grdg_bar_us += (gb1 - gb0);
-				grdg_run_us += (gb2 - gb1);
-				grdg_levels++;
-			}
 
 #if PRINT_RENDER_GRAPH
 			print_line("COMMANDS", command_count, "LEVELS", current_level + 1);
@@ -3054,11 +2961,7 @@ void RenderingDeviceGraph::end(bool p_reorder_commands, bool p_full_barriers, RD
 		} else {
 			auto run_dl_cb = [](RenderingDeviceGraph *p_g, RDD::CommandBufferID p_cb, const uint8_t *p_data, uint32_t p_sz) { p_g->_run_draw_list_command(p_cb, p_data, p_sz); };
 			auto res_rp_cb = [](RenderingDeviceGraph *p_g, const RecordedDrawListCommand *p_dl, RDD::RenderPassID &r_rp, RDD::FramebufferID &r_fb) { p_g->_get_draw_list_render_pass_and_framebuffer(p_dl, r_rp, r_fb); };
-			const uint64_t dispatch_start = unlikely(draw_list_times.enabled) ? OS::get_singleton()->get_ticks_usec() : 0;
 			_dispatch_secondary_draw_lists(commands_sorted.ptr(), command_count, run_dl_cb, res_rp_cb);
-			if (unlikely(draw_list_times.enabled)) {
-				draw_list_times.dispatch_usec += OS::get_singleton()->get_ticks_usec() - dispatch_start;
-			}
 			for (uint32_t i = 0; i < command_count; i++) {
 				_group_barriers_for_render_commands(r_command_buffer, &commands_sorted[i], 1, p_full_barriers);
 				_run_render_commands(i, &commands_sorted[i], 1, r_command_buffer, r_command_buffer_pool, current_label_index, current_label_level);
@@ -3067,27 +2970,6 @@ void RenderingDeviceGraph::end(bool p_reorder_commands, bool p_full_barriers, RD
 
 		_wait_for_secondary_command_buffer_tasks();
 		_run_label_command_change(r_command_buffer, -1, -1, false, false, nullptr, 0, current_label_index, current_label_level);
-
-		if (unlikely(garden_rdg_prof)) {
-			const uint64_t grdg_tot = OS::get_singleton()->get_ticks_usec() - grdg_t0;
-			if (grdg_tot < 5000) {
-				static uint64_t rn = 0, rtot = 0, rtopo = 0, rsort = 0, rbar = 0, rrun = 0, rcmds = 0, rlvls = 0;
-				rn++;
-				rtot += grdg_tot;
-				rtopo += (grdg_t1 - grdg_t0);
-				rsort += grdg_sort_us;
-				rbar += grdg_bar_us;
-				rrun += grdg_run_us;
-				rcmds += command_count;
-				rlvls += grdg_levels;
-				if (rn >= 1000) {
-					print_line(vformat("[GARDEN_STEADY_RDG] n=%d cmds=%d lvls=%d | tot=%.0fus topo=%.0fus sort=%.0fus bar=%.0fus run=%.0fus",
-							(int64_t)rn, (int64_t)(rcmds / rn), (int64_t)(rlvls / rn),
-							(double)rtot / rn, (double)rtopo / rn, (double)rsort / rn, (double)rbar / rn, (double)rrun / rn));
-					rn = rtot = rtopo = rsort = rbar = rrun = rcmds = rlvls = 0;
-				}
-			}
-		}
 
 #if PRINT_DRAW_LIST_STATS
 		print_line(vformat("Draw list %d bytes", draw_list_total_size));

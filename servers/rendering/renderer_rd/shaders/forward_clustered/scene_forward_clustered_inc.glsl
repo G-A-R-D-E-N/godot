@@ -178,10 +178,6 @@ bool sc_use_direct_emitters() {
 	return ((sc_packed_1() >> 17) & 1U) != 0;
 }
 
-bool sc_out_of_lamp_reach() {
-	return ((sc_packed_1() >> 18) & 1U) != 0;
-}
-
 float sc_luminance_multiplier() {
 	// Not used in clustered renderer but we share some code with the mobile renderer that requires this.
 	return 1.0;

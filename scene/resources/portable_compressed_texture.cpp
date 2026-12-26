@@ -36,8 +36,6 @@
 #include "core/io/resource_loader.h"
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
-#include "core/os/os.h"
-#include "core/os/thread.h"
 #include "scene/resources/bit_map.h"
 #include "servers/rendering/rendering_server.h"
 
@@ -65,7 +63,6 @@ static PortableCompressedTexture2D::CompressionMode get_expected_compression_mod
 }
 
 static bool pack_raw_image(const Ref<Image> &p_image, const String &p_path) {
-	const uint64_t from_usec = OS::get_singleton()->get_ticks_usec();
 	const int64_t size = p_image->get_data_size();
 	const uint8_t *data = p_image->ptr();
 	Image::UsedChannels channels = Image::USED_CHANNELS_RGB;
@@ -77,7 +74,6 @@ static bool pack_raw_image(const Ref<Image> &p_image, const String &p_path) {
 		channels = alpha == 255 ? Image::USED_CHANNELS_RGB : Image::USED_CHANNELS_RGBA;
 	}
 	Image::_image_compress_bc_func(p_image.ptr(), channels);
-	print_verbose(vformat("[GARDEN_PACKED] %dx%d in %.1f ms on_main=%d path=%s", p_image->get_width(), p_image->get_height(), (OS::get_singleton()->get_ticks_usec() - from_usec) * 0.001, int(Thread::is_main_thread()), p_path));
 	return p_image->is_compressed();
 }
 

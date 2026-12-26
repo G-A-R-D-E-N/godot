@@ -424,7 +424,6 @@ void RendererViewport::_draw_viewport(Viewport *p_viewport) {
 		GiLightQuery::get_singleton()->finish_frame(p_viewport->render_target, uint32_t(RSG::rasterizer->get_frame_number()));
 	}
 
-	const uint64_t canvas_begin = RSG::frame_times.enabled ? OS::get_singleton()->get_ticks_usec() : 0;
 	if (can_draw_2d) {
 		sorted_canvases.clear();
 
@@ -772,10 +771,6 @@ void RendererViewport::_draw_viewport(Viewport *p_viewport) {
 		}
 	}
 
-	if (RSG::frame_times.enabled) {
-		RSG::frame_times.usec[RenderFrameTimes::PART_CANVAS] += OS::get_singleton()->get_ticks_usec() - canvas_begin;
-	}
-
 	if (RSG::texture_storage->render_target_is_clear_requested(p_viewport->render_target)) {
 		//was never cleared in the end, force clear it
 		RSG::texture_storage->render_target_do_clear_request(p_viewport->render_target);
@@ -1041,7 +1036,6 @@ void RendererViewport::draw_viewports(bool p_swap_buffers) {
 	RENDER_TIMESTAMP("Copy Picture To Window");
 
 	GodotProfileZoneGrouped(_profile_zone, "rasterizer->blit_render_targets_to_screen");
-	const uint64_t to_screen_begin = RSG::frame_times.enabled ? OS::get_singleton()->get_ticks_usec() : 0;
 	if (!blit_to_screen_list.is_empty()) {
 		LocalVector<DisplayServerEnums::WindowID> stale_windows;
 		for (const KeyValue<DisplayServerEnums::WindowID, LocalVector<RenderingServerTypes::BlitToScreen>> &E : blit_to_screen_list) {
@@ -1056,9 +1050,6 @@ void RendererViewport::draw_viewports(bool p_swap_buffers) {
 		}
 	}
 	RENDER_TIMESTAMP("Finish Picture");
-	if (RSG::frame_times.enabled) {
-		RSG::frame_times.usec[RenderFrameTimes::PART_TO_SCREEN] += OS::get_singleton()->get_ticks_usec() - to_screen_begin;
-	}
 }
 
 RID RendererViewport::viewport_allocate() {

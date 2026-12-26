@@ -607,12 +607,7 @@ void SceneShaderForwardClustered::ShaderData::_create_pipeline(PipelineKey p_pip
 	RID shader_rid = get_shader_variant(p_pipeline_key.version, p_pipeline_key.color_pass_flags, p_pipeline_key.ubershader);
 	ERR_FAIL_COND(shader_rid.is_null());
 
-	static const bool names_pipelines = !OS::get_singleton()->get_environment("GARDEN_DRIVER_MEMORY").is_empty() || !OS::get_singleton()->get_environment("GARDEN_PIPELINE_SIZES").is_empty();
-	const uint64_t made_from_usec = names_pipelines ? OS::get_singleton()->get_ticks_usec() : 0;
 	RID pipeline = RD::get_singleton()->render_pipeline_create(shader_rid, p_pipeline_key.framebuffer_format_id, p_pipeline_key.vertex_format_id, primitive_rd, raster_state, multisample_state, depth_stencil_state, blend_state, 0, 0, specialization_constants);
-	if (unlikely(names_pipelines)) {
-		print_line(vformat("[GARDEN_PIPELINE_MADE] thread=%d at_ms=%d ms=%.1f version=%d flags=%d uber=%s constants=%x shader=%s code=%x length=%d", int64_t(Thread::get_caller_id()), int64_t(OS::get_singleton()->get_ticks_msec()), double(OS::get_singleton()->get_ticks_usec() - made_from_usec) / 1000.0, int64_t(p_pipeline_key.version), int64_t(p_pipeline_key.color_pass_flags), p_pipeline_key.ubershader ? "yes" : "no", int64_t(p_pipeline_key.shader_specialization.packed_0), path, int64_t(code.hash()), code.length()));
-	}
 	ERR_FAIL_COND(pipeline.is_null());
 
 	pipeline_hash_map.add_compiled_pipeline(p_pipeline_key.hash(), pipeline);
@@ -667,7 +662,6 @@ uint64_t SceneShaderForwardClustered::ShaderData::get_vertex_input_mask(Pipeline
 
 void SceneShaderForwardClustered::ShaderData::set_path_hint(const String &p_hint) {
 	RendererRD::MaterialStorage::ShaderData::set_path_hint(p_hint);
-	pipeline_hash_map.set_debug_name(p_hint);
 	const String name = p_hint.get_file().get_basename();
 	is_blended_edge = false;
 	for (const String &edge_name : String(GLOBAL_GET("rendering/limits/forward_renderer/blended_edges_shaders")).split(",", false)) {
@@ -718,28 +712,12 @@ void SceneShaderForwardClustered::MaterialData::set_next_pass(RID p_pass) {
 
 bool SceneShaderForwardClustered::MaterialData::update_parameters(const HashMap<StringName, Variant> &p_parameters, bool p_uniform_dirty, bool p_textures_dirty) {
 	if (shader_data->version.is_valid()) {
-		static const bool diag_mat = []() -> bool {
-			String env = OS::get_singleton() ? OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS") : String();
-			return env.to_float() > 0.0 && env.to_float() <= 20.0;
-		}();
-		const uint64_t t0 = unlikely(diag_mat) ? OS::get_singleton()->get_ticks_usec() : 0;
 		RID shader_rid = SceneShaderForwardClustered::singleton->shader.version_get_shader(shader_data->version, 0);
-		const uint64_t t1 = unlikely(diag_mat) ? OS::get_singleton()->get_ticks_usec() : 0;
 
 		MutexLock lock(SceneShaderForwardClustered::singleton_mutex);
-		const uint64_t t2 = unlikely(diag_mat) ? OS::get_singleton()->get_ticks_usec() : 0;
 		measures_texture_size = shader_data->uses_streaming_lod;
 		cuts_out = shader_data->uses_alpha_discard();
-		const bool ret = update_parameters_uniform_set(p_parameters, p_uniform_dirty, p_textures_dirty, shader_data->uniforms, shader_data->ubo_offsets.ptr(), shader_data->texture_uniforms, shader_data->default_texture_params, shader_data->ubo_size, uniform_set, shader_rid, SceneShaderForwardClustered::MATERIAL_UNIFORM_SET, true, true);
-		if (unlikely(diag_mat)) {
-			const uint64_t t3 = OS::get_singleton()->get_ticks_usec();
-			if ((t3 - t0) >= 5000u) {
-				print_line(vformat("[GARDEN_MAT_SLOW] total=%.2fms ver=%.2fms lock=%.2fms uset=%.2fms shader=%s rid=%d",
-						(double)(t3 - t0) * 0.001, (double)(t1 - t0) * 0.001, (double)(t2 - t1) * 0.001, (double)(t3 - t2) * 0.001,
-						shader_data->path.is_empty() ? String("<inline>") : shader_data->path, (int64_t)get_self().get_id()));
-			}
-		}
-		return ret;
+		return update_parameters_uniform_set(p_parameters, p_uniform_dirty, p_textures_dirty, shader_data->uniforms, shader_data->ubo_offsets.ptr(), shader_data->texture_uniforms, shader_data->default_texture_params, shader_data->ubo_size, uniform_set, shader_rid, SceneShaderForwardClustered::MATERIAL_UNIFORM_SET, true, true);
 	} else {
 		return false;
 	}

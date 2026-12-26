@@ -61,7 +61,7 @@ void VisbufPass::_init_mesh_shaders() {
 	modes.push_back("\n#define USE_HW_ROP\n#define USE_HW_ROP_OPAQUE\n");
 	const bool hw_rop = _use_hw_rop();
 	const bool lists_direct = hw_rop && is_mesh_lists_direct_enabled();
-	mesh_vis_shader.initialize(modes, get_raster_defines() + vformat("\n#define MESH_GROUP_SIZE %d\n", group_size) + (lists_direct ? "\n#define USE_MESH_LISTS\n" : ""));
+	mesh_vis_shader.initialize(modes, get_geometry_defines() + vformat("\n#define MESH_GROUP_SIZE %d\n", group_size) + (lists_direct ? "\n#define USE_MESH_LISTS\n" : ""));
 
 	const int active = _active_variant();
 	for (int i = 0; i < modes.size(); i++) {

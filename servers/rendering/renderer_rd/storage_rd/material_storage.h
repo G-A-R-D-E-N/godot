@@ -136,32 +136,8 @@ public:
 		Vector<uint8_t> ubo_data[2]; // 0: linear buffer; 1: sRGB buffer.
 		RID uniform_buffer[2]; // 0: linear buffer; 1: sRGB buffer.
 		Vector<RID> texture_cache;
-		uint64_t content = 0;
 		const LocalVector<StringName> *changed_params = nullptr;
 	};
-
-	struct SetLog {
-		bool enabled = false;
-		Mutex mutex;
-		HashMap<uint64_t, uint32_t> live;
-		uint32_t updates = 0;
-		uint32_t made = 0;
-		uint32_t same = 0;
-		uint32_t live_sets = 0;
-		uint32_t data_written = 0;
-		uint32_t data_equal = 0;
-		uint32_t checked = 0;
-		uint32_t wrong = 0;
-		HashMap<StringName, uint32_t> changed;
-		HashMap<StringName, uint32_t> unchanged;
-		uint64_t usec = 0;
-		uint64_t last_print = 0;
-		void add(uint64_t p_content);
-		void remove(uint64_t p_content);
-		static String take_most(HashMap<StringName, uint32_t> &r_counts);
-		void print();
-	};
-	static SetLog set_log;
 
 	struct Samplers {
 		RID rids[RSE::CANVAS_ITEM_TEXTURE_FILTER_MAX][RSE::CANVAS_ITEM_TEXTURE_REPEAT_MAX];

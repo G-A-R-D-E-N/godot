@@ -43,23 +43,12 @@ bool RenderingDevice::can_encode_fast_draws() const {
 }
 
 void RenderingDevice::_wait_for_draw_resource_readers() {
-	const uint64_t start = OS::get_singleton()->get_ticks_usec();
 	uint32_t spins = 0;
 	while (draw_resource_readers.load(std::memory_order_seq_cst) != 0) {
 		if (++spins > 256) {
 			std::this_thread::yield();
 		}
 	}
-	const uint32_t waited = uint32_t(MIN(OS::get_singleton()->get_ticks_usec() - start, uint64_t(UINT32_MAX)));
-	draw_resource_waits.fetch_add(1, std::memory_order_relaxed);
-	uint32_t longest = draw_resource_longest_wait_usec.load(std::memory_order_relaxed);
-	while (longest < waited && !draw_resource_longest_wait_usec.compare_exchange_weak(longest, waited, std::memory_order_relaxed)) {
-	}
-}
-
-void RenderingDevice::take_encoding_waits(uint32_t &r_waits, uint32_t &r_longest_usec) {
-	r_waits = draw_resource_waits.exchange(0, std::memory_order_relaxed);
-	r_longest_usec = draw_resource_longest_wait_usec.exchange(0, std::memory_order_relaxed);
 }
 
 bool RenderingDevice::encode_fast_draws_begin(FastDrawEncoding &r_encoding, bool p_without_material_set) {
@@ -265,18 +254,16 @@ bool RenderingDevice::encode_fast_draws(const FastDrawItem *p_items, uint32_t p_
 	return true;
 }
 
-bool RenderingDevice::draw_list_use_encoding(const FastDrawEncoding &p_encoding, bool p_check_only) {
+bool RenderingDevice::draw_list_use_encoding(const FastDrawEncoding &p_encoding) {
 	if (p_encoding.resource_changes != draw_resource_changes.load(std::memory_order_relaxed)) {
 		return false;
 	}
-	if (!p_check_only) {
-		if (frames_drawn % (RECENTLY_BOUND_FRAMES / 2) == 0) {
-			for (UniformSet *set : p_encoding.bound_sets) {
-				set->last_bound_frame = frames_drawn;
-			}
+	if (frames_drawn % (RECENTLY_BOUND_FRAMES / 2) == 0) {
+		for (UniformSet *set : p_encoding.bound_sets) {
+			set->last_bound_frame = frames_drawn;
 		}
-		draw_graph.add_draw_list_encoded_usages(p_encoding.draws);
 	}
+	draw_graph.add_draw_list_encoded_usages(p_encoding.draws);
 	return true;
 }
 
@@ -334,40 +321,4 @@ uint32_t RenderingDevice::draw_list_submit_fast_run(DrawListID p_list, const Fas
 	draw_graph.add_draw_list_encoded(p_encoding.draws, run.data_from, run.data_to);
 	_set_fast_run_state(items[run.count - 1], run, p_xforms_set_index, p_material_set_index);
 	return run.count - 1;
-}
-
-uint32_t RenderingDevice::draw_list_check_fast_run(DrawListID p_list, const FastDrawItem *p_items, const FastDrawEncoding &p_encoding, uint32_t p_run, uint32_t p_xforms_set_index, uint32_t p_material_set_index, uint32_t p_push_size) {
-	const FastDrawRun &run = p_encoding.runs[p_run];
-	const FastDrawItem *items = p_items + run.first;
-	if (run.data_from == run.data_to) {
-		draw_list_submit_fast_batch(p_list, items, run.count, p_xforms_set_index, p_material_set_index, p_push_size);
-		return 0;
-	}
-	draw_list_submit_fast_batch(p_list, items, 1, p_xforms_set_index, p_material_set_index, p_push_size);
-	const DrawList::State base = draw_list.state;
-	const RDG::EncodedCheck check = draw_graph.begin_encoded_check(run.count * 400u);
-	draw_list_submit_fast_batch(p_list, items + 1, run.count - 1, p_xforms_set_index, p_material_set_index, p_push_size);
-	uint32_t wrong = draw_graph.end_encoded_check(p_encoding.draws, run.data_from, run.data_to, check);
-
-	const DrawList::State expected = draw_list.state;
-	const uint32_t expected_vertex_count = draw_list.validation.vertex_array_size;
-	const uint32_t expected_index_count = draw_list.validation.index_array_count;
-	draw_list.state = base;
-	_set_fast_run_state(items[run.count - 1], run, p_xforms_set_index, p_material_set_index);
-	const DrawList::State &state = draw_list.state;
-	wrong += state.pipeline != expected.pipeline || state.pipeline_shader != expected.pipeline_shader || state.pipeline_shader_driver_id != expected.pipeline_shader_driver_id || state.pipeline_shader_layout_hash != expected.pipeline_shader_layout_hash || state.pipeline_push_constant_size != expected.pipeline_push_constant_size;
-	wrong += state.vertex_array != expected.vertex_array || state.index_array != expected.index_array || draw_list.validation.vertex_array_size != expected_vertex_count || draw_list.validation.index_array_count != expected_index_count;
-	wrong += state.set_count != expected.set_count || state.dirty_sets_mask != expected.dirty_sets_mask;
-	for (uint32_t i = 0; i < MAX(expected.set_count, p_material_set_index + 1u); i++) {
-		const ListSetState &a = state.sets[i];
-		const ListSetState &b = expected.sets[i];
-		wrong += a.bound != b.bound && i >= expected.set_count;
-		wrong += a.pipeline_expected_format != b.pipeline_expected_format || (b.pipeline_expected_format != 0 && (a.bound != b.bound || a.uniform_set != b.uniform_set || a.uniform_set_driver_id != b.uniform_set_driver_id || a.uniform_set_format != b.uniform_set_format || a.uniform_set_ptr != b.uniform_set_ptr));
-	}
-	draw_list.state = expected;
-	return wrong;
-}
-
-uint32_t RenderingDevice::draw_list_check_encoding(const FastDrawEncoding &p_encoding) const {
-	return draw_graph.check_encoded_usages(p_encoding.draws);
 }
