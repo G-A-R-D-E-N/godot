@@ -120,6 +120,7 @@ public:
 	void release();
 
 	bool is_enabled() const { return config.enabled && raw_diffuse_rad_dist.is_valid() && raw_specular_rad_dist.is_valid(); }
+	bool has_resources() const { return allocated_size != Size2i() || trace_shader != nullptr || trace_shader_hw != nullptr || trace_shader_ser != nullptr || restir.is_ready() || denoiser.get_size() != Size2i(); }
 	Size2i get_size() const { return allocated_size; }
 	RID get_diffuse_radiance() const { return active_diffuse_rad_dist.is_valid() ? active_diffuse_rad_dist : raw_diffuse_rad_dist; }
 	RID get_specular_radiance() const { return active_specular_rad_dist.is_valid() ? active_specular_rad_dist : raw_specular_rad_dist; }

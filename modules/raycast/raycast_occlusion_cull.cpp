@@ -437,7 +437,7 @@ void RaycastOcclusionCull::Scenario::_commit_scene(void *p_ud) {
 		rtcReleaseGeometry(geom);
 	}
 	rtcCommitScene(next_scene);
-	scenario->commit_done = true;
+	scenario->commit_done.store(true, std::memory_order_release);
 }
 
 void RaycastOcclusionCull::Scenario::update() {
@@ -448,7 +448,7 @@ void RaycastOcclusionCull::Scenario::update() {
 	}
 
 	if (commit_thread->is_started()) {
-		if (commit_done) {
+		if (commit_done.load(std::memory_order_acquire)) {
 			commit_thread->wait_to_finish();
 			current_scene_idx = 1 - current_scene_idx;
 		} else {
@@ -500,7 +500,7 @@ void RaycastOcclusionCull::Scenario::update() {
 	}
 
 	dirty = false;
-	commit_done = false;
+	commit_done.store(false, std::memory_order_relaxed);
 	commit_thread->start(&Scenario::_commit_scene, this);
 }
 

@@ -38,6 +38,8 @@
 
 #include <embree4/rtcore.h>
 
+#include <atomic>
+
 struct Projection;
 
 class RaycastOcclusionCull : public RendererSceneOcclusionCull {
@@ -140,7 +142,7 @@ private:
 		};
 
 		Thread *commit_thread = nullptr;
-		bool commit_done = true;
+		std::atomic<bool> commit_done{ true };
 		bool dirty = false;
 
 		RTCScene ebr_scene[2] = { nullptr, nullptr };

@@ -371,6 +371,16 @@ void RayScene::_alpha_entry(RID p_material, Material &r_material, float p_alpha_
 		key.far_affine[0] = mat_alpha;
 	} else {
 		texture_value = material_storage->material_get_declared_param(p_material, SNAME("texture_albedo"));
+		const Variant scale_value = material_storage->material_get_declared_param(p_material, SNAME("uv1_scale"));
+		if (scale_value.get_type() == Variant::VECTOR3) {
+			const Vector3 s = scale_value;
+			scale = Vector2(s.x, s.y);
+		}
+		const Variant offset_value = material_storage->material_get_declared_param(p_material, SNAME("uv1_offset"));
+		if (offset_value.get_type() == Variant::VECTOR3) {
+			const Vector3 o = offset_value;
+			offset = Vector2(o.x, o.y);
+		}
 		Color albedo;
 		if (!_param_color(material_storage->material_get_declared_param(p_material, SNAME("albedo")), albedo) || albedo.a <= 0.0f) {
 			alpha_counts.solid_degenerate++;
