@@ -230,23 +230,30 @@ void SSIL_tap_inner(const int p_quality_level, inout vec3 r_color_sum, inout flo
 	const vec4 sample_pos = projection_constants.reprojection * vec4(p_sampling_uv * 2.0 - 1.0, (viewspace_sample_z - params.z_near) * (2.0 / (params.z_far - params.z_near)) - 1.0, 1.0);
 #endif
 	vec2 reprojected_sampling_uv = (sample_pos.xy / sample_pos.w) * 0.5 + 0.5;
+	vec3 encoded_normal = imageLoad(source_normal, ivec2(p_sampling_uv * vec2(params.screen_size))).xyz;
+	vec3 sample_color = textureLod(last_frame, reprojected_sampling_uv, 5.0).rgb;
 #ifdef VALIDATE_SOURCE
-	if (!previous_depth_matches(reprojected_sampling_uv, p_mip_level, sample_pos.w * viewspace_sample_z)) {
+	float expected_z = sample_pos.w * viewspace_sample_z;
+	if (p_quality_level < SSIL_DEPTH_MIPS_ENABLE_AT_QUALITY_PRESET) {
+		vec2 previous_size = vec2(textureSize(previous_depth_mipmaps, 0).xy);
+		vec4 previous_z = textureGather(previous_depth_mipmaps, vec3(floor(reprojected_sampling_uv * previous_size + 0.5) * inv_prev_depth_size, params.pass));
+		if (!any(lessThanEqual(abs(previous_z - expected_z), vec4(max(expected_z * 0.03, 0.02))))) {
+			return;
+		}
+	} else if (!previous_depth_matches(reprojected_sampling_uv, p_mip_level, expected_z)) {
 		return;
 	}
 #endif
 
 	r_obscurance_sum += obscurance * weight;
 
-	float normal_weight = 1.0;
-	if (params.normal_rejection_amount > 0.0) {
-		vec3 sample_normal = load_normal(ivec2(p_sampling_uv * vec2(params.screen_size)));
-		normal_weight = mix(1.0, smoothstep(0.0, 0.1, -dot(sample_normal, hit_delta) * inv_len), params.normal_rejection_amount);
-		if (normal_weight <= 0.0) {
-			return;
-		}
+	vec3 sample_normal = normalize(encoded_normal * 2.0 - 1.0);
+	sample_normal.z = -sample_normal.z;
+	float normal_weight = mix(1.0, smoothstep(0.0, 0.1, -dot(sample_normal, hit_delta) * inv_len), params.normal_rejection_amount);
+	if (normal_weight <= 0.0) {
+		return;
 	}
-	vec3 sample_color = textureLod(last_frame, reprojected_sampling_uv, 5.0).rgb * sample_exposure;
+	sample_color *= sample_exposure;
 	sample_color *= 1.0 / (1.0 + dot(sample_color, vec3(0.299, 0.587, 0.114)));
 	r_color_sum += sample_color * (obscurance * weight * normal_weight);
 }
