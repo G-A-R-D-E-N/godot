@@ -865,10 +865,14 @@ void LightStorage::light_instance_free(RID p_light) {
 		uint32_t q = (key >> QUADRANT_SHIFT) & 0x3;
 		uint32_t s = key & SHADOW_INDEX_MASK;
 
+		shadow_atlas->quadrants[q].shadows.write[s].version = 0;
+		shadow_atlas->quadrants[q].shadows.write[s].static_version = 0;
 		shadow_atlas->quadrants[q].shadows.write[s].owner = RID();
 
 		if (key & OMNI_LIGHT_FLAG) {
 			// Omni lights use two atlas spots, make sure to clear the other as well
+			shadow_atlas->quadrants[q].shadows.write[s + 1].version = 0;
+			shadow_atlas->quadrants[q].shadows.write[s + 1].static_version = 0;
 			shadow_atlas->quadrants[q].shadows.write[s + 1].owner = RID();
 		}
 
@@ -1993,13 +1997,13 @@ void LightStorage::reflection_atlas_set_size(RID p_ref_atlas, int p_reflection_s
 		return; //no changes
 	}
 
-	if (ra->cluster_builder) {
+	ra->size = p_reflection_size;
+	ra->count = p_reflection_count;
+
+	if (ra->cluster_builder && ra->size > 0) {
 		// only if we're using our cluster
 		ra->cluster_builder->setup(Size2i(ra->size, ra->size), max_cluster_elements, RID(), RID(), RID());
 	}
-
-	ra->size = p_reflection_size;
-	ra->count = p_reflection_count;
 
 	if (ra->reflection.is_valid()) {
 		_reflection_atlas_clear(ra);
@@ -3155,6 +3159,7 @@ bool LightStorage::shadow_atlas_update_light(RID p_atlas, RID p_light_instance, 
 		sh->owner = p_light_instance;
 		sh->alloc_tick = tick;
 		sh->version = p_light_version;
+		sh->static_version = 0;
 
 		if (is_omni) {
 			new_key |= OMNI_LIGHT_FLAG;
@@ -3166,6 +3171,7 @@ bool LightStorage::shadow_atlas_update_light(RID p_atlas, RID p_light_instance, 
 			extra_sh->owner = p_light_instance;
 			extra_sh->alloc_tick = tick;
 			extra_sh->version = p_light_version;
+			extra_sh->static_version = 0;
 		}
 
 		li->shadow_atlases.insert(p_atlas);
