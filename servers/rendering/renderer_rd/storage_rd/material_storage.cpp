@@ -807,11 +807,17 @@ void MaterialStorage::MaterialData::_set_feedback_textures(const Vector<RID> &p_
 	MaterialStorage *material_storage = MaterialStorage::get_singleton();
 	const RID last_feedback = material_feedback_rid;
 	RID renumbered;
-	material_feedback_rid = TextureStreaming::get_singleton()->material_set_textures(last_feedback, p_textures, p_cut_out_textures, self, renumbered);
+	TextureStreaming *texture_streaming = TextureStreaming::get_singleton();
+	material_feedback_rid = texture_streaming->material_set_textures(last_feedback, p_textures, p_cut_out_textures, self, renumbered);
+	material_feedback_number = material_feedback_rid.is_valid() ? texture_streaming->get_material_number(material_feedback_rid) : UINT32_MAX;
 	if (material_feedback_rid != last_feedback) {
 		material_storage->visbuf_note_feedback_change(self);
 	}
 	if (renumbered.is_valid()) {
+		Material *moved = material_storage->material_owner.get_or_null(renumbered);
+		if (moved && moved->data) {
+			moved->data->material_feedback_number = texture_streaming->get_material_number(moved->data->material_feedback_rid);
+		}
 		material_storage->visbuf_note_feedback_change(renumbered);
 	}
 }

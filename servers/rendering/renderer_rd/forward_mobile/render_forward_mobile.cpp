@@ -2243,8 +2243,8 @@ void RenderForwardMobile::_fill_instance_data(RenderListType p_render_list, uint
 
 		uint32_t material_feedback_index = UINT32_MAX;
 #ifdef MODULE_TEXTURE_STREAMING_ENABLED
-		if (surface->material->material_feedback_rid.is_valid()) {
-			material_feedback_index = TextureStreaming::get_singleton()->feedback_buffer_material_index(surface->material->material_feedback_rid);
+		if (surface->material->material_feedback_number != UINT32_MAX && TextureStreaming::get_singleton()->has_feedback_buffer()) {
+			material_feedback_index = surface->material->material_feedback_number;
 		}
 #endif
 
