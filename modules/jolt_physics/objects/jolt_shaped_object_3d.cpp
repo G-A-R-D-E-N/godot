@@ -356,7 +356,10 @@ JoltShape3D *JoltShapedObject3D::get_shape(int p_index) const {
 
 void JoltShapedObject3D::set_shape(int p_index, JoltShape3D *p_shape) {
 	ERR_FAIL_INDEX(p_index, (int)shapes.size());
-	shapes[p_index] = JoltShapeInstance3D(this, p_shape);
+	const Transform3D old_transform = shapes[p_index].get_transform_unscaled();
+	const Vector3 old_scale = shapes[p_index].get_scale();
+	const bool old_disabled = shapes[p_index].is_disabled();
+	shapes[p_index] = JoltShapeInstance3D(this, p_shape, old_transform, old_scale, old_disabled);
 
 	_shapes_changed();
 }

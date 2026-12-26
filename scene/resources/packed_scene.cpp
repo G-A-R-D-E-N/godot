@@ -484,7 +484,9 @@ Node *SceneState::_instantiate(GenEditState p_edit_state, LocalVector<DeferredNo
 				if (unlikely(!missing_resource_properties.is_empty())) {
 					missing_resource_properties.clear();
 				}
-				const bool fast_3d_ok = !is_editor && !missing_node && node->get_script_instance() == nullptr;
+#ifndef _3D_DISABLED
+				const bool fast_3d_ok = !is_editor && !missing_node && !meta_key_cache._has_loaded_extensions();
+#endif
 
 				for (int j = 0; j < nprop_count; j++) {
 					bool valid;
@@ -615,7 +617,7 @@ Node *SceneState::_instantiate(GenEditState p_edit_state, LocalVector<DeferredNo
 						if (set_valid && !meta_key_cache.try_apply_metadata(node, nprops[j].name, prop_name, *val_ptr, is_editor)) {
 							bool fast_applied = false;
 #ifndef _3D_DISABLED
-							if (fast_3d_ok) {
+							if (fast_3d_ok && node->get_script_instance() == nullptr) {
 								if (prop_name == sn_transform && val_ptr->get_type() == Variant::TRANSFORM3D) {
 									if (Node3D *n3d = Object::cast_to<Node3D>(node)) {
 										n3d->set_transform(val_ptr->operator Transform3D());

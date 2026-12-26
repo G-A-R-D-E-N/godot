@@ -2393,6 +2393,7 @@ void MaterialStorage::shader_set_default_texture_parameter(RID p_shader, const S
 
 		for (Material *E : shader->owners) {
 			Material *material = E;
+			_note_visbuf_change(material);
 			_material_queue_update(material, false, true);
 		}
 	}
@@ -2410,12 +2411,22 @@ RID MaterialStorage::shader_get_default_texture_parameter(RID p_shader, const St
 
 Variant MaterialStorage::material_get_declared_param(RID p_material, const StringName &p_param) const {
 	Material *material = material_owner.get_or_null(p_material);
-	if (!material || !material->shader || !material->shader->data || !material->shader->data->uniforms.has(p_param)) {
+	if (!material || !material->shader || !material->shader->data) {
+		return Variant();
+	}
+	const ShaderLanguage::ShaderNode::Uniform *uniform = material->shader->data->uniforms.getptr(p_param);
+	if (!uniform) {
 		return Variant();
 	}
 	const Variant *value = material->params.getptr(p_param);
 	if (value) {
 		return *value;
+	}
+	if (uniform->array_size == 0) {
+		HashMap<StringName, HashMap<int, RID>>::ConstIterator default_tex = material->shader->default_texture_parameter.find(p_param);
+		if (default_tex && default_tex->value.has(0)) {
+			return default_tex->value[0];
+		}
 	}
 	return material->shader->data->get_default_parameter(p_param);
 }
