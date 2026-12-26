@@ -3671,6 +3671,9 @@
 			[b]Note:[/b] Screen-space contact shadows are only supported in the Forward+ renderer, not Mobile or Compatibility.
 			[b]Note:[/b] Screen-space contact shadows only affect [DirectionalLight3D] nodes that have shadows enabled. The [DirectionalLight3D] node must also have [member Light3D.shadow_contact_shadows_allow] set to [code]true[/code].
 		</member>
+		<member name="rendering/lights_and_shadows/contact_shadow/half_size" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], traces screen-space contact shadows at half resolution and upsamples them to full resolution using a depth-aware bilateral filter.
+		</member>
 		<member name="rendering/lights_and_shadows/contact_shadow/max_local_lights" type="int" setter="" getter="" default="4">
 			Maximum number of [OmniLight3D] and [SpotLight3D] nodes that receive screen-space contact shadows per viewport. Lights with [member Light3D.shadow_contact_shadows_allow] enabled are ranked by their energy divided by their squared distance to the camera, closest and brightest first. A light without a shadow map uses the contact shadow as its only visibility. Set to [code]0[/code] to restrict contact shadows to [DirectionalLight3D].
 		</member>

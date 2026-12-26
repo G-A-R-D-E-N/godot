@@ -340,7 +340,7 @@ public:
 		float surface_thickness = 0.01f;
 		bool ray_confidence = true;
 		bool plane_rejection = true;
-		bool half_size = true;
+		bool half_size = false;
 	};
 
 	void sscs_allocate_buffers(Ref<RenderSceneBuffersRD> p_render_buffers, SSCSRenderBuffers &p_sscs_buffers, uint32_t p_contact_shadow_count);

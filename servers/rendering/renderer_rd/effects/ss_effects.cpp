@@ -2438,7 +2438,7 @@ void SSEffects::screen_space_reflection_stochastic(Ref<RenderSceneBuffersRD> p_r
 		push_constant.rays = rays;
 		push_constant.roughness_cutoff = roughness_cutoff;
 		push_constant.validate_source = has_source && p_temporal.validate_source;
-		push_constant.source_mip = (ssr_half_size && source_format.mipmaps > 1) ? 1.0f : 0.0f;
+		push_constant.source_mip = (ssr_half_size && source_format.mipmaps > 1 && source_format.width > uint32_t(p_ssr_buffers.size.width)) ? 1.0f : 0.0f;
 		push_constant.pad[0] = 0;
 		push_constant.pad[1] = 0;
 

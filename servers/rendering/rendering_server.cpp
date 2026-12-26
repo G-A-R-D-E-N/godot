@@ -3768,7 +3768,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/lights_and_shadows/contact_shadow/max_local_lights", PROPERTY_HINT_RANGE, "0,16,1"), 4);
 	GLOBAL_DEF("rendering/lights_and_shadows/contact_shadow/ray_completion_confidence", false);
 	GLOBAL_DEF("rendering/lights_and_shadows/contact_shadow/receiver_plane_rejection", false);
-	GLOBAL_DEF("rendering/lights_and_shadows/contact_shadow/half_size", true);
+	GLOBAL_DEF("rendering/lights_and_shadows/contact_shadow/half_size", false);
 	GLOBAL_DEF("rendering/lights_and_shadows/directional_shadow/soft_shadow_thin_casters", false);
 
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/lights_and_shadows/directional_shadow/size", PROPERTY_HINT_RANGE, "256,16384"), 4096);
