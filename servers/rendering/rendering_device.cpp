@@ -9166,7 +9166,10 @@ void RenderingDevice::_begin_frame(bool p_presented, bool p_mid_frame) {
 	GodotProfileZoneGroupedFirst(_profile_zone, "_stall_for_frame");
 	// Before writing to this frame, wait for it to be finished.
 	const bool finish_downloads_last = frame_end_thread.pending;
-	_stall_for_frame(frame, !finish_downloads_last);
+	if (!_stall_for_frame(frame, !finish_downloads_last)) {
+		ERR_PRINT(vformat("Could not establish GPU completion for frame %u; skipping command-pool reset and frame reuse.", frame));
+		return;
+	}
 
 	if (command_pool_reset_enabled) {
 		GodotProfileZoneGrouped(_profile_zone, "driver->command_pool_reset");
@@ -9572,13 +9575,12 @@ void RenderingDevice::_execute_frame(uint32_t p_frame, bool p_present) {
 				// Recovery submitted without swapchains to separate submit error from present error; present now.
 				driver->command_queue_execute_and_present(main_queue, frames[p_frame].semaphore, {}, {}, {}, frames[p_frame].swap_chains_to_present);
 			}
+			frames[p_frame].swap_chains_to_present.clear();
 		}
-
-		frames[p_frame].swap_chains_to_present.clear();
 	}
 }
 
-void RenderingDevice::_stall_for_frame(uint32_t p_frame, bool p_finish_downloads) {
+bool RenderingDevice::_stall_for_frame(uint32_t p_frame, bool p_finish_downloads) {
 	if (frame_end_thread.pending && frame_end_thread.frame == p_frame) {
 		_frame_end_join();
 	}
@@ -9596,6 +9598,7 @@ void RenderingDevice::_stall_for_frame(uint32_t p_frame, bool p_finish_downloads
 			frames[p_frame].fence_signaled = true;
 		} else {
 			ERR_PRINT(vformat("Failed to submit recovery fence while stalling for frame %u (error %d).", p_frame, (int)sync_err));
+			return false;
 		}
 	}
 
@@ -9603,7 +9606,11 @@ void RenderingDevice::_stall_for_frame(uint32_t p_frame, bool p_finish_downloads
 		GodotProfileZoneGroupedFirst(_profile_zone, "driver->fence_wait");
 		const uint64_t window_asked = frames[p_frame].window_asked_usec;
 		const uint64_t window_wait_begin = unlikely(window_asked != 0) ? OS::get_singleton()->get_ticks_usec() : 0;
-		driver->fence_wait(frames[p_frame].fence);
+		const Error wait_err = driver->fence_wait(frames[p_frame].fence);
+		if (wait_err != OK) {
+			ERR_PRINT(vformat("Failed to wait for frame %u fence (error %d).", p_frame, (int)wait_err));
+			return false;
+		}
 		frames[p_frame].fence_signaled = false;
 		if (unlikely(window_asked != 0)) {
 			const uint64_t seen = OS::get_singleton()->get_ticks_usec();
@@ -9614,6 +9621,7 @@ void RenderingDevice::_stall_for_frame(uint32_t p_frame, bool p_finish_downloads
 			_finish_downloads(p_frame);
 		}
 	}
+	return true;
 }
 
 void RenderingDevice::_finish_downloads(uint32_t p_frame) {

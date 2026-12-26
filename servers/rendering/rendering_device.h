@@ -2148,7 +2148,7 @@ public:
 	bool _frame_end_hand_over(bool p_present);
 	void _frame_end_join();
 	void _frame_end_thread_stop();
-	void _stall_for_frame(uint32_t p_frame, bool p_finish_downloads = true);
+	bool _stall_for_frame(uint32_t p_frame, bool p_finish_downloads = true);
 	void _finish_downloads(uint32_t p_frame);
 	void _stall_for_previous_frames();
 	void _flush_and_stall_for_all_frames(bool p_begin_frame = true);
