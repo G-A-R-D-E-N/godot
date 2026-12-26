@@ -61,6 +61,10 @@ vec2 plane_gradient;
 float plane_base;
 float plane_bias;
 
+float smaller_slope(float p_backward, float p_forward) {
+	return abs(p_forward) <= abs(p_backward) ? p_forward : p_backward;
+}
+
 float occluder_delta_plane_if_closer(int p_index, int p_offset, float p_start_depth, float p_depth_scale, float p_bias_add, float p_cur_min) {
 	float depth_delta = abs(p_start_depth - DepthData[p_index] * p_depth_scale) + p_bias_add;
 	if (depth_delta >= p_cur_min) {
@@ -150,11 +154,6 @@ void accumulate_shadow_samples(int p_sample_index, float p_start_depth, float p_
 		}
 	}
 }
-
-float smaller_slope(float p_backward, float p_forward) {
-	return abs(p_forward) <= abs(p_backward) ? p_forward : p_backward;
-}
-
 // https://www.iryoku.com/next-generation-post-processing-in-call-of-duty-advanced-warfare
 float interleaved_gradient_noise(vec2 screen_pos) {
 	const vec3 magic = vec3(0.06711056, 0.00583715, 52.9829189);
