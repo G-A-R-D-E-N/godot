@@ -56,6 +56,7 @@ public:
 	static constexpr uint32_t MAX_VIEW_INSTANCES = 256;
 	static constexpr uint32_t VIEW_IN_FRUSTUM = 1;
 	static constexpr uint32_t MS_SHARED_MAX_CELLS = 14 * 14 * 14;
+	static constexpr uint32_t MS_SOLVE_THREADS = 1024;
 	static constexpr uint32_t MS_INIT_THREADS = 64;
 
 	struct InstanceGPU {
