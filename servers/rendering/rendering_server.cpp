@@ -4067,6 +4067,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF("rendering/limits/forward_renderer/add_objects_when_pipelines_ready", false);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/limits/forward_renderer/leave_out_unready_surfaces", PROPERTY_HINT_ENUM, "Never,Behind Loading Screen,Always"), 0);
 	GLOBAL_DEF("rendering/limits/forward_renderer/leave_out_unready_in_reflection_probes", false);
+	GLOBAL_DEF("rendering/limits/forward_renderer/cast_shadows_when_pipelines_ready", false);
 	GLOBAL_DEF_RST("rendering/limits/forward_renderer/leave_out_unready_sky", false);
 	GLOBAL_DEF_RST("rendering/limits/forward_renderer/show_objects_before_motion_pipelines", false);
 	GLOBAL_DEF_RST("rendering/limits/forward_renderer/needed_pipelines_first", false);

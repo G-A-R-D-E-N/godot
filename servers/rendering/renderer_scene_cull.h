@@ -548,6 +548,7 @@ public:
 
 		SelfList<Instance> update_item;
 		SelfList<Instance> pipeline_wait_item;
+		SelfList<Instance> shadow_wait_item;
 		uint64_t pipeline_wait_start_msec = 0;
 		std::atomic<bool> was_in_scene = { false };
 		uint64_t known_until_frame = 0;
@@ -650,7 +651,8 @@ public:
 		Instance() :
 				scenario_item(this),
 				update_item(this),
-				pipeline_wait_item(this) {
+				pipeline_wait_item(this),
+				shadow_wait_item(this) {
 			base_type = RSE::INSTANCE_NONE;
 			cast_shadows = RSE::SHADOW_CASTING_SETTING_ON;
 			receive_shadows = true;
@@ -703,6 +705,7 @@ public:
 
 	mutable SelfList<Instance>::List _instance_update_list;
 	mutable SelfList<Instance>::List _instance_pipeline_wait_list;
+	mutable SelfList<Instance>::List _instance_shadow_wait_list;
 	static constexpr uint32_t LEAST_NEW_INSTANCES = 32u;
 	mutable bool _adding_ready_instances = false;
 	mutable BinaryMutex _waiting_bounds_mutex;
@@ -1421,6 +1424,9 @@ public:
 	void render_camera(const Ref<RenderSceneBuffers> &p_render_buffers, RID p_camera, RID p_scenario, RID p_viewport, Size2 p_viewport_size, uint32_t p_jitter_phase_count, float p_screen_mesh_lod_threshold, RID p_shadow_atlas, float p_window_output_max_value, RenderingServerTypes::RenderInfo *r_render_info = nullptr);
 	void update_dirty_instances() const;
 	bool _add_ready_instances() const;
+	void _hold_shadow_until_ready(Instance *p_instance) const;
+	void _cast_shadows_of_ready_instances() const;
+	void _set_no_raster_shadow(Instance *p_instance, bool p_enabled) const;
 	void _update_captures_around(const Instance *p_instance) const;
 
 	void render_particle_colliders();

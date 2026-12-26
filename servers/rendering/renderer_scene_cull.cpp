@@ -1621,30 +1621,40 @@ void RendererSceneCull::instance_geometry_set_flag(RID p_instance, RSE::Instance
 			}
 		} break;
 		case RSE::INSTANCE_FLAG_NO_RASTER_SHADOW: {
-			if (p_enabled == instance->no_raster_shadow) {
+			if (instance->shadow_wait_item.in_list()) {
+				if (p_enabled) {
+					_instance_shadow_wait_list.remove(&instance->shadow_wait_item);
+				}
 				return;
 			}
-
-			if (((1 << instance->base_type) & RSE::INSTANCE_GEOMETRY_MASK) && instance->base_data && static_cast<InstanceGeometryData *>(instance->base_data)->can_cast_shadows) {
-				mark_paired_lights_shadow_dirty_for_geom<Instance, InstanceData, InstanceGeometryData, HashSet<Instance *>, InstanceLightData>(instance, static_cast<InstanceGeometryData *>(instance->base_data)->lights, true);
-			}
-
-			instance->no_raster_shadow = p_enabled;
-
-			if (instance->scenario && instance->array_index >= 0) {
-				InstanceData &idata = instance->scenario->instance_data[instance->array_index];
-				if (instance->no_raster_shadow) {
-					idata.flags |= InstanceData::FLAG_NO_RASTER_SHADOW;
-				} else {
-					idata.flags &= ~InstanceData::FLAG_NO_RASTER_SHADOW;
-				}
-				_visit_kept_again(instance);
-			}
-			bump_static_shadow_on_visibility<Instance, InstanceData>(instance, true);
+			_set_no_raster_shadow(instance, p_enabled);
 		} break;
 		default: {
 		}
 	}
+}
+
+void RendererSceneCull::_set_no_raster_shadow(Instance *p_instance, bool p_enabled) const {
+	if (p_enabled == p_instance->no_raster_shadow) {
+		return;
+	}
+
+	if (((1 << p_instance->base_type) & RSE::INSTANCE_GEOMETRY_MASK) && p_instance->base_data && static_cast<InstanceGeometryData *>(p_instance->base_data)->can_cast_shadows) {
+		mark_paired_lights_shadow_dirty_for_geom<Instance, InstanceData, InstanceGeometryData, HashSet<Instance *>, InstanceLightData>(p_instance, static_cast<InstanceGeometryData *>(p_instance->base_data)->lights, true);
+	}
+
+	p_instance->no_raster_shadow = p_enabled;
+
+	if (p_instance->scenario && p_instance->array_index >= 0) {
+		InstanceData &idata = p_instance->scenario->instance_data[p_instance->array_index];
+		if (p_instance->no_raster_shadow) {
+			idata.flags |= InstanceData::FLAG_NO_RASTER_SHADOW;
+		} else {
+			idata.flags &= ~InstanceData::FLAG_NO_RASTER_SHADOW;
+		}
+		_visit_kept_again(p_instance);
+	}
+	bump_static_shadow_on_visibility<Instance, InstanceData>(p_instance, true);
 }
 
 void RendererSceneCull::instance_geometry_set_cast_shadows_setting(RID p_instance, RSE::ShadowCastingSetting p_shadow_casting_setting) {
@@ -2189,6 +2199,7 @@ void RendererSceneCull::_update_instance(Instance *p_instance) const {
 		}
 		p_instance->was_in_scene = true;
 		if ((1 << p_instance->base_type) & RSE::INSTANCE_GEOMETRY_MASK) {
+			_hold_shadow_until_ready(p_instance);
 			p_instance->indexer_id = p_instance->scenario->indexers[Scenario::INDEXER_GEOMETRY].insert(bvh_aabb, p_instance);
 			invalidate_static_shadow_on_bvh_insert<Instance, InstanceData, InstanceGeometryData>(p_instance);
 		} else {
@@ -5331,7 +5342,34 @@ void RendererSceneCull::update_dirty_instances() const {
 	if (_instance_pipeline_wait_list.first() != nullptr && _add_ready_instances()) {
 		RSG::utilities->update_dirty_resources();
 	}
+	_cast_shadows_of_ready_instances();
 	_publish_waiting_bounds();
+}
+
+void RendererSceneCull::_hold_shadow_until_ready(Instance *p_instance) const {
+	if (p_instance->no_raster_shadow || p_instance->base_type == RSE::INSTANCE_PARTICLES || !GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/cast_shadows_when_pipelines_ready") || !GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/add_objects_when_pipelines_ready")) {
+		return;
+	}
+	const InstanceGeometryData *geom = static_cast<const InstanceGeometryData *>(p_instance->base_data);
+	if (geom->geometry_instance->are_pipelines_ready()) {
+		return;
+	}
+	p_instance->no_raster_shadow = true;
+	_instance_shadow_wait_list.add_last(&p_instance->shadow_wait_item);
+}
+
+void RendererSceneCull::_cast_shadows_of_ready_instances() const {
+	SelfList<Instance> *next = nullptr;
+	for (SelfList<Instance> *E = _instance_shadow_wait_list.first(); E != nullptr; E = next) {
+		next = E->next();
+		Instance *instance = E->self();
+		const bool is_geometry = ((1 << instance->base_type) & RSE::INSTANCE_GEOMETRY_MASK) && instance->base_data;
+		if (is_geometry && !static_cast<InstanceGeometryData *>(instance->base_data)->geometry_instance->are_pipelines_ready()) {
+			continue;
+		}
+		_instance_shadow_wait_list.remove(E);
+		_set_no_raster_shadow(instance, false);
+	}
 }
 
 void RendererSceneCull::set_new_instances_budget(int p_usec) {

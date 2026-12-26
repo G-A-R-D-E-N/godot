@@ -3980,6 +3980,10 @@
 		<member name="rendering/limits/forward_renderer/blended_edges_smallest_px" type="float" setter="" getter="" default="0.0">
 			If greater than [code]0.0[/code], blended edges (see [member rendering/limits/forward_renderer/blended_edges_shaders]) are not drawn once their mesh is smaller than this size on screen, in pixels, and fade out between one and a half times that size and the size. For a multimesh, the largest copy at the nearest point of the bounds counts. Only affects meshes that also have surfaces drawn with virtual geometry, so that their solid part stays.
 		</member>
+		<member name="rendering/limits/forward_renderer/cast_shadows_when_pipelines_ready" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], an object that is added to the scene before its pipelines are compiled casts no shadow until they are, instead of stopping the whole project when its shadow is drawn. The shadows it belongs to are drawn again as soon as it is ready. This happens to objects that waited for a long time and to objects longer than [member rendering/limits/forward_renderer/add_at_once_above_size].
+			[b]Note:[/b] Only has an effect if [member rendering/limits/forward_renderer/add_objects_when_pipelines_ready] is [code]true[/code]. Works best if [member rendering/limits/forward_renderer/leave_out_unready_surfaces] leaves the object itself out for the same time.
+		</member>
 		<member name="rendering/limits/forward_renderer/encode_draws_without_materials" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], [member rendering/limits/forward_renderer/encode_lists_on_worker] also records draws that have no material uniform set.
 			[b]Note:[/b] Only used by the Forward+ renderer.
@@ -4011,7 +4015,7 @@
 			If [code]true[/code], the pipelines of a sky are compiled on other threads and the picture is drawn without the sky until they are ready, instead of stopping for them. This happens only until the first sky was drawn and while [method RenderingServer.set_new_instances_budget] is set to more than [code]0[/code], that is while a loading screen covers the view. Until the sky can be drawn, [method RenderingServer.count_instances_waiting_for_pipelines] returns at least [code]1[/code].
 		</member>
 		<member name="rendering/limits/forward_renderer/leave_out_unready_surfaces" type="int" setter="" getter="" default="0">
-			Whether surfaces whose pipeline is still being compiled are left out of the picture instead of stopping it. Their pipelines are compiled first. Shadows always wait, because they are kept for later pictures. Reflection probes wait too, unless [member rendering/limits/forward_renderer/leave_out_unready_in_reflection_probes] is enabled.
+			Whether surfaces whose pipeline is still being compiled are left out of the picture instead of stopping it. Their pipelines are compiled first. Shadows always wait, because they are kept for later pictures. See [member rendering/limits/forward_renderer/cast_shadows_when_pipelines_ready] for a way around that. Reflection probes wait too, unless [member rendering/limits/forward_renderer/leave_out_unready_in_reflection_probes] is enabled.
 			[b]Never:[/b] The picture waits for the pipeline.
 			[b]Behind Loading Screen:[/b] Surfaces are left out only while [method RenderingServer.set_new_instances_budget] is set to more than [code]0[/code], that is while a loading screen covers the view. Until all of them can be drawn, [method RenderingServer.count_instances_waiting_for_pipelines] returns at least [code]1[/code], so the loading screen can wait for them.
 			[b]Always:[/b] Surfaces are left out in every picture. The project never stops for them, but they appear later.
