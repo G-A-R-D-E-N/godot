@@ -192,11 +192,23 @@ void JoltJobSystem::flush_timings() {
 	const StringName profiler_name = SNAME("servers");
 
 	EngineDebugger *engine_debugger = EngineDebugger::get_singleton();
+	const bool is_profiling = engine_debugger->is_profiling(profiler_name);
 
-	if (engine_debugger->is_profiling(profiler_name)) {
+	HashMap<const void *, uint64_t> snapshot;
+
+	timings_lock.lock();
+	if (is_profiling) {
+		snapshot = timings_by_job;
+	}
+	for (KeyValue<const void *, uint64_t> &E : timings_by_job) {
+		E.value = 0;
+	}
+	timings_lock.unlock();
+
+	if (is_profiling) {
 		Array timings;
 
-		for (const KeyValue<const void *, uint64_t> &E : timings_by_job) {
+		for (const KeyValue<const void *, uint64_t> &E : snapshot) {
 			timings.push_back(static_cast<const char *>(E.key));
 			timings.push_back(USEC_TO_SEC(E.value));
 		}
@@ -204,10 +216,6 @@ void JoltJobSystem::flush_timings() {
 		timings.push_front("physics_3d");
 
 		engine_debugger->profiler_add_frame_data(profiler_name, timings);
-	}
-
-	for (KeyValue<const void *, uint64_t> &E : timings_by_job) {
-		E.value = 0;
 	}
 }
 
