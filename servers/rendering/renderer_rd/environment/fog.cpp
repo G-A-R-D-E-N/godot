@@ -508,33 +508,33 @@ Fog::FogShaderData::~FogShaderData() {
 // Volumetric Fog
 
 bool Fog::VolumetricFog::sync_gi_dependent_sets_validity(bool p_ensure_freed) {
-	bool null = gi_dependent_sets.process_uniform_set_density.is_null();
-	bool valid = !null && RD::get_singleton()->uniform_set_is_valid(gi_dependent_sets.process_uniform_set_density);
+	RD *rd = RD::get_singleton();
+	const bool density_valid = gi_dependent_sets.process_uniform_set_density.is_valid() && rd->uniform_set_is_valid(gi_dependent_sets.process_uniform_set_density);
+	const bool density2_valid = gi_dependent_sets.process_uniform_set_density2.is_valid() && rd->uniform_set_is_valid(gi_dependent_sets.process_uniform_set_density2);
+	const bool process_valid = gi_dependent_sets.process_uniform_set.is_valid() && rd->uniform_set_is_valid(gi_dependent_sets.process_uniform_set);
+	const bool process2_valid = gi_dependent_sets.process_uniform_set2.is_valid() && rd->uniform_set_is_valid(gi_dependent_sets.process_uniform_set2);
 
-#ifdef DEV_ENABLED
-	// It's all-or-nothing, or something else has changed that requires dev attention.
-	DEV_ASSERT(null == gi_dependent_sets.process_uniform_set.is_null());
-	DEV_ASSERT(null == gi_dependent_sets.process_uniform_set2.is_null());
-	DEV_ASSERT(valid == RD::get_singleton()->uniform_set_is_valid(gi_dependent_sets.process_uniform_set));
-	DEV_ASSERT(valid == RD::get_singleton()->uniform_set_is_valid(gi_dependent_sets.process_uniform_set2));
-#endif
-
-	if (valid) {
-		if (p_ensure_freed) {
-			RD::get_singleton()->free_rid(gi_dependent_sets.process_uniform_set_density);
-			RD::get_singleton()->free_rid(gi_dependent_sets.process_uniform_set_density2);
-			RD::get_singleton()->free_rid(gi_dependent_sets.process_uniform_set);
-			RD::get_singleton()->free_rid(gi_dependent_sets.process_uniform_set2);
-			valid = false;
-		}
+	const bool all_valid = density_valid && density2_valid && process_valid && process2_valid;
+	if (all_valid && !p_ensure_freed) {
+		return true;
 	}
 
-	if (!valid && !null) {
-		gi_dependent_sets = {};
-		sky_radiance_rid = RID();
+	if (density_valid) {
+		rd->free_rid(gi_dependent_sets.process_uniform_set_density);
+	}
+	if (density2_valid) {
+		rd->free_rid(gi_dependent_sets.process_uniform_set_density2);
+	}
+	if (process_valid) {
+		rd->free_rid(gi_dependent_sets.process_uniform_set);
+	}
+	if (process2_valid) {
+		rd->free_rid(gi_dependent_sets.process_uniform_set2);
 	}
 
-	return valid;
+	gi_dependent_sets = {};
+	sky_radiance_rid = RID();
+	return false;
 }
 
 void Fog::VolumetricFog::init(const Vector3i &fog_size, RID p_sky_shader, bool p_exact_color) {
@@ -707,12 +707,12 @@ void Fog::volumetric_fog_update(const VolumetricFogSettings &p_settings, const P
 
 	const RID default_radiance_texture = texture_storage->texture_rd_get_default(p_settings.is_using_radiance_octmap_array ? RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_BLACK : RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
 	const RID sky_env_rid = env_storage->environment_get_sky(p_settings.env);
-	const RID sky_texture = sky_env_rid.is_valid() ? p_settings.sky->sky_get_radiance_texture_rd(sky_env_rid) : RID();
+	const RID sky_texture = (p_settings.sky != nullptr && sky_env_rid.is_valid()) ? p_settings.sky->sky_get_radiance_texture_rd(sky_env_rid) : RID();
 	const RID effective_sky_radiance_rid = sky_texture.is_valid() ? sky_texture : default_radiance_texture;
 
-	bool gi_dependent_sets_valid = fog->sync_gi_dependent_sets_validity();
-	if (gi_dependent_sets_valid && fog->sky_radiance_rid != effective_sky_radiance_rid) {
-		gi_dependent_sets_valid = fog->sync_gi_dependent_sets_validity(true);
+	const bool sky_changed = fog->sky_radiance_rid != effective_sky_radiance_rid;
+	bool gi_dependent_sets_valid = fog->sync_gi_dependent_sets_validity(sky_changed);
+	if (sky_changed || !gi_dependent_sets_valid) {
 		fog->reset_history = true;
 	}
 
@@ -1305,10 +1305,13 @@ void Fog::volumetric_fog_update(const VolumetricFogSettings &p_settings, const P
 	params.debug_history_clamp = p_settings.debug_history_clamp && fog->history_clamp_map.is_valid();
 
 	RID sky_rid = env_storage->environment_get_sky(p_settings.env);
-	if (sky_rid.is_valid()) {
+	if (p_settings.sky != nullptr && sky_rid.is_valid()) {
 		float uv_border_size = p_settings.sky->sky_get_uv_border_size(sky_rid);
 		params.sky_border_size[0] = uv_border_size;
 		params.sky_border_size[1] = 1.0f - uv_border_size * 2.0f;
+	} else {
+		params.sky_border_size[0] = 0.0f;
+		params.sky_border_size[1] = 1.0f;
 	}
 
 	{
