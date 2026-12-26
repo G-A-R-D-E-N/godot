@@ -9538,10 +9538,11 @@ void RenderingDevice::_execute_frame(uint32_t p_frame, bool p_present) {
 			: RDD::SemaphoreID(nullptr);
 	const bool present_swap_chain = frame_can_present && !separate_present_queue;
 
+	bool fence_submitted = true;
 	if (part_failed) {
 		// A split-frame part failed to submit: do not execute dependent draws/barriers against missing work.
 		// Submit an empty command buffer list to consume restored wait semaphores and signal the frame fence.
-		driver->command_queue_execute_and_present(
+		const Error submit_err = driver->command_queue_execute_and_present(
 				main_queue,
 				frames[p_frame].semaphores_to_wait_on,
 				{},
@@ -9550,15 +9551,19 @@ void RenderingDevice::_execute_frame(uint32_t p_frame, bool p_present) {
 				present_swap_chain ? VectorView<RDD::SwapChainID>(frames[p_frame].swap_chains_to_present) : VectorView<RDD::SwapChainID>());
 		frames[p_frame].semaphores_to_wait_on.clear();
 		frames[p_frame].command_buffer_pool.buffers_used = 0;
+		if (submit_err != OK) {
+			ERR_PRINT(vformat("Failed to submit split-frame recovery sync (error %d).", (int)submit_err));
+			fence_submitted = false;
+		}
 	} else {
 		execute_chained_cmds(p_frame, present_swap_chain, frames[p_frame].fence, semaphore);
 	}
 	// Indicate the fence has been signaled so the next time the frame's contents need to be
 	// used, the CPU needs to wait on the work to be completed.
-	frames[p_frame].fence_signaled = true;
+	frames[p_frame].fence_signaled = fence_submitted;
 
 	if (frame_can_present) {
-		if (separate_present_queue) {
+		if (separate_present_queue && fence_submitted) {
 			// Issue the presentation separately if the presentation queue is different from the main queue.
 			driver->command_queue_execute_and_present(present_queue, frames[p_frame].semaphore, {}, {}, {}, frames[p_frame].swap_chains_to_present);
 		}
