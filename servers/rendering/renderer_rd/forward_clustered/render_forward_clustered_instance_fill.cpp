@@ -248,7 +248,8 @@ void RenderForwardClustered::_fill_instance_data(RenderListType p_render_list, i
 	}
 
 #ifdef MODULE_TEXTURE_STREAMING_ENABLED
-	const bool takes_feedback = TextureStreaming::get_singleton() && TextureStreaming::get_singleton()->has_feedback_buffer();
+	const TextureStreaming *texture_streaming = TextureStreaming::get_singleton();
+	const bool takes_feedback = texture_streaming && texture_streaming->has_feedback_buffer();
 	const void *prev_feedback_material = nullptr;
 	uint32_t prev_feedback_index = UINT32_MAX;
 #endif
