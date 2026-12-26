@@ -470,8 +470,8 @@ Ref<ShaderMaterial> ShaderMaterial::duplicate_with_shader(const Ref<Shader> &p_s
 	dst->set_shader(p_shader);
 	const int n = p_uniforms.size();
 	for (int i = 0; i < n; i++) {
-		const StringName name = p_uniforms[i];
-		const Variant *val = param_cache.getptr(name);
+		const StringName uniform_name = p_uniforms[i];
+		const Variant *val = param_cache.getptr(uniform_name);
 		if (!val || val->get_type() == Variant::NIL) {
 			continue;
 		}
@@ -481,8 +481,8 @@ Ref<ShaderMaterial> ShaderMaterial::duplicate_with_shader(const Ref<Shader> &p_s
 				continue;
 			}
 		}
-		dst->remap_cache["shader_parameter/" + name.string()] = name;
-		dst->param_cache.insert(name, *val);
+		dst->remap_cache["shader_parameter/" + uniform_name.string()] = uniform_name;
+		dst->param_cache.insert(uniform_name, *val);
 	}
 	List<StringName> metas;
 	get_meta_list(&metas);

@@ -372,7 +372,7 @@ PackedInt32Array RenderForwardClustered::mesh_surfaces_get_cluster_states(const 
 			continue;
 		}
 		if (data->next_pass.is_valid()) {
-			states_ptr[i] = Table::STATE_MATERIAL_REFUSED + Table::REJECT_NEXT_PASS;
+			states_ptr[i] = uint32_t(Table::STATE_MATERIAL_REFUSED) + uint32_t(Table::REJECT_NEXT_PASS);
 			continue;
 		}
 		const bool alpha_clip = shader->uses_alpha_clip || shader->uses_discard;

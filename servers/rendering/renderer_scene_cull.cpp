@@ -4300,7 +4300,7 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 					cull.spread.caches[i].casters_left = true;
 				}
 			}
-			for (int i = 0; i < max_shadows_used; i++) {
+			for (uint32_t i = 0; i < max_shadows_used; i++) {
 				if (cull.spread.redraw && render_shadow_data[i].spread_slice < 0 && render_shadow_data[i].static_cache_tiles.has_area() && render_shadow_data[i].light == cull.shadows[0].light_instance) {
 					cull.spread.redraw->note_tiles(render_shadow_data[i].pass, render_shadow_data[i].static_cache_tiles, render_shadow_data[i].static_instances.size());
 				}
