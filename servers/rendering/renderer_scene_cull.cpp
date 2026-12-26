@@ -1627,6 +1627,10 @@ void RendererSceneCull::instance_geometry_set_flag(RID p_instance, RSE::Instance
 				}
 				return;
 			}
+			if (!p_enabled && instance->no_raster_shadow && instance->indexer_id.is_valid() && _shadow_has_to_wait(instance)) {
+				_instance_shadow_wait_list.add_last(&instance->shadow_wait_item);
+				return;
+			}
 			_set_no_raster_shadow(instance, p_enabled);
 		} break;
 		default: {
@@ -5342,16 +5346,21 @@ void RendererSceneCull::update_dirty_instances() const {
 	if (_instance_pipeline_wait_list.first() != nullptr && _add_ready_instances()) {
 		RSG::utilities->update_dirty_resources();
 	}
-	_cast_shadows_of_ready_instances();
 	_publish_waiting_bounds();
 }
 
-void RendererSceneCull::_hold_shadow_until_ready(Instance *p_instance) const {
-	if (p_instance->no_raster_shadow || p_instance->base_type == RSE::INSTANCE_PARTICLES || !GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/cast_shadows_when_pipelines_ready") || !GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/add_objects_when_pipelines_ready")) {
-		return;
+bool RendererSceneCull::_shadow_has_to_wait(const Instance *p_instance) const {
+	if (!GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/cast_shadows_when_pipelines_ready") || !GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/add_objects_when_pipelines_ready")) {
+		return false;
 	}
-	const InstanceGeometryData *geom = static_cast<const InstanceGeometryData *>(p_instance->base_data);
-	if (geom->geometry_instance->are_pipelines_ready()) {
+	if (!((1 << p_instance->base_type) & RSE::INSTANCE_GEOMETRY_MASK) || p_instance->base_type == RSE::INSTANCE_PARTICLES || p_instance->base_data == nullptr || p_instance->cast_shadows == RSE::SHADOW_CASTING_SETTING_OFF) {
+		return false;
+	}
+	return !static_cast<const InstanceGeometryData *>(p_instance->base_data)->geometry_instance->are_pipelines_ready();
+}
+
+void RendererSceneCull::_hold_shadow_until_ready(Instance *p_instance) const {
+	if (p_instance->no_raster_shadow || !_shadow_has_to_wait(p_instance)) {
 		return;
 	}
 	p_instance->no_raster_shadow = true;
@@ -5359,17 +5368,35 @@ void RendererSceneCull::_hold_shadow_until_ready(Instance *p_instance) const {
 }
 
 void RendererSceneCull::_cast_shadows_of_ready_instances() const {
-	SelfList<Instance> *next = nullptr;
-	for (SelfList<Instance> *E = _instance_shadow_wait_list.first(); E != nullptr; E = next) {
-		next = E->next();
+	constexpr uint64_t CHECK_BUDGET_USEC = 200;
+	constexpr uint64_t CONTINUE_AFTER_USEC = 10000;
+	constexpr uint64_t CHECK_AGAIN_AFTER_USEC = 100000;
+	if (_instance_shadow_wait_list.first() == nullptr) {
+		return;
+	}
+	const uint64_t start_usec = OS::get_singleton()->get_ticks_usec();
+	if (start_usec < _next_shadow_wait_check_usec) {
+		return;
+	}
+	scene_render->begin_pipelines_ready_checks();
+	const SelfList<Instance> *first_waiting = nullptr;
+	SelfList<Instance> *E = _instance_shadow_wait_list.first();
+	for (; E != nullptr && E != first_waiting && OS::get_singleton()->get_ticks_usec() - start_usec < CHECK_BUDGET_USEC; E = _instance_shadow_wait_list.first()) {
 		Instance *instance = E->self();
-		const bool is_geometry = ((1 << instance->base_type) & RSE::INSTANCE_GEOMETRY_MASK) && instance->base_data;
-		if (is_geometry && !static_cast<InstanceGeometryData *>(instance->base_data)->geometry_instance->are_pipelines_ready()) {
+		_instance_shadow_wait_list.remove(E);
+		if (_shadow_has_to_wait(instance)) {
+			_instance_shadow_wait_list.add_last(E);
+			if (first_waiting == nullptr) {
+				first_waiting = E;
+			}
 			continue;
 		}
-		_instance_shadow_wait_list.remove(E);
 		_set_no_raster_shadow(instance, false);
+		if (instance->indexer_id.is_valid()) {
+			_update_captures_around(instance);
+		}
 	}
+	_next_shadow_wait_check_usec = start_usec + (E == nullptr || E == first_waiting ? CHECK_AGAIN_AFTER_USEC : CONTINUE_AFTER_USEC);
 }
 
 void RendererSceneCull::set_new_instances_budget(int p_usec) {
@@ -5486,6 +5513,7 @@ void RendererSceneCull::update() {
 	}
 	scene_render->update();
 	update_dirty_instances();
+	_cast_shadows_of_ready_instances();
 	render_particle_colliders();
 }
 

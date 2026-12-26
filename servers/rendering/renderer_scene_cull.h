@@ -706,6 +706,7 @@ public:
 	mutable SelfList<Instance>::List _instance_update_list;
 	mutable SelfList<Instance>::List _instance_pipeline_wait_list;
 	mutable SelfList<Instance>::List _instance_shadow_wait_list;
+	mutable uint64_t _next_shadow_wait_check_usec = 0;
 	static constexpr uint32_t LEAST_NEW_INSTANCES = 32u;
 	mutable bool _adding_ready_instances = false;
 	mutable BinaryMutex _waiting_bounds_mutex;
@@ -1424,6 +1425,7 @@ public:
 	void render_camera(const Ref<RenderSceneBuffers> &p_render_buffers, RID p_camera, RID p_scenario, RID p_viewport, Size2 p_viewport_size, uint32_t p_jitter_phase_count, float p_screen_mesh_lod_threshold, RID p_shadow_atlas, float p_window_output_max_value, RenderingServerTypes::RenderInfo *r_render_info = nullptr);
 	void update_dirty_instances() const;
 	bool _add_ready_instances() const;
+	bool _shadow_has_to_wait(const Instance *p_instance) const;
 	void _hold_shadow_until_ready(Instance *p_instance) const;
 	void _cast_shadows_of_ready_instances() const;
 	void _set_no_raster_shadow(Instance *p_instance, bool p_enabled) const;
