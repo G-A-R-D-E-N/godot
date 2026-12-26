@@ -600,8 +600,12 @@ void ResourceLoader::_run_load_task(void *p_userdata) {
 	Error load_err = OK;
 	// Pass a thread-local buffer so format loaders writing through r_progress
 	// cannot race with _task_get_progress() reading load_task.progress.
+	// Built-in loaders publish intermediate updates via report_load_progress().
 	float local_progress = 0.0f;
+	float *curr_load_task_progress_backup = curr_load_task_progress;
+	curr_load_task_progress = &local_progress;
 	Ref<Resource> res = _load(remapped_path, remapped_path != load_task.local_path ? load_task.local_path : String(), load_task.type_hint, load_task.cache_mode, &load_err, load_task.use_sub_threads, &local_progress);
+	curr_load_task_progress = curr_load_task_progress_backup;
 	if (MessageQueue::get_singleton() != MessageQueue::get_main_singleton()) {
 		MessageQueue::get_singleton()->flush();
 	}
@@ -1035,6 +1039,16 @@ Ref<ResourceLoader::LoadToken> ResourceLoader::_load_start(const String &p_path,
 	}
 
 	return load_token;
+}
+
+void ResourceLoader::report_load_progress(float *r_progress, float p_progress) {
+	if (r_progress) {
+		*r_progress = p_progress;
+	}
+	if (curr_load_task && r_progress == curr_load_task_progress) {
+		MutexLock lock(thread_load_mutex);
+		curr_load_task->progress = p_progress;
+	}
 }
 
 float ResourceLoader::_task_get_progress(ThreadLoadTask &p_load_task) {
@@ -2057,6 +2071,7 @@ thread_local bool ResourceLoader::import_thread = false;
 thread_local int ResourceLoader::load_nesting = 0;
 thread_local HashMap<int, HashMap<String, Ref<Resource>>> ResourceLoader::res_ref_overrides;
 thread_local ResourceLoader::ThreadLoadTask *ResourceLoader::curr_load_task = nullptr;
+thread_local float *ResourceLoader::curr_load_task_progress = nullptr;
 thread_local const ResourceLoader::RunningLoad *ResourceLoader::running_loads = nullptr;
 thread_local int ResourceLoader::loads_on_stack = 0;
 
