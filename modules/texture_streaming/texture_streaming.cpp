@@ -586,14 +586,15 @@ void TextureStreaming::_feedback_handle_data(const PackedByteArray &p_array, RID
 		return;
 	}
 
-	mb->data = p_array;
+	mb->data.resize(p_array.size());
+	memcpy(mb->data.ptr(), p_array.ptr(), p_array.size());
 
 	uint64_t current_ticks = OS::get_singleton()->get_ticks_msec();
 	command_queue.push_internal("_process_material_feedback_buffer", this, &TextureStreaming::_process_material_feedback_buffer, mb, current_ticks);
 }
 
 void TextureStreaming::_process_material_feedback_buffer(MaterialFeedbackBuffer *p_mb, uint64_t p_ticks_msec) {
-	uint32_t *data_ptr = (uint32_t *)p_mb->data.ptrw();
+	uint32_t *data_ptr = (uint32_t *)p_mb->data.ptr();
 	ERR_FAIL_NULL(data_ptr);
 
 	// Distribute feedback to materials and their associated textures

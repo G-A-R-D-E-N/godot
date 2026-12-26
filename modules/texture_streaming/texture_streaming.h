@@ -544,7 +544,7 @@ private:
 		uint64_t turn = 0;
 		RID self;
 
-		PackedByteArray data;
+		LocalVector<uint8_t> data;
 
 		void clear();
 		void resize();
