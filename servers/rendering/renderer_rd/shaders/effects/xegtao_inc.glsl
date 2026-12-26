@@ -444,18 +444,40 @@ void XeGTAO_Denoise(const uvec2 pixCoordBase, const GTAOConstants consts, usampl
 	float weightBR[2];
 
 	const vec2 gatherCenter = vec2(pixCoordBase.x, pixCoordBase.y) * consts.ViewportPixelSize;
+	uvec4 rawQ0 = textureGatherOffset(sourceAOTerm, gatherCenter, ivec2(0, 0), 0);
+	uvec4 rawQ1 = textureGatherOffset(sourceAOTerm, gatherCenter, ivec2(2, 0), 0);
+	uvec4 rawQ2 = textureGatherOffset(sourceAOTerm, gatherCenter, ivec2(0, 2), 0);
+	uvec4 rawQ3 = textureGatherOffset(sourceAOTerm, gatherCenter, ivec2(2, 2), 0);
+
+	uint uniformTerm = rawQ0.x;
+	if (all(equal(rawQ0, uvec4(uniformTerm))) && all(equal(rawQ1, uvec4(uniformTerm))) && all(equal(rawQ2, uvec4(uniformTerm))) && all(equal(rawQ3, uvec4(uniformTerm)))) {
+		uint outTerm = uniformTerm;
+		if (finalApply) {
+#ifdef XE_GTAO_COMPUTE_BENT_NORMALS
+			AOTermType decoded;
+			XeGTAO_DecodeVisibilityBentNormal(uniformTerm, decoded.w, decoded.xyz);
+			outTerm = XeGTAO_Output(decoded, true);
+#else
+			outTerm = XeGTAO_Output(float(uniformTerm) * (1.0 / 255.0), true);
+#endif
+		}
+		outputValue[0] = outTerm;
+		outputValue[1] = outTerm;
+		return;
+	}
+
 	vec4 edgesQ0 = textureGatherOffset(sourceEdges, gatherCenter, ivec2(0, 0), 0);
 	vec4 edgesQ1 = textureGatherOffset(sourceEdges, gatherCenter, ivec2(2, 0), 0);
 	vec4 edgesQ2 = textureGatherOffset(sourceEdges, gatherCenter, ivec2(1, 2), 0);
 
 	AOTermType visQ0[4];
-	XeGTAO_DecodeGatherPartial(textureGatherOffset(sourceAOTerm, gatherCenter, ivec2(0, 0), 0), visQ0);
+	XeGTAO_DecodeGatherPartial(rawQ0, visQ0);
 	AOTermType visQ1[4];
-	XeGTAO_DecodeGatherPartial(textureGatherOffset(sourceAOTerm, gatherCenter, ivec2(2, 0), 0), visQ1);
+	XeGTAO_DecodeGatherPartial(rawQ1, visQ1);
 	AOTermType visQ2[4];
-	XeGTAO_DecodeGatherPartial(textureGatherOffset(sourceAOTerm, gatherCenter, ivec2(0, 2), 0), visQ2);
+	XeGTAO_DecodeGatherPartial(rawQ2, visQ2);
 	AOTermType visQ3[4];
-	XeGTAO_DecodeGatherPartial(textureGatherOffset(sourceAOTerm, gatherCenter, ivec2(2, 2), 0), visQ3);
+	XeGTAO_DecodeGatherPartial(rawQ3, visQ3);
 
 	for (int side = 0; side < 2; side++) {
 		vec4 edgesL_LRTB = XeGTAO_UnpackEdges((side == 0) ? (edgesQ0.x) : (edgesQ0.y));
