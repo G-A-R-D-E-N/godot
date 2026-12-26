@@ -2606,7 +2606,10 @@ void RenderForwardClustered::_move_skin_to_end(bool p_move_in_motion_list, bool 
 			bool moves = is_skin(surf);
 			if (!moves && is_drawn_over_moved(surf)) {
 				surf->drawn_with_skin = true;
-				surf->ready_with_skin = surf->ready_with_skin || _update_surface_pipelines(surf, global_pipeline_data_compiled);
+				if (!surf->ready_with_skin) {
+					_update_or_retry_surface_pipelines(surf, global_pipeline_data_compiled);
+					surf->ready_with_skin = surf->motion_pipelines_ready;
+				}
 				moves = surf->ready_with_skin;
 				if (moves) {
 					add_moved(surf);
