@@ -104,12 +104,14 @@ void VulkanPipelineStore::remove_old_files(const String &p_folder, const String 
 	for (const String &key : DirAccess::get_directories_at(p_folder)) {
 		const String path = p_folder.path_join(key);
 		const bool is_unused = key != p_key && is_older_than(path.path_join(USED_FILE), UNUSED_AFTER_SECONDS);
+		bool is_empty = true;
 		for (const String &name : DirAccess::get_files_at(path)) {
-			if (is_unused || (name.ends_with(".tmp") && is_older_than(path.path_join(name), LEFTOVER_AFTER_SECONDS))) {
-				DirAccess::remove_absolute(path.path_join(name));
+			if (name != USED_FILE && (is_unused || (name.ends_with(".tmp") && is_older_than(path.path_join(name), LEFTOVER_AFTER_SECONDS)))) {
+				is_empty = DirAccess::remove_absolute(path.path_join(name)) == OK && is_empty;
 			}
 		}
-		if (is_unused) {
+		if (is_unused && is_empty) {
+			DirAccess::remove_absolute(path.path_join(USED_FILE));
 			DirAccess::remove_absolute(path);
 		}
 	}

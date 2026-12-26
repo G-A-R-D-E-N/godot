@@ -782,6 +782,7 @@ public:
 	SelfList<InstanceReflectionProbeData>::List reflection_probe_render_list;
 	SelfList<InstanceReflectionProbeData>::List reflection_probes_with_holes;
 	SafeNumeric<uint32_t> reflection_probes_in_work;
+	bool reflection_probes_settle = false;
 
 	struct InstanceParticlesCollisionData : public InstanceBaseData {
 		RID instance;

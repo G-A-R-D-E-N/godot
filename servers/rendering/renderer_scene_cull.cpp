@@ -3669,7 +3669,9 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 									reflection_probe->settle_before_drawing();
 								}
 								reflection_probe_render_list.add_last(&reflection_probe->update_list);
-								RenderingServerDefault::redraw_request();
+								if (reflection_probes_settle) {
+									RenderingServerDefault::redraw_request();
+								}
 								idata.flags &= ~InstanceData::FLAG_REFLECTION_PROBE_DIRTY;
 							}
 							cull_data.cull->lock.unlock();
@@ -4634,7 +4636,7 @@ bool RendererSceneCull::_render_reflection_probe_step(Instance *p_instance, int 
 	RenderingServerDefault::redraw_request(); //update, so it updates in editor
 
 	if (p_step == 0) {
-		reflection_probe->has_holes = reflection_probe->holes_since_msec != 0;
+		reflection_probe->has_holes = reflection_probe->holes_since_msec != 0 && RSG::light_storage->reflection_probe_instance_has_reflection(reflection_probe->instance);
 		if (!RSG::light_storage->reflection_probe_instance_begin_render(reflection_probe->instance, scenario->reflection_atlas)) {
 			return true;
 		}
@@ -4732,7 +4734,7 @@ void RendererSceneCull::render_probes() {
 	/* REFLECTION PROBES */
 
 	uint32_t probes_in_work = _look_again_at_reflection_probes();
-	const bool settles = GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/leave_out_unready_in_reflection_probes") || GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/add_objects_when_pipelines_ready");
+	reflection_probes_settle = GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/leave_out_unready_in_reflection_probes") || GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/add_objects_when_pipelines_ready");
 
 	SelfList<InstanceReflectionProbeData> *ref_probe = reflection_probe_render_list.first();
 	Vector<SelfList<InstanceReflectionProbeData> *> done_list;
@@ -4755,7 +4757,7 @@ void RendererSceneCull::render_probes() {
 
 			switch (RSG::light_storage->reflection_probe_get_update_mode(base)) {
 				case RSE::REFLECTION_PROBE_UPDATE_ONCE: {
-					if (settles && ref_probe->self()->render_step == 0 && ref_probe->self()->settle_frames > 0) {
+					if (reflection_probes_settle && ref_probe->self()->render_step == 0 && ref_probe->self()->settle_frames > 0) {
 						ref_probe->self()->settle_frames--;
 						RenderingServerDefault::redraw_request();
 						break;
