@@ -3321,6 +3321,9 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	_pre_opaque_render(p_render_data, using_ssao, using_ssil, using_ssgi, using_ssr && !cluster_draw.gives_mirror, using_sscs, using_sdfgi || using_voxelgi || using_ddgi, normal_roughness_views, voxel_gi_views, using_direct_lights && depth_pre_pass);
 	if (cluster_draw.gives_mirror) {
 		_prepare_late_mirror(rb, rb_data);
+		if (rb_data.is_valid() && ss_effects && using_ssr) {
+			rb_data->ss_effects_data.ssr_active = true;
+		}
 	}
 	if (sends_parts) {
 		RD::get_singleton()->send_frame_part(RD::FRAME_PART_SHADOWS);
