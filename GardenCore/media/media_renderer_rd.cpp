@@ -330,8 +330,7 @@ void MediaRendererRD::_layout() {
 }
 
 void MediaRendererRD::_upload_instances() {
-	LocalVector<InstanceGPU> gpu;
-	gpu.resize(snapshots.size());
+	instance_data.resize(snapshots.size());
 	pending_resolve_hashes.resize(snapshots.size());
 	double time = RSG::rasterizer->get_total_time();
 	for (uint32_t i = 0; i < snapshots.size(); i++) {
@@ -380,17 +379,17 @@ void MediaRendererRD::_upload_instances() {
 		g.detail_offset[3] = s.detail_core;
 		g.medium = s.medium.to_gpu();
 		pending_resolve_hashes[i] = compute_static_resolve_hash(g);
-		gpu[i] = g;
+		instance_data[i] = g;
 	}
-	if (_ensure_buffer(instance_buffer, instance_capacity, gpu.size(), sizeof(InstanceGPU), "Garden Media Instances") && gpu.size() > 0) {
-		RD::get_singleton()->buffer_update(instance_buffer, 0, gpu.size() * sizeof(InstanceGPU), gpu.ptr());
+	if (_ensure_buffer(instance_buffer, instance_capacity, instance_data.size(), sizeof(InstanceGPU), "Garden Media Instances") && instance_data.size() > 0) {
+		RD::get_singleton()->buffer_update(instance_buffer, 0, instance_data.size() * sizeof(InstanceGPU), instance_data.ptr());
 	}
 }
 
 void MediaRendererRD::_resolve() {
 	RenderingDevice *rd = RD::get_singleton();
-	LocalVector<uint32_t> jobs;
-	LocalVector<uint32_t> resolved_static_indices;
+	resolve_jobs.clear();
+	resolved_static_indices.clear();
 	const bool hold = !splats_pending && _holds_splats();
 	for (uint32_t i = 0; i < allocations.size(); i++) {
 		const Allocation &a = allocations[i];
@@ -409,11 +408,11 @@ void MediaRendererRD::_resolve() {
 		}
 		uint32_t count = uint32_t(a.bricks.x) * uint32_t(a.bricks.y) * uint32_t(a.bricks.z);
 		for (uint32_t j = 0; j < count; j++) {
-			jobs.push_back(i);
-			jobs.push_back(j);
+			resolve_jobs.push_back(i);
+			resolve_jobs.push_back(j);
 		}
 	}
-	uint32_t job_count = jobs.size() / 2u;
+	uint32_t job_count = resolve_jobs.size() / 2u;
 	if (job_count == 0) {
 		if (!hold) {
 			_clear_splats();
@@ -423,7 +422,7 @@ void MediaRendererRD::_resolve() {
 	if (!_ensure_buffer(job_buffer, job_capacity, job_count, 8u, "Garden Media Resolve Jobs")) {
 		return;
 	}
-	rd->buffer_update(job_buffer, 0, job_count * 8u, jobs.ptr());
+	rd->buffer_update(job_buffer, 0, job_count * 8u, resolve_jobs.ptr());
 
 	ResolvePush push = {};
 	push.atlas_bricks[0] = uint32_t(atlas_bricks.x);

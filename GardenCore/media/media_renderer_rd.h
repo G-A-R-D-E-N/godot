@@ -288,6 +288,9 @@ private:
 	LocalVector<GardenMediaServer::Snapshot> snapshots;
 	LocalVector<Allocation> allocations;
 	LocalVector<uint64_t> pending_resolve_hashes;
+	LocalVector<InstanceGPU> instance_data;
+	LocalVector<uint32_t> resolve_jobs;
+	LocalVector<uint32_t> resolved_static_indices;
 	LocalVector<ViewCandidate> candidates;
 	LocalVector<ViewInstanceGPU> view_instances;
 	HashMap<RID, uint32_t> allocation_index;
