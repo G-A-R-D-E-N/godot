@@ -384,10 +384,13 @@ void vgeo_test_cluster(VisbufClusterRef p_cref) {
 			return;
 		}
 	} else {
+		if (meshlet.parent_error <= tree_error) {
+			return;
+		}
 		float scale = vgeo_get_scale(placement);
 		float error_px = vgeo_project_lod_error(vgeo_place(placement, meshlet.lod_bounds.xyz), meshlet.lod_bounds.w * scale, meshlet.lod_error * scale, params.camera_pos.xyz, params.viewport_and_thresh.w);
 		float parent_error_px = vgeo_project_lod_error(vgeo_place(placement, meshlet.parent_lod_bounds.xyz), meshlet.parent_lod_bounds.w * scale, meshlet.parent_error * scale, params.camera_pos.xyz, params.viewport_and_thresh.w);
-		if ((error_px > max_error_px && meshlet.lod_error > tree_error) || parent_error_px <= max_error_px || meshlet.parent_error <= tree_error) {
+		if ((error_px > max_error_px && meshlet.lod_error > tree_error) || parent_error_px <= max_error_px) {
 			return;
 		}
 	}

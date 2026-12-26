@@ -553,7 +553,7 @@ vec3 shade_pbr_surface(ShadedSurface p, vec2 p_frag_coord) {
 			weight *= own_bent_occlusion(p, p_frag_coord);
 		}
 		vec3 mirrored = vec3(0.0);
-		if (resolve_frame.mirror_light.w > 0.5) {
+		if (resolve_frame.mirror_light.w > 0.5 && probe_mirror.a < 1.0) {
 			mirrored = resolve_frame.mirror_light.rgb;
 			if (resolve_frame.mirror_light.w < 1.5) {
 				mirrored *= sky_mirror_light(refl, p.filtered_roughness) * (horizon * horizon);
