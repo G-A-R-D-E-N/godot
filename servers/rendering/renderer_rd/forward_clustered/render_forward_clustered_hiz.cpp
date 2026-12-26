@@ -106,11 +106,11 @@ bool RenderForwardClustered::_has_indirect_opaque_surfaces(PassMode p_depth_pass
 	return false;
 }
 
-bool RenderForwardClustered::_should_build_unified_hiz(RenderDataRD *p_render_data, bool p_using_ssr, bool p_using_ssil, PassMode p_depth_pass_mode) {
+bool RenderForwardClustered::_should_build_unified_hiz(RenderDataRD *p_render_data, bool p_using_ssr, bool p_using_ssgi, PassMode p_depth_pass_mode) {
 	if (!ss_effects || !RendererRD::SSEffects::is_unified_hiz_enabled()) {
 		return false;
 	}
-	if (p_using_ssr || p_using_ssil) {
+	if (p_using_ssr || p_using_ssgi) {
 		return true;
 	}
 	if (_compositor_effects_has_flag(p_render_data, RSE::COMPOSITOR_EFFECT_FLAG_ACCESS_RESOLVED_DEPTH)) {

@@ -1,4 +1,4 @@
-/**************************************************************************/
+﻿/**************************************************************************/
 /*  environment_storage.cpp                                               */
 /**************************************************************************/
 /*                         This file is part of:                          */
@@ -875,7 +875,7 @@ float RendererEnvironmentStorage::environment_get_ssao_ao_channel_affect(RID p_e
 
 // SSIL
 
-void RendererEnvironmentStorage::environment_set_ssgi(RID p_env, bool p_enable, float p_radius, float p_intensity, float p_sharpness, float p_normal_rejection) {
+void RendererEnvironmentStorage::environment_set_ssil(RID p_env, bool p_enable, float p_radius, float p_intensity, float p_sharpness, float p_normal_rejection) {
 	Environment *env = environment_owner.get_or_null(p_env);
 	ERR_FAIL_NULL(env);
 #ifdef DEBUG_ENABLED
@@ -918,6 +918,38 @@ float RendererEnvironmentStorage::environment_get_ssil_normal_rejection(RID p_en
 	Environment *env = environment_owner.get_or_null(p_env);
 	ERR_FAIL_NULL_V(env, 1.0);
 	return env->ssil_normal_rejection;
+}
+
+
+void RendererEnvironmentStorage::environment_set_ssgi(RID p_env, bool p_enable, float p_radius, float p_intensity) {
+	Environment *env = environment_owner.get_or_null(p_env);
+	ERR_FAIL_NULL(env);
+#ifdef DEBUG_ENABLED
+	if (OS::get_singleton()->get_current_rendering_method() != "forward_plus" && p_enable) {
+		WARN_PRINT_ONCE_ED("Screen-space global illumination (SSGI) is only available when using the Forward+ renderer.");
+	}
+#endif
+	env->ssgi_enabled = p_enable;
+	env->ssgi_radius = p_radius;
+	env->ssgi_intensity = p_intensity;
+}
+
+bool RendererEnvironmentStorage::environment_get_ssgi_enabled(RID p_env) const {
+	Environment *env = environment_owner.get_or_null(p_env);
+	ERR_FAIL_NULL_V(env, false);
+	return env->ssgi_enabled;
+}
+
+float RendererEnvironmentStorage::environment_get_ssgi_radius(RID p_env) const {
+	Environment *env = environment_owner.get_or_null(p_env);
+	ERR_FAIL_NULL_V(env, 5.0);
+	return env->ssgi_radius;
+}
+
+float RendererEnvironmentStorage::environment_get_ssgi_intensity(RID p_env) const {
+	Environment *env = environment_owner.get_or_null(p_env);
+	ERR_FAIL_NULL_V(env, 1.0);
+	return env->ssgi_intensity;
 }
 
 // SDFGI

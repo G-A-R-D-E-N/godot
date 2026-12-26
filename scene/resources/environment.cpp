@@ -1,4 +1,4 @@
-/**************************************************************************/
+﻿/**************************************************************************/
 /*  environment.cpp                                                       */
 /**************************************************************************/
 /*                         This file is part of:                          */
@@ -432,59 +432,95 @@ void Environment::_update_ssao() {
 
 // SSIL
 
-void Environment::set_ssgi_enabled(bool p_enabled) {
+void Environment::set_ssil_enabled(bool p_enabled) {
 	ssil_enabled = p_enabled;
 	_update_ssil();
 }
 
-bool Environment::is_ssgi_enabled() const {
+bool Environment::is_ssil_enabled() const {
 	return ssil_enabled;
 }
 
-void Environment::set_ssgi_radius(float p_radius) {
+void Environment::set_ssil_radius(float p_radius) {
 	ssil_radius = p_radius;
 	_update_ssil();
 }
 
-float Environment::get_ssgi_radius() const {
+float Environment::get_ssil_radius() const {
 	return ssil_radius;
 }
 
-void Environment::set_ssgi_intensity(float p_intensity) {
+void Environment::set_ssil_intensity(float p_intensity) {
 	ssil_intensity = p_intensity;
 	_update_ssil();
 }
 
-float Environment::get_ssgi_intensity() const {
+float Environment::get_ssil_intensity() const {
 	return ssil_intensity;
 }
 
-void Environment::set_ssgi_sharpness(float p_sharpness) {
+void Environment::set_ssil_sharpness(float p_sharpness) {
 	ssil_sharpness = p_sharpness;
 	_update_ssil();
 }
 
-float Environment::get_ssgi_sharpness() const {
+float Environment::get_ssil_sharpness() const {
 	return ssil_sharpness;
 }
 
-void Environment::set_ssgi_normal_rejection(float p_normal_rejection) {
+void Environment::set_ssil_normal_rejection(float p_normal_rejection) {
 	ssil_normal_rejection = p_normal_rejection;
 	_update_ssil();
 }
 
-float Environment::get_ssgi_normal_rejection() const {
+float Environment::get_ssil_normal_rejection() const {
 	return ssil_normal_rejection;
 }
 
 void Environment::_update_ssil() {
-	RS::get_singleton()->environment_set_ssgi(
+	RS::get_singleton()->environment_set_ssil(
 			environment,
 			ssil_enabled,
 			ssil_radius,
 			ssil_intensity,
 			ssil_sharpness,
 			ssil_normal_rejection);
+}
+
+
+void Environment::set_ssgi_enabled(bool p_enabled) {
+	ssgi_enabled = p_enabled;
+	_update_ssgi();
+}
+
+bool Environment::is_ssgi_enabled() const {
+	return ssgi_enabled;
+}
+
+void Environment::set_ssgi_radius(float p_radius) {
+	ssgi_radius = p_radius;
+	_update_ssgi();
+}
+
+float Environment::get_ssgi_radius() const {
+	return ssgi_radius;
+}
+
+void Environment::set_ssgi_intensity(float p_intensity) {
+	ssgi_intensity = p_intensity;
+	_update_ssgi();
+}
+
+float Environment::get_ssgi_intensity() const {
+	return ssgi_intensity;
+}
+
+void Environment::_update_ssgi() {
+	RS::get_singleton()->environment_set_ssgi(
+			environment,
+			ssgi_enabled,
+			ssgi_radius,
+			ssgi_intensity);
 }
 
 // SDFGI
@@ -1432,12 +1468,6 @@ bool Environment::_set(const StringName &p_name, const Variant &p_value) {
 			set(ao, p_value, &valid);
 			return valid;
 		}
-		String s = p_name;
-		if (s.begins_with("ssil_")) {
-			bool valid = false;
-			set("ssgi_" + s.substr(5), p_value, &valid);
-			return valid;
-		}
 		return false;
 	}
 }
@@ -1472,16 +1502,6 @@ void Environment::_bind_compatibility_methods() {
 	ClassDB::bind_compatibility_method(D_METHOD("get_ssao_direct_light_affect"), &Environment::get_ao_light_affect);
 	ClassDB::bind_compatibility_method(D_METHOD("set_ssao_ao_channel_affect", "amount"), &Environment::set_ao_channel_affect);
 	ClassDB::bind_compatibility_method(D_METHOD("get_ssao_ao_channel_affect"), &Environment::get_ao_channel_affect);
-	ClassDB::bind_compatibility_method(D_METHOD("set_ssil_enabled", "enabled"), &Environment::set_ssgi_enabled);
-	ClassDB::bind_compatibility_method(D_METHOD("is_ssil_enabled"), &Environment::is_ssgi_enabled);
-	ClassDB::bind_compatibility_method(D_METHOD("set_ssil_radius", "radius"), &Environment::set_ssgi_radius);
-	ClassDB::bind_compatibility_method(D_METHOD("get_ssil_radius"), &Environment::get_ssgi_radius);
-	ClassDB::bind_compatibility_method(D_METHOD("set_ssil_intensity", "intensity"), &Environment::set_ssgi_intensity);
-	ClassDB::bind_compatibility_method(D_METHOD("get_ssil_intensity"), &Environment::get_ssgi_intensity);
-	ClassDB::bind_compatibility_method(D_METHOD("set_ssil_sharpness", "sharpness"), &Environment::set_ssgi_sharpness);
-	ClassDB::bind_compatibility_method(D_METHOD("get_ssil_sharpness"), &Environment::get_ssgi_sharpness);
-	ClassDB::bind_compatibility_method(D_METHOD("set_ssil_normal_rejection", "normal_rejection"), &Environment::set_ssgi_normal_rejection);
-	ClassDB::bind_compatibility_method(D_METHOD("get_ssil_normal_rejection"), &Environment::get_ssgi_normal_rejection);
 }
 
 bool Environment::_get(const StringName &p_name, Variant &r_ret) const {
@@ -1489,12 +1509,6 @@ bool Environment::_get(const StringName &p_name, Variant &r_ret) const {
 	if (!ao.is_empty()) {
 		bool valid = false;
 		r_ret = get(ao, &valid);
-		return valid;
-	}
-	String s = p_name;
-	if (s.begins_with("ssil_")) {
-		bool valid = false;
-		r_ret = get("ssgi_" + s.substr(5), &valid);
 		return valid;
 	}
 	return false;
@@ -1637,23 +1651,35 @@ void Environment::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "ao_channel_affect", PROPERTY_HINT_RANGE, "0.00,1,0.01"), "set_ao_channel_affect", "get_ao_channel_affect");
 
 	// SSIL
+	ClassDB::bind_method(D_METHOD("set_ssil_enabled", "enabled"), &Environment::set_ssil_enabled);
+	ClassDB::bind_method(D_METHOD("is_ssil_enabled"), &Environment::is_ssil_enabled);
+	ClassDB::bind_method(D_METHOD("set_ssil_radius", "radius"), &Environment::set_ssil_radius);
+	ClassDB::bind_method(D_METHOD("get_ssil_radius"), &Environment::get_ssil_radius);
+	ClassDB::bind_method(D_METHOD("set_ssil_intensity", "intensity"), &Environment::set_ssil_intensity);
+	ClassDB::bind_method(D_METHOD("get_ssil_intensity"), &Environment::get_ssil_intensity);
+	ClassDB::bind_method(D_METHOD("set_ssil_sharpness", "sharpness"), &Environment::set_ssil_sharpness);
+	ClassDB::bind_method(D_METHOD("get_ssil_sharpness"), &Environment::get_ssil_sharpness);
+	ClassDB::bind_method(D_METHOD("set_ssil_normal_rejection", "normal_rejection"), &Environment::set_ssil_normal_rejection);
+	ClassDB::bind_method(D_METHOD("get_ssil_normal_rejection"), &Environment::get_ssil_normal_rejection);
+
+	ADD_GROUP("SSIL", "ssil_");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "ssil_enabled", PROPERTY_HINT_GROUP_ENABLE), "set_ssil_enabled", "is_ssil_enabled");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "ssil_radius", PROPERTY_HINT_RANGE, "0.01,16,0.01,or_greater,suffix:m"), "set_ssil_radius", "get_ssil_radius");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "ssil_intensity", PROPERTY_HINT_RANGE, "0,16,0.01,or_greater"), "set_ssil_intensity", "get_ssil_intensity");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "ssil_sharpness", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_ssil_sharpness", "get_ssil_sharpness");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "ssil_normal_rejection", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_ssil_normal_rejection", "get_ssil_normal_rejection");
+
 	ClassDB::bind_method(D_METHOD("set_ssgi_enabled", "enabled"), &Environment::set_ssgi_enabled);
 	ClassDB::bind_method(D_METHOD("is_ssgi_enabled"), &Environment::is_ssgi_enabled);
 	ClassDB::bind_method(D_METHOD("set_ssgi_radius", "radius"), &Environment::set_ssgi_radius);
 	ClassDB::bind_method(D_METHOD("get_ssgi_radius"), &Environment::get_ssgi_radius);
 	ClassDB::bind_method(D_METHOD("set_ssgi_intensity", "intensity"), &Environment::set_ssgi_intensity);
 	ClassDB::bind_method(D_METHOD("get_ssgi_intensity"), &Environment::get_ssgi_intensity);
-	ClassDB::bind_method(D_METHOD("set_ssgi_sharpness", "sharpness"), &Environment::set_ssgi_sharpness);
-	ClassDB::bind_method(D_METHOD("get_ssgi_sharpness"), &Environment::get_ssgi_sharpness);
-	ClassDB::bind_method(D_METHOD("set_ssgi_normal_rejection", "normal_rejection"), &Environment::set_ssgi_normal_rejection);
-	ClassDB::bind_method(D_METHOD("get_ssgi_normal_rejection"), &Environment::get_ssgi_normal_rejection);
 
 	ADD_GROUP("SSGI", "ssgi_");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "ssgi_enabled", PROPERTY_HINT_GROUP_ENABLE), "set_ssgi_enabled", "is_ssgi_enabled");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "ssgi_radius", PROPERTY_HINT_RANGE, "0.01,16,0.01,or_greater,suffix:m"), "set_ssgi_radius", "get_ssgi_radius");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "ssgi_intensity", PROPERTY_HINT_RANGE, "0,16,0.01,or_greater"), "set_ssgi_intensity", "get_ssgi_intensity");
-	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "ssgi_sharpness", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_ssgi_sharpness", "get_ssgi_sharpness");
-	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "ssgi_normal_rejection", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_ssgi_normal_rejection", "get_ssgi_normal_rejection");
 
 	// SDFGI
 
