@@ -3554,7 +3554,8 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 	const bool follow_range_ends = GLOBAL_GET_CACHED(int, "rendering/lights_and_shadows/directional_shadow/range_end_redraw_interval_ms") >= 0;
 	uint8_t redrawn_cascades = 0;
 	if (shadow_count > 0) {
-		for (uint32_t k = 0; k < cull_state->shadows[0].cascade_count && k < 8; k++) {
+		const uint32_t cascade_count = MIN(cull_state->shadows[0].cascade_count, uint32_t(RendererSceneRender::MAX_DIRECTIONAL_LIGHT_CASCADES));
+		for (uint32_t k = 0; k < cascade_count; k++) {
 			redrawn_cascades |= cull_state->shadows[0].cascades[k].static_cache_rebuild ? uint8_t(1u << k) : uint8_t(0);
 		}
 	}
@@ -3978,8 +3979,9 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 						if (j == 0 && always_dynamic) {
 							idata.static_shadow.cached_cascades = 0;
 						}
-						for (uint32_t k = 0; k < cull_state->shadows[j].cascade_count; k++) {
-							const uint8_t cascade_bit = uint8_t(k < 8 ? (1u << k) : 0u);
+						const uint32_t cascade_count = MIN(cull_state->shadows[j].cascade_count, uint32_t(RendererSceneRender::MAX_DIRECTIONAL_LIGHT_CASCADES));
+						for (uint32_t k = 0; k < cascade_count; k++) {
+							const uint8_t cascade_bit = uint8_t(1u << k);
 							if (cull_state->shadows[j].cascades[k].static_cache_hit && cached_mask && cascade_bit != 0 && (*cached_mask & cascade_bit) != 0) {
 								if (cull_state->shadows[j].cascades[k].static_cache_tiles.has_area() && IN_FRUSTUM(cull_state->shadows[j].cascades[k].static_cache_tile_frustum)) {
 									cull_result.directional_shadows[j].static_cascade_geometry_instances[k].push_back(idata.instance_geometry);
@@ -3994,7 +3996,7 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 								}
 								is_dynamic_caster = is_range_end_caster_missing_from_static(cull_state->shadows[j].cascades[k], idata.instance, cam_dist);
 							}
-							route_directional_shadow_caster(cull_state->shadows[j].cascades[k], is_dynamic_caster, DirectionalShadowRouteTarget<PagedArray<RenderGeometryInstance *>, RenderGeometryInstance *>{ &cull_result.directional_shadows[j].static_cascade_geometry_instances[k], &cull_result.directional_shadows[j].cascade_geometry_instances[k], idata.instance_geometry, &mesh_visible, j == 0 && k < 8 ? most_added_casters : uint64_t(0), &cull_result.sun_splits_left, range_end_only && follow_range_ends }, [&]() { return IN_FRUSTUM(cull_state->shadows[j].cascades[k].frustum); }, [&]() { return light_culler->cull_directional_light(sb, j, k); }, cached_mask, cascade_bit);
+							route_directional_shadow_caster(cull_state->shadows[j].cascades[k], is_dynamic_caster, DirectionalShadowRouteTarget<PagedArray<RenderGeometryInstance *>, RenderGeometryInstance *>{ &cull_result.directional_shadows[j].static_cascade_geometry_instances[k], &cull_result.directional_shadows[j].cascade_geometry_instances[k], idata.instance_geometry, &mesh_visible, j == 0 ? most_added_casters : uint64_t(0), &cull_result.sun_splits_left, range_end_only && follow_range_ends }, [&]() { return IN_FRUSTUM(cull_state->shadows[j].cascades[k].frustum); }, [&]() { return light_culler->cull_directional_light(sb, j, k); }, cached_mask, cascade_bit);
 						}
 					}
 					}
