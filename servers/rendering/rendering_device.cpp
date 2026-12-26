@@ -1694,11 +1694,13 @@ Error RenderingDevice::_read_static_buffers(const LocalVector<Buffer *> &p_buffe
 	}
 	driver->command_buffer_end(readback.command_buffer);
 	const Error submit_err = driver->command_queue_execute_and_present(transfer_queue, {}, readback.command_buffer, {}, readback.fence, {});
-	if (submit_err == OK) {
-		driver->fence_wait(readback.fence);
+	if (submit_err != OK) {
+		driver->command_pool_reset(readback.command_pool);
+		ERR_FAIL_V_MSG(submit_err, "Could not submit the copy for reading mesh data back.");
 	}
-	driver->command_pool_reset(readback.command_pool);
-	ERR_FAIL_COND_V_MSG(submit_err != OK, submit_err, "Could not submit the copy for reading mesh data back.");
+	const Error wait_err = driver->fence_wait(readback.fence);
+	ERR_FAIL_COND_V_MSG(wait_err != OK, wait_err, "Could not wait for the copy when reading mesh data back.");
+	ERR_FAIL_COND_V_MSG(!driver->command_pool_reset(readback.command_pool), FAILED, "Could not reset the command pool for reading mesh data back.");
 
 	const Error err = _copy_from_readback(readback.staging_buffer, p_buffers, p_offsets, r_data);
 	if (readback.staging_size > 4 * 1024 * 1024) {
@@ -9250,6 +9252,8 @@ void RenderingDevice::send_frame_part(FramePartEnd p_end) {
 	t.part_waits = f.semaphores_to_wait_on;
 	f.semaphores_to_wait_on.clear();
 	t.part_done = part.done;
+	t.part_failed_semaphore = RDD::SemaphoreID();
+	t.part_submit_error = OK;
 	t.frame = frame;
 	t.present = false;
 	draw_graph.hand_over(t.graph);
@@ -9268,7 +9272,12 @@ void RenderingDevice::send_frame_part(FramePartEnd p_end) {
 
 void RenderingDevice::_execute_frame_part() {
 	FrameEndThread &t = frame_end_thread;
-	driver->command_queue_execute_and_present(main_queue, t.part_waits, t.command_buffer, t.part_done, RDD::FenceID(), {});
+	t.part_submit_error = driver->command_queue_execute_and_present(main_queue, t.part_waits, t.command_buffer, t.part_done, RDD::FenceID(), {});
+	if (t.part_submit_error != OK) {
+		t.part_failed_semaphore = t.part_done;
+	} else {
+		t.part_failed_semaphore = RDD::SemaphoreID();
+	}
 	t.part_done = RDD::SemaphoreID();
 }
 
@@ -9317,6 +9326,14 @@ void RenderingDevice::_frame_end_join() {
 	t.done.wait();
 	t.pending = false;
 	draw_graph.take_back(t.graph);
+	if (t.part_submit_error != OK) {
+		if (t.part_failed_semaphore) {
+			frames[t.frame].semaphores_to_wait_on.erase(t.part_failed_semaphore);
+			t.part_failed_semaphore = RDD::SemaphoreID();
+		}
+		ERR_PRINT(vformat("Failed to submit split-frame part (error %d); skipping wait on its unsignaled semaphore.", (int)t.part_submit_error));
+		t.part_submit_error = OK;
+	}
 }
 
 void RenderingDevice::_frame_end_thread_stop() {
@@ -10034,7 +10051,8 @@ void RenderingDevice::update_pipeline_cache(bool p_closing) {
 		}
 		size_t difference = new_pipelines_cache_size > pipeline_cache_size ? new_pipelines_cache_size - pipeline_cache_size : 0;
 		bool must_save = p_closing ? (difference > 0) : (difference > 0 && difference / (1024.0f * 1024.0f) >= (float)GLOBAL_GET("rendering/rendering_device/pipeline_cache/save_chunk_size_mb"));
-		if (!must_save) {
+		const bool must_join = p_closing && pipeline_cache_new_apart && new_pipelines_cache_size / (1024 * 1024) >= (uint64_t)GLOBAL_GET("rendering/rendering_device/pipeline_cache/join_new_at_mb");
+		if (!must_save && !must_join) {
 			return;
 		}
 		pipeline_cache_size = new_pipelines_cache_size;

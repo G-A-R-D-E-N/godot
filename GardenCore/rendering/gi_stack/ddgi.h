@@ -247,6 +247,7 @@ public:
 		RID geometry_reset_ubo;
 		RID debug_texture;
 		Size2i debug_size;
+		uint64_t debug_produced_frame = UINT64_MAX;
 		RID sky_texture;
 		RID light_query_buffer;
 		RID light_result_buffer;

@@ -2127,6 +2127,8 @@ public:
 		RDD::CommandBufferID command_buffer;
 		LocalVector<RDD::SemaphoreID> part_waits;
 		RDD::SemaphoreID part_done;
+		RDD::SemaphoreID part_failed_semaphore;
+		Error part_submit_error = OK;
 		uint32_t frame = 0;
 		bool present = false;
 		bool exit = false;
