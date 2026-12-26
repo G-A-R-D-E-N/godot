@@ -45,6 +45,9 @@ LocalVector<WorkerThreadPool::TaskID> s_abandoned_tasks;
 } // namespace
 
 void MeshletDagCache::_reclaim_abandoned_tasks() {
+	if (!Thread::is_main_thread()) {
+		return;
+	}
 	WorkerThreadPool *pool = WorkerThreadPool::get_singleton();
 	if (pool == nullptr) {
 		return;
@@ -60,14 +63,9 @@ void MeshletDagCache::_reclaim_abandoned_tasks() {
 		s_abandoned_tasks.clear();
 	}
 
-	const bool is_main_thread = Thread::is_main_thread();
 	LocalVector<WorkerThreadPool::TaskID> retry;
 	for (uint32_t i = 0; i < snapshot.size(); i++) {
 		const WorkerThreadPool::TaskID id = snapshot[i];
-		if (!is_main_thread && !pool->is_task_completed(id)) {
-			retry.push_back(id);
-			continue;
-		}
 		if (pool->wait_for_task_completion(id) == ERR_BUSY) {
 			retry.push_back(id);
 		}
