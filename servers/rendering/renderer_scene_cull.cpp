@@ -5356,7 +5356,7 @@ bool RendererSceneCull::_add_ready_instances() const {
 				continue;
 			}
 		}
-		if (!geom->geometry_instance->are_pipelines_ready() && now_msec - inst->pipeline_wait_start_msec < 30000u) {
+		if (!geom->geometry_instance->are_pipelines_ready() && (scene_render->is_covered_by_loading_screen() || now_msec - inst->pipeline_wait_start_msec < 30000u)) {
 			continue;
 		}
 		_instance_pipeline_wait_list.remove(E);
