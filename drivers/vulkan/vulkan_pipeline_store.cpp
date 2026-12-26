@@ -268,7 +268,9 @@ void VulkanPipelineStore::_save(const String &p_path, VkPipeline p_pipeline) {
 		if (dir.is_valid()) {
 			dir->remove(temp_path);
 		}
-		WARN_PRINT_ONCE(vformat("Couldn't save a compiled pipeline to '%s'. It is compiled again at the next start.", p_path));
+		if (!FileAccess::exists(p_path)) {
+			WARN_PRINT_ONCE(vformat("Couldn't save a compiled pipeline to '%s'. It is compiled again at the next start.", p_path));
+		}
 		return;
 	}
 	written_count.increment();
