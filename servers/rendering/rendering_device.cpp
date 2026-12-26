@@ -9488,34 +9488,40 @@ void RenderingDevice::_stall_for_frame(uint32_t p_frame, bool p_finish_downloads
 }
 
 static PackedByteArray &_get_read_back_array(uint32_t p_size) {
-	static constexpr uint32_t KEPT_ARRAYS = 8;
+	static constexpr uint32_t KEPT_ARRAYS = 12;
+	static constexpr uint32_t KEPT_ARRAY_MIN_BYTES = 16 * 1024;
 	static constexpr uint32_t KEPT_ARRAY_MAX_BYTES = 4 * 1024 * 1024;
+	static constexpr uint64_t RESTING_TURNS = 4;
 	thread_local PackedByteArray kept[KEPT_ARRAYS];
 	thread_local uint64_t used[KEPT_ARRAYS] = {};
-	thread_local PackedByteArray large;
+	thread_local PackedByteArray other;
 	thread_local uint64_t turn = 0;
 
-	if (p_size > KEPT_ARRAY_MAX_BYTES) {
-		large.resize(p_size);
-		return large;
+	if (p_size < KEPT_ARRAY_MIN_BYTES || p_size > KEPT_ARRAY_MAX_BYTES) {
+		other.resize(p_size);
+		return other;
 	}
-	large.clear();
+	other.clear();
 
-	uint32_t index = 0;
+	const uint64_t needed = p_size;
+	uint32_t oldest = 0;
+	uint32_t fitting = KEPT_ARRAYS;
 	for (uint32_t i = 0; i < KEPT_ARRAYS; i++) {
-		if (kept[i].size() == int64_t(p_size)) {
-			index = i;
-			break;
+		if (used[i] < used[oldest]) {
+			oldest = i;
 		}
-		if (used[i] < used[index]) {
-			index = i;
+		const uint64_t room = kept[i].capacity();
+		if (room >= needed && room / 4 <= needed && (fitting == KEPT_ARRAYS || used[i] < used[fitting])) {
+			fitting = i;
 		}
 	}
+	const bool has_rested = fitting < KEPT_ARRAYS && (turn - used[fitting] >= RESTING_TURNS || used[oldest] != 0);
+	const uint32_t index = has_rested ? fitting : oldest;
 	used[index] = ++turn;
-	if (kept[index].size() != int64_t(p_size)) {
+	if (index != fitting) {
 		kept[index].clear();
-		kept[index].resize(p_size);
 	}
+	kept[index].resize(p_size);
 	return kept[index];
 }
 
