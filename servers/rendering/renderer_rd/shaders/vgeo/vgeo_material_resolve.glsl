@@ -208,44 +208,48 @@ float far_shadow_horizon(float p_height, float p_distance, float p_tan_elevation
 	return atan((p_height + d * p_tan_elevation - p_z) / d);
 }
 
-float far_shadow_tap(vec3 p_uvw, float p_world_y, float p_tan_elevation, float p_elevation, float p_radius, bool p_near) {
-	float terrain = textureLod(sampler2DArray(far_shadow_terrain, clamp_linear_sampler), p_uvw, 0.0).r;
-	float z = max(p_world_y - terrain, 0.0);
-	if (p_near) {
-		vec2 near = textureLod(sampler2DArray(far_shadow_near, clamp_linear_sampler), p_uvw, 0.0).rg;
-		return 1.0 - far_shadow_below(far_shadow_horizon(near.r, near.g, p_tan_elevation, z), p_elevation, p_radius);
-	}
-	vec4 heights = textureLod(sampler2DArray(far_shadow_heights, clamp_linear_sampler), p_uvw, 0.0);
-	float solid = far_shadow_horizon(heights.r, heights.g, p_tan_elevation, z);
+float far_shadow_seen(vec3 p_uvw, float p_terrain, vec4 p_caster, float p_world_y, float p_tan_elevation, float p_elevation, float p_radius, bool p_near) {
+	float z = max(p_world_y - p_terrain, 0.0);
+	float solid = far_shadow_horizon(p_caster.r, p_caster.g, p_tan_elevation, z);
 	float blocked = far_shadow_below(solid, p_elevation, p_radius);
-	if (heights.a > heights.b) {
+	if (!p_near && blocked < 1.0 && p_caster.a > p_caster.b) {
 		float band_distance = textureLod(sampler2DArray(far_shadow_bands, clamp_linear_sampler), p_uvw, 0.0).r;
-		float low = far_shadow_horizon(heights.b, band_distance, p_tan_elevation, z);
-		float high = far_shadow_horizon(heights.a, band_distance, p_tan_elevation, z);
+		float low = far_shadow_horizon(p_caster.b, band_distance, p_tan_elevation, z);
+		float high = far_shadow_horizon(p_caster.a, band_distance, p_tan_elevation, z);
 		blocked += max(0.0, far_shadow_below(high, p_elevation, p_radius) - far_shadow_below(max(low, solid), p_elevation, p_radius));
 	}
 	return 1.0 - min(blocked, 1.0);
 }
 
+vec4 far_shadow_caster(vec3 p_uvw, bool p_near) {
+	return p_near ? textureLod(sampler2DArray(far_shadow_near, clamp_linear_sampler), p_uvw, 0.0) : textureLod(sampler2DArray(far_shadow_heights, clamp_linear_sampler), p_uvw, 0.0);
+}
+
 float far_shadow_level(uint p_level, vec2 p_offset, float p_world_y, vec2 p_across, float p_tan_elevation, float p_elevation, float p_radius, bool p_near) {
 	vec4 level = far_shadow.slots[0].levels[p_level];
-	float tan_radius = far_shadow.slots[0].tan_radius;
 	vec3 uvw = vec3((p_offset - level.xy) * level.z + 0.5, float(p_level));
-	if (tan_radius <= 0.0) {
-		return far_shadow_tap(uvw, p_world_y, p_tan_elevation, p_elevation, p_radius, p_near);
+	float terrain = textureLod(sampler2DArray(far_shadow_terrain, clamp_linear_sampler), uvw, 0.0).r;
+	vec4 caster = far_shadow_caster(uvw, p_near);
+	float spread = max(caster.g, 0.0) * far_shadow.slots[0].tan_radius * level.z;
+	if (spread <= 0.0) {
+		return far_shadow_seen(uvw, terrain, caster, p_world_y, p_tan_elevation, p_elevation, p_radius, p_near);
 	}
-	float caster_distance = p_near ? textureLod(sampler2DArray(far_shadow_near, clamp_linear_sampler), uvw, 0.0).g : textureLod(sampler2DArray(far_shadow_heights, clamp_linear_sampler), uvw, 0.0).g;
-	float spread = max(caster_distance, 0.0) * tan_radius * level.z;
 	float jitter = (fract(resolve_frame.sun_filter.z * 0.618034 + 0.5) - 0.5) * 0.5;
-	float visible = 0.0;
-	float weights = 0.0;
+	vec4 u = vec4(-0.75, -0.25, 0.25, 0.75) + jitter;
+	vec4 w = sqrt(max(1.0 - u * u, 0.0));
+	vec3 at[4];
+	vec4 terrains;
+	vec4 casters[4];
 	for (uint k = 0u; k < 4u; k++) {
-		float u = -0.75 + 0.5 * float(k) + jitter;
-		float w = sqrt(max(1.0 - u * u, 0.0));
-		visible += w * far_shadow_tap(vec3(uvw.xy + p_across * (u * spread), uvw.z), p_world_y, p_tan_elevation, p_elevation, p_radius, p_near);
-		weights += w;
+		at[k] = vec3(uvw.xy + p_across * (u[k] * spread), uvw.z);
+		terrains[k] = textureLod(sampler2DArray(far_shadow_terrain, clamp_linear_sampler), at[k], 0.0).r;
+		casters[k] = far_shadow_caster(at[k], p_near);
 	}
-	return visible / max(weights, 0.0001);
+	float visible = 0.0;
+	for (uint k = 0u; k < 4u; k++) {
+		visible += w[k] * far_shadow_seen(at[k], terrains[k], casters[k], p_world_y, p_tan_elevation, p_elevation, p_radius, p_near);
+	}
+	return visible / max(w.x + w.y + w.z + w.w, 0.0001);
 }
 
 float far_shadow_visibility(vec3 p_offset, float p_world_y, vec3 p_normal, bool p_near) {
@@ -610,7 +614,9 @@ vec4 simple_fog(vec3 p_world_pos, vec3 p_ray, float p_view_depth, float p_distan
 		float s = max(dot(p_ray, resolve_frame.sun_dir_intensity.xyz), 0.0);
 		s *= s;
 		s *= s;
-		fog_color += resolve_frame.sun_color_ambient.rgb * resolve_frame.sun_dir_intensity.w * cloud_shadow(vec3(0.0)) * (s * s) * resolve_frame.fog_height.z;
+		if (s > 0.0) {
+			fog_color += resolve_frame.sun_color_ambient.rgb * resolve_frame.sun_dir_intensity.w * cloud_shadow(vec3(0.0)) * (s * s) * resolve_frame.fog_height.z;
+		}
 		fog_color += own_other_sun_haze(mat3(resolve_frame.view_matrix) * p_ray) * resolve_frame.fog_height.z;
 	}
 	float fog_amount;
