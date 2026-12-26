@@ -176,18 +176,18 @@ private:
 	struct CopyMipmapsPushConstant {
 		int32_t size[2];
 		int32_t levels;
-		uint32_t copies_source;
+		uint32_t flags;
 	};
 
 	struct CopyMipmaps {
 		static constexpr uint32_t LEVELS_AT_ONCE = 5;
+		static constexpr uint32_t FLAG_COPIES_SOURCE = 1u;
+		static constexpr uint32_t FLAG_ROUNDS_LEVELS = 2u;
 		static constexpr int32_t GROUP_SIZE = 16;
 		CopyMipmapsShaderRD shader;
 		RID shader_version;
 		PipelineDeferredRD pipeline;
 	} copy_mipmaps;
-
-	void _make_copy_mipmaps();
 
 	// Copy to FB shader
 
