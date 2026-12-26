@@ -4674,7 +4674,7 @@ void RendererSceneCull::_plan_reflection_probe_again(InstanceReflectionProbeData
 		if (p_probe->holes_since_msec == 0) {
 			p_probe->holes_since_msec = MAX(now_msec, uint64_t(1));
 		}
-		p_probe->look_again_msec = now_msec + CLAMP((now_msec - p_probe->holes_since_msec) / 4, uint64_t(500), uint64_t(30000));
+		p_probe->look_again_msec = now_msec + CLAMP((now_msec - p_probe->holes_since_msec) / 4, uint64_t(2000), uint64_t(30000));
 		if (!p_probe->holes_item.in_list()) {
 			reflection_probes_with_holes.add(&p_probe->holes_item);
 		}
@@ -4698,6 +4698,7 @@ void RendererSceneCull::_look_again_at_reflection_probes() {
 			continue;
 		}
 		reflection_probes_with_holes.remove(E);
+		E->self()->settle_frames = PROBE_SETTLE_FRAMES;
 		const Instance *owner = E->self()->owner;
 		if (owner->scenario != nullptr && owner->array_index >= 0) {
 			owner->scenario->instance_data[owner->array_index].flags |= InstanceData::FLAG_REFLECTION_PROBE_DIRTY;
@@ -4731,6 +4732,10 @@ void RendererSceneCull::render_probes() {
 
 			switch (RSG::light_storage->reflection_probe_get_update_mode(base)) {
 				case RSE::REFLECTION_PROBE_UPDATE_ONCE: {
+					if (ref_probe->self()->render_step == 0 && ref_probe->self()->settle_frames > 0) {
+						ref_probe->self()->settle_frames--;
+						break;
+					}
 					if (busy) {
 						break;
 					}
@@ -4768,6 +4773,11 @@ void RendererSceneCull::render_probes() {
 			_plan_reflection_probe_again(rp->self());
 		}
 	}
+	uint32_t probes_in_work = 0;
+	for (const SelfList<InstanceReflectionProbeData> *E = reflection_probe_render_list.first(); E != nullptr; E = E->next()) {
+		probes_in_work++;
+	}
+	reflection_probes_in_work.set(probes_in_work);
 
 	/* VOXEL GIS */
 
@@ -5365,6 +5375,7 @@ void RendererSceneCull::_update_captures_around(const Instance *p_instance) cons
 			Instance *volume = (Instance *)p_data;
 			if (volume->base_type == RSE::INSTANCE_REFLECTION_PROBE) {
 				volume->scenario->instance_data[volume->array_index].flags |= InstanceData::FLAG_REFLECTION_PROBE_DIRTY;
+				static_cast<InstanceReflectionProbeData *>(volume->base_data)->settle_frames = PROBE_SETTLE_FRAMES;
 			} else if (volume->base_type == RSE::INSTANCE_PARTICLES_COLLISION && RSG::particles_storage->particles_collision_is_heightfield(volume->base)) {
 				cull->heightfield_particle_colliders_update_list.insert(volume);
 			}

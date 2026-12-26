@@ -748,6 +748,7 @@ public:
 		bool has_holes = false;
 		uint64_t holes_since_msec = 0;
 		uint64_t look_again_msec = 0;
+		uint32_t settle_frames = 0;
 
 		InstanceReflectionProbeData() :
 				update_list(this), holes_item(this) {
@@ -768,6 +769,8 @@ public:
 
 	SelfList<InstanceReflectionProbeData>::List reflection_probe_render_list;
 	SelfList<InstanceReflectionProbeData>::List reflection_probes_with_holes;
+	SafeNumeric<uint32_t> reflection_probes_in_work;
+	static constexpr uint32_t PROBE_SETTLE_FRAMES = 6;
 
 	struct InstanceParticlesCollisionData : public InstanceBaseData {
 		RID instance;
@@ -1260,6 +1263,7 @@ public:
 	static void _visit_kept_again(const Instance *p_instance);
 	void _change_layers_in_place(Instance *p_instance, uint32_t p_mask);
 	virtual int count_instances_waiting_for_pipelines(const AABB &p_box) const;
+	virtual int count_reflection_probes_in_work() const override { return int(reflection_probes_in_work.get()); }
 	virtual void set_new_instances_budget(int p_usec);
 
 	virtual void instance_set_custom_aabb(RID p_instance, AABB p_aabb);

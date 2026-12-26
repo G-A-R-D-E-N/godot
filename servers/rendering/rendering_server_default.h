@@ -1048,6 +1048,9 @@ public:
 	virtual int count_instances_waiting_for_pipelines(const AABB &p_box) const override {
 		return RSG::scene->count_instances_waiting_for_pipelines(p_box);
 	}
+	virtual int count_reflection_probes_in_work() const override {
+		return RSG::scene->count_reflection_probes_in_work();
+	}
 	FUNC1(set_new_instances_budget, int)
 
 	FUNC2(instance_set_custom_aabb, RID, AABB)

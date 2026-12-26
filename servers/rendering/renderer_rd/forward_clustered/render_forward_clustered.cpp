@@ -692,7 +692,9 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 						shader->pipeline_hash_map.move_pipeline_to_front(pipeline_hash);
 						should_request_redraw = true;
 						if (leaves_out_of_probe) {
-							probe_has_holes.set();
+							if (!shader->pipeline_hash_map.can_never_be_ready(pipeline_hash)) {
+								probe_has_holes.set();
+							}
 						} else {
 							if (covered_by_loading_screen) {
 								left_out_frame.set(RSG::rasterizer->get_frame_number());
