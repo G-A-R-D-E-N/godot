@@ -271,23 +271,27 @@ void main() {
 	if (clip.w > 0.0) {
 		vec2 ndc = clip.xy / clip.w;
 		if (all(lessThan(abs(ndc), vec2(1.0)))) {
-			ivec2 size = textureSize(depth_texture, 0);
-			float tolerance = max(radius, 0.02 * clip.w);
-			vec2 step = 4.0 / vec2(size);
-			float farthest = scene_distance(ndc, size);
-			float nearest = farthest;
-			for (int k = 0; k < 4; k++) {
-				vec2 offset = vec2(k == 0 ? step.x : (k == 1 ? -step.x : 0.0), k == 2 ? step.y : (k == 3 ? -step.y : 0.0));
-				float sample_distance = scene_distance(clamp(ndc + offset, vec2(-1.0), vec2(1.0)), size);
-				farthest = max(farthest, sample_distance);
-				nearest = min(nearest, sample_distance);
-			}
-			if (clip.w < nearest - tolerance * 2.0) {
-				surfels.data[index].flags |= SURFEL_FLAG_KILL;
-				return;
-			}
-			if (clip.w < farthest + tolerance) {
-				surfels.data[index].last_seen = surfel_data.frame;
+			vec4 view_pos = surfel_data.clip_to_view * vec4(ndc, clip.z / clip.w, 1.0);
+			float surfel_depth = -view_pos.z / view_pos.w;
+			if (surfel_depth > 0.0) {
+				ivec2 size = textureSize(depth_texture, 0);
+				float tolerance = max(radius, 0.02 * surfel_depth);
+				vec2 step = 4.0 / vec2(size);
+				float farthest = scene_distance(ndc, size);
+				float nearest = farthest;
+				for (int k = 0; k < 4; k++) {
+					vec2 offset = vec2(k == 0 ? step.x : (k == 1 ? -step.x : 0.0), k == 2 ? step.y : (k == 3 ? -step.y : 0.0));
+					float sample_distance = scene_distance(clamp(ndc + offset, vec2(-1.0), vec2(1.0)), size);
+					farthest = max(farthest, sample_distance);
+					nearest = min(nearest, sample_distance);
+				}
+				if (surfel_depth < nearest - tolerance * 2.0) {
+					surfels.data[index].flags |= SURFEL_FLAG_KILL;
+					return;
+				}
+				if (surfel_depth < farthest + tolerance) {
+					surfels.data[index].last_seen = surfel_data.frame;
+				}
 			}
 		}
 	}
