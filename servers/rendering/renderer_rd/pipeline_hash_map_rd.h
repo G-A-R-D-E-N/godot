@@ -89,12 +89,24 @@ private:
 			compiled_queue.clear();
 		}
 
+		LocalVector<Pair<uint32_t, WorkerThreadPool::TaskID>> tasks_to_reclaim;
 		{
 			MutexLock local_lock(local_mutex);
-			for (uint32_t hash : hashes_added) {
-				HashMap<uint32_t, WorkerThreadPool::TaskID>::Iterator task_it = compilation_tasks.find(hash);
-				if (task_it != compilation_tasks.end()) {
-					compilation_tasks.remove(task_it);
+			for (const KeyValue<uint32_t, WorkerThreadPool::TaskID> &E : compilation_tasks) {
+				if (WorkerThreadPool::get_singleton()->is_task_completed(E.value)) {
+					tasks_to_reclaim.push_back({ E.key, E.value });
+				}
+			}
+			for (const Pair<uint32_t, WorkerThreadPool::TaskID> &task : tasks_to_reclaim) {
+				compilation_tasks.erase(task.first);
+			}
+		}
+
+		for (const Pair<uint32_t, WorkerThreadPool::TaskID> &task : tasks_to_reclaim) {
+			if (WorkerThreadPool::get_singleton()->wait_for_task_completion(task.second) == ERR_BUSY) {
+				MutexLock local_lock(local_mutex);
+				if (!compilation_tasks.has(task.first)) {
+					compilation_tasks.insert(task.first, task.second);
 				}
 			}
 		}

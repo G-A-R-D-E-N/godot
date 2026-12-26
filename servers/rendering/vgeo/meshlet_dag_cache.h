@@ -41,6 +41,7 @@
 #include "core/variant/variant.h"
 #include "servers/rendering/vgeo/meshlet_dag_builder.h"
 
+#include <atomic>
 #include <cstdint>
 
 class MeshletDagCache : public RefCounted {
@@ -57,6 +58,8 @@ private:
 		LocalVector<uint32_t> indices;
 		PackedByteArray result_blob;
 		SafeFlag completed;
+		// Bit 0: worker finished touching job. Bit 1: cache abandoned job on ERR_BUSY.
+		std::atomic<uint8_t> lifetime_flags = { 0u };
 	};
 
 	mutable Mutex cache_mutex;
