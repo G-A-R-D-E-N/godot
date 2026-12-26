@@ -32,7 +32,9 @@
 
 #include "core/io/dir_access.h"
 #include "core/io/file_access.h"
+#include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
+#include "core/object/message_queue.h"
 #include "core/os/thread.h"
 
 #include <utility>
@@ -40,8 +42,9 @@
 namespace {
 Mutex s_abandoned_tasks_mutex;
 LocalVector<WorkerThreadPool::TaskID> s_abandoned_tasks;
+} // namespace
 
-void _reclaim_abandoned_tasks() {
+void MeshletDagCache::_reclaim_abandoned_tasks() {
 	WorkerThreadPool *pool = WorkerThreadPool::get_singleton();
 	if (pool == nullptr) {
 		return;
@@ -77,11 +80,8 @@ void _reclaim_abandoned_tasks() {
 		}
 	}
 }
-} // namespace
 
 MeshletDagCache::~MeshletDagCache() {
-	_reclaim_abandoned_tasks();
-
 	LocalVector<AsyncJob *> pending;
 	{
 		MutexLock lock(job_mutex);
@@ -100,6 +100,9 @@ MeshletDagCache::~MeshletDagCache() {
 				{
 					MutexLock lock(s_abandoned_tasks_mutex);
 					s_abandoned_tasks.push_back(job->task_id);
+				}
+				if (MessageQueue::get_main_singleton() != nullptr) {
+					MessageQueue::get_main_singleton()->push_callable(callable_mp_static(&MeshletDagCache::_reclaim_abandoned_tasks));
 				}
 				if ((job->lifetime_flags.fetch_or(2u, std::memory_order_acq_rel) & 1u) != 0u) {
 					memdelete(job);
@@ -280,6 +283,9 @@ void MeshletDagCache::_run_async_job(void *p_userdata) {
 	job->completed.set();
 	if ((job->lifetime_flags.fetch_or(1u, std::memory_order_acq_rel) & 2u) != 0u) {
 		memdelete(job);
+		if (MessageQueue::get_main_singleton() != nullptr) {
+			MessageQueue::get_main_singleton()->push_callable(callable_mp_static(&MeshletDagCache::_reclaim_abandoned_tasks));
+		}
 	}
 }
 

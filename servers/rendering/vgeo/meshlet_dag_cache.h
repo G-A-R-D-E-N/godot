@@ -77,6 +77,7 @@ private:
 	static bool _load_blob_from_disk(const String &p_dir, uint64_t p_hash, PackedByteArray &r_blob);
 	static void _save_blob_to_disk(const String &p_dir, uint64_t p_hash, const PackedByteArray &p_blob);
 	static void _run_async_job(void *p_userdata);
+	static void _reclaim_abandoned_tasks();
 
 	bool _lookup_memory(uint64_t p_hash, PackedByteArray &r_blob);
 	void _store_memory(uint64_t p_hash, const PackedByteArray &p_blob);
