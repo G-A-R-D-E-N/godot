@@ -512,7 +512,7 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 	}
 	const bool pipeline_motion_vectors = (base_color_pass_flags & SceneShaderForwardClustered::PIPELINE_COLOR_PASS_FLAG_MOTION_VECTORS) != 0;
 	const uint64_t frame_number = RSG::rasterizer->get_frame_number();
-	const bool skips_left_out = !shadow_pass && p_pass_mode != PASS_MODE_COLOR && p_params->leave_out_unready && !leaves_out_of_probe && _was_left_out(last_color_left_out_frame.get(), frame_number);
+	const bool skips_left_out = !shadow_pass && p_pass_mode != PASS_MODE_COLOR && p_params->leave_out_unready && !leaves_out_of_probe && !ends_after_depth && _was_left_out(last_color_left_out_frame.get(), frame_number);
 
 	for (uint32_t i = p_from_element; i < p_to_element; i++) {
 		if (read_ahead) {
@@ -2705,6 +2705,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	bool ce_needs_motion_vectors = _compositor_effects_has_flag(p_render_data, RSE::COMPOSITOR_EFFECT_FLAG_NEEDS_MOTION_VECTORS);
 	bool ce_needs_normal_roughness = _compositor_effects_has_flag(p_render_data, RSE::COMPOSITOR_EFFECT_FLAG_NEEDS_ROUGHNESS);
 	bool ce_needs_separate_specular = _compositor_effects_has_flag(p_render_data, RSE::COMPOSITOR_EFFECT_FLAG_NEEDS_SEPARATE_SPECULAR);
+	ends_after_depth = rb_data.is_valid() && scene_shader.depth_prepass_enabled && p_render_data->render_shadow_count == 0 && _compositor_effects_has_flag(p_render_data, RSE::COMPOSITOR_EFFECT_FLAG_DEPTH_ONLY);
 
 	// sdfgi first
 	_update_sdfgi(p_render_data);
@@ -2878,6 +2879,17 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		if (!using_pt && GLOBAL_GET_CACHED(bool, "rendering/lights_and_shadows/contact_shadow/enabled")) {
 			using_sscs = true;
 		}
+
+		if (ends_after_depth) {
+			using_ssao = false;
+			using_ssil = false;
+			using_ssr = false;
+			using_sscs = false;
+			using_sdfgi = false;
+			using_voxelgi = false;
+			using_ddgi = false;
+		}
+
 		if (p_render_data->scene_data->view_count > 1) {
 			color_pass_flags |= COLOR_PASS_FLAG_MULTIVIEW;
 			scene_shader.shader.enable_group(SceneShaderForwardClustered::SHADER_GROUP_MULTIVIEW);
@@ -2912,8 +2924,11 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	const uint32_t cluster_motion_flags = using_motion_pass ? COLOR_PASS_FLAG_MOTION_VECTORS : 0;
 	_begin_cluster_draw(p_render_data, is_reflection_probe ? nullptr : rb_data.ptr(), color_pass_flags & ~cluster_motion_flags);
 	_fill_render_list(RENDER_LIST_OPAQUE, p_render_data, PASS_MODE_COLOR, using_sdfgi, using_sdfgi || using_voxelgi || using_ddgi, using_motion_pass);
+	if (ends_after_depth) {
+		render_list[RENDER_LIST_ALPHA].clear();
+	}
 	const bool merge_across_depth = GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/merge_draws_across_depth");
-	if (GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/sort_from_last_order")) {
+	if (!ends_after_depth && GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/sort_from_last_order")) {
 		render_list[RENDER_LIST_OPAQUE].sort_by_key_from_last_order(merge_across_depth);
 	} else {
 		render_list[RENDER_LIST_OPAQUE].sort_by_key(merge_across_depth);
@@ -2924,7 +2939,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	render_list[RENDER_LIST_MOTION].sort_by_key(merge_across_depth);
 	scene_state.motion_skin_from = UINT32_MAX;
 	scene_state.opaque_list_restored = false;
-	if (scene_state.used_sss && can_draw_skin_apart) {
+	if (scene_state.used_sss && can_draw_skin_apart && !ends_after_depth) {
 		_move_skin_to_end(true, _is_variant_wait_running(rb_data->separate_specular_wait));
 	}
 	render_list[RENDER_LIST_FADE].sort_by_key(merge_across_depth);
@@ -2934,7 +2949,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		~InstanceWriteGuard() { RD::get_singleton()->buffer_write_tasks_wait(); }
 	} instance_write_guard;
 	_fill_instance_data(RENDER_LIST_OPAQUE, render_info);
-	const bool prepare_lists = !is_reflection_probe && rb_data.is_valid() && GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/prepare_lists_on_worker");
+	const bool prepare_lists = !is_reflection_probe && rb_data.is_valid() && !ends_after_depth && GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/prepare_lists_on_worker");
 	struct PreparedListsGuard {
 		RenderForwardClustered *renderer = nullptr;
 		~PreparedListsGuard() {
@@ -2964,7 +2979,9 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 #else
 		const bool can_use_pt_gbuffer = false;
 #endif
-		if (using_voxelgi) {
+		if (ends_after_depth && !ce_needs_normal_roughness) {
+			depth_pass_mode = PASS_MODE_DEPTH;
+		} else if (using_voxelgi) {
 			depth_pass_mode = PASS_MODE_DEPTH_NORMAL_ROUGHNESS_VOXEL_GI;
 		} else if (can_use_pt_gbuffer) {
 			depth_pass_mode = PASS_MODE_DEPTH_NORMAL_ROUGHNESS_PT_SIGNALS;
@@ -3011,7 +3028,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		}
 	}
 
-	bool using_sss = rb_data.is_valid() && !is_reflection_probe && scene_state.used_sss && ss_effects->sss_get_quality() != RSE::SUB_SURFACE_SCATTERING_QUALITY_DISABLED;
+	bool using_sss = rb_data.is_valid() && !is_reflection_probe && !ends_after_depth && scene_state.used_sss && ss_effects->sss_get_quality() != RSE::SUB_SURFACE_SCATTERING_QUALITY_DISABLED;
 
 	if (using_sss && p_render_data->transparent_bg) {
 		WARN_PRINT_ONCE("Sub-surface scattering is not supported in viewports with a transparent background. Disabling SSS in transparent viewport.");
@@ -3282,6 +3299,13 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 
 	if (depth_pre_pass && !is_reflection_probe && rb_data.is_valid()) {
 		_run_pass2_depth_prepass(prepass_ctx);
+	}
+
+	if (ends_after_depth && depth_pre_pass) {
+		_finalize_unified_hiz(p_render_data, true, using_unified_hiz, true);
+		RENDER_TIMESTAMP("Process Post Opaque Compositor Effects");
+		_process_compositor_effects(RSE::COMPOSITOR_EFFECT_CALLBACK_TYPE_POST_OPAQUE, p_render_data);
+		return;
 	}
 
 	const bool sends_parts = depth_pre_pass && !is_reflection_probe && rb_data.is_valid();

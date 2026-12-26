@@ -6210,6 +6210,9 @@
 		<constant name="COMPOSITOR_EFFECT_FLAG_NEEDS_SEPARATE_SPECULAR" value="16" enum="CompositorEffectFlags">
 			The rendering effect requires specular data to be separated out (Forward+ only).
 		</constant>
+		<constant name="COMPOSITOR_EFFECT_FLAG_DEPTH_ONLY" value="32" enum="CompositorEffectFlags">
+			The rendering effect only reads the depth of opaque objects. A view with such an effect ends after the depth pre-pass (Forward+ only): effects with [constant COMPOSITOR_EFFECT_CALLBACK_TYPE_PRE_OPAQUE] and [constant COMPOSITOR_EFFECT_CALLBACK_TYPE_POST_OPAQUE] are called, while colors, motion vectors, the sky, transparent objects, post-processing and all later effects are skipped. The flag is ignored when the view renders shadows, which [constant VIEWPORT_DEBUG_DRAW_UNSHADED] prevents, and when [member ProjectSettings.rendering/driver/depth_prepass/enable] is [code]false[/code].
+		</constant>
 		<constant name="COMPOSITOR_EFFECT_CALLBACK_TYPE_PRE_OPAQUE" value="0" enum="CompositorEffectCallbackType">
 			The callback is called before our opaque rendering pass, but after depth prepass (if applicable).
 		</constant>
