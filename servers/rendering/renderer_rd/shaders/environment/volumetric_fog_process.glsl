@@ -174,7 +174,7 @@ layout(set = 0, binding = 15, std140) uniform Params {
 	float fog_frustum_end;
 	float ambient_inject;
 	float z_far;
-	int filter_axis;
+	bool has_fog_volumes;
 
 	vec3 ambient_color;
 	float sky_contribution;
@@ -387,59 +387,63 @@ void main() {
 	vec3 total_light = vec3(0.0);
 
 	float total_density = params.base_density;
+	vec3 scattering = params.base_scattering * params.base_density;
+	vec3 emission = params.base_emission * params.base_density;
+#ifndef NO_IMAGE_ATOMICS
+	bool split_density = false;
+	bool exact_color = false;
+#endif
+	if (params.has_fog_volumes) {
 #ifdef NO_IMAGE_ATOMICS
-	uint pos_density = density_only_map[lpos * 2u];
-	uint neg_density = density_only_map[lpos * 2u + 1u];
-	float net_density = pos_density >= neg_density ? float(pos_density - neg_density) : -float(neg_density - pos_density);
-	total_density += net_density * (1.0 / DENSITY_SCALE);
-#else
-	bool split_density = imageSize(density_only_map).z > params.fog_volume_size.z;
-	if (split_density) {
-		ivec3 d_pos = ivec3(pos.xy, pos.z * 2);
-		uint pos_density = imageLoad(density_only_map, d_pos).x;
-		uint neg_density = imageLoad(density_only_map, d_pos + ivec3(0, 0, 1)).x;
+		uint pos_density = density_only_map[lpos * 2u];
+		uint neg_density = density_only_map[lpos * 2u + 1u];
 		float net_density = pos_density >= neg_density ? float(pos_density - neg_density) : -float(neg_density - pos_density);
 		total_density += net_density * (1.0 / DENSITY_SCALE);
-	} else {
-		uint local_density = imageLoad(density_only_map, pos).x;
-		total_density += float(int(local_density)) * (1.0 / DENSITY_SCALE);
-	}
+#else
+		split_density = imageSize(density_only_map).z > params.fog_volume_size.z;
+		if (split_density) {
+			ivec3 d_pos = ivec3(pos.xy, pos.z * 2);
+			uint pos_density = imageLoad(density_only_map, d_pos).x;
+			uint neg_density = imageLoad(density_only_map, d_pos + ivec3(0, 0, 1)).x;
+			float net_density = pos_density >= neg_density ? float(pos_density - neg_density) : -float(neg_density - pos_density);
+			total_density += net_density * (1.0 / DENSITY_SCALE);
+		} else {
+			uint local_density = imageLoad(density_only_map, pos).x;
+			total_density += float(int(local_density)) * (1.0 / DENSITY_SCALE);
+		}
 #endif
-	total_density = max(0.0, total_density);
-
-	vec3 scattering;
-	vec3 emission;
-	bool exact_color = false;
+		total_density = max(0.0, total_density);
 #ifndef NO_IMAGE_ATOMICS
-	exact_color = imageSize(light_only_map).z > params.fog_volume_size.z;
-	if (exact_color) {
-		ivec3 light_pos = ivec3(pos.xy, pos.z * 4);
-		ivec3 emission_pos = ivec3(pos.xy, pos.z * 3);
-		vec3 volume_scattering = vec3(imageLoad(light_only_map, light_pos).x, imageLoad(light_only_map, light_pos + ivec3(0, 0, 1)).x, imageLoad(light_only_map, light_pos + ivec3(0, 0, 2)).x) * (1.0 / DENSITY_SCALE);
-		float positive_density = float(imageLoad(light_only_map, light_pos + ivec3(0, 0, 3)).x) * (1.0 / DENSITY_SCALE);
-		vec3 volume_emission = vec3(imageLoad(emissive_only_map, emission_pos).x, imageLoad(emissive_only_map, emission_pos + ivec3(0, 0, 1)).x, imageLoad(emissive_only_map, emission_pos + ivec3(0, 0, 2)).x) * (1.0 / DENSITY_SCALE);
-		float medium = params.base_density + positive_density;
-		float carve = medium > 0.0 ? min(1.0, total_density / medium) : 0.0;
-		scattering = (volume_scattering + params.base_scattering * params.base_density) * carve;
-		emission = (volume_emission + params.base_emission * params.base_density) * carve;
-	} else
+		exact_color = imageSize(light_only_map).z > params.fog_volume_size.z;
+		if (exact_color) {
+			ivec3 light_pos = ivec3(pos.xy, pos.z * 4);
+			ivec3 emission_pos = ivec3(pos.xy, pos.z * 3);
+			vec3 volume_scattering = vec3(imageLoad(light_only_map, light_pos).x, imageLoad(light_only_map, light_pos + ivec3(0, 0, 1)).x, imageLoad(light_only_map, light_pos + ivec3(0, 0, 2)).x) * (1.0 / DENSITY_SCALE);
+			float positive_density = float(imageLoad(light_only_map, light_pos + ivec3(0, 0, 3)).x) * (1.0 / DENSITY_SCALE);
+			vec3 volume_emission = vec3(imageLoad(emissive_only_map, emission_pos).x, imageLoad(emissive_only_map, emission_pos + ivec3(0, 0, 1)).x, imageLoad(emissive_only_map, emission_pos + ivec3(0, 0, 2)).x) * (1.0 / DENSITY_SCALE);
+			float medium = params.base_density + positive_density;
+			float carve = medium > 0.0 ? min(1.0, total_density / medium) : 0.0;
+			scattering = (volume_scattering + scattering) * carve;
+			emission = (volume_emission + emission) * carve;
+		} else
 #endif
-	{
+		{
 #ifdef NO_IMAGE_ATOMICS
-		uint scattering_u = light_only_map[lpos];
+			uint scattering_u = light_only_map[lpos];
 #else
-		uint scattering_u = imageLoad(light_only_map, pos).x;
+			uint scattering_u = imageLoad(light_only_map, pos).x;
 #endif
-		scattering = vec3(scattering_u >> 21, (scattering_u << 11) >> 21, scattering_u & 1023u) * vec3(1.0 / 2047.0, 1.0 / 2047.0, 1.0 / 1023.0);
-		scattering += params.base_scattering * params.base_density;
+			scattering += vec3(scattering_u >> 21, (scattering_u << 11) >> 21, scattering_u & 1023u) * vec3(1.0 / 2047.0, 1.0 / 2047.0, 1.0 / 1023.0);
 
 #ifdef NO_IMAGE_ATOMICS
-		uint emission_u = emissive_only_map[lpos];
+			uint emission_u = emissive_only_map[lpos];
 #else
-		uint emission_u = imageLoad(emissive_only_map, pos).x;
+			uint emission_u = imageLoad(emissive_only_map, pos).x;
 #endif
-		emission = vec3(emission_u >> 21, (emission_u << 11) >> 21, emission_u & 1023u) * vec3(1.0 / 511.0, 1.0 / 511.0, 1.0 / 255.0);
-		emission += params.base_emission * params.base_density;
+			emission += vec3(emission_u >> 21, (emission_u << 11) >> 21, emission_u & 1023u) * vec3(1.0 / 511.0, 1.0 / 511.0, 1.0 / 255.0);
+		}
+	} else {
+		total_density = max(0.0, total_density);
 	}
 
 	float cell_depth_size = abs(view_pos.z - get_depth_at_pos(fog_cell_size.z, pos.z + 1));
@@ -910,30 +914,32 @@ void main() {
 	final_density = clamp(final_density, vec4(0.0), vec4(65504.0));
 
 	imageStore(density_map, pos, final_density);
+	if (params.has_fog_volumes) {
 #ifdef NO_IMAGE_ATOMICS
-	density_only_map[lpos * 2u] = 0;
-	density_only_map[lpos * 2u + 1u] = 0;
-	light_only_map[lpos] = 0;
-	emissive_only_map[lpos] = 0;
+		density_only_map[lpos * 2u] = 0;
+		density_only_map[lpos * 2u + 1u] = 0;
+		light_only_map[lpos] = 0;
+		emissive_only_map[lpos] = 0;
 #else
-	if (split_density) {
-		imageStore(density_only_map, ivec3(pos.xy, pos.z * 2), uvec4(0));
-		imageStore(density_only_map, ivec3(pos.xy, pos.z * 2 + 1), uvec4(0));
-	} else {
-		imageStore(density_only_map, pos, uvec4(0));
-	}
-	if (exact_color) {
-		for (int c = 0; c < 4; c++) {
-			imageStore(light_only_map, ivec3(pos.xy, pos.z * 4 + c), uvec4(0));
+		if (split_density) {
+			imageStore(density_only_map, ivec3(pos.xy, pos.z * 2), uvec4(0));
+			imageStore(density_only_map, ivec3(pos.xy, pos.z * 2 + 1), uvec4(0));
+		} else {
+			imageStore(density_only_map, pos, uvec4(0));
 		}
-		for (int c = 0; c < 3; c++) {
-			imageStore(emissive_only_map, ivec3(pos.xy, pos.z * 3 + c), uvec4(0));
+		if (exact_color) {
+			for (int c = 0; c < 4; c++) {
+				imageStore(light_only_map, ivec3(pos.xy, pos.z * 4 + c), uvec4(0));
+			}
+			for (int c = 0; c < 3; c++) {
+				imageStore(emissive_only_map, ivec3(pos.xy, pos.z * 3 + c), uvec4(0));
+			}
+		} else {
+			imageStore(light_only_map, pos, uvec4(0));
+			imageStore(emissive_only_map, pos, uvec4(0));
 		}
-	} else {
-		imageStore(light_only_map, pos, uvec4(0));
-		imageStore(emissive_only_map, pos, uvec4(0));
-	}
 #endif
+	}
 #endif
 
 #ifdef MODE_FOG
@@ -982,8 +988,11 @@ void main() {
 	if (any(greaterThanEqual(pos, params.fog_volume_size))) {
 		return;
 	}
-	const ivec3 filter_dir[3] = ivec3[](ivec3(1, 0, 0), ivec3(0, 1, 0), ivec3(0, 0, 1));
-	ivec3 offset = filter_dir[params.filter_axis];
+#ifdef FILTER_AXIS_Y
+	const ivec3 offset = ivec3(0, 1, 0);
+#else
+	const ivec3 offset = ivec3(1, 0, 0);
+#endif
 	ivec3 max_pos = params.fog_volume_size - ivec3(1);
 	vec4 accum = imageLoad(source_map, pos) * 0.214607 +
 			(imageLoad(source_map, clamp(pos - offset, ivec3(0), max_pos)) + imageLoad(source_map, clamp(pos + offset, ivec3(0), max_pos))) * 0.189879 +
