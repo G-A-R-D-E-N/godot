@@ -1275,13 +1275,15 @@ Error RenderingDevice::_staging_buffer_allocate(StagingBuffers &p_staging_buffer
 	return OK;
 }
 
-void RenderingDevice::_staging_buffer_execute_required_action(StagingBuffers &p_staging_buffers, StagingRequiredAction p_required_action) {
+bool RenderingDevice::_staging_buffer_execute_required_action(StagingBuffers &p_staging_buffers, StagingRequiredAction p_required_action) {
 	switch (p_required_action) {
 		case STAGING_REQUIRED_ACTION_NONE: {
 			// Do nothing.
 		} break;
 		case STAGING_REQUIRED_ACTION_FLUSH_AND_STALL_ALL: {
-			_flush_and_stall_for_all_frames();
+			if (!_flush_and_stall_for_all_frames()) {
+				return false;
+			}
 
 			// Clear the whole staging buffer.
 			for (int i = 0; i < p_staging_buffers.blocks.size(); i++) {
@@ -1293,7 +1295,9 @@ void RenderingDevice::_staging_buffer_execute_required_action(StagingBuffers &p_
 			p_staging_buffers.blocks.write[p_staging_buffers.current].frame_used = frames_drawn;
 		} break;
 		case STAGING_REQUIRED_ACTION_STALL_PREVIOUS: {
-			_stall_for_previous_frames();
+			if (!_stall_for_previous_frames()) {
+				return false;
+			}
 
 			for (int i = 0; i < p_staging_buffers.blocks.size(); i++) {
 				// Clear all blocks but the ones from this frame.
@@ -1313,6 +1317,7 @@ void RenderingDevice::_staging_buffer_execute_required_action(StagingBuffers &p_
 			DEV_ASSERT(false && "Unknown required action.");
 		} break;
 	}
+	return true;
 }
 
 Error RenderingDevice::buffer_copy(RID p_src_buffer, RID p_dst_buffer, uint32_t p_src_offset, uint32_t p_dst_offset, uint32_t p_size) {
@@ -1398,7 +1403,7 @@ Error RenderingDevice::_buffer_update(Buffer *p_buffer, RID p_buffer_id, uint32_
 			command_buffer_copies_vector.clear();
 		}
 
-		_staging_buffer_execute_required_action(upload_staging_buffers, required_action);
+		ERR_FAIL_COND_V_MSG(!_staging_buffer_execute_required_action(upload_staging_buffers, required_action), FAILED, "Could not wait for GPU completion before reusing upload staging buffer.");
 
 		// Copy to staging buffer.
 		memcpy(upload_staging_buffers.blocks[upload_staging_buffers.current].data_ptr + block_write_offset, src_data + submit_from, block_write_amount);
@@ -1822,7 +1827,7 @@ Error RenderingDevice::buffer_get_data_async(RID p_buffer, const Callable &p_cal
 			}
 		}
 
-		_staging_buffer_execute_required_action(download_staging_buffers, required_action);
+		ERR_FAIL_COND_V_MSG(!_staging_buffer_execute_required_action(download_staging_buffers, required_action), FAILED, "Could not wait for GPU completion before reusing download staging buffer.");
 
 		if (flush_frames) {
 			get_data_request.frame_local_count = 0;
@@ -2806,7 +2811,7 @@ Error RenderingDevice::texture_update(RID p_texture, uint32_t p_layer, const Vec
 						command_buffer_to_texture_copies_vector.clear();
 					}
 
-					_staging_buffer_execute_required_action(upload_staging_buffers, required_action);
+					ERR_FAIL_COND_V_MSG(!_staging_buffer_execute_required_action(upload_staging_buffers, required_action), FAILED, "Could not wait for GPU completion before reusing upload staging buffer.");
 
 					uint8_t *write_ptr = upload_staging_buffers.blocks[upload_staging_buffers.current].data_ptr + alloc_offset;
 
@@ -3323,7 +3328,7 @@ Error RenderingDevice::texture_get_data_async(RID p_texture, uint32_t p_layer, c
 						}
 					}
 
-					_staging_buffer_execute_required_action(download_staging_buffers, required_action);
+					ERR_FAIL_COND_V_MSG(!_staging_buffer_execute_required_action(download_staging_buffers, required_action), FAILED, "Could not wait for GPU completion before reusing download staging buffer.");
 
 					if (flush_frames) {
 						get_data_request.frame_local_count = 0;
@@ -8993,7 +8998,10 @@ void RenderingDevice::sync() {
 	ERR_FAIL_COND_MSG(is_main_instance, "Only local devices can submit and sync.");
 	ERR_FAIL_COND_MSG(!local_device_processing, "sync can only be called after a submit");
 
-	_begin_frame(true);
+	if (!_begin_frame(true)) {
+		ERR_PRINT("Could not wait for local device frame completion during sync; leaving device marked as processing.");
+		return;
+	}
 	local_device_processing = false;
 }
 
@@ -9162,22 +9170,22 @@ uint64_t RenderingDevice::get_memory_usage(MemoryType p_type) const {
 	}
 }
 
-void RenderingDevice::_begin_frame(bool p_presented, bool p_mid_frame) {
+bool RenderingDevice::_begin_frame(bool p_presented, bool p_mid_frame) {
 	GodotProfileZoneGroupedFirst(_profile_zone, "_stall_for_frame");
 	// Before writing to this frame, wait for it to be finished.
 	const bool finish_downloads_last = frame_end_thread.pending;
 	if (!_stall_for_frame(frame, !finish_downloads_last)) {
 		ERR_PRINT(vformat("Could not establish GPU completion for frame %u; skipping command-pool reset and frame reuse.", frame));
-		return;
+		return false;
 	}
 
 	if (command_pool_reset_enabled) {
 		GodotProfileZoneGrouped(_profile_zone, "driver->command_pool_reset");
 		bool reset = driver->command_pool_reset(frames[frame].command_pool);
-		ERR_FAIL_COND(!reset);
+		ERR_FAIL_COND_V(!reset, false);
 		for (Frame::Part &part : frames[frame].parts) {
 			reset = driver->command_pool_reset(part.command_pool);
-			ERR_FAIL_COND(!reset);
+			ERR_FAIL_COND_V(!reset, false);
 		}
 	}
 
@@ -9240,7 +9248,7 @@ void RenderingDevice::_begin_frame(bool p_presented, bool p_mid_frame) {
 	}
 	f.timestamp_count = 0;
 	if (p_mid_frame) {
-		return;
+		return true;
 	}
 
 	SWAP(f.timestamp_carry_names, f.timestamp_result_names);
@@ -9249,6 +9257,7 @@ void RenderingDevice::_begin_frame(bool p_presented, bool p_mid_frame) {
 	f.timestamp_result_count = f.timestamp_carry_count;
 	f.timestamp_carry_count = 0;
 	f.index = Engine::get_singleton()->get_frames_drawn();
+	return true;
 }
 
 void RenderingDevice::_frame_end_thread_main(void *p_device) {
@@ -9707,22 +9716,28 @@ void RenderingDevice::_finish_downloads(uint32_t p_frame) {
 	}
 }
 
-void RenderingDevice::_stall_for_previous_frames() {
+bool RenderingDevice::_stall_for_previous_frames() {
+	bool all_ok = true;
 	for (uint32_t i = 0; i < frames.size(); i++) {
-		_stall_for_frame(i);
+		if (!_stall_for_frame(i)) {
+			all_ok = false;
+		}
 	}
+	return all_ok;
 }
 
-void RenderingDevice::_flush_and_stall_for_all_frames(bool p_begin_frame) {
+bool RenderingDevice::_flush_and_stall_for_all_frames(bool p_begin_frame) {
 	_frame_end_join();
-	_stall_for_previous_frames();
+	if (!_stall_for_previous_frames()) {
+		return false;
+	}
 	_end_frame();
 	_execute_frame(frame, false);
 
 	if (p_begin_frame) {
-		_begin_frame(false, true);
+		return _begin_frame(false, true);
 	} else {
-		_stall_for_frame(frame);
+		return _stall_for_frame(frame);
 	}
 }
 
@@ -10439,9 +10454,13 @@ uint64_t RenderingDevice::limit_get(Limit p_limit) const {
 void RenderingDevice::finalize() {
 	ERR_RENDER_THREAD_GUARD();
 
+	bool all_frames_idle = true;
 	if (!frames.is_empty()) {
 		// Wait for all frames to have finished rendering.
-		_flush_and_stall_for_all_frames(false);
+		all_frames_idle = _flush_and_stall_for_all_frames(false);
+		if (!all_frames_idle) {
+			ERR_PRINT("Could not establish GPU completion for all frames during finalize; skipping destruction of potentially in-flight frame resources.");
+		}
 	}
 	_frame_end_thread_stop();
 
@@ -10517,22 +10536,24 @@ void RenderingDevice::finalize() {
 	}
 
 	// Free everything pending.
-	for (uint32_t i = 0; i < frames.size(); i++) {
-		int f = (frame + i) % frames.size();
-		_free_pending_resources(f);
-		driver->command_pool_free(frames[i].command_pool);
-		_frame_part_buffers_free(frames[i]);
-		driver->timestamp_query_pool_free(frames[i].timestamp_pool);
-		driver->semaphore_free(frames[i].semaphore);
-		driver->fence_free(frames[i].fence);
+	if (all_frames_idle) {
+		for (uint32_t i = 0; i < frames.size(); i++) {
+			int f = (frame + i) % frames.size();
+			_free_pending_resources(f);
+			driver->command_pool_free(frames[i].command_pool);
+			_frame_part_buffers_free(frames[i]);
+			driver->timestamp_query_pool_free(frames[i].timestamp_pool);
+			driver->semaphore_free(frames[i].semaphore);
+			driver->fence_free(frames[i].fence);
 
-		RDG::CommandBufferPool &buffer_pool = frames[i].command_buffer_pool;
-		for (uint32_t j = 0; j < buffer_pool.buffers.size(); j++) {
-			driver->semaphore_free(buffer_pool.semaphores[j]);
-		}
+			RDG::CommandBufferPool &buffer_pool = frames[i].command_buffer_pool;
+			for (uint32_t j = 0; j < buffer_pool.buffers.size(); j++) {
+				driver->semaphore_free(buffer_pool.semaphores[j]);
+			}
 
-		for (uint32_t j = 0; j < frames[i].transfer_worker_semaphores.size(); j++) {
-			driver->semaphore_free(frames[i].transfer_worker_semaphores[j]);
+			for (uint32_t j = 0; j < frames[i].transfer_worker_semaphores.size(); j++) {
+				driver->semaphore_free(frames[i].transfer_worker_semaphores[j]);
+			}
 		}
 	}
 

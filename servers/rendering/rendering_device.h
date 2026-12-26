@@ -181,7 +181,7 @@ private:
 	};
 
 	Error _staging_buffer_allocate(StagingBuffers &p_staging_buffers, uint32_t p_amount, uint32_t p_required_align, uint32_t &r_alloc_offset, uint32_t &r_alloc_size, StagingRequiredAction &r_required_action, bool p_can_segment = true);
-	void _staging_buffer_execute_required_action(StagingBuffers &p_staging_buffers, StagingRequiredAction p_required_action);
+	bool _staging_buffer_execute_required_action(StagingBuffers &p_staging_buffers, StagingRequiredAction p_required_action);
 	Error _insert_staging_block(StagingBuffers &p_staging_buffers);
 
 	StagingBuffers upload_staging_buffers;
@@ -2116,7 +2116,7 @@ protected:
 public:
 	void _free_internal(RID p_id);
 
-	void _begin_frame(bool p_presented = false, bool p_mid_frame = false);
+	bool _begin_frame(bool p_presented = false, bool p_mid_frame = false);
 	RDD::CommandBufferID _finish_recording();
 	void _replay_frame(RDG &p_graph, uint32_t p_frame, RDD::CommandBufferID p_command_buffer);
 	void _end_frame();
@@ -2150,8 +2150,8 @@ public:
 	void _frame_end_thread_stop();
 	bool _stall_for_frame(uint32_t p_frame, bool p_finish_downloads = true);
 	void _finish_downloads(uint32_t p_frame);
-	void _stall_for_previous_frames();
-	void _flush_and_stall_for_all_frames(bool p_begin_frame = true);
+	bool _stall_for_previous_frames();
+	bool _flush_and_stall_for_all_frames(bool p_begin_frame = true);
 
 	template <typename T>
 	void _free_rids(T &p_owner, const char *p_type);
