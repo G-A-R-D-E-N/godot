@@ -288,6 +288,8 @@ private:
 	LocalVector<GardenMediaServer::Snapshot> snapshots;
 	LocalVector<Allocation> allocations;
 	LocalVector<uint64_t> pending_resolve_hashes;
+	LocalVector<ViewCandidate> candidates;
+	LocalVector<ViewInstanceGPU> view_instances;
 	HashMap<RID, uint32_t> allocation_index;
 	uint64_t resolved_frame = UINT64_MAX;
 	uint64_t snapshot_frame = UINT64_MAX;

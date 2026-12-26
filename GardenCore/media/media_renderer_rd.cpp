@@ -585,7 +585,7 @@ void MediaRendererRD::render(const RendererRD::MediaFrameView &p_view) {
 	}
 
 	Transform3D world_to_view = p_view.camera.affine_inverse();
-	LocalVector<ViewCandidate> candidates;
+	candidates.clear();
 	for (uint32_t i = 0; i < snapshots.size(); i++) {
 		if (!allocations[i].fits) {
 			continue;
@@ -600,7 +600,7 @@ void MediaRendererRD::render(const RendererRD::MediaFrameView &p_view) {
 		candidates.push_back({ nearest.length_squared(), i, box_to_view, box_view });
 	}
 	candidates.sort();
-	LocalVector<ViewInstanceGPU> view_instances;
+	view_instances.clear();
 	Vector<Plane> frustum = p_view.projection.get_projection_planes(Transform3D());
 	uint32_t max_bricks = 0;
 	uint32_t in_frustum_count = 0;
