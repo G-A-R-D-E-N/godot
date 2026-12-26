@@ -4085,6 +4085,10 @@
 			If [code]true[/code] and clusters are on (see [member rendering/occlusion/visbuf_hybrid]), a mesh surface keeps its vertex, attribute and index data in normal memory until a draw, a shadow or a read needs them on the graphics card. Surfaces that are only drawn as clusters then take no second copy of their data in video memory. The first use of a surface takes slightly longer.
 			[b]Note:[/b] This property is only read when the project starts. It only works with [member rendering/limits/meshes/share_equal_buffers] and the Forward+ renderer. Surfaces with skinning or blend shapes always get their buffers at once.
 		</member>
+		<member name="rendering/limits/meshes/multimesh_moves_only_with_copies" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], setting [member MultiMesh.buffer] only counts as a movement when an instance has a new transform. Instances that stay where they are, and instances that are switched on or off with an empty transform, do not count. A [MultiMesh] that has not moved gets no motion vectors, needs no second half in its buffer and stays in the clusters (see [member rendering/occlusion/visbuf_hybrid]).
+			[b]Note:[/b] This only works for a [MultiMesh] with 3D transforms while clusters are on, and only while its instances are not changed one by one.
+		</member>
 		<member name="rendering/limits/meshes/pose_motion_frames" type="int" setter="" getter="" default="2">
 			How many frames may lie between two poses of a mesh with a skeleton or blend shapes so that its motion vectors still follow the change of the pose. A mesh whose pose changes less often is treated as if its shape had not moved, which leaves trails with temporal antialiasing. Raise this when animations are updated less often than frames are drawn.
 		</member>

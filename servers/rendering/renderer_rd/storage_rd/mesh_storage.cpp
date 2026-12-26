@@ -2404,6 +2404,24 @@ Color MeshStorage::_multimesh_instance_get_custom_data(RID p_multimesh, int p_in
 	return c;
 }
 
+static bool _is_copy_off(const float *p_place) {
+	for (uint32_t i = 0; i < 12; i++) {
+		if (i % 4 != 3 && p_place[i] != 0.0f) {
+			return false;
+		}
+	}
+	return true;
+}
+
+static bool _has_moved_copy(const float *p_before, const float *p_now, uint32_t p_count, uint32_t p_stride) {
+	for (uint32_t i = 0; i < p_count; i++, p_before += p_stride, p_now += p_stride) {
+		if (memcmp(p_before, p_now, 12 * sizeof(float)) != 0 && !_is_copy_off(p_before) && !_is_copy_off(p_now)) {
+			return true;
+		}
+	}
+	return false;
+}
+
 void MeshStorage::_multimesh_set_buffer(RID p_multimesh, const Vector<float> &p_buffer) {
 	MultiMesh *multimesh = multimesh_owner.get_or_null(p_multimesh);
 	ERR_FAIL_NULL(multimesh);
@@ -2411,13 +2429,15 @@ void MeshStorage::_multimesh_set_buffer(RID p_multimesh, const Vector<float> &p_
 
 	bool uses_motion_vectors = (RSG::viewport->get_num_viewports_with_motion_vectors() > 0) || (RendererCompositorStorage::get_singleton()->get_num_compositor_effects_with_motion_vectors() > 0);
 	const uint64_t frame_now = RSG::rasterizer->get_frame_number();
+	const bool knows_places = multimesh->buffer_set && multimesh->xform_format == RSE::MULTIMESH_TRANSFORM_3D && multimesh->data_cache.is_empty() && multimesh->visbuf_buffer_copy.size() == uint32_t(p_buffer.size());
+	const bool moved = !knows_places || !GLOBAL_GET_CACHED(bool, "rendering/limits/meshes/multimesh_moves_only_with_copies") || _has_moved_copy(multimesh->visbuf_buffer_copy.ptr(), p_buffer.ptr(), multimesh->instances, multimesh->stride_cache);
 	if (!multimesh->buffer_set) {
 		multimesh->first_fill_frame = frame_now;
-	} else if (uses_motion_vectors && multimesh->first_fill_frame != frame_now) {
+	} else if (moved && uses_motion_vectors && multimesh->first_fill_frame != frame_now) {
 		_multimesh_enable_motion_vectors(multimesh);
 	}
 
-	if (multimesh->motion_vectors_enabled) {
+	if (moved && multimesh->motion_vectors_enabled) {
 		uint32_t frame = RSG::rasterizer->get_frame_number();
 
 		if (multimesh->motion_vectors_last_change != frame) {

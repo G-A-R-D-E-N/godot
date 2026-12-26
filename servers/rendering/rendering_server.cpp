@@ -4366,6 +4366,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF("rendering/limits/spatial_indexer/update_all_on_free", true);
 	GLOBAL_DEF("rendering/limits/spatial_indexer/moves_count_for_next_frame", false);
 	GLOBAL_DEF("rendering/limits/spatial_indexer/ignore_moves_to_same_place", false);
+	GLOBAL_DEF("rendering/limits/meshes/multimesh_moves_only_with_copies", false);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/limits/meshes/pose_motion_frames", PROPERTY_HINT_RANGE, "2,120,1,suffix:frames"), 2);
 	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/limits/spatial_indexer/threaded_cull_minimum_instances", PROPERTY_HINT_RANGE, "32,65536,1"), 1000);
 
