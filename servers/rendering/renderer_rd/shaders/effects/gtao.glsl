@@ -80,8 +80,9 @@ float prefilter_texel(ivec2 p_texel, out uint r_normal) {
 	return filtered_depth;
 #else
 	ivec2 pixel = min(p_texel, source_max);
-	r_normal = prefilter_normal(pixel);
-	return prefilter_view_depth(pixel);
+	float raw_depth = texelFetch(source_depth, pixel, 0).x;
+	r_normal = raw_depth <= 0.0 ? 0u : prefilter_normal(pixel);
+	return XeGTAO_ClampDepth(XeGTAO_ScreenSpaceToViewSpaceDepth(raw_depth, params.consts));
 #endif
 #endif
 }
@@ -186,13 +187,15 @@ void main() {
 		return;
 	}
 
+	const float raw_sky_z = abs(params.consts.DepthUnpackConsts.y) > 1e-6 ? XeGTAO_ScreenSpaceToViewSpaceDepth(0.0, params.consts) : 65504.0;
+	const bool is_sky = texelFetch(source_working_depth, ivec2(pix_coord), 0).x >= clamp(raw_sky_z, 0.0, 65504.0) * 0.999;
 #ifdef DEPTH_NORMALS
 	float normal_confidence;
-	vec3 viewspace_normal = XeGTAO_NormalFromDepth(pix_coord, params.consts, source_working_depth, normal_confidence);
+	vec3 viewspace_normal = is_sky ? vec3(0.0, 0.0, -1.0) : XeGTAO_NormalFromDepth(pix_coord, params.consts, source_working_depth, normal_confidence);
 #else
-	vec3 viewspace_normal = normalize(XeGTAO_R11G11B10_UNORM_to_FLOAT3(imageLoad(source_working_normal, ivec2(pix_coord)).x) * 2.0 - 1.0);
+	vec3 viewspace_normal = is_sky ? vec3(0.0, 0.0, -1.0) : normalize(XeGTAO_R11G11B10_UNORM_to_FLOAT3(imageLoad(source_working_normal, ivec2(pix_coord)).x) * 2.0 - 1.0);
 #endif
-	vec2 local_noise = XeGTAO_SpatioTemporalNoise(pix_coord, uint(params.consts.NoiseIndex));
+	vec2 local_noise = is_sky ? vec2(0.0) : XeGTAO_SpatioTemporalNoise(pix_coord, uint(params.consts.NoiseIndex));
 
 	uint ao_term;
 	float edges;
@@ -292,7 +295,15 @@ void main() {
 		return;
 	}
 
-	float reference_z = XeGTAO_ScreenSpaceToViewSpaceDepth(texelFetch(source_depth, pixel, 0).x, params.consts);
+	float raw_depth = texelFetch(source_depth, pixel, 0).x;
+	if (raw_depth <= 0.0) {
+		imageStore(dest_ao, pixel, vec4(1.0));
+#ifdef XE_GTAO_COMPUTE_BENT_NORMALS
+		imageStore(dest_bent_normal, pixel, vec4(0.5, 0.5, 1.0, 1.0));
+#endif
+		return;
+	}
+	float reference_z = XeGTAO_ScreenSpaceToViewSpaceDepth(raw_depth, params.consts);
 #ifndef DEPTH_NORMALS
 	vec3 reference_normal = normalize(imageLoad(source_normal, pixel).xyz * 2.0 - 1.0);
 	reference_normal.z = -reference_normal.z;
@@ -319,10 +330,16 @@ void main() {
 		for (int x = 0; x <= 1; x++) {
 			ivec2 tap = clamp(base + ivec2(x, y), ivec2(0), work_max);
 			float bilinear = (x == 0 ? 1.0 - fraction.x : fraction.x) * (y == 0 ? 1.0 - fraction.y : fraction.y);
+			if (bilinear <= 0.0) {
+				continue;
+			}
 			float tap_z = texelFetch(source_working_depth, tap, 0).x;
 			vec3 tap_normal = normalize(XeGTAO_R11G11B10_UNORM_to_FLOAT3(imageLoad(source_working_normal, tap).x) * 2.0 - 1.0);
-			float depth_weight = exp(abs(tap_z - reference_z) * neg_inv_depth_sigma);
 			float normal_weight = clamp(dot(tap_normal, reference_normal), 0.0, 1.0);
+			if (normal_weight <= 0.0) {
+				continue;
+			}
+			float depth_weight = exp(abs(tap_z - reference_z) * neg_inv_depth_sigma);
 			float weight = bilinear * depth_weight * normal_weight * normal_weight;
 			sum += resolve_term(tap) * weight;
 			weight_sum += weight;

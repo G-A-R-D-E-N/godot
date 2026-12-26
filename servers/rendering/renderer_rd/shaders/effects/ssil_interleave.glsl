@@ -78,6 +78,7 @@ void main() {
 	float fmxe = (edgesLRTB.y - edgesLRTB.x);
 	float fmye = (edgesLRTB.w - edgesLRTB.z);
 
+	float blendWeightsSum = blendWeights.x + blendWeights.y + blendWeights.z + blendWeights.w;
 	if (blendWeights.y > 0.0) {
 		vec2 uv_horizontal = (base_pos + vec2(fmx + fmxe - 0.5, 0.5 - fmy)) * params.pixel_size;
 		color += textureLod(source_texture, vec3(uv_horizontal, index_horizontal), 0.0) * blendWeights.y;
@@ -90,8 +91,6 @@ void main() {
 		vec2 uv_diagonal = (base_pos + vec2(fmx - 0.5 + fmxe, fmy - 0.5 + fmye)) * params.pixel_size;
 		color += textureLod(source_texture, vec3(uv_diagonal, index_diagonal), 0.0) * blendWeights.w;
 	}
-
-	float blendWeightsSum = blendWeights.x + blendWeights.y + blendWeights.z + blendWeights.w;
 	color *= 1.0 / blendWeightsSum;
 
 	imageStore(dest_image, ssC, color);
