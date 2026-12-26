@@ -569,13 +569,6 @@ RID TextureStreaming::_feedback_buffer_get_next() {
 	return buffer;
 }
 
-uint32_t TextureStreaming::feedback_buffer_material_index(RID p_material) {
-	ERR_NOT_ON_RENDER_THREAD_V(UINT32_MAX);
-	ERR_FAIL_COND_V(p_material.is_null(), UINT32_MAX);
-
-	return current_feedback_buffer.is_valid() ? material_info_owner.get_index(p_material) : UINT32_MAX;
-}
-
 void TextureStreaming::_feedback_handle_data(const PackedByteArray &p_array, RID p_buffer) {
 	if (TextureStreaming::get_singleton() == nullptr) {
 		return;

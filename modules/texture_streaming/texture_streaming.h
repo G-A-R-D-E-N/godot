@@ -764,7 +764,6 @@ public:
 	static void register_project_settings();
 
 	// Feedback Buffer API
-	uint32_t feedback_buffer_material_index(RID p_material);
 	bool has_feedback_buffer() const { return current_feedback_buffer.is_valid(); }
 	uint32_t get_material_number(RID p_material) const { return material_info_owner.get_index(p_material); }
 	RID feedback_buffer_get_uniform_rid();

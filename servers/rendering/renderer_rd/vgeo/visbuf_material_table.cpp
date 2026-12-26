@@ -783,7 +783,7 @@ void VisbufMaterialTable::_set_material_feedback(uint32_t p_id) {
 	const MaterialStorage::MaterialData *data = MaterialStorage::get_singleton()->material_get_data(material_rids[p_id], MaterialStorage::SHADER_TYPE_3D);
 	if (data != nullptr && data->material_feedback_rid.is_valid()) {
 		feedback = data->material_feedback_rid;
-		materials[p_id].feedback_index = TextureStreaming::get_singleton()->feedback_buffer_material_index(feedback);
+		materials[p_id].feedback_index = TextureStreaming::get_singleton()->has_feedback_buffer() ? data->material_feedback_number : UINT32_MAX;
 	}
 #endif
 	streamed_materials += uint32_t(feedback.is_valid()) - uint32_t(material_feedback[p_id].is_valid());
