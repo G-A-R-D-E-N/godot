@@ -494,8 +494,9 @@ void RenderForwardClustered::_fill_own_light_inputs(const RenderDataRD *p_render
 	}
 
 	const RID black = texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
+	const RID transparent = texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_TRANSPARENT);
 	RID bounced = black;
-	RID screen_mirror = black;
+	RID screen_mirror = transparent;
 	RID mirror_levels = black;
 	RID bounce_source = p_rb->get_internal_texture(0);
 	RID mirror_source = bounce_source;
@@ -505,13 +506,13 @@ void RenderForwardClustered::_fill_own_light_inputs(const RenderDataRD *p_render
 	numbers.opens_engine_mirror = is_using_physical_light_units() && (ubo.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_LIGHTING_SOURCES) ? 1u : 0u;
 	if (!p_normals_only && (parts & Pass::OWN_LIGHT_PART_SCREEN) && ss_effects) {
 		const Ref<RenderBufferDataForwardClustered> rb_data = p_rb->get_custom_data(RB_SCOPE_FORWARD_CLUSTERED);
-		const RID bounced_light = (ubo.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_USE_SSIL) ? ss_effects->ssil_get_output(p_rb, rb_data->ss_effects_data.ssil) : RID();
+		const RID bounced_light = (ubo.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_USE_SSIL) ? _get_ss_indirect_output(p_rb, rb_data) : RID();
 		if (bounced_light.is_valid()) {
 			r_inputs.output_flags |= Pass::OWN_LIGHT_BOUNCE;
 			bounced = bounced_light;
 		}
 		const uint32_t mirror_flags = SCREEN_SPACE_EFFECTS_FLAGS_USE_SSR | SCREEN_SPACE_EFFECTS_FLAGS_REFLECT_SSR;
-		const RID mirrored_light = !cluster_draw.gives_mirror && (ubo.ss_effects_flags & mirror_flags) == mirror_flags ? ss_effects->ssr_get_output(p_rb, rb_data->ss_effects_data.ssr) : RID();
+		const RID mirrored_light = !cluster_draw.gives_mirror && rb_data->ss_effects_data.ssr_active && (ubo.ss_effects_flags & mirror_flags) == mirror_flags ? ss_effects->ssr_get_output(p_rb, rb_data->ss_effects_data.ssr) : RID();
 		if (mirrored_light.is_valid()) {
 			r_inputs.output_flags |= Pass::OWN_LIGHT_SCREEN_MIRROR;
 			screen_mirror = mirrored_light;

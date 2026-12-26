@@ -1002,17 +1002,21 @@ uint32_t RenderForwardClustered::_setup_environment(const RenderDataRD *p_render
 		if (p_opaque_render_buffers) {
 			ss_flags |= environment_get_ssao_enabled(p_render_data->environment) && (rd.is_null() || rd->has_texture(RB_SCOPE_SSAO, RB_FINAL)) ? SCREEN_SPACE_EFFECTS_FLAGS_USE_SSAO : 0;
 			bool last_frame_valid = rd.is_null() || !rd->get_history_cut();
-			ss_flags |= (environment_get_ssil_enabled(p_render_data->environment) || environment_get_ssgi_enabled(p_render_data->environment)) && last_frame_valid ? SCREEN_SPACE_EFFECTS_FLAGS_USE_SSIL : 0;
-			ss_flags |= environment_get_ssr_enabled(p_render_data->environment) && last_frame_valid ? SCREEN_SPACE_EFFECTS_FLAGS_USE_SSR : 0;
+			Ref<RenderBufferDataForwardClustered> rb_data;
+			if (rd.is_valid() && rd->has_custom_data(RB_SCOPE_FORWARD_CLUSTERED)) {
+				rb_data = rd->get_custom_data(RB_SCOPE_FORWARD_CLUSTERED);
+			}
+			const bool has_indirect = rb_data.is_valid() && (rb_data->ss_effects_data.ssgi_active || rb_data->ss_effects_data.ssil_active);
+			const bool has_ssr = rb_data.is_valid() && rb_data->ss_effects_data.ssr_active;
+			ss_flags |= has_indirect && last_frame_valid ? SCREEN_SPACE_EFFECTS_FLAGS_USE_SSIL : 0;
+			ss_flags |= has_ssr && last_frame_valid ? SCREEN_SPACE_EFFECTS_FLAGS_USE_SSR : 0;
 			ss_flags |= bool(GLOBAL_GET_CACHED(bool, "rendering/lights_and_shadows/contact_shadow/enabled")) ? SCREEN_SPACE_EFFECTS_FLAGS_USE_SSCS : 0;
 
 			if (rd.is_valid()) {
 				ss_flags |= (!GLOBAL_GET_CACHED(bool, "rendering/environment/screen_space_lighting/legacy_last_frame_source") && rd->get_msaa_3d() == RSE::VIEWPORT_MSAA_DISABLED) ? SCREEN_SPACE_EFFECTS_FLAGS_LIGHTING_SOURCES : 0;
-				Ref<RenderBufferDataForwardClustered> rb_data;
-				if (rd->has_custom_data(RB_SCOPE_FORWARD_CLUSTERED)) {
-					rb_data = rd->get_custom_data(RB_SCOPE_FORWARD_CLUSTERED);
-					ss_flags |= (rb_data.is_valid() && !rb_data->ss_effects_data.ssr.half_size && !rb_data->ss_effects_data.ssr.stochastic) ? SCREEN_SPACE_EFFECTS_FLAGS_RESOLVE_SSR : 0;
-					ss_flags |= (rb_data.is_valid() && rb_data->ss_effects_data.ssr.stochastic) ? SCREEN_SPACE_EFFECTS_FLAGS_STOCHASTIC_SSR : 0;
+				if (rb_data.is_valid()) {
+					ss_flags |= (!rb_data->ss_effects_data.ssr.half_size && !rb_data->ss_effects_data.ssr.stochastic) ? SCREEN_SPACE_EFFECTS_FLAGS_RESOLVE_SSR : 0;
+					ss_flags |= rb_data->ss_effects_data.ssr.stochastic ? SCREEN_SPACE_EFFECTS_FLAGS_STOCHASTIC_SSR : 0;
 				}
 			}
 		}
@@ -2088,6 +2092,19 @@ void RenderForwardClustered::_process_ssgi(Ref<RenderSceneBuffersRD> p_render_bu
 	ss_effects->screen_space_gi(p_render_buffers, rb_data->ss_effects_data.ssgi, p_normal_slices, *copy_effects, settings);
 }
 
+RID RenderForwardClustered::_get_ss_indirect_output(Ref<RenderSceneBuffersRD> p_render_buffers, const Ref<RenderBufferDataForwardClustered> &p_rb_data, int p_view) const {
+	if (p_render_buffers.is_null() || p_rb_data.is_null() || !ss_effects) {
+		return RID();
+	}
+	if (p_rb_data->ss_effects_data.ssgi_active) {
+		return ss_effects->ssgi_get_output(p_render_buffers, p_rb_data->ss_effects_data.ssgi, p_view);
+	}
+	if (p_rb_data->ss_effects_data.ssil_active) {
+		return ss_effects->ssil_get_output(p_render_buffers, p_rb_data->ss_effects_data.ssil, p_view);
+	}
+	return RID();
+}
+
 void RenderForwardClustered::_select_local_contact_shadows(RenderDataRD *p_render_data) {
 	const uint32_t max_lights = MAX(0, GLOBAL_GET_CACHED(int, "rendering/lights_and_shadows/contact_shadow/max_local_lights"));
 	if (max_lights == 0 || p_render_data->lights == nullptr) {
@@ -2215,6 +2232,9 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 		// Our forward clustered custom data buffer will only be available when we're rendering our normal view.
 		// This will not be available when rendering reflection probes.
 		rb_data = rb->get_custom_data(RB_SCOPE_FORWARD_CLUSTERED);
+		rb_data->ss_effects_data.ssil_active = false;
+		rb_data->ss_effects_data.ssgi_active = false;
+		rb_data->ss_effects_data.ssr_active = false;
 	}
 
 	RENDER_TIMESTAMP("Setup Shadows");
@@ -2397,6 +2417,9 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 
 		const bool run_ssgi = p_use_ssgi && rb->has_texture(RB_SCOPE_BOUNCE_SOURCE, RB_SOURCE);
 		const bool run_ssil = p_use_ssil && !run_ssgi;
+		rb_data->ss_effects_data.ssgi_active = run_ssgi;
+		rb_data->ss_effects_data.ssil_active = run_ssil;
+		rb_data->ss_effects_data.ssr_active = p_use_ssr;
 		if (!run_ssgi && rb_data->ss_effects_data.ssgi_history) {
 			rb_data->ss_effects_data.ssgi_history = false;
 		}
@@ -2873,6 +2896,9 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 			global_pipeline_data_required.use_multiview = true;
 		}
 
+		rb_data->ss_effects_data.ssil_active = false;
+		rb_data->ss_effects_data.ssgi_active = false;
+		rb_data->ss_effects_data.ssr_active = false;
 		const bool use_lighting_sources = ss_effects && !GLOBAL_GET_CACHED(bool, "rendering/environment/screen_space_lighting/legacy_last_frame_source") && rb->get_msaa_3d() == RSE::VIEWPORT_MSAA_DISABLED;
 		using_bounce_source = use_lighting_sources && (using_ssil || using_ssgi);
 		using_reflection_source = use_lighting_sources && using_ssr;
@@ -5154,19 +5180,13 @@ RID RenderForwardClustered::_setup_render_pass_uniform_set(RenderListType p_rend
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 33, vfog));
 	}
 	{
-		RID ss_diffuse;
-		if (rb.is_valid() && rb_data.is_valid() && ss_effects) {
-			if (p_render_data && p_render_data->environment.is_valid() && environment_get_ssgi_enabled(p_render_data->environment)) {
-				ss_diffuse = ss_effects->ssgi_get_output(rb, rb_data->ss_effects_data.ssgi);
-			} else {
-				ss_diffuse = ss_effects->ssil_get_output(rb, rb_data->ss_effects_data.ssil);
-			}
-		}
+		RID ss_diffuse = _get_ss_indirect_output(rb, rb_data);
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 34, ss_diffuse.is_valid() ? ss_diffuse : default_black));
 	}
 	{
-		RID ssr = (rb_data.is_valid() && ss_effects) ? ss_effects->ssr_get_output(rb, rb_data->ss_effects_data.ssr) : RID();
-		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 35, ssr.is_valid() ? ssr : default_black));
+		const RID default_transparent = texture_storage->texture_rd_get_default(is_multiview ? RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_TRANSPARENT : RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_TRANSPARENT);
+		RID ssr = (rb_data.is_valid() && ss_effects && rb_data->ss_effects_data.ssr_active) ? ss_effects->ssr_get_output(rb, rb_data->ss_effects_data.ssr) : RID();
+		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 35, ssr.is_valid() ? ssr : default_transparent));
 	}
 	{
 		RID ssr_mip_level = (rb_data.is_valid() && !rb_data->ss_effects_data.ssr.half_size && !rb_data->ss_effects_data.ssr.stochastic && rb->has_texture(RB_SCOPE_SSR, RB_MIP_LEVEL)) ? rb->get_texture(RB_SCOPE_SSR, RB_MIP_LEVEL) : RID();
