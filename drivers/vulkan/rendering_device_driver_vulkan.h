@@ -39,6 +39,7 @@
 #include "drivers/vulkan/vulkan_dxgi_present.h"
 #include "drivers/vulkan/vulkan_mesh_shader_ext.h"
 #include "drivers/vulkan/vulkan_omm_types.h"
+#include "drivers/vulkan/vulkan_pipeline_store.h"
 #include "drivers/vulkan/vulkan_ser_types.h"
 #include "drivers/vulkan/vulkan_vma_reserve.h"
 #include "servers/rendering/rendering_device_driver.h"
@@ -661,8 +662,13 @@ private:
 	VkPipelineCache _pipeline_cache_from_data(const Vector<uint8_t> &p_data);
 	_FORCE_INLINE_ VkPipelineCache _pipeline_cache_to_save() const { return pipelines_cache.vk_new_cache != VK_NULL_HANDLE ? pipelines_cache.vk_new_cache : pipelines_cache.vk_cache; }
 
+	VulkanPipelineStore pipeline_store;
+
 	template <typename CreateInfo, typename Create>
-	_FORCE_INLINE_ VkResult _create_pipeline_from_stores(CreateInfo &r_create_info, Create p_create) {
+	_FORCE_INLINE_ VkResult _create_pipeline_from_stores(CreateInfo &r_create_info, const VkPipeline &p_pipeline, Create p_create) {
+		if (pipeline_store.is_open()) {
+			return pipeline_store.create_pipeline(r_create_info, p_pipeline, p_create);
+		}
 		if (pipelines_cache.vk_new_cache != VK_NULL_HANDLE) {
 			r_create_info.flags |= VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT;
 			const VkResult err = p_create(pipelines_cache.vk_cache);
@@ -692,6 +698,7 @@ public:
 	virtual Vector<uint8_t> pipeline_cache_serialize() override final;
 	virtual bool pipeline_cache_keep_new_apart(const Vector<uint8_t> &p_data) override final;
 	virtual bool pipeline_cache_join_new() override final;
+	virtual bool pipeline_store_open(const String &p_folder) override final;
 
 	/*******************/
 	/**** RENDERING ****/

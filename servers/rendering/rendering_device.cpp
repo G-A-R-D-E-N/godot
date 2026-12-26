@@ -9925,7 +9925,10 @@ Error RenderingDevice::initialize(RenderingContextDriver *p_context, DisplayServ
 			pipeline_cache_file_path += "." + file_key.validate_filename().replace_char(' ', '_');
 		}
 		pipeline_cache_file_path += ".cache";
-
+	}
+	if (!pipeline_cache_file_path.is_empty() && driver->pipeline_store_open(pipeline_cache_file_path.get_basename() + ".pipelines")) {
+		print_verbose("Every compiled pipeline is saved in a file of its own.");
+	} else if (!pipeline_cache_file_path.is_empty()) {
 		Vector<uint8_t> cache_data = _load_pipeline_cache();
 		pipeline_cache_enabled = driver->pipeline_cache_create(cache_data);
 		if (pipeline_cache_enabled) {
