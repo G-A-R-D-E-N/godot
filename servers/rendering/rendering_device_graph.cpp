@@ -2052,7 +2052,7 @@ void RenderingDeviceGraph::add_driver_callback(RDD::DriverCallback p_callback, v
 	int32_t command_index;
 	RecordedDriverCallbackCommand *command = static_cast<RecordedDriverCallbackCommand *>(_allocate_command(sizeof(RecordedDriverCallbackCommand), command_index));
 	command->type = RecordedCommand::TYPE_DRIVER_CALLBACK;
-	BitField<RDD::PipelineStageBits> stages;
+	BitField<RDD::PipelineStageBits> stages = {};
 	for (uint32_t i = 0; i < p_usages.size(); i++) {
 		switch (p_usages[i]) {
 			case RESOURCE_USAGE_COPY_FROM:
