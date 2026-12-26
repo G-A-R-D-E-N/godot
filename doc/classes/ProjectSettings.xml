@@ -4085,6 +4085,9 @@
 			If [code]true[/code] and clusters are on (see [member rendering/occlusion/visbuf_hybrid]), a mesh surface keeps its vertex, attribute and index data in normal memory until a draw, a shadow or a read needs them on the graphics card. Surfaces that are only drawn as clusters then take no second copy of their data in video memory. The first use of a surface takes slightly longer.
 			[b]Note:[/b] This property is only read when the project starts. It only works with [member rendering/limits/meshes/share_equal_buffers] and the Forward+ renderer. Surfaces with skinning or blend shapes always get their buffers at once.
 		</member>
+		<member name="rendering/limits/meshes/pose_motion_frames" type="int" setter="" getter="" default="2">
+			How many frames may lie between two poses of a mesh with a skeleton or blend shapes so that its motion vectors still follow the change of the pose. A mesh whose pose changes less often is treated as if its shape had not moved, which leaves trails with temporal antialiasing. Raise this when animations are updated less often than frames are drawn.
+		</member>
 		<member name="rendering/limits/meshes/share_equal_buffers" type="bool" setter="" getter="" default="true">
 			If [code]true[/code], mesh surfaces with exactly the same vertex, attribute or index data use one buffer on the graphics card. This saves memory and loading time when many mesh files hold the same model. A surface gets its own copy when its data is changed with [method RenderingServer.mesh_surface_update_vertex_region] or a similar method. Surfaces with skinning, blend shapes or [constant Mesh.ARRAY_FLAG_USE_STORAGE_BUFFER] always have their own buffers.
 			[b]Note:[/b] This property is only read when the project starts. It is only supported by the Forward+ and Mobile renderers.
@@ -4115,11 +4118,17 @@
 		<member name="rendering/limits/spatial_indexer/cull_groups_first" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], objects are culled in groups of 64 first. A group outside the camera's view, and outside every part of a directional shadow that is drawn in this frame, is passed over with a single test. The result is the same. Makes culling cheaper in scenes with tens of thousands of objects.
 		</member>
+		<member name="rendering/limits/spatial_indexer/ignore_moves_to_same_place" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], an object that is updated for another reason than a move, such as a changed material, does not count as moved. It keeps its place in the cluster renderer instead of leaving it for two frames.
+		</member>
 		<member name="rendering/limits/spatial_indexer/keep_unchanged_pairs" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], an object that moves keeps its links to the lights and volumes it still touches, and only links that begin or end are changed. The links are the same as after rebuilding all of them on every move, which is the default. Only their order can differ, which matters when an object touches more probes, decals or voxel GI volumes than the renderer can use.
 		</member>
 		<member name="rendering/limits/spatial_indexer/light_pair_margin" type="float" setter="" getter="" default="0.0">
 			If greater than [code]0.0[/code], omni, spot and area lights look for the objects around them in a box that is larger by this margin (in meters) on every side. As long as a light stays inside that box, it can move without searching for its objects again. This makes flickering lights that move a little in every frame much cheaper. The lighting itself doesn't change. Has no effect with renderers that keep a list of lights per object, such as Mobile.
+		</member>
+		<member name="rendering/limits/spatial_indexer/moves_count_for_next_frame" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], a move that is applied between two frames counts for the frame that is drawn next. If [code]false[/code], it counts for the frame that is already finished when another object is freed in the same moment, and the moved object loses its motion vector.
 		</member>
 		<member name="rendering/limits/spatial_indexer/threaded_cull_minimum_instances" type="int" setter="" getter="" default="1000">
 			The minimum number of instances that must be present in a scene to enable culling computations on multiple threads. If a scene has fewer instances than this number, culling is done on a single thread.
@@ -4225,6 +4234,9 @@
 		</member>
 		<member name="rendering/occlusion/visbuf_mirror_inputs" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], the cluster renderer writes what screen-space reflections need while it lights its surfaces, and the reflections are added to them afterwards. If [code]false[/code], the materials of all clusters are read in an extra step before the reflections. Has no effect in frames where something else needs the normals of clusters before lighting, such as screen-space indirect lighting, global illumination or ambient occlusion that does not use [member rendering/environment/gtao/normals_from_depth], in frames with the stochastic reflections, and in frames with full-size reflections unless [member rendering/environment/screen_space_lighting/legacy_last_frame_source] is enabled.
+		</member>
+		<member name="rendering/occlusion/visbuf_moving_objects_rest_frames" type="int" setter="" getter="" default="0">
+			An object that moves again and again is drawn without clusters until it has rested for this many frames. If [code]0[/code], it returns to the clusters two frames after each move, so an object moved by physics changes between two levels of detail many times a second.
 		</member>
 		<member name="rendering/occlusion/visbuf_near_first" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], near clusters are drawn before distant ones, so more hidden points are skipped.

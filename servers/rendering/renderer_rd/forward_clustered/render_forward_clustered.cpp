@@ -1315,7 +1315,7 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 			inst->prev_transform = inst->transform;
 			inst->transform_status = GeometryInstanceForwardClustered::TransformStatus::NONE;
 		}
-		const bool vb_inst_ok = visbuf_live && !debug_overdraw && !uses_lightmap && !(needs_motion && is_dynamic) && (fade_alpha >= FADE_ALPHA_PASS_THRESHOLD || (inst->dithered_fade_cache && !dots_move));
+		const bool vb_inst_ok = visbuf_live && !debug_overdraw && !uses_lightmap && !(needs_motion && (is_dynamic || frame < inst->moves_until_frame)) && (fade_alpha >= FADE_ALPHA_PASS_THRESHOLD || (inst->dithered_fade_cache && !dots_move));
 
 		const uint32_t first_cluster_surface = visbuf_submitted_surfaces.size();
 		const uint32_t first_cluster_batch = keeps_clusters ? RendererRD::VisbufPass::get_pending_batch_count() : 0u;
@@ -6752,10 +6752,16 @@ void RenderForwardClustered::GeometryInstanceForwardClustered::set_surface_mater
 }
 
 void RenderForwardClustered::GeometryInstanceForwardClustered::set_transform(const Transform3D &p_transform, const AABB &p_aabb, const AABB &p_transformed_aabb) {
-	uint64_t frame = RSG::rasterizer->get_frame_number();
+	const bool counts_for_next_frame = GLOBAL_GET_CACHED(bool, "rendering/limits/spatial_indexer/moves_count_for_next_frame");
+	const uint64_t frame = counts_for_next_frame ? RSG::rasterizer->get_next_drawn_frame_number() : RSG::rasterizer->get_frame_number();
+	const bool stays = p_transform == transform && GLOBAL_GET_CACHED(bool, "rendering/limits/spatial_indexer/ignore_moves_to_same_place");
 	if (unlikely(prev_transform_change_frame == 0xFFFFFFFF)) {
 		prev_transform = p_transform;
-	} else if (frame != prev_transform_change_frame) {
+	} else if (!stays && frame != prev_transform_change_frame) {
+		const uint64_t rest_frames = GLOBAL_GET_CACHED(uint32_t, "rendering/occlusion/visbuf_moving_objects_rest_frames");
+		if (frame - prev_transform_change_frame <= rest_frames) {
+			moves_until_frame = frame + rest_frames;
+		}
 		prev_transform = transform;
 		prev_transform_change_frame = frame;
 		transform_status = TransformStatus::MOVED;

@@ -121,6 +121,7 @@ protected:
 	double delta = 0.0;
 
 	static uint64_t frame;
+	bool draws_frame = false;
 	static RendererCompositorRD *singleton;
 
 	BlitPipelines _get_blit_pipelines_for_format(RenderingDevice::FramebufferFormatID format);
@@ -153,6 +154,7 @@ public:
 	virtual void finalize() override;
 
 	_ALWAYS_INLINE_ virtual uint64_t get_frame_number() const override { return frame; }
+	virtual uint64_t get_next_drawn_frame_number() const override { return draws_frame ? frame : frame + 1; }
 	_ALWAYS_INLINE_ virtual double get_frame_delta_time() const override { return delta; }
 	_ALWAYS_INLINE_ virtual double get_total_time() const override { return time; }
 	_ALWAYS_INLINE_ virtual bool can_create_resources_async() const override { return true; }

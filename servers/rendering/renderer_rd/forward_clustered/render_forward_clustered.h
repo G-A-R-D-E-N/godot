@@ -914,6 +914,7 @@ private:
 
 		//used during setup
 		uint64_t prev_transform_change_frame = 0xFFFFFFFF;
+		uint64_t moves_until_frame = 0;
 		enum TransformStatus {
 			NONE,
 			MOVED,

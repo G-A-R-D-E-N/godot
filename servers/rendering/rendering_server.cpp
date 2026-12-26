@@ -4114,6 +4114,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF("rendering/occlusion/visbuf_hybrid", false);
 	GLOBAL_DEF("rendering/occlusion/visbuf_draw_surfaces", true);
 	GLOBAL_DEF("rendering/occlusion/visbuf_keep_surfaces", true);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/occlusion/visbuf_moving_objects_rest_frames", PROPERTY_HINT_RANGE, "0,120,1,suffix:frames"), 0);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/occlusion/visbuf_lod_error_px", PROPERTY_HINT_RANGE, "0,64,0.1"), 1.0);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/occlusion/visbuf_smallest_object_px", PROPERTY_HINT_RANGE, "0,16,0.1"), 0.0);
 	GLOBAL_DEF("rendering/occlusion/visbuf_spread_new_trees", false);
@@ -4363,6 +4364,9 @@ void RenderingServer::init() {
 	GLOBAL_DEF("rendering/limits/spatial_indexer/keep_unchanged_pairs", false);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/limits/spatial_indexer/light_pair_margin", PROPERTY_HINT_RANGE, "0,2,0.01,or_greater,suffix:m"), 0.0);
 	GLOBAL_DEF("rendering/limits/spatial_indexer/update_all_on_free", true);
+	GLOBAL_DEF("rendering/limits/spatial_indexer/moves_count_for_next_frame", false);
+	GLOBAL_DEF("rendering/limits/spatial_indexer/ignore_moves_to_same_place", false);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/limits/meshes/pose_motion_frames", PROPERTY_HINT_RANGE, "2,120,1,suffix:frames"), 2);
 	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/limits/spatial_indexer/threaded_cull_minimum_instances", PROPERTY_HINT_RANGE, "32,65536,1"), 1000);
 
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/limits/cluster_builder/max_clustered_elements", PROPERTY_HINT_RANGE, "32,8192,1"), 512);
