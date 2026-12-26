@@ -1604,6 +1604,10 @@ Vector<uint8_t> RenderingDevice::buffer_get_data(RID p_buffer, uint32_t p_offset
 
 	driver->buffer_free(tmp_buffer);
 
+	if (!is_main_instance) {
+		_deliver_downloads();
+	}
+
 	return buffer_data;
 }
 
@@ -1750,6 +1754,9 @@ Error RenderingDevice::buffer_get_data_multiple(const LocalVector<RID> &p_buffer
 
 	const Error err = _copy_from_readback(tmp_buffer, buffers, offsets, r_data);
 	driver->buffer_free(tmp_buffer);
+	if (!is_main_instance) {
+		_deliver_downloads();
+	}
 	return err;
 }
 
@@ -3218,6 +3225,10 @@ Vector<uint8_t> RenderingDevice::texture_get_data(RID p_texture, uint32_t p_laye
 		driver->buffer_unmap(tmp_buffer);
 		driver->buffer_free(tmp_buffer);
 
+		if (!is_main_instance) {
+			_deliver_downloads();
+		}
+
 		return buffer_data;
 	}
 }
@@ -3289,6 +3300,9 @@ Error RenderingDevice::texture_get_data_async(RID p_texture, uint32_t p_layer, c
 						frames[frame].download_texture_staging_buffers.resize(get_data_request.frame_local_index);
 						frames[frame].download_buffer_texture_copy_regions.resize(get_data_request.frame_local_index);
 						frames[frame].download_texture_mipmap_offsets.resize(get_data_request.frame_local_index);
+						if (tex->usage_flags & TEXTURE_USAGE_CPU_READ_BIT) {
+							_flush_and_stall_for_all_frames();
+						}
 						const PackedByteArray data = texture_get_data(p_texture, p_layer);
 						ERR_FAIL_COND_V(data.is_empty(), ERR_CANT_CREATE);
 						download_answers.push_back({ p_callback, data });
