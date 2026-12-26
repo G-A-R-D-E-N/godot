@@ -573,6 +573,7 @@ private:
 	bool draws_kept = false;
 	float crowd_error_scale = 1.0f;
 	uint32_t crowd_check_frame = 0;
+	bool looked_without_pyramid = false;
 	VisbufMaterialTable material_table;
 	SceneInputs live_frame_inputs;
 	FrameParams live_frame_params;

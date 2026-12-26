@@ -875,7 +875,7 @@ void VisbufPass::_coarsen_when_crowded() {
 	const bool may_crowd = _get_listed_clusters() > MAX_LIVE_CLUSTERS && get_lod_error_px() > 0.0f;
 	if (!may_crowd) {
 		crowd_error_scale = MAX(crowd_error_scale * 0.99f, 1.0f);
-	} else if ((crowd_check_frame++ % 4u) == 0u) {
+	} else if (!looked_without_pyramid && (crowd_check_frame++ % 4u) == 0u) {
 		RD::get_singleton()->buffer_get_data_async(hw_draw_count_buffer, callable_mp_static(&VisbufPass::_use_drawn_count), 4 * sizeof(uint32_t), sizeof(uint32_t));
 	}
 }
@@ -979,6 +979,7 @@ void VisbufPass::classify_clusters(const SceneInputs &p_inputs, const FrameParam
 			collects_stats = true;
 		}
 		_coarsen_when_crowded();
+		looked_without_pyramid = p_frame.looks_twice && p_frame.hiz_mipmaps == 0;
 		_reset_indirect_counters();
 	}
 	_reset_sw_queue();
