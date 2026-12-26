@@ -1385,7 +1385,7 @@ void SSEffects::ssil_store_previous_depth(Ref<RenderSceneBuffersRD> p_render_buf
 		const RD::TextureFormat format = p_render_buffers->get_texture_format(RB_SCOPE_SSDS, RB_LINEAR_DEPTH);
 		p_render_buffers->create_texture(RB_SCOPE_SSDS, RB_LINEAR_DEPTH_PREVIOUS, format.format, format.usage_bits, format.samples, Size2i(format.width, format.height), format.array_layers, format.mipmaps);
 	}
-	p_render_buffers->swap_textures(RB_SCOPE_SSDS, RB_LINEAR_DEPTH, RB_SCOPE_SSDS, RB_LINEAR_DEPTH_PREVIOUS);
+	ERR_FAIL_COND(!p_render_buffers->swap_textures(RB_SCOPE_SSDS, RB_LINEAR_DEPTH, RB_SCOPE_SSDS, RB_LINEAR_DEPTH_PREVIOUS));
 }
 
 /* SSAO */
