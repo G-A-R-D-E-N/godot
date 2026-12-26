@@ -59,6 +59,10 @@ vec2 plane_gradient;
 float plane_base;
 float plane_bias;
 
+float smaller_slope(float p_backward, float p_forward) {
+	return abs(p_forward) <= abs(p_backward) ? p_forward : p_backward;
+}
+
 float occluder_delta(int p_index, int p_offset, float p_start_depth, float p_depth_scale, float p_limit) {
 	float depth_delta = abs(p_start_depth - DepthData[p_index] * p_depth_scale);
 	if (plane_valid && depth_delta < p_limit) {
@@ -81,10 +85,6 @@ float occluder_delta(int p_index, int p_offset, float p_start_depth, float p_dep
 		}
 	}
 	return depth_delta;
-}
-
-float smaller_slope(float p_backward, float p_forward) {
-	return abs(p_forward) <= abs(p_backward) ? p_forward : p_backward;
 }
 
 // https://www.iryoku.com/next-generation-post-processing-in-call-of-duty-advanced-warfare
