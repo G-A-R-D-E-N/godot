@@ -9532,8 +9532,8 @@ void RenderingDevice::_execute_frame(uint32_t p_frame, bool p_present) {
 	const bool separate_present_queue = main_queue != present_queue;
 
 	// The semaphore is required if the frame can be presented and a separate present queue is used;
-	// since the separate queue will wait for that semaphore before presenting.
-	const RDD::SemaphoreID semaphore = (frame_can_present && separate_present_queue)
+	// since the separate queue (or separated recovery present) will wait for that semaphore before presenting.
+	const RDD::SemaphoreID semaphore = (frame_can_present && (separate_present_queue || part_failed))
 			? frames[p_frame].semaphore
 			: RDD::SemaphoreID(nullptr);
 	const bool present_swap_chain = frame_can_present && !separate_present_queue;
@@ -9541,19 +9541,20 @@ void RenderingDevice::_execute_frame(uint32_t p_frame, bool p_present) {
 	bool fence_submitted = true;
 	if (part_failed) {
 		// A split-frame part failed to submit: do not execute dependent draws/barriers against missing work.
-		// Submit an empty command buffer list to consume restored wait semaphores and signal the frame fence.
+		// Submit an empty command buffer list with no swapchains so submit success is tracked independently of present.
 		const Error submit_err = driver->command_queue_execute_and_present(
 				main_queue,
 				frames[p_frame].semaphores_to_wait_on,
 				{},
 				semaphore ? VectorView<RDD::SemaphoreID>(semaphore) : VectorView<RDD::SemaphoreID>(),
 				frames[p_frame].fence,
-				present_swap_chain ? VectorView<RDD::SwapChainID>(frames[p_frame].swap_chains_to_present) : VectorView<RDD::SwapChainID>());
-		frames[p_frame].semaphores_to_wait_on.clear();
+				{});
 		frames[p_frame].command_buffer_pool.buffers_used = 0;
 		if (submit_err != OK) {
-			ERR_PRINT(vformat("Failed to submit split-frame recovery sync (error %d).", (int)submit_err));
+			ERR_PRINT(vformat("Failed to submit split-frame recovery sync (error %d); preserving wait semaphores.", (int)submit_err));
 			fence_submitted = false;
+		} else {
+			frames[p_frame].semaphores_to_wait_on.clear();
 		}
 	} else {
 		execute_chained_cmds(p_frame, present_swap_chain, frames[p_frame].fence, semaphore);
@@ -9563,9 +9564,14 @@ void RenderingDevice::_execute_frame(uint32_t p_frame, bool p_present) {
 	frames[p_frame].fence_signaled = fence_submitted;
 
 	if (frame_can_present) {
-		if (separate_present_queue && fence_submitted) {
-			// Issue the presentation separately if the presentation queue is different from the main queue.
-			driver->command_queue_execute_and_present(present_queue, frames[p_frame].semaphore, {}, {}, {}, frames[p_frame].swap_chains_to_present);
+		if (fence_submitted) {
+			if (separate_present_queue) {
+				// Issue the presentation separately if the presentation queue is different from the main queue.
+				driver->command_queue_execute_and_present(present_queue, frames[p_frame].semaphore, {}, {}, {}, frames[p_frame].swap_chains_to_present);
+			} else if (part_failed) {
+				// Recovery submitted without swapchains to separate submit error from present error; present now.
+				driver->command_queue_execute_and_present(main_queue, frames[p_frame].semaphore, {}, {}, {}, frames[p_frame].swap_chains_to_present);
+			}
 		}
 
 		frames[p_frame].swap_chains_to_present.clear();
@@ -9575,6 +9581,22 @@ void RenderingDevice::_execute_frame(uint32_t p_frame, bool p_present) {
 void RenderingDevice::_stall_for_frame(uint32_t p_frame, bool p_finish_downloads) {
 	if (frame_end_thread.pending && frame_end_thread.frame == p_frame) {
 		_frame_end_join();
+	}
+
+	if (!frames[p_frame].fence_signaled && frames[p_frame].part_submit_failed) {
+		const Error sync_err = driver->command_queue_execute_and_present(
+				main_queue,
+				frames[p_frame].semaphores_to_wait_on,
+				{},
+				{},
+				frames[p_frame].fence,
+				{});
+		if (sync_err == OK) {
+			frames[p_frame].semaphores_to_wait_on.clear();
+			frames[p_frame].fence_signaled = true;
+		} else {
+			ERR_PRINT(vformat("Failed to submit recovery fence while stalling for frame %u (error %d).", p_frame, (int)sync_err));
+		}
 	}
 
 	if (frames[p_frame].fence_signaled) {
