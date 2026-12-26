@@ -181,6 +181,7 @@ void godotsharp_internal_object_disposed(Object *p_ptr, GCHandleIntPtr p_gchandl
 
 	if (data) {
 		CSharpScriptBinding &script_binding = ((RBMap<Object *, CSharpScriptBinding>::Element *)data)->get();
+		MutexLock binding_lock(p_ptr->get_instance_binding_mutex());
 		if (script_binding.inited.is_set()) {
 			if (!script_binding.gchandle.is_released()) {
 				CSharpLanguage::release_binding_gchandle_thread_safe(p_gchandle_to_free, script_binding);
@@ -276,7 +277,9 @@ GCHandleIntPtr godotsharp_internal_unmanaged_get_script_instance_managed(Object 
 	return { nullptr };
 }
 
-GCHandleIntPtr godotsharp_internal_unmanaged_get_instance_binding_managed(Object *p_unmanaged) {
+using CaptureGCHandleTargetCallback = bool(GD_CLR_STDCALL *)(GCHandleIntPtr);
+
+GCHandleIntPtr godotsharp_internal_unmanaged_get_instance_binding_managed(Object *p_unmanaged, CaptureGCHandleTargetCallback p_capture_target) {
 #ifdef DEBUG_ENABLED
 	CRASH_COND(!p_unmanaged);
 #endif
@@ -284,14 +287,20 @@ GCHandleIntPtr godotsharp_internal_unmanaged_get_instance_binding_managed(Object
 	void *data = CSharpLanguage::get_instance_binding_with_setup(p_unmanaged);
 	ERR_FAIL_NULL_V(data, { nullptr });
 	CSharpScriptBinding &script_binding = ((RBMap<Object *, CSharpScriptBinding>::Element *)data)->value();
+
+	MutexLock binding_lock(p_unmanaged->get_instance_binding_mutex());
 	if (!script_binding.inited.is_set()) {
 		return { nullptr };
 	}
 
-	return script_binding.gchandle.get_intptr();
+	GCHandleIntPtr current_gchandle = script_binding.gchandle.get_intptr();
+	if (p_capture_target && current_gchandle.value != nullptr) {
+		p_capture_target(current_gchandle);
+	}
+	return current_gchandle;
 }
 
-GCHandleIntPtr godotsharp_internal_unmanaged_instance_binding_create_managed(Object *p_unmanaged, GCHandleIntPtr p_old_gchandle) {
+GCHandleIntPtr godotsharp_internal_unmanaged_instance_binding_create_managed(Object *p_unmanaged, GCHandleIntPtr p_old_gchandle, CaptureGCHandleTargetCallback p_capture_target) {
 	_stop_foreign_thread_after_close();
 #ifdef DEBUG_ENABLED
 	CRASH_COND(!p_unmanaged);
@@ -310,6 +319,9 @@ GCHandleIntPtr godotsharp_internal_unmanaged_instance_binding_create_managed(Obj
 		MutexLock binding_lock(p_unmanaged->get_instance_binding_mutex());
 		GCHandleIntPtr current_gchandle = gchandle.get_intptr();
 		if (current_gchandle.value != nullptr && current_gchandle.value != p_old_gchandle.value) {
+			if (p_capture_target) {
+				p_capture_target(current_gchandle);
+			}
 			return current_gchandle;
 		}
 		if (current_gchandle.value != nullptr) {
@@ -350,7 +362,11 @@ GCHandleIntPtr godotsharp_internal_unmanaged_instance_binding_create_managed(Obj
 	gchandle = MonoGCHandleData(strong_gchandle, gdmono::GCHandleType::STRONG_HANDLE);
 	script_binding.inited.set();
 
-	return gchandle.get_intptr();
+	GCHandleIntPtr result_gchandle = gchandle.get_intptr();
+	if (p_capture_target && result_gchandle.value != nullptr) {
+		p_capture_target(result_gchandle);
+	}
+	return result_gchandle;
 }
 
 void godotsharp_internal_tie_native_managed_to_unmanaged(GCHandleIntPtr p_gchandle_intptr, Object *p_unmanaged, const StringName *p_native_name, bool p_ref_counted) {

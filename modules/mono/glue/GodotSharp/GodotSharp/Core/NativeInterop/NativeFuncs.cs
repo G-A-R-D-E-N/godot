@@ -94,10 +94,11 @@ namespace Godot.NativeInterop
         internal static partial IntPtr godotsharp_internal_unmanaged_get_script_instance_managed(IntPtr p_unmanaged,
             out godot_bool r_has_cs_script_instance);
 
-        internal static partial IntPtr godotsharp_internal_unmanaged_get_instance_binding_managed(IntPtr p_unmanaged);
+        internal static partial IntPtr godotsharp_internal_unmanaged_get_instance_binding_managed(IntPtr p_unmanaged,
+            delegate* unmanaged<IntPtr, godot_bool> p_capture_target);
 
         internal static partial IntPtr godotsharp_internal_unmanaged_instance_binding_create_managed(IntPtr p_unmanaged,
-            IntPtr oldGCHandlePtr);
+            IntPtr oldGCHandlePtr, delegate* unmanaged<IntPtr, godot_bool> p_capture_target);
 
         internal static partial void godotsharp_internal_new_csharp_script(godot_ref* r_dest);
 

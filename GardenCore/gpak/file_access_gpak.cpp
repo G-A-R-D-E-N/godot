@@ -213,6 +213,45 @@ bool FileAccessGpak::_refill_zstd_input() const {
 	return true;
 }
 
+bool FileAccessGpak::_finalize_zstd_stream() const {
+	if (stream_out_pos < stream_out_size) {
+		last_error = ERR_FILE_CORRUPT;
+		return false;
+	}
+
+	while (!stream_frame_done) {
+		if (!_refill_zstd_input()) {
+			return false;
+		}
+
+		ZSTD_inBuffer in_b = { stream_in_buf.ptr(), stream_in_size, stream_in_pos };
+		ZSTD_outBuffer out_b = { stream_out_buf.ptrw(), static_cast<size_t>(stream_out_buf.size()), 0 };
+		const size_t ret = ZSTD_decompressStream(dctx, &out_b, &in_b);
+		if (ZSTD_isError(ret) || out_b.pos > 0) {
+			last_error = ERR_FILE_CORRUPT;
+			return false;
+		}
+
+		const bool made_progress = (in_b.pos > stream_in_pos);
+		stream_in_pos = in_b.pos;
+		if (ret == 0) {
+			stream_frame_done = true;
+			break;
+		}
+		if (!made_progress) {
+			last_error = ERR_FILE_CORRUPT;
+			return false;
+		}
+	}
+
+	if (compressed_consumed != entry.compressed_size || stream_in_pos != stream_in_size) {
+		last_error = ERR_FILE_CORRUPT;
+		return false;
+	}
+
+	return true;
+}
+
 uint64_t FileAccessGpak::_read_zstd_stream(uint8_t *p_dst, uint64_t p_length) const {
 	if (dctx == nullptr || f.is_null() || last_error == ERR_FILE_CORRUPT) {
 		return 0;
@@ -232,8 +271,12 @@ uint64_t FileAccessGpak::_read_zstd_stream(uint8_t *p_dst, uint64_t p_length) co
 			continue;
 		}
 
-		if (pos >= entry.uncompressed_size || !_refill_zstd_input()) {
-			return pos >= entry.uncompressed_size ? total_written : 0;
+		if (pos >= entry.uncompressed_size) {
+			break;
+		}
+		if (stream_frame_done || !_refill_zstd_input()) {
+			last_error = ERR_FILE_CORRUPT;
+			return 0;
 		}
 
 		ZSTD_inBuffer in_b = { stream_in_buf.ptr(), stream_in_size, stream_in_pos };
@@ -255,6 +298,10 @@ uint64_t FileAccessGpak::_read_zstd_stream(uint8_t *p_dst, uint64_t p_length) co
 			last_error = ERR_FILE_CORRUPT;
 			return 0;
 		}
+	}
+
+	if (pos == entry.uncompressed_size && !_finalize_zstd_stream()) {
+		return 0;
 	}
 
 	return total_written;
