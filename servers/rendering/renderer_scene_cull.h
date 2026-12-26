@@ -1429,7 +1429,7 @@ public:
 	void _hold_shadow_until_ready(Instance *p_instance) const;
 	void _cast_shadows_of_ready_instances() const;
 	void _set_no_raster_shadow(Instance *p_instance, bool p_enabled) const;
-	void _update_captures_around(const Instance *p_instance) const;
+	void _update_captures_around(const Instance *p_instance, bool p_only_shadow_changed = false) const;
 
 	void render_particle_colliders();
 	void _plan_reflection_probe_again(InstanceReflectionProbeData *p_probe);

@@ -1667,7 +1667,12 @@ void RendererSceneCull::instance_geometry_set_cast_shadows_setting(RID p_instanc
 	if (instance->cast_shadows == p_shadow_casting_setting) {
 		return;
 	}
+	const bool cast_none = instance->cast_shadows == RSE::SHADOW_CASTING_SETTING_OFF;
 	instance->cast_shadows = p_shadow_casting_setting;
+	if (cast_none && instance->indexer_id.is_valid() && !instance->no_raster_shadow && _shadow_has_to_wait(instance)) {
+		_set_no_raster_shadow(instance, true);
+		_instance_shadow_wait_list.add_last(&instance->shadow_wait_item);
+	}
 
 	if (instance->scenario && instance->array_index >= 0) {
 		InstanceData &idata = instance->scenario->instance_data[instance->array_index];
@@ -5368,7 +5373,7 @@ void RendererSceneCull::_hold_shadow_until_ready(Instance *p_instance) const {
 }
 
 void RendererSceneCull::_cast_shadows_of_ready_instances() const {
-	constexpr uint64_t CHECK_BUDGET_USEC = 200;
+	constexpr uint64_t LEAST_CHECK_BUDGET_USEC = 200;
 	constexpr uint64_t CONTINUE_AFTER_USEC = 10000;
 	constexpr uint64_t CHECK_AGAIN_AFTER_USEC = 100000;
 	if (_instance_shadow_wait_list.first() == nullptr) {
@@ -5379,9 +5384,11 @@ void RendererSceneCull::_cast_shadows_of_ready_instances() const {
 		return;
 	}
 	scene_render->begin_pipelines_ready_checks();
+	const uint64_t budget_usec = MAX(LEAST_CHECK_BUDGET_USEC, (uint64_t)_least_new_instances_budget_usec);
 	const SelfList<Instance> *first_waiting = nullptr;
 	SelfList<Instance> *E = _instance_shadow_wait_list.first();
-	for (; E != nullptr && E != first_waiting && OS::get_singleton()->get_ticks_usec() - start_usec < CHECK_BUDGET_USEC; E = _instance_shadow_wait_list.first()) {
+	const SelfList<Instance> *first = E;
+	for (; E != nullptr && E != first_waiting && (E == first || OS::get_singleton()->get_ticks_usec() - start_usec < budget_usec); E = _instance_shadow_wait_list.first()) {
 		Instance *instance = E->self();
 		_instance_shadow_wait_list.remove(E);
 		if (_shadow_has_to_wait(instance)) {
@@ -5393,7 +5400,7 @@ void RendererSceneCull::_cast_shadows_of_ready_instances() const {
 		}
 		_set_no_raster_shadow(instance, false);
 		if (instance->indexer_id.is_valid()) {
-			_update_captures_around(instance);
+			_update_captures_around(instance, true);
 		}
 	}
 	_next_shadow_wait_check_usec = start_usec + (E == nullptr || E == first_waiting ? CHECK_AGAIN_AFTER_USEC : CONTINUE_AFTER_USEC);
@@ -5437,15 +5444,19 @@ int RendererSceneCull::count_instances_waiting_for_pipelines(const AABB &p_box) 
 	return count + int(scene_render->leaves_out_surfaces(RSG::rasterizer->get_frame_number()));
 }
 
-void RendererSceneCull::_update_captures_around(const Instance *p_instance) const {
+void RendererSceneCull::_update_captures_around(const Instance *p_instance, bool p_only_shadow_changed) const {
 	struct MarkCapture {
 		const RendererSceneCull *cull;
+		bool only_shadow_changed;
 		_FORCE_INLINE_ bool operator()(void *p_data) {
 			Instance *volume = (Instance *)p_data;
 			if (volume->base_type == RSE::INSTANCE_REFLECTION_PROBE) {
+				if (only_shadow_changed && !RSG::light_storage->reflection_probe_renders_shadows(volume->base)) {
+					return false;
+				}
 				volume->scenario->instance_data[volume->array_index].flags |= InstanceData::FLAG_REFLECTION_PROBE_DIRTY;
 				static_cast<InstanceReflectionProbeData *>(volume->base_data)->settle_before_drawing();
-			} else if (volume->base_type == RSE::INSTANCE_PARTICLES_COLLISION && RSG::particles_storage->particles_collision_is_heightfield(volume->base)) {
+			} else if (!only_shadow_changed && volume->base_type == RSE::INSTANCE_PARTICLES_COLLISION && RSG::particles_storage->particles_collision_is_heightfield(volume->base)) {
 				cull->heightfield_particle_colliders_update_list.insert(volume);
 			}
 			return false;
@@ -5453,6 +5464,7 @@ void RendererSceneCull::_update_captures_around(const Instance *p_instance) cons
 	};
 	MarkCapture mark;
 	mark.cull = this;
+	mark.only_shadow_changed = p_only_shadow_changed;
 	p_instance->scenario->indexers[Scenario::INDEXER_VOLUMES].aabb_query(p_instance->transformed_aabb, mark);
 }
 
