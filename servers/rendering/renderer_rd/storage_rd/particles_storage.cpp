@@ -469,15 +469,29 @@ void ParticlesStorage::particles_set_trails(RID p_particles, bool p_enable, doub
 void ParticlesStorage::particles_set_trail_bind_poses(RID p_particles, const Vector<Transform3D> &p_bind_poses) {
 	Particles *particles = particles_owner.get_or_null(p_particles);
 	ERR_FAIL_NULL(particles);
-	const int64_t old_trail_stride = MAX(int64_t(1), int64_t(particles->trail_bind_poses.size()));
-	const int64_t new_trail_stride = MAX(int64_t(1), int64_t(p_bind_poses.size()));
-	if (old_trail_stride != new_trail_stride) {
+	const int64_t old_trail_stride = (particles->trails_enabled && particles->trail_bind_poses.size() > 1) ? int64_t(particles->trail_bind_poses.size()) : int64_t(1);
+	const int64_t new_trail_stride = (particles->trails_enabled && p_bind_poses.size() > 1) ? int64_t(p_bind_poses.size()) : int64_t(1);
+	if (old_trail_stride != new_trail_stride && particles->particle_buffer.is_valid()) {
 		_particles_free_data(particles);
 
 		particles->prev_ticks = 0;
 		particles->phase = 0;
 		particles->prev_phase = 0;
 		particles->clear = true;
+	} else {
+		const int64_t old_pose_stride = MAX(int64_t(1), int64_t(particles->trail_bind_poses.size()));
+		const int64_t new_pose_stride = MAX(int64_t(1), int64_t(p_bind_poses.size()));
+		if (old_pose_stride != new_pose_stride) {
+			if (RD::get_singleton()->uniform_set_is_valid(particles->trail_bind_pose_uniform_set)) {
+				RD::get_singleton()->free_rid(particles->trail_bind_pose_uniform_set);
+			}
+			particles->trail_bind_pose_uniform_set = RID();
+
+			if (particles->trail_bind_pose_buffer.is_valid()) {
+				RD::get_singleton()->free_rid(particles->trail_bind_pose_buffer);
+				particles->trail_bind_pose_buffer = RID();
+			}
+		}
 	}
 	particles->trail_bind_poses = p_bind_poses;
 	particles->trail_bind_poses_dirty = true;
