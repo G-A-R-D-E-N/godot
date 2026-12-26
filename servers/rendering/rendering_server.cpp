@@ -4139,6 +4139,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF("rendering/occlusion/visbuf_skip_covered_textures", false);
 	GLOBAL_DEF("rendering/occlusion/visbuf_full_highlights", false);
 	GLOBAL_DEF("rendering/occlusion/visbuf_mirror_inputs", false);
+	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/occlusion/visbuf_texture_places", PROPERTY_HINT_RANGE, "16384,32768,1024"), 16384);
 	GLOBAL_DEF("rendering/occlusion/visbuf_trees_before_pipelines", true);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/occlusion/cluster_change_wait_msec", PROPERTY_HINT_RANGE, "0,60000,1,or_greater,suffix:ms"), 10000);
 	GLOBAL_DEF("rendering/occlusion/visbuf_placement_tree", false);

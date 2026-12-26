@@ -4280,6 +4280,10 @@
 		<member name="rendering/occlusion/visbuf_sw_threshold_px" type="float" setter="" getter="" default="8.0">
 			Clusters below this size, in pixels, are drawn by the compute shader of [member rendering/occlusion/visbuf_sw_raster].
 		</member>
+		<member name="rendering/occlusion/visbuf_texture_places" type="int" setter="" getter="" default="16384">
+			The number of textures that the materials of all clusters can use together. A material whose textures no longer fit is drawn without clusters. Graphics cards that cannot bind this many textures at once keep [code]16384[/code].
+			[b]Note:[/b] This property is only read when the project starts.
+		</member>
 		<member name="rendering/occlusion/visbuf_tree_pack" type="String" setter="" getter="" default="&quot;&quot;">
 			The file with saved clusters. Meshes that are listed in it load their clusters instead of building them while the project runs.
 		</member>

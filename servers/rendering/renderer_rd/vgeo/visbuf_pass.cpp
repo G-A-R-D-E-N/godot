@@ -150,7 +150,8 @@ bool VisbufPass::is_compact_geometry_enabled() {
 }
 
 String VisbufPass::get_geometry_defines() {
-	return is_compact_geometry_enabled() ? "\n#define VGEO_COMPACT_GEOMETRY\n" : "";
+	const uint32_t places = VisbufMaterialTable::get_texture_places();
+	return String(is_compact_geometry_enabled() ? "\n#define VGEO_COMPACT_GEOMETRY\n" : "") + (places != VisbufMaterialTable::DEFAULT_TEXTURE_PLACES ? vformat("\n#define VGEO_MAX_TEXTURES %d\n", places) : String());
 }
 
 void VisbufPass::_store_projection(const Projection &p_proj, float r_out[16]) {

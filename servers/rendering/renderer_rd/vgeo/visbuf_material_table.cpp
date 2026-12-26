@@ -168,7 +168,7 @@ uint32_t VisbufMaterialTable::_register_texture(RID p_tex_rid, bool p_srgb) {
 		free_texture_slots.resize(free_texture_slots.size() - 1);
 		texture_rids[slot] = rd_tex;
 		texture_sources[slot] = { p_tex_rid, p_srgb };
-	} else if (texture_rids.size() < MAX_BINDLESS_TEXTURES) {
+	} else if (texture_rids.size() < get_texture_places()) {
 		slot = texture_rids.size();
 		texture_rids.push_back(rd_tex);
 		texture_sources.push_back({ p_tex_rid, p_srgb });
@@ -178,6 +178,15 @@ uint32_t VisbufMaterialTable::_register_texture(RID p_tex_rid, bool p_srgb) {
 	texture_to_slot.insert(rd_tex, slot);
 	changed_texture_slots.push_back(slot);
 	return slot;
+}
+
+uint32_t VisbufMaterialTable::get_texture_places() {
+	static const uint32_t places = []() {
+		const uint32_t asked = CLAMP(int(GLOBAL_GET("rendering/occlusion/visbuf_texture_places")), int(DEFAULT_TEXTURE_PLACES), int(MAX_TEXTURE_PLACES));
+		const RD *rd = RD::get_singleton();
+		return rd && MIN(rd->limit_get(RD::LIMIT_MAX_TEXTURES_PER_SHADER_STAGE), rd->limit_get(RD::LIMIT_MAX_TEXTURES_PER_UNIFORM_SET)) >= asked + 1024u ? asked : DEFAULT_TEXTURE_PLACES;
+	}();
+	return places;
 }
 
 bool VisbufMaterialTable::_is_full_shader(RID p_material_rid) {
@@ -667,7 +676,7 @@ void VisbufMaterialTable::_reject_material(RID p_material_rid, uint32_t p_versio
 	known_materials[p_depth_only].rejected.insert(p_material_rid, p_version);
 	if (p_reason == REJECT_TEXTURE_NOT_READY) {
 		texture_retry_materials.push_back(p_material_rid);
-		if (free_texture_slots.is_empty() && texture_rids.size() >= MAX_BINDLESS_TEXTURES) {
+		if (free_texture_slots.is_empty() && texture_rids.size() >= get_texture_places()) {
 			p_reason = REJECT_TABLE_FULL;
 		}
 	}
@@ -959,7 +968,7 @@ uint32_t VisbufMaterialTable::get_material_state(RID p_material_rid, bool p_uses
 	RejectReason reason = REJECT_UNSUPPORTED;
 	if (_extract_material_desc(p_material_rid, desc, { p_uses_vertex, p_alpha_clip, p_depth_only }, reason)) {
 		reason = REJECT_TABLE_FULL;
-	} else if (reason == REJECT_TEXTURE_NOT_READY && free_texture_slots.is_empty() && texture_rids.size() >= MAX_BINDLESS_TEXTURES) {
+	} else if (reason == REJECT_TEXTURE_NOT_READY && free_texture_slots.is_empty() && texture_rids.size() >= get_texture_places()) {
 		reason = REJECT_TABLE_FULL;
 	}
 	return STATE_MATERIAL_REFUSED + reason;
@@ -1008,7 +1017,7 @@ void VisbufMaterialTable::_collect_lost_textures() {
 	if (lost.is_empty()) {
 		return;
 	}
-	static bool dead[MAX_BINDLESS_TEXTURES];
+	static bool dead[MAX_TEXTURE_PLACES];
 	memset(dead, 0, sizeof(dead));
 	bool any_dead = false;
 	const auto refresh_slot = [&](uint32_t p_slot) {
@@ -1064,12 +1073,12 @@ void VisbufMaterialTable::_collect_lost_textures() {
 	}
 	for (uint32_t mi = 0; mi < materials.size(); mi++) {
 		VisbufMaterialDescGpu &m = materials[mi];
-		bool changed = _clear_dead_tex_ref(m.albedo_tex_index, m.flags, MAT_FLAG_HAS_ALBEDO_TEX, dead, MAX_BINDLESS_TEXTURES);
-		changed |= _clear_dead_tex_ref(m.normal_tex_index, m.flags, MAT_FLAG_HAS_NORMAL_TEX, dead, MAX_BINDLESS_TEXTURES);
-		changed |= _clear_dead_tex_ref(m.orm_tex_index, m.flags, MAT_FLAG_HAS_ORM_TEX, dead, MAX_BINDLESS_TEXTURES);
-		changed |= _clear_dead_tex_ref(m.spec_tex_index, m.extra_flags, MAT_EXTRA_HAS_SPEC_TEX, dead, MAX_BINDLESS_TEXTURES);
-		changed |= _clear_dead_tex_ref(m.emission_tex_index, m.extra_flags, MAT_EXTRA_HAS_EMISSION_TEX, dead, MAX_BINDLESS_TEXTURES);
-		changed |= _clear_dead_tex_ref(m.base_weight_tex_index, m.extra_flags, MAT_EXTRA_HAS_BASE_WEIGHT_TEX, dead, MAX_BINDLESS_TEXTURES);
+		bool changed = _clear_dead_tex_ref(m.albedo_tex_index, m.flags, MAT_FLAG_HAS_ALBEDO_TEX, dead, MAX_TEXTURE_PLACES);
+		changed |= _clear_dead_tex_ref(m.normal_tex_index, m.flags, MAT_FLAG_HAS_NORMAL_TEX, dead, MAX_TEXTURE_PLACES);
+		changed |= _clear_dead_tex_ref(m.orm_tex_index, m.flags, MAT_FLAG_HAS_ORM_TEX, dead, MAX_TEXTURE_PLACES);
+		changed |= _clear_dead_tex_ref(m.spec_tex_index, m.extra_flags, MAT_EXTRA_HAS_SPEC_TEX, dead, MAX_TEXTURE_PLACES);
+		changed |= _clear_dead_tex_ref(m.emission_tex_index, m.extra_flags, MAT_EXTRA_HAS_EMISSION_TEX, dead, MAX_TEXTURE_PLACES);
+		changed |= _clear_dead_tex_ref(m.base_weight_tex_index, m.extra_flags, MAT_EXTRA_HAS_BASE_WEIGHT_TEX, dead, MAX_TEXTURE_PLACES);
 		if (changed) {
 			material_versions[mi] = 0;
 			_mark_material_dirty(mi);
@@ -1113,9 +1122,10 @@ bool VisbufMaterialTable::_create_texture_list_copy(TextureList &r_list) {
 	const RID default_white = TextureStorage::get_singleton()->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_WHITE);
 	static const bool can_update = rd->uniform_sets_can_update_textures();
 	Vector<RID> textures;
-	textures.resize(MAX_BINDLESS_TEXTURES);
+	const uint32_t places = get_texture_places();
+	textures.resize(places);
 	RID *textures_ptr = textures.ptrw();
-	for (uint32_t i = 0; i < MAX_BINDLESS_TEXTURES; i++) {
+	for (uint32_t i = 0; i < places; i++) {
 		textures_ptr[i] = !can_update && i < texture_rids.size() && texture_rids[i].is_valid() ? texture_rids[i] : default_white;
 	}
 	Vector<RD::Uniform> uniforms;

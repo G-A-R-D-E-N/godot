@@ -69,8 +69,9 @@ static_assert(sizeof(VisbufMaterialDescGpu) == 144, "VisbufMaterialDescGpu must 
 
 class VisbufMaterialTable {
 public:
-	static constexpr uint32_t MAX_BINDLESS_TEXTURES = 16384u;
-	static constexpr uint32_t MAX_MATERIALS = 16384u;
+	static constexpr uint32_t DEFAULT_TEXTURE_PLACES = 16384u;
+	static constexpr uint32_t MAX_TEXTURE_PLACES = 32768u;
+	static constexpr uint32_t MAX_MATERIALS = 32768u;
 	static constexpr uint32_t INVALID_TEX_INDEX = 0xFFFFFFFFu;
 	static constexpr uint64_t TEXTURE_RETRY_INTERVAL_USEC = 100000u;
 	static constexpr uint64_t MATERIAL_SWEEP_USEC = 500000u;
@@ -228,6 +229,7 @@ public:
 	RID get_feedback_buffer() const { return feedback_buffer; }
 	RID get_bindless_uniform_set() const { return resolve_list.get_set(); }
 	RID get_hw_bindless_uniform_set() const { return hw_list.get_set(); }
+	static uint32_t get_texture_places();
 	uint32_t get_material_count() const { return materials.size(); }
 	uint32_t get_free_material_count() const { return free_material_ids.size(); }
 	uint32_t get_reject_count(RejectReason p_reason) const { return reject_counts[p_reason]; }
