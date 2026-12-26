@@ -2715,11 +2715,6 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 				draw_sky = false;
 			}
 
-			if (draw_sky || draw_sky_fog_only) {
-				// update sky half/quarter res buffers (if required)
-				sky.update_res_buffers(rb, p_render_data->environment, time, sky_luminance_multiplier, sky_brightness_multiplier);
-			}
-
 			RD::get_singleton()->draw_command_end_label();
 		}
 
@@ -2966,6 +2961,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	}
 
 	if (draw_sky || draw_sky_fog_only) {
+		sky.update_res_buffers(rb, p_render_data->environment, time, sky_luminance_multiplier, sky_brightness_multiplier, !is_reflection_probe);
 		RENDER_TIMESTAMP("Render Sky");
 
 		RD::get_singleton()->draw_command_begin_label("Draw Sky");
