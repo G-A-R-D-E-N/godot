@@ -1784,23 +1784,18 @@ Error RenderingDevice::buffer_get_data_async(RID p_buffer, const Callable &p_cal
 	while (to_submit > 0) {
 		RETURN_IF_ERROR(_staging_buffer_allocate(download_staging_buffers, MIN(to_submit, download_staging_buffers.block_size), required_align, block_write_offset, block_write_amount, required_action));
 
-		const bool flush_frames = (get_data_request.frame_local_count > 0) && required_action == STAGING_REQUIRED_ACTION_FLUSH_AND_STALL_ALL;
-		if (flush_frames) {
-			if (_buffer_make_mutable(buffer, p_buffer)) {
-				// The buffer must be mutable to be used as a copy source.
-				draw_graph.add_synchronization();
-			}
-
-			for (uint32_t i = 0; i < get_data_request.frame_local_count; i++) {
-				uint32_t local_index = get_data_request.frame_local_index + i;
-				draw_graph.add_buffer_get_data(buffer->driver_id, buffer->draw_tracker, frames[frame].download_buffer_staging_buffers[local_index], frames[frame].download_buffer_copy_regions[local_index]);
-			}
+		if (get_data_request.frame_local_count > 0 && required_action == STAGING_REQUIRED_ACTION_FLUSH_AND_STALL_ALL) {
+			frames[frame].download_buffer_staging_buffers.resize(get_data_request.frame_local_index);
+			frames[frame].download_buffer_copy_regions.resize(get_data_request.frame_local_index);
+			const PackedByteArray data = buffer_get_data(p_buffer, p_offset, p_size);
+			ERR_FAIL_COND_V(data.is_empty(), ERR_CANT_CREATE);
+			download_answers.push_back({ p_callback, data });
+			return OK;
 		}
 
 		_staging_buffer_execute_required_action(download_staging_buffers, required_action);
 
-		if (flush_frames) {
-			get_data_request.frame_local_count = 0;
+		if (get_data_request.frame_local_count == 0) {
 			get_data_request.frame_local_index = frames[frame].download_buffer_copy_regions.size();
 		}
 
@@ -3290,18 +3285,19 @@ Error RenderingDevice::texture_get_data_async(RID p_texture, uint32_t p_layer, c
 					Error err = _staging_buffer_allocate(download_staging_buffers, to_allocate, required_align, block_write_offset, block_write_amount, required_action, false);
 					ERR_FAIL_COND_V(err, ERR_CANT_CREATE);
 
-					const bool flush_frames = (get_data_request.frame_local_count > 0) && required_action == STAGING_REQUIRED_ACTION_FLUSH_AND_STALL_ALL;
-					if (flush_frames) {
-						for (uint32_t j = 0; j < get_data_request.frame_local_count; j++) {
-							uint32_t local_index = get_data_request.frame_local_index + j;
-							draw_graph.add_texture_get_data(tex->driver_id, tex->draw_tracker, frames[frame].download_texture_staging_buffers[local_index], frames[frame].download_buffer_texture_copy_regions[local_index]);
-						}
+					if (get_data_request.frame_local_count > 0 && required_action == STAGING_REQUIRED_ACTION_FLUSH_AND_STALL_ALL) {
+						frames[frame].download_texture_staging_buffers.resize(get_data_request.frame_local_index);
+						frames[frame].download_buffer_texture_copy_regions.resize(get_data_request.frame_local_index);
+						frames[frame].download_texture_mipmap_offsets.resize(get_data_request.frame_local_index);
+						const PackedByteArray data = texture_get_data(p_texture, p_layer);
+						ERR_FAIL_COND_V(data.is_empty(), ERR_CANT_CREATE);
+						download_answers.push_back({ p_callback, data });
+						return OK;
 					}
 
 					_staging_buffer_execute_required_action(download_staging_buffers, required_action);
 
-					if (flush_frames) {
-						get_data_request.frame_local_count = 0;
+					if (get_data_request.frame_local_count == 0) {
 						get_data_request.frame_local_index = frames[frame].download_buffer_texture_copy_regions.size();
 					}
 
@@ -9113,8 +9109,7 @@ uint64_t RenderingDevice::get_memory_usage(MemoryType p_type) const {
 void RenderingDevice::_begin_frame(bool p_presented, bool p_mid_frame) {
 	GodotProfileZoneGroupedFirst(_profile_zone, "_stall_for_frame");
 	// Before writing to this frame, wait for it to be finished.
-	const bool finish_downloads_last = frame_end_thread.pending;
-	_stall_for_frame(frame, !finish_downloads_last);
+	_stall_for_frame(frame);
 
 	if (command_pool_reset_enabled) {
 		GodotProfileZoneGrouped(_profile_zone, "driver->command_pool_reset");
@@ -9150,8 +9145,8 @@ void RenderingDevice::_begin_frame(bool p_presented, bool p_mid_frame) {
 	// Erase pending resources.
 	GodotProfileZoneGrouped(_profile_zone, "_free_pending_resources");
 	_free_pending_resources(frame);
-	if (finish_downloads_last) {
-		_finish_downloads(frame);
+	if (!p_mid_frame) {
+		_deliver_downloads();
 	}
 
 	// Advance staging buffers if used.
@@ -9465,7 +9460,7 @@ void RenderingDevice::_execute_frame(uint32_t p_frame, bool p_present) {
 	}
 }
 
-void RenderingDevice::_stall_for_frame(uint32_t p_frame, bool p_finish_downloads) {
+void RenderingDevice::_stall_for_frame(uint32_t p_frame) {
 	if (frame_end_thread.pending && frame_end_thread.frame == p_frame) {
 		_frame_end_join();
 	}
@@ -9481,9 +9476,7 @@ void RenderingDevice::_stall_for_frame(uint32_t p_frame, bool p_finish_downloads
 			window_pace.frame_was_ready(window_asked, seen, seen - window_wait_begin >= 20);
 			frames[p_frame].window_asked_usec = 0;
 		}
-		if (p_finish_downloads) {
-			_finish_downloads(p_frame);
-		}
+		_collect_downloads(p_frame);
 	}
 }
 
@@ -9525,14 +9518,13 @@ static PackedByteArray &_get_read_back_array(uint32_t p_size) {
 	return kept[index];
 }
 
-void RenderingDevice::_finish_downloads(uint32_t p_frame) {
-	GodotProfileZoneGroupedFirst(_profile_zone, "_finish_downloads");
+void RenderingDevice::_collect_downloads(uint32_t p_frame) {
+	GodotProfileZoneGroupedFirst(_profile_zone, "_collect_downloads");
 
 	// Flush any pending requests for asynchronous buffer downloads.
 	if (!frames[p_frame].download_buffer_get_data_requests.is_empty()) {
 		GodotProfileZoneGrouped(_profile_zone, "flush asynchronous buffer downloads");
-		for (uint32_t i = 0; i < frames[p_frame].download_buffer_get_data_requests.size(); i++) {
-			const BufferGetDataRequest &request = frames[p_frame].download_buffer_get_data_requests[i];
+		for (const BufferGetDataRequest &request : frames[p_frame].download_buffer_get_data_requests) {
 			PackedByteArray &packed_byte_array = _get_read_back_array(request.size);
 
 			uint32_t array_offset = 0;
@@ -9545,19 +9537,17 @@ void RenderingDevice::_finish_downloads(uint32_t p_frame) {
 				array_offset += region.size;
 			}
 
-			request.callback.call(packed_byte_array);
+			download_answers.push_back({ request.callback, packed_byte_array });
 		}
-
-		frames[p_frame].download_buffer_staging_buffers.clear();
-		frames[p_frame].download_buffer_copy_regions.clear();
 		frames[p_frame].download_buffer_get_data_requests.clear();
+		frames[p_frame].download_buffer_copy_regions.clear();
+		frames[p_frame].download_buffer_staging_buffers.clear();
 	}
 
 	// Flush any pending requests for asynchronous texture downloads.
 	if (!frames[p_frame].download_texture_get_data_requests.is_empty()) {
 		GodotProfileZoneGrouped(_profile_zone, "flush asynchronous texture downloads");
-		for (uint32_t i = 0; i < frames[p_frame].download_texture_get_data_requests.size(); i++) {
-			const TextureGetDataRequest &request = frames[p_frame].download_texture_get_data_requests[i];
+		for (const TextureGetDataRequest &request : frames[p_frame].download_texture_get_data_requests) {
 			uint32_t texture_size = get_image_format_required_size(request.format, request.width, request.height, request.depth, request.mipmaps);
 			PackedByteArray &packed_byte_array = _get_read_back_array(texture_size);
 
@@ -9573,8 +9563,8 @@ void RenderingDevice::_finish_downloads(uint32_t p_frame) {
 			for (uint32_t j = 0; j < request.frame_local_count; j++) {
 				uint32_t local_index = request.frame_local_index + j;
 				const RDD::BufferTextureCopyRegion &region = frames[p_frame].download_buffer_texture_copy_regions[local_index];
-				uint32_t w = STEPIFY(request.width >> region.texture_subresource.mipmap, block_w);
-				uint32_t h = STEPIFY(request.height >> region.texture_subresource.mipmap, block_h);
+				uint32_t w = STEPIFY(MAX(1u, request.width >> region.texture_subresource.mipmap), block_w);
+				uint32_t h = STEPIFY(MAX(1u, request.height >> region.texture_subresource.mipmap), block_h);
 				uint32_t region_w = MIN(region_size, w - region.texture_offset.x);
 				uint32_t region_h = MIN(region_size, h - region.texture_offset.y);
 
@@ -9596,14 +9586,20 @@ void RenderingDevice::_finish_downloads(uint32_t p_frame) {
 				driver->buffer_unmap(frames[p_frame].download_texture_staging_buffers[local_index]);
 			}
 
-			request.callback.call(packed_byte_array);
+			download_answers.push_back({ request.callback, packed_byte_array });
 		}
-
-		GodotProfileZoneGrouped(_profile_zone, "clear buffers");
-		frames[p_frame].download_texture_staging_buffers.clear();
-		frames[p_frame].download_buffer_texture_copy_regions.clear();
-		frames[p_frame].download_texture_mipmap_offsets.clear();
 		frames[p_frame].download_texture_get_data_requests.clear();
+		frames[p_frame].download_buffer_texture_copy_regions.clear();
+		frames[p_frame].download_texture_staging_buffers.clear();
+		frames[p_frame].download_texture_mipmap_offsets.clear();
+	}
+}
+
+void RenderingDevice::_deliver_downloads() {
+	GodotProfileZoneGroupedFirst(_profile_zone, "_deliver_downloads");
+	const LocalVector<DownloadAnswer> answers = std::move(download_answers);
+	for (const DownloadAnswer &answer : answers) {
+		answer.callback.call(answer.data);
 	}
 }
 
@@ -9623,6 +9619,7 @@ void RenderingDevice::_flush_and_stall_for_all_frames(bool p_begin_frame) {
 		_begin_frame(false, true);
 	} else {
 		_stall_for_frame(frame);
+		_deliver_downloads();
 	}
 }
 
