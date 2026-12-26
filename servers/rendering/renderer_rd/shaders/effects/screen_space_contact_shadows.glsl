@@ -48,8 +48,13 @@ shared int ScreenIndexFirst;
 shared int ScreenIndexLast;
 shared int RayIndexFirst;
 shared int RayIndexLast;
+shared uint AnyReceiver;
 
 bool plane_valid = false;
+bool plane_ready = false;
+ivec2 plane_write_xy;
+vec2 plane_inv_screen_size;
+float plane_center_depth;
 vec2 plane_gradient;
 float plane_base;
 float plane_bias;
@@ -57,6 +62,17 @@ float plane_bias;
 float occluder_delta(int p_index, int p_offset, float p_start_depth, float p_depth_scale, float p_limit) {
 	float depth_delta = abs(p_start_depth - DepthData[p_index] * p_depth_scale);
 	if (plane_valid && depth_delta < p_limit) {
+		if (!plane_ready) {
+			vec2 uv = (vec2(plane_write_xy) + 0.5) * plane_inv_screen_size;
+			float left = textureLod(depth_buffer, uv - vec2(plane_inv_screen_size.x, 0.0), 0.0).x;
+			float right = textureLod(depth_buffer, uv + vec2(plane_inv_screen_size.x, 0.0), 0.0).x;
+			float top = textureLod(depth_buffer, uv - vec2(0.0, plane_inv_screen_size.y), 0.0).x;
+			float bottom = textureLod(depth_buffer, uv + vec2(0.0, plane_inv_screen_size.y), 0.0).x;
+			plane_gradient = vec2(smaller_slope(plane_center_depth - left, right - plane_center_depth), smaller_slope(plane_center_depth - top, bottom - plane_center_depth));
+			plane_base = plane_center_depth - dot(plane_gradient, vec2(plane_write_xy) + 0.5);
+			plane_bias = 0.25 * params.surface_thickness;
+			plane_ready = true;
+		}
 		float raw_depth = RawDepthData[p_index];
 		float depth_on_plane = plane_base + dot(plane_gradient, SampleCenterData[p_index]);
 		float bias = plane_bias * depth_on_plane * clamp(float(p_offset) * (1.0 / PLANE_BIAS_RAMP_SAMPLES), PLANE_BIAS_RAMP_FLOOR, 1.0);
@@ -158,16 +174,24 @@ void main() {
 		return;
 	}
 
-	if (params.ray_confidence) {
-		if (thread_id == 0) {
+	vec2 span_end_offset = float(READ_COUNT - 1) * group_delta;
+	vec2 base_min = min(group_start, group_end);
+	vec2 base_max = max(group_start, group_end);
+	vec2 span_min = min(base_min, base_min + span_end_offset);
+	vec2 span_max = max(base_max, base_max + span_end_offset);
+	bool need_ray_confidence = params.ray_confidence && !(all(greaterThanEqual(span_min, vec2(1.0))) && all(lessThan(span_max, vec2(params.screen_size) - vec2(1.0))));
+
+	if (thread_id == 0) {
+		AnyReceiver = 0u;
+		if (need_ray_confidence) {
 			ScreenIndexFirst = READ_COUNT * WAVE_SIZE;
 			ScreenIndexLast = -1;
 			RayIndexFirst = READ_COUNT * WAVE_SIZE;
 			RayIndexLast = -1;
 		}
-		memoryBarrierShared();
-		barrier();
 	}
+	memoryBarrierShared();
+	barrier();
 
 	float sampling_depth[READ_COUNT];
 	float shadowing_depth[READ_COUNT];
@@ -187,22 +211,19 @@ void main() {
 		vec2 uv = (read_xy + 0.5) * inv_screen_size;
 		depths.x = textureLod(depth_buffer, uv, 0.0).x;
 
-		vec2 uv_neighbor = (vec2(ivec2(read_xy) + neighbor_offset) + 0.5) * inv_screen_size;
-		depths.y = textureLod(depth_buffer, uv_neighbor, 0.0).x;
-
-		depth_thickness_scale[i] = abs(DEPTH_FAR - depths.x);
-		bool use_point_filter = abs(depths.x - depths.y) > depth_thickness_scale[i] * BILINEAR_THRESHOLD;
-
-		// The pixel starts sampling at this depth
 		sampling_depth[i] = depths.x;
+		if (depths.x <= DEPTH_FAR) {
+			depth_thickness_scale[i] = 0.0;
+			shadowing_depth[i] = depths.x;
+		} else {
+			vec2 uv_neighbor = (vec2(ivec2(read_xy) + neighbor_offset) + 0.5) * inv_screen_size;
+			depths.y = textureLod(depth_buffer, uv_neighbor, 0.0).x;
 
-		float edge_depth = depths.x;
-		// Any sample in this wavefront is possibly interpolated towards the bilinear sample
-		// So use should use a shadowing depth that is further away, based on the difference between the two samples
-		float shadow_depth = depths.x + abs(depths.x - depths.y) * Z_SIGN;
-
-		// Shadows cast from this depth
-		shadowing_depth[i] = use_point_filter ? edge_depth : shadow_depth;
+			depth_thickness_scale[i] = abs(DEPTH_FAR - depths.x);
+			bool use_point_filter = abs(depths.x - depths.y) > depth_thickness_scale[i] * BILINEAR_THRESHOLD;
+			float shadow_depth = depths.x + abs(depths.x - depths.y) * Z_SIGN;
+			shadowing_depth[i] = use_point_filter ? depths.x : shadow_depth;
+		}
 
 		float stored_depth;
 		if (converging != 0) {
@@ -222,7 +243,7 @@ void main() {
 			RawDepthData[idx] = depths.x;
 			SampleCenterData[idx] = read_xy + 0.5;
 		}
-		if (params.ray_confidence) {
+		if (need_ray_confidence) {
 			if (all(greaterThanEqual(read_xy, vec2(0.0))) && all(lessThan(read_xy, vec2(params.screen_size)))) {
 				atomicMin(ScreenIndexFirst, idx);
 				atomicMax(ScreenIndexLast, idx);
@@ -233,6 +254,16 @@ void main() {
 			}
 		}
 		pixel_pos += group_delta;
+		if (i == 0) {
+			if (sampling_depth[0] > DEPTH_FAR && all(greaterThanEqual(write_xy, ivec2(0))) && all(lessThan(write_xy, params.screen_size))) {
+				atomicOr(AnyReceiver, 1u);
+			}
+			memoryBarrierShared();
+			barrier();
+			if (AnyReceiver == 0u) {
+				return;
+			}
+		}
 	}
 
 	memoryBarrierShared();
@@ -265,14 +296,9 @@ void main() {
 	start_depth += params.blur * interleaved_gradient_noise(vec2(write_xy) + vec2(params.taa_frame_count * 5.588238));
 
 	if (params.plane_rejection) {
-		vec2 uv = (vec2(write_xy) + 0.5) * inv_screen_size;
-		float left = textureLod(depth_buffer, uv - vec2(inv_screen_size.x, 0.0), 0.0).x;
-		float right = textureLod(depth_buffer, uv + vec2(inv_screen_size.x, 0.0), 0.0).x;
-		float top = textureLod(depth_buffer, uv - vec2(0.0, inv_screen_size.y), 0.0).x;
-		float bottom = textureLod(depth_buffer, uv + vec2(0.0, inv_screen_size.y), 0.0).x;
-		plane_gradient = vec2(smaller_slope(sampling_depth[0] - left, right - sampling_depth[0]), smaller_slope(sampling_depth[0] - top, bottom - sampling_depth[0]));
-		plane_base = sampling_depth[0] - dot(plane_gradient, vec2(write_xy) + 0.5);
-		plane_bias = 0.25 * params.surface_thickness;
+		plane_write_xy = write_xy;
+		plane_inv_screen_size = inv_screen_size;
+		plane_center_depth = sampling_depth[0];
 		plane_valid = true;
 	}
 
@@ -321,7 +347,7 @@ void main() {
 	// Average the 4 buckets, then take the harder of hard_shadow and averaged result
 	float shadow = min(hard_shadow, dot(shadow_value, vec4(0.25)));
 	float ray_weight = 1.0;
-	if (params.ray_confidence) {
+	if (need_ray_confidence) {
 		int intended_first = max(sample_index, RayIndexFirst);
 		int intended_last = min(sample_index + SAMPLE_COUNT - 1, RayIndexLast);
 		int intended = intended_last - intended_first + 1;
