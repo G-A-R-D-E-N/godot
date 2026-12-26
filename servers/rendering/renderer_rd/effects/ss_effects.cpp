@@ -2836,21 +2836,22 @@ void SSEffects::screen_space_gi(Ref<RenderSceneBuffersRD> p_render_buffers, SSGI
 
 /* Screen Space Shadows */
 void SSEffects::sscs_allocate_buffers(Ref<RenderSceneBuffersRD> p_render_buffers, SSCSRenderBuffers &p_sscs_buffers, uint32_t p_contact_shadow_count) {
-	if (p_sscs_buffers.light_count != p_contact_shadow_count) {
+	uint32_t view_count = p_render_buffers->get_view_count();
+
+	if (p_sscs_buffers.layer_count < p_contact_shadow_count * view_count) {
 		p_render_buffers->clear_context(RB_SCOPE_SSCS);
+		p_sscs_buffers.layer_count = p_contact_shadow_count * view_count;
 	}
 
 	p_sscs_buffers.size = p_render_buffers->get_internal_size();
 	p_sscs_buffers.light_count = p_contact_shadow_count;
-
-	uint32_t view_count = p_render_buffers->get_view_count();
 
 	if (p_contact_shadow_count > 0) {
 		RD::TextureFormat tf;
 		tf.format = RD::DATA_FORMAT_R8_UNORM;
 		tf.width = p_sscs_buffers.size.width;
 		tf.height = p_sscs_buffers.size.height;
-		tf.array_layers = p_contact_shadow_count * view_count;
+		tf.array_layers = p_sscs_buffers.layer_count;
 		tf.texture_type = RD::TEXTURE_TYPE_2D_ARRAY;
 		tf.usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_CAN_COPY_TO_BIT;
 
