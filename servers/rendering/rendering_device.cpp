@@ -1590,7 +1590,10 @@ Vector<uint8_t> RenderingDevice::buffer_get_data(RID p_buffer, uint32_t p_offset
 	draw_graph.add_buffer_get_data(buffer->driver_id, buffer->draw_tracker, tmp_buffer, region);
 
 	// Flush everything so memory can be safely mapped.
-	_flush_and_stall_for_all_frames();
+	if (!_flush_and_stall_for_all_frames()) {
+		ERR_PRINT("Could not wait for GPU completion before mapping buffer readback; leaving temporary buffer unfreed.");
+		return Vector<uint8_t>();
+	}
 
 	uint8_t *buffer_mem = driver->buffer_map(tmp_buffer);
 	if (unlikely(buffer_mem == nullptr)) {
@@ -1776,7 +1779,10 @@ Error RenderingDevice::buffer_get_data_multiple(const LocalVector<RID> &p_buffer
 		draw_graph.add_buffer_get_data(buffers[i]->driver_id, buffers[i]->draw_tracker, tmp_buffer, region);
 	}
 
-	_flush_and_stall_for_all_frames();
+	if (!_flush_and_stall_for_all_frames()) {
+		ERR_PRINT("Could not wait for GPU completion before mapping buffer readback; leaving temporary buffer unfreed.");
+		return FAILED;
+	}
 
 	const Error err = _copy_from_readback(tmp_buffer, buffers, offsets, r_data);
 	driver->buffer_free(tmp_buffer);
@@ -3202,7 +3208,10 @@ Vector<uint8_t> RenderingDevice::texture_get_data(RID p_texture, uint32_t p_laye
 		draw_graph.add_texture_get_data(tex->driver_id, tex->draw_tracker, tmp_buffer, copy_regions);
 
 		// Flush everything so memory can be safely mapped.
-		_flush_and_stall_for_all_frames();
+		if (!_flush_and_stall_for_all_frames()) {
+			ERR_PRINT("Could not wait for GPU completion before mapping texture readback; leaving temporary buffer unfreed.");
+			return Vector<uint8_t>();
+		}
 
 		const uint8_t *read_ptr = driver->buffer_map(tmp_buffer);
 		ERR_FAIL_NULL_V(read_ptr, Vector<uint8_t>());
@@ -6183,7 +6192,10 @@ Error RenderingDevice::screen_prepare_for_drawing(DisplayServerEnums::WindowID p
 	RDD::FramebufferID framebuffer = driver->swap_chain_acquire_framebuffer(main_queue, it->value, resize_required);
 	if (resize_required) {
 		// Flush everything so nothing can be using the swap chain before resizing it.
-		_flush_and_stall_for_all_frames();
+		if (!_flush_and_stall_for_all_frames()) {
+			ERR_PRINT("Could not wait for GPU completion before resizing swap chain.");
+			return FAILED;
+		}
 
 		Error err = driver->swap_chain_resize(main_queue, it->value, _get_swap_chain_desired_count());
 		if (err != OK) {
@@ -6319,7 +6331,10 @@ Error RenderingDevice::screen_free(DisplayServerEnums::WindowID p_screen) {
 	ERR_FAIL_COND_V_MSG(it == screen_swap_chains.end(), FAILED, "Screen was never created.");
 
 	// Flush everything so nothing can be using the swap chain before erasing it.
-	_flush_and_stall_for_all_frames();
+	if (!_flush_and_stall_for_all_frames()) {
+		ERR_PRINT("Could not wait for GPU completion before freeing swap chain.");
+		return FAILED;
+	}
 
 	const DisplayServerEnums::WindowID screen = it->key;
 	const RDD::SwapChainID swap_chain = it->value;
@@ -8980,7 +8995,10 @@ void RenderingDevice::swap_buffers(bool p_present) {
 	frame = (frame + 1) % frames.size();
 
 	GodotProfileZoneGrouped(_profile_zone, "_begin_frame");
-	_begin_frame(true);
+	if (!_begin_frame(true)) {
+		ERR_PRINT("Could not begin next frame after swapping buffers.");
+		return;
+	}
 }
 
 void RenderingDevice::submit() {
@@ -10458,11 +10476,12 @@ void RenderingDevice::finalize() {
 	if (!frames.is_empty()) {
 		// Wait for all frames to have finished rendering.
 		all_frames_idle = _flush_and_stall_for_all_frames(false);
-		if (!all_frames_idle) {
-			ERR_PRINT("Could not establish GPU completion for all frames during finalize; skipping destruction of potentially in-flight frame resources.");
-		}
 	}
 	_frame_end_thread_stop();
+	if (!all_frames_idle) {
+		ERR_PRINT("Could not establish GPU completion for all frames during finalize; skipping destruction of potentially in-flight GPU resources.");
+		return;
+	}
 
 	// Wait for transfer workers to finish.
 	_submit_transfer_workers();
