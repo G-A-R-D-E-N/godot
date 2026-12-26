@@ -472,7 +472,23 @@ void ParticlesStorage::particles_set_trail_bind_poses(RID p_particles, const Vec
 	const int64_t old_trail_stride = (particles->trails_enabled && particles->trail_bind_poses.size() > 1) ? int64_t(particles->trail_bind_poses.size()) : int64_t(1);
 	const int64_t new_trail_stride = (particles->trails_enabled && p_bind_poses.size() > 1) ? int64_t(p_bind_poses.size()) : int64_t(1);
 	if (old_trail_stride != new_trail_stride && particles->particle_buffer.is_valid()) {
+		Vector<uint8_t> saved_emission_data;
+		ParticleEmissionBuffer *saved_emission_buffer = particles->emission_buffer;
+		RID saved_emission_storage_buffer = particles->emission_storage_buffer;
+		if (saved_emission_buffer != nullptr) {
+			saved_emission_data = particles->emission_buffer_data;
+			particles->emission_buffer = nullptr;
+			particles->emission_buffer_data.clear();
+			particles->emission_storage_buffer = RID();
+		}
+
 		_particles_free_data(particles);
+
+		if (saved_emission_buffer != nullptr) {
+			particles->emission_buffer_data = saved_emission_data;
+			particles->emission_buffer = reinterpret_cast<ParticleEmissionBuffer *>(particles->emission_buffer_data.ptrw());
+			particles->emission_storage_buffer = saved_emission_storage_buffer;
+		}
 
 		particles->prev_ticks = 0;
 		particles->phase = 0;
