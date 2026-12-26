@@ -153,12 +153,14 @@ layout(push_constant, std430) uniform Params {
 #define FLAG_EXACT_BOUNDS 256u
 #define FLAG_FINER_HIDDEN_TEST 512u
 #define FLAG_HIDE_PULLED 2048u
+#define FLAG_LOOKS_AGAIN 4096u
 #define FLAG_LISTED_COPIES 0x40000000u
 
 #define SW_MAX_EXTENT_PX 120.0
 
 #define INLINE_CLUSTERS 6u
 #define SEARCH_READS 7u
+#define SECOND_LOOK_ROOM 65536u
 
 bool vgeo_collects_stats() {
 	return (params.flags & FLAG_COLLECT_STATS) != 0u;
@@ -325,9 +327,35 @@ bool vgeo_is_small_enough_for_compute(MeshletDesc p_meshlet, vec3 p_center, floa
 	return diameter_px <= SW_MAX_EXTENT_PX && diameter_px / max(sqrt(float(p_meshlet.triangle_count)) * 0.5, 1.0) <= params.viewport_and_thresh.z;
 }
 
+uint vgeo_get_slot_limit() {
+	return (params.flags & FLAG_LOOKS_AGAIN) != 0u ? params.max_clusters - SECOND_LOOK_ROOM : params.max_clusters;
+}
+
+#ifndef STEP_CLUSTERS
+bool vgeo_look_again(VisbufClusterRef p_cref) {
+	uint index = atomicAdd(counters.hidden_clusters, 1u);
+	if (index >= params.max_clusters) {
+		return false;
+	}
+	hidden_clusters.items[index] = p_cref;
+	if ((index & 63u) == 0u) {
+		atomicAdd(hidden_clusters_dispatch.x, 1u);
+	}
+	return true;
+}
+#endif
+
 void vgeo_draw_cluster(VisbufClusterRef p_cref, MeshletDesc p_meshlet, vec3 p_center, float p_radius) {
 	uint slot = atomicAdd(counters.slots, 1u);
-	if (slot >= params.max_clusters) {
+	if (slot >= vgeo_get_slot_limit()) {
+#ifndef STEP_CLUSTERS
+		if ((params.flags & FLAG_LOOKS_AGAIN) != 0u) {
+			atomicAdd(counters.slots, 0xFFFFFFFFu);
+			if (vgeo_look_again(p_cref)) {
+				return;
+			}
+		}
+#endif
 		if (vgeo_collects_stats()) {
 			atomicAdd(counters.stat_refused, 1u);
 		}
@@ -446,12 +474,7 @@ void vgeo_test_cluster(VisbufClusterRef p_cref) {
 			}
 			return;
 		}
-		uint index = atomicAdd(counters.hidden_clusters, 1u);
-		if (index < params.max_clusters) {
-			hidden_clusters.items[index] = p_cref;
-			if ((index & 63u) == 0u) {
-				atomicAdd(hidden_clusters_dispatch.x, 1u);
-			}
+		if (vgeo_look_again(p_cref)) {
 			return;
 		}
 	}
@@ -607,10 +630,21 @@ void vgeo_test_few_clusters(VisbufClusterRef p_cref, uint p_count, VisbufPlaceme
 
 	uint count = uint(bitCount(drawn));
 	uint first_slot = atomicAdd(counters.slots, count);
-	uint fits = min(count, params.max_clusters - min(first_slot, params.max_clusters));
+	uint limit = vgeo_get_slot_limit();
+	uint fits = min(count, limit - min(first_slot, limit));
+	uint refused = count - fits;
+	if (refused > 0u && (params.flags & FLAG_LOOKS_AGAIN) != 0u) {
+		atomicAdd(counters.slots, 0u - refused);
+		for (uint k = refused; k > 0u; k--) {
+			uint i = uint(findMSB(drawn));
+			drawn ^= 1u << i;
+			p_cref.meshlet_index = first_meshlet + i;
+			refused -= vgeo_look_again(p_cref) ? 1u : 0u;
+		}
+	}
 	uint needs_discard = (p_cref.draw_flags & VGEO_DRAW_ALPHA_CLIP) != 0u || vgeo_get_fade(p_cref.draw_flags) < 0.999 ? 1u : 0u;
 	if (vgeo_collects_stats()) {
-		atomicAdd(counters.stat_refused, count - fits);
+		atomicAdd(counters.stat_refused, refused);
 		atomicAdd(counters.stat_drawn, fits);
 		atomicAdd(counters.draws[needs_discard * 2u + look], fits);
 	}

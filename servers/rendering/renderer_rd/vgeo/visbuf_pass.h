@@ -142,6 +142,7 @@ public:
 		Color sun_color = Color(1.0f, 0.98f, 0.92f, 0.25f);
 		Size2i viewport_size;
 		bool clear_background_depth = false;
+		bool looks_twice = false;
 		RID hiz_texture;
 		Projection hiz_view_proj;
 		Size2i hiz_size;

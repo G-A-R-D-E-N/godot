@@ -1022,6 +1022,10 @@ void VisbufPass::classify_clusters(const SceneInputs &p_inputs, const FrameParam
 		pc.strongest_pull = 1.0f - float(material_table.get_largest_depth_offset()) * 0.0001f;
 	}
 
+	if (p_frame.looks_twice && !p_second_look && _use_hw_rop()) {
+		pc.flags |= 4096u;
+	}
+
 	if (p_inputs.uses_placement_tree) {
 		_cull_placement_tree(p_inputs, p_frame, p_second_look, pc);
 	}

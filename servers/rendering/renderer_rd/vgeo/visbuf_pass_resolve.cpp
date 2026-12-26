@@ -471,9 +471,9 @@ bool VisbufPass::execute_depth_pass(RenderDataRD *p_render_data, Ref<RenderScene
 	frame.exposure = 1.0f;
 	frame.viewport_size = internal_size;
 	frame.clear_background_depth = p_clear_depth;
-	const bool looks_twice = VisbufPass::is_live_hiz_enabled();
+	frame.looks_twice = VisbufPass::is_live_hiz_enabled();
 	Projection last_view_proj;
-	if (singleton->last_pyramids.take(p_render_buffers->get_instance_id(), last_view_proj) && looks_twice && p_render_buffers->has_texture(RB_SCOPE_UNIFIED_HIZ, RB_TEX_HIZ)) {
+	if (singleton->last_pyramids.take(p_render_buffers->get_instance_id(), last_view_proj) && frame.looks_twice && p_render_buffers->has_texture(RB_SCOPE_UNIFIED_HIZ, RB_TEX_HIZ)) {
 		_use_pyramid(p_render_buffers, last_view_proj, frame);
 	}
 	singleton->pyramid_without_copy = p_pyramid_without_copy;
@@ -521,7 +521,7 @@ bool VisbufPass::execute_depth_pass(RenderDataRD *p_render_data, Ref<RenderScene
 	singleton->live_frame_inputs = inputs;
 	singleton->live_frame_params = frame;
 	singleton->live_depth_ready = true;
-	singleton->look_again_waits = looks_twice && hw_ran;
+	singleton->look_again_waits = frame.looks_twice && hw_ran;
 	if (!p_look_again_later) {
 		finish_depth_pass(p_render_data, p_render_buffers, p_depth_framebuffer);
 	}
