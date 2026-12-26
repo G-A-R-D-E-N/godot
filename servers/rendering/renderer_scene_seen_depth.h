@@ -36,6 +36,8 @@
 #include "core/object/object_id.h"
 #include "core/templates/safe_refcount.h"
 
+#include <cfloat>
+
 class RendererSceneSeenDepth {
 public:
 	static constexpr int MAX_CELLS = 160;

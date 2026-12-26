@@ -1,4 +1,4 @@
-/**************************************************************************/
+﻿/**************************************************************************/
 /*  renderer_scene_render.h                                               */
 /**************************************************************************/
 /*                         This file is part of:                          */
@@ -92,7 +92,7 @@ public:
 
 	virtual AABB ray_scene_get_region(const Vector3 &p_camera_position) const { return AABB(); }
 	virtual AABB ray_scene_get_light_region(const Vector3 &p_camera_position) { return ray_scene_get_region(p_camera_position); }
-	virtual void ray_scene_update(const PagedArray<RenderGeometryInstance *> &p_instances, const PagedArray<RID> &p_lights, const Vector<RID> &p_directional_lights, RID p_camera_attributes, const Vector3 &p_camera_position) {}
+	virtual void ray_scene_update(const PagedArray<RenderGeometryInstance *> &p_instances, const PagedArray<RID> &p_lights, const Vector<RID> &p_directional_lights, RID p_camera_attributes, const Vector3 &p_camera_position, uint64_t p_source) {}
 
 	/* SKY API */
 
@@ -274,14 +274,19 @@ public:
 	virtual void environment_set_ao_quality(RSE::EnvironmentAOQuality p_quality, bool p_half_size, float p_adaptive_target, int p_blur_passes, float p_fadeout_from, float p_fadeout_to) = 0;
 
 	// SSIL
-	void environment_set_ssgi(RID p_env, bool p_enable, float p_radius, float p_intensity, float p_sharpness, float p_normal_rejection);
+	void environment_set_ssil(RID p_env, bool p_enable, float p_radius, float p_intensity, float p_sharpness, float p_normal_rejection);
 	bool environment_get_ssil_enabled(RID p_env) const;
 	float environment_get_ssil_radius(RID p_env) const;
 	float environment_get_ssil_intensity(RID p_env) const;
 	float environment_get_ssil_sharpness(RID p_env) const;
 	float environment_get_ssil_normal_rejection(RID p_env) const;
 
-	virtual void environment_set_ssgi_quality(RSE::EnvironmentSSGIQuality p_quality, bool p_half_size, float p_adaptive_target, int p_blur_passes, float p_fadeout_from, float p_fadeout_to) = 0;
+	virtual void environment_set_ssil_quality(RSE::EnvironmentSSILQuality p_quality, bool p_half_size, float p_adaptive_target, int p_blur_passes, float p_fadeout_from, float p_fadeout_to) = 0;
+
+	void environment_set_ssgi(RID p_env, bool p_enable, float p_radius, float p_intensity);
+	bool environment_get_ssgi_enabled(RID p_env) const;
+	float environment_get_ssgi_radius(RID p_env) const;
+	float environment_get_ssgi_intensity(RID p_env) const;
 
 	// SDFGI
 	void environment_set_sdfgi(RID p_env, bool p_enable, int p_cascades, float p_min_cell_size, RSE::EnvironmentSDFGIYScale p_y_scale, bool p_use_occlusion, float p_bounce_feedback, bool p_read_sky, float p_energy, float p_normal_bias, float p_probe_bias);

@@ -148,6 +148,7 @@ private:
 			VOLUMETRIC_FOG_PROCESS_SHADER_DENSITY,
 			VOLUMETRIC_FOG_PROCESS_SHADER_DENSITY_WITH_SDFGI,
 			VOLUMETRIC_FOG_PROCESS_SHADER_FILTER,
+			VOLUMETRIC_FOG_PROCESS_SHADER_FILTER_Y,
 			VOLUMETRIC_FOG_PROCESS_SHADER_FOG,
 			VOLUMETRIC_FOG_PROCESS_SHADER_COPY,
 			VOLUMETRIC_FOG_PROCESS_SHADER_TEMPORAL,
@@ -161,7 +162,7 @@ private:
 			float fog_frustum_end;
 			float ambient_inject;
 			float z_far;
-			uint32_t filter_axis;
+			uint32_t has_fog_volumes;
 
 			float ambient_color[3];
 			float sky_contribution;

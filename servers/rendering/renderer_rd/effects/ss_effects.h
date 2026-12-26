@@ -1,4 +1,4 @@
-/**************************************************************************/
+﻿/**************************************************************************/
 /*  ss_effects.h                                                          */
 /**************************************************************************/
 /*                         This file is part of:                          */
@@ -142,7 +142,7 @@ public:
 	void downsample_depth(Ref<RenderSceneBuffersRD> p_render_buffers, uint32_t p_view, const Projection &p_projection);
 
 	/* SSIL */
-	void ssil_set_quality(RSE::EnvironmentSSGIQuality p_quality, bool p_half_size, float p_adaptive_target, int p_blur_passes, float p_fadeout_from, float p_fadeout_to);
+	void ssil_set_quality(RSE::EnvironmentSSILQuality p_quality, bool p_half_size, float p_adaptive_target, int p_blur_passes, float p_fadeout_from, float p_fadeout_to);
 
 	struct SSILRenderBuffers {
 		bool half_size = false;
@@ -150,14 +150,6 @@ public:
 		int buffer_height;
 		int half_buffer_width;
 		int half_buffer_height;
-
-		bool traced = false;
-		bool traced_half_size = true;
-		bool unified_hiz = false;
-		uint32_t rays = 1;
-		uint32_t mipmaps = 1;
-		Size2i trace_size;
-		uint32_t history_index = 0;
 	};
 
 	struct SSILSettings {
@@ -175,6 +167,16 @@ public:
 	void ssil_allocate_buffers(Ref<RenderSceneBuffersRD> p_render_buffers, SSILRenderBuffers &p_ssil_buffers, const SSILSettings &p_settings);
 	void screen_space_indirect_lighting(Ref<RenderSceneBuffersRD> p_render_buffers, SSILRenderBuffers &p_ssil_buffers, uint32_t p_view, RID p_normal_buffer, const Projection &p_projection, const Projection &p_last_projection, const SSILSettings &p_settings);
 	void ssil_store_previous_depth(Ref<RenderSceneBuffersRD> p_render_buffers);
+	RID ssil_get_output(Ref<RenderSceneBuffersRD> p_render_buffers, const SSILRenderBuffers &p_ssil_buffers, int p_view = -1) const;
+
+	struct SSGIRenderBuffers {
+		bool half_size = true;
+		bool unified_hiz = false;
+		uint32_t rays = 1;
+		uint32_t mipmaps = 1;
+		Size2i trace_size;
+		uint32_t history_index = 0;
+	};
 
 	struct SSGISettings {
 		float max_distance = 5.0;
@@ -191,10 +193,9 @@ public:
 		uint32_t debug_mode = 0;
 	};
 
-	bool ssil_traced_available(Ref<RenderSceneBuffersRD> p_render_buffers) const;
-	void ssgi_allocate_buffers(Ref<RenderSceneBuffersRD> p_render_buffers, SSILRenderBuffers &p_ssil_buffers);
-	void screen_space_gi(Ref<RenderSceneBuffersRD> p_render_buffers, SSILRenderBuffers &p_ssil_buffers, const RID *p_normal_roughness_slices, RendererRD::CopyEffects &p_copy_effects, const SSGISettings &p_settings);
-	RID ssil_get_output(Ref<RenderSceneBuffersRD> p_render_buffers, const SSILRenderBuffers &p_ssil_buffers, int p_view = -1) const;
+	void ssgi_allocate_buffers(Ref<RenderSceneBuffersRD> p_render_buffers, SSGIRenderBuffers &p_ssgi_buffers);
+	void screen_space_gi(Ref<RenderSceneBuffersRD> p_render_buffers, SSGIRenderBuffers &p_ssgi_buffers, const RID *p_normal_roughness_slices, RendererRD::CopyEffects &p_copy_effects, const SSGISettings &p_settings);
+	RID ssgi_get_output(Ref<RenderSceneBuffersRD> p_render_buffers, const SSGIRenderBuffers &p_ssgi_buffers, int p_view = -1) const;
 
 	/* SSAO */
 	void ssao_set_quality(RSE::EnvironmentAOQuality p_quality, bool p_half_size, float p_adaptive_target, int p_blur_passes, float p_fadeout_from, float p_fadeout_to);
@@ -345,6 +346,7 @@ public:
 		float surface_thickness = 0.01f;
 		bool ray_confidence = true;
 		bool plane_rejection = true;
+		bool half_size = false;
 	};
 
 	void sscs_allocate_buffers(Ref<RenderSceneBuffersRD> p_render_buffers, SSCSRenderBuffers &p_sscs_buffers, uint32_t p_contact_shadow_count);
@@ -361,7 +363,7 @@ private:
 	float ssao_fadeout_from = 50.0;
 	float ssao_fadeout_to = 300.0;
 
-	RSE::EnvironmentSSGIQuality ssil_quality = RSE::ENV_SSGI_QUALITY_MEDIUM;
+	RSE::EnvironmentSSILQuality ssil_quality = RSE::ENV_SSIL_QUALITY_MEDIUM;
 	bool ssil_half_size = false;
 	float ssil_adaptive_target = 0.5;
 	int ssil_blur_passes = 4;
@@ -971,6 +973,7 @@ private:
 		ScreenSpaceContactShadowsCombineShaderRD combine_shader;
 		RID combine_shader_version;
 		PipelineDeferredRD combine_pipeline;
+		PipelineDeferredRD upsample_pipeline;
 	} sscs;
 
 	struct ScreenSpaceContactShadowsPushConstant {

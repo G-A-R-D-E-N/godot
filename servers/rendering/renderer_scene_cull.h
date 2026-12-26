@@ -1,4 +1,4 @@
-/**************************************************************************/
+﻿/**************************************************************************/
 /*  renderer_scene_cull.h                                                 */
 /**************************************************************************/
 /*                         This file is part of:                          */
@@ -1625,7 +1625,7 @@ public:
 	PASS6(environment_set_ao_quality, RSE::EnvironmentAOQuality, bool, float, int, float, float)
 
 	// SSIL
-	PASS6(environment_set_ssgi, RID, bool, float, float, float, float)
+	PASS6(environment_set_ssil, RID, bool, float, float, float, float)
 
 	PASS1RC(bool, environment_get_ssil_enabled, RID)
 	PASS1RC(float, environment_get_ssil_radius, RID)
@@ -1633,7 +1633,13 @@ public:
 	PASS1RC(float, environment_get_ssil_sharpness, RID)
 	PASS1RC(float, environment_get_ssil_normal_rejection, RID)
 
-	PASS6(environment_set_ssgi_quality, RSE::EnvironmentSSGIQuality, bool, float, int, float, float)
+	PASS6(environment_set_ssil_quality, RSE::EnvironmentSSILQuality, bool, float, int, float, float)
+
+	PASS4(environment_set_ssgi, RID, bool, float, float)
+
+	PASS1RC(bool, environment_get_ssgi_enabled, RID)
+	PASS1RC(float, environment_get_ssgi_radius, RID)
+	PASS1RC(float, environment_get_ssgi_intensity, RID)
 
 	// SDFGI
 

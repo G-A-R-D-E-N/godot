@@ -54,6 +54,7 @@
 #ifdef MODULE_GARDENCORE_ENABLED
 #include "GardenCore/rendering/gi_stack/direct_shadows.h"
 #include "GardenCore/rendering/pt_denoiser/pt_denoiser.h"
+#include "GardenCore/rendering/pt_denoiser/pt_integrator.h"
 #include "GardenCore/rendering/pt_denoiser/pt_signals.h"
 #endif
 
@@ -139,6 +140,7 @@ public:
 			bool ssgi_history = false;
 
 			RendererRD::SSEffects::SSILRenderBuffers ssil;
+			RendererRD::SSEffects::SSGIRenderBuffers ssgi;
 			RendererRD::SSEffects::SSAORenderBuffers ssao;
 			RendererRD::SSEffects::GTAORenderBuffers gtao;
 			RendererRD::SSEffects::CORTAORenderBuffers cortao;
@@ -225,8 +227,11 @@ public:
 #ifdef MODULE_GARDENCORE_ENABLED
 		RendererRD::PtSignals pt_signals;
 		RendererRD::PtDenoiser pt_denoiser;
+		RendererRD::PtIntegrator pt_integrator;
 		RendererRD::PtSignals &get_pt_signals() { return pt_signals; }
 		const RendererRD::PtSignals &get_pt_signals() const { return pt_signals; }
+		RendererRD::PtIntegrator &get_pt_integrator() { return pt_integrator; }
+		const RendererRD::PtIntegrator &get_pt_integrator() const { return pt_integrator; }
 #endif
 
 #ifdef METAL_MFXTEMPORAL_ENABLED
@@ -266,6 +271,8 @@ private:
 	void _update_render_base_uniform_set();
 #ifdef MODULE_GARDENCORE_ENABLED
 	void _update_pt_signals(const RenderDataRD *p_render_data, bool p_using_ssr, bool p_has_pt_gbuffer);
+	void _fill_pt_sky_inputs(const RenderDataRD *p_render_data, RendererRD::PtIntegrator::FrameInputs &r_inputs);
+	void _render_path_tracing(const RenderDataRD *p_render_data);
 #endif
 	void _render_back_depth_pass(const RenderDataRD *p_render_data, bool p_reverse_cull, bool p_is_multiview, RID p_radiance_texture, const RendererRD::MaterialStorage::Samplers &p_samplers, uint32_t p_uniform_buffer_index, const SceneShaderForwardClustered::ShaderSpecialization &p_base_specialization, bool p_leave_out_unready);
 	RID _setup_sdfgi_render_pass_uniform_set(RID p_albedo_texture, RID p_emission_texture, RID p_emission_aniso_texture, RID p_geom_facing_texture, const RendererRD::MaterialStorage::Samplers &p_samplers, uint32_t p_uniform_buffer_index);
@@ -1240,7 +1247,7 @@ private:
 	void _select_local_contact_shadows(RenderDataRD *p_render_data);
 	void _process_sscs(Ref<RenderSceneBuffersRD> p_render_buffers, const Projection *p_projections, const Transform3D &p_transform, const LocalVector<int> &p_contact_shadows, const LocalVector<RID> &p_local_contact_shadows, const RenderShadowData *p_render_shadows, float p_taa_frame_count);
 	void _copy_framebuffer_to_ss_effects(Ref<RenderSceneBuffersRD> p_render_buffers, bool p_use_ssil, bool p_use_ssr);
-	void _pre_opaque_render(RenderDataRD *p_render_data, bool p_use_ssao, bool p_use_ssil, bool p_use_ssr, bool p_use_sscs, bool p_use_gi, const RID *p_normal_roughness_slices, const RID *p_voxel_gi_buffer_slices, bool p_use_direct_lights);
+	void _pre_opaque_render(RenderDataRD *p_render_data, bool p_use_ssao, bool p_use_ssil, bool p_use_ssgi, bool p_use_ssr, bool p_use_sscs, bool p_use_gi, const RID *p_normal_roughness_slices, const RID *p_voxel_gi_buffer_slices, bool p_use_direct_lights);
 	bool _is_sss_below_half_pixel(const GeometryInstanceForwardClustered *p_instance, const RenderDataRD *p_render_data) const;
 	bool _process_sss(Ref<RenderSceneBuffersRD> p_render_buffers, const Projection &p_camera, uint32_t p_taa_frame, bool p_sss_radius_written, bool p_skin_drawn_apart);
 
@@ -1254,7 +1261,7 @@ protected:
 	virtual RID _render_buffers_get_velocity_texture(Ref<RenderSceneBuffersRD> p_render_buffers) override;
 
 	virtual void environment_set_ao_quality(RSE::EnvironmentAOQuality p_quality, bool p_half_size, float p_adaptive_target, int p_blur_passes, float p_fadeout_from, float p_fadeout_to) override;
-	virtual void environment_set_ssgi_quality(RSE::EnvironmentSSGIQuality p_quality, bool p_half_size, float p_adaptive_target, int p_blur_passes, float p_fadeout_from, float p_fadeout_to) override;
+	virtual void environment_set_ssil_quality(RSE::EnvironmentSSILQuality p_quality, bool p_half_size, float p_adaptive_target, int p_blur_passes, float p_fadeout_from, float p_fadeout_to) override;
 	virtual void environment_set_ssr_half_size(bool p_half_size) override;
 	virtual void environment_set_ssr_roughness_quality(RSE::EnvironmentSSRRoughnessQuality p_quality) override;
 
@@ -1285,7 +1292,7 @@ protected:
 	void _emit_indirect_draw(RD::DrawListID p_draw_list, bool p_indexed, void *p_mesh_surface, IndirectDrawSlot p_slot) const;
 	bool _try_emit_indirect_draw(RD::DrawListID p_draw_list, bool p_indexed, void *p_mesh_surface, bool p_shadow_pass, bool p_pass2_only, bool p_color_pass) const;
 	bool _has_indirect_opaque_surfaces(PassMode p_depth_pass_mode, bool p_pass2_only) const;
-	bool _should_build_unified_hiz(RenderDataRD *p_render_data, bool p_using_ssr, bool p_using_ssil, PassMode p_depth_pass_mode);
+	bool _should_build_unified_hiz(RenderDataRD *p_render_data, bool p_using_ssr, bool p_using_ssgi, PassMode p_depth_pass_mode);
 	bool _is_half_hiz_enough(RenderDataRD *p_render_data, bool p_using_ssr, bool p_using_ssil, PassMode p_depth_pass_mode);
 	void _resolve_depth_prepass_msaa(const Pass2PrepassContext &p_ctx, bool p_finish_depth);
 	void _run_pass2_depth_prepass(const Pass2PrepassContext &p_ctx);

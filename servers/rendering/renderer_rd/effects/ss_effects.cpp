@@ -110,7 +110,7 @@ SSEffects::SSEffects() {
 	}
 
 	// Initialize Screen Space Indirect Lighting (SSIL)
-	ssil_set_quality(RSE::EnvironmentSSGIQuality(int(GLOBAL_GET("rendering/environment/ssgi/quality"))), GLOBAL_GET("rendering/environment/ssgi/half_size"), GLOBAL_GET("rendering/environment/ssgi/adaptive_target"), GLOBAL_GET("rendering/environment/ssgi/blur_passes"), GLOBAL_GET("rendering/environment/ssgi/fadeout_from"), GLOBAL_GET("rendering/environment/ssgi/fadeout_to"));
+	ssil_set_quality(RSE::EnvironmentSSILQuality(int(GLOBAL_GET("rendering/environment/ssil/quality"))), GLOBAL_GET("rendering/environment/ssil/half_size"), GLOBAL_GET("rendering/environment/ssil/adaptive_target"), GLOBAL_GET("rendering/environment/ssil/blur_passes"), GLOBAL_GET("rendering/environment/ssil/fadeout_from"), GLOBAL_GET("rendering/environment/ssil/fadeout_to"));
 
 	{
 		Vector<String> ssil_modes;
@@ -526,9 +526,11 @@ SSEffects::SSEffects() {
 		{
 			Vector<String> combine_modes;
 			combine_modes.push_back("\n");
+			combine_modes.push_back("\n#define MODE_UPSAMPLE\n");
 			sscs.combine_shader.initialize(combine_modes);
 			sscs.combine_shader_version = sscs.combine_shader.version_create();
 			sscs.combine_pipeline.create_compute_pipeline(sscs.combine_shader.version_get_shader(sscs.combine_shader_version, 0));
+			sscs.upsample_pipeline.create_compute_pipeline(sscs.combine_shader.version_get_shader(sscs.combine_shader_version, 1));
 		}
 	}
 
@@ -571,12 +573,13 @@ void SSEffects::allocate_last_frame_buffer(Ref<RenderSceneBuffersRD> p_render_bu
 	uint32_t mipmaps = 1;
 	uint32_t view_count = p_render_buffers->get_view_count();
 
-	if (!p_use_ssil && p_use_ssr && ssr_half_size) {
+	const bool half_last_frame = (!p_use_ssil || ssil_half_size) && (!p_use_ssr || ssr_half_size);
+	if (half_last_frame) {
 		last_frame_size /= 2;
 	}
 
 	if (p_use_ssil) {
-		mipmaps = 6;
+		mipmaps = half_last_frame ? 5 : 6;
 	}
 
 	bool should_create = true;
@@ -713,6 +716,7 @@ SSEffects::~SSEffects() {
 		}
 		sscs.sscs_shader.version_free(sscs.sscs_shader_version);
 		sscs.combine_pipeline.free();
+		sscs.upsample_pipeline.free();
 		sscs.combine_shader.version_free(sscs.combine_shader_version);
 
 		RD::get_singleton()->free_rid(sscs.border_sampler);
@@ -823,9 +827,9 @@ void SSEffects::downsample_depth(Ref<RenderSceneBuffersRD> p_render_buffers, uin
 	RD::ComputeListID compute_list = RD::get_singleton()->compute_list_begin();
 
 	int downsample_mode = SS_EFFECTS_DOWNSAMPLE;
-	bool use_mips = ssao_quality > RSE::ENV_AO_QUALITY_MEDIUM || ssil_quality > RSE::ENV_SSGI_QUALITY_MEDIUM;
+	bool use_mips = ssao_quality > RSE::ENV_AO_QUALITY_MEDIUM || ssil_quality > RSE::ENV_SSIL_QUALITY_MEDIUM;
 
-	if (ssao_quality == RSE::ENV_AO_QUALITY_VERY_LOW && ssil_quality == RSE::ENV_SSGI_QUALITY_VERY_LOW) {
+	if (ssao_quality == RSE::ENV_AO_QUALITY_VERY_LOW && ssil_quality == RSE::ENV_SSIL_QUALITY_VERY_LOW) {
 		downsample_mode = SS_EFFECTS_DOWNSAMPLE_HALF;
 	} else if (use_mips) {
 		downsample_mode = SS_EFFECTS_DOWNSAMPLE_MIPMAP;
@@ -930,7 +934,7 @@ void SSEffects::downsample_depth(Ref<RenderSceneBuffersRD> p_render_buffers, uin
 
 /* SSIL */
 
-void SSEffects::ssil_set_quality(RSE::EnvironmentSSGIQuality p_quality, bool p_half_size, float p_adaptive_target, int p_blur_passes, float p_fadeout_from, float p_fadeout_to) {
+void SSEffects::ssil_set_quality(RSE::EnvironmentSSILQuality p_quality, bool p_half_size, float p_adaptive_target, int p_blur_passes, float p_fadeout_from, float p_fadeout_to) {
 	ssil_quality = p_quality;
 	ssil_half_size = p_half_size;
 	ssil_adaptive_target = p_adaptive_target;
@@ -944,7 +948,7 @@ void SSEffects::gather_ssil(RD::ComputeListID p_compute_list, const RID *p_ssil_
 	ERR_FAIL_NULL(uniform_set_cache);
 
 	RD::get_singleton()->compute_list_bind_uniform_set(p_compute_list, p_gather_uniform_set, 0);
-	if ((ssil_quality == RSE::ENV_SSGI_QUALITY_ULTRA) && !p_adaptive_base_pass) {
+	if ((ssil_quality == RSE::ENV_SSIL_QUALITY_ULTRA) && !p_adaptive_base_pass) {
 		RD::get_singleton()->compute_list_bind_uniform_set(p_compute_list, p_importance_map_uniform_set, 1);
 	}
 	RD::get_singleton()->compute_list_bind_uniform_set(p_compute_list, p_projection_uniform_set, 3);
@@ -952,7 +956,7 @@ void SSEffects::gather_ssil(RD::ComputeListID p_compute_list, const RID *p_ssil_
 	RID shader = ssil.gather_shader.version_get_shader(ssil.gather_shader_version, p_settings.depth_ndc.y != 0.0f ? SSIL_VALIDATE_VARIANT : 0);
 
 	for (int i = 0; i < 4; i++) {
-		if ((ssil_quality == RSE::ENV_SSGI_QUALITY_VERY_LOW) && ((i == 1) || (i == 2))) {
+		if ((ssil_quality == RSE::ENV_SSIL_QUALITY_VERY_LOW) && ((i == 1) || (i == 2))) {
 			continue;
 		}
 
@@ -983,10 +987,6 @@ void SSEffects::gather_ssil(RD::ComputeListID p_compute_list, const RID *p_ssil_
 }
 
 void SSEffects::ssil_allocate_buffers(Ref<RenderSceneBuffersRD> p_render_buffers, SSILRenderBuffers &p_ssil_buffers, const SSILSettings &p_settings) {
-	if (p_ssil_buffers.traced) {
-		p_render_buffers->clear_context(RB_SCOPE_SSGI);
-		p_ssil_buffers.traced = false;
-	}
 	if (p_ssil_buffers.half_size != ssil_half_size) {
 		p_render_buffers->clear_context(RB_SCOPE_SSIL);
 	}
@@ -1095,10 +1095,10 @@ void SSEffects::screen_space_indirect_lighting(Ref<RenderSceneBuffersRD> p_rende
 		float ssil_radius = MAX(p_settings.radius, 1e-4f);
 		ssil.gather_push_constant.radius = ssil_radius;
 		float radius_near_limit = (ssil_radius * 1.2f);
-		if (ssil_quality <= RSE::ENV_SSGI_QUALITY_LOW) {
+		if (ssil_quality <= RSE::ENV_SSIL_QUALITY_LOW) {
 			radius_near_limit *= 1.50f;
 
-			if (ssil_quality == RSE::ENV_SSGI_QUALITY_VERY_LOW) {
+			if (ssil_quality == RSE::ENV_SSIL_QUALITY_VERY_LOW) {
 				ssil.gather_push_constant.radius *= 0.8f;
 			}
 		}
@@ -1199,7 +1199,7 @@ void SSEffects::screen_space_indirect_lighting(Ref<RenderSceneBuffersRD> p_rende
 			importance_map_uniform_set = uniform_set_cache->get_cache(shader_adaptive, 1, u_pong, u_importance_map, u_load_counter);
 		}
 
-		if (ssil_quality == RSE::ENV_SSGI_QUALITY_ULTRA) {
+		if (ssil_quality == RSE::ENV_SSIL_QUALITY_ULTRA) {
 			RD::get_singleton()->draw_command_begin_label("Generate Importance Map");
 			ssil.importance_map_push_constant.half_screen_pixel_size[0] = 1.0 / p_ssil_buffers.buffer_width;
 			ssil.importance_map_push_constant.half_screen_pixel_size[1] = 1.0 / p_ssil_buffers.buffer_height;
@@ -1262,13 +1262,13 @@ void SSEffects::screen_space_indirect_lighting(Ref<RenderSceneBuffersRD> p_rende
 		ssil.blur_push_constant.half_screen_pixel_size[0] = 1.0 / p_ssil_buffers.buffer_width;
 		ssil.blur_push_constant.half_screen_pixel_size[1] = 1.0 / p_ssil_buffers.buffer_height;
 
-		int blur_passes = ssil_quality > RSE::ENV_SSGI_QUALITY_VERY_LOW ? ssil_blur_passes : 1;
+		int blur_passes = ssil_quality > RSE::ENV_SSIL_QUALITY_VERY_LOW ? ssil_blur_passes : 1;
 
 		shader = ssil.blur_shader.version_get_shader(ssil.blur_shader_version, 0);
 
 		for (int pass = 0; pass < blur_passes; pass++) {
 			int blur_pipeline = SSIL_BLUR_PASS;
-			if (ssil_quality > RSE::ENV_SSGI_QUALITY_VERY_LOW) {
+			if (ssil_quality > RSE::ENV_SSIL_QUALITY_VERY_LOW) {
 				blur_pipeline = SSIL_BLUR_PASS_SMART;
 				if (pass < blur_passes - 2) {
 					blur_pipeline = SSIL_BLUR_PASS_WIDE;
@@ -1278,13 +1278,13 @@ void SSEffects::screen_space_indirect_lighting(Ref<RenderSceneBuffersRD> p_rende
 			RID blur_shader = ssil.blur_shader.version_get_shader(ssil.blur_shader_version, blur_pipeline - SSIL_BLUR_PASS);
 
 			for (int i = 0; i < 4; i++) {
-				if ((ssil_quality == RSE::ENV_SSGI_QUALITY_VERY_LOW) && ((i == 1) || (i == 2))) {
+				if ((ssil_quality == RSE::ENV_SSIL_QUALITY_VERY_LOW) && ((i == 1) || (i == 2))) {
 					continue;
 				}
 
 				RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, ssil.pipelines[blur_pipeline].get_rid());
 				if (pass % 2 == 0) {
-					if (ssil_quality == RSE::ENV_SSGI_QUALITY_VERY_LOW) {
+					if (ssil_quality == RSE::ENV_SSIL_QUALITY_VERY_LOW) {
 						RD::Uniform u_ssil_slice(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, default_sampler, deinterleaved_slices[i]);
 						RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(blur_shader, 0, u_ssil_slice), 0);
 					} else {
@@ -1295,7 +1295,7 @@ void SSEffects::screen_space_indirect_lighting(Ref<RenderSceneBuffersRD> p_rende
 					RD::Uniform u_ssil_pong_slice(RD::UNIFORM_TYPE_IMAGE, 0, deinterleaved_pong_slices[i]);
 					RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(blur_shader, 1, u_ssil_pong_slice), 1);
 				} else {
-					if (ssil_quality == RSE::ENV_SSGI_QUALITY_VERY_LOW) {
+					if (ssil_quality == RSE::ENV_SSIL_QUALITY_VERY_LOW) {
 						RD::Uniform u_ssil_pong_slice(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, default_sampler, deinterleaved_pong_slices[i]);
 						RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(blur_shader, 0, u_ssil_pong_slice), 0);
 					} else {
@@ -1333,9 +1333,9 @@ void SSEffects::screen_space_indirect_lighting(Ref<RenderSceneBuffersRD> p_rende
 		ssil.interleave_push_constant.size_modifier = uint32_t(ssil_half_size ? 4 : 2);
 
 		int interleave_pipeline = SSIL_INTERLEAVE_HALF;
-		if (ssil_quality == RSE::ENV_SSGI_QUALITY_LOW) {
+		if (ssil_quality == RSE::ENV_SSIL_QUALITY_LOW) {
 			interleave_pipeline = SSIL_INTERLEAVE;
-		} else if (ssil_quality >= RSE::ENV_SSGI_QUALITY_MEDIUM) {
+		} else if (ssil_quality >= RSE::ENV_SSIL_QUALITY_MEDIUM) {
 			interleave_pipeline = SSIL_INTERLEAVE_SMART;
 		}
 
@@ -1347,7 +1347,7 @@ void SSEffects::screen_space_indirect_lighting(Ref<RenderSceneBuffersRD> p_rende
 		RD::Uniform u_destination(RD::UNIFORM_TYPE_IMAGE, 0, final);
 		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 0, u_destination), 0);
 
-		if (ssil_quality > RSE::ENV_SSGI_QUALITY_VERY_LOW && ssil_blur_passes % 2 == 0) {
+		if (ssil_quality > RSE::ENV_SSIL_QUALITY_VERY_LOW && ssil_blur_passes % 2 == 0) {
 			RD::Uniform u_ssil(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, default_sampler, deinterleaved);
 			RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 1, u_ssil), 1);
 		} else {
@@ -2477,7 +2477,7 @@ void SSEffects::screen_space_reflection_stochastic(Ref<RenderSceneBuffersRD> p_r
 		push_constant.rays = rays;
 		push_constant.roughness_cutoff = roughness_cutoff;
 		push_constant.validate_source = has_source && p_temporal.validate_source;
-		push_constant.source_mip = (ssr_half_size && source_format.mipmaps > 1) ? 1.0f : 0.0f;
+		push_constant.source_mip = (ssr_half_size && source_format.mipmaps > 1 && source_format.width > uint32_t(p_ssr_buffers.size.width)) ? 1.0f : 0.0f;
 		push_constant.pad[0] = 0;
 		push_constant.pad[1] = 0;
 
@@ -2586,38 +2586,36 @@ void SSEffects::screen_space_reflection_stochastic(Ref<RenderSceneBuffersRD> p_r
 	RD::get_singleton()->draw_command_end_label();
 }
 
-bool SSEffects::ssil_traced_available(Ref<RenderSceneBuffersRD> p_render_buffers) const {
-	return GLOBAL_GET_CACHED(int, "rendering/environment/ssgi/backend") == 1 && p_render_buffers->has_texture(RB_SCOPE_BOUNCE_SOURCE, RB_SOURCE);
-}
-
 RID SSEffects::ssil_get_output(Ref<RenderSceneBuffersRD> p_render_buffers, const SSILRenderBuffers &p_ssil_buffers, int p_view) const {
-	const StringName context = p_ssil_buffers.traced ? RB_SCOPE_SSGI : RB_SCOPE_SSIL;
-	const StringName name = p_ssil_buffers.traced ? (p_ssil_buffers.history_index ? RB_SSR_OUTPUT_1 : RB_SSR_OUTPUT_0) : RB_FINAL;
-	if (!p_render_buffers->has_texture(context, name)) {
+	if (!p_render_buffers->has_texture(RB_SCOPE_SSIL, RB_FINAL)) {
 		return RID();
 	}
-	return p_view < 0 ? p_render_buffers->get_texture(context, name) : p_render_buffers->get_texture_slice(context, name, p_view, 0);
+	return p_view < 0 ? p_render_buffers->get_texture(RB_SCOPE_SSIL, RB_FINAL) : p_render_buffers->get_texture_slice(RB_SCOPE_SSIL, RB_FINAL, p_view, 0);
 }
 
-void SSEffects::ssgi_allocate_buffers(Ref<RenderSceneBuffersRD> p_render_buffers, SSILRenderBuffers &p_ssil_buffers) {
-	const bool half_size = GLOBAL_GET_CACHED(bool, "rendering/environment/ssgi/traced/half_size");
-	const uint32_t rays = CLAMP(GLOBAL_GET_CACHED(int, "rendering/environment/ssgi/traced/rays_per_pixel"), 1, 4);
+RID SSEffects::ssgi_get_output(Ref<RenderSceneBuffersRD> p_render_buffers, const SSGIRenderBuffers &p_ssgi_buffers, int p_view) const {
+	const StringName name = p_ssgi_buffers.history_index ? RB_SSR_OUTPUT_1 : RB_SSR_OUTPUT_0;
+	if (!p_render_buffers->has_texture(RB_SCOPE_SSGI, name)) {
+		return RID();
+	}
+	return p_view < 0 ? p_render_buffers->get_texture(RB_SCOPE_SSGI, name) : p_render_buffers->get_texture_slice(RB_SCOPE_SSGI, name, p_view, 0);
+}
+
+void SSEffects::ssgi_allocate_buffers(Ref<RenderSceneBuffersRD> p_render_buffers, SSGIRenderBuffers &p_ssgi_buffers) {
+	const bool half_size = GLOBAL_GET_CACHED(bool, "rendering/environment/ssgi/half_size");
+	const uint32_t rays = CLAMP(GLOBAL_GET_CACHED(int, "rendering/environment/ssgi/rays_per_pixel"), 1, 4);
 	const Size2i internal_size = p_render_buffers->get_internal_size();
 	const Size2i trace_size = half_size ? Size2i(MAX(1, internal_size.width / 2), MAX(1, internal_size.height / 2)) : internal_size;
 
 	const bool unified_hiz = is_unified_hiz_enabled();
-	if (p_render_buffers->has_texture(RB_SCOPE_SSIL, RB_FINAL)) {
-		p_render_buffers->clear_context(RB_SCOPE_SSIL);
-	}
-	if (!p_ssil_buffers.traced || p_ssil_buffers.traced_half_size != half_size || p_ssil_buffers.rays != rays || p_ssil_buffers.trace_size != trace_size || p_ssil_buffers.unified_hiz != unified_hiz) {
+	if (p_ssgi_buffers.half_size != half_size || p_ssgi_buffers.rays != rays || p_ssgi_buffers.trace_size != trace_size || p_ssgi_buffers.unified_hiz != unified_hiz) {
 		p_render_buffers->clear_context(RB_SCOPE_SSGI);
 	}
-	p_ssil_buffers.traced = true;
-	p_ssil_buffers.traced_half_size = half_size;
-	p_ssil_buffers.unified_hiz = unified_hiz;
-	p_ssil_buffers.rays = rays;
-	p_ssil_buffers.trace_size = trace_size;
-	p_ssil_buffers.mipmaps = _depth_pyramid_mipmaps(trace_size);
+	p_ssgi_buffers.half_size = half_size;
+	p_ssgi_buffers.unified_hiz = unified_hiz;
+	p_ssgi_buffers.rays = rays;
+	p_ssgi_buffers.trace_size = trace_size;
+	p_ssgi_buffers.mipmaps = _depth_pyramid_mipmaps(trace_size);
 
 	const uint32_t view_count = p_render_buffers->get_view_count();
 	const uint32_t usage = RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT;
@@ -2625,7 +2623,7 @@ void SSEffects::ssgi_allocate_buffers(Ref<RenderSceneBuffersRD> p_render_buffers
 		if (half_size) {
 			p_render_buffers->create_texture(RB_SCOPE_SSGI, RB_NORMAL_ROUGHNESS, RD::DATA_FORMAT_R8G8B8A8_UNORM, usage, RD::TEXTURE_SAMPLES_1, trace_size, view_count);
 		}
-		p_render_buffers->create_texture(RB_SCOPE_SSGI, RB_HIZ, RD::DATA_FORMAT_R32_SFLOAT, usage, RD::TEXTURE_SAMPLES_1, trace_size, view_count, p_ssil_buffers.mipmaps);
+		p_render_buffers->create_texture(RB_SCOPE_SSGI, RB_HIZ, RD::DATA_FORMAT_R32_SFLOAT, usage, RD::TEXTURE_SAMPLES_1, trace_size, view_count, p_ssgi_buffers.mipmaps);
 	}
 
 	const Size2i ray_size(trace_size.width * rays, trace_size.height);
@@ -2649,7 +2647,7 @@ void SSEffects::ssgi_allocate_buffers(Ref<RenderSceneBuffersRD> p_render_buffers
 	}
 }
 
-void SSEffects::screen_space_gi(Ref<RenderSceneBuffersRD> p_render_buffers, SSILRenderBuffers &p_ssil_buffers, const RID *p_normal_roughness_slices, RendererRD::CopyEffects &p_copy_effects, const SSGISettings &p_settings) {
+void SSEffects::screen_space_gi(Ref<RenderSceneBuffersRD> p_render_buffers, SSGIRenderBuffers &p_ssgi_buffers, const RID *p_normal_roughness_slices, RendererRD::CopyEffects &p_copy_effects, const SSGISettings &p_settings) {
 	UniformSetCacheRD *uniform_set_cache = UniformSetCacheRD::get_singleton();
 	ERR_FAIL_NULL(uniform_set_cache);
 	MaterialStorage *material_storage = MaterialStorage::get_singleton();
@@ -2661,26 +2659,26 @@ void SSEffects::screen_space_gi(Ref<RenderSceneBuffersRD> p_render_buffers, SSIL
 
 	const uint32_t view_count = p_render_buffers->get_view_count();
 	const Size2i internal_size = p_render_buffers->get_internal_size();
-	const Size2i trace_size = p_ssil_buffers.trace_size;
-	const int32_t rays = p_ssil_buffers.rays;
-	const bool half_size = p_ssil_buffers.traced_half_size;
+	const Size2i trace_size = p_ssgi_buffers.trace_size;
+	const int32_t rays = p_ssgi_buffers.rays;
+	const bool half_size = p_ssgi_buffers.half_size;
 	const RD::TextureFormat source_format = p_render_buffers->get_texture_format(RB_SCOPE_BOUNCE_SOURCE, RB_SOURCE);
-	const bool temporal = GLOBAL_GET_CACHED(bool, "rendering/environment/ssgi/traced/temporal") && p_settings.debug_mode == 0;
-	const int32_t num_steps = CLAMP(GLOBAL_GET_CACHED(int, "rendering/environment/ssgi/traced/max_steps"), 8, 256);
-	const float thickness = MAX(GLOBAL_GET_CACHED(float, "rendering/environment/ssgi/traced/thickness"), 0.01f);
-	const float firefly_luminance = MAX(GLOBAL_GET_CACHED(float, "rendering/environment/ssgi/traced/firefly_luminance"), 1.0f);
-	const int32_t history_frames = CLAMP(GLOBAL_GET_CACHED(int, "rendering/environment/ssgi/traced/history_frames"), 1, 255);
+	const bool temporal = GLOBAL_GET_CACHED(bool, "rendering/environment/ssgi/temporal") && p_settings.debug_mode == 0;
+	const int32_t num_steps = CLAMP(GLOBAL_GET_CACHED(int, "rendering/environment/ssgi/max_steps"), 8, 256);
+	const float thickness = MAX(GLOBAL_GET_CACHED(float, "rendering/environment/ssgi/thickness"), 0.01f);
+	const float firefly_luminance = MAX(GLOBAL_GET_CACHED(float, "rendering/environment/ssgi/firefly_luminance"), 1.0f);
+	const int32_t history_frames = CLAMP(GLOBAL_GET_CACHED(int, "rendering/environment/ssgi/history_frames"), 1, 255);
 
 	_update_scene_data_ubo(ssgi.ubo, view_count, p_settings.projections, p_settings.reprojections, p_settings.eye_offsets, p_settings.prev_projections, p_settings.cur_to_prev);
-	const DepthPyramidBinding hiz_binding = _build_depth_pyramid(p_render_buffers, RB_SCOPE_SSGI, trace_size, p_ssil_buffers.mipmaps, half_size, p_normal_roughness_slices, p_copy_effects, "SSGI");
+	const DepthPyramidBinding hiz_binding = _build_depth_pyramid(p_render_buffers, RB_SCOPE_SSGI, trace_size, p_ssgi_buffers.mipmaps, half_size, p_normal_roughness_slices, p_copy_effects, "SSGI");
 
-	p_ssil_buffers.history_index ^= 1;
-	const StringName output_name = p_ssil_buffers.history_index ? RB_SSR_OUTPUT_1 : RB_SSR_OUTPUT_0;
-	const StringName history_name = p_ssil_buffers.history_index ? RB_SSR_OUTPUT_0 : RB_SSR_OUTPUT_1;
-	const StringName length_name = p_ssil_buffers.history_index ? RB_SSR_HISTORY_LENGTH_1 : RB_SSR_HISTORY_LENGTH_0;
-	const StringName previous_length_name = p_ssil_buffers.history_index ? RB_SSR_HISTORY_LENGTH_0 : RB_SSR_HISTORY_LENGTH_1;
-	const StringName fast_name = p_ssil_buffers.history_index ? RB_SSGI_FAST_1 : RB_SSGI_FAST_0;
-	const StringName previous_fast_name = p_ssil_buffers.history_index ? RB_SSGI_FAST_0 : RB_SSGI_FAST_1;
+	p_ssgi_buffers.history_index ^= 1;
+	const StringName output_name = p_ssgi_buffers.history_index ? RB_SSR_OUTPUT_1 : RB_SSR_OUTPUT_0;
+	const StringName history_name = p_ssgi_buffers.history_index ? RB_SSR_OUTPUT_0 : RB_SSR_OUTPUT_1;
+	const StringName length_name = p_ssgi_buffers.history_index ? RB_SSR_HISTORY_LENGTH_1 : RB_SSR_HISTORY_LENGTH_0;
+	const StringName previous_length_name = p_ssgi_buffers.history_index ? RB_SSR_HISTORY_LENGTH_0 : RB_SSR_HISTORY_LENGTH_1;
+	const StringName fast_name = p_ssgi_buffers.history_index ? RB_SSGI_FAST_1 : RB_SSGI_FAST_0;
+	const StringName previous_fast_name = p_ssgi_buffers.history_index ? RB_SSGI_FAST_0 : RB_SSGI_FAST_1;
 
 	RENDER_TIMESTAMP("SSGI Trace");
 	RD::get_singleton()->draw_command_begin_label("SSGI Trace");
@@ -2697,13 +2695,13 @@ void SSEffects::screen_space_gi(Ref<RenderSceneBuffersRD> p_render_buffers, SSIL
 	RID trace_shader = ssgi.shader.version_get_shader(ssgi.shader_version, trace_mode);
 	for (uint32_t v = 0; v < view_count; v++) {
 		RID source_texture = p_render_buffers->get_texture_slice(RB_SCOPE_BOUNCE_SOURCE, RB_SOURCE, v, 0, 1, source_format.mipmaps);
-		RID hiz_texture = p_render_buffers->get_texture_slice(hiz_binding.hiz_scope, RB_HIZ, v, hiz_binding.hiz_base_mip, 1, p_ssil_buffers.mipmaps);
+		RID hiz_texture = p_render_buffers->get_texture_slice(hiz_binding.hiz_scope, RB_HIZ, v, hiz_binding.hiz_base_mip, 1, p_ssgi_buffers.mipmaps);
 		RID normal_roughness_texture = half_size ? p_render_buffers->get_texture_slice(hiz_binding.normal_scope, RB_NORMAL_ROUGHNESS, v, 0) : p_normal_roughness_slices[v];
 
 		ScreenSpaceGITracePushConstant push_constant;
 		push_constant.screen_size[0] = trace_size.width;
 		push_constant.screen_size[1] = trace_size.height;
-		push_constant.mipmaps = p_ssil_buffers.mipmaps;
+		push_constant.mipmaps = p_ssgi_buffers.mipmaps;
 		push_constant.num_steps = num_steps;
 		push_constant.max_distance = MAX(p_settings.max_distance, 0.01f);
 		push_constant.thickness = thickness;
@@ -2772,7 +2770,7 @@ void SSEffects::screen_space_gi(Ref<RenderSceneBuffersRD> p_render_buffers, SSIL
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, ssgi.ubo));
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 1, nearest_sampler, p_render_buffers->get_texture_slice(RB_SCOPE_SSGI, RB_SSR_RAY_RADIANCE, v, 0)));
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 2, nearest_sampler, p_render_buffers->get_texture_slice(RB_SCOPE_SSGI, RB_SSR_RAY_HIT, v, 0)));
-		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 3, nearest_sampler, p_render_buffers->get_texture_slice(hiz_binding.hiz_scope, RB_HIZ, v, hiz_binding.hiz_base_mip, 1, p_ssil_buffers.mipmaps)));
+		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 3, nearest_sampler, p_render_buffers->get_texture_slice(hiz_binding.hiz_scope, RB_HIZ, v, hiz_binding.hiz_base_mip, 1, p_ssgi_buffers.mipmaps)));
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 4, nearest_sampler, normal_roughness_trace));
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 5, nearest_sampler, p_render_buffers->get_depth_texture(v)));
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 6, nearest_sampler, p_normal_roughness_slices[v]));
@@ -2876,6 +2874,17 @@ void SSEffects::screen_space_contact_shadows(Ref<RenderSceneBuffersRD> p_render_
 
 	uint32_t view_count = p_render_buffers->get_view_count();
 	RID sscs_shader = sscs.sscs_shader.version_get_shader(sscs.sscs_shader_version, 0);
+	const bool half_size = p_settings.half_size && p_sscs_buffers.size.width > 1 && p_sscs_buffers.size.height > 1;
+	const Size2i trace_size = half_size ? Size2i(MAX(1, (p_sscs_buffers.size.width + 1) / 2), MAX(1, (p_sscs_buffers.size.height + 1) / 2)) : p_sscs_buffers.size;
+	int quality_index = CLAMP(int(p_settings.quality), 0, int(std_size(sscs.sscs_pipelines)) - 1);
+	if (half_size && quality_index > 0) {
+		quality_index--;
+	}
+	RID half_texture;
+	if (half_size) {
+		const StringName half_name = SNAME("sscs_half");
+		half_texture = p_render_buffers->create_texture(RB_SCOPE_SSCS, half_name, RD::DATA_FORMAT_R8_UNORM, RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_CAN_COPY_TO_BIT, RD::TEXTURE_SAMPLES_1, trace_size, 1);
+	}
 
 	Projection correction;
 	correction.set_depth_correction(true);
@@ -2892,21 +2901,21 @@ void SSEffects::screen_space_contact_shadows(Ref<RenderSceneBuffersRD> p_render_
 		if (Math::abs(projected_light.w) > 1e-6) {
 			// Need precise XY pixel coordinates of the light
 			light = Vector4(
-					(projected_light.x / projected_light.w * 0.5f + 0.5f) * p_sscs_buffers.size.width,
-					(projected_light.y / projected_light.w * 0.5f + 0.5f) * p_sscs_buffers.size.height,
+					(projected_light.x / projected_light.w * 0.5f + 0.5f) * trace_size.width,
+					(projected_light.y / projected_light.w * 0.5f + 0.5f) * trace_size.height,
 					projected_light.z / projected_light.w,
 					projected_light.w > 0 ? 1 : -1);
 			bound_start = Vector2i(
 					Math::floor(-light.x / wave_size) - 1,
 					Math::floor(-light.y / wave_size) - 1);
 			bound_end = Vector2i(
-					Math::ceil((p_sscs_buffers.size.width - light.x) / wave_size) + 2,
-					Math::ceil((p_sscs_buffers.size.height - light.y) / wave_size) + 2);
+					Math::ceil((trace_size.width - light.x) / wave_size) + 2,
+					Math::ceil((trace_size.height - light.y) / wave_size) + 2);
 		} else {
 			// Light rays are (or nearly) parallel lines in screen space. This is a special case and requires special handling in the SSCS shader as well.
 			light = Vector4(
-					projected_light.x * p_sscs_buffers.size.width * 0.5,
-					projected_light.y * p_sscs_buffers.size.height * 0.5,
+					projected_light.x * trace_size.width * 0.5,
+					projected_light.y * trace_size.height * 0.5,
 					projected_light.z,
 					0);
 			const float longest = MAX(Math::abs(light.x), Math::abs(light.y));
@@ -2919,20 +2928,28 @@ void SSEffects::screen_space_contact_shadows(Ref<RenderSceneBuffersRD> p_render_
 					light.x > 0 && light.x < Math::abs(light.y) ? -1 : 0,
 					light.y > 0 && light.y < Math::abs(light.x) ? -1 : 0);
 			bound_end = Vector2i(
-					Math::ceil(p_sscs_buffers.size.width / float(wave_size)) + (light.x < 0 ? 1 : 0),
-					Math::ceil(p_sscs_buffers.size.height / float(wave_size)) + (light.y < 0 ? 1 : 0));
+					Math::ceil(trace_size.width / float(wave_size)) + (light.x < 0 ? 1 : 0),
+					Math::ceil(trace_size.height / float(wave_size)) + (light.y < 0 ? 1 : 0));
 		}
 
 		Size2i bound_size = bound_end - bound_start;
 
+		RID depth_buffer = p_render_buffers->get_depth_texture(v);
+		uint32_t layer = p_light_index * view_count + v;
+		RID sscs_texture = p_render_buffers->get_texture_slice(RB_SCOPE_SSCS, RB_SSCS, layer, 0);
+		RID trace_target = half_size ? half_texture : sscs_texture;
+		if (half_size) {
+			RD::get_singleton()->texture_clear(half_texture, Color(1, 0, 0, 0.0), 0, 1, 0, 1);
+		}
+
 		RD::ComputeListID compute_list = RD::get_singleton()->compute_list_begin();
-		RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, sscs.sscs_pipelines[CLAMP(int(p_settings.quality), 0, int(std_size(sscs.sscs_pipelines)) - 1)].get_rid());
+		RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, sscs.sscs_pipelines[quality_index].get_rid());
 
 		ScreenSpaceContactShadowsPushConstant push_constant = {};
 		push_constant.ray_confidence = p_settings.ray_confidence;
 		push_constant.plane_rejection = p_settings.plane_rejection;
-		push_constant.screen_size[0] = p_sscs_buffers.size.width;
-		push_constant.screen_size[1] = p_sscs_buffers.size.height;
+		push_constant.screen_size[0] = trace_size.width;
+		push_constant.screen_size[1] = trace_size.height;
 		push_constant.surface_thickness = p_settings.surface_thickness;
 		push_constant.blur = p_blur;
 		push_constant.taa_frame_count = p_taa_frame_count;
@@ -2943,18 +2960,34 @@ void SSEffects::screen_space_contact_shadows(Ref<RenderSceneBuffersRD> p_render_
 		push_constant.light_offset[0] = bound_start.x * wave_size;
 		push_constant.light_offset[1] = bound_start.y * wave_size;
 
-		RID depth_buffer = p_render_buffers->get_depth_texture(v);
-		uint32_t layer = p_light_index * view_count + v;
-		RID sscs_texture = p_render_buffers->get_texture_slice(RB_SCOPE_SSCS, RB_SSCS, layer, 0);
-
 		RD::Uniform u_depth_buffer(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, sscs.border_sampler, depth_buffer);
-		RD::Uniform u_sscs(RD::UNIFORM_TYPE_IMAGE, 1, sscs_texture);
+		RD::Uniform u_sscs(RD::UNIFORM_TYPE_IMAGE, 1, trace_target);
 
 		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(sscs_shader, 0, u_depth_buffer, u_sscs), 0);
 
 		RD::get_singleton()->compute_list_set_push_constant(compute_list, &push_constant, sizeof(push_constant));
 		RD::get_singleton()->compute_list_dispatch(compute_list, wave_size, bound_size.x, bound_size.y);
 		RD::get_singleton()->compute_list_end();
+
+		if (half_size) {
+			RID upsample_shader = sscs.combine_shader.version_get_shader(sscs.combine_shader_version, 1);
+			ScreenSpaceContactShadowsCombinePushConstant upsample_pc = {};
+			upsample_pc.screen_size[0] = p_sscs_buffers.size.width;
+			upsample_pc.screen_size[1] = p_sscs_buffers.size.height;
+			upsample_pc.layer_count = uint32_t(trace_size.width);
+			upsample_pc.layer_stride = uint32_t(trace_size.height);
+
+			RD::Uniform u_half(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, sscs.border_sampler, half_texture);
+			RD::Uniform u_depth_up(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 1, sscs.border_sampler, depth_buffer);
+			RD::Uniform u_out(RD::UNIFORM_TYPE_IMAGE, 2, sscs_texture);
+
+			RD::ComputeListID up_list = RD::get_singleton()->compute_list_begin();
+			RD::get_singleton()->compute_list_bind_compute_pipeline(up_list, sscs.upsample_pipeline.get_rid());
+			RD::get_singleton()->compute_list_bind_uniform_set(up_list, uniform_set_cache->get_cache(upsample_shader, 0, u_half, u_depth_up, u_out), 0);
+			RD::get_singleton()->compute_list_set_push_constant(up_list, &upsample_pc, sizeof(upsample_pc));
+			RD::get_singleton()->compute_list_dispatch_threads(up_list, p_sscs_buffers.size.width, p_sscs_buffers.size.height, 1);
+			RD::get_singleton()->compute_list_end();
+		}
 	}
 
 	RD::get_singleton()->draw_command_end_label();

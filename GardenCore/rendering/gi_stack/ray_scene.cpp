@@ -110,7 +110,7 @@ RayScene::~RayScene() {
 	_print_tlas_rebuilds(true);
 	sharc_cache.release();
 	_hw_free();
-	RID *owned[] = { &blas_node_buffer, &triangle_buffer, &instance_buffer, &tlas_node_buffer, &material_buffer, &light_buffer, &scene_data_buffer, &light_grid_offset_buffer, &light_grid_entry_buffer, &triangle_uv_buffer, &triangle_emitter_buffer, &emission_dummy, &room_grid_dummy };
+	RID *owned[] = { &blas_node_buffer, &triangle_buffer, &instance_buffer, &tlas_node_buffer, &material_buffer, &light_buffer, &direct_light_energy_buffer, &direct_light_exclude_buffer, &emitter_cdf_buffer, &scene_data_buffer, &light_grid_offset_buffer, &light_grid_entry_buffer, &triangle_uv_buffer, &triangle_emitter_buffer, &emission_dummy, &room_grid_dummy };
 	for (RID *rid : owned) {
 		if (rid->is_valid()) {
 			RD::get_singleton()->free_rid(*rid);
@@ -154,7 +154,7 @@ bool RayScene::shell_material_range(RID p_instance, uint32_t &r_offset, uint32_t
 	return true;
 }
 
-void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, const PagedArray<RID> &p_lights, const Vector<RID> &p_directional_lights, RID p_camera_attributes, const Vector3 &p_camera_position) {
+void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, const PagedArray<RID> &p_lights, const Vector<RID> &p_directional_lights, RID p_camera_attributes, const Vector3 &p_camera_position, uint64_t p_source) {
 	MutexLock lock(mesh_mutex);
 	feed_log_mode = CLAMP(int(GLOBAL_GET_CACHED(int, "rendering/global_illumination/ray_scene/debug_dirty_feed")), 0, 2);
 	if (feed_log_mode != 0) {
@@ -266,6 +266,7 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 	if (feed_on || feed_was_on) {
 		_feed_begin();
 	}
+	_geometry_begin(p_source);
 	alpha_counts = AlphaCounts();
 	alpha_store.configure(uint32_t(GLOBAL_GET_CACHED(int, "rendering/global_illumination/ray_scene/max_alpha_layers")), uint32_t(GLOBAL_GET_CACHED(int, "rendering/global_illumination/ray_scene/alpha_layer_size")), uint64_t(GLOBAL_GET_CACHED(int, "rendering/global_illumination/ray_scene/alpha_fill_texels_per_frame")));
 	const uint64_t current_frame = RSG::rasterizer->get_frame_number();
@@ -432,6 +433,9 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 		if (feed_on) {
 			_feed_observe(geometry, geometry->transform, mesh_rid, *mesh, hw_instance_usable, feed_state);
 		}
+		if (geometry_on) {
+			_geometry_observe(geometry, geometry->transform, mesh_rid, *mesh, hw_instance_usable, feed_state, !skeletal);
+		}
 		primitives.push_back(primitive);
 		if (collect_instance_names) {
 			instance_mesh_names.push_back(MeshStorage::get_singleton()->mesh_get_path(mesh_rid));
@@ -519,6 +523,7 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 	light_list_trimmed = false;
 	census = LightCensus();
 	const uint32_t fired_before = _light_tracker_begin(reset_on, RSG::rasterizer->get_frame_number());
+	direct_energy_by_pad.clear();
 	tracker_region = tracker_region_for(stable, p_camera_position, region_half);
 	for (const RID &light_instance : p_directional_lights) {
 		_pack_light(light_instance, physical_units, exposure, max_lights, lights);
@@ -618,6 +623,7 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 	if (lights.size()) {
 		RD::get_singleton()->buffer_update(light_buffer, 0, lights.size() * sizeof(Light), lights.ptr());
 	}
+	_update_pt_direct_buffers(int(GLOBAL_GET_CACHED(int, "rendering/global_illumination/ray_scene/proxy_emitters")) != 0);
 	_update_light_grid();
 	sharc_cache.sync_settings();
 	if (sharc_cache.is_enabled()) {
@@ -675,6 +681,7 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 	if (feed_on) {
 		_feed_end();
 	}
+	_geometry_end();
 	GIEpochs::get_singleton()->sync_ray_scene(feed_was_on ? feed_serial : 0);
 	if (feed_was_on) {
 		GIEpochs::get_singleton()->publish_dirty_frame(feed.boxes, feed.overflow, real_t(GLOBAL_GET_CACHED(float, "rendering/global_illumination/ray_scene/dirty_merge_distance")));

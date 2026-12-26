@@ -58,6 +58,12 @@ HashMap<RID, Record> records;
 LocalVector<DDGILightTracker::Box> pending;
 DDGILightTracker::Event events[DDGILightTracker::MAX_EVENTS];
 uint64_t event_serial = 0;
+LocalVector<AABB> geometry_pending;
+bool geometry_overflow = false;
+bool geometry_enabled = false;
+float geometry_min_size = 0.0f;
+uint64_t geometry_owner = 0;
+uint64_t geometry_owner_frame = 0;
 DDGILightTracker::Stats window;
 bool enabled = false;
 bool reset_on = false;
@@ -276,6 +282,59 @@ uint64_t DDGILightTracker::events_since(uint64_t p_serial, LocalVector<Event> &r
 		r_events.push_back(events[serial % MAX_EVENTS]);
 	}
 	return event_serial;
+}
+
+void DDGILightTracker::geometry_begin(bool p_enabled, float p_min_size) {
+	geometry_enabled = p_enabled;
+	geometry_min_size = p_min_size;
+	if (!p_enabled) {
+		geometry_pending.clear();
+		geometry_overflow = false;
+	}
+}
+
+void DDGILightTracker::geometry_claim(uint64_t p_source, uint64_t p_frame) {
+	if (geometry_owner == 0 || geometry_owner == p_source || geometry_owner_frame + 1 < p_frame) {
+		geometry_owner = p_source;
+		geometry_owner_frame = p_frame;
+	}
+}
+
+bool DDGILightTracker::geometry_tracking() {
+	return geometry_enabled;
+}
+
+uint64_t DDGILightTracker::geometry_source() {
+	return geometry_owner;
+}
+
+void DDGILightTracker::post_geometry_all() {
+	if (geometry_enabled) {
+		geometry_overflow = true;
+	}
+}
+
+bool DDGILightTracker::geometry_counts(const AABB &p_box) {
+	return geometry_enabled && p_box.size[p_box.get_longest_axis_index()] >= geometry_min_size;
+}
+
+void DDGILightTracker::post_geometry(const AABB &p_box) {
+	if (!geometry_counts(p_box)) {
+		return;
+	}
+	if (geometry_pending.size() < MAX_GEOMETRY) {
+		geometry_pending.push_back(p_box);
+	} else {
+		geometry_overflow = true;
+	}
+}
+
+bool DDGILightTracker::take_geometry(LocalVector<AABB> &r_boxes) {
+	r_boxes = geometry_pending;
+	geometry_pending.clear();
+	const bool overflow = geometry_overflow;
+	geometry_overflow = false;
+	return overflow;
 }
 
 DDGILightTracker::Stats &DDGILightTracker::stats() {

@@ -545,12 +545,24 @@ half sample_directional_thin_caster_shadow(texture2D shadow, vec3 pssm_coord, ve
 		blocker_sum += dot(blocker, d);
 	}
 
+	float penumbra_per_depth = max(z_range * penumbra_scale, 1e-6);
+	if (blocker_count >= 16.0) {
+		vec2 umbra_penumbra = clamp(uv_per_meter * (penumbra_per_depth * (blocker_sum * (1.0 / 16.0) - pssm_coord.z)), min(texel * 0.75, vec2(0.125)), vec2(0.125));
+		if (umbra_penumbra.x <= texel.x && umbra_penumbra.y <= texel.y) {
+			return half(0.0);
+		}
+	}
+
+	vec2 max_penumbra = uv_per_meter * (penumbra_per_depth * max(1.0 - pssm_coord.z, 0.0));
+	if (blocker_count == 0.0 && max_penumbra.x <= texel.x * 0.5 && max_penumbra.y <= texel.y * 0.5) {
+		return half(1.0);
+	}
+
 	float r = quick_hash(LIGHT_FRAG_COORD.xy + vec2(taa_frame_count * 5.588238)) * 2.0 * M_PI;
 	float cr = cos(r), sr = sin(r);
 	mat2 disk_rotation = mat2(vec2(cr, -sr), vec2(sr, cr));
-	float penumbra_per_depth = max(z_range * penumbra_scale, 1e-6);
 	if (blocker_count == 0.0) {
-		vec2 search = max(uv_per_meter * (penumbra_per_depth * (1.0 - pssm_coord.z)), texel * 3.0);
+		vec2 search = max(max_penumbra, texel * 3.0);
 		vec2 inv_uv_per_meter = 1.0 / uv_per_meter;
 		float inv_penumbra_per_depth = 1.0 / penumbra_per_depth, texel_meters = texel.x * inv_uv_per_meter.x;
 		SPEC_CONSTANT_LOOP_ANNOTATION

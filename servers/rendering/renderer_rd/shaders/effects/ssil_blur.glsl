@@ -112,7 +112,8 @@ vec4 sample_blurred_wide(ivec2 p_pos, vec2 p_coord) {
 #ifdef MODE_SMART
 vec4 sample_blurred(ivec2 p_pos, vec2 p_coord) {
 	vec4 vC = sanitize_ssil(textureLodOffset(source_ssil, vec2(p_coord), 0.0, ivec2(0, 0)));
-	vec4 edgesLRTB = unpack_edges(imageLoad(source_edges, p_pos).r);
+	float packed_edges = imageLoad(source_edges, p_pos).r;
+	vec4 edgesLRTB = unpack_edges(packed_edges);
 
 	float sum_weight = 0.5;
 	vec4 sum = vC * sum_weight;

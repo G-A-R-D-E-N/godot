@@ -62,37 +62,31 @@ void add_sample(float p_ssao_value, float p_edge_value, inout float r_sum, inout
 #ifdef MODE_WIDE
 vec2 sample_blurred_wide(vec2 p_coord) {
 	vec2 vC = textureLodOffset(source_ssao, vec2(p_coord), 0.0, ivec2(0, 0)).xy;
-	vec2 vL = textureLodOffset(source_ssao, vec2(p_coord), 0.0, ivec2(-2, 0)).xy;
-	vec2 vT = textureLodOffset(source_ssao, vec2(p_coord), 0.0, ivec2(0, -2)).xy;
-	vec2 vR = textureLodOffset(source_ssao, vec2(p_coord), 0.0, ivec2(2, 0)).xy;
-	vec2 vB = textureLodOffset(source_ssao, vec2(p_coord), 0.0, ivec2(0, 2)).xy;
 
 	float packed_edges = vC.y;
 	vec4 edgesLRTB = unpack_edges(packed_edges);
-	edgesLRTB.x *= unpack_edge_component(vL.y, 4u);
-	edgesLRTB.z *= unpack_edge_component(vT.y, 0u);
-	edgesLRTB.y *= unpack_edge_component(vR.y, 6u);
-	edgesLRTB.w *= unpack_edge_component(vB.y, 2u);
-
-	float ssao_value = vC.x;
-	float ssao_valueL = vL.x;
-	float ssao_valueT = vT.x;
-	float ssao_valueR = vR.x;
-	float ssao_valueB = vB.x;
 
 	float sum_weight = 0.8f;
-	float sum = ssao_value * sum_weight;
+	float sum = vC.x * sum_weight;
 
-	add_sample(ssao_valueL, edgesLRTB.x, sum, sum_weight);
-	add_sample(ssao_valueR, edgesLRTB.y, sum, sum_weight);
-	add_sample(ssao_valueT, edgesLRTB.z, sum, sum_weight);
-	add_sample(ssao_valueB, edgesLRTB.w, sum, sum_weight);
+	if (edgesLRTB.x > 0.0) {
+		vec2 vL = textureLodOffset(source_ssao, vec2(p_coord), 0.0, ivec2(-2, 0)).xy;
+		add_sample(vL.x, edgesLRTB.x * unpack_edge_component(vL.y, 4u), sum, sum_weight);
+	}
+	if (edgesLRTB.y > 0.0) {
+		vec2 vR = textureLodOffset(source_ssao, vec2(p_coord), 0.0, ivec2(2, 0)).xy;
+		add_sample(vR.x, edgesLRTB.y * unpack_edge_component(vR.y, 6u), sum, sum_weight);
+	}
+	if (edgesLRTB.z > 0.0) {
+		vec2 vT = textureLodOffset(source_ssao, vec2(p_coord), 0.0, ivec2(0, -2)).xy;
+		add_sample(vT.x, edgesLRTB.z * unpack_edge_component(vT.y, 0u), sum, sum_weight);
+	}
+	if (edgesLRTB.w > 0.0) {
+		vec2 vB = textureLodOffset(source_ssao, vec2(p_coord), 0.0, ivec2(0, 2)).xy;
+		add_sample(vB.x, edgesLRTB.w * unpack_edge_component(vB.y, 2u), sum, sum_weight);
+	}
 
-	float ssao_avg = sum / sum_weight;
-
-	ssao_value = ssao_avg;
-
-	return vec2(ssao_value, packed_edges);
+	return vec2(sum / sum_weight, packed_edges);
 }
 #endif
 
