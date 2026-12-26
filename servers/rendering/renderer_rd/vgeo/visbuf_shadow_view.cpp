@@ -179,7 +179,6 @@ void VisbufShadowView::begin_shadows() {
 		singleton->parts.clear();
 		singleton->rounds.clear();
 		singleton->rounds_gpu.clear();
-		singleton->open_parts.clear();
 		singleton->taken = Room();
 		singleton->open = Room();
 		singleton->list = 0;
@@ -392,9 +391,18 @@ void VisbufShadowView::_choose_list(uint32_t p_list) {
 	}
 	rd->draw_command_end_label();
 
-	if (unlikely(reads_stats) && to == parts.size()) {
+	if (unlikely(reads_stats)) {
+		for (uint32_t i = from; i < to; i++) {
+			rounds_gpu[i].flags &= ~ROUND_COLLECT_STATS;
+		}
+		rd->buffer_update(rounds_buffer, from * sizeof(RoundGpu), (to - from) * sizeof(RoundGpu), &rounds_gpu[from]);
 		reads_stats = false;
-		rd->buffer_get_data_async(stats_buffer, callable_mp_static(&VisbufShadowView::_print_stats), 0, 4u * sizeof(uint32_t));
+		for (const RoundGpu &round : rounds_gpu) {
+			reads_stats = reads_stats || (round.flags & ROUND_COLLECT_STATS);
+		}
+		if (!reads_stats) {
+			rd->buffer_get_data_async(stats_buffer, callable_mp_static(&VisbufShadowView::_print_stats), 0, 4u * sizeof(uint32_t));
+		}
 	}
 }
 
