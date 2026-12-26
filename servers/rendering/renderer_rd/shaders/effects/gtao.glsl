@@ -292,7 +292,15 @@ void main() {
 		return;
 	}
 
-	float reference_z = XeGTAO_ScreenSpaceToViewSpaceDepth(texelFetch(source_depth, pixel, 0).x, params.consts);
+	float raw_depth = texelFetch(source_depth, pixel, 0).x;
+	if (raw_depth <= 0.0) {
+		imageStore(dest_ao, pixel, vec4(1.0));
+#ifdef XE_GTAO_COMPUTE_BENT_NORMALS
+		imageStore(dest_bent_normal, pixel, vec4(0.5, 0.5, 1.0, 1.0));
+#endif
+		return;
+	}
+	float reference_z = XeGTAO_ScreenSpaceToViewSpaceDepth(raw_depth, params.consts);
 #ifndef DEPTH_NORMALS
 	vec3 reference_normal = normalize(imageLoad(source_normal, pixel).xyz * 2.0 - 1.0);
 	reference_normal.z = -reference_normal.z;
