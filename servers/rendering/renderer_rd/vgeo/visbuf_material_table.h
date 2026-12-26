@@ -71,7 +71,9 @@ class VisbufMaterialTable {
 public:
 	static constexpr uint32_t DEFAULT_TEXTURE_PLACES = 16384u;
 	static constexpr uint32_t MAX_TEXTURE_PLACES = 32768u;
-	static constexpr uint32_t MAX_MATERIALS = 32768u;
+	static constexpr uint32_t FIRST_MATERIAL_ROOM = 32768u;
+	static constexpr uint32_t MAX_MATERIALS = 65536u;
+	static constexpr uint32_t MOST_CLEAN_BETWEEN = 64u;
 	static constexpr uint32_t INVALID_TEX_INDEX = 0xFFFFFFFFu;
 	static constexpr uint64_t TEXTURE_RETRY_INTERVAL_USEC = 100000u;
 	static constexpr uint64_t MATERIAL_SWEEP_USEC = 500000u;
@@ -170,10 +172,11 @@ private:
 	LocalVector<uint32_t> doubled_texture_slots;
 	HashMap<RID, uint32_t> texture_to_slot;
 
+	uint32_t material_room = 0;
 	uint32_t uploaded_materials = 0;
-	uint32_t dirty_material_min = UINT32_MAX;
+	LocalVector<uint32_t> dirty_materials;
+	LocalVector<bool> material_is_dirty;
 	uint32_t largest_depth_offset = 0;
-	uint32_t dirty_material_max = 0;
 	struct TextureListCopy {
 		RID set;
 		uint64_t last_frame = 0;
@@ -233,7 +236,7 @@ public:
 	uint32_t get_material_count() const { return materials.size(); }
 	uint32_t get_free_material_count() const { return free_material_ids.size(); }
 	uint32_t get_reject_count(RejectReason p_reason) const { return reject_counts[p_reason]; }
-	bool is_material_on_card(uint32_t p_mat_id) const { return p_mat_id < uploaded_materials && (p_mat_id < dirty_material_min || p_mat_id >= dirty_material_max); }
+	bool is_material_on_card(uint32_t p_mat_id) const { return p_mat_id < uploaded_materials && !(p_mat_id < material_is_dirty.size() && material_is_dirty[p_mat_id]); }
 	bool material_has_depth_offset(uint32_t p_mat_id) const { return p_mat_id < materials.size() && (materials[p_mat_id].flags >> 24u) != 0u; }
 	uint32_t get_largest_depth_offset() const { return largest_depth_offset; }
 	uint64_t get_current_epoch() const { return epoch; }

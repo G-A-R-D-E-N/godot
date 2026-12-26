@@ -76,6 +76,7 @@ void VisbufPass::resolve_materials(Ref<RenderSceneBuffersRD> p_render_buffers, c
 		WARN_PRINT_ONCE("The material table was not ready after the cluster depth was drawn. The clusters stay unlit in this picture.");
 		return;
 	}
+	live_frame_inputs.material_table_buffer = material_table.get_material_buffer();
 
 	uint32_t output_flags = own_surface_flags;
 	RID nr_tex = p_targets.normal_roughness_texture;

@@ -107,6 +107,7 @@ void VisbufMaterialTable::cleanup() {
 	hw_list = TextureList();
 	linear_sampler = RID();
 	material_buffer = RID();
+	material_room = 0;
 	materials.clear();
 	material_versions.clear();
 	material_rids.clear();
@@ -130,8 +131,8 @@ void VisbufMaterialTable::cleanup() {
 	doubled_texture_slots.clear();
 	texture_to_slot.clear();
 	uploaded_materials = 0;
-	dirty_material_min = UINT32_MAX;
-	dirty_material_max = 0;
+	dirty_materials.clear();
+	material_is_dirty.clear();
 }
 
 RID VisbufMaterialTable::_get_rd_texture(RID p_texture, bool p_srgb) {
@@ -677,6 +678,7 @@ void VisbufMaterialTable::_reject_material(RID p_material_rid, uint32_t p_versio
 	if (p_reason == REJECT_TEXTURE_NOT_READY) {
 		texture_retry_materials.push_back(p_material_rid);
 		if (free_texture_slots.is_empty() && texture_rids.size() >= get_texture_places()) {
+			WARN_PRINT_ONCE(vformat("All %d places for textures of the cluster pass are taken. Objects with further textures are drawn one by one, which is much slower. See rendering/occlusion/visbuf_texture_places.", get_texture_places()));
 			p_reason = REJECT_TABLE_FULL;
 		}
 	}
@@ -758,8 +760,13 @@ void VisbufMaterialTable::begin_frame() {
 }
 
 void VisbufMaterialTable::_mark_material_dirty(uint32_t p_id) {
-	dirty_material_min = MIN(dirty_material_min, p_id);
-	dirty_material_max = MAX(dirty_material_max, p_id + 1u);
+	if (material_is_dirty.size() <= p_id) {
+		material_is_dirty.resize_initialized(p_id + 1u);
+	}
+	if (!material_is_dirty[p_id]) {
+		material_is_dirty[p_id] = true;
+		dirty_materials.push_back(p_id);
+	}
 	largest_depth_offset = MAX(largest_depth_offset, materials[p_id].flags >> 24u);
 }
 
@@ -883,6 +890,7 @@ uint32_t VisbufMaterialTable::get_or_register_material(RID p_material_rid, bool 
 		}
 	}
 	if (free_material_ids.is_empty() && materials.size() >= MAX_MATERIALS - 1u) {
+		WARN_PRINT_ONCE(vformat("All %d places for materials of the cluster pass are taken. Objects with further materials are drawn one by one, which is much slower.", MAX_MATERIALS - 1u));
 		texture_retry_materials.push_back(p_material_rid);
 		reject_counts[REJECT_TABLE_FULL]++;
 		return UINT32_MAX;
@@ -1191,18 +1199,37 @@ bool VisbufMaterialTable::flush_and_prepare(RID p_resolve_shader, RID p_hw_shade
 	}
 	_collect_lost_textures();
 
-	if (material_buffer.is_null()) {
-		material_buffer = rd->storage_buffer_create(MAX_MATERIALS * sizeof(VisbufMaterialDescGpu));
+	if (materials.size() > material_room) {
+		const uint32_t room = materials.size() > FIRST_MATERIAL_ROOM ? MAX_MATERIALS : FIRST_MATERIAL_ROOM;
+		const RID larger = rd->storage_buffer_create(room * sizeof(VisbufMaterialDescGpu));
+		ERR_FAIL_COND_V(larger.is_null(), false);
+		if (material_buffer.is_valid()) {
+			rd->free_rid(material_buffer);
+		}
+		material_buffer = larger;
+		material_room = room;
 		uploaded_materials = 0;
 	}
-	const uint32_t upload_from = MIN(uploaded_materials, dirty_material_min);
-	const uint32_t upload_to = uploaded_materials < materials.size() ? materials.size() : dirty_material_max;
-	if (upload_from < upload_to) {
-		rd->buffer_update(material_buffer, uint64_t(upload_from) * sizeof(VisbufMaterialDescGpu), uint64_t(upload_to - upload_from) * sizeof(VisbufMaterialDescGpu), materials.ptr() + upload_from);
-		uploaded_materials = materials.size();
-		dirty_material_min = UINT32_MAX;
-		dirty_material_max = 0;
+	const auto upload = [&](uint32_t p_from, uint32_t p_to) {
+		rd->buffer_update(material_buffer, p_from * uint32_t(sizeof(VisbufMaterialDescGpu)), (p_to - p_from) * uint32_t(sizeof(VisbufMaterialDescGpu)), materials.ptr() + p_from);
+	};
+	dirty_materials.sort();
+	for (uint32_t i = 0; i < dirty_materials.size() && dirty_materials[i] < uploaded_materials;) {
+		const uint32_t from = dirty_materials[i];
+		uint32_t last = from;
+		while (i < dirty_materials.size() && dirty_materials[i] < uploaded_materials && dirty_materials[i] <= last + MOST_CLEAN_BETWEEN) {
+			last = dirty_materials[i++];
+		}
+		upload(from, last + 1u);
 	}
+	if (uploaded_materials < materials.size()) {
+		upload(uploaded_materials, materials.size());
+		uploaded_materials = materials.size();
+	}
+	for (const uint32_t id : dirty_materials) {
+		material_is_dirty[id] = false;
+	}
+	dirty_materials.clear();
 
 	if (linear_sampler.is_null()) {
 		RD::SamplerState ss;
