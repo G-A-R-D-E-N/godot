@@ -142,7 +142,7 @@ private:
 		};
 
 		Thread *commit_thread = nullptr;
-		std::atomic<bool> commit_done{ true };
+		std::atomic<bool> *commit_done = nullptr;
 		bool dirty = false;
 
 		RTCScene ebr_scene[2] = { nullptr, nullptr };
