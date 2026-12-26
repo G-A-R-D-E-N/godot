@@ -766,9 +766,11 @@ void PtIntegrator::dispatch_frame(const FrameInputs &p_inputs, RayScene *p_ray_s
 				// Trace skipped writing indirect diffuse on reconnectable pixels while
 				// expecting ReSTIR to resolve it; re-trace without ReSTIR or SHARC
 				// updates so fallback radiance is complete with zero double-counting.
-				if (_upload_params(rd, p_inputs, false, has_signals, false)) {
-					_dispatch_trace(rd, p_inputs, p_ray_scene, use_hw, false);
+				if (!_upload_params(rd, p_inputs, false, has_signals, false)) {
+					has_prev_gbuffer = false;
+					return;
 				}
+				_dispatch_trace(rd, p_inputs, p_ray_scene, use_hw, false);
 			}
 			active_diffuse_rad_dist = raw_diffuse_rad_dist;
 			active_specular_rad_dist = raw_specular_rad_dist;

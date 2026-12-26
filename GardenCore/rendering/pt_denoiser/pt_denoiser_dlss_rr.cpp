@@ -314,7 +314,7 @@ static void _sl_eval_driver_callback(RDD *p_driver, RDD::CommandBufferID p_cmd_b
 		s_failed_viewports.insert(payload->viewport.value);
 		print_line(vformat("PT_DENOISER_DLSS_RR fail step=slEvaluateFeature res=%d viewport=%d", int(eval_res), int(payload->viewport.value)));
 	} else {
-		if (payload->eval_ok_src_id.id != 0 && payload->eval_status_id.id != 0) {
+		if (eval_res == SlAbi::RESULT_OK && payload->eval_ok_src_id.id != 0 && payload->eval_status_id.id != 0) {
 			RDD::BufferCopyRegion region;
 			region.src_offset = 0;
 			region.dst_offset = 0;
