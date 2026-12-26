@@ -115,6 +115,8 @@ vec3 ddgi_sample_level(uint p_level, vec3 p_position, vec3 p_normal, vec3 p_view
 	vec3 grid = (biased - ddgi.levels[p_level].origin) / spacing;
 	ivec3 base = ivec3(floor(grid));
 	vec3 alpha = grid - vec3(base);
+	vec2 dir_oct = vec3_to_oct(p_direction) * float(DDGI_IRRADIANCE_SIZE);
+	vec2 opp_oct = p_sharpen > 0.0 ? vec3_to_oct(-p_direction) * float(DDGI_IRRADIANCE_SIZE) : vec2(0.0);
 
 	vec3 irradiance = vec3(0.0);
 	float weight_sum = 0.0;
@@ -128,22 +130,34 @@ vec3 ddgi_sample_level(uint p_level, vec3 p_position, vec3 p_normal, vec3 p_view
 			continue;
 		}
 
+		vec3 trilinear = mix(1.0 - alpha, alpha, vec3(corner));
+		float trilinear_weight = trilinear.x * trilinear.y * trilinear.z;
+		if (trilinear_weight <= 0.0) {
+			continue;
+		}
+
 		vec3 probe_position = ddgi_probe_position(p_level, local, ddgi_offset(data));
 		vec3 probe_delta = probe_position - p_position;
-		vec3 to_probe = probe_delta / max(length(probe_delta), 1e-4);
+		vec3 to_probe = probe_delta * inversesqrt(max(dot(probe_delta, probe_delta), 1e-8));
 		float wrap = (dot(to_probe, p_normal) + 1.0) * 0.5;
 		float weight = wrap * wrap + 0.2;
 
 		vec3 probe_to_biased = biased - probe_position;
-		float distance_to_biased = length(probe_to_biased);
-		vec2 distance_uv = (vec2(ddgi_tile_origin(slot, DDGI_DISTANCE_SIZE)) + 1.0 + vec3_to_oct(probe_to_biased / max(distance_to_biased, 1e-4)) * float(DDGI_DISTANCE_SIZE)) * ddgi.distance_texel_size;
+		float dist_sq = dot(probe_to_biased, probe_to_biased);
+		float inv_dist = inversesqrt(max(dist_sq, 1e-8));
+		float distance_to_biased = dist_sq * inv_dist;
+		vec2 distance_uv = (vec2(ddgi_tile_origin(slot, DDGI_DISTANCE_SIZE)) + 1.0 + vec3_to_oct(probe_to_biased * inv_dist) * float(DDGI_DISTANCE_SIZE)) * ddgi.distance_texel_size;
 		vec2 moments = textureLod(sampler2DArray(ddgi_distance_texture, ddgi_linear_sampler), vec3(distance_uv, float(p_level)), 0.0).xy;
 		if (distance_to_biased > moments.x) {
 			float variance = abs(moments.y - moments.x * moments.x);
 			float delta = distance_to_biased - moments.x;
 			float chebyshev = variance / (variance + delta * delta);
 			weight *= chebyshev * chebyshev * chebyshev;
-			weight *= weight < 0.5 ? pow(weight, 7.0) * 128.0 : 1.0;
+			if (weight < 0.5) {
+				float w2 = weight * weight;
+				float w4 = w2 * w2;
+				weight *= w4 * w2 * weight * 128.0;
+			}
 		}
 
 		weight = max(0.0, weight);
@@ -151,14 +165,16 @@ vec3 ddgi_sample_level(uint p_level, vec3 p_position, vec3 p_normal, vec3 p_view
 			weight *= weight * weight * 25.0;
 		}
 
-		vec3 trilinear = mix(1.0 - alpha, alpha, vec3(corner));
-		weight *= trilinear.x * trilinear.y * trilinear.z;
+		weight *= trilinear_weight;
+		if (weight <= 0.0) {
+			continue;
+		}
 
 		vec2 tile = vec2(ddgi_tile_origin(slot, DDGI_IRRADIANCE_SIZE)) + 1.0;
-		vec2 irradiance_uv = (tile + vec3_to_oct(p_direction) * float(DDGI_IRRADIANCE_SIZE)) * ddgi.irradiance_texel_size;
+		vec2 irradiance_uv = (tile + dir_oct) * ddgi.irradiance_texel_size;
 		vec3 probe_irradiance = textureLod(sampler2DArray(ddgi_irradiance_texture, ddgi_linear_sampler), vec3(irradiance_uv, float(p_level)), 0.0).rgb;
 		if (p_sharpen > 0.0) {
-			vec2 opposite_uv = (tile + vec3_to_oct(-p_direction) * float(DDGI_IRRADIANCE_SIZE)) * ddgi.irradiance_texel_size;
+			vec2 opposite_uv = (tile + opp_oct) * ddgi.irradiance_texel_size;
 			probe_irradiance = probe_irradiance * (1.0 + p_sharpen) - textureLod(sampler2DArray(ddgi_irradiance_texture, ddgi_linear_sampler), vec3(opposite_uv, float(p_level)), 0.0).rgb * p_sharpen;
 		}
 		irradiance += weight * probe_irradiance;
@@ -224,7 +240,11 @@ vec3 ddgi_medium_level(uint p_level, vec3 p_position, out float r_weight, out fl
 			float delta = distance_to_point - moments.x;
 			float chebyshev = variance / (variance + delta * delta);
 			weight *= chebyshev * chebyshev * chebyshev;
-			weight *= weight < 0.5 ? pow(weight, 7.0) * 128.0 : 1.0;
+			if (weight < 0.5) {
+				float w2 = weight * weight;
+				float w4 = w2 * w2;
+				weight *= w4 * w2 * weight * 128.0;
+			}
 		}
 
 		weight = max(1e-6, weight);

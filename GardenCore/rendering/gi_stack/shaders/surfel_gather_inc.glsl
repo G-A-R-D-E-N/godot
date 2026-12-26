@@ -39,7 +39,7 @@ SurfelLookup surfel_lookup(vec3 p_position, vec3 p_normal, uint p_skip) {
 		if (clip != SURFEL_NO_CLIP && surfel_clipped(delta, surfel_normal, reach, clip)) {
 			continue;
 		}
-		float falloff = 1.0 - sqrt(distance2) / reach;
+		float falloff = 1.0 - sqrt(distance2) * (1.0 / reach);
 		float facing = (alignment - 0.5) * 2.0;
 		result.coverage += falloff * facing;
 		float weight = falloff * falloff * facing;
@@ -47,7 +47,7 @@ SurfelLookup surfel_lookup(vec3 p_position, vec3 p_normal, uint p_skip) {
 			best = weight;
 			result.nearest = index;
 		}
-		weight *= min(1.0, float(surfels.data[index].samples) / SURFEL_CONFIDENT_SAMPLES);
+		weight *= min(1.0, float(surfels.data[index].samples) * (1.0 / SURFEL_CONFIDENT_SAMPLES));
 		result.sh_r += surfels.data[index].sh_r * weight;
 		result.sh_g += surfels.data[index].sh_g * weight;
 		result.sh_b += surfels.data[index].sh_b * weight;
@@ -63,5 +63,5 @@ SurfelLookup surfel_lookup(vec3 p_position, vec3 p_normal, uint p_skip) {
 }
 
 float surfel_blend(SurfelLookup p_lookup) {
-	return clamp(p_lookup.light_weight / SURFEL_FULL_WEIGHT, 0.0, 1.0);
+	return clamp(p_lookup.light_weight * (1.0 / SURFEL_FULL_WEIGHT), 0.0, 1.0);
 }
