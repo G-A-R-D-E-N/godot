@@ -76,6 +76,20 @@ public:
 	void keep(ObjectID p_view, const Projection &p_view_proj);
 };
 
+class VisbufCrowdScales {
+	struct Crowded {
+		ObjectID view;
+		float scale = 1.0f;
+	};
+	LocalVector<Crowded> crowded;
+
+public:
+	static constexpr uint32_t MOST_VIEWS = 16u;
+	static constexpr float LARGEST_SCALE = 64.0f;
+	float get(ObjectID p_view) const;
+	void multiply(ObjectID p_view, float p_by);
+};
+
 class VisbufPass {
 	friend class VisbufShadowView;
 
@@ -130,6 +144,7 @@ public:
 	};
 
 	struct FrameParams {
+		ObjectID view;
 		Projection view_proj;
 		Projection prev_view_proj;
 		Projection projection;
@@ -571,9 +586,9 @@ private:
 	uint64_t kept_cluster_total = 0;
 	uint64_t kept_placement_total = 0;
 	bool draws_kept = false;
-	float crowd_error_scale = 1.0f;
-	uint32_t crowd_check_frame = 0;
-	bool looked_without_pyramid = false;
+	VisbufCrowdScales crowd_error_scales;
+	ObjectID last_counted_view;
+	uint64_t crowd_check_frame = 0;
 	VisbufMaterialTable material_table;
 	SceneInputs live_frame_inputs;
 	FrameParams live_frame_params;
@@ -656,9 +671,9 @@ private:
 	uint32_t _get_list_room() const { return get_lod_error_px() > 0.0f && !placement_tree ? MAX_LISTED_PLACEMENTS : MAX_LIVE_CLUSTERS; }
 	uint32_t _get_listed_batches() const { return pending_batches.size() + (draws_kept ? kept_count : 0u); }
 	uint64_t _get_listed_clusters() const { return pending_cluster_total + (draws_kept ? kept_cluster_total : 0u); }
-	void _coarsen_when_crowded();
+	void _coarsen_when_crowded(const FrameParams &p_frame);
 	void _update_own_surface(float p_exposure_normalization);
-	static void _use_drawn_count(const Vector<uint8_t> &p_data);
+	static void _use_drawn_count(const Vector<uint8_t> &p_data, uint64_t p_view);
 	void _add_classify_step(RD::ComputeListID p_list, const SceneInputs &p_inputs, const FrameParams &p_frame, ClassifyStep p_step, bool p_second_look, const ClassifyPushConstant &p_push_constant);
 	void _run_classify_step(const SceneInputs &p_inputs, const FrameParams &p_frame, ClassifyStep p_step, bool p_second_look, const ClassifyPushConstant &p_push_constant);
 	void _place_in_tree(uint32_t p_slot);

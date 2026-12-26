@@ -458,6 +458,7 @@ bool VisbufPass::execute_depth_pass(RenderDataRD *p_render_data, Ref<RenderScene
 	inputs.material_count = singleton->material_table.get_material_count();
 
 	FrameParams frame;
+	frame.view = p_render_buffers->get_instance_id();
 	const Projection cam_proj = p_render_data->scene_data->get_cam_projection();
 	Projection prev_corr;
 	prev_corr.set_depth_correction(p_render_data->scene_data->flip_y);

@@ -84,6 +84,31 @@ TEST_CASE("[VisbufLastPyramids] The view that waited longest leaves when there a
 	CHECK(pyramids.take(ObjectID(uint64_t(100)), found));
 }
 
+TEST_CASE("[VisbufCrowdScales] A small view does not change how fine the main view is drawn") {
+	RendererRD::VisbufCrowdScales scales;
+	const ObjectID main_view(uint64_t(1));
+	const ObjectID small_view(uint64_t(2));
+	scales.multiply(main_view, 1.2f);
+	for (int i = 0; i < 100; i++) {
+		scales.multiply(small_view, 0.95f);
+	}
+	CHECK(scales.get(main_view) == doctest::Approx(1.2f));
+	CHECK(scales.get(small_view) == 1.0f);
+}
+
+TEST_CASE("[VisbufCrowdScales] A view returns to full detail and never passes the limit") {
+	RendererRD::VisbufCrowdScales scales;
+	const ObjectID view(uint64_t(1));
+	for (int i = 0; i < 100; i++) {
+		scales.multiply(view, 1.5f);
+	}
+	CHECK(scales.get(view) == RendererRD::VisbufCrowdScales::LARGEST_SCALE);
+	for (int i = 0; i < 100; i++) {
+		scales.multiply(view, 0.95f);
+	}
+	CHECK(scales.get(view) == 1.0f);
+}
+
 } // namespace TestVisbufLastPyramids
 
 #endif

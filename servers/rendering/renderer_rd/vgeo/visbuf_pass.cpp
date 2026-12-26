@@ -37,6 +37,7 @@
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 #include "servers/rendering/renderer_rd/vgeo/visbuf_geometry_pool.h"
 #include "servers/rendering/renderer_rd/vgeo/visbuf_placement_tree.h"
+#include "servers/rendering/rendering_server_globals.h"
 
 using namespace RendererRD;
 
@@ -857,27 +858,57 @@ void VisbufPass::_print_last_stats() {
 	bin_order_rebuilds = 0;
 }
 
-void VisbufPass::_use_drawn_count(const Vector<uint8_t> &p_data) {
+float VisbufCrowdScales::get(ObjectID p_view) const {
+	for (const Crowded &one : crowded) {
+		if (one.view == p_view) {
+			return one.scale;
+		}
+	}
+	return 1.0f;
+}
+
+void VisbufCrowdScales::multiply(ObjectID p_view, float p_by) {
+	const float scale = MIN(get(p_view) * p_by, LARGEST_SCALE);
+	for (uint32_t i = 0; i < crowded.size(); i++) {
+		if (crowded[i].view == p_view) {
+			crowded.remove_at(i);
+			break;
+		}
+	}
+	if (scale > 1.0f) {
+		if (crowded.size() == MOST_VIEWS) {
+			crowded.remove_at(0);
+		}
+		crowded.push_back({ p_view, scale });
+	}
+}
+
+void VisbufPass::_use_drawn_count(const Vector<uint8_t> &p_data, uint64_t p_view) {
 	if (!singleton || p_data.size() < int(sizeof(uint32_t))) {
 		return;
 	}
 	const uint32_t wanted = *reinterpret_cast<const uint32_t *>(p_data.ptr());
-	float &scale = singleton->crowd_error_scale;
+	const ObjectID view(p_view);
 	if (wanted > MAX_LIVE_CLUSTERS / 4u * 3u) {
-		scale = MIN(scale * MAX(1.05f, float(wanted) / float(MAX_LIVE_CLUSTERS)), 64.0f);
-		print_verbose(vformat("[GARDEN_VGEO_CROWDED] wanted=%d limit=%d error_scale=%.2f", wanted, MAX_LIVE_CLUSTERS, scale));
+		singleton->crowd_error_scales.multiply(view, MAX(1.05f, float(wanted) / float(MAX_LIVE_CLUSTERS)));
+		print_verbose(vformat("[GARDEN_VGEO_CROWDED] wanted=%d limit=%d error_scale=%.2f view=%d", wanted, MAX_LIVE_CLUSTERS, singleton->crowd_error_scales.get(view), p_view));
 	} else if (wanted < MAX_LIVE_CLUSTERS / 2u) {
-		scale = MAX(scale * 0.95f, 1.0f);
+		singleton->crowd_error_scales.multiply(view, 0.95f);
 	}
 }
 
-void VisbufPass::_coarsen_when_crowded() {
+void VisbufPass::_coarsen_when_crowded(const FrameParams &p_frame) {
+	const uint64_t frame = RSG::rasterizer->get_frame_number();
+	if (last_counted_view.is_valid() && frame >= crowd_check_frame + 4u) {
+		crowd_check_frame = frame;
+		RD::get_singleton()->buffer_get_data_async(hw_draw_count_buffer, callable_mp_static(&VisbufPass::_use_drawn_count).bind(uint64_t(last_counted_view)), 4 * sizeof(uint32_t), sizeof(uint32_t));
+	}
 	const bool may_crowd = _get_listed_clusters() > MAX_LIVE_CLUSTERS && get_lod_error_px() > 0.0f;
 	if (!may_crowd) {
-		crowd_error_scale = MAX(crowd_error_scale * 0.99f, 1.0f);
-	} else if (!looked_without_pyramid && (crowd_check_frame++ % 4u) == 0u) {
-		RD::get_singleton()->buffer_get_data_async(hw_draw_count_buffer, callable_mp_static(&VisbufPass::_use_drawn_count), 4 * sizeof(uint32_t), sizeof(uint32_t));
+		crowd_error_scales.multiply(p_frame.view, 0.99f);
 	}
+	const bool has_no_pyramid = p_frame.looks_twice && p_frame.hiz_mipmaps == 0;
+	last_counted_view = may_crowd && !has_no_pyramid ? p_frame.view : ObjectID();
 }
 
 static void _store_frustum_planes(const Projection &p_view_proj, float r_planes[6][4]) {
@@ -978,8 +1009,7 @@ void VisbufPass::classify_clusters(const SceneInputs &p_inputs, const FrameParam
 			last_stats_usec = OS::get_singleton()->get_ticks_usec();
 			collects_stats = true;
 		}
-		_coarsen_when_crowded();
-		looked_without_pyramid = p_frame.looks_twice && p_frame.hiz_mipmaps == 0;
+		_coarsen_when_crowded(p_frame);
 		_reset_indirect_counters();
 	}
 	_reset_sw_queue();
@@ -1002,7 +1032,7 @@ void VisbufPass::classify_clusters(const SceneInputs &p_inputs, const FrameParam
 	pc.camera_pos[0] = float(p_frame.camera_position.x);
 	pc.camera_pos[1] = float(p_frame.camera_position.y);
 	pc.camera_pos[2] = float(p_frame.camera_position.z);
-	pc.camera_pos[3] = get_lod_error_px() * crowd_error_scale;
+	pc.camera_pos[3] = get_lod_error_px() * crowd_error_scales.get(p_frame.view);
 	pc.first_batch = p_inputs.first_batch;
 	pc.batch_count = p_inputs.batch_count;
 	pc.max_pieces = MAX_PIECES;
