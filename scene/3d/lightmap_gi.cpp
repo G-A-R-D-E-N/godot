@@ -1074,6 +1074,11 @@ LightmapGI::BakeError LightmapGI::bake(Node *p_from_node, String p_image_data_pa
 		}
 	}
 
+	Node *scene_root = p_from_node ? p_from_node : get_parent();
+	if (!scene_root) {
+		return BAKE_ERROR_NO_SCENE_ROOT;
+	}
+
 	Ref<Lightmapper> lightmapper = Lightmapper::create();
 	ERR_FAIL_COND_V(lightmapper.is_null(), BAKE_ERROR_NO_LIGHTMAPPER);
 
@@ -1093,7 +1098,7 @@ LightmapGI::BakeError LightmapGI::bake(Node *p_from_node, String p_image_data_pa
 	AABB bounds;
 	{
 		Vector<MeshesFound> meshes_found;
-		_find_meshes_and_lights(p_from_node ? p_from_node : get_parent(), meshes_found, lights_found, probes_found);
+		_find_meshes_and_lights(scene_root, meshes_found, lights_found, probes_found);
 
 		if (meshes_found.is_empty()) {
 			return BAKE_ERROR_NO_MESHES;
