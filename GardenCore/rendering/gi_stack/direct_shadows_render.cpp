@@ -53,6 +53,13 @@ bool DirectShadows::process(const FrameInput &p_input, DirectLightTable &p_table
 #else
 	const bool prepared = lamps_prepared;
 	lamps_prepared = false;
+	const bool discard_history = p_input.render_buffers.is_valid() && p_input.render_buffers->get_history_discard();
+	if (discard_history && p_input.render_buffers->has_custom_data(RB_SCOPE_DIRECT_SHADOWS)) {
+		Ref<ViewportData> existing = p_input.render_buffers->get_custom_data(RB_SCOPE_DIRECT_SHADOWS);
+		if (existing.is_valid()) {
+			existing->last_frame = 0;
+		}
+	}
 	RayScene *ray_scene = RayScene::get_singleton();
 	if (!ray_scene || !ray_scene->is_ready()) {
 		return false;
@@ -96,7 +103,7 @@ bool DirectShadows::process(const FrameInput &p_input, DirectLightTable &p_table
 		largest_size = frame_size;
 	}
 
-	if (viewport->table_generation != p_input.table_generation || p_input.render_buffers->get_history_discard()) {
+	if (viewport->table_generation != p_input.table_generation || discard_history) {
 		viewport->table_generation = p_input.table_generation;
 		viewport->last_frame = 0;
 	}

@@ -578,6 +578,7 @@ void main() {
 			reactive = rejected_sum * inv_weight_sum;
 			vec2 sample_mean = sample_sum * inv_weight_sum;
 			noise = sqrt(max(sample_square_sum * inv_weight_sum - sample_mean * sample_mean, vec2(0.0)) * weight_square_sum) * inv_weight_sum;
+			noise.x *= abs(params.intensity);
 		}
 	}
 
