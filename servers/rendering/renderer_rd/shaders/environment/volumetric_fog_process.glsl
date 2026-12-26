@@ -12,7 +12,7 @@
 #pragma use_vulkan_memory_model
 #endif
 
-#ifdef MODE_DENSITY
+#if defined(MODE_DENSITY) || defined(MODE_TEMPORAL)
 layout(local_size_x = 4, local_size_y = 4, local_size_z = 4) in;
 #else
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
@@ -75,6 +75,18 @@ layout(rgba16f, set = 0, binding = 10) uniform restrict writeonly image3D dest_m
 #if defined(MODE_FILTER) || defined(MODE_TEMPORAL)
 layout(rgba16f, set = 0, binding = 9) uniform restrict readonly image3D source_map;
 layout(rgba16f, set = 0, binding = 10) uniform restrict writeonly image3D dest_map;
+#endif
+
+#ifdef MODE_FILTER
+#ifdef FILTER_AXIS_Y
+shared vec4 filter_tile[14][8];
+#else
+shared vec4 filter_tile[8][14];
+#endif
+#endif
+
+#ifdef MODE_TEMPORAL
+shared vec4 temporal_tile[6][6][6];
 #endif
 
 layout(set = 0, binding = 11) uniform sampler shadow_sampler;
@@ -984,30 +996,66 @@ void main() {
 #endif
 
 #ifdef MODE_FILTER
+	ivec3 max_pos = params.fog_volume_size - ivec3(1);
+	int slice_z = min(int(gl_GlobalInvocationID.z), max_pos.z);
+#ifdef FILTER_AXIS_Y
+	ivec2 group_base = ivec2(gl_WorkGroupID.xy) * 8 - ivec2(0, 3);
+	for (uint idx = gl_LocalInvocationIndex; idx < 112u; idx += 64u) {
+		int tx = int(idx & 7u);
+		int ty = int(idx >> 3u);
+		filter_tile[ty][tx] = imageLoad(source_map, ivec3(clamp(group_base + ivec2(tx, ty), ivec2(0), max_pos.xy), slice_z));
+	}
+#else
+	ivec2 group_base = ivec2(gl_WorkGroupID.xy) * 8 - ivec2(3, 0);
+	for (uint idx = gl_LocalInvocationIndex; idx < 112u; idx += 64u) {
+		int tx = int(idx % 14u);
+		int ty = int(idx / 14u);
+		filter_tile[ty][tx] = imageLoad(source_map, ivec3(clamp(group_base + ivec2(tx, ty), ivec2(0), max_pos.xy), slice_z));
+	}
+#endif
+	memoryBarrierShared();
+	barrier();
+
 	ivec3 pos = ivec3(gl_GlobalInvocationID.xyz);
 	if (any(greaterThanEqual(pos, params.fog_volume_size))) {
 		return;
 	}
+
+	int lx = int(gl_LocalInvocationID.x);
+	int ly = int(gl_LocalInvocationID.y);
 #ifdef FILTER_AXIS_Y
-	const ivec3 offset = ivec3(0, 1, 0);
+	vec4 accum = filter_tile[ly + 3][lx] * 0.214607 +
+			(filter_tile[ly + 2][lx] + filter_tile[ly + 4][lx]) * 0.189879 +
+			(filter_tile[ly + 1][lx] + filter_tile[ly + 5][lx]) * 0.131514 +
+			(filter_tile[ly][lx] + filter_tile[ly + 6][lx]) * 0.071303;
 #else
-	const ivec3 offset = ivec3(1, 0, 0);
+	vec4 accum = filter_tile[ly][lx + 3] * 0.214607 +
+			(filter_tile[ly][lx + 2] + filter_tile[ly][lx + 4]) * 0.189879 +
+			(filter_tile[ly][lx + 1] + filter_tile[ly][lx + 5]) * 0.131514 +
+			(filter_tile[ly][lx] + filter_tile[ly][lx + 6]) * 0.071303;
 #endif
-	ivec3 max_pos = params.fog_volume_size - ivec3(1);
-	vec4 accum = imageLoad(source_map, pos) * 0.214607 +
-			(imageLoad(source_map, clamp(pos - offset, ivec3(0), max_pos)) + imageLoad(source_map, clamp(pos + offset, ivec3(0), max_pos))) * 0.189879 +
-			(imageLoad(source_map, clamp(pos - offset * 2, ivec3(0), max_pos)) + imageLoad(source_map, clamp(pos + offset * 2, ivec3(0), max_pos))) * 0.131514 +
-			(imageLoad(source_map, clamp(pos - offset * 3, ivec3(0), max_pos)) + imageLoad(source_map, clamp(pos + offset * 3, ivec3(0), max_pos))) * 0.071303;
 	imageStore(dest_map, pos, accum);
 #endif
 
 #ifdef MODE_TEMPORAL
+	ivec3 max_pos = params.fog_volume_size - ivec3(1);
+	ivec3 group_base = ivec3(gl_WorkGroupID.xyz) * 4 - ivec3(1);
+	for (uint idx = gl_LocalInvocationIndex; idx < 216u; idx += 64u) {
+		int tx = int(idx % 6u);
+		int ty = int((idx / 6u) % 6u);
+		int tz = int(idx / 36u);
+		temporal_tile[tz][ty][tx] = imageLoad(source_map, clamp(group_base + ivec3(tx, ty, tz), ivec3(0), max_pos));
+	}
+	memoryBarrierShared();
+	barrier();
+
 	ivec3 pos = ivec3(gl_GlobalInvocationID.xyz);
 	if (any(greaterThanEqual(pos, params.fog_volume_size))) {
 		return;
 	}
 
-	vec4 current = imageLoad(source_map, pos);
+	ivec3 local_pos = ivec3(gl_LocalInvocationID.xyz) + ivec3(1);
+	vec4 current = temporal_tile[local_pos.z][local_pos.y][local_pos.x];
 
 	vec3 fog_unit_pos = vec3(pos) * fog_cell_size + fog_cell_size * 0.5;
 	fog_unit_pos.z = pow(fog_unit_pos.z, params.detail_spread);
@@ -1025,7 +1073,6 @@ void main() {
 			prev_view.z = pow(prev_view.z, 1.0 / params.detail_spread);
 			vec4 history = textureLod(sampler3D(prev_density_texture, linear_sampler), prev_view, 0.0);
 			if (!any(isnan(history)) && !any(isinf(history))) {
-				ivec3 max_pos = params.fog_volume_size - ivec3(1);
 				vec4 neighborhood_min = current;
 				vec4 neighborhood_max = current;
 				for (int z = -1; z <= 1; z++) {
@@ -1034,7 +1081,7 @@ void main() {
 							if (x == 0 && y == 0 && z == 0) {
 								continue;
 							}
-							vec4 neighbor = imageLoad(source_map, clamp(pos + ivec3(x, y, z), ivec3(0), max_pos));
+							vec4 neighbor = temporal_tile[local_pos.z + z][local_pos.y + y][local_pos.x + x];
 							neighborhood_min = min(neighborhood_min, neighbor);
 							neighborhood_max = max(neighborhood_max, neighbor);
 						}
