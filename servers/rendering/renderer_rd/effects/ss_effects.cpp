@@ -1859,7 +1859,7 @@ void SSEffects::generate_gtao(Ref<RenderSceneBuffersRD> p_render_buffers, GTAORe
 	push_constant.ndc_to_view_mul_x_pixel_size[0] = push_constant.ndc_to_view_mul[0] * push_constant.viewport_pixel_size[0];
 	push_constant.ndc_to_view_mul_x_pixel_size[1] = push_constant.ndc_to_view_mul[1] * push_constant.viewport_pixel_size[1];
 
-	push_constant.effect_radius = p_settings.radius;
+	push_constant.effect_radius = MAX(p_settings.radius, 1e-4f);
 	push_constant.effect_falloff_range = 0.615f;
 	push_constant.radius_multiplier = 1.457f;
 	push_constant.thin_surface_relief = CLAMP(GLOBAL_GET_CACHED(float, "rendering/environment/gtao/thin_surface_relief"), 0.0f, 1.0f);
