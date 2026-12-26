@@ -63,6 +63,19 @@ namespace RendererRD {
 
 class VisbufPlacementTree;
 
+class VisbufLastPyramids {
+	struct Kept {
+		ObjectID view;
+		Projection view_proj;
+	};
+	LocalVector<Kept> kept;
+
+public:
+	static constexpr uint32_t MOST_VIEWS = 4u;
+	bool take(ObjectID p_view, Projection &r_view_proj);
+	void keep(ObjectID p_view, const Projection &p_view_proj);
+};
+
 class VisbufPass {
 	friend class VisbufShadowView;
 
@@ -441,8 +454,7 @@ private:
 	RID hidden_objects_dispatch_buffer;
 	RID hidden_clusters_buffer;
 	RID hidden_clusters_dispatch_buffer;
-	ObjectID pyramid_owner;
-	Projection pyramid_view_proj;
+	VisbufLastPyramids last_pyramids;
 	bool pyramid_without_copy = false;
 	RID nearest_hiz_sampler;
 	RID live_clusters_buffer;
