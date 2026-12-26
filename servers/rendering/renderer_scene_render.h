@@ -57,6 +57,7 @@ protected:
 
 	bool covered_by_loading_screen = false;
 	SafeNumeric<uint64_t> left_out_frame;
+	SafeFlag probe_has_holes;
 
 public:
 	enum {
@@ -388,6 +389,11 @@ public:
 	bool is_covered_by_loading_screen() const { return covered_by_loading_screen; }
 	void set_left_out(uint64_t p_frame) { left_out_frame.set(p_frame); }
 	bool leaves_out_surfaces(uint64_t p_frame) const { return left_out_frame.get() > 0 && p_frame <= left_out_frame.get() + 2; }
+	bool take_probe_has_holes() {
+		const bool holes = probe_has_holes.is_set();
+		probe_has_holes.clear();
+		return holes;
+	}
 	virtual void set_time(double p_time, double p_step) = 0;
 	virtual void set_debug_draw_mode(RSE::ViewportDebugDraw p_debug_draw) = 0;
 	virtual RSE::ViewportDebugDraw get_debug_draw_mode() const { return RSE::VIEWPORT_DEBUG_DRAW_DISABLED; }

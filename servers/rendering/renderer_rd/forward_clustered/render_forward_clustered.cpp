@@ -511,7 +511,7 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 	}
 	const bool pipeline_motion_vectors = (base_color_pass_flags & SceneShaderForwardClustered::PIPELINE_COLOR_PASS_FLAG_MOTION_VECTORS) != 0;
 	const uint64_t frame_number = RSG::rasterizer->get_frame_number();
-	const bool skips_left_out = !shadow_pass && p_pass_mode != PASS_MODE_COLOR && p_params->leave_out_unready && _was_left_out(last_color_left_out_frame.get(), frame_number);
+	const bool skips_left_out = !shadow_pass && p_pass_mode != PASS_MODE_COLOR && p_params->leave_out_unready && !leaves_out_of_probe && _was_left_out(last_color_left_out_frame.get(), frame_number);
 
 	for (uint32_t i = p_from_element; i < p_to_element; i++) {
 		if (read_ahead) {
@@ -691,15 +691,19 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 					if (p_params->leave_out_unready && pipeline_key.ubershader) {
 						shader->pipeline_hash_map.move_pipeline_to_front(pipeline_hash);
 						should_request_redraw = true;
-						if (covered_by_loading_screen) {
-							left_out_frame.set(RSG::rasterizer->get_frame_number());
-						}
-						if constexpr (p_pass_mode == PASS_MODE_COLOR && (p_color_pass_flags & COLOR_PASS_FLAG_TRANSPARENT) == 0) {
-							const uint32_t group_end = MIN(i + element_info.repeat, p_to_element);
-							for (uint32_t j = i; j < group_end; j++) {
-								p_params->elements[j]->color_left_out_frame = frame_number;
+						if (leaves_out_of_probe) {
+							probe_has_holes.set();
+						} else {
+							if (covered_by_loading_screen) {
+								left_out_frame.set(RSG::rasterizer->get_frame_number());
 							}
-							last_color_left_out_frame.set(frame_number);
+							if constexpr (p_pass_mode == PASS_MODE_COLOR && (p_color_pass_flags & COLOR_PASS_FLAG_TRANSPARENT) == 0) {
+								const uint32_t group_end = MIN(i + element_info.repeat, p_to_element);
+								for (uint32_t j = i; j < group_end; j++) {
+									p_params->elements[j]->color_left_out_frame = frame_number;
+								}
+								last_color_left_out_frame.set(frame_number);
+							}
 						}
 					}
 					pipeline_key.ubershader++;
@@ -2678,7 +2682,9 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	taa->begin_frame(rb);
 	bool is_reflection_probe = p_render_data->reflection_probe.is_valid();
 	const int leave_out_when = GLOBAL_GET_CACHED(int, "rendering/limits/forward_renderer/leave_out_unready_surfaces");
-	const bool leave_out_unready = !is_reflection_probe && (leave_out_when == LEAVE_OUT_ALWAYS || (leave_out_when == LEAVE_OUT_BEHIND_LOADING_SCREEN && covered_by_loading_screen));
+	const bool may_leave_out = !is_reflection_probe || GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/leave_out_unready_in_reflection_probes");
+	const bool leave_out_unready = may_leave_out && (leave_out_when == LEAVE_OUT_ALWAYS || (leave_out_when == LEAVE_OUT_BEHIND_LOADING_SCREEN && covered_by_loading_screen));
+	leaves_out_of_probe = is_reflection_probe && leave_out_unready;
 	bool is_multiview = rb->get_view_count() > 1;
 
 	static const int texture_multisamples[RSE::VIEWPORT_MSAA_MAX] = { 1, 2, 4, 8 };

@@ -742,11 +742,15 @@ public:
 
 		RID instance;
 		SelfList<InstanceReflectionProbeData> update_list;
+		SelfList<InstanceReflectionProbeData> holes_item;
 
 		int render_step;
+		bool has_holes = false;
+		uint64_t holes_since_msec = 0;
+		uint64_t look_again_msec = 0;
 
 		InstanceReflectionProbeData() :
-				update_list(this) {
+				update_list(this), holes_item(this) {
 			render_step = -1;
 		}
 	};
@@ -763,6 +767,7 @@ public:
 	};
 
 	SelfList<InstanceReflectionProbeData>::List reflection_probe_render_list;
+	SelfList<InstanceReflectionProbeData>::List reflection_probes_with_holes;
 
 	struct InstanceParticlesCollisionData : public InstanceBaseData {
 		RID instance;
@@ -1409,6 +1414,8 @@ public:
 	void _update_captures_around(const Instance *p_instance) const;
 
 	void render_particle_colliders();
+	void _plan_reflection_probe_again(InstanceReflectionProbeData *p_probe);
+	void _look_again_at_reflection_probes();
 	virtual void render_probes();
 
 	TypedArray<Image> bake_render_uv2(RID p_base, const TypedArray<RID> &p_material_overrides, const Size2i &p_image_size);

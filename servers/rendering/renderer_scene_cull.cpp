@@ -683,6 +683,9 @@ void RendererSceneCull::instance_set_base(RID p_instance, RID p_base) {
 				if (reflection_probe->update_list.in_list()) {
 					reflection_probe_render_list.remove(&reflection_probe->update_list);
 				}
+				if (reflection_probe->holes_item.in_list()) {
+					reflection_probes_with_holes.remove(&reflection_probe->holes_item);
+				}
 			} break;
 			case RSE::INSTANCE_DECAL: {
 				InstanceDecalData *decal = static_cast<InstanceDecalData *>(instance->base_data);
@@ -4606,9 +4609,11 @@ bool RendererSceneCull::_render_reflection_probe_step(Instance *p_instance, int 
 	RenderingServerDefault::redraw_request(); //update, so it updates in editor
 
 	if (p_step == 0) {
+		reflection_probe->has_holes = reflection_probe->holes_since_msec != 0;
 		if (!RSG::light_storage->reflection_probe_instance_begin_render(reflection_probe->instance, scenario->reflection_atlas)) {
 			return true;
 		}
+		reflection_probe->has_holes = false;
 	} else if (!RSG::light_storage->reflection_probe_has_atlas_index(reflection_probe->instance)) {
 		return true;
 	}
@@ -4649,6 +4654,7 @@ bool RendererSceneCull::_render_reflection_probe_step(Instance *p_instance, int 
 		camera_data.set_camera(xform, cm, false, false);
 		RENDER_TIMESTAMP("Render ReflectionProbe, Face " + itos(face));
 		_render_scene(&camera_data, render_buffers, environment, RID(), RID(), RSG::light_storage->reflection_probe_get_cull_mask(p_instance->base), p_instance->scenario->self, RID(), shadow_atlas, reflection_probe->instance, face, mesh_lod_threshold, use_shadows);
+		reflection_probe->has_holes = scene_render->take_probe_has_holes() || reflection_probe->has_holes;
 		if (face == 5) {
 			RSG::light_storage->reflection_probe_instance_end_render(reflection_probe->instance, scenario->reflection_atlas);
 		}
@@ -4659,8 +4665,50 @@ bool RendererSceneCull::_render_reflection_probe_step(Instance *p_instance, int 
 	return false;
 }
 
+void RendererSceneCull::_plan_reflection_probe_again(InstanceReflectionProbeData *p_probe) {
+	if (!p_probe->has_holes && p_probe->holes_since_msec == 0) {
+		return;
+	}
+	const uint64_t now_msec = OS::get_singleton()->get_ticks_msec();
+	if (p_probe->has_holes) {
+		if (p_probe->holes_since_msec == 0) {
+			p_probe->holes_since_msec = MAX(now_msec, uint64_t(1));
+		}
+		p_probe->look_again_msec = now_msec + CLAMP((now_msec - p_probe->holes_since_msec) / 4, uint64_t(500), uint64_t(30000));
+		if (!p_probe->holes_item.in_list()) {
+			reflection_probes_with_holes.add(&p_probe->holes_item);
+		}
+		return;
+	}
+	p_probe->holes_since_msec = 0;
+	if (p_probe->holes_item.in_list()) {
+		reflection_probes_with_holes.remove(&p_probe->holes_item);
+	}
+}
+
+void RendererSceneCull::_look_again_at_reflection_probes() {
+	if (reflection_probes_with_holes.first() == nullptr) {
+		return;
+	}
+	const uint64_t now_msec = OS::get_singleton()->get_ticks_msec();
+	SelfList<InstanceReflectionProbeData> *next = nullptr;
+	for (SelfList<InstanceReflectionProbeData> *E = reflection_probes_with_holes.first(); E != nullptr; E = next) {
+		next = E->next();
+		if (now_msec < E->self()->look_again_msec) {
+			continue;
+		}
+		reflection_probes_with_holes.remove(E);
+		const Instance *owner = E->self()->owner;
+		if (owner->scenario != nullptr && owner->array_index >= 0) {
+			owner->scenario->instance_data[owner->array_index].flags |= InstanceData::FLAG_REFLECTION_PROBE_DIRTY;
+		}
+	}
+}
+
 void RendererSceneCull::render_probes() {
 	/* REFLECTION PROBES */
+
+	_look_again_at_reflection_probes();
 
 	SelfList<InstanceReflectionProbeData> *ref_probe = reflection_probe_render_list.first();
 	Vector<SelfList<InstanceReflectionProbeData> *> done_list;
@@ -4717,6 +4765,7 @@ void RendererSceneCull::render_probes() {
 		// Now remove from our list
 		for (SelfList<InstanceReflectionProbeData> *rp : done_list) {
 			reflection_probe_render_list.remove(rp);
+			_plan_reflection_probe_again(rp->self());
 		}
 	}
 
