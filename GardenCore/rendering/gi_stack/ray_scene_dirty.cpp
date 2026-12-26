@@ -28,6 +28,7 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
+#include "GardenCore/rendering/gi_stack/ddgi_light_tracker.h"
 #include "GardenCore/rendering/gi_stack/gi_epochs.h"
 #include "GardenCore/rendering/gi_stack/ray_scene.h"
 
@@ -235,6 +236,178 @@ void RayScene::_feed_end() {
 		GIEpochs::get_singleton()->bump(GIEpochs::SOURCE_SCENE);
 	}
 	feed_epoch_history[feed_serial % FEED_EPOCH_HISTORY] = GIEpochs::get_singleton()->get(GIEpochs::SOURCE_SCENE);
+}
+
+static bool _geometry_swap(const AABB &p_a, const AABB &p_b) {
+	const Vector3 low = p_a.position.max(p_b.position);
+	const Vector3 high = (p_a.position + p_a.size).min(p_b.position + p_b.size);
+	if (low.x > high.x || low.y > high.y || low.z > high.z) {
+		return false;
+	}
+	const real_t epsilon = 0.01;
+	const Vector3 shared = (high - low).maxf(epsilon);
+	const Vector3 a = p_a.size.maxf(epsilon);
+	const Vector3 b = p_b.size.maxf(epsilon);
+	const real_t overlap = shared.x * shared.y * shared.z;
+	return overlap * 2.0 >= a.x * a.y * a.z + b.x * b.y * b.z - overlap;
+}
+
+static bool _geometry_jump(const AABB &p_old, const AABB &p_new) {
+	const real_t floor = 1.0;
+	const Vector3 old_pad = (p_old.size.maxf(floor) - p_old.size) * 0.5;
+	const Vector3 new_pad = (p_new.size.maxf(floor) - p_new.size) * 0.5;
+	return !_geometry_swap(AABB(p_old.position - old_pad, p_old.size + old_pad * 2.0), AABB(p_new.position - new_pad, p_new.size + new_pad * 2.0));
+}
+
+void RayScene::_geometry_begin(uint64_t p_source) {
+	const bool tracking = DDGILightTracker::geometry_tracking();
+	if (!tracking && geometry_records_source != 0) {
+		geometry_records.clear();
+		geometry_records_source = 0;
+	}
+	geometry_on = tracking && p_source != 0 && p_source == DDGILightTracker::geometry_source();
+	if (!geometry_on) {
+		return;
+	}
+	geometry_baseline = geometry_records_source != p_source;
+	if (geometry_baseline) {
+		if (geometry_records_source != 0) {
+			DDGILightTracker::post_geometry_all();
+		}
+		geometry_records.clear();
+		geometry_records_source = p_source;
+	}
+	geometry_stamp++;
+	geometry_seen = 0;
+	geometry_added.clear();
+	geometry_removed.clear();
+}
+
+void RayScene::_geometry_observe(const void *p_key, const Transform3D &p_world, RID p_mesh_rid, const MeshEntry &p_mesh, bool p_usable, uint32_t p_state, bool p_ddgi) {
+	geometry_seen++;
+	GeometryRecord *record = geometry_records.getptr(p_key);
+	if (!record) {
+		GeometryRecord entry;
+		entry.world = p_world;
+		entry.bounds = p_world.xform(p_mesh.aabb);
+		entry.mesh = p_mesh_rid;
+		entry.build_serial = p_mesh.build_serial;
+		entry.state = p_state;
+		entry.stamp = geometry_stamp;
+		entry.usable = uint8_t(p_usable);
+		entry.ddgi = uint8_t(p_ddgi);
+		if (!geometry_baseline && p_ddgi && p_usable && DDGILightTracker::geometry_counts(entry.bounds)) {
+			geometry_added.push_back(entry.bounds);
+		}
+		geometry_records.insert(p_key, entry);
+		return;
+	}
+	record->stamp = geometry_stamp;
+	const bool same_mesh = record->mesh == p_mesh_rid;
+	const bool rebuilt = record->build_serial != p_mesh.build_serial || record->usable != uint8_t(p_usable) || record->state != p_state || record->ddgi != uint8_t(p_ddgi);
+	if (same_mesh && !rebuilt && memcmp(&record->world, &p_world, sizeof(Transform3D)) == 0) {
+		return;
+	}
+	const AABB bounds = p_world.xform(p_mesh.aabb);
+	const bool old_counts = record->ddgi && record->usable;
+	const bool new_counts = p_ddgi && p_usable;
+	bool posted = false;
+	if (!same_mesh || _geometry_jump(record->bounds, bounds)) {
+		if (old_counts && DDGILightTracker::geometry_counts(record->bounds)) {
+			geometry_removed.push_back(record->bounds);
+		}
+		if (new_counts && DDGILightTracker::geometry_counts(bounds)) {
+			geometry_added.push_back(bounds);
+		}
+		posted = true;
+	}
+	if (rebuilt && !posted && old_counts) {
+		DDGILightTracker::post_geometry(record->bounds);
+	}
+	record->world = p_world;
+	record->bounds = bounds;
+	record->mesh = p_mesh_rid;
+	record->build_serial = p_mesh.build_serial;
+	record->state = p_state;
+	record->usable = uint8_t(p_usable);
+	record->ddgi = uint8_t(p_ddgi);
+	if (rebuilt && !posted && new_counts) {
+		DDGILightTracker::post_geometry(record->bounds);
+	}
+}
+
+void RayScene::_geometry_end() {
+	if (!geometry_on) {
+		return;
+	}
+	if (geometry_records.size() > geometry_seen) {
+		LocalVector<const void *> stale;
+		for (const KeyValue<const void *, GeometryRecord> &entry : geometry_records) {
+			if (entry.value.stamp != geometry_stamp) {
+				stale.push_back(entry.key);
+			}
+		}
+		for (const void *key : stale) {
+			const GeometryRecord *record = geometry_records.getptr(key);
+			if (!geometry_baseline && record->ddgi && record->usable && DDGILightTracker::geometry_counts(record->bounds)) {
+				geometry_removed.push_back(record->bounds);
+			}
+			geometry_records.erase(key);
+		}
+	}
+	LocalVector<uint8_t> added_kept;
+	LocalVector<uint8_t> removed_kept;
+	added_kept.resize(geometry_added.size());
+	removed_kept.resize(geometry_removed.size());
+	for (uint32_t i = 0; i < added_kept.size(); i++) {
+		added_kept[i] = 1;
+	}
+	for (uint32_t i = 0; i < removed_kept.size(); i++) {
+		removed_kept[i] = 1;
+	}
+	if (!geometry_added.is_empty() && !geometry_removed.is_empty()) {
+		struct MinX {
+			bool operator()(const AABB &p_a, const AABB &p_b) const { return p_a.position.x < p_b.position.x; }
+		};
+		geometry_removed.sort_custom<MinX>();
+		real_t widest = 0.0;
+		for (const AABB &removed : geometry_removed) {
+			widest = MAX(widest, removed.size.x);
+		}
+		uint64_t tests = 0;
+		for (uint32_t i = 0; i < geometry_added.size() && tests < GEOMETRY_SWAP_TESTS; i++) {
+			const AABB &added = geometry_added[i];
+			const real_t start = added.position.x - widest;
+			const real_t end = added.position.x + added.size.x;
+			uint32_t low = 0;
+			uint32_t high = geometry_removed.size();
+			while (low < high) {
+				const uint32_t mid = (low + high) / 2;
+				if (geometry_removed[mid].position.x < start) {
+					low = mid + 1;
+				} else {
+					high = mid;
+				}
+			}
+			for (uint32_t j = low; j < geometry_removed.size() && geometry_removed[j].position.x <= end; j++) {
+				tests++;
+				if (_geometry_swap(added, geometry_removed[j])) {
+					added_kept[i] = 0;
+					removed_kept[j] = 0;
+				}
+			}
+		}
+	}
+	for (uint32_t i = 0; i < geometry_added.size(); i++) {
+		if (added_kept[i]) {
+			DDGILightTracker::post_geometry(geometry_added[i]);
+		}
+	}
+	for (uint32_t i = 0; i < geometry_removed.size(); i++) {
+		if (removed_kept[i]) {
+			DDGILightTracker::post_geometry(geometry_removed[i]);
+		}
+	}
 }
 
 void RayScene::_feed_log_line() {
