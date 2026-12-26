@@ -497,6 +497,9 @@ void own_decals(vec3 p_geo_normal, inout vec3 r_albedo, inout vec3 r_normal, ino
 			if (decals.data[index].normal_fade > 0.0) {
 				fade *= smoothstep(decals.data[index].normal_fade, 1.0, dot(to_view * p_geo_normal, decals.data[index].normal) * 0.5 + 0.5);
 			}
+			if (fade <= 0.0) {
+				continue;
+			}
 			vec2 ddx = (decals.data[index].xform * vec4(own_vertex_ddx, 0.0)).xz;
 			vec2 ddy = (decals.data[index].xform * vec4(own_vertex_ddy, 0.0)).xz;
 

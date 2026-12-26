@@ -557,7 +557,7 @@ vec3 shade_pbr_surface(ShadedSurface p, vec2 p_frag_coord) {
 			weight *= own_bent_occlusion(p, p_frag_coord);
 		}
 		vec3 mirrored = vec3(0.0);
-		if (resolve_frame.mirror_light.w > 0.5 && probe_mirror.a < 1.0) {
+		if (resolve_frame.mirror_light.w > 0.5 && probe_mirror.a < 1.0 && weight != vec3(0.0)) {
 			mirrored = resolve_frame.mirror_light.rgb;
 			if (resolve_frame.mirror_light.w < 1.5) {
 				mirrored *= sky_mirror_light(refl, p.filtered_roughness) * (horizon * horizon);
@@ -593,6 +593,20 @@ void ask_for_texture_size(uint p_place, ivec2 p_pixel, vec2 p_duv_dx, vec2 p_duv
 }
 
 vec4 simple_fog(vec3 p_world_pos, vec3 p_ray, float p_view_depth, float p_distance) {
+	float fog_amount;
+	if (resolve_frame.fog_params.w > 0.0) {
+		float fog_z = smoothstep(resolve_frame.fog_params.y, resolve_frame.fog_params.z, p_distance);
+		fog_amount = pow(fog_z, resolve_frame.fog_params.w) * resolve_frame.fog_color_density.w;
+	} else {
+		fog_amount = 1.0 - exp(min(0.0, -p_distance * resolve_frame.fog_color_density.w));
+	}
+	if (abs(resolve_frame.fog_height.y) >= 0.0001) {
+		float height_amount = 1.0 - exp(min(0.0, (p_world_pos.y - resolve_frame.fog_height.x) * resolve_frame.fog_height.y));
+		fog_amount = max(height_amount, fog_amount);
+	}
+	if (fog_amount == 0.0) {
+		return vec4(0.0, 0.0, 0.0, 1.0);
+	}
 	vec3 fog_color = resolve_frame.fog_color_density.rgb;
 	if (resolve_frame.fog_params.x > 0.0 && resolve_frame.radiance_params.w > 0.5) {
 		float lod_span = resolve_frame.radiance_params.z;
@@ -618,17 +632,6 @@ vec4 simple_fog(vec3 p_world_pos, vec3 p_ray, float p_view_depth, float p_distan
 			fog_color += resolve_frame.sun_color_ambient.rgb * resolve_frame.sun_dir_intensity.w * cloud_shadow(vec3(0.0)) * (s * s) * resolve_frame.fog_height.z;
 		}
 		fog_color += own_other_sun_haze(mat3(resolve_frame.view_matrix) * p_ray) * resolve_frame.fog_height.z;
-	}
-	float fog_amount;
-	if (resolve_frame.fog_params.w > 0.0) {
-		float fog_z = smoothstep(resolve_frame.fog_params.y, resolve_frame.fog_params.z, p_distance);
-		fog_amount = pow(fog_z, resolve_frame.fog_params.w) * resolve_frame.fog_color_density.w;
-	} else {
-		fog_amount = 1.0 - exp(min(0.0, -p_distance * resolve_frame.fog_color_density.w));
-	}
-	if (abs(resolve_frame.fog_height.y) >= 0.0001) {
-		float height_amount = 1.0 - exp(min(0.0, (p_world_pos.y - resolve_frame.fog_height.x) * resolve_frame.fog_height.y));
-		fog_amount = max(height_amount, fog_amount);
 	}
 	return vec4(fog_color * fog_amount, 1.0 - fog_amount);
 }
