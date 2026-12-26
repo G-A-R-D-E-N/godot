@@ -203,6 +203,7 @@ void PtIntegrator::_release_shaders() {
 	}
 	sw_attempted = false;
 	sw_valid = false;
+	sw_pipeline_failures = 0;
 	hw_attempted = false;
 	hw_valid = false;
 }
@@ -217,13 +218,16 @@ bool PtIntegrator::_ensure_sw_pipelines(bool p_use_octmap_array, uint32_t p_alph
 	if (trace_pipelines[MODE_TRACE].is_valid() && trace_pipelines[MODE_COMPOSITE].is_valid()) {
 		sw_attempted = true;
 		sw_valid = true;
+		sw_pipeline_failures = 0;
 		return true;
 	}
 	RD *rd = RD::get_singleton();
 	if (!rd || !_ensure_shared_resources(rd)) {
 		return false;
 	}
+	const uint8_t prev_failures = sw_pipeline_failures;
 	_release_shaders();
+	sw_pipeline_failures = prev_failures;
 	radiance_octmap_array = p_use_octmap_array;
 	alpha_generation = p_alpha_gen;
 	sw_attempted = true;
@@ -249,11 +253,16 @@ bool PtIntegrator::_ensure_sw_pipelines(bool p_use_octmap_array, uint32_t p_alph
 		}
 	}
 	if (!trace_pipelines[MODE_TRACE].is_valid() || !trace_pipelines[MODE_COMPOSITE].is_valid()) {
+		const uint8_t next_failures = uint8_t(prev_failures + 1u);
 		_release_shaders();
-		sw_attempted = true;
-		sw_valid = false;
+		sw_pipeline_failures = next_failures;
+		if (sw_pipeline_failures >= SW_PIPELINE_MAX_RETRIES) {
+			sw_attempted = true;
+			sw_valid = false;
+		}
 		return false;
 	}
+	sw_pipeline_failures = 0;
 	sw_valid = true;
 	return true;
 }
