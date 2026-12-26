@@ -183,12 +183,17 @@ vec2 inv_prev_depth_size;
 
 bool previous_depth_matches(vec2 p_uv, float p_mip_level, float p_expected) {
 	vec2 texel = exp2(clamp(floor(p_mip_level + 0.5), 0.0, float(SSIL_DEPTH_MIP_LEVELS - 1))) * inv_prev_depth_size;
-	vec4 previous = vec4(
-			textureLod(previous_depth_mipmaps, vec3(p_uv + vec2(-0.5, -0.5) * texel, params.pass), p_mip_level).x,
-			textureLod(previous_depth_mipmaps, vec3(p_uv + vec2(0.5, -0.5) * texel, params.pass), p_mip_level).x,
-			textureLod(previous_depth_mipmaps, vec3(p_uv + vec2(-0.5, 0.5) * texel, params.pass), p_mip_level).x,
-			textureLod(previous_depth_mipmaps, vec3(p_uv + vec2(0.5, 0.5) * texel, params.pass), p_mip_level).x);
-	return any(lessThanEqual(abs(previous - vec4(p_expected)), vec4(max(p_expected * 0.03, 0.02))));
+	float tol = max(p_expected * 0.03, 0.02);
+	if (abs(textureLod(previous_depth_mipmaps, vec3(p_uv + vec2(-0.5, -0.5) * texel, params.pass), p_mip_level).x - p_expected) <= tol) {
+		return true;
+	}
+	if (abs(textureLod(previous_depth_mipmaps, vec3(p_uv + vec2(0.5, -0.5) * texel, params.pass), p_mip_level).x - p_expected) <= tol) {
+		return true;
+	}
+	if (abs(textureLod(previous_depth_mipmaps, vec3(p_uv + vec2(-0.5, 0.5) * texel, params.pass), p_mip_level).x - p_expected) <= tol) {
+		return true;
+	}
+	return abs(textureLod(previous_depth_mipmaps, vec3(p_uv + vec2(0.5, 0.5) * texel, params.pass), p_mip_level).x - p_expected) <= tol;
 }
 #endif
 
