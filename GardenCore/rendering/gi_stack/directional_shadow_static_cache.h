@@ -1057,8 +1057,24 @@ inline bool is_range_end_only_visibility(const InstanceT *p_instance) {
 
 template <typename InstanceDataT, typename InstanceT>
 inline void invalidate_static_shadow_on_visibility_range_flip(const InstanceT *p_instance, bool p_was_range_end_only, bool p_follow_range_ends = true) {
-	if (p_follow_range_ends && p_was_range_end_only != is_range_end_only_visibility(p_instance)) {
+	if (!p_instance) {
+		return;
+	}
+	bool cleared_hidden = false;
+	uint8_t *cached_mask = nullptr;
+	if (p_instance->scenario && p_instance->array_index >= 0 && p_instance->visibility_parent == nullptr && p_instance->visibility_range_begin <= 0.0f) {
+		InstanceDataT &idata = p_instance->scenario->instance_data[p_instance->array_index];
+		if (idata.flags & InstanceDataT::FLAG_STATIC_SHADOW_VIS_HIDDEN) {
+			idata.flags &= ~InstanceDataT::FLAG_STATIC_SHADOW_VIS_HIDDEN;
+			cached_mask = &idata.static_shadow.cached_cascades;
+			cleared_hidden = true;
+		}
+	}
+	if (cleared_hidden || (p_follow_range_ends && p_was_range_end_only != is_range_end_only_visibility(p_instance))) {
 		invalidate_static_shadow_for_instance<InstanceDataT>(p_instance->scenario, p_instance);
+		if (cached_mask) {
+			*cached_mask = 0;
+		}
 	}
 }
 

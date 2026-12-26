@@ -1124,6 +1124,7 @@ void RendererSceneCull::instance_geometry_set_transparency(RID p_instance, float
 
 		if (changed && dithered_instance_fade && InstanceData::casts_raster_shadow(geom->can_cast_shadows, instance->no_raster_shadow)) {
 			mark_paired_lights_shadow_dirty_for_geom<Instance, InstanceData, InstanceGeometryData, HashSet<Instance *>, InstanceLightData>(instance, geom->lights, true);
+			bump_static_shadow_on_visibility<Instance, InstanceData>(instance);
 		}
 	}
 }
@@ -1140,9 +1141,13 @@ void RendererSceneCull::_mark_fade_shadow_dirty(Instance *p_instance) {
 		return;
 	}
 	InstanceGeometryData *geom = static_cast<InstanceGeometryData *>(p_instance->base_data);
-	if (!geom->lights.is_empty() && InstanceData::casts_raster_shadow(geom->can_cast_shadows, p_instance->no_raster_shadow)) {
+	if (!InstanceData::casts_raster_shadow(geom->can_cast_shadows, p_instance->no_raster_shadow)) {
+		return;
+	}
+	if (!geom->lights.is_empty()) {
 		mark_paired_lights_shadow_dirty_for_geom<Instance, InstanceData, InstanceGeometryData, HashSet<Instance *>, InstanceLightData>(p_instance, geom->lights, true);
 	}
+	bump_static_shadow_on_visibility<Instance, InstanceData>(p_instance);
 }
 
 void RendererSceneCull::_leave_fade_group(Instance *p_instance) {
@@ -3002,7 +3007,9 @@ bool RendererSceneCull::_light_instance_update_shadow(Instance *p_instance, cons
 						light_culler->cull_regular_light(instance_shadow_cull_result);
 					}
 					animated_material_found |= collect_positional_shadow_casters<Instance, InstanceData, InstanceGeometryData>(instance_shadow_cull_result, caster_mask, PositionalShadowCollectPolicy{ dp_static_hit, false, false, want_cube || dp_static_rebuild }, shadow_data, is_particle_inactive, check_mesh_update);
-					RSG::light_storage->light_instance_set_shadow_transform(light->instance, Projection(), light_transform, radius, 0, i, 0);
+					if (!(want_cube && static_rebuild)) {
+						RSG::light_storage->light_instance_set_shadow_transform(light->instance, Projection(), light_transform, radius, 0, i, 0);
+					}
 					shadow_data.light = light->instance;
 					shadow_data.pass = i;
 					shadow_data.static_cache_hit = dp_static_hit;
