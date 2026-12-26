@@ -2060,6 +2060,7 @@ private:
 		TightLocalVector<Part> parts;
 		uint32_t parts_sent = 0;
 		bool part_submit_failed = false;
+		bool begin_failed = false;
 
 		// Extra command buffer pool used for driver workarounds or to reduce GPU bubbles by
 		// splitting the final render pass to the swapchain into its own cmd buffer.

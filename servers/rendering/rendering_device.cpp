@@ -6166,7 +6166,7 @@ Error RenderingDevice::screen_prepare_for_drawing(DisplayServerEnums::WindowID p
 	_THREAD_SAFE_METHOD_
 
 	_frame_end_join();
-	if (frames[frame].part_submit_failed) {
+	if (frames[frame].part_submit_failed || frames[frame].begin_failed) {
 		return ERR_UNAVAILABLE;
 	}
 
@@ -8983,6 +8983,13 @@ RenderingDevice::DriverWorkarounds RenderingDevice::get_driver_workarounds() con
 void RenderingDevice::swap_buffers(bool p_present) {
 	ERR_RENDER_THREAD_GUARD();
 
+	if (frames[frame].begin_failed) {
+		if (!_begin_frame(true)) {
+			ERR_PRINT("Frame initialization is still failing; skipping submission and frame advance.");
+		}
+		return;
+	}
+
 	GodotProfileZoneGroupedFirst(_profile_zone, "_end_frame");
 	if (!_frame_end_hand_over(p_present)) {
 		_end_frame();
@@ -9193,6 +9200,7 @@ bool RenderingDevice::_begin_frame(bool p_presented, bool p_mid_frame) {
 	// Before writing to this frame, wait for it to be finished.
 	const bool finish_downloads_last = frame_end_thread.pending;
 	if (!_stall_for_frame(frame, !finish_downloads_last)) {
+		frames[frame].begin_failed = true;
 		ERR_PRINT(vformat("Could not establish GPU completion for frame %u; skipping command-pool reset and frame reuse.", frame));
 		return false;
 	}
@@ -9200,10 +9208,16 @@ bool RenderingDevice::_begin_frame(bool p_presented, bool p_mid_frame) {
 	if (command_pool_reset_enabled) {
 		GodotProfileZoneGrouped(_profile_zone, "driver->command_pool_reset");
 		bool reset = driver->command_pool_reset(frames[frame].command_pool);
-		ERR_FAIL_COND_V(!reset, false);
+		if (!reset) {
+			frames[frame].begin_failed = true;
+			ERR_FAIL_V(false);
+		}
 		for (Frame::Part &part : frames[frame].parts) {
 			reset = driver->command_pool_reset(part.command_pool);
-			ERR_FAIL_COND_V(!reset, false);
+			if (!reset) {
+				frames[frame].begin_failed = true;
+				ERR_FAIL_V(false);
+			}
 		}
 	}
 
@@ -9275,6 +9289,7 @@ bool RenderingDevice::_begin_frame(bool p_presented, bool p_mid_frame) {
 	f.timestamp_result_count = f.timestamp_carry_count;
 	f.timestamp_carry_count = 0;
 	f.index = Engine::get_singleton()->get_frames_drawn();
+	f.begin_failed = false;
 	return true;
 }
 
@@ -9323,7 +9338,7 @@ void RenderingDevice::send_frame_part(FramePartEnd p_end) {
 	const bool wanted = p_end == FRAME_PART_EARLY_DEPTH ? frame_parts_mode == 1 : (p_end == FRAME_PART_SHADOWS ? frame_parts_mode >= 2 : frame_parts_mode == 3);
 	FrameEndThread &t = frame_end_thread;
 	Frame &f = frames[frame];
-	if (!wanted || f.part_submit_failed || f.parts_sent >= f.parts.size() || !t.enabled || !t.thread.is_started() || !draw_graph.has_commands() || draw_graph.has_driver_callback() || draw_list.active || compute_list.active || raytracing_list.active) {
+	if (!wanted || f.part_submit_failed || f.begin_failed || f.parts_sent >= f.parts.size() || !t.enabled || !t.thread.is_started() || !draw_graph.has_commands() || draw_graph.has_driver_callback() || draw_list.active || compute_list.active || raytracing_list.active) {
 		return;
 	}
 
@@ -9749,8 +9764,10 @@ bool RenderingDevice::_flush_and_stall_for_all_frames(bool p_begin_frame) {
 	if (!_stall_for_previous_frames()) {
 		return false;
 	}
-	_end_frame();
-	_execute_frame(frame, false);
+	if (!frames[frame].begin_failed) {
+		_end_frame();
+		_execute_frame(frame, false);
+	}
 
 	if (p_begin_frame) {
 		return _begin_frame(false, true);
