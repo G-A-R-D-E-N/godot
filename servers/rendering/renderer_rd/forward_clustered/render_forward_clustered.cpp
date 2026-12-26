@@ -1119,7 +1119,6 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 	RenderList *rl = &render_list[p_render_list];
 	_update_dirty_geometry_instances();
 	const bool motion_comes_later = _do_motion_pipelines_come_later();
-	const bool needs_motion_pipelines = motion_comes_later && p_pass_mode == PASS_MODE_COLOR && !p_using_motion_pass && p_render_data->scene_data->calculate_motion_vectors;
 	const uint32_t own_motion_flags = GeometryInstanceSurfaceDataCache::FLAG_USES_MOTION_VECTOR | (scene_state.motion_from_depth ? GeometryInstanceSurfaceDataCache::FLAG_USES_TEMPORAL_REACTIVE : 0);
 	const uint64_t visbuf_epoch = visbuf_live ? RendererRD::VisbufPass::get_live_material_epoch() * 2 + (cluster_draw.mode == CLUSTERS_NORMAL_SHADER ? 1 : 0) : 0;
 	const uint32_t cluster_features = (p_using_opaque_gi ? uint32_t(INSTANCE_DATA_FLAG_USE_GI_BUFFERS) : 0u) | (p_using_sdfgi ? uint32_t(INSTANCE_DATA_FLAG_USE_SDFGI) : 0u) | (needs_motion ? uint32_t(INSTANCE_DATA_FLAGS_DYNAMIC) : 0u);
@@ -1353,10 +1352,6 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 
 			if (unlikely(notes_normal_draws)) {
 				_note_normal_draw(inst, surf, vb_inst_ok, (surf->flags & (VB_SKIP | (needs_motion ? own_motion_flags : 0u))) == 0);
-			}
-			if (unlikely(needs_motion_pipelines) && !surf->motion_pipelines_ready) {
-				surf = surf->next;
-				continue;
 			}
 
 			// LOD
@@ -2835,6 +2830,9 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 
 			// Indicate pipelines for motion vectors are required.
 			global_pipeline_data_required.use_motion_vectors = true;
+			if (!using_motion_pass) {
+				main_pass_motion_frame = RSG::rasterizer->get_frame_number();
+			}
 		}
 		if (!p_render_data->scene_data->calculate_motion_vectors || using_motion_pass) {
 			global_pipeline_data_required.use_color_without_motion = true;
@@ -5598,7 +5596,8 @@ void RenderForwardClustered::GeometryInstanceForwardClustered::_mark_dirty() {
 }
 
 bool RenderForwardClustered::_do_motion_pipelines_come_later() const {
-	return motion_pipelines_come_later && GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/add_objects_when_pipelines_ready");
+	const bool main_pass_writes_motion = main_pass_motion_frame > 0 && main_pass_motion_frame + MAIN_PASS_MOTION_FRAMES >= RSG::rasterizer->get_frame_number();
+	return motion_pipelines_come_later && !main_pass_writes_motion && GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/add_objects_when_pipelines_ready");
 }
 
 void RenderForwardClustered::_update_global_pipeline_data_requirements_from_project() {

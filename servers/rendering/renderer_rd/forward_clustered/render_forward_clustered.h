@@ -1066,6 +1066,8 @@ private:
 	HashSet<SurfacePipelineCacheKey, SurfacePipelineCacheKey> compiled_surface_pipeline_cache;
 	HashMap<SurfacePipelineCacheKey, bool, SurfacePipelineCacheKey> pending_surface_pipeline_cache;
 	bool motion_pipelines_come_later = false;
+	uint64_t main_pass_motion_frame = 0;
+	static constexpr uint64_t MAIN_PASS_MOTION_FRAMES = 60;
 	bool _do_motion_pipelines_come_later() const;
 	uint64_t next_motion_pipelines_check_msec = 0;
 	static constexpr uint64_t MOTION_PIPELINES_CHECK_INTERVAL_MSEC = 200;
