@@ -158,6 +158,7 @@ layout(push_constant, std430) uniform Params {
 #define SW_MAX_EXTENT_PX 120.0
 
 #define INLINE_CLUSTERS 6u
+#define SEARCH_READS 7u
 
 bool vgeo_collects_stats() {
 	return (params.flags & FLAG_COLLECT_STATS) != 0u;
@@ -209,9 +210,18 @@ vec2 vgeo_get_sphere_range(vec3 p_row, vec3 p_row_w, float p_place, float p_plac
 	return vec2(middle - reach, middle + reach) / ((p_place_w - reach_w) * (p_place_w + reach_w));
 }
 
-bool vgeo_is_hidden(vec3 p_world_center, float p_world_radius) {
+struct HiddenRect {
+	vec2 uv_min;
+	vec2 uv_max;
+	float nearest_z;
+	float mip;
+	bool has_finer;
+};
+
+HiddenRect vgeo_get_hidden_rect(vec3 p_world_center, float p_world_radius) {
+	HiddenRect rect = HiddenRect(vec2(0.0), vec2(0.0), 1.0, hiz_ubo.size_mips.w, false);
 	if (hiz_ubo.size_mips.z < 0.5) {
-		return false;
+		return rect;
 	}
 	vec2 uv_min = vec2(1e9);
 	vec2 uv_max = vec2(-1e9);
@@ -221,7 +231,7 @@ bool vgeo_is_hidden(vec3 p_world_center, float p_world_radius) {
 		float radius = vgeo_get_exact_radius(p_world_radius);
 		vec3 row_w = vgeo_get_row(hiz_ubo.view_proj, 3);
 		if (center.w - radius * length(row_w) <= 1e-4) {
-			return false;
+			return rect;
 		}
 		vec2 range_x = vgeo_get_sphere_range(vgeo_get_row(hiz_ubo.view_proj, 0), row_w, center.x, center.w, radius);
 		vec2 range_y = vgeo_get_sphere_range(vgeo_get_row(hiz_ubo.view_proj, 1), row_w, center.y, center.w, radius);
@@ -236,7 +246,7 @@ bool vgeo_is_hidden(vec3 p_world_center, float p_world_radius) {
 		for (int i = 0; i < 8; i++) {
 			vec4 corner = center + (((i & 1) != 0) ? dx : -dx) + (((i & 2) != 0) ? dy : -dy) + (((i & 4) != 0) ? dz : -dz);
 			if (corner.w <= 1e-4) {
-				return false;
+				return rect;
 			}
 			vec3 ndc = corner.xyz / corner.w;
 			uv_min = min(uv_min, ndc.xy * 0.5 + 0.5);
@@ -245,30 +255,48 @@ bool vgeo_is_hidden(vec3 p_world_center, float p_world_radius) {
 		}
 	}
 	if (nearest_z >= 1.0) {
-		return false;
+		return rect;
 	}
 	uv_min = clamp(uv_min, vec2(0.0), vec2(1.0));
 	uv_max = clamp(uv_max, vec2(0.0), vec2(1.0));
 	vec2 rect_px = (uv_max - uv_min) * hiz_ubo.size_mips.xy;
-	float mip = clamp(ceil(log2(max(max(rect_px.x, rect_px.y), 1.0))), hiz_ubo.size_mips.w, hiz_ubo.size_mips.z - 1.0);
-	float farthest = min(
-			min(textureLod(hiz_pyramid, uv_min, mip).g, textureLod(hiz_pyramid, vec2(uv_max.x, uv_min.y), mip).g),
-			min(textureLod(hiz_pyramid, vec2(uv_min.x, uv_max.y), mip).g, textureLod(hiz_pyramid, uv_max, mip).g));
-	if (nearest_z < farthest * 0.9999) {
-		return true;
+	rect.uv_min = uv_min;
+	rect.uv_max = uv_max;
+	rect.nearest_z = nearest_z;
+	rect.mip = clamp(ceil(log2(max(max(rect_px.x, rect_px.y), 1.0))), hiz_ubo.size_mips.w, hiz_ubo.size_mips.z - 1.0);
+	rect.has_finer = (params.flags & FLAG_FINER_HIDDEN_TEST) != 0u && rect.mip - 1.0 >= hiz_ubo.size_mips.w && max(rect_px.x, rect_px.y) <= exp2(rect.mip);
+	return rect;
+}
+
+float vgeo_get_farthest(HiddenRect p_rect) {
+	return min(
+			min(textureLod(hiz_pyramid, p_rect.uv_min, p_rect.mip).g, textureLod(hiz_pyramid, vec2(p_rect.uv_max.x, p_rect.uv_min.y), p_rect.mip).g),
+			min(textureLod(hiz_pyramid, vec2(p_rect.uv_min.x, p_rect.uv_max.y), p_rect.mip).g, textureLod(hiz_pyramid, p_rect.uv_max, p_rect.mip).g));
+}
+
+float vgeo_get_farthest_finer(HiddenRect p_rect) {
+	vec2 uv_step = (p_rect.uv_max - p_rect.uv_min) * 0.5;
+	float mip = p_rect.mip - 1.0;
+	vec3 seen[3];
+	for (int row = 0; row < 3; row++) {
+		vec2 uv0 = min(p_rect.uv_min + uv_step * vec2(0.0, float(row)), p_rect.uv_max);
+		vec2 uv1 = min(p_rect.uv_min + uv_step * vec2(1.0, float(row)), p_rect.uv_max);
+		vec2 uv2 = min(p_rect.uv_min + uv_step * vec2(2.0, float(row)), p_rect.uv_max);
+		seen[row] = vec3(textureLod(hiz_pyramid, uv0, mip).g, textureLod(hiz_pyramid, uv1, mip).g, textureLod(hiz_pyramid, uv2, mip).g);
 	}
-	float finer_mip = mip - 1.0;
-	if ((params.flags & FLAG_FINER_HIDDEN_TEST) == 0u || finer_mip < hiz_ubo.size_mips.w || max(rect_px.x, rect_px.y) > exp2(mip)) {
+	vec3 least = min(min(seen[0], seen[1]), seen[2]);
+	return min(min(least.x, least.y), least.z);
+}
+
+bool vgeo_is_hidden(vec3 p_world_center, float p_world_radius) {
+	HiddenRect rect = vgeo_get_hidden_rect(p_world_center, p_world_radius);
+	if (rect.nearest_z >= 1.0) {
 		return false;
 	}
-	vec2 uv_step = (uv_max - uv_min) * 0.5;
-	for (int i = 0; i < 9; i++) {
-		vec2 uv = min(uv_min + uv_step * vec2(i % 3, i / 3), uv_max);
-		if (!(nearest_z < textureLod(hiz_pyramid, uv, finer_mip).g * 0.9999)) {
-			return false;
-		}
+	if (rect.nearest_z < vgeo_get_farthest(rect) * 0.9999) {
+		return true;
 	}
-	return true;
+	return rect.has_finer && rect.nearest_z < vgeo_get_farthest_finer(rect) * 0.9999;
 }
 
 bool vgeo_is_drawn_hidden(vec3 p_center, float p_radius, uint p_draw_flags) {
@@ -373,12 +401,12 @@ void main() {
 #else
 void vgeo_test_cluster(VisbufClusterRef p_cref) {
 	MeshletDesc meshlet = vgeo_load_meshlet(meshlet_descs.meshlets[p_cref.meshlet_index]);
+	VisbufPlacement placement = placements.items[p_cref.placement_index];
+	float tree_error = batches.items[p_cref.batch_index].tree_error;
 	if (vgeo_collects_stats()) {
 		atomicAdd(counters.stat_clusters, 1u);
 	}
-	VisbufPlacement placement = placements.items[p_cref.placement_index];
 	float max_error_px = params.camera_pos.w;
-	float tree_error = batches.items[p_cref.batch_index].tree_error;
 	if (max_error_px <= 0.0) {
 		if (meshlet.lod_error > tree_error || (tree_error > 0.0 && meshlet.parent_error <= tree_error)) {
 			return;
@@ -435,12 +463,10 @@ void vgeo_test_cluster(VisbufClusterRef p_cref) {
 void main() {
 	uint look = vgeo_get_look();
 	uint index = gl_WorkGroupID.y * 64u + gl_WorkGroupID.x;
-	if (index >= min(counters.pieces[look], params.max_pieces)) {
-		return;
-	}
-	VisbufClusterRef cref = pieces.items[look * params.max_pieces + index];
+	uint piece_total = counters.pieces[look];
+	VisbufClusterRef cref = pieces.items[look * params.max_pieces + min(index, params.max_pieces - 1u)];
 	uint count = cref.draw_flags >> 24u;
-	if (gl_LocalInvocationID.x >= count) {
+	if (index >= min(piece_total, params.max_pieces) || gl_LocalInvocationID.x >= count) {
 		return;
 	}
 	cref.draw_flags &= 0xFFFFFFu;
@@ -454,15 +480,163 @@ uint vgeo_count_near_enough(VisbufSurfaceBatch p_batch, float p_min_parent_error
 	uint low = 0u;
 	uint high = p_batch.meshlet_count;
 	while (low < high) {
-		uint middle = (low + high) / 2u;
-		if (meshlet_descs.meshlets[p_batch.meshlet_offset + middle].parent_error < p_min_parent_error) {
-			high = middle;
-		} else {
-			low = middle + 1u;
+		uint step_size = (high - low + SEARCH_READS) / (SEARCH_READS + 1u);
+		float errors[SEARCH_READS];
+		for (uint i = 0u; i < SEARCH_READS; i++) {
+			errors[i] = meshlet_descs.meshlets[p_batch.meshlet_offset + min(low + step_size * (i + 1u), high) - 1u].parent_error;
 		}
+		uint near_enough = 0u;
+		for (uint i = 0u; i < SEARCH_READS; i++) {
+			near_enough += errors[i] < p_min_parent_error ? 0u : 1u;
+		}
+		uint first = low;
+		low = min(first + step_size * near_enough, high);
+		high = near_enough < SEARCH_READS ? min(first + step_size * (near_enough + 1u), high) - 1u : high;
+		high = max(high, low);
 	}
 	return low;
 }
+
+#if defined(USE_MESH_LISTS) && !defined(USE_SW_QUEUE)
+#define TEST_FEW_TOGETHER
+
+uint vgeo_count_rows(uint p_first, uint p_count) {
+	return (p_first + p_count + 63u) / 64u - (p_first + 63u) / 64u;
+}
+
+void vgeo_test_few_clusters(VisbufClusterRef p_cref, uint p_count, VisbufPlacement p_placement, float p_tree_error) {
+	float scale = vgeo_get_scale(p_placement);
+	float max_error_px = params.camera_pos.w;
+	uint first_meshlet = p_cref.meshlet_index;
+	MeshletDesc meshlets[INLINE_CLUSTERS];
+	for (uint i = 0u; i < INLINE_CLUSTERS; i++) {
+		meshlets[i] = vgeo_load_meshlet(meshlet_descs.meshlets[first_meshlet + min(i, p_count - 1u)]);
+	}
+
+	uint seen = 0u;
+	uint out_of_view = 0u;
+	HiddenRect rects[INLINE_CLUSTERS];
+	bool can_hide = (p_cref.draw_flags & VGEO_DRAW_DEPTH_OFFSET) == 0u;
+	bool hides_pulled = !can_hide && (params.flags & FLAG_HIDE_PULLED) != 0u;
+	for (uint i = 0u; i < INLINE_CLUSTERS; i++) {
+		MeshletDesc meshlet = meshlets[i];
+		bool right_size;
+		if (max_error_px <= 0.0) {
+			right_size = !(meshlet.lod_error > p_tree_error || (p_tree_error > 0.0 && meshlet.parent_error <= p_tree_error));
+		} else {
+			float error_px = vgeo_project_lod_error(vgeo_place(p_placement, meshlet.lod_bounds.xyz), meshlet.lod_bounds.w * scale, meshlet.lod_error * scale, params.camera_pos.xyz, params.viewport_and_thresh.w);
+			float parent_error_px = vgeo_project_lod_error(vgeo_place(p_placement, meshlet.parent_lod_bounds.xyz), meshlet.parent_lod_bounds.w * scale, meshlet.parent_error * scale, params.camera_pos.xyz, params.viewport_and_thresh.w);
+			right_size = !(meshlet.parent_error <= p_tree_error) && !((error_px > max_error_px && meshlet.lod_error > p_tree_error) || parent_error_px <= max_error_px);
+		}
+		vec3 center = vgeo_place(p_placement, meshlet.bound_sphere.xyz);
+		float radius = meshlet.bound_sphere.w * scale;
+		bool wanted = i < p_count && right_size;
+		bool in_view = vgeo_sphere_in_frustum(center, radius, p_cref.draw_flags);
+		out_of_view += wanted && !in_view ? 1u : 0u;
+		wanted = wanted && in_view;
+#ifdef VGEO_HAS_CONES
+		if (wanted && (params.flags & FLAG_TEST_CONES) != 0u && (p_cref.draw_flags & VGEO_DRAW_DOUBLE_SIDED) == 0u && vgeo_faces_away(meshlet, p_placement, params.camera_pos.xyz)) {
+			wanted = false;
+			if (vgeo_collects_stats()) {
+				atomicAdd(counters.stat_faces_away, 1u);
+			}
+		}
+#endif
+		seen |= wanted ? 1u << i : 0u;
+		rects[i] = hides_pulled ? vgeo_get_hidden_rect(mix(params.camera_pos.xyz, center, params.strongest_pull), radius * params.strongest_pull) : vgeo_get_hidden_rect(center, radius);
+		rects[i].nearest_z = wanted && (can_hide || hides_pulled) ? rects[i].nearest_z : 1.0;
+	}
+	if (vgeo_collects_stats()) {
+		atomicAdd(counters.stat_clusters, p_count);
+		atomicAdd(counters.stat_out_of_view, out_of_view);
+	}
+	if (seen == 0u) {
+		return;
+	}
+
+	float farthest[INLINE_CLUSTERS];
+	for (uint i = 0u; i < INLINE_CLUSTERS; i++) {
+		farthest[i] = vgeo_get_farthest(rects[i]);
+	}
+	uint hidden = 0u;
+	uint unsure = 0u;
+	for (uint i = 0u; i < INLINE_CLUSTERS; i++) {
+		bool is_hidden = rects[i].nearest_z < 1.0 && rects[i].nearest_z < farthest[i] * 0.9999;
+		hidden |= is_hidden ? 1u << i : 0u;
+		unsure |= !is_hidden && rects[i].has_finer && rects[i].nearest_z < 1.0 ? 1u << i : 0u;
+	}
+	if (unsure != 0u) {
+		for (uint i = 0u; i < INLINE_CLUSTERS; i++) {
+			rects[i].mip = max(rects[i].mip, hiz_ubo.size_mips.w + 1.0);
+			farthest[i] = vgeo_get_farthest_finer(rects[i]);
+		}
+		for (uint i = 0u; i < INLINE_CLUSTERS; i++) {
+			hidden |= (unsure & (1u << i)) != 0u && rects[i].nearest_z < farthest[i] * 0.9999 ? 1u << i : 0u;
+		}
+	}
+
+	uint look = vgeo_get_look();
+	hidden &= seen;
+	uint drawn = seen & ~hidden;
+	if (hidden != 0u && look == 1u) {
+		if (vgeo_collects_stats()) {
+			atomicAdd(counters.stat_hidden, uint(bitCount(hidden)));
+		}
+	} else if (hidden != 0u) {
+		uint count = uint(bitCount(hidden));
+		uint first = atomicAdd(counters.hidden_clusters, count);
+		uint fits = min(count, params.max_clusters - min(first, params.max_clusters));
+		uint rows = vgeo_count_rows(first, fits);
+		if (rows > 0u) {
+			atomicAdd(hidden_clusters_dispatch.x, rows);
+		}
+		for (uint k = 0u; k < count; k++) {
+			uint i = uint(findLSB(hidden));
+			hidden &= hidden - 1u;
+			if (k < fits) {
+				p_cref.meshlet_index = first_meshlet + i;
+				hidden_clusters.items[first + k] = p_cref;
+			} else {
+				drawn |= 1u << i;
+			}
+		}
+	}
+	if (drawn == 0u) {
+		return;
+	}
+
+	uint count = uint(bitCount(drawn));
+	uint first_slot = atomicAdd(counters.slots, count);
+	uint fits = min(count, params.max_clusters - min(first_slot, params.max_clusters));
+	uint needs_discard = (p_cref.draw_flags & VGEO_DRAW_ALPHA_CLIP) != 0u || vgeo_get_fade(p_cref.draw_flags) < 0.999 ? 1u : 0u;
+	if (vgeo_collects_stats()) {
+		atomicAdd(counters.stat_refused, count - fits);
+		atomicAdd(counters.stat_drawn, fits);
+		atomicAdd(counters.draws[needs_discard * 2u + look], fits);
+	}
+	if (fits == 0u) {
+		return;
+	}
+	uint kind = (p_cref.draw_flags & VGEO_DRAW_DOUBLE_SIDED) + ((params.flags & FLAG_SPLIT_ALPHA) != 0u ? needs_discard * 2u : 2u);
+	uint counted = kind * VGEO_DRAW_KIND_LISTS + VGEO_DRAW_KIND_LISTS - 1u;
+	uint item = atomicAdd(draw_lists.draws[look * VGEO_DRAW_LISTS + counted].instance_count, fits);
+	uint first = kind * params.max_clusters + (look == 1u ? draw_lists.draws[counted].instance_count : 0u) + item;
+	uint rows = vgeo_count_rows(item, fits);
+	if (rows > 0u) {
+		atomicAdd(mesh_dispatches.items[look * 4u + kind].y, rows);
+	}
+	for (uint k = 0u; k < fits; k++) {
+		uint i = uint(findLSB(drawn));
+		drawn &= drawn - 1u;
+		p_cref.meshlet_index = first_meshlet + i;
+		draw_slots.items[first + k] = first_slot + k;
+		visible_clusters.clusters[first_slot + k] = p_cref;
+		if (vgeo_collects_stats()) {
+			atomicAdd(counters.stat_triangles, vgeo_load_meshlet(meshlet_descs.meshlets[p_cref.meshlet_index]).triangle_count);
+		}
+	}
+}
+#endif
 
 void vgeo_test_object(uint p_batch, uint p_placement) {
 	VisbufSurfaceBatch batch = batches.items[p_batch];
@@ -523,6 +697,14 @@ void vgeo_test_object(uint p_batch, uint p_placement) {
 			atomicAdd(counters.stat_without_piece, 1u);
 		}
 	}
+#ifdef TEST_FEW_TOGETHER
+	if (cluster_count <= INLINE_CLUSTERS && (params.flags & FLAG_MESH_LISTS) != 0u) {
+		if (cluster_count > 0u) {
+			vgeo_test_few_clusters(cref, cluster_count, placement, batch.tree_error);
+		}
+		return;
+	}
+#endif
 	for (uint i = 0u; i < cluster_count; i++) {
 		cref.meshlet_index = batch.meshlet_offset + i;
 		vgeo_test_cluster(cref);
