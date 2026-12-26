@@ -419,6 +419,10 @@ float own_screen_mirror_strength(float p_roughness) {
 }
 
 vec4 own_screen_mirror(float p_roughness, vec2 p_frag_coord) {
+	float strength = own_screen_mirror_strength(p_roughness);
+	if (strength <= 0.0) {
+		return vec4(0.0);
+	}
 	vec2 screen_uv = p_frag_coord * resolve_frame.viewport_params.zw;
 	bool resolves = own_has_effect(SCREEN_SPACE_EFFECTS_FLAGS_RESOLVE_SSR);
 	float level = resolves ? textureLod(sampler2D(ssr_mip_level_buffer, clamp_linear_sampler), screen_uv, 0.0).x * 14.0 : 0.0;
@@ -426,7 +430,7 @@ vec4 own_screen_mirror(float p_roughness, vec2 p_frag_coord) {
 	if (resolves) {
 		light.rgb *= max(texelFetch(sampler2D(ss_exposure_texture, clamp_linear_sampler), ivec2(0), 0).r, 1e-6) / (max(1.0 - dot(light.rgb, vec3(0.2126, 0.7152, 0.0722)), 1e-4) * implementation_data.ss_exposure);
 	}
-	return light * own_screen_mirror_strength(p_roughness);
+	return light * strength;
 }
 
 bool own_has_bent_normals() {
