@@ -6572,8 +6572,8 @@ bool RenderForwardClustered::_mesh_generate_all_pipelines_for_surface_cache(Geom
 }
 
 bool RenderForwardClustered::_update_surface_pipelines(GeometryInstanceSurfaceDataCache *p_surface_cache, const GlobalPipelineData &p_global) {
-	const bool ready = _mesh_generate_all_pipelines_for_surface_cache(p_surface_cache, p_global, &p_surface_cache->motion_pipelines_ready);
-	return ready && (!_do_motion_pipelines_come_later() || p_surface_cache->motion_pipelines_ready);
+	_mesh_generate_all_pipelines_for_surface_cache(p_surface_cache, p_global, &p_surface_cache->motion_pipelines_ready);
+	return p_surface_cache->motion_pipelines_ready;
 }
 
 void RenderForwardClustered::_update_dirty_geometry_instances() {
@@ -6606,9 +6606,11 @@ void RenderForwardClustered::_update_dirty_geometry_pipelines() {
 	if (checks_again) {
 		next_pipelines_check_msec = now_msec + PIPELINES_CHECK_INTERVAL_MSEC;
 	}
-	if (checks_again || variants_changed) {
+	const bool motion_comes_later = _do_motion_pipelines_come_later();
+	if (checks_again || variants_changed || motion_comes_later != motion_pipelines_came_later || !_is_pipeline_retry_waiting()) {
 		begin_pipelines_ready_checks();
 	}
+	motion_pipelines_came_later = motion_comes_later;
 	const GlobalPipelineData global_pipeline_data_wanted = _get_wanted_pipeline_data();
 	if (global_pipeline_data_wanted.key != global_pipeline_data_compiled.key) {
 		// Go through the entire list of surfaces and compile pipelines for everything again.
@@ -6621,14 +6623,18 @@ void RenderForwardClustered::_update_dirty_geometry_pipelines() {
 			_store_pipeline_features(false);
 		}
 	} else {
-		if (variants_changed || (checks_again && !_is_pipeline_retry_waiting() && _do_motion_pipelines_come_later())) {
+		if (variants_changed) {
 			geometry_surface_retry_turn++;
+			retry_budget_usec = NEW_VARIANT_RETRY_BUDGET_USEC;
+		} else if (checks_again && motion_comes_later && !_is_pipeline_retry_waiting()) {
+			geometry_surface_retry_turn++;
+			retry_budget_usec = MOTION_RETRY_BUDGET_USEC;
 		}
 		while (geometry_surface_compilation_dirty_list.first() != nullptr) {
 			_update_or_retry_surface_pipelines(geometry_surface_compilation_dirty_list.first()->self(), global_pipeline_data_compiled);
 		}
 		if (_is_pipeline_retry_waiting()) {
-			const uint64_t until_usec = OS::get_singleton()->get_ticks_usec() + RETRY_BUDGET_USEC;
+			const uint64_t until_usec = OS::get_singleton()->get_ticks_usec() + retry_budget_usec;
 			uint32_t retried = 0;
 			do {
 				_update_or_retry_surface_pipelines(geometry_surface_compilation_retry_list.first()->self(), global_pipeline_data_compiled);

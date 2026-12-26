@@ -972,7 +972,10 @@ private:
 	SelfList<GeometryInstanceSurfaceDataCache>::List geometry_surface_compilation_retry_list;
 	uint64_t geometry_surface_retry_generation = 0;
 	uint32_t geometry_surface_retry_turn = 0;
-	static constexpr uint64_t RETRY_BUDGET_USEC = 250;
+	uint64_t retry_budget_usec = 0;
+	static constexpr uint64_t NEW_VARIANT_RETRY_BUDGET_USEC = 1000;
+	static constexpr uint64_t MOTION_RETRY_BUDGET_USEC = 250;
+	bool motion_pipelines_came_later = false;
 
 	PagedAllocator<GeometryInstanceForwardClustered> geometry_instance_alloc;
 	PagedAllocator<GeometryInstanceSurfaceDataCache> geometry_instance_surface_alloc;
