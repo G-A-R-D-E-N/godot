@@ -2359,6 +2359,28 @@ static DWORD_PTR frame_cores_kept = 0;
 static DWORD_PTR frame_cores_used = 0;
 static LocalVector<ULONG> frame_cores_used_sets;
 
+#ifdef __MINGW32__
+struct CpuSetInfo {
+	DWORD Size;
+	DWORD Type;
+	struct {
+		DWORD Id;
+		WORD Group;
+		BYTE LogicalProcessorIndex;
+	} CpuSet;
+};
+#else
+using CpuSetInfo = SYSTEM_CPU_SET_INFORMATION;
+#endif
+
+using GetSystemCpuSetInformationPtr = BOOL(WINAPI *)(CpuSetInfo *, ULONG, PULONG, HANDLE, ULONG);
+using SetCpuSetsPtr = BOOL(WINAPI *)(HANDLE, const ULONG *, ULONG);
+
+static SetCpuSetsPtr _get_thread_cpu_sets_proc() {
+	static const auto proc = (SetCpuSetsPtr)(void *)GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "SetThreadSelectedCpuSets");
+	return proc;
+}
+
 static DWORD_PTR _get_largest_cache_cores() {
 	DWORD length = 0;
 	GetLogicalProcessorInformationEx(RelationCache, nullptr, &length);
@@ -2426,14 +2448,17 @@ bool OS_Windows::keep_frame_cores_free(int p_cores, bool p_all_threads) {
 		kept |= cores[i + 1];
 	}
 	const DWORD_PTR used = p_cores < 0 ? kept : process_mask;
-	if (p_all_threads) {
+	const HMODULE kernel32 = GetModuleHandleW(L"kernel32.dll");
+	const auto get_cpu_sets = (GetSystemCpuSetInformationPtr)(void *)GetProcAddress(kernel32, "GetSystemCpuSetInformation");
+	const auto set_process_cpu_sets = (SetCpuSetsPtr)(void *)GetProcAddress(kernel32, "SetProcessDefaultCpuSets");
+	if (p_all_threads && get_cpu_sets && set_process_cpu_sets && _get_thread_cpu_sets_proc()) {
 		ULONG sets_length = 0;
-		GetSystemCpuSetInformation(nullptr, 0, &sets_length, GetCurrentProcess(), 0);
+		get_cpu_sets(nullptr, 0, &sets_length, GetCurrentProcess(), 0);
 		data.resize(sets_length);
 		LocalVector<ULONG> left;
-		if (sets_length != 0 && GetSystemCpuSetInformation((PSYSTEM_CPU_SET_INFORMATION)data.ptr(), sets_length, &sets_length, GetCurrentProcess(), 0)) {
+		if (sets_length != 0 && get_cpu_sets((CpuSetInfo *)data.ptr(), sets_length, &sets_length, GetCurrentProcess(), 0)) {
 			for (ULONG at = 0; at < sets_length;) {
-				const PSYSTEM_CPU_SET_INFORMATION set = (PSYSTEM_CPU_SET_INFORMATION)(data.ptr() + at);
+				const CpuSetInfo *set = (const CpuSetInfo *)(data.ptr() + at);
 				const DWORD_PTR bit = set->CpuSet.Group == 0 ? DWORD_PTR(1) << set->CpuSet.LogicalProcessorIndex : 0;
 				if (bit & used) {
 					frame_cores_used_sets.push_back(set->CpuSet.Id);
@@ -2444,7 +2469,7 @@ bool OS_Windows::keep_frame_cores_free(int p_cores, bool p_all_threads) {
 				at += set->Size;
 			}
 			if (!left.is_empty()) {
-				SetProcessDefaultCpuSets(GetCurrentProcess(), left.ptr(), left.size());
+				set_process_cpu_sets(GetCurrentProcess(), left.ptr(), left.size());
 			}
 		}
 	}
@@ -2461,7 +2486,7 @@ void OS_Windows::set_thread_off_frame_cores(bool p_off) {
 	}
 	SetThreadAffinityMask(GetCurrentThread(), p_off ? frame_cores_all & ~frame_cores_kept : frame_cores_used);
 	if (!frame_cores_used_sets.is_empty()) {
-		SetThreadSelectedCpuSets(GetCurrentThread(), p_off ? nullptr : frame_cores_used_sets.ptr(), p_off ? 0 : frame_cores_used_sets.size());
+		_get_thread_cpu_sets_proc()(GetCurrentThread(), p_off ? nullptr : frame_cores_used_sets.ptr(), p_off ? 0 : frame_cores_used_sets.size());
 	}
 }
 

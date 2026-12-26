@@ -43,7 +43,7 @@ struct FakeGeom {
 	bool can_cast_shadows = true;
 	bool material_is_animated = false;
 	int geometry_instance = 0;
-	LocalVector<FakeInstance *> lights;
+	LocalVector<FakeInstance *> lights{};
 };
 
 struct FakeInstance {
