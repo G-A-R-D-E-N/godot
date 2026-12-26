@@ -899,7 +899,7 @@ void VisbufPass::_use_drawn_count(const Vector<uint8_t> &p_data, uint64_t p_view
 
 void VisbufPass::_coarsen_when_crowded(const FrameParams &p_frame) {
 	const uint64_t frame = RSG::rasterizer->get_frame_number();
-	if (last_counted_view.is_valid() && frame >= crowd_check_frame + 4u) {
+	if (last_counted_view.is_valid() && (frame == crowd_check_frame || frame >= crowd_check_frame + 4u)) {
 		crowd_check_frame = frame;
 		RD::get_singleton()->buffer_get_data_async(hw_draw_count_buffer, callable_mp_static(&VisbufPass::_use_drawn_count).bind(uint64_t(last_counted_view)), 4 * sizeof(uint32_t), sizeof(uint32_t));
 	}
