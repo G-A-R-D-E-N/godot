@@ -205,7 +205,7 @@ uint walked = 0u;
 
 float random_value() {
 	rng_state = ray_scene_hash(rng_state);
-	return float(rng_state >> 8u) / 16777216.0;
+	return float(rng_state >> 8u) * (1.0 / 16777216.0);
 }
 
 vec3 to_world(vec3 p_view) {
@@ -239,11 +239,14 @@ float surface_response(vec3 p_to_light, vec3 p_normal, vec3 p_view, float p_roug
 	float alpha = max(p_roughness * p_roughness, 1e-3);
 	float alpha2 = alpha * alpha;
 	float d = n_dot_h * n_dot_h * (alpha2 - 1.0) + 1.0;
-	d = alpha2 / (PI * d * d);
+	const float INV_PI = 1.0 / PI;
+	d = (alpha2 * INV_PI) / (d * d);
 	float k = alpha * 0.5;
 	float g = 0.25 / ((n_dot_l * (1.0 - k) + k) * (n_dot_v * (1.0 - k) + k));
-	float f = 0.06 + 0.94 * pow(1.0 - v_dot_h, 5.0);
-	return n_dot_l * (0.18 / PI + d * g * f * p_specular);
+	float om = 1.0 - v_dot_h;
+	float om2 = om * om;
+	float f = 0.06 + 0.94 * (om2 * om2 * om);
+	return n_dot_l * (0.18 * INV_PI + d * g * f * p_specular);
 }
 
 vec3 rest_sample(uint p_pick, float p_visible) {
@@ -350,18 +353,31 @@ void consider(LightData p_light, bool p_spot, vec3 p_vertex, vec3 p_normal, vec3
 		return;
 	}
 	vec3 rel = p_light.position - p_vertex;
-	if (dot(rel, rel) * p_light.inv_radius * p_light.inv_radius >= 1.001 && p_light.attenuation >= 0.0 && p_light.attenuation <= 9.0) {
+	float dist_sq = dot(rel, rel);
+	if (dist_sq * p_light.inv_radius * p_light.inv_radius >= 1.001 && p_light.attenuation >= 0.0 && p_light.attenuation <= 9.0) {
 		return;
 	}
-	float distance = length(rel);
+	float inv_dist = inversesqrt(max(dist_sq, 1e-10));
+	vec3 to_light = rel * inv_dist;
+	bool culled = dot(p_normal, to_light) <= 0.0;
+	float spot_cos = 0.0;
+	if (!culled && p_spot) {
+		spot_cos = dot(-to_light, p_light.direction);
+		culled = spot_cos <= p_light.cone_angle;
+	}
+	if (culled) {
+#ifdef EXTERNAL_ENTRIES
+		add_external((p_light.flags >> 1) & 0xFFFFu, 0.0, p_light.position, vec3(0.0));
+#endif
+		return;
+	}
+	float distance = dist_sq * inv_dist;
 	float attenuation = lamp_attenuation(distance, p_light.inv_radius, p_light.attenuation);
 	if (attenuation <= 0.0) {
 		return;
 	}
-	vec3 to_light = rel / max(distance, 1e-5);
 	if (p_spot) {
-		float scos = max(dot(-to_light, p_light.direction), p_light.cone_angle);
-		float rim = max(1e-4, (1.0 - scos) / max(1.0 - p_light.cone_angle, 1e-5));
+		float rim = max(1e-4, (1.0 - spot_cos) / max(1.0 - p_light.cone_angle, 1e-5));
 		attenuation *= 1.0 - pow(rim, p_light.cone_attenuation);
 	}
 	float response = surface_response(to_light, p_normal, p_view, p_roughness, p_light.specular_amount);
@@ -390,7 +406,7 @@ void walk_cluster(uint p_cluster_offset, uint p_cluster_z, bool p_spot, vec3 p_v
 		mask &= (end >= 32u ? 0xFFFFFFFFu : ((1u << end) - 1u)) & ~((1u << begin) - 1u);
 		while (mask != 0u) {
 			uint bit = findLSB(mask);
-			mask &= ~(1u << bit);
+			mask &= mask - 1u;
 			uint index = 32u * i + bit;
 			walked++;
 			consider(p_spot ? spot_lights.data[index] : omni_lights.data[index], p_spot, p_vertex, p_normal, p_view, p_roughness);
@@ -435,7 +451,7 @@ float tail_visible(ivec2 p_pixel, uint p_k, vec3 p_vertex, vec3 p_anchored, vec3
 	}
 	if (params.tail_visibility == 2u) {
 		uint slot = tail_slot[p_k];
-		float rho = 0.2 + 0.7 * float((slot * 40503u) & 0xFFFFu) / 65536.0;
+		float rho = 0.2 + 0.7 * float((slot * 40503u) & 0xFFFFu) * (1.0 / 65536.0);
 		uint h = ray_scene_hash(ray_scene_hash(uint(p_pixel.y) * 65537u + uint(p_pixel.x)) ^ ray_scene_hash(params.frame ^ 0x5bd1e995u) ^ ray_scene_hash(slot + 0x27d4eb2fu));
 		return float(h >> 8u) * (1.0 / 16777216.0) < rho ? 1.0 : 0.0;
 	}
