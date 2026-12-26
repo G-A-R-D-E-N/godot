@@ -193,6 +193,8 @@ private:
 	RID trace_version_ser;
 	RID ser_pipelines[2];
 	RID ser_hit_sbts[2];
+	bool sw_attempted = false;
+	bool sw_valid = false;
 	bool hw_attempted = false;
 	bool hw_valid = false;
 	bool radiance_octmap_array = false;

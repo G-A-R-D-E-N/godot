@@ -201,23 +201,33 @@ void PtIntegrator::_release_shaders() {
 		trace_shader_ser = nullptr;
 		trace_version_ser = RID();
 	}
+	sw_attempted = false;
+	sw_valid = false;
 	hw_attempted = false;
 	hw_valid = false;
 }
 
 bool PtIntegrator::_ensure_sw_pipelines(bool p_use_octmap_array, uint32_t p_alpha_gen) {
-	if (trace_shader && (radiance_octmap_array != p_use_octmap_array || alpha_generation != p_alpha_gen)) {
+	if (radiance_octmap_array != p_use_octmap_array || alpha_generation != p_alpha_gen) {
 		_release_shaders();
 	}
+	if (sw_attempted) {
+		return sw_valid;
+	}
 	if (trace_pipelines[MODE_TRACE].is_valid() && trace_pipelines[MODE_COMPOSITE].is_valid()) {
+		sw_attempted = true;
+		sw_valid = true;
 		return true;
 	}
 	RD *rd = RD::get_singleton();
 	if (!rd || !_ensure_shared_resources(rd)) {
 		return false;
 	}
+	_release_shaders();
 	radiance_octmap_array = p_use_octmap_array;
 	alpha_generation = p_alpha_gen;
+	sw_attempted = true;
+	sw_valid = false;
 	String defines = vformat("\n#define RAY_SCENE_BLAS_STACK_SIZE %d\n#define RAY_SCENE_TLAS_STACK_SIZE %d\n", RayScene::BLAS_MAX_DEPTH, RayScene::TLAS_MAX_DEPTH);
 	defines += RayScene::alpha_shader_defines();
 	if (p_use_octmap_array) {
@@ -226,13 +236,26 @@ bool PtIntegrator::_ensure_sw_pipelines(bool p_use_octmap_array, uint32_t p_alph
 	trace_shader = memnew(PtTraceShaderRD);
 	trace_shader->initialize(_pt_trace_modes(), defines);
 	trace_version = trace_shader->version_create();
+	if (!trace_shader->version_is_valid(trace_version)) {
+		_release_shaders();
+		sw_attempted = true;
+		sw_valid = false;
+		return false;
+	}
 	for (int i = 0; i < MODE_MAX; i++) {
 		RID shader_rid = trace_shader->version_get_shader(trace_version, i);
 		if (shader_rid.is_valid()) {
 			trace_pipelines[i] = rd->compute_pipeline_create(shader_rid);
 		}
 	}
-	return trace_pipelines[MODE_TRACE].is_valid() && trace_pipelines[MODE_COMPOSITE].is_valid();
+	if (!trace_pipelines[MODE_TRACE].is_valid() || !trace_pipelines[MODE_COMPOSITE].is_valid()) {
+		_release_shaders();
+		sw_attempted = true;
+		sw_valid = false;
+		return false;
+	}
+	sw_valid = true;
+	return true;
 }
 
 bool PtIntegrator::_ensure_hw_pipelines(bool p_use_octmap_array, uint32_t p_alpha_gen) {
