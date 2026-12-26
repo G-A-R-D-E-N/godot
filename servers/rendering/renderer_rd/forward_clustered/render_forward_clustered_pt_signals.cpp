@@ -194,7 +194,14 @@ void RenderForwardClustered::_render_buffers_debug_draw(const RenderDataRD *p_re
 	}
 
 	const bool ssil_debug = get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_SSGI || get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_SSGI_TERMINATION || get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_SSGI_CONFIDENCE;
-	RID ssil_final = (ssil_debug && rb_data.is_valid() && ss_effects) ? ss_effects->ssil_get_output(rb, rb_data->ss_effects_data.ssil, 0) : RID();
+	RID ssil_final;
+	if (ssil_debug && rb_data.is_valid() && ss_effects) {
+		if (p_render_data->environment.is_valid() && environment_get_ssgi_enabled(p_render_data->environment)) {
+			ssil_final = ss_effects->ssgi_get_output(rb, rb_data->ss_effects_data.ssgi, 0);
+		} else {
+			ssil_final = ss_effects->ssil_get_output(rb, rb_data->ss_effects_data.ssil, 0);
+		}
+	}
 	if (ssil_final.is_valid()) {
 		Size2i rtsize = texture_storage->render_target_get_size(render_target);
 		copy_effects->copy_to_fb_rect(ssil_final, texture_storage->render_target_get_rd_framebuffer(render_target), Rect2(Vector2(), rtsize), false, false);

@@ -1,4 +1,4 @@
-/**************************************************************************/
+﻿/**************************************************************************/
 /*  environment.h                                                         */
 /**************************************************************************/
 /*                         This file is part of:                          */
@@ -148,8 +148,12 @@ private:
 	float ssil_intensity = 1.0;
 	float ssil_sharpness = 0.98;
 	float ssil_normal_rejection = 1.0;
-
 	void _update_ssil();
+
+	bool ssgi_enabled = false;
+	float ssgi_radius = 5.0;
+	float ssgi_intensity = 1.0;
+	void _update_ssgi();
 
 	// SDFGI
 	bool sdfgi_enabled = false;
@@ -348,16 +352,23 @@ public:
 	float get_ao_channel_affect() const;
 
 	// SSIL
+	void set_ssil_enabled(bool p_enabled);
+	bool is_ssil_enabled() const;
+	void set_ssil_radius(float p_radius);
+	float get_ssil_radius() const;
+	void set_ssil_intensity(float p_intensity);
+	float get_ssil_intensity() const;
+	void set_ssil_sharpness(float p_sharpness);
+	float get_ssil_sharpness() const;
+	void set_ssil_normal_rejection(float p_normal_rejection);
+	float get_ssil_normal_rejection() const;
+
 	void set_ssgi_enabled(bool p_enabled);
 	bool is_ssgi_enabled() const;
 	void set_ssgi_radius(float p_radius);
 	float get_ssgi_radius() const;
 	void set_ssgi_intensity(float p_intensity);
 	float get_ssgi_intensity() const;
-	void set_ssgi_sharpness(float p_sharpness);
-	float get_ssgi_sharpness() const;
-	void set_ssgi_normal_rejection(float p_normal_rejection);
-	float get_ssgi_normal_rejection() const;
 
 	// SDFGI
 	void set_sdfgi_enabled(bool p_enabled);
