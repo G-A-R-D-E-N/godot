@@ -50,24 +50,24 @@ void MeshletDagCache::_reclaim_abandoned_tasks() {
 		return;
 	}
 
-	LocalVector<WorkerThreadPool::TaskID> completed;
+	LocalVector<WorkerThreadPool::TaskID> snapshot;
 	{
 		MutexLock lock(s_abandoned_tasks_mutex);
-		uint32_t write_idx = 0;
-		for (uint32_t i = 0; i < s_abandoned_tasks.size(); i++) {
-			const WorkerThreadPool::TaskID id = s_abandoned_tasks[i];
-			if (pool->is_task_completed(id)) {
-				completed.push_back(id);
-			} else {
-				s_abandoned_tasks[write_idx++] = id;
-			}
+		if (s_abandoned_tasks.is_empty()) {
+			return;
 		}
-		s_abandoned_tasks.resize(write_idx);
+		snapshot = std::move(s_abandoned_tasks);
+		s_abandoned_tasks.clear();
 	}
 
+	const bool is_main_thread = Thread::is_main_thread();
 	LocalVector<WorkerThreadPool::TaskID> retry;
-	for (uint32_t i = 0; i < completed.size(); i++) {
-		const WorkerThreadPool::TaskID id = completed[i];
+	for (uint32_t i = 0; i < snapshot.size(); i++) {
+		const WorkerThreadPool::TaskID id = snapshot[i];
+		if (!is_main_thread && !pool->is_task_completed(id)) {
+			retry.push_back(id);
+			continue;
+		}
 		if (pool->wait_for_task_completion(id) == ERR_BUSY) {
 			retry.push_back(id);
 		}
@@ -91,26 +91,25 @@ MeshletDagCache::~MeshletDagCache() {
 		jobs.clear();
 	}
 
-	WorkerThreadPool *pool = WorkerThreadPool::get_singleton();
+	bool queued_any = false;
 	for (uint32_t i = 0; i < pending.size(); i++) {
 		AsyncJob *job = pending[i];
-		if (pool != nullptr && job->task_id != WorkerThreadPool::INVALID_TASK_ID) {
-			const Error err = pool->wait_for_task_completion(job->task_id);
-			if (err == ERR_BUSY) {
-				{
-					MutexLock lock(s_abandoned_tasks_mutex);
-					s_abandoned_tasks.push_back(job->task_id);
-				}
-				if (MessageQueue::get_main_singleton() != nullptr) {
-					MessageQueue::get_main_singleton()->push_callable(callable_mp_static(&MeshletDagCache::_reclaim_abandoned_tasks));
-				}
-				if ((job->lifetime_flags.fetch_or(2u, std::memory_order_acq_rel) & 1u) != 0u) {
-					memdelete(job);
-				}
-				continue;
+		if (job->task_id != WorkerThreadPool::INVALID_TASK_ID) {
+			{
+				MutexLock lock(s_abandoned_tasks_mutex);
+				s_abandoned_tasks.push_back(job->task_id);
 			}
+			if ((job->lifetime_flags.fetch_or(2u, std::memory_order_acq_rel) & 1u) != 0u) {
+				memdelete(job);
+			}
+			queued_any = true;
+			continue;
 		}
 		memdelete(job);
+	}
+
+	if (queued_any && MessageQueue::get_main_singleton() != nullptr) {
+		MessageQueue::get_main_singleton()->push_callable(callable_mp_static(&MeshletDagCache::_reclaim_abandoned_tasks));
 	}
 }
 
