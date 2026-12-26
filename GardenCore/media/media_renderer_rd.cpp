@@ -33,6 +33,7 @@
 #include "GardenCore/rendering/gi_stack/ddgi.h"
 #include "GardenCore/rendering/gi_stack/ray_scene.h"
 #include "GardenCore/rendering/gi_stack/surfel_gi.h"
+#include "media_dispatch_bounds.h"
 #include "media_screen_rect.h"
 
 #include "core/config/project_settings.h"
@@ -390,12 +391,17 @@ void MediaRendererRD::_resolve() {
 	RenderingDevice *rd = RD::get_singleton();
 	LocalVector<uint32_t> jobs;
 	LocalVector<uint32_t> resolved_static_indices;
+	const bool hold = !splats_pending && _holds_splats();
 	for (uint32_t i = 0; i < allocations.size(); i++) {
 		const Allocation &a = allocations[i];
 		if (!a.fits) {
 			continue;
 		}
-		if (snapshots[i].source != GardenMediaServer::SOURCE_SPLAT) {
+		if (snapshots[i].source == GardenMediaServer::SOURCE_SPLAT) {
+			if (hold) {
+				continue;
+			}
+		} else {
 			if (a.static_resolved && a.static_resolve_hash == pending_resolve_hashes[i]) {
 				continue;
 			}
@@ -409,7 +415,9 @@ void MediaRendererRD::_resolve() {
 	}
 	uint32_t job_count = jobs.size() / 2u;
 	if (job_count == 0) {
-		_clear_splats();
+		if (!hold) {
+			_clear_splats();
+		}
 		return;
 	}
 	if (!_ensure_buffer(job_buffer, job_capacity, job_count, 8u, "Garden Media Resolve Jobs")) {
@@ -459,20 +467,40 @@ void MediaRendererRD::_clear_splats() {
 	splats_pending = false;
 }
 
-void MediaRendererRD::_refresh(uint64_t p_frame) {
+bool MediaRendererRD::_holds_splats() const {
+	return holds_splats(splat_rate, held_usec);
+}
+
+void MediaRendererRD::_refresh(uint64_t p_frame, bool p_new_splats) {
 	GardenMediaServer *server = GardenMediaServer::get_singleton();
 	_read_settings();
 	snapshot_frame = p_frame;
+	uint64_t now = OS::get_singleton()->get_ticks_usec();
+	held_usec = add_held(splat_rate, now - refreshed_usec, held_usec);
+	refreshed_usec = now;
 	if (!settings.enabled || server == nullptr) {
 		snapshots.clear();
 		return;
 	}
-	uint32_t version = server->snapshot(snapshots);
-	bool relayout = !layout_valid || version != layout_version || allocations.size() != snapshots.size();
-	for (uint32_t i = 0; i < snapshots.size() && !relayout; i++) {
-		relayout = allocations[i].rid != snapshots[i].rid || allocations[i].hot != _wants_heat(snapshots[i]);
+	uint32_t version = server->snapshot(incoming);
+	bool relayout = !layout_valid || version != layout_version || allocations.size() != incoming.size();
+	for (uint32_t i = 0; i < incoming.size() && !relayout; i++) {
+		relayout = allocations[i].rid != incoming[i].rid || allocations[i].hot != _wants_heat(incoming[i]);
 	}
+	const bool hold = !p_new_splats && _holds_splats();
+	if (relayout && hold && layout_valid && snapshots.size() == allocations.size()) {
+		return;
+	}
+	if (!relayout && hold && snapshots.size() == incoming.size()) {
+		for (uint32_t i = 0; i < incoming.size(); i++) {
+			if (incoming[i].source == GardenMediaServer::SOURCE_SPLAT) {
+				incoming[i].transform = snapshots[i].transform;
+			}
+		}
+	}
+	SWAP(snapshots, incoming);
 	if (relayout) {
+		held_usec = NOTHING_HELD;
 		layout_version = version;
 		_layout();
 		if (accum_buffer.is_valid() && accum_used > 0) {
@@ -489,11 +517,13 @@ bool MediaRendererRD::begin_splats() {
 	if (splats_pending) {
 		_clear_splats();
 	}
-	_refresh(RSG::rasterizer->get_frame_number() + 1);
+	_refresh(RSG::rasterizer->get_frame_number() + 1, true);
 	if (!settings.enabled || snapshots.is_empty() || !accum_buffer.is_valid() || accum_used == 0) {
 		return false;
 	}
 	splats_pending = true;
+	splat_rate = GLOBAL_GET_CACHED(int, "rendering/garden_fx/medium_updates_per_second");
+	held_usec = 0;
 	return true;
 }
 
@@ -532,10 +562,10 @@ void MediaRendererRD::render(const RendererRD::MediaFrameView &p_view) {
 
 	if (resolved_frame != p_view.frame) {
 		if (snapshot_frame != p_view.frame) {
-			if (splats_pending) {
+			if (splats_pending && !_holds_splats()) {
 				_clear_splats();
 			}
-			_refresh(p_view.frame);
+			_refresh(p_view.frame, false);
 		}
 		if (!settings.enabled) {
 			return;
@@ -574,6 +604,7 @@ void MediaRendererRD::render(const RendererRD::MediaFrameView &p_view) {
 	Vector<Plane> frustum = p_view.projection.get_projection_planes(Transform3D());
 	uint32_t max_bricks = 0;
 	uint32_t in_frustum_count = 0;
+	float union_rect[4] = { 1.0f, 1.0f, 0.0f, 0.0f };
 	for (uint32_t k = 0; k < candidates.size() && view_instances.size() < settings.max_view_instances; k++) {
 		uint32_t i = candidates[k].index;
 		max_bricks = MAX(max_bricks, uint32_t(allocations[i].bricks.x) * uint32_t(allocations[i].bricks.y) * uint32_t(allocations[i].bricks.z));
@@ -601,6 +632,10 @@ void MediaRendererRD::render(const RendererRD::MediaFrameView &p_view) {
 		}
 		if (in_frustum) {
 			in_frustum_count++;
+			union_rect[0] = MIN(union_rect[0], v.screen_rect[0]);
+			union_rect[1] = MIN(union_rect[1], v.screen_rect[1]);
+			union_rect[2] = MAX(union_rect[2], v.screen_rect[2]);
+			union_rect[3] = MAX(union_rect[3], v.screen_rect[3]);
 		}
 		v.flags[0] = in_frustum ? VIEW_IN_FRUSTUM : 0u;
 		Vector3 bound_centre = box_view.get_center();
@@ -919,20 +954,26 @@ void MediaRendererRD::render(const RendererRD::MediaFrameView &p_view) {
 	rd->compute_list_end();
 	RD::get_singleton()->draw_command_end_label();
 
-	auto dispatch_screen = [&](Span<char> p_label, MarchVariant p_variant, Size2i p_size) {
+	auto dispatch_screen = [&](Span<char> p_label, MarchVariant p_variant, MediaGroupRect p_rect) {
+		if (p_rect.is_empty()) {
+			return;
+		}
+		uint32_t push[4] = { p_rect.gx0, p_rect.gy0, 0u, 0u };
 		rd->draw_command_begin_label(p_label);
 		RD::ComputeListID screen_list = rd->compute_list_begin();
 		rd->compute_list_bind_compute_pipeline(screen_list, march_pipelines[p_variant].get_rid());
 		rd->compute_list_bind_uniform_set(screen_list, cache->get_cache_vec(march_shader->version_get_shader(march_version, p_variant), 0, uniforms), 0);
-		rd->compute_list_dispatch(screen_list, Math::division_round_up(uint32_t(p_size.x), 8u), Math::division_round_up(uint32_t(p_size.y), 8u), 1);
+		rd->compute_list_set_push_constant(screen_list, push, sizeof(push));
+		rd->compute_list_dispatch(screen_list, p_rect.gxc, p_rect.gyc, 1);
 		rd->compute_list_end();
 		rd->draw_command_end_label();
 	};
+	MediaGroupRect screen_groups = MediaGroupRect::from_uv_rect(union_rect, p_view.size, march_low ? int(downscale) + 1 : 1);
 	if (march_low) {
-		dispatch_screen("Garden Media March", MARCH_VARIANT_MARCH_LOW, low_size);
-		dispatch_screen("Garden Media Upsample", MARCH_VARIANT_UPSAMPLE, p_view.size);
+		dispatch_screen("Garden Media March", MARCH_VARIANT_MARCH_LOW, screen_groups.to_low_res(downscale, params.march_low[3], low_size));
+		dispatch_screen("Garden Media Upsample", MARCH_VARIANT_UPSAMPLE, screen_groups);
 	} else {
-		dispatch_screen("Garden Media March", MARCH_VARIANT_MARCH, p_view.size);
+		dispatch_screen("Garden Media March", MARCH_VARIANT_MARCH, screen_groups);
 	}
 }
 
@@ -1000,6 +1041,7 @@ void MediaRendererRD::free_device_resources() {
 	lamp_tau_capacity = 0;
 	accum_capacity = 0;
 	layout_valid = false;
+	held_usec = NOTHING_HELD;
 	lamp_budget_frame = UINT64_MAX;
 	device_tried = false;
 	device_ok = false;

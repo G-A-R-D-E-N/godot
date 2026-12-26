@@ -81,6 +81,7 @@ void CAS::process(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_source_rd_te
 	push_constant.dest_size[0] = dest_size.x;
 	push_constant.dest_size[1] = dest_size.y;
 	push_constant.sharpness = CLAMP(GLOBAL_GET_CACHED(float, "rendering/anti_aliasing/cas/sharpness"), 0.0f, 1.0f);
+	push_constant.amount = CLAMP(GLOBAL_GET_CACHED(float, "rendering/anti_aliasing/cas/amount"), 0.0f, 1.0f);
 
 	RID shader = cas_shader.version_get_shader(shader_version, mode);
 	ERR_FAIL_COND(shader.is_null());

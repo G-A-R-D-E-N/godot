@@ -32,6 +32,7 @@
 
 #include "GardenCore/rendering/post_fx/shaders/local_exposure.glsl.gen.h"
 
+#include "servers/rendering/renderer_rd/pipeline_deferred_rd.h"
 #include "servers/rendering/renderer_rd/storage_rd/render_scene_buffers_rd.h"
 
 #define RB_LOCAL_EXPOSURE_BUFFERS SNAME("local_exposure_buffers")
@@ -52,6 +53,7 @@ public:
 		float temporal_alpha = 1.0;
 		bool reset_history = false;
 		bool frame_median = false;
+		bool compute_wide = true;
 		uint64_t frame = 0;
 	};
 
@@ -69,7 +71,11 @@ public:
 		int history_index = 0;
 		bool history_valid = false;
 		uint64_t last_frame = 0;
+		RID result;
+		uint32_t settings_hash = 0;
+		double waiting_time = 0.0;
 
+		bool start_update(bool p_can_skip, uint32_t p_settings_hash, uint64_t p_frame, double &r_time);
 		virtual void configure(RenderSceneBuffersRD *p_render_buffers) override;
 		virtual void free_data() override;
 	};
@@ -94,7 +100,8 @@ private:
 
 	LocalExposureShaderRD shader;
 	RID shader_version;
-	RID pipelines[MODE_MAX];
+	PipelineDeferredRD pipelines[MODE_MAX];
+	inline static bool two_channel_grid = false;
 
 public:
 	LocalExposure();

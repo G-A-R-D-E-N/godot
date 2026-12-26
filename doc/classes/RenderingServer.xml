@@ -1197,6 +1197,13 @@
 				Sets the compositor effects for the specified compositor RID. [param effects] should be an array containing RIDs created with [method compositor_effect_create].
 			</description>
 		</method>
+		<method name="count_instances_waiting_for_pipelines" qualifiers="const">
+			<return type="int" />
+			<param index="0" name="box" type="AABB" />
+			<description>
+				Returns how many instances whose bounds touch [param box] (in world space) are held back until their pipelines are compiled or until the time budget of a frame allows to add them. The count is from the last update of the rendering thread and this does not wait for it. See [member ProjectSettings.rendering/limits/forward_renderer/add_objects_when_pipelines_ready].
+			</description>
+		</method>
 		<method name="create_local_rendering_device" qualifiers="const">
 			<return type="RenderingDevice" />
 			<description>
@@ -1704,6 +1711,21 @@
 				Sets the resolution of the volumetric fog's froxel buffer. [param size] is modified by the screen's aspect ratio and then used to set the width and height of the buffer. While [param depth] is directly used to set the depth of the buffer.
 			</description>
 		</method>
+		<method name="fade_group_release">
+			<return type="void" />
+			<param index="0" name="group" type="int" />
+			<description>
+				Takes all instances out of the fade group. Each one keeps the transparency that the group had last as its own transparency. The group can be used again afterwards and starts fully opaque. See [method instances_set_fade_group].
+			</description>
+		</method>
+		<method name="fade_group_set_transparency">
+			<return type="void" />
+			<param index="0" name="group" type="int" />
+			<param index="1" name="transparency" type="float" />
+			<description>
+				Sets the transparency that all instances of the fade group share, from [code]0.0[/code] (opaque) to [code]1.0[/code] (invisible). The cost does not depend on the number of instances. With [member ProjectSettings.rendering/visibility/dithered_instance_fade], the shadow maps of the positional lights around the instances are drawn again in eight steps over a fade, not on every call. See [method instances_set_fade_group].
+			</description>
+		</method>
 		<method name="fog_volume_create">
 			<return type="RID" />
 			<description>
@@ -2197,6 +2219,13 @@
 				Sets whether an instance is drawn or not. Equivalent to [member Node3D.visible].
 			</description>
 		</method>
+		<method name="instance_waits_for_pipelines" qualifiers="const">
+			<return type="bool" />
+			<param index="0" name="instance" type="RID" />
+			<description>
+				Returns [code]true[/code] if the instance has not been added to its scenario yet since its scenario was set, for example because its pipelines are still being compiled (see [member ProjectSettings.rendering/limits/forward_renderer/add_objects_when_pipelines_ready]) or because it has not been visible yet. This does not wait for the rendering thread: the answer includes only calls the rendering thread has already carried out, so ask at the earliest one frame after the scenario was set.
+			</description>
+		</method>
 		<method name="instance_teleport">
 			<return type="void" />
 			<param index="0" name="instance" type="RID" />
@@ -2230,6 +2259,14 @@
 			<description>
 				Returns an array of object IDs intersecting with the provided 3D ray. Only 3D nodes that inherit from [VisualInstance3D] are considered, such as [MeshInstance3D] or [DirectionalLight3D]. Use [method @GlobalScope.instance_from_id] to obtain the actual nodes. A scenario RID must be provided, which is available in the [World3D] you want to query. This forces an update for all resources queued to update.
 				[b]Warning:[/b] This function is primarily intended for editor usage. For in-game use cases, prefer physics collision.
+			</description>
+		</method>
+		<method name="instances_set_fade_group">
+			<return type="void" />
+			<param index="0" name="instances" type="PackedInt64Array" />
+			<param index="1" name="group" type="int" />
+			<description>
+				Puts the 3D geometry instances with the given [RID] ids (see [method RID.get_id]) into a fade group from [code]1[/code] to [code]255[/code]. While an instance is in a group, the transparency of the group replaces its own, so that many instances can fade with one call of [method fade_group_set_transparency] per frame. A call of [method instance_geometry_set_transparency] takes the instance out of its group. Group [code]0[/code] means no group: the instances leave their groups and keep the last transparency of the group as their own. Ids of freed instances are ignored.
 			</description>
 		</method>
 		<method name="is_on_render_thread">
@@ -2868,6 +2905,15 @@
 				Removes the surface at the given index from the Mesh, shifting surfaces with higher index down by one.
 			</description>
 		</method>
+		<method name="mesh_surface_set_lods">
+			<return type="void" />
+			<param index="0" name="mesh" type="RID" />
+			<param index="1" name="surface" type="int" />
+			<param index="2" name="lods" type="Dictionary" />
+			<description>
+				Adds levels of detail to a surface that already exists and has none. The vertices stay as they are. [param lods] has the same form as in [method mesh_add_surface_from_arrays]: each key is the edge length of a level and each value is a [PackedInt32Array] with its indices. If the mesh has a shadow mesh, set the same number of levels on the shadow mesh first, with indices into its own vertices.
+			</description>
+		</method>
 		<method name="mesh_surface_set_material">
 			<return type="void" />
 			<param index="0" name="mesh" type="RID" />
@@ -2921,6 +2967,17 @@
 				Updates the vertex buffer of the mesh surface with the given [param data]. The expected data per vertex is 8 or 12 bytes (4 bytes per float, 2 floats per [Vector2], and 3 floats per [Vector3]) depending on if the mesh is using [Vector2] or [Vector3] vertices. This value can be determined with [method mesh_surface_get_format_vertex_stride] instead.
 				The starting point of the updates can be changed with [param offset]. The value of [param offset] should be a multiple of 12 bytes in most cases to align to each vertex.
 				A [PackedVector3Array] of vertex locations can be converted into a [PackedByteArray] using [method PackedVector3Array.to_byte_array] for use in [param data].
+			</description>
+		</method>
+		<method name="mesh_surfaces_get_cluster_states">
+			<return type="PackedInt32Array" />
+			<param index="0" name="meshes" type="RID[]" />
+			<param index="1" name="surfaces" type="PackedInt32Array" />
+			<param index="2" name="materials" type="RID[]" />
+			<description>
+				Returns one number per mesh surface that says whether the cluster path ([code]rendering/occlusion/visbuf_hybrid[/code]) draws it. The three arrays must have the same size. An empty [RID] in [param materials] stands for the material of the mesh surface.
+				[code]0[/code]: drawn as clusters. [code]1[/code]: will be drawn as clusters as soon as its cluster tree is ready. [code]2[/code]: the cluster path is off. [code]3[/code]: the mesh has no clusters (skinned, blend shapes, not triangles) or there is no memory left for them at the moment. [code]4[/code]: the shader is refused. [code]5[/code]: the material uses something that the cluster path does not know. [code]6[/code]: a texture is not loaded yet, ask again later. [code]7[/code]: the opacity range is refused. [code]8[/code]: the texture for the base weight is refused. [code]9[/code]: the material has a next pass. [code]10[/code]: the list of textures or materials is full.
+				The call waits for the rendering thread. Ask for many surfaces at once. A renderer without a cluster path returns an empty array.
 			</description>
 		</method>
 		<method name="multimesh_allocate_data">
@@ -3851,6 +3908,13 @@
 				Sets the default clear color which is used when a specific clear color has not been selected. See also [method get_default_clear_color].
 			</description>
 		</method>
+		<method name="set_new_instances_budget">
+			<return type="void" />
+			<param index="0" name="usec" type="int" />
+			<description>
+				Sets how many microseconds of every frame the rendering thread may at least spend on adding new instances to their scenarios. While a loading screen covers the view, a large value such as [code]100000[/code] lets a loaded area appear in a few frames. Set it back to [code]0[/code] afterwards, which leaves only the automatic budget that keeps frames short. See also [member ProjectSettings.rendering/limits/forward_renderer/leave_out_unready_surfaces].
+			</description>
+		</method>
 		<method name="shader_create">
 			<return type="RID" />
 			<description>
@@ -4247,6 +4311,13 @@
 				[b]Note:[/b] If using only the rendering device renderer, it's recommend to use [method RenderingDevice.texture_create_from_extension] together with [method RenderingServer.texture_rd_create], rather than this method. This way, the texture's format and usage can be controlled more effectively.
 			</description>
 		</method>
+		<method name="texture_debug_usage">
+			<return type="Array" />
+			<description>
+				Returns one [Dictionary] for each texture that currently exists on the server, with the keys [code]texture[/code], [code]width[/code], [code]height[/code], [code]depth[/code], [code]format[/code] (see [enum Image.Format]), [code]bytes[/code] and [code]path[/code]. The path is empty for textures that were not loaded from a file.
+				[b]Note:[/b] This waits for the rendering thread. Use it for debugging only.
+			</description>
+		</method>
 		<method name="texture_drawable_blit_rect">
 			<return type="void" />
 			<param index="0" name="textures" type="RID[]" />
@@ -4301,6 +4372,7 @@
 				Returns the internal graphics handle for this texture object. For use when communicating with third-party APIs mostly with GDExtension.
 				[param srgb] should be [code]true[/code] when the texture uses nonlinear sRGB encoding and [code]false[/code] when the texture uses linear encoding.
 				[b]Note:[/b] This function returns a [code]uint64_t[/code] which internally maps to a [code]GLuint[/code] (OpenGL) or [code]VkImage[/code] (Vulkan).
+				[b]Note:[/b] While [member ProjectSettings.rendering/textures/streaming/enabled] is [code]true[/code], a streamed texture can be replaced by a larger or smaller one at any time. Get the value again in every frame instead of keeping it.
 			</description>
 		</method>
 		<method name="texture_get_path" qualifiers="const">
@@ -4317,6 +4389,7 @@
 			<description>
 				Returns a texture [RID] that can be used with [RenderingDevice].
 				[param srgb] should be [code]true[/code] when the texture uses nonlinear sRGB encoding and [code]false[/code] when the texture uses linear encoding.
+				[b]Note:[/b] While [member ProjectSettings.rendering/textures/streaming/enabled] is [code]true[/code], a streamed texture can be replaced by a larger or smaller one at any time. Get the value again in every frame instead of keeping it.
 			</description>
 		</method>
 		<method name="texture_proxy_create" deprecated="ProxyTexture was removed in Godot 4.">
@@ -6719,6 +6792,12 @@
 		</constant>
 		<constant name="RENDERING_INFO_PIPELINE_COMPILATIONS_SPECIALIZATION" value="10" enum="RenderingInfo">
 			Number of pipeline compilations that were triggered to optimize the current scene. These compilations are done in the background and should not cause any stutters whatsoever.
+		</constant>
+		<constant name="RENDERING_INFO_DEVICE_MEM_USED" value="11" enum="RenderingInfo">
+			Memory of the graphics card that this process holds according to the driver (in bytes). This includes the memory the driver needs for itself. Returns [code]0[/code] when the driver does not report it. The question can take several milliseconds, so ask it from a [WorkerThreadPool] task and not in every frame.
+		</constant>
+		<constant name="RENDERING_INFO_DEVICE_MEM_BUDGET" value="12" enum="RenderingInfo">
+			Memory of the graphics card that this process can use before the system starts to move data out (in bytes). Returns [code]0[/code] when the driver does not report it. See the note about time at [constant RENDERING_INFO_DEVICE_MEM_USED].
 		</constant>
 		<constant name="PIPELINE_SOURCE_CANVAS" value="0" enum="PipelineSource">
 			Pipeline compilation that was triggered by the 2D canvas renderer.

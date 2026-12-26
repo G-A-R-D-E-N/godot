@@ -46,6 +46,10 @@
 #endif
 
 void RendererCompositorRD::blit_render_targets_to_screen(DisplayServerEnums::WindowID p_screen, const RenderingServerTypes::BlitToScreen *p_render_targets, int p_amount) {
+	if (!RD::get_singleton()->screen_takes_frame(p_screen)) {
+		return;
+	}
+
 	Error err = RD::get_singleton()->screen_prepare_for_drawing(p_screen);
 	if (err != OK) {
 		// Window is minimized and does not have valid swapchain, skip drawing without printing errors.
@@ -138,6 +142,7 @@ void RendererCompositorRD::begin_frame(double frame_step) {
 		time = Math::fmod(time, time_roll_over);
 	}
 
+	RD::get_singleton()->uniform_sets_make_recently_bound();
 	canvas->set_time(time);
 	scene->set_time(time, frame_step);
 }

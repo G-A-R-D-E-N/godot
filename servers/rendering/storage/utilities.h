@@ -61,6 +61,7 @@ public:
 		DEPENDENCY_CHANGED_LIGHT_SOFT_SHADOW_AND_PROJECTOR,
 		DEPENDENCY_CHANGED_REFLECTION_PROBE,
 		DEPENDENCY_CHANGED_CULL_MASK,
+		DEPENDENCY_CHANGED_CLUSTER_DATA,
 	};
 
 	void changed_notify(DependencyChangedNotification p_notification);
@@ -137,6 +138,7 @@ public:
 
 	virtual RSE::InstanceType get_base_type(RID p_rid) const = 0;
 	virtual bool free(RID p_rid) = 0;
+	virtual bool can_free_later(RID p_rid) const { return false; }
 
 	/* DEPENDENCIES */
 

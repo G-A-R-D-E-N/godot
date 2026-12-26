@@ -45,6 +45,7 @@
 #include "servers/rendering/rendering_device_driver.h"
 #include "servers/rendering/rendering_device_enums.h"
 #include "servers/rendering/rendering_device_graph.h"
+#include "servers/rendering/window_pace.h"
 
 class RDTextureFormat;
 class RDTextureView;
@@ -194,12 +195,17 @@ private:
 		RDG::ResourceTracker *draw_tracker = nullptr;
 		int32_t transfer_worker_index = -1;
 		uint64_t transfer_worker_operation = 0;
+		int32_t upload_worker_index = -1;
+		uint64_t upload_worker_operation = 0;
 	};
 
 	RDD::MemoryAllocationType _get_buffer_alloc_type(bool p_has_initial_data, Thread::ID p_thread_id) const;
 
 	Buffer *_get_buffer_from_owner(RID p_buffer);
-	Error _buffer_initialize(Buffer *p_buffer, Span<uint8_t> p_data, uint32_t p_required_align = 32);
+	Error _buffer_initialize(Buffer *p_buffer, Span<uint8_t> p_data, uint32_t p_required_align = 32, bool p_clear = false);
+	bool _buffer_create_and_fill(Buffer *p_buffer, Span<uint8_t> p_data);
+	bool _is_cleared_on_gpu(Span<uint8_t> p_data) const;
+	uint64_t clear_zeros_from_bytes = 0;
 
 	void update_perf_report();
 	// Flag for batching descriptor sets.
@@ -207,10 +213,43 @@ private:
 	bool driver_honors_pipeline_barriers = true;
 	uint32_t driver_max_bound_uniform_sets = MAX_UNIFORM_SETS;
 	uint64_t driver_shader_change_invalidation = 0;
+	uint8_t draw_resource_readers_line_begin[64] = {};
+	std::atomic<uint32_t> draw_resource_readers = { 0 };
+	uint8_t draw_resource_readers_line_end[64] = {};
+	std::atomic<uint32_t> draw_resource_writers = { 0 };
+	std::atomic<uint64_t> draw_resource_changes = { 1 };
+
+	void _wait_for_draw_resource_readers();
+	class DrawResourceChange {
+		RenderingDevice *rd = nullptr;
+
+	public:
+		_FORCE_INLINE_ explicit DrawResourceChange(RenderingDevice *p_rd, bool p_keeps_encodings = false) :
+				rd(p_rd) {
+			rd->draw_resource_writers.fetch_add(1, std::memory_order_seq_cst);
+			if (unlikely(rd->draw_resource_readers.load(std::memory_order_seq_cst) != 0)) {
+				rd->_wait_for_draw_resource_readers();
+			}
+			rd->draw_resource_changes.fetch_add(p_keeps_encodings ? 0 : 1, std::memory_order_release);
+		}
+		_FORCE_INLINE_ ~DrawResourceChange() {
+			rd->draw_resource_writers.fetch_sub(1, std::memory_order_release);
+		}
+		DrawResourceChange(const DrawResourceChange &) = delete;
+		DrawResourceChange &operator=(const DrawResourceChange &) = delete;
+	};
+
 	// When true, the final draw call that copies our offscreen result into the Swapchain is put into its
 	// own cmd buffer, so that the whole rendering can start early instead of having to wait for the
 	// swapchain semaphore to be signaled (which causes bubbles).
 	bool split_swapchain_into_its_own_cmd_buffer = true;
+	bool window_waits_at_copy = false;
+	WindowPace window_pace;
+	uint64_t window_pace_updated = 0;
+	uint64_t window_pace_frame = 0;
+	bool window_pace_took = true;
+	SafeNumeric<uint32_t> window_forced_frames;
+	void _update_window_pace(RenderingContextDriver::SurfaceID p_surface);
 	uint32_t gpu_copy_count = 0;
 	uint32_t direct_copy_count = 0;
 	uint32_t copy_bytes_count = 0;
@@ -277,10 +316,13 @@ public:
 	Error buffer_update(RID p_buffer, uint32_t p_offset, uint32_t p_size, const void *p_data, bool p_skip_check = false);
 	Error buffer_clear(RID p_buffer, uint32_t p_offset, uint32_t p_size);
 	Vector<uint8_t> buffer_get_data(RID p_buffer, uint32_t p_offset = 0, uint32_t p_size = 0); // This causes stall, only use to retrieve large buffers for saving.
+	Error buffer_get_data_multiple(const LocalVector<RID> &p_buffers, LocalVector<Vector<uint8_t>> &r_data);
 	Error buffer_get_data_async(RID p_buffer, const Callable &p_callback, uint32_t p_offset = 0, uint32_t p_size = 0);
 	uint64_t buffer_get_device_address(RID p_buffer);
 	uint8_t *buffer_persistent_map_advance(RID p_buffer);
 	void buffer_flush(RID p_buffer);
+	void buffer_write_task_add(RID p_buffer, WorkerThreadPool::TaskID p_task);
+	void buffer_write_tasks_wait();
 
 private:
 	/******************/
@@ -491,6 +533,7 @@ public:
 #endif
 
 	Error texture_copy(RID p_from_texture, RID p_to_texture, const Vector3 &p_from, const Vector3 &p_to, const Vector3 &p_size, uint32_t p_src_mipmap, uint32_t p_dst_mipmap, uint32_t p_src_layer, uint32_t p_dst_layer);
+	Error texture_copy_parts(RID p_from_texture, RID p_to_texture, const LocalVector<Rect2i> &p_parts, const LocalVector<Point2i> *p_to = nullptr);
 	Error texture_clear(RID p_texture, const Color &p_color, uint32_t p_base_mipmap, uint32_t p_mipmaps, uint32_t p_base_layer, uint32_t p_layers);
 	Error texture_resolve_multisample(RID p_from_texture, RID p_to_texture);
 
@@ -840,6 +883,7 @@ private:
 		Vector<uint64_t> transfer_worker_operations;
 		HashSet<RID> untracked_buffers;
 		bool has_dynamic_buffers = false;
+		bool transfer_pending = false;
 	};
 
 	RID_Owner<VertexArray, true> vertex_array_owner;
@@ -874,6 +918,7 @@ public:
 		BUFFER_CREATION_DYNAMIC_PERSISTENT_BIT = (1 << 2),
 		BUFFER_CREATION_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT = (1 << 3),
 		BUFFER_CREATION_MICROMAP_BUILD_INPUT_READ_ONLY_BIT = (1 << 4),
+		BUFFER_CREATION_ONE_PERSISTENT_COPY_BIT = (1 << 5),
 	};
 
 	enum StorageBufferUsage {
@@ -1197,13 +1242,31 @@ private:
 
 		// Stored for uniform set re-creation during texture replacement.
 		LocalVector<Uniform> bound_uniforms;
+		LocalVector<RID> lost_textures;
 		bool is_linear_pool = false;
+		bool keeps_without_textures = false;
 		bool has_dynamic_buffers = false;
+		bool waits_for_bind = false;
+		uint64_t last_bound_frame = 0;
 	};
 
 	RID_Owner<UniformSet, true> uniform_set_owner;
 
+	static constexpr uint64_t RECENTLY_BOUND_FRAMES = 8;
+	LocalVector<RID> uniform_sets_to_make;
+
+	RID _uniform_set_make(const VectorView<Uniform> &p_uniforms, RID p_shader, uint32_t p_shader_set, bool p_linear_pool, RID p_made_again);
+	bool _uniform_set_make_again(RID p_uniform_set, const UniformSet *p_set);
+	void _uniform_set_make_again_or_free(RID p_uniform_set, const UniformSet *p_set);
+	void _uniform_set_wait_for_bind(RID p_uniform_set, UniformSet *p_set);
+	_FORCE_INLINE_ bool _uniform_set_get_ready(RID p_uniform_set, UniformSet *p_set) {
+		p_set->last_bound_frame = frames_drawn;
+		return likely(!p_set->waits_for_bind) || _uniform_set_make_again(p_uniform_set, p_set);
+	}
+
 	void _uniform_set_update_shared(UniformSet *p_uniform_set);
+	bool _uniform_set_lose_texture(RID p_uniform_set, RID p_texture);
+	void _texture_renew_users(RID p_texture, RID p_except);
 	void _uniform_set_update_clears(UniformSet *p_uniform_set);
 
 public:
@@ -1218,6 +1281,11 @@ public:
 	 * @return				Baked descriptor set.
 	 */
 	RID uniform_set_create(const VectorView<Uniform> &p_uniforms, RID p_shader, uint32_t p_shader_set, bool p_linear_pool = false);
+	bool uniform_sets_can_update_textures() const { return driver->uniform_sets_can_update_textures(); }
+	bool uniform_set_keep_without_textures(RID p_uniform_set);
+	bool uniform_set_has_lost_textures(RID p_uniform_set);
+	void uniform_set_take_lost_textures(RID p_uniform_set, LocalVector<RID> &r_textures);
+	bool uniform_set_update_textures(RID p_uniform_set, uint32_t p_binding, const LocalVector<uint32_t> &p_indices, const LocalVector<RID> &p_textures);
 	bool uniform_set_is_valid(RID p_uniform_set);
 	void uniform_set_set_invalidation_callback(RID p_uniform_set, InvalidationCallback p_callback, void *p_userdata);
 
@@ -1266,11 +1334,23 @@ private:
 	bool pipeline_cache_enabled = false;
 	size_t pipeline_cache_size = 0;
 	bool pipeline_cache_over_limit = false;
+	void _make_room_for_new_pipelines();
 	String pipeline_cache_file_path;
+	size_t pipeline_cache_base_size = 0;
+	bool pipeline_cache_new_apart = false;
 	WorkerThreadPool::TaskID pipeline_cache_save_task = WorkerThreadPool::INVALID_TASK_ID;
 
+	struct BufferWriteTask {
+		RID buffer;
+		WorkerThreadPool::TaskID task = WorkerThreadPool::INVALID_TASK_ID;
+	};
+	LocalVector<BufferWriteTask> buffer_write_tasks;
+
 	Vector<uint8_t> _load_pipeline_cache();
+	String _get_new_pipeline_cache_path() const { return pipeline_cache_file_path.get_basename() + ".new.cache"; }
+	void _keep_new_pipelines_apart();
 	static void _save_pipeline_cache(void *p_data);
+	bool _save_pipeline_cache_file();
 
 	struct ComputePipeline {
 		RID shader;
@@ -1342,6 +1422,8 @@ private:
 public:
 	Error screen_create(DisplayServerEnums::WindowID p_screen = DisplayServerEnums::MAIN_WINDOW_ID);
 	Error screen_prepare_for_drawing(DisplayServerEnums::WindowID p_screen = DisplayServerEnums::MAIN_WINDOW_ID);
+	bool screen_takes_frame(DisplayServerEnums::WindowID p_screen);
+	void hand_over_next_frames() { window_forced_frames.set(3); }
 	int screen_get_width(DisplayServerEnums::WindowID p_screen = DisplayServerEnums::MAIN_WINDOW_ID) const;
 	int screen_get_height(DisplayServerEnums::WindowID p_screen = DisplayServerEnums::MAIN_WINDOW_ID) const;
 	int screen_get_pre_rotation_degrees(DisplayServerEnums::WindowID p_screen = DisplayServerEnums::MAIN_WINDOW_ID) const;
@@ -1641,6 +1723,35 @@ public:
 
 	void draw_list_submit_fast_batch(DrawListID p_list, const FastDrawItem *p_items, uint32_t p_count, uint32_t p_xforms_set_index, uint32_t p_material_set_index, uint32_t p_push_size);
 
+	struct FastDrawRun {
+		uint32_t first = 0;
+		uint32_t count = 0;
+		uint32_t data_from = 0;
+		uint32_t data_to = 0;
+		uint32_t index_count = 0;
+		uint32_t vertex_count = 0;
+		RID xforms_uniform_set;
+		RID material_uniform_set;
+	};
+	struct FastDrawEncoding {
+		uint64_t resource_changes = 0;
+		bool without_material_set = false;
+		LocalVector<UniformSet *> bound_sets;
+		LocalVector<FastDrawRun> runs;
+		RDG::EncodedDraws draws;
+	};
+	bool can_encode_fast_draws() const;
+	bool encode_fast_draws_begin(FastDrawEncoding &r_encoding, bool p_without_material_set);
+	bool encode_fast_draws(const FastDrawItem *p_items, uint32_t p_from, uint32_t p_to, uint32_t p_xforms_set_index, uint32_t p_material_set_index, uint32_t p_push_size, FastDrawEncoding &r_encoding);
+	void encode_fast_draws_end();
+	bool draw_list_use_encoding(const FastDrawEncoding &p_encoding);
+	uint32_t draw_list_submit_fast_run(DrawListID p_list, const FastDrawItem *p_items, const FastDrawEncoding &p_encoding, uint32_t p_run, uint32_t p_xforms_set_index, uint32_t p_material_set_index, uint32_t p_push_size);
+
+private:
+	void _set_fast_run_state(const FastDrawItem &p_last, const FastDrawRun &p_run, uint32_t p_xforms_set_index, uint32_t p_material_set_index);
+
+public:
+
 	bool draw_list_try_bind_uniform_set(DrawListID p_list, RID p_uniform_set, uint32_t p_index);
 	void draw_list_bind_vertex_array(DrawListID p_list, RID p_vertex_array);
 	void draw_list_bind_vertex_buffers_format(DrawListID p_list, VertexFormatID p_vertex_format, uint32_t p_vertex_count, const Span<RID> &p_vertex_buffers, const Span<uint64_t> &p_offsets = Vector<uint64_t>());
@@ -1791,7 +1902,23 @@ private:
 		BinaryMutex operations_mutex;
 	};
 
+	struct StaticReadback {
+		RDD::CommandPoolID command_pool;
+		RDD::CommandBufferID command_buffer;
+		RDD::FenceID fence;
+		RDD::BufferID staging_buffer;
+		uint64_t staging_size = 0;
+	} static_readback;
+
+	Error _read_static_buffers(const LocalVector<Buffer *> &p_buffers, const LocalVector<uint64_t> &p_offsets, uint64_t p_total_size, LocalVector<Vector<uint8_t>> &r_data);
+	Error _copy_from_readback(RDD::BufferID p_source, const LocalVector<Buffer *> &p_buffers, const LocalVector<uint64_t> &p_offsets, LocalVector<Vector<uint8_t>> &r_data);
+	void _wait_for_buffer_upload(const Buffer *p_buffer);
+
+	static constexpr uint32_t LARGE_TRANSFER_SIZE = 8 * 1024 * 1024;
+	static constexpr uint32_t LARGE_TRANSFER_BUFFER_SIZE = 64 * 1024 * 1024;
+
 	TightLocalVector<TransferWorker *> transfer_worker_pool;
+	uint32_t large_transfer_workers = 0;
 	uint32_t transfer_worker_pool_size = 0;
 	uint32_t transfer_worker_pool_max_size = 1;
 	TightLocalVector<uint64_t> transfer_worker_operation_used_by_draw;
@@ -1801,6 +1928,8 @@ private:
 	BinaryMutex transfer_worker_pool_texture_barriers_mutex;
 	ConditionVariable transfer_worker_pool_condition;
 
+	TransferWorker *_create_transfer_worker();
+	void _create_large_transfer_workers(uint32_t p_count);
 	TransferWorker *_acquire_transfer_worker(uint32_t p_transfer_size, uint32_t p_required_align, uint32_t &r_staging_offset);
 	void _release_transfer_worker(TransferWorker *p_transfer_worker);
 	void _end_transfer_worker(TransferWorker *p_transfer_worker);
@@ -1878,7 +2007,7 @@ private:
 		List<Framebuffer> framebuffers_to_dispose_of;
 		List<RDD::SamplerID> samplers_to_dispose_of;
 		List<Shader> shaders_to_dispose_of;
-		List<UniformSet> uniform_sets_to_dispose_of;
+		List<RDD::UniformSetID> uniform_sets_to_dispose_of;
 		List<RenderPipeline> render_pipelines_to_dispose_of;
 		List<ComputePipeline> compute_pipelines_to_dispose_of;
 		List<AccelerationStructure> acceleration_structures_to_dispose_of;
@@ -1908,6 +2037,7 @@ private:
 		// Signaled by the command buffer submission. Must wait on this fence before beginning command recording for the frame.
 		RDD::FenceID fence;
 		bool fence_signaled = false;
+		uint64_t window_asked_usec = 0;
 
 		// Semaphores the frame must wait on before executing the command buffer.
 		LocalVector<RDD::SemaphoreID> semaphores_to_wait_on;
@@ -1918,6 +2048,15 @@ private:
 		// Semaphores the transfer workers can use to wait before rendering the frame.
 		// This must have the same size of the transfer worker pool.
 		TightLocalVector<RDD::SemaphoreID> transfer_worker_semaphores;
+
+		struct Part {
+			RDD::CommandPoolID command_pool;
+			RDD::CommandBufferID command_buffer;
+			RDD::SemaphoreID done;
+			TightLocalVector<RDD::SemaphoreID> transfer_worker_semaphores;
+		};
+		TightLocalVector<Part> parts;
+		uint32_t parts_sent = 0;
 
 		// Extra command buffer pool used for driver workarounds or to reduce GPU bubbles by
 		// splitting the final render pass to the swapchain into its own cmd buffer.
@@ -1967,16 +2106,45 @@ private:
 	SafeNumeric<uint64_t> buffer_memory;
 
 protected:
-	void execute_chained_cmds(bool p_present_swap_chain,
+	void execute_chained_cmds(uint32_t p_frame, bool p_present_swap_chain,
 			RenderingDeviceDriver::FenceID p_draw_fence,
 			RenderingDeviceDriver::SemaphoreID p_dst_draw_semaphore_to_signal);
 
 public:
 	void _free_internal(RID p_id);
+
 	void _begin_frame(bool p_presented = false, bool p_mid_frame = false);
+	RDD::CommandBufferID _finish_recording();
+	void _replay_frame(RDG &p_graph, uint32_t p_frame, RDD::CommandBufferID p_command_buffer);
 	void _end_frame();
-	void _execute_frame(bool p_present);
-	void _stall_for_frame(uint32_t p_frame);
+	void _execute_frame(uint32_t p_frame, bool p_present);
+
+	struct FrameEndThread {
+		Thread thread;
+		Semaphore start;
+		Semaphore done;
+		RDG graph;
+		RDD::CommandBufferID command_buffer;
+		LocalVector<RDD::SemaphoreID> part_waits;
+		RDD::SemaphoreID part_done;
+		uint32_t frame = 0;
+		bool present = false;
+		bool exit = false;
+		bool enabled = false;
+		bool pending = false;
+	} frame_end_thread;
+	static constexpr uint32_t MAX_FRAME_PARTS = 2;
+	uint32_t frame_parts_mode = 0;
+	uint32_t frame_parts_max = 0;
+	bool _frame_part_buffers_create(Frame &r_frame);
+	void _frame_part_buffers_free(Frame &r_frame);
+	void _execute_frame_part();
+	static void _frame_end_thread_main(void *p_device);
+	bool _frame_end_hand_over(bool p_present);
+	void _frame_end_join();
+	void _frame_end_thread_stop();
+	void _stall_for_frame(uint32_t p_frame, bool p_finish_downloads = true);
+	void _finish_downloads(uint32_t p_frame);
 	void _stall_for_previous_frames();
 	void _flush_and_stall_for_all_frames(bool p_begin_frame = true);
 
@@ -1995,6 +2163,8 @@ public:
 
 	void free_rid(RID p_rid);
 	void texture_replace_rid(RID p_old_texture, RID p_new_texture);
+	bool texture_take_contents(RID p_texture, RID p_view, RID p_from_texture, RID p_from_view);
+	void uniform_sets_make_recently_bound();
 #ifndef DISABLE_DEPRECATED
 	[[deprecated("Use `free_rid()` instead.")]] void free(RID p_rid) {
 		free_rid(p_rid);
@@ -2021,6 +2191,7 @@ public:
 	void swap_buffers(bool p_present);
 
 	uint32_t get_frame_delay() const;
+	bool supports_one_persistent_copy() const;
 
 	void submit();
 	void sync();
@@ -2049,6 +2220,7 @@ public:
 	String get_device_api_name() const;
 	String get_device_api_version() const;
 	String get_device_pipeline_cache_uuid() const;
+	String get_pipeline_features_file_path() const { return pipeline_cache_file_path.is_empty() ? String() : pipeline_cache_file_path.get_basename() + ".features"; }
 
 	DriverWorkarounds get_driver_workarounds() const;
 
@@ -2079,6 +2251,13 @@ public:
 	static bool is_background_pipeline_compilation_abandoned();
 
 	void make_current();
+	void finish_frame_end_thread();
+	enum FramePartEnd {
+		FRAME_PART_EARLY_DEPTH,
+		FRAME_PART_SHADOWS,
+		FRAME_PART_COLOR,
+	};
+	void send_frame_part(FramePartEnd p_end);
 
 	RenderingDevice();
 	~RenderingDevice();

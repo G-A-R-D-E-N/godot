@@ -30,12 +30,21 @@
 
 #include "image_texture.h"
 
+#include "core/io/file_access.h"
 #include "core/io/image_loader.h"
+#include "core/io/marshalls.h"
 #include "core/io/resource_loader.h"
+#include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
 #include "scene/resources/bit_map.h"
 #include "scene/resources/placeholder_textures.h"
 #include "servers/rendering/rendering_server.h"
+
+#include "modules/modules_enabled.gen.h"
+
+#ifdef MODULE_TEXTURE_STREAMING_ENABLED
+#include "modules/texture_streaming/texture_streaming.h"
+#endif
 
 void ImageTexture::reload_from_file() {
 	String path = ResourceLoader::path_remap(get_path());
@@ -72,10 +81,33 @@ void ImageTexture::set_image(const Ref<Image> &p_image) {
 		return;
 	}
 
+	_stop_streaming();
+	alpha_cache.unref();
 	w = p_image->get_width();
 	h = p_image->get_height();
 	format = p_image->get_format();
 	mipmaps = p_image->has_mipmaps();
+
+#ifdef MODULE_TEXTURE_STREAMING_ENABLED
+	uint32_t last_mip = 0;
+	if (texture.is_null() && mipmaps && p_image->is_compressed()) {
+		while (last_mip < uint32_t(p_image->get_mipmap_count()) && (MIN(w, h) >> (last_mip + 1)) >= 4 && ((w >> (last_mip + 1)) & 3) == 0 && ((h >> (last_mip + 1)) & 3) == 0) {
+			last_mip++;
+		}
+	}
+	if (last_mip > 0 && _find_in_file(p_image)) {
+		RenderingServer *rs = RenderingServer::get_singleton();
+		streamed_file.mip = MIN(TextureStreaming::get_singleton()->get_initial_mip(), last_mip);
+		const int64_t skipped_bytes = streamed_file.mip > 0 ? Image::get_image_mipmap_offset(w, h, format, streamed_file.mip) : 0;
+		const Ref<Image> first = streamed_file.mip == 0 ? p_image : Ref<Image>(memnew(Image(w >> streamed_file.mip, h >> streamed_file.mip, true, format, p_image->get_data().slice(skipped_bytes))));
+		texture = rs->texture_2d_create(first);
+		rs->texture_set_size_override(texture, w, h);
+		streaming_state = TextureStreaming::get_singleton()->texture_configure_streaming(texture, format, w, h, 1, last_mip + 1, callable_mp(this, &ImageTexture::_stream_to_mip), streamed_file.mip);
+		emit_changed();
+		image_stored = true;
+		return;
+	}
+#endif
 
 	if (texture.is_null()) {
 		texture = RenderingServer::get_singleton()->texture_2d_create(p_image);
@@ -86,6 +118,94 @@ void ImageTexture::set_image(const Ref<Image> &p_image) {
 	emit_changed();
 
 	image_stored = true;
+}
+
+bool ImageTexture::_find_in_file(const Ref<Image> &p_image) {
+#ifdef MODULE_TEXTURE_STREAMING_ENABLED
+	static constexpr uint32_t SEARCHED_BYTES = 65536;
+	static constexpr uint32_t COMPARED_BYTES = 64;
+	const TextureStreaming *streaming = TextureStreaming::get_singleton();
+	const String resource_path = get_path();
+	if (streaming == nullptr || !streaming->streams_portable_compressed() || resource_path.is_empty() || resource_path.contains("::")) {
+		return false;
+	}
+	const Vector<uint8_t> data = p_image->get_data();
+	if (data.size() < COMPARED_BYTES) {
+		return false;
+	}
+
+	const String path = ResourceLoader::path_remap(resource_path);
+	Ref<FileAccess> file = FileAccess::open(path, FileAccess::READ);
+	if (file.is_null()) {
+		return false;
+	}
+	Vector<uint8_t> start;
+	start.resize(MIN(file->get_length(), uint64_t(SEARCHED_BYTES)));
+	start.resize(file->get_buffer(start.ptrw(), start.size()));
+	if (start.size() < 4 || memcmp(start.ptr(), "RSRC", 4) != 0) {
+		return false;
+	}
+
+	uint8_t wanted[4 + COMPARED_BYTES];
+	encode_uint32(uint32_t(data.size()), wanted);
+	memcpy(wanted + 4, data.ptr(), COMPARED_BYTES);
+	for (int64_t i = 4; i + int64_t(sizeof(wanted)) <= start.size(); i++) {
+		if (memcmp(start.ptr() + i, wanted, sizeof(wanted)) != 0) {
+			continue;
+		}
+		const uint64_t payload_offset = uint64_t(i) + 4;
+		if (payload_offset + uint64_t(data.size()) > file->get_length()) {
+			return false;
+		}
+		streamed_file.path = path;
+		streamed_file.payload_offset = payload_offset;
+		streamed_file.payload_size = uint32_t(data.size());
+		streamed_file.width = w;
+		streamed_file.height = h;
+		streamed_file.start = data.slice(0, COMPARED_BYTES);
+		return true;
+	}
+#endif
+	return false;
+}
+
+Ref<Image> ImageTexture::_load_from_mip(uint32_t p_mip) const {
+	const int64_t skipped_bytes = p_mip > 0 ? Image::get_image_mipmap_offset(streamed_file.width, streamed_file.height, format, p_mip) : 0;
+	ERR_FAIL_COND_V(skipped_bytes >= int64_t(streamed_file.payload_size), Ref<Image>());
+
+	Ref<FileAccess> file = FileAccess::open(streamed_file.path, FileAccess::READ);
+	ERR_FAIL_COND_V_MSG(file.is_null(), Ref<Image>(), vformat("Cannot open '%s' to load mipmap %d.", streamed_file.path, p_mip));
+	Vector<uint8_t> start;
+	start.resize(streamed_file.start.size());
+	file->seek(streamed_file.payload_offset);
+	ERR_FAIL_COND_V_MSG(int64_t(file->get_buffer(start.ptrw(), start.size())) != start.size() || start != streamed_file.start, Ref<Image>(), vformat("'%s' changed since it was loaded.", streamed_file.path));
+
+	Vector<uint8_t> bytes;
+	bytes.resize(int64_t(streamed_file.payload_size) - skipped_bytes);
+	file->seek(streamed_file.payload_offset + uint64_t(skipped_bytes));
+	ERR_FAIL_COND_V_MSG(int64_t(file->get_buffer(bytes.ptrw(), bytes.size())) != bytes.size(), Ref<Image>(), vformat("Cannot read mipmap %d of '%s'.", p_mip, streamed_file.path));
+	return memnew(Image(streamed_file.width >> p_mip, streamed_file.height >> p_mip, true, format, bytes));
+}
+
+bool ImageTexture::_stream_to_mip(uint8_t p_mip) {
+	const Ref<Image> image = _load_from_mip(p_mip);
+	if (image.is_null() || image->is_empty()) {
+		return false;
+	}
+	RenderingServer *rs = RenderingServer::get_singleton();
+	const RID new_texture = rs->texture_2d_create(image);
+	ERR_FAIL_COND_V(new_texture.is_null(), false);
+	rs->texture_replace_compatible(texture, new_texture);
+	return true;
+}
+
+void ImageTexture::_stop_streaming() {
+#ifdef MODULE_TEXTURE_STREAMING_ENABLED
+	if (streaming_state.is_valid() && TextureStreaming::get_singleton() != nullptr) {
+		TextureStreaming::get_singleton()->texture_remove(streaming_state);
+	}
+#endif
+	streaming_state = RID();
 }
 
 Image::Format ImageTexture::get_format() const {
@@ -102,6 +222,10 @@ void ImageTexture::update(const Ref<Image> &p_image) {
 	ERR_FAIL_COND_MSG(mipmaps != p_image->has_mipmaps(),
 			"The new image mipmaps configuration must match the texture's image mipmaps configuration");
 
+	if (streaming_state.is_valid()) {
+		set_image(p_image);
+		return;
+	}
 	RS::get_singleton()->texture_2d_update(texture, p_image);
 
 	emit_changed();
@@ -112,6 +236,9 @@ void ImageTexture::update(const Ref<Image> &p_image) {
 
 Ref<Image> ImageTexture::get_image() const {
 	if (image_stored) {
+		if (streaming_state.is_valid()) {
+			return _load_from_mip(0);
+		}
 		return RenderingServer::get_singleton()->texture_2d_get(texture);
 	} else {
 		return Ref<Image>();
@@ -238,6 +365,7 @@ void ImageTexture::_bind_methods() {
 }
 
 ImageTexture::~ImageTexture() {
+	_stop_streaming();
 	if (texture.is_valid()) {
 		ERR_FAIL_NULL(RenderingServer::get_singleton());
 		RenderingServer::get_singleton()->free_rid(texture);

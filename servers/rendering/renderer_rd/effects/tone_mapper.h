@@ -80,6 +80,8 @@ private:
 		TONEMAP_FLAG_AGX_LATE_SHOULDER = (1 << 8),
 		TONEMAP_FLAG_USE_LOCAL_EXPOSURE = (1 << 9),
 		TONEMAP_FLAG_COLOR_CORRECTION_TO_LINEAR = (1 << 10),
+		TONEMAP_FLAG_GLOW_AFTER_NIGHT_VISION = (1 << 11),
+		TONEMAP_FLAG_GLOW_AFTER_LOCAL_EXPOSURE = (1 << 12),
 		TONEMAP_FLAG_HIGHLIGHT_RANGE_SHIFT = 16,
 	};
 
@@ -208,6 +210,7 @@ public:
 		float glow_levels[7] = { 1.0, 0.8, 0.4, 0.1, 0.0, 0.0, 0.0 };
 		Vector2i glow_texture_size;
 		bool glow_use_bicubic_upscale = false;
+		uint32_t glow_keeps_color = 0;
 		RID glow_texture;
 		RID glow_map;
 

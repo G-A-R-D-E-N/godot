@@ -1,5 +1,5 @@
 /**************************************************************************/
-/*  visbuf_cluster_dag_cache.h                                            */
+/*  visbuf_tree_pack.h                                                    */
 /**************************************************************************/
 /*                         This file is part of:                          */
 /*                             GODOT ENGINE                               */
@@ -30,35 +30,35 @@
 
 #pragma once
 
-#include "core/string/ustring.h"
-#include "servers/rendering/renderer_rd/vgeo/visbuf_cluster_dag.h"
-
-#include <cstdint>
+#include "core/io/file_access.h"
+#include "servers/rendering/renderer_rd/vgeo/visbuf_tree_file.h"
+#include "servers/rendering/renderer_rd/vgeo/visbuf_tree_steps.h"
 
 namespace RendererRD {
 
-class VisbufClusterDagCache {
+class VisbufTreePack {
+	Ref<FileAccess> file;
+	Mutex file_mutex;
+	LocalVector<VisbufTreePackEntry> entries;
+	LocalVector<VisbufStepsPackEntry> step_entries;
+	String names_root;
+
+	template <typename T, typename F>
+	const T *_find(const LocalVector<T> &p_entries, const String &p_mesh_path, F p_find) const;
+	template <typename T>
+	bool _read_index(uint64_t p_start, uint32_t p_count, LocalVector<T> &r_entries);
+	bool _read(uint64_t p_start, uint32_t p_size, LocalVector<uint8_t> &r_bytes);
+
 public:
-	static constexpr uint32_t FORMAT_MAGIC = 0x47414456u;
-	static constexpr uint32_t FORMAT_VERSION = 1u;
-	static constexpr uint32_t MAX_CACHE_FILES = 16384u;
+	bool open(const String &p_path, const String &p_names_root);
+	uint32_t get_set_count() const { return entries.size() + step_entries.size(); }
+	bool has_steps() const { return !step_entries.is_empty(); }
+	const VisbufTreePackEntry *find(const String &p_mesh_path) const;
+	bool read_block(const VisbufTreePackEntry &p_entry, uint32_t p_surface, LocalVector<uint8_t> &r_bytes, VisbufTreeFile::View &r_view);
 
-	static bool is_enabled();
-	static String get_cache_dir();
-
-	static uint64_t compute_key(const VisbufResidentVertexGpu *p_vertices, uint32_t p_vertex_count,
-			const uint32_t *p_indices, uint32_t p_index_count,
-			const VisbufClusterDag::Config &p_config);
-
-	static bool try_load(const String &p_cache_dir, uint64_t p_key, uint32_t p_vertex_count,
-			VisbufClusterDag::Result &r_result, const VisbufClusterDag::Config &p_config = VisbufClusterDag::Config());
-
-	static bool store(const String &p_cache_dir, uint64_t p_key, uint32_t p_vertex_count,
-			const VisbufClusterDag::Result &p_result);
-
-	static bool build_or_load(const VisbufResidentVertexGpu *p_vertices, uint32_t p_vertex_count,
-			const uint32_t *p_indices, uint32_t p_index_count,
-			VisbufClusterDag::Result &r_result, const VisbufClusterDag::Config &p_config = VisbufClusterDag::Config());
+	const VisbufStepsPackEntry *find_steps(const String &p_mesh_path) const;
+	bool read_front(const VisbufStepsPackEntry &p_entry, LocalVector<uint8_t> &r_front, VisbufTreeSteps::View &r_view);
+	bool read_back(const VisbufStepsPackEntry &p_entry, const VisbufTreeSteps::View &p_view, uint32_t p_step, LocalVector<uint8_t> &r_back);
 };
 
 } // namespace RendererRD

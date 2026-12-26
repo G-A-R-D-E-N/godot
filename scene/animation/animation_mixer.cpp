@@ -597,6 +597,7 @@ void AnimationMixer::_clear_caches(bool p_clear_track_cache) {
 	track_cache.clear();
 	track_cache_list.clear();
 	animation_track_num_to_track_cache.clear();
+	animation_zero_weight_skippable_cache.clear();
 	cache_valid = false;
 	emit_signal(SNAME("caches_cleared"));
 }
@@ -649,8 +650,13 @@ void AnimationMixer::_create_track_num_to_track_cache_for_animation(const Ref<An
 	LocalVector<TrackCache *> &track_num_to_track_cache = animation_track_num_to_track_cache.insert_new(p_animation, LocalVector<TrackCache *>())->value;
 	const LocalVector<Animation::Track *> &tracks = p_animation->get_tracks();
 
+	bool zero_weight_skippable = true;
 	track_num_to_track_cache.resize(tracks.size());
 	for (uint32_t i = 0; i < tracks.size(); i++) {
+		const Animation::TrackType tt = tracks[i]->type;
+		if (tt != Animation::TYPE_POSITION_3D && tt != Animation::TYPE_ROTATION_3D && tt != Animation::TYPE_SCALE_3D && tt != Animation::TYPE_BLEND_SHAPE && tt != Animation::TYPE_METHOD) {
+			zero_weight_skippable = false;
+		}
 		TrackCache **track_ptr = track_cache.getptr(tracks[i]->get_unique_id());
 		if (track_ptr == nullptr) {
 			track_num_to_track_cache[i] = nullptr;
@@ -658,6 +664,7 @@ void AnimationMixer::_create_track_num_to_track_cache_for_animation(const Ref<An
 			track_num_to_track_cache[i] = *track_ptr;
 		}
 	}
+	animation_zero_weight_skippable_cache.insert(p_animation, zero_weight_skippable);
 }
 
 bool AnimationMixer::_update_caches() {
@@ -1012,6 +1019,7 @@ bool AnimationMixer::_update_caches() {
 	}
 
 	animation_track_num_to_track_cache.clear();
+	animation_zero_weight_skippable_cache.clear();
 	for (const StringName &E : sname_list) {
 		const Ref<Animation> &anim = get_animation(E);
 		_create_track_num_to_track_cache_for_animation(anim);
@@ -1149,6 +1157,7 @@ void AnimationMixer::blend_capture(double p_delta) {
 	if (Animation::is_less_or_equal_approx(capture_cache.remain, 0)) {
 		if (capture_cache.animation.is_valid()) {
 			animation_track_num_to_track_cache.erase(capture_cache.animation);
+			animation_zero_weight_skippable_cache.erase(capture_cache.animation);
 		}
 		capture_cache.clear();
 		return;
@@ -2120,6 +2129,18 @@ void AnimationMixer::_call_object(ObjectID p_object_id, const StringName &p_meth
 	}
 }
 
+bool AnimationMixer::is_animation_zero_weight_skippable(const StringName &p_name) const {
+	if (!cache_valid || !deterministic) {
+		return false;
+	}
+	const AnimationData *ad = animation_set.getptr(p_name);
+	if (!ad || ad->animation.is_null()) {
+		return false;
+	}
+	const bool *flag = animation_zero_weight_skippable_cache.getptr(ad->animation);
+	return flag != nullptr && *flag;
+}
+
 void AnimationMixer::make_animation_instance(const StringName &p_name, const PlaybackInfo &p_playback_info) {
 	const Ref<Animation> &animation = get_animation_or_null(p_name);
 	ERR_FAIL_COND(animation.is_null());
@@ -2386,6 +2407,7 @@ void AnimationMixer::capture(const StringName &p_name, double p_duration, Tween:
 	capture_cache.ease_type = p_ease_type;
 	if (capture_cache.animation.is_valid()) {
 		animation_track_num_to_track_cache.erase(capture_cache.animation);
+		animation_zero_weight_skippable_cache.erase(capture_cache.animation);
 	}
 	capture_cache.animation.instantiate();
 

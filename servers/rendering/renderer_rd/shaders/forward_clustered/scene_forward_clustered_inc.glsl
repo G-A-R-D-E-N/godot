@@ -207,6 +207,7 @@ layout(constant_id = 2) const bool sc_emulate_point_size = false;
 
 layout(set = 0, binding = 2) uniform sampler shadow_sampler;
 
+#define INSTANCE_FLAGS_FADE_BLENDED (1 << 1)
 #define INSTANCE_FLAGS_DYNAMIC (1 << 3)
 #define INSTANCE_FLAGS_NON_UNIFORM_SCALE (1 << 4)
 #define INSTANCE_FLAGS_USE_GI_BUFFERS (1 << 5)
@@ -368,6 +369,11 @@ layout(set = 1, binding = 0, std140) uniform SceneDataBlock {
 }
 scene_data_block;
 
+#define SHADING_FLAGS_SKIP_UNLIT_SURFACES (1 << 0)
+#define SHADING_FLAGS_NO_WATER_FOG_MASK (1 << 1)
+#define SHADING_FLAGS_BLEND_ONLY_EXISTING_SPLITS (1 << 2)
+#define SHADING_FLAGS_CLEAR_ALPHA_SHIFT 16
+
 struct ImplementationData {
 	uint cluster_shift;
 	uint cluster_width;
@@ -382,7 +388,7 @@ struct ImplementationData {
 	mat4 sdf_to_bounds;
 
 	ivec3 sdf_offset;
-	uint pad2;
+	uint shading_flags;
 
 	ivec3 sdf_size;
 	bool gi_upscale_for_msaa;
@@ -395,7 +401,7 @@ struct ImplementationData {
 	float aerial_perspective_inv_distance;
 	float aerial_perspective_exposure;
 	float display_exposure;
-	uint aerial_perspective_pad1;
+	float aerial_perspective_slices;
 };
 
 layout(set = 1, binding = 1, std140) uniform ImplementationDataBlock {
@@ -670,9 +676,18 @@ material_feedback;
 
 /* Set 2 Skeleton & Instancing (can change per item) */
 
+#ifdef CLUSTER_DRAW
+layout(set = 2, binding = 6, std430) restrict readonly buffer ClusterInstances {
+	InstanceData data[];
+}
+cluster_instances;
+
+#define instances cluster_instances
+#else
 layout(set = 2, binding = 0, std430) restrict readonly buffer Transforms {
 	vec4 data[];
 }
 transforms;
+#endif
 
 /* Set 3 User Material */

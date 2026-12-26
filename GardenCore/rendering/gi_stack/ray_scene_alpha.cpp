@@ -595,7 +595,7 @@ void RayAlphaStore::update(bool p_refresh_dynamic) {
 		return;
 	}
 	stats.source_missing_frames = 0;
-	const bool primary_ready = _ensure_texture();
+	const bool primary_ready = !layers.is_empty() && _ensure_texture();
 	if (!primary_ready) {
 		_ensure_fallback_textures();
 	}

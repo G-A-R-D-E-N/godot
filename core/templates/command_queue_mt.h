@@ -116,6 +116,7 @@ class CommandQueueMT {
 	uint32_t sync_awaiters = 0;
 	WorkerThreadPool::TaskID pump_task_id = WorkerThreadPool::INVALID_TASK_ID;
 	uint64_t flush_read_ptr = 0;
+	uint32_t wake_batch_bytes = 0;
 	std::atomic<bool> pending{ false };
 
 	template <typename T, typename... Args>
@@ -134,10 +135,13 @@ class CommandQueueMT {
 
 	template <typename T, bool NeedsSync, typename... Args>
 	_FORCE_INLINE_ void _push_internal(MutexLock<BinaryMutex> &p_lock, Args &&...p_args) {
+		const uint64_t size_before = command_mem.size();
 		create_command<T>(std::forward<Args>(p_args)...);
 
 		if (pump_task_id != WorkerThreadPool::INVALID_TASK_ID) {
-			WorkerThreadPool::get_singleton()->notify_yield_over(pump_task_id);
+			if (NeedsSync || wake_batch_bytes == 0 || size_before / wake_batch_bytes != command_mem.size() / wake_batch_bytes) {
+				WorkerThreadPool::get_singleton()->notify_yield_over(pump_task_id);
+			}
 		}
 
 		if constexpr (NeedsSync) {
@@ -185,9 +189,6 @@ class CommandQueueMT {
 			uint64_t size = *(uint64_t *)&command_mem[flush_read_ptr];
 			flush_read_ptr += sizeof(uint64_t);
 
-			// Protect against race condition between this thread
-			// during the call to the command and other threads potentially
-			// invalidating the pointer due to reallocs by relocating the object (see GH-100509).
 			CommandBase *cmd_original = reinterpret_cast<CommandBase *>(&command_mem[flush_read_ptr]);
 			CommandBase *cmd_local = reinterpret_cast<CommandBase *>(cmd_local_mem);
 			memcpy(cmd_local_mem, (char *)cmd_original, size);
@@ -200,7 +201,7 @@ class CommandQueueMT {
 
 			if (unlikely(needs_sync)) {
 				sync_head++;
-				lock.temp_unlock(); // Give an opportunity to awaiters right away.
+				lock.temp_unlock();
 				sync_cond_var.notify_all();
 				lock.temp_relock();
 			}
@@ -267,6 +268,10 @@ public:
 		_flush();
 	}
 
+	static bool is_flushing_on_this_thread() {
+		return flushing;
+	}
+
 	void sync() {
 		MutexLock lock(mutex);
 		_sync_internal(lock);
@@ -276,6 +281,18 @@ public:
 		ERR_FAIL_COND(pump_task_id == WorkerThreadPool::INVALID_TASK_ID);
 		WorkerThreadPool::get_singleton()->wait_for_task_completion(pump_task_id);
 		_flush();
+	}
+
+	void set_wake_batch_bytes(uint32_t p_bytes) {
+		MutexLock lock(mutex);
+		wake_batch_bytes = p_bytes;
+	}
+
+	void wake_pump() {
+		MutexLock lock(mutex);
+		if (wake_batch_bytes != 0 && pump_task_id != WorkerThreadPool::INVALID_TASK_ID && !command_mem.is_empty()) {
+			WorkerThreadPool::get_singleton()->notify_yield_over(pump_task_id);
+		}
 	}
 
 	void set_pump_task_id(WorkerThreadPool::TaskID p_task_id) {

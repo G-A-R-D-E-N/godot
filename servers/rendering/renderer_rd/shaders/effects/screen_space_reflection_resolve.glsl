@@ -27,8 +27,8 @@ void get_sample(float depth, vec3 normal, float roughness, ivec2 pixel_pos, ivec
 	float sample_depth = texelFetch(source_depth_half, clamped_pos, 0).x;
 	vec4 sample_normal_roughness = texelFetch(source_normal_roughness_half, clamped_pos, 0);
 	vec3 sample_normal_raw = sample_normal_roughness.xyz * 2.0 - 1.0;
-	float sample_normal_len2 = dot(sample_normal_raw, sample_normal_raw);
-	vec3 sample_normal = sample_normal_len2 > 1e-8 ? sample_normal_raw * inversesqrt(sample_normal_len2) : vec3(0.0, 0.0, 1.0);
+	float sample_normal_len_sq = dot(sample_normal_raw, sample_normal_raw);
+	vec3 sample_normal = sample_normal_len_sq > 1e-8 ? sample_normal_raw * inversesqrt(sample_normal_len_sq) : vec3(0.0, 0.0, 1.0);
 	float sample_roughness = min(sample_normal_roughness.w, 1.0 - sample_normal_roughness.w) * (255.0 / 127.0);
 
 	vec2 uv = (vec2(clamped_pos) + 0.5) * inv_half_size;
@@ -42,8 +42,10 @@ void get_sample(float depth, vec3 normal, float roughness, ivec2 pixel_pos, ivec
 	}
 
 	const vec3 rec709_luminance_weights = vec3(0.2126, 0.7152, 0.0722);
-	color.rgb *= inv_exposure / max(1.0 - dot(color.rgb, rec709_luminance_weights), 1e-4);
-	color.rgb = clamp(color.rgb, vec3(0.0), vec3(65000.0));
+	if (any(notEqual(color.rgb, vec3(0.0)))) {
+		color.rgb *= inv_exposure / max(1.0 - dot(color.rgb, rec709_luminance_weights), 1e-4);
+		color.rgb = clamp(color.rgb, vec3(0.0), vec3(65000.0));
+	}
 	color.a = clamp(color.a, 0.0, 1.0);
 
 	const float DEPTH_FACTOR = 2048.0;
@@ -64,15 +66,28 @@ void main() {
 	}
 
 	float depth = texelFetch(source_depth, pixel_pos, 0).x;
+	if (depth <= 0.0) {
+		imageStore(output_color, pixel_pos, vec4(0.0));
+		return;
+	}
 	vec4 normal_roughness = texelFetch(source_normal_roughness, pixel_pos, 0);
 	vec3 normal_raw = normal_roughness.xyz * 2.0 - 1.0;
-	float normal_len2 = dot(normal_raw, normal_raw);
-	vec3 normal = normal_len2 > 1e-8 ? normal_raw * inversesqrt(normal_len2) : vec3(0.0, 0.0, 1.0);
+	float normal_len_sq = dot(normal_raw, normal_raw);
+	vec3 normal = normal_len_sq > 1e-8 ? normal_raw * inversesqrt(normal_len_sq) : vec3(0.0, 0.0, 1.0);
 	float roughness = min(normal_roughness.w, 1.0 - normal_roughness.w) * (255.0 / 127.0);
 
 	ivec2 half_size = max(textureSize(source_depth_half, 0), ivec2(1));
 	ivec2 half_max = half_size - ivec2(1);
 	vec2 inv_half_size = 1.0 / vec2(half_size);
+	ivec2 half_base = (pixel_pos - 1) / 2;
+
+	vec4 half_roughness = textureGather(source_normal_roughness_half, vec2(half_base + 1) * inv_half_size, 3);
+	half_roughness = min(half_roughness, vec4(1.0) - half_roughness) * (255.0 / 127.0);
+	if (all(greaterThanEqual(half_roughness, vec4(0.7)))) {
+		imageStore(output_color, pixel_pos, vec4(0.0));
+		return;
+	}
+
 	float inv_exposure = max(texelFetch(source_exposure, ivec2(0, 0), 0).r, 1e-6) / max(params.exposure, 1e-6);
 
 	vec2 half_tex_coord = (pixel_pos + 0.5) * 0.5;
@@ -80,7 +95,6 @@ void main() {
 
 	vec4 color0, color1, color2, color3;
 	float weight0, weight1, weight2, weight3;
-	ivec2 half_base = (pixel_pos - 1) / 2;
 
 	get_sample(depth, normal, roughness, half_base + ivec2(0, 0), half_max, inv_half_size, inv_exposure, color0, weight0);
 	get_sample(depth, normal, roughness, half_base + ivec2(1, 0), half_max, inv_half_size, inv_exposure, color1, weight1);
@@ -95,7 +109,7 @@ void main() {
 	vec4 result_color = color0 * weight0 + color1 * weight1 + color2 * weight2 + color3 * weight3;
 	float result_weight = weight0 + weight1 + weight2 + weight3;
 	if (result_weight > 0.0) {
-		result_color *= (1.0 / result_weight);
+		result_color /= result_weight;
 	} else {
 		result_color = vec4(0.0);
 	}

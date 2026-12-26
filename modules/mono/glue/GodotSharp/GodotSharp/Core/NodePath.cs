@@ -46,7 +46,31 @@ namespace Godot
     {
         internal godot_node_path.movable NativeValue;
 
-        private WeakReference<IDisposable>? _weakReferenceToSelf;
+        private int _trackerSlot;
+        private string? _sharedText;
+
+        private const int SharedMaxLength = 256;
+        [ThreadStatic] private static SharedByText<NodePath>? SharedPaths;
+
+        private bool IsKeptShared => _sharedText != null && !DisposablesTracker.DisposingForShutdown;
+
+        private static NodePath Shared(string? text)
+        {
+            if (string.IsNullOrEmpty(text) || text.Length > SharedMaxLength || DisposablesTracker.ShuttingDown)
+                return new NodePath(text!);
+            SharedByText<NodePath> paths = SharedPaths ??= new SharedByText<NodePath>(1024);
+            NodePath? known = paths.Find(text, out int hash);
+            if (known != null)
+                return known;
+            var path = new NodePath(text);
+            if (paths.IsSecondUse(hash))
+            {
+                _ = path.GetHashCode();
+                path._sharedText = text;
+                paths.Keep(text, hash, path);
+            }
+            return path;
+        }
 
         ~NodePath()
         {
@@ -58,28 +82,27 @@ namespace Godot
         /// </summary>
         public void Dispose()
         {
+            if (IsKeptShared)
+                return;
             Dispose(true);
             GC.SuppressFinalize(this);
         }
 
         public void Dispose(bool disposing)
         {
-            if (!disposing && DisposablesTracker.ShuttingDown)
+            if (disposing ? IsKeptShared : DisposablesTracker.ShuttingDown)
                 return;
 
             // Always dispose `NativeValue` even if disposing is true
             NativeValue.DangerousSelfRef.Dispose();
 
-            if (_weakReferenceToSelf != null)
-            {
-                DisposablesTracker.UnregisterDisposable(_weakReferenceToSelf);
-            }
+            DisposablesTracker.UnregisterDisposable(ref _trackerSlot);
         }
 
         private NodePath(godot_node_path nativeValueToOwn)
         {
             NativeValue = (godot_node_path.movable)nativeValueToOwn;
-            _weakReferenceToSelf = DisposablesTracker.RegisterDisposable(this);
+            _trackerSlot = DisposablesTracker.RegisterDisposable(this);
         }
 
         // Explicit name to make it very clear
@@ -127,7 +150,7 @@ namespace Godot
             if (!string.IsNullOrEmpty(path))
             {
                 NativeValue = (godot_node_path.movable)NativeFuncs.godotsharp_node_path_new_from_string(path);
-                _weakReferenceToSelf = DisposablesTracker.RegisterDisposable(this);
+                _trackerSlot = DisposablesTracker.RegisterDisposable(this);
             }
         }
 
@@ -135,7 +158,7 @@ namespace Godot
         /// Converts a string to a <see cref="NodePath"/>.
         /// </summary>
         /// <param name="from">The string to convert.</param>
-        public static implicit operator NodePath(string from) => new NodePath(from);
+        public static implicit operator NodePath(string from) => Shared(from);
 
         /// <summary>
         /// Converts this <see cref="NodePath"/> to a string.

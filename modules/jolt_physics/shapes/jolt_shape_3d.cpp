@@ -48,6 +48,7 @@ constexpr float DEFAULT_SOLVER_BIAS = 0.0;
 } // namespace
 
 String JoltShape3D::_owners_to_string() const {
+	MutexLock lock(owners_mutex);
 	const int owner_count = ref_counts_by_owner.size();
 
 	if (owner_count == 0) {
@@ -62,19 +63,23 @@ String JoltShape3D::_owners_to_string() const {
 JoltShape3D::~JoltShape3D() = default;
 
 void JoltShape3D::add_owner(JoltShapedObject3D *p_owner) {
+	MutexLock lock(owners_mutex);
 	ref_counts_by_owner[p_owner]++;
 }
 
 void JoltShape3D::remove_owner(JoltShapedObject3D *p_owner) {
+	MutexLock lock(owners_mutex);
 	if (--ref_counts_by_owner[p_owner] <= 0) {
 		ref_counts_by_owner.erase(p_owner);
 	}
 }
 
 void JoltShape3D::remove_self() {
-	// `remove_owner` will be called when we `remove_shape`, so we need to copy the map since the
-	// iterator would be invalidated from underneath us.
-	const HashMap<JoltShapedObject3D *, int> ref_counts_by_owner_copy(ref_counts_by_owner);
+	HashMap<JoltShapedObject3D *, int> ref_counts_by_owner_copy;
+	{
+		MutexLock lock(owners_mutex);
+		ref_counts_by_owner_copy = ref_counts_by_owner;
+	}
 
 	for (const KeyValue<JoltShapedObject3D *, int> &E : ref_counts_by_owner_copy) {
 		E.key->remove_shape(this);
@@ -92,23 +97,28 @@ void JoltShape3D::set_solver_bias(float p_bias) {
 }
 
 JPH::ShapeRefC JoltShape3D::try_build() {
-	jolt_ref_mutex.lock();
+	MutexLock lock(jolt_ref_mutex);
 
 	if (jolt_ref == nullptr) {
 		jolt_ref = _build();
 	}
 
-	jolt_ref_mutex.unlock();
-
 	return jolt_ref;
 }
 
 void JoltShape3D::destroy() {
-	jolt_ref_mutex.lock();
-	jolt_ref = nullptr;
-	jolt_ref_mutex.unlock();
+	{
+		MutexLock lock(jolt_ref_mutex);
+		jolt_ref = nullptr;
+	}
 
-	for (const KeyValue<JoltShapedObject3D *, int> &E : ref_counts_by_owner) {
+	HashMap<JoltShapedObject3D *, int> ref_counts_by_owner_copy;
+	{
+		MutexLock lock(owners_mutex);
+		ref_counts_by_owner_copy = ref_counts_by_owner;
+	}
+
+	for (const KeyValue<JoltShapedObject3D *, int> &E : ref_counts_by_owner_copy) {
 		E.key->_shapes_changed();
 	}
 }

@@ -245,12 +245,10 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 	const Variant::Type atlas_type = atlas_value.get_type();
 	const RID atlas_rid = (atlas_type == Variant::RID || atlas_type == Variant::OBJECT) ? RID(atlas_value) : RID();
 	const RID atlas = atlas_rid.is_valid() ? TextureStorage::get_singleton()->texture_get_rd_texture(atlas_rid) : RID();
-	if (atlas != emission_texture_array) {
+	const uint32_t atlas_layers = atlas.is_valid() ? RD::get_singleton()->texture_get_format(atlas).array_layers : 0;
+	if (atlas != emission_texture_array || atlas_layers != emission_texture_count) {
 		emission_texture_array = atlas;
-		emission_texture_count = 0;
-		if (atlas.is_valid()) {
-			emission_texture_count = RD::get_singleton()->texture_get_format(atlas).array_layers;
-		}
+		emission_texture_count = atlas_layers;
 		print_line(vformat("Ray scene emission atlas: %d layers, hit emission texel %s", emission_texture_count, GLOBAL_GET_CACHED(bool, "rendering/global_illumination/ray_scene/hit_emission_texel") ? "on" : "off"));
 	}
 	skip_additive = GLOBAL_GET_CACHED(bool, "rendering/global_illumination/ray_scene/skip_additive_surfaces");

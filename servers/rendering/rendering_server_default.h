@@ -69,7 +69,7 @@ class RenderingServerDefault : public RenderingServer {
 	uint64_t frame_profile_frame = 0;
 	Vector<RenderingServerTypes::FrameProfileArea> frame_profile;
 
-	double frame_setup_time = 0;
+	std::atomic<double> frame_setup_time{ 0.0 };
 
 	//for printing
 	bool print_gpu_profile = false;
@@ -84,11 +84,33 @@ class RenderingServerDefault : public RenderingServer {
 	bool exit = false;
 	bool create_thread = false;
 
+	struct BackgroundFree {
+		RID rid;
+		uint64_t queued_usec = 0;
+	};
+	static constexpr uint32_t BACKGROUND_FREE_MAX_COUNT = 5000;
+	static constexpr uint64_t BACKGROUND_FREE_MAX_AGE_USEC = 2000000;
+	BinaryMutex background_free_mutex;
+	LocalVector<BackgroundFree> background_free_queue;
+	uint32_t background_free_head = 0;
+	uint64_t background_free_popped = 0;
+	uint32_t background_free_steps = 0;
+	std::atomic<bool> background_free_enabled{ false };
+	std::atomic<bool> background_free_from_main{ false };
+	bool background_free_stopped = false;
+	bool drawn_since_sync = false;
+	uint64_t last_sync_free_frame = UINT64_MAX;
+
+	void _queue_background_free(RID p_rid);
+	uint64_t _mark_background_frees();
+	void _spend_background_free_budget();
+	void _run_background_frees(uint64_t p_until, uint64_t p_budget_usec);
+
 	void _assign_mt_ids(WorkerThreadPool::TaskID p_pump_task_id);
 	void _thread_exit();
 	void _thread_loop();
 
-	void _draw(bool p_swap_buffers, double frame_step);
+	void _draw(bool p_swap_buffers, double frame_step, double p_unscaled_step);
 	void _run_post_draw_steps();
 	void _init();
 	void _finish();
@@ -261,7 +283,7 @@ public:
 
 	FUNC1RC(Image::Format, texture_get_format, RID)
 
-	FUNC1(texture_debug_usage, List<RenderingServerTypes::TextureInfo> *)
+	FUNC1S(texture_debug_usage, List<RenderingServerTypes::TextureInfo> *)
 
 	FUNC2(texture_set_force_redraw_if_visible, RID, bool)
 	FUNCRIDTEX2(texture_rd, const RID &, const RSE::TextureLayeredType)
@@ -360,6 +382,7 @@ public:
 	FUNC2(material_set_shader, RID, RID)
 
 	FUNC3(material_set_param, RID, const StringName &, const Variant &)
+	FUNC2(material_set_params, RID, const RenderingServerTypes::MaterialParams &)
 	FUNC2RC(Variant, material_get_param, RID, const StringName &)
 
 	FUNC2(material_set_render_priority, RID, int)
@@ -376,6 +399,15 @@ public:
 
 	virtual RID mesh_create_from_surfaces(const Vector<RenderingServerTypes::SurfaceData> &p_surfaces, int p_blend_shape_count = 0) override {
 		RID mesh = RSG::mesh_storage->mesh_allocate();
+		AABB whole_aabb;
+		for (int i = 0; i < p_surfaces.size(); i++) {
+			whole_aabb = i == 0 ? p_surfaces[i].aabb : whole_aabb.merge(p_surfaces[i].aabb);
+		}
+		const auto with_whole_aabb = [&](int p_index) {
+			RenderingServerTypes::SurfaceData surface = p_surfaces[p_index];
+			surface.whole_mesh_aabb = whole_aabb;
+			return surface;
+		};
 
 		bool using_server_thread = Thread::get_caller_id() == server_thread;
 		if (using_server_thread || RSG::rasterizer->can_create_resources_async()) {
@@ -385,14 +417,14 @@ public:
 			RSG::mesh_storage->mesh_initialize(mesh);
 			RSG::mesh_storage->mesh_set_blend_shape_count(mesh, p_blend_shape_count);
 			for (int i = 0; i < p_surfaces.size(); i++) {
-				RSG::mesh_storage->mesh_add_surface(mesh, p_surfaces[i]);
+				RSG::mesh_storage->mesh_add_surface(mesh, with_whole_aabb(i));
 			}
 			RSG::scene->mesh_generate_pipelines(mesh, using_server_thread);
 		} else {
 			command_queue.push(RSG::mesh_storage, &RendererMeshStorage::mesh_initialize, mesh);
 			command_queue.push(RSG::mesh_storage, &RendererMeshStorage::mesh_set_blend_shape_count, mesh, p_blend_shape_count);
 			for (int i = 0; i < p_surfaces.size(); i++) {
-				command_queue.push(RSG::mesh_storage, &RendererMeshStorage::mesh_add_surface, mesh, p_surfaces[i]);
+				command_queue.push(RSG::mesh_storage, &RendererMeshStorage::mesh_add_surface, mesh, with_whole_aabb(i));
 			}
 			command_queue.push(RSG::scene, &RenderingMethod::mesh_generate_pipelines, mesh, true);
 		}
@@ -415,6 +447,7 @@ public:
 	FUNC4(mesh_surface_update_attribute_region, RID, int, int, const Vector<uint8_t> &)
 	FUNC4(mesh_surface_update_skin_region, RID, int, int, const Vector<uint8_t> &)
 	FUNC4(mesh_surface_update_index_region, RID, int, int, const Vector<uint8_t> &)
+	FUNC4(mesh_surface_add_lods, RID, int, const Vector<RenderingServerTypes::SurfaceData::LOD> &, int)
 
 	FUNC3(mesh_surface_set_material, RID, int, RID)
 	FUNC2RC(RID, mesh_surface_get_material, RID, int)
@@ -826,13 +859,19 @@ public:
 	FUNC1(viewport_set_occlusion_culling_build_quality, RSE::ViewportOcclusionCullingBuildQuality)
 	FUNC2(viewport_set_mesh_lod_threshold, RID, float)
 
-	FUNC3R(int, viewport_get_render_info, RID, RSE::ViewportRenderInfoType, RSE::ViewportRenderInfo)
+	virtual int viewport_get_render_info(RID p_viewport, RSE::ViewportRenderInfoType p_type, RSE::ViewportRenderInfo p_info) override {
+		return RSG::viewport->viewport_get_cached_render_info(p_viewport, p_type, p_info);
+	}
 	FUNC2(viewport_set_debug_draw, RID, RSE::ViewportDebugDraw)
 	FUNC2(viewport_set_gi_hold, RID, bool)
 
 	FUNC2(viewport_set_measure_render_time, RID, bool)
-	FUNC1RC(double, viewport_get_measured_render_time_cpu, RID)
-	FUNC1RC(double, viewport_get_measured_render_time_gpu, RID)
+	virtual double viewport_get_measured_render_time_cpu(RID p_viewport) const override {
+		return RSG::viewport->viewport_get_cached_measured_render_time_cpu(p_viewport);
+	}
+	virtual double viewport_get_measured_render_time_gpu(RID p_viewport) const override {
+		return RSG::viewport->viewport_get_cached_measured_render_time_gpu(p_viewport);
+	}
 	FUNC1RC(RID, viewport_find_from_screen_attachment, DisplayServerEnums::WindowID)
 
 	FUNC2(call_set_vsync_mode, DisplayServerEnums::VSyncMode, DisplayServerEnums::WindowID)
@@ -1003,6 +1042,14 @@ public:
 
 	FUNC1(instance_teleport, RID)
 
+	virtual bool instance_waits_for_pipelines(RID p_instance) const override {
+		return RSG::scene->instance_waits_for_pipelines(p_instance);
+	}
+	virtual int count_instances_waiting_for_pipelines(const AABB &p_box) const override {
+		return RSG::scene->count_instances_waiting_for_pipelines(p_box);
+	}
+	FUNC1(set_new_instances_budget, int)
+
 	FUNC2(instance_set_custom_aabb, RID, AABB)
 
 	FUNC2(instance_attach_skeleton, RID, RID)
@@ -1026,11 +1073,15 @@ public:
 	FUNC4(instance_geometry_set_lightmap, RID, RID, const Rect2 &, int)
 	FUNC2(instance_geometry_set_lod_bias, RID, float)
 	FUNC2(instance_geometry_set_transparency, RID, float)
+	FUNC2(instances_set_fade_group, const PackedInt64Array &, int)
+	FUNC2(fade_group_set_transparency, int, float)
+	FUNC1(fade_group_release, int)
 	FUNC3(instance_geometry_set_shader_parameter, RID, const StringName &, const Variant &)
 	FUNC2RC(Variant, instance_geometry_get_shader_parameter, RID, const StringName &)
 	FUNC2RC(Variant, instance_geometry_get_shader_parameter_default_value, RID, const StringName &)
 	FUNC2SC(instance_geometry_get_shader_parameter_list, RID, List<PropertyInfo> *)
 
+	FUNC3R(PackedInt32Array, mesh_surfaces_get_cluster_states, const TypedArray<RID> &, const PackedInt32Array &, const TypedArray<RID> &)
 	FUNC3R(TypedArray<Image>, bake_render_uv2, RID, const TypedArray<RID> &, const Size2i &)
 	FUNC4R(PackedByteArray, bake_render_area_light_atlas, const TypedArray<RID> &, const TypedArray<Rect2> &, const Size2i &, int)
 
@@ -1245,6 +1296,8 @@ public:
 		if (Thread::get_caller_id() == server_thread) {
 			command_queue.flush_if_pending();
 			_free(p_rid);
+		} else if ((Thread::is_main_thread() ? background_free_from_main : background_free_enabled).load(std::memory_order_relaxed) && RSG::utilities->can_free_later(p_rid)) {
+			_queue_background_free(p_rid);
 		} else {
 			command_queue.push(this, &RenderingServerDefault::_free, p_rid);
 		}
@@ -1260,6 +1313,7 @@ public:
 
 	virtual void draw(bool p_present, double frame_step) override;
 	virtual void sync() override;
+	virtual void finish_background_frees() override;
 	virtual bool has_changed() const override;
 	virtual void init() override;
 	virtual void finish() override;
@@ -1276,6 +1330,7 @@ public:
 			p_callable.call();
 		} else {
 			command_queue.push(this, &RenderingServerDefault::_call_on_render_thread, p_callable);
+			command_queue.wake_pump();
 		}
 	}
 

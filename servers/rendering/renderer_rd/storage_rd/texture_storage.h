@@ -101,6 +101,7 @@ public:
 
 private:
 	friend class LightStorage;
+	friend class VisbufMaterialTable;
 	friend class MaterialStorage;
 
 	static TextureStorage *singleton;
@@ -130,7 +131,6 @@ private:
 		InvalidationCallback invalidated_callback = nullptr;
 		void *invalidated_callback_userdata = nullptr;
 
-		Size2i size_cache = Size2i(1, 1);
 		bool use_normal_cache = false;
 		bool use_specular_cache = false;
 
@@ -170,6 +170,7 @@ private:
 
 		int height_2d;
 		int width_2d;
+		bool size_overridden = false;
 
 		struct BufferSlice3D {
 			Size2i size;
@@ -203,6 +204,7 @@ private:
 		CanvasTexture *canvas_texture = nullptr;
 
 		RID streaming_state;
+		bool streaming_kept_full = false;
 
 		uint64_t data_version = 0;
 		bool external_writes = false;
@@ -592,6 +594,13 @@ public:
 	/* Texture API */
 
 	bool owns_texture(RID p_rid) const { return texture_owner.owns(p_rid); }
+	bool texture_can_free_later(RID p_rid) const {
+		if (!texture_owner.owns(p_rid)) {
+			return false;
+		}
+		const Texture *texture = texture_owner.get_or_null(p_rid);
+		return texture != nullptr && !texture->external_writes;
+	}
 
 	virtual RID texture_allocate() override;
 	virtual void texture_free(RID p_rid) override;
@@ -746,6 +755,7 @@ public:
 	virtual void decal_set_fade(RID p_decal, float p_above, float p_below) override;
 	virtual void decal_set_normal_fade(RID p_decal, float p_fade) override;
 
+	void _keep_streamed_texture_full(RID p_texture) const;
 	void decal_atlas_mark_dirty_on_texture(RID p_texture);
 	void decal_atlas_mark_draw_on_texture(RID p_texture);
 	void decal_atlas_remove_texture(RID p_texture);

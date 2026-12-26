@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "core/templates/safe_refcount.h"
 #include "scene/resources/mesh.h"
 #include "servers/rendering/rendering_server_enums.h"
 
@@ -58,6 +59,12 @@ private:
 	int instance_count = 0;
 	int visible_instance_count = -1;
 	PhysicsInterpolationQuality _physics_interpolation_quality = INTERP_QUALITY_FAST;
+	AABB known_aabb;
+	bool aabb_known = false;
+	bool interpolated_on_server = false;
+	mutable SafeFlag rid_handed_out;
+
+	void _update_known_aabb(const Vector<float> &p_buffer, uint32_t p_stride);
 
 protected:
 	static void _bind_methods();
@@ -126,6 +133,7 @@ public:
 	virtual AABB get_aabb() const;
 
 	virtual RID get_rid() const override;
+	RID get_rid_for_instance() const { return multimesh; }
 
 	virtual void reset_state() override;
 

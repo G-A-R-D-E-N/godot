@@ -139,6 +139,13 @@
 - **Blackbody table** (binding 22 of the march): `blackbody_table(1024, 0, 6000 K)`, made once with the device. `BLACKBODY_SAMPLES` and `RendererRD::MEDIA_MAX_KELVIN` must equal `MEDIA_BLACKBODY_SAMPLES` and `MEDIA_BLACKBODY_MAX_KK` in the shader. The step is under 6 K, so the linear lookup stays within 1 % where Le climbs fastest (about 1.22× per step in red at 800 K).
 - **GPU timing:** `render()` captures a "Garden Media" timestamp first, so the profiler shows the resolve, ambient and march under that name instead of the pass before it.
 
+## GardenCore/rendering/garden_render_hooks.h:MediaRenderer.take_update
+
+- **Fixed update rate for smoke** (setting `rendering/garden_fx/medium_updates_per_second`, 0 to 240, default 0 = every picture, values from 1 to 14 count as 15; can be changed at run-time). Above 0, `FxServer::_frame_pre_draw` steps emitters of the medium kind at most that many times per second of real time, with the held time added up, so the smoke moves at the same speed. An emitter that was switched on and off again in between still gets its step. A moving volume keeps the transform of its last splats until the next update. Below that frame rate nothing changes. Sprite and mesh emitters are still stepped in every picture.
+- All medium emitters step in the same picture, because `begin_splats` empties the accumulator of all volumes. An instance with a medium emitter that waits for its preprocess starts with the next update.
+- `MediaRendererRD::_resolve` leaves the bricks of splat volumes as they are when no new splats came. A change of the layout waits for the next update as well, because a new layout without splats would show empty volumes. Both waits end three updates plus 100 ms after the last splats, so smoke of removed emitters does not stay behind. One picture counts for at most one update there, otherwise a long picture would show empty volumes once. Splats of a picture without a media pass are kept for the next one.
+- The march, the lamp picks, the scatter grid and the lamp rays still run in every picture.
+
 ## modules/garden_media/shaders/media_march.glsl (MODE_AMBIENT)
 
 - **One workgroup per visible instance,** one thread per point of a 3×3×3 grid over its box.

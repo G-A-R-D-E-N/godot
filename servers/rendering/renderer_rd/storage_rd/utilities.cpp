@@ -89,6 +89,10 @@ RSE::InstanceType Utilities::get_base_type(RID p_rid) const {
 	return RSE::INSTANCE_NONE;
 }
 
+bool Utilities::can_free_later(RID p_rid) const {
+	return MaterialStorage::get_singleton()->owns_material(p_rid) || TextureStorage::get_singleton()->texture_can_free_later(p_rid) || MeshStorage::get_singleton()->mesh_can_free_later(p_rid) || MeshStorage::get_singleton()->owns_multimesh(p_rid) || MaterialStorage::get_singleton()->owns_shader(p_rid);
+}
+
 bool Utilities::free(RID p_rid) {
 	if (RendererRD::LightStorage::get_singleton()->free(p_rid)) {
 		return true;
@@ -310,6 +314,10 @@ uint64_t Utilities::get_rendering_info(RSE::RenderingInfo p_info) {
 		return buffer_mem_cache;
 	} else if (p_info == RSE::RENDERING_INFO_VIDEO_MEM_USED) {
 		return total_mem_cache;
+	} else if (p_info == RSE::RENDERING_INFO_DEVICE_MEM_USED) {
+		return RenderingDevice::get_singleton()->get_memory_usage(RenderingDevice::MEMORY_DEVICE_USAGE);
+	} else if (p_info == RSE::RENDERING_INFO_DEVICE_MEM_BUDGET) {
+		return RenderingDevice::get_singleton()->get_memory_usage(RenderingDevice::MEMORY_DEVICE_BUDGET);
 	}
 	return 0;
 }

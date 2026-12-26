@@ -47,6 +47,23 @@ class ImageTexture : public Texture2D {
 	mutable Ref<BitMap> alpha_cache;
 	bool image_stored = false;
 
+	struct StreamedFile {
+		String path;
+		uint64_t payload_offset = 0;
+		uint32_t payload_size = 0;
+		uint32_t mip = 0;
+		int width = 0;
+		int height = 0;
+		Vector<uint8_t> start;
+	};
+	StreamedFile streamed_file;
+	RID streaming_state;
+
+	bool _find_in_file(const Ref<Image> &p_image);
+	Ref<Image> _load_from_mip(uint32_t p_mip) const;
+	bool _stream_to_mip(uint8_t p_mip);
+	void _stop_streaming();
+
 protected:
 	virtual void reload_from_file() override;
 	static void _bind_methods();

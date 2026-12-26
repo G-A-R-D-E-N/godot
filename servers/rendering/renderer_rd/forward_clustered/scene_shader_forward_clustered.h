@@ -41,6 +41,7 @@ class SceneShaderForwardClustered {
 private:
 	static SceneShaderForwardClustered *singleton;
 	static Mutex singleton_mutex;
+	static Mutex compiler_mutex;
 
 public:
 	enum {
@@ -63,6 +64,7 @@ public:
 		SHADER_GROUP_BOUNCE_AND_REFLECTION_SOURCES_MULTIVIEW,
 		SHADER_GROUP_SSS_RADIUS,
 		SHADER_GROUP_SSS_RADIUS_MULTIVIEW,
+		SHADER_GROUP_CLUSTER,
 	};
 
 	// Not an enum because these values are constants that are processed as numbers
@@ -93,6 +95,13 @@ public:
 		SHADER_COLOR_PASS_FLAG_COUNT = 1 << 8
 	};
 
+	enum ClusterShaderVersion {
+		SHADER_VERSION_CLUSTER_FIRST = ShaderVersion::SHADER_VERSION_COLOR_PASS * 2 + SHADER_COLOR_PASS_FLAG_COUNT,
+		SHADER_VERSION_CLUSTER_DEPTH_NORMAL_ROUGHNESS = SHADER_VERSION_CLUSTER_FIRST,
+		SHADER_VERSION_CLUSTER_COLOR,
+		SHADER_VERSION_MAX = SHADER_VERSION_CLUSTER_COLOR + 12,
+	};
+
 	enum PipelineVersion {
 		PIPELINE_VERSION_DEPTH_PASS,
 		PIPELINE_VERSION_DEPTH_PASS_DP,
@@ -107,6 +116,8 @@ public:
 		PIPELINE_VERSION_BACK_DEPTH,
 		PIPELINE_VERSION_BACK_DEPTH_MULTIVIEW,
 		PIPELINE_VERSION_COLOR_PASS,
+		PIPELINE_VERSION_CLUSTER_DEPTH_NORMAL_ROUGHNESS,
+		PIPELINE_VERSION_CLUSTER_COLOR,
 		PIPELINE_VERSION_MAX
 	};
 
@@ -246,6 +257,16 @@ public:
 				h = hash_murmur3_one_32(ubershader, h);
 				return hash_fmix32(h);
 			}
+
+			uint32_t hash_code_only() const {
+				uint32_t h = hash_murmur3_one_32(version);
+				h = hash_murmur3_one_32(color_pass_flags, h);
+				h = hash_murmur3_one_32(shader_specialization.packed_0, h);
+				h = hash_murmur3_one_32(shader_specialization.packed_1, h);
+				h = hash_murmur3_one_32(shader_specialization.packed_2, h);
+				h = hash_murmur3_one_32(ubershader, h);
+				return hash_fmix32(h);
+			}
 		};
 
 		void _create_pipeline(PipelineKey p_pipeline_key);
@@ -253,7 +274,8 @@ public:
 
 		RID version;
 
-		static const uint32_t VERTEX_INPUT_MASKS_SIZE = ShaderVersion::SHADER_VERSION_COLOR_PASS * 2 + SHADER_COLOR_PASS_FLAG_COUNT;
+		static const uint32_t VERTEX_INPUT_MASKS_SIZE = SHADER_VERSION_MAX;
+		static constexpr uint64_t NO_VERTEX_INPUTS = 1ull << 63;
 		std::atomic<uint64_t> vertex_input_masks[VERTEX_INPUT_MASKS_SIZE] = {};
 
 		Vector<ShaderCompiler::GeneratedCode::Texture> texture_uniforms;
@@ -272,14 +294,24 @@ public:
 		int alpha_antialiasing_mode = ALPHA_ANTIALIASING_OFF;
 
 		bool uses_point_size = false;
+		bool is_blended_edge = false;
 		bool visbuf_eligible = false;
+		bool cluster_eligible = false;
+		bool reads_draw_index = false;
+		bool reads_instance_custom = false;
+		bool reads_bones = false;
+		bool reads_color = false;
+		bool reads_uv2 = false;
+		bool reads_custom[RSE::ARRAY_CUSTOM_COUNT] = {};
 		bool uses_alpha = false;
 		bool uses_blend_alpha = false;
 		bool preserve_temporal_alpha = false;
 		bool uses_alpha_clip = false;
+		bool uses_alpha_hash = false;
 		bool uses_alpha_antialiasing = false;
 		bool uses_depth_prepass_alpha = false;
 		bool uses_discard = false;
+		bool uses_streaming_lod = false;
 		bool uses_roughness = false;
 		bool uses_normal = false;
 		bool uses_tangent = false;
@@ -294,6 +326,7 @@ public:
 		bool uses_position = false;
 		bool uses_sss = false;
 		bool uses_sss_radius = false;
+		bool uses_temporal_reactive = false;
 		bool uses_transmittance = false;
 		bool uses_screen_texture = false;
 		bool uses_depth_texture = false;
@@ -316,6 +349,15 @@ public:
 
 		uint64_t last_pass = 0;
 		uint32_t index = 0;
+		uint64_t pipeline_generation = 0;
+
+		struct ClusterPipelines {
+			uint64_t context = 0;
+			uint64_t generation = 0;
+			RID depth_normal_roughness;
+			RID color;
+			bool is_waiting = false;
+		} cluster_pipelines[2];
 
 		_FORCE_INLINE_ bool uses_alpha_pass() const {
 			bool has_read_screen_alpha = uses_screen_texture || uses_depth_texture || uses_back_depth_texture || uses_normal_texture;
@@ -342,6 +384,7 @@ public:
 
 		virtual bool is_animated() const;
 		virtual bool casts_shadows() const;
+		virtual bool ignores_depth() const { return depth_test != DEPTH_TEST_ENABLED; }
 		virtual bool blends_additively() const;
 		virtual bool uses_alpha_discard() const;
 		virtual RenderingServerTypes::ShaderNativeSourceCode get_native_source_code() const;
@@ -350,16 +393,24 @@ public:
 		RID _get_shader_variant(uint16_t p_shader_version) const;
 		void _clear_vertex_input_mask_cache();
 		RID get_shader_variant(PipelineVersion p_pipeline_version, uint32_t p_color_pass_flags, bool p_ubershader) const;
+		bool is_shader_variant_precompiling(PipelineVersion p_pipeline_version, uint32_t p_color_pass_flags, bool p_ubershader) const;
 		uint64_t get_vertex_input_mask(PipelineVersion p_pipeline_version, uint32_t p_color_pass_flags, bool p_ubershader);
+		uint64_t get_known_vertex_input_mask(PipelineVersion p_pipeline_version, uint32_t p_color_pass_flags) const {
+			return vertex_input_masks[_get_shader_version(p_pipeline_version, p_color_pass_flags, false)].load(std::memory_order_relaxed);
+		}
+		bool poll_or_start_variant(PipelineVersion p_pipeline_version, uint32_t p_color_pass_flags, bool p_ubershader);
+		virtual void set_path_hint(const String &p_hint) override;
 		RD::PolygonCullMode get_cull_mode_from_cull_variant(CullVariant p_cull_variant);
 		bool is_valid() const;
 
 		SelfList<ShaderData> shader_list_element;
 		ShaderData();
+		virtual bool has_unfinished_pipelines() const override { return pipeline_hash_map.has_unfinished_tasks(); }
 		virtual ~ShaderData();
 	};
 
 	SelfList<ShaderData>::List shader_list;
+	std::atomic<bool> shutting_down = { false };
 
 	RendererRD::MaterialStorage::ShaderData *_create_shader_func();
 	static RendererRD::MaterialStorage::ShaderData *_create_shader_funcs() {
@@ -371,6 +422,8 @@ public:
 		RID uniform_set;
 		uint64_t last_pass = 0;
 		uint32_t index = 0;
+		uint64_t cluster_list = 0;
+		uint32_t cluster_bin = UINT32_MAX;
 		RID next_pass;
 		uint8_t priority;
 		virtual void set_render_priority(int p_priority);
@@ -415,6 +468,7 @@ public:
 	ShaderData *debug_shadow_splits_material_shader_ptr = nullptr;
 
 	ShaderSpecialization default_specialization = {};
+	uint64_t default_specialization_changes = 1;
 
 	uint32_t pipeline_compilations[RSE::PIPELINE_SOURCE_MAX] = {};
 
@@ -427,11 +481,31 @@ public:
 	void enable_advanced_shader_group(bool p_needs_multiview = false);
 	void enable_lighting_sources_shader_group(bool p_bounce, bool p_reflection, bool p_needs_multiview);
 	void enable_sss_radius_shader_group(bool p_needs_multiview);
+	void enable_cluster_shader_group();
 	bool is_multiview_shader_group_enabled() const;
 	bool is_advanced_shader_group_enabled(bool p_multiview) const;
 	bool is_sss_radius_shader_group_enabled(bool p_multiview) const;
 	uint32_t get_pipeline_compilations(RSE::PipelineSource p_source);
 	RID get_default_shader_rd(bool p_is_multiview = false);
 };
+
+inline bool SceneShaderForwardClustered::ShaderData::is_shader_variant_precompiling(PipelineVersion p_pipeline_version, uint32_t p_color_pass_flags, bool p_ubershader) const {
+	uint16_t shader_version = _get_shader_version(p_pipeline_version, p_color_pass_flags, p_ubershader);
+	if (likely(vertex_input_masks[shader_version].load(std::memory_order_relaxed) != 0)) {
+		return false;
+	}
+	return version.is_valid() && SceneShaderForwardClustered::singleton != nullptr && SceneShaderForwardClustered::singleton->shader.version_is_variant_precompiling(version, shader_version);
+}
+
+inline bool SceneShaderForwardClustered::ShaderData::poll_or_start_variant(PipelineVersion p_pipeline_version, uint32_t p_color_pass_flags, bool p_ubershader) {
+	uint16_t shader_version = _get_shader_version(p_pipeline_version, p_color_pass_flags, p_ubershader);
+	if (likely(vertex_input_masks[shader_version].load(std::memory_order_relaxed) != 0)) {
+		return true;
+	}
+	if (version.is_null() || !SceneShaderForwardClustered::singleton || SceneShaderForwardClustered::singleton->shutting_down.load(std::memory_order_acquire)) {
+		return true;
+	}
+	return SceneShaderForwardClustered::singleton->shader.version_poll_or_start_variant(version, shader_version);
+}
 
 } // namespace RendererSceneRenderImplementation

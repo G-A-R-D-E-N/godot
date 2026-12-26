@@ -34,6 +34,7 @@
 #include "servers/rendering/renderer_rd/pipeline_deferred_rd.h"
 #include "servers/rendering/renderer_rd/shaders/effects/blur_raster.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/effects/copy.glsl.gen.h"
+#include "servers/rendering/renderer_rd/shaders/effects/copy_mipmaps.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/effects/copy_to_fb.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/effects/cube_to_dp.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/effects/cube_to_octmap.glsl.gen.h"
@@ -137,6 +138,7 @@ private:
 		COPY_FLAG_ALL_SOURCE = (1 << 7),
 		COPY_FLAG_ALPHA_TO_ONE = (1 << 8),
 		COPY_FLAG_SANITIZE_INF_NAN = (1 << 9),
+		COPY_FLAG_GLOW_KEEPS_COLOR = (1 << 10),
 	};
 
 	struct CopyPushConstant {
@@ -170,6 +172,22 @@ private:
 		PipelineDeferredRD pipelines[COPY_MODE_MAX];
 
 	} copy;
+
+	struct CopyMipmapsPushConstant {
+		int32_t size[2];
+		int32_t levels;
+		uint32_t copies_source;
+	};
+
+	struct CopyMipmaps {
+		static constexpr uint32_t LEVELS_AT_ONCE = 5;
+		static constexpr int32_t GROUP_SIZE = 16;
+		CopyMipmapsShaderRD shader;
+		RID shader_version;
+		PipelineDeferredRD pipeline;
+	} copy_mipmaps;
+
+	void _make_copy_mipmaps();
 
 	// Copy to FB shader
 
@@ -213,6 +231,7 @@ private:
 		CopyToFbShaderRD shader;
 		RID shader_version;
 		PipelineCacheRD pipelines[COPY_TO_FB_MAX];
+		PipelineCacheRD blend_pipeline;
 
 	} copy_to_fb;
 
@@ -376,11 +395,12 @@ public:
 
 	void gaussian_blur(RID p_source_rd_texture, RID p_texture, const Rect2i &p_region, const Size2i &p_size, bool p_8bit_dst = false);
 	void gaussian_blur_raster(RID p_source_rd_texture, RID p_dest_texture, const Rect2i &p_region, const Size2i &p_size);
-	void gaussian_glow(RID p_source_rd_texture, RID p_back_texture, const Size2i &p_size, float p_strength = 1.0, bool p_first_pass = false, float p_luminance_cap = 16.0, float p_exposure = 1.0, float p_bloom = 0.0, float p_hdr_bleed_threshold = 1.0, float p_hdr_bleed_scale = 1.0, RID p_auto_exposure = RID(), float p_auto_exposure_scale = 1.0);
+	void gaussian_glow(RID p_source_rd_texture, RID p_back_texture, const Size2i &p_size, float p_strength = 1.0, bool p_first_pass = false, float p_luminance_cap = 16.0, float p_exposure = 1.0, float p_bloom = 0.0, float p_hdr_bleed_threshold = 1.0, float p_hdr_bleed_scale = 1.0, RID p_auto_exposure = RID(), float p_auto_exposure_scale = 1.0, bool p_keep_color = false);
 	void gaussian_glow_downsample_raster(RID p_source_rd_texture, RID p_dest_texture, float p_luminance_multiplier, const Size2i &p_size, float p_strength = 1.0, bool p_first_pass = false, float p_luminance_cap = 16.0, float p_exposure = 1.0, float p_bloom = 0.0, float p_hdr_bleed_threshold = 1.0, float p_hdr_bleed_scale = 1.0);
 	void gaussian_glow_upsample_raster(RID p_source_rd_texture, RID p_dest_texture, RID p_blend_texture, float p_luminance_multiplier, const Size2i &p_source_size, const Size2i &p_dest_size, float p_level, float p_base_strength, bool p_use_debanding);
 
 	void make_mipmap(RID p_source_rd_texture, RID p_dest_texture, const Size2i &p_size);
+	void copy_with_mipmaps(RID p_source_rd_texture, const LocalVector<RID> &p_dest_levels, const Size2i &p_size);
 	void make_mipmap_raster(RID p_source_rd_texture, RID p_dest_texture, const Size2i &p_size);
 
 	void set_color(RID p_dest_texture, const Color &p_color, const Rect2i &p_region, bool p_8bit_dst = false);
@@ -395,6 +415,7 @@ public:
 	void octmap_roughness(RID p_source_rd_texture, RID p_dest_texture, uint32_t p_sample_count, float p_roughness, uint32_t p_source_size, uint32_t p_dest_size, float p_border_size);
 	void octmap_roughness_raster(RID p_source_rd_texture, RID p_dest_framebuffer, uint32_t p_sample_count, float p_roughness, uint32_t p_source_size, uint32_t p_dest_size, float p_border_size);
 
+	void blend_to_fb(RID p_source_rd_texture, RID p_dest_framebuffer, const Rect2i &p_rect);
 	void merge_specular(RID p_dest_framebuffer, RID p_specular, RID p_base, RID p_reflection, uint32_t p_view_count);
 };
 

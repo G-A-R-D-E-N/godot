@@ -59,6 +59,7 @@ public:
 	virtual RID shader_allocate() = 0;
 	virtual void shader_initialize(RID p_rid, bool p_embedded = true) = 0;
 	virtual void shader_free(RID p_rid) = 0;
+	virtual bool shader_has_unfinished_pipelines(RID p_shader) const { return false; }
 
 	virtual void shader_set_code(RID p_shader, const String &p_code) = 0;
 	virtual void shader_set_path_hint(RID p_shader, const String &p_path) = 0;
@@ -84,12 +85,18 @@ public:
 	virtual void material_set_shader(RID p_shader_material, RID p_shader) = 0;
 
 	virtual void material_set_param(RID p_material, const StringName &p_param, const Variant &p_value) = 0;
+	virtual void material_set_params(RID p_material, const RenderingServerTypes::MaterialParams &p_params) {
+		for (const Pair<StringName, Variant> &param : p_params) {
+			material_set_param(p_material, param.first, param.second);
+		}
+	}
 	virtual Variant material_get_param(RID p_material, const StringName &p_param) const = 0;
 
 	virtual void material_set_next_pass(RID p_material, RID p_next_material) = 0;
 
 	virtual bool material_is_animated(RID p_material) = 0;
 	virtual bool material_casts_shadows(RID p_material) = 0;
+	virtual bool material_ignores_depth(RID p_material) { return false; }
 	virtual RSE::CullMode material_get_cull_mode(RID p_material) const = 0;
 
 	struct InstanceShaderParam {

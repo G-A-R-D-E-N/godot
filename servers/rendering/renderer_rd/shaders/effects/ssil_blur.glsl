@@ -73,25 +73,37 @@ void add_sample(vec4 p_ssil_value, float p_edge_value, inout vec4 r_sum, inout f
 #ifdef MODE_WIDE
 vec4 sample_blurred_wide(ivec2 p_pos, vec2 p_coord) {
 	vec4 ssil_value = sanitize_ssil(textureLodOffset(source_ssil, vec2(p_coord), 0.0, ivec2(0, 0)));
-	vec4 ssil_valueL = textureLodOffset(source_ssil, vec2(p_coord), 0.0, ivec2(-2, 0));
-	vec4 ssil_valueT = textureLodOffset(source_ssil, vec2(p_coord), 0.0, ivec2(0, -2));
-	vec4 ssil_valueR = textureLodOffset(source_ssil, vec2(p_coord), 0.0, ivec2(2, 0));
-	vec4 ssil_valueB = textureLodOffset(source_ssil, vec2(p_coord), 0.0, ivec2(0, 2));
 
 	ivec2 edges_max = imageSize(source_edges) - ivec2(1);
 	vec4 edgesLRTB = unpack_edges(imageLoad(source_edges, clamp(p_pos, ivec2(0), edges_max)).r);
-	edgesLRTB.x *= unpack_edge_component(imageLoad(source_edges, clamp(p_pos + ivec2(-2, 0), ivec2(0), edges_max)).r, 4u);
-	edgesLRTB.z *= unpack_edge_component(imageLoad(source_edges, clamp(p_pos + ivec2(0, -2), ivec2(0), edges_max)).r, 0u);
-	edgesLRTB.y *= unpack_edge_component(imageLoad(source_edges, clamp(p_pos + ivec2(2, 0), ivec2(0), edges_max)).r, 6u);
-	edgesLRTB.w *= unpack_edge_component(imageLoad(source_edges, clamp(p_pos + ivec2(0, 2), ivec2(0), edges_max)).r, 2u);
 
 	float sum_weight = 0.8;
 	vec4 sum = ssil_value * sum_weight;
 
-	add_sample(ssil_valueL, edgesLRTB.x, sum, sum_weight);
-	add_sample(ssil_valueR, edgesLRTB.y, sum, sum_weight);
-	add_sample(ssil_valueT, edgesLRTB.z, sum, sum_weight);
-	add_sample(ssil_valueB, edgesLRTB.w, sum, sum_weight);
+	if (edgesLRTB.x > 0.0) {
+		float w = edgesLRTB.x * unpack_edge_component(imageLoad(source_edges, clamp(p_pos + ivec2(-2, 0), ivec2(0), edges_max)).r, 4u);
+		if (w > 0.0) {
+			add_sample(textureLodOffset(source_ssil, vec2(p_coord), 0.0, ivec2(-2, 0)), w, sum, sum_weight);
+		}
+	}
+	if (edgesLRTB.y > 0.0) {
+		float w = edgesLRTB.y * unpack_edge_component(imageLoad(source_edges, clamp(p_pos + ivec2(2, 0), ivec2(0), edges_max)).r, 6u);
+		if (w > 0.0) {
+			add_sample(textureLodOffset(source_ssil, vec2(p_coord), 0.0, ivec2(2, 0)), w, sum, sum_weight);
+		}
+	}
+	if (edgesLRTB.z > 0.0) {
+		float w = edgesLRTB.z * unpack_edge_component(imageLoad(source_edges, clamp(p_pos + ivec2(0, -2), ivec2(0), edges_max)).r, 0u);
+		if (w > 0.0) {
+			add_sample(textureLodOffset(source_ssil, vec2(p_coord), 0.0, ivec2(0, -2)), w, sum, sum_weight);
+		}
+	}
+	if (edgesLRTB.w > 0.0) {
+		float w = edgesLRTB.w * unpack_edge_component(imageLoad(source_edges, clamp(p_pos + ivec2(0, 2), ivec2(0), edges_max)).r, 2u);
+		if (w > 0.0) {
+			add_sample(textureLodOffset(source_ssil, vec2(p_coord), 0.0, ivec2(0, 2)), w, sum, sum_weight);
+		}
+	}
 
 	return sum * (1.0 / sum_weight);
 }
@@ -100,21 +112,23 @@ vec4 sample_blurred_wide(ivec2 p_pos, vec2 p_coord) {
 #ifdef MODE_SMART
 vec4 sample_blurred(ivec2 p_pos, vec2 p_coord) {
 	vec4 vC = sanitize_ssil(textureLodOffset(source_ssil, vec2(p_coord), 0.0, ivec2(0, 0)));
-	vec4 vL = textureLodOffset(source_ssil, vec2(p_coord), 0.0, ivec2(-1, 0));
-	vec4 vT = textureLodOffset(source_ssil, vec2(p_coord), 0.0, ivec2(0, -1));
-	vec4 vR = textureLodOffset(source_ssil, vec2(p_coord), 0.0, ivec2(1, 0));
-	vec4 vB = textureLodOffset(source_ssil, vec2(p_coord), 0.0, ivec2(0, 1));
-
-	float packed_edges = imageLoad(source_edges, p_pos).r;
-	vec4 edgesLRTB = unpack_edges(packed_edges);
+	vec4 edgesLRTB = unpack_edges(imageLoad(source_edges, p_pos).r);
 
 	float sum_weight = 0.5;
 	vec4 sum = vC * sum_weight;
 
-	add_sample(vL, edgesLRTB.x, sum, sum_weight);
-	add_sample(vR, edgesLRTB.y, sum, sum_weight);
-	add_sample(vT, edgesLRTB.z, sum, sum_weight);
-	add_sample(vB, edgesLRTB.w, sum, sum_weight);
+	if (edgesLRTB.x > 0.0) {
+		add_sample(textureLodOffset(source_ssil, vec2(p_coord), 0.0, ivec2(-1, 0)), edgesLRTB.x, sum, sum_weight);
+	}
+	if (edgesLRTB.y > 0.0) {
+		add_sample(textureLodOffset(source_ssil, vec2(p_coord), 0.0, ivec2(1, 0)), edgesLRTB.y, sum, sum_weight);
+	}
+	if (edgesLRTB.z > 0.0) {
+		add_sample(textureLodOffset(source_ssil, vec2(p_coord), 0.0, ivec2(0, -1)), edgesLRTB.z, sum, sum_weight);
+	}
+	if (edgesLRTB.w > 0.0) {
+		add_sample(textureLodOffset(source_ssil, vec2(p_coord), 0.0, ivec2(0, 1)), edgesLRTB.w, sum, sum_weight);
+	}
 
 	return sum * (1.0 / sum_weight);
 }

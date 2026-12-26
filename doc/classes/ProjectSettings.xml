@@ -2757,6 +2757,9 @@
 			Which of the two nodes bound by a joint should represent the world when one of the two is omitted, as either [member Joint3D.node_a] or [member Joint3D.node_b]. This can be thought of as having the omitted node be a [StaticBody3D] at the joint's position. Joint limits are more easily expressed when [member Joint3D.node_a] represents the world.
 			[b]Note:[/b] In Godot Physics, only [member Joint3D.node_b] can represent the world.
 		</member>
+		<member name="physics/jolt_physics_3d/limits/free_finished_jobs_when_full" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], a physics step that has no room for another job clears away its own jobs that are already done but still queued behind other tasks of the worker threads. If [code]false[/code], it waits until the worker threads get to them, which can take as long as the tasks they are busy with, such as shader pipelines that are compiled for the first time.
+		</member>
 		<member name="physics/jolt_physics_3d/limits/max_angular_velocity" type="float" setter="" getter="" default="47.12389">
 			The maximum angular velocity that a [RigidBody3D] can reach, in radians per second.
 			This is mainly used as a fail-safe, to prevent the simulation from exploding, as fast-moving objects colliding with complex physics structures can otherwise cause them to go out of control. Fast-moving objects can also cause a lot of stress on the collision detection system, which can slow down the simulation considerably.
@@ -2891,6 +2894,9 @@
 			[b]Note:[/b] [Control] nodes are snapped to the nearest pixel by default. This is controlled by [member gui/common/snap_controls_to_pixels].
 			[b]Note:[/b] It is not recommended to use this setting together with [member rendering/2d/snap/snap_2d_transforms_to_pixel], as movement may appear even less smooth. Prefer only enabling that setting instead.
 		</member>
+		<member name="rendering/anti_aliasing/cas/amount" type="float" setter="" getter="" default="1.0">
+			How much of the result of [member rendering/anti_aliasing/cas/enabled] is mixed into the unsharpened picture. [code]1.0[/code] shows only the sharpened picture. Even with [member rendering/anti_aliasing/cas/sharpness] at [code]0.0[/code] the filter roughly doubles fine contrast, so lower values give a gentler sharpening. Can be changed at run-time.
+		</member>
 		<member name="rendering/anti_aliasing/cas/enabled" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], AMD FidelityFX Contrast Adaptive Sharpening (CAS) runs after tonemapping and screen-space antialiasing. It sharpens each pixel by an amount that adapts to the local contrast, so edges that are already sharp ring less. When the 3D scene renders below the viewport size with bilinear scaling, CAS also performs the upscale, up to 4 times the pixel count. Can be changed at run-time.
 			[b]Note:[/b] Only supported in the Forward+ rendering method. CAS does not run when [member Viewport.scaling_3d_mode] is FSR 1.0 (which sharpens with its own RCAS pass) or MetalFX spatial, when the viewport uses [member Viewport.use_hdr_2d], when the 3D scene renders above the viewport size or below a quarter of its pixel count, or when the viewport is smaller than 8 pixels on either side.
@@ -2925,6 +2931,51 @@
 		<member name="rendering/anti_aliasing/quality/smaa_edge_detection_threshold" type="float" setter="" getter="" default="0.05">
 			Sets the sensitivity to edges when using SMAA for antialiasing. Lower values will catch more edges, at a potentially higher performance cost.
 			[b]Note:[/b] This property is only read when the project starts. There is currently no way to change this setting at run-time.
+		</member>
+		<member name="rendering/anti_aliasing/quality/taa_even_motion" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], temporal anti-aliasing takes the length of the frames into account when it compares the motion of two frames. A single long frame then no longer looks like a sudden change of motion and does not drop the history.
+		</member>
+		<member name="rendering/anti_aliasing/quality/taa_keep_one_history" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], temporal antialiasing keeps one history texture instead of two. The new picture is written to the blur texture that glow and screen-reading materials use, then copied to the history. This saves one color texture of the size of the 3D picture (16 MiB at 1920×1080) and costs one more copy per frame. Two history textures are still used while the blur texture does not exist or has another size, for example with FSR 2. Can be changed at run-time.
+			[b]Note:[/b] Only supported in the Forward+ rendering method, with [member rendering/anti_aliasing/quality/use_taa] or [member Viewport.use_taa].
+		</member>
+		<member name="rendering/anti_aliasing/quality/taa_memory_msec" type="float" setter="" getter="" default="0.0">
+			How long temporal anti-aliasing remembers older frames, in milliseconds. At [code]0.0[/code], every new frame makes up 1/16 of the picture, so the memory gets shorter the higher the frame rate is (about 25 milliseconds at 650 frames per second) and thin edges shimmer more. With [code]50.0[/code], the share of a new frame is its real length divided by 50 milliseconds, but never more than 1/16 or less than 1/64. Below 320 frames per second the share stays 1/16 at that value, and above 1280 frames per second the memory gets shorter again. Surfaces that move across the screen are remembered for fewer frames, see [member rendering/anti_aliasing/quality/taa_memory_travel_pixels]. After a camera cut, all frames since the cut weigh the same until the memory is full. [member rendering/anti_aliasing/quality/taa_spread_memory] follows the same time. The stored picture is rounded up or down by chance, so that small changes do not get lost in half precision. Can be changed at run-time.
+			[b]Note:[/b] Only supported in the Forward+ rendering method, with [member rendering/anti_aliasing/quality/use_taa] or [member Viewport.use_taa].
+		</member>
+		<member name="rendering/anti_aliasing/quality/taa_memory_travel_pixels" type="float" setter="" getter="" default="1.0">
+			How many pixels a surface may move across the screen while temporal anti-aliasing with [member rendering/anti_aliasing/quality/taa_memory_msec] remembers it. Every remembered frame blurs moving detail a little, so a surface that moves faster is remembered for fewer frames, but never for fewer than without that setting. Higher values calm moving edges more and make moving surfaces softer. [code]0.0[/code] sets no limit. Can be changed at run-time.
+			[b]Note:[/b] Only has an effect if [member rendering/anti_aliasing/quality/taa_memory_msec] is greater than [code]0.0[/code].
+		</member>
+		<member name="rendering/anti_aliasing/quality/taa_long_noise" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the noise of soft shadows, contact shadows and ambient occlusion repeats after 1024 frames. If [code]false[/code], it repeats with the camera jitter of temporal antialiasing, usually after 16 frames. A short repeat leaves a dot pattern in soft shadow edges that never goes away, however long temporal antialiasing averages. Has no effect on speed.
+		</member>
+		<member name="rendering/anti_aliasing/quality/taa_nearest_motion" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], temporal antialiasing fetches the previous picture with the motion of the nearest surface in the 3×3 pixels around each pixel, instead of the motion of the pixel itself. Thin things in front of a far background keep their smooth edge while the camera moves. Can be changed at run-time.
+			[b]Note:[/b] Only supported in the Forward+ rendering method, with [member rendering/anti_aliasing/quality/use_taa] or [member Viewport.use_taa].
+		</member>
+		<member name="rendering/anti_aliasing/quality/taa_sharp_history" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], temporal anti-aliasing moves its remembered picture with a wider filter (13 texture reads instead of 9). Every frame in which the camera or an object moves shifts that picture by a part of a pixel, and the narrow filter softens fine detail a little each time, so the picture is blurry while walking and sharp while standing. The wide filter keeps most of that detail.
+			[b]Note:[/b] Only supported in the Forward+ rendering method, with [member rendering/anti_aliasing/quality/use_taa] or [member Viewport.use_taa].
+		</member>
+		<member name="rendering/anti_aliasing/quality/taa_spread_memory" type="float" setter="" getter="" default="0.0">
+			How slowly temporal anti-aliasing forgets the usual brightness spread around a pixel. With [code]0.9[/code], things thinner than a pixel, such as twigs and wires, stay in the picture when single frames miss them. The remembered spread never counts for more than the average brightness around the pixel at that moment, so lamps do not leave streaks in the dark next to them, and bright wires gain almost nothing in front of something black. How far a moving object may pull its spread along is set with [member rendering/anti_aliasing/quality/taa_spread_travel_pixels]. Only used with [member rendering/anti_aliasing/quality/taa_use_exposure]. [code]0.0[/code] remembers nothing.
+		</member>
+		<member name="rendering/anti_aliasing/quality/taa_spread_travel_pixels" type="float" setter="" getter="" default="1.0">
+			How many pixels something may slide across the surface behind it while [member rendering/anti_aliasing/quality/taa_spread_memory] remembers the brightness spread there. Something that slides further, such as a person who walks past a wall or a near post while the camera moves sideways, leaves no remembered spread behind and so no trail. Higher values calm more thin things in front of a far background while the camera moves, and leave longer trails. [code]0.0[/code] sets no limit. Can be changed at run-time.
+			[b]Note:[/b] Only has an effect if [member rendering/anti_aliasing/quality/taa_spread_memory] is greater than [code]0.0[/code].
+		</member>
+		<member name="rendering/anti_aliasing/quality/taa_store_at_once" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], temporal antialiasing writes its result to the picture and to the history in one step instead of two copies. The result is the same. Only used while [member rendering/anti_aliasing/quality/taa_keep_one_history] is in effect. Can be changed at run-time.
+			[b]Note:[/b] Only supported in the Forward+ rendering method, with [member rendering/anti_aliasing/quality/use_taa] or [member Viewport.use_taa].
+		</member>
+		<member name="rendering/anti_aliasing/quality/taa_swap_motion" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], temporal antialiasing swaps the motion textures of this frame and the last one instead of copying one to the other. The result is the same. Has no effect while the velocity texture comes from outside, for example from an XR interface. Changing it at run-time drops the history once.
+			[b]Note:[/b] Only supported in the Forward+ rendering method, with [member rendering/anti_aliasing/quality/use_taa] or [member Viewport.use_taa].
+		</member>
+		<member name="rendering/anti_aliasing/quality/taa_use_exposure" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], temporal antialiasing weighs the new and the previous picture after multiplying both by the exposure that tonemapping uses. Without it, small bright dots in a dark scene with a strong exposure stay far above white after averaging and flicker. The history is stored without the exposure, so it stays valid while the exposure changes. Can be changed at run-time.
+			[b]Note:[/b] Only supported in the Forward+ rendering method, with [member rendering/anti_aliasing/quality/use_taa] or [member Viewport.use_taa].
 		</member>
 		<member name="rendering/anti_aliasing/quality/temporal_transition_metadata" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], the 3D velocity buffer uses the [code]RGBA16F[/code] format instead of [code]RG16F[/code]. Red and green keep the motion vector; blue holds a transition mask and alpha a logical object ID, which spatial shaders write with the fragment built-ins [code]TEMPORAL_MASK[/code] and [code]TEMPORAL_ID[/code] (both [code skip-lint]float[/code]). Draws that use [member rendering/visibility/dithered_instance_fade] default to a mask of [code]1.0[/code], all other draws to [code]0.0[/code]; the ID defaults to [code]0.0[/code], meaning unknown. Use whole numbers from [code]1[/code] to [code]2048[/code] for IDs, which half floats store exactly. The shader preprocessor defines [code]TEMPORAL_METADATA_AVAILABLE[/code] in engines that have these built-ins.
@@ -2963,12 +3014,48 @@
 		<member name="rendering/camera/depth_of_field/depth_of_field_use_jitter" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], jitters DOF samples to make effect slightly blurrier and hide lines created from low sample rates. This can result in a slightly grainy appearance when used with a low number of samples.
 		</member>
+		<member name="rendering/camera/depth_of_field/limit_highlights" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], depth of field averages colors as bright as they appear on screen instead of in linear light. Small bright lights then blur softly instead of growing into hard discs, and lose brightness the more they are blurred.
+			[b]Note:[/b] Only supported in the Forward+ rendering method. Can be changed at run-time.
+		</member>
+		<member name="rendering/camera/depth_of_field/samples_follow_blur_size" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], depth of field takes only as many samples as its blur is wide, at most the number of [member rendering/camera/depth_of_field/depth_of_field_bokeh_quality]. A blur of a few pixels then costs a fraction and keeps its width. Without a near blur, pixels in front of the far blur are also left alone instead of being filtered with a width of zero. The number of samples has no effect on the circle shape.
+			[b]Note:[/b] Only supported in the Forward+ rendering method. Can be changed at run-time.
+		</member>
+		<member name="rendering/camera/motion_blur/enabled" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the picture is blurred along the path that the camera took while the shutter was open. The motion is derived from the depth buffer and the last camera poses, so no motion vectors are needed; objects that move on their own are not blurred. Costs nothing while the camera stands still. Can be changed at run-time.
+			[b]Note:[/b] Only supported in the Forward+ rendering method, without MSAA, with one view and a perspective camera.
+		</member>
+		<member name="rendering/camera/motion_blur/max_height_share" type="float" setter="" getter="" default="0.03">
+			The longest blur of [member rendering/camera/motion_blur/enabled], as a share of the height of the picture.
+		</member>
+		<member name="rendering/camera/motion_blur/samples" type="int" setter="" getter="" default="8">
+			The number of samples that [member rendering/camera/motion_blur/enabled] takes along the path of a pixel.
+		</member>
+		<member name="rendering/camera/motion_blur/samples_follow_motion" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], a pixel that moved only a little takes fewer samples than [member rendering/camera/motion_blur/samples], about three for every two pixels of its path. Can be changed at run-time.
+		</member>
+		<member name="rendering/camera/motion_blur/sharp_distance" type="float" setter="" getter="" default="1.0">
+			Surfaces nearer to the camera than this stay sharp with [member rendering/camera/motion_blur/enabled], such as an item held in front of the camera. The blur reaches its full length at twice this distance.
+		</member>
+		<member name="rendering/camera/motion_blur/shutter_milliseconds" type="float" setter="" getter="" default="8.3">
+			How long the shutter of [member rendering/camera/motion_blur/enabled] is open. The length of the blur does not depend on the frame rate or on [member Engine.time_scale].
+		</member>
 		<member name="rendering/driver/depth_prepass/disable_for_vendors" type="String" setter="" getter="" default="&quot;PowerVR,Mali,Adreno,Apple&quot;">
 			Disables [member rendering/driver/depth_prepass/enable] conditionally for certain vendors. By default, disables the depth prepass for mobile devices as mobile devices do not benefit from the depth prepass due to their unique architecture.
 		</member>
 		<member name="rendering/driver/depth_prepass/enable" type="bool" setter="" getter="" default="true">
 			If [code]true[/code], performs a previous depth pass before rendering 3D materials. This increases performance significantly in scenes with high overdraw, when complex materials and lighting are used. However, in scenes with few occluded surfaces, the depth prepass may reduce performance. If your game is viewed from a fixed angle that makes it easy to avoid overdraw (such as top-down or side-scrolling perspective), consider disabling the depth prepass to improve performance. This setting can be changed at run-time to optimize performance depending on the scene currently being viewed.
 			[b]Note:[/b] Depth prepass is only supported when using the Forward+ or Compatibility rendering method. When using the Mobile rendering method, there is no depth prepass performed.
+		</member>
+		<member name="rendering/driver/threads/command_wake_batch_kb" type="int" setter="" getter="" default="0">
+			If greater than [code]0[/code], commands sent to a separate render thread are collected and the render thread is only woken each time this many kibibytes are waiting, when a frame is drawn, or when a result is needed. If [code]0[/code], the render thread is woken for every command. Only has an effect if [member rendering/driver/threads/thread_model] is set to [b]Separate[/b].
+		</member>
+		<member name="rendering/driver/threads/multimesh_aabb_without_waiting" type="bool" setter="" getter="" default="false">
+			If [code]true[/code] and the renderer runs on its own thread, the bounding box of a [MultiMesh] is calculated when its buffer is set. [method MultiMesh.get_aabb] then returns at once instead of waiting for the rendering thread.
+		</member>
+		<member name="rendering/driver/threads/send_material_parameters_together" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], all parameters of a new [ShaderMaterial] are sent to the rendering server as one command instead of one command per parameter. Materials loaded on other threads then block the main thread for a shorter time.
 		</member>
 		<member name="rendering/driver/threads/thread_model" type="int" setter="" getter="" default="1" experimental="This setting has several known bugs which can lead to crashing, especially when using particles or resizing the window. Not recommended for use in production at this stage.">
 			The thread model to use for rendering. Rendering on a thread may improve performance, but synchronizing to the main thread can cause a bit more jitter.
@@ -2981,6 +3068,10 @@
 		</member>
 		<member name="rendering/environment/auto_exposure/debug_log_hdr" type="bool" setter="" getter="" default="false">
 			Debug only, used with [member rendering/environment/auto_exposure/debug_log]. Also reads back the HDR scene buffer every frame (this stalls the GPU, so frame times are not representative) and adds to the log line the number of NaN, infinite and very large values, the mean of the largest color channel over the finite pixels, and the same mean over every pixel without the highlight limit, which is what the reduction measures. The covered share is always 1, because the reduction measures the whole frame.
+		</member>
+		<member name="rendering/environment/auto_exposure/skip_nearer_than" type="float" setter="" getter="" default="0.0">
+			If greater than [code]0.0[/code], auto exposure with the mean meter leaves out everything opaque that is nearer to the camera than this distance in meters, such as the arms of a first-person character. The more of the picture is that near, the more it counts again: up to 20% of the picture is left out completely, from 40% on everything is measured as usual. Can be changed at run-time.
+			[b]Note:[/b] Only supported in the Forward+ rendering method. Has no effect with an orthogonal camera or with the log histogram meter.
 		</member>
 		<member name="rendering/environment/cortao/backface_boost" type="float" setter="" getter="" default="0.0">
 			How much CORTAO enlarges occluders it classifies as back-facing, which reduces light bleeding through thin surfaces. [code]0.0[/code] is the most accurate on average; [code]1.0[/code] gives the most contrast but can overshadow staircase-shaped geometry. Only used when [member rendering/environment/ao/backend] is [code]CORTAO[/code].
@@ -3018,8 +3109,22 @@
 		<member name="rendering/environment/defaults/default_environment" type="String" setter="" getter="" default="&quot;&quot;">
 			[Environment] that will be used as a fallback environment in case a scene does not specify its own environment. The default environment is loaded in at scene load time regardless of whether you have set an environment or not. If you do not rely on the fallback environment, you do not need to set this property.
 		</member>
+		<member name="rendering/environment/exposure/measure_every_second_picture_above_fps" type="int" setter="" getter="" default="0">
+			If greater than [code]0[/code], auto exposure measures the brightness only in every second frame while the frame rate is above this value. The next measurement uses the time of both frames, so the exposure adapts at the same speed and is at most one frame old. The brightness is always measured after a camera cut, after the scene buffers are created, and in frames where a setting of auto exposure has changed. If [code]0[/code], it is measured in every frame.
+		</member>
+		<member name="rendering/environment/fog/avoid_unneeded_lookups" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the water fog mask is only read when one was set, and the number of slices of the aerial perspective texture is looked up once per pass instead of once per pixel. The picture does not change. Only used by the Forward+ renderer.
+		</member>
 		<member name="rendering/environment/fog/use_legacy_blending" type="bool" setter="" getter="" default="false">
 			Enables legacy fog blending behaviour from version 4.5 and earlier. This is intended for users who are developing on pre-4.6 versions and want to upgrade to 4.6 with the smallest possible change to their visuals.
+		</member>
+		<member name="rendering/environment/glow/keep_light_color" type="int" setter="" getter="" default="0">
+			Controls whether glow keeps the color of the light it comes from. With [b]After Night Vision[/b], glow is added to the picture after night vision, so a dim halo is not turned gray, and the luminance cap scales all color channels by the same amount instead of clipping each one. With [b]After Night Vision and Local Exposure[/b], a halo is also no longer brightened or darkened with the surface behind it.
+			[b]Note:[/b] Only supported in the Forward+ rendering method. Can be changed at run-time.
+		</member>
+		<member name="rendering/environment/glow/update_every_second_picture_above_fps" type="int" setter="" getter="" default="0">
+			If greater than [code]0[/code], glow is drawn only in every second frame while the frame rate is above this value, and is at most one frame old. It is always drawn while the camera turns or moves by more than about 2 pixels per frame, after a camera cut, after the scene buffers are created, and in frames where a setting of glow has changed. Frames in which it is not drawn are those in which [member rendering/environment/local_exposure/update_every_second_picture_above_fps] measures the brightness. If [code]0[/code], it is drawn in every frame.
+			[b]Note:[/b] Only supported in the Forward+ rendering method. Can be changed at run-time.
 		</member>
 		<member name="rendering/environment/glow/upscale_mode" type="int" setter="" getter="" default="1" keywords="bicubic">
 			Sets how the glow effect is upscaled before being copied onto the screen. Linear is faster, but looks blocky. Bicubic is slower but looks smooth.
@@ -3037,6 +3142,9 @@
 		<member name="rendering/environment/gtao/half_size" type="bool" setter="" getter="" default="true" keywords="resolution">
 			If [code]true[/code], GTAO is computed at half resolution from its own depth pyramid and upsampled with depth and normal aware weights. Only used when [member rendering/environment/ao/backend] is [code]GTAO[/code].
 		</member>
+		<member name="rendering/environment/gtao/normals_from_depth" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], GTAO derives surface directions from its own depth pyramid instead of requesting the normal buffer. This avoids rendering the normal buffer when nothing else needs it, at the cost of ignoring normal map detail. Has no effect while [member rendering/environment/gtao/bent_normals] is enabled. Only used when [member rendering/environment/ao/backend] is [code]GTAO[/code].
+		</member>
 		<member name="rendering/environment/gtao/slices" type="int" setter="" getter="" default="3">
 			Number of horizon slices per pixel used by GTAO. Only used when [member rendering/environment/ao/backend] is [code]GTAO[/code].
 		</member>
@@ -3045,6 +3153,9 @@
 		</member>
 		<member name="rendering/environment/gtao/thin_occluder_compensation" type="float" setter="" getter="" default="0.0">
 			How much GTAO discounts samples whose view depth differs from the shaded pixel's, in front or behind, so thin objects such as grass blades darken the surface behind them less. Higher values lighten the occlusion those objects cast, and also the occlusion thick objects cast on surfaces some way behind them. Clamped to the range [code]0.0[/code] to [code]0.7[/code]. Only used when [member rendering/environment/ao/backend] is [code]GTAO[/code].
+		</member>
+		<member name="rendering/environment/gtao/thin_surface_relief" type="float" setter="" getter="" default="0.0">
+			How much GTAO brightens pixels whose depth is not continuous with any pair of neighbors, such as leaves and twigs. For these pixels the surface direction from depth is unusable, so any value above [code]0.0[/code] also turns it toward the viewer. Only used when [member rendering/environment/gtao/normals_from_depth] is [code]true[/code].
 		</member>
 		<member name="rendering/environment/local_exposure/edge_range" type="float" setter="" getter="" default="1.0">
 			For the [code]Edge-Checked Blur[/code] method of [member rendering/environment/local_exposure/method]: the distance, in stops, between a pixel's own luminance and the blurred base at which the pixel starts to follow its own luminance instead of the base. At twice this distance the base is ignored. Lower values protect edges more and adapt less across them.
@@ -3064,6 +3175,12 @@
 		</member>
 		<member name="rendering/environment/local_exposure/temporal_seconds" type="float" setter="" getter="" default="0.0">
 			Time constant, in seconds, of an exponential filter that smooths the regional base over time. [code]0[/code] disables it and uses each frame's own base. The filter restarts after a history reset and after any frame in which local exposure did not run.
+		</member>
+		<member name="rendering/environment/local_exposure/two_channel_grid" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the grid of local exposure is stored with two channels per cell instead of four. The two channels that are left out are never read, so the picture does not change, and the grid takes half the memory and is faster to blur. Has no effect if the graphics card cannot write to such a texture.
+		</member>
+		<member name="rendering/environment/local_exposure/update_every_second_picture_above_fps" type="int" setter="" getter="" default="0">
+			If greater than [code]0[/code], the regional brightness used by local exposure is measured only in every second frame while the frame rate is above this value, and is at most one frame old. It is always measured while the camera turns or moves by more than about 2 pixels per frame, after a camera cut, after the scene buffers are created, and in frames where a setting of its filter has changed. Frames in which it is not measured are those in which [member rendering/environment/glow/update_every_second_picture_above_fps] updates the glow. If [code]0[/code], it is measured in every frame.
 		</member>
 		<member name="rendering/environment/local_exposure/wide_blend" type="float" setter="" getter="" default="0.0">
 			For the [code]Bilateral Grid[/code] method: how much of the per-region mean over all luminances is mixed into the edge-following base. [code]0[/code] uses the edge-following base alone.
@@ -3153,6 +3270,18 @@
 		</member>
 		<member name="rendering/environment/ssgi/traced/thickness" type="float" setter="" getter="" default="0.5">
 			Assumed thickness in meters of surfaces in the depth buffer for the traced backend. A ray passing further behind a surface than this does not hit it.
+		</member>
+		<member name="rendering/environment/subsurface_scattering/largest_radius" type="float" setter="" getter="" default="0.0">
+			The largest [code]SSS_RADIUS[/code] that any material of the project writes, in meters. If greater than [code]0.0[/code], the subsurface scattering pass is skipped while every material that writes [code]SSS_RADIUS[/code] is so far away that this radius covers less than half a pixel, where the pass has no effect. If [code]0.0[/code], the pass runs whenever such a material is in view. A material that writes [code]SSS_RADIUS[/code] must write an [code]SSS_STRENGTH[/code] of [code]0.0[/code] wherever its radius is [code]0.0[/code], otherwise these pixels lose their blur at a distance.
+		</member>
+		<member name="rendering/environment/subsurface_scattering/add_specular_in_tiles" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the separate specular light of materials with subsurface scattering is added by the last scattering step, only in the 8×8 pixel tiles that show such a material, instead of by a pass over the whole screen. Needs [member rendering/environment/subsurface_scattering/only_touched_tiles] and [member rendering/environment/subsurface_scattering/draw_skin_apart], no MSAA and one view. Only available in the Forward+ renderer.
+		</member>
+		<member name="rendering/environment/subsurface_scattering/draw_skin_apart" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], only the surfaces with subsurface scattering are drawn into separate diffuse and specular targets, in a render pass of their own after all other opaque surfaces. A surface with a higher render priority that touches such a surface is drawn with it. If [member rendering/limits/forward_renderer/add_objects_when_pipelines_ready] is [code]true[/code] as well, the pipelines for these targets are only made for the surfaces that need them, instead of for every surface in the scene. If [code]false[/code], one visible surface with subsurface scattering makes the whole opaque pass write both targets, which takes longer on the GPU. Not used together with temporal upscaling, screen-space reflections, screen-space indirect lighting, compositor effects that need the specular target or clusters drawn with the Normal Shader mode of [code]rendering/occlusion/cluster_draw_mode[/code]. Only available in the Forward+ renderer.
+		</member>
+		<member name="rendering/environment/subsurface_scattering/only_touched_tiles" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], subsurface scattering only works on the 8×8 pixel tiles that show a material with subsurface scattering, instead of copying the whole screen twice. The picture is the same. Only available in the Forward+ renderer.
 		</member>
 		<member name="rendering/environment/subsurface_scattering/subsurface_scattering_depth_scale" type="float" setter="" getter="" default="0.01">
 			Scales the depth over which the subsurface scattering effect is applied. A high value may allow light to scatter into a part of the mesh or another mesh that is close in screen space but far in depth. See also [member rendering/environment/subsurface_scattering/subsurface_scattering_scale].
@@ -3463,7 +3592,7 @@
 		Selects how the traced emissive triangles of instances that carry a derived-light proxy are offered to a sampling consumer. [b]Skip[/b] (default) stamps them with the proxied flag and the consumer skips them, so the derived proxy light is the only representation. [b]Trace[/b] keeps the flag but tells the consumer to sample them anyway: the high-tier state where the proxy lights are off and the shadowed traced emitter is the only representation. Read on every ray scene update.
 		</member>
 		<member name="rendering/global_illumination/ray_scene/alpha_test" type="bool" setter="" getter="" default="false">
-			If [code]true[/code], the rays of the DDGI, surfel and per-pixel ray-traced GI traces, including the shadow rays they trace, and the rays of the ReSTIR GI module read alpha-tested materials as cut-outs: each triangle of such a surface is hit or passed per ray, from a coverage layer made from its alpha texture. A material is alpha-tested when its shader declares [code]alpha_scissor_threshold[/code], or sets [code]alpha_test[/code] with [code]alpha_threshold[/code]. If [code]false[/code] (default), every surface is solid. The texture coordinates, the store and the alpha-capable trace shaders exist either way, so the setting can be changed while running: it is read on every ray scene update, the store keeps filling while it is off, and a change resets the DDGI and surfel histories. The software and hardware backends apply the same test. In Stochastic [member rendering/global_illumination/ray_scene/alpha_mode], a ray that tests a stored sample again draws a new random value on a partly covered texel unless it reuses the seed that made the sample. The ReSTIR GI module's re-tests (visibility, fresh radiance and replay) reuse it, so a sample that stopped on a partly covered texel is found again and cut-out edges are not darkened by the re-test. Threshold mode gives the same answer every time. The ray-traced direct shadows of [member rendering/global_illumination/direct/enabled] do not use cut-outs yet: their shadow rays treat every cut-out surface as solid.
+			If [code]true[/code], the rays of the DDGI, surfel and per-pixel ray-traced GI traces, including the shadow rays they trace, and the rays of the ReSTIR GI module read alpha-tested materials as cut-outs: each triangle of such a surface is hit or passed per ray, from a coverage layer made from its alpha texture. A material is alpha-tested when its shader declares [code]alpha_scissor_threshold[/code], or sets [code]alpha_test[/code] with [code]alpha_threshold[/code]. If [code]false[/code] (default), every surface is solid. The texture coordinates, the store and the alpha-capable trace shaders exist either way, so the setting can be changed while running: it is read on every ray scene update, the coverage layers are made only while it is on, and a change resets the DDGI and surfel histories. The software and hardware backends apply the same test. In Stochastic [member rendering/global_illumination/ray_scene/alpha_mode], a ray that tests a stored sample again draws a new random value on a partly covered texel unless it reuses the seed that made the sample. The ReSTIR GI module's re-tests (visibility, fresh radiance and replay) reuse it, so a sample that stopped on a partly covered texel is found again and cut-out edges are not darkened by the re-test. Threshold mode gives the same answer every time. The ray-traced direct shadows of [member rendering/global_illumination/direct/enabled] do not use cut-outs yet: their shadow rays treat every cut-out surface as solid.
 		</member>
 		<member name="rendering/global_illumination/ray_scene/backend" type="int" setter="" getter="" default="2">
 			Selects how GI rays (DDGI, surfel and shadow rays) find their hits in the ray scene. [b]Software[/b] walks the ray scene's own BVH in compute shaders and runs on every Vulkan, Direct3D 12 and Metal device. [b]Hardware[/b] traces the same triangles through Vulkan ray queries, building one bottom-level acceleration structure per mesh and one top-level structure per frame; it falls back to [b]Software[/b] with a warning when the device has no ray query support. [b]Auto[/b] (default) picks [b]Hardware[/b] when ray queries are available and [b]Software[/b] otherwise, without a warning. Both backends report the same hits, materials and shadow-caster rules. Read on every ray scene update, so a change applies on the next frame.
@@ -3499,7 +3628,7 @@
 			How the ray scene picks the local lights it packs for GI rays when more lights reach it than [member rendering/global_illumination/ray_scene/max_lights]. [b]Camera[/b] keeps the lights nearest to the live camera, with the light region centred on the camera; the pick can change every frame the camera moves and between frames with equal scores. [b]Stable[/b] ranks lights by their importance at the camera's pick cell ([member rendering/global_illumination/ray_scene/light_pick_cell]), then by distance from the cell centre, then by a fixed light order, and keeps lights the view already packs unless a challenger beats them by a margin ([member rendering/global_illumination/ray_scene/light_keep_share], [member rendering/global_illumination/ray_scene/light_keep_distance]). The Stable pick does not depend on where the camera stands inside a cell or on the order the lights arrive in. Raster direct light is not affected by either mode. Read on every ray scene update.
 		</member>
 		<member name="rendering/global_illumination/ray_scene/max_alpha_layers" type="int" setter="" getter="" default="512">
-			Most coverage layers (one per alpha texture and cutoff pair) the cut-out store holds. The whole store is always allocated at this size, whether [member rendering/global_illumination/ray_scene/alpha_test] is on or off: 64 KiB per layer at the default layer size, so 32 MiB for 512 layers. A surface that needs a layer when the store is full stays solid, and the refusal is counted. Read on every ray scene update; a change clears the store and fills every layer again.
+			Most coverage layers (one per alpha texture and cutoff pair) the cut-out store holds. The whole store is allocated at this size when the first cut-out is traced with [member rendering/global_illumination/ray_scene/alpha_test] on: 64 KiB per layer at the default layer size, so 32 MiB for 512 layers. A surface that needs a layer when the store is full stays solid, and the refusal is counted. Read on every ray scene update; a change clears the store and fills every layer again.
 		</member>
 		<member name="rendering/global_illumination/ray_scene/max_lights" type="int" setter="" getter="" default="1024">
 			The most lights, directional and local, the ray scene packs for GI rays. Every DDGI ray hit loops over every packed light, so the light cost of a GI ray grows linearly with this value; shadow rays per hit do not. When more local lights reach the ray scene, [member rendering/global_illumination/ray_scene/light_pick_mode] decides which are kept. The light buffer takes 96 bytes per light. Read on every ray scene update.
@@ -3686,8 +3815,62 @@
 		<member name="rendering/lights_and_shadows/contact_shadow/surface_thickness" type="float" setter="" getter="" default="0.01">
 			The assumed depth thickness of surfaces, as a fraction of the depth range. A larger value widens the depth interval in which an occluder is considered to block light, which can fill in gaps in thin geometry but may also cause shadows to bleed through surfaces if set too high.
 		</member>
+		<member name="rendering/lights_and_shadows/directional_shadow/added_redraw_interval_ms" type="int" setter="" getter="" default="0">
+			The minimum time in milliseconds between two redraws of the cached directional shadow map that are only caused by newly added objects. All objects added in the meantime are drawn together in the next redraw. Redraws for any other reason are not delayed. If [code]0[/code], there is no minimum time.
+		</member>
+		<member name="rendering/lights_and_shadows/directional_shadow/append_new_casters" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], static objects that were added to the scene are drawn on top of the cached directional shadow map instead of drawing the whole map again. Removed, moved or changed objects still cause a full redraw.
+		</member>
 		<member name="rendering/lights_and_shadows/directional_shadow/16_bits" type="bool" setter="" getter="" default="true">
 			Use 16 bits for the directional shadow depth map. Enabling this results in shadows having less precision and may result in shadow acne, but can lead to performance improvements on some devices.
+		</member>
+		<member name="rendering/lights_and_shadows/directional_shadow/blend_only_existing_splits" type="bool" setter="" getter="" default="true">
+			If [code]true[/code], the last split of a directional light with two shadow splits is not blended into a third split that does not exist. If [code]false[/code], the last tenth of its distance is mixed with an unrelated part of the shadow map.
+		</member>
+		<member name="rendering/lights_and_shadows/directional_shadow/copy_changed_tiles" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], only the parts of the kept directional shadow that differ from the map in use are copied into it: the parts drawn again in this frame, and the parts that held moving objects in the frame before. If [code]false[/code], every split is copied as a whole in every frame. Only used with one directional light and four splits. An object whose shader moves vertices more than 2 meters out of its bounding box needs a larger [member GeometryInstance3D.extra_cull_margin], or a part of its shadow can be missing.
+		</member>
+		<member name="rendering/lights_and_shadows/directional_shadow/fade_by_distance" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], directional shadows fade out by the distance to the camera instead of the depth in view direction. The place where the shadow ends then stays the same while the camera turns.
+		</member>
+		<member name="rendering/lights_and_shadows/directional_shadow/hidden_casters_leave_once" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], a shadow caster is taken out of the cached directional shadow once, when it is hidden or leaves the scene. Freeing a hidden one later does not redraw its part of the shadow a second time, and bringing it back after more than two seconds only adds it.
+		</member>
+		<member name="rendering/lights_and_shadows/directional_shadow/keep_covered_tiles_only" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the kept directional shadow has no second map of the full size. The map in use holds it, and only the parts that moving objects cover are kept aside until the objects are gone. This saves video memory: with a directional shadow size of 8192 and 16 bits, 32 MB for up to 64 parts take the place of 128 MB. The space for the parts grows when it is too small. If other lights or viewports draw into the same shadow map, the second map is made after all.
+			Use it together with [member rendering/lights_and_shadows/directional_shadow/copy_changed_tiles]. Without that setting every moving object covers a whole split.
+		</member>
+		<member name="rendering/lights_and_shadows/directional_shadow/least_view_angle" type="float" setter="" getter="" default="0.0">
+			The smallest vertical view angle, in degrees, that is used to size the directional shadow splits. A value above the angle of the camera keeps the splits, and the detail of their shadows, the same while the camera zooms in. [code]0.0[/code] always uses the angle of the camera.
+		</member>
+		<member name="rendering/lights_and_shadows/directional_shadow/moving_casters_interval_from_split" type="int" setter="" getter="" default="2">
+			The first directional shadow split that [member rendering/lights_and_shadows/directional_shadow/moving_casters_interval_ms] applies to. [code]2[/code] stands for the third and fourth split.
+		</member>
+		<member name="rendering/lights_and_shadows/directional_shadow/moving_casters_interval_ms" type="int" setter="" getter="" default="0">
+			If greater than [code]0[/code], moving objects are drawn into the far directional shadow splits at most once per this many milliseconds, instead of in every frame. The splits take turns. Their shadows are late by up to this time. A split whose kept shadow changes is still drawn at once, and frames that take longer than this time draw every split. Can be changed at run-time.
+			[b]Note:[/b] Only has an effect with [member rendering/lights_and_shadows/directional_shadow/static_cache_enabled], [member rendering/lights_and_shadows/directional_shadow/copy_changed_tiles] and four splits, and not together with [member rendering/lights_and_shadows/directional_shadow/keep_covered_tiles_only].
+		</member>
+		<member name="rendering/lights_and_shadows/directional_shadow/range_end_redraw_interval_ms" type="int" setter="" getter="" default="-1">
+			The minimum time in milliseconds between two redraws of the cached directional shadow map that are only caused by objects crossing the end of their visibility range. Until the redraw, an object that came into range casts its shadow from the map of the current frame. The shadow of an object that left its range stays until the redraw. If [member rendering/lights_and_shadows/directional_shadow/added_redraw_interval_ms] is longer, it is used instead.
+			If [code]-1[/code], such a crossing causes no redraw, and the shadow follows with the next redraw that has another reason.
+		</member>
+		<member name="rendering/lights_and_shadows/directional_shadow/redraw_changed_tiles" type="int" setter="" getter="" default="0">
+			The kept part of a directional shadow split is divided into 64 tiles. When an object that casts a shadow disappears or changes, only the tiles it touches are drawn again, at most this many of them in one frame. New objects are added to the kept shadow without clearing it. With [code]0[/code] the whole split is drawn again in one frame, which can make that frame many times longer in a large scene.
+		</member>
+		<member name="rendering/lights_and_shadows/directional_shadow/redraw_limits_all_changes" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], [member rendering/lights_and_shadows/directional_shadow/redraw_spread_casters] limits every kind of redraw of a kept directional shadow split, not only the one that is spread over several frames. Fewer changed tiles are drawn in one frame where many objects stand, a large group of new objects is added over several frames, and a frame never draws two kinds of redraw. A spread redraw can take up to 128 frames and is divided more evenly. The limit is an estimate: one tile, or the new objects found by one thread, can exceed it. Shadows of objects that appear or disappear can follow a few frames later. Only has an effect if [member rendering/lights_and_shadows/directional_shadow/redraw_spread_casters], [member rendering/lights_and_shadows/directional_shadow/redraw_spread_frames] and [member rendering/lights_and_shadows/directional_shadow/redraw_changed_tiles] are all greater than [code]0[/code].
+		</member>
+		<member name="rendering/lights_and_shadows/directional_shadow/redraw_spread_casters" type="int" setter="" getter="" default="0">
+			If greater than [code]0[/code], a spread redraw of a cached directional shadow split draws about this many objects per frame. A split with few objects is then complete after a few frames, a split with many objects takes up to 64 frames. The number of objects is taken from the last spread redraw of the split; before the first one, [member rendering/lights_and_shadows/directional_shadow/redraw_spread_frames] is used. Has no effect if [member rendering/lights_and_shadows/directional_shadow/redraw_spread_frames] is [code]0[/code].
+		</member>
+		<member name="rendering/lights_and_shadows/directional_shadow/redraw_spread_frames" type="int" setter="" getter="" default="0">
+			If greater than [code]0[/code], a redraw of a cached directional shadow split is spread over this many frames. The new map is drawn next to the current one and takes its place once it is complete. If [code]0[/code], the whole split is redrawn in one frame.
+		</member>
+		<member name="rendering/lights_and_shadows/directional_shadow/redraw_spread_msec" type="int" setter="" getter="" default="0">
+			If greater than [code]0[/code], a redraw of a cached directional shadow split is spread over about this many milliseconds, but never over fewer frames than [member rendering/lights_and_shadows/directional_shadow/redraw_spread_frames] or more than 64 frames. This keeps the cost of a single frame low at high frame rates. Has no effect if [member rendering/lights_and_shadows/directional_shadow/redraw_spread_frames] is [code]0[/code].
+		</member>
+		<member name="rendering/lights_and_shadows/directional_shadow/settle_msec" type="int" setter="" getter="" default="0">
+			If greater than [code]0[/code], a shadow caster that moved goes back into the cached directional shadow after about this many milliseconds without a change, but never after fewer than 120 frames. If [code]0[/code], it goes back after 120 frames. At high frame rates 120 frames are a fraction of a second, so casters that pause between two movements enter and leave the cache again and again.
 		</member>
 		<member name="rendering/lights_and_shadows/directional_shadow/size" type="int" setter="" getter="" default="4096">
 			The directional shadow's size in pixels. Higher values will result in sharper shadows, at the cost of performance. The value is rounded up to the nearest power of 2.
@@ -3706,6 +3889,19 @@
 		<member name="rendering/lights_and_shadows/directional_shadow/soft_shadow_thin_casters" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], shadows of [DirectionalLight3D]s with a [member Light3D.light_angular_distance] above [code]0.0[/code] use a blocker search and filter that follow the receiver's slope and widen the search where it finds no blocker, so casters thinner than the penumbra (railings, poles, foliage) keep a shadow at a distance. If [code]false[/code], the previous percentage-closer soft shadows are used.
 			[b]Note:[/b] Only used by the Forward+ rendering method.
+		</member>
+		<member name="rendering/lights_and_shadows/directional_shadow/split_blend_part" type="float" setter="" getter="" default="0.1">
+			The part of a directional shadow split, measured from its end, in which it blends into the next split. Only used if [member DirectionalLight3D.directional_shadow_blend_splits] is [code]true[/code].
+		</member>
+		<member name="rendering/lights_and_shadows/directional_shadow/static_cache_enabled" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the shadows of objects that do not move are kept in a copy of the directional shadow map, and only drawn again when something in a split changes. Moving objects are added to that copy in every frame.
+			[b]Note:[/b] Only used by the Forward+ renderer.
+		</member>
+		<member name="rendering/lights_and_shadows/directional_shadow/static_cache_sun_turn_degrees" type="float" setter="" getter="" default="0.314">
+			How far a [DirectionalLight3D] can turn, in degrees, before its kept shadow map is drawn again. Lower values let the shadows follow a slowly moving sun in smaller steps, but draw them more often. Only used if [member rendering/lights_and_shadows/directional_shadow/static_cache_enabled] is [code]true[/code].
+		</member>
+		<member name="rendering/lights_and_shadows/directional_shadow/zones_around_camera" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], each directional shadow split covers a sphere around the camera instead of a part of its view, and the split is chosen by the distance from the camera instead of the depth. A cached shadow map then stays valid when the camera turns. Without this, a quick turn leaves the cached area of every split, and all of them are redrawn in a single frame. Only used in the Forward+ renderer, for perspective cameras, and if [member rendering/lights_and_shadows/directional_shadow/fade_by_distance] is [code]true[/code].
 		</member>
 		<member name="rendering/lights_and_shadows/multi_bounce_occlusion/enabled" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], approximates local multi-bounce global illumination in ambient occlusion by integrating albedo information.
@@ -3732,6 +3928,10 @@
 		<member name="rendering/lights_and_shadows/positional_shadow/atlas_size.mobile" type="int" setter="" getter="" default="2048">
 			Lower-end override for [member rendering/lights_and_shadows/positional_shadow/atlas_size] on mobile devices, due to performance concerns or driver support.
 		</member>
+		<member name="rendering/lights_and_shadows/positional_shadow/keep_still_area_light_shadows" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], an [AreaLight3D] keeps the shadow of everything that stands still, as [OmniLight3D] and [SpotLight3D] always do. While something moves in its light, only the moving objects are drawn again on top of the kept shadow, instead of every object in its range. Can be changed at run-time.
+			[b]Note:[/b] Only has an effect in the Forward+ rendering method.
+		</member>
 		<member name="rendering/lights_and_shadows/positional_shadow/soft_shadow_filter_quality" type="int" setter="" getter="" default="2">
 			Quality setting for shadows cast by [OmniLight3D]s and [SpotLight3D]s. Higher quality settings use more samples when reading from shadow maps and are thus slower. Low quality settings may result in shadows looking grainy.
 			[b]Note:[/b] The [b]Soft Very Low[/b] option will automatically multiply all [i]constant[/i] shadow blur by [code]0.75[/code] to reduce the amount of noticeable noise. This automatic blur change only affects the constant blur factor defined in [member Light3D.shadow_blur], not the variable blur performed by [DirectionalLight3D]'s [member Light3D.light_angular_distance].
@@ -3739,6 +3939,19 @@
 		</member>
 		<member name="rendering/lights_and_shadows/positional_shadow/soft_shadow_filter_quality.mobile" type="int" setter="" getter="" default="0">
 			Lower-end override for [member rendering/lights_and_shadows/positional_shadow/soft_shadow_filter_quality] on mobile devices, due to performance concerns or driver support.
+		</member>
+		<member name="rendering/lights_and_shadows/skip_dark_directional_lights" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], directional lights with an energy of [code]0[/code] or a black color that cast no shadow are left out of the list of lights that every pixel goes through.
+		</member>
+		<member name="rendering/lights_and_shadows/skip_clear_pixels_below" type="float" setter="" getter="" default="0.0">
+			Pixels of a transparent surface whose alpha is below this are dropped before they are lit. They would add nothing to the picture, but cost as much as a visible pixel. A value such as [code]0.0005[/code] drops fully clear pixels only, [code]0[/code] lights all of them. Has no effect on materials that multiply or use premultiplied alpha, that always write depth, that write to the stencil buffer, or that turn shadows into opacity.
+			[b]Note:[/b] Only supported in the Forward+ rendering method. A [code]light()[/code] function that raises [code]ALPHA[/code] does not see dropped pixels. Can be changed at run-time.
+		</member>
+		<member name="rendering/lights_and_shadows/skip_unlit_surfaces" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], surfaces that face away from a light skip its shadow and its light, and surfaces in full directional shadow skip the light. Only used for materials whose light is exactly zero there, not for materials with their own light function, transmittance, backlight, rim, clearcoat, anisotropy, or wrapped or toon shading. Only used by the Forward+ renderer.
+		</member>
+		<member name="rendering/lights_and_shadows/soft_shadows_stop_early" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], a filtered shadow first takes six samples, one in the middle and five at the edge of the filter, and only takes the others where these do not agree. Fully lit and fully dark places then cost less than half. Shadows that are thinner than the filter can lose a little of their softness. Needs a filter with at least 12 samples, see [member rendering/lights_and_shadows/directional_shadow/soft_shadow_filter_quality] and [member rendering/lights_and_shadows/positional_shadow/soft_shadow_filter_quality]. Can be changed at run-time.
 		</member>
 		<member name="rendering/lights_and_shadows/tighter_shadow_caster_culling" type="bool" setter="" getter="" default="true">
 			If [code]true[/code], items that cannot cast shadows into the view frustum will not be rendered into shadow maps.
@@ -3752,9 +3965,110 @@
 			Decreasing this value may improve GPU performance on certain setups, even if the maximum number of clustered elements is never reached in the project.
 			[b]Note:[/b] This setting is only effective when using the Forward+ rendering method, not Mobile and Compatibility.
 		</member>
+		<member name="rendering/limits/cluster_builder/size_by_used_elements" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the helper buffer that sorts lights, decals and reflection probes into the light grid only has room for the elements in view, not for [member rendering/limits/cluster_builder/max_clustered_elements] of each kind, and only that part is cleared in each frame. The light grid itself does not change.
+		</member>
+		<member name="rendering/limits/forward_renderer/add_at_once_above_size" type="float" setter="" getter="" default="20.0">
+			If greater than [code]0.0[/code] and [member rendering/limits/forward_renderer/add_objects_when_pipelines_ready] is [code]true[/code], instances whose bounds are longer than this size (in meters), and instances that no object is attached to, are added to the scene without waiting for their pipelines. This avoids holes where a new instance replaces an old one, such as terrain tiles.
+		</member>
+		<member name="rendering/limits/forward_renderer/add_objects_when_pipelines_ready" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], a new mesh, multimesh or particle instance is added to the scene once all of its pipelines have been compiled in the background. Instances whose pipelines are already available are added in the same frame. A specialized shader variant that is drawn for the first time is compiled in the background as well, and the ubershader is used until it is ready. If [code]false[/code], the renderer waits for a missing pipeline or shader variant the first time it is drawn.
+		</member>
+		<member name="rendering/limits/forward_renderer/blended_edges_shaders" type="String" setter="" getter="" default="&quot;&quot;">
+			The file names, without path and extension and separated by commas, of the shaders that draw blended edges around a solid mesh, such as dirt or grass around its foot. Only surfaces with these shaders are left out by [member rendering/limits/forward_renderer/blended_edges_smallest_px].
+		</member>
+		<member name="rendering/limits/forward_renderer/blended_edges_smallest_px" type="float" setter="" getter="" default="0.0">
+			If greater than [code]0.0[/code], blended edges (see [member rendering/limits/forward_renderer/blended_edges_shaders]) are not drawn once their mesh is smaller than this size on screen, in pixels, and fade out between one and a half times that size and the size. For a multimesh, the largest copy at the nearest point of the bounds counts. Only affects meshes that also have surfaces drawn with virtual geometry, so that their solid part stays.
+		</member>
+		<member name="rendering/limits/forward_renderer/encode_draws_without_materials" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], [member rendering/limits/forward_renderer/encode_lists_on_worker] also records draws that have no material uniform set.
+			[b]Note:[/b] Only used by the Forward+ renderer.
+		</member>
+		<member name="rendering/limits/forward_renderer/encode_lists_on_worker" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the draw commands of the lists that [member rendering/limits/forward_renderer/prepare_lists_on_worker] prepares are also recorded by worker threads. The picture is the same in both cases.
+			[b]Note:[/b] Only used by the Forward+ renderer.
+		</member>
+		<member name="rendering/limits/forward_renderer/fill_lists_on_workers" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], several worker threads sort the visible objects into the render lists. This shortens the work of the rendering thread in scenes with many objects. The picture is the same in both cases.
+			[b]Note:[/b] Only used by the Forward+ renderer.
+		</member>
+		<member name="rendering/limits/forward_renderer/fit_instance_buffers" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], every render list of a frame gets a video memory buffer of its own size. If [code]false[/code], the shadow lists of all lights get a buffer that is as large as the longest list so far, rounded up to a power of two. This saves video memory in scenes where several lights cast shadows. The picture is the same in both cases.
+			[b]Note:[/b] This property is only read when the project starts. Only used by the Forward+ renderer.
+		</member>
+		<member name="rendering/limits/forward_renderer/instance_data_on_worker" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], a worker thread writes the transforms and other values of the drawn objects while the rendering thread carries on. The picture is the same in both cases.
+			[b]Note:[/b] Only used by the Forward+ renderer.
+		</member>
+		<member name="rendering/limits/forward_renderer/keep_one_copy_of_instance_buffers" type="bool" setter="" getter="" default="false">
+			If [code]true[/code] and [member rendering/limits/forward_renderer/fit_instance_buffers] is [code]true[/code], a render list keeps one copy in video memory and its buffer is used again once the GPU is done with it. If [code]false[/code], every buffer keeps one copy per frame in flight, also when its list is only drawn once in a while. The picture is the same in both cases.
+			[b]Note:[/b] This property is only read when the project starts. Only used by the Forward+ renderer on Vulkan.
+		</member>
+		<member name="rendering/limits/forward_renderer/leave_out_unready_sky" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the pipelines of a sky are compiled on other threads and the picture is drawn without the sky until they are ready, instead of stopping for them. This happens only until the first sky was drawn and while [method RenderingServer.set_new_instances_budget] is set to more than [code]0[/code], that is while a loading screen covers the view. Until the sky can be drawn, [method RenderingServer.count_instances_waiting_for_pipelines] returns at least [code]1[/code].
+		</member>
+		<member name="rendering/limits/forward_renderer/leave_out_unready_surfaces" type="int" setter="" getter="" default="0">
+			Whether surfaces whose pipeline is still being compiled are left out of the picture instead of stopping it. Their pipelines are compiled first. Shadows and reflection probes always wait, because they are kept for later pictures.
+			[b]Never:[/b] The picture waits for the pipeline.
+			[b]Behind Loading Screen:[/b] Surfaces are left out only while [method RenderingServer.set_new_instances_budget] is set to more than [code]0[/code], that is while a loading screen covers the view. Until all of them can be drawn, [method RenderingServer.count_instances_waiting_for_pipelines] returns at least [code]1[/code], so the loading screen can wait for them.
+			[b]Always:[/b] Surfaces are left out in every picture. The project never stops for them, but they appear later.
+		</member>
+		<member name="rendering/limits/forward_renderer/merge_draws_across_depth" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], opaque instances of the same mesh, material and detail level are drawn together even if they are at different distances from the camera. This lowers the number of draw calls, but instances are only sorted front to back within each such group.
+		</member>
+		<member name="rendering/limits/forward_renderer/needed_pipelines_first" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the general shader variants that an object needs before it can be drawn are compiled before all other tasks in the queue of the [WorkerThreadPool]. Specialized variants, which only replace the general ones later, keep their low priority.
+		</member>
+		<member name="rendering/limits/forward_renderer/precompile_color_without_motion_vectors" type="bool" setter="" getter="" default="true">
+			If [code]true[/code], opaque surfaces always compile a color pipeline without motion vectors in advance. If [code]false[/code], it is only compiled once a view without motion vectors has been rendered.
+		</member>
+		<member name="rendering/limits/forward_renderer/precompile_dual_paraboloid_for_cube_shadows" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the dual paraboloid shadow pipelines are compiled in advance as soon as an [OmniLight3D] uses [constant OmniLight3D.SHADOW_CUBE], even if its shadow is turned off. While the shadow of the static objects around such a light is cached, everything that can move or change (moved objects, skinned meshes, particles and animated materials) is drawn into it with these pipelines. If [code]false[/code], they are only compiled in advance once an [OmniLight3D] uses [constant OmniLight3D.SHADOW_DUAL_PARABOLOID]. Without such a light, the project can stutter the first time something like this casts a shadow from a light with [constant OmniLight3D.SHADOW_CUBE].
+			[b]Note:[/b] Only used by the Forward+ renderer. Works best together with [member rendering/limits/forward_renderer/add_objects_when_pipelines_ready]. An [AreaLight3D] does not turn this on by itself.
+		</member>
+		<member name="rendering/limits/forward_renderer/prepare_lists_on_worker" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], worker threads look up the pipelines, buffers and uniform sets of the opaque and depth lists before the rendering thread needs them. The picture is the same in both cases.
+			[b]Note:[/b] Only used by the Forward+ renderer.
+		</member>
+		<member name="rendering/limits/forward_renderer/prepare_lists_tasks" type="int" setter="" getter="" default="1">
+			The number of worker tasks that [member rendering/limits/forward_renderer/prepare_lists_on_worker] splits a list into.
+		</member>
+		<member name="rendering/limits/forward_renderer/read_ahead" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the rendering thread asks the CPU to load the data of the next objects in a list before it reaches them.
+			[b]Note:[/b] Only used by the Forward+ renderer.
+		</member>
+		<member name="rendering/limits/forward_renderer/remember_pipeline_features" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the rendering features that a session used, such as separate specular light or a subsurface scattering radius, are stored next to the pipeline cache, together with the shader variants it used. The next session prepares pipelines and shader variants for them from the start, instead of preparing them in the first frame that uses such a feature. A feature that a session of at least ten minutes no longer uses is forgotten when that session ends.
+		</member>
+		<member name="rendering/limits/forward_renderer/show_objects_before_motion_pipelines" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], an object is shown as soon as the pipelines without motion vectors are ready. The pipelines with motion vectors are compiled in the background with low priority. Until they are ready, a moving object is drawn without its own motion vectors, so temporal effects may smear it. This shortens the first start after a driver or shader change. Only used when [member rendering/limits/forward_renderer/add_objects_when_pipelines_ready] is enabled. While a view writes the motion vectors of all objects together with their color (without [member rendering/occlusion/visbuf_hybrid], with [member rendering/anti_aliasing/quality/temporal_transition_metadata] or with MSAA), every object waits for both.
+			[b]Note:[/b] This property is only read when the project starts.
+		</member>
+		<member name="rendering/limits/forward_renderer/sort_from_last_order" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], render lists are sorted starting from the order of the previous frame, which is faster when little has changed. The order after sorting is the same in both cases.
+			[b]Note:[/b] Only used by the Forward+ renderer.
+		</member>
 		<member name="rendering/limits/global_shader_variables/buffer_size" type="int" setter="" getter="" default="65536">
 			The maximum number of uniforms that can be used by the global shader uniform buffer. Each item takes up one slot. In other words, a single uniform float and a uniform vec4 will take the same amount of space in the buffer.
 			[b]Note:[/b] When using the Compatibility renderer, most mobile devices (and all web exports) will be limited to a maximum size of 1024 due to hardware constraints.
+		</member>
+		<member name="rendering/limits/mesh/kept_surface_max_kb" type="int" setter="" getter="" default="0">
+			Mesh surfaces up to this size keep a copy of their data in system memory, so reading them back does not have to wait for the GPU. [code]0[/code] keeps no copies.
+		</member>
+		<member name="rendering/limits/mesh/kept_surfaces_budget_mb" type="int" setter="" getter="" default="256">
+			The most system memory that all copies kept by [member rendering/limits/mesh/kept_surface_max_kb] use together.
+		</member>
+		<member name="rendering/limits/meshes/make_buffer_parts_when_used" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], [member rendering/limits/meshes/make_buffers_when_used] works for each part of a mesh surface: its shape (positions and indices), its normals and tangents, and its other vertex attributes. A surface that is drawn as clusters and only needed for a shadow without clusters then only takes video memory for its shape.
+			[b]Note:[/b] This property is only read when the project starts.
+		</member>
+		<member name="rendering/limits/meshes/make_buffers_when_used" type="bool" setter="" getter="" default="false">
+			If [code]true[/code] and clusters are on (see [member rendering/occlusion/visbuf_hybrid]), a mesh surface keeps its vertex, attribute and index data in normal memory until a draw, a shadow or a read needs them on the graphics card. Surfaces that are only drawn as clusters then take no second copy of their data in video memory. The first use of a surface takes slightly longer.
+			[b]Note:[/b] This property is only read when the project starts. It only works with [member rendering/limits/meshes/share_equal_buffers] and the Forward+ renderer. Surfaces with skinning or blend shapes always get their buffers at once.
+		</member>
+		<member name="rendering/limits/meshes/share_equal_buffers" type="bool" setter="" getter="" default="true">
+			If [code]true[/code], mesh surfaces with exactly the same vertex, attribute or index data use one buffer on the graphics card. This saves memory and loading time when many mesh files hold the same model. A surface gets its own copy when its data is changed with [method RenderingServer.mesh_surface_update_vertex_region] or a similar method. Surfaces with skinning, blend shapes or [constant Mesh.ARRAY_FLAG_USE_STORAGE_BUFFER] always have their own buffers.
+			[b]Note:[/b] This property is only read when the project starts. It is only supported by the Forward+ and Mobile renderers.
 		</member>
 		<member name="rendering/limits/opengl/max_decals" type="int" setter="" getter="" default="64">
 			Max number of decals that can be rendered in a frame. This is further limited by hardware support. Setting this low will reduce memory usage, may decrease shader compile times, and may result in faster rendering on low-end, mobile, or web devices.
@@ -3773,10 +4087,34 @@
 			Max number of positional lights renderable in a frame. If more lights than this number are used, they will be ignored. Setting this low will slightly reduce memory usage and may decrease shader compile times, particularly on web. For most uses, the default value is suitable, but consider lowering as much as possible on web export.
 			[b]Note:[/b] This setting is only effective when using the Compatibility rendering method, not Forward+ and Mobile.
 		</member>
+		<member name="rendering/limits/spatial_indexer/caller_helps_workers" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the thread that renders the scene takes part in threaded culling instead of only waiting for the worker threads. Culling then also finishes while all worker threads are busy with other tasks, such as loading.
+		</member>
+		<member name="rendering/limits/spatial_indexer/change_layers_in_place" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], an object whose render layers change stays in the scene, and only its links to lights, decals and probes that treat it differently from now on are changed. The kept shadows of the sun and of lamps are drawn again only if a camera with shadows sees the object cast one before the change and not after it, or the other way around. If [code]false[/code], every change of the layers takes the object out of the scene and puts it back, which redraws every shadow it touches.
+		</member>
+		<member name="rendering/limits/spatial_indexer/cull_groups_first" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], objects are culled in groups of 64 first. A group outside the camera's view, and outside every part of a directional shadow that is drawn in this frame, is passed over with a single test. The result is the same. Makes culling cheaper in scenes with tens of thousands of objects.
+		</member>
+		<member name="rendering/limits/spatial_indexer/keep_unchanged_pairs" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], an object that moves keeps its links to the lights and volumes it still touches, and only links that begin or end are changed. The links are the same as after rebuilding all of them on every move, which is the default. Only their order can differ, which matters when an object touches more probes, decals or voxel GI volumes than the renderer can use.
+		</member>
+		<member name="rendering/limits/spatial_indexer/light_pair_margin" type="float" setter="" getter="" default="0.0">
+			If greater than [code]0.0[/code], omni, spot and area lights look for the objects around them in a box that is larger by this margin (in meters) on every side. As long as a light stays inside that box, it can move without searching for its objects again. This makes flickering lights that move a little in every frame much cheaper. The lighting itself doesn't change. Has no effect with renderers that keep a list of lights per object, such as Mobile.
+		</member>
 		<member name="rendering/limits/spatial_indexer/threaded_cull_minimum_instances" type="int" setter="" getter="" default="1000">
 			The minimum number of instances that must be present in a scene to enable culling computations on multiple threads. If a scene has fewer instances than this number, culling is done on a single thread.
 		</member>
+		<member name="rendering/limits/spatial_indexer/update_all_on_free" type="bool" setter="" getter="" default="true">
+			If [code]true[/code], freeing one object first updates every object that waits for an update, all at once. If [code]false[/code], the others wait for the next frame, where new objects are spread over several frames. This avoids long frames when many objects are added and removed at the same time.
+		</member>
 		<member name="rendering/limits/spatial_indexer/update_iterations_per_frame" type="int" setter="" getter="" default="10">
+		</member>
+		<member name="rendering/limits/time/background_free_budget_usec" type="int" setter="" getter="" default="0">
+			Time limit per frame, in microseconds, for freeing rendering resources that other threads released, for example after a garbage collection. The rest waits for the next frames, in the same order. The limit is raised step by step while more than 20,000 resources are waiting or the oldest one has waited longer than 2 seconds. If [code]0[/code], everything that is waiting is freed at once. Can be changed at run-time, for example to [code]0[/code] while a loading screen is shown.
+		</member>
+		<member name="rendering/limits/time/background_free_from_main_thread" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], textures, materials, shaders, meshes and multimeshes released on the main thread are also freed within [member rendering/limits/time/background_free_budget_usec], in the order in which they were released. Textures that show a texture of a [RenderingDevice], such as [Texture2DRD], are freed at once, because the texture behind them can be freed right after them.
 		</member>
 		<member name="rendering/limits/time/time_rollover_secs" type="float" setter="" getter="" default="3600">
 			Maximum time (in seconds) before the [code]TIME[/code] shader built-in variable rolls over. The [code]TIME[/code] variable increments by [code]delta[/code] each frame, and when it exceeds this value, it rolls over to [code]0.0[/code]. Since large floating-point values are less precise than small floating-point values, this should be set as low as possible to maximize the precision of the [code]TIME[/code] built-in variable in shaders. This is especially important on mobile platforms where precision in shaders is significantly reduced. However, if this is set too low, shader animations may appear to restart from the beginning while the project is running.
@@ -3788,9 +4126,181 @@
 			[b]Note:[/b] [member rendering/mesh_lod/lod_change/threshold_pixels] does not affect [GeometryInstance3D] visibility ranges (also known as "manual" LOD or hierarchical LOD).
 			[b]Note:[/b] This property is only read when the project starts. To adjust the automatic LOD threshold at runtime, set [member Viewport.mesh_lod_threshold] on the root [Viewport].
 		</member>
+		<member name="rendering/occlusion/cluster_change_wait_msec" type="int" setter="" getter="" default="10000">
+			The longest time, in milliseconds, that clusters stay in their old mode after [member rendering/occlusion/cluster_draw_mode] was changed, while the shaders of the surfaces in the picture are prepared for the new mode. Surfaces whose shader is not ready by then are drawn as separate objects. If there are very many of them, the change waits longer. [code]0[/code] always changes at once.
+		</member>
+		<member name="rendering/occlusion/cluster_draw_mode" type="int" setter="" getter="" default="0">
+			How surfaces that are drawn from clusters are lit.
+			[b]Own Lighting:[/b] A compute pass lights every visible point once. This is the fastest way.
+			[b]Normal Shader:[/b] The clusters are drawn with the regular shader of their material.
+		</member>
+		<member name="rendering/occlusion/cluster_skip_materials_out_of_view" type="bool" setter="" getter="" default="true">
+			If [code]true[/code], materials without a visible cluster are left out when the clusters are lit.
+		</member>
+		<member name="rendering/occlusion/last_depth_hides" type="int" setter="" getter="" default="0">
+			What is left out on the CPU while it is completely behind the depth of a recent frame, which the GPU sends back a few frames later. [code]Objects[/code] leaves out visual instances and decals, [code]Lamps[/code] leaves out lights whose whole range is hidden. While the camera moves or turns, what reaches over the edge of the older frame is always drawn, unless [code]Edges While Moving[/code] is set too: then it is only drawn if the view really opens at that part of the edge. That flag does nothing on its own. Nothing is left out if the camera has jumped, if the depth is older than a hundredth of a second, or in parts of the view that the older frame did not show. Requires [member rendering/occlusion/visbuf_live_hiz]. Set [member GeometryInstance3D.ignore_occlusion_culling] to [code]true[/code] to always draw an object. Particles and materials that ignore the depth test are always drawn. Only available in the Forward+ renderer with a perspective camera.
+		</member>
+		<member name="rendering/occlusion/unified_hiz" type="bool" setter="" getter="" default="true">
+			If [code]true[/code], one depth pyramid is built per frame and shared by occlusion culling and the screen-space effects, instead of one for each of them.
+		</member>
+		<member name="rendering/occlusion/visbuf_compact_geometry" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], clusters keep their positions and other vertex values in a smaller format, which uses about a third of the video memory.
+			[b]Note:[/b] This property is only read when the project starts.
+		</member>
+		<member name="rendering/occlusion/visbuf_cut_keep_thin" type="float" setter="" getter="" default="0.0">
+			How far cut out surfaces of the cluster renderer that are drawn smaller than their texture keep parts thinner than a pixel, such as twigs. At [code]1.0[/code] such a part covers as many dots as its alpha says instead of vanishing below the cut. Only used while temporal anti-aliasing is on. Shadows are not changed.
+		</member>
+		<member name="rendering/occlusion/visbuf_cut_mip_back" type="float" setter="" getter="" default="0.0">
+			How many mipmap levels coarser the cluster renderer reads the alpha of cut out surfaces while temporal anti-aliasing is on. [code]0.5[/code] cancels the sharper level that temporal anti-aliasing asks for. Shadows are not changed.
+		</member>
+		<member name="rendering/occlusion/visbuf_debug_view" type="int" setter="" getter="" default="0">
+			Shows clusters, triangles or detail steps of the cluster renderer in different colors.
+		</member>
+		<member name="rendering/occlusion/visbuf_draw_surfaces" type="bool" setter="" getter="" default="true">
+			If [code]true[/code], surfaces that the cluster renderer can draw are drawn from clusters only. If [code]false[/code], they are drawn in the regular way.
+		</member>
+		<member name="rendering/occlusion/visbuf_equal_depth_step" type="float" setter="" getter="" default="3.0">
+			How far surfaces at the same depth are moved apart in the cluster renderer, in ten-millionths of the depth range. This keeps them in a fixed order, so they do not flicker. [code]0.0[/code] does not move them.
+		</member>
+		<member name="rendering/occlusion/visbuf_exact_bounds" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the cluster renderer tests objects and clusters with the exact outline and the nearest point of their bounding sphere. If [code]false[/code], it tests them with a larger box and a wide margin at the edges of the view, so more clusters are drawn that nobody can see. The picture is the same.
+		</member>
+		<member name="rendering/occlusion/visbuf_finer_hidden_test" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], objects and clusters that the cluster renderer does not find hidden are tested once more against a depth level that is twice as fine. More hidden clusters are skipped this way. The picture is the same.
+		</member>
+		<member name="rendering/occlusion/visbuf_full_highlights" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], lights reflect on non-metallic surfaces in the cluster renderer with up to the full strength that their OpenPBR material asks for. If [code]false[/code], such a surface reflects at most 16 percent of a light, so polished metal that is described by its specular color instead of its metalness looks dull. Shaders outside the cluster renderer get the same result when they write [code]SPECULAR[/code] values up to [code]2.5[/code] instead of [code]1.0[/code].
+		</member>
+		<member name="rendering/occlusion/visbuf_hide_surfaces_with_depth_offset" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the cluster renderer also skips hidden objects and clusters whose material has a depth offset, such as decals and trims. They are tested at the nearest place that the largest depth offset used so far can pull them to. If [code]false[/code], such surfaces are never tested and are drawn even behind walls. The picture is the same. Has no effect with an orthogonal camera.
+		</member>
+		<member name="rendering/occlusion/visbuf_hiz_without_copy" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the depth pyramid that is built only for hiding mesh clusters starts at half resolution, straight from the depth texture, and its smaller levels are built in fewer steps. Hidden clusters are then tested against the half-resolution level or a smaller one, so a few more clusters can be drawn, but never fewer. Until something calls [code]refresh_unified_hiz[/code], [RenderSceneBuffersRD] reports that no depth pyramid is available in such frames. Has no effect in frames where screen-space reflections, screen-space indirect lighting, indirect draws or a [CompositorEffect] with resolved depth access use the pyramid.
+		</member>
+		<member name="rendering/occlusion/visbuf_hybrid" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], opaque surfaces are split into small clusters of triangles with several levels of detail. The GPU then decides for every cluster whether it is visible and how detailed it has to be.
+			[b]Note:[/b] Only used by the Forward+ renderer.
+		</member>
+		<member name="rendering/occlusion/visbuf_keep_surfaces" type="bool" setter="" getter="" default="true">
+			If [code]true[/code], the list of surfaces drawn from clusters is kept on the GPU and only updated for objects that change. If [code]false[/code], it is sent again in every frame.
+		</member>
+		<member name="rendering/occlusion/visbuf_live_hiz" type="bool" setter="" getter="" default="true">
+			If [code]true[/code], clusters that were hidden in the previous frame are tested again against the depth of the current frame, so nothing that just became visible is missing.
+		</member>
+		<member name="rendering/occlusion/visbuf_lock_open_edges" type="bool" setter="" getter="" default="true">
+			If [code]true[/code], the open edges of a mesh keep their shape in the coarser levels of its clusters. This avoids gaps between neighboring meshes.
+		</member>
+		<member name="rendering/occlusion/visbuf_lod_error_px" type="float" setter="" getter="" default="1.0">
+			The largest difference, in pixels, between the drawn level of a cluster and the full detail. [code]0.0[/code] uses the mesh LOD threshold of the viewport.
+		</member>
+		<member name="rendering/occlusion/visbuf_look_again_after_nodes" type="bool" setter="" getter="" default="true">
+			If [code]true[/code], the second test of [member rendering/occlusion/visbuf_live_hiz] also covers clusters whose whole group was hidden in the previous frame.
+		</member>
+		<member name="rendering/occlusion/visbuf_mesh_lists_direct" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the culling steps of the cluster path write the lists the mesh shaders draw themselves, and three sorting steps per look are skipped. Needs [code]rendering/occlusion/visbuf_mesh_shaders[/code]. It has no effect while [code]rendering/occlusion/visbuf_near_first[/code] is on, or with [code]rendering/occlusion/visbuf_sw_raster[/code]. The same clusters are drawn either way.
+			[b]Note:[/b] This property is only read when the project starts.
+		</member>
+		<member name="rendering/occlusion/visbuf_mesh_shaders" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], clusters are drawn with mesh shaders on GPUs that support them. The picture is the same in both cases.
+			[b]Note:[/b] This property is only read when the project starts.
+		</member>
+		<member name="rendering/occlusion/visbuf_mirror_inputs" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the cluster renderer writes what screen-space reflections need while it lights its surfaces, and the reflections are added to them afterwards. If [code]false[/code], the materials of all clusters are read in an extra step before the reflections. Has no effect in frames where something else needs the normals of clusters before lighting, such as screen-space indirect lighting, global illumination or ambient occlusion that does not use [member rendering/environment/gtao/normals_from_depth], in frames with the stochastic reflections, and in frames with full-size reflections unless [member rendering/environment/screen_space_lighting/legacy_last_frame_source] is enabled.
+		</member>
+		<member name="rendering/occlusion/visbuf_near_first" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], near clusters are drawn before distant ones, so more hidden points are skipped.
+		</member>
+		<member name="rendering/occlusion/visbuf_own_light_parts" type="int" setter="" getter="" default="127">
+			The parts of the lighting that are calculated if [member rendering/occlusion/cluster_draw_mode] is [b]Own Lighting[/b]. Leaving out a part is only meant for finding faults.
+		</member>
+		<member name="rendering/occlusion/visbuf_pack_small_batches" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the first culling step of the cluster path tests copies of several batches in one compute group when the batches hold few copies. Otherwise every batch takes a group of 64 threads of its own. The same clusters are drawn either way.
+			[b]Note:[/b] This property is only read when the project starts.
+		</member>
+		<member name="rendering/occlusion/visbuf_placement_tree" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the objects of the cluster renderer are grouped, so the GPU can skip many hidden objects at once. Needs [member rendering/occlusion/visbuf_keep_surfaces].
+			[b]Note:[/b] This property is only read when the project starts.
+		</member>
+		<member name="rendering/occlusion/visbuf_pool_limit_mb" type="int" setter="" getter="" default="512">
+			The most video memory that the geometry of the cluster renderer uses. Once it is full, coarser levels are drawn instead of the missing ones.
+		</member>
+		<member name="rendering/occlusion/visbuf_pool_start_clusters_mb" type="int" setter="" getter="" default="0">
+			Start size (in MiB) of the cluster descriptions in video memory. If [code]0[/code], the size is 9 percent of [member rendering/occlusion/visbuf_pool_start_mb].
+			[b]Note:[/b] This property is only read when the project starts.
+		</member>
+		<member name="rendering/occlusion/visbuf_pool_start_mb" type="int" setter="" getter="" default="0">
+			The video memory that is reserved at the start for the geometry of the cluster renderer. A value close to what the project needs avoids pauses while the memory grows.
+			[b]Note:[/b] This property is only read when the project starts.
+		</member>
+		<member name="rendering/occlusion/visbuf_pool_start_triangles_mb" type="int" setter="" getter="" default="0">
+			Start size (in MiB) of the cluster corner lists in video memory. If [code]0[/code], the size is 27 percent of [member rendering/occlusion/visbuf_pool_start_mb].
+			[b]Note:[/b] This property is only read when the project starts.
+		</member>
+		<member name="rendering/occlusion/visbuf_pool_start_vertices_mb" type="int" setter="" getter="" default="0">
+			Start size (in MiB) of the cluster corners in video memory. If [code]0[/code], the size is 64 percent of [member rendering/occlusion/visbuf_pool_start_mb].
+			[b]Note:[/b] This property is only read when the project starts.
+		</member>
+		<member name="rendering/occlusion/visbuf_reflections_share_hiz" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], half-size screen-space reflections use the depth pyramid that was built for the second look of the mesh clusters instead of a new one. Clusters that this second look finds are missing for one frame in the coarser levels of the pyramid, as they are in the picture of the frame before that the reflections show. Together with [member rendering/occlusion/visbuf_hiz_without_copy], the full-size level of the pyramid is left out in such frames.
+		</member>
+		<member name="rendering/occlusion/visbuf_resolve_variants" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the pass that lights the mesh clusters uses a pipeline made for the features that the current frame needs, such as decals, reflection probes or wet surfaces, instead of testing them for every pixel. Each pipeline is compiled in the background when its combination of features is first seen. The general pipeline is used until then, so no frame waits. The picture is the same. Only available in the Forward+ renderer.
+		</member>
+		<member name="rendering/occlusion/visbuf_resolve_variants_know_all" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the pipelines of [member rendering/occlusion/visbuf_resolve_variants] also contain everything else that is the same for the whole frame, such as whether lamps are in view and the number of samples of the shadow filter. More pipelines are compiled in the background. The picture is the same.
+		</member>
+		<member name="rendering/occlusion/visbuf_shadow_error_texels" type="float" setter="" getter="" default="0.0">
+			The largest difference, in points of the shadow map, between the drawn level of a cluster and the full detail in directional shadows. A shadow map that is kept for several frames is then measured by its own points only, so a shadow drawn from far away does not stay coarse when the camera comes closer. All other shadows may also use the level that the camera sees. [code]0.0[/code] always uses the level that the camera sees. Only used if [member rendering/occlusion/visbuf_shadows] is [code]true[/code].
+		</member>
+		<member name="rendering/occlusion/visbuf_shadow_least_objects" type="int" setter="" getter="" default="16">
+			A part of a directional shadow map whose surfaces fill fewer groups than this value is drawn the normal way, because clusters cost a fixed amount per part. One surface of an object, or of up to 64 copies of a [MultiMesh], fills one group. Only used if [member rendering/occlusion/visbuf_shadows] is [code]true[/code].
+		</member>
+		<member name="rendering/occlusion/visbuf_shadows" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], directional shadows of surfaces in the cluster renderer are also drawn from clusters.
+		</member>
+		<member name="rendering/occlusion/visbuf_skip_covered_pixels" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the pass that lights the mesh clusters leaves out the pixels where another opaque object, such as terrain, a plant or a person, is in front of the whole cluster triangle and is drawn over it later. A triangle that reaches in front of the other object is still lit. Has no effect while an opaque material with a stencil mode is visible. Only available in the Forward+ renderer.
+		</member>
+		<member name="rendering/occlusion/visbuf_skip_covered_textures" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], pixels left out by [member rendering/occlusion/visbuf_skip_covered_pixels] also skip reading their textures, weather and decals, except where a lit pixel next to them needs their normal. The picture and the texture streaming stay the same. Has no effect while [member rendering/occlusion/visbuf_skip_covered_pixels] is [code]false[/code]. Only available in the Forward+ renderer.
+		</member>
+		<member name="rendering/occlusion/visbuf_smallest_object_px" type="float" setter="" getter="" default="0.0">
+			Surfaces drawn as clusters whose bounding sphere covers fewer points of the picture than this value are left out of the main view. Many small surfaces next to each other can form one large thing, so values above [code]1.0[/code] can take visible parts out of far buildings. If [code]0.0[/code], nothing is left out.
+		</member>
+		<member name="rendering/occlusion/visbuf_soft_cut" type="float" setter="" getter="" default="0.0">
+			Width in pixels of the soft edge of cut out surfaces in the cluster renderer, such as leaves. The edge is drawn as dots that change every frame, so that temporal anti-aliasing can average them. Only used while temporal anti-aliasing is on. Shadows are not changed. [code]0.0[/code] cuts hard.
+		</member>
+		<member name="rendering/occlusion/visbuf_spread_new_trees" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the rendering thread spends at most about an eighth of a frame on taking over finished cluster trees, and one long frame does not make the next frame catch up at once. Finer steps get what new clusters leave of 1 MB per frame, but at least 256 KB. Their data is freed on a worker thread. Surfaces that wait longer for their clusters are drawn with their mesh until then.
+		</member>
+		<member name="rendering/occlusion/visbuf_sw_raster" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], small clusters are drawn by a compute shader instead of the rasterizer of the GPU.
+			[b]Note:[/b] This property is only read when the project starts.
+		</member>
+		<member name="rendering/occlusion/visbuf_sw_threshold_px" type="float" setter="" getter="" default="8.0">
+			Clusters below this size, in pixels, are drawn by the compute shader of [member rendering/occlusion/visbuf_sw_raster].
+		</member>
+		<member name="rendering/occlusion/visbuf_tree_pack" type="String" setter="" getter="" default="&quot;&quot;">
+			The file with saved clusters. Meshes that are listed in it load their clusters instead of building them while the project runs.
+		</member>
+		<member name="rendering/occlusion/visbuf_tree_pack_names_root" type="String" setter="" getter="" default="&quot;&quot;">
+			If a mesh is not found in [member rendering/occlusion/visbuf_tree_pack], it is looked up once more with this folder in place of the part of its path before [code]/meshes/[/code]. This finds meshes that were saved under a different folder.
+		</member>
+		<member name="rendering/occlusion/visbuf_trees_before_pipelines" type="bool" setter="" getter="" default="true">
+			If [code]true[/code], the clusters of a mesh are built as soon as it is loaded, instead of after the pipelines of its materials are ready.
+		</member>
 		<member name="rendering/occlusion_culling/bvh_build_quality" type="int" setter="" getter="" default="2">
 			The [url=https://en.wikipedia.org/wiki/Bounding_volume_hierarchy]Bounding Volume Hierarchy[/url] quality to use when rendering the occlusion culling buffer. Higher values will result in more accurate occlusion culling, at the cost of higher CPU usage. See also [member rendering/occlusion_culling/occlusion_rays_per_thread].
 			[b]Note:[/b] This property is only read when the project starts. To adjust the BVH build quality at runtime, use [method RenderingServer.viewport_set_occlusion_culling_build_quality].
+		</member>
+		<member name="rendering/occlusion_culling/caller_helps_workers" type="bool" setter="" getter="" default="true">
+			If [code]true[/code], the thread that updates the occlusion culling buffer processes part of the rays itself instead of only waiting for the worker threads. This prevents long frames when all worker threads are busy.
+		</member>
+		<member name="rendering/occlusion_culling/embree_threads" type="int" setter="" getter="" default="2">
+			The number of threads Embree uses to rebuild the occluder BVH in the background after occluders have changed. Higher values finish the rebuild sooner, but the threads compete with rendering for the CPU.
+		</member>
+		<member name="rendering/occlusion_culling/front_faces_only" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], an occluder triangle only hides things from viewers who see its front side (clockwise winding). Occluders made from the triangles of rendered meshes then hide exactly what the rendered mesh covers, even if it has only one side.
 		</member>
 		<member name="rendering/occlusion_culling/jitter_projection" type="bool" setter="" getter="" default="true">
 			If [code]true[/code], the projection used for rendering the occlusion buffer will be jittered. This can help prevent objects being incorrectly culled when visible through small gaps.
@@ -3798,6 +4308,18 @@
 		<member name="rendering/occlusion_culling/occlusion_rays_per_thread" type="int" setter="" getter="" default="512">
 			The number of occlusion rays traced per CPU thread. Higher values will result in more accurate occlusion culling, at the cost of higher CPU usage. The occlusion culling buffer's pixel count is roughly equal to [code]occlusion_rays_per_thread * number_of_logical_cpu_cores[/code], so it will depend on the system's CPU. Therefore, CPUs with fewer cores will use a lower resolution to attempt keeping performance costs even across devices. See also [member rendering/occlusion_culling/bvh_build_quality].
 			[b]Note:[/b] This property is only read when the project starts. To adjust the number of occlusion rays traced per thread at runtime, use [method RenderingServer.viewport_set_occlusion_rays_per_thread].
+		</member>
+		<member name="rendering/occlusion_culling/prepare_on_workers" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], worker threads begin with the occlusion culling buffer of the first 3D viewport at the start of the frame, while the scene is still being updated, so the thread that renders does not have to wait for it later. Changes to occluders take effect one frame later.
+		</member>
+		<member name="rendering/occlusion_culling/unified_hiz_for_indirect_draws" type="bool" setter="" getter="" default="true">
+			If [code]true[/code], the depth pyramid is built whenever a mesh surface with indirect draws is visible. If [code]false[/code], it is only built when an effect that reads it is active, and the second indirect depth pass is skipped when it is not built.
+		</member>
+		<member name="rendering/occlusion_culling/unified_hiz_half_size" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the depth pyramid that [method RenderSceneBuffersRD.get_hiz_texture] returns begins at half the size of the picture. Together with [member rendering/occlusion/visbuf_hiz_without_copy], the full-size level is then left out, as long as no other effect needs it, which saves the GPU a step that the rest of the pyramid has to wait for. Occlusion culling that reads the pyramid can hide a little less, because its finest level is coarser. It never hides more.
+		</member>
+		<member name="rendering/occlusion_culling/unified_hiz_once_per_picture" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], [method RenderSceneBuffersRD.refresh_unified_hiz] keeps the depth pyramid that this picture already has, and the pyramid is not built again after the second look of indirect draws. The pyramid can then lack a few surfaces that were drawn after it, so occlusion culling hides the same or a little less, never more. Has no effect on pictures whose other effects need the full-size level, see [member rendering/occlusion_culling/unified_hiz_half_size].
 		</member>
 		<member name="rendering/occlusion_culling/use_occlusion_culling" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], [OccluderInstance3D] nodes will be usable for occlusion culling in 3D in the root viewport. In custom viewports, [member Viewport.use_occlusion_culling] must be set to [code]true[/code] instead.
@@ -3955,9 +4477,42 @@
 			If [code]true[/code], the Forward+ renderer will fall back to Vulkan if Direct3D 12 (on Windows) or Metal (on macOS x86_64) are not supported. The fallback is always attempted regardless of this setting if Direct3D 12 (Windows) or Metal (macOS) driver support was disabled at compile time.
 			[b]Note:[/b] This setting is implemented on Windows and macOS.
 		</member>
+		<member name="rendering/rendering_device/graph/early_secondary_chunk_kb" type="int" setter="" getter="" default="128">
+			Size of recorded draw commands (in kibibytes) that one worker thread writes to its command buffer when [member rendering/rendering_device/graph/early_secondary_recording] is enabled. A bigger draw list is cut into up to four parts of about this size.
+		</member>
+		<member name="rendering/rendering_device/graph/early_secondary_min_kb" type="int" setter="" getter="" default="64">
+			Smallest draw list (in kibibytes of recorded draw commands) that is handed to worker threads as soon as it is complete when [member rendering/rendering_device/graph/early_secondary_recording] is enabled. Smaller draw lists are recorded at the end of the frame.
+		</member>
+		<member name="rendering/rendering_device/graph/early_secondary_recording" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], a big draw list is written to its command buffers by worker threads as soon as it is complete, while the rendering thread goes on with the next part of the frame. If [code]false[/code], all draw lists are written at the end of the frame.
+			This shortens the end of the frame when the scene has big draw lists and worker threads are free. The rendered image is the same.
+			[b]Note:[/b] This setting is only effective for the main rendering device when using the Vulkan driver.
+		</member>
+		<member name="rendering/rendering_device/graph/end_frame_on_own_thread" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the end of each frame (writing the recorded commands into the command buffer, submitting and presenting it) runs on a dedicated thread while the render thread starts the next frame. One frame is handed over at a time. Has an effect only with Vulkan, at least two frames in the queue ([member rendering/rendering_device/vsync/frame_queue_size]) and without XR. Requires a restart.
+		</member>
+		<member name="rendering/rendering_device/graph/send_frame_in_parts" type="int" setter="" getter="" default="0">
+			If not [code]0[/code], the first part of each frame is submitted to the GPU while the render thread still records the rest, so the GPU starts earlier. [code]1[/code] sends the frame up to the end of the depth prepass, [code]2[/code] up to the end of the shadow passes, [code]3[/code] does the same and also sends the opaque pass as a part of its own. Each part waits on the GPU for the one before it. Works only together with [member rendering/rendering_device/graph/end_frame_on_own_thread] and only in the Forward+ renderer. Requires a restart.
+		</member>
+		<member name="rendering/rendering_device/make_effect_programs_on_first_use" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the programs of effects such as global illumination, screen-space effects, fog and local exposure are made when a frame first needs them, instead of all at once when the renderer starts. Effects that are never switched on then take no video memory in the driver. The first frame that uses an effect takes longer, much longer when the pipeline cache does not hold it yet. Only read when the effects are set up.
+		</member>
+		<member name="rendering/rendering_device/make_replaced_sets_when_bound" type="bool" setter="" getter="" default="true">
+			If [code]true[/code], replacing a texture only marks the uniform sets that use it. Sets that were bound in the last frames are made again once at the start of the next frame, all others when they are bound the next time. This keeps texture streaming cheap in scenes with many materials. If [code]false[/code], every uniform set is made again at once for each replaced texture.
+		</member>
 		<member name="rendering/rendering_device/pipeline_cache/enable" type="bool" setter="" getter="" default="true">
 			Enable the pipeline cache that is saved to disk if the graphics API supports it.
 			[b]Note:[/b] This property is unable to control the pipeline caching the GPU driver itself does. Only turn this off along with deleting the contents of the driver's cache if you wish to simulate the experience a user will get when starting the game for the first time.
+		</member>
+		<member name="rendering/rendering_device/pipeline_cache/file_key" type="String" setter="" getter="" default="&quot;&quot;">
+			If not empty, this text becomes part of the name of the pipeline cache file. Give every build of a project with its own shaders another text, and each build only loads and saves the pipelines it uses itself.
+			[b]Note:[/b] Changing this property requires a restart to take effect.
+		</member>
+		<member name="rendering/rendering_device/pipeline_cache/join_new_at_mb" type="int" setter="" getter="" default="256">
+			The size in MiB at which the separate file with new pipelines is joined into the main pipeline cache file when the application quits. Only used if [member rendering/rendering_device/pipeline_cache/keep_new_apart] is [code]true[/code].
+		</member>
+		<member name="rendering/rendering_device/pipeline_cache/keep_new_apart" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the pipeline cache file of earlier sessions is only read, and pipelines that are not in it are collected and saved in a second, small file. This avoids collecting and writing a large file again for every few new pipelines. Only supported by the Vulkan driver, and only used if the driver supports pipeline creation cache control.
 		</member>
 		<member name="rendering/rendering_device/pipeline_cache/max_size_mb" type="int" setter="" getter="" default="2048">
 			The largest pipeline cache file, in mebibytes, that is loaded when the project starts. The cache keeps every pipeline it has ever stored, including those of earlier versions of the project, so the file only grows. A file larger than this limit is ignored and replaced by a new cache, which may result in stuttering until the pipelines in use have been compiled again. The limit applies to loading only: a run always saves its whole cache, and prints a warning when the cache grows past the limit. If one run alone compiles more than the limit, every start discards the file, so raise the value. Set to [code]0[/code] to disable the limit.
@@ -3966,9 +4521,23 @@
 		<member name="rendering/rendering_device/pipeline_cache/save_chunk_size_mb" type="float" setter="" getter="" default="3.0">
 			Determines at which interval pipeline cache is saved to disk. The lower the value, the more often it is saved.
 		</member>
+		<member name="rendering/rendering_device/pipeline_cache/save_while_running" type="bool" setter="" getter="" default="true">
+			If [code]false[/code], the pipeline cache is only saved when the project closes. The size of the cache is then not asked after every new pipeline, and no copy of the whole cache is made while the project runs. With a large cache both can hold up frames.
+			[b]Note:[/b] Changing this property requires a restart to take effect.
+		</member>
+		<member name="rendering/rendering_device/replace_texture_contents" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], a texture that texture streaming loads again in another size keeps its identity and only its contents change. The uniform sets that use it do not have to be searched and entered again one by one, which takes most of the time when hundreds of materials share a texture. If [code]false[/code], the new texture replaces the old one in every uniform set.
+		</member>
 		<member name="rendering/rendering_device/staging_buffer/block_size_kb" type="int" setter="" getter="" default="256">
 			The size of a block allocated in the staging buffers. Staging buffers are the intermediate resources the engine uses to upload or download data to the GPU. This setting determines the max amount of data that can be transferred in a copy operation. Increasing this will result in faster data transfers at the cost of extra memory.
 			[b]Note:[/b] This property is only read when the project starts. There is currently no way to change this value at run-time.
+		</member>
+		<member name="rendering/rendering_device/staging_buffer/clear_zeros_from_kb" type="int" setter="" getter="" default="0">
+			Vertex, index and storage buffers of at least this size whose initial data is all zero are cleared by the GPU instead of receiving the zeros as an upload, and they are placed in regular GPU memory. [code]0[/code] always uploads. Has no effect on drivers that cannot clear buffers on a copy queue (Direct3D 12). Requires a restart.
+		</member>
+		<member name="rendering/rendering_device/staging_buffer/large_upload_buffers" type="int" setter="" getter="" default="0">
+			The number of 64 MiB upload buffers in system memory that are created when the project starts. Uploads of new textures and buffers between 8 MiB and 64 MiB then only use these and wait until one of them is free. With [code]0[/code], a large upload can create a new buffer of its size at any time, which can hold up the GPU for several tens of milliseconds on some systems. With only one or two of them, several large uploads in the same frame can make that frame wait for each other.
+			[b]Note:[/b] Changing this property requires a restart to take effect.
 		</member>
 		<member name="rendering/rendering_device/staging_buffer/max_size_mb" type="int" setter="" getter="" default="128">
 			The maximum amount of memory allowed to be used by staging buffers. If the amount of data being uploaded or downloaded exceeds this amount, the GPU will stall and wait for previous frames to finish.
@@ -3989,6 +4558,30 @@
 			Try the [url=https://darksylinc.github.io/vsync_simulator/]V-Sync Simulator[/url], an interactive interface that simulates presentation to better understand how it is affected by different variables under various conditions.
 			[b]Note:[/b] This property is only read when the project starts. There is currently no way to change this value at run-time.
 		</member>
+		<member name="rendering/rendering_device/vsync/hand_over_frames" type="int" setter="" getter="" default="0">
+			With [member display/window/vsync/vsync_mode] set to [b]Disabled[/b], which frames are handed to the main window. Each hand-over takes time on the GPU, and the monitor only ever shows the last one before each of its refreshes. All frames are drawn completely in every case, so tools that count the frames of the window show a smaller number than [method Performance.get_monitor].
+			[b]All:[/b] Every frame is handed over.
+			[b]Those That May Be Shown:[/b] Frames that will surely be replaced by a newer one before the next refresh are not handed over.
+			[b]One For Each Refresh:[/b] Only the newest frame that will surely be finished before the next refresh is handed over. This saves the most, but the frame can be slightly older when it is shown.
+			[b]Note:[/b] Only used by the Vulkan driver on Windows, and only while the window is on a monitor whose refresh rate is known. Has no effect in low-processor mode. Before code that blocks for a long time, use [method RenderingServer.force_draw], which always hands its frame over.
+		</member>
+		<member name="rendering/rendering_device/vsync/present_on_own_queue" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], finished frames are handed to the window on a second queue of the GPU, if it has one that supports this. The next frame then does not have to wait for the hand-over.
+			[b]Note:[/b] This property is only read when the project starts. Only used by the Vulkan driver.
+		</member>
+		<member name="rendering/rendering_device/vsync/present_through_dxgi" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], finished frames are handed to the window through DXGI, the way Direct3D programs do it, instead of through a Vulkan swapchain. The GPU then waits for a free image of the engine's own instead of an image of the window, which helps when the window is composed by the desktop. Falls back to a Vulkan swapchain when the window is transparent, uses HDR output, or the graphics driver cannot share images with Direct3D 11.
+			While this is in use, [member rendering/rendering_device/vsync/present_on_own_queue] has no effect.
+			[b]Note:[/b] This property is only read when the project starts. Only used by the Vulkan driver on Windows.
+		</member>
+		<member name="rendering/rendering_device/vsync/present_through_dxgi_from_memory_mb" type="int" setter="" getter="" default="0">
+			The least memory of a graphics card for which [member rendering/rendering_device/vsync/present_through_dxgi] is used, in mebibytes. Graphics drivers can reserve several hundred mebibytes more for a window that gets its frames through DXGI, which a small card needs for textures. If [code]0[/code], it is used on every card.
+			[b]Note:[/b] This property is only read when the project starts.
+		</member>
+		<member name="rendering/rendering_device/vsync/present_through_dxgi_size" type="Vector2i" setter="" getter="" default="Vector2i(0, 0)">
+			The largest size of the frames that are handed to a window with [member rendering/rendering_device/vsync/present_through_dxgi]. When the window is wider and higher than this, for example in full screen mode, the frame is made in this size and Windows stretches it over the window. Most graphics cards do that while they send the frame to the monitor, so it costs no rendering time. Use it together with a [member Window.content_scale_mode] of [constant Window.CONTENT_SCALE_MODE_VIEWPORT] and the same [member Window.content_scale_size]. If a component is [code]0[/code], frames always have the size of the window.
+			[b]Note:[/b] This property is only read when the project starts.
+		</member>
 		<member name="rendering/rendering_device/vsync/swapchain_image_count" type="int" setter="" getter="" default="3">
 			The number of images the swapchain will consist of (back buffers + front buffer).
 			[code]2[/code] corresponds to double-buffering and [code]3[/code] to triple-buffering.
@@ -3998,8 +4591,24 @@
 			[b]Note:[/b] Changes to this setting will only be applied on startup or when the swapchain is recreated (e.g. when setting the V-Sync mode).
 			[b]Note:[/b] Some platforms may restrict the actual value.
 		</member>
+		<member name="rendering/rendering_device/vsync/copy_to_window_on_its_own" type="bool" setter="" getter="" default="true">
+			If [code]true[/code], the copy of the finished picture into the window is sent to the GPU as a separate piece of work after the rest of the frame. If [code]false[/code], it is sent together with the frame, which saves the GPU one hand-over per frame, but all color passes of the frame then wait until the window has a free image. The picture is the same in both cases.
+			[b]Note:[/b] This property is only read when the project starts. Only used by the Vulkan driver.
+		</member>
+		<member name="rendering/rendering_device/vsync/wait_for_window_image_at_copy" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], only the last part of a frame, the copy of the finished picture into the window, waits until the window has a free image. The rest of the frame starts at once. If [code]false[/code], all color passes of the frame wait for that image, so the GPU can stand idle at the start of a frame. The picture is the same in both cases.
+			[b]Note:[/b] This property is only read when the project starts. Only used by the Vulkan driver.
+		</member>
+		<member name="rendering/rendering_device/vulkan/fill_memory_gaps_first" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], a new resource takes the smallest gap in the video memory blocks that it fits into, and large render targets get their own memory. This leaves less empty video memory behind when the use goes up and down, for example with texture streaming. If [code]false[/code], the first gap that is found quickly is taken.
+			[b]Note:[/b] Changing this property requires a restart to take effect.
+		</member>
 		<member name="rendering/rendering_device/vulkan/mappable_memory_reserve_mb" type="int" setter="" getter="" default="-1">
 			Amount of host-visible video memory (in MiB) to allocate at startup for buffers that are created outside the rendering thread on devices with Resizable BAR. Allocating new video memory blocks while rendering can stall the GPU for tens of milliseconds on some platforms; reserved blocks are reused instead. [code]-1[/code] reserves one sixteenth of the video memory heap on GPUs with at least 10 GiB of video memory, and nothing on smaller GPUs. [code]0[/code] disables the reserve. The reserve never exceeds half of the heap.
+			[b]Note:[/b] Changing this property requires a restart to take effect.
+		</member>
+		<member name="rendering/rendering_device/vulkan/max_descriptors_per_grown_pool" type="int" setter="" getter="" default="0">
+			The largest number of descriptor sets in one pool. The first pools of a kind hold [member rendering/rendering_device/vulkan/max_descriptors_per_pool] sets, later ones a quarter of the sets that already exist, up to this number. The driver takes at least 64 KiB of video memory per pool, so many small pools waste memory in scenes with many materials. If [code]0[/code], pools do not grow. Pools for a single frame never grow.
 			[b]Note:[/b] Changing this property requires a restart to take effect.
 		</member>
 		<member name="rendering/rendering_device/vulkan/max_descriptors_per_pool" type="int" setter="" getter="" default="64">
@@ -4007,9 +4616,31 @@
 			A larger number is more efficient up to a limit, after that it will only waste RAM (maximum efficiency is achieved when there is no more than 1 pool per frame). A small number could end up with one pool per descriptor, which negatively impacts performance.
 			[b]Note:[/b] Changing this property requires a restart to take effect.
 		</member>
+		<member name="rendering/rendering_device/vulkan/memory_budget_query_interval_ms" type="int" setter="" getter="" default="0">
+			Shortest time in milliseconds between two questions to the graphics driver about the video memory budget. Between them the last answer is used again. The question can wait for the operating system. With [code]0[/code] the driver is asked after every 30 memory operations.
+			[b]Note:[/b] Changing this property requires a restart to take effect.
+		</member>
+		<member name="rendering/rendering_device/vulkan/memory_block_size_mb" type="int" setter="" getter="" default="256">
+			Size (in MiB) of the blocks in which video memory is taken from the driver. Smaller blocks leave less empty video memory behind when the use goes up and down, for example with texture streaming. Larger blocks are taken less often. Resources larger than half a block get their own memory.
+			[b]Note:[/b] Changing this property requires a restart to take effect.
+		</member>
 		<member name="rendering/rendering_device/vulkan/memory_reserve_mb" type="int" setter="" getter="" default="-1">
 			Amount of video memory (in MiB) to allocate at startup for buffers and sampled textures. Allocating new video memory blocks while rendering can stall the GPU for tens of milliseconds on some platforms; reserved blocks are reused instead. [code]-1[/code] reserves one quarter of the video memory heap on GPUs with at least 10 GiB of video memory, and nothing on smaller GPUs. [code]0[/code] disables the reserve. The reserve never exceeds half of the heap.
 			[b]Note:[/b] Changing this property requires a restart to take effect.
+		</member>
+		<member name="rendering/rendering_device/vulkan/separate_images_from_kb" type="int" setter="" getter="" default="0">
+			If not [code]0[/code], textures of at least this size in kibibytes that are not render targets get a memory block of their own. The block of a texture that is freed is used again for the next one of exactly the same size, at most one empty block per size is kept. The number of such blocks is limited to half of the allocations that the device allows, further textures share blocks again. Streamed textures come and go all the time. If they share their blocks with many small buffers that stay, each swap leaves a hole that fits nothing else, and the blocks can never be returned.
+		</member>
+		<member name="rendering/rendering_device/vulkan/skip_optimization_of_general_pipelines" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the general pipelines that stand in until the pipeline for an object's exact features is ready are compiled with [code]VK_PIPELINE_CREATE_DISABLE_OPTIMIZATION_BIT[/code]. The driver may then need less time for them on a first start, but surfaces drawn with them cost more GPU time. Only used by the Forward+ renderer on Vulkan.
+			[b]Note:[/b] This property is only read when the project starts.
+		</member>
+		<member name="rendering/rendering_device/vulkan/trim_command_pools_msec" type="int" setter="" getter="" default="0">
+			How often each command pool gives back the video memory that its last recording did not need, in milliseconds. Without this, a pool keeps the memory of its largest recording for ever, for example from loading a scene. If [code]0[/code], pools keep their memory. Needs Vulkan 1.1.
+			[b]Note:[/b] Changing this property requires a restart to take effect.
+		</member>
+		<member name="rendering/scaling_3d/skip_pass_at_same_size" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], viewports with bilinear or nearest 3D scaling and FXAA or SMAA do not copy the picture through an extra scaling pass while the 3D resolution equals the viewport size.
 		</member>
 		<member name="rendering/scaling_3d/fsr_sharpness" type="float" setter="" getter="" default="0.2">
 			Determines how sharp the upscaled image will be when using the FSR upscaling mode. Sharpness halves with every whole number. Values go from 0.0 (sharpest) to 2.0. Values above 2.0 won't make a visible difference.
@@ -4091,13 +4722,61 @@
 		<member name="rendering/textures/lossless_compression/force_png" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], the texture importer will import lossless textures using the PNG format. Otherwise, it will default to using WebP.
 		</member>
+		<member name="rendering/textures/portable_compressed/max_size" type="int" setter="" getter="" default="0">
+			The largest width or height in pixels that a VRAM-compressed [PortableCompressedTexture2D] with mipmaps keeps in video memory. Larger mipmap levels are skipped when the texture is loaded. The size reported by the texture does not change. If [code]0[/code], textures are always loaded at full size.
+		</member>
+		<member name="rendering/textures/portable_compressed/pack_raw_data" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], a [PortableCompressedTexture2D] that is marked as S3TC but holds uncompressed pixels is compressed while it is loaded. Such files are written by an engine that has no S3TC compressor. This needs a quarter to an eighth of the video memory and some time on the thread that loads the texture.
+		</member>
+		<member name="rendering/textures/screen_copy/mipmaps_at_once" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the copy of the screen that shaders read with [code]hint_screen_texture[/code] and its mipmaps are written five levels at a time. By default, every mipmap waits for the one before it, which keeps the GPU idle for most of the small levels. The values are the same, apart from rounding.
+			[b]Note:[/b] This property is only supported in the Forward+ renderer.
+		</member>
+		<member name="rendering/textures/streaming/coarsen_least_visible_first" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], textures in view that are reduced to stay within [member rendering/textures/streaming/memory_budget_mb] are taken in the order of how little of it can be seen. A texture that is loaded almost one mipmap level finer than its surface needs goes first, and one on a surface close to the camera goes last. No texture loses a second level while others lose none. A texture that is visibly too soft no longer waits for [member rendering/textures/streaming/hold_coarsened_level_msec]. If [code]false[/code], the largest texture is always reduced first, which often is the one closest to the camera.
+			[b]Note:[/b] This has no effect if [member rendering/textures/streaming/memory_budget_enabled] is [code]false[/code].
+		</member>
+		<member name="rendering/textures/streaming/coarsen_unseen_at_once" type="bool" setter="" getter="" default="false">
+			If [code]true[/code] and [member rendering/textures/streaming/memory_budget_mb] is exceeded, textures that are no longer visible are reduced to their lowest allowed resolution in one operation, the ones that have not been visible for the longest time first, before any visible texture is reduced. They get their resolution back only once they are visible again, as with [member rendering/textures/streaming/sharpen_only_in_view]. If [code]false[/code], textures are reduced by one mipmap level at a time, which can take several operations for the same texture.
+			[b]Note:[/b] This has no effect if [member rendering/textures/streaming/memory_budget_enabled] is [code]false[/code].
+		</member>
 		<member name="rendering/textures/streaming/enabled" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], enables texture streaming. This system dynamically loads and unloads texture mipmaps based on visibility, reducing VRAM usage. Useful for projects with many large textures.
+		</member>
+		<member name="rendering/textures/streaming/free_before_sharpening" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], a texture becomes sharper only once other textures were reduced so far that the memory in use stays below [member rendering/textures/streaming/memory_budget_mb] plus 5 percent. The largest ones are reduced first. When many new textures come into view at once, the memory in use then no longer rises far above the budget for some seconds, and some textures become sharp a little later. If nothing is left to reduce, textures become sharper as if this was [code]false[/code].
+			[b]Note:[/b] This has no effect if [member rendering/textures/streaming/memory_budget_enabled] is [code]false[/code].
+		</member>
+		<member name="rendering/textures/streaming/free_largest_first" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], textures that are to be reduced are reduced in the order of the memory that this frees, the largest first. The memory in use then falls below [member rendering/textures/streaming/memory_budget_mb] with fewer operations, and more of the operations that [member rendering/textures/streaming/max_ops_per_second] allows are left for textures that are to become sharper. If [code]false[/code], the ones that lose the most mipmap levels are reduced first, even if they are small.
+			[b]Note:[/b] This has no effect if [member rendering/textures/streaming/memory_budget_enabled] is [code]false[/code].
+		</member>
+		<member name="rendering/textures/streaming/hold_coarsened_level_msec" type="int" setter="" getter="" default="0">
+			How long a texture in view keeps its level after the memory budget made it coarser, in milliseconds. A texture that is wanted one level finer waits until then, one that is wanted two or more levels finer does not wait. This prevents textures from changing back and forth when the budget is short. If [code]0[/code], textures do not wait.
 		</member>
 		<member name="rendering/textures/streaming/inactivity_decay_rate_ms" type="int" setter="" getter="" default="5000">
 			The time (in milliseconds) per mipmap level of quality decay for textures that are no longer visible. When a streamed texture is not requested by the feedback system (e.g., it's off-screen or occluded), its resolution will gradually decrease by one mipmap level for each interval of this duration.
 			For example, with the default value of [code]5000[/code] ms, a texture that hasn't been visible for 10 seconds will have its quality reduced by 2 mipmap levels.
 			Set to [code]0[/code] to disable inactivity decay entirely, keeping textures at their last requested resolution indefinitely.
+			[b]Note:[/b] This has no effect if [member rendering/textures/streaming/memory_budget_enabled] is [code]true[/code]. Textures then keep their resolution until the budget is reached, and the ones that have not been visible for the longest time are reduced first.
+		</member>
+		<member name="rendering/textures/streaming/keep_finer_level_msec" type="int" setter="" getter="" default="0">
+			The time (in milliseconds) for which a texture that was just loaded at a finer mipmap level keeps it after it left the view. Such textures are reduced after all other textures out of view, and still before any visible texture. This saves operations when the camera turns away and back. With [code]0[/code], the ones that have not been visible for the longest time are always reduced first.
+			[b]Note:[/b] This has no effect if [member rendering/textures/streaming/memory_budget_enabled] or [member rendering/textures/streaming/coarsen_unseen_at_once] is [code]false[/code].
+		</member>
+		<member name="rendering/textures/streaming/keep_level_from_materials" type="int" setter="" getter="" default="0">
+			A texture that at least this many materials use is never reduced to save memory, it is only loaded at finer mipmap levels. Every change of its level has to be written to all of these materials, which can take several milliseconds in one frame. With [code]0[/code], all textures can be reduced.
+			[b]Note:[/b] Such textures count towards [member rendering/textures/streaming/memory_budget_mb] and leave less of it for the others.
+		</member>
+		<member name="rendering/textures/streaming/keep_unmeasured_full" type="bool" setter="" getter="" default="true">
+			If [code]true[/code], only textures that are used by materials whose shader writes [code]STREAMING_LOD[/code] can be loaded at a smaller size. Textures of other materials, decals, light projectors, area lights and canvas items keep their full size.
+		</member>
+		<member name="rendering/textures/streaming/level_fall_msec" type="int" setter="" getter="" default="20000">
+			The time (in milliseconds) after which a texture that is seen from farther away than before asks for the next coarser mipmap level. Lower values let the streaming system tell sooner which textures are loaded finer than the view needs, so that these are reduced first when [member rendering/textures/streaming/memory_budget_mb] is exceeded.
+			[b]Note:[/b] Has no effect if [member rendering/textures/streaming/memory_budget_enabled] is [code]false[/code].
+		</member>
+		<member name="rendering/textures/streaming/level_hysteresis" type="float" setter="" getter="" default="0.0">
+			The share of a mipmap level by which a visible texture must be past the border between two levels before it asks for the other one. Higher values save operations and memory for textures near a border, but such textures can be drawn slightly softer, by at most this share of a level. With [code]0.0[/code], a texture asks for the next level right at the border.
 		</member>
 		<member name="rendering/textures/streaming/max_lod" type="int" setter="" getter="" default="3">
 			The maximum LOD (mipmap level) that streamed textures can load. Lower values allow higher resolution textures but use more VRAM. Valid values are [code]0[/code] (full resolution) to [code]13[/code] (lowest resolution).
@@ -4105,14 +4784,46 @@
 		<member name="rendering/textures/streaming/max_ops_per_second" type="int" setter="" getter="" default="200">
 			The maximum number of texture streaming operations (loading/unloading mipmaps) per second. Higher values allow faster adaptation to scene changes but may impact performance.
 		</member>
+		<member name="rendering/textures/streaming/memory_budget_card_mb" type="int" setter="" getter="" default="0">
+			The amount of video memory (in MiB) that [member rendering/textures/streaming/memory_budget_grows] assumes at most, to see how a project behaves on a graphics card with less memory. [code]0[/code] uses what the system allows the project to use.
+		</member>
 		<member name="rendering/textures/streaming/memory_budget_enabled" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], limits the maximum VRAM allocated for streamed textures to the value specified in [member rendering/textures/streaming/memory_budget_mb]. If exceeded, the system reduces the resolution of textures to stay within budget.
+		</member>
+		<member name="rendering/textures/streaming/memory_budget_grows" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the budget for streamed textures follows the free video memory. While the graphics card has more memory than the project needs, the budget is what everything else leaves, minus [member rendering/textures/streaming/memory_budget_keep_free_mb], and at most [member rendering/textures/streaming/memory_budget_most_mb]. While it has too little for [member rendering/textures/streaming/memory_budget_mb], the budget is what fits, and at least [member rendering/textures/streaming/memory_budget_least_mb]. It is measured every second, rises by at most 256 MiB each time and falls at once.
+			[b]Note:[/b] This has no effect if [member rendering/textures/streaming/memory_budget_enabled] is [code]false[/code], or if the graphics driver does not report how much memory is free.
+		</member>
+		<member name="rendering/textures/streaming/memory_budget_keep_free_mb" type="int" setter="" getter="" default="1024">
+			The video memory (in MiB) that [member rendering/textures/streaming/memory_budget_grows] leaves free for everything that is not a streamed texture.
+		</member>
+		<member name="rendering/textures/streaming/memory_budget_least_mb" type="int" setter="" getter="" default="256">
+			The smallest budget (in MiB) that [member rendering/textures/streaming/memory_budget_grows] gives to streamed textures on a graphics card with too little memory. With a very small budget even the coarsest levels of all textures no longer fit.
 		</member>
 		<member name="rendering/textures/streaming/memory_budget_mb" type="int" setter="" getter="" default="512">
 			The maximum VRAM (in megabytes) allocated for streamed textures. If exceeded, the system reduces the resolution of less important textures to stay within budget.
 		</member>
+		<member name="rendering/textures/streaming/memory_budget_most_mb" type="int" setter="" getter="" default="4096">
+			The largest budget (in MiB) that [member rendering/textures/streaming/memory_budget_grows] gives to streamed textures.
+		</member>
 		<member name="rendering/textures/streaming/min_lod" type="int" setter="" getter="" default="0">
 			The minimum LOD (mipmap level) that streamed textures start at when loaded. Higher values result in lower initial resolution and faster loading. Valid values are [code]0[/code] (full resolution) to [code]13[/code] (lowest resolution).
+		</member>
+		<member name="rendering/textures/streaming/portable_compressed" type="bool" setter="" getter="" default="false">
+			If [code]true[/code] and [member rendering/textures/streaming/enabled] is on, VRAM-compressed [PortableCompressedTexture2D] resources with mipmaps that are loaded from their own file take part in texture streaming like [StreamedTexture2D].
+		</member>
+		<member name="rendering/textures/streaming/prefer_cut_outs" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the color textures of materials with alpha scissor or [code]discard[/code] are sharpened before other textures, and while they are visible they keep the detail they ask for until all other textures are as coarse as they may get. Coarse holes in leaves and fences are far more visible than a slightly softer wall, since their edges turn into steps that flicker while the camera moves. The memory budget does not change.
+		</member>
+		<member name="rendering/textures/streaming/sharpen_only_in_view" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], a texture whose resolution was reduced to stay within [member rendering/textures/streaming/memory_budget_mb] gets its resolution back only once it is visible again. If [code]false[/code], it can also get it back while it is not visible, whenever the budget has room for a moment, and lose it again shortly after.
+			[b]Note:[/b] This has no effect if [member rendering/textures/streaming/memory_budget_enabled] is [code]false[/code].
+		</member>
+		<member name="rendering/textures/streaming/stream_uncached_files" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], a [PortableCompressedTexture2D] file that is loaded with [constant ResourceLoader.CACHE_MODE_IGNORE] is streamed like any other. If [code]false[/code], it stays in video memory at its full size and does not count toward [member rendering/textures/streaming/memory_budget_mb].
+		</member>
+		<member name="rendering/textures/streaming/unseen_lod" type="int" setter="" getter="" default="13">
+			The LOD (mipmap level) that streamed textures are loaded at while they have not been visible yet. Textures that are visible are always loaded first. Lower values make objects look sharp sooner when they come into view, at the cost of more memory. The default value of [code]13[/code] keeps unseen textures at [member rendering/textures/streaming/max_lod].
 		</member>
 		<member name="rendering/textures/vram_compression/cache_gpu_compressor" type="bool" setter="" getter="" default="true">
 			If [code]true[/code], the GPU texture compressor will cache the local RenderingDevice and its resources (shaders and pipelines), making subsequent imports faster at the cost of increased memory usage.
@@ -4146,9 +4857,19 @@
 		<member name="rendering/viewport/transparent_background" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], enables [member Viewport.transparent_bg] on the root viewport. This allows per-pixel transparency to be effective after also enabling [member display/window/size/transparent] and [member display/window/per_pixel_transparency/allowed].
 		</member>
+		<member name="rendering/visibility/blended_instance_fade" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], opaque surfaces of an instance that is fading with [member rendering/visibility/dithered_instance_fade] are drawn to a separate color layer after the sky and blended over the finished opaque picture with their fade alpha, so the fade shows no dots. While they fade, these surfaces are left out of the depth prepass. A second representation that should show through has to be drawn completely until the instance is opaque. Shadows keep the dithered fade.
+			[b]Note:[/b] Only used by the Forward+ rendering method in viewports without temporal antialiasing, temporal upscaling, MSAA, variable rate shading, multiview or a transparent background. Everywhere else the dithered fade stays. Uses one more texture in the size of the viewport while enabled. Can be changed at run-time.
+		</member>
+		<member name="rendering/visibility/dithered_fade_without_taa" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the noise of [member rendering/visibility/dithered_instance_fade] and the spatial shader built-in [code]TEMPORAL_FRAME[/code] change every frame also without temporal antialiasing or upscaling, so a dithered fade averages into a blend at high frame rates instead of showing a fixed dot pattern. Shadow passes and reflection probes keep the fixed pattern. Can be changed at run-time.
+		</member>
 		<member name="rendering/visibility/dithered_instance_fade" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], an instance that is fading ([member GeometryInstance3D.transparency] above [code]0.0[/code], or a [member GeometryInstance3D.visibility_range_fade_mode] self fade) keeps its opaque materials in the opaque pass, the depth prepass and the shadow passes, and discards the pixels whose interleaved gradient noise [code]fract(52.9829189 * fract(dot(FRAGCOORD.xy + vec2(TEMPORAL_FRAME * 5.588238), vec2(0.06711056, 0.00583715))))[/code] is greater than or equal to the fade alpha (quantized to 1/255). [code]TEMPORAL_FRAME[/code] is the spatial shader built-in that holds the temporal antialiasing or upscaling jitter phase; it is [code]0.0[/code] without jitter and in shadow passes, so the pattern only changes from frame to frame under TAA or FSR 2, where it averages into a blend. A second representation that draws the complementary noise interval therefore cross-fades with it pixel for pixel. Shadows fade with the same alpha, measured from the main camera. Materials that use the transparent pass keep the alpha-blended fade. Instances that are not fading use the same pipelines as before.
 			[b]Note:[/b] Only supported when using the Forward+ and Mobile rendering methods. The Mobile rendering method has no alpha-blended instance fade, so there every material of a fading instance dithers, including materials that use the transparent pass. The Compatibility rendering method keeps its existing behaviour.
+		</member>
+		<member name="rendering/visibility/range_change_fade_seconds" type="float" setter="" getter="" default="0.0">
+			The time in seconds over which a geometry instance with [constant GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED] fades in after it enters its visibility range. After it leaves the range it stays for the same time and then fades out, so that an instance that takes its place is complete before it disappears. Instances that were outside the view in the last frame change at once. Only used by viewports, not by reflection probes, and only if [member rendering/visibility/dithered_instance_fade] is on. If [code]0.0[/code], instances appear and disappear from one frame to the next. Can be changed at run-time.
 		</member>
 		<member name="rendering/visibility/zoom_aware_ranges" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], visibility ranges follow the camera zoom: when a perspective camera's vertical field of view is narrower than [member rendering/visibility/zoom_reference_fov], the distance used for [member GeometryInstance3D.visibility_range_begin], [member GeometryInstance3D.visibility_range_end], their margins and the range fades is multiplied by [code]tan(fov / 2) / tan(zoom_reference_fov / 2)[/code], so an instance leaves its range at the same on-screen size as at the reference field of view. The factor is never below [code]1.0 / zoom_max_scale[/code]. Wider fields of view, orthogonal cameras and reflection probes use unscaled distances, and mesh LOD is not affected. Each viewport uses its own camera. Can be changed at run-time.
@@ -4178,11 +4899,30 @@
 			- 8×8 = rgb(255, 255, 0) - #ffff00 - Not supported on most hardware
 			[/codeblock]
 		</member>
+		<member name="threading/worker_pool/cores_kept_for_frame" type="int" setter="" getter="" default="0">
+			Number of processor cores that low priority tasks of the [WorkerThreadPool], such as loading, stay away from, so the main thread and the rendering thread do not have to share a core with them. Only used if at least four other cores are left. If [code]-1[/code], the cores that share the largest level 3 cache are kept, and the main thread, the rendering thread and the other tasks of the [WorkerThreadPool] run only on those. This does nothing if all cores share one cache or if all caches have the same size. Only implemented on Windows.
+			[b]Note:[/b] Changing this property requires a restart to take effect.
+		</member>
+		<member name="threading/worker_pool/cores_kept_from_all_threads" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], all other threads of the process, also those of drivers and scripting runtimes, are asked to stay away from the cores of [member threading/worker_pool/cores_kept_for_frame] too.
+			[b]Note:[/b] Changing this property requires a restart to take effect.
+		</member>
 		<member name="threading/worker_pool/low_priority_thread_ratio" type="float" setter="" getter="" default="0.3">
 			The ratio of [WorkerThreadPool]'s threads that will be reserved for low-priority tasks. For example, if 10 threads are available and this value is set to [code]0.3[/code], 3 of the worker threads will be reserved for low-priority tasks. The actual value won't exceed the number of CPU cores minus one, and if possible, at least one worker thread will be dedicated to low-priority tasks.
 		</member>
 		<member name="threading/worker_pool/max_threads" type="int" setter="" getter="" default="-1">
 			Maximum number of threads to be used by [WorkerThreadPool]. On Web, a value of [code]-1[/code] means [code]1[/code]. On other platforms, it means all [i]logical[/i] CPU cores available (see [method OS.get_processor_count]).
+		</member>
+		<member name="threading/worker_pool/threads_for_awaited_shaders" type="int" setter="" getter="" default="0">
+			The number of additional worker threads that may compile shaders which an object in the scene is held back for. Without it, such a shader waits in line behind all other low priority tasks, see [member threading/worker_pool/low_priority_thread_ratio]. [code]0[/code] turns this off.
+			[b]Note:[/b] Changing this property requires a restart to take effect.
+		</member>
+		<member name="threading/worker_pool/threads_free_of_shader_jobs" type="int" setter="" getter="" default="0">
+			The number of worker threads that never compile pipelines. Compiling a pipeline can take many seconds when the driver has not seen the shader before. When all threads are busy with it, short tasks such as those of the physics engine have to wait and the project stops. Pipelines that an object needs are compiled before those that are only made ahead of time, and pipelines with the same shader code are not compiled at the same time, because drivers let the second one wait for the first. A thread that has to wait for a pipeline itself may still compile it at once. Threads that are taken by a rendering or physics server with a thread of its own count as part of this number, so it should be larger than the number of such servers. With [code]0[/code], pipelines may use all threads.
+			[b]Note:[/b] Changing this property requires a restart to take effect.
+		</member>
+		<member name="threading/worker_pool/waiting_threads_help_groups" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], a thread of the engine that waits for a group task works on elements of that group itself until none are left, and only then waits. This makes the wait shorter when the worker threads are busy with other tasks. Waits for group tasks added from scripts are not affected. High priority group tasks are also started before all other tasks in the queue.
 		</member>
 		<member name="xr/openxr/binding_modifiers/analog_threshold" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], enables the analog threshold binding modifier if supported by the XR runtime.

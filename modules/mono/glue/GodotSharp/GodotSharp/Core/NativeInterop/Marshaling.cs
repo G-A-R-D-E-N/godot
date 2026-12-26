@@ -276,6 +276,15 @@ namespace Godot.NativeInterop
             if (size == 0)
                 return string.Empty;
             size -= 1; // zero at the end
+            if (!new ReadOnlySpan<uint>(bytes, size).ContainsAnyExceptInRange(0u, 0xD7FFu))
+            {
+                return string.Create(size, p_string.Buffer, static (target, source) =>
+                {
+                    uint* characters = (uint*)source;
+                    for (int i = 0; i < target.Length; i++)
+                        target[i] = (char)characters[i];
+                });
+            }
             int sizeInBytes = size * SizeOfChar32;
             return System.Text.Encoding.UTF32.GetString(bytes, sizeInBytes);
         }

@@ -57,10 +57,14 @@ bool DirectShadows::process(const FrameInput &p_input, DirectLightTable &p_table
 	if (!ray_scene || !ray_scene->is_ready()) {
 		return false;
 	}
+	_ensure_shaders();
 	const bool hardware = ray_scene->uses_hardware();
 	if (hardware && !_ensure_hw()) {
 		ray_scene->refuse_hardware("the direct shadow shader or its pipeline could not be made");
 		return false;
+	}
+	if (!hardware) {
+		_ensure_trace();
 	}
 
 	RD *rd = RD::get_singleton();
@@ -79,7 +83,8 @@ bool DirectShadows::process(const FrameInput &p_input, DirectLightTable &p_table
 		half_gate_printed = true;
 		print_line("Direct shadows: trace_resolution_resampled Half runs at Full while resampled emitters are on and rendering/global_illumination/direct/resampled/emitters/visibility is off or rendering/global_illumination/direct/resampled/emitters/spatial is on.");
 	}
-	const bool quarter = external ? (settings.wants_half_resampled() && emitter_gate && _ensure_half() && (!hardware || _ensure_quarter_hw(true))) : (settings.wants_quarter() && quarter_valid && (!hardware || quarter_hw_valid[false]));
+	const bool wants_quarter = external ? (settings.wants_half_resampled() && emitter_gate && _ensure_half()) : (settings.wants_quarter() && quarter_valid);
+	const bool quarter = wants_quarter && (hardware ? _ensure_quarter_hw(external) : _ensure_quarter(external));
 	_ensure_textures(p_input.render_buffers, viewport, settings, quarter, quarter && external);
 
 	const Size2i frame_size = p_input.render_buffers->get_internal_size();

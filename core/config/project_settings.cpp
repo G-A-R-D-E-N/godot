@@ -1873,16 +1873,36 @@ ProjectSettings::ProjectSettings() {
 #ifdef RD_ENABLED
 	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/rendering_device/vsync/frame_queue_size", PROPERTY_HINT_RANGE, "2,3,1"), 2);
 	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/rendering_device/vsync/swapchain_image_count", PROPERTY_HINT_RANGE, "2,4,1"), 3);
+	GLOBAL_DEF_RST("rendering/rendering_device/vsync/wait_for_window_image_at_copy", false);
+	GLOBAL_DEF_RST("rendering/rendering_device/vsync/present_on_own_queue", false);
+	GLOBAL_DEF_RST("rendering/rendering_device/vsync/present_through_dxgi", false);
+	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/rendering_device/vsync/present_through_dxgi_from_memory_mb", PROPERTY_HINT_RANGE, "0,65536,1,or_greater,suffix:MiB"), 0);
+	GLOBAL_DEF_RST("rendering/rendering_device/vsync/present_through_dxgi_size", Vector2i());
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/rendering_device/vsync/hand_over_frames", PROPERTY_HINT_ENUM, "All,Those That May Be Shown,One For Each Refresh"), 0);
+	GLOBAL_DEF_RST("rendering/rendering_device/vsync/copy_to_window_on_its_own", true);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/rendering_device/staging_buffer/block_size_kb", PROPERTY_HINT_RANGE, "4,2048,1,or_greater"), 256);
+	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/rendering_device/staging_buffer/large_upload_buffers", PROPERTY_HINT_RANGE, "0,8,1,or_greater"), 0);
+	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/rendering_device/staging_buffer/clear_zeros_from_kb", PROPERTY_HINT_RANGE, "0,1048576,1,or_greater,suffix:KiB"), 0);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/rendering_device/staging_buffer/max_size_mb", PROPERTY_HINT_RANGE, "1,1024,1,or_greater"), 128);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/rendering_device/staging_buffer/texture_upload_region_size_px", PROPERTY_HINT_RANGE, "1,256,1,or_greater"), 64);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/rendering_device/staging_buffer/texture_download_region_size_px", PROPERTY_HINT_RANGE, "1,256,1,or_greater"), 64);
 	GLOBAL_DEF_RST(PropertyInfo(Variant::BOOL, "rendering/rendering_device/pipeline_cache/enable"), true);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/rendering_device/pipeline_cache/max_size_mb", PROPERTY_HINT_RANGE, "0,4095,1"), 2048);
+	GLOBAL_DEF_RST(PropertyInfo(Variant::BOOL, "rendering/rendering_device/pipeline_cache/keep_new_apart"), false);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/rendering_device/pipeline_cache/join_new_at_mb", PROPERTY_HINT_RANGE, "1,2048,1"), 256);
+	GLOBAL_DEF_RST(PropertyInfo(Variant::BOOL, "rendering/rendering_device/pipeline_cache/save_while_running"), true);
+	GLOBAL_DEF_RST(PropertyInfo(Variant::STRING, "rendering/rendering_device/pipeline_cache/file_key"), "");
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/rendering_device/pipeline_cache/save_chunk_size_mb", PROPERTY_HINT_RANGE, "0.000001,64.0,0.001,or_greater"), 3.0);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/rendering_device/vulkan/max_descriptors_per_pool", PROPERTY_HINT_RANGE, "1,256,1,or_greater"), 64);
+	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/rendering_device/vulkan/max_descriptors_per_grown_pool", PROPERTY_HINT_RANGE, "0,4096,1,or_greater"), 0);
+	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/rendering_device/vulkan/memory_budget_query_interval_ms", PROPERTY_HINT_RANGE, "0,10000,1"), 0);
 	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/rendering_device/vulkan/memory_reserve_mb", PROPERTY_HINT_RANGE, "-1,65536,1"), -1);
 	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/rendering_device/vulkan/mappable_memory_reserve_mb", PROPERTY_HINT_RANGE, "-1,16384,1"), -1);
+	GLOBAL_DEF_RST("rendering/rendering_device/vulkan/skip_optimization_of_general_pipelines", false);
+	GLOBAL_DEF_RST("rendering/rendering_device/vulkan/fill_memory_gaps_first", false);
+	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/rendering_device/vulkan/separate_images_from_kb", PROPERTY_HINT_RANGE, "0,65536,1,suffix:KiB"), 0);
+	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/rendering_device/vulkan/trim_command_pools_msec", PROPERTY_HINT_RANGE, "0,60000,100,or_greater"), 0);
+	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/rendering_device/vulkan/memory_block_size_mb", PROPERTY_HINT_RANGE, "32,1024,1,suffix:MiB"), 256);
 
 	GLOBAL_DEF_RST("rendering/rendering_device/d3d12/max_resource_descriptors", 65536);
 	custom_prop_info["rendering/rendering_device/d3d12/max_resource_descriptors"] = PropertyInfo(Variant::INT, "rendering/rendering_device/d3d12/max_resource_descriptors", PROPERTY_HINT_RANGE, "512,1000000");

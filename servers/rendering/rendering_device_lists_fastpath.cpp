@@ -28,7 +28,9 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
+#include "core/config/project_settings.h"
 #include "core/os/thread.h"
+#include "core/templates/prefetch.h"
 #include "servers/rendering/rendering_device.h"
 
 void RenderingDevice::draw_list_submit_fast_batch(DrawListID p_list, const FastDrawItem *p_items, uint32_t p_count, uint32_t p_xforms_set_index, uint32_t p_material_set_index, uint32_t p_push_size) {
@@ -41,8 +43,54 @@ void RenderingDevice::draw_list_submit_fast_batch(DrawListID p_list, const FastD
 	draw_graph.reserve_draw_list_bytes(p_count * 160u);
 
 	const bool fast_barriers = driver_honors_pipeline_barriers && descriptor_set_batching;
+	const bool read_ahead = GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/read_ahead");
+	static constexpr uint32_t FAR_AHEAD = 12;
+	static constexpr uint32_t NEAR_AHEAD = 6;
+	struct Upcoming {
+		const VertexArray *vertex_array = nullptr;
+		const UniformSet *sets[2] = {};
+	};
+	Upcoming upcoming[16];
 	for (uint32_t idx = 0; idx < p_count; idx++) {
 		const FastDrawItem &item = p_items[idx];
+
+		if (read_ahead) {
+			if (idx + FAR_AHEAD < p_count) {
+				const FastDrawItem &next = p_items[idx + FAR_AHEAD];
+				const FastDrawItem &before = p_items[idx + FAR_AHEAD - 1];
+				Upcoming &u = upcoming[(idx + FAR_AHEAD) % 16];
+				u.vertex_array = next.vertex_array != before.vertex_array ? vertex_array_owner.get_address_unchecked(next.vertex_array) : nullptr;
+				u.sets[0] = next.xforms_uniform_set != before.xforms_uniform_set ? uniform_set_owner.get_address_unchecked(next.xforms_uniform_set) : nullptr;
+				u.sets[1] = next.material_uniform_set != before.material_uniform_set ? uniform_set_owner.get_address_unchecked(next.material_uniform_set) : nullptr;
+				if (u.vertex_array) {
+					prefetch_read(u.vertex_array, sizeof(VertexArray) + sizeof(uint32_t));
+				}
+				for (const UniformSet *set : u.sets) {
+					if (set) {
+						prefetch_read(set, sizeof(UniformSet) + sizeof(uint32_t));
+					}
+				}
+				if (next.use_indices && next.index_array != before.index_array) {
+					const IndexArray *index_array = index_array_owner.get_address_unchecked(next.index_array);
+					if (index_array) {
+						prefetch_read(index_array, sizeof(IndexArray) + sizeof(uint32_t));
+					}
+				}
+			}
+			if (idx + NEAR_AHEAD < p_count) {
+				const Upcoming &u = upcoming[(idx + NEAR_AHEAD) % 16];
+				if (u.vertex_array && u.vertex_array->buffers.ptr()) {
+					prefetch_read(reinterpret_cast<const uint8_t *>(u.vertex_array->buffers.ptr()) - 16, 48);
+					prefetch_read(reinterpret_cast<const uint8_t *>(u.vertex_array->offsets.ptr()) - 16, 48);
+				}
+				for (const UniformSet *set : u.sets) {
+					if (set && set->draw_trackers.ptr()) {
+						prefetch_read(reinterpret_cast<const uint8_t *>(set->draw_trackers.ptr()) - 16, 32);
+						prefetch_read(reinterpret_cast<const uint8_t *>(set->draw_trackers_usage.ptr()) - 16, 32);
+					}
+				}
+			}
+		}
 
 		if (item.vertex_array != draw_list.state.vertex_array) {
 			VertexArray *va = vertex_array_owner.get_or_null(item.vertex_array);
@@ -100,7 +148,7 @@ void RenderingDevice::draw_list_submit_fast_batch(DrawListID p_list, const FastD
 
 		if (item.xforms_uniform_set.is_valid() && (draw_list.state.sets[p_xforms_set_index].uniform_set != item.xforms_uniform_set || !draw_list.state.sets[p_xforms_set_index].bound)) {
 			UniformSet *us = uniform_set_owner.get_or_null(item.xforms_uniform_set);
-			if (likely(us != nullptr)) {
+			if (likely(us != nullptr && _uniform_set_get_ready(item.xforms_uniform_set, us))) {
 				if (p_xforms_set_index > draw_list.state.set_count) {
 					draw_list.state.set_count = p_xforms_set_index;
 				}
@@ -115,7 +163,7 @@ void RenderingDevice::draw_list_submit_fast_batch(DrawListID p_list, const FastD
 
 		if (item.material_uniform_set.is_valid() && (draw_list.state.sets[p_material_set_index].uniform_set != item.material_uniform_set || !draw_list.state.sets[p_material_set_index].bound)) {
 			UniformSet *us = uniform_set_owner.get_or_null(item.material_uniform_set);
-			if (likely(us != nullptr)) {
+			if (likely(us != nullptr && _uniform_set_get_ready(item.material_uniform_set, us))) {
 				if (p_material_set_index > draw_list.state.set_count) {
 					draw_list.state.set_count = p_material_set_index;
 				}
@@ -189,7 +237,7 @@ bool RenderingDevice::draw_list_try_bind_uniform_set(DrawListID p_list, RID p_un
 			"Attempting to bind a descriptor set (" + itos(p_index) + ") greater than what the hardware supports (" + itos(driver_max_bound_uniform_sets) + ").");
 #endif
 	UniformSet *uniform_set = uniform_set_owner.get_or_null(p_uniform_set);
-	if (unlikely(uniform_set == nullptr)) {
+	if (unlikely(uniform_set == nullptr || !_uniform_set_get_ready(p_uniform_set, uniform_set))) {
 		return false;
 	}
 	if (p_index > draw_list.state.set_count) {

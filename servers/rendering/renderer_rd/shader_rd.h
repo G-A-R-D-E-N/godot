@@ -102,8 +102,33 @@ private:
 		Vector<RID> variants;
 		Vector<bool> variant_compiled;
 		Vector<bool> variant_failed;
+		struct LazyPrecompileMask {
+			static constexpr int WORD_COUNT = 5;
+			static constexpr int MAX_VARIANTS = WORD_COUNT * 64;
+			std::atomic<uint64_t> words[WORD_COUNT] = { { 0 }, { 0 }, { 0 }, { 0 }, { 0 } };
+			LazyPrecompileMask() = default;
+			LazyPrecompileMask(const LazyPrecompileMask &) {}
+			LazyPrecompileMask &operator=(const LazyPrecompileMask &) { return *this; }
+			void set(int p_v) {
+				if (p_v >= 0 && p_v < MAX_VARIANTS) {
+					words[p_v >> 6].fetch_or(uint64_t(1) << (p_v & 63), std::memory_order_release);
+				}
+			}
+			void clear(int p_v) {
+				if (p_v >= 0 && p_v < MAX_VARIANTS) {
+					words[p_v >> 6].fetch_and(~(uint64_t(1) << (p_v & 63)), std::memory_order_release);
+				}
+			}
+			bool is_set(int p_v) const {
+				return p_v >= 0 && p_v < MAX_VARIANTS && (words[p_v >> 6].load(std::memory_order_acquire) & (uint64_t(1) << (p_v & 63))) != 0;
+			}
+		};
+
 		LazyPrecompileSlot *lazy_precompile_slots = nullptr;
 		uint32_t lazy_precompile_slot_count = 0;
+		LocalVector<LazyPrecompileSlot *> extra_lazy_slots;
+		LazyPrecompileMask lazy_precompile_pending;
+		LazyPrecompileMask lazy_precompile_started;
 
 		bool valid;
 		bool creation_group_failed = false;
@@ -124,7 +149,7 @@ private:
 	void _clear_version(Version *p_version);
 	void _compile_version_start(Version *p_version, int p_group);
 	void _compile_version_end(Version *p_version, int p_group);
-	void _compile_ensure_finished(Version *p_version);
+	void _compile_ensure_finished(Version *p_version, bool p_discard = false);
 	void _allocate_placeholders(Version *p_version, int p_group);
 	void _initialize_lazy_version(Version *p_version, bool p_start_async = true);
 	void _prepare_version(Version *p_version);
@@ -138,8 +163,10 @@ private:
 	bool _compile_variant_into_rid(Version *p_version, int p_variant, RID p_placeholder, RID &r_shader);
 	void _compile_single_variant(Version *p_version, int p_variant);
 	void _lazy_precompile_start(Version *p_version);
-	void _lazy_precompile_end(Version *p_version);
-	void _commit_lazy_precompile_slot(Version *p_version, Version::LazyPrecompileSlot &p_slot);
+	void _lazy_precompile_end(Version *p_version, bool p_discard = false);
+	static void _start_awaited_variant(Version *p_version, int p_variant);
+	inline static std::atomic<uint64_t> lazy_variants_finished = { 1 };
+	void _commit_lazy_precompile_slot(Version *p_version, Version::LazyPrecompileSlot &p_slot, bool p_discard = false);
 	void _compile_lazy_precompile_slot(Version::LazyPrecompileSlot *p_slot);
 	void _retire_lazy_precompile_slots(bool p_wait);
 	bool per_variant_lazy = false;
@@ -151,6 +178,7 @@ private:
 	LocalVector<RetiredLazyPrecompileSlots> lazy_precompile_retired;
 	LocalVector<int> lazy_precompile_variants;
 	LocalVector<uint8_t> lazy_precompile_registered;
+	LocalVector<uint8_t> lazy_precompile_requested;
 
 	RID_Owner<Version, true> version_owner;
 	Mutex versions_mutex;
@@ -290,7 +318,11 @@ public:
 	bool version_free(RID p_version);
 
 	void set_per_variant_lazy(bool p_enable) { per_variant_lazy = p_enable; }
-	void register_lazy_precompile_variant(int p_variant);
+	void register_lazy_precompile_variant(int p_variant, bool p_requested = true);
+	Vector<int> get_lazy_precompile_variants(bool p_only_requested);
+	bool version_is_variant_precompiling(RID p_version, int p_variant);
+	bool version_poll_or_start_variant(RID p_version, int p_variant);
+	static uint64_t get_lazy_variants_finished() { return lazy_variants_finished.load(std::memory_order_acquire); }
 
 	// Enable/disable variants for things that you know won't be used at engine initialization time .
 	void set_variant_enabled(int p_variant, bool p_enabled);

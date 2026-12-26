@@ -12,11 +12,24 @@
 		<link title="Shaders documentation index">$DOCS_URL/tutorials/shaders/index.html</link>
 	</tutorials>
 	<methods>
+		<method name="get_look_hash" qualifiers="const">
+			<return type="int" />
+			<description>
+				Returns a hash of the shader, the render priority and all shader parameters that are set. Materials for which [method has_same_look] returns [code]true[/code] have the same hash. The hash is only valid while the project is running.
+			</description>
+		</method>
 		<method name="get_shader_parameter" qualifiers="const">
 			<return type="Variant" />
 			<param index="0" name="param" type="StringName" />
 			<description>
 				Returns the current value set for this material of a uniform in the shader.
+			</description>
+		</method>
+		<method name="has_same_look" qualifiers="const">
+			<return type="bool" />
+			<param index="0" name="other" type="ShaderMaterial" />
+			<description>
+				Returns [code]true[/code] if [param other] has the same shader, render priority, next pass, shader parameters and metadata, so that either material can be used in place of the other.
 			</description>
 		</method>
 		<method name="set_shader_parameter">

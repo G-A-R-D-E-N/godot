@@ -224,7 +224,7 @@ void GDScriptLambdaSelfCallable::call(const Variant **p_arguments, int p_argcoun
 
 	int captures_amount = captures.size();
 
-	if (function == nullptr) {
+	if (function == nullptr || unlikely(object->get_script_instance() == nullptr)) {
 		r_return_value = Variant();
 		r_call_error.error = Callable::CallError::CALL_ERROR_INSTANCE_IS_NULL;
 		return;

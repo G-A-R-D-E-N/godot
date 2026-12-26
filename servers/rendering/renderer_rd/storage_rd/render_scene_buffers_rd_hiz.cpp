@@ -52,6 +52,8 @@ void RenderSceneBuffersRD::_bind_hiz_methods() {
 
 void RenderSceneBuffersRD::_reset_hiz_metadata() {
 	hiz_valid = false;
+	hiz_has_full_size = false;
+	hiz_first_mipmap = 0;
 	hiz_size = Size2i(0, 0);
 	hiz_mipmaps = 0;
 	hiz_view_count = 0;
@@ -100,7 +102,7 @@ RID RenderSceneBuffersRD::get_hiz_texture(uint32_t p_view) {
 	if (!has_hiz_pyramid() || p_view >= hiz_view_count) {
 		return RID();
 	}
-	return get_texture_slice(RB_SCOPE_UNIFIED_HIZ, RB_TEX_HIZ, p_view, 0, 1, hiz_mipmaps);
+	return get_texture_slice(RB_SCOPE_UNIFIED_HIZ, RB_TEX_HIZ, p_view, hiz_first_mipmap, 1, hiz_mipmaps - hiz_first_mipmap);
 }
 
 Projection RenderSceneBuffersRD::get_hiz_prev_view_proj(uint32_t p_view) const {
@@ -110,11 +112,13 @@ Projection RenderSceneBuffersRD::get_hiz_prev_view_proj(uint32_t p_view) const {
 	return hiz_prev_view_proj[p_view];
 }
 
-void RenderSceneBuffersRD::set_hiz_metadata(const Size2i &p_size, uint32_t p_mipmaps, uint32_t p_view_count, bool p_valid) {
+void RenderSceneBuffersRD::set_hiz_metadata(const Size2i &p_size, uint32_t p_mipmaps, uint32_t p_view_count, bool p_has_full_size, bool p_give_half_size) {
 	hiz_size = p_size;
 	hiz_mipmaps = p_mipmaps;
 	hiz_view_count = p_view_count;
-	hiz_valid = p_valid;
+	hiz_first_mipmap = p_give_half_size && p_mipmaps > 1 ? 1 : 0;
+	hiz_has_full_size = p_has_full_size;
+	hiz_valid = p_has_full_size || hiz_first_mipmap > 0;
 }
 
 void RenderSceneBuffersRD::set_hiz_prev_view_proj(uint32_t p_view, const Projection &p_view_proj) {

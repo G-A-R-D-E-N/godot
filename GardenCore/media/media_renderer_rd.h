@@ -292,6 +292,10 @@ private:
 	uint64_t resolved_frame = UINT64_MAX;
 	uint64_t snapshot_frame = UINT64_MAX;
 	bool splats_pending = false;
+	uint64_t held_usec = NOTHING_HELD;
+	uint64_t refreshed_usec = 0;
+	int splat_rate = 0;
+	LocalVector<GardenMediaServer::Snapshot> incoming;
 	bool warned_atlas = false;
 	bool warned_splat = false;
 
@@ -305,7 +309,8 @@ private:
 	void _upload_instances();
 	void _resolve();
 	void _clear_splats();
-	void _refresh(uint64_t p_frame);
+	bool _holds_splats() const;
+	void _refresh(uint64_t p_frame, bool p_new_splats);
 
 public:
 	static void register_settings();

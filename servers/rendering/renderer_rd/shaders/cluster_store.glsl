@@ -57,8 +57,6 @@ void main() {
 	uint z_range_base = src_offset + params.max_render_element_count_div_32;
 	uint cluster_screen_count = params.cluster_screen_size.x * params.cluster_screen_size.y;
 	uint cluster_stride = params.max_cluster_element_count_div_32 + 32u;
-	uint base_dst = base_offset * cluster_stride;
-	uint type_stride = cluster_screen_count * cluster_stride;
 
 	uint render_element_offset = 0;
 
@@ -79,23 +77,27 @@ void main() {
 				uint from_z = render_elements.data[index].touches_near ? 0u : uint(findLSB(z_range));
 				uint to_z = render_elements.data[index].touches_far ? 32u : uint(findMSB(z_range)) + 1u;
 
+				// find cluster offset in the buffer used for indexing in the renderer
 				uint type = render_elements.data[index].type;
-				uint dst_offset = base_dst + type * type_stride;
+				uint dst_offset = (base_offset + type * cluster_screen_count) * cluster_stride;
 
 				uint orig_index = render_elements.data[index].original_index;
 				uint orig_index_plus1 = orig_index + 1u;
-				uint elem_pack = orig_index | (orig_index_plus1 << 16u);
 				uint slice_base = dst_offset + params.max_cluster_element_count_div_32;
 				for (uint i = from_z; i < to_z; i++) {
 					uint slice_ofs = slice_base + i;
+
 					uint minmax = cluster_store.data[slice_ofs];
-					if (minmax == 0u) {
-						cluster_store.data[slice_ofs] = elem_pack;
-					} else {
-						uint elem_min = min(orig_index, minmax & 0xFFFFu);
-						uint elem_max = max(orig_index_plus1, minmax >> 16u);
-						cluster_store.data[slice_ofs] = elem_min | (elem_max << 16u);
+
+					if (minmax == 0) {
+						minmax = 0xFFFF;
 					}
+
+					uint elem_min = min(orig_index, minmax & 0xFFFF);
+					uint elem_max = max(orig_index_plus1, minmax >> 16);
+
+					minmax = elem_min | (elem_max << 16);
+					cluster_store.data[slice_ofs] = minmax;
 				}
 
 				uint store_word = orig_index >> 5;

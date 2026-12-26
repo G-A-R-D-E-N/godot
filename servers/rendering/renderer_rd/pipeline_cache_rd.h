@@ -31,6 +31,8 @@
 #pragma once
 
 #include "core/os/spin_lock.h"
+#include "core/object/worker_thread_pool.h"
+#include "core/templates/local_vector.h"
 #include "servers/rendering/rendering_device.h"
 
 class PipelineCacheRD {
@@ -57,6 +59,20 @@ class PipelineCacheRD {
 
 	Version *versions = nullptr;
 	uint32_t version_count;
+
+	struct Order {
+		RD::FramebufferFormatID framebuffer_id = RD::INVALID_ID;
+		uint32_t render_pass = 0;
+		RID pipeline;
+		WorkerThreadPool::TaskID task = WorkerThreadPool::INVALID_TASK_ID;
+	};
+
+	LocalVector<Order *> orders;
+
+	RID _create_pipeline(RD::VertexFormatID p_vertex_format_id, RD::FramebufferFormatID p_framebuffer_format_id, bool p_wireframe, uint32_t p_render_pass, uint32_t p_bool_specializations) const;
+	void _add_version(RD::VertexFormatID p_vertex_format_id, RD::FramebufferFormatID p_framebuffer_format_id, bool p_wireframe, uint32_t p_render_pass, uint32_t p_bool_specializations, RID p_pipeline);
+	void _make_order(Order *p_order);
+	RID _finish_order(uint32_t p_index);
 
 	RID _generate_version(RD::VertexFormatID p_vertex_format_id, RD::FramebufferFormatID p_framebuffer_format_id, bool p_wireframe, uint32_t p_render_pass, uint32_t p_bool_specializations = 0);
 
@@ -88,6 +104,8 @@ public:
 		spin_lock.unlock();
 		return result;
 	}
+
+	bool order_render_pipeline(RD::FramebufferFormatID p_framebuffer_format_id, uint32_t p_render_pass = 0);
 
 	_FORCE_INLINE_ uint64_t get_vertex_input_mask() {
 		ERR_FAIL_COND_V(shader.is_null(), 0);

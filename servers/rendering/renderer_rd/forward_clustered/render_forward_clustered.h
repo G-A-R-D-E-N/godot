@@ -46,6 +46,7 @@
 #include "servers/rendering/renderer_rd/renderer_scene_render_rd.h"
 #include "servers/rendering/renderer_rd/shaders/forward_clustered/best_fit_normal.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/forward_clustered/integrate_dfg.glsl.gen.h"
+#include "servers/rendering/renderer_rd/vgeo/visbuf_bin_order.h"
 #include "servers/rendering/renderer_rd/vgeo/visbuf_pass.h"
 
 #include "modules/modules_enabled.gen.h"
@@ -66,6 +67,7 @@ class MeshStorage;
 
 #define RB_SCOPE_FORWARD_CLUSTERED SNAME("forward_clustered")
 
+#define RB_TEX_FADE_LAYER SNAME("fade_layer")
 #define RB_TEX_SPECULAR SNAME("specular")
 #define RB_TEX_SPECULAR_MSAA SNAME("specular_msaa")
 #define RB_TEX_SSS_RADIUS SNAME("sss_radius")
@@ -98,6 +100,7 @@ class RenderForwardClustered : public RendererSceneRenderRD {
 	enum RenderListType {
 		RENDER_LIST_OPAQUE, //used for opaque objects
 		RENDER_LIST_MOTION, //used for opaque objects with motion
+		RENDER_LIST_FADE,
 		RENDER_LIST_ALPHA, //used for transparent objects
 		RENDER_LIST_SECONDARY, //used for shadows and other objects
 		RENDER_LIST_MAX
@@ -152,6 +155,48 @@ public:
 
 		RID render_sdfgi_uniform_set;
 
+		struct VariantWait {
+			uint64_t waited_msec = 0;
+			uint64_t last_msec = 0;
+			uint64_t next_check_msec = 0;
+			bool over = false;
+			bool covers_all_surfaces = false;
+		};
+		VariantWait sss_radius_wait;
+		VariantWait separate_specular_wait;
+
+		struct ClusterContext {
+			RD::FramebufferFormatID depth_format = RD::INVALID_ID;
+			RD::FramebufferFormatID color_format = RD::INVALID_ID;
+			SceneShaderForwardClustered::ShaderSpecialization specialization = {};
+			uint64_t specialization_changes = 0;
+			uint32_t color_pass_flags = 0;
+			bool depth_fits = false;
+			uint64_t version = 0;
+
+			bool operator==(const ClusterContext &p_other) const {
+				return depth_format == p_other.depth_format && color_format == p_other.color_format && specialization.packed_0 == p_other.specialization.packed_0 && specialization.packed_1 == p_other.specialization.packed_1 && specialization.packed_2 == p_other.specialization.packed_2 && specialization_changes == p_other.specialization_changes && color_pass_flags == p_other.color_pass_flags && depth_fits == p_other.depth_fits;
+			}
+		} cluster_context;
+
+		struct ClusterChange {
+			enum Mode {
+				MODE_NONE,
+				MODE_OWN_LIGHTING,
+				MODE_NORMAL_SHADER,
+			};
+			Mode mode = MODE_NONE;
+			uint64_t mode_wait_msec = 0;
+			uint64_t lighting_wait_msec = 0;
+			uint32_t least_wait_msec = 0;
+			uint32_t materials_checked = 0;
+			uint32_t surfaces_found_waiting = 0;
+			uint32_t surfaces_waiting = 0;
+			bool materials_ready = true;
+			bool ready = false;
+			SceneShaderForwardClustered::ShaderSpecialization lighting = {};
+		} cluster_change;
+
 		void ensure_specular();
 		void ensure_sss_radius();
 		bool has_specular() const { return render_buffers->has_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_SPECULAR); }
@@ -190,6 +235,7 @@ public:
 #endif
 
 		RID get_color_only_fb();
+		RID get_fade_layer_fb();
 		RID get_color_pass_fb(uint32_t p_color_pass_flags, uint32_t *r_color_attachments = nullptr);
 		RID get_depth_fb(DepthFrameBufferType p_type = DEPTH_FB);
 		RID get_specular_only_fb();
@@ -276,6 +322,7 @@ private:
 
 	struct GeometryInstanceSurfaceDataCache;
 	struct RenderElementInfo;
+	struct PreparedList;
 
 	struct RenderListParameters {
 		GeometryInstanceSurfaceDataCache **elements = nullptr;
@@ -297,6 +344,8 @@ private:
 		SceneShaderForwardClustered::ShaderSpecialization base_specialization = {};
 		bool use_material_feedback = false;
 		bool indirect_pass2_only = false;
+		bool leave_out_unready = false;
+		PreparedList *prepared = nullptr;
 
 		RenderListParameters(GeometryInstanceSurfaceDataCache **p_elements, RenderElementInfo *p_element_info, int p_element_count, bool p_reverse_cull, PassMode p_pass_mode, uint32_t p_color_pass_flags, bool p_no_gi, bool p_use_directional_soft_shadows, RID p_render_pass_uniform_set, bool p_force_wireframe = false, const Vector2 &p_uv_offset = Vector2(), float p_lod_distance_multiplier = 0.0, float p_screen_mesh_lod_threshold = 0.0, uint32_t p_view_count = 1, uint32_t p_element_offset = 0, SceneShaderForwardClustered::ShaderSpecialization p_base_specialization = {}, bool p_use_material_feedback = false) {
 			elements = p_elements;
@@ -332,6 +381,7 @@ private:
 
 	// When changing any of these enums, remember to change the corresponding enums in the shader files as well.
 	enum {
+		INSTANCE_DATA_FLAG_FADE_BLENDED = 1 << 1,
 		INSTANCE_DATA_FLAG_MULTIMESH_INDIRECT = 1 << 2,
 		INSTANCE_DATA_FLAGS_DYNAMIC = 1 << 3,
 		INSTANCE_DATA_FLAGS_NON_UNIFORM_SCALE = 1 << 4,
@@ -382,6 +432,13 @@ private:
 
 	struct SceneState {
 		// This struct is loaded into Set 1 - Binding 1, populated at start of rendering a frame, must match with shader code
+		enum ShadingFlags {
+			SHADING_FLAGS_SKIP_UNLIT_SURFACES = 1 << 0,
+			SHADING_FLAGS_NO_WATER_FOG_MASK = 1 << 1,
+			SHADING_FLAGS_BLEND_ONLY_EXISTING_SPLITS = 1 << 2,
+			SHADING_FLAGS_CLEAR_ALPHA_SHIFT = 16,
+		};
+
 		struct UBO {
 			uint32_t cluster_shift;
 			uint32_t cluster_width;
@@ -393,7 +450,7 @@ private:
 			float ss_exposure;
 			float sdf_to_bounds[16];
 			int32_t sdf_offset[3];
-			uint32_t pad2;
+			uint32_t shading_flags;
 			int32_t sdf_size[3];
 			uint32_t gi_upscale_for_msaa;
 			uint32_t volumetric_fog_enabled;
@@ -404,7 +461,7 @@ private:
 			float aerial_perspective_inv_distance;
 			float aerial_perspective_exposure;
 			float display_exposure;
-			uint32_t aerial_perspective_pad;
+			float aerial_perspective_slices;
 		};
 
 		struct PushConstantUbershader {
@@ -497,8 +554,9 @@ private:
 		uint32_t max_lightmaps;
 		RID lightmap_buffer;
 
-		MultiUmaBuffer<1u> instance_buffer[RENDER_LIST_MAX] = { MultiUmaBuffer<1u>("RENDER_LIST_OPAQUE"), MultiUmaBuffer<1u>("RENDER_LIST_MOTION"), MultiUmaBuffer<1u>("RENDER_LIST_ALPHA"), MultiUmaBuffer<1u>("RENDER_LIST_SECONDARY") };
+		MultiUmaBuffer<1u> instance_buffer[RENDER_LIST_MAX] = { MultiUmaBuffer<1u>("RENDER_LIST_OPAQUE"), MultiUmaBuffer<1u>("RENDER_LIST_MOTION"), MultiUmaBuffer<1u>("RENDER_LIST_FADE"), MultiUmaBuffer<1u>("RENDER_LIST_ALPHA"), MultiUmaBuffer<1u>("RENDER_LIST_SECONDARY") };
 		InstanceData *curr_gpu_ptr[RENDER_LIST_MAX] = {};
+		LocalVector<InstanceData> kept_instance_data;
 
 		LightmapCaptureData *lightmap_captures = nullptr;
 		uint32_t max_lightmap_captures;
@@ -514,8 +572,12 @@ private:
 		bool transparent_ssr = false;
 		bool used_sss = false;
 		bool used_sss_radius = false;
+		uint32_t skin_from = UINT32_MAX;
+		uint32_t motion_skin_from = UINT32_MAX;
+		bool opaque_list_restored = false;
 		bool used_lightmap = false;
 		bool used_opaque_stencil = false;
+		bool motion_from_depth = false;
 
 		struct ShadowPass {
 			uint32_t element_from;
@@ -530,21 +592,30 @@ private:
 			RID copy_from_tex;
 			RID copy_to_tex;
 			Rect2i rect;
+			Rect2i viewport;
+			uint64_t copy_tiles;
+			bool copy_together;
+			KeptShadowTiles kept_tiles;
+			bool copies_one_zone;
 			bool clear_depth;
 			bool flip_cull;
 
 			uint32_t uniform_buffer_index;
+			int32_t visbuf_round = -1;
 		};
 
 		LocalVector<ShadowPass> shadow_passes;
 		ShadowStaticCacheOverride shadow_cache_override;
 
+		static bool fits_instance_buffers();
+		void upload_kept_instance_data(RenderListType p_render_list, uint32_t p_element_count);
 		void grow_instance_buffer(RenderListType p_render_list, uint32_t p_req_element_count, bool p_append);
 	} scene_state;
 
 	static RenderForwardClustered *singleton;
 
 	bool dithered_instance_fade = false;
+	bool blends_fades = false;
 
 	uint32_t _setup_environment(const RenderDataRD *p_render_data, bool p_no_fog, const Size2i &p_screen_size, const Size2 &p_viewport_size, const Color &p_default_bg_color, bool p_opaque_render_buffers = false, bool p_apply_alpha_multiplier = false, bool p_pancake_shadows = false);
 	void _setup_voxelgis(const PagedArray<RID> &p_voxelgis);
@@ -575,15 +646,139 @@ private:
 	template <PassMode p_pass_mode, uint32_t p_color_pass_flags = 0>
 	_FORCE_INLINE_ void _render_list_template(RenderingDevice::DrawListID p_draw_list, RenderingDevice::FramebufferFormatID p_framebuffer_Format, RenderListParameters *p_params, uint32_t p_from_element, uint32_t p_to_element);
 	void _render_list(RenderingDevice::DrawListID p_draw_list, RenderingDevice::FramebufferFormatID p_framebuffer_Format, RenderListParameters *p_params, uint32_t p_from_element, uint32_t p_to_element);
-	void _render_list_with_draw_list(RenderListParameters *p_params, RID p_framebuffer, BitField<RD::DrawFlags> p_draw_flags = RD::DRAW_DEFAULT_ALL, const Vector<Color> &p_clear_color_values = Vector<Color>(), float p_clear_depth_value = 0.0, uint32_t p_clear_stencil_value = 0, const Rect2 &p_region = Rect2());
+	void _render_list_with_draw_list(RenderListParameters *p_params, RID p_framebuffer, BitField<RD::DrawFlags> p_draw_flags = RD::DRAW_DEFAULT_ALL, const Vector<Color> &p_clear_color_values = Vector<Color>(), float p_clear_depth_value = 0.0, uint32_t p_clear_stencil_value = 0, const Rect2 &p_region = Rect2(), const Rect2i &p_viewport = Rect2i());
 
 	void _fill_instance_data(RenderListType p_render_list, int *p_render_info = nullptr, uint32_t p_offset = 0, int32_t p_max_elements = -1, bool p_update_buffer = true, bool p_shadow_merge = false);
+	struct InstanceSurfaceBounds {
+		const void *surface = nullptr;
+		AABB aabb = AABB(Vector3(0.0, 0.0, 0.0), Vector3(1.0, 1.0, 1.0));
+		Vector4 uv_scale;
+	};
+	struct InstanceWriteJob {
+		GeometryInstanceSurfaceDataCache *const *surfaces = nullptr;
+		SceneState::InstanceData *destination = nullptr;
+		uint32_t count = 0;
+		bool read_ahead = false;
+		LocalVector<uint32_t> feedback_indices;
+	};
+	InstanceWriteJob instance_write_job;
+
+	struct PreparedList {
+		static constexpr uint32_t CHUNK_ELEMENTS = 128;
+		static constexpr uint32_t MAX_CHUNKS = 128;
+		static constexpr uint32_t PUSH_SIZE = sizeof(RD::FastDrawItem::push_data);
+		enum ChunkState : uint32_t {
+			CHUNK_FREE,
+			CHUNK_WORKER,
+			CHUNK_READY,
+			CHUNK_TAKEN,
+		};
+		struct Chunk {
+			std::atomic<uint32_t> state = { CHUNK_FREE };
+			uint32_t from = 0;
+			uint32_t to = 0;
+			uint32_t count = 0;
+			uint32_t slow_count = 0;
+			bool uses_time = false;
+			uint8_t slow[CHUNK_ELEMENTS] = {};
+			RD::FastDrawEncoding encoding;
+		};
+		struct Params {
+			PassMode pass_mode = PASS_MODE_MAX;
+			uint32_t color_pass_flags = 0;
+			uint32_t view_count = 0;
+			RD::FramebufferFormatID framebuffer_format = 0;
+			uint32_t element_offset = 0;
+			SceneShaderForwardClustered::ShaderSpecialization base_specialization = {};
+			bool reverse_cull = false;
+			bool force_wireframe = false;
+			bool use_directional_soft_shadow = false;
+			bool use_material_feedback = false;
+
+			bool operator==(const Params &p_other) const {
+				return pass_mode == p_other.pass_mode && color_pass_flags == p_other.color_pass_flags && view_count == p_other.view_count && framebuffer_format == p_other.framebuffer_format && element_offset == p_other.element_offset &&
+						base_specialization.packed_0 == p_other.base_specialization.packed_0 && base_specialization.packed_1 == p_other.base_specialization.packed_1 && base_specialization.packed_2 == p_other.base_specialization.packed_2 &&
+						reverse_cull == p_other.reverse_cull && force_wireframe == p_other.force_wireframe && use_directional_soft_shadow == p_other.use_directional_soft_shadow && use_material_feedback == p_other.use_material_feedback;
+			}
+		};
+		struct PipelineRef {
+			uint64_t shader_generation = 0;
+			uint32_t hash = 0;
+
+			bool operator==(const PipelineRef &p_other) const {
+				return shader_generation == p_other.shader_generation && hash == p_other.hash;
+			}
+		};
+		struct PipelineRefHasher {
+			static uint32_t hash(const PipelineRef &p_ref) {
+				return hash_fmix32(hash_murmur3_one_64(p_ref.shader_generation, p_ref.hash));
+			}
+		};
+		struct Learned {
+			PipelineRef ref;
+			RID pipeline;
+		};
+
+		GeometryInstanceSurfaceDataCache *const *elements = nullptr;
+		const RenderElementInfo *element_info = nullptr;
+		uint32_t element_count = 0;
+		uint32_t chunk_count = 0;
+		uint32_t indirect_generation = 0;
+		bool multimesh_motion_vectors = false;
+		bool emulate_point_size = false;
+		bool encode = false;
+		bool encode_without_materials = false;
+		std::atomic<bool> cancelled = { false };
+		Params params;
+		Params last_params;
+		Chunk chunks[MAX_CHUNKS];
+		LocalVector<RD::FastDrawItem> items;
+		HashMap<PipelineRef, RID, PipelineRefHasher> pipelines;
+		LocalVector<Learned> learned;
+		uint64_t specialization_changes = 0;
+		uint64_t instance_count_changes = 0;
+
+		void learn(uint64_t p_shader_generation, uint32_t p_hash, RID p_pipeline) {
+			learned.push_back({ { p_shader_generation, p_hash }, p_pipeline });
+		}
+	};
+	enum PreparedPass {
+		PREPARED_PASS_DEPTH,
+		PREPARED_PASS_COLOR,
+		PREPARED_PASS_ALPHA,
+		PREPARED_PASS_MAX,
+	};
+	PreparedList prepared_lists[PREPARED_PASS_MAX];
+	static constexpr uint32_t MAX_PREPARED_TASKS = 4;
+	WorkerThreadPool::TaskID prepared_tasks[MAX_PREPARED_TASKS] = {};
+	uint32_t prepared_task_count = 0;
+	uint64_t instance_count_changes = 0;
+	void _start_prepared_lists();
+	void _move_skin_to_end(bool p_move_in_motion_list, bool p_only_mark = false);
+	void _finish_prepared_lists(bool p_cancel);
+	static void _run_prepared_lists(void *p_self);
+	static void _prepare_chunk(PreparedList &p_list, uint32_t p_chunk);
+	static bool _prepare_element(const PreparedList &p_list, uint32_t p_element, RendererForwardClusteredFastPath::PipelineLookupCache<SceneShaderForwardClustered::ShaderData, SceneShaderForwardClustered::ShaderSpecialization, RSE::PrimitiveType, RD::PolygonCullMode, RD::VertexFormatID> &r_last, SceneShaderForwardClustered::ShaderData *&r_last_shader, RID &r_last_pipeline, bool &r_uses_time, RD::FastDrawItem &r_item);
+	bool _render_prepared_list(RD::DrawListID p_draw_list, RD::FramebufferFormatID p_framebuffer_format, RenderListParameters *p_params);
+	static void _store_instance_data(const GeometryInstanceSurfaceDataCache *p_surface, uint32_t p_feedback_index, InstanceSurfaceBounds &r_bounds, SceneState::InstanceData &r_data);
+	static void _run_instance_write_job(void *p_job);
+	static void _read_ahead_instance(GeometryInstanceSurfaceDataCache *const *p_surfaces, uint32_t p_index, uint32_t p_count, bool p_whole);
 	void _fill_render_list(RenderListType p_render_list, const RenderDataRD *p_render_data, PassMode p_pass_mode, bool p_using_sdfgi = false, bool p_using_opaque_gi = false, bool p_using_motion_pass = false, bool p_append = false, ShadowFade p_shadow_fade = SHADOW_FADE_NONE);
 
 	HashMap<Size2i, RID> sdfgi_framebuffer_size_cache;
 
 	struct GeometryInstanceData;
 	class GeometryInstanceForwardClustered;
+
+	struct ClusterRow {
+		uint32_t row = UINT32_MAX;
+		uint32_t transform_version = 0;
+		uint32_t flags = 0;
+		uint32_t gi_offset = 0;
+		uint32_t layer_mask = 0;
+		uint32_t uniforms_offset = 0;
+		uint32_t feedback_index = 0;
+	};
 
 	struct GeometryInstanceLightmapSH {
 		Color sh[9];
@@ -607,6 +802,7 @@ private:
 			FLAG_USES_STENCIL = 262144,
 			FLAG_USES_BACK_DEPTH_TEXTURE = 524288,
 			FLAG_USES_SSS_RADIUS = 1048576,
+			FLAG_USES_TEMPORAL_REACTIVE = 2097152,
 		};
 
 		union {
@@ -641,8 +837,18 @@ private:
 		uint32_t flags = 0;
 		uint32_t surface_index = 0;
 		bool uses_lightmap_specular = false;
+		bool drawn_in_passes = false;
+		bool motion_pipelines_ready = false;
+		bool in_cluster_list = false;
+		bool drawn_with_skin = false;
+		bool ready_with_skin = false;
+		uint8_t edge_fade = 255;
+		float edge_size = 0.0f;
+		uint32_t kept_bin = UINT32_MAX;
 		uint8_t surface_format_hash = 0;
 		uint32_t color_pass_inclusion_mask = 0;
+		uint32_t sorted_position = UINT32_MAX;
+		uint64_t color_left_out_frame = 0;
 
 		struct FastVertexCache {
 			const void *surface = nullptr;
@@ -652,9 +858,10 @@ private:
 			uint8_t flags = 0;
 		};
 		mutable FastVertexCache fast_va[2];
+
 		RID index_array_lod0;
 		RID index_array_shadow_lod0;
-		mutable uint32_t indirect_gen = 0;
+		mutable std::atomic<uint32_t> indirect_gen = { 0 };
 		mutable uint8_t indirect_flags = 0;
 
 		void *surface = nullptr;
@@ -668,6 +875,7 @@ private:
 
 		GeometryInstanceSurfaceDataCache *next = nullptr;
 		GeometryInstanceForwardClustered *owner = nullptr;
+		ClusterRow cluster_row;
 		SelfList<GeometryInstanceSurfaceDataCache> compilation_dirty_element;
 		SelfList<GeometryInstanceSurfaceDataCache> compilation_all_element;
 
@@ -706,11 +914,24 @@ private:
 		RID voxel_gi_instances[MAX_VOXEL_GI_INSTANCESS_PER_INSTANCE];
 		GeometryInstanceSurfaceDataCache *surface_caches = nullptr;
 		SelfList<GeometryInstanceForwardClustered> dirty_list_element;
+		RendererRD::VisbufPass::Placements visbuf_placements;
+		RendererRD::VisbufPass::KeptBatches kept_batches;
+		RID instance;
+		uint32_t kept_index = UINT32_MAX;
+		uint32_t kept_surfaces = 0;
+		uint64_t kept_primitives = 0;
+		bool skipped_in_cull = false;
+		bool cluster_list_refused = false;
+		uint32_t transform_version = 0;
+		bool pipelines_ready = false;
 
 		GeometryInstanceForwardClustered() :
 				dirty_list_element(this) {}
 
 		virtual void _mark_dirty() override;
+		virtual void set_instance(RID p_instance) override { instance = p_instance; }
+		virtual void leave_cluster_list() override;
+		virtual bool are_pipelines_ready() override;
 
 		virtual void set_transform(const Transform3D &p_transform, const AABB &p_aabb, const AABB &p_transformed_aabb) override;
 		virtual void reset_motion_vectors() override;
@@ -724,6 +945,9 @@ private:
 		virtual void pair_voxel_gi_instances(const RID *p_voxel_gi_instances, uint32_t p_voxel_gi_instance_count) override;
 
 		virtual void set_softshadow_projector_pairing(bool p_softshadow, bool p_projector) override;
+		virtual void set_surface_materials(const Vector<RID> &p_materials) override;
+		bool has_surface_materials(const Vector<RID> &p_materials) const;
+		bool wants_sdfgi() const;
 	};
 
 	// These are not used in the Forward+ path, it has different light clustering tech.
@@ -736,6 +960,8 @@ private:
 	SelfList<GeometryInstanceForwardClustered>::List geometry_instance_dirty_list;
 	SelfList<GeometryInstanceSurfaceDataCache>::List geometry_surface_compilation_dirty_list;
 	SelfList<GeometryInstanceSurfaceDataCache>::List geometry_surface_compilation_all_list;
+	SelfList<GeometryInstanceSurfaceDataCache>::List geometry_surface_compilation_retry_list;
+	uint64_t geometry_surface_retry_generation = 0;
 
 	PagedAllocator<GeometryInstanceForwardClustered> geometry_instance_alloc;
 	PagedAllocator<GeometryInstanceSurfaceDataCache> geometry_instance_surface_alloc;
@@ -752,6 +978,7 @@ private:
 		bool uses_depth = false;
 		bool uses_back_depth = false;
 		bool can_use_lightmap = false;
+		bool uses_separate_specular = false;
 	};
 
 	struct GlobalPipelineData {
@@ -775,12 +1002,75 @@ private:
 				uint32_t used_source_combos : 6;
 				uint32_t use_sss_radius : 1;
 				uint32_t use_pt_signals : 1;
+				uint32_t use_color_without_motion : 1;
+				uint32_t use_separate_specular_for_all : 1;
 			};
 		};
 	};
 
 	GlobalPipelineData global_pipeline_data_compiled = {};
 	GlobalPipelineData global_pipeline_data_required = {};
+	GlobalPipelineData global_pipeline_data_remembered = {};
+
+	static constexpr uint64_t LONGEST_VARIANT_WAIT_MSEC = 30000;
+	static constexpr uint64_t LONGEST_VARIANT_WAIT_STEP_MSEC = 1000;
+	static constexpr uint64_t VARIANT_CHECK_INTERVAL_MSEC = 33;
+	static bool _is_variant_wait_running(const RenderBufferDataForwardClustered::VariantWait &p_wait);
+	bool _are_opaque_variants_ready(RenderBufferDataForwardClustered::VariantWait &r_wait, bool p_requested, const char *p_name);
+
+	bool remember_pipeline_features = false;
+	String pipeline_features_stored;
+	uint64_t first_view_msec = 0;
+	static constexpr uint64_t MSEC_BEFORE_FEATURES_ARE_FORGOTTEN = 600000;
+	static constexpr const char *PIPELINE_FEATURES_FORMAT = "features-1";
+	static uint32_t _get_rememberable_pipeline_features();
+	GlobalPipelineData _get_wanted_pipeline_data() const;
+	void _load_remembered_pipeline_features();
+	void _store_pipeline_features(bool p_forget_unused);
+
+	struct SurfacePipelineCacheKey {
+		uint64_t global_key = 0;
+		uint64_t shader_gen = 0;
+		uint64_t specialization_changes = 0;
+		uint64_t shadow_shader_gen = 0;
+		uint64_t surface_format = 0;
+		uint64_t shadow_surface_format = 0;
+		uint32_t env_flags = 0;
+		uint32_t surface_flags = 0;
+
+		bool operator==(const SurfacePipelineCacheKey &p_other) const {
+			return global_key == p_other.global_key &&
+					shader_gen == p_other.shader_gen &&
+					specialization_changes == p_other.specialization_changes &&
+					shadow_shader_gen == p_other.shadow_shader_gen &&
+					surface_format == p_other.surface_format &&
+					shadow_surface_format == p_other.shadow_surface_format &&
+					env_flags == p_other.env_flags &&
+					surface_flags == p_other.surface_flags;
+		}
+
+		static uint32_t hash(const SurfacePipelineCacheKey &p_key) {
+			uint32_t h = hash_murmur3_one_64(p_key.global_key);
+			h = hash_murmur3_one_64(p_key.shader_gen, h);
+			h = hash_murmur3_one_64(p_key.specialization_changes, h);
+			h = hash_murmur3_one_64(p_key.shadow_shader_gen, h);
+			h = hash_murmur3_one_64(p_key.surface_format, h);
+			h = hash_murmur3_one_64(p_key.shadow_surface_format, h);
+			h = hash_murmur3_one_32(p_key.env_flags, h);
+			h = hash_murmur3_one_32(p_key.surface_flags, h);
+			return hash_fmix32(h);
+		}
+	};
+
+	BinaryMutex surface_pipeline_cache_mutex;
+	HashSet<SurfacePipelineCacheKey, SurfacePipelineCacheKey> compiled_surface_pipeline_cache;
+	HashMap<SurfacePipelineCacheKey, bool, SurfacePipelineCacheKey> pending_surface_pipeline_cache;
+	bool motion_pipelines_come_later = false;
+	uint64_t main_pass_motion_frame = 0;
+	static constexpr uint64_t MAIN_PASS_MOTION_FRAMES = 60;
+	bool _do_motion_pipelines_come_later() const;
+	uint64_t next_motion_pipelines_check_msec = 0;
+	static constexpr uint64_t MOTION_PIPELINES_CHECK_INTERVAL_MSEC = 200;
 
 	typedef Pair<SceneShaderForwardClustered::ShaderData *, SceneShaderForwardClustered::ShaderData::PipelineKey> ShaderPipelinePair;
 
@@ -790,9 +1080,10 @@ private:
 	void _geometry_instance_add_surface_with_material_chain(GeometryInstanceForwardClustered *ginstance, uint32_t p_surface, SceneShaderForwardClustered::MaterialData *p_material, RID p_mat_src, RID p_mesh);
 	void _geometry_instance_add_surface(GeometryInstanceForwardClustered *ginstance, uint32_t p_surface, RID p_material, RID p_mesh);
 	void _geometry_instance_update(RenderGeometryInstance *p_geometry_instance);
-	void _mesh_compile_pipeline_for_surface(SceneShaderForwardClustered::ShaderData *p_shader, void *p_mesh_surface, bool p_ubershader, bool p_instanced_surface, RSE::PipelineSource p_source, SceneShaderForwardClustered::ShaderData::PipelineKey &r_pipeline_key, Vector<ShaderPipelinePair> *r_pipeline_pairs = nullptr);
-	void _mesh_compile_pipelines_for_surface(const SurfacePipelineData &p_surface, const GlobalPipelineData &p_global, RSE::PipelineSource p_source, Vector<ShaderPipelinePair> *r_pipeline_pairs = nullptr);
-	void _mesh_generate_all_pipelines_for_surface_cache(GeometryInstanceSurfaceDataCache *p_surface_cache, const GlobalPipelineData &p_global);
+	bool _mesh_compile_pipeline_for_surface(SceneShaderForwardClustered::ShaderData *p_shader, void *p_mesh_surface, bool p_ubershader, bool p_instanced_surface, RSE::PipelineSource p_source, SceneShaderForwardClustered::ShaderData::PipelineKey &r_pipeline_key, Vector<ShaderPipelinePair> *r_pipeline_pairs = nullptr, bool p_high_priority = true);
+	bool _mesh_compile_pipelines_for_surface(const SurfacePipelineData &p_surface, const GlobalPipelineData &p_global, RSE::PipelineSource p_source, Vector<ShaderPipelinePair> *r_pipeline_pairs = nullptr, bool *r_motion_ready = nullptr);
+	bool _mesh_generate_all_pipelines_for_surface_cache(GeometryInstanceSurfaceDataCache *p_surface_cache, const GlobalPipelineData &p_global, bool *r_motion_ready = nullptr);
+	bool _update_surface_pipelines(GeometryInstanceSurfaceDataCache *p_surface_cache, const GlobalPipelineData &p_global);
 	void _update_dirty_geometry_instances();
 	void _update_dirty_geometry_pipelines();
 
@@ -817,9 +1108,13 @@ private:
 			element_info.clear();
 		}
 
-		void sort_by_key() {
-			RendererForwardClusteredFastPath::sort_by_key_flat(elements.ptr(), elements.size(), sort_scratch);
+		void sort_by_key(bool p_depth_last = false) {
+			RendererForwardClusteredFastPath::sort_by_key_flat(elements.ptr(), elements.size(), sort_scratch, p_depth_last);
 		}
+
+		RendererForwardClusteredFastPath::LastOrder last_order;
+
+		void sort_by_key_from_last_order(bool p_depth_last);
 
 		void sort_by_key_range(uint32_t p_from, uint32_t p_size) {
 			RendererForwardClusteredFastPath::sort_by_key_flat(elements.ptr() + p_from, p_size, sort_scratch);
@@ -854,6 +1149,36 @@ private:
 	};
 
 	RenderList render_list[RENDER_LIST_MAX];
+
+	struct FillPart {
+		enum {
+			USES_LIGHTMAP = 1 << 0,
+			USES_SSS = 1 << 1,
+			USES_SSS_RADIUS = 1 << 2,
+			USES_SCREEN_TEXTURE = 1 << 3,
+			USES_NORMAL_TEXTURE = 1 << 4,
+			USES_DEPTH_TEXTURE = 1 << 5,
+			USES_BACK_DEPTH_TEXTURE = 1 << 6,
+			USES_OPAQUE_STENCIL = 1 << 7,
+		};
+		struct Turn {
+			GeometryInstanceForwardClustered *instance = nullptr;
+			uint32_t surfaces_before[RENDER_LIST_MAX] = {};
+		};
+		LocalVector<GeometryInstanceSurfaceDataCache *> surfaces[RENDER_LIST_MAX];
+		LocalVector<Turn> turns;
+		uint32_t used = 0;
+		uint64_t primitives = 0;
+
+		void clear();
+		void wait_for_turn(GeometryInstanceForwardClustered *p_instance);
+		void move_to(RenderList *p_lists, uint32_t *r_taken, const uint32_t *p_until) const;
+	};
+	static constexpr uint32_t MAX_FILL_PARTS = 16;
+	static constexpr uint32_t MIN_INSTANCES_PER_FILL_PART = 96;
+	FillPart fill_parts[MAX_FILL_PARTS];
+	static uint32_t _get_fill_part_count(uint32_t p_instances);
+	bool _can_try_clusters(const GeometryInstanceSurfaceDataCache *p_surf) const;
 
 	virtual void _update_shader_quality_settings() override;
 
@@ -892,12 +1217,18 @@ private:
 
 	void _render_shadow_pass(RID p_light, RID p_shadow_atlas, int p_pass, const PagedArray<RenderGeometryInstance *> &p_instances, float p_lod_distance_multiplier = 0, float p_screen_mesh_lod_threshold = 0.0, bool p_open_pass = true, bool p_close_pass = true, bool p_clear_region = true, RenderingServerTypes::RenderInfo *p_render_info = nullptr, const Size2i &p_viewport_size = Size2i(1, 1), const Transform3D &p_main_cam_transform = Transform3D(), float p_range_scale = 1.0f);
 	void _render_shadow_begin();
+	void _limit_shadow_pass_to_tiles(SceneState::ShadowPass &r_shadow_pass) const;
+	uint64_t _get_shadow_caster_tiles(const PagedArray<RenderGeometryInstance *> &p_casters, const Projection &p_camera, const Transform3D &p_to_light) const;
+	void _update_live_shadow_tiles(const RenderShadowData &p_shadow, bool p_adopted);
+	bool _live_shadow_zone_rests(const RenderShadowData &p_shadow) const;
+	void _draw_shadow_pass(SceneState::ShadowPass &r_shadow_pass);
 	void _render_shadow_append(RID p_framebuffer, const PagedArray<RenderGeometryInstance *> &p_instances, const Projection &p_projection, const Transform3D &p_transform, float p_zfar, float p_bias, float p_normal_bias, bool p_reverse_cull_face, bool p_use_dp, bool p_use_dp_flip, bool p_use_pancake, float p_lod_distance_multiplier = 0.0, float p_screen_mesh_lod_threshold = 0.0, const Rect2i &p_rect = Rect2i(), bool p_flip_y = false, bool p_clear_region = true, bool p_begin = true, bool p_end = true, RenderingServerTypes::RenderInfo *p_render_info = nullptr, const Size2i &p_viewport_size = Size2i(1, 1), const Transform3D &p_main_cam_transform = Transform3D(), ShadowFade p_shadow_fade = SHADOW_FADE_NONE, float p_range_scale = 1.0f);
 	void _render_shadow_process();
 	void _render_shadow_end();
 
 	/* Render Scene */
 	int _ssao_backend(const Projection &p_projection) const;
+	bool _ssao_needs_normals(const Projection &p_projection) const;
 	RID _get_aerial_perspective_texture(RID p_environment) const;
 	void _process_ssao(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_environment, const RID *p_normal_buffers, const Projection *p_projections, float p_taa_frame_count);
 	float _get_screen_space_exposure(const RenderDataRD *p_render_data, RID &r_exposure_texture);
@@ -909,7 +1240,8 @@ private:
 	void _process_sscs(Ref<RenderSceneBuffersRD> p_render_buffers, const Projection *p_projections, const Transform3D &p_transform, const LocalVector<int> &p_contact_shadows, const LocalVector<RID> &p_local_contact_shadows, const RenderShadowData *p_render_shadows, float p_taa_frame_count);
 	void _copy_framebuffer_to_ss_effects(Ref<RenderSceneBuffersRD> p_render_buffers, bool p_use_ssil, bool p_use_ssr);
 	void _pre_opaque_render(RenderDataRD *p_render_data, bool p_use_ssao, bool p_use_ssil, bool p_use_ssr, bool p_use_sscs, bool p_use_gi, const RID *p_normal_roughness_slices, const RID *p_voxel_gi_buffer_slices, bool p_use_direct_lights);
-	void _process_sss(Ref<RenderSceneBuffersRD> p_render_buffers, const Projection &p_camera, uint32_t p_taa_frame, bool p_sss_radius_written);
+	bool _is_sss_below_half_pixel(const GeometryInstanceForwardClustered *p_instance, const RenderDataRD *p_render_data) const;
+	bool _process_sss(Ref<RenderSceneBuffersRD> p_render_buffers, const Projection &p_camera, uint32_t p_taa_frame, bool p_sss_radius_written, bool p_skin_drawn_apart);
 
 	/* Debug */
 	void _debug_draw_cluster(Ref<RenderSceneBuffersRD> p_render_buffers);
@@ -952,14 +1284,136 @@ protected:
 	bool _try_emit_indirect_draw(RD::DrawListID p_draw_list, bool p_indexed, void *p_mesh_surface, bool p_shadow_pass, bool p_pass2_only, bool p_color_pass) const;
 	bool _has_indirect_opaque_surfaces(PassMode p_depth_pass_mode, bool p_pass2_only) const;
 	bool _should_build_unified_hiz(RenderDataRD *p_render_data, bool p_using_ssr, bool p_using_ssil, PassMode p_depth_pass_mode);
+	bool _is_half_hiz_enough(RenderDataRD *p_render_data, bool p_using_ssr, bool p_using_ssil, PassMode p_depth_pass_mode);
 	void _resolve_depth_prepass_msaa(const Pass2PrepassContext &p_ctx, bool p_finish_depth);
 	void _run_pass2_depth_prepass(const Pass2PrepassContext &p_ctx);
 	void _finalize_unified_hiz(RenderDataRD *p_render_data, bool p_depth_pre_pass, bool p_using_unified_hiz, bool p_resolved_depth);
 	LocalVector<GeometryInstanceSurfaceDataCache *> visbuf_submitted_surfaces;
-	bool _try_submit_visbuf_surface(const GeometryInstanceForwardClustered *p_inst, GeometryInstanceSurfaceDataCache *p_surf, float p_fade_alpha, RendererRD::MeshStorage *p_mesh_storage, uint64_t p_visbuf_epoch);
+	LocalVector<GeometryInstanceSurfaceDataCache *> visbuf_shadow_surfaces;
+	bool visbuf_shadow_open = false;
+
+	using ClusterContext = RenderBufferDataForwardClustered::ClusterContext;
+
+	enum ClusterDrawMode {
+		CLUSTERS_OFF,
+		CLUSTERS_RESOLVE,
+		CLUSTERS_NORMAL_SHADER,
+	};
+
+	struct ClusterDraw {
+		static constexpr uint32_t MOST_WAITING_SURFACES = 1500u;
+		struct Bin {
+			SceneShaderForwardClustered::ShaderData *shader = nullptr;
+			RID uniform_set;
+			uint32_t feedback_index = UINT32_MAX;
+			bool has_feedback = false;
+			SceneShaderForwardClustered::MaterialData *material = nullptr;
+			uint32_t kept_surfaces = 0;
+			RendererRD::VisbufBinBoxes kept_boxes;
+			bool is_submitted = false;
+			uint32_t kept_feedback_index = UINT32_MAX;
+			bool is_renumbered = false;
+		};
+		struct Upload {
+			uint32_t from;
+			uint32_t count;
+		};
+		ClusterDrawMode mode = CLUSTERS_RESOLVE;
+		bool changes_mode = false;
+		bool lighting_known = false;
+		uint64_t list = 0;
+		ClusterContext *context = nullptr;
+		SceneShaderForwardClustered::ShaderSpecialization next_specialization = {};
+		LocalVector<Bin> bins;
+		LocalVector<uint32_t> free_bins;
+		RendererRD::VisbufBinOrder order;
+		LocalVector<uint64_t> drawn;
+		uint64_t ready_context = 0;
+		RendererRD::VisbufRangeList rows;
+		LocalVector<Upload> uploads;
+		LocalVector<SceneState::InstanceData> upload_data;
+		RID rows_buffer;
+		uint32_t rows_capacity = 0;
+		uint32_t skipped_bins = 0;
+		uint32_t waiting_surfaces = 0;
+		bool gives_mirror = false;
+	} cluster_draw;
+
+	struct ClusterList {
+		LocalVector<GeometryInstanceForwardClustered *> instances;
+		LocalVector<GeometryInstanceForwardClustered *> missed_in_cull;
+		LocalVector<uint32_t> changed_materials;
+		ObjectID render_buffers;
+		RID scenario;
+		uint32_t visible_layers = 0;
+		uint32_t features = 0;
+		uint64_t last_frame = 0;
+		uint64_t emptied_frame = 0;
+		uint64_t pixels = 0;
+		uint32_t surfaces = 0;
+		uint64_t primitives = 0;
+		bool in_view = false;
+		bool culled_without = false;
+		bool lacks_shaders = false;
+	} cluster_list;
+
+	virtual bool begin_cluster_list(const Ref<RenderSceneBuffers> &p_render_buffers, RID p_scenario, uint32_t p_visible_layers, RID p_reflection_probe) override;
+	bool _use_cluster_list(bool p_can_keep, uint32_t p_features);
+	void _drop_unkept_bins();
+	void _use_cluster_bin(uint32_t p_bin);
+	void _use_kept_bins();
+	void _skip_bins_out_of_view(const RenderSceneDataRD *p_scene_data);
+	void _keep_in_cluster_list(GeometryInstanceForwardClustered *p_inst, uint32_t p_first_surface, uint32_t p_first_batch, uint64_t p_primitives);
+	void _leave_cluster_list(GeometryInstanceForwardClustered *p_inst);
+	void _empty_cluster_list();
+	void _draw_cluster_list_as_nodes();
+	bool _has_cluster_surfaces() const { return !visbuf_submitted_surfaces.is_empty() || RendererRD::VisbufPass::draws_kept_batches(); }
+
+	static uint32_t _get_cluster_pipeline_flags(uint32_t p_color_pass_flags);
+	static void _set_cluster_context(ClusterContext &r_context, ClusterContext p_new);
+	static bool _mesh_fits_cluster_draw(const SceneShaderForwardClustered::ShaderData *p_shader, uint64_t p_format, RID p_multimesh);
+	static uint32_t _get_cluster_material_id(const SceneShaderForwardClustered::ShaderData *p_shader, const SceneShaderForwardClustered::MaterialData *p_material);
+	static bool _clusters_want_motion_from_depth(const Ref<RenderSceneBuffersRD> &p_rb);
+	void _begin_cluster_draw(const RenderDataRD *p_render_data, RenderBufferDataForwardClustered *p_rb_data, uint32_t p_color_pass_flags);
+	static bool _change_cluster_mode(RenderBufferDataForwardClustered::ClusterChange &r_change, bool p_normal_shader, bool p_at_once);
+	void _prepare_cluster_mode(RenderBufferDataForwardClustered::ClusterChange &r_change);
+	void _change_cluster_lighting(RenderBufferDataForwardClustered::ClusterChange &r_change);
+	void _leave_normal_shader_mode(RenderBufferDataForwardClustered::ClusterChange &r_change);
+	static RID _get_cluster_color_pipeline(SceneShaderForwardClustered::ShaderData *p_shader, bool p_material_feedback, const ClusterContext &p_context, const SceneShaderForwardClustered::ShaderSpecialization &p_specialization, bool &r_is_waiting);
+	bool _prepare_cluster_pipelines(SceneShaderForwardClustered::ShaderData *p_shader, bool p_material_feedback);
+	uint32_t _get_cluster_bin(const GeometryInstanceSurfaceDataCache *p_surf);
+	uint32_t _update_cluster_row(GeometryInstanceSurfaceDataCache *p_surf, uint32_t p_feedback_index);
+	void _release_cluster_row(GeometryInstanceSurfaceDataCache *p_surf);
+	bool _flush_cluster_rows();
+	bool _can_draw_clusters(RenderBufferDataForwardClustered *p_rb_data, RID p_depth_framebuffer, PassMode p_depth_pass_mode, uint32_t p_color_pass_flags);
+	bool _draw_clusters(RID p_framebuffer, BitField<RD::DrawFlags> p_draw_flags, const Vector<Color> &p_clear, RID p_render_pass_uniform_set, const Rect2 &p_region, bool p_color);
+	void _draw_clusters_in_color(RenderBufferDataForwardClustered *p_rb_data, RID p_framebuffer, BitField<RD::DrawFlags> &r_draw_flags, const Vector<Color> &p_clear, RID p_render_pass_uniform_set, const Rect2 &p_region, const SceneShaderForwardClustered::ShaderSpecialization &p_specialization);
+
+	struct NormalDrawNotes {
+		uint64_t printed_usec = 0;
+		uint32_t shadow_lists = 0;
+		uint32_t shadow_surfaces = 0;
+		uint32_t frames = 0;
+		uint32_t surfaces = 0;
+		HashMap<String, uint32_t> reasons;
+		HashMap<String, uint32_t> shaders;
+	} normal_draw_notes;
+
+	void _note_normal_draw(const GeometryInstanceForwardClustered *p_inst, const GeometryInstanceSurfaceDataCache *p_surf, bool p_instance_fits, bool p_flags_fit);
+	SafeNumeric<uint64_t> last_color_left_out_frame;
+	static constexpr bool _was_left_out(uint64_t p_left_out_frame, uint64_t p_frame) { return p_left_out_frame > 0 && p_left_out_frame + 1 >= p_frame; }
+	void _print_normal_draw_notes();
+	bool _try_submit_visbuf_surface(GeometryInstanceForwardClustered *p_inst, GeometryInstanceSurfaceDataCache *p_surf, float p_fade_alpha, RendererRD::MeshStorage *p_mesh_storage, uint64_t p_visbuf_epoch);
+	bool _try_submit_visbuf_shadow(GeometryInstanceForwardClustered *p_inst, GeometryInstanceSurfaceDataCache *p_surf, const RendererRD::MeshStorage *p_mesh_storage);
+	int32_t _end_visbuf_shadow_round(const RenderSceneDataRD &p_light_view, const Size2i &p_size, bool p_flip_cull, bool p_use_pancake);
 	void _restore_visbuf_surfaces_to_opaque_list();
-	bool _prepare_depth_prepass_visbuf(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_rb, RID p_depth_fb, const Vector<Color> &p_clear, bool p_needs_pre_resolve, bool p_using_gi, bool p_visbuf_active);
-	void _execute_visbuf_resolve(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_rb, Ref<RenderBufferDataForwardClustered> p_rb_data, RID p_opaque_fb, BitField<RD::DrawFlags> &r_draw_flags, const Vector<Color> &p_clear, RID p_radiance_texture);
+	bool _prepare_depth_prepass_visbuf(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_rb, RID p_depth_fb, const Vector<Color> &p_clear, bool p_needs_pre_resolve, bool p_using_gi, bool p_visbuf_active, bool p_look_again_later = false, bool p_pyramid_without_copy = false);
+	void _fill_own_light_inputs(const RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_rb, uint32_t p_uniform_buffer_index, bool p_normals_only, RendererRD::VisbufPass::OwnLightInputs &r_inputs);
+	bool _clusters_can_give_mirror(const RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_rb) const;
+	void _prepare_late_mirror(Ref<RenderSceneBuffersRD> p_rb, Ref<RenderBufferDataForwardClustered> p_rb_data);
+	void _draw_late_mirror(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_rb, Ref<RenderBufferDataForwardClustered> p_rb_data);
+	void _write_visbuf_normals(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_rb, Ref<RenderBufferDataForwardClustered> p_rb_data, uint32_t p_uniform_buffer_index);
+	void _execute_visbuf_resolve(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_rb, Ref<RenderBufferDataForwardClustered> p_rb_data, uint32_t p_uniform_buffer_index, RID p_opaque_fb, BitField<RD::DrawFlags> &r_draw_flags, const Vector<Color> &p_clear, RID p_radiance_texture, bool p_separate_specular, bool p_using_motion_pass, bool p_clear_alpha);
 	virtual void _render_buffers_debug_draw(const RenderDataRD *p_render_data) override;
 
 	virtual void _render_material(const Transform3D &p_cam_transform, const Projection &p_cam_projection, bool p_cam_orthogonal, const PagedArray<RenderGeometryInstance *> &p_instances, RID p_framebuffer, const Rect2i &p_region, float p_exposure_normalization) override;
@@ -968,6 +1422,8 @@ protected:
 	virtual void _render_particle_collider_heightfield(RID p_fb, const Transform3D &p_cam_transform, const Projection &p_cam_projection, const PagedArray<RenderGeometryInstance *> &p_instances) override;
 
 public:
+	virtual PackedInt32Array mesh_surfaces_get_cluster_states(const TypedArray<RID> &p_meshes, const PackedInt32Array &p_surfaces, const TypedArray<RID> &p_materials) override;
+
 	static RenderForwardClustered *get_singleton() { return singleton; }
 
 	ClusterBuilderSharedDataRD *get_cluster_builder_shared() { return &cluster_builder_shared; }
@@ -998,6 +1454,7 @@ public:
 	/* PIPELINES */
 
 	virtual void mesh_generate_pipelines(RID p_mesh, bool p_background_compilation) override;
+	virtual void begin_pipelines_ready_checks() override;
 	virtual uint32_t get_pipeline_compilations(RSE::PipelineSource p_source) override;
 
 	/* SHADER LIBRARY */

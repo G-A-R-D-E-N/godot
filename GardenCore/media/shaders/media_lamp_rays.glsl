@@ -119,32 +119,25 @@ float media_ray_random() {
 	return float(ray_rng >> 8u) * (1.0 / 16777216.0);
 }
 
-vec3 media_ray_world(uint p_index, vec3 p_local) {
-	vec4 l = vec4(p_local, 1.0);
-	return vec3(dot(instances.data[p_index].local_to_world_x, l), dot(instances.data[p_index].local_to_world_y, l), dot(instances.data[p_index].local_to_world_z, l));
-}
-
 uint media_ray_hash3(uint p_h, vec3 p_v) {
 	p_h = ray_scene_hash(p_h ^ floatBitsToUint(p_v.x));
 	p_h = ray_scene_hash(p_h ^ floatBitsToUint(p_v.y));
 	return ray_scene_hash(p_h ^ floatBitsToUint(p_v.z));
 }
 
-uint media_ray_stamp(uint p_dlt, MediaDirectLamp p_lamp, float p_inv_radius, uint p_index, vec3 p_corner) {
+uint media_ray_stamp_base(uint p_dlt, MediaDirectLamp p_lamp, float p_inv_radius, vec3 p_ltw_x, vec3 p_ltw_y, vec3 p_ltw_z, float p_voxel) {
 	uint h = ray_scene_hash(p_dlt ^ 0x9e3779b9u);
 	h = ray_scene_hash(h ^ p_lamp.reset_frame);
 	h = media_ray_hash3(h, vec3(p_lamp.anchor_offset_x, p_lamp.anchor_offset_y, p_lamp.anchor_offset_z));
 	h = media_ray_hash3(h, vec3(p_lamp.size, p_lamp.clearance, p_inv_radius));
 	h = ray_scene_hash(h ^ p_lamp.caster_mask);
 	h = ray_scene_hash(h ^ p_lamp.exclude);
-	h = media_ray_hash3(h, p_corner);
-	h = media_ray_hash3(h, instances.data[p_index].local_to_world_x.xyz);
-	h = media_ray_hash3(h, instances.data[p_index].local_to_world_y.xyz);
-	h = media_ray_hash3(h, instances.data[p_index].local_to_world_z.xyz);
-	h = ray_scene_hash(h ^ floatBitsToUint(instances.data[p_index].origin_voxel.w));
+	h = media_ray_hash3(h, p_ltw_x);
+	h = media_ray_hash3(h, p_ltw_y);
+	h = media_ray_hash3(h, p_ltw_z);
+	h = ray_scene_hash(h ^ floatBitsToUint(p_voxel));
 	h = ray_scene_hash(h ^ params.lamp_ray_samples);
-	h = ray_scene_hash(h ^ floatBitsToUint(params.lamp_ray_bias));
-	return max(h, 1u);
+	return ray_scene_hash(h ^ floatBitsToUint(params.lamp_ray_bias));
 }
 
 bool media_lamp_ray(vec3 p_rel, vec3 p_lamp, MediaDirectLamp p_data, float p_u, float p_v, uint p_seed) {
@@ -166,9 +159,9 @@ bool media_lamp_ray(vec3 p_rel, vec3 p_lamp, MediaDirectLamp p_data, float p_u, 
 		float cos_theta = mix(cos_max, 1.0, p_u);
 		float sin_theta = sqrt(max(1.0 - cos_theta * cos_theta, 0.0));
 		float phi = 2.0 * MEDIA_RAY_PI * p_v;
-		vec3 side = abs(axis.y) < 0.99 ? normalize(cross(axis, vec3(0.0, 1.0, 0.0))) : normalize(cross(axis, vec3(1.0, 0.0, 0.0)));
+		vec3 side = normalize(abs(axis.y) < 0.99 ? vec3(-axis.z, 0.0, axis.x) : vec3(0.0, axis.z, -axis.y));
 		vec3 up = cross(axis, side);
-		direction = normalize((side * cos(phi) + up * sin(phi)) * sin_theta + axis * cos_theta);
+		direction = (side * cos(phi) + up * sin(phi)) * sin_theta + axis * cos_theta;
 		reach = distance * cos_theta - sqrt(max(clear * clear - dist_sq * (sin_theta * sin_theta), 0.0));
 	}
 	exclude_first = p_data.exclude >> 3u;
@@ -191,19 +184,30 @@ void main() {
 	uint brick_count = bricks.x * bricks.y * bricks.z;
 	vec3 origin = instances.data[index].origin_voxel.xyz;
 	float voxel = instances.data[index].origin_voxel.w;
+	vec4 ltw_x = instances.data[index].local_to_world_x;
+	vec4 ltw_y = instances.data[index].local_to_world_y;
+	vec4 ltw_z = instances.data[index].local_to_world_z;
 	uint base = v * MEDIA_LAMP_STRIDE;
 	uint key = lamp_picks.data[base + k];
 	uint dlt = lamp_picks.data[base + MEDIA_LAMP_SLOTS + k];
 	bool has_lamp = key != MEDIA_LAMP_NONE && dlt != MEDIA_LAMP_NONE;
 	vec3 lamp_rel = vec3(0.0);
 	float lamp_inv_radius = 0.0;
+	MediaDirectLamp lamp;
+	uint stamp_base = 0u;
 	if (has_lamp) {
 		uint li = key & ~MEDIA_LAMP_SPOT;
 		bool spot = (key & MEDIA_LAMP_SPOT) != 0u;
 		lamp_rel = mat3(params.view_to_world) * (spot ? spot_lights.data[li].position : omni_lights.data[li].position);
 		lamp_inv_radius = spot ? spot_lights.data[li].inv_radius : omni_lights.data[li].inv_radius;
+		lamp = direct_lamps.data[dlt];
+		if (sub == 0u) {
+			stamp_base = media_ray_stamp_base(dlt, lamp, lamp_inv_radius, ltw_x.xyz, ltw_y.xyz, ltw_z.xyz, voxel);
+		}
 	}
+	float lamp_inv_rad_sq = lamp_inv_radius * lamp_inv_radius;
 	uint samples = max(params.lamp_ray_samples, 1u);
+	float inv_samples = 1.0 / float(samples);
 	for (uint b = gl_WorkGroupID.x; b < brick_count; b += gl_NumWorkGroups.x) {
 		uint slot = pages.data[page + b];
 		if (slot == MEDIA_EMPTY_SLOT || occupancy.data[slot].x == 0u) {
@@ -214,8 +218,9 @@ void main() {
 			uint verdict = MEDIA_RAY_NONE;
 			uint stamp = 0u;
 			if (has_lamp) {
-				MediaDirectLamp lamp = direct_lamps.data[dlt];
-				stamp = media_ray_stamp(dlt, lamp, lamp_inv_radius, index, media_ray_world(index, origin + vec3(brick * MEDIA_BRICK_CELLS) * voxel));
+				vec4 corner_local = vec4(origin + vec3(brick * MEDIA_BRICK_CELLS) * voxel, 1.0);
+				vec3 corner_world = vec3(dot(ltw_x, corner_local), dot(ltw_y, corner_local), dot(ltw_z, corner_local));
+				stamp = max(media_ray_hash3(stamp_base, corner_world), 1u);
 				bool matched = lamp_stamps.data[slot * MEDIA_LAMP_SLOTS + k] == stamp;
 				bool due = params.lamp_ray_refresh > 0u && (slot * MEDIA_LAMP_SLOTS + k + params.frame) % params.lamp_ray_refresh == 0u;
 				if (matched && lamp.dynamic == 0u && !due) {
@@ -250,10 +255,8 @@ void main() {
 		}
 		float vis = 1.0;
 		if (ray_verdict[k] == MEDIA_RAY_TRACE) {
-			MediaDirectLamp lamp = direct_lamps.data[dlt];
 			uvec3 cell = brick * MEDIA_BRICK_CELLS + media_sub_coord(sub) * 4u;
 			ray_rng = ray_scene_hash(ray_scene_hash(slot * 64u + t) ^ ray_scene_hash(params.frame ^ 0x5bd1e995u));
-			float inv_rad_sq = lamp_inv_radius * lamp_inv_radius;
 			float seen = 0.0;
 			for (uint s = 0u; s < samples; s++) {
 				vec3 jitter = vec3(media_ray_random(), media_ray_random(), media_ray_random()) * 4.0;
@@ -261,11 +264,11 @@ void main() {
 				float u = media_ray_random();
 				float w = media_ray_random();
 				vec3 to_lamp = lamp_rel - rel;
-				if (dot(to_lamp, to_lamp) * inv_rad_sq >= 1.0 || media_lamp_ray(rel, lamp_rel, lamp, u, w, ray_rng)) {
+				if (dot(to_lamp, to_lamp) * lamp_inv_rad_sq >= 1.0 || media_lamp_ray(rel, lamp_rel, lamp, u, w, ray_rng)) {
 					seen += 1.0;
 				}
 			}
-			vis = seen / float(samples);
+			vis = seen * inv_samples;
 		}
 		ray_vis[t] = vis;
 		barrier();

@@ -322,6 +322,30 @@ class MediaRenderer {
 public:
 	virtual bool has_work() const = 0;
 	virtual void render(const MediaFrameView &p_view) = 0;
+	static constexpr int LEAST_UPDATES = 15;
+	static constexpr uint64_t NOTHING_HELD = UINT64_MAX;
+
+	static bool take_update(int p_per_second, uint64_t p_now_usec, uint64_t &r_last_usec) {
+		if (p_per_second <= 0) {
+			return true;
+		}
+		uint64_t interval = 1000000u / uint64_t(MAX(p_per_second, LEAST_UPDATES));
+		uint64_t passed = p_now_usec - r_last_usec;
+		if (passed < interval) {
+			return false;
+		}
+		r_last_usec = passed < 2u * interval ? r_last_usec + interval : p_now_usec;
+		return true;
+	}
+
+	static uint64_t add_held(int p_per_second, uint64_t p_passed_usec, uint64_t p_held_usec) {
+		return p_held_usec == NOTHING_HELD ? NOTHING_HELD : p_held_usec + MIN(p_passed_usec, 1000000u / uint64_t(MAX(p_per_second, LEAST_UPDATES)));
+	}
+
+	static bool holds_splats(int p_per_second, uint64_t p_held_usec) {
+		return p_per_second > 0 && p_held_usec < 3u * 1000000u / uint64_t(MAX(p_per_second, LEAST_UPDATES)) + 100000u;
+	}
+
 	virtual bool begin_splats() = 0;
 	virtual bool get_splat_target(RID p_instance, MediaSplatTarget &r_target) const = 0;
 	virtual void free_device_resources() = 0;

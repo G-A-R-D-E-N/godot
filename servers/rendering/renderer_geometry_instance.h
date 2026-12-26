@@ -43,6 +43,9 @@ public:
 
 	virtual void _mark_dirty() = 0;
 
+	virtual void set_instance(RID p_instance) {}
+	virtual void leave_cluster_list() {}
+
 	virtual void set_skeleton(RID p_skeleton) = 0;
 	virtual void set_material_override(RID p_override) = 0;
 	virtual void set_material_overlay(RID p_overlay) = 0;
@@ -54,7 +57,9 @@ public:
 	virtual void set_layer_mask(uint32_t p_layer_mask) = 0;
 	virtual void set_fade_range(bool p_enable_near, float p_near_begin, float p_near_end, bool p_enable_far, float p_far_begin, float p_far_end) = 0;
 	virtual void set_parent_fade_alpha(float p_alpha) = 0;
+	virtual void set_change_fade_alpha(float p_alpha) = 0;
 	virtual void set_transparency(float p_transparency) = 0;
+	virtual void set_fade_group(uint8_t p_group) = 0;
 	virtual void set_use_baked_light(bool p_enable) = 0;
 	virtual void set_use_dynamic_gi(bool p_enable) = 0;
 	virtual void set_use_lightmap(RID p_lightmap_instance, const Rect2 &p_lightmap_uv_scale, int p_lightmap_slice_index) = 0;
@@ -65,6 +70,7 @@ public:
 	virtual void set_ray_scene_occluder(bool p_enable) = 0;
 
 	virtual void reset_motion_vectors() = 0;
+	virtual bool are_pipelines_ready() { return true; }
 
 	virtual Transform3D get_transform() = 0;
 	virtual AABB get_aabb() = 0;
@@ -81,6 +87,10 @@ public:
 // Base implementation of RenderGeometryInstance shared by internal renderers.
 class RenderGeometryInstanceBase : public RenderGeometryInstance {
 public:
+	static constexpr int FADE_GROUP_MAX = 256;
+
+	static float fade_group_alpha[FADE_GROUP_MAX];
+
 	// setup
 	uint32_t base_flags = 0;
 	uint32_t flags_cache = 0;
@@ -109,7 +119,9 @@ public:
 	float fade_far_end = 0;
 
 	float parent_fade_alpha = 1.0;
+	float change_fade_alpha = 1.0;
 	float force_alpha = 1.0;
+	uint8_t fade_group = 0;
 
 	int32_t shader_uniforms_offset = -1;
 
@@ -147,7 +159,9 @@ public:
 	virtual void set_layer_mask(uint32_t p_layer_mask) override;
 	virtual void set_fade_range(bool p_enable_near, float p_near_begin, float p_near_end, bool p_enable_far, float p_far_begin, float p_far_end) override;
 	virtual void set_parent_fade_alpha(float p_alpha) override;
+	virtual void set_change_fade_alpha(float p_alpha) override;
 	virtual void set_transparency(float p_transparency) override;
+	virtual void set_fade_group(uint8_t p_group) override;
 	virtual void set_use_baked_light(bool p_enable) override;
 	virtual void set_use_dynamic_gi(bool p_enable) override;
 	virtual void set_instance_shader_uniforms_offset(int32_t p_offset) override;
@@ -160,5 +174,6 @@ public:
 	virtual Transform3D get_transform() override;
 	virtual AABB get_aabb() override;
 
-	float get_fade_alpha(const Vector3 &p_origin, float p_distance_scale, bool p_range_fade) const;
+	_FORCE_INLINE_ float get_own_alpha() const { return fade_group ? fade_group_alpha[fade_group] : force_alpha; }
+	float get_fade_alpha(const Vector3 &p_origin, float p_distance_scale, bool p_range_fade, bool p_change_fade = false) const;
 };

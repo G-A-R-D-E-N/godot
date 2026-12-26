@@ -30,6 +30,32 @@
 
 #VERSION_DEFINES
 
+#ifdef MODE_STORE_PICTURE_AND_HISTORY
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(rgba16f, set = 0, binding = 0) uniform restrict readonly image2D resolved_buffer;
+layout(rgba16f, set = 0, binding = 1) uniform restrict writeonly image2D picture_buffer;
+layout(rgba16f, set = 0, binding = 2) uniform restrict writeonly image2D history_buffer;
+
+layout(push_constant, std430) uniform Params {
+	vec2 resolution;
+	vec2 unused[7];
+}
+params;
+
+void main() {
+	ivec2 pos = ivec2(gl_GlobalInvocationID.xy);
+	if (any(greaterThanEqual(vec2(pos), params.resolution))) {
+		return;
+	}
+	vec4 resolved = imageLoad(resolved_buffer, pos);
+	imageStore(picture_buffer, pos, vec4(resolved.rgb, 1.0));
+	imageStore(history_buffer, pos, resolved);
+}
+
+#else
+
 // Based on Spartan Engine's TAA implementation (without TAA upscale).
 // <https://github.com/PanosK92/SpartanEngine/blob/a8338d0609b85dc32f3732a5c27fb4463816a3b9/Data/shaders/temporal_antialiasing.hlsl>
 
@@ -59,11 +85,23 @@ layout(set = 0, binding = 6) uniform sampler2D reactive_buffer;
 layout(rgba8, set = 0, binding = 7) uniform restrict writeonly image2D rejected_buffer;
 #endif
 layout(set = 0, binding = 8) uniform sampler2D water_reactivity;
+layout(set = 0, binding = 9) uniform sampler2D average_luminance;
 
 layout(push_constant, std430) uniform Params {
 	vec2 resolution;
 	float disocclusion_threshold; // 0.1 / max(params.resolution.x, params.resolution.y)
 	float variance_dynamic;
+	float exposure_scale;
+	uint nearest_motion;
+	float spread_memory;
+	float step_ratio;
+	float new_share;
+	uint rounding_step;
+	float share_per_pixel;
+	float spread_loss_per_pixel;
+	float time_ratio;
+	uint sharp_history;
+	float pad[2];
 }
 params;
 
@@ -103,6 +141,46 @@ vec3 reinhard_inverse(vec3 sdr) {
 	return min(sdr / max(1.0 - sdr, vec3(1e-5)), vec3(65504.0));
 }
 
+float picture_exposure = 1.0;
+float spread_out = 0.0;
+
+void load_picture_exposure() {
+	if (params.exposure_scale > 0.0) {
+		float average = texelFetch(average_luminance, ivec2(0), 0).r;
+		if (average > 0.0 && !isinf(average)) {
+			picture_exposure = clamp(params.exposure_scale / average, 1e-4, 1e6);
+		}
+	}
+}
+
+vec3 expose(vec3 hdr) {
+	hdr *= picture_exposure;
+	float peak = max(hdr.r, max(hdr.g, hdr.b));
+	float limit = params.exposure_scale > 0.0 ? FLT_MAX : 65504.0;
+	return peak > limit ? hdr * (limit / peak) : hdr;
+}
+
+vec3 compress(vec3 hdr) {
+	if (params.exposure_scale > 0.0) {
+		return hdr / (1.0 + max(hdr.r, max(hdr.g, hdr.b)));
+	}
+	return reinhard(hdr);
+}
+
+vec3 expand(vec3 sdr) {
+	if (params.exposure_scale > 0.0) {
+		vec3 hdr = sdr / max(1.0 - max(sdr.r, max(sdr.g, sdr.b)), 1e-5);
+		return sanitize_hdr(hdr / picture_exposure);
+	}
+	return sanitize_hdr(reinhard_inverse(sdr));
+}
+
+vec3 round_by_chance(vec3 color, vec2 pos) {
+	float chance = fract(52.9829189 * fract(dot(pos + 5.588238 * float(params.rounding_step), vec2(0.06711056, 0.00583715))));
+	vec3 smallest_step = uintBitsToFloat((floatBitsToUint(max(color, vec3(6.2e-5))) & 0x7F800000u) - (10u << 23u));
+	return min(floor(color / smallest_step + chance) * smallest_step, vec3(65504.0));
+}
+
 float get_depth(ivec2 thread_id) {
 	return texelFetch(depth_buffer, thread_id, 0).r;
 }
@@ -132,7 +210,7 @@ void store_color_depth(uvec2 group_thread_id, ivec2 thread_id) {
 	// out of bounds clamp
 	thread_id = clamp(thread_id, ivec2(0, 0), ivec2(params.resolution) - ivec2(1, 1));
 
-	store_color(group_thread_id, sanitize_hdr(imageLoad(color_buffer, thread_id).rgb));
+	store_color(group_thread_id, expose(sanitize_hdr(imageLoad(color_buffer, thread_id).rgb)));
 	store_depth(group_thread_id, get_depth(thread_id));
 }
 
@@ -207,11 +285,12 @@ vec3 sample_catmull_rom_9(sampler2D stex, vec2 uv, vec2 resolution, vec2 inv_res
 	vec2 texPos1 = floor(sample_pos - 0.5f) + 0.5f;
 
 	vec2 f = sample_pos - texPos1;
+	vec2 f2 = f * f;
 
 	vec2 w0 = f * (-0.5f + f * (1.0f - 0.5f * f));
-	vec2 w1 = 1.0f + f * f * (-2.5f + 1.5f * f);
+	vec2 w1 = 1.0f + f2 * (-2.5f + 1.5f * f);
 	vec2 w2 = f * (0.5f + f * (2.0f - 1.5f * f));
-	vec2 w3 = f * f * (-0.5f + 0.5f * f);
+	vec2 w3 = f2 * (-0.5f + 0.5f * f);
 
 	vec2 w12 = w1 + w2;
 	vec2 offset12 = w2 / w12;
@@ -220,20 +299,53 @@ vec3 sample_catmull_rom_9(sampler2D stex, vec2 uv, vec2 resolution, vec2 inv_res
 	vec2 texPos3 = (texPos1 + 2.0f) * inv_resolution;
 	vec2 texPos12 = (texPos1 + offset12) * inv_resolution;
 
-	vec3 result = (textureLod(stex, vec2(texPos0.x, texPos0.y), 0.0).xyz * w0.x +
-						  textureLod(stex, vec2(texPos12.x, texPos0.y), 0.0).xyz * w12.x +
-						  textureLod(stex, vec2(texPos3.x, texPos0.y), 0.0).xyz * w3.x) *
-			w0.y;
-	result += (textureLod(stex, vec2(texPos0.x, texPos12.y), 0.0).xyz * w0.x +
-					  textureLod(stex, vec2(texPos12.x, texPos12.y), 0.0).xyz * w12.x +
-					  textureLod(stex, vec2(texPos3.x, texPos12.y), 0.0).xyz * w3.x) *
-			w12.y;
-	result += (textureLod(stex, vec2(texPos0.x, texPos3.y), 0.0).xyz * w0.x +
-					  textureLod(stex, vec2(texPos12.x, texPos3.y), 0.0).xyz * w12.x +
-					  textureLod(stex, vec2(texPos3.x, texPos3.y), 0.0).xyz * w3.x) *
-			w3.y;
+	vec3 row0 = textureLod(stex, vec2(texPos0.x, texPos0.y), 0.0).xyz * w0.x +
+			textureLod(stex, vec2(texPos12.x, texPos0.y), 0.0).xyz * w12.x +
+			textureLod(stex, vec2(texPos3.x, texPos0.y), 0.0).xyz * w3.x;
+	vec3 row1 = textureLod(stex, vec2(texPos0.x, texPos12.y), 0.0).xyz * w0.x +
+			textureLod(stex, vec2(texPos12.x, texPos12.y), 0.0).xyz * w12.x +
+			textureLod(stex, vec2(texPos3.x, texPos12.y), 0.0).xyz * w3.x;
+	vec3 row2 = textureLod(stex, vec2(texPos0.x, texPos3.y), 0.0).xyz * w0.x +
+			textureLod(stex, vec2(texPos12.x, texPos3.y), 0.0).xyz * w12.x +
+			textureLod(stex, vec2(texPos3.x, texPos3.y), 0.0).xyz * w3.x;
 
-	return max(result, 0.0f);
+	return max(row0 * w0.y + row1 * w12.y + row2 * w3.y, 0.0f);
+}
+
+vec3 sample_wide_13(sampler2D stex, vec2 uv, vec2 resolution, vec2 inv_resolution) {
+	vec2 sample_pos = uv * resolution;
+	vec2 texel = floor(sample_pos - 0.5) + 0.5;
+	vec2 f = sample_pos - texel;
+	vec2 g = 1.0 - f;
+	vec2 fg = f * g;
+
+	vec2 w0 = fg * (0.160511 + f * (-0.091676 + f * (-0.199423 + f * 0.142508)));
+	vec2 w1 = fg * (-0.727435 + f * (0.256969 + f * (0.561192 - f * 0.311618)));
+	vec2 w2 = g + fg * (0.895870 + f * (-0.645254 + f * (-0.895558 + f * 0.524970)));
+	vec2 w3 = f + fg * (0.895870 + g * (-0.645254 + g * (-0.895558 + g * 0.524970)));
+	vec2 w4 = fg * (-0.727435 + g * (0.256969 + g * (0.561192 - g * 0.311618)));
+	vec2 w5 = fg * (0.160511 + g * (-0.091676 + g * (-0.199423 + g * 0.142508)));
+	vec2 w23 = w2 + w3;
+
+	vec2 p0 = (texel - 2.0) * inv_resolution;
+	vec2 p1 = (texel - 1.0) * inv_resolution;
+	vec2 p23 = (texel + w3 / w23) * inv_resolution;
+	vec2 p4 = (texel + 2.0) * inv_resolution;
+	vec2 p5 = (texel + 3.0) * inv_resolution;
+
+	vec2 near = w1 + w4;
+	vec2 far = w0 + w5;
+	vec2 arm = mix(w23, vec2(1.0), 0.25);
+	vec2 corner = 0.8 * vec2(w1.y, w4.y);
+
+	vec3 sum = textureLod(stex, p23, 0.0).rgb * (1.0 - dot(near, w23.yx) - dot(far, arm.yx) - near.x * (corner.x + corner.y));
+	sum += (textureLod(stex, vec2(p1.x, p23.y), 0.0).rgb * w1.x + textureLod(stex, vec2(p4.x, p23.y), 0.0).rgb * w4.x) * w23.y;
+	sum += (textureLod(stex, vec2(p23.x, p1.y), 0.0).rgb * w1.y + textureLod(stex, vec2(p23.x, p4.y), 0.0).rgb * w4.y) * w23.x;
+	sum += (textureLod(stex, vec2(p0.x, p23.y), 0.0).rgb * w0.x + textureLod(stex, vec2(p5.x, p23.y), 0.0).rgb * w5.x) * arm.y;
+	sum += (textureLod(stex, vec2(p23.x, p0.y), 0.0).rgb * w0.y + textureLod(stex, vec2(p23.x, p5.y), 0.0).rgb * w5.y) * arm.x;
+	sum += (textureLod(stex, p1, 0.0).rgb * w1.x + textureLod(stex, vec2(p4.x, p1.y), 0.0).rgb * w4.x) * corner.x;
+	sum += (textureLod(stex, vec2(p1.x, p4.y), 0.0).rgb * w1.x + textureLod(stex, p4, 0.0).rgb * w4.x) * corner.y;
+	return max(sum, vec3(0.0));
 }
 
 /*------------------------------------------------------------------------------
@@ -270,7 +382,7 @@ vec3 clip_aabb(vec3 aabb_min, vec3 aabb_max, vec3 p, vec3 q) {
 }
 
 // Clip history to the neighbourhood of the current sample
-vec3 clip_history_3x3(uvec2 group_pos, vec3 color_history, vec2 velocity_closest) {
+vec3 clip_history_3x3(uvec2 group_pos, vec3 color_history, vec2 velocity_closest, float remembered_spread, float spread_share) {
 	// Sample a 3x3 neighbourhood
 	vec3 s1 = load_color(group_pos + kOffsets3x3[0]);
 	vec3 s2 = load_color(group_pos + kOffsets3x3[1]);
@@ -287,12 +399,13 @@ vec3 clip_history_3x3(uvec2 group_pos, vec3 color_history, vec2 velocity_closest
 	vec3 color_avg2 = ((s1 * s1) + (s2 * s2) + (s3 * s3) + (s4 * s4) + (s5 * s5) + (s6 * s6) + (s7 * s7) + (s8 * s8) + (s9 * s9)) * RPC_9;
 	// Use variance clipping as described in https://developer.download.nvidia.com/gameworks/events/GDC2016/msalvi_temporal_supersampling.pdf
 	float box_size = mix(0.0f, params.variance_dynamic, smoothstep(0.02f, 0.0f, length(velocity_closest)));
-	vec3 dev = sqrt(abs(color_avg2 - (color_avg * color_avg))) * box_size;
+	vec3 spread = sqrt(abs(color_avg2 - (color_avg * color_avg)));
+	spread_out = mix(dot(spread, vec3(0.299, 0.587, 0.114)) * spread_share, remembered_spread, params.spread_memory);
+	vec3 dev = (params.spread_memory > 0.0 ? max(spread, vec3(min(spread_out, dot(color_avg, vec3(0.299, 0.587, 0.114))))) : spread) * box_size;
 	vec3 color_min = color_avg - dev;
 	vec3 color_max = color_avg + dev;
 
-	// Variance clipping
-	vec3 color = clip_aabb(color_min, color_max, clamp(color_avg, color_min, color_max), color_history);
+	vec3 color = clip_aabb(color_min, color_max, color_avg, color_history);
 
 	// Clamp to prevent NaNs
 	color = clamp(color, FLT_MIN, FLT_MAX);
@@ -326,7 +439,7 @@ float get_factor_disocclusion(vec2 uv_reprojected, vec2 velocity) {
 		return 1.0;
 	}
 	vec2 velocity_texels = velocity * params.resolution;
-	vec2 prev_velocity_texels = velocity_previous * params.resolution;
+	vec2 prev_velocity_texels = velocity_previous * params.resolution * params.step_ratio;
 	float disocclusion = length(prev_velocity_texels - velocity_texels) - params.disocclusion_threshold;
 	return clamp(disocclusion * DISOCCLUSION_SCALE, 0.0, 1.0);
 }
@@ -336,15 +449,14 @@ float get_factor_garden_disocclusion(vec2 uv_reprojected, vec2 velocity, float m
 	if (any(isnan(uv_reprojected)) || any(isinf(uv_reprojected))) {
 		return 1.0;
 	}
-	vec4 prev_vel = imageLoad(last_velocity_buffer, clamp_reprojected_coord(uv_reprojected));
-	float id_previous = prev_vel.w;
-	if (id > 0.5 && id_previous > 0.5 && abs(id - id_previous) > 0.5) {
+	vec4 prev_vel_id = imageLoad(last_velocity_buffer, clamp_reprojected_coord(uv_reprojected));
+	if (id > 0.5 && prev_vel_id.w > 0.5 && abs(id - prev_vel_id.w) > 0.5) {
 		return 1.0;
 	}
-	if (any(isnan(velocity)) || any(isinf(velocity)) || any(isnan(prev_vel.xy)) || any(isinf(prev_vel.xy))) {
+	if (any(isnan(velocity)) || any(isinf(velocity)) || any(isnan(prev_vel_id.xy)) || any(isinf(prev_vel_id.xy))) {
 		return 1.0 - mask;
 	}
-	float disocclusion = length((prev_vel.xy - velocity) * params.resolution) - params.disocclusion_threshold;
+	float disocclusion = length((prev_vel_id.xy * params.step_ratio - velocity) * params.resolution) - params.disocclusion_threshold;
 	return clamp(disocclusion * DISOCCLUSION_SCALE, 0.0, 1.0) * (1.0 - mask);
 }
 #endif
@@ -369,7 +481,7 @@ void store_rejected_history(uvec2 pos_screen, vec2 uv_reprojected, float factor_
 }
 #endif
 
-vec3 temporal_antialiasing(uvec2 pos_group_top_left, uvec2 pos_group, uvec2 pos_screen, vec2 uv, vec2 inv_resolution, sampler2D tex_history) {
+vec3 temporal_antialiasing(uvec2 pos_group_top_left, uvec2 pos_group, uvec2 pos_screen, vec2 uv, vec2 inv_res, sampler2D tex_history) {
 	// Get the velocity of the current pixel
 #ifdef GARDEN_TAA
 	vec4 velocity_mask_id = imageLoad(velocity_buffer, ivec2(pos_screen));
@@ -380,25 +492,8 @@ vec3 temporal_antialiasing(uvec2 pos_group_top_left, uvec2 pos_group, uvec2 pos_
 #else
 	vec2 velocity = imageLoad(velocity_buffer, ivec2(pos_screen)).xy;
 #endif
-	bool vel_ok = !(any(isnan(velocity)) || any(isinf(velocity)));
-	if (!vel_ok) {
-		velocity = vec2(0.0);
-	}
-
-	// Get reprojected uv
-	vec2 uv_reprojected = uv + velocity;
-
-	// Get input color
-	vec3 color_input = load_color(pos_group);
-
-	// Get history color (catmull-rom reduces a lot of the blurring that you get under motion)
-	vec3 color_history = vel_ok ? sanitize_hdr(sample_catmull_rom_9(tex_history, uv_reprojected, params.resolution, inv_resolution).rgb) : color_input;
-#ifdef MODE_REJECTED_HISTORY
-	vec3 history_unclipped = color_history;
-#endif
-
-	// Clip history to the neighbourhood of the current sample (fixes a lot of the ghosting).
-	vec2 velocity_closest = vec2(0.0); // This is best done by using the velocity with the closest depth.
+	vec2 velocity_own = velocity;
+	vec2 velocity_closest = vec2(0.0);
 #ifdef GARDEN_TAA
 	velocity_closest = velocity_front.xy;
 #else
@@ -406,27 +501,72 @@ vec3 temporal_antialiasing(uvec2 pos_group_top_left, uvec2 pos_group, uvec2 pos_
 #endif
 	if (any(isnan(velocity_closest)) || any(isinf(velocity_closest))) {
 		velocity_closest = vec2(0.0);
+	} else if (params.nearest_motion != 0u) {
+		velocity = velocity_closest;
 	}
-	color_history = clip_history_3x3(pos_group, color_history, velocity_closest);
+	bool vel_ok = !(any(isnan(velocity)) || any(isinf(velocity)));
+	if (!vel_ok) {
+		velocity = vec2(0.0);
+	}
+	if (params.nearest_motion == 0u) {
+		velocity_own = velocity;
+	}
+
+	// Get reprojected uv
+	vec2 uv_reprojected = uv + velocity;
+
+	bool in_screen = vel_ok && all(greaterThanEqual(uv_reprojected, vec2(0.0))) && all(lessThanEqual(uv_reprojected, vec2(1.0)));
+#ifdef GARDEN_TAA
+	float factor_disocclusion = get_factor_garden_disocclusion(uv_reprojected, velocity_own, mask, velocity_mask_id.w);
+#else
+	float factor_disocclusion = get_factor_disocclusion(uv_reprojected, velocity_own);
+#endif
+	float remembered_spread = 0.0;
+	float spread_share = 1.0;
+	if (params.spread_memory > 0.0 && in_screen) {
+		ivec2 last_pos = clamp_reprojected_coord(uv_reprojected);
+		float slip = length((imageLoad(last_velocity_buffer, last_pos).xy * params.time_ratio - velocity_own) * params.resolution);
+		slip = max(slip - length(velocity_own * params.resolution), length((velocity_closest - velocity_own) * params.resolution));
+		spread_share = 1.0 - smoothstep(0.25, 1.0, slip * params.spread_loss_per_pixel);
+		if (isnan(spread_share)) {
+			spread_share = 0.0;
+		}
+		float kept = texelFetch(tex_history, last_pos, 0).a;
+		remembered_spread = (1.0 / clamp(kept, 0.5, 1.0) - 1.0) * (1.0 - factor_disocclusion) * spread_share;
+		remembered_spread *= 1.0 - smoothstep(0.5, 2.0, length((velocity - velocity_own) * params.resolution));
+#ifdef GARDEN_TAA
+		remembered_spread *= 1.0 - mask;
+#endif
+		if (isnan(remembered_spread)) {
+			remembered_spread = 0.0;
+		}
+	}
+
+	// Get input color
+	vec3 color_input = load_color(pos_group);
+
+	vec3 color_history = color_input;
+	if (vel_ok) {
+		color_history = expose(sanitize_hdr(params.sharp_history != 0u ? sample_wide_13(tex_history, uv_reprojected, params.resolution, inv_res) : sample_catmull_rom_9(tex_history, uv_reprojected, params.resolution, inv_res)));
+	}
+#ifdef MODE_REJECTED_HISTORY
+	vec3 history_unclipped = color_history;
+#endif
+
+	// Clip history to the neighbourhood of the current sample (fixes a lot of the ghosting).
+	color_history = clip_history_3x3(pos_group, color_history, velocity_closest, remembered_spread, spread_share);
 
 	float reactive_raw = texelFetch(reactive_buffer, ivec2(pos_screen), 0).r;
 	float reactive = (isnan(reactive_raw) || isinf(reactive_raw)) ? 1.0 : clamp(reactive_raw, 0.0, 1.0);
 
 	// Compute blend factor
-	float blend_factor = RPC_16; // We want to be able to accumulate as many jitter samples as we generated, that is, 16.
+	float new_share = max(params.new_share, min(RPC_16, length(velocity * params.resolution) * params.share_per_pixel));
+	float blend_factor = new_share;
 	{
 		// If re-projected UV is out of screen, converge to current color immediately.
-		bool in_screen = vel_ok && all(greaterThanEqual(uv_reprojected, vec2(0.0))) && all(lessThanEqual(uv_reprojected, vec2(1.0)));
 		float factor_screen = in_screen ? 0.0 : 1.0;
 
 		// Increase blend factor when there is disocclusion (fixes a lot of the remaining ghosting).
-#ifdef GARDEN_TAA
-		float factor_disocclusion = get_factor_garden_disocclusion(uv_reprojected, velocity, mask, velocity_mask_id.w);
-#else
-		float factor_disocclusion = get_factor_disocclusion(uv_reprojected, velocity);
-#endif
-
-		// Add to the blend factor
 		blend_factor = clamp(blend_factor + factor_screen + factor_disocclusion, 0.0, 1.0);
 #ifdef MODE_REJECTED_HISTORY
 		store_rejected_history(pos_screen, uv_reprojected, factor_screen, factor_disocclusion, reactive, color_input, history_unclipped, color_history);
@@ -438,8 +578,8 @@ vec3 temporal_antialiasing(uvec2 pos_group_top_left, uvec2 pos_group, uvec2 pos_
 	vec3 color_resolved = vec3(0.0);
 	{
 		// Tonemap
-		color_history = reinhard(color_history);
-		color_input = reinhard(color_input);
+		color_history = compress(color_history);
+		color_input = compress(color_input);
 
 		// Reduce flickering
 		float lum_color = luminance(color_input);
@@ -452,6 +592,9 @@ vec3 temporal_antialiasing(uvec2 pos_group_top_left, uvec2 pos_group, uvec2 pos_
 #endif
 		diff = mix(diff, 1.0, reactive);
 		blend_factor = mix(0.0, blend_factor, diff);
+		if (params.exposure_scale > 0.0) {
+			blend_factor = max(blend_factor, new_share * 0.25);
+		}
 
 		float water_react_raw = textureLod(water_reactivity, uv, 0.0).r;
 		float water_react = (isnan(water_react_raw) || isinf(water_react_raw)) ? 1.0 : clamp(water_react_raw, 0.0, 1.0);
@@ -461,13 +604,14 @@ vec3 temporal_antialiasing(uvec2 pos_group_top_left, uvec2 pos_group, uvec2 pos_
 		color_resolved = mix(color_history, color_input, blend_factor);
 
 		// Inverse tonemap
-		color_resolved = sanitize_hdr(reinhard_inverse(color_resolved));
+		color_resolved = expand(color_resolved);
 	}
 
 	return color_resolved;
 }
 
 void main() {
+	load_picture_exposure();
 	populate_group_shared_memory(gl_WorkGroupID.xy, gl_LocalInvocationIndex);
 
 	// Out of bounds check
@@ -478,9 +622,14 @@ void main() {
 	const uvec2 pos_group = gl_LocalInvocationID.xy;
 	const uvec2 pos_group_top_left = gl_WorkGroupID.xy * kGroupSize - kBorderSize;
 	const uvec2 pos_screen = gl_GlobalInvocationID.xy;
-	const vec2 inv_resolution = 1.0 / params.resolution;
-	const vec2 uv = (vec2(gl_GlobalInvocationID.xy) + 0.5f) * inv_resolution;
+	const vec2 inv_res = 1.0 / params.resolution;
+	const vec2 uv = (vec2(gl_GlobalInvocationID.xy) + 0.5f) * inv_res;
 
-	vec3 result = temporal_antialiasing(pos_group_top_left, pos_group, pos_screen, uv, inv_resolution, history_buffer);
-	imageStore(output_buffer, ivec2(gl_GlobalInvocationID.xy), vec4(result, 1.0));
+	vec3 result = temporal_antialiasing(pos_group_top_left, pos_group, pos_screen, uv, inv_res, history_buffer);
+	if (params.rounding_step > 0u) {
+		result = round_by_chance(result, vec2(pos_screen));
+	}
+	imageStore(output_buffer, ivec2(gl_GlobalInvocationID.xy), vec4(result, params.spread_memory > 0.0 ? 1.0 / (1.0 + spread_out) : 1.0));
 }
+
+#endif

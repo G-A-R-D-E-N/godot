@@ -30,6 +30,8 @@
 
 #include "camera_attributes_storage.h"
 
+#include "core/templates/hashfuncs.h"
+
 #ifdef DEBUG_ENABLED
 #include "core/os/os.h"
 #endif
@@ -337,4 +339,33 @@ uint64_t RendererCameraAttributes::camera_attributes_get_auto_exposure_version(R
 	CameraAttributes *cam_attributes = camera_attributes_owner.get_or_null(p_camera_attributes);
 	ERR_FAIL_NULL_V(cam_attributes, 0);
 	return cam_attributes->auto_exposure_version;
+}
+
+uint32_t RendererCameraAttributes::camera_attributes_get_auto_exposure_settings_hash(RID p_camera_attributes) {
+	CameraAttributes *cam_attributes = camera_attributes_owner.get_or_null(p_camera_attributes);
+	ERR_FAIL_NULL_V(cam_attributes, 0);
+	const float numbers[] = {
+		cam_attributes->auto_exposure_min_sensitivity,
+		cam_attributes->auto_exposure_max_sensitivity,
+		cam_attributes->auto_exposure_adjust_speed,
+		cam_attributes->auto_exposure_highlight_limit,
+		cam_attributes->auto_exposure_adaptation,
+		cam_attributes->auto_exposure_adaptation_pivot,
+		cam_attributes->auto_exposure_clip_low,
+		cam_attributes->auto_exposure_clip_high,
+		cam_attributes->auto_exposure_center_weight,
+		cam_attributes->auto_exposure_light_adaptation_time,
+		cam_attributes->auto_exposure_dark_adaptation_time,
+		cam_attributes->auto_exposure_light_adaptation_limit,
+		cam_attributes->auto_exposure_highlight_percentile,
+		cam_attributes->auto_exposure_highlight_ceiling,
+		cam_attributes->auto_exposure_highlight_max_shift,
+		cam_attributes->auto_exposure_highlight_adaptation_time,
+		cam_attributes->auto_exposure_highlight_release_time,
+	};
+	uint32_t hash = hash_murmur3_one_32(uint32_t(cam_attributes->auto_exposure_meter) << 2 | uint32_t(cam_attributes->auto_exposure_exponential_response) << 1 | uint32_t(cam_attributes->auto_exposure_hold));
+	for (const float number : numbers) {
+		hash = hash_murmur3_one_float(number, hash);
+	}
+	return hash_fmix32(hash);
 }

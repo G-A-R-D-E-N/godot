@@ -69,7 +69,7 @@ void MultiMeshInstance3D::_notification(int p_what) {
 void MultiMeshInstance3D::set_multimesh(const Ref<MultiMesh> &p_multimesh) {
 	multimesh = p_multimesh;
 	if (multimesh.is_valid()) {
-		set_base(multimesh->get_rid());
+		set_base(multimesh->get_rid_for_instance());
 		_refresh_interpolated();
 	} else {
 		set_base(RID());

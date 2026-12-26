@@ -49,11 +49,8 @@ vec2 compute_cell_count(int level) {
 	return vec2(cell_count_x, cell_count_y);
 }
 
-float linearize_depth(float depth) {
-	mat4 inv_proj = scene_data.inv_projection[params.view_index];
-	float z = inv_proj[2][2] * depth + inv_proj[3][2];
-	float w = inv_proj[2][3] * depth + inv_proj[3][3];
-	return z / w;
+float linearize_depth(float depth, vec4 inv_proj_zw) {
+	return (inv_proj_zw.x * depth + inv_proj_zw.y) / (inv_proj_zw.z * depth + inv_proj_zw.w);
 }
 
 vec3 compute_view_pos(vec3 screen_pos) {
@@ -62,18 +59,18 @@ vec3 compute_view_pos(vec3 screen_pos) {
 	pos.z = screen_pos.z;
 	pos.w = 1.0;
 	pos = scene_data.inv_projection[params.view_index] * pos;
-	return pos.xyz * (1.0 / pos.w);
+	return pos.xyz / pos.w;
 }
 
 vec3 compute_screen_pos(vec3 pos) {
 	vec4 screen_pos = scene_data.projection[params.view_index] * vec4(pos, 1.0);
-	screen_pos.xyz *= 1.0 / screen_pos.w;
+	screen_pos.xyz /= screen_pos.w;
 	screen_pos.xy = screen_pos.xy * 0.5 + 0.5;
 	return screen_pos.xyz;
 }
 
 // https://habr.com/ru/articles/744336/
-vec3 compute_geometric_normal(ivec2 pixel_pos, vec2 inv_screen_size, float depth_c, vec3 view_c, float pixel_offset) {
+vec3 compute_geometric_normal(ivec2 pixel_pos, float depth_c, vec3 view_c, float pixel_offset, vec2 inv_screen_size) {
 	vec4 H = vec4(
 			texelFetch(source_hiz, pixel_pos + ivec2(-1, 0), 0).x,
 			texelFetch(source_hiz, pixel_pos + ivec2(-2, 0), 0).x,
@@ -92,8 +89,8 @@ vec3 compute_geometric_normal(ivec2 pixel_pos, vec2 inv_screen_size, float depth
 	int h_sign = he.x < he.y ? -1 : 1;
 	int v_sign = ve.x < ve.y ? -1 : 1;
 
-	vec3 view_h = compute_view_pos(vec3((pixel_pos + vec2(h_sign, 0) + pixel_offset) * inv_screen_size, H[1 + int(h_sign)]));
-	vec3 view_v = compute_view_pos(vec3((pixel_pos + vec2(0, v_sign) + pixel_offset) * inv_screen_size, V[1 + int(v_sign)]));
+	vec3 view_h = compute_view_pos(vec3((vec2(pixel_pos) + vec2(h_sign, 0) + pixel_offset) * inv_screen_size, H[1 + int(h_sign)]));
+	vec3 view_v = compute_view_pos(vec3((vec2(pixel_pos) + vec2(0, v_sign) + pixel_offset) * inv_screen_size, V[1 + int(v_sign)]));
 
 	vec3 h_der = h_sign * (view_h - view_c);
 	vec3 v_der = v_sign * (view_v - view_c);
@@ -115,7 +112,7 @@ void main() {
 
 	vec2 inv_screen_size = 1.0 / vec2(params.screen_size);
 	vec3 screen_pos;
-	screen_pos.xy = vec2(pixel_pos + 0.5) * inv_screen_size;
+	screen_pos.xy = (vec2(pixel_pos) + 0.5) * inv_screen_size;
 	screen_pos.z = texelFetch(source_hiz, pixel_pos, 0).x;
 
 	bool should_trace = screen_pos.z != 0.0;
@@ -138,10 +135,9 @@ void main() {
 		vec3 pos = compute_view_pos(screen_pos);
 		vec3 normal = normalize(normal_roughness.xyz * 2.0 - 1.0);
 
-		vec3 geom_normal_raw = compute_geometric_normal(pixel_pos, inv_screen_size, screen_pos.z, pos, 0.5);
+		vec3 geom_normal_raw = compute_geometric_normal(pixel_pos, screen_pos.z, pos, 0.5, inv_screen_size);
 		vec3 geom_normal = dot(geom_normal_raw, geom_normal_raw) > 1e-12 ? normalize(geom_normal_raw) : normal;
 
-		// Add a small bias towards the geometry normal to prevent self intersections.
 		float view_depth = params.orthogonal ? 1.0 : max(-pos.z, 1e-3);
 		float ndg = clamp(dot(normal, geom_normal), 0.0, 1.0);
 		float ndg2 = ndg * ndg;
@@ -154,11 +150,10 @@ void main() {
 		screen_pos = compute_screen_pos(pos);
 
 		vec3 view_dir = params.orthogonal ? vec3(0.0, 0.0, -1.0) : normalize(pos - scene_data.eye_offset[params.view_index].xyz);
-		vec3 ray_dir = normalize(reflect(view_dir, normal));
+		vec3 ray_dir = reflect(view_dir, normal);
 
-		// Check if the ray is immediately intersecting with itself. If so, bounce!
 		if (dot(ray_dir, geom_normal) < 0.0) {
-			ray_dir = normalize(reflect(ray_dir, geom_normal));
+			ray_dir = reflect(ray_dir, geom_normal);
 		}
 
 		vec3 end_pos = pos + ray_dir;
@@ -203,16 +198,19 @@ void main() {
 			t = edge_t;
 		}
 
+		mat4 inv_proj = scene_data.inv_projection[params.view_index];
+		vec4 inv_proj_zw = vec4(inv_proj[2][2], inv_proj[3][2], inv_proj[2][3], inv_proj[3][3]);
+
 		while (cur_level >= 0 && cur_iteration > 0 && t < t_max) {
 			vec3 cur_screen_pos = screen_pos + screen_ray_dir * t;
 
 			vec2 cell_count = compute_cell_count(cur_level);
 			vec2 cell_index = floor(cur_screen_pos.xy * cell_count);
 			float cell_depth = texelFetch(source_hiz, ivec2(cell_index), cur_level).x;
-			float depth_t = (cell_depth - screen_pos.z) * screen_ray_dir.z; // Z is either -1.0 or 1.0 so we don't need to do a divide.
+			float depth_t = (cell_depth - screen_pos.z) * screen_ray_dir.z;
 
 			vec2 new_cell_index = cell_index + cell_step_bias;
-			vec2 new_cell_pos = (cur_level == 0 ? new_cell_index * inv_screen_size : new_cell_index / cell_count) + cell_eps;
+			vec2 new_cell_pos = (new_cell_index / cell_count) + cell_eps;
 			vec2 pos_t = (new_cell_pos - screen_pos.xy) * inv_ray_xy;
 			float edge_t = min(pos_t.x, pos_t.y);
 
@@ -220,8 +218,8 @@ void main() {
 			int mip_offset = hit ? -1 : +1;
 
 			if (cur_level == 0) {
-				float z0 = linearize_depth(cell_depth);
-				float z1 = linearize_depth(cur_screen_pos.z);
+				float z0 = linearize_depth(cell_depth, inv_proj_zw);
+				float z1 = linearize_depth(cur_screen_pos.z, inv_proj_zw);
 
 				if ((z0 - z1) > params.depth_tolerance) {
 					hit = false;
@@ -329,35 +327,14 @@ void main() {
 
 		if (roughness > 0.001) {
 			float cone_angle = min(roughness, 0.999) * M_PI * 0.5;
-			float cone_len = ray_len;
-			float op_len = 2.0 * tan(cone_angle) * cone_len; // Opposite side of iso triangle.
-			float blur_radius;
-			{
-				// Fit to sphere inside cone (sphere ends at end of cone), something like this:
-				// ___
-				// \O/
-				//  V
-				//
-				// as it avoids bleeding from beyond the reflection as much as possible. As a plus
-				// it also makes the rough reflection more elongated.
-				float a = op_len;
-				float h = cone_len;
-				float a2 = a * a;
-				float fh2 = 4.0 * h * h;
-				blur_radius = (a * (sqrt(a2 + fh2) - a)) / (4.0 * h);
-			}
-
-			// We approximate the integration in world space with a blur in screen space,
-			// and use a mip bias, `log2(/* screen_space_blur_radius */ + 1.0)`, to approximate the screen space blur.
-			// This + 1.0 is needed because mip level is logarithmic to the diameter (in pixels) of sampling region,
-			// which is 1 pixel when no blur is applied (log2(1) = 0).
+			float tan_angle = tan(cone_angle);
+			float blur_radius = ray_len * tan_angle * (sqrt(tan_angle * tan_angle + 1.0) - tan_angle);
 			mip_level = clamp(log2(blur_radius * max(params.screen_size.x, params.screen_size.y) * (1.0 / 16.0) + 1.0), 0, params.mipmaps - 1);
 		}
 
-		// Because we still write mip level for invalid pixels to allow for smooth roughness transitions,
-		// this sometimes ends up creating a pyramid-like shape at very rough levels.
-		// We can fade the mip level near the end to make it significantly less visible.
-		mip_level *= pow(clamp(1.25 - ray_len, 0.0, 1.0), 0.2);
+		if (mip_level > 0.0) {
+			mip_level *= pow(clamp(1.25 - ray_len, 0.0, 1.0), 0.2);
+		}
 	}
 
 	imageStore(output_color, pixel_pos, color);

@@ -183,6 +183,7 @@ public:
 		BUFFER_USAGE_MICROMAP_BUILD_INPUT_READ_ONLY_BIT = (1 << 23),
 		BUFFER_USAGE_MICROMAP_STORAGE_BIT = (1 << 24),
 		// There are no Vulkan-equivalent. Try to use unused/unclaimed bits.
+		BUFFER_USAGE_ONE_PERSISTENT_COPY_BIT = (1 << 30),
 		BUFFER_USAGE_DYNAMIC_PERSISTENT_BIT = (1 << 31),
 	};
 
@@ -448,6 +449,7 @@ public:
 	virtual CommandQueueID command_queue_create(CommandQueueFamilyID p_cmd_queue_family, bool p_identify_as_main_queue = false) = 0;
 	virtual Error command_queue_execute_and_present(CommandQueueID p_cmd_queue, VectorView<SemaphoreID> p_wait_semaphores, VectorView<CommandBufferID> p_cmd_buffers, VectorView<SemaphoreID> p_cmd_semaphores, FenceID p_cmd_fence, VectorView<SwapChainID> p_swap_chains) = 0;
 	virtual void command_queue_free(CommandQueueID p_cmd_queue) = 0;
+	virtual void command_queue_keep_image_waits(CommandQueueID p_cmd_queue) {}
 
 	// ----- POOL -----
 
@@ -486,6 +488,7 @@ public:
 
 	// Retrieve the rotation in degrees to apply as a pre-transform. Usually 0 on PC. May be 0, 90, 180 & 270 on Android.
 	virtual int swap_chain_get_pre_rotation_degrees(SwapChainID p_swap_chain) { return 0; }
+	virtual Size2i swap_chain_get_stretched_size(SwapChainID p_swap_chain) { return Size2i(); }
 
 	// Retrieve the format used by the swap chain's framebuffers.
 	virtual DataFormat swap_chain_get_format(SwapChainID p_swap_chain) = 0;
@@ -551,6 +554,8 @@ public:
 	virtual void linear_uniform_set_pools_reset(int p_linear_pool_index) {}
 	virtual void uniform_set_free(UniformSetID p_uniform_set) = 0;
 	virtual bool uniform_sets_have_linear_pools() const { return false; }
+	virtual bool uniform_sets_can_update_textures() const { return false; }
+	virtual void uniform_set_update_textures(UniformSetID p_uniform_set, uint32_t p_binding, VectorView<uint32_t> p_indices, VectorView<TextureID> p_textures) {}
 	virtual uint32_t uniform_sets_get_dynamic_offsets(VectorView<UniformSetID> p_uniform_sets, ShaderID p_shader, uint32_t p_first_set_index, uint32_t p_set_count) const = 0;
 
 	// ----- COMMANDS -----
@@ -611,6 +616,8 @@ public:
 	virtual size_t pipeline_cache_query_size() = 0;
 	// Must be thread-safe with respect to concurrent pipeline creation without holding RenderingDevice::_thread_safe_.
 	virtual Vector<uint8_t> pipeline_cache_serialize() = 0;
+	virtual bool pipeline_cache_keep_new_apart(const Vector<uint8_t> &p_data) { return false; }
+	virtual bool pipeline_cache_join_new() { return false; }
 
 	/*******************/
 	/**** RENDERING ****/
@@ -961,6 +968,7 @@ public:
 		API_TRAIT_SHADER_GROUP_HANDLE_SIZE,
 		API_TRAIT_SHADER_GROUP_BASE_ALIGNMENT,
 		API_TRAIT_SHADER_GROUP_HANDLE_ALIGNMENT,
+		API_TRAIT_ONE_PERSISTENT_COPY,
 	};
 
 	enum ShaderChangeInvalidation {

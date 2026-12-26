@@ -53,8 +53,146 @@ class TextureStreaming : public Object {
 
 	// Sentinel value indicating no valid mip level (uninitialized or no feedback)
 	static constexpr uint8_t INVALID_MIP = 255;
+	static constexpr uint8_t MAX_FAILED_RELOADS = 3;
 
 public:
+	static constexpr uint64_t IN_VIEW_MSEC = 500;
+	_FORCE_INLINE_ static constexpr uint32_t rank_unseen(uint64_t p_inactivity_msec) {
+		uint32_t rank = 0;
+		for (uint64_t steps = p_inactivity_msec / IN_VIEW_MSEC; steps > 0; steps >>= 1) {
+			rank++;
+		}
+		return rank;
+	}
+
+	static constexpr uint8_t start_level(uint8_t p_wanted, uint8_t p_fitted, uint64_t p_inactivity_msec, bool p_holds_unseen) {
+		return p_holds_unseen && p_inactivity_msec >= IN_VIEW_MSEC ? p_fitted : MIN(p_wanted, p_fitted);
+	}
+
+	static constexpr bool starts_hold(uint8_t p_fitted_before, uint8_t p_fitted, uint8_t p_wanted, uint64_t p_inactivity_msec) {
+		return p_fitted_before != INVALID_MIP && p_fitted > p_fitted_before && p_fitted > p_wanted && p_inactivity_msec < IN_VIEW_MSEC;
+	}
+
+	static constexpr uint8_t held_level(uint8_t p_level, uint8_t p_fitted, bool p_holds) {
+		return p_holds && p_level + 1 == p_fitted ? p_fitted : p_level;
+	}
+
+	static constexpr float LOSS_STEPS = 4.0f;
+	static constexpr float LEAST_LEVEL = -4.0f;
+	static constexpr float MOST_HELD_LOSS = 0.5f;
+
+	static constexpr float visible_loss(float p_seen_level, uint8_t p_level) {
+		return MAX(0.0f, float(p_level) - p_seen_level);
+	}
+
+	static constexpr uint32_t rank_loss(float p_seen_level, uint8_t p_level, bool p_is_coarser_already) {
+		return uint32_t(MAX(0.0f, visible_loss(p_seen_level, p_level) * LOSS_STEPS - (p_is_coarser_already ? 1.0f : 0.0f)));
+	}
+
+	static int wanted_level(float p_level, int p_held, float p_hysteresis) {
+		return CLAMP(p_held, int(Math::floor(p_level - p_hysteresis)), int(Math::floor(p_level + p_hysteresis)));
+	}
+
+	struct UnseenTexture {
+		uint32_t rank = 0;
+		uint32_t index = 0;
+		uint64_t saved_bytes = 0;
+
+		bool operator<(const UnseenTexture &p_other) const {
+			if (rank != p_other.rank) {
+				return rank > p_other.rank;
+			}
+			return saved_bytes != p_other.saved_bytes ? saved_bytes > p_other.saved_bytes : index < p_other.index;
+		}
+	};
+
+	struct ReloadRequest {
+		RID state;
+		uint32_t rank = 0;
+		int64_t bytes = 0;
+
+		bool operator<(const ReloadRequest &p_other) const { return rank != p_other.rank ? rank > p_other.rank : state < p_other.state; }
+	};
+
+	static void keep_within_budget(LocalVector<ReloadRequest> &r_requests, uint64_t p_memory, uint64_t p_most);
+	static uint32_t rank_reload(uint8_t p_current, uint8_t p_target, uint64_t p_inactivity_msec, bool p_free_memory_first, uint64_t p_freed_bytes = 0, bool p_is_preferred = false);
+
+	struct BudgetRoom {
+		uint64_t least_mb = 0;
+		uint64_t usual_mb = 0;
+		uint64_t most_mb = 0;
+		uint64_t keep_free_mb = 0;
+		uint64_t card_mb = 0;
+		uint64_t used_mb = 0;
+		uint64_t textures_mb = 0;
+	};
+
+	static constexpr uint64_t BUDGET_RISE_MB = 256;
+	static constexpr uint64_t BUDGET_IGNORED_MB = 64;
+
+	static constexpr uint64_t budget_for_room(const BudgetRoom &p_room, uint64_t p_before_mb) {
+		const uint64_t before_mb = p_before_mb > 0 ? p_before_mb : p_room.usual_mb;
+		if (p_room.card_mb == 0) {
+			return p_room.usual_mb;
+		}
+		const uint64_t others_mb = p_room.used_mb > p_room.textures_mb ? p_room.used_mb - p_room.textures_mb : 0;
+		const uint64_t room_mb = p_room.card_mb > others_mb ? p_room.card_mb - others_mb : 0;
+		uint64_t wanted_mb = 0;
+		bool is_limit = false;
+		if (room_mb > p_room.usual_mb + p_room.keep_free_mb) {
+			const uint64_t most_mb = MAX(p_room.usual_mb, p_room.most_mb);
+			wanted_mb = MIN(room_mb - p_room.keep_free_mb, most_mb);
+			is_limit = wanted_mb == most_mb;
+		} else {
+			const uint64_t least_mb = MIN(p_room.least_mb, p_room.usual_mb);
+			wanted_mb = CLAMP(room_mb, least_mb, p_room.usual_mb);
+			is_limit = wanted_mb == least_mb || wanted_mb == p_room.usual_mb;
+		}
+		const uint64_t change_mb = wanted_mb > before_mb ? wanted_mb - before_mb : before_mb - wanted_mb;
+		if (change_mb <= BUDGET_IGNORED_MB && !is_limit) {
+			return before_mb;
+		}
+		return MIN(wanted_mb, before_mb + BUDGET_RISE_MB);
+	}
+
+	static constexpr bool coarsens_later(uint32_t p_cut_out_materials, uint8_t p_level, uint8_t p_wanted, uint64_t p_inactivity_msec) {
+		return p_cut_out_materials > 0 && p_level >= p_wanted && p_inactivity_msec < IN_VIEW_MSEC;
+	}
+
+	static constexpr bool keeps_level(uint32_t p_materials, uint32_t p_from_materials) {
+		return p_from_materials > 0 && p_materials >= p_from_materials;
+	}
+
+	struct SwapHistory {
+		static constexpr uint64_t WINDOW_MSEC = 20000;
+
+		uint64_t last_msec = 0;
+		uint64_t previous_msec = 0;
+		uint64_t coarser_msec = 0;
+		uint64_t finer_msec = 0;
+		uint8_t level = INVALID_MIP;
+
+		static constexpr bool is_recent(uint64_t p_msec, uint64_t p_ticks_msec) { return p_msec > 0 && p_msec + WINDOW_MSEC > p_ticks_msec; }
+		bool swapped_again(uint64_t p_ticks_msec) const { return is_recent(previous_msec, p_ticks_msec); }
+		bool was_coarsened(uint64_t p_ticks_msec) const { return is_recent(coarser_msec, p_ticks_msec); }
+		bool got_finer_within(uint64_t p_msec, uint64_t p_ticks_msec) const { return p_msec > 0 && finer_msec > 0 && p_ticks_msec < finer_msec + p_msec; }
+
+		int record(uint8_t p_level, uint64_t p_ticks_msec) {
+			const int levels = level == INVALID_MIP ? 0 : int(p_level) - int(level);
+			level = p_level;
+			if (levels != 0) {
+				previous_msec = last_msec;
+				last_msec = p_ticks_msec;
+			}
+			if (levels > 0) {
+				coarser_msec = p_ticks_msec;
+			} else if (levels < 0) {
+				finer_msec = p_ticks_msec;
+			}
+			return levels;
+		}
+	};
+
 	static constexpr uint8_t MIN_LOD_LEVEL = 0;
 	static constexpr uint8_t MAX_LOD_LEVEL = 13;
 
@@ -304,7 +442,6 @@ private:
 	//   fit_mip        — written by feedback thread, read by I/O thread.
 	//   current_mip    — written by I/O thread (and bootstrap on feedback), read by feedback thread.
 	//   pending_reload_mip — exchanged/CAS'd by both threads to coordinate reload ownership.
-	//   removing        — write-once (feedback → I/O), acts as a cancellation flag.
 	//
 	// All inter-thread visibility for the above is guaranteed by the command-queue
 	// mutexes (push → wait_and_flush). The atomics therefore only need atomicity
@@ -324,14 +461,22 @@ private:
 		// Runtime state (mip levels)
 		uint8_t feedback_mip = INVALID_MIP; // The mip level requested by shader feedback (INVALID_MIP = not requested)
 		uint8_t request_mip = INVALID_MIP; // The mip level after clamping to best/worst
+		float feedback_level = float(INVALID_MIP);
+		float seen_level = 15.0f;
 		std::atomic<uint8_t> fit_mip = INVALID_MIP; // The mip level that fits in the budget
 		std::atomic<uint8_t> current_mip = INVALID_MIP; // The current mip level that has been set
 		std::atomic<uint8_t> pending_reload_mip = INVALID_MIP; // Mip level queued for reload (INVALID_MIP = none pending)
-		std::atomic<bool> removing{ false }; // True once removal starts; blocks new reload work and final free waits on the I/O queue.
+		std::atomic<bool> removing{ false };
+		std::atomic<uint8_t> failed_reloads = 0;
+		std::atomic<uint32_t> materials = 0;
+		std::atomic<uint32_t> cut_out_materials = 0;
 
 		// NOTE: All atomic operations on these fields use memory_order_relaxed.
 		// Ordering is provided by the command-queue mutexes, not by the atomics themselves.
 		uint64_t requested_tick_msec = 0;
+		bool keep_full = false;
+		SwapHistory swap_history;
+		uint64_t held_until_msec = 0;
 
 		// Helper to get the number of mip levels for this texture
 		_FORCE_INLINE_ uint8_t get_mip_count() const {
@@ -358,11 +503,16 @@ private:
 			max_lod_override = p_other.max_lod_override;
 			feedback_mip = p_other.feedback_mip;
 			request_mip = p_other.request_mip;
+			feedback_level = p_other.feedback_level;
+			seen_level = p_other.seen_level;
 			fit_mip = p_other.fit_mip.load(std::memory_order_relaxed);
 			current_mip = p_other.current_mip.load(std::memory_order_relaxed);
 			pending_reload_mip = p_other.pending_reload_mip.load(std::memory_order_relaxed);
 			removing = p_other.removing.load(std::memory_order_relaxed);
+			failed_reloads = p_other.failed_reloads.load(std::memory_order_relaxed);
+			materials = p_other.materials.load(std::memory_order_relaxed);
 			requested_tick_msec = p_other.requested_tick_msec;
+			keep_full = p_other.keep_full;
 		}
 
 		float smoothed_mip = 15.0f; // Start at max mip (lowest quality)
@@ -375,8 +525,10 @@ private:
 			if (last_update_tick_msec > 0) {
 				uint64_t delta_msec = p_current_tick_msec - last_update_tick_msec;
 				smoothed_mip = MIN(15.0f, smoothed_mip + (float(delta_msec) * p_decay_per_msec));
+				seen_level = MIN(15.0f, seen_level + (float(delta_msec) * p_decay_per_msec));
 			}
 			smoothed_mip = MIN(value, smoothed_mip);
+			seen_level = MAX(LEAST_LEVEL, MIN(feedback_level, seen_level));
 			last_update_tick_msec = p_current_tick_msec;
 
 			return smoothed_mip;
@@ -389,7 +541,7 @@ private:
 	struct MaterialFeedbackBuffer {
 		RID buffer; // RID for the material feedback buffer.
 		uint32_t buffer_size = 0; // Size of the buffer in bytes.
-		LocalVector<RID> rid_map; // Maps indices in the buffer to texture RIDs.
+		uint64_t turn = 0;
 		RID self;
 
 		PackedByteArray data;
@@ -401,6 +553,13 @@ private:
 		~MaterialFeedbackBuffer();
 	};
 	RID_Owner<MaterialFeedbackBuffer, true> feedback_buffer_owner;
+	struct NumberedMaterial {
+		RID material;
+		RID owner;
+		uint64_t from_turn = 0;
+	};
+	LocalVector<NumberedMaterial> numbered_materials;
+	uint64_t feedback_turn = 0;
 
 	BinaryMutex material_mutex;
 
@@ -410,6 +569,7 @@ private:
 
 	struct MaterialInfo {
 		Vector<RID> textures;
+		Vector<RID> cut_out_textures;
 	};
 	RID_IndexedOwner<MaterialInfo> material_info_owner;
 
@@ -417,10 +577,31 @@ private:
 	bool setting_streaming_is_enabled = true;
 	uint32_t setting_budget_mb = 512;
 	bool setting_budget_enabled = false;
+	bool setting_budget_grows = false;
+	uint32_t setting_budget_least_mb = 256;
+	uint32_t setting_budget_most_mb = 4096;
+	uint32_t setting_budget_keep_free_mb = 1024;
+	uint32_t setting_budget_card_mb = 0;
+	uint32_t grown_budget_mb = 0;
+	uint64_t last_budget_msec = 0;
 	uint8_t setting_min_lod = MIN_LOD_LEVEL; // Best quality mip level - 0 = full resolution
 	uint8_t setting_max_lod = 3; // Worst quality mip level - 3 ≈ 128px for 8K texture
 	uint32_t setting_max_ops_per_second = 500; // 60 fps would be ~8 ops/frame
+	uint8_t setting_unseen_lod = MAX_LOD_LEVEL;
 	uint64_t setting_inactivity_decay_rate_ms = 5000; // Time per mip level of decay (ms)
+	bool setting_portable_compressed = false;
+	bool setting_keep_unmeasured_full = true;
+	bool setting_sharpen_only_in_view = false;
+	bool setting_coarsen_unseen_at_once = false;
+	bool setting_free_largest_first = false;
+	bool setting_free_before_sharpening = false;
+	float setting_level_hysteresis = 0.0f;
+	uint32_t setting_keep_level_from_materials = 0;
+	uint32_t setting_keep_finer_level_msec = 0;
+	uint32_t setting_level_fall_msec = 20000;
+	uint32_t setting_hold_coarsened_level_msec = 0;
+	bool setting_coarsen_least_visible_first = false;
+	bool setting_prefer_cut_outs = false;
 	uint32_t setting_budget_mb_override = UINT32_MAX;
 	uint8_t setting_min_lod_override = UINT8_MAX;
 	uint8_t setting_max_lod_override = UINT8_MAX;
@@ -431,7 +612,8 @@ private:
 		setting_max_lod_override = UINT8_MAX;
 	}
 
-	_FORCE_INLINE_ uint32_t _get_memory_budget_mb() const { return setting_budget_mb_override != UINT32_MAX ? setting_budget_mb_override : setting_budget_mb; }
+	void _update_grown_budget(uint64_t p_ticks_msec);
+	_FORCE_INLINE_ uint32_t _get_memory_budget_mb() const { return setting_budget_mb_override != UINT32_MAX ? setting_budget_mb_override : (setting_budget_grows && grown_budget_mb > 0 ? grown_budget_mb : setting_budget_mb); }
 	_FORCE_INLINE_ uint8_t _get_system_min_lod() const { return setting_min_lod_override != UINT8_MAX ? setting_min_lod_override : setting_min_lod; }
 	_FORCE_INLINE_ uint8_t _get_system_max_lod() const { return setting_max_lod_override != UINT8_MAX ? setting_max_lod_override : setting_max_lod; }
 
@@ -447,11 +629,17 @@ private:
 		StreamingState *state = nullptr; // Pointer to the texture's streaming state (nullptr = exhausted/skip)
 		uint8_t min_lod = MIN_LOD_LEVEL; // Best quality mip level allowed
 		uint8_t max_lod = MAX_LOD_LEVEL; // Worst quality mip level allowed
+		uint8_t loaded_lod = MAX_LOD_LEVEL;
 		uint8_t target_mip = 0; // Current target mip level (adjusted during budget fitting)
 		uint64_t inactivity_msec = 0; // Time since last shader request for this texture
 		uint64_t bytes = 0; // Memory footprint at target_mip (updated as target changes)
+		uint32_t loss = 0;
 	};
 	LocalVector<FitCandidate> fit_candidates; // Reused across _feedback_buffer_process calls to reduce allocations
+	LocalVector<UnseenTexture> unseen_textures;
+	void _count_users(const Vector<RID> &p_textures, std::atomic<uint32_t> StreamingState::*p_counter, int p_change);
+	uint64_t _coarsen_unseen(uint64_t p_assigned_bytes, uint64_t p_limit_bytes, uint64_t p_ticks_msec);
+	uint32_t _rank_next_loss(const FitCandidate &p_candidate) const;
 
 	struct FitCandidateComparator {
 		_FORCE_INLINE_ bool operator()(const FitCandidate *p_a, const FitCandidate *p_b) const {
@@ -478,8 +666,14 @@ private:
 			}
 
 			// Priority 2: Among same category, prefer longer inactivity
-			if (p_a->inactivity_msec != p_b->inactivity_msec) {
-				return p_a->inactivity_msec < p_b->inactivity_msec; // Inverted
+			const uint32_t a_unseen = rank_unseen(p_a->inactivity_msec);
+			const uint32_t b_unseen = rank_unseen(p_b->inactivity_msec);
+			if (a_unseen != b_unseen) {
+				return a_unseen < b_unseen;
+			}
+
+			if (p_a->loss != p_b->loss) {
+				return p_a->loss > p_b->loss;
 			}
 
 			// Priority 3: Among equally inactive, prefer larger memory footprint
@@ -498,6 +692,16 @@ private:
 		}
 	};
 
+	LocalVector<ReloadRequest> new_reloads;
+	BinaryMutex reload_order_mutex;
+	LocalVector<ReloadRequest> reload_order;
+	uint32_t reload_order_at = 0;
+	bool reload_step_queued = false;
+
+	void _order_reloads(uint64_t p_memory, uint64_t p_most);
+	bool _reload_next();
+	void _reload_step();
+
 	LocalVector<FitCandidate *> reduction_heap; // Heap of candidate pointers for efficient budget fitting
 
 	static void _feedback_buffer_thread_func(void *p_udata);
@@ -508,15 +712,18 @@ private:
 	SimpleCommandQueue io_command_queue;
 	Thread texture_reload_thread;
 
-	struct CompletionVoid;
+	BinaryMutex reload_mutex;
+	ConditionVariable reload_done;
+	RID reloading_state;
+	std::atomic<bool> stopping{ false };
 
 	static void _texture_reload_thread_func(void *p_udata);
 	void _texture_reload_thread_main();
 	void _do_texture_reload(RID p_state_rid);
-	void _texture_remove_finalize(CompletionVoid *p_completion, RID p_state_rid);
 
 	uint64_t next_io_op_ticks = 0;
 	std::atomic<uint64_t> texture_streaming_total_memory = 0;
+	std::atomic<uint32_t> textures_waiting = 0;
 
 	void _feedback_handle_data(const PackedByteArray &p_array, RID p_buffer);
 
@@ -528,40 +735,13 @@ private:
 	std::atomic<bool> initialized{ false };
 	std::atomic<uint32_t> flushing_count{ 0 };
 
-	struct CompletionVoid {
-		BinaryMutex mutex;
-		ConditionVariable condvar;
-		bool done = false;
-
-		void wait() {
-			MutexLock<BinaryMutex> lock(mutex);
-			while (!done) {
-				condvar.wait(lock);
-			}
-		}
-
-		void complete() {
-			MutexLock<BinaryMutex> lock(mutex);
-			done = true;
-			condvar.notify_all();
-		}
-	};
-
 	mutable SimpleCommandQueue command_queue;
 
-	template <typename T, typename M, typename... Args>
-	_FORCE_INLINE_ void push_and_sync(const char *p_method_name, T *p_instance, M p_method, Args &&...p_args) {
-		CompletionVoid completion;
-		if (!feedback_buffer_thread.is_started()) {
-			(p_instance->*p_method)(&completion, std::forward<Args>(p_args)...);
-		} else {
-			command_queue.push_internal(p_method_name, p_instance, p_method, &completion, std::forward<Args>(p_args)...);
-			completion.wait();
-		}
-	}
-
 	void _texture_update_impl(RID p_rid, int p_width, int p_height, int p_min_lod, int p_max_lod);
-	void _texture_remove_impl(CompletionVoid *p_completion, RID p_rid);
+	void _texture_remove_drain_feedback(RID p_rid);
+	void _texture_remove_drain_io(RID p_rid);
+	void _texture_remove_free(RID p_rid);
+	void _texture_keep_full_impl(RID p_rid);
 
 	void _process_material_feedback_buffer(MaterialFeedbackBuffer *p_mb, uint64_t p_ticks_msec);
 
@@ -588,15 +768,20 @@ public:
 	RID feedback_buffer_get_uniform_rid();
 
 	// Texture API - safe from any thread
-	RID texture_configure_streaming(RID p_texture, Image::Format p_format, int p_width, int p_height, int p_min_lod = 0, int p_max_lod = 0, Callable p_reload_callable = Callable());
+	RID texture_configure_streaming(RID p_texture, Image::Format p_format, int p_width, int p_height, int p_min_lod = 0, int p_max_lod = 0, Callable p_reload_callable = Callable(), int p_loaded_mip = -1);
 	void texture_update(RID p_rid, int p_width, int p_height, int p_min_lod, int p_max_lod);
 	void texture_remove(RID p_rid);
+	void texture_keep_full(RID p_rid);
+	uint32_t get_initial_mip() const { return MAX(_get_system_min_lod(), _get_system_max_lod()); }
+	bool streams_portable_compressed() const { return setting_portable_compressed && feedback_buffer_thread.is_started(); }
+	bool keeps_unmeasured_full() const { return setting_keep_unmeasured_full; }
 
 	// Material API
-	RID material_set_textures(RID p_feedback_rid, const Vector<RID> &p_textures);
+	RID material_set_textures(RID p_feedback_rid, const Vector<RID> &p_textures, const Vector<RID> &p_cut_out_textures, RID p_owner, RID &r_renumbered_owner);
 
 	// Status API
 	uint64_t get_memory_budget_bytes_used();
+	uint32_t get_waiting_count() const { return textures_waiting.load(std::memory_order_relaxed); }
 
 	// Properties
 	void set_min_lod_override(int32_t p_mip) {

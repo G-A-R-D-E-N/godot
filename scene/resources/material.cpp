@@ -461,6 +461,74 @@ Variant ShaderMaterial::get_shader_parameter(const StringName &p_param) const {
 	}
 }
 
+Ref<ShaderMaterial> ShaderMaterial::duplicate_with_shader(const Ref<Shader> &p_shader, const TypedArray<StringName> &p_uniforms) const {
+	Ref<ShaderMaterial> dst;
+	dst.instantiate();
+	dst->set_name(get_name());
+	dst->set_render_priority(get_render_priority());
+	dst->set_next_pass(get_next_pass());
+	dst->set_shader(p_shader);
+	const int n = p_uniforms.size();
+	for (int i = 0; i < n; i++) {
+		const StringName name = p_uniforms[i];
+		const Variant *val = param_cache.getptr(name);
+		if (!val || val->get_type() == Variant::NIL) {
+			continue;
+		}
+		if (val->get_type() == Variant::OBJECT) {
+			const RID obj_rid = *val;
+			if (obj_rid == RID()) {
+				continue;
+			}
+		}
+		dst->remap_cache["shader_parameter/" + name.string()] = name;
+		dst->param_cache.insert(name, *val);
+	}
+	List<StringName> metas;
+	get_meta_list(&metas);
+	for (const StringName &m : metas) {
+		dst->set_meta(m, get_meta(m));
+	}
+	return dst;
+}
+
+int64_t ShaderMaterial::get_look_hash() const {
+	uint64_t look = hash64_murmur3_64(shader.is_valid() ? (uint64_t)shader->get_instance_id() : 0, (uint64_t)(int64_t)get_render_priority());
+	for (const KeyValue<StringName, Variant> &param : param_cache) {
+		look += hash64_murmur3_64(param.value.hash(), param.key.hash());
+	}
+	return (int64_t)look;
+}
+
+bool ShaderMaterial::has_same_look(const Ref<ShaderMaterial> &p_other) const {
+	ERR_FAIL_COND_V(p_other.is_null(), false);
+	if (p_other.ptr() == this) {
+		return true;
+	}
+	if (shader != p_other->shader || get_render_priority() != p_other->get_render_priority() || get_next_pass() != p_other->get_next_pass() || param_cache.size() != p_other->param_cache.size()) {
+		return false;
+	}
+	for (const KeyValue<StringName, Variant> &param : param_cache) {
+		const Variant *other = p_other->param_cache.getptr(param.key);
+		if (!other || !param.value.hash_compare(*other, 0, false)) {
+			return false;
+		}
+	}
+	List<StringName> metas;
+	List<StringName> other_metas;
+	get_meta_list(&metas);
+	p_other->get_meta_list(&other_metas);
+	if (metas.size() != other_metas.size()) {
+		return false;
+	}
+	for (const StringName &meta : metas) {
+		if (!p_other->has_meta(meta) || !get_meta(meta).hash_compare(p_other->get_meta(meta), 0, false)) {
+			return false;
+		}
+	}
+	return true;
+}
+
 void ShaderMaterial::_shader_changed() {
 	notify_property_list_changed(); //update all properties
 }
@@ -475,6 +543,30 @@ void ShaderMaterial::_check_material_rid() const {
 		}
 
 		_set_material(RS::get_singleton()->material_create_from_shader(next_pass_rid, get_render_priority(), shader_rid));
+
+		static const bool send_together = GLOBAL_GET("rendering/driver/threads/send_material_parameters_together");
+		if (send_together) {
+			RenderingServerTypes::MaterialParams params;
+			params.resize(param_cache.size());
+			Pair<StringName, Variant> *w = params.ptrw();
+			int count = 0;
+			for (const KeyValue<StringName, Variant> &param : param_cache) {
+				Variant value = param.value;
+				if (value.get_type() == Variant::OBJECT) {
+					const RID tex_rid = value;
+					if (tex_rid.is_null()) {
+						continue;
+					}
+					value = tex_rid;
+				}
+				w[count++] = Pair<StringName, Variant>(param.key, value);
+			}
+			if (count > 0) {
+				params.resize(count);
+				RS::get_singleton()->material_set_params(_get_material(), params);
+			}
+			return;
+		}
 
 		for (KeyValue<StringName, Variant> param : param_cache) {
 			if (param.value.get_type() == Variant::OBJECT) {
@@ -496,6 +588,9 @@ void ShaderMaterial::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_shader"), &ShaderMaterial::get_shader);
 	ClassDB::bind_method(D_METHOD("set_shader_parameter", "param", "value"), &ShaderMaterial::set_shader_parameter);
 	ClassDB::bind_method(D_METHOD("get_shader_parameter", "param"), &ShaderMaterial::get_shader_parameter);
+	ClassDB::bind_method(D_METHOD("duplicate_with_shader", "shader", "uniforms"), &ShaderMaterial::duplicate_with_shader);
+	ClassDB::bind_method(D_METHOD("get_look_hash"), &ShaderMaterial::get_look_hash);
+	ClassDB::bind_method(D_METHOD("has_same_look", "other"), &ShaderMaterial::has_same_look);
 
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "shader", PROPERTY_HINT_RESOURCE_TYPE, Shader::get_class_static()), "set_shader", "get_shader");
 }

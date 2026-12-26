@@ -30,6 +30,8 @@
 
 #include "rendering_server_default.h"
 
+#include "core/config/engine.h"
+#include "core/config/project_settings.h"
 #include "core/object/callable_mp.h"
 #include "core/os/os.h"
 #include "core/profiling/profiling.h"
@@ -68,14 +70,102 @@ void RenderingServerDefault::_free(RID p_rid) {
 	}
 }
 
+void RenderingServerDefault::_queue_background_free(RID p_rid) {
+	if (p_rid.is_null()) {
+		return;
+	}
+	const uint64_t now = OS::get_singleton()->get_ticks_usec();
+	MutexLock lock(background_free_mutex);
+	background_free_queue.push_back({ p_rid, now });
+}
+
+uint64_t RenderingServerDefault::_mark_background_frees() {
+	MutexLock lock(background_free_mutex);
+	const uint32_t waiting = background_free_queue.size() - background_free_head;
+	return waiting > 0 ? background_free_popped + waiting : 0;
+}
+
+void RenderingServerDefault::_spend_background_free_budget() {
+	const uint64_t budget = (background_free_stopped || Engine::get_singleton()->is_editor_hint()) ? 0 : MAX(0, GLOBAL_GET_CACHED(int, "rendering/limits/time/background_free_budget_usec"));
+	background_free_enabled.store(budget > 0, std::memory_order_relaxed);
+	background_free_from_main.store(budget > 0 && GLOBAL_GET_CACHED(bool, "rendering/limits/time/background_free_from_main_thread"), std::memory_order_relaxed);
+	const uint64_t frees = _mark_background_frees();
+	if (frees == 0) {
+		return;
+	}
+	if (create_thread) {
+		command_queue.push(this, &RenderingServerDefault::_run_background_frees, frees, budget);
+	} else if (!CommandQueueMT::is_flushing_on_this_thread()) {
+		command_queue.flush_if_pending();
+		_run_background_frees(frees, budget);
+	}
+}
+
+void RenderingServerDefault::finish_background_frees() {
+	background_free_stopped = true;
+	_spend_background_free_budget();
+}
+
+void RenderingServerDefault::_run_background_frees(uint64_t p_until, uint64_t p_budget_usec) {
+	const uint64_t start = OS::get_singleton()->get_ticks_usec();
+	uint64_t budget = p_budget_usec;
+	uint32_t waiting = 0;
+	uint64_t oldest = 0;
+	{
+		MutexLock lock(background_free_mutex);
+		waiting = background_free_queue.size() - background_free_head;
+		if (waiting > 0) {
+			oldest = start - MIN(start, background_free_queue[background_free_head].queued_usec);
+		}
+	}
+	if (waiting > BACKGROUND_FREE_MAX_COUNT || oldest > BACKGROUND_FREE_MAX_AGE_USEC) {
+		background_free_steps++;
+	} else if (background_free_steps > 0) {
+		background_free_steps--;
+	}
+	budget += budget * background_free_steps;
+
+	uint64_t now = start;
+	while (p_budget_usec == 0 || now - start < budget) {
+		RID rid;
+		{
+			MutexLock lock(background_free_mutex);
+			if (background_free_head >= background_free_queue.size() || background_free_popped >= p_until) {
+				break;
+			}
+			rid = background_free_queue[background_free_head++].rid;
+			background_free_popped++;
+			if (background_free_head == background_free_queue.size()) {
+				background_free_queue.clear();
+				background_free_head = 0;
+				background_free_steps = 0;
+			} else if (background_free_head >= 4096 && background_free_head * 2 >= background_free_queue.size()) {
+				const uint32_t left = background_free_queue.size() - background_free_head;
+				for (uint32_t i = 0; i < left; i++) {
+					background_free_queue[i] = background_free_queue[background_free_head + i];
+				}
+				background_free_queue.resize(left);
+				background_free_head = 0;
+			}
+		}
+		if (p_budget_usec > 0 && RSG::material_storage->shader_has_unfinished_pipelines(rid)) {
+			_queue_background_free(rid);
+		} else {
+			_free(rid);
+		}
+		now = OS::get_singleton()->get_ticks_usec();
+	}
+}
+
 /* EVENT QUEUING */
 
 void RenderingServerDefault::request_frame_drawn_callback(const Callable &p_callable) {
 	frame_drawn_callbacks.push_back(p_callable);
 }
 
-void RenderingServerDefault::_draw(bool p_swap_buffers, double frame_step) {
+void RenderingServerDefault::_draw(bool p_swap_buffers, double frame_step, double p_unscaled_step) {
 	GodotProfileZoneGroupedFirst(_profile_zone, "rasterizer->begin_frame");
+	RSG::rasterizer->advance_unscaled_time(p_unscaled_step);
 	RSG::rasterizer->begin_frame(frame_step);
 
 	TIMESTAMP_BEGIN()
@@ -93,15 +183,18 @@ void RenderingServerDefault::_draw(bool p_swap_buffers, double frame_step) {
 	}
 #endif // XR_DISABLED
 
+	GodotProfileZoneGrouped(_profile_zone, "viewport->prepare_occlusion");
+	RSG::viewport->prepare_occlusion();
+
 	GodotProfileZoneGrouped(_profile_zone, "scene->update");
-	RSG::scene->update(); //update scenes stuff before updating instances
+	RSG::scene->update();
 	GodotProfileZoneGrouped(_profile_zone, "canvas->update");
 	RSG::canvas->update();
 
-	frame_setup_time = double(OS::get_singleton()->get_ticks_usec() - time_usec) / 1000.0;
+	frame_setup_time.store(double(OS::get_singleton()->get_ticks_usec() - time_usec) / 1000.0, std::memory_order_relaxed);
 
 	GodotProfileZoneGrouped(_profile_zone, "particles_storage->update_particles");
-	RSG::particles_storage->update_particles(); //need to be done after instances are updated (colliders and particle transforms), and colliders are rendered
+	RSG::particles_storage->update_particles();
 
 	GodotProfileZoneGrouped(_profile_zone, "scene->render_probes");
 	RSG::scene->render_probes();
@@ -114,6 +207,7 @@ void RenderingServerDefault::_draw(bool p_swap_buffers, double frame_step) {
 
 	GodotProfileZoneGrouped(_profile_zone, "rasterizer->end_frame");
 	RSG::rasterizer->end_frame(p_swap_buffers);
+	RENDER_TIMESTAMP("Update Between Pictures");
 
 #ifndef XR_DISABLED
 	if (xr_server != nullptr) {
@@ -231,7 +325,7 @@ void RenderingServerDefault::_run_post_draw_steps() {
 }
 
 double RenderingServerDefault::get_frame_setup_time_cpu() const {
-	return frame_setup_time;
+	return frame_setup_time.load(std::memory_order_relaxed);
 }
 
 bool RenderingServerDefault::has_changed() const {
@@ -290,9 +384,14 @@ void RenderingServerDefault::init() {
 }
 
 void RenderingServerDefault::finish() {
+	background_free_enabled.store(false);
+	background_free_from_main.store(false);
+	const uint64_t background_frees = _mark_background_frees();
 	if (create_thread) {
+		command_queue.push(this, &RenderingServerDefault::_run_background_frees, background_frees, (uint64_t)0);
 		command_queue.push(this, &RenderingServerDefault::_finish);
 		command_queue.push(this, &RenderingServerDefault::_thread_exit);
+		command_queue.wake_pump();
 		if (server_task_id != WorkerThreadPool::INVALID_TASK_ID) {
 			WorkerThreadPool::get_singleton()->wait_for_task_completion(server_task_id);
 			server_task_id = WorkerThreadPool::INVALID_TASK_ID;
@@ -308,6 +407,10 @@ void RenderingServerDefault::finish() {
 		}
 #endif // RD_ENABLED
 	} else {
+		if (background_frees > 0) {
+			command_queue.flush_if_pending();
+			_run_background_frees(background_frees, 0);
+		}
 		_finish();
 	}
 }
@@ -431,6 +534,7 @@ void RenderingServerDefault::_thread_exit() {
 
 void RenderingServerDefault::_thread_loop() {
 	DisplayServer::get_singleton()->gl_window_make_current(DisplayServerEnums::MAIN_WINDOW_ID); // Move GL to this thread.
+	OS::get_singleton()->set_thread_off_frame_cores(false);
 
 	while (!exit) {
 		WorkerThreadPool::get_singleton()->yield();
@@ -450,6 +554,14 @@ void RenderingServerDefault::set_physics_interpolation_enabled(bool p_enabled) {
 /* EVENT QUEUING */
 
 void RenderingServerDefault::sync() {
+	if (Thread::is_main_thread()) {
+		const uint64_t frame = Engine::get_singleton()->get_process_frames();
+		if (!drawn_since_sync && frame != last_sync_free_frame) {
+			last_sync_free_frame = frame;
+			_spend_background_free_budget();
+		}
+		drawn_since_sync = false;
+	}
 	if (create_thread) {
 		command_queue.sync();
 	} else {
@@ -462,10 +574,14 @@ void RenderingServerDefault::draw(bool p_present, double frame_step) {
 	// Needs to be done before changes is reset to 0, to not force the editor to redraw.
 	RS::get_singleton()->emit_signal(SNAME("frame_pre_draw"));
 	changes = 0;
+	drawn_since_sync = true;
+	_spend_background_free_budget();
+	const double unscaled_step = Engine::get_singleton()->get_process_step();
 	if (create_thread) {
-		command_queue.push(this, &RenderingServerDefault::_draw, p_present, frame_step);
+		command_queue.push(this, &RenderingServerDefault::_draw, p_present, frame_step, unscaled_step);
+		command_queue.wake_pump();
 	} else {
-		_draw(p_present, frame_step);
+		_draw(p_present, frame_step, unscaled_step);
 	}
 }
 
@@ -486,6 +602,7 @@ RenderingServerDefault::RenderingServerDefault(bool p_create_thread) {
 	RenderingServer::init();
 
 	create_thread = p_create_thread;
+	command_queue.set_wake_batch_bytes(MAX(0, (int)GLOBAL_GET("rendering/driver/threads/command_wake_batch_kb")) * 1024);
 }
 
 RenderingServerDefault::~RenderingServerDefault() {

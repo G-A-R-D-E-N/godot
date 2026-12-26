@@ -1096,12 +1096,11 @@ hvec4 fog_process(vec3 vertex) {
 	}
 
 	if (sc_use_fog_height_density()) {
-		mat4 inv_view_matrix = transpose(mat4(scene_data_block.data.inv_view_matrix[0],
-				scene_data_block.data.inv_view_matrix[1],
-				scene_data_block.data.inv_view_matrix[2],
-				vec4(0.0, 0.0, 0.0, 1.0)));
-
-		float y = (inv_view_matrix * vec4(vertex, 1.0)).y;
+		float camera_y = scene_data_block.data.inv_view_matrix[1].w;
+#ifdef USE_DOUBLE_PRECISION
+		camera_y = -camera_y;
+#endif
+		float y = dot(scene_data_block.data.inv_view_matrix[1].xyz, vec3(vertex)) + camera_y;
 
 		float y_dist = y - scene_data_block.data.fog_height;
 
@@ -1303,7 +1302,7 @@ void main() {
 #CODE : FRAGMENT
 	}
 
-	if (sc_dithered_instance_fade() && dithered_instance_fade_noise(gl_FragCoord.xy + vec2(scene_data_block.data.taa_frame_count * 5.588238)) >= float(instances.data[draw_call.instance_index].flags >> INSTANCE_FLAGS_FADE_SHIFT) / float(255.0)) {
+	if (sc_dithered_instance_fade() && dithered_instance_fade_noise(gl_FragCoord.xy + vec2(scene_data_block.data.transition_frame * 5.588238)) >= float(instances.data[draw_call.instance_index].flags >> INSTANCE_FLAGS_FADE_SHIFT) / float(255.0)) {
 		discard;
 	}
 

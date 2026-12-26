@@ -243,7 +243,7 @@ private:
 		float fade_from;
 		float fade_to;
 		uint32_t sscs_index;
-		uint32_t pad;
+		float split_blend_start;
 		uint32_t bake_mode;
 		float volumetric_fog_energy;
 		float shadow_bias[4];
@@ -261,7 +261,8 @@ private:
 		float cloud_shadow_v[4];
 		float cloud_shadow_strength;
 		float cloud_shadow_exponent;
-		float cloud_shadow_pad[2];
+		uint32_t fade_by_distance;
+		float cloud_shadow_pad;
 		float cloud_shadow_plane[4];
 	};
 
@@ -489,6 +490,7 @@ private:
 			struct Shadow {
 				RID owner;
 				uint64_t version = 0;
+				uint64_t static_version = 0;
 				uint64_t fog_version = 0; // used for fog
 				uint64_t alloc_tick = 0;
 
@@ -508,6 +510,7 @@ private:
 
 		RID depth;
 		RID fb; //for copying
+		DirectionalShadowStaticAtlas static_atlas;
 
 		HashMap<RID, uint32_t> shadow_owners;
 	};
@@ -526,8 +529,12 @@ private:
 		RID depth;
 		RID fb;
 		DirectionalShadowStaticAtlas static_atlas;
+		DirectionalShadowStaticAtlas spread_atlas;
+		DirectionalShadowLiveTiles live_tiles;
+		DirectionalShadowTileStore tile_store;
 
 		int light_count = 0;
+		int drawn_light_count = 0;
 		int size = 0;
 		bool use_16_bits = true;
 		int current_light = 0;
@@ -947,16 +954,29 @@ public:
 	RID get_area_light_buffer() { return area_light_buffer; }
 	RID get_directional_light_buffer() { return directional_light_buffer; }
 	uint32_t get_max_directional_lights() { return max_directional_lights; }
+	uint32_t get_primary_directional_index(uint32_t p_count) const;
+	uint32_t get_other_directional_lights(uint32_t p_count, RID &r_cloud_texture) const;
 	bool get_primary_directional_light(uint32_t p_count, Vector3 &r_view_dir, Color &r_color, float &r_energy) const {
 		if (p_count == 0 || !directional_lights) {
 			return false;
 		}
-		const DirectionalLightData &d = directional_lights[0];
+		const DirectionalLightData &d = directional_lights[get_primary_directional_index(p_count)];
 		r_view_dir = Vector3(d.direction[0], d.direction[1], d.direction[2]);
 		r_color = Color(d.color[0], d.color[1], d.color[2], 1.0f);
 		r_energy = d.energy;
 		return true;
 	}
+	struct DirectionalFilter {
+		float radius = 0.0f;
+		float specular = 1.0f;
+		uint32_t shadowed_lights = 0;
+		float split_blend_start = 0.9f;
+		bool blend_splits = false;
+		bool fade_by_distance = false;
+		bool round_zones = false;
+	};
+	static constexpr uint32_t DIRECTIONAL_ROUND_ZONES = 2;
+	DirectionalFilter get_primary_directional_filter(uint32_t p_count) const;
 	bool get_primary_directional_shadow_data(uint32_t p_count, float r_matrices[4][16], float r_splits[4], float r_bias[4], float r_normal_bias[4], float &r_opacity, float &r_fade_from, float &r_fade_to, float r_cloud_u[4], float r_cloud_v[4], float r_cloud_plane[4], float &r_cloud_strength, float &r_cloud_exp, RID &r_cloud_tex) const;
 	uint32_t get_directional_light_blend_splits(uint32_t p_directional_light_count) const {
 		uint32_t blend_splits = 0;
@@ -1245,6 +1265,19 @@ public:
 	virtual void shadow_atlas_set_size(RID p_atlas, int p_size, bool p_16_bits = true) override;
 	virtual void shadow_atlas_set_quadrant_subdivision(RID p_atlas, int p_quadrant, int p_subdivision) override;
 	virtual bool shadow_atlas_update_light(RID p_atlas, RID p_light_instance, float p_coverage, uint64_t p_light_version) override;
+	virtual bool shadow_atlas_is_light_static_valid(RID p_atlas, RID p_light_instance, uint64_t p_static_version) override;
+	virtual void shadow_atlas_set_light_static_version(RID p_atlas, RID p_light_instance, uint64_t p_static_version) override;
+	bool ensure_shadow_atlas_static_atlas(RID p_atlas);
+	_FORCE_INLINE_ RID shadow_atlas_get_static_texture(RID p_atlas) {
+		ShadowAtlas *atlas = shadow_atlas_owner.get_or_null(p_atlas);
+		ERR_FAIL_NULL_V(atlas, RID());
+		return atlas->static_atlas.depth;
+	}
+	_FORCE_INLINE_ RID shadow_atlas_get_static_fb(RID p_atlas) {
+		ShadowAtlas *atlas = shadow_atlas_owner.get_or_null(p_atlas);
+		ERR_FAIL_NULL_V(atlas, RID());
+		return atlas->static_atlas.fb;
+	}
 	_FORCE_INLINE_ bool shadow_atlas_owns_light_instance(RID p_atlas, RID p_light_instance) {
 		ShadowAtlas *atlas = shadow_atlas_owner.get_or_null(p_atlas);
 		ERR_FAIL_NULL_V(atlas, false);
@@ -1294,6 +1327,9 @@ public:
 
 	/* DIRECTIONAL SHADOW */
 
+	void _free_directional_shadow_tiles();
+	RID _create_directional_shadow_tiles(uint32_t p_slots) const;
+	void _shrink_directional_shadow_tiles();
 	virtual void directional_shadow_atlas_set_size(int p_size, bool p_16_bits = true) override;
 	virtual int get_directional_light_shadow_size(RID p_light_instance) override;
 	virtual void set_directional_shadow_count(int p_count) override;
@@ -1301,16 +1337,26 @@ public:
 	Rect2i get_directional_shadow_rect();
 	void update_directional_shadow_atlas();
 	bool ensure_directional_shadow_static_atlas();
+	bool prepare_directional_shadow_static_atlas(bool p_all_cached);
+	void directional_shadow_keep_tiles(const KeptShadowTiles &p_tiles, const Rect2i &p_zone);
+	void directional_shadow_restore_tiles();
+	void directional_shadow_save_tiles();
+	_FORCE_INLINE_ const DirectionalShadowTileStore &directional_shadow_get_tile_store() const { return directional_shadow.tile_store; }
+	bool ensure_directional_shadow_spread_atlas(RID p_light_instance);
+	_FORCE_INLINE_ RID directional_shadow_get_spread_texture() { return directional_shadow.spread_atlas.depth; }
+	_FORCE_INLINE_ RID directional_shadow_get_spread_fb() { return directional_shadow.spread_atlas.fb; }
 
 	_FORCE_INLINE_ RID directional_shadow_get_texture() {
 		return directional_shadow.depth;
 	}
 
-	_FORCE_INLINE_ RID directional_shadow_get_static_texture() { return directional_shadow.static_atlas.depth; }
-	_FORCE_INLINE_ RID directional_shadow_get_static_fb() { return directional_shadow.static_atlas.fb; }
+	_FORCE_INLINE_ DirectionalShadowLiveTiles &directional_shadow_get_live_tiles() { return directional_shadow.live_tiles; }
+	_FORCE_INLINE_ int directional_shadow_get_count() const { return directional_shadow.light_count; }
+	_FORCE_INLINE_ RID directional_shadow_get_static_texture() { return directional_shadow.tile_store.active ? directional_shadow.depth : directional_shadow.static_atlas.depth; }
+	_FORCE_INLINE_ RID directional_shadow_get_static_fb() { return directional_shadow.tile_store.active ? directional_shadow.fb : directional_shadow.static_atlas.fb; }
 	virtual uint64_t directional_shadow_get_static_atlas_generation() const override { return directional_shadow.static_atlas.generation; }
 	virtual RID directional_shadow_get_static_atlas_owner() const override { return directional_shadow.static_atlas.owner; }
-	virtual void directional_shadow_set_static_atlas_owner(RID p_light_instance) override { directional_shadow.static_atlas.owner = p_light_instance; }
+	virtual bool directional_shadow_claim_static_atlas(RID p_light_instance, RID p_viewport, RSE::LightDirectionalShadowMode p_shadow_mode, uint32_t p_scene_objects, uint32_t p_pixels, uint64_t p_frame) override { return directional_shadow.static_atlas.claim(p_light_instance, p_viewport, p_shadow_mode, directional_shadow.light_count, p_scene_objects, p_pixels, p_frame); }
 
 	_FORCE_INLINE_ int directional_shadow_get_size() {
 		return directional_shadow.size;

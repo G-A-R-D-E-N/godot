@@ -864,11 +864,17 @@ void SceneTree::finalize() {
 #ifdef RD_ENABLED
 	RenderingDevice::set_background_pipeline_compilation_abandoned(true);
 #endif
+	if (RenderingServer::get_singleton()) {
+		RenderingServer::get_singleton()->sync();
+	}
+	MessageQueue::get_singleton()->flush();
 	_flush_delete_queue();
 
 	_flush_ugc();
 
 	if (root) {
+		paused = false;
+		finalizing = true;
 		root->_set_tree(nullptr);
 		root->_propagate_after_exit_tree();
 		memdelete(root); //delete root
@@ -1158,6 +1164,9 @@ void SceneTree::set_pause(bool p_enabled) {
 	}
 
 	paused = p_enabled;
+	if (finalizing) {
+		return;
+	}
 
 #ifndef PHYSICS_3D_DISABLED
 	PhysicsServer3D::get_singleton()->set_active(!p_enabled);
@@ -1337,7 +1346,7 @@ void SceneTree::_process(bool p_physics) {
 
 				if (using_threads) {
 					WorkerThreadPool::GroupID id = WorkerThreadPool::get_singleton()->add_template_group_task(this, &SceneTree::_process_groups_thread, p_physics, local_process_group_cache.size(), -1, true);
-					WorkerThreadPool::get_singleton()->wait_for_group_task_completion(id);
+					WorkerThreadPool::get_singleton()->wait_for_group_task_completion_without_help(id);
 				}
 			}
 
