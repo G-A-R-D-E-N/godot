@@ -358,20 +358,26 @@ void Skeleton3D::_notification(int p_what) {
 			Bone *bonesptr = bones.ptr();
 			int len = bones.size();
 
-			LocalVector<bool> bone_global_pose_dirty_backup;
+			struct PoseBackup {
+				LocalVector<BonePoseBackup> bones;
+				LocalVector<bool> global_dirty;
+			};
+			thread_local PoseBackup spare_backup;
+			PoseBackup backup;
 
 			// Process modifiers.
 
-			LocalVector<BonePoseBackup> bones_backup;
 			_find_modifiers();
-			if (!modifiers.is_empty()) {
-				bones_backup.resize(bones.size());
+			const bool has_backup = !modifiers.is_empty();
+			if (has_backup) {
+				backup = std::move(spare_backup);
+				backup.bones.resize_uninitialized(bones.size());
 				// Store unmodified bone poses.
 				for (uint32_t i = 0; i < bones.size(); i++) {
-					bones_backup[i].save(bonesptr[i]);
+					backup.bones[i].save(bonesptr[i]);
 				}
 				// Store dirty flags for global bone poses.
-				bone_global_pose_dirty_backup = bone_global_pose_dirty;
+				backup.global_dirty = bone_global_pose_dirty;
 
 				if (update_flags & UPDATE_FLAG_MODIFIER) {
 					_process_modifiers();
@@ -380,6 +386,9 @@ void Skeleton3D::_notification(int p_what) {
 
 			// Abort if pose is not changed.
 			if (!(update_flags & UPDATE_FLAG_POSE)) {
+				if (has_backup) {
+					spare_backup = std::move(backup);
+				}
 				updating = false;
 				update_flags = UPDATE_FLAG_NONE;
 				return;
@@ -448,13 +457,14 @@ void Skeleton3D::_notification(int p_what) {
 				}
 			}
 
-			if (!modifiers.is_empty()) {
+			if (has_backup) {
 				// Restore unmodified bone poses.
 				for (uint32_t i = 0; i < bones.size(); i++) {
-					bones_backup[i].restore(bones[i]);
+					backup.bones[i].restore(bones[i]);
 				}
 				// Restore dirty flags for global bone poses.
-				bone_global_pose_dirty = bone_global_pose_dirty_backup;
+				bone_global_pose_dirty = backup.global_dirty;
+				spare_backup = std::move(backup);
 			}
 
 			updating = false;

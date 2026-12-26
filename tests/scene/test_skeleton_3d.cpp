@@ -34,7 +34,9 @@ TEST_FORCE_LINK(test_skeleton_3d)
 
 #ifndef _3D_DISABLED
 
+#include "core/object/class_db.h"
 #include "scene/3d/skeleton_3d.h"
+#include "scene/3d/skeleton_modifier_3d.h"
 #include "scene/main/scene_tree.h"
 #include "scene/main/window.h"
 #include "tests/signal_watcher.h"
@@ -131,6 +133,76 @@ TEST_CASE("[SceneTree][Skeleton3D] set_bone_pose_components dirty and unchanged 
 	SIGNAL_UNWATCH(skeleton, "pose_updated");
 	SceneTree::get_singleton()->get_root()->remove_child(skeleton);
 	memdelete(skeleton);
+}
+
+class LiftBonesModifier3D : public SkeletonModifier3D {
+	GDCLASS(LiftBonesModifier3D, SkeletonModifier3D);
+
+public:
+	Skeleton3D *updated_in_between = nullptr;
+	Vector3 lift;
+	int runs = 0;
+
+protected:
+	virtual void _process_modification(double p_delta) override {
+		runs++;
+		Skeleton3D *skeleton = get_skeleton();
+		for (int i = 0; i < skeleton->get_bone_count(); i++) {
+			skeleton->set_bone_pose_position(i, skeleton->get_bone_pose_position(i) + lift);
+		}
+		if (updated_in_between) {
+			updated_in_between->set_bone_pose_position(0, Vector3(0, 7, 0));
+			updated_in_between->notification(Skeleton3D::NOTIFICATION_UPDATE_SKELETON);
+		}
+	}
+};
+
+static Skeleton3D *make_lifted_skeleton(int p_bones, const Vector3 &p_lift, LiftBonesModifier3D *&r_modifier) {
+	Skeleton3D *skeleton = memnew(Skeleton3D);
+	for (int i = 0; i < p_bones; i++) {
+		skeleton->add_bone("bone" + itos(i));
+		skeleton->set_bone_pose_position(i, Vector3(i, 0, p_bones));
+	}
+	r_modifier = memnew(LiftBonesModifier3D);
+	r_modifier->lift = p_lift;
+	skeleton->add_child(r_modifier);
+	SceneTree::get_singleton()->get_root()->add_child(skeleton);
+	return skeleton;
+}
+
+TEST_CASE("[SceneTree][Skeleton3D] Modifiers leave the poses as they were, also when another skeleton is updated in between") {
+	GDREGISTER_CLASS(LiftBonesModifier3D);
+	LiftBonesModifier3D *small_modifier = nullptr;
+	LiftBonesModifier3D *large_modifier = nullptr;
+	Skeleton3D *small_skeleton = make_lifted_skeleton(3, Vector3(0, 1, 0), small_modifier);
+	Skeleton3D *large_skeleton = make_lifted_skeleton(40, Vector3(0, 2, 0), large_modifier);
+	SceneTree::get_singleton()->process(0);
+
+	for (int round = 0; round < 3; round++) {
+		small_modifier->updated_in_between = round == 1 ? large_skeleton : nullptr;
+		small_skeleton->set_bone_pose_position(0, Vector3(round, 0, 3));
+		const int small_runs = small_modifier->runs;
+		const int large_runs = large_modifier->runs;
+		small_skeleton->advance(0.0);
+		small_skeleton->notification(Skeleton3D::NOTIFICATION_UPDATE_SKELETON);
+		large_skeleton->set_bone_pose_position(1, Vector3(1, round, 40));
+		large_skeleton->advance(0.0);
+		large_skeleton->notification(Skeleton3D::NOTIFICATION_UPDATE_SKELETON);
+
+		CHECK(small_modifier->runs > small_runs);
+		CHECK(large_modifier->runs > large_runs);
+		CHECK(small_skeleton->get_bone_pose_position(0).is_equal_approx(Vector3(round, 0, 3)));
+		CHECK(small_skeleton->get_bone_pose_position(1).is_equal_approx(Vector3(1, 0, 3)));
+		CHECK(small_skeleton->get_bone_pose_position(2).is_equal_approx(Vector3(2, 0, 3)));
+		CHECK(large_skeleton->get_bone_pose_position(0).is_equal_approx(round == 0 ? Vector3(0, 0, 40) : Vector3(0, 7, 0)));
+		CHECK(large_skeleton->get_bone_pose_position(1).is_equal_approx(Vector3(1, round, 40)));
+		CHECK(large_skeleton->get_bone_pose_position(39).is_equal_approx(Vector3(39, 0, 40)));
+	}
+
+	SceneTree::get_singleton()->get_root()->remove_child(small_skeleton);
+	SceneTree::get_singleton()->get_root()->remove_child(large_skeleton);
+	memdelete(small_skeleton);
+	memdelete(large_skeleton);
 }
 
 } // namespace TestSkeleton3D
