@@ -266,9 +266,8 @@ Node *SceneState::_instantiate(GenEditState p_edit_state, LocalVector<DeferredNo
 	const NodeData *nd = &nodes[0];
 
 	LocalVector<Node *> ret_nodes_vec;
-	ret_nodes_vec.resize_uninitialized(static_cast<uint32_t>(nc));
+	ret_nodes_vec.resize_initialized(static_cast<uint32_t>(nc));
 	Node **ret_nodes = ret_nodes_vec.ptr();
-	ret_nodes[0] = nullptr; // Sidesteps "maybe uninitialized" false-positives on GCC.
 
 	LocalVector<uint32_t> child_counts_vec;
 	uint32_t *child_counts = nullptr;

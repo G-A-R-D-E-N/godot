@@ -61,7 +61,7 @@ namespace Godot.NativeInterop
             {
                 unsafe
                 {
-                    gcHandlePtr = NativeFuncs.godotsharp_internal_unmanaged_get_instance_binding_managed(
+                    gcHandlePtr = NativeFuncs.godotsharp_internal_unmanaged_get_instance_binding_managed_captured(
                         unmanaged, &TryCaptureGCHandleTarget);
 
                     GodotObject target = TakeCapturedTarget();
@@ -71,7 +71,7 @@ namespace Godot.NativeInterop
 
                     // If the native instance binding GC handle target was collected, create a new one
 
-                    gcHandlePtr = NativeFuncs.godotsharp_internal_unmanaged_instance_binding_create_managed(
+                    gcHandlePtr = NativeFuncs.godotsharp_internal_unmanaged_instance_binding_create_managed_captured(
                         unmanaged, gcHandlePtr, &TryCaptureGCHandleTarget);
 
                     return TakeCapturedTarget();

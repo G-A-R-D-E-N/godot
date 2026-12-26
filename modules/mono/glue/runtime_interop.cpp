@@ -279,7 +279,7 @@ GCHandleIntPtr godotsharp_internal_unmanaged_get_script_instance_managed(Object 
 
 using CaptureGCHandleTargetCallback = bool(GD_CLR_STDCALL *)(GCHandleIntPtr);
 
-GCHandleIntPtr godotsharp_internal_unmanaged_get_instance_binding_managed(Object *p_unmanaged, CaptureGCHandleTargetCallback p_capture_target) {
+static GCHandleIntPtr _unmanaged_get_instance_binding_managed_impl(Object *p_unmanaged, CaptureGCHandleTargetCallback p_capture_target) {
 #ifdef DEBUG_ENABLED
 	CRASH_COND(!p_unmanaged);
 #endif
@@ -300,7 +300,15 @@ GCHandleIntPtr godotsharp_internal_unmanaged_get_instance_binding_managed(Object
 	return current_gchandle;
 }
 
-GCHandleIntPtr godotsharp_internal_unmanaged_instance_binding_create_managed(Object *p_unmanaged, GCHandleIntPtr p_old_gchandle, CaptureGCHandleTargetCallback p_capture_target) {
+GCHandleIntPtr godotsharp_internal_unmanaged_get_instance_binding_managed(Object *p_unmanaged) {
+	return _unmanaged_get_instance_binding_managed_impl(p_unmanaged, nullptr);
+}
+
+GCHandleIntPtr godotsharp_internal_unmanaged_get_instance_binding_managed_captured(Object *p_unmanaged, CaptureGCHandleTargetCallback p_capture_target) {
+	return _unmanaged_get_instance_binding_managed_impl(p_unmanaged, p_capture_target);
+}
+
+static GCHandleIntPtr _unmanaged_instance_binding_create_managed_impl(Object *p_unmanaged, GCHandleIntPtr p_old_gchandle, CaptureGCHandleTargetCallback p_capture_target) {
 	_stop_foreign_thread_after_close();
 #ifdef DEBUG_ENABLED
 	CRASH_COND(!p_unmanaged);
@@ -367,6 +375,14 @@ GCHandleIntPtr godotsharp_internal_unmanaged_instance_binding_create_managed(Obj
 		p_capture_target(result_gchandle);
 	}
 	return result_gchandle;
+}
+
+GCHandleIntPtr godotsharp_internal_unmanaged_instance_binding_create_managed(Object *p_unmanaged, GCHandleIntPtr p_old_gchandle) {
+	return _unmanaged_instance_binding_create_managed_impl(p_unmanaged, p_old_gchandle, nullptr);
+}
+
+GCHandleIntPtr godotsharp_internal_unmanaged_instance_binding_create_managed_captured(Object *p_unmanaged, GCHandleIntPtr p_old_gchandle, CaptureGCHandleTargetCallback p_capture_target) {
+	return _unmanaged_instance_binding_create_managed_impl(p_unmanaged, p_old_gchandle, p_capture_target);
 }
 
 void godotsharp_internal_tie_native_managed_to_unmanaged(GCHandleIntPtr p_gchandle_intptr, Object *p_unmanaged, const StringName *p_native_name, bool p_ref_counted) {
@@ -1897,6 +1913,8 @@ static const void *unmanaged_callbacks[]{
 	(void *)godotsharp_var_to_str,
 	(void *)godotsharp_err_print_error,
 	(void *)godotsharp_object_to_string,
+	(void *)godotsharp_internal_unmanaged_get_instance_binding_managed_captured,
+	(void *)godotsharp_internal_unmanaged_instance_binding_create_managed_captured,
 };
 
 const void **godotsharp::get_runtime_interop_funcs(int32_t &r_size) {

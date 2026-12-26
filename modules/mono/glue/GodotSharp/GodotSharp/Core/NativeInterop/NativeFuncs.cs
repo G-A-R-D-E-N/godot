@@ -94,11 +94,10 @@ namespace Godot.NativeInterop
         internal static partial IntPtr godotsharp_internal_unmanaged_get_script_instance_managed(IntPtr p_unmanaged,
             out godot_bool r_has_cs_script_instance);
 
-        internal static partial IntPtr godotsharp_internal_unmanaged_get_instance_binding_managed(IntPtr p_unmanaged,
-            delegate* unmanaged<IntPtr, godot_bool> p_capture_target);
+        internal static partial IntPtr godotsharp_internal_unmanaged_get_instance_binding_managed(IntPtr p_unmanaged);
 
         internal static partial IntPtr godotsharp_internal_unmanaged_instance_binding_create_managed(IntPtr p_unmanaged,
-            IntPtr oldGCHandlePtr, delegate* unmanaged<IntPtr, godot_bool> p_capture_target);
+            IntPtr oldGCHandlePtr);
 
         internal static partial void godotsharp_internal_new_csharp_script(godot_ref* r_dest);
 
@@ -614,5 +613,13 @@ namespace Godot.NativeInterop
         // Object
 
         public static partial void godotsharp_object_to_string(IntPtr ptr, out godot_string r_str);
+
+        // Captured GC handle instance binding lookups (appended for UnmanagedCallbacks ABI safety)
+
+        internal static partial IntPtr godotsharp_internal_unmanaged_get_instance_binding_managed_captured(IntPtr p_unmanaged,
+            delegate* unmanaged<IntPtr, godot_bool> p_capture_target);
+
+        internal static partial IntPtr godotsharp_internal_unmanaged_instance_binding_create_managed_captured(IntPtr p_unmanaged,
+            IntPtr oldGCHandlePtr, delegate* unmanaged<IntPtr, godot_bool> p_capture_target);
     }
 }

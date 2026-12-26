@@ -219,7 +219,10 @@ bool FileAccessGpak::_finalize_zstd_stream() const {
 		return false;
 	}
 
-	while (!stream_frame_done) {
+	while (!stream_frame_done || compressed_consumed < entry.compressed_size || stream_in_pos < stream_in_size) {
+		if (stream_frame_done) {
+			stream_frame_done = false;
+		}
 		if (!_refill_zstd_input()) {
 			return false;
 		}
@@ -234,17 +237,14 @@ bool FileAccessGpak::_finalize_zstd_stream() const {
 
 		const bool made_progress = (in_b.pos > stream_in_pos);
 		stream_in_pos = in_b.pos;
-		if (ret == 0) {
-			stream_frame_done = true;
-			break;
-		}
-		if (!made_progress) {
+		stream_frame_done = (ret == 0);
+		if (!stream_frame_done && !made_progress) {
 			last_error = ERR_FILE_CORRUPT;
 			return false;
 		}
 	}
 
-	if (compressed_consumed != entry.compressed_size || stream_in_pos != stream_in_size) {
+	if (!stream_frame_done || compressed_consumed != entry.compressed_size || stream_in_pos != stream_in_size) {
 		last_error = ERR_FILE_CORRUPT;
 		return false;
 	}
@@ -274,7 +274,14 @@ uint64_t FileAccessGpak::_read_zstd_stream(uint8_t *p_dst, uint64_t p_length) co
 		if (pos >= entry.uncompressed_size) {
 			break;
 		}
-		if (stream_frame_done || !_refill_zstd_input()) {
+		if (stream_frame_done) {
+			if (compressed_consumed >= entry.compressed_size && stream_in_pos >= stream_in_size) {
+				last_error = ERR_FILE_CORRUPT;
+				return 0;
+			}
+			stream_frame_done = false;
+		}
+		if (!_refill_zstd_input()) {
 			last_error = ERR_FILE_CORRUPT;
 			return 0;
 		}
@@ -287,6 +294,7 @@ uint64_t FileAccessGpak::_read_zstd_stream(uint8_t *p_dst, uint64_t p_length) co
 			return 0;
 		}
 
+		const bool made_progress = (in_b.pos > stream_in_pos) || (out_b.pos > 0);
 		stream_in_pos = in_b.pos;
 		stream_out_pos = 0;
 		stream_out_size = out_b.pos;
@@ -294,7 +302,8 @@ uint64_t FileAccessGpak::_read_zstd_stream(uint8_t *p_dst, uint64_t p_length) co
 			stream_frame_done = true;
 		}
 
-		if (out_b.pos == 0 && (stream_frame_done || (compressed_consumed >= entry.compressed_size && stream_in_pos >= stream_in_size))) {
+		const bool has_more_input = (compressed_consumed < entry.compressed_size || stream_in_pos < stream_in_size);
+		if (out_b.pos == 0 && (!has_more_input || !made_progress)) {
 			last_error = ERR_FILE_CORRUPT;
 			return 0;
 		}
