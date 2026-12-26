@@ -648,9 +648,9 @@ void PtIntegrator::_copy_prev_gbuffer(RD *p_rd, const FrameInputs &p_inputs) {
 	const bool can_copy_nr = (p_rd->texture_get_format(p_inputs.normal_roughness_texture).usage_bits & RD::TEXTURE_USAGE_CAN_COPY_FROM_BIT) != 0;
 	if (can_copy_depth && can_copy_nr && prev_depth_texture.is_valid() && prev_normal_roughness_texture.is_valid()) {
 		const Vector3 size_v(float(allocated_size.width), float(allocated_size.height), 1.0f);
-		p_rd->texture_copy(p_inputs.depth_texture, prev_depth_texture, Vector3(), Vector3(), size_v, 0, 0, 0, 0);
-		p_rd->texture_copy(p_inputs.normal_roughness_texture, prev_normal_roughness_texture, Vector3(), Vector3(), size_v, 0, 0, 0, 0);
-		has_prev_gbuffer = true;
+		const Error err_depth = p_rd->texture_copy(p_inputs.depth_texture, prev_depth_texture, Vector3(), Vector3(), size_v, 0, 0, 0, 0);
+		const Error err_nr = p_rd->texture_copy(p_inputs.normal_roughness_texture, prev_normal_roughness_texture, Vector3(), Vector3(), size_v, 0, 0, 0, 0);
+		has_prev_gbuffer = (err_depth == OK && err_nr == OK);
 	} else {
 		has_prev_gbuffer = false;
 	}
@@ -739,6 +739,7 @@ void PtIntegrator::dispatch_frame(const FrameInputs &p_inputs, RayScene *p_ray_s
 		r_in.prev_view_projection = p_inputs.prev_view_projection;
 		r_in.frame_index = p_inputs.frame_index;
 		r_in.has_initial_reservoirs = true;
+		r_in.has_prev_gbuffer = has_prev_gbuffer;
 		r_in.unified_direct = p_inputs.unified_direct;
 		r_in.ray_scene = p_ray_scene;
 		if (restir.run(r_in)) {
@@ -749,6 +750,13 @@ void PtIntegrator::dispatch_frame(const FrameInputs &p_inputs, RayScene *p_ray_s
 				rd->capture_timestamp("PT CopyPrevGBuf End");
 			}
 		} else {
+			if (p_inputs.unified_direct) {
+				// Trace skipped writing indirect diffuse on reconnectable pixels while
+				// expecting ReSTIR to resolve it; re-trace without ReSTIR so fallback
+				// radiance is complete with zero double-counting.
+				_upload_params(rd, p_inputs, false, has_signals);
+				_dispatch_trace(rd, p_inputs, p_ray_scene, use_hw, false);
+			}
 			active_diffuse_rad_dist = raw_diffuse_rad_dist;
 			active_specular_rad_dist = raw_specular_rad_dist;
 			has_prev_gbuffer = false;

@@ -63,7 +63,7 @@ private:
 		uint32_t has_emission;
 		float max_radiance;
 		uint32_t use_matrices;
-		uint32_t pad0;
+		uint32_t additive;
 	};
 
 	static_assert(sizeof(PackParamsUbo) == 96);
@@ -106,6 +106,8 @@ private:
 	RID in_roughness;
 	RID in_spec_hit_dist;
 	RID in_mv;
+	RID out_color;
+	RID dummy_black;
 
 	bool _load_library();
 	bool _resolve_symbols();

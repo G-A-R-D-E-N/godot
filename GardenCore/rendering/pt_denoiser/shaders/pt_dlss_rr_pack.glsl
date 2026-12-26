@@ -14,7 +14,7 @@ layout(set = 0, binding = 0, std140) uniform Params {
 	uint has_emission;
 	float max_radiance;
 	uint use_matrices;
-	uint pad0;
+	uint additive;
 }
 params;
 
@@ -22,6 +22,8 @@ layout(set = 0, binding = 1) uniform sampler nearest_sampler;
 #ifdef MODE_ADD_EMISSION
 layout(set = 0, binding = 2) uniform texture2D emission_tex;
 layout(set = 0, binding = 3, rgba16f) uniform restrict image2D out_hdr_color;
+layout(set = 0, binding = 4) uniform texture2D dlss_out_tex;
+layout(set = 0, binding = 5) uniform texture2D depth_tex;
 #else
 layout(set = 0, binding = 2) uniform texture2D raw_diffuse_tex;
 layout(set = 0, binding = 3) uniform texture2D raw_specular_tex;
@@ -67,10 +69,16 @@ void main() {
 	vec2 uv = (vec2(gid) + 0.5) * params.inv_size;
 
 #ifdef MODE_ADD_EMISSION
-	vec4 cur = imageLoad(out_hdr_color, px);
-	vec3 denoised = sanitize_rgb(cur.rgb, params.max_radiance);
+	float depth = textureLod(sampler2D(depth_tex, nearest_sampler), uv, 0.0).r;
+	if (isnan(depth) || isinf(depth) || depth <= 1e-6 || depth >= 1.0 - 1e-6) {
+		return;
+	}
+	vec4 orig = imageLoad(out_hdr_color, px);
+	vec3 denoised = sanitize_rgb(textureLod(sampler2D(dlss_out_tex, nearest_sampler), uv, 0.0).rgb, params.max_radiance);
 	vec3 em = params.has_emission != 0u ? sanitize_rgb(textureLod(sampler2D(emission_tex, nearest_sampler), uv, 0.0).rgb, params.max_radiance) : vec3(0.0);
-	imageStore(out_hdr_color, px, vec4(min(denoised + em, vec3(params.max_radiance)), cur.a));
+	vec3 pt_rgb = sanitize_rgb(denoised + em, params.max_radiance);
+	vec3 base_rgb = params.additive != 0u ? sanitize_rgb(orig.rgb, params.max_radiance) : vec3(0.0);
+	imageStore(out_hdr_color, px, vec4(min(base_rgb + pt_rgb, vec3(params.max_radiance)), orig.a));
 #else
 	vec4 diff = textureLod(sampler2D(raw_diffuse_tex, nearest_sampler), uv, 0.0);
 	vec4 spec = textureLod(sampler2D(raw_specular_tex, nearest_sampler), uv, 0.0);

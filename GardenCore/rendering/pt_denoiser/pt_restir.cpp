@@ -208,7 +208,7 @@ void PtRestir::reset_history() {
 	last_frame_index = 0;
 }
 
-void PtRestir::_update_params(RD *p_rd, const RunInputs &p_inputs, bool p_use_history) {
+bool PtRestir::_update_params(RD *p_rd, const RunInputs &p_inputs, bool p_use_history) {
 	ParamsUbo ubo;
 	_store_projection(p_inputs.inv_projection, ubo.inv_proj);
 	_store_transform(p_inputs.inv_view, ubo.inv_view);
@@ -225,7 +225,7 @@ void PtRestir::_update_params(RD *p_rd, const RunInputs &p_inputs, bool p_use_hi
 	ubo.max_spatial_m = p_inputs.max_spatial_m;
 	ubo.depth_threshold = 0.05f;
 	ubo.normal_threshold = 0.85f;
-	p_rd->buffer_update(params_ubo, 0, sizeof(ParamsUbo), &ubo);
+	return p_rd->buffer_update(params_ubo, 0, sizeof(ParamsUbo), &ubo) == OK;
 }
 
 RID PtRestir::_build_temporal_uniform_set(RD *p_rd, const RunInputs &p_inputs, RID p_prev_reservoirs) {
@@ -310,14 +310,18 @@ bool PtRestir::run(const RunInputs &p_inputs) {
 		return false;
 	}
 
-	if (p_inputs.frame_index != 0 && last_frame_index != 0 && p_inputs.frame_index != last_frame_index + 1u) {
+	if (history_valid && p_inputs.frame_index != last_frame_index + 1u) {
 		history_valid = false;
 	}
 
 	uint32_t read_slot = history_slot;
 	uint32_t write_slot = 1u - history_slot;
-	bool use_history = history_valid && p_inputs.prev_depth_texture.is_valid() && p_inputs.prev_normal_roughness_texture.is_valid();
-	_update_params(rd, p_inputs, use_history);
+	bool use_history = history_valid && p_inputs.has_prev_gbuffer && p_inputs.prev_depth_texture.is_valid() && p_inputs.prev_normal_roughness_texture.is_valid();
+	if (!_update_params(rd, p_inputs, use_history)) {
+		history_valid = false;
+		last_frame_index = 0;
+		return false;
+	}
 
 	uint32_t gx = uint32_t((allocated_size.width + 7) / 8);
 	uint32_t gy = uint32_t((allocated_size.height + 7) / 8);
