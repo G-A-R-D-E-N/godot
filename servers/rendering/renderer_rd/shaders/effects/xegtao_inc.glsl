@@ -255,6 +255,7 @@ void XeGTAO_MainPass(const uvec2 pixCoord, float sliceCount, float stepsPerSlice
 		const float minS = pixelTooCloseThreshold / screenspaceRadius;
 		const bool pow2_dist = (sampleDistributionPower == 2.0);
 		const bool no_thin_comp = (consts.ThinOccluderCompensation == 0.0);
+		const float effectRadiusSq = effectRadius * effectRadius;
 
 		for (float slice = 0.0; slice < sliceCount; slice++) {
 			float sliceK = (slice + noiseSlice) * inv_slices;
@@ -287,9 +288,11 @@ void XeGTAO_MainPass(const uvec2 pixCoord, float sliceCount, float stepsPerSlice
 			float horizonCos0 = lowHorizonCos0;
 			float horizonCos1 = lowHorizonCos1;
 
+			const float sliceNoiseBase = slice * 0.6180339887498948482;
+			const float stepNoiseStride = stepsPerSlice * 0.6180339887498948482;
+
 			for (float stepIndex = 0.0; stepIndex < stepsPerSlice; stepIndex++) {
-				const float stepBaseNoise = float(slice + stepIndex * stepsPerSlice) * 0.6180339887498948482;
-				float stepNoise = fract(noiseSample + stepBaseNoise);
+				float stepNoise = fract(noiseSample + sliceNoiseBase + stepIndex * stepNoiseStride);
 
 				float s = (stepIndex + stepNoise) * inv_steps;
 
@@ -319,31 +322,26 @@ void XeGTAO_MainPass(const uvec2 pixCoord, float sliceCount, float stepsPerSlice
 				float xy_sq1 = dot(sampleDelta1.xy, sampleDelta1.xy);
 				float dist_sq0 = xy_sq0 + sampleDelta0.z * sampleDelta0.z;
 				float dist_sq1 = xy_sq1 + sampleDelta1.z * sampleDelta1.z;
-				float inv_dist0 = inversesqrt(max(dist_sq0, 1e-12));
-				float inv_dist1 = inversesqrt(max(dist_sq1, 1e-12));
+				float z_thin0 = no_thin_comp ? sampleDelta0.z : sampleDelta0.z * thin_scale;
+				float z_thin1 = no_thin_comp ? sampleDelta1.z : sampleDelta1.z * thin_scale;
+				float falloffBase0_sq = no_thin_comp ? dist_sq0 : (xy_sq0 + z_thin0 * z_thin0);
+				float falloffBase1_sq = no_thin_comp ? dist_sq1 : (xy_sq1 + z_thin1 * z_thin1);
 
-				float falloffBase0;
-				float falloffBase1;
-				if (no_thin_comp) {
-					falloffBase0 = dist_sq0 * inv_dist0;
-					falloffBase1 = dist_sq1 * inv_dist1;
-				} else {
-					float z_thin0 = sampleDelta0.z * thin_scale;
-					float z_thin1 = sampleDelta1.z * thin_scale;
-					falloffBase0 = sqrt(xy_sq0 + z_thin0 * z_thin0);
-					falloffBase1 = sqrt(xy_sq1 + z_thin1 * z_thin1);
+				if (falloffBase0_sq < effectRadiusSq) {
+					float inv_dist0 = inversesqrt(max(dist_sq0, 1e-12));
+					float falloffBase0 = no_thin_comp ? (dist_sq0 * inv_dist0) : sqrt(falloffBase0_sq);
+					float weight0 = clamp(falloffBase0 * falloffMul + falloffAdd, 0.0, 1.0);
+					float shc0 = clamp(dot(sampleDelta0, viewVec) * inv_dist0, -1.0, 1.0);
+					horizonCos0 = max(horizonCos0, mix(lowHorizonCos0, shc0, weight0));
 				}
-				float weight0 = clamp(falloffBase0 * falloffMul + falloffAdd, 0.0, 1.0);
-				float weight1 = clamp(falloffBase1 * falloffMul + falloffAdd, 0.0, 1.0);
 
-				float shc0 = clamp(dot(sampleDelta0, viewVec) * inv_dist0, -1.0, 1.0);
-				float shc1 = clamp(dot(sampleDelta1, viewVec) * inv_dist1, -1.0, 1.0);
-
-				shc0 = mix(lowHorizonCos0, shc0, weight0);
-				shc1 = mix(lowHorizonCos1, shc1, weight1);
-
-				horizonCos0 = max(horizonCos0, shc0);
-				horizonCos1 = max(horizonCos1, shc1);
+				if (falloffBase1_sq < effectRadiusSq) {
+					float inv_dist1 = inversesqrt(max(dist_sq1, 1e-12));
+					float falloffBase1 = no_thin_comp ? (dist_sq1 * inv_dist1) : sqrt(falloffBase1_sq);
+					float weight1 = clamp(falloffBase1 * falloffMul + falloffAdd, 0.0, 1.0);
+					float shc1 = clamp(dot(sampleDelta1, viewVec) * inv_dist1, -1.0, 1.0);
+					horizonCos1 = max(horizonCos1, mix(lowHorizonCos1, shc1, weight1));
+				}
 			}
 
 			projectedNormalVecLength = mix(projectedNormalVecLength, 1.0, 0.05);
