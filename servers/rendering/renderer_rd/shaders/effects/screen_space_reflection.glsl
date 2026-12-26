@@ -242,20 +242,20 @@ void main() {
 		}
 
 		vec3 cur_screen_pos = screen_pos + screen_ray_dir * t;
-
-		vec4 reprojected_pos;
-		reprojected_pos.xy = cur_screen_pos.xy * 2.0 - 1.0;
-		reprojected_pos.z = cur_screen_pos.z;
-		reprojected_pos.w = 1.0;
-		reprojected_pos = scene_data.reprojection[params.view_index] * reprojected_pos;
-		bool reprojected_valid = reprojected_pos.w > 0.0;
-		reprojected_pos.xy = reprojected_valid ? (reprojected_pos.xy / reprojected_pos.w * 0.5 + 0.5) : vec2(-1.0);
-		reprojected_valid = reprojected_valid && all(greaterThanEqual(reprojected_pos.xy, vec2(0.0))) && all(lessThanEqual(reprojected_pos.xy, vec2(1.0)));
-
-		// Instead of hard rejecting samples, write sample validity to the alpha channel.
-		// This allows invalid samples to write mip levels to let valid samples have smoother roughness transitions.
 		float ray_len = length(screen_ray_dir.xy * t);
-		float validity = (reprojected_valid && t < t_max) ? 1.0 : 0.0;
+
+		vec4 reprojected_pos = vec4(-1.0, -1.0, 0.0, 0.0);
+		float validity = 0.0;
+		if (t < t_max) {
+			reprojected_pos.xy = cur_screen_pos.xy * 2.0 - 1.0;
+			reprojected_pos.z = cur_screen_pos.z;
+			reprojected_pos.w = 1.0;
+			reprojected_pos = scene_data.reprojection[params.view_index] * reprojected_pos;
+			bool reprojected_valid = reprojected_pos.w > 0.0;
+			reprojected_pos.xy = reprojected_valid ? (reprojected_pos.xy / reprojected_pos.w * 0.5 + 0.5) : vec2(-1.0);
+			reprojected_valid = reprojected_valid && all(greaterThanEqual(reprojected_pos.xy, vec2(0.0))) && all(lessThanEqual(reprojected_pos.xy, vec2(1.0)));
+			validity = reprojected_valid ? 1.0 : 0.0;
+		}
 
 		// Hit validation logic is referenced from here:
 		// https://github.com/GPUOpen-Effects/FidelityFX-SSSR/blob/master/ffx-sssr/ffx_sssr.h
