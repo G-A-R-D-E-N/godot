@@ -272,8 +272,8 @@ void main() {
 		vec2 ndc = clip.xy / clip.w;
 		if (all(lessThan(abs(ndc), vec2(1.0)))) {
 			vec4 view_pos = surfel_data.clip_to_view * vec4(ndc, clip.z / clip.w, 1.0);
-			float surfel_depth = -view_pos.z / view_pos.w;
-			if (surfel_depth > 0.0) {
+			float surfel_depth = abs(view_pos.w) > 1e-6 ? (-view_pos.z / view_pos.w) : 0.0;
+			if (surfel_depth > 0.0 && !isinf(surfel_depth) && !isnan(surfel_depth)) {
 				ivec2 size = textureSize(depth_texture, 0);
 				float tolerance = max(radius, 0.02 * surfel_depth);
 				vec2 step = 4.0 / vec2(size);
