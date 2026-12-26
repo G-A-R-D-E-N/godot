@@ -756,7 +756,11 @@ void FxServer::_render_frame() {
 					RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 4, pr.accum));
 			rd->compute_list_bind_uniform_set(list, splat_set, 0);
 			rd->compute_list_set_push_constant(list, &pr.splat_push, sizeof(SplatPushGPU));
-			rd->compute_list_dispatch(list, Math::division_round_up(packet.emitters[i].capacity, GROUP_SIZE), 1, 1);
+			const uint32_t groups = Math::division_round_up(packet.emitters[i].capacity, GROUP_SIZE);
+			const uint32_t layers = uint32_t(Math::floor(2.0f * pr.splat_push.splat[3] + 0.01f)) + 1u;
+			const uint32_t slices = CLAMP(SPLAT_MOST_GROUPS / MAX(groups, 1u), 1u, layers);
+			const uint32_t rows = CLAMP(SPLAT_MOST_GROUPS / (MAX(groups, 1u) * slices), 1u, MIN(layers, SPLAT_MOST_ROWS));
+			rd->compute_list_dispatch(list, groups, slices, rows);
 		}
 	}
 	rd->compute_list_end();
