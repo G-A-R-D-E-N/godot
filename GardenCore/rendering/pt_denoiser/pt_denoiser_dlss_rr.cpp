@@ -284,6 +284,8 @@ struct SlEvalPayload {
 	SlAbi::ViewportHandle viewport;
 	SlAbi::Resource resources[9];
 	SlAbi::ResourceTag tags[9];
+	RDD::BufferID eval_ok_src_id;
+	RDD::BufferID eval_status_id;
 };
 
 static void _sl_eval_driver_callback(RDD *p_driver, RDD::CommandBufferID p_cmd_buf, void *p_userdata) {
@@ -312,6 +314,13 @@ static void _sl_eval_driver_callback(RDD *p_driver, RDD::CommandBufferID p_cmd_b
 		s_failed_viewports.insert(payload->viewport.value);
 		print_line(vformat("PT_DENOISER_DLSS_RR fail step=slEvaluateFeature res=%d viewport=%d", int(eval_res), int(payload->viewport.value)));
 	} else {
+		if (payload->eval_ok_src_id.id != 0 && payload->eval_status_id.id != 0) {
+			RDD::BufferCopyRegion region;
+			region.src_offset = 0;
+			region.dst_offset = 0;
+			region.size = sizeof(uint32_t);
+			p_driver->command_copy_buffer(p_cmd_buf, payload->eval_ok_src_id, payload->eval_status_id, VectorView<RDD::BufferCopyRegion>(&region, 1));
+		}
 		if (payload->fn_hook_present != nullptr) {
 			bool skip = false;
 			payload->fn_hook_present(nullptr, nullptr, skip);
@@ -453,7 +462,17 @@ bool PtDenoiserDlssRr::_ensure_pack_pipeline(RD *p_rd) {
 		data.push_back(zeros);
 		dummy_black = p_rd->texture_create(tf, RD::TextureView(), data);
 	}
-	return pack_pipeline.is_valid() && add_emission_pipeline.is_valid() && pack_ubo.is_valid() && sampler_nearest.is_valid() && dummy_black.is_valid();
+	if (!eval_status_buf.is_valid()) {
+		eval_status_buf = p_rd->storage_buffer_create(sizeof(uint32_t));
+	}
+	if (!eval_ok_src_buf.is_valid()) {
+		Vector<uint8_t> one_bytes;
+		one_bytes.resize(sizeof(uint32_t));
+		const uint32_t one = 1u;
+		memcpy(one_bytes.ptrw(), &one, sizeof(uint32_t));
+		eval_ok_src_buf = p_rd->storage_buffer_create(sizeof(uint32_t), one_bytes);
+	}
+	return pack_pipeline.is_valid() && add_emission_pipeline.is_valid() && pack_ubo.is_valid() && sampler_nearest.is_valid() && dummy_black.is_valid() && eval_status_buf.is_valid() && eval_ok_src_buf.is_valid();
 }
 
 void PtDenoiserDlssRr::_release_textures(RD *p_rd) {
@@ -547,7 +566,8 @@ RID PtDenoiserDlssRr::_prepare_add_emission_set(const PtDenoiser::FrameInputs &p
 			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, p_inputs.emission.is_valid() ? p_inputs.emission : dummy_black),
 			RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 3, p_inputs.output_hdr),
 			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 4, out_color),
-			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 5, p_inputs.depth));
+			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 5, p_inputs.depth),
+			RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 6, eval_status_buf));
 }
 
 void PtDenoiserDlssRr::_dispatch_add_emission(RD *p_rd, const PtDenoiser::FrameInputs &p_inputs, RID p_set) {
@@ -696,7 +716,14 @@ bool PtDenoiserDlssRr::dispatch(const PtDenoiser::FrameInputs &p_inputs, const P
 		payload->tags[i].extent = ext;
 	}
 
-	RD::CallbackResource cb_res[9];
+	if (rd->buffer_clear(eval_status_buf, 0, sizeof(uint32_t)) != OK) {
+		memdelete(payload);
+		return false;
+	}
+	payload->eval_ok_src_id.id = rd->get_driver_resource(RD::DRIVER_RESOURCE_BUFFER, eval_ok_src_buf, 0);
+	payload->eval_status_id.id = rd->get_driver_resource(RD::DRIVER_RESOURCE_BUFFER, eval_status_buf, 0);
+
+	RD::CallbackResource cb_res[11];
 	const RID rids[9] = {
 		p_inputs.depth, in_mv, in_color, out_color,
 		p_inputs.diffuse_albedo, p_inputs.specular_f0_rough, in_normals, in_roughness, in_spec_hit_dist
@@ -707,7 +734,9 @@ bool PtDenoiserDlssRr::dispatch(const PtDenoiser::FrameInputs &p_inputs, const P
 	for (int i = 0; i < 9; i++) {
 		cb_res[i] = { rids[i], RD::CALLBACK_RESOURCE_TYPE_TEXTURE, usages[i] };
 	}
-	if (rd->driver_callback_add(&_sl_eval_driver_callback, payload, VectorView<RD::CallbackResource>(cb_res, 9)) != OK) {
+	cb_res[9] = { eval_ok_src_buf, RD::CALLBACK_RESOURCE_TYPE_BUFFER, RD::CALLBACK_RESOURCE_USAGE_COPY_FROM };
+	cb_res[10] = { eval_status_buf, RD::CALLBACK_RESOURCE_TYPE_BUFFER, RD::CALLBACK_RESOURCE_USAGE_COPY_TO };
+	if (rd->driver_callback_add(&_sl_eval_driver_callback, payload, VectorView<RD::CallbackResource>(cb_res, 11)) != OK) {
 		memdelete(payload);
 		return false;
 	}
@@ -744,6 +773,8 @@ void PtDenoiserDlssRr::release() {
 		_free_sl_rid(rd, pack_ubo);
 		_free_sl_rid(rd, sampler_nearest);
 		_free_sl_rid(rd, dummy_black);
+		_free_sl_rid(rd, eval_status_buf);
+		_free_sl_rid(rd, eval_ok_src_buf);
 	}
 	sl_initialized = sl_device_bound = load_attempted = banner_printed = viewport_failed = false;
 	fn_sl_free_resources = nullptr;

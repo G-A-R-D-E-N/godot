@@ -108,6 +108,8 @@ private:
 	RID in_mv;
 	RID out_color;
 	RID dummy_black;
+	RID eval_status_buf;
+	RID eval_ok_src_buf;
 
 	bool _load_library();
 	bool _resolve_symbols();

@@ -206,7 +206,7 @@ private:
 	bool _ensure_hw_pipelines(bool p_use_octmap_array, uint32_t p_alpha_gen);
 	void _release_shaders();
 	bool _allocate_textures(const Size2i &p_size);
-	void _upload_params(RD *p_rd, const FrameInputs &p_inputs, bool p_use_restir, bool p_has_pt_signals);
+	bool _upload_params(RD *p_rd, const FrameInputs &p_inputs, bool p_use_restir, bool p_has_pt_signals, bool p_allow_sharc = true);
 	void _dispatch_trace(RD *p_rd, const FrameInputs &p_inputs, RayScene *p_ray_scene, bool p_hardware, bool p_use_restir);
 	bool _dispatch_denoiser(const FrameInputs &p_inputs);
 	void _dispatch_composite(RD *p_rd, const FrameInputs &p_inputs, bool p_hardware);

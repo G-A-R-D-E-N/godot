@@ -24,6 +24,9 @@ layout(set = 0, binding = 2) uniform texture2D emission_tex;
 layout(set = 0, binding = 3, rgba16f) uniform restrict image2D out_hdr_color;
 layout(set = 0, binding = 4) uniform texture2D dlss_out_tex;
 layout(set = 0, binding = 5) uniform texture2D depth_tex;
+layout(set = 0, binding = 6, std430) readonly buffer EvalStatus {
+	uint eval_ok;
+};
 #else
 layout(set = 0, binding = 2) uniform texture2D raw_diffuse_tex;
 layout(set = 0, binding = 3) uniform texture2D raw_specular_tex;
@@ -69,6 +72,9 @@ void main() {
 	vec2 uv = (vec2(gid) + 0.5) * params.inv_size;
 
 #ifdef MODE_ADD_EMISSION
+	if (eval_ok == 0u) {
+		return;
+	}
 	float depth = textureLod(sampler2D(depth_tex, nearest_sampler), uv, 0.0).r;
 	if (isnan(depth) || isinf(depth) || depth <= 1e-6 || depth >= 1.0 - 1e-6) {
 		return;
