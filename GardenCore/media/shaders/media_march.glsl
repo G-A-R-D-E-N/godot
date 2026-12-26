@@ -1087,32 +1087,38 @@ vec3 media_sun_shadow(uint i, vec3 p) {
 	vec3 shadow = vec3(1.0);
 	if (directional_lights.data[i].shadow_opacity > 0.001) {
 		float depth_z = directional_zone_depth(directional_lights.data[i].fade_by_distance, p);
-		vec4 v = vec4(p, 1.0);
-		vec4 coord;
-		float z_range;
-		if (depth_z < directional_lights.data[i].shadow_split_offsets.x || directional_lights.data[i].shadow_split_offsets.y <= 0.0) {
-			coord = directional_lights.data[i].shadow_matrix1 * v;
-			z_range = directional_lights.data[i].shadow_z_range.x;
-		} else if (depth_z < directional_lights.data[i].shadow_split_offsets.y || directional_lights.data[i].shadow_split_offsets.z <= 0.0) {
-			coord = directional_lights.data[i].shadow_matrix2 * v;
-			z_range = directional_lights.data[i].shadow_z_range.y;
-		} else if (depth_z < directional_lights.data[i].shadow_split_offsets.z || directional_lights.data[i].shadow_split_offsets.w <= 0.0) {
-			coord = directional_lights.data[i].shadow_matrix3 * v;
-			z_range = directional_lights.data[i].shadow_z_range.z;
-		} else {
-			coord = directional_lights.data[i].shadow_matrix4 * v;
-			z_range = directional_lights.data[i].shadow_z_range.w;
+		float fade = smoothstep(-directional_lights.data[i].fade_from, -directional_lights.data[i].fade_to, depth_z);
+		if (fade < 1.0) {
+			vec4 v = vec4(p, 1.0);
+			vec4 coord;
+			float z_range;
+			if (depth_z < directional_lights.data[i].shadow_split_offsets.x || directional_lights.data[i].shadow_split_offsets.y <= 0.0) {
+				coord = directional_lights.data[i].shadow_matrix1 * v;
+				z_range = directional_lights.data[i].shadow_z_range.x;
+			} else if (depth_z < directional_lights.data[i].shadow_split_offsets.y || directional_lights.data[i].shadow_split_offsets.z <= 0.0) {
+				coord = directional_lights.data[i].shadow_matrix2 * v;
+				z_range = directional_lights.data[i].shadow_z_range.y;
+			} else if (depth_z < directional_lights.data[i].shadow_split_offsets.z || directional_lights.data[i].shadow_split_offsets.w <= 0.0) {
+				coord = directional_lights.data[i].shadow_matrix3 * v;
+				z_range = directional_lights.data[i].shadow_z_range.z;
+			} else {
+				coord = directional_lights.data[i].shadow_matrix4 * v;
+				z_range = directional_lights.data[i].shadow_z_range.w;
+			}
+			coord /= coord.w;
+			float depth = textureLod(sampler2D(directional_shadow_atlas, linear_sampler), coord.xy, 0.0).r;
+			float lit = exp(min(0.0, coord.z - depth) * z_range * MEDIA_SUN_SHADOW_FADE);
+			lit = mix(lit, 1.0, fade);
+			shadow = vec3(mix(1.0 - directional_lights.data[i].shadow_opacity, 1.0, lit));
 		}
-		coord /= coord.w;
-		float depth = textureLod(sampler2D(directional_shadow_atlas, linear_sampler), coord.xy, 0.0).r;
-		float lit = exp(min(0.0, coord.z - depth) * z_range * MEDIA_SUN_SHADOW_FADE);
-		lit = mix(lit, 1.0, smoothstep(-directional_lights.data[i].fade_from, -directional_lights.data[i].fade_to, depth_z));
-		shadow = vec3(mix(1.0 - directional_lights.data[i].shadow_opacity, 1.0, lit));
 	}
-	if (directional_lights.data[i].cloud_shadow_strength > 0.0) {
-		vec2 cloud_uv = vec2(dot(directional_lights.data[i].cloud_shadow_u.xyz, p), dot(directional_lights.data[i].cloud_shadow_v.xyz, p)) + vec2(directional_lights.data[i].cloud_shadow_u.w, directional_lights.data[i].cloud_shadow_v.w);
-		float cloud = pow(textureLod(sampler2D(cloud_shadow_textures[i], cloud_shadow_sampler), cloud_uv, 0.0).r, directional_lights.data[i].cloud_shadow_exponent);
-		shadow *= mix(1.0, cloud, directional_lights.data[i].cloud_shadow_strength * clamp(-dot(directional_lights.data[i].cloud_shadow_plane, vec4(p, 1.0)), 0.0, 1.0));
+	if (directional_lights.data[i].cloud_shadow_strength > 0.0 && max3(shadow) > 0.0) {
+		float below = clamp(-dot(directional_lights.data[i].cloud_shadow_plane, vec4(p, 1.0)), 0.0, 1.0);
+		if (below > 0.0) {
+			vec2 cloud_uv = vec2(dot(directional_lights.data[i].cloud_shadow_u.xyz, p), dot(directional_lights.data[i].cloud_shadow_v.xyz, p)) + vec2(directional_lights.data[i].cloud_shadow_u.w, directional_lights.data[i].cloud_shadow_v.w);
+			float cloud = pow(textureLod(sampler2D(cloud_shadow_textures[i], cloud_shadow_sampler), cloud_uv, 0.0).r, directional_lights.data[i].cloud_shadow_exponent);
+			shadow *= mix(1.0, cloud, directional_lights.data[i].cloud_shadow_strength * below);
+		}
 	}
 	return shadow;
 }
@@ -1145,6 +1151,9 @@ vec3 media_sun(vec3 p, vec3 ray_dir, MediumPoint mp, MediaTauCell p_tau, inout f
 
 vec4 media_fog(vec3 p_view, vec2 p_uv, float p_aerial_vis) {
 	vec4 fog = vec4(0.0, 0.0, 0.0, 1.0);
+	if ((params.flags & (MEDIA_FLAG_FOG | MEDIA_FLAG_AERIAL | MEDIA_FLAG_VOLUMETRIC_FOG)) == 0u) {
+		return fog;
+	}
 	float dist = length(p_view);
 	if ((params.flags & MEDIA_FLAG_FOG) != 0u) {
 		float amount;
