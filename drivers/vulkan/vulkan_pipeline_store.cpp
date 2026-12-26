@@ -62,7 +62,7 @@ Vector<uint8_t> VulkanPipelineStore::pack(LocalVector<Entry> &r_entries, const L
 	}
 	Header header;
 	header.count = r_entries.size();
-	header.hash = hash_murmur3_buffer(w + sizeof(Header), end - sizeof(Header));
+	header.hash = hash_murmur3_buffer(w + sizeof(Header), end - sizeof(Header), header.count);
 	memcpy(w, &header, sizeof(Header));
 	return file;
 }
@@ -80,7 +80,7 @@ bool VulkanPipelineStore::unpack(const Vector<uint8_t> &p_file, LocalVector<Entr
 		return false;
 	}
 	const uint64_t data_start = sizeof(Header) + header.count * sizeof(Entry);
-	if (size < data_start || header.hash != hash_murmur3_buffer(p_file.ptr() + sizeof(Header), size - sizeof(Header))) {
+	if (size < data_start || header.hash != hash_murmur3_buffer(p_file.ptr() + sizeof(Header), size - sizeof(Header), header.count)) {
 		return false;
 	}
 	r_entries.resize(header.count);
@@ -92,6 +92,27 @@ bool VulkanPipelineStore::unpack(const Vector<uint8_t> &p_file, LocalVector<Entr
 		}
 	}
 	return true;
+}
+
+void VulkanPipelineStore::remove_old_files(const String &p_folder, const String &p_key, uint64_t p_now) {
+	constexpr uint64_t LEFTOVER_AFTER_SECONDS = 3600;
+	constexpr uint64_t UNUSED_AFTER_SECONDS = 30 * 24 * 3600;
+	auto is_older_than = [&](const String &p_path, uint64_t p_seconds) {
+		const uint64_t modified = FileAccess::get_modified_time(p_path);
+		return modified > 0 && p_now > modified && p_now - modified > p_seconds;
+	};
+	for (const String &key : DirAccess::get_directories_at(p_folder)) {
+		const String path = p_folder.path_join(key);
+		const bool is_unused = key != p_key && is_older_than(path.path_join(USED_FILE), UNUSED_AFTER_SECONDS);
+		for (const String &name : DirAccess::get_files_at(path)) {
+			if (is_unused || (name.ends_with(".tmp") && is_older_than(path.path_join(name), LEFTOVER_AFTER_SECONDS))) {
+				DirAccess::remove_absolute(path.path_join(name));
+			}
+		}
+		if (is_unused) {
+			DirAccess::remove_absolute(path);
+		}
+	}
 }
 
 void VulkanPipelineStore::probe(VkPhysicalDevice p_physical_device, PFN_vkGetPhysicalDeviceFeatures2 p_get_features2, bool p_extensions_enabled) {
@@ -137,11 +158,17 @@ bool VulkanPipelineStore::open(VkDevice p_device, PFN_vkGetDeviceProcAddr p_get_
 	if (GetPipelineKeyKHR(p_device, nullptr, &driver_key) != VK_SUCCESS || driver_key.keySize > VK_MAX_PIPELINE_BINARY_KEY_SIZE_KHR) {
 		return false;
 	}
-	folder = p_folder.path_join(String::hex_encode_buffer(driver_key.key, driver_key.keySize));
+	const String key = String::hex_encode_buffer(driver_key.key, driver_key.keySize);
+	folder = p_folder.path_join(key);
 	if (DirAccess::make_dir_recursive_absolute(folder) != OK) {
 		WARN_PRINT(vformat("Couldn't create the folder '%s' for compiled pipelines.", folder));
 		return false;
 	}
+	const Ref<FileAccess> used = FileAccess::open(folder.path_join(USED_FILE), FileAccess::WRITE);
+	if (used.is_valid()) {
+		used->store_8(0);
+	}
+	remove_old_files(p_folder, key, (uint64_t)OS::get_singleton()->get_unix_time());
 	device = p_device;
 	return true;
 }
@@ -251,12 +278,12 @@ void VulkanPipelineStore::_save(const String &p_path, VkPipeline p_pipeline) {
 	release_info.sType = VK_STRUCTURE_TYPE_RELEASE_CAPTURED_PIPELINE_DATA_INFO_KHR;
 	release_info.pipeline = p_pipeline;
 	ReleaseCapturedPipelineDataKHR(device, &release_info, nullptr);
-	if (err != VK_SUCCESS || entries.is_empty()) {
+	const Vector<uint8_t> file = err == VK_SUCCESS && !entries.is_empty() ? pack(entries, data) : Vector<uint8_t>();
+	if (file.is_empty()) {
 		WARN_PRINT_ONCE(vformat("The Vulkan driver doesn't give out the data of a compiled pipeline (VkResult error %d). It is compiled again at the next start.", err));
 		return;
 	}
 
-	const Vector<uint8_t> file = pack(entries, data);
 	const String temp_path = vformat("%s.%d.%d.tmp", p_path, OS::get_singleton()->get_process_id(), (int64_t)Thread::get_caller_id());
 	bool written = false;
 	{

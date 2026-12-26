@@ -34,7 +34,11 @@ TEST_FORCE_LINK(test_vulkan_pipeline_store)
 
 #if defined(RD_ENABLED) && defined(VULKAN_ENABLED)
 
+#include "core/io/dir_access.h"
+#include "core/io/file_access.h"
+#include "core/os/os.h"
 #include "drivers/vulkan/vulkan_pipeline_store.h"
+#include "tests/test_utils.h"
 
 namespace TestVulkanPipelineStore {
 
@@ -72,7 +76,10 @@ TEST_CASE("[VulkanPipelineStore] A damaged or shortened file is refused") {
 	LocalVector<Vector<uint8_t>> data;
 	const Vector<uint8_t> file = make_file(data);
 	LocalVector<VulkanPipelineStore::Entry> entries;
-	for (int64_t at = 0; at < file.size(); at += 37) {
+	Vector<uint8_t> fewer_entries = file;
+	fewer_entries.write[8] = 2;
+	CHECK_FALSE(VulkanPipelineStore::unpack(fewer_entries, entries));
+	for (int64_t at = 0; at < file.size(); at += at < 16 ? 1 : 37) {
 		Vector<uint8_t> damaged = file;
 		damaged.write[at] ^= 0x10;
 		CHECK_FALSE(VulkanPipelineStore::unpack(damaged, entries));
@@ -83,6 +90,35 @@ TEST_CASE("[VulkanPipelineStore] A damaged or shortened file is refused") {
 		shortened.resize(size);
 		CHECK_FALSE(VulkanPipelineStore::unpack(shortened, entries));
 	}
+}
+
+TEST_CASE("[VulkanPipelineStore] Only leftovers and the folders of unused drivers are removed") {
+	const String folder = TestUtils::get_temp_path("pipeline_store");
+	const String files[] = { "now/used", "now/a.bin", "now/a.bin.1.2.tmp", "before/used", "before/b.bin", "unknown/c.bin" };
+	for (const String &file : files) {
+		REQUIRE(DirAccess::make_dir_recursive_absolute(folder.path_join(file).get_base_dir()) == OK);
+		const Ref<FileAccess> f = FileAccess::open(folder.path_join(file), FileAccess::WRITE);
+		REQUIRE(f.is_valid());
+		f->store_8(0);
+	}
+	auto count_files = [&]() {
+		int count = 0;
+		for (const String &file : files) {
+			count += FileAccess::exists(folder.path_join(file));
+		}
+		return count;
+	};
+	const uint64_t now = (uint64_t)OS::get_singleton()->get_unix_time();
+	VulkanPipelineStore::remove_old_files(folder, "now", now);
+	CHECK(count_files() == 6);
+	VulkanPipelineStore::remove_old_files(folder, "now", now + 2 * 3600);
+	CHECK(count_files() == 5);
+	CHECK_FALSE(FileAccess::exists(folder.path_join("now/a.bin.1.2.tmp")));
+	VulkanPipelineStore::remove_old_files(folder, "now", now + 31 * 24 * 3600);
+	CHECK(count_files() == 3);
+	CHECK(FileAccess::exists(folder.path_join("now/a.bin")));
+	CHECK(FileAccess::exists(folder.path_join("unknown/c.bin")));
+	CHECK_FALSE(DirAccess::exists(folder.path_join("before")));
 }
 
 } // namespace TestVulkanPipelineStore

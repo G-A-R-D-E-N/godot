@@ -57,6 +57,7 @@ private:
 
 	static constexpr uint32_t MAX_ENTRIES = 64;
 	static constexpr uint64_t DATA_ALIGNMENT = 16;
+	static constexpr const char *USED_FILE = "used";
 
 	VkDevice device = VK_NULL_HANDLE;
 	String folder;
@@ -85,6 +86,7 @@ public:
 	static bool is_wanted();
 	static Vector<uint8_t> pack(LocalVector<Entry> &r_entries, const LocalVector<Vector<uint8_t>> &p_data);
 	static bool unpack(const Vector<uint8_t> &p_file, LocalVector<Entry> &r_entries);
+	static void remove_old_files(const String &p_folder, const String &p_key, uint64_t p_now);
 
 	void probe(VkPhysicalDevice p_physical_device, PFN_vkGetPhysicalDeviceFeatures2 p_get_features2, bool p_extensions_enabled);
 	void attach_device_create_pnext(void *&r_pnext);
