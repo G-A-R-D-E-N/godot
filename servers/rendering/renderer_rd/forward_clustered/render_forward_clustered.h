@@ -737,6 +737,7 @@ private:
 		LocalVector<Learned> learned;
 		uint64_t specialization_changes = 0;
 		uint64_t instance_count_changes = 0;
+		uint64_t multimesh_offset_changes = 0;
 
 		void learn(uint64_t p_shader_generation, uint32_t p_hash, RID p_pipeline) {
 			learned.push_back({ { p_shader_generation, p_hash }, p_pipeline });
