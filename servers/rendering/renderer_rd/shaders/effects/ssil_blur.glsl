@@ -60,78 +60,59 @@ vec4 sanitize_ssil(vec4 p_v) {
 	return mix(clamp(p_v, vec4(0.0), vec4(65000.0)), vec4(0.0), bad);
 }
 
-void add_sample(vec4 p_ssil_value, float p_edge_value, inout vec4 r_sum, inout float r_sum_weight) {
-	float weight = p_edge_value;
-	if (weight <= 0.0 || any(isnan(p_ssil_value)) || any(isinf(p_ssil_value))) {
-		return;
-	}
+vec4 weighted(vec4 p_value, float p_weight) {
+	bool usable = p_weight > 0.0 && !any(isnan(p_value)) && !any(isinf(p_value));
+	return usable ? p_weight * p_value : vec4(0.0);
+}
 
-	r_sum += (weight * p_ssil_value);
-	r_sum_weight += weight;
+float counted(vec4 p_value, float p_weight) {
+	bool usable = p_weight > 0.0 && !any(isnan(p_value)) && !any(isinf(p_value));
+	return usable ? p_weight : 0.0;
+}
+
+vec4 blend_neighbours(vec4 p_centre, float p_centre_weight, vec4 p_left, vec4 p_right, vec4 p_top, vec4 p_bottom, vec4 p_weights) {
+	vec4 sum = p_centre * p_centre_weight;
+	sum += weighted(p_left, p_weights.x);
+	sum += weighted(p_right, p_weights.y);
+	sum += weighted(p_top, p_weights.z);
+	sum += weighted(p_bottom, p_weights.w);
+	float sum_weight = p_centre_weight;
+	sum_weight += counted(p_left, p_weights.x);
+	sum_weight += counted(p_right, p_weights.y);
+	sum_weight += counted(p_top, p_weights.z);
+	sum_weight += counted(p_bottom, p_weights.w);
+	return sum * (1.0 / sum_weight);
 }
 
 #ifdef MODE_WIDE
 vec4 sample_blurred_wide(ivec2 p_pos, vec2 p_coord) {
-	vec4 ssil_value = sanitize_ssil(textureLodOffset(source_ssil, vec2(p_coord), 0.0, ivec2(0, 0)));
-
 	ivec2 edges_max = imageSize(source_edges) - ivec2(1);
-	vec4 edgesLRTB = unpack_edges(imageLoad(source_edges, clamp(p_pos, ivec2(0), edges_max)).r);
+	float edges_here = imageLoad(source_edges, clamp(p_pos, ivec2(0), edges_max)).r;
+	float edges_left = imageLoad(source_edges, clamp(p_pos + ivec2(-2, 0), ivec2(0), edges_max)).r;
+	float edges_right = imageLoad(source_edges, clamp(p_pos + ivec2(2, 0), ivec2(0), edges_max)).r;
+	float edges_top = imageLoad(source_edges, clamp(p_pos + ivec2(0, -2), ivec2(0), edges_max)).r;
+	float edges_bottom = imageLoad(source_edges, clamp(p_pos + ivec2(0, 2), ivec2(0), edges_max)).r;
+	vec4 centre = textureLodOffset(source_ssil, p_coord, 0.0, ivec2(0, 0));
+	vec4 left = textureLodOffset(source_ssil, p_coord, 0.0, ivec2(-2, 0));
+	vec4 right = textureLodOffset(source_ssil, p_coord, 0.0, ivec2(2, 0));
+	vec4 top = textureLodOffset(source_ssil, p_coord, 0.0, ivec2(0, -2));
+	vec4 bottom = textureLodOffset(source_ssil, p_coord, 0.0, ivec2(0, 2));
 
-	float sum_weight = 0.8;
-	vec4 sum = ssil_value * sum_weight;
-
-	if (edgesLRTB.x > 0.0) {
-		float w = edgesLRTB.x * unpack_edge_component(imageLoad(source_edges, clamp(p_pos + ivec2(-2, 0), ivec2(0), edges_max)).r, 4u);
-		if (w > 0.0) {
-			add_sample(textureLodOffset(source_ssil, vec2(p_coord), 0.0, ivec2(-2, 0)), w, sum, sum_weight);
-		}
-	}
-	if (edgesLRTB.y > 0.0) {
-		float w = edgesLRTB.y * unpack_edge_component(imageLoad(source_edges, clamp(p_pos + ivec2(2, 0), ivec2(0), edges_max)).r, 6u);
-		if (w > 0.0) {
-			add_sample(textureLodOffset(source_ssil, vec2(p_coord), 0.0, ivec2(2, 0)), w, sum, sum_weight);
-		}
-	}
-	if (edgesLRTB.z > 0.0) {
-		float w = edgesLRTB.z * unpack_edge_component(imageLoad(source_edges, clamp(p_pos + ivec2(0, -2), ivec2(0), edges_max)).r, 0u);
-		if (w > 0.0) {
-			add_sample(textureLodOffset(source_ssil, vec2(p_coord), 0.0, ivec2(0, -2)), w, sum, sum_weight);
-		}
-	}
-	if (edgesLRTB.w > 0.0) {
-		float w = edgesLRTB.w * unpack_edge_component(imageLoad(source_edges, clamp(p_pos + ivec2(0, 2), ivec2(0), edges_max)).r, 2u);
-		if (w > 0.0) {
-			add_sample(textureLodOffset(source_ssil, vec2(p_coord), 0.0, ivec2(0, 2)), w, sum, sum_weight);
-		}
-	}
-
-	return sum * (1.0 / sum_weight);
+	vec4 weights = unpack_edges(edges_here);
+	weights *= vec4(unpack_edge_component(edges_left, 4u), unpack_edge_component(edges_right, 6u), unpack_edge_component(edges_top, 0u), unpack_edge_component(edges_bottom, 2u));
+	return blend_neighbours(sanitize_ssil(centre), 0.8, left, right, top, bottom, weights);
 }
 #endif
 
 #ifdef MODE_SMART
 vec4 sample_blurred(ivec2 p_pos, vec2 p_coord) {
-	vec4 vC = sanitize_ssil(textureLodOffset(source_ssil, vec2(p_coord), 0.0, ivec2(0, 0)));
-	float packed_edges = imageLoad(source_edges, p_pos).r;
-	vec4 edgesLRTB = unpack_edges(packed_edges);
-
-	float sum_weight = 0.5;
-	vec4 sum = vC * sum_weight;
-
-	if (edgesLRTB.x > 0.0) {
-		add_sample(textureLodOffset(source_ssil, vec2(p_coord), 0.0, ivec2(-1, 0)), edgesLRTB.x, sum, sum_weight);
-	}
-	if (edgesLRTB.y > 0.0) {
-		add_sample(textureLodOffset(source_ssil, vec2(p_coord), 0.0, ivec2(1, 0)), edgesLRTB.y, sum, sum_weight);
-	}
-	if (edgesLRTB.z > 0.0) {
-		add_sample(textureLodOffset(source_ssil, vec2(p_coord), 0.0, ivec2(0, -1)), edgesLRTB.z, sum, sum_weight);
-	}
-	if (edgesLRTB.w > 0.0) {
-		add_sample(textureLodOffset(source_ssil, vec2(p_coord), 0.0, ivec2(0, 1)), edgesLRTB.w, sum, sum_weight);
-	}
-
-	return sum * (1.0 / sum_weight);
+	float edges_here = imageLoad(source_edges, p_pos).r;
+	vec4 centre = textureLodOffset(source_ssil, p_coord, 0.0, ivec2(0, 0));
+	vec4 left = textureLodOffset(source_ssil, p_coord, 0.0, ivec2(-1, 0));
+	vec4 right = textureLodOffset(source_ssil, p_coord, 0.0, ivec2(1, 0));
+	vec4 top = textureLodOffset(source_ssil, p_coord, 0.0, ivec2(0, -1));
+	vec4 bottom = textureLodOffset(source_ssil, p_coord, 0.0, ivec2(0, 1));
+	return blend_neighbours(sanitize_ssil(centre), 0.5, left, right, top, bottom, unpack_edges(edges_here));
 }
 #endif
 
