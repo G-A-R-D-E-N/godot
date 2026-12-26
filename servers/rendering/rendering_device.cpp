@@ -1649,11 +1649,27 @@ Error RenderingDevice::_copy_from_readback(RDD::BufferID p_source, const LocalVe
 
 Error RenderingDevice::_read_static_buffers(const LocalVector<Buffer *> &p_buffers, const LocalVector<uint64_t> &p_offsets, uint64_t p_total_size, LocalVector<Vector<uint8_t>> &r_data) {
 	StaticReadback &readback = static_readback;
+	if (readback.fence_pending) {
+		const Error wait_err = driver->fence_wait(readback.fence);
+		ERR_FAIL_COND_V_MSG(wait_err != OK, wait_err, "Could not wait for the previous static mesh readback copy.");
+		readback.fence_pending = false;
+		if (!driver->command_pool_reset(readback.command_pool)) {
+			readback.pool_needs_recreate = true;
+		}
+	}
+	if (readback.pool_needs_recreate && readback.command_pool) {
+		driver->command_pool_free(readback.command_pool);
+		readback.command_pool = RDD::CommandPoolID();
+		readback.command_buffer = RDD::CommandBufferID();
+		readback.pool_needs_recreate = false;
+	}
 	if (!readback.command_pool) {
 		readback.command_pool = driver->command_pool_create(transfer_queue_family, RDD::COMMAND_BUFFER_TYPE_PRIMARY);
 		ERR_FAIL_COND_V(!readback.command_pool, ERR_CANT_CREATE);
 		readback.command_buffer = driver->command_buffer_create(readback.command_pool);
-		readback.fence = driver->fence_create();
+		if (!readback.fence) {
+			readback.fence = driver->fence_create();
+		}
 		if (!readback.command_buffer || !readback.fence) {
 			if (readback.fence) {
 				driver->fence_free(readback.fence);
@@ -1695,12 +1711,19 @@ Error RenderingDevice::_read_static_buffers(const LocalVector<Buffer *> &p_buffe
 	driver->command_buffer_end(readback.command_buffer);
 	const Error submit_err = driver->command_queue_execute_and_present(transfer_queue, {}, readback.command_buffer, {}, readback.fence, {});
 	if (submit_err != OK) {
-		driver->command_pool_reset(readback.command_pool);
+		if (!driver->command_pool_reset(readback.command_pool)) {
+			readback.pool_needs_recreate = true;
+		}
 		ERR_FAIL_V_MSG(submit_err, "Could not submit the copy for reading mesh data back.");
 	}
+	readback.fence_pending = true;
 	const Error wait_err = driver->fence_wait(readback.fence);
 	ERR_FAIL_COND_V_MSG(wait_err != OK, wait_err, "Could not wait for the copy when reading mesh data back.");
-	ERR_FAIL_COND_V_MSG(!driver->command_pool_reset(readback.command_pool), FAILED, "Could not reset the command pool for reading mesh data back.");
+	readback.fence_pending = false;
+	if (!driver->command_pool_reset(readback.command_pool)) {
+		readback.pool_needs_recreate = true;
+		ERR_FAIL_V_MSG(FAILED, "Could not reset the command pool for reading mesh data back.");
+	}
 
 	const Error err = _copy_from_readback(readback.staging_buffer, p_buffers, p_offsets, r_data);
 	if (readback.staging_size > 4 * 1024 * 1024) {
@@ -8291,9 +8314,17 @@ void RenderingDevice::_free_transfer_workers() {
 	transfer_worker_pool_size = 0;
 	large_transfer_workers = 0;
 
-	if (static_readback.command_pool) {
-		driver->fence_free(static_readback.fence);
-		driver->command_pool_free(static_readback.command_pool);
+	if (static_readback.command_pool || static_readback.fence || static_readback.staging_buffer) {
+		if (static_readback.fence_pending && static_readback.fence) {
+			driver->fence_wait(static_readback.fence);
+			static_readback.fence_pending = false;
+		}
+		if (static_readback.fence) {
+			driver->fence_free(static_readback.fence);
+		}
+		if (static_readback.command_pool) {
+			driver->command_pool_free(static_readback.command_pool);
+		}
 		if (static_readback.staging_buffer) {
 			driver->buffer_free(static_readback.staging_buffer);
 		}
@@ -9144,6 +9175,7 @@ void RenderingDevice::_begin_frame(bool p_presented, bool p_mid_frame) {
 	GodotProfileZoneGrouped(_profile_zone, "draw_graph.begin");
 	if (!p_mid_frame) {
 		frames[frame].parts_sent = 0;
+		frames[frame].part_submit_failed = false;
 		draw_graph.set_keep_discardable_attachments(frame_parts_mode > 0 && frame_end_thread.enabled && frame_end_thread.thread.is_started());
 		draw_graph.begin_frame(frame * (frame_parts_max + 1));
 	}
@@ -9227,7 +9259,7 @@ bool RenderingDevice::_frame_end_hand_over(bool p_present) {
 
 	t.command_buffer = _finish_recording();
 	t.frame = frame;
-	t.present = p_present;
+	t.present = p_present && !frames[frame].part_submit_failed;
 	draw_graph.hand_over(t.graph);
 	t.pending = true;
 	t.start.post();
@@ -9242,11 +9274,14 @@ void RenderingDevice::send_frame_part(FramePartEnd p_end) {
 	const bool wanted = p_end == FRAME_PART_EARLY_DEPTH ? frame_parts_mode == 1 : (p_end == FRAME_PART_SHADOWS ? frame_parts_mode >= 2 : frame_parts_mode == 3);
 	FrameEndThread &t = frame_end_thread;
 	Frame &f = frames[frame];
-	if (!wanted || f.parts_sent >= f.parts.size() || !t.enabled || !t.thread.is_started() || !draw_graph.has_commands() || draw_graph.has_driver_callback() || draw_list.active || compute_list.active || raytracing_list.active) {
+	if (!wanted || f.part_submit_failed || f.parts_sent >= f.parts.size() || !t.enabled || !t.thread.is_started() || !draw_graph.has_commands() || draw_graph.has_driver_callback() || draw_list.active || compute_list.active || raytracing_list.active) {
 		return;
 	}
 
 	_frame_end_join();
+	if (f.part_submit_failed) {
+		return;
+	}
 	Frame::Part &part = f.parts[f.parts_sent];
 	t.command_buffer = _finish_recording();
 	t.part_waits = f.semaphores_to_wait_on;
@@ -9327,11 +9362,27 @@ void RenderingDevice::_frame_end_join() {
 	t.pending = false;
 	draw_graph.take_back(t.graph);
 	if (t.part_submit_error != OK) {
+		Frame &f = frames[t.frame];
 		if (t.part_failed_semaphore) {
-			frames[t.frame].semaphores_to_wait_on.erase(t.part_failed_semaphore);
+			f.semaphores_to_wait_on.erase(t.part_failed_semaphore);
 			t.part_failed_semaphore = RDD::SemaphoreID();
 		}
-		ERR_PRINT(vformat("Failed to submit split-frame part (error %d); skipping wait on its unsignaled semaphore.", (int)t.part_submit_error));
+		LocalVector<RDD::SemaphoreID> merged_waits;
+		merged_waits.reserve(t.part_waits.size() + f.semaphores_to_wait_on.size());
+		for (const RDD::SemaphoreID &sem : t.part_waits) {
+			if (sem && !merged_waits.has(sem)) {
+				merged_waits.push_back(sem);
+			}
+		}
+		for (const RDD::SemaphoreID &sem : f.semaphores_to_wait_on) {
+			if (sem && !merged_waits.has(sem)) {
+				merged_waits.push_back(sem);
+			}
+		}
+		f.semaphores_to_wait_on = merged_waits;
+		f.part_submit_failed = true;
+		t.part_waits.clear();
+		ERR_PRINT(vformat("Failed to submit split-frame part (error %d); skipping wait on its unsignaled semaphore and suppressing present for this frame.", (int)t.part_submit_error));
 		t.part_submit_error = OK;
 	}
 }
@@ -9457,7 +9508,7 @@ void RenderingDevice::execute_chained_cmds(uint32_t p_frame, bool p_present_swap
 
 void RenderingDevice::_execute_frame(uint32_t p_frame, bool p_present) {
 	// Check whether this frame should present the swap chains and in which queue.
-	const bool frame_can_present = p_present && !frames[p_frame].swap_chains_to_present.is_empty();
+	const bool frame_can_present = p_present && !frames[p_frame].part_submit_failed && !frames[p_frame].swap_chains_to_present.is_empty();
 	const bool separate_present_queue = main_queue != present_queue;
 
 	// The semaphore is required if the frame can be presented and a separate present queue is used;
@@ -9478,6 +9529,8 @@ void RenderingDevice::_execute_frame(uint32_t p_frame, bool p_present) {
 			driver->command_queue_execute_and_present(present_queue, frames[p_frame].semaphore, {}, {}, {}, frames[p_frame].swap_chains_to_present);
 		}
 
+		frames[p_frame].swap_chains_to_present.clear();
+	} else if (frames[p_frame].part_submit_failed) {
 		frames[p_frame].swap_chains_to_present.clear();
 	}
 }

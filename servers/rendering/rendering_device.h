@@ -1908,6 +1908,8 @@ private:
 		RDD::FenceID fence;
 		RDD::BufferID staging_buffer;
 		uint64_t staging_size = 0;
+		bool fence_pending = false;
+		bool pool_needs_recreate = false;
 	} static_readback;
 
 	Error _read_static_buffers(const LocalVector<Buffer *> &p_buffers, const LocalVector<uint64_t> &p_offsets, uint64_t p_total_size, LocalVector<Vector<uint8_t>> &r_data);
@@ -2057,6 +2059,7 @@ private:
 		};
 		TightLocalVector<Part> parts;
 		uint32_t parts_sent = 0;
+		bool part_submit_failed = false;
 
 		// Extra command buffer pool used for driver workarounds or to reduce GPU bubbles by
 		// splitting the final render pass to the swapchain into its own cmd buffer.
