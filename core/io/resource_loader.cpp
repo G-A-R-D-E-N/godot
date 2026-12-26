@@ -796,6 +796,7 @@ void ResourceLoader::_run_load_task_native(void *p_userdata) {
 	Ref<LoadToken> owned_token;
 	{
 		MutexLock thread_load_lock(thread_load_mutex);
+		load_task->native_task_finished = true;
 		NativeLoadTask *native_task = native_load_tasks.getptr(task_id);
 		if (native_task) {
 			native_task->finished = true;
@@ -916,14 +917,23 @@ Ref<ResourceLoader::LoadToken> ResourceLoader::_load_start(const String &p_path,
 			return Ref<LoadToken>();
 		}
 
+		bool replacing_cache = p_cache_mode == CACHE_MODE_REPLACE || p_cache_mode == CACHE_MODE_REPLACE_DEEP;
 		if (p_for_user) {
-			LoadToken *existing_token = _load_threaded_request_reuse_user_token(p_path);
-			if (existing_token) {
-				return Ref<LoadToken>(existing_token);
+			HashMap<String, LoadToken *>::Iterator E = user_load_tokens.find(p_path);
+			if (E) {
+				LoadToken *existing_user_token = E->value;
+				ThreadLoadTask *existing_user_task = existing_user_token->task_if_unregistered ? existing_user_token->task_if_unregistered : thread_load_tasks.getptr(existing_user_token->local_path);
+				const bool user_task_failed = existing_user_task && existing_user_task->status == THREAD_LOAD_FAILED;
+				const bool user_task_loaded = existing_user_task && existing_user_task->status == THREAD_LOAD_LOADED;
+				if (!user_task_failed && !(replacing_cache && user_task_loaded)) {
+					return Ref<LoadToken>(_load_threaded_request_reuse_user_token(p_path));
+				}
+				// Existing user token has a failed or completed replacement target.
+				// Do not reuse it or overwrite the existing caller's entry in user_load_tokens.
+				print_verbose("load_threaded_request(): Cannot reuse stale user token for '" + p_path + "' while an uncollected request exists.");
+				return Ref<LoadToken>();
 			}
 		}
-
-		bool replacing_cache = p_cache_mode == CACHE_MODE_REPLACE || p_cache_mode == CACHE_MODE_REPLACE_DEEP;
 		if (!ignoring_cache && thread_load_tasks.has(local_path)) {
 			ThreadLoadTask &existing_task = thread_load_tasks[local_path];
 			load_token = Ref<LoadToken>(existing_task.load_token);
@@ -1008,7 +1018,12 @@ Ref<ResourceLoader::LoadToken> ResourceLoader::_load_start(const String &p_path,
 			}
 		} else {
 			load_task_ptr->task_id = WorkerThreadPool::get_singleton()->add_native_task(&ResourceLoader::_run_load_task_native, load_task_ptr);
-			native_load_tasks.insert(load_task_ptr->task_id, { load_token, false });
+			if (load_task_ptr->native_task_finished) {
+				// Executed synchronously (e.g. when WorkerThreadPool has no worker threads).
+				native_load_tasks.insert(load_task_ptr->task_id, { Ref<LoadToken>(), true });
+			} else {
+				native_load_tasks.insert(load_task_ptr->task_id, { load_token, false });
+			}
 		}
 	} // MutexLock(thread_load_mutex).
 
@@ -1019,32 +1034,35 @@ Ref<ResourceLoader::LoadToken> ResourceLoader::_load_start(const String &p_path,
 	return load_token;
 }
 
+float ResourceLoader::_task_get_progress(ThreadLoadTask &p_load_task) {
+	if (p_load_task.in_progress_check) {
+		// Given the fact that any resource loaded when an outer stack frame is
+		// loading another one is considered a dependency of it, for progress
+		// tracking purposes, a cycle can happen if even if the original resource
+		// graphs involved have none. For instance, preload() can cause this.
+		return p_load_task.max_reported_progress;
+	}
+	p_load_task.in_progress_check = true;
+	float current_progress = 0.0;
+	int dep_count = p_load_task.sub_tasks.size();
+	if (dep_count > 0) {
+		for (const String &E : p_load_task.sub_tasks) {
+			current_progress += _dependency_get_progress(E);
+		}
+		current_progress /= float(dep_count);
+		current_progress *= 0.5;
+		current_progress += p_load_task.progress * 0.5;
+	} else {
+		current_progress = p_load_task.progress;
+	}
+	p_load_task.max_reported_progress = MAX(p_load_task.max_reported_progress, current_progress);
+	p_load_task.in_progress_check = false;
+	return p_load_task.max_reported_progress;
+}
+
 float ResourceLoader::_dependency_get_progress(const String &p_path) {
 	if (thread_load_tasks.has(p_path)) {
-		ThreadLoadTask &load_task = thread_load_tasks[p_path];
-		if (load_task.in_progress_check) {
-			// Given the fact that any resource loaded when an outer stack frame is
-			// loading another one is considered a dependency of it, for progress
-			// tracking purposes, a cycle can happen if even if the original resource
-			// graphs involved have none. For instance, preload() can cause this.
-			return load_task.max_reported_progress;
-		}
-		load_task.in_progress_check = true;
-		float current_progress = 0.0;
-		int dep_count = load_task.sub_tasks.size();
-		if (dep_count > 0) {
-			for (const String &E : load_task.sub_tasks) {
-				current_progress += _dependency_get_progress(E);
-			}
-			current_progress /= float(dep_count);
-			current_progress *= 0.5;
-			current_progress += load_task.progress * 0.5;
-		} else {
-			current_progress = load_task.progress;
-		}
-		load_task.max_reported_progress = MAX(load_task.max_reported_progress, current_progress);
-		load_task.in_progress_check = false;
-		return load_task.max_reported_progress;
+		return _task_get_progress(thread_load_tasks[p_path]);
 	} else {
 		return 1.0; //assume finished loading it so it no longer exists
 	}
@@ -1074,7 +1092,7 @@ ResourceLoader::ThreadLoadStatus ResourceLoader::load_threaded_get_status(const 
 
 		status = load_task_ptr->status;
 		if (r_progress) {
-			*r_progress = _dependency_get_progress(local_path);
+			*r_progress = _task_get_progress(*load_task_ptr);
 		}
 
 		// Support userland polling in a loop on the main thread.

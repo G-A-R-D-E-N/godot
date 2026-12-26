@@ -207,6 +207,7 @@ private:
 		bool started_load : 1;
 		bool finished_load : 1;
 		bool connections_propagated : 1;
+		bool native_task_finished : 1;
 
 		struct ResourceChangedConnection {
 			Resource *source = nullptr;
@@ -221,7 +222,8 @@ private:
 				use_sub_threads(false),
 				started_load(false),
 				finished_load(false),
-				connections_propagated(false) {}
+				connections_propagated(false),
+				native_task_finished(false) {}
 	};
 	static void _run_load_task(void *p_userdata);
 	static void _run_load_task_native(void *p_userdata);
@@ -301,6 +303,7 @@ private:
 
 	static HashMap<String, LoadToken *> user_load_tokens;
 
+	static float _task_get_progress(ThreadLoadTask &p_load_task);
 	static float _dependency_get_progress(const String &p_path);
 
 	static bool _ensure_load_progress();
