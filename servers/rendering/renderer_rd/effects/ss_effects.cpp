@@ -1168,8 +1168,9 @@ void SSEffects::screen_space_indirect_lighting(Ref<RenderSceneBuffersRD> p_rende
 			u_depth_texture_view.append_id(depth_texture_view);
 
 			RD::Uniform u_normal_buffer;
-			u_normal_buffer.uniform_type = RD::UNIFORM_TYPE_IMAGE;
+			u_normal_buffer.uniform_type = RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE;
 			u_normal_buffer.binding = 1;
+			u_normal_buffer.append_id(default_sampler);
 			u_normal_buffer.append_id(p_normal_buffer);
 
 			RD::Uniform u_gather_constants_buffer;
@@ -1893,7 +1894,7 @@ void SSEffects::generate_gtao(Ref<RenderSceneBuffersRD> p_render_buffers, GTAORe
 		RID shader = gtao.shader.version_get_shader(gtao.shader_version, mode);
 
 		RD::Uniform u_depth(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, gtao.point_sampler, depth_texture);
-		RD::Uniform u_normal(RD::UNIFORM_TYPE_IMAGE, 1, p_normal_buffer);
+		RD::Uniform u_normal(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 1, gtao.point_sampler, p_normal_buffer);
 
 		thread_local LocalVector<RD::Uniform> u_outputs;
 		u_outputs.clear();
@@ -1973,7 +1974,7 @@ void SSEffects::generate_gtao(Ref<RenderSceneBuffersRD> p_render_buffers, GTAORe
 		RD::Uniform u_term(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, gtao.point_sampler, terms[denoise_passes % 2]);
 		RD::Uniform u_working_depth(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 1, gtao.point_sampler, working_depth);
 		RD::Uniform u_source_depth(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 3, gtao.point_sampler, depth_texture);
-		RID inputs = normals_from_depth ? uniform_set_cache->get_cache(shader, 0, u_term, u_working_depth, u_source_depth) : uniform_set_cache->get_cache(shader, 0, u_term, u_working_depth, RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 2, working_normal), u_source_depth, RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 4, p_normal_buffer));
+		RID inputs = normals_from_depth ? uniform_set_cache->get_cache(shader, 0, u_term, u_working_depth, u_source_depth) : uniform_set_cache->get_cache(shader, 0, u_term, u_working_depth, RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 2, working_normal), u_source_depth, RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 4, gtao.point_sampler, p_normal_buffer));
 		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, inputs, 0);
 		bind_final_outputs(shader);
 		RD::get_singleton()->compute_list_set_push_constant(compute_list, &push_constant, sizeof(GTAOPushConstant));
