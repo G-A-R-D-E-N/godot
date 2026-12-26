@@ -67,9 +67,10 @@ void main() {
 	vec2 uv = (vec2(gid) + 0.5) * params.inv_size;
 
 #ifdef MODE_ADD_EMISSION
-	vec3 denoised = sanitize_rgb(imageLoad(out_hdr_color, px).rgb, params.max_radiance);
+	vec4 cur = imageLoad(out_hdr_color, px);
+	vec3 denoised = sanitize_rgb(cur.rgb, params.max_radiance);
 	vec3 em = params.has_emission != 0u ? sanitize_rgb(textureLod(sampler2D(emission_tex, nearest_sampler), uv, 0.0).rgb, params.max_radiance) : vec3(0.0);
-	imageStore(out_hdr_color, px, vec4(min(denoised + em, vec3(params.max_radiance)), 1.0));
+	imageStore(out_hdr_color, px, vec4(min(denoised + em, vec3(params.max_radiance)), cur.a));
 #else
 	vec4 diff = textureLod(sampler2D(raw_diffuse_tex, nearest_sampler), uv, 0.0);
 	vec4 spec = textureLod(sampler2D(raw_specular_tex, nearest_sampler), uv, 0.0);
@@ -88,8 +89,8 @@ void main() {
 	vec2 mv = textureLod(sampler2D(primary_mv_tex, nearest_sampler), uv, 0.0).xy;
 	if (mv == vec2(-1.0)) {
 		if (params.use_matrices != 0u && depth_ok) {
-			// FSR2 leaves (-1, -1) on static geometry; rebuild camera motion from depth.
-			vec4 prev_clip = params.clip_to_prev_clip * vec4(uv * 2.0 - 1.0, depth * 2.0 - 1.0, 1.0);
+			// FSR2 leaves (-1, -1) on static geometry; rebuild camera motion from reverse-Z [0, 1] depth.
+			vec4 prev_clip = params.clip_to_prev_clip * vec4(uv * 2.0 - 1.0, depth, 1.0);
 			mv = abs(prev_clip.w) > 1e-8 ? ((prev_clip.xy / prev_clip.w) * 0.5 + 0.5 - uv) : vec2(0.0);
 		} else {
 			mv = vec2(0.0);

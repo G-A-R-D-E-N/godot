@@ -72,7 +72,7 @@ public:
 
 	bool sync_buffers(const Size2i &p_size);
 	void reset_history();
-	void run(const RunInputs &p_inputs);
+	bool run(const RunInputs &p_inputs);
 	void release_buffers();
 	void release();
 
@@ -103,6 +103,7 @@ private:
 	Size2i allocated_size;
 	bool history_valid = false;
 	uint32_t history_slot = 0;
+	uint32_t last_frame_index = 0;
 
 	RID initial_reservoirs;
 	RID temporal_reservoirs;

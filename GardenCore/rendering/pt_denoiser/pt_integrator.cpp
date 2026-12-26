@@ -551,6 +551,7 @@ bool PtIntegrator::_dispatch_denoiser(const FrameInputs &p_inputs) {
 	d_in.auto_exposure_scale = p_inputs.auto_exposure_scale;
 	d_in.luminance_multiplier = p_inputs.luminance_multiplier;
 	d_in.history_reset = p_inputs.history_reset;
+	d_in.unified_direct = p_inputs.unified_direct;
 	d_in.frame_index = p_inputs.frame_index;
 	d_in.matrices_valid = true;
 	auto copy_proj = [](const Projection &p_p, float r_dst[16]) {
@@ -656,7 +657,15 @@ void PtIntegrator::_copy_prev_gbuffer(RD *p_rd, const FrameInputs &p_inputs) {
 }
 
 void PtIntegrator::dispatch_frame(const FrameInputs &p_inputs, RayScene *p_ray_scene) {
-	if (!is_enabled() || !p_ray_scene || !p_ray_scene->is_ready()) {
+	if (!is_enabled()) {
+		return;
+	}
+	if (p_inputs.history_reset || !p_ray_scene || !p_ray_scene->is_ready() ||
+			p_inputs.depth_texture.is_null() || p_inputs.normal_roughness_texture.is_null()) {
+		restir.reset_history();
+		has_prev_gbuffer = false;
+	}
+	if (!p_ray_scene || !p_ray_scene->is_ready()) {
 		return;
 	}
 	if (p_inputs.depth_texture.is_null() || p_inputs.normal_roughness_texture.is_null()) {
@@ -664,6 +673,8 @@ void PtIntegrator::dispatch_frame(const FrameInputs &p_inputs, RayScene *p_ray_s
 	}
 	RD *rd = RD::get_singleton();
 	if (!rd) {
+		restir.reset_history();
+		has_prev_gbuffer = false;
 		return;
 	}
 	const uint32_t alpha_gen = p_ray_scene->get_alpha_generation();
@@ -673,6 +684,8 @@ void PtIntegrator::dispatch_frame(const FrameInputs &p_inputs, RayScene *p_ray_s
 		use_hw = false;
 	}
 	if (!use_hw && !_ensure_sw_pipelines(p_inputs.use_radiance_octmap_array, alpha_gen)) {
+		restir.reset_history();
+		has_prev_gbuffer = false;
 		return;
 	}
 
@@ -728,14 +741,21 @@ void PtIntegrator::dispatch_frame(const FrameInputs &p_inputs, RayScene *p_ray_s
 		r_in.has_initial_reservoirs = true;
 		r_in.unified_direct = p_inputs.unified_direct;
 		r_in.ray_scene = p_ray_scene;
-		restir.run(r_in);
-		active_diffuse_rad_dist = restir_diffuse_rad_dist;
-		active_specular_rad_dist = restir_specular_rad_dist;
-		_copy_prev_gbuffer(rd, p_inputs);
-		if (pt_profile) {
-			rd->capture_timestamp("PT CopyPrevGBuf End");
+		if (restir.run(r_in)) {
+			active_diffuse_rad_dist = restir_diffuse_rad_dist;
+			active_specular_rad_dist = restir_specular_rad_dist;
+			_copy_prev_gbuffer(rd, p_inputs);
+			if (pt_profile) {
+				rd->capture_timestamp("PT CopyPrevGBuf End");
+			}
+		} else {
+			active_diffuse_rad_dist = raw_diffuse_rad_dist;
+			active_specular_rad_dist = raw_specular_rad_dist;
+			has_prev_gbuffer = false;
 		}
 	} else {
+		restir.reset_history();
+		has_prev_gbuffer = false;
 		active_diffuse_rad_dist = raw_diffuse_rad_dist;
 		active_specular_rad_dist = raw_specular_rad_dist;
 	}

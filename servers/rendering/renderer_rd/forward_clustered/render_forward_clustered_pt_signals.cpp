@@ -120,7 +120,7 @@ void RenderForwardClustered::_update_pt_signals(const RenderDataRD *p_render_dat
 		pt_in.frame_index = uint32_t(RSG::rasterizer ? RSG::rasterizer->get_frame_number() : 0);
 		pt_in.matrices_valid = true;
 		Projection unjittered_correction;
-		unjittered_correction.set_depth_correction(p_render_data->scene_data->flip_y, true, false);
+		unjittered_correction.set_depth_correction(p_render_data->scene_data->flip_y, true, true);
 		_store_proj_col_major(unjittered_correction * cur_proj, pt_in.view_to_clip);
 		_store_proj_col_major(unjittered_correction * prev_proj, pt_in.view_to_clip_prev);
 		_store_proj_col_major(Projection(p_render_data->scene_data->cam_transform.affine_inverse()), pt_in.world_to_view);
