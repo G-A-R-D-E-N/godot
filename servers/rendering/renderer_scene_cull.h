@@ -715,6 +715,7 @@ public:
 	mutable uint64_t _last_instance_update_usec = 0;
 	mutable uint64_t _new_instances_budget_usec = 1500;
 	uint64_t _least_new_instances_budget_usec = 0;
+	uint64_t _loading_screen_end_msec = 0;
 	bool _add_at_once(const Instance *p_instance) const;
 	void _publish_waiting_bounds() const;
 	void _instance_queue_update(Instance *p_instance, bool p_update_aabb, bool p_update_dependencies = false) const;
@@ -1433,7 +1434,7 @@ public:
 
 	void render_particle_colliders();
 	void _plan_reflection_probe_again(InstanceReflectionProbeData *p_probe);
-	void _look_again_at_reflection_probes();
+	uint32_t _look_again_at_reflection_probes();
 	virtual void render_probes();
 
 	TypedArray<Image> bake_render_uv2(RID p_base, const TypedArray<RID> &p_material_overrides, const Size2i &p_image_size);

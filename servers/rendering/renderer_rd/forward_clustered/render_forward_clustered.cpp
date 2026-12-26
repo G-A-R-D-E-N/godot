@@ -2685,9 +2685,8 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	taa->begin_frame(rb);
 	bool is_reflection_probe = p_render_data->reflection_probe.is_valid();
 	const int leave_out_when = GLOBAL_GET_CACHED(int, "rendering/limits/forward_renderer/leave_out_unready_surfaces");
-	const bool may_leave_out = !is_reflection_probe || GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/leave_out_unready_in_reflection_probes");
-	const bool leave_out_unready = may_leave_out && (leave_out_when == LEAVE_OUT_ALWAYS || (leave_out_when == LEAVE_OUT_BEHIND_LOADING_SCREEN && covered_by_loading_screen));
-	leaves_out_of_probe = is_reflection_probe && leave_out_unready;
+	leaves_out_of_probe = is_reflection_probe && leave_out_when != LEAVE_OUT_NEVER && GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/leave_out_unready_in_reflection_probes");
+	const bool leave_out_unready = leaves_out_of_probe || (!is_reflection_probe && (leave_out_when == LEAVE_OUT_ALWAYS || (leave_out_when == LEAVE_OUT_BEHIND_LOADING_SCREEN && covered_by_loading_screen)));
 	bool is_multiview = rb->get_view_count() > 1;
 
 	static const int texture_multisamples[RSE::VIEWPORT_MSAA_MAX] = { 1, 2, 4, 8 };

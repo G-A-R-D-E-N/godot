@@ -3669,6 +3669,7 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 									reflection_probe->settle_before_drawing();
 								}
 								reflection_probe_render_list.add_last(&reflection_probe->update_list);
+								RenderingServerDefault::redraw_request();
 								idata.flags &= ~InstanceData::FLAG_REFLECTION_PROBE_DIRTY;
 							}
 							cull_data.cull->lock.unlock();
@@ -4690,11 +4691,8 @@ bool RendererSceneCull::_render_reflection_probe_step(Instance *p_instance, int 
 }
 
 void RendererSceneCull::_plan_reflection_probe_again(InstanceReflectionProbeData *p_probe) {
-	if (!p_probe->has_holes && p_probe->holes_since_msec == 0) {
-		return;
-	}
-	const uint64_t now_msec = OS::get_singleton()->get_ticks_msec();
 	if (p_probe->has_holes) {
+		const uint64_t now_msec = OS::get_singleton()->get_ticks_msec();
 		if (p_probe->holes_since_msec == 0) {
 			p_probe->holes_since_msec = MAX(now_msec, uint64_t(1));
 		}
@@ -4710,11 +4708,9 @@ void RendererSceneCull::_plan_reflection_probe_again(InstanceReflectionProbeData
 	}
 }
 
-void RendererSceneCull::_look_again_at_reflection_probes() {
-	if (reflection_probes_with_holes.first() == nullptr) {
-		return;
-	}
-	const uint64_t now_msec = OS::get_singleton()->get_ticks_msec();
+uint32_t RendererSceneCull::_look_again_at_reflection_probes() {
+	uint32_t count = 0;
+	const uint64_t now_msec = scene_render->is_covered_by_loading_screen() ? UINT64_MAX : OS::get_singleton()->get_ticks_msec();
 	SelfList<InstanceReflectionProbeData> *next = nullptr;
 	for (SelfList<InstanceReflectionProbeData> *E = reflection_probes_with_holes.first(); E != nullptr; E = next) {
 		next = E->next();
@@ -4726,14 +4722,17 @@ void RendererSceneCull::_look_again_at_reflection_probes() {
 		const Instance *owner = E->self()->owner;
 		if (owner->scenario != nullptr && owner->array_index >= 0) {
 			owner->scenario->instance_data[owner->array_index].flags |= InstanceData::FLAG_REFLECTION_PROBE_DIRTY;
+			count++;
 		}
 	}
+	return count;
 }
 
 void RendererSceneCull::render_probes() {
 	/* REFLECTION PROBES */
 
-	_look_again_at_reflection_probes();
+	uint32_t probes_in_work = _look_again_at_reflection_probes();
+	const bool settles = GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/leave_out_unready_in_reflection_probes") || GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/add_objects_when_pipelines_ready");
 
 	SelfList<InstanceReflectionProbeData> *ref_probe = reflection_probe_render_list.first();
 	Vector<SelfList<InstanceReflectionProbeData> *> done_list;
@@ -4756,8 +4755,9 @@ void RendererSceneCull::render_probes() {
 
 			switch (RSG::light_storage->reflection_probe_get_update_mode(base)) {
 				case RSE::REFLECTION_PROBE_UPDATE_ONCE: {
-					if (ref_probe->self()->render_step == 0 && ref_probe->self()->settle_frames > 0) {
+					if (settles && ref_probe->self()->render_step == 0 && ref_probe->self()->settle_frames > 0) {
 						ref_probe->self()->settle_frames--;
+						RenderingServerDefault::redraw_request();
 						break;
 					}
 					if (busy) {
@@ -4797,7 +4797,11 @@ void RendererSceneCull::render_probes() {
 			_plan_reflection_probe_again(rp->self());
 		}
 	}
-	uint32_t probes_in_work = 0;
+	if (scene_render->is_covered_by_loading_screen()) {
+		for (const SelfList<InstanceReflectionProbeData> *E = reflection_probes_with_holes.first(); E != nullptr; E = E->next()) {
+			probes_in_work++;
+		}
+	}
 	for (const SelfList<InstanceReflectionProbeData> *E = reflection_probe_render_list.first(); E != nullptr; E = E->next()) {
 		probes_in_work++;
 	}
@@ -5407,6 +5411,9 @@ void RendererSceneCull::_cast_shadows_of_ready_instances() const {
 }
 
 void RendererSceneCull::set_new_instances_budget(int p_usec) {
+	if (p_usec <= 0 && scene_render->is_covered_by_loading_screen()) {
+		_loading_screen_end_msec = OS::get_singleton()->get_ticks_msec();
+	}
 	_least_new_instances_budget_usec = MAX(0, p_usec);
 	scene_render->set_covered_by_loading_screen(p_usec > 0);
 }
@@ -5497,7 +5504,7 @@ bool RendererSceneCull::_add_ready_instances() const {
 				continue;
 			}
 		}
-		if (!geom->geometry_instance->are_pipelines_ready() && (scene_render->is_covered_by_loading_screen() || now_msec - inst->pipeline_wait_start_msec < 30000u)) {
+		if (!geom->geometry_instance->are_pipelines_ready() && (scene_render->is_covered_by_loading_screen() || now_msec < MAX(inst->pipeline_wait_start_msec, _loading_screen_end_msec) + 30000u)) {
 			continue;
 		}
 		_instance_pipeline_wait_list.remove(E);
@@ -5526,6 +5533,9 @@ void RendererSceneCull::update() {
 	scene_render->update();
 	update_dirty_instances();
 	_cast_shadows_of_ready_instances();
+	if (_instance_shadow_wait_list.first() != nullptr || reflection_probes_with_holes.first() != nullptr) {
+		RenderingServerDefault::redraw_request();
+	}
 	render_particle_colliders();
 }
 
