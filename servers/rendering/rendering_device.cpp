@@ -6152,6 +6152,9 @@ Error RenderingDevice::screen_prepare_for_drawing(DisplayServerEnums::WindowID p
 	_THREAD_SAFE_METHOD_
 
 	_frame_end_join();
+	if (frames[frame].part_submit_failed) {
+		return ERR_UNAVAILABLE;
+	}
 
 	// After submitting work, acquire the swapchain image(s).
 	HashMap<DisplayServerEnums::WindowID, RDD::SwapChainID>::ConstIterator it = screen_swap_chains.find(p_screen);
@@ -8316,7 +8319,11 @@ void RenderingDevice::_free_transfer_workers() {
 
 	if (static_readback.command_pool || static_readback.fence || static_readback.staging_buffer) {
 		if (static_readback.fence_pending && static_readback.fence) {
-			driver->fence_wait(static_readback.fence);
+			const Error wait_err = driver->fence_wait(static_readback.fence);
+			if (wait_err != OK) {
+				ERR_PRINT(vformat("Could not wait for static mesh readback fence during shutdown (error %d); leaving readback handles unfreed.", (int)wait_err));
+				return;
+			}
 			static_readback.fence_pending = false;
 		}
 		if (static_readback.fence) {
@@ -9098,6 +9105,18 @@ void RenderingDevice::_free_pending_resources(int p_frame) {
 	}
 
 	// Buffers.
+	if (frames[p_frame].buffers_to_dispose_of.front() && static_readback.fence_pending && static_readback.fence) {
+		const Error wait_err = driver->fence_wait(static_readback.fence);
+		if (wait_err == OK) {
+			static_readback.fence_pending = false;
+			if (static_readback.command_pool && !driver->command_pool_reset(static_readback.command_pool)) {
+				static_readback.pool_needs_recreate = true;
+			}
+		} else {
+			ERR_PRINT(vformat("Could not wait for static mesh readback fence before freeing buffers (error %d); deferring buffer disposal.", (int)wait_err));
+			return;
+		}
+	}
 	while (frames[p_frame].buffers_to_dispose_of.front()) {
 		Buffer &buffer = frames[p_frame].buffers_to_dispose_of.front()->get();
 		driver->buffer_free(buffer.driver_id);
@@ -9259,7 +9278,7 @@ bool RenderingDevice::_frame_end_hand_over(bool p_present) {
 
 	t.command_buffer = _finish_recording();
 	t.frame = frame;
-	t.present = p_present && !frames[frame].part_submit_failed;
+	t.present = p_present;
 	draw_graph.hand_over(t.graph);
 	t.pending = true;
 	t.start.post();
@@ -9508,7 +9527,8 @@ void RenderingDevice::execute_chained_cmds(uint32_t p_frame, bool p_present_swap
 
 void RenderingDevice::_execute_frame(uint32_t p_frame, bool p_present) {
 	// Check whether this frame should present the swap chains and in which queue.
-	const bool frame_can_present = p_present && !frames[p_frame].part_submit_failed && !frames[p_frame].swap_chains_to_present.is_empty();
+	const bool part_failed = frames[p_frame].part_submit_failed;
+	const bool frame_can_present = p_present && !frames[p_frame].swap_chains_to_present.is_empty();
 	const bool separate_present_queue = main_queue != present_queue;
 
 	// The semaphore is required if the frame can be presented and a separate present queue is used;
@@ -9518,7 +9538,21 @@ void RenderingDevice::_execute_frame(uint32_t p_frame, bool p_present) {
 			: RDD::SemaphoreID(nullptr);
 	const bool present_swap_chain = frame_can_present && !separate_present_queue;
 
-	execute_chained_cmds(p_frame, present_swap_chain, frames[p_frame].fence, semaphore);
+	if (part_failed) {
+		// A split-frame part failed to submit: do not execute dependent draws/barriers against missing work.
+		// Submit an empty command buffer list to consume restored wait semaphores and signal the frame fence.
+		driver->command_queue_execute_and_present(
+				main_queue,
+				frames[p_frame].semaphores_to_wait_on,
+				{},
+				semaphore ? VectorView<RDD::SemaphoreID>(semaphore) : VectorView<RDD::SemaphoreID>(),
+				frames[p_frame].fence,
+				present_swap_chain ? VectorView<RDD::SwapChainID>(frames[p_frame].swap_chains_to_present) : VectorView<RDD::SwapChainID>());
+		frames[p_frame].semaphores_to_wait_on.clear();
+		frames[p_frame].command_buffer_pool.buffers_used = 0;
+	} else {
+		execute_chained_cmds(p_frame, present_swap_chain, frames[p_frame].fence, semaphore);
+	}
 	// Indicate the fence has been signaled so the next time the frame's contents need to be
 	// used, the CPU needs to wait on the work to be completed.
 	frames[p_frame].fence_signaled = true;
@@ -9529,8 +9563,6 @@ void RenderingDevice::_execute_frame(uint32_t p_frame, bool p_present) {
 			driver->command_queue_execute_and_present(present_queue, frames[p_frame].semaphore, {}, {}, {}, frames[p_frame].swap_chains_to_present);
 		}
 
-		frames[p_frame].swap_chains_to_present.clear();
-	} else if (frames[p_frame].part_submit_failed) {
 		frames[p_frame].swap_chains_to_present.clear();
 	}
 }
