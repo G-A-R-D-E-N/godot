@@ -47,6 +47,7 @@ Variant PListNode::get_value() const {
 		} break;
 		case PList::PL_NODE_TYPE_ARRAY: {
 			Array arr;
+			arr.reserve(data_array.size());
 			for (const Ref<PListNode> &E : data_array) {
 				arr.push_back(E);
 			}
@@ -128,6 +129,7 @@ Ref<PListNode> PListNode::new_node(const Variant &p_value) {
 		case Variant::ARRAY: {
 			node->data_type = PList::PL_NODE_TYPE_ARRAY;
 			Array ar = p_value;
+			node->data_array.reserve(ar.size());
 			for (int i = 0; i < ar.size(); i++) {
 				Ref<PListNode> sub_node = ar[i];
 				ERR_FAIL_COND_V_MSG(sub_node.is_null(), Ref<PListNode>(), "Invalid array element, should be PListNode.");
