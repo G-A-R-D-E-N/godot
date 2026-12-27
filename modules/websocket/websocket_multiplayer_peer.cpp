@@ -142,8 +142,10 @@ Error WebSocketMultiplayerPeer::put_packet(const uint8_t *p_buffer, int p_buffer
 
 	if (is_server()) {
 		if (target_peer > 0) {
-			ERR_FAIL_COND_V_MSG(!peers_map.has(target_peer), ERR_INVALID_PARAMETER, "Peer not found: " + itos(target_peer));
-			get_peer(target_peer)->put_packet(p_buffer, p_buffer_size);
+			const Ref<WebSocketPeer> *peer_ptr = peers_map.getptr(target_peer);
+			ERR_FAIL_NULL_V_MSG(peer_ptr, ERR_INVALID_PARAMETER, "Peer not found: " + itos(target_peer));
+			Ref<WebSocketPeer> target_ws = *peer_ptr;
+			target_ws->put_packet(p_buffer, p_buffer_size);
 		} else {
 			for (KeyValue<int, Ref<WebSocketPeer>> &E : peers_map) {
 				if (target_peer && -target_peer == E.key) {
@@ -414,8 +416,9 @@ MultiplayerPeer::ConnectionStatus WebSocketMultiplayerPeer::get_connection_statu
 }
 
 Ref<WebSocketPeer> WebSocketMultiplayerPeer::get_peer(int p_id) const {
-	ERR_FAIL_COND_V(!peers_map.has(p_id), Ref<WebSocketPeer>());
-	return peers_map[p_id];
+	const Ref<WebSocketPeer> *peer = peers_map.getptr(p_id);
+	ERR_FAIL_NULL_V(peer, Ref<WebSocketPeer>());
+	return *peer;
 }
 
 void WebSocketMultiplayerPeer::set_supported_protocols(const Vector<String> &p_protocols) {
@@ -468,18 +471,22 @@ void WebSocketMultiplayerPeer::set_handshake_timeout(float p_timeout) {
 }
 
 IPAddress WebSocketMultiplayerPeer::get_peer_address(int p_peer_id) const {
-	ERR_FAIL_COND_V(!peers_map.has(p_peer_id), IPAddress());
-	return peers_map[p_peer_id]->get_connected_host();
+	const Ref<WebSocketPeer> *peer = peers_map.getptr(p_peer_id);
+	ERR_FAIL_NULL_V(peer, IPAddress());
+	return (*peer)->get_connected_host();
 }
 
 int WebSocketMultiplayerPeer::get_peer_port(int p_peer_id) const {
-	ERR_FAIL_COND_V(!peers_map.has(p_peer_id), 0);
-	return peers_map[p_peer_id]->get_connected_port();
+	const Ref<WebSocketPeer> *peer = peers_map.getptr(p_peer_id);
+	ERR_FAIL_NULL_V(peer, 0);
+	return (*peer)->get_connected_port();
 }
 
 void WebSocketMultiplayerPeer::disconnect_peer(int p_peer_id, bool p_force) {
-	ERR_FAIL_COND(!peers_map.has(p_peer_id));
-	peers_map[p_peer_id]->close();
+	const Ref<WebSocketPeer> *peer_ptr = peers_map.getptr(p_peer_id);
+	ERR_FAIL_NULL(peer_ptr);
+	Ref<WebSocketPeer> peer = *peer_ptr;
+	peer->close();
 	if (p_force) {
 		peers_map.erase(p_peer_id);
 		if (!is_server()) {

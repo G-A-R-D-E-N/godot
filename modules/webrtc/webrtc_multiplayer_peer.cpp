@@ -271,9 +271,10 @@ bool WebRTCMultiplayerPeer::has_peer(int p_peer_id) {
 }
 
 Dictionary WebRTCMultiplayerPeer::get_peer(int p_peer_id) {
-	ERR_FAIL_COND_V(!peer_map.has(p_peer_id), Dictionary());
+	const Ref<ConnectedPeer> *peer = peer_map.getptr(p_peer_id);
+	ERR_FAIL_NULL_V(peer, Dictionary());
 	Dictionary out;
-	_peer_to_dict(peer_map[p_peer_id], out);
+	_peer_to_dict(*peer, out);
 	return out;
 }
 
@@ -332,8 +333,9 @@ Error WebRTCMultiplayerPeer::add_peer(const Ref<WebRTCPeerConnection> &p_peer, i
 }
 
 void WebRTCMultiplayerPeer::remove_peer(int p_peer_id) {
-	ERR_FAIL_COND(!peer_map.has(p_peer_id));
-	Ref<ConnectedPeer> peer = peer_map[p_peer_id];
+	const Ref<ConnectedPeer> *peer_ptr = peer_map.getptr(p_peer_id);
+	ERR_FAIL_NULL(peer_ptr);
+	Ref<ConnectedPeer> peer = *peer_ptr;
 	peer_map.erase(p_peer_id);
 	if (peer->connected) {
 		peer->connected = false;
@@ -358,11 +360,13 @@ void WebRTCMultiplayerPeer::disconnect_peer(int p_peer_id, bool p_force) {
 
 Error WebRTCMultiplayerPeer::get_packet(const uint8_t **r_buffer, int &r_buffer_size) {
 	// Peer not available
-	if (next_packet_peer == 0 || !peer_map.has(next_packet_peer)) {
+	Ref<ConnectedPeer> *peer_ptr = next_packet_peer != 0 ? peer_map.getptr(next_packet_peer) : nullptr;
+	if (!peer_ptr) {
 		_find_next_peer();
 		ERR_FAIL_V(ERR_UNAVAILABLE);
 	}
-	for (Ref<WebRTCDataChannel> &E : peer_map[next_packet_peer]->channels) {
+	Ref<ConnectedPeer> peer = *peer_ptr;
+	for (Ref<WebRTCDataChannel> &E : peer->channels) {
 		if (E->get_available_packet_count()) {
 			Error err = E->get_packet(r_buffer, r_buffer_size);
 			_find_next_peer();
