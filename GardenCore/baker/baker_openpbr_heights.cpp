@@ -277,19 +277,6 @@ bool decode_dds_normal_bytes(const uint8_t *p_bytes, size_t p_size, HeightBatchI
 }
 
 bool prepare_normal_pixels(HeightBatchItem &r_item, std::vector<uint8_t> &r_rgba) {
-	if (!r_item.normal_rgba8.is_empty()) {
-		r_item.width = r_item.normal_width;
-		r_item.height = r_item.normal_height;
-		if (!is_pow2_pos(r_item.width) || !is_pow2_pos(r_item.height) || r_item.width > 16384 || r_item.height > 16384 || std::min(r_item.width, r_item.height) < r_item.min_dim) {
-			return fail_item(r_item, HEIGHT_UNUSABLE, "normal_rgba8 dimensions are not power-of-two or below min_dim");
-		}
-		const size_t expected = static_cast<size_t>(r_item.width) * static_cast<size_t>(r_item.height) * 4u;
-		if (static_cast<size_t>(r_item.normal_rgba8.size()) < expected) {
-			return fail_item(r_item, HEIGHT_UNUSABLE, "normal_rgba8 buffer shorter than dimensions");
-		}
-		r_rgba.assign(r_item.normal_rgba8.ptr(), r_item.normal_rgba8.ptr() + expected);
-		return true;
-	}
 	if (!r_item.dds_bytes.is_empty()) {
 		return decode_dds_normal_bytes(r_item.dds_bytes.ptr(), static_cast<size_t>(r_item.dds_bytes.size()), r_item, r_rgba);
 	}
