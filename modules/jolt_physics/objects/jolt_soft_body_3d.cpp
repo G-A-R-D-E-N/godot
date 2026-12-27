@@ -129,7 +129,10 @@ JPH::SoftBodySharedSettings *JoltSoftBody3D::_create_shared_settings() {
 	// is not safe and can deadlock when physics/3d/run_on_separate_thread is enabled.
 	// This method blocks on the main thread to return data, but the main thread may be
 	// blocked waiting on us in PhysicsServer3D::sync().
-	const Array mesh_data = rendering->mesh_surface_get_arrays(mesh, 0);
+	const RenderingServerTypes::SurfaceData surface_data = rendering->mesh_get_surface(mesh, 0);
+	ERR_FAIL_COND_V_MSG(surface_data.primitive != RSE::PRIMITIVE_TRIANGLES, nullptr, vformat("Failed to build soft body '%s'. Surface 0 must use triangle primitive type (got %d).", to_string(), (int)surface_data.primitive));
+
+	const Array mesh_data = rendering->mesh_create_arrays_from_surface_data(surface_data);
 	ERR_FAIL_COND_V(mesh_data.is_empty(), nullptr);
 
 	const PackedInt32Array mesh_indices = mesh_data[RSE::ARRAY_INDEX];
@@ -138,14 +141,21 @@ JPH::SoftBodySharedSettings *JoltSoftBody3D::_create_shared_settings() {
 	const PackedVector3Array mesh_vertices = mesh_data[RSE::ARRAY_VERTEX];
 	ERR_FAIL_COND_V(mesh_vertices.is_empty(), nullptr);
 
+	const int mesh_vertex_count = mesh_vertices.size();
+	const int mesh_index_count = mesh_indices.size();
+
+	ERR_FAIL_COND_V_MSG(mesh_index_count < 3 || (mesh_index_count % 3) != 0, nullptr, vformat("Failed to build soft body '%s'. Mesh index count (%d) must be a positive multiple of 3.", to_string(), mesh_index_count));
+
+	for (int i = 0; i < mesh_index_count; ++i) {
+		const int mesh_index = mesh_indices[i];
+		ERR_FAIL_COND_V_MSG(mesh_index < 0 || mesh_index >= mesh_vertex_count, nullptr, vformat("Failed to build soft body '%s'. Mesh index %d at element %d is out of bounds for %d vertices.", to_string(), mesh_index, i, mesh_vertex_count));
+	}
+
 	JPH::SoftBodySharedSettings *settings = new JPH::SoftBodySharedSettings();
 	JPH::Array<JPH::SoftBodySharedSettings::Vertex> &physics_vertices = settings->mVertices;
 	JPH::Array<JPH::SoftBodySharedSettings::Face> &physics_faces = settings->mFaces;
 
 	HashMap<Vector3, int> vertex_to_physics;
-
-	const int mesh_vertex_count = mesh_vertices.size();
-	const int mesh_index_count = mesh_indices.size();
 
 	mesh_to_physics.resize(mesh_vertex_count);
 	for (int &index : mesh_to_physics) {
@@ -212,7 +222,8 @@ JPH::SoftBodySharedSettings *JoltSoftBody3D::_create_shared_settings() {
 	const float w1_plus_w2 = 2.0f * physics_vertices.size() / mass;
 
 	// Calculate time step of a single XPBD iteration
-	const float dt = 1.0f / Engine::get_singleton()->get_user_physics_ticks_per_second() / simulation_precision;
+	const int iterations = MAX(simulation_precision, 1);
+	const float dt = 1.0f / Engine::get_singleton()->get_user_physics_ticks_per_second() / iterations;
 
 	// Now calculate the compliance
 	const float inverse_stiffness = dt * dt * (1.0f / stiffness_coefficient - 1.0f) * w1_plus_w2;
@@ -349,13 +360,15 @@ void JoltSoftBody3D::_update_damping() {
 }
 
 void JoltSoftBody3D::_update_simulation_precision() {
+	const JPH::uint32 iterations = (JPH::uint32)MAX(simulation_precision, 1);
+
 	if (!in_space()) {
-		jolt_settings->mNumIterations = (JPH::uint32)simulation_precision;
+		jolt_settings->mNumIterations = iterations;
 		return;
 	}
 
 	JPH::SoftBodyMotionProperties &motion_properties = static_cast<JPH::SoftBodyMotionProperties &>(*jolt_body->GetMotionPropertiesUnchecked());
-	motion_properties.SetNumIterations((JPH::uint32)simulation_precision);
+	motion_properties.SetNumIterations(iterations);
 }
 
 void JoltSoftBody3D::_update_group_filter() {
@@ -583,11 +596,13 @@ void JoltSoftBody3D::set_is_sleep_allowed(bool p_enabled) {
 }
 
 void JoltSoftBody3D::set_simulation_precision(int p_precision) {
+	ERR_FAIL_COND_MSG(p_precision < 1, vformat("Failed to set simulation precision to %d for '%s'. Value must be at least 1.", p_precision, to_string()));
+
 	if (unlikely(simulation_precision == p_precision)) {
 		return;
 	}
 
-	simulation_precision = MAX(p_precision, 0);
+	simulation_precision = p_precision;
 
 	_simulation_precision_changed();
 }

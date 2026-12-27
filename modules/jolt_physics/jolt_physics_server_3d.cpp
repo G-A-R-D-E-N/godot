@@ -1116,6 +1116,7 @@ void JoltPhysicsServer3D::soft_body_set_ray_pickable(RID p_body, bool p_enable) 
 void JoltPhysicsServer3D::soft_body_set_simulation_precision(RID p_body, int p_precision) {
 	JoltSoftBody3D *body = soft_body_owner.get_or_null(p_body);
 	ERR_FAIL_NULL(body);
+	ERR_FAIL_COND_MSG(p_precision < 1, vformat("Failed to set soft body simulation precision to %d. Value must be at least 1.", p_precision));
 
 	return body->set_simulation_precision(p_precision);
 }
