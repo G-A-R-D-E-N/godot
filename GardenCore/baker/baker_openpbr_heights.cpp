@@ -138,8 +138,9 @@ bool is_constant_normal_rg(const uint8_t *p_rgba, int p_w, int p_h) {
 	}
 	const uint8_t r0 = p_rgba[0];
 	const uint8_t g0 = p_rgba[1];
-	for (size_t i = 1u; i < count; i++) {
-		if (p_rgba[i * 4u + 0u] != r0 || p_rgba[i * 4u + 1u] != g0) {
+	const uint8_t *px = p_rgba + 4u;
+	for (size_t i = 1u; i < count; i++, px += 4u) {
+		if (px[0] != r0 || px[1] != g0) {
 			return false;
 		}
 	}
@@ -295,14 +296,7 @@ bool prepare_normal_pixels(HeightBatchItem &r_item, std::vector<uint8_t> &r_rgba
 	return fail_item(r_item, HEIGHT_FAILED, "missing dds_bytes and normal_rgba8");
 }
 
-void build_height_bake_job(HeightBatchItem &r_item, const std::vector<uint8_t> &p_rgba) {
-	Vector<uint8_t> px_buf;
-	if (px_buf.resize(static_cast<int64_t>(p_rgba.size())) != OK) {
-		fail_item(r_item, HEIGHT_FAILED, "out of memory allocating normal pixel buffer");
-		return;
-	}
-	std::memcpy(px_buf.ptrw(), p_rgba.data(), p_rgba.size());
-
+void finish_height_bake_job(HeightBatchItem &r_item, Vector<uint8_t> &&p_px_buf) {
 	float max_res_f = r_item.max_residual > 0.0 ? static_cast<float>(r_item.max_residual) : 0.0f;
 	if (max_res_f > 0.0f && static_cast<double>(max_res_f) < r_item.max_residual) {
 		max_res_f = std::nextafter(max_res_f, std::numeric_limits<float>::infinity());
@@ -314,7 +308,7 @@ void build_height_bake_job(HeightBatchItem &r_item, const std::vector<uint8_t> &
 
 	r_item.baker_job.kind = JOB_NORMAL_TO_HEIGHT;
 	NormalToHeightJob &nj = r_item.baker_job.normal_height;
-	nj.normal_pixels = px_buf;
+	nj.normal_pixels = std::move(p_px_buf);
 	nj.width = r_item.width;
 	nj.height = r_item.height;
 	nj.bytes_per_pixel = 4;
@@ -330,8 +324,52 @@ void build_height_bake_job(HeightBatchItem &r_item, const std::vector<uint8_t> &
 	r_item.needs_bake = true;
 }
 
+void build_height_bake_job(HeightBatchItem &r_item, const std::vector<uint8_t> &p_rgba) {
+	Vector<uint8_t> px_buf;
+	if (px_buf.resize(static_cast<int64_t>(p_rgba.size())) != OK) {
+		fail_item(r_item, HEIGHT_FAILED, "out of memory allocating normal pixel buffer");
+		return;
+	}
+	std::memcpy(px_buf.ptrw(), p_rgba.data(), p_rgba.size());
+	finish_height_bake_job(r_item, std::move(px_buf));
+}
+
 void height_prep_cb(void *p_ud, uint32_t p_idx) {
 	HeightBatchItem &item = static_cast<HeightBatchItem *>(p_ud)[p_idx];
+	if (!item.normal_rgba8.is_empty()) {
+		item.width = item.normal_width;
+		item.height = item.normal_height;
+		if (!is_pow2_pos(item.width) || !is_pow2_pos(item.height) || item.width > 16384 || item.height > 16384 || std::min(item.width, item.height) < item.min_dim) {
+			fail_item(item, HEIGHT_UNUSABLE, "normal_rgba8 dimensions are not power-of-two or below min_dim");
+			return;
+		}
+		const size_t expected = static_cast<size_t>(item.width) * static_cast<size_t>(item.height) * 4u;
+		if (static_cast<size_t>(item.normal_rgba8.size()) < expected) {
+			fail_item(item, HEIGHT_UNUSABLE, "normal_rgba8 buffer shorter than dimensions");
+			return;
+		}
+		if (is_constant_normal_rg(item.normal_rgba8.ptr(), item.width, item.height)) {
+			int solved_w = 0, solved_h = 0;
+			compute_solved_dims(item.width, item.height, item.max_dim, solved_w, solved_h);
+			item.width = solved_w;
+			item.height = solved_h;
+			fail_item(item, HEIGHT_FLAT, "flat normal map");
+			return;
+		}
+		if (static_cast<size_t>(item.normal_rgba8.size()) == expected) {
+			Vector<uint8_t> px_buf = item.normal_rgba8;
+			finish_height_bake_job(item, std::move(px_buf));
+			return;
+		}
+		Vector<uint8_t> px_buf;
+		if (px_buf.resize(static_cast<int64_t>(expected)) != OK) {
+			fail_item(item, HEIGHT_FAILED, "out of memory allocating normal pixel buffer");
+			return;
+		}
+		std::memcpy(px_buf.ptrw(), item.normal_rgba8.ptr(), expected);
+		finish_height_bake_job(item, std::move(px_buf));
+		return;
+	}
 	std::vector<uint8_t> rgba;
 	if (!prepare_normal_pixels(item, rgba)) {
 		return;
@@ -442,7 +480,7 @@ void height_r32f_norm_cb(void *p_ud, uint32_t p_idx) {
 		fail_item(it, HEIGHT_FAILED, "R32F height normalization failed");
 		return;
 	}
-	(*ctx.r8_outputs)[p_idx] = r8;
+	(*ctx.r8_outputs)[p_idx] = std::move(r8);
 }
 
 void run_r32f_fallback_wave(IBakerBackend *p_backend, std::vector<HeightBatchItem> &r_items,

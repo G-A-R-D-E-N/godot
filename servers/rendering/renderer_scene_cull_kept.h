@@ -194,9 +194,15 @@ struct KeptCullBlocks {
 	}
 
 	static _FORCE_INLINE_ uint32_t count_bits(uint64_t p_bits) {
+#if defined(_MSC_VER) && defined(_WIN64) && !defined(__clang__)
+		return uint32_t(__popcnt64(p_bits));
+#elif defined(__GNUC__) || defined(__clang__)
+		return uint32_t(__builtin_popcountll(p_bits));
+#else
 		p_bits = p_bits - ((p_bits >> 1) & 0x5555555555555555ull);
 		p_bits = (p_bits & 0x3333333333333333ull) + ((p_bits >> 2) & 0x3333333333333333ull);
 		return uint32_t((((p_bits + (p_bits >> 4)) & 0x0F0F0F0F0F0F0F0Full) * 0x0101010101010101ull) >> 56);
+#endif
 	}
 
 	static _FORCE_INLINE_ uint32_t first_bit(uint64_t p_bits) {
@@ -204,6 +210,8 @@ struct KeptCullBlocks {
 		unsigned long index = 0;
 		_BitScanForward64(&index, p_bits);
 		return uint32_t(index);
+#elif defined(__GNUC__) || defined(__clang__)
+		return uint32_t(__builtin_ctzll(p_bits));
 #else
 		return count_bits((p_bits & (~p_bits + 1)) - 1);
 #endif
