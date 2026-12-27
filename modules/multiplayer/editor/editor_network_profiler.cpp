@@ -94,8 +94,9 @@ void EditorNetworkProfiler::_update_theme_item_cache() {
 	theme_cache.incoming_bandwidth_icon = get_theme_icon(SNAME("ArrowDown"), EditorStringName(EditorIcons));
 	theme_cache.outgoing_bandwidth_icon = get_theme_icon(SNAME("ArrowUp"), EditorStringName(EditorIcons));
 
-	theme_cache.incoming_bandwidth_color = get_theme_color(SceneStringName(font_color), EditorStringName(Editor));
-	theme_cache.outgoing_bandwidth_color = get_theme_color(SceneStringName(font_color), EditorStringName(Editor));
+	const Color font_color = get_theme_color(SceneStringName(font_color), EditorStringName(Editor));
+	theme_cache.incoming_bandwidth_color = font_color;
+	theme_cache.outgoing_bandwidth_color = font_color;
 }
 
 void EditorNetworkProfiler::_refresh() {
@@ -113,6 +114,8 @@ void EditorNetworkProfiler::refresh_rpc_data() {
 	TreeItem *root = counters_display->create_item();
 	int cols = counters_display->get_columns();
 
+	const String rpc_fmt = TTR("%d (%s)");
+
 	for (const KeyValue<ObjectID, RPCNodeInfo> &E : rpc_data) {
 		TreeItem *node = counters_display->create_item(root);
 
@@ -121,8 +124,8 @@ void EditorNetworkProfiler::refresh_rpc_data() {
 		}
 
 		node->set_text(0, E.value.node_path);
-		node->set_text(1, E.value.incoming_rpc == 0 ? "-" : vformat(TTR("%d (%s)"), E.value.incoming_rpc, String::humanize_size(E.value.incoming_size)));
-		node->set_text(2, E.value.outgoing_rpc == 0 ? "-" : vformat(TTR("%d (%s)"), E.value.outgoing_rpc, String::humanize_size(E.value.outgoing_size)));
+		node->set_text(1, E.value.incoming_rpc == 0 ? "-" : vformat(rpc_fmt, E.value.incoming_rpc, String::humanize_size(E.value.incoming_size)));
+		node->set_text(2, E.value.outgoing_rpc == 0 ? "-" : vformat(rpc_fmt, E.value.outgoing_rpc, String::humanize_size(E.value.outgoing_size)));
 	}
 }
 
@@ -157,7 +160,7 @@ void EditorNetworkProfiler::refresh_replication_data() {
 		node->set_tooltip_text(1, sync_info.path);
 
 		int cfg_idx = cfg_info.path.find("::");
-		if (cfg_info.path.begins_with("res://") && ResourceLoader::exists(cfg_info.path) && cfg_idx > 0) {
+		if (cfg_idx > 0 && cfg_info.path.begins_with("res://") && ResourceLoader::exists(cfg_info.path)) {
 			String res_idstr = cfg_info.path.substr(cfg_idx + 2).replace("SceneReplicationConfig_", "");
 			String scene_path = cfg_info.path.substr(0, cfg_idx);
 			node->set_text(2, vformat("%s (%s)", res_idstr, scene_path.get_file()));
@@ -176,8 +179,10 @@ void EditorNetworkProfiler::refresh_replication_data() {
 
 Array EditorNetworkProfiler::pop_missing_node_data() {
 	Array out;
+	out.resize(missing_node_data.size());
+	int idx = 0;
 	for (const ObjectID &id : missing_node_data) {
-		out.push_back(id);
+		out[idx++] = id;
 	}
 	missing_node_data.clear();
 	return out;
@@ -264,17 +269,18 @@ void EditorNetworkProfiler::add_rpc_frame_data(const RPCNodeInfo &p_frame) {
 		clear_button->set_disabled(false);
 	}
 	dirty = true;
-	if (!rpc_data.has(p_frame.node)) {
-		rpc_data.insert(p_frame.node, p_frame);
+	RPCNodeInfo *info = rpc_data.getptr(p_frame.node);
+	if (!info) {
+		info = &rpc_data.insert(p_frame.node, p_frame)->value;
 	} else {
-		rpc_data[p_frame.node].incoming_rpc += p_frame.incoming_rpc;
-		rpc_data[p_frame.node].outgoing_rpc += p_frame.outgoing_rpc;
+		info->incoming_rpc += p_frame.incoming_rpc;
+		info->outgoing_rpc += p_frame.outgoing_rpc;
 	}
 	if (p_frame.incoming_rpc) {
-		rpc_data[p_frame.node].incoming_size = p_frame.incoming_size / p_frame.incoming_rpc;
+		info->incoming_size = p_frame.incoming_size / p_frame.incoming_rpc;
 	}
 	if (p_frame.outgoing_rpc) {
-		rpc_data[p_frame.node].outgoing_size = p_frame.outgoing_size / p_frame.outgoing_rpc;
+		info->outgoing_size = p_frame.outgoing_size / p_frame.outgoing_rpc;
 	}
 }
 
@@ -283,18 +289,18 @@ void EditorNetworkProfiler::add_sync_frame_data(const SyncInfo &p_frame) {
 		clear_button->set_disabled(false);
 	}
 	dirty = true;
-	if (!sync_data.has(p_frame.synchronizer)) {
-		sync_data[p_frame.synchronizer] = p_frame;
+	SyncInfo *info = sync_data.getptr(p_frame.synchronizer);
+	if (!info) {
+		info = &sync_data.insert(p_frame.synchronizer, p_frame)->value;
 	} else {
-		sync_data[p_frame.synchronizer].incoming_syncs += p_frame.incoming_syncs;
-		sync_data[p_frame.synchronizer].outgoing_syncs += p_frame.outgoing_syncs;
+		info->incoming_syncs += p_frame.incoming_syncs;
+		info->outgoing_syncs += p_frame.outgoing_syncs;
 	}
-	SyncInfo &info = sync_data[p_frame.synchronizer];
 	if (p_frame.incoming_syncs) {
-		info.incoming_size = p_frame.incoming_size / p_frame.incoming_syncs;
+		info->incoming_size = p_frame.incoming_size / p_frame.incoming_syncs;
 	}
 	if (p_frame.outgoing_syncs) {
-		info.outgoing_size = p_frame.outgoing_size / p_frame.outgoing_syncs;
+		info->outgoing_size = p_frame.outgoing_size / p_frame.outgoing_syncs;
 	}
 }
 
@@ -302,8 +308,9 @@ void EditorNetworkProfiler::set_bandwidth(int p_incoming, int p_outgoing) {
 	incoming_bandwidth = p_incoming;
 	outgoing_bandwidth = p_outgoing;
 
-	incoming_bandwidth_text->set_text(vformat(TTR("%s/s"), String::humanize_size(p_incoming)));
-	outgoing_bandwidth_text->set_text(vformat(TTR("%s/s"), String::humanize_size(p_outgoing)));
+	const String bw_fmt = TTR("%s/s");
+	incoming_bandwidth_text->set_text(vformat(bw_fmt, String::humanize_size(p_incoming)));
+	outgoing_bandwidth_text->set_text(vformat(bw_fmt, String::humanize_size(p_outgoing)));
 
 	// Make labels more prominent when the bandwidth is greater than 0 to attract user attention
 	incoming_bandwidth_text->add_theme_color_override(
