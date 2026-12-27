@@ -78,6 +78,8 @@ public:
 	const char *get_name() const override;
 	bool initialize(const UpscaleVulkanHandles &p_vk, const GardenUpscaling::UpscaleCapabilities &p_caps) override;
 	void shutdown() override;
+	// Prefer try_shutdown() / try_destroy_fg_contexts() to detect retained resources when teardown fails safely.
+	bool try_shutdown();
 	bool is_initialized() const override;
 	bool apply_config(const GardenUpscaling::UpscaleResolvedConfig &p_config, uint32_t p_output_width, uint32_t p_output_height) override;
 	bool query_optimal_render_size(
@@ -105,6 +107,7 @@ public:
 	bool create_fg_context(const FfxUpscaleAbi::ffxCreateContextDescFrameGeneration &p_desc, bool p_request_fsr4);
 	bool configure_fg(const FfxUpscaleAbi::ffxConfigureDescFrameGeneration &p_desc);
 	void destroy_fg_contexts();
+	bool try_destroy_fg_contexts();
 	bool dispatch_fg_prepare(const FfxUpscaleAbi::ffxDispatchDescFrameGenerationPrepareV2 &p_desc);
 	bool register_fg_ui_resource(const FfxUpscaleAbi::FfxApiResource &p_ui_resource, uint32_t p_flags);
 
@@ -124,7 +127,8 @@ private:
 	bool _configure_fg_locked(const FfxUpscaleAbi::ffxConfigureDescFrameGeneration &p_desc);
 	bool _wait_fg_presents_locked();
 	bool _ensure_upscale_context_locked(const UpscaleContextKey &p_key);
-	void _destroy_upscale_context_locked();
+	bool _destroy_upscale_context_locked();
+	bool _destroy_fg_context_only_locked();
 	bool _destroy_fg_contexts_locked();
 	bool _shutdown_locked();
 
@@ -135,7 +139,9 @@ private:
 	bool allow_fsr4_sr = false;
 	bool allow_fsr4_fg = false;
 	bool active_fsr4 = false;
+	bool upscale_verified = false;
 	bool active_fsr4_fg = false;
+	bool fg_ctx_verified = false;
 	bool fg_configured = false;
 	bool fg_swapchain_degraded = false;
 

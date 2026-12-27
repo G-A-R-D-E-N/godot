@@ -164,6 +164,11 @@ std::shared_ptr<void> DlssStreamlineBackend::_acquire_owner_lease_locked() const
 	return owner_lease_fn(owner_lease_user_data);
 }
 
+bool DlssStreamlineBackend::is_pre_device_initialized() const {
+	std::lock_guard<std::mutex> lock(state_mutex);
+	return initialized;
+}
+
 bool DlssStreamlineBackend::is_initialized() const {
 	std::lock_guard<std::mutex> lock(state_mutex);
 	return initialized && device_bound && _acquire_owner_lease_locked() != nullptr;
@@ -466,12 +471,8 @@ bool DlssStreamlineBackend::attach_initialized(
 	return true;
 }
 
-bool DlssStreamlineBackend::initialize(const UpscaleVulkanHandles &p_vk, const GardenUpscaling::UpscaleCapabilities &p_caps) {
-	std::lock_guard<std::mutex> lock(state_mutex);
-	_shutdown_locked();
-	if (p_vk.vk_instance == nullptr || p_vk.vk_physical_device == nullptr || p_vk.vk_device == nullptr) {
-		return false;
-	}
+// Caller must hold state_mutex and have already called _shutdown_locked().
+bool DlssStreamlineBackend::_init_pre_device_locked(const GardenUpscaling::UpscaleCapabilities &p_caps) {
 	{
 		std::lock_guard<std::mutex> owner_lock(s_sl_owner_mutex);
 		if (s_sl_external_owner || s_sl_process_initialized) {
@@ -522,7 +523,23 @@ bool DlssStreamlineBackend::initialize(const UpscaleVulkanHandles &p_vk, const G
 		return false;
 	}
 	initialized = true;
+	device_bound = false;
 	owns_sl_lifetime = true;
+	++lifecycle_gen;
+	return true;
+}
+
+bool DlssStreamlineBackend::_bind_vulkan_device_locked(const UpscaleVulkanHandles &p_vk, const GardenUpscaling::UpscaleCapabilities &p_caps) {
+	if (!initialized || !owns_sl_lifetime || device_bound) {
+		return false;
+	}
+	if (p_vk.vk_instance == nullptr || p_vk.vk_physical_device == nullptr || p_vk.vk_device == nullptr) {
+		return false;
+	}
+	max_hw_dlss_mfg_frames = p_caps.hw_dlss_mfg_3x_4x ? 3u : (p_caps.hw_dlss_fg_2x ? 1u : 0u);
+	has_explicit_caps_ceiling = (p_caps.max_dlss_mfg_frames > 0u);
+	explicit_caps_ceiling = std::min(p_caps.max_dlss_mfg_frames, max_hw_dlss_mfg_frames);
+	caps_max_dlss_mfg_frames = 0;
 
 	_probe_loaded_features(p_vk.vk_physical_device, runtime_probes);
 
@@ -554,9 +571,29 @@ bool DlssStreamlineBackend::initialize(const UpscaleVulkanHandles &p_vk, const G
 	return true;
 }
 
+bool DlssStreamlineBackend::init_pre_device(const GardenUpscaling::UpscaleCapabilities &p_caps) {
+	std::lock_guard<std::mutex> lock(state_mutex);
+	_shutdown_locked();
+	return _init_pre_device_locked(p_caps);
+}
+
+bool DlssStreamlineBackend::bind_vulkan_device(const UpscaleVulkanHandles &p_vk, const GardenUpscaling::UpscaleCapabilities &p_caps) {
+	std::lock_guard<std::mutex> lock(state_mutex);
+	return _bind_vulkan_device_locked(p_vk, p_caps);
+}
+
+bool DlssStreamlineBackend::initialize(const UpscaleVulkanHandles &p_vk, const GardenUpscaling::UpscaleCapabilities &p_caps) {
+	std::lock_guard<std::mutex> lock(state_mutex);
+	_shutdown_locked();
+	if (p_vk.vk_instance == nullptr || p_vk.vk_physical_device == nullptr || p_vk.vk_device == nullptr) {
+		return false;
+	}
+	return _init_pre_device_locked(p_caps) && _bind_vulkan_device_locked(p_vk, p_caps);
+}
+
 void DlssStreamlineBackend::_shutdown_locked() {
 	++lifecycle_gen;
-	if (initialized && flush_idle_fn != nullptr) {
+	if (initialized && device_bound && flush_idle_fn != nullptr) {
 		flush_idle_fn(flush_idle_user_data);
 	}
 	if (initialized && fn_sl_free_resources != nullptr && device_bound) {

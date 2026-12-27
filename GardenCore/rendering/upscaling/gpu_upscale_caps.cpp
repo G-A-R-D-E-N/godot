@@ -552,6 +552,84 @@ static bool is_intel_arc_id(uint32_t p_device_id) {
 	}
 }
 
+static bool match_ci_token_at(std::string_view p_name, size_t p_pos, std::string_view p_token, size_t &r_end) {
+	if (p_pos + p_token.size() > p_name.size()) {
+		return false;
+	}
+	for (size_t j = 0; j < p_token.size(); j++) {
+		if (ascii_lower(p_name[p_pos + j]) != ascii_lower(p_token[j])) {
+			return false;
+		}
+	}
+	const size_t end = p_pos + p_token.size();
+	if (end < p_name.size() && is_ascii_alnum(p_name[end])) {
+		return false;
+	}
+	r_end = end;
+	return true;
+}
+
+static bool is_workstation_ada_sep(char p_c) {
+	return p_c == ' ' || p_c == '\t' || p_c == '-' || p_c == '/' || p_c == '(' || p_c == ')';
+}
+
+static bool contains_rtx_workstation_ada(std::string_view p_name) {
+	static constexpr std::string_view kModels[] = {
+		"500", "1000", "2000", "3000", "3500", "4000", "4500", "5000", "6000"
+	};
+	static constexpr std::string_view kModifiers[] = {
+		"sff", "laptop", "mobile", "embedded", "gpu", "workstation"
+	};
+	for (size_t i = 0; i + 3 < p_name.size(); i++) {
+		if (i > 0 && is_ascii_alnum(p_name[i - 1])) {
+			continue;
+		}
+		if (ascii_lower(p_name[i]) != 'r' ||
+				ascii_lower(p_name[i + 1]) != 't' ||
+				ascii_lower(p_name[i + 2]) != 'x') {
+			continue;
+		}
+		size_t k = i + 3;
+		while (k < p_name.size() && (p_name[k] == ' ' || p_name[k] == '\t')) {
+			k++;
+		}
+		size_t after_model = 0;
+		bool matched_model = false;
+		for (std::string_view model : kModels) {
+			if (match_ci_token_at(p_name, k, model, after_model)) {
+				matched_model = true;
+				break;
+			}
+		}
+		if (!matched_model) {
+			continue;
+		}
+		size_t cur = after_model;
+		for (;;) {
+			while (cur < p_name.size() && is_workstation_ada_sep(p_name[cur])) {
+				cur++;
+			}
+			size_t ada_end = 0;
+			if (match_ci_token_at(p_name, cur, "ada", ada_end)) {
+				return true;
+			}
+			bool matched_mod = false;
+			for (std::string_view mod : kModifiers) {
+				size_t mod_end = 0;
+				if (match_ci_token_at(p_name, cur, mod, mod_end)) {
+					cur = mod_end;
+					matched_mod = true;
+					break;
+				}
+			}
+			if (!matched_mod) {
+				break;
+			}
+		}
+	}
+	return false;
+}
+
 static bool contains_rtx_workstation_ampere(std::string_view p_name) {
 	for (size_t i = 0; i + 5 < p_name.size(); i++) {
 		if (i > 0 && is_ascii_alnum(p_name[i - 1])) {
@@ -607,6 +685,9 @@ static GpuArchitecture classify_nvidia_name_fallback(std::string_view p_name) {
 	}
 	if (contains_rtx_workstation_ampere(p_name)) {
 		return GpuArchitecture::NvidiaAmpere;
+	}
+	if (contains_rtx_workstation_ada(p_name)) {
+		return GpuArchitecture::NvidiaAda;
 	}
 	if (contains_rtx_series(p_name, '5', '0')) {
 		return contains_token_ci(p_name, "ada") ? GpuArchitecture::NvidiaAda : GpuArchitecture::NvidiaBlackwell;
@@ -1010,10 +1091,14 @@ UpscaleResolvedConfig clamp_request(const UpscaleCapabilities &p_caps, const Ups
 	const uint32_t requested_mult = std::clamp(p_request.frame_gen_multiplier, 1u, 4u);
 	switch (p_request.frame_gen) {
 		case FrameGenTech::DlssFg:
-			if (p_caps.supports_dlss_fg_2x) {
+			if (requested_mult <= 1u) {
+				out.frame_gen = FrameGenTech::None;
+				out.frame_gen_multiplier = 1u;
+				out.frame_gen_dynamic = false;
+			} else if (p_caps.supports_dlss_fg_2x) {
 				out.frame_gen = FrameGenTech::DlssFg;
 				const uint32_t allowed_mult = 1u + p_caps.max_dlss_mfg_frames;
-				out.frame_gen_multiplier = std::max(2u, std::min(requested_mult, std::min(allowed_mult, 4u)));
+				out.frame_gen_multiplier = std::min(requested_mult, std::min(allowed_mult, 4u));
 				out.frame_gen_dynamic = p_request.frame_gen_dynamic && p_caps.dynamic_mfg_supported;
 				if (out.frame_gen_multiplier < requested_mult) {
 					out.fallback_applied = true;
@@ -1047,7 +1132,11 @@ UpscaleResolvedConfig clamp_request(const UpscaleCapabilities &p_caps, const Ups
 			}
 			break;
 		case FrameGenTech::Fsr4Fg:
-			if (p_caps.supports_fsr4_fg) {
+			if (requested_mult <= 1u) {
+				out.frame_gen = FrameGenTech::None;
+				out.frame_gen_multiplier = 1u;
+				out.frame_gen_dynamic = false;
+			} else if (p_caps.supports_fsr4_fg) {
 				out.frame_gen = FrameGenTech::Fsr4Fg;
 				out.frame_gen_multiplier = 2u;
 			} else if (p_caps.supports_fsr3_fg) {
@@ -1067,7 +1156,11 @@ UpscaleResolvedConfig clamp_request(const UpscaleCapabilities &p_caps, const Ups
 			}
 			break;
 		case FrameGenTech::Fsr3Fg:
-			if (p_caps.supports_fsr3_fg) {
+			if (requested_mult <= 1u) {
+				out.frame_gen = FrameGenTech::None;
+				out.frame_gen_multiplier = 1u;
+				out.frame_gen_dynamic = false;
+			} else if (p_caps.supports_fsr3_fg) {
 				out.frame_gen = FrameGenTech::Fsr3Fg;
 				out.frame_gen_multiplier = 2u;
 			} else {

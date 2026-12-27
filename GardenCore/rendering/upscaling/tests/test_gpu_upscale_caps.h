@@ -85,6 +85,7 @@ TEST_CASE("[GardenCore][Upscaling] Architecture matrix by exact PCI IDs") {
 		const UpscaleCapabilities c = evaluate_upscale_capabilities(0x10DEu, dev_id, "RTX 5090 Spoof", all);
 		CHECK(c.architecture == GpuArchitecture::NvidiaAda);
 		CHECK_FALSE(c.used_name_fallback);
+		CHECK_FALSE(c.probe_dlss_nr_supported);
 		CHECK_FALSE(c.supports_dlss_5_nr);
 		CHECK_FALSE(c.supports_dlss_mfg_3x_4x);
 		CHECK(c.supports_dlss_fg_2x);
@@ -206,7 +207,28 @@ TEST_CASE("[GardenCore][Upscaling] Fallback scoping, workstation names, Reflex g
 
 	CHECK(classify_gpu_architecture(0x10DEu, 0, "NVIDIA Quadro RTX 5000") == GpuArchitecture::NvidiaTuring);
 	CHECK(classify_gpu_architecture(0x10DEu, 0, "NVIDIA Quadro RTX 4000") == GpuArchitecture::NvidiaTuring);
+	CHECK(classify_gpu_architecture(0x10DEu, 0, "RTX 6000 Ada Generation") == GpuArchitecture::NvidiaAda);
 	CHECK(classify_gpu_architecture(0x10DEu, 0, "NVIDIA RTX 5000 Ada Generation") == GpuArchitecture::NvidiaAda);
+	CHECK(classify_gpu_architecture(0x10DEu, 0, "RTX 4500 Ada") == GpuArchitecture::NvidiaAda);
+	CHECK(classify_gpu_architecture(0x10DEu, 0, "RTX 4000 SFF Ada Generation") == GpuArchitecture::NvidiaAda);
+	CHECK(classify_gpu_architecture(0x10DEu, 0, "RTX 3500 Ada Laptop GPU") == GpuArchitecture::NvidiaAda);
+	CHECK(classify_gpu_architecture(0x10DEu, 0, "RTX 2000 Ada") == GpuArchitecture::NvidiaAda);
+	CHECK(classify_gpu_architecture(0x10DEu, 0, "RTX 1000 Ada") == GpuArchitecture::NvidiaAda);
+	CHECK(classify_gpu_architecture(0x10DEu, 0, "RTX 500 Ada") == GpuArchitecture::NvidiaAda);
+	CHECK(classify_gpu_architecture(0x10DEu, 0, "RTX 5000 (Ada)") == GpuArchitecture::NvidiaAda);
+	CHECK(classify_gpu_architecture(0x10DEu, 0, "RTX 5000-Ada") == GpuArchitecture::NvidiaAda);
+	CHECK(classify_gpu_architecture(0x10DEu, 0, "RTX 6000 (Ada)") == GpuArchitecture::NvidiaAda);
+	CHECK(classify_gpu_architecture(0x10DEu, 0, "RTX 4000-Ada") == GpuArchitecture::NvidiaAda);
+	CHECK(classify_gpu_architecture(0x10DEu, 0, "RTX 5000 Blackwell") == GpuArchitecture::NvidiaBlackwell);
+	CHECK(classify_gpu_architecture(0x10DEu, 0, "RTX 5090 Adapter") == GpuArchitecture::NvidiaBlackwell);
+	CHECK(classify_gpu_architecture(0x10DEu, 0, "Quadro RTX 5000") == GpuArchitecture::NvidiaTuring);
+	CHECK(classify_gpu_architecture(0x10DEu, 0, "L40 Ada") == GpuArchitecture::NvidiaOlder);
+	CHECK(classify_gpu_architecture(0x10DEu, 0, "RTX 6000") == GpuArchitecture::Unknown);
+	{
+		bool used_fb = false;
+		CHECK(classify_gpu_architecture(0x10DEu, 0u, "RTX 6000 Ada Generation", &used_fb) == GpuArchitecture::NvidiaAda);
+		CHECK(used_fb);
+	}
 	CHECK(classify_gpu_architecture(0x10DEu, 0, "NVIDIA RTX A6000") == GpuArchitecture::NvidiaAmpere);
 	CHECK(classify_gpu_architecture(0x10DEu, 0, "NVIDIA RTX 3050Ti Laptop GPU") == GpuArchitecture::NvidiaAmpere);
 	CHECK(classify_gpu_architecture(0x10DEu, 0, "Microsoft Basic Render Adapter") == GpuArchitecture::Unknown);
@@ -271,6 +293,45 @@ TEST_CASE("[GardenCore][Upscaling] Fallback scoping, workstation names, Reflex g
 	CHECK_FALSE(clamped.neural_rendering);
 	CHECK_FALSE(clamped.ray_reconstruction);
 	CHECK(clamped.low_latency == LowLatencyTech::None);
+
+	const UpscaleCapabilities bw_all = evaluate_upscale_capabilities(0x10DEu, 0x2C05u, "RTX 5070 Ti", all);
+	const UpscaleCapabilities rdna4_all = evaluate_upscale_capabilities(0x1002u, 0x7550u, "AMD Radeon RX 9070", all);
+	for (uint32_t off_mult : { 0u, 1u }) {
+		UpscaleRequest off_dlss;
+		off_dlss.frame_gen = FrameGenTech::DlssFg;
+		off_dlss.frame_gen_multiplier = off_mult;
+		off_dlss.frame_gen_dynamic = true;
+		const UpscaleResolvedConfig res_dlss = clamp_request(bw_all, off_dlss);
+		CHECK(res_dlss.frame_gen == FrameGenTech::None);
+		CHECK(res_dlss.frame_gen_multiplier == 1u);
+		CHECK_FALSE(res_dlss.frame_gen_dynamic);
+		CHECK_FALSE(res_dlss.fallback_applied);
+
+		UpscaleRequest off_fsr4;
+		off_fsr4.frame_gen = FrameGenTech::Fsr4Fg;
+		off_fsr4.frame_gen_multiplier = off_mult;
+		const UpscaleResolvedConfig res_fsr4 = clamp_request(rdna4_all, off_fsr4);
+		CHECK(res_fsr4.frame_gen == FrameGenTech::None);
+		CHECK(res_fsr4.frame_gen_multiplier == 1u);
+		CHECK_FALSE(res_fsr4.fallback_applied);
+
+		UpscaleRequest off_fsr3;
+		off_fsr3.frame_gen = FrameGenTech::Fsr3Fg;
+		off_fsr3.frame_gen_multiplier = off_mult;
+		const UpscaleResolvedConfig res_fsr3 = clamp_request(bw_all, off_fsr3);
+		CHECK(res_fsr3.frame_gen == FrameGenTech::None);
+		CHECK(res_fsr3.frame_gen_multiplier == 1u);
+		CHECK_FALSE(res_fsr3.fallback_applied);
+	}
+	{
+		UpscaleRequest req_2x;
+		req_2x.frame_gen = FrameGenTech::DlssFg;
+		req_2x.frame_gen_multiplier = 2u;
+		const UpscaleResolvedConfig res_2x = clamp_request(bw_all, req_2x);
+		CHECK(res_2x.frame_gen == FrameGenTech::DlssFg);
+		CHECK(res_2x.frame_gen_multiplier == 2u);
+		CHECK_FALSE(res_2x.fallback_applied);
+	}
 }
 
 } // namespace TestGpuUpscaleCaps

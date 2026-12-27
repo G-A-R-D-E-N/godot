@@ -55,7 +55,10 @@ public:
 
 	const char *get_name() const override { return "DLSS (Streamline 2.14.16)"; }
 	bool initialize(const UpscaleVulkanHandles &p_vk, const GardenUpscaling::UpscaleCapabilities &p_caps) override;
+	bool init_pre_device(const GardenUpscaling::UpscaleCapabilities &p_caps);
+	bool bind_vulkan_device(const UpscaleVulkanHandles &p_vk, const GardenUpscaling::UpscaleCapabilities &p_caps);
 	void shutdown() override;
+	bool is_pre_device_initialized() const;
 	bool is_initialized() const override;
 	bool apply_config(const GardenUpscaling::UpscaleResolvedConfig &p_config, uint32_t p_output_width, uint32_t p_output_height) override;
 	bool apply_config_with_rr_matrices(
@@ -139,6 +142,8 @@ private:
 			uint32_t p_output_height,
 			const SlUpscaleAbi::Float4x4 *p_world_to_camera_view,
 			const SlUpscaleAbi::Float4x4 *p_camera_view_to_world);
+	bool _init_pre_device_locked(const GardenUpscaling::UpscaleCapabilities &p_caps);
+	bool _bind_vulkan_device_locked(const UpscaleVulkanHandles &p_vk, const GardenUpscaling::UpscaleCapabilities &p_caps);
 	void _shutdown_locked();
 
 	mutable std::mutex state_mutex;

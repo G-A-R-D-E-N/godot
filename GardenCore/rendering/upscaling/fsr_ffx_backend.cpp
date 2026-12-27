@@ -150,7 +150,7 @@ bool FsrFfxBackend::is_fg_configured() const {
 
 bool FsrFfxBackend::is_fg_active() const {
 	std::lock_guard<std::mutex> lock(state_mutex);
-	return fg_ctx != nullptr && fg_configured && fg_swapchain_ctx != nullptr && !fg_swapchain_degraded;
+	return fg_ctx != nullptr && fg_ctx_verified && fg_configured && fg_swapchain_ctx != nullptr && !fg_swapchain_degraded;
 }
 
 bool FsrFfxBackend::is_fg_swapchain_degraded() const {
@@ -312,16 +312,22 @@ bool FsrFfxBackend::initialize(const UpscaleVulkanHandles &p_vk, const GardenUps
 	return true;
 }
 
-void FsrFfxBackend::_destroy_upscale_context_locked() {
+bool FsrFfxBackend::_destroy_upscale_context_locked() {
 	if (upscale_ctx != nullptr && flush_idle_fn != nullptr) {
 		flush_idle_fn(flush_idle_user_data);
 	}
 	if (upscale_ctx != nullptr && fn_destroy_context != nullptr) {
-		fn_destroy_context(&upscale_ctx, nullptr);
+		const FfxUpscaleAbi::ffxReturnCode_t rc = fn_destroy_context(&upscale_ctx, nullptr);
+		if (rc != FfxUpscaleAbi::FFX_API_RETURN_OK) {
+			print_line(vformat("[FFX] ERROR: Failed to destroy upscale context rc=%d; retaining context.", int(rc)));
+			return false;
+		}
 	}
 	upscale_ctx = nullptr;
+	upscale_verified = false;
 	active_fsr4 = false;
 	active_upscale_key = UpscaleContextKey();
+	return true;
 }
 
 bool FsrFfxBackend::_wait_fg_presents_locked() {
@@ -339,6 +345,21 @@ bool FsrFfxBackend::_wait_fg_presents_locked() {
 			return false;
 		}
 	}
+	return true;
+}
+
+bool FsrFfxBackend::_destroy_fg_context_only_locked() {
+	if (fg_ctx != nullptr && fn_destroy_context != nullptr) {
+		const FfxUpscaleAbi::ffxReturnCode_t rc = fn_destroy_context(&fg_ctx, nullptr);
+		if (rc != FfxUpscaleAbi::FFX_API_RETURN_OK) {
+			print_line(vformat("[FFX-FG] ERROR: Failed to destroy FG context rc=%d; retaining context.", int(rc)));
+			return false;
+		}
+	}
+	fg_ctx = nullptr;
+	fg_ctx_verified = false;
+	fg_configured = false;
+	active_fsr4_fg = false;
 	return true;
 }
 
@@ -364,14 +385,15 @@ bool FsrFfxBackend::_destroy_fg_contexts_locked() {
 		print_line("[FFX-FG] ERROR: Missing replacement swapchain destroyer; retaining degraded swapchain state.");
 		return false;
 	}
-	if (fg_ctx != nullptr && fn_destroy_context != nullptr) {
-		fn_destroy_context(&fg_ctx, nullptr);
+	if (!_destroy_fg_context_only_locked()) {
+		return false;
 	}
-	fg_ctx = nullptr;
-	fg_configured = false;
-	active_fsr4_fg = false;
 	if (fg_swapchain_ctx != nullptr && fn_destroy_context != nullptr) {
-		fn_destroy_context(&fg_swapchain_ctx, nullptr);
+		const FfxUpscaleAbi::ffxReturnCode_t rc = fn_destroy_context(&fg_swapchain_ctx, nullptr);
+		if (rc != FfxUpscaleAbi::FFX_API_RETURN_OK) {
+			print_line(vformat("[FFX-FG] ERROR: Failed to destroy FG swapchain context rc=%d; retaining swapchain state.", int(rc)));
+			return false;
+		}
 	}
 	fg_swapchain_ctx = nullptr;
 	if (fg_swapchain_fns.pOutDestroySwapchainFFXAPI != nullptr && fg_swapchain_handle != FfxUpscaleAbi::FfxVkSwapchainKHR{} && vk_handles.vk_device != nullptr) {
@@ -397,10 +419,10 @@ bool FsrFfxBackend::_destroy_fg_contexts_locked() {
 }
 
 bool FsrFfxBackend::_shutdown_locked() {
-	_destroy_upscale_context_locked();
+	const bool upscale_clean = _destroy_upscale_context_locked();
 	const bool fg_clean = _destroy_fg_contexts_locked();
-	if (!fg_clean) {
-		print_line("[FFX-FG] ERROR: Keeping FidelityFX runtime loaded because FG teardown could not complete safely.");
+	if (!upscale_clean || !fg_clean) {
+		print_line("[FFX] ERROR: Keeping FidelityFX runtime loaded because context teardown could not complete safely.");
 		return false;
 	}
 	initialized = false;
@@ -423,6 +445,11 @@ bool FsrFfxBackend::_shutdown_locked() {
 	return true;
 }
 
+bool FsrFfxBackend::try_shutdown() {
+	std::lock_guard<std::mutex> lock(state_mutex);
+	return _shutdown_locked();
+}
+
 void FsrFfxBackend::shutdown() {
 	std::lock_guard<std::mutex> lock(state_mutex);
 	_shutdown_locked();
@@ -441,7 +468,9 @@ bool FsrFfxBackend::apply_config(const GardenUpscaling::UpscaleResolvedConfig &p
 		} else {
 			const uint64_t provider_id = want_fsr4 ? fsr4_sr_version_id : fsr3_sr_version_id;
 			if (provider_id == 0) {
-				_destroy_upscale_context_locked();
+				if (!_destroy_upscale_context_locked()) {
+					return false;
+				}
 				ok = false;
 			} else {
 				UpscaleContextKey key;
@@ -457,13 +486,13 @@ bool FsrFfxBackend::apply_config(const GardenUpscaling::UpscaleResolvedConfig &p
 			}
 		}
 	} else {
-		_destroy_upscale_context_locked();
+		ok = _destroy_upscale_context_locked() && ok;
 	}
 
 	if (p_config.frame_gen == GardenUpscaling::FrameGenTech::Fsr4Fg) {
-		ok = ok && !fg_swapchain_degraded && (fg_ctx != nullptr && fg_configured && fg_swapchain_ctx != nullptr && active_fsr4_fg);
+		ok = ok && !fg_swapchain_degraded && (fg_ctx != nullptr && fg_ctx_verified && fg_configured && fg_swapchain_ctx != nullptr && active_fsr4_fg);
 	} else if (p_config.frame_gen == GardenUpscaling::FrameGenTech::Fsr3Fg) {
-		ok = ok && !fg_swapchain_degraded && (fg_ctx != nullptr && fg_configured && fg_swapchain_ctx != nullptr && !active_fsr4_fg);
+		ok = ok && !fg_swapchain_degraded && (fg_ctx != nullptr && fg_ctx_verified && fg_configured && fg_swapchain_ctx != nullptr && !active_fsr4_fg);
 	} else if (fg_ctx != nullptr && fg_configured) {
 		FfxUpscaleAbi::ffxConfigureDescFrameGeneration disable_desc = {};
 		disable_desc.swapChain = reinterpret_cast<void *>(fg_swapchain_handle);
@@ -500,10 +529,12 @@ bool FsrFfxBackend::_ensure_upscale_context_locked(const UpscaleContextKey &p_ke
 	if (!is_fsr4_id && !is_fsr3_id) {
 		return false;
 	}
-	if (upscale_ctx != nullptr && active_upscale_key == p_key) {
+	if (upscale_ctx != nullptr && upscale_verified && active_upscale_key == p_key) {
 		return true;
 	}
-	_destroy_upscale_context_locked();
+	if (!_destroy_upscale_context_locked()) {
+		return false;
+	}
 
 	FfxUpscaleAbi::ffxCreateBackendVKDesc backend = {};
 	backend.header.type = FfxUpscaleAbi::FFX_API_CREATE_CONTEXT_DESC_TYPE_BACKEND_VK;
@@ -550,9 +581,13 @@ bool FsrFfxBackend::_ensure_upscale_context_locked(const UpscaleContextKey &p_ke
 
 	const uint32_t expected_major = is_fsr4_id ? 4u : 3u;
 	if (!_verify_provider_version(upscale_ctx, p_key.provider_version_id, expected_major)) {
+		upscale_verified = false;
+		active_fsr4 = false;
+		active_upscale_key = UpscaleContextKey();
 		_destroy_upscale_context_locked();
 		return false;
 	}
+	upscale_verified = true;
 	active_fsr4 = is_fsr4_id;
 	active_upscale_key = p_key;
 	return true;
@@ -570,7 +605,7 @@ void FsrFfxBackend::destroy_upscale_context() {
 
 bool FsrFfxBackend::dispatch_upscale(const FfxUpscaleAbi::ffxDispatchDescUpscale &p_desc) {
 	std::lock_guard<std::mutex> lock(state_mutex);
-	if (upscale_ctx == nullptr || fn_dispatch == nullptr) {
+	if (upscale_ctx == nullptr || !upscale_verified || fn_dispatch == nullptr) {
 		return false;
 	}
 	return fn_dispatch(&upscale_ctx, &p_desc.header) == FfxUpscaleAbi::FFX_API_RETURN_OK;
@@ -646,17 +681,16 @@ bool FsrFfxBackend::create_fg_context(const FfxUpscaleAbi::ffxCreateContextDescF
 	if (!initialized || fg_swapchain_degraded || fn_create_context == nullptr) {
 		return false;
 	}
-	if (fg_ctx != nullptr && fn_destroy_context != nullptr) {
+	if (fg_ctx != nullptr) {
 		if (flush_idle_fn != nullptr) {
 			flush_idle_fn(flush_idle_user_data);
 		}
 		if (!_wait_fg_presents_locked()) {
 			return false;
 		}
-		fn_destroy_context(&fg_ctx, nullptr);
-		fg_ctx = nullptr;
-		fg_configured = false;
-		active_fsr4_fg = false;
+		if (!_destroy_fg_context_only_locked()) {
+			return false;
+		}
 	}
 	if (p_request_fsr4 && (!allow_fsr4_fg || !runtime_probes.has_ffx_fsr4_fg || fsr4_fg_version_id == 0)) {
 		return false;
@@ -690,26 +724,30 @@ bool FsrFfxBackend::create_fg_context(const FfxUpscaleAbi::ffxCreateContextDescF
 
 	if (fn_create_context(&fg_ctx, &create.header, nullptr) != FfxUpscaleAbi::FFX_API_RETURN_OK || fg_ctx == nullptr) {
 		fg_ctx = nullptr;
+		fg_ctx_verified = false;
+		fg_configured = false;
 		active_fsr4_fg = false;
 		return false;
 	}
 	const uint32_t expected_major = want_fsr4 ? 4u : 3u;
 	if (!_verify_provider_version(fg_ctx, provider_id, expected_major)) {
+		fg_ctx_verified = false;
+		fg_configured = false;
+		active_fsr4_fg = false;
 		if (flush_idle_fn != nullptr) {
 			flush_idle_fn(flush_idle_user_data);
 		}
-		fn_destroy_context(&fg_ctx, nullptr);
-		fg_ctx = nullptr;
-		active_fsr4_fg = false;
+		_destroy_fg_context_only_locked();
 		return false;
 	}
+	fg_ctx_verified = true;
 	active_fsr4_fg = want_fsr4;
 	fg_configured = false;
 	return true;
 }
 
 bool FsrFfxBackend::_configure_fg_locked(const FfxUpscaleAbi::ffxConfigureDescFrameGeneration &p_desc) {
-	if (fg_swapchain_degraded || fg_ctx == nullptr || fg_swapchain_ctx == nullptr || fn_configure == nullptr) {
+	if (fg_swapchain_degraded || fg_ctx == nullptr || !fg_ctx_verified || fg_swapchain_ctx == nullptr || fn_configure == nullptr) {
 		fg_configured = false;
 		return false;
 	}
@@ -727,6 +765,11 @@ bool FsrFfxBackend::configure_fg(const FfxUpscaleAbi::ffxConfigureDescFrameGener
 	return _configure_fg_locked(p_desc);
 }
 
+bool FsrFfxBackend::try_destroy_fg_contexts() {
+	std::lock_guard<std::mutex> lock(state_mutex);
+	return _destroy_fg_contexts_locked();
+}
+
 void FsrFfxBackend::destroy_fg_contexts() {
 	std::lock_guard<std::mutex> lock(state_mutex);
 	_destroy_fg_contexts_locked();
@@ -734,7 +777,7 @@ void FsrFfxBackend::destroy_fg_contexts() {
 
 bool FsrFfxBackend::dispatch_fg_prepare(const FfxUpscaleAbi::ffxDispatchDescFrameGenerationPrepareV2 &p_desc) {
 	std::lock_guard<std::mutex> lock(state_mutex);
-	if (fg_swapchain_degraded || fg_ctx == nullptr || fn_dispatch == nullptr) {
+	if (fg_swapchain_degraded || fg_ctx == nullptr || !fg_ctx_verified || fn_dispatch == nullptr) {
 		return false;
 	}
 	return fn_dispatch(&fg_ctx, &p_desc.header) == FfxUpscaleAbi::FFX_API_RETURN_OK;
