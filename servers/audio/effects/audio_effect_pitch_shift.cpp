@@ -92,11 +92,26 @@ void SMBPitchShift::PitchShift(float pitchShift, long numSampsToProcess, long ff
 	/* set up some handy variables */
 	fftFrameSize2 = fftFrameSize/2;
 	stepSize = fftFrameSize/osamp;
-	freqPerBin = sampleRate/(double)fftFrameSize;
-	expct = 2.*Math::PI*(double)stepSize/(double)fftFrameSize;
+	const double inv_fftFrameSize = 1.0 / (double)fftFrameSize;
+	freqPerBin = sampleRate * inv_fftFrameSize;
+	expct = 2.*Math::PI*(double)stepSize * inv_fftFrameSize;
 	inFifoLatency = fftFrameSize-stepSize;
 	if (gRover == 0) { gRover = inFifoLatency;
 }
+
+	const double two_pi_over_n = 2.0 * Math::PI * inv_fftFrameSize;
+	const double inv_pi = 1.0 / Math::PI;
+	const double osamp_over_2pi = (double)osamp / (2.0 * Math::PI);
+	const double inv_freqPerBin = 1.0 / freqPerBin;
+	const double two_pi_over_osamp = (2.0 * Math::PI) / (double)osamp;
+	const double synth_scale = 2.0 / (double)(fftFrameSize2 * osamp);
+	const bool use_win_lut = fftFrameSize > 0 && fftFrameSize <= 4096 && (gRover + numSampsToProcess >= fftFrameSize);
+	double win_lut[2049];
+	if (use_win_lut) {
+		for (k = 0; k <= fftFrameSize2; k++) {
+			win_lut[k] = -.5 * std::cos(two_pi_over_n * (double)k) + .5;
+		}
+	}
 
 	/* initialize our static arrays */
 
@@ -112,10 +127,21 @@ void SMBPitchShift::PitchShift(float pitchShift, long numSampsToProcess, long ff
 			gRover = inFifoLatency;
 
 			/* do windowing and re,im interleave */
-			for (k = 0; k < fftFrameSize;k++) {
-				window = -.5*std::cos(2.*Math::PI*(double)k/(double)fftFrameSize)+.5;
-				gFFTworksp[2*k] = gInFIFO[k] * window;
-				gFFTworksp[2*k+1] = 0.;
+			if (use_win_lut) {
+				for (k = 0; k <= fftFrameSize2; k++) {
+					gFFTworksp[2*k] = gInFIFO[k] * win_lut[k];
+					gFFTworksp[2*k+1] = 0.;
+				}
+				for (k = fftFrameSize2 + 1; k < fftFrameSize; k++) {
+					gFFTworksp[2*k] = gInFIFO[k] * win_lut[fftFrameSize - k];
+					gFFTworksp[2*k+1] = 0.;
+				}
+			} else {
+				for (k = 0; k < fftFrameSize;k++) {
+					window = -.5*std::cos(two_pi_over_n*(double)k)+.5;
+					gFFTworksp[2*k] = gInFIFO[k] * window;
+					gFFTworksp[2*k+1] = 0.;
+				}
 			}
 
 
@@ -141,17 +167,17 @@ void SMBPitchShift::PitchShift(float pitchShift, long numSampsToProcess, long ff
 				tmp -= (double)k*expct;
 
 				/* map delta phase into +/- Pi interval */
-				qpd = tmp/Math::PI;
+				qpd = tmp*inv_pi;
 				if (qpd >= 0) { qpd += qpd&1;
 				} else { qpd -= qpd&1;
 }
 				tmp -= Math::PI*(double)qpd;
 
 				/* get deviation from bin frequency from the +/- Pi interval */
-				tmp = osamp*tmp/(2.*Math::PI);
+				tmp = tmp*osamp_over_2pi;
 
 				/* compute the k-th partials' true frequency */
-				tmp = (double)k*freqPerBin + tmp*freqPerBin;
+				tmp = ((double)k + tmp)*freqPerBin;
 
 				/* store magnitude and true frequency in analysis arrays */
 				gAnaMagn[k] = magn;
@@ -187,10 +213,10 @@ void SMBPitchShift::PitchShift(float pitchShift, long numSampsToProcess, long ff
 				tmp -= (double)k*freqPerBin;
 
 				/* get bin deviation from freq deviation */
-				tmp /= freqPerBin;
+				tmp *= inv_freqPerBin;
 
 				/* take osamp into account */
-				tmp = 2.*Math::PI*tmp/osamp;
+				tmp = two_pi_over_osamp*tmp;
 
 				/* add the overlap phase advance back in */
 				tmp += (double)k*expct;
@@ -205,26 +231,38 @@ void SMBPitchShift::PitchShift(float pitchShift, long numSampsToProcess, long ff
 			}
 
 			/* zero negative frequencies */
-			for (k = fftFrameSize+2; k < 2*fftFrameSize; k++) { gFFTworksp[k] = 0.;
-}
+			if (fftFrameSize > 2) {
+				memset(gFFTworksp + fftFrameSize + 2, 0, static_cast<size_t>(fftFrameSize - 2) * sizeof(float));
+			}
 
 			/* do inverse transform */
 			smbFft(gFFTworksp, fftFrameSize, 1);
 
 			/* do windowing and add to output accumulator */
-			for(k=0; k < fftFrameSize; k++) {
-				window = -.5*std::cos(2.*Math::PI*(double)k/(double)fftFrameSize)+.5;
-				gOutputAccum[k] += 2.*window*gFFTworksp[2*k]/(fftFrameSize2*osamp);
+			if (use_win_lut) {
+				for (k = 0; k <= fftFrameSize2; k++) {
+					gOutputAccum[k] += win_lut[k] * gFFTworksp[2*k] * synth_scale;
+				}
+				for (k = fftFrameSize2 + 1; k < fftFrameSize; k++) {
+					gOutputAccum[k] += win_lut[fftFrameSize - k] * gFFTworksp[2*k] * synth_scale;
+				}
+			} else {
+				for(k=0; k < fftFrameSize; k++) {
+					window = -.5*std::cos(two_pi_over_n*(double)k)+.5;
+					gOutputAccum[k] += window*gFFTworksp[2*k]*synth_scale;
+				}
 			}
-			for (k = 0; k < stepSize; k++) { gOutFIFO[k] = gOutputAccum[k];
-}
+			if (stepSize > 0) {
+				memcpy(gOutFIFO, gOutputAccum, static_cast<size_t>(stepSize) * sizeof(float));
+			}
 
 			/* shift accumulator */
 			memmove(gOutputAccum, gOutputAccum+stepSize, fftBufferSize);
 
 			/* move input FIFO */
-			for (k = 0; k < inFifoLatency; k++) { gInFIFO[k] = gInFIFO[k+stepSize];
-}
+			if (inFifoLatency > 0) {
+				memmove(gInFIFO, gInFIFO + stepSize, static_cast<size_t>(inFifoLatency) * sizeof(float));
+			}
 		}
 	}
 }
@@ -248,8 +286,9 @@ void SMBPitchShift::smbFft(float *fftBuffer, long fftFrameSize, long sign)
 	float tr, ti, ur, ui, *p1r, *p1i, *p2r, *p2i;
 	long i, bitm, j, le, le2, k;
 
-	for (i = 2; i < 2*fftFrameSize-2; i += 2) {
-		for (bitm = 2, j = 0; bitm < 2*fftFrameSize; bitm <<= 1) {
+	const long fftFrameSize2x = 2 * fftFrameSize;
+	for (i = 2; i < fftFrameSize2x - 2; i += 2) {
+		for (bitm = 2, j = 0; bitm < fftFrameSize2x; bitm <<= 1) {
 			if (i & bitm) { j++;
 }
 			j <<= 1;
@@ -261,7 +300,8 @@ void SMBPitchShift::smbFft(float *fftBuffer, long fftFrameSize, long sign)
 			*p1 = *p2; *p2 = temp;
 		}
 	}
-	for (k = 0, le = 2; k < (long)(std::log((double)fftFrameSize)/std::log(2.)+.5); k++) {
+	const long stages = (long)(std::log((double)fftFrameSize) / std::log(2.) + .5);
+	for (k = 0, le = 2; k < stages; k++) {
 		le <<= 1;
 		le2 = le>>1;
 		ur = 1.0;
@@ -272,7 +312,7 @@ void SMBPitchShift::smbFft(float *fftBuffer, long fftFrameSize, long sign)
 		for (j = 0; j < le2; j += 2) {
 			p1r = fftBuffer+j; p1i = p1r+1;
 			p2r = p1r+le2; p2i = p2r+1;
-			for (i = j; i < 2*fftFrameSize; i += le) {
+			for (i = j; i < fftFrameSize2x; i += le) {
 				tr = *p2r * ur - *p2i * ui;
 				ti = *p2r * ui + *p2i * ur;
 				*p2r = *p1r - tr; *p2i = *p1i - ti;
@@ -294,8 +334,8 @@ void SMBPitchShift::smbFft(float *fftBuffer, long fftFrameSize, long sign)
 void AudioEffectPitchShiftInstance::process(const AudioFrame *p_src_frames, AudioFrame *p_dst_frames, int p_frame_count) {
 	// Avoid distortion by skipping processing if pitch_scale is 1.0.
 	if (Math::is_equal_approx(base->pitch_scale, 1.0f)) {
-		for (int i = 0; i < p_frame_count; i++) {
-			p_dst_frames[i] = p_src_frames[i];
+		if (p_dst_frames != p_src_frames && p_frame_count > 0) {
+			memmove(p_dst_frames, p_src_frames, static_cast<size_t>(p_frame_count) * sizeof(AudioFrame));
 		}
 		return;
 	}
