@@ -52,29 +52,29 @@
 #define S43 15
 #define S44 21
 
-static const BYTE padding[64] = {
+static constexpr BYTE padding[64] = {
 	0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
 };
 
-static void FF(UINT &a, UINT b, UINT c, UINT d, UINT x, UINT8 s, UINT ac) {
+static inline void FF(UINT &a, UINT b, UINT c, UINT d, UINT x, UINT8 s, UINT ac) {
 	a += ((b & c) | (~b & d)) + x + ac;
 	a = ((a << s) | (a >> (32 - s))) + b;
 }
 
-static void GG(UINT &a, UINT b, UINT c, UINT d, UINT x, UINT8 s, UINT ac) {
+static inline void GG(UINT &a, UINT b, UINT c, UINT d, UINT x, UINT8 s, UINT ac) {
 	a += ((b & d) | (c & ~d)) + x + ac;
 	a = ((a << s) | (a >> (32 - s))) + b;
 }
 
-static void HH(UINT &a, UINT b, UINT c, UINT d, UINT x, UINT8 s, UINT ac) {
+static inline void HH(UINT &a, UINT b, UINT c, UINT d, UINT x, UINT8 s, UINT ac) {
 	a += (b ^ c ^ d) + x + ac;
 	a = ((a << s) | (a >> (32 - s))) + b;
 }
 
-static void II(UINT &a, UINT b, UINT c, UINT d, UINT x, UINT8 s, UINT ac) {
+static inline void II(UINT &a, UINT b, UINT c, UINT d, UINT x, UINT8 s, UINT ac) {
 	a += (c ^ (b | ~d)) + x + ac;
 	a = ((a << s) | (a >> (32 - s))) + b;
 }
@@ -96,19 +96,23 @@ void compute_dxil_hash(const BYTE *pData, UINT byteCount, BYTE *pOutHash) {
 	UINT NextEndState = bTwoRowsPadding ? N - 2 : N - 1;
 	const BYTE *pCurrData = pData;
 	for (UINT i = 0; i < N; i++, offset += 64, pCurrData += 64) {
-		UINT x[16] = {};
+		UINT x[16];
 		const UINT *pX;
 		if (i == NextEndState) {
 			if (!bTwoRowsPadding && i == N - 1) {
 				UINT remainder = byteCount - offset;
 				x[0] = byteCount << 3;
-				memcpy((BYTE *)x + 4, pCurrData, remainder);
+				if (remainder > 0) {
+					memcpy((BYTE *)x + 4, pCurrData, remainder);
+				}
 				memcpy((BYTE *)x + 4 + remainder, padding, padAmount);
 				x[15] = 1 | (byteCount << 1);
 			} else if (bTwoRowsPadding) {
 				if (i == N - 2) {
 					UINT remainder = byteCount - offset;
-					memcpy(x, pCurrData, remainder);
+					if (remainder > 0) {
+						memcpy(x, pCurrData, remainder);
+					}
 					memcpy((BYTE *)x + remainder, padding, padAmount - 56);
 					NextEndState = N - 1;
 				} else if (i == N - 1) {

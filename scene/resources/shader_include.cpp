@@ -41,8 +41,12 @@ void ShaderInclude::_dependency_changed() {
 void ShaderInclude::set_code(const String &p_code) {
 	code = p_code;
 
-	for (const Ref<ShaderInclude> &E : dependencies) {
-		E->disconnect_changed(callable_mp(this, &ShaderInclude::_dependency_changed));
+	Callable dep_changed;
+	if (!dependencies.is_empty()) {
+		dep_changed = callable_mp(this, &ShaderInclude::_dependency_changed);
+		for (const Ref<ShaderInclude> &E : dependencies) {
+			E->disconnect_changed(dep_changed);
+		}
 	}
 
 	{
@@ -57,12 +61,17 @@ void ShaderInclude::set_code(const String &p_code) {
 		Error result = preprocessor.preprocess(p_code, path, pp_code, &new_dependencies);
 		if (result == OK) {
 			// This ensures previous include resources are not freed and then re-loaded during parse (which would make compiling slower)
-			dependencies = new_dependencies;
+			dependencies = std::move(new_dependencies);
 		}
 	}
 
-	for (const Ref<ShaderInclude> &E : dependencies) {
-		E->connect_changed(callable_mp(this, &ShaderInclude::_dependency_changed));
+	if (!dependencies.is_empty()) {
+		if (!dep_changed.is_valid()) {
+			dep_changed = callable_mp(this, &ShaderInclude::_dependency_changed);
+		}
+		for (const Ref<ShaderInclude> &E : dependencies) {
+			E->connect_changed(dep_changed);
+		}
 	}
 
 	emit_changed();
