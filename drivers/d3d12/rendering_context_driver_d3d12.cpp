@@ -73,7 +73,10 @@ RenderingContextDriverD3D12::~RenderingContextDriverD3D12() {
 	// Let's release manually everything that may still be holding
 	// onto the DLLs before freeing them.
 	device_factory.Reset();
-	dxgi_factory.Reset();
+	{
+		MutexLock lock(dxgi_factory_mutex);
+		dxgi_factory.Reset();
+	}
 
 	if (lib_d3d12) {
 		FreeLibrary(lib_d3d12);
@@ -156,7 +159,11 @@ Error RenderingContextDriverD3D12::_create_dxgi_factory() {
 
 Error RenderingContextDriverD3D12::_initialize_devices() {
 	// Create the initial DXGI factory.
-	Error err = _create_dxgi_factory();
+	Error err;
+	{
+		MutexLock lock(dxgi_factory_mutex);
+		err = _create_dxgi_factory();
+	}
 	ERR_FAIL_COND_V(err != OK, err);
 
 	HRESULT res;
@@ -197,7 +204,12 @@ Error RenderingContextDriverD3D12::_initialize_devices() {
 	}
 
 	ComPtr<IDXGIFactory5> factory_5;
-	dxgi_factory.As(&factory_5);
+	{
+		MutexLock lock(dxgi_factory_mutex);
+		if (dxgi_factory) {
+			dxgi_factory.As(&factory_5);
+		}
+	}
 	if (factory_5 != nullptr) {
 		// The type is important as in general, sizeof(bool) != sizeof(BOOL).
 		BOOL feature_supported = FALSE;
@@ -358,8 +370,15 @@ bool RenderingContextDriverD3D12::is_debug_utils_enabled() const {
 }
 
 IDXGIAdapter1 *RenderingContextDriverD3D12::create_adapter(uint32_t p_adapter_index) const {
+	ComPtr<IDXGIFactory2> factory;
+	{
+		MutexLock lock(dxgi_factory_mutex);
+		factory = dxgi_factory;
+	}
+	ERR_FAIL_NULL_V(factory, nullptr);
+
 	ComPtr<IDXGIFactory6> factory_6;
-	dxgi_factory.As(&factory_6);
+	factory.As(&factory_6);
 
 	// TODO: Use IDXCoreAdapterList, which gives more comprehensive information.
 	IDXGIAdapter1 *adapter = nullptr;
@@ -368,7 +387,7 @@ IDXGIAdapter1 *RenderingContextDriverD3D12::create_adapter(uint32_t p_adapter_in
 			return nullptr;
 		}
 	} else {
-		if (dxgi_factory->EnumAdapters1(p_adapter_index, &adapter) == DXGI_ERROR_NOT_FOUND) {
+		if (factory->EnumAdapters1(p_adapter_index, &adapter) == DXGI_ERROR_NOT_FOUND) {
 			return nullptr;
 		}
 	}
@@ -380,7 +399,8 @@ ID3D12DeviceFactory *RenderingContextDriverD3D12::device_factory_get() const {
 	return device_factory.Get();
 }
 
-IDXGIFactory2 *RenderingContextDriverD3D12::dxgi_factory_get() {
+ComPtr<IDXGIFactory2> RenderingContextDriverD3D12::dxgi_factory_get() {
+	MutexLock lock(dxgi_factory_mutex);
 	// Check if the factory is still current. It can become invalid if displays change
 	if (dxgi_factory && !dxgi_factory->IsCurrent()) {
 		Error err = _create_dxgi_factory();
@@ -388,7 +408,7 @@ IDXGIFactory2 *RenderingContextDriverD3D12::dxgi_factory_get() {
 			ERR_PRINT("Failed to refresh DXGI factory; keeping existing factory handle.");
 		}
 	}
-	return dxgi_factory.Get();
+	return dxgi_factory;
 }
 
 bool RenderingContextDriverD3D12::get_tearing_supported() const {

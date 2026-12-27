@@ -1694,11 +1694,15 @@ Error RenderingDevice::_read_static_buffers(const LocalVector<Buffer *> &p_buffe
 	}
 	driver->command_buffer_end(readback.command_buffer);
 	const Error submit_err = driver->command_queue_execute_and_present(transfer_queue, {}, readback.command_buffer, {}, readback.fence, {});
+	Error wait_err = OK;
 	if (submit_err == OK) {
-		driver->fence_wait(readback.fence);
+		wait_err = driver->fence_wait(readback.fence);
 	}
-	driver->command_pool_reset(readback.command_pool);
+	if (submit_err == OK && wait_err == OK) {
+		driver->command_pool_reset(readback.command_pool);
+	}
 	ERR_FAIL_COND_V_MSG(submit_err != OK, submit_err, "Could not submit the copy for reading mesh data back.");
+	ERR_FAIL_COND_V_MSG(wait_err != OK, wait_err, "Could not wait for the copy when reading mesh data back.");
 
 	const Error err = _copy_from_readback(readback.staging_buffer, p_buffers, p_offsets, r_data);
 	if (readback.staging_size > 4 * 1024 * 1024) {
@@ -8149,7 +8153,12 @@ void RenderingDevice::_end_transfer_worker(TransferWorker *p_transfer_worker) {
 }
 
 void RenderingDevice::_submit_transfer_worker(TransferWorker *p_transfer_worker, VectorView<RDD::SemaphoreID> p_signal_semaphores) {
-	driver->command_queue_execute_and_present(transfer_queue, {}, p_transfer_worker->command_buffer, p_signal_semaphores, p_transfer_worker->command_fence, {});
+	const Error err = driver->command_queue_execute_and_present(transfer_queue, {}, p_transfer_worker->command_buffer, p_signal_semaphores, p_transfer_worker->command_fence, {});
+	if (err != OK) {
+		ERR_PRINT("Failed to submit transfer worker command buffer.");
+		p_transfer_worker->submitted = true;
+		return;
+	}
 
 	for (uint32_t i = 0; i < p_signal_semaphores.size(); i++) {
 		// Indicate the frame should wait on these semaphores before executing the main command buffer.
@@ -8165,7 +8174,11 @@ void RenderingDevice::_submit_transfer_worker(TransferWorker *p_transfer_worker,
 }
 
 void RenderingDevice::_wait_for_transfer_worker(TransferWorker *p_transfer_worker) {
-	driver->fence_wait(p_transfer_worker->command_fence);
+	const Error err = driver->fence_wait(p_transfer_worker->command_fence);
+	if (err != OK) {
+		ERR_PRINT("Failed waiting on transfer worker fence; skipping pool reset and barrier flush.");
+		return;
+	}
 	driver->command_pool_reset(p_transfer_worker->command_pool);
 	p_transfer_worker->staging_buffer_size_in_use = 0;
 	p_transfer_worker->submitted = false;
@@ -9115,6 +9128,7 @@ void RenderingDevice::_begin_frame(bool p_presented, bool p_mid_frame) {
 	// Before writing to this frame, wait for it to be finished.
 	const bool finish_downloads_last = frame_end_thread.pending;
 	_stall_for_frame(frame, !finish_downloads_last);
+	ERR_FAIL_COND_MSG(frames[frame].fence_signaled, "Frame fence wait failed; refusing to reset command pools or free pending GPU resources.");
 
 	if (command_pool_reset_enabled) {
 		GodotProfileZoneGrouped(_profile_zone, "driver->command_pool_reset");
@@ -9377,7 +9391,7 @@ void RenderingDevice::_replay_frame(RDG &p_graph, uint32_t p_frame, RDD::Command
 	driver->end_segment();
 }
 
-void RenderingDevice::execute_chained_cmds(uint32_t p_frame, bool p_present_swap_chain, RenderingDeviceDriver::FenceID p_draw_fence,
+Error RenderingDevice::execute_chained_cmds(uint32_t p_frame, bool p_present_swap_chain, RenderingDeviceDriver::FenceID p_draw_fence,
 		RenderingDeviceDriver::SemaphoreID p_dst_draw_semaphore_to_signal) {
 	// Execute command buffers and use semaphores to wait on the execution of the previous one.
 	// Normally there's only one command buffer, but driver workarounds can force situations where
@@ -9426,9 +9440,13 @@ void RenderingDevice::execute_chained_cmds(uint32_t p_frame, bool p_present_swap
 			driver->command_queue_keep_image_waits(main_queue);
 		}
 
-		driver->command_queue_execute_and_present(main_queue, wait_semaphores, command_buffer,
+		const Error err = driver->command_queue_execute_and_present(main_queue, wait_semaphores, command_buffer,
 				signal_semaphore ? signal_semaphore : VectorView<RDD::SemaphoreID>(), signal_fence,
 				swap_chains);
+		if (err != OK) {
+			ERR_PRINT("Failed to execute command buffer on main queue.");
+			return err;
+		}
 
 		// Make the next command buffer wait on the semaphore signaled by this one.
 		wait_semaphores.resize(1);
@@ -9436,6 +9454,7 @@ void RenderingDevice::execute_chained_cmds(uint32_t p_frame, bool p_present_swap
 	}
 
 	frames[p_frame].semaphores_to_wait_on.clear();
+	return OK;
 }
 
 void RenderingDevice::_execute_frame(uint32_t p_frame, bool p_present) {
@@ -9450,10 +9469,14 @@ void RenderingDevice::_execute_frame(uint32_t p_frame, bool p_present) {
 			: RDD::SemaphoreID(nullptr);
 	const bool present_swap_chain = frame_can_present && !separate_present_queue;
 
-	execute_chained_cmds(p_frame, present_swap_chain, frames[p_frame].fence, semaphore);
+	const Error exec_err = execute_chained_cmds(p_frame, present_swap_chain, frames[p_frame].fence, semaphore);
 	// Indicate the fence has been signaled so the next time the frame's contents need to be
-	// used, the CPU needs to wait on the work to be completed.
+	// used, the CPU must wait on (or reject) the frame before resetting pools or freeing resources.
 	frames[p_frame].fence_signaled = true;
+	if (exec_err != OK) {
+		ERR_PRINT("Frame command submission failed; skipping separate present and deferring cleanup until fence completes.");
+		return;
+	}
 
 	if (frame_can_present) {
 		if (separate_present_queue) {
@@ -9474,7 +9497,11 @@ void RenderingDevice::_stall_for_frame(uint32_t p_frame, bool p_finish_downloads
 		GodotProfileZoneGroupedFirst(_profile_zone, "driver->fence_wait");
 		const uint64_t window_asked = frames[p_frame].window_asked_usec;
 		const uint64_t window_wait_begin = unlikely(window_asked != 0) ? OS::get_singleton()->get_ticks_usec() : 0;
-		driver->fence_wait(frames[p_frame].fence);
+		const Error wait_err = driver->fence_wait(frames[p_frame].fence);
+		if (wait_err != OK) {
+			ERR_PRINT("Failed waiting on frame fence; skipping frame resource cleanup and downloads.");
+			return;
+		}
 		frames[p_frame].fence_signaled = false;
 		if (unlikely(window_asked != 0)) {
 			const uint64_t seen = OS::get_singleton()->get_ticks_usec();
