@@ -86,20 +86,15 @@ _FORCE_INLINE_ bool RenderForwardClustered::_prepare_element(const PreparedList 
 		} else {
 			specialization.use_forward_gi = info.uses_forward_gi;
 		}
-		static constexpr uint32_t FLAG_PAIRS[][2] = {
-			{ COLOR_PASS_FLAG_SEPARATE_SPECULAR, SceneShaderForwardClustered::PIPELINE_COLOR_PASS_FLAG_SEPARATE_SPECULAR },
-			{ COLOR_PASS_FLAG_SSS_RADIUS, SceneShaderForwardClustered::PIPELINE_COLOR_PASS_FLAG_SSS_RADIUS },
-			{ COLOR_PASS_FLAG_MOTION_VECTORS, SceneShaderForwardClustered::PIPELINE_COLOR_PASS_FLAG_MOTION_VECTORS },
-			{ COLOR_PASS_FLAG_TRANSPARENT, SceneShaderForwardClustered::PIPELINE_COLOR_PASS_FLAG_TRANSPARENT },
-			{ COLOR_PASS_FLAG_MULTIVIEW, SceneShaderForwardClustered::PIPELINE_COLOR_PASS_FLAG_MULTIVIEW },
-			{ COLOR_PASS_FLAG_BOUNCE_SOURCE, SceneShaderForwardClustered::PIPELINE_COLOR_PASS_FLAG_BOUNCE_SOURCE },
-			{ COLOR_PASS_FLAG_REFLECTION_SOURCE, SceneShaderForwardClustered::PIPELINE_COLOR_PASS_FLAG_REFLECTION_SOURCE },
-		};
-		for (const uint32_t(&pair)[2] : FLAG_PAIRS) {
-			if (params.color_pass_flags & pair[0]) {
-				key.color_pass_flags |= pair[1];
-			}
-		}
+		const uint32_t cpf = params.color_pass_flags;
+		key.color_pass_flags |=
+				((cpf & COLOR_PASS_FLAG_SEPARATE_SPECULAR) ? SceneShaderForwardClustered::PIPELINE_COLOR_PASS_FLAG_SEPARATE_SPECULAR : 0u) |
+				((cpf & COLOR_PASS_FLAG_SSS_RADIUS) ? SceneShaderForwardClustered::PIPELINE_COLOR_PASS_FLAG_SSS_RADIUS : 0u) |
+				((cpf & COLOR_PASS_FLAG_MOTION_VECTORS) ? SceneShaderForwardClustered::PIPELINE_COLOR_PASS_FLAG_MOTION_VECTORS : 0u) |
+				((cpf & COLOR_PASS_FLAG_TRANSPARENT) ? SceneShaderForwardClustered::PIPELINE_COLOR_PASS_FLAG_TRANSPARENT : 0u) |
+				((cpf & COLOR_PASS_FLAG_MULTIVIEW) ? SceneShaderForwardClustered::PIPELINE_COLOR_PASS_FLAG_MULTIVIEW : 0u) |
+				((cpf & COLOR_PASS_FLAG_BOUNCE_SOURCE) ? SceneShaderForwardClustered::PIPELINE_COLOR_PASS_FLAG_BOUNCE_SOURCE : 0u) |
+				((cpf & COLOR_PASS_FLAG_REFLECTION_SOURCE) ? SceneShaderForwardClustered::PIPELINE_COLOR_PASS_FLAG_REFLECTION_SOURCE : 0u);
 		key.version = SceneShaderForwardClustered::PIPELINE_VERSION_COLOR_PASS;
 	} else if (shadow_material) {
 		key.version = params.view_count > 1 ? SceneShaderForwardClustered::PIPELINE_VERSION_DEPTH_PASS_MULTIVIEW : SceneShaderForwardClustered::PIPELINE_VERSION_DEPTH_PASS;
@@ -132,8 +127,9 @@ _FORCE_INLINE_ bool RenderForwardClustered::_prepare_element(const PreparedList 
 
 	r_uses_time = r_uses_time || shader->uses_time;
 	r_item.vertex_array = vertices.vertex_array_rd;
-	r_item.index_array = likely(info.lod_index == 0) ? RendererForwardClusteredFastPath::get_lod0_index_array(RendererRD::MeshStorage::get_singleton(), surf, shadow_material) : RendererRD::MeshStorage::get_singleton()->mesh_surface_get_index_array(mesh_surface, info.lod_index);
-	if (unlikely(r_item.index_array.is_null()) && !RendererRD::MeshStorage::get_singleton()->mesh_surface_has_buffers(mesh_surface)) {
+	RendererRD::MeshStorage *mesh_storage = RendererRD::MeshStorage::get_singleton();
+	r_item.index_array = likely(info.lod_index == 0) ? RendererForwardClusteredFastPath::get_lod0_index_array(mesh_storage, surf, shadow_material) : mesh_storage->mesh_surface_get_index_array(mesh_surface, info.lod_index);
+	if (unlikely(r_item.index_array.is_null()) && !mesh_storage->mesh_surface_has_buffers(mesh_surface)) {
 		return false;
 	}
 	r_item.pipeline = r_last_pipeline;
@@ -274,8 +270,9 @@ void RenderForwardClustered::_start_prepared_lists() {
 	}
 	if (any) {
 		prepared_task_count = CLAMP(GLOBAL_GET_CACHED(int, "rendering/limits/forward_renderer/prepare_lists_tasks"), 1, int(MAX_PREPARED_TASKS));
+		WorkerThreadPool *pool = WorkerThreadPool::get_singleton();
 		for (uint32_t i = 0; i < prepared_task_count; i++) {
-			prepared_tasks[i] = WorkerThreadPool::get_singleton()->add_native_task(&_run_prepared_lists, this, true);
+			prepared_tasks[i] = pool->add_native_task(&_run_prepared_lists, this, true);
 		}
 	}
 }
@@ -287,8 +284,9 @@ void RenderForwardClustered::_finish_prepared_lists(bool p_cancel) {
 				list.cancelled.store(true, std::memory_order_relaxed);
 			}
 		}
+		WorkerThreadPool *pool = WorkerThreadPool::get_singleton();
 		for (uint32_t i = 0; i < prepared_task_count; i++) {
-			WorkerThreadPool::get_singleton()->wait_for_task_completion_or_run_inline(prepared_tasks[i]);
+			pool->wait_for_task_completion_or_run_inline(prepared_tasks[i]);
 		}
 		prepared_task_count = 0;
 	}
@@ -359,15 +357,16 @@ bool RenderForwardClustered::_render_prepared_list(RD::DrawListID p_draw_list, R
 		}
 	};
 
+	OS *os = OS::get_singleton();
 	for (uint32_t c = 0; c < list.chunk_count; c++) {
 		PreparedList::Chunk &chunk = list.chunks[c];
 		uint32_t state = PreparedList::CHUNK_FREE;
 		if (!chunk.state.compare_exchange_strong(state, PreparedList::CHUNK_TAKEN, std::memory_order_acq_rel) && state == PreparedList::CHUNK_WORKER) {
 			static constexpr uint64_t LONGEST_WAIT_USEC = 40;
-			const uint64_t start = OS::get_singleton()->get_ticks_usec();
+			const uint64_t start = os->get_ticks_usec();
 			do {
 				state = chunk.state.load(std::memory_order_acquire);
-			} while (state == PreparedList::CHUNK_WORKER && OS::get_singleton()->get_ticks_usec() - start < LONGEST_WAIT_USEC);
+			} while (state == PreparedList::CHUNK_WORKER && os->get_ticks_usec() - start < LONGEST_WAIT_USEC);
 		}
 		if (state != PreparedList::CHUNK_READY) {
 			if (chunk.from != chunk.to) {
