@@ -1983,7 +1983,10 @@ RID RenderingDevice::texture_buffer_create(uint32_t p_size_elements, DataFormat 
 	}
 
 	if (p_data.size()) {
-		_buffer_initialize(&texture_buffer, p_data);
+		if (_buffer_initialize(&texture_buffer, p_data) != OK) {
+			driver->buffer_free(texture_buffer.driver_id);
+			return RID();
+		}
 	}
 
 	buffer_memory.add(size_bytes);
@@ -2211,7 +2214,10 @@ RID RenderingDevice::texture_create(const TextureFormat &p_format, const Texture
 		const bool use_general_in_copy_queues = driver->api_trait_get(RDD::API_TRAIT_USE_GENERAL_IN_COPY_QUEUES);
 		const RDD::TextureLayout dst_layout = use_general_in_copy_queues ? RDD::TEXTURE_LAYOUT_GENERAL : RDD::TEXTURE_LAYOUT_COPY_DST_OPTIMAL;
 		for (uint32_t i = 0; i < format.array_layers; i++) {
-			_texture_initialize(id, i, data[i], dst_layout, immediate_flush);
+			if (_texture_initialize(id, i, data[i], dst_layout, immediate_flush) != OK) {
+				free_rid(id);
+				return RID();
+			}
 		}
 
 		if (texture.draw_tracker != nullptr) {
@@ -4885,7 +4891,10 @@ RID RenderingDevice::uniform_buffer_create(uint32_t p_size_bytes, Span<uint8_t> 
 	}
 
 	if (p_data.size()) {
-		_buffer_initialize(&buffer, p_data);
+		if (_buffer_initialize(&buffer, p_data) != OK) {
+			driver->buffer_free(buffer.driver_id);
+			return RID();
+		}
 	}
 
 	buffer_memory.add(buffer.size);
@@ -7986,7 +7995,19 @@ RenderingDevice::TransferWorker *RenderingDevice::_create_transfer_worker() {
 	TransferWorker *transfer_worker = memnew(TransferWorker);
 	transfer_worker->command_fence = driver->fence_create();
 	transfer_worker->command_pool = driver->command_pool_create(transfer_queue_family, RDD::COMMAND_BUFFER_TYPE_PRIMARY);
-	transfer_worker->command_buffer = driver->command_buffer_create(transfer_worker->command_pool);
+	if (transfer_worker->command_pool) {
+		transfer_worker->command_buffer = driver->command_buffer_create(transfer_worker->command_pool);
+	}
+	if (!transfer_worker->command_fence || !transfer_worker->command_pool || !transfer_worker->command_buffer) {
+		if (transfer_worker->command_fence) {
+			driver->fence_free(transfer_worker->command_fence);
+		}
+		if (transfer_worker->command_pool) {
+			driver->command_pool_free(transfer_worker->command_pool);
+		}
+		memdelete(transfer_worker);
+		ERR_FAIL_V_MSG(nullptr, "Failed to create transfer worker.");
+	}
 	transfer_worker->index = transfer_worker_pool_size;
 	transfer_worker_pool[transfer_worker->index] = transfer_worker;
 	transfer_worker_operation_used_by_draw[transfer_worker->index] = 0;
@@ -8000,6 +8021,10 @@ void RenderingDevice::_create_large_transfer_workers(uint32_t p_count) {
 		RDD::BufferID staging_buffer = driver->buffer_create(LARGE_TRANSFER_BUFFER_SIZE, RDD::BUFFER_USAGE_TRANSFER_FROM_BIT, RDD::MEMORY_ALLOCATION_TYPE_CPU, frames_drawn);
 		ERR_FAIL_COND_MSG(!staging_buffer, vformat("Only %d of %d large upload buffers could be created.", large_transfer_workers, p_count));
 		TransferWorker *transfer_worker = _create_transfer_worker();
+		if (unlikely(transfer_worker == nullptr)) {
+			driver->buffer_free(staging_buffer);
+			ERR_FAIL_MSG(vformat("Only %d of %d large upload buffers could be created.", large_transfer_workers, p_count));
+		}
 		transfer_worker->staging_buffer = staging_buffer;
 		transfer_worker->staging_buffer_size_allocated = LARGE_TRANSFER_BUFFER_SIZE;
 		transfer_worker_pool_available_list.push_back(transfer_worker->index);
@@ -8047,7 +8072,7 @@ RenderingDevice::TransferWorker *RenderingDevice::_acquire_transfer_worker(uint3
 
 			// Figure out if the worker can fit the transfer.
 			uint32_t alignment_offset = _get_alignment_offset(candidate_worker->staging_buffer_size_in_use, p_required_align);
-			uint32_t required_size = candidate_worker->staging_buffer_size_in_use + p_transfer_size + alignment_offset;
+			uint64_t required_size = uint64_t(candidate_worker->staging_buffer_size_in_use) + uint64_t(p_transfer_size) + uint64_t(alignment_offset);
 			bool candidate_worker_busy = candidate_worker->submitted;
 			bool candidate_worker_full = required_size > candidate_worker->staging_buffer_size_allocated;
 			bool pick_candidate = false;
@@ -8098,6 +8123,9 @@ RenderingDevice::TransferWorker *RenderingDevice::_acquire_transfer_worker(uint3
 
 			// No existing worker was picked, we create a new one.
 			transfer_worker = _create_transfer_worker();
+			if (unlikely(transfer_worker == nullptr)) {
+				return nullptr;
+			}
 			transfer_worker->thread_mutex.lock();
 		}
 	}
@@ -8154,6 +8182,8 @@ RenderingDevice::TransferWorker *RenderingDevice::_acquire_transfer_worker(uint3
 
 	transfer_worker->max_transfer_size = new_max_transfer_size;
 
+	uint32_t previous_size_in_use = transfer_worker->staging_buffer_size_in_use;
+
 	// Add the alignment before storing the offset that will be returned.
 	transfer_worker->staging_buffer_size_in_use += alignment_offset;
 
@@ -8163,7 +8193,11 @@ RenderingDevice::TransferWorker *RenderingDevice::_acquire_transfer_worker(uint3
 
 	if (!transfer_worker->recording) {
 		// Begin the command buffer if the worker wasn't recording yet.
-		driver->command_buffer_begin(transfer_worker->command_buffer);
+		if (!driver->command_buffer_begin(transfer_worker->command_buffer)) {
+			transfer_worker->staging_buffer_size_in_use = previous_size_in_use;
+			_release_transfer_worker(transfer_worker);
+			ERR_FAIL_V_MSG(nullptr, "Failed to begin transfer worker command buffer.");
+		}
 		transfer_worker->recording = true;
 	}
 
