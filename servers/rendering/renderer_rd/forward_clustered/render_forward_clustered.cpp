@@ -4341,7 +4341,13 @@ void RenderForwardClustered::_render_shadow_append(RID p_framebuffer, const Page
 	normal_draw_notes.shadow_lists++;
 	normal_draw_notes.shadow_surfaces += render_list_size;
 	render_list[RENDER_LIST_SECONDARY].sort_by_shadow_key_range(render_list_from, render_list_size);
-	_fill_instance_data(RENDER_LIST_SECONDARY, p_render_info ? p_render_info->info[RSE::VIEWPORT_RENDER_INFO_TYPE_SHADOW] : (int *)nullptr, render_list_from, render_list_size, false, true);
+	if (!_fill_instance_data(RENDER_LIST_SECONDARY, p_render_info ? p_render_info->info[RSE::VIEWPORT_RENDER_INFO_TYPE_SHADOW] : (int *)nullptr, render_list_from, render_list_size, false, true)) {
+		for (SceneState::ShadowPass &prev_pass : scene_state.shadow_passes) {
+			prev_pass.element_from = 0;
+			prev_pass.element_count = 0;
+		}
+		return;
+	}
 
 	{
 		//regular forward for now

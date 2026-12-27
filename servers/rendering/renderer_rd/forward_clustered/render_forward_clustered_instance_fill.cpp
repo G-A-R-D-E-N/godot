@@ -219,13 +219,13 @@ void RenderForwardClustered::_run_instance_write_job(void *p_job) {
 	}
 }
 
-void RenderForwardClustered::_fill_instance_data(RenderListType p_render_list, int *p_render_info, uint32_t p_offset, int32_t p_max_elements, bool p_update_buffer, bool p_shadow_merge) {
+bool RenderForwardClustered::_fill_instance_data(RenderListType p_render_list, int *p_render_info, uint32_t p_offset, int32_t p_max_elements, bool p_update_buffer, bool p_shadow_merge) {
 	RenderList *rl = &render_list[p_render_list];
 	uint32_t element_total = p_max_elements >= 0 ? uint32_t(p_max_elements) : rl->elements.size();
 
 	rl->element_info.resize(p_offset + element_total);
 	if (element_total == 0u) {
-		return;
+		return true;
 	}
 
 	if (p_render_list == RENDER_LIST_OPAQUE) {
@@ -241,7 +241,14 @@ void RenderForwardClustered::_fill_instance_data(RenderListType p_render_list, i
 		scene_state.grow_instance_buffer(p_render_list, p_offset + element_total, p_offset != 0u);
 		if (!scene_state.curr_gpu_ptr[p_render_list] && element_total > 0u) {
 			scene_state.curr_gpu_ptr[p_render_list] = reinterpret_cast<SceneState::InstanceData *>(scene_state.instance_buffer[p_render_list].map_raw_for_upload(0u));
-			ERR_FAIL_NULL_MSG(scene_state.curr_gpu_ptr[p_render_list], "Failed to map instance buffer for upload.");
+			if (!scene_state.curr_gpu_ptr[p_render_list]) {
+				rl->elements.clear();
+				rl->element_info.clear();
+				if (p_render_list == RENDER_LIST_SECONDARY) {
+					scene_state.secondary_instance_mirror.clear();
+				}
+				ERR_FAIL_V_MSG(false, "Failed to map instance buffer for upload.");
+			}
 			if (mirror_secondary && p_offset > 0u && scene_state.secondary_instance_mirror.size() >= p_offset) {
 				memcpy(scene_state.curr_gpu_ptr[p_render_list], scene_state.secondary_instance_mirror.ptr(), p_offset * sizeof(SceneState::InstanceData));
 			} else {
@@ -356,4 +363,5 @@ void RenderForwardClustered::_fill_instance_data(RenderListType p_render_list, i
 	} else if (p_update_buffer && element_total > 0u) {
 		RenderingDevice::get_singleton()->buffer_flush(scene_state.instance_buffer[p_render_list]._get(0u));
 	}
+	return true;
 }
