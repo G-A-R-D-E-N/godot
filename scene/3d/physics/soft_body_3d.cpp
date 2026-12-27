@@ -464,17 +464,25 @@ bool validate_soft_body_mesh(const Ref<Mesh> &p_mesh) {
 
 void SoftBody3D::_draw_soft_mesh() {
 	if (mesh.is_null()) {
+		last_valid_mesh.unref();
 		return;
 	}
 
 	RID mesh_rid = mesh->get_rid();
 	if (owned_mesh != mesh_rid) {
 		if (!validate_soft_body_mesh(mesh)) {
-			return;
+			if (last_valid_mesh.is_valid()) {
+				set_mesh(last_valid_mesh);
+				mesh_rid = mesh->get_rid();
+			} else {
+				return;
+			}
+		} else {
+			_become_mesh_owner();
+			mesh_rid = mesh->get_rid();
+			last_valid_mesh = mesh;
+			PhysicsServer3D::get_singleton()->soft_body_set_mesh(physics_rid, mesh_rid);
 		}
-		_become_mesh_owner();
-		mesh_rid = mesh->get_rid();
-		PhysicsServer3D::get_singleton()->soft_body_set_mesh(physics_rid, mesh_rid);
 	}
 
 	if (!rendering_server_handler->is_ready(mesh_rid)) {
@@ -499,8 +507,18 @@ void SoftBody3D::_prepare_physics_server() {
 #ifdef TOOLS_ENABLED
 	if (Engine::get_singleton()->is_editor_hint()) {
 		if (mesh.is_valid()) {
-			PhysicsServer3D::get_singleton()->soft_body_set_mesh(physics_rid, mesh->get_rid());
+			if (!validate_soft_body_mesh(mesh)) {
+				if (last_valid_mesh.is_valid()) {
+					set_mesh(last_valid_mesh);
+				} else {
+					PhysicsServer3D::get_singleton()->soft_body_set_mesh(physics_rid, RID());
+				}
+			} else {
+				last_valid_mesh = mesh;
+				PhysicsServer3D::get_singleton()->soft_body_set_mesh(physics_rid, mesh->get_rid());
+			}
 		} else {
+			last_valid_mesh.unref();
 			PhysicsServer3D::get_singleton()->soft_body_set_mesh(physics_rid, RID());
 		}
 
@@ -510,16 +528,33 @@ void SoftBody3D::_prepare_physics_server() {
 
 	if (mesh.is_valid() && (is_enabled() || (disable_mode != DISABLE_MODE_REMOVE))) {
 		RID mesh_rid = mesh->get_rid();
-		if (owned_mesh != mesh_rid) {
+		bool mesh_ready = (owned_mesh == mesh_rid);
+		if (!mesh_ready) {
 			if (!validate_soft_body_mesh(mesh)) {
-				return;
+				if (last_valid_mesh.is_valid()) {
+					set_mesh(last_valid_mesh);
+					mesh_rid = mesh->get_rid();
+					mesh_ready = true;
+				}
+			} else {
+				_become_mesh_owner();
+				mesh_rid = mesh->get_rid();
+				last_valid_mesh = mesh;
+				mesh_ready = true;
 			}
-			_become_mesh_owner();
-			mesh_rid = mesh->get_rid();
 		}
-		PhysicsServer3D::get_singleton()->soft_body_set_mesh(physics_rid, mesh_rid);
-		RS::get_singleton()->connect("frame_pre_draw", callable_mp(this, &SoftBody3D::_draw_soft_mesh));
+		if (mesh_ready) {
+			PhysicsServer3D::get_singleton()->soft_body_set_mesh(physics_rid, mesh_rid);
+		} else {
+			PhysicsServer3D::get_singleton()->soft_body_set_mesh(physics_rid, RID());
+		}
+		if (!RS::get_singleton()->is_connected("frame_pre_draw", callable_mp(this, &SoftBody3D::_draw_soft_mesh))) {
+			RS::get_singleton()->connect("frame_pre_draw", callable_mp(this, &SoftBody3D::_draw_soft_mesh));
+		}
 	} else {
+		if (mesh.is_null()) {
+			last_valid_mesh.unref();
+		}
 		PhysicsServer3D::get_singleton()->soft_body_set_mesh(physics_rid, RID());
 		if (RS::get_singleton()->is_connected("frame_pre_draw", callable_mp(this, &SoftBody3D::_draw_soft_mesh))) {
 			RS::get_singleton()->disconnect("frame_pre_draw", callable_mp(this, &SoftBody3D::_draw_soft_mesh));

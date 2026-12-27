@@ -91,6 +91,7 @@ private:
 	DisableMode disable_mode = DISABLE_MODE_REMOVE;
 
 	RID owned_mesh;
+	Ref<Mesh> last_valid_mesh;
 	uint32_t collision_mask = 1;
 	uint32_t collision_layer = 1;
 	NodePath parent_collision_ignore;
