@@ -149,11 +149,11 @@ void RayCast3D::set_exclude_parent_body(bool p_exclude_parent_body) {
 		return;
 	}
 
-	if (Object::cast_to<CollisionObject3D>(get_parent())) {
+	if (CollisionObject3D *parent = Object::cast_to<CollisionObject3D>(get_parent())) {
 		if (exclude_parent_body) {
-			exclude.insert(Object::cast_to<CollisionObject3D>(get_parent())->get_rid());
+			exclude.insert(parent->get_rid());
 		} else {
-			exclude.erase(Object::cast_to<CollisionObject3D>(get_parent())->get_rid());
+			exclude.erase(parent->get_rid());
 		}
 	}
 }
@@ -165,24 +165,21 @@ bool RayCast3D::get_exclude_parent_body() const {
 void RayCast3D::_notification(int p_what) {
 	switch (p_what) {
 		case NOTIFICATION_ENTER_TREE: {
-			if (Engine::get_singleton()->is_editor_hint()) {
+			const bool is_editor = Engine::get_singleton()->is_editor_hint();
+			if (is_editor) {
 				_update_debug_shape_vertices();
 			}
-			if (enabled && !Engine::get_singleton()->is_editor_hint()) {
-				set_physics_process_internal(true);
-			} else {
-				set_physics_process_internal(false);
-			}
+			set_physics_process_internal(enabled && !is_editor);
 
 			if (PhysicsServer3D::get_singleton()->debug_is_enabled()) {
 				_update_debug_shape();
 			}
 
-			if (Object::cast_to<CollisionObject3D>(get_parent())) {
+			if (CollisionObject3D *parent = Object::cast_to<CollisionObject3D>(get_parent())) {
 				if (exclude_parent_body) {
-					exclude.insert(Object::cast_to<CollisionObject3D>(get_parent())->get_rid());
+					exclude.insert(parent->get_rid());
 				} else {
-					exclude.erase(Object::cast_to<CollisionObject3D>(get_parent())->get_rid());
+					exclude.erase(parent->get_rid());
 				}
 			}
 		} break;
@@ -493,7 +490,8 @@ void RayCast3D::_update_debug_shape_material(bool p_check_collision) {
 	}
 
 	if (p_check_collision && collided) {
-		if ((color.get_h() < 0.055 || color.get_h() > 0.945) && color.get_s() > 0.5 && color.get_v() > 0.5) {
+		const float hue = color.get_h();
+		if ((hue < 0.055 || hue > 0.945) && color.get_s() > 0.5 && color.get_v() > 0.5) {
 			// If base color is already quite reddish, highlight collision with green color
 			color = Color(0.0, 1.0, 0.0, color.a);
 		} else {
@@ -502,8 +500,7 @@ void RayCast3D::_update_debug_shape_material(bool p_check_collision) {
 		}
 	}
 
-	Ref<StandardMaterial3D> material = static_cast<Ref<StandardMaterial3D>>(debug_material);
-	material->set_albedo(color);
+	static_cast<StandardMaterial3D *>(debug_material.ptr())->set_albedo(color);
 }
 
 void RayCast3D::_update_debug_shape() {
@@ -543,22 +540,24 @@ void RayCast3D::_update_debug_shape() {
 		++surface_count;
 	}
 
-	RenderingServer::get_singleton()->instance_set_base(debug_instance, debug_mesh->get_rid());
+	RenderingServer *rs = RenderingServer::get_singleton();
+	rs->instance_set_base(debug_instance, debug_mesh->get_rid());
 	if (is_inside_tree()) {
-		RenderingServer::get_singleton()->instance_set_scenario(debug_instance, get_world_3d()->get_scenario());
-		RenderingServer::get_singleton()->instance_set_visible(debug_instance, is_visible_in_tree());
-		RenderingServer::get_singleton()->instance_set_transform(debug_instance, get_global_transform());
+		rs->instance_set_scenario(debug_instance, get_world_3d()->get_scenario());
+		rs->instance_set_visible(debug_instance, is_visible_in_tree());
+		rs->instance_set_transform(debug_instance, get_global_transform());
 	}
 }
 
 void RayCast3D::_clear_debug_shape() {
-	ERR_FAIL_NULL(RenderingServer::get_singleton());
+	RenderingServer *rs = RenderingServer::get_singleton();
+	ERR_FAIL_NULL(rs);
 	if (debug_instance.is_valid()) {
-		RenderingServer::get_singleton()->free_rid(debug_instance);
+		rs->free_rid(debug_instance);
 		debug_instance = RID();
 	}
 	if (debug_mesh.is_valid()) {
-		RenderingServer::get_singleton()->free_rid(debug_mesh->get_rid());
+		rs->free_rid(debug_mesh->get_rid());
 		debug_mesh = Ref<ArrayMesh>();
 	}
 }
@@ -573,6 +572,6 @@ void RayCast3D::_physics_debug_changed() {
 
 RayCast3D::RayCast3D() {
 #ifdef DEBUG_ENABLED
-	PhysicsServer3D::get_singleton()->connect("_debug_changed", callable_mp(this, &RayCast3D::_physics_debug_changed));
+	PhysicsServer3D::get_singleton()->connect(SNAME("_debug_changed"), callable_mp(this, &RayCast3D::_physics_debug_changed));
 #endif
 }
