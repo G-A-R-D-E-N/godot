@@ -152,7 +152,10 @@ void JoltSoftBody3D::_add_to_space() {
 	}
 
 	JPH::SoftBodySharedSettings *shared_settings = _create_shared_settings();
-	ERR_FAIL_NULL(shared_settings);
+	if (shared_settings == nullptr) {
+		mesh_to_physics.clear();
+		return;
+	}
 
 	JPH::CollisionGroup::GroupID group_id = 0;
 	JPH::CollisionGroup::SubGroupID sub_group_id = 0;
@@ -547,14 +550,6 @@ void JoltSoftBody3D::pre_step(float p_step) {
 void JoltSoftBody3D::set_mesh(const RID &p_mesh) {
 	if (unlikely(mesh == p_mesh)) {
 		return;
-	}
-
-	if (p_mesh.is_valid()) {
-		PackedVector3Array mesh_vertices;
-		PackedInt32Array mesh_indices;
-		if (!extract_validated_mesh_arrays(*this, p_mesh, mesh_vertices, mesh_indices)) {
-			return;
-		}
 	}
 
 	mesh = p_mesh;

@@ -432,6 +432,36 @@ void SoftBody3D::_update_physics_server() {
 	}
 }
 
+namespace {
+
+bool validate_soft_body_mesh(const Ref<Mesh> &p_mesh) {
+	if (p_mesh.is_null()) {
+		return false;
+	}
+	ERR_FAIL_COND_V_MSG(p_mesh->get_surface_count() <= 0, false, "SoftBody3D mesh must have at least one surface.");
+	ERR_FAIL_COND_V_MSG(p_mesh->surface_get_primitive_type(0) != Mesh::PRIMITIVE_TRIANGLES, false, vformat("SoftBody3D surface 0 must use triangle primitive type (got %d).", (int)p_mesh->surface_get_primitive_type(0)));
+
+	const Array surface_arrays = p_mesh->surface_get_arrays(0);
+	ERR_FAIL_COND_V_MSG(surface_arrays.size() <= Mesh::ARRAY_INDEX, false, "SoftBody3D surface 0 arrays are missing vertex or index data.");
+
+	const PackedVector3Array vertices = surface_arrays[Mesh::ARRAY_VERTEX];
+	ERR_FAIL_COND_V_MSG(vertices.is_empty(), false, "SoftBody3D surface 0 has no vertices.");
+
+	const PackedInt32Array indices = surface_arrays[Mesh::ARRAY_INDEX];
+	const int index_count = indices.size();
+	ERR_FAIL_COND_V_MSG(index_count < 3 || (index_count % 3) != 0, false, vformat("SoftBody3D surface 0 index count (%d) must be a positive multiple of 3.", index_count));
+
+	const int vertex_count = vertices.size();
+	for (int i = 0; i < index_count; ++i) {
+		const int idx = indices[i];
+		ERR_FAIL_COND_V_MSG(idx < 0 || idx >= vertex_count, false, vformat("SoftBody3D surface 0 index %d at element %d is out of bounds for %d vertices.", idx, i, vertex_count));
+	}
+
+	return true;
+}
+
+} // namespace
+
 void SoftBody3D::_draw_soft_mesh() {
 	if (mesh.is_null()) {
 		return;
@@ -439,6 +469,9 @@ void SoftBody3D::_draw_soft_mesh() {
 
 	RID mesh_rid = mesh->get_rid();
 	if (owned_mesh != mesh_rid) {
+		if (!validate_soft_body_mesh(mesh)) {
+			return;
+		}
 		_become_mesh_owner();
 		mesh_rid = mesh->get_rid();
 		PhysicsServer3D::get_singleton()->soft_body_set_mesh(physics_rid, mesh_rid);
@@ -478,6 +511,9 @@ void SoftBody3D::_prepare_physics_server() {
 	if (mesh.is_valid() && (is_enabled() || (disable_mode != DISABLE_MODE_REMOVE))) {
 		RID mesh_rid = mesh->get_rid();
 		if (owned_mesh != mesh_rid) {
+			if (!validate_soft_body_mesh(mesh)) {
+				return;
+			}
 			_become_mesh_owner();
 			mesh_rid = mesh->get_rid();
 		}
