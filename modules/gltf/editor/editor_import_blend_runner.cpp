@@ -34,6 +34,7 @@
 #include "core/io/xml_parser.h"
 #include "core/object/callable_mp.h"
 #include "core/os/os.h"
+#include "core/string/string_builder.h"
 #include "editor/editor_node.h"
 #include "editor/file_system/editor_file_system.h"
 #include "editor/settings/editor_settings.h"
@@ -94,67 +95,75 @@ bpy.ops.export_scene.gltf(**opts['gltf_options'])
 )";
 
 String dict_to_python(const Dictionary &p_dict) {
-	String entries;
+	StringBuilder sb;
+	sb.append("{");
 	for (const KeyValue<Variant, Variant> &kv : p_dict) {
-		const String &key = kv.key;
-		String value;
+		const String key = kv.key;
 		const Variant &raw_value = kv.value;
 
+		sb.append("'");
+		sb.append(key);
+		sb.append("': ");
 		switch (raw_value.get_type()) {
 			case Variant::Type::BOOL: {
-				value = raw_value ? "True" : "False";
+				sb.append(raw_value ? "True" : "False");
 				break;
 			}
 			case Variant::Type::STRING:
 			case Variant::Type::STRING_NAME: {
-				value = raw_value;
-				value = vformat("'%s'", value.c_escape());
+				sb.append("'");
+				sb.append(raw_value.operator String().c_escape());
+				sb.append("'");
 				break;
 			}
 			case Variant::Type::DICTIONARY: {
-				value = dict_to_python(raw_value);
+				sb.append(dict_to_python(raw_value));
 				break;
 			}
 			default: {
 				ERR_FAIL_V_MSG("", vformat("Unhandled Variant type %s for python dictionary", Variant::get_type_name(raw_value.get_type())));
 			}
 		}
-
-		entries += vformat("'%s': %s,", key, value);
+		sb.append(",");
 	}
-	return vformat("{%s}", entries);
+	sb.append("}");
+	return sb.as_string();
 }
 
 String dict_to_xmlrpc(const Dictionary &p_dict) {
-	String members;
+	StringBuilder sb;
+	sb.append("<struct>");
 	for (const KeyValue<Variant, Variant> &kv : p_dict) {
-		const String &key = kv.key;
-		String value;
+		const String key = kv.key;
 		const Variant &raw_value = kv.value;
 
+		sb.append("<member><name>");
+		sb.append(key);
+		sb.append("</name><value>");
 		switch (raw_value.get_type()) {
 			case Variant::Type::BOOL: {
-				value = vformat("<boolean>%d</boolean>", raw_value ? 1 : 0);
+				sb.append(raw_value ? "<boolean>1</boolean>" : "<boolean>0</boolean>");
 				break;
 			}
 			case Variant::Type::STRING:
 			case Variant::Type::STRING_NAME: {
-				value = raw_value;
-				value = vformat("<string>%s</string>", value.xml_escape());
+				sb.append("<string>");
+				sb.append(raw_value.operator String().xml_escape());
+				sb.append("</string>");
 				break;
 			}
 			case Variant::Type::DICTIONARY: {
-				value = dict_to_xmlrpc(raw_value);
+				sb.append(dict_to_xmlrpc(raw_value));
 				break;
 			}
 			default: {
 				ERR_FAIL_V_MSG("", vformat("Unhandled Variant type %s for XMLRPC", Variant::get_type_name(raw_value.get_type())));
 			}
 		}
-
-		members += vformat("<member><name>%s</name><value>%s</value></member>", key, value);
+		sb.append("</value></member>");
 	}
-	return vformat("<struct>%s</struct>", members);
+	sb.append("</struct>");
+	return sb.as_string();
 }
 
 Error EditorImportBlendRunner::start_blender(const String &p_python_script, bool p_blocking) {
@@ -214,9 +223,10 @@ HTTPClient::Status EditorImportBlendRunner::connect_blender_rpc(const Ref<HTTPCl
 	int attempts = 1;
 	int wait_usecs = 1000;
 
+	OS *os = OS::get_singleton();
 	bool done = false;
 	while (!done) {
-		OS::get_singleton()->delay_usec(wait_usecs);
+		os->delay_usec(wait_usecs);
 		attempts++;
 		status = p_client->get_status();
 		switch (status) {
@@ -285,7 +295,10 @@ Error EditorImportBlendRunner::do_import_rpc(const Dictionary &p_options) {
 			}
 			case HTTPClient::STATUS_BODY: {
 				client->poll();
-				response.append_array(client->read_response_body_chunk());
+				PackedByteArray chunk = client->read_response_body_chunk();
+				if (!chunk.is_empty()) {
+					response.append_array(chunk);
+				}
 				break;
 			}
 			case HTTPClient::STATUS_CONNECTED: {
@@ -303,8 +316,9 @@ Error EditorImportBlendRunner::do_import_rpc(const Dictionary &p_options) {
 		response_text = String::utf8((const char *)response.ptr(), response.size());
 	}
 
-	if (client->get_response_code() != HTTPClient::RESPONSE_OK) {
-		ERR_FAIL_V_MSG(ERR_QUERY_FAILED, vformat("Error received from Blender - status code: %s, error: %s", client->get_response_code(), response_text));
+	const int response_code = client->get_response_code();
+	if (response_code != HTTPClient::RESPONSE_OK) {
+		ERR_FAIL_V_MSG(ERR_QUERY_FAILED, vformat("Error received from Blender - status code: %s, error: %s", response_code, response_text));
 	} else if (response_text.find("BLENDER_GODOT_EXPORT_SUCCESSFUL") < 0) {
 		// Previous versions of Godot used a Python script where the RPC function did not return
 		// a value, causing the error 'cannot marshal None unless allow_none is enabled'.
@@ -333,19 +347,21 @@ bool EditorImportBlendRunner::_extract_error_message_xml(const Vector<uint8_t> &
 		return false;
 	}
 
-	r_error_message = String();
+	StringBuilder sb;
 	while (parser->read() == OK) {
 		if (parser->get_node_type() == XMLParser::NODE_TEXT) {
-			if (parser->get_node_data().size()) {
-				if (r_error_message.size()) {
-					r_error_message += " ";
+			const String node_data = parser->get_node_data();
+			if (!node_data.is_empty()) {
+				if (sb.get_string_length() > 0) {
+					sb.append(" ");
 				}
-				r_error_message += parser->get_node_data().trim_suffix("\n");
+				sb.append(node_data.trim_suffix("\n"));
 			}
 		}
 	}
 
-	return r_error_message.size();
+	r_error_message = sb.as_string();
+	return !r_error_message.is_empty();
 }
 
 Error EditorImportBlendRunner::do_import_direct(const Dictionary &p_options) {
