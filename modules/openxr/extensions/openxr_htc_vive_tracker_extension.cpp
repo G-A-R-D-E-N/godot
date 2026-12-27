@@ -70,30 +70,47 @@ bool OpenXRHTCViveTrackerExtension::is_available() {
 }
 
 void OpenXRHTCViveTrackerExtension::on_register_metadata(OpenXRInteractionProfileMetadata *p_interaction_profile_metadata) {
+	const String vive_tracker_ext = XR_HTCX_VIVE_TRACKER_INTERACTION_EXTENSION_NAME;
 	// register_top_level_path("Handheld object tracker", "/user/vive_tracker_htcx/role/handheld_object", XR_HTCX_VIVE_TRACKER_INTERACTION_EXTENSION_NAME);
-	p_interaction_profile_metadata->register_top_level_path("Left foot tracker", "/user/vive_tracker_htcx/role/left_foot", XR_HTCX_VIVE_TRACKER_INTERACTION_EXTENSION_NAME);
-	p_interaction_profile_metadata->register_top_level_path("Right foot tracker", "/user/vive_tracker_htcx/role/right_foot", XR_HTCX_VIVE_TRACKER_INTERACTION_EXTENSION_NAME);
-	p_interaction_profile_metadata->register_top_level_path("Left shoulder tracker", "/user/vive_tracker_htcx/role/left_shoulder", XR_HTCX_VIVE_TRACKER_INTERACTION_EXTENSION_NAME);
-	p_interaction_profile_metadata->register_top_level_path("Right shoulder tracker", "/user/vive_tracker_htcx/role/right_shoulder", XR_HTCX_VIVE_TRACKER_INTERACTION_EXTENSION_NAME);
-	p_interaction_profile_metadata->register_top_level_path("Left elbow tracker", "/user/vive_tracker_htcx/role/left_elbow", XR_HTCX_VIVE_TRACKER_INTERACTION_EXTENSION_NAME);
-	p_interaction_profile_metadata->register_top_level_path("Right elbow tracker", "/user/vive_tracker_htcx/role/right_elbow", XR_HTCX_VIVE_TRACKER_INTERACTION_EXTENSION_NAME);
-	p_interaction_profile_metadata->register_top_level_path("Left knee tracker", "/user/vive_tracker_htcx/role/left_knee", XR_HTCX_VIVE_TRACKER_INTERACTION_EXTENSION_NAME);
-	p_interaction_profile_metadata->register_top_level_path("Right knee tracker", "/user/vive_tracker_htcx/role/right_knee", XR_HTCX_VIVE_TRACKER_INTERACTION_EXTENSION_NAME);
-	p_interaction_profile_metadata->register_top_level_path("Waist tracker", "/user/vive_tracker_htcx/role/waist", XR_HTCX_VIVE_TRACKER_INTERACTION_EXTENSION_NAME);
-	p_interaction_profile_metadata->register_top_level_path("Chest tracker", "/user/vive_tracker_htcx/role/chest", XR_HTCX_VIVE_TRACKER_INTERACTION_EXTENSION_NAME);
-	p_interaction_profile_metadata->register_top_level_path("Camera tracker", "/user/vive_tracker_htcx/role/camera", XR_HTCX_VIVE_TRACKER_INTERACTION_EXTENSION_NAME);
-	p_interaction_profile_metadata->register_top_level_path("Keyboard tracker", "/user/vive_tracker_htcx/role/keyboard", XR_HTCX_VIVE_TRACKER_INTERACTION_EXTENSION_NAME);
-	p_interaction_profile_metadata->register_top_level_path("Left wrist tracker", "/user/vive_tracker_htcx/role/left_wrist", XR_HTCX_VIVE_TRACKER_INTERACTION_EXTENSION_NAME);
-	p_interaction_profile_metadata->register_top_level_path("Right wrist tracker", "/user/vive_tracker_htcx/role/right_wrist", XR_HTCX_VIVE_TRACKER_INTERACTION_EXTENSION_NAME);
-	p_interaction_profile_metadata->register_top_level_path("Left ankle tracker", "/user/vive_tracker_htcx/role/left_ankle", XR_HTCX_VIVE_TRACKER_INTERACTION_EXTENSION_NAME);
-	p_interaction_profile_metadata->register_top_level_path("Right ankle tracker", "/user/vive_tracker_htcx/role/right_ankle", XR_HTCX_VIVE_TRACKER_INTERACTION_EXTENSION_NAME);
+	p_interaction_profile_metadata->register_top_level_path("Left foot tracker", "/user/vive_tracker_htcx/role/left_foot", vive_tracker_ext);
+	p_interaction_profile_metadata->register_top_level_path("Right foot tracker", "/user/vive_tracker_htcx/role/right_foot", vive_tracker_ext);
+	p_interaction_profile_metadata->register_top_level_path("Left shoulder tracker", "/user/vive_tracker_htcx/role/left_shoulder", vive_tracker_ext);
+	p_interaction_profile_metadata->register_top_level_path("Right shoulder tracker", "/user/vive_tracker_htcx/role/right_shoulder", vive_tracker_ext);
+	p_interaction_profile_metadata->register_top_level_path("Left elbow tracker", "/user/vive_tracker_htcx/role/left_elbow", vive_tracker_ext);
+	p_interaction_profile_metadata->register_top_level_path("Right elbow tracker", "/user/vive_tracker_htcx/role/right_elbow", vive_tracker_ext);
+	p_interaction_profile_metadata->register_top_level_path("Left knee tracker", "/user/vive_tracker_htcx/role/left_knee", vive_tracker_ext);
+	p_interaction_profile_metadata->register_top_level_path("Right knee tracker", "/user/vive_tracker_htcx/role/right_knee", vive_tracker_ext);
+	p_interaction_profile_metadata->register_top_level_path("Waist tracker", "/user/vive_tracker_htcx/role/waist", vive_tracker_ext);
+	p_interaction_profile_metadata->register_top_level_path("Chest tracker", "/user/vive_tracker_htcx/role/chest", vive_tracker_ext);
+	p_interaction_profile_metadata->register_top_level_path("Camera tracker", "/user/vive_tracker_htcx/role/camera", vive_tracker_ext);
+	p_interaction_profile_metadata->register_top_level_path("Keyboard tracker", "/user/vive_tracker_htcx/role/keyboard", vive_tracker_ext);
+	p_interaction_profile_metadata->register_top_level_path("Left wrist tracker", "/user/vive_tracker_htcx/role/left_wrist", vive_tracker_ext);
+	p_interaction_profile_metadata->register_top_level_path("Right wrist tracker", "/user/vive_tracker_htcx/role/right_wrist", vive_tracker_ext);
+	p_interaction_profile_metadata->register_top_level_path("Left ankle tracker", "/user/vive_tracker_htcx/role/left_ankle", vive_tracker_ext);
+	p_interaction_profile_metadata->register_top_level_path("Right ankle tracker", "/user/vive_tracker_htcx/role/right_ankle", vive_tracker_ext);
 
 	{ // HTC Vive tracker
 		// Interestingly enough trackers don't have buttons or inputs, yet these are defined in the spec.
 		// I think this can be supported through attachments on the trackers.
 		const String profile_path = "/interaction_profiles/htc/vive_tracker_htcx";
-		p_interaction_profile_metadata->register_interaction_profile("HTC Vive tracker", profile_path, XR_HTCX_VIVE_TRACKER_INTERACTION_EXTENSION_NAME);
-		for (const String user_path : {
+		const String dpad_ext = XR_EXT_DPAD_BINDING_EXTENSION_NAME;
+		const String empty_ext;
+		const String name_grip_pose = "Grip pose";
+		const String name_menu_click = "Menu click";
+		const String name_trigger = "Trigger";
+		const String name_trigger_click = "Trigger click";
+		const String name_squeeze_click = "Squeeze click";
+		const String name_trackpad = "Trackpad";
+		const String name_trackpad_click = "Trackpad click";
+		const String name_trackpad_touch = "Trackpad touch";
+		const String name_trackpad_dpad_up = "Trackpad Dpad Up";
+		const String name_trackpad_dpad_down = "Trackpad Dpad Down";
+		const String name_trackpad_dpad_left = "Trackpad Dpad Left";
+		const String name_trackpad_dpad_right = "Trackpad Dpad Right";
+		const String name_trackpad_dpad_center = "Trackpad Dpad Center";
+		const String name_haptic_output = "Haptic output";
+		p_interaction_profile_metadata->register_interaction_profile("HTC Vive tracker", profile_path, vive_tracker_ext);
+		for (const char *user_path_cstr : {
 					 /* "/user/vive_tracker_htcx/role/handheld_object", */
 					 "/user/vive_tracker_htcx/role/left_foot",
 					 "/user/vive_tracker_htcx/role/right_foot",
@@ -112,23 +129,24 @@ void OpenXRHTCViveTrackerExtension::on_register_metadata(OpenXRInteractionProfil
 					 "/user/vive_tracker_htcx/role/left_ankle",
 					 "/user/vive_tracker_htcx/role/right_ankle",
 			 }) {
-			p_interaction_profile_metadata->register_io_path(profile_path, "Grip pose", user_path, user_path + "/input/grip/pose", "", OpenXRAction::OPENXR_ACTION_POSE);
+			const String user_path = user_path_cstr;
+			p_interaction_profile_metadata->register_io_path(profile_path, name_grip_pose, user_path, user_path + "/input/grip/pose", empty_ext, OpenXRAction::OPENXR_ACTION_POSE);
 
-			p_interaction_profile_metadata->register_io_path(profile_path, "Menu click", user_path, user_path + "/input/menu/click", "", OpenXRAction::OPENXR_ACTION_BOOL);
-			p_interaction_profile_metadata->register_io_path(profile_path, "Trigger", user_path, user_path + "/input/trigger/value", "", OpenXRAction::OPENXR_ACTION_FLOAT);
-			p_interaction_profile_metadata->register_io_path(profile_path, "Trigger click", user_path, user_path + "/input/trigger/click", "", OpenXRAction::OPENXR_ACTION_BOOL);
-			p_interaction_profile_metadata->register_io_path(profile_path, "Squeeze click", user_path, user_path + "/input/squeeze/click", "", OpenXRAction::OPENXR_ACTION_BOOL);
+			p_interaction_profile_metadata->register_io_path(profile_path, name_menu_click, user_path, user_path + "/input/menu/click", empty_ext, OpenXRAction::OPENXR_ACTION_BOOL);
+			p_interaction_profile_metadata->register_io_path(profile_path, name_trigger, user_path, user_path + "/input/trigger/value", empty_ext, OpenXRAction::OPENXR_ACTION_FLOAT);
+			p_interaction_profile_metadata->register_io_path(profile_path, name_trigger_click, user_path, user_path + "/input/trigger/click", empty_ext, OpenXRAction::OPENXR_ACTION_BOOL);
+			p_interaction_profile_metadata->register_io_path(profile_path, name_squeeze_click, user_path, user_path + "/input/squeeze/click", empty_ext, OpenXRAction::OPENXR_ACTION_BOOL);
 
-			p_interaction_profile_metadata->register_io_path(profile_path, "Trackpad", user_path, user_path + "/input/trackpad", "", OpenXRAction::OPENXR_ACTION_VECTOR2);
-			p_interaction_profile_metadata->register_io_path(profile_path, "Trackpad click", user_path, user_path + "/input/trackpad/click", "", OpenXRAction::OPENXR_ACTION_BOOL);
-			p_interaction_profile_metadata->register_io_path(profile_path, "Trackpad touch", user_path, user_path + "/input/trackpad/touch", "", OpenXRAction::OPENXR_ACTION_BOOL);
-			p_interaction_profile_metadata->register_io_path(profile_path, "Trackpad Dpad Up", user_path, user_path + "/input/trackpad/dpad_up", XR_EXT_DPAD_BINDING_EXTENSION_NAME, OpenXRAction::OPENXR_ACTION_BOOL);
-			p_interaction_profile_metadata->register_io_path(profile_path, "Trackpad Dpad Down", user_path, user_path + "/input/trackpad/dpad_down", XR_EXT_DPAD_BINDING_EXTENSION_NAME, OpenXRAction::OPENXR_ACTION_BOOL);
-			p_interaction_profile_metadata->register_io_path(profile_path, "Trackpad Dpad Left", user_path, user_path + "/input/trackpad/dpad_left", XR_EXT_DPAD_BINDING_EXTENSION_NAME, OpenXRAction::OPENXR_ACTION_BOOL);
-			p_interaction_profile_metadata->register_io_path(profile_path, "Trackpad Dpad Right", user_path, user_path + "/input/trackpad/dpad_right", XR_EXT_DPAD_BINDING_EXTENSION_NAME, OpenXRAction::OPENXR_ACTION_BOOL);
-			p_interaction_profile_metadata->register_io_path(profile_path, "Trackpad Dpad Center", user_path, user_path + "/input/trackpad/dpad_center", XR_EXT_DPAD_BINDING_EXTENSION_NAME, OpenXRAction::OPENXR_ACTION_BOOL);
+			p_interaction_profile_metadata->register_io_path(profile_path, name_trackpad, user_path, user_path + "/input/trackpad", empty_ext, OpenXRAction::OPENXR_ACTION_VECTOR2);
+			p_interaction_profile_metadata->register_io_path(profile_path, name_trackpad_click, user_path, user_path + "/input/trackpad/click", empty_ext, OpenXRAction::OPENXR_ACTION_BOOL);
+			p_interaction_profile_metadata->register_io_path(profile_path, name_trackpad_touch, user_path, user_path + "/input/trackpad/touch", empty_ext, OpenXRAction::OPENXR_ACTION_BOOL);
+			p_interaction_profile_metadata->register_io_path(profile_path, name_trackpad_dpad_up, user_path, user_path + "/input/trackpad/dpad_up", dpad_ext, OpenXRAction::OPENXR_ACTION_BOOL);
+			p_interaction_profile_metadata->register_io_path(profile_path, name_trackpad_dpad_down, user_path, user_path + "/input/trackpad/dpad_down", dpad_ext, OpenXRAction::OPENXR_ACTION_BOOL);
+			p_interaction_profile_metadata->register_io_path(profile_path, name_trackpad_dpad_left, user_path, user_path + "/input/trackpad/dpad_left", dpad_ext, OpenXRAction::OPENXR_ACTION_BOOL);
+			p_interaction_profile_metadata->register_io_path(profile_path, name_trackpad_dpad_right, user_path, user_path + "/input/trackpad/dpad_right", dpad_ext, OpenXRAction::OPENXR_ACTION_BOOL);
+			p_interaction_profile_metadata->register_io_path(profile_path, name_trackpad_dpad_center, user_path, user_path + "/input/trackpad/dpad_center", dpad_ext, OpenXRAction::OPENXR_ACTION_BOOL);
 
-			p_interaction_profile_metadata->register_io_path(profile_path, "Haptic output", user_path, user_path + "/output/haptic", "", OpenXRAction::OPENXR_ACTION_HAPTIC);
+			p_interaction_profile_metadata->register_io_path(profile_path, name_haptic_output, user_path, user_path + "/output/haptic", empty_ext, OpenXRAction::OPENXR_ACTION_HAPTIC);
 		}
 	}
 }
