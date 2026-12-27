@@ -680,14 +680,15 @@ void DDGI::_fill_sky(TracePushConstant &r_push_constant, RID &r_sky_texture, RID
 	}
 }
 
-void DDGI::trace_surfels(const Ref<Volume> &p_volume, const LocalVector<RD::Uniform> &p_surfel_uniforms, RID p_indirect_buffer, uint32_t p_indirect_offset) {
+bool DDGI::trace_surfels(const Ref<Volume> &p_volume, const LocalVector<RD::Uniform> &p_surfel_uniforms, RID p_indirect_buffer, uint32_t p_indirect_offset) {
 	RayScene *ray_scene = RayScene::get_singleton();
 	if (!ray_scene || !ray_scene->is_ready() || !_trace_usable(ray_scene)) {
-		return;
+		return false;
 	}
 	RD::get_singleton()->draw_command_begin_label("Surfel Trace");
 	_trace(TRACE_MODE_SURFELS, p_volume, p_volume->rays, p_volume->trace_constant, 0, 0, p_indirect_buffer, p_indirect_offset, &p_surfel_uniforms);
 	RD::get_singleton()->draw_command_end_label();
+	return true;
 }
 
 bool DDGI::trace_rtgi(const Ref<Volume> &p_volume, RID p_output, const LocalVector<RD::Uniform> &p_uniforms, uint32_t p_x_groups, uint32_t p_y_groups) {

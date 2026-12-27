@@ -306,8 +306,9 @@ void SurfelGI::process(const Ref<SurfelVolume> &p_volume, DDGI &p_ddgi, const Re
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 4, p_volume->bucket_offsets));
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 5, p_volume->cells));
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 6, p_volume->trace_results));
-	p_ddgi.trace_surfels(p_ddgi_volume, uniforms, p_volume->dispatch_buffer, TRACE_ARGS_OFFSET);
-	_dispatch(MODE_TRACE_APPLY, p_volume, 0);
+	if (p_ddgi.trace_surfels(p_ddgi_volume, uniforms, p_volume->dispatch_buffer, TRACE_ARGS_OFFSET)) {
+		_dispatch(MODE_TRACE_APPLY, p_volume, 0);
+	}
 	RENDER_TIMESTAMP("Surfel Smooth");
 	_dispatch(MODE_SMOOTH_GATHER, p_volume, 0);
 	_dispatch(MODE_SMOOTH_APPLY, p_volume, 0);
