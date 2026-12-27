@@ -109,6 +109,9 @@ static bool _unified_texture_matches(const Ref<RenderSceneBuffersRD> &p_render_b
 	if (!p_render_buffers->has_texture(RB_SCOPE_UNIFIED_HIZ, RB_HIZ)) {
 		return false;
 	}
+	if (p_render_buffers->get_texture(RB_SCOPE_UNIFIED_HIZ, RB_HIZ).is_null()) {
+		return false;
+	}
 	const RD::TextureFormat fmt = p_render_buffers->get_texture_format(RB_SCOPE_UNIFIED_HIZ, RB_HIZ);
 	return fmt.format == RD::DATA_FORMAT_R32G32_SFLOAT &&
 			fmt.width == (uint32_t)p_size.width &&
@@ -344,9 +347,23 @@ bool SSEffects::build_unified_hiz(Ref<RenderSceneBuffersRD> p_render_buffers, bo
 	const uint32_t mipmaps = _unified_hiz_mipmaps(size);
 	DepthPyramidCacheEntry wanted = _make_unified_entry(p_render_buffers, mipmaps);
 
-	if (!p_force_rebuild && wanted.frame != UINT64_MAX && s_unified_hiz_cache.matches(wanted) && p_render_buffers->has_full_size_hiz()) {
+	if (!p_force_rebuild && wanted.frame != UINT64_MAX && s_unified_hiz_cache.matches(wanted) && p_render_buffers->has_full_size_hiz() && p_render_buffers->has_texture(RB_SCOPE_UNIFIED_HIZ, RB_HIZ)) {
 		return true;
 	}
+
+	auto invalidate_unified_cache = [&]() {
+		p_render_buffers->set_hiz_metadata(Size2i(), 0, 0, false, false);
+		const uintptr_t buffers_ptr = reinterpret_cast<uintptr_t>(p_render_buffers.ptr());
+		if (s_unified_hiz_cache.buffers_ptr == buffers_ptr) {
+			s_unified_hiz_cache.valid = false;
+		}
+		if (s_first_look_hiz.buffers_ptr == buffers_ptr) {
+			s_first_look_hiz.valid = false;
+		}
+		if (s_half_normal_cache.buffers_ptr == buffers_ptr) {
+			s_half_normal_cache.valid = false;
+		}
+	};
 
 	if (p_force_rebuild) {
 		s_half_normal_cache.valid = false;
@@ -355,7 +372,38 @@ bool SSEffects::build_unified_hiz(Ref<RenderSceneBuffersRD> p_render_buffers, bo
 	const bool gives_half_size = GLOBAL_GET_CACHED(bool, "rendering/occlusion_culling/unified_hiz_half_size");
 	if (!_unified_texture_matches(p_render_buffers, size, view_count, mipmaps) || p_render_buffers->gives_half_size_hiz() != (gives_half_size && mipmaps > 1)) {
 		p_render_buffers->clear_context(RB_SCOPE_UNIFIED_HIZ);
-		p_render_buffers->create_texture(RB_SCOPE_UNIFIED_HIZ, RB_HIZ, RD::DATA_FORMAT_R32G32_SFLOAT, RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT, RD::TEXTURE_SAMPLES_1, size, view_count, mipmaps);
+		const RID created = p_render_buffers->create_texture(RB_SCOPE_UNIFIED_HIZ, RB_HIZ, RD::DATA_FORMAT_R32G32_SFLOAT, RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT, RD::TEXTURE_SAMPLES_1, size, view_count, mipmaps);
+		if (created.is_null()) {
+			invalidate_unified_cache();
+			return false;
+		}
+	}
+
+	const RID depth0 = p_render_buffers->get_depth_texture(0);
+	if (depth0.is_null()) {
+		invalidate_unified_cache();
+		return false;
+	}
+
+	const bool from_depth = p_without_full_size && mipmaps > 1 && RD::get_singleton()->texture_size(depth0) == size;
+	RID copy_shader = ssr.hiz_shader.version_get_shader(ssr.hiz_shader_version, SCREEN_SPACE_REFLECTION_HIZ_MINMAX_COPY);
+	if (!from_depth && (copy_shader.is_null() || ssr.hiz_pipelines[SCREEN_SPACE_REFLECTION_HIZ_MINMAX_COPY].get_rid().is_null())) {
+		invalidate_unified_cache();
+		return false;
+	}
+
+	for (uint32_t v = 0; v < view_count; v++) {
+		if (p_render_buffers->get_depth_texture(v).is_null()) {
+			invalidate_unified_cache();
+			return false;
+		}
+		const uint32_t first_mip = from_depth ? 1u : 0u;
+		for (uint32_t m = first_mip; m < mipmaps; m++) {
+			if (p_render_buffers->get_texture_slice(RB_SCOPE_UNIFIED_HIZ, RB_HIZ, v, m).is_null()) {
+				invalidate_unified_cache();
+				return false;
+			}
+		}
 	}
 
 	RID nearest_sampler = material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST_WITH_MIPMAPS, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
@@ -363,8 +411,6 @@ bool SSEffects::build_unified_hiz(Ref<RenderSceneBuffersRD> p_render_buffers, bo
 	RENDER_TIMESTAMP("Unified HI-Z");
 	RD::get_singleton()->draw_command_begin_label("Unified HI-Z");
 
-	const bool from_depth = p_without_full_size && mipmaps > 1 && RD::get_singleton()->texture_size(p_render_buffers->get_depth_texture(0)) == size;
-	RID copy_shader = ssr.hiz_shader.version_get_shader(ssr.hiz_shader_version, SCREEN_SPACE_REFLECTION_HIZ_MINMAX_COPY);
 	for (uint32_t v = 0; v < view_count && !from_depth; v++) {
 		ScreenSpaceReflectionHizPushConstant push_constant;
 		push_constant.screen_size[0] = size.width;

@@ -547,7 +547,7 @@ private:
 		PackedByteArray data;
 
 		void clear();
-		void resize();
+		bool resize();
 
 		MaterialFeedbackBuffer();
 		~MaterialFeedbackBuffer();
