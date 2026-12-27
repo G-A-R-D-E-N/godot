@@ -60,7 +60,8 @@ void VoxelGIEditorPlugin::_bake() {
 				if (srpos != -1) {
 					String base = path.substr(0, srpos);
 					if (ResourceLoader::get_resource_type(base) == "PackedScene") {
-						if (!get_tree()->get_edited_scene_root() || get_tree()->get_edited_scene_root()->get_scene_file_path() != base) {
+						Node *edited_root = get_tree()->get_edited_scene_root();
+						if (!edited_root || edited_root->get_scene_file_path() != base) {
 							EditorNode::get_singleton()->show_warning(TTR("Voxel GI data is not local to the scene."));
 							return;
 						}
@@ -93,7 +94,7 @@ void VoxelGIEditorPlugin::edit(Object *p_object) {
 }
 
 bool VoxelGIEditorPlugin::handles(Object *p_object) const {
-	return p_object->is_class("VoxelGI");
+	return Object::cast_to<VoxelGI>(p_object) != nullptr;
 }
 
 void VoxelGIEditorPlugin::_notification(int p_what) {
@@ -198,7 +199,7 @@ VoxelGIEditorPlugin::VoxelGIEditorPlugin() {
 	probe_file = memnew(EditorFileDialog);
 	probe_file->set_file_mode(EditorFileDialog::FILE_MODE_SAVE_FILE);
 	probe_file->add_filter("*.res");
-	probe_file->connect("file_selected", callable_mp(this, &VoxelGIEditorPlugin::_voxel_gi_save_path_and_bake));
+	probe_file->connect(SNAME("file_selected"), callable_mp(this, &VoxelGIEditorPlugin::_voxel_gi_save_path_and_bake));
 	EditorInterface::get_singleton()->get_base_control()->add_child(probe_file);
 	probe_file->set_title(TTR("Select path for VoxelGI Data File"));
 

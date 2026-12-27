@@ -52,16 +52,16 @@ Ref<Resource> ResourceFormatLoaderImage::load(const String &p_path, const String
 
 	String extension = f->get_pascal_string();
 
-	int idx = -1;
+	Ref<ImageFormatLoader> loader;
 
 	for (int i = 0; i < ImageLoader::loader.size(); i++) {
 		if (ImageLoader::loader[i]->recognize(extension)) {
-			idx = i;
+			loader = ImageLoader::loader[i];
 			break;
 		}
 	}
 
-	if (idx == -1) {
+	if (loader.is_null()) {
 		if (r_error) {
 			*r_error = ERR_FILE_UNRECOGNIZED;
 		}
@@ -71,7 +71,7 @@ Ref<Resource> ResourceFormatLoaderImage::load(const String &p_path, const String
 	Ref<Image> image;
 	image.instantiate();
 
-	Error err = ImageLoader::loader.write[idx]->load_image(image, f);
+	Error err = loader->load_image(image, f);
 
 	if (err != OK) {
 		if (r_error) {

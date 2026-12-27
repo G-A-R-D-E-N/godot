@@ -59,29 +59,40 @@ String StringBuilder::as_string() const {
 		return "";
 	}
 
+	const uint32_t appended_count = appended_strings.size();
+	const int32_t *appended_ptr = appended_strings.ptr();
+	if (appended_count == 1 && appended_ptr[0] == -1) {
+		return strings[0];
+	}
+
 	String string;
-	string.resize_uninitialized(string_length + 1);
+	ERR_FAIL_COND_V(string.resize_uninitialized(string_length + 1) != OK, String());
 	char32_t *buffer = string.ptrw();
+
+	const String *strings_ptr = strings.ptr();
+	const char *const *c_strings_ptr = c_strings.ptr();
 
 	int current_position = 0;
 
 	int godot_string_elem = 0;
 	int c_string_elem = 0;
 
-	for (uint32_t i = 0; i < appended_strings.size(); i++) {
-		const int32_t str_len = appended_strings[i];
+	for (uint32_t i = 0; i < appended_count; i++) {
+		const int32_t str_len = appended_ptr[i];
 
 		if (str_len == -1) {
 			// Godot string
-			const String &s = strings[godot_string_elem];
+			const String &s = strings_ptr[godot_string_elem];
+			const int s_len = s.length();
 
-			memcpy(buffer + current_position, s.ptr(), s.length() * sizeof(char32_t));
-
-			current_position += s.length();
+			if (s_len > 0) {
+				memcpy(buffer + current_position, s.ptr(), s_len * sizeof(char32_t));
+				current_position += s_len;
+			}
 
 			godot_string_elem++;
 		} else {
-			const char *s = c_strings[c_string_elem];
+			const char *s = c_strings_ptr[c_string_elem];
 
 			for (int32_t j = 0; j < str_len; j++) {
 				buffer[current_position + j] = s[j];

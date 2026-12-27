@@ -35,13 +35,13 @@
 #define SETUP_TYPE(m_type) \
 	m_type source = p_source; \
 	m_type target = p_target;
-#define TRY_TRANSFER_FIELD(m_name, m_member) \
-	if (p_field == m_name) { \
-		target.m_member = source.m_member; \
-	}
 
 Variant fieldwise_assign(const Variant &p_target, const Variant &p_source, const String &p_field) {
 	ERR_FAIL_COND_V(p_target.get_type() != p_source.get_type(), p_target);
+
+	const int field_len = p_field.length();
+	const char32_t c0 = field_len >= 1 ? p_field[0] : 0;
+	const char32_t c1 = field_len >= 2 ? p_field[1] : 0;
 
 	/* clang-format makes a mess of this macro usage */
 	/* clang-format off */
@@ -49,189 +49,258 @@ Variant fieldwise_assign(const Variant &p_target, const Variant &p_source, const
 	switch (p_source.get_type()) {
 		case Variant::VECTOR2: {
 			SETUP_TYPE(Vector2)
-
-			/**/ TRY_TRANSFER_FIELD("x", x)
-			else TRY_TRANSFER_FIELD("y", y)
-
+			if (field_len == 1) {
+				if (c0 == 'x') {
+					target.x = source.x;
+				} else if (c0 == 'y') {
+					target.y = source.y;
+				}
+			}
 			return target;
 		}
 
 		case Variant::VECTOR2I: {
 			SETUP_TYPE(Vector2i)
-
-			/**/ TRY_TRANSFER_FIELD("x", x)
-			else TRY_TRANSFER_FIELD("y", y)
-
+			if (field_len == 1) {
+				if (c0 == 'x') {
+					target.x = source.x;
+				} else if (c0 == 'y') {
+					target.y = source.y;
+				}
+			}
 			return target;
 		}
 
 		case Variant::RECT2: {
 			SETUP_TYPE(Rect2)
-
-			/**/ TRY_TRANSFER_FIELD("x", position.x)
-			else TRY_TRANSFER_FIELD("y", position.y)
-			else TRY_TRANSFER_FIELD("w", size.x)
-			else TRY_TRANSFER_FIELD("h", size.y)
-
+			if (field_len == 1) {
+				switch (c0) {
+					case 'x': target.position.x = source.position.x; break;
+					case 'y': target.position.y = source.position.y; break;
+					case 'w': target.size.x = source.size.x; break;
+					case 'h': target.size.y = source.size.y; break;
+					default: break;
+				}
+			}
 			return target;
 		}
 
 		case Variant::RECT2I: {
 			SETUP_TYPE(Rect2i)
-
-			/**/ TRY_TRANSFER_FIELD("x", position.x)
-			else TRY_TRANSFER_FIELD("y", position.y)
-			else TRY_TRANSFER_FIELD("w", size.x)
-			else TRY_TRANSFER_FIELD("h", size.y)
-
+			if (field_len == 1) {
+				switch (c0) {
+					case 'x': target.position.x = source.position.x; break;
+					case 'y': target.position.y = source.position.y; break;
+					case 'w': target.size.x = source.size.x; break;
+					case 'h': target.size.y = source.size.y; break;
+					default: break;
+				}
+			}
 			return target;
 		}
 
 		case Variant::VECTOR3: {
 			SETUP_TYPE(Vector3)
-
-			/**/ TRY_TRANSFER_FIELD("x", x)
-			else TRY_TRANSFER_FIELD("y", y)
-			else TRY_TRANSFER_FIELD("z", z)
-
+			if (field_len == 1) {
+				switch (c0) {
+					case 'x': target.x = source.x; break;
+					case 'y': target.y = source.y; break;
+					case 'z': target.z = source.z; break;
+					default: break;
+				}
+			}
 			return target;
 		}
 
 		case Variant::VECTOR3I: {
 			SETUP_TYPE(Vector3i)
-
-			/**/ TRY_TRANSFER_FIELD("x", x)
-			else TRY_TRANSFER_FIELD("y", y)
-			else TRY_TRANSFER_FIELD("z", z)
-
+			if (field_len == 1) {
+				switch (c0) {
+					case 'x': target.x = source.x; break;
+					case 'y': target.y = source.y; break;
+					case 'z': target.z = source.z; break;
+					default: break;
+				}
+			}
 			return target;
 		}
 
 		case Variant::VECTOR4: {
 			SETUP_TYPE(Vector4)
-
-			/**/ TRY_TRANSFER_FIELD("x", x)
-			else TRY_TRANSFER_FIELD("y", y)
-			else TRY_TRANSFER_FIELD("z", z)
-			else TRY_TRANSFER_FIELD("w", w)
-
+			if (field_len == 1) {
+				switch (c0) {
+					case 'x': target.x = source.x; break;
+					case 'y': target.y = source.y; break;
+					case 'z': target.z = source.z; break;
+					case 'w': target.w = source.w; break;
+					default: break;
+				}
+			}
 			return target;
 		}
 
 		case Variant::VECTOR4I: {
 			SETUP_TYPE(Vector4i)
-
-			/**/ TRY_TRANSFER_FIELD("x", x)
-			else TRY_TRANSFER_FIELD("y", y)
-			else TRY_TRANSFER_FIELD("z", z)
-			else TRY_TRANSFER_FIELD("w", w)
-
+			if (field_len == 1) {
+				switch (c0) {
+					case 'x': target.x = source.x; break;
+					case 'y': target.y = source.y; break;
+					case 'z': target.z = source.z; break;
+					case 'w': target.w = source.w; break;
+					default: break;
+				}
+			}
 			return target;
 		}
 
 		case Variant::PLANE: {
 			SETUP_TYPE(Plane)
-
-			/**/ TRY_TRANSFER_FIELD("x", normal.x)
-			else TRY_TRANSFER_FIELD("y", normal.y)
-			else TRY_TRANSFER_FIELD("z", normal.z)
-			else TRY_TRANSFER_FIELD("d", d)
-
+			if (field_len == 1) {
+				switch (c0) {
+					case 'x': target.normal.x = source.normal.x; break;
+					case 'y': target.normal.y = source.normal.y; break;
+					case 'z': target.normal.z = source.normal.z; break;
+					case 'd': target.d = source.d; break;
+					default: break;
+				}
+			}
 			return target;
 		}
 
 		case Variant::QUATERNION: {
 			SETUP_TYPE(Quaternion)
-
-			/**/ TRY_TRANSFER_FIELD("x", x)
-			else TRY_TRANSFER_FIELD("y", y)
-			else TRY_TRANSFER_FIELD("z", z)
-			else TRY_TRANSFER_FIELD("w", w)
-
+			if (field_len == 1) {
+				switch (c0) {
+					case 'x': target.x = source.x; break;
+					case 'y': target.y = source.y; break;
+					case 'z': target.z = source.z; break;
+					case 'w': target.w = source.w; break;
+					default: break;
+				}
+			}
 			return target;
 		}
 
 		case Variant::AABB: {
 			SETUP_TYPE(AABB)
-
-			/**/ TRY_TRANSFER_FIELD("px", position.x)
-			else TRY_TRANSFER_FIELD("py", position.y)
-			else TRY_TRANSFER_FIELD("pz", position.z)
-			else TRY_TRANSFER_FIELD("sx", size.x)
-			else TRY_TRANSFER_FIELD("sy", size.y)
-			else TRY_TRANSFER_FIELD("sz", size.z)
-
+			if (field_len == 2) {
+				if (c0 == 'p') {
+					switch (c1) {
+						case 'x': target.position.x = source.position.x; break;
+						case 'y': target.position.y = source.position.y; break;
+						case 'z': target.position.z = source.position.z; break;
+						default: break;
+					}
+				} else if (c0 == 's') {
+					switch (c1) {
+						case 'x': target.size.x = source.size.x; break;
+						case 'y': target.size.y = source.size.y; break;
+						case 'z': target.size.z = source.size.z; break;
+						default: break;
+					}
+				}
+			}
 			return target;
 		}
 
 		case Variant::TRANSFORM2D: {
 			SETUP_TYPE(Transform2D)
-
-			/**/ TRY_TRANSFER_FIELD("xx", columns[0][0])
-			else TRY_TRANSFER_FIELD("xy", columns[0][1])
-			else TRY_TRANSFER_FIELD("yx", columns[1][0])
-			else TRY_TRANSFER_FIELD("yy", columns[1][1])
-			else TRY_TRANSFER_FIELD("ox", columns[2][0])
-			else TRY_TRANSFER_FIELD("oy", columns[2][1])
-
+			if (field_len == 2) {
+				int col = -1;
+				switch (c0) {
+					case 'x': col = 0; break;
+					case 'y': col = 1; break;
+					case 'o': col = 2; break;
+					default: break;
+				}
+				if (col >= 0) {
+					if (c1 == 'x') {
+						target.columns[col][0] = source.columns[col][0];
+					} else if (c1 == 'y') {
+						target.columns[col][1] = source.columns[col][1];
+					}
+				}
+			}
 			return target;
 		}
 
 		case Variant::BASIS: {
 			SETUP_TYPE(Basis)
-
-			/**/ TRY_TRANSFER_FIELD("xx", rows[0][0])
-			else TRY_TRANSFER_FIELD("xy", rows[0][1])
-			else TRY_TRANSFER_FIELD("xz", rows[0][2])
-			else TRY_TRANSFER_FIELD("yx", rows[1][0])
-			else TRY_TRANSFER_FIELD("yy", rows[1][1])
-			else TRY_TRANSFER_FIELD("yz", rows[1][2])
-			else TRY_TRANSFER_FIELD("zx", rows[2][0])
-			else TRY_TRANSFER_FIELD("zy", rows[2][1])
-			else TRY_TRANSFER_FIELD("zz", rows[2][2])
-
+			if (field_len == 2) {
+				int row = -1;
+				int col = -1;
+				switch (c0) {
+					case 'x': row = 0; break;
+					case 'y': row = 1; break;
+					case 'z': row = 2; break;
+					default: break;
+				}
+				switch (c1) {
+					case 'x': col = 0; break;
+					case 'y': col = 1; break;
+					case 'z': col = 2; break;
+					default: break;
+				}
+				if (row >= 0 && col >= 0) {
+					target.rows[row][col] = source.rows[row][col];
+				}
+			}
 			return target;
 		}
 
 		case Variant::TRANSFORM3D: {
 			SETUP_TYPE(Transform3D)
-
-			/**/ TRY_TRANSFER_FIELD("xx", basis.rows[0][0])
-			else TRY_TRANSFER_FIELD("xy", basis.rows[0][1])
-			else TRY_TRANSFER_FIELD("xz", basis.rows[0][2])
-			else TRY_TRANSFER_FIELD("yx", basis.rows[1][0])
-			else TRY_TRANSFER_FIELD("yy", basis.rows[1][1])
-			else TRY_TRANSFER_FIELD("yz", basis.rows[1][2])
-			else TRY_TRANSFER_FIELD("zx", basis.rows[2][0])
-			else TRY_TRANSFER_FIELD("zy", basis.rows[2][1])
-			else TRY_TRANSFER_FIELD("zz", basis.rows[2][2])
-			else TRY_TRANSFER_FIELD("xo", origin.x)
-			else TRY_TRANSFER_FIELD("yo", origin.y)
-			else TRY_TRANSFER_FIELD("zo", origin.z)
-
+			if (field_len == 2) {
+				int row = -1;
+				switch (c0) {
+					case 'x': row = 0; break;
+					case 'y': row = 1; break;
+					case 'z': row = 2; break;
+					default: break;
+				}
+				if (row >= 0) {
+					switch (c1) {
+						case 'x': target.basis.rows[row][0] = source.basis.rows[row][0]; break;
+						case 'y': target.basis.rows[row][1] = source.basis.rows[row][1]; break;
+						case 'z': target.basis.rows[row][2] = source.basis.rows[row][2]; break;
+						case 'o': target.origin[row] = source.origin[row]; break;
+						default: break;
+					}
+				}
+			}
 			return target;
 		}
 
 		case Variant::PROJECTION: {
 			SETUP_TYPE(Projection)
-
-			/**/ TRY_TRANSFER_FIELD("xx", columns[0].x)
-			else TRY_TRANSFER_FIELD("xy", columns[0].y)
-			else TRY_TRANSFER_FIELD("xz", columns[0].z)
-			else TRY_TRANSFER_FIELD("xw", columns[0].w)
-			else TRY_TRANSFER_FIELD("yx", columns[1].x)
-			else TRY_TRANSFER_FIELD("yy", columns[1].y)
-			else TRY_TRANSFER_FIELD("yz", columns[1].z)
-			else TRY_TRANSFER_FIELD("yw", columns[1].w)
-			else TRY_TRANSFER_FIELD("zx", columns[2].x)
-			else TRY_TRANSFER_FIELD("zy", columns[2].y)
-			else TRY_TRANSFER_FIELD("zz", columns[2].z)
-			else TRY_TRANSFER_FIELD("zw", columns[2].w)
-			else TRY_TRANSFER_FIELD("xo", columns[3].x)
-			else TRY_TRANSFER_FIELD("yo", columns[3].y)
-			else TRY_TRANSFER_FIELD("zo", columns[3].z)
-			else TRY_TRANSFER_FIELD("wo", columns[3].w)
-
+			if (field_len == 2) {
+				if (c1 == 'o') {
+					switch (c0) {
+						case 'x': target.columns[3].x = source.columns[3].x; break;
+						case 'y': target.columns[3].y = source.columns[3].y; break;
+						case 'z': target.columns[3].z = source.columns[3].z; break;
+						case 'w': target.columns[3].w = source.columns[3].w; break;
+						default: break;
+					}
+				} else {
+					int col = -1;
+					switch (c0) {
+						case 'x': col = 0; break;
+						case 'y': col = 1; break;
+						case 'z': col = 2; break;
+						default: break;
+					}
+					if (col >= 0) {
+						switch (c1) {
+							case 'x': target.columns[col].x = source.columns[col].x; break;
+							case 'y': target.columns[col].y = source.columns[col].y; break;
+							case 'z': target.columns[col].z = source.columns[col].z; break;
+							case 'w': target.columns[col].w = source.columns[col].w; break;
+							default: break;
+						}
+					}
+				}
+			}
 			return target;
 		}
 

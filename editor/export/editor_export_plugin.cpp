@@ -32,6 +32,7 @@
 
 #include "core/config/project_settings.h"
 #include "core/object/class_db.h"
+#include "core/string/string_builder.h"
 #include "editor/export/editor_export_platform.h"
 
 void EditorExportPlugin::set_export_base_path(const String &p_export_base_path) {
@@ -131,9 +132,7 @@ void EditorExportPlugin::add_apple_embedded_platform_spm_package(const String &p
 	AppleEmbeddedSPMPackage package;
 	package.url = p_url;
 	package.version = p_version;
-	for (const String &product : p_products) {
-		package.products.push_back(product);
-	}
+	package.products = p_products;
 	apple_embedded_platform_spm_packages.push_back(package);
 }
 
@@ -163,24 +162,23 @@ Variant EditorExportPlugin::get_option(const StringName &p_name) const {
 }
 
 String EditorExportPlugin::_has_valid_export_configuration(const Ref<EditorExportPlatform> &p_export_platform, const Ref<EditorExportPreset> &p_preset) {
-	String warning;
 	if (!supports_platform(p_export_platform)) {
-		warning += vformat(TTR("Plugin \"%s\" is not supported on \"%s\""), get_name(), p_export_platform->get_name());
-		warning += "\n";
-		return warning;
+		return vformat(TTR("Plugin \"%s\" is not supported on \"%s\""), get_name(), p_export_platform->get_name()) + "\n";
 	}
 
+	StringBuilder warning;
 	set_export_preset(p_preset);
 	List<EditorExportPlatform::ExportOption> options;
 	_get_export_options(p_export_platform, &options);
 	for (const EditorExportPlatform::ExportOption &E : options) {
 		String option_warning = _get_export_option_warning(p_export_platform, E.option.name);
 		if (!option_warning.is_empty()) {
-			warning += option_warning + "\n";
+			warning.append(option_warning);
+			warning.append("\n");
 		}
 	}
 
-	return warning;
+	return warning.as_string();
 }
 
 void EditorExportPlugin::_export_file_script(const String &p_path, const String &p_type, const Vector<String> &p_features) {
@@ -302,13 +300,14 @@ PackedStringArray EditorExportPlugin::_get_export_features(const Ref<EditorExpor
 void EditorExportPlugin::_get_export_options(const Ref<EditorExportPlatform> &p_platform, List<EditorExportPlatform::ExportOption> *r_options) const {
 	TypedArray<Dictionary> ret;
 	GDVIRTUAL_CALL(_get_export_options, p_platform, ret);
-	for (int i = 0; i < ret.size(); i++) {
+	const int ret_size = ret.size();
+	for (int i = 0; i < ret_size; i++) {
 		Dictionary option = ret[i];
 		ERR_CONTINUE_MSG(!option.has("option"), "Missing required element 'option'");
 		ERR_CONTINUE_MSG(!option.has("default_value"), "Missing required element 'default_value'");
 		PropertyInfo property_info = PropertyInfo::from_dict(option["option"]);
 		Variant default_value = option["default_value"];
-		bool update_visibility = option.has("update_visibility") && option["update_visibility"];
+		bool update_visibility = bool(option.get("update_visibility", false));
 		r_options->push_back(EditorExportPlatform::ExportOption(property_info, default_value, update_visibility));
 	}
 }

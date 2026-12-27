@@ -83,10 +83,11 @@ void OpenXROpenGLExtension::on_instance_created(const XrInstance p_instance) {
 }
 
 bool OpenXROpenGLExtension::check_graphics_api_support(XrVersion p_desired_version) {
-	ERR_FAIL_NULL_V(OpenXRAPI::get_singleton(), false);
+	OpenXRAPI *openxr_api = OpenXRAPI::get_singleton();
+	ERR_FAIL_NULL_V(openxr_api, false);
 
-	XrSystemId system_id = OpenXRAPI::get_singleton()->get_system_id();
-	XrInstance instance = OpenXRAPI::get_singleton()->get_instance();
+	XrSystemId system_id = openxr_api->get_system_id();
+	XrInstance instance = openxr_api->get_instance();
 
 #ifdef XR_USE_GRAPHICS_API_OPENGL_ES
 	XrGraphicsRequirementsOpenGLESKHR opengl_requirements;
@@ -94,7 +95,7 @@ bool OpenXROpenGLExtension::check_graphics_api_support(XrVersion p_desired_versi
 	opengl_requirements.next = nullptr;
 
 	XrResult result = xrGetOpenGLESGraphicsRequirementsKHR(instance, system_id, &opengl_requirements);
-	if (!OpenXRAPI::get_singleton()->xr_result(result, "Failed to get OpenGL graphics requirements!")) {
+	if (!openxr_api->xr_result(result, "Failed to get OpenGL graphics requirements!")) {
 		return false;
 	}
 #else
@@ -103,7 +104,7 @@ bool OpenXROpenGLExtension::check_graphics_api_support(XrVersion p_desired_versi
 	opengl_requirements.next = nullptr;
 
 	XrResult result = xrGetOpenGLGraphicsRequirementsKHR(instance, system_id, &opengl_requirements);
-	if (!OpenXRAPI::get_singleton()->xr_result(result, "Failed to get OpenGL graphics requirements!")) {
+	if (!openxr_api->xr_result(result, "Failed to get OpenGL graphics requirements!")) {
 		return false;
 	}
 #endif
@@ -209,11 +210,13 @@ void *OpenXROpenGLExtension::set_session_create_and_get_next_pointer(void *p_nex
 }
 
 void OpenXROpenGLExtension::get_usable_swapchain_formats(Vector<int64_t> &p_usable_swap_chains) {
+	p_usable_swap_chains.reserve(p_usable_swap_chains.size() + 2);
 	p_usable_swap_chains.push_back(GL_SRGB8_ALPHA8);
 	p_usable_swap_chains.push_back(GL_RGBA8);
 }
 
 void OpenXROpenGLExtension::get_usable_depth_formats(Vector<int64_t> &p_usable_depth_formats) {
+	p_usable_depth_formats.reserve(p_usable_depth_formats.size() + 4);
 	p_usable_depth_formats.push_back(GL_DEPTH_COMPONENT32F);
 	p_usable_depth_formats.push_back(GL_DEPTH24_STENCIL8);
 	p_usable_depth_formats.push_back(GL_DEPTH32F_STENCIL8);
@@ -265,7 +268,7 @@ bool OpenXROpenGLExtension::get_swapchain_image_data(XrSwapchain p_swapchain, in
 
 	Image::Format format = Image::FORMAT_RGBA8;
 
-	Vector<RID> texture_rids;
+	data->texture_rids.reserve(swapchain_length);
 
 	for (uint64_t i = 0; i < swapchain_length; i++) {
 		RID texture_rid = texture_storage->texture_create_from_native_handle(
@@ -277,10 +280,8 @@ bool OpenXROpenGLExtension::get_swapchain_image_data(XrSwapchain p_swapchain, in
 				1,
 				p_array_size);
 
-		texture_rids.push_back(texture_rid);
+		data->texture_rids.push_back(texture_rid);
 	}
-
-	data->texture_rids = texture_rids;
 
 	return true;
 }
