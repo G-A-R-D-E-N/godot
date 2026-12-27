@@ -38,6 +38,7 @@
 // after every single pipeline while many compile at once.
 class PipelineCacheCheckGate {
 	std::atomic<uint64_t> next_check_msec = { 0 };
+	std::atomic<bool> pending = { false };
 
 public:
 	// An interval of 0 lets every call through.
@@ -45,10 +46,15 @@ public:
 		if (p_interval_msec == 0) {
 			return true;
 		}
-		uint64_t next = next_check_msec.load(std::memory_order_relaxed);
-		if (p_now_msec < next) {
+		uint64_t next = next_check_msec.load();
+		if (p_now_msec < next || !next_check_msec.compare_exchange_strong(next, p_now_msec + p_interval_msec)) {
+			pending = true;
 			return false;
 		}
-		return next_check_msec.compare_exchange_strong(next, p_now_msec + p_interval_msec, std::memory_order_relaxed);
+		pending = false;
+		return true;
 	}
+
+	// True if a caller was turned away since the last one that passed.
+	bool is_pending() const { return pending; }
 };

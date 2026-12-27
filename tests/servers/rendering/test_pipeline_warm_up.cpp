@@ -65,6 +65,9 @@ static bool wait_until_done(PipelineWarmUpRD &r_warm_up) {
 }
 
 TEST_CASE("[PipelineWarmUp] Polling never waits and the job runs once on another thread") {
+	if (WorkerThreadPool::get_singleton()->get_thread_count() == 0) {
+		return; // The pool can't run any task then.
+	}
 	Job job;
 	PipelineWarmUpRD warm_up;
 	CHECK_FALSE(warm_up.is_done());
@@ -84,6 +87,9 @@ TEST_CASE("[PipelineWarmUp] Polling never waits and the job runs once on another
 }
 
 TEST_CASE("[PipelineWarmUp] Reset, restart and destruction wait for the running job") {
+	if (WorkerThreadPool::get_singleton()->get_thread_count() == 0) {
+		return; // The pool can't run any task then.
+	}
 	Job job;
 	{
 		PipelineWarmUpRD warm_up;
@@ -109,6 +115,12 @@ TEST_CASE("[PipelineCache] The size check passes once per interval") {
 	CHECK_FALSE(gate.try_pass(5000, 1000));
 	CHECK_FALSE(gate.try_pass(5999, 1000));
 	CHECK(gate.try_pass(6000, 1000));
+	// A caller that was turned away stays noted until the next one passes.
+	CHECK_FALSE(gate.is_pending());
+	CHECK_FALSE(gate.try_pass(6500, 1000));
+	CHECK(gate.is_pending());
+	CHECK(gate.try_pass(7000, 1000));
+	CHECK_FALSE(gate.is_pending());
 	// An interval of 0 turns the limit off.
 	CHECK(gate.try_pass(6000, 0));
 	CHECK(gate.try_pass(6000, 0));

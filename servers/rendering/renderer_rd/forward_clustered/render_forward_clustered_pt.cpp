@@ -50,15 +50,20 @@ bool RenderForwardClustered::_is_path_tracing_compiled_in_background() {
 }
 
 bool RenderForwardClustered::_warm_up_path_tracing(const Ref<RenderBufferDataForwardClustered> &p_rb_data, bool p_signals, bool p_path_tracing) {
-	bool ready = !p_signals || p_rb_data->pt_signals.warm_up_pipelines();
+	bool compiling = p_signals && !p_rb_data->pt_signals.warm_up_pipelines();
+	bool scene_ready = true;
 	if (p_path_tracing) {
 		const RendererRD::RayScene *ray_scene = RendererRD::RayScene::get_singleton();
-		ready = ray_scene && ray_scene->is_ready() && p_rb_data->pt_integrator.warm_up_pipelines(ray_scene->uses_hardware(), is_using_radiance_octmap_array(), ray_scene->get_alpha_generation()) && ready;
+		scene_ready = ray_scene && ray_scene->is_ready();
+		if (scene_ready && !p_rb_data->pt_integrator.warm_up_pipelines(ray_scene->uses_hardware(), is_using_radiance_octmap_array(), ray_scene->get_alpha_generation())) {
+			compiling = true;
+		}
 	}
-	if (!ready) {
+	if (compiling) {
+		// Not for a missing ray scene: it may never come, and then this would never stop.
 		RenderingServerDefault::redraw_request();
 	}
-	return ready;
+	return scene_ready && !compiling;
 }
 
 void RenderForwardClustered::_fill_pt_sky_inputs(const RenderDataRD *p_render_data, RendererRD::PtIntegrator::FrameInputs &r_inputs) {

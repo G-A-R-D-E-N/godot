@@ -5711,7 +5711,7 @@ RID RenderingDevice::render_pipeline_create(RID p_shader, FramebufferFormatID p_
 	ERR_FAIL_COND_V(!pipeline.driver_id, RID());
 
 	if (pipeline_cache_enabled) {
-		update_pipeline_cache();
+		_check_pipeline_cache();
 	}
 
 	pipeline.shader = p_shader;
@@ -5799,7 +5799,7 @@ RID RenderingDevice::compute_pipeline_create(RID p_shader, const Vector<Pipeline
 	ERR_FAIL_COND_V(!pipeline.driver_id, RID());
 
 	if (pipeline_cache_enabled) {
-		update_pipeline_cache();
+		_check_pipeline_cache();
 	}
 
 	pipeline.shader = p_shader;
@@ -6043,7 +6043,7 @@ RID RenderingDevice::raytracing_pipeline_create(Span<PipelineShader> p_raygen_sh
 	ERR_FAIL_COND_V(!pipeline.driver_id, RID());
 
 	if (pipeline_cache_enabled) {
-		update_pipeline_cache();
+		_check_pipeline_cache();
 	}
 
 	pipeline.layout_defining_shader = layout_defining_shader_rid;
@@ -8936,6 +8936,11 @@ void RenderingDevice::swap_buffers(bool p_present) {
 
 	GodotProfileZoneGrouped(_profile_zone, "_begin_frame");
 	_begin_frame(true);
+
+	// Pipelines created just after a check would otherwise wait for the next new pipeline to be saved.
+	if (pipeline_cache_check_gate.is_pending()) {
+		_check_pipeline_cache();
+	}
 }
 
 void RenderingDevice::submit() {
@@ -9979,15 +9984,18 @@ void RenderingDevice::_keep_new_pipelines_apart() {
 	}
 }
 
+void RenderingDevice::_check_pipeline_cache() {
+	static const uint64_t check_interval_msec = (uint64_t)MAX((int64_t)GLOBAL_GET("rendering/rendering_device/pipeline_cache/save_check_interval_msec"), 0);
+	if (pipeline_cache_check_gate.try_pass(OS::get_singleton()->get_ticks_msec(), check_interval_msec)) {
+		update_pipeline_cache();
+	}
+}
+
 void RenderingDevice::update_pipeline_cache(bool p_closing) {
 	ERR_FAIL_COND(!pipeline_cache_enabled);
 
 	static const bool save_while_running = GLOBAL_GET("rendering/rendering_device/pipeline_cache/save_while_running");
 	if (!p_closing && !save_while_running) {
-		return;
-	}
-	static const uint64_t check_interval_msec = (uint64_t)MAX((int64_t)GLOBAL_GET("rendering/rendering_device/pipeline_cache/save_check_interval_msec"), 0);
-	if (!p_closing && !pipeline_cache_check_gate.try_pass(OS::get_singleton()->get_ticks_msec(), check_interval_msec)) {
 		return;
 	}
 

@@ -1342,6 +1342,8 @@ private:
 	WorkerThreadPool::TaskID pipeline_cache_save_task = WorkerThreadPool::INVALID_TASK_ID;
 	PipelineCacheCheckGate pipeline_cache_check_gate;
 
+	void _check_pipeline_cache();
+
 	struct BufferWriteTask {
 		RID buffer;
 		WorkerThreadPool::TaskID task = WorkerThreadPool::INVALID_TASK_ID;

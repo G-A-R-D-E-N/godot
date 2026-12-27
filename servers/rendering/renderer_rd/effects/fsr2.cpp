@@ -303,8 +303,8 @@ static FfxErrorCode create_pipeline_rd(FfxFsr2Interface *p_backend_interface, Ff
 	FSR2Effect::Device &device = *reinterpret_cast<FSR2Effect::Device *>(scratch.device);
 	FSR2Effect::Pass &effect_pass = device.passes[p_pass];
 
-	if (effect_pass.root_signature.shader_rid.is_null()) {
-		// Create pipeline for the device if it hasn't been created yet.
+	if (effect_pass.pipeline.deferred.needs_creation()) {
+		// Create pipeline for the device if it hasn't been created yet, or if that failed.
 		effect_pass.root_signature.shader_rid = effect_pass.shader->version_get_shader(effect_pass.shader_version, effect_pass.shader_variant);
 		ERR_FAIL_COND_V(effect_pass.root_signature.shader_rid.is_null(), FFX_ERROR_BACKEND_API_ERROR);
 
