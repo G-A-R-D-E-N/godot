@@ -344,8 +344,9 @@ void GDScriptLanguageProtocol::notify_client(const String &p_method, const Varia
 		ERR_FAIL_COND_MSG(latest_client_id == LSP_NO_CLIENT, "GDScript LSP: Can't notify client as none was connected.");
 		p_client_id = latest_client_id;
 	}
-	ERR_FAIL_COND(!clients.has(p_client_id));
-	Ref<LSPeer> peer = clients.get(p_client_id);
+	const Ref<LSPeer> *peer_ptr = clients.getptr(p_client_id);
+	ERR_FAIL_NULL(peer_ptr);
+	Ref<LSPeer> peer = *peer_ptr;
 	ERR_FAIL_COND(peer.is_null());
 
 	Dictionary message = make_notification(p_method, p_params);
@@ -364,8 +365,9 @@ void GDScriptLanguageProtocol::request_client(const String &p_method, const Vari
 		ERR_FAIL_COND_MSG(latest_client_id == LSP_NO_CLIENT, "GDScript LSP: Can't notify client as none was connected.");
 		p_client_id = latest_client_id;
 	}
-	ERR_FAIL_COND(!clients.has(p_client_id));
-	Ref<LSPeer> peer = clients.get(p_client_id);
+	const Ref<LSPeer> *peer_ptr = clients.getptr(p_client_id);
+	ERR_FAIL_NULL(peer_ptr);
+	Ref<LSPeer> peer = *peer_ptr;
 	ERR_FAIL_COND(peer.is_null());
 
 	Dictionary message = make_request(p_method, p_params, next_server_id);
