@@ -4398,6 +4398,7 @@ String DisplayServerWindows::keyboard_get_layout_name(int p_index) const {
 
 Vector2 DisplayServerWindows::_get_raw_mouse_motion(const RAWINPUT &p_raw, DisplayServerEnums::WindowID p_window_id) {
 	if ((p_raw.data.mouse.usFlags & MOUSE_MOVE_ABSOLUTE) == 0) {
+		old_raw_abs_valid = false;
 		return Vector2(p_raw.data.mouse.lLastX, p_raw.data.mouse.lLastY);
 	}
 
@@ -4410,15 +4411,18 @@ Vector2 DisplayServerWindows::_get_raw_mouse_motion(const RAWINPUT &p_raw, Displ
 		return Vector2();
 	}
 
-	Vector2 abs_pos = Vector2(
-			(double(p_raw.data.mouse.lLastX) - 65536.0 / (n_screen_width)) * n_screen_width / 65536.0 + n_screen_left,
-			(double(p_raw.data.mouse.lLastY) - 65536.0 / (n_screen_height)) * n_screen_height / 65536.0 + n_screen_top);
-
 	POINT coords; // Client coords.
-	coords.x = abs_pos.x;
-	coords.y = abs_pos.y;
+	coords.x = n_screen_left + LONG((int64_t(p_raw.data.mouse.lLastX) * n_screen_width) / 65536);
+	coords.y = n_screen_top + LONG((int64_t(p_raw.data.mouse.lLastY) * n_screen_height) / 65536);
 
 	ScreenToClient(windows[p_window_id].hWnd, &coords);
+
+	if (!old_raw_abs_valid) {
+		old_x = coords.x;
+		old_y = coords.y;
+		old_raw_abs_valid = true;
+		return Vector2();
+	}
 
 	Vector2 relative(coords.x - old_x, coords.y - old_y);
 	old_x = coords.x;

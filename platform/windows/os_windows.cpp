@@ -2460,8 +2460,11 @@ bool OS_Windows::keep_frame_cores_free(int p_cores, bool p_all_threads) {
 		LocalVector<ULONG> left;
 		if (sets_length != 0 && get_cpu_sets((CpuSetInfo *)data.ptr(), sets_length, &sets_length, GetCurrentProcess(), 0)) {
 			for (ULONG at = 0; at < sets_length;) {
+				if (sets_length - at < sizeof(CpuSetInfo)) {
+					break;
+				}
 				const CpuSetInfo *set = (const CpuSetInfo *)(data.ptr() + at);
-				if (set->Size == 0) {
+				if (set->Size < sizeof(CpuSetInfo) || set->Size > sets_length - at) {
 					break;
 				}
 				if (set->Type == CPU_SET_INFO_TYPE && set->CpuSet.Group == 0 && set->CpuSet.LogicalProcessorIndex < sizeof(DWORD_PTR) * 8) {
