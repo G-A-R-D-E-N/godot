@@ -110,25 +110,24 @@ layout(location = 0) out vec4 frag_color;
 
 void main() {
 #ifdef GLOW_GAUSSIAN_HORIZONTAL
-	vec2 pix_size = pixel_size;
-	pix_size *= 0.5; //reading from larger buffer, so use more samples
-	vec4 color = textureLod(source_color, uv_interp + vec2(0.0, 0.0) * pix_size, lod) * 0.174938;
-	color += textureLod(source_color, uv_interp + vec2(1.0, 0.0) * pix_size, lod) * 0.165569;
-	color += textureLod(source_color, uv_interp + vec2(2.0, 0.0) * pix_size, lod) * 0.140367;
-	color += textureLod(source_color, uv_interp + vec2(3.0, 0.0) * pix_size, lod) * 0.106595;
-	color += textureLod(source_color, uv_interp + vec2(-1.0, 0.0) * pix_size, lod) * 0.165569;
-	color += textureLod(source_color, uv_interp + vec2(-2.0, 0.0) * pix_size, lod) * 0.140367;
-	color += textureLod(source_color, uv_interp + vec2(-3.0, 0.0) * pix_size, lod) * 0.106595;
+	float step_x = pixel_size.x * 0.5;
+	vec2 step1 = vec2(step_x, 0.0);
+	vec2 step2 = vec2(step_x * 2.0, 0.0);
+	vec2 step3 = vec2(step_x * 3.0, 0.0);
+	vec4 color = textureLod(source_color, uv_interp, lod) * 0.174938;
+	color += (textureLod(source_color, uv_interp + step1, lod) + textureLod(source_color, uv_interp - step1, lod)) * 0.165569;
+	color += (textureLod(source_color, uv_interp + step2, lod) + textureLod(source_color, uv_interp - step2, lod)) * 0.140367;
+	color += (textureLod(source_color, uv_interp + step3, lod) + textureLod(source_color, uv_interp - step3, lod)) * 0.106595;
 	color *= glow_strength;
 	frag_color = color;
 #endif
 
 #ifdef GLOW_GAUSSIAN_VERTICAL
-	vec4 color = textureLod(source_color, uv_interp + vec2(0.0, 0.0) * pixel_size, lod) * 0.288713;
-	color += textureLod(source_color, uv_interp + vec2(0.0, 1.0) * pixel_size, lod) * 0.233062;
-	color += textureLod(source_color, uv_interp + vec2(0.0, 2.0) * pixel_size, lod) * 0.122581;
-	color += textureLod(source_color, uv_interp + vec2(0.0, -1.0) * pixel_size, lod) * 0.233062;
-	color += textureLod(source_color, uv_interp + vec2(0.0, -2.0) * pixel_size, lod) * 0.122581;
+	vec2 step1 = vec2(0.0, pixel_size.y);
+	vec2 step2 = vec2(0.0, pixel_size.y * 2.0);
+	vec4 color = textureLod(source_color, uv_interp, lod) * 0.288713;
+	color += (textureLod(source_color, uv_interp + step1, lod) + textureLod(source_color, uv_interp - step1, lod)) * 0.233062;
+	color += (textureLod(source_color, uv_interp + step2, lod) + textureLod(source_color, uv_interp - step2, lod)) * 0.122581;
 	color *= glow_strength;
 	frag_color = color;
 #endif
@@ -197,44 +196,50 @@ void main() {
 
 	vec4 color_accum = vec4(0.0);
 
+	float z_sum = camera_z_far + camera_z_near;
+	float z_diff = camera_z_far - camera_z_near;
+#ifndef USE_ORTHOGONAL_PROJECTION
+	float z_prod2 = 2.0 * camera_z_near * camera_z_far;
+#endif
+
 	float depth = textureLod(dof_source_depth, uv_interp, 0.0).r;
 	depth = depth * 2.0 - 1.0;
 #ifdef USE_ORTHOGONAL_PROJECTION
-	depth = ((depth + (camera_z_far + camera_z_near) / (camera_z_far - camera_z_near)) * (camera_z_far - camera_z_near)) / 2.0;
+	depth = (depth * z_diff + z_sum) * 0.5;
 #else
-	depth = 2.0 * camera_z_near * camera_z_far / (camera_z_far + camera_z_near - depth * (camera_z_far - camera_z_near));
+	depth = z_prod2 / (z_sum - depth * z_diff);
 #endif
 
 	float amount = smoothstep(dof_begin, dof_end, depth);
+	vec2 tap_step = dof_dir * (amount * dof_radius);
 	float k_accum = 0.0;
 
 	for (int i = 0; i < dof_kernel_size; i++) {
 		int int_ofs = i - dof_kernel_from;
-		vec2 tap_uv = uv_interp + dof_dir * float(int_ofs) * amount * dof_radius;
+		vec2 tap_uv = uv_interp + tap_step * float(int_ofs);
 
 		float tap_k = dof_kernel[i];
 
 		float tap_depth = texture(dof_source_depth, tap_uv, 0.0).r;
 		tap_depth = tap_depth * 2.0 - 1.0;
 #ifdef USE_ORTHOGONAL_PROJECTION
-		tap_depth = ((tap_depth + (camera_z_far + camera_z_near) / (camera_z_far - camera_z_near)) * (camera_z_far - camera_z_near)) / 2.0;
+		tap_depth = (tap_depth * z_diff + z_sum) * 0.5;
 #else
-		tap_depth = 2.0 * camera_z_near * camera_z_far / (camera_z_far + camera_z_near - tap_depth * (camera_z_far - camera_z_near));
+		tap_depth = z_prod2 / (z_sum - tap_depth * z_diff);
 #endif
 		float tap_amount = int_ofs == 0 ? 1.0 : smoothstep(dof_begin, dof_end, tap_depth);
-		tap_amount *= tap_amount * tap_amount; //prevent undesired glow effect
+		tap_amount *= tap_amount * tap_amount;
 
-		vec4 tap_color = textureLod(source_color, tap_uv, 0.0) * tap_k;
-
-		k_accum += tap_k * tap_amount;
-		color_accum += tap_color * tap_amount;
+		float tap_weight = tap_k * tap_amount;
+		k_accum += tap_weight;
+		color_accum += textureLod(source_color, tap_uv, 0.0) * tap_weight;
 	}
 
 	if (k_accum > 0.0) {
-		color_accum /= k_accum;
+		color_accum *= 1.0 / k_accum;
 	}
 
-	frag_color = color_accum; ///k_accum;
+	frag_color = color_accum;
 
 #endif
 
@@ -242,12 +247,20 @@ void main() {
 
 	vec4 color_accum = vec4(0.0);
 
+	float z_sum = camera_z_far + camera_z_near;
+	float z_diff = camera_z_far - camera_z_near;
+#ifndef USE_ORTHOGONAL_PROJECTION
+	float z_prod2 = 2.0 * camera_z_near * camera_z_far;
+#endif
+	vec2 tap_step = dof_dir * dof_radius;
+	float inv_kernel_from = 1.0 / float(dof_kernel_from);
+
 	float max_accum = 0.0;
 
 	for (int i = 0; i < dof_kernel_size; i++) {
 		int int_ofs = i - dof_kernel_from;
-		vec2 tap_uv = uv_interp + dof_dir * float(int_ofs) * dof_radius;
-		float ofs_influence = max(0.0, 1.0 - abs(float(int_ofs)) / float(dof_kernel_from));
+		vec2 tap_uv = uv_interp + tap_step * float(int_ofs);
+		float ofs_influence = max(0.0, 1.0 - abs(float(int_ofs)) * inv_kernel_from);
 
 		float tap_k = dof_kernel[i];
 
@@ -256,16 +269,16 @@ void main() {
 		float tap_depth = texture(dof_source_depth, tap_uv, 0.0).r;
 		tap_depth = tap_depth * 2.0 - 1.0;
 #ifdef USE_ORTHOGONAL_PROJECTION
-		tap_depth = ((tap_depth + (camera_z_far + camera_z_near) / (camera_z_far - camera_z_near)) * (camera_z_far - camera_z_near)) / 2.0;
+		tap_depth = (tap_depth * z_diff + z_sum) * 0.5;
 #else
-		tap_depth = 2.0 * camera_z_near * camera_z_far / (camera_z_far + camera_z_near - tap_depth * (camera_z_far - camera_z_near));
+		tap_depth = z_prod2 / (z_sum - tap_depth * z_diff);
 #endif
-		float tap_amount = 1.0 - smoothstep(dof_end, dof_begin, tap_depth);
-		tap_amount *= tap_amount * tap_amount; //prevent undesired glow effect
+		float tap_near = 1.0 - smoothstep(dof_end, dof_begin, tap_depth);
+		float tap_amount = tap_near * tap_near * tap_near;
 
 #ifdef DOF_NEAR_FIRST_TAP
 
-		tap_color.a = 1.0 - smoothstep(dof_end, dof_begin, tap_depth);
+		tap_color.a = tap_near;
 
 #endif
 
