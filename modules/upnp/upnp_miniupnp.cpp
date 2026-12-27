@@ -91,8 +91,12 @@ int UPNPMiniUPNP::discover(int timeout, int ttl, const String &device_filter) {
 
 	struct UPNPDev *dev = devlist;
 
+	const bool has_filter = !device_filter.is_empty();
+	const CharString filter_utf8 = has_filter ? device_filter.utf8() : CharString();
+	const char *filter_cstr = has_filter ? filter_utf8.get_data() : nullptr;
+
 	while (dev) {
-		if (device_filter.is_empty() || strstr(dev->st, device_filter.utf8().get_data())) {
+		if (!has_filter || strstr(dev->st, filter_cstr)) {
 			add_device_to_list(dev, devlist);
 		}
 
@@ -123,7 +127,8 @@ char *UPNPMiniUPNP::load_description(const String &url, int *size, int *status_c
 void UPNPMiniUPNP::parse_igd(Ref<UPNPDevice> dev, UPNPDev *devlist) {
 	int size = 0;
 	int status_code = -1;
-	char *xml = load_description(dev->get_description_url(), &size, &status_code);
+	const String desc_url = dev->get_description_url();
+	char *xml = load_description(desc_url, &size, &status_code);
 
 	if (status_code != 200) {
 		dev->set_igd_status(UPNPDevice::IGD_STATUS_HTTP_ERROR);
@@ -142,7 +147,7 @@ void UPNPMiniUPNP::parse_igd(Ref<UPNPDevice> dev, UPNPDev *devlist) {
 	free(xml);
 	xml = nullptr;
 
-	GetUPNPUrls(&urls, &data, dev->get_description_url().utf8().get_data(), 0);
+	GetUPNPUrls(&urls, &data, desc_url.utf8().get_data(), 0);
 
 	char addr[16];
 #if MINIUPNPC_API_VERSION >= 18
@@ -272,9 +277,7 @@ void UPNPMiniUPNP::clear_devices() {
 Ref<UPNPDevice> UPNPMiniUPNP::get_gateway() const {
 	ERR_FAIL_COND_V_MSG(devices.is_empty(), nullptr, "Couldn't find any UPNPDevices.");
 
-	for (int i = 0; i < devices.size(); i++) {
-		Ref<UPNPDevice> dev = get_device(i);
-
+	for (const Ref<UPNPDevice> &dev : devices) {
 		if (dev.is_valid() && dev->is_valid_gateway()) {
 			return dev;
 		}
