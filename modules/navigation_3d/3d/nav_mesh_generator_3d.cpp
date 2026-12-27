@@ -39,6 +39,8 @@
 
 #include <Recast.h>
 
+#include <memory>
+
 NavMeshGenerator3D *NavMeshGenerator3D::singleton = nullptr;
 Mutex NavMeshGenerator3D::baking_navmesh_mutex;
 Mutex NavMeshGenerator3D::generator_task_mutex;
@@ -162,32 +164,29 @@ void NavMeshGenerator3D::bake_from_source_geometry_data(Ref<NavigationMesh> p_na
 	ERR_FAIL_COND(p_navigation_mesh.is_null());
 	ERR_FAIL_COND(p_source_geometry_data.is_null());
 
-	if (!p_source_geometry_data->has_data()) {
-		p_navigation_mesh->clear();
-		if (p_callback.is_valid()) {
-			generator_emit_callback(p_callback);
-		}
-		p_navigation_mesh->emit_changed();
-		return;
-	}
-
-	if (is_baking(p_navigation_mesh)) {
-		ERR_FAIL_MSG("NavigationMesh is already baking. Wait for current bake to finish.");
-	}
-	baking_navmesh_mutex.lock();
 	NavMeshGeneratorTask3D generator_task;
-	baking_navmeshes.insert(p_navigation_mesh, &generator_task);
-	baking_navmesh_mutex.unlock();
-
 	generator_task.navigation_mesh = p_navigation_mesh;
 	generator_task.source_geometry_data = p_source_geometry_data;
 	generator_task.status = NavMeshGeneratorTask3D::TaskStatus::BAKING_STARTED;
 
-	generator_bake_from_source_geometry_data(&generator_task);
+	{
+		MutexLock baking_navmesh_lock(baking_navmesh_mutex);
+		if (baking_navmeshes.has(p_navigation_mesh)) {
+			ERR_FAIL_MSG("NavigationMesh is already baking. Wait for current bake to finish.");
+		}
+		baking_navmeshes.insert(p_navigation_mesh, &generator_task);
+	}
 
-	baking_navmesh_mutex.lock();
-	baking_navmeshes.erase(p_navigation_mesh);
-	baking_navmesh_mutex.unlock();
+	if (!p_source_geometry_data->has_data()) {
+		p_navigation_mesh->clear();
+	} else {
+		generator_bake_from_source_geometry_data(&generator_task);
+	}
+
+	{
+		MutexLock baking_navmesh_lock(baking_navmesh_mutex);
+		baking_navmeshes.erase(p_navigation_mesh);
+	}
 
 	if (p_callback.is_valid()) {
 		generator_emit_callback(p_callback);
@@ -200,33 +199,26 @@ void NavMeshGenerator3D::bake_from_source_geometry_data_async(Ref<NavigationMesh
 	ERR_FAIL_COND(p_navigation_mesh.is_null());
 	ERR_FAIL_COND(p_source_geometry_data.is_null());
 
-	if (!p_source_geometry_data->has_data()) {
-		p_navigation_mesh->clear();
-		if (p_callback.is_valid()) {
-			generator_emit_callback(p_callback);
-		}
-		p_navigation_mesh->emit_changed();
-		return;
-	}
-
-	if (!use_threads) {
+	if (!use_threads || !p_source_geometry_data->has_data()) {
 		bake_from_source_geometry_data(p_navigation_mesh, p_source_geometry_data, p_callback);
 		return;
 	}
 
-	if (is_baking(p_navigation_mesh)) {
-		ERR_FAIL_MSG("NavigationMesh is already baking. Wait for current bake to finish.");
-		return;
-	}
-	baking_navmesh_mutex.lock();
 	NavMeshGeneratorTask3D *generator_task = memnew(NavMeshGeneratorTask3D);
-	baking_navmeshes.insert(p_navigation_mesh, generator_task);
-	baking_navmesh_mutex.unlock();
-
 	generator_task->navigation_mesh = p_navigation_mesh;
 	generator_task->source_geometry_data = p_source_geometry_data;
 	generator_task->callback = p_callback;
 	generator_task->status = NavMeshGeneratorTask3D::TaskStatus::BAKING_STARTED;
+
+	{
+		MutexLock baking_navmesh_lock(baking_navmesh_mutex);
+		if (baking_navmeshes.has(p_navigation_mesh)) {
+			memdelete(generator_task);
+			ERR_FAIL_MSG("NavigationMesh is already baking. Wait for current bake to finish.");
+		}
+		baking_navmeshes.insert(p_navigation_mesh, generator_task);
+	}
+
 	generator_task->thread_task_id = WorkerThreadPool::get_singleton()->add_native_task(&NavMeshGenerator3D::generator_thread_bake, generator_task, NavMeshGenerator3D::baking_use_high_priority_threads, SNAME("NavMeshGeneratorBake3D"));
 	MutexLock generator_task_lock(generator_task_mutex);
 	generator_tasks.insert(generator_task->thread_task_id, generator_task);
@@ -241,7 +233,8 @@ String NavMeshGenerator3D::get_baking_state_msg(Ref<NavigationMesh> p_navigation
 	String bake_state_msg;
 	MutexLock baking_navmesh_lock(baking_navmesh_mutex);
 	if (baking_navmeshes.has(p_navigation_mesh)) {
-		bake_state_msg = _navmesh_bake_state_msgs[baking_navmeshes[p_navigation_mesh]->bake_state];
+		const NavMeshBakeState bake_state = baking_navmeshes[p_navigation_mesh]->bake_state.load(std::memory_order_acquire);
+		bake_state_msg = _navmesh_bake_state_msgs[bake_state];
 	} else {
 		bake_state_msg = _navmesh_bake_state_msgs[NavMeshBakeState::BAKE_STATE_NONE];
 	}
@@ -323,14 +316,21 @@ void NavMeshGenerator3D::generator_bake_from_source_geometry_data(NavMeshGenerat
 		return;
 	}
 
-	rcHeightfield *hf = nullptr;
-	rcCompactHeightfield *chf = nullptr;
-	rcContourSet *cset = nullptr;
-	rcPolyMesh *poly_mesh = nullptr;
-	rcPolyMeshDetail *detail_mesh = nullptr;
+	struct RecastDeleter {
+		void operator()(rcHeightfield *p) const { rcFreeHeightField(p); }
+		void operator()(rcCompactHeightfield *p) const { rcFreeCompactHeightfield(p); }
+		void operator()(rcContourSet *p) const { rcFreeContourSet(p); }
+		void operator()(rcPolyMesh *p) const { rcFreePolyMesh(p); }
+		void operator()(rcPolyMeshDetail *p) const { rcFreePolyMeshDetail(p); }
+	};
+	std::unique_ptr<rcHeightfield, RecastDeleter> hf;
+	std::unique_ptr<rcCompactHeightfield, RecastDeleter> chf;
+	std::unique_ptr<rcContourSet, RecastDeleter> cset;
+	std::unique_ptr<rcPolyMesh, RecastDeleter> poly_mesh;
+	std::unique_ptr<rcPolyMeshDetail, RecastDeleter> detail_mesh;
 	rcContext ctx;
 
-	p_generator_task->bake_state = NavMeshBakeState::BAKE_STATE_CONFIGURATION; // step #1
+	p_generator_task->bake_state.store(NavMeshBakeState::BAKE_STATE_CONFIGURATION, std::memory_order_release); // step #1
 
 	const float *verts = source_geometry_vertices.ptr();
 	const int nverts = source_geometry_vertices.size() / 3;
@@ -406,7 +406,7 @@ void NavMeshGenerator3D::generator_bake_from_source_geometry_data(NavMeshGenerat
 		cfg.bmax[2] = cfg.bmin[2] + baking_aabb.size[2];
 	}
 
-	p_generator_task->bake_state = NavMeshBakeState::BAKE_STATE_CALC_GRID_SIZE; // step #2
+	p_generator_task->bake_state.store(NavMeshBakeState::BAKE_STATE_CALC_GRID_SIZE, std::memory_order_release); // step #2
 	rcCalcGridSize(cfg.bmin, cfg.bmax, cfg.cs, &cfg.width, &cfg.height);
 
 	// ~30000000 seems to be around sweetspot where Editor baking breaks
@@ -420,13 +420,13 @@ void NavMeshGenerator3D::generator_bake_from_source_geometry_data(NavMeshGenerat
 		return;
 	}
 
-	p_generator_task->bake_state = NavMeshBakeState::BAKE_STATE_CREATE_HEIGHTFIELD; // step #3
-	hf = rcAllocHeightfield();
+	p_generator_task->bake_state.store(NavMeshBakeState::BAKE_STATE_CREATE_HEIGHTFIELD, std::memory_order_release); // step #3
+	hf.reset(rcAllocHeightfield());
 
-	ERR_FAIL_NULL(hf);
+	ERR_FAIL_NULL(hf.get());
 	ERR_FAIL_COND(!rcCreateHeightfield(&ctx, *hf, cfg.width, cfg.height, cfg.bmin, cfg.bmax, cfg.cs, cfg.ch));
 
-	p_generator_task->bake_state = NavMeshBakeState::BAKE_STATE_MARK_WALKABLE_TRIANGLES; // step #4
+	p_generator_task->bake_state.store(NavMeshBakeState::BAKE_STATE_MARK_WALKABLE_TRIANGLES, std::memory_order_release); // step #4
 	{
 		Vector<unsigned char> tri_areas;
 		tri_areas.resize(ntris);
@@ -449,15 +449,14 @@ void NavMeshGenerator3D::generator_bake_from_source_geometry_data(NavMeshGenerat
 		rcFilterWalkableLowHeightSpans(&ctx, cfg.walkableHeight, *hf);
 	}
 
-	p_generator_task->bake_state = NavMeshBakeState::BAKE_STATE_CONSTRUCT_COMPACT_HEIGHTFIELD; // step #5
+	p_generator_task->bake_state.store(NavMeshBakeState::BAKE_STATE_CONSTRUCT_COMPACT_HEIGHTFIELD, std::memory_order_release); // step #5
 
-	chf = rcAllocCompactHeightfield();
+	chf.reset(rcAllocCompactHeightfield());
 
-	ERR_FAIL_NULL(chf);
+	ERR_FAIL_NULL(chf.get());
 	ERR_FAIL_COND(!rcBuildCompactHeightfield(&ctx, cfg.walkableHeight, cfg.walkableClimb, *hf, *chf));
 
-	rcFreeHeightField(hf);
-	hf = nullptr;
+	hf.reset();
 
 	// Add obstacles to the source geometry. Those will be affected by e.g. agent_radius.
 	if (!projected_obstructions.is_empty()) {
@@ -476,7 +475,7 @@ void NavMeshGenerator3D::generator_bake_from_source_geometry_data(NavMeshGenerat
 		}
 	}
 
-	p_generator_task->bake_state = NavMeshBakeState::BAKE_STATE_ERODE_WALKABLE_AREA; // step #6
+	p_generator_task->bake_state.store(NavMeshBakeState::BAKE_STATE_ERODE_WALKABLE_AREA, std::memory_order_release); // step #6
 
 	ERR_FAIL_COND(!rcErodeWalkableArea(&ctx, cfg.walkableRadius, *chf));
 
@@ -497,7 +496,7 @@ void NavMeshGenerator3D::generator_bake_from_source_geometry_data(NavMeshGenerat
 		}
 	}
 
-	p_generator_task->bake_state = NavMeshBakeState::BAKE_STATE_SAMPLE_PARTITIONING; // step #7
+	p_generator_task->bake_state.store(NavMeshBakeState::BAKE_STATE_SAMPLE_PARTITIONING, std::memory_order_release); // step #7
 
 	if (p_navigation_mesh->get_sample_partition_type() == NavigationMesh::SAMPLE_PARTITION_WATERSHED) {
 		ERR_FAIL_COND(!rcBuildDistanceField(&ctx, *chf));
@@ -508,29 +507,27 @@ void NavMeshGenerator3D::generator_bake_from_source_geometry_data(NavMeshGenerat
 		ERR_FAIL_COND(!rcBuildLayerRegions(&ctx, *chf, cfg.borderSize, cfg.minRegionArea));
 	}
 
-	p_generator_task->bake_state = NavMeshBakeState::BAKE_STATE_CREATING_CONTOURS; // step #8
+	p_generator_task->bake_state.store(NavMeshBakeState::BAKE_STATE_CREATING_CONTOURS, std::memory_order_release); // step #8
 
-	cset = rcAllocContourSet();
+	cset.reset(rcAllocContourSet());
 
-	ERR_FAIL_NULL(cset);
+	ERR_FAIL_NULL(cset.get());
 	ERR_FAIL_COND(!rcBuildContours(&ctx, *chf, cfg.maxSimplificationError, cfg.maxEdgeLen, *cset));
 
-	p_generator_task->bake_state = NavMeshBakeState::BAKE_STATE_CREATING_POLYMESH; // step #9
+	p_generator_task->bake_state.store(NavMeshBakeState::BAKE_STATE_CREATING_POLYMESH, std::memory_order_release); // step #9
 
-	poly_mesh = rcAllocPolyMesh();
-	ERR_FAIL_NULL(poly_mesh);
+	poly_mesh.reset(rcAllocPolyMesh());
+	ERR_FAIL_NULL(poly_mesh.get());
 	ERR_FAIL_COND(!rcBuildPolyMesh(&ctx, *cset, cfg.maxVertsPerPoly, *poly_mesh));
 
-	detail_mesh = rcAllocPolyMeshDetail();
-	ERR_FAIL_NULL(detail_mesh);
+	detail_mesh.reset(rcAllocPolyMeshDetail());
+	ERR_FAIL_NULL(detail_mesh.get());
 	ERR_FAIL_COND(!rcBuildPolyMeshDetail(&ctx, *poly_mesh, *chf, cfg.detailSampleDist, cfg.detailSampleMaxError, *detail_mesh));
 
-	rcFreeCompactHeightfield(chf);
-	chf = nullptr;
-	rcFreeContourSet(cset);
-	cset = nullptr;
+	chf.reset();
+	cset.reset();
 
-	p_generator_task->bake_state = NavMeshBakeState::BAKE_STATE_CONVERTING_NATIVE_NAVMESH; // step #10
+	p_generator_task->bake_state.store(NavMeshBakeState::BAKE_STATE_CONVERTING_NATIVE_NAVMESH, std::memory_order_release); // step #10
 
 	Vector<Vector3> nav_vertices;
 	Vector<Vector<int>> nav_polygons;
@@ -577,14 +574,12 @@ void NavMeshGenerator3D::generator_bake_from_source_geometry_data(NavMeshGenerat
 
 	p_navigation_mesh->set_data(nav_vertices, nav_polygons);
 
-	p_generator_task->bake_state = NavMeshBakeState::BAKE_STATE_BAKE_CLEANUP; // step #11
+	p_generator_task->bake_state.store(NavMeshBakeState::BAKE_STATE_BAKE_CLEANUP, std::memory_order_release); // step #11
 
-	rcFreePolyMesh(poly_mesh);
-	poly_mesh = nullptr;
-	rcFreePolyMeshDetail(detail_mesh);
-	detail_mesh = nullptr;
+	poly_mesh.reset();
+	detail_mesh.reset();
 
-	p_generator_task->bake_state = NavMeshBakeState::BAKE_STATE_BAKE_FINISHED; // step #12
+	p_generator_task->bake_state.store(NavMeshBakeState::BAKE_STATE_BAKE_FINISHED, std::memory_order_release); // step #12
 }
 
 bool NavMeshGenerator3D::generator_emit_callback(const Callable &p_callback) {
