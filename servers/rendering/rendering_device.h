@@ -1246,6 +1246,7 @@ private:
 		bool is_linear_pool = false;
 		bool keeps_without_textures = false;
 		bool has_dynamic_buffers = false;
+		uint32_t dynamic_buffer_count = 0;
 		bool waits_for_bind = false;
 		uint64_t last_bound_frame = 0;
 	};

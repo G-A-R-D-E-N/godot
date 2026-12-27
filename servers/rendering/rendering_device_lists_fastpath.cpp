@@ -294,22 +294,27 @@ bool RenderingDevice::_compute_list_bind_dirty_sets(bool p_allow_batching) {
 		}
 	}
 
+	constexpr uint32_t MAX_BATCH_DYNAMIC_BUFFERS = 8u;
+	uint32_t batch_dynamic_count = 0u;
 	for (uint32_t i = first_set_index; i < compute_list.state.set_count; i++) {
 		if (compute_list.state.sets[i].pipeline_expected_format == 0 || compute_list.state.sets[i].bound) {
 			continue;
 		}
 		UniformSet *uniform_set = compute_list.state.sets[i].uniform_set_ptr;
 		if (p_allow_batching) {
-			if (valid_set_count > 0 && i - last_set_index > 1) {
+			if (valid_set_count > 0 && (i - last_set_index > 1 || batch_dynamic_count + uniform_set->dynamic_buffer_count > MAX_BATCH_DYNAMIC_BUFFERS)) {
 				draw_graph.add_compute_list_bind_uniform_sets(compute_list.state.pipeline_shader_driver_id, VectorView<RDD::UniformSetID>(valid_descriptor_ids, valid_set_count), first_set_index, valid_set_count);
 				first_set_index = i;
 				valid_set_count = 1;
 				valid_descriptor_ids[0] = compute_list.state.sets[i].uniform_set_driver_id;
+				batch_dynamic_count = uniform_set->dynamic_buffer_count;
 			} else {
 				if (valid_set_count == 0) {
 					first_set_index = i;
+					batch_dynamic_count = 0u;
 				}
 				valid_descriptor_ids[valid_set_count++] = compute_list.state.sets[i].uniform_set_driver_id;
+				batch_dynamic_count += uniform_set->dynamic_buffer_count;
 			}
 			last_set_index = i;
 		} else {
