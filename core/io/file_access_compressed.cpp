@@ -41,10 +41,24 @@ void FileAccessCompressed::configure(const String &p_magic, Compression::Mode p_
 }
 
 Error FileAccessCompressed::open_after_magic(Ref<FileAccess> p_base) {
+	read_blocks.clear();
+	comp_buffer.clear();
+	buffer.clear();
+	read_ptr = nullptr;
+	read_block_count = 0;
+	read_block = 0;
+	read_block_size = 0;
+	read_pos = 0;
+	read_total = 0;
+	read_eof = false;
+	at_end = false;
+	last_error = OK;
+
 	f = p_base;
 	cmode = (Compression::Mode)f->get_32();
 	block_size = f->get_32();
 	if (block_size == 0) {
+		last_error = ERR_FILE_CORRUPT;
 		f.unref();
 		ERR_FAIL_V_MSG(ERR_FILE_CORRUPT, vformat("Can't open compressed file '%s' with block size 0, it is corrupted.", p_base->get_path()));
 	}
@@ -70,7 +84,10 @@ Error FileAccessCompressed::open_after_magic(Ref<FileAccess> p_base) {
 	comp_buffer.resize(max_bs);
 	buffer.resize(block_size);
 	read_ptr = buffer.ptrw();
-	if (f->get_buffer(comp_buffer.ptrw(), read_blocks[0].csize) != read_blocks[0].csize) {
+	uint8_t dummy_src = 0;
+	uint8_t *comp_dst = read_blocks[0].csize > 0 ? comp_buffer.ptrw() : &dummy_src;
+	if (f->get_buffer(comp_dst, read_blocks[0].csize) != read_blocks[0].csize) {
+		read_blocks.clear();
 		last_error = ERR_FILE_CORRUPT;
 		f.unref();
 		ERR_FAIL_V_MSG(ERR_FILE_CORRUPT, vformat("Can't read compressed block 0 from '%s', it is corrupted.", p_base->get_path()));
@@ -81,11 +98,17 @@ Error FileAccessCompressed::open_after_magic(Ref<FileAccess> p_base) {
 	read_block_count = bc;
 	read_block_size = read_blocks.size() == 1 ? read_total : block_size;
 
-	const int64_t ret = Compression::decompress(buffer.ptrw(), read_block_size, comp_buffer.ptr(), read_blocks[0].csize, cmode);
+	uint8_t dummy_dst = 0;
+	uint8_t *dst_ptr = read_block_size > 0 ? buffer.ptrw() : &dummy_dst;
+	const uint8_t *src_ptr = read_blocks[0].csize > 0 ? comp_buffer.ptr() : &dummy_src;
+	const int64_t ret = Compression::decompress(dst_ptr, read_block_size, src_ptr, read_blocks[0].csize, cmode);
 	read_block = 0;
 	read_pos = 0;
 
 	if (ret != (int64_t)read_block_size) {
+		read_blocks.clear();
+		read_block_count = 0;
+		read_block_size = 0;
 		last_error = ERR_FILE_CORRUPT;
 		f.unref();
 		return ERR_FILE_CORRUPT;
@@ -138,7 +161,17 @@ void FileAccessCompressed::_close() {
 	if (writing) {
 		//save block table and all compressed blocks
 		const uint64_t bc_64 = block_size == 0 ? 0 : (write_max / block_size) + 1;
-		ERR_FAIL_COND_MSG(bc_64 == 0 || bc_64 > UINT32_MAX, "FileAccessCompressed: Block count overflows 32-bit limit.");
+		if (bc_64 == 0 || bc_64 > UINT32_MAX) {
+			buffer.clear();
+			writing = false;
+			write_pos = 0;
+			write_max = 0;
+			write_buffer_size = 0;
+			write_ptr = nullptr;
+			last_error = ERR_FILE_CANT_WRITE;
+			f.unref();
+			ERR_FAIL_MSG("FileAccessCompressed: Block count overflows 32-bit limit.");
+		}
 		const uint32_t bc = (uint32_t)bc_64;
 
 		CharString mgc = magic.utf8();
@@ -228,18 +261,23 @@ void FileAccessCompressed::seek(uint64_t p_position) {
 			if (block_idx != read_block) {
 				const uint32_t expected_block_size = (block_idx == read_block_count - 1) ? (read_total % block_size) : block_size;
 				const uint64_t prev_file_pos = f->get_position();
+				const uint32_t comp_size = read_blocks[block_idx].csize;
 				LocalVector<uint8_t> temp_comp;
-				temp_comp.resize(read_blocks[block_idx].csize);
+				temp_comp.resize(comp_size);
 				LocalVector<uint8_t> temp_buf;
 				temp_buf.resize(expected_block_size);
+				uint8_t dummy_src = 0;
+				uint8_t dummy_dst = 0;
+				uint8_t *comp_ptr = comp_size > 0 ? temp_comp.ptr() : &dummy_src;
+				uint8_t *dst_ptr = expected_block_size > 0 ? temp_buf.ptr() : &dummy_dst;
 
 				f->seek(read_blocks[block_idx].offset);
-				if (f->get_buffer(temp_comp.ptr(), read_blocks[block_idx].csize) != read_blocks[block_idx].csize) {
+				if (f->get_buffer(comp_ptr, comp_size) != comp_size) {
 					f->seek(prev_file_pos);
 					last_error = ERR_FILE_CORRUPT;
 					ERR_FAIL_MSG("Compressed file is corrupt.");
 				}
-				const int64_t ret = Compression::decompress(temp_buf.ptr(), expected_block_size, temp_comp.ptr(), read_blocks[block_idx].csize, cmode);
+				const int64_t ret = Compression::decompress(dst_ptr, expected_block_size, comp_ptr, comp_size, cmode);
 				if (ret != (int64_t)expected_block_size) {
 					f->seek(prev_file_pos);
 					last_error = ERR_FILE_CORRUPT;
@@ -338,18 +376,23 @@ uint64_t FileAccessCompressed::get_buffer(uint8_t *p_dst, uint64_t p_length) con
 		// Read the next block of compressed data.
 		const uint32_t expected_block_size = (next_block == read_block_count - 1) ? (read_total % block_size) : block_size;
 		const uint64_t prev_file_pos = f->get_position();
+		const uint32_t comp_size = read_blocks[next_block].csize;
 		LocalVector<uint8_t> temp_comp;
-		temp_comp.resize(read_blocks[next_block].csize);
+		temp_comp.resize(comp_size);
 		LocalVector<uint8_t> temp_buf;
 		temp_buf.resize(expected_block_size);
+		uint8_t dummy_src = 0;
+		uint8_t dummy_dst = 0;
+		uint8_t *comp_ptr = comp_size > 0 ? temp_comp.ptr() : &dummy_src;
+		uint8_t *dst_ptr = expected_block_size > 0 ? temp_buf.ptr() : &dummy_dst;
 
 		f->seek(read_blocks[next_block].offset);
-		if (f->get_buffer(temp_comp.ptr(), read_blocks[next_block].csize) != read_blocks[next_block].csize) {
+		if (f->get_buffer(comp_ptr, comp_size) != comp_size) {
 			f->seek(prev_file_pos);
 			last_error = ERR_FILE_CORRUPT;
 			ERR_FAIL_V_MSG(-1, "Compressed file is corrupt.");
 		}
-		const int64_t ret = Compression::decompress(temp_buf.ptr(), expected_block_size, temp_comp.ptr(), read_blocks[next_block].csize, cmode);
+		const int64_t ret = Compression::decompress(dst_ptr, expected_block_size, comp_ptr, comp_size, cmode);
 		if (ret != (int64_t)expected_block_size) {
 			f->seek(prev_file_pos);
 			last_error = ERR_FILE_CORRUPT;
@@ -391,6 +434,10 @@ bool FileAccessCompressed::store_buffer(const uint8_t *p_src, uint64_t p_length)
 
 	const uint64_t new_end = write_pos + p_length;
 	const uint64_t new_max = MAX(write_max, new_end);
+	if (block_size == 0 || (new_max / block_size) + 1 > UINT32_MAX) {
+		last_error = ERR_FILE_CANT_WRITE;
+		ERR_FAIL_V_MSG(false, "Compressed file block count overflows 32-bit limit.");
+	}
 	if (new_max > write_buffer_size) {
 		const uint64_t new_buffer_size = Math::next_power_of_2(new_max);
 		if (new_buffer_size < new_max) {

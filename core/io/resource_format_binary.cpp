@@ -135,14 +135,25 @@ static Error read_reals(real_t *r_dst, Ref<FileAccess> &r_file, size_t p_count) 
 	return OK;
 }
 
+static bool read_u32_exact(Ref<FileAccess> &p_file, uint32_t &r_value) {
+	uint8_t bytes[4];
+	if (p_file->get_buffer(bytes, 4) != 4) {
+		return false;
+	}
+	if (p_file->is_big_endian()) {
+		r_value = (uint32_t(bytes[0]) << 24) | (uint32_t(bytes[1]) << 16) | (uint32_t(bytes[2]) << 8) | uint32_t(bytes[3]);
+	} else {
+		r_value = uint32_t(bytes[0]) | (uint32_t(bytes[1]) << 8) | (uint32_t(bytes[2]) << 16) | (uint32_t(bytes[3]) << 24);
+	}
+	return true;
+}
+
 StringName ResourceLoaderBinary::_get_string() {
-	const uint64_t header_pos = f->get_position();
-	const uint64_t header_len = f->get_length();
-	if (header_pos > header_len || header_len - header_pos < 4) {
+	uint32_t id = 0;
+	if (!read_u32_exact(f, id)) {
 		error = ERR_FILE_CORRUPT;
 		ERR_FAIL_V_MSG(StringName(), "Unexpected end of file while reading string header, corrupt binary resource.");
 	}
-	uint32_t id = f->get_32();
 	if (id & 0x80000000) {
 		uint32_t len = id & 0x7FFFFFFF;
 		if (len == 0) {
@@ -915,13 +926,12 @@ static String get_ustring(Ref<FileAccess> r_file) {
 }
 
 String ResourceLoaderBinary::get_unicode_string() {
-	const uint64_t header_pos = f->get_position();
-	const uint64_t header_len = f->get_length();
-	if (header_pos > header_len || header_len - header_pos < 4) {
+	uint32_t raw_len = 0;
+	if (!read_u32_exact(f, raw_len)) {
 		error = ERR_FILE_CORRUPT;
 		ERR_FAIL_V_MSG(String(), "Unexpected end of file while reading string header, corrupt binary resource.");
 	}
-	int len = f->get_32();
+	int len = (int)raw_len;
 	if (len < 0 || (uint64_t)len > f->get_length() - f->get_position()) {
 		error = ERR_FILE_CORRUPT;
 		ERR_FAIL_V_MSG(String(), "Invalid string length, corrupt binary resource.");
