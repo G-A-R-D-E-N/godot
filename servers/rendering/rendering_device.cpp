@@ -2216,6 +2216,10 @@ RID RenderingDevice::texture_create(const TextureFormat &p_format, const Texture
 		for (uint32_t i = 0; i < format.array_layers; i++) {
 			if (_texture_initialize(id, i, data[i], dst_layout, immediate_flush) != OK) {
 				if (render_thread_id == Thread::get_caller_id()) {
+					if (i > 0) {
+						_submit_transfer_workers();
+						_wait_for_transfer_workers();
+					}
 					free_rid(id);
 				} else {
 					MutexLock lock(pending_async_free_mutex);
@@ -9201,6 +9205,8 @@ void RenderingDevice::_drain_pending_async_frees() {
 		to_free = std::move(pending_async_free_rids);
 		pending_async_free_rids.clear();
 	}
+	_submit_transfer_workers();
+	_wait_for_transfer_workers();
 	for (const RID &rid : to_free) {
 		_free_internal(rid);
 	}
@@ -9211,7 +9217,6 @@ void RenderingDevice::_begin_frame(bool p_presented, bool p_mid_frame) {
 	// Before writing to this frame, wait for it to be finished.
 	const bool finish_downloads_last = frame_end_thread.pending;
 	_stall_for_frame(frame, !finish_downloads_last);
-	_drain_pending_async_frees();
 
 	if (command_pool_reset_enabled) {
 		GodotProfileZoneGrouped(_profile_zone, "driver->command_pool_reset");
@@ -9247,6 +9252,7 @@ void RenderingDevice::_begin_frame(bool p_presented, bool p_mid_frame) {
 	// Erase pending resources.
 	GodotProfileZoneGrouped(_profile_zone, "_free_pending_resources");
 	_free_pending_resources(frame);
+	_drain_pending_async_frees();
 	if (finish_downloads_last) {
 		_finish_downloads(frame);
 	}
