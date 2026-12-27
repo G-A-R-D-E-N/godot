@@ -1892,7 +1892,10 @@ bool RenderingDeviceDriverVulkan::_recreate_image_semaphore(CommandQueue *p_comm
 	VkSemaphoreCreateInfo create_info = {};
 	create_info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
 	VkResult err = vkCreateSemaphore(vk_device, &create_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_SEMAPHORE), &semaphore);
-	ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, false, vformat("Couldn't create Vulkan semaphore (VkResult error %d).", err));
+	if (err != VK_SUCCESS) {
+		p_command_queue->free_image_semaphores.push_back(p_semaphore_index);
+		ERR_FAIL_V_MSG(false, vformat("Couldn't create Vulkan semaphore (VkResult error %d).", err));
+	}
 
 	// Indicate the semaphore is free again and destroy the previous one before storing the new one.
 	vkDestroySemaphore(vk_device, p_command_queue->image_semaphores[p_semaphore_index], VKC::get_allocation_callbacks(VK_OBJECT_TYPE_SEMAPHORE));
@@ -4478,20 +4481,12 @@ RDD::FramebufferID RenderingDeviceDriverVulkan::swap_chain_acquire_framebuffer(C
 	swap_chain->command_queues_acquired_semaphores.push_back(semaphore_index);
 
 	err = device_functions.AcquireNextImageKHR(vk_device, swap_chain->vk_swapchain, UINT64_MAX, semaphore, VK_NULL_HANDLE, &swap_chain->image_index);
-	if (err == VK_ERROR_OUT_OF_DATE_KHR) {
-		// Out of date leaves the semaphore in a signaled state that will never finish, so it's necessary to recreate it.
-		bool semaphore_recreated = _recreate_image_semaphore(command_queue, semaphore_index, true);
-		ERR_FAIL_COND_V_MSG(!semaphore_recreated, FramebufferID(), "Couldn't recreate Vulkan semaphore after swapchain becoming out of date.");
-
-		// Swap chain is out of date and must be recreated.
-		r_resize_required = true;
-		return FramebufferID();
-	} else if (err != VK_SUCCESS && err != VK_SUBOPTIMAL_KHR) {
-		// Release the semaphore from the swap chain and return it to the free list so it isn't stranded.
+	if (err != VK_SUCCESS && err != VK_SUBOPTIMAL_KHR) {
 		_release_image_semaphore(command_queue, semaphore_index, true);
 		command_queue->free_image_semaphores.push_back(semaphore_index);
-		// Swap chain failed to present but the reason is unknown.
-		// Refer to the comment in command_queue_present() as to why VK_SUBOPTIMAL_KHR is handled the same as VK_SUCCESS.
+		if (err == VK_ERROR_OUT_OF_DATE_KHR) {
+			r_resize_required = true;
+		}
 		return FramebufferID();
 	}
 
