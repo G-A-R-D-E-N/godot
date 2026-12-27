@@ -1716,7 +1716,7 @@ void RenderForwardClustered::_update_volumetric_fog(Ref<RenderSceneBuffersRD> p_
 		settings.rb_size = size;
 		settings.time = time;
 		settings.is_using_radiance_octmap_array = is_using_radiance_octmap_array();
-		settings.max_cluster_elements = RendererRD::LightStorage::get_singleton()->get_max_cluster_elements();
+		settings.max_cluster_elements = rb_data->cluster_builder->get_max_cluster_elements();
 		settings.volumetric_fog_filter_active = get_volumetric_fog_filter_active();
 
 		settings.shadow_sampler = shadow_sampler;

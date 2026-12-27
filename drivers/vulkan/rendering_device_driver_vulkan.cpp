@@ -4250,9 +4250,16 @@ Error RenderingDeviceDriverVulkan::swap_chain_resize(CommandQueueID p_cmd_queue,
 	swap_create_info.presentMode = present_mode;
 	swap_create_info.clipped = true;
 	if (!uses_dxgi) {
-		err = device_functions.CreateSwapchainKHR(vk_device, &swap_create_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_SWAPCHAIN_KHR), &swap_chain->vk_swapchain);
+		VkSwapchainKHR new_swapchain = VK_NULL_HANDLE;
+		err = device_functions.CreateSwapchainKHR(vk_device, &swap_create_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_SWAPCHAIN_KHR), &new_swapchain);
+		if (err == VK_SUCCESS) {
+			swap_chain->vk_swapchain = new_swapchain;
+		}
 	}
-	ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, ERR_CANT_CREATE, vformat("Couldn't create Vulkan swapchain (VkResult error %d).", err));
+	if (err != VK_SUCCESS) {
+		_swap_chain_release(swap_chain);
+		ERR_FAIL_V_MSG(ERR_CANT_CREATE, vformat("Couldn't create Vulkan swapchain (VkResult error %d).", err));
+	}
 
 #if defined(SWAPPY_FRAME_PACING_ENABLED)
 	if (swappy_frame_pacer_enable) {
@@ -4293,11 +4300,17 @@ Error RenderingDeviceDriverVulkan::swap_chain_resize(CommandQueueID p_cmd_queue,
 		}
 	} else {
 		err = device_functions.GetSwapchainImagesKHR(vk_device, swap_chain->vk_swapchain, &image_count, nullptr);
-		ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, ERR_CANT_CREATE, vformat("Couldn't get Vulkan swapchain images (VkResult error %d).", err));
+		if (err != VK_SUCCESS) {
+			_swap_chain_release(swap_chain);
+			ERR_FAIL_V_MSG(ERR_CANT_CREATE, vformat("Couldn't get Vulkan swapchain images (VkResult error %d).", err));
+		}
 
 		swap_chain->images.resize(image_count);
 		err = device_functions.GetSwapchainImagesKHR(vk_device, swap_chain->vk_swapchain, &image_count, swap_chain->images.ptr());
-		ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, ERR_CANT_CREATE, vformat("Couldn't get Vulkan swapchain images (VkResult error %d).", err));
+		if (err != VK_SUCCESS) {
+			_swap_chain_release(swap_chain);
+			ERR_FAIL_V_MSG(ERR_CANT_CREATE, vformat("Couldn't get Vulkan swapchain images (VkResult error %d).", err));
+		}
 	}
 
 	VkImageViewCreateInfo view_create_info = {};
@@ -4318,7 +4331,10 @@ Error RenderingDeviceDriverVulkan::swap_chain_resize(CommandQueueID p_cmd_queue,
 	for (uint32_t i = 0; i < image_count; i++) {
 		view_create_info.image = swap_chain->images[i];
 		err = vkCreateImageView(vk_device, &view_create_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_IMAGE_VIEW), &image_view);
-		ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, ERR_CANT_CREATE, vformat("Couldn't create Vulkan image view for swapchain image (VkResult error %d).", err));
+		if (err != VK_SUCCESS) {
+			_swap_chain_release(swap_chain);
+			ERR_FAIL_V_MSG(ERR_CANT_CREATE, vformat("Couldn't create Vulkan image view for swapchain image (VkResult error %d).", err));
+		}
 
 		swap_chain->image_views.push_back(image_view);
 	}
@@ -4356,7 +4372,10 @@ Error RenderingDeviceDriverVulkan::swap_chain_resize(CommandQueueID p_cmd_queue,
 
 	VkRenderPass vk_render_pass = VK_NULL_HANDLE;
 	err = _create_render_pass(vk_device, &pass_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_RENDER_PASS), &vk_render_pass);
-	ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, ERR_CANT_CREATE, vformat("Couldn't create Vulkan render pass for swapchain (VkResult error %d).", err));
+	if (err != VK_SUCCESS) {
+		_swap_chain_release(swap_chain);
+		ERR_FAIL_V_MSG(ERR_CANT_CREATE, vformat("Couldn't create Vulkan render pass for swapchain (VkResult error %d).", err));
+	}
 
 	RenderPassInfo *render_pass_info = VersatileResource::allocate<RenderPassInfo>(resources_allocator);
 	render_pass_info->vk_render_pass = vk_render_pass;
@@ -4376,7 +4395,10 @@ Error RenderingDeviceDriverVulkan::swap_chain_resize(CommandQueueID p_cmd_queue,
 	for (uint32_t i = 0; i < image_count; i++) {
 		fb_create_info.pAttachments = &swap_chain->image_views[i];
 		err = vkCreateFramebuffer(vk_device, &fb_create_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_FRAMEBUFFER), &vk_framebuffer);
-		ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, ERR_CANT_CREATE, vformat("Couldn't create Vulkan framebuffer for swapchain image (VkResult error %d).", err));
+		if (err != VK_SUCCESS) {
+			_swap_chain_release(swap_chain);
+			ERR_FAIL_V_MSG(ERR_CANT_CREATE, vformat("Couldn't create Vulkan framebuffer for swapchain image (VkResult error %d).", err));
+		}
 
 		Framebuffer *framebuffer = memnew(Framebuffer);
 		framebuffer->vk_framebuffer = vk_framebuffer;
@@ -4392,7 +4414,10 @@ Error RenderingDeviceDriverVulkan::swap_chain_resize(CommandQueueID p_cmd_queue,
 		create_info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
 
 		err = vkCreateSemaphore(vk_device, &create_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_SEMAPHORE), &vk_semaphore);
-		ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED, vformat("Couldn't create Vulkan semaphore for swapchain image (VkResult error %d).", err));
+		if (err != VK_SUCCESS) {
+			_swap_chain_release(swap_chain);
+			ERR_FAIL_V_MSG(FAILED, vformat("Couldn't create Vulkan semaphore for swapchain image (VkResult error %d).", err));
+		}
 
 		swap_chain->present_semaphores.push_back(vk_semaphore);
 	}
@@ -4409,7 +4434,7 @@ RDD::FramebufferID RenderingDeviceDriverVulkan::swap_chain_acquire_framebuffer(C
 
 	CommandQueue *command_queue = (CommandQueue *)(p_cmd_queue.id);
 	SwapChain *swap_chain = (SwapChain *)(p_swap_chain.id);
-	const bool uses_dxgi = swap_chain->dxgi_present != nullptr && swap_chain->framebuffers.size() > 0;
+	const bool uses_dxgi = swap_chain->dxgi_present != nullptr && !swap_chain->framebuffers.is_empty() && swap_chain->dxgi_present->get_image_count() == swap_chain->framebuffers.size();
 	if ((swap_chain->vk_swapchain == VK_NULL_HANDLE && !uses_dxgi) || context_driver->surface_get_needs_resize(swap_chain->surface) || (uses_dxgi && !swap_chain->dxgi_present->fits_window())) {
 		// The surface does not have a valid swap chain or it indicates it requires a resize.
 		r_resize_required = true;
@@ -4419,6 +4444,10 @@ RDD::FramebufferID RenderingDeviceDriverVulkan::swap_chain_acquire_framebuffer(C
 	if (uses_dxgi) {
 		swap_chain->dxgi_command_queue = command_queue;
 		swap_chain->image_index = swap_chain->dxgi_present->take_next_image();
+		if (swap_chain->image_index >= swap_chain->framebuffers.size()) {
+			r_resize_required = true;
+			return FramebufferID();
+		}
 		const uint64_t free_at = swap_chain->dxgi_present->get_picture_to_wait_for(swap_chain->image_index);
 		if (free_at > 0) {
 			MutexLock lock(command_queue->semaphores_mutex);
@@ -4467,6 +4496,12 @@ RDD::FramebufferID RenderingDeviceDriverVulkan::swap_chain_acquire_framebuffer(C
 	} else if (err != VK_SUCCESS && err != VK_SUBOPTIMAL_KHR) {
 		// Swap chain failed to present but the reason is unknown.
 		// Refer to the comment in command_queue_present() as to why VK_SUBOPTIMAL_KHR is handled the same as VK_SUCCESS.
+		return FramebufferID();
+	}
+
+	if (swap_chain->image_index >= swap_chain->framebuffers.size()) {
+		command_queue->pending_semaphores_for_execute.push_back(semaphore_index);
+		r_resize_required = true;
 		return FramebufferID();
 	}
 
