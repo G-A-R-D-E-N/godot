@@ -241,7 +241,8 @@ void RenderForwardClustered::_fill_instance_data(RenderListType p_render_list, i
 		scene_state.grow_instance_buffer(p_render_list, p_offset + element_total, p_offset != 0u);
 		if (!scene_state.curr_gpu_ptr[p_render_list] && element_total > 0u) {
 			scene_state.curr_gpu_ptr[p_render_list] = reinterpret_cast<SceneState::InstanceData *>(scene_state.instance_buffer[p_render_list].map_raw_for_upload(0u));
-			if (mirror_secondary && p_offset > 0u && scene_state.curr_gpu_ptr[p_render_list] && scene_state.secondary_instance_mirror.size() >= p_offset) {
+			ERR_FAIL_NULL_MSG(scene_state.curr_gpu_ptr[p_render_list], "Failed to map instance buffer for upload.");
+			if (mirror_secondary && p_offset > 0u && scene_state.secondary_instance_mirror.size() >= p_offset) {
 				memcpy(scene_state.curr_gpu_ptr[p_render_list], scene_state.secondary_instance_mirror.ptr(), p_offset * sizeof(SceneState::InstanceData));
 			} else {
 				rebuilt_from_zero = p_offset != 0u;
@@ -249,6 +250,9 @@ void RenderForwardClustered::_fill_instance_data(RenderListType p_render_list, i
 				p_offset = 0u;
 			}
 		}
+	}
+	if (mirror_secondary) {
+		scene_state.secondary_instance_mirror.resize(p_offset + element_total);
 	}
 
 	if (p_render_info) {
@@ -310,6 +314,9 @@ void RenderForwardClustered::_fill_instance_data(RenderListType p_render_list, i
 				instance_data.flags = (instance_data.flags & ~INSTANCE_DATA_FLAGS_FADE_MASK) | (fade << INSTANCE_DATA_FLAGS_FADE_SHIFT);
 			}
 			gpu_ptr[i] = instance_data;
+			if (mirror_secondary) {
+				scene_state.secondary_instance_mirror[p_offset + i] = instance_data;
+			}
 		}
 
 		if (rebuilt_from_zero && p_offset + i < original_offset) {
@@ -342,13 +349,6 @@ void RenderForwardClustered::_fill_instance_data(RenderListType p_render_list, i
 
 	if (repeats > 0) {
 		_flush_repeat_run(rl, p_offset + element_total, repeats);
-	}
-
-	if (mirror_secondary) {
-		scene_state.secondary_instance_mirror.resize(p_offset + element_total);
-		if (element_total > 0u && gpu_ptr != nullptr) {
-			memcpy(scene_state.secondary_instance_mirror.ptr() + p_offset, gpu_ptr, element_total * sizeof(SceneState::InstanceData));
-		}
 	}
 
 	if (on_worker) {
