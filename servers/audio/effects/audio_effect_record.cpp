@@ -168,7 +168,9 @@ void AudioEffectRecordInstance::finish() {
 		io_thread.wait_to_finish();
 	}
 #else
-	AudioServer::get_singleton()->remove_update_callback(_update, this);
+	if (AudioServer::get_singleton()) {
+		AudioServer::get_singleton()->remove_update_callback(_update, this);
+	}
 #endif
 
 	_update_buffer();
