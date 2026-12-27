@@ -222,13 +222,13 @@ void RaycastOcclusionCull::occluder_set_mesh(RID p_occluder, const PackedVector3
 	for (const InstanceID &E : occluder->users) {
 		RID scenario_rid = E.scenario;
 		RID instance_rid = E.instance;
-		ERR_CONTINUE(!scenarios.has(scenario_rid));
-		Scenario &scenario = scenarios[scenario_rid];
-		ERR_CONTINUE(!scenario.instances.has(instance_rid));
+		Scenario *scenario = scenarios.getptr(scenario_rid);
+		ERR_CONTINUE(!scenario);
+		ERR_CONTINUE(!scenario->instances.has(instance_rid));
 
-		if (!scenario.dirty_instances.has(instance_rid)) {
-			scenario.dirty_instances.insert(instance_rid);
-			scenario.dirty_instances_array.push_back(instance_rid);
+		if (!scenario->dirty_instances.has(instance_rid)) {
+			scenario->dirty_instances.insert(instance_rid);
+			scenario->dirty_instances_array.push_back(instance_rid);
 		}
 	}
 }
@@ -256,12 +256,9 @@ void RaycastOcclusionCull::remove_scenario(RID p_scenario) {
 }
 
 void RaycastOcclusionCull::scenario_set_instance(RID p_scenario, RID p_instance, RID p_occluder, const Transform3D &p_xform, bool p_enabled) {
-	ERR_FAIL_COND(!scenarios.has(p_scenario));
-	Scenario &scenario = scenarios[p_scenario];
-
-	if (!scenario.instances.has(p_instance)) {
-		scenario.instances[p_instance] = OccluderInstance();
-	}
+	Scenario *scenario_ptr = scenarios.getptr(p_scenario);
+	ERR_FAIL_NULL(scenario_ptr);
+	Scenario &scenario = *scenario_ptr;
 
 	OccluderInstance &instance = scenario.instances[p_instance];
 
@@ -290,7 +287,7 @@ void RaycastOcclusionCull::scenario_set_instance(RID p_scenario, RID p_instance,
 	}
 
 	if (instance.xform != p_xform) {
-		scenario.instances[p_instance].xform = p_xform;
+		instance.xform = p_xform;
 		changed = true;
 	}
 
@@ -307,21 +304,19 @@ void RaycastOcclusionCull::scenario_set_instance(RID p_scenario, RID p_instance,
 }
 
 void RaycastOcclusionCull::scenario_remove_instance(RID p_scenario, RID p_instance) {
-	ERR_FAIL_COND(!scenarios.has(p_scenario));
-	Scenario &scenario = scenarios[p_scenario];
+	Scenario *scenario = scenarios.getptr(p_scenario);
+	ERR_FAIL_NULL(scenario);
 
-	if (scenario.instances.has(p_instance)) {
-		OccluderInstance &instance = scenario.instances[p_instance];
-
-		if (!instance.removed) {
-			Occluder *occluder = occluder_owner.get_or_null(instance.occluder);
+	if (OccluderInstance *instance = scenario->instances.getptr(p_instance)) {
+		if (!instance->removed) {
+			Occluder *occluder = occluder_owner.get_or_null(instance->occluder);
 			if (occluder) {
 				occluder->users.erase(InstanceID(p_scenario, p_instance));
 			}
 
-			instance.occluder = RID();
-			scenario.removed_instances.push_back(p_instance);
-			instance.removed = true;
+			instance->occluder = RID();
+			scenario->removed_instances.push_back(p_instance);
+			instance->removed = true;
 		}
 	}
 }
@@ -569,16 +564,18 @@ void RaycastOcclusionCull::remove_buffer(RID p_buffer) {
 }
 
 void RaycastOcclusionCull::buffer_set_scenario(RID p_buffer, RID p_scenario) {
-	ERR_FAIL_COND(!buffers.has(p_buffer));
+	RaycastHZBuffer *buf = buffers.getptr(p_buffer);
+	ERR_FAIL_NULL(buf);
 	ERR_FAIL_COND(p_scenario.is_valid() && !scenarios.has(p_scenario));
 	_finish_prepared();
-	buffers[p_buffer].scenario_rid = p_scenario;
+	buf->scenario_rid = p_scenario;
 }
 
 void RaycastOcclusionCull::buffer_set_size(RID p_buffer, const Vector2i &p_size) {
-	ERR_FAIL_COND(!buffers.has(p_buffer));
+	RaycastHZBuffer *buf = buffers.getptr(p_buffer);
+	ERR_FAIL_NULL(buf);
 	_finish_prepared();
-	buffers[p_buffer].resize(p_size);
+	buf->resize(p_size);
 }
 
 Vector2 RaycastOcclusionCull::_get_jitter(const Rect2 &p_viewport_rect, const Size2i &p_buffer_size) {
@@ -647,13 +644,13 @@ Rect2 _get_viewport_rect(const Projection &p_cam_projection) {
 }
 
 void RaycastOcclusionCull::buffer_update(RID p_buffer, const Transform3D &p_cam_transform, const Projection &p_cam_projection, bool p_cam_orthogonal) {
-	if (!buffers.has(p_buffer)) {
+	RaycastHZBuffer *buffer = buffers.getptr(p_buffer);
+	if (!buffer || buffer->is_empty()) {
 		return;
 	}
 
-	RaycastHZBuffer &buffer = buffers[p_buffer];
-
-	if (buffer.is_empty() || !scenarios.has(buffer.scenario_rid)) {
+	Scenario *scenario = scenarios.getptr(buffer->scenario_rid);
+	if (!scenario) {
 		return;
 	}
 
@@ -661,19 +658,18 @@ void RaycastOcclusionCull::buffer_update(RID p_buffer, const Transform3D &p_cam_
 		return;
 	}
 
-	Scenario &scenario = scenarios[buffer.scenario_rid];
-	scenario.update();
+	scenario->update();
 
 	Rect2 vp_rect = _get_viewport_rect(p_cam_projection);
 	Vector2 bottom_left = vp_rect.position;
-	bottom_left += _get_jitter(vp_rect, buffer.get_occlusion_buffer_size());
+	bottom_left += _get_jitter(vp_rect, buffer->get_occlusion_buffer_size());
 	Vector3 near_bottom_left = Vector3(bottom_left.x, bottom_left.y, -p_cam_projection.get_z_near());
 
-	buffer.update_camera_rays(p_cam_transform, near_bottom_left, vp_rect.get_size(), p_cam_projection.get_z_far(), p_cam_orthogonal);
+	buffer->update_camera_rays(p_cam_transform, near_bottom_left, vp_rect.get_size(), p_cam_projection.get_z_far(), p_cam_orthogonal);
 
-	scenario.raycast(buffer.camera_rays, buffer.camera_ray_masks, buffer.camera_rays_tile_count);
-	buffer.sort_rays(-p_cam_transform.basis.get_column(2), p_cam_orthogonal);
-	buffer.update_mips();
+	scenario->raycast(buffer->camera_rays, buffer->camera_ray_masks, buffer->camera_rays_tile_count);
+	buffer->sort_rays(-p_cam_transform.basis.get_column(2), p_cam_orthogonal);
+	buffer->update_mips();
 }
 
 void RaycastOcclusionCull::buffer_prepare(RID p_buffer, const Transform3D &p_cam_transform, const Projection &p_cam_projection, bool p_cam_orthogonal) {
@@ -727,15 +723,13 @@ bool RaycastOcclusionCull::_finish_prepared(RID p_buffer, const Transform3D &p_c
 }
 
 RaycastOcclusionCull::HZBuffer *RaycastOcclusionCull::buffer_get_ptr(RID p_buffer) {
-	if (!buffers.has(p_buffer)) {
-		return nullptr;
-	}
-	return &buffers[p_buffer];
+	return buffers.getptr(p_buffer);
 }
 
 RID RaycastOcclusionCull::buffer_get_debug_texture(RID p_buffer) {
-	ERR_FAIL_COND_V(!buffers.has(p_buffer), RID());
-	return buffers[p_buffer].get_debug_texture();
+	RaycastHZBuffer *buf = buffers.getptr(p_buffer);
+	ERR_FAIL_NULL_V(buf, RID());
+	return buf->get_debug_texture();
 }
 
 ////////////////////////////////////////////////////////

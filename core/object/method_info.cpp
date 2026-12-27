@@ -54,32 +54,29 @@ MethodInfo::operator Dictionary() const {
 MethodInfo MethodInfo::from_dict(const Dictionary &p_dict) {
 	MethodInfo mi;
 
-	if (p_dict.has("name")) {
-		mi.name = p_dict["name"];
+	if (const Variant *v = p_dict.getptr("name")) {
+		mi.name = *v;
 	}
-	Array args;
-	if (p_dict.has("args")) {
-		args = p_dict["args"];
+	if (const Variant *args_v = p_dict.getptr("args")) {
+		const Array args = *args_v;
+		for (const Variant &arg : args) {
+			const Dictionary d = arg;
+			mi.arguments.push_back(PropertyInfo::from_dict(d));
+		}
 	}
-
-	for (const Variant &arg : args) {
-		Dictionary d = arg;
-		mi.arguments.push_back(PropertyInfo::from_dict(d));
-	}
-	Array defargs;
-	if (p_dict.has("default_args")) {
-		defargs = p_dict["default_args"];
-	}
-	for (const Variant &defarg : defargs) {
-		mi.default_arguments.push_back(defarg);
+	if (const Variant *defargs_v = p_dict.getptr("default_args")) {
+		const Array defargs = *defargs_v;
+		for (const Variant &defarg : defargs) {
+			mi.default_arguments.push_back(defarg);
+		}
 	}
 
-	if (p_dict.has("return")) {
-		mi.return_val = PropertyInfo::from_dict(p_dict["return"]);
+	if (const Variant *ret_v = p_dict.getptr("return")) {
+		mi.return_val = PropertyInfo::from_dict(*ret_v);
 	}
 
-	if (p_dict.has("flags")) {
-		mi.flags = p_dict["flags"];
+	if (const Variant *flags_v = p_dict.getptr("flags")) {
+		mi.flags = *flags_v;
 	}
 
 	return mi;

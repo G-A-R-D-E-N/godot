@@ -513,14 +513,16 @@ void TileSet::remove_source_ptr(TileSetSource *p_tile_set_source) {
 
 void TileSet::set_source_id(int p_source_id, int p_new_source_id) {
 	ERR_FAIL_COND(p_new_source_id < 0);
-	ERR_FAIL_COND_MSG(!sources.has(p_source_id), vformat("Cannot change TileSet atlas source ID. No tileset atlas source with id %d.", p_source_id));
+	const Ref<TileSetSource> *src_ptr = sources.getptr(p_source_id);
+	ERR_FAIL_NULL_MSG(src_ptr, vformat("Cannot change TileSet atlas source ID. No tileset atlas source with id %d.", p_source_id));
 	if (p_source_id == p_new_source_id) {
 		return;
 	}
 
 	ERR_FAIL_COND_MSG(sources.has(p_new_source_id), vformat("Cannot change TileSet atlas source ID. Another atlas source exists with id %d.", p_new_source_id));
 
-	sources[p_new_source_id] = sources[p_source_id];
+	Ref<TileSetSource> src = *src_ptr;
+	sources[p_new_source_id] = src;
 	sources.erase(p_source_id);
 
 	source_ids.erase(p_source_id);
@@ -537,9 +539,10 @@ bool TileSet::has_source(int p_source_id) const {
 }
 
 Ref<TileSetSource> TileSet::get_source(int p_source_id) const {
-	ERR_FAIL_COND_V_MSG(!sources.has(p_source_id), nullptr, vformat("No TileSet atlas source with id %d.", p_source_id));
+	const Ref<TileSetSource> *src = sources.getptr(p_source_id);
+	ERR_FAIL_NULL_V_MSG(src, nullptr, vformat("No TileSet atlas source with id %d.", p_source_id));
 
-	return sources[p_source_id];
+	return *src;
 }
 
 int TileSet::get_source_count() const {
@@ -1284,29 +1287,28 @@ Array TileSet::map_tile_proxy(int p_source_from, Vector2i p_coords_from, int p_a
 	Array from = { p_source_from, p_coords_from, p_alternative_from };
 
 	// Check if the tile is valid, and if so, don't map the tile and return the input.
-	if (has_source(p_source_from)) {
-		Ref<TileSetSource> source = get_source(p_source_from);
-		if (source->has_tile(p_coords_from) && source->has_alternative_tile(p_coords_from, p_alternative_from)) {
+	if (const Ref<TileSetSource> *src = sources.getptr(p_source_from)) {
+		if ((*src)->has_tile(p_coords_from) && (*src)->has_alternative_tile(p_coords_from, p_alternative_from)) {
 			return from;
 		}
 	}
 
 	// Source, coords and alternative match.
-	if (alternative_level_proxies.has(from)) {
-		return alternative_level_proxies[from].duplicate();
+	if (const RBMap<Array, Array>::Element *E = alternative_level_proxies.find(from)) {
+		return E->value().duplicate();
 	}
 
 	// Source and coords match.
 	from.pop_back();
-	if (coords_level_proxies.has(from)) {
-		Array output = coords_level_proxies[from].duplicate();
+	if (const RBMap<Array, Array>::Element *E = coords_level_proxies.find(from)) {
+		Array output = E->value().duplicate();
 		output.push_back(p_alternative_from);
 		return output;
 	}
 
 	// Source matches.
-	if (source_level_proxies.has(p_source_from)) {
-		return Array{ source_level_proxies[p_source_from], p_coords_from, p_alternative_from };
+	if (const RBMap<int, int>::Element *E = source_level_proxies.find(p_source_from)) {
+		return Array{ E->value(), p_coords_from, p_alternative_from };
 	}
 
 	return Array{ p_source_from, p_coords_from, p_alternative_from };
@@ -5389,17 +5391,19 @@ void TileSetAtlasSource::move_tile_in_atlas(Vector2i p_atlas_coords, Vector2i p_
 }
 
 int TileSetAtlasSource::create_alternative_tile(const Vector2i p_atlas_coords, int p_alternative_id_override) {
-	ERR_FAIL_COND_V_MSG(!tiles.has(p_atlas_coords), TileSetSource::INVALID_TILE_ALTERNATIVE, vformat("TileSetAtlasSource has no tile at %s.", String(p_atlas_coords)));
-	ERR_FAIL_COND_V_MSG(p_alternative_id_override >= 0 && tiles[p_atlas_coords].alternatives.has(p_alternative_id_override), TileSetSource::INVALID_TILE_ALTERNATIVE, vformat("Cannot create alternative tile. Another alternative exists with id %d.", p_alternative_id_override));
+	TileAlternativesData *tad = tiles.getptr(p_atlas_coords);
+	ERR_FAIL_NULL_V_MSG(tad, TileSetSource::INVALID_TILE_ALTERNATIVE, vformat("TileSetAtlasSource has no tile at %s.", String(p_atlas_coords)));
+	ERR_FAIL_COND_V_MSG(p_alternative_id_override >= 0 && tad->alternatives.has(p_alternative_id_override), TileSetSource::INVALID_TILE_ALTERNATIVE, vformat("Cannot create alternative tile. Another alternative exists with id %d.", p_alternative_id_override));
 
-	int new_alternative_id = p_alternative_id_override >= 0 ? p_alternative_id_override : tiles[p_atlas_coords].next_alternative_id;
+	int new_alternative_id = p_alternative_id_override >= 0 ? p_alternative_id_override : tad->next_alternative_id;
 
-	tiles[p_atlas_coords].alternatives[new_alternative_id] = memnew(TileData);
-	tiles[p_atlas_coords].alternatives[new_alternative_id]->set_tile_set(tile_set);
-	tiles[p_atlas_coords].alternatives[new_alternative_id]->set_allow_transform(true);
-	tiles[p_atlas_coords].alternatives[new_alternative_id]->connect(CoreStringName(changed), callable_mp((Resource *)this, &TileSetAtlasSource::emit_changed));
-	tiles[p_atlas_coords].alternatives[new_alternative_id]->notify_property_list_changed();
-	tiles[p_atlas_coords].alternatives_ids.ordered_insert(new_alternative_id);
+	TileData *tile_data = memnew(TileData);
+	tad->alternatives[new_alternative_id] = tile_data;
+	tile_data->set_tile_set(tile_set);
+	tile_data->set_allow_transform(true);
+	tile_data->connect(CoreStringName(changed), callable_mp((Resource *)this, &TileSetAtlasSource::emit_changed));
+	tile_data->notify_property_list_changed();
+	tad->alternatives_ids.ordered_insert(new_alternative_id);
 	_compute_next_alternative_id(p_atlas_coords);
 
 	_try_emit_changed();
@@ -5408,64 +5412,72 @@ int TileSetAtlasSource::create_alternative_tile(const Vector2i p_atlas_coords, i
 }
 
 void TileSetAtlasSource::remove_alternative_tile(const Vector2i p_atlas_coords, int p_alternative_tile) {
-	ERR_FAIL_COND_MSG(!tiles.has(p_atlas_coords), vformat("TileSetAtlasSource has no tile at %s.", String(p_atlas_coords)));
-	ERR_FAIL_COND_MSG(!tiles[p_atlas_coords].alternatives.has(p_alternative_tile), vformat("TileSetAtlasSource has no alternative with id %d for tile coords %s.", p_alternative_tile, String(p_atlas_coords)));
+	TileAlternativesData *tad = tiles.getptr(p_atlas_coords);
+	ERR_FAIL_NULL_MSG(tad, vformat("TileSetAtlasSource has no tile at %s.", String(p_atlas_coords)));
+	ERR_FAIL_COND_MSG(!tad->alternatives.has(p_alternative_tile), vformat("TileSetAtlasSource has no alternative with id %d for tile coords %s.", p_alternative_tile, String(p_atlas_coords)));
 	p_alternative_tile = alternative_no_transform(p_alternative_tile);
 	ERR_FAIL_COND_MSG(p_alternative_tile == 0, "Cannot remove the alternative with id 0, the base tile alternative cannot be removed.");
 
-	memdelete(tiles[p_atlas_coords].alternatives[p_alternative_tile]);
-	tiles[p_atlas_coords].alternatives.erase(p_alternative_tile);
-	tiles[p_atlas_coords].alternatives_ids.erase(p_alternative_tile);
+	memdelete(tad->alternatives[p_alternative_tile]);
+	tad->alternatives.erase(p_alternative_tile);
+	tad->alternatives_ids.erase(p_alternative_tile);
 
 	_try_emit_changed();
 }
 
 void TileSetAtlasSource::set_alternative_tile_id(const Vector2i p_atlas_coords, int p_alternative_tile, int p_new_id) {
-	ERR_FAIL_COND_MSG(!tiles.has(p_atlas_coords), vformat("TileSetAtlasSource has no tile at %s.", String(p_atlas_coords)));
-	ERR_FAIL_COND_MSG(!tiles[p_atlas_coords].alternatives.has(p_alternative_tile), vformat("TileSetAtlasSource has no alternative with id %d for tile coords %s.", p_alternative_tile, String(p_atlas_coords)));
+	TileAlternativesData *tad = tiles.getptr(p_atlas_coords);
+	ERR_FAIL_NULL_MSG(tad, vformat("TileSetAtlasSource has no tile at %s.", String(p_atlas_coords)));
+	ERR_FAIL_COND_MSG(!tad->alternatives.has(p_alternative_tile), vformat("TileSetAtlasSource has no alternative with id %d for tile coords %s.", p_alternative_tile, String(p_atlas_coords)));
 	p_alternative_tile = alternative_no_transform(p_alternative_tile);
 	ERR_FAIL_COND_MSG(p_alternative_tile == 0, "Cannot change the alternative with id 0, the base tile alternative cannot be modified.");
 
-	ERR_FAIL_COND_MSG(tiles[p_atlas_coords].alternatives.has(p_new_id), vformat("TileSetAtlasSource has already an alternative with id %d at %s.", p_new_id, String(p_atlas_coords)));
+	ERR_FAIL_COND_MSG(tad->alternatives.has(p_new_id), vformat("TileSetAtlasSource has already an alternative with id %d at %s.", p_new_id, String(p_atlas_coords)));
 
-	tiles[p_atlas_coords].alternatives[p_new_id] = tiles[p_atlas_coords].alternatives[p_alternative_tile];
-	tiles[p_atlas_coords].alternatives_ids.ordered_insert(p_new_id);
+	tad->alternatives[p_new_id] = tad->alternatives[p_alternative_tile];
+	tad->alternatives_ids.ordered_insert(p_new_id);
 
-	tiles[p_atlas_coords].alternatives.erase(p_alternative_tile);
-	tiles[p_atlas_coords].alternatives_ids.erase(p_alternative_tile);
+	tad->alternatives.erase(p_alternative_tile);
+	tad->alternatives_ids.erase(p_alternative_tile);
 
 	_try_emit_changed();
 }
 
 bool TileSetAtlasSource::has_alternative_tile(const Vector2i p_atlas_coords, int p_alternative_tile) const {
-	ERR_FAIL_COND_V_MSG(!tiles.has(p_atlas_coords), false, vformat("The TileSetAtlasSource atlas has no tile at %s.", String(p_atlas_coords)));
-	return tiles[p_atlas_coords].alternatives.has(alternative_no_transform(p_alternative_tile));
+	const TileAlternativesData *tad = tiles.getptr(p_atlas_coords);
+	ERR_FAIL_NULL_V_MSG(tad, false, vformat("The TileSetAtlasSource atlas has no tile at %s.", String(p_atlas_coords)));
+	return tad->alternatives.has(alternative_no_transform(p_alternative_tile));
 }
 
 int TileSetAtlasSource::get_next_alternative_tile_id(const Vector2i p_atlas_coords) const {
-	ERR_FAIL_COND_V_MSG(!tiles.has(p_atlas_coords), TileSetSource::INVALID_TILE_ALTERNATIVE, vformat("The TileSetAtlasSource atlas has no tile at %s.", String(p_atlas_coords)));
-	return tiles[p_atlas_coords].next_alternative_id;
+	const TileAlternativesData *tad = tiles.getptr(p_atlas_coords);
+	ERR_FAIL_NULL_V_MSG(tad, TileSetSource::INVALID_TILE_ALTERNATIVE, vformat("The TileSetAtlasSource atlas has no tile at %s.", String(p_atlas_coords)));
+	return tad->next_alternative_id;
 }
 
 int TileSetAtlasSource::get_alternative_tiles_count(const Vector2i p_atlas_coords) const {
-	ERR_FAIL_COND_V_MSG(!tiles.has(p_atlas_coords), -1, vformat("The TileSetAtlasSource atlas has no tile at %s.", String(p_atlas_coords)));
-	return tiles[p_atlas_coords].alternatives_ids.size();
+	const TileAlternativesData *tad = tiles.getptr(p_atlas_coords);
+	ERR_FAIL_NULL_V_MSG(tad, -1, vformat("The TileSetAtlasSource atlas has no tile at %s.", String(p_atlas_coords)));
+	return tad->alternatives_ids.size();
 }
 
 int TileSetAtlasSource::get_alternative_tile_id(const Vector2i p_atlas_coords, int p_index) const {
-	ERR_FAIL_COND_V_MSG(!tiles.has(p_atlas_coords), TileSetSource::INVALID_TILE_ALTERNATIVE, vformat("The TileSetAtlasSource atlas has no tile at %s.", String(p_atlas_coords)));
+	const TileAlternativesData *tad = tiles.getptr(p_atlas_coords);
+	ERR_FAIL_NULL_V_MSG(tad, TileSetSource::INVALID_TILE_ALTERNATIVE, vformat("The TileSetAtlasSource atlas has no tile at %s.", String(p_atlas_coords)));
 	p_index = alternative_no_transform(p_index);
-	ERR_FAIL_INDEX_V(p_index, tiles[p_atlas_coords].alternatives_ids.size(), TileSetSource::INVALID_TILE_ALTERNATIVE);
+	ERR_FAIL_INDEX_V(p_index, tad->alternatives_ids.size(), TileSetSource::INVALID_TILE_ALTERNATIVE);
 
-	return tiles[p_atlas_coords].alternatives_ids[p_index];
+	return tad->alternatives_ids[p_index];
 }
 
 TileData *TileSetAtlasSource::get_tile_data(const Vector2i p_atlas_coords, int p_alternative_tile) const {
-	ERR_FAIL_COND_V_MSG(!tiles.has(p_atlas_coords), nullptr, vformat("The TileSetAtlasSource atlas has no tile at %s.", String(p_atlas_coords)));
+	const TileAlternativesData *tad = tiles.getptr(p_atlas_coords);
+	ERR_FAIL_NULL_V_MSG(tad, nullptr, vformat("The TileSetAtlasSource atlas has no tile at %s.", String(p_atlas_coords)));
 	p_alternative_tile = alternative_no_transform(p_alternative_tile);
-	ERR_FAIL_COND_V_MSG(!tiles[p_atlas_coords].alternatives.has(p_alternative_tile), nullptr, vformat("TileSetAtlasSource has no alternative with id %d for tile coords %s.", p_alternative_tile, String(p_atlas_coords)));
+	TileData *const *td = tad->alternatives.getptr(p_alternative_tile);
+	ERR_FAIL_NULL_V_MSG(td, nullptr, vformat("TileSetAtlasSource has no alternative with id %d for tile coords %s.", p_alternative_tile, String(p_atlas_coords)));
 
-	return tiles[p_atlas_coords].alternatives[p_alternative_tile];
+	return *td;
 }
 
 void TileSetAtlasSource::_notification(int p_notification) {
@@ -5554,18 +5566,22 @@ TileSetAtlasSource::~TileSetAtlasSource() {
 }
 
 TileData *TileSetAtlasSource::_get_atlas_tile_data(Vector2i p_atlas_coords, int p_alternative_tile) {
-	ERR_FAIL_COND_V_MSG(!tiles.has(p_atlas_coords), nullptr, vformat("TileSetAtlasSource has no tile at %s.", String(p_atlas_coords)));
+	TileAlternativesData *tad = tiles.getptr(p_atlas_coords);
+	ERR_FAIL_NULL_V_MSG(tad, nullptr, vformat("TileSetAtlasSource has no tile at %s.", String(p_atlas_coords)));
 	p_alternative_tile = alternative_no_transform(p_alternative_tile);
-	ERR_FAIL_COND_V_MSG(!tiles[p_atlas_coords].alternatives.has(p_alternative_tile), nullptr, vformat("TileSetAtlasSource has no alternative with id %d for tile coords %s.", p_alternative_tile, String(p_atlas_coords)));
+	TileData **td = tad->alternatives.getptr(p_alternative_tile);
+	ERR_FAIL_NULL_V_MSG(td, nullptr, vformat("TileSetAtlasSource has no alternative with id %d for tile coords %s.", p_alternative_tile, String(p_atlas_coords)));
 
-	return tiles[p_atlas_coords].alternatives[p_alternative_tile];
+	return *td;
 }
 
 const TileData *TileSetAtlasSource::_get_atlas_tile_data(Vector2i p_atlas_coords, int p_alternative_tile) const {
-	ERR_FAIL_COND_V_MSG(!tiles.has(p_atlas_coords), nullptr, vformat("TileSetAtlasSource has no tile at %s.", String(p_atlas_coords)));
-	ERR_FAIL_COND_V_MSG(!tiles[p_atlas_coords].alternatives.has(p_alternative_tile), nullptr, vformat("TileSetAtlasSource has no alternative with id %d for tile coords %s.", p_alternative_tile, String(p_atlas_coords)));
+	const TileAlternativesData *tad = tiles.getptr(p_atlas_coords);
+	ERR_FAIL_NULL_V_MSG(tad, nullptr, vformat("TileSetAtlasSource has no tile at %s.", String(p_atlas_coords)));
+	TileData *const *td = tad->alternatives.getptr(p_alternative_tile);
+	ERR_FAIL_NULL_V_MSG(td, nullptr, vformat("TileSetAtlasSource has no alternative with id %d for tile coords %s.", p_alternative_tile, String(p_atlas_coords)));
 
-	return tiles[p_atlas_coords].alternatives[p_alternative_tile];
+	return *td;
 }
 
 void TileSetAtlasSource::_compute_next_alternative_id(const Vector2i p_atlas_coords) {
@@ -5577,17 +5593,19 @@ void TileSetAtlasSource::_compute_next_alternative_id(const Vector2i p_atlas_coo
 }
 
 void TileSetAtlasSource::_clear_coords_mapping_cache(Vector2i p_atlas_coords) {
-	ERR_FAIL_COND_MSG(!tiles.has(p_atlas_coords), vformat("TileSetAtlasSource has no tile at %s.", Vector2i(p_atlas_coords)));
-	TileAlternativesData &tad = tiles[p_atlas_coords];
+	TileAlternativesData *tad_ptr = tiles.getptr(p_atlas_coords);
+	ERR_FAIL_NULL_MSG(tad_ptr, vformat("TileSetAtlasSource has no tile at %s.", Vector2i(p_atlas_coords)));
+	TileAlternativesData &tad = *tad_ptr;
 	for (int frame = 0; frame < (int)tad.animation_frames_durations.size(); frame++) {
 		Vector2i frame_coords = p_atlas_coords + (tad.size_in_atlas + tad.animation_separation) * ((tad.animation_columns > 0) ? Vector2i(frame % tad.animation_columns, frame / tad.animation_columns) : Vector2i(frame, 0));
 		for (int x = 0; x < tad.size_in_atlas.x; x++) {
 			for (int y = 0; y < tad.size_in_atlas.y; y++) {
 				Vector2i coords = frame_coords + Vector2i(x, y);
-				if (!_coords_mapping_cache.has(coords)) {
+				const Vector2i *cached = _coords_mapping_cache.getptr(coords);
+				if (!cached) {
 					WARN_PRINT(vformat("TileSetAtlasSource has no cached tile at position %s, the position cache might be corrupted.", coords));
 				} else {
-					if (_coords_mapping_cache[coords] != p_atlas_coords) {
+					if (*cached != p_atlas_coords) {
 						WARN_PRINT(vformat("The position cache at position %s is pointing to a wrong tile, the position cache might be corrupted.", coords));
 					}
 					_coords_mapping_cache.erase(coords);
