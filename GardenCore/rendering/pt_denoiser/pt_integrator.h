@@ -193,6 +193,11 @@ private:
 	RID trace_version_ser;
 	RID ser_pipelines[2];
 	RID ser_hit_sbts[2];
+	static constexpr uint8_t SW_PIPELINE_MAX_RETRIES = 3;
+
+	bool sw_attempted = false;
+	bool sw_valid = false;
+	uint8_t sw_pipeline_failures = 0;
 	bool hw_attempted = false;
 	bool hw_valid = false;
 	bool radiance_octmap_array = false;
