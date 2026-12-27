@@ -605,6 +605,7 @@ Error RenderingDeviceDriverVulkan::_initialize_device_extensions() {
 	_register_requested_device_extension(VK_NVX_BINARY_IMPORT_EXTENSION_NAME, false);
 	_register_requested_device_extension(VK_NVX_IMAGE_VIEW_HANDLE_EXTENSION_NAME, false);
 	_register_requested_device_extension(VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME, false);
+	_register_requested_device_extension(VK_AMD_ANTI_LAG_EXTENSION_NAME, false);
 
 	// We don't actually use this extension, but some runtime components on some platforms
 	// can and will fill the validation layers with useless info otherwise if not enabled.
@@ -781,7 +782,11 @@ void RenderingDeviceDriverVulkan::_check_driver_workarounds(const VkPhysicalDevi
 void RenderingDeviceDriverVulkan::_get_device_properties() {
 	const RenderingContextDriverVulkan::Functions &functions = context_driver->functions_get();
 
-	if (functions.GetPhysicalDeviceProperties2 != nullptr && enabled_device_extension_names.has(VK_KHR_DRIVER_PROPERTIES_EXTENSION_NAME)) {
+	vkGetPhysicalDeviceProperties(physical_device, &physical_device_properties);
+
+	const bool has_driver_props = enabled_device_extension_names.has(VK_KHR_DRIVER_PROPERTIES_EXTENSION_NAME) ||
+			physical_device_properties.apiVersion >= VK_API_VERSION_1_2;
+	if (functions.GetPhysicalDeviceProperties2 != nullptr && has_driver_props) {
 		VkPhysicalDeviceProperties2KHR device_props = {};
 		device_props.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2_KHR;
 
@@ -791,12 +796,11 @@ void RenderingDeviceDriverVulkan::_get_device_properties() {
 
 		functions.GetPhysicalDeviceProperties2(physical_device, &device_props);
 		physical_device_properties = device_props.properties;
+		driver_name = String::utf8(driver_props.driverName);
+		driver_info = String::utf8(driver_props.driverInfo);
 
 		_check_driver_workarounds(physical_device_properties, &driver_props);
-
 	} else {
-		vkGetPhysicalDeviceProperties(physical_device, &physical_device_properties);
-
 		_check_driver_workarounds(physical_device_properties, nullptr);
 	}
 }
@@ -953,6 +957,7 @@ Error RenderingDeviceDriverVulkan::_check_device_capabilities() {
 		VkPhysicalDeviceOpacityMicromapFeaturesEXT opacity_micromap_features = {};
 		VkPhysicalDeviceRayQueryFeaturesKHR ray_query_features = {};
 		VkPhysicalDeviceRayTracingPositionFetchFeaturesKHR position_fetch_features = {};
+		VkPhysicalDeviceAntiLagFeaturesAMD anti_lag_features = {};
 
 		const bool use_1_2_features = physical_device_properties.apiVersion >= VK_API_VERSION_1_2;
 		if (use_1_2_features) {
@@ -1062,6 +1067,12 @@ Error RenderingDeviceDriverVulkan::_check_device_capabilities() {
 			next_features = &opacity_micromap_features;
 		}
 
+		if (enabled_device_extension_names.has(VK_AMD_ANTI_LAG_EXTENSION_NAME)) {
+			anti_lag_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ANTI_LAG_FEATURES_AMD;
+			anti_lag_features.pNext = next_features;
+			next_features = &anti_lag_features;
+		}
+
 		VkPhysicalDeviceFeatures2 device_features_2 = {};
 		device_features_2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
 		device_features_2.pNext = next_features;
@@ -1159,6 +1170,10 @@ Error RenderingDeviceDriverVulkan::_check_device_capabilities() {
 
 		if (enabled_device_extension_names.has(VK_KHR_RAY_TRACING_POSITION_FETCH_EXTENSION_NAME)) {
 			ray_tracing_position_fetch_support = position_fetch_features.rayTracingPositionFetch;
+		}
+
+		if (enabled_device_extension_names.has(VK_AMD_ANTI_LAG_EXTENSION_NAME)) {
+			anti_lag_feature_enabled = anti_lag_features.antiLag;
 		}
 
 		if (enabled_device_extension_names.has(VK_EXT_OPACITY_MICROMAP_EXTENSION_NAME) && sync_2_features.synchronization2) {
@@ -1551,6 +1566,14 @@ Error RenderingDeviceDriverVulkan::_initialize_device(const LocalVector<VkDevice
 		create_info_next = &position_fetch_features;
 	}
 
+	VkPhysicalDeviceAntiLagFeaturesAMD anti_lag_features = {};
+	if (anti_lag_feature_enabled) {
+		anti_lag_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ANTI_LAG_FEATURES_AMD;
+		anti_lag_features.pNext = create_info_next;
+		anti_lag_features.antiLag = VK_TRUE;
+		create_info_next = &anti_lag_features;
+	}
+
 	VulkanOmmDeviceFeatures omm_device_features;
 	vulkan_omm_chain_device_features(opacity_micromap_support, omm_device_features, create_info_next);
 	VulkanSerDeviceChain ser_device_chain;
@@ -1624,6 +1647,7 @@ Error RenderingDeviceDriverVulkan::_initialize_device(const LocalVector<VkDevice
 
 	const RenderingContextDriverVulkan::Functions &functions = context_driver->functions_get();
 	if (functions.GetDeviceProcAddr != nullptr) {
+		VulkanUpscaleHooksRegistry::set_device_proc_addr(reinterpret_cast<void *>(functions.GetDeviceProcAddr));
 		device_functions.CreateSwapchainKHR = PFN_vkCreateSwapchainKHR(functions.GetDeviceProcAddr(vk_device, "vkCreateSwapchainKHR"));
 		device_functions.DestroySwapchainKHR = PFN_vkDestroySwapchainKHR(functions.GetDeviceProcAddr(vk_device, "vkDestroySwapchainKHR"));
 		device_functions.GetSwapchainImagesKHR = PFN_vkGetSwapchainImagesKHR(functions.GetDeviceProcAddr(vk_device, "vkGetSwapchainImagesKHR"));
@@ -3630,15 +3654,149 @@ Error RenderingDeviceDriverVulkan::command_queue_execute_and_present(CommandQueu
 			swap_chain->last_present_queue = &present_queue;
 		}
 		present_queue.submit_mutex.lock();
-#if defined(SWAPPY_FRAME_PACING_ENABLED)
-		if (swappy_frame_pacer_enable) {
-			err = SwappyVk_queuePresent(present_queue.queue, &present_info);
-		} else {
-			err = device_functions.QueuePresentKHR(present_queue.queue, &present_info);
+		for (VkResult &r : results) {
+			r = VK_RESULT_MAX_ENUM;
 		}
+		bool mixed_providers = false;
+		uint64_t first_provider = 0;
+		if (window_swap_chains.size() > 1) {
+			first_provider = VulkanUpscaleHooksRegistry::get_swapchain_provider_id(uint64_t(swapchains[0]));
+			for (uint32_t i = 1; i < swapchains.size(); i++) {
+				if (VulkanUpscaleHooksRegistry::get_swapchain_provider_id(uint64_t(swapchains[i])) != first_provider) {
+					mixed_providers = true;
+					break;
+				}
+			}
+		}
+		VulkanUpscaleHooksRegistry::PresentTransaction present_tx;
+		if (!mixed_providers) {
+			bool skip_present = false;
+			const int32_t before_result = present_tx.before_present(present_queue.queue, &present_info, &skip_present);
+			if (!skip_present) {
+				int32_t hook_result = 0;
+				if (present_tx.try_queue_present(present_queue.queue, &present_info, &hook_result)) {
+					err = static_cast<VkResult>(hook_result);
+				} else {
+#if defined(SWAPPY_FRAME_PACING_ENABLED)
+					if (swappy_frame_pacer_enable) {
+						err = SwappyVk_queuePresent(present_queue.queue, &present_info);
+					} else {
+						err = device_functions.QueuePresentKHR(present_queue.queue, &present_info);
+					}
 #else
-		err = device_functions.QueuePresentKHR(present_queue.queue, &present_info);
+					err = device_functions.QueuePresentKHR(present_queue.queue, &present_info);
 #endif
+				}
+			} else {
+				err = static_cast<VkResult>(before_result);
+			}
+			for (VkResult &r : results) {
+				if (r == VK_RESULT_MAX_ENUM) {
+					r = err;
+				}
+			}
+		} else {
+			// Split mixed-provider batches so each swapchain presents to its owning provider.
+			// Pass wait semaphores exclusively to the first sub-batch so each semaphore is consumed once.
+			bool first_batch = true;
+			err = VK_SUCCESS;
+			thread_local LocalVector<uint64_t> seen_providers;
+			thread_local LocalVector<VkSwapchainKHR> sub_sc;
+			thread_local LocalVector<uint32_t> sub_idx;
+			thread_local LocalVector<VkResult> sub_res;
+			thread_local LocalVector<uint32_t> orig_indices;
+			seen_providers.clear();
+			for (uint32_t i = 0; i < swapchains.size(); i++) {
+				const uint64_t pid = VulkanUpscaleHooksRegistry::get_swapchain_provider_id(uint64_t(swapchains[i]));
+				bool already_seen = false;
+				for (uint64_t sp : seen_providers) {
+					if (sp == pid) {
+						already_seen = true;
+						break;
+					}
+				}
+				if (already_seen) {
+					continue;
+				}
+				seen_providers.push_back(pid);
+				sub_sc.clear();
+				sub_idx.clear();
+				orig_indices.clear();
+				for (uint32_t j = 0; j < swapchains.size(); j++) {
+					if (VulkanUpscaleHooksRegistry::get_swapchain_provider_id(uint64_t(swapchains[j])) == pid) {
+						sub_sc.push_back(swapchains[j]);
+						sub_idx.push_back(image_indices[j]);
+						orig_indices.push_back(j);
+					}
+				}
+				sub_res.resize(sub_sc.size());
+				for (VkResult &sr : sub_res) {
+					sr = VK_RESULT_MAX_ENUM;
+				}
+				VkPresentInfoKHR sub_info = {};
+				sub_info.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
+				sub_info.waitSemaphoreCount = first_batch ? wait_semaphores.size() : 0;
+				sub_info.pWaitSemaphores = first_batch ? wait_semaphores.ptr() : nullptr;
+				sub_info.swapchainCount = sub_sc.size();
+				sub_info.pSwapchains = sub_sc.ptr();
+				sub_info.pImageIndices = sub_idx.ptr();
+				sub_info.pResults = sub_res.ptr();
+
+				VkResult sub_err = VK_SUCCESS;
+				bool skip_present = false;
+				const int32_t before_result = present_tx.before_present(present_queue.queue, &sub_info, &skip_present);
+				if (!skip_present) {
+					int32_t hook_result = 0;
+					if (present_tx.try_queue_present(present_queue.queue, &sub_info, &hook_result)) {
+						sub_err = static_cast<VkResult>(hook_result);
+					} else {
+						sub_err = device_functions.QueuePresentKHR(present_queue.queue, &sub_info);
+					}
+				} else {
+					sub_err = static_cast<VkResult>(before_result);
+				}
+				for (uint32_t k = 0; k < orig_indices.size(); k++) {
+					results[orig_indices[k]] = (sub_res[k] == VK_RESULT_MAX_ENUM) ? sub_err : sub_res[k];
+				}
+				const bool waits_consumed = (sub_err == VK_SUCCESS || sub_err == VK_SUBOPTIMAL_KHR || sub_err == VK_ERROR_OUT_OF_DATE_KHR ||
+						sub_err == VK_ERROR_SURFACE_LOST_KHR || sub_err == VK_ERROR_FULL_SCREEN_EXCLUSIVE_MODE_LOST_EXT || sub_err == VK_ERROR_PRESENT_TIMING_QUEUE_FULL_EXT);
+				// Merge aggregate result by severity: negative error > VK_SUBOPTIMAL_KHR > VK_SUCCESS.
+				if (sub_err < 0) {
+					err = sub_err;
+				} else if (sub_err == VK_SUBOPTIMAL_KHR && err == VK_SUCCESS) {
+					err = sub_err;
+				}
+				if (first_batch && !waits_consumed) {
+					// Drain already-signaled wait semaphores so they are not left signaled.
+					if (!wait_semaphores.is_empty()) {
+						thread_local LocalVector<VkPipelineStageFlags> drain_stages;
+						drain_stages.resize(wait_semaphores.size());
+						for (VkPipelineStageFlags &stage : drain_stages) {
+							stage = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT;
+						}
+						VkSubmitInfo drain_submit = {};
+						drain_submit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+						drain_submit.waitSemaphoreCount = wait_semaphores.size();
+						drain_submit.pWaitSemaphores = wait_semaphores.ptr();
+						drain_submit.pWaitDstStageMask = drain_stages.ptr();
+						const VkResult drain_res = vkQueueSubmit(present_queue.queue, 1, &drain_submit, VK_NULL_HANDLE);
+						if (drain_res != VK_SUCCESS) {
+							ERR_PRINT(vformat("Vulkan failed to drain unconsumed present wait semaphores (VkResult %d).", drain_res));
+						}
+					}
+					for (VkResult &r : results) {
+						if (r == VK_RESULT_MAX_ENUM) {
+							r = sub_err;
+						}
+					}
+					break;
+				}
+				if (waits_consumed) {
+					first_batch = false;
+				}
+			}
+		}
+		present_tx.after_present();
 
 		present_queue.submit_mutex.unlock();
 
@@ -3647,7 +3805,7 @@ Error RenderingDeviceDriverVulkan::command_queue_execute_and_present(CommandQueu
 		for (uint32_t i = 0; i < window_swap_chains.size(); i++) {
 			SwapChain *swap_chain = window_swap_chains[i];
 			swap_chain->image_index = UINT_MAX;
-			if (results[i] == VK_ERROR_OUT_OF_DATE_KHR) {
+			if (results[i] == VK_ERROR_OUT_OF_DATE_KHR || results[i] == VK_ERROR_INITIALIZATION_FAILED) {
 				context_driver->surface_set_needs_resize(swap_chain->surface, true);
 				any_result_is_out_of_date = true;
 			}
@@ -3985,7 +4143,9 @@ void RenderingDeviceDriverVulkan::_swap_chain_release(SwapChain *swap_chain) {
 			SwappyVk_destroySwapchain(vk_device, swap_chain->vk_swapchain);
 		}
 #endif
-		device_functions.DestroySwapchainKHR(vk_device, swap_chain->vk_swapchain, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_SWAPCHAIN_KHR));
+		if (!VulkanUpscaleHooksRegistry::try_destroy_swapchain(vk_device, uint64_t(swap_chain->vk_swapchain), VKC::get_allocation_callbacks(VK_OBJECT_TYPE_SWAPCHAIN_KHR))) {
+			device_functions.DestroySwapchainKHR(vk_device, swap_chain->vk_swapchain, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_SWAPCHAIN_KHR));
+		}
 		swap_chain->vk_swapchain = VK_NULL_HANDLE;
 	}
 
@@ -4250,7 +4410,14 @@ Error RenderingDeviceDriverVulkan::swap_chain_resize(CommandQueueID p_cmd_queue,
 	swap_create_info.presentMode = present_mode;
 	swap_create_info.clipped = true;
 	if (!uses_dxgi) {
-		err = device_functions.CreateSwapchainKHR(vk_device, &swap_create_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_SWAPCHAIN_KHR), &swap_chain->vk_swapchain);
+		uint64_t hook_swapchain = 0;
+		int32_t hook_result = 0;
+		if (VulkanUpscaleHooksRegistry::try_create_swapchain(vk_device, &swap_create_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_SWAPCHAIN_KHR), &hook_swapchain, &hook_result)) {
+			swap_chain->vk_swapchain = VkSwapchainKHR(hook_swapchain);
+			err = static_cast<VkResult>(hook_result);
+		} else {
+			err = device_functions.CreateSwapchainKHR(vk_device, &swap_create_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_SWAPCHAIN_KHR), &swap_chain->vk_swapchain);
+		}
 	}
 	ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, ERR_CANT_CREATE, vformat("Couldn't create Vulkan swapchain (VkResult error %d).", err));
 
@@ -4292,11 +4459,20 @@ Error RenderingDeviceDriverVulkan::swap_chain_resize(CommandQueueID p_cmd_queue,
 			swap_chain->images[i] = swap_chain->dxgi_present->get_image(i);
 		}
 	} else {
-		err = device_functions.GetSwapchainImagesKHR(vk_device, swap_chain->vk_swapchain, &image_count, nullptr);
+		int32_t hook_result = 0;
+		if (VulkanUpscaleHooksRegistry::try_get_swapchain_images(vk_device, uint64_t(swap_chain->vk_swapchain), &image_count, nullptr, &hook_result)) {
+			err = static_cast<VkResult>(hook_result);
+		} else {
+			err = device_functions.GetSwapchainImagesKHR(vk_device, swap_chain->vk_swapchain, &image_count, nullptr);
+		}
 		ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, ERR_CANT_CREATE, vformat("Couldn't get Vulkan swapchain images (VkResult error %d).", err));
 
 		swap_chain->images.resize(image_count);
-		err = device_functions.GetSwapchainImagesKHR(vk_device, swap_chain->vk_swapchain, &image_count, swap_chain->images.ptr());
+		if (VulkanUpscaleHooksRegistry::try_get_swapchain_images(vk_device, uint64_t(swap_chain->vk_swapchain), &image_count, reinterpret_cast<uint64_t *>(swap_chain->images.ptr()), &hook_result)) {
+			err = static_cast<VkResult>(hook_result);
+		} else {
+			err = device_functions.GetSwapchainImagesKHR(vk_device, swap_chain->vk_swapchain, &image_count, swap_chain->images.ptr());
+		}
 		ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, ERR_CANT_CREATE, vformat("Couldn't get Vulkan swapchain images (VkResult error %d).", err));
 	}
 
@@ -4455,7 +4631,12 @@ RDD::FramebufferID RenderingDeviceDriverVulkan::swap_chain_acquire_framebuffer(C
 	swap_chain->command_queues_acquired.push_back(command_queue);
 	swap_chain->command_queues_acquired_semaphores.push_back(semaphore_index);
 
-	err = device_functions.AcquireNextImageKHR(vk_device, swap_chain->vk_swapchain, UINT64_MAX, semaphore, VK_NULL_HANDLE, &swap_chain->image_index);
+	int32_t hook_result = 0;
+	if (VulkanUpscaleHooksRegistry::try_acquire_next_image(vk_device, uint64_t(swap_chain->vk_swapchain), UINT64_MAX, uint64_t(semaphore), uint64_t(VK_NULL_HANDLE), &swap_chain->image_index, &hook_result)) {
+		err = static_cast<VkResult>(hook_result);
+	} else {
+		err = device_functions.AcquireNextImageKHR(vk_device, swap_chain->vk_swapchain, UINT64_MAX, semaphore, VK_NULL_HANDLE, &swap_chain->image_index);
+	}
 	if (err == VK_ERROR_OUT_OF_DATE_KHR) {
 		// Out of date leaves the semaphore in a signaled state that will never finish, so it's necessary to recreate it.
 		bool semaphore_recreated = _recreate_image_semaphore(command_queue, semaphore_index, true);
@@ -8088,6 +8269,19 @@ String RenderingDeviceDriverVulkan::get_api_name() const {
 String RenderingDeviceDriverVulkan::get_api_version() const {
 	uint32_t api_version = physical_device_properties.apiVersion;
 	return vformat("%d.%d.%d", VK_API_VERSION_MAJOR(api_version), VK_API_VERSION_MINOR(api_version), VK_API_VERSION_PATCH(api_version));
+}
+
+Dictionary RenderingDeviceDriverVulkan::get_video_adapter_info() const {
+	Dictionary info;
+	info["vendor_id"] = int64_t(physical_device_properties.vendorID);
+	info["device_id"] = int64_t(physical_device_properties.deviceID);
+	info["driver_version"] = int64_t(physical_device_properties.driverVersion);
+	info["driver_name"] = driver_name;
+	info["driver_info"] = driver_info;
+	info["device_name"] = context_device.name;
+	info["has_vk_amd_anti_lag"] = enabled_device_extension_names.has(VK_AMD_ANTI_LAG_EXTENSION_NAME);
+	info["anti_lag_feature_enabled"] = anti_lag_feature_enabled;
+	return info;
 }
 
 String RenderingDeviceDriverVulkan::get_pipeline_cache_uuid() const {

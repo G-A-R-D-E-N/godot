@@ -194,8 +194,38 @@ public:
 	virtual String get_video_adapter_vendor() const = 0;
 	virtual RenderingDeviceEnums::DeviceType get_video_adapter_type() const = 0;
 	virtual String get_video_adapter_api_version() const = 0;
+	virtual Dictionary get_video_adapter_info() const { return Dictionary(); }
+
+	struct UpscaleHooks {
+		Dictionary (*get_capabilities)() = nullptr;
+		Dictionary (*set_config)(const Dictionary &p_config) = nullptr;
+		void (*set_hudless_color)(RID p_texture) = nullptr;
+		void (*set_ui_texture)(RID p_texture) = nullptr;
+	};
+
+	static UpscaleHooks upscale_hooks;
+	static void set_upscale_hooks(const UpscaleHooks &p_hooks) { upscale_hooks = p_hooks; }
+
+	virtual Dictionary get_upscale_capabilities() const {
+		return upscale_hooks.get_capabilities ? upscale_hooks.get_capabilities() : Dictionary();
+	}
+	virtual Dictionary set_upscale_config(const Dictionary &p_config) {
+		return upscale_hooks.set_config ? upscale_hooks.set_config(p_config) : Dictionary();
+	}
+	virtual void set_upscale_hudless_color(RID p_texture) {
+		if (upscale_hooks.set_hudless_color) {
+			upscale_hooks.set_hudless_color(p_texture);
+		}
+	}
+	virtual void set_upscale_ui_texture(RID p_texture) {
+		if (upscale_hooks.set_ui_texture) {
+			upscale_hooks.set_ui_texture(p_texture);
+		}
+	}
 
 	virtual Size2i get_maximum_viewport_size() const = 0;
 	virtual uint32_t get_maximum_shader_varyings() const = 0;
 	virtual uint64_t get_maximum_uniform_buffer_size() const = 0;
 };
+
+inline RendererUtilities::UpscaleHooks RendererUtilities::upscale_hooks = {};

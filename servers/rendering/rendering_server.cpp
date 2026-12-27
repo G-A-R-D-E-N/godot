@@ -3657,6 +3657,11 @@ void RenderingServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_video_adapter_vendor"), &RenderingServer::get_video_adapter_vendor);
 	ClassDB::bind_method(D_METHOD("get_video_adapter_type"), &RenderingServer::get_video_adapter_type);
 	ClassDB::bind_method(D_METHOD("get_video_adapter_api_version"), &RenderingServer::get_video_adapter_api_version);
+	ClassDB::bind_method(D_METHOD("get_video_adapter_info"), &RenderingServer::get_video_adapter_info);
+	ClassDB::bind_method(D_METHOD("get_upscale_capabilities"), &RenderingServer::get_upscale_capabilities);
+	ClassDB::bind_method(D_METHOD("set_upscale_config", "config"), &RenderingServer::set_upscale_config);
+	ClassDB::bind_method(D_METHOD("set_upscale_hudless_color", "texture"), &RenderingServer::set_upscale_hudless_color);
+	ClassDB::bind_method(D_METHOD("set_upscale_ui_texture", "texture"), &RenderingServer::set_upscale_ui_texture);
 
 	ClassDB::bind_method(D_METHOD("get_current_rendering_driver_name"), &RenderingServer::get_current_rendering_driver_name);
 	ClassDB::bind_method(D_METHOD("get_current_rendering_method"), &RenderingServer::get_current_rendering_method);

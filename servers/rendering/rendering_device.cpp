@@ -8912,6 +8912,10 @@ String RenderingDevice::get_device_api_version() const {
 	return driver->get_api_version();
 }
 
+Dictionary RenderingDevice::get_video_adapter_info() const {
+	return driver->get_video_adapter_info();
+}
+
 String RenderingDevice::get_device_pipeline_cache_uuid() const {
 	return driver->get_pipeline_cache_uuid();
 }

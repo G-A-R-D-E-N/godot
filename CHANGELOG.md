@@ -10,6 +10,7 @@ branches, and linked at the [end of this file](#Past-releases).
 ## Unreleased
 
 - [2026-12-27 16:22 UTC] Add GardenCore GPU upscaling capability matrix, Streamline/FidelityFX ABIs and backends, and Anti-Lag 2 wrapper (with pre-device/device-bound Streamline init, checked FFX teardown, Ada workstation name fallback, and frame-generation off semantics).
+- [2026-12-27 15:54 UTC] Add shared Streamline runtime owner, VK_AMD_anti_lag feature support, RenderingServer adapter/upscaling metadata APIs, and decoupled Vulkan swapchain/present hooks.
 
 ## 4.8 - 2026-12-10
 

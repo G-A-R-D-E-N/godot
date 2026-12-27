@@ -338,6 +338,10 @@ String Utilities::get_video_adapter_api_version() const {
 	return RenderingDevice::get_singleton()->get_device_api_version();
 }
 
+Dictionary Utilities::get_video_adapter_info() const {
+	return RenderingDevice::get_singleton()->get_video_adapter_info();
+}
+
 Size2i Utilities::get_maximum_viewport_size() const {
 	RenderingDevice *device = RenderingDevice::get_singleton();
 

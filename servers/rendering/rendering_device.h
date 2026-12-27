@@ -2219,6 +2219,7 @@ public:
 	RenderingDeviceEnums::DeviceType get_device_type() const;
 	String get_device_api_name() const;
 	String get_device_api_version() const;
+	Dictionary get_video_adapter_info() const;
 	String get_device_pipeline_cache_uuid() const;
 	String get_pipeline_features_file_path() const { return pipeline_cache_file_path.is_empty() ? String() : pipeline_cache_file_path.get_basename() + ".features"; }
 
