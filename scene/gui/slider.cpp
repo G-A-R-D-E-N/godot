@@ -54,17 +54,13 @@ void Slider::gui_input(const Ref<InputEvent> &p_event) {
 		return;
 	}
 
-	Ref<InputEventMouseButton> mb = p_event;
+	InputEventMouseButton *mb = Object::cast_to<InputEventMouseButton>(p_event.ptr());
 
-	if (mb.is_valid()) {
-		if (mb->get_button_index() == MouseButton::LEFT) {
+	if (mb) {
+		const MouseButton btn = mb->get_button_index();
+		if (btn == MouseButton::LEFT) {
 			if (mb->is_pressed()) {
-				Ref<Texture2D> grabber;
-				if (mouse_inside || has_focus(true)) {
-					grabber = theme_cache.grabber_hl_icon;
-				} else {
-					grabber = theme_cache.grabber_icon;
-				}
+				Ref<Texture2D> grabber = (mouse_inside || has_focus(true)) ? theme_cache.grabber_hl_icon : theme_cache.grabber_icon;
 
 				grab.pos = orientation == VERTICAL ? mb->get_position().y : mb->get_position().x;
 				grab.value_before_dragging = get_as_ratio();
@@ -93,29 +89,32 @@ void Slider::gui_input(const Ref<InputEvent> &p_event) {
 				play_theme_sound(theme_cache.drag_ended_sound);
 				emit_signal(SNAME("drag_ended"), value_changed);
 			}
-		} else if (scrollable) {
-			if (mb->is_pressed() && mb->get_button_index() == MouseButton::WHEEL_UP) {
+		} else if (scrollable && mb->is_pressed()) {
+			if (btn == MouseButton::WHEEL_UP) {
 				if (_is_focusable()) {
 					grab_focus();
 				}
-				play_theme_sound(Math::is_equal_approx(get_value(), get_max()) ? theme_cache.value_change_rejected_sound : theme_cache.value_changed_sound);
-				set_value(get_value() + get_step());
-			} else if (mb->is_pressed() && mb->get_button_index() == MouseButton::WHEEL_DOWN) {
+				const double cur_val = get_value();
+				play_theme_sound(Math::is_equal_approx(cur_val, get_max()) ? theme_cache.value_change_rejected_sound : theme_cache.value_changed_sound);
+				set_value(cur_val + get_step());
+			} else if (btn == MouseButton::WHEEL_DOWN) {
 				if (_is_focusable()) {
 					grab_focus();
 				}
-				play_theme_sound(Math::is_equal_approx(get_value(), get_min()) ? theme_cache.value_change_rejected_sound : theme_cache.value_changed_sound);
-				set_value(get_value() - get_step());
+				const double cur_val = get_value();
+				play_theme_sound(Math::is_equal_approx(cur_val, get_min()) ? theme_cache.value_change_rejected_sound : theme_cache.value_changed_sound);
+				set_value(cur_val - get_step());
 			}
 		}
+		return;
 	}
 
-	Ref<InputEventMouseMotion> mm = p_event;
+	InputEventMouseMotion *mm = Object::cast_to<InputEventMouseMotion>(p_event.ptr());
 
-	if (mm.is_valid()) {
+	if (mm) {
 		if (grab.active) {
 			Size2i size = get_size();
-			Ref<Texture2D> grabber = theme_cache.grabber_hl_icon;
+			const Ref<Texture2D> &grabber = theme_cache.grabber_hl_icon;
 			double grab_width = theme_cache.center_grabber ? 0.0 : (double)grabber->get_width();
 			double grab_height = theme_cache.center_grabber ? 0.0 : (double)grabber->get_height();
 			double motion = (orientation == VERTICAL ? mm->get_position().y : mm->get_position().x) - grab.pos;
@@ -131,87 +130,92 @@ void Slider::gui_input(const Ref<InputEvent> &p_event) {
 			double umotion = motion / double(areasize);
 			set_as_ratio(grab.uvalue + umotion);
 		}
+		return;
 	}
 
 	Input *input = Input::get_singleton();
-	Ref<InputEventJoypadMotion> joypadmotion_event = p_event;
-	Ref<InputEventJoypadButton> joypadbutton_event = p_event;
-	bool is_joypad_event = (joypadmotion_event.is_valid() || joypadbutton_event.is_valid());
+	bool is_joypad_event = Object::cast_to<InputEventJoypadMotion>(p_event.ptr()) != nullptr || Object::cast_to<InputEventJoypadButton>(p_event.ptr()) != nullptr;
 
-	if (mm.is_null() && mb.is_null()) {
-		if (p_event->is_action_pressed("ui_left", true)) {
-			if (orientation != HORIZONTAL) {
-				return;
-			}
-			if (is_joypad_event) {
-				if (!input->is_action_just_pressed_by_event("ui_left", p_event, true)) {
-					return;
-				}
-				set_process_internal(true);
-			}
-
-			play_theme_sound(Math::is_equal_approx(get_value(), get_min()) ? theme_cache.value_change_rejected_sound : theme_cache.value_changed_sound);
-			if (is_layout_rtl()) {
-				set_value(get_value() + (custom_step >= 0 ? custom_step : get_step()));
-			} else {
-				set_value(get_value() - (custom_step >= 0 ? custom_step : get_step()));
-			}
-
-			accept_event();
-		} else if (p_event->is_action_pressed("ui_right", true)) {
-			if (orientation != HORIZONTAL) {
-				return;
-			}
-			if (is_joypad_event) {
-				if (!input->is_action_just_pressed_by_event("ui_right", p_event, true)) {
-					return;
-				}
-				set_process_internal(true);
-			}
-
-			play_theme_sound(Math::is_equal_approx(get_value(), get_max()) ? theme_cache.value_change_rejected_sound : theme_cache.value_changed_sound);
-			if (is_layout_rtl()) {
-				set_value(get_value() - (custom_step >= 0 ? custom_step : get_step()));
-			} else {
-				set_value(get_value() + (custom_step >= 0 ? custom_step : get_step()));
-			}
-
-			accept_event();
-		} else if (p_event->is_action_pressed("ui_up", true)) {
-			if (orientation != VERTICAL) {
-				return;
-			}
-			if (is_joypad_event) {
-				if (!input->is_action_just_pressed_by_event("ui_up", p_event, true)) {
-					return;
-				}
-				set_process_internal(true);
-			}
-			play_theme_sound(Math::is_equal_approx(get_value(), get_min()) ? theme_cache.value_change_rejected_sound : theme_cache.value_changed_sound);
-			set_value(get_value() + (custom_step >= 0 ? custom_step : get_step()));
-			accept_event();
-		} else if (p_event->is_action_pressed("ui_down", true)) {
-			if (orientation != VERTICAL) {
-				return;
-			}
-			if (is_joypad_event) {
-				if (!input->is_action_just_pressed_by_event("ui_down", p_event, true)) {
-					return;
-				}
-				set_process_internal(true);
-			}
-			play_theme_sound(Math::is_equal_approx(get_value(), get_max()) ? theme_cache.value_change_rejected_sound : theme_cache.value_changed_sound);
-			set_value(get_value() - (custom_step >= 0 ? custom_step : get_step()));
-			accept_event();
-		} else if (p_event->is_action("ui_home", true) && p_event->is_pressed()) {
-			play_theme_sound(Math::is_equal_approx(get_value(), get_min()) ? theme_cache.value_change_rejected_sound : theme_cache.value_changed_sound);
-			set_value(get_min());
-			accept_event();
-		} else if (p_event->is_action("ui_end", true) && p_event->is_pressed()) {
-			play_theme_sound(Math::is_equal_approx(get_value(), get_max()) ? theme_cache.value_change_rejected_sound : theme_cache.value_changed_sound);
-			set_value(get_max());
-			accept_event();
+	if (p_event->is_action_pressed("ui_left", true)) {
+		if (orientation != HORIZONTAL) {
+			return;
 		}
+		if (is_joypad_event) {
+			if (!input->is_action_just_pressed_by_event("ui_left", p_event, true)) {
+				return;
+			}
+			set_process_internal(true);
+		}
+
+		const double cur_val = get_value();
+		const double step_val = custom_step >= 0 ? custom_step : get_step();
+		play_theme_sound(Math::is_equal_approx(cur_val, get_min()) ? theme_cache.value_change_rejected_sound : theme_cache.value_changed_sound);
+		if (is_layout_rtl()) {
+			set_value(cur_val + step_val);
+		} else {
+			set_value(cur_val - step_val);
+		}
+
+		accept_event();
+	} else if (p_event->is_action_pressed("ui_right", true)) {
+		if (orientation != HORIZONTAL) {
+			return;
+		}
+		if (is_joypad_event) {
+			if (!input->is_action_just_pressed_by_event("ui_right", p_event, true)) {
+				return;
+			}
+			set_process_internal(true);
+		}
+
+		const double cur_val = get_value();
+		const double step_val = custom_step >= 0 ? custom_step : get_step();
+		play_theme_sound(Math::is_equal_approx(cur_val, get_max()) ? theme_cache.value_change_rejected_sound : theme_cache.value_changed_sound);
+		if (is_layout_rtl()) {
+			set_value(cur_val - step_val);
+		} else {
+			set_value(cur_val + step_val);
+		}
+
+		accept_event();
+	} else if (p_event->is_action_pressed("ui_up", true)) {
+		if (orientation != VERTICAL) {
+			return;
+		}
+		if (is_joypad_event) {
+			if (!input->is_action_just_pressed_by_event("ui_up", p_event, true)) {
+				return;
+			}
+			set_process_internal(true);
+		}
+		const double cur_val = get_value();
+		play_theme_sound(Math::is_equal_approx(cur_val, get_min()) ? theme_cache.value_change_rejected_sound : theme_cache.value_changed_sound);
+		set_value(cur_val + (custom_step >= 0 ? custom_step : get_step()));
+		accept_event();
+	} else if (p_event->is_action_pressed("ui_down", true)) {
+		if (orientation != VERTICAL) {
+			return;
+		}
+		if (is_joypad_event) {
+			if (!input->is_action_just_pressed_by_event("ui_down", p_event, true)) {
+				return;
+			}
+			set_process_internal(true);
+		}
+		const double cur_val = get_value();
+		play_theme_sound(Math::is_equal_approx(cur_val, get_max()) ? theme_cache.value_change_rejected_sound : theme_cache.value_changed_sound);
+		set_value(cur_val - (custom_step >= 0 ? custom_step : get_step()));
+		accept_event();
+	} else if (p_event->is_action("ui_home", true) && p_event->is_pressed()) {
+		const double min_val = get_min();
+		play_theme_sound(Math::is_equal_approx(get_value(), min_val) ? theme_cache.value_change_rejected_sound : theme_cache.value_changed_sound);
+		set_value(min_val);
+		accept_event();
+	} else if (p_event->is_action("ui_end", true) && p_event->is_pressed()) {
+		const double max_val = get_max();
+		play_theme_sound(Math::is_equal_approx(get_value(), max_val) ? theme_cache.value_change_rejected_sound : theme_cache.value_changed_sound);
+		set_value(max_val);
+		accept_event();
 	}
 }
 
@@ -288,29 +292,15 @@ void Slider::_notification(int p_what) {
 		case NOTIFICATION_DRAW: {
 			RID ci = get_canvas_item();
 			Size2i size = get_size();
-			double ratio = Math::is_nan(get_as_ratio()) ? 0 : get_as_ratio();
+			const double raw_ratio = get_as_ratio();
+			double ratio = Math::is_nan(raw_ratio) ? 0 : raw_ratio;
 
-			Ref<StyleBox> style = theme_cache.slider_style;
-			Ref<Texture2D> tick = theme_cache.tick_icon;
+			const Ref<StyleBox> &style = theme_cache.slider_style;
+			const Ref<Texture2D> &tick = theme_cache.tick_icon;
 
 			bool highlighted = editable && (mouse_inside || has_focus(true));
-			Ref<Texture2D> grabber;
-			if (editable) {
-				if (highlighted) {
-					grabber = theme_cache.grabber_hl_icon;
-				} else {
-					grabber = theme_cache.grabber_icon;
-				}
-			} else {
-				grabber = theme_cache.grabber_disabled_icon;
-			}
-
-			Ref<StyleBox> grabber_area;
-			if (highlighted) {
-				grabber_area = theme_cache.grabber_area_hl_style;
-			} else {
-				grabber_area = theme_cache.grabber_area_style;
-			}
+			const Ref<Texture2D> &grabber = editable ? (highlighted ? theme_cache.grabber_hl_icon : theme_cache.grabber_icon) : theme_cache.grabber_disabled_icon;
+			const Ref<StyleBox> &grabber_area = highlighted ? theme_cache.grabber_area_hl_style : theme_cache.grabber_area_style;
 
 			Size2 grabber_size = _fit_icon_size(grabber->get_size(), theme_cache.grabber_max_size).round();
 			Size2 tick_size = _fit_icon_size(tick->get_size(), theme_cache.tick_max_size).round();
@@ -324,25 +314,30 @@ void Slider::_notification(int p_what) {
 
 				if (ticks > 1) {
 					int grabber_offset = (grabber_size.height / 2 - tick_size.height / 2);
-					for (int i = 0; i < ticks; i++) {
-						if (!ticks_on_borders && (i == 0 || i + 1 == ticks)) {
-							continue;
-						}
-						int ofs = (i * areasize / (ticks - 1)) + grabber_offset - grabber_shift;
+					const int start_i = ticks_on_borders ? 0 : 1;
+					const int end_i = ticks_on_borders ? ticks : ticks - 1;
+					const int tick_denom = ticks - 1;
+					const int base_ofs = grabber_offset - grabber_shift;
+					const bool draw_br = ticks_position == TICK_POSITION_BOTTOM_RIGHT || ticks_position == TICK_POSITION_BOTH;
+					const bool draw_tl = ticks_position == TICK_POSITION_TOP_LEFT || ticks_position == TICK_POSITION_BOTH;
+					const bool draw_center = ticks_position == TICK_POSITION_CENTER;
+					const int br_x = widget_width + (size.width - widget_width) / 2 + theme_cache.tick_offset;
+					const int tl_x = (size.width - widget_width) / 2 - tick_size.width - theme_cache.tick_offset;
+					const int center_x = (size.width - tick_size.width) / 2 + theme_cache.tick_offset;
+					const Size2i tl_size(-tick_size.width, tick_size.height);
+					for (int i = start_i; i < end_i; i++) {
+						int ofs = (i * areasize / tick_denom) + base_ofs;
 
-						if (ticks_position == TICK_POSITION_BOTTOM_RIGHT || ticks_position == TICK_POSITION_BOTH) {
-							Point2i pos = Point2i(widget_width + (size.width - widget_width) / 2 + theme_cache.tick_offset, ofs);
-							tick->draw_rect(ci, Rect2i(pos, tick_size));
+						if (draw_br) {
+							tick->draw_rect(ci, Rect2i(Point2i(br_x, ofs), tick_size));
 						}
 
-						if (ticks_position == TICK_POSITION_TOP_LEFT || ticks_position == TICK_POSITION_BOTH) {
-							Point2i pos = Point2i((size.width - widget_width) / 2 - tick_size.width - theme_cache.tick_offset, ofs);
-							tick->draw_rect(ci, Rect2i(pos, Size2i(-tick_size.width, tick_size.height)));
+						if (draw_tl) {
+							tick->draw_rect(ci, Rect2i(Point2i(tl_x, ofs), tl_size));
 						}
 
-						if (ticks_position == TICK_POSITION_CENTER) {
-							Point2i pos = Point2i((size.width - tick_size.width) / 2 + theme_cache.tick_offset, ofs);
-							tick->draw_rect(ci, Rect2i(pos, tick_size));
+						if (draw_center) {
+							tick->draw_rect(ci, Rect2i(Point2i(center_x, ofs), tick_size));
 						}
 					}
 				}
@@ -364,25 +359,30 @@ void Slider::_notification(int p_what) {
 
 				if (ticks > 1) {
 					int grabber_offset = (grabber_size.width / 2 - tick_size.width / 2);
-					for (int i = 0; i < ticks; i++) {
-						if ((!ticks_on_borders) && ((i == 0) || ((i + 1) == ticks))) {
-							continue;
-						}
-						int ofs = (i * areasize / (ticks - 1)) + grabber_offset + grabber_shift;
+					const int start_i = ticks_on_borders ? 0 : 1;
+					const int end_i = ticks_on_borders ? ticks : ticks - 1;
+					const int tick_denom = ticks - 1;
+					const int base_ofs = grabber_offset + grabber_shift;
+					const bool draw_br = ticks_position == TICK_POSITION_BOTTOM_RIGHT || ticks_position == TICK_POSITION_BOTH;
+					const bool draw_tl = ticks_position == TICK_POSITION_TOP_LEFT || ticks_position == TICK_POSITION_BOTH;
+					const bool draw_center = ticks_position == TICK_POSITION_CENTER;
+					const int br_y = widget_height + (size.height - widget_height) / 2 + theme_cache.tick_offset;
+					const int tl_y = (size.height - widget_height) / 2 - tick_size.height - theme_cache.tick_offset;
+					const int center_y = (size.height - tick_size.height) / 2 + theme_cache.tick_offset;
+					const Size2i tl_size(tick_size.width, -tick_size.height);
+					for (int i = start_i; i < end_i; i++) {
+						int ofs = (i * areasize / tick_denom) + base_ofs;
 
-						if (ticks_position == TICK_POSITION_BOTTOM_RIGHT || ticks_position == TICK_POSITION_BOTH) {
-							Point2i pos = Point2i(ofs, widget_height + (size.height - widget_height) / 2 + theme_cache.tick_offset);
-							tick->draw_rect(ci, Rect2i(pos, tick_size));
+						if (draw_br) {
+							tick->draw_rect(ci, Rect2i(Point2i(ofs, br_y), tick_size));
 						}
 
-						if (ticks_position == TICK_POSITION_TOP_LEFT || ticks_position == TICK_POSITION_BOTH) {
-							Point2i pos = Point2i(ofs, (size.height - widget_height) / 2 - tick_size.height - theme_cache.tick_offset);
-							tick->draw_rect(ci, Rect2i(pos, Size2i(tick_size.width, -tick_size.height)));
+						if (draw_tl) {
+							tick->draw_rect(ci, Rect2i(Point2i(ofs, tl_y), tl_size));
 						}
 
-						if (ticks_position == TICK_POSITION_CENTER) {
-							Point2i pos = Point2i(ofs, (size.height - tick_size.height) / 2 + theme_cache.tick_offset);
-							tick->draw_rect(ci, Rect2i(pos, tick_size));
+						if (draw_center) {
+							tick->draw_rect(ci, Rect2i(Point2i(ofs, center_y), tick_size));
 						}
 					}
 				}

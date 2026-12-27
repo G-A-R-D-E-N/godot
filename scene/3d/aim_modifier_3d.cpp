@@ -33,23 +33,38 @@
 #include "core/object/class_db.h"
 #include "scene/3d/look_at_modifier_3d.h"
 
+static bool _slice_equals(const char32_t *p_str, int p_len, const char *p_lit) {
+	for (int i = 0; i < p_len; i++) {
+		if (p_lit[i] == '\0' || p_str[i] != (char32_t)p_lit[i]) {
+			return false;
+		}
+	}
+	return p_lit[p_len] == '\0';
+}
+
 bool AimModifier3D::_set(const StringName &p_path, const Variant &p_value) {
 	String path = p_path;
 
 	if (path.begins_with("settings/")) {
-		int which = path.get_slicec('/', 1).to_int();
-		String what = path.get_slicec('/', 2);
+		const int sep2 = path.find_char('/', 9);
+		int which = (sep2 == -1 ? path.substr(9) : path.substr(9, sep2 - 9)).to_int();
 		ERR_FAIL_INDEX_V(which, (int)settings.size(), false);
+		if (sep2 == -1) {
+			return false;
+		}
+		const int sep3 = path.find_char('/', sep2 + 1);
+		const char32_t *what_ptr = path.ptr() + sep2 + 1;
+		const int what_len = (sep3 == -1 ? path.length() : sep3) - (sep2 + 1);
 
-		if (what == "forward_axis") {
+		if (_slice_equals(what_ptr, what_len, "forward_axis")) {
 			set_forward_axis(which, static_cast<BoneAxis>((int)p_value));
-		} else if (what == "use_euler") {
+		} else if (_slice_equals(what_ptr, what_len, "use_euler")) {
 			set_use_euler(which, p_value);
-		} else if (what == "primary_rotation_axis") {
+		} else if (_slice_equals(what_ptr, what_len, "primary_rotation_axis")) {
 			set_primary_rotation_axis(which, static_cast<Vector3::Axis>((int)p_value));
-		} else if (what == "use_secondary_rotation") {
+		} else if (_slice_equals(what_ptr, what_len, "use_secondary_rotation")) {
 			set_use_secondary_rotation(which, p_value);
-		} else if (what == "relative") {
+		} else if (_slice_equals(what_ptr, what_len, "relative")) {
 			set_relative(which, p_value);
 		} else {
 			return false;
@@ -62,19 +77,25 @@ bool AimModifier3D::_get(const StringName &p_path, Variant &r_ret) const {
 	String path = p_path;
 
 	if (path.begins_with("settings/")) {
-		int which = path.get_slicec('/', 1).to_int();
-		String what = path.get_slicec('/', 2);
+		const int sep2 = path.find_char('/', 9);
+		int which = (sep2 == -1 ? path.substr(9) : path.substr(9, sep2 - 9)).to_int();
 		ERR_FAIL_INDEX_V(which, (int)settings.size(), false);
+		if (sep2 == -1) {
+			return false;
+		}
+		const int sep3 = path.find_char('/', sep2 + 1);
+		const char32_t *what_ptr = path.ptr() + sep2 + 1;
+		const int what_len = (sep3 == -1 ? path.length() : sep3) - (sep2 + 1);
 
-		if (what == "forward_axis") {
+		if (_slice_equals(what_ptr, what_len, "forward_axis")) {
 			r_ret = (int)get_forward_axis(which);
-		} else if (what == "use_euler") {
+		} else if (_slice_equals(what_ptr, what_len, "use_euler")) {
 			r_ret = is_using_euler(which);
-		} else if (what == "primary_rotation_axis") {
+		} else if (_slice_equals(what_ptr, what_len, "primary_rotation_axis")) {
 			r_ret = (int)get_primary_rotation_axis(which);
-		} else if (what == "use_secondary_rotation") {
+		} else if (_slice_equals(what_ptr, what_len, "use_secondary_rotation")) {
 			r_ret = is_using_secondary_rotation(which);
-		} else if (what == "relative") {
+		} else if (_slice_equals(what_ptr, what_len, "relative")) {
 			r_ret = is_relative(which);
 		} else {
 			return false;
@@ -86,11 +107,17 @@ bool AimModifier3D::_get(const StringName &p_path, Variant &r_ret) const {
 void AimModifier3D::_get_property_list(List<PropertyInfo> *p_list) const {
 	BoneConstraint3D::get_property_list(p_list);
 
-	for (uint32_t i = 0; i < settings.size(); i++) {
+	const uint32_t setting_count = settings.size();
+	if (setting_count == 0) {
+		return;
+	}
+	const String bone_axis_hint = SkeletonModifier3D::get_hint_bone_axis();
+	for (uint32_t i = 0; i < setting_count; i++) {
+		const AimModifier3DSetting *setting = static_cast<AimModifier3DSetting *>(settings[i]);
 		String path = "settings/" + itos(i) + "/";
-		int rotation_usage = is_using_euler(i) ? PROPERTY_USAGE_DEFAULT : PROPERTY_USAGE_NONE;
+		int rotation_usage = setting->use_euler ? PROPERTY_USAGE_DEFAULT : PROPERTY_USAGE_NONE;
 
-		p_list->push_back(PropertyInfo(Variant::INT, path + "forward_axis", PROPERTY_HINT_ENUM, SkeletonModifier3D::get_hint_bone_axis()));
+		p_list->push_back(PropertyInfo(Variant::INT, path + "forward_axis", PROPERTY_HINT_ENUM, bone_axis_hint));
 		p_list->push_back(PropertyInfo(Variant::BOOL, path + "use_euler"));
 		p_list->push_back(PropertyInfo(Variant::INT, path + "primary_rotation_axis", PROPERTY_HINT_ENUM, "X,Y,Z", rotation_usage));
 		p_list->push_back(PropertyInfo(Variant::BOOL, path + "use_secondary_rotation", PROPERTY_HINT_NONE, "", rotation_usage));
@@ -100,8 +127,10 @@ void AimModifier3D::_get_property_list(List<PropertyInfo> *p_list) const {
 
 PackedStringArray AimModifier3D::get_configuration_warnings() const {
 	PackedStringArray warnings = BoneConstraint3D::get_configuration_warnings();
-	for (uint32_t i = 0; i < settings.size(); i++) {
-		if (is_using_euler(i) && get_axis_from_bone_axis(get_forward_axis(i)) == get_primary_rotation_axis(i)) {
+	const uint32_t setting_count = settings.size();
+	for (uint32_t i = 0; i < setting_count; i++) {
+		const AimModifier3DSetting *setting = static_cast<AimModifier3DSetting *>(settings[i]);
+		if (setting->use_euler && get_axis_from_bone_axis(setting->forward_axis) == setting->primary_rotation_axis) {
 			warnings.push_back(vformat(RTR("Forward axis and primary rotation axis must not be parallel in setting %s."), itos(i)));
 		}
 	}
@@ -216,15 +245,15 @@ void AimModifier3D::_process_aim(int p_index, Skeleton3D *p_skeleton, int p_appl
 
 	// Prepare forward_vector and rest.
 	Transform3D src_bone_rest = setting->relative ? p_skeleton->get_bone_pose(p_apply_bone) : p_skeleton->get_bone_rest(p_apply_bone);
-	Transform3D bone_rest_space;
 	int parent_bone = p_skeleton->get_bone_parent(p_apply_bone);
+	Vector3 forward_vector;
 	if (parent_bone < 0) {
-		bone_rest_space.translate_local(src_bone_rest.origin);
+		forward_vector = p_target - src_bone_rest.origin;
 	} else {
-		bone_rest_space = p_skeleton->get_bone_global_pose(parent_bone);
+		Transform3D bone_rest_space = p_skeleton->get_bone_global_pose(parent_bone);
 		bone_rest_space.translate_local(src_bone_rest.origin);
+		forward_vector = bone_rest_space.basis.get_rotation_quaternion().xform_inv(p_target - bone_rest_space.origin);
 	}
-	Vector3 forward_vector = bone_rest_space.basis.get_rotation_quaternion().xform_inv(p_target - bone_rest_space.origin);
 	if (forward_vector.is_zero_approx()) {
 		return;
 	}
@@ -237,17 +266,16 @@ void AimModifier3D::_process_aim(int p_index, Skeleton3D *p_skeleton, int p_appl
 		Vector2 src_vec2 = LookAtModifier3D::get_projection_vector(src_bone_rest.basis.xform_inv(forward_vector), setting->primary_rotation_axis).normalized();
 		Vector2 dst_vec2 = LookAtModifier3D::get_projection_vector(src_bone_rest.basis.xform_inv(current_vector), setting->primary_rotation_axis).normalized();
 		real_t calculated_angle = src_vec2.angle_to(dst_vec2);
-		Transform3D primary_result = src_bone_rest.rotated_local(get_vector_from_axis(setting->primary_rotation_axis), calculated_angle);
-		Transform3D current_result = primary_result;
+		Transform3D result = src_bone_rest.rotated_local(get_vector_from_axis(setting->primary_rotation_axis), calculated_angle);
 		if (setting->use_secondary_rotation) {
 			Vector3::Axis secondary_rotation_axis = LookAtModifier3D::get_secondary_rotation_axis(setting->forward_axis, setting->primary_rotation_axis);
-			current_vector = LookAtModifier3D::get_basis_vector_from_bone_axis(primary_result.basis, setting->forward_axis).normalized();
-			src_vec2 = LookAtModifier3D::get_projection_vector(primary_result.basis.xform_inv(forward_vector), secondary_rotation_axis).normalized();
-			dst_vec2 = LookAtModifier3D::get_projection_vector(primary_result.basis.xform_inv(current_vector), secondary_rotation_axis).normalized();
+			current_vector = LookAtModifier3D::get_basis_vector_from_bone_axis(result.basis, setting->forward_axis).normalized();
+			src_vec2 = LookAtModifier3D::get_projection_vector(result.basis.xform_inv(forward_vector), secondary_rotation_axis).normalized();
+			dst_vec2 = LookAtModifier3D::get_projection_vector(result.basis.xform_inv(current_vector), secondary_rotation_axis).normalized();
 			calculated_angle = src_vec2.angle_to(dst_vec2);
-			current_result = primary_result.rotated_local(get_vector_from_axis(secondary_rotation_axis), calculated_angle);
+			result = result.rotated_local(get_vector_from_axis(secondary_rotation_axis), calculated_angle);
 		}
-		destination = current_result.basis.get_rotation_quaternion();
+		destination = result.basis.get_rotation_quaternion();
 	} else {
 		Vector3 current_vector = LookAtModifier3D::get_basis_vector_from_bone_axis(src_bone_rest.basis, setting->forward_axis).normalized();
 		destination = Quaternion(current_vector, forward_vector) * src_bone_rest.basis.get_rotation_quaternion();

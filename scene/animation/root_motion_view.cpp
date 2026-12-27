@@ -94,8 +94,8 @@ void RootMotionView::_notification(int p_what) {
 			Transform3D transform;
 			Basis diff;
 
-			if (has_node(path)) {
-				Node *node = get_node(path);
+			Node *node = get_node_or_null(path);
+			if (node) {
 				AnimationMixer *mixer = Object::cast_to<AnimationMixer>(node);
 				if (mixer && mixer->is_active() && mixer->get_root_motion_track() != NodePath()) {
 					if (is_processing_internal() && mixer->get_callback_mode_process() == AnimationMixer::ANIMATION_CALLBACK_MODE_PROCESS_PHYSICS) {
@@ -129,41 +129,46 @@ void RootMotionView::_notification(int p_what) {
 			}
 			accumulated.origin.z = Math::fposmod(accumulated.origin.z, cell_size);
 
-			immediate->clear_surfaces();
+			ImmediateMesh *im = immediate.ptr();
+			im->clear_surfaces();
 
 			int cells_in_radius = int((radius / cell_size) + 1.0);
 
-			immediate->surface_begin(Mesh::PRIMITIVE_LINES, immediate_material);
+			im->surface_begin(Mesh::PRIMITIVE_LINES, immediate_material);
 
 			for (int i = -cells_in_radius; i < cells_in_radius; i++) {
-				for (int j = -cells_in_radius; j < cells_in_radius; j++) {
-					Vector3 from(i * cell_size, 0, j * cell_size);
-					Vector3 from_i((i + 1) * cell_size, 0, j * cell_size);
-					Vector3 from_j(i * cell_size, 0, (j + 1) * cell_size);
-					from = accumulated.xform_inv(from);
-					from_i = accumulated.xform_inv(from_i);
-					from_j = accumulated.xform_inv(from_j);
+				const real_t x0 = i * cell_size;
+				const real_t x1 = (i + 1) * cell_size;
+				Vector3 from = accumulated.xform_inv(Vector3(x0, 0, -cells_in_radius * cell_size));
+				Color c = color;
+				c.a *= MAX(0, 1.0 - from.length() / radius);
 
-					Color c = color, c_i = color, c_j = color;
-					c.a *= MAX(0, 1.0 - from.length() / radius);
+				for (int j = -cells_in_radius; j < cells_in_radius; j++) {
+					Vector3 from_i = accumulated.xform_inv(Vector3(x1, 0, j * cell_size));
+					Vector3 from_j = accumulated.xform_inv(Vector3(x0, 0, (j + 1) * cell_size));
+
+					Color c_i = color, c_j = color;
 					c_i.a *= MAX(0, 1.0 - from_i.length() / radius);
 					c_j.a *= MAX(0, 1.0 - from_j.length() / radius);
 
-					immediate->surface_set_color(c);
-					immediate->surface_add_vertex(from);
+					im->surface_set_color(c);
+					im->surface_add_vertex(from);
 
-					immediate->surface_set_color(c_i);
-					immediate->surface_add_vertex(from_i);
+					im->surface_set_color(c_i);
+					im->surface_add_vertex(from_i);
 
-					immediate->surface_set_color(c);
-					immediate->surface_add_vertex(from);
+					im->surface_set_color(c);
+					im->surface_add_vertex(from);
 
-					immediate->surface_set_color(c_j);
-					immediate->surface_add_vertex(from_j);
+					im->surface_set_color(c_j);
+					im->surface_add_vertex(from_j);
+
+					from = from_j;
+					c = c_j;
 				}
 			}
 
-			immediate->surface_end();
+			im->surface_end();
 		} break;
 	}
 }

@@ -85,8 +85,9 @@ void OptionButton::_notification(int p_what) {
 			RID ae = get_accessibility_element();
 			ERR_FAIL_COND(ae.is_null());
 
-			AccessibilityServer::get_singleton()->update_set_role(ae, AccessibilityServerEnums::AccessibilityRole::ROLE_BUTTON);
-			AccessibilityServer::get_singleton()->update_set_popup_type(ae, AccessibilityServerEnums::AccessibilityPopupType::POPUP_LIST);
+			AccessibilityServer *as = AccessibilityServer::get_singleton();
+			as->update_set_role(ae, AccessibilityServerEnums::AccessibilityRole::ROLE_BUTTON);
+			as->update_set_popup_type(ae, AccessibilityServerEnums::AccessibilityPopupType::POPUP_LIST);
 		} break;
 
 		case NOTIFICATION_POSTINITIALIZE: {
@@ -131,12 +132,14 @@ void OptionButton::_notification(int p_what) {
 			}
 
 			Size2 size = get_size();
+			const Size2 arrow_size = theme_cache.arrow_icon->get_size();
+			const int arrow_y = int(Math::abs((size.height - arrow_size.height) / 2));
 
 			Point2 ofs;
 			if (is_layout_rtl()) {
-				ofs = Point2(theme_cache.arrow_margin, int(Math::abs((size.height - theme_cache.arrow_icon->get_height()) / 2)));
+				ofs = Point2(theme_cache.arrow_margin, arrow_y);
 			} else {
-				ofs = Point2(size.width - theme_cache.arrow_icon->get_width() - theme_cache.arrow_margin, int(Math::abs((size.height - theme_cache.arrow_icon->get_height()) / 2)));
+				ofs = Point2(size.width - arrow_size.width - theme_cache.arrow_margin, arrow_y);
 			}
 			theme_cache.arrow_icon->draw(ci, ofs, clr);
 		} break;
@@ -346,7 +349,8 @@ void OptionButton::set_item_count(int p_count) {
 }
 
 bool OptionButton::has_selectable_items() const {
-	for (int i = 0; i < get_item_count(); i++) {
+	const int item_count = get_item_count();
+	for (int i = 0; i < item_count; i++) {
 		if (!is_item_disabled(i) && !is_item_separator(i)) {
 			return true;
 		}
@@ -354,14 +358,15 @@ bool OptionButton::has_selectable_items() const {
 	return false;
 }
 int OptionButton::get_selectable_item(bool p_from_last) const {
+	const int item_count = get_item_count();
 	if (!p_from_last) {
-		for (int i = 0; i < get_item_count(); i++) {
+		for (int i = 0; i < item_count; i++) {
 			if (!is_item_disabled(i) && !is_item_separator(i)) {
 				return i;
 			}
 		}
 	} else {
-		for (int i = get_item_count() - 1; i >= 0; i--) {
+		for (int i = item_count - 1; i >= 0; i--) {
 			if (!is_item_disabled(i) && !is_item_separator(i)) {
 				return i;
 			}
@@ -487,7 +492,8 @@ void OptionButton::_refresh_size_cache() {
 
 	if (fit_to_longest_item) {
 		_cached_size = theme_cache.normal->get_minimum_size();
-		for (int i = 0; i < get_item_count(); i++) {
+		const int item_count = get_item_count();
+		for (int i = 0; i < item_count; i++) {
 			_cached_size = _cached_size.max(get_minimum_size_for_text_and_icon(popup->get_item_xl_text(i), get_item_icon(i)));
 		}
 	}
@@ -555,7 +561,8 @@ PopupMenu *OptionButton::get_popup() const {
 }
 
 void OptionButton::show_popup() {
-	if (!get_viewport()) {
+	Viewport *vp = get_viewport();
+	if (!vp) {
 		return;
 	}
 
@@ -567,7 +574,8 @@ void OptionButton::show_popup() {
 			popup->scroll_to_item(current);
 		}
 	} else {
-		for (int i = 0; i < popup->get_item_count(); i++) {
+		const int item_count = popup->get_item_count();
+		for (int i = 0; i < item_count; i++) {
 			if (!popup->is_item_disabled(i)) {
 				if (!_was_pressed_by_mouse()) {
 					popup->set_focused_item(i);
@@ -582,8 +590,8 @@ void OptionButton::show_popup() {
 
 	Rect2 rect = get_screen_rect();
 	rect.position.y += rect.size.height;
-	if (get_viewport()->is_embedding_subwindows() && popup->get_force_native()) {
-		Transform2D xform = get_viewport()->get_popup_base_transform_native();
+	if (vp->is_embedding_subwindows() && popup->get_force_native()) {
+		Transform2D xform = vp->get_popup_base_transform_native();
 		rect = xform.xform(rect);
 	}
 	rect.size.height = 0;
@@ -713,9 +721,9 @@ OptionButton::OptionButton(const String &p_text) :
 	popup->set_shrink_width(false);
 	popup->hide();
 	add_child(popup, false, INTERNAL_MODE_FRONT);
-	popup->connect("index_pressed", callable_mp(this, &OptionButton::_selected));
-	popup->connect("id_focused", callable_mp(this, &OptionButton::_focused));
-	popup->connect("popup_hide", callable_mp((BaseButton *)this, &BaseButton::set_pressed).bind(false));
+	popup->connect(SNAME("index_pressed"), callable_mp(this, &OptionButton::_selected));
+	popup->connect(SNAME("id_focused"), callable_mp(this, &OptionButton::_focused));
+	popup->connect(SNAME("popup_hide"), callable_mp((BaseButton *)this, &BaseButton::set_pressed).bind(false));
 
 	property_helper.setup_for_instance(base_property_helper, this);
 }

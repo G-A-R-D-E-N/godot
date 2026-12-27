@@ -56,6 +56,7 @@ void FileAccessMemory::cleanup() {
 	}
 
 	memdelete(files);
+	files = nullptr;
 }
 
 Ref<FileAccess> FileAccessMemory::create() {
@@ -63,10 +64,13 @@ Ref<FileAccess> FileAccessMemory::create() {
 }
 
 bool FileAccessMemory::file_exists(const String &p_name) {
+	if (!files) {
+		return false;
+	}
 	String name = fix_path(p_name);
 	//name = DirAccess::normalize_path(name);
 
-	return files && (files->find(name) != nullptr);
+	return files->has(name);
 }
 
 Error FileAccessMemory::open_custom(const uint8_t *p_data, uint64_t p_len) {
@@ -137,8 +141,10 @@ uint64_t FileAccessMemory::get_buffer(uint8_t *p_dst, uint64_t p_length) const {
 		WARN_PRINT("Reading less data than requested");
 	}
 
-	memcpy(p_dst, &data[pos], read);
-	pos += read;
+	if (read > 0) {
+		memcpy(p_dst, &data[pos], read);
+		pos += read;
+	}
 
 	return read;
 }
@@ -157,12 +163,15 @@ bool FileAccessMemory::store_buffer(const uint8_t *p_src, uint64_t p_length) {
 	}
 
 	ERR_FAIL_NULL_V(p_src, false);
+	ERR_FAIL_NULL_V(data, false);
 
 	uint64_t left = length - pos;
 	uint64_t write = MIN(p_length, left);
 
-	memcpy(&data[pos], p_src, write);
-	pos += write;
+	if (write > 0) {
+		memcpy(&data[pos], p_src, write);
+		pos += write;
+	}
 
 	ERR_FAIL_COND_V_MSG(write < p_length, false, "Writing less data than requested.");
 

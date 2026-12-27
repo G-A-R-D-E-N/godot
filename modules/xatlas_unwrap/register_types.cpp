@@ -153,31 +153,34 @@ bool xatlas_mesh_lightmap_unwrap_callback(float p_texel_size, const float *p_ver
 		}
 
 		const xatlas::Mesh &output = atlas->meshes[0];
+		const uint32_t vertex_count = output.vertexCount;
+		const uint32_t index_count = output.indexCount;
 
-		*r_vertex = (int *)memalloc(sizeof(int) * output.vertexCount);
-		ERR_FAIL_NULL_V_MSG(*r_vertex, false, "Out of memory.");
-		*r_uv = (float *)memalloc(sizeof(float) * output.vertexCount * 2);
-		ERR_FAIL_NULL_V_MSG(*r_uv, false, "Out of memory.");
-		*r_index = (int *)memalloc(sizeof(int) * output.indexCount);
-		ERR_FAIL_NULL_V_MSG(*r_index, false, "Out of memory.");
+		int *verts = (int *)memalloc(sizeof(int) * vertex_count);
+		*r_vertex = verts;
+		ERR_FAIL_NULL_V_MSG(verts, false, "Out of memory.");
+		float *uvs = (float *)memalloc(sizeof(float) * vertex_count * 2);
+		*r_uv = uvs;
+		ERR_FAIL_NULL_V_MSG(uvs, false, "Out of memory.");
+		int *indices = (int *)memalloc(sizeof(int) * index_count);
+		*r_index = indices;
+		ERR_FAIL_NULL_V_MSG(indices, false, "Out of memory.");
 
-		float max_x = 0;
-		float max_y = 0;
-		for (uint32_t i = 0; i < output.vertexCount; i++) {
-			(*r_vertex)[i] = output.vertexArray[i].xref;
-			(*r_uv)[i * 2 + 0] = output.vertexArray[i].uv[0] / w;
-			(*r_uv)[i * 2 + 1] = output.vertexArray[i].uv[1] / h;
-			max_x = MAX(max_x, output.vertexArray[i].uv[0]);
-			max_y = MAX(max_y, output.vertexArray[i].uv[1]);
+		const xatlas::Vertex *src_verts = output.vertexArray;
+		for (uint32_t i = 0; i < vertex_count; i++) {
+			verts[i] = src_verts[i].xref;
+			uvs[i * 2 + 0] = src_verts[i].uv[0] / w;
+			uvs[i * 2 + 1] = src_verts[i].uv[1] / h;
 		}
 
-		*r_vertex_count = output.vertexCount;
+		*r_vertex_count = vertex_count;
 
-		for (uint32_t i = 0; i < output.indexCount; i++) {
-			(*r_index)[i] = output.indexArray[i];
+		static_assert(sizeof(int) == sizeof(uint32_t));
+		if (index_count > 0) {
+			memcpy(indices, output.indexArray, sizeof(int) * index_count);
 		}
 
-		*r_index_count = output.indexCount;
+		*r_index_count = index_count;
 
 		xatlas::Destroy(atlas);
 	}
@@ -185,9 +188,12 @@ bool xatlas_mesh_lightmap_unwrap_callback(float p_texel_size, const float *p_ver
 	if (*r_use_cache) {
 		// Build cache data for current mesh
 
-		unsigned int new_cache_size = 4 + 2 + 1 + *r_vertex_count + (*r_vertex_count * 2) + 1 + *r_index_count; // hash + size hint + vertex_count + vertices + uvs + index_count + indices
+		const int v_count = *r_vertex_count;
+		const int i_count = *r_index_count;
+		unsigned int new_cache_size = 4 + 2 + 1 + v_count + (v_count * 2) + 1 + i_count;
 		new_cache_size *= sizeof(int);
 		int *new_cache_data = (int *)memalloc(new_cache_size);
+		ERR_FAIL_NULL_V_MSG(new_cache_data, false, "Out of memory.");
 		unsigned int new_cache_idx = 0;
 
 		// hash
@@ -200,23 +206,29 @@ bool xatlas_mesh_lightmap_unwrap_callback(float p_texel_size, const float *p_ver
 		new_cache_idx += 2;
 
 		// vertex count
-		new_cache_data[new_cache_idx] = *r_vertex_count;
+		new_cache_data[new_cache_idx] = v_count;
 		new_cache_idx++;
 
 		// vertices
-		memcpy(&new_cache_data[new_cache_idx], *r_vertex, sizeof(int) * (*r_vertex_count));
-		new_cache_idx += *r_vertex_count;
+		if (v_count > 0) {
+			memcpy(&new_cache_data[new_cache_idx], *r_vertex, sizeof(int) * v_count);
+			new_cache_idx += v_count;
+		}
 
 		// uvs
-		memcpy(&new_cache_data[new_cache_idx], *r_uv, sizeof(float) * (*r_vertex_count) * 2);
-		new_cache_idx += *r_vertex_count * 2;
+		if (v_count > 0) {
+			memcpy(&new_cache_data[new_cache_idx], *r_uv, sizeof(float) * v_count * 2);
+			new_cache_idx += v_count * 2;
+		}
 
 		// index count
-		new_cache_data[new_cache_idx] = *r_index_count;
+		new_cache_data[new_cache_idx] = i_count;
 		new_cache_idx++;
 
 		// indices
-		memcpy(&new_cache_data[new_cache_idx], *r_index, sizeof(int) * (*r_index_count));
+		if (i_count > 0) {
+			memcpy(&new_cache_data[new_cache_idx], *r_index, sizeof(int) * i_count);
+		}
 
 		// Return cache data to the caller
 		*r_mesh_cache = (uint8_t *)new_cache_data;

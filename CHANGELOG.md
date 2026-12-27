@@ -6,6 +6,7 @@ Every pull request must add at least one timestamped entry below describing what
 
 Format: `- [YYYY-MM-DD HH:MM UTC] Clear description of what the PR changes.`
 
+- [2026-12-27 23:27 UTC] Consolidate 98 audited C++ hot-path optimizations across core I/O/math, D3D12/GLES3/Windows drivers, Jolt/Godot physics, audio DSP, OpenXR, networking, and 2D/3D/GUI scene nodes (supersedes #623, #652, #682, #683, #684).
 - [2026-12-27 17:15 UTC] Harden audio effects against reverb spread buffer overruns, recording worker data races, invalid capture lengths, and spectrum analyzer divide-by-zero.
 - [2026-12-27 18:50 UTC] Cancel queued async navigation region iteration builds and drain them inline in `NavRegion3D` and `NavRegion2D` destructors so unloading regions never stalls the main thread behind a busy `WorkerThreadPool`.
 - [2026-12-27 17:18 UTC] Update README, AGENTS.md, and CONTRIBUTING.md to Godot 4.9, remove em dashes, and add a newcomer and AI-assisted (Claude/GPT/Gemini) contributor guide.

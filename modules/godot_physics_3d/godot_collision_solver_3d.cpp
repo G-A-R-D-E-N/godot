@@ -58,25 +58,27 @@ bool GodotCollisionSolver3D::solve_static_world_boundary(const GodotShape3D *p_s
 		Vector3 circle_axis_2 = supports[2] - circle_pos;
 
 		// Use 3 equidistant points on the circle.
-		for (int i = 0; i < 3; ++i) {
-			Vector3 vertex_pos = circle_pos;
-			vertex_pos += circle_axis_1 * Math::cos(2.0 * Math::PI * i / 3.0);
-			vertex_pos += circle_axis_2 * Math::sin(2.0 * Math::PI * i / 3.0);
-			supports[i] = vertex_pos;
-		}
+		constexpr real_t cos_120 = (real_t)-0.5;
+		constexpr real_t sin_120 = (real_t)0.86602540378443864676;
+		supports[0] = circle_pos + circle_axis_1;
+		supports[1] = circle_pos + circle_axis_1 * cos_120 + circle_axis_2 * sin_120;
+		supports[2] = circle_pos + circle_axis_1 * cos_120 - circle_axis_2 * sin_120;
 	}
 
 	bool found = false;
 
 	for (int i = 0; i < support_count; i++) {
-		supports[i] += p_margin * supports[i].normalized();
+		if (p_margin != 0.0) {
+			supports[i] += p_margin * supports[i].normalized();
+		}
 		supports[i] = p_transform_B.xform(supports[i]);
-		if (p.distance_to(supports[i]) >= 0) {
+		const real_t d = p.distance_to(supports[i]);
+		if (d >= 0) {
 			continue;
 		}
 		found = true;
 
-		Vector3 support_A = p.project(supports[i]);
+		Vector3 support_A = supports[i] - p.normal * d;
 
 		if (p_result_callback) {
 			if (p_swap_result) {
@@ -295,6 +297,7 @@ struct _ConcaveCollisionInfo {
 	real_t margin_B = 0.0f;
 	Vector3 close_A;
 	Vector3 close_B;
+	real_t closest_dist_sq = 0.0;
 };
 
 bool GodotCollisionSolver3D::concave_callback(void *p_userdata, GodotShape3D *p_convex) {
@@ -444,9 +447,11 @@ bool GodotCollisionSolver3D::concave_distance_callback(void *p_userdata, GodotSh
 		return true;
 	}
 
-	if (!cinfo.tested || close_A.distance_squared_to(close_B) < cinfo.close_A.distance_squared_to(cinfo.close_B)) {
+	const real_t dist_sq = close_A.distance_squared_to(close_B);
+	if (!cinfo.tested || dist_sq < cinfo.closest_dist_sq) {
 		cinfo.close_A = close_A;
 		cinfo.close_B = close_B;
+		cinfo.closest_dist_sq = dist_sq;
 		cinfo.tested = true;
 	}
 
@@ -485,12 +490,11 @@ bool GodotCollisionSolver3D::solve_distance_world_boundary(const GodotShape3D *p
 		Vector3 circle_axis_2 = supports[2] - circle_pos;
 
 		// Use 3 equidistant points on the circle.
-		for (int i = 0; i < 3; ++i) {
-			Vector3 vertex_pos = circle_pos;
-			vertex_pos += circle_axis_1 * Math::cos(2.0 * Math::PI * i / 3.0);
-			vertex_pos += circle_axis_2 * Math::sin(2.0 * Math::PI * i / 3.0);
-			supports[i] = vertex_pos;
-		}
+		constexpr real_t cos_120 = (real_t)-0.5;
+		constexpr real_t sin_120 = (real_t)0.86602540378443864676;
+		supports[0] = circle_pos + circle_axis_1;
+		supports[1] = circle_pos + circle_axis_1 * cos_120 + circle_axis_2 * sin_120;
+		supports[2] = circle_pos + circle_axis_1 * cos_120 - circle_axis_2 * sin_120;
 	}
 
 	bool collided = false;
@@ -509,7 +513,7 @@ bool GodotCollisionSolver3D::solve_distance_world_boundary(const GodotShape3D *p
 		}
 	}
 
-	r_point_A = p.project(closest);
+	r_point_A = closest - p.normal * closest_d;
 	r_point_B = closest;
 
 	return collided;

@@ -134,22 +134,24 @@ Error PacketPeerUDP::put_packet(const uint8_t *p_buffer, int p_buffer_size) {
 	ERR_FAIL_COND_V(_sock.is_null(), ERR_UNAVAILABLE);
 	ERR_FAIL_COND_V(!peer_addr.is_valid(), ERR_UNCONFIGURED);
 
+	NetSocket *sock = _sock.ptr();
 	Error err;
 	int sent = -1;
 
-	if (!_sock->is_open()) {
+	if (!sock->is_open()) {
 		IP::Type ip_type = peer_addr.is_ipv4() ? IP::TYPE_IPV4 : IP::TYPE_IPV6;
-		err = _sock->open(NetSocket::Family::INET, NetSocket::TYPE_UDP, ip_type);
+		err = sock->open(NetSocket::Family::INET, NetSocket::TYPE_UDP, ip_type);
 		ERR_FAIL_COND_V(err != OK, err);
-		_sock->set_blocking_enabled(false);
-		_sock->set_broadcasting_enabled(broadcast);
+		sock->set_blocking_enabled(false);
+		sock->set_broadcasting_enabled(broadcast);
 	}
 
+	const bool use_send = connected && !udp_server;
 	do {
-		if (connected && !udp_server) {
-			err = _sock->send(p_buffer, p_buffer_size, sent);
+		if (use_send) {
+			err = sock->send(p_buffer, p_buffer_size, sent);
 		} else {
-			err = _sock->sendto(p_buffer, p_buffer_size, sent, peer_addr, peer_port);
+			err = sock->sendto(p_buffer, p_buffer_size, sent, peer_addr, peer_port);
 		}
 		if (err != OK) {
 			if (err != ERR_BUSY) {
@@ -281,7 +283,8 @@ Error PacketPeerUDP::wait() {
 Error PacketPeerUDP::_poll() {
 	ERR_FAIL_COND_V(_sock.is_null(), ERR_UNAVAILABLE);
 
-	if (!_sock->is_open()) {
+	NetSocket *sock = _sock.ptr();
+	if (!sock->is_open()) {
 		return FAILED;
 	}
 	if (udp_server) {
@@ -291,15 +294,18 @@ Error PacketPeerUDP::_poll() {
 	Error err;
 	int read;
 	IPAddress ip;
-	uint16_t port;
+	uint16_t port = 0;
+	const bool is_connected = connected;
+	if (is_connected) {
+		ip = peer_addr;
+		port = peer_port;
+	}
 
 	while (true) {
-		if (connected) {
-			err = _sock->recv(recv_buffer, sizeof(recv_buffer), read);
-			ip = peer_addr;
-			port = peer_port;
+		if (is_connected) {
+			err = sock->recv(recv_buffer, sizeof(recv_buffer), read);
 		} else {
-			err = _sock->recvfrom(recv_buffer, sizeof(recv_buffer), read, ip, port);
+			err = sock->recvfrom(recv_buffer, sizeof(recv_buffer), read, ip, port);
 		}
 
 		if (err != OK) {
