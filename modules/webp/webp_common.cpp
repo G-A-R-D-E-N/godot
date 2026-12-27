@@ -112,9 +112,11 @@ Vector<uint8_t> _webp_packer(const Ref<Image> &p_image, float p_quality, bool p_
 
 	// copy from wrt
 	Vector<uint8_t> dst;
-	dst.resize(wrt.size);
-	uint8_t *w = dst.ptrw();
-	memcpy(w, wrt.mem, wrt.size);
+	if (wrt.size > 0) {
+		dst.resize_uninitialized(wrt.size);
+		uint8_t *w = dst.ptrw();
+		memcpy(w, wrt.mem, wrt.size);
+	}
 	WebPMemoryWriterClear(&wrt);
 	return dst;
 }
@@ -125,7 +127,7 @@ Ref<Image> _webp_unpack(const Vector<uint8_t> &p_buffer) {
 	const uint8_t *r = p_buffer.ptr();
 
 	// A WebP file uses a RIFF header, which starts with "RIFF____WEBP".
-	ERR_FAIL_COND_V(r[0] != 'R' || r[1] != 'I' || r[2] != 'F' || r[3] != 'F' || r[8] != 'W' || r[9] != 'E' || r[10] != 'B' || r[11] != 'P', Ref<Image>());
+	ERR_FAIL_COND_V(size < 12 || r[0] != 'R' || r[1] != 'I' || r[2] != 'F' || r[3] != 'F' || r[8] != 'W' || r[9] != 'E' || r[10] != 'B' || r[11] != 'P', Ref<Image>());
 	WebPBitstreamFeatures features;
 	if (WebPGetFeatures(r, size, &features) != VP8_STATUS_OK) {
 		ERR_FAIL_V_MSG(Ref<Image>(), "Error unpacking WebP image.");
@@ -133,7 +135,7 @@ Ref<Image> _webp_unpack(const Vector<uint8_t> &p_buffer) {
 
 	Vector<uint8_t> dst_image;
 	int datasize = features.width * features.height * (features.has_alpha ? 4 : 3);
-	dst_image.resize(datasize);
+	dst_image.resize_uninitialized(datasize);
 
 	uint8_t *dst_w = dst_image.ptrw();
 
@@ -160,7 +162,7 @@ Error webp_load_image_from_buffer(Image *p_image, const uint8_t *p_buffer, int p
 
 	Vector<uint8_t> dst_image;
 	int datasize = features.width * features.height * (features.has_alpha ? 4 : 3);
-	dst_image.resize(datasize);
+	dst_image.resize_uninitialized(datasize);
 	uint8_t *dst_w = dst_image.ptrw();
 
 	bool errdec = false;
