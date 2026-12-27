@@ -394,32 +394,32 @@ void CallQueue::statistics() {
 			switch (message->type & FLAG_MASK) {
 				case TYPE_CALL: {
 					if (target || (message->type & FLAG_NULL_IS_OK)) {
-						if (!call_count.has(message->callable)) {
-							call_count[message->callable] = 0;
+						if (int *cnt = call_count.getptr(message->callable)) {
+							(*cnt)++;
+						} else {
+							call_count[message->callable] = 1;
 						}
-
-						call_count[message->callable]++;
 						null_target = false;
 					}
 				} break;
 				case TYPE_NOTIFICATION: {
 					if (target) {
-						if (!notify_count.has(message->notification)) {
-							notify_count[message->notification] = 0;
+						if (int *cnt = notify_count.getptr(message->notification)) {
+							(*cnt)++;
+						} else {
+							notify_count[message->notification] = 1;
 						}
-
-						notify_count[message->notification]++;
 						null_target = false;
 					}
 				} break;
 				case TYPE_SET: {
 					if (target) {
 						StringName t = message->callable.get_method();
-						if (!set_count.has(t)) {
-							set_count[t] = 0;
+						if (int *cnt = set_count.getptr(t)) {
+							(*cnt)++;
+						} else {
+							set_count[t] = 1;
 						}
-
-						set_count[t]++;
 						null_target = false;
 					}
 				} break;
