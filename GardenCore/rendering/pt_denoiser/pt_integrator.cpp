@@ -39,6 +39,7 @@
 #include "core/os/os.h"
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
+#include "servers/rendering/rendering_server.h"
 #include "servers/rendering/rendering_server_globals.h"
 
 namespace RendererRD {
@@ -209,6 +210,19 @@ void PtIntegrator::_release_shaders() {
 	hw_valid = false;
 }
 
+// A worker thread can't free the shaders of a failed attempt, so warm_up_pipelines() calls this again after the job.
+void PtIntegrator::_drop_failed_sw_pipelines() {
+	sw_attempted = true;
+	sw_valid = false;
+	if (!RenderingServer::get_singleton()->is_on_render_thread()) {
+		return;
+	}
+	const uint8_t failures = sw_pipeline_failures;
+	_release_shaders();
+	sw_pipeline_failures = failures;
+	sw_attempted = failures >= SW_PIPELINE_MAX_RETRIES;
+}
+
 bool PtIntegrator::_ensure_sw_pipelines(bool p_use_octmap_array, uint32_t p_alpha_gen) {
 	if (radiance_octmap_array != p_use_octmap_array || alpha_generation != p_alpha_gen) {
 		_release_shaders();
@@ -242,9 +256,8 @@ bool PtIntegrator::_ensure_sw_pipelines(bool p_use_octmap_array, uint32_t p_alph
 	trace_shader->initialize(_pt_trace_modes(), defines);
 	trace_version = trace_shader->version_create();
 	if (!trace_shader->version_is_valid(trace_version)) {
-		_release_shaders();
-		sw_attempted = true;
-		sw_valid = false;
+		sw_pipeline_failures = SW_PIPELINE_MAX_RETRIES;
+		_drop_failed_sw_pipelines();
 		return false;
 	}
 	for (int i = 0; i < MODE_MAX; i++) {
@@ -254,13 +267,8 @@ bool PtIntegrator::_ensure_sw_pipelines(bool p_use_octmap_array, uint32_t p_alph
 		}
 	}
 	if (!trace_pipelines[MODE_TRACE].is_valid() || !trace_pipelines[MODE_COMPOSITE].is_valid()) {
-		const uint8_t next_failures = uint8_t(prev_failures + 1u);
-		_release_shaders();
-		sw_pipeline_failures = next_failures;
-		if (sw_pipeline_failures >= SW_PIPELINE_MAX_RETRIES) {
-			sw_attempted = true;
-			sw_valid = false;
-		}
+		sw_pipeline_failures++;
+		_drop_failed_sw_pipelines();
 		return false;
 	}
 	sw_pipeline_failures = 0;
@@ -346,6 +354,9 @@ bool PtIntegrator::warm_up_pipelines(bool p_hardware, bool p_use_octmap_array, u
 	key.octmap_array = p_use_octmap_array;
 	key.restir = read_settings().restir_pt;
 	key.alpha_gen = p_alpha_gen;
+	if (warm_up.is_done() && trace_shader && !sw_valid) {
+		_drop_failed_sw_pipelines();
+	}
 	if (warm_up.is_done() && warm_up_key == key) {
 		return true;
 	}
