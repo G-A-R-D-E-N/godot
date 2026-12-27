@@ -1008,11 +1008,11 @@ void WorkerThreadPool::wait_for_group_task_completion_without_help(GroupID p_gro
 	{
 		MutexLock task_lock(task_mutex);
 		Group **groupp = groups.getptr(p_group);
-		if (!groupp) {
-			ERR_FAIL_MSG("Invalid Group ID.");
+		if (groupp) {
+			group = *groupp;
 		}
-		group = *groupp;
 	}
+	ERR_FAIL_NULL_MSG(group, "Invalid Group ID.");
 
 	if (this == singleton) {
 		_unlock_unlockable_mutexes();
