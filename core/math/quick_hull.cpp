@@ -53,14 +53,15 @@ Error QuickHull::build(const Vector<Vector3> &p_points, Geometry3D::MeshData &r_
 
 	Vector<bool> valid_points;
 	valid_points.resize(p_points.size());
+	bool *valid_ptr = valid_points.is_empty() ? nullptr : valid_points.ptrw();
 	HashSet<Vector3> valid_cache;
 
 	for (int i = 0; i < p_points.size(); i++) {
 		Vector3 sp = p_points[i].snappedf(0.0001);
 		if (valid_cache.has(sp)) {
-			valid_points.write[i] = false;
+			valid_ptr[i] = false;
 		} else {
-			valid_points.write[i] = true;
+			valid_ptr[i] = true;
 			valid_cache.insert(sp);
 		}
 	}
@@ -450,10 +451,12 @@ Error QuickHull::build(const Vector<Vector3> &p_points, Geometry3D::MeshData &r_
 		Geometry3D::MeshData::Edge e;
 		e.vertex_a = E.key.vertices[0];
 		e.vertex_b = E.key.vertices[1];
-		ERR_CONTINUE(!face_indices.has(E.value.left));
-		ERR_CONTINUE(!face_indices.has(E.value.right));
-		e.face_a = face_indices[E.value.left];
-		e.face_b = face_indices[E.value.right];
+		const int *fa = face_indices.getptr(E.value.left);
+		ERR_CONTINUE(!fa);
+		const int *fb = face_indices.getptr(E.value.right);
+		ERR_CONTINUE(!fb);
+		e.face_a = *fa;
+		e.face_b = *fb;
 		r_mesh.edges[idx++] = e;
 	}
 
