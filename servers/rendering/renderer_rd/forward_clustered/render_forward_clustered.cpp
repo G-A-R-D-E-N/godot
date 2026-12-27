@@ -2020,7 +2020,7 @@ void RenderForwardClustered::_process_ssr(Ref<RenderSceneBuffersRD> p_render_buf
 	temporal.cur_to_prev = rb_data->ss_effects_data.ssr_last_frame_transform.affine_inverse() * p_transform;
 	temporal.frame = uint32_t(RSG::rasterizer->get_frame_number() & 1023);
 	temporal.validate_source = GLOBAL_GET_CACHED(bool, "rendering/environment/screen_space_lighting/temporal_validation");
-	temporal.history_valid = !p_render_buffers->get_history_discard();
+	temporal.history_valid = rb_data->ss_effects_data.ssr.output_valid && !p_render_buffers->get_history_discard();
 	temporal.write_hit_distance = get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_SSR_HIT_DISTANCE || GLOBAL_GET_CACHED(bool, "rendering/global_illumination/path_tracing/signal_buffers");
 	rb_data->ss_effects_data.ssr_last_frame_transform = p_transform;
 
@@ -5096,6 +5096,7 @@ RID RenderForwardClustered::_setup_render_pass_uniform_set(RenderListType p_rend
 	p_samplers.append_uniforms(uniforms, 12);
 
 	const RID default_black = texture_storage->texture_rd_get_default(is_multiview ? RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_BLACK : RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
+	const RID default_transparent = texture_storage->texture_rd_get_default(is_multiview ? RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_TRANSPARENT : RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_TRANSPARENT);
 	const RID default_normal = texture_storage->texture_rd_get_default(is_multiview ? RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_NORMAL : RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_NORMAL);
 	{
 		RID texture = (rb.is_valid() && rb->has_texture(RB_SCOPE_BUFFERS, RB_TEX_BACK_DEPTH))
@@ -5161,11 +5162,11 @@ RID RenderForwardClustered::_setup_render_pass_uniform_set(RenderListType p_rend
 				ss_diffuse = ss_effects->ssil_get_output(rb, rb_data->ss_effects_data.ssil);
 			}
 		}
-		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 34, ss_diffuse.is_valid() ? ss_diffuse : default_black));
+		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 34, ss_diffuse.is_valid() ? ss_diffuse : default_transparent));
 	}
 	{
 		RID ssr = (rb_data.is_valid() && ss_effects) ? ss_effects->ssr_get_output(rb, rb_data->ss_effects_data.ssr) : RID();
-		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 35, ssr.is_valid() ? ssr : default_black));
+		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 35, ssr.is_valid() ? ssr : default_transparent));
 	}
 	{
 		RID ssr_mip_level = (rb_data.is_valid() && rb_data->ss_effects_data.ssr.output_valid && !rb_data->ss_effects_data.ssr.half_size && !rb_data->ss_effects_data.ssr.stochastic && rb->has_texture(RB_SCOPE_SSR, RB_MIP_LEVEL)) ? rb->get_texture(RB_SCOPE_SSR, RB_MIP_LEVEL) : RID();
