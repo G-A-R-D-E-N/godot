@@ -39,29 +39,29 @@ void main() {
 	uint tid = gl_LocalInvocationID.x;
 	uint n = params.dst_w;
 	uint log2n = uint(findMSB(n));
+	uint rev_shift = 32u - log2n;
 	uint row_src_base = params.src_offset_u32 + row * n;
 
 	for (uint i = tid; i < n; i += 256u) {
-		uint rev = bitfieldReverse(i) >> (32u - log2n);
+		uint rev = bitfieldReverse(i) >> rev_shift;
 		s_data[rev] = src_data[row_src_base + i];
 	}
 	memoryBarrierShared();
 	barrier();
 
 	bool is_inv = (params.flags & 1u) != 0u;
-	float sign_val = is_inv ? 1.0 : -1.0;
+	float ang_step = is_inv ? (0.5 * kTwoPi) : (-0.5 * kTwoPi);
 	uint half_n = n >> 1u;
+	uint stage_shift = 0u;
 
 	for (uint half_len = 1u; half_len < n; half_len <<= 1u) {
-		uint len = half_len << 1u;
-		float ang_step = sign_val * kTwoPi / float(len);
 		uint mask = half_len - 1u;
-		uint stage_shift = uint(findMSB(half_len));
+		uint group_shift = stage_shift + 1u;
 
 		for (uint b = tid; b < half_n; b += 256u) {
 			uint group = b >> stage_shift;
 			uint j = b & mask;
-			uint idx0 = group * len + j;
+			uint idx0 = (group << group_shift) | j;
 			uint idx1 = idx0 + half_len;
 			float ang = ang_step * float(j);
 			vec2 w = vec2(cos(ang), sin(ang));
@@ -73,6 +73,8 @@ void main() {
 		}
 		memoryBarrierShared();
 		barrier();
+		ang_step *= 0.5;
+		stage_shift++;
 	}
 
 	bool do_transpose = (params.flags & 2u) != 0u;
@@ -86,9 +88,10 @@ void main() {
 		}
 	} else if (do_transpose) {
 		uint rows = params.dst_h;
+		uint dst_row_base = params.dst_offset_u32 + row;
 		for (uint i = tid; i < n; i += 256u) {
 			vec2 v = s_data[i] * sc;
-			uint out_idx = (params.dst_offset_u32 + i * rows + row) * 2u;
+			uint out_idx = (dst_row_base + i * rows) * 2u;
 			dst_raw[out_idx + 0u] = v.x;
 			dst_raw[out_idx + 1u] = v.y;
 		}
