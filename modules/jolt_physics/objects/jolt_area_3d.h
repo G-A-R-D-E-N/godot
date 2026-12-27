@@ -126,6 +126,8 @@ private:
 
 	int calling_queries = 0;
 
+	uint64_t space_generation = 0;
+
 	virtual JPH::BroadPhaseLayer _get_broad_phase_layer() const override;
 	virtual JPH::ObjectLayer _get_object_layer() const override;
 

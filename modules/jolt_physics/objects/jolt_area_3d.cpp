@@ -178,8 +178,10 @@ void JoltArea3D::_flush_events(OverlapsById &p_objects, Callable &p_callback) {
 		E = next;
 	}
 
+	const uint64_t start_generation = space_generation;
+
 	for (const PendingEvent &event : events) {
-		if (is_pending_destroy() || space == nullptr || p_callback.is_null()) {
+		if (is_pending_destroy() || space == nullptr || space_generation != start_generation || p_callback.is_null()) {
 			break;
 		}
 
@@ -247,6 +249,8 @@ void JoltArea3D::_notify_bodies_updated(bool p_priority_changed) {
 }
 
 void JoltArea3D::_remove_all_overlaps() {
+	space_generation++;
+
 	for (KeyValue<JPH::BodyID, Overlap> &E : bodies_by_id) {
 		_notify_body_exited(E.key);
 	}
@@ -274,6 +278,7 @@ void JoltArea3D::_update_group_filter() {
 void JoltArea3D::_space_changing() {
 	JoltShapedObject3D::_space_changing();
 
+	space_generation++;
 	_remove_all_overlaps();
 	_dequeue_call_queries();
 }
@@ -645,11 +650,12 @@ bool JoltArea3D::shape_exited(const JPH::BodyID &p_body_id, const JPH::SubShapeI
 }
 
 void JoltArea3D::call_queries() {
+	const uint64_t start_generation = space_generation;
 	calling_queries++;
 
 	_flush_events(bodies_by_id, body_monitor_callback);
 
-	if (!is_pending_destroy() && space != nullptr) {
+	if (!is_pending_destroy() && space != nullptr && space_generation == start_generation) {
 		_flush_events(areas_by_id, area_monitor_callback);
 	}
 
