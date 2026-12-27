@@ -578,8 +578,8 @@ void RenderingDeviceDriverD3D12::_resource_transition_batch(CommandBufferInfo *p
 		uint64_t subres_mask_piece = ((uint64_t)1 << (p_subresource & 0b111111));
 		uint8_t subres_qword = p_subresource >> 6;
 
-		if (p_command_buffer->res_barriers_requests.has(res_states)) {
-			BarrierRequest &br = p_command_buffer->res_barriers_requests.get(res_states);
+		if (BarrierRequest *br_ptr = p_command_buffer->res_barriers_requests.getptr(res_states)) {
+			BarrierRequest &br = *br_ptr;
 			DEV_ASSERT(br.dx_resource == p_resource->resource);
 			DEV_ASSERT(br.subres_mask_qwords == STEPIFY(res_states->subresource_states.size(), 64) / 64);
 			DEV_ASSERT(br.planes == p_num_planes);
@@ -1136,8 +1136,8 @@ uint32_t RenderingDeviceDriverD3D12::_find_common_supported_sample_counts_mask(V
 
 	MutexLock lock(format_sample_counts_mask_cache_mutex);
 	for (uint32_t i = 0; i < p_formats.size(); i++) {
-		if (format_sample_counts_mask_cache.has(p_formats[i])) {
-			common &= format_sample_counts_mask_cache[p_formats[i]];
+		if (const uint32_t *cached_mask = format_sample_counts_mask_cache.getptr(p_formats[i])) {
+			common &= *cached_mask;
 		} else {
 			D3D12_FEATURE_DATA_MULTISAMPLE_QUALITY_LEVELS msql = {};
 			msql.Format = p_formats[i];
@@ -2456,6 +2456,9 @@ void RenderingDeviceDriverD3D12::command_pipeline_barrier(CommandBufferID p_cmd_
 	global_barriers.clear();
 	buffer_barriers.clear();
 	texture_barriers.clear();
+	global_barriers.reserve(p_memory_barriers.size());
+	buffer_barriers.reserve(p_buffer_barriers.size());
+	texture_barriers.reserve(p_texture_barriers.size());
 
 	D3D12_GLOBAL_BARRIER global_barrier = {};
 	for (uint32_t i = 0; i < p_memory_barriers.size(); i++) {
@@ -4739,6 +4742,7 @@ void RenderingDeviceDriverD3D12::_end_render_pass(CommandBufferID p_cmd_buffer) 
 
 	thread_local LocalVector<Resolve> resolves;
 	resolves.clear();
+	resolves.reserve(subpass.resolve_references.size());
 
 	for (uint32_t i = 0; i < subpass.resolve_references.size(); i++) {
 		uint32_t color_index = subpass.color_references[i].attachment;
@@ -6205,8 +6209,8 @@ const RenderingShaderContainerFormat &RenderingDeviceDriverD3D12::get_shader_con
 }
 
 bool RenderingDeviceDriverD3D12::is_composite_alpha_supported(CommandQueueID p_queue) const {
-	if (has_comp_alpha.has((uint64_t)p_queue.id)) {
-		return has_comp_alpha[(uint64_t)p_queue.id];
+	if (const bool *supported = has_comp_alpha.getptr((uint64_t)p_queue.id)) {
+		return *supported;
 	}
 	return false;
 }

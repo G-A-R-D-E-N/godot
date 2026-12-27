@@ -700,6 +700,11 @@ void TextureStreaming::_feedback_buffer_process(uint64_t p_ticks_msec) {
 	uint64_t total_requested_bytes = 0;
 	const bool coarsens_unseen = setting_coarsen_unseen_at_once;
 	const bool holds_unseen = setting_budget_enabled && (setting_sharpen_only_in_view || coarsens_unseen);
+	uint8_t system_min_lod = _get_system_min_lod();
+	uint8_t system_max_lod = _get_system_max_lod();
+	system_min_lod = MIN(system_min_lod, system_max_lod);
+	system_max_lod = MAX(system_min_lod, system_max_lod);
+	const float inv_fall_msec = 1.0f / (setting_budget_enabled ? setting_level_fall_msec : 20000);
 	for (uint32_t i = 0; i < buffers.size(); i++) {
 		StreamingState *state = streaming_info_owner.get_or_null(buffers[i]);
 		if (!state || state->removing.load(std::memory_order_relaxed)) {
@@ -709,14 +714,10 @@ void TextureStreaming::_feedback_buffer_process(uint64_t p_ticks_msec) {
 		// Compute effective best/worst mip (0 = highest quality).
 		// Per-texture overrides are hard bounds. System overrides/project settings
 		// are intersected with those bounds rather than replacing them.
-		uint8_t system_min_lod = _get_system_min_lod();
-		uint8_t system_max_lod = _get_system_max_lod();
 		uint8_t texture_min_lod = state->min_lod_override != LOD_NO_OVERRIDE ? state->min_lod_override - 1 : MIN_LOD_LEVEL;
 		uint8_t texture_max_lod = state->max_lod_override != LOD_NO_OVERRIDE ? state->max_lod_override - 1 : MAX_LOD_LEVEL;
 
 		// Ensure weird settings where max is larger than min do something more sane.
-		system_min_lod = MIN(system_min_lod, system_max_lod);
-		system_max_lod = MAX(system_min_lod, system_max_lod);
 		texture_min_lod = MIN(texture_min_lod, texture_max_lod);
 		texture_max_lod = MAX(texture_min_lod, texture_max_lod);
 
@@ -737,7 +738,7 @@ void TextureStreaming::_feedback_buffer_process(uint64_t p_ticks_msec) {
 		}
 
 		uint8_t raw_request_mip = state->feedback_mip;
-		state->request_mip = state->update(raw_request_mip, p_ticks_msec, 1.0f / (setting_budget_enabled ? setting_level_fall_msec : 20000));
+		state->request_mip = state->update(raw_request_mip, p_ticks_msec, inv_fall_msec);
 		uint8_t desired_mip = CLAMP(state->request_mip, selected_min_lod, selected_max_lod);
 		if (state->requested_tick_msec == 0) {
 			desired_mip = MIN(desired_mip, MAX(selected_min_lod, setting_unseen_lod));
@@ -893,19 +894,22 @@ void TextureStreaming::_feedback_buffer_process(uint64_t p_ticks_msec) {
 		}
 		state->swap_history.record(cur, p_ticks_msec);
 
-		memory += state->get_bytes_at_mip(cur);
-		waiting_count += cur > candidate.target_mip && state->failed_reloads.load(std::memory_order_relaxed) < MAX_FAILED_RELOADS;
+		const uint64_t cur_bytes = state->get_bytes_at_mip(cur);
+		memory += cur_bytes;
+		const bool can_reload = state->failed_reloads.load(std::memory_order_relaxed) < MAX_FAILED_RELOADS;
+		waiting_count += cur > candidate.target_mip && can_reload;
 
 		// Queue a reload if the current mip still differs from fit_mip.
 		// Use candidate.target_mip directly — this thread is the sole writer of fit_mip.
-		if (cur != candidate.target_mip && state->failed_reloads.load(std::memory_order_relaxed) < MAX_FAILED_RELOADS) {
+		if (cur != candidate.target_mip && can_reload) {
 			state->pending_reload_mip.store(candidate.target_mip, std::memory_order_relaxed);
 			ReloadRequest request;
 			request.state = candidate.state_rid;
 			const uint64_t unseen_msec = state->keep_full ? 0 : (state->requested_tick_msec == 0 ? UINT64_MAX : candidate.inactivity_msec);
-			const uint64_t freed_bytes = setting_free_largest_first && candidate.target_mip > cur ? state->get_bytes_at_mip(cur) - state->get_bytes_at_mip(candidate.target_mip) : 0;
+			const uint64_t target_bytes = state->get_bytes_at_mip(candidate.target_mip);
+			const uint64_t freed_bytes = setting_free_largest_first && candidate.target_mip > cur ? cur_bytes - target_bytes : 0;
 			const bool is_preferred = setting_prefer_cut_outs && state->cut_out_materials.load(std::memory_order_relaxed) > 0;
-			request.bytes = int64_t(state->get_bytes_at_mip(candidate.target_mip)) - int64_t(state->get_bytes_at_mip(cur));
+			request.bytes = int64_t(target_bytes) - int64_t(cur_bytes);
 			request.rank = rank_reload(cur, candidate.target_mip, unseen_msec, free_memory_first, freed_bytes, is_preferred);
 			new_reloads.push_back(request);
 		}
@@ -951,6 +955,7 @@ uint32_t TextureStreaming::_rank_next_loss(const FitCandidate &p_candidate) cons
 
 uint64_t TextureStreaming::_coarsen_unseen(uint64_t p_assigned_bytes, uint64_t p_limit_bytes, uint64_t p_ticks_msec) {
 	unseen_textures.clear();
+	unseen_textures.reserve(fit_candidates.size());
 	for (uint32_t i = 0; i < fit_candidates.size(); i++) {
 		const FitCandidate &candidate = fit_candidates[i];
 		if (candidate.inactivity_msec < IN_VIEW_MSEC || candidate.target_mip >= candidate.max_lod || keeps_level(candidate.state->materials.load(std::memory_order_relaxed), setting_keep_level_from_materials)) {
@@ -998,8 +1003,16 @@ void TextureStreaming::keep_within_budget(LocalVector<ReloadRequest> &r_requests
 	struct FreesMore {
 		bool operator()(const ReloadRequest &p_a, const ReloadRequest &p_b) const { return p_a.bytes != p_b.bytes ? p_a.bytes < p_b.bytes : p_a.state < p_b.state; }
 	};
+	uint32_t free_count = 0;
+	for (const ReloadRequest &request : r_requests) {
+		if (request.bytes < 0) {
+			free_count++;
+		}
+	}
 	LocalVector<ReloadRequest> sharpens;
 	LocalVector<ReloadRequest> frees;
+	sharpens.reserve(r_requests.size() - free_count);
+	frees.reserve(free_count);
 	for (const ReloadRequest &request : r_requests) {
 		(request.bytes < 0 ? frees : sharpens).push_back(request);
 	}
