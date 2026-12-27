@@ -241,11 +241,6 @@ void JoltJoint3D::detach_bodies() {
 	JoltBody3D *prev_body_a = body_a;
 	JoltBody3D *prev_body_b = body_b;
 
-	if (collision_disabled && prev_body_a != nullptr && prev_body_b != nullptr) {
-		prev_body_a->remove_collision_exception(prev_body_b->get_rid());
-		prev_body_b->remove_collision_exception(prev_body_a->get_rid());
-	}
-
 	body_a = nullptr;
 	body_b = nullptr;
 

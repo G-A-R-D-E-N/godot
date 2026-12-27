@@ -1631,6 +1631,15 @@ void JoltPhysicsServer3D::init() {
 }
 
 void JoltPhysicsServer3D::finish() {
+	flushing_queries = false;
+
+	if (!deferred_free_spaces.is_empty()) {
+		LocalVector<JoltSpace3D *> spaces_to_free = std::move(deferred_free_spaces);
+		for (JoltSpace3D *space : spaces_to_free) {
+			free_space(space);
+		}
+	}
+
 	if (temp_allocator != nullptr) {
 		delete temp_allocator;
 		temp_allocator = nullptr;

@@ -59,7 +59,9 @@ JPH::ShapeRefC JoltHeightMapShape3D::_build() const {
 		return nullptr;
 	}
 
-	ERR_FAIL_COND_V_MSG(width < 2 || depth < 2, nullptr, vformat("Failed to build Jolt Physics height map shape with %s. The height map must be at least 2x2. This shape belongs to %s.", to_string(), _owners_to_string()));
+	if (width < 2 || depth < 2) {
+		return nullptr;
+	}
 	ERR_FAIL_COND_V_MSG(height_count != (int64_t)width * (int64_t)depth, nullptr, vformat("Failed to build Jolt Physics height map shape with %s. Height count must be the product of width and depth. This shape belongs to %s.", to_string(), _owners_to_string()));
 
 	if (width != depth) {
@@ -272,6 +274,10 @@ void JoltHeightMapShape3D::set_data(const Variant &p_data) {
 	const int64_t quad_count = (new_width - 1) * (new_depth - 1);
 	ERR_FAIL_COND_MSG(quad_count > max_int / 2, vformat("Failed to set data for Jolt Physics height map shape. Triangle count overflows supported range for width=%d depth=%d.", new_width, new_depth));
 
+	bool has_valid_height = false;
+	double min_y = 0.0;
+	double max_y = 0.0;
+
 	const real_t *heights_ptr = new_heights.ptr();
 	for (int64_t i = 0; i < new_height_count; ++i) {
 		const real_t height = heights_ptr[i];
@@ -282,6 +288,22 @@ void JoltHeightMapShape3D::set_data(const Variant &p_data) {
 #ifdef REAL_T_IS_DOUBLE
 		ERR_FAIL_COND_MSG(height < -double(FLT_MAX) || height > double(FLT_MAX), vformat("Failed to set data for Jolt Physics height map shape. Height sample at index %d exceeds float range.", i));
 #endif
+		const double height_d = (double)height;
+		if (height_d == double(FLT_MAX)) {
+			continue;
+		}
+		if (!has_valid_height) {
+			min_y = height_d;
+			max_y = height_d;
+			has_valid_height = true;
+		} else {
+			min_y = MIN(min_y, height_d);
+			max_y = MAX(max_y, height_d);
+		}
+	}
+
+	if (has_valid_height) {
+		ERR_FAIL_COND_MSG((max_y - min_y) > double(FLT_MAX), vformat("Failed to set data for Jolt Physics height map shape. Height span (%f) exceeds float range.", max_y - min_y));
 	}
 
 	heights = new_heights;

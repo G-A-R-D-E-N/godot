@@ -87,6 +87,9 @@ public:
 
 	JoltSpace3D *get_space() const;
 
+	JoltBody3D *get_body_a() const { return body_a; }
+	JoltBody3D *get_body_b() const { return body_b; }
+
 	JPH::Constraint *get_jolt_ref() const { return jolt_ref; }
 
 	bool is_enabled() const { return enabled; }

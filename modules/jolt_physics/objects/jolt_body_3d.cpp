@@ -407,6 +407,13 @@ void JoltBody3D::_detach_joints() {
 	LocalVector<JoltJoint3D *> joints_to_detach = std::move(joints);
 
 	for (JoltJoint3D *joint : joints_to_detach) {
+		if (joint->is_collision_disabled()) {
+			JoltBody3D *other_body = joint->get_body_a() == this ? joint->get_body_b() : joint->get_body_a();
+			if (other_body != nullptr && other_body != this) {
+				other_body->remove_collision_exception(rid);
+			}
+		}
+
 		joint->detach_bodies();
 	}
 }
