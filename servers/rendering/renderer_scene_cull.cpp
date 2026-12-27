@@ -1124,6 +1124,7 @@ void RendererSceneCull::instance_geometry_set_transparency(RID p_instance, float
 
 		if (changed && dithered_instance_fade && InstanceData::casts_raster_shadow(geom->can_cast_shadows, instance->no_raster_shadow)) {
 			mark_paired_lights_shadow_dirty_for_geom<Instance, InstanceData, InstanceGeometryData, HashSet<Instance *>, InstanceLightData>(instance, geom->lights, true);
+			bump_static_shadow_on_visibility<Instance, InstanceData>(instance);
 		}
 	}
 }
@@ -1140,9 +1141,13 @@ void RendererSceneCull::_mark_fade_shadow_dirty(Instance *p_instance) {
 		return;
 	}
 	InstanceGeometryData *geom = static_cast<InstanceGeometryData *>(p_instance->base_data);
-	if (!geom->lights.is_empty() && InstanceData::casts_raster_shadow(geom->can_cast_shadows, p_instance->no_raster_shadow)) {
+	if (!InstanceData::casts_raster_shadow(geom->can_cast_shadows, p_instance->no_raster_shadow)) {
+		return;
+	}
+	if (!geom->lights.is_empty()) {
 		mark_paired_lights_shadow_dirty_for_geom<Instance, InstanceData, InstanceGeometryData, HashSet<Instance *>, InstanceLightData>(p_instance, geom->lights, true);
 	}
+	bump_static_shadow_on_visibility<Instance, InstanceData>(p_instance);
 }
 
 void RendererSceneCull::_leave_fade_group(Instance *p_instance) {
@@ -1714,6 +1719,27 @@ void RendererSceneCull::instance_geometry_set_material_overlay(RID p_instance, R
 	}
 }
 
+static void _reconcile_static_shadow_visibility_change(RendererSceneCull::Instance *p_instance, bool p_was_range_end_only, bool p_removed_restriction, bool p_follow_range_ends) {
+	bool cleared_hidden = false;
+	uint8_t *cached_mask = nullptr;
+	if (p_instance->scenario && p_instance->array_index >= 0 && p_instance->visibility_parent == nullptr && p_instance->visibility_range_begin <= 0.0f) {
+		RendererSceneCull::InstanceData &idata = p_instance->scenario->instance_data[p_instance->array_index];
+		if (idata.flags & RendererSceneCull::InstanceData::FLAG_STATIC_SHADOW_VIS_HIDDEN) {
+			idata.flags &= ~RendererSceneCull::InstanceData::FLAG_STATIC_SHADOW_VIS_HIDDEN;
+			cached_mask = &idata.static_shadow.cached_cascades;
+			cleared_hidden = true;
+		}
+	}
+	if (cleared_hidden || p_removed_restriction) {
+		invalidate_static_shadow_for_instance<RendererSceneCull::InstanceData>(p_instance->scenario, p_instance);
+		if (cached_mask) {
+			*cached_mask = 0;
+		}
+	} else {
+		invalidate_static_shadow_on_visibility_range_flip<RendererSceneCull::InstanceData>(p_instance, p_was_range_end_only, p_follow_range_ends);
+	}
+}
+
 void RendererSceneCull::instance_geometry_set_visibility_range(RID p_instance, float p_min, float p_max, float p_min_margin, float p_max_margin, RSE::VisibilityRangeFadeMode p_fade_mode) {
 	Instance *instance = instance_owner.get_or_null(p_instance);
 	ERR_FAIL_NULL(instance);
@@ -1721,12 +1747,15 @@ void RendererSceneCull::instance_geometry_set_visibility_range(RID p_instance, f
 		return;
 	}
 	const bool was_range_end_only = is_range_end_only_visibility(instance);
+	const bool had_begin_range = instance->visibility_range_begin > 0.0f;
+	const bool had_end_range = instance->visibility_range_end > 0.0f;
 	instance->visibility_range_begin = p_min;
 	instance->visibility_range_end = p_max;
 	instance->visibility_range_begin_margin = p_min_margin;
 	instance->visibility_range_end_margin = p_max_margin;
 	instance->visibility_range_fade_mode = p_fade_mode;
-	invalidate_static_shadow_on_visibility_range_flip<InstanceData>(instance, was_range_end_only, GLOBAL_GET_CACHED(int, "rendering/lights_and_shadows/directional_shadow/range_end_redraw_interval_ms") >= 0);
+	const bool removed_restriction = (had_begin_range && instance->visibility_range_begin <= 0.0f) || (had_end_range && instance->visibility_range_end <= 0.0f);
+	_reconcile_static_shadow_visibility_change(instance, was_range_end_only, removed_restriction, GLOBAL_GET_CACHED(int, "rendering/lights_and_shadows/directional_shadow/range_end_redraw_interval_ms") >= 0);
 	_update_instance_visibility_dependencies(instance);
 	if (instance->scenario && instance->visibility_index != -1) {
 		InstanceVisibilityData &vd = instance->scenario->instance_visibility[instance->visibility_index];
@@ -1764,7 +1793,8 @@ void RendererSceneCull::instance_set_visibility_parent(RID p_instance, RID p_par
 			instance->visibility_parent = nullptr;
 		}
 	}
-	invalidate_static_shadow_on_visibility_range_flip<InstanceData>(instance, was_range_end_only, GLOBAL_GET_CACHED(int, "rendering/lights_and_shadows/directional_shadow/range_end_redraw_interval_ms") >= 0);
+	const bool removed_parent = old_parent != nullptr && instance->visibility_parent == nullptr;
+	_reconcile_static_shadow_visibility_change(instance, was_range_end_only, removed_parent, GLOBAL_GET_CACHED(int, "rendering/lights_and_shadows/directional_shadow/range_end_redraw_interval_ms") >= 0);
 	_update_instance_visibility_dependencies(instance);
 }
 
@@ -3002,7 +3032,9 @@ bool RendererSceneCull::_light_instance_update_shadow(Instance *p_instance, cons
 						light_culler->cull_regular_light(instance_shadow_cull_result);
 					}
 					animated_material_found |= collect_positional_shadow_casters<Instance, InstanceData, InstanceGeometryData>(instance_shadow_cull_result, caster_mask, PositionalShadowCollectPolicy{ dp_static_hit, false, false, want_cube || dp_static_rebuild }, shadow_data, is_particle_inactive, check_mesh_update);
-					RSG::light_storage->light_instance_set_shadow_transform(light->instance, Projection(), light_transform, radius, 0, i, 0);
+					if (!(want_cube && static_rebuild)) {
+						RSG::light_storage->light_instance_set_shadow_transform(light->instance, Projection(), light_transform, radius, 0, i, 0);
+					}
 					shadow_data.light = light->instance;
 					shadow_data.pass = i;
 					shadow_data.static_cache_hit = dp_static_hit;
