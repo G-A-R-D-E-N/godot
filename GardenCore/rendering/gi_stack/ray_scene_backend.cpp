@@ -33,6 +33,7 @@
 
 #include "core/config/project_settings.h"
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
+#include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
 
 using namespace RendererRD;
 
@@ -174,6 +175,7 @@ void RayScene::_hw_free() {
 	hw_usable.clear();
 	hw_skinned_instances.clear();
 	hw_group_count = 0;
+	hw_omm_selection_signature = 0;
 	memset(hw_groups, 0, sizeof(hw_groups));
 	for (KeyValue<RID, MeshEntry> &entry : meshes) {
 		entry.value.hw_generation = 0;
@@ -316,6 +318,7 @@ static void _omm_hash_u64(uint64_t &r_hash, uint64_t p_val) {
 }
 
 static uint64_t _compute_omm_signature(uint32_t p_surface_count, uint32_t p_material_offset, const LocalVector<RayScene::Material> &p_materials, const RayAlphaStore &p_alpha_store) {
+	TextureStorage *texture_storage = TextureStorage::get_singleton();
 	uint64_t sig = 0xcbf29ce484222325ull;
 	bool any_alpha = false;
 	for (uint32_t s = 0; s < p_surface_count; s++) {
@@ -335,7 +338,10 @@ static uint64_t _compute_omm_signature(uint32_t p_surface_count, uint32_t p_mate
 			continue;
 		}
 		any_alpha = true;
-		_omm_hash_u64(sig, p_alpha_store.get_layer_source(te.layer).get_id());
+		const RID source_rid = p_alpha_store.get_layer_source(te.layer);
+		const uint64_t data_version = texture_storage != nullptr ? texture_storage->texture_get_data_version(source_rid) : 0u;
+		_omm_hash_u64(sig, source_rid.get_id());
+		_omm_hash_u64(sig, data_version);
 		_omm_hash_u64(sig, uint64_t(p_alpha_store.get_layer_cutoff(te.layer)) | (uint64_t(te.bits & RayAlphaStore::ENTRY_ALPHA_INVERT_MASK) << 8u));
 		uint32_t uv_bits[4];
 		memcpy(uv_bits, te.scale, sizeof(float) * 2u);
@@ -555,7 +561,18 @@ void RayScene::_hw_update(const LocalVector<BuildPrimitive> &p_primitives, bool 
 	}
 
 	accel->update_skinned();
-	if (!p_rebuilt && !groups_changed && !accel->blas_changed_this_frame() && accel->is_ready()) {
+	uint64_t omm_selection_sig = 0xcbf29ce484222325ull;
+	for (uint32_t j = 0; j < hw_order.size(); j++) {
+		const uint32_t i = hw_order[j];
+		if (i >= hw_usable.size() || !hw_usable[i]) {
+			continue;
+		}
+		_omm_hash_u64(omm_selection_sig, i < hw_meshes.size() ? hw_meshes[i].get_id() : 0u);
+		_omm_hash_u64(omm_selection_sig, i < hw_skinned_instances.size() ? hw_skinned_instances[i].get_id() : 0u);
+		_omm_hash_u64(omm_selection_sig, i < hw_omm_signatures.size() ? hw_omm_signatures[i] : 0u);
+	}
+	const bool omm_selection_changed = omm_selection_sig != hw_omm_selection_signature;
+	if (!p_rebuilt && !groups_changed && !omm_selection_changed && !accel->blas_changed_this_frame() && accel->is_ready()) {
 		return;
 	}
 	thread_local LocalVector<RayAccel::InstanceRecord> records;
@@ -575,8 +592,11 @@ void RayScene::_hw_update(const LocalVector<BuildPrimitive> &p_primitives, bool 
 		record.instance_class = hw_classes[i];
 		records.push_back(record);
 	}
-	if (accel->update_tlas(records, p_rebuilt || groups_changed, hw_skipped_cap, hw_skipped_unbuilt)) {
+	if (accel->update_tlas(records, p_rebuilt || groups_changed || omm_selection_changed, hw_skipped_cap, hw_skipped_unbuilt)) {
 		hw_tlas_builds++;
+		hw_omm_selection_signature = omm_selection_sig;
+	} else if (accel->is_ready()) {
+		hw_omm_selection_signature = omm_selection_sig;
 	}
 	if (!accel->is_ready()) {
 		refuse_hardware("the TLAS could not be built");

@@ -382,14 +382,22 @@ bool VulkanDxgiPresent::present(uint32_t p_image) {
 	Data &d = *data;
 	const uint64_t picture = ++d.last_picture;
 	Data::Image &image = d.images[p_image];
-	image.free_at = picture;
 	ComPtr<ID3D11Texture2D> target;
 	HRESULT result = d.swap_chain->GetBuffer(0, IID_PPV_ARGS(&target));
-	d.context->Wait(d.drawn_fence.Get(), picture);
-	if (SUCCEEDED(result)) {
-		d.context->CopyResource(target.Get(), image.texture.Get());
+	const HRESULT wait_result = d.context->Wait(d.drawn_fence.Get(), picture);
+	if (FAILED(wait_result)) {
+		result = wait_result;
+	} else {
+		if (SUCCEEDED(result)) {
+			d.context->CopyResource(target.Get(), image.texture.Get());
+		}
+		const HRESULT signal_result = d.context->Signal(d.copied_fence.Get(), picture);
+		if (SUCCEEDED(signal_result)) {
+			image.free_at = picture;
+		} else if (SUCCEEDED(result)) {
+			result = signal_result;
+		}
 	}
-	d.context->Signal(d.copied_fence.Get(), picture);
 	if (SUCCEEDED(result)) {
 		result = d.swap_chain->Present(d.sync_interval, d.present_flags);
 	}

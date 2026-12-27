@@ -545,6 +545,7 @@ private:
 		float emission_color_luminance = 0.0f;
 		uint64_t material_serial = 0;
 		uint64_t last_used_frame = 0;
+		uint64_t last_alpha_observation = 0;
 		uint32_t albedo_source_mask = 0;
 		bool additive_skip = false;
 		bool has_alpha_acquire = false;
@@ -764,6 +765,7 @@ private:
 	uint32_t hw_skipped_cap = 0;
 	uint32_t hw_groups[HW_GROUP_COUNT] = {};
 	uint32_t hw_group_count = 0;
+	uint64_t hw_omm_selection_signature = 0;
 
 	void _feed_begin();
 	void _feed_push_raw(const AABB &p_box);
