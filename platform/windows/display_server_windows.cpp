@@ -7043,8 +7043,10 @@ LRESULT DisplayServerWindows::WndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARA
 
 			ke.wParam = wParam;
 			ke.lParam = lParam;
-			ke.surrogate_epoch = windows[window_id].surrogate_epoch;
-			key_event_buffer[key_event_pos++] = ke;
+			if (RBMap<DisplayServerEnums::WindowID, WindowData>::Element *E = windows.find(window_id)) {
+				ke.surrogate_epoch = E->value().surrogate_epoch;
+				key_event_buffer[key_event_pos++] = ke;
+			}
 
 		} break;
 		case WM_IME_COMPOSITION: {
@@ -7213,7 +7215,7 @@ void DisplayServerWindows::_process_key_events() {
 					break;
 				}
 				// Extended keys should only be processed as WM_KEYDOWN message.
-				bool prev_is_same_window_key = (i > 0 && key_event_buffer[i - 1].window_id == ke.window_id && key_event_buffer[i - 1].uMsg != WM_CHAR);
+				bool prev_is_same_window_key = (i > 0 && key_event_buffer[i - 1].window_id == ke.window_id && key_event_buffer[i - 1].uMsg != WM_CHAR && key_event_buffer[i - 1].surrogate_epoch == ke.surrogate_epoch);
 				if (!KeyMappingWindows::is_extended_key(ke.wParam) && !prev_is_same_window_key) {
 					char16_t &pending_high_surrogate = wd.pending_high_surrogate;
 					char32_t unicode = ke.wParam;
@@ -7340,7 +7342,7 @@ void DisplayServerWindows::_process_key_events() {
 				k->set_location(location);
 				k->set_key_label(key_label);
 
-				if (i + 1 < key_event_pos && key_event_buffer[i + 1].uMsg == WM_CHAR && key_event_buffer[i + 1].window_id == ke.window_id && key_event_buffer[i + 1].surrogate_epoch == wd.surrogate_epoch) {
+				if (i + 1 < key_event_pos && key_event_buffer[i + 1].uMsg == WM_CHAR && key_event_buffer[i + 1].window_id == ke.window_id && ke.surrogate_epoch == wd.surrogate_epoch && key_event_buffer[i + 1].surrogate_epoch == wd.surrogate_epoch) {
 					char32_t unicode = key_event_buffer[i + 1].wParam;
 					char16_t &pending_high_surrogate = wd.pending_high_surrogate;
 					if ((unicode & 0xfffffc00) == 0xd800) {
