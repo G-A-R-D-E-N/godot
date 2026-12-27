@@ -45,57 +45,73 @@ int AudioStreamPlaybackMP3::_mix_internal(AudioFrame *p_buffer, int p_frames) {
 		return 0;
 	}
 
+	const AudioStreamMP3 *stream = mp3_stream.ptr();
 	int todo = p_frames;
-
+	int out_idx = 0;
 	int frames_mixed_this_step = p_frames;
 
 	int beat_length_frames = -1;
-	bool use_loop = looping_override ? looping : mp3_stream->loop;
+	bool use_loop = looping_override ? looping : stream->loop;
 
-	bool beat_loop = use_loop && mp3_stream->get_bpm() > 0 && mp3_stream->get_beat_count() > 0;
+	const double bpm = stream->get_bpm();
+	const int beat_count = stream->get_beat_count();
+	bool beat_loop = use_loop && bpm > 0 && beat_count > 0;
 	if (beat_loop) {
-		beat_length_frames = mp3_stream->get_beat_count() * mp3_stream->sample_rate * 60 / mp3_stream->get_bpm();
+		beat_length_frames = beat_count * stream->sample_rate * 60 / bpm;
 	}
 
-	while (todo && active) {
-		drmp3d_sample_t buf_frame[2];
+	constexpr int BATCH_FRAMES = 256;
+	constexpr float INV_FADE_SIZE = 1.0f / float(FADE_SIZE);
+	drmp3d_sample_t buf_frames[BATCH_FRAMES * 2];
+	const uint32_t channels = mp3d.channels;
+	const uint32_t right_ch = channels > 1 ? channels - 1 : 0;
 
-		int samples_mixed = drmp3_read_pcm_frames_f32(&mp3d, 1, buf_frame);
-
-		if (samples_mixed) {
-			p_buffer[p_frames - todo] = AudioFrame(buf_frame[0], buf_frame[mp3d.channels - 1]);
-			if (loop_fade_remaining < FADE_SIZE) {
-				p_buffer[p_frames - todo] += loop_fade[loop_fade_remaining] * (float(FADE_SIZE - loop_fade_remaining) / float(FADE_SIZE));
-				loop_fade_remaining++;
+	while (todo > 0 && active) {
+		int to_read = MIN(todo, BATCH_FRAMES);
+		if (beat_loop) {
+			const int remaining_to_beat = beat_length_frames - (int)frames_mixed;
+			if (remaining_to_beat <= 0) {
+				to_read = 1;
+			} else if (remaining_to_beat < to_read) {
+				to_read = remaining_to_beat;
 			}
-			--todo;
-			++frames_mixed;
+		}
+
+		const int frames_read = (int)drmp3_read_pcm_frames_f32(&mp3d, (drmp3_uint64)to_read, buf_frames);
+
+		if (frames_read > 0) {
+			for (int i = 0; i < frames_read; i++) {
+				const drmp3d_sample_t *s = &buf_frames[i * channels];
+				AudioFrame frame(s[0], s[right_ch]);
+				if (unlikely(loop_fade_remaining < FADE_SIZE)) {
+					frame += loop_fade[loop_fade_remaining] * (float(FADE_SIZE - loop_fade_remaining) * INV_FADE_SIZE);
+					loop_fade_remaining++;
+				}
+				p_buffer[out_idx++] = frame;
+			}
+			todo -= frames_read;
+			frames_mixed += frames_read;
 
 			if (beat_loop && (int)frames_mixed >= beat_length_frames) {
+				drmp3d_sample_t buf_frame[2] = {};
 				for (int i = 0; i < FADE_SIZE; i++) {
-					samples_mixed = drmp3_read_pcm_frames_f32(&mp3d, 1, buf_frame);
-					loop_fade[i] = AudioFrame(buf_frame[0], buf_frame[mp3d.channels - 1]);
+					int samples_mixed = (int)drmp3_read_pcm_frames_f32(&mp3d, 1, buf_frame);
+					loop_fade[i] = AudioFrame(buf_frame[0], buf_frame[right_ch]);
 					if (!samples_mixed) {
 						break;
 					}
 				}
 				loop_fade_remaining = 0;
-				seek(mp3_stream->loop_offset);
+				seek(stream->loop_offset);
 				loops++;
 			}
-		}
-
-		else {
-			//EOF
+		} else {
 			if (use_loop) {
-				seek(mp3_stream->loop_offset);
+				seek(stream->loop_offset);
 				loops++;
 			} else {
-				frames_mixed_this_step = p_frames - todo;
-				//fill remainder with silence
-				for (int i = p_frames - todo; i < p_frames; i++) {
-					p_buffer[i] = AudioFrame(0, 0);
-				}
+				frames_mixed_this_step = out_idx;
+				memset(p_buffer + out_idx, 0, sizeof(AudioFrame) * todo);
 				active = false;
 				todo = 0;
 			}
