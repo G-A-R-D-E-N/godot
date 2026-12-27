@@ -576,11 +576,11 @@ Error OS_Windows::close_dynamic_library(void *p_library_handle) {
 }
 
 void OS_Windows::_remove_temp_library(void *p_library_handle) {
-	if (temp_libraries.has(p_library_handle)) {
-		String path = temp_libraries[p_library_handle];
+	if (const String *path_ptr = temp_libraries.getptr(p_library_handle)) {
+		String path = *path_ptr;
+		temp_libraries.erase(p_library_handle);
 		DirAccess::remove_absolute(path);
 		WindowsUtils::remove_temp_pdbs(path);
-		temp_libraries.erase(p_library_handle);
 	}
 }
 
@@ -1970,16 +1970,17 @@ Vector<String> OS_Windows::get_system_font_path_for_text(const String &p_font_na
 	}
 
 	Vector<String> ret;
+	ComAutoreleaseRef<IDWriteFontFile> *files_ptr = number_of_files > 0 ? files.ptrw() : nullptr;
 	for (UINT32 i = 0; i < number_of_files; i++) {
 		const void *reference_key = nullptr;
 		UINT32 reference_key_size = 0;
 		ComAutoreleaseRef<IDWriteLocalFontFileLoader> loader;
 
-		hr = files.write[i]->GetLoader((IDWriteFontFileLoader **)&loader.reference);
+		hr = files_ptr[i]->GetLoader((IDWriteFontFileLoader **)&loader.reference);
 		if (FAILED(hr) || loader.is_null()) {
 			continue;
 		}
-		hr = files.write[i]->GetReferenceKey(&reference_key, &reference_key_size);
+		hr = files_ptr[i]->GetReferenceKey(&reference_key, &reference_key_size);
 		if (FAILED(hr)) {
 			continue;
 		}
@@ -2049,16 +2050,17 @@ String OS_Windows::get_system_font_path(const String &p_font_name, int p_weight,
 		return String();
 	}
 
+	ComAutoreleaseRef<IDWriteFontFile> *files_ptr = number_of_files > 0 ? files.ptrw() : nullptr;
 	for (UINT32 i = 0; i < number_of_files; i++) {
 		const void *reference_key = nullptr;
 		UINT32 reference_key_size = 0;
 		ComAutoreleaseRef<IDWriteLocalFontFileLoader> loader;
 
-		hr = files.write[i]->GetLoader((IDWriteFontFileLoader **)&loader.reference);
+		hr = files_ptr[i]->GetLoader((IDWriteFontFileLoader **)&loader.reference);
 		if (FAILED(hr) || loader.is_null()) {
 			continue;
 		}
-		hr = files.write[i]->GetReferenceKey(&reference_key, &reference_key_size);
+		hr = files_ptr[i]->GetReferenceKey(&reference_key, &reference_key_size);
 		if (FAILED(hr)) {
 			continue;
 		}
