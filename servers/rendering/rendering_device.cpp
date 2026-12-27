@@ -1127,7 +1127,6 @@ Error RenderingDevice::_buffer_initialize(Buffer *p_buffer, Span<uint8_t> p_data
 		// Otherwise, use a transfer worker.
 		uint32_t transfer_worker_offset;
 		TransferWorker *transfer_worker = _acquire_transfer_worker(p_clear ? sizeof(uint32_t) : p_data.size(), p_required_align, transfer_worker_offset);
-		ERR_FAIL_NULL_V_MSG(transfer_worker, FAILED, "Could not acquire a transfer worker.");
 		p_buffer->transfer_worker_index = transfer_worker->index;
 
 		{
@@ -1622,15 +1621,13 @@ void RenderingDevice::_wait_for_buffer_upload(const Buffer *p_buffer) {
 	}
 	if (worker->recording) {
 		if (worker->submitted) {
-			const Error err = _wait_for_transfer_worker(worker);
-			ERR_FAIL_COND_MSG(err != OK, "Could not wait for pending buffer upload before submitting.");
+			_wait_for_transfer_worker(worker);
 		}
 		_end_transfer_worker(worker);
 		_submit_transfer_worker(worker);
 	}
 	if (worker->submitted) {
-		const Error err = _wait_for_transfer_worker(worker);
-		ERR_FAIL_COND_MSG(err != OK, "Could not wait for pending buffer upload.");
+		_wait_for_transfer_worker(worker);
 	}
 }
 
@@ -1698,8 +1695,7 @@ Error RenderingDevice::_read_static_buffers(const LocalVector<Buffer *> &p_buffe
 	driver->command_buffer_end(readback.command_buffer);
 	const Error submit_err = driver->command_queue_execute_and_present(transfer_queue, {}, readback.command_buffer, {}, readback.fence, {});
 	if (submit_err == OK) {
-		const Error wait_err = driver->fence_wait(readback.fence);
-		ERR_FAIL_COND_V_MSG(wait_err != OK, wait_err, "Could not wait for the copy fence when reading buffer data back.");
+		driver->fence_wait(readback.fence);
 	}
 	driver->command_pool_reset(readback.command_pool);
 	ERR_FAIL_COND_V_MSG(submit_err != OK, submit_err, "Could not submit the copy for reading mesh data back.");
@@ -2585,7 +2581,6 @@ Error RenderingDevice::_texture_initialize(RID p_texture, uint32_t p_layer, cons
 		const bool copy_pass = (pass == 1);
 		if (copy_pass) {
 			transfer_worker = _acquire_transfer_worker(staging_local_offset, required_align, staging_worker_offset);
-			ERR_FAIL_NULL_V_MSG(transfer_worker, FAILED, "Could not acquire a transfer worker.");
 			texture->transfer_worker_index = transfer_worker->index;
 
 			{
@@ -2681,11 +2676,7 @@ Error RenderingDevice::_texture_initialize(RID p_texture, uint32_t p_layer, cons
 			if (p_immediate_flush) {
 				_end_transfer_worker(transfer_worker);
 				_submit_transfer_worker(transfer_worker);
-				const Error wait_err = _wait_for_transfer_worker(transfer_worker);
-				if (wait_err != OK) {
-					_release_transfer_worker(transfer_worker);
-					return wait_err;
-				}
+				_wait_for_transfer_worker(transfer_worker);
 			}
 
 			_release_transfer_worker(transfer_worker);
@@ -8100,11 +8091,7 @@ RenderingDevice::TransferWorker *RenderingDevice::_acquire_transfer_worker(uint3
 
 	if (transfer_worker->submitted) {
 		// Wait for the worker if the command buffer was submitted but it hasn't finished processing yet.
-		const Error err = _wait_for_transfer_worker(transfer_worker);
-		if (err != OK) {
-			_release_transfer_worker(transfer_worker);
-			return nullptr;
-		}
+		_wait_for_transfer_worker(transfer_worker);
 	}
 
 	uint32_t alignment_offset = _get_alignment_offset(transfer_worker->staging_buffer_size_in_use, p_required_align);
@@ -8119,11 +8106,7 @@ RenderingDevice::TransferWorker *RenderingDevice::_acquire_transfer_worker(uint3
 		}
 
 		if (transfer_worker->submitted) {
-			const Error err = _wait_for_transfer_worker(transfer_worker);
-			if (err != OK) {
-				_release_transfer_worker(transfer_worker);
-				return nullptr;
-			}
+			_wait_for_transfer_worker(transfer_worker);
 		}
 
 		alignment_offset = 0;
@@ -8192,9 +8175,8 @@ void RenderingDevice::_submit_transfer_worker(TransferWorker *p_transfer_worker,
 	}
 }
 
-Error RenderingDevice::_wait_for_transfer_worker(TransferWorker *p_transfer_worker) {
-	const Error err = driver->fence_wait(p_transfer_worker->command_fence);
-	ERR_FAIL_COND_V_MSG(err != OK, err, "Could not wait for transfer worker fence.");
+void RenderingDevice::_wait_for_transfer_worker(TransferWorker *p_transfer_worker) {
+	driver->fence_wait(p_transfer_worker->command_fence);
 	driver->command_pool_reset(p_transfer_worker->command_pool);
 	p_transfer_worker->staging_buffer_size_in_use = 0;
 	p_transfer_worker->submitted = false;
@@ -8205,7 +8187,6 @@ Error RenderingDevice::_wait_for_transfer_worker(TransferWorker *p_transfer_work
 	}
 
 	_flush_barriers_for_transfer_worker(p_transfer_worker);
-	return OK;
 }
 
 void RenderingDevice::_flush_barriers_for_transfer_worker(TransferWorker *p_transfer_worker) {
@@ -8301,10 +8282,7 @@ void RenderingDevice::_wait_for_transfer_workers() {
 		TransferWorker *worker = transfer_worker_pool[i];
 		MutexLock lock(worker->thread_mutex);
 		if (worker->submitted) {
-			const Error err = _wait_for_transfer_worker(worker);
-			if (err != OK) {
-				ERR_PRINT("Could not wait for transfer worker fence during sync.");
-			}
+			_wait_for_transfer_worker(worker);
 		}
 	}
 }
@@ -9147,8 +9125,7 @@ void RenderingDevice::_begin_frame(bool p_presented, bool p_mid_frame) {
 	GodotProfileZoneGroupedFirst(_profile_zone, "_stall_for_frame");
 	// Before writing to this frame, wait for it to be finished.
 	const bool finish_downloads_last = frame_end_thread.pending;
-	const Error stall_err = _stall_for_frame(frame, !finish_downloads_last);
-	ERR_FAIL_COND_MSG(stall_err != OK, "Could not stall for frame before resetting pools and recording commands.");
+	_stall_for_frame(frame, !finish_downloads_last);
 
 	if (command_pool_reset_enabled) {
 		GodotProfileZoneGrouped(_profile_zone, "driver->command_pool_reset");
@@ -9499,7 +9476,7 @@ void RenderingDevice::_execute_frame(uint32_t p_frame, bool p_present) {
 	}
 }
 
-Error RenderingDevice::_stall_for_frame(uint32_t p_frame, bool p_finish_downloads) {
+void RenderingDevice::_stall_for_frame(uint32_t p_frame, bool p_finish_downloads) {
 	if (frame_end_thread.pending && frame_end_thread.frame == p_frame) {
 		_frame_end_join();
 	}
@@ -9508,8 +9485,7 @@ Error RenderingDevice::_stall_for_frame(uint32_t p_frame, bool p_finish_download
 		GodotProfileZoneGroupedFirst(_profile_zone, "driver->fence_wait");
 		const uint64_t window_asked = frames[p_frame].window_asked_usec;
 		const uint64_t window_wait_begin = unlikely(window_asked != 0) ? OS::get_singleton()->get_ticks_usec() : 0;
-		const Error err = driver->fence_wait(frames[p_frame].fence);
-		ERR_FAIL_COND_V_MSG(err != OK, err, "Could not wait for frame fence.");
+		driver->fence_wait(frames[p_frame].fence);
 		frames[p_frame].fence_signaled = false;
 		if (unlikely(window_asked != 0)) {
 			const uint64_t seen = OS::get_singleton()->get_ticks_usec();
@@ -9520,7 +9496,6 @@ Error RenderingDevice::_stall_for_frame(uint32_t p_frame, bool p_finish_download
 			_finish_downloads(p_frame);
 		}
 	}
-	return OK;
 }
 
 void RenderingDevice::_finish_downloads(uint32_t p_frame) {
@@ -9608,8 +9583,7 @@ void RenderingDevice::_finish_downloads(uint32_t p_frame) {
 
 void RenderingDevice::_stall_for_previous_frames() {
 	for (uint32_t i = 0; i < frames.size(); i++) {
-		const Error err = _stall_for_frame(i);
-		ERR_FAIL_COND_MSG(err != OK, "Could not stall for previous frame.");
+		_stall_for_frame(i);
 	}
 }
 
@@ -9622,8 +9596,7 @@ void RenderingDevice::_flush_and_stall_for_all_frames(bool p_begin_frame) {
 	if (p_begin_frame) {
 		_begin_frame(false, true);
 	} else {
-		const Error err = _stall_for_frame(frame);
-		ERR_FAIL_COND_MSG(err != OK, "Could not stall for frame after flush.");
+		_stall_for_frame(frame);
 	}
 }
 
