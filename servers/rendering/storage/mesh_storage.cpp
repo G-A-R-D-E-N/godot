@@ -48,18 +48,27 @@ void RendererMeshStorage::multimesh_free(RID p_rid) {
 void RendererMeshStorage::multimesh_allocate_data(RID p_multimesh, int p_instances, RSE::MultimeshTransformFormat p_transform_format, bool p_use_colors, bool p_use_custom_data, bool p_use_indirect) {
 	MultiMeshInterpolator *mmi = _multimesh_get_interpolator(p_multimesh);
 	if (mmi) {
+		ERR_FAIL_COND(p_instances < 0);
+		const uint32_t vf_size_xform = p_transform_format == RSE::MULTIMESH_TRANSFORM_2D ? 8 : 12;
+		const uint32_t vf_size_color = p_use_colors ? 4 : 0;
+		const uint32_t vf_size_data = p_use_custom_data ? 4 : 0;
+		const uint32_t stride = vf_size_xform + vf_size_color + vf_size_data;
+		const uint64_t size_in_floats_64 = uint64_t(p_instances) * uint64_t(stride);
+		const uint64_t buffer_size_64 = size_in_floats_64 * uint64_t(sizeof(float));
+		ERR_FAIL_COND_MSG(size_in_floats_64 > uint64_t(INT32_MAX) || buffer_size_64 > uint64_t(UINT32_MAX), "MultiMesh buffer size exceeds maximum supported storage buffer size.");
+
 		mmi->_transform_format = p_transform_format;
 		mmi->_use_colors = p_use_colors;
 		mmi->_use_custom_data = p_use_custom_data;
 		mmi->_num_instances = p_instances;
 
-		mmi->_vf_size_xform = p_transform_format == RSE::MULTIMESH_TRANSFORM_2D ? 8 : 12;
-		mmi->_vf_size_color = p_use_colors ? 4 : 0;
-		mmi->_vf_size_data = p_use_custom_data ? 4 : 0;
+		mmi->_vf_size_xform = int(vf_size_xform);
+		mmi->_vf_size_color = int(vf_size_color);
+		mmi->_vf_size_data = int(vf_size_data);
 
-		mmi->_stride = mmi->_vf_size_xform + mmi->_vf_size_color + mmi->_vf_size_data;
+		mmi->_stride = int(stride);
 
-		int size_in_floats = p_instances * mmi->_stride;
+		const int size_in_floats = int(size_in_floats_64);
 		mmi->_data_curr.resize_initialized(size_in_floats);
 		mmi->_data_prev.resize_initialized(size_in_floats);
 		mmi->_data_interpolated.resize_initialized(size_in_floats);

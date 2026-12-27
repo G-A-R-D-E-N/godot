@@ -2531,21 +2531,34 @@ void LightStorage::lightmap_set_textures(RID p_lightmap, RID p_light, bool p_use
 	Lightmap *lm = lightmap_owner.get_or_null(p_lightmap);
 	ERR_FAIL_NULL(lm);
 
+	TextureStorage::Texture *t = texture_storage->get_texture(p_light);
+	RID default_2d_array = texture_storage->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_WHITE);
+
+	int32_t new_array_index = lm->array_index;
+	if (t && using_lightmap_array && new_array_index < 0) {
+		// Not in array, try to reserve a free paired slot before mutating state.
+		for (int i = 0; i < lightmap_textures.size(); i++) {
+			if (lightmap_textures[i] == default_2d_array && shadowmask_textures[i] == default_2d_array) {
+				new_array_index = i;
+				break;
+			}
+		}
+		ERR_FAIL_COND_MSG(new_array_index < 0, "Maximum amount of lightmaps in use (" + itos(lightmap_textures.size()) + ") has been exceeded, lightmap will not display properly.");
+	}
+
 	lightmap_array_version++;
 
 	//erase lightmap users
 	if (lm->light_texture.is_valid()) {
-		TextureStorage::Texture *t = texture_storage->get_texture(lm->light_texture);
-		if (t) {
-			t->lightmap_users.erase(p_lightmap);
+		TextureStorage::Texture *old_t = texture_storage->get_texture(lm->light_texture);
+		if (old_t) {
+			old_t->lightmap_users.erase(p_lightmap);
 		}
 	}
 
-	TextureStorage::Texture *t = texture_storage->get_texture(p_light);
 	lm->light_texture = p_light;
 	lm->uses_spherical_harmonics = p_uses_spherical_haromics;
 
-	RID default_2d_array = texture_storage->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_WHITE);
 	if (!t) {
 		if (using_lightmap_array) {
 			if (lm->array_index >= 0) {
@@ -2563,17 +2576,7 @@ void LightStorage::lightmap_set_textures(RID p_lightmap, RID p_light, bool p_use
 	lm->light_texture_size = Vector2i(t->width, t->height);
 
 	if (using_lightmap_array) {
-		if (lm->array_index < 0) {
-			//not in array, try to put in array
-			for (int i = 0; i < lightmap_textures.size(); i++) {
-				if (lightmap_textures[i] == default_2d_array && shadowmask_textures[i] == default_2d_array) {
-					lm->array_index = i;
-					break;
-				}
-			}
-		}
-		ERR_FAIL_COND_MSG(lm->array_index < 0, "Maximum amount of lightmaps in use (" + itos(lightmap_textures.size()) + ") has been exceeded, lightmap will not display properly.");
-
+		lm->array_index = new_array_index;
 		lightmap_textures.write[lm->array_index] = t->rd_texture;
 	}
 }
@@ -2621,6 +2624,8 @@ void LightStorage::lightmap_set_probe_capture_data(RID p_lightmap, const PackedV
 				}
 			}
 		}
+	} else {
+		ERR_FAIL_COND_MSG(!p_point_sh.is_empty() || !p_tetrahedra.is_empty() || !p_bsp_tree.is_empty(), "Lightmap probe capture data must be empty when points are empty.");
 	}
 
 	lm->points = p_points;
@@ -2755,18 +2760,31 @@ void LightStorage::lightmap_set_shadowmask_textures(RID p_lightmap, RID p_shadow
 	Lightmap *lm = lightmap_owner.get_or_null(p_lightmap);
 	ERR_FAIL_NULL(lm);
 
+	TextureStorage::Texture *t = texture_storage->get_texture(p_shadow);
+	RID default_2d_array = texture_storage->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_WHITE);
+
+	int32_t new_array_index = lm->array_index;
+	if (t && using_lightmap_array && new_array_index < 0) {
+		// Not in array, try to reserve a free paired slot before mutating state.
+		for (int i = 0; i < shadowmask_textures.size(); i++) {
+			if (shadowmask_textures[i] == default_2d_array && lightmap_textures[i] == default_2d_array) {
+				new_array_index = i;
+				break;
+			}
+		}
+		ERR_FAIL_COND_MSG(new_array_index < 0, vformat("Maximum amount of shadowmasks in use (%d) has been exceeded, shadowmask will not display properly.", shadowmask_textures.size()));
+	}
+
 	// Erase lightmap users from shadow texture.
 	if (lm->shadow_texture.is_valid()) {
-		TextureStorage::Texture *t = texture_storage->get_texture(lm->shadow_texture);
-		if (t) {
-			t->lightmap_users.erase(p_lightmap);
+		TextureStorage::Texture *old_t = texture_storage->get_texture(lm->shadow_texture);
+		if (old_t) {
+			old_t->lightmap_users.erase(p_lightmap);
 		}
 	}
 
-	TextureStorage::Texture *t = texture_storage->get_texture(p_shadow);
 	lm->shadow_texture = p_shadow;
 
-	RID default_2d_array = texture_storage->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_WHITE);
 	if (!t) {
 		if (using_lightmap_array && lm->array_index >= 0) {
 			shadowmask_textures.write[lm->array_index] = default_2d_array;
@@ -2781,18 +2799,7 @@ void LightStorage::lightmap_set_shadowmask_textures(RID p_lightmap, RID p_shadow
 	t->lightmap_users.insert(p_lightmap);
 
 	if (using_lightmap_array) {
-		if (lm->array_index < 0) {
-			// Not in array, try to put in array.
-			for (int i = 0; i < shadowmask_textures.size(); i++) {
-				if (shadowmask_textures[i] == default_2d_array && lightmap_textures[i] == default_2d_array) {
-					lm->array_index = i;
-					break;
-				}
-			}
-		}
-
-		ERR_FAIL_COND_MSG(lm->array_index < 0, vformat("Maximum amount of shadowmasks in use (%d) has been exceeded, shadowmask will not display properly.", shadowmask_textures.size()));
-
+		lm->array_index = new_array_index;
 		shadowmask_textures.write[lm->array_index] = t->rd_texture;
 	}
 }
