@@ -94,6 +94,7 @@ Ref<AudioEffectInstance> AudioEffectCapture::instantiate() {
 }
 
 void AudioEffectCapture::set_buffer_length(float p_buffer_length_seconds) {
+	ERR_FAIL_COND(!Math::is_finite(p_buffer_length_seconds) || p_buffer_length_seconds <= 0.0f);
 	buffer_length_seconds = p_buffer_length_seconds;
 }
 

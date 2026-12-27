@@ -106,7 +106,8 @@ void AudioEffectReverb::set_damping(float p_damping) {
 }
 
 void AudioEffectReverb::set_spread(float p_spread) {
-	spread = p_spread;
+	ERR_FAIL_COND(!Math::is_finite(p_spread));
+	spread = CLAMP(p_spread, 0.0f, 1.0f);
 }
 
 void AudioEffectReverb::set_dry(float p_dry) {

@@ -36,7 +36,7 @@
 #include "servers/audio/audio_server.h"
 
 void AudioEffectRecordInstance::process(const AudioFrame *p_src_frames, AudioFrame *p_dst_frames, int p_frame_count) {
-	if (!is_recording) {
+	if (!is_recording.is_set()) {
 		for (int i = 0; i < p_frame_count; i++) {
 			p_dst_frames[i] = p_src_frames[i];
 		}
@@ -46,16 +46,18 @@ void AudioEffectRecordInstance::process(const AudioFrame *p_src_frames, AudioFra
 	//Add incoming audio frames to the IO ring buffer
 	const AudioFrame *src = p_src_frames;
 	AudioFrame *rb_buf = ring_buffer.ptrw();
+	unsigned int write_pos = ring_buffer_pos.load(std::memory_order_relaxed);
 	for (int i = 0; i < p_frame_count; i++) {
 		p_dst_frames[i] = p_src_frames[i];
-		rb_buf[ring_buffer_pos & ring_buffer_mask] = src[i];
-		ring_buffer_pos++;
+		rb_buf[write_pos & ring_buffer_mask] = src[i];
+		write_pos++;
 	}
+	ring_buffer_pos.store(write_pos, std::memory_order_release);
 }
 
 void AudioEffectRecordInstance::_update_buffer() {
 	//Case: Frames are remaining in the buffer
-	while (ring_buffer_read_pos < ring_buffer_pos) {
+	while (ring_buffer_read_pos < ring_buffer_pos.load(std::memory_order_acquire)) {
 		//Read from the buffer into recording_data
 		_io_store_buffer();
 	}
@@ -71,9 +73,9 @@ bool AudioEffectRecordInstance::process_silence() const {
 }
 
 void AudioEffectRecordInstance::_io_thread_process() {
-	while (is_recording) {
+	while (is_recording.is_set()) {
 		_update_buffer();
-		if (is_recording) {
+		if (is_recording.is_set()) {
 			//Wait to avoid too much busy-wait
 			OS::get_singleton()->delay_usec(500);
 		}
@@ -81,10 +83,15 @@ void AudioEffectRecordInstance::_io_thread_process() {
 }
 
 void AudioEffectRecordInstance::_io_store_buffer() {
-	int to_read = ring_buffer_pos - ring_buffer_read_pos;
+	unsigned int write_pos = ring_buffer_pos.load(std::memory_order_acquire);
+	unsigned int to_read = write_pos - ring_buffer_read_pos;
+	if (to_read == 0) {
+		return;
+	}
 
-	AudioFrame *rb_buf = ring_buffer.ptrw();
+	const AudioFrame *rb_buf = ring_buffer.ptr();
 
+	MutexLock lock(recording_data_mutex);
 	while (to_read) {
 		AudioFrame buffered_frame = rb_buf[ring_buffer_read_pos & ring_buffer_mask];
 		recording_data.push_back(buffered_frame.left);
@@ -103,12 +110,15 @@ void AudioEffectRecordInstance::_thread_callback(void *_instance) {
 
 void AudioEffectRecordInstance::init() {
 	//Reset recorder status
-	ring_buffer_pos = 0;
+	ring_buffer_pos.store(0, std::memory_order_release);
 	ring_buffer_read_pos = 0;
 
 	//We start a new recording
-	recording_data.clear(); //Clear data completely and reset length
-	is_recording = true;
+	{
+		MutexLock lock(recording_data_mutex);
+		recording_data.clear(); //Clear data completely and reset length
+	}
+	is_recording.set();
 
 #ifdef THREADS_ENABLED
 	io_thread.start(_thread_callback, this);
@@ -118,7 +128,7 @@ void AudioEffectRecordInstance::init() {
 }
 
 void AudioEffectRecordInstance::finish() {
-	is_recording = false;
+	is_recording.clear();
 
 #ifdef THREADS_ENABLED
 	if (io_thread.is_started()) {
@@ -131,10 +141,14 @@ void AudioEffectRecordInstance::finish() {
 	_update_buffer();
 }
 
+AudioEffectRecordInstance::~AudioEffectRecordInstance() {
+	finish();
+}
+
 Ref<AudioEffectInstance> AudioEffectRecord::instantiate() {
 	Ref<AudioEffectRecordInstance> ins;
 	ins.instantiate();
-	ins->is_recording = false;
+	ins->is_recording.clear();
 
 	// Reusing the buffer size calculations from audio_effect_delay.cpp.
 	float ring_buffer_max_size = IO_BUFFER_SIZE_MS;
@@ -161,7 +175,7 @@ Ref<AudioEffectInstance> AudioEffectRecord::instantiate() {
 	ensure_thread_stopped();
 	bool is_currently_recording = false;
 	if (current_instance.is_valid()) {
-		is_currently_recording = current_instance->is_recording;
+		is_currently_recording = current_instance->is_recording.is_set();
 	}
 	if (is_currently_recording) {
 		ins->init();
@@ -194,7 +208,7 @@ bool AudioEffectRecord::is_recording_active() const {
 	if (current_instance.is_null()) {
 		return false;
 	} else {
-		return current_instance->is_recording;
+		return current_instance->is_recording.is_set();
 	}
 }
 
@@ -212,25 +226,32 @@ Ref<AudioStreamWAV> AudioEffectRecord::get_recording() const {
 
 	Vector<uint8_t> dst_data;
 
-	ERR_FAIL_COND_V(current_instance.is_null(), nullptr);
-	ERR_FAIL_COND_V(current_instance->recording_data.is_empty(), nullptr);
+	Ref<AudioEffectRecordInstance> instance = current_instance;
+	ERR_FAIL_COND_V(instance.is_null(), nullptr);
+
+	Vector<float> data_copy;
+	{
+		MutexLock lock(instance->recording_data_mutex);
+		data_copy = instance->recording_data;
+	}
+	ERR_FAIL_COND_V(data_copy.is_empty(), nullptr);
 
 	if (dst_format == AudioStreamWAV::FORMAT_8_BITS) {
-		int data_size = current_instance->recording_data.size();
+		int data_size = data_copy.size();
 		dst_data.resize(data_size);
 		uint8_t *w = dst_data.ptrw();
 
 		for (int i = 0; i < data_size; i++) {
-			int8_t v = CLAMP(current_instance->recording_data[i] * 128, -128, 127);
+			int8_t v = CLAMP(data_copy[i] * 128, -128, 127);
 			w[i] = v;
 		}
 	} else if (dst_format == AudioStreamWAV::FORMAT_16_BITS) {
-		int data_size = current_instance->recording_data.size();
+		int data_size = data_copy.size();
 		dst_data.resize(data_size * 2);
 		uint8_t *w = dst_data.ptrw();
 
 		for (int i = 0; i < data_size; i++) {
-			int16_t v = CLAMP(current_instance->recording_data[i] * 32768, -32768, 32767);
+			int16_t v = CLAMP(data_copy[i] * 32768, -32768, 32767);
 			encode_uint16(v, &w[i * 2]);
 		}
 	} else if (dst_format == AudioStreamWAV::FORMAT_IMA_ADPCM) {
@@ -238,13 +259,13 @@ Ref<AudioStreamWAV> AudioEffectRecord::get_recording() const {
 		Vector<float> left;
 		Vector<float> right;
 
-		int tframes = current_instance->recording_data.size() / 2;
+		int tframes = data_copy.size() / 2;
 		left.resize(tframes);
 		right.resize(tframes);
 
 		for (int i = 0; i < tframes; i++) {
-			left.set(i, current_instance->recording_data[i * 2 + 0]);
-			right.set(i, current_instance->recording_data[i * 2 + 1]);
+			left.set(i, data_copy[i * 2 + 0]);
+			right.set(i, data_copy[i * 2 + 1]);
 		}
 
 		Vector<uint8_t> bleft;
@@ -266,10 +287,10 @@ Ref<AudioStreamWAV> AudioEffectRecord::get_recording() const {
 		}
 	} else if (dst_format == AudioStreamWAV::FORMAT_QOA) {
 		qoa_desc desc = {};
-		desc.samples = current_instance->recording_data.size() / 2;
+		desc.samples = data_copy.size() / 2;
 		desc.samplerate = AudioServer::get_singleton()->get_mix_rate();
 		desc.channels = 2;
-		AudioStreamWAV::_compress_qoa(current_instance->recording_data, dst_data, &desc);
+		AudioStreamWAV::_compress_qoa(data_copy, dst_data, &desc);
 	} else {
 		ERR_PRINT("Format not implemented.");
 	}
