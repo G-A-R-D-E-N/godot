@@ -6,6 +6,7 @@ Every pull request must add at least one timestamped entry below describing what
 
 Format: `- [YYYY-MM-DD HH:MM UTC] Clear description of what the PR changes.`
 
+- [2026-12-27 19:16 UTC] Optimize 20 core, driver, physics, OpenXR, WebSocket, and audio C++ files (eliminate redundant allocations, image copies, singleton lookups, and per-frame work).
 - [2026-12-27 17:18 UTC] Update README, AGENTS.md, and CONTRIBUTING.md to Godot 4.9, remove em dashes, and add a newcomer and AI-assisted (Claude/GPT/Gemini) contributor guide.
 - [2026-12-27 16:16 UTC] Update README with Garden Engine branding, official logo, Game Support Roadmap graphic, and fork-PR contribution guide.
 - [2026-12-27 15:54 UTC] Require every pull request to add a timestamped description entry to `CHANGELOG.md` in the `PR governance` CI gate.
