@@ -168,6 +168,9 @@ public:
 	};
 
 	struct Frustum {
+		static constexpr uint32_t INLINE_PLANES = 6;
+		Plane inline_planes[INLINE_PLANES];
+		PlaneSign inline_plane_signs[INLINE_PLANES];
 		Vector<Plane> planes;
 		Vector<PlaneSign> plane_signs;
 		const Plane *planes_ptr = nullptr;
@@ -177,34 +180,56 @@ public:
 
 		_ALWAYS_INLINE_ Frustum() {}
 		_ALWAYS_INLINE_ Frustum(const Frustum &p_frustum) {
-			planes = p_frustum.planes;
-			plane_signs = p_frustum.plane_signs;
-
-			planes_ptr = planes.ptr();
-			plane_signs_ptr = plane_signs.ptr();
-			plane_count = p_frustum.plane_count;
-			simd.copy_from(p_frustum.simd);
+			*this = p_frustum;
 		}
-		_ALWAYS_INLINE_ void operator=(const Frustum &p_frustum) {
-			planes = p_frustum.planes;
-			plane_signs = p_frustum.plane_signs;
-
-			planes_ptr = planes.ptr();
-			plane_signs_ptr = plane_signs.ptr();
-			plane_count = p_frustum.plane_count;
-			simd.copy_from(p_frustum.simd);
-		}
-		_ALWAYS_INLINE_ Frustum(const Vector<Plane> &p_planes) {
-			planes = p_planes;
-			planes_ptr = planes.ptrw();
-			plane_count = planes.size();
-			for (int i = 0; i < planes.size(); i++) {
-				PlaneSign ps(p_planes[i]);
-				plane_signs.push_back(ps);
+		_ALWAYS_INLINE_ Frustum &operator=(const Frustum &p_frustum) {
+			if (this == &p_frustum) {
+				return *this;
 			}
-			plane_signs_ptr = plane_signs.ptr();
+			plane_count = p_frustum.plane_count;
+			if (plane_count <= INLINE_PLANES) {
+				planes.clear();
+				plane_signs.clear();
+				for (uint32_t i = 0; i < plane_count; i++) {
+					inline_planes[i] = p_frustum.inline_planes[i];
+					inline_plane_signs[i] = p_frustum.inline_plane_signs[i];
+				}
+				planes_ptr = plane_count > 0 ? inline_planes : nullptr;
+				plane_signs_ptr = plane_count > 0 ? inline_plane_signs : nullptr;
+			} else {
+				planes = p_frustum.planes;
+				plane_signs = p_frustum.plane_signs;
+				planes_ptr = planes.ptr();
+				plane_signs_ptr = plane_signs.ptr();
+			}
+			simd.copy_from(p_frustum.simd);
+			return *this;
+		}
+		_ALWAYS_INLINE_ Frustum(const Plane *p_planes, uint32_t p_count) {
+			plane_count = p_count;
+			if (plane_count <= INLINE_PLANES) {
+				for (uint32_t i = 0; i < plane_count; i++) {
+					inline_planes[i] = p_planes[i];
+					inline_plane_signs[i] = PlaneSign(p_planes[i]);
+				}
+				planes_ptr = plane_count > 0 ? inline_planes : nullptr;
+				plane_signs_ptr = plane_count > 0 ? inline_plane_signs : nullptr;
+			} else {
+				planes.resize(plane_count);
+				plane_signs.resize(plane_count);
+				Plane *planes_w = planes.ptrw();
+				PlaneSign *signs_w = plane_signs.ptrw();
+				for (uint32_t i = 0; i < plane_count; i++) {
+					planes_w[i] = p_planes[i];
+					signs_w[i] = PlaneSign(p_planes[i]);
+				}
+				planes_ptr = planes.ptr();
+				plane_signs_ptr = plane_signs.ptr();
+			}
 			simd.init_from_planes(planes_ptr, plane_count);
 		}
+		_ALWAYS_INLINE_ Frustum(const Vector<Plane> &p_planes) :
+				Frustum(p_planes.ptr(), p_planes.size()) {}
 	};
 
 	struct InstanceBounds {

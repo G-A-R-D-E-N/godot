@@ -420,7 +420,9 @@ void RendererSceneRenderRD::_render_buffers_copy_screen_texture(const RenderData
 		RID dest = rb->get_texture_slice(RB_SCOPE_BUFFERS, texture_name, v, 0);
 
 		if (can_use_storage && GLOBAL_GET_CACHED(bool, "rendering/textures/screen_copy/mipmaps_at_once")) {
-			LocalVector<RID> levels;
+			thread_local LocalVector<RID> levels;
+			levels.clear();
+			levels.reserve(mipmaps);
 			for (int i = 0; i < mipmaps; i++) {
 				levels.push_back(rb->get_texture_slice(RB_SCOPE_BUFFERS, texture_name, v, i));
 			}
@@ -836,14 +838,16 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 		RD::get_singleton()->draw_command_end_label();
 	}
 
+	const bool glow_enabled = can_use_effects && p_render_data->environment.is_valid() && environment_get_glow_enabled(p_render_data->environment);
+	Vector<float> glow_levels;
 	int glow_max_level = -1;
-	if (can_use_effects && p_render_data->environment.is_valid() && environment_get_glow_enabled(p_render_data->environment)) {
+	if (glow_enabled) {
 		RENDER_TIMESTAMP("Glow");
 
 		rb->allocate_blur_textures();
 
 		int mipmaps = int(rb->get_texture_format(RB_SCOPE_BUFFERS, RB_TEX_BLUR_1).mipmaps);
-		Vector<float> glow_levels = environment_get_glow_levels(p_render_data->environment);
+		glow_levels = environment_get_glow_levels(p_render_data->environment);
 		bool use_debanding = rb->get_use_debanding() && !texture_storage->render_target_is_using_hdr(render_target);
 
 		int max_glow_index = -1;
@@ -1029,13 +1033,12 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 			tonemap.exposure_texture = texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_WHITE);
 		}
 
-		if (can_use_effects && p_render_data->environment.is_valid() && environment_get_glow_enabled(p_render_data->environment)) {
+		if (glow_enabled) {
 			tonemap.use_glow = true;
 			tonemap.glow_mode = environment_get_glow_blend_mode(p_render_data->environment);
 			tonemap.glow_intensity = tonemap.glow_mode == RSE::ENV_GLOW_BLEND_MODE_MIX ? environment_get_glow_mix(p_render_data->environment) : environment_get_glow_intensity(p_render_data->environment);
-			Vector<float> env_glow_levels = environment_get_glow_levels(p_render_data->environment);
 			for (int i = 0; i < RSE::MAX_GLOW_LEVELS; i++) {
-				tonemap.glow_levels[i] = (i <= glow_max_level) ? env_glow_levels[i] : 0.0f;
+				tonemap.glow_levels[i] = (i <= glow_max_level) ? glow_levels[i] : 0.0f;
 			}
 
 			Size2i msize = rb->get_texture_slice_size(RB_SCOPE_BUFFERS, RB_TEX_BLUR_1, 0);

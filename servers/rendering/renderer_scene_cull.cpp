@@ -2814,18 +2814,17 @@ void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_in
 
 		//now that we know all ranges, we can proceed to make the light frustum planes, for culling octree
 
-		Vector<Plane> light_frustum_planes;
-		light_frustum_planes.resize(6);
+		Plane light_frustum_planes[6];
 
 		//right/left
-		light_frustum_planes.write[0] = Plane(x_vec, cache_session.active ? x_max_cam : x_max);
-		light_frustum_planes.write[1] = Plane(-x_vec, -(cache_session.active ? x_min_cam : x_min));
+		light_frustum_planes[0] = Plane(x_vec, cache_session.active ? x_max_cam : x_max);
+		light_frustum_planes[1] = Plane(-x_vec, -(cache_session.active ? x_min_cam : x_min));
 		//top/bottom
-		light_frustum_planes.write[2] = Plane(y_vec, cache_session.active ? y_max_cam : y_max);
-		light_frustum_planes.write[3] = Plane(-y_vec, -(cache_session.active ? y_min_cam : y_min));
+		light_frustum_planes[2] = Plane(y_vec, cache_session.active ? y_max_cam : y_max);
+		light_frustum_planes[3] = Plane(-y_vec, -(cache_session.active ? y_min_cam : y_min));
 		//near/far
-		light_frustum_planes.write[4] = Plane(z_vec, z_max + 1e6);
-		light_frustum_planes.write[5] = Plane(-z_vec, -(cache_session.active ? z_min_cam : z_min));
+		light_frustum_planes[4] = Plane(z_vec, z_max + 1e6);
+		light_frustum_planes[5] = Plane(-z_vec, -(cache_session.active ? z_min_cam : z_min));
 
 		// a pre pass will need to be needed to determine the actual z-near to be used
 
@@ -2847,7 +2846,7 @@ void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_in
 			ortho_transform.origin = x_vec * (x_min_cam + half_x) + y_vec * (y_min_cam + half_y) + z_vec * z_max;
 
 			Cull::Shadow::Cascade fresh;
-			fresh.frustum = Frustum(light_frustum_planes);
+			fresh.frustum = Frustum(light_frustum_planes, 6);
 			fresh.projection = ortho_camera;
 			fresh.transform = ortho_transform;
 			fresh.zfar = z_max - z_min_cam;
@@ -2983,17 +2982,16 @@ bool RendererSceneCull::_light_instance_update_shadow(Instance *p_instance, cons
 				for (int i = 0; i < 2; i++) {
 					RENDER_TIMESTAMP("Cull OmniLight3D Shadow Paraboloid, Half " + itos(i));
 					real_t z = i == 0 ? -1 : 1;
-					Vector<Plane> planes;
-					planes.resize(6);
-					planes.write[0] = light_transform.xform(Plane(Vector3(0, 0, z), radius));
-					planes.write[1] = light_transform.xform(Plane(Vector3(1, 0, z).normalized(), radius));
-					planes.write[2] = light_transform.xform(Plane(Vector3(-1, 0, z).normalized(), radius));
-					planes.write[3] = light_transform.xform(Plane(Vector3(0, 1, z).normalized(), radius));
-					planes.write[4] = light_transform.xform(Plane(Vector3(0, -1, z).normalized(), radius));
-					planes.write[5] = light_transform.xform(Plane(Vector3(0, 0, -z), 0));
+					Plane planes[6];
+					planes[0] = light_transform.xform(Plane(Vector3(0, 0, z), radius));
+					planes[1] = light_transform.xform(Plane(Vector3(1, 0, z).normalized(), radius));
+					planes[2] = light_transform.xform(Plane(Vector3(-1, 0, z).normalized(), radius));
+					planes[3] = light_transform.xform(Plane(Vector3(0, 1, z).normalized(), radius));
+					planes[4] = light_transform.xform(Plane(Vector3(0, -1, z).normalized(), radius));
+					planes[5] = light_transform.xform(Plane(Vector3(0, 0, -z), 0));
 					instance_shadow_cull_result.clear();
-					Vector<Vector3> points = Geometry3D::compute_convex_mesh_points(&planes[0], planes.size());
-					p_scenario->indexers[Scenario::INDEXER_GEOMETRY].convex_query(planes.ptr(), planes.size(), points.ptr(), points.size(), cull_convex);
+					Vector<Vector3> points = Geometry3D::compute_convex_mesh_points(planes, 6);
+					p_scenario->indexers[Scenario::INDEXER_GEOMETRY].convex_query(planes, 6, points.ptr(), points.size(), cull_convex);
 					RendererSceneRender::RenderShadowData &shadow_data = render_shadow_data[max_shadows_used++];
 					if (dp_static_rebuild) {
 						animated_material_found |= collect_positional_shadow_casters<Instance, InstanceData, InstanceGeometryData>(instance_shadow_cull_result, caster_mask, PositionalShadowCollectPolicy{ false, false, true, false }, shadow_data, is_particle_inactive, check_mesh_update);
@@ -3095,18 +3093,17 @@ bool RendererSceneCull::_light_instance_update_shadow(Instance *p_instance, cons
 			Vector2 half_size = RSG::light_storage->light_area_get_size(p_instance->base) / 2.0;
 
 			real_t z = -1;
-			Vector<Plane> planes;
-			planes.resize(6);
-			planes.write[0] = light_transform.xform(Plane(Vector3(0, 0, z), radius));
-			planes.write[1] = light_transform.xform(Plane(Vector3(1, 0, 0).normalized(), radius + half_size.x));
-			planes.write[2] = light_transform.xform(Plane(Vector3(-1, 0, 0).normalized(), radius + half_size.x));
-			planes.write[3] = light_transform.xform(Plane(Vector3(0, 1, 0).normalized(), radius + half_size.y));
-			planes.write[4] = light_transform.xform(Plane(Vector3(0, -1, 0).normalized(), radius + half_size.y));
-			planes.write[5] = light_transform.xform(Plane(Vector3(0, 0, -z), 0));
+			Plane planes[6];
+			planes[0] = light_transform.xform(Plane(Vector3(0, 0, z), radius));
+			planes[1] = light_transform.xform(Plane(Vector3(1, 0, 0), radius + half_size.x));
+			planes[2] = light_transform.xform(Plane(Vector3(-1, 0, 0), radius + half_size.x));
+			planes[3] = light_transform.xform(Plane(Vector3(0, 1, 0), radius + half_size.y));
+			planes[4] = light_transform.xform(Plane(Vector3(0, -1, 0), radius + half_size.y));
+			planes[5] = light_transform.xform(Plane(Vector3(0, 0, -z), 0));
 
 			instance_shadow_cull_result.clear();
 
-			Vector<Vector3> points = Geometry3D::compute_convex_mesh_points(&planes[0], planes.size());
+			Vector<Vector3> points = Geometry3D::compute_convex_mesh_points(planes, 6);
 
 			struct CullConvex {
 				PagedArray<Instance *> *result;
@@ -3120,7 +3117,7 @@ bool RendererSceneCull::_light_instance_update_shadow(Instance *p_instance, cons
 			CullConvex cull_convex;
 			cull_convex.result = &instance_shadow_cull_result;
 
-			p_scenario->indexers[Scenario::INDEXER_GEOMETRY].convex_query(planes.ptr(), planes.size(), points.ptr(), points.size(), cull_convex);
+			p_scenario->indexers[Scenario::INDEXER_GEOMETRY].convex_query(planes, 6, points.ptr(), points.size(), cull_convex);
 
 			RendererSceneRender::RenderShadowData &shadow_data = render_shadow_data[max_shadows_used++];
 			const uint32_t caster_mask = p_visible_layers & RSG::light_storage->light_get_shadow_caster_mask(p_instance->base);
@@ -4126,7 +4123,8 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 	{
 		cull.shadow_count = 0;
 		cull.spread.reset();
-		Vector<Instance *> lights_with_shadow;
+		Instance *lights_with_shadow[RendererSceneRender::MAX_DIRECTIONAL_LIGHTS];
+		int lights_with_shadow_count = 0;
 		for (Instance *E : scenario->directional_lights) {
 			if (!E->visible || !(E->layer_mask & p_visible_layers)) {
 				continue;
@@ -4137,17 +4135,17 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 			InstanceLightData *light = static_cast<InstanceLightData *>(E->base_data);
 			if (light) {
 				if (using_shadows && p_shadow_atlas.is_valid() && RSG::light_storage->light_has_shadow(E->base) && RSG::light_storage->light_get_param(E->base, RSE::LIGHT_PARAM_SHADOW_OPACITY) > 0.001 && !(RSG::light_storage->light_get_type(E->base) == RSE::LIGHT_DIRECTIONAL && RSG::light_storage->light_directional_get_sky_mode(E->base) == RSE::LIGHT_DIRECTIONAL_SKY_MODE_SKY_ONLY)) {
-					lights_with_shadow.push_back(E);
+					lights_with_shadow[lights_with_shadow_count++] = E;
 				}
 				directional_lights.push_back(light->instance);
 			}
 		}
-		RSG::light_storage->set_directional_shadow_count(lights_with_shadow.size());
-		if (!lights_with_shadow.is_empty()) {
+		RSG::light_storage->set_directional_shadow_count(lights_with_shadow_count);
+		if (lights_with_shadow_count > 0) {
 			shadow_camera_layers.note(p_visible_layers);
 		}
 
-		for (int i = 0; i < lights_with_shadow.size(); i++) {
+		for (int i = 0; i < lights_with_shadow_count; i++) {
 			_light_instance_setup_directional_shadow(i, lights_with_shadow[i], p_camera_data->main_transform, p_camera_data->main_projection, p_camera_data->is_orthogonal, p_camera_data->vaspect, make_directional_shadow_cache_context(p_viewport, scenario ? &scenario->static_shadow_invalidation : nullptr, p_visible_layers, scenario ? scenario->instance_data.size() : 0, view_pixels, RSG::rasterizer->get_frame_number(), directional_shadow_static_cache_enabled && scene_render->directional_shadow_static_cache_supported() && !render_reflection_probe && p_viewport.is_valid() && scenario != nullptr, has_round_directional_zones(scene_render->directional_shadow_static_cache_supported(), p_camera_data->is_orthogonal, p_camera_data->view_count, render_reflection_probe != nullptr)));
 		}
 	}
@@ -4663,7 +4661,8 @@ void RendererSceneCull::render_probes() {
 	/* REFLECTION PROBES */
 
 	SelfList<InstanceReflectionProbeData> *ref_probe = reflection_probe_render_list.first();
-	Vector<SelfList<InstanceReflectionProbeData> *> done_list;
+	thread_local LocalVector<SelfList<InstanceReflectionProbeData> *> done_list;
+	done_list.clear();
 
 	bool busy = false;
 
