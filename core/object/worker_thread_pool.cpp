@@ -883,13 +883,18 @@ WorkerThreadPool::GroupID WorkerThreadPool::_add_group_task(const Callable &p_ca
 		p_tasks = MAX(1u, threads.size());
 	}
 
+	if (p_elements == 0 && p_template_userdata) {
+		memdelete(p_template_userdata);
+		p_template_userdata = nullptr;
+	}
+
 	MutexLock<BinaryMutex> lock(task_mutex);
 
 	Group *group = group_allocator.alloc();
 	GroupID id = last_task++;
 	group->max = p_elements;
 	group->self = id;
-	group->callable = p_callable;
+	group->callable = p_elements > 0 ? p_callable : Callable();
 	group->native_group_func = p_func;
 	group->native_func_userdata = p_userdata;
 	group->template_userdata = p_elements > 0 ? p_template_userdata : nullptr;
@@ -902,7 +907,6 @@ WorkerThreadPool::GroupID WorkerThreadPool::_add_group_task(const Callable &p_ca
 		group->done_semaphore.post();
 		group->tasks_used = 0;
 		p_tasks = 0;
-		memdelete(p_template_userdata);
 
 	} else {
 		group->tasks_used = p_tasks;
@@ -1017,8 +1021,12 @@ void WorkerThreadPool::wait_for_group_task_completion_without_help(GroupID p_gro
 
 		if (finished_users == max_users) {
 			// All tasks using this group are gone (finished before the group), so clear the group too.
-			MutexLock task_lock(task_mutex);
-			group_allocator.free(group);
+			Callable finished_callable;
+			SWAP(finished_callable, group->callable);
+			{
+				MutexLock task_lock(task_mutex);
+				group_allocator.free(group);
+			}
 		}
 	}
 
