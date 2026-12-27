@@ -292,19 +292,26 @@ float LightmapGIData::get_baked_exposure() const {
 }
 
 void LightmapGIData::_set_probe_data(const Dictionary &p_data) {
-	ERR_FAIL_COND(!p_data.has("bounds"));
-	ERR_FAIL_COND(!p_data.has("points"));
-	ERR_FAIL_COND(!p_data.has("tetrahedra"));
-	ERR_FAIL_COND(!p_data.has("bsp"));
-	ERR_FAIL_COND(!p_data.has("sh"));
-	ERR_FAIL_COND(!p_data.has("interior"));
-	ERR_FAIL_COND(!p_data.has("baked_exposure"));
+	const Variant *bounds_ptr = p_data.getptr("bounds");
+	ERR_FAIL_NULL(bounds_ptr);
+	const Variant *points_ptr = p_data.getptr("points");
+	ERR_FAIL_NULL(points_ptr);
+	const Variant *tetrahedra_ptr = p_data.getptr("tetrahedra");
+	ERR_FAIL_NULL(tetrahedra_ptr);
+	const Variant *bsp_ptr = p_data.getptr("bsp");
+	ERR_FAIL_NULL(bsp_ptr);
+	const Variant *sh_ptr = p_data.getptr("sh");
+	ERR_FAIL_NULL(sh_ptr);
+	const Variant *interior_ptr = p_data.getptr("interior");
+	ERR_FAIL_NULL(interior_ptr);
+	const Variant *baked_exposure_ptr = p_data.getptr("baked_exposure");
+	ERR_FAIL_NULL(baked_exposure_ptr);
 
 	uint32_t phash = 0;
 	if (p_data.has("lightprobe_hash")) { // Older versions will not have it.
 		phash = p_data["lightprobe_hash"];
 	}
-	set_capture_data(p_data["bounds"], p_data["interior"], p_data["points"], p_data["sh"], p_data["tetrahedra"], p_data["bsp"], p_data["baked_exposure"], phash);
+	set_capture_data(*bounds_ptr, *interior_ptr, *points_ptr, *sh_ptr, *tetrahedra_ptr, *bsp_ptr, *baked_exposure_ptr, phash);
 }
 
 Dictionary LightmapGIData::_get_probe_data() const {
@@ -1543,11 +1550,11 @@ LightmapGI::BakeError LightmapGI::bake(Node *p_from_node, String p_image_data_pa
 	gi_data->_set_uses_packed_directional(directional); // New SH lightmaps are packed automatically.
 
 	for (int i = 0; i < lightmapper->get_bake_mesh_count(); i++) {
-		Dictionary d = lightmapper->get_bake_mesh_userdata(i);
+		const Dictionary d = lightmapper->get_bake_mesh_userdata(i);
 		NodePath np = d["path"];
 		int32_t subindex = -1;
-		if (d.has("subindex")) {
-			subindex = d["subindex"];
+		if (const Variant *sub_ptr = d.getptr("subindex")) {
+			subindex = *sub_ptr;
 		}
 
 		Rect2 uv_scale = lightmapper->get_bake_mesh_uv_scale(i);
