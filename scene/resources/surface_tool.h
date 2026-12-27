@@ -48,6 +48,7 @@ public:
 		uint32_t smooth_group = 0; // Must be first.
 
 		Color color;
+		uint32_t padding = 0; // Keeps the hashed range gap-free when real_t is double.
 		Vector3 normal;
 		Vector4 tangent; // xyz tangent, w orientation.
 		Vector2 uv;

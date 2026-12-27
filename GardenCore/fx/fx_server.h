@@ -124,6 +124,9 @@ private:
 		uint32_t event_step = 0;
 		LocalVector<LightBatch> light_batches;
 		float light_flux = 0.0f;
+		double held_dt = 0.0;
+		double held_raw_dt = 0.0;
+		bool held_emitting = false;
 	};
 
 	struct Instance {
@@ -187,6 +190,7 @@ private:
 	uint64_t next_emitter_id = 1;
 	bool frame_connected = false;
 	SafeFlag fx_active;
+	uint64_t medium_updated_usec = 0;
 	Vector3 wind;
 	Ref<Mesh> default_quad;
 	Ref<Material> default_material;

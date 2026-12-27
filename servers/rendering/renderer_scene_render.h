@@ -1,4 +1,4 @@
-/**************************************************************************/
+﻿/**************************************************************************/
 /*  renderer_scene_render.h                                               */
 /**************************************************************************/
 /*                         This file is part of:                          */
@@ -32,6 +32,7 @@
 
 #include "core/math/projection.h"
 #include "core/templates/paged_array.h"
+#include "core/templates/safe_refcount.h"
 #include "core/variant/dictionary.h"
 #include "core/variant/variant.h"
 #include "servers/rendering/renderer_geometry_instance.h"
@@ -47,6 +48,16 @@ private:
 
 	void _environment_sync_ambient_sky_sh_user(RID p_env);
 
+protected:
+	enum LeaveOutUnready {
+		LEAVE_OUT_NEVER,
+		LEAVE_OUT_BEHIND_LOADING_SCREEN,
+		LEAVE_OUT_ALWAYS,
+	};
+
+	bool covered_by_loading_screen = false;
+	SafeNumeric<uint64_t> left_out_frame;
+
 public:
 	enum {
 		MAX_DIRECTIONAL_LIGHTS = 8,
@@ -59,6 +70,7 @@ public:
 	virtual RenderGeometryInstance *geometry_instance_create(RID p_base) = 0;
 	virtual void geometry_instance_free(RenderGeometryInstance *p_geometry_instance) = 0;
 	virtual uint32_t geometry_instance_get_pair_mask() = 0;
+	virtual bool begin_cluster_list(const Ref<RenderSceneBuffers> &p_render_buffers, RID p_scenario, uint32_t p_visible_layers, RID p_reflection_probe) { return false; }
 
 	/* Lights matched up to Geometry Instances */
 	virtual uint32_t get_max_lights_total() = 0;
@@ -79,7 +91,7 @@ public:
 
 	virtual AABB ray_scene_get_region(const Vector3 &p_camera_position) const { return AABB(); }
 	virtual AABB ray_scene_get_light_region(const Vector3 &p_camera_position) { return ray_scene_get_region(p_camera_position); }
-	virtual void ray_scene_update(const PagedArray<RenderGeometryInstance *> &p_instances, const PagedArray<RID> &p_lights, const Vector<RID> &p_directional_lights, RID p_camera_attributes, const Vector3 &p_camera_position) {}
+	virtual void ray_scene_update(const PagedArray<RenderGeometryInstance *> &p_instances, const PagedArray<RID> &p_lights, const Vector<RID> &p_directional_lights, RID p_camera_attributes, const Vector3 &p_camera_position, uint64_t p_source) {}
 
 	/* SKY API */
 
@@ -261,14 +273,19 @@ public:
 	virtual void environment_set_ao_quality(RSE::EnvironmentAOQuality p_quality, bool p_half_size, float p_adaptive_target, int p_blur_passes, float p_fadeout_from, float p_fadeout_to) = 0;
 
 	// SSIL
-	void environment_set_ssgi(RID p_env, bool p_enable, float p_radius, float p_intensity, float p_sharpness, float p_normal_rejection);
+	void environment_set_ssil(RID p_env, bool p_enable, float p_radius, float p_intensity, float p_sharpness, float p_normal_rejection);
 	bool environment_get_ssil_enabled(RID p_env) const;
 	float environment_get_ssil_radius(RID p_env) const;
 	float environment_get_ssil_intensity(RID p_env) const;
 	float environment_get_ssil_sharpness(RID p_env) const;
 	float environment_get_ssil_normal_rejection(RID p_env) const;
 
-	virtual void environment_set_ssgi_quality(RSE::EnvironmentSSGIQuality p_quality, bool p_half_size, float p_adaptive_target, int p_blur_passes, float p_fadeout_from, float p_fadeout_to) = 0;
+	virtual void environment_set_ssil_quality(RSE::EnvironmentSSILQuality p_quality, bool p_half_size, float p_adaptive_target, int p_blur_passes, float p_fadeout_from, float p_fadeout_to) = 0;
+
+	void environment_set_ssgi(RID p_env, bool p_enable, float p_radius, float p_intensity);
+	bool environment_get_ssgi_enabled(RID p_env) const;
+	float environment_get_ssgi_radius(RID p_env) const;
+	float environment_get_ssgi_intensity(RID p_env) const;
 
 	// SDFGI
 	void environment_set_sdfgi(RID p_env, bool p_enable, int p_cascades, float p_min_cell_size, RSE::EnvironmentSDFGIYScale p_y_scale, bool p_use_occlusion, float p_bounce_feedback, bool p_read_sky, float p_energy, float p_normal_bias, float p_probe_bias);
@@ -319,6 +336,11 @@ public:
 		int pass = 0;
 		bool static_cache_hit = false;
 		bool static_cache_rebuild = false;
+		bool static_cache_append = false;
+		Rect2i static_cache_tiles;
+		bool static_cache_adopt = false;
+		int spread_slice = -1;
+		bool force_dual_paraboloid = false;
 		PagedArray<RenderGeometryInstance *> instances;
 		PagedArray<RenderGeometryInstance *> static_instances;
 	};
@@ -366,6 +388,11 @@ public:
 	virtual void render_particle_collider_heightfield(RID p_collider, const Transform3D &p_transform, const PagedArray<RenderGeometryInstance *> &p_instances) = 0;
 
 	virtual void set_scene_pass(uint64_t p_pass) = 0;
+	virtual void begin_pipelines_ready_checks() {}
+	void set_covered_by_loading_screen(bool p_covered) { covered_by_loading_screen = p_covered; }
+	bool is_covered_by_loading_screen() const { return covered_by_loading_screen; }
+	void set_left_out(uint64_t p_frame) { left_out_frame.set(p_frame); }
+	bool leaves_out_surfaces(uint64_t p_frame) const { return left_out_frame.get() > 0 && p_frame <= left_out_frame.get() + 2; }
 	virtual void set_time(double p_time, double p_step) = 0;
 	virtual void set_debug_draw_mode(RSE::ViewportDebugDraw p_debug_draw) = 0;
 	virtual RSE::ViewportDebugDraw get_debug_draw_mode() const { return RSE::VIEWPORT_DEBUG_DRAW_DISABLED; }
@@ -380,6 +407,10 @@ public:
 
 	virtual void sub_surface_scattering_set_quality(RSE::SubSurfaceScatteringQuality p_quality) = 0;
 	virtual void sub_surface_scattering_set_scale(float p_scale, float p_depth_scale) = 0;
+
+	virtual PackedInt32Array mesh_surfaces_get_cluster_states(const TypedArray<RID> &p_meshes, const PackedInt32Array &p_surfaces, const TypedArray<RID> &p_materials) {
+		return PackedInt32Array();
+	}
 
 	virtual TypedArray<Image> bake_render_uv2(RID p_base, const TypedArray<RID> &p_material_overrides, const Size2i &p_image_size) = 0;
 

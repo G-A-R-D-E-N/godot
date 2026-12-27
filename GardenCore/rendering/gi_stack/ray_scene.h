@@ -541,6 +541,26 @@ private:
 	uint64_t feed_update_start = 0;
 	uint32_t feed_epoch_history[FEED_EPOCH_HISTORY] = {};
 
+	struct GeometryRecord {
+		Transform3D world;
+		AABB bounds;
+		RID mesh;
+		uint32_t build_serial = 0;
+		uint32_t state = 0;
+		uint32_t stamp = 0;
+		uint8_t usable = 1;
+		uint8_t ddgi = 1;
+	};
+	static constexpr uint64_t GEOMETRY_SWAP_TESTS = 1u << 22;
+	HashMap<const void *, GeometryRecord> geometry_records;
+	LocalVector<AABB> geometry_added;
+	LocalVector<AABB> geometry_removed;
+	uint64_t geometry_records_source = 0;
+	uint32_t geometry_stamp = 0;
+	uint32_t geometry_seen = 0;
+	bool geometry_on = false;
+	bool geometry_baseline = false;
+
 	LocalVector<Node> blas_nodes;
 	LocalVector<Triangle> triangles;
 
@@ -666,7 +686,27 @@ private:
 	RID instance_buffer;
 	RID tlas_node_buffer;
 	RID material_buffer;
+	struct DirectLightInfo {
+		float direct_e = 0.0f;
+		float clearance = 0.0f;
+		float radius = 0.0f;
+		bool casts_shadow = true;
+		uint32_t shell_count = 0;
+		RID shell_instance[4];
+		int32_t shell_surface[4] = {};
+	};
 	RID light_buffer;
+	RID direct_light_energy_buffer;
+	uint32_t direct_light_energy_capacity = 0;
+	RID direct_light_exclude_buffer;
+	uint32_t direct_light_exclude_capacity = 0;
+	RID emitter_cdf_buffer;
+	uint32_t emitter_cdf_capacity = 0;
+	uint32_t emitter_cdf_generation = 0;
+	uint32_t emitter_cdf_count = 0;
+	bool emitter_cdf_proxy_traced = false;
+	HashMap<uint32_t, DirectLightInfo> direct_energy_by_pad;
+	void _update_pt_direct_buffers(bool p_proxy_traced);
 	RID scene_data_buffer;
 	RID light_grid_offset_buffer;
 	RID light_grid_entry_buffer;
@@ -772,6 +812,9 @@ private:
 	void _feed_push_raw(const AABB &p_box);
 	void _feed_observe(const void *p_key, const Transform3D &p_world, RID p_mesh_rid, const MeshEntry &p_mesh, bool p_usable, uint32_t p_state);
 	void _feed_end();
+	void _geometry_begin(uint64_t p_source);
+	void _geometry_observe(const void *p_key, const Transform3D &p_world, RID p_mesh_rid, const MeshEntry &p_mesh, bool p_usable, uint32_t p_state, bool p_ddgi);
+	void _geometry_end();
 	void _feed_stop();
 	void _feed_log_line();
 	MeshEntry *_capture_mesh(RID p_mesh);
@@ -837,7 +880,7 @@ public:
 	static bool should_compact_assembled_triangles(uint32_t p_dead, uint32_t p_total);
 	void mesh_surface_added(RID p_mesh, uint32_t p_surface, const RenderingServerTypes::SurfaceData &p_surface_data);
 	void mesh_cleared(RID p_mesh);
-	void update(const PagedArray<RenderGeometryInstance *> &p_instances, const PagedArray<RID> &p_lights, const Vector<RID> &p_directional_lights, RID p_camera_attributes, const Vector3 &p_camera_position);
+	void update(const PagedArray<RenderGeometryInstance *> &p_instances, const PagedArray<RID> &p_lights, const Vector<RID> &p_directional_lights, RID p_camera_attributes, const Vector3 &p_camera_position, uint64_t p_source = 0);
 	void acquire_dirty_feed(FeedConsumer p_consumer) { feed_consumers.bit_or(p_consumer); }
 	void release_dirty_feed(FeedConsumer p_consumer) { feed_consumers.bit_and(~uint32_t(p_consumer)); }
 	bool is_dirty_feed_held() const { return feed_consumers.get() != 0; }
@@ -864,6 +907,9 @@ public:
 	RID get_tlas_node_buffer() const { return tlas_node_buffer; }
 	RID get_material_buffer() const { return material_buffer; }
 	RID get_light_buffer() const { return light_buffer; }
+	RID get_direct_light_energy_buffer() const { return direct_light_energy_buffer; }
+	RID get_direct_light_exclude_buffer() const { return direct_light_exclude_buffer; }
+	RID get_emitter_cdf_buffer() const { return emitter_cdf_buffer; }
 	RID get_scene_data_buffer() const { return scene_data_buffer; }
 	RID get_triangle_uv_buffer() const { return triangle_uv_buffer; }
 	RID get_triangle_emitters() const { return triangle_emitter_buffer; }

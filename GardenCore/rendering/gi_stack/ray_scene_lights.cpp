@@ -88,11 +88,14 @@ void RayScene::_pack_light(RID p_light_instance, bool p_physical_units, float p_
 	const Vector3 position = transform.origin - anchor;
 	const Color color = light_storage->light_get_color(light).srgb_to_linear();
 
-	float energy = light_storage->light_get_param(light, RSE::LIGHT_PARAM_ENERGY) * light_storage->light_get_param(light, RSE::LIGHT_PARAM_INDIRECT_ENERGY);
+	float raw_e = light_storage->light_get_param(light, RSE::LIGHT_PARAM_ENERGY);
 	if (light_storage->light_is_negative(light)) {
-		energy = -energy;
+		raw_e = -raw_e;
 	}
-	energy = light_energy(energy, light_storage->light_get_param(light, RSE::LIGHT_PARAM_INTENSITY), type, p_physical_units, p_exposure, area_size, type == RSE::LIGHT_AREA && light_storage->light_area_get_normalize_energy(light));
+	const float int_p = light_storage->light_get_param(light, RSE::LIGHT_PARAM_INTENSITY);
+	const bool a_norm = type == RSE::LIGHT_AREA && light_storage->light_area_get_normalize_energy(light);
+	const float direct_e = light_energy(raw_e, int_p, type, p_physical_units, p_exposure, area_size, a_norm);
+	const float energy = light_energy(raw_e * light_storage->light_get_param(light, RSE::LIGHT_PARAM_INDIRECT_ENERGY), int_p, type, p_physical_units, p_exposure, area_size, a_norm);
 
 	Light packed = {};
 	for (int k = 0; k < 3; k++) {
@@ -110,6 +113,13 @@ void RayScene::_pack_light(RID p_light_instance, bool p_physical_units, float p_
 	packed.inv_spot_attenuation = 1.0f / MAX(0.0001f, light_storage->light_get_param(light, RSE::LIGHT_PARAM_SPOT_ATTENUATION));
 	packed.caster_mask = light_storage->light_get_shadow_caster_mask(light);
 	packed.pad = p_light_instance.get_local_index();
+	DirectLightInfo dinfo;
+	dinfo.direct_e = direct_e;
+	dinfo.clearance = type != RSE::LIGHT_DIRECTIONAL ? light_storage->light_get_direct_clearance(light) : 0.0f;
+	dinfo.radius = type != RSE::LIGHT_DIRECTIONAL ? light_storage->light_get_direct_size(light) : 0.0f;
+	dinfo.casts_shadow = light_storage->light_has_shadow(light) || light_storage->light_is_direct_owned(light);
+	dinfo.shell_count = type != RSE::LIGHT_DIRECTIONAL ? light_storage->light_get_direct_shells(light, dinfo.shell_instance, dinfo.shell_surface, 4) : 0;
+	direct_energy_by_pad[packed.pad] = dinfo;
 	{
 		static HashSet<RID> lamp_near_printed;
 		const Variant debug_near = ProjectSettings::get_singleton()->get_setting("rendering/global_illumination/ray_scene/debug_emitters_near", Variant());

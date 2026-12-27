@@ -188,6 +188,20 @@ public:
 		return _allocate_rid();
 	}
 
+	_FORCE_INLINE_ const T *get_address_unchecked(const RID &p_rid) const {
+		const uint32_t idx = uint32_t(p_rid.get_id() & 0xFFFFFFFF);
+		uint32_t ma;
+		if constexpr (THREAD_SAFE) {
+			ma = ((const std::atomic<uint32_t> *)&max_alloc)->load(std::memory_order_acquire);
+		} else {
+			ma = max_alloc;
+		}
+		if (unlikely(p_rid.is_null() || idx >= ma)) {
+			return nullptr;
+		}
+		return &chunks[idx / elements_in_chunk][idx % elements_in_chunk].data;
+	}
+
 	_FORCE_INLINE_ T *get_or_null(const RID &p_rid, bool p_initialize = false) {
 		if (p_rid == RID()) {
 			return nullptr;
@@ -535,6 +549,10 @@ public:
 
 	_FORCE_INLINE_ void initialize_rid(RID p_rid, const T &p_ptr) {
 		alloc.initialize_rid(p_rid, p_ptr);
+	}
+
+	_FORCE_INLINE_ const T *get_address_unchecked(const RID &p_rid) const {
+		return alloc.get_address_unchecked(p_rid);
 	}
 
 	_FORCE_INLINE_ T *get_or_null(const RID &p_rid) {

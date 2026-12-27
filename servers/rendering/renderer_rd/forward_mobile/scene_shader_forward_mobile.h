@@ -279,6 +279,7 @@ public:
 		bool uses_normal_texture = false;
 		bool uses_screen_texture_mipmaps = false;
 		bool uses_time = false;
+		bool uses_streaming_lod = false;
 		bool uses_vertex_time = false;
 		bool uses_fragment_time = false;
 		bool writes_modelview_or_projection = false;
@@ -329,6 +330,7 @@ public:
 		SelfList<ShaderData> shader_list_element;
 
 		ShaderData();
+		virtual bool has_unfinished_pipelines() const override { return pipeline_hash_map.has_unfinished_tasks(); }
 		virtual ~ShaderData();
 	};
 

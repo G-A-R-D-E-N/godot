@@ -75,6 +75,7 @@ private:
 	uint32_t max_pages = 0;
 	uint32_t pages_used = 0;
 	bool flushing = false;
+	bool closed = false;
 
 #ifdef DEV_ENABLED
 	bool is_current_thread_override = false;
@@ -136,6 +137,7 @@ public:
 
 	Error flush();
 	void clear();
+	void close();
 	void statistics();
 
 	bool has_messages() const;

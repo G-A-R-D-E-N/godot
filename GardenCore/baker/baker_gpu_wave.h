@@ -114,6 +114,7 @@ struct PreparedGpuJob {
 	float rdo_lambda = 0.0f;
 	bool gpu_mip_gen = false;
 	bool use_rdo = false;
+	bool skip_top_level_encode = false;
 	bool valid = false;
 
 	Vector<float> mip0_rgba;

@@ -216,17 +216,21 @@ void load_tile(ivec2 p_origin, uint p_layers) {
 	barrier();
 }
 
+const float INV_NO_EVIDENCE_SCALE = 1.0 / (1.0 - NO_EVIDENCE_GAP);
+
 float sampling_noise(vec2 p_accum) {
 	float count = max(min(p_accum.y, params.history_cap), 1e-3);
+	float inv_count = 1.0 / count;
 	float raw = (p_accum.y > 0.0 && !isinf(p_accum.y)) ? p_accum.x / p_accum.y : 0.5;
 	float mean = (!isnan(raw) && !isinf(raw)) ? clamp(raw, 0.0, 1.0) : 0.5;
-	return mean * (1.0 - mean) / count + 1.0 / (count * count);
+	return (mean * (1.0 - mean) + inv_count) * inv_count;
 }
 
 float tail_noise(float p_value, float p_count) {
 	float count = max(min(p_count, max(params.history_cap, 1.0)), 1e-3);
+	float inv_count = 1.0 / count;
 	float v = clamp(p_value, 0.0, 1.0);
-	return max(v * (1.0 - v), 0.125) / count + 1.0 / (count * count);
+	return (max(v * (1.0 - v), 0.125) + inv_count) * inv_count;
 }
 
 float range_weight(float p_own, float p_other, float p_noise) {
@@ -279,7 +283,7 @@ void main() {
 #ifdef MODE_SECOND
 		float own_seen = imageLoad(in_image, ivec3(pixel, int(i))).r;
 		if (own_seen > 0.0) {
-			own_value[i] = (own_seen - NO_EVIDENCE_GAP) / (1.0 - NO_EVIDENCE_GAP);
+			own_value[i] = (own_seen - NO_EVIDENCE_GAP) * INV_NO_EVIDENCE_SCALE;
 		}
 #endif
 	}
@@ -311,7 +315,7 @@ void main() {
 			valid = valid && tile_slot(center_texel, i) != 0u;
 #endif
 			if (valid) {
-				own_value[i] = clamp((own_seen - NO_EVIDENCE_GAP) / (1.0 - NO_EVIDENCE_GAP), 0.0, 1.0);
+				own_value[i] = clamp((own_seen - NO_EVIDENCE_GAP) * INV_NO_EVIDENCE_SCALE, 0.0, 1.0);
 				own_noise[i] = tail_noise(own_value[i], pass2_count);
 			} else {
 				own_value[i] = 0.5;
@@ -372,15 +376,17 @@ void main() {
 					vec2 accum = imageLoad(accum_image, ivec3(at, int(j))).rg;
 					if (accum.y > 0.0) {
 						float value = accum.x / accum.y;
-						float evidence = weight * min(accum.y, params.history_cap) * range_weight(own_value[i], value, own_noise[i] + sampling_noise(accum));
+						float rw = (dx == 0 && dy == 0) ? 1.0 : range_weight(own_value[i], value, own_noise[i] + sampling_noise(accum));
+						float evidence = weight * min(accum.y, params.history_cap) * rw;
 						sum[i] += evidence * value;
 						total[i] += evidence;
 					}
 #else
 					float seen = imageLoad(in_image, ivec3(at, int(j))).r;
 					if (seen > 0.0) {
-						float value = (seen - NO_EVIDENCE_GAP) / (1.0 - NO_EVIDENCE_GAP);
-						float kept = weight * range_weight(own_value[i], value, own_noise[i] + sampling_noise(imageLoad(accum_image, ivec3(at, int(j))).rg));
+						float value = (seen - NO_EVIDENCE_GAP) * INV_NO_EVIDENCE_SCALE;
+						float rw = (dx == 0 && dy == 0) ? 1.0 : range_weight(own_value[i], value, own_noise[i] + sampling_noise(imageLoad(accum_image, ivec3(at, int(j))).rg));
+						float kept = weight * rw;
 						sum[i] += kept * value;
 						total[i] += kept;
 					}
@@ -425,7 +431,7 @@ void main() {
 				for (uint c = 0u; c < 3u; c++) {
 					float seen = imageLoad(in_image, ivec3(at, int(rest_layer + c))).r;
 					if (seen > 0.0) {
-						sum[rest_layer + c] += base * clamp((seen - NO_EVIDENCE_GAP) / (1.0 - NO_EVIDENCE_GAP), 0.0, 1.0);
+						sum[rest_layer + c] += base * clamp((seen - NO_EVIDENCE_GAP) * INV_NO_EVIDENCE_SCALE, 0.0, 1.0);
 						total[rest_layer + c] += base;
 					}
 				}
@@ -438,8 +444,9 @@ void main() {
 #endif
 						float seen = imageLoad(in_image, ivec3(at, int(i))).r;
 						if (seen > 0.0) {
-							float value = clamp((seen - NO_EVIDENCE_GAP) / (1.0 - NO_EVIDENCE_GAP), 0.0, 1.0);
-							float kept = base * range_weight(own_value[i], value, own_noise[i] + tail_noise(value, pass2_count));
+							float value = clamp((seen - NO_EVIDENCE_GAP) * INV_NO_EVIDENCE_SCALE, 0.0, 1.0);
+							float rw = (dx == 0 && dy == 0) ? 1.0 : range_weight(own_value[i], value, own_noise[i] + tail_noise(value, pass2_count));
+							float kept = base * rw;
 							sum[i] += kept * value;
 							total[i] += kept;
 						}

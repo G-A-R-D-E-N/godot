@@ -33,6 +33,7 @@
 #include "core/templates/local_vector.h"
 #include "core/templates/sort_array.h"
 
+#include <atomic>
 #include <cstdint>
 
 #if defined(_MSC_VER) && (defined(_M_IX86) || (defined(_M_X64) && !defined(_M_ARM64EC)))
@@ -72,12 +73,7 @@ struct FlatSortEntryComparator {
 };
 
 template <typename TElement>
-static _FORCE_INLINE_ void sort_by_key_flat(TElement **p_elements, uint32_t p_size, LocalVector<FlatSortEntry<TElement>> &p_scratch) {
-	if (p_size <= 1) {
-		return;
-	}
-	p_scratch.resize_uninitialized(p_size);
-	FlatSortEntry<TElement> *dst = p_scratch.ptr();
+static _FORCE_INLINE_ void fill_flat_sort_entries(TElement *const *p_elements, uint32_t p_size, FlatSortEntry<TElement> *dst, bool p_depth_last) {
 	for (uint32_t i = 0; i < p_size; i++) {
 		if (i + 4 < p_size) {
 			RFC_PREFETCH(p_elements[i + 4]);
@@ -97,14 +93,108 @@ static _FORCE_INLINE_ void sort_by_key_flat(TElement **p_elements, uint32_t p_si
 				(uint64_t(e->surface_format_hash) << 16);
 		dst[i].high_key = (k2 & 0xFFFFFFFFFF000000ULL) | pipe_state;
 		dst[i].mid_key = ((k2 & 0xFFFFFFULL) << 40) | ((k1 >> 24) & 0xFFFFFFFFFFULL);
-		dst[i].low_key = k1 & 0xFFFFFFULL;
+		dst[i].low_key = p_depth_last ? (((k1 & 0xFF0FFFULL) << 4) | ((k1 >> 12) & 0xFULL)) : (k1 & 0xFFFFFFULL);
 		dst[i].owner = reinterpret_cast<uintptr_t>(inst);
 		dst[i].elem = e;
 	}
+}
+
+template <typename TElement>
+static _FORCE_INLINE_ void sort_by_key_flat(TElement **p_elements, uint32_t p_size, LocalVector<FlatSortEntry<TElement>> &p_scratch, bool p_depth_last = false) {
+	if (p_size <= 1) {
+		return;
+	}
+	p_scratch.resize_uninitialized(p_size);
+	FlatSortEntry<TElement> *dst = p_scratch.ptr();
+	fill_flat_sort_entries(p_elements, p_size, dst, p_depth_last);
 	SortArray<FlatSortEntry<TElement>, FlatSortEntryComparator<TElement>> sorter;
 	sorter.sort(dst, p_size);
 	for (uint32_t i = 0; i < p_size; i++) {
 		p_elements[i] = dst[i].elem;
+	}
+}
+
+struct LastOrder {
+	LocalVector<uint32_t> slots;
+	LocalVector<uint32_t> kept;
+	LocalVector<uint32_t> moved;
+	uint32_t count = 0;
+};
+
+template <typename TElement>
+struct FlatSortIndexComparator {
+	const FlatSortEntry<TElement> *entries = nullptr;
+	_FORCE_INLINE_ bool operator()(uint32_t p_a, uint32_t p_b) const {
+		return FlatSortEntryComparator<TElement>()(entries[p_a], entries[p_b]);
+	}
+};
+
+template <typename TElement>
+static void sort_by_key_from_last_order(TElement **p_elements, uint32_t p_size, LocalVector<FlatSortEntry<TElement>> &p_scratch, LastOrder &r_order, bool p_depth_last) {
+	static constexpr uint32_t NONE = UINT32_MAX;
+	p_scratch.resize_uninitialized(p_size);
+	FlatSortEntry<TElement> *entries = p_scratch.ptr();
+	fill_flat_sort_entries(p_elements, p_size, entries, p_depth_last);
+
+	const uint32_t slot_count = r_order.count;
+	r_order.slots.resize(slot_count);
+	r_order.kept.resize(p_size);
+	r_order.moved.resize(p_size);
+	uint32_t *slots = r_order.slots.ptr();
+	uint32_t *kept = r_order.kept.ptr();
+	uint32_t *moved = r_order.moved.ptr();
+	uint32_t kept_count = 0;
+	uint32_t moved_count = 0;
+	if (slot_count > 0) {
+		memset(slots, 0xFF, sizeof(uint32_t) * slot_count);
+	}
+	for (uint32_t i = 0; i < p_size; i++) {
+		const uint32_t position = entries[i].elem->sorted_position;
+		if (position < slot_count && slots[position] == NONE) {
+			slots[position] = i;
+		} else {
+			moved[moved_count++] = i;
+		}
+	}
+
+	FlatSortIndexComparator<TElement> before;
+	before.entries = entries;
+	for (uint32_t s = 0; s < slot_count; s++) {
+		const uint32_t i = slots[s];
+		if (i == NONE) {
+			continue;
+		}
+		if (kept_count == 0 || before(kept[kept_count - 1], i)) {
+			kept[kept_count++] = i;
+		} else if (kept_count == 1 || before(kept[kept_count - 2], i)) {
+			moved[moved_count++] = kept[kept_count - 1];
+			kept[kept_count - 1] = i;
+		} else {
+			moved[moved_count++] = i;
+		}
+	}
+
+	r_order.count = p_size;
+	if (moved_count > p_size / 4) {
+		SortArray<FlatSortEntry<TElement>, FlatSortEntryComparator<TElement>> sorter;
+		sorter.sort(entries, p_size);
+		for (uint32_t i = 0; i < p_size; i++) {
+			p_elements[i] = entries[i].elem;
+			p_elements[i]->sorted_position = i;
+		}
+		return;
+	}
+
+	SortArray<uint32_t, FlatSortIndexComparator<TElement>> sorter;
+	sorter.compare = before;
+	sorter.sort(moved, moved_count);
+	uint32_t k = 0;
+	uint32_t m = 0;
+	for (uint32_t i = 0; i < p_size; i++) {
+		const bool take_moved = k == kept_count || (m < moved_count && before(moved[m], kept[k]));
+		TElement *e = entries[take_moved ? moved[m++] : kept[k++]].elem;
+		p_elements[i] = e;
+		e->sorted_position = i;
 	}
 }
 
@@ -307,7 +397,7 @@ _FORCE_INLINE_ VertexCacheResult<TVertexFormat> resolve_cached_va(TMeshStorage *
 	RID va;
 	TVertexFormat vf;
 	p_ms->mesh_surface_get_vertex_arrays_and_format(p_key.mesh_surface, p_key.input_mask, p_key.mv, p_key.pt, va, vf);
-	fva.surface = p_key.mesh_surface;
+	fva.surface = likely(va.is_valid()) ? p_key.mesh_surface : nullptr;
 	fva.input_mask = p_key.input_mask;
 	fva.flags = flags;
 	fva.vertex_array_rd = va;
@@ -321,6 +411,7 @@ _FORCE_INLINE_ bool resolve_surface_indirect(TMeshStorage *p_ms, TSurf *p_surf, 
 		p_surf->indirect_flags = (p_ms->mesh_surface_has_indirect_draw(p_surf->surface) ? 1u : 0u) |
 				(p_ms->mesh_surface_has_indirect_draw_pass2(p_surf->surface) ? 2u : 0u) |
 				((p_surf->surface_shadow && p_ms->mesh_surface_has_indirect_draw_shadow(p_surf->surface_shadow)) ? 4u : 0u);
+		std::atomic_thread_fence(std::memory_order_release);
 		p_surf->indirect_gen = p_gen;
 	}
 	if (p_shadow_pass) {
@@ -334,8 +425,14 @@ _FORCE_INLINE_ void init_surface_fast_fields(TMeshStorage *p_ms, TSurf *p_sd) {
 	const uint64_t f = p_ms->mesh_surface_get_format(p_sd->surface);
 	const uint64_t h = f ^ (f >> 16) ^ (f >> 32) ^ (f >> 48);
 	p_sd->surface_format_hash = uint8_t((h ^ (h >> 8)) & 0xFFu);
-	p_sd->index_array_lod0 = p_ms->mesh_surface_get_index_array(p_sd->surface, 0);
-	p_sd->index_array_shadow_lod0 = p_ms->mesh_surface_get_index_array(p_sd->surface_shadow, 0);
+	p_sd->index_array_lod0 = p_ms->mesh_surface_waits_for_buffers(p_sd->surface) ? RID() : p_ms->mesh_surface_get_index_array(p_sd->surface, 0);
+	p_sd->index_array_shadow_lod0 = p_ms->mesh_surface_waits_for_buffers(p_sd->surface_shadow) ? RID() : p_ms->mesh_surface_get_index_array(p_sd->surface_shadow, 0);
+}
+
+template <typename TMeshStorage, typename TSurf>
+_FORCE_INLINE_ RID get_lod0_index_array(TMeshStorage *p_ms, const TSurf *p_surf, bool p_shadow) {
+	const RID index_array = p_shadow ? p_surf->index_array_shadow_lod0 : p_surf->index_array_lod0;
+	return likely(index_array.is_valid()) ? index_array : p_ms->mesh_surface_get_index_array(p_shadow ? p_surf->surface_shadow : p_surf->surface, 0);
 }
 
 template <typename TParticlesStorage, typename TMeshStorage, typename TSurf, typename TPush>

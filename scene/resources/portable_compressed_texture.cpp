@@ -31,10 +31,19 @@
 #include "portable_compressed_texture.h"
 
 #include "core/config/project_settings.h"
+#include "core/io/file_access.h"
 #include "core/io/marshalls.h"
+#include "core/io/resource_loader.h"
+#include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
 #include "scene/resources/bit_map.h"
 #include "servers/rendering/rendering_server.h"
+
+#include "modules/modules_enabled.gen.h"
+
+#ifdef MODULE_TEXTURE_STREAMING_ENABLED
+#include "modules/texture_streaming/texture_streaming.h"
+#endif
 
 static const char *compression_mode_names[7] = {
 	"Lossless", "Lossy", "Basis Universal", "S3TC", "ETC2", "BPTC", "ASTC"
@@ -53,14 +62,34 @@ static PortableCompressedTexture2D::CompressionMode get_expected_compression_mod
 	ERR_FAIL_V(PortableCompressedTexture2D::COMPRESSION_MODE_LOSSLESS);
 }
 
+static bool pack_raw_image(const Ref<Image> &p_image, const String &p_path) {
+	const int64_t size = p_image->get_data_size();
+	const uint8_t *data = p_image->ptr();
+	Image::UsedChannels channels = Image::USED_CHANNELS_RGB;
+	if (p_image->get_format() == Image::FORMAT_RGBA8) {
+		uint8_t alpha = 255;
+		for (int64_t i = 3; i < size; i += 4) {
+			alpha &= data[i];
+		}
+		channels = alpha == 255 ? Image::USED_CHANNELS_RGB : Image::USED_CHANNELS_RGBA;
+	}
+	Image::_image_compress_bc_func(p_image.ptr(), channels);
+	return p_image->is_compressed();
+}
+
 void PortableCompressedTexture2D::_set_data(const Vector<uint8_t> &p_data) {
+	_apply_data(p_data, texture.is_null());
+}
+
+void PortableCompressedTexture2D::_apply_data(const Vector<uint8_t> &p_data, bool p_can_stream) {
 	if (p_data.is_empty()) {
 		return; //nothing to do
 	}
 
 	const uint8_t *data = p_data.ptr();
 	uint32_t data_size = p_data.size();
-	ERR_FAIL_COND(data_size < 20);
+	ERR_FAIL_COND(data_size < HEADER_SIZE);
+	_stop_streaming();
 	compression_mode = CompressionMode(decode_uint16(data));
 	DataFormat data_format = DataFormat(decode_uint16(data + 2));
 	format = Image::Format(decode_uint32(data + 4));
@@ -69,10 +98,13 @@ void PortableCompressedTexture2D::_set_data(const Vector<uint8_t> &p_data) {
 	size.height = decode_uint32(data + 16);
 	mipmaps = mipmap_count > 1;
 
-	data += 20;
-	data_size -= 20;
+	data += HEADER_SIZE;
+	data_size -= HEADER_SIZE;
 
 	Ref<Image> image;
+	uint32_t first_mip = 0;
+	uint32_t last_mip = 0;
+	bool streams = false;
 
 	switch (compression_mode) {
 		case COMPRESSION_MODE_LOSSLESS:
@@ -120,7 +152,32 @@ void PortableCompressedTexture2D::_set_data(const Vector<uint8_t> &p_data) {
 		case COMPRESSION_MODE_ETC2:
 		case COMPRESSION_MODE_BPTC:
 		case COMPRESSION_MODE_ASTC: {
-			image.instantiate(size.width, size.height, mipmaps, format, p_data.slice(20));
+			const int width = int(size.width);
+			const int height = int(size.height);
+			while (last_mip + 1 < mipmap_count && (MIN(width, height) >> (last_mip + 1)) >= 4 && ((width >> (last_mip + 1)) & 3) == 0 && ((height >> (last_mip + 1)) & 3) == 0) {
+				last_mip++;
+			}
+			const int max_size = GLOBAL_GET_CACHED(int, "rendering/textures/portable_compressed/max_size");
+			if (max_size > 0) {
+				while (first_mip < last_mip && (MAX(width, height) >> first_mip) > max_size) {
+					first_mip++;
+				}
+			}
+			uint32_t skipped_mipmaps = first_mip;
+			const bool packs_raw = compression_mode == COMPRESSION_MODE_S3TC && (format == Image::FORMAT_RGB8 || format == Image::FORMAT_RGBA8) && (width & 3) == 0 && (height & 3) == 0 && Image::_image_compress_bc_func != nullptr && GLOBAL_GET_CACHED(bool, "rendering/textures/portable_compressed/pack_raw_data");
+#ifdef MODULE_TEXTURE_STREAMING_ENABLED
+			if (!packs_raw && p_can_stream && first_mip < last_mip && _find_in_file(p_data)) {
+				streams = true;
+				skipped_mipmaps = CLAMP(TextureStreaming::get_singleton()->get_initial_mip(), first_mip, last_mip);
+				streamed_file.mip = skipped_mipmaps;
+				streamed_file.first_mip = first_mip;
+			}
+#endif
+			const int64_t skipped_bytes = skipped_mipmaps > 0 ? Image::get_image_mipmap_offset(size.width, size.height, format, skipped_mipmaps) : 0;
+			image.instantiate(int(size.width) >> skipped_mipmaps, int(size.height) >> skipped_mipmaps, mipmaps, format, p_data.slice(HEADER_SIZE + skipped_bytes));
+			if (packs_raw && image->get_format() == format && pack_raw_image(image, get_path())) {
+				format = image->get_format();
+			}
 		} break;
 	}
 	ERR_FAIL_COND(image.is_null());
@@ -137,11 +194,106 @@ void PortableCompressedTexture2D::_set_data(const Vector<uint8_t> &p_data) {
 	RenderingServer::get_singleton()->texture_set_size_override(texture, size_override.width, size_override.height);
 	alpha_cache.unref();
 
+#ifdef MODULE_TEXTURE_STREAMING_ENABLED
+	if (streams) {
+		streaming_state = TextureStreaming::get_singleton()->texture_configure_streaming(texture, format, size.width, size.height, first_mip + 1, last_mip + 1, callable_mp(this, &PortableCompressedTexture2D::_stream_to_mip), streamed_file.mip);
+	}
+#endif
+
 	if (keep_all_compressed_buffers || keep_compressed_buffer) {
 		compressed_buffer = p_data;
 	} else {
 		compressed_buffer.clear();
 	}
+}
+
+bool PortableCompressedTexture2D::_find_in_file(const Vector<uint8_t> &p_data) {
+#ifdef MODULE_TEXTURE_STREAMING_ENABLED
+	static constexpr uint32_t SEARCHED_BYTES = 65536;
+	static constexpr uint32_t COMPARED_BYTES = HEADER_SIZE + 44;
+	const TextureStreaming *streaming = TextureStreaming::get_singleton();
+	const String resource_path = get_path();
+	if (streaming == nullptr || !streaming->streams_portable_compressed() || resource_path.is_empty() || resource_path.contains("::") || p_data.size() < COMPARED_BYTES) {
+		return false;
+	}
+
+	if (!GLOBAL_GET_CACHED(bool, "rendering/textures/streaming/stream_uncached_files") && !ResourceCache::has(resource_path)) {
+		return false;
+	}
+
+	const String path = ResourceLoader::path_remap(resource_path);
+	Ref<FileAccess> file = FileAccess::open(path, FileAccess::READ);
+	if (file.is_null()) {
+		return false;
+	}
+	Vector<uint8_t> start;
+	start.resize(MIN(file->get_length(), uint64_t(SEARCHED_BYTES)));
+	start.resize(file->get_buffer(start.ptrw(), start.size()));
+	if (start.size() < 4 || memcmp(start.ptr(), "RSRC", 4) != 0) {
+		return false;
+	}
+
+	uint8_t wanted[4 + COMPARED_BYTES];
+	encode_uint32(uint32_t(p_data.size()), wanted);
+	memcpy(wanted + 4, p_data.ptr(), COMPARED_BYTES);
+	for (int64_t i = 4; i + int64_t(sizeof(wanted)) <= start.size(); i++) {
+		if (memcmp(start.ptr() + i, wanted, sizeof(wanted)) != 0) {
+			continue;
+		}
+		const uint64_t payload_offset = uint64_t(i) + 4 + HEADER_SIZE;
+		const uint32_t payload_size = uint32_t(p_data.size()) - HEADER_SIZE;
+		if (payload_offset + payload_size > file->get_length()) {
+			return false;
+		}
+		streamed_file.path = path;
+		streamed_file.payload_offset = payload_offset;
+		streamed_file.payload_size = payload_size;
+		memcpy(streamed_file.header, p_data.ptr(), HEADER_SIZE);
+		return true;
+	}
+#endif
+	return false;
+}
+
+Ref<Image> PortableCompressedTexture2D::_load_from_mip(uint32_t p_mip) const {
+	const int width = int(decode_uint32(streamed_file.header + 12));
+	const int height = int(decode_uint32(streamed_file.header + 16));
+	const Image::Format file_format = Image::Format(decode_uint32(streamed_file.header + 4));
+	const int64_t skipped_bytes = p_mip > 0 ? Image::get_image_mipmap_offset(width, height, file_format, p_mip) : 0;
+	ERR_FAIL_COND_V(skipped_bytes >= int64_t(streamed_file.payload_size), Ref<Image>());
+
+	Ref<FileAccess> file = FileAccess::open(streamed_file.path, FileAccess::READ);
+	ERR_FAIL_COND_V_MSG(file.is_null(), Ref<Image>(), vformat("Cannot open '%s' to load mipmap %d.", streamed_file.path, p_mip));
+	uint8_t header[HEADER_SIZE];
+	file->seek(streamed_file.payload_offset - HEADER_SIZE);
+	ERR_FAIL_COND_V_MSG(file->get_buffer(header, HEADER_SIZE) != HEADER_SIZE || memcmp(header, streamed_file.header, HEADER_SIZE) != 0, Ref<Image>(), vformat("'%s' changed since it was loaded.", streamed_file.path));
+
+	Vector<uint8_t> bytes;
+	bytes.resize(int64_t(streamed_file.payload_size) - skipped_bytes);
+	file->seek(streamed_file.payload_offset + uint64_t(skipped_bytes));
+	ERR_FAIL_COND_V_MSG(int64_t(file->get_buffer(bytes.ptrw(), bytes.size())) != bytes.size(), Ref<Image>(), vformat("Cannot read mipmap %d of '%s'.", p_mip, streamed_file.path));
+	return memnew(Image(width >> p_mip, height >> p_mip, true, file_format, bytes));
+}
+
+bool PortableCompressedTexture2D::_stream_to_mip(uint8_t p_mip) {
+	const Ref<Image> image = _load_from_mip(p_mip);
+	if (image.is_null() || image->is_empty()) {
+		return false;
+	}
+	RenderingServer *rs = RenderingServer::get_singleton();
+	const RID new_texture = rs->texture_2d_create(image);
+	ERR_FAIL_COND_V(new_texture.is_null(), false);
+	rs->texture_replace_compatible(texture, new_texture);
+	return true;
+}
+
+void PortableCompressedTexture2D::_stop_streaming() {
+#ifdef MODULE_TEXTURE_STREAMING_ENABLED
+	if (streaming_state.is_valid() && TextureStreaming::get_singleton() != nullptr) {
+		TextureStreaming::get_singleton()->texture_remove(streaming_state);
+	}
+#endif
+	streaming_state = RID();
 }
 
 PortableCompressedTexture2D::CompressionMode PortableCompressedTexture2D::get_compression_mode() const {
@@ -235,7 +387,7 @@ void PortableCompressedTexture2D::create_from_image(const Ref<Image> &p_image, C
 		} break;
 	}
 
-	_set_data(buffer);
+	_apply_data(buffer, false);
 }
 
 Image::Format PortableCompressedTexture2D::get_format() const {
@@ -244,6 +396,9 @@ Image::Format PortableCompressedTexture2D::get_format() const {
 
 Ref<Image> PortableCompressedTexture2D::get_image() const {
 	if (image_stored) {
+		if (streaming_state.is_valid()) {
+			return _load_from_mip(streamed_file.first_mip);
+		}
 		return RenderingServer::get_singleton()->texture_2d_get(texture);
 	} else {
 		return Ref<Image>();
@@ -399,6 +554,7 @@ void PortableCompressedTexture2D::_bind_methods() {
 }
 
 PortableCompressedTexture2D::~PortableCompressedTexture2D() {
+	_stop_streaming();
 	if (texture.is_valid()) {
 		ERR_FAIL_NULL(RenderingServer::get_singleton());
 		RenderingServer::get_singleton()->free_rid(texture);

@@ -36,6 +36,7 @@
 #include "drivers/vulkan/rendering_context_driver_vulkan.h"
 #include "drivers/vulkan/rendering_shader_container_vulkan.h"
 #include "drivers/vulkan/vulkan_atomic64_ext.h"
+#include "drivers/vulkan/vulkan_dxgi_present.h"
 #include "drivers/vulkan/vulkan_mesh_shader_ext.h"
 #include "drivers/vulkan/vulkan_omm_types.h"
 #include "drivers/vulkan/vulkan_ser_types.h"
@@ -171,7 +172,10 @@ class RenderingDeviceDriverVulkan : public RenderingDeviceDriver {
 	RenderingShaderContainerFormatVulkan shader_container_format;
 	bool buffer_device_address_support = false;
 	bool draw_indirect_count_support = false;
+	bool dxgi_present_support = false;
 	bool memory_budget_support = false;
+	static constexpr uint32_t OWN_MEMORY_MIN_SIZE = 4 * 1024 * 1024;
+	VmaAllocationCreateFlags memory_strategy = 0;
 	bool vulkan_memory_model_support = false;
 	bool vulkan_memory_model_device_scope_support = false;
 	VulkanAtomic64Ext::Capabilities atomic64_caps;
@@ -204,6 +208,7 @@ class RenderingDeviceDriverVulkan : public RenderingDeviceDriver {
 	};
 
 	PendingFlushes pending_flushes;
+	BinaryMutex pending_flushes_mutex;
 
 	struct PipelineStatistics {
 		Ref<FileAccess> file_access;
@@ -273,6 +278,7 @@ public:
 
 	struct BufferDynamicInfo : BufferInfo {
 		uint8_t *persistent_ptr = nullptr;
+		uint32_t copies = 1;
 #ifdef DEBUG_ENABLED
 		// For tracking that a persistent buffer isn't mapped twice in the same frame.
 		uint64_t last_frame_mapped = 0;
@@ -305,6 +311,7 @@ public:
 			VmaAllocationInfo info = {};
 		} allocation; // All 0/null if just a view.
 		bool is_subsampled = false;
+		bool has_own_block = false;
 #ifdef DEBUG_ENABLED
 		bool created_from_extension = false;
 		bool transient = false;
@@ -397,9 +404,12 @@ private:
 		LocalVector<VkSemaphore> image_semaphores;
 		LocalVector<SwapChain *> image_semaphores_swap_chains;
 		LocalVector<uint32_t> pending_semaphores_for_execute;
+		bool keep_image_waits = false;
 		LocalVector<uint32_t> pending_semaphores_for_fence;
 		LocalVector<uint32_t> free_image_semaphores;
 		LocalVector<Pair<Fence *, uint32_t>> image_semaphores_for_fences;
+		LocalVector<Pair<VkSemaphore, uint64_t>> pending_timeline_waits;
+		BinaryMutex semaphores_mutex;
 		uint32_t queue_family = 0;
 		uint32_t queue_index = 0;
 	};
@@ -408,6 +418,7 @@ public:
 	virtual CommandQueueID command_queue_create(CommandQueueFamilyID p_cmd_queue_family, bool p_identify_as_main_queue = false) override final;
 	virtual Error command_queue_execute_and_present(CommandQueueID p_cmd_queue, VectorView<SemaphoreID> p_wait_semaphores, VectorView<CommandBufferID> p_cmd_buffers, VectorView<SemaphoreID> p_cmd_semaphores, FenceID p_cmd_fence, VectorView<SwapChainID> p_swap_chains) override final;
 	virtual void command_queue_free(CommandQueueID p_cmd_queue) override final;
+	virtual void command_queue_keep_image_waits(CommandQueueID p_cmd_queue) override final;
 
 private:
 	// ----- POOL -----
@@ -416,7 +427,9 @@ private:
 		VkCommandPool vk_command_pool = VK_NULL_HANDLE;
 		CommandBufferType buffer_type = COMMAND_BUFFER_TYPE_PRIMARY;
 		LocalVector<CommandBufferInfo *> command_buffers_created;
+		uint64_t trimmed_msec = 0;
 	};
+	uint32_t trim_command_pools_msec = 0;
 
 public:
 	virtual CommandPoolID command_pool_create(CommandQueueFamilyID p_cmd_queue_family, CommandBufferType p_cmd_buffer_type) override final;
@@ -459,6 +472,12 @@ private:
 		RenderPassID render_pass;
 		int pre_transform_rotation_degrees = 0;
 		uint32_t image_index = 0;
+		uint32_t own_present_family = UINT32_MAX;
+		VulkanDxgiPresent *dxgi_present = nullptr;
+		bool dxgi_present_failed = false;
+		Size2i stretched_size;
+		CommandQueue *dxgi_command_queue = nullptr;
+		Queue *last_present_queue = nullptr;
 #ifdef ANDROID_ENABLED
 		uint64_t refresh_duration = 0;
 #endif
@@ -466,6 +485,8 @@ private:
 
 	bool _determine_swap_chain_format(RenderingContextDriver::SurfaceID p_surface, VkFormat &r_format, VkColorSpaceKHR &r_color_space, RDD::ColorSpace &r_rdd_color_space);
 	void _swap_chain_release(SwapChain *p_swap_chain);
+	void _free_dxgi_present(SwapChain *p_swap_chain);
+	bool _resize_dxgi_present(SwapChain *p_swap_chain, VkExtent2D &r_extent, uint32_t p_images, VkPresentModeKHR p_present_mode, bool p_opaque);
 
 public:
 	virtual SwapChainID swap_chain_create(RenderingContextDriver::SurfaceID p_surface) override final;
@@ -473,6 +494,7 @@ public:
 	virtual FramebufferID swap_chain_acquire_framebuffer(CommandQueueID p_cmd_queue, SwapChainID p_swap_chain, bool &r_resize_required) override final;
 	virtual RenderPassID swap_chain_get_render_pass(SwapChainID p_swap_chain) override final;
 	virtual int swap_chain_get_pre_rotation_degrees(SwapChainID p_swap_chain) override final;
+	virtual Size2i swap_chain_get_stretched_size(SwapChainID p_swap_chain) override final;
 	virtual DataFormat swap_chain_get_format(SwapChainID p_swap_chain) override final;
 	virtual ColorSpace swap_chain_get_color_space(SwapChainID p_swap_chain) override final;
 	virtual bool swap_chain_get_hdr_output_supported(SwapChainID p_swap_chain) override final;
@@ -493,6 +515,7 @@ private:
 		// Only filled in by a framebuffer created by a swap chain. Unused otherwise.
 		VkImage swap_chain_image = VK_NULL_HANDLE;
 		VkImageSubresourceRange swap_chain_image_subresource_range = {};
+		uint32_t dxgi_queue_family = UINT32_MAX;
 		bool swap_chain_acquired = false;
 	};
 
@@ -550,13 +573,22 @@ private:
 		}
 	};
 
-	using DescriptorSetPools = RBMap<DescriptorSetPoolKey, HashMap<VkDescriptorPool, uint32_t>>;
+	struct DescriptorPoolSets {
+		uint32_t used = 0;
+		uint32_t capacity = 0;
+	};
+
+	using DescriptorSetPools = RBMap<DescriptorSetPoolKey, HashMap<VkDescriptorPool, DescriptorPoolSets>>;
 	DescriptorSetPools descriptor_set_pools;
 	uint32_t max_descriptor_sets_per_pool = 0;
+	uint32_t max_descriptor_sets_per_grown_pool = 0;
 
 	HashMap<int, DescriptorSetPools> linear_descriptor_set_pools;
 	bool linear_descriptor_pools_enabled = true;
-	VkDescriptorPool _descriptor_set_pool_create(const DescriptorSetPoolKey &p_key, bool p_linear_pool);
+	static constexpr uint32_t LARGE_TEXTURE_ARRAY = 1024u;
+	static constexpr uint32_t LARGE_TEXTURE_ARRAY_SETS_PER_POOL = 4u;
+	uint32_t _descriptor_set_pool_capacity(const DescriptorSetPoolKey &p_key, uint32_t p_sets_in_use) const;
+	VkDescriptorPool _descriptor_set_pool_create(const DescriptorSetPoolKey &p_key, bool p_linear_pool, uint32_t p_sets_per_pool);
 	void _descriptor_set_pool_unreference(DescriptorSetPools::Iterator p_pool_sets_it, VkDescriptorPool p_vk_descriptor_pool, int p_linear_pool_index);
 
 	// Global flag to toggle usage of immutable sampler when creating pipeline layouts.
@@ -578,6 +610,8 @@ public:
 	virtual void linear_uniform_set_pools_reset(int p_linear_pool_index) override final;
 	virtual void uniform_set_free(UniformSetID p_uniform_set) override final;
 	virtual bool uniform_sets_have_linear_pools() const override final;
+	virtual bool uniform_sets_can_update_textures() const override final { return true; }
+	virtual void uniform_set_update_textures(UniformSetID p_uniform_set, uint32_t p_binding, VectorView<uint32_t> p_indices, VectorView<TextureID> p_textures) override final;
 	virtual uint32_t uniform_sets_get_dynamic_offsets(VectorView<UniformSetID> p_uniform_sets, ShaderID p_shader, uint32_t p_first_set_index, uint32_t p_set_count) const override final;
 
 	// ----- COMMANDS -----
@@ -619,10 +653,27 @@ private:
 	struct PipelineCache {
 		PipelineCacheHeader header = {};
 		VkPipelineCache vk_cache = VK_NULL_HANDLE;
+		VkPipelineCache vk_new_cache = VK_NULL_HANDLE;
 	};
 
 	static int caching_instance_count;
 	PipelineCache pipelines_cache;
+	VkPipelineCache _pipeline_cache_from_data(const Vector<uint8_t> &p_data);
+	_FORCE_INLINE_ VkPipelineCache _pipeline_cache_to_save() const { return pipelines_cache.vk_new_cache != VK_NULL_HANDLE ? pipelines_cache.vk_new_cache : pipelines_cache.vk_cache; }
+
+	template <typename CreateInfo, typename Create>
+	_FORCE_INLINE_ VkResult _create_pipeline_from_stores(CreateInfo &r_create_info, Create p_create) {
+		if (pipelines_cache.vk_new_cache != VK_NULL_HANDLE) {
+			r_create_info.flags |= VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT;
+			const VkResult err = p_create(pipelines_cache.vk_cache);
+			r_create_info.flags &= ~VkPipelineCreateFlags(VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT);
+			if (err != VK_PIPELINE_COMPILE_REQUIRED) {
+				return err;
+			}
+			return p_create(pipelines_cache.vk_new_cache);
+		}
+		return p_create(pipelines_cache.vk_cache);
+	}
 	String pipeline_cache_id;
 	HashMap<uint64_t, bool> has_comp_alpha;
 
@@ -639,6 +690,8 @@ public:
 	virtual void pipeline_cache_free() override final;
 	virtual size_t pipeline_cache_query_size() override final;
 	virtual Vector<uint8_t> pipeline_cache_serialize() override final;
+	virtual bool pipeline_cache_keep_new_apart(const Vector<uint8_t> &p_data) override final;
+	virtual bool pipeline_cache_join_new() override final;
 
 	/*******************/
 	/**** RENDERING ****/

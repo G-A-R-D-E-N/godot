@@ -30,6 +30,7 @@
 
 #include "mesh.h"
 
+#include "core/config/project_settings.h"
 #include "core/math/convex_hull.h"
 #include "core/object/class_db.h"
 #include "core/templates/pair.h"
@@ -1538,6 +1539,68 @@ PackedStringArray ArrayMesh::_get_blend_shape_names() const {
 	return sarr;
 }
 
+BinaryMutex ArrayMesh::SurfaceCopy::mutex;
+SelfList<ArrayMesh::SurfaceCopy>::List ArrayMesh::SurfaceCopy::kept;
+uint64_t ArrayMesh::SurfaceCopy::total_bytes = 0;
+
+bool ArrayMesh::SurfaceCopy::read(RenderingServerTypes::SurfaceData &r_data) const {
+	MutexLock lock(mutex);
+	if (!element.in_list()) {
+		return false;
+	}
+	r_data = data;
+	return true;
+}
+
+ArrayMesh::SurfaceCopy::~SurfaceCopy() {
+	MutexLock lock(mutex);
+	if (element.in_list()) {
+		kept.remove(&element);
+		total_bytes -= bytes;
+	}
+}
+
+Ref<ArrayMesh::SurfaceCopy> ArrayMesh::_copy_surface(const RenderingServerTypes::SurfaceData &p_data) {
+	const uint64_t max_bytes = uint64_t(MAX(0, GLOBAL_GET_CACHED(int, "rendering/limits/mesh/kept_surface_max_kb"))) * 1024;
+	if (max_bytes == 0 || (p_data.format & (uint64_t(RSE::ARRAY_FLAG_USE_DYNAMIC_UPDATE) | uint64_t(RSE::ARRAY_FLAG_USE_STORAGE_BUFFER))) || (p_data.format & (uint64_t(RSE::ARRAY_FLAG_FORMAT_VERSION_MASK) << RSE::ARRAY_FLAG_FORMAT_VERSION_SHIFT)) != uint64_t(RSE::ARRAY_FLAG_FORMAT_CURRENT_VERSION)) {
+		return Ref<SurfaceCopy>();
+	}
+	uint64_t bytes = uint64_t(p_data.vertex_data.size()) + p_data.attribute_data.size() + p_data.skin_data.size() + p_data.index_data.size() + p_data.blend_shape_data.size();
+	for (const RenderingServerTypes::SurfaceData::LOD &lod : p_data.lods) {
+		bytes += lod.index_data.size();
+	}
+	const uint64_t budget = uint64_t(MAX(0, GLOBAL_GET_CACHED(int, "rendering/limits/mesh/kept_surfaces_budget_mb"))) * 1024 * 1024;
+	if (bytes > max_bytes || bytes > budget) {
+		return Ref<SurfaceCopy>();
+	}
+	Ref<SurfaceCopy> copy;
+	copy.instantiate();
+	copy->data = p_data;
+	copy->bytes = bytes;
+	LocalVector<RenderingServerTypes::SurfaceData> dropped;
+	{
+		MutexLock lock(SurfaceCopy::mutex);
+		SurfaceCopy::kept.add_last(&copy->element);
+		SurfaceCopy::total_bytes += bytes;
+		while (SurfaceCopy::total_bytes > budget) {
+			SurfaceCopy *oldest = SurfaceCopy::kept.first()->self();
+			SurfaceCopy::kept.remove(&oldest->element);
+			SurfaceCopy::total_bytes -= oldest->bytes;
+			dropped.push_back(RenderingServerTypes::SurfaceData());
+			SWAP(dropped[dropped.size() - 1], oldest->data);
+		}
+	}
+	return copy;
+}
+
+RenderingServerTypes::SurfaceData ArrayMesh::_get_surface_data(int p_surface) const {
+	RenderingServerTypes::SurfaceData data;
+	if (surfaces[p_surface].copy.is_valid() && surfaces[p_surface].copy->read(data)) {
+		return data;
+	}
+	return RS::get_singleton()->mesh_get_surface(mesh, p_surface);
+}
+
 Array ArrayMesh::_get_surfaces() const {
 	if (mesh.is_null()) {
 		return Array();
@@ -1545,7 +1608,7 @@ Array ArrayMesh::_get_surfaces() const {
 
 	Array ret;
 	for (int i = 0; i < surfaces.size(); i++) {
-		RenderingServerTypes::SurfaceData surface = RS::get_singleton()->mesh_get_surface(mesh, i);
+		RenderingServerTypes::SurfaceData surface = _get_surface_data(i);
 		Dictionary data;
 		data["format"] = surface.format;
 		data["primitive"] = surface.primitive;
@@ -1710,7 +1773,12 @@ void ArrayMesh::_set_surfaces(const Array &p_surfaces) {
 	if (mesh.is_valid()) {
 		//if mesh exists, it needs to be updated
 		RS::get_singleton()->mesh_clear(mesh);
+		AABB whole_aabb;
 		for (int i = 0; i < surface_data.size(); i++) {
+			whole_aabb = i == 0 ? surface_data[i].aabb : whole_aabb.merge(surface_data[i].aabb);
+		}
+		for (int i = 0; i < surface_data.size(); i++) {
+			surface_data.write[i].whole_mesh_aabb = whole_aabb;
 			RS::get_singleton()->mesh_add_surface(mesh, surface_data[i]);
 		}
 	} else {
@@ -1742,6 +1810,7 @@ void ArrayMesh::_set_surfaces(const Array &p_surfaces) {
 		s.primitive = PrimitiveType(surface_data[i].primitive);
 		s.array_length = surface_data[i].vertex_count;
 		s.index_array_length = surface_data[i].index_count;
+		s.copy = _copy_surface(surface_data[i]);
 
 		surfaces.push_back(s);
 	}
@@ -1821,9 +1890,6 @@ void ArrayMesh::add_surface(BitField<ArrayFormat> p_format, PrimitiveType p_prim
 	s.index_array_length = p_index_count;
 	s.format = p_format;
 
-	surfaces.push_back(s);
-	_recompute_aabb();
-
 	RenderingServerTypes::SurfaceData sd;
 	sd.format = p_format;
 	sd.primitive = RSE::PrimitiveType(p_primitive);
@@ -1838,6 +1904,10 @@ void ArrayMesh::add_surface(BitField<ArrayFormat> p_format, PrimitiveType p_prim
 	sd.bone_aabbs = p_bone_aabbs;
 	sd.lods = p_lods;
 	sd.uv_scale = p_uv_scale;
+
+	s.copy = _copy_surface(sd);
+	surfaces.push_back(s);
+	_recompute_aabb();
 
 	RenderingServer::get_singleton()->mesh_add_surface(mesh, sd);
 
@@ -1870,7 +1940,7 @@ void ArrayMesh::add_surface_from_arrays(PrimitiveType p_primitive, const Array &
 
 Array ArrayMesh::surface_get_arrays(int p_surface) const {
 	ERR_FAIL_INDEX_V(p_surface, surfaces.size(), Array());
-	return RenderingServer::get_singleton()->mesh_surface_get_arrays(mesh, p_surface);
+	return RenderingServer::get_singleton()->mesh_create_arrays_from_surface_data(_get_surface_data(p_surface));
 }
 
 TypedArray<Array> ArrayMesh::surface_get_blend_shape_arrays(int p_surface) const {
@@ -2007,18 +2077,21 @@ String ArrayMesh::surface_get_name(int p_idx) const {
 
 void ArrayMesh::surface_update_vertex_region(int p_surface, int p_offset, const Vector<uint8_t> &p_data) {
 	ERR_FAIL_INDEX(p_surface, surfaces.size());
+	surfaces.write[p_surface].copy.unref();
 	RS::get_singleton()->mesh_surface_update_vertex_region(mesh, p_surface, p_offset, p_data);
 	emit_changed();
 }
 
 void ArrayMesh::surface_update_attribute_region(int p_surface, int p_offset, const Vector<uint8_t> &p_data) {
 	ERR_FAIL_INDEX(p_surface, surfaces.size());
+	surfaces.write[p_surface].copy.unref();
 	RS::get_singleton()->mesh_surface_update_attribute_region(mesh, p_surface, p_offset, p_data);
 	emit_changed();
 }
 
 void ArrayMesh::surface_update_skin_region(int p_surface, int p_offset, const Vector<uint8_t> &p_data) {
 	ERR_FAIL_INDEX(p_surface, surfaces.size());
+	surfaces.write[p_surface].copy.unref();
 	RS::get_singleton()->mesh_surface_update_skin_region(mesh, p_surface, p_offset, p_data);
 	emit_changed();
 }

@@ -199,6 +199,9 @@ private:
 	void _process_modifiers();
 	void _process_changed();
 	void _make_modifiers_dirty();
+public:
+	void mark_modifiers_dirty() { _make_modifiers_dirty(); }
+private:
 	bool modifier_updating = false; // Is modifier updating now?
 
 	// Global bone pose calculation.

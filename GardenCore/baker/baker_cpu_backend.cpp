@@ -175,8 +175,14 @@ void run_linear_mips_tail_job(const LinearMipsTailJob &p_job, BakeJobResult &r_r
 	int mh = r_res.height;
 	for (int k = 0; k < mips_rgba8.size(); k++) {
 		Vector<uint8_t> encoded;
-		encode_mip_rgba8(mips_rgba8[k].ptr(), mw, mh, p_job.format, 0.0f, encoded);
-		if (!append_bytes(r_res.data, encoded)) {
+		bool level_ok = true;
+		if (k == 0 && p_job.skip_top_level_encode) {
+			level_ok = encoded.resize(format_mip_byte_size(mw, mh, p_job.format)) == OK;
+			encoded.fill(0);
+		} else {
+			encode_mip_rgba8(mips_rgba8[k].ptr(), mw, mh, p_job.format, 0.0f, encoded);
+		}
+		if (!level_ok || !append_bytes(r_res.data, encoded)) {
 			r_res.data.clear();
 			r_res.mip_count = 0;
 			r_res.status = ERR_OUT_OF_MEMORY;

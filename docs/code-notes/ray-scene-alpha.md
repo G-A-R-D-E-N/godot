@@ -38,8 +38,8 @@ apply cut-outs. A cut-out surface casts a solid shadow there, while DDGI and ReS
 - `RayAlphaStore` (with `ray_scene_alpha.h` and `shaders/environment/ray_scene_alpha_fill.glsl`) holds one coverage
   layer per (texture, cutoff) pair and a table of entries that point into it.
 - `RayAlphaStore::_ensure_texture`: one R8 layer per pair in a 2D array texture with one mip, `max_layers` layers of
-  `layer_size` squared, allocated in full on the first update: 32 MiB at the defaults, 128 MiB at 512 squared. It
-  creates the 128 squared R8 8-mip mean array (`mean_texture`, 21,845 B per layer, 11,184,640 B at 512 layers) and
+  `layer_size` squared, allocated in full on the first update that holds a layer: 32 MiB at the defaults, 128 MiB at
+  512 squared. It creates the 128 squared R8 8-mip mean array (`mean_texture`, 21,845 B per layer, 11,184,640 B at 512 layers) and
   its 8 per-mip storage views (`mean_mip_views[0..7]`) in the same call, freeing everything on any partial failure.
 - `RayAlphaStore::acquire`: the layer key `LayerKey` is the whole 64-bit texture RID and the cutoff, 1 to 255. A
   cutoff of 0 or above 255, a null RID, and a scale or offset that is not finite return index 0 (no layer). It
@@ -595,17 +595,18 @@ apply cut-outs. A cut-out surface casts a solid shadow there, while DDGI and ReS
   `!singleton`), bindings 9, 10, 13 and 14 (`RayScene::append_uniforms`) and `_alpha_ready()` in `RayScene::is_ready()`
   all run unconditionally.
 - Masked cache (`ray_scene.h:RayScene::alpha_slot_flags`): `CachedMaterial` keeps `uint32_t alpha_flags = 0` alongside
-  `Material entry`. On a `material_cache` miss, `_alpha_entry` runs unconditionally so cut-out layers are acquired,
-  then `entry.alpha_flags = entry.entry.flags & MATERIAL_ALPHA_MASK` saves the raw index bits and
+  `Material entry`. On a `material_cache` miss, `_alpha_entry` runs unconditionally. It acquires a cut-out layer while
+  alpha is on and only marks the slot with index 1 while it is off, so the hardware split still sees the cut-out.
+  Then `entry.alpha_flags = entry.entry.flags & MATERIAL_ALPHA_MASK` saves the raw index bits and
   `entry.entry.flags = alpha_slot_flags(entry.entry.flags, alpha_enabled)` clears `MATERIAL_ALPHA_MASK` whenever
   `alpha_enabled` is false. Everything downstream of the cache (`materials`, `_alpha_instance`, `slot_cast_flags`,
   `feed_surface_state`, `surface_candidates`, `material_candidates`, `candidates`, the uploaded material bytes and the
   material hash) therefore sees exact legacy-off flags while off, and the far-state hash loop remains gated on
   `alpha_enabled`.
-- Store warming while off: `alpha_store.configure`, `alpha_store.begin_update`, `_alpha_entry` (`alpha_store.acquire`),
-  and `alpha_store.update()` run unconditionally on every `RayScene::update`. Layers and mean mips keep
-  acquiring, stamping and filling while `alpha_test` is off, so turning it on traces already-`READY` layers on the next
-  update instead of waiting for fills. `_print_alpha()` runs only while `alpha_enabled` is true, so an off run's log has
+- Store while off: `alpha_store.configure`, `alpha_store.begin_update` and `alpha_store.update()` run on every
+  `RayScene::update`, but nothing is acquired. A run that starts with `alpha_test` off holds no layer and binds the 1x1
+  fallback textures. A run that turns it off keeps its layers, so turning it on again finds them `READY`.
+  `_print_alpha()` runs only while `alpha_enabled` is true, so an off run's log has
   no `Ray scene alpha:` line, as before the switch (run kits read that line to tell an on leg from an off leg). While
   off, `_alpha_instance` is skipped, so `live_surfaces`, `pending_surfaces` and `solid_unsafe_uv` stay 0.
 - Hardware split (`ray_scene.h:RayScene::alpha_split_bits`, `hw_split_stale`): `MeshEntry::hw_alpha_on` records the
@@ -642,10 +643,9 @@ apply cut-outs. A cut-out surface casts a solid shadow there, while DDGI and ReS
   `clear_history` with no `RESTIR_F_HISTORY` in ReSTIR GI). Until then, ReSTIR GI cuts its history on the edge frame
   through the feed overflow (`restir_epochs.cpp`, `SCENE_OVERFLOW`), while per-pixel RTGI keeps its history across a
   toggle. `direct_shadows.cpp` is unchanged (no cut-outs there yet).
-- Resident memory while off: because UVs and the alpha store are always allocated, turning `alpha_test` off keeps the
-  layer array (32 MiB at the default 512 x 256 R8; 128 MiB at 512 x 512), the mean array (about 11 MB: 11,184,640 B at
-  512 layers), 56 B per table entry and 16 B per triangle of UVs (GPU and CPU `bvh_uvs`, plus 4 B per captured vertex)
-  resident.
+- Resident memory while off: 16 B per triangle of UVs (GPU and CPU `bvh_uvs`, plus 4 B per captured vertex). The
+  layer array (32 MiB at the default 512 x 256 R8; 128 MiB at 512 x 512) and the mean array (about 11 MB: 11,184,640 B
+  at 512 layers) exist only once a cut-out was traced with `alpha_test` on, and then stay until the store is released.
 
 ## Unit tests (`tests/servers/rendering/test_ray_scene_alpha.cpp`, `test_ray_scene_cast.cpp`, `test_ray_scene_class.cpp`)
 

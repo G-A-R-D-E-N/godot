@@ -31,6 +31,7 @@
 #pragma once
 
 #include "core/templates/local_vector.h"
+#include "core/templates/prefetch.h"
 #include "core/templates/rid_owner.h"
 #include "core/templates/self_list.h"
 #include "servers/rendering/renderer_compositor.h"
@@ -69,12 +70,14 @@ private:
 	static MeshStorage *singleton;
 
 	RID default_rd_storage_buffer;
+	Mutex mesh_surfaces_mutex;
 
 	/* Mesh */
 
 	RID mesh_default_rd_buffers[DEFAULT_RD_BUFFER_MAX];
 
 	struct MeshInstance;
+	struct WaitingBuffers;
 
 	struct Mesh {
 		struct Surface {
@@ -83,6 +86,7 @@ private:
 
 			uint32_t vertex_count = 0;
 			RID vertex_buffer;
+			RID normal_buffer;
 			uint32_t vertex_buffer_size = 0;
 
 			RID attribute_buffer;
@@ -177,6 +181,7 @@ private:
 			uint32_t indirect_stride_pass2 = 0;
 			uint32_t visbuf_meshlet_offset = 0;
 			uint32_t visbuf_meshlet_count = 0;
+			float visbuf_tree_error = 0.0f;
 
 			RID indirect_buffer_shadow;
 			uint32_t indirect_offset_shadow = 0;
@@ -186,6 +191,9 @@ private:
 			uint32_t indirect_stride_shadow = 0;
 
 			bool buffers_failed = false;
+			bool shares_buffers = false;
+			std::atomic<uint32_t> waiting_parts{ 0 };
+			WaitingBuffers *waiting = nullptr;
 			static constexpr uint32_t INLINE_VERSION_COUNT = 2;
 			std::atomic<uint32_t> inline_version_count{ 0 };
 			Version inline_versions[INLINE_VERSION_COUNT];
@@ -201,6 +209,7 @@ private:
 
 		AABB aabb;
 		AABB custom_aabb;
+		AABB skeleton_aabb;
 		uint64_t skeleton_aabb_version = 0;
 		RID skeleton_aabb_rid;
 
@@ -213,11 +222,87 @@ private:
 
 		String path;
 		bool buffers_failed_reported = false;
+		SafeFlag draws_from_caller_buffers;
 
 		Dependency dependency;
 	};
 
 	mutable RID_Owner<Mesh, true> mesh_owner;
+
+	enum SurfaceBufferKind : uint32_t {
+		SURFACE_BUFFER_VERTEX,
+		SURFACE_BUFFER_INDEX_16,
+		SURFACE_BUFFER_INDEX_32,
+	};
+
+	struct BufferContent {
+		uint64_t part[2] = {};
+		uint32_t size = 0;
+		uint32_t kind = SURFACE_BUFFER_VERTEX;
+
+		bool operator==(const BufferContent &p_other) const { return part[0] == p_other.part[0] && part[1] == p_other.part[1] && size == p_other.size && kind == p_other.kind; }
+		uint32_t hash() const { return hash_one_uint64(part[0]); }
+	};
+
+	struct SharedBuffer {
+		BufferContent content;
+		uint32_t users = 1;
+	};
+
+	struct WaitingBuffer {
+		BufferContent content;
+		Vector<uint8_t> bytes;
+	};
+
+	enum SurfacePart : uint32_t {
+		SURFACE_PART_SHAPE = 1,
+		SURFACE_PART_NORMAL = 2,
+		SURFACE_PART_ATTRIBUTE = 4,
+		SURFACE_PARTS_ALL = 7,
+	};
+
+	struct WaitingBuffers {
+		bool makes_parts = false;
+		uint32_t failed_parts = 0;
+		uint64_t next_draw_try_msec = 0;
+		WaitingBuffer vertex;
+		WaitingBuffer normal;
+		WaitingBuffer attribute;
+		WaitingBuffer index;
+		LocalVector<WaitingBuffer> lods;
+	};
+
+	struct HeldBytes {
+		Vector<uint8_t> bytes;
+		uint32_t users = 0;
+	};
+
+	BinaryMutex waiting_buffers_mutex;
+	BinaryMutex shared_buffers_mutex;
+	HashMap<BufferContent, HeldBytes> held_bytes_by_content;
+	HashMap<BufferContent, RID> buffers_by_content;
+	HashMap<RID, SharedBuffer> shared_buffers;
+
+	static BufferContent _get_buffer_content(SurfaceBufferKind p_kind, const Vector<uint8_t> &p_data);
+	static RID _create_buffer(SurfaceBufferKind p_kind, const Vector<uint8_t> &p_data, uint32_t p_size, BitField<RD::BufferCreationBits> p_flags);
+	RID _create_surface_buffer(SurfaceBufferKind p_kind, const Vector<uint8_t> &p_data, BitField<RD::BufferCreationBits> p_flags, bool p_share);
+	RID _create_shared_buffer(const BufferContent &p_content, const Vector<uint8_t> &p_data, BitField<RD::BufferCreationBits> p_flags);
+	WaitingBuffer _hold_buffer_bytes(SurfaceBufferKind p_kind, const Vector<uint8_t> &p_data);
+	void _hold_vertex_bytes(Mesh::Surface &r_surface, const Vector<uint8_t> &p_data);
+	void _drop_waiting_buffers(Mesh::Surface &r_surface, uint32_t p_parts = SURFACE_PARTS_ALL);
+	void _make_waiting_buffers(Mesh::Surface &r_surface, uint32_t p_parts, bool p_for_draw = false);
+	uint32_t _get_waiting_buffer_bytes(const Mesh::Surface &p_surface, RenderingServerTypes::SurfaceData &r_data, Vector<uint8_t> &r_normals);
+	bool _join_vertex_buffer(Mesh *p_mesh, Mesh::Surface &r_surface);
+	static uint32_t _get_parts_of_inputs(uint64_t p_input_mask);
+	_FORCE_INLINE_ void _need_surface_buffers(Mesh::Surface *p_surface, uint32_t p_parts) const {
+		if (unlikely(p_surface->waiting_parts.load(std::memory_order_acquire) & p_parts)) {
+			singleton->_make_waiting_buffers(*p_surface, p_parts);
+		}
+	}
+	void _free_surface_buffer(RID p_buffer);
+	bool _own_surface_buffer(Mesh *p_mesh, Mesh::Surface &r_surface, RID &r_buffer, SurfaceBufferKind p_kind);
+	void _free_surface_arrays(Mesh::Surface &r_surface);
+	void _note_surface_arrays_changed(Mesh *p_mesh, Mesh::Surface &r_surface);
 
 	/* Mesh Instance API */
 
@@ -299,6 +384,7 @@ private:
 	};
 	void _mesh_instance_surface_get_vertex_arrays_and_format_slow(Mesh::Surface *s, MeshInstance::Surface *mis, const SurfaceVersionKey &p_key, RID &r_vertex_array_rd, RD::VertexFormatID &r_vertex_format);
 	void _mesh_surface_clear(Mesh *p_mesh, int p_surface);
+	static void _mesh_surface_release_clusters(Mesh::Surface &r_surface);
 
 	void _mesh_instance_clear(MeshInstance *mi);
 	void _mesh_instance_add_surface(MeshInstance *mi, Mesh *mesh, uint32_t p_surface);
@@ -323,6 +409,7 @@ private:
 		AABB custom_aabb;
 		bool aabb_dirty = false;
 		bool buffer_set = false;
+		uint64_t first_fill_frame = UINT64_MAX;
 		bool indirect = false;
 		bool motion_vectors_enabled = false;
 		uint32_t motion_vectors_current_offset = 0;
@@ -334,6 +421,7 @@ private:
 
 		Vector<float> data_cache; //used if individual setting is used
 		LocalVector<float> visbuf_buffer_copy;
+		uint32_t visbuf_xform_version = 1;
 		bool *data_cache_dirty_regions = nullptr;
 		uint32_t data_cache_dirty_region_count = 0;
 		bool *previous_data_cache_dirty_regions = nullptr;
@@ -457,6 +545,13 @@ public:
 	/* MESH API */
 
 	bool owns_mesh(RID p_rid) { return mesh_owner.owns(p_rid); }
+	bool mesh_can_free_later(RID p_rid) const {
+		if (!mesh_owner.owns(p_rid)) {
+			return false;
+		}
+		const Mesh *mesh = mesh_owner.get_or_null(p_rid);
+		return mesh != nullptr && !mesh->draws_from_caller_buffers.is_set();
+	}
 
 	virtual RID mesh_allocate() override;
 	virtual void mesh_initialize(RID p_mesh) override;
@@ -476,6 +571,7 @@ public:
 	virtual void mesh_surface_update_attribute_region(RID p_mesh, int p_surface, int p_offset, const Vector<uint8_t> &p_data) override;
 	virtual void mesh_surface_update_skin_region(RID p_mesh, int p_surface, int p_offset, const Vector<uint8_t> &p_data) override;
 	virtual void mesh_surface_update_index_region(RID p_mesh, int p_surface, int p_offset, const Vector<uint8_t> &p_data) override;
+	virtual void mesh_surface_add_lods(RID p_mesh, int p_surface, const Vector<RenderingServerTypes::SurfaceData::LOD> &p_lods, int p_max_index) override;
 
 	virtual void mesh_surface_set_material(RID p_mesh, int p_surface, RID p_material) override;
 	virtual RID mesh_surface_get_material(RID p_mesh, int p_surface) const override;
@@ -550,6 +646,13 @@ public:
 		return surface->vertex_count;
 	}
 
+	_FORCE_INLINE_ void mesh_surface_read_ahead(const void *p_surface) const {
+		const Mesh::Surface *s = reinterpret_cast<const Mesh::Surface *>(p_surface);
+		prefetch_read(&s->index_count);
+		prefetch_read(&s->lod_count);
+		prefetch_read(&s->vertex_count);
+	}
+
 	_FORCE_INLINE_ bool mesh_surface_has_lod(void *p_surface) const {
 		Mesh::Surface *s = reinterpret_cast<Mesh::Surface *>(p_surface);
 		return s->lod_count > 0;
@@ -558,6 +661,14 @@ public:
 	_FORCE_INLINE_ bool mesh_surface_has_buffers(void *p_surface) const {
 		Mesh::Surface *s = reinterpret_cast<Mesh::Surface *>(p_surface);
 		return s && !s->buffers_failed;
+	}
+
+	_FORCE_INLINE_ bool mesh_surface_lacks_inputs(const void *p_surface, uint64_t p_input_mask) const {
+		return (reinterpret_cast<const Mesh::Surface *>(p_surface)->waiting_parts.load(std::memory_order_acquire) & _get_parts_of_inputs(p_input_mask)) != 0u;
+	}
+
+	_FORCE_INLINE_ bool mesh_surface_waits_for_buffers(const void *p_surface) const {
+		return reinterpret_cast<const Mesh::Surface *>(p_surface)->waiting_parts.load(std::memory_order_acquire) & SURFACE_PART_SHAPE;
 	}
 
 	_FORCE_INLINE_ bool has_any_multimesh_motion_vectors() const {
@@ -613,21 +724,26 @@ public:
 		r_stride = s->indirect_stride_shadow;
 	}
 
-	_FORCE_INLINE_ bool mesh_surface_get_visbuf_meshlets(void *p_surface, uint32_t &r_offset, uint32_t &r_count) const {
+	_FORCE_INLINE_ bool mesh_surface_get_visbuf_meshlets(void *p_surface, uint32_t &r_offset, uint32_t &r_count, float &r_tree_error) const {
 		Mesh::Surface *s = reinterpret_cast<Mesh::Surface *>(p_surface);
 		if (!s || s->visbuf_meshlet_count == 0) {
 			return false;
 		}
 		r_offset = s->visbuf_meshlet_offset;
 		r_count = s->visbuf_meshlet_count;
+		r_tree_error = s->visbuf_tree_error;
 		return true;
 	}
-
+	_FORCE_INLINE_ bool mesh_surface_waits_for_visbuf_meshlets(void *p_surface) const {
+		const Mesh::Surface *s = reinterpret_cast<Mesh::Surface *>(p_surface);
+		return s && s->visbuf_meshlet_count == 0 && s->visbuf_meshlet_offset != 0;
+	}
+	static bool mesh_surface_waits_for_cluster_room(void *p_surface);
+	static void drain_visbuf_completed_builds();
 	_FORCE_INLINE_ uint32_t mesh_surface_get_vertices_drawn_count(void *p_surface) const {
 		Mesh::Surface *s = reinterpret_cast<Mesh::Surface *>(p_surface);
 		return s->index_count ? s->index_count : s->vertex_count;
 	}
-
 	_FORCE_INLINE_ AABB mesh_surface_get_aabb(void *p_surface) {
 		Mesh::Surface *s = reinterpret_cast<Mesh::Surface *>(p_surface);
 		return s->aabb;
@@ -663,8 +779,18 @@ public:
 		}
 	}
 
+	_FORCE_INLINE_ uint32_t mesh_surface_get_lod_count(void *p_surface) const {
+		return reinterpret_cast<const Mesh::Surface *>(p_surface)->lod_count;
+	}
+
+	_FORCE_INLINE_ uint32_t mesh_surface_get_lod_index_count(void *p_surface, uint32_t p_lod) const {
+		const Mesh::Surface *s = reinterpret_cast<const Mesh::Surface *>(p_surface);
+		return p_lod == 0 ? mesh_surface_get_vertices_drawn_count(p_surface) : s->lods[p_lod - 1].index_count;
+	}
+
 	_FORCE_INLINE_ RID mesh_surface_get_index_array(void *p_surface, uint32_t p_lod) const {
 		Mesh::Surface *s = reinterpret_cast<Mesh::Surface *>(p_surface);
+		_need_surface_buffers(s, SURFACE_PART_SHAPE);
 
 		if (p_lod == 0) {
 			return s->index_array;
@@ -865,6 +991,10 @@ public:
 		return multimesh->instances;
 	}
 	const float *multimesh_get_visbuf_xforms(RID p_multimesh, uint32_t &r_count, uint32_t &r_stride) const;
+	_FORCE_INLINE_ uint32_t multimesh_get_visbuf_xform_version(RID p_multimesh) const {
+		const MultiMesh *multimesh = multimesh_owner.get_or_null(p_multimesh);
+		return multimesh ? multimesh->visbuf_xform_version : 0u;
+	}
 
 	_FORCE_INLINE_ RID multimesh_get_3d_uniform_set(RID p_multimesh, RID p_shader, uint32_t p_set) const {
 		MultiMesh *multimesh = multimesh_owner.get_or_null(p_multimesh);

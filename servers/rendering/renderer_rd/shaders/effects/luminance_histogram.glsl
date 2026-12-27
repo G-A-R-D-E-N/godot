@@ -81,13 +81,11 @@ void main() {
 		float y = dot(rgb, vec3(0.2126, 0.7152, 0.0722));
 		if (!isnan(y)) {
 			uint weight = uint(WEIGHT_BASE);
-			float cw = clamp(params.center_weight, 0.0, 1.0);
-			if (cw > 0.0) {
-				float w = float(params.source_size.x);
+			if (params.center_weight > 0.0) {
 				float h = float(params.source_size.y);
-				vec2 d = (vec2(pos) + 0.5 - vec2(0.5 * w, CENTER_Y * h)) * (1.0 / h);
+				vec2 d = (vec2(pos) + 0.5 - vec2(0.5 * float(params.source_size.x), CENTER_Y * h)) / h;
 				float g = exp(-dot(d, d) * (1.0 / (2.0 * CENTER_SIGMA * CENTER_SIGMA)));
-				weight = uint(floor(WEIGHT_BASE * (1.0 + 3.0 * cw * g) + 0.5));
+				weight = uint(floor(WEIGHT_BASE * (1.0 + 3.0 * min(params.center_weight, 1.0) * g) + 0.5));
 			}
 			float p = 0.0;
 			if (isinf(y) && y > 0.0) {
@@ -96,7 +94,7 @@ void main() {
 				p = (log2(y) - MIN_LOG2) * (1.0 / BIN_WIDTH) - 0.5;
 			}
 			p = clamp(p, 0.0, float(BINS - 1));
-			uint bin = min(uint(floor(p)), uint(BINS - 1));
+			uint bin = uint(p);
 			uint upper = uint(floor((p - float(bin)) * float(TENT_STEPS) + 0.5));
 			if (upper < TENT_STEPS) {
 				atomicAdd(local_bins[bin], weight * (TENT_STEPS - upper));

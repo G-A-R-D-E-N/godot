@@ -82,7 +82,12 @@ ObjectID ManagedCallable::get_object() const {
 	if (object_id != ObjectID()) {
 		return object_id;
 	}
-	return CSharpLanguage::get_singleton()->get_managed_callable_middleman()->get_instance_id();
+	const CSharpLanguage *language = CSharpLanguage::get_singleton();
+	const ManagedCallableMiddleman *middleman = likely(language) ? language->get_managed_callable_middleman() : nullptr;
+	if (unlikely(!middleman)) {
+		return ObjectID();
+	}
+	return middleman->get_instance_id();
 }
 
 int ManagedCallable::get_argument_count(bool &r_is_valid) const {

@@ -414,6 +414,10 @@ void RayScene::_alpha_entry(RID p_material, Material &r_material, float p_alpha_
 		}
 		return;
 	}
+	if (!alpha_enabled) {
+		r_material.flags |= 1u << MATERIAL_ALPHA_SHIFT;
+		return;
+	}
 	key.scale[0] = float(scale.x);
 	key.scale[1] = float(scale.y);
 	key.offset[0] = float(offset.x);

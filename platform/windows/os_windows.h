@@ -223,6 +223,8 @@ public:
 	virtual Vector<String> get_preferred_locales() const override;
 
 	virtual String get_processor_name() const override;
+	virtual bool keep_frame_cores_free(int p_cores, bool p_all_threads) override;
+	virtual void set_thread_off_frame_cores(bool p_off) override;
 
 	virtual String get_model_name() const override;
 

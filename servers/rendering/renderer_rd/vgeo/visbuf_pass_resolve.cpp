@@ -30,273 +30,36 @@
 
 #include "visbuf_pass.h"
 
+#include "core/config/project_settings.h"
 #include "servers/rendering/renderer_geometry_instance.h"
+#include "servers/rendering/renderer_rd/effects/ss_effects.h"
 #include "servers/rendering/renderer_rd/renderer_scene_render_rd.h"
 #include "servers/rendering/renderer_rd/storage_rd/light_storage.h"
+#include "servers/rendering/renderer_rd/storage_rd/mesh_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 #include "servers/rendering/renderer_rd/vgeo/visbuf_geometry_pool.h"
+#include "servers/rendering/renderer_rd/vgeo/visbuf_seen_depth.h"
+#include "servers/rendering/rendering_server_globals.h"
+#include "servers/rendering/storage/utilities.h"
 
 using namespace RendererRD;
 
 namespace {
 
-struct LiveClusterRefGpu {
-	uint32_t meshlet_index;
-	uint32_t instance_index;
-	uint32_t visible_cluster_id;
-	uint32_t pad0;
-};
-
-struct LiveMeshletDescGpu {
-	float bound_sphere[4];
-	float normal_cone[4];
-	float lod_bounds[4];
-	float parent_lod_bounds[4];
-	uint32_t vertex_offset;
-	uint32_t triangle_offset;
-	uint32_t vertex_count;
-	uint32_t triangle_count;
-	float lod_error;
-	float parent_error;
-	uint32_t material_id;
-	uint32_t page_id;
-};
-
-struct LiveInstanceDescGpu {
-	float model_matrix[16];
-	float scale_and_flags[4];
-};
-
-struct LiveResidentVertexGpu {
-	float px;
-	float py;
-	float pz;
-	uint32_t normal_oct;
-	float u;
-	float v;
-	uint32_t tangent_oct_sign;
-	uint32_t color_rgba8;
-};
-
 static void _store_transform_col_major(const Transform3D &p_xform, float r_out[16]) {
-	r_out[0] = p_xform.basis.rows[0][0];
-	r_out[1] = p_xform.basis.rows[1][0];
-	r_out[2] = p_xform.basis.rows[2][0];
-	r_out[3] = 0.0f;
-	r_out[4] = p_xform.basis.rows[0][1];
-	r_out[5] = p_xform.basis.rows[1][1];
-	r_out[6] = p_xform.basis.rows[2][1];
-	r_out[7] = 0.0f;
-	r_out[8] = p_xform.basis.rows[0][2];
-	r_out[9] = p_xform.basis.rows[1][2];
-	r_out[10] = p_xform.basis.rows[2][2];
-	r_out[11] = 0.0f;
+	for (int c = 0; c < 3; c++) {
+		r_out[c * 4 + 0] = p_xform.basis.rows[0][c];
+		r_out[c * 4 + 1] = p_xform.basis.rows[1][c];
+		r_out[c * 4 + 2] = p_xform.basis.rows[2][c];
+		r_out[c * 4 + 3] = 0.0f;
+	}
 	r_out[12] = p_xform.origin.x;
 	r_out[13] = p_xform.origin.y;
 	r_out[14] = p_xform.origin.z;
 	r_out[15] = 1.0f;
 }
 
-static float _basis_max_scale(const Basis &p_b) {
-	const real_t sx2 = p_b.rows[0][0] * p_b.rows[0][0] + p_b.rows[1][0] * p_b.rows[1][0] + p_b.rows[2][0] * p_b.rows[2][0];
-	const real_t sy2 = p_b.rows[0][1] * p_b.rows[0][1] + p_b.rows[1][1] * p_b.rows[1][1] + p_b.rows[2][1] * p_b.rows[2][1];
-	const real_t sz2 = p_b.rows[0][2] * p_b.rows[0][2] + p_b.rows[1][2] * p_b.rows[1][2] + p_b.rows[2][2] * p_b.rows[2][2];
-	return MAX(float(Math::sqrt(MAX(MAX(sx2, sy2), sz2))), 1e-4f);
-}
-
-}
-
-void VisbufPass::_ensure_live_proxy_buffers() {
-	if (live_clusters_buffer.is_valid()) {
-		return;
-	}
-	RD *rd = RD::get_singleton();
-	ERR_FAIL_NULL(rd);
-
-	static constexpr uint32_t CUBE_TAN_X_POS = 0x80000000u | 32766u | (16383u << 15u);
-	static const LiveResidentVertexGpu cube_verts[8] = {
-		{ -0.5f, -0.5f, -0.5f, 0xAAB4AAB4u, 0.0f, 0.0f, CUBE_TAN_X_POS, 0xFFFFFFFFu },
-		{ 0.5f, -0.5f, -0.5f, 0xAAB4554Cu, 1.0f, 0.0f, CUBE_TAN_X_POS, 0xFFFFFFFFu },
-		{ 0.5f, 0.5f, -0.5f, 0x554C554Cu, 1.0f, 1.0f, CUBE_TAN_X_POS, 0xFFFFFFFFu },
-		{ -0.5f, 0.5f, -0.5f, 0x554CAAB4u, 0.0f, 1.0f, CUBE_TAN_X_POS, 0xFFFFFFFFu },
-		{ -0.5f, -0.5f, 0.5f, 0xD556D556u, 0.0f, 0.0f, CUBE_TAN_X_POS, 0xFFFFFFFFu },
-		{ 0.5f, -0.5f, 0.5f, 0xD5562AAAu, 1.0f, 0.0f, CUBE_TAN_X_POS, 0xFFFFFFFFu },
-		{ 0.5f, 0.5f, 0.5f, 0x2AAA2AAAu, 1.0f, 1.0f, CUBE_TAN_X_POS, 0xFFFFFFFFu },
-		{ -0.5f, 0.5f, 0.5f, 0x2AAAD556u, 0.0f, 1.0f, CUBE_TAN_X_POS, 0xFFFFFFFFu },
-	};
-	static const uint8_t cube_tris[36] = {
-		0, 2, 1, 0, 3, 2,
-		4, 5, 6, 4, 6, 7,
-		0, 1, 5, 0, 5, 4,
-		2, 3, 7, 2, 7, 6,
-		0, 4, 7, 0, 7, 3,
-		1, 2, 6, 1, 6, 5
-	};
-
-	live_clusters_buffer = rd->storage_buffer_create(MAX_LIVE_CLUSTERS * sizeof(LiveClusterRefGpu));
-	live_surfaces_buffer = rd->storage_buffer_create(MAX_LIVE_INSTANCES * sizeof(LiveClusterRefGpu));
-	live_meshlets_buffer = rd->storage_buffer_create(4096u * sizeof(LiveMeshletDescGpu));
-	live_instances_buffer = rd->storage_buffer_create(MAX_LIVE_INSTANCES * sizeof(LiveInstanceDescGpu));
-	live_vertices_buffer = rd->storage_buffer_create(sizeof(cube_verts));
-	rd->buffer_update(live_vertices_buffer, 0, sizeof(cube_verts), cube_verts);
-	live_triangles_buffer = rd->storage_buffer_create(sizeof(cube_tris));
-	rd->buffer_update(live_triangles_buffer, 0, sizeof(cube_tris), cube_tris);
-}
-
-bool VisbufPass::_populate_live_scene_batch(RenderDataRD *p_render_data, const FrameParams &p_frame, SceneInputs &r_inputs, uint32_t &r_hw_count, uint32_t &r_sw_count) {
-	r_hw_count = 0;
-	r_sw_count = 0;
-	if (!p_render_data || !p_render_data->instances || p_render_data->instances->size() == 0) {
-		return false;
-	}
-	_ensure_live_proxy_buffers();
-
-	const uint32_t inst_total = MIN(uint32_t(p_render_data->instances->size()), 4096u);
-	LocalVector<LiveClusterRefGpu> clusters;
-	LocalVector<LiveMeshletDescGpu> meshlets;
-	LocalVector<LiveInstanceDescGpu> instances;
-	clusters.reserve(inst_total);
-	meshlets.reserve(inst_total);
-	instances.reserve(inst_total);
-
-	const float sw_thresh = get_sw_threshold_px();
-	const bool sw_enabled = is_visbuf_sw_raster_enabled();
-	const float tri_divisor = MAX(Math::sqrt(12.0f) * 0.5f, 1.0f);
-
-	for (uint32_t i = 0; i < inst_total; i++) {
-		RenderGeometryInstance *gi = (*p_render_data->instances)[i];
-		if (!gi) {
-			continue;
-		}
-		const AABB aabb = gi->get_aabb();
-		const Transform3D xform = gi->get_transform();
-		const Vector3 local_center = aabb.get_center();
-		const float local_radius = MAX(aabb.size.length() * 0.5f, 0.05f);
-		const Vector3 scale = xform.basis.get_scale().abs();
-		const float max_scale = MAX(MAX(scale.x, scale.y), MAX(scale.z, 1e-4f));
-		const Vector3 world_center = xform.xform(local_center);
-		const float world_radius = local_radius * max_scale;
-
-		const Vector4 clip = p_frame.view_proj.xform(Vector4(world_center.x, world_center.y, world_center.z, 1.0f));
-		float est_tri_px = sw_thresh + 1024.0f;
-		if (clip.w > world_radius + 1e-4f) {
-			est_tri_px = ((2.0f * world_radius * p_frame.proj_scale_y) / clip.w) / tri_divisor;
-		}
-		if (sw_enabled && est_tri_px <= sw_thresh) {
-			r_sw_count++;
-		} else {
-			r_hw_count++;
-		}
-
-		const uint32_t idx = clusters.size();
-		LiveClusterRefGpu cref = { idx, idx, idx, 0u };
-		LiveMeshletDescGpu mdesc = {};
-		mdesc.bound_sphere[0] = local_center.x;
-		mdesc.bound_sphere[1] = local_center.y;
-		mdesc.bound_sphere[2] = local_center.z;
-		mdesc.bound_sphere[3] = local_radius;
-		mdesc.lod_bounds[0] = local_center.x;
-		mdesc.lod_bounds[1] = local_center.y;
-		mdesc.lod_bounds[2] = local_center.z;
-		mdesc.lod_bounds[3] = local_radius;
-		mdesc.parent_lod_bounds[0] = local_center.x;
-		mdesc.parent_lod_bounds[1] = local_center.y;
-		mdesc.parent_lod_bounds[2] = local_center.z;
-		mdesc.parent_lod_bounds[3] = local_radius;
-		mdesc.vertex_offset = 0u;
-		mdesc.triangle_offset = 0u;
-		mdesc.vertex_count = 8u;
-		mdesc.triangle_count = 12u;
-		mdesc.lod_error = 0.0f;
-		mdesc.parent_error = 1e30f;
-
-		LiveInstanceDescGpu idesc = {};
-		_store_transform_col_major(xform, idesc.model_matrix);
-		idesc.scale_and_flags[0] = max_scale;
-
-		clusters.push_back(cref);
-		meshlets.push_back(mdesc);
-		instances.push_back(idesc);
-	}
-
-	if (clusters.is_empty()) {
-		return false;
-	}
-	RD *rd = RD::get_singleton();
-	rd->buffer_update(live_clusters_buffer, 0, clusters.size() * sizeof(LiveClusterRefGpu), clusters.ptr());
-	rd->buffer_update(live_meshlets_buffer, 0, meshlets.size() * sizeof(LiveMeshletDescGpu), meshlets.ptr());
-	rd->buffer_update(live_instances_buffer, 0, instances.size() * sizeof(LiveInstanceDescGpu), instances.ptr());
-
-	r_inputs.visible_clusters_buffer = live_clusters_buffer;
-	r_inputs.meshlet_desc_buffer = live_meshlets_buffer;
-	r_inputs.instance_desc_buffer = live_instances_buffer;
-	r_inputs.resident_vertex_buffer = live_vertices_buffer;
-	r_inputs.packed_triangles_buffer = live_triangles_buffer;
-	r_inputs.visible_cluster_count = clusters.size();
-	return true;
-}
-
-void VisbufPass::classify_tiles(Ref<RenderSceneBuffersRD> p_render_buffers, const SceneInputs &p_inputs, const FrameParams &p_frame) {
-	if (!initialized || p_inputs.visible_cluster_count == 0) {
-		return;
-	}
-	RD *rd = RD::get_singleton();
-	UniformSetCacheRD *usc = UniformSetCacheRD::get_singleton();
-	ERR_FAIL_NULL(usc);
-
-	struct MatInit {
-		uint32_t data[MAX_MATERIAL_BUCKETS * 4] = {};
-	};
-	static const MatInit mat_init = []() {
-		MatInit init;
-		for (uint32_t b = 0; b < MAX_MATERIAL_BUCKETS; b++) {
-			init.data[b * 4 + 1] = 1u;
-			init.data[b * 4 + 2] = 1u;
-		}
-		return init;
-	}();
-	rd->buffer_update(material_dispatch_indirect_buffer, 0, sizeof(mat_init.data), mat_init.data);
-
-	const int active = _active_variant();
-	const bool single_vis_tex = _use_hw_rop() || use_int64_atomics;
-	const RID vis_tex_a = p_render_buffers->get_texture(RB_SCOPE_VISBUF, _use_hw_rop() ? RB_VISBUF_PAYLOAD32 : (use_int64_atomics ? RB_VISBUF_64 : RB_VISBUF_DEPTH32));
-	const RID vis_tex_b = single_vis_tex ? RID() : p_render_buffers->get_texture(RB_SCOPE_VISBUF, RB_VISBUF_PAYLOAD32);
-	const RID tile_keys[6] = { vis_tex_a, vis_tex_b, p_inputs.visible_clusters_buffer, p_inputs.meshlet_desc_buffer, tile_material_masks_buffer, material_tile_list_buffer };
-	RID uniform_set = cached_tile_set.set;
-	if (!cached_tile_set.matches(tile_keys, 6, rd)) {
-		RID shader = tile_classify_shader.version_get_shader(tile_classify_version, active);
-		RD::Uniform u2(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, p_inputs.visible_clusters_buffer);
-		RD::Uniform u3(RD::UNIFORM_TYPE_STORAGE_BUFFER, 3, p_inputs.meshlet_desc_buffer);
-		RD::Uniform u4(RD::UNIFORM_TYPE_STORAGE_BUFFER, 4, tile_material_masks_buffer);
-		RD::Uniform u5(RD::UNIFORM_TYPE_STORAGE_BUFFER, 5, material_tile_list_buffer);
-		RD::Uniform u6(RD::UNIFORM_TYPE_STORAGE_BUFFER, 6, material_dispatch_indirect_buffer);
-		if (single_vis_tex) {
-			RD::Uniform u0(RD::UNIFORM_TYPE_IMAGE, 0, vis_tex_a);
-			uniform_set = usc->get_cache(shader, 0, u0, u2, u3, u4, u5, u6);
-		} else {
-			RD::Uniform u0(RD::UNIFORM_TYPE_IMAGE, 0, vis_tex_a);
-			RD::Uniform u1(RD::UNIFORM_TYPE_IMAGE, 1, vis_tex_b);
-			uniform_set = usc->get_cache(shader, 0, u0, u1, u2, u3, u4, u5, u6);
-		}
-		cached_tile_set.store(uniform_set, tile_keys, 6);
-	}
-
-	const uint32_t total_tiles = uint32_t(allocated_tile_grid.width) * uint32_t(allocated_tile_grid.height);
-	TileClassifyPushConstant pc = {};
-	pc.viewport_size[0] = p_frame.viewport_size.width;
-	pc.viewport_size[1] = p_frame.viewport_size.height;
-	pc.tile_grid_size[0] = uint32_t(allocated_tile_grid.width);
-	pc.tile_grid_size[1] = uint32_t(allocated_tile_grid.height);
-	pc.max_tiles_per_bucket = total_tiles;
-	pc.visible_cluster_count = p_inputs.visible_cluster_count;
-
-	RD::ComputeListID cl = rd->compute_list_begin();
-	rd->compute_list_bind_compute_pipeline(cl, tile_classify_pipelines[active]);
-	rd->compute_list_bind_uniform_set(cl, uniform_set, 0);
-	rd->compute_list_set_push_constant(cl, &pc, sizeof(pc));
-	rd->compute_list_dispatch(cl, uint32_t(allocated_tile_grid.width), uint32_t(allocated_tile_grid.height), 1u);
-	rd->compute_list_end();
 }
 
 void VisbufPass::resolve_materials(Ref<RenderSceneBuffersRD> p_render_buffers, const SceneInputs &p_inputs, const FrameParams &p_frame, const ResolveTargets &p_targets) {
@@ -310,10 +73,11 @@ void VisbufPass::resolve_materials(Ref<RenderSceneBuffersRD> p_render_buffers, c
 	const int active = _active_variant();
 	RID shader = material_resolve_shader.version_get_shader(material_resolve_version, active);
 	if (!material_table.flush_and_prepare(shader)) {
+		WARN_PRINT_ONCE("The material table was not ready after the cluster depth was drawn. The clusters stay unlit in this picture.");
 		return;
 	}
 
-	uint32_t output_flags = 0u;
+	uint32_t output_flags = own_surface_flags;
 	RID nr_tex = p_targets.normal_roughness_texture;
 	if (nr_tex.is_valid()) {
 		output_flags |= 1u;
@@ -324,7 +88,7 @@ void VisbufPass::resolve_materials(Ref<RenderSceneBuffersRD> p_render_buffers, c
 	if (vel_tex.is_valid()) {
 		output_flags |= 2u;
 	} else {
-		vel_tex = dummy_rg16f_tex;
+		vel_tex = dummy_velocity_tex;
 	}
 	RID alb_tex = p_targets.albedo_texture;
 	if (alb_tex.is_valid()) {
@@ -332,8 +96,37 @@ void VisbufPass::resolve_materials(Ref<RenderSceneBuffersRD> p_render_buffers, c
 	} else {
 		alb_tex = dummy_rgba8_tex;
 	}
+	const RID added_mirror_tex = p_targets.added_mirror_texture.is_valid() ? p_targets.added_mirror_texture : p_targets.color_texture;
+	const RID mirror_weight_tex = p_targets.mirror_weight_texture.is_valid() ? p_targets.mirror_weight_texture : dummy_rgba8_tex;
+	if (p_targets.separate_specular || p_targets.clear_alpha) {
+		output_flags |= 16u;
+	}
+	if (GLOBAL_GET_CACHED(bool, "rendering/reflections/horizon_geometric")) {
+		output_flags |= 64u;
+	}
+	static const bool specular_occlusion = GLOBAL_GET("rendering/reflections/specular_occlusion/enabled");
+	if (specular_occlusion && (GLOBAL_GET_CACHED(int, "rendering/reflections/provider_mask") & 16) != 0) {
+		output_flags |= 1024u;
+	}
+	output_flags |= CLAMP(GLOBAL_GET_CACHED(uint32_t, "rendering/occlusion/visbuf_debug_view"), 0u, 3u) << 8u;
+	RID water_mask = live_water_mask;
+	if (water_mask.is_valid()) {
+		output_flags |= 128u;
+	} else {
+		water_mask = TextureStorage::get_singleton()->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_BLACK);
+	}
 	if (nr_tex.is_null() || vel_tex.is_null() || alb_tex.is_null()) {
+		WARN_PRINT_ONCE("A picture buffer was missing after the cluster depth was drawn. The clusters stay unlit in this picture.");
 		return;
+	}
+	RID feedback_buffer = material_table.get_feedback_buffer();
+	if (feedback_buffer.is_valid()) {
+		output_flags |= 32u;
+	} else {
+		if (dummy_feedback_buffer.is_null()) {
+			dummy_feedback_buffer = rd->storage_buffer_create(16u);
+		}
+		feedback_buffer = dummy_feedback_buffer;
 	}
 
 	ResolveFrameUBO ubo = live_resolve_ubo;
@@ -358,6 +151,13 @@ void VisbufPass::resolve_materials(Ref<RenderSceneBuffersRD> p_render_buffers, c
 	ubo.viewport_params[3] = 1.0f / float(MAX(p_frame.viewport_size.height, 1));
 	rd->buffer_update(resolve_frame_ubo, 0, sizeof(ubo), &ubo);
 
+	output_flags |= live_own_light.output_flags;
+	const bool normals_only = output_flags & OWN_LIGHT_NORMALS_ONLY;
+	if (normals_only) {
+		output_flags &= ~32u;
+	}
+	rd->buffer_update(own_light_ubo, 0, sizeof(OwnLightUBO), &live_own_light.numbers);
+
 	RID sh_atlas = live_shadow_atlas;
 	if (sh_atlas.is_null() && TextureStorage::get_singleton()) {
 		sh_atlas = TextureStorage::get_singleton()->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_DEPTH);
@@ -377,23 +177,30 @@ void VisbufPass::resolve_materials(Ref<RenderSceneBuffersRD> p_render_buffers, c
 	if (cloud_tex.is_null() && TextureStorage::get_singleton()) {
 		cloud_tex = TextureStorage::get_singleton()->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_WHITE);
 	}
-	if (sh_atlas.is_null() || shadow_sampler.is_null() || clamp_linear_sampler.is_null() || sh_buf.is_null() || rad_tex.is_null() || fs_tex[0].is_null() || cloud_tex.is_null()) {
+	if (sh_atlas.is_null() || shadow_sampler.is_null() || clamp_linear_sampler.is_null() || sh_buf.is_null() || rad_tex.is_null() || fs_tex[0].is_null() || cloud_tex.is_null() || live_dfg_texture.is_null() || live_aerial_texture.is_null() || live_volume_texture.is_null() || own_surface_textures[0].is_null()) {
+		WARN_PRINT_ONCE("A light texture was missing after the cluster depth was drawn. The clusters stay unlit in this picture.");
 		return;
 	}
 
 	const bool single_vis_tex = _use_hw_rop() || use_int64_atomics;
 	const RID vis_tex_a = p_render_buffers->get_texture(RB_SCOPE_VISBUF, _use_hw_rop() ? RB_VISBUF_PAYLOAD32 : (use_int64_atomics ? RB_VISBUF_64 : RB_VISBUF_DEPTH32));
 	const RID vis_tex_b = single_vis_tex ? RID() : p_render_buffers->get_texture(RB_SCOPE_VISBUF, RB_VISBUF_PAYLOAD32);
-	const RID r_keys[22] = { vis_tex_a, vis_tex_b, p_inputs.visible_clusters_buffer, p_inputs.meshlet_desc_buffer, p_inputs.instance_desc_buffer, p_inputs.resident_vertex_buffer, p_inputs.packed_triangles_buffer, p_inputs.material_table_buffer, material_tile_list_buffer, p_targets.color_texture, nr_tex, vel_tex, alb_tex, sh_atlas, sh_buf, rad_tex, fs_buf, fs_tex[0], fs_tex[1], fs_tex[2], fs_tex[3], cloud_tex };
-	RID uniform_set = cached_resolve_set.set;
-	if (!cached_resolve_set.matches(r_keys, 22, rd)) {
+	const RID instance_params_buffer = MaterialStorage::get_singleton()->global_shader_uniforms_get_storage_buffer();
+	LocalVector<RID> r_keys = { vis_tex_a, vis_tex_b, p_inputs.visible_clusters_buffer, p_inputs.meshlet_desc_buffer, p_inputs.placements_buffer, p_inputs.resident_vertex_buffer, p_inputs.packed_triangles_buffer, p_inputs.material_table_buffer, p_targets.color_texture, nr_tex, vel_tex, alb_tex, added_mirror_tex, mirror_weight_tex, sh_atlas, sh_buf, rad_tex, fs_buf, fs_tex[0], fs_tex[1], fs_tex[2], fs_tex[3], cloud_tex, live_dfg_texture, live_aerial_texture, live_volume_texture, feedback_buffer, water_mask, instance_params_buffer, p_inputs.batches_buffer, own_surface_textures[0], own_surface_textures[1], own_surface_textures[2], own_surface_textures[3] };
+	for (const RD::Uniform &uniform : live_own_light.uniforms) {
+		for (uint32_t i = 0; i < uniform.get_id_count(); i++) {
+			r_keys.push_back(uniform.get_id(i));
+		}
+	}
+	CachedPassSet &cached_set = normals_only ? cached_normals_set : cached_resolve_set;
+	RID uniform_set = cached_set.set;
+	if (!cached_set.matches(r_keys.ptr(), r_keys.size(), rd)) {
 		RD::Uniform u2(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, p_inputs.visible_clusters_buffer);
 		RD::Uniform u3(RD::UNIFORM_TYPE_STORAGE_BUFFER, 3, p_inputs.meshlet_desc_buffer);
-		RD::Uniform u4(RD::UNIFORM_TYPE_STORAGE_BUFFER, 4, p_inputs.instance_desc_buffer);
+		RD::Uniform u4(RD::UNIFORM_TYPE_STORAGE_BUFFER, 4, p_inputs.placements_buffer);
 		RD::Uniform u5(RD::UNIFORM_TYPE_STORAGE_BUFFER, 5, p_inputs.resident_vertex_buffer);
 		RD::Uniform u6(RD::UNIFORM_TYPE_STORAGE_BUFFER, 6, p_inputs.packed_triangles_buffer);
 		RD::Uniform u7(RD::UNIFORM_TYPE_STORAGE_BUFFER, 7, p_inputs.material_table_buffer);
-		RD::Uniform u8(RD::UNIFORM_TYPE_STORAGE_BUFFER, 8, material_tile_list_buffer);
 		RD::Uniform u9(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 9, resolve_frame_ubo);
 		RD::Uniform u10(RD::UNIFORM_TYPE_IMAGE, 10, p_targets.color_texture);
 		RD::Uniform u11(RD::UNIFORM_TYPE_IMAGE, 11, nr_tex);
@@ -410,135 +217,77 @@ void VisbufPass::resolve_materials(Ref<RenderSceneBuffersRD> p_render_buffers, c
 		RD::Uniform u22(RD::UNIFORM_TYPE_TEXTURE, 22, fs_tex[2]);
 		RD::Uniform u23(RD::UNIFORM_TYPE_TEXTURE, 23, fs_tex[3]);
 		RD::Uniform u24(RD::UNIFORM_TYPE_TEXTURE, 24, cloud_tex);
+		RD::Uniform u25(RD::UNIFORM_TYPE_TEXTURE, 25, live_dfg_texture);
+		RD::Uniform u26(RD::UNIFORM_TYPE_TEXTURE, 26, live_aerial_texture);
+		RD::Uniform u27(RD::UNIFORM_TYPE_TEXTURE, 27, live_volume_texture);
+		RD::Uniform u28(RD::UNIFORM_TYPE_STORAGE_BUFFER, 28, feedback_buffer);
+		RD::Uniform u29(RD::UNIFORM_TYPE_TEXTURE, 29, water_mask);
+		RD::Uniform u46(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 46, own_surface_ubo);
+		RD::Uniform u47(RD::UNIFORM_TYPE_STORAGE_BUFFER, 47, instance_params_buffer);
+		RD::Uniform u48(RD::UNIFORM_TYPE_STORAGE_BUFFER, 48, p_inputs.batches_buffer);
+		RD::Uniform u49(RD::UNIFORM_TYPE_TEXTURE, 49, own_surface_textures[0]);
+		RD::Uniform u50(RD::UNIFORM_TYPE_TEXTURE, 50, own_surface_textures[1]);
+		RD::Uniform u51(RD::UNIFORM_TYPE_TEXTURE, 51, own_surface_textures[2]);
+		RD::Uniform u52(RD::UNIFORM_TYPE_TEXTURE, 52, own_surface_textures[3]);
 
-		if (single_vis_tex) {
-			RD::Uniform u0(RD::UNIFORM_TYPE_IMAGE, 0, vis_tex_a);
-			uniform_set = usc->get_cache(shader, 0, u0, u2, u3, u4, u5, u6, u7, u8, u9, u10, u11, u12, u13, u14, u15, u16, u17, u18, u19, u20, u21, u22, u23, u24);
-		} else {
-			RD::Uniform u0(RD::UNIFORM_TYPE_IMAGE, 0, vis_tex_a);
-			RD::Uniform u1(RD::UNIFORM_TYPE_IMAGE, 1, p_render_buffers->get_texture(RB_SCOPE_VISBUF, RB_VISBUF_PAYLOAD32));
-			uniform_set = usc->get_cache(shader, 0, u0, u1, u2, u3, u4, u5, u6, u7, u8, u9, u10, u11, u12, u13, u14, u15, u16, u17, u18, u19, u20, u21, u22, u23, u24);
+		LocalVector<RD::Uniform> uniforms = { u2, u3, u4, u5, u6, u7, u9, u10, u11, u12, u13, u14, u15, u16, u17, u18, u19, u20, u21, u22, u23, u24, u25, u26, u27, u28, u29, u46, u47, u48, u49, u50, u51, u52 };
+		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 0, vis_tex_a));
+		if (!single_vis_tex) {
+			uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 1, vis_tex_b));
 		}
-		cached_resolve_set.store(uniform_set, r_keys, 22);
+		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 30, own_light_ubo));
+		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 55, added_mirror_tex));
+		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 56, mirror_weight_tex));
+		for (const RD::Uniform &uniform : live_own_light.uniforms) {
+			uniforms.push_back(uniform);
+		}
+		uniform_set = usc->get_cache_vec(shader, 0, uniforms);
+		cached_set.store(uniform_set, r_keys.ptr(), r_keys.size());
 	}
 
-	const uint32_t total_tiles = uint32_t(allocated_tile_grid.width) * uint32_t(allocated_tile_grid.height);
-	const uint32_t buckets = MIN(p_inputs.active_bucket_count, MAX_MATERIAL_BUCKETS);
-	const bool direct_grid = (buckets <= 1u);
+	RID pipeline = material_resolve_pipelines[active];
+	if (GLOBAL_GET_CACHED(bool, "rendering/occlusion/visbuf_resolve_variants")) {
+		ResolveVariantKey key;
+		key.shader = shader;
+		key.known_switches = RESOLVE_VARIANT_SWITCHES;
+		key.switches = output_flags & RESOLVE_VARIANT_SWITCHES;
+		RID variant;
+		if (!normals_only && GLOBAL_GET_CACHED(bool, "rendering/occlusion/visbuf_resolve_variants_know_all")) {
+			const OwnLightUBO &numbers = live_own_light.numbers;
+			ResolveVariantKey full_key;
+			full_key.shader = shader;
+			full_key.known_switches = UINT32_MAX;
+			full_key.switches = output_flags;
+			full_key.knows_numbers = true;
+			full_key.shader_choices = numbers.shader_choices;
+			full_key.effects = numbers.ss_effects_flags & live_own_light.known_effects;
+			full_key.light_facts = numbers.suns | (numbers.has_area_lights << 16) | (numbers.multi_bounce << 17) | (numbers.opens_engine_mirror << 18);
+			variant = material_resolve_variants.get_pipeline(full_key, full_key.hash(), false, RSE::PIPELINE_SOURCE_SPECIALIZATION);
+		}
+		if (variant.is_null()) {
+			variant = material_resolve_variants.get_pipeline(key, key.hash(), false, RSE::PIPELINE_SOURCE_SPECIALIZATION);
+		}
+		if (variant.is_valid()) {
+			pipeline = variant;
+		}
+	}
 
 	RD::ComputeListID cl = rd->compute_list_begin();
-	rd->compute_list_bind_compute_pipeline(cl, material_resolve_pipelines[active]);
+	rd->compute_list_bind_compute_pipeline(cl, pipeline);
 	rd->compute_list_bind_uniform_set(cl, uniform_set, 0);
 	rd->compute_list_bind_uniform_set(cl, material_table.get_bindless_uniform_set(), 1);
-	if (direct_grid) {
-		MaterialResolvePushConstant pc = {};
-		pc.material_bucket = 0u;
-		pc.max_tiles_per_bucket = total_tiles;
-		pc.visible_cluster_count = p_inputs.visible_cluster_count;
-		pc.material_count = p_inputs.material_count;
-		pc.output_flags = output_flags | 8u;
-		rd->compute_list_set_push_constant(cl, &pc, sizeof(pc));
-		rd->compute_list_dispatch(cl, uint32_t(allocated_tile_grid.width), uint32_t(allocated_tile_grid.height), 1u);
-	} else {
-		for (uint32_t bucket = 0; bucket < buckets; bucket++) {
-			MaterialResolvePushConstant pc = {};
-			pc.material_bucket = bucket;
-			pc.max_tiles_per_bucket = total_tiles;
-			pc.visible_cluster_count = p_inputs.visible_cluster_count;
-			pc.material_count = p_inputs.material_count;
-			pc.output_flags = output_flags;
-			rd->compute_list_set_push_constant(cl, &pc, sizeof(pc));
-			rd->compute_list_dispatch_indirect(cl, material_dispatch_indirect_buffer, bucket * 4 * sizeof(uint32_t));
-		}
-	}
+	MaterialResolvePushConstant pc = {};
+	pc.visible_cluster_count = p_inputs.visible_cluster_count;
+	pc.material_count = p_inputs.material_count;
+	pc.output_flags = output_flags;
+	pc.feedback_pixel = uint32_t(rd->get_frames_drawn() * 7u) & 15u;
+	rd->compute_list_set_push_constant(cl, &pc, sizeof(pc));
+	rd->compute_list_dispatch(cl, uint32_t(allocated_tile_grid.width), uint32_t(allocated_tile_grid.height), 1u);
 	rd->compute_list_end();
 }
 
-void VisbufPass::execute_frame(Ref<RenderSceneBuffersRD> p_render_buffers, const SceneInputs &p_inputs, const FrameParams &p_frame, const ResolveTargets &p_targets) {
-	if (!is_visbuf_hybrid_enabled()) {
-		return;
-	}
-	if (!ensure_buffers(p_render_buffers, p_frame.viewport_size)) {
-		return;
-	}
-	if (!_use_hw_rop() && !use_int64_atomics) {
-		return;
-	}
-	if (_use_hw_rop() && p_targets.depth_framebuffer.is_null()) {
-		return;
-	}
-
-	RD *rd = RD::get_singleton();
-	rd->draw_command_begin_label("VGeo Hybrid Visibility Buffer");
-	clear_visbuf(p_render_buffers);
-	classify_clusters(p_inputs, p_frame);
-	rasterize_sw(p_render_buffers, p_inputs, p_frame);
-	rasterize_hw(p_render_buffers, p_inputs, p_frame);
-	if (p_targets.depth_framebuffer.is_valid()) {
-		export_depth(p_render_buffers, p_targets.depth_framebuffer, p_frame);
-	}
-	const bool has_resolve_targets = p_targets.color_texture.is_valid() && p_targets.normal_roughness_texture.is_valid() && p_targets.velocity_texture.is_valid() && p_targets.albedo_texture.is_valid();
-	if (has_resolve_targets) {
-		if (p_inputs.active_bucket_count > 1u) {
-			classify_tiles(p_render_buffers, p_inputs, p_frame);
-		}
-		resolve_materials(p_render_buffers, p_inputs, p_frame, p_targets);
-	}
-	rd->draw_command_end_label();
-	_log_telemetry(p_frame.viewport_size);
-}
-
-void VisbufPass::execute_from_render_data(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_render_buffers) {
-	if (!is_visbuf_hybrid_enabled() || !p_render_data || !p_render_data->scene_data || p_render_buffers.is_null()) {
-		return;
-	}
-	if (p_render_data->reflection_probe.is_valid() || p_render_buffers->get_view_count() > 1 || p_render_buffers->get_msaa_3d() != RSE::VIEWPORT_MSAA_DISABLED) {
-		return;
-	}
-	const Size2i internal_size = p_render_buffers->get_internal_size();
-	if (internal_size.width <= 0 || internal_size.height <= 0) {
-		return;
-	}
-	if (!ensure_buffers(p_render_buffers, internal_size)) {
-		return;
-	}
-
-	FrameParams frame;
-	frame.view_proj = p_render_data->scene_data->cam_projection * Projection(p_render_data->scene_data->cam_transform.affine_inverse());
-	frame.prev_view_proj = p_render_data->scene_data->prev_cam_projection * Projection(p_render_data->scene_data->prev_cam_transform.affine_inverse());
-	frame.camera_position = p_render_data->scene_data->cam_transform.origin;
-	frame.proj_scale_y = float(internal_size.height) * 0.5f * Math::abs(p_render_data->scene_data->cam_projection.columns[1][1]);
-	frame.viewport_size = internal_size;
-	frame.clear_background_depth = false;
-	if (p_render_buffers->has_hiz_pyramid()) {
-		frame.hiz_texture = p_render_buffers->get_hiz_texture(0);
-		frame.hiz_size = p_render_buffers->get_hiz_size();
-		frame.hiz_mipmaps = p_render_buffers->get_hiz_mipmaps();
-	}
-
-	SceneInputs live_inputs;
-	uint32_t live_hw = 0;
-	uint32_t live_sw = 0;
-	if (_populate_live_scene_batch(p_render_data, frame, live_inputs, live_hw, live_sw)) {
-		telemetry_hw_clusters += live_hw;
-		telemetry_sw_clusters += live_sw;
-		ResolveTargets targets;
-		execute_frame(p_render_buffers, live_inputs, frame, targets);
-	}
-}
-
-void VisbufPass::render_scene_hook(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_render_buffers) {
-	if (!is_visbuf_hybrid_enabled()) {
-		return;
-	}
-	if (!singleton) {
-		singleton = memnew(VisbufPass);
-	}
-	singleton->execute_from_render_data(p_render_data, p_render_buffers);
-}
-
 bool VisbufPass::can_run_live_frame(Ref<RenderSceneBuffersRD> p_render_buffers) {
-	if (!is_visbuf_hybrid_enabled() || p_render_buffers.is_null() || p_render_buffers->get_msaa_3d() != RSE::VIEWPORT_MSAA_DISABLED) {
+	if (!is_visbuf_hybrid_enabled() || !GLOBAL_GET_CACHED(bool, "rendering/occlusion/visbuf_draw_surfaces") || p_render_buffers.is_null() || p_render_buffers->get_msaa_3d() != RSE::VIEWPORT_MSAA_DISABLED) {
 		return false;
 	}
 	const Size2i sz = p_render_buffers->get_internal_size();
@@ -554,67 +303,99 @@ bool VisbufPass::can_run_live_frame(Ref<RenderSceneBuffersRD> p_render_buffers) 
 	return singleton->material_resolve_pipelines[singleton->_active_variant()].is_valid();
 }
 
-void VisbufPass::begin_live_frame() {
+float VisbufPass::_get_proj_scale_y(const RenderDataRD *p_render_data, const Size2i &p_internal_size) {
+	return float(p_internal_size.height) * 0.5f * Math::abs(p_render_data->scene_data->cam_projection.columns[1][1]);
+}
+
+static uint64_t last_live_frame = 0;
+
+void VisbufPass::begin_live_frame(const RenderDataRD *p_render_data, bool p_leads) {
 	if (!is_visbuf_hybrid_enabled()) {
 		return;
 	}
 	if (!singleton) {
 		singleton = memnew(VisbufPass);
-		singleton->pending_surfaces.reserve(4096);
-		singleton->pending_instances.reserve(4096);
+		singleton->pending_batches.reserve(4096);
 	}
-	singleton->pending_surfaces.clear();
-	singleton->pending_instances.clear();
+	singleton->pending_batches.clear();
+	singleton->pending_bin_draws.clear();
 	singleton->pending_surface_count = 0;
 	singleton->pending_cluster_total = 0;
+	singleton->pending_least_drawn = 0;
+	singleton->draws_kept = false;
 	singleton->live_depth_ready = false;
+	singleton->_flush_placements();
 	singleton->material_table.begin_frame();
+	VisbufStepChooser::View &step_view = singleton->step_view;
+	for (int axis = 0; axis < 3; axis++) {
+		step_view.camera[axis] = float(p_render_data->scene_data->cam_transform.origin[axis]);
+	}
+	step_view.error_per_meter = MAX(get_lod_error_px(), 0.0f) / MAX(_get_proj_scale_y(p_render_data, p_render_data->render_buffers->get_internal_size()), 1e-4f);
+	VisbufGeometryPool *pool = VisbufGeometryPool::get_singleton_if_exists();
+	if (p_leads && pool && pool->get_step_chooser()) {
+		pool->choose_steps(step_view);
+	}
+	MeshStorage::drain_visbuf_completed_builds();
+	last_live_frame = RSG::rasterizer->get_frame_number();
+}
+
+void VisbufPass::take_builds_without_live_frame() {
+	if (!is_visbuf_hybrid_enabled() || RSG::rasterizer->get_frame_number() <= last_live_frame + 1u) {
+		return;
+	}
+	MeshStorage::drain_visbuf_completed_builds();
+	if (VisbufGeometryPool *pool = VisbufGeometryPool::get_singleton_if_exists()) {
+		pool->flush_uploads();
+	}
+}
+
+void VisbufPass::drop_live_submissions() {
+	if (singleton) {
+		singleton->draws_kept = false;
+		singleton->pending_batches.clear();
+		singleton->pending_bin_draws.clear();
+		singleton->pending_surface_count = 0;
+		singleton->pending_cluster_total = 0;
+		singleton->pending_least_drawn = 0;
+		singleton->live_depth_ready = false;
+	}
 }
 
 uint64_t VisbufPass::get_live_material_epoch() {
 	return singleton ? singleton->material_table.get_current_epoch() : 0u;
 }
 
-uint32_t VisbufPass::resolve_live_material_id(RID p_material_rid, bool p_uses_vertex, bool p_alpha_clip) {
-	return singleton ? singleton->material_table.get_or_register_material(p_material_rid, p_uses_vertex, p_alpha_clip) : UINT32_MAX;
+uint32_t VisbufPass::resolve_live_material_id(RID p_material_rid, bool p_uses_vertex, bool p_alpha_clip, bool p_depth_only) {
+	return singleton ? singleton->material_table.get_or_register_material(p_material_rid, p_uses_vertex, p_alpha_clip, p_depth_only) : UINT32_MAX;
 }
 
-bool VisbufPass::try_submit_live_surface(uint32_t p_meshlet_offset, uint32_t p_meshlet_count, const Transform3D &p_xform, RID p_material_rid, bool p_double_sided, float p_fade_alpha, bool p_alpha_clip, uint32_t p_cached_mat_id) {
-	if (!singleton || p_meshlet_count == 0) {
-		return false;
-	}
-	if (singleton->pending_instances.size() >= MAX_LIVE_INSTANCES || singleton->pending_cluster_total + p_meshlet_count > MAX_LIVE_CLUSTERS) {
-		return false;
-	}
-	const uint32_t mat_id = (p_cached_mat_id != UINT32_MAX) ? p_cached_mat_id : singleton->material_table.get_or_register_material(p_material_rid, false, p_alpha_clip);
-	if (mat_id == UINT32_MAX) {
-		return false;
-	}
-	const uint32_t inst_idx = singleton->pending_instances.size();
-	PendingInstanceDescGpu idesc = {};
-	_store_transform_col_major(p_xform, idesc.model_matrix);
-	idesc.scale_and_flags[0] = _basis_max_scale(p_xform.basis);
-	idesc.scale_and_flags[1] = p_double_sided ? 1.0f : 0.0f;
-	idesc.scale_and_flags[2] = CLAMP(p_fade_alpha, 0.0f, 1.0f);
-	const uint32_t hw_flags = (p_alpha_clip ? 1u : 0u) | (singleton->material_table.material_has_depth_offset(mat_id) ? 2u : 0u);
-	idesc.scale_and_flags[3] = float(hw_flags);
-	singleton->pending_instances.push_back(idesc);
-	singleton->pending_surfaces.push_back({ p_meshlet_offset, inst_idx, p_meshlet_count, mat_id });
-	singleton->pending_cluster_total += p_meshlet_count;
-	singleton->pending_surface_count++;
-	return true;
+uint32_t VisbufPass::get_blank_material_id() {
+	return singleton ? singleton->material_table.get_blank_material() : UINT32_MAX;
+}
+
+uint32_t VisbufPass::get_live_material_state(RID p_material_rid, bool p_uses_vertex, bool p_alpha_clip, bool p_depth_only) {
+	return singleton ? singleton->material_table.get_material_state(p_material_rid, p_uses_vertex, p_alpha_clip, p_depth_only) : uint32_t(VisbufMaterialTable::STATE_PATH_OFF);
 }
 
 bool VisbufPass::has_live_submissions() {
-	return singleton && !singleton->pending_surfaces.is_empty();
+	return GLOBAL_GET_CACHED(bool, "rendering/occlusion/visbuf_draw_surfaces") && singleton && singleton->_get_listed_batches() > 0u;
 }
 
 bool VisbufPass::is_hw_rop_active() {
 	return singleton && singleton->initialized && singleton->_use_hw_rop();
 }
 
-bool VisbufPass::execute_depth_pass(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_render_buffers, RID p_depth_framebuffer, bool p_clear_depth) {
-	if (!singleton || singleton->pending_surfaces.is_empty() || !p_render_data || !p_render_data->scene_data || p_render_buffers.is_null() || p_depth_framebuffer.is_null()) {
+static void _use_pyramid(const Ref<RenderSceneBuffersRD> &p_render_buffers, const Projection &p_view_proj, VisbufPass::FrameParams &r_frame) {
+	const RD::TextureFormat format = p_render_buffers->get_texture_format(RB_SCOPE_UNIFIED_HIZ, RB_TEX_HIZ);
+	r_frame.hiz_texture = p_render_buffers->get_texture_slice(RB_SCOPE_UNIFIED_HIZ, RB_TEX_HIZ, 0, 0, 1, format.mipmaps);
+	r_frame.hiz_size = Size2i(format.width, format.height);
+	r_frame.hiz_mipmaps = format.mipmaps;
+	r_frame.hiz_first_mip = p_render_buffers->has_full_size_hiz() ? 0u : 1u;
+	r_frame.hiz_view_proj = p_view_proj;
+}
+
+bool VisbufPass::execute_depth_pass(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_render_buffers, RID p_depth_framebuffer, bool p_clear_depth, bool p_look_again_later, bool p_pyramid_without_copy) {
+	if (!singleton || singleton->_get_listed_batches() == 0u || !p_render_data || !p_render_data->scene_data || p_render_buffers.is_null() || p_depth_framebuffer.is_null()) {
 		return false;
 	}
 	const Size2i internal_size = p_render_buffers->get_internal_size();
@@ -624,35 +405,36 @@ bool VisbufPass::execute_depth_pass(RenderDataRD *p_render_data, Ref<RenderScene
 	if (!singleton->ensure_buffers(p_render_buffers, internal_size) || (!singleton->_use_hw_rop() && !singleton->use_int64_atomics)) {
 		return false;
 	}
+	singleton->material_table.set_texture_filter(p_render_buffers->get_sampler_mipmap_bias(), uint32_t(p_render_buffers->get_sampler_anisotropy()));
 	const int active = singleton->_active_variant();
 	RID resolve_shader = singleton->material_resolve_shader.version_get_shader(singleton->material_resolve_version, active);
 	RID hw_shader = singleton->hw_vis_shader.version_get_shader(singleton->hw_vis_version, active);
 	if (!singleton->material_table.flush_and_prepare(resolve_shader, hw_shader)) {
 		return false;
 	}
-	singleton->_ensure_live_proxy_buffers();
 	VisbufGeometryPool *pool = VisbufGeometryPool::get_singleton();
-	pool->flush_uploads();
-	if (pool->get_meshlet_buffer().is_null()) {
+	if (!singleton->_flush_placements() || !pool->flush_uploads() || pool->get_meshlet_buffer().is_null() || singleton->placements_buffer.is_null()) {
 		return false;
 	}
 
 	RD *rd = RD::get_singleton();
-	rd->buffer_update(singleton->live_surfaces_buffer, 0, singleton->pending_surfaces.size() * sizeof(PendingClusterRefGpu), singleton->pending_surfaces.ptr());
-	rd->buffer_update(singleton->live_instances_buffer, 0, singleton->pending_instances.size() * sizeof(PendingInstanceDescGpu), singleton->pending_instances.ptr());
+	if (!singleton->_upload_batches()) {
+		return false;
+	}
 
 	SceneInputs inputs;
 	inputs.visible_clusters_buffer = singleton->live_clusters_buffer;
-	inputs.live_surfaces_buffer = singleton->live_surfaces_buffer;
+	inputs.batches_buffer = singleton->batches_buffer;
 	inputs.meshlet_desc_buffer = pool->get_meshlet_buffer();
-	inputs.instance_desc_buffer = singleton->live_instances_buffer;
+	inputs.placements_buffer = singleton->placements_buffer;
 	inputs.resident_vertex_buffer = pool->get_vertex_buffer();
 	inputs.packed_triangles_buffer = pool->get_triangle_buffer();
 	inputs.material_table_buffer = singleton->material_table.get_material_buffer();
-	inputs.visible_cluster_count = singleton->pending_cluster_total;
-	inputs.live_surface_count = singleton->pending_surfaces.size();
+	inputs.visible_cluster_count = uint32_t(MIN(singleton->_get_listed_clusters(), uint64_t(MAX_LIVE_CLUSTERS)));
+	inputs.uses_placement_tree = singleton->placement_tree_used;
+	inputs.first_batch = singleton->draws_kept && !singleton->placement_tree_used ? 0u : singleton->kept_batches.size();
+	inputs.batch_count = singleton->kept_batches.size() + singleton->outside_batches.size() + singleton->pending_batches.size() - inputs.first_batch;
 	inputs.material_count = singleton->material_table.get_material_count();
-	inputs.active_bucket_count = 1u;
 
 	FrameParams frame;
 	const Projection cam_proj = p_render_data->scene_data->get_cam_projection();
@@ -661,16 +443,19 @@ bool VisbufPass::execute_depth_pass(RenderDataRD *p_render_data, Ref<RenderScene
 	const Projection prev_proj = prev_corr * p_render_data->scene_data->prev_cam_projection;
 	frame.view_proj = cam_proj * Projection(p_render_data->scene_data->cam_transform.affine_inverse());
 	frame.prev_view_proj = prev_proj * Projection(p_render_data->scene_data->prev_cam_transform.affine_inverse());
-	frame.camera_position = p_render_data->scene_data->cam_transform.origin;
-	frame.proj_scale_y = float(internal_size.height) * 0.5f * Math::abs(p_render_data->scene_data->cam_projection.columns[1][1]);
+	frame.projection = cam_proj;
+	frame.cam_transform = p_render_data->scene_data->cam_transform;
+	frame.camera_position = frame.cam_transform.origin;
+	frame.proj_scale_y = _get_proj_scale_y(p_render_data, internal_size);
 	frame.exposure = 1.0f;
 	frame.viewport_size = internal_size;
 	frame.clear_background_depth = p_clear_depth;
-	if (p_render_buffers->has_hiz_pyramid()) {
-		frame.hiz_texture = p_render_buffers->get_hiz_texture(0);
-		frame.hiz_size = p_render_buffers->get_hiz_size();
-		frame.hiz_mipmaps = p_render_buffers->get_hiz_mipmaps();
+	const bool looks_twice = VisbufPass::is_live_hiz_enabled();
+	if (looks_twice && singleton->pyramid_owner == p_render_buffers->get_instance_id() && p_render_buffers->has_texture(RB_SCOPE_UNIFIED_HIZ, RB_TEX_HIZ)) {
+		_use_pyramid(p_render_buffers, singleton->pyramid_view_proj, frame);
 	}
+	singleton->pyramid_owner = ObjectID();
+	singleton->pyramid_without_copy = p_pyramid_without_copy;
 
 	Vector3 sun_view_dir;
 	Color sun_col;
@@ -680,32 +465,84 @@ bool VisbufPass::execute_depth_pass(RenderDataRD *p_render_data, Ref<RenderScene
 		frame.sun_color = sun_col;
 		frame.sun_intensity = MAX(sun_energy, 0.0f);
 	} else {
-		frame.sun_intensity *= p_render_data->scene_data->get_current_exposure_normalization();
+		frame.sun_intensity = 0.0f;
 	}
 
 	const RenderSceneDataRD::AmbientState &amb = p_render_data->scene_data->get_current_ambient();
 	const float exp_norm = p_render_data->scene_data->get_current_exposure_normalization();
 	frame.sun_color.a = CLAMP(float(amb.color.x + amb.color.y + amb.color.z) * (1.0f / 3.0f) * MAX(amb.sky_energy, 0.25f) * exp_norm, 0.02f, 2.0f);
 
+	PictureViewGpu picture_view = { make_view(frame.projection, frame.cam_transform) };
+	ViewGpu &view = picture_view.view;
+	view.camera_high[3] = (singleton->pending_bin_draws.is_empty() ? 63.0f : 7.0f) + float(uint32_t(p_render_data->scene_data->taa_frame_count) & 15u) / 16.0f;
+	view.camera_low[3] = CLAMP(GLOBAL_GET_CACHED(float, "rendering/occlusion/visbuf_equal_depth_step"), 0.0f, 10.0f) * 1e-7f;
+	if (p_render_buffers->get_use_taa() || RSE::scaling_3d_mode_type(p_render_buffers->get_scaling_3d_mode()) == RSE::VIEWPORT_SCALING_3D_TYPE_TEMPORAL) {
+		const float soft_cut = GLOBAL_GET_CACHED(float, "rendering/occlusion/visbuf_soft_cut");
+		const float cut_mip_back = GLOBAL_GET_CACHED(float, "rendering/occlusion/visbuf_cut_mip_back");
+		const float cut_keep_thin = GLOBAL_GET_CACHED(float, "rendering/occlusion/visbuf_cut_keep_thin");
+		picture_view.cut_bits = (uint32_t(CLAMP(cut_keep_thin * 63.0f + 0.5f, 0.0f, 63.0f)) << 2) | (uint32_t(CLAMP(soft_cut * 32.0f + 0.5f, 0.0f, 255.0f)) << 16) | (uint32_t(CLAMP(cut_mip_back * 64.0f + 0.5f, 0.0f, 255.0f)) << 24);
+	}
+	rd->buffer_update(singleton->view_ubo, 0, sizeof(picture_view), &picture_view);
+
 	rd->draw_command_begin_label("VGeo VisBuf Live Depth");
+	RENDER_TIMESTAMP("VisBuf Classify");
 	singleton->clear_visbuf(p_render_buffers);
 	singleton->classify_clusters(inputs, frame);
+	RENDER_TIMESTAMP("VisBuf Visibility");
 	singleton->rasterize_sw(p_render_buffers, inputs, frame);
 	const bool hw_ran = singleton->rasterize_hw(p_render_buffers, inputs, frame);
 	if (p_clear_depth && singleton->_use_hw_rop() && !hw_ran) {
 		rd->draw_command_end_label();
 		return false;
 	}
-	singleton->export_depth(p_render_buffers, p_depth_framebuffer, frame);
 	rd->draw_command_end_label();
 
 	singleton->live_frame_inputs = inputs;
 	singleton->live_frame_params = frame;
 	singleton->live_depth_ready = true;
+	singleton->look_again_waits = looks_twice && hw_ran;
+	if (!p_look_again_later) {
+		finish_depth_pass(p_render_data, p_render_buffers, p_depth_framebuffer);
+	}
 	return true;
 }
 
-void VisbufPass::execute_resolve_pass(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_render_buffers, RID p_color_texture, RID p_normal_roughness_texture, RID p_velocity_texture, RID p_sky_sh_buffer, RID p_radiance_texture, const float p_fog_color_density[4], const float p_fog_params[4]) {
+void VisbufPass::finish_depth_pass(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_render_buffers, RID p_depth_framebuffer) {
+	ERR_FAIL_COND(!singleton || !singleton->live_depth_ready);
+	const SceneInputs &inputs = singleton->live_frame_inputs;
+	FrameParams &frame = singleton->live_frame_params;
+	RD *rd = RD::get_singleton();
+	rd->draw_command_begin_label("VGeo VisBuf Live Depth End");
+	if (singleton->look_again_waits) {
+		singleton->look_again_waits = false;
+		RENDER_TIMESTAMP("VisBuf Second Look");
+		singleton->export_depth(p_render_buffers, p_depth_framebuffer, frame);
+		SSEffects *ss_effects = SSEffects::get_singleton();
+		if (ss_effects && ss_effects->build_unified_hiz(p_render_buffers, true, false, singleton->pyramid_without_copy)) {
+			singleton->pyramid_owner = p_render_buffers->get_instance_id();
+			singleton->pyramid_view_proj = frame.view_proj;
+			p_render_buffers->set_hiz_prev_view_proj(0, p_render_data->scene_data->view_projection[0] * Projection(p_render_data->scene_data->cam_transform.affine_inverse()));
+			_use_pyramid(p_render_buffers, frame.view_proj, frame);
+			VisbufSeenDepth::record(p_render_data, p_render_buffers, frame.hiz_texture, frame.hiz_mipmaps, singleton->nearest_hiz_sampler);
+		} else {
+			frame.hiz_mipmaps = 0;
+		}
+		RENDER_TIMESTAMP("VisBuf Classify Again");
+		singleton->classify_clusters(inputs, frame, true);
+		RENDER_TIMESTAMP("VisBuf Visibility Again");
+		singleton->rasterize_sw(p_render_buffers, inputs, frame);
+		singleton->rasterize_hw(p_render_buffers, inputs, frame, true);
+	}
+	if (!singleton->pending_bin_draws.is_empty()) {
+		RENDER_TIMESTAMP("VisBuf Sort By Material");
+		singleton->_sort_into_bins(inputs);
+	}
+	RENDER_TIMESTAMP("VisBuf Depth Export");
+	singleton->export_depth(p_render_buffers, p_depth_framebuffer, frame);
+	rd->draw_command_end_label();
+}
+
+void VisbufPass::execute_resolve_pass(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_render_buffers, RID p_color_texture, RID p_normal_roughness_texture, RID p_velocity_texture, RID p_sky_sh_buffer, RID p_radiance_texture, RID p_dfg_texture, const HazeInputs &p_haze, const OwnLightInputs &p_own_light, bool p_separate_specular, bool p_clear_alpha) {
 	if (!singleton || !singleton->live_depth_ready || p_color_texture.is_null()) {
 		return;
 	}
@@ -715,13 +552,17 @@ void VisbufPass::execute_resolve_pass(RenderDataRD *p_render_data, Ref<RenderSce
 	LightStorage *ls_init = LightStorage::get_singleton();
 	singleton->live_shadow_atlas = ls_init ? ls_init->directional_shadow_get_texture() : RID();
 	singleton->live_radiance_texture = p_radiance_texture;
-	const bool has_far_shadow = ls_init && ls_init->has_far_shadow();
-	singleton->live_far_shadow_buffer = has_far_shadow ? ls_init->get_far_shadow_buffer() : RID();
-	const RID *far_textures = has_far_shadow ? ls_init->get_directional_far_shadow_textures() : nullptr;
+	singleton->live_dfg_texture = p_dfg_texture;
+	const RID no_haze = TextureStorage::get_singleton()->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_3D_WHITE);
+	singleton->live_aerial_texture = p_haze.aerial_texture.is_valid() ? p_haze.aerial_texture : no_haze;
+	singleton->live_water_mask = p_haze.water_mask;
+	singleton->live_volume_texture = p_haze.volume_texture.is_valid() ? p_haze.volume_texture : no_haze;
+	singleton->live_far_shadow_buffer = (ls_init && ls_init->has_far_shadow()) ? ls_init->get_far_shadow_buffer() : RID();
 	for (int i = 0; i < 4; i++) {
-		singleton->live_far_shadow_textures[i] = far_textures ? far_textures[i] : RID();
+		singleton->live_far_shadow_textures[i] = (ls_init && ls_init->has_far_shadow()) ? ls_init->get_directional_far_shadow_textures()[i] : RID();
 	}
 	singleton->live_resolve_ubo = {};
+	singleton->live_own_light = p_own_light;
 
 	if (p_render_data && p_render_data->scene_data) {
 		FrameParams &frame = singleton->live_frame_params;
@@ -756,9 +597,24 @@ void VisbufPass::execute_resolve_pass(RenderDataRD *p_render_data, Ref<RenderSce
 			singleton->live_resolve_ubo.shadow_params[2] = sh_fade_to;
 			singleton->live_resolve_ubo.shadow_params[3] = (has_sh && singleton->live_shadow_atlas.is_valid()) ? 1.0f : 0.0f;
 			singleton->live_cloud_shadow_texture = cs_tex;
+			RendererSceneRenderRD *scene_render = RendererSceneRenderRD::get_singleton();
+			const LightStorage::DirectionalFilter filter = ls->get_primary_directional_filter(p_render_data->directional_light_count);
+			ResolveFrameUBO &ubo = singleton->live_resolve_ubo;
+			ubo.sun_filter[0] = filter.radius;
+			ubo.sun_filter[1] = float(scene_render->directional_soft_shadow_samples_get());
+			ubo.sun_filter[2] = p_render_data->scene_data->taa_frame_count;
+			ubo.sun_filter[3] = float((filter.blend_splits ? 1u : 0u) | (GLOBAL_GET_CACHED(bool, "rendering/lights_and_shadows/directional_shadow/blend_only_existing_splits") || GLOBAL_GET_CACHED(float, "rendering/lights_and_shadows/directional_shadow/split_blend_part") > 0.1f ? 2u : 0u) | (filter.fade_by_distance ? 4u : 0u) | (filter.round_zones ? 8u : 0u));
+			ubo.sun_view_dir[3] = filter.split_blend_start;
+			ubo.sun_filter_pixel[0] = p_render_data->scene_data->directional_shadow_pixel_size.x;
+			ubo.sun_filter_pixel[1] = p_render_data->scene_data->directional_shadow_pixel_size.y;
+			ubo.sun_filter_pixel[3] = float(filter.shadowed_lights);
+			ubo.surface_params[2] = filter.specular;
+			MaterialStorage::store_soft_shadow_kernel(scene_render->directional_soft_shadow_kernel_get(), ubo.sun_filter_kernel, scene_render->directional_soft_shadow_samples_get());
 			singleton->live_resolve_ubo.cloud_shadow_params[0] = cs_tex.is_valid() ? cs_str : 0.0f;
 			singleton->live_resolve_ubo.cloud_shadow_params[1] = cs_exp;
 		}
+		singleton->live_resolve_ubo.cloud_shadow_params[2] = float(p_render_data->scene_data->taa_jitter.x);
+		singleton->live_resolve_ubo.cloud_shadow_params[3] = float(p_render_data->scene_data->taa_jitter.y);
 		const RenderSceneDataRD::AmbientState &amb = p_render_data->scene_data->get_current_ambient();
 		singleton->live_resolve_ubo.ambient_color_mix[0] = float(amb.color.x);
 		singleton->live_resolve_ubo.ambient_color_mix[1] = float(amb.color.y);
@@ -770,37 +626,95 @@ void VisbufPass::execute_resolve_pass(RenderDataRD *p_render_data, Ref<RenderSce
 		singleton->live_resolve_ubo.radiance_params[1] = 1.0f - border * 2.0f;
 		singleton->live_resolve_ubo.radiance_params[2] = max_lod;
 		singleton->live_resolve_ubo.radiance_params[3] = p_radiance_texture.is_valid() ? 1.0f : 0.0f;
-		frame.sun_color.a = amb.sky_energy;
-		const float exp_n = p_render_data->scene_data->get_current_exposure_normalization();
-		if (p_fog_color_density && p_fog_params) {
-			singleton->live_resolve_ubo.fog_color_density[0] = p_fog_color_density[0] * exp_n;
-			singleton->live_resolve_ubo.fog_color_density[1] = p_fog_color_density[1] * exp_n;
-			singleton->live_resolve_ubo.fog_color_density[2] = p_fog_color_density[2] * exp_n;
-			singleton->live_resolve_ubo.fog_color_density[3] = p_fog_color_density[3];
-			for (int k = 0; k < 4; k++) {
-				singleton->live_resolve_ubo.fog_params[k] = p_fog_params[k];
-			}
-		} else {
-			for (int k = 0; k < 4; k++) {
-				singleton->live_resolve_ubo.fog_color_density[k] = 0.0f;
-				singleton->live_resolve_ubo.fog_params[k] = 0.0f;
-			}
+		if (RendererSceneRenderRD::get_singleton()->screen_space_roughness_limiter_is_active()) {
+			singleton->live_resolve_ubo.surface_params[0] = RendererSceneRenderRD::get_singleton()->screen_space_roughness_limiter_get_amount();
+			singleton->live_resolve_ubo.surface_params[1] = RendererSceneRenderRD::get_singleton()->screen_space_roughness_limiter_get_limit();
 		}
+		frame.sun_color.a = amb.sky_energy;
+		memcpy(singleton->live_resolve_ubo.mirror_light, amb.mirror_light, sizeof(amb.mirror_light));
+		singleton->live_resolve_ubo.sun_filter_pixel[2] = p_render_data->scene_data->z_near;
+		const float exp_n = p_render_data->scene_data->get_current_exposure_normalization();
+		ResolveFrameUBO &haze_ubo = singleton->live_resolve_ubo;
+		for (int k = 0; k < 4; k++) {
+			haze_ubo.fog_color_density[k] = p_haze.color_density[k] * (k < 3 ? exp_n : 1.0f);
+			haze_ubo.fog_params[k] = p_haze.params[k];
+			haze_ubo.fog_height[k] = p_haze.height[k];
+			haze_ubo.aerial_haze[k] = p_haze.aerial[k];
+			haze_ubo.volume_haze[k] = p_haze.volume[k];
+		}
+		singleton->_update_own_surface(exp_n);
 	}
 
 	ResolveTargets targets;
 	targets.color_texture = p_color_texture;
 	targets.normal_roughness_texture = p_normal_roughness_texture;
 	targets.velocity_texture = p_velocity_texture;
+	targets.separate_specular = p_separate_specular;
+	targets.clear_alpha = p_clear_alpha;
+	if (p_own_light.output_flags & OWN_LIGHT_MIRROR_INPUTS) {
+		const BitField<RD::TextureUsageBits> usage = RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_CAN_COPY_TO_BIT;
+		targets.added_mirror_texture = p_render_buffers->create_texture(RB_SCOPE_VISBUF_MIRROR, RB_VISBUF_ADDED_MIRROR, RD::DATA_FORMAT_R16G16B16A16_SFLOAT, usage, RD::TEXTURE_SAMPLES_1, Size2i(0, 0), 1, 1);
+		targets.mirror_weight_texture = p_render_buffers->create_texture(RB_SCOPE_VISBUF_MIRROR, RB_VISBUF_MIRROR_WEIGHT, RD::DATA_FORMAT_R8G8B8A8_UNORM, usage, RD::TEXTURE_SAMPLES_1, Size2i(0, 0), 1, 1);
+		RD::get_singleton()->texture_clear(targets.mirror_weight_texture, Color(0, 0, 0, 0), 0, 1, 0, 1);
+		singleton->mirror_unused_pictures = 0;
+	} else if (!(p_own_light.output_flags & OWN_LIGHT_NORMALS_ONLY) && p_render_buffers->has_texture(RB_SCOPE_VISBUF_MIRROR, RB_VISBUF_MIRROR_WEIGHT) && ++singleton->mirror_unused_pictures > 120) {
+		singleton->mirror_unused_pictures = 0;
+		p_render_buffers->clear_context(RB_SCOPE_VISBUF_MIRROR);
+	}
 
 	RD *rd = RD::get_singleton();
 	rd->draw_command_begin_label("VGeo VisBuf Live Resolve");
-	if (singleton->live_frame_inputs.active_bucket_count > 1u) {
-		singleton->classify_tiles(p_render_buffers, singleton->live_frame_inputs, singleton->live_frame_params);
-	}
+	const bool normals_only = p_own_light.output_flags & OWN_LIGHT_NORMALS_ONLY;
+	RENDER_TIMESTAMP(normals_only ? "VisBuf Normals" : "VisBuf Resolve");
 	singleton->resolve_materials(p_render_buffers, singleton->live_frame_inputs, singleton->live_frame_params, targets);
 	rd->draw_command_end_label();
-	singleton->_log_telemetry(singleton->live_frame_params.viewport_size);
+	if (!normals_only) {
+		singleton->_log_telemetry(singleton->live_frame_params.viewport_size);
+	}
+}
+
+void VisbufPass::add_screen_mirror(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_color_texture, RID p_mirror, RID p_mirror_levels, RID p_exposure_texture, float p_ss_exposure, bool p_resolves) {
+	struct MirrorAddPushConstant {
+		int32_t size[2];
+		float mirror_level_bias;
+		float exposure;
+		float ss_exposure;
+		uint32_t resolves;
+		uint32_t pad[2];
+	};
+	if (!singleton || !singleton->live_depth_ready || p_mirror.is_null() || !p_render_buffers->has_texture(RB_SCOPE_VISBUF_MIRROR, RB_VISBUF_MIRROR_WEIGHT)) {
+		return;
+	}
+	RD *rd = RD::get_singleton();
+	const RID shader = singleton->mirror_add_shader.version_get_shader(singleton->mirror_add_version, 0);
+	ERR_FAIL_COND(singleton->mirror_add_pipeline.is_null());
+
+	const Size2i size = p_render_buffers->get_internal_size();
+	MirrorAddPushConstant push_constant = {};
+	push_constant.size[0] = size.width;
+	push_constant.size[1] = size.height;
+	push_constant.mirror_level_bias = p_render_buffers->get_sampler_mipmap_bias();
+	push_constant.exposure = singleton->live_frame_params.exposure;
+	push_constant.ss_exposure = p_ss_exposure;
+	push_constant.resolves = p_resolves ? 1u : 0u;
+
+	RD::Uniform u_color(RD::UNIFORM_TYPE_IMAGE, 0, p_color_texture);
+	RD::Uniform u_added(RD::UNIFORM_TYPE_TEXTURE, 1, p_render_buffers->get_texture(RB_SCOPE_VISBUF_MIRROR, RB_VISBUF_ADDED_MIRROR));
+	RD::Uniform u_weight(RD::UNIFORM_TYPE_TEXTURE, 2, p_render_buffers->get_texture(RB_SCOPE_VISBUF_MIRROR, RB_VISBUF_MIRROR_WEIGHT));
+	RD::Uniform u_mirror(RD::UNIFORM_TYPE_TEXTURE, 3, p_mirror);
+	RD::Uniform u_levels(RD::UNIFORM_TYPE_TEXTURE, 4, p_mirror_levels);
+	RD::Uniform u_exposure(RD::UNIFORM_TYPE_TEXTURE, 5, p_exposure_texture);
+	RD::Uniform u_sampler(RD::UNIFORM_TYPE_SAMPLER, 6, singleton->clamp_linear_sampler);
+
+	RENDER_TIMESTAMP("VisBuf Mirror Add");
+	rd->draw_command_begin_label("VisBuf Mirror Add");
+	RD::ComputeListID compute_list = rd->compute_list_begin();
+	rd->compute_list_bind_compute_pipeline(compute_list, singleton->mirror_add_pipeline);
+	rd->compute_list_bind_uniform_set(compute_list, UniformSetCacheRD::get_singleton()->get_cache(shader, 0, u_color, u_added, u_weight, u_mirror, u_levels, u_exposure, u_sampler), 0);
+	rd->compute_list_set_push_constant(compute_list, &push_constant, sizeof(push_constant));
+	rd->compute_list_dispatch_threads(compute_list, size.width, size.height, 1);
+	rd->compute_list_end();
+	rd->draw_command_end_label();
 }
 
 void VisbufPass::shutdown_singleton() {

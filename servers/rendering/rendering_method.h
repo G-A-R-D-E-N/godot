@@ -1,4 +1,4 @@
-/**************************************************************************/
+﻿/**************************************************************************/
 /*  rendering_method.h                                                    */
 /**************************************************************************/
 /*                         This file is part of:                          */
@@ -98,8 +98,16 @@ public:
 	virtual void instance_set_surface_override_material(RID p_instance, int p_surface, RID p_material) = 0;
 	virtual void instance_set_visible(RID p_instance, bool p_visible) = 0;
 	virtual void instance_geometry_set_transparency(RID p_instance, float p_transparency) = 0;
+	virtual void instances_set_fade_group(const PackedInt64Array &p_instances, int p_group) = 0;
+	virtual void fade_group_set_transparency(int p_group, float p_transparency) = 0;
+	virtual void fade_group_release(int p_group) = 0;
 
 	virtual void instance_teleport(RID p_instance) = 0;
+	virtual bool instance_waits_for_pipelines(RID p_instance) const = 0;
+	virtual bool instance_can_stay_in_cluster_list(RID p_instance) const { return false; }
+	virtual void instance_set_in_cluster_list(RID p_instance, bool p_listed) {}
+	virtual int count_instances_waiting_for_pipelines(const AABB &p_box) const = 0;
+	virtual void set_new_instances_budget(int p_usec) = 0;
 
 	virtual void instance_set_custom_aabb(RID p_instance, AABB p_aabb) = 0;
 
@@ -309,7 +317,7 @@ public:
 
 	// SSIL
 
-	virtual void environment_set_ssgi(RID p_env, bool p_enable, float p_radius, float p_intensity, float p_sharpness, float p_normal_rejection) = 0;
+	virtual void environment_set_ssil(RID p_env, bool p_enable, float p_radius, float p_intensity, float p_sharpness, float p_normal_rejection) = 0;
 
 	virtual bool environment_get_ssil_enabled(RID p_env) const = 0;
 	virtual float environment_get_ssil_radius(RID p_env) const = 0;
@@ -317,7 +325,14 @@ public:
 	virtual float environment_get_ssil_sharpness(RID p_env) const = 0;
 	virtual float environment_get_ssil_normal_rejection(RID p_env) const = 0;
 
-	virtual void environment_set_ssgi_quality(RSE::EnvironmentSSGIQuality p_quality, bool p_half_size, float p_adaptive_target, int p_blur_passes, float p_fadeout_from, float p_fadeout_to) = 0;
+	virtual void environment_set_ssil_quality(RSE::EnvironmentSSILQuality p_quality, bool p_half_size, float p_adaptive_target, int p_blur_passes, float p_fadeout_from, float p_fadeout_to) = 0;
+
+
+	virtual void environment_set_ssgi(RID p_env, bool p_enable, float p_radius, float p_intensity) = 0;
+
+	virtual bool environment_get_ssgi_enabled(RID p_env) const = 0;
+	virtual float environment_get_ssgi_radius(RID p_env) const = 0;
+	virtual float environment_get_ssgi_intensity(RID p_env) const = 0;
 
 	// SDFGI
 	virtual void environment_set_sdfgi(RID p_env, bool p_enable, int p_cascades, float p_min_cell_size, RSE::EnvironmentSDFGIYScale p_y_scale, bool p_use_occlusion, float p_bounce_feedback, bool p_read_sky, float p_energy, float p_normal_bias, float p_probe_bias) = 0;
@@ -366,6 +381,7 @@ public:
 	virtual void set_debug_draw_mode(RSE::ViewportDebugDraw p_debug_draw) = 0;
 	virtual void set_gi_hold(bool p_hold, bool p_history_cut) = 0;
 
+	virtual PackedInt32Array mesh_surfaces_get_cluster_states(const TypedArray<RID> &p_meshes, const PackedInt32Array &p_surfaces, const TypedArray<RID> &p_materials) = 0;
 	virtual TypedArray<Image> bake_render_uv2(RID p_base, const TypedArray<RID> &p_material_overrides, const Size2i &p_image_size) = 0;
 	virtual PackedByteArray bake_render_area_light_atlas(const TypedArray<RID> &p_area_light_textures, const TypedArray<Rect2> &p_area_light_atlas_texture_rects, const Size2i &p_size, int p_mipmaps) = 0;
 
@@ -376,6 +392,8 @@ public:
 	virtual void render_empty_scene(const Ref<RenderSceneBuffers> &p_render_buffers, RID p_scenario, RID p_shadow_atlas, float p_window_output_max_value) = 0;
 
 	virtual void render_camera(const Ref<RenderSceneBuffers> &p_render_buffers, RID p_camera, RID p_scenario, RID p_viewport, Size2 p_viewport_size, uint32_t p_jitter_phase_count, float p_mesh_lod_threshold, RID p_shadow_atlas, float p_window_output_max_value, RenderingServerTypes::RenderInfo *r_render_info = nullptr) = 0;
+
+	virtual void prepare_occlusion(RID p_camera, RID p_viewport, Size2 p_viewport_size) {}
 
 	virtual void update() = 0;
 	virtual void render_probes() = 0;

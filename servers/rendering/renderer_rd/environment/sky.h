@@ -36,6 +36,8 @@
 #include "servers/rendering/renderer_rd/pipeline_cache_rd.h"
 #include "servers/rendering/renderer_rd/pipeline_deferred_rd.h"
 #include "servers/rendering/renderer_rd/shaders/environment/sky.glsl.gen.h"
+#include "servers/rendering/renderer_rd/shaders/environment/sky_half_depth.glsl.gen.h"
+#include "servers/rendering/renderer_rd/shaders/environment/sky_half_resolve.glsl.gen.h"
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 #include "servers/rendering/renderer_scene_render.h"
 #include "servers/rendering/rendering_device.h"
@@ -185,6 +187,7 @@ public:
 		uint32_t view_count = 1;
 		Transform3D cam_transform;
 		Projection cam_projection;
+		Projection cam_projection_unjittered;
 
 		SkyDirectionalLightData *directional_lights = nullptr;
 		SkyDirectionalLightData *last_frame_directional_lights = nullptr;
@@ -397,6 +400,48 @@ public:
 		RID partial_buffer;
 	} sky_sh;
 
+	struct SkyHalfDepth {
+		SkyHalfDepthShaderRD shader;
+		RID shader_version;
+		PipelineCacheRD pipeline;
+	} sky_half_depth;
+
+	struct SkyHalfResolvePushConstant {
+		float rel_rot[12];
+		float cur_proj[4];
+		float prev_proj[4];
+		float inv_half_size[2];
+		float inv_tile_size[2];
+		uint32_t flags;
+		float lum_ratio;
+		uint32_t pad0;
+		uint32_t pad1;
+	};
+
+	struct SkyHalfResolve {
+		SkyHalfResolveShaderRD shader;
+		RID shader_version;
+		PipelineCacheRD pipeline;
+	} sky_half_resolve;
+
+	struct HalfResTemporalState {
+		const RenderSceneBuffersRD *prev_rb = nullptr;
+		RID prev_env;
+		RID prev_history;
+		RID prev_material_uniform_set;
+		Size2i prev_size;
+		Basis prev_orientation;
+		Projection prev_projection;
+		Vector3 prev_origin;
+		double prev_time = 0.0;
+		float prev_luminance_multiplier = 0.0f;
+		uint32_t prev_dir_light_count = 0;
+		Vector3 prev_dir0_dir;
+		Vector3 prev_dir0_color;
+		float prev_dir0_energy = 0.0f;
+		uint32_t frame_index = 0;
+	} half_res_temporal;
+
 	static inline const uint32_t SH_BUFFER_SIZE = 160;
 	static inline const uint32_t SH_SOURCE_MAX_SIZE = 320;
 	static inline const uint32_t SH_TILE_WIDTH = 16;
@@ -412,6 +457,10 @@ public:
 
 	uint32_t sky_ggx_samples_quality;
 	bool sky_use_octmap_array;
+	bool sky_was_drawn = false;
+	bool is_probe_face = false;
+	bool radiance_left_out = false;
+	bool res_buffers_left_out = false;
 
 	Sky *dirty_sky_list = nullptr;
 	mutable RID_Owner<Sky, true> sky_owner;
@@ -431,12 +480,15 @@ public:
 	void setup_sky(const RenderDataRD *p_render_data, const Size2i p_screen_size);
 	void publish_completed_cycles();
 	void update_radiance_buffers(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_env, const Vector3 &p_global_pos, double p_time, float p_luminance_multiplier = 1.0, float p_brightness_multiplier = 1.0);
-	void update_res_buffers(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_env, double p_time, float p_luminance_multiplier = 1.0, float p_brightness_multiplier = 1.0);
+	void update_res_buffers(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_env, double p_time, float p_luminance_multiplier = 1.0, float p_brightness_multiplier = 1.0, bool p_depth_current = false);
 	void draw_sky(RD::DrawListID p_draw_list, Ref<RenderSceneBuffersRD> p_render_buffers, RID p_env, RID p_fb, double p_time, float p_luminance_multiplier = 1.0, float p_brightness_multiplier = 1.0, RID p_water_fog_mask = RID());
 
 	void invalidate_sky(Sky *p_sky, uint32_t p_reasons);
 	void update_dirty_skys();
 	void _create_radiance_textures(Sky *p_sky, RD::TextureFormat p_format);
+	bool _may_leave_out_sky() const;
+	bool _order_pipeline(SkyShaderData *p_shader_data, SkyVersion p_version, RID p_framebuffer, uint32_t p_render_pass = 0) const;
+	void _set_sky_left_out() const;
 	bool _publish_if_due(Sky *p_sky, uint64_t p_frame);
 	void _sh_create_buffers(Sky *p_sky);
 	void _sh_apply_enabled(Sky *p_sky);

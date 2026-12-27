@@ -43,6 +43,7 @@
 class JoltJobSystem final : public JPH::JobSystemWithBarrier {
 	class Job : public JPH::JobSystem::Job {
 		inline static std::atomic<Job *> completed_head = nullptr;
+		inline static SpinLock pop_lock;
 
 #ifdef DEBUG_ENABLED
 		const char *name = nullptr;
@@ -53,6 +54,7 @@ class JoltJobSystem final : public JPH::JobSystemWithBarrier {
 		std::atomic<Job *> completed_next = nullptr;
 
 		static void _execute(void *p_user_data);
+		static bool _is_finished(void *p_user_data);
 
 	public:
 		Job(const char *p_name, JPH::ColorArg p_color, JPH::JobSystem *p_job_system, const JPH::JobSystem::JobFunction &p_job_function, JPH::uint32 p_dependency_count);
@@ -62,6 +64,7 @@ class JoltJobSystem final : public JPH::JobSystemWithBarrier {
 
 		static void push_completed(Job *p_job);
 		static Job *pop_completed();
+		static bool run_finished();
 
 		void queue();
 

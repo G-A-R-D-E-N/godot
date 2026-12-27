@@ -38,8 +38,10 @@
 #include "core/math/vector2.h"
 #include "core/math/vector4.h"
 #include "core/string/ustring.h"
+#include "core/templates/pair.h"
 #include "core/templates/rid.h"
 #include "core/templates/vector.h"
+#include "core/variant/variant.h"
 #include "servers/rendering/rendering_server_enums.h"
 
 #include <cstdint>
@@ -50,6 +52,8 @@ class Vector;
 namespace RenderingServerTypes {
 
 /* TEXTURE API */
+
+typedef Vector<Pair<StringName, Variant>> MaterialParams;
 
 typedef void (*TextureDetectCallback)(void *);
 typedef void (*TextureDetectRoughnessCallback)(void *, const String &, RSE::TextureDetectRoughnessChannel);
@@ -92,6 +96,7 @@ struct SurfaceData {
 	uint32_t index_count = 0;
 
 	AABB aabb;
+	AABB whole_mesh_aabb;
 	struct LOD {
 		float edge_length = 0.0f;
 		Vector<uint8_t> index_data;

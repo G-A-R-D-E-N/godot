@@ -101,6 +101,8 @@ layout(push_constant, std430) uniform Params {
 	float unit_uv_x;
 	float unit_uv_y;
 	uint frame;
+	bool add_specular;
+	uint pad[3];
 }
 params;
 
@@ -108,6 +110,18 @@ layout(set = 0, binding = 0) uniform sampler2D source_image;
 layout(rgba16f, set = 1, binding = 0) uniform restrict writeonly image2D dest_image;
 layout(set = 2, binding = 0) uniform sampler2D source_depth;
 layout(set = 3, binding = 0) uniform sampler2D source_radius;
+
+#ifdef USE_TILES
+const uint TILE_ROW_GROUPS = 32768;
+
+layout(set = 4, binding = 0, std430) restrict readonly buffer Tiles {
+	uint count;
+	uint data[];
+}
+tiles;
+
+layout(set = 4, binding = 1) uniform sampler2D source_specular;
+#endif
 
 const int RADIUS_TAPS_MIN = 4;
 #ifdef USE_25_SAMPLES
@@ -132,7 +146,7 @@ vec3 sss_sanitize_rgb(vec3 p_v) {
 	return mix(clamp(p_v, vec3(0.0), vec3(65000.0)), vec3(0.0), bad);
 }
 
-void do_filter_radius(inout vec3 color_accum, inout vec3 divisor, vec2 uv, vec2 px_step, vec3 inv_two_sigma2, float growth, float log_growth, int taps, float jitter, vec2 gather_shift) {
+void do_filter_radius(inout vec3 color_accum, inout vec3 divisor, vec2 uv, vec2 px_step, vec3 inv_two_sigma2_log2e, float growth, float log_growth, int taps, float jitter, vec2 gather_shift) {
 	float x = RADIUS_START_PX * exp(log_growth * jitter);
 	for (int i = 0; i < taps; i++, x *= growth) {
 		vec2 at = uv + x * px_step;
@@ -146,10 +160,23 @@ void do_filter_radius(inout vec3 color_accum, inout vec3 divisor, vec2 uv, vec2 
 		if (any(isnan(color.rgb)) || any(isinf(color.rgb))) {
 			continue;
 		}
-		vec3 w = exp(-x * x * inv_two_sigma2) * (x * log_growth);
+		vec3 w = exp2(-x * x * inv_two_sigma2_log2e) * (x * log_growth);
 		color_accum += color.rgb * w;
 		divisor += w;
 	}
+}
+
+void write_color(ivec2 p_pixel, vec4 p_color) {
+#ifdef USE_TILES
+	if (params.add_specular) {
+		vec4 specular = texelFetch(source_specular, p_pixel, 0);
+		if (any(isnan(specular.rgb)) || any(isinf(specular.rgb))) {
+			specular.rgb = vec3(0.0);
+		}
+		p_color = vec4(p_color.rgb + specular.rgb, specular.a);
+	}
+#endif
+	imageStore(dest_image, p_pixel, p_color);
 }
 
 void do_filter(inout vec3 color_accum, inout vec3 divisor, vec2 uv, vec2 step, bool p_skin) {
@@ -179,24 +206,31 @@ void do_filter(inout vec3 color_accum, inout vec3 divisor, vec2 uv, vec2 step, b
 
 void main() {
 	// Pixel being shaded
+#ifdef USE_TILES
+	uint tile_index = gl_WorkGroupID.y * TILE_ROW_GROUPS + gl_WorkGroupID.x;
+	if (tile_index >= tiles.count) {
+		return;
+	}
+	uint tile = tiles.data[tile_index];
+	ivec2 ssC = ivec2(tile & 0xFFFF, tile >> 16) * 8 + ivec2(gl_LocalInvocationID.xy);
+#else
 	ivec2 ssC = ivec2(gl_GlobalInvocationID.xy);
+#endif
 
-	if (any(greaterThanEqual(ssC, params.screen_size))) { //too large, do nothing
+	if (any(greaterThanEqual(ssC, params.screen_size))) {
 		return;
 	}
 
-	vec2 inv_screen_size = 1.0 / vec2(params.screen_size);
-	vec2 uv = (vec2(ssC) + 0.5) * inv_screen_size;
-
-	// Fetch color of current pixel:
-	vec4 base_color = texture(source_image, uv);
+	vec4 base_color = texelFetch(source_image, ssC, 0);
 	base_color.rgb = sss_sanitize_rgb(base_color.rgb);
 	float strength = abs(base_color.a);
 
 	if (strength > 0.0) {
+		vec2 inv_screen_size = 1.0 / vec2(params.screen_size);
+		vec2 uv = (vec2(ssC) + 0.5) * inv_screen_size;
 		vec2 dir = params.vertical ? vec2(0.0, 1.0) : vec2(1.0, 0.0);
 
-		float depth = texture(source_depth, uv).r * 2.0 - 1.0;
+		float depth = texelFetch(source_depth, ssC, 0).r * 2.0 - 1.0;
 		float depth_scale;
 
 		if (params.orthogonal) {
@@ -210,7 +244,7 @@ void main() {
 
 		float scale = mix(params.scale, depth_scale, params.depth_scale);
 
-		vec3 radius = texture(source_radius, uv).rgb;
+		vec3 radius = textureLod(source_radius, uv, 0.0).rgb;
 		float radius_max = max(radius.r, max(radius.g, radius.b));
 		if (radius_max > 0.0) {
 			float unit_uv = (params.vertical ? params.unit_uv_y : params.unit_uv_x) / (params.orthogonal ? 1.0 : depth);
@@ -227,21 +261,21 @@ void main() {
 				vec2 noise_pos = (params.vertical ? vec2(ssC.yx) + 17.0 : vec2(ssC)) + 5.588238 * float(params.frame);
 				float jitter = interleaved_gradient_noise(noise_pos);
 				vec3 sigma_px = max(radius * px_per_unit, vec3(1e-5));
-				vec3 inv_two_sigma2 = 0.5 / (sigma_px * sigma_px);
+				vec3 inv_two_sigma2_log2e = (0.5 * 1.44269504) / (sigma_px * sigma_px);
 				vec3 radius_divisor = vec3(1.0);
 				vec3 radius_color = base_color.rgb;
-				do_filter_radius(radius_color, radius_divisor, uv, px_step, inv_two_sigma2, growth, log_growth, taps, jitter, gather_shift);
-				do_filter_radius(radius_color, radius_divisor, uv, -px_step, inv_two_sigma2, growth, log_growth, taps, fract(jitter + 0.5), gather_shift);
+				do_filter_radius(radius_color, radius_divisor, uv, px_step, inv_two_sigma2_log2e, growth, log_growth, taps, jitter, gather_shift);
+				do_filter_radius(radius_color, radius_divisor, uv, -px_step, inv_two_sigma2_log2e, growth, log_growth, taps, fract(jitter + 0.5), gather_shift);
 				base_color.rgb = sss_sanitize_rgb(mix(base_color.rgb, radius_color / radius_divisor, strength));
 			}
-			imageStore(dest_image, ssC, base_color);
+			write_color(ssC, base_color);
 			return;
 		}
 
 		// Calculate the final step to fetch the surrounding pixels:
 		vec2 step = scale * dir;
 		step *= strength;
-		step *= (1.0 / 3.0);
+		step /= 3.0;
 		// Accumulate the center sample:
 
 		vec3 divisor;
@@ -262,5 +296,5 @@ void main() {
 		base_color.rgb = sss_sanitize_rgb(color / divisor);
 	}
 
-	imageStore(dest_image, ssC, base_color);
+	write_color(ssC, base_color);
 }

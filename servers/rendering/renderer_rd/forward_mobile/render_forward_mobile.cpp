@@ -2373,7 +2373,7 @@ void RenderForwardMobile::_fill_render_list(RenderListType p_render_list, const 
 
 		inst->dithered_fade_cache = false;
 		if (dither_fill) {
-			const uint32_t fade_byte = uint32_t(inst->get_fade_alpha(p_render_data->scene_data->main_cam_transform.origin, p_render_data->scene_data->visibility_range_scale, range_fade) * 255.0);
+			const uint32_t fade_byte = uint32_t(inst->get_fade_alpha(p_render_data->scene_data->main_cam_transform.origin, p_render_data->scene_data->visibility_range_scale, range_fade, !shadow_fill && !p_render_data->reflection_probe.is_valid()) * 255.0);
 			if (fade_byte < 255) {
 				flags = (flags & ~INSTANCE_DATA_FLAGS_FADE_MASK) | (fade_byte << INSTANCE_DATA_FLAGS_FADE_SHIFT);
 				inst->dithered_fade_cache = true;
@@ -3254,8 +3254,11 @@ void RenderForwardMobile::_geometry_instance_update(RenderGeometryInstance *p_ge
 
 				materials = mesh_storage->mesh_get_surface_count_and_materials(mesh, surface_count);
 				if (materials) {
+					const RID *inst_materials = ginstance->data->surface_materials.ptr();
+					uint32_t surf_mat_count = ginstance->data->surface_materials.size();
 					for (uint32_t j = 0; j < surface_count; j++) {
-						_geometry_instance_add_surface(ginstance, j, materials[j], mesh);
+						RID material = (j < surf_mat_count && inst_materials[j].is_valid()) ? inst_materials[j] : materials[j];
+						_geometry_instance_add_surface(ginstance, j, material, mesh);
 					}
 				}
 

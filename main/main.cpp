@@ -48,6 +48,7 @@
 #include "core/io/image_loader.h"
 #include "core/io/resource_loader.h"
 #include "core/io/resource_saver.h"
+#include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
 #include "core/object/message_queue.h"
 #include "core/object/script_language.h"
@@ -1340,9 +1341,9 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
 			Engine::singleton->generate_spirv_debug_info = true;
 		} else if (arg == "--clear-shader-cache") {
 			clear_shader_cache = true;
-#if defined(DEBUG_ENABLED) || defined(DEV_ENABLED)
 		} else if (arg == "--extra-gpu-memory-tracking") {
 			Engine::singleton->extra_gpu_memory_tracking = true;
+#if defined(DEBUG_ENABLED) || defined(DEV_ENABLED)
 		} else if (arg == "--accurate-breadcrumbs") {
 			Engine::singleton->accurate_breadcrumbs = true;
 #endif
@@ -2151,6 +2152,11 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
 		} else {
 			int worker_threads = GLOBAL_GET("threading/worker_pool/max_threads");
 			float low_priority_ratio = GLOBAL_GET("threading/worker_pool/low_priority_thread_ratio");
+			WorkerThreadPool::set_waiting_threads_help_groups(GLOBAL_GET("threading/worker_pool/waiting_threads_help_groups"));
+			WorkerThreadPool::set_max_awaited_threads(MAX(0, int(GLOBAL_GET("threading/worker_pool/threads_for_awaited_shaders"))));
+			WorkerThreadPool::set_threads_free_of_shader_jobs(MAX(0, int(GLOBAL_GET("threading/worker_pool/threads_free_of_shader_jobs"))));
+			const int frame_cores = GLOBAL_GET("threading/worker_pool/cores_kept_for_frame");
+			WorkerThreadPool::set_low_priority_off_frame_cores(frame_cores != 0 && OS::get_singleton()->keep_frame_cores_free(frame_cores, GLOBAL_GET("threading/worker_pool/cores_kept_from_all_threads")));
 			WorkerThreadPool::get_singleton()->init(worker_threads, low_priority_ratio);
 		}
 #else
@@ -2414,6 +2420,14 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
 		GLOBAL_DEF_RST("rendering/rendering_device/fallback_to_vulkan", true);
 		GLOBAL_DEF_RST("rendering/rendering_device/fallback_to_d3d12", true);
 		GLOBAL_DEF_RST("rendering/rendering_device/fallback_to_opengl3", true);
+		GLOBAL_DEF_RST("rendering/rendering_device/graph/early_secondary_recording", false);
+		GLOBAL_DEF_RST("rendering/rendering_device/graph/end_frame_on_own_thread", false);
+		GLOBAL_DEF("rendering/rendering_device/make_effect_programs_on_first_use", false);
+		GLOBAL_DEF("rendering/rendering_device/make_replaced_sets_when_bound", true);
+		GLOBAL_DEF("rendering/rendering_device/replace_texture_contents", false);
+		GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/rendering_device/graph/send_frame_in_parts", PROPERTY_HINT_ENUM, "Off,After Early Depth,After Shadows,After Shadows and Color"), 0);
+		GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/rendering_device/graph/early_secondary_min_kb", PROPERTY_HINT_RANGE, "1,4096,1,suffix:KB"), 64);
+		GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/rendering_device/graph/early_secondary_chunk_kb", PROPERTY_HINT_RANGE, "1,4096,1,suffix:KB"), 128);
 	}
 
 	{
@@ -5142,7 +5156,9 @@ bool Main::iteration() {
 #endif // NAVIGATION_3D_DISABLED
 
 	GodotProfileZoneGrouped(_profile_zone, "RenderingServer::sync");
+	const uint64_t render_wait_begin = OS::get_singleton()->get_ticks_usec();
 	RenderingServer::get_singleton()->sync(); //sync if still drawing from previous frames.
+	performance->set_render_thread_wait_time(RenderingServer::get_singleton()->is_on_render_thread() ? 0.0 : USEC_TO_SEC(OS::get_singleton()->get_ticks_usec() - render_wait_begin));
 
 	GodotProfileZoneGrouped(_profile_zone, "RenderingServer::draw");
 #ifdef RD_ENABLED
@@ -5340,12 +5356,20 @@ void Main::cleanup(bool p_force) {
 
 	ResourceLoader::clear_translation_remaps();
 
+#ifdef RD_ENABLED
+	if (rendering_server && RenderingDevice::get_singleton()) {
+		rendering_server->call_on_render_thread(callable_mp(RenderingDevice::get_singleton(), &RenderingDevice::finish_frame_end_thread));
+		rendering_server->sync();
+	}
+#endif
+
 	WorkerThreadPool::get_singleton()->exit_languages_threads();
 
 	ScriptServer::finish_languages();
 
 	if (rendering_server) {
 		// Sync pending commands that may have been queued from a different thread during ScriptServer finalization
+		RenderingServer::get_singleton()->finish_background_frees();
 		RenderingServer::get_singleton()->sync();
 
 		//clear global shader variables before scene and other graphics stuff are deinitialized.
@@ -5449,7 +5473,7 @@ void Main::cleanup(bool p_force) {
 
 	// Now should be safe to delete MessageQueue (famous last words).
 	message_queue->flush();
-	memdelete(message_queue);
+	message_queue->close();
 	message_queue = nullptr;
 
 #if defined(STEAMAPI_ENABLED)

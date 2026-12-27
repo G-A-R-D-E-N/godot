@@ -476,8 +476,11 @@ void RasterizerSceneGLES3::_geometry_instance_update(RenderGeometryInstance *p_g
 
 				materials = mesh_storage->mesh_get_surface_count_and_materials(mesh, surface_count);
 				if (materials) {
+					const RID *inst_materials = ginstance->data->surface_materials.ptr();
+					uint32_t surf_mat_count = ginstance->data->surface_materials.size();
 					for (uint32_t j = 0; j < surface_count; j++) {
-						_geometry_instance_add_surface(ginstance, j, materials[j], mesh);
+						RID material = (j < surf_mat_count && inst_materials[j].is_valid()) ? inst_materials[j] : materials[j];
+						_geometry_instance_add_surface(ginstance, j, material, mesh);
 					}
 				}
 
@@ -1221,7 +1224,7 @@ void RasterizerSceneGLES3::environment_set_ao_quality(RSE::EnvironmentAOQuality 
 	ssao_quality = p_quality;
 }
 
-void RasterizerSceneGLES3::environment_set_ssgi_quality(RSE::EnvironmentSSGIQuality p_quality, bool p_half_size, float p_adaptive_target, int p_blur_passes, float p_fadeout_from, float p_fadeout_to) {
+void RasterizerSceneGLES3::environment_set_ssil_quality(RSE::EnvironmentSSILQuality p_quality, bool p_half_size, float p_adaptive_target, int p_blur_passes, float p_fadeout_from, float p_fadeout_to) {
 }
 
 void RasterizerSceneGLES3::environment_set_sdfgi_ray_count(RSE::EnvironmentSDFGIRayCount p_ray_count) {

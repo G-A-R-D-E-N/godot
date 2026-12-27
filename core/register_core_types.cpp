@@ -366,6 +366,11 @@ void register_core_settings() {
 
 	GLOBAL_DEF("threading/worker_pool/max_threads", -1);
 	GLOBAL_DEF("threading/worker_pool/low_priority_thread_ratio", 0.3);
+	GLOBAL_DEF("threading/worker_pool/waiting_threads_help_groups", false);
+	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "threading/worker_pool/threads_for_awaited_shaders", PROPERTY_HINT_RANGE, "0,8,1"), 0);
+	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "threading/worker_pool/threads_free_of_shader_jobs", PROPERTY_HINT_RANGE, "0,16,1"), 0);
+	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "threading/worker_pool/cores_kept_for_frame", PROPERTY_HINT_RANGE, "-1,4,1"), 0);
+	GLOBAL_DEF_RST("threading/worker_pool/cores_kept_from_all_threads", false);
 }
 
 void register_early_core_singletons() {

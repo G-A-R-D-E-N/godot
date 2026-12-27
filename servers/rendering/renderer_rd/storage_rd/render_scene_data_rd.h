@@ -46,6 +46,7 @@ public:
 	Projection cam_projection;
 	Vector2 taa_jitter;
 	float taa_frame_count = 0.0f;
+	float transition_frame = 0.0f;
 	uint32_t camera_visible_layers;
 	bool cam_orthogonal = false;
 	bool flip_y = false;
@@ -76,6 +77,8 @@ public:
 	bool material_uv2_mode = false;
 	float emissive_exposure_normalization = 0.0;
 	bool shadow_pass = false;
+	bool pt_opaque_gbuffer = false;
+	bool pt_unified_direct = false;
 
 	Size2 shadow_atlas_pixel_size;
 	Size2 directional_shadow_pixel_size;
@@ -100,6 +103,7 @@ public:
 		Vector3 color;
 		float sky_mix = 0.0f;
 		float sky_energy = 0.0f;
+		float mirror_light[4] = {};
 	};
 	const AmbientState &get_current_ambient() const { return current_ambient; }
 
@@ -128,6 +132,8 @@ private:
 		SCENE_DATA_FLAGS_USE_THIN_CASTER_PCSS = 1 << 10,
 		SCENE_DATA_FLAGS_USE_AMBIENT_SKY_SH = 1 << 11,
 		SCENE_DATA_FLAGS_IN_REFLECTION_PROBE = 1 << 12,
+		SCENE_DATA_FLAGS_PT_GBUFFER = 1 << 13,
+		SCENE_DATA_FLAGS_PT_UNIFIED_DIRECT = 1 << 14,
 		SCENE_DATA_FLAGS_MAX
 	};
 
@@ -178,7 +184,7 @@ private:
 		float ambient_light_color_energy[4];
 
 		float reflection_color[3];
-		uint32_t pad;
+		float transition_frame;
 
 		float ambient_color_sky_mix;
 		float fog_density;

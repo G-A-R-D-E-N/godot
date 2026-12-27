@@ -30,6 +30,9 @@
 
 #pragma once
 
+#include "core/config/project_settings.h"
+#include "core/os/spin_lock.h"
+#include "core/templates/hash_set.h"
 #include "core/templates/rid_owner.h"
 #include "core/templates/self_list.h"
 #include "servers/rendering/renderer_rd/pipeline_cache_rd.h"
@@ -81,6 +84,8 @@ public:
 		virtual void set_code(const String &p_Code) = 0;
 		virtual bool is_animated() const = 0;
 		virtual bool casts_shadows() const = 0;
+		virtual bool ignores_depth() const { return false; }
+		virtual bool has_unfinished_pipelines() const { return false; }
 		virtual bool blends_additively() const;
 		virtual bool uses_alpha_discard() const;
 		virtual RenderingServerTypes::ShaderNativeSourceCode get_native_source_code() const = 0;
@@ -108,12 +113,18 @@ public:
 		bool update_parameters_uniform_set(const HashMap<StringName, Variant> &p_parameters, bool p_uniform_dirty, bool p_textures_dirty, const HashMap<StringName, ShaderLanguage::ShaderNode::Uniform> &p_uniforms, const uint32_t *p_uniform_offsets, const Vector<ShaderCompiler::GeneratedCode::Texture> &p_texture_uniforms, const HashMap<StringName, HashMap<int, RID>> &p_default_texture_params, uint32_t p_ubo_size, RID &r_uniform_set, RID p_shader, uint32_t p_shader_uniform_set, bool p_use_linear_color, bool p_3d_material);
 		void free_parameters_uniform_set(RID p_uniform_set);
 		RID material_feedback_rid;
+		bool measures_texture_size = false;
+		bool cuts_out = false;
 		mutable uint32_t visbuf_mat_id = UINT32_MAX;
 		mutable uint64_t visbuf_mat_epoch = 0;
+		mutable uint32_t visbuf_shadow_id = UINT32_MAX;
+		mutable uint64_t visbuf_shadow_epoch = 0;
 		_FORCE_INLINE_ RID get_self() const { return self; }
 
 	private:
 		friend class MaterialStorage;
+
+		void _set_feedback_textures(const Vector<RID> &p_textures, const Vector<RID> &p_cut_out_textures = Vector<RID>());
 
 		RID self;
 		List<RID>::Element *global_buffer_E = nullptr;
@@ -125,6 +136,7 @@ public:
 		Vector<uint8_t> ubo_data[2]; // 0: linear buffer; 1: sRGB buffer.
 		RID uniform_buffer[2]; // 0: linear buffer; 1: sRGB buffer.
 		Vector<RID> texture_cache;
+		const LocalVector<StringName> *changed_params = nullptr;
 	};
 
 	struct Samplers {
@@ -302,6 +314,8 @@ private:
 		uint32_t shader_id = 0;
 		bool uniform_dirty = false;
 		bool texture_dirty = false;
+		bool all_params_changed = false;
+		LocalVector<StringName> changed_params;
 		HashMap<StringName, Variant> params;
 		uint32_t visbuf_version = 1;
 		int32_t priority = 0;
@@ -320,7 +334,13 @@ private:
 
 	SelfList<Material>::List material_update_list;
 	Mutex material_update_list_mutex;
-	std::atomic<uint64_t> visbuf_material_epoch = { 1 };
+	std::atomic<bool> visbuf_notes_changes = { false };
+	SpinLock visbuf_changes_lock;
+	HashSet<RID> visbuf_changed_materials;
+	static constexpr uint32_t MAX_VISBUF_FEEDBACK_CHANGES = 65536;
+	bool visbuf_takes_feedback = false;
+	LocalVector<RID> visbuf_feedback_changes;
+	void _note_visbuf_change(Material *p_material, bool p_new_version = true);
 
 	static void _material_uniform_set_erased(void *p_material);
 
@@ -412,6 +432,21 @@ public:
 		}
 	}
 
+	static _FORCE_INLINE_ void store_soft_shadow_kernel(const float *p_kernel, float *p_array, int p_samples) {
+		constexpr int EDGE_SAMPLES = 5;
+		const bool stop_early = p_samples >= 12 && p_samples <= 32 && GLOBAL_GET_CACHED(bool, "rendering/lights_and_shadows/soft_shadows_stop_early");
+		for (int i = 0; i < 32; i++) {
+			int from = i;
+			if (stop_early && i < p_samples) {
+				from = i < EDGE_SAMPLES ? p_samples - 1 - i : i - EDGE_SAMPLES;
+			}
+			p_array[i * 4] = p_kernel[from * 4];
+			p_array[i * 4 + 1] = p_kernel[from * 4 + 1];
+			p_array[i * 4 + 2] = stop_early ? float(EDGE_SAMPLES + 1) : 64.0f;
+			p_array[i * 4 + 3] = 0.0f;
+		}
+	}
+
 	// http://andrewthall.org/papers/df64_qf128.pdf
 #ifdef REAL_T_IS_DOUBLE
 	static _FORCE_INLINE_ void split_double(double a, float *a_hi, float *a_lo) {
@@ -455,6 +490,7 @@ public:
 	virtual RSE::GlobalShaderParameterType global_shader_parameter_get_type(const StringName &p_name) const override;
 	RSE::GlobalShaderParameterType global_shader_parameter_get_type_internal(const StringName &p_name) const;
 	Variant global_shader_parameter_get_internal(const StringName &p_name) const;
+	Variant global_shader_parameter_get_shown(const StringName &p_name) const;
 
 	virtual void global_shader_parameters_load_settings(bool p_load_textures = true) override;
 	virtual void global_shader_parameters_clear() override;
@@ -474,6 +510,7 @@ public:
 	virtual RID shader_allocate() override;
 	virtual void shader_initialize(RID p_shader, bool p_embedded = true) override;
 	virtual void shader_free(RID p_rid) override;
+	virtual bool shader_has_unfinished_pipelines(RID p_shader) const override;
 
 	virtual void shader_set_code(RID p_shader, const String &p_code) override;
 	virtual void shader_set_path_hint(RID p_shader, const String &p_path) override;
@@ -495,7 +532,7 @@ public:
 
 	bool owns_material(RID p_rid) { return material_owner.owns(p_rid); }
 
-	void _material_queue_update(Material *material, bool p_uniform, bool p_texture);
+	void _material_queue_update(Material *material, bool p_uniform, bool p_texture, const StringName &p_only_param = StringName());
 	void _update_queued_materials();
 
 	virtual RID material_allocate() override;
@@ -506,14 +543,17 @@ public:
 	ShaderData *material_get_shader_data(RID p_material);
 
 	virtual void material_set_param(RID p_material, const StringName &p_param, const Variant &p_value) override;
+	virtual void material_set_params(RID p_material, const RenderingServerTypes::MaterialParams &p_params) override;
 	virtual Variant material_get_param(RID p_material, const StringName &p_param) const override;
 	_FORCE_INLINE_ uint32_t material_get_visbuf_version(RID p_material) const {
 		const Material *material = material_owner.get_or_null(p_material);
 		return material ? material->visbuf_version : 0u;
 	}
-	_FORCE_INLINE_ uint64_t get_visbuf_material_epoch() const {
-		return visbuf_material_epoch.load(std::memory_order_relaxed);
-	}
+	void visbuf_look_up_again(RID p_material);
+	void visbuf_note_changes(bool p_enabled);
+	void visbuf_note_feedback_change(RID p_material);
+	void visbuf_take_feedback_changes(LocalVector<RID> &r_materials);
+	void visbuf_take_changed_materials(HashSet<RID> &r_materials);
 
 	virtual void material_set_next_pass(RID p_material, RID p_next_material) override;
 	RID material_get_next_pass(RID p_material) const;
@@ -521,8 +561,11 @@ public:
 
 	virtual bool material_is_animated(RID p_material) override;
 	virtual bool material_casts_shadows(RID p_material) override;
+	virtual bool material_ignores_depth(RID p_material) override;
 	virtual RSE::CullMode material_get_cull_mode(RID p_material) const override;
 	Variant material_get_declared_param(RID p_material, const StringName &p_param) const;
+	bool material_declares_param(RID p_material, const StringName &p_param) const;
+	String material_get_shader_code(RID p_material) const;
 	int32_t material_get_instance_float_index(RID p_material, const StringName &p_param) const;
 	int32_t material_get_instance_vec4_index(RID p_material, const StringName &p_param) const;
 

@@ -37,7 +37,7 @@ struct GTAOConstants {
 	float EffectFalloffRange;
 
 	float RadiusMultiplier;
-	float Padding0;
+	float ThinSurfaceRelief;
 	float FinalValuePower;
 	float DenoiseBlurBeta;
 
@@ -168,6 +168,30 @@ mat3 XeGTAO_RotFromToMatrix(vec3 from, vec3 to) {
 	return mtx;
 }
 
+vec3 XeGTAO_NormalFromDepth(const uvec2 pixCoord, const GTAOConstants consts, sampler2D sourceViewspaceDepth, out float outConfidence) {
+	vec4 valuesUL = textureGather(sourceViewspaceDepth, vec2(pixCoord) * consts.ViewportPixelSize, 0);
+	vec4 valuesBR = textureGatherOffset(sourceViewspaceDepth, vec2(pixCoord) * consts.ViewportPixelSize, ivec2(1, 1), 0);
+	const vec2 screen_position = (vec2(pixCoord) + vec2(0.5)) * consts.ViewportPixelSize;
+	const vec2 pixel = consts.ViewportPixelSize;
+	vec4 edges = XeGTAO_CalculateEdges(valuesUL.y, valuesUL.x, valuesBR.z, valuesUL.z, valuesBR.x);
+
+	vec3 center = XeGTAO_ComputeViewspacePosition(screen_position, valuesUL.y, consts);
+	vec3 left = normalize(XeGTAO_ComputeViewspacePosition(screen_position - vec2(pixel.x, 0.0), valuesUL.x, consts) - center);
+	vec3 right = normalize(XeGTAO_ComputeViewspacePosition(screen_position + vec2(pixel.x, 0.0), valuesBR.z, consts) - center);
+	vec3 top = normalize(XeGTAO_ComputeViewspacePosition(screen_position - vec2(0.0, pixel.y), valuesUL.z, consts) - center);
+	vec3 bottom = normalize(XeGTAO_ComputeViewspacePosition(screen_position + vec2(0.0, pixel.y), valuesBR.x, consts) - center);
+
+	vec4 corners = vec4(edges.x * edges.z, edges.z * edges.y, edges.y * edges.w, edges.w * edges.x);
+	outConfidence = max(max(corners.x, corners.y), max(corners.z, corners.w));
+	vec4 accepted = clamp(corners + 0.01, 0.0, 1.0);
+	vec3 normal = accepted.x * cross(left, top) + accepted.y * cross(top, right) + accepted.z * cross(right, bottom) + accepted.w * cross(bottom, left);
+	normal = normalize(normal + vec3(0.0, 0.0, -1e-6));
+	if (consts.ThinSurfaceRelief > 0.0) {
+		normal = normalize(mix(normalize(-center), normal, outConfidence) + vec3(0.0, 0.0, -1e-6));
+	}
+	return normal;
+}
+
 void XeGTAO_MainPass(const uvec2 pixCoord, float sliceCount, float stepsPerSlice, const vec2 localNoise, vec3 viewspaceNormal, const GTAOConstants consts,
 		sampler2D sourceViewspaceDepth, out uint outWorkingAOTerm, out float outWorkingEdges) {
 	vec2 normalizedScreenPos = (vec2(pixCoord) + vec2(0.5)) * consts.ViewportPixelSize;
@@ -184,6 +208,11 @@ void XeGTAO_MainPass(const uvec2 pixCoord, float sliceCount, float stepsPerSlice
 
 	vec4 edgesLRTB = XeGTAO_CalculateEdges(viewspaceZ, pixLZ, pixRZ, pixTZ, pixBZ);
 	outWorkingEdges = XeGTAO_PackEdges(edgesLRTB);
+	const float raw_sky_z = abs(consts.DepthUnpackConsts.y) > 1e-6 ? XeGTAO_ScreenSpaceToViewSpaceDepth(0.0, consts) : 65504.0;
+	if (viewspaceZ >= clamp(raw_sky_z, 0.0, 65504.0) * 0.999) {
+		outWorkingAOTerm = XeGTAO_OutputWorkingTerm(1.0, viewspaceNormal);
+		return;
+	}
 
 	viewspaceZ *= 0.99999;
 
@@ -224,6 +253,9 @@ void XeGTAO_MainPass(const uvec2 pixCoord, float sliceCount, float stepsPerSlice
 		visibility += clamp((10.0 - screenspaceRadius) * 0.01, 0.0, 1.0) * 0.5;
 
 		const float minS = pixelTooCloseThreshold / screenspaceRadius;
+		const bool pow2_dist = (sampleDistributionPower == 2.0);
+		const bool no_thin_comp = (consts.ThinOccluderCompensation == 0.0);
+		const float effectRadiusSq = effectRadius * effectRadius;
 
 		for (float slice = 0.0; slice < sliceCount; slice++) {
 			float sliceK = (slice + noiseSlice) * inv_slices;
@@ -256,13 +288,15 @@ void XeGTAO_MainPass(const uvec2 pixCoord, float sliceCount, float stepsPerSlice
 			float horizonCos0 = lowHorizonCos0;
 			float horizonCos1 = lowHorizonCos1;
 
+			const float sliceNoiseBase = slice * 0.6180339887498948482;
+			const float stepNoiseStride = stepsPerSlice * 0.6180339887498948482;
+
 			for (float stepIndex = 0.0; stepIndex < stepsPerSlice; stepIndex++) {
-				const float stepBaseNoise = float(slice + stepIndex * stepsPerSlice) * 0.6180339887498948482;
-				float stepNoise = fract(noiseSample + stepBaseNoise);
+				float stepNoise = fract(noiseSample + sliceNoiseBase + stepIndex * stepNoiseStride);
 
 				float s = (stepIndex + stepNoise) * inv_steps;
 
-				s = pow(s, sampleDistributionPower);
+				s = pow2_dist ? (s * s) : pow(s, sampleDistributionPower);
 
 				s += minS;
 
@@ -286,24 +320,28 @@ void XeGTAO_MainPass(const uvec2 pixCoord, float sliceCount, float stepsPerSlice
 				vec3 sampleDelta1 = (samplePos1 - pixCenterPos);
 				float xy_sq0 = dot(sampleDelta0.xy, sampleDelta0.xy);
 				float xy_sq1 = dot(sampleDelta1.xy, sampleDelta1.xy);
-				float inv_dist0 = inversesqrt(max(xy_sq0 + sampleDelta0.z * sampleDelta0.z, 1e-12));
-				float inv_dist1 = inversesqrt(max(xy_sq1 + sampleDelta1.z * sampleDelta1.z, 1e-12));
+				float dist_sq0 = xy_sq0 + sampleDelta0.z * sampleDelta0.z;
+				float dist_sq1 = xy_sq1 + sampleDelta1.z * sampleDelta1.z;
+				float z_thin0 = no_thin_comp ? sampleDelta0.z : sampleDelta0.z * thin_scale;
+				float z_thin1 = no_thin_comp ? sampleDelta1.z : sampleDelta1.z * thin_scale;
+				float falloffBase0_sq = no_thin_comp ? dist_sq0 : (xy_sq0 + z_thin0 * z_thin0);
+				float falloffBase1_sq = no_thin_comp ? dist_sq1 : (xy_sq1 + z_thin1 * z_thin1);
 
-				float z_thin0 = sampleDelta0.z * thin_scale;
-				float z_thin1 = sampleDelta1.z * thin_scale;
-				float falloffBase0 = sqrt(xy_sq0 + z_thin0 * z_thin0);
-				float falloffBase1 = sqrt(xy_sq1 + z_thin1 * z_thin1);
-				float weight0 = clamp(falloffBase0 * falloffMul + falloffAdd, 0.0, 1.0);
-				float weight1 = clamp(falloffBase1 * falloffMul + falloffAdd, 0.0, 1.0);
+				if (falloffBase0_sq < effectRadiusSq) {
+					float inv_dist0 = inversesqrt(max(dist_sq0, 1e-12));
+					float falloffBase0 = no_thin_comp ? (dist_sq0 * inv_dist0) : sqrt(falloffBase0_sq);
+					float weight0 = clamp(falloffBase0 * falloffMul + falloffAdd, 0.0, 1.0);
+					float shc0 = clamp(dot(sampleDelta0, viewVec) * inv_dist0, -1.0, 1.0);
+					horizonCos0 = max(horizonCos0, mix(lowHorizonCos0, shc0, weight0));
+				}
 
-				float shc0 = clamp(dot(sampleDelta0, viewVec) * inv_dist0, -1.0, 1.0);
-				float shc1 = clamp(dot(sampleDelta1, viewVec) * inv_dist1, -1.0, 1.0);
-
-				shc0 = mix(lowHorizonCos0, shc0, weight0);
-				shc1 = mix(lowHorizonCos1, shc1, weight1);
-
-				horizonCos0 = max(horizonCos0, shc0);
-				horizonCos1 = max(horizonCos1, shc1);
+				if (falloffBase1_sq < effectRadiusSq) {
+					float inv_dist1 = inversesqrt(max(dist_sq1, 1e-12));
+					float falloffBase1 = no_thin_comp ? (dist_sq1 * inv_dist1) : sqrt(falloffBase1_sq);
+					float weight1 = clamp(falloffBase1 * falloffMul + falloffAdd, 0.0, 1.0);
+					float shc1 = clamp(dot(sampleDelta1, viewVec) * inv_dist1, -1.0, 1.0);
+					horizonCos1 = max(horizonCos1, mix(lowHorizonCos1, shc1, weight1));
+				}
 			}
 
 			projectedNormalVecLength = mix(projectedNormalVecLength, 1.0, 0.05);
@@ -406,18 +444,40 @@ void XeGTAO_Denoise(const uvec2 pixCoordBase, const GTAOConstants consts, usampl
 	float weightBR[2];
 
 	const vec2 gatherCenter = vec2(pixCoordBase.x, pixCoordBase.y) * consts.ViewportPixelSize;
+	uvec4 rawQ0 = textureGatherOffset(sourceAOTerm, gatherCenter, ivec2(0, 0), 0);
+	uvec4 rawQ1 = textureGatherOffset(sourceAOTerm, gatherCenter, ivec2(2, 0), 0);
+	uvec4 rawQ2 = textureGatherOffset(sourceAOTerm, gatherCenter, ivec2(0, 2), 0);
+	uvec4 rawQ3 = textureGatherOffset(sourceAOTerm, gatherCenter, ivec2(2, 2), 0);
+
+	uint uniformTerm = rawQ0.x;
+	if (all(equal(rawQ0, uvec4(uniformTerm))) && all(equal(rawQ1, uvec4(uniformTerm))) && all(equal(rawQ2, uvec4(uniformTerm))) && all(equal(rawQ3, uvec4(uniformTerm)))) {
+		uint outTerm = uniformTerm;
+		if (finalApply) {
+#ifdef XE_GTAO_COMPUTE_BENT_NORMALS
+			AOTermType decoded;
+			XeGTAO_DecodeVisibilityBentNormal(uniformTerm, decoded.w, decoded.xyz);
+			outTerm = XeGTAO_Output(decoded, true);
+#else
+			outTerm = XeGTAO_Output(float(uniformTerm) * (1.0 / 255.0), true);
+#endif
+		}
+		outputValue[0] = outTerm;
+		outputValue[1] = outTerm;
+		return;
+	}
+
 	vec4 edgesQ0 = textureGatherOffset(sourceEdges, gatherCenter, ivec2(0, 0), 0);
 	vec4 edgesQ1 = textureGatherOffset(sourceEdges, gatherCenter, ivec2(2, 0), 0);
 	vec4 edgesQ2 = textureGatherOffset(sourceEdges, gatherCenter, ivec2(1, 2), 0);
 
 	AOTermType visQ0[4];
-	XeGTAO_DecodeGatherPartial(textureGatherOffset(sourceAOTerm, gatherCenter, ivec2(0, 0), 0), visQ0);
+	XeGTAO_DecodeGatherPartial(rawQ0, visQ0);
 	AOTermType visQ1[4];
-	XeGTAO_DecodeGatherPartial(textureGatherOffset(sourceAOTerm, gatherCenter, ivec2(2, 0), 0), visQ1);
+	XeGTAO_DecodeGatherPartial(rawQ1, visQ1);
 	AOTermType visQ2[4];
-	XeGTAO_DecodeGatherPartial(textureGatherOffset(sourceAOTerm, gatherCenter, ivec2(0, 2), 0), visQ2);
+	XeGTAO_DecodeGatherPartial(rawQ2, visQ2);
 	AOTermType visQ3[4];
-	XeGTAO_DecodeGatherPartial(textureGatherOffset(sourceAOTerm, gatherCenter, ivec2(2, 2), 0), visQ3);
+	XeGTAO_DecodeGatherPartial(rawQ3, visQ3);
 
 	for (int side = 0; side < 2; side++) {
 		vec4 edgesL_LRTB = XeGTAO_UnpackEdges((side == 0) ? (edgesQ0.x) : (edgesQ0.y));

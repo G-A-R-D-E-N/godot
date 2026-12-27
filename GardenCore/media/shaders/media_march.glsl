@@ -934,6 +934,9 @@ vec3 media_lamps(vec3 p, vec3 ray_dir, vec2 p_seg, uint cluster_offset, MediumPo
 	bool traced = params.lamp_rays > 0u && p_lamp_slot != MEDIA_EMPTY_SLOT;
 	bool picked = traced || p_tau.valid;
 	for (uint kind = 0u; kind < kinds; kind++) {
+		if ((kind == 0u && params.omni_count == 0u) || (kind == 1u && params.spot_count == 0u)) {
+			continue;
+		}
 		uint base = cluster_offset + kind * params.cluster_type_size;
 		uint item_min = 0u;
 		uint item_max = 0u;
@@ -1020,7 +1023,7 @@ vec3 media_lamps(vec3 p, vec3 ray_dir, vec2 p_seg, uint cluster_offset, MediumPo
 vec3 media_sun_shadow(uint i, vec3 p) {
 	vec3 shadow = vec3(1.0);
 	if (directional_lights.data[i].shadow_opacity > 0.001) {
-		float depth_z = -p.z;
+		float depth_z = directional_zone_depth(directional_lights.data[i].fade_by_distance, p);
 		vec4 v = vec4(p, 1.0);
 		vec4 coord;
 		float z_range;
@@ -1451,6 +1454,9 @@ vec3 media_ms_radiance(uint p_v, vec3 p_box, vec3 p_size, vec3 p_dir_box, float 
 	vec3 to_grid = float(n) / p_size;
 	vec3 u = p_box * to_grid - 0.5;
 	vec4 value = media_ms_sample(p_v, n, u);
+	if (p_g == 0.0 || value.w == 0.0 || value.rgb == vec3(0.0)) {
+		return value.rgb * MEDIUM_INV_4PI;
+	}
 	float max_to_grid = max(to_grid.x, max(to_grid.y, to_grid.z));
 	float half_step = 0.5 / max_to_grid;
 	vec3 du = p_dir_box * to_grid * half_step;
@@ -1579,14 +1585,16 @@ bool media_march_pixel(ivec2 p_pixel, out vec3 r_transmittance, out vec4 r_fog, 
 		bounds[bound_count++] = enter[i];
 		bounds[bound_count++] = leave[i];
 	}
-	for (uint i = 1u; i < bound_count; i++) {
-		float key = bounds[i];
-		int j = int(i) - 1;
-		while (j >= 0 && bounds[j] > key) {
-			bounds[j + 1] = bounds[j];
-			j--;
+	if (n > 1u) {
+		for (uint i = 1u; i < bound_count; i++) {
+			float key = bounds[i];
+			int j = int(i) - 1;
+			while (j >= 0 && bounds[j] > key) {
+				bounds[j + 1] = bounds[j];
+				j--;
+			}
+			bounds[j + 1] = key;
 		}
-		bounds[j + 1] = key;
 	}
 
 	float jitter = fract(52.9829189 * fract(dot(vec2(p_pixel) + 5.588238 * float(params.frame & 63u), vec2(0.06711056, 0.00583715))));
@@ -1672,7 +1680,7 @@ bool media_march_pixel(ivec2 p_pixel, out vec3 r_transmittance, out vec4 r_fog, 
 					ambient_in += m.sigma_s.rgb * density * amb.rgb;
 					step_vis_sum += density * amb.w;
 					step_vis_weight += density;
-					if (params.ms_grid != 0u) {
+					if (params.ms_grid != 0u && max3(m.sigma_s.rgb) > 0.0) {
 						ambient_in += m.sigma_s.rgb * density * media_ms_radiance(v, pb, vi.extent.xyz, media_box_direction(vi, -ray_dir), medium_moments(m).x);
 					}
 					float weight = density * medium_luminance(m.sigma_s.rgb);
@@ -1751,17 +1759,25 @@ void media_reactive_write(ivec2 p_pixel, float p_cover) {
 }
 #endif
 
+#if defined(MODE_UPSAMPLE) || defined(MODE_MARCH_LOW) || (!defined(MODE_AMBIENT) && !defined(MODE_LAMP_PICK) && !defined(MODE_MULTISCATTER))
+layout(push_constant, std430) uniform DispatchOffset {
+	uvec4 group_offset;
+}
+dispatch_offset;
+#endif
+
 #if defined(MODE_UPSAMPLE)
 
 void main() {
+	uvec2 wg = gl_WorkGroupID.xy + dispatch_offset.group_offset.xy;
 	vec2 halo = vec2(float(params.march_low.z)) * params.pixel_size;
-	vec2 tile_min_uv = vec2(gl_WorkGroupID.xy * 8u) * params.pixel_size - halo;
-	vec2 tile_max_uv = vec2(gl_WorkGroupID.xy * 8u + 8u) * params.pixel_size + halo;
+	vec2 tile_min_uv = vec2(wg * 8u) * params.pixel_size - halo;
+	vec2 tile_max_uv = vec2(wg * 8u + 8u) * params.pixel_size + halo;
 	media_tile_cull(tile_min_uv, tile_max_uv);
 	if (s_tile_any == 0u) {
 		return;
 	}
-	ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+	ivec2 pixel = ivec2(wg * 8u + gl_LocalInvocationID.xy);
 	if (any(greaterThanEqual(uvec2(pixel), params.screen_size))) {
 		return;
 	}
@@ -1816,10 +1832,11 @@ void main() {
 #elif defined(MODE_MARCH_LOW)
 
 void main() {
-	vec2 tile_min_uv = vec2(gl_WorkGroupID.xy * 8u * params.march_low.z) * params.pixel_size;
-	vec2 tile_max_uv = vec2((gl_WorkGroupID.xy * 8u + 8u) * params.march_low.z) * params.pixel_size;
+	uvec2 wg = gl_WorkGroupID.xy + dispatch_offset.group_offset.xy;
+	vec2 tile_min_uv = vec2(wg * 8u * params.march_low.z) * params.pixel_size;
+	vec2 tile_max_uv = vec2((wg * 8u + 8u) * params.march_low.z) * params.pixel_size;
 	media_tile_cull(tile_min_uv, tile_max_uv);
-	ivec2 low = ivec2(gl_GlobalInvocationID.xy);
+	ivec2 low = ivec2(wg * 8u + gl_LocalInvocationID.xy);
 	if (any(greaterThanEqual(uvec2(low), params.march_low.xy))) {
 		return;
 	}
@@ -1848,13 +1865,14 @@ void main() {
 #else
 
 void main() {
-	vec2 tile_min_uv = vec2(gl_WorkGroupID.xy * 8u) * params.pixel_size;
-	vec2 tile_max_uv = vec2(gl_WorkGroupID.xy * 8u + 8u) * params.pixel_size;
+	uvec2 wg = gl_WorkGroupID.xy + dispatch_offset.group_offset.xy;
+	vec2 tile_min_uv = vec2(wg * 8u) * params.pixel_size;
+	vec2 tile_max_uv = vec2(wg * 8u + 8u) * params.pixel_size;
 	media_tile_cull(tile_min_uv, tile_max_uv);
 	if (s_tile_any == 0u) {
 		return;
 	}
-	ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+	ivec2 pixel = ivec2(wg * 8u + gl_LocalInvocationID.xy);
 	if (any(greaterThanEqual(uvec2(pixel), params.screen_size))) {
 		return;
 	}

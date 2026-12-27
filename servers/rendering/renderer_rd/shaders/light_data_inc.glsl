@@ -74,7 +74,7 @@ struct DirectionalLightData {
 	float fade_from;
 	float fade_to;
 	uint sscs_index;
-	uint pad;
+	float split_blend_start;
 	uint bake_mode;
 	float volumetric_fog_energy;
 	vec4 shadow_bias;
@@ -95,6 +95,11 @@ struct DirectionalLightData {
 	vec4 cloud_shadow_v;
 	float cloud_shadow_strength;
 	float cloud_shadow_exponent;
-	vec2 cloud_shadow_pad;
+	uint fade_by_distance;
+	float cloud_shadow_pad;
 	vec4 cloud_shadow_plane;
 };
+
+float directional_zone_depth(uint p_flags, vec3 p_vertex) {
+	return (p_flags & 2u) != 0u ? length(p_vertex) : -p_vertex.z;
+}

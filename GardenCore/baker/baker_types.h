@@ -172,6 +172,7 @@ struct LinearMipsTailJob {
 	int height = 0;
 	int mip_count = 1;
 	BakeFormat format = FORMAT_BC1;
+	bool skip_top_level_encode = false;
 };
 
 struct EncodeRgba8MipsJob {

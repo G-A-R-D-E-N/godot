@@ -643,7 +643,7 @@ StreamedTexture2D::StreamedTexture2D() {
 
 StreamedTexture2D::~StreamedTexture2D() {
 #ifdef MODULE_TEXTURE_STREAMING_ENABLED
-	if (streaming_state.is_valid()) {
+	if (streaming_state.is_valid() && TextureStreaming::get_singleton() != nullptr) {
 		TextureStreaming::get_singleton()->texture_remove(streaming_state);
 		streaming_state = RID();
 	}

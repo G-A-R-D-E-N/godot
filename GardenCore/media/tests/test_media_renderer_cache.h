@@ -79,6 +79,40 @@ TEST_CASE("[GardenMedia] compute_static_resolve_hash tracks resolve inputs and i
 	CHECK(MediaRendererRD::compute_static_resolve_hash(reboxed) != h0);
 }
 
+TEST_CASE("[GardenMedia] Smoke volumes are updated at the set rate and held in between") {
+	using RendererRD::MediaRenderer;
+	uint64_t last = 0;
+	CHECK(MediaRenderer::take_update(0, 5, last));
+	CHECK(last == 0);
+
+	uint32_t updates = 0;
+	last = 1000000;
+	for (uint64_t now = 1000000; now < 2000000; now += 1500) {
+		updates += MediaRenderer::take_update(60, now, last) ? 1 : 0;
+	}
+	CHECK(updates >= 58);
+	CHECK(updates <= 60);
+
+	updates = 0;
+	for (uint64_t now = 3000000; now < 4000000; now += 40000) {
+		updates += MediaRenderer::take_update(60, now, last) ? 1 : 0;
+	}
+	CHECK(updates == 25);
+
+	CHECK_FALSE(MediaRenderer::holds_splats(0, 100));
+	CHECK_FALSE(MediaRenderer::holds_splats(60, MediaRenderer::NOTHING_HELD));
+	CHECK(MediaRenderer::holds_splats(60, 16667));
+	CHECK_FALSE(MediaRenderer::holds_splats(60, 200000));
+
+	uint64_t held = MediaRenderer::add_held(60, 1500, MediaRenderer::NOTHING_HELD);
+	CHECK(held == MediaRenderer::NOTHING_HELD);
+	held = MediaRenderer::add_held(60, 1500, 0);
+	CHECK(held == 1500);
+	held = MediaRenderer::add_held(60, 900000, held);
+	CHECK(held == 1500 + 16666);
+	CHECK(MediaRenderer::holds_splats(60, held));
+}
+
 } //namespace TestGardenMediaCache
 
 #endif

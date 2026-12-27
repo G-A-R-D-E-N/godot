@@ -1,4 +1,4 @@
-/**************************************************************************/
+﻿/**************************************************************************/
 /*  ss_effects.h                                                          */
 /**************************************************************************/
 /*                         This file is part of:                          */
@@ -54,6 +54,7 @@
 #include "servers/rendering/renderer_rd/shaders/effects/ssil_importance_map.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/effects/ssil_interleave.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/effects/subsurface_scattering.glsl.gen.h"
+#include "servers/rendering/renderer_rd/shaders/effects/subsurface_scattering_tiles.glsl.gen.h"
 
 #define RB_SCOPE_SSLF SNAME("rb_sslf")
 #define RB_SCOPE_SSDS SNAME("rb_ssds")
@@ -134,14 +135,14 @@ public:
 	void build_lighting_source_mipmaps(Ref<RenderSceneBuffersRD> p_render_buffers, CopyEffects &p_copy_effects);
 
 	static bool is_unified_hiz_enabled();
-	bool build_unified_hiz(Ref<RenderSceneBuffersRD> p_render_buffers, bool p_force_rebuild = false);
+	bool build_unified_hiz(Ref<RenderSceneBuffersRD> p_render_buffers, bool p_force_rebuild = false, bool p_depth_is_finished = true, bool p_without_full_size = false);
 
 	/* SS Downsampler */
 
 	void downsample_depth(Ref<RenderSceneBuffersRD> p_render_buffers, uint32_t p_view, const Projection &p_projection);
 
 	/* SSIL */
-	void ssil_set_quality(RSE::EnvironmentSSGIQuality p_quality, bool p_half_size, float p_adaptive_target, int p_blur_passes, float p_fadeout_from, float p_fadeout_to);
+	void ssil_set_quality(RSE::EnvironmentSSILQuality p_quality, bool p_half_size, float p_adaptive_target, int p_blur_passes, float p_fadeout_from, float p_fadeout_to);
 
 	struct SSILRenderBuffers {
 		bool half_size = false;
@@ -149,14 +150,6 @@ public:
 		int buffer_height;
 		int half_buffer_width;
 		int half_buffer_height;
-
-		bool traced = false;
-		bool traced_half_size = true;
-		bool unified_hiz = false;
-		uint32_t rays = 1;
-		uint32_t mipmaps = 1;
-		Size2i trace_size;
-		uint32_t history_index = 0;
 	};
 
 	struct SSILSettings {
@@ -174,6 +167,16 @@ public:
 	void ssil_allocate_buffers(Ref<RenderSceneBuffersRD> p_render_buffers, SSILRenderBuffers &p_ssil_buffers, const SSILSettings &p_settings);
 	void screen_space_indirect_lighting(Ref<RenderSceneBuffersRD> p_render_buffers, SSILRenderBuffers &p_ssil_buffers, uint32_t p_view, RID p_normal_buffer, const Projection &p_projection, const Projection &p_last_projection, const SSILSettings &p_settings);
 	void ssil_store_previous_depth(Ref<RenderSceneBuffersRD> p_render_buffers);
+	RID ssil_get_output(Ref<RenderSceneBuffersRD> p_render_buffers, const SSILRenderBuffers &p_ssil_buffers, int p_view = -1) const;
+
+	struct SSGIRenderBuffers {
+		bool half_size = true;
+		bool unified_hiz = false;
+		uint32_t rays = 1;
+		uint32_t mipmaps = 1;
+		Size2i trace_size;
+		uint32_t history_index = 0;
+	};
 
 	struct SSGISettings {
 		float max_distance = 5.0;
@@ -190,10 +193,9 @@ public:
 		uint32_t debug_mode = 0;
 	};
 
-	bool ssil_traced_available(Ref<RenderSceneBuffersRD> p_render_buffers) const;
-	void ssgi_allocate_buffers(Ref<RenderSceneBuffersRD> p_render_buffers, SSILRenderBuffers &p_ssil_buffers);
-	void screen_space_gi(Ref<RenderSceneBuffersRD> p_render_buffers, SSILRenderBuffers &p_ssil_buffers, const RID *p_normal_roughness_slices, RendererRD::CopyEffects &p_copy_effects, const SSGISettings &p_settings);
-	RID ssil_get_output(Ref<RenderSceneBuffersRD> p_render_buffers, const SSILRenderBuffers &p_ssil_buffers, int p_view = -1) const;
+	void ssgi_allocate_buffers(Ref<RenderSceneBuffersRD> p_render_buffers, SSGIRenderBuffers &p_ssgi_buffers);
+	void screen_space_gi(Ref<RenderSceneBuffersRD> p_render_buffers, SSGIRenderBuffers &p_ssgi_buffers, const RID *p_normal_roughness_slices, RendererRD::CopyEffects &p_copy_effects, const SSGISettings &p_settings);
+	RID ssgi_get_output(Ref<RenderSceneBuffersRD> p_render_buffers, const SSGIRenderBuffers &p_ssgi_buffers, int p_view = -1) const;
 
 	/* SSAO */
 	void ssao_set_quality(RSE::EnvironmentAOQuality p_quality, bool p_half_size, float p_adaptive_target, int p_blur_passes, float p_fadeout_from, float p_fadeout_to);
@@ -223,6 +225,7 @@ public:
 	struct GTAORenderBuffers {
 		bool half_size = false;
 		bool bent_normals = false;
+		bool normals_from_depth = false;
 		Size2i work_size;
 	};
 
@@ -235,6 +238,7 @@ public:
 		int denoise_passes = 2;
 		bool half_size = true;
 		bool bent_normals = false;
+		bool normals_from_depth = false;
 		uint32_t noise_index = 0;
 
 		Size2i full_screen_size;
@@ -275,6 +279,7 @@ public:
 
 	/* Screen Space Reflection */
 	void ssr_set_half_size(bool p_half_size);
+	bool ssr_is_half_size() const { return ssr_half_size; }
 
 	struct SSRRenderBuffers {
 		Size2i size;
@@ -287,6 +292,7 @@ public:
 		StringName hiz_scope;
 		StringName normal_scope;
 		uint32_t hiz_base_mip = 0;
+		uint32_t source_depth_mip = 0;
 	};
 
 	struct SSRTemporalData {
@@ -327,7 +333,7 @@ public:
 	RSE::SubSurfaceScatteringQuality sss_get_quality() const;
 	void sss_set_scale(float p_scale, float p_depth_scale);
 
-	void sub_surface_scattering(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_diffuse, RID p_depth, RID p_radius, const Projection &p_camera, const Size2i &p_screen_size, uint32_t p_taa_frame);
+	void sub_surface_scattering(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_diffuse, RID p_depth, RID p_radius, const Projection &p_camera, const Size2i &p_screen_size, uint32_t p_taa_frame, RID p_specular = RID());
 
 	/* Screen Space Shadows */
 	struct SSCSRenderBuffers {
@@ -340,6 +346,7 @@ public:
 		float surface_thickness = 0.01f;
 		bool ray_confidence = true;
 		bool plane_rejection = true;
+		bool half_size = false;
 	};
 
 	void sscs_allocate_buffers(Ref<RenderSceneBuffersRD> p_render_buffers, SSCSRenderBuffers &p_sscs_buffers, uint32_t p_contact_shadow_count);
@@ -356,7 +363,7 @@ private:
 	float ssao_fadeout_from = 50.0;
 	float ssao_fadeout_to = 300.0;
 
-	RSE::EnvironmentSSGIQuality ssil_quality = RSE::ENV_SSGI_QUALITY_MEDIUM;
+	RSE::EnvironmentSSILQuality ssil_quality = RSE::ENV_SSIL_QUALITY_MEDIUM;
 	bool ssil_half_size = false;
 	float ssil_adaptive_target = 0.5;
 	int ssil_blur_passes = 4;
@@ -615,10 +622,14 @@ private:
 		GTAO_MAIN_BENT,
 		GTAO_DENOISE,
 		GTAO_DENOISE_BENT,
-		GTAO_RESOLVE,
+		GTAO_DENOISE_FINAL,
 		GTAO_RESOLVE_HALF,
-		GTAO_RESOLVE_BENT,
+		GTAO_DENOISE_FINAL_BENT,
 		GTAO_RESOLVE_HALF_BENT,
+		GTAO_PREFILTER_DEPTH_NORMALS,
+		GTAO_PREFILTER_HALF_DEPTH_NORMALS,
+		GTAO_MAIN_DEPTH_NORMALS,
+		GTAO_RESOLVE_HALF_DEPTH_NORMALS,
 		GTAO_MAX
 	};
 
@@ -637,7 +648,7 @@ private:
 		float effect_falloff_range;
 
 		float radius_multiplier;
-		float pad0;
+		float thin_surface_relief;
 		float final_value_power;
 		float denoise_blur_beta;
 
@@ -745,6 +756,10 @@ private:
 		SCREEN_SPACE_REFLECTION_DOWNSAMPLE_NORMAL_ONLY_ODD_WIDTH,
 		SCREEN_SPACE_REFLECTION_DOWNSAMPLE_NORMAL_ONLY_ODD_HEIGHT,
 		SCREEN_SPACE_REFLECTION_DOWNSAMPLE_NORMAL_ONLY_ODD_WIDTH_AND_HEIGHT,
+		SCREEN_SPACE_REFLECTION_DOWNSAMPLE_MINMAX_DEFAULT,
+		SCREEN_SPACE_REFLECTION_DOWNSAMPLE_MINMAX_ODD_WIDTH,
+		SCREEN_SPACE_REFLECTION_DOWNSAMPLE_MINMAX_ODD_HEIGHT,
+		SCREEN_SPACE_REFLECTION_DOWNSAMPLE_MINMAX_ODD_WIDTH_AND_HEIGHT,
 		SCREEN_SPACE_REFLECTION_DOWNSAMPLE_MAX
 	};
 
@@ -766,6 +781,12 @@ private:
 		SCREEN_SPACE_REFLECTION_HIZ_MINMAX_ODD_WIDTH_AND_HEIGHT,
 		SCREEN_SPACE_REFLECTION_HIZ_MINMAX_DUAL,
 		SCREEN_SPACE_REFLECTION_HIZ_MINMAX_TAIL,
+		SCREEN_SPACE_REFLECTION_HIZ_MINMAX_TILES,
+		SCREEN_SPACE_REFLECTION_HIZ_FROM_DEPTH_DEFAULT,
+		SCREEN_SPACE_REFLECTION_HIZ_FROM_DEPTH_ODD_WIDTH,
+		SCREEN_SPACE_REFLECTION_HIZ_FROM_DEPTH_ODD_HEIGHT,
+		SCREEN_SPACE_REFLECTION_HIZ_FROM_DEPTH_ODD_WIDTH_AND_HEIGHT,
+		SCREEN_SPACE_REFLECTION_HIZ_FROM_DEPTH_DUAL,
 		SCREEN_SPACE_REFLECTION_HIZ_MAX
 	};
 
@@ -881,8 +902,8 @@ private:
 	static uint32_t _depth_pyramid_mipmaps(const Size2i &p_size);
 	static uint32_t _unified_hiz_mipmaps(const Size2i &p_size);
 	static void _register_hiz_callback(bool p_register);
-	void _dispatch_hiz_mip_chain(Ref<RenderSceneBuffersRD> p_render_buffers, const StringName &p_context, const Size2i &p_size, uint32_t p_mipmaps, bool p_half_size, bool p_minmax, RID p_nearest_sampler);
-	void _ensure_unified_half_normal_roughness(Ref<RenderSceneBuffersRD> p_render_buffers, const Size2i &p_size, const RID *p_normal_roughness_slices, RID p_nearest_sampler, const char *p_label);
+	void _dispatch_hiz_mip_chain(Ref<RenderSceneBuffersRD> p_render_buffers, const StringName &p_context, const Size2i &p_size, uint32_t p_mipmaps, bool p_half_size, bool p_minmax, RID p_nearest_sampler, bool p_from_depth = false);
+	void _ensure_unified_half_normal_roughness(Ref<RenderSceneBuffersRD> p_render_buffers, const Size2i &p_size, const RID *p_normal_roughness_slices, RID p_nearest_sampler, bool p_write_depth, const char *p_label);
 	void _build_legacy_depth_pyramid_mip0(Ref<RenderSceneBuffersRD> p_render_buffers, const StringName &p_context, const Size2i &p_size, bool p_half_size, const RID *p_normal_roughness_slices, RendererRD::CopyEffects &p_copy_effects, RID p_nearest_sampler, const char *p_label);
 	DepthPyramidBinding _build_depth_pyramid(Ref<RenderSceneBuffersRD> p_render_buffers, const StringName &p_context, const Size2i &p_size, uint32_t p_mipmaps, bool p_half_size, const RID *p_normal_roughness_slices, RendererRD::CopyEffects &p_copy_effects, const char *p_label);
 	void _update_scene_data_ubo(RID &r_ubo, uint32_t p_view_count, const Projection *p_projections, const Projection *p_reprojections, const Vector3 *p_eye_offsets, const Projection *p_prev_projections, const Transform3D &p_cur_to_prev);
@@ -952,6 +973,7 @@ private:
 		ScreenSpaceContactShadowsCombineShaderRD combine_shader;
 		RID combine_shader_version;
 		PipelineDeferredRD combine_pipeline;
+		PipelineDeferredRD upsample_pipeline;
 	} sscs;
 
 	struct ScreenSpaceContactShadowsPushConstant {
@@ -995,14 +1017,35 @@ private:
 		float unit_uv_x;
 		float unit_uv_y;
 		uint32_t frame;
+		uint32_t add_specular;
+		uint32_t pad[3];
 	};
+
+	struct SubSurfaceScatteringTilesPushConstant {
+		int32_t screen_size[2];
+		uint32_t row_groups;
+		uint32_t pad;
+	};
+
+	static constexpr uint32_t SSS_TILE_ROW_GROUPS = 32768;
 
 	struct SubSurfaceScattering {
 		SubSurfaceScatteringPushConstant push_constant;
 		SubsurfaceScatteringShaderRD shader;
 		RID shader_version;
-		PipelineDeferredRD pipelines[SUBSURFACE_SCATTERING_MODE_MAX];
+		PipelineDeferredRD pipelines[SUBSURFACE_SCATTERING_MODE_MAX * 2];
+
+		SubsurfaceScatteringTilesShaderRD tiles_shader;
+		RID tiles_shader_version;
+		PipelineDeferredRD tiles_pipelines[2];
+		RID tiles_buffer;
+		RID tiles_groups_buffer;
+		uint32_t tiles_buffer_tiles = 0;
+		bool tiles_ready = false;
 	} sss;
+
+	void _sss_create_tile_pipelines();
+	void _sss_reset_tiles(const Size2i &p_tiles);
 };
 
 } // namespace RendererRD

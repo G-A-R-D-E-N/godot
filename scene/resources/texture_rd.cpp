@@ -80,7 +80,7 @@ void Texture2DRD::set_texture_rd_rid(RID p_texture_rd_rid) {
 	ERR_FAIL_NULL(RS::get_singleton());
 
 	if (p_texture_rd_rid.is_valid()) {
-		RS::get_singleton()->call_on_render_thread(callable_mp(this, &Texture2DRD::_set_texture_rd_rid).bind(p_texture_rd_rid));
+		RS::get_singleton()->call_on_render_thread(callable_mp(this, &Texture2DRD::_set_texture_rd_rid).bind(p_texture_rd_rid, RS::get_singleton()->is_on_render_thread() ? RID() : get_rid()));
 	} else if (texture_rid.is_valid()) {
 		RS::get_singleton()->free_rid(texture_rid);
 		texture_rid = RID();
@@ -92,8 +92,11 @@ void Texture2DRD::set_texture_rd_rid(RID p_texture_rd_rid) {
 	}
 }
 
-void Texture2DRD::_set_texture_rd_rid(RID p_texture_rd_rid) {
+void Texture2DRD::_set_texture_rd_rid(RID p_texture_rd_rid, RID p_expected_texture) {
 	ERR_FAIL_NULL(RD::get_singleton());
+	if (p_expected_texture.is_valid() && p_expected_texture != texture_rid) {
+		return;
+	}
 	ERR_FAIL_COND(!RD::get_singleton()->texture_is_valid(p_texture_rd_rid));
 	if (texture_rd_rid == p_texture_rd_rid && texture_rid.is_valid()) {
 		return;
@@ -172,7 +175,7 @@ bool TextureLayeredRD::has_mipmaps() const {
 RID TextureLayeredRD::get_rid() const {
 	if (texture_rid.is_null()) {
 		// We are in trouble, create something temporary.
-		texture_rid = RenderingServer::get_singleton()->texture_2d_placeholder_create();
+		texture_rid = RenderingServer::get_singleton()->texture_2d_layered_placeholder_create(RSE::TextureLayeredType(layer_type));
 	}
 
 	return texture_rid;
@@ -187,7 +190,7 @@ void TextureLayeredRD::set_texture_rd_rid(RID p_texture_rd_rid) {
 	ERR_FAIL_NULL(RS::get_singleton());
 
 	if (p_texture_rd_rid.is_valid()) {
-		RS::get_singleton()->call_on_render_thread(callable_mp(this, &TextureLayeredRD::_set_texture_rd_rid).bind(p_texture_rd_rid));
+		RS::get_singleton()->call_on_render_thread(callable_mp(this, &TextureLayeredRD::_set_texture_rd_rid).bind(p_texture_rd_rid, RS::get_singleton()->is_on_render_thread() ? RID() : get_rid()));
 	} else if (texture_rid.is_valid()) {
 		RS::get_singleton()->free_rid(texture_rid);
 		texture_rid = RID();
@@ -202,8 +205,11 @@ void TextureLayeredRD::set_texture_rd_rid(RID p_texture_rd_rid) {
 	}
 }
 
-void TextureLayeredRD::_set_texture_rd_rid(RID p_texture_rd_rid) {
+void TextureLayeredRD::_set_texture_rd_rid(RID p_texture_rd_rid, RID p_expected_texture) {
 	ERR_FAIL_NULL(RD::get_singleton());
+	if (p_expected_texture.is_valid() && p_expected_texture != texture_rid) {
+		return;
+	}
 	ERR_FAIL_COND(!RD::get_singleton()->texture_is_valid(p_texture_rd_rid));
 	if (texture_rd_rid == p_texture_rd_rid && texture_rid.is_valid()) {
 		return;
@@ -303,7 +309,7 @@ bool Texture3DRD::has_mipmaps() const {
 RID Texture3DRD::get_rid() const {
 	if (texture_rid.is_null()) {
 		// We are in trouble, create something temporary.
-		texture_rid = RenderingServer::get_singleton()->texture_2d_placeholder_create();
+		texture_rid = RenderingServer::get_singleton()->texture_3d_placeholder_create();
 	}
 
 	return texture_rid;
@@ -313,7 +319,7 @@ void Texture3DRD::set_texture_rd_rid(RID p_texture_rd_rid) {
 	ERR_FAIL_NULL(RS::get_singleton());
 
 	if (p_texture_rd_rid.is_valid()) {
-		RS::get_singleton()->call_on_render_thread(callable_mp(this, &Texture3DRD::_set_texture_rd_rid).bind(p_texture_rd_rid));
+		RS::get_singleton()->call_on_render_thread(callable_mp(this, &Texture3DRD::_set_texture_rd_rid).bind(p_texture_rd_rid, RS::get_singleton()->is_on_render_thread() ? RID() : get_rid()));
 	} else if (texture_rid.is_valid()) {
 		RS::get_singleton()->free_rid(texture_rid);
 		texture_rid = RID();
@@ -327,8 +333,11 @@ void Texture3DRD::set_texture_rd_rid(RID p_texture_rd_rid) {
 	}
 }
 
-void Texture3DRD::_set_texture_rd_rid(RID p_texture_rd_rid) {
+void Texture3DRD::_set_texture_rd_rid(RID p_texture_rd_rid, RID p_expected_texture) {
 	ERR_FAIL_NULL(RD::get_singleton());
+	if (p_expected_texture.is_valid() && p_expected_texture != texture_rid) {
+		return;
+	}
 	ERR_FAIL_COND(!RD::get_singleton()->texture_is_valid(p_texture_rd_rid));
 	if (texture_rd_rid == p_texture_rd_rid && texture_rid.is_valid()) {
 		return;

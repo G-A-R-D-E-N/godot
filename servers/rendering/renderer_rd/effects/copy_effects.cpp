@@ -111,6 +111,10 @@ CopyEffects::CopyEffects(BitField<RasterEffects> p_raster_effects) {
 				copy.pipelines[i].create_compute_pipeline(copy.shader.version_get_shader(copy.shader_version, i));
 			}
 		}
+
+		if (!raster_effects.has_flag(RASTER_EFFECT_COPY) && GLOBAL_GET("rendering/textures/screen_copy/mipmaps_at_once")) {
+			_make_copy_mipmaps();
+		}
 	}
 
 	{
@@ -140,6 +144,16 @@ CopyEffects::CopyEffects(BitField<RasterEffects> p_raster_effects) {
 				copy_to_fb.pipelines[i].clear();
 			}
 		}
+
+		RD::PipelineColorBlendState::Attachment blend;
+		blend.enable_blend = true;
+		blend.src_color_blend_factor = RD::BLEND_FACTOR_ONE;
+		blend.dst_color_blend_factor = RD::BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+		blend.src_alpha_blend_factor = RD::BLEND_FACTOR_ZERO;
+		blend.dst_alpha_blend_factor = RD::BLEND_FACTOR_ONE;
+		RD::PipelineColorBlendState blend_state;
+		blend_state.attachments.push_back(blend);
+		copy_to_fb.blend_pipeline.setup(copy_to_fb.shader.version_get_shader(copy_to_fb.shader_version, COPY_TO_FB_COPY), RD::RENDER_PRIMITIVE_TRIANGLES, RD::PipelineRasterizationState(), RD::PipelineMultisampleState(), RD::PipelineDepthStencilState(), blend_state, 0);
 	}
 
 	{
@@ -352,6 +366,7 @@ CopyEffects::~CopyEffects() {
 	for (int i = 0; i < COPY_MODE_MAX; i++) {
 		copy.pipelines[i].free();
 	}
+	copy_mipmaps.pipeline.free();
 
 	if (raster_effects.has_flag(RASTER_EFFECT_GAUSSIAN_BLUR)) {
 		blur_raster.shader.version_free(blur_raster.shader_version);
@@ -382,6 +397,9 @@ CopyEffects::~CopyEffects() {
 	}
 
 	copy.shader.version_free(copy.shader_version);
+	if (copy_mipmaps.shader_version.is_valid()) {
+		copy_mipmaps.shader.version_free(copy_mipmaps.shader_version);
+	}
 	specular_merge.shader.version_free(specular_merge.shader_version);
 
 	RD::get_singleton()->free_rid(filter.coefficient_buffer);
@@ -807,7 +825,7 @@ void CopyEffects::gaussian_blur_raster(RID p_source_rd_texture, RID p_dest_textu
 	RD::get_singleton()->draw_list_end();
 }
 
-void CopyEffects::gaussian_glow(RID p_source_rd_texture, RID p_back_texture, const Size2i &p_size, float p_strength, bool p_first_pass, float p_luminance_cap, float p_exposure, float p_bloom, float p_hdr_bleed_threshold, float p_hdr_bleed_scale, RID p_auto_exposure, float p_auto_exposure_scale) {
+void CopyEffects::gaussian_glow(RID p_source_rd_texture, RID p_back_texture, const Size2i &p_size, float p_strength, bool p_first_pass, float p_luminance_cap, float p_exposure, float p_bloom, float p_hdr_bleed_threshold, float p_hdr_bleed_scale, RID p_auto_exposure, float p_auto_exposure_scale, bool p_keep_color) {
 	ERR_FAIL_COND_MSG(raster_effects.has_flag(RASTER_EFFECT_GAUSSIAN_BLUR), "Can't use the compute version of the gaussian glow.");
 
 	UniformSetCacheRD *uniform_set_cache = UniformSetCacheRD::get_singleton();
@@ -818,7 +836,7 @@ void CopyEffects::gaussian_glow(RID p_source_rd_texture, RID p_back_texture, con
 	memset(&copy.push_constant, 0, sizeof(CopyPushConstant));
 
 	CopyMode copy_mode = p_first_pass && p_auto_exposure.is_valid() ? COPY_MODE_GAUSSIAN_GLOW_AUTO_EXPOSURE : COPY_MODE_GAUSSIAN_GLOW;
-	uint32_t base_flags = 0;
+	uint32_t base_flags = p_keep_color ? COPY_FLAG_GLOW_KEEPS_COLOR : 0;
 
 	copy.push_constant.section[2] = p_size.x;
 	copy.push_constant.section[3] = p_size.y;
@@ -977,6 +995,49 @@ void CopyEffects::make_mipmap(RID p_source_rd_texture, RID p_dest_texture, const
 	RD::get_singleton()->compute_list_set_push_constant(compute_list, &copy.push_constant, sizeof(CopyPushConstant));
 	RD::get_singleton()->compute_list_dispatch_threads(compute_list, p_size.width, p_size.height, 1);
 	RD::get_singleton()->compute_list_end();
+}
+
+void CopyEffects::_make_copy_mipmaps() {
+	copy_mipmaps.shader.initialize({ "" });
+	copy_mipmaps.shader_version = copy_mipmaps.shader.version_create();
+	copy_mipmaps.pipeline.create_compute_pipeline(copy_mipmaps.shader.version_get_shader(copy_mipmaps.shader_version, 0));
+}
+
+void CopyEffects::copy_with_mipmaps(RID p_source_rd_texture, const LocalVector<RID> &p_dest_levels, const Size2i &p_size) {
+	ERR_FAIL_COND_MSG(raster_effects.has_flag(RASTER_EFFECT_COPY), "Can't use the compute version of the copy_with_mipmaps shader.");
+
+	UniformSetCacheRD *uniform_set_cache = UniformSetCacheRD::get_singleton();
+	ERR_FAIL_NULL(uniform_set_cache);
+	MaterialStorage *material_storage = MaterialStorage::get_singleton();
+	ERR_FAIL_NULL(material_storage);
+
+	RID default_sampler = material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
+	if (copy_mipmaps.shader_version.is_null()) {
+		_make_copy_mipmaps();
+	}
+	RID shader = copy_mipmaps.shader.version_get_shader(copy_mipmaps.shader_version, 0);
+	ERR_FAIL_COND(shader.is_null());
+
+	for (uint32_t first = 0; first < p_dest_levels.size(); first += CopyMipmaps::LEVELS_AT_ONCE) {
+		CopyMipmapsPushConstant push_constant;
+		push_constant.size[0] = MAX(1, p_size.width >> first);
+		push_constant.size[1] = MAX(1, p_size.height >> first);
+		push_constant.levels = MIN(p_dest_levels.size() - first, CopyMipmaps::LEVELS_AT_ONCE);
+		push_constant.copies_source = first == 0;
+
+		RD::Uniform u_source(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, default_sampler, first == 0 ? p_source_rd_texture : p_dest_levels[first - 1]);
+		RD::Uniform u_levels[CopyMipmaps::LEVELS_AT_ONCE];
+		for (uint32_t i = 0; i < CopyMipmaps::LEVELS_AT_ONCE; i++) {
+			u_levels[i] = RD::Uniform(RD::UNIFORM_TYPE_IMAGE, i + 1, p_dest_levels[first + MIN(i, uint32_t(push_constant.levels) - 1)]);
+		}
+
+		RD::ComputeListID compute_list = RD::get_singleton()->compute_list_begin();
+		RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, copy_mipmaps.pipeline.get_rid());
+		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 0, u_source, u_levels[0], u_levels[1], u_levels[2], u_levels[3], u_levels[4]), 0);
+		RD::get_singleton()->compute_list_set_push_constant(compute_list, &push_constant, sizeof(CopyMipmapsPushConstant));
+		RD::get_singleton()->compute_list_dispatch(compute_list, Math::division_round_up(push_constant.size[0], CopyMipmaps::GROUP_SIZE), Math::division_round_up(push_constant.size[1], CopyMipmaps::GROUP_SIZE), 1);
+		RD::get_singleton()->compute_list_end();
+	}
 }
 
 void CopyEffects::make_mipmap_raster(RID p_source_rd_texture, RID p_dest_texture, const Size2i &p_size) {
@@ -1429,6 +1490,30 @@ void CopyEffects::octmap_roughness_raster(RID p_source_rd_texture, RID p_dest_fr
 	RD::get_singleton()->draw_list_set_push_constant(draw_list, &roughness.push_constant, sizeof(OctmapRoughnessPushConstant));
 
 	RD::get_singleton()->draw_list_draw(draw_list, false, 1u, 3u);
+	RD::get_singleton()->draw_list_end();
+}
+
+void CopyEffects::blend_to_fb(RID p_source_rd_texture, RID p_dest_framebuffer, const Rect2i &p_rect) {
+	UniformSetCacheRD *uniform_set_cache = UniformSetCacheRD::get_singleton();
+	ERR_FAIL_NULL(uniform_set_cache);
+	MaterialStorage *material_storage = MaterialStorage::get_singleton();
+	ERR_FAIL_NULL(material_storage);
+
+	memset(&copy_to_fb.push_constant, 0, sizeof(CopyToFbPushConstant));
+	copy_to_fb.push_constant.luminance_multiplier = 1.0;
+	copy_to_fb.push_constant.flags = COPY_TO_FB_FLAG_ALPHA_TO_ZERO;
+
+	RID shader = copy_to_fb.shader.version_get_shader(copy_to_fb.shader_version, COPY_TO_FB_COPY);
+	ERR_FAIL_COND(shader.is_null());
+	RID default_sampler = material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
+	RD::Uniform u_source(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, default_sampler, p_source_rd_texture);
+
+	RD::DrawListID draw_list = RD::get_singleton()->draw_list_begin(p_dest_framebuffer, RD::DRAW_DEFAULT_ALL, Vector<Color>(), 1.0f, 0, p_rect);
+	RD::get_singleton()->draw_list_bind_render_pipeline(draw_list, copy_to_fb.blend_pipeline.get_render_pipeline(RD::INVALID_ID, RD::get_singleton()->framebuffer_get_format(p_dest_framebuffer)));
+	RD::get_singleton()->draw_list_bind_uniform_set(draw_list, uniform_set_cache->get_cache(shader, 0, u_source), 0);
+	RD::get_singleton()->draw_list_bind_index_array(draw_list, material_storage->get_quad_index_array());
+	RD::get_singleton()->draw_list_set_push_constant(draw_list, &copy_to_fb.push_constant, sizeof(CopyToFbPushConstant));
+	RD::get_singleton()->draw_list_draw(draw_list, true);
 	RD::get_singleton()->draw_list_end();
 }
 

@@ -74,24 +74,26 @@ void main() {
 	float fmxe = (edgesLRTB.y - edgesLRTB.x);
 	float fmye = (edgesLRTB.w - edgesLRTB.z);
 
-	// calculate final sampling offsets and sample using bilinear filter
-	vec2 uv_horizontal = (base_pos + vec2(fmx + fmxe - 0.5, 0.5 - fmy)) * params.pixel_size;
-	float ao_horizontal = textureLod(source_texture, vec3(uv_horizontal, index_horizontal), 0.0).x;
-	vec2 uv_vertical = (base_pos + vec2(0.5 - fmx, fmy - 0.5 + fmye)) * params.pixel_size;
-	float ao_vertical = textureLod(source_texture, vec3(uv_vertical, index_vertical), 0.0).x;
-	vec2 uv_diagonal = (base_pos + vec2(fmx - 0.5 + fmxe, fmy - 0.5 + fmye)) * params.pixel_size;
-	float ao_diagonal = textureLod(source_texture, vec3(uv_diagonal, index_diagonal), 0.0).x;
-
-	// reduce weight for samples near edge - if the edge is on both sides, weight goes to 0
 	vec4 blendWeights;
 	blendWeights.x = 1.0;
 	blendWeights.y = (edgesLRTB.x + edgesLRTB.y) * 0.5;
 	blendWeights.z = (edgesLRTB.z + edgesLRTB.w) * 0.5;
 	blendWeights.w = (blendWeights.y + blendWeights.z) * 0.5;
 
-	// calculate weighted average
 	float blendWeightsSum = dot(blendWeights, vec4(1.0, 1.0, 1.0, 1.0));
-	ao = dot(vec4(ao, ao_horizontal, ao_vertical, ao_diagonal), blendWeights) / blendWeightsSum;
+	if (blendWeights.y > 0.0) {
+		vec2 uv_horizontal = (base_pos + vec2(fmx + fmxe - 0.5, 0.5 - fmy)) * params.pixel_size;
+		ao += textureLod(source_texture, vec3(uv_horizontal, index_horizontal), 0.0).x * blendWeights.y;
+	}
+	if (blendWeights.z > 0.0) {
+		vec2 uv_vertical = (base_pos + vec2(0.5 - fmx, fmy - 0.5 + fmye)) * params.pixel_size;
+		ao += textureLod(source_texture, vec3(uv_vertical, index_vertical), 0.0).x * blendWeights.z;
+	}
+	if (blendWeights.w > 0.0) {
+		vec2 uv_diagonal = (base_pos + vec2(fmx - 0.5 + fmxe, fmy - 0.5 + fmye)) * params.pixel_size;
+		ao += textureLod(source_texture, vec3(uv_diagonal, index_diagonal), 0.0).x * blendWeights.w;
+	}
+	ao /= blendWeightsSum;
 
 	imageStore(dest_image, ssC, vec4(ao));
 #else // !MODE_SMART

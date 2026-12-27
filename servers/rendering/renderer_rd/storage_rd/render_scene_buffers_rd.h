@@ -80,6 +80,9 @@ private:
 	RD::DataFormat preferred_data_format = RD::DATA_FORMAT_MAX;
 	RendererRD::VRS *vrs = nullptr;
 	uint64_t auto_exposure_version = 1;
+	RID glow_texture;
+	uint64_t glow_frame = 0;
+	uint32_t glow_settings_hash = 0;
 	int history_reset_serial = 0;
 	float history_exposure_normalization = 1.0;
 	bool history_valid = false;
@@ -102,6 +105,7 @@ private:
 	RSE::ViewportScaling3DMode scaling_3d_mode = RSE::VIEWPORT_SCALING_3D_MODE_OFF;
 	float fsr_sharpness = 0.2f;
 	float texture_mipmap_bias = 0.0f;
+	float sampler_mipmap_bias = 0.0f;
 	RSE::ViewportAnisotropicFiltering anisotropic_filtering_level = RSE::VIEWPORT_ANISOTROPY_4X;
 
 #ifdef METAL_ENABLED
@@ -202,7 +206,9 @@ private:
 	Size2i hiz_size = Size2i(0, 0);
 	uint32_t hiz_mipmaps = 0;
 	uint32_t hiz_view_count = 0;
+	uint32_t hiz_first_mipmap = 0;
 	bool hiz_valid = false;
+	bool hiz_has_full_size = false;
 	Projection hiz_prev_view_proj[HIZ_MAX_VIEWS];
 
 	void _reset_hiz_metadata();
@@ -232,6 +238,8 @@ public:
 	void configure_for_reflections(const Size2i p_reflection_size);
 	virtual void set_fsr_sharpness(float p_fsr_sharpness) override;
 	virtual void set_texture_mipmap_bias(float p_texture_mipmap_bias) override;
+	float get_sampler_mipmap_bias() const { return sampler_mipmap_bias; }
+	RSE::ViewportAnisotropicFiltering get_sampler_anisotropy() const { return anisotropic_filtering_level; }
 	virtual void set_anisotropic_filtering_level(RSE::ViewportAnisotropicFiltering p_anisotropic_filtering_level) override;
 	virtual void set_use_debanding(bool p_use_debanding) override;
 
@@ -253,8 +261,10 @@ public:
 	Size2i get_texture_slice_size(const StringName &p_context, const StringName &p_texture_name, const uint32_t p_mipmap);
 
 	void clear_context(const StringName &p_context);
+	bool swap_textures(const StringName &p_context, const StringName &p_texture_name, const StringName &p_other_context, const StringName &p_other_texture_name);
 
 	// Allocate shared buffers
+	RID get_work_texture(const StringName &p_own_context, const Size2i &p_size);
 	void allocate_blur_textures();
 
 	// Custom data
@@ -278,6 +288,14 @@ public:
 
 	uint64_t get_auto_exposure_version() const { return auto_exposure_version; }
 	void set_auto_exposure_version(const uint64_t p_auto_exposure_version) { auto_exposure_version = p_auto_exposure_version; }
+
+	bool start_glow(bool p_can_skip, RID p_texture, uint32_t p_settings_hash, uint64_t p_frame) {
+		const bool still_there = glow_texture == p_texture && glow_settings_hash == p_settings_hash && p_frame == glow_frame + 1;
+		glow_texture = p_texture;
+		glow_settings_hash = p_settings_hash;
+		glow_frame = p_frame;
+		return !(p_can_skip && still_there);
+	}
 
 	void update_history_reset(uint64_t p_frame, int p_serial, float p_exposure_normalization) {
 		if (p_frame == history_frame) {
@@ -388,11 +406,13 @@ public:
 
 	bool has_hiz_pyramid() const;
 	RID get_hiz_texture(uint32_t p_view = 0);
-	Size2i get_hiz_size() const { return hiz_valid ? hiz_size : Size2i(0, 0); }
-	uint32_t get_hiz_mipmaps() const { return hiz_valid ? hiz_mipmaps : 0; }
+	bool gives_half_size_hiz() const { return hiz_first_mipmap > 0; }
+	bool has_full_size_hiz() const { return hiz_valid && hiz_has_full_size; }
+	Size2i get_hiz_size() const { return hiz_valid ? Size2i(MAX(1, hiz_size.width >> hiz_first_mipmap), MAX(1, hiz_size.height >> hiz_first_mipmap)) : Size2i(0, 0); }
+	uint32_t get_hiz_mipmaps() const { return hiz_valid ? hiz_mipmaps - hiz_first_mipmap : 0; }
 	Projection get_hiz_prev_view_proj(uint32_t p_view = 0) const;
 	bool refresh_unified_hiz();
-	void set_hiz_metadata(const Size2i &p_size, uint32_t p_mipmaps, uint32_t p_view_count, bool p_valid);
+	void set_hiz_metadata(const Size2i &p_size, uint32_t p_mipmaps, uint32_t p_view_count, bool p_has_full_size, bool p_give_half_size);
 	void set_hiz_prev_view_proj(uint32_t p_view, const Projection &p_view_proj);
 
 	// Samplers adjusted with the mipmap bias that is best fit for the configuration of these render buffers.

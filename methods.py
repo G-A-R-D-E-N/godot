@@ -1603,7 +1603,10 @@ def compress_buffer_zstd(buffer: bytes, env):
                 "The Python `zstandard` module is needed. You can install it through your Python package manager."
             )
             sys.exit(255)
-        params = zstandard.ZstdCompressionParameters.from_level(level, enable_ldm=ldm)
+        # Unlike `compression.zstd`, enabling LDM here keeps the level's own window (2 MiB at level 7),
+        # which is too short to find matches between translation files. Use zstd's default for LDM.
+        kwargs = {"window_log": 27} if ldm else {}
+        params = zstandard.ZstdCompressionParameters.from_level(level, enable_ldm=ldm, **kwargs)
         return zstandard.ZstdCompressor(compression_params=params).compress(buffer)
 
 

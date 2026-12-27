@@ -49,8 +49,15 @@ void Thread::_set_platform_functions(const PlatformFunctions &p_functions) {
 }
 
 #ifdef THREADS_ENABLED
+static thread_local bool started_by_engine = false;
+
+bool Thread::is_started_by_engine() {
+	return started_by_engine || is_main_thread();
+}
+
 void Thread::callback(ID p_caller_id, const Settings &p_settings, Callback p_callback, void *p_userdata) {
 	Thread::caller_id = p_caller_id;
+	started_by_engine = true;
 	if (platform_functions.set_priority) {
 		platform_functions.set_priority(p_settings.priority);
 	}
