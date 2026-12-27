@@ -133,12 +133,17 @@ void AStarGrid2D::update() {
 	const int32_t end_x = region.get_end().x;
 	const int32_t end_y = region.get_end().y;
 	const Vector2 half_cell_size = cell_size / 2;
+	if (region.size.x >= 0 && region.size.y >= 0) {
+		points.reserve(region.size.y);
+		solid_mask.reserve(uint32_t(region.size.x + 2) * uint32_t(region.size.y + 2));
+	}
 	for (int32_t x = region.position.x; x < end_x + 2; x++) {
 		solid_mask.push_back(true);
 	}
 
 	for (int32_t y = region.position.y; y < end_y; y++) {
 		LocalVector<Point> line;
+		line.reserve(region.size.x);
 		solid_mask.push_back(true);
 		for (int32_t x = region.position.x; x < end_x; x++) {
 			Vector2 v = offset;
@@ -511,6 +516,7 @@ bool AStarGrid2D::_solve(Point *p_begin_point, Point *p_end_point, bool p_allow_
 	LocalVector<Point *> open_list;
 	SortArray<Point *, SortPoints> sorter;
 	LocalVector<Point *> nbors;
+	nbors.reserve(8);
 
 	p_begin_point->g_score = 0;
 	p_begin_point->f_score = _estimate_cost(p_begin_point->id, p_end_point->id);
@@ -621,6 +627,9 @@ TypedArray<Dictionary> AStarGrid2D::get_point_data_in_region(const Rect2i &p_reg
 	const int32_t end_y = inter_region.get_end().y - region.position.y;
 
 	TypedArray<Dictionary> data;
+	if (end_x > start_x && end_y > start_y) {
+		data.reserve((end_x - start_x) * (end_y - start_y));
+	}
 
 	for (int32_t y = start_y; y < end_y; y++) {
 		for (int32_t x = start_x; x < end_x; x++) {
