@@ -617,7 +617,7 @@ private:
 		ShadowStaticCacheOverride shadow_cache_override;
 
 		static bool fits_instance_buffers();
-		void upload_kept_instance_data(RenderListType p_render_list, uint32_t p_element_count);
+		bool upload_kept_instance_data(RenderListType p_render_list, uint32_t p_element_count);
 		void grow_instance_buffer(RenderListType p_render_list, uint32_t p_req_element_count, bool p_append);
 	} scene_state;
 

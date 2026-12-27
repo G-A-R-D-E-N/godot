@@ -46,12 +46,19 @@ bool RenderForwardClustered::SceneState::fits_instance_buffers() {
 	return fits;
 }
 
-void RenderForwardClustered::SceneState::upload_kept_instance_data(RenderListType p_render_list, uint32_t p_element_count) {
-	ERR_FAIL_COND(p_element_count == 0 || p_element_count > kept_instance_data.size());
+bool RenderForwardClustered::SceneState::upload_kept_instance_data(RenderListType p_render_list, uint32_t p_element_count) {
+	if (p_element_count == 0) {
+		return true;
+	}
+	ERR_FAIL_COND_V(p_element_count > kept_instance_data.size(), false);
 	grow_instance_buffer(p_render_list, p_element_count, false);
 	curr_gpu_ptr[p_render_list] = reinterpret_cast<InstanceData *>(instance_buffer[p_render_list].map_raw_for_upload(0u));
-	ERR_FAIL_NULL(curr_gpu_ptr[p_render_list]);
+	if (!curr_gpu_ptr[p_render_list]) {
+		kept_instance_data.clear();
+		ERR_FAIL_V_MSG(false, "Failed to map instance buffer for upload.");
+	}
 	memcpy(curr_gpu_ptr[p_render_list], kept_instance_data.ptr(), p_element_count * sizeof(InstanceData));
+	return true;
 }
 
 void RenderForwardClustered::SceneState::grow_instance_buffer(RenderListType p_render_list, uint32_t p_req_element_count, bool p_append) {
