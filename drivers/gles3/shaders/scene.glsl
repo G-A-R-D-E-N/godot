@@ -452,11 +452,13 @@ float get_omni_spot_attenuation(float distance, float inv_range, float decay) {
 void light_process_omni(uint idx, vec3 vertex, vec3 eye_vec, vec3 normal, float roughness,
 		inout vec3 diffuse_light, inout vec3 specular_light) {
 	vec3 light_rel_vec = omni_lights[idx].position - vertex;
-	float light_length = length(light_rel_vec);
+	float light_length_sq = dot(light_rel_vec, light_rel_vec);
+	float inv_light_length = inversesqrt(light_length_sq);
+	float light_length = light_length_sq * inv_light_length;
 	float omni_attenuation = get_omni_spot_attenuation(light_length, omni_lights[idx].inv_radius, omni_lights[idx].attenuation);
 	vec3 color = omni_lights[idx].color * omni_attenuation; // No light shaders here, so combine.
 
-	light_compute(normal, normalize(light_rel_vec), eye_vec, color, false, roughness,
+	light_compute(normal, light_rel_vec * inv_light_length, eye_vec, color, false, roughness,
 			diffuse_light,
 			specular_light);
 }
@@ -467,10 +469,13 @@ void light_process_spot(uint idx, vec3 vertex, vec3 eye_vec, vec3 normal, float 
 		inout vec3 diffuse_light,
 		inout vec3 specular_light) {
 	vec3 light_rel_vec = spot_lights[idx].position - vertex;
-	float light_length = length(light_rel_vec);
+	float light_length_sq = dot(light_rel_vec, light_rel_vec);
+	float inv_light_length = inversesqrt(light_length_sq);
+	float light_length = light_length_sq * inv_light_length;
+	vec3 light_dir = light_rel_vec * inv_light_length;
 	float spot_attenuation = get_omni_spot_attenuation(light_length, spot_lights[idx].inv_radius, spot_lights[idx].attenuation);
 	vec3 spot_dir = spot_lights[idx].direction;
-	float scos = max(dot(-normalize(light_rel_vec), spot_dir), spot_lights[idx].cone_angle);
+	float scos = max(-dot(light_dir, spot_dir), spot_lights[idx].cone_angle);
 	float spot_rim = max(0.0001, (1.0 - scos) / (1.0 - spot_lights[idx].cone_angle));
 
 	mediump float cone_attenuation = spot_lights[idx].cone_attenuation;
@@ -478,7 +483,7 @@ void light_process_spot(uint idx, vec3 vertex, vec3 eye_vec, vec3 normal, float 
 
 	vec3 color = spot_lights[idx].color * spot_attenuation;
 
-	light_compute(normal, normalize(light_rel_vec), eye_vec, color, false, roughness,
+	light_compute(normal, light_dir, eye_vec, color, false, roughness,
 			diffuse_light, specular_light);
 }
 #endif // !defined(DISABLE_LIGHT_SPOT) || (defined(ADDITIVE_SPOT) && defined(USE_ADDITIVE_LIGHTING))
@@ -796,8 +801,10 @@ void vertex_shader(vec4 vertex_angle_attrib_input,
 #if defined(ADDITIVE_OMNI) || defined(ADDITIVE_SPOT)
 	// Apply normal bias at draw time to avoid issues with scaling non-fused geometry.
 	vec3 light_rel_vec = positional_shadows[positional_shadow_index].light_position - vertex_interp;
-	float light_length = length(light_rel_vec);
-	float aNdotL = abs(dot(normalize(normal_interp), normalize(light_rel_vec)));
+	float light_length_sq = dot(light_rel_vec, light_rel_vec);
+	float inv_light_length = inversesqrt(light_length_sq);
+	float light_length = light_length_sq * inv_light_length;
+	float aNdotL = abs(dot(normal_interp, light_rel_vec * inv_light_length));
 	vec3 normal_offset = (1.0 - aNdotL) * positional_shadows[positional_shadow_index].shadow_normal_bias * light_length * normal_interp;
 
 #ifdef ADDITIVE_SPOT
@@ -810,7 +817,7 @@ void vertex_shader(vec4 vertex_angle_attrib_input,
 	shadow_coord = vec4(vertex_interp + normal_offset, 1.0);
 #endif
 #else // ADDITIVE_DIRECTIONAL
-	vec3 base_normal_bias = normalize(normal_interp) * (1.0 - max(0.0, dot(directional_shadows[directional_shadow_index].direction, -normalize(normal_interp))));
+	vec3 base_normal_bias = normal_interp * (1.0 - max(0.0, -dot(directional_shadows[directional_shadow_index].direction, normal_interp)));
 	vec3 normal_offset = base_normal_bias * directional_shadows[directional_shadow_index].shadow_normal_bias.x;
 	shadow_coord = directional_shadows[directional_shadow_index].shadow_matrix1 * vec4(vertex_interp + normal_offset, 1.0);
 
@@ -882,7 +889,7 @@ void vertex_shader(vec4 vertex_angle_attrib_input,
 			continue;
 		}
 #endif
-		light_compute(normal_interp, normalize(directional_lights[i].direction), normalize(view), directional_lights[i].color * directional_lights[i].energy, true, roughness,
+		light_compute(normal_interp, normalize(directional_lights[i].direction), view, directional_lights[i].color * directional_lights[i].energy, true, roughness,
 				diffuse_light_interp.rgb,
 				specular_light_interp.rgb);
 	}
@@ -910,7 +917,7 @@ void vertex_shader(vec4 vertex_angle_attrib_input,
 #if !defined(ADDITIVE_OMNI) && !defined(ADDITIVE_SPOT)
 
 	if (bool(directional_lights[directional_shadow_index].mask & layer_mask)) {
-		light_compute(normal_interp, normalize(directional_lights[directional_shadow_index].direction), normalize(view), directional_lights[directional_shadow_index].color * directional_lights[directional_shadow_index].energy, true, roughness,
+		light_compute(normal_interp, normalize(directional_lights[directional_shadow_index].direction), view, directional_lights[directional_shadow_index].color * directional_lights[directional_shadow_index].energy, true, roughness,
 				additive_diffuse_light_interp.rgb,
 				additive_specular_light_interp.rgb);
 	}
@@ -1464,11 +1471,12 @@ float sample_shadow(highp sampler2DShadow shadow, float shadow_pixel_size, vec4 
 	// https://github.com/godotengine/godot/issues/93537
 	float avg = textureProjLod(shadow, pos, 0.0);
 #ifdef SHADOW_MODE_PCF_13
-	pos /= pos.w;
-	avg += textureProjLod(shadow, vec4(pos.xy + vec2(shadow_pixel_size * 2.0, 0.0), pos.zw), 0.0);
-	avg += textureProjLod(shadow, vec4(pos.xy + vec2(-shadow_pixel_size * 2.0, 0.0), pos.zw), 0.0);
-	avg += textureProjLod(shadow, vec4(pos.xy + vec2(0.0, shadow_pixel_size * 2.0), pos.zw), 0.0);
-	avg += textureProjLod(shadow, vec4(pos.xy + vec2(0.0, -shadow_pixel_size * 2.0), pos.zw), 0.0);
+	pos *= 1.0 / pos.w;
+	float s2 = shadow_pixel_size * 2.0;
+	avg += textureProjLod(shadow, vec4(pos.xy + vec2(s2, 0.0), pos.zw), 0.0);
+	avg += textureProjLod(shadow, vec4(pos.xy + vec2(-s2, 0.0), pos.zw), 0.0);
+	avg += textureProjLod(shadow, vec4(pos.xy + vec2(0.0, s2), pos.zw), 0.0);
+	avg += textureProjLod(shadow, vec4(pos.xy + vec2(0.0, -s2), pos.zw), 0.0);
 
 	// Early bail if distant samples are fully shaded (or none are shaded) to improve performance.
 	if (avg <= 0.000001) {
@@ -1491,7 +1499,7 @@ float sample_shadow(highp sampler2DShadow shadow, float shadow_pixel_size, vec4 
 #endif
 
 #ifdef SHADOW_MODE_PCF_5
-	pos /= pos.w;
+	pos *= 1.0 / pos.w;
 	avg += textureProjLod(shadow, vec4(pos.xy + vec2(shadow_pixel_size, 0.0), pos.zw), 0.0);
 	avg += textureProjLod(shadow, vec4(pos.xy + vec2(-shadow_pixel_size, 0.0), pos.zw), 0.0);
 	avg += textureProjLod(shadow, vec4(pos.xy + vec2(0.0, shadow_pixel_size), pos.zw), 0.0);
@@ -1826,19 +1834,21 @@ void light_process_omni(uint idx, vec3 vertex, vec3 eye_vec, vec3 normal, vec3 f
 #endif
 		inout vec3 diffuse_light, inout vec3 specular_light) {
 	vec3 light_rel_vec = omni_lights[idx].position - vertex;
-	float light_length = length(light_rel_vec);
+	float light_length_sq = dot(light_rel_vec, light_rel_vec);
+	float inv_light_length = inversesqrt(light_length_sq);
+	float light_length = light_length_sq * inv_light_length;
 	float omni_attenuation = get_omni_spot_attenuation(light_length, omni_lights[idx].inv_radius, omni_lights[idx].attenuation);
 	vec3 color = omni_lights[idx].color;
 	float size_A = 0.0;
 
 	if (omni_lights[idx].size > 0.0) {
 		float t = omni_lights[idx].size / max(0.001, light_length);
-		size_A = max(0.0, 1.0 - 1.0 / sqrt(1.0 + t * t));
+		size_A = max(0.0, 1.0 - inversesqrt(1.0 + t * t));
 	}
 
 	omni_attenuation *= shadow;
 
-	light_compute(normal, normalize(light_rel_vec), eye_vec, size_A, color, false, omni_attenuation, f0, roughness, metallic, omni_lights[idx].specular_amount, albedo, alpha, screen_uv,
+	light_compute(normal, light_rel_vec * inv_light_length, eye_vec, size_A, color, false, omni_attenuation, f0, roughness, metallic, omni_lights[idx].specular_amount, albedo, alpha, screen_uv,
 #ifdef LIGHT_BACKLIGHT_USED
 			backlight,
 #endif
@@ -1880,31 +1890,36 @@ void light_process_area(uint idx, vec3 vertex, vec3 eye_vec, vec3 normal, vec3 f
 	vec3 area_height = area_lights[idx].area_height.xyz;
 	vec3 area_direction = area_lights[idx].direction;
 
-	if (dot(area_width, area_width) < EPSILON || dot(area_height, area_height) < EPSILON) { // area is 0
+	float a_len_sq = dot(area_width, area_width);
+	float b_len_sq = dot(area_height, area_height);
+	if (a_len_sq < EPSILON || b_len_sq < EPSILON) {
 		return;
 	}
-	if (dot(area_direction, vertex - area_lights[idx].position) <= 0.0) {
-		return; // vertex is behind light
-	}
-
-	float a_len = length(area_width);
-	float b_len = length(area_height);
-	float a_half_len = a_len / 2.0;
-	float b_half_len = b_len / 2.0;
 	vec3 light_center = area_lights[idx].position;
 	vec3 light_to_vert = vertex - light_center;
-	vec3 pos_local_to_light = vec3(dot(light_to_vert, normalize(area_width)), dot(light_to_vert, normalize(area_height)), dot(light_to_vert, -area_direction));
+	if (dot(area_direction, light_to_vert) <= 0.0) {
+		return;
+	}
+
+	float inv_a_len = inversesqrt(a_len_sq);
+	float inv_b_len = inversesqrt(b_len_sq);
+	float a_len = a_len_sq * inv_a_len;
+	float b_len = b_len_sq * inv_b_len;
+	float a_half_len = a_len * 0.5;
+	float b_half_len = b_len * 0.5;
+	vec3 pos_local_to_light = vec3(dot(light_to_vert, area_width) * inv_a_len, dot(light_to_vert, area_height) * inv_b_len, -dot(light_to_vert, area_direction));
 
 	vec3 closest_point_local_to_light = vec3(clamp(pos_local_to_light.x, -a_half_len, a_half_len), clamp(pos_local_to_light.y, -b_half_len, b_half_len), 0);
 	float dist = length(closest_point_local_to_light - pos_local_to_light);
 
 	vec3 points[4];
-	vec3 h_area_width = area_width / 2.0;
-	vec3 h_area_height = area_height / 2.0;
-	points[0] = area_lights[idx].position - h_area_width - h_area_height - vertex;
-	points[1] = area_lights[idx].position + h_area_width - h_area_height - vertex;
-	points[2] = area_lights[idx].position + h_area_width + h_area_height - vertex;
-	points[3] = area_lights[idx].position - h_area_width + h_area_height - vertex;
+	vec3 h_area_width = area_width * 0.5;
+	vec3 h_area_height = area_height * 0.5;
+	vec3 rel_center = -light_to_vert;
+	points[0] = rel_center - h_area_width - h_area_height;
+	points[1] = rel_center + h_area_width - h_area_height;
+	points[2] = rel_center + h_area_width + h_area_height;
+	points[3] = rel_center - h_area_width + h_area_height;
 
 	float ltc_diffuse = 0.0;
 	float ltc_specular = 0.0;
@@ -1966,7 +1981,7 @@ void light_process_area(uint idx, vec3 vertex, vec3 eye_vec, vec3 normal, vec3 f
 #if defined(DIFFUSE_TOON)
 		float backface_ltc_diffuse = 0.0;
 		ltc_evaluate(vec3(-normal), vec3(eye_vec), mat3(1), points, backface_ltc_diffuse);
-		float NdotL = (ltc_diffuse - backface_ltc_diffuse) / (max(solid_angle, 0.001) / M_PI);
+		float NdotL = (ltc_diffuse - backface_ltc_diffuse) * (M_PI / max(solid_angle, 0.001));
 		float diffuse_brdf_NL = smoothstep(-roughness, max(roughness, 0.01), NdotL) * (1.0 / M_PI);
 		diffuse_light += diffuse_brdf_NL * light_color * area * light_attenuation * cc_attenuation;
 #else
@@ -1974,7 +1989,7 @@ void light_process_area(uint idx, vec3 vertex, vec3 eye_vec, vec3 normal, vec3 f
 #endif // DIFFUSE_TOON
 
 #if defined(LIGHT_BACKLIGHT_USED)
-		diffuse_light += light_color * max((solid_angle / M_PI) - ltc_diffuse, 0.0) * backlight * light_attenuation_ltc;
+		diffuse_light += light_color * max(solid_angle * (1.0 / M_PI) - ltc_diffuse, 0.0) * backlight * light_attenuation_ltc;
 #endif
 	}
 
@@ -1989,7 +2004,7 @@ void light_process_area(uint idx, vec3 vertex, vec3 eye_vec, vec3 normal, vec3 f
 	float mid = 1.0 - roughness;
 	mid *= mid;
 
-	float RdotV = ltc_specular / (max(solid_angle, 0.001) / (M_PI));
+	float RdotV = ltc_specular * (M_PI / max(solid_angle, 0.001));
 	float intensity = smoothstep(mid - roughness * 0.5, mid + roughness * 0.5, RdotV) * mid; // should we use specular tex color here?? or diffuse? or white?
 	diffuse_light += intensity * light_color * area * light_attenuation * specular_amount; // write to diffuse_light, as in toon shading you generally want no reflection
 #elif defined(SPECULAR_DISABLED)
@@ -2020,10 +2035,13 @@ void light_process_spot(uint idx, vec3 vertex, vec3 eye_vec, vec3 normal, vec3 f
 		inout vec3 specular_light) {
 
 	vec3 light_rel_vec = spot_lights[idx].position - vertex;
-	float light_length = length(light_rel_vec);
+	float light_length_sq = dot(light_rel_vec, light_rel_vec);
+	float inv_light_length = inversesqrt(light_length_sq);
+	float light_length = light_length_sq * inv_light_length;
+	vec3 light_dir = light_rel_vec * inv_light_length;
 	float spot_attenuation = get_omni_spot_attenuation(light_length, spot_lights[idx].inv_radius, spot_lights[idx].attenuation);
 	vec3 spot_dir = spot_lights[idx].direction;
-	float scos = max(dot(-normalize(light_rel_vec), spot_dir), spot_lights[idx].cone_angle);
+	float scos = max(-dot(light_dir, spot_dir), spot_lights[idx].cone_angle);
 	float spot_rim = max(0.0001, (1.0 - scos) / (1.0 - spot_lights[idx].cone_angle));
 
 	mediump float cone_attenuation = spot_lights[idx].cone_attenuation;
@@ -2035,12 +2053,12 @@ void light_process_spot(uint idx, vec3 vertex, vec3 eye_vec, vec3 normal, vec3 f
 
 	if (spot_lights[idx].size > 0.0) {
 		float t = spot_lights[idx].size / max(0.001, light_length);
-		size_A = max(0.0, 1.0 - 1.0 / sqrt(1.0 + t * t));
+		size_A = max(0.0, 1.0 - inversesqrt(1.0 + t * t));
 	}
 
 	spot_attenuation *= shadow;
 
-	light_compute(normal, normalize(light_rel_vec), eye_vec, size_A, color, false, spot_attenuation, f0, roughness, metallic, spot_lights[idx].specular_amount, albedo, alpha, screen_uv,
+	light_compute(normal, light_dir, eye_vec, size_A, color, false, spot_attenuation, f0, roughness, metallic, spot_lights[idx].specular_amount, albedo, alpha, screen_uv,
 #ifdef LIGHT_BACKLIGHT_USED
 			backlight,
 #endif
@@ -2078,29 +2096,36 @@ vec4 fog_process(vec3 vertex) {
 	*/
 #endif
 
+	float vertex_dist_sq = dot(vertex, vertex);
+	float inv_vertex_dist = inversesqrt(vertex_dist_sq);
+	float vertex_dist = vertex_dist_sq * inv_vertex_dist;
+
 #ifdef USE_SUN_SCATTER
-	vec4 sun_scatter = vec4(0.0);
-	float sun_total = 0.0;
-	vec3 view = normalize(vertex);
+	vec3 view = vertex * inv_vertex_dist;
+	float sun_scatter_scale = scene_data_block.data.fog_sun_scatter;
 	for (uint i = uint(0); i < scene_data_block.data.directional_light_count; i++) {
 		vec3 light_color = directional_lights[i].color * directional_lights[i].energy;
-		float light_amount = pow(max(dot(view, directional_lights[i].direction), 0.0), 8.0);
-		fog_color += light_color * light_amount * scene_data_block.data.fog_sun_scatter;
+		float sun_dot = max(dot(view, directional_lights[i].direction), 0.0);
+		float sun_dot2 = sun_dot * sun_dot;
+		float sun_dot4 = sun_dot2 * sun_dot2;
+		fog_color += light_color * (sun_dot4 * sun_dot4 * sun_scatter_scale);
 	}
 	for (uint i = uint(MAX_DIRECTIONAL_LIGHT_DATA_STRUCTS) - uint(scene_data_block.data.directional_shadow_count); i < uint(MAX_DIRECTIONAL_LIGHT_DATA_STRUCTS); i++) {
 		vec3 light_color = directional_lights[i].color * directional_lights[i].energy;
-		float light_amount = pow(max(dot(view, directional_lights[i].direction), 0.0), 8.0);
-		fog_color += light_color * light_amount * scene_data_block.data.fog_sun_scatter;
+		float sun_dot = max(dot(view, directional_lights[i].direction), 0.0);
+		float sun_dot2 = sun_dot * sun_dot;
+		float sun_dot4 = sun_dot2 * sun_dot2;
+		fog_color += light_color * (sun_dot4 * sun_dot4 * sun_scatter_scale);
 	}
 #endif // USE_SUN_SCATTER
 
 	float fog_amount = 0.0;
 
 #ifdef USE_DEPTH_FOG
-	float fog_z = smoothstep(scene_data_block.data.fog_depth_begin, scene_data_block.data.fog_depth_end, length(vertex));
+	float fog_z = smoothstep(scene_data_block.data.fog_depth_begin, scene_data_block.data.fog_depth_end, vertex_dist);
 	fog_amount = pow(fog_z, scene_data_block.data.fog_depth_curve) * scene_data_block.data.fog_density;
 #else
-	fog_amount = 1.0 - exp(min(0.0, -length(vertex) * scene_data_block.data.fog_density));
+	fog_amount = 1.0 - exp(min(0.0, -vertex_dist * scene_data_block.data.fog_density));
 #endif // USE_DEPTH_FOG
 
 	if (abs(scene_data_block.data.fog_height_density) >= 0.0001) {
@@ -2144,7 +2169,8 @@ void reflection_process(samplerCube reflection_map,
 		blend_axes /= axis_blend_distance;
 		blend_axes = clamp(1.0 - blend_axes, vec3(0.0), vec3(1.0));
 
-		blend = pow(blend_axes.x * blend_axes.y * blend_axes.z, 2.0);
+		float blend_prod = blend_axes.x * blend_axes.y * blend_axes.z;
+		blend = blend_prod * blend_prod;
 	}
 
 	//reflect and make local
@@ -2154,8 +2180,9 @@ void reflection_process(samplerCube reflection_map,
 	if (use_box_project) { //box project
 
 		vec3 nrdir = normalize(ref_normal);
-		vec3 rbmax = (box_extents - local_pos) / nrdir;
-		vec3 rbmin = (-box_extents - local_pos) / nrdir;
+		vec3 inv_nrdir = 1.0 / nrdir;
+		vec3 rbmax = (box_extents - local_pos) * inv_nrdir;
+		vec3 rbmin = (-box_extents - local_pos) * inv_nrdir;
 
 		vec3 rbminmax = mix(rbmin, rbmax, vec3(greaterThan(nrdir, vec3(0.0, 0.0, 0.0))));
 
@@ -2245,23 +2272,34 @@ vec4 textureArray_bicubic(sampler2DArray tex, vec3 uv, vec2 texture_size) {
 
 	uv.xy = uv.xy * texture_size + vec2(0.5);
 
-	vec2 iuv = floor(uv.xy);
+	vec2 iuv = floor(uv.xy) - vec2(0.5);
 	vec2 fuv = fract(uv.xy);
 
-	float g0x = g0(fuv.x);
-	float g1x = g1(fuv.x);
-	float h0x = h0(fuv.x);
-	float h1x = h1(fuv.x);
-	float h0y = h0(fuv.y);
-	float h1y = h1(fuv.y);
+	float w0x = w0(fuv.x);
+	float w1x = w1(fuv.x);
+	float w2x = w2(fuv.x);
+	float w3x = w3(fuv.x);
+	float g0x = w0x + w1x;
+	float g1x = w2x + w3x;
+	float h0x = -1.0 + w1x / g0x;
+	float h1x = 1.0 + w3x / g1x;
 
-	vec2 p0 = (vec2(iuv.x + h0x, iuv.y + h0y) - vec2(0.5)) * texel_size;
-	vec2 p1 = (vec2(iuv.x + h1x, iuv.y + h0y) - vec2(0.5)) * texel_size;
-	vec2 p2 = (vec2(iuv.x + h0x, iuv.y + h1y) - vec2(0.5)) * texel_size;
-	vec2 p3 = (vec2(iuv.x + h1x, iuv.y + h1y) - vec2(0.5)) * texel_size;
+	float w0y = w0(fuv.y);
+	float w1y = w1(fuv.y);
+	float w2y = w2(fuv.y);
+	float w3y = w3(fuv.y);
+	float g0y = w0y + w1y;
+	float g1y = w2y + w3y;
+	float h0y = -1.0 + w1y / g0y;
+	float h1y = 1.0 + w3y / g1y;
 
-	return (g0(fuv.y) * (g0x * texture(tex, vec3(p0, uv.z)) + g1x * texture(tex, vec3(p1, uv.z)))) +
-			(g1(fuv.y) * (g0x * texture(tex, vec3(p2, uv.z)) + g1x * texture(tex, vec3(p3, uv.z))));
+	vec2 p0 = vec2(iuv.x + h0x, iuv.y + h0y) * texel_size;
+	vec2 p1 = vec2(iuv.x + h1x, iuv.y + h0y) * texel_size;
+	vec2 p2 = vec2(iuv.x + h0x, iuv.y + h1y) * texel_size;
+	vec2 p3 = vec2(iuv.x + h1x, iuv.y + h1y) * texel_size;
+
+	return (g0y * (g0x * texture(tex, vec3(p0, uv.z)) + g1x * texture(tex, vec3(p1, uv.z)))) +
+			(g1y * (g0x * texture(tex, vec3(p2, uv.z)) + g1x * texture(tex, vec3(p3, uv.z))));
 }
 #endif //LIGHTMAP_BICUBIC_FILTER
 #endif // RENDER_MOTION_VECTORS
@@ -2624,7 +2662,9 @@ void main() {
 #endif // BENT_NORMAL_MAP_USED
 	// IBL precalculations
 	float ndotv = clamp(dot(indirect_normal, view), 0.0, 1.0);
-	vec3 F = f0 + (max(vec3(1.0 - roughness), f0) - f0) * pow(1.0 - ndotv, 5.0);
+	float om_ndotv = 1.0 - ndotv;
+	float om_ndotv2 = om_ndotv * om_ndotv;
+	vec3 F = f0 + (max(vec3(1.0 - roughness), f0) - f0) * (om_ndotv2 * om_ndotv2 * om_ndotv);
 
 #ifdef USE_RADIANCE_MAP
 	if (scene_data_block.data.use_reflection_cubemap) {
@@ -2673,7 +2713,7 @@ void main() {
 #endif // SECOND_REFLECTION_PROBE
 
 		if (reflection_accum.a > 0.0) {
-			specular_light = mix(specular_light, reflection_accum.rgb / reflection_accum.a, reflection_accum.a);
+			specular_light = mix(specular_light, reflection_accum.rgb * (1.0 / reflection_accum.a), reflection_accum.a);
 		}
 	}
 #endif // DISABLE_REFLECTION_PROBE
@@ -2716,7 +2756,7 @@ void main() {
 #endif
 
 		if (cc_reflection_accum.a > 0.0) {
-			cc_specular_light = mix(cc_specular_light, cc_reflection_accum.rgb / cc_reflection_accum.a, cc_reflection_accum.a);
+			cc_specular_light = mix(cc_specular_light, cc_reflection_accum.rgb * (1.0 / cc_reflection_accum.a), cc_reflection_accum.a);
 		}
 	}
 #endif
@@ -2738,7 +2778,7 @@ void main() {
 
 #ifndef DISABLE_REFLECTION_PROBE
 		if (ambient_accum.a > 0.0) {
-			ambient_light = mix(ambient_light, (ambient_accum.rgb / ambient_accum.a) * scene_data_block.data.ambient_light_color_energy.a, ambient_accum.a);
+			ambient_light = mix(ambient_light, ambient_accum.rgb * (scene_data_block.data.ambient_light_color_energy.a / ambient_accum.a), ambient_accum.a);
 		}
 #endif // DISABLE_REFLECTION_PROBE
 	}
@@ -2796,11 +2836,7 @@ void main() {
 
 		vec3 n = normalize(lightmap_normal_xform * indirect_normal);
 
-		vec3 sh_light = lm_light_l0;
-		sh_light += lm_light_l0 * lm_light_l1n1 * n.y * 4.0;
-		sh_light += lm_light_l0 * lm_light_l1_0 * n.z * 4.0;
-		sh_light += lm_light_l0 * lm_light_l1p1 * n.x * 4.0;
-		sh_light *= lightmap_exposure_normalization;
+		vec3 sh_light = lm_light_l0 * (vec3(1.0) + (lm_light_l1n1 * n.y + lm_light_l1_0 * n.z + lm_light_l1p1 * n.x) * 4.0) * lightmap_exposure_normalization;
 
 		ambient_light += sh_light;
 
@@ -2816,20 +2852,14 @@ void main() {
 		float l0_luminance = dot(lm_light_l0, luminance_weights);
 
 		if (l1_len > 1e-5 && l0_luminance > 1e-5) {
-			vec3 lightmap_direction = l1 / l1_len;
+			vec3 lightmap_direction = l1 * (1.0 / l1_len);
 			vec3 L_view = normalize(lightmap_direction * lightmap_normal_xform);
 			float NdotL = max(dot(normal, L_view), 0.0);
 
 			if (NdotL > 1e-4) {
 				vec3 specular_lightmap_normal = normalize(lightmap_normal_xform * normal);
-				vec3 specular_irradiance = lm_light_l0;
-				specular_irradiance += lm_light_l0 * lm_light_l1n1 * specular_lightmap_normal.y * 4.0;
-				specular_irradiance += lm_light_l0 * lm_light_l1_0 * specular_lightmap_normal.z * 4.0;
-				specular_irradiance += lm_light_l0 * lm_light_l1p1 * specular_lightmap_normal.x * 4.0;
-				specular_irradiance *= lightmap_exposure_normalization;
-				vec3 specular_light_color = max(specular_irradiance, vec3(0.0)) / max(NdotL, 0.1);
-
-				vec3 f0 = F0(metallic, specular, albedo);
+				vec3 specular_irradiance = lm_light_l0 * (vec3(1.0) + (lm_light_l1n1 * specular_lightmap_normal.y + lm_light_l1_0 * specular_lightmap_normal.z + lm_light_l1p1 * specular_lightmap_normal.x) * 4.0) * lightmap_exposure_normalization;
+				vec3 specular_light_color = max(specular_irradiance, vec3(0.0)) * (1.0 / max(NdotL, 0.1));
 
 				vec3 diffuse_light_discarded = diffuse_light;
 				float directionality = clamp(l1_len / l0_luminance, 0.0, 1.0);
@@ -2926,7 +2956,6 @@ void main() {
 		const vec4 c0 = vec4(-1.0, -0.0275, -0.572, 0.022);
 		const vec4 c1 = vec4(1.0, 0.0425, 1.04, -0.04);
 		vec4 r = roughness * c0 + c1;
-		float ndotv = clamp(dot(indirect_normal, view), 0.0, 1.0);
 
 		float a004 = min(r.x * r.x, exp2(-9.28 * ndotv)) * r.x + r.y;
 		vec2 env = vec2(-1.04, 1.04) * a004 + r.zw;
@@ -2957,7 +2986,7 @@ void main() {
 			continue;
 		}
 #endif
-		light_compute(normal, normalize(directional_lights[i].direction), normalize(view), directional_lights[i].size, directional_lights[i].color * directional_lights[i].energy, true, 1.0, f0, roughness, metallic, directional_lights[i].specular, albedo, alpha, screen_uv,
+		light_compute(normal, normalize(directional_lights[i].direction), view, directional_lights[i].size, directional_lights[i].color * directional_lights[i].energy, true, 1.0, f0, roughness, metallic, directional_lights[i].specular, albedo, alpha, screen_uv,
 #ifdef LIGHT_BACKLIGHT_USED
 				backlight,
 #endif
@@ -3308,7 +3337,7 @@ void main() {
 
 #ifndef USE_VERTEX_LIGHTING
 	if (bool(directional_lights[directional_shadow_index].mask & layer_mask)) {
-		light_compute(normal, normalize(directional_lights[directional_shadow_index].direction), normalize(view), directional_lights[directional_shadow_index].size, directional_lights[directional_shadow_index].color * directional_lights[directional_shadow_index].energy, true, directional_shadow, f0, roughness, metallic, directional_lights[directional_shadow_index].specular, albedo, alpha, screen_uv,
+		light_compute(normal, normalize(directional_lights[directional_shadow_index].direction), view, directional_lights[directional_shadow_index].size, directional_lights[directional_shadow_index].color * directional_lights[directional_shadow_index].energy, true, directional_shadow, f0, roughness, metallic, directional_lights[directional_shadow_index].specular, albedo, alpha, screen_uv,
 #ifdef LIGHT_BACKLIGHT_USED
 				backlight,
 #endif
@@ -3441,8 +3470,8 @@ void main() {
 	// These motion vectors are in NDC space (as opposed to screen space) to fit the OpenXR XR_FB_space_warp specification.
 	// https://registry.khronos.org/OpenXR/specs/1.0/html/xrspec.html#XR_FB_space_warp
 
-	vec3 ndc = clip_position.xyz / clip_position.w;
-	vec3 prev_ndc = prev_clip_position.xyz / prev_clip_position.w;
+	vec3 ndc = clip_position.xyz * (1.0 / clip_position.w);
+	vec3 prev_ndc = prev_clip_position.xyz * (1.0 / prev_clip_position.w);
 	motion_vectors = vec4(ndc - prev_ndc, 0.0);
 #endif // RENDER_MOTION_VECTORS
 }
