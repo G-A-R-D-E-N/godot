@@ -414,7 +414,11 @@ void CollisionObject2D::get_shape_owners(List<uint32_t> *r_owners) {
 
 PackedInt32Array CollisionObject2D::_get_shape_owners() {
 	PackedInt32Array ret;
-	ret.resize(shapes.size());
+	const int count = shapes.size();
+	if (count == 0) {
+		return ret;
+	}
+	ERR_FAIL_COND_V(ret.resize(count) != OK, PackedInt32Array());
 	int32_t *w = ret.ptrw();
 	int idx = 0;
 	for (const KeyValue<uint32_t, ShapeData> &E : shapes) {

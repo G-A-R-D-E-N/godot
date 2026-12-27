@@ -164,37 +164,24 @@ void JSON::_stringify(String &r_result, const Variant &p_var, const String &p_in
 			r_result += end_statement;
 			p_markers.insert(d.id());
 
-			if (p_sort_keys) {
-				LocalVector<Variant> keys = d.get_key_list();
-				keys.sort_custom<StringLikeVariantOrder>();
+			LocalVector<Variant> keys = d.get_key_list();
 
-				bool first_key = true;
-				for (const Variant &key : keys) {
-					if (first_key) {
-						first_key = false;
-					} else {
-						r_result += ',';
-						r_result += end_statement;
-					}
-					_add_indent(r_result, p_indent, p_cur_indent + 1);
-					_stringify(r_result, String(key), p_indent, p_cur_indent + 1, p_sort_keys, p_markers, p_full_precision);
-					r_result += colon;
-					_stringify(r_result, d[key], p_indent, p_cur_indent + 1, p_sort_keys, p_markers, p_full_precision);
+			if (p_sort_keys) {
+				keys.sort_custom<StringLikeVariantOrder>();
+			}
+
+			bool first_key = true;
+			for (const Variant &key : keys) {
+				if (first_key) {
+					first_key = false;
+				} else {
+					r_result += ',';
+					r_result += end_statement;
 				}
-			} else {
-				bool first_key = true;
-				for (const KeyValue<Variant, Variant> &kv : d) {
-					if (first_key) {
-						first_key = false;
-					} else {
-						r_result += ',';
-						r_result += end_statement;
-					}
-					_add_indent(r_result, p_indent, p_cur_indent + 1);
-					_stringify(r_result, String(kv.key), p_indent, p_cur_indent + 1, p_sort_keys, p_markers, p_full_precision);
-					r_result += colon;
-					_stringify(r_result, kv.value, p_indent, p_cur_indent + 1, p_sort_keys, p_markers, p_full_precision);
-				}
+				_add_indent(r_result, p_indent, p_cur_indent + 1);
+				_stringify(r_result, String(key), p_indent, p_cur_indent + 1, p_sort_keys, p_markers, p_full_precision);
+				r_result += colon;
+				_stringify(r_result, d[key], p_indent, p_cur_indent + 1, p_sort_keys, p_markers, p_full_precision);
 			}
 
 			r_result += end_statement;

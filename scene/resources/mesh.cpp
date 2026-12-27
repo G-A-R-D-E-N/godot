@@ -587,7 +587,7 @@ Ref<ConcavePolygonShape3D> Mesh::create_trimesh_shape() const {
 
 	const int64_t face_count = faces.size();
 	Vector<Vector3> face_points;
-	face_points.resize(face_count * 3);
+	ERR_FAIL_COND_V(face_points.resize(face_count * 3) != OK, Ref<ConcavePolygonShape3D>());
 	const Face3 *faces_r = faces.ptr();
 	Vector3 *fp_w = face_points.ptrw();
 
