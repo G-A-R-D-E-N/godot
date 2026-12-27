@@ -119,18 +119,32 @@ void fit_rgba_pca_endpoints(const uint8_t p_rgba[64], uint8_t r_ep0[4], uint8_t 
 		}
 	}
 	for (int c = 0; c < 4; c++) {
-		mean[c] /= 16.0f;
+		mean[c] *= (1.0f / 16.0f);
 	}
 
 	float cov[4][4] = {};
 	for (int i = 0; i < 16; i++) {
-		for (int r = 0; r < 4; r++) {
-			const float dr = p_rgba[i * 4 + r] - mean[r];
-			for (int c = 0; c < 4; c++) {
-				cov[r][c] += dr * (p_rgba[i * 4 + c] - mean[c]);
-			}
-		}
+		const float d0 = p_rgba[i * 4 + 0] - mean[0];
+		const float d1 = p_rgba[i * 4 + 1] - mean[1];
+		const float d2 = p_rgba[i * 4 + 2] - mean[2];
+		const float d3 = p_rgba[i * 4 + 3] - mean[3];
+		cov[0][0] += d0 * d0;
+		cov[0][1] += d0 * d1;
+		cov[0][2] += d0 * d2;
+		cov[0][3] += d0 * d3;
+		cov[1][1] += d1 * d1;
+		cov[1][2] += d1 * d2;
+		cov[1][3] += d1 * d3;
+		cov[2][2] += d2 * d2;
+		cov[2][3] += d2 * d3;
+		cov[3][3] += d3 * d3;
 	}
+	cov[1][0] = cov[0][1];
+	cov[2][0] = cov[0][2];
+	cov[2][1] = cov[1][2];
+	cov[3][0] = cov[0][3];
+	cov[3][1] = cov[1][3];
+	cov[3][2] = cov[2][3];
 
 	float axis[4] = { 0.5f, 0.5f, 0.5f, 0.5f };
 	for (int it = 0; it < 4; it++) {
@@ -180,16 +194,27 @@ void fit_rgba_pca_endpoints(const uint8_t p_rgba[64], uint8_t r_ep0[4], uint8_t 
 }
 
 float assign_mode6_indices(const uint8_t p_rgba[64], const uint8_t p_q0[4], const uint8_t p_q1[4], uint8_t r_idx[16]) {
+	uint8_t pal[16][4];
+	for (int k = 0; k < 16; k++) {
+		const uint8_t w = kBc7Weights4[k];
+		pal[k][0] = bc7_interp(p_q0[0], p_q1[0], w);
+		pal[k][1] = bc7_interp(p_q0[1], p_q1[1], w);
+		pal[k][2] = bc7_interp(p_q0[2], p_q1[2], w);
+		pal[k][3] = bc7_interp(p_q0[3], p_q1[3], w);
+	}
 	float sse = 0.0f;
 	for (int i = 0; i < 16; i++) {
+		const int r = static_cast<int>(p_rgba[i * 4 + 0]);
+		const int g = static_cast<int>(p_rgba[i * 4 + 1]);
+		const int b = static_cast<int>(p_rgba[i * 4 + 2]);
+		const int a = static_cast<int>(p_rgba[i * 4 + 3]);
 		int best_k = 0;
 		int best_err = 1 << 30;
 		for (int k = 0; k < 16; k++) {
-			const uint8_t w = kBc7Weights4[k];
-			const int d0 = static_cast<int>(p_rgba[i * 4 + 0]) - bc7_interp(p_q0[0], p_q1[0], w);
-			const int d1 = static_cast<int>(p_rgba[i * 4 + 1]) - bc7_interp(p_q0[1], p_q1[1], w);
-			const int d2 = static_cast<int>(p_rgba[i * 4 + 2]) - bc7_interp(p_q0[2], p_q1[2], w);
-			const int d3 = static_cast<int>(p_rgba[i * 4 + 3]) - bc7_interp(p_q0[3], p_q1[3], w);
+			const int d0 = r - pal[k][0];
+			const int d1 = g - pal[k][1];
+			const int d2 = b - pal[k][2];
+			const int d3 = a - pal[k][3];
 			const int err = d0 * d0 + d1 * d1 + d2 * d2 + d3 * d3;
 			if (err < best_err) {
 				best_err = err;
@@ -242,44 +267,64 @@ float encode_bc7_mode6_block(const uint8_t p_rgba[64], uint8_t r_out[16]) {
 	return sse;
 }
 
-void compute_mode1_subset_bounds(const uint8_t p_rgba[64], uint16_t p_mask, int p_subset, uint8_t r_q0[3], uint8_t r_q1[3], uint8_t &r_pbit) {
-	uint8_t lo[3] = { 255, 255, 255 };
-	uint8_t hi[3] = { 0, 0, 0 };
+struct Bc7Mode1Candidate {
+	int part = -1;
+	uint8_t q0[2][3] = {};
+	uint8_t q1[2][3] = {};
+	uint8_t pbit[2] = {};
+	uint8_t idx[16] = {};
+};
+
+void compute_mode1_both_subset_bounds(const uint8_t p_rgba[64], uint16_t p_mask, uint8_t r_q0[2][3], uint8_t r_q1[2][3], uint8_t r_pbit[2]) {
+	uint8_t lo[2][3] = { { 255, 255, 255 }, { 255, 255, 255 } };
+	uint8_t hi[2][3] = { { 0, 0, 0 }, { 0, 0, 0 } };
 	for (int i = 0; i < 16; i++) {
-		if (((p_mask >> i) & 1) != p_subset) {
-			continue;
-		}
+		const int s = (p_mask >> i) & 1;
 		for (int c = 0; c < 3; c++) {
-			lo[c] = std::min(lo[c], p_rgba[i * 4 + c]);
-			hi[c] = std::max(hi[c], p_rgba[i * 4 + c]);
+			const uint8_t v = p_rgba[i * 4 + c];
+			lo[s][c] = std::min(lo[s][c], v);
+			hi[s][c] = std::max(hi[s][c], v);
 		}
 	}
-	r_pbit = static_cast<uint8_t>(((lo[0] + hi[0] + lo[1] + hi[1]) >> 2) & 1u);
-	for (int c = 0; c < 3; c++) {
-		const uint8_t v0 = static_cast<uint8_t>((lo[c] >> 2) & 0x3Fu);
-		const uint8_t v1 = static_cast<uint8_t>((hi[c] >> 2) & 0x3Fu);
-		r_q0[c] = static_cast<uint8_t>((v0 << 2) | (r_pbit << 1) | (v0 >> 5));
-		r_q1[c] = static_cast<uint8_t>((v1 << 2) | (r_pbit << 1) | (v1 >> 5));
+	for (int s = 0; s < 2; s++) {
+		r_pbit[s] = static_cast<uint8_t>(((lo[s][0] + hi[s][0] + lo[s][1] + hi[s][1]) >> 2) & 1u);
+		for (int c = 0; c < 3; c++) {
+			const uint8_t v0 = static_cast<uint8_t>((lo[s][c] >> 2) & 0x3Fu);
+			const uint8_t v1 = static_cast<uint8_t>((hi[s][c] >> 2) & 0x3Fu);
+			r_q0[s][c] = static_cast<uint8_t>((v0 << 2) | (r_pbit[s] << 1) | (v0 >> 5));
+			r_q1[s][c] = static_cast<uint8_t>((v1 << 2) | (r_pbit[s] << 1) | (v1 >> 5));
+		}
 	}
 }
 
-float encode_bc7_mode1_partition(const uint8_t p_rgba[64], int p_part, uint8_t r_out[16]) {
+bool try_bc7_mode1_partition(const uint8_t p_rgba[64], int p_part, float &r_best_sse, Bc7Mode1Candidate &r_best) {
 	const uint16_t mask = kBc7Part2Masks[p_part];
 	uint8_t q0[2][3], q1[2][3], pbit[2];
-	compute_mode1_subset_bounds(p_rgba, mask, 0, q0[0], q1[0], pbit[0]);
-	compute_mode1_subset_bounds(p_rgba, mask, 1, q0[1], q1[1], pbit[1]);
+	compute_mode1_both_subset_bounds(p_rgba, mask, q0, q1, pbit);
+
+	uint8_t pal[2][8][3];
+	for (int s = 0; s < 2; s++) {
+		for (int k = 0; k < 8; k++) {
+			const uint8_t w = kBc7Weights3[k];
+			pal[s][k][0] = bc7_interp(q0[s][0], q1[s][0], w);
+			pal[s][k][1] = bc7_interp(q0[s][1], q1[s][1], w);
+			pal[s][k][2] = bc7_interp(q0[s][2], q1[s][2], w);
+		}
+	}
 
 	uint8_t idx[16];
 	float sse = 0.0f;
 	for (int i = 0; i < 16; i++) {
 		const int s = (mask >> i) & 1;
+		const int r = static_cast<int>(p_rgba[i * 4 + 0]);
+		const int g = static_cast<int>(p_rgba[i * 4 + 1]);
+		const int b = static_cast<int>(p_rgba[i * 4 + 2]);
 		int best_k = 0;
 		int best_err = 1 << 30;
 		for (int k = 0; k < 8; k++) {
-			const uint8_t w = kBc7Weights3[k];
-			const int d0 = static_cast<int>(p_rgba[i * 4 + 0]) - bc7_interp(q0[s][0], q1[s][0], w);
-			const int d1 = static_cast<int>(p_rgba[i * 4 + 1]) - bc7_interp(q0[s][1], q1[s][1], w);
-			const int d2 = static_cast<int>(p_rgba[i * 4 + 2]) - bc7_interp(q0[s][2], q1[s][2], w);
+			const int d0 = r - pal[s][k][0];
+			const int d1 = g - pal[s][k][1];
+			const int d2 = b - pal[s][k][2];
 			const int err = d0 * d0 + d1 * d1 + d2 * d2;
 			if (err < best_err) {
 				best_err = err;
@@ -288,39 +333,53 @@ float encode_bc7_mode1_partition(const uint8_t p_rgba[64], int p_part, uint8_t r
 		}
 		idx[i] = static_cast<uint8_t>(best_k);
 		sse += static_cast<float>(best_err);
+		if (sse >= r_best_sse) {
+			return false;
+		}
 	}
 
-	const int anchors[2] = { 0, kBc7Part2Anchors[p_part] };
+	r_best_sse = sse;
+	r_best.part = p_part;
+	std::memcpy(r_best.q0, q0, sizeof(q0));
+	std::memcpy(r_best.q1, q1, sizeof(q1));
+	r_best.pbit[0] = pbit[0];
+	r_best.pbit[1] = pbit[1];
+	std::memcpy(r_best.idx, idx, 16);
+	return true;
+}
+
+void pack_bc7_mode1_candidate(Bc7Mode1Candidate &r_cand, uint8_t r_out[16]) {
+	const uint16_t mask = kBc7Part2Masks[r_cand.part];
+	const int anchors[2] = { 0, kBc7Part2Anchors[r_cand.part] };
 	for (int s = 0; s < 2; s++) {
-		if (idx[anchors[s]] < 4) {
+		if (r_cand.idx[anchors[s]] < 4) {
 			continue;
 		}
 		for (int c = 0; c < 3; c++) {
-			std::swap(q0[s][c], q1[s][c]);
+			std::swap(r_cand.q0[s][c], r_cand.q1[s][c]);
 		}
 		for (int i = 0; i < 16; i++) {
 			if (((mask >> i) & 1) == s) {
-				idx[i] = static_cast<uint8_t>(7 - idx[i]);
+				r_cand.idx[i] = static_cast<uint8_t>(7 - r_cand.idx[i]);
 			}
 		}
 	}
 
 	BitWriter128 bw;
 	bw.write(1u << 1, 2);
-	bw.write(static_cast<uint32_t>(p_part), 6);
+	bw.write(static_cast<uint32_t>(r_cand.part), 6);
 	for (int c = 0; c < 3; c++) {
 		for (int s = 0; s < 2; s++) {
-			bw.write(q0[s][c] >> 2, 6);
-			bw.write(q1[s][c] >> 2, 6);
+			bw.write(r_cand.q0[s][c] >> 2, 6);
+			bw.write(r_cand.q1[s][c] >> 2, 6);
 		}
 	}
-	bw.write(pbit[0], 1);
-	bw.write(pbit[1], 1);
+	bw.write(r_cand.pbit[0], 1);
+	bw.write(r_cand.pbit[1], 1);
 	for (int i = 0; i < 16; i++) {
-		bw.write(idx[i], (i == 0 || i == anchors[1]) ? 2 : 3);
+		bw.write(r_cand.idx[i], (i == 0 || i == anchors[1]) ? 2 : 3);
 	}
 	bw.store(r_out);
-	return sse;
 }
 
 } // namespace
@@ -337,13 +396,12 @@ float encode_bc7_block(const uint8_t p_rgba[64], uint8_t r_out[16]) {
 	if (!is_opaque || best_sse <= 480.0f) {
 		return best_sse;
 	}
-	uint8_t cand[16];
+	Bc7Mode1Candidate best_cand;
 	for (int p = 0; p < 64; p++) {
-		const float sse = encode_bc7_mode1_partition(p_rgba, p, cand);
-		if (sse < best_sse) {
-			best_sse = sse;
-			std::memcpy(r_out, cand, 16);
-		}
+		try_bc7_mode1_partition(p_rgba, p, best_sse, best_cand);
+	}
+	if (best_cand.part >= 0) {
+		pack_bc7_mode1_candidate(best_cand, r_out);
 	}
 	return best_sse;
 }
