@@ -4567,6 +4567,7 @@ void TextureStorage::_clear_render_target(RenderTarget *rt) {
 	rt->overridden.color = RID();
 	rt->overridden.depth = RID();
 	rt->overridden.velocity = RID();
+	rt->overridden.velocity_depth = RID();
 	rt->overridden.cached_slices.clear(); // these are automatically freed when their parent textures are freed so just clear
 
 	// free in reverse dependency order
