@@ -71,9 +71,7 @@ Error ImageLoaderHDR::load_image(Ref<Image> p_image, Ref<FileAccess> f, BitField
 	{
 		uint8_t *ptr = imgdata.ptrw();
 
-		Vector<uint8_t> temp_read_data;
-		temp_read_data.resize(128);
-		uint8_t *temp_read_ptr = temp_read_data.ptrw();
+		uint8_t temp_read_data[128];
 
 		if (width < 8 || width >= 32768) {
 			// Read flat data
@@ -83,6 +81,7 @@ Error ImageLoaderHDR::load_image(Ref<Image> p_image, Ref<FileAccess> f, BitField
 			// Read RLE-encoded data
 
 			for (int j = 0; j < height; ++j) {
+				uint8_t *row_ptr = ptr + (size_t)j * width * 4;
 				int c1 = f->get_8();
 				int c2 = f->get_8();
 				int len = f->get_8();
@@ -90,12 +89,12 @@ Error ImageLoaderHDR::load_image(Ref<Image> p_image, Ref<FileAccess> f, BitField
 					// not run-length encoded, so we have to actually use THIS data as a decoded
 					// pixel (note this can't be a valid pixel--one of RGB must be >= 128)
 
-					ptr[(j * width) * 4 + 0] = uint8_t(c1);
-					ptr[(j * width) * 4 + 1] = uint8_t(c2);
-					ptr[(j * width) * 4 + 2] = uint8_t(len);
-					ptr[(j * width) * 4 + 3] = f->get_8();
+					row_ptr[0] = uint8_t(c1);
+					row_ptr[1] = uint8_t(c2);
+					row_ptr[2] = uint8_t(len);
+					row_ptr[3] = f->get_8();
 
-					f->get_buffer(&ptr[(j * width + 1) * 4], (width - 1) * 4);
+					f->get_buffer(row_ptr + 4, (width - 1) * 4);
 					continue;
 				}
 				len <<= 8;
@@ -113,14 +112,14 @@ Error ImageLoaderHDR::load_image(Ref<Image> p_image, Ref<FileAccess> f, BitField
 							count -= 128;
 							ERR_FAIL_COND_V_MSG(count > width - i, ERR_FILE_CORRUPT, "Invalid run length, corrupt HDR.");
 							for (int z = 0; z < count; ++z) {
-								ptr[(j * width + i++) * 4 + k] = uint8_t(value);
+								row_ptr[(i++) * 4 + k] = uint8_t(value);
 							}
 						} else {
 							// Dump
 							ERR_FAIL_COND_V_MSG(count == 0 || count > width - i, ERR_FILE_CORRUPT, "Invalid dump length, corrupt HDR.");
-							f->get_buffer(temp_read_ptr, count);
+							f->get_buffer(temp_read_data, count);
 							for (int z = 0; z < count; ++z) {
-								ptr[(j * width + i++) * 4 + k] = temp_read_ptr[z];
+								row_ptr[(i++) * 4 + k] = temp_read_data[z];
 							}
 						}
 					}
@@ -129,9 +128,10 @@ Error ImageLoaderHDR::load_image(Ref<Image> p_image, Ref<FileAccess> f, BitField
 		}
 
 		const bool force_linear = p_flags & FLAG_FORCE_LINEAR;
+		const int total_pixels = width * height;
 
 		//convert
-		for (int i = 0; i < width * height; i++) {
+		for (int i = 0; i < total_pixels; i++) {
 			int e = ptr[3] - 128;
 
 			if (force_linear || (e < -15 || e > 15)) {
