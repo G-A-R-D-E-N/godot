@@ -139,14 +139,31 @@ StringName ResourceLoaderBinary::_get_string() {
 	uint32_t id = f->get_32();
 	if (id & 0x80000000) {
 		uint32_t len = id & 0x7FFFFFFF;
-		if ((int)len > str_buf.size()) {
-			str_buf.resize(len);
-		}
 		if (len == 0) {
 			return StringName();
 		}
-		f->get_buffer((uint8_t *)&str_buf[0], len);
+		const uint64_t file_pos = f->get_position();
+		const uint64_t file_len = f->get_length();
+		if (file_pos > file_len || uint64_t(len) > file_len - file_pos) {
+			error = ERR_FILE_CORRUPT;
+			ERR_FAIL_V_MSG(StringName(), "Invalid string length, corrupt binary resource.");
+		}
+		if (int64_t(len) > str_buf.size()) {
+			if (str_buf.resize(len) != OK) {
+				error = ERR_FILE_CORRUPT;
+				ERR_FAIL_V_MSG(StringName(), "Failed to allocate string buffer, corrupt binary resource.");
+			}
+		}
+		if (f->get_buffer((uint8_t *)&str_buf[0], len) != len) {
+			error = ERR_FILE_CORRUPT;
+			ERR_FAIL_V_MSG(StringName(), "Unexpected end of file while reading string, corrupt binary resource.");
+		}
 		return String::utf8(&str_buf[0], len);
+	}
+
+	if (id >= (uint32_t)string_map.size()) {
+		error = ERR_FILE_CORRUPT;
+		ERR_FAIL_V_MSG(StringName(), vformat("Invalid string index %u (string table size: %d), corrupt binary resource.", id, string_map.size()));
 	}
 
 	return string_map[id];
@@ -355,10 +372,18 @@ Error ResourceLoaderBinary::parse_variant(Variant &r_v) {
 			}
 
 			for (int i = 0; i < name_count; i++) {
-				names.push_back(_get_string());
+				StringName s = _get_string();
+				if (error != OK) {
+					return error;
+				}
+				names.push_back(s);
 			}
 			for (uint32_t i = 0; i < subname_count; i++) {
-				subnames.push_back(_get_string());
+				StringName s = _get_string();
+				if (error != OK) {
+					return error;
+				}
+				subnames.push_back(s);
 			}
 
 			NodePath np = NodePath(names, subnames, absolute);
@@ -755,6 +780,9 @@ Error ResourceLoaderBinary::load() {
 
 		for (int j = 0; j < pc; j++) {
 			StringName name = _get_string();
+			if (error != OK) {
+				return error;
+			}
 
 			if (name == StringName()) {
 				error = ERR_FILE_CORRUPT;
@@ -864,14 +892,23 @@ static String get_ustring(Ref<FileAccess> r_file) {
 
 String ResourceLoaderBinary::get_unicode_string() {
 	int len = f->get_32();
-	ERR_FAIL_COND_V_MSG(len < 0 || (uint64_t)len > f->get_length() - f->get_position(), String(), "Invalid string length, corrupt binary resource.");
-	if (len > str_buf.size()) {
-		str_buf.resize(len);
+	if (len < 0 || (uint64_t)len > f->get_length() - f->get_position()) {
+		error = ERR_FILE_CORRUPT;
+		ERR_FAIL_V_MSG(String(), "Invalid string length, corrupt binary resource.");
 	}
 	if (len == 0) {
 		return String();
 	}
-	f->get_buffer((uint8_t *)&str_buf[0], len);
+	if (len > str_buf.size()) {
+		if (str_buf.resize(len) != OK) {
+			error = ERR_FILE_CORRUPT;
+			ERR_FAIL_V_MSG(String(), "Failed to allocate string buffer, corrupt binary resource.");
+		}
+	}
+	if (f->get_buffer((uint8_t *)&str_buf[0], len) != (uint64_t)len) {
+		error = ERR_FILE_CORRUPT;
+		ERR_FAIL_V_MSG(String(), "Unexpected end of file while reading string, corrupt binary resource.");
+	}
 	return String::utf8(&str_buf[0], len);
 }
 
@@ -992,9 +1029,17 @@ void ResourceLoaderBinary::open(Ref<FileAccess> p_file, bool p_no_resources, boo
 	}
 
 	uint32_t string_table_size = f->get_32();
-	string_map.resize(string_table_size);
+	if (string_map.resize(string_table_size) != OK) {
+		error = ERR_FILE_CORRUPT;
+		f.unref();
+		ERR_FAIL_MSG("Failed to allocate string table, corrupt binary resource.");
+	}
 	for (uint32_t i = 0; i < string_table_size; i++) {
 		StringName s = get_unicode_string();
+		if (error != OK) {
+			f.unref();
+			return;
+		}
 		string_map.write[i] = s;
 	}
 
