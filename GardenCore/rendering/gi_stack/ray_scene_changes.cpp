@@ -83,6 +83,7 @@ bool RayScene::_only_changes() const {
 
 bool RayScene::_emitter_inputs_changed(const LocalVector<TriangleEmitterSource> &p_sources, const LocalVector<uint32_t> &p_order) {
 	if (!_only_changes()) {
+		emitter_inputs = EmitterInputs();
 		return true;
 	}
 	_gather_emitter_inputs(p_sources, p_order, emitter_inputs_scratch);
@@ -201,12 +202,14 @@ void RayScene::collect_moved_instances(LocalVector<AABB> &r_moved) {
 		if (!moved_state.placed.is_empty() && has_before) {
 			diff_placed_instances(moved_state.placed, placed_instances, anchor, r_moved);
 		}
-		moved_state.placed = placed_instances;
 		moved_state.known.clear();
 	} else {
+		if (moved_state.known.is_empty()) {
+			diff_all_instances(moved_state.placed, anchor, false, moved_state.known, r_moved);
+		}
 		diff_all_instances(placed_instances, anchor, !moved_state.known.is_empty() && has_before, moved_state.known, r_moved);
-		moved_state.placed.clear();
 	}
+	moved_state.placed = placed_instances;
 	moved_state.anchor = anchor;
 	moved_state.signature = instance_signature;
 }
