@@ -29,6 +29,6 @@ void main() {
 		uint first_list = params.look * VGEO_DRAW_LISTS + kind * VGEO_DRAW_KIND_LISTS;
 		uint last_list = first_list + VGEO_DRAW_KIND_LISTS - 1u;
 		uint count = draw_lists.draws[last_list].first_instance + draw_lists.draws[last_list].instance_count - draw_lists.draws[first_list].first_instance;
-		mesh_draws.args[params.look * 4u + kind] = uvec4(count > 0u ? 64u : 0u, (count + 63u) / 64u, 1u, 0u);
+		mesh_draws.args[params.look * 4u + kind] = uvec4(count > 0u ? 64u : 0u, (count + 63u) >> 6u, 1u, 0u);
 	}
 }
