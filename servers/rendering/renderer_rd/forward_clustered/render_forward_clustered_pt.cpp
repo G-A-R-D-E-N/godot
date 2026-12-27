@@ -145,11 +145,13 @@ void RenderForwardClustered::_render_path_tracing(const RenderDataRD *p_render_d
 	}
 	inputs.history_reset = rb->get_history_reset() || rb->get_history_cut();
 	inputs.unified_direct = p_render_data->scene_data->pt_unified_direct;
-	inputs.inv_projection = (correction * cur_proj).inverse();
+	const Projection corrected_cur_proj = correction * cur_proj;
+	const Projection corrected_prev_proj = correction * prev_proj;
+	inputs.inv_projection = corrected_cur_proj.inverse();
 	inputs.inv_view = p_render_data->scene_data->cam_transform;
-	inputs.prev_view_projection = (correction * prev_proj) * Projection(p_render_data->scene_data->prev_cam_transform.affine_inverse());
-	inputs.cam_projection = correction * cur_proj;
-	inputs.prev_cam_projection = correction * prev_proj;
+	inputs.prev_view_projection = corrected_prev_proj * Projection(p_render_data->scene_data->prev_cam_transform.affine_inverse());
+	inputs.cam_projection = corrected_cur_proj;
+	inputs.prev_cam_projection = corrected_prev_proj;
 	inputs.prev_inv_view = p_render_data->scene_data->prev_cam_transform;
 	inputs.camera_near = float(p_render_data->scene_data->z_near);
 	inputs.camera_far = float(p_render_data->scene_data->z_far);
@@ -166,9 +168,10 @@ void RenderForwardClustered::_render_path_tracing(const RenderDataRD *p_render_d
 	}
 	_fill_pt_sky_inputs(p_render_data, inputs);
 
-	RD::get_singleton()->draw_command_begin_label("Path Tracing");
+	RD *rd = RD::get_singleton();
+	rd->draw_command_begin_label("Path Tracing");
 	RENDER_TIMESTAMP("Path Tracing");
 	rb_data->pt_integrator.dispatch_frame(inputs, ray_scene);
-	RD::get_singleton()->draw_command_end_label();
+	rd->draw_command_end_label();
 }
 #endif

@@ -90,14 +90,16 @@ void RenderForwardClustered::_update_pt_signals(const RenderDataRD *p_render_dat
 	if (p_using_ssr && rb->has_texture(RB_SCOPE_SSR, RB_SSR_HIT_DISTANCE)) {
 		mv.hit_distance_texture = rb->get_texture_slice(RB_SCOPE_SSR, RB_SSR_HIT_DISTANCE, 0, 0);
 	}
+	const Projection prev_world_to_view(p_render_data->scene_data->prev_cam_transform.affine_inverse());
 	mv.inv_projection = (cur_correction * cur_proj).inverse();
 	mv.inv_view = p_render_data->scene_data->cam_transform;
-	mv.prev_view_projection = (prev_correction * prev_proj) * Projection(p_render_data->scene_data->prev_cam_transform.affine_inverse());
+	mv.prev_view_projection = (prev_correction * prev_proj) * prev_world_to_view;
 
-	RD::get_singleton()->draw_command_begin_label("PT Signals");
+	RD *rd = RD::get_singleton();
+	rd->draw_command_begin_label("PT Signals");
 	RENDER_TIMESTAMP("PT Signals");
 	rb_data->pt_signals.dispatch_frame(demod, mv);
-	RD::get_singleton()->draw_command_end_label();
+	rd->draw_command_end_label();
 
 	const StringName pt_scope = SNAME("pt_tracer");
 	const StringName pt_raw_diff = SNAME("raw_diffuse");
@@ -124,7 +126,7 @@ void RenderForwardClustered::_update_pt_signals(const RenderDataRD *p_render_dat
 		_store_proj_col_major(unjittered_correction * cur_proj, pt_in.view_to_clip);
 		_store_proj_col_major(unjittered_correction * prev_proj, pt_in.view_to_clip_prev);
 		_store_proj_col_major(Projection(p_render_data->scene_data->cam_transform.affine_inverse()), pt_in.world_to_view);
-		_store_proj_col_major(Projection(p_render_data->scene_data->prev_cam_transform.affine_inverse()), pt_in.world_to_view_prev);
+		_store_proj_col_major(prev_world_to_view, pt_in.world_to_view_prev);
 		const Vector2 jitter_px = p_render_data->scene_data->taa_jitter * Vector2(pt_in.size) * 0.5f;
 		const Vector2 prev_jitter_px = p_render_data->scene_data->prev_taa_jitter * Vector2(pt_in.size) * 0.5f;
 		pt_in.camera_jitter[0] = float(jitter_px.x);
@@ -153,10 +155,10 @@ void RenderForwardClustered::_update_pt_signals(const RenderDataRD *p_render_dat
 
 		RendererRD::PtDenoiser::Config pt_cfg;
 		pt_cfg.backend = RendererRD::PtDenoiser::resolve_configured_backend();
-		RD::get_singleton()->draw_command_begin_label("PT Denoiser");
+		rd->draw_command_begin_label("PT Denoiser");
 		RENDER_TIMESTAMP("PT Denoiser");
 		rb_data->pt_denoiser.denoise(pt_in, pt_cfg);
-		RD::get_singleton()->draw_command_end_label();
+		rd->draw_command_end_label();
 	}
 }
 #endif
@@ -187,13 +189,18 @@ void RenderForwardClustered::_render_buffers_debug_draw(const RenderDataRD *p_re
 	}
 #endif
 
-	if (get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_AO && rb->has_texture(RB_SCOPE_SSAO, RB_FINAL)) {
+	const RSE::ViewportDebugDraw debug_draw = get_debug_draw_mode();
+	if (debug_draw == RSE::VIEWPORT_DEBUG_DRAW_DISABLED) {
+		return;
+	}
+
+	if (debug_draw == RSE::VIEWPORT_DEBUG_DRAW_AO && rb->has_texture(RB_SCOPE_SSAO, RB_FINAL)) {
 		RID final = rb->get_texture_slice(RB_SCOPE_SSAO, RB_FINAL, 0, 0);
 		Size2i rtsize = texture_storage->render_target_get_size(render_target);
 		copy_effects->copy_to_fb_rect(final, texture_storage->render_target_get_rd_framebuffer(render_target), Rect2(Vector2(), rtsize), false, true);
 	}
 
-	const bool ssil_debug = get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_SSGI || get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_SSGI_TERMINATION || get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_SSGI_CONFIDENCE;
+	const bool ssil_debug = debug_draw == RSE::VIEWPORT_DEBUG_DRAW_SSGI || debug_draw == RSE::VIEWPORT_DEBUG_DRAW_SSGI_TERMINATION || debug_draw == RSE::VIEWPORT_DEBUG_DRAW_SSGI_CONFIDENCE;
 	RID ssil_final;
 	if (ssil_debug && rb_data.is_valid() && ss_effects) {
 		if (p_render_data->environment.is_valid() && environment_get_ssgi_enabled(p_render_data->environment)) {
@@ -207,29 +214,31 @@ void RenderForwardClustered::_render_buffers_debug_draw(const RenderDataRD *p_re
 		copy_effects->copy_to_fb_rect(ssil_final, texture_storage->render_target_get_rd_framebuffer(render_target), Rect2(Vector2(), rtsize), false, false);
 	}
 
-	if (get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_CONTACT_SHADOWS && ss_effects && rb->has_texture(RB_SCOPE_SSCS, RB_SSCS)) {
+	if (debug_draw == RSE::VIEWPORT_DEBUG_DRAW_CONTACT_SHADOWS && ss_effects && rb->has_texture(RB_SCOPE_SSCS, RB_SSCS)) {
 		RID combined = ss_effects->sscs_combine_for_debug(rb, rb_data->ss_effects_data.sscs);
 		Size2i rtsize = texture_storage->render_target_get_size(render_target);
 		copy_effects->copy_to_fb_rect(combined, texture_storage->render_target_get_rd_framebuffer(render_target), Rect2(Vector2(), rtsize), false, true);
 	}
 
-	const StringName source_context = get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_BOUNCE_SOURCE ? RB_SCOPE_BOUNCE_SOURCE : RB_SCOPE_REFLECTION_SOURCE;
-	if ((get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_BOUNCE_SOURCE || get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_REFLECTION_SOURCE) && rb->has_texture(source_context, RB_SOURCE)) {
-		Size2i rtsize = texture_storage->render_target_get_size(render_target);
-		copy_effects->copy_to_fb_rect(rb->get_texture_slice(source_context, RB_SOURCE, 0, 0), texture_storage->render_target_get_rd_framebuffer(render_target), Rect2(Vector2(), rtsize), false, false, false, false, RID(), false, true);
+	if (debug_draw == RSE::VIEWPORT_DEBUG_DRAW_BOUNCE_SOURCE || debug_draw == RSE::VIEWPORT_DEBUG_DRAW_REFLECTION_SOURCE) {
+		const StringName source_context = debug_draw == RSE::VIEWPORT_DEBUG_DRAW_BOUNCE_SOURCE ? RB_SCOPE_BOUNCE_SOURCE : RB_SCOPE_REFLECTION_SOURCE;
+		if (rb->has_texture(source_context, RB_SOURCE)) {
+			Size2i rtsize = texture_storage->render_target_get_size(render_target);
+			copy_effects->copy_to_fb_rect(rb->get_texture_slice(source_context, RB_SOURCE, 0, 0), texture_storage->render_target_get_rd_framebuffer(render_target), Rect2(Vector2(), rtsize), false, false, false, false, RID(), false, true);
+		}
 	}
 
-	if (get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_SSR_HIT_DISTANCE && rb->has_texture(RB_SCOPE_SSR, RB_SSR_HIT_DISTANCE)) {
+	if (debug_draw == RSE::VIEWPORT_DEBUG_DRAW_SSR_HIT_DISTANCE && rb->has_texture(RB_SCOPE_SSR, RB_SSR_HIT_DISTANCE)) {
 		Size2i rtsize = texture_storage->render_target_get_size(render_target);
 		copy_effects->copy_to_fb_rect(rb->get_texture_slice(RB_SCOPE_SSR, RB_SSR_HIT_DISTANCE, 0, 0), texture_storage->render_target_get_rd_framebuffer(render_target), Rect2(Vector2(), rtsize), false, true);
 	}
 
-	if (get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_REJECTED_HISTORY && rb->has_texture(RB_SCOPE_REJECTED_HISTORY, RB_REJECTED)) {
+	if (debug_draw == RSE::VIEWPORT_DEBUG_DRAW_REJECTED_HISTORY && rb->has_texture(RB_SCOPE_REJECTED_HISTORY, RB_REJECTED)) {
 		Size2i rtsize = texture_storage->render_target_get_size(render_target);
 		copy_effects->copy_to_fb_rect(rb->get_texture_slice(RB_SCOPE_REJECTED_HISTORY, RB_REJECTED, 0, 0), texture_storage->render_target_get_rd_framebuffer(render_target), Rect2(Vector2(), rtsize));
 	}
 
-	if (get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_FOG_HISTORY_CLAMP && rb->has_custom_data(RB_SCOPE_FOG)) {
+	if (debug_draw == RSE::VIEWPORT_DEBUG_DRAW_FOG_HISTORY_CLAMP && rb->has_custom_data(RB_SCOPE_FOG)) {
 		Ref<RendererRD::Fog::VolumetricFog> fog = rb->get_custom_data(RB_SCOPE_FOG);
 		if (fog->history_clamp_view.is_valid()) {
 			Size2i rtsize = texture_storage->render_target_get_size(render_target);
@@ -237,13 +246,13 @@ void RenderForwardClustered::_render_buffers_debug_draw(const RenderDataRD *p_re
 		}
 	}
 
-	if (get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_BENT_NORMALS && rb->has_texture(RB_SCOPE_GTAO, RB_GTAO_BENT_NORMAL)) {
+	if (debug_draw == RSE::VIEWPORT_DEBUG_DRAW_BENT_NORMALS && rb->has_texture(RB_SCOPE_GTAO, RB_GTAO_BENT_NORMAL)) {
 		RID bent_normal = rb->get_texture_slice(RB_SCOPE_GTAO, RB_GTAO_BENT_NORMAL, 0, 0);
 		Size2i rtsize = texture_storage->render_target_get_size(render_target);
 		copy_effects->copy_to_fb_rect(bent_normal, texture_storage->render_target_get_rd_framebuffer(render_target), Rect2(Vector2(), rtsize), false, false, false, false, RID(), false, true);
 	}
 
-	if (get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_GI_BUFFER && rb->has_texture(RB_SCOPE_GI, RB_TEX_AMBIENT)) {
+	if (debug_draw == RSE::VIEWPORT_DEBUG_DRAW_GI_BUFFER && rb->has_texture(RB_SCOPE_GI, RB_TEX_AMBIENT)) {
 		Size2i rtsize = texture_storage->render_target_get_size(render_target);
 		RID ambient_texture = rb->get_texture(RB_SCOPE_GI, RB_TEX_AMBIENT);
 		RID reflection_texture = rb->get_texture(RB_SCOPE_GI, RB_TEX_REFLECTION);

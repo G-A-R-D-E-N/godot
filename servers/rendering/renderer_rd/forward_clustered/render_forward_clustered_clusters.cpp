@@ -104,24 +104,31 @@ void RenderForwardClustered::_begin_cluster_draw(const RenderDataRD *p_render_da
 		return;
 	}
 
-	RendererRD::LightStorage *light_storage = RendererRD::LightStorage::get_singleton();
-	bool has_area_light = false;
-	bool has_soft_sun_shadow = false;
-	if (p_render_data->lights) {
+	const SceneShaderForwardClustered::ShaderSpecialization &lighting = p_rb_data->cluster_change.lighting;
+	bool has_area_light = lighting.cluster_has_area_light;
+	bool has_soft_sun_shadow = lighting.use_directional_soft_shadows;
+	if (p_render_data->lights && (!has_area_light || !has_soft_sun_shadow)) {
+		RendererRD::LightStorage *light_storage = RendererRD::LightStorage::get_singleton();
 		for (uint32_t i = 0; i < p_render_data->lights->size(); i++) {
 			const RID light = light_storage->light_instance_get_base_light((*p_render_data->lights)[i]);
 			const RSE::LightType type = light_storage->light_get_type(light);
-			has_area_light = has_area_light || type == RSE::LIGHT_AREA;
-			has_soft_sun_shadow = has_soft_sun_shadow || (type == RSE::LIGHT_DIRECTIONAL && light_storage->light_directional_get_sky_mode(light) != RSE::LIGHT_DIRECTIONAL_SKY_MODE_SKY_ONLY && light_storage->light_has_shadow(light) && light_storage->light_get_param(light, RSE::LIGHT_PARAM_SIZE) > 0.0f && light_storage->light_get_param(light, RSE::LIGHT_PARAM_SHADOW_BLUR) > 0.0f);
+			if (!has_area_light && type == RSE::LIGHT_AREA) {
+				has_area_light = true;
+			}
+			if (!has_soft_sun_shadow && type == RSE::LIGHT_DIRECTIONAL && light_storage->light_directional_get_sky_mode(light) != RSE::LIGHT_DIRECTIONAL_SKY_MODE_SKY_ONLY && light_storage->light_has_shadow(light) && light_storage->light_get_param(light, RSE::LIGHT_PARAM_SIZE) > 0.0f && light_storage->light_get_param(light, RSE::LIGHT_PARAM_SHADOW_BLUR) > 0.0f) {
+				has_soft_sun_shadow = true;
+			}
+			if (has_area_light && has_soft_sun_shadow) {
+				break;
+			}
 		}
 	}
 	SceneShaderForwardClustered::ShaderSpecialization specialization = scene_shader.default_specialization;
 	specialization.use_depth_fog = p_render_data->environment.is_valid() && environment_get_fog_mode(p_render_data->environment) == RSE::EnvironmentFogMode::ENV_FOG_MODE_DEPTH;
 	specialization.use_light_projector = true;
 	specialization.use_light_soft_shadows = true;
-	specialization.use_directional_soft_shadows = has_soft_sun_shadow || p_rb_data->cluster_change.lighting.use_directional_soft_shadows;
-	const SceneShaderForwardClustered::ShaderSpecialization &lighting = p_rb_data->cluster_change.lighting;
-	specialization.cluster_has_area_light = has_area_light || lighting.cluster_has_area_light;
+	specialization.use_directional_soft_shadows = has_soft_sun_shadow;
+	specialization.cluster_has_area_light = has_area_light;
 	specialization.use_far_shadow = lighting.use_far_shadow;
 	specialization.use_direct_shadow = lighting.use_direct_shadow;
 	specialization.use_direct_resampled = lighting.use_direct_resampled;
@@ -396,12 +403,29 @@ void RenderForwardClustered::_skip_bins_out_of_view(const RenderSceneDataRD *p_s
 	if (!GLOBAL_GET_CACHED(bool, "rendering/occlusion/cluster_skip_materials_out_of_view")) {
 		return;
 	}
-	const Vector<Plane> planes = p_scene_data->cam_projection.get_projection_planes(p_scene_data->cam_transform);
+	static constexpr Projection::Planes ACTIVE_PLANES[5] = {
+		Projection::PLANE_NEAR,
+		Projection::PLANE_LEFT,
+		Projection::PLANE_TOP,
+		Projection::PLANE_RIGHT,
+		Projection::PLANE_BOTTOM,
+	};
+	Plane planes[5];
+	Vector3 neg_normals[5];
+	for (int i = 0; i < 5; i++) {
+		planes[i] = p_scene_data->cam_transform.xform(p_scene_data->cam_projection.get_projection_plane(ACTIVE_PLANES[i]));
+		neg_normals[i] = -planes[i].normal;
+	}
+	const Vector3 cam_origin = p_scene_data->cam_transform.origin;
 	auto is_in_view = [&](const AABB &p_box) {
-		for (int i = 0; i < planes.size(); i++) {
-			const Vector3 nearest = p_box.get_support(-planes[i].normal);
-			if (i != Projection::PLANE_FAR && planes[i].distance_to(nearest) > 0.1 + 0.002 * nearest.distance_to(p_scene_data->cam_transform.origin)) {
-				return false;
+		for (int i = 0; i < 5; i++) {
+			const Vector3 nearest = p_box.get_support(neg_normals[i]);
+			const real_t d = planes[i].distance_to(nearest);
+			if (d > 0.1) {
+				const real_t excess = d - 0.1;
+				if (excess * excess > 0.000004 * nearest.distance_squared_to(cam_origin)) {
+					return false;
+				}
 			}
 		}
 		return true;
@@ -457,10 +481,11 @@ bool RenderForwardClustered::_flush_cluster_rows() {
 	if (!RendererRD::VisbufGeometryPool::ensure_gpu_buffer(cluster_draw.rows_buffer, cluster_draw.rows_capacity, cluster_draw.rows.get_end(), row_size, 16384u)) {
 		return false;
 	}
+	RD *rd = RD::get_singleton();
 	uint32_t first = 0;
 	for (const ClusterDraw::Upload &upload : cluster_draw.uploads) {
 		if (upload.from < cluster_draw.rows_capacity) {
-			RD::get_singleton()->buffer_update(cluster_draw.rows_buffer, upload.from * row_size, MIN(upload.count, cluster_draw.rows_capacity - upload.from) * row_size, cluster_draw.upload_data.ptr() + first);
+			rd->buffer_update(cluster_draw.rows_buffer, upload.from * row_size, MIN(upload.count, cluster_draw.rows_capacity - upload.from) * row_size, cluster_draw.upload_data.ptr() + first);
 		}
 		first += upload.count;
 	}

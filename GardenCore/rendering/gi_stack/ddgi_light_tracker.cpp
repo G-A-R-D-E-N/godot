@@ -55,6 +55,7 @@ constexpr float SAME_CENTER_SQUARED = 1e-6f;
 constexpr float SAME_HALF = 1e-3f;
 
 HashMap<RID, Record> records;
+LocalVector<RID> gone_scratch;
 LocalVector<DDGILightTracker::Box> pending;
 DDGILightTracker::Event events[DDGILightTracker::MAX_EVENTS];
 uint64_t event_serial = 0;
@@ -85,7 +86,8 @@ float half_of(const RayScene::Light &p_light) {
 bool axis_changed(const float *p_reference, const float *p_axis) {
 	const Vector3 reference(p_reference[0], p_reference[1], p_reference[2]);
 	const Vector3 axis(p_axis[0], p_axis[1], p_axis[2]);
-	return (axis - reference).length() > RANGE_TOLERANCE * MAX(reference.length(), 1e-4f);
+	const real_t limit = real_t(RANGE_TOLERANCE * RANGE_TOLERANCE) * MAX(reference.length_squared(), real_t(1e-8));
+	return (axis - reference).length_squared() > limit;
 }
 
 bool differs(const Record &p_reference, const RayScene::Light &p_light, const Vector3 &p_world) {
@@ -115,7 +117,8 @@ bool differs(const Record &p_reference, const RayScene::Light &p_light, const Ve
 	if (ref.inv_radius > 0.0f && Math::abs(p_light.inv_radius / ref.inv_radius - 1.0f) > RANGE_TOLERANCE) {
 		return true;
 	}
-	if (p_reference.world.distance_to(p_world) > MOVE_SPACING_FRACTION * spacing) {
+	const real_t move_limit = real_t(MOVE_SPACING_FRACTION * spacing);
+	if (move_limit < 0.0 || p_reference.world.distance_squared_to(p_world) > move_limit * move_limit) {
 		return true;
 	}
 	if (p_light.type == uint32_t(RSE::LIGHT_SPOT)) {
@@ -241,19 +244,21 @@ void DDGILightTracker::end() {
 	if (!enabled) {
 		return;
 	}
-	LocalVector<RID> gone;
+	gone_scratch.clear();
 	for (const KeyValue<RID, Record> &entry : records) {
 		if (frame_now > entry.value.seen_frame + 1) {
-			gone.push_back(entry.key);
+			gone_scratch.push_back(entry.key);
 		}
 	}
-	for (const RID &id : gone) {
-		const Record &record = records[id];
-		if (initialized) {
-			fire(record.world, half_of(record.light), UINT64_MAX);
-			window.fired += reset_on;
+	for (const RID &id : gone_scratch) {
+		HashMap<RID, Record>::Iterator it = records.find(id);
+		if (it) {
+			if (initialized) {
+				fire(it->value.world, half_of(it->value.light), UINT64_MAX);
+				window.fired += reset_on;
+			}
+			records.remove(it);
 		}
-		records.erase(id);
 	}
 	initialized = true;
 }
@@ -264,11 +269,15 @@ void DDGILightTracker::take(LocalVector<Box> &r_boxes) {
 	for (uint32_t i = 0; i < count; i++) {
 		r_boxes.push_back(pending[i]);
 	}
-	LocalVector<Box> rest;
-	for (uint32_t i = count; i < pending.size(); i++) {
-		rest.push_back(pending[i]);
+	if (count >= pending.size()) {
+		pending.clear();
+	} else {
+		const uint32_t remain = pending.size() - count;
+		for (uint32_t i = 0; i < remain; i++) {
+			pending[i] = pending[i + count];
+		}
+		pending.resize(remain);
 	}
-	pending = rest;
 }
 
 uint32_t DDGILightTracker::pending_count() {
