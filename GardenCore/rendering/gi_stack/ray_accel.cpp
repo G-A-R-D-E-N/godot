@@ -105,6 +105,7 @@ void RayAccel::_free_blas(Blas &r_blas) {
 	counters.blas_freed_total++;
 	counters.blas_freed_frame++;
 	blas_changed = true;
+	blas_topology_generation++;
 }
 
 void RayAccel::_free_tlas() {
@@ -160,6 +161,7 @@ void RayAccel::reset() {
 	counters.blas_geometries = 0;
 	counters.instances_in_tlas = 0;
 	blas_changed = true;
+	blas_topology_generation++;
 }
 
 void RayAccel::begin_frame(const Limits &p_limits) {
@@ -490,10 +492,16 @@ bool RayAccel::can_build_blas(uint32_t p_count) const {
 	return !(over_count || over_triangles || over_time);
 }
 
-RayAccel::BlasResult RayAccel::ensure_blas(RID p_mesh, uint64_t p_generation, uint64_t p_split_key, uint64_t p_omm_signature, const RayScene::Triangle *p_triangles, uint32_t p_count, const uint32_t *p_order, uint32_t p_opaque_count, const RayOmm::BakeInput *p_omm_input) {
+RayAccel::BlasResult RayAccel::ensure_blas(RID p_mesh, uint64_t p_generation, uint64_t p_split_key, uint64_t p_omm_signature, const RayScene::Triangle *p_triangles, uint32_t p_count, const uint32_t *p_order, uint32_t p_opaque_count, const RayOmm::BakeInput *p_omm_input, RID *r_blas_out) {
+	if (r_blas_out) {
+		*r_blas_out = RID();
+	}
 	const BlasKey blas_key{ p_mesh, p_omm_signature };
 	Blas *existing = blases.getptr(blas_key);
 	if (existing && existing->generation == p_generation && existing->split_key == p_split_key) {
+		if (!existing->failed && r_blas_out) {
+			*r_blas_out = existing->blas;
+		}
 		return existing->failed ? BLAS_FAILED : BLAS_READY;
 	}
 	if (p_count == 0) {
@@ -611,6 +619,9 @@ RayAccel::BlasResult RayAccel::ensure_blas(RID p_mesh, uint64_t p_generation, ui
 	const uint64_t elapsed_us = OS::get_singleton()->get_ticks_usec() - start;
 	counters.blas_record_us += elapsed_us;
 	counters.blas_frame_us += elapsed_us;
+	if (r_blas_out) {
+		*r_blas_out = blas.blas;
+	}
 	blas_changed = true;
 	return BLAS_READY;
 }
@@ -688,6 +699,8 @@ bool RayAccel::update_tlas(const LocalVector<InstanceRecord> &p_records, bool p_
 				continue;
 			}
 			blas_rid = entry->blas;
+		} else if (record.blas.is_valid() && record.omm_signature == 0) {
+			blas_rid = record.blas;
 		} else {
 			const Blas *blas = blases.getptr(BlasKey{ record.mesh, record.omm_signature });
 			if (!blas || blas->failed) {

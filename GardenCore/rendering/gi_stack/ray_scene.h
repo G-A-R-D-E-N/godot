@@ -60,6 +60,7 @@ class RenderGeometryInstanceBase;
 namespace RendererRD {
 
 uint64_t ray_scene_material_change_serial(RID p_material);
+uint64_t ray_scene_material_event_serial();
 uint64_t ray_scene_shader_code_serial();
 
 class RayAccel;
@@ -447,6 +448,10 @@ private:
 		uint32_t hw_opaque = 0;
 		uint32_t hw_region = 0;
 		bool hw_alpha_on = false;
+		uint64_t hw_blas_topology = 0;
+		uint64_t hw_blas_generation = 0;
+		RID hw_blas_rid;
+		bool hw_blas_failed = false;
 		LocalVector<uint32_t> hw_order;
 		LocalVector<uint32_t> surface_vertex_base;
 		LocalVector<uint32_t> bvh_source;
@@ -562,6 +567,7 @@ private:
 		int32_t color_index = -1;
 		float emission_color_luminance = 0.0f;
 		uint64_t material_serial = 0;
+		uint64_t validated_global_serial = 0;
 		uint64_t last_used_frame = 0;
 		uint32_t albedo_source_mask = 0;
 		bool additive_skip = false;
@@ -600,6 +606,8 @@ private:
 	bool cached_alpha_enabled = false;
 	RID cached_emission_texture_array;
 	uint64_t cached_shader_code_serial = 0;
+	uint64_t current_material_event_serial = 0;
+	uint64_t last_material_prune_serial = 0;
 	RayAlphaStore alpha_store;
 	SharcCache sharc_cache;
 	uint32_t sharc_frame_index = 1;
@@ -778,9 +786,11 @@ private:
 	bool hw_remap_dirty = false;
 	bool hw_blend_counted = false;
 	uint64_t hw_mesh_generation = 0;
+	uint64_t hw_blas_topology_start = 0;
 	LocalVector<uint32_t> hw_order;
 	LocalVector<Transform3D> hw_transforms;
 	LocalVector<RID> hw_meshes;
+	LocalVector<RID> hw_blases;
 	LocalVector<uint64_t> hw_omm_signatures;
 	LocalVector<uint32_t> hw_classes;
 	LocalVector<uint8_t> hw_usable;
