@@ -139,7 +139,7 @@ bool rtgi_previous_trace_pixel(vec3 p_view_position, vec3 p_view_normal, out ive
 	int scale = max(rtgi.scale, 1);
 	vec2 tap_position = (previous_uv * vec2(rtgi.screen_size) - 0.5 - float(scale / 2)) / float(scale);
 	ivec2 tap = ivec2(floor(tap_position + 0.5));
-	if (any(lessThan(tap, ivec2(0))) || any(greaterThanEqual(tap, rtgi.trace_size))) {
+	if (any(greaterThanEqual(uvec2(tap), uvec2(rtgi.trace_size)))) {
 		return false;
 	}
 	vec4 previous_geometry = texelFetch(geo_position_previous, tap, 0);
@@ -157,14 +157,10 @@ bool rtgi_previous_trace_pixel(vec3 p_view_position, vec3 p_view_normal, out ive
 }
 
 bool rtgi_tile_disagrees() {
-	float count = 0.0;
-	float sum = 0.0;
-	float sum_squared = 0.0;
-	for (uint i = 0u; i < 64u; i++) {
-		sum += shared_history[i].x;
-		sum_squared += shared_history[i].y;
-		count += shared_history[i].z;
-	}
+	vec3 totals = shared_history[0];
+	float sum = totals.x;
+	float sum_squared = totals.y;
+	float count = totals.z;
 	float ddgi_count = 0.0;
 	float ddgi_sum = 0.0;
 	for (uint i = 0u; i < 4u; i++) {
@@ -219,6 +215,7 @@ void main() {
 			shared_ddgi[i] = vec4(0.0, 0.0, 0.0, 1.0);
 		}
 	}
+	memoryBarrierShared();
 	barrier();
 
 	bool in_range = all(lessThan(trace_pixel, rtgi.trace_size));
@@ -287,7 +284,21 @@ void main() {
 		imageStore(geo_position, trace_pixel, vec4(view_position, geometry ? 1.0 : 0.0));
 		imageStore(geo_normal, trace_pixel, vec4(geometry ? view_normal * 0.5 + 0.5 : vec3(0.0), normal_roughness.w));
 	}
+	memoryBarrierShared();
 	barrier();
+
+	if (shared_geometry > 0u && (rtgi.ddgi_wrong_bits & RTGI_DDGI_WRONG_MEMORY) != 0u) {
+		for (uint stride = 32u; stride > 1u; stride >>= 1u) {
+			if (local_index < stride) {
+				shared_history[local_index] += shared_history[local_index + stride];
+			}
+			memoryBarrierShared();
+			barrier();
+		}
+		if (local_index == 0u) {
+			shared_history[0] += shared_history[1];
+		}
+	}
 
 	if (local_index == 0u && all(lessThan(gl_WorkGroupID.xy, uvec2(rtgi.tile_count)))) {
 		uint count = shared_geometry;
@@ -375,9 +386,14 @@ void main() {
 	}
 #endif
 	vec3 radiance = rtgi_candidate_radiance(second);
-	vec4 position_current = texelFetch(geo_position_current, trace_pixel, 0);
 	bool carry = (candidate_flags & RTGI_FLAG_THINNED) != 0u;
-	if (position_current.w < 0.5 || (!carry && ((candidate_flags & RTGI_FLAG_NO_CANDIDATE) != 0u || !rtgi_is_finite(radiance)))) {
+	if (!carry && ((candidate_flags & RTGI_FLAG_NO_CANDIDATE) != 0u || !rtgi_is_finite(radiance))) {
+		imageStore(history_current, trace_pixel, vec4(0.0));
+		imageStore(moments_current, trace_pixel, vec4(0.0));
+		return;
+	}
+	vec4 position_current = texelFetch(geo_position_current, trace_pixel, 0);
+	if (position_current.w < 0.5) {
 		imageStore(history_current, trace_pixel, vec4(0.0));
 		imageStore(moments_current, trace_pixel, vec4(0.0));
 		return;
@@ -399,40 +415,60 @@ void main() {
 	bool allow_history = (rtgi.flags & (RTGI_FRAME_FLAG_HISTORY_CUT | RTGI_FRAME_FLAG_CAMERA_CUT | RTGI_FRAME_FLAG_RESIZE | RTGI_FRAME_FLAG_BACKEND_SWITCH)) == 0u;
 	if (allow_history) {
 		vec4 previous_clip = rtgi.view_to_prev_clip * vec4(position_current.xyz, 1.0);
-		vec3 previous_position = (rtgi.cur_to_prev_view * vec4(position_current.xyz, 1.0)).xyz;
-		vec3 previous_normal = normalize(mat3(rtgi.cur_to_prev_view) * normal_current);
 		if (previous_clip.w > 0.0) {
+			vec3 previous_position = (rtgi.cur_to_prev_view * vec4(position_current.xyz, 1.0)).xyz;
+			vec3 previous_normal = normalize(mat3(rtgi.cur_to_prev_view) * normal_current);
 			vec2 previous_uv = previous_clip.xy / previous_clip.w * 0.5 + 0.5;
 			int scale = max(rtgi.scale, 1);
 			vec2 tap_position = (previous_uv * vec2(rtgi.screen_size) - 0.5 - float(scale / 2)) / float(scale);
 			ivec2 base = ivec2(floor(tap_position));
 			vec2 fraction = tap_position - vec2(base);
+			vec2 inv_fraction = vec2(1.0) - fraction;
 			float tolerance = rtgi.depth_sigma * 0.01 * max(-previous_position.z, 0.1) + 0.005;
 			for (int k = 0; k < 4; k++) {
 				ivec2 offset = ivec2(k & 1, k >> 1);
 				ivec2 tap = base + offset;
-				float bilinear = (offset.x == 1 ? fraction.x : 1.0 - fraction.x) * (offset.y == 1 ? fraction.y : 1.0 - fraction.y);
-				if (any(lessThan(tap, ivec2(0))) || any(greaterThanEqual(tap, rtgi.trace_size)) || bilinear <= 0.0) {
+				float bilinear = (offset.x == 1 ? fraction.x : inv_fraction.x) * (offset.y == 1 ? fraction.y : inv_fraction.y);
+				if (any(greaterThanEqual(uvec2(tap), uvec2(rtgi.trace_size))) || bilinear <= 0.0) {
 					continue;
 				}
 				vec4 tap_position_previous = texelFetch(geo_position_previous, tap, 0);
-				vec4 tap_history = texelFetch(history_previous, tap, 0);
-				if (tap_position_previous.w < 0.5 || tap_history.a <= 0.0) {
+				if (tap_position_previous.w < 0.5) {
 					continue;
 				}
-				if (!rtgi_is_finite(tap_history.rgb)) {
+#ifdef RTGI_COUNTERS
+				vec4 tap_history = texelFetch(history_previous, tap, 0);
+				if (tap_history.a <= 0.0 || !rtgi_is_finite(tap_history.rgb)) {
 					continue;
 				}
 				history_existed += bilinear;
 				vec4 tap_normal_encoded = texelFetch(geo_normal_previous, tap, 0);
-				vec3 tap_normal = rtgi_decode_normal(tap_normal_encoded);
-				float plane_distance = abs(dot(tap_normal, previous_position - tap_position_previous.xyz));
-				if (plane_distance > tolerance || dot(tap_normal, previous_normal) < 0.9 || (tap_normal_encoded.w > 0.5) != dynamic_current) {
+				if ((tap_normal_encoded.w > 0.5) != dynamic_current) {
 					continue;
 				}
+				vec3 tap_normal = rtgi_decode_normal(tap_normal_encoded);
+				float plane_distance = abs(dot(tap_normal, previous_position - tap_position_previous.xyz));
+				if (plane_distance > tolerance || dot(tap_normal, previous_normal) < 0.9) {
+					continue;
+				}
+#else
+				vec4 tap_normal_encoded = texelFetch(geo_normal_previous, tap, 0);
+				if ((tap_normal_encoded.w > 0.5) != dynamic_current) {
+					continue;
+				}
+				vec3 tap_normal = rtgi_decode_normal(tap_normal_encoded);
+				float plane_distance = abs(dot(tap_normal, previous_position - tap_position_previous.xyz));
+				if (plane_distance > tolerance || dot(tap_normal, previous_normal) < 0.9) {
+					continue;
+				}
+				vec4 tap_history = texelFetch(history_previous, tap, 0);
+				if (tap_history.a <= 0.0 || !rtgi_is_finite(tap_history.rgb)) {
+					continue;
+				}
+#endif
 				vec4 tap_moments = texelFetch(moments_previous, tap, 0);
-				float tap_m1 = (isnan(tap_moments.x) || isinf(tap_moments.x)) ? 0.0 : clamp(tap_moments.x, 0.0, 65000.0);
-				float tap_m2 = (isnan(tap_moments.y) || isinf(tap_moments.y)) ? 0.0 : clamp(tap_moments.y, 0.0, 65000.0);
+				float tap_m1 = ((floatBitsToUint(tap_moments.x) & 0x7F800000u) == 0x7F800000u) ? 0.0 : clamp(tap_moments.x, 0.0, 65000.0);
+				float tap_m2 = ((floatBitsToUint(tap_moments.y) & 0x7F800000u) == 0x7F800000u) ? 0.0 : clamp(tap_moments.y, 0.0, 65000.0);
 				accumulated_radiance += tap_history.rgb * bilinear;
 				accumulated_count += tap_history.a * bilinear;
 				accumulated_m1 += tap_m1 * bilinear;
@@ -526,9 +562,9 @@ void main() {
 		imageStore(filter_output, pixel, vec4(0.0));
 		return;
 	}
-	vec4 moments = texelFetch(moments_texture, pixel, 0);
 	float variance;
 	if (history.a >= 4.0) {
+		vec4 moments = texelFetch(moments_texture, pixel, 0);
 		variance = max(moments.y - moments.x * moments.x, 0.0) / history.a;
 	} else {
 		vec4 center_position = texelFetch(geo_position_texture, pixel, 0);
@@ -537,19 +573,31 @@ void main() {
 		float sum_weight = 0.0;
 		float sum_luma = 0.0;
 		float sum_luma_squared = 0.0;
+		if (center_position.w >= 0.5) {
+			float center_luma = dot(history.rgb, rtgi_luma);
+			sum_weight = 1.0;
+			sum_luma = center_luma;
+			sum_luma_squared = center_luma * center_luma;
+		}
 		for (int y = -1; y <= 1; y++) {
 			for (int x = -1; x <= 1; x++) {
-				ivec2 tap = pixel + ivec2(x, y);
-				if (any(lessThan(tap, ivec2(0))) || any(greaterThanEqual(tap, rtgi.trace_size))) {
+				if (x == 0 && y == 0) {
 					continue;
 				}
-				vec4 tap_history = texelFetch(history_texture, tap, 0);
+				ivec2 tap = pixel + ivec2(x, y);
+				if (any(greaterThanEqual(uvec2(tap), uvec2(rtgi.trace_size)))) {
+					continue;
+				}
 				vec4 tap_position = texelFetch(geo_position_texture, tap, 0);
-				if (tap_history.a <= 0.0 || tap_position.w < 0.5) {
+				if (tap_position.w < 0.5 || abs(dot(center_normal, tap_position.xyz - center_position.xyz)) > tolerance) {
 					continue;
 				}
 				vec3 tap_normal = rtgi_decode_normal(texelFetch(geo_normal_texture, tap, 0));
-				if (abs(dot(center_normal, tap_position.xyz - center_position.xyz)) > tolerance || dot(center_normal, tap_normal) < 0.8) {
+				if (dot(center_normal, tap_normal) < 0.8) {
+					continue;
+				}
+				vec4 tap_history = texelFetch(history_texture, tap, 0);
+				if (tap_history.a <= 0.0) {
 					continue;
 				}
 				float luma = dot(tap_history.rgb, rtgi_luma);
@@ -561,7 +609,7 @@ void main() {
 		float mean = sum_luma / max(sum_weight, 1.0);
 		variance = max(sum_luma_squared / max(sum_weight, 1.0) - mean * mean, 0.0);
 	}
-	variance = (isnan(variance) || isinf(variance)) ? 0.0 : min(max(variance, 0.0), 65000.0);
+	variance = ((floatBitsToUint(variance) & 0x7F800000u) == 0x7F800000u) ? 0.0 : min(max(variance, 0.0), 65000.0);
 	imageStore(filter_output, pixel, vec4(history.rgb, variance));
 }
 
@@ -576,78 +624,94 @@ layout(set = 0, binding = 4) uniform texture2D history_texture;
 layout(rgba16f, set = 0, binding = 5) uniform restrict writeonly image2D filter_output;
 
 const float rtgi_kernel[3] = float[](0.375, 0.25, 0.0625);
+const float RTGI_LOG2_E = 1.4426950408889634;
 
 void main() {
 	ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
 	if (any(greaterThanEqual(pixel, rtgi.trace_size))) {
 		return;
 	}
-	vec4 center = texelFetch(filter_input, pixel, 0);
-	vec4 center_position = texelFetch(geo_position_texture, pixel, 0);
-	if (texelFetch(history_texture, pixel, 0).a <= 0.0 || center_position.w < 0.5) {
+	if (texelFetch(history_texture, pixel, 0).a <= 0.0) {
 		imageStore(filter_output, pixel, vec4(0.0));
 		return;
 	}
+	vec4 center_position = texelFetch(geo_position_texture, pixel, 0);
+	if (center_position.w < 0.5) {
+		imageStore(filter_output, pixel, vec4(0.0));
+		return;
+	}
+	vec4 center = texelFetch(filter_input, pixel, 0);
 	vec3 center_normal = rtgi_decode_normal(texelFetch(geo_normal_texture, pixel, 0));
 	float center_luma = dot(center.rgb, rtgi_luma);
 
 	float prefiltered_variance = 0.0;
 	float prefilter_weight = 0.0;
 	for (int y = -1; y <= 1; y++) {
+		float kwy = rtgi_kernel[abs(y)];
 		for (int x = -1; x <= 1; x++) {
 			ivec2 tap = pixel + ivec2(x, y);
-			if (any(lessThan(tap, ivec2(0))) || any(greaterThanEqual(tap, rtgi.trace_size))) {
+			if (any(greaterThanEqual(uvec2(tap), uvec2(rtgi.trace_size)))) {
 				continue;
 			}
 			if (texelFetch(history_texture, tap, 0).a <= 0.0) {
 				continue;
 			}
 			float tap_var = texelFetch(filter_input, tap, 0).a;
-			if (isnan(tap_var) || isinf(tap_var)) {
+			if ((floatBitsToUint(tap_var) & 0x7F800000u) == 0x7F800000u) {
 				continue;
 			}
-			float w = rtgi_kernel[abs(x)] * rtgi_kernel[abs(y)];
+			float w = rtgi_kernel[abs(x)] * kwy;
 			prefiltered_variance += max(tap_var, 0.0) * w;
 			prefilter_weight += w;
 		}
 	}
 	prefiltered_variance /= max(prefilter_weight, 1e-6);
-	float luma_scale = rtgi.variance_sigma * sqrt(max(prefiltered_variance, 0.0)) + 1e-4;
-	float luma_dead_zone = rtgi.luma_dead_zone * sqrt(max(prefiltered_variance, 0.0));
-	float tolerance = rtgi.depth_sigma * 0.01 * max(-center_position.z, 0.1) + 0.005;
+	float variance_std = sqrt(max(prefiltered_variance, 0.0));
+	float neg_inv_luma_log2 = -RTGI_LOG2_E / (rtgi.variance_sigma * variance_std + 1e-4);
+	float luma_dead_zone = rtgi.luma_dead_zone * variance_std;
+	float neg_inv_tol_log2 = -RTGI_LOG2_E / (rtgi.depth_sigma * 0.01 * max(-center_position.z, 0.1) + 0.005);
+	bool has_normal_sigma = rtgi.normal_sigma > 0.0;
 
+	float center_plane_d = dot(center_normal, center_position.xyz);
 	float center_weight = rtgi_kernel[0] * rtgi_kernel[0];
-	float center_var = (isnan(center.a) || isinf(center.a)) ? 0.0 : max(center.a, 0.0);
+	float center_var = ((floatBitsToUint(center.a) & 0x7F800000u) == 0x7F800000u) ? 0.0 : max(center.a, 0.0);
 	vec3 sum_radiance = center.rgb * center_weight;
 	float sum_variance = center_var * center_weight * center_weight;
 	float sum_weight = center_weight;
+	int step = rtgi.atrous_step;
+	ivec2 max_px = rtgi.trace_size - 1;
 	for (int y = -2; y <= 2; y++) {
-		for (int x = -2; x <= 2; x++) {
-			if (x == 0 && y == 0) {
+		float kwy = rtgi_kernel[abs(y)];
+		vec4 row_position[5];
+		vec4 row_normal[5];
+		vec4 row_value[5];
+		bool row_inside[5];
+		for (int i = 0; i < 5; i++) {
+			ivec2 tap = pixel + ivec2(i - 2, y) * step;
+			ivec2 at = clamp(tap, ivec2(0), max_px);
+			float count = texelFetch(history_texture, at, 0).a;
+			row_position[i] = texelFetch(geo_position_texture, at, 0);
+			row_normal[i] = texelFetch(geo_normal_texture, at, 0);
+			row_value[i] = texelFetch(filter_input, at, 0);
+			row_inside[i] = at == tap && count > 0.0;
+		}
+		for (int i = 0; i < 5; i++) {
+			int x = i - 2;
+			vec4 tap_value = row_value[i];
+			if ((x == 0 && y == 0) || !row_inside[i] || row_position[i].w < 0.5 || !rtgi_is_finite(tap_value.rgb)) {
 				continue;
 			}
-			ivec2 tap = pixel + ivec2(x, y) * rtgi.atrous_step;
-			if (any(lessThan(tap, ivec2(0))) || any(greaterThanEqual(tap, rtgi.trace_size))) {
-				continue;
+			float w_log2 = abs(dot(center_normal, row_position[i].xyz) - center_plane_d) * neg_inv_tol_log2 +
+					max(abs(center_luma - dot(tap_value.rgb, rtgi_luma)) - luma_dead_zone, 0.0) * neg_inv_luma_log2;
+			if (has_normal_sigma) {
+				float ndot = dot(center_normal, rtgi_decode_normal(row_normal[i]));
+				if (!(ndot > 0.0)) {
+					continue;
+				}
+				w_log2 += log2(min(ndot, 1.0)) * rtgi.normal_sigma;
 			}
-			if (texelFetch(history_texture, tap, 0).a <= 0.0) {
-				continue;
-			}
-			vec4 tap_position = texelFetch(geo_position_texture, tap, 0);
-			if (tap_position.w < 0.5) {
-				continue;
-			}
-			vec3 tap_normal = rtgi_decode_normal(texelFetch(geo_normal_texture, tap, 0));
-			vec4 tap_value = texelFetch(filter_input, tap, 0);
-			if (!rtgi_is_finite(tap_value.rgb)) {
-				continue;
-			}
-			float tap_var = (isnan(tap_value.a) || isinf(tap_value.a)) ? 0.0 : max(tap_value.a, 0.0);
-			float plane_distance = abs(dot(center_normal, tap_position.xyz - center_position.xyz));
-			float w = rtgi_kernel[abs(x)] * rtgi_kernel[abs(y)];
-			w *= exp(-plane_distance / tolerance);
-			w *= pow(max(dot(center_normal, tap_normal), 0.0), rtgi.normal_sigma);
-			w *= exp(-max(abs(center_luma - dot(tap_value.rgb, rtgi_luma)) - luma_dead_zone, 0.0) / luma_scale);
+			float tap_var = ((floatBitsToUint(tap_value.a) & 0x7F800000u) == 0x7F800000u) ? 0.0 : max(tap_value.a, 0.0);
+			float w = (rtgi_kernel[abs(x)] * kwy) * exp2(w_log2);
 			sum_radiance += tap_value.rgb * w;
 			sum_variance += tap_var * w * w;
 			sum_weight += w;
@@ -687,9 +751,62 @@ float rtgi_route_confidence(vec2 p_tap_position, float p_count, float p_confiden
 	return min(clamp(p_count / target, 0.0, 1.0), clamp(p_confidence / share, 0.0, 1.0));
 }
 
+shared vec4 compose_geo_pos[36];
+shared vec4 compose_norm_count[36];
+shared vec4 compose_rad_val[36];
+shared vec4 compose_mom[36];
+shared uint compose_any_valid;
+
 void main() {
 	ivec2 slot_pixel = ivec2(gl_GlobalInvocationID.xy);
-	if (any(greaterThanEqual(slot_pixel, rtgi.slot_size))) {
+	bool in_range = all(lessThan(slot_pixel, rtgi.slot_size));
+	int scale = max(rtgi.scale, 1);
+	bool use_lds = (rtgi.slot_scale == 1 && scale >= 2);
+	ivec2 lds_origin = ivec2(0);
+	if (use_lds) {
+		if (gl_LocalInvocationIndex == 0u) {
+			compose_any_valid = 0u;
+		}
+		ivec2 group_pixel0 = min(ivec2(gl_WorkGroupID.xy) * 8, rtgi.screen_size - 1);
+		lds_origin = ivec2(floor((vec2(group_pixel0) - float(scale / 2)) / float(scale)));
+		memoryBarrierShared();
+		barrier();
+		if (gl_LocalInvocationIndex < 36u) {
+			uint idx = gl_LocalInvocationIndex;
+			ivec2 tap = lds_origin + ivec2(int(idx % 6u), int(idx / 6u));
+			bool valid = false;
+			vec4 tap_geo = vec4(0.0);
+			vec4 tap_norm_count = vec4(0.0);
+			vec4 tap_rad_val = vec4(0.0);
+			vec4 tap_mom = vec4(0.0);
+			if (all(greaterThanEqual(tap, ivec2(0))) && all(lessThan(tap, rtgi.trace_size))) {
+				tap_geo = texelFetch(geo_position_texture, tap, 0);
+				float tap_count = texelFetch(history_texture, tap, 0).a;
+				if (tap_geo.w >= 0.5 && tap_count > 0.0) {
+					valid = true;
+					tap_norm_count = vec4(rtgi_decode_normal(texelFetch(geo_normal_texture, tap, 0)), tap_count);
+					vec4 moments = texelFetch(moments_texture, tap, 0);
+					tap_rad_val = vec4(texelFetch(filter_input, tap, 0).rgb, moments.z);
+					tap_mom = vec4(moments.x, moments.y, moments.w, 1.0);
+					atomicOr(compose_any_valid, 1u);
+				}
+			}
+			compose_geo_pos[idx] = tap_geo;
+			compose_norm_count[idx] = tap_norm_count;
+			compose_rad_val[idx] = tap_rad_val;
+			compose_mom[idx] = valid ? tap_mom : vec4(0.0);
+		}
+		memoryBarrierShared();
+		barrier();
+		if (!in_range) {
+			return;
+		}
+		if (compose_any_valid == 0u) {
+			imageStore(slot_radiance, slot_pixel, vec4(0.0));
+			imageStore(slot_coverage, slot_pixel, vec4(0.0));
+			return;
+		}
+	} else if (!in_range) {
 		return;
 	}
 	ivec2 pixel = min(slot_pixel * rtgi.slot_scale, rtgi.screen_size - 1);
@@ -701,11 +818,13 @@ void main() {
 	}
 	vec3 position = rtgi_view_position(pixel, depth);
 	vec3 normal = rtgi_decode_normal(texelFetch(normal_roughness_texture, pixel, 0));
-	int scale = max(rtgi.scale, 1);
 	vec2 tap_position = (vec2(pixel) - float(scale / 2)) / float(scale);
 	ivec2 base = ivec2(floor(tap_position));
 	vec2 fraction = tap_position - vec2(base);
-	float tolerance = rtgi.depth_sigma * 0.01 * max(-position.z, 0.1) + 0.005;
+	vec2 inv_fraction = vec2(1.0) - fraction;
+	float inv_tol_log2 = 1.4426950408889634 / (rtgi.depth_sigma * 0.01 * max(-position.z, 0.1) + 0.005);
+	float center_plane_d = dot(normal, position);
+	bool has_normal_sigma = rtgi.normal_sigma > 0.0;
 
 	vec3 sum_radiance = vec3(0.0);
 	float sum_weight = 0.0;
@@ -718,30 +837,82 @@ void main() {
 	for (int k = 0; k < 4; k++) {
 		ivec2 offset = ivec2(k & 1, k >> 1);
 		ivec2 tap = base + offset;
-		float bilinear = (offset.x == 1 ? fraction.x : 1.0 - fraction.x) * (offset.y == 1 ? fraction.y : 1.0 - fraction.y);
-		if (any(lessThan(tap, ivec2(0))) || any(greaterThanEqual(tap, rtgi.trace_size))) {
+		float bilinear = (offset.x == 1 ? fraction.x : inv_fraction.x) * (offset.y == 1 ? fraction.y : inv_fraction.y);
+		if (any(greaterThanEqual(uvec2(tap), uvec2(rtgi.trace_size)))) {
 			continue;
 		}
 		sum_bilinear += bilinear;
-		vec4 tap_geometry = texelFetch(geo_position_texture, tap, 0);
-		vec4 tap_history = texelFetch(history_texture, tap, 0);
-		if (tap_geometry.w < 0.5 || tap_history.a <= 0.0) {
+		if (bilinear <= 1e-5) {
 			continue;
 		}
-		vec3 tap_normal = rtgi_decode_normal(texelFetch(geo_normal_texture, tap, 0));
-		float plane_distance = abs(dot(normal, position - tap_geometry.xyz));
-		float w = bilinear * exp(-plane_distance / tolerance) * pow(max(dot(normal, tap_normal), 0.0), rtgi.normal_sigma);
-		if (w <= 1e-5) {
-			continue;
+		if (use_lds) {
+			ivec2 rel = tap - lds_origin;
+			uint idx = uint(rel.y * 6 + rel.x);
+			vec4 tap_mom = compose_mom[idx];
+			if (tap_mom.w < 0.5) {
+				continue;
+			}
+			vec4 tap_geometry = compose_geo_pos[idx];
+			float plane_log2 = -abs(center_plane_d - dot(normal, tap_geometry.xyz)) * inv_tol_log2;
+			if (plane_log2 < -17.0) {
+				continue;
+			}
+			vec4 tap_norm_count = compose_norm_count[idx];
+			float w_exp = plane_log2;
+			if (has_normal_sigma) {
+				float ndot = dot(normal, tap_norm_count.xyz);
+				if (!(ndot > 0.0)) {
+					continue;
+				}
+				w_exp += log2(min(ndot, 1.0)) * rtgi.normal_sigma;
+			}
+			float w = bilinear * exp2(w_exp);
+			if (w <= 1e-5) {
+				continue;
+			}
+			vec4 tap_rad_val = compose_rad_val[idx];
+			sum_radiance += tap_rad_val.rgb * w;
+			sum_count += tap_norm_count.w * w;
+			sum_validity += tap_rad_val.a * w;
+			sum_m1 += tap_mom.x * w;
+			sum_m2 += tap_mom.y * w;
+			sum_confidence += tap_mom.z * w;
+			sum_weight += w;
+		} else {
+			vec4 tap_geometry = texelFetch(geo_position_texture, tap, 0);
+			if (tap_geometry.w < 0.5) {
+				continue;
+			}
+			vec4 tap_history = texelFetch(history_texture, tap, 0);
+			if (tap_history.a <= 0.0) {
+				continue;
+			}
+			float plane_log2 = -abs(center_plane_d - dot(normal, tap_geometry.xyz)) * inv_tol_log2;
+			if (plane_log2 < -17.0) {
+				continue;
+			}
+			float w_exp = plane_log2;
+			if (has_normal_sigma) {
+				vec3 tap_normal = rtgi_decode_normal(texelFetch(geo_normal_texture, tap, 0));
+				float ndot = dot(normal, tap_normal);
+				if (!(ndot > 0.0)) {
+					continue;
+				}
+				w_exp += log2(min(ndot, 1.0)) * rtgi.normal_sigma;
+			}
+			float w = bilinear * exp2(w_exp);
+			if (w <= 1e-5) {
+				continue;
+			}
+			sum_radiance += texelFetch(filter_input, tap, 0).rgb * w;
+			sum_count += tap_history.a * w;
+			vec4 tap_moments = texelFetch(moments_texture, tap, 0);
+			sum_validity += tap_moments.z * w;
+			sum_m1 += tap_moments.x * w;
+			sum_m2 += tap_moments.y * w;
+			sum_confidence += tap_moments.w * w;
+			sum_weight += w;
 		}
-		sum_radiance += texelFetch(filter_input, tap, 0).rgb * w;
-		sum_count += tap_history.a * w;
-		vec4 tap_moments = texelFetch(moments_texture, tap, 0);
-		sum_validity += tap_moments.z * w;
-		sum_m1 += tap_moments.x * w;
-		sum_m2 += tap_moments.y * w;
-		sum_confidence += tap_moments.w * w;
-		sum_weight += w;
 	}
 	if (sum_weight <= 1e-5 || sum_bilinear <= 1e-5) {
 		imageStore(slot_radiance, slot_pixel, vec4(0.0));
