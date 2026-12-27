@@ -249,7 +249,7 @@ void VisbufGeometryPool::_start_step_changes_locked() {
 	while (step_changes.size() < MOST_CHANGES && choice.queue_at < choice.queue.size()) {
 		const VisbufStepChooser::Change &wanted = choice.queue[choice.queue_at++];
 		StepTree *tree = _find_step_tree_locked(wanted);
-		if (!tree || tree->change || (tree->step == wanted.step && !tree->is_mixed) || frame < tree->next_retry_frame) {
+		if (!tree || tree->change || tree->read_permanently_failed || (tree->step == wanted.step && !tree->is_mixed) || frame < tree->next_retry_frame) {
 			continue;
 		}
 		StepChange *change = memnew(StepChange);
@@ -388,6 +388,7 @@ bool VisbufGeometryPool::prepare_steps() {
 					static constexpr uint64_t RETRY_BASE_FRAMES = 30u;
 					tree.read_failures++;
 					if (change.read_unrecoverable || tree.read_failures >= MAX_READ_FAILURES) {
+						tree.read_permanently_failed = true;
 						step_choice->chooser.remove_tree(change.tree);
 					} else {
 						tree.next_retry_frame = frame + (RETRY_BASE_FRAMES << (tree.read_failures - 1u));

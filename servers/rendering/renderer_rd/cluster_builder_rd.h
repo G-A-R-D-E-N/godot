@@ -363,8 +363,10 @@ public:
 			e.touches_near = depth - box_depth < z_near;
 		} else {
 			// Contains camera inside box.
-			if (Math::is_zero_approx(xform.basis.determinant())) {
-				e.touches_near = false;
+			const double basis_scale = double(xform.basis.get_column(0).length()) * double(xform.basis.get_column(1).length()) * double(xform.basis.get_column(2).length());
+			const double det = double(xform.basis.determinant());
+			if (basis_scale <= 0.0 || Math::abs(det) <= basis_scale * 1e-6) {
+				e.touches_near = depth - box_depth < z_near;
 			} else {
 				const Vector3 inside = xform.affine_inverse().xform(Vector3(0, 0, 0)).abs();
 				e.touches_near = inside.x < p_half_size.x && inside.y < p_half_size.y && inside.z < p_half_size.z;

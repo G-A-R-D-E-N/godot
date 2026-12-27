@@ -4250,7 +4250,11 @@ Error RenderingDeviceDriverVulkan::swap_chain_resize(CommandQueueID p_cmd_queue,
 	swap_create_info.presentMode = present_mode;
 	swap_create_info.clipped = true;
 	if (!uses_dxgi) {
-		err = device_functions.CreateSwapchainKHR(vk_device, &swap_create_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_SWAPCHAIN_KHR), &swap_chain->vk_swapchain);
+		VkSwapchainKHR new_swapchain = VK_NULL_HANDLE;
+		err = device_functions.CreateSwapchainKHR(vk_device, &swap_create_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_SWAPCHAIN_KHR), &new_swapchain);
+		if (err == VK_SUCCESS) {
+			swap_chain->vk_swapchain = new_swapchain;
+		}
 	}
 	if (err != VK_SUCCESS) {
 		_swap_chain_release(swap_chain);
@@ -4496,7 +4500,7 @@ RDD::FramebufferID RenderingDeviceDriverVulkan::swap_chain_acquire_framebuffer(C
 	}
 
 	if (swap_chain->image_index >= swap_chain->framebuffers.size()) {
-		_recreate_image_semaphore(command_queue, semaphore_index, true);
+		command_queue->pending_semaphores_for_execute.push_back(semaphore_index);
 		r_resize_required = true;
 		return FramebufferID();
 	}
