@@ -84,7 +84,7 @@ void OpenXROpenGLExtension::on_instance_created(const XrInstance p_instance) {
 
 bool OpenXROpenGLExtension::check_graphics_api_support(XrVersion p_desired_version) {
 	OpenXRAPI *openxr_api = OpenXRAPI::get_singleton();
-	ERR_FAIL_NULL_V(OpenXRAPI::get_singleton(), false);
+	ERR_FAIL_NULL_V(openxr_api, false);
 
 	XrSystemId system_id = openxr_api->get_system_id();
 	XrInstance instance = openxr_api->get_instance();
