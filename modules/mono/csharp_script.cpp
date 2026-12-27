@@ -1773,11 +1773,11 @@ void CSharpInstance::get_property_list(List<PropertyInfo> *r_properties) const {
 }
 
 Variant::Type CSharpInstance::get_property_type(const StringName &p_name, bool *r_is_valid) const {
-	if (script->member_info.has(p_name)) {
+	if (const PropertyInfo *prop = script->member_info.getptr(p_name)) {
 		if (r_is_valid) {
 			*r_is_valid = true;
 		}
-		return script->member_info[p_name].type;
+		return prop->type;
 	}
 
 	if (r_is_valid) {
@@ -2631,6 +2631,7 @@ void CSharpScript::update_script_class_info(Ref<CSharpScript> p_script) {
 	p_script->methods.clear();
 
 	p_script->methods.resize(methods_array.size());
+	CSharpMethodInfo *methods_ptr = p_script->methods.is_empty() ? nullptr : p_script->methods.ptrw();
 	int push_index = 0;
 
 	for (int i = 0; i < methods_array.size(); i++) {
@@ -2646,20 +2647,20 @@ void CSharpScript::update_script_class_info(Ref<CSharpScript> p_script) {
 		Array params = method_info_dict["params"];
 
 		for (int j = 0; j < params.size(); j++) {
-			Dictionary param = params[j];
+			const Dictionary param = params[j];
 
 			Variant::Type param_type = (Variant::Type)(int)param["type"];
 			PropertyInfo arg_info = PropertyInfo(param_type, (String)param["name"]);
 			arg_info.usage = (uint32_t)param["usage"];
-			if (param.has("class_name")) {
-				arg_info.class_name = (StringName)param["class_name"];
+			if (const Variant *cn = param.getptr("class_name")) {
+				arg_info.class_name = (StringName)*cn;
 			}
 			mi.arguments.push_back(arg_info);
 		}
 
 		mi.flags = (uint32_t)method_info_dict["flags"];
 
-		p_script->methods.set(push_index++, CSharpMethodInfo{ name, mi });
+		methods_ptr[push_index++] = CSharpMethodInfo{ name, mi };
 	}
 
 	// Event signals
@@ -2670,6 +2671,7 @@ void CSharpScript::update_script_class_info(Ref<CSharpScript> p_script) {
 
 	// Sigh... can't we just have capacity?
 	p_script->event_signals.resize(signals_dict.size());
+	EventSignalInfo *signals_ptr = p_script->event_signals.is_empty() ? nullptr : p_script->event_signals.ptrw();
 	push_index = 0;
 
 	for (const Variant *s = signals_dict.next(nullptr); s != nullptr; s = signals_dict.next(s)) {
@@ -2681,18 +2683,18 @@ void CSharpScript::update_script_class_info(Ref<CSharpScript> p_script) {
 		Array params = signals_dict[*s];
 
 		for (int i = 0; i < params.size(); i++) {
-			Dictionary param = params[i];
+			const Dictionary param = params[i];
 
 			Variant::Type param_type = (Variant::Type)(int)param["type"];
 			PropertyInfo arg_info = PropertyInfo(param_type, (String)param["name"]);
 			arg_info.usage = (uint32_t)param["usage"];
-			if (param.has("class_name")) {
-				arg_info.class_name = (StringName)param["class_name"];
+			if (const Variant *cn = param.getptr("class_name")) {
+				arg_info.class_name = (StringName)*cn;
 			}
 			mi.arguments.push_back(arg_info);
 		}
 
-		p_script->event_signals.set(push_index++, EventSignalInfo{ name, mi });
+		signals_ptr[push_index++] = EventSignalInfo{ name, mi };
 	}
 
 	p_script->base_script = base_script;

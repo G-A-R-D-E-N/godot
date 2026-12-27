@@ -52,15 +52,18 @@ Error GLTFDocumentExtensionTextureKTX::parse_image_data(Ref<GLTFState> p_state, 
 }
 
 Error GLTFDocumentExtensionTextureKTX::parse_texture_json(Ref<GLTFState> p_state, const Dictionary &p_texture_json, Ref<GLTFTexture> r_gltf_texture) {
-	if (!p_texture_json.has("extensions")) {
+	const Variant *ext_var = p_texture_json.getptr("extensions");
+	if (!ext_var) {
 		return OK;
 	}
-	const Dictionary &extensions = p_texture_json["extensions"];
-	if (!extensions.has("KHR_texture_basisu")) {
+	const Dictionary extensions = *ext_var;
+	const Variant *ktx_var = extensions.getptr("KHR_texture_basisu");
+	if (!ktx_var) {
 		return OK;
 	}
-	const Dictionary &texture_ktx = extensions["KHR_texture_basisu"];
-	ERR_FAIL_COND_V(!texture_ktx.has("source"), ERR_PARSE_ERROR);
-	r_gltf_texture->set_src_image(texture_ktx["source"]);
+	const Dictionary texture_ktx = *ktx_var;
+	const Variant *src_var = texture_ktx.getptr("source");
+	ERR_FAIL_NULL_V(src_var, ERR_PARSE_ERROR);
+	r_gltf_texture->set_src_image(*src_var);
 	return OK;
 }
