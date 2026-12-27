@@ -1107,6 +1107,7 @@ float history_target() {
 }
 
 uint result_slot = 0u;
+uint result_mass = 0u;
 float result_weight = 0.0;
 vec3 result_target = vec3(0.0);
 
@@ -1146,6 +1147,7 @@ void resample_reservoir(ivec2 p_pixel, uint p_cluster_offset, uint p_cluster_z) 
 		result_weight = weight;
 		result_target = pick == 0u ? own_target : other_target[0];
 	}
+	result_mass = mass;
 	imageStore(current_header, p_pixel, uvec4(reservoir_header(result_slot, mass), 0u, 0u, 0u));
 	imageStore(current_values, p_pixel, uvec4(floatBitsToUint(weight), floatBitsToUint(target), 0u, 0u));
 	atomicOr(tile_active, 1u);
@@ -1891,6 +1893,8 @@ void main() {
 				atomicAdd(lab_counts.finals[result_slot], 1u);
 #endif
 			}
+		} else if (result_mass == 0u || result_slot == 0u) {
+			write_sample(pixel, 0u, 0u, 0.0, 0.0, vec3(0.0));
 		}
 	} else {
 		for (uint k = 0u; k < tails; k++) {
