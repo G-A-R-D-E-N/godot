@@ -1001,7 +1001,7 @@ public:
 		if (multimesh == nullptr) {
 			return RID();
 		}
-		if (!multimesh->uniform_set_3d.is_valid()) {
+		if (!multimesh->uniform_set_3d.is_valid() || !RD::get_singleton()->uniform_set_is_valid(multimesh->uniform_set_3d)) {
 			if (!multimesh->buffer.is_valid()) {
 				return RID();
 			}
@@ -1022,7 +1022,7 @@ public:
 		if (multimesh == nullptr) {
 			return RID();
 		}
-		if (!multimesh->uniform_set_2d.is_valid()) {
+		if (!multimesh->uniform_set_2d.is_valid() || !RD::get_singleton()->uniform_set_is_valid(multimesh->uniform_set_2d)) {
 			if (!multimesh->buffer.is_valid()) {
 				return RID();
 			}
