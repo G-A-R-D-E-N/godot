@@ -265,13 +265,15 @@ Node *SceneState::_instantiate(GenEditState p_edit_state, LocalVector<DeferredNo
 
 	const NodeData *nd = &nodes[0];
 
-	Node **ret_nodes = (Node **)alloca(sizeof(Node *) * nc);
-	ret_nodes[0] = nullptr; // Sidesteps "maybe uninitialized" false-positives on GCC.
+	LocalVector<Node *> ret_nodes_vec;
+	ret_nodes_vec.resize_initialized(static_cast<uint32_t>(nc));
+	Node **ret_nodes = ret_nodes_vec.ptr();
 
+	LocalVector<uint32_t> child_counts_vec;
 	uint32_t *child_counts = nullptr;
 	if (nc > 16) {
-		child_counts = (uint32_t *)alloca(sizeof(uint32_t) * nc);
-		memset(child_counts, 0, sizeof(uint32_t) * nc);
+		child_counts_vec.resize_initialized(static_cast<uint32_t>(nc));
+		child_counts = child_counts_vec.ptr();
 		for (int i = 1; i < nc; i++) {
 			const int p = nd[i].parent;
 			if (!(p & FLAG_ID_IS_PATH) && p >= 0 && p < nc) {
