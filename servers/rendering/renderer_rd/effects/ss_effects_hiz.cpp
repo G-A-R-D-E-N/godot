@@ -175,9 +175,9 @@ uint32_t SSEffects::_unified_hiz_mipmaps(const Size2i &p_size) {
 	return mipmaps;
 }
 
-void SSEffects::_dispatch_hiz_mip_chain(Ref<RenderSceneBuffersRD> p_render_buffers, const StringName &p_context, const Size2i &p_size, uint32_t p_mipmaps, bool p_half_size, bool p_minmax, RID p_nearest_sampler, bool p_from_depth) {
+bool SSEffects::_dispatch_hiz_mip_chain(Ref<RenderSceneBuffersRD> p_render_buffers, const StringName &p_context, const Size2i &p_size, uint32_t p_mipmaps, bool p_half_size, bool p_minmax, RID p_nearest_sampler, bool p_from_depth) {
 	UniformSetCacheRD *uniform_set_cache = UniformSetCacheRD::get_singleton();
-	ERR_FAIL_NULL(uniform_set_cache);
+	ERR_FAIL_NULL_V(uniform_set_cache, false);
 
 	const uint32_t view_count = p_render_buffers->get_view_count();
 	const int32_t dual_mode = p_minmax ? SCREEN_SPACE_REFLECTION_HIZ_MINMAX_DUAL : SCREEN_SPACE_REFLECTION_HIZ_DUAL;
@@ -200,6 +200,9 @@ void SSEffects::_dispatch_hiz_mip_chain(Ref<RenderSceneBuffersRD> p_render_buffe
 					? p_render_buffers->get_depth_texture(v)
 					: p_render_buffers->get_texture_slice(p_context, RB_HIZ, v, m - 1);
 			RID dest = p_render_buffers->get_texture_slice(p_context, RB_HIZ, v, m);
+			if (source.is_null() || dest.is_null()) {
+				return false;
+			}
 
 			const bool in_tail = p_minmax && !from_depth && m + 1 < p_mipmaps && push_constant.screen_size[0] <= 16 && push_constant.screen_size[1] <= 16;
 			const bool in_tiles = p_from_depth && !from_depth && !in_tail && m + 3 < p_mipmaps;
@@ -211,14 +214,22 @@ void SSEffects::_dispatch_hiz_mip_chain(Ref<RenderSceneBuffersRD> p_render_buffe
 				RID dest3 = (tail_count >= 3u) ? p_render_buffers->get_texture_slice(p_context, RB_HIZ, v, m + 2) : dest;
 				RID dest4 = (tail_count >= 4u) ? p_render_buffers->get_texture_slice(p_context, RB_HIZ, v, m + 3) : dest;
 				RID hiz_shader = ssr.hiz_shader.version_get_shader(ssr.hiz_shader_version, tail_mode);
+				RID hiz_pipeline = ssr.hiz_pipelines[tail_mode].get_rid();
+				if (dest2.is_null() || dest3.is_null() || dest4.is_null() || hiz_shader.is_null() || hiz_pipeline.is_null() || !RD::get_singleton()->compute_pipeline_is_valid(hiz_pipeline)) {
+					return false;
+				}
 				RD::Uniform u_source(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, p_nearest_sampler, source);
 				RD::Uniform u_dest(RD::UNIFORM_TYPE_IMAGE, 1, dest);
 				RD::Uniform u_dest2(RD::UNIFORM_TYPE_IMAGE, 2, dest2);
 				RD::Uniform u_dest3(RD::UNIFORM_TYPE_IMAGE, 3, dest3);
 				RD::Uniform u_dest4(RD::UNIFORM_TYPE_IMAGE, 4, dest4);
+				const RID uniform_set = uniform_set_cache->get_cache(hiz_shader, 0, u_source, u_dest, u_dest2, u_dest3, u_dest4);
+				if (uniform_set.is_null()) {
+					return false;
+				}
 				RD::ComputeListID compute_list = RD::get_singleton()->compute_list_begin();
-				RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, ssr.hiz_pipelines[tail_mode].get_rid());
-				RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(hiz_shader, 0, u_source, u_dest, u_dest2, u_dest3, u_dest4), 0);
+				RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, hiz_pipeline);
+				RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set, 0);
 				RD::get_singleton()->compute_list_set_push_constant(compute_list, &push_constant, sizeof(push_constant));
 				RD::get_singleton()->compute_list_dispatch(compute_list, in_tiles ? MAX(1, p_size.width >> (m + 3)) : 1, in_tiles ? MAX(1, p_size.height >> (m + 3)) : 1, 1);
 				RD::get_singleton()->compute_list_end();
@@ -231,12 +242,20 @@ void SSEffects::_dispatch_hiz_mip_chain(Ref<RenderSceneBuffersRD> p_render_buffe
 			if (m + 1 < p_mipmaps && src_size.width >= 4 && src_size.height >= 4 && (src_size.width & 3) == 0 && (src_size.height & 3) == 0) {
 				RID dest2 = p_render_buffers->get_texture_slice(p_context, RB_HIZ, v, m + 1);
 				RID hiz_shader = ssr.hiz_shader.version_get_shader(ssr.hiz_shader_version, first_mode + dual_mode);
+				RID hiz_pipeline = ssr.hiz_pipelines[first_mode + dual_mode].get_rid();
+				if (dest2.is_null() || hiz_shader.is_null() || hiz_pipeline.is_null() || !RD::get_singleton()->compute_pipeline_is_valid(hiz_pipeline)) {
+					return false;
+				}
 				RD::Uniform u_source(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, p_nearest_sampler, source);
 				RD::Uniform u_dest(RD::UNIFORM_TYPE_IMAGE, 1, dest);
 				RD::Uniform u_dest2(RD::UNIFORM_TYPE_IMAGE, 2, dest2);
+				const RID uniform_set = uniform_set_cache->get_cache(hiz_shader, 0, u_source, u_dest, u_dest2);
+				if (uniform_set.is_null()) {
+					return false;
+				}
 				RD::ComputeListID compute_list = RD::get_singleton()->compute_list_begin();
-				RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, ssr.hiz_pipelines[first_mode + dual_mode].get_rid());
-				RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(hiz_shader, 0, u_source, u_dest, u_dest2), 0);
+				RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, hiz_pipeline);
+				RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set, 0);
 				RD::get_singleton()->compute_list_set_push_constant(compute_list, &push_constant, sizeof(push_constant));
 				RD::get_singleton()->compute_list_dispatch(compute_list, (push_constant.screen_size[0] + 15) / 16, (push_constant.screen_size[1] + 15) / 16, 1);
 				RD::get_singleton()->compute_list_end();
@@ -246,17 +265,26 @@ void SSEffects::_dispatch_hiz_mip_chain(Ref<RenderSceneBuffersRD> p_render_buffe
 
 			const int32_t hiz_mode = first_mode + _odd_mode(src_size, def_mode, odd_w_mode, odd_h_mode, odd_wh_mode);
 			RID hiz_shader = ssr.hiz_shader.version_get_shader(ssr.hiz_shader_version, hiz_mode);
+			RID hiz_pipeline = ssr.hiz_pipelines[hiz_mode].get_rid();
+			if (hiz_shader.is_null() || hiz_pipeline.is_null() || !RD::get_singleton()->compute_pipeline_is_valid(hiz_pipeline)) {
+				return false;
+			}
 			RD::Uniform u_source(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, p_nearest_sampler, source);
 			RD::Uniform u_dest(RD::UNIFORM_TYPE_IMAGE, 1, dest);
+			const RID uniform_set = uniform_set_cache->get_cache(hiz_shader, 0, u_source, u_dest);
+			if (uniform_set.is_null()) {
+				return false;
+			}
 
 			RD::ComputeListID compute_list = RD::get_singleton()->compute_list_begin();
-			RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, ssr.hiz_pipelines[hiz_mode].get_rid());
-			RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(hiz_shader, 0, u_source, u_dest), 0);
+			RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, hiz_pipeline);
+			RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set, 0);
 			RD::get_singleton()->compute_list_set_push_constant(compute_list, &push_constant, sizeof(push_constant));
 			RD::get_singleton()->compute_list_dispatch_threads(compute_list, push_constant.screen_size[0], push_constant.screen_size[1], 1);
 			RD::get_singleton()->compute_list_end();
 		}
 	}
+	return true;
 }
 
 void SSEffects::_ensure_unified_half_normal_roughness(Ref<RenderSceneBuffersRD> p_render_buffers, const Size2i &p_size, const RID *p_normal_roughness_slices, RID p_nearest_sampler, bool p_write_depth, const char *p_label) {
@@ -422,18 +450,30 @@ bool SSEffects::build_unified_hiz(Ref<RenderSceneBuffersRD> p_render_buffers, bo
 		RID dst_mip0 = p_render_buffers->get_texture_slice(RB_SCOPE_UNIFIED_HIZ, RB_HIZ, v, 0);
 		RD::Uniform u_source(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, nearest_sampler, src_depth);
 		RD::Uniform u_dest(RD::UNIFORM_TYPE_IMAGE, 1, dst_mip0);
+		const RID copy_pipeline = ssr.hiz_pipelines[SCREEN_SPACE_REFLECTION_HIZ_MINMAX_COPY].get_rid();
+		const RID copy_uniform_set = uniform_set_cache->get_cache(copy_shader, 0, u_source, u_dest);
+		if (copy_pipeline.is_null() || !RD::get_singleton()->compute_pipeline_is_valid(copy_pipeline) || copy_uniform_set.is_null()) {
+			RD::get_singleton()->draw_command_end_label();
+			invalidate_unified_cache();
+			return false;
+		}
 
 		RD::ComputeListID compute_list = RD::get_singleton()->compute_list_begin();
-		RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, ssr.hiz_pipelines[SCREEN_SPACE_REFLECTION_HIZ_MINMAX_COPY].get_rid());
-		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(copy_shader, 0, u_source, u_dest), 0);
+		RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, copy_pipeline);
+		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, copy_uniform_set, 0);
 		RD::get_singleton()->compute_list_set_push_constant(compute_list, &push_constant, sizeof(push_constant));
 		RD::get_singleton()->compute_list_dispatch_threads(compute_list, size.width, size.height, 1);
 		RD::get_singleton()->compute_list_end();
 	}
 
-	_dispatch_hiz_mip_chain(p_render_buffers, RB_SCOPE_UNIFIED_HIZ, size, mipmaps, false, true, nearest_sampler, from_depth);
+	const bool mip_chain_ok = _dispatch_hiz_mip_chain(p_render_buffers, RB_SCOPE_UNIFIED_HIZ, size, mipmaps, false, true, nearest_sampler, from_depth);
 
 	RD::get_singleton()->draw_command_end_label();
+
+	if (!mip_chain_ok) {
+		invalidate_unified_cache();
+		return false;
+	}
 
 	p_render_buffers->set_hiz_metadata(size, mipmaps, view_count, !from_depth, gives_half_size);
 	wanted.valid = p_depth_is_finished && !from_depth;

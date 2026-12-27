@@ -517,27 +517,36 @@ void TextureStreaming::_feedback_frame_done_callback_render_thread() {
 	}
 
 	if (current_feedback_buffer.is_null()) {
-		WARN_PRINT("TextureStreaming _feedback_frame_done_callback called with invalid feedback buffer RID.");
+		current_feedback_buffer = _feedback_buffer_get_next();
+		if (current_feedback_buffer.is_null()) {
+			WARN_PRINT("TextureStreaming _feedback_frame_done_callback called with invalid feedback buffer RID.");
+			feedback_buffer_last_submit_ticks = current_ticks;
+		}
 		return;
 	}
 
-	// Try to get a new buffer for the next frame
-	RID next_buffer = _feedback_buffer_get_next();
-	if (next_buffer.is_null()) {
-		print_verbose("TextureStreaming _feedback_frame_done_callback called but no feedback buffers are available.");
-		feedback_buffer_last_submit_ticks = current_ticks; //
-		return;
-	}
-
-	// Submit the current feedback buffer
 	MaterialFeedbackBuffer *mb = feedback_buffer_owner.get_or_null(current_feedback_buffer);
 	if (!mb || mb->buffer.is_null() || mb->buffer_size == 0) {
 		WARN_PRINT("TextureStreaming _feedback_frame_done_callback called with invalid feedback buffer.");
 		feedback_buffer_last_submit_ticks = current_ticks;
 		return;
 	}
-	RD::get_singleton()->buffer_get_data_async(mb->buffer, callable_mp(this, &TextureStreaming::_feedback_handle_data).bind(current_feedback_buffer));
+
+	// Acquire the replacement buffer only after validating the active one.
+	RID next_buffer = _feedback_buffer_get_next();
+	if (next_buffer.is_null()) {
+		print_verbose("TextureStreaming _feedback_frame_done_callback called but no feedback buffers are available.");
+		feedback_buffer_last_submit_ticks = current_ticks;
+		return;
+	}
+
+	const Error err = RD::get_singleton()->buffer_get_data_async(mb->buffer, callable_mp(this, &TextureStreaming::_feedback_handle_data).bind(current_feedback_buffer));
 	feedback_buffer_last_submit_ticks = current_ticks;
+	if (err != OK) {
+		MutexLock lock(buffer_pool_mutex);
+		buffer_pool.push_back(next_buffer);
+		return;
+	}
 
 	// Swap to the next buffer
 	current_feedback_buffer = next_buffer;
@@ -571,9 +580,23 @@ RID TextureStreaming::_feedback_buffer_get_next() {
 
 	RID buffer;
 	if (buffer_pool.size() > 0) {
-		// Use a buffer from the pool
 		buffer = buffer_pool[buffer_pool.size() - 1];
 		buffer_pool.remove_at(buffer_pool.size() - 1);
+	} else if (feedback_buffer_owner.get_rid_count() < 3) {
+		buffer = feedback_buffer_owner.allocate_rid();
+		MaterialFeedbackBuffer materialFeedbackBuffer;
+		materialFeedbackBuffer.buffer_size = 0;
+		materialFeedbackBuffer.self = buffer;
+		feedback_buffer_owner.initialize_rid(buffer, materialFeedbackBuffer);
+		MaterialFeedbackBuffer *mb = feedback_buffer_owner.get_or_null(buffer);
+		if (!mb || !mb->resize()) {
+			feedback_buffer_owner.free(buffer);
+			return RID();
+		}
+		mb->clear();
+		RD::get_singleton()->set_resource_name(mb->buffer, "MaterialFeedbackBuffer_" + itos(buffer.get_id()));
+		mb->turn = ++feedback_turn;
+		return buffer;
 	}
 
 	if (buffer.is_valid()) {

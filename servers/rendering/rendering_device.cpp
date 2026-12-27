@@ -7630,11 +7630,15 @@ void RenderingDevice::compute_list_bind_compute_pipeline(ComputeListID p_list, R
 		compute_list.state.pipeline_shader = RID();
 		compute_list.state.pipeline_shader_driver_id = RDD::ShaderID();
 		compute_list.state.pipeline_shader_layout_hash = 0;
+		compute_list.state.pipeline_push_constant_size = 0;
+		compute_list.state.push_constant_size = 0;
 		compute_list.state.local_group_size[0] = 0;
 		compute_list.state.local_group_size[1] = 0;
 		compute_list.state.local_group_size[2] = 0;
 #ifdef DEBUG_ENABLED
 		compute_list.validation.pipeline_active = false;
+		compute_list.validation.pipeline_push_constant_size = 0;
+		compute_list.validation.pipeline_push_constant_supplied = false;
 #endif
 		ERR_FAIL_MSG("Invalid compute pipeline.");
 	}
@@ -7756,6 +7760,7 @@ void RenderingDevice::compute_list_set_push_constant(ComputeListID p_list, const
 
 	ERR_FAIL_COND(p_list != ID_TYPE_COMPUTE_LIST);
 	ERR_FAIL_COND(!compute_list.active);
+	ERR_FAIL_COND_MSG(compute_list.state.pipeline.is_null() || !compute_list.state.pipeline_shader_driver_id, "No valid compute pipeline was set before attempting to set push constants.");
 	ERR_FAIL_COND_MSG(p_data_size > MAX_PUSH_CONSTANT_SIZE, "Push constants can't be bigger than 128 bytes to maintain compatibility.");
 
 #ifdef DEBUG_ENABLED
@@ -7779,6 +7784,7 @@ void RenderingDevice::compute_list_dispatch(ComputeListID p_list, uint32_t p_x_g
 
 	ERR_FAIL_COND(p_list != ID_TYPE_COMPUTE_LIST);
 	ERR_FAIL_COND(!compute_list.active);
+	ERR_FAIL_COND_MSG(compute_list.state.pipeline.is_null() || !compute_list.state.pipeline_shader_driver_id, "No valid compute pipeline was set before attempting to draw.");
 
 #ifdef DEBUG_ENABLED
 	ERR_FAIL_COND_MSG(p_x_groups == 0, "Dispatch amount of X compute groups (" + itos(p_x_groups) + ") is zero.");
@@ -7861,6 +7867,7 @@ void RenderingDevice::compute_list_dispatch_indirect(ComputeListID p_list, RID p
 
 	ERR_FAIL_COND(p_list != ID_TYPE_COMPUTE_LIST);
 	ERR_FAIL_COND(!compute_list.active);
+	ERR_FAIL_COND_MSG(compute_list.state.pipeline.is_null() || !compute_list.state.pipeline_shader_driver_id, "No valid compute pipeline was set before attempting to draw.");
 
 	Buffer *buffer = storage_buffer_owner.get_or_null(p_buffer);
 	ERR_FAIL_NULL(buffer);

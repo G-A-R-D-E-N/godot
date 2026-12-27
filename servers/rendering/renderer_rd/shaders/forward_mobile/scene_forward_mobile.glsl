@@ -1440,7 +1440,9 @@ void main() {
 			uint subgroup_max_mip = subgroupMax(required_mip);
 			if (subgroupElect()) {
 				const uint material_feedback_index = instances.data[draw_call.instance_index].material_feedback_index;
-				atomicMax(material_feedback.data[material_feedback_index], subgroup_max_mip);
+				if (material_feedback_index < uint(material_feedback.data.length())) {
+					atomicMax(material_feedback.data[material_feedback_index], subgroup_max_mip);
+				}
 			}
 		}
 	}

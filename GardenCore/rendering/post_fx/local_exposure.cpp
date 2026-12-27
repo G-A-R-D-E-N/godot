@@ -163,6 +163,12 @@ void LocalExposure::Buffers::free_data() {
 	result = RID();
 }
 
+bool LocalExposure::Buffers::is_complete() const {
+	return log_luminance.is_valid() && wide.is_valid() && median.is_valid() &&
+			grid[0].is_valid() && grid[1].is_valid() &&
+			history[0].is_valid() && history[1].is_valid();
+}
+
 bool LocalExposure::Buffers::start_update(bool p_can_skip, uint32_t p_settings_hash, uint64_t p_frame, double &r_time) {
 	const bool follows_last_picture = result.is_valid() && p_frame == last_frame + 1;
 	const bool same_settings = settings_hash == p_settings_hash;
@@ -181,15 +187,20 @@ bool LocalExposure::Buffers::start_update(bool p_can_skip, uint32_t p_settings_h
 
 Ref<LocalExposure::Buffers> LocalExposure::get_buffers(Ref<RenderSceneBuffersRD> p_render_buffers) {
 	if (p_render_buffers->has_custom_data(RB_LOCAL_EXPOSURE_BUFFERS)) {
-		return p_render_buffers->get_custom_data(RB_LOCAL_EXPOSURE_BUFFERS);
+		Ref<Buffers> existing = p_render_buffers->get_custom_data(RB_LOCAL_EXPOSURE_BUFFERS);
+		if (existing.is_valid() && !existing->is_complete()) {
+			existing->configure(p_render_buffers.ptr());
+		}
+		if (existing.is_null() || !existing->is_complete()) {
+			return Ref<Buffers>();
+		}
+		return existing;
 	}
 
 	Ref<Buffers> buffers;
 	buffers.instantiate();
 	buffers->configure(p_render_buffers.ptr());
-	if (buffers->log_luminance.is_null() || buffers->wide.is_null() || buffers->median.is_null() ||
-			buffers->grid[0].is_null() || buffers->grid[1].is_null() ||
-			buffers->history[0].is_null() || buffers->history[1].is_null()) {
+	if (!buffers->is_complete()) {
 		buffers->free_data();
 		return Ref<Buffers>();
 	}
