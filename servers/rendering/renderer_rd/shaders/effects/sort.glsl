@@ -79,15 +79,15 @@ void main() {
 	barrier();
 
 	// Bitonic sort
-	for (int nMergeSize = 2; nMergeSize <= SORT_SIZE; nMergeSize = nMergeSize * 2) {
-		for (int nMergeSubSize = nMergeSize >> 1; nMergeSubSize > 0; nMergeSubSize = nMergeSubSize >> 1) {
+	for (int nMergeSize = 2; nMergeSize <= SORT_SIZE; nMergeSize <<= 1) {
+		for (int nMergeSubSize = nMergeSize >> 1; nMergeSubSize > 0; nMergeSubSize >>= 1) {
 			for (i = 0; i < ITERATIONS; ++i) {
 				int tmp_index = int(GI + NUM_THREADS * i);
 				int index_low = tmp_index & (nMergeSubSize - 1);
-				int index_high = 2 * (tmp_index - index_low);
+				int index_high = (tmp_index - index_low) << 1;
 				int index = index_high + index_low;
 
-				int nSwapElem = nMergeSubSize == nMergeSize >> 1 ? index_high + (2 * nMergeSubSize - 1) - index_low : index_high + nMergeSubSize + index_low;
+				int nSwapElem = nMergeSubSize == (nMergeSize >> 1) ? index_high + ((nMergeSubSize << 1) - 1) - index_low : index_high + nMergeSubSize + index_low;
 				if (nSwapElem < numElementsInThreadGroup) {
 					vec2 a = g_LDS[index];
 					vec2 b = g_LDS[nSwapElem];
@@ -114,25 +114,15 @@ void main() {
 
 #ifdef MODE_SORT_STEP
 
-	uvec3 Gid = gl_WorkGroupID;
-	uvec3 GTid = gl_LocalInvocationID;
+	uint localID = (gl_WorkGroupID.x << 8u) + gl_LocalInvocationID.x;
 
-	ivec4 tgp;
+	uint index_low = localID & uint(params.job_params.x - 1);
+	uint index_high = (localID - index_low) << 1u;
 
-	tgp.x = int(Gid.x) * 256;
-	tgp.y = 0;
-	tgp.z = int(params.total_elements);
-	tgp.w = min(512, max(0, tgp.z - int(Gid.x) * 512));
+	uint index = index_high + index_low;
+	uint nSwapElem = index_high + uint(params.job_params.y + params.job_params.z * int(index_low));
 
-	uint localID = int(tgp.x) + GTid.x; // calculate threadID within this sortable-array
-
-	uint index_low = localID & (params.job_params.x - 1);
-	uint index_high = 2 * (localID - index_low);
-
-	uint index = tgp.y + index_high + index_low;
-	uint nSwapElem = tgp.y + index_high + params.job_params.y + params.job_params.z * index_low;
-
-	if (nSwapElem < tgp.y + tgp.z) {
+	if (nSwapElem < params.total_elements) {
 		vec2 a = sort_buffer.data[index];
 		vec2 b = sort_buffer.data[nSwapElem];
 
@@ -173,10 +163,10 @@ void main() {
 	barrier();
 
 	// sort threadgroup shared memory
-	for (int nMergeSubSize = SORT_SIZE >> 1; nMergeSubSize > 0; nMergeSubSize = nMergeSubSize >> 1) {
+	for (int nMergeSubSize = SORT_SIZE >> 1; nMergeSubSize > 0; nMergeSubSize >>= 1) {
 		int tmp_index = int(GI);
 		int index_low = tmp_index & (nMergeSubSize - 1);
-		int index_high = 2 * (tmp_index - index_low);
+		int index_high = (tmp_index - index_low) << 1;
 		int index = index_high + index_low;
 
 		int nSwapElem = index_high + nMergeSubSize + index_low;
