@@ -2114,7 +2114,8 @@ void RenderForwardClustered::_select_local_contact_shadows(RenderDataRD *p_rende
 		}
 	};
 
-	LocalVector<Candidate> candidates;
+	thread_local LocalVector<Candidate> candidates;
+	candidates.clear();
 	for (uint32_t i = 0; i < p_render_data->lights->size(); i++) {
 		RID instance = (*p_render_data->lights)[i];
 		RID base = light_storage->light_instance_get_base_light(instance);
@@ -3366,7 +3367,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 			BitField<RD::DrawFlags> opaque_draw_flags = RD::DrawFlags(load_color ? RD::DRAW_DEFAULT_ALL : RD::DRAW_CLEAR_COLOR_ALL) | (depth_pre_pass ? RD::DRAW_DEFAULT_ALL : RD::DRAW_CLEAR_DEPTH);
 			const bool swapped_motion_stays = load_color && GLOBAL_GET_CACHED(bool, "rendering/anti_aliasing/quality/taa_swap_motion");
 			if ((RenderSceneBuffersRD::get_temporal_metadata() || swapped_motion_stays) && (opaque_color_pass_flags & COLOR_PASS_FLAG_MOTION_VECTORS)) {
-				RD::get_singleton()->draw_list_begin(rb_data->get_velocity_only_fb(), RD::DRAW_CLEAR_ALL, Vector<Color>({ Color(0, 0, 0, 0) }));
+				RD::get_singleton()->draw_list_begin(rb_data->get_velocity_only_fb(), RD::DRAW_CLEAR_ALL, zero_clear_color_1);
 				RD::get_singleton()->draw_list_end();
 				opaque_draw_flags.clear_flag(RD::DrawFlags(RD::DRAW_CLEAR_COLOR_0 << ((opaque_color_pass_flags & COLOR_PASS_FLAG_SEPARATE_SPECULAR) ? 2 : 1)));
 			}
@@ -3402,8 +3403,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 				if (skin_color_pass_flags & COLOR_PASS_FLAG_SSS_RADIUS) {
 					skin_draw_flags |= (skin_color_pass_flags & COLOR_PASS_FLAG_MOTION_VECTORS) ? RD::DRAW_CLEAR_COLOR_4 : RD::DRAW_CLEAR_COLOR_2;
 				}
-				const Vector<Color> skin_clear = { Color(0, 0, 0, 0), Color(0, 0, 0, 0), Color(0, 0, 0, 0), Color(0, 0, 0, 0), Color(0, 0, 0, 0) };
-				_render_list_with_draw_list(&skin_params, rb_data->get_color_pass_fb(skin_color_pass_flags), RD::DrawFlags(skin_draw_flags), skin_clear, 0.0f, 0u, p_render_data->render_region);
+				_render_list_with_draw_list(&skin_params, rb_data->get_color_pass_fb(skin_color_pass_flags), RD::DrawFlags(skin_draw_flags), zero_clear_color_5, 0.0f, 0u, p_render_data->render_region);
 			}
 		}
 
@@ -3422,9 +3422,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 					RD::get_singleton()->texture_clear(rb->get_texture(RB_SCOPE_BUFFERS, RB_TEX_REACTIVE), Color(0, 0, 0, 0), 0, 1, 0, rb->get_view_count());
 				}
 			} else {
-				Vector<Color> motion_vector_clear_colors;
-				motion_vector_clear_colors.push_back(Color(-1, -1, 0, 0));
-				RD::get_singleton()->draw_list_begin(rb_data->get_velocity_only_fb(), RD::DRAW_CLEAR_ALL, motion_vector_clear_colors);
+				RD::get_singleton()->draw_list_begin(rb_data->get_velocity_only_fb(), RD::DRAW_CLEAR_ALL, motion_neg_one_clear_color);
 				RD::get_singleton()->draw_list_end();
 			}
 		}
@@ -3579,9 +3577,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		// Canvas background mode does not clear the color buffer, but copies over it. If screen-space specular effects are enabled and the background is blank,
 		// this results in ghosting due to the separate specular buffer copy. Need to explicitly clear the specular buffer once we're done with it to fix it.
 		RENDER_TIMESTAMP("Clear Separate Specular (Canvas Background Mode)");
-		Vector<Color> blank_clear_color;
-		blank_clear_color.push_back(Color(0.0, 0.0, 0.0));
-		RD::get_singleton()->draw_list_begin(rb_data->get_specular_only_fb(), RD::DRAW_CLEAR_ALL, blank_clear_color);
+		RD::get_singleton()->draw_list_begin(rb_data->get_specular_only_fb(), RD::DRAW_CLEAR_ALL, black_clear_color_1);
 		RD::get_singleton()->draw_list_end();
 	}
 
@@ -3596,7 +3592,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		}
 		fade_params.pass_mode = PASS_MODE_COLOR;
 		fade_params.render_pass_uniform_set = _setup_render_pass_uniform_set(RENDER_LIST_FADE, p_render_data, is_multiview, radiance_texture, samplers, opaque_pass_uniform_buffer_index, true);
-		_render_list_with_draw_list(&fade_params, fade_layer_framebuffer, RD::DRAW_CLEAR_COLOR_0, Vector<Color>({ Color(0, 0, 0, 0) }), 0.0f, 0u, p_render_data->render_region);
+		_render_list_with_draw_list(&fade_params, fade_layer_framebuffer, RD::DRAW_CLEAR_COLOR_0, zero_clear_color_1, 0.0f, 0u, p_render_data->render_region);
 		copy_effects->blend_to_fb(rb->get_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_FADE_LAYER), color_only_framebuffer, Rect2i(Point2i(), rb->get_internal_size()));
 		RD::get_singleton()->draw_command_end_label();
 	}
@@ -4429,7 +4425,8 @@ void RenderForwardClustered::_render_shadow_end() {
 	}
 	light_storage->directional_shadow_restore_tiles();
 
-	LocalVector<Rect2i> copy_parts;
+	thread_local LocalVector<Rect2i> copy_parts;
+	copy_parts.clear();
 	const SceneState::ShadowPass *copies = nullptr;
 	for (SceneState::ShadowPass &shadow_pass : scene_state.shadow_passes) {
 		if (shadow_pass.copy_together) {
@@ -4988,55 +4985,72 @@ RID RenderForwardClustered::_setup_render_pass_uniform_set(RenderListType p_rend
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 6, dir_shadow.is_valid() ? dir_shadow : texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_DEPTH)));
 	}
 	{
-		Vector<RID> textures;
-		textures.resize(scene_state.max_lightmaps * 2);
-
 		RID default_tex = texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_WHITE);
-		for (uint32_t i = 0; i < scene_state.max_lightmaps * 2; i++) {
-			uint32_t current_lightmap_index = i < scene_state.max_lightmaps ? i : i - scene_state.max_lightmaps;
-
-			if (p_render_data && current_lightmap_index < p_render_data->lightmaps->size()) {
-				RID base = light_storage->lightmap_instance_get_lightmap((*p_render_data->lightmaps)[current_lightmap_index]);
-				RID texture;
-
-				if (i < scene_state.max_lightmaps) {
-					// Lightmap
-					texture = light_storage->lightmap_get_texture(base);
-				} else {
-					// Shadowmask
-					texture = light_storage->shadowmask_get_texture(base);
+		const uint32_t lm_slots = scene_state.max_lightmaps * 2;
+		if (!p_render_data || !p_render_data->lightmaps || p_render_data->lightmaps->size() == 0) {
+			if (uint32_t(default_lightmap_textures_cache.size()) != lm_slots || default_lightmap_tex_cached != default_tex) {
+				default_lightmap_textures_cache.resize(lm_slots);
+				RID *w = default_lightmap_textures_cache.ptrw();
+				for (uint32_t i = 0; i < lm_slots; i++) {
+					w[i] = default_tex;
 				}
-
-				if (texture.is_valid()) {
-					RID rd_texture = texture_storage->texture_get_rd_texture(texture);
-					textures.write[i] = rd_texture;
-					continue;
-				}
+				default_lightmap_tex_cached = default_tex;
 			}
+			uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 7, default_lightmap_textures_cache));
+		} else {
+			Vector<RID> textures;
+			textures.resize(lm_slots);
+			RID *w = textures.ptrw();
+			for (uint32_t i = 0; i < lm_slots; i++) {
+				uint32_t current_lightmap_index = i < scene_state.max_lightmaps ? i : i - scene_state.max_lightmaps;
 
-			textures.write[i] = default_tex;
+				if (current_lightmap_index < p_render_data->lightmaps->size()) {
+					RID base = light_storage->lightmap_instance_get_lightmap((*p_render_data->lightmaps)[current_lightmap_index]);
+					RID texture;
+
+					if (i < scene_state.max_lightmaps) {
+						texture = light_storage->lightmap_get_texture(base);
+					} else {
+						texture = light_storage->shadowmask_get_texture(base);
+					}
+
+					if (texture.is_valid()) {
+						w[i] = texture_storage->texture_get_rd_texture(texture);
+						continue;
+					}
+				}
+
+				w[i] = default_tex;
+			}
+			uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 7, textures));
 		}
-		RD::Uniform u(RD::UNIFORM_TYPE_TEXTURE, 7, textures);
-		uniforms.push_back(u);
 	}
 	{
-		RD::Uniform u;
-		u.binding = 8;
-		u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
 		RID default_tex = texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_3D_WHITE);
-		for (int i = 0; i < MAX_VOXEL_GI_INSTANCESS; i++) {
-			if (p_render_data && i < (int)p_render_data->voxel_gi_instances->size()) {
-				RID tex = gi.voxel_gi_instance_get_texture((*p_render_data->voxel_gi_instances)[i]);
-				if (!tex.is_valid()) {
-					tex = default_tex;
+		if (!p_render_data || !p_render_data->voxel_gi_instances || p_render_data->voxel_gi_instances->size() == 0) {
+			if (default_voxel_gi_textures_cache.size() != MAX_VOXEL_GI_INSTANCESS || default_voxel_gi_tex_cached != default_tex) {
+				default_voxel_gi_textures_cache.resize(MAX_VOXEL_GI_INSTANCESS);
+				RID *w = default_voxel_gi_textures_cache.ptrw();
+				for (int i = 0; i < MAX_VOXEL_GI_INSTANCESS; i++) {
+					w[i] = default_tex;
 				}
-				u.append_id(tex);
-			} else {
-				u.append_id(default_tex);
+				default_voxel_gi_tex_cached = default_tex;
 			}
+			uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 8, default_voxel_gi_textures_cache));
+		} else {
+			Vector<RID> voxel_textures;
+			voxel_textures.resize(MAX_VOXEL_GI_INSTANCESS);
+			RID *w = voxel_textures.ptrw();
+			for (int i = 0; i < MAX_VOXEL_GI_INSTANCESS; i++) {
+				if (i < (int)p_render_data->voxel_gi_instances->size()) {
+					RID tex = gi.voxel_gi_instance_get_texture((*p_render_data->voxel_gi_instances)[i]);
+					w[i] = tex.is_valid() ? tex : default_tex;
+				} else {
+					w[i] = default_tex;
+				}
+			}
+			uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 8, voxel_textures));
 		}
-
-		uniforms.push_back(u);
 	}
 
 	{

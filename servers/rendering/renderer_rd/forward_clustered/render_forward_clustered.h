@@ -1428,6 +1428,15 @@ protected:
 	virtual void _render_sdfgi(Ref<RenderSceneBuffersRD> p_render_buffers, const Vector3i &p_from, const Vector3i &p_size, const AABB &p_bounds, const PagedArray<RenderGeometryInstance *> &p_instances, const RID &p_albedo_texture, const RID &p_emission_texture, const RID &p_emission_aniso_texture, const RID &p_geom_facing_texture, float p_exposure_normalization) override;
 	virtual void _render_particle_collider_heightfield(RID p_fb, const Transform3D &p_cam_transform, const Projection &p_cam_projection, const PagedArray<RenderGeometryInstance *> &p_instances) override;
 
+	Vector<RID> default_lightmap_textures_cache;
+	RID default_lightmap_tex_cached;
+	Vector<RID> default_voxel_gi_textures_cache;
+	RID default_voxel_gi_tex_cached;
+	Vector<Color> zero_clear_color_1 = { Color(0, 0, 0, 0) };
+	Vector<Color> zero_clear_color_5 = { Color(0, 0, 0, 0), Color(0, 0, 0, 0), Color(0, 0, 0, 0), Color(0, 0, 0, 0), Color(0, 0, 0, 0) };
+	Vector<Color> black_clear_color_1 = { Color(0.0, 0.0, 0.0) };
+	Vector<Color> motion_neg_one_clear_color = { Color(-1, -1, 0, 0) };
+
 public:
 	virtual PackedInt32Array mesh_surfaces_get_cluster_states(const TypedArray<RID> &p_meshes, const PackedInt32Array &p_surfaces, const TypedArray<RID> &p_materials) override;
 
