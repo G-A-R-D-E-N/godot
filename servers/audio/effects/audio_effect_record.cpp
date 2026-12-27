@@ -43,21 +43,39 @@ void AudioEffectRecordInstance::process(const AudioFrame *p_src_frames, AudioFra
 		return;
 	}
 
-	//Add incoming audio frames to the IO ring buffer
+	active_process.fetch_add(1, std::memory_order_seq_cst);
+	if (!is_recording.is_set()) {
+		active_process.fetch_sub(1, std::memory_order_release);
+		for (int i = 0; i < p_frame_count; i++) {
+			p_dst_frames[i] = p_src_frames[i];
+		}
+		return;
+	}
+
+	// Add incoming audio frames to the bounded SPSC IO ring buffer without overwriting unread slots.
 	const AudioFrame *src = p_src_frames;
 	AudioFrame *rb_buf = ring_buffer.ptrw();
 	unsigned int write_pos = ring_buffer_pos.load(std::memory_order_relaxed);
+	unsigned int read_pos = ring_buffer_read_pos.load(std::memory_order_acquire);
+	unsigned int capacity = ring_buffer_mask + 1;
+	unsigned int used = write_pos - read_pos;
+	unsigned int free_slots = (used < capacity) ? (capacity - used) : 0;
+	unsigned int to_write = (p_frame_count > 0) ? MIN((unsigned int)p_frame_count, free_slots) : 0;
+
 	for (int i = 0; i < p_frame_count; i++) {
 		p_dst_frames[i] = p_src_frames[i];
+	}
+	for (unsigned int i = 0; i < to_write; i++) {
 		rb_buf[write_pos & ring_buffer_mask] = src[i];
 		write_pos++;
 	}
 	ring_buffer_pos.store(write_pos, std::memory_order_release);
+	active_process.fetch_sub(1, std::memory_order_release);
 }
 
 void AudioEffectRecordInstance::_update_buffer() {
 	//Case: Frames are remaining in the buffer
-	while (ring_buffer_read_pos < ring_buffer_pos.load(std::memory_order_acquire)) {
+	while ((ring_buffer_pos.load(std::memory_order_acquire) - ring_buffer_read_pos.load(std::memory_order_relaxed)) > 0) {
 		//Read from the buffer into recording_data
 		_io_store_buffer();
 	}
@@ -84,22 +102,26 @@ void AudioEffectRecordInstance::_io_thread_process() {
 
 void AudioEffectRecordInstance::_io_store_buffer() {
 	unsigned int write_pos = ring_buffer_pos.load(std::memory_order_acquire);
-	unsigned int to_read = write_pos - ring_buffer_read_pos;
+	unsigned int read_pos = ring_buffer_read_pos.load(std::memory_order_relaxed);
+	unsigned int to_read = write_pos - read_pos;
 	if (to_read == 0) {
 		return;
 	}
 
 	const AudioFrame *rb_buf = ring_buffer.ptr();
 
-	MutexLock lock(recording_data_mutex);
-	while (to_read) {
-		AudioFrame buffered_frame = rb_buf[ring_buffer_read_pos & ring_buffer_mask];
-		recording_data.push_back(buffered_frame.left);
-		recording_data.push_back(buffered_frame.right);
+	{
+		MutexLock lock(recording_data_mutex);
+		while (to_read) {
+			AudioFrame buffered_frame = rb_buf[read_pos & ring_buffer_mask];
+			recording_data.push_back(buffered_frame.left);
+			recording_data.push_back(buffered_frame.right);
 
-		ring_buffer_read_pos++;
-		to_read--;
+			read_pos++;
+			to_read--;
+		}
 	}
+	ring_buffer_read_pos.store(read_pos, std::memory_order_release);
 }
 
 void AudioEffectRecordInstance::_thread_callback(void *_instance) {
@@ -109,9 +131,13 @@ void AudioEffectRecordInstance::_thread_callback(void *_instance) {
 }
 
 void AudioEffectRecordInstance::init() {
+	if (is_recording.is_set() || io_thread.is_started()) {
+		finish();
+	}
+
 	//Reset recorder status
 	ring_buffer_pos.store(0, std::memory_order_release);
-	ring_buffer_read_pos = 0;
+	ring_buffer_read_pos.store(0, std::memory_order_release);
 
 	//We start a new recording
 	{
@@ -129,6 +155,14 @@ void AudioEffectRecordInstance::init() {
 
 void AudioEffectRecordInstance::finish() {
 	is_recording.clear();
+	std::atomic_thread_fence(std::memory_order_seq_cst);
+
+	// Wait for any in-flight real-time process() call to finish before draining or restarting.
+	while (active_process.load(std::memory_order_seq_cst) != 0) {
+		if (OS::get_singleton()) {
+			OS::get_singleton()->delay_usec(10);
+		}
+	}
 
 #ifdef THREADS_ENABLED
 	if (io_thread.is_started()) {
@@ -166,45 +200,50 @@ Ref<AudioEffectInstance> AudioEffectRecord::instantiate() {
 
 	ringbuff_size = 1 << bits;
 	ins->ring_buffer_mask = ringbuff_size - 1;
-	ins->ring_buffer_pos = 0;
+	ins->ring_buffer_pos.store(0, std::memory_order_relaxed);
 
 	ins->ring_buffer.resize(ringbuff_size);
 
-	ins->ring_buffer_read_pos = 0;
+	ins->ring_buffer_read_pos.store(0, std::memory_order_relaxed);
 
-	ensure_thread_stopped();
-	bool is_currently_recording = false;
-	if (current_instance.is_valid()) {
-		is_currently_recording = current_instance->is_recording.is_set();
+	{
+		MutexLock lock(instance_mutex);
+		bool was_recording = current_instance.is_valid() && current_instance->is_recording.is_set();
+		if (current_instance.is_valid()) {
+			current_instance->finish();
+		}
+		current_instance = ins;
+		if (was_recording) {
+			ins->init();
+		}
 	}
-	if (is_currently_recording) {
-		ins->init();
-	}
-	current_instance = ins;
 
 	return ins;
 }
 
 void AudioEffectRecord::ensure_thread_stopped() {
+	MutexLock lock(instance_mutex);
 	if (current_instance.is_valid()) {
 		current_instance->finish();
 	}
 }
 
 void AudioEffectRecord::set_recording_active(bool p_record) {
+	MutexLock lock(instance_mutex);
 	if (p_record) {
 		if (current_instance.is_null()) {
 			WARN_PRINT("Recording should not be set as active before Godot has initialized.");
 			return;
 		}
-		ensure_thread_stopped();
+		current_instance->finish();
 		current_instance->init();
-	} else {
-		ensure_thread_stopped();
+	} else if (current_instance.is_valid()) {
+		current_instance->finish();
 	}
 }
 
 bool AudioEffectRecord::is_recording_active() const {
+	MutexLock lock(instance_mutex);
 	if (current_instance.is_null()) {
 		return false;
 	} else {
@@ -226,7 +265,11 @@ Ref<AudioStreamWAV> AudioEffectRecord::get_recording() const {
 
 	Vector<uint8_t> dst_data;
 
-	Ref<AudioEffectRecordInstance> instance = current_instance;
+	Ref<AudioEffectRecordInstance> instance;
+	{
+		MutexLock lock(instance_mutex);
+		instance = current_instance;
+	}
 	ERR_FAIL_COND_V(instance.is_null(), nullptr);
 
 	Vector<float> data_copy;

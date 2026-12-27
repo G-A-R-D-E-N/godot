@@ -98,7 +98,8 @@ void AudioEffectReverb::set_predelay_feedback(float p_feedback) {
 }
 
 void AudioEffectReverb::set_room_size(float p_size) {
-	room_size = p_size;
+	ERR_FAIL_COND(!Math::is_finite(p_size));
+	room_size = CLAMP(p_size, 0.0f, 1.0f);
 }
 
 void AudioEffectReverb::set_damping(float p_damping) {

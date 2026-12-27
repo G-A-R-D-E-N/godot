@@ -198,14 +198,20 @@ Ref<AudioEffectInstance> AudioEffectSpectrumAnalyzer::instantiate() {
 	static const int fft_sizes[FFT_SIZE_MAX] = { 256, 512, 1024, 2048, 4096 };
 	ins->fft_size = fft_sizes[fft_size];
 	ins->mix_rate = AudioServer::get_singleton()->get_mix_rate();
-	float frames = buffer_length / (float(ins->fft_size) / ins->mix_rate);
-	ins->fft_count = (Math::is_finite(frames) && frames > 0.0f) ? MAX(1, int(frames) + 1) : 1;
+	static constexpr int MAX_FFT_HISTORY = 4096;
+	double frames = double(buffer_length) / (double(ins->fft_size) / double(ins->mix_rate));
+	if (!Math::is_finite(frames) || frames <= 0.0) {
+		ins->fft_count = 1;
+	} else {
+		frames = CLAMP(frames, 0.0, double(MAX_FFT_HISTORY - 1));
+		ins->fft_count = MAX(1, int(frames) + 1);
+	}
 	ins->fft_pos = 0;
-	ins->fft_history.resize(ins->fft_count);
-	ins->temporal_fft.resize(ins->fft_size * 8); //x2 stereo, x2 amount of samples for freqs, x2 for input
+	ERR_FAIL_COND_V(ins->fft_history.resize(ins->fft_count) != OK, Ref<AudioEffectInstance>());
+	ERR_FAIL_COND_V(ins->temporal_fft.resize(ins->fft_size * 8) != OK, Ref<AudioEffectInstance>()); //x2 stereo, x2 amount of samples for freqs, x2 for input
 	ins->temporal_fft_pos = 0;
 	for (int i = 0; i < ins->fft_count; i++) {
-		ins->fft_history.write[i].resize(ins->fft_size); //only magnitude matters
+		ERR_FAIL_COND_V(ins->fft_history.write[i].resize(ins->fft_size) != OK, Ref<AudioEffectInstance>()); //only magnitude matters
 		for (int j = 0; j < ins->fft_size; j++) {
 			ins->fft_history.write[i].write[j] = AudioFrame(0, 0);
 		}

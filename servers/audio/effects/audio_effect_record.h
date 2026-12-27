@@ -52,8 +52,9 @@ class AudioEffectRecordInstance : public AudioEffectInstance {
 	Vector<float> recording_data;
 
 	std::atomic<unsigned int> ring_buffer_pos{ 0 };
+	std::atomic<unsigned int> ring_buffer_read_pos{ 0 };
+	std::atomic<int> active_process{ 0 };
 	unsigned int ring_buffer_mask = 0;
-	unsigned int ring_buffer_read_pos = 0;
 
 	void _io_thread_process();
 	void _io_store_buffer();
@@ -79,6 +80,7 @@ class AudioEffectRecord : public AudioEffect {
 		IO_BUFFER_SIZE_MS = 1500
 	};
 
+	mutable Mutex instance_mutex;
 	Ref<AudioEffectRecordInstance> current_instance;
 
 	AudioStreamWAV::Format format;

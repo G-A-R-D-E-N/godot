@@ -103,6 +103,9 @@ void Reverb::process(float *p_src, float *p_dst, int p_frames) {
 
 	for (int i = 0; i < MAX_COMBS; i++) {
 		Comb &c = comb[i];
+		if (c.size <= 0 || c.buffer == nullptr) {
+			continue;
+		}
 
 		int size_limit = c.size - std::rint((float)c.extra_spread_frames * (1.0 - params.extra_spread));
 		size_limit = CLAMP(size_limit, 1, c.size);
@@ -158,6 +161,9 @@ void Reverb::process(float *p_src, float *p_dst, int p_frames) {
 
 	for (int i = 0; i < MAX_ALLPASS; i++) {
 		AllPass &a = allpass[i];
+		if (a.size <= 0 || a.buffer == nullptr) {
+			continue;
+		}
 		int size_limit = a.size - std::rint((float)a.extra_spread_frames * (1.0 - params.extra_spread));
 		size_limit = CLAMP(size_limit, 1, a.size);
 		if (a.pos < 0 || a.pos >= size_limit) {
