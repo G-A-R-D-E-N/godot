@@ -580,8 +580,8 @@ void RenderForwardClustered::_fill_own_light_inputs(const RenderDataRD *p_render
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 54, mirror_source));
 }
 
-void RenderForwardClustered::_write_visbuf_normals(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_rb, Ref<RenderBufferDataForwardClustered> p_rb_data, uint32_t p_uniform_buffer_index) {
-	if (!(GLOBAL_GET_CACHED(uint32_t, "rendering/occlusion/visbuf_own_light_parts") & (RendererRD::VisbufPass::OWN_LIGHT_PART_OCCLUSION | RendererRD::VisbufPass::OWN_LIGHT_PART_SCREEN)) || !p_rb_data->has_normal_roughness()) {
+void RenderForwardClustered::_write_visbuf_normals(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_rb, Ref<RenderBufferDataForwardClustered> p_rb_data, uint32_t p_uniform_buffer_index, bool p_force) {
+	if ((!p_force && !(GLOBAL_GET_CACHED(uint32_t, "rendering/occlusion/visbuf_own_light_parts") & (RendererRD::VisbufPass::OWN_LIGHT_PART_OCCLUSION | RendererRD::VisbufPass::OWN_LIGHT_PART_SCREEN))) || !p_rb_data->has_normal_roughness()) {
 		return;
 	}
 	RendererRD::VisbufPass::OwnLightInputs own_light;
