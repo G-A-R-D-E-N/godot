@@ -140,7 +140,6 @@ public:
 
 private:
 	static float _sample_alpha(const AlphaSource &p_src, float p_u, float p_v);
-	static uint8_t _classify_micro_triangle(const AlphaSource &p_src, const float *p_uv, const BaryTri &p_bary, Format p_format);
 };
 
 } // namespace RendererRD

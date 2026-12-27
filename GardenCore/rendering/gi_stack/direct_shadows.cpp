@@ -562,9 +562,11 @@ bool DirectShadows::prepare_lamps(const FrameInput &p_input, DirectLightTable &p
 		if (r_uploaded && p_data.size() == r_last.size() && memcmp(p_data.ptr(), r_last.ptr(), bytes) == 0) {
 			return;
 		}
-		rd->buffer_update(p_buffer, 0, bytes, p_data.ptr());
-		r_last = p_data;
-		r_uploaded = true;
+		r_uploaded = false;
+		if (rd->buffer_update(p_buffer, 0, bytes, p_data.ptr()) == OK) {
+			r_last = p_data;
+			r_uploaded = true;
+		}
 	};
 	const uint32_t lamp_bytes = lamp_data.size() * sizeof(DirectLightTable::GpuSlot);
 	if (lamp_bytes > lamp_buffer_capacity) {

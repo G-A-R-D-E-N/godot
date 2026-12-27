@@ -731,6 +731,7 @@ private:
 	uint32_t triangle_emitter_emission_state = 0;
 	bool triangle_emitters_capped = false;
 	bool triangle_emitters_built = false;
+	bool uploaded_proxy_emitters_traced = false;
 	LocalVector<TriangleEmitter> triangle_emitters;
 
 	struct EmitterRoomGrid {
@@ -918,6 +919,7 @@ public:
 	uint32_t get_triangle_emitter_count() const { return triangle_emitter_count; }
 	bool get_triangle_emitters_capped() const { return triangle_emitters_capped; }
 	uint32_t get_triangle_emitter_generation() const { return triangle_emitter_generation; }
+	bool get_proxy_emitters_traced() const { return uploaded_proxy_emitters_traced; }
 	bool is_alpha_enabled() const { return alpha_enabled; }
 	uint32_t get_alpha_generation() const { return alpha_generation; }
 	static String alpha_shader_defines();

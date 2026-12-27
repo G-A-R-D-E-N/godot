@@ -224,39 +224,6 @@ MicroSamples make_micro_samples(const RayOmm::BaryTri &p_bary) {
 
 } // namespace
 
-uint8_t RayOmm::_classify_micro_triangle(const AlphaSource &p_src, const float *p_uv, const BaryTri &p_bary, Format p_format) {
-	const MicroSamples samples = make_micro_samples(p_bary);
-	const float hi_cut = MIN(p_src.alpha_cut + 0.02f, 1.0f);
-	const float lo_cut = MAX(p_src.alpha_cut - 0.02f, 0.0f);
-	uint32_t hi_pass = 0;
-	uint32_t lo_fail = 0;
-	uint32_t mid_pass = 0;
-	for (uint32_t i = 0; i < 7u; i++) {
-		const float u = samples.bw[i] * p_uv[0] + samples.bx[i] * p_uv[2] + samples.by[i] * p_uv[4];
-		const float v = samples.bw[i] * p_uv[1] + samples.bx[i] * p_uv[3] + samples.by[i] * p_uv[5];
-		const float a = _sample_alpha(p_src, u, v);
-		if (a >= hi_cut) {
-			hi_pass++;
-		}
-		if (a < lo_cut) {
-			lo_fail++;
-		}
-		if (a >= p_src.alpha_cut) {
-			mid_pass++;
-		}
-	}
-	if (hi_pass == 7u) {
-		return 1u;
-	}
-	if (lo_fail == 7u) {
-		return 0u;
-	}
-	if (p_format == FORMAT_2_STATE) {
-		return (mid_pass >= 4u) ? 1u : 0u;
-	}
-	return (mid_pass >= 4u) ? 3u : 2u;
-}
-
 bool RayOmm::bake_cpu_data(const BakeInput &p_input, CpuBake &r_cpu) {
 	r_cpu = CpuBake{};
 	if (p_input.triangle_count == 0 || p_input.triangle_uvs == nullptr || p_input.triangle_alpha_ids == nullptr || p_input.alpha_sources == nullptr || p_input.alpha_source_count == 0) {

@@ -679,6 +679,7 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 	scene_data.triangle_emitter_generation = triangle_emitter_generation;
 	scene_data.emission_texture_count = emission_texture_count;
 	scene_data.proxy_emitters_traced = proxy_emitters_traced ? 1u : 0u;
+	uploaded_proxy_emitters_traced = proxy_emitters_traced;
 	scene_data.hit_emission_texel = GLOBAL_GET_CACHED(bool, "rendering/global_illumination/ray_scene/hit_emission_texel") ? 1u : 0u;
 	scene_data.room_grid_origin[0] = float(emitter_room_grid.origin.x - anchor.x);
 	scene_data.room_grid_origin[1] = float(emitter_room_grid.origin.y - anchor.z);

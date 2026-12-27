@@ -228,7 +228,10 @@ RID PtSignals::_build_demod_uniform_set(RD *p_rd, const DemodPackInputs &p_input
 	ubo.has_reactive = p_inputs.reactive_texture.is_valid() ? 1u : 0u;
 	ubo.has_material_gbuffer = has_gbuf ? 1u : 0u;
 	if (!demod_ubo_valid || memcmp(&ubo, &last_demod_ubo, sizeof(DemodPackParamsUbo)) != 0) {
-		p_rd->buffer_update(demod_params_ubo, 0, sizeof(DemodPackParamsUbo), &ubo);
+		demod_ubo_valid = false;
+		if (p_rd->buffer_update(demod_params_ubo, 0, sizeof(DemodPackParamsUbo), &ubo) != OK) {
+			return RID();
+		}
 		last_demod_ubo = ubo;
 		demod_ubo_valid = true;
 	}

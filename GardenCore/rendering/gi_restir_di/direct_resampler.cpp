@@ -729,7 +729,7 @@ bool DirectResamplerRD::run(const Input &p_input, Output &r_output) {
 	if (emitter_active) {
 		const uint32_t emitter_gen = ray_scene->get_triangle_emitter_generation();
 		const uint32_t emitter_count = ray_scene->get_triangle_emitter_count();
-		const bool proxy_traced = GLOBAL_GET_CACHED(int, "rendering/global_illumination/ray_scene/proxy_emitters") != 0;
+		const bool proxy_traced = ray_scene->get_proxy_emitters_traced();
 		const bool rebuild_emitter_table = !emitter_table_valid || emitter_table_generation != emitter_gen || emitter_table_count != emitter_count || emitter_table_proxy_traced != proxy_traced;
 		if (rebuild_emitter_table) {
 			const uint32_t emitter_groups = Math::division_round_up(emitter_count, EMITTER_CHUNK);
