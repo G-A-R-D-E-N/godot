@@ -31,8 +31,10 @@
 #include "shader_expression.h"
 
 Error ShaderExpression::_get_token(Token &r_token) {
+	const int expr_len = expression.length();
+	const char32_t *expr_ptr = expression.ptr();
 	while (true) {
-#define GET_CHAR() (str_ofs >= expression.length() ? 0 : expression[str_ofs++])
+#define GET_CHAR() (str_ofs >= expr_len ? 0 : expr_ptr[str_ofs++])
 
 		char32_t cchar = GET_CHAR();
 		bool invalid_character = false;
@@ -90,7 +92,7 @@ Error ShaderExpression::_get_token(Token &r_token) {
 				return OK;
 			}
 			case '!': {
-				if (expression[str_ofs] == '=') {
+				if (expr_ptr[str_ofs] == '=') {
 					r_token.type = TK_OP_NOT_EQUAL;
 					str_ofs++;
 				} else {
@@ -99,10 +101,10 @@ Error ShaderExpression::_get_token(Token &r_token) {
 				return OK;
 			}
 			case '>': {
-				if (expression[str_ofs] == '=') {
+				if (expr_ptr[str_ofs] == '=') {
 					r_token.type = TK_OP_GREATER_EQUAL;
 					str_ofs++;
-				} else if (expression[str_ofs] == '>') {
+				} else if (expr_ptr[str_ofs] == '>') {
 					r_token.type = TK_OP_SHIFT_RIGHT;
 					str_ofs++;
 				} else {
@@ -111,10 +113,10 @@ Error ShaderExpression::_get_token(Token &r_token) {
 				return OK;
 			}
 			case '<': {
-				if (expression[str_ofs] == '=') {
+				if (expr_ptr[str_ofs] == '=') {
 					r_token.type = TK_OP_LESS_EQUAL;
 					str_ofs++;
-				} else if (expression[str_ofs] == '<') {
+				} else if (expr_ptr[str_ofs] == '<') {
 					r_token.type = TK_OP_SHIFT_LEFT;
 					str_ofs++;
 				} else {
@@ -143,7 +145,7 @@ Error ShaderExpression::_get_token(Token &r_token) {
 				return OK;
 			}
 			case '&': {
-				if (expression[str_ofs] == '&') {
+				if (expr_ptr[str_ofs] == '&') {
 					r_token.type = TK_OP_AND;
 					str_ofs++;
 				} else {
@@ -152,7 +154,7 @@ Error ShaderExpression::_get_token(Token &r_token) {
 				return OK;
 			}
 			case '|': {
-				if (expression[str_ofs] == '|') {
+				if (expr_ptr[str_ofs] == '|') {
 					r_token.type = TK_OP_OR;
 					str_ofs++;
 				} else {
@@ -181,11 +183,12 @@ Error ShaderExpression::_get_token(Token &r_token) {
 					break;
 				}
 
-				char32_t next_char = (str_ofs >= expression.length()) ? 0 : expression[str_ofs];
+				char32_t next_char = (str_ofs >= expr_len) ? 0 : expr_ptr[str_ofs];
 				if (is_digit(cchar)) {
 					//a number
 
-					String num;
+					const int num_start = str_ofs - 1;
+					int num_len = 0;
 #define READING_SIGN 0
 #define READING_INT 1
 #define READING_HEX 2
@@ -270,7 +273,7 @@ Error ShaderExpression::_get_token(Token &r_token) {
 						if (reading == READING_DONE) {
 							break;
 						}
-						num += c;
+						num_len++;
 						c = GET_CHAR();
 						is_first_char = false;
 					}
@@ -279,6 +282,7 @@ Error ShaderExpression::_get_token(Token &r_token) {
 						str_ofs--;
 					}
 
+					const String num = expression.substr(num_start, num_len);
 					r_token.type = TK_CONSTANT;
 
 					if (is_float) {
@@ -293,16 +297,18 @@ Error ShaderExpression::_get_token(Token &r_token) {
 					return OK;
 
 				} else if (is_unicode_identifier_start(cchar)) {
-					String id = String::chr(cchar);
+					const int id_start = str_ofs - 1;
+					int id_len = 1;
 					cchar = GET_CHAR();
 
 					while (is_unicode_identifier_continue(cchar)) {
-						id += cchar;
+						id_len++;
 						cchar = GET_CHAR();
 					}
 
 					str_ofs--; //go back one
 
+					const String id = expression.substr(id_start, id_len);
 					if (id == "true") {
 						r_token.type = TK_CONSTANT;
 						r_token.value = true;
