@@ -333,11 +333,11 @@ public:
 		uint32_t height = 0;
 		uint32_t depth = 0;
 
-		float length;
-		float spread;
+		float length = 0.0f;
+		float spread = 0.0f;
 
 		bool exact_color_requested = false;
-		bool reset_history = false;
+		bool reset_history = true;
 
 		RID light_density_map;
 		RID prev_light_density_map;
@@ -360,6 +360,7 @@ public:
 
 		RID sdfgi_uniform_set;
 		RID sky_uniform_set;
+		RID sky_radiance_rid;
 
 		int last_shadow_filter = -1;
 
