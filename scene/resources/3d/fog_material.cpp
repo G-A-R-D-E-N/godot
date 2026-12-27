@@ -39,7 +39,7 @@ RID FogMaterial::shader;
 
 void FogMaterial::set_density(float p_density) {
 	density = p_density;
-	RS::get_singleton()->material_set_param(_get_material(), "density", density);
+	RS::get_singleton()->material_set_param(_get_material(), SNAME("density"), density);
 }
 
 float FogMaterial::get_density() const {
@@ -48,7 +48,7 @@ float FogMaterial::get_density() const {
 
 void FogMaterial::set_albedo(Color p_albedo) {
 	albedo = p_albedo;
-	RS::get_singleton()->material_set_param(_get_material(), "albedo", albedo);
+	RS::get_singleton()->material_set_param(_get_material(), SNAME("albedo"), albedo);
 }
 
 Color FogMaterial::get_albedo() const {
@@ -57,7 +57,7 @@ Color FogMaterial::get_albedo() const {
 
 void FogMaterial::set_emission(Color p_emission) {
 	emission = p_emission;
-	RS::get_singleton()->material_set_param(_get_material(), "emission", emission);
+	RS::get_singleton()->material_set_param(_get_material(), SNAME("emission"), emission);
 }
 
 Color FogMaterial::get_emission() const {
@@ -66,7 +66,7 @@ Color FogMaterial::get_emission() const {
 
 void FogMaterial::set_height_falloff(float p_falloff) {
 	height_falloff = MAX(p_falloff, 0.0f);
-	RS::get_singleton()->material_set_param(_get_material(), "height_falloff", height_falloff);
+	RS::get_singleton()->material_set_param(_get_material(), SNAME("height_falloff"), height_falloff);
 }
 
 float FogMaterial::get_height_falloff() const {
@@ -75,7 +75,7 @@ float FogMaterial::get_height_falloff() const {
 
 void FogMaterial::set_edge_fade(float p_edge_fade) {
 	edge_fade = MAX(p_edge_fade, 0.0f);
-	RS::get_singleton()->material_set_param(_get_material(), "edge_fade", edge_fade);
+	RS::get_singleton()->material_set_param(_get_material(), SNAME("edge_fade"), edge_fade);
 }
 
 float FogMaterial::get_edge_fade() const {
@@ -85,7 +85,7 @@ float FogMaterial::get_edge_fade() const {
 void FogMaterial::set_density_texture(const Ref<Texture3D> &p_texture) {
 	density_texture = p_texture;
 	Variant tex_rid = p_texture.is_valid() ? Variant(p_texture->get_rid()) : Variant();
-	RS::get_singleton()->material_set_param(_get_material(), "density_texture", tex_rid);
+	RS::get_singleton()->material_set_param(_get_material(), SNAME("density_texture"), tex_rid);
 }
 
 Ref<Texture3D> FogMaterial::get_density_texture() const {
@@ -134,18 +134,20 @@ void FogMaterial::_bind_methods() {
 
 void FogMaterial::cleanup_shader() {
 	if (shader.is_valid()) {
-		ERR_FAIL_NULL(RenderingServer::get_singleton());
-		RS::get_singleton()->free_rid(shader);
+		RS *rs = RS::get_singleton();
+		ERR_FAIL_NULL(rs);
+		rs->free_rid(shader);
 	}
 }
 
 void FogMaterial::_update_shader() {
 	MutexLock shader_lock(shader_mutex);
 	if (shader.is_null()) {
-		shader = RS::get_singleton()->shader_create();
+		RS *rs = RS::get_singleton();
+		shader = rs->shader_create();
 
 		// Add a comment to describe the shader origin (useful when converting to ShaderMaterial).
-		RS::get_singleton()->shader_set_code(shader, R"(
+		rs->shader_set_code(shader, R"(
 // NOTE: Shader automatically converted from )" GODOT_VERSION_NAME " " GODOT_VERSION_FULL_CONFIG R"('s FogMaterial.
 
 shader_type fog;

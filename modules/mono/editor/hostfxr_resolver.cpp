@@ -69,6 +69,8 @@ SOFTWARE.
 #include "core/os/os.h"
 
 #ifdef WINDOWS_ENABLED
+#include "core/templates/local_vector.h"
+
 #include <windows.h>
 #endif
 
@@ -108,7 +110,7 @@ bool get_latest_fxr(const String &fxr_root, String &r_fxr_path) {
 		if (sem_ver_parser.parse(ver, fx_ver)) {
 			if (!found_ver || fx_ver > latest_ver) {
 				latest_ver = fx_ver;
-				latest_ver_str = ver;
+				latest_ver_str = std::move(ver);
 				found_ver = true;
 			}
 		}
@@ -138,7 +140,7 @@ BOOL is_wow64() {
 }
 #endif
 
-static const char *arch_name_map[][2] = {
+static constexpr const char *arch_name_map[][2] = {
 	{ "arm32", "arm" },
 	{ "arm64", "arm64" },
 	{ "rv64", "riscv64" },
@@ -230,7 +232,7 @@ bool get_install_location_from_file(const String &p_file_path, String &r_dotnet_
 bool get_dotnet_self_registered_dir(String &r_dotnet_root) {
 #if defined(WINDOWS_ENABLED)
 	String sub_key = "SOFTWARE\\dotnet\\Setup\\InstalledVersions\\" + get_dotnet_arch();
-	Char16String value = String("InstallLocation").utf16();
+	static constexpr const wchar_t *INSTALL_LOCATION_VALUE = L"InstallLocation";
 
 	HKEY hkey = nullptr;
 	LSTATUS result = RegOpenKeyExW(HKEY_LOCAL_MACHINE, (LPCWSTR)(sub_key.utf16().get_data()), 0, KEY_READ | KEY_WOW64_32KEY, &hkey);
@@ -239,15 +241,16 @@ bool get_dotnet_self_registered_dir(String &r_dotnet_root) {
 	}
 
 	DWORD size = 0;
-	result = RegGetValueW(hkey, nullptr, (LPCWSTR)(value.get_data()), RRF_RT_REG_SZ, nullptr, nullptr, &size);
+	result = RegGetValueW(hkey, nullptr, INSTALL_LOCATION_VALUE, RRF_RT_REG_SZ, nullptr, nullptr, &size);
 	if (result != ERROR_SUCCESS || size == 0) {
 		RegCloseKey(hkey);
 		return false;
 	}
 
-	Vector<WCHAR> buffer;
-	buffer.resize(size / sizeof(WCHAR));
-	result = RegGetValueW(hkey, nullptr, (LPCWSTR)(value.get_data()), RRF_RT_REG_SZ, nullptr, (LPBYTE)buffer.ptrw(), &size);
+	LocalVector<WCHAR> buffer;
+	buffer.resize((size + sizeof(WCHAR) - 1) / sizeof(WCHAR));
+	buffer[buffer.size() - 1] = 0;
+	result = RegGetValueW(hkey, nullptr, INSTALL_LOCATION_VALUE, RRF_RT_REG_SZ, nullptr, (LPBYTE)buffer.ptr(), &size);
 	if (result != ERROR_SUCCESS) {
 		RegCloseKey(hkey);
 		return false;
@@ -288,12 +291,11 @@ bool get_file_path_from_env(const String &p_env_key, String &r_dotnet_root) {
 }
 
 bool get_dotnet_root_from_env(String &r_dotnet_root) {
-	String dotnet_root_env = "DOTNET_ROOT";
 	String arch_for_env = get_dotnet_arch();
 
 	if (!arch_for_env.is_empty()) {
 		// DOTNET_ROOT_<arch>
-		if (get_file_path_from_env(dotnet_root_env + "_" + arch_for_env.to_upper(), r_dotnet_root)) {
+		if (get_file_path_from_env("DOTNET_ROOT_" + arch_for_env.to_upper(), r_dotnet_root)) {
 			return true;
 		}
 	}
@@ -306,7 +308,7 @@ bool get_dotnet_root_from_env(String &r_dotnet_root) {
 #endif
 
 	// DOTNET_ROOT
-	return get_file_path_from_env(dotnet_root_env, r_dotnet_root);
+	return get_file_path_from_env("DOTNET_ROOT", r_dotnet_root);
 }
 
 } //namespace

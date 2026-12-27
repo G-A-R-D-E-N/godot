@@ -40,12 +40,14 @@
 void Shape3D::add_vertices_to_array(Vector<Vector3> &array, const Transform3D &p_xform) {
 	Vector<Vector3> toadd = get_debug_mesh_lines();
 
-	if (toadd.size()) {
-		int base = array.size();
-		array.resize(base + toadd.size());
-		Vector3 *w = array.ptrw();
-		for (int i = 0; i < toadd.size(); i++) {
-			w[i + base] = p_xform.xform(toadd[i]);
+	const int count = toadd.size();
+	if (count > 0) {
+		const int base = array.size();
+		ERR_FAIL_COND(array.resize_uninitialized(base + count) != OK);
+		const Vector3 *r = toadd.ptr();
+		Vector3 *w = array.ptrw() + base;
+		for (int i = 0; i < count; i++) {
+			w[i] = p_xform.xform(r[i]);
 		}
 	}
 }
@@ -111,7 +113,7 @@ Ref<ArrayMesh> Shape3D::get_debug_mesh() {
 
 	if (!lines.is_empty()) {
 		Vector<Color> colors;
-		colors.resize(lines.size());
+		ERR_FAIL_COND_V(colors.resize_uninitialized(lines.size()) != OK, debug_mesh_cache);
 		colors.fill(debug_color);
 
 		Array lines_array;
@@ -122,8 +124,10 @@ Ref<ArrayMesh> Shape3D::get_debug_mesh() {
 		debug_mesh_cache->add_surface_from_arrays(Mesh::PRIMITIVE_LINES, lines_array);
 
 		SceneTree *scene_tree = SceneTree::get_singleton();
+		Ref<Material> debug_material;
 		if (scene_tree) {
-			debug_mesh_cache->surface_set_material(0, scene_tree->get_debug_collision_material());
+			debug_material = scene_tree->get_debug_collision_material();
+			debug_mesh_cache->surface_set_material(0, debug_material);
 		}
 
 		if (debug_fill) {
@@ -132,7 +136,7 @@ Ref<ArrayMesh> Shape3D::get_debug_mesh() {
 				Array solid_array = array_mesh->surface_get_arrays(0);
 				debug_mesh_cache->add_surface_from_arrays(Mesh::PRIMITIVE_TRIANGLES, solid_array);
 				if (scene_tree) {
-					debug_mesh_cache->surface_set_material(1, scene_tree->get_debug_collision_material());
+					debug_mesh_cache->surface_set_material(1, debug_material);
 				}
 			}
 		}
@@ -151,9 +155,7 @@ void Shape3D::_validate_property(PropertyInfo &p_property) const {
 		// This property is not used by Jolt Physics. Hide it from the editor to avoid confusion.
 		// Third-party physics engines may make use of this property, so we leave it visible for those.
 		p_property.usage = PROPERTY_USAGE_STORAGE;
-	}
-
-	if (p_property.name == "margin" && GLOBAL_GET(PhysicsServer3DManager::setting_property_name) == PhysicsServer3DManager::GODOT_PHYSICS_3D_NAME) {
+	} else if (p_property.name == "margin" && GLOBAL_GET(PhysicsServer3DManager::setting_property_name) == PhysicsServer3DManager::GODOT_PHYSICS_3D_NAME) {
 		// This property is not used by GodotPhysics3D. Hide it from the editor to avoid confusion.
 		// Third-party physics engines may make use of this property, so we leave it visible for those.
 		p_property.usage = PROPERTY_USAGE_STORAGE;

@@ -39,30 +39,40 @@
 #define MAX_FILE_BUFFER_SIZE 100 * 1024 * 1024 // 100mb max file buffer size (description of files to update, compressed).
 
 static void _add_file(String f, const uint64_t &p_modified_time, HashMap<String, uint64_t> &files_to_send, HashMap<String, uint64_t> &cached_files) {
-	f = f.replace_first("res://", ""); // remove res://
-	const uint64_t *cached_mt = cached_files.getptr(f);
-	if (cached_mt && *cached_mt == p_modified_time) {
+	if (f.begins_with("res://")) {
+		f = f.substr(6);
+	} else {
+		f = f.replace_first("res://", "");
+	}
+	HashMap<String, uint64_t>::Iterator E = cached_files.find(f);
+	if (E && E->value == p_modified_time) {
 		// File is good, skip it.
-		cached_files.erase(f); // Erase to mark this file as existing. Remaining files not added to files_to_send will be considered erased here, so they need to be erased in the client too.
+		cached_files.remove(E);
 		return;
 	}
 	files_to_send.insert(f, p_modified_time);
 }
 
 void EditorFileServer::_scan_files_changed(EditorFileSystemDirectory *efd, const Vector<String> &p_tags, HashMap<String, uint64_t> &files_to_send, HashMap<String, uint64_t> &cached_files) {
-	for (int i = 0; i < efd->get_file_count(); i++) {
+	Ref<ConfigFile> cf;
+	const int file_count = efd->get_file_count();
+	for (int i = 0; i < file_count; i++) {
 		String f = efd->get_file_path(i);
-		if (FileAccess::exists(f + ".import")) {
+		const String import_path = f + ".import";
+		if (FileAccess::exists(import_path)) {
 			// is imported, determine what to do
 			// Todo the modified times of remapped files should most likely be kept in EditorFileSystem to speed this up in the future.
-			Ref<ConfigFile> cf;
-			cf.instantiate();
-			Error err = cf->load(f + ".import");
+			if (cf.is_null()) {
+				cf.instantiate();
+			} else {
+				cf->clear();
+			}
+			Error err = cf->load(import_path);
 
 			ERR_CONTINUE(err != OK);
 			{
-				uint64_t mt = FileAccess::get_modified_time(f + ".import");
-				_add_file(f + ".import", mt, files_to_send, cached_files);
+				uint64_t mt = FileAccess::get_modified_time(import_path);
+				_add_file(import_path, mt, files_to_send, cached_files);
 			}
 
 			if (!cf->has_section("remap")) {
@@ -91,7 +101,8 @@ void EditorFileServer::_scan_files_changed(EditorFileSystemDirectory *efd, const
 		}
 	}
 
-	for (int i = 0; i < efd->get_subdir_count(); i++) {
+	const int subdir_count = efd->get_subdir_count();
+	for (int i = 0; i < subdir_count; i++) {
 		_scan_files_changed(efd->get_subdir(i), p_tags, files_to_send, cached_files);
 	}
 }
@@ -179,12 +190,15 @@ void EditorFileServer::poll() {
 		Vector<String> files = files_text.split("\n");
 
 		print_verbose("EFS: Total cached files received: " + itos(files.size()));
-		for (int i = 0; i < files.size(); i++) {
-			if (files[i].get_slice_count("::") != 2) {
+		const int file_lines = files.size();
+		for (int i = 0; i < file_lines; i++) {
+			const String &line = files[i];
+			const int sep = line.find("::");
+			if (sep == -1 || line.find("::", sep + 2) != -1) {
 				continue;
 			}
-			String file = files[i].get_slice("::", 0);
-			uint64_t modified_time = files[i].get_slice("::", 1).to_int();
+			String file = line.substr(0, sep);
+			uint64_t modified_time = line.substr(sep + 2).to_int();
 
 			cached_files.insert(file, modified_time);
 		}
@@ -201,41 +215,48 @@ void EditorFileServer::poll() {
 	_scan_files_changed(EditorFileSystem::get_singleton()->get_filesystem(), tags, files_to_send, cached_files);
 	// Add forced export files
 	Vector<String> forced_export = EditorExportPlatform::get_forced_export_files(Ref<EditorExportPreset>());
-	for (int i = 0; i < forced_export.size(); i++) {
+	const int forced_count = forced_export.size();
+	for (int i = 0; i < forced_count; i++) {
 		_add_custom_file(forced_export[i], files_to_send, cached_files);
 	}
 
 	_add_custom_file("res://project.godot", files_to_send, cached_files);
 	// Check which files were removed and also add them
-	for (KeyValue<String, uint64_t> K : cached_files) {
+	for (const KeyValue<String, uint64_t> &K : cached_files) {
 		if (!files_to_send.has(K.key)) {
-			files_to_send.insert(K.key, 0); //0 means removed
+			files_to_send.insert(K.key, 0);
 		}
 	}
 
-	tcp_peer->put_32(files_to_send.size());
+	const uint32_t total_files = files_to_send.size();
+	tcp_peer->put_32(total_files);
 
 	print_verbose("EFS: Sending list of changed files.");
 	pr.step(TTR("Sending list of changed files:"), 4, true);
 
 	// Send list of changed files first, to ensure that if connecting breaks, the client is not found in a broken state.
-	for (KeyValue<String, uint64_t> K : files_to_send) {
+	for (const KeyValue<String, uint64_t> &K : files_to_send) {
 		tcp_peer->put_utf8_string(K.key);
 		tcp_peer->put_64(K.value);
 	}
 
-	print_verbose("EFS: Sending " + itos(files_to_send.size()) + " files.");
+	print_verbose("EFS: Sending " + itos(total_files) + " files.");
 
+	const String sending_prefix = TTR("Sending file:") + " ";
 	int idx = 0;
-	for (KeyValue<String, uint64_t> K : files_to_send) {
-		pr.step(TTR("Sending file:") + " " + K.key.get_file(), 5 + idx * 100 / files_to_send.size(), false);
+	for (const KeyValue<String, uint64_t> &K : files_to_send) {
+		pr.step(sending_prefix + K.key.get_file(), 5 + idx * 100 / total_files, false);
 		idx++;
 
-		if (K.value == 0 || !FileAccess::exists("res://" + K.key)) { // File was removed
+		if (K.value == 0) {
+			continue;
+		}
+		const String res_path = "res://" + K.key;
+		if (!FileAccess::exists(res_path)) {
 			continue;
 		}
 
-		Vector<uint8_t> array = FileAccess::_get_file_as_bytes("res://" + K.key);
+		Vector<uint8_t> array = FileAccess::_get_file_as_bytes(res_path);
 		tcp_peer->put_64(array.size());
 		tcp_peer->put_data(array.ptr(), array.size());
 		ERR_FAIL_COND(tcp_peer->get_status() != StreamPeerTCP::STATUS_CONNECTED);

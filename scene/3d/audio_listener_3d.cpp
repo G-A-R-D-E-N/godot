@@ -41,7 +41,7 @@ void AudioListener3D::_request_listener_update() {
 }
 
 bool AudioListener3D::_set(const StringName &p_name, const Variant &p_value) {
-	if (p_name == "current") {
+	if (p_name == SNAME("current")) {
 		if (p_value.operator bool()) {
 			make_current();
 		} else {
@@ -55,7 +55,7 @@ bool AudioListener3D::_set(const StringName &p_name, const Variant &p_value) {
 }
 
 bool AudioListener3D::_get(const StringName &p_name, Variant &r_ret) const {
-	if (p_name == "current") {
+	if (p_name == SNAME("current")) {
 		if (is_part_of_edited_scene()) {
 			r_ret = current;
 		} else {
@@ -130,9 +130,10 @@ void AudioListener3D::clear_current() {
 		return;
 	}
 
-	if (get_viewport()->get_audio_listener_3d() == this) {
-		get_viewport()->_audio_listener_3d_set(nullptr);
-		get_viewport()->_audio_listener_3d_make_next_current(this);
+	Viewport *vp = get_viewport();
+	if (vp->get_audio_listener_3d() == this) {
+		vp->_audio_listener_3d_set(nullptr);
+		vp->_audio_listener_3d_make_next_current(this);
 	}
 }
 
