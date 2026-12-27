@@ -119,7 +119,7 @@ bool ray_hits_triangle(vec3 from, vec3 dir, float max_dist, vec3 p0, vec3 p1, ve
 		return false;
 	}
 
-	const vec3 e2 = (p0 - from) / n_dot_dir;
+	const vec3 e2 = (p0 - from) * (1.0 / n_dot_dir);
 	const vec3 i = cross(dir, e2);
 
 	r_barycentric.y = dot(i, e1);
@@ -149,8 +149,10 @@ bool ray_box_test(vec3 p_from, vec3 p_inv_dir, vec3 p_box_min, vec3 p_box_max) {
 uint trace_ray(vec3 p_from, vec3 p_to, bool p_any_hit, out float r_distance, out vec3 r_normal, out uint r_triangle, out vec3 r_barycentric) {
 	// World coordinates.
 	vec3 rel = p_to - p_from;
-	float rel_len = length(rel);
-	vec3 dir = normalize(rel);
+	float rel_len2 = dot(rel, rel);
+	float inv_rel = inversesqrt(rel_len2);
+	float rel_len = rel_len2 * inv_rel;
+	vec3 dir = rel * inv_rel;
 	vec3 inv_dir = 1.0 / dir;
 
 	// Cell coordinates.
@@ -162,10 +164,11 @@ uint trace_ray(vec3 p_from, vec3 p_to, bool p_any_hit, out float r_distance, out
 	ivec3 icell = ivec3(from_cell);
 	ivec3 iendcell = ivec3(to_cell);
 	vec3 dir_cell = normalize(rel_cell);
-	vec3 delta = min(abs(1.0 / dir_cell), bake_params.grid_size); // Use bake_params.grid_size as max to prevent infinity values.
+	vec3 inv_dir_cell = 1.0 / dir_cell;
+	vec3 delta = min(abs(inv_dir_cell), bake_params.grid_size);
 	ivec3 step = ivec3(sign(rel_cell));
 	const vec3 init_next_cell = vec3(icell) + max(vec3(0), sign(step));
-	vec3 t_max = mix(vec3(0), (init_next_cell - from_cell) / dir_cell, notEqual(step, vec3(0))); // Distance to next boundary.
+	vec3 t_max = mix(vec3(0), (init_next_cell - from_cell) * inv_dir_cell, notEqual(step, vec3(0)));
 
 	uint iters = 0;
 	while (all(greaterThanEqual(icell, ivec3(0))) && all(lessThan(icell, ivec3(bake_params.grid_size))) && (iters < 1000)) {
@@ -227,8 +230,6 @@ uint trace_ray(vec3 p_from, vec3 p_to, bool p_any_hit, out float r_distance, out
 							vec3 vtx0 = vertices.data[triangle.indices.x].position;
 							vec3 vtx1 = vertices.data[triangle.indices.y].position;
 							vec3 vtx2 = vertices.data[triangle.indices.z].position;
-							vec3 normal = -normalize(cross((vtx0 - vtx1), (vtx0 - vtx2)));
-							bool backface = dot(normal, dir) >= 0.0;
 							float distance;
 							vec3 barycentric;
 							if (ray_hits_triangle(p_from, dir, rel_len, vtx0, vtx1, vtx2, distance, barycentric)) {
@@ -244,6 +245,8 @@ uint trace_ray(vec3 p_from, vec3 p_to, bool p_any_hit, out float r_distance, out
 									continue;
 								}
 
+								vec3 normal = -normalize(cross((vtx0 - vtx1), (vtx0 - vtx2)));
+								bool backface = dot(normal, dir) >= 0.0;
 								if (!backface) {
 									// The case of meshes having both a front and back face in the same plane is more common than
 									// expected, so if this is a front-face, bias it closer to the ray origin, so it always wins
@@ -363,7 +366,7 @@ uint random_seed(ivec3 seed) {
 // generates a random value in range [0.0, 1.0)
 float randomize(inout uint value) {
 	value = hash(value);
-	return float(value / 4294967296.0);
+	return float(value) * (1.0 / 4294967296.0);
 }
 
 const float PI = 3.14159265f;
@@ -371,17 +374,19 @@ const float PI = 3.14159265f;
 // http://www.realtimerendering.com/raytracinggems/unofficial_RayTracingGems_v1.4.pdf (chapter 15)
 vec3 generate_hemisphere_cosine_weighted_direction(inout uint noise) {
 	float noise1 = randomize(noise);
-	float noise2 = randomize(noise) * 2.0 * PI;
+	float noise2 = randomize(noise) * (2.0 * PI);
+	float r = sqrt(noise1);
 
-	return vec3(sqrt(noise1) * cos(noise2), sqrt(noise1) * sin(noise2), sqrt(1.0 - noise1));
+	return vec3(r * cos(noise2), r * sin(noise2), sqrt(1.0 - noise1));
 }
 
 // Distribution generation adapted from "Generating uniformly distributed numbers on a sphere"
 // <http://corysimon.github.io/articles/uniformdistn-on-sphere/>
 vec3 generate_sphere_uniform_direction(inout uint noise) {
-	float theta = 2.0 * PI * randomize(noise);
-	float phi = acos(1.0 - 2.0 * randomize(noise));
-	return vec3(sin(phi) * cos(theta), sin(phi) * sin(theta), cos(phi));
+	float theta = (2.0 * PI) * randomize(noise);
+	float z = 1.0 - 2.0 * randomize(noise);
+	float r = sqrt(max(0.0, 1.0 - z * z));
+	return vec3(r * cos(theta), r * sin(theta), z);
 }
 
 vec3 generate_ray_dir_from_normal(vec3 normal, inout uint noise) {
@@ -400,7 +405,7 @@ float get_omni_attenuation(float distance, float inv_range, float decay) {
 	nd *= nd; // nd^4
 	nd = max(1.0 - nd, 0.0);
 	nd *= nd; // nd^2
-	return nd * pow(max(distance, 0.0001), -decay);
+	return nd * exp2(log2(max(distance, 0.0001)) * -decay);
 }
 
 const int AA_SAMPLES = 16;
@@ -447,27 +452,39 @@ void trace_direct_light(vec3 p_position, vec3 p_normal, uint p_light_index, bool
 	Light light_data = lights.data[p_light_index];
 	if (light_data.type == LIGHT_TYPE_DIRECTIONAL) {
 		vec3 light_vec = light_data.direction;
-		light_pos = p_position - light_vec * length(bake_params.world_size);
+		dist = length(bake_params.world_size);
+		light_pos = p_position - light_vec * dist;
 		r_light_dir = normalize(light_pos - p_position);
 		shadow_dir = r_light_dir;
-		dist = length(bake_params.world_size);
-		attenuation = 1.0;
-		attenuation *= max(0.0, dot(p_normal, r_light_dir));
+		attenuation = max(0.0, dot(p_normal, r_light_dir));
 		soft_shadowing_disk_size = light_data.size;
 	} else if (light_data.type == LIGHT_TYPE_AREA) {
 		r_light_dir = vec3(0.0); // has to be initialized!
-		if (dot(light_data.direction, p_position - light_data.position) <= 0) {
+		vec3 light_to_vert = p_position - light_data.position;
+		if (dot(light_data.direction, light_to_vert) <= 0.0) {
 			return;
 		}
 		vec3 area_width = light_data.area_width.xyz;
 		vec3 area_height = light_data.area_height.xyz;
-		vec3 h_area_width = area_width / 2.0;
-		vec3 h_area_height = area_height / 2.0;
-		vec3 area_width_norm = normalize(area_width);
-		vec3 area_height_norm = normalize(area_height);
-		float a_half_len = length(area_width) / 2.0;
-		float b_half_len = length(area_height) / 2.0;
+		float w_len2 = dot(area_width, area_width);
+		float h_len2 = dot(area_height, area_height);
+		float inv_w_len = inversesqrt(w_len2);
+		float inv_h_len = inversesqrt(h_len2);
+		vec3 area_width_norm = area_width * inv_w_len;
+		vec3 area_height_norm = area_height * inv_h_len;
+		float a_half_len = (w_len2 * inv_w_len) * 0.5;
+		float b_half_len = (h_len2 * inv_h_len) * 0.5;
 
+		vec3 pos_local_to_light = vec3(dot(light_to_vert, area_width_norm), dot(light_to_vert, area_height_norm), dot(light_to_vert, -light_data.direction));
+
+		vec3 closest_point_local_to_light = vec3(clamp(pos_local_to_light.x, -a_half_len, a_half_len), clamp(pos_local_to_light.y, -b_half_len, b_half_len), 0.0);
+		dist = max(0.0001, distance(closest_point_local_to_light, pos_local_to_light));
+		if (dist > light_data.range) {
+			return;
+		}
+
+		vec3 h_area_width = area_width * 0.5;
+		vec3 h_area_height = area_height * 0.5;
 		vec3 points[4];
 		points[0] = light_data.position - h_area_width - h_area_height - p_position;
 		points[1] = light_data.position + h_area_width - h_area_height - p_position;
@@ -477,14 +494,6 @@ void trace_direct_light(vec3 p_position, vec3 p_normal, uint p_light_index, bool
 		float ltc_diffuse;
 		ltc_evaluate_diff(p_normal, points, light_data.area_texture_rect, light_data.cos_spot_angle, area_light_atlas, area_light_atlas_sampler, ltc_diffuse, light_texture_color);
 
-		vec3 light_to_vert = p_position - light_data.position;
-		vec3 pos_local_to_light = vec3(dot(light_to_vert, area_width_norm), dot(light_to_vert, area_height_norm), dot(light_to_vert, -light_data.direction)); // p_position in LIGHT SPACE
-
-		vec3 closest_point_local_to_light = vec3(clamp(pos_local_to_light.x, -a_half_len, a_half_len), clamp(pos_local_to_light.y, -b_half_len, b_half_len), 0);
-		dist = max(0.0001, distance(closest_point_local_to_light, pos_local_to_light));
-		if (dist > light_data.range) {
-			return;
-		}
 		// set light pos to closest point
 		light_pos = light_data.position;
 		vec3 closest_point = light_data.position + closest_point_local_to_light.x * area_width_norm + closest_point_local_to_light.y * area_height_norm;
@@ -495,19 +504,22 @@ void trace_direct_light(vec3 p_position, vec3 p_normal, uint p_light_index, bool
 		soft_shadowing_disk_size = light_data.size / dist;
 	} else {
 		light_pos = light_data.position;
-		r_light_dir = normalize(light_pos - p_position);
-		shadow_dir = r_light_dir;
-		dist = distance(p_position, light_pos);
-		if (dist > light_data.range) {
+		vec3 to_light = light_pos - p_position;
+		float dist2 = dot(to_light, to_light);
+		if (dist2 > light_data.range * light_data.range) {
 			return;
 		}
+		float inv_dist = inversesqrt(dist2);
+		dist = dist2 * inv_dist;
+		r_light_dir = to_light * inv_dist;
+		shadow_dir = r_light_dir;
 
-		soft_shadowing_disk_size = light_data.size / dist;
+		soft_shadowing_disk_size = light_data.size * inv_dist;
 
 		attenuation = get_omni_attenuation(dist, 1.0 / light_data.range, light_data.attenuation);
 
 		if (light_data.type == LIGHT_TYPE_SPOT) {
-			vec3 rel = normalize(p_position - light_pos);
+			vec3 rel = -r_light_dir;
 			float cos_spot_angle = light_data.cos_spot_angle;
 			float cos_angle = dot(rel, light_data.direction);
 
@@ -517,7 +529,7 @@ void trace_direct_light(vec3 p_position, vec3 p_normal, uint p_light_index, bool
 
 			float scos = max(cos_angle, cos_spot_angle);
 			float spot_rim = max(0.0001, (1.0 - scos) / (1.0 - cos_spot_angle));
-			attenuation *= 1.0 - pow(spot_rim, light_data.inv_spot_attenuation);
+			attenuation *= 1.0 - exp2(log2(spot_rim) * light_data.inv_spot_attenuation);
 		}
 		attenuation *= max(0.0, dot(p_normal, r_light_dir));
 	}
@@ -548,13 +560,16 @@ void trace_direct_light(vec3 p_position, vec3 p_normal, uint p_light_index, bool
 		vec3 light_to_point_bitan = normalize(cross(light_to_point, light_to_point_tan));
 
 		float aa_power = 0.0;
+		const vec3 base_light_color = light_data.color.rgb * light_texture_color;
+		const float disk_scale = p_texel_size * light_data.shadow_blur;
+		const float soft_disk_scale = soft_shadowing_disk_size * light_data.shadow_blur;
 		for (uint i = 0; i < ray_count; i++) {
 			// Create a random sample within the texel.
-			vec2 disk_sample = (halton_map[i] - vec2(0.5)) * p_texel_size * light_data.shadow_blur;
+			vec2 disk_sample = (halton_map[i] - vec2(0.5)) * disk_scale;
+			float ray_bias = bake_params.bias + length(disk_sample);
 			// Align the sample to world space.
 			vec3 disk_aligned = (disk_sample.x * tangent + disk_sample.y * bitan);
 			vec3 origin = p_position - disk_aligned;
-			vec3 light_dir = normalize(light_pos - origin);
 
 			float power = 0.0;
 			vec3 light_color = vec3(0.0);
@@ -579,19 +594,19 @@ void trace_direct_light(vec3 p_position, vec3 p_normal, uint p_light_index, bool
 						}
 					}
 
-					float a = randomize(r_noise) * 2.0 * PI;
+					float a = randomize(r_noise) * (2.0 * PI);
 					float vogel_index = float(total_ray_count - 1 - (i * shadowing_ray_count + j)); // Start from (total_ray_count - 1) so we check the outer points first.
-					vec2 light_disk_sample = get_vogel_disk(vogel_index, a, shadowing_ray_count_sqrt) * soft_shadowing_disk_size * light_data.shadow_blur;
+					vec2 light_disk_sample = get_vogel_disk(vogel_index, a, shadowing_ray_count_sqrt) * soft_disk_scale;
 					vec3 light_disk_to_point = normalize(light_to_point + light_disk_sample.x * light_to_point_tan + light_disk_sample.y * light_to_point_bitan);
 					float sample_penumbra = 0.0;
-					vec3 sample_penumbra_color = light_data.color.rgb * light_texture_color;
+					vec3 sample_penumbra_color = base_light_color;
 					bool sample_did_hit = false;
 
 					for (uint iter = 0; iter < bake_params.transparency_rays; iter++) {
 						vec4 hit_albedo = vec4(1.0);
 						vec3 hit_position;
 						// Offset the ray origin for AA, offset the light position for soft shadows.
-						uint ret = trace_ray_closest_hit_triangle_albedo_alpha(origin - light_disk_to_point * (bake_params.bias + length(disk_sample)), p_position - light_disk_to_point * dist, hit_albedo, hit_position);
+						uint ret = trace_ray_closest_hit_triangle_albedo_alpha(origin - light_disk_to_point * ray_bias, p_position - light_disk_to_point * dist, hit_albedo, hit_position);
 						if (ret == RAY_MISS) {
 							if (!sample_did_hit) {
 								sample_penumbra = 1.0;
@@ -625,14 +640,15 @@ void trace_direct_light(vec3 p_position, vec3 p_normal, uint p_light_index, bool
 				}
 
 			} else { // No soft shadows (size == 0).
+				vec3 light_dir = normalize(light_pos - origin);
 				float sample_penumbra = 0.0;
-				vec3 sample_penumbra_color = light_data.color.rgb * light_texture_color;
+				vec3 sample_penumbra_color = base_light_color;
 				bool sample_did_hit = false;
 				for (uint iter = 0; iter < bake_params.transparency_rays; iter++) {
 					vec4 hit_albedo = vec4(1.0);
 					vec3 hit_position;
 					// Offset the ray origin for AA, offset the light position for soft shadows.
-					uint ret = trace_ray_closest_hit_triangle_albedo_alpha(origin + light_dir * (bake_params.bias + length(disk_sample)), light_pos, hit_albedo, hit_position);
+					uint ret = trace_ray_closest_hit_triangle_albedo_alpha(origin + light_dir * ray_bias, light_pos, hit_albedo, hit_position);
 					if (ret == RAY_MISS) {
 						if (!sample_did_hit) {
 							sample_penumbra = 1.0;
@@ -660,11 +676,13 @@ void trace_direct_light(vec3 p_position, vec3 p_normal, uint p_light_index, bool
 				light_color = sample_penumbra_color;
 				power_accm = 1;
 			}
-			aa_power += power / float(power_accm);
-			penumbra_color += light_color / float(power_accm);
+			float inv_accm = 1.0 / float(power_accm);
+			aa_power += power * inv_accm;
+			penumbra_color += light_color * inv_accm;
 		}
-		penumbra = aa_power / ray_count;
-		penumbra_color /= ray_count;
+		const float inv_ray_count = 1.0 / float(ray_count);
+		penumbra = aa_power * inv_ray_count;
+		penumbra_color *= inv_ray_count;
 	} else { // No soft shadows and anti-aliasing (disabled via parameter).
 		bool did_hit = false;
 		penumbra = 0.0;
@@ -716,7 +734,7 @@ vec3 trace_environment_color(vec3 ray_dir) {
 		st.x += PI * 2.0;
 	}
 
-	return textureLod(sampler2D(environment, linear_sampler), st / vec2(PI * 2.0, PI), 0.0).rgb;
+	return textureLod(sampler2D(environment, linear_sampler), st * vec2(1.0 / (PI * 2.0), 1.0 / PI), 0.0).rgb;
 }
 
 vec3 trace_indirect_light(vec3 p_position, vec3 p_ray_dir, inout uint r_noise, float p_texel_size) {
@@ -727,10 +745,11 @@ vec3 trace_indirect_light(vec3 p_position, vec3 p_ray_dir, inout uint r_noise, f
 	uint transparency_rays_left = bake_params.transparency_rays;
 	vec3 throughput = vec3(1.0);
 	vec3 light = vec3(0.0);
+	float world_len = length(bake_params.world_size);
 	for (uint depth = 0; depth < max_depth; depth++) {
 		uint tidx;
 		vec3 barycentric;
-		uint trace_result = trace_ray_closest_hit_triangle(position + ray_dir * bake_params.bias, position + ray_dir * length(bake_params.world_size), tidx, barycentric);
+		uint trace_result = trace_ray_closest_hit_triangle(position + ray_dir * bake_params.bias, position + ray_dir * world_len, tidx, barycentric);
 		if (trace_result == RAY_FRONT) {
 			Vertex vert0 = vertices.data[triangles.data[tidx].indices.x];
 			Vertex vert1 = vertices.data[triangles.data[tidx].indices.y];
@@ -876,7 +895,7 @@ void main() {
 
 #ifdef MODE_DIRECT_LIGHT
 	vec3 normal = texelFetch(sampler2DArray(source_normal, linear_sampler), ivec3(atlas_pos, params.atlas_slice), 0).xyz;
-	if (length(normal) < 0.5) {
+	if (dot(normal, normal) < 0.25) {
 		return; //empty texel, no process
 	}
 	vec3 position = texelFetch(sampler2DArray(source_position, linear_sampler), ivec3(atlas_pos, params.atlas_slice), 0).xyz;
@@ -934,17 +953,18 @@ void main() {
 				continue;
 			}
 
-			float c_l0 = 1 / (1 + 4 * attenuation);
-			float c_l1 = 1 - c_l0;
+			float c_l0 = 1.0 / (1.0 + 4.0 * attenuation);
+			float c_l1_div = (1.0 - c_l0) / attenuation;
 			float c[4] = float[](
-					c_l0, //l0
-					c_l1 / attenuation * light_dir.y, //l1n1
-					c_l1 / attenuation * light_dir.z, //l1n0
-					c_l1 / attenuation * light_dir.x //l1p1
+					c_l0,
+					c_l1_div * light_dir.y,
+					c_l1_div * light_dir.z,
+					c_l1_div * light_dir.x
 			);
 
+			vec3 norm_light = light * bake_params.exposure_normalization;
 			for (uint j = 0; j < 4; j++) {
-				sh_accum[j].rgb += light * c[j] * bake_params.exposure_normalization;
+				sh_accum[j].rgb += norm_light * c[j];
 			}
 #endif
 		}
@@ -992,7 +1012,7 @@ void main() {
 
 	// Retrieve starting normal and position.
 	vec3 normal = texelFetch(sampler2DArray(source_normal, linear_sampler), ivec3(atlas_pos, params.atlas_slice), 0).xyz;
-	if (length(normal) < 0.5) {
+	if (dot(normal, normal) < 0.25) {
 		// The pixel is empty, skip processing it.
 		return;
 	}
@@ -1028,15 +1048,16 @@ void main() {
 	}
 
 	// Add the averaged result to the accumulated light texture.
+	float inv_ray_count = 1.0 / float(params.ray_count);
 #ifdef USE_SH_LIGHTMAPS
 	for (int i = 0; i < 4; i++) {
 		vec4 accum = imageLoad(accum_light, ivec3(atlas_pos, params.atlas_slice * 4 + i));
-		accum.rgb += sh_accum[i].rgb / float(params.ray_count);
+		accum.rgb += sh_accum[i].rgb * inv_ray_count;
 		imageStore(accum_light, ivec3(atlas_pos, params.atlas_slice * 4 + i), accum);
 	}
 #else
 	vec4 accum = imageLoad(accum_light, ivec3(atlas_pos, params.atlas_slice));
-	accum.rgb += light_accum / float(params.ray_count);
+	accum.rgb += light_accum * inv_ray_count;
 	imageStore(accum_light, ivec3(atlas_pos, params.atlas_slice), accum);
 #endif
 
@@ -1133,8 +1154,9 @@ void main() {
 	}
 
 	if (params.ray_to == params.ray_count) {
+		float probe_scale = 4.0 / float(params.ray_count);
 		for (uint j = 0; j < 9; j++) { //accum from existing
-			probe_sh_accum[j] *= 4.0 / float(params.ray_count);
+			probe_sh_accum[j] *= probe_scale;
 		}
 	}
 
@@ -1150,13 +1172,14 @@ void main() {
 	const ivec2 directions[8] = ivec2[8](ivec2(-1, 0), ivec2(0, 1), ivec2(1, 0), ivec2(0, -1), ivec2(-1, -1), ivec2(-1, 1), ivec2(1, -1), ivec2(1, 1));
 
 	vec4 texel_color = texelFetch(sampler2DArray(source_light, linear_sampler), ivec3(atlas_pos, params.atlas_slice), 0);
+	const ivec2 tex_size = textureSize(source_light, 0).xy;
 
 	for (int radius = 1; radius <= max_radius; radius++) {
 		for (uint i = 0; i < 8; i++) {
 			const ivec2 sample_pos = atlas_pos + directions[i] * radius;
 			// Texture bounds check for robustness.
 			if (any(lessThan(sample_pos, ivec2(0))) ||
-					any(greaterThanEqual(sample_pos, textureSize(source_light, 0).xy))) {
+					any(greaterThanEqual(sample_pos, tex_size))) {
 				continue;
 			}
 
@@ -1249,98 +1272,99 @@ void main() {
 	const uint slice_base = params.atlas_slice * slice_count;
 	const bool is_directional = (slice_count == 4);
 
-	for (uint i = 0; i < slice_count; i++) {
-		uint lightmap_slice = slice_base + i;
-		vec3 denoised_rgb = vec3(0.0f);
-		vec4 input_light = texelFetch(sampler2DArray(source_light, linear_sampler), ivec3(atlas_pos, lightmap_slice), 0);
-		vec3 input_albedo = texelFetch(sampler2DArray(albedo_tex, linear_sampler), ivec3(atlas_pos, params.atlas_slice), 0).rgb;
-		vec3 input_normal = texelFetch(sampler2DArray(source_normal, linear_sampler), ivec3(atlas_pos, params.atlas_slice), 0).xyz;
-		if (length(input_normal) > EPSILON) {
-			// Compute the denoised pixel if the normal is valid.
-			float sum_weights = 0.0f;
-			vec3 input_rgb = input_light.rgb;
-			for (int search_y = -HALF_SEARCH_WINDOW; search_y <= HALF_SEARCH_WINDOW; search_y++) {
-				for (int search_x = -HALF_SEARCH_WINDOW; search_x <= HALF_SEARCH_WINDOW; search_x++) {
-					ivec2 search_pos = atlas_pos + ivec2(search_x, search_y);
-					vec3 search_rgb = texelFetch(sampler2DArray(source_light, linear_sampler), ivec3(search_pos, lightmap_slice), 0).rgb;
-					vec3 search_albedo = texelFetch(sampler2DArray(albedo_tex, linear_sampler), ivec3(search_pos, params.atlas_slice), 0).rgb;
-					vec3 search_normal = texelFetch(sampler2DArray(source_normal, linear_sampler), ivec3(search_pos, params.atlas_slice), 0).xyz;
-					float search_occlusion = texelFetch(sampler2DArray(unocclude_mask, linear_sampler), ivec3(search_pos, params.atlas_slice), 0).r;
-					float patch_square_dist = 0.0f;
-					for (int offset_y = -HALF_PATCH_WINDOW; offset_y <= HALF_PATCH_WINDOW; offset_y++) {
-						for (int offset_x = -HALF_PATCH_WINDOW; offset_x <= HALF_PATCH_WINDOW; offset_x++) {
-							ivec2 offset_input_pos = atlas_pos + ivec2(offset_x, offset_y);
-							ivec2 offset_search_pos = search_pos + ivec2(offset_x, offset_y);
-							vec3 offset_input_rgb = texelFetch(sampler2DArray(source_light, linear_sampler), ivec3(offset_input_pos, slice_base), 0).rgb;
-							vec3 offset_search_rgb = texelFetch(sampler2DArray(source_light, linear_sampler), ivec3(offset_search_pos, slice_base), 0).rgb;
-							vec3 offset_delta_rgb = offset_input_rgb - offset_search_rgb;
+	vec3 input_albedo = texelFetch(sampler2DArray(albedo_tex, linear_sampler), ivec3(atlas_pos, params.atlas_slice), 0).rgb;
+	vec3 input_normal = texelFetch(sampler2DArray(source_normal, linear_sampler), ivec3(atlas_pos, params.atlas_slice), 0).xyz;
+	if (dot(input_normal, input_normal) > EPSILON * EPSILON) {
+		const float inv_patch_denom = 1.0f / (3.0f * float(PATCH_WINDOW_DIMENSION_SQUARE));
+		const float patch_bias = float(PATCH_WINDOW_DIMENSION_SQUARE) * TWO_SIGMA_LIGHT_SQUARE;
+		const float dir_scale = is_directional ? 16.0f : 1.0f;
+		const float neg_log2e = -1.4426950408889634f;
+		const float inv_spatial = neg_log2e / TWO_SIGMA_SPATIAL_SQUARE;
+		const float inv_filter = neg_log2e / FILTER_SQUARE_TWO_SIGMA_LIGHT_SQUARE;
+		const float inv_albedo = neg_log2e / TWO_SIGMA_ALBEDO_SQUARE;
+		const float inv_normal = neg_log2e / TWO_SIGMA_NORMAL_SQUARE;
 
-							if (is_directional) {
-								// Since L0 data is 1/4 the value of a regular lightmap,
-								// we have to multiply it by 4.
-								offset_delta_rgb *= 4.0;
-							}
-
-							patch_square_dist += dot(offset_delta_rgb, offset_delta_rgb) - TWO_SIGMA_LIGHT_SQUARE;
-						}
-					}
-
-					patch_square_dist = max(0.0f, patch_square_dist / (3.0f * PATCH_WINDOW_DIMENSION_SQUARE));
-
-					float weight = 1.0f;
-
-					// Ignore weight if search position is out of bounds.
-					weight *= step(0, search_pos.x) * step(search_pos.x, bake_params.atlas_size.x - 1);
-					weight *= step(0, search_pos.y) * step(search_pos.y, bake_params.atlas_size.y - 1);
-
-					// Ignore weight if normal is zero length.
-					weight *= step(EPSILON, length(search_normal));
-
-					// Weight with pixel distance.
-					vec2 pixel_delta = vec2(search_x, search_y);
-					float pixel_square_dist = dot(pixel_delta, pixel_delta);
-					weight *= exp(-pixel_square_dist / TWO_SIGMA_SPATIAL_SQUARE);
-
-					// Weight with patch.
-					weight *= exp(-patch_square_dist / FILTER_SQUARE_TWO_SIGMA_LIGHT_SQUARE);
-
-					// Weight with albedo.
-					vec3 albedo_delta = input_albedo - search_albedo;
-					float albedo_square_dist = dot(albedo_delta, albedo_delta);
-					weight *= exp(-albedo_square_dist / TWO_SIGMA_ALBEDO_SQUARE);
-
-					// Weight with normal.
-					vec3 normal_delta = input_normal - search_normal;
-					float normal_square_dist = dot(normal_delta, normal_delta);
-					weight *= exp(-normal_square_dist / TWO_SIGMA_NORMAL_SQUARE);
-
-					// Weight with occlusion.
-					weight *= 1.0 - search_occlusion;
-
-					denoised_rgb += weight * search_rgb;
-					sum_weights += weight;
-				}
+		vec3 denoised_acc[4] = vec3[](vec3(0.0f), vec3(0.0f), vec3(0.0f), vec3(0.0f));
+		float sum_weights = 0.0f;
+		for (int search_y = -HALF_SEARCH_WINDOW; search_y <= HALF_SEARCH_WINDOW; search_y++) {
+			int sy = atlas_pos.y + search_y;
+			if (sy < 0 || sy >= bake_params.atlas_size.y) {
+				continue;
 			}
+			for (int search_x = -HALF_SEARCH_WINDOW; search_x <= HALF_SEARCH_WINDOW; search_x++) {
+				int sx = atlas_pos.x + search_x;
+				if (sx < 0 || sx >= bake_params.atlas_size.x) {
+					continue;
+				}
+				ivec2 search_pos = ivec2(sx, sy);
+				vec3 search_normal = texelFetch(sampler2DArray(source_normal, linear_sampler), ivec3(search_pos, params.atlas_slice), 0).xyz;
+				if (dot(search_normal, search_normal) < EPSILON * EPSILON) {
+					continue;
+				}
+				float search_occlusion = texelFetch(sampler2DArray(unocclude_mask, linear_sampler), ivec3(search_pos, params.atlas_slice), 0).r;
+				float occ_weight = 1.0f - search_occlusion;
+				if (occ_weight == 0.0f) {
+					continue;
+				}
+				vec3 search_albedo = texelFetch(sampler2DArray(albedo_tex, linear_sampler), ivec3(search_pos, params.atlas_slice), 0).rgb;
+				float patch_sum = 0.0f;
+				for (int offset_y = -HALF_PATCH_WINDOW; offset_y <= HALF_PATCH_WINDOW; offset_y++) {
+					for (int offset_x = -HALF_PATCH_WINDOW; offset_x <= HALF_PATCH_WINDOW; offset_x++) {
+						ivec2 offset_input_pos = atlas_pos + ivec2(offset_x, offset_y);
+						ivec2 offset_search_pos = search_pos + ivec2(offset_x, offset_y);
+						vec3 offset_input_rgb = texelFetch(sampler2DArray(source_light, linear_sampler), ivec3(offset_input_pos, slice_base), 0).rgb;
+						vec3 offset_search_rgb = texelFetch(sampler2DArray(source_light, linear_sampler), ivec3(offset_search_pos, slice_base), 0).rgb;
+						vec3 offset_delta_rgb = offset_input_rgb - offset_search_rgb;
+						patch_sum += dot(offset_delta_rgb, offset_delta_rgb);
+					}
+				}
 
-			// Avoid division by zero if no weights were accumulated.
-			denoised_rgb = sum_weights > EPSILON ? denoised_rgb / sum_weights : input_rgb;
-		} else {
-			// Ignore pixels where the normal is empty, just copy the light color.
-			denoised_rgb = input_light.rgb;
+				float patch_square_dist = max(0.0f, (patch_sum * dir_scale - patch_bias) * inv_patch_denom);
+				vec2 pixel_delta = vec2(search_x, search_y);
+				float pixel_square_dist = dot(pixel_delta, pixel_delta);
+				vec3 albedo_delta = input_albedo - search_albedo;
+				float albedo_square_dist = dot(albedo_delta, albedo_delta);
+				vec3 normal_delta = input_normal - search_normal;
+				float normal_square_dist = dot(normal_delta, normal_delta);
+
+				float weight = occ_weight * exp2(
+						pixel_square_dist * inv_spatial +
+						patch_square_dist * inv_filter +
+						albedo_square_dist * inv_albedo +
+						normal_square_dist * inv_normal);
+
+				for (uint i = 0; i < slice_count; i++) {
+					vec3 search_rgb = texelFetch(sampler2DArray(source_light, linear_sampler), ivec3(search_pos, slice_base + i), 0).rgb;
+					denoised_acc[i] += weight * search_rgb;
+				}
+				sum_weights += weight;
+			}
 		}
 
-		imageStore(dest_light, ivec3(atlas_pos, lightmap_slice), vec4(denoised_rgb, input_light.a));
+		float inv_sum_weights = sum_weights > EPSILON ? (1.0f / sum_weights) : 0.0f;
+		for (uint i = 0; i < slice_count; i++) {
+			uint lightmap_slice = slice_base + i;
+			vec4 input_light = texelFetch(sampler2DArray(source_light, linear_sampler), ivec3(atlas_pos, lightmap_slice), 0);
+			vec3 denoised_rgb = sum_weights > EPSILON ? (denoised_acc[i] * inv_sum_weights) : input_light.rgb;
+			imageStore(dest_light, ivec3(atlas_pos, lightmap_slice), vec4(denoised_rgb, input_light.a));
+		}
+	} else {
+		for (uint i = 0; i < slice_count; i++) {
+			uint lightmap_slice = slice_base + i;
+			vec4 input_light = texelFetch(sampler2DArray(source_light, linear_sampler), ivec3(atlas_pos, lightmap_slice), 0);
+			imageStore(dest_light, ivec3(atlas_pos, lightmap_slice), input_light);
+		}
 	}
 #endif
 
 #ifdef MODE_PACK_L1_COEFFS
 	vec4 base_coeff = texelFetch(sampler2DArray(source_light, linear_sampler), ivec3(atlas_pos, params.atlas_slice * 4), 0);
 	imageStore(dest_light, ivec3(atlas_pos, params.atlas_slice * 4), base_coeff);
+	vec3 inv_denom = 1.0 / (base_coeff.rgb * 8.0 + vec3(1e-6f));
 
 	for (int i = 1; i < 4; i++) {
 		vec4 c = texelFetch(sampler2DArray(source_light, linear_sampler), ivec3(atlas_pos, params.atlas_slice * 4 + i), 0);
-		c.rgb /= (base_coeff.rgb * 8.0 + vec3(1e-6f));
-		c.rgb = clamp(c.rgb + vec3(0.5), vec3(0.0), vec3(1.0));
+		c.rgb = clamp(c.rgb * inv_denom + vec3(0.5), vec3(0.0), vec3(1.0));
 
 		imageStore(dest_light, ivec3(atlas_pos, params.atlas_slice * 4 + i), c);
 	}
