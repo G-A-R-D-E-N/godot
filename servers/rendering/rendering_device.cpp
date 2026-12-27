@@ -9231,7 +9231,10 @@ bool RenderingDevice::_begin_frame(bool p_presented, bool p_mid_frame) {
 	GodotProfileZoneGrouped(_profile_zone, "driver->begin_segment");
 	driver->begin_segment(frame, frames_drawn++);
 	GodotProfileZoneGrouped(_profile_zone, "driver->command_buffer_begin");
-	driver->command_buffer_begin(frames[frame].command_buffer);
+	if (!driver->command_buffer_begin(frames[frame].command_buffer)) {
+		frames[frame].begin_failed = true;
+		ERR_FAIL_V(false);
+	}
 
 	// Reset the graph.
 	GodotProfileZoneGrouped(_profile_zone, "draw_graph.begin");
@@ -9279,6 +9282,7 @@ bool RenderingDevice::_begin_frame(bool p_presented, bool p_mid_frame) {
 		f.timestamp_carry_count = carry + take;
 	}
 	f.timestamp_count = 0;
+	f.begin_failed = false;
 	if (p_mid_frame) {
 		return true;
 	}
@@ -9289,7 +9293,6 @@ bool RenderingDevice::_begin_frame(bool p_presented, bool p_mid_frame) {
 	f.timestamp_result_count = f.timestamp_carry_count;
 	f.timestamp_carry_count = 0;
 	f.index = Engine::get_singleton()->get_frames_drawn();
-	f.begin_failed = false;
 	return true;
 }
 
@@ -9764,13 +9767,15 @@ bool RenderingDevice::_flush_and_stall_for_all_frames(bool p_begin_frame) {
 	if (!_stall_for_previous_frames()) {
 		return false;
 	}
-	if (!frames[frame].begin_failed) {
+	const bool had_begin_failed = frames[frame].begin_failed;
+	if (!had_begin_failed) {
 		_end_frame();
 		_execute_frame(frame, false);
 	}
 
 	if (p_begin_frame) {
-		return _begin_frame(false, true);
+		const bool began = _begin_frame(false, true);
+		return !had_begin_failed && began;
 	} else {
 		return _stall_for_frame(frame);
 	}
