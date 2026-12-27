@@ -476,9 +476,10 @@ RayScene::CachedMaterial *RayScene::_resolve_cached_material(RID p_material, RID
 	CachedMaterial *cached = material_cache.getptr(p_material);
 	if (cached && cached->material_serial == serial) {
 		const uint64_t obs = alpha_store.get_observation_revision();
-		const bool first_this_frame = cached->last_used_frame != p_frame;
-		if (first_this_frame) {
-			cached->last_used_frame = p_frame;
+		const bool first_this_observation = cached->last_alpha_observation != obs;
+		cached->last_used_frame = p_frame;
+		if (first_this_observation) {
+			cached->last_alpha_observation = obs;
 			for (uint32_t k = 0; k < ALBEDO_SOURCE_MAX; k++) {
 				if ((cached->albedo_source_mask & (1u << k)) != 0u) {
 					albedo_sources[k]++;
@@ -497,23 +498,18 @@ RayScene::CachedMaterial *RayScene::_resolve_cached_material(RID p_material, RID
 				case 4: alpha_counts.solid_always++; break;
 				default: break;
 			}
-		}
-		if (cached->has_alpha_acquire && cached->last_alpha_observation != obs) {
-			cached->last_alpha_observation = obs;
-			const uint32_t index = alpha_store.acquire(cached->alpha_texture, cached->alpha_cutoff_k, cached->alpha_key);
-			uint32_t flags = cached->base_flags;
-			if (index == 0) {
-				if (first_this_frame) {
+			if (cached->has_alpha_acquire) {
+				const uint32_t index = alpha_store.acquire(cached->alpha_texture, cached->alpha_cutoff_k, cached->alpha_key);
+				uint32_t flags = cached->base_flags;
+				if (index == 0) {
 					alpha_counts.solid_refused++;
-				}
-			} else {
-				flags |= index << MATERIAL_ALPHA_SHIFT;
-				if (first_this_frame) {
+				} else {
+					flags |= index << MATERIAL_ALPHA_SHIFT;
 					alpha_counts.cutout_materials++;
 				}
+				cached->alpha_flags = flags & MATERIAL_ALPHA_MASK;
+				cached->entry.flags = alpha_slot_flags(flags, alpha_enabled);
 			}
-			cached->alpha_flags = flags & MATERIAL_ALPHA_MASK;
-			cached->entry.flags = alpha_slot_flags(flags, alpha_enabled);
 		}
 		return cached;
 	}

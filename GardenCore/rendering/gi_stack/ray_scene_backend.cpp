@@ -339,8 +339,16 @@ static uint64_t _compute_omm_signature(uint32_t p_surface_count, uint32_t p_mate
 		}
 		any_alpha = true;
 		const RID source_rid = p_alpha_store.get_layer_source(te.layer);
-		const uint64_t data_version = texture_storage != nullptr ? texture_storage->texture_get_data_version(source_rid) : 0u;
+		if (texture_storage == nullptr || texture_storage->texture_has_external_writes(source_rid)) {
+			return 0u;
+		}
+		const RID backing_rd = texture_storage->texture_get_rd_texture(source_rid, false);
+		if (backing_rd.is_null()) {
+			return 0u;
+		}
+		const uint64_t data_version = texture_storage->texture_get_data_version(source_rid);
 		_omm_hash_u64(sig, source_rid.get_id());
+		_omm_hash_u64(sig, backing_rd.get_id());
 		_omm_hash_u64(sig, data_version);
 		_omm_hash_u64(sig, uint64_t(p_alpha_store.get_layer_cutoff(te.layer)) | (uint64_t(te.bits & RayAlphaStore::ENTRY_ALPHA_INVERT_MASK) << 8u));
 		uint32_t uv_bits[4];
@@ -564,7 +572,9 @@ void RayScene::_hw_update(const LocalVector<BuildPrimitive> &p_primitives, bool 
 	uint64_t omm_selection_sig = 0xcbf29ce484222325ull;
 	for (uint32_t j = 0; j < hw_order.size(); j++) {
 		const uint32_t i = hw_order[j];
+		_omm_hash_u64(omm_selection_sig, uint64_t(j));
 		if (i >= hw_usable.size() || !hw_usable[i]) {
+			_omm_hash_u64(omm_selection_sig, 0xffffffffffffffffull);
 			continue;
 		}
 		_omm_hash_u64(omm_selection_sig, i < hw_meshes.size() ? hw_meshes[i].get_id() : 0u);
