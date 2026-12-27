@@ -55,6 +55,7 @@ using namespace RendererRD;
 #define RB_HALF_HISTORY SNAME("half_history")
 #define RB_HALF_TILE SNAME("half_tile")
 #define RB_QUARTER_TEXTURE SNAME("quarter_texture")
+#define RB_QUARTER_DEPTH SNAME("quarter_depth")
 
 ////////////////////////////////////////////////////////////////////////////////
 // SKY SHADER
@@ -1044,6 +1045,11 @@ void sky() {
 		ds.depth_compare_operator = RD::COMPARE_OP_ALWAYS;
 		sky_half_depth.pipeline.setup(hd_shader_rd, RD::RENDER_PRIMITIVE_TRIANGLES, RD::PipelineRasterizationState(), RD::PipelineMultisampleState(), ds, RD::PipelineColorBlendState::create_disabled(0), 0);
 
+		sky_quarter_depth.shader.initialize(hd_modes);
+		sky_quarter_depth.shader_version = sky_quarter_depth.shader.version_create();
+		RID qd_shader_rd = sky_quarter_depth.shader.version_get_shader(sky_quarter_depth.shader_version, 0);
+		sky_quarter_depth.pipeline.setup(qd_shader_rd, RD::RENDER_PRIMITIVE_TRIANGLES, RD::PipelineRasterizationState(), RD::PipelineMultisampleState(), ds, RD::PipelineColorBlendState::create_disabled(0), 0);
+
 		sky_half_resolve.shader.initialize(hd_modes);
 		sky_half_resolve.shader_version = sky_half_resolve.shader.version_create();
 		RID hr_shader_rd = sky_half_resolve.shader.version_get_shader(sky_half_resolve.shader_version, 0);
@@ -1100,6 +1106,10 @@ SkyRD::~SkyRD() {
 	sky_half_depth.pipeline.clear();
 	if (sky_half_depth.shader_version.is_valid()) {
 		sky_half_depth.shader.version_free(sky_half_depth.shader_version);
+	}
+	sky_quarter_depth.pipeline.clear();
+	if (sky_quarter_depth.shader_version.is_valid()) {
+		sky_quarter_depth.shader.version_free(sky_quarter_depth.shader_version);
 	}
 	sky_half_resolve.pipeline.clear();
 	if (sky_half_resolve.shader_version.is_valid()) {
@@ -1688,16 +1698,26 @@ void SkyRD::update_res_buffers(Ref<RenderSceneBuffersRD> p_render_buffers, RID p
 
 	material_data->set_as_used();
 
+	const bool is_multiview = sky_scene_state.view_count > 1;
+	const bool can_depth_cull = p_depth_current && !is_multiview && p_render_buffers->has_depth_texture() && p_render_buffers->get_msaa_3d() == RSE::VIEWPORT_MSAA_DISABLED;
+
 	if (_may_leave_out_sky()) {
-		const bool multiview = sky_scene_state.view_count > 1;
 		const uint32_t usage = RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_COLOR_ATTACHMENT_BIT;
 		if (shader_data->uses_quarter_res) {
-			RID texture = p_render_buffers->create_texture(RB_SCOPE_SKY, RB_QUARTER_TEXTURE, texture_format, usage, RD::TEXTURE_SAMPLES_1, sky->screen_size / 4);
-			res_buffers_left_out |= !_order_pipeline(shader_data, multiview ? SKY_VERSION_QUARTER_RES_MULTIVIEW : SKY_VERSION_QUARTER_RES, FramebufferCacheRD::get_singleton()->get_cache_multiview(sky_scene_state.view_count, texture));
+			Size2i quarter_size = sky->screen_size / 4;
+			RID texture = p_render_buffers->create_texture(RB_SCOPE_SKY, RB_QUARTER_TEXTURE, texture_format, usage, RD::TEXTURE_SAMPLES_1, quarter_size);
+			RID fb;
+			if (can_depth_cull && quarter_size.x > 0 && quarter_size.y > 0) {
+				RID quarter_depth = p_render_buffers->create_texture(RB_SCOPE_SKY, RB_QUARTER_DEPTH, RD::DATA_FORMAT_D32_SFLOAT, RD::TEXTURE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT, RD::TEXTURE_SAMPLES_1, quarter_size);
+				fb = FramebufferCacheRD::get_singleton()->get_cache(texture, quarter_depth);
+			} else {
+				fb = FramebufferCacheRD::get_singleton()->get_cache_multiview(sky_scene_state.view_count, texture);
+			}
+			res_buffers_left_out |= !_order_pipeline(shader_data, is_multiview ? SKY_VERSION_QUARTER_RES_MULTIVIEW : SKY_VERSION_QUARTER_RES, fb);
 		}
 		if (shader_data->uses_half_res) {
 			RID texture = p_render_buffers->create_texture(RB_SCOPE_SKY, RB_HALF_TEXTURE, texture_format, usage, RD::TEXTURE_SAMPLES_1, sky->screen_size / 2);
-			res_buffers_left_out |= !_order_pipeline(shader_data, multiview ? SKY_VERSION_HALF_RES_MULTIVIEW : SKY_VERSION_HALF_RES, FramebufferCacheRD::get_singleton()->get_cache_multiview(sky_scene_state.view_count, texture));
+			res_buffers_left_out |= !_order_pipeline(shader_data, is_multiview ? SKY_VERSION_HALF_RES_MULTIVIEW : SKY_VERSION_HALF_RES, FramebufferCacheRD::get_singleton()->get_cache_multiview(sky_scene_state.view_count, texture));
 		}
 		if (res_buffers_left_out) {
 			_set_sky_left_out();
@@ -1714,7 +1734,6 @@ void SkyRD::update_res_buffers(Ref<RenderSceneBuffersRD> p_render_buffers, RID p
 	// Camera
 	Projection projection = sky_scene_state.cam_projection;
 	sky_transform = sky_transform * sky_scene_state.cam_transform.basis;
-	bool is_multiview = sky_scene_state.view_count > 1;
 
 	if (shader_data->uses_quarter_res) {
 		PipelineCacheRD *pipeline = &shader_data->pipelines[is_multiview ? SKY_VERSION_QUARTER_RES_MULTIVIEW : SKY_VERSION_QUARTER_RES];
@@ -1723,13 +1742,34 @@ void SkyRD::update_res_buffers(Ref<RenderSceneBuffersRD> p_render_buffers, RID p
 		uint32_t usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_COLOR_ATTACHMENT_BIT;
 		Size2i quarter_size = sky->screen_size / 4;
 		RID texture = p_render_buffers->create_texture(RB_SCOPE_SKY, RB_QUARTER_TEXTURE, texture_format, usage_bits, RD::TEXTURE_SAMPLES_1, quarter_size);
-		RID framebuffer = FramebufferCacheRD::get_singleton()->get_cache_multiview(sky_scene_state.view_count, texture);
-
 		RID texture_uniform_set = sky->get_textures(SKY_TEXTURE_SET_QUARTER_RES, sky_shader.get_default_shader_rd(is_multiview), is_multiview, p_render_buffers);
 
-		RD::DrawListID draw_list = RD::get_singleton()->draw_list_begin(framebuffer, RD::DRAW_IGNORE_COLOR_ALL);
-		_render_sky(draw_list, p_time, framebuffer, pipeline, material_data->uniform_set, texture_uniform_set, projection, sky_transform, sky_scene_state.cam_transform.origin, p_luminance_multiplier, p_brightness_multiplier, sky->uv_border_size);
-		RD::get_singleton()->draw_list_end();
+		if (can_depth_cull && quarter_size.x > 0 && quarter_size.y > 0) {
+			RID quarter_depth = p_render_buffers->create_texture(RB_SCOPE_SKY, RB_QUARTER_DEPTH, RD::DATA_FORMAT_D32_SFLOAT, RD::TEXTURE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT, RD::TEXTURE_SAMPLES_1, quarter_size);
+			RID nearest = RendererRD::MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
+			RID src_depth = p_render_buffers->get_depth_texture(0);
+
+			RID qdepth_fb = FramebufferCacheRD::get_singleton()->get_cache(quarter_depth);
+			RID qd_shader_rd = sky_quarter_depth.shader.version_get_shader(sky_quarter_depth.shader_version, 0);
+			RD::Uniform u_depth(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>({ nearest, src_depth }));
+			RID qd_set = UniformSetCacheRD::get_singleton()->get_cache(qd_shader_rd, 0, u_depth);
+			RD::FramebufferFormatID qdepth_fb_fmt = RD::get_singleton()->framebuffer_get_format(qdepth_fb);
+			RD::DrawListID qd_dl = RD::get_singleton()->draw_list_begin(qdepth_fb, RD::DRAW_IGNORE_ALL);
+			RD::get_singleton()->draw_list_bind_render_pipeline(qd_dl, sky_quarter_depth.pipeline.get_render_pipeline(RD::INVALID_ID, qdepth_fb_fmt));
+			RD::get_singleton()->draw_list_bind_uniform_set(qd_dl, qd_set, 0);
+			RD::get_singleton()->draw_list_draw(qd_dl, false, 1u, 3u);
+			RD::get_singleton()->draw_list_end();
+
+			RID framebuffer = FramebufferCacheRD::get_singleton()->get_cache(texture, quarter_depth);
+			RD::DrawListID draw_list = RD::get_singleton()->draw_list_begin(framebuffer, RD::DRAW_CLEAR_COLOR_0, Vector<Color>({ Color(0.0f, 0.0f, 0.0f, 0.0f) }));
+			_render_sky(draw_list, p_time, framebuffer, pipeline, material_data->uniform_set, texture_uniform_set, projection, sky_transform, sky_scene_state.cam_transform.origin, p_luminance_multiplier, p_brightness_multiplier, sky->uv_border_size);
+			RD::get_singleton()->draw_list_end();
+		} else {
+			RID framebuffer = FramebufferCacheRD::get_singleton()->get_cache_multiview(sky_scene_state.view_count, texture);
+			RD::DrawListID draw_list = RD::get_singleton()->draw_list_begin(framebuffer, RD::DRAW_IGNORE_COLOR_ALL);
+			_render_sky(draw_list, p_time, framebuffer, pipeline, material_data->uniform_set, texture_uniform_set, projection, sky_transform, sky_scene_state.cam_transform.origin, p_luminance_multiplier, p_brightness_multiplier, sky->uv_border_size);
+			RD::get_singleton()->draw_list_end();
+		}
 	}
 
 	if (shader_data->uses_half_res) {
