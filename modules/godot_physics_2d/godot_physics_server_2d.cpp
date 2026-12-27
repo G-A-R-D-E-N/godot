@@ -153,24 +153,43 @@ void GodotPhysicsServer2D::_shape_col_cbk(const Vector2 &p_point_A, const Vector
 	real_t rel_length2 = rel_dir.length_squared();
 	if (cbk->valid_dir != Vector2()) {
 		if (cbk->valid_depth < 10e20) {
-			if (rel_length2 > cbk->valid_depth * cbk->valid_depth ||
-					(rel_length2 > CMP_EPSILON && cbk->valid_dir.dot(rel_dir.normalized()) < CMP_EPSILON)) {
+			bool invalid_dir = false;
+			if (rel_length2 > cbk->valid_depth * cbk->valid_depth) {
+				invalid_dir = true;
+			} else if (rel_length2 > CMP_EPSILON) {
+				if (Math::is_finite(rel_length2)) {
+					const real_t dot = cbk->valid_dir.dot(rel_dir);
+					invalid_dir = (dot <= 0.0 || dot < (real_t)CMP_EPSILON * Math::sqrt(rel_length2));
+				} else {
+					invalid_dir = cbk->valid_dir.dot(rel_dir.normalized()) < CMP_EPSILON;
+				}
+			}
+			if (invalid_dir) {
 				cbk->invalid_by_dir++;
 				return;
 			}
-		} else {
-			if (rel_length2 > 0 && cbk->valid_dir.dot(rel_dir.normalized()) < CMP_EPSILON) {
+		} else if (rel_length2 > 0) {
+			bool invalid_dir = false;
+			if (Math::is_finite(rel_length2)) {
+				const real_t dot = cbk->valid_dir.dot(rel_dir);
+				invalid_dir = (dot <= 0.0 || dot < (real_t)CMP_EPSILON * Math::sqrt(rel_length2));
+			} else {
+				invalid_dir = cbk->valid_dir.dot(rel_dir.normalized()) < CMP_EPSILON;
+			}
+			if (invalid_dir) {
 				return;
 			}
 		}
 	}
 
+	Vector2 *ptr = cbk->ptr;
 	if (cbk->amount == cbk->max) {
-		//find least deep
 		real_t min_depth = 1e20;
 		int min_depth_idx = 0;
-		for (int i = 0; i < cbk->amount; i++) {
-			real_t d = cbk->ptr[i * 2 + 0].distance_squared_to(cbk->ptr[i * 2 + 1]);
+		const int amount = cbk->amount;
+		for (int i = 0; i < amount; i++) {
+			const int idx = i * 2;
+			real_t d = ptr[idx].distance_squared_to(ptr[idx + 1]);
 			if (d < min_depth) {
 				min_depth = d;
 				min_depth_idx = i;
@@ -180,13 +199,14 @@ void GodotPhysicsServer2D::_shape_col_cbk(const Vector2 &p_point_A, const Vector
 		if (rel_length2 < min_depth) {
 			return;
 		}
-		cbk->ptr[min_depth_idx * 2 + 0] = p_point_A;
-		cbk->ptr[min_depth_idx * 2 + 1] = p_point_B;
+		ptr[min_depth_idx * 2 + 0] = p_point_A;
+		ptr[min_depth_idx * 2 + 1] = p_point_B;
 		cbk->passed++;
 
 	} else {
-		cbk->ptr[cbk->amount * 2 + 0] = p_point_A;
-		cbk->ptr[cbk->amount * 2 + 1] = p_point_B;
+		const int idx = cbk->amount * 2;
+		ptr[idx + 0] = p_point_A;
+		ptr[idx + 1] = p_point_B;
 		cbk->amount++;
 		cbk->passed++;
 	}
@@ -391,57 +411,67 @@ void GodotPhysicsServer2D::area_clear_shapes(RID p_area) {
 	GodotArea2D *area = area_owner.get_or_null(p_area);
 	ERR_FAIL_NULL(area);
 
-	while (area->get_shape_count()) {
-		area->remove_shape(0);
+	for (int i = area->get_shape_count() - 1; i >= 0; i--) {
+		area->remove_shape(i);
 	}
 }
 
 void GodotPhysicsServer2D::area_attach_object_instance_id(RID p_area, ObjectID p_id) {
-	if (space_owner.owns(p_area)) {
-		GodotSpace2D *space = space_owner.get_or_null(p_area);
-		p_area = space->get_default_area()->get_self();
-	}
 	GodotArea2D *area = area_owner.get_or_null(p_area);
+	if (!area) {
+		GodotSpace2D *space = space_owner.get_or_null(p_area);
+		if (space) {
+			area = space->get_default_area();
+		}
+	}
 	ERR_FAIL_NULL(area);
 	area->set_instance_id(p_id);
 }
 
 ObjectID GodotPhysicsServer2D::area_get_object_instance_id(RID p_area) const {
-	if (space_owner.owns(p_area)) {
-		GodotSpace2D *space = space_owner.get_or_null(p_area);
-		p_area = space->get_default_area()->get_self();
-	}
 	GodotArea2D *area = area_owner.get_or_null(p_area);
+	if (!area) {
+		GodotSpace2D *space = space_owner.get_or_null(p_area);
+		if (space) {
+			area = space->get_default_area();
+		}
+	}
 	ERR_FAIL_NULL_V(area, ObjectID());
 	return area->get_instance_id();
 }
 
 void GodotPhysicsServer2D::area_attach_canvas_instance_id(RID p_area, ObjectID p_id) {
-	if (space_owner.owns(p_area)) {
-		GodotSpace2D *space = space_owner.get_or_null(p_area);
-		p_area = space->get_default_area()->get_self();
-	}
 	GodotArea2D *area = area_owner.get_or_null(p_area);
+	if (!area) {
+		GodotSpace2D *space = space_owner.get_or_null(p_area);
+		if (space) {
+			area = space->get_default_area();
+		}
+	}
 	ERR_FAIL_NULL(area);
 	area->set_canvas_instance_id(p_id);
 }
 
 ObjectID GodotPhysicsServer2D::area_get_canvas_instance_id(RID p_area) const {
-	if (space_owner.owns(p_area)) {
-		GodotSpace2D *space = space_owner.get_or_null(p_area);
-		p_area = space->get_default_area()->get_self();
-	}
 	GodotArea2D *area = area_owner.get_or_null(p_area);
+	if (!area) {
+		GodotSpace2D *space = space_owner.get_or_null(p_area);
+		if (space) {
+			area = space->get_default_area();
+		}
+	}
 	ERR_FAIL_NULL_V(area, ObjectID());
 	return area->get_canvas_instance_id();
 }
 
 void GodotPhysicsServer2D::area_set_param(RID p_area, PS2DE::AreaParameter p_param, const Variant &p_value) {
-	if (space_owner.owns(p_area)) {
-		GodotSpace2D *space = space_owner.get_or_null(p_area);
-		p_area = space->get_default_area()->get_self();
-	}
 	GodotArea2D *area = area_owner.get_or_null(p_area);
+	if (!area) {
+		GodotSpace2D *space = space_owner.get_or_null(p_area);
+		if (space) {
+			area = space->get_default_area();
+		}
+	}
 	ERR_FAIL_NULL(area);
 	area->set_param(p_param, p_value);
 }
@@ -453,11 +483,13 @@ void GodotPhysicsServer2D::area_set_transform(RID p_area, const Transform2D &p_t
 }
 
 Variant GodotPhysicsServer2D::area_get_param(RID p_area, PS2DE::AreaParameter p_param) const {
-	if (space_owner.owns(p_area)) {
-		GodotSpace2D *space = space_owner.get_or_null(p_area);
-		p_area = space->get_default_area()->get_self();
-	}
 	GodotArea2D *area = area_owner.get_or_null(p_area);
+	if (!area) {
+		GodotSpace2D *space = space_owner.get_or_null(p_area);
+		if (space) {
+			area = space->get_default_area();
+		}
+	}
 	ERR_FAIL_NULL_V(area, Variant());
 
 	return area->get_param(p_param);
@@ -641,8 +673,8 @@ void GodotPhysicsServer2D::body_clear_shapes(RID p_body) {
 	GodotBody2D *body = body_owner.get_or_null(p_body);
 	ERR_FAIL_NULL(body);
 
-	while (body->get_shape_count()) {
-		body->remove_shape(0);
+	for (int i = body->get_shape_count() - 1; i >= 0; i--) {
+		body->remove_shape(i);
 	}
 }
 
@@ -923,8 +955,10 @@ void GodotPhysicsServer2D::body_get_collision_exceptions(RID p_body, List<RID> *
 	GodotBody2D *body = body_owner.get_or_null(p_body);
 	ERR_FAIL_NULL(body);
 
-	for (int i = 0; i < body->get_exceptions().size(); i++) {
-		p_exceptions->push_back(body->get_exceptions()[i]);
+	const VSet<RID> &exceptions = body->get_exceptions();
+	const int count = exceptions.size();
+	for (int i = 0; i < count; i++) {
+		p_exceptions->push_back(exceptions[i]);
 	}
 }
 
@@ -993,29 +1027,29 @@ void GodotPhysicsServer2D::body_set_pickable(RID p_body, bool p_pickable) {
 bool GodotPhysicsServer2D::body_test_motion(RID p_body, const PS2DT::MotionParameters &p_parameters, PS2DT::MotionResult *r_result) {
 	GodotBody2D *body = body_owner.get_or_null(p_body);
 	ERR_FAIL_NULL_V(body, false);
-	ERR_FAIL_NULL_V(body->get_space(), false);
-	ERR_FAIL_COND_V(body->get_space()->is_locked(), false);
+	GodotSpace2D *space = body->get_space();
+	ERR_FAIL_NULL_V(space, false);
+	ERR_FAIL_COND_V(space->is_locked(), false);
 
 	_update_shapes();
 
-	return body->get_space()->test_body_motion(body, p_parameters, r_result);
+	return space->test_body_motion(body, p_parameters, r_result);
 }
 
 PhysicsDirectBodyState2D *GodotPhysicsServer2D::body_get_direct_state(RID p_body) {
 	ERR_FAIL_COND_V_MSG((using_threads && !doing_sync), nullptr, "Body state is inaccessible right now, wait for iteration or physics process notification.");
 
-	if (!body_owner.owns(p_body)) {
-		return nullptr;
-	}
-
 	GodotBody2D *body = body_owner.get_or_null(p_body);
-	ERR_FAIL_NULL_V(body, nullptr);
-
-	if (!body->get_space()) {
+	if (!body) {
 		return nullptr;
 	}
 
-	ERR_FAIL_COND_V_MSG(body->get_space()->is_locked(), nullptr, "Body state is inaccessible right now, wait for iteration or physics process notification.");
+	GodotSpace2D *space = body->get_space();
+	if (!space) {
+		return nullptr;
+	}
+
+	ERR_FAIL_COND_V_MSG(space->is_locked(), nullptr, "Body state is inaccessible right now, wait for iteration or physics process notification.");
 
 	return body->get_direct_state();
 }
@@ -1084,15 +1118,20 @@ void GodotPhysicsServer2D::joint_disable_collisions_between_bodies(RID p_joint, 
 	joint->disable_collisions_between_bodies(p_disable);
 
 	if (2 == joint->get_body_count()) {
-		GodotBody2D *body_a = *joint->get_body_ptr();
-		GodotBody2D *body_b = *(joint->get_body_ptr() + 1);
+		GodotBody2D *const *bodies = joint->get_body_ptr();
+		GodotBody2D *body_a = bodies[0];
+		GodotBody2D *body_b = bodies[1];
 
 		if (p_disable) {
-			body_add_collision_exception(body_a->get_self(), body_b->get_self());
-			body_add_collision_exception(body_b->get_self(), body_a->get_self());
+			body_a->add_exception(body_b->get_self());
+			body_a->wakeup();
+			body_b->add_exception(body_a->get_self());
+			body_b->wakeup();
 		} else {
-			body_remove_collision_exception(body_a->get_self(), body_b->get_self());
-			body_remove_collision_exception(body_b->get_self(), body_a->get_self());
+			body_a->remove_exception(body_b->get_self());
+			body_a->wakeup();
+			body_b->remove_exception(body_a->get_self());
+			body_b->wakeup();
 		}
 	}
 }
@@ -1107,11 +1146,7 @@ bool GodotPhysicsServer2D::joint_is_disabled_collisions_between_bodies(RID p_joi
 void GodotPhysicsServer2D::joint_make_pin(RID p_joint, const Vector2 &p_pos, RID p_body_a, RID p_body_b) {
 	GodotBody2D *A = body_owner.get_or_null(p_body_a);
 	ERR_FAIL_NULL(A);
-	GodotBody2D *B = nullptr;
-	if (body_owner.owns(p_body_b)) {
-		B = body_owner.get_or_null(p_body_b);
-		ERR_FAIL_NULL(B);
-	}
+	GodotBody2D *B = p_body_b.is_valid() ? body_owner.get_or_null(p_body_b) : nullptr;
 
 	GodotJoint2D *prev_joint = joint_owner.get_or_null(p_joint);
 	ERR_FAIL_NULL(prev_joint);
@@ -1219,11 +1254,9 @@ PS2DE::JointType GodotPhysicsServer2D::joint_get_type(RID p_joint) const {
 }
 
 void GodotPhysicsServer2D::free_rid(RID p_rid) {
-	_update_shapes(); // just in case
+	_update_shapes();
 
-	if (shape_owner.owns(p_rid)) {
-		GodotShape2D *shape = shape_owner.get_or_null(p_rid);
-
+	if (GodotShape2D *shape = shape_owner.get_or_null(p_rid)) {
 		while (shape->get_owners().size()) {
 			GodotShapeOwner2D *so = shape->get_owners().begin()->key;
 			so->remove_shape(shape);
@@ -1231,32 +1264,29 @@ void GodotPhysicsServer2D::free_rid(RID p_rid) {
 
 		shape_owner.free(p_rid);
 		memdelete(shape);
-	} else if (body_owner.owns(p_rid)) {
-		GodotBody2D *body = body_owner.get_or_null(p_rid);
+	} else if (GodotBody2D *body = body_owner.get_or_null(p_rid)) {
+		if (body->get_space() != nullptr) {
+			body->clear_constraint_list();
+			body->set_space(nullptr);
+		}
 
-		body_set_space(p_rid, RID());
-
-		while (body->get_shape_count()) {
-			body->remove_shape(0);
+		for (int i = body->get_shape_count() - 1; i >= 0; i--) {
+			body->remove_shape(i);
 		}
 
 		body_owner.free(p_rid);
 		memdelete(body);
 
-	} else if (area_owner.owns(p_rid)) {
-		GodotArea2D *area = area_owner.get_or_null(p_rid);
-
+	} else if (GodotArea2D *area = area_owner.get_or_null(p_rid)) {
 		area->set_space(nullptr);
 
-		while (area->get_shape_count()) {
-			area->remove_shape(0);
+		for (int i = area->get_shape_count() - 1; i >= 0; i--) {
+			area->remove_shape(i);
 		}
 
 		area_owner.free(p_rid);
 		memdelete(area);
-	} else if (space_owner.owns(p_rid)) {
-		GodotSpace2D *space = space_owner.get_or_null(p_rid);
-
+	} else if (GodotSpace2D *space = space_owner.get_or_null(p_rid)) {
 		while (space->get_objects().size()) {
 			GodotCollisionObject2D *co = static_cast<GodotCollisionObject2D *>(*space->get_objects().begin());
 			co->set_space(nullptr);
@@ -1266,9 +1296,7 @@ void GodotPhysicsServer2D::free_rid(RID p_rid) {
 		free_rid(space->get_default_area()->get_self());
 		space_owner.free(p_rid);
 		memdelete(space);
-	} else if (joint_owner.owns(p_rid)) {
-		GodotJoint2D *joint = joint_owner.get_or_null(p_rid);
-
+	} else if (GodotJoint2D *joint = joint_owner.get_or_null(p_rid)) {
 		joint_owner.free(p_rid);
 		memdelete(joint);
 
@@ -1315,7 +1343,8 @@ void GodotPhysicsServer2D::flush_queries() {
 
 	flushing_queries = true;
 
-	uint64_t time_beg = OS::get_singleton()->get_ticks_usec();
+	const bool profiling_servers = EngineDebugger::is_profiling("servers");
+	const uint64_t time_beg = profiling_servers ? OS::get_singleton()->get_ticks_usec() : 0;
 
 	for (GodotSpace2D *E : active_spaces) {
 		E->call_queries();
@@ -1323,8 +1352,8 @@ void GodotPhysicsServer2D::flush_queries() {
 
 	flushing_queries = false;
 
-	if (EngineDebugger::is_profiling("servers")) {
-		uint64_t total_time[GodotSpace2D::ELAPSED_TIME_MAX];
+	if (profiling_servers && EngineDebugger::is_profiling("servers")) {
+		uint64_t total_time[GodotSpace2D::ELAPSED_TIME_MAX] = {};
 		static const char *time_name[GodotSpace2D::ELAPSED_TIME_MAX] = {
 			"integrate_forces",
 			"generate_islands",
@@ -1333,10 +1362,6 @@ void GodotPhysicsServer2D::flush_queries() {
 			"integrate_velocities"
 		};
 
-		for (int i = 0; i < GodotSpace2D::ELAPSED_TIME_MAX; i++) {
-			total_time[i] = 0;
-		}
-
 		for (const GodotSpace2D *E : active_spaces) {
 			for (int i = 0; i < GodotSpace2D::ELAPSED_TIME_MAX; i++) {
 				total_time[i] += E->get_elapsed_time(GodotSpace2D::ElapsedTime(i));
@@ -1344,15 +1369,15 @@ void GodotPhysicsServer2D::flush_queries() {
 		}
 
 		Array values;
-		values.resize(GodotSpace2D::ELAPSED_TIME_MAX * 2);
+		values.resize(1 + GodotSpace2D::ELAPSED_TIME_MAX * 2 + 2);
+		values[0] = "physics_2d";
 		for (int i = 0; i < GodotSpace2D::ELAPSED_TIME_MAX; i++) {
-			values[i * 2 + 0] = time_name[i];
-			values[i * 2 + 1] = USEC_TO_SEC(total_time[i]);
+			values[1 + i * 2 + 0] = time_name[i];
+			values[1 + i * 2 + 1] = USEC_TO_SEC(total_time[i]);
 		}
-		values.push_back("flush_queries");
-		values.push_back(USEC_TO_SEC(OS::get_singleton()->get_ticks_usec() - time_beg));
+		values[1 + GodotSpace2D::ELAPSED_TIME_MAX * 2 + 0] = "flush_queries";
+		values[1 + GodotSpace2D::ELAPSED_TIME_MAX * 2 + 1] = USEC_TO_SEC(OS::get_singleton()->get_ticks_usec() - time_beg);
 
-		values.push_front("physics_2d");
 		EngineDebugger::profiler_add_frame_data("servers", values);
 	}
 }
@@ -1366,9 +1391,9 @@ void GodotPhysicsServer2D::finish() {
 }
 
 void GodotPhysicsServer2D::_update_shapes() {
-	while (pending_shape_update_list.first()) {
-		pending_shape_update_list.first()->self()->_shape_changed();
-		pending_shape_update_list.remove(pending_shape_update_list.first());
+	while (SelfList<GodotCollisionObject2D> *elem = pending_shape_update_list.first()) {
+		elem->self()->_shape_changed();
+		pending_shape_update_list.remove(elem);
 	}
 }
 
