@@ -98,7 +98,8 @@ void RayScene::build_bvh(LocalVector<BuildPrimitive> &p_primitives, uint32_t p_m
 	}
 	r_nodes.reserve(total * 2);
 
-	LocalVector<Task> stack;
+	thread_local LocalVector<Task> stack;
+	stack.clear();
 	stack.push_back({ 0, 0, total, 0 });
 	while (!stack.is_empty()) {
 		const Task task = stack[stack.size() - 1];
@@ -367,7 +368,8 @@ void RayScene::mesh_cleared(RID p_mesh) {
 
 void RayScene::_build_blas(MeshEntry &p_mesh) {
 	const uint32_t triangle_count = MIN(uint32_t(p_mesh.triangle_surface.size()), BLAS_LEAF_SIZE << BLAS_MAX_DEPTH);
-	LocalVector<BuildPrimitive> primitives;
+	thread_local LocalVector<BuildPrimitive> primitives;
+	primitives.clear();
 	const bool build_sw_bvh = accel == nullptr;
 	if (build_sw_bvh) {
 		primitives.resize(triangle_count);
@@ -441,7 +443,8 @@ void RayScene::_rebuild_tlas(LocalVector<BuildPrimitive> &r_primitives, uint32_t
 		tlas_nodes[0] = Node();
 	}
 	tlas_instance_order.resize(instances.size());
-	LocalVector<Instance> ordered;
+	thread_local LocalVector<Instance> ordered;
+	ordered.clear();
 	ordered.resize(MAX(1u, instances.size()));
 	for (uint32_t i = 0; i < r_primitives.size(); i++) {
 		const uint32_t idx = r_primitives[i].index;

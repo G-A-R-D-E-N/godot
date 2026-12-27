@@ -555,6 +555,7 @@ void RenderForwardClustered::_fill_own_light_inputs(const RenderDataRD *p_render
 	const RID decal_sampler = samplers.get_sampler(RSE::CanvasItemTextureFilter(int(decals_get_filter()) + 1), RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
 
 	LocalVector<RD::Uniform> &uniforms = r_inputs.uniforms;
+	uniforms.reserve(uniforms.size() + 17);
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 31, scene_state.uniform_buffers[p_uniform_buffer_index]));
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 32, light_storage->get_omni_light_buffer()));
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 33, light_storage->get_spot_light_buffer()));
@@ -567,7 +568,7 @@ void RenderForwardClustered::_fill_own_light_inputs(const RenderDataRD *p_render
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 40, texture_storage->texture_get_rd_texture(ltc.lut1_texture)));
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 41, texture_storage->texture_get_rd_texture(ltc.lut2_texture)));
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 42, Vector<RID>({ texture_storage->decal_atlas_get_texture_srgb(), occlusion, bent_normal, scene_depth, texture_storage->decal_atlas_get_texture(), other_clouds.is_valid() ? other_clouds : texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_WHITE), bounced, screen_mirror, mirror_levels, exposure_texture })));
-	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 43, Vector<RID>({ reflection_atlas.is_valid() ? reflection_atlas : black_layers, contact_shadows })));
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 43, reflection_atlas.is_valid() ? reflection_atlas : black_layers, contact_shadows));
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 44, Vector<RID>({ scene_shader.shadow_sampler, projector_sampler, decal_sampler })));
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 45, light_storage->get_directional_light_buffer()));
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 53, bounce_source));
