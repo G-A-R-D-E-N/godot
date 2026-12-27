@@ -35,8 +35,8 @@
 #include "scene/gui/text_edit.h"
 
 Dictionary SyntaxHighlighter::get_line_syntax_highlighting(int p_line) {
-	if (highlighting_cache.has(p_line)) {
-		return highlighting_cache[p_line];
+	if (const RBMap<int, Dictionary>::Element *E = highlighting_cache.find(p_line)) {
+		return E->value();
 	}
 
 	Dictionary color_map;
@@ -59,9 +59,7 @@ void SyntaxHighlighter::_lines_edited_from(int p_from_line, int p_to_line) {
 
 	int cache_size = highlighting_cache.back()->key();
 	for (int i = MIN(p_from_line, p_to_line) - 1; i <= cache_size; i++) {
-		if (highlighting_cache.has(i)) {
-			highlighting_cache.erase(i);
-		}
+		highlighting_cache.erase(i);
 	}
 }
 
@@ -140,10 +138,12 @@ Dictionary CodeHighlighter::_get_line_syntax_highlighting_impl(int p_line) {
 		for (int i = prev_region_line; i < p_line - 1; i++) {
 			get_line_syntax_highlighting(i);
 		}
-		if (!color_region_cache.has(p_line - 1)) {
+		if (const int *prev_region = color_region_cache.getptr(p_line - 1)) {
+			in_region = *prev_region;
+		} else {
 			get_line_syntax_highlighting(p_line - 1);
+			in_region = color_region_cache[p_line - 1];
 		}
-		in_region = color_region_cache[p_line - 1];
 	}
 
 	const String &str = text_edit->get_line_with_ime(p_line);
@@ -154,11 +154,9 @@ Dictionary CodeHighlighter::_get_line_syntax_highlighting_impl(int p_line) {
 		color_region_cache[p_line] = in_region;
 	}
 	for (int j = 0; j < line_length; j++) {
-		Dictionary highlighter_info;
-
 		color = font_color;
-		bool is_char = !is_symbol(str[j]);
 		bool is_a_symbol = is_symbol(str[j]);
+		bool is_char = !is_a_symbol;
 		bool is_number = is_digit(str[j]);
 
 		/* color regions */
@@ -211,6 +209,7 @@ Dictionary CodeHighlighter::_get_line_syntax_highlighting_impl(int p_line) {
 								}
 							}
 							prev_color = color_regions[in_region].color;
+							Dictionary highlighter_info;
 							highlighter_info["color"] = color_regions[c].color;
 							color_map[j] = highlighter_info;
 
@@ -233,6 +232,7 @@ Dictionary CodeHighlighter::_get_line_syntax_highlighting_impl(int p_line) {
 
 					Color region_color = color_regions[in_region].color;
 					prev_color = region_color;
+					Dictionary highlighter_info;
 					highlighter_info["color"] = region_color;
 					color_map[j] = highlighter_info;
 
@@ -338,10 +338,10 @@ Dictionary CodeHighlighter::_get_line_syntax_highlighting_impl(int p_line) {
 
 			String word = str.substr(j, to - j);
 			Color col;
-			if (keywords.has(word)) {
-				col = keywords[word];
-			} else if (member_keywords.has(word)) {
-				col = member_keywords[word];
+			if (const Variant *kw_v = static_cast<const Dictionary &>(keywords).getptr(word)) {
+				col = *kw_v;
+			} else if (const Variant *mkw_v = static_cast<const Dictionary &>(member_keywords).getptr(word)) {
+				col = *mkw_v;
 				for (int k = j - 1; k >= 0; k--) {
 					if (str[k] == '.') {
 						col = Color(); //member indexing not allowed
@@ -407,6 +407,7 @@ Dictionary CodeHighlighter::_get_line_syntax_highlighting_impl(int p_line) {
 
 		if (color != prev_color) {
 			prev_color = color;
+			Dictionary highlighter_info;
 			highlighter_info["color"] = color;
 			color_map[j] = highlighter_info;
 		}
@@ -438,8 +439,9 @@ bool CodeHighlighter::has_keyword_color(const String &p_keyword) const {
 }
 
 Color CodeHighlighter::get_keyword_color(const String &p_keyword) const {
-	ERR_FAIL_COND_V(!keywords.has(p_keyword), Color());
-	return keywords[p_keyword];
+	const Variant *v = keywords.getptr(p_keyword);
+	ERR_FAIL_NULL_V(v, Color());
+	return *v;
 }
 
 void CodeHighlighter::set_keyword_colors(const Dictionary p_keywords) {
@@ -471,8 +473,9 @@ bool CodeHighlighter::has_member_keyword_color(const String &p_member_keyword) c
 }
 
 Color CodeHighlighter::get_member_keyword_color(const String &p_member_keyword) const {
-	ERR_FAIL_COND_V(!member_keywords.has(p_member_keyword), Color());
-	return member_keywords[p_member_keyword];
+	const Variant *v = member_keywords.getptr(p_member_keyword);
+	ERR_FAIL_NULL_V(v, Color());
+	return *v;
 }
 
 void CodeHighlighter::set_member_keyword_colors(const Dictionary &p_member_keywords) {
