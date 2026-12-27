@@ -356,6 +356,12 @@ bool RtgiPass::_process(const Ref<RenderSceneBuffersRD> &p_render_buffers, const
 	const bool backend_ran_before = p_buffers->backend_ran;
 	p_buffers->backend_ran = false;
 
+	if (p_inputs.history_cut) {
+		p_buffers->pending_history_reset = true;
+		p_buffers->have_previous = false;
+		p_buffers->tile_memory_written = false;
+	}
+
 	if (GLOBAL_GET_CACHED(bool, "rendering/global_illumination/compositor/debug_provider")) {
 		_refuse(p_buffers, "compositor debug_provider is on");
 		return false;
@@ -413,10 +419,11 @@ bool RtgiPass::_process(const Ref<RenderSceneBuffersRD> &p_render_buffers, const
 	const DebugView debug_view = DebugView(CLAMP(int(GLOBAL_GET_CACHED(int, "rendering/global_illumination/rtgi/debug_view")), int(DEBUG_VIEW_NONE), int(DEBUG_VIEW_HISTORY_COUNT)));
 	_ensure_textures(p_render_buffers, p_buffers, inputs, debug_view != DEBUG_VIEW_NONE);
 
+	const bool history_cut_requested = inputs.history_cut || p_buffers->pending_history_reset;
 	uint32_t cut = CUT_NONE;
 	if (!p_buffers->have_previous) {
-		cut = resized ? CUT_RESIZE : CUT_FIRST;
-	} else if (inputs.history_cut) {
+		cut = resized ? CUT_RESIZE : (history_cut_requested ? CUT_REQUEST : CUT_FIRST);
+	} else if (history_cut_requested) {
 		cut = CUT_REQUEST;
 	} else if (p_buffers->previous_hardware != inputs.hardware) {
 		cut = CUT_BACKEND;
@@ -794,6 +801,7 @@ bool RtgiPass::_process(const Ref<RenderSceneBuffersRD> &p_render_buffers, const
 
 	p_buffers->index ^= 1u;
 	p_buffers->have_previous = true;
+	p_buffers->pending_history_reset = false;
 	p_buffers->previous_transform = inputs.camera_transform;
 	p_buffers->previous_projection = inputs.projection;
 	p_buffers->previous_drawn_projection = inputs.drawn_projection;

@@ -257,6 +257,7 @@ class DisplayServerWindows : public DisplayServer {
 
 	bool old_invalid;
 	int old_x, old_y;
+	bool old_raw_abs_valid = false;
 	Point2i center;
 
 #if defined(GLES3_ENABLED)

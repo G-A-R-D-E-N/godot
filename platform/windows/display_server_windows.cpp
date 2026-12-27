@@ -4397,30 +4397,37 @@ String DisplayServerWindows::keyboard_get_layout_name(int p_index) const {
 }
 
 Vector2 DisplayServerWindows::_get_raw_mouse_motion(const RAWINPUT &p_raw, DisplayServerEnums::WindowID p_window_id) {
-	if (p_raw.data.mouse.usFlags == MOUSE_MOVE_RELATIVE) {
+	if ((p_raw.data.mouse.usFlags & MOUSE_MOVE_ABSOLUTE) == 0) {
+		old_raw_abs_valid = false;
 		return Vector2(p_raw.data.mouse.lLastX, p_raw.data.mouse.lLastY);
-	} else if (p_raw.data.mouse.usFlags == MOUSE_MOVE_ABSOLUTE) {
-		int n_screen_width = GetSystemMetrics(SM_CXVIRTUALSCREEN);
-		int n_screen_height = GetSystemMetrics(SM_CYVIRTUALSCREEN);
-		int n_screen_left = GetSystemMetrics(SM_XVIRTUALSCREEN);
-		int n_screen_top = GetSystemMetrics(SM_YVIRTUALSCREEN);
+	}
 
-		Vector2 abs_pos = Vector2(
-				(double(p_raw.data.mouse.lLastX) - 65536.0 / (n_screen_width)) * n_screen_width / 65536.0 + n_screen_left,
-				(double(p_raw.data.mouse.lLastY) - 65536.0 / (n_screen_height)) * n_screen_height / 65536.0 + n_screen_top);
+	const bool is_virtual_desktop = (p_raw.data.mouse.usFlags & MOUSE_VIRTUAL_DESKTOP) != 0;
+	int n_screen_width = GetSystemMetrics(is_virtual_desktop ? SM_CXVIRTUALSCREEN : SM_CXSCREEN);
+	int n_screen_height = GetSystemMetrics(is_virtual_desktop ? SM_CYVIRTUALSCREEN : SM_CYSCREEN);
+	int n_screen_left = is_virtual_desktop ? GetSystemMetrics(SM_XVIRTUALSCREEN) : 0;
+	int n_screen_top = is_virtual_desktop ? GetSystemMetrics(SM_YVIRTUALSCREEN) : 0;
+	if (n_screen_width <= 0 || n_screen_height <= 0) {
+		return Vector2();
+	}
 
-		POINT coords; // Client coords.
-		coords.x = abs_pos.x;
-		coords.y = abs_pos.y;
+	POINT coords; // Client coords.
+	coords.x = n_screen_left + LONG((int64_t(p_raw.data.mouse.lLastX) * n_screen_width) / 65536);
+	coords.y = n_screen_top + LONG((int64_t(p_raw.data.mouse.lLastY) * n_screen_height) / 65536);
 
-		ScreenToClient(windows[p_window_id].hWnd, &coords);
+	ScreenToClient(windows[p_window_id].hWnd, &coords);
 
-		Vector2 relative(coords.x - old_x, coords.y - old_y);
+	if (!old_raw_abs_valid) {
 		old_x = coords.x;
 		old_y = coords.y;
-		return relative;
+		old_raw_abs_valid = true;
+		return Vector2();
 	}
-	return Vector2();
+
+	Vector2 relative(coords.x - old_x, coords.y - old_y);
+	old_x = coords.x;
+	old_y = coords.y;
+	return relative;
 }
 
 void DisplayServerWindows::_process_raw_mouse_motion(const Vector2 &p_relative, bool p_left_button_down, DisplayServerEnums::WindowID p_window_id) {
