@@ -1843,6 +1843,48 @@ bool MeshStorage::_multimesh_allocate_data_checked(RID p_multimesh, int p_instan
 		ERR_FAIL_COND_V_MSG(new_buffer.is_null(), false, "Failed to create MultiMesh storage buffer.");
 	}
 
+	RID new_command_buffer;
+	if (p_use_indirect && multimesh->mesh.is_valid()) {
+		Mesh *mesh = mesh_owner.get_or_null(multimesh->mesh);
+		if (mesh == nullptr) {
+			if (new_buffer.is_valid()) {
+				RD::get_singleton()->free_rid(new_buffer);
+			}
+			ERR_FAIL_V_MSG(false, "MultiMesh indirect mesh is invalid.");
+		}
+		if (mesh->surface_count > 0) {
+			const uint64_t cmd_size_64 = uint64_t(sizeof(uint32_t)) * uint64_t(INDIRECT_MULTIMESH_COMMAND_STRIDE) * uint64_t(mesh->surface_count);
+			if (cmd_size_64 > uint64_t(UINT32_MAX)) {
+				if (new_buffer.is_valid()) {
+					RD::get_singleton()->free_rid(new_buffer);
+				}
+				ERR_FAIL_V_MSG(false, "MultiMesh indirect command buffer size exceeds maximum supported storage buffer size.");
+			}
+			Vector<uint8_t> new_vector;
+			if (new_vector.resize(int64_t(cmd_size_64)) != OK) {
+				if (new_buffer.is_valid()) {
+					RD::get_singleton()->free_rid(new_buffer);
+				}
+				ERR_FAIL_V_MSG(false, "Failed to allocate MultiMesh indirect command buffer data.");
+			}
+			new_vector.fill(0);
+			for (uint32_t i = 0; i < mesh->surface_count; i++) {
+				uint32_t count = mesh_surface_get_vertices_drawn_count(mesh->surfaces[i]);
+				new_vector.set(i * sizeof(uint32_t) * INDIRECT_MULTIMESH_COMMAND_STRIDE, static_cast<uint8_t>(count));
+				new_vector.set(i * sizeof(uint32_t) * INDIRECT_MULTIMESH_COMMAND_STRIDE + 1, static_cast<uint8_t>(count >> 8));
+				new_vector.set(i * sizeof(uint32_t) * INDIRECT_MULTIMESH_COMMAND_STRIDE + 2, static_cast<uint8_t>(count >> 16));
+				new_vector.set(i * sizeof(uint32_t) * INDIRECT_MULTIMESH_COMMAND_STRIDE + 3, static_cast<uint8_t>(count >> 24));
+			}
+			new_command_buffer = RD::get_singleton()->storage_buffer_create(uint32_t(cmd_size_64), new_vector, RD::STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT);
+			if (new_command_buffer.is_null()) {
+				if (new_buffer.is_valid()) {
+					RD::get_singleton()->free_rid(new_buffer);
+				}
+				ERR_FAIL_V_MSG(false, "Failed to create MultiMesh indirect command buffer.");
+			}
+		}
+	}
+
 	if (multimesh->buffer.is_valid()) {
 		RD::get_singleton()->free_rid(multimesh->buffer);
 		multimesh->buffer = RID();
@@ -1878,10 +1920,7 @@ bool MeshStorage::_multimesh_allocate_data_checked(RID p_multimesh, int p_instan
 	multimesh->buffer = new_buffer;
 
 	multimesh->indirect = p_use_indirect;
-
-	if (p_use_indirect && multimesh->mesh.is_valid()) {
-		_multimesh_create_indirect_command_buffer(multimesh);
-	}
+	multimesh->command_buffer = new_command_buffer;
 
 	//print_line("allocate, elements: " + itos(p_instances) + " 2D: " + itos(p_transform_format == RSE::MULTIMESH_TRANSFORM_2D) + " colors " + itos(multimesh->uses_colors) + " data " + itos(multimesh->uses_custom_data) + " stride " + itos(multimesh->stride_cache) + " total size " + itos(multimesh->stride_cache * multimesh->instances));
 	multimesh->data_cache = Vector<float>();

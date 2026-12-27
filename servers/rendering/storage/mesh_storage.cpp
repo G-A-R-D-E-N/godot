@@ -57,7 +57,7 @@ void RendererMeshStorage::multimesh_allocate_data(RID p_multimesh, int p_instanc
 
 	if (mmi) {
 		ERR_FAIL_COND(p_instances < 0);
-		if (mmi->_num_instances == p_instances && mmi->_transform_format == p_transform_format && mmi->_use_colors == p_use_colors && mmi->_use_custom_data == p_use_custom_data && mmi->_use_indirect == p_use_indirect) {
+		if (mmi->_stride > 0 && mmi->_num_instances == p_instances && mmi->_transform_format == p_transform_format && mmi->_use_colors == p_use_colors && mmi->_use_custom_data == p_use_custom_data && mmi->_use_indirect == p_use_indirect) {
 			return;
 		}
 		vf_size_xform = p_transform_format == RSE::MULTIMESH_TRANSFORM_2D ? 8 : 12;
@@ -478,6 +478,9 @@ void RendererMeshStorage::update_interpolation_frame(bool p_process) {
 				}
 				DEV_ASSERT(mmi->_data_interpolated.size() >= mmi->_data_curr.size());
 
+				if (mmi->_stride <= 0) {
+					continue;
+				}
 				DEV_ASSERT((mmi->_data_curr.size() % mmi->_stride) == 0);
 				int num = mmi->_data_curr.size() / mmi->_stride;
 

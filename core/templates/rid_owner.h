@@ -363,8 +363,9 @@ public:
 		uint32_t idx_element = idx % elements_in_chunk;
 
 		uint32_t validator = uint32_t(id >> 32);
+		const uint32_t stored = chunks[idx_chunk][idx_element].validator;
 
-		bool initialized = chunks[idx_chunk][idx_element].validator == validator;
+		bool initialized = (validator & 0x80000000U) == 0 && (stored & 0x80000000U) == 0 && stored == validator;
 
 		if constexpr (THREAD_SAFE) {
 			mutex.unlock();
