@@ -185,8 +185,9 @@ void DynamicBVH::_bottom_up(Node **r_leaves, int p_count) {
 		real_t minsize = Math::INF;
 		int minidx[2] = { -1, -1 };
 		for (int i = 0; i < p_count; ++i) {
+			const Volume &vol_i = r_leaves[i]->volume;
 			for (int j = i + 1; j < p_count; ++j) {
-				const real_t sz = r_leaves[i]->volume.merge(r_leaves[j]->volume).get_size();
+				const real_t sz = vol_i.merge(r_leaves[j]->volume).get_size();
 				if (sz < minsize) {
 					minsize = sz;
 					minidx[0] = i;
@@ -221,13 +222,13 @@ DynamicBVH::Node *DynamicBVH::_top_down(Node **r_leaves, int p_count, int p_bu_t
 			int i;
 			for (i = 0; i < p_count; ++i) {
 				const Vector3 x = r_leaves[i]->volume.get_center() - org;
-				for (int j = 0; j < 3; ++j) {
-					++splitcount[j][x.dot(axis[j]) > 0 ? 1 : 0];
-				}
+				++splitcount[0][x.x > 0 ? 1 : 0];
+				++splitcount[1][x.y > 0 ? 1 : 0];
+				++splitcount[2][x.z > 0 ? 1 : 0];
 			}
 			for (i = 0; i < 3; ++i) {
 				if ((splitcount[i][0] > 0) && (splitcount[i][1] > 0)) {
-					const int midp = (int)Math::abs(real_t(splitcount[i][0] - splitcount[i][1]));
+					const int midp = Math::abs(splitcount[i][0] - splitcount[i][1]);
 					if (midp < bestmidp) {
 						bestaxis = i;
 						bestmidp = midp;
@@ -295,6 +296,7 @@ void DynamicBVH::clear() {
 void DynamicBVH::optimize_bottom_up() {
 	if (bvh_root) {
 		LocalVector<Node *> leaves;
+		leaves.reserve(total_leaves);
 		_fetch_leaves(bvh_root, leaves);
 		_bottom_up(&leaves[0], leaves.size());
 		bvh_root = leaves[0];
@@ -304,6 +306,7 @@ void DynamicBVH::optimize_bottom_up() {
 void DynamicBVH::optimize_top_down(int p_bu_threshold) {
 	if (bvh_root) {
 		LocalVector<Node *> leaves;
+		leaves.reserve(total_leaves);
 		_fetch_leaves(bvh_root, leaves);
 		bvh_root = _top_down(&leaves[0], leaves.size(), p_bu_threshold);
 	}
