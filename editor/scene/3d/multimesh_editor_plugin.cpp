@@ -31,7 +31,7 @@
 #include "multimesh_editor_plugin.h"
 
 #include "core/object/callable_mp.h"
-#include "core/templates/rb_map.h"
+#include "core/templates/local_vector.h"
 #include "editor/editor_node.h"
 #include "editor/editor_string_names.h"
 #include "editor/scene/3d/node_3d_editor_plugin.h"
@@ -55,23 +55,22 @@ void MultiMeshEditor::_populate() {
 
 	Ref<Mesh> mesh;
 
-	if (mesh_source->get_text().is_empty()) {
-		Ref<MultiMesh> multimesh;
-		multimesh = node->get_multimesh();
+	const String mesh_source_text = mesh_source->get_text();
+	if (mesh_source_text.is_empty()) {
+		Ref<MultiMesh> multimesh = node->get_multimesh();
 		if (multimesh.is_null()) {
 			err_dialog->set_text(TTR("No mesh source specified (and no MultiMesh set in node)."));
 			err_dialog->popup_centered();
 			return;
 		}
-		if (multimesh->get_mesh().is_null()) {
+		mesh = multimesh->get_mesh();
+		if (mesh.is_null()) {
 			err_dialog->set_text(TTR("No mesh source specified (and MultiMesh contains no Mesh)."));
 			err_dialog->popup_centered();
 			return;
 		}
-
-		mesh = multimesh->get_mesh();
 	} else {
-		Node *ms_node = node->get_node(mesh_source->get_text());
+		Node *ms_node = node->get_node(mesh_source_text);
 
 		if (!ms_node) {
 			err_dialog->set_text(TTR("Mesh source is invalid (invalid path)."));
@@ -96,13 +95,14 @@ void MultiMeshEditor::_populate() {
 		}
 	}
 
-	if (surface_source->get_text().is_empty()) {
+	const String surface_source_text = surface_source->get_text();
+	if (surface_source_text.is_empty()) {
 		err_dialog->set_text(TTR("No surface source specified."));
 		err_dialog->popup_centered();
 		return;
 	}
 
-	Node *ss_node = node->get_node(surface_source->get_text());
+	Node *ss_node = node->get_node(surface_source_text);
 
 	if (!ss_node) {
 		err_dialog->set_text(TTR("Surface source is invalid (invalid path)."));
@@ -111,8 +111,9 @@ void MultiMeshEditor::_populate() {
 	}
 
 	MeshInstance3D *ss_instance = Object::cast_to<MeshInstance3D>(ss_node);
+	Ref<Mesh> surface_mesh = ss_instance ? ss_instance->get_mesh() : Ref<Mesh>();
 
-	if (!ss_instance || ss_instance->get_mesh().is_null()) {
+	if (surface_mesh.is_null()) {
 		err_dialog->set_text(TTR("Surface source is invalid (no geometry)."));
 		err_dialog->popup_centered();
 		return;
@@ -120,7 +121,7 @@ void MultiMeshEditor::_populate() {
 
 	Transform3D geom_xform = node->get_global_transform().affine_inverse() * ss_instance->get_global_transform();
 
-	Vector<Face3> geometry = ss_instance->get_mesh()->get_faces();
+	Vector<Face3> geometry = surface_mesh->get_faces();
 
 	if (geometry.is_empty()) {
 		err_dialog->set_text(TTR("Surface source is invalid (no faces)."));
@@ -139,24 +140,31 @@ void MultiMeshEditor::_populate() {
 		}
 	}
 
-	Vector<Face3> faces = geometry;
-	int facecount = faces.size();
+	const int facecount = geometry.size();
 	ERR_FAIL_COND_MSG(!facecount, "Parent has no solid faces to populate.");
 
-	const Face3 *r = faces.ptr();
+	const Face3 *r = geometry.ptr();
 
 	float area_accum = 0;
-	RBMap<float, int> triangle_area_map;
+	LocalVector<float> accum_areas;
+	LocalVector<int> face_indices;
+	accum_areas.reserve(facecount);
+	face_indices.reserve(facecount);
 	for (int i = 0; i < facecount; i++) {
 		float area = r[i].get_area();
 		if (area < CMP_EPSILON) {
 			continue;
 		}
-		triangle_area_map[area_accum] = i;
+		if (!accum_areas.is_empty() && accum_areas[accum_areas.size() - 1] == area_accum) {
+			face_indices[face_indices.size() - 1] = i;
+		} else {
+			accum_areas.push_back(area_accum);
+			face_indices.push_back(i);
+		}
 		area_accum += area;
 	}
 
-	ERR_FAIL_COND_MSG(triangle_area_map.is_empty(), "Couldn't map area.");
+	ERR_FAIL_COND_MSG(accum_areas.is_empty(), "Couldn't map area.");
 	ERR_FAIL_COND_MSG(area_accum == 0, "Couldn't map area.");
 
 	Ref<MultiMesh> multimesh = memnew(MultiMesh);
@@ -182,16 +190,29 @@ void MultiMeshEditor::_populate() {
 		axis_xform.rotate(Vector3(0, 0, 1), -Math::PI * 0.5);
 	}
 
+	const uint32_t accum_count = accum_areas.size();
+	const float *accum_areas_ptr = accum_areas.ptr();
+	const int *face_indices_ptr = face_indices.ptr();
+
 	for (int i = 0; i < instance_count; i++) {
 		float areapos = Math::random(0.0f, area_accum);
 
-		RBMap<float, int>::Iterator E = triangle_area_map.find_closest(areapos);
-		ERR_FAIL_COND(!E);
-		int index = E->value;
+		uint32_t lo = 0;
+		uint32_t hi = accum_count;
+		while (lo < hi) {
+			uint32_t mid = lo + (hi - lo) / 2;
+			if (accum_areas_ptr[mid] <= areapos) {
+				lo = mid + 1;
+			} else {
+				hi = mid;
+			}
+		}
+		ERR_FAIL_COND(lo == 0);
+		int index = face_indices_ptr[lo - 1];
 		ERR_FAIL_INDEX(index, facecount);
 
 		// ok FINALLY get face
-		Face3 face = r[index];
+		const Face3 &face = r[index];
 		//now compute some position inside the face...
 
 		Vector3 pos = face.get_random_point_inside();
@@ -212,7 +233,8 @@ void MultiMeshEditor::_populate() {
 		xform.basis = post_xform * xform.basis;
 		//xform.basis.orthonormalize();
 
-		xform.basis.scale(Vector3(1, 1, 1) * (_scale + Math::random(-_scale_random, _scale_random)));
+		const float inst_scale = _scale + Math::random(-_scale_random, _scale_random);
+		xform.basis.scale(Vector3(inst_scale, inst_scale, inst_scale));
 
 		multimesh->set_instance_transform(i, xform);
 	}
@@ -278,8 +300,9 @@ MultiMeshEditor::MultiMeshEditor() {
 	options->set_flat(false);
 	options->set_theme_type_variation("FlatMenuButtonNoIconTint");
 
-	options->get_popup()->add_item(TTRC("Populate Surface"));
-	options->get_popup()->connect(SceneStringName(id_pressed), callable_mp(this, &MultiMeshEditor::_menu_option));
+	PopupMenu *popup = options->get_popup();
+	popup->add_item(TTRC("Populate Surface"));
+	popup->connect(SceneStringName(id_pressed), callable_mp(this, &MultiMeshEditor::_menu_option));
 
 	populate_dialog = memnew(ConfirmationDialog);
 	populate_dialog->set_title(TTRC("Populate MultiMesh"));
