@@ -60,15 +60,20 @@ struct AudioServerLockGuard {
 	}
 };
 
+thread_local bool in_audio_mix_step = false;
+
 struct MixGenerationGuard {
 	std::atomic<uint64_t> &started;
 	std::atomic<uint64_t> &completed;
+	bool prev_in_mix_step = false;
 	MixGenerationGuard(std::atomic<uint64_t> &p_started, std::atomic<uint64_t> &p_completed) :
-			started(p_started), completed(p_completed) {
+			started(p_started), completed(p_completed), prev_in_mix_step(in_audio_mix_step) {
+		in_audio_mix_step = true;
 		started.fetch_add(1, std::memory_order_seq_cst);
 	}
 	~MixGenerationGuard() {
 		completed.fetch_add(1, std::memory_order_release);
+		in_audio_mix_step = prev_in_mix_step;
 	}
 };
 } // namespace
@@ -81,7 +86,7 @@ void AudioServer::_driver_process(int p_frames, int32_t *p_buffer) {
 	uint64_t prof_ticks = OS::get_singleton()->get_ticks_usec();
 #endif
 
-	if (channel_count != get_channel_count()) {
+	if (channel_count.load(std::memory_order_acquire) != get_channel_count()) {
 		// Amount of channels changed due to a output_device change
 		// reinitialize the buses channels and buffers
 		init_channels_and_buffers();
@@ -279,7 +284,8 @@ void AudioServer::_mix_step() {
 
 			// It's now time to mix to the bus. We do this by going through each channel of the bus and mixing to it.
 			//  The channels correspond to output channels of the audio device, e.g. stereo or 5.1. To reduce needless nesting, this is done with a helper method named `_mix_step_for_channel`.
-			for (int channel_idx = 0; channel_idx < channel_count; channel_idx++) {
+			const int cc = channel_count.load(std::memory_order_acquire);
+			for (int channel_idx = 0; channel_idx < cc; channel_idx++) {
 				AudioFrame *channel_buf = thread_get_channel_mix_buffer(bus_idx, channel_idx);
 				// TODO: This `fading_out` check could be replaced with with an exponential fadeout of the samples from the lookahead buffer for more punchy results.
 				if (fading_out) {
@@ -315,7 +321,8 @@ void AudioServer::_mix_step() {
 				continue;
 			}
 
-			for (int channel_idx = 0; channel_idx < channel_count; channel_idx++) {
+			const int cc = channel_count.load(std::memory_order_acquire);
+			for (int channel_idx = 0; channel_idx < cc; channel_idx++) {
 				AudioFrame *channel_buf = thread_get_channel_mix_buffer(bus_idx, channel_idx);
 				AudioFrame prev_channel_vol = playback->prev_bus_details->volume[idx][channel_idx];
 				// Fade out to silence. This could be replaced with an exponential fadeout of the samples from the lookahead buffer for more punchy results.
@@ -661,9 +668,10 @@ void AudioServer::set_bus_count(int p_count) {
 			}
 		}
 
+		const int cc = channel_count.load(std::memory_order_acquire);
 		buses.write[i] = memnew(Bus);
-		buses.write[i]->channels.resize(channel_count);
-		for (int j = 0; j < channel_count; j++) {
+		buses.write[i]->channels.resize(cc);
+		for (int j = 0; j < cc; j++) {
 			buses.write[i]->channels.write[j].buffer.resize(buffer_size);
 		}
 		buses[i]->name = attempt;
@@ -736,9 +744,10 @@ void AudioServer::add_bus(int p_at_pos) {
 		}
 	}
 
+	const int cc = channel_count.load(std::memory_order_acquire);
 	Bus *bus = memnew(Bus);
-	bus->channels.resize(channel_count);
-	for (int j = 0; j < channel_count; j++) {
+	bus->channels.resize(cc);
+	for (int j = 0; j < cc; j++) {
 		bus->channels.write[j].buffer.resize(buffer_size);
 	}
 	bus->name = attempt;
@@ -764,8 +773,6 @@ void AudioServer::add_bus(int p_at_pos) {
 }
 
 void AudioServer::move_bus(int p_bus, int p_to_pos) {
-	MARK_EDITED
-
 	lock();
 
 	if (p_bus < 1 || p_bus >= buses.size()) {
@@ -781,6 +788,8 @@ void AudioServer::move_bus(int p_bus, int p_to_pos) {
 		unlock();
 		return;
 	}
+
+	MARK_EDITED
 
 	Bus *bus = buses[p_bus];
 	buses.remove_at(p_bus);
@@ -1117,9 +1126,10 @@ void AudioServer::start_playback_stream(Ref<AudioStreamPlayback> p_playback, con
 	playback_node->stream_playback->start(p_start_time);
 
 	AudioStreamPlaybackBusDetails *new_bus_details = new AudioStreamPlaybackBusDetails();
+	const int cc = channel_count.load(std::memory_order_acquire);
 	int idx = 0;
 	for (KeyValue<StringName, Vector<AudioFrame>> pair : p_bus_volumes) {
-		if (pair.value.size() < channel_count || pair.value.size() != AuSC::MAX_CHANNELS_PER_BUS) {
+		if (pair.value.size() < cc || pair.value.size() != AuSC::MAX_CHANNELS_PER_BUS) {
 			delete playback_node;
 			delete new_bus_details;
 			ERR_FAIL();
@@ -1211,12 +1221,13 @@ void AudioServer::set_playback_bus_volumes_linear(Ref<AudioStreamPlayback> p_pla
 	}
 	AudioStreamPlaybackBusDetails *old_bus_details, *new_bus_details = new AudioStreamPlaybackBusDetails();
 
+	const int cc = channel_count.load(std::memory_order_acquire);
 	int idx = 0;
 	for (KeyValue<StringName, Vector<AudioFrame>> pair : p_bus_volumes) {
 		if (idx >= AuSC::MAX_BUSES_PER_PLAYBACK) {
 			break;
 		}
-		if (pair.value.size() < channel_count || pair.value.size() != AuSC::MAX_CHANNELS_PER_BUS) {
+		if (pair.value.size() < cc || pair.value.size() != AuSC::MAX_CHANNELS_PER_BUS) {
 			delete new_bus_details;
 			ERR_FAIL();
 		}
@@ -1376,8 +1387,9 @@ void AudioServer::notify_listener_changed() {
 }
 
 void AudioServer::init_channels_and_buffers() {
-	channel_count = get_channel_count();
-	temp_buffer.resize(channel_count);
+	const int cc = get_channel_count();
+	channel_count.store(cc, std::memory_order_release);
+	temp_buffer.resize(cc);
 	mix_buffer.resize(buffer_size + AuSC::LOOKAHEAD_BUFFER_SIZE);
 
 	for (int i = 0; i < temp_buffer.size(); i++) {
@@ -1385,8 +1397,8 @@ void AudioServer::init_channels_and_buffers() {
 	}
 
 	for (int i = 0; i < buses.size(); i++) {
-		buses[i]->channels.resize(channel_count);
-		for (int j = 0; j < channel_count; j++) {
+		buses[i]->channels.resize(cc);
+		for (int j = 0; j < cc; j++) {
 			buses.write[i]->channels.write[j].buffer.resize(buffer_size);
 		}
 		_update_bus_effects(i);
@@ -1634,6 +1646,9 @@ void AudioServer::set_mix_callback_state(AudioCallback p_callback, void *p_userd
 }
 
 void AudioServer::remove_mix_callback(AudioCallback p_callback, void *p_userdata) {
+	if (in_audio_mix_step) {
+		ERR_PRINT("AudioServer::remove_mix_callback() called re-entrantly from inside _mix_step(); callers must not destroy callback userdata synchronously from a mix callback.");
+	}
 	lock();
 	for (CallbackItem *ci : mix_callback_list) {
 		if (ci->callback == p_callback && ci->userdata == p_userdata) {
@@ -1706,8 +1721,9 @@ void AudioServer::set_bus_layout(const Ref<AudioBusLayout> &p_bus_layout) {
 		bus_map[bus->name] = bus;
 		buses.write[i] = bus;
 
-		buses[i]->channels.resize(channel_count);
-		for (int j = 0; j < channel_count; j++) {
+		const int cc = channel_count.load(std::memory_order_acquire);
+		buses[i]->channels.resize(cc);
+		for (int j = 0; j < cc; j++) {
 			buses.write[i]->channels.write[j].buffer.resize(buffer_size);
 		}
 		_update_bus_effects(i);

@@ -68,7 +68,7 @@ private:
 	float channel_disable_threshold_db = 0.0f;
 	uint32_t channel_disable_frames = 0;
 
-	int channel_count = 0;
+	std::atomic<int> channel_count = 0;
 	int to_mix = 0;
 
 	float playback_speed_scale = 1.0f;
