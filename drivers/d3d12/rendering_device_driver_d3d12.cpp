@@ -2642,7 +2642,7 @@ Error RenderingDeviceDriverD3D12::command_queue_execute_and_present(CommandQueue
 	for (uint32_t i = 0; i < p_wait_semaphores.size(); i++) {
 		const SemaphoreInfo *semaphore = (const SemaphoreInfo *)(p_wait_semaphores[i].id);
 		HRESULT hr = command_queue->d3d_queue->Wait(semaphore->d3d_fence.Get(), semaphore->fence_value);
-		ERR_FAIL_COND_V_MSG(!SUCCEEDED(hr), FAILED, "CommandQueue Wait failed with error " + vformat("0x%08ux", (uint64_t)(uint32_t)hr) + ".");
+		ERR_FAIL_COND_V_MSG(!SUCCEEDED(hr), ERR_UNAVAILABLE, "CommandQueue Wait failed with error " + vformat("0x%08ux", (uint64_t)(uint32_t)hr) + ".");
 	}
 
 	bool any_sync_failed = false;
@@ -2694,7 +2694,10 @@ Error RenderingDeviceDriverD3D12::command_queue_execute_and_present(CommandQueue
 		}
 	}
 
-	return (any_sync_failed || any_present_failed) ? FAILED : OK;
+	if (any_sync_failed) {
+		return ERR_UNAVAILABLE;
+	}
+	return any_present_failed ? FAILED : OK;
 }
 
 void RenderingDeviceDriverD3D12::command_queue_free(CommandQueueID p_cmd_queue) {
