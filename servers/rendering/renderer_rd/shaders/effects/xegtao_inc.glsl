@@ -168,12 +168,9 @@ mat3 XeGTAO_RotFromToMatrix(vec3 from, vec3 to) {
 	return mtx;
 }
 
-vec3 XeGTAO_NormalFromDepth(const uvec2 pixCoord, const GTAOConstants consts, sampler2D sourceViewspaceDepth, out float outConfidence) {
-	vec4 valuesUL = textureGather(sourceViewspaceDepth, vec2(pixCoord) * consts.ViewportPixelSize, 0);
-	vec4 valuesBR = textureGatherOffset(sourceViewspaceDepth, vec2(pixCoord) * consts.ViewportPixelSize, ivec2(1, 1), 0);
+vec3 XeGTAO_NormalFromDepthGathered(const uvec2 pixCoord, const GTAOConstants consts, const vec4 valuesUL, const vec4 valuesBR, const vec4 edges, out float outConfidence) {
 	const vec2 screen_position = (vec2(pixCoord) + vec2(0.5)) * consts.ViewportPixelSize;
 	const vec2 pixel = consts.ViewportPixelSize;
-	vec4 edges = XeGTAO_CalculateEdges(valuesUL.y, valuesUL.x, valuesBR.z, valuesUL.z, valuesBR.x);
 
 	vec3 center = XeGTAO_ComputeViewspacePosition(screen_position, valuesUL.y, consts);
 	vec3 left = normalize(XeGTAO_ComputeViewspacePosition(screen_position - vec2(pixel.x, 0.0), valuesUL.x, consts) - center);
@@ -192,27 +189,17 @@ vec3 XeGTAO_NormalFromDepth(const uvec2 pixCoord, const GTAOConstants consts, sa
 	return normal;
 }
 
-void XeGTAO_MainPass(const uvec2 pixCoord, float sliceCount, float stepsPerSlice, const vec2 localNoise, vec3 viewspaceNormal, const GTAOConstants consts,
-		sampler2D sourceViewspaceDepth, out uint outWorkingAOTerm, out float outWorkingEdges) {
+vec3 XeGTAO_NormalFromDepth(const uvec2 pixCoord, const GTAOConstants consts, sampler2D sourceViewspaceDepth, out float outConfidence) {
+	vec2 gather_uv = vec2(pixCoord) * consts.ViewportPixelSize;
+	vec4 valuesUL = textureGather(sourceViewspaceDepth, gather_uv, 0);
+	vec4 valuesBR = textureGatherOffset(sourceViewspaceDepth, gather_uv, ivec2(1, 1), 0);
+	vec4 edges = XeGTAO_CalculateEdges(valuesUL.y, valuesUL.x, valuesBR.z, valuesUL.z, valuesBR.x);
+	return XeGTAO_NormalFromDepthGathered(pixCoord, consts, valuesUL, valuesBR, edges, outConfidence);
+}
+
+void XeGTAO_MainPassGathered(const uvec2 pixCoord, float sliceCount, float stepsPerSlice, const vec2 localNoise, vec3 viewspaceNormal, const GTAOConstants consts,
+		sampler2D sourceViewspaceDepth, float viewspaceZ, out uint outWorkingAOTerm) {
 	vec2 normalizedScreenPos = (vec2(pixCoord) + vec2(0.5)) * consts.ViewportPixelSize;
-
-	vec4 valuesUL = textureGather(sourceViewspaceDepth, vec2(pixCoord) * consts.ViewportPixelSize, 0);
-	vec4 valuesBR = textureGatherOffset(sourceViewspaceDepth, vec2(pixCoord) * consts.ViewportPixelSize, ivec2(1, 1), 0);
-
-	float viewspaceZ = valuesUL.y;
-
-	const float pixLZ = valuesUL.x;
-	const float pixTZ = valuesUL.z;
-	const float pixRZ = valuesBR.z;
-	const float pixBZ = valuesBR.x;
-
-	vec4 edgesLRTB = XeGTAO_CalculateEdges(viewspaceZ, pixLZ, pixRZ, pixTZ, pixBZ);
-	outWorkingEdges = XeGTAO_PackEdges(edgesLRTB);
-	const float raw_sky_z = abs(consts.DepthUnpackConsts.y) > 1e-6 ? XeGTAO_ScreenSpaceToViewSpaceDepth(0.0, consts) : 65504.0;
-	if (viewspaceZ >= clamp(raw_sky_z, 0.0, 65504.0) * 0.999) {
-		outWorkingAOTerm = XeGTAO_OutputWorkingTerm(1.0, viewspaceNormal);
-		return;
-	}
 
 	viewspaceZ *= 0.99999;
 
@@ -276,8 +263,10 @@ void XeGTAO_MainPass(const uvec2 pixCoord, float sliceCount, float stepsPerSlice
 
 			float signNorm = sign(dot(orthoDirectionVec, projectedNormalVec));
 
-			float projectedNormalVecLength = length(projectedNormalVec);
-			float cosNorm = clamp(dot(projectedNormalVec, viewVec) / max(projectedNormalVecLength, 1e-6), 0.0, 1.0);
+			float proj_sq = dot(projectedNormalVec, projectedNormalVec);
+			float inv_proj = proj_sq > 1e-12 ? inversesqrt(proj_sq) : 1e6;
+			float projectedNormalVecLength = proj_sq > 1e-12 ? proj_sq * inv_proj : sqrt(proj_sq);
+			float cosNorm = clamp(dot(projectedNormalVec, viewVec) * inv_proj, 0.0, 1.0);
 
 			float n = signNorm * XeGTAO_FastACos(cosNorm);
 			float sin_n = sin(n);
@@ -351,9 +340,7 @@ void XeGTAO_MainPass(const uvec2 pixCoord, float sliceCount, float stepsPerSlice
 			float h0 = -XeGTAO_FastACos(horizonCos1);
 			float h1 = XeGTAO_FastACos(horizonCos0);
 
-			float iarc0 = (cosNorm + 2.0 * h0 * sin_n - cos(2.0 * h0 - n)) * 0.25;
-			float iarc1 = (cosNorm + 2.0 * h1 * sin_n - cos(2.0 * h1 - n)) * 0.25;
-			float localVisibility = projectedNormalVecLength * (iarc0 + iarc1);
+			float localVisibility = projectedNormalVecLength * ((2.0 * cosNorm + 2.0 * (h0 + h1) * sin_n - cos(2.0 * h0 - n) - cos(2.0 * h1 - n)) * 0.25);
 			visibility += localVisibility;
 
 #ifdef XE_GTAO_COMPUTE_BENT_NORMALS
@@ -374,6 +361,21 @@ void XeGTAO_MainPass(const uvec2 pixCoord, float sliceCount, float stepsPerSlice
 	}
 
 	outWorkingAOTerm = XeGTAO_OutputWorkingTerm(visibility, bentNormal);
+}
+
+void XeGTAO_MainPass(const uvec2 pixCoord, float sliceCount, float stepsPerSlice, const vec2 localNoise, vec3 viewspaceNormal, const GTAOConstants consts,
+		sampler2D sourceViewspaceDepth, out uint outWorkingAOTerm, out float outWorkingEdges) {
+	vec2 gather_uv = vec2(pixCoord) * consts.ViewportPixelSize;
+	vec4 valuesUL = textureGather(sourceViewspaceDepth, gather_uv, 0);
+	vec4 valuesBR = textureGatherOffset(sourceViewspaceDepth, gather_uv, ivec2(1, 1), 0);
+	vec4 edgesLRTB = XeGTAO_CalculateEdges(valuesUL.y, valuesUL.x, valuesBR.z, valuesUL.z, valuesBR.x);
+	outWorkingEdges = XeGTAO_PackEdges(edgesLRTB);
+	const float raw_sky_z = abs(consts.DepthUnpackConsts.y) > 1e-6 ? XeGTAO_ScreenSpaceToViewSpaceDepth(0.0, consts) : 65504.0;
+	if (valuesUL.y >= clamp(raw_sky_z, 0.0, 65504.0) * 0.999) {
+		outWorkingAOTerm = XeGTAO_OutputWorkingTerm(1.0, viewspaceNormal);
+		return;
+	}
+	XeGTAO_MainPassGathered(pixCoord, sliceCount, stepsPerSlice, localNoise, viewspaceNormal, consts, sourceViewspaceDepth, valuesUL.y, outWorkingAOTerm);
 }
 
 float XeGTAO_DepthMIPFilter(float depth0, float depth1, float depth2, float depth3, const GTAOConstants consts) {
