@@ -278,6 +278,7 @@ void ParticlesStorage::_particles_free_data(Particles *particles) {
 		RD::get_singleton()->free_rid(particles->particle_instance_buffer);
 		particles->particle_instance_buffer = RID();
 	}
+	particles->instance_motion_vectors_enabled = false;
 
 	particles->userdata_count = 0;
 
@@ -334,6 +335,7 @@ void ParticlesStorage::_particles_free_data(Particles *particles) {
 void ParticlesStorage::particles_set_amount(RID p_particles, int p_amount) {
 	Particles *particles = particles_owner.get_or_null(p_particles);
 	ERR_FAIL_NULL(particles);
+	ERR_FAIL_COND(p_amount <= 0);
 
 	if (particles->amount == p_amount) {
 		return;
@@ -467,13 +469,45 @@ void ParticlesStorage::particles_set_trails(RID p_particles, bool p_enable, doub
 void ParticlesStorage::particles_set_trail_bind_poses(RID p_particles, const Vector<Transform3D> &p_bind_poses) {
 	Particles *particles = particles_owner.get_or_null(p_particles);
 	ERR_FAIL_NULL(particles);
-	if (particles->trail_bind_pose_buffer.is_valid() && particles->trail_bind_poses.size() != p_bind_poses.size()) {
+	const int64_t old_trail_stride = (particles->trails_enabled && particles->trail_bind_poses.size() > 1) ? int64_t(particles->trail_bind_poses.size()) : int64_t(1);
+	const int64_t new_trail_stride = (particles->trails_enabled && p_bind_poses.size() > 1) ? int64_t(p_bind_poses.size()) : int64_t(1);
+	if (old_trail_stride != new_trail_stride && particles->particle_buffer.is_valid()) {
+		Vector<uint8_t> saved_emission_data;
+		ParticleEmissionBuffer *saved_emission_buffer = particles->emission_buffer;
+		RID saved_emission_storage_buffer = particles->emission_storage_buffer;
+		if (saved_emission_buffer != nullptr) {
+			saved_emission_data = particles->emission_buffer_data;
+			particles->emission_buffer = nullptr;
+			particles->emission_buffer_data.clear();
+			particles->emission_storage_buffer = RID();
+		}
+
 		_particles_free_data(particles);
+
+		if (saved_emission_buffer != nullptr) {
+			particles->emission_buffer_data = saved_emission_data;
+			particles->emission_buffer = reinterpret_cast<ParticleEmissionBuffer *>(particles->emission_buffer_data.ptrw());
+			particles->emission_storage_buffer = saved_emission_storage_buffer;
+		}
 
 		particles->prev_ticks = 0;
 		particles->phase = 0;
 		particles->prev_phase = 0;
 		particles->clear = true;
+	} else {
+		const int64_t old_pose_stride = MAX(int64_t(1), int64_t(particles->trail_bind_poses.size()));
+		const int64_t new_pose_stride = MAX(int64_t(1), int64_t(p_bind_poses.size()));
+		if (old_pose_stride != new_pose_stride) {
+			if (RD::get_singleton()->uniform_set_is_valid(particles->trail_bind_pose_uniform_set)) {
+				RD::get_singleton()->free_rid(particles->trail_bind_pose_uniform_set);
+			}
+			particles->trail_bind_pose_uniform_set = RID();
+
+			if (particles->trail_bind_pose_buffer.is_valid()) {
+				RD::get_singleton()->free_rid(particles->trail_bind_pose_buffer);
+				particles->trail_bind_pose_buffer = RID();
+			}
+		}
 	}
 	particles->trail_bind_poses = p_bind_poses;
 	particles->trail_bind_poses_dirty = true;
@@ -1242,7 +1276,7 @@ void ParticlesStorage::particles_set_view_axis(RID p_particles, const Vector3 &p
 		return;
 	}
 
-	if (particles->particle_buffer.is_null() || particles->trail_bind_pose_uniform_set.is_null()) {
+	if (particles->amount <= 0 || particles->particle_buffer.is_null() || particles->trail_bind_pose_uniform_set.is_null()) {
 		return; //particles have not processed yet
 	}
 
@@ -1407,8 +1441,8 @@ void ParticlesStorage::_particles_update_buffers(Particles *particles) {
 			uint32_t particle_instance_buffer_size = total_amount * (xform_size + 1 + 1) * sizeof(float) * 4;
 			if (uses_motion_vectors) {
 				particle_instance_buffer_size *= 2;
-				particles->instance_motion_vectors_enabled = true;
 			}
+			particles->instance_motion_vectors_enabled = uses_motion_vectors;
 
 			data.resize_initialized(particle_instance_buffer_size);
 
@@ -1463,6 +1497,11 @@ void ParticlesStorage::update_particles() {
 		particles->dirty = false;
 
 		_particles_update_buffers(particles);
+
+		if (particles->amount <= 0) {
+			particles->clear = false;
+			continue;
+		}
 
 		if (particles->restart_request) {
 			particles->prev_ticks = 0;
