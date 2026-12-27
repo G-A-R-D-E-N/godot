@@ -61,6 +61,59 @@ void pin_vertices(const JoltSoftBody3D &p_body, const HashSet<int> &p_pinned_ver
 	}
 }
 
+bool extract_validated_mesh_arrays(const JoltSoftBody3D &p_body, const RID &p_mesh, PackedVector3Array &r_vertices, PackedInt32Array &r_indices) {
+	RenderingServer *rendering = RenderingServer::get_singleton();
+	ERR_FAIL_NULL_V(rendering, false);
+
+	const RenderingServerTypes::SurfaceData surface_data = rendering->mesh_get_surface(p_mesh, 0);
+	ERR_FAIL_COND_V_MSG(surface_data.primitive != RSE::PRIMITIVE_TRIANGLES, false, vformat("Failed to build soft body '%s'. Surface 0 must use triangle primitive type (got %d).", p_body.to_string(), (int)surface_data.primitive));
+	ERR_FAIL_COND_V_MSG((surface_data.format & RSE::ARRAY_FORMAT_VERTEX) == 0 || surface_data.vertex_count == 0, false, vformat("Failed to build soft body '%s'. Surface 0 has no vertex data.", p_body.to_string()));
+	ERR_FAIL_COND_V_MSG((surface_data.format & RSE::ARRAY_FORMAT_INDEX) == 0 || surface_data.index_count < 3 || (surface_data.index_count % 3) != 0, false, vformat("Failed to build soft body '%s'. Surface 0 index count (%d) must be a positive multiple of 3.", p_body.to_string(), surface_data.index_count));
+
+	const uint64_t index_elem_size = (surface_data.vertex_count <= (1 << 16)) ? 2ULL : 4ULL;
+	const uint64_t required_index_bytes = uint64_t(surface_data.index_count) * index_elem_size;
+	ERR_FAIL_COND_V_MSG(uint64_t(surface_data.index_data.size()) < required_index_bytes, false, vformat("Failed to build soft body '%s'. Surface 0 index buffer is truncated.", p_body.to_string()));
+
+	uint32_t offsets[RSE::ARRAY_MAX];
+	uint32_t vertex_elem_size = 0;
+	uint32_t normal_elem_size = 0;
+	uint32_t attrib_elem_size = 0;
+	uint32_t skin_elem_size = 0;
+	rendering->mesh_surface_make_offsets_from_format(surface_data.format, surface_data.vertex_count, surface_data.index_count, offsets, vertex_elem_size, normal_elem_size, attrib_elem_size, skin_elem_size);
+
+	const uint64_t required_vertex_bytes = uint64_t(surface_data.vertex_count) * uint64_t(vertex_elem_size + normal_elem_size);
+	ERR_FAIL_COND_V_MSG(vertex_elem_size == 0 || uint64_t(surface_data.vertex_data.size()) < required_vertex_bytes, false, vformat("Failed to build soft body '%s'. Surface 0 vertex buffer is truncated.", p_body.to_string()));
+
+	const uint64_t required_attrib_bytes = uint64_t(surface_data.vertex_count) * uint64_t(attrib_elem_size);
+	ERR_FAIL_COND_V_MSG(uint64_t(surface_data.attribute_data.size()) < required_attrib_bytes, false, vformat("Failed to build soft body '%s'. Surface 0 attribute buffer is truncated.", p_body.to_string()));
+
+	const uint64_t required_skin_bytes = uint64_t(surface_data.vertex_count) * uint64_t(skin_elem_size);
+	ERR_FAIL_COND_V_MSG(uint64_t(surface_data.skin_data.size()) < required_skin_bytes, false, vformat("Failed to build soft body '%s'. Surface 0 skin buffer is truncated.", p_body.to_string()));
+
+	const Array mesh_data = rendering->mesh_create_arrays_from_surface_data(surface_data);
+	ERR_FAIL_COND_V(mesh_data.is_empty(), false);
+
+	const PackedInt32Array mesh_indices = mesh_data[RSE::ARRAY_INDEX];
+	ERR_FAIL_COND_V(mesh_indices.is_empty(), false);
+
+	const PackedVector3Array mesh_vertices = mesh_data[RSE::ARRAY_VERTEX];
+	ERR_FAIL_COND_V(mesh_vertices.is_empty(), false);
+
+	const int mesh_vertex_count = mesh_vertices.size();
+	const int mesh_index_count = mesh_indices.size();
+
+	ERR_FAIL_COND_V_MSG(mesh_index_count < 3 || (mesh_index_count % 3) != 0, false, vformat("Failed to build soft body '%s'. Mesh index count (%d) must be a positive multiple of 3.", p_body.to_string(), mesh_index_count));
+
+	for (int i = 0; i < mesh_index_count; ++i) {
+		const int mesh_index = mesh_indices[i];
+		ERR_FAIL_COND_V_MSG(mesh_index < 0 || mesh_index >= mesh_vertex_count, false, vformat("Failed to build soft body '%s'. Mesh index %d at element %d is out of bounds for %d vertices.", p_body.to_string(), mesh_index, i, mesh_vertex_count));
+	}
+
+	r_vertices = mesh_vertices;
+	r_indices = mesh_indices;
+	return true;
+}
+
 } // namespace
 
 JPH::BroadPhaseLayer JoltSoftBody3D::_get_broad_phase_layer() const {
@@ -123,33 +176,18 @@ void JoltSoftBody3D::_add_to_space() {
 }
 
 JPH::SoftBodySharedSettings *JoltSoftBody3D::_create_shared_settings() {
-	RenderingServer *rendering = RenderingServer::get_singleton();
-
-	// TODO: calling RenderingServer::mesh_surface_get_arrays() from the physics thread
+	// TODO: calling RenderingServer::mesh_get_surface() from the physics thread
 	// is not safe and can deadlock when physics/3d/run_on_separate_thread is enabled.
 	// This method blocks on the main thread to return data, but the main thread may be
 	// blocked waiting on us in PhysicsServer3D::sync().
-	const RenderingServerTypes::SurfaceData surface_data = rendering->mesh_get_surface(mesh, 0);
-	ERR_FAIL_COND_V_MSG(surface_data.primitive != RSE::PRIMITIVE_TRIANGLES, nullptr, vformat("Failed to build soft body '%s'. Surface 0 must use triangle primitive type (got %d).", to_string(), (int)surface_data.primitive));
-
-	const Array mesh_data = rendering->mesh_create_arrays_from_surface_data(surface_data);
-	ERR_FAIL_COND_V(mesh_data.is_empty(), nullptr);
-
-	const PackedInt32Array mesh_indices = mesh_data[RSE::ARRAY_INDEX];
-	ERR_FAIL_COND_V(mesh_indices.is_empty(), nullptr);
-
-	const PackedVector3Array mesh_vertices = mesh_data[RSE::ARRAY_VERTEX];
-	ERR_FAIL_COND_V(mesh_vertices.is_empty(), nullptr);
+	PackedVector3Array mesh_vertices;
+	PackedInt32Array mesh_indices;
+	if (!extract_validated_mesh_arrays(*this, mesh, mesh_vertices, mesh_indices)) {
+		return nullptr;
+	}
 
 	const int mesh_vertex_count = mesh_vertices.size();
 	const int mesh_index_count = mesh_indices.size();
-
-	ERR_FAIL_COND_V_MSG(mesh_index_count < 3 || (mesh_index_count % 3) != 0, nullptr, vformat("Failed to build soft body '%s'. Mesh index count (%d) must be a positive multiple of 3.", to_string(), mesh_index_count));
-
-	for (int i = 0; i < mesh_index_count; ++i) {
-		const int mesh_index = mesh_indices[i];
-		ERR_FAIL_COND_V_MSG(mesh_index < 0 || mesh_index >= mesh_vertex_count, nullptr, vformat("Failed to build soft body '%s'. Mesh index %d at element %d is out of bounds for %d vertices.", to_string(), mesh_index, i, mesh_vertex_count));
-	}
 
 	JPH::SoftBodySharedSettings *settings = new JPH::SoftBodySharedSettings();
 	JPH::Array<JPH::SoftBodySharedSettings::Vertex> &physics_vertices = settings->mVertices;
@@ -392,6 +430,7 @@ void JoltSoftBody3D::_mesh_changed() {
 }
 
 void JoltSoftBody3D::_simulation_precision_changed() {
+	_update_simulation_precision();
 	wake_up();
 }
 
@@ -508,6 +547,14 @@ void JoltSoftBody3D::pre_step(float p_step) {
 void JoltSoftBody3D::set_mesh(const RID &p_mesh) {
 	if (unlikely(mesh == p_mesh)) {
 		return;
+	}
+
+	if (p_mesh.is_valid()) {
+		PackedVector3Array mesh_vertices;
+		PackedInt32Array mesh_indices;
+		if (!extract_validated_mesh_arrays(*this, p_mesh, mesh_vertices, mesh_indices)) {
+			return;
+		}
 	}
 
 	mesh = p_mesh;
