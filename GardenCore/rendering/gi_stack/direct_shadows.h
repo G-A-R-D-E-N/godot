@@ -266,7 +266,11 @@ private:
 	RID depth_unused;
 	RID normal_unused;
 	LocalVector<DirectLightTable::GpuSlot> lamp_data;
+	LocalVector<DirectLightTable::GpuSlot> last_lamp_data;
+	bool lamp_uploaded = false;
 	LocalVector<DirectLightTable::GpuExclude> exclude_data;
+	LocalVector<DirectLightTable::GpuExclude> last_exclude_data;
+	bool exclude_uploaded = false;
 	LocalVector<float> lamp_dump;
 	LocalVector<float> dump_lamp_data;
 	uint64_t dump_hard_resets = 0;

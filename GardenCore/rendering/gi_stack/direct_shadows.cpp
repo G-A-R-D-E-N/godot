@@ -41,6 +41,8 @@
 
 #include "modules/modules_enabled.gen.h"
 
+#include <cstring>
+
 #ifdef MODULE_GARDENCORE_ENABLED
 #include "GardenCore/rendering/gi_stack/ray_scene.h"
 #endif
@@ -552,6 +554,18 @@ bool DirectShadows::prepare_lamps(const FrameInput &p_input, DirectLightTable &p
 		dump_hard_resets = p_table.get_hard_resets();
 		dump_dynamic_lamp_frames = p_table.get_dynamic_lamp_frames();
 	}
+	auto upload_if_changed = [rd](RID p_buffer, const auto &p_data, auto &r_last, bool &r_uploaded) {
+		const uint32_t bytes = p_data.size() * uint32_t(sizeof(p_data[0]));
+		if (bytes == 0) {
+			return;
+		}
+		if (r_uploaded && p_data.size() == r_last.size() && memcmp(p_data.ptr(), r_last.ptr(), bytes) == 0) {
+			return;
+		}
+		rd->buffer_update(p_buffer, 0, bytes, p_data.ptr());
+		r_last = p_data;
+		r_uploaded = true;
+	};
 	const uint32_t lamp_bytes = lamp_data.size() * sizeof(DirectLightTable::GpuSlot);
 	if (lamp_bytes > lamp_buffer_capacity) {
 		if (lamp_buffer.is_valid()) {
@@ -560,10 +574,9 @@ bool DirectShadows::prepare_lamps(const FrameInput &p_input, DirectLightTable &p
 		lamp_buffer_capacity = MAX(lamp_bytes * 2, uint32_t(4096));
 		lamp_buffer = rd->storage_buffer_create(lamp_buffer_capacity);
 		rd->set_resource_name(lamp_buffer, "Direct Shadows Lamps");
+		lamp_uploaded = false;
 	}
-	if (lamp_bytes > 0) {
-		rd->buffer_update(lamp_buffer, 0, lamp_bytes, lamp_data.ptr());
-	}
+	upload_if_changed(lamp_buffer, lamp_data, last_lamp_data, lamp_uploaded);
 	const uint32_t exclude_bytes = exclude_data.size() * sizeof(DirectLightTable::GpuExclude);
 	if (exclude_buffer.is_null() || exclude_bytes > exclude_buffer_capacity) {
 		if (exclude_buffer.is_valid()) {
@@ -572,10 +585,9 @@ bool DirectShadows::prepare_lamps(const FrameInput &p_input, DirectLightTable &p
 		exclude_buffer_capacity = MAX(exclude_bytes * 2, uint32_t(16));
 		exclude_buffer = rd->storage_buffer_create(exclude_buffer_capacity);
 		rd->set_resource_name(exclude_buffer, "Direct Shadows Excludes");
+		exclude_uploaded = false;
 	}
-	if (exclude_bytes > 0) {
-		rd->buffer_update(exclude_buffer, 0, exclude_bytes, exclude_data.ptr());
-	}
+	upload_if_changed(exclude_buffer, exclude_data, last_exclude_data, exclude_uploaded);
 	lamps_prepared = true;
 	return true;
 #else

@@ -320,6 +320,7 @@ private:
 	RID atrous_ubo[8];
 	RID counter_buffer;
 	uint64_t light_word_serial = 0;
+	LocalVector<RD::Uniform> uniforms_scratch;
 
 	void _read_light_changes(const Ref<RtgiBuffers> &p_buffers, const Settings &p_settings, const FrameInputs &p_inputs, RtgiRestarts::Selection &r_selection, RtgiRestarts::DirectionalRead &r_directional);
 	void _ensure_textures(const Ref<RenderSceneBuffersRD> &p_render_buffers, const Ref<RtgiBuffers> &p_buffers, const FrameInputs &p_inputs, bool p_debug);

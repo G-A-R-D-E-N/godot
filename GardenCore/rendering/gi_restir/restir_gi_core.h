@@ -219,6 +219,8 @@ struct RestirGiResources {
 	uint32_t history_index = 0;
 	uint32_t final_index = 0;
 	bool allocated = false;
+	bool event_ubo_zeroed = false;
+	bool pass_stats_valid = false;
 	RID fold_dump;
 	bool fold_dump_ran = false;
 	RID fold_lineage[2];
@@ -350,6 +352,9 @@ private:
 	bool lineage_tried[VARIANT_MAX] = {};
 	RestirFoldTestObjects *fold_test = nullptr;
 	bool fold_test_tried = false;
+	LocalVector<RD::Uniform> dispatch_set0_scratch;
+	LocalVector<RD::Uniform> dispatch_set1_scratch;
+	LocalVector<RD::Uniform> pass_set0_scratch;
 
 	bool _ensure_dump(Variant p_variant, bool p_lineage);
 	bool _dispatch_dump(Variant p_variant, bool p_sky, bool p_lineage, RID p_ubo, const LocalVector<RD::Uniform> &p_set0, const RestirGiInputs &p_inputs, const Size2i &p_size);

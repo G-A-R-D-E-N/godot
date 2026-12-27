@@ -544,11 +544,6 @@ bool RtgiPass::_process(const Ref<RenderSceneBuffersRD> &p_render_buffers, const
 			frame_data.target_samples = float(settings.history_cap);
 		}
 		RD::get_singleton()->buffer_update(frame_ubo, 0, sizeof(FrameUBO), &frame_data);
-		for (uint32_t i = 0; i < atrous_count; i++) {
-			FrameUBO step_data = frame_data;
-			step_data.atrous_step = 1 << i;
-			RD::get_singleton()->buffer_update(atrous_ubo[i], 0, sizeof(FrameUBO), &step_data);
-		}
 	};
 	upload_frame(flags);
 
@@ -604,7 +599,8 @@ bool RtgiPass::_process(const Ref<RenderSceneBuffersRD> &p_render_buffers, const
 
 	RENDER_TIMESTAMP("RTGI Classify");
 	{
-		LocalVector<RD::Uniform> uniforms;
+		LocalVector<RD::Uniform> &uniforms = uniforms_scratch;
+		uniforms.clear();
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, inputs.depth));
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, inputs.normal_roughness));
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, ssgi_texture_rid));
@@ -622,7 +618,8 @@ bool RtgiPass::_process(const Ref<RenderSceneBuffersRD> &p_render_buffers, const
 
 	RENDER_TIMESTAMP("RTGI Trace");
 	{
-		LocalVector<RD::Uniform> uniforms;
+		LocalVector<RD::Uniform> &uniforms = uniforms_scratch;
+		uniforms.clear();
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, trace_ubo));
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, inputs.depth));
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, inputs.normal_roughness));
@@ -728,10 +725,16 @@ bool RtgiPass::_process(const Ref<RenderSceneBuffersRD> &p_render_buffers, const
 	if (denoise || cut == CUT_MODULE) {
 		upload_frame(flags);
 	}
+	for (uint32_t i = 0; i < atrous_count; i++) {
+		FrameUBO step_data = frame_data;
+		step_data.atrous_step = 1 << i;
+		RD::get_singleton()->buffer_update(atrous_ubo[i], 0, sizeof(FrameUBO), &step_data);
+	}
 
 	RENDER_TIMESTAMP("RTGI Temporal");
 	{
-		LocalVector<RD::Uniform> uniforms;
+		LocalVector<RD::Uniform> &uniforms = uniforms_scratch;
+		uniforms.clear();
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, candidate_second));
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, geo_position_current));
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, geo_normal_current));
@@ -744,32 +747,40 @@ bool RtgiPass::_process(const Ref<RenderSceneBuffersRD> &p_render_buffers, const
 		_dispatch(MODE_TEMPORAL, frame_ubo, uniforms, nullptr, trace_groups_x, trace_groups_y, true);
 	}
 
+	const RID filter_tex[2] = {
+		p_render_buffers->get_texture(RB_SCOPE_RTGI, RB_RTGI_FILTER(0)),
+		p_render_buffers->get_texture(RB_SCOPE_RTGI, RB_RTGI_FILTER(1)),
+	};
+
 	RENDER_TIMESTAMP("RTGI Filter");
 	{
-		LocalVector<RD::Uniform> uniforms;
+		LocalVector<RD::Uniform> &uniforms = uniforms_scratch;
+		uniforms.clear();
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, history_current));
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, moments_current));
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, geo_position_current));
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 4, geo_normal_current));
-		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 5, p_render_buffers->get_texture(RB_SCOPE_RTGI, RB_RTGI_FILTER(0))));
+		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 5, filter_tex[0]));
 		_dispatch(MODE_VARIANCE, frame_ubo, uniforms, nullptr, trace_groups_x, trace_groups_y, false);
 	}
 	uint32_t filter_index = 0;
 	for (uint32_t i = 0; i < atrous_count; i++) {
-		LocalVector<RD::Uniform> uniforms;
-		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, p_render_buffers->get_texture(RB_SCOPE_RTGI, RB_RTGI_FILTER(filter_index))));
+		LocalVector<RD::Uniform> &uniforms = uniforms_scratch;
+		uniforms.clear();
+		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, filter_tex[filter_index]));
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, geo_position_current));
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, geo_normal_current));
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 4, history_current));
-		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 5, p_render_buffers->get_texture(RB_SCOPE_RTGI, RB_RTGI_FILTER(filter_index ^ 1u))));
+		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 5, filter_tex[filter_index ^ 1u]));
 		_dispatch(MODE_ATROUS, atrous_ubo[i], uniforms, nullptr, trace_groups_x, trace_groups_y, false);
 		filter_index ^= 1u;
 	}
-	const RID final_filter = p_render_buffers->get_texture(RB_SCOPE_RTGI, RB_RTGI_FILTER(filter_index));
+	const RID final_filter = filter_tex[filter_index];
 
 	RENDER_TIMESTAMP("RTGI Compose");
 	{
-		LocalVector<RD::Uniform> uniforms;
+		LocalVector<RD::Uniform> &uniforms = uniforms_scratch;
+		uniforms.clear();
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, inputs.depth));
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, inputs.normal_roughness));
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, final_filter));
@@ -788,7 +799,8 @@ bool RtgiPass::_process(const Ref<RenderSceneBuffersRD> &p_render_buffers, const
 		FrameUBO debug_data = frame_data;
 		debug_data.debug_mode = uint32_t(debug_view);
 		RD::get_singleton()->buffer_update(atrous_ubo[7], 0, sizeof(FrameUBO), &debug_data);
-		LocalVector<RD::Uniform> uniforms;
+		LocalVector<RD::Uniform> &uniforms = uniforms_scratch;
+		uniforms.clear();
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, tiles));
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, candidate_second));
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, history_current));
