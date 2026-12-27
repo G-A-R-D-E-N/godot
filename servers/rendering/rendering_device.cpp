@@ -2215,16 +2215,8 @@ RID RenderingDevice::texture_create(const TextureFormat &p_format, const Texture
 		const RDD::TextureLayout dst_layout = use_general_in_copy_queues ? RDD::TEXTURE_LAYOUT_GENERAL : RDD::TEXTURE_LAYOUT_COPY_DST_OPTIMAL;
 		for (uint32_t i = 0; i < format.array_layers; i++) {
 			if (_texture_initialize(id, i, data[i], dst_layout, immediate_flush) != OK) {
-				if (render_thread_id == Thread::get_caller_id()) {
-					if (i > 0) {
-						_submit_transfer_workers();
-						_wait_for_transfer_workers();
-					}
-					free_rid(id);
-				} else {
-					MutexLock lock(pending_async_free_mutex);
-					pending_async_free_rids.push_back(id);
-				}
+				MutexLock lock(pending_async_free_mutex);
+				pending_async_free_rids.push_back(id);
 				return RID();
 			}
 		}
