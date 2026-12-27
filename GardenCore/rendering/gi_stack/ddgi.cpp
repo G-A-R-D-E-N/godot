@@ -39,6 +39,7 @@
 #include "core/math/random_pcg.h"
 #include "core/object/callable_mp.h"
 #include "core/os/os.h"
+#include "core/os/spin_lock.h"
 #include "servers/rendering/renderer_compositor.h"
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/render_scene_buffers_rd.h"
@@ -47,6 +48,8 @@
 #include "servers/rendering/rendering_server_globals.h"
 #include "servers/rendering/storage/camera_attributes_storage.h"
 #include "servers/rendering/storage/utilities.h"
+
+#include <type_traits>
 
 using namespace RendererRD;
 
@@ -63,6 +66,24 @@ bool DDGI::is_enabled() {
 }
 
 DDGI::Settings DDGI::get_project_settings() {
+	static_assert(std::is_trivially_destructible<Settings>::value);
+	static SpinLock cache_lock;
+	static uint64_t cached_version = UINT64_MAX;
+	static Settings cached;
+
+	ProjectSettings *ps = ProjectSettings::get_singleton();
+	if (!ps) {
+		return Settings();
+	}
+	const uint64_t version = ps->get_version();
+	cache_lock.lock();
+	if (cached_version == version) {
+		const Settings copy = cached;
+		cache_lock.unlock();
+		return copy;
+	}
+	cache_lock.unlock();
+
 	Settings settings;
 	const int32_t horizontal = CLAMP(GLOBAL_GET_CACHED(int, "rendering/global_illumination/ddgi/probe_grid_horizontal"), 8, 64);
 	const int32_t vertical_limit = MAX_ATLAS_WIDTH / (DISTANCE_SIZE + 2) / horizontal;
@@ -84,6 +105,11 @@ DDGI::Settings DDGI::get_project_settings() {
 	settings.bounce_energy = CLAMP(GLOBAL_GET_CACHED(float, "rendering/global_illumination/ddgi/bounce_energy"), 0.0f, 1.0f);
 	settings.specular_lobe = GLOBAL_GET_CACHED(bool, "rendering/global_illumination/ddgi/specular_fill_lobe");
 	settings.debug_view = CLAMP(GLOBAL_GET_CACHED(int, "rendering/global_illumination/ddgi/debug_view"), 0, (int)DEBUG_VIEW_PROBE_VISIBILITY);
+
+	cache_lock.lock();
+	cached = settings;
+	cached_version = version;
+	cache_lock.unlock();
 	return settings;
 }
 
@@ -414,8 +440,6 @@ void DDGI::_dispatch(Mode p_mode, const Ref<Volume> &p_volume, uint32_t p_x_grou
 		uniform_set = uniform_set_cache->get_cache(shader_rid, 0, u_ubo, u_list, u_rays, u_irradiance, u_distance, u_probe_data, RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 6, p_volume->dispatch_buffer));
 	} else if (p_mode == MODE_SCHEDULE_SELECT || p_mode == MODE_SCHEDULE_SCAN || p_mode == MODE_SCHEDULE_APPEND) {
 		uniform_set = uniform_set_cache->get_cache(shader_rid, 0, u_ubo, u_list, u_rays, u_irradiance, u_distance, u_probe_data, RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 7, p_volume->schedule_groups_buffer));
-	} else if (p_mode == MODE_BLEND_IRRADIANCE) {
-		uniform_set = uniform_set_cache->get_cache(shader_rid, 0, u_ubo, u_list, u_rays, u_irradiance, u_distance, u_probe_data, RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 9, p_volume->mean), RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 10, p_volume->moment));
 	} else {
 		uniform_set = uniform_set_cache->get_cache(shader_rid, 0, u_ubo, u_list, u_rays, u_irradiance, u_distance, u_probe_data);
 	}
@@ -426,6 +450,33 @@ void DDGI::_dispatch(Mode p_mode, const Ref<Volume> &p_volume, uint32_t p_x_grou
 		RD::get_singleton()->compute_list_dispatch(compute_list, p_x_groups, 1, 1);
 	}
 	RD::get_singleton()->compute_list_end();
+}
+
+void DDGI::_dispatch_blend_pair(const Ref<Volume> &p_volume) {
+	UniformSetCacheRD *uniform_set_cache = UniformSetCacheRD::get_singleton();
+	ERR_FAIL_NULL(uniform_set_cache);
+	RID irr_shader = shader.version_get_shader(shader_version, MODE_BLEND_IRRADIANCE);
+	RID dist_shader = shader.version_get_shader(shader_version, MODE_BLEND_DISTANCE);
+
+	RD::Uniform u_ubo(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, p_volume->ubo);
+	RD::Uniform u_list(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, p_volume->probe_list_buffer);
+	RD::Uniform u_rays(RD::UNIFORM_TYPE_IMAGE, 2, p_volume->rays);
+	RD::Uniform u_irradiance(RD::UNIFORM_TYPE_IMAGE, 3, p_volume->irradiance);
+	RD::Uniform u_distance(RD::UNIFORM_TYPE_IMAGE, 4, p_volume->distance);
+	RD::Uniform u_probe_data(RD::UNIFORM_TYPE_IMAGE, 5, p_volume->probe_data);
+
+	RID irr_set = uniform_set_cache->get_cache(irr_shader, 0, u_ubo, u_list, u_rays, u_irradiance, u_distance, u_probe_data, RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 9, p_volume->mean), RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 10, p_volume->moment));
+	RID dist_set = uniform_set_cache->get_cache(dist_shader, 0, u_ubo, u_list, u_rays, u_irradiance, u_distance, u_probe_data);
+
+	RD *rd = RD::get_singleton();
+	RD::ComputeListID compute_list = rd->compute_list_begin();
+	rd->compute_list_bind_compute_pipeline(compute_list, pipelines[MODE_BLEND_IRRADIANCE].get_rid());
+	rd->compute_list_bind_uniform_set(compute_list, irr_set, 0);
+	rd->compute_list_dispatch_indirect(compute_list, p_volume->dispatch_buffer, BLEND_ARGS_OFFSET);
+	rd->compute_list_bind_compute_pipeline(compute_list, pipelines[MODE_BLEND_DISTANCE].get_rid());
+	rd->compute_list_bind_uniform_set(compute_list, dist_set, 0);
+	rd->compute_list_dispatch_indirect(compute_list, p_volume->dispatch_buffer, BLEND_ARGS_OFFSET);
+	rd->compute_list_end();
 }
 
 static uint32_t count_touched(const DDGI::Volume &p_volume, const LocalVector<DDGILightTracker::Box> &p_boxes, uint32_t &r_total) {
@@ -500,19 +551,19 @@ void DDGI::_dispatch_reset(const Ref<Volume> &p_volume, RID p_reset_ubo) {
 	UniformSetCacheRD *uniform_set_cache = UniformSetCacheRD::get_singleton();
 	ERR_FAIL_NULL(uniform_set_cache);
 	RID shader_rid = shader.version_get_shader(shader_version, MODE_RESET_COUNTS);
-	LocalVector<RD::Uniform> uniforms;
-	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, p_volume->ubo));
-	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, p_volume->probe_list_buffer));
-	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 2, p_volume->rays));
-	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 3, p_volume->irradiance));
-	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 4, p_volume->distance));
-	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 5, p_volume->probe_data));
-	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 8, p_reset_ubo));
+	RID uniform_set = uniform_set_cache->get_cache(shader_rid, 0,
+			RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, p_volume->ubo),
+			RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, p_volume->probe_list_buffer),
+			RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 2, p_volume->rays),
+			RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 3, p_volume->irradiance),
+			RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 4, p_volume->distance),
+			RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 5, p_volume->probe_data),
+			RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 8, p_reset_ubo));
 
 	const Vector3i dims = p_volume->settings.dims;
 	RD::ComputeListID compute_list = RD::get_singleton()->compute_list_begin();
 	RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, pipelines[MODE_RESET_COUNTS].get_rid());
-	RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache_vec(shader_rid, 0, uniforms), 0);
+	RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set, 0);
 	RD::get_singleton()->compute_list_dispatch(compute_list, uint32_t(dims.x * dims.y), uint32_t(dims.z), p_volume->settings.level_count);
 	RD::get_singleton()->compute_list_end();
 }
@@ -539,7 +590,8 @@ void DDGI::_reset_geometry(const Ref<Volume> &p_volume, const Vector3 &p_camera_
 		const Vector3 half = Vector3(settings.dims) * 0.5 * coarse;
 		const Vector3 low = p_camera_position - half;
 		const Vector3 high = p_camera_position + half;
-		LocalVector<AABB> boxes;
+		LocalVector<AABB> &boxes = geometry_clipped_boxes_scratch;
+		boxes.clear();
 		for (const AABB &box : geometry_boxes) {
 			const Vector3 a = box.position.max(low);
 			const Vector3 b = (box.position + box.size).min(high);
@@ -595,8 +647,8 @@ void DDGI::_trace(TraceMode p_mode, const Ref<Volume> &p_volume, RID p_output, c
 	RD::Uniform u_distance(RD::UNIFORM_TYPE_TEXTURE, 5, p_volume->distance);
 	RD::Uniform u_linear(RD::UNIFORM_TYPE_SAMPLER, 6, material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED));
 
-	LocalVector<RD::Uniform> scene_uniforms;
-	scene_uniforms.reserve(8);
+	LocalVector<RD::Uniform> &scene_uniforms = trace_scene_uniforms_scratch;
+	scene_uniforms.clear();
 	ray_scene->append_uniforms(scene_uniforms);
 
 	RID sky_texture = p_sky_texture.is_valid() ? p_sky_texture : p_volume->sky_texture;
@@ -866,7 +918,8 @@ bool DDGI::trace_reflect(const Ref<Volume> &p_volume, const ReflectInputs &p_inp
 	}
 	RD::get_singleton()->buffer_update(reflect_ubo, 0, sizeof(ReflectUBO), &ubo);
 
-	LocalVector<RD::Uniform> uniforms;
+	LocalVector<RD::Uniform> &uniforms = reflect_uniforms_scratch;
+	uniforms.clear();
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, reflect_ubo));
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 1, p_inputs.scene_ubo));
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, p_inputs.hiz));
@@ -918,8 +971,7 @@ void DDGI::process(const Ref<Volume> &p_volume, RID p_environment, SkyRD::Sky *p
 	p_volume->trace_constant = push_constant;
 	_trace(TRACE_MODE_PROBES, p_volume, p_volume->rays, push_constant, 0, 0, p_volume->dispatch_buffer, TRACE_ARGS_OFFSET);
 	RENDER_TIMESTAMP("DDGI Blend");
-	_dispatch(MODE_BLEND_IRRADIANCE, p_volume, 0, BLEND_ARGS_OFFSET);
-	_dispatch(MODE_BLEND_DISTANCE, p_volume, 0, BLEND_ARGS_OFFSET);
+	_dispatch_blend_pair(p_volume);
 	_dispatch(MODE_PROBE_STATE, p_volume, 0, STATE_ARGS_OFFSET);
 	RD::get_singleton()->draw_command_end_label();
 
