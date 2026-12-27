@@ -184,15 +184,8 @@ MeshStorage::MeshStorage() {
 		}
 
 		{
-			Vector<RD::Uniform> uniforms;
-			{
-				RD::Uniform u;
-				u.binding = 0;
-				u.uniform_type = RD::UNIFORM_TYPE_STORAGE_BUFFER;
-				u.append_id(default_rd_storage_buffer);
-				uniforms.push_back(u);
-			}
-			skeleton_shader.default_skeleton_uniform_set = RD::get_singleton()->uniform_set_create(uniforms, skeleton_shader.version_shader[0], SkeletonShader::UNIFORM_SET_SKELETON);
+			const RD::Uniform u(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, default_rd_storage_buffer);
+			skeleton_shader.default_skeleton_uniform_set = RD::get_singleton()->uniform_set_create(VectorView(&u, 1), skeleton_shader.version_shader[0], SkeletonShader::UNIFORM_SET_SKELETON);
 		}
 	}
 }
@@ -518,42 +511,13 @@ void MeshStorage::mesh_add_surface(RID p_mesh, const RenderingServerTypes::Surfa
 	}
 
 	if (use_as_storage && !s->buffers_failed) {
-		Vector<RD::Uniform> uniforms;
-		{
-			RD::Uniform u;
-			u.binding = 0;
-			u.uniform_type = RD::UNIFORM_TYPE_STORAGE_BUFFER;
-			if (s->vertex_buffer.is_valid()) {
-				u.append_id(s->vertex_buffer);
-			} else {
-				u.append_id(default_rd_storage_buffer);
-			}
-			uniforms.push_back(u);
-		}
-		{
-			RD::Uniform u;
-			u.binding = 1;
-			u.uniform_type = RD::UNIFORM_TYPE_STORAGE_BUFFER;
-			if (s->skin_buffer.is_valid()) {
-				u.append_id(s->skin_buffer);
-			} else {
-				u.append_id(default_rd_storage_buffer);
-			}
-			uniforms.push_back(u);
-		}
-		{
-			RD::Uniform u;
-			u.binding = 2;
-			u.uniform_type = RD::UNIFORM_TYPE_STORAGE_BUFFER;
-			if (s->blend_shape_buffer.is_valid()) {
-				u.append_id(s->blend_shape_buffer);
-			} else {
-				u.append_id(default_rd_storage_buffer);
-			}
-			uniforms.push_back(u);
-		}
+		const RD::Uniform uniforms[3] = {
+			RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, s->vertex_buffer.is_valid() ? s->vertex_buffer : default_rd_storage_buffer),
+			RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, s->skin_buffer.is_valid() ? s->skin_buffer : default_rd_storage_buffer),
+			RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, s->blend_shape_buffer.is_valid() ? s->blend_shape_buffer : default_rd_storage_buffer),
+		};
 
-		s->uniform_set = RD::get_singleton()->uniform_set_create(uniforms, skeleton_shader.version_shader[0], SkeletonShader::UNIFORM_SET_SURFACE);
+		s->uniform_set = RD::get_singleton()->uniform_set_create(VectorView(uniforms, 3), skeleton_shader.version_shader[0], SkeletonShader::UNIFORM_SET_SURFACE);
 	}
 
 	if (mesh->surface_count == 0) {
@@ -1322,28 +1286,14 @@ void MeshStorage::_mesh_instance_add_surface(MeshInstance *mi, Mesh *mesh, uint3
 }
 
 void MeshStorage::_mesh_instance_add_surface_buffer(MeshInstance *mi, Mesh *mesh, MeshInstance::Surface *s, uint32_t p_surface, uint32_t p_buffer_index) {
-	s->vertex_buffer[p_buffer_index] = RD::get_singleton()->vertex_buffer_create(mesh->surfaces[p_surface]->vertex_buffer_size, Vector<uint8_t>(), RD::BUFFER_CREATION_AS_STORAGE_BIT);
+	RD *rd = RD::get_singleton();
+	s->vertex_buffer[p_buffer_index] = rd->vertex_buffer_create(mesh->surfaces[p_surface]->vertex_buffer_size, Vector<uint8_t>(), RD::BUFFER_CREATION_AS_STORAGE_BIT);
 
-	Vector<RD::Uniform> uniforms;
-	{
-		RD::Uniform u;
-		u.binding = 1;
-		u.uniform_type = RD::UNIFORM_TYPE_STORAGE_BUFFER;
-		u.append_id(s->vertex_buffer[p_buffer_index]);
-		uniforms.push_back(u);
-	}
-	{
-		RD::Uniform u;
-		u.binding = 2;
-		u.uniform_type = RD::UNIFORM_TYPE_STORAGE_BUFFER;
-		if (mi->blend_weights_buffer.is_valid()) {
-			u.append_id(mi->blend_weights_buffer);
-		} else {
-			u.append_id(default_rd_storage_buffer);
-		}
-		uniforms.push_back(u);
-	}
-	s->uniform_set[p_buffer_index] = RD::get_singleton()->uniform_set_create(uniforms, skeleton_shader.version_shader[0], SkeletonShader::UNIFORM_SET_INSTANCE);
+	const RD::Uniform uniforms[2] = {
+		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, s->vertex_buffer[p_buffer_index]),
+		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, mi->blend_weights_buffer.is_valid() ? mi->blend_weights_buffer : default_rd_storage_buffer),
+	};
+	s->uniform_set[p_buffer_index] = rd->uniform_set_create(VectorView(uniforms, 2), skeleton_shader.version_shader[0], SkeletonShader::UNIFORM_SET_INSTANCE);
 }
 
 void MeshStorage::_mesh_instance_remove_surface(MeshInstance *mi, int p_surface) {
@@ -2534,9 +2484,10 @@ void MeshStorage::_multimesh_set_visible_instances(RID p_multimesh, int p_visibl
 	if (multimesh->indirect && multimesh->command_buffer.is_valid()) {
 		Mesh *mesh = mesh_owner.get_or_null(multimesh->mesh);
 		if (mesh != nullptr) {
+			RD *rd = RD::get_singleton();
 			uint32_t visible = p_visible >= 0 ? uint32_t(p_visible) : uint32_t(multimesh->instances);
 			for (uint32_t i = 0; i < mesh->surface_count; i++) {
-				RD::get_singleton()->buffer_update(multimesh->command_buffer, (i * sizeof(uint32_t) * INDIRECT_MULTIMESH_COMMAND_STRIDE) + sizeof(uint32_t), sizeof(uint32_t), &visible);
+				rd->buffer_update(multimesh->command_buffer, (i * sizeof(uint32_t) * INDIRECT_MULTIMESH_COMMAND_STRIDE) + sizeof(uint32_t), sizeof(uint32_t), &visible);
 			}
 		}
 	}
@@ -2587,11 +2538,11 @@ MeshStorage::MultiMeshInterpolator *MeshStorage::_multimesh_get_interpolator(RID
 }
 
 void MeshStorage::_update_dirty_multimeshes() {
+	RD *rd = RD::get_singleton();
 	while (multimesh_dirty_list) {
 		MultiMesh *multimesh = multimesh_dirty_list;
 
-		if (multimesh->data_cache.size()) { //may have been cleared, so only process if it exists
-
+		if (multimesh->data_cache.size()) {
 			uint32_t visible_instances = multimesh->visible_instances >= 0 ? multimesh->visible_instances : multimesh->instances;
 			uint32_t buffer_offset = multimesh->motion_vectors_current_offset * multimesh->stride_cache;
 			const float *data = multimesh->data_cache.ptr() + buffer_offset;
@@ -2603,16 +2554,19 @@ void MeshStorage::_update_dirty_multimeshes() {
 
 				uint32_t region_size = multimesh->stride_cache * MULTIMESH_DIRTY_REGION_SIZE * sizeof(float);
 				if (total_dirty_regions > 32 || total_dirty_regions > visible_region_count / 2) {
-					//if there too many dirty regions, or represent the majority of regions, just copy all, else transfer cost piles up too much
-					RD::get_singleton()->buffer_update(multimesh->buffer, buffer_offset * sizeof(float), MIN(visible_region_count * region_size, multimesh->instances * (uint32_t)multimesh->stride_cache * (uint32_t)sizeof(float)), data);
+					rd->buffer_update(multimesh->buffer, buffer_offset * sizeof(float), MIN(visible_region_count * region_size, multimesh->instances * (uint32_t)multimesh->stride_cache * (uint32_t)sizeof(float)), data);
 				} else {
-					//not that many regions? update them all
+					const uint32_t total_size = multimesh->stride_cache * (uint32_t)multimesh->instances * (uint32_t)sizeof(float);
 					for (uint32_t i = 0; i < visible_region_count; i++) {
 						if (multimesh->data_cache_dirty_regions[i] || multimesh->previous_data_cache_dirty_regions[i]) {
-							uint32_t offset = i * region_size;
-							uint32_t size = multimesh->stride_cache * (uint32_t)multimesh->instances * (uint32_t)sizeof(float);
-							uint32_t region_start_index = multimesh->stride_cache * MULTIMESH_DIRTY_REGION_SIZE * i;
-							RD::get_singleton()->buffer_update(multimesh->buffer, buffer_offset * sizeof(float) + offset, MIN(region_size, size - offset), &data[region_start_index]);
+							const uint32_t run_start = i;
+							while (i + 1 < visible_region_count && (multimesh->data_cache_dirty_regions[i + 1] || multimesh->previous_data_cache_dirty_regions[i + 1])) {
+								i++;
+							}
+							const uint32_t run_count = i - run_start + 1;
+							const uint32_t offset = run_start * region_size;
+							const uint32_t region_start_index = multimesh->stride_cache * MULTIMESH_DIRTY_REGION_SIZE * run_start;
+							rd->buffer_update(multimesh->buffer, buffer_offset * sizeof(float) + offset, MIN(run_count * region_size, total_size - offset), &data[region_start_index]);
 						}
 					}
 				}
@@ -2697,15 +2651,8 @@ void MeshStorage::skeleton_allocate_data(RID p_skeleton, int p_bones, bool p_2d_
 		_skeleton_make_dirty(skeleton);
 
 		{
-			Vector<RD::Uniform> uniforms;
-			{
-				RD::Uniform u;
-				u.binding = 0;
-				u.uniform_type = RD::UNIFORM_TYPE_STORAGE_BUFFER;
-				u.append_id(skeleton->buffer);
-				uniforms.push_back(u);
-			}
-			skeleton->uniform_set_mi = RD::get_singleton()->uniform_set_create(uniforms, skeleton_shader.version_shader[0], SkeletonShader::UNIFORM_SET_SKELETON);
+			const RD::Uniform u(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, skeleton->buffer);
+			skeleton->uniform_set_mi = RD::get_singleton()->uniform_set_create(VectorView(&u, 1), skeleton_shader.version_shader[0], SkeletonShader::UNIFORM_SET_SKELETON);
 		}
 	}
 
@@ -2831,11 +2778,12 @@ void MeshStorage::skeleton_set_base_transform_2d(RID p_skeleton, const Transform
 }
 
 void MeshStorage::_update_dirty_skeletons() {
+	RD *rd = RD::get_singleton();
 	while (skeleton_dirty_list) {
 		Skeleton *skeleton = skeleton_dirty_list;
 
 		if (skeleton->size) {
-			RD::get_singleton()->buffer_update(skeleton->buffer, 0, skeleton->data.size() * sizeof(float), skeleton->data.ptr());
+			rd->buffer_update(skeleton->buffer, 0, skeleton->data.size() * sizeof(float), skeleton->data.ptr());
 		}
 
 		skeleton_dirty_list = skeleton->dirty_list;
