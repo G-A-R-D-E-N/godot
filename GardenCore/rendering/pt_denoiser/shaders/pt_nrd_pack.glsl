@@ -92,8 +92,8 @@ void main() {
 	float view_z = 600000.0;
 	if (depth_ok && depth > 1e-6) {
 		if (params.use_matrices != 0u) {
-			// Works for perspective and orthographic cameras alike.
-			vec4 view_h = params.inv_view_to_clip * vec4(uv * 2.0 - 1.0, depth * 2.0 - 1.0, 1.0);
+			// Works for perspective and orthographic cameras alike in reverse-Z [0, 1] clip space.
+			vec4 view_h = params.inv_view_to_clip * vec4(uv * 2.0 - 1.0, depth, 1.0);
 			if (abs(view_h.w) > 1e-8) {
 				view_z = max(-view_h.z / view_h.w, 1e-4);
 			}
@@ -117,8 +117,8 @@ void main() {
 
 	vec2 mv = textureLod(sampler2D(primary_mv_tex, nearest_sampler), uv, 0.0).xy;
 	if (params.use_matrices != 0u && depth_ok && mv == vec2(-1.0)) {
-		// FSR2 leaves (-1, -1) on static geometry; rebuild camera motion from depth.
-		vec4 prev_clip = params.clip_to_prev_clip * vec4(uv * 2.0 - 1.0, depth * 2.0 - 1.0, 1.0);
+		// FSR2 leaves (-1, -1) on static geometry; rebuild camera motion from reverse-Z [0, 1] depth.
+		vec4 prev_clip = params.clip_to_prev_clip * vec4(uv * 2.0 - 1.0, depth, 1.0);
 		mv = abs(prev_clip.w) > 1e-8 ? ((prev_clip.xy / prev_clip.w) * 0.5 + 0.5 - uv) : vec2(0.0);
 	}
 	if (any(isnan(mv)) || any(isinf(mv))) {

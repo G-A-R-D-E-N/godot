@@ -80,6 +80,7 @@ public:
 		float auto_exposure_scale = 0.4f;
 		float luminance_multiplier = 1.0f;
 		bool history_reset = false;
+		bool unified_direct = false;
 		uint32_t frame_index = 0;
 		bool matrices_valid = false;
 		float view_to_clip[16] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
@@ -168,7 +169,7 @@ private:
 		uint32_t has_emission;
 		float max_radiance;
 		uint32_t decode_ycocg;
-		float pad1;
+		uint32_t additive;
 	};
 
 	static_assert(sizeof(TemporalParamsUbo) == 112);
