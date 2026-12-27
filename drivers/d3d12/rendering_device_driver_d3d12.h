@@ -407,7 +407,6 @@ private:
 		Microsoft::WRL::ComPtr<ID3D12Fence> d3d_fence = nullptr;
 		HANDLE event_handle = nullptr;
 		UINT64 fence_value = 0;
-		bool signal_failed = false;
 	};
 
 public:

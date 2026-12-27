@@ -2563,15 +2563,13 @@ RDD::FenceID RenderingDeviceDriverD3D12::fence_create() {
 
 Error RenderingDeviceDriverD3D12::fence_wait(FenceID p_fence) {
 	FenceInfo *fence = (FenceInfo *)(p_fence.id);
-	ERR_FAIL_COND_V_MSG(fence->signal_failed, FAILED, "Cannot wait on a fence whose previous Signal failed.");
-	HRESULT hr = fence->d3d_fence->SetEventOnCompletion(fence->fence_value, fence->event_handle);
-	ERR_FAIL_COND_V_MSG(!SUCCEEDED(hr), FAILED, "SetEventOnCompletion failed with error " + vformat("0x%08ux", (uint64_t)(uint32_t)hr) + ".");
+	fence->d3d_fence->SetEventOnCompletion(fence->fence_value, fence->event_handle);
 	DWORD res = WaitForSingleObjectEx(fence->event_handle, INFINITE, FALSE);
 #ifdef PIX_ENABLED
 	PIXNotifyWakeFromFenceSignal(fence->event_handle);
 #endif
 
-	return (res == WAIT_OBJECT_0) ? OK : FAILED;
+	return (res == WAIT_FAILED) ? FAILED : OK;
 }
 
 void RenderingDeviceDriverD3D12::fence_free(FenceID p_fence) {
@@ -2641,11 +2639,9 @@ Error RenderingDeviceDriverD3D12::command_queue_execute_and_present(CommandQueue
 	CommandQueueInfo *command_queue = (CommandQueueInfo *)(p_cmd_queue.id);
 	for (uint32_t i = 0; i < p_wait_semaphores.size(); i++) {
 		const SemaphoreInfo *semaphore = (const SemaphoreInfo *)(p_wait_semaphores[i].id);
-		HRESULT hr = command_queue->d3d_queue->Wait(semaphore->d3d_fence.Get(), semaphore->fence_value);
-		ERR_FAIL_COND_V_MSG(!SUCCEEDED(hr), ERR_UNAVAILABLE, "CommandQueue Wait failed with error " + vformat("0x%08ux", (uint64_t)(uint32_t)hr) + ".");
+		command_queue->d3d_queue->Wait(semaphore->d3d_fence.Get(), semaphore->fence_value);
 	}
 
-	bool any_sync_failed = false;
 	if (p_cmd_buffers.size() > 0) {
 		thread_local LocalVector<ID3D12CommandList *> command_lists;
 		command_lists.resize(p_cmd_buffers.size());
@@ -2658,28 +2654,14 @@ Error RenderingDeviceDriverD3D12::command_queue_execute_and_present(CommandQueue
 
 		for (uint32_t i = 0; i < p_cmd_semaphores.size(); i++) {
 			SemaphoreInfo *semaphore = (SemaphoreInfo *)(p_cmd_semaphores[i].id);
-			const uint64_t next_value = semaphore->fence_value + 1;
-			HRESULT hr = command_queue->d3d_queue->Signal(semaphore->d3d_fence.Get(), next_value);
-			if (SUCCEEDED(hr)) {
-				semaphore->fence_value = next_value;
-			} else {
-				ERR_PRINT("CommandQueue Signal for semaphore failed with error " + vformat("0x%08ux", (uint64_t)(uint32_t)hr) + ".");
-				any_sync_failed = true;
-			}
+			semaphore->fence_value++;
+			command_queue->d3d_queue->Signal(semaphore->d3d_fence.Get(), semaphore->fence_value);
 		}
 
 		if (p_cmd_fence) {
 			FenceInfo *fence = (FenceInfo *)(p_cmd_fence.id);
-			const uint64_t next_value = fence->fence_value + 1;
-			HRESULT hr = command_queue->d3d_queue->Signal(fence->d3d_fence.Get(), next_value);
-			if (SUCCEEDED(hr)) {
-				fence->fence_value = next_value;
-				fence->signal_failed = false;
-			} else {
-				fence->signal_failed = true;
-				ERR_PRINT("CommandQueue Signal for fence failed with error " + vformat("0x%08ux", (uint64_t)(uint32_t)hr) + ".");
-				any_sync_failed = true;
-			}
+			fence->fence_value++;
+			command_queue->d3d_queue->Signal(fence->d3d_fence.Get(), fence->fence_value);
 		}
 	}
 
@@ -2694,9 +2676,6 @@ Error RenderingDeviceDriverD3D12::command_queue_execute_and_present(CommandQueue
 		}
 	}
 
-	if (any_sync_failed) {
-		return ERR_UNAVAILABLE;
-	}
 	return any_present_failed ? FAILED : OK;
 }
 

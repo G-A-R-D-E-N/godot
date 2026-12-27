@@ -1127,7 +1127,6 @@ Error RenderingDevice::_buffer_initialize(Buffer *p_buffer, Span<uint8_t> p_data
 		// Otherwise, use a transfer worker.
 		uint32_t transfer_worker_offset;
 		TransferWorker *transfer_worker = _acquire_transfer_worker(p_clear ? sizeof(uint32_t) : p_data.size(), p_required_align, transfer_worker_offset);
-		ERR_FAIL_NULL_V_MSG(transfer_worker, ERR_UNAVAILABLE, "No healthy transfer worker available after a previous synchronization failure.");
 		p_buffer->transfer_worker_index = transfer_worker->index;
 
 		{
@@ -1282,7 +1281,7 @@ void RenderingDevice::_staging_buffer_execute_required_action(StagingBuffers &p_
 			// Do nothing.
 		} break;
 		case STAGING_REQUIRED_ACTION_FLUSH_AND_STALL_ALL: {
-			ERR_FAIL_COND_MSG(_flush_and_stall_for_all_frames() != OK, "Failed waiting for GPU frames before recycling staging buffers.");
+			_flush_and_stall_for_all_frames();
 
 			// Clear the whole staging buffer.
 			for (int i = 0; i < p_staging_buffers.blocks.size(); i++) {
@@ -1650,7 +1649,6 @@ Error RenderingDevice::_copy_from_readback(RDD::BufferID p_source, const LocalVe
 
 Error RenderingDevice::_read_static_buffers(const LocalVector<Buffer *> &p_buffers, const LocalVector<uint64_t> &p_offsets, uint64_t p_total_size, LocalVector<Vector<uint8_t>> &r_data) {
 	StaticReadback &readback = static_readback;
-	ERR_FAIL_COND_V_MSG(readback.failed, ERR_UNAVAILABLE, "Static readback resources are quarantined after a previous synchronization failure.");
 	if (!readback.command_pool) {
 		readback.command_pool = driver->command_pool_create(transfer_queue_family, RDD::COMMAND_BUFFER_TYPE_PRIMARY);
 		ERR_FAIL_COND_V(!readback.command_pool, ERR_CANT_CREATE);
@@ -1696,17 +1694,11 @@ Error RenderingDevice::_read_static_buffers(const LocalVector<Buffer *> &p_buffe
 	}
 	driver->command_buffer_end(readback.command_buffer);
 	const Error submit_err = driver->command_queue_execute_and_present(transfer_queue, {}, readback.command_buffer, {}, readback.fence, {});
-	Error wait_err = OK;
 	if (submit_err == OK) {
-		wait_err = driver->fence_wait(readback.fence);
+		driver->fence_wait(readback.fence);
 	}
-	if (submit_err == OK && wait_err == OK) {
-		driver->command_pool_reset(readback.command_pool);
-	} else {
-		readback.failed = true;
-	}
+	driver->command_pool_reset(readback.command_pool);
 	ERR_FAIL_COND_V_MSG(submit_err != OK, submit_err, "Could not submit the copy for reading mesh data back.");
-	ERR_FAIL_COND_V_MSG(wait_err != OK, wait_err, "Could not wait for the copy when reading mesh data back.");
 
 	const Error err = _copy_from_readback(readback.staging_buffer, p_buffers, p_offsets, r_data);
 	if (readback.staging_size > 4 * 1024 * 1024) {
@@ -2589,7 +2581,6 @@ Error RenderingDevice::_texture_initialize(RID p_texture, uint32_t p_layer, cons
 		const bool copy_pass = (pass == 1);
 		if (copy_pass) {
 			transfer_worker = _acquire_transfer_worker(staging_local_offset, required_align, staging_worker_offset);
-			ERR_FAIL_NULL_V_MSG(transfer_worker, ERR_UNAVAILABLE, "No healthy transfer worker available after a previous synchronization failure.");
 			texture->transfer_worker_index = transfer_worker->index;
 
 			{
@@ -6159,7 +6150,7 @@ Error RenderingDevice::screen_prepare_for_drawing(DisplayServerEnums::WindowID p
 	RDD::FramebufferID framebuffer = driver->swap_chain_acquire_framebuffer(main_queue, it->value, resize_required);
 	if (resize_required) {
 		// Flush everything so nothing can be using the swap chain before resizing it.
-		ERR_FAIL_COND_V_MSG(_flush_and_stall_for_all_frames() != OK, ERR_UNAVAILABLE, "Failed waiting for GPU frames before resizing swap chain.");
+		_flush_and_stall_for_all_frames();
 
 		Error err = driver->swap_chain_resize(main_queue, it->value, _get_swap_chain_desired_count());
 		if (err != OK) {
@@ -6295,7 +6286,7 @@ Error RenderingDevice::screen_free(DisplayServerEnums::WindowID p_screen) {
 	ERR_FAIL_COND_V_MSG(it == screen_swap_chains.end(), FAILED, "Screen was never created.");
 
 	// Flush everything so nothing can be using the swap chain before erasing it.
-	ERR_FAIL_COND_V_MSG(_flush_and_stall_for_all_frames() != OK, ERR_UNAVAILABLE, "Failed waiting for GPU frames before destroying swap chain.");
+	_flush_and_stall_for_all_frames();
 
 	const DisplayServerEnums::WindowID screen = it->key;
 	const RDD::SwapChainID swap_chain = it->value;
@@ -8008,15 +7999,7 @@ RenderingDevice::TransferWorker *RenderingDevice::_acquire_transfer_worker(uint3
 		};
 		const auto has_candidate = [&]() {
 			for (uint32_t worker_index : transfer_worker_pool_available_list) {
-				if (is_candidate(worker_index) && !transfer_worker_pool[worker_index]->failed) {
-					return true;
-				}
-			}
-			return false;
-		};
-		const auto has_healthy_pool_worker = [&]() {
-			for (uint32_t worker_index = 0; worker_index < transfer_worker_pool.size(); worker_index++) {
-				if (is_candidate(worker_index) && !transfer_worker_pool[worker_index]->failed) {
+				if (is_candidate(worker_index)) {
 					return true;
 				}
 			}
@@ -8026,9 +8009,6 @@ RenderingDevice::TransferWorker *RenderingDevice::_acquire_transfer_worker(uint3
 		// If no workers are available and we've reached the max pool capacity, wait until one of them becomes available.
 		bool transfer_worker_pool_full = is_large || transfer_worker_pool_size >= transfer_worker_pool_max_size;
 		while (transfer_worker_pool_full && !has_candidate()) {
-			if (!has_healthy_pool_worker()) {
-				return nullptr;
-			}
 			transfer_worker_pool_condition.wait(pool_lock);
 		}
 
@@ -8039,9 +8019,6 @@ RenderingDevice::TransferWorker *RenderingDevice::_acquire_transfer_worker(uint3
 				continue;
 			}
 			TransferWorker *candidate_worker = transfer_worker_pool[worker_index];
-			if (candidate_worker->failed) {
-				continue;
-			}
 			candidate_worker->thread_mutex.lock();
 
 			// Figure out if the worker can fit the transfer.
@@ -8101,18 +8078,9 @@ RenderingDevice::TransferWorker *RenderingDevice::_acquire_transfer_worker(uint3
 		}
 	}
 
-	if (transfer_worker->failed) {
-		transfer_worker->thread_mutex.unlock();
-		return nullptr;
-	}
-
 	if (transfer_worker->submitted) {
 		// Wait for the worker if the command buffer was submitted but it hasn't finished processing yet.
-		if (_wait_for_transfer_worker(transfer_worker) != OK) {
-			transfer_worker->failed = true;
-			transfer_worker->thread_mutex.unlock();
-			return nullptr;
-		}
+		_wait_for_transfer_worker(transfer_worker);
 	}
 
 	uint32_t alignment_offset = _get_alignment_offset(transfer_worker->staging_buffer_size_in_use, p_required_align);
@@ -8123,18 +8091,11 @@ RenderingDevice::TransferWorker *RenderingDevice::_acquire_transfer_worker(uint3
 		// If there's not enough bytes to use on the staging buffer, we submit everything pending from the worker and wait for the work to be finished.
 		if (transfer_worker->recording) {
 			_end_transfer_worker(transfer_worker);
-			if (_submit_transfer_worker(transfer_worker) != OK) {
-				transfer_worker->thread_mutex.unlock();
-				return nullptr;
-			}
+			_submit_transfer_worker(transfer_worker);
 		}
 
 		if (transfer_worker->submitted) {
-			if (_wait_for_transfer_worker(transfer_worker) != OK) {
-				transfer_worker->failed = true;
-				transfer_worker->thread_mutex.unlock();
-				return nullptr;
-			}
+			_wait_for_transfer_worker(transfer_worker);
 		}
 
 		alignment_offset = 0;
@@ -8187,18 +8148,8 @@ void RenderingDevice::_end_transfer_worker(TransferWorker *p_transfer_worker) {
 	p_transfer_worker->recording = false;
 }
 
-Error RenderingDevice::_submit_transfer_worker(TransferWorker *p_transfer_worker, VectorView<RDD::SemaphoreID> p_signal_semaphores) {
-	if (p_transfer_worker->failed) {
-		return ERR_UNAVAILABLE;
-	}
-
-	const Error err = driver->command_queue_execute_and_present(transfer_queue, {}, p_transfer_worker->command_buffer, p_signal_semaphores, p_transfer_worker->command_fence, {});
-	if (err != OK) {
-		ERR_PRINT("Failed to submit transfer worker command buffer.");
-		p_transfer_worker->failed = true;
-		p_transfer_worker->submitted = true;
-		return err;
-	}
+void RenderingDevice::_submit_transfer_worker(TransferWorker *p_transfer_worker, VectorView<RDD::SemaphoreID> p_signal_semaphores) {
+	driver->command_queue_execute_and_present(transfer_queue, {}, p_transfer_worker->command_buffer, p_signal_semaphores, p_transfer_worker->command_fence, {});
 
 	for (uint32_t i = 0; i < p_signal_semaphores.size(); i++) {
 		// Indicate the frame should wait on these semaphores before executing the main command buffer.
@@ -8211,21 +8162,10 @@ Error RenderingDevice::_submit_transfer_worker(TransferWorker *p_transfer_worker
 		MutexLock lock(p_transfer_worker->operations_mutex);
 		p_transfer_worker->operations_submitted = p_transfer_worker->operations_counter;
 	}
-
-	return OK;
 }
 
-Error RenderingDevice::_wait_for_transfer_worker(TransferWorker *p_transfer_worker) {
-	if (p_transfer_worker->failed) {
-		return ERR_UNAVAILABLE;
-	}
-
-	const Error err = driver->fence_wait(p_transfer_worker->command_fence);
-	if (err != OK) {
-		ERR_PRINT("Failed waiting on transfer worker fence; skipping pool reset and barrier flush.");
-		p_transfer_worker->failed = true;
-		return err;
-	}
+void RenderingDevice::_wait_for_transfer_worker(TransferWorker *p_transfer_worker) {
+	driver->fence_wait(p_transfer_worker->command_fence);
 	driver->command_pool_reset(p_transfer_worker->command_pool);
 	p_transfer_worker->staging_buffer_size_in_use = 0;
 	p_transfer_worker->submitted = false;
@@ -8236,7 +8176,6 @@ Error RenderingDevice::_wait_for_transfer_worker(TransferWorker *p_transfer_work
 	}
 
 	_flush_barriers_for_transfer_worker(p_transfer_worker);
-	return OK;
 }
 
 void RenderingDevice::_flush_barriers_for_transfer_worker(TransferWorker *p_transfer_worker) {
@@ -8305,15 +8244,10 @@ void RenderingDevice::_submit_transfer_workers(RDD::CommandBufferID p_draw_comma
 
 		{
 			MutexLock lock(worker->thread_mutex);
-			if (worker->failed) {
-				continue;
-			}
 			if (worker->recording) {
 				VectorView<RDD::SemaphoreID> semaphores = p_draw_command_buffer ? frames[frame].transfer_worker_semaphores[i] : VectorView<RDD::SemaphoreID>();
 				_end_transfer_worker(worker);
-				if (_submit_transfer_worker(worker, semaphores) != OK) {
-					continue;
-				}
+				_submit_transfer_worker(worker, semaphores);
 			}
 
 			if (p_draw_command_buffer) {
@@ -9181,7 +9115,6 @@ void RenderingDevice::_begin_frame(bool p_presented, bool p_mid_frame) {
 	// Before writing to this frame, wait for it to be finished.
 	const bool finish_downloads_last = frame_end_thread.pending;
 	_stall_for_frame(frame, !finish_downloads_last);
-	ERR_FAIL_COND_MSG(frames[frame].sync_failed || frames[frame].fence_signaled, "Frame synchronization failed; refusing to reset command pools or free pending GPU resources.");
 
 	if (command_pool_reset_enabled) {
 		GodotProfileZoneGrouped(_profile_zone, "driver->command_pool_reset");
@@ -9444,7 +9377,7 @@ void RenderingDevice::_replay_frame(RDG &p_graph, uint32_t p_frame, RDD::Command
 	driver->end_segment();
 }
 
-Error RenderingDevice::execute_chained_cmds(uint32_t p_frame, bool p_present_swap_chain, RenderingDeviceDriver::FenceID p_draw_fence,
+void RenderingDevice::execute_chained_cmds(uint32_t p_frame, bool p_present_swap_chain, RenderingDeviceDriver::FenceID p_draw_fence,
 		RenderingDeviceDriver::SemaphoreID p_dst_draw_semaphore_to_signal) {
 	// Execute command buffers and use semaphores to wait on the execution of the previous one.
 	// Normally there's only one command buffer, but driver workarounds can force situations where
@@ -9493,14 +9426,9 @@ Error RenderingDevice::execute_chained_cmds(uint32_t p_frame, bool p_present_swa
 			driver->command_queue_keep_image_waits(main_queue);
 		}
 
-		const Error err = driver->command_queue_execute_and_present(main_queue, wait_semaphores, command_buffer,
+		driver->command_queue_execute_and_present(main_queue, wait_semaphores, command_buffer,
 				signal_semaphore ? signal_semaphore : VectorView<RDD::SemaphoreID>(), signal_fence,
 				swap_chains);
-		const bool recoverable_present_failure = !swap_chains.is_empty() && err == FAILED;
-		if (err != OK && !recoverable_present_failure) {
-			ERR_PRINT("Failed to execute command buffer on main queue.");
-			return err;
-		}
 
 		// Make the next command buffer wait on the semaphore signaled by this one.
 		wait_semaphores.resize(1);
@@ -9508,7 +9436,6 @@ Error RenderingDevice::execute_chained_cmds(uint32_t p_frame, bool p_present_swa
 	}
 
 	frames[p_frame].semaphores_to_wait_on.clear();
-	return OK;
 }
 
 void RenderingDevice::_execute_frame(uint32_t p_frame, bool p_present) {
@@ -9523,16 +9450,10 @@ void RenderingDevice::_execute_frame(uint32_t p_frame, bool p_present) {
 			: RDD::SemaphoreID(nullptr);
 	const bool present_swap_chain = frame_can_present && !separate_present_queue;
 
-	const Error exec_err = execute_chained_cmds(p_frame, present_swap_chain, frames[p_frame].fence, semaphore);
+	execute_chained_cmds(p_frame, present_swap_chain, frames[p_frame].fence, semaphore);
 	// Indicate the fence has been signaled so the next time the frame's contents need to be
-	// used, the CPU must wait on (or reject) the frame before resetting pools or freeing resources.
+	// used, the CPU needs to wait on the work to be completed.
 	frames[p_frame].fence_signaled = true;
-	if (exec_err != OK && !(present_swap_chain && exec_err == FAILED)) {
-		frames[p_frame].sync_failed = true;
-		frames[p_frame].swap_chains_to_present.clear();
-		ERR_PRINT("Frame command submission failed; skipping separate present and quarantining frame.");
-		return;
-	}
 
 	if (frame_can_present) {
 		if (separate_present_queue) {
@@ -9544,26 +9465,16 @@ void RenderingDevice::_execute_frame(uint32_t p_frame, bool p_present) {
 	}
 }
 
-Error RenderingDevice::_stall_for_frame(uint32_t p_frame, bool p_finish_downloads) {
+void RenderingDevice::_stall_for_frame(uint32_t p_frame, bool p_finish_downloads) {
 	if (frame_end_thread.pending && frame_end_thread.frame == p_frame) {
 		_frame_end_join();
-	}
-
-	if (frames[p_frame].sync_failed) {
-		ERR_PRINT("Frame previously suffered a synchronization failure; refusing to reclaim its GPU resources.");
-		return FAILED;
 	}
 
 	if (frames[p_frame].fence_signaled) {
 		GodotProfileZoneGroupedFirst(_profile_zone, "driver->fence_wait");
 		const uint64_t window_asked = frames[p_frame].window_asked_usec;
 		const uint64_t window_wait_begin = unlikely(window_asked != 0) ? OS::get_singleton()->get_ticks_usec() : 0;
-		const Error wait_err = driver->fence_wait(frames[p_frame].fence);
-		if (wait_err != OK) {
-			frames[p_frame].sync_failed = true;
-			ERR_PRINT("Failed waiting on frame fence; skipping frame resource cleanup and downloads.");
-			return wait_err;
-		}
+		driver->fence_wait(frames[p_frame].fence);
 		frames[p_frame].fence_signaled = false;
 		if (unlikely(window_asked != 0)) {
 			const uint64_t seen = OS::get_singleton()->get_ticks_usec();
@@ -9574,8 +9485,6 @@ Error RenderingDevice::_stall_for_frame(uint32_t p_frame, bool p_finish_download
 			_finish_downloads(p_frame);
 		}
 	}
-
-	return OK;
 }
 
 void RenderingDevice::_finish_downloads(uint32_t p_frame) {
@@ -9667,22 +9576,16 @@ void RenderingDevice::_stall_for_previous_frames() {
 	}
 }
 
-Error RenderingDevice::_flush_and_stall_for_all_frames(bool p_begin_frame) {
+void RenderingDevice::_flush_and_stall_for_all_frames(bool p_begin_frame) {
 	_frame_end_join();
 	_stall_for_previous_frames();
-	for (uint32_t i = 0; i < frames.size(); i++) {
-		if (frames[i].sync_failed || frames[i].fence_signaled) {
-			return FAILED;
-		}
-	}
 	_end_frame();
 	_execute_frame(frame, false);
 
 	if (p_begin_frame) {
 		_begin_frame(false, true);
-		return (frames[frame].sync_failed || frames[frame].fence_signaled) ? FAILED : OK;
 	} else {
-		return _stall_for_frame(frame);
+		_stall_for_frame(frame);
 	}
 }
 
