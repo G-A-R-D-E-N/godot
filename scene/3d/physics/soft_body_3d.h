@@ -93,6 +93,7 @@ private:
 	RID owned_mesh;
 	Ref<Mesh> last_valid_mesh;
 	Ref<Mesh> rejected_mesh;
+	bool pending_initial_transform = false;
 	uint32_t collision_mask = 1;
 	uint32_t collision_layer = 1;
 	NodePath parent_collision_ignore;

@@ -292,9 +292,11 @@ void SoftBody3D::_notification(int p_what) {
 			}
 
 			if (!owned_mesh.is_valid()) {
+				pending_initial_transform = true;
 				return;
 			}
 
+			pending_initial_transform = false;
 			PhysicsServer3D::get_singleton()->soft_body_set_transform(physics_rid, get_global_transform());
 
 			set_notify_transform(false);
@@ -471,6 +473,7 @@ bool validate_soft_body_mesh(const Ref<Mesh> &p_mesh) {
 } // namespace
 
 void SoftBody3D::_apply_initial_physics_transform() {
+	pending_initial_transform = false;
 	PhysicsServer3D::get_singleton()->soft_body_set_transform(physics_rid, get_global_transform());
 
 	set_notify_transform(false);
@@ -531,7 +534,7 @@ void SoftBody3D::_draw_soft_mesh() {
 			mesh_rid = mesh->get_rid();
 			last_valid_mesh = mesh;
 			PhysicsServer3D::get_singleton()->soft_body_set_mesh(physics_rid, mesh_rid);
-			if (first_valid_mesh) {
+			if (first_valid_mesh && pending_initial_transform) {
 				_apply_initial_physics_transform();
 			}
 		}
@@ -609,7 +612,7 @@ void SoftBody3D::_prepare_physics_server() {
 		}
 		if (mesh_ready) {
 			PhysicsServer3D::get_singleton()->soft_body_set_mesh(physics_rid, mesh_rid);
-			if (first_valid_mesh) {
+			if (first_valid_mesh && pending_initial_transform) {
 				_apply_initial_physics_transform();
 			}
 		} else {

@@ -434,7 +434,7 @@ void JoltSoftBody3D::_mesh_changed() {
 
 void JoltSoftBody3D::_simulation_precision_changed() {
 	_update_simulation_precision();
-	wake_up();
+	_try_rebuild();
 }
 
 void JoltSoftBody3D::_mass_changed() {
