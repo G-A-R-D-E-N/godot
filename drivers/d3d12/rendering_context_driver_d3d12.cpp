@@ -146,9 +146,11 @@ Error RenderingContextDriverD3D12::_create_dxgi_factory() {
 	PFN_DXGI_CREATE_DXGI_FACTORY2 dxgi_CreateDXGIFactory2 = (PFN_DXGI_CREATE_DXGI_FACTORY2)(void *)GetProcAddress(lib_dxgi, "CreateDXGIFactory2");
 	ERR_FAIL_NULL_V(dxgi_CreateDXGIFactory2, ERR_CANT_CREATE);
 
-	HRESULT res = dxgi_CreateDXGIFactory2(dxgi_factory_flags, IID_PPV_ARGS(&dxgi_factory));
+	ComPtr<IDXGIFactory2> new_dxgi_factory;
+	HRESULT res = dxgi_CreateDXGIFactory2(dxgi_factory_flags, IID_PPV_ARGS(&new_dxgi_factory));
 	ERR_FAIL_COND_V(!SUCCEEDED(res), ERR_CANT_CREATE);
 
+	dxgi_factory = new_dxgi_factory;
 	return OK;
 }
 
@@ -381,8 +383,10 @@ ID3D12DeviceFactory *RenderingContextDriverD3D12::device_factory_get() const {
 IDXGIFactory2 *RenderingContextDriverD3D12::dxgi_factory_get() {
 	// Check if the factory is still current. It can become invalid if displays change
 	if (dxgi_factory && !dxgi_factory->IsCurrent()) {
-		dxgi_factory.Reset();
-		_create_dxgi_factory();
+		Error err = _create_dxgi_factory();
+		if (err != OK) {
+			ERR_PRINT("Failed to refresh DXGI factory; keeping existing factory handle.");
+		}
 	}
 	return dxgi_factory.Get();
 }

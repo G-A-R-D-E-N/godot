@@ -629,6 +629,7 @@ void RenderingDeviceDriverD3D12::_resource_transition_batch(CommandBufferInfo *p
 							}
 							// There's another group with the final states; relocate to it.
 							if (br.groups[i].states == final_states) {
+								br.groups[i].subres_mask[subres_qword] |= subres_mask_piece;
 								br.groups[curr_group_idx].subres_mask[subres_qword] &= ~subres_mask_piece;
 								relocated = true;
 								break;
@@ -2562,7 +2563,8 @@ RDD::FenceID RenderingDeviceDriverD3D12::fence_create() {
 
 Error RenderingDeviceDriverD3D12::fence_wait(FenceID p_fence) {
 	FenceInfo *fence = (FenceInfo *)(p_fence.id);
-	fence->d3d_fence->SetEventOnCompletion(fence->fence_value, fence->event_handle);
+	HRESULT hr = fence->d3d_fence->SetEventOnCompletion(fence->fence_value, fence->event_handle);
+	ERR_FAIL_COND_V_MSG(!SUCCEEDED(hr), FAILED, "SetEventOnCompletion failed with error " + vformat("0x%08ux", (uint64_t)(uint32_t)hr) + ".");
 	DWORD res = WaitForSingleObjectEx(fence->event_handle, INFINITE, FALSE);
 #ifdef PIX_ENABLED
 	PIXNotifyWakeFromFenceSignal(fence->event_handle);
@@ -2638,9 +2640,11 @@ Error RenderingDeviceDriverD3D12::command_queue_execute_and_present(CommandQueue
 	CommandQueueInfo *command_queue = (CommandQueueInfo *)(p_cmd_queue.id);
 	for (uint32_t i = 0; i < p_wait_semaphores.size(); i++) {
 		const SemaphoreInfo *semaphore = (const SemaphoreInfo *)(p_wait_semaphores[i].id);
-		command_queue->d3d_queue->Wait(semaphore->d3d_fence.Get(), semaphore->fence_value);
+		HRESULT hr = command_queue->d3d_queue->Wait(semaphore->d3d_fence.Get(), semaphore->fence_value);
+		ERR_FAIL_COND_V_MSG(!SUCCEEDED(hr), FAILED, "CommandQueue Wait failed with error " + vformat("0x%08ux", (uint64_t)(uint32_t)hr) + ".");
 	}
 
+	bool any_sync_failed = false;
 	if (p_cmd_buffers.size() > 0) {
 		thread_local LocalVector<ID3D12CommandList *> command_lists;
 		command_lists.resize(p_cmd_buffers.size());
@@ -2653,14 +2657,26 @@ Error RenderingDeviceDriverD3D12::command_queue_execute_and_present(CommandQueue
 
 		for (uint32_t i = 0; i < p_cmd_semaphores.size(); i++) {
 			SemaphoreInfo *semaphore = (SemaphoreInfo *)(p_cmd_semaphores[i].id);
-			semaphore->fence_value++;
-			command_queue->d3d_queue->Signal(semaphore->d3d_fence.Get(), semaphore->fence_value);
+			const uint64_t next_value = semaphore->fence_value + 1;
+			HRESULT hr = command_queue->d3d_queue->Signal(semaphore->d3d_fence.Get(), next_value);
+			if (SUCCEEDED(hr)) {
+				semaphore->fence_value = next_value;
+			} else {
+				ERR_PRINT("CommandQueue Signal for semaphore failed with error " + vformat("0x%08ux", (uint64_t)(uint32_t)hr) + ".");
+				any_sync_failed = true;
+			}
 		}
 
 		if (p_cmd_fence) {
 			FenceInfo *fence = (FenceInfo *)(p_cmd_fence.id);
-			fence->fence_value++;
-			command_queue->d3d_queue->Signal(fence->d3d_fence.Get(), fence->fence_value);
+			const uint64_t next_value = fence->fence_value + 1;
+			HRESULT hr = command_queue->d3d_queue->Signal(fence->d3d_fence.Get(), next_value);
+			if (SUCCEEDED(hr)) {
+				fence->fence_value = next_value;
+			} else {
+				ERR_PRINT("CommandQueue Signal for fence failed with error " + vformat("0x%08ux", (uint64_t)(uint32_t)hr) + ".");
+				any_sync_failed = true;
+			}
 		}
 	}
 
@@ -2675,7 +2691,7 @@ Error RenderingDeviceDriverD3D12::command_queue_execute_and_present(CommandQueue
 		}
 	}
 
-	return any_present_failed ? FAILED : OK;
+	return (any_sync_failed || any_present_failed) ? FAILED : OK;
 }
 
 void RenderingDeviceDriverD3D12::command_queue_free(CommandQueueID p_cmd_queue) {
@@ -2985,19 +3001,22 @@ Error RenderingDeviceDriverD3D12::swap_chain_resize(CommandQueueID p_cmd_queue, 
 		swap_chain_desc.Width = surface->width;
 		swap_chain_desc.Height = surface->height;
 
+		IDXGIFactory2 *dxgi_factory = context_driver->dxgi_factory_get();
+		ERR_FAIL_NULL_V(dxgi_factory, ERR_CANT_CREATE);
+
 		ComPtr<IDXGISwapChain1> swap_chain_1;
 		if (create_for_composition) {
-			res = context_driver->dxgi_factory_get()->CreateSwapChainForComposition(command_queue->d3d_queue.Get(), &swap_chain_desc, nullptr, swap_chain_1.GetAddressOf());
+			res = dxgi_factory->CreateSwapChainForComposition(command_queue->d3d_queue.Get(), &swap_chain_desc, nullptr, swap_chain_1.GetAddressOf());
 			if (!SUCCEEDED(res)) {
 				WARN_PRINT_ONCE("Window transparency is not supported without DirectComposition on D3D12.");
 				swap_chain_desc.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
 				has_comp_alpha[(uint64_t)p_cmd_queue.id] = false;
 				create_for_composition = false;
 
-				res = context_driver->dxgi_factory_get()->CreateSwapChainForHwnd(command_queue->d3d_queue.Get(), surface->hwnd, &swap_chain_desc, nullptr, nullptr, swap_chain_1.GetAddressOf());
+				res = dxgi_factory->CreateSwapChainForHwnd(command_queue->d3d_queue.Get(), surface->hwnd, &swap_chain_desc, nullptr, nullptr, swap_chain_1.GetAddressOf());
 			}
 		} else {
-			res = context_driver->dxgi_factory_get()->CreateSwapChainForHwnd(command_queue->d3d_queue.Get(), surface->hwnd, &swap_chain_desc, nullptr, nullptr, swap_chain_1.GetAddressOf());
+			res = dxgi_factory->CreateSwapChainForHwnd(command_queue->d3d_queue.Get(), surface->hwnd, &swap_chain_desc, nullptr, nullptr, swap_chain_1.GetAddressOf());
 		}
 
 		ERR_FAIL_COND_V(!SUCCEEDED(res), ERR_CANT_CREATE);
@@ -3005,7 +3024,7 @@ Error RenderingDeviceDriverD3D12::swap_chain_resize(CommandQueueID p_cmd_queue, 
 		swap_chain_1.As(&swap_chain->d3d_swap_chain);
 		ERR_FAIL_NULL_V(swap_chain->d3d_swap_chain, ERR_CANT_CREATE);
 
-		res = context_driver->dxgi_factory_get()->MakeWindowAssociation(surface->hwnd, DXGI_MWA_NO_ALT_ENTER | DXGI_MWA_NO_WINDOW_CHANGES);
+		res = dxgi_factory->MakeWindowAssociation(surface->hwnd, DXGI_MWA_NO_ALT_ENTER | DXGI_MWA_NO_WINDOW_CHANGES);
 		ERR_FAIL_COND_V(!SUCCEEDED(res), ERR_CANT_CREATE);
 	}
 
@@ -3594,12 +3613,12 @@ RDD::UniformSetID RenderingDeviceDriverD3D12::uniform_set_create(VectorView<Boun
 			uniform_set_info->sampler_descriptor_heap_alloc = &find_result->value;
 			++uniform_set_info->sampler_descriptor_heap_alloc->use_count;
 		} else {
-			uniform_set_info->sampler_descriptor_heap_alloc = &sampler_descriptor_heap_allocations.insert(sampler_key, SamplerDescriptorHeapAllocation())->get();
-			uniform_set_info->sampler_descriptor_heap_alloc->key = sampler_key;
+			SamplerDescriptorHeapAllocation allocation;
+			allocation.key = sampler_key;
 
-			Error err = sampler_descriptor_heap.allocate(uniform_set.sampler_descriptor_count, *uniform_set_info->sampler_descriptor_heap_alloc);
+			Error err = sampler_descriptor_heap.allocate(uniform_set.sampler_descriptor_count, allocation);
 			if (unlikely(err != OK)) {
-				{
+				if (uniform_set_info->resource_descriptor_heap_alloc.virtual_alloc_handle != 0) {
 					MutexLock resource_descriptor_heap_mutex_lock(resource_descriptor_heap_mutex);
 
 					resource_descriptor_heap.free(uniform_set_info->resource_descriptor_heap_alloc);
@@ -3613,6 +3632,7 @@ RDD::UniformSetID RenderingDeviceDriverD3D12::uniform_set_create(VectorView<Boun
 				ERR_FAIL_V_MSG(UniformSetID(), "Failed to allocate sampler descriptors.");
 			}
 
+			uniform_set_info->sampler_descriptor_heap_alloc = &sampler_descriptor_heap_allocations.insert(sampler_key, allocation)->get();
 			create_samplers = true;
 		}
 	}
@@ -6275,11 +6295,14 @@ Error RenderingDeviceDriverD3D12::_initialize_device() {
 	if (D3D12Hooks::get_singleton() != nullptr) {
 		const LUID adapter_luid = D3D12Hooks::get_singleton()->get_adapter_luid();
 		requested_feature_level = D3D12Hooks::get_singleton()->get_feature_level();
+		IDXGIFactory2 *dxgi_factory = context_driver->dxgi_factory_get();
+		ERR_FAIL_NULL_V(dxgi_factory, ERR_CANT_CREATE);
+
 		ComPtr<IDXGIAdapter1> desired_adapter;
 		for (UINT adapter_index = 0;; adapter_index++) {
 			// EnumAdapters1 will fail with DXGI_ERROR_NOT_FOUND when there are no more adapters to
 			// enumerate.
-			if (context_driver->dxgi_factory_get()->EnumAdapters1(adapter_index, desired_adapter.ReleaseAndGetAddressOf()) == DXGI_ERROR_NOT_FOUND) {
+			if (dxgi_factory->EnumAdapters1(adapter_index, desired_adapter.ReleaseAndGetAddressOf()) == DXGI_ERROR_NOT_FOUND) {
 				break;
 			}
 			DXGI_ADAPTER_DESC1 desc;
