@@ -42,8 +42,9 @@ void MeshEditor::gui_input(const Ref<InputEvent> &p_event) {
 
 	Ref<InputEventMouseMotion> mm = p_event;
 	if (mm.is_valid() && (mm->get_button_mask().has_flag(MouseButtonMask::LEFT))) {
-		rot_x -= mm->get_relative().y * 0.01;
-		rot_y -= mm->get_relative().x * 0.01;
+		const Vector2 rel = mm->get_relative();
+		rot_x -= rel.y * 0.01;
+		rot_y -= rel.x * 0.01;
 
 		rot_x = CLAMP(rot_x, -Math::PI / 2, Math::PI / 2);
 		_update_rotation();
@@ -148,7 +149,7 @@ MeshEditor::MeshEditor() {
 	hb->add_child(vb_light);
 
 	light_1_switch = memnew(Button);
-	light_1_switch->set_theme_type_variation("PreviewLightButton");
+	light_1_switch->set_theme_type_variation(SNAME("PreviewLightButton"));
 	light_1_switch->set_toggle_mode(true);
 	light_1_switch->set_pressed(true);
 	light_1_switch->set_accessibility_name(TTRC("First Light"));
@@ -156,7 +157,7 @@ MeshEditor::MeshEditor() {
 	light_1_switch->connect(SceneStringName(pressed), callable_mp(this, &MeshEditor::_on_light_1_switch_pressed));
 
 	light_2_switch = memnew(Button);
-	light_2_switch->set_theme_type_variation("PreviewLightButton");
+	light_2_switch->set_theme_type_variation(SNAME("PreviewLightButton"));
 	light_2_switch->set_toggle_mode(true);
 	light_2_switch->set_pressed(true);
 	light_2_switch->set_accessibility_name(TTRC("Second Light"));

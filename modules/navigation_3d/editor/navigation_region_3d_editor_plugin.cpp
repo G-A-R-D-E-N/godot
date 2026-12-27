@@ -51,10 +51,13 @@ void NavigationRegion3DEditor::_node_removed(Node *p_node) {
 
 	NavigationRegion3D *region = Object::cast_to<NavigationRegion3D>(p_node);
 
-	if (region && selected_regions.has(region)) {
-		selected_regions.erase(region);
-		if (selected_regions.is_empty()) {
-			hide();
+	if (region) {
+		const int64_t idx = selected_regions.find(region);
+		if (idx != -1) {
+			selected_regions.remove_at(idx);
+			if (selected_regions.is_empty()) {
+				hide();
+			}
 		}
 	}
 }
@@ -88,8 +91,11 @@ void NavigationRegion3DEditor::_bake_pressed() {
 	}
 
 	HashSet<Ref<NavigationMesh>> unique_navmeshes;
+	unique_navmeshes.reserve(selected_regions.size() * 2);
 	regions_to_bake.clear();
+	regions_to_bake.reserve(selected_regions.size());
 	regions_with_navmesh_to_bake.clear();
+	regions_with_navmesh_to_bake.reserve(selected_regions.size());
 
 	for (NavigationRegion3D *region : selected_regions) {
 		ERR_CONTINUE(region == nullptr);
@@ -106,7 +112,8 @@ void NavigationRegion3DEditor::_bake_pressed() {
 			if (srpos != -1) {
 				String base = path.substr(0, srpos);
 				if (ResourceLoader::get_resource_type(base) == "PackedScene") {
-					if (!get_tree()->get_edited_scene_root() || get_tree()->get_edited_scene_root()->get_scene_file_path() != base) {
+					Node *edited_scene_root = get_tree()->get_edited_scene_root();
+					if (!edited_scene_root || edited_scene_root->get_scene_file_path() != base) {
 						err_dialog->set_text(TTR("Cannot generate navigation mesh because it does not belong to the edited scene. Make it unique first."));
 						err_dialog->popup_centered();
 						return;
@@ -168,26 +175,23 @@ void NavigationRegion3DEditor::_process_regions_to_bake() {
 		regions_with_navmesh_to_bake.clear();
 	}
 
-	if (regions_with_navmesh_to_bake.is_empty()) {
-		regions_to_bake.clear();
-		multibake_dialog->set_visible(false);
-		set_process(false);
-		currently_baking_region = nullptr;
-		bake_in_process = false;
-		return;
+	while (!regions_with_navmesh_to_bake.is_empty()) {
+		NavigationRegion3D *region_to_bake = regions_with_navmesh_to_bake[0];
+		regions_with_navmesh_to_bake.remove_at_unordered(0);
+		processed_regions_to_bake_count += 1;
+		if (region_to_bake && region_to_bake->get_navigation_mesh().is_valid()) {
+			currently_baking_region = region_to_bake;
+			region_to_bake->connect(SNAME("bake_finished"), callable_mp(this, &NavigationRegion3DEditor::_process_regions_to_bake), CONNECT_ONE_SHOT);
+			region_to_bake->bake_navigation_mesh(true);
+			return;
+		}
 	}
 
-	NavigationRegion3D *region_to_bake = regions_with_navmesh_to_bake[0];
-	regions_with_navmesh_to_bake.remove_at_unordered(0);
-	processed_regions_to_bake_count += 1;
-	if (region_to_bake && region_to_bake->get_navigation_mesh().is_valid()) {
-		currently_baking_region = region_to_bake;
-		region_to_bake->connect(SNAME("bake_finished"), callable_mp(this, &NavigationRegion3DEditor::_process_regions_to_bake), CONNECT_ONE_SHOT);
-		region_to_bake->bake_navigation_mesh(true);
-		return;
-	} else {
-		_process_regions_to_bake();
-	}
+	regions_to_bake.clear();
+	multibake_dialog->set_visible(false);
+	set_process(false);
+	currently_baking_region = nullptr;
+	bake_in_process = false;
 }
 
 void NavigationRegion3DEditor::_on_navmesh_multibake_canceled() {
@@ -212,8 +216,9 @@ void NavigationRegion3DEditor::_clear_pressed() {
 
 	if (!selected_regions.is_empty()) {
 		for (NavigationRegion3D *region : selected_regions) {
-			if (region->get_navigation_mesh().is_valid()) {
-				region->get_navigation_mesh()->clear();
+			Ref<NavigationMesh> navmesh = region->get_navigation_mesh();
+			if (navmesh.is_valid()) {
+				navmesh->clear();
 				region->update_gizmos();
 			}
 		}
@@ -225,7 +230,7 @@ void NavigationRegion3DEditor::edit(LocalVector<NavigationRegion3D *> p_regions)
 		return;
 	}
 
-	selected_regions = p_regions;
+	selected_regions = std::move(p_regions);
 }
 
 NavigationRegion3DEditor::NavigationRegion3DEditor() {
@@ -275,12 +280,16 @@ void NavigationRegion3DEditorPlugin::edit(Object *p_object) {
 	}
 
 	Ref<MultiNodeEdit> mne = Ref<MultiNodeEdit>(p_object);
-	Node *edited_scene = EditorNode::get_singleton()->get_edited_scene();
-	if (mne.is_valid() && edited_scene) {
-		for (int i = 0; i < mne->get_node_count(); i++) {
-			NavigationRegion3D *region = Object::cast_to<NavigationRegion3D>(edited_scene->get_node(mne->get_node(i)));
-			if (region) {
-				regions.push_back(region);
+	if (mne.is_valid()) {
+		Node *edited_scene = EditorNode::get_singleton()->get_edited_scene();
+		if (edited_scene) {
+			const int node_count = mne->get_node_count();
+			regions.reserve(node_count);
+			for (int i = 0; i < node_count; i++) {
+				NavigationRegion3D *region = Object::cast_to<NavigationRegion3D>(edited_scene->get_node(mne->get_node(i)));
+				if (region) {
+					regions.push_back(region);
+				}
 			}
 		}
 	}
@@ -294,11 +303,14 @@ bool NavigationRegion3DEditorPlugin::handles(Object *p_object) const {
 	}
 
 	Ref<MultiNodeEdit> mne = Ref<MultiNodeEdit>(p_object);
-	Node *edited_scene = EditorNode::get_singleton()->get_edited_scene();
-	if (mne.is_valid() && edited_scene) {
-		for (int i = 0; i < mne->get_node_count(); i++) {
-			if (Object::cast_to<NavigationRegion3D>(edited_scene->get_node(mne->get_node(i)))) {
-				return true;
+	if (mne.is_valid()) {
+		Node *edited_scene = EditorNode::get_singleton()->get_edited_scene();
+		if (edited_scene) {
+			const int node_count = mne->get_node_count();
+			for (int i = 0; i < node_count; i++) {
+				if (Object::cast_to<NavigationRegion3D>(edited_scene->get_node(mne->get_node(i)))) {
+					return true;
+				}
 			}
 		}
 	}

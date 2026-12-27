@@ -110,6 +110,7 @@ void VoxelGIGizmoPlugin::redraw(EditorNode3DGizmo *p_gizmo) {
 		int subdiv = subdivs[probe->get_subdiv()];
 		float cell_size = aabb.get_longest_axis_size() / subdiv;
 
+		lines.reserve(24);
 		for (int i = 0; i < 12; i++) {
 			Vector3 a, b;
 			aabb.get_edge(i, a, b);
@@ -121,29 +122,43 @@ void VoxelGIGizmoPlugin::redraw(EditorNode3DGizmo *p_gizmo) {
 
 		lines.clear();
 
+		int internal_points = 0;
 		for (int i = 1; i < subdiv; i++) {
+			const float offset = cell_size * i;
 			for (int j = 0; j < 3; j++) {
-				if (cell_size * i > aabb.size[j]) {
+				if (!(offset > aabb.size[j])) {
+					internal_points += 8;
+				}
+			}
+		}
+		lines.reserve(internal_points);
+
+		for (int i = 1; i < subdiv; i++) {
+			const float offset = cell_size * i;
+			for (int j = 0; j < 3; j++) {
+				if (offset > aabb.size[j]) {
 					continue;
 				}
 
 				int j_n1 = (j + 1) % 3;
 				int j_n2 = (j + 2) % 3;
+				const real_t size_n1 = aabb.size[j_n1];
+				const real_t size_n2 = aabb.size[j_n2];
+				Vector3 base = aabb.position;
+				base[j] += offset;
 
 				for (int k = 0; k < 4; k++) {
-					Vector3 from = aabb.position, to = aabb.position;
-					from[j] += cell_size * i;
-					to[j] += cell_size * i;
+					Vector3 from = base, to = base;
 
 					if (k & 1) {
-						to[j_n1] += aabb.size[j_n1];
+						to[j_n1] += size_n1;
 					} else {
-						to[j_n2] += aabb.size[j_n2];
+						to[j_n2] += size_n2;
 					}
 
 					if (k & 2) {
-						from[j_n1] += aabb.size[j_n1];
-						from[j_n2] += aabb.size[j_n2];
+						from[j_n1] += size_n1;
+						from[j_n2] += size_n2;
 					}
 
 					lines.push_back(from);
@@ -154,7 +169,7 @@ void VoxelGIGizmoPlugin::redraw(EditorNode3DGizmo *p_gizmo) {
 
 		p_gizmo->add_lines(lines, material_internal);
 
-		Vector<Vector3> handles = helper->box_get_handles(probe->get_size());
+		Vector<Vector3> handles = helper->box_get_handles(size);
 
 		p_gizmo->add_handles(handles, get_material("handles"));
 	}

@@ -61,11 +61,7 @@ void Camera3DEditor::edit(Node *p_camera) {
 		preview->set_pressed(false);
 		Node3DEditor::get_singleton()->set_custom_camera(nullptr);
 	} else {
-		if (preview->is_pressed()) {
-			Node3DEditor::get_singleton()->set_custom_camera(p_camera);
-		} else {
-			Node3DEditor::get_singleton()->set_custom_camera(nullptr);
-		}
+		Node3DEditor::get_singleton()->set_custom_camera(preview->is_pressed() ? p_camera : nullptr);
 	}
 }
 
@@ -102,7 +98,7 @@ Camera3DPreview::Camera3DPreview(Camera3D *p_camera) {
 	folder->set_title(TTRC("Camera Preview"));
 	folder->set_title_text_overrun_behavior(TextServer::OVERRUN_TRIM_ELLIPSIS);
 	folder->set_folded(camera_preview_folded);
-	folder->connect("folding_changed", callable_mp(this, &Camera3DPreview::_toggle_folding));
+	folder->connect(SNAME("folding_changed"), callable_mp(this, &Camera3DPreview::_toggle_folding));
 	add_child(folder);
 
 	centering_container = memnew(AspectRatioContainer);
@@ -121,7 +117,7 @@ Camera3DPreview::Camera3DPreview(Camera3D *p_camera) {
 
 	EditorNode::get_singleton()->register_hdr_viewport(sub_viewport);
 
-	ProjectSettings::get_singleton()->connect("settings_changed", callable_mp(this, &Camera3DPreview::_project_settings_changed));
+	ProjectSettings::get_singleton()->connect(SNAME("settings_changed"), callable_mp(this, &Camera3DPreview::_project_settings_changed));
 	_update_sub_viewport_size();
 }
 
@@ -146,7 +142,7 @@ void Camera3DEditorPlugin::edit(Object *p_object) {
 }
 
 bool Camera3DEditorPlugin::handles(Object *p_object) const {
-	return p_object->is_class("Camera3D");
+	return Object::cast_to<Camera3D>(p_object) != nullptr;
 }
 
 void Camera3DEditorPlugin::make_visible(bool p_visible) {
