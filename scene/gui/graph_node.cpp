@@ -774,20 +774,19 @@ void GraphNode::clear_all_slots() {
 }
 
 bool GraphNode::is_slot_enabled_left(int p_slot_index) const {
-	if (!slot_table.has(p_slot_index)) {
-		return false;
-	}
-	return slot_table[p_slot_index].enable_left;
+	const Slot *slot = slot_table.getptr(p_slot_index);
+	return slot ? slot->enable_left : false;
 }
 
 void GraphNode::set_slot_enabled_left(int p_slot_index, bool p_enable) {
 	ERR_FAIL_COND_MSG(p_slot_index < 0, vformat("Cannot set enable_left for the slot with index (%d) lesser than zero.", p_slot_index));
 
-	if (slot_table[p_slot_index].enable_left == p_enable) {
+	Slot &slot = slot_table[p_slot_index];
+	if (slot.enable_left == p_enable) {
 		return;
 	}
 
-	slot_table[p_slot_index].enable_left = p_enable;
+	slot.enable_left = p_enable;
 
 	queue_accessibility_update();
 	queue_redraw();
@@ -797,13 +796,14 @@ void GraphNode::set_slot_enabled_left(int p_slot_index, bool p_enable) {
 }
 
 void GraphNode::set_slot_type_left(int p_slot_index, int p_type) {
-	ERR_FAIL_COND_MSG(!slot_table.has(p_slot_index), vformat("Cannot set type_left for the slot with index '%d' because it hasn't been enabled.", p_slot_index));
+	Slot *slot = slot_table.getptr(p_slot_index);
+	ERR_FAIL_NULL_MSG(slot, vformat("Cannot set type_left for the slot with index '%d' because it hasn't been enabled.", p_slot_index));
 
-	if (slot_table[p_slot_index].type_left == p_type) {
+	if (slot->type_left == p_type) {
 		return;
 	}
 
-	slot_table[p_slot_index].type_left = p_type;
+	slot->type_left = p_type;
 
 	queue_accessibility_update();
 	queue_redraw();
@@ -813,20 +813,19 @@ void GraphNode::set_slot_type_left(int p_slot_index, int p_type) {
 }
 
 int GraphNode::get_slot_type_left(int p_slot_index) const {
-	if (!slot_table.has(p_slot_index)) {
-		return 0;
-	}
-	return slot_table[p_slot_index].type_left;
+	const Slot *slot = slot_table.getptr(p_slot_index);
+	return slot ? slot->type_left : 0;
 }
 
 void GraphNode::set_slot_color_left(int p_slot_index, const Color &p_color) {
-	ERR_FAIL_COND_MSG(!slot_table.has(p_slot_index), vformat("Cannot set color_left for the slot with index '%d' because it hasn't been enabled.", p_slot_index));
+	Slot *slot = slot_table.getptr(p_slot_index);
+	ERR_FAIL_NULL_MSG(slot, vformat("Cannot set color_left for the slot with index '%d' because it hasn't been enabled.", p_slot_index));
 
-	if (slot_table[p_slot_index].color_left == p_color) {
+	if (slot->color_left == p_color) {
 		return;
 	}
 
-	slot_table[p_slot_index].color_left = p_color;
+	slot->color_left = p_color;
 	queue_redraw();
 	port_pos_dirty = true;
 
@@ -834,20 +833,19 @@ void GraphNode::set_slot_color_left(int p_slot_index, const Color &p_color) {
 }
 
 Color GraphNode::get_slot_color_left(int p_slot_index) const {
-	if (!slot_table.has(p_slot_index)) {
-		return Color(1, 1, 1, 1);
-	}
-	return slot_table[p_slot_index].color_left;
+	const Slot *slot = slot_table.getptr(p_slot_index);
+	return slot ? slot->color_left : Color(1, 1, 1, 1);
 }
 
 void GraphNode::set_slot_custom_icon_left(int p_slot_index, const Ref<Texture2D> &p_custom_icon) {
-	ERR_FAIL_COND_MSG(!slot_table.has(p_slot_index), vformat("Cannot set custom_port_icon_left for the slot with index '%d' because it hasn't been enabled.", p_slot_index));
+	Slot *slot = slot_table.getptr(p_slot_index);
+	ERR_FAIL_NULL_MSG(slot, vformat("Cannot set custom_port_icon_left for the slot with index '%d' because it hasn't been enabled.", p_slot_index));
 
-	if (slot_table[p_slot_index].custom_port_icon_left == p_custom_icon) {
+	if (slot->custom_port_icon_left == p_custom_icon) {
 		return;
 	}
 
-	slot_table[p_slot_index].custom_port_icon_left = p_custom_icon;
+	slot->custom_port_icon_left = p_custom_icon;
 	queue_redraw();
 	port_pos_dirty = true;
 
@@ -855,15 +853,14 @@ void GraphNode::set_slot_custom_icon_left(int p_slot_index, const Ref<Texture2D>
 }
 
 Ref<Texture2D> GraphNode::get_slot_custom_icon_left(int p_slot_index) const {
-	if (!slot_table.has(p_slot_index)) {
-		return Ref<Texture2D>();
-	}
-	return slot_table[p_slot_index].custom_port_icon_left;
+	const Slot *slot = slot_table.getptr(p_slot_index);
+	return slot ? slot->custom_port_icon_left : Ref<Texture2D>();
 }
 
 void GraphNode::set_slot_metadata_left(int p_slot_index, const Variant &p_value) {
-	ERR_FAIL_COND_MSG(!slot_table.has(p_slot_index), vformat("Cannot set left metadata for the slot with index '%d' because it hasn't been enabled.", p_slot_index));
-	slot_table[p_slot_index].metadata_left = p_value;
+	Slot *slot = slot_table.getptr(p_slot_index);
+	ERR_FAIL_NULL_MSG(slot, vformat("Cannot set left metadata for the slot with index '%d' because it hasn't been enabled.", p_slot_index));
+	slot->metadata_left = p_value;
 }
 
 Variant GraphNode::get_slot_metadata_left(int p_slot_index) const {
@@ -875,20 +872,19 @@ Variant GraphNode::get_slot_metadata_left(int p_slot_index) const {
 }
 
 bool GraphNode::is_slot_enabled_right(int p_slot_index) const {
-	if (!slot_table.has(p_slot_index)) {
-		return false;
-	}
-	return slot_table[p_slot_index].enable_right;
+	const Slot *slot = slot_table.getptr(p_slot_index);
+	return slot ? slot->enable_right : false;
 }
 
 void GraphNode::set_slot_enabled_right(int p_slot_index, bool p_enable) {
 	ERR_FAIL_COND_MSG(p_slot_index < 0, vformat("Cannot set enable_right for the slot with index (%d) lesser than zero.", p_slot_index));
 
-	if (slot_table[p_slot_index].enable_right == p_enable) {
+	Slot &slot = slot_table[p_slot_index];
+	if (slot.enable_right == p_enable) {
 		return;
 	}
 
-	slot_table[p_slot_index].enable_right = p_enable;
+	slot.enable_right = p_enable;
 
 	queue_accessibility_update();
 	queue_redraw();
@@ -898,13 +894,14 @@ void GraphNode::set_slot_enabled_right(int p_slot_index, bool p_enable) {
 }
 
 void GraphNode::set_slot_type_right(int p_slot_index, int p_type) {
-	ERR_FAIL_COND_MSG(!slot_table.has(p_slot_index), vformat("Cannot set type_right for the slot with index '%d' because it hasn't been enabled.", p_slot_index));
+	Slot *slot = slot_table.getptr(p_slot_index);
+	ERR_FAIL_NULL_MSG(slot, vformat("Cannot set type_right for the slot with index '%d' because it hasn't been enabled.", p_slot_index));
 
-	if (slot_table[p_slot_index].type_right == p_type) {
+	if (slot->type_right == p_type) {
 		return;
 	}
 
-	slot_table[p_slot_index].type_right = p_type;
+	slot->type_right = p_type;
 
 	queue_accessibility_update();
 	queue_redraw();
@@ -914,20 +911,19 @@ void GraphNode::set_slot_type_right(int p_slot_index, int p_type) {
 }
 
 int GraphNode::get_slot_type_right(int p_slot_index) const {
-	if (!slot_table.has(p_slot_index)) {
-		return 0;
-	}
-	return slot_table[p_slot_index].type_right;
+	const Slot *slot = slot_table.getptr(p_slot_index);
+	return slot ? slot->type_right : 0;
 }
 
 void GraphNode::set_slot_color_right(int p_slot_index, const Color &p_color) {
-	ERR_FAIL_COND_MSG(!slot_table.has(p_slot_index), vformat("Cannot set color_right for the slot with index '%d' because it hasn't been enabled.", p_slot_index));
+	Slot *slot = slot_table.getptr(p_slot_index);
+	ERR_FAIL_NULL_MSG(slot, vformat("Cannot set color_right for the slot with index '%d' because it hasn't been enabled.", p_slot_index));
 
-	if (slot_table[p_slot_index].color_right == p_color) {
+	if (slot->color_right == p_color) {
 		return;
 	}
 
-	slot_table[p_slot_index].color_right = p_color;
+	slot->color_right = p_color;
 	queue_redraw();
 	port_pos_dirty = true;
 
@@ -935,20 +931,19 @@ void GraphNode::set_slot_color_right(int p_slot_index, const Color &p_color) {
 }
 
 Color GraphNode::get_slot_color_right(int p_slot_index) const {
-	if (!slot_table.has(p_slot_index)) {
-		return Color(1, 1, 1, 1);
-	}
-	return slot_table[p_slot_index].color_right;
+	const Slot *slot = slot_table.getptr(p_slot_index);
+	return slot ? slot->color_right : Color(1, 1, 1, 1);
 }
 
 void GraphNode::set_slot_custom_icon_right(int p_slot_index, const Ref<Texture2D> &p_custom_icon) {
-	ERR_FAIL_COND_MSG(!slot_table.has(p_slot_index), vformat("Cannot set custom_port_icon_right for the slot with index '%d' because it hasn't been enabled.", p_slot_index));
+	Slot *slot = slot_table.getptr(p_slot_index);
+	ERR_FAIL_NULL_MSG(slot, vformat("Cannot set custom_port_icon_right for the slot with index '%d' because it hasn't been enabled.", p_slot_index));
 
-	if (slot_table[p_slot_index].custom_port_icon_right == p_custom_icon) {
+	if (slot->custom_port_icon_right == p_custom_icon) {
 		return;
 	}
 
-	slot_table[p_slot_index].custom_port_icon_right = p_custom_icon;
+	slot->custom_port_icon_right = p_custom_icon;
 	queue_redraw();
 	port_pos_dirty = true;
 
@@ -956,15 +951,14 @@ void GraphNode::set_slot_custom_icon_right(int p_slot_index, const Ref<Texture2D
 }
 
 Ref<Texture2D> GraphNode::get_slot_custom_icon_right(int p_slot_index) const {
-	if (!slot_table.has(p_slot_index)) {
-		return Ref<Texture2D>();
-	}
-	return slot_table[p_slot_index].custom_port_icon_right;
+	const Slot *slot = slot_table.getptr(p_slot_index);
+	return slot ? slot->custom_port_icon_right : Ref<Texture2D>();
 }
 
 void GraphNode::set_slot_metadata_right(int p_slot_index, const Variant &p_value) {
-	ERR_FAIL_COND_MSG(!slot_table.has(p_slot_index), vformat("Cannot set right metadata for the slot with index '%d' because it hasn't been enabled.", p_slot_index));
-	slot_table[p_slot_index].metadata_right = p_value;
+	Slot *slot = slot_table.getptr(p_slot_index);
+	ERR_FAIL_NULL_MSG(slot, vformat("Cannot set right metadata for the slot with index '%d' because it hasn't been enabled.", p_slot_index));
+	slot->metadata_right = p_value;
 }
 
 Variant GraphNode::get_slot_metadata_right(int p_slot_index) const {
@@ -976,10 +970,8 @@ Variant GraphNode::get_slot_metadata_right(int p_slot_index) const {
 }
 
 bool GraphNode::is_slot_draw_stylebox(int p_slot_index) const {
-	if (!slot_table.has(p_slot_index)) {
-		return false;
-	}
-	return slot_table[p_slot_index].draw_stylebox;
+	const Slot *slot = slot_table.getptr(p_slot_index);
+	return slot ? slot->draw_stylebox : false;
 }
 
 void GraphNode::set_slot_draw_stylebox(int p_slot_index, bool p_enable) {
@@ -1014,7 +1006,8 @@ Size2 GraphNode::_get_minimum_size(bool p_use_desired_sizes) const {
 			continue;
 		}
 
-		Size2 slot_size = (slot_table.has(i) && slot_table[i].draw_stylebox) ? sb_slot->get_minimum_size() : Size2();
+		const Slot *slot = slot_table.getptr(i);
+		Size2 slot_size = (slot && slot->draw_stylebox) ? sb_slot->get_minimum_size() : Size2();
 
 		Size2 size = p_use_desired_sizes ? child->get_bound_desired_size() : child->get_bound_minimum_size();
 		Size2 max_size = child->get_custom_maximum_size();
@@ -1067,8 +1060,8 @@ void GraphNode::_port_pos_update() {
 
 		Size2 size = child->get_size();
 
-		if (slot_table.has(slot_count)) {
-			const Slot &slot = slot_table[slot_count];
+		if (const Slot *slot_ptr = slot_table.getptr(slot_count)) {
+			const Slot &slot = *slot_ptr;
 
 			int port_y;
 
