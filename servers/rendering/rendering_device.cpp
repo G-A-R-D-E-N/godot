@@ -9744,6 +9744,10 @@ Error RenderingDevice::initialize(RenderingContextDriver *p_context, DisplayServ
 
 		// Create query pool.
 		frames[i].timestamp_pool = driver->timestamp_query_pool_create(max_timestamp_query_elements);
+		if (!frames[i].timestamp_pool) {
+			frame_failed = true;
+			break;
+		}
 		frames[i].timestamp_names.resize(max_timestamp_query_elements);
 		frames[i].timestamp_cpu_values.resize(max_timestamp_query_elements);
 		frames[i].timestamp_count = 0;
