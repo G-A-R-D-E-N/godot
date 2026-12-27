@@ -89,13 +89,12 @@ NavMeshGenerator3D::~NavMeshGenerator3D() {
 }
 
 void NavMeshGenerator3D::sync() {
-	if (generator_tasks.is_empty()) {
-		return;
-	}
-
 	MutexLock baking_navmesh_lock(baking_navmesh_mutex);
 	{
 		MutexLock generator_task_lock(generator_task_mutex);
+		if (generator_tasks.is_empty()) {
+			return;
+		}
 
 		LocalVector<WorkerThreadPool::TaskID> finished_task_ids;
 

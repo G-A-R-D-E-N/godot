@@ -290,6 +290,7 @@ void AnimationNodeStateMachinePlayback::_travel_main(const StringName &p_state, 
 	travel_request = p_state;
 	reset_request_on_teleport = p_reset_on_teleport;
 	stop_request = false;
+	stopped = false;
 }
 
 void AnimationNodeStateMachinePlayback::_start_main(const StringName &p_state, bool p_reset) {
@@ -298,6 +299,7 @@ void AnimationNodeStateMachinePlayback::_start_main(const StringName &p_state, b
 	reset_request = p_reset;
 	start_request = p_state;
 	stop_request = false;
+	stopped = false;
 }
 
 void AnimationNodeStateMachinePlayback::_next_main() {
@@ -519,6 +521,7 @@ bool AnimationNodeStateMachinePlayback::_travel_children(AnimationNode::ProcessS
 
 void AnimationNodeStateMachinePlayback::_start(AnimationNode::ProcessState &p_process_state, AnimationNodeStateMachine *p_state_machine) {
 	playing = true;
+	stopped = false;
 	_set_current(p_process_state, p_state_machine, start_request != StringName() ? start_request : SceneStringName(Start));
 	teleport_request = true;
 	stop_request = false;
@@ -579,9 +582,12 @@ bool AnimationNodeStateMachinePlayback::_make_travel_path(AnimationNode::Process
 		}
 
 		if (p_state_machine->transitions[i].from == current) {
-			open_list.push_back(i);
 			float cost = p_state_machine->states[p_state_machine->transitions[i].to].position.distance_to(current_pos);
 			cost *= p_state_machine->transitions[i].transition->get_priority();
+			if (!Math::is_finite(cost)) {
+				continue;
+			}
+			open_list.push_back(i);
 			AStarCost ap;
 			ap.prev = current;
 			ap.distance = cost;
@@ -637,6 +643,9 @@ bool AnimationNodeStateMachinePlayback::_make_travel_path(AnimationNode::Process
 			float distance = p_state_machine->states[p_state_machine->transitions[i].from].position.distance_to(p_state_machine->states[p_state_machine->transitions[i].to].position);
 			distance *= p_state_machine->transitions[i].transition->get_priority();
 			distance += cost_map[p_state_machine->transitions[i].from].distance;
+			if (!Math::is_finite(distance)) {
+				continue;
+			}
 
 			if (cost_map.has(p_state_machine->transitions[i].to)) {
 				// Oh this was visited already, can we win the cost?
@@ -758,10 +767,11 @@ AnimationNode::NodeTimeInfo AnimationNodeStateMachinePlayback::_process(Animatio
 		travel_request = StringName();
 		path.clear();
 		playing = false;
+		stopped = true;
 		return AnimationNode::NodeTimeInfo();
 	}
 
-	if (!playing && start_request == StringName() && travel_request == StringName()) {
+	if (!playing && stopped && start_request == StringName() && travel_request == StringName()) {
 		return AnimationNode::NodeTimeInfo();
 	}
 
@@ -1695,7 +1705,7 @@ bool AnimationNodeStateMachine::_set(const StringName &p_name, const Variant &p_
 
 		if (what == "position") {
 			if (states.has(node_name)) {
-				states[node_name].position = p_value;
+				set_node_position(node_name, p_value);
 			}
 			return true;
 		}
