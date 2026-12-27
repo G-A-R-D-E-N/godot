@@ -108,6 +108,10 @@ void AudioEffectSpectrumAnalyzerInstance::process(const AudioFrame *p_src_frames
 		p_dst_frames[i] = p_src_frames[i];
 	}
 
+	if (fft_count <= 0 || fft_history.is_empty() || temporal_fft.is_empty()) {
+		return;
+	}
+
 	//capture spectrum
 	while (p_frame_count) {
 		int to_fill = fft_size * 2 - temporal_fft_pos;
@@ -156,6 +160,10 @@ void AudioEffectSpectrumAnalyzerInstance::_bind_methods() {
 }
 
 Vector2 AudioEffectSpectrumAnalyzerInstance::get_magnitude_for_frequency_range(float p_begin, float p_end, MagnitudeMode p_mode) const {
+	if (fft_count <= 0 || fft_history.is_empty() || temporal_fft.is_empty()) {
+		return Vector2();
+	}
+
 	int fft_index = fft_pos;
 
 	int begin_pos = p_begin * fft_size / (mix_rate * 0.5);
@@ -207,11 +215,20 @@ Ref<AudioEffectInstance> AudioEffectSpectrumAnalyzer::instantiate() {
 		ins->fft_count = MAX(1, int(frames) + 1);
 	}
 	ins->fft_pos = 0;
-	ERR_FAIL_COND_V(ins->fft_history.resize(ins->fft_count) != OK, Ref<AudioEffectInstance>());
-	ERR_FAIL_COND_V(ins->temporal_fft.resize(ins->fft_size * 8) != OK, Ref<AudioEffectInstance>()); //x2 stereo, x2 amount of samples for freqs, x2 for input
 	ins->temporal_fft_pos = 0;
+	if (ins->fft_history.resize(ins->fft_count) != OK || ins->temporal_fft.resize(ins->fft_size * 8) != OK) { //x2 stereo, x2 amount of samples for freqs, x2 for input
+		ins->fft_count = 0;
+		ins->fft_history.clear();
+		ins->temporal_fft.clear();
+		return ins;
+	}
 	for (int i = 0; i < ins->fft_count; i++) {
-		ERR_FAIL_COND_V(ins->fft_history.write[i].resize(ins->fft_size) != OK, Ref<AudioEffectInstance>()); //only magnitude matters
+		if (ins->fft_history.write[i].resize(ins->fft_size) != OK) { //only magnitude matters
+			ins->fft_count = 0;
+			ins->fft_history.clear();
+			ins->temporal_fft.clear();
+			return ins;
+		}
 		for (int j = 0; j < ins->fft_size; j++) {
 			ins->fft_history.write[i].write[j] = AudioFrame(0, 0);
 		}

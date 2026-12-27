@@ -36,7 +36,7 @@
 #include "servers/audio/audio_server.h"
 
 void AudioEffectRecordInstance::process(const AudioFrame *p_src_frames, AudioFrame *p_dst_frames, int p_frame_count) {
-	if (!is_recording.is_set()) {
+	if (!is_recording.load(std::memory_order_acquire)) {
 		for (int i = 0; i < p_frame_count; i++) {
 			p_dst_frames[i] = p_src_frames[i];
 		}
@@ -44,7 +44,7 @@ void AudioEffectRecordInstance::process(const AudioFrame *p_src_frames, AudioFra
 	}
 
 	active_process.fetch_add(1, std::memory_order_seq_cst);
-	if (!is_recording.is_set()) {
+	if (!is_recording.load(std::memory_order_seq_cst)) {
 		active_process.fetch_sub(1, std::memory_order_release);
 		for (int i = 0; i < p_frame_count; i++) {
 			p_dst_frames[i] = p_src_frames[i];
@@ -91,9 +91,9 @@ bool AudioEffectRecordInstance::process_silence() const {
 }
 
 void AudioEffectRecordInstance::_io_thread_process() {
-	while (is_recording.is_set()) {
+	while (is_recording.load(std::memory_order_acquire)) {
 		_update_buffer();
-		if (is_recording.is_set()) {
+		if (is_recording.load(std::memory_order_acquire)) {
 			//Wait to avoid too much busy-wait
 			OS::get_singleton()->delay_usec(500);
 		}
@@ -131,7 +131,7 @@ void AudioEffectRecordInstance::_thread_callback(void *_instance) {
 }
 
 void AudioEffectRecordInstance::init() {
-	if (is_recording.is_set() || io_thread.is_started()) {
+	if (is_recording.load(std::memory_order_acquire) || io_thread.is_started()) {
 		finish();
 	}
 
@@ -144,7 +144,7 @@ void AudioEffectRecordInstance::init() {
 		MutexLock lock(recording_data_mutex);
 		recording_data.clear(); //Clear data completely and reset length
 	}
-	is_recording.set();
+	is_recording.store(true, std::memory_order_seq_cst);
 
 #ifdef THREADS_ENABLED
 	io_thread.start(_thread_callback, this);
@@ -154,8 +154,7 @@ void AudioEffectRecordInstance::init() {
 }
 
 void AudioEffectRecordInstance::finish() {
-	is_recording.clear();
-	std::atomic_thread_fence(std::memory_order_seq_cst);
+	is_recording.store(false, std::memory_order_seq_cst);
 
 	// Wait for any in-flight real-time process() call to finish before draining or restarting.
 	while (active_process.load(std::memory_order_seq_cst) != 0) {
@@ -182,7 +181,7 @@ AudioEffectRecordInstance::~AudioEffectRecordInstance() {
 Ref<AudioEffectInstance> AudioEffectRecord::instantiate() {
 	Ref<AudioEffectRecordInstance> ins;
 	ins.instantiate();
-	ins->is_recording.clear();
+	ins->is_recording.store(false, std::memory_order_relaxed);
 
 	// Reusing the buffer size calculations from audio_effect_delay.cpp.
 	float ring_buffer_max_size = IO_BUFFER_SIZE_MS;
@@ -208,7 +207,7 @@ Ref<AudioEffectInstance> AudioEffectRecord::instantiate() {
 
 	{
 		MutexLock lock(instance_mutex);
-		bool was_recording = current_instance.is_valid() && current_instance->is_recording.is_set();
+		bool was_recording = current_instance.is_valid() && current_instance->is_recording.load(std::memory_order_acquire);
 		if (current_instance.is_valid()) {
 			current_instance->finish();
 		}
@@ -247,7 +246,7 @@ bool AudioEffectRecord::is_recording_active() const {
 	if (current_instance.is_null()) {
 		return false;
 	} else {
-		return current_instance->is_recording.is_set();
+		return current_instance->is_recording.load(std::memory_order_acquire);
 	}
 }
 

@@ -32,7 +32,6 @@
 
 #include "core/os/mutex.h"
 #include "core/os/thread.h"
-#include "core/templates/safe_refcount.h"
 #include "scene/resources/audio/audio_stream_wav.h"
 #include "servers/audio/audio_effect.h"
 
@@ -44,7 +43,7 @@ class AudioEffectRecordInstance : public AudioEffectInstance {
 	GDCLASS(AudioEffectRecordInstance, AudioEffectInstance);
 	friend class AudioEffectRecord;
 
-	SafeFlag is_recording;
+	std::atomic<bool> is_recording{ false };
 	Thread io_thread;
 	mutable Mutex recording_data_mutex;
 
