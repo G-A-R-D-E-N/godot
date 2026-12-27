@@ -145,7 +145,7 @@ void XRCamera3D::_bind_tracker() {
 
 	// Assign our new tracker
 	tracker = new_tracker;
-	tracker->connect("pose_changed", callable_mp(this, &XRCamera3D::_pose_changed));
+	tracker->connect(SNAME("pose_changed"), callable_mp(this, &XRCamera3D::_pose_changed));
 
 	// Update our initial pose
 	Ref<XRPose> pose = tracker->get_pose(pose_name);
@@ -156,7 +156,7 @@ void XRCamera3D::_bind_tracker() {
 
 void XRCamera3D::_unbind_tracker() {
 	if (tracker.is_valid()) {
-		tracker->disconnect("pose_changed", callable_mp(this, &XRCamera3D::_pose_changed));
+		tracker->disconnect(SNAME("pose_changed"), callable_mp(this, &XRCamera3D::_pose_changed));
 	}
 	tracker.unref();
 }
@@ -228,16 +228,18 @@ Vector3 XRCamera3D::project_local_ray_normal(const Point2 &p_pos) const {
 
 	ERR_FAIL_COND_V_MSG(!is_inside_tree(), Vector3(), "Camera is not inside scene.");
 
-	Size2 viewport_size = get_viewport()->get_camera_rect_size();
-	Vector2 cpos = get_viewport()->get_camera_coords(p_pos);
+	Viewport *vp = get_viewport();
+	Size2 viewport_size = vp->get_camera_rect_size();
+	Vector2 cpos = vp->get_camera_coords(p_pos);
 	Vector3 ray;
 
 	// Just use the first view, if multiple views are supported this function has no good result
-	TypedArray<Projection> cms = xr_interface->get_camera_projections(XR_TRACKER_HEAD, viewport_size.aspect(), get_near(), get_far());
+	const real_t near_val = get_near();
+	TypedArray<Projection> cms = xr_interface->get_camera_projections(XR_TRACKER_HEAD, viewport_size.aspect(), near_val, get_far());
 	ERR_FAIL_COND_V(cms.is_empty(), Vector3());
 	Projection cm = cms.front();
 	Vector2 screen_he = cm.get_viewport_half_extents();
-	ray = Vector3(((cpos.x / viewport_size.width) * 2.0 - 1.0) * screen_he.x, ((1.0 - (cpos.y / viewport_size.height)) * 2.0 - 1.0) * screen_he.y, -get_near()).normalized();
+	ray = Vector3(((cpos.x / viewport_size.width) * 2.0 - 1.0) * screen_he.x, ((1.0 - (cpos.y / viewport_size.height)) * 2.0 - 1.0) * screen_he.y, -near_val).normalized();
 
 	return ray;
 }
@@ -340,9 +342,9 @@ XRCamera3D::XRCamera3D() {
 	XRServer *xr_server = XRServer::get_singleton();
 	ERR_FAIL_NULL(xr_server);
 
-	xr_server->connect("tracker_added", callable_mp(this, &XRCamera3D::_changed_tracker));
-	xr_server->connect("tracker_updated", callable_mp(this, &XRCamera3D::_changed_tracker));
-	xr_server->connect("tracker_removed", callable_mp(this, &XRCamera3D::_removed_tracker));
+	xr_server->connect(SNAME("tracker_added"), callable_mp(this, &XRCamera3D::_changed_tracker));
+	xr_server->connect(SNAME("tracker_updated"), callable_mp(this, &XRCamera3D::_changed_tracker));
+	xr_server->connect(SNAME("tracker_removed"), callable_mp(this, &XRCamera3D::_removed_tracker));
 
 	// check if our tracker already exists and if so, bind it...
 	_bind_tracker();
@@ -352,9 +354,9 @@ XRCamera3D::~XRCamera3D() {
 	XRServer *xr_server = XRServer::get_singleton();
 	ERR_FAIL_NULL(xr_server);
 
-	xr_server->disconnect("tracker_added", callable_mp(this, &XRCamera3D::_changed_tracker));
-	xr_server->disconnect("tracker_updated", callable_mp(this, &XRCamera3D::_changed_tracker));
-	xr_server->disconnect("tracker_removed", callable_mp(this, &XRCamera3D::_removed_tracker));
+	xr_server->disconnect(SNAME("tracker_added"), callable_mp(this, &XRCamera3D::_changed_tracker));
+	xr_server->disconnect(SNAME("tracker_updated"), callable_mp(this, &XRCamera3D::_changed_tracker));
+	xr_server->disconnect(SNAME("tracker_removed"), callable_mp(this, &XRCamera3D::_removed_tracker));
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -500,8 +502,8 @@ void XRNode3D::_bind_tracker() {
 			return;
 		}
 
-		tracker->connect("pose_changed", callable_mp(this, &XRNode3D::_pose_changed));
-		tracker->connect("pose_lost_tracking", callable_mp(this, &XRNode3D::_pose_lost_tracking));
+		tracker->connect(SNAME("pose_changed"), callable_mp(this, &XRNode3D::_pose_changed));
+		tracker->connect(SNAME("pose_lost_tracking"), callable_mp(this, &XRNode3D::_pose_lost_tracking));
 
 		Ref<XRPose> pose = get_pose();
 		if (pose.is_valid()) {
@@ -516,8 +518,8 @@ void XRNode3D::_bind_tracker() {
 
 void XRNode3D::_unbind_tracker() {
 	if (tracker.is_valid()) {
-		tracker->disconnect("pose_changed", callable_mp(this, &XRNode3D::_pose_changed));
-		tracker->disconnect("pose_lost_tracking", callable_mp(this, &XRNode3D::_pose_lost_tracking));
+		tracker->disconnect(SNAME("pose_changed"), callable_mp(this, &XRNode3D::_pose_changed));
+		tracker->disconnect(SNAME("pose_lost_tracking"), callable_mp(this, &XRNode3D::_pose_lost_tracking));
 
 		tracker.unref();
 
@@ -595,9 +597,9 @@ XRNode3D::XRNode3D() {
 	XRServer *xr_server = XRServer::get_singleton();
 	ERR_FAIL_NULL(xr_server);
 
-	xr_server->connect("tracker_added", callable_mp(this, &XRNode3D::_changed_tracker));
-	xr_server->connect("tracker_updated", callable_mp(this, &XRNode3D::_changed_tracker));
-	xr_server->connect("tracker_removed", callable_mp(this, &XRNode3D::_removed_tracker));
+	xr_server->connect(SNAME("tracker_added"), callable_mp(this, &XRNode3D::_changed_tracker));
+	xr_server->connect(SNAME("tracker_updated"), callable_mp(this, &XRNode3D::_changed_tracker));
+	xr_server->connect(SNAME("tracker_removed"), callable_mp(this, &XRNode3D::_removed_tracker));
 }
 
 XRNode3D::~XRNode3D() {
@@ -606,9 +608,9 @@ XRNode3D::~XRNode3D() {
 	XRServer *xr_server = XRServer::get_singleton();
 	ERR_FAIL_NULL(xr_server);
 
-	xr_server->disconnect("tracker_added", callable_mp(this, &XRNode3D::_changed_tracker));
-	xr_server->disconnect("tracker_updated", callable_mp(this, &XRNode3D::_changed_tracker));
-	xr_server->disconnect("tracker_removed", callable_mp(this, &XRNode3D::_removed_tracker));
+	xr_server->disconnect(SNAME("tracker_added"), callable_mp(this, &XRNode3D::_changed_tracker));
+	xr_server->disconnect(SNAME("tracker_updated"), callable_mp(this, &XRNode3D::_changed_tracker));
+	xr_server->disconnect(SNAME("tracker_removed"), callable_mp(this, &XRNode3D::_removed_tracker));
 }
 
 PackedStringArray XRNode3D::get_configuration_warnings() const {
@@ -660,22 +662,24 @@ void XRController3D::_bind_tracker() {
 	XRNode3D::_bind_tracker();
 	if (tracker.is_valid()) {
 		// bind to input signals
-		tracker->connect("button_pressed", callable_mp(this, &XRController3D::_button_pressed));
-		tracker->connect("button_released", callable_mp(this, &XRController3D::_button_released));
-		tracker->connect("input_float_changed", callable_mp(this, &XRController3D::_input_float_changed));
-		tracker->connect("input_vector2_changed", callable_mp(this, &XRController3D::_input_vector2_changed));
-		tracker->connect("profile_changed", callable_mp(this, &XRController3D::_profile_changed));
+		XRPositionalTracker *t = tracker.ptr();
+		t->connect(SNAME("button_pressed"), callable_mp(this, &XRController3D::_button_pressed));
+		t->connect(SNAME("button_released"), callable_mp(this, &XRController3D::_button_released));
+		t->connect(SNAME("input_float_changed"), callable_mp(this, &XRController3D::_input_float_changed));
+		t->connect(SNAME("input_vector2_changed"), callable_mp(this, &XRController3D::_input_vector2_changed));
+		t->connect(SNAME("profile_changed"), callable_mp(this, &XRController3D::_profile_changed));
 	}
 }
 
 void XRController3D::_unbind_tracker() {
 	if (tracker.is_valid()) {
 		// unbind input signals
-		tracker->disconnect("button_pressed", callable_mp(this, &XRController3D::_button_pressed));
-		tracker->disconnect("button_released", callable_mp(this, &XRController3D::_button_released));
-		tracker->disconnect("input_float_changed", callable_mp(this, &XRController3D::_input_float_changed));
-		tracker->disconnect("input_vector2_changed", callable_mp(this, &XRController3D::_input_vector2_changed));
-		tracker->disconnect("profile_changed", callable_mp(this, &XRController3D::_profile_changed));
+		XRPositionalTracker *t = tracker.ptr();
+		t->disconnect(SNAME("button_pressed"), callable_mp(this, &XRController3D::_button_pressed));
+		t->disconnect(SNAME("button_released"), callable_mp(this, &XRController3D::_button_released));
+		t->disconnect(SNAME("input_float_changed"), callable_mp(this, &XRController3D::_input_float_changed));
+		t->disconnect(SNAME("input_vector2_changed"), callable_mp(this, &XRController3D::_input_vector2_changed));
+		t->disconnect(SNAME("profile_changed"), callable_mp(this, &XRController3D::_profile_changed));
 	}
 
 	XRNode3D::_unbind_tracker();
@@ -803,7 +807,8 @@ PackedStringArray XROrigin3D::get_configuration_warnings() const {
 
 	if (is_visible() && is_inside_tree()) {
 		bool has_camera = false;
-		for (int i = 0; !has_camera && i < get_child_count(); i++) {
+		const int child_count = get_child_count();
+		for (int i = 0; !has_camera && i < child_count; i++) {
 			XRCamera3D *camera = Object::cast_to<XRCamera3D>(get_child(i));
 			if (camera) {
 				// found it!
@@ -882,15 +887,16 @@ void XROrigin3D::_set_current(bool p_enabled, bool p_update_others) {
 
 	// Check if we need to update our other origin nodes accordingly
 	if (p_update_others) {
+		const int origin_count = origin_nodes.size();
 		if (current) {
-			for (int i = 0; i < origin_nodes.size(); i++) {
+			for (int i = 0; i < origin_count; i++) {
 				if (origin_nodes[i] != this && origin_nodes[i]->current) {
 					origin_nodes[i]->_set_current(false, false);
 				}
 			}
 		} else {
 			// We no longer have a current origin so find the first one we can make current
-			for (int i = 0; i < origin_nodes.size(); i++) {
+			for (int i = 0; i < origin_count; i++) {
 				if (origin_nodes[i] != this) {
 					origin_nodes[i]->_set_current(true, false);
 					return; // we are done.

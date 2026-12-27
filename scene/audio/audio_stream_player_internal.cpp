@@ -65,13 +65,18 @@ void AudioStreamPlayerInternal::_update_stream_parameters() {
 }
 
 bool AudioStreamPlayerInternal::_is_sample() {
-	return (AudioServer::get_singleton()->get_default_playback_type() == AuSE::PlaybackType::PLAYBACK_TYPE_SAMPLE && get_playback_type() == AuSE::PlaybackType::PLAYBACK_TYPE_DEFAULT) || get_playback_type() == AuSE::PlaybackType::PLAYBACK_TYPE_SAMPLE;
+	const AuSE::PlaybackType pt = get_playback_type();
+	return pt == AuSE::PlaybackType::PLAYBACK_TYPE_SAMPLE || (pt == AuSE::PlaybackType::PLAYBACK_TYPE_DEFAULT && AudioServer::get_singleton()->get_default_playback_type() == AuSE::PlaybackType::PLAYBACK_TYPE_SAMPLE);
 }
 
 void AudioStreamPlayerInternal::process() {
-	Vector<Ref<AudioStreamPlayback>> playbacks_to_remove;
+	if (stream_playbacks.is_empty()) {
+		return;
+	}
+	AudioServer *audio_server = AudioServer::get_singleton();
+	LocalVector<Ref<AudioStreamPlayback>> playbacks_to_remove;
 	for (Ref<AudioStreamPlayback> &playback : stream_playbacks) {
-		if (playback.is_valid() && !AudioServer::get_singleton()->is_playback_active(playback) && !AudioServer::get_singleton()->is_playback_paused(playback)) {
+		if (playback.is_valid() && !audio_server->is_playback_active(playback) && !audio_server->is_playback_paused(playback)) {
 			playbacks_to_remove.push_back(playback);
 		}
 	}
@@ -90,8 +95,12 @@ void AudioStreamPlayerInternal::process() {
 }
 
 void AudioStreamPlayerInternal::ensure_playback_limit() {
+	if (stream_playbacks.size() <= max_polyphony) {
+		return;
+	}
+	AudioServer *audio_server = AudioServer::get_singleton();
 	while (stream_playbacks.size() > max_polyphony) {
-		AudioServer::get_singleton()->stop_playback_stream(stream_playbacks[0]);
+		audio_server->stop_playback_stream(stream_playbacks[0]);
 		stream_playbacks.remove_at(0);
 	}
 }
@@ -114,10 +123,13 @@ void AudioStreamPlayerInternal::notification(int p_what) {
 		} break;
 
 		case Node::NOTIFICATION_PREDELETE: {
-			for (Ref<AudioStreamPlayback> &playback : stream_playbacks) {
-				AudioServer::get_singleton()->stop_playback_stream(playback);
+			if (!stream_playbacks.is_empty()) {
+				AudioServer *audio_server = AudioServer::get_singleton();
+				for (Ref<AudioStreamPlayback> &playback : stream_playbacks) {
+					audio_server->stop_playback_stream(playback);
+				}
+				stream_playbacks.clear();
 			}
-			stream_playbacks.clear();
 		} break;
 
 		case Node::NOTIFICATION_SUSPENDED:
@@ -163,8 +175,9 @@ Ref<AudioStreamPlayback> AudioStreamPlayerInternal::play_basic() {
 		if (stream->can_be_sampled()) {
 			stream_playback->set_is_sample(true);
 			if (stream_playback->get_is_sample() && stream_playback->get_sample_playback().is_null()) {
-				if (!AudioServer::get_singleton()->is_stream_registered_as_sample(stream)) {
-					AudioServer::get_singleton()->register_stream_as_sample(stream);
+				AudioServer *audio_server = AudioServer::get_singleton();
+				if (!audio_server->is_stream_registered_as_sample(stream)) {
+					audio_server->register_stream_as_sample(stream);
 				}
 				Ref<AudioSamplePlayback> sample_playback;
 				sample_playback.instantiate();
@@ -185,10 +198,18 @@ Ref<AudioStreamPlayback> AudioStreamPlayerInternal::play_basic() {
 
 void AudioStreamPlayerInternal::set_stream_paused(bool p_pause) {
 	// TODO this does not have perfect recall, fix that maybe? If there are zero playbacks registered with the AudioServer, this bool isn't persisted.
+	if (stream_playbacks.is_empty()) {
+		return;
+	}
+	AudioServer *audio_server = AudioServer::get_singleton();
+	const bool is_sample = _is_sample();
 	for (Ref<AudioStreamPlayback> &playback : stream_playbacks) {
-		AudioServer::get_singleton()->set_playback_paused(playback, p_pause);
-		if (_is_sample() && playback->get_sample_playback().is_valid()) {
-			AudioServer::get_singleton()->set_sample_playback_pause(playback->get_sample_playback(), p_pause);
+		audio_server->set_playback_paused(playback, p_pause);
+		if (is_sample) {
+			Ref<AudioSamplePlayback> sample_playback = playback->get_sample_playback();
+			if (sample_playback.is_valid()) {
+				audio_server->set_sample_playback_pause(sample_playback, p_pause);
+			}
 		}
 	}
 }
@@ -262,18 +283,25 @@ void AudioStreamPlayerInternal::seek(float p_seconds) {
 }
 
 void AudioStreamPlayerInternal::stop_basic() {
-	for (Ref<AudioStreamPlayback> &playback : stream_playbacks) {
-		AudioServer::get_singleton()->stop_playback_stream(playback);
+	if (!stream_playbacks.is_empty()) {
+		AudioServer *audio_server = AudioServer::get_singleton();
+		for (Ref<AudioStreamPlayback> &playback : stream_playbacks) {
+			audio_server->stop_playback_stream(playback);
+		}
+		stream_playbacks.clear();
 	}
-	stream_playbacks.clear();
 
 	active.clear();
 	_set_process(false);
 }
 
 bool AudioStreamPlayerInternal::is_playing() const {
+	if (stream_playbacks.is_empty()) {
+		return false;
+	}
+	AudioServer *audio_server = AudioServer::get_singleton();
 	for (const Ref<AudioStreamPlayback> &playback : stream_playbacks) {
-		if (AudioServer::get_singleton()->is_playback_active(playback)) {
+		if (audio_server->is_playback_active(playback)) {
 			return true;
 		}
 	}
@@ -304,8 +332,11 @@ void AudioStreamPlayerInternal::set_pitch_scale(float p_pitch_scale) {
 	ERR_FAIL_COND(p_pitch_scale <= 0.0);
 	pitch_scale = p_pitch_scale;
 
-	for (Ref<AudioStreamPlayback> &playback : stream_playbacks) {
-		AudioServer::get_singleton()->set_playback_pitch_scale(playback, pitch_scale);
+	if (!stream_playbacks.is_empty()) {
+		AudioServer *audio_server = AudioServer::get_singleton();
+		for (Ref<AudioStreamPlayback> &playback : stream_playbacks) {
+			audio_server->set_playback_pitch_scale(playback, pitch_scale);
+		}
 	}
 }
 
@@ -333,9 +364,11 @@ AuSE::PlaybackType AudioStreamPlayerInternal::get_playback_type() const {
 }
 
 StringName AudioStreamPlayerInternal::get_bus() const {
+	AudioServer *audio_server = AudioServer::get_singleton();
+	const int bus_count = audio_server->get_bus_count();
 	const String bus_name = bus;
-	for (int i = 0; i < AudioServer::get_singleton()->get_bus_count(); i++) {
-		if (AudioServer::get_singleton()->get_bus_name(i) == bus_name) {
+	for (int i = 0; i < bus_count; i++) {
+		if (audio_server->get_bus_name(i) == bus_name) {
 			return bus;
 		}
 	}
@@ -349,6 +382,8 @@ AudioStreamPlayerInternal::AudioStreamPlayerInternal(Node *p_node, const Callabl
 	physical = p_physical;
 	bus = SceneStringName(Master);
 
-	AudioServer::get_singleton()->connect("bus_layout_changed", callable_mp((Object *)node, &Object::notify_property_list_changed));
-	AudioServer::get_singleton()->connect("bus_renamed", callable_mp((Object *)node, &Object::notify_property_list_changed).unbind(3));
+	AudioServer *audio_server = AudioServer::get_singleton();
+	const Callable notify_cb = callable_mp((Object *)node, &Object::notify_property_list_changed);
+	audio_server->connect(SNAME("bus_layout_changed"), notify_cb);
+	audio_server->connect(SNAME("bus_renamed"), notify_cb.unbind(3));
 }
