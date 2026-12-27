@@ -49,7 +49,7 @@ vec3 tonemap_filmic(vec3 color) {
 
 	vec3 color_tonemapped = ((color * (A * color + C * B) + D * E) / (color * (A * color + B) + D * F)) - E / F;
 
-	return color_tonemapped / tonemapper_params.x;
+	return color_tonemapped * (1.0 / tonemapper_params.x);
 }
 
 // Adapted from https://github.com/TheRealMJP/BakingLab/blob/master/BakingLab/ACES.hlsl
@@ -78,7 +78,7 @@ vec3 tonemap_aces(vec3 color) {
 	vec3 color_tonemapped = (color * (color + A) - B) / (color * (C * color + D) + E);
 	color_tonemapped *= odt_to_rgb;
 
-	return color_tonemapped / tonemapper_params.x;
+	return color_tonemapped * (1.0 / tonemapper_params.x);
 }
 
 // allenwp tonemapping curve; developed for use in the Godot game engine.
@@ -102,7 +102,7 @@ vec3 allenwp_curve(vec3 x) {
 	// Reinhard-like shoulder:
 	vec3 s = x - awp_crossover_point;
 	vec3 slope_s = awp_slope * s;
-	s = slope_s * (1.0 + s / awp_w) / (1.0 + (slope_s / awp_shoulder_max));
+	s = slope_s * (1.0 + s * (1.0 / awp_w)) / (1.0 + slope_s * (1.0 / awp_shoulder_max));
 	s += awp_crossover_point;
 
 	// Sigmoid power function toe:
