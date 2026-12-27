@@ -6796,7 +6796,7 @@ LRESULT DisplayServerWindows::WndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARA
 					window_rect = Rect2i(wrect.left, wrect.top, wrect.right - wrect.left - src_off.x, wrect.bottom - wrect.top - src_off.y);
 					window_rect.position -= _get_screens_origin();
 				}
-				if (window_rect.position == screen_position && window_rect.size == screen_size && screen_id != rq_screen) {
+				if (window_rect.position == screen_position && window_rect.size == screen_size && rq_screen != DisplayServerEnums::INVALID_SCREEN && screen_id != rq_screen) {
 					// External source try to move fullscreen window to another screen, adjust it to match screen size, update pre-fullscreen rect and passthrough rect if necessary.
 					Size2i new_screen_size = screen_get_size(rq_screen);
 					Point2i new_screen_position = screen_get_position(rq_screen);
@@ -7154,7 +7154,11 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam) {
 }
 
 void DisplayServerWindows::_process_activate_event(DisplayServerEnums::WindowID p_window_id) {
-	WindowData &wd = windows[p_window_id];
+	RBMap<DisplayServerEnums::WindowID, WindowData>::Element *E = windows.find(p_window_id);
+	if (!E) {
+		return;
+	}
+	WindowData &wd = E->value();
 	if (wd.activate_state == WA_ACTIVE || wd.activate_state == WA_CLICKACTIVE) {
 		last_focused_window = p_window_id;
 		_set_mouse_mode_impl(mouse_mode);
@@ -7179,6 +7183,7 @@ void DisplayServerWindows::_process_activate_event(DisplayServerEnums::WindowID 
 			ReleaseCapture();
 		}
 		wd.window_focused = false;
+		wd.pending_high_surrogate = 0;
 		AccessibilityServer::get_singleton()->set_window_focused(p_window_id, false);
 
 		_send_window_event(wd, DisplayServerEnums::WINDOW_EVENT_FOCUS_OUT);
@@ -7192,11 +7197,17 @@ void DisplayServerWindows::_process_activate_event(DisplayServerEnums::WindowID 
 void DisplayServerWindows::_process_key_events() {
 	for (int i = 0; i < key_event_pos; i++) {
 		KeyEvent &ke = key_event_buffer[i];
+		RBMap<DisplayServerEnums::WindowID, WindowData>::Element *E = windows.find(ke.window_id);
+		if (!E) {
+			continue;
+		}
+		WindowData &wd = E->value();
 		switch (ke.uMsg) {
 			case WM_CHAR: {
 				// Extended keys should only be processed as WM_KEYDOWN message.
-				if (!KeyMappingWindows::is_extended_key(ke.wParam) && ((i == 0 && ke.uMsg == WM_CHAR) || (i > 0 && key_event_buffer[i - 1].uMsg == WM_CHAR))) {
-					char16_t &pending_high_surrogate = windows[ke.window_id].pending_high_surrogate;
+				bool prev_is_same_window_key = (i > 0 && key_event_buffer[i - 1].window_id == ke.window_id && key_event_buffer[i - 1].uMsg != WM_CHAR);
+				if (!KeyMappingWindows::is_extended_key(ke.wParam) && !prev_is_same_window_key) {
+					char16_t &pending_high_surrogate = wd.pending_high_surrogate;
 					char32_t unicode = ke.wParam;
 					if ((unicode & 0xfffffc00) == 0xd800) {
 						if (pending_high_surrogate != 0) {
@@ -7257,14 +7268,17 @@ void DisplayServerWindows::_process_key_events() {
 					k->set_physical_keycode(physical_keycode);
 					k->set_key_label(key_label);
 					k->set_unicode(fix_unicode(unicode));
-					if (k->get_unicode() && ke.altgr && windows[ke.window_id].ime_active) {
+					if (k->get_unicode() && ke.altgr && wd.ime_active) {
 						k->set_alt_pressed(false);
 						k->set_ctrl_pressed(false);
 					}
 
 					Input::get_singleton()->parse_input_event(k);
 				} else {
-					// Do nothing.
+					char32_t unicode = ke.wParam;
+					if ((unicode & 0xfffffc00) != 0xd800 && (unicode & 0xfffffc00) != 0xdc00) {
+						wd.pending_high_surrogate = 0;
+					}
 				}
 			} break;
 			case WM_KEYUP:
@@ -7318,10 +7332,9 @@ void DisplayServerWindows::_process_key_events() {
 				k->set_location(location);
 				k->set_key_label(key_label);
 
-				if (i + 1 < key_event_pos && key_event_buffer[i + 1].uMsg == WM_CHAR) {
-					const KeyEvent &char_ke = key_event_buffer[i + 1];
-					char32_t unicode = char_ke.wParam;
-					char16_t &pending_high_surrogate = windows[char_ke.window_id].pending_high_surrogate;
+				if (i + 1 < key_event_pos && key_event_buffer[i + 1].uMsg == WM_CHAR && key_event_buffer[i + 1].window_id == ke.window_id) {
+					char32_t unicode = key_event_buffer[i + 1].wParam;
+					char16_t &pending_high_surrogate = wd.pending_high_surrogate;
 					if ((unicode & 0xfffffc00) == 0xd800) {
 						if (pending_high_surrogate != 0) {
 							ERR_PRINT("invalid utf16 surrogate input");
@@ -7340,7 +7353,7 @@ void DisplayServerWindows::_process_key_events() {
 					}
 					k->set_unicode(fix_unicode(unicode));
 				}
-				if (k->get_unicode() && ke.altgr && windows[ke.window_id].ime_active) {
+				if (k->get_unicode() && ke.altgr && wd.ime_active) {
 					k->set_alt_pressed(false);
 					k->set_ctrl_pressed(false);
 				}

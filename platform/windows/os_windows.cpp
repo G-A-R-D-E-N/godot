@@ -1648,14 +1648,23 @@ Error OS_Windows::kill(const ProcessID &p_pid) {
 	int ret = 0;
 	MutexLock lock(process_map_mutex);
 	if (process_map->has(p_pid)) {
-		PROCESS_INFORMATION pi = (*process_map)[p_pid].pi;
-		process_map->erase(p_pid);
-
-		if (pi.hProcess != nullptr && pi.hProcess != INVALID_HANDLE_VALUE) {
-			ret = TerminateProcess(pi.hProcess, 0);
+		ProcessInfo &info = (*process_map)[p_pid];
+		if (!info.is_running || info.pi.hProcess == nullptr || info.pi.hProcess == INVALID_HANDLE_VALUE || info.pi.hProcess == GetCurrentProcess()) {
+			return FAILED;
 		}
 
-		_close_process_handles(pi);
+		ret = TerminateProcess(info.pi.hProcess, 0);
+		if (ret != 0) {
+			_close_process_handles(info.pi);
+			process_map->erase(p_pid);
+		} else {
+			DWORD dw_exit_code = 0;
+			if (GetExitCodeProcess(info.pi.hProcess, &dw_exit_code) && dw_exit_code != STILL_ACTIVE) {
+				info.is_running = false;
+				info.exit_code = dw_exit_code;
+				_close_process_handles(info.pi);
+			}
+		}
 	} else {
 		HANDLE hProcess = OpenProcess(PROCESS_TERMINATE, false, (DWORD)p_pid);
 		if (hProcess != nullptr) {

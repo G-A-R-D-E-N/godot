@@ -165,8 +165,8 @@ void JoypadSDL::process_events() {
 				joypads[joy_id].sdl_instance_idx = sdl_event.jdevice.which;
 				joypads[joy_id].supports_force_feedback = SDL_GetBooleanProperty(propertiesID, SDL_PROP_JOYSTICK_CAP_RUMBLE_BOOLEAN, false);
 				joypads[joy_id].guid = StringName(String(guid));
-				joypads[joy_id].has_accel = SDL_GamepadHasSensor(gamepad, SDL_SENSOR_ACCEL);
-				joypads[joy_id].has_gyro = SDL_GamepadHasSensor(gamepad, SDL_SENSOR_GYRO);
+				joypads[joy_id].has_accel = gamepad && SDL_GamepadHasSensor(gamepad, SDL_SENSOR_ACCEL);
+				joypads[joy_id].has_gyro = gamepad && SDL_GamepadHasSensor(gamepad, SDL_SENSOR_GYRO);
 				joypads[joy_id].supports_motion_sensors = joypads[joy_id].has_accel || joypads[joy_id].has_gyro;
 
 				sdl_instance_id_to_joypad_id.insert(sdl_event.jdevice.which, joy_id);
@@ -360,6 +360,9 @@ bool JoypadSDL::Joypad::has_joy_motion_sensors() const {
 
 void JoypadSDL::Joypad::set_joy_motion_sensors_enabled(bool p_enable) {
 	SDL_Gamepad *gamepad = get_sdl_gamepad();
+	if (!gamepad) {
+		return;
+	}
 	if (has_accel) {
 		SDL_SetGamepadSensorEnabled(gamepad, SDL_SENSOR_ACCEL, p_enable);
 	}
