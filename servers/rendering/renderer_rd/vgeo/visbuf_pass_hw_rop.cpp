@@ -217,15 +217,13 @@ void VisbufPass::export_depth(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_
 	telemetry_depth_exports++;
 }
 
-static void _split_vector(const Vector3 &p_vector, float *r_high, float *r_low, uint32_t p_high_stride) {
-	for (int axis = 0; axis < 3; axis++) {
+static void _split_scalar(real_t p_value, float *r_high, float *r_low) {
 #ifdef REAL_T_IS_DOUBLE
-		MaterialStorage::split_double(p_vector[axis], &r_high[axis * p_high_stride], &r_low[axis]);
+	MaterialStorage::split_double(p_value, r_high, r_low);
 #else
-		r_high[axis * p_high_stride] = p_vector[axis];
-		r_low[axis] = 0.0f;
+	*r_high = p_value;
+	*r_low = 0.0f;
 #endif
-	}
 }
 
 VisbufPass::PlacementGpu VisbufPass::make_placement(const Transform3D &p_xform) {
@@ -235,7 +233,9 @@ VisbufPass::PlacementGpu VisbufPass::make_placement(const Transform3D &p_xform) 
 			placement.rows[row][column] = p_xform.basis.rows[row][column];
 		}
 	}
-	_split_vector(p_xform.origin, &placement.rows[0][3], placement.low_origin, 4);
+	for (int axis = 0; axis < 3; axis++) {
+		_split_scalar(p_xform.origin[axis], &placement.rows[axis][3], &placement.low_origin[axis]);
+	}
 	const Basis squared = p_xform.basis.transposed() * p_xform.basis;
 	real_t largest = 0.0;
 	for (int row = 0; row < 3; row++) {
@@ -250,7 +250,9 @@ VisbufPass::ViewGpu VisbufPass::make_view(const Projection &p_projection, const 
 	ViewGpu view = {};
 	_store_projection(p_projection, view.projection);
 	_store_projection(Projection(Transform3D(p_cam_transform.affine_inverse().basis, Vector3())), view.rotation);
-	_split_vector(-p_cam_transform.origin, view.camera_high, view.camera_low, 1);
+	for (int axis = 0; axis < 3; axis++) {
+		_split_scalar(-p_cam_transform.origin[axis], &view.camera_high[axis], &view.camera_low[axis]);
+	}
 	return view;
 }
 

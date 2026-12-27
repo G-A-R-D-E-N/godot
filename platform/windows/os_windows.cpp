@@ -2369,8 +2369,10 @@ struct CpuSetInfo {
 		BYTE LogicalProcessorIndex;
 	} CpuSet;
 };
+constexpr DWORD CPU_SET_INFO_TYPE = 0;
 #else
 using CpuSetInfo = SYSTEM_CPU_SET_INFORMATION;
+constexpr DWORD CPU_SET_INFO_TYPE = CpuSetInformation;
 #endif
 
 using GetSystemCpuSetInformationPtr = BOOL(WINAPI *)(CpuSetInfo *, ULONG, PULONG, HANDLE, ULONG);
@@ -2459,12 +2461,17 @@ bool OS_Windows::keep_frame_cores_free(int p_cores, bool p_all_threads) {
 		if (sets_length != 0 && get_cpu_sets((CpuSetInfo *)data.ptr(), sets_length, &sets_length, GetCurrentProcess(), 0)) {
 			for (ULONG at = 0; at < sets_length;) {
 				const CpuSetInfo *set = (const CpuSetInfo *)(data.ptr() + at);
-				const DWORD_PTR bit = set->CpuSet.Group == 0 ? DWORD_PTR(1) << set->CpuSet.LogicalProcessorIndex : 0;
-				if (bit & used) {
-					frame_cores_used_sets.push_back(set->CpuSet.Id);
+				if (set->Size == 0) {
+					break;
 				}
-				if (bit & process_mask & ~kept) {
-					left.push_back(set->CpuSet.Id);
+				if (set->Type == CPU_SET_INFO_TYPE && set->CpuSet.Group == 0 && set->CpuSet.LogicalProcessorIndex < sizeof(DWORD_PTR) * 8) {
+					const DWORD_PTR bit = DWORD_PTR(1) << set->CpuSet.LogicalProcessorIndex;
+					if (bit & used) {
+						frame_cores_used_sets.push_back(set->CpuSet.Id);
+					}
+					if (bit & process_mask & ~kept) {
+						left.push_back(set->CpuSet.Id);
+					}
 				}
 				at += set->Size;
 			}
