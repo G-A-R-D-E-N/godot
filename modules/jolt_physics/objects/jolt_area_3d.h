@@ -122,6 +122,9 @@ private:
 
 	bool monitorable = false;
 	bool point_gravity = false;
+	bool pending_destroy = false;
+
+	int calling_queries = 0;
 
 	virtual JPH::BroadPhaseLayer _get_broad_phase_layer() const override;
 	virtual JPH::ObjectLayer _get_object_layer() const override;
@@ -243,6 +246,10 @@ public:
 	bool shape_exited(const JPH::BodyID &p_body_id, const JPH::SubShapeID &p_other_shape_id, const JPH::SubShapeID &p_self_shape_id);
 
 	void call_queries();
+
+	bool is_calling_queries() const { return calling_queries > 0; }
+	bool is_pending_destroy() const { return pending_destroy; }
+	void mark_pending_destroy() { pending_destroy = true; }
 
 	virtual bool has_custom_center_of_mass() const override { return false; }
 	virtual Vector3 get_center_of_mass_custom() const override { return Vector3(); }

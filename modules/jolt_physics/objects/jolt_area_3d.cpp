@@ -135,6 +135,15 @@ bool JoltArea3D::_remove_shape_pair(Overlap &p_overlap, const JPH::SubShapeID &p
 }
 
 void JoltArea3D::_flush_events(OverlapsById &p_objects, Callable &p_callback) {
+	struct PendingEvent {
+		PS3DE::AreaBodyStatus status;
+		RID rid;
+		ObjectID instance_id;
+		ShapeIndexPair shape_indices;
+	};
+
+	LocalVector<PendingEvent> events;
+
 	for (OverlapsById::Iterator E = p_objects.begin(); E;) {
 		Overlap &overlap = E->value;
 
@@ -142,7 +151,7 @@ void JoltArea3D::_flush_events(OverlapsById &p_objects, Callable &p_callback) {
 			for (const ShapeIndexPair &shape_indices : overlap.pending_added) {
 				int &ref_count = overlap.ref_counts[shape_indices];
 				if (ref_count++ == 0) {
-					_report_event(p_callback, PS3DE::AREA_BODY_ADDED, overlap.rid, overlap.instance_id, shape_indices.other, shape_indices.self);
+					events.push_back({ PS3DE::AREA_BODY_ADDED, overlap.rid, overlap.instance_id, shape_indices });
 				}
 			}
 
@@ -150,7 +159,7 @@ void JoltArea3D::_flush_events(OverlapsById &p_objects, Callable &p_callback) {
 				int &ref_count = overlap.ref_counts[shape_indices];
 				ERR_CONTINUE(ref_count <= 0);
 				if (--ref_count == 0) {
-					_report_event(p_callback, PS3DE::AREA_BODY_REMOVED, overlap.rid, overlap.instance_id, shape_indices.other, shape_indices.self);
+					events.push_back({ PS3DE::AREA_BODY_REMOVED, overlap.rid, overlap.instance_id, shape_indices });
 					overlap.ref_counts.erase(shape_indices);
 				}
 			}
@@ -167,6 +176,14 @@ void JoltArea3D::_flush_events(OverlapsById &p_objects, Callable &p_callback) {
 		}
 
 		E = next;
+	}
+
+	for (const PendingEvent &event : events) {
+		if (is_pending_destroy() || space == nullptr || p_callback.is_null()) {
+			break;
+		}
+
+		_report_event(p_callback, event.status, event.rid, event.instance_id, event.shape_indices.other, event.shape_indices.self);
 	}
 }
 
@@ -628,6 +645,13 @@ bool JoltArea3D::shape_exited(const JPH::BodyID &p_body_id, const JPH::SubShapeI
 }
 
 void JoltArea3D::call_queries() {
+	calling_queries++;
+
 	_flush_events(bodies_by_id, body_monitor_callback);
-	_flush_events(areas_by_id, area_monitor_callback);
+
+	if (!is_pending_destroy() && space != nullptr) {
+		_flush_events(areas_by_id, area_monitor_callback);
+	}
+
+	calling_queries--;
 }

@@ -1628,7 +1628,31 @@ void JoltPhysicsServer3D::init() {
 	temp_allocator = new JoltTempAllocator();
 }
 
+void JoltPhysicsServer3D::_flush_pending_destroy() {
+	for (uint32_t i = 0; i < pending_destroy_bodies.size();) {
+		JoltBody3D *body = pending_destroy_bodies[i];
+		if (!body->is_calling_queries()) {
+			pending_destroy_bodies.remove_at_unordered(i);
+			memdelete(body);
+		} else {
+			++i;
+		}
+	}
+
+	for (uint32_t i = 0; i < pending_destroy_areas.size();) {
+		JoltArea3D *area = pending_destroy_areas[i];
+		if (!area->is_calling_queries()) {
+			pending_destroy_areas.remove_at_unordered(i);
+			memdelete(area);
+		} else {
+			++i;
+		}
+	}
+}
+
 void JoltPhysicsServer3D::finish() {
+	_flush_pending_destroy();
+
 	if (temp_allocator != nullptr) {
 		delete temp_allocator;
 		temp_allocator = nullptr;
@@ -1675,6 +1699,8 @@ void JoltPhysicsServer3D::flush_queries() {
 
 	flushing_queries = false;
 
+	_flush_pending_destroy();
+
 #ifdef DEBUG_ENABLED
 	job_system->flush_timings();
 #endif
@@ -1702,6 +1728,13 @@ void JoltPhysicsServer3D::free_area(JoltArea3D *p_area) {
 
 	p_area->set_space(nullptr);
 	area_owner.free(p_area->get_rid());
+
+	if (p_area->is_calling_queries()) {
+		p_area->mark_pending_destroy();
+		pending_destroy_areas.push_back(p_area);
+		return;
+	}
+
 	memdelete(p_area);
 }
 
@@ -1710,6 +1743,13 @@ void JoltPhysicsServer3D::free_body(JoltBody3D *p_body) {
 
 	p_body->set_space(nullptr);
 	body_owner.free(p_body->get_rid());
+
+	if (p_body->is_calling_queries()) {
+		p_body->mark_pending_destroy();
+		pending_destroy_bodies.push_back(p_body);
+		return;
+	}
+
 	memdelete(p_body);
 }
 
