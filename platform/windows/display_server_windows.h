@@ -371,6 +371,7 @@ class DisplayServerWindows : public DisplayServer {
 		bool ime_active = false;
 		bool ime_in_progress = false;
 		bool ime_suppress_next_keyup = false;
+		char16_t pending_high_surrogate = 0;
 
 		bool layered_window = false;
 
