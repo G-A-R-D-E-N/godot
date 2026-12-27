@@ -5019,6 +5019,7 @@ RID RenderingDevice::_uniform_set_make(const VectorView<RD::Uniform> &p_uniforms
 	LocalVector<RID> pending_clear_textures;
 	Vector<RID> acceleration_structures;
 	bool has_dynamic_buffers = false;
+	uint32_t dynamic_buffer_count = 0;
 
 	for (uint32_t i = 0; i < set_uniform_count; i++) {
 		const ShaderUniform &set_uniform = set_uniforms[i];
@@ -5308,6 +5309,7 @@ RID RenderingDevice::_uniform_set_make(const VectorView<RD::Uniform> &p_uniforms
 			case UNIFORM_TYPE_UNIFORM_BUFFER_DYNAMIC: {
 				if (uniform.uniform_type == UNIFORM_TYPE_UNIFORM_BUFFER_DYNAMIC) {
 					has_dynamic_buffers = true;
+					dynamic_buffer_count++;
 				}
 				ERR_FAIL_COND_V_MSG(uniform.get_id_count() != 1, RID(),
 						"Uniform buffer supplied (binding: " + itos(uniform.binding) + ") must provide one ID (" + itos(uniform.get_id_count()) + " provided).");
@@ -5333,6 +5335,7 @@ RID RenderingDevice::_uniform_set_make(const VectorView<RD::Uniform> &p_uniforms
 			case UNIFORM_TYPE_STORAGE_BUFFER_DYNAMIC: {
 				if (uniform.uniform_type == UNIFORM_TYPE_STORAGE_BUFFER_DYNAMIC) {
 					has_dynamic_buffers = true;
+					dynamic_buffer_count++;
 				}
 				ERR_FAIL_COND_V_MSG(uniform.get_id_count() != 1, RID(),
 						"Storage buffer supplied (binding: " + itos(uniform.binding) + ") must provide one ID (" + itos(uniform.get_id_count()) + " provided).");
@@ -5457,6 +5460,7 @@ RID RenderingDevice::_uniform_set_make(const VectorView<RD::Uniform> &p_uniforms
 	uniform_set.shader_id = p_shader;
 	uniform_set.is_linear_pool = p_linear_pool;
 	uniform_set.has_dynamic_buffers = has_dynamic_buffers;
+	uniform_set.dynamic_buffer_count = dynamic_buffer_count;
 
 	// Store the original uniforms so the set can be re-created if a texture is replaced.
 	uniform_set.bound_uniforms.resize(uniform_count);
@@ -6675,6 +6679,7 @@ void RenderingDevice::draw_list_bind_vertex_array(DrawListID p_list, RID p_verte
 
 	VertexArray *vertex_array = vertex_array_owner.get_or_null(p_vertex_array);
 	ERR_FAIL_NULL(vertex_array);
+	ERR_FAIL_COND_MSG(vertex_array->buffers.size() > 32, "Vertex array buffer count exceeded the maximum supported binding count (32).");
 
 	if (unlikely(!vertex_array->transfer_worker_indices.is_empty())) {
 		_check_transfer_worker_vertex_array(vertex_array);
@@ -6706,6 +6711,7 @@ void RenderingDevice::draw_list_bind_vertex_buffers_format(DrawListID p_list, Ve
 		vertex_description = vertex_formats.getptr(p_vertex_format);
 	}
 	ERR_FAIL_NULL_MSG(vertex_description, "Supplied vertex format does not exist.");
+	ERR_FAIL_COND_MSG(p_vertex_buffers.size() > 32, "Vertex buffer count exceeded the maximum supported binding count (32).");
 
 	Span<uint64_t> offsets_span = p_offsets;
 	FixedVector<uint64_t, 32> offsets;
@@ -6945,7 +6951,9 @@ void RenderingDevice::draw_list_draw(DrawListID p_list, bool p_use_indices, uint
 			}
 
 			if (found_first_set) {
+				constexpr uint32_t MAX_BATCH_DYNAMIC_BUFFERS = 8u;
 				bool batch_has_dynamic = false;
+				uint32_t batch_dynamic_count = 0u;
 				for (uint32_t i = first_set_index; i < draw_list.state.set_count; i++) {
 					if (draw_list.state.sets[i].pipeline_expected_format == 0) {
 						continue;
@@ -6954,20 +6962,23 @@ void RenderingDevice::draw_list_draw(DrawListID p_list, bool p_use_indices, uint
 						if (descriptor_set_batching) {
 							UniformSet *uniform_set = draw_list.state.sets[i].uniform_set_ptr;
 							ERR_FAIL_NULL(uniform_set);
-							if (valid_set_count > 0 && i - last_set_index > 1) {
+							if (valid_set_count > 0 && (i - last_set_index > 1 || batch_dynamic_count + uniform_set->dynamic_buffer_count > MAX_BATCH_DYNAMIC_BUFFERS)) {
 								draw_graph.add_draw_list_bind_uniform_sets(draw_list.state.pipeline_shader_driver_id, VectorView<RDD::UniformSetID>(valid_descriptor_ids, valid_set_count), first_set_index, valid_set_count, batch_has_dynamic);
 								first_set_index = i;
 								valid_set_count = 1;
 								valid_descriptor_ids[0] = draw_list.state.sets[i].uniform_set_driver_id;
 								batch_has_dynamic = uniform_set->has_dynamic_buffers;
+								batch_dynamic_count = uniform_set->dynamic_buffer_count;
 							} else {
 								if (valid_set_count == 0) {
 									first_set_index = i;
 									batch_has_dynamic = false;
+									batch_dynamic_count = 0u;
 								}
 								valid_descriptor_ids[valid_set_count] = draw_list.state.sets[i].uniform_set_driver_id;
 								valid_set_count++;
 								batch_has_dynamic |= uniform_set->has_dynamic_buffers;
+								batch_dynamic_count += uniform_set->dynamic_buffer_count;
 							}
 
 							if (unlikely(!uniform_set->shared_textures_to_update.is_empty())) {
@@ -9829,7 +9840,7 @@ Error RenderingDevice::initialize(RenderingContextDriver *p_context, DisplayServ
 
 	uint32_t frame_count = 1;
 	if (main_surface != 0) {
-		frame_count = MAX(2U, uint32_t(GLOBAL_GET("rendering/rendering_device/vsync/frame_queue_size")));
+		frame_count = CLAMP(uint32_t(GLOBAL_GET("rendering/rendering_device/vsync/frame_queue_size")), 2U, 4U);
 	}
 
 	frame = 0;
