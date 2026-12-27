@@ -595,8 +595,15 @@ DepthPyramidBinding SSEffects::_build_depth_pyramid(Ref<RenderSceneBuffersRD> p_
 
 	RENDER_TIMESTAMP(vformat("%s HI-Z", p_label));
 	RD::get_singleton()->draw_command_begin_label(vformat("%s HI-Z", p_label).utf8().span());
-	_dispatch_hiz_mip_chain(p_render_buffers, p_context, p_size, p_mipmaps, p_half_size, false, nearest_sampler);
+	const bool mip_chain_ok = _dispatch_hiz_mip_chain(p_render_buffers, p_context, p_size, p_mipmaps, p_half_size, false, nearest_sampler);
 	RD::get_singleton()->draw_command_end_label();
+
+	if (!mip_chain_ok) {
+		if (s_last_hiz_pyramid.buffers_ptr == reinterpret_cast<uintptr_t>(p_render_buffers.ptr())) {
+			s_last_hiz_pyramid.valid = false;
+		}
+		return DepthPyramidBinding{};
+	}
 
 	if (req_scope != DepthPyramidCacheEntry::SCOPE_NONE && wanted.frame != UINT64_MAX) {
 		wanted.scope = req_scope;
