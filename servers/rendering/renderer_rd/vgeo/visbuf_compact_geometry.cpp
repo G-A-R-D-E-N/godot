@@ -74,8 +74,8 @@ static float _get_step_size(uint32_t p_word) {
 	return size;
 }
 
-static int32_t _to_steps(float p_value, double p_step) {
-	return int32_t(CLAMP(Math::round(double(p_value) / p_step), -LARGEST_BASE, LARGEST_BASE));
+static int32_t _to_steps(float p_value, double p_inv_step) {
+	return int32_t(CLAMP(Math::round(double(p_value) * p_inv_step), -LARGEST_BASE, LARGEST_BASE));
 }
 
 static int32_t _get_base(uint32_t p_word) {
@@ -177,26 +177,33 @@ void VisbufCompactGeometry::pack(const LocalVector<VisbufResidentVertexGpu> &p_v
 	static constexpr double LEAST_RADIUS = 0.01;
 	r_packed = Packed();
 
+	double pos_low[3] = { DBL_MAX, DBL_MAX, DBL_MAX };
+	double pos_high[3] = { -DBL_MAX, -DBL_MAX, -DBL_MAX };
+	for (uint32_t number : p_numbers) {
+		const VisbufResidentVertexGpu &v = p_vertices[number];
+		if (Math::is_finite(v.px)) {
+			pos_low[0] = MIN(pos_low[0], double(v.px));
+			pos_high[0] = MAX(pos_high[0], double(v.px));
+		}
+		if (Math::is_finite(v.py)) {
+			pos_low[1] = MIN(pos_low[1], double(v.py));
+			pos_high[1] = MAX(pos_high[1], double(v.py));
+		}
+		if (Math::is_finite(v.pz)) {
+			pos_low[2] = MIN(pos_low[2], double(v.pz));
+			pos_high[2] = MAX(pos_high[2], double(v.pz));
+		}
+	}
 	double extent = 0.0;
 	double farthest = 0.0;
 	for (uint32_t k = 0; k < 3u; k++) {
-		double low = DBL_MAX;
-		double high = -DBL_MAX;
-		for (uint32_t number : p_numbers) {
-			const VisbufResidentVertexGpu &v = p_vertices[number];
-			const float position = k == 0u ? v.px : (k == 1u ? v.py : v.pz);
-			if (Math::is_finite(position)) {
-				low = MIN(low, double(position));
-				high = MAX(high, double(position));
-			}
-		}
 		const double mesh_low = double(p_mesh_aabb.position[k]);
 		const double mesh_size = double(p_mesh_aabb.size[k]);
 		extent = MAX(extent, mesh_size * ROOM);
 		farthest = MAX(farthest, MAX(Math::abs(mesh_low), Math::abs(mesh_low + mesh_size)) * ROOM);
-		if (low <= high) {
-			extent = MAX(extent, high - low);
-			farthest = MAX(farthest, MAX(Math::abs(low), Math::abs(high)));
+		if (pos_low[k] <= pos_high[k]) {
+			extent = MAX(extent, pos_high[k] - pos_low[k]);
+			farthest = MAX(farthest, MAX(Math::abs(pos_low[k]), Math::abs(pos_high[k])));
 		}
 	}
 
@@ -204,42 +211,53 @@ void VisbufCompactGeometry::pack(const LocalVector<VisbufResidentVertexGpu> &p_v
 	double uv_farthest = 0.0;
 	for (const VisbufMeshletDescGpu &source : p_meshlets) {
 		ERR_FAIL_COND(source.vertex_count > MAX_VERTICES || source.triangle_count > MAX_TRIANGLES);
-		for (uint32_t k = 0; k < 2u; k++) {
-			double low = DBL_MAX;
-			double high = -DBL_MAX;
-			for (uint32_t i = 0; i < source.vertex_count; i++) {
-				const VisbufResidentVertexGpu &v = p_vertices[p_numbers[source.vertex_offset + i]];
-				const float uv = k == 0u ? v.u : v.v;
-				if (Math::is_finite(uv)) {
-					low = MIN(low, double(uv));
-					high = MAX(high, double(uv));
-				}
+		double low_u = DBL_MAX;
+		double high_u = -DBL_MAX;
+		double low_v = DBL_MAX;
+		double high_v = -DBL_MAX;
+		for (uint32_t i = 0; i < source.vertex_count; i++) {
+			const VisbufResidentVertexGpu &v = p_vertices[p_numbers[source.vertex_offset + i]];
+			if (Math::is_finite(v.u)) {
+				low_u = MIN(low_u, double(v.u));
+				high_u = MAX(high_u, double(v.u));
 			}
-			if (low <= high) {
-				uv_extent = MAX(uv_extent, high - low);
-				uv_farthest = MAX(uv_farthest, MAX(Math::abs(low), Math::abs(high)));
+			if (Math::is_finite(v.v)) {
+				low_v = MIN(low_v, double(v.v));
+				high_v = MAX(high_v, double(v.v));
 			}
+		}
+		if (low_u <= high_u) {
+			uv_extent = MAX(uv_extent, high_u - low_u);
+			uv_farthest = MAX(uv_farthest, MAX(Math::abs(low_u), Math::abs(high_u)));
+		}
+		if (low_v <= high_v) {
+			uv_extent = MAX(uv_extent, high_v - low_v);
+			uv_farthest = MAX(uv_farthest, MAX(Math::abs(low_v), Math::abs(high_v)));
 		}
 	}
 
 	const double usual = MAX(COARSEST_USUAL_STEP, extent / MOST_STEPS);
 	const GridStep step = _get_step(MAX(MIN(extent / MOST_USUAL_STEPS, usual), farthest / MOST_EXACT_STEPS));
 	const GridStep uv_step = _get_step(MAX(uv_extent / MOST_UV_STEPS, uv_farthest / MOST_EXACT_STEPS));
+	const double inv_step = 1.0 / step.size;
+	const double inv_uv_step = 1.0 / uv_step.size;
 
+	const float fallback_corner[3] = {
+		Math::is_finite(float(p_mesh_aabb.position[0])) ? float(p_mesh_aabb.position[0]) : 0.0f,
+		Math::is_finite(float(p_mesh_aabb.position[1])) ? float(p_mesh_aabb.position[1]) : 0.0f,
+		Math::is_finite(float(p_mesh_aabb.position[2])) ? float(p_mesh_aabb.position[2]) : 0.0f,
+	};
 	bool colored = false;
 	LocalVector<GridVertex> grid;
 	grid.resize(p_vertices.size());
 	for (uint32_t number : p_numbers) {
 		const VisbufResidentVertexGpu &v = p_vertices[number];
-		const float position[3] = { v.px, v.py, v.pz };
-		const float uv[2] = { v.u, v.v };
-		for (uint32_t k = 0; k < 3u; k++) {
-			const float corner = float(p_mesh_aabb.position[k]);
-			grid[number].position[k] = _to_steps(Math::is_finite(position[k]) ? position[k] : (Math::is_finite(corner) ? corner : 0.0f), step.size);
-		}
-		for (uint32_t k = 0; k < 2u; k++) {
-			grid[number].uv[k] = Math::is_finite(uv[k]) ? _to_steps(uv[k], uv_step.size) : NO_UV;
-		}
+		GridVertex &gv = grid[number];
+		gv.position[0] = _to_steps(Math::is_finite(v.px) ? v.px : fallback_corner[0], inv_step);
+		gv.position[1] = _to_steps(Math::is_finite(v.py) ? v.py : fallback_corner[1], inv_step);
+		gv.position[2] = _to_steps(Math::is_finite(v.pz) ? v.pz : fallback_corner[2], inv_step);
+		gv.uv[0] = Math::is_finite(v.u) ? _to_steps(v.u, inv_uv_step) : NO_UV;
+		gv.uv[1] = Math::is_finite(v.v) ? _to_steps(v.v, inv_uv_step) : NO_UV;
 		colored = colored || v.color_rgba8 != WHITE;
 	}
 
@@ -259,31 +277,37 @@ void VisbufCompactGeometry::pack(const LocalVector<VisbufResidentVertexGpu> &p_v
 		int32_t uv_base[2];
 		uint32_t bits[3];
 
+		int32_t low[3] = { vertex_count > 0u ? INT32_MAX : 0, vertex_count > 0u ? INT32_MAX : 0, vertex_count > 0u ? INT32_MAX : 0 };
+		int32_t high[3] = { vertex_count > 0u ? INT32_MIN : 0, vertex_count > 0u ? INT32_MIN : 0, vertex_count > 0u ? INT32_MIN : 0 };
+		uv_base[0] = NO_UV;
+		uv_base[1] = NO_UV;
+		for (uint32_t i = 0; i < vertex_count; i++) {
+			const GridVertex &gv = grid[numbers[i]];
+			steps[i][0] = gv.position[0];
+			steps[i][1] = gv.position[1];
+			steps[i][2] = gv.position[2];
+			low[0] = MIN(low[0], gv.position[0]);
+			high[0] = MAX(high[0], gv.position[0]);
+			low[1] = MIN(low[1], gv.position[1]);
+			high[1] = MAX(high[1], gv.position[1]);
+			low[2] = MIN(low[2], gv.position[2]);
+			high[2] = MAX(high[2], gv.position[2]);
+			uv_base[0] = MIN(uv_base[0], gv.uv[0]);
+			uv_base[1] = MIN(uv_base[1], gv.uv[1]);
+		}
 		for (uint32_t k = 0; k < 3u; k++) {
-			int32_t low = vertex_count > 0u ? INT32_MAX : 0;
-			int32_t high = vertex_count > 0u ? INT32_MIN : 0;
-			for (uint32_t i = 0; i < vertex_count; i++) {
-				steps[i][k] = grid[numbers[i]].position[k];
-				low = MIN(low, steps[i][k]);
-				high = MAX(high, steps[i][k]);
-			}
-			base[k] = low;
+			base[k] = low[k];
 			bits[k] = LEAST_POSITION_BITS;
-			while (bits[k] < MOST_POSITION_BITS && (uint32_t(high - low) >> bits[k]) != 0u) {
+			while (bits[k] < MOST_POSITION_BITS && (uint32_t(high[k] - low[k]) >> bits[k]) != 0u) {
 				bits[k]++;
 			}
 		}
-		for (uint32_t k = 0; k < 2u; k++) {
-			uv_base[k] = NO_UV;
-			for (uint32_t i = 0; i < vertex_count; i++) {
-				uv_base[k] = MIN(uv_base[k], grid[numbers[i]].uv[k]);
-			}
-			uv_base[k] = uv_base[k] == NO_UV ? 0 : uv_base[k];
-		}
+		uv_base[0] = uv_base[0] == NO_UV ? 0 : uv_base[0];
+		uv_base[1] = uv_base[1] == NO_UV ? 0 : uv_base[1];
 
 		if (block_vertices + vertex_count > MOST_SHARED_VERTICES) {
-			for (uint32_t &place : places) {
-				place = UINT32_MAX;
+			if (!places.is_empty()) {
+				memset(places.ptr(), 0xFF, places.size() * sizeof(uint32_t));
 			}
 			block_start = r_packed.vertex_words.size();
 			block_vertices = 0;
@@ -333,7 +357,7 @@ void VisbufCompactGeometry::pack(const LocalVector<VisbufResidentVertexGpu> &p_v
 		double center[3];
 		for (uint32_t k = 0; k < 3u; k++) {
 			const double span = double((1u << bits[k]) - 1u);
-			const double wanted = Math::is_finite(source.bound_sphere[k]) ? (double(source.bound_sphere[k]) / step.size - base[k]) / span * 1023.0 : 0.0;
+			const double wanted = Math::is_finite(source.bound_sphere[k]) ? (double(source.bound_sphere[k]) * inv_step - base[k]) / span * 1023.0 : 0.0;
 			const uint32_t part = uint32_t(CLAMP(Math::round(wanted), 0.0, 1023.0));
 			meshlet.bound_center |= part << (k * 10u);
 			center[k] = base[k] + double(part) / 1023.0 * span;
@@ -369,9 +393,10 @@ float VisbufCompactGeometry::get_uv_step(const VisbufCompactMeshletGpu &p_meshle
 
 void VisbufCompactGeometry::get_bound_sphere(const VisbufCompactMeshletGpu &p_meshlet, float r_sphere[4]) {
 	const uint32_t bases[3] = { p_meshlet.base_x_step, p_meshlet.base_y_uv_step, p_meshlet.base_z_cone_sine };
+	const float pos_step = get_position_step(p_meshlet);
 	for (uint32_t k = 0; k < 3u; k++) {
 		const float part = float((p_meshlet.bound_center >> (k * 10u)) & 1023u) * (1.0f / 1023.0f);
-		r_sphere[k] = (float(_get_base(bases[k])) + part * float((1u << get_position_bits(p_meshlet, k)) - 1u)) * get_position_step(p_meshlet);
+		r_sphere[k] = (float(_get_base(bases[k])) + part * float((1u << get_position_bits(p_meshlet, k)) - 1u)) * pos_step;
 	}
 	r_sphere[3] = p_meshlet.bound_radius;
 }
@@ -390,9 +415,10 @@ VisbufCompactVertex VisbufCompactGeometry::unpack_vertex(const Packed &p_packed,
 	const uint32_t bases[3] = { p_meshlet.base_x_step, p_meshlet.base_y_uv_step, p_meshlet.base_z_cone_sine };
 	const uint32_t stored[3] = { words[0] & POSITION_MASK, (words[0] >> 21u) | ((words[1] & 0x3FFu) << 11u), (words[1] >> 10u) & POSITION_MASK };
 	VisbufCompactVertex vertex = {};
+	const float pos_step = get_position_step(p_meshlet);
 	for (uint32_t k = 0; k < 3u; k++) {
 		const int32_t base = _get_base(bases[k]);
-		vertex.position[k] = float(base + int32_t((stored[k] - uint32_t(base)) & POSITION_MASK)) * get_position_step(p_meshlet);
+		vertex.position[k] = float(base + int32_t((stored[k] - uint32_t(base)) & POSITION_MASK)) * pos_step;
 	}
 
 	const uint32_t frame = words[2];
@@ -404,18 +430,21 @@ VisbufCompactVertex VisbufCompactGeometry::unpack_vertex(const Packed &p_packed,
 	const double a = -1.0 / (side + n[2]);
 	const double b = n[0] * n[1] * a;
 	const double angle = double(frame >> 22u) * (Math::TAU / 1024.0);
+	const double cos_angle = Math::cos(angle);
+	const double sin_angle = Math::sin(angle);
 	const double across[3] = { 1.0 + side * n[0] * n[0] * a, side * b, -side * n[0] };
 	const double along[3] = { b, side + n[1] * n[1] * a, -n[1] };
 	for (uint32_t k = 0; k < 3u; k++) {
 		vertex.normal[k] = float(n[k]);
-		vertex.tangent[k] = float(across[k] * Math::cos(angle) + along[k] * Math::sin(angle));
+		vertex.tangent[k] = float(across[k] * cos_angle + along[k] * sin_angle);
 	}
 	vertex.tangent_sign = (words[1] & 0x80000000u) != 0u ? 1.0f : -1.0f;
 
 	const uint32_t uv_bases[2] = { p_meshlet.uv_base_x_cone_x, p_meshlet.uv_base_y_cone_y };
+	const float uv_step = get_uv_step(p_meshlet);
 	for (uint32_t k = 0; k < 2u; k++) {
 		const int32_t base = _get_base(uv_bases[k]);
-		vertex.uv[k] = float(base + int32_t(((words[3] >> (k * 16u)) - uint32_t(base)) & 0xFFFFu)) * get_uv_step(p_meshlet);
+		vertex.uv[k] = float(base + int32_t(((words[3] >> (k * 16u)) - uint32_t(base)) & 0xFFFFu)) * uv_step;
 	}
 	vertex.color_rgba8 = has_color(p_meshlet) ? words[4] : WHITE;
 	return vertex;
