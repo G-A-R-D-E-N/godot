@@ -2215,7 +2215,12 @@ RID RenderingDevice::texture_create(const TextureFormat &p_format, const Texture
 		const RDD::TextureLayout dst_layout = use_general_in_copy_queues ? RDD::TEXTURE_LAYOUT_GENERAL : RDD::TEXTURE_LAYOUT_COPY_DST_OPTIMAL;
 		for (uint32_t i = 0; i < format.array_layers; i++) {
 			if (_texture_initialize(id, i, data[i], dst_layout, immediate_flush) != OK) {
-				free_rid(id);
+				if (render_thread_id == Thread::get_caller_id()) {
+					free_rid(id);
+				} else {
+					MutexLock lock(pending_async_free_mutex);
+					pending_async_free_rids.push_back(id);
+				}
 				return RID();
 			}
 		}
@@ -9186,11 +9191,27 @@ uint64_t RenderingDevice::get_memory_usage(MemoryType p_type) const {
 	}
 }
 
+void RenderingDevice::_drain_pending_async_frees() {
+	LocalVector<RID> to_free;
+	{
+		MutexLock lock(pending_async_free_mutex);
+		if (pending_async_free_rids.is_empty()) {
+			return;
+		}
+		to_free = std::move(pending_async_free_rids);
+		pending_async_free_rids.clear();
+	}
+	for (const RID &rid : to_free) {
+		_free_internal(rid);
+	}
+}
+
 void RenderingDevice::_begin_frame(bool p_presented, bool p_mid_frame) {
 	GodotProfileZoneGroupedFirst(_profile_zone, "_stall_for_frame");
 	// Before writing to this frame, wait for it to be finished.
 	const bool finish_downloads_last = frame_end_thread.pending;
 	_stall_for_frame(frame, !finish_downloads_last);
+	_drain_pending_async_frees();
 
 	if (command_pool_reset_enabled) {
 		GodotProfileZoneGrouped(_profile_zone, "driver->command_pool_reset");
@@ -9680,6 +9701,7 @@ void RenderingDevice::_flush_and_stall_for_all_frames(bool p_begin_frame) {
 		_begin_frame(false, true);
 	} else {
 		_stall_for_frame(frame);
+		_drain_pending_async_frees();
 	}
 }
 
@@ -10411,6 +10433,9 @@ void RenderingDevice::finalize() {
 
 	// Delete everything the graph has created.
 	draw_graph.finalize();
+
+	// Drain any failed async texture allocations before leak reporting and resource teardown.
+	_drain_pending_async_frees();
 
 	// Free all resources.
 	_free_rids(render_pipeline_owner, "Pipeline");
