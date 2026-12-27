@@ -1877,6 +1877,22 @@ void ParticlesStorage::particles_collision_free(RID p_rid) {
 	particles_collision_owner.free(p_rid);
 }
 
+static Size2i _particles_collision_get_heightfield_size(const Vector3 &p_extents, RSE::ParticlesCollisionHeightfieldResolution p_resolution) {
+	const int resolutions[RSE::PARTICLES_COLLISION_HEIGHTFIELD_RESOLUTION_MAX] = { 256, 512, 1024, 2048, 4096, 8192 };
+	int res = resolutions[p_resolution];
+	Size2i size;
+	if (MAX(p_extents.x, p_extents.z) <= 0.0f) {
+		size = Size2i(res, res);
+	} else if (p_extents.x > p_extents.z) {
+		size.x = res;
+		size.y = int32_t(p_extents.z / p_extents.x * size.x);
+	} else {
+		size.y = res;
+		size.x = int32_t(p_extents.x / p_extents.z * size.y);
+	}
+	return size.maxi(1);
+}
+
 RID ParticlesStorage::particles_collision_get_heightfield_framebuffer(RID p_particles_collision) const {
 	ParticlesCollision *particles_collision = particles_collision_owner.get_or_null(p_particles_collision);
 	ERR_FAIL_NULL_V(particles_collision, RID());
@@ -1884,19 +1900,7 @@ RID ParticlesStorage::particles_collision_get_heightfield_framebuffer(RID p_part
 
 	if (particles_collision->heightfield_texture == RID()) {
 		//create
-		const int resolutions[RSE::PARTICLES_COLLISION_HEIGHTFIELD_RESOLUTION_MAX] = { 256, 512, 1024, 2048, 4096, 8192 };
-		int res = resolutions[particles_collision->heightfield_resolution];
-		Size2i size;
-		if (MAX(particles_collision->extents.x, particles_collision->extents.z) <= 0.0f) {
-			size = Size2i(res, res);
-		} else if (particles_collision->extents.x > particles_collision->extents.z) {
-			size.x = res;
-			size.y = int32_t(particles_collision->extents.z / particles_collision->extents.x * size.x);
-		} else {
-			size.y = res;
-			size.x = int32_t(particles_collision->extents.x / particles_collision->extents.z * size.y);
-		}
-		size = size.maxi(1);
+		Size2i size = _particles_collision_get_heightfield_size(particles_collision->extents, particles_collision->heightfield_resolution);
 
 		RD::TextureFormat tf;
 		tf.format = RD::DATA_FORMAT_D32_SFLOAT;
@@ -1970,6 +1974,15 @@ void ParticlesStorage::particles_collision_set_box_extents(RID p_particles_colli
 	ERR_FAIL_NULL(particles_collision);
 
 	particles_collision->extents = p_extents;
+	if (particles_collision->type == RSE::PARTICLES_COLLISION_TYPE_HEIGHTFIELD_COLLIDE && particles_collision->heightfield_texture.is_valid()) {
+		Size2i size = _particles_collision_get_heightfield_size(particles_collision->extents, particles_collision->heightfield_resolution);
+		if (size != particles_collision->heightfield_fb_size) {
+			RD::get_singleton()->free_rid(particles_collision->heightfield_texture);
+			particles_collision->heightfield_texture = RID();
+			particles_collision->heightfield_fb = RID();
+			particles_collision->heightfield_fb_size = Size2i();
+		}
+	}
 	particles_collision->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_AABB);
 }
 
