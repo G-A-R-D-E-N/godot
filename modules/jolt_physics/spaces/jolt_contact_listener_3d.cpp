@@ -304,14 +304,17 @@ bool JoltContactListener3D::_try_add_debug_contacts(const JPH::Body &p_body1, co
 		exchanged = debug_contact_count.compare_exchange_weak(current_count, new_count, std::memory_order_release, std::memory_order_relaxed);
 	} while (!exchanged);
 
-	for (int i = 0; i < additional_pairs; ++i) {
-		const int pair_index = current_count + i * 2;
+	if (additional_pairs > 0) {
+		Vector3 *debug_contacts_ptr = debug_contacts.ptrw();
+		for (int i = 0; i < additional_pairs; ++i) {
+			const int pair_index = current_count + i * 2;
 
-		const JPH::RVec3 point_on_1 = p_manifold.GetWorldSpaceContactPointOn1((JPH::uint)i);
-		const JPH::RVec3 point_on_2 = p_manifold.GetWorldSpaceContactPointOn2((JPH::uint)i);
+			const JPH::RVec3 point_on_1 = p_manifold.GetWorldSpaceContactPointOn1((JPH::uint)i);
+			const JPH::RVec3 point_on_2 = p_manifold.GetWorldSpaceContactPointOn2((JPH::uint)i);
 
-		debug_contacts.write[pair_index + 0] = to_godot(point_on_1);
-		debug_contacts.write[pair_index + 1] = to_godot(point_on_2);
+			debug_contacts_ptr[pair_index + 0] = to_godot(point_on_1);
+			debug_contacts_ptr[pair_index + 1] = to_godot(point_on_2);
+		}
 	}
 
 	return true;
@@ -344,18 +347,21 @@ bool JoltContactListener3D::_try_add_debug_contacts(const JPH::Body &p_soft_body
 		exchanged = debug_contact_count.compare_exchange_weak(current_count, new_count, std::memory_order_release, std::memory_order_relaxed);
 	} while (!exchanged);
 
-	int contact_index = current_count;
-
-	for (const JPH::SoftBodyVertex &vertex : p_manifold.GetVertices()) {
-		if (!p_manifold.HasContact(vertex)) {
-			continue;
-		}
-
+	if (additional_contacts > 0) {
 		const JPH::RMat44 body_com_transform = p_soft_body.GetCenterOfMassTransform();
-		const JPH::Vec3 local_contact_point = p_manifold.GetLocalContactPoint(vertex);
-		const JPH::RVec3 contact_point = body_com_transform * local_contact_point;
+		Vector3 *debug_contacts_ptr = debug_contacts.ptrw();
+		int contact_index = current_count;
 
-		debug_contacts.write[contact_index++] = to_godot(contact_point);
+		for (const JPH::SoftBodyVertex &vertex : p_manifold.GetVertices()) {
+			if (!p_manifold.HasContact(vertex)) {
+				continue;
+			}
+
+			const JPH::Vec3 local_contact_point = p_manifold.GetLocalContactPoint(vertex);
+			const JPH::RVec3 contact_point = body_com_transform * local_contact_point;
+
+			debug_contacts_ptr[contact_index++] = to_godot(contact_point);
+		}
 	}
 
 	return true;

@@ -596,10 +596,12 @@ RID RenderForwardMobile::_setup_render_pass_uniform_set(RenderListType p_render_
 	/* we have limited ability to keep textures like this so we're moving this to a set we change before drawing geometry and just pushing the needed texture in */
 	{
 		Vector<RID> textures;
-		textures.resize(scene_state.max_lightmaps * 2);
+		const uint32_t lightmap_tex_count = scene_state.max_lightmaps * 2;
+		textures.resize(lightmap_tex_count);
+		RID *textures_ptr = lightmap_tex_count > 0 ? textures.ptrw() : nullptr;
 
 		RID default_tex = texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_WHITE);
-		for (uint32_t i = 0; i < scene_state.max_lightmaps * 2; i++) {
+		for (uint32_t i = 0; i < lightmap_tex_count; i++) {
 			uint32_t current_lightmap_index = i < scene_state.max_lightmaps ? i : i - scene_state.max_lightmaps;
 
 			if (p_render_data && current_lightmap_index < p_render_data->lightmaps->size()) {
@@ -616,12 +618,12 @@ RID RenderForwardMobile::_setup_render_pass_uniform_set(RenderListType p_render_
 
 				if (texture.is_valid()) {
 					RID rd_texture = texture_storage->texture_get_rd_texture(texture);
-					textures.write[i] = rd_texture;
+					textures_ptr[i] = rd_texture;
 					continue;
 				}
 			}
 
-			textures.write[i] = default_tex;
+			textures_ptr[i] = default_tex;
 		}
 		RD::Uniform u(RD::UNIFORM_TYPE_TEXTURE, 6, textures);
 		uniforms.push_back(u);
