@@ -317,8 +317,8 @@ Variant Resource::_duplicate_recursive(const Variant &p_variant, const Duplicate
 				}
 			}
 			if (should_duplicate) {
-				if (thread_duplicate_remap_cache->has(sr)) {
-					return thread_duplicate_remap_cache->get(sr);
+				if (const Ref<Resource> *cached = thread_duplicate_remap_cache->getptr(sr)) {
+					return *cached;
 				} else {
 					const Ref<Resource> &dupe = p_params.local_scene
 							? sr->duplicate_for_local_scene(p_params.local_scene, *thread_duplicate_remap_cache)
@@ -504,7 +504,7 @@ void Resource::configure_for_local_scene(Node *p_for_scene, DuplicateRemapCacheT
 		HashSet<Ref<Resource>> sub_resources;
 		_find_sub_resources(p, sub_resources);
 
-		for (Ref<Resource> sr : sub_resources) {
+		for (const Ref<Resource> &sr : sub_resources) {
 			if (sr->is_local_to_scene()) {
 				if (!p_remap_cache.has(sr)) {
 					sr->configure_for_local_scene(p_for_scene, p_remap_cache);
@@ -718,14 +718,15 @@ void Resource::set_resource_id_for_path(const String &p_referrer_path, const Str
 String Resource::get_id_for_path(const String &p_referrer_path) const {
 #ifdef TOOLS_ENABLED
 	ResourceCache::path_cache_lock.read_lock();
-	if (ResourceCache::resource_path_cache[p_referrer_path].has(get_path())) {
-		String result = ResourceCache::resource_path_cache[p_referrer_path][get_path()];
-		ResourceCache::path_cache_lock.read_unlock();
-		return result;
-	} else {
-		ResourceCache::path_cache_lock.read_unlock();
-		return "";
+	if (const HashMap<String, String> *inner = ResourceCache::resource_path_cache.getptr(p_referrer_path)) {
+		if (const String *id = inner->getptr(get_path())) {
+			String result = *id;
+			ResourceCache::path_cache_lock.read_unlock();
+			return result;
+		}
 	}
+	ResourceCache::path_cache_lock.read_unlock();
+	return "";
 #else
 	return "";
 #endif
@@ -879,6 +880,7 @@ void ResourceCache::get_cached_resources(List<Ref<Resource>> *p_resources) {
 	LocalVector<String> to_remove;
 
 	LocalVector<Pair<String, Resource *>> entries;
+	entries.reserve(resources.size());
 	for (const KeyValue<String, Resource *> &E : resources) {
 		entries.push_back(Pair<String, Resource *>(E.key, E.value));
 	}

@@ -55,6 +55,7 @@ Vector<SharedObject> GDExtensionLibraryLoader::find_extension_dependencies(const
 
 			if (all_tags_met) {
 				Dictionary dependency_value = p_config->get_value("dependencies", dependency);
+				dependencies_shared_objects.reserve(dependency_value.size());
 				for (const Variant *key = dependency_value.next(nullptr); key; key = dependency_value.next(key)) {
 					String dependency_path = *key;
 					String target_path = dependency_value[*key];
@@ -191,6 +192,7 @@ Error GDExtensionLibraryLoader::open_library(const String &p_path) {
 
 	Vector<String> abs_dependencies_paths;
 	if (!library_dependencies.is_empty()) {
+		abs_dependencies_paths.reserve(library_dependencies.size());
 		for (const SharedObject &dependency : library_dependencies) {
 			abs_dependencies_paths.push_back(ProjectSettings::get_singleton()->globalize_path(dependency.path));
 		}
