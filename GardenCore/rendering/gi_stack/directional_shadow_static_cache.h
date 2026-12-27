@@ -62,11 +62,11 @@ struct ShadowStaticCacheOverride {
 	RID copy_to_tex;
 	bool force_dual_paraboloid = false;
 	int transform_pass = -1;
-	Rect2i tiles;
+	Rect2i tiles = {};
 	uint64_t copy_tiles = UINT64_MAX;
 	bool copy_together = false;
 	bool one_zone = false;
-	KeptShadowTiles kept_tiles;
+	KeptShadowTiles kept_tiles = {};
 };
 
 struct StaticShadowInvalidationLog;
