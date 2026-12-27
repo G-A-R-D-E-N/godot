@@ -65,7 +65,7 @@ void main() {
 			mean_c += v;
 		}
 	}
-	mean_c /= 16.0;
+	mean_c *= (1.0 / 16.0);
 
 	mat4 cov = mat4(0.0);
 	for (int i = 0; i < 16; i++) {
@@ -79,9 +79,9 @@ void main() {
 	vec4 axis = vec4(0.5);
 	for (int it = 0; it < 4; it++) {
 		vec4 na = cov * axis;
-		float len = length(na);
-		if (len <= 1e-6) break;
-		axis = na / len;
+		float len2 = dot(na, na);
+		if (len2 <= 1e-12) break;
+		axis = na * inversesqrt(len2);
 	}
 
 	float min_t = 1e30;
@@ -99,19 +99,23 @@ void main() {
 	uvec4 q0 = (ep0 & 0xFEu) | p0;
 	uvec4 q1 = (ep1 & 0xFEu) | p1;
 
+	vec4 pal[16];
+	for (uint k = 0u; k < 16u; k++) {
+		uint w = WEIGHTS4[k];
+		pal[k] = vec4(
+			float(bc7_interp(q0.r, q1.r, w)),
+			float(bc7_interp(q0.g, q1.g, w)),
+			float(bc7_interp(q0.b, q1.b, w)),
+			float(bc7_interp(q0.a, q1.a, w))
+		);
+	}
+
 	uint idx[16];
 	for (int i = 0; i < 16; i++) {
 		float best_d = 1e30;
 		uint best_k = 0u;
 		for (uint k = 0u; k < 16u; k++) {
-			uint w = WEIGHTS4[k];
-			vec4 cand = vec4(
-				float(bc7_interp(q0.r, q1.r, w)),
-				float(bc7_interp(q0.g, q1.g, w)),
-				float(bc7_interp(q0.b, q1.b, w)),
-				float(bc7_interp(q0.a, q1.a, w))
-			);
-			vec4 diff = tex[i] - cand;
+			vec4 diff = tex[i] - pal[k];
 			float d2 = dot(diff, diff);
 			if (d2 < best_d) { best_d = d2; best_k = k; }
 		}
