@@ -354,7 +354,8 @@ bool VisbufPass::has_fine_step(Placements *r_used, const Transform3D &p_xform, R
 	const VisbufStepChooser::View &view = singleton->step_view;
 	const Vector3 camera(view.camera[0], view.camera[1], view.camera[2]);
 	const real_t distance = camera.distance_to(camera.clamp(p_box.position, p_box.position + p_box.size));
-	bool is_fine = p_tree_error <= 0.0f || (p_multimesh.is_null() && p_tree_error * MAX(Math::abs(p_scale), 1e-4f) <= distance * view.error_per_meter);
+	const real_t lod_distance = view.orthogonal ? real_t(1.0) : distance;
+	bool is_fine = p_tree_error <= 0.0f || (p_multimesh.is_null() && p_tree_error * MAX(Math::abs(p_scale), 1e-4f) <= lod_distance * view.error_per_meter);
 	const bool notes_use = r_used && pool->collects_step_uses();
 	if (is_fine && !notes_use) {
 		return true;
@@ -378,7 +379,7 @@ bool VisbufPass::has_fine_step(Placements *r_used, const Transform3D &p_xform, R
 	if (p_multimesh.is_valid() && !xforms) {
 		return true;
 	}
-	if (xforms && r_used && singleton->_update_placements(*r_used, p_xform, p_multimesh) && p_tree_error * r_used->largest_scale <= (float(distance) - copies.sphere[3] * r_used->largest_scale) * view.error_per_meter) {
+	if (xforms && r_used && singleton->_update_placements(*r_used, p_xform, p_multimesh) && p_tree_error * r_used->largest_scale <= (view.orthogonal ? 1.0f : (float(distance) - copies.sphere[3] * r_used->largest_scale)) * view.error_per_meter) {
 		return true;
 	}
 	is_fine = true;

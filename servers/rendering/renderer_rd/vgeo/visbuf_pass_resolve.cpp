@@ -335,6 +335,7 @@ void VisbufPass::begin_live_frame(const RenderDataRD *p_render_data, bool p_lead
 	for (int axis = 0; axis < 3; axis++) {
 		step_view.camera[axis] = float(p_render_data->scene_data->cam_transform.origin[axis]);
 	}
+	step_view.orthogonal = p_render_data->scene_data->cam_projection.is_orthogonal();
 	step_view.error_per_meter = MAX(get_lod_error_px(), 0.0f) / MAX(_get_proj_scale_y(p_render_data, p_render_data->render_buffers->get_internal_size()), 1e-4f);
 	VisbufGeometryPool *pool = VisbufGeometryPool::get_singleton_if_exists();
 	if (p_leads && pool && pool->get_step_chooser()) {
