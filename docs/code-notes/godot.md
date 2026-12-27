@@ -1,5 +1,17 @@
 # Godot code notes
 
+### `servers/rendering/renderer_rd/shader_rd.cpp:ShaderRD::version_free`
+
+The separately allocated mutex stays locked through version destruction. Save its pointer before freeing the RID so unlocking and deleting it never reads the destroyed version.
+
+### `servers/rendering/renderer_rd/environment/sky.cpp:SkyRD::setup_sky` and `SkyRD::update_res_buffers`
+
+Both light arrays start zeroed. After each upload, the swap leaves the uploaded lights in `last_frame_directional_lights`. Unchanged frames keep that array in place. Half-resolution rendering compares it with the previous draw stored in `half_res_temporal`.
+
+### `drivers/vulkan/vulkan_dxgi_present.cpp:VulkanDxgiPresent::~VulkanDxgiPresent`
+
+Failed initialization and normal shutdown both destroy the presenter. Destroying `Data` releases its COM references before the presenter unloads D3D11 and DXGI.
+
 ### `modules/mono/glue/GodotSharp/GodotSharp/Core/DisposablesTracker.cs:OnGodotShuttingDownImpl`
 
 Shutdown closes native-finalizer admission after the initial drain, retains tracked wrappers through the sweep, and waits for admitted native calls before teardown. Replacements created synchronously by an admitted finalizer remain pending until that call returns. Registrations made by unrelated threads after the final tracker snapshot are not covered; the previous snapshot-based sweep had the same limitation. A permanently stalled disposal owner or admitted native call can prevent shutdown from finishing because returning while it can still touch native state would be unsafe.
