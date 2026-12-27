@@ -344,7 +344,7 @@ uint32_t RayScene::_emitter_room_at(const Vector3 &p_position) const {
 void RayScene::_update_triangle_emitters(const LocalVector<TriangleEmitterSource> &p_sources, const LocalVector<uint32_t> &p_order) {
 	triangle_emitters.clear();
 	_refresh_emitter_room_grid();
-	const int64_t emitter_filter = int64_t(GLOBAL_GET("rendering/global_illumination/ray_scene/emitter_instance"));
+	const int64_t emitter_filter = int64_t(GLOBAL_GET_CACHED(int, "rendering/global_illumination/ray_scene/emitter_instance"));
 	bool capped = false;
 	for (const TriangleEmitterSource &source : p_sources) {
 		const MeshEntry *mesh = meshes.getptr(source.mesh);

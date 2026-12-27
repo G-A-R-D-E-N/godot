@@ -448,7 +448,7 @@ void RayScene::_rebuild_tlas(LocalVector<BuildPrimitive> &r_primitives, uint32_t
 		tlas_instance_order[idx] = i;
 		ordered[i] = instances[idx];
 	}
-	if (!ray_scene_instance_table_printed && GLOBAL_GET("rendering/global_illumination/ray_scene/print_instances")) {
+	if (!ray_scene_instance_table_printed && GLOBAL_GET_CACHED(bool, "rendering/global_illumination/ray_scene/print_instances")) {
 		ray_scene_instance_table_printed = true;
 		for (uint32_t order_index = 0; order_index < r_primitives.size(); order_index++) {
 			const uint32_t source_index = r_primitives[order_index].index;

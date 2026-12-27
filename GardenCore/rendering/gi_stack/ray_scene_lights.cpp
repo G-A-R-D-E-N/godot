@@ -67,7 +67,7 @@ void RayScene::pack_shape(RSE::LightType p_type, const Basis &p_basis, const Vec
 	}
 }
 
-void RayScene::_pack_light(RID p_light_instance, bool p_physical_units, float p_exposure, uint32_t p_limit, LocalVector<Light> &r_lights, LocalVector<RID> *r_ids) {
+void RayScene::_pack_light(RID p_light_instance, bool p_physical_units, float p_exposure, uint32_t p_limit, LocalVector<Light> &r_lights, LocalVector<RID> *r_ids, const Vector3 *p_debug_near, float p_debug_radius) {
 	LightStorage *light_storage = LightStorage::get_singleton();
 	if (!light_storage->owns_light_instance(p_light_instance)) {
 		return;
@@ -120,14 +120,11 @@ void RayScene::_pack_light(RID p_light_instance, bool p_physical_units, float p_
 	dinfo.casts_shadow = light_storage->light_has_shadow(light) || light_storage->light_is_direct_owned(light);
 	dinfo.shell_count = type != RSE::LIGHT_DIRECTIONAL ? light_storage->light_get_direct_shells(light, dinfo.shell_instance, dinfo.shell_surface, 4) : 0;
 	direct_energy_by_pad[packed.pad] = dinfo;
-	{
+	if (p_debug_near != nullptr) {
 		static HashSet<RID> lamp_near_printed;
-		const Variant debug_near = ProjectSettings::get_singleton()->get_setting("rendering/global_illumination/ray_scene/debug_emitters_near", Variant());
-		if (debug_near.get_type() == Variant::VECTOR3 && !lamp_near_printed.has(p_light_instance)) {
-			const Vector3 near_world = debug_near;
-			const float radius = float(ProjectSettings::get_singleton()->get_setting("rendering/global_illumination/ray_scene/debug_emitters_radius", 8.0));
-			const float distance = transform.origin.distance_to(near_world);
-			if (distance <= radius) {
+		if (!lamp_near_printed.has(p_light_instance)) {
+			const float distance = transform.origin.distance_to(*p_debug_near);
+			if (distance <= p_debug_radius) {
 				lamp_near_printed.insert(p_light_instance);
 				print_line(vformat("LAMP_NEAR type %d distance %.2f world %s intensity_lm %.2f energy %.4f indirect %.4f color %.3f %.3f %.3f range %.2f cull_mask %d", int(type), distance, transform.origin, light_storage->light_get_param(light, RSE::LIGHT_PARAM_INTENSITY), light_storage->light_get_param(light, RSE::LIGHT_PARAM_ENERGY), light_storage->light_get_param(light, RSE::LIGHT_PARAM_INDIRECT_ENERGY), color.r, color.g, color.b, light_storage->light_get_param(light, RSE::LIGHT_PARAM_RANGE), int(light_storage->light_get_cull_mask(light))));
 			}

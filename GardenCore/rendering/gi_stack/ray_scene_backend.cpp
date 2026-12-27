@@ -174,6 +174,7 @@ void RayScene::_hw_free() {
 	hw_usable.clear();
 	hw_skinned_instances.clear();
 	hw_group_count = 0;
+	hw_blend_counted = false;
 	memset(hw_groups, 0, sizeof(hw_groups));
 	for (KeyValue<RID, MeshEntry> &entry : meshes) {
 		entry.value.hw_generation = 0;
@@ -197,6 +198,7 @@ void RayScene::_hw_assembled() {
 		entry.value.hw_region = 0;
 	}
 	hw_remap_dirty = true;
+	hw_blend_counted = false;
 }
 
 void RayScene::refuse_hardware(const String &p_reason) {
@@ -500,7 +502,7 @@ void RayScene::_hw_instance(RID p_mesh_rid, MeshEntry &r_mesh, uint64_t p_materi
 	hw_usable.push_back(usable ? 1 : 0);
 }
 
-void RayScene::_hw_update(const LocalVector<BuildPrimitive> &p_primitives, bool p_rebuilt) {
+void RayScene::_hw_update(const LocalVector<BuildPrimitive> &p_primitives, bool p_rebuilt, bool p_materials_changed) {
 	if (p_rebuilt) {
 		hw_order.resize(p_primitives.size());
 		for (uint32_t j = 0; j < p_primitives.size(); j++) {
@@ -533,19 +535,22 @@ void RayScene::_hw_update(const LocalVector<BuildPrimitive> &p_primitives, bool 
 		hw_remap_dirty = true;
 	}
 
-	uint32_t blend_instances = 0;
-	for (uint32_t i = 0; i < instances.size(); i++) {
-		const uint32_t end = i + 1 < instances.size() ? instances[i + 1].material_offset : materials.size();
-		for (uint32_t m = instances[i].material_offset; m < end; m++) {
-			if (materials[m].flags & MATERIAL_FLAG_BLEND) {
-				blend_instances++;
-				break;
+	if (p_rebuilt || p_materials_changed || !hw_blend_counted) {
+		uint32_t blend_instances = 0;
+		for (uint32_t i = 0; i < instances.size(); i++) {
+			const uint32_t end = i + 1 < instances.size() ? instances[i + 1].material_offset : materials.size();
+			for (uint32_t m = instances[i].material_offset; m < end; m++) {
+				if (materials[m].flags & MATERIAL_FLAG_BLEND) {
+					blend_instances++;
+					break;
+				}
 			}
 		}
-	}
-	if (hw_remap[HW_BLEND_INSTANCES] != blend_instances) {
-		hw_remap[HW_BLEND_INSTANCES] = blend_instances;
-		hw_remap_dirty = true;
+		if (hw_remap[HW_BLEND_INSTANCES] != blend_instances) {
+			hw_remap[HW_BLEND_INSTANCES] = blend_instances;
+			hw_remap_dirty = true;
+		}
+		hw_blend_counted = true;
 	}
 
 	if (hw_remap_dirty) {

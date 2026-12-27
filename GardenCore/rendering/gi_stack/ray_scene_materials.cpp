@@ -580,7 +580,7 @@ String RayScene::alpha_shader_defines() {
 		return String();
 	}
 	String defines = "\n#define RAY_SCENE_ALPHA\n";
-	if (int(GLOBAL_GET("rendering/global_illumination/ray_scene/alpha_mode")) == 1) {
+	if (GLOBAL_GET_CACHED(int, "rendering/global_illumination/ray_scene/alpha_mode") == 1) {
 		defines += "\n#define RAY_SCENE_ALPHA_THRESHOLD\n";
 	}
 	return defines;
