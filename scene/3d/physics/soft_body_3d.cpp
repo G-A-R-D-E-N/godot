@@ -311,6 +311,9 @@ void SoftBody3D::_notification(int p_what) {
 		case NOTIFICATION_EXIT_WORLD: {
 			_clear_rejected_mesh();
 			PhysicsServer3D::get_singleton()->soft_body_set_space(physics_rid, RID());
+			if (RS::get_singleton()->is_connected("frame_pre_draw", callable_mp(this, &SoftBody3D::_draw_soft_mesh))) {
+				RS::get_singleton()->disconnect("frame_pre_draw", callable_mp(this, &SoftBody3D::_draw_soft_mesh));
+			}
 		} break;
 
 		case NOTIFICATION_DISABLED: {
@@ -467,6 +470,17 @@ bool validate_soft_body_mesh(const Ref<Mesh> &p_mesh) {
 
 } // namespace
 
+void SoftBody3D::_apply_initial_physics_transform() {
+	PhysicsServer3D::get_singleton()->soft_body_set_transform(physics_rid, get_global_transform());
+
+	set_notify_transform(false);
+	// Required to be top level with Transform at center of world in order to modify RenderingServer only to support custom Transform
+	set_as_top_level(true);
+	set_transform(Transform3D());
+	RS::get_singleton()->instance_set_transform(get_instance(), Transform3D());
+	set_notify_transform(true);
+}
+
 void SoftBody3D::_set_rejected_mesh(const Ref<Mesh> &p_mesh) {
 	if (rejected_mesh == p_mesh) {
 		return;
@@ -518,13 +532,7 @@ void SoftBody3D::_draw_soft_mesh() {
 			last_valid_mesh = mesh;
 			PhysicsServer3D::get_singleton()->soft_body_set_mesh(physics_rid, mesh_rid);
 			if (first_valid_mesh) {
-				PhysicsServer3D::get_singleton()->soft_body_set_transform(physics_rid, get_global_transform());
-
-				set_notify_transform(false);
-				// Required to be top level with Transform at center of world in order to modify RenderingServer only to support custom Transform
-				set_as_top_level(true);
-				set_transform(Transform3D());
-				set_notify_transform(true);
+				_apply_initial_physics_transform();
 			}
 		}
 	}
@@ -577,6 +585,7 @@ void SoftBody3D::_prepare_physics_server() {
 	if (mesh.is_valid() && (is_enabled() || (disable_mode != DISABLE_MODE_REMOVE))) {
 		RID mesh_rid = mesh->get_rid();
 		bool mesh_ready = (owned_mesh == mesh_rid);
+		bool first_valid_mesh = false;
 		if (!mesh_ready) {
 			if (!validate_soft_body_mesh(mesh)) {
 				if (last_valid_mesh.is_valid()) {
@@ -589,6 +598,7 @@ void SoftBody3D::_prepare_physics_server() {
 				}
 			} else {
 				_clear_rejected_mesh();
+				first_valid_mesh = !owned_mesh.is_valid();
 				_become_mesh_owner();
 				mesh_rid = mesh->get_rid();
 				last_valid_mesh = mesh;
@@ -599,6 +609,9 @@ void SoftBody3D::_prepare_physics_server() {
 		}
 		if (mesh_ready) {
 			PhysicsServer3D::get_singleton()->soft_body_set_mesh(physics_rid, mesh_rid);
+			if (first_valid_mesh) {
+				_apply_initial_physics_transform();
+			}
 		} else {
 			PhysicsServer3D::get_singleton()->soft_body_set_mesh(physics_rid, RID());
 		}

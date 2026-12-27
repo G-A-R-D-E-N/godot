@@ -113,6 +113,7 @@ private:
 
 	void _prepare_physics_server();
 	void _become_mesh_owner();
+	void _apply_initial_physics_transform();
 	void _set_rejected_mesh(const Ref<Mesh> &p_mesh);
 	void _clear_rejected_mesh();
 	void _on_rejected_mesh_changed();
