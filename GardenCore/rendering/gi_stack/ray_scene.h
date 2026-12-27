@@ -738,10 +738,6 @@ private:
 	EmitterInputs emitter_inputs;
 	EmitterInputs emitter_inputs_scratch;
 	MovedState moved_state;
-	uint64_t change_checks = 0;
-	uint64_t change_check_errors = 0;
-	uint64_t emitter_builds = 0;
-	uint64_t emitter_builds_skipped = 0;
 	LocalVector<PlacedInstance> placed_instances;
 
 	struct EmitterRoomGrid {
@@ -850,7 +846,6 @@ private:
 	void _update_triangle_emitters(const LocalVector<TriangleEmitterSource> &p_sources, const LocalVector<uint32_t> &p_order);
 	void _gather_emitter_inputs(const LocalVector<TriangleEmitterSource> &p_sources, const LocalVector<uint32_t> &p_order, EmitterInputs &r_inputs) const;
 	bool _only_changes() const;
-	void _check_emitters(const LocalVector<TriangleEmitterSource> &p_sources, const LocalVector<uint32_t> &p_order);
 	bool _emitter_inputs_changed(const LocalVector<TriangleEmitterSource> &p_sources, const LocalVector<uint32_t> &p_order);
 	void _refresh_emitter_room_grid();
 	void _poll_room_grid();

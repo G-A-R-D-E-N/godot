@@ -81,38 +81,15 @@ bool RayScene::_only_changes() const {
 	return GLOBAL_GET_CACHED(bool, "rendering/global_illumination/ray_scene/update_only_changes");
 }
 
-void RayScene::_check_emitters(const LocalVector<TriangleEmitterSource> &p_sources, const LocalVector<uint32_t> &p_order) {
-	const LocalVector<TriangleEmitter> kept(triangle_emitters);
-	const LocalVector<uint32_t> kept_rooms(emitter_room_starts);
-	const uint32_t kept_count = triangle_emitter_count;
-	_update_triangle_emitters(p_sources, p_order);
-	change_checks++;
-	const bool same = kept_count == triangle_emitter_count && kept.size() == triangle_emitters.size() && kept_rooms.size() == emitter_room_starts.size() &&
-			memcmp(kept.ptr(), triangle_emitters.ptr(), kept.size() * sizeof(TriangleEmitter)) == 0 &&
-			(kept_rooms.is_empty() || memcmp(kept_rooms.ptr(), emitter_room_starts.ptr(), kept_rooms.size() * sizeof(uint32_t)) == 0);
-	if (!same) {
-		change_check_errors++;
-		print_line(vformat("RAYSCENE_CHECK glowing triangles differ: kept %d, full pass %d", kept_count, triangle_emitter_count));
-	}
-	if (change_checks % 500 < 2) {
-		print_line(vformat("RAYSCENE_CHECK checks %d differences %d lists built %d kept %d", change_checks, change_check_errors, emitter_builds, emitter_builds_skipped));
-	}
-}
-
 bool RayScene::_emitter_inputs_changed(const LocalVector<TriangleEmitterSource> &p_sources, const LocalVector<uint32_t> &p_order) {
 	if (!_only_changes()) {
 		return true;
 	}
 	_gather_emitter_inputs(p_sources, p_order, emitter_inputs_scratch);
 	if (triangle_emitters_built && triangle_emitter_buffer.is_valid() && emitter_inputs_scratch == emitter_inputs) {
-		emitter_builds_skipped++;
-		if (GLOBAL_GET_CACHED(bool, "rendering/global_illumination/ray_scene/debug_check_changes")) {
-			_check_emitters(p_sources, p_order);
-		}
 		return false;
 	}
 	SWAP(emitter_inputs, emitter_inputs_scratch);
-	emitter_builds++;
 	return true;
 }
 
@@ -210,12 +187,6 @@ void RayScene::diff_all_instances(const LocalVector<PlacedInstance> &p_now, cons
 	r_known = current;
 }
 
-static void _count_boxes(const LocalVector<AABB> &p_boxes, uint32_t p_from, HashMap<uint32_t, int32_t> &r_counts, int32_t p_step) {
-	for (uint32_t i = p_from; i < p_boxes.size(); i++) {
-		r_counts[hash_murmur3_buffer(&p_boxes[i], sizeof(AABB))] += p_step;
-	}
-}
-
 void RayScene::collect_moved_instances(LocalVector<AABB> &r_moved) {
 	r_moved.clear();
 	MutexLock lock(mesh_mutex);
@@ -225,35 +196,16 @@ void RayScene::collect_moved_instances(LocalVector<AABB> &r_moved) {
 	if (moved_state.signature == instance_signature) {
 		return;
 	}
-	const bool only_changes = _only_changes();
-	const bool check = only_changes && GLOBAL_GET_CACHED(bool, "rendering/global_illumination/ray_scene/debug_check_changes");
-	const uint32_t first = r_moved.size();
-	if (only_changes) {
-		if (!moved_state.placed.is_empty() && moved_state.anchor == anchor) {
+	const bool has_before = moved_state.anchor == anchor;
+	if (_only_changes()) {
+		if (!moved_state.placed.is_empty() && has_before) {
 			diff_placed_instances(moved_state.placed, placed_instances, anchor, r_moved);
 		}
 		moved_state.placed = placed_instances;
-	} else {
-		moved_state.placed.clear();
-	}
-	if (!only_changes || check) {
-		LocalVector<AABB> full;
-		diff_all_instances(placed_instances, anchor, !moved_state.known.is_empty() && moved_state.anchor == anchor, moved_state.known, check ? full : r_moved);
-		if (check) {
-			HashMap<uint32_t, int32_t> counts;
-			_count_boxes(r_moved, first, counts, 1);
-			_count_boxes(full, 0, counts, -1);
-			change_checks++;
-			for (const KeyValue<uint32_t, int32_t> &entry : counts) {
-				if (entry.value != 0) {
-					change_check_errors++;
-					print_line(vformat("RAYSCENE_CHECK moved objects differ: %d boxes against %d of the full pass", r_moved.size() - first, full.size()));
-					break;
-				}
-			}
-		}
-	} else {
 		moved_state.known.clear();
+	} else {
+		diff_all_instances(placed_instances, anchor, !moved_state.known.is_empty() && has_before, moved_state.known, r_moved);
+		moved_state.placed.clear();
 	}
 	moved_state.anchor = anchor;
 	moved_state.signature = instance_signature;
