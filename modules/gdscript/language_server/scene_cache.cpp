@@ -164,11 +164,13 @@ void SceneCache::unload(const String &p_script_path) {
 		script_path_queue.erase(p_script_path);
 	}
 
-	if (!cache.has(p_script_path)) {
+	Node **cached = cache.getptr(p_script_path);
+	if (!cached) {
 		return;
 	}
-	memdelete(cache[p_script_path]);
+	Node *node = *cached;
 	cache.erase(p_script_path);
+	memdelete(node);
 	LOG_LSP("Cache cleared for path:", p_script_path);
 }
 
