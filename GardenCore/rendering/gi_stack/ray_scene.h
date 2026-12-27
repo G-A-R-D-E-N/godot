@@ -437,6 +437,7 @@ private:
 		uint32_t node_offset = 0;
 		uint32_t triangle_offset = 0;
 		AABB aabb;
+		bool has_aabb = false;
 		uint64_t hw_generation = 0;
 		uint64_t hw_split = 0;
 		uint32_t hw_opaque = 0;

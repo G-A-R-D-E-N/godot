@@ -48,6 +48,7 @@ constexpr float ENERGY_BAND_LOW = 0.8f;
 constexpr float ENERGY_BAND_HIGH = 1.25f;
 constexpr float COLOR_TOLERANCE = 0.1f;
 constexpr float RANGE_TOLERANCE = 0.1f;
+constexpr float ATTENUATION_TOLERANCE = 0.1f;
 constexpr float MOVE_SPACING_FRACTION = 0.25f;
 constexpr float SPOT_COS_TURN = 0.98480775f;
 constexpr float SPOT_TOLERANCE = 0.1f;
@@ -113,6 +114,14 @@ bool differs(const Record &p_reference, const RayScene::Light &p_light, const Ve
 		return true;
 	}
 	if (ref.inv_radius > 0.0f && Math::abs(p_light.inv_radius / ref.inv_radius - 1.0f) > RANGE_TOLERANCE) {
+		return true;
+	}
+	if (!Math::is_finite(ref.attenuation) || !Math::is_finite(p_light.attenuation)) {
+		const bool both_nan = Math::is_nan(ref.attenuation) && Math::is_nan(p_light.attenuation);
+		if (!both_nan && ref.attenuation != p_light.attenuation) {
+			return true;
+		}
+	} else if (Math::abs(p_light.attenuation - ref.attenuation) > ATTENUATION_TOLERANCE * MAX(Math::abs(ref.attenuation), 1e-3f)) {
 		return true;
 	}
 	if (p_reference.world.distance_to(p_world) > MOVE_SPACING_FRACTION * spacing) {
