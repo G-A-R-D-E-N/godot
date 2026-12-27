@@ -107,15 +107,17 @@ void MeshletDagCache::_pack_mesh_buffers(const PackedVector3Array &p_positions, 
 	}
 	r_positions.resize(uint32_t(v_count * 3));
 	const Vector3 *vp = p_positions.ptr();
+	float *dst_pos = r_positions.ptr();
 	for (int64_t v = 0; v < v_count; v++) {
-		r_positions[uint32_t(v * 3 + 0)] = float(vp[v].x);
-		r_positions[uint32_t(v * 3 + 1)] = float(vp[v].y);
-		r_positions[uint32_t(v * 3 + 2)] = float(vp[v].z);
+		dst_pos[uint32_t(v * 3 + 0)] = float(vp[v].x);
+		dst_pos[uint32_t(v * 3 + 1)] = float(vp[v].y);
+		dst_pos[uint32_t(v * 3 + 2)] = float(vp[v].z);
 	}
 	r_indices.resize(uint32_t(i_count));
 	const int32_t *ip = p_indices.ptr();
+	uint32_t *dst_idx = r_indices.ptr();
 	for (int64_t i = 0; i < i_count; i++) {
-		r_indices[uint32_t(i)] = ip[i] >= 0 ? uint32_t(ip[i]) : UINT32_MAX;
+		dst_idx[uint32_t(i)] = ip[i] >= 0 ? uint32_t(ip[i]) : UINT32_MAX;
 	}
 }
 
@@ -193,15 +195,17 @@ void MeshletDagCache::_store_memory(uint64_t p_hash, const PackedByteArray &p_bl
 	if (max_memory_entries == 0u) {
 		return;
 	}
-	if (!memory_cache.has(p_hash)) {
+	if (PackedByteArray *existing = memory_cache.getptr(p_hash)) {
+		*existing = p_blob;
+	} else {
 		while (lru_order.size() >= max_memory_entries) {
 			const uint64_t oldest = lru_order[0];
 			lru_order.remove_at(0);
 			memory_cache.erase(oldest);
 		}
 		lru_order.push_back(p_hash);
+		memory_cache.insert(p_hash, p_blob);
 	}
-	memory_cache[p_hash] = p_blob;
 }
 
 void MeshletDagCache::_run_async_job(void *p_userdata) {
@@ -411,9 +415,8 @@ PackedInt32Array MeshletDagCache::evaluate_cut(const PackedByteArray &p_blob, fl
 	LocalVector<uint32_t> cut;
 	dag.evaluate_cut_uniform(p_error_threshold, cut);
 	out.resize(int64_t(cut.size()));
-	int32_t *dst = out.ptrw();
-	for (uint32_t i = 0; i < cut.size(); i++) {
-		dst[i] = int32_t(cut[i]);
+	if (!cut.is_empty()) {
+		memcpy(out.ptrw(), cut.ptr(), cut.size() * sizeof(uint32_t));
 	}
 	return out;
 }
