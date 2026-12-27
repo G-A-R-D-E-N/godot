@@ -100,8 +100,8 @@ layout(push_constant, std430) uniform Params {
 	float firefly_luminance;
 	int history_frames;
 	uint debug_mode;
+	float intensity;
 	int pad;
-	int pad2;
 }
 params;
 
@@ -574,10 +574,11 @@ void main() {
 			float inv_weight_sum = 1.0 / weight_sum;
 			float confidence = confidence_sum * inv_weight_sum;
 			vec3 radiance = hit_weight_sum > 0.0 ? radiance_sum / hit_weight_sum : vec3(0.0);
-			current = vec4(radiance * confidence, confidence);
+			current = vec4(radiance * confidence * params.intensity, confidence);
 			reactive = rejected_sum * inv_weight_sum;
 			vec2 sample_mean = sample_sum * inv_weight_sum;
 			noise = sqrt(max(sample_square_sum * inv_weight_sum - sample_mean * sample_mean, vec2(0.0)) * weight_square_sum) * inv_weight_sum;
+			noise.x *= abs(params.intensity);
 		}
 	}
 

@@ -466,7 +466,7 @@ bool RtgiPass::_process(const Ref<RenderSceneBuffersRD> &p_render_buffers, const
 		p_buffers->last_cut = cut;
 		p_buffers->frames_since_cut = 0;
 	}
-	const bool ssgi_texture = inputs.ssgi_length.is_valid();
+	const bool ssgi_texture = inputs.ssgi_length.is_valid() && cut == CUT_NONE;
 	if (ssgi_texture) {
 		flags |= FRAME_FLAG_SSGI_VALID_TEXTURE;
 	}

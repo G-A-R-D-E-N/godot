@@ -137,6 +137,7 @@ public:
 
 			Projection ssgi_last_frame_projections[RendererSceneRender::MAX_RENDER_VIEWS];
 			Transform3D ssgi_last_frame_transform;
+			float ssgi_last_frame_intensity = 1.0f;
 			bool ssgi_history = false;
 			bool ssil_active = false;
 			bool ssgi_active = false;

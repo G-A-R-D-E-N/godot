@@ -2075,6 +2075,7 @@ void RenderForwardClustered::_process_ssgi(Ref<RenderSceneBuffersRD> p_render_bu
 
 	RendererRD::SSEffects::SSGISettings settings;
 	settings.max_distance = environment_get_ssgi_radius(p_environment);
+	settings.intensity = environment_get_ssgi_intensity(p_environment);
 	settings.exposure = p_exposure;
 	settings.exposure_texture = p_exposure_texture;
 	settings.projections = p_projections;
@@ -2084,9 +2085,11 @@ void RenderForwardClustered::_process_ssgi(Ref<RenderSceneBuffersRD> p_render_bu
 	settings.cur_to_prev = rb_data->ss_effects_data.ssgi_last_frame_transform.affine_inverse() * p_transform;
 	settings.view_to_world = p_transform.basis;
 	settings.frame = uint32_t(RSG::rasterizer->get_frame_number() & 1023);
-	settings.history_valid = rb_data->ss_effects_data.ssgi_history && !p_render_buffers->get_history_discard();
+	const bool intensity_changed = !Math::is_equal_approx(settings.intensity, rb_data->ss_effects_data.ssgi_last_frame_intensity);
+	settings.history_valid = rb_data->ss_effects_data.ssgi_history && !intensity_changed && !p_render_buffers->get_history_discard();
 	settings.debug_mode = get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_SSGI_TERMINATION ? 1 : (get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_SSGI_CONFIDENCE ? 2 : 0);
 	rb_data->ss_effects_data.ssgi_last_frame_transform = p_transform;
+	rb_data->ss_effects_data.ssgi_last_frame_intensity = settings.intensity;
 	rb_data->ss_effects_data.ssgi_history = settings.debug_mode == 0 && GLOBAL_GET_CACHED(bool, "rendering/environment/ssgi/temporal");
 
 	ss_effects->screen_space_gi(p_render_buffers, rb_data->ss_effects_data.ssgi, p_normal_slices, *copy_effects, settings);
@@ -2370,11 +2373,13 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 	if (render_gi) {
 		RENDER_TIMESTAMP("Render GI");
 	}
+	const bool ssgi_intensity_changed = rb_data.is_valid() && p_render_data->environment.is_valid() && !Math::is_equal_approx(environment_get_ssgi_intensity(p_render_data->environment), rb_data->ss_effects_data.ssgi_last_frame_intensity);
+	const bool rtgi_ssgi_eligible = p_use_ssgi && rb_data.is_valid() && ss_effects && rb->has_texture(RB_SCOPE_BOUNCE_SOURCE, RB_SOURCE) && !rb->get_history_discard() && !ssgi_intensity_changed;
 	if (render_gi && p_normal_roughness_slices && p_normal_roughness_slices[0].is_valid() && rb->has_custom_data(RB_SCOPE_DDGI) && RendererRD::RtgiPass::is_enabled()) {
 		RendererRD::RtgiPass::FrameInputs rtgi_inputs;
 		rtgi_inputs.depth = rb->get_depth_texture(0);
 		rtgi_inputs.normal_roughness = p_normal_roughness_slices[0];
-		if (rb_data.is_valid() && rb_data->ss_effects_data.ssgi_history) {
+		if (rtgi_ssgi_eligible && rb_data->ss_effects_data.ssgi_history) {
 			const StringName ssgi_length_name = rb_data->ss_effects_data.ssgi.history_index ? RB_SSR_HISTORY_LENGTH_1 : RB_SSR_HISTORY_LENGTH_0;
 			if (rb->has_texture(RB_SCOPE_SSGI, ssgi_length_name)) {
 				rtgi_inputs.ssgi_length = rb->get_texture_slice(RB_SCOPE_SSGI, ssgi_length_name, 0, 0);

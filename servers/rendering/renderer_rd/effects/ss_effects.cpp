@@ -2762,8 +2762,8 @@ void SSEffects::screen_space_gi(Ref<RenderSceneBuffersRD> p_render_buffers, SSGI
 		push_constant.firefly_luminance = firefly_luminance;
 		push_constant.history_frames = history_frames;
 		push_constant.debug_mode = p_settings.debug_mode;
-		push_constant.pad[0] = 0;
-		push_constant.pad[1] = 0;
+		push_constant.intensity = p_settings.intensity;
+		push_constant.pad = 0;
 
 		thread_local LocalVector<RD::Uniform> uniforms;
 		uniforms.clear();

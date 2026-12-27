@@ -466,19 +466,22 @@ static uint32_t count_touched(const DDGI::Volume &p_volume, const LocalVector<DD
 }
 
 void DDGI::_reset_counts(const Ref<Volume> &p_volume, const Vector3 &p_camera_position) {
-	LocalVector<DDGILightTracker::Box> boxes;
-	DDGILightTracker::take(boxes);
-	if (boxes.is_empty()) {
+	const uint64_t frame = RSG::rasterizer->get_frame_number();
+	if (light_reset_frame != frame) {
+		light_reset_frame = frame;
+		DDGILightTracker::take(light_reset_boxes);
+	}
+	if (light_reset_boxes.is_empty()) {
 		return;
 	}
 	ResetUBO reset = {};
-	reset.count = MIN(uint32_t(boxes.size()), RESET_BOXES);
+	reset.count = MIN(uint32_t(light_reset_boxes.size()), RESET_BOXES);
 	for (uint32_t i = 0; i < reset.count; i++) {
-		const Vector3 relative = boxes[i].center - p_camera_position;
+		const Vector3 relative = light_reset_boxes[i].center - p_camera_position;
 		reset.boxes[i][0] = float(relative.x);
 		reset.boxes[i][1] = float(relative.y);
 		reset.boxes[i][2] = float(relative.z);
-		reset.boxes[i][3] = boxes[i].half;
+		reset.boxes[i][3] = light_reset_boxes[i].half;
 	}
 	RD::get_singleton()->buffer_update(p_volume->reset_ubo, 0, sizeof(ResetUBO), &reset);
 
@@ -487,7 +490,7 @@ void DDGI::_reset_counts(const Ref<Volume> &p_volume, const Vector3 &p_camera_po
 	stats.dispatched += reset.count;
 	if (GLOBAL_GET_CACHED(bool, "rendering/global_illumination/ddgi/light_change_reset_log")) {
 		uint32_t total = 0;
-		const uint32_t touched = count_touched(*p_volume.ptr(), boxes, total);
+		const uint32_t touched = count_touched(*p_volume.ptr(), light_reset_boxes, total);
 		stats.touched += touched;
 		stats.total_probes = total;
 		stats.share_sum += total > 0 ? double(touched) / double(total) : 0.0;
