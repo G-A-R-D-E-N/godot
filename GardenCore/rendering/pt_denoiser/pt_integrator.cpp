@@ -368,7 +368,7 @@ bool PtIntegrator::_allocate_textures(const Size2i &p_size) {
 bool PtIntegrator::sync_buffers(const Size2i &p_size) {
 	config = read_settings();
 	if (!config.enabled) {
-		if (allocated_size != Size2i() || trace_shader != nullptr) {
+		if (has_resources()) {
 			release();
 		}
 		return false;
@@ -384,6 +384,8 @@ bool PtIntegrator::sync_buffers(const Size2i &p_size) {
 	}
 	if (config.restir_pt) {
 		restir.sync_buffers(p_size);
+	} else if (restir.is_ready()) {
+		restir.release_buffers();
 	}
 	return true;
 }
@@ -563,9 +565,6 @@ bool PtIntegrator::_dispatch_denoiser(const FrameInputs &p_inputs) {
 		return false;
 	}
 	if (p_inputs.primary_mv_texture.is_null() || p_inputs.specular_mv_texture.is_null()) {
-		return false;
-	}
-	if (!denoiser.sync_buffers(allocated_size)) {
 		return false;
 	}
 	PtDenoiser::FrameInputs d_in;
