@@ -319,9 +319,10 @@ void CollisionObject2D::remove_shape_owner(uint32_t owner) {
 }
 
 void CollisionObject2D::shape_owner_set_disabled(uint32_t p_owner, bool p_disabled) {
-	ERR_FAIL_COND(!shapes.has(p_owner));
+	RBMap<uint32_t, ShapeData>::Element *E = shapes.find(p_owner);
+	ERR_FAIL_NULL(E);
 
-	ShapeData &sd = shapes[p_owner];
+	ShapeData &sd = E->value();
 	sd.disabled = p_disabled;
 	for (int i = 0; i < sd.shapes.size(); i++) {
 		if (area) {
@@ -333,9 +334,10 @@ void CollisionObject2D::shape_owner_set_disabled(uint32_t p_owner, bool p_disabl
 }
 
 bool CollisionObject2D::is_shape_owner_disabled(uint32_t p_owner) const {
-	ERR_FAIL_COND_V(!shapes.has(p_owner), false);
+	const RBMap<uint32_t, ShapeData>::Element *E = shapes.find(p_owner);
+	ERR_FAIL_NULL_V(E, false);
 
-	return shapes[p_owner].disabled;
+	return E->value().disabled;
 }
 
 void CollisionObject2D::shape_owner_set_one_way_collision(uint32_t p_owner, bool p_enable) {
@@ -343,9 +345,10 @@ void CollisionObject2D::shape_owner_set_one_way_collision(uint32_t p_owner, bool
 		return; //not for areas
 	}
 
-	ERR_FAIL_COND(!shapes.has(p_owner));
+	RBMap<uint32_t, ShapeData>::Element *E = shapes.find(p_owner);
+	ERR_FAIL_NULL(E);
 
-	ShapeData &sd = shapes[p_owner];
+	ShapeData &sd = E->value();
 	sd.one_way_collision = p_enable;
 	for (int i = 0; i < sd.shapes.size(); i++) {
 		PhysicsServer2D::get_singleton()->body_set_shape_as_one_way_collision(rid, sd.shapes[i].index, sd.one_way_collision, sd.one_way_collision_margin, sd.one_way_collision_direction);
@@ -353,9 +356,10 @@ void CollisionObject2D::shape_owner_set_one_way_collision(uint32_t p_owner, bool
 }
 
 bool CollisionObject2D::is_shape_owner_one_way_collision_enabled(uint32_t p_owner) const {
-	ERR_FAIL_COND_V(!shapes.has(p_owner), false);
+	const RBMap<uint32_t, ShapeData>::Element *E = shapes.find(p_owner);
+	ERR_FAIL_NULL_V(E, false);
 
-	return shapes[p_owner].one_way_collision;
+	return E->value().one_way_collision;
 }
 
 void CollisionObject2D::shape_owner_set_one_way_collision_margin(uint32_t p_owner, real_t p_margin) {
@@ -363,9 +367,10 @@ void CollisionObject2D::shape_owner_set_one_way_collision_margin(uint32_t p_owne
 		return; //not for areas
 	}
 
-	ERR_FAIL_COND(!shapes.has(p_owner));
+	RBMap<uint32_t, ShapeData>::Element *E = shapes.find(p_owner);
+	ERR_FAIL_NULL(E);
 
-	ShapeData &sd = shapes[p_owner];
+	ShapeData &sd = E->value();
 	sd.one_way_collision_margin = p_margin;
 	for (int i = 0; i < sd.shapes.size(); i++) {
 		PhysicsServer2D::get_singleton()->body_set_shape_as_one_way_collision(rid, sd.shapes[i].index, sd.one_way_collision, sd.one_way_collision_margin, sd.one_way_collision_direction);
@@ -377,9 +382,10 @@ void CollisionObject2D::shape_owner_set_one_way_collision_direction(uint32_t p_o
 		return; //not for areas
 	}
 
-	ERR_FAIL_COND(!shapes.has(p_owner));
+	RBMap<uint32_t, ShapeData>::Element *E = shapes.find(p_owner);
+	ERR_FAIL_NULL(E);
 
-	ShapeData &sd = shapes[p_owner];
+	ShapeData &sd = E->value();
 	sd.one_way_collision_direction = p_direction.normalized();
 	for (int i = 0; i < sd.shapes.size(); i++) {
 		PhysicsServer2D::get_singleton()->body_set_shape_as_one_way_collision(rid, sd.shapes[i].index, sd.one_way_collision, sd.one_way_collision_margin, sd.one_way_collision_direction);
@@ -387,15 +393,17 @@ void CollisionObject2D::shape_owner_set_one_way_collision_direction(uint32_t p_o
 }
 
 real_t CollisionObject2D::get_shape_owner_one_way_collision_margin(uint32_t p_owner) const {
-	ERR_FAIL_COND_V(!shapes.has(p_owner), 0);
+	const RBMap<uint32_t, ShapeData>::Element *E = shapes.find(p_owner);
+	ERR_FAIL_NULL_V(E, 0);
 
-	return shapes[p_owner].one_way_collision_margin;
+	return E->value().one_way_collision_margin;
 }
 
 Vector2 CollisionObject2D::get_shape_owner_one_way_collision_direction(uint32_t p_owner) const {
-	ERR_FAIL_COND_V(!shapes.has(p_owner), Vector2());
+	const RBMap<uint32_t, ShapeData>::Element *E = shapes.find(p_owner);
+	ERR_FAIL_NULL_V(E, Vector2());
 
-	return shapes[p_owner].one_way_collision_direction;
+	return E->value().one_way_collision_direction;
 }
 
 void CollisionObject2D::get_shape_owners(List<uint32_t> *r_owners) {
@@ -406,17 +414,21 @@ void CollisionObject2D::get_shape_owners(List<uint32_t> *r_owners) {
 
 PackedInt32Array CollisionObject2D::_get_shape_owners() {
 	PackedInt32Array ret;
+	ret.resize(shapes.size());
+	int32_t *w = ret.ptrw();
+	int idx = 0;
 	for (const KeyValue<uint32_t, ShapeData> &E : shapes) {
-		ret.push_back(E.key);
+		w[idx++] = E.key;
 	}
 
 	return ret;
 }
 
 void CollisionObject2D::shape_owner_set_transform(uint32_t p_owner, const Transform2D &p_transform) {
-	ERR_FAIL_COND(!shapes.has(p_owner));
+	RBMap<uint32_t, ShapeData>::Element *E = shapes.find(p_owner);
+	ERR_FAIL_NULL(E);
 
-	ShapeData &sd = shapes[p_owner];
+	ShapeData &sd = E->value();
 
 	sd.xform = p_transform;
 	for (int i = 0; i < sd.shapes.size(); i++) {
@@ -429,22 +441,25 @@ void CollisionObject2D::shape_owner_set_transform(uint32_t p_owner, const Transf
 }
 
 Transform2D CollisionObject2D::shape_owner_get_transform(uint32_t p_owner) const {
-	ERR_FAIL_COND_V(!shapes.has(p_owner), Transform2D());
+	const RBMap<uint32_t, ShapeData>::Element *E = shapes.find(p_owner);
+	ERR_FAIL_NULL_V(E, Transform2D());
 
-	return shapes[p_owner].xform;
+	return E->value().xform;
 }
 
 Object *CollisionObject2D::shape_owner_get_owner(uint32_t p_owner) const {
-	ERR_FAIL_COND_V(!shapes.has(p_owner), nullptr);
+	const RBMap<uint32_t, ShapeData>::Element *E = shapes.find(p_owner);
+	ERR_FAIL_NULL_V(E, nullptr);
 
-	return ObjectDB::get_instance(shapes[p_owner].owner_id);
+	return ObjectDB::get_instance(E->value().owner_id);
 }
 
 void CollisionObject2D::shape_owner_add_shape(uint32_t p_owner, RequiredParam<Shape2D> p_shape) {
-	ERR_FAIL_COND(!shapes.has(p_owner));
+	RBMap<uint32_t, ShapeData>::Element *E = shapes.find(p_owner);
+	ERR_FAIL_NULL(E);
 	EXTRACT_PARAM_OR_FAIL(shape, p_shape);
 
-	ShapeData &sd = shapes[p_owner];
+	ShapeData &sd = E->value();
 	ShapeData::Shape s;
 	s.index = total_subshapes;
 	s.shape = shape;
@@ -459,42 +474,54 @@ void CollisionObject2D::shape_owner_add_shape(uint32_t p_owner, RequiredParam<Sh
 }
 
 int CollisionObject2D::shape_owner_get_shape_count(uint32_t p_owner) const {
-	ERR_FAIL_COND_V(!shapes.has(p_owner), 0);
+	const RBMap<uint32_t, ShapeData>::Element *E = shapes.find(p_owner);
+	ERR_FAIL_NULL_V(E, 0);
 
-	return shapes[p_owner].shapes.size();
+	return E->value().shapes.size();
 }
 
 Ref<Shape2D> CollisionObject2D::shape_owner_get_shape(uint32_t p_owner, int p_shape) const {
-	ERR_FAIL_COND_V(!shapes.has(p_owner), Ref<Shape2D>());
-	ERR_FAIL_INDEX_V(p_shape, shapes[p_owner].shapes.size(), Ref<Shape2D>());
+	const RBMap<uint32_t, ShapeData>::Element *E = shapes.find(p_owner);
+	ERR_FAIL_NULL_V(E, Ref<Shape2D>());
+	const Vector<ShapeData::Shape> &owner_shapes = E->value().shapes;
+	ERR_FAIL_INDEX_V(p_shape, owner_shapes.size(), Ref<Shape2D>());
 
-	return shapes[p_owner].shapes[p_shape].shape;
+	return owner_shapes[p_shape].shape;
 }
 
 int CollisionObject2D::shape_owner_get_shape_index(uint32_t p_owner, int p_shape) const {
-	ERR_FAIL_COND_V(!shapes.has(p_owner), -1);
-	ERR_FAIL_INDEX_V(p_shape, shapes[p_owner].shapes.size(), -1);
+	const RBMap<uint32_t, ShapeData>::Element *E = shapes.find(p_owner);
+	ERR_FAIL_NULL_V(E, -1);
+	const Vector<ShapeData::Shape> &owner_shapes = E->value().shapes;
+	ERR_FAIL_INDEX_V(p_shape, owner_shapes.size(), -1);
 
-	return shapes[p_owner].shapes[p_shape].index;
+	return owner_shapes[p_shape].index;
 }
 
 void CollisionObject2D::shape_owner_remove_shape(uint32_t p_owner, int p_shape) {
-	ERR_FAIL_COND(!shapes.has(p_owner));
-	ERR_FAIL_INDEX(p_shape, shapes[p_owner].shapes.size());
+	RBMap<uint32_t, ShapeData>::Element *owner_E = shapes.find(p_owner);
+	ERR_FAIL_NULL(owner_E);
+	Vector<ShapeData::Shape> &owner_shapes = owner_E->value().shapes;
+	ERR_FAIL_INDEX(p_shape, owner_shapes.size());
 
-	int index_to_remove = shapes[p_owner].shapes[p_shape].index;
+	int index_to_remove = owner_shapes[p_shape].index;
 	if (area) {
 		PhysicsServer2D::get_singleton()->area_remove_shape(rid, index_to_remove);
 	} else {
 		PhysicsServer2D::get_singleton()->body_remove_shape(rid, index_to_remove);
 	}
 
-	shapes[p_owner].shapes.remove_at(p_shape);
+	owner_shapes.remove_at(p_shape);
 
 	for (KeyValue<uint32_t, ShapeData> &E : shapes) {
-		for (int i = 0; i < E.value.shapes.size(); i++) {
-			if (E.value.shapes[i].index > index_to_remove) {
-				E.value.shapes.write[i].index -= 1;
+		const int64_t count = E.value.shapes.size();
+		if (count == 0) {
+			continue;
+		}
+		ShapeData::Shape *shape_bases = E.value.shapes.ptrw();
+		for (int64_t i = 0; i < count; i++) {
+			if (shape_bases[i].index > index_to_remove) {
+				shape_bases[i].index -= 1;
 			}
 		}
 	}
