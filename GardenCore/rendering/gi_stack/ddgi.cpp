@@ -685,6 +685,14 @@ bool DDGI::trace_surfels(const Ref<Volume> &p_volume, const LocalVector<RD::Unif
 	if (!ray_scene || !ray_scene->is_ready() || !_trace_usable(ray_scene)) {
 		return false;
 	}
+	const bool hardware = ray_scene->uses_hardware();
+	PipelineDeferredRD &surfel_pipeline = hardware ? trace_pipelines_hw[TRACE_MODE_SURFELS] : trace_pipelines[TRACE_MODE_SURFELS];
+	if (!surfel_pipeline.get_rid().is_valid()) {
+		if (hardware) {
+			ray_scene->refuse_hardware("the hardware surfel trace pipeline could not be made");
+		}
+		return false;
+	}
 	RD::get_singleton()->draw_command_begin_label("Surfel Trace");
 	_trace(TRACE_MODE_SURFELS, p_volume, p_volume->rays, p_volume->trace_constant, 0, 0, p_indirect_buffer, p_indirect_offset, &p_surfel_uniforms);
 	RD::get_singleton()->draw_command_end_label();
