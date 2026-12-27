@@ -487,8 +487,11 @@ RayScene::CachedMaterial *RayScene::_resolve_cached_material(RID p_material, RID
 	const uint64_t serial = ray_scene_material_change_serial(p_material);
 	CachedMaterial *cached = material_cache.getptr(p_material);
 	if (cached && cached->material_serial == serial) {
-		if (cached->last_used_frame != p_frame) {
-			cached->last_used_frame = p_frame;
+		const uint64_t obs = alpha_store.get_observation_revision();
+		const bool first_this_observation = cached->last_alpha_observation != obs;
+		cached->last_used_frame = p_frame;
+		if (first_this_observation) {
+			cached->last_alpha_observation = obs;
 			for (uint32_t k = 0; k < ALBEDO_SOURCE_MAX; k++) {
 				if ((cached->albedo_source_mask & (1u << k)) != 0u) {
 					albedo_sources[k]++;
@@ -528,6 +531,7 @@ RayScene::CachedMaterial *RayScene::_resolve_cached_material(RID p_material, RID
 	CachedMaterial entry;
 	entry.material_serial = serial;
 	entry.last_used_frame = p_frame;
+	entry.last_alpha_observation = alpha_store.get_observation_revision();
 	float alpha_threshold = -1.0f;
 	uint32_t cull = 0;
 	_material_entry(p_material, p_mesh, p_surface, entry.entry, alpha_threshold, cull);

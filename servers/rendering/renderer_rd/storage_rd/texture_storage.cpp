@@ -1665,6 +1665,9 @@ void TextureStorage::_texture_2d_update(RID p_texture, const Ref<Image> &p_image
 	Texture *base = _texture_get_base(tex);
 	ERR_FAIL_NULL(base);
 	if (RD::get_singleton()->texture_update(tex->rd_texture, p_layer, validated->get_data()) == OK) {
+#ifdef TOOLS_ENABLED
+		base->image_cache_2d.unref();
+#endif
 		base->data_version++;
 	}
 }
@@ -1916,6 +1919,9 @@ void TextureStorage::texture_drawable_blit_rect(const TypedArray<RID> &p_texture
 	for (int target = 0; target < MIN(p_textures.size(), 4); target++) {
 		Texture *base = _texture_get_base(get_texture(p_textures[target]));
 		if (base != nullptr) {
+#ifdef TOOLS_ENABLED
+			base->image_cache_2d.unref();
+#endif
 			base->data_version++;
 		}
 	}
@@ -1944,7 +1950,7 @@ void TextureStorage::texture_3d_placeholder_initialize(RID p_texture) {
 }
 
 Ref<Image> TextureStorage::texture_2d_get(RID p_texture) const {
-	Texture *tex = texture_owner.get_or_null(p_texture);
+	Texture *tex = _texture_get_base(texture_owner.get_or_null(p_texture));
 	ERR_FAIL_NULL_V(tex, Ref<Image>());
 
 #ifdef TOOLS_ENABLED

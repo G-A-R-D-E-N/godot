@@ -95,6 +95,7 @@ struct VulkanDxgiPresent::Data {
 
 	LocalVector<Image> images;
 	uint64_t last_picture = 0;
+	uint64_t last_signaled_copy = 0;
 	RECT client = {};
 	uint32_t next_image = 0;
 	bool can_tear = false;
@@ -316,14 +317,14 @@ bool VulkanDxgiPresent::resize(const Size2i &p_size, const Size2i &p_window_size
 
 void VulkanDxgiPresent::_wait_for_copies() {
 	Data &d = *data;
-	if (d.last_picture == 0) {
+	if (d.last_signaled_copy == 0) {
 		return;
 	}
 	d.context->ClearState();
 	d.context->Flush();
 	const HANDLE event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
 	if (event != nullptr) {
-		if (SUCCEEDED(d.copied_fence->SetEventOnCompletion(d.last_picture, event))) {
+		if (SUCCEEDED(d.copied_fence->SetEventOnCompletion(d.last_signaled_copy, event))) {
 			WaitForSingleObject(event, 2000);
 		}
 		CloseHandle(event);
@@ -336,6 +337,7 @@ void VulkanDxgiPresent::release_images() {
 		return;
 	}
 	_wait_for_copies();
+	d.last_signaled_copy = 0;
 	for (Data::Image &image : d.images) {
 		vkDestroyImage(d.vk_device, image.vk_image, nullptr);
 		vkFreeMemory(d.vk_device, image.vk_memory, nullptr);
@@ -384,14 +386,23 @@ bool VulkanDxgiPresent::present(uint32_t p_image) {
 	Data &d = *data;
 	const uint64_t picture = ++d.last_picture;
 	Data::Image &image = d.images[p_image];
-	image.free_at = picture;
 	ComPtr<ID3D11Texture2D> target;
 	HRESULT result = d.swap_chain->GetBuffer(0, IID_PPV_ARGS(&target));
-	d.context->Wait(d.drawn_fence.Get(), picture);
-	if (SUCCEEDED(result)) {
-		d.context->CopyResource(target.Get(), image.texture.Get());
+	const HRESULT wait_result = d.context->Wait(d.drawn_fence.Get(), picture);
+	if (FAILED(wait_result)) {
+		result = wait_result;
+	} else {
+		if (SUCCEEDED(result)) {
+			d.context->CopyResource(target.Get(), image.texture.Get());
+		}
+		const HRESULT signal_result = d.context->Signal(d.copied_fence.Get(), picture);
+		if (SUCCEEDED(signal_result)) {
+			image.free_at = picture;
+			d.last_signaled_copy = picture;
+		} else if (SUCCEEDED(result)) {
+			result = signal_result;
+		}
 	}
-	d.context->Signal(d.copied_fence.Get(), picture);
 	if (SUCCEEDED(result)) {
 		result = d.swap_chain->Present(d.sync_interval, d.present_flags);
 	}
