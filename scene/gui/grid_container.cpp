@@ -52,6 +52,16 @@ void GridContainer::_resort() {
 	Size2i size = Size2i(get_size());
 	Size2i combined_max_size = Size2i(get_combined_maximum_size());
 
+	auto update_max = [](RBMap<int, int> &p_map, int p_key, int p_val) {
+		if (RBMap<int, int>::Element *E = p_map.find(p_key)) {
+			if (p_val > E->value()) {
+				E->value() = p_val;
+			}
+		} else {
+			p_map.insert(p_key, p_val);
+		}
+	};
+
 	for (int i = 0; i < get_child_count(); i++) {
 		Control *c = as_sortable_control(get_child(i));
 		if (!c) {
@@ -65,41 +75,16 @@ void GridContainer::_resort() {
 		Size2i ms = c->get_bound_minimum_size().ceil();
 		Size2i desired_size = c->get_bound_desired_size().ceil();
 		Size2i max_size = c->get_combined_maximum_size().floor();
-		if (col_minw.has(col)) {
-			col_minw[col] = MAX(col_minw[col], ms.width);
-		} else {
-			col_minw[col] = ms.width;
-		}
-		if (row_minh.has(row)) {
-			row_minh[row] = MAX(row_minh[row], ms.height);
-		} else {
-			row_minh[row] = ms.height;
-		}
-
-		if (col_desiredw.has(col)) {
-			col_desiredw[col] = MAX(col_desiredw[col], desired_size.width);
-		} else {
-			col_desiredw[col] = desired_size.width;
-		}
-		if (row_desiredh.has(row)) {
-			row_desiredh[row] = MAX(row_desiredh[row], desired_size.height);
-		} else {
-			row_desiredh[row] = desired_size.height;
-		}
+		update_max(col_minw, col, ms.width);
+		update_max(row_minh, row, ms.height);
+		update_max(col_desiredw, col, desired_size.width);
+		update_max(row_desiredh, row, desired_size.height);
 
 		int max_width = int(max_size.width) >= 0 ? int(max_size.width) : (combined_max_size.width >= 0 ? combined_max_size.width : size.width);
-		if (col_maxw.has(col)) {
-			col_maxw[col] = MAX(col_maxw[col], max_width);
-		} else {
-			col_maxw[col] = max_width;
-		}
+		update_max(col_maxw, col, max_width);
 
 		int max_height = int(max_size.height) >= 0 ? int(max_size.height) : (combined_max_size.height >= 0 ? combined_max_size.height : size.height);
-		if (row_maxh.has(row)) {
-			row_maxh[row] = MAX(row_maxh[row], max_height);
-		} else {
-			row_maxh[row] = max_height;
-		}
+		update_max(row_maxh, row, max_height);
 
 		if (c->get_h_size_flags().has_flag(SIZE_EXPAND)) {
 			col_expanded.insert(col);
@@ -109,15 +94,17 @@ void GridContainer::_resort() {
 		}
 	}
 
-	for (const KeyValue<int, int> &E : col_maxw) {
-		if (col_maxw[E.key] < col_minw[E.key]) {
-			col_maxw[E.key] = col_minw[E.key];
+	for (KeyValue<int, int> &E : col_maxw) {
+		const int minw = col_minw[E.key];
+		if (E.value < minw) {
+			E.value = minw;
 		}
 	}
 
-	for (const KeyValue<int, int> &E : row_maxh) {
-		if (row_maxh[E.key] < row_minh[E.key]) {
-			row_maxh[E.key] = row_minh[E.key];
+	for (KeyValue<int, int> &E : row_maxh) {
+		const int minh = row_minh[E.key];
+		if (E.value < minh) {
+			E.value = minh;
 		}
 	}
 
@@ -161,10 +148,11 @@ void GridContainer::_resort() {
 	if (empty_space.width > 0 && total_desired_extra_space > 0) {
 		real_t space_available_ratio = MIN(real_t(empty_space.width) / real_t(total_desired_extra_space), 1.0);
 		for (const KeyValue<int, int> &E : col_desiredw) {
-			int desired_extra_space = E.value - col_minw[E.key];
+			int &minw = col_minw[E.key];
+			int desired_extra_space = E.value - minw;
 			if (desired_extra_space > 0) {
 				int desired_size_increase = floor(desired_extra_space * space_available_ratio);
-				col_minw[E.key] += desired_size_increase;
+				minw += desired_size_increase;
 				if (!col_expanded.has(E.key)) {
 					remaining_space.width -= desired_size_increase;
 				}
@@ -181,10 +169,11 @@ void GridContainer::_resort() {
 	if (empty_space.height > 0 && total_desired_extra_space > 0) {
 		real_t space_available_ratio = MIN(real_t(empty_space.height) / real_t(total_desired_extra_space), 1.0);
 		for (const KeyValue<int, int> &E : row_desiredh) {
-			int desired_extra_space = E.value - row_minh[E.key];
+			int &minh = row_minh[E.key];
+			int desired_extra_space = E.value - minh;
 			if (desired_extra_space > 0) {
 				int desired_size_increase = floor(desired_extra_space * space_available_ratio);
-				row_minh[E.key] += desired_size_increase;
+				minh += desired_size_increase;
 				if (!row_expanded.has(E.key)) {
 					remaining_space.height -= desired_size_increase;
 				}
@@ -240,18 +229,22 @@ void GridContainer::_resort() {
 	while (!max_fit && col_expanded.size() > 0) {
 		max_fit = true;
 		int capped_col = -1;
+		int capped_val = 0;
 		for (const int &E : col_expanded) {
-			if (col_maxw.has(E) && (remaining_space.width / col_expanded.size()) > col_maxw[E]) {
-				capped_col = E;
-				max_fit = false;
-				break;
+			if (const RBMap<int, int>::Element *max_E = col_maxw.find(E)) {
+				if ((remaining_space.width / col_expanded.size()) > max_E->value()) {
+					capped_col = E;
+					capped_val = max_E->value();
+					max_fit = false;
+					break;
+				}
 			}
 		}
 
 		if (capped_col >= 0) {
 			col_expanded.erase(capped_col);
-			remaining_space.width -= col_maxw[capped_col];
-			col_fixed_size[capped_col] = col_maxw[capped_col];
+			remaining_space.width -= capped_val;
+			col_fixed_size[capped_col] = capped_val;
 		}
 	}
 
@@ -259,18 +252,22 @@ void GridContainer::_resort() {
 	while (!max_fit && row_expanded.size() > 0) {
 		max_fit = true;
 		int capped_row = -1;
+		int capped_val = 0;
 		for (const int &E : row_expanded) {
-			if (row_maxh.has(E) && (remaining_space.height / row_expanded.size()) > row_maxh[E]) {
-				capped_row = E;
-				max_fit = false;
-				break;
+			if (const RBMap<int, int>::Element *max_E = row_maxh.find(E)) {
+				if ((remaining_space.height / row_expanded.size()) > max_E->value()) {
+					capped_row = E;
+					capped_val = max_E->value();
+					max_fit = false;
+					break;
+				}
 			}
 		}
 
 		if (capped_row >= 0) {
 			row_expanded.erase(capped_row);
-			remaining_space.height -= row_maxh[capped_row];
-			row_fixed_size[capped_row] = row_maxh[capped_row];
+			remaining_space.height -= capped_val;
+			row_fixed_size[capped_row] = capped_val;
 		}
 	}
 
@@ -342,9 +339,23 @@ void GridContainer::_resort() {
 			}
 		}
 
-		Size2 s(
-				col_expanded.has(col) ? col_expand : (col_fixed_size.has(col) ? col_fixed_size[col] : col_minw[col]),
-				row_expanded.has(row) ? row_expand : (row_fixed_size.has(row) ? row_fixed_size[row] : row_minh[row]));
+		int col_w;
+		if (col_expanded.has(col)) {
+			col_w = col_expand;
+		} else if (const RBMap<int, int>::Element *fixed_E = col_fixed_size.find(col)) {
+			col_w = fixed_E->value();
+		} else {
+			col_w = col_minw[col];
+		}
+		int row_h;
+		if (row_expanded.has(row)) {
+			row_h = row_expand;
+		} else if (const RBMap<int, int>::Element *fixed_E = row_fixed_size.find(row)) {
+			row_h = fixed_E->value();
+		} else {
+			row_h = row_minh[row];
+		}
+		Size2 s(col_w, row_h);
 
 		// Add the remaining pixel to the expanding columns and rows, starting from left and top.
 		if (col_expanded.has(col) && col < col_remaining_pixel_index) {
