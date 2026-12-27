@@ -353,32 +353,29 @@ public:
 		}
 
 		RenderElementData &e = render_elements[render_element_count];
-		Transform3D xform = view_xform * p_transform;
+		const Transform3D xform = view_xform * p_transform;
 
-		// Extract scale and scale the matrix by it, makes things simpler.
-		Vector3 scale = p_half_size;
-		for (uint32_t i = 0; i < 3; i++) {
-			float s = xform.basis.rows[i].length();
-			scale[i] *= s;
-			xform.basis.rows[i] *= (1.0f / s);
-		};
-
-		float box_depth = Math::abs(xform.basis.rows[2].x) * scale.x + Math::abs(xform.basis.rows[2].y) * scale.y + Math::abs(xform.basis.rows[2].z) * scale.z;
-		float depth = -xform.origin.z;
+		// Preserve the full affine transform so rotated, nonuniformly scaled, and reflected boxes rasterize accurately.
+		const float box_depth = Math::abs(xform.basis.rows[2][0]) * p_half_size.x + Math::abs(xform.basis.rows[2][1]) * p_half_size.y + Math::abs(xform.basis.rows[2][2]) * p_half_size.z;
+		const float depth = -xform.origin.z;
 
 		if (camera_orthogonal) {
 			e.touches_near = depth - box_depth < z_near;
 		} else {
 			// Contains camera inside box.
-			Vector3 inside = xform.xform_inv(Vector3(0, 0, 0)).abs();
-			e.touches_near = inside.x < scale.x && inside.y < scale.y && inside.z < scale.z;
+			if (Math::is_zero_approx(xform.basis.determinant())) {
+				e.touches_near = false;
+			} else {
+				const Vector3 inside = xform.affine_inverse().xform(Vector3(0, 0, 0)).abs();
+				e.touches_near = inside.x < p_half_size.x && inside.y < p_half_size.y && inside.z < p_half_size.z;
+			}
 		}
 
 		e.touches_far = depth + box_depth > z_far;
 
-		e.scale[0] = scale.x;
-		e.scale[1] = scale.y;
-		e.scale[2] = scale.z;
+		e.scale[0] = p_half_size.x;
+		e.scale[1] = p_half_size.y;
+		e.scale[2] = p_half_size.z;
 
 		e.type = (p_box_type == BOX_TYPE_DECAL) ? ELEMENT_TYPE_DECAL : ELEMENT_TYPE_REFLECTION_PROBE;
 		e.original_index = cluster_count_by_type[e.type];

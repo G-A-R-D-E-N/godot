@@ -170,6 +170,8 @@ class VisbufGeometryPool {
 		LocalVector<StepUser> users;
 		StepChange *change = nullptr;
 		bool lacks_room = false;
+		uint32_t read_failures = 0;
+		uint64_t next_retry_frame = 0;
 	};
 
 	struct RetiredRange {
