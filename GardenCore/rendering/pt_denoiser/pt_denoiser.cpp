@@ -41,6 +41,8 @@
 #include "core/string/print_string.h"
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 
+#include <cstring>
+
 using namespace RendererRD;
 
 static void _free_rid_if_valid(RD *p_rd, RID &r_rid) {
@@ -188,16 +190,18 @@ bool PtDenoiser::_ensure_shared_resources(RD *p_rd) {
 	for (uint32_t i = 0; i < MAX_ATROUS_ITERS; i++) {
 		if (!atrous_ubos[i].is_valid()) {
 			atrous_ubos[i] = p_rd->uniform_buffer_create(sizeof(AtrousParamsUbo));
+			cached_atrous_ubo_valid[i] = false;
 		}
 		atrous_ubos_ok = atrous_ubos_ok && atrous_ubos[i].is_valid();
 	}
 	if (!remod_ubo.is_valid()) {
 		remod_ubo = p_rd->uniform_buffer_create(sizeof(RemodulateParamsUbo));
+		cached_remod_ubo_valid = false;
 	}
 	return linear_sampler.is_valid() && nearest_sampler.is_valid() && dummy_black.is_valid() && temporal_ubo.is_valid() && atrous_ubos_ok && remod_ubo.is_valid();
 }
 
-bool PtDenoiser::_allocate_textures(const Size2i &p_size, RD::DataFormat p_nr_format) {
+bool PtDenoiser::_allocate_textures(const Size2i &p_size, RD::DataFormat p_nr_format, bool p_need_prev_nr) {
 	RD *rd = RD::get_singleton();
 	if (rd == nullptr || p_size.x <= 0 || p_size.y <= 0 || p_size.x > 16384 || p_size.y > 16384) {
 		return false;
@@ -226,31 +230,49 @@ bool PtDenoiser::_allocate_textures(const Size2i &p_size, RD::DataFormat p_nr_fo
 		return false;
 	}
 
-	RD::TextureFormat nr_tf = tf;
-	nr_tf.format = (p_nr_format != RD::DATA_FORMAT_MAX) ? p_nr_format : RD::DATA_FORMAT_R8G8B8A8_UNORM;
-	nr_tf.usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_CAN_COPY_TO_BIT | RD::TEXTURE_USAGE_CAN_COPY_FROM_BIT;
-	prev_normal_roughness = rd->texture_create(nr_tf, RD::TextureView());
-	if (!prev_normal_roughness.is_valid()) {
-		release_textures();
-		return false;
+	if (p_need_prev_nr) {
+		RD::TextureFormat nr_tf = tf;
+		nr_tf.format = (p_nr_format != RD::DATA_FORMAT_MAX) ? p_nr_format : RD::DATA_FORMAT_R8G8B8A8_UNORM;
+		nr_tf.usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_CAN_COPY_TO_BIT | RD::TEXTURE_USAGE_CAN_COPY_FROM_BIT;
+		prev_normal_roughness = rd->texture_create(nr_tf, RD::TextureView());
+		if (!prev_normal_roughness.is_valid()) {
+			release_textures();
+			return false;
+		}
+		allocated_nr_format = nr_tf.format;
+	} else {
+		allocated_nr_format = RD::DATA_FORMAT_MAX;
 	}
 
 	allocated_size = p_size;
-	allocated_nr_format = nr_tf.format;
 	history_valid = false;
 	history_index = 0;
 	return true;
 }
 
-bool PtDenoiser::sync_buffers(const Size2i &p_size, RD::DataFormat p_nr_format) {
+bool PtDenoiser::sync_buffers(const Size2i &p_size, RD::DataFormat p_nr_format, bool p_need_prev_nr) {
 	if (p_size.x <= 0 || p_size.y <= 0 || p_size.x > 16384 || p_size.y > 16384) {
 		return false;
 	}
 	const RD::DataFormat wanted_nr = (p_nr_format != RD::DATA_FORMAT_MAX) ? p_nr_format : RD::DATA_FORMAT_R8G8B8A8_UNORM;
-	if (allocated_size == p_size && allocated_nr_format == wanted_nr && diffuse_ping[0].is_valid() && prev_normal_roughness.is_valid()) {
-		return true;
+	if (allocated_size == p_size && diffuse_ping[0].is_valid()) {
+		if (!p_need_prev_nr) {
+			if (prev_normal_roughness.is_valid()) {
+				RD *rd = RD::get_singleton();
+				if (rd != nullptr) {
+					_free_rid_if_valid(rd, prev_normal_roughness);
+				} else {
+					prev_normal_roughness = RID();
+				}
+				allocated_nr_format = RD::DATA_FORMAT_MAX;
+			}
+			return true;
+		}
+		if (allocated_nr_format == wanted_nr && prev_normal_roughness.is_valid()) {
+			return true;
+		}
 	}
-	return _allocate_textures(p_size, wanted_nr);
+	return _allocate_textures(p_size, wanted_nr, p_need_prev_nr);
 }
 
 bool PtDenoiser::_dispatch_temporal(RD *p_rd, const FrameInputs &p_inputs, const Config &p_cfg, uint32_t p_dst_slot) {
@@ -265,7 +287,9 @@ bool PtDenoiser::_dispatch_temporal(RD *p_rd, const FrameInputs &p_inputs, const
 	ubo.inv_size[1] = 1.0f / float(p_inputs.size.y);
 	ubo.width = uint32_t(p_inputs.size.x);
 	ubo.height = uint32_t(p_inputs.size.y);
-	ubo.history_valid = history_valid ? 1u : 0u;
+	const bool use_ext_prev_nr = p_inputs.prev_normal_roughness_external.is_valid();
+	const bool effective_history_valid = history_valid && (!use_ext_prev_nr || p_inputs.prev_normal_roughness_external_valid);
+	ubo.history_valid = effective_history_valid ? 1u : 0u;
 	ubo.max_accum_frames = p_cfg.max_accum_frames;
 	ubo.disocclusion_normal_cos = p_cfg.disocclusion_normal_cos;
 	ubo.disocclusion_depth_rel = p_cfg.disocclusion_depth_rel;
@@ -307,7 +331,7 @@ bool PtDenoiser::_dispatch_temporal(RD *p_rd, const FrameInputs &p_inputs, const
 			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 9, diffuse_ping[src_slot]),
 			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 10, specular_ping[src_slot]),
 			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 11, moments_ping[src_slot]),
-			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 12, prev_normal_roughness),
+			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 12, use_ext_prev_nr ? p_inputs.prev_normal_roughness_external : prev_normal_roughness),
 			RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 13, diffuse_ping[p_dst_slot]),
 			RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 14, specular_ping[p_dst_slot]),
 			RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 15, moments_ping[p_dst_slot]));
@@ -353,8 +377,12 @@ bool PtDenoiser::_dispatch_atrous(RD *p_rd, const FrameInputs &p_inputs, const C
 		ubo.phi_normal = p_cfg.phi_normal;
 		ubo.phi_depth = p_cfg.phi_depth;
 		ubo.phi_luma = p_cfg.phi_luma;
-		if (p_rd->buffer_update(atrous_ubos[iter], 0, sizeof(ubo), &ubo) != OK) {
-			return false;
+		if (!cached_atrous_ubo_valid[iter] || memcmp(&cached_atrous_ubos[iter], &ubo, sizeof(ubo)) != 0) {
+			if (p_rd->buffer_update(atrous_ubos[iter], 0, sizeof(ubo), &ubo) != OK) {
+				return false;
+			}
+			cached_atrous_ubos[iter] = ubo;
+			cached_atrous_ubo_valid[iter] = true;
 		}
 
 		const RID us = usc->get_cache(sh, 0,
@@ -400,8 +428,12 @@ bool PtDenoiser::_dispatch_remodulate(RD *p_rd, const FrameInputs &p_inputs, con
 	ubo.has_emission = p_inputs.emission.is_valid() ? 1u : 0u;
 	ubo.max_radiance = p_cfg.max_radiance;
 	ubo.decode_ycocg = p_decode_ycocg ? 1u : 0u;
-	if (p_rd->buffer_update(remod_ubo, 0, sizeof(ubo), &ubo) != OK) {
-		return false;
+	if (!cached_remod_ubo_valid || memcmp(&cached_remod_ubo, &ubo, sizeof(ubo)) != 0) {
+		if (p_rd->buffer_update(remod_ubo, 0, sizeof(ubo), &ubo) != OK) {
+			return false;
+		}
+		cached_remod_ubo = ubo;
+		cached_remod_ubo_valid = true;
 	}
 
 	const RID us = usc->get_cache(sh, 0,
@@ -469,8 +501,9 @@ bool PtDenoiser::denoise(const FrameInputs &p_inputs, const Config &p_config) {
 	if (rd == nullptr || !_ensure_pipelines() || !_ensure_shared_resources(rd)) {
 		return false;
 	}
-	const RD::DataFormat nr_format = rd->texture_get_format(p_inputs.normal_roughness).format;
-	if (!sync_buffers(p_inputs.size, nr_format)) {
+	const bool use_ext_prev_nr = p_inputs.prev_normal_roughness_external.is_valid();
+	const RD::DataFormat nr_format = use_ext_prev_nr ? RD::DATA_FORMAT_MAX : rd->texture_get_format(p_inputs.normal_roughness).format;
+	if (!sync_buffers(p_inputs.size, nr_format, !use_ext_prev_nr)) {
 		return false;
 	}
 	// Skipped frames (e.g. signal buffers briefly disabled) leave history from an
@@ -496,7 +529,7 @@ bool PtDenoiser::denoise(const FrameInputs &p_inputs, const Config &p_config) {
 		return false;
 	}
 
-	history_valid = _copy_prev_normal_roughness(rd, p_inputs);
+	history_valid = use_ext_prev_nr ? true : _copy_prev_normal_roughness(rd, p_inputs);
 	history_index = dst_slot;
 	last_native_frame_index = p_inputs.frame_index;
 	if (last_logged_backend != BACKEND_NATIVE_REBLUR) {
@@ -571,6 +604,10 @@ void PtDenoiser::release() {
 			remod_shader = nullptr;
 		}
 	}
+	for (uint32_t i = 0; i < MAX_ATROUS_ITERS; i++) {
+		cached_atrous_ubo_valid[i] = false;
+	}
+	cached_remod_ubo_valid = false;
 }
 
 void PtDenoiser::register_project_settings() {

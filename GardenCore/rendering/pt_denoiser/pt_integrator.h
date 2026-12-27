@@ -172,6 +172,8 @@ private:
 	RID active_specular_rad_dist;
 	RID prev_depth_texture;
 	RID prev_normal_roughness_texture;
+	RD::DataFormat prev_depth_format = RD::DATA_FORMAT_MAX;
+	RD::DataFormat prev_nr_format = RD::DATA_FORMAT_MAX;
 	bool has_prev_gbuffer = false;
 
 	RID nearest_sampler;
@@ -200,6 +202,9 @@ private:
 
 	PtRestir restir;
 	PtDenoiser denoiser;
+	LocalVector<RD::Uniform> uniforms_scratch;
+	LocalVector<RD::Uniform> scene_uniforms_scratch;
+	LocalVector<RD::Uniform> sky_uniforms_scratch;
 
 	bool _ensure_shared_resources(RD *p_rd);
 	bool _ensure_sw_pipelines(bool p_use_octmap_array, uint32_t p_alpha_gen);
@@ -208,8 +213,9 @@ private:
 	bool _allocate_textures(const Size2i &p_size);
 	void _upload_params(RD *p_rd, const FrameInputs &p_inputs, bool p_use_restir, bool p_has_pt_signals);
 	void _dispatch_trace(RD *p_rd, const FrameInputs &p_inputs, RayScene *p_ray_scene, bool p_hardware, bool p_use_restir);
-	bool _dispatch_denoiser(const FrameInputs &p_inputs);
+	bool _dispatch_denoiser(const FrameInputs &p_inputs, bool p_share_prev_nr);
 	void _dispatch_composite(RD *p_rd, const FrameInputs &p_inputs, bool p_hardware);
+	bool _ensure_prev_gbuffer_textures(RD *p_rd, const FrameInputs &p_inputs);
 	void _copy_prev_gbuffer(RD *p_rd, const FrameInputs &p_inputs);
 	static void _store_projection(const Projection &p_proj, float *r_out);
 	static void _store_transform(const Transform3D &p_xform, float *r_out);

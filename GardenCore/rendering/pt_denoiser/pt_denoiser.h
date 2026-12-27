@@ -77,6 +77,8 @@ public:
 		RID emission;
 		RID output_hdr;
 		RID luminance_texture;
+		RID prev_normal_roughness_external;
+		bool prev_normal_roughness_external_valid = false;
 		float auto_exposure_scale = 0.4f;
 		float luminance_multiplier = 1.0f;
 		bool history_reset = false;
@@ -125,7 +127,7 @@ public:
 	static const char *get_backend_name(Backend p_backend);
 	bool dispatch_remodulate_external(RD *p_rd, const FrameInputs &p_inputs, const Config &p_cfg, RID p_diff, RID p_spec, bool p_decode_ycocg);
 
-	bool sync_buffers(const Size2i &p_size, RD::DataFormat p_nr_format = RD::DATA_FORMAT_R8G8B8A8_UNORM);
+	bool sync_buffers(const Size2i &p_size, RD::DataFormat p_nr_format = RD::DATA_FORMAT_R8G8B8A8_UNORM, bool p_need_prev_nr = true);
 	bool denoise(const FrameInputs &p_inputs, const Config &p_config);
 	void release_textures();
 	void release();
@@ -196,6 +198,10 @@ private:
 	RID temporal_ubo;
 	RID atrous_ubos[MAX_ATROUS_ITERS];
 	RID remod_ubo;
+	AtrousParamsUbo cached_atrous_ubos[MAX_ATROUS_ITERS] = {};
+	bool cached_atrous_ubo_valid[MAX_ATROUS_ITERS] = {};
+	RemodulateParamsUbo cached_remod_ubo = {};
+	bool cached_remod_ubo_valid = false;
 
 	PtDenoiseTemporalShaderRD *temporal_shader = nullptr;
 	RID temporal_version;
@@ -213,7 +219,7 @@ private:
 
 	bool _ensure_pipelines();
 	bool _ensure_shared_resources(RD *p_rd);
-	bool _allocate_textures(const Size2i &p_size, RD::DataFormat p_nr_format);
+	bool _allocate_textures(const Size2i &p_size, RD::DataFormat p_nr_format, bool p_need_prev_nr);
 	bool _dispatch_temporal(RD *p_rd, const FrameInputs &p_inputs, const Config &p_cfg, uint32_t p_dst_slot);
 	bool _dispatch_atrous(RD *p_rd, const FrameInputs &p_inputs, const Config &p_cfg, uint32_t p_slot, RID &r_final_diff, RID &r_final_spec);
 	bool _dispatch_remodulate(RD *p_rd, const FrameInputs &p_inputs, const Config &p_cfg, RID p_diff, RID p_spec, bool p_decode_ycocg = false);

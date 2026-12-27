@@ -230,7 +230,9 @@ RID PtRestir::_build_temporal_uniform_set(RD *p_rd, const RunInputs &p_inputs, R
 	RID prev_depth = p_inputs.prev_depth_texture.is_valid() ? p_inputs.prev_depth_texture : p_inputs.depth_texture;
 	RID prev_nr = p_inputs.prev_normal_roughness_texture.is_valid() ? p_inputs.prev_normal_roughness_texture : p_inputs.normal_roughness_texture;
 
-	LocalVector<RD::Uniform> uniforms;
+	LocalVector<RD::Uniform> &uniforms = uniforms_scratch;
+	uniforms.clear();
+	uniforms.reserve(11);
 	RD::Uniform u0(RD::UNIFORM_TYPE_TEXTURE, 0, p_inputs.depth_texture);
 	RD::Uniform u1(RD::UNIFORM_TYPE_TEXTURE, 1, p_inputs.normal_roughness_texture);
 	RD::Uniform u2(RD::UNIFORM_TYPE_TEXTURE, 2, prev_depth);
@@ -261,7 +263,9 @@ RID PtRestir::_build_temporal_uniform_set(RD *p_rd, const RunInputs &p_inputs, R
 }
 
 RID PtRestir::_build_spatial_uniform_set(RD *p_rd, const RunInputs &p_inputs, RID p_out_reservoirs, RID p_shader_rid) {
-	LocalVector<RD::Uniform> uniforms;
+	LocalVector<RD::Uniform> &uniforms = uniforms_scratch;
+	uniforms.clear();
+	uniforms.reserve(10);
 	RD::Uniform u0(RD::UNIFORM_TYPE_TEXTURE, 0, p_inputs.depth_texture);
 	RD::Uniform u1(RD::UNIFORM_TYPE_TEXTURE, 1, p_inputs.normal_roughness_texture);
 	RD::Uniform u2(RD::UNIFORM_TYPE_TEXTURE, 2, p_inputs.in_diffuse_rad_dist);
@@ -330,7 +334,8 @@ void PtRestir::run(const RunInputs &p_inputs) {
 	RID scene_set;
 	if (use_vis) {
 		UniformSetCacheRD *cache = UniformSetCacheRD::get_singleton();
-		LocalVector<RD::Uniform> scene_uniforms;
+		LocalVector<RD::Uniform> &scene_uniforms = scene_uniforms_scratch;
+		scene_uniforms.clear();
 		scene_uniforms.reserve(20);
 		p_inputs.ray_scene->append_uniforms(scene_uniforms);
 		scene_set = cache ? cache->get_cache_vec(active_spatial_shader, 1, scene_uniforms) : RID();

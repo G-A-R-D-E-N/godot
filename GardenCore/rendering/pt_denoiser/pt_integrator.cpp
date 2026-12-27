@@ -415,7 +415,9 @@ void PtIntegrator::_dispatch_trace(RD *p_rd, const FrameInputs &p_inputs, RaySce
 	const bool has_signals = p_inputs.diffuse_albedo_texture.is_valid() && p_inputs.specular_f0_rough_texture.is_valid();
 	RID reservoir_buf = p_use_restir && restir.get_initial_reservoir_buffer().is_valid() ? restir.get_initial_reservoir_buffer() : dummy_reservoir_buffer;
 
-	LocalVector<RD::Uniform> uniforms;
+	LocalVector<RD::Uniform> &uniforms = uniforms_scratch;
+	uniforms.clear();
+	uniforms.reserve(10);
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 0, p_inputs.depth_texture));
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, p_inputs.normal_roughness_texture));
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, has_signals ? p_inputs.diffuse_albedo_texture : dummy_rgba8));
@@ -427,7 +429,8 @@ void PtIntegrator::_dispatch_trace(RD *p_rd, const FrameInputs &p_inputs, RaySce
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 8, reservoir_buf));
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 9, p_inputs.color_texture.is_valid() ? p_inputs.color_texture : dummy_rgba16f));
 
-	LocalVector<RD::Uniform> scene_uniforms;
+	LocalVector<RD::Uniform> &scene_uniforms = scene_uniforms_scratch;
+	scene_uniforms.clear();
 	scene_uniforms.reserve(20);
 	p_ray_scene->append_uniforms(scene_uniforms);
 
@@ -437,7 +440,9 @@ void PtIntegrator::_dispatch_trace(RD *p_rd, const FrameInputs &p_inputs, RaySce
 	RID emitter_cdf_buf = p_ray_scene->get_emitter_cdf_buffer().is_valid() ? p_ray_scene->get_emitter_cdf_buffer() : dummy_reservoir_buffer;
 	RID cloud_tex = p_inputs.cloud_shadow_texture.is_valid() ? p_inputs.cloud_shadow_texture : dummy_rgba8;
 	RID repeat_sampler = RendererRD::MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR_WITH_MIPMAPS, RSE::CANVAS_ITEM_TEXTURE_REPEAT_ENABLED);
-	LocalVector<RD::Uniform> sky_uniforms;
+	LocalVector<RD::Uniform> &sky_uniforms = sky_uniforms_scratch;
+	sky_uniforms.clear();
+	sky_uniforms.reserve(7);
 	sky_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 0, sky_tex));
 	sky_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 1, linear_sampler));
 	sky_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, direct_e_buf));
@@ -523,7 +528,7 @@ void PtIntegrator::_dispatch_trace(RD *p_rd, const FrameInputs &p_inputs, RaySce
 	p_rd->compute_list_end();
 }
 
-bool PtIntegrator::_dispatch_denoiser(const FrameInputs &p_inputs) {
+bool PtIntegrator::_dispatch_denoiser(const FrameInputs &p_inputs, bool p_share_prev_nr) {
 	if (p_inputs.external_denoiser_active || p_inputs.color_texture.is_null()) {
 		return false;
 	}
@@ -531,9 +536,6 @@ bool PtIntegrator::_dispatch_denoiser(const FrameInputs &p_inputs) {
 		return false;
 	}
 	if (p_inputs.primary_mv_texture.is_null() || p_inputs.specular_mv_texture.is_null()) {
-		return false;
-	}
-	if (!denoiser.sync_buffers(allocated_size)) {
 		return false;
 	}
 	PtDenoiser::FrameInputs d_in;
@@ -548,6 +550,10 @@ bool PtIntegrator::_dispatch_denoiser(const FrameInputs &p_inputs) {
 	d_in.specular_mv = p_inputs.specular_mv_texture;
 	d_in.output_hdr = p_inputs.color_texture;
 	d_in.luminance_texture = p_inputs.luminance_texture;
+	if (p_share_prev_nr && prev_normal_roughness_texture.is_valid()) {
+		d_in.prev_normal_roughness_external = prev_normal_roughness_texture;
+		d_in.prev_normal_roughness_external_valid = has_prev_gbuffer;
+	}
 	d_in.auto_exposure_scale = p_inputs.auto_exposure_scale;
 	d_in.luminance_multiplier = p_inputs.luminance_multiplier;
 	d_in.history_reset = p_inputs.history_reset;
@@ -598,7 +604,9 @@ void PtIntegrator::_dispatch_composite(RD *p_rd, const FrameInputs &p_inputs, bo
 		return;
 	}
 	const bool has_signals = p_inputs.diffuse_albedo_texture.is_valid() && p_inputs.specular_f0_rough_texture.is_valid();
-	LocalVector<RD::Uniform> uniforms;
+	LocalVector<RD::Uniform> &uniforms = uniforms_scratch;
+	uniforms.clear();
+	uniforms.reserve(10);
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 0, p_inputs.depth_texture));
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, p_inputs.normal_roughness_texture));
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, has_signals ? p_inputs.diffuse_albedo_texture : dummy_rgba8));
@@ -617,17 +625,30 @@ void PtIntegrator::_dispatch_composite(RD *p_rd, const FrameInputs &p_inputs, bo
 	p_rd->compute_list_end();
 }
 
-void PtIntegrator::_copy_prev_gbuffer(RD *p_rd, const FrameInputs &p_inputs) {
+bool PtIntegrator::_ensure_prev_gbuffer_textures(RD *p_rd, const FrameInputs &p_inputs) {
 	if (p_inputs.depth_texture.is_null() || p_inputs.normal_roughness_texture.is_null()) {
-		return;
+		has_prev_gbuffer = false;
+		return false;
 	}
 	RD::TextureFormat d_fmt = p_rd->texture_get_format(p_inputs.depth_texture);
 	RD::TextureFormat nr_fmt = p_rd->texture_get_format(p_inputs.normal_roughness_texture);
-	const bool d_copyable = (d_fmt.usage_bits & RD::TEXTURE_USAGE_CAN_COPY_FROM_BIT) != 0;
-	const bool nr_copyable = (nr_fmt.usage_bits & RD::TEXTURE_USAGE_CAN_COPY_FROM_BIT) != 0;
-	if (!d_copyable || !nr_copyable) {
+	if ((d_fmt.usage_bits & RD::TEXTURE_USAGE_CAN_COPY_FROM_BIT) == 0 || (nr_fmt.usage_bits & RD::TEXTURE_USAGE_CAN_COPY_FROM_BIT) == 0 ||
+			d_fmt.width != uint32_t(allocated_size.width) || d_fmt.height != uint32_t(allocated_size.height) ||
+			nr_fmt.width != uint32_t(allocated_size.width) || nr_fmt.height != uint32_t(allocated_size.height)) {
 		has_prev_gbuffer = false;
-		return;
+		return false;
+	}
+	if (prev_depth_texture.is_valid() && prev_depth_format != d_fmt.format) {
+		p_rd->free_rid(prev_depth_texture);
+		prev_depth_texture = RID();
+		prev_depth_format = RD::DATA_FORMAT_MAX;
+		has_prev_gbuffer = false;
+	}
+	if (prev_normal_roughness_texture.is_valid() && prev_nr_format != nr_fmt.format) {
+		p_rd->free_rid(prev_normal_roughness_texture);
+		prev_normal_roughness_texture = RID();
+		prev_nr_format = RD::DATA_FORMAT_MAX;
+		has_prev_gbuffer = false;
 	}
 	if (prev_depth_texture.is_null()) {
 		d_fmt.usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_CAN_COPY_TO_BIT;
@@ -635,6 +656,9 @@ void PtIntegrator::_copy_prev_gbuffer(RD *p_rd, const FrameInputs &p_inputs) {
 		d_fmt.array_layers = 1;
 		d_fmt.samples = RD::TEXTURE_SAMPLES_1;
 		prev_depth_texture = p_rd->texture_create(d_fmt, RD::TextureView());
+		if (prev_depth_texture.is_valid()) {
+			prev_depth_format = d_fmt.format;
+		}
 	}
 	if (prev_normal_roughness_texture.is_null()) {
 		nr_fmt.usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_CAN_COPY_TO_BIT;
@@ -642,17 +666,22 @@ void PtIntegrator::_copy_prev_gbuffer(RD *p_rd, const FrameInputs &p_inputs) {
 		nr_fmt.array_layers = 1;
 		nr_fmt.samples = RD::TEXTURE_SAMPLES_1;
 		prev_normal_roughness_texture = p_rd->texture_create(nr_fmt, RD::TextureView());
+		if (prev_normal_roughness_texture.is_valid()) {
+			prev_nr_format = nr_fmt.format;
+		}
 	}
-	const bool can_copy_depth = (p_rd->texture_get_format(p_inputs.depth_texture).usage_bits & RD::TEXTURE_USAGE_CAN_COPY_FROM_BIT) != 0;
-	const bool can_copy_nr = (p_rd->texture_get_format(p_inputs.normal_roughness_texture).usage_bits & RD::TEXTURE_USAGE_CAN_COPY_FROM_BIT) != 0;
-	if (can_copy_depth && can_copy_nr && prev_depth_texture.is_valid() && prev_normal_roughness_texture.is_valid()) {
-		const Vector3 size_v(float(allocated_size.width), float(allocated_size.height), 1.0f);
-		p_rd->texture_copy(p_inputs.depth_texture, prev_depth_texture, Vector3(), Vector3(), size_v, 0, 0, 0, 0);
-		p_rd->texture_copy(p_inputs.normal_roughness_texture, prev_normal_roughness_texture, Vector3(), Vector3(), size_v, 0, 0, 0, 0);
-		has_prev_gbuffer = true;
-	} else {
+	if (!prev_depth_texture.is_valid() || !prev_normal_roughness_texture.is_valid()) {
 		has_prev_gbuffer = false;
+		return false;
 	}
+	return true;
+}
+
+void PtIntegrator::_copy_prev_gbuffer(RD *p_rd, const FrameInputs &p_inputs) {
+	const Vector3 size_v(float(allocated_size.width), float(allocated_size.height), 1.0f);
+	const Error d_err = p_rd->texture_copy(p_inputs.depth_texture, prev_depth_texture, Vector3(), Vector3(), size_v, 0, 0, 0, 0);
+	const Error nr_err = p_rd->texture_copy(p_inputs.normal_roughness_texture, prev_normal_roughness_texture, Vector3(), Vector3(), size_v, 0, 0, 0, 0);
+	has_prev_gbuffer = (d_err == OK && nr_err == OK);
 }
 
 void PtIntegrator::dispatch_frame(const FrameInputs &p_inputs, RayScene *p_ray_scene) {
@@ -711,6 +740,7 @@ void PtIntegrator::dispatch_frame(const FrameInputs &p_inputs, RayScene *p_ray_s
 		rd->capture_timestamp("PT Trace End");
 	}
 
+	const bool share_prev_nr = use_restir && _ensure_prev_gbuffer_textures(rd, p_inputs);
 	if (use_restir) {
 		PtRestir::RunInputs r_in;
 		r_in.depth_texture = p_inputs.depth_texture;
@@ -731,21 +761,25 @@ void PtIntegrator::dispatch_frame(const FrameInputs &p_inputs, RayScene *p_ray_s
 		restir.run(r_in);
 		active_diffuse_rad_dist = restir_diffuse_rad_dist;
 		active_specular_rad_dist = restir_specular_rad_dist;
-		_copy_prev_gbuffer(rd, p_inputs);
-		if (pt_profile) {
-			rd->capture_timestamp("PT CopyPrevGBuf End");
-		}
 	} else {
 		active_diffuse_rad_dist = raw_diffuse_rad_dist;
 		active_specular_rad_dist = raw_specular_rad_dist;
+		has_prev_gbuffer = false;
+		restir.reset_history();
 	}
 
-	const bool denoised = _dispatch_denoiser(p_inputs);
+	const bool denoised = _dispatch_denoiser(p_inputs, share_prev_nr);
 	if (!denoised && config.composite_fallback && !p_inputs.external_denoiser_active && p_inputs.color_texture.is_valid()) {
 		_dispatch_composite(rd, p_inputs, use_hw);
 	}
 	if (pt_profile) {
 		rd->capture_timestamp("PT Denoiser End");
+	}
+	if (share_prev_nr) {
+		_copy_prev_gbuffer(rd, p_inputs);
+		if (pt_profile) {
+			rd->capture_timestamp("PT CopyPrevGBuf End");
+		}
 	}
 }
 
@@ -766,6 +800,8 @@ void PtIntegrator::release_textures() {
 	active_diffuse_rad_dist = RID();
 	active_specular_rad_dist = RID();
 	allocated_size = Size2i();
+	prev_depth_format = RD::DATA_FORMAT_MAX;
+	prev_nr_format = RD::DATA_FORMAT_MAX;
 	has_prev_gbuffer = false;
 	denoiser.release_textures();
 }
