@@ -64,6 +64,7 @@ Luminance::Luminance(bool p_prefer_raster_effects) {
 		luminance_reduce_modes.push_back("\n#define SKIP_NEAR\n");
 		luminance_reduce_modes.push_back("\n#define WRITE_LUMINANCE\n#define SKIP_NEAR\n");
 		luminance_reduce_modes.push_back("\n#define READ_TEXTURE\n#define WRITE_LUMINANCE\n#define SKIP_NEAR\n");
+		luminance_reduce_modes.push_back("\n#define READ_TEXTURE\n#define LAST_LEVEL\n#define SKIP_NEAR\n");
 		luminance_reduce_modes.push_back("\n#define LAST_LEVEL\n#define SKIP_NEAR\n");
 
 		luminance_reduce.shader.initialize(luminance_reduce_modes);
@@ -303,7 +304,7 @@ void Luminance::luminance_reduction(RID p_source_texture, const Size2i p_source_
 		push_constant.hold = (p_hold && !p_set) ? 1 : 0;
 		push_constant.near_depth = p_near_depth;
 
-		const bool skips_near = p_depth.is_valid() && level_count > 1;
+		const bool skips_near = p_depth.is_valid();
 		if (skips_near && p_luminance_buffers->near_sums.is_empty()) {
 			RD::TextureFormat tf;
 			tf.format = RD::DATA_FORMAT_R32G32B32A32_SFLOAT;
@@ -325,10 +326,9 @@ void Luminance::luminance_reduction(RID p_source_texture, const Size2i p_source_
 			push_constant.final_level = i == level_count - 1 ? 1 : 0;
 
 			if (i == 0) {
-				const bool single_final = (i == level_count - 1 && !p_set);
 				const LuminanceReduceMode mode = skips_near
-						? (single_final ? LUMINANCE_REDUCE_SKIP_NEAR_READ_WRITE : LUMINANCE_REDUCE_SKIP_NEAR_READ)
-						: (single_final ? LUMINANCE_REDUCE_READ_WRITE : LUMINANCE_REDUCE_READ);
+						? (i == level_count - 1 ? (!p_set ? LUMINANCE_REDUCE_SKIP_NEAR_READ_WRITE : LUMINANCE_REDUCE_SKIP_NEAR_READ_LAST) : LUMINANCE_REDUCE_SKIP_NEAR_READ)
+						: (i == level_count - 1 && !p_set ? LUMINANCE_REDUCE_READ_WRITE : LUMINANCE_REDUCE_READ);
 				shader = luminance_reduce.shader.version_get_shader(luminance_reduce.shader_version, mode);
 				RD::Uniform u_source_texture(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, default_sampler, p_source_texture);
 
