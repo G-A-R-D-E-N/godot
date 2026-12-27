@@ -48,6 +48,31 @@
 #define MARK_EDITED
 #endif
 
+namespace {
+struct AudioServerLockGuard {
+	AudioServer *server = nullptr;
+	explicit AudioServerLockGuard(const AudioServer *p_server) :
+			server(const_cast<AudioServer *>(p_server)) {
+		server->lock();
+	}
+	~AudioServerLockGuard() {
+		server->unlock();
+	}
+};
+
+struct MixGenerationGuard {
+	std::atomic<uint64_t> &started;
+	std::atomic<uint64_t> &completed;
+	MixGenerationGuard(std::atomic<uint64_t> &p_started, std::atomic<uint64_t> &p_completed) :
+			started(p_started), completed(p_completed) {
+		started.fetch_add(1, std::memory_order_seq_cst);
+	}
+	~MixGenerationGuard() {
+		completed.fetch_add(1, std::memory_order_release);
+	}
+};
+} // namespace
+
 void AudioServer::_driver_process(int p_frames, int32_t *p_buffer) {
 	mix_count++;
 	int todo = p_frames;
@@ -129,6 +154,7 @@ void AudioServer::_driver_process(int p_frames, int32_t *p_buffer) {
 }
 
 void AudioServer::_mix_step() {
+	MixGenerationGuard mix_generation_guard(mix_started_generation, mix_completed_generation);
 	bool solo_mode = false;
 
 	for (int i = 0; i < buses.size(); i++) {
@@ -225,7 +251,7 @@ void AudioServer::_mix_step() {
 		}
 
 		// Get the bus details for this playback. This contains information about which buses the playback is assigned to and the volume of the playback on each bus.
-		AudioStreamPlaybackBusDetails *bus_details_ptr = playback->bus_details.load();
+		AudioStreamPlaybackBusDetails *bus_details_ptr = playback->bus_details.load(std::memory_order_seq_cst);
 		ERR_FAIL_NULL(bus_details_ptr);
 		// Make a copy of the bus details so we can modify it without worrying about other threads.
 		AudioStreamPlaybackBusDetails bus_details = *bus_details_ptr;
@@ -354,15 +380,17 @@ void AudioServer::_mix_step() {
 #endif
 
 				for (int k = 0; k < bus->channels.size(); k++) {
-					if (!(bus->channels[k].active || bus->channels[k].effect_instances[j]->process_silence())) {
+					Ref<AudioEffectInstance> &fx = bus->channels.write[k].effect_instances.write[j];
+					if (fx.is_null() || !(bus->channels[k].active || fx->process_silence())) {
 						continue;
 					}
-					bus->channels.write[k].effect_instances.write[j]->process(bus->channels[k].buffer.ptr(), temp_buffer.write[k].ptrw(), buffer_size);
+					fx->process(bus->channels[k].buffer.ptr(), temp_buffer.write[k].ptrw(), buffer_size);
 				}
 
 				// Swap buffers, so internal buffer always has the right data.
 				for (int k = 0; k < bus->channels.size(); k++) {
-					if (!(buses[i]->channels[k].active || bus->channels[k].effect_instances[j]->process_silence())) {
+					const Ref<AudioEffectInstance> &fx = bus->channels[k].effect_instances[j];
+					if (fx.is_null() || !(buses[i]->channels[k].active || fx->process_silence())) {
 						continue;
 					}
 					SWAP(bus->channels.write[k].buffer, temp_buffer.write[k]);
@@ -677,6 +705,8 @@ void AudioServer::remove_bus(int p_index) {
 void AudioServer::add_bus(int p_at_pos) {
 	MARK_EDITED
 
+	lock();
+
 	if (p_at_pos >= buses.size()) {
 		p_at_pos = -1;
 	} else if (p_at_pos == 0) {
@@ -726,18 +756,29 @@ void AudioServer::add_bus(int p_at_pos) {
 		buses.insert(p_at_pos, bus);
 	}
 
+	unlock();
+
 	AudioDriver::get_singleton()->add_sample_bus(p_at_pos);
 
 	emit_signal(SNAME("bus_layout_changed"));
 }
 
 void AudioServer::move_bus(int p_bus, int p_to_pos) {
-	ERR_FAIL_COND(p_bus < 1 || p_bus >= buses.size());
-	ERR_FAIL_COND(p_to_pos != -1 && (p_to_pos < 1 || p_to_pos > buses.size()));
-
 	MARK_EDITED
 
+	lock();
+
+	if (p_bus < 1 || p_bus >= buses.size()) {
+		unlock();
+		ERR_FAIL_MSG(vformat("Bus index %d is out of bounds for move_bus.", p_bus));
+	}
+	if (p_to_pos != -1 && (p_to_pos < 1 || p_to_pos > buses.size())) {
+		unlock();
+		ERR_FAIL_MSG(vformat("Target bus index %d is out of bounds for move_bus.", p_to_pos));
+	}
+
 	if (p_bus == p_to_pos) {
+		unlock();
 		return;
 	}
 
@@ -751,6 +792,8 @@ void AudioServer::move_bus(int p_bus, int p_to_pos) {
 	} else {
 		buses.insert(p_to_pos - 1, bus);
 	}
+
+	unlock();
 
 	AudioDriver::get_singleton()->move_sample_bus(p_bus, p_to_pos);
 
@@ -843,6 +886,7 @@ float AudioServer::get_bus_volume_linear(int p_bus) const {
 }
 
 int AudioServer::get_bus_channels(int p_bus) const {
+	AudioServerLockGuard lock_guard(this);
 	ERR_FAIL_INDEX_V(p_bus, buses.size(), 0);
 	return buses[p_bus]->channels.size();
 }
@@ -912,7 +956,16 @@ void AudioServer::_update_bus_effects(int p_bus) {
 	for (int i = 0; i < buses[p_bus]->channels.size(); i++) {
 		buses.write[p_bus]->channels.write[i].effect_instances.resize(buses[p_bus]->effects.size());
 		for (int j = 0; j < buses[p_bus]->effects.size(); j++) {
-			Ref<AudioEffectInstance> fx = buses.write[p_bus]->effects.write[j].effect->instantiate();
+			Ref<AudioEffect> effect = buses.write[p_bus]->effects.write[j].effect;
+			if (effect.is_null()) {
+				buses.write[p_bus]->channels.write[i].effect_instances.write[j].unref();
+				continue;
+			}
+			Ref<AudioEffectInstance> fx = effect->instantiate();
+			if (fx.is_null()) {
+				buses.write[p_bus]->channels.write[i].effect_instances.write[j].unref();
+				continue;
+			}
 			if (Object::cast_to<AudioEffectCompressorInstance>(*fx)) {
 				Object::cast_to<AudioEffectCompressorInstance>(*fx)->set_current_channel(i);
 			}
@@ -968,11 +1021,14 @@ int AudioServer::get_bus_effect_count(int p_bus) {
 }
 
 Ref<AudioEffectInstance> AudioServer::get_bus_effect_instance(int p_bus, int p_effect, int p_channel) {
+	AudioServerLockGuard lock_guard(this);
 	ERR_FAIL_INDEX_V(p_bus, buses.size(), Ref<AudioEffectInstance>());
 	ERR_FAIL_INDEX_V(p_effect, buses[p_bus]->effects.size(), Ref<AudioEffectInstance>());
 	ERR_FAIL_INDEX_V(p_channel, buses[p_bus]->channels.size(), Ref<AudioEffectInstance>());
+	ERR_FAIL_INDEX_V(p_effect, buses[p_bus]->channels[p_channel].effect_instances.size(), Ref<AudioEffectInstance>());
 
-	return buses[p_bus]->channels[p_channel].effect_instances[p_effect];
+	Ref<AudioEffectInstance> ret = buses[p_bus]->channels[p_channel].effect_instances[p_effect];
+	return ret;
 }
 
 Ref<AudioEffect> AudioServer::get_bus_effect(int p_bus, int p_effect) {
@@ -1011,6 +1067,7 @@ bool AudioServer::is_bus_effect_enabled(int p_bus, int p_effect) const {
 }
 
 float AudioServer::get_bus_peak_volume_left_db(int p_bus, int p_channel) const {
+	AudioServerLockGuard lock_guard(this);
 	ERR_FAIL_INDEX_V(p_bus, buses.size(), 0);
 	ERR_FAIL_INDEX_V(p_channel, buses[p_bus]->channels.size(), 0);
 
@@ -1018,6 +1075,7 @@ float AudioServer::get_bus_peak_volume_left_db(int p_bus, int p_channel) const {
 }
 
 float AudioServer::get_bus_peak_volume_right_db(int p_bus, int p_channel) const {
+	AudioServerLockGuard lock_guard(this);
 	ERR_FAIL_INDEX_V(p_bus, buses.size(), 0);
 	ERR_FAIL_INDEX_V(p_channel, buses[p_bus]->channels.size(), 0);
 
@@ -1025,6 +1083,7 @@ float AudioServer::get_bus_peak_volume_right_db(int p_bus, int p_channel) const 
 }
 
 bool AudioServer::is_bus_channel_active(int p_bus, int p_channel) const {
+	AudioServerLockGuard lock_guard(this);
 	ERR_FAIL_INDEX_V(p_bus, buses.size(), false);
 	ERR_FAIL_INDEX_V(p_channel, buses[p_bus]->channels.size(), false);
 
@@ -1171,10 +1230,13 @@ void AudioServer::set_playback_bus_volumes_linear(Ref<AudioStreamPlayback> p_pla
 	}
 
 	do {
-		old_bus_details = playback_node->bus_details.load();
-	} while (!playback_node->bus_details.compare_exchange_strong(old_bus_details, new_bus_details));
+		old_bus_details = playback_node->bus_details.load(std::memory_order_seq_cst);
+	} while (!playback_node->bus_details.compare_exchange_strong(old_bus_details, new_bus_details, std::memory_order_seq_cst));
 
-	bus_details_graveyard.insert(old_bus_details);
+	RetiredBusDetails *retired = new RetiredBusDetails();
+	retired->details = old_bus_details;
+	retired->retired_after_generation = mix_started_generation.load(std::memory_order_seq_cst);
+	bus_details_graveyard.insert(retired);
 }
 
 void AudioServer::set_playback_all_bus_volumes_linear(Ref<AudioStreamPlayback> p_playback, Vector<AudioFrame> p_volumes) {
@@ -1452,20 +1514,21 @@ void AudioServer::update() {
 	_cleanup_lists();
 }
 
-void AudioServer::_cleanup_lists() {
+void AudioServer::_cleanup_lists(bool p_force_reclaim_bus_details) {
 	mix_callback_list.maybe_cleanup();
 	update_callback_list.maybe_cleanup();
 	listener_changed_callback_list.maybe_cleanup();
 	playback_list.maybe_cleanup();
-	for (AudioStreamPlaybackBusDetails *bus_details : bus_details_graveyard_frame_old) {
-		bus_details_graveyard_frame_old.erase(bus_details, [](AudioStreamPlaybackBusDetails *d) { delete d; });
-	}
-	for (AudioStreamPlaybackBusDetails *bus_details : bus_details_graveyard) {
-		bus_details_graveyard_frame_old.insert(bus_details);
-		bus_details_graveyard.erase(bus_details);
+	const uint64_t completed_generation = mix_completed_generation.load(std::memory_order_acquire);
+	for (RetiredBusDetails *retired : bus_details_graveyard) {
+		if (p_force_reclaim_bus_details || completed_generation >= retired->retired_after_generation) {
+			bus_details_graveyard.erase(retired, [](RetiredBusDetails *r) {
+				delete r->details;
+				delete r;
+			});
+		}
 	}
 	bus_details_graveyard.maybe_cleanup();
-	bus_details_graveyard_frame_old.maybe_cleanup();
 }
 
 void AudioServer::load_default_bus_layout() {
@@ -1487,7 +1550,7 @@ void AudioServer::finish() {
 	for (AudioStreamPlaybackListNode *playback : playback_list) {
 		_delete_stream_playback_list_node(playback);
 	}
-	_cleanup_lists();
+	_cleanup_lists(true);
 
 	for (int i = 0; i < buses.size(); i++) {
 		memdelete(buses[i]);
@@ -1571,11 +1634,13 @@ void AudioServer::set_mix_callback_state(AudioCallback p_callback, void *p_userd
 }
 
 void AudioServer::remove_mix_callback(AudioCallback p_callback, void *p_userdata) {
+	lock();
 	for (CallbackItem *ci : mix_callback_list) {
 		if (ci->callback == p_callback && ci->userdata == p_userdata) {
 			mix_callback_list.erase(ci, [](CallbackItem *c) { delete c; });
 		}
 	}
+	unlock();
 }
 
 void AudioServer::add_listener_changed_callback(AudioCallback p_callback, void *p_userdata) {
@@ -1985,7 +2050,7 @@ AudioServer::AudioServer() {
 AudioServer::~AudioServer() {
 	// Cleanup resources while we still have an active AudioServer singleton,
 	// for resources that depend on the singleton still existing.
-	_cleanup_lists();
+	_cleanup_lists(true);
 
 	singleton = nullptr;
 }
