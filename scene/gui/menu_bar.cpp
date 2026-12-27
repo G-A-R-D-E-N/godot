@@ -268,14 +268,16 @@ void MenuBar::bind_global_menu() {
 		RID submenu_rid = popups[i]->bind_global_menu();
 		if (!popups[i]->is_system_menu()) {
 			int index = nmenu->add_submenu_item(main_menu, menu_cache[i].name, submenu_rid, global_menu_tag + "#" + itos(i), global_start_idx + i);
-			menu_cache.write[i].submenu_rid = submenu_rid;
-			menu_cache.write[i].sysmenu_id = NativeMenu::INVALID_MENU_ID;
-			nmenu->set_item_hidden(main_menu, index, menu_cache[i].hidden);
-			nmenu->set_item_disabled(main_menu, index, menu_cache[i].disabled);
-			nmenu->set_item_tooltip(main_menu, index, menu_cache[i].tooltip);
+			Menu &menu = menu_cache.write[i];
+			menu.submenu_rid = submenu_rid;
+			menu.sysmenu_id = NativeMenu::INVALID_MENU_ID;
+			nmenu->set_item_hidden(main_menu, index, menu.hidden);
+			nmenu->set_item_disabled(main_menu, index, menu.disabled);
+			nmenu->set_item_tooltip(main_menu, index, menu.tooltip);
 		} else {
-			menu_cache.write[i].submenu_rid = RID();
-			menu_cache.write[i].sysmenu_id = popups[i]->get_system_menu();
+			Menu &menu = menu_cache.write[i];
+			menu.submenu_rid = RID();
+			menu.sysmenu_id = popups[i]->get_system_menu();
 		}
 	}
 }
@@ -290,7 +292,8 @@ void MenuBar::unbind_global_menu() {
 
 	Vector<PopupMenu *> popups = _get_popups();
 	for (int i = menu_cache.size() - 1; i >= 0; i--) {
-		if (!popups[i]->is_system_menu()) {
+		bool is_sys = popups[i]->is_system_menu();
+		if (!is_sys) {
 			if (menu_cache[i].submenu_rid.is_valid()) {
 				int item_idx = nmenu->find_item_index_with_submenu(main_menu, menu_cache[i].submenu_rid);
 				if (item_idx >= 0) {
@@ -298,9 +301,12 @@ void MenuBar::unbind_global_menu() {
 				}
 			}
 			popups[i]->unbind_global_menu();
-			menu_cache.write[i].submenu_rid = RID();
 		}
-		menu_cache.write[i].sysmenu_id = NativeMenu::INVALID_MENU_ID;
+		Menu &menu = menu_cache.write[i];
+		if (!is_sys) {
+			menu.submenu_rid = RID();
+		}
+		menu.sysmenu_id = NativeMenu::INVALID_MENU_ID;
 	}
 
 	global_menu_tag = String();
@@ -334,16 +340,17 @@ void MenuBar::_notification(int p_what) {
 			NativeMenu *nmenu = NativeMenu::get_singleton();
 			bool is_global = !global_menu_tag.is_empty();
 			RID main_menu = is_global ? nmenu->get_system_menu(NativeMenu::MAIN_MENU_ID) : RID();
+			Menu *menus_ptr = menu_cache.is_empty() ? nullptr : menu_cache.ptrw();
 			for (int i = 0; i < menu_cache.size(); i++) {
-				shape(menu_cache.write[i]);
+				shape(menus_ptr[i]);
 				if (is_global) {
-					if (menu_cache[i].submenu_rid.is_valid()) {
-						int item_idx = nmenu->find_item_index_with_submenu(main_menu, menu_cache[i].submenu_rid);
+					if (menus_ptr[i].submenu_rid.is_valid()) {
+						int item_idx = nmenu->find_item_index_with_submenu(main_menu, menus_ptr[i].submenu_rid);
 						if (item_idx >= 0) {
-							nmenu->set_item_text(main_menu, item_idx, atr(menu_cache[i].name));
+							nmenu->set_item_text(main_menu, item_idx, atr(menus_ptr[i].name));
 						}
-					} else if (menu_cache[i].sysmenu_id != NativeMenu::INVALID_MENU_ID) {
-						nmenu->set_system_menu_text(menu_cache[i].sysmenu_id, atr(menu_cache[i].name));
+					} else if (menus_ptr[i].sysmenu_id != NativeMenu::INVALID_MENU_ID) {
+						nmenu->set_system_menu_text(menus_ptr[i].sysmenu_id, atr(menus_ptr[i].name));
 					}
 				}
 			}
@@ -353,8 +360,9 @@ void MenuBar::_notification(int p_what) {
 		} break;
 		case NOTIFICATION_LAYOUT_DIRECTION_CHANGED:
 		case NOTIFICATION_THEME_CHANGED: {
+			Menu *menus_ptr = menu_cache.is_empty() ? nullptr : menu_cache.ptrw();
 			for (int i = 0; i < menu_cache.size(); i++) {
-				shape(menu_cache.write[i]);
+				shape(menus_ptr[i]);
 			}
 			if (global_menu_tag.is_empty()) {
 				update_minimum_size();
@@ -404,6 +412,9 @@ void MenuBar::_notification(int p_what) {
 }
 
 int MenuBar::_get_index_at_point(const Point2 &p_point) const {
+	if (menu_cache.is_empty()) {
+		return -1;
+	}
 	Ref<StyleBox> style = theme_cache.normal;
 	int offset = 0;
 	Point2 point = p_point;
@@ -411,11 +422,12 @@ int MenuBar::_get_index_at_point(const Point2 &p_point) const {
 		point.x = get_size().x - point.x;
 	}
 
+	const Size2 style_min_size = style.is_valid() ? style->get_minimum_size() : Size2();
 	for (int i = 0; i < menu_cache.size(); i++) {
 		if (menu_cache[i].hidden) {
 			continue;
 		}
-		Size2 size = menu_cache[i].text_buf->get_size() + style->get_minimum_size();
+		Size2 size = menu_cache[i].text_buf->get_size() + style_min_size;
 		if (point.x >= offset && point.x < offset + size.x) {
 			if (point.y >= 0 && point.y < size.y) {
 				return i;
@@ -430,17 +442,18 @@ Rect2 MenuBar::_get_menu_item_rect(int p_index) const {
 	ERR_FAIL_INDEX_V(p_index, menu_cache.size(), Rect2());
 
 	Ref<StyleBox> style = theme_cache.normal;
+	const Size2 style_min_size = style->get_minimum_size();
 
 	int offset = 0;
 	for (int i = 0; i < p_index; i++) {
 		if (menu_cache[i].hidden) {
 			continue;
 		}
-		Size2 size = menu_cache[i].text_buf->get_size() + style->get_minimum_size();
+		Size2 size = menu_cache[i].text_buf->get_size() + style_min_size;
 		offset += size.x + theme_cache.h_separation;
 	}
 
-	Size2 size = menu_cache[p_index].text_buf->get_size() + style->get_minimum_size();
+	Size2 size = menu_cache[p_index].text_buf->get_size() + style_min_size;
 	if (is_layout_rtl()) {
 		return Rect2(Point2(get_size().x - offset - size.x, 0), size);
 	} else {
@@ -558,13 +571,14 @@ void MenuBar::_refresh_menu_names() {
 	for (int i = 0; i < popups.size(); i++) {
 		String menu_name = popups[i]->get_title().is_empty() ? String(popups[i]->get_name()) : popups[i]->get_title();
 		if (!popups[i]->has_meta("_menu_name") && menu_name != get_menu_title(i)) {
-			menu_cache.write[i].name = menu_name;
-			shape(menu_cache.write[i]);
+			Menu &menu = menu_cache.write[i];
+			menu.name = menu_name;
+			shape(menu);
 			dirty = true;
-			if (is_global && menu_cache[i].submenu_rid.is_valid()) {
-				int item_idx = nmenu->find_item_index_with_submenu(main_menu, menu_cache[i].submenu_rid);
+			if (is_global && menu.submenu_rid.is_valid()) {
+				int item_idx = nmenu->find_item_index_with_submenu(main_menu, menu.submenu_rid);
 				if (item_idx >= 0) {
-					nmenu->set_item_text(main_menu, item_idx, atr(menu_cache[i].name));
+					nmenu->set_item_text(main_menu, item_idx, atr(menu.name));
 				}
 			}
 		}
@@ -592,11 +606,16 @@ int MenuBar::get_menu_idx_from_control(PopupMenu *p_child) const {
 	ERR_FAIL_NULL_V(p_child, -1);
 	ERR_FAIL_COND_V(p_child->get_parent() != this, -1);
 
-	Vector<PopupMenu *> popups = _get_popups();
-	for (int i = 0; i < popups.size(); i++) {
-		if (popups[i] == p_child) {
-			return i;
+	int idx = 0;
+	for (int i = 0; i < get_child_count(); i++) {
+		PopupMenu *pm = Object::cast_to<PopupMenu>(get_child(i));
+		if (!pm) {
+			continue;
 		}
+		if (pm == p_child) {
+			return idx;
+		}
+		idx++;
 	}
 
 	return -1;
@@ -613,8 +632,9 @@ void MenuBar::_popup_changed(ObjectID p_menu) {
 	String menu_name = pm->get_title().is_empty() ? String(pm->get_name()) : pm->get_title();
 	menu_name = String(pm->get_meta("_menu_name", menu_name));
 
-	menu_cache.write[idx].name = menu_name;
-	shape(menu_cache.write[idx]);
+	Menu &menu = menu_cache.write[idx];
+	menu.name = menu_name;
+	shape(menu);
 
 	update_minimum_size();
 	queue_redraw();
@@ -645,11 +665,13 @@ void MenuBar::add_child_notify(Node *p_child) {
 		RID submenu_rid = pm->bind_global_menu();
 		if (!pm->is_system_menu()) {
 			nmenu->add_submenu_item(main_menu, atr(menu.name), submenu_rid, global_menu_tag + "#" + itos(menu_cache.size() - 1), _find_global_start_index() + menu_cache.size() - 1);
-			menu_cache.write[menu_cache.size() - 1].submenu_rid = submenu_rid;
-			menu_cache.write[menu_cache.size() - 1].sysmenu_id = NativeMenu::INVALID_MENU_ID;
+			Menu &last_menu = menu_cache.write[menu_cache.size() - 1];
+			last_menu.submenu_rid = submenu_rid;
+			last_menu.sysmenu_id = NativeMenu::INVALID_MENU_ID;
 		} else {
-			menu_cache.write[menu_cache.size() - 1].submenu_rid = RID();
-			menu_cache.write[menu_cache.size() - 1].sysmenu_id = pm->get_system_menu();
+			Menu &last_menu = menu_cache.write[menu_cache.size() - 1];
+			last_menu.submenu_rid = RID();
+			last_menu.sysmenu_id = pm->get_system_menu();
 		}
 	}
 	update_minimum_size();
@@ -884,18 +906,19 @@ bool MenuBar::is_prefer_global_menu() const {
 }
 
 Size2 MenuBar::get_minimum_size() const {
-	if (is_native_menu()) {
+	if (is_native_menu() || menu_cache.is_empty()) {
 		return Size2();
 	}
 
 	Ref<StyleBox> style = theme_cache.normal;
 
+	const Size2 style_min_size = style.is_valid() ? style->get_minimum_size() : Size2();
 	Vector2 size;
 	for (int i = 0; i < menu_cache.size(); i++) {
 		if (menu_cache[i].hidden) {
 			continue;
 		}
-		Size2 sz = menu_cache[i].text_buf->get_size() + style->get_minimum_size();
+		Size2 sz = menu_cache[i].text_buf->get_size() + style_min_size;
 		size.y = MAX(size.y, sz.y);
 		size.x += sz.x;
 	}
@@ -919,14 +942,15 @@ void MenuBar::set_menu_title(int p_menu, const String &p_title) {
 		pm->set_meta("_menu_name", p_title);
 	}
 	pm->update_configuration_warnings();
-	menu_cache.write[p_menu].name = p_title;
-	shape(menu_cache.write[p_menu]);
-	if (!global_menu_tag.is_empty() && menu_cache[p_menu].submenu_rid.is_valid()) {
+	Menu &menu = menu_cache.write[p_menu];
+	menu.name = p_title;
+	shape(menu);
+	if (!global_menu_tag.is_empty() && menu.submenu_rid.is_valid()) {
 		NativeMenu *nmenu = NativeMenu::get_singleton();
 		RID main_menu = nmenu->get_system_menu(NativeMenu::MAIN_MENU_ID);
-		int item_idx = nmenu->find_item_index_with_submenu(main_menu, menu_cache[p_menu].submenu_rid);
+		int item_idx = nmenu->find_item_index_with_submenu(main_menu, menu.submenu_rid);
 		if (item_idx >= 0) {
-			nmenu->set_item_text(main_menu, item_idx, atr(menu_cache[p_menu].name));
+			nmenu->set_item_text(main_menu, item_idx, atr(menu.name));
 		}
 	}
 	update_minimum_size();
