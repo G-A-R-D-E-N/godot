@@ -32,6 +32,7 @@
 
 #include "core/object/worker_thread_pool.h"
 #include "core/os/condition_variable.h"
+#include "core/os/mutex.h"
 #include "core/os/thread_safe.h"
 #include "core/templates/local_vector.h"
 #include "core/templates/rb_map.h"
@@ -124,6 +125,7 @@ public:
 	};
 
 private:
+	BinaryMutex dependency_mutex;
 	HashMap<RID, HashSet<RID>> dependency_map; // IDs to IDs that depend on it.
 	HashMap<RID, HashSet<RID>> reverse_dependency_map; // Same as above, but in reverse.
 

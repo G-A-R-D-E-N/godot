@@ -208,7 +208,7 @@ bool RenderingDevice::is_background_pipeline_compilation_abandoned() {
 /***************************/
 
 void RenderingDevice::_add_dependency(RID p_id, RID p_depends_on) {
-	_THREAD_SAFE_METHOD_
+	MutexLock lock(dependency_mutex);
 
 	HashSet<RID> *set = dependency_map.getptr(p_depends_on);
 	if (set == nullptr) {
@@ -224,7 +224,7 @@ void RenderingDevice::_add_dependency(RID p_id, RID p_depends_on) {
 }
 
 void RenderingDevice::_remove_dependency(RID p_id, RID p_depends_on) {
-	_THREAD_SAFE_METHOD_
+	MutexLock lock(dependency_mutex);
 
 	HashSet<RID> *set = dependency_map.getptr(p_depends_on);
 	if (set != nullptr) {
@@ -241,33 +241,44 @@ void RenderingDevice::_free_dependencies(RID p_id) {
 	_THREAD_SAFE_METHOD_
 
 	// Direct dependencies must be freed.
-
-	HashMap<RID, HashSet<RID>>::Iterator E = dependency_map.find(p_id);
-	if (E) {
-		while (E->value.size()) {
-			const RID dependent = *E->value.begin();
-			if (!_uniform_set_lose_texture(dependent, p_id)) {
-				free_rid(dependent);
+	while (true) {
+		RID dependent;
+		{
+			MutexLock lock(dependency_mutex);
+			HashMap<RID, HashSet<RID>>::Iterator E = dependency_map.find(p_id);
+			if (!E) {
+				break;
 			}
+			if (E->value.is_empty()) {
+				dependency_map.remove(E);
+				break;
+			}
+			dependent = *E->value.begin();
 		}
-		dependency_map.remove(E);
+		if (!_uniform_set_lose_texture(dependent, p_id)) {
+			free_rid(dependent);
+		}
 	}
 
 	// Reverse dependencies must be unreferenced.
-	E = reverse_dependency_map.find(p_id);
+	{
+		MutexLock lock(dependency_mutex);
+		HashMap<RID, HashSet<RID>>::Iterator E = reverse_dependency_map.find(p_id);
+		if (E) {
+			for (const RID &F : E->value) {
+				HashMap<RID, HashSet<RID>>::Iterator G = dependency_map.find(F);
+				ERR_CONTINUE(!G);
+				ERR_CONTINUE(!G->value.erase(p_id));
+			}
 
-	if (E) {
-		for (const RID &F : E->value) {
-			HashMap<RID, HashSet<RID>>::Iterator G = dependency_map.find(F);
-			ERR_CONTINUE(!G);
-			ERR_CONTINUE(!G->value.erase(p_id));
+			reverse_dependency_map.remove(E);
 		}
-
-		reverse_dependency_map.remove(E);
 	}
 }
 
 void RenderingDevice::_replace_dependency(RID p_dependent, RID p_old_dependency, RID p_new_dependency) {
+	MutexLock lock(dependency_mutex);
+
 	// Remove the edge: p_old_dependency -> p_dependent.
 	{
 		HashSet<RID> *set = dependency_map.getptr(p_old_dependency);
@@ -285,7 +296,19 @@ void RenderingDevice::_replace_dependency(RID p_dependent, RID p_old_dependency,
 	}
 
 	// Add the new edge: p_new_dependency -> p_dependent.
-	_add_dependency(p_dependent, p_new_dependency);
+	{
+		HashSet<RID> *set = dependency_map.getptr(p_new_dependency);
+		if (set == nullptr) {
+			set = &dependency_map.insert(p_new_dependency, HashSet<RID>())->value;
+		}
+		set->insert(p_dependent);
+
+		set = reverse_dependency_map.getptr(p_dependent);
+		if (set == nullptr) {
+			set = &reverse_dependency_map.insert(p_dependent, HashSet<RID>())->value;
+		}
+		set->insert(p_new_dependency);
+	}
 }
 
 /*******************************/
@@ -552,14 +575,17 @@ void RenderingDevice::_blas_drop_build_data(AccelerationStructure *p_blas, RID p
 		p_blas->scratch_buffer = RDD::BufferID();
 	}
 
-	const HashSet<RID> *inputs = reverse_dependency_map.getptr(p_blas_id);
-	if (inputs != nullptr) {
-		LocalVector<RID> input_ids;
-		for (const RID &input : *inputs) {
-			input_ids.push_back(input);
-		}
-		for (const RID &input : input_ids) {
-			_remove_dependency(p_blas_id, input);
+	{
+		MutexLock lock(dependency_mutex);
+		HashMap<RID, HashSet<RID>>::Iterator E = reverse_dependency_map.find(p_blas_id);
+		if (E) {
+			for (const RID &input : E->value) {
+				HashSet<RID> *set = dependency_map.getptr(input);
+				if (set != nullptr) {
+					set->erase(p_blas_id);
+				}
+			}
+			reverse_dependency_map.remove(E);
 		}
 	}
 	p_blas->draw_trackers.clear();
@@ -5526,8 +5552,13 @@ bool RenderingDevice::uniform_set_update_textures(RID p_uniform_set, uint32_t p_
 		ERR_FAIL_NULL_V(texture, false);
 		ERR_FAIL_COND_V(texture->type != target->texture_type || !(texture->usage_flags & TEXTURE_USAGE_SAMPLING_BIT), false);
 		ERR_FAIL_COND_V(texture->shared_fallback != nullptr, false);
-		const HashSet<RID> *users = dependency_map.getptr(p_textures[i]);
-		if (users == nullptr || !users->has(p_uniform_set)) {
+		bool has_dependency = false;
+		{
+			MutexLock lock(dependency_mutex);
+			const HashSet<RID> *users = dependency_map.getptr(p_textures[i]);
+			has_dependency = users != nullptr && users->has(p_uniform_set);
+		}
+		if (!has_dependency) {
 			if (texture->pending_clear) {
 				us->pending_clear_textures.push_back(p_textures[i]);
 			}
@@ -8467,12 +8498,21 @@ bool RenderingDevice::_dependency_make_mutable(RID p_id, RID p_resource_id, RDG:
 }
 
 bool RenderingDevice::_dependencies_make_mutable_recursive(RID p_id, RDG::ResourceTracker *p_resource_tracker) {
-	bool made_mutable = false;
-	HashMap<RID, HashSet<RID>>::Iterator E = dependency_map.find(p_id);
-	if (E) {
-		for (RID rid : E->value) {
-			made_mutable = _dependency_make_mutable(rid, p_id, p_resource_tracker) || made_mutable;
+	LocalVector<RID> dependents;
+	{
+		MutexLock lock(dependency_mutex);
+		HashMap<RID, HashSet<RID>>::Iterator E = dependency_map.find(p_id);
+		if (E) {
+			dependents.reserve(E->value.size());
+			for (const RID &rid : E->value) {
+				dependents.push_back(rid);
+			}
 		}
+	}
+
+	bool made_mutable = false;
+	for (const RID &rid : dependents) {
+		made_mutable = _dependency_make_mutable(rid, p_id, p_resource_tracker) || made_mutable;
 	}
 
 	return made_mutable;
@@ -8666,15 +8706,21 @@ void RenderingDevice::texture_replace_rid(RID p_old_texture, RID p_new_texture) 
 	ERR_FAIL_NULL(new_texture);
 
 	// We must snapshot the set because we'll be mutating the dependency map.
-	LocalVector<RID> dependent_uniform_sets;
+	LocalVector<RID> deps_snapshot;
 	{
+		MutexLock lock(dependency_mutex);
 		HashSet<RID> *deps = dependency_map.getptr(p_old_texture);
 		if (deps) {
+			deps_snapshot.reserve(deps->size());
 			for (const RID &dep : *deps) {
-				if (uniform_set_owner.owns(dep)) {
-					dependent_uniform_sets.push_back(dep);
-				}
+				deps_snapshot.push_back(dep);
 			}
+		}
+	}
+	LocalVector<RID> dependent_uniform_sets;
+	for (const RID &dep : deps_snapshot) {
+		if (uniform_set_owner.owns(dep)) {
+			dependent_uniform_sets.push_back(dep);
 		}
 	}
 
@@ -8729,13 +8775,21 @@ void RenderingDevice::texture_replace_rid(RID p_old_texture, RID p_new_texture) 
 }
 
 void RenderingDevice::_texture_renew_users(RID p_texture, RID p_except) {
-	const HashSet<RID> *users = dependency_map.getptr(p_texture);
-	if (users == nullptr) {
-		return;
+	LocalVector<RID> users_snapshot;
+	{
+		MutexLock lock(dependency_mutex);
+		const HashSet<RID> *users = dependency_map.getptr(p_texture);
+		if (users == nullptr) {
+			return;
+		}
+		users_snapshot.reserve(users->size());
+		for (const RID &user : *users) {
+			users_snapshot.push_back(user);
+		}
 	}
 	const bool make_at_bind = GLOBAL_GET_CACHED(bool, "rendering/rendering_device/make_replaced_sets_when_bound");
 	LocalVector<RID> others;
-	for (const RID &user : *users) {
+	for (const RID &user : users_snapshot) {
 		UniformSet *us = uniform_set_owner.get_or_null(user);
 		if (us == nullptr || us->keeps_without_textures || us->bound_uniforms.is_empty() || !make_at_bind) {
 			others.push_back(user);
@@ -8744,8 +8798,16 @@ void RenderingDevice::_texture_renew_users(RID p_texture, RID p_except) {
 		}
 	}
 	for (const RID &user : others) {
-		users = dependency_map.getptr(p_texture);
-		if (user == p_except || users == nullptr || !users->has(user) || _uniform_set_lose_texture(user, p_texture)) {
+		if (user == p_except) {
+			continue;
+		}
+		bool still_user = false;
+		{
+			MutexLock lock(dependency_mutex);
+			const HashSet<RID> *users = dependency_map.getptr(p_texture);
+			still_user = users != nullptr && users->has(user);
+		}
+		if (!still_user || _uniform_set_lose_texture(user, p_texture)) {
 			continue;
 		}
 		UniformSet *us = uniform_set_owner.get_or_null(user);
@@ -8772,9 +8834,14 @@ bool RenderingDevice::texture_take_contents(RID p_texture, RID p_view, RID p_fro
 		}
 		to_textures[i] = texture_owner.get_or_null(to[i]);
 		from_textures[i] = texture_owner.get_or_null(from[i]);
-		const HashSet<RID> *from_users = dependency_map.getptr(from[i]);
 		const uint32_t expected_users = i == 1 && p_from_view.is_valid() ? 1 : 0;
-		if (to_textures[i] == nullptr || from_textures[i] == nullptr || to_textures[i]->type != from_textures[i]->type || (from_users != nullptr && from_users->size() != expected_users)) {
+		bool unexpected_users = false;
+		{
+			MutexLock lock(dependency_mutex);
+			const HashSet<RID> *from_users = dependency_map.getptr(from[i]);
+			unexpected_users = from_users != nullptr && from_users->size() != expected_users;
+		}
+		if (to_textures[i] == nullptr || from_textures[i] == nullptr || to_textures[i]->type != from_textures[i]->type || unexpected_users) {
 			return false;
 		}
 	}
@@ -10463,8 +10530,15 @@ void RenderingDevice::finalize() {
 	}
 
 	// All these should be clear at this point.
-	ERR_FAIL_COND(dependency_map.size());
-	ERR_FAIL_COND(reverse_dependency_map.size());
+	bool has_dependencies = false;
+	bool has_reverse_dependencies = false;
+	{
+		MutexLock lock(dependency_mutex);
+		has_dependencies = dependency_map.size() != 0;
+		has_reverse_dependencies = reverse_dependency_map.size() != 0;
+	}
+	ERR_FAIL_COND(has_dependencies);
+	ERR_FAIL_COND(has_reverse_dependencies);
 }
 
 void RenderingDevice::_set_max_fps(int p_max_fps) {
