@@ -116,6 +116,7 @@ void JointLimitationCone3D::draw_shape(Ref<SurfaceTool> &p_surface_tool, const T
 	real_t r_cap = sphere_r * Math::sin(alpha);
 
 	LocalVector<Vector3> vts;
+	vts.reserve((r_cap > CMP_EPSILON ? N * 2 : 0) + N * (N * 2 + 2) + 6 * N * 2);
 
 	// Cone bottom.
 	if (r_cap > CMP_EPSILON) {
@@ -141,10 +142,13 @@ void JointLimitationCone3D::draw_shape(Ref<SurfaceTool> &p_surface_tool, const T
 	}
 	real_t dt = arc_len / (real_t)N;
 
+	const Vector3 start_pt(sphere_r * Math::cos(t_start), sphere_r * Math::sin(t_start), 0);
+
 	for (int k = 0; k < N; k++) {
 		Basis ry(Vector3(0, 1, 0), (real_t)k * DP);
 
-		Vector3 prev = ry.xform(Vector3(sphere_r * Math::cos(t_start), sphere_r * Math::sin(t_start), 0));
+		const Vector3 mouth = ry.xform(start_pt);
+		Vector3 prev = mouth;
 
 		for (int s = 1; s <= N; s++) {
 			real_t t = t_start + dt * (real_t)s;
@@ -156,7 +160,6 @@ void JointLimitationCone3D::draw_shape(Ref<SurfaceTool> &p_surface_tool, const T
 			prev = cur;
 		}
 
-		Vector3 mouth = ry.xform(Vector3(sphere_r * Math::cos(t_start), sphere_r * Math::sin(t_start), 0));
 		Vector3 center = Vector3();
 
 		vts.push_back(center);

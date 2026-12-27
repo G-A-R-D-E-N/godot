@@ -134,6 +134,7 @@ void OpenXRIPBinding::set_binding_modifiers(const Array &p_binding_modifiers) {
 
 Array OpenXRIPBinding::get_binding_modifiers() const {
 	Array ret;
+	ret.reserve(binding_modifiers.size());
 	for (const Ref<OpenXRActionBindingModifier> &binding_modifier : binding_modifiers) {
 		ret.push_back(binding_modifier);
 	}
@@ -403,6 +404,7 @@ void OpenXRInteractionProfile::set_binding_modifiers(const Array &p_binding_modi
 
 Array OpenXRInteractionProfile::get_binding_modifiers() const {
 	Array ret;
+	ret.reserve(binding_modifiers.size());
 	for (const Ref<OpenXRIPBindingModifier> &binding_modifier : binding_modifiers) {
 		ret.push_back(binding_modifier);
 	}
