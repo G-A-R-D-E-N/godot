@@ -4169,51 +4169,56 @@ Error DisplayServerWindows::dialog_input_text(String p_title, String p_descripti
 	return result;
 }
 
+static Vector<HKL> _get_keyboard_layouts() {
+	Vector<HKL> layouts;
+	int layout_count = GetKeyboardLayoutList(0, nullptr);
+	if (layout_count <= 0) {
+		return layouts;
+	}
+	layouts.resize(layout_count);
+	int actual_count = GetKeyboardLayoutList(layout_count, layouts.ptrw());
+	if (actual_count <= 0) {
+		layouts.clear();
+		return layouts;
+	}
+	if (actual_count < layout_count) {
+		layouts.resize(actual_count);
+	}
+	return layouts;
+}
+
 int DisplayServerWindows::keyboard_get_layout_count() const {
 	return GetKeyboardLayoutList(0, nullptr);
 }
 
 int DisplayServerWindows::keyboard_get_current_layout() const {
 	HKL cur_layout = GetKeyboardLayout(0);
+	Vector<HKL> layouts = _get_keyboard_layouts();
 
-	int layout_count = GetKeyboardLayoutList(0, nullptr);
-	HKL *layouts = (HKL *)memalloc(layout_count * sizeof(HKL));
-	GetKeyboardLayoutList(layout_count, layouts);
-
-	for (int i = 0; i < layout_count; i++) {
+	for (int i = 0; i < layouts.size(); i++) {
 		if (cur_layout == layouts[i]) {
-			memfree(layouts);
 			return i;
 		}
 	}
-	memfree(layouts);
 	return -1;
 }
 
 void DisplayServerWindows::keyboard_set_current_layout(int p_index) {
-	int layout_count = GetKeyboardLayoutList(0, nullptr);
+	Vector<HKL> layouts = _get_keyboard_layouts();
 
-	ERR_FAIL_INDEX(p_index, layout_count);
+	ERR_FAIL_INDEX(p_index, layouts.size());
 
-	HKL *layouts = (HKL *)memalloc(layout_count * sizeof(HKL));
-	GetKeyboardLayoutList(layout_count, layouts);
 	ActivateKeyboardLayout(layouts[p_index], KLF_SETFORPROCESS);
-	memfree(layouts);
 }
 
 String DisplayServerWindows::keyboard_get_layout_language(int p_index) const {
-	int layout_count = GetKeyboardLayoutList(0, nullptr);
+	Vector<HKL> layouts = _get_keyboard_layouts();
 
-	ERR_FAIL_INDEX_V(p_index, layout_count, "");
-
-	HKL *layouts = (HKL *)memalloc(layout_count * sizeof(HKL));
-	GetKeyboardLayoutList(layout_count, layouts);
+	ERR_FAIL_INDEX_V(p_index, layouts.size(), "");
 
 	WCHAR buf[LOCALE_NAME_MAX_LENGTH];
 	memset(buf, 0, LOCALE_NAME_MAX_LENGTH * sizeof(WCHAR));
 	LCIDToLocaleName(MAKELCID(LOWORD(layouts[p_index]), SORT_DEFAULT), buf, LOCALE_NAME_MAX_LENGTH, 0);
-
-	memfree(layouts);
 
 	return String::utf16((const char16_t *)buf).substr(0, 2);
 }
@@ -4372,12 +4377,9 @@ String DisplayServerWindows::_get_klid(HKL p_hkl) const {
 }
 
 String DisplayServerWindows::keyboard_get_layout_name(int p_index) const {
-	int layout_count = GetKeyboardLayoutList(0, nullptr);
+	Vector<HKL> layouts = _get_keyboard_layouts();
 
-	ERR_FAIL_INDEX_V(p_index, layout_count, "");
-
-	HKL *layouts = (HKL *)memalloc(layout_count * sizeof(HKL));
-	GetKeyboardLayoutList(layout_count, layouts);
+	ERR_FAIL_INDEX_V(p_index, layouts.size(), "");
 
 	String ret = _get_keyboard_layout_display_name(_get_klid(layouts[p_index])); // Try reading full name from Windows registry, fallback to locale name if failed (e.g. on Wine).
 	if (ret.is_empty()) {
@@ -4391,7 +4393,6 @@ String DisplayServerWindows::keyboard_get_layout_name(int p_index) const {
 
 		ret = String::utf16((const char16_t *)name);
 	}
-	memfree(layouts);
 
 	return ret;
 }
@@ -5886,6 +5887,10 @@ LRESULT DisplayServerWindows::WndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARA
 			// to be called immediately in '_process_activate_event' when the window is not yet activated,
 			// as it would reset the currently pressed keys when hiding a window, which is incorrect behavior.
 			windows[window_id].activate_state = GET_WM_ACTIVATE_STATE(wParam, lParam);
+			if (windows[window_id].activate_state == WA_INACTIVE) {
+				windows[window_id].pending_high_surrogate = 0;
+				windows[window_id].surrogate_epoch++;
+			}
 			if (windows[window_id].first_activation_done && (windows[window_id].activate_state == WA_ACTIVE || windows[window_id].activate_state == WA_CLICKACTIVE)) {
 				_process_activate_event(window_id);
 			} else {
@@ -6794,18 +6799,19 @@ LRESULT DisplayServerWindows::WndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARA
 
 				Size2i screen_size = screen_get_size(screen_id);
 				Point2i screen_position = screen_get_position(screen_id);
-				Vector2i off = _get_screen_expand_offset(window_get_current_screen(window_id));
+				Vector2i src_off = _get_screen_expand_offset(screen_id);
 				Rect2i window_rect;
 				{
 					RECT wrect;
 					GetWindowRect(hWnd, &wrect);
-					window_rect = Rect2i(wrect.left, wrect.top, wrect.right - wrect.left - off.x, wrect.bottom - wrect.top - off.y);
+					window_rect = Rect2i(wrect.left, wrect.top, wrect.right - wrect.left - src_off.x, wrect.bottom - wrect.top - src_off.y);
 					window_rect.position -= _get_screens_origin();
 				}
-				if (window_rect.position == screen_position && window_rect.size == screen_size && screen_id != rq_screen) {
+				if (window_rect.position == screen_position && window_rect.size == screen_size && rq_screen != DisplayServerEnums::INVALID_SCREEN && screen_id != rq_screen) {
 					// External source try to move fullscreen window to another screen, adjust it to match screen size, update pre-fullscreen rect and passthrough rect if necessary.
 					Size2i new_screen_size = screen_get_size(rq_screen);
 					Point2i new_screen_position = screen_get_position(rq_screen);
+					Vector2i dst_off = _get_screen_expand_offset(rq_screen);
 					if (window.pre_fs_valid) {
 						window.pre_fs_rect.left = window.pre_fs_rect.left - screen_position.x + new_screen_position.x;
 						window.pre_fs_rect.right = window.pre_fs_rect.right - screen_position.x + new_screen_position.x;
@@ -6815,8 +6821,8 @@ LRESULT DisplayServerWindows::WndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARA
 					new_screen_position += _get_screens_origin();
 					window_pos_params->x = new_screen_position.x;
 					window_pos_params->y = new_screen_position.y;
-					window_pos_params->cx = new_screen_size.x + off.x;
-					window_pos_params->cy = new_screen_size.y + off.y;
+					window_pos_params->cx = new_screen_size.x + dst_off.x;
+					window_pos_params->cy = new_screen_size.y + dst_off.y;
 					window.should_update_mpass = true;
 					return 0;
 				}
@@ -7044,7 +7050,10 @@ LRESULT DisplayServerWindows::WndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARA
 
 			ke.wParam = wParam;
 			ke.lParam = lParam;
-			key_event_buffer[key_event_pos++] = ke;
+			if (RBMap<DisplayServerEnums::WindowID, WindowData>::Element *E = windows.find(window_id)) {
+				ke.surrogate_epoch = E->value().surrogate_epoch;
+				key_event_buffer[key_event_pos++] = ke;
+			}
 
 		} break;
 		case WM_IME_COMPOSITION: {
@@ -7159,7 +7168,11 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam) {
 }
 
 void DisplayServerWindows::_process_activate_event(DisplayServerEnums::WindowID p_window_id) {
-	WindowData &wd = windows[p_window_id];
+	RBMap<DisplayServerEnums::WindowID, WindowData>::Element *E = windows.find(p_window_id);
+	if (!E) {
+		return;
+	}
+	WindowData &wd = E->value();
 	if (wd.activate_state == WA_ACTIVE || wd.activate_state == WA_CLICKACTIVE) {
 		last_focused_window = p_window_id;
 		_set_mouse_mode_impl(mouse_mode);
@@ -7184,6 +7197,7 @@ void DisplayServerWindows::_process_activate_event(DisplayServerEnums::WindowID 
 			ReleaseCapture();
 		}
 		wd.window_focused = false;
+		wd.pending_high_surrogate = 0;
 		AccessibilityServer::get_singleton()->set_window_focused(p_window_id, false);
 
 		_send_window_event(wd, DisplayServerEnums::WINDOW_EVENT_FOCUS_OUT);
@@ -7197,27 +7211,36 @@ void DisplayServerWindows::_process_activate_event(DisplayServerEnums::WindowID 
 void DisplayServerWindows::_process_key_events() {
 	for (int i = 0; i < key_event_pos; i++) {
 		KeyEvent &ke = key_event_buffer[i];
+		RBMap<DisplayServerEnums::WindowID, WindowData>::Element *E = windows.find(ke.window_id);
+		if (!E) {
+			continue;
+		}
+		WindowData &wd = E->value();
 		switch (ke.uMsg) {
 			case WM_CHAR: {
+				if (ke.surrogate_epoch != wd.surrogate_epoch) {
+					break;
+				}
 				// Extended keys should only be processed as WM_KEYDOWN message.
-				if (!KeyMappingWindows::is_extended_key(ke.wParam) && ((i == 0 && ke.uMsg == WM_CHAR) || (i > 0 && key_event_buffer[i - 1].uMsg == WM_CHAR))) {
-					static char32_t prev_wc = 0;
+				bool prev_is_same_window_key = (i > 0 && key_event_buffer[i - 1].window_id == ke.window_id && key_event_buffer[i - 1].uMsg != WM_CHAR && key_event_buffer[i - 1].surrogate_epoch == ke.surrogate_epoch);
+				if (!KeyMappingWindows::is_extended_key(ke.wParam) && !prev_is_same_window_key) {
+					char16_t &pending_high_surrogate = wd.pending_high_surrogate;
 					char32_t unicode = ke.wParam;
 					if ((unicode & 0xfffffc00) == 0xd800) {
-						if (prev_wc != 0) {
+						if (pending_high_surrogate != 0) {
 							ERR_PRINT("invalid utf16 surrogate input");
 						}
-						prev_wc = unicode;
+						pending_high_surrogate = (char16_t)unicode;
 						break; // Skip surrogate.
 					} else if ((unicode & 0xfffffc00) == 0xdc00) {
-						if (prev_wc == 0) {
+						if (pending_high_surrogate == 0) {
 							ERR_PRINT("invalid utf16 surrogate input");
 							break; // Skip invalid surrogate.
 						}
-						unicode = (prev_wc << 10UL) + unicode - ((0xd800 << 10UL) + 0xdc00 - 0x10000);
-						prev_wc = 0;
+						unicode = (((char32_t)pending_high_surrogate) << 10UL) + unicode - ((0xd800 << 10UL) + 0xdc00 - 0x10000);
+						pending_high_surrogate = 0;
 					} else {
-						prev_wc = 0;
+						pending_high_surrogate = 0;
 					}
 					Ref<InputEventKey> k;
 					k.instantiate();
@@ -7262,14 +7285,17 @@ void DisplayServerWindows::_process_key_events() {
 					k->set_physical_keycode(physical_keycode);
 					k->set_key_label(key_label);
 					k->set_unicode(fix_unicode(unicode));
-					if (k->get_unicode() && ke.altgr && windows[ke.window_id].ime_active) {
+					if (k->get_unicode() && ke.altgr && wd.ime_active) {
 						k->set_alt_pressed(false);
 						k->set_ctrl_pressed(false);
 					}
 
 					Input::get_singleton()->parse_input_event(k);
 				} else {
-					// Do nothing.
+					char32_t unicode = ke.wParam;
+					if ((unicode & 0xfffffc00) != 0xd800 && (unicode & 0xfffffc00) != 0xdc00) {
+						wd.pending_high_surrogate = 0;
+					}
 				}
 			} break;
 			case WM_KEYUP:
@@ -7323,28 +7349,28 @@ void DisplayServerWindows::_process_key_events() {
 				k->set_location(location);
 				k->set_key_label(key_label);
 
-				if (i + 1 < key_event_pos && key_event_buffer[i + 1].uMsg == WM_CHAR) {
+				if (i + 1 < key_event_pos && key_event_buffer[i + 1].uMsg == WM_CHAR && key_event_buffer[i + 1].window_id == ke.window_id && ke.surrogate_epoch == wd.surrogate_epoch && key_event_buffer[i + 1].surrogate_epoch == wd.surrogate_epoch) {
 					char32_t unicode = key_event_buffer[i + 1].wParam;
-					static char32_t prev_wck = 0;
+					char16_t &pending_high_surrogate = wd.pending_high_surrogate;
 					if ((unicode & 0xfffffc00) == 0xd800) {
-						if (prev_wck != 0) {
+						if (pending_high_surrogate != 0) {
 							ERR_PRINT("invalid utf16 surrogate input");
 						}
-						prev_wck = unicode;
+						pending_high_surrogate = (char16_t)unicode;
 						break; // Skip surrogate.
 					} else if ((unicode & 0xfffffc00) == 0xdc00) {
-						if (prev_wck == 0) {
+						if (pending_high_surrogate == 0) {
 							ERR_PRINT("invalid utf16 surrogate input");
 							break; // Skip invalid surrogate.
 						}
-						unicode = (prev_wck << 10UL) + unicode - ((0xd800 << 10UL) + 0xdc00 - 0x10000);
-						prev_wck = 0;
+						unicode = (((char32_t)pending_high_surrogate) << 10UL) + unicode - ((0xd800 << 10UL) + 0xdc00 - 0x10000);
+						pending_high_surrogate = 0;
 					} else {
-						prev_wck = 0;
+						pending_high_surrogate = 0;
 					}
 					k->set_unicode(fix_unicode(unicode));
 				}
-				if (k->get_unicode() && ke.altgr && windows[ke.window_id].ime_active) {
+				if (k->get_unicode() && ke.altgr && wd.ime_active) {
 					k->set_alt_pressed(false);
 					k->set_ctrl_pressed(false);
 				}

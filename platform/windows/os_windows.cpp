@@ -380,6 +380,17 @@ void OS_Windows::finalize() {
 	main_loop = nullptr;
 }
 
+static void _close_process_handles(PROCESS_INFORMATION &p_pi) {
+	if (p_pi.hProcess != nullptr && p_pi.hProcess != INVALID_HANDLE_VALUE && p_pi.hProcess != GetCurrentProcess()) {
+		CloseHandle(p_pi.hProcess);
+	}
+	p_pi.hProcess = nullptr;
+	if (p_pi.hThread != nullptr && p_pi.hThread != INVALID_HANDLE_VALUE) {
+		CloseHandle(p_pi.hThread);
+	}
+	p_pi.hThread = nullptr;
+}
+
 void OS_Windows::finalize_core() {
 	while (!temp_libraries.is_empty()) {
 		_remove_temp_library(temp_libraries.last()->key);
@@ -391,7 +402,14 @@ void OS_Windows::finalize_core() {
 	timeEndPeriod(1);
 #endif
 
-	memdelete(process_map);
+	if (process_map) {
+		MutexLock lock(process_map_mutex);
+		for (KeyValue<ProcessID, ProcessInfo> &E : *process_map) {
+			_close_process_handles(E.value.pi);
+		}
+		memdelete(process_map);
+		process_map = nullptr;
+	}
 	NetSocketWinSock::cleanup();
 
 #ifdef WINDOWS_DEBUG_OUTPUT_ENABLED
@@ -1630,13 +1648,23 @@ Error OS_Windows::kill(const ProcessID &p_pid) {
 	int ret = 0;
 	MutexLock lock(process_map_mutex);
 	if (process_map->has(p_pid)) {
-		const PROCESS_INFORMATION pi = (*process_map)[p_pid].pi;
-		process_map->erase(p_pid);
+		ProcessInfo &info = (*process_map)[p_pid];
+		if (!info.is_running || info.pi.hProcess == nullptr || info.pi.hProcess == INVALID_HANDLE_VALUE || info.pi.hProcess == GetCurrentProcess()) {
+			return FAILED;
+		}
 
-		ret = TerminateProcess(pi.hProcess, 0);
-
-		CloseHandle(pi.hProcess);
-		CloseHandle(pi.hThread);
+		ret = TerminateProcess(info.pi.hProcess, 0);
+		if (ret != 0) {
+			_close_process_handles(info.pi);
+			process_map->erase(p_pid);
+		} else {
+			DWORD dw_exit_code = 0;
+			if (GetExitCodeProcess(info.pi.hProcess, &dw_exit_code) && dw_exit_code != STILL_ACTIVE) {
+				info.is_running = false;
+				info.exit_code = dw_exit_code;
+				_close_process_handles(info.pi);
+			}
+		}
 	} else {
 		HANDLE hProcess = OpenProcess(PROCESS_TERMINATE, false, (DWORD)p_pid);
 		if (hProcess != nullptr) {
@@ -1664,15 +1692,19 @@ bool OS_Windows::is_process_running(const ProcessID &p_pid) const {
 		return false;
 	}
 
-	const PROCESS_INFORMATION &pi = info.pi;
+	if (info.pi.hProcess == nullptr) {
+		return false;
+	}
+
 	DWORD dw_exit_code = 0;
-	if (!GetExitCodeProcess(pi.hProcess, &dw_exit_code)) {
+	if (!GetExitCodeProcess(info.pi.hProcess, &dw_exit_code)) {
 		return false;
 	}
 
 	if (dw_exit_code != STILL_ACTIVE) {
 		info.is_running = false;
 		info.exit_code = dw_exit_code;
+		_close_process_handles(info.pi);
 		return false;
 	}
 
@@ -1690,10 +1722,12 @@ int OS_Windows::get_process_exit_code(const ProcessID &p_pid) const {
 		return info.exit_code;
 	}
 
-	const PROCESS_INFORMATION &pi = info.pi;
+	if (info.pi.hProcess == nullptr) {
+		return -1;
+	}
 
 	DWORD dw_exit_code = 0;
-	if (!GetExitCodeProcess(pi.hProcess, &dw_exit_code)) {
+	if (!GetExitCodeProcess(info.pi.hProcess, &dw_exit_code)) {
 		return -1;
 	}
 
@@ -1703,6 +1737,7 @@ int OS_Windows::get_process_exit_code(const ProcessID &p_pid) const {
 
 	info.is_running = false;
 	info.exit_code = dw_exit_code;
+	_close_process_handles(info.pi);
 	return dw_exit_code;
 }
 

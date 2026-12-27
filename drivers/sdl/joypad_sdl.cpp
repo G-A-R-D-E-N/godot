@@ -165,7 +165,9 @@ void JoypadSDL::process_events() {
 				joypads[joy_id].sdl_instance_idx = sdl_event.jdevice.which;
 				joypads[joy_id].supports_force_feedback = SDL_GetBooleanProperty(propertiesID, SDL_PROP_JOYSTICK_CAP_RUMBLE_BOOLEAN, false);
 				joypads[joy_id].guid = StringName(String(guid));
-				joypads[joy_id].supports_motion_sensors = SDL_GamepadHasSensor(gamepad, SDL_SENSOR_ACCEL) || SDL_GamepadHasSensor(gamepad, SDL_SENSOR_GYRO);
+				joypads[joy_id].has_accel = gamepad && SDL_GamepadHasSensor(gamepad, SDL_SENSOR_ACCEL);
+				joypads[joy_id].has_gyro = gamepad && SDL_GamepadHasSensor(gamepad, SDL_SENSOR_GYRO);
+				joypads[joy_id].supports_motion_sensors = joypads[joy_id].has_accel || joypads[joy_id].has_gyro;
 
 				sdl_instance_id_to_joypad_id.insert(sdl_event.jdevice.which, joy_id);
 
@@ -207,7 +209,8 @@ void JoypadSDL::process_events() {
 
 				if (joypads[joy_id].supports_motion_sensors) {
 					// Data rate for all sensors should be the same.
-					Input::get_singleton()->set_joy_motion_sensors_rate(joy_id, SDL_GetGamepadSensorDataRate(gamepad, SDL_SENSOR_ACCEL));
+					SDL_SensorType sensor_type = joypads[joy_id].has_accel ? SDL_SENSOR_ACCEL : SDL_SENSOR_GYRO;
+					Input::get_singleton()->set_joy_motion_sensors_rate(joy_id, SDL_GetGamepadSensorDataRate(gamepad, sensor_type));
 				}
 			}
 			// An event for an attached joypad
@@ -302,17 +305,21 @@ void JoypadSDL::process_events() {
 			continue;
 		}
 		SDL_Gamepad *gamepad = SDL_GetGamepadFromID(joy.sdl_instance_idx);
-		// gamepad should not be NULL since joy.supports_motion_sensors is true here.
+		if (!gamepad) {
+			continue;
+		}
 
-		float accel_data[3];
-		float gyro_data[3];
-		SDL_GetGamepadSensorData(gamepad, SDL_SENSOR_ACCEL, accel_data, 3);
-		SDL_GetGamepadSensorData(gamepad, SDL_SENSOR_GYRO, gyro_data, 3);
+		float accel_data[3] = {};
+		float gyro_data[3] = {};
+		bool got_accel = joy.has_accel && SDL_GetGamepadSensorData(gamepad, SDL_SENSOR_ACCEL, accel_data, 3);
+		bool got_gyro = joy.has_gyro && SDL_GetGamepadSensorData(gamepad, SDL_SENSOR_GYRO, gyro_data, 3);
 
-		Input::get_singleton()->joy_motion_sensors(
-				i,
-				Vector3(-accel_data[0], -accel_data[1], -accel_data[2]),
-				Vector3(gyro_data[0], gyro_data[1], gyro_data[2]));
+		if (got_accel || got_gyro) {
+			Input::get_singleton()->joy_motion_sensors(
+					i,
+					got_accel ? Vector3(-accel_data[0], -accel_data[1], -accel_data[2]) : Vector3(),
+					got_gyro ? Vector3(gyro_data[0], gyro_data[1], gyro_data[2]) : Vector3());
+		}
 	}
 }
 
@@ -320,6 +327,9 @@ void JoypadSDL::close_joypad(int p_pad_idx) {
 	int sdl_instance_idx = joypads[p_pad_idx].sdl_instance_idx;
 
 	joypads[p_pad_idx].attached = false;
+	joypads[p_pad_idx].supports_motion_sensors = false;
+	joypads[p_pad_idx].has_accel = false;
+	joypads[p_pad_idx].has_gyro = false;
 	sdl_instance_id_to_joypad_id.erase(sdl_instance_idx);
 
 	if (SDL_IsGamepad(sdl_instance_idx)) {
@@ -350,8 +360,15 @@ bool JoypadSDL::Joypad::has_joy_motion_sensors() const {
 
 void JoypadSDL::Joypad::set_joy_motion_sensors_enabled(bool p_enable) {
 	SDL_Gamepad *gamepad = get_sdl_gamepad();
-	SDL_SetGamepadSensorEnabled(gamepad, SDL_SENSOR_ACCEL, p_enable);
-	SDL_SetGamepadSensorEnabled(gamepad, SDL_SENSOR_GYRO, p_enable);
+	if (!gamepad) {
+		return;
+	}
+	if (has_accel) {
+		SDL_SetGamepadSensorEnabled(gamepad, SDL_SENSOR_ACCEL, p_enable);
+	}
+	if (has_gyro) {
+		SDL_SetGamepadSensorEnabled(gamepad, SDL_SENSOR_GYRO, p_enable);
+	}
 }
 
 bool JoypadSDL::Joypad::has_joy_vibration() const {
