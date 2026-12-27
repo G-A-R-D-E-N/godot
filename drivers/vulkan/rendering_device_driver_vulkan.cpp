@@ -3164,16 +3164,47 @@ void RenderingDeviceDriverVulkan::command_pipeline_barrier(
 		VectorView<BufferBarrier> p_buffer_barriers,
 		VectorView<TextureBarrier> p_texture_barriers,
 		VectorView<AccelerationStructureBarrier> p_acceleration_structure_barriers) {
-	VkMemoryBarrier *vk_memory_barriers = ALLOCA_ARRAY(VkMemoryBarrier, p_memory_barriers.size());
-	for (uint32_t i = 0; i < p_memory_barriers.size(); i++) {
+	const uint32_t mem_count = p_memory_barriers.size();
+	const uint32_t buf_count = p_buffer_barriers.size();
+	const uint32_t tex_count = p_texture_barriers.size();
+	const uint32_t accel_count = p_acceleration_structure_barriers.size();
+
+	constexpr uint32_t STACK_MEM_BARRIERS = 4;
+	constexpr uint32_t STACK_BUF_BARRIERS = 32;
+	constexpr uint32_t STACK_IMG_BARRIERS = 32;
+
+	VkMemoryBarrier stack_memory_barriers[STACK_MEM_BARRIERS];
+	VkMemoryBarrier *vk_memory_barriers = mem_count == 0 ? nullptr : (mem_count <= STACK_MEM_BARRIERS ? stack_memory_barriers : ALLOCA_ARRAY(VkMemoryBarrier, mem_count));
+	for (uint32_t i = 0; i < mem_count; i++) {
 		vk_memory_barriers[i] = {};
 		vk_memory_barriers[i].sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
 		vk_memory_barriers[i].srcAccessMask = _rd_to_vk_access_flags(p_memory_barriers[i].src_access) & ~VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR;
 		vk_memory_barriers[i].dstAccessMask = _rd_to_vk_access_flags(p_memory_barriers[i].dst_access) & ~VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR;
 	}
 
-	VkBufferMemoryBarrier *vk_buffer_barriers = ALLOCA_ARRAY(VkBufferMemoryBarrier, p_buffer_barriers.size());
-	for (uint32_t i = 0; i < p_buffer_barriers.size(); i++) {
+	VkPipelineStageFlags src_stage_flags = _rd_to_vk_pipeline_stages(p_src_stages);
+	VkPipelineStageFlags dst_stage_flags = _rd_to_vk_pipeline_stages(p_dst_stages);
+	VkPipelineStageFlags accel_src_stages = src_stage_flags;
+	VkPipelineStageFlags accel_dst_stages = dst_stage_flags;
+
+	if (!ray_query_support && accel_count > 0) {
+		for (uint32_t i = 0; i < accel_count; i++) {
+			VkAccessFlags src_access = _rd_to_vk_access_flags(p_acceleration_structure_barriers[i].src_access);
+			VkAccessFlags dst_access = _rd_to_vk_access_flags(p_acceleration_structure_barriers[i].dst_access);
+			if ((src_access & VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR) != 0) {
+				accel_src_stages = _remove_pipeline_stage_shader_bits(accel_src_stages);
+			}
+			if ((dst_access & VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR) != 0) {
+				accel_dst_stages = _remove_pipeline_stage_shader_bits(accel_dst_stages);
+			}
+		}
+	}
+
+	const bool merge_accel = accel_count > 0 && accel_src_stages == src_stage_flags && accel_dst_stages == dst_stage_flags;
+	const uint32_t merged_buf_count = buf_count + (merge_accel ? accel_count : 0);
+	VkBufferMemoryBarrier stack_buffer_barriers[STACK_BUF_BARRIERS];
+	VkBufferMemoryBarrier *vk_buffer_barriers = merged_buf_count == 0 ? nullptr : (merged_buf_count <= STACK_BUF_BARRIERS ? stack_buffer_barriers : ALLOCA_ARRAY(VkBufferMemoryBarrier, merged_buf_count));
+	for (uint32_t i = 0; i < buf_count; i++) {
 		vk_buffer_barriers[i] = {};
 		vk_buffer_barriers[i].sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER;
 		vk_buffer_barriers[i].srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
@@ -3185,8 +3216,9 @@ void RenderingDeviceDriverVulkan::command_pipeline_barrier(
 		vk_buffer_barriers[i].size = p_buffer_barriers[i].size;
 	}
 
-	VkImageMemoryBarrier *vk_image_barriers = ALLOCA_ARRAY(VkImageMemoryBarrier, p_texture_barriers.size());
-	for (uint32_t i = 0; i < p_texture_barriers.size(); i++) {
+	VkImageMemoryBarrier stack_image_barriers[STACK_IMG_BARRIERS];
+	VkImageMemoryBarrier *vk_image_barriers = tex_count == 0 ? nullptr : (tex_count <= STACK_IMG_BARRIERS ? stack_image_barriers : ALLOCA_ARRAY(VkImageMemoryBarrier, tex_count));
+	for (uint32_t i = 0; i < tex_count; i++) {
 		const TextureInfo *tex_info = (const TextureInfo *)p_texture_barriers[i].texture.id;
 		vk_image_barriers[i] = {};
 		vk_image_barriers[i].sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
@@ -3204,42 +3236,24 @@ void RenderingDeviceDriverVulkan::command_pipeline_barrier(
 		vk_image_barriers[i].subresourceRange.layerCount = p_texture_barriers[i].subresources.layer_count;
 	}
 
-	VkPipelineStageFlags src_stage_flags = _rd_to_vk_pipeline_stages(p_src_stages);
-	VkPipelineStageFlags dst_stage_flags = _rd_to_vk_pipeline_stages(p_dst_stages);
-	VkPipelineStageFlags accel_src_stages = src_stage_flags;
-	VkPipelineStageFlags accel_dst_stages = dst_stage_flags;
-
-	VkBufferMemoryBarrier *vk_accel_barriers = ALLOCA_ARRAY(VkBufferMemoryBarrier, p_acceleration_structure_barriers.size());
-	for (uint32_t i = 0; i < p_acceleration_structure_barriers.size(); i++) {
-		VkAccessFlags src_access = _rd_to_vk_access_flags(p_acceleration_structure_barriers[i].src_access);
-		VkAccessFlags dst_access = _rd_to_vk_access_flags(p_acceleration_structure_barriers[i].dst_access);
-
-		if (!ray_query_support) {
-			// If the rayQuery feature is not enabled and a memory barrier srcAccessMask includes
-			// VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR, srcStageMask must not include any of the
-			// VK_PIPELINE_STAGE_*_SHADER_BIT stages except VK_PIPELINE_STAGE_RAY_TRACING_SHADER_BIT_KHR
-			if ((src_access & VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR) != 0) {
-				accel_src_stages &= _remove_pipeline_stage_shader_bits(accel_src_stages);
-			}
-
-			// If the rayQuery feature is not enabled and a memory barrier dstAccessMask includes
-			// VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR, dstStageMask must not include any of the
-			// VK_PIPELINE_STAGE_*_SHADER_BIT stages except VK_PIPELINE_STAGE_RAY_TRACING_SHADER_BIT_KHR
-			if ((dst_access & VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR) != 0) {
-				accel_dst_stages = _remove_pipeline_stage_shader_bits(accel_dst_stages);
-			}
+	VkBufferMemoryBarrier stack_accel_barriers[STACK_MEM_BARRIERS];
+	VkBufferMemoryBarrier *vk_accel_barriers = nullptr;
+	if (accel_count > 0) {
+		vk_accel_barriers = merge_accel ? (vk_buffer_barriers + buf_count) : (accel_count <= STACK_MEM_BARRIERS ? stack_accel_barriers : ALLOCA_ARRAY(VkBufferMemoryBarrier, accel_count));
+		for (uint32_t i = 0; i < accel_count; i++) {
+			VkAccessFlags src_access = _rd_to_vk_access_flags(p_acceleration_structure_barriers[i].src_access);
+			VkAccessFlags dst_access = _rd_to_vk_access_flags(p_acceleration_structure_barriers[i].dst_access);
+			const AccelerationStructureInfo *accel_info = (const AccelerationStructureInfo *)p_acceleration_structure_barriers[i].acceleration_structure.id;
+			vk_accel_barriers[i] = {};
+			vk_accel_barriers[i].sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER;
+			vk_accel_barriers[i].srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+			vk_accel_barriers[i].dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+			vk_accel_barriers[i].srcAccessMask = src_access;
+			vk_accel_barriers[i].dstAccessMask = dst_access;
+			vk_accel_barriers[i].buffer = ((const BufferInfo *)accel_info->buffer.id)->vk_buffer;
+			vk_accel_barriers[i].offset = p_acceleration_structure_barriers[i].offset;
+			vk_accel_barriers[i].size = p_acceleration_structure_barriers[i].size;
 		}
-
-		const AccelerationStructureInfo *accel_info = (const AccelerationStructureInfo *)p_acceleration_structure_barriers[i].acceleration_structure.id;
-		vk_accel_barriers[i] = {};
-		vk_accel_barriers[i].sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER;
-		vk_accel_barriers[i].srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-		vk_accel_barriers[i].dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-		vk_accel_barriers[i].srcAccessMask = src_access;
-		vk_accel_barriers[i].dstAccessMask = dst_access;
-		vk_accel_barriers[i].buffer = ((const BufferInfo *)accel_info->buffer.id)->vk_buffer;
-		vk_accel_barriers[i].offset = p_acceleration_structure_barriers[i].offset;
-		vk_accel_barriers[i].size = p_acceleration_structure_barriers[i].size;
 	}
 
 #if PRINT_NATIVE_COMMANDS
@@ -3264,23 +3278,25 @@ void RenderingDeviceDriverVulkan::command_pipeline_barrier(
 #endif
 
 	const CommandBufferInfo *command_buffer = (const CommandBufferInfo *)p_cmd_buffer.id;
-	vkCmdPipelineBarrier(
-			command_buffer->vk_command_buffer,
-			src_stage_flags,
-			dst_stage_flags,
-			0,
-			p_memory_barriers.size(), vk_memory_barriers,
-			p_buffer_barriers.size(), vk_buffer_barriers,
-			p_texture_barriers.size(), vk_image_barriers);
+	if (mem_count > 0 || merged_buf_count > 0 || tex_count > 0 || accel_count == 0) {
+		vkCmdPipelineBarrier(
+				command_buffer->vk_command_buffer,
+				src_stage_flags,
+				dst_stage_flags,
+				0,
+				mem_count, vk_memory_barriers,
+				merged_buf_count, vk_buffer_barriers,
+				tex_count, vk_image_barriers);
+	}
 
-	if (p_acceleration_structure_barriers.size() > 0) {
+	if (accel_count > 0 && !merge_accel) {
 		vkCmdPipelineBarrier(
 				command_buffer->vk_command_buffer,
 				accel_src_stages,
 				accel_dst_stages,
 				0,
 				0, nullptr,
-				p_acceleration_structure_barriers.size(), vk_accel_barriers,
+				accel_count, vk_accel_barriers,
 				0, nullptr);
 	}
 }
@@ -5368,6 +5384,7 @@ RDD::UniformSetID RenderingDeviceDriverVulkan::uniform_set_create(VectorView<Bou
 	descriptor_set_allocate_info.pSetLayouts = &shader_info->vk_descriptor_set_layouts[p_set_index];
 
 	VkDescriptorSet vk_descriptor_set = VK_NULL_HANDLE;
+	DescriptorPoolSets *allocated_pool_sets = nullptr;
 	uint32_t sets_in_use = 0;
 	uint32_t created_capacity = 0;
 	for (KeyValue<VkDescriptorPool, DescriptorPoolSets> &E : pool_sets_it->value) {
@@ -5378,6 +5395,7 @@ RDD::UniformSetID RenderingDeviceDriverVulkan::uniform_set_create(VectorView<Bou
 
 			// Break early on success.
 			if (res == VK_SUCCESS) {
+				allocated_pool_sets = &E.value;
 				break;
 			}
 
@@ -5402,7 +5420,7 @@ RDD::UniformSetID RenderingDeviceDriverVulkan::uniform_set_create(VectorView<Bou
 	}
 
 	DEV_ASSERT(descriptor_set_allocate_info.descriptorPool != VK_NULL_HANDLE && vk_descriptor_set != VK_NULL_HANDLE);
-	DescriptorPoolSets &pool_sets = pool_sets_it->value[descriptor_set_allocate_info.descriptorPool];
+	DescriptorPoolSets &pool_sets = allocated_pool_sets ? *allocated_pool_sets : pool_sets_it->value[descriptor_set_allocate_info.descriptorPool];
 	pool_sets.used++;
 	pool_sets.capacity = MAX(pool_sets.capacity, created_capacity);
 
