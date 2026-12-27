@@ -136,6 +136,7 @@ void TwoBoneIK3D::_get_property_list(List<PropertyInfo> *p_list) const {
 	}
 
 	LocalVector<PropertyInfo> props;
+	props.reserve(settings.size() * 14);
 
 	for (uint32_t i = 0; i < settings.size(); i++) {
 		String path = "settings/" + itos(i) + "/";

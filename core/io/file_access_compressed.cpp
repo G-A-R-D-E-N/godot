@@ -141,6 +141,7 @@ void FileAccessCompressed::_close() {
 
 		// Compress and store the blocks.
 		LocalVector<uint32_t> block_sizes;
+		block_sizes.reserve(bc);
 		for (uint32_t i = 0; i < bc; i++) {
 			uint32_t bl = i == (bc - 1) ? last_block_size : block_size;
 			uint8_t *bp = &write_ptr[i * block_size];
