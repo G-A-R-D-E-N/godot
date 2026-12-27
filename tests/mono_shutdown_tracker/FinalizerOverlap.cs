@@ -46,35 +46,72 @@ internal static unsafe class DisposeShim
 
 internal sealed class TrackerEntry
 {
-    private static readonly FieldInfo TrackerSlot = typeof(GodotObject)
-        .GetField("_trackerSlot", BindingFlags.NonPublic | BindingFlags.Instance)
-        ?? throw new Exception("GodotObject tracker slot unavailable.");
-    private static readonly Array Tables = (Array?)typeof(GodotObject).Assembly.GetType("Godot.DisposablesTracker")
-        ?.GetField("GodotObjectInstances", BindingFlags.NonPublic | BindingFlags.Static)
-        ?.GetValue(null) ?? throw new Exception("Tracker registry unavailable.");
-    private static readonly FieldInfo Handles = Tables.GetType().GetElementType()!
-        .GetField("_handles", BindingFlags.NonPublic | BindingFlags.Instance)
-        ?? throw new Exception("Tracker handles unavailable.");
+    private static readonly FieldInfo? TrackerSlot = typeof(GodotObject)
+        .GetField("_trackerSlot", BindingFlags.NonPublic | BindingFlags.Instance);
+    private static readonly FieldInfo? LegacyWeakRef = typeof(GodotObject)
+        .GetField("_weakReferenceToSelf", BindingFlags.NonPublic | BindingFlags.Instance);
+    private static readonly Type TrackerType = typeof(GodotObject).Assembly.GetType("Godot.DisposablesTracker")
+        ?? throw new Exception("DisposablesTracker type unavailable.");
+    private static readonly Array? Tables = TrackerSlot != null
+        ? (Array?)TrackerType.GetField("GodotObjectInstances", BindingFlags.NonPublic | BindingFlags.Static)?.GetValue(null)
+            ?? throw new Exception("Tracker registry unavailable.")
+        : null;
+    private static readonly FieldInfo? Handles = Tables != null
+        ? Tables.GetType().GetElementType()!.GetField("_handles", BindingFlags.NonPublic | BindingFlags.Instance)
+            ?? throw new Exception("Tracker handles unavailable.")
+        : null;
+    private static readonly ConcurrentDictionary<WeakReference<GodotObject>, byte>? LegacyInstances = TrackerSlot == null && LegacyWeakRef != null
+        ? (TrackerType.GetProperty("GodotObjectInstances", BindingFlags.NonPublic | BindingFlags.Static)?.GetValue(null)
+            ?? TrackerType.GetField("GodotObjectInstances", BindingFlags.NonPublic | BindingFlags.Static)?.GetValue(null)) as ConcurrentDictionary<WeakReference<GodotObject>, byte>
+            ?? throw new Exception("Legacy tracker registry unavailable.")
+        : null;
 
     private readonly WeakReference<GodotObject> self;
+    private readonly WeakReference<GodotObject>? legacyKey;
     private readonly int table;
     private readonly int slot;
 
     internal TrackerEntry(GodotObject resource)
     {
         self = new WeakReference<GodotObject>(resource, true);
-        int value = (int)TrackerSlot.GetValue(resource)! - 1;
-        if (value < 0) throw new Exception("GodotObject is not registered.");
-        table = value % Tables.Length;
-        slot = value / Tables.Length;
-        if (!IsPresent) throw new Exception("GodotObject is not in its tracker slot.");
+        if (TrackerSlot != null)
+        {
+            int value = (int)TrackerSlot.GetValue(resource)! - 1;
+            if (value < 0) throw new Exception("GodotObject is not registered.");
+            table = value % Tables!.Length;
+            slot = value / Tables.Length;
+            if (!IsPresent) throw new Exception("GodotObject is not in its tracker slot.");
+        }
+        else if (LegacyWeakRef != null)
+        {
+            legacyKey = (WeakReference<GodotObject>?)LegacyWeakRef.GetValue(resource)
+                ?? throw new Exception("GodotObject tracker reference unavailable.");
+            if (!IsPresent) throw new Exception("GodotObject is not in the tracker registry.");
+        }
+        else
+        {
+            throw new Exception("GodotObject tracker field unavailable.");
+        }
     }
 
     internal bool IsPresent =>
-        self.TryGetTarget(out GodotObject? resource)
-        && ReferenceEquals(((GCHandle[])Handles.GetValue(Tables.GetValue(table))!)[slot].Target, resource);
+        LegacyInstances != null
+            ? LegacyInstances.ContainsKey(legacyKey!) && legacyKey!.TryGetTarget(out _)
+            : self.TryGetTarget(out GodotObject? resource)
+                && ReferenceEquals(((GCHandle[])Handles!.GetValue(Tables!.GetValue(table))!)[slot].Target, resource);
 
-    internal bool IsSweptAfter(TrackerEntry other) => (table, slot).CompareTo((other.table, other.slot)) > 0;
+    internal bool IsSweptAfter(TrackerEntry other)
+    {
+        if (LegacyInstances == null)
+            return (table, slot).CompareTo((other.table, other.slot)) > 0;
+        var seenOther = false;
+        foreach (var key in LegacyInstances.Keys)
+        {
+            if (ReferenceEquals(key, other.legacyKey)) seenOther = true;
+            else if (ReferenceEquals(key, legacyKey)) return seenOther;
+        }
+        return false;
+    }
 }
 
 public partial class OverlapResource : RefCounted

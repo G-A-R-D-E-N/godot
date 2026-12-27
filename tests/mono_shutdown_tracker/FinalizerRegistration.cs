@@ -100,9 +100,15 @@ internal static class FinalizerRegistration
             bool retained;
             lock (gate)
             {
-                var pending = (IEnumerable<GodotObject>?)tracker.GetField("PendingFinalizerRegistrations", BindingFlags.NonPublic | BindingFlags.Static)?.GetValue(null)
+                object pending = tracker.GetField("PendingFinalizerRegistrations", BindingFlags.NonPublic | BindingFlags.Static)?.GetValue(null)
                     ?? throw new Exception("Pending registration table unavailable.");
-                retained = childKey != null && pending.Any(item => item.NativeInstance == child);
+                IEnumerable<GodotObject> pendingItems = pending switch
+                {
+                    IEnumerable<GodotObject> list => list,
+                    IDictionary<WeakReference<GodotObject>, GodotObject> map => map.Values,
+                    _ => throw new Exception("Unexpected pending registration table type.")
+                };
+                retained = childKey != null && pendingItems.Any(item => item.NativeInstance == child);
             }
             if (!retained)
                 Fail("replacement was not retained while its constructor was active.");
