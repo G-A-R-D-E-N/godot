@@ -142,12 +142,12 @@ float interleaved_gradient_noise(vec2 p) {
 }
 
 vec3 sss_sanitize_rgb(vec3 p_v) {
-	bvec3 bad = bvec3(isnan(p_v.x) || isinf(p_v.x), isnan(p_v.y) || isinf(p_v.y), isnan(p_v.z) || isinf(p_v.z));
+	bvec3 bad = equal(floatBitsToUint(p_v) & uvec3(0x7F800000u), uvec3(0x7F800000u));
 	return mix(clamp(p_v, vec3(0.0), vec3(65000.0)), vec3(0.0), bad);
 }
 
-void do_filter_radius(inout vec3 color_accum, inout vec3 divisor, vec2 uv, vec2 px_step, vec3 inv_two_sigma2_log2e, float growth, float log_growth, int taps, float jitter, vec2 gather_shift) {
-	float x = RADIUS_START_PX * exp(log_growth * jitter);
+void do_filter_radius(inout vec3 color_accum, inout vec3 divisor, vec2 uv, vec2 px_step, vec3 neg_inv_two_sigma2_log2e, float growth, float log_growth, float log2_growth, int taps, float jitter, vec2 gather_shift) {
+	float x = RADIUS_START_PX * exp2(log2_growth * jitter);
 	for (int i = 0; i < taps; i++, x *= growth) {
 		vec2 at = uv + x * px_step;
 
@@ -157,10 +157,10 @@ void do_filter_radius(inout vec3 color_accum, inout vec3 divisor, vec2 uv, vec2 
 		}
 
 		vec4 color = textureLod(source_image, at, 0.0);
-		if (any(isnan(color.rgb)) || any(isinf(color.rgb))) {
+		if (any(equal(floatBitsToUint(color.rgb) & uvec3(0x7F800000u), uvec3(0x7F800000u)))) {
 			continue;
 		}
-		vec3 w = exp2(-x * x * inv_two_sigma2_log2e) * (x * log_growth);
+		vec3 w = exp2((x * x) * neg_inv_two_sigma2_log2e) * (x * log_growth);
 		color_accum += color.rgb * w;
 		divisor += w;
 	}
@@ -170,7 +170,7 @@ void write_color(ivec2 p_pixel, vec4 p_color) {
 #ifdef USE_TILES
 	if (params.add_specular) {
 		vec4 specular = texelFetch(source_specular, p_pixel, 0);
-		if (any(isnan(specular.rgb)) || any(isinf(specular.rgb))) {
+		if (any(equal(floatBitsToUint(specular.rgb) & uvec3(0x7F800000u), uvec3(0x7F800000u)))) {
 			specular.rgb = vec3(0.0);
 		}
 		p_color = vec4(p_color.rgb + specular.rgb, specular.a);
@@ -187,7 +187,7 @@ void do_filter(inout vec3 color_accum, inout vec3 divisor, vec2 uv, vec2 step, b
 		if (abs(color.a) < 0.001) {
 			break;
 		}
-		if (any(isnan(color.rgb)) || any(isinf(color.rgb))) {
+		if (any(equal(floatBitsToUint(color.rgb) & uvec3(0x7F800000u), uvec3(0x7F800000u)))) {
 			continue;
 		}
 
@@ -207,12 +207,12 @@ void do_filter(inout vec3 color_accum, inout vec3 divisor, vec2 uv, vec2 step, b
 void main() {
 	// Pixel being shaded
 #ifdef USE_TILES
-	uint tile_index = gl_WorkGroupID.y * TILE_ROW_GROUPS + gl_WorkGroupID.x;
+	uint tile_index = (gl_WorkGroupID.y << 15u) + gl_WorkGroupID.x;
 	if (tile_index >= tiles.count) {
 		return;
 	}
 	uint tile = tiles.data[tile_index];
-	ivec2 ssC = ivec2(tile & 0xFFFF, tile >> 16) * 8 + ivec2(gl_LocalInvocationID.xy);
+	ivec2 ssC = ivec2((tile & 0xFFFFu) << 3u, (tile >> 16u) << 3u) + ivec2(gl_LocalInvocationID.xy);
 #else
 	ivec2 ssC = ivec2(gl_GlobalInvocationID.xy);
 #endif
@@ -231,18 +231,13 @@ void main() {
 		vec2 dir = params.vertical ? vec2(0.0, 1.0) : vec2(1.0, 0.0);
 
 		float depth = texelFetch(source_depth, ssC, 0).r * 2.0 - 1.0;
-		float depth_scale;
 
 		if (params.orthogonal) {
 			depth = -(depth * (params.camera_z_far - params.camera_z_near) - (params.camera_z_far + params.camera_z_near)) * 0.5;
-			depth_scale = params.unit_size;
 		} else {
 			float depth_denom = max(params.camera_z_far + params.camera_z_near + depth * (params.camera_z_far - params.camera_z_near), 1e-6);
 			depth = max(2.0 * params.camera_z_near * params.camera_z_far / depth_denom, max(params.camera_z_near, 1e-4));
-			depth_scale = params.unit_size / depth;
 		}
-
-		float scale = mix(params.scale, depth_scale, params.depth_scale);
 
 		vec3 radius = textureLod(source_radius, uv, 0.0).rgb;
 		float radius_max = max(radius.r, max(radius.g, radius.b));
@@ -252,30 +247,33 @@ void main() {
 			float px_per_unit = unit_uv * screen_dim;
 			float reach_px = min(RADIUS_REACH * radius_max * px_per_unit, screen_dim);
 			if (reach_px > RADIUS_START_PX) {
-				float span = log(reach_px * (1.0 / RADIUS_START_PX));
-				int taps = clamp(int(ceil(span * (1.0 / log(RADIUS_GROWTH)))), RADIUS_TAPS_MIN, RADIUS_TAPS_MAX);
-				float log_growth = span / float(taps);
-				float growth = exp(log_growth);
+				float span_log2 = log2(reach_px * (1.0 / RADIUS_START_PX));
+				int taps = clamp(int(ceil(span_log2 * (1.0 / log2(RADIUS_GROWTH)))), RADIUS_TAPS_MIN, RADIUS_TAPS_MAX);
+				float log2_growth = span_log2 / float(taps);
+				float log_growth = log2_growth * 0.6931471805599453;
+				float growth = exp2(log2_growth);
 				vec2 px_step = dir * inv_screen_size;
 				vec2 gather_shift = params.vertical ? vec2(0.25 * inv_screen_size.x, 0.0) : vec2(0.0, 0.25 * inv_screen_size.y);
 				vec2 noise_pos = (params.vertical ? vec2(ssC.yx) + 17.0 : vec2(ssC)) + 5.588238 * float(params.frame);
 				float jitter = interleaved_gradient_noise(noise_pos);
 				vec3 sigma_px = max(radius * px_per_unit, vec3(1e-5));
-				vec3 inv_two_sigma2_log2e = (0.5 * 1.44269504) / (sigma_px * sigma_px);
+				vec3 neg_inv_two_sigma2_log2e = (-0.5 * 1.44269504) / (sigma_px * sigma_px);
 				vec3 radius_divisor = vec3(1.0);
 				vec3 radius_color = base_color.rgb;
-				do_filter_radius(radius_color, radius_divisor, uv, px_step, inv_two_sigma2_log2e, growth, log_growth, taps, jitter, gather_shift);
-				do_filter_radius(radius_color, radius_divisor, uv, -px_step, inv_two_sigma2_log2e, growth, log_growth, taps, fract(jitter + 0.5), gather_shift);
+				do_filter_radius(radius_color, radius_divisor, uv, px_step, neg_inv_two_sigma2_log2e, growth, log_growth, log2_growth, taps, jitter, gather_shift);
+				do_filter_radius(radius_color, radius_divisor, uv, -px_step, neg_inv_two_sigma2_log2e, growth, log_growth, log2_growth, taps, fract(jitter + 0.5), gather_shift);
 				base_color.rgb = sss_sanitize_rgb(mix(base_color.rgb, radius_color / radius_divisor, strength));
 			}
 			write_color(ssC, base_color);
 			return;
 		}
 
+		float depth_scale = params.orthogonal ? params.unit_size : (params.unit_size / depth);
+		float scale = mix(params.scale, depth_scale, params.depth_scale);
+
 		// Calculate the final step to fetch the surrounding pixels:
 		vec2 step = scale * dir;
-		step *= strength;
-		step /= 3.0;
+		step *= strength * (1.0 / 3.0);
 		// Accumulate the center sample:
 
 		vec3 divisor;

@@ -54,15 +54,15 @@ void main() {
 	uvec2 pix_pos = uvec2(gl_GlobalInvocationID.xy);
 	vec2 base_pos = vec2(pix_pos) + vec2(0.5);
 
-	// calculate index in the four deinterleaved source array texture
 	int mx = int(pix_pos.x & 1u);
 	int my = int(pix_pos.y & 1u);
-	int index_center = mx + my * 2; // center index
-	int index_horizontal = (1 - mx) + my * 2; // neighboring, horizontal
-	int index_vertical = mx + (1 - my) * 2; // neighboring, vertical
-	int index_diagonal = (1 - mx) + (1 - my) * 2; // diagonal
+	int index_center = mx | (my << 1);
+	int index_horizontal = (1 - mx) | (my << 1);
+	int index_vertical = mx | ((1 - my) << 1);
+	int index_diagonal = (1 - mx) | ((1 - my) << 1);
 
-	ivec3 center_coord = ivec3(pix_pos / uvec2(params.size_modifier), index_center);
+	uvec2 scaled_pos = params.size_modifier == 2u ? (pix_pos >> 1u) : (params.size_modifier == 1u ? pix_pos : (pix_pos / uvec2(params.size_modifier)));
+	ivec3 center_coord = ivec3(scaled_pos, index_center);
 	vec4 color = texelFetch(source_texture, center_coord, 0);
 
 	vec4 edgesLRTB = unpack_edges(imageLoad(source_edges, center_coord).r);
@@ -78,7 +78,6 @@ void main() {
 	float fmxe = (edgesLRTB.y - edgesLRTB.x);
 	float fmye = (edgesLRTB.w - edgesLRTB.z);
 
-	float blendWeightsSum = blendWeights.x + blendWeights.y + blendWeights.z + blendWeights.w;
 	if (blendWeights.y > 0.0) {
 		vec2 uv_horizontal = (base_pos + vec2(fmx + fmxe - 0.5, 0.5 - fmy)) * params.pixel_size;
 		color += textureLod(source_texture, vec3(uv_horizontal, index_horizontal), 0.0) * blendWeights.y;
@@ -91,6 +90,8 @@ void main() {
 		vec2 uv_diagonal = (base_pos + vec2(fmx - 0.5 + fmxe, fmy - 0.5 + fmye)) * params.pixel_size;
 		color += textureLod(source_texture, vec3(uv_diagonal, index_diagonal), 0.0) * blendWeights.w;
 	}
+
+	float blendWeightsSum = blendWeights.x + blendWeights.y + blendWeights.z + blendWeights.w;
 	color *= 1.0 / blendWeightsSum;
 
 	imageStore(dest_image, ssC, color);
