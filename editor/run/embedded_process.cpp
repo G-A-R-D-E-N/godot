@@ -196,15 +196,16 @@ void EmbeddedProcess::embed_process(ProcessID p_pid) {
 
 	ERR_FAIL_COND_MSG(!DisplayServer::get_singleton()->has_feature(DisplayServerEnums::FEATURE_WINDOW_EMBEDDING), "Embedded process not supported by this display server.");
 
+	OS *os = OS::get_singleton();
 	if (current_process_id != 0) {
 		// Stop embedding the last process.
-		OS::get_singleton()->kill(current_process_id);
+		os->kill(current_process_id);
 	}
 
 	reset();
 
 	current_process_id = p_pid;
-	start_embedding_time = OS::get_singleton()->get_ticks_msec();
+	start_embedding_time = os->get_ticks_msec();
 	embedding_grab_focus = has_focus();
 	timer_update_embedded_process->start();
 	set_process(true);
@@ -338,7 +339,11 @@ void EmbeddedProcess::_check_mouse_over() {
 	// This method checks if the mouse is over the embedded process while the current application is focused.
 	// The goal is to give focus to the embedded process as soon as the mouse hovers over it,
 	// allowing the user to interact with it immediately without needing to click first.
-	if (!embedding_completed || !application_has_focus || !window || has_focus() || !is_visible_in_tree() || !window->has_focus() || Input::get_singleton()->is_mouse_button_pressed(MouseButton::LEFT) || Input::get_singleton()->is_mouse_button_pressed(MouseButton::RIGHT)) {
+	if (!embedding_completed || !application_has_focus || !window || has_focus() || !is_visible_in_tree() || !window->has_focus()) {
+		return;
+	}
+	Input *input = Input::get_singleton();
+	if (input->is_mouse_button_pressed(MouseButton::LEFT) || input->is_mouse_button_pressed(MouseButton::RIGHT)) {
 		return;
 	}
 
@@ -352,24 +357,26 @@ void EmbeddedProcess::_check_mouse_over() {
 
 	// Input::is_mouse_button_pressed is not sufficient to detect the mouse button state
 	// while the floating game window is being resized.
-	BitField<MouseButtonMask> mouse_button_mask = DisplayServer::get_singleton()->mouse_get_button_state();
+	DisplayServer *ds = DisplayServer::get_singleton();
+	BitField<MouseButtonMask> mouse_button_mask = ds->mouse_get_button_state();
 	if (!mouse_button_mask.is_empty()) {
 		return;
 	}
 
 	// Not stealing focus from a textfield.
-	if (get_viewport()->gui_get_focus_owner() && get_viewport()->gui_get_focus_owner()->is_text_field()) {
+	Control *focus_owner = get_viewport()->gui_get_focus_owner();
+	if (focus_owner && focus_owner->is_text_field()) {
 		return;
 	}
 
-	Vector2 mouse_position = DisplayServer::get_singleton()->mouse_get_position();
+	Vector2 mouse_position = ds->mouse_get_position();
 	Rect2i window_rect = get_screen_embedded_window_rect();
 	if (!window_rect.has_point(mouse_position)) {
 		return;
 	}
 
 	// Don't grab the focus if mouse over another window.
-	DisplayServerEnums::WindowID window_id_over = DisplayServer::get_singleton()->get_window_at_screen_position(mouse_position);
+	DisplayServerEnums::WindowID window_id_over = ds->get_window_at_screen_position(mouse_position);
 	if (window_id_over > 0 && window_id_over != window->get_window_id()) {
 		return;
 	}
@@ -377,7 +384,7 @@ void EmbeddedProcess::_check_mouse_over() {
 	// Check if there's an exclusive popup, an open menu, or a tooltip.
 	// We don't want to grab focus to prevent the game window from coming to the front of the modal window
 	// or the open menu from closing when the mouse cursor moves outside the menu and over the embedded game.
-	Vector<DisplayServerEnums::WindowID> wl = DisplayServer::get_singleton()->get_window_list();
+	Vector<DisplayServerEnums::WindowID> wl = ds->get_window_list();
 	for (const DisplayServerEnums::WindowID &window_id : wl) {
 		Window *w = Window::get_from_id(window_id);
 		if (w && (w->is_exclusive() || w->get_flag(Window::FLAG_POPUP))) {
