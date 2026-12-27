@@ -450,6 +450,11 @@ void PtDenoiserDlssRr::_release_textures(RD *p_rd) {
 	_free_sl_rid(p_rd, in_roughness);
 	_free_sl_rid(p_rd, in_spec_hit_dist);
 	_free_sl_rid(p_rd, in_mv);
+	res_in_mv = SlAbi::Resource();
+	res_in_color = SlAbi::Resource();
+	res_in_normals = SlAbi::Resource();
+	res_in_roughness = SlAbi::Resource();
+	res_in_spec_hit_dist = SlAbi::Resource();
 	allocated_size = Size2i();
 }
 
@@ -467,18 +472,19 @@ bool PtDenoiserDlssRr::_sync_textures(RD *p_rd, const Size2i &p_size) {
 		_release_textures(p_rd);
 		return false;
 	}
+	res_in_mv = _make_vk_resource(p_rd, in_mv, p_size, VK_LAYOUT_GENERAL);
+	res_in_color = _make_vk_resource(p_rd, in_color, p_size, VK_LAYOUT_GENERAL);
+	res_in_normals = _make_vk_resource(p_rd, in_normals, p_size, VK_LAYOUT_GENERAL);
+	res_in_roughness = _make_vk_resource(p_rd, in_roughness, p_size, VK_LAYOUT_GENERAL);
+	res_in_spec_hit_dist = _make_vk_resource(p_rd, in_spec_hit_dist, p_size, VK_LAYOUT_GENERAL);
 	allocated_size = p_size;
 	return true;
 }
 
-bool PtDenoiserDlssRr::_dispatch_pack(RD *p_rd, const PtDenoiser::FrameInputs &p_inputs, const PtDenoiser::Config &p_config) {
+bool PtDenoiserDlssRr::_dispatch_pack(RD *p_rd, const PtDenoiser::FrameInputs &p_inputs, const PtDenoiser::Config &p_config, const Projection &p_clip_to_prev) {
 	PackParamsUbo ubo = {};
 	if (p_inputs.matrices_valid) {
-		const Projection v2c = _from_col_major(p_inputs.view_to_clip);
-		const Projection w2v = _from_col_major(p_inputs.world_to_view);
-		const Projection prev_v2c = _from_col_major(p_inputs.view_to_clip_prev);
-		const Projection prev_w2v = _from_col_major(p_inputs.world_to_view_prev);
-		_store_col_major(prev_v2c * prev_w2v * w2v.inverse() * v2c.inverse(), ubo.clip_to_prev_clip);
+		_store_col_major(p_clip_to_prev, ubo.clip_to_prev_clip);
 		ubo.use_matrices = 1u;
 	}
 	ubo.inv_size[0] = 1.0f / float(p_inputs.size.x);
@@ -581,7 +587,15 @@ bool PtDenoiserDlssRr::dispatch(const PtDenoiser::FrameInputs &p_inputs, const P
 			return false;
 		}
 	}
-	if (!_dispatch_pack(rd, p_inputs, p_config)) {
+	const Projection v2c = _from_col_major(p_inputs.view_to_clip);
+	const Projection c2v = v2c.inverse();
+	const Projection w2v = _from_col_major(p_inputs.world_to_view);
+	const Projection v2w = w2v.inverse();
+	const Projection prev_v2c = _from_col_major(p_inputs.view_to_clip_prev);
+	const Projection prev_w2v = _from_col_major(p_inputs.world_to_view_prev);
+	const Projection clip_to_prev = prev_v2c * prev_w2v * v2w * c2v;
+
+	if (!_dispatch_pack(rd, p_inputs, p_config, clip_to_prev)) {
 		print_line("PT_DENOISER_DLSS_RR fail step=dispatch_pack");
 		return false;
 	}
@@ -591,14 +605,6 @@ bool PtDenoiserDlssRr::dispatch(const PtDenoiser::FrameInputs &p_inputs, const P
 	if (fn_sl_get_new_frame_token(frame_token, &fidx) != SlAbi::RESULT_OK || frame_token == nullptr) {
 		return false;
 	}
-
-	const Projection v2c = _from_col_major(p_inputs.view_to_clip);
-	const Projection c2v = v2c.inverse();
-	const Projection w2v = _from_col_major(p_inputs.world_to_view);
-	const Projection v2w = w2v.inverse();
-	const Projection prev_v2c = _from_col_major(p_inputs.view_to_clip_prev);
-	const Projection prev_w2v = _from_col_major(p_inputs.world_to_view_prev);
-	const Projection clip_to_prev = prev_v2c * prev_w2v * v2w * c2v;
 
 	SlAbi::Constants consts;
 	consts.cameraViewToClip = _proj_to_sl(v2c);
@@ -653,14 +659,14 @@ bool PtDenoiserDlssRr::dispatch(const PtDenoiser::FrameInputs &p_inputs, const P
 	payload->frame_token = frame_token;
 	payload->viewport = viewport;
 	payload->resources[0] = _make_vk_resource(rd, p_inputs.depth, p_inputs.size, VK_LAYOUT_SHADER_READ_ONLY);
-	payload->resources[1] = _make_vk_resource(rd, in_mv, p_inputs.size, VK_LAYOUT_GENERAL);
-	payload->resources[2] = _make_vk_resource(rd, in_color, p_inputs.size, VK_LAYOUT_GENERAL);
+	payload->resources[1] = res_in_mv;
+	payload->resources[2] = res_in_color;
 	payload->resources[3] = _make_vk_resource(rd, p_inputs.output_hdr, p_inputs.size, VK_LAYOUT_GENERAL);
 	payload->resources[4] = _make_vk_resource(rd, p_inputs.diffuse_albedo, p_inputs.size, VK_LAYOUT_SHADER_READ_ONLY);
 	payload->resources[5] = _make_vk_resource(rd, p_inputs.specular_f0_rough, p_inputs.size, VK_LAYOUT_SHADER_READ_ONLY);
-	payload->resources[6] = _make_vk_resource(rd, in_normals, p_inputs.size, VK_LAYOUT_GENERAL);
-	payload->resources[7] = _make_vk_resource(rd, in_roughness, p_inputs.size, VK_LAYOUT_GENERAL);
-	payload->resources[8] = _make_vk_resource(rd, in_spec_hit_dist, p_inputs.size, VK_LAYOUT_GENERAL);
+	payload->resources[6] = res_in_normals;
+	payload->resources[7] = res_in_roughness;
+	payload->resources[8] = res_in_spec_hit_dist;
 
 	const SlAbi::BufferType types[9] = {
 		SlAbi::BUFFER_DEPTH, SlAbi::BUFFER_MOTION_VECTORS, SlAbi::BUFFER_SCALING_INPUT_COLOR,

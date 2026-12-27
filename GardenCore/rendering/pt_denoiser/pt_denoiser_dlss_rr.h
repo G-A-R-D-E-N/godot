@@ -33,6 +33,7 @@
 #include "GardenCore/rendering/pt_denoiser/pt_denoiser.h"
 #include "GardenCore/rendering/pt_denoiser/pt_denoiser_sl_abi.h"
 
+#include "core/math/projection.h"
 #include "core/math/vector2i.h"
 #include "core/string/ustring.h"
 #include "servers/rendering/rendering_device.h"
@@ -106,6 +107,11 @@ private:
 	RID in_roughness;
 	RID in_spec_hit_dist;
 	RID in_mv;
+	SlAbi::Resource res_in_mv;
+	SlAbi::Resource res_in_color;
+	SlAbi::Resource res_in_normals;
+	SlAbi::Resource res_in_roughness;
+	SlAbi::Resource res_in_spec_hit_dist;
 
 	bool _load_library();
 	bool _resolve_symbols();
@@ -113,7 +119,7 @@ private:
 	bool _ensure_pack_pipeline(RD *p_rd);
 	bool _sync_textures(RD *p_rd, const Size2i &p_size);
 	void _release_textures(RD *p_rd);
-	bool _dispatch_pack(RD *p_rd, const PtDenoiser::FrameInputs &p_inputs, const PtDenoiser::Config &p_config);
+	bool _dispatch_pack(RD *p_rd, const PtDenoiser::FrameInputs &p_inputs, const PtDenoiser::Config &p_config, const Projection &p_clip_to_prev);
 	RID _prepare_add_emission_set(const PtDenoiser::FrameInputs &p_inputs);
 	void _dispatch_add_emission(RD *p_rd, const PtDenoiser::FrameInputs &p_inputs, RID p_set);
 	SlAbi::Resource _make_vk_resource(RD *p_rd, RID p_tex, const Size2i &p_size, uint32_t p_vk_layout) const;

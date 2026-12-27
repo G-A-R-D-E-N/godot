@@ -217,7 +217,8 @@ RID LocalExposure::process(RID p_source_texture, const Size2i p_source_size, Ref
 		rd->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(mode_shader, 1, u_dest), 1);
 		rd->compute_list_set_push_constant(compute_list, &push_constant, sizeof(PushConstant));
 		rd->compute_list_dispatch_threads(compute_list, log_size.x, log_size.y, 1);
-		rd->compute_list_add_barrier(compute_list);
+		rd->compute_list_end();
+		compute_list = rd->compute_list_begin();
 	}
 
 	{
@@ -233,7 +234,8 @@ RID LocalExposure::process(RID p_source_texture, const Size2i p_source_size, Ref
 		rd->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(mode_shader, 1, u_dest), 1);
 		rd->compute_list_set_push_constant(compute_list, &push_constant, sizeof(PushConstant));
 		rd->compute_list_dispatch_threads(compute_list, grid_size.x, grid_size.y, 1);
-		rd->compute_list_add_barrier(compute_list);
+		rd->compute_list_end();
+		compute_list = rd->compute_list_begin();
 	}
 
 	const int blur_axis[3][3] = { { 1, 0, 0 }, { 0, 1, 0 }, { 0, 0, 1 } };
@@ -241,8 +243,15 @@ RID LocalExposure::process(RID p_source_texture, const Size2i p_source_size, Ref
 	const int blur_source[3] = { 0, 1, 0 };
 
 	RID blur_shader = shader.version_get_shader(shader_version, MODE_BLUR);
-	rd->compute_list_bind_compute_pipeline(compute_list, pipelines[MODE_BLUR].get_rid());
+	const bool do_temporal = p_settings.temporal_alpha < 1.0;
+	const bool do_wide = p_settings.compute_wide;
+	const bool do_median = p_settings.frame_median && p_buffers->median.is_valid();
 	for (int pass = 0; pass < 3; pass++) {
+		if (pass > 0) {
+			rd->compute_list_end();
+			compute_list = rd->compute_list_begin();
+		}
+		rd->compute_list_bind_compute_pipeline(compute_list, pipelines[MODE_BLUR].get_rid());
 		push_constant.axis[0] = blur_axis[pass][0];
 		push_constant.axis[1] = blur_axis[pass][1];
 		push_constant.axis[2] = blur_axis[pass][2];
@@ -253,11 +262,12 @@ RID LocalExposure::process(RID p_source_texture, const Size2i p_source_size, Ref
 		rd->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(blur_shader, 1, u_dest), 1);
 		rd->compute_list_set_push_constant(compute_list, &push_constant, sizeof(PushConstant));
 		rd->compute_list_dispatch_threads(compute_list, grid_size.x, grid_size.y, GRID_DEPTH);
-		rd->compute_list_add_barrier(compute_list);
 	}
 
 	RID result = p_buffers->grid[1];
-	if (p_settings.temporal_alpha < 1.0) {
+	if (do_temporal) {
+		rd->compute_list_end();
+		compute_list = rd->compute_list_begin();
 		const int next = 1 - p_buffers->history_index;
 		RID mode_shader = shader.version_get_shader(shader_version, MODE_TEMPORAL);
 		push_constant.sigma = p_buffers->history_valid && !p_settings.reset_history ? p_settings.temporal_alpha : 1.0;
@@ -269,7 +279,6 @@ RID LocalExposure::process(RID p_source_texture, const Size2i p_source_size, Ref
 		rd->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(mode_shader, 1, u_dest), 1);
 		rd->compute_list_set_push_constant(compute_list, &push_constant, sizeof(PushConstant));
 		rd->compute_list_dispatch_threads(compute_list, grid_size.x, grid_size.y, GRID_DEPTH);
-		rd->compute_list_add_barrier(compute_list);
 		p_buffers->history_index = next;
 		p_buffers->history_valid = true;
 		result = p_buffers->history[next];
@@ -277,8 +286,12 @@ RID LocalExposure::process(RID p_source_texture, const Size2i p_source_size, Ref
 		p_buffers->history_valid = false;
 	}
 
-	const RID base_grid = p_settings.temporal_alpha < 1.0 ? result : p_buffers->grid[0];
-	if (p_settings.compute_wide) {
+	const RID base_grid = do_temporal ? result : p_buffers->grid[0];
+	if (do_wide || do_median) {
+		rd->compute_list_end();
+		compute_list = rd->compute_list_begin();
+	}
+	if (do_wide) {
 		RID wide_shader = shader.version_get_shader(shader_version, MODE_WIDE);
 		RD::Uniform u_wide_source = _make_sampler_tex(0, nearest_sampler, base_grid);
 		RD::Uniform u_wide_dest(RD::UNIFORM_TYPE_IMAGE, 0, p_buffers->wide);
@@ -289,7 +302,7 @@ RID LocalExposure::process(RID p_source_texture, const Size2i p_source_size, Ref
 		rd->compute_list_dispatch_threads(compute_list, grid_size.x, grid_size.y, 1);
 	}
 
-	if (p_settings.frame_median && p_buffers->median.is_valid()) {
+	if (do_median) {
 		RID median_shader = shader.version_get_shader(shader_version, MODE_MEDIAN);
 		RD::Uniform u_median_source = _make_sampler_tex(0, nearest_sampler, base_grid);
 		RD::Uniform u_median_dest(RD::UNIFORM_TYPE_IMAGE, 0, p_buffers->median);

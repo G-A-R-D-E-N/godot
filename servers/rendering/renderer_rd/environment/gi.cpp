@@ -4329,12 +4329,24 @@ void GI::process_gi(Ref<RenderSceneBuffersRD> p_render_buffers, const RID *p_nor
 		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, rbgi->uniform_set[v], 0);
 #ifdef MODULE_GARDENCORE_ENABLED
 		if (mode == MODE_DDGI || mode == MODE_DDGI_SURFELS) {
+			UniformSetCacheRD *usc = UniformSetCacheRD::get_singleton();
 			RID ddgi_shader = shader.version_get_shader(shader_version, (RendererSceneRenderRD::get_singleton()->is_vrs_supported() ? MODE_MAX : 0) + mode);
-			RD::get_singleton()->compute_list_bind_uniform_set(compute_list, UniformSetCacheRD::get_singleton()->get_cache_vec(ddgi_shader, 1, ddgi_volume->gather_uniforms()), 1);
+			RID ddgi_set = usc->get_cache(ddgi_shader, 1,
+					RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, ddgi_volume->ubo),
+					RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, ddgi_volume->probe_data),
+					RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, ddgi_volume->irradiance),
+					RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, ddgi_volume->distance));
+			RD::get_singleton()->compute_list_bind_uniform_set(compute_list, ddgi_set, 1);
 			if (mode == MODE_DDGI_SURFELS) {
-				LocalVector<RD::Uniform> surfel_uniforms = surfel_volume->gather_uniforms();
-				surfel_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 6, p_render_buffers->get_texture_slice(RB_SCOPE_SURFELS, RB_TEX_SURFEL_COVERAGE, v, 0)));
-				RD::get_singleton()->compute_list_bind_uniform_set(compute_list, UniformSetCacheRD::get_singleton()->get_cache_vec(ddgi_shader, 2, surfel_uniforms), 2);
+				RID surfel_set = usc->get_cache(ddgi_shader, 2,
+						RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, surfel_volume->ubo),
+						RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, surfel_volume->surfels),
+						RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, surfel_volume->counters),
+						RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 3, surfel_volume->free_list),
+						RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 4, surfel_volume->bucket_offsets),
+						RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 5, surfel_volume->cells),
+						RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 6, p_render_buffers->get_texture_slice(RB_SCOPE_SURFELS, RB_TEX_SURFEL_COVERAGE, v, 0)));
+				RD::get_singleton()->compute_list_bind_uniform_set(compute_list, surfel_set, 2);
 			}
 		}
 #endif
