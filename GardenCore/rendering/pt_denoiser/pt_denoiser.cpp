@@ -575,6 +575,7 @@ void PtDenoiser::release() {
 
 void PtDenoiser::register_project_settings() {
 	GLOBAL_DEF("rendering/global_illumination/path_tracing/enabled", false);
+	GLOBAL_DEF_RST("rendering/global_illumination/path_tracing/compile_in_background", false);
 	GLOBAL_DEF("rendering/global_illumination/path_tracing/unified_direct", false);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/global_illumination/path_tracing/bounces", PROPERTY_HINT_RANGE, "1,6,1"), 3);
 	GLOBAL_DEF("rendering/global_illumination/path_tracing/restir_pt", true);

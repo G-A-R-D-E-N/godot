@@ -9986,6 +9986,10 @@ void RenderingDevice::update_pipeline_cache(bool p_closing) {
 	if (!p_closing && !save_while_running) {
 		return;
 	}
+	static const uint64_t check_interval_msec = (uint64_t)MAX((int64_t)GLOBAL_GET("rendering/rendering_device/pipeline_cache/save_check_interval_msec"), 0);
+	if (!p_closing && !pipeline_cache_check_gate.try_pass(OS::get_singleton()->get_ticks_msec(), check_interval_msec)) {
+		return;
+	}
 
 	if (p_closing) {
 		WorkerThreadPool::TaskID running_save = WorkerThreadPool::INVALID_TASK_ID;

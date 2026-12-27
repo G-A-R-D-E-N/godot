@@ -30,11 +30,12 @@
 
 #include "pt_restir.h"
 
-#include "core/config/project_settings.h"
-#include "core/os/os.h"
 #include "GardenCore/rendering/gi_stack/ray_scene.h"
 #include "GardenCore/rendering/pt_denoiser/shaders/pt_restir_spatial.glsl.gen.h"
 #include "GardenCore/rendering/pt_denoiser/shaders/pt_restir_temporal.glsl.gen.h"
+
+#include "core/config/project_settings.h"
+#include "core/os/os.h"
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 
 namespace RendererRD {
@@ -122,16 +123,19 @@ bool PtRestir::_ensure_pipelines() {
 	return temporal_pipeline.is_valid() && spatial_pipeline.is_valid() && _ensure_shared_resources(rd);
 }
 
-bool PtRestir::_ensure_spatial_hw_pipeline(uint32_t p_alpha_gen) {
-	RD *rd = RD::get_singleton();
-	if (rd == nullptr) {
-		return false;
+void PtRestir::warm_up_pipelines(bool p_hardware, uint32_t p_alpha_gen) {
+	_ensure_pipelines();
+	if (p_hardware) {
+		_ensure_spatial_hw_pipeline(p_alpha_gen);
 	}
-	if (spatial_hw_attempted && spatial_hw_alpha_gen == p_alpha_gen) {
-		return spatial_pipeline_hw.is_valid();
+}
+
+void PtRestir::drop_stale_pipelines(uint32_t p_alpha_gen) {
+	if (!spatial_hw_attempted || spatial_hw_alpha_gen == p_alpha_gen) {
+		return;
 	}
 	if (spatial_pipeline_hw.is_valid()) {
-		rd->free_rid(spatial_pipeline_hw);
+		RD::get_singleton()->free_rid(spatial_pipeline_hw);
 		spatial_pipeline_hw = RID();
 	}
 	if (spatial_shader_hw != nullptr) {
@@ -142,6 +146,18 @@ bool PtRestir::_ensure_spatial_hw_pipeline(uint32_t p_alpha_gen) {
 		spatial_shader_hw = nullptr;
 		spatial_version_hw = RID();
 	}
+	spatial_hw_attempted = false;
+}
+
+bool PtRestir::_ensure_spatial_hw_pipeline(uint32_t p_alpha_gen) {
+	RD *rd = RD::get_singleton();
+	if (rd == nullptr) {
+		return false;
+	}
+	if (spatial_hw_attempted && spatial_hw_alpha_gen == p_alpha_gen) {
+		return spatial_pipeline_hw.is_valid();
+	}
+	drop_stale_pipelines(p_alpha_gen);
 	spatial_hw_attempted = true;
 	spatial_hw_alpha_gen = p_alpha_gen;
 	String defines = vformat("\n#define RAY_SCENE_BLAS_STACK_SIZE %d\n#define RAY_SCENE_TLAS_STACK_SIZE %d\n", RayScene::BLAS_MAX_DEPTH, RayScene::TLAS_MAX_DEPTH);

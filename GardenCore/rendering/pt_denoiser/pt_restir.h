@@ -71,6 +71,9 @@ public:
 	~PtRestir();
 
 	bool sync_buffers(const Size2i &p_size);
+	// May run on a worker thread once drop_stale_pipelines() was called on the render thread.
+	void warm_up_pipelines(bool p_hardware, uint32_t p_alpha_gen);
+	void drop_stale_pipelines(uint32_t p_alpha_gen);
 	void reset_history();
 	void run(const RunInputs &p_inputs);
 	void release_buffers();

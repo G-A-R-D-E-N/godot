@@ -41,6 +41,7 @@
 #include "core/variant/type_info.h"
 #include "core/variant/typed_array.h"
 #include "servers/display/display_server_enums.h"
+#include "servers/rendering/pipeline_cache_check_gate.h"
 #include "servers/rendering/rendering_device_commons.h"
 #include "servers/rendering/rendering_device_driver.h"
 #include "servers/rendering/rendering_device_enums.h"
@@ -1339,6 +1340,7 @@ private:
 	size_t pipeline_cache_base_size = 0;
 	bool pipeline_cache_new_apart = false;
 	WorkerThreadPool::TaskID pipeline_cache_save_task = WorkerThreadPool::INVALID_TASK_ID;
+	PipelineCacheCheckGate pipeline_cache_check_gate;
 
 	struct BufferWriteTask {
 		RID buffer;
@@ -1751,7 +1753,6 @@ private:
 	void _set_fast_run_state(const FastDrawItem &p_last, const FastDrawRun &p_run, uint32_t p_xforms_set_index, uint32_t p_material_set_index);
 
 public:
-
 	bool draw_list_try_bind_uniform_set(DrawListID p_list, RID p_uniform_set, uint32_t p_index);
 	void draw_list_bind_vertex_array(DrawListID p_list, RID p_vertex_array);
 	void draw_list_bind_vertex_buffers_format(DrawListID p_list, VertexFormatID p_vertex_format, uint32_t p_vertex_count, const Span<RID> &p_vertex_buffers, const Span<uint64_t> &p_offsets = Vector<uint64_t>());

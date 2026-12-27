@@ -30,13 +30,15 @@
 
 #pragma once
 
+#include "GardenCore/rendering/pt_denoiser/pt_denoiser.h"
+#include "GardenCore/rendering/pt_denoiser/pt_restir.h"
+
 #include "core/math/projection.h"
 #include "core/math/transform_3d.h"
 #include "core/math/vector2.h"
 #include "core/math/vector2i.h"
 #include "core/math/vector3.h"
-#include "GardenCore/rendering/pt_denoiser/pt_denoiser.h"
-#include "GardenCore/rendering/pt_denoiser/pt_restir.h"
+#include "servers/rendering/renderer_rd/pipeline_warm_up_rd.h"
 #include "servers/rendering/rendering_device.h"
 
 class PtTraceShaderRD;
@@ -114,9 +116,13 @@ public:
 	PtIntegrator() = default;
 	~PtIntegrator();
 
+	// Compiles every pipeline the settings ask for on a worker thread. Returns false until they are ready.
+	bool warm_up_pipelines(bool p_hardware, bool p_use_octmap_array, uint32_t p_alpha_gen);
 	bool sync_buffers(const Size2i &p_size);
 	void dispatch_frame(const FrameInputs &p_inputs, RayScene *p_ray_scene);
 	void release_textures();
+	// Frees what depends on the viewport size and keeps the pipelines.
+	void release_sized_resources();
 	void release();
 
 	bool is_enabled() const { return config.enabled && raw_diffuse_rad_dist.is_valid() && raw_specular_rad_dist.is_valid(); }
@@ -200,6 +206,20 @@ private:
 
 	PtRestir restir;
 	PtDenoiser denoiser;
+
+	struct WarmUpKey {
+		bool hardware = false;
+		bool octmap_array = false;
+		bool restir = false;
+		uint32_t alpha_gen = 0;
+		bool operator==(const WarmUpKey &p_other) const {
+			return hardware == p_other.hardware && octmap_array == p_other.octmap_array && restir == p_other.restir && alpha_gen == p_other.alpha_gen;
+		}
+	};
+	WarmUpKey warm_up_key;
+	PipelineWarmUpRD warm_up;
+
+	void _warm_up();
 
 	bool _ensure_shared_resources(RD *p_rd);
 	bool _ensure_sw_pipelines(bool p_use_octmap_array, uint32_t p_alpha_gen);

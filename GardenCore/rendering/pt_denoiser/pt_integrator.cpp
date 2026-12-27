@@ -30,12 +30,13 @@
 
 #include "pt_integrator.h"
 
-#include "core/config/project_settings.h"
-#include "core/math/math_funcs.h"
-#include "core/os/os.h"
 #include "GardenCore/rendering/gi_stack/ray_scene.h"
 #include "GardenCore/rendering/pt_denoiser/shaders/pt_trace.glsl.gen.h"
 #include "GardenCore/rendering/pt_denoiser/shaders/pt_trace_ser.glsl.gen.h"
+
+#include "core/config/project_settings.h"
+#include "core/math/math_funcs.h"
+#include "core/os/os.h"
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 #include "servers/rendering/rendering_server_globals.h"
@@ -283,22 +284,50 @@ bool PtIntegrator::_ensure_hw_pipelines(bool p_use_octmap_array, uint32_t p_alph
 					ps.shader = rgen_rid;
 					RID pipe = rd->raytracing_pipeline_create(Span<RD::PipelineShader>(&ps, 1), Span<RD::PipelineShader>(), Span<RD::HitGroup>(), 1);
 					if (pipe.is_valid()) {
-						RID sbt = rd->hit_sbt_create(pipe, 1);
-						if (sbt.is_valid()) {
-							ser_pipelines[i] = pipe;
-							ser_hit_sbts[i] = sbt;
-						} else {
-							rd->free_rid(pipe);
-						}
+						// Without a table the pipeline stays unused and goes with the shaders.
+						ser_pipelines[i] = pipe;
+						ser_hit_sbts[i] = rd->hit_sbt_create(pipe, 1);
 					}
 				}
 			}
-			if (ser_pipelines[0].is_valid() && ser_pipelines[1].is_valid()) {
+			if (ser_hit_sbts[0].is_valid() && ser_hit_sbts[1].is_valid()) {
 				print_line(vformat("PT_SER: hardware raygen enabled (mode=%s)", ser_mode == RD::RAY_TRACING_INVOCATION_REORDER_MODE_EXT ? "EXT" : "NV"));
 			}
 		}
 	}
 	return hw_valid;
+}
+
+void PtIntegrator::_warm_up() {
+	if (!warm_up_key.hardware || !_ensure_hw_pipelines(warm_up_key.octmap_array, warm_up_key.alpha_gen)) {
+		_ensure_sw_pipelines(warm_up_key.octmap_array, warm_up_key.alpha_gen);
+	}
+	if (warm_up_key.restir) {
+		restir.warm_up_pipelines(warm_up_key.hardware, warm_up_key.alpha_gen);
+	}
+	denoiser.warm_up_pipelines();
+}
+
+bool PtIntegrator::warm_up_pipelines(bool p_hardware, bool p_use_octmap_array, uint32_t p_alpha_gen) {
+	WarmUpKey key;
+	key.hardware = p_hardware;
+	key.octmap_array = p_use_octmap_array;
+	key.restir = read_settings().restir_pt;
+	key.alpha_gen = p_alpha_gen;
+	if (warm_up.is_done() && warm_up_key == key) {
+		return true;
+	}
+	if (warm_up.is_running()) {
+		return false;
+	}
+	// Stale pipelines go here, because the worker thread must not free anything.
+	if (trace_shader && (radiance_octmap_array != p_use_octmap_array || alpha_generation != p_alpha_gen)) {
+		_release_shaders();
+	}
+	restir.drop_stale_pipelines(p_alpha_gen);
+	warm_up_key = key;
+	warm_up.start(this, &PtIntegrator::_warm_up);
+	return false;
 }
 
 bool PtIntegrator::_allocate_textures(const Size2i &p_size) {
@@ -770,7 +799,13 @@ void PtIntegrator::release_textures() {
 	denoiser.release_textures();
 }
 
+void PtIntegrator::release_sized_resources() {
+	release_textures();
+	restir.release_buffers();
+}
+
 void PtIntegrator::release() {
+	warm_up.reset();
 	release_textures();
 	restir.release();
 	denoiser.release();

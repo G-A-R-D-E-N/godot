@@ -127,6 +127,8 @@ public:
 
 	bool sync_buffers(const Size2i &p_size, RD::DataFormat p_nr_format = RD::DATA_FORMAT_R8G8B8A8_UNORM);
 	bool denoise(const FrameInputs &p_inputs, const Config &p_config);
+	// Compiles the native pipelines. May run on a worker thread while nothing else uses the denoiser's pipelines.
+	void warm_up_pipelines() { _ensure_pipelines(); }
 	void release_textures();
 	void release();
 
