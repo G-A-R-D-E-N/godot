@@ -71,8 +71,7 @@ void OpenXRHuaweiControllerExtension::on_register_metadata(OpenXRInteractionProf
 		const String name_trackpad_dpad_center = "Trackpad Dpad Center";
 		const String name_haptic_output = "Haptic output";
 		p_interaction_profile_metadata->register_interaction_profile("Huawei controller", profile_path, XR_HUAWEI_CONTROLLER_INTERACTION_EXTENSION_NAME);
-		for (const char *user_path_cstr : { "/user/hand/left", "/user/hand/right" }) {
-			const String user_path = user_path_cstr;
+		for (const String user_path : { "/user/hand/left", "/user/hand/right" }) {
 			p_interaction_profile_metadata->register_io_path(profile_path, name_grip_pose, user_path, user_path + "/input/grip/pose", empty_ext, OpenXRAction::OPENXR_ACTION_POSE);
 			p_interaction_profile_metadata->register_io_path(profile_path, name_aim_pose, user_path, user_path + "/input/aim/pose", empty_ext, OpenXRAction::OPENXR_ACTION_POSE);
 			p_interaction_profile_metadata->register_io_path(profile_path, name_palm_pose, user_path, user_path + "/input/palm_ext/pose", empty_ext, OpenXRAction::OPENXR_ACTION_POSE);

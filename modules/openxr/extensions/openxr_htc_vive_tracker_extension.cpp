@@ -110,7 +110,7 @@ void OpenXRHTCViveTrackerExtension::on_register_metadata(OpenXRInteractionProfil
 		const String name_trackpad_dpad_center = "Trackpad Dpad Center";
 		const String name_haptic_output = "Haptic output";
 		p_interaction_profile_metadata->register_interaction_profile("HTC Vive tracker", profile_path, vive_tracker_ext);
-		for (const char *user_path_cstr : {
+		for (const String user_path : {
 					 /* "/user/vive_tracker_htcx/role/handheld_object", */
 					 "/user/vive_tracker_htcx/role/left_foot",
 					 "/user/vive_tracker_htcx/role/right_foot",
@@ -129,7 +129,6 @@ void OpenXRHTCViveTrackerExtension::on_register_metadata(OpenXRInteractionProfil
 					 "/user/vive_tracker_htcx/role/left_ankle",
 					 "/user/vive_tracker_htcx/role/right_ankle",
 			 }) {
-			const String user_path = user_path_cstr;
 			p_interaction_profile_metadata->register_io_path(profile_path, name_grip_pose, user_path, user_path + "/input/grip/pose", empty_ext, OpenXRAction::OPENXR_ACTION_POSE);
 
 			p_interaction_profile_metadata->register_io_path(profile_path, name_menu_click, user_path, user_path + "/input/menu/click", empty_ext, OpenXRAction::OPENXR_ACTION_BOOL);

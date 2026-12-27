@@ -91,8 +91,7 @@ void OpenXRHandInteractionExtension::on_register_metadata(OpenXRInteractionProfi
 	const String name_swipe_backward = "Swipe backward";
 	const String name_tap_thumb = "Tap thumb";
 	p_interaction_profile_metadata->register_interaction_profile("Hand interaction", profile_path, XR_EXT_HAND_INTERACTION_EXTENSION_NAME);
-	for (const char *user_path_cstr : { "/user/hand/left", "/user/hand/right" }) {
-		const String user_path = user_path_cstr;
+	for (const String user_path : { "/user/hand/left", "/user/hand/right" }) {
 		p_interaction_profile_metadata->register_io_path(profile_path, name_grip_pose, user_path, user_path + "/input/grip/pose", empty_ext, OpenXRAction::OPENXR_ACTION_POSE);
 		p_interaction_profile_metadata->register_io_path(profile_path, name_aim_pose, user_path, user_path + "/input/aim/pose", empty_ext, OpenXRAction::OPENXR_ACTION_POSE);
 		p_interaction_profile_metadata->register_io_path(profile_path, name_pinch_pose, user_path, user_path + "/input/pinch_ext/pose", empty_ext, OpenXRAction::OPENXR_ACTION_POSE);

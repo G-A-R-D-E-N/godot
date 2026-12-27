@@ -69,8 +69,7 @@ void OpenXRKHRGenericController::on_register_metadata(OpenXRInteractionProfileMe
 		const String name_poke_pose = "Poke pose";
 		const String name_haptic_output = "Haptic output";
 		p_interaction_profile_metadata->register_interaction_profile("Generic controller", profile_path, XR_KHR_GENERIC_CONTROLLER_EXTENSION_NAME);
-		for (const char *user_path_cstr : { "/user/hand/left", "/user/hand/right" }) {
-			const String user_path = user_path_cstr;
+		for (const String user_path : { "/user/hand/left", "/user/hand/right" }) {
 			p_interaction_profile_metadata->register_io_path(profile_path, name_primary_click, user_path, user_path + "/input/primary/click", empty_ext, OpenXRAction::OPENXR_ACTION_BOOL);
 			p_interaction_profile_metadata->register_io_path(profile_path, name_secondary_click, user_path, user_path + "/input/secondary/click", empty_ext, OpenXRAction::OPENXR_ACTION_BOOL);
 
