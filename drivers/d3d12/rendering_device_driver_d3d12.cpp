@@ -576,7 +576,7 @@ void RenderingDeviceDriverD3D12::_resource_transition_batch(CommandBufferInfo *p
 		}
 	} else {
 		uint64_t subres_mask_piece = ((uint64_t)1 << (p_subresource & 0b111111));
-		uint8_t subres_qword = p_subresource >> 6;
+		uint32_t subres_qword = p_subresource >> 6;
 
 		if (p_command_buffer->res_barriers_requests.has(res_states)) {
 			BarrierRequest &br = p_command_buffer->res_barriers_requests.get(res_states);
@@ -591,7 +591,7 @@ void RenderingDeviceDriverD3D12::_resource_transition_batch(CommandBufferInfo *p
 				if (unlikely(br.groups[curr_group_idx].states == BarrierRequest::DELETED_GROUP)) {
 					continue;
 				}
-				if ((br.groups[curr_group_idx].subres_mask[subres_qword] & subres_mask_piece)) {
+				if ((br.groups[curr_group_idx].get_subres_mask_qword(subres_qword) & subres_mask_piece)) {
 					uint32_t state_mask = br.groups[curr_group_idx].states;
 					same_transition_scheduled = (state_mask & (uint32_t)p_new_state) == (uint32_t)p_new_state;
 					break;
@@ -604,14 +604,14 @@ void RenderingDeviceDriverD3D12::_resource_transition_batch(CommandBufferInfo *p
 					final_states = br.groups[curr_group_idx].states;
 					final_states |= p_new_state;
 					bool subres_alone = true;
-					for (uint8_t i = 0; i < br.subres_mask_qwords; i++) {
+					for (uint32_t i = 0; i < br.subres_mask_qwords; i++) {
 						if (i == subres_qword) {
-							if (br.groups[curr_group_idx].subres_mask[i] != subres_mask_piece) {
+							if (br.groups[curr_group_idx].get_subres_mask_qword(i) != subres_mask_piece) {
 								subres_alone = false;
 								break;
 							}
 						} else {
-							if (br.groups[curr_group_idx].subres_mask[i] != 0) {
+							if (br.groups[curr_group_idx].get_subres_mask_qword(i) != 0) {
 								subres_alone = false;
 								break;
 							}
@@ -629,7 +629,7 @@ void RenderingDeviceDriverD3D12::_resource_transition_batch(CommandBufferInfo *p
 							}
 							// There's another group with the final states; relocate to it.
 							if (br.groups[i].states == final_states) {
-								br.groups[curr_group_idx].subres_mask[subres_qword] &= ~subres_mask_piece;
+								br.groups[curr_group_idx].subres_mask_qword(subres_qword) &= ~subres_mask_piece;
 								relocated = true;
 								break;
 							}
@@ -647,7 +647,7 @@ void RenderingDeviceDriverD3D12::_resource_transition_batch(CommandBufferInfo *p
 						}
 					} else {
 						// Already there, but not by itself and the state mask is different, so it now belongs to a different group.
-						br.groups[curr_group_idx].subres_mask[subres_qword] &= ~subres_mask_piece;
+						br.groups[curr_group_idx].subres_mask_qword(subres_qword) &= ~subres_mask_piece;
 						subres_already_there = false;
 					}
 				} else {
@@ -663,7 +663,7 @@ void RenderingDeviceDriverD3D12::_resource_transition_batch(CommandBufferInfo *p
 							continue;
 						}
 						if (br.groups[i].states == final_states) {
-							br.groups[i].subres_mask[subres_qword] |= subres_mask_piece;
+							br.groups[i].subres_mask_qword(subres_qword) |= subres_mask_piece;
 							subres_already_there = true;
 							break;
 						}
@@ -686,13 +686,7 @@ void RenderingDeviceDriverD3D12::_resource_transition_batch(CommandBufferInfo *p
 						}
 
 						br.groups[group_to_fill].states = final_states;
-						for (uint8_t i = 0; i < br.subres_mask_qwords; i++) {
-							if (unlikely(i == subres_qword)) {
-								br.groups[group_to_fill].subres_mask[i] = subres_mask_piece;
-							} else {
-								br.groups[group_to_fill].subres_mask[i] = 0;
-							}
-						}
+						br.groups[group_to_fill].reset_subres_mask(br.subres_mask_qwords, subres_qword, subres_mask_piece);
 					}
 				}
 			}
@@ -700,16 +694,9 @@ void RenderingDeviceDriverD3D12::_resource_transition_batch(CommandBufferInfo *p
 			BarrierRequest &br = p_command_buffer->res_barriers_requests[res_states];
 			br.dx_resource = p_resource->resource;
 			br.subres_mask_qwords = STEPIFY(p_resource->states_ptr->subresource_states.size(), 64) / 64;
-			CRASH_COND(p_resource->states_ptr->subresource_states.size() > BarrierRequest::MAX_SUBRESOURCES);
 			br.planes = p_num_planes;
 			br.groups[0].states = p_new_state;
-			for (uint8_t i = 0; i < br.subres_mask_qwords; i++) {
-				if (unlikely(i == subres_qword)) {
-					br.groups[0].subres_mask[i] = subres_mask_piece;
-				} else {
-					br.groups[0].subres_mask[i] = 0;
-				}
-			}
+			br.groups[0].reset_subres_mask(br.subres_mask_qwords, subres_qword, subres_mask_piece);
 			br.groups_count = 1;
 		}
 	}
@@ -733,9 +720,9 @@ void RenderingDeviceDriverD3D12::_resource_transitions_flush(CommandBufferInfo *
 			{
 				// First requisite is that all subresources are involved.
 
-				uint8_t subres_mask_full_qwords = num_subresources / 64;
+				uint32_t subres_mask_full_qwords = num_subresources / 64;
 				for (uint32_t i = 0; i < subres_mask_full_qwords; i++) {
-					if (br.groups[0].subres_mask[i] != UINT64_MAX) {
+					if (br.groups[0].get_subres_mask_qword(i) != UINT64_MAX) {
 						may_do_single_barrier = false;
 						break;
 					}
@@ -744,10 +731,10 @@ void RenderingDeviceDriverD3D12::_resource_transitions_flush(CommandBufferInfo *
 					if (num_subresources % 64) {
 						DEV_ASSERT(br.subres_mask_qwords == subres_mask_full_qwords + 1);
 						uint64_t mask_tail_qword = 0;
-						for (uint8_t i = 0; i < num_subresources % 64; i++) {
+						for (uint32_t i = 0; i < num_subresources % 64; i++) {
 							mask_tail_qword |= ((uint64_t)1 << i);
 						}
-						if ((br.groups[0].subres_mask[subres_mask_full_qwords] & mask_tail_qword) != mask_tail_qword) {
+						if ((br.groups[0].get_subres_mask_qword(subres_mask_full_qwords) & mask_tail_qword) != mask_tail_qword) {
 							may_do_single_barrier = false;
 						}
 					}
@@ -804,14 +791,14 @@ void RenderingDeviceDriverD3D12::_resource_transitions_flush(CommandBufferInfo *
 				uint32_t subresource = 0;
 				do {
 					uint64_t subres_mask_piece = ((uint64_t)1 << (subresource % 64));
-					uint8_t subres_qword = subresource / 64;
+					uint32_t subres_qword = subresource / 64;
 
-					if (likely(g.subres_mask[subres_qword] == 0)) {
+					if (likely(g.get_subres_mask_qword(subres_qword) == 0)) {
 						subresource += 64;
 						continue;
 					}
 
-					if (likely(!(g.subres_mask[subres_qword] & subres_mask_piece))) {
+					if (likely(!(g.get_subres_mask_qword(subres_qword) & subres_mask_piece))) {
 						subresource++;
 						continue;
 					}
@@ -3619,7 +3606,7 @@ RDD::UniformSetID RenderingDeviceDriverD3D12::uniform_set_create(VectorView<Boun
 
 	struct NeededState {
 		bool is_buffer = false;
-		uint64_t shader_uniform_idx_mask = 0;
+		UniformSetInfo::UniformIdxMask shader_uniform_idx_mask;
 		D3D12_RESOURCE_STATES states = {};
 	};
 	HashMap<ResourceInfo *, NeededState> resource_states;
@@ -3648,7 +3635,7 @@ RDD::UniformSetID RenderingDeviceDriverD3D12::uniform_set_create(VectorView<Boun
 					device->CreateShaderResourceView(texture_info->resource, &texture_info->view_descs.srv, get_cpu_handle(uniform_set_info->resource_descriptor_heap_alloc.cpu_handle, binding.resource_descriptor_offset + (j / 2), resource_descriptor_heap.increment_size));
 
 					NeededState &ns = resource_states[texture_info];
-					ns.shader_uniform_idx_mask |= ((uint64_t)1 << i);
+					ns.shader_uniform_idx_mask.set(i);
 					ns.states |= D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE;
 				}
 			} break;
@@ -3658,7 +3645,7 @@ RDD::UniformSetID RenderingDeviceDriverD3D12::uniform_set_create(VectorView<Boun
 					device->CreateShaderResourceView(texture_info->resource, &texture_info->view_descs.srv, get_cpu_handle(uniform_set_info->resource_descriptor_heap_alloc.cpu_handle, binding.resource_descriptor_offset + j, resource_descriptor_heap.increment_size));
 
 					NeededState &ns = resource_states[texture_info];
-					ns.shader_uniform_idx_mask |= ((uint64_t)1 << i);
+					ns.shader_uniform_idx_mask.set(i);
 					ns.states |= D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE;
 				}
 			} break;
@@ -3668,7 +3655,7 @@ RDD::UniformSetID RenderingDeviceDriverD3D12::uniform_set_create(VectorView<Boun
 					device->CreateUnorderedAccessView(texture_info->resource, nullptr, &texture_info->view_descs.uav, get_cpu_handle(uniform_set_info->resource_descriptor_heap_alloc.cpu_handle, binding.resource_descriptor_offset + j, resource_descriptor_heap.increment_size));
 
 					NeededState &ns = resource_states[texture_info];
-					ns.shader_uniform_idx_mask |= ((uint64_t)1 << i);
+					ns.shader_uniform_idx_mask.set(i);
 					ns.states |= D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
 				}
 			} break;
@@ -3705,7 +3692,7 @@ RDD::UniformSetID RenderingDeviceDriverD3D12::uniform_set_create(VectorView<Boun
 
 				NeededState &ns = resource_states[buf_info];
 				ns.is_buffer = true;
-				ns.shader_uniform_idx_mask |= ((uint64_t)1 << i);
+				ns.shader_uniform_idx_mask.set(i);
 				ns.states |= D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER;
 			} break;
 			case UNIFORM_TYPE_STORAGE_BUFFER:
@@ -3751,7 +3738,7 @@ RDD::UniformSetID RenderingDeviceDriverD3D12::uniform_set_create(VectorView<Boun
 				}
 
 				NeededState &ns = resource_states[buf_info];
-				ns.shader_uniform_idx_mask |= ((uint64_t)1 << i);
+				ns.shader_uniform_idx_mask.set(i);
 				ns.is_buffer = true;
 				ns.states |= (binding.writable ? D3D12_RESOURCE_STATE_UNORDERED_ACCESS : D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE);
 			} break;
@@ -3762,7 +3749,7 @@ RDD::UniformSetID RenderingDeviceDriverD3D12::uniform_set_create(VectorView<Boun
 					device->CreateShaderResourceView(texture_info->resource, &texture_info->view_descs.srv, get_cpu_handle(uniform_set_info->resource_descriptor_heap_alloc.cpu_handle, binding.resource_descriptor_offset + j, resource_descriptor_heap.increment_size));
 
 					NeededState &ns = resource_states[texture_info];
-					ns.shader_uniform_idx_mask |= ((uint64_t)1 << i);
+					ns.shader_uniform_idx_mask.set(i);
 					ns.states |= D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
 				}
 			} break;
@@ -3858,29 +3845,33 @@ void RenderingDeviceDriverD3D12::command_uniform_set_prepare_for_use(CommandBuff
 			bool writable = false;
 			// Doing the full loop for debugging since the real one below may break early,
 			// but we want an exhaustive check
-			uint64_t inv_uniforms_mask = ~sr.shader_uniform_idx_mask; // Inverting the mask saves operations.
-			for (uint8_t bit = 0; inv_uniforms_mask != UINT64_MAX; bit++) {
-				uint64_t bit_mask = ((uint64_t)1 << bit);
-				if (likely((inv_uniforms_mask & bit_mask))) {
-					continue;
-				}
-				inv_uniforms_mask |= bit_mask;
+			const uint32_t word_count = sr.shader_uniform_idx_mask.get_word_count();
+			for (uint32_t word_idx = 0; word_idx < word_count; word_idx++) {
+				uint64_t inv_uniforms_mask = ~sr.shader_uniform_idx_mask.get_word(word_idx); // Inverting the mask saves operations.
+				for (uint32_t bit_in_word = 0; inv_uniforms_mask != UINT64_MAX; bit_in_word++) {
+					uint64_t bit_mask = ((uint64_t)1 << bit_in_word);
+					if (likely((inv_uniforms_mask & bit_mask))) {
+						continue;
+					}
+					inv_uniforms_mask |= bit_mask;
 
-				const ShaderInfo::UniformBindingInfo &binding = shader_set.bindings[bit];
-				if (unlikely(!binding.stages)) {
-					continue;
-				}
+					uint32_t bit = word_idx * 64 + bit_in_word;
+					const ShaderInfo::UniformBindingInfo &binding = shader_set.bindings[bit];
+					if (unlikely(!binding.stages)) {
+						continue;
+					}
 
-				if (stages) { // Second occurrence at least?
-					CRASH_COND_MSG(binding.writable != writable, "A resource is used in the same uniform set both as R/O and R/W. That's not supported and shouldn't happen.");
-					CRASH_COND_MSG(sr.states != wanted_state, "A resource is used in the same uniform set with different resource states. The code needs to be enhanced to support that.");
-				} else {
-					wanted_state = sr.states;
-					stages |= binding.stages;
-					writable = binding.writable;
-				}
+					if (stages) { // Second occurrence at least?
+						CRASH_COND_MSG(binding.writable != writable, "A resource is used in the same uniform set both as R/O and R/W. That's not supported and shouldn't happen.");
+						CRASH_COND_MSG(sr.states != wanted_state, "A resource is used in the same uniform set with different resource states. The code needs to be enhanced to support that.");
+					} else {
+						wanted_state = sr.states;
+						stages |= binding.stages;
+						writable = binding.writable;
+					}
 
-				DEV_ASSERT((wanted_state == D3D12_RESOURCE_STATE_UNORDERED_ACCESS) == (bool)(wanted_state & D3D12_RESOURCE_STATE_UNORDERED_ACCESS));
+					DEV_ASSERT((wanted_state == D3D12_RESOURCE_STATE_UNORDERED_ACCESS) == (bool)(wanted_state & D3D12_RESOURCE_STATE_UNORDERED_ACCESS));
+				}
 			}
 		}
 #endif
@@ -3896,33 +3887,40 @@ void RenderingDeviceDriverD3D12::command_uniform_set_prepare_for_use(CommandBuff
 
 		uint32_t stages = 0;
 		D3D12_RESOURCE_STATES wanted_state = {};
-		uint64_t inv_uniforms_mask = ~sr.shader_uniform_idx_mask; // Inverting the mask saves operations.
-		for (uint8_t bit = 0; inv_uniforms_mask != UINT64_MAX; bit++) {
-			uint64_t bit_mask = ((uint64_t)1 << bit);
-			if (likely((inv_uniforms_mask & bit_mask))) {
-				continue;
-			}
-			inv_uniforms_mask |= bit_mask;
+		const uint32_t word_count = sr.shader_uniform_idx_mask.get_word_count();
+		bool done = false;
+		for (uint32_t word_idx = 0; word_idx < word_count && !done; word_idx++) {
+			uint64_t inv_uniforms_mask = ~sr.shader_uniform_idx_mask.get_word(word_idx); // Inverting the mask saves operations.
+			for (uint32_t bit_in_word = 0; inv_uniforms_mask != UINT64_MAX; bit_in_word++) {
+				uint64_t bit_mask = ((uint64_t)1 << bit_in_word);
+				if (likely((inv_uniforms_mask & bit_mask))) {
+					continue;
+				}
+				inv_uniforms_mask |= bit_mask;
 
-			const ShaderInfo::UniformBindingInfo &binding = shader_set.bindings[bit];
-			if (unlikely(!binding.stages)) {
-				continue;
-			}
+				uint32_t bit = word_idx * 64 + bit_in_word;
+				const ShaderInfo::UniformBindingInfo &binding = shader_set.bindings[bit];
+				if (unlikely(!binding.stages)) {
+					continue;
+				}
 
-			if (!stages) {
-				wanted_state = sr.states;
+				if (!stages) {
+					wanted_state = sr.states;
 
-				if (!(wanted_state & D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE)) {
-					// By now, we already know the resource is used, and with no PS/NON_PS disjuntive; no need to check further.
+					if (!(wanted_state & D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE)) {
+						// By now, we already know the resource is used, and with no PS/NON_PS disjuntive; no need to check further.
+						done = true;
+						break;
+					}
+				}
+
+				stages |= binding.stages;
+
+				if (stages == (SHADER_STAGE_VERTEX_BIT | SHADER_STAGE_FRAGMENT_BIT) || stages == SHADER_STAGE_COMPUTE_BIT) {
+					// By now, we already know the resource is used, and as both PS/NON_PS; no need to check further.
+					done = true;
 					break;
 				}
-			}
-
-			stages |= binding.stages;
-
-			if (stages == (SHADER_STAGE_VERTEX_BIT | SHADER_STAGE_FRAGMENT_BIT) || stages == SHADER_STAGE_COMPUTE_BIT) {
-				// By now, we already know the resource is used, and as both PS/NON_PS; no need to check further.
-				break;
 			}
 		}
 
