@@ -581,13 +581,16 @@ String GDScriptWorkspace::get_file_path(const String &p_uri) {
 
 String GDScriptWorkspace::get_file_uri(const String &p_path) const {
 	String path = ProjectSettings::get_singleton()->globalize_path(p_path).lstrip("/");
-	LocalVector<String> encoded_parts;
-	for (const String &part : path.split("/")) {
-		encoded_parts.push_back(part.uri_encode());
+	Vector<String> encoded_parts = path.split("/");
+	if (!encoded_parts.is_empty()) {
+		String *parts_ptr = encoded_parts.ptrw();
+		for (int i = 0; i < encoded_parts.size(); i++) {
+			parts_ptr[i] = parts_ptr[i].uri_encode();
+		}
 	}
 
 	// Always return file URI's with authority part (encoding drive letters with leading slash), to maintain compat with RFC-1738 which required it.
-	return "file:///" + String("/").join(Vector<String>(encoded_parts));
+	return "file:///" + String("/").join(encoded_parts);
 }
 
 void GDScriptWorkspace::publish_diagnostics(const String &p_path) {

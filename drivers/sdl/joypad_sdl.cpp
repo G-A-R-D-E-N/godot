@@ -214,8 +214,12 @@ void JoypadSDL::process_events() {
 				}
 			}
 			// An event for an attached joypad
-		} else if (sdl_event.type >= SDL_EVENT_JOYSTICK_AXIS_MOTION && sdl_event.type < SDL_EVENT_FINGER_DOWN && sdl_instance_id_to_joypad_id.has(sdl_event.jdevice.which)) {
-			int joy_id = sdl_instance_id_to_joypad_id.get(sdl_event.jdevice.which);
+		} else if (sdl_event.type >= SDL_EVENT_JOYSTICK_AXIS_MOTION && sdl_event.type < SDL_EVENT_FINGER_DOWN) {
+			const int *joy_id_ptr = sdl_instance_id_to_joypad_id.getptr(sdl_event.jdevice.which);
+			if (!joy_id_ptr) {
+				continue;
+			}
+			int joy_id = *joy_id_ptr;
 
 			switch (sdl_event.type) {
 				case SDL_EVENT_JOYSTICK_REMOVED:

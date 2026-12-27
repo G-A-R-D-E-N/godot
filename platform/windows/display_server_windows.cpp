@@ -2011,9 +2011,10 @@ DisplayServerEnums::WindowID DisplayServerWindows::create_sub_window(DisplayServ
 }
 
 bool DisplayServerWindows::_is_always_on_top_recursive(DisplayServerEnums::WindowID p_window) const {
-	ERR_FAIL_COND_V(!windows.has(p_window), false);
+	const RBMap<DisplayServerEnums::WindowID, WindowData>::Element *E = windows.find(p_window);
+	ERR_FAIL_NULL_V(E, false);
 
-	const WindowData &wd = windows[p_window];
+	const WindowData &wd = E->value();
 	if (wd.always_on_top) {
 		return true;
 	}
@@ -2121,8 +2122,8 @@ void DisplayServerWindows::gl_window_make_current(DisplayServerEnums::WindowID p
 	if (gl_manager_native) {
 		gl_manager_native->window_make_current(p_window_id);
 	}
-	if (windows.has(p_window_id)) {
-		WindowData &wd = windows[p_window_id];
+	if (RBMap<DisplayServerEnums::WindowID, WindowData>::Element *E = windows.find(p_window_id)) {
+		WindowData &wd = E->value();
 		Vector2i off = (wd.multiwindow_fs || (!wd.fullscreen && wd.borderless && wd.maximized)) ? _get_screen_expand_offset(window_get_current_screen(p_window_id)) : Vector2i();
 		RasterizerGLES3::set_screen_y_offset(off.y);
 	} else {
@@ -2132,20 +2133,21 @@ void DisplayServerWindows::gl_window_make_current(DisplayServerEnums::WindowID p
 }
 
 int64_t DisplayServerWindows::window_get_native_handle(DisplayServerEnums::HandleType p_handle_type, DisplayServerEnums::WindowID p_window) const {
-	ERR_FAIL_COND_V(!windows.has(p_window), 0);
+	const RBMap<DisplayServerEnums::WindowID, WindowData>::Element *E = windows.find(p_window);
+	ERR_FAIL_NULL_V(E, 0);
 	switch (p_handle_type) {
 		case DisplayServerEnums::DISPLAY_HANDLE: {
 			return 0; // Not supported.
 		}
 		case DisplayServerEnums::WINDOW_HANDLE: {
-			return (int64_t)windows[p_window].hWnd;
+			return (int64_t)E->value().hWnd;
 		}
 #if defined(GLES3_ENABLED)
 		case DisplayServerEnums::WINDOW_VIEW: {
 			if (gl_manager_native) {
 				return (int64_t)gl_manager_native->get_hdc(p_window);
 			} else {
-				return (int64_t)GetDC(windows[p_window].hWnd);
+				return (int64_t)GetDC(E->value().hWnd);
 			}
 		}
 		case DisplayServerEnums::OPENGL_CONTEXT: {
@@ -2185,50 +2187,57 @@ int64_t DisplayServerWindows::window_get_native_handle(DisplayServerEnums::Handl
 void DisplayServerWindows::window_attach_instance_id(ObjectID p_instance, DisplayServerEnums::WindowID p_window) {
 	_THREAD_SAFE_METHOD_
 
-	ERR_FAIL_COND(!windows.has(p_window));
-	windows[p_window].instance_id = p_instance;
+	RBMap<DisplayServerEnums::WindowID, WindowData>::Element *E = windows.find(p_window);
+	ERR_FAIL_NULL(E);
+	E->value().instance_id = p_instance;
 }
 
 ObjectID DisplayServerWindows::window_get_attached_instance_id(DisplayServerEnums::WindowID p_window) const {
 	_THREAD_SAFE_METHOD_
 
-	ERR_FAIL_COND_V(!windows.has(p_window), ObjectID());
-	return windows[p_window].instance_id;
+	const RBMap<DisplayServerEnums::WindowID, WindowData>::Element *E = windows.find(p_window);
+	ERR_FAIL_NULL_V(E, ObjectID());
+	return E->value().instance_id;
 }
 
 void DisplayServerWindows::window_set_rect_changed_callback(const Callable &p_callable, DisplayServerEnums::WindowID p_window) {
 	_THREAD_SAFE_METHOD_
 
-	ERR_FAIL_COND(!windows.has(p_window));
-	windows[p_window].rect_changed_callback = p_callable;
+	RBMap<DisplayServerEnums::WindowID, WindowData>::Element *E = windows.find(p_window);
+	ERR_FAIL_NULL(E);
+	E->value().rect_changed_callback = p_callable;
 }
 
 void DisplayServerWindows::window_set_window_event_callback(const Callable &p_callable, DisplayServerEnums::WindowID p_window) {
 	_THREAD_SAFE_METHOD_
 
-	ERR_FAIL_COND(!windows.has(p_window));
-	windows[p_window].event_callback = p_callable;
+	RBMap<DisplayServerEnums::WindowID, WindowData>::Element *E = windows.find(p_window);
+	ERR_FAIL_NULL(E);
+	E->value().event_callback = p_callable;
 }
 
 void DisplayServerWindows::window_set_input_event_callback(const Callable &p_callable, DisplayServerEnums::WindowID p_window) {
 	_THREAD_SAFE_METHOD_
 
-	ERR_FAIL_COND(!windows.has(p_window));
-	windows[p_window].input_event_callback = p_callable;
+	RBMap<DisplayServerEnums::WindowID, WindowData>::Element *E = windows.find(p_window);
+	ERR_FAIL_NULL(E);
+	E->value().input_event_callback = p_callable;
 }
 
 void DisplayServerWindows::window_set_input_text_callback(const Callable &p_callable, DisplayServerEnums::WindowID p_window) {
 	_THREAD_SAFE_METHOD_
 
-	ERR_FAIL_COND(!windows.has(p_window));
-	windows[p_window].input_text_callback = p_callable;
+	RBMap<DisplayServerEnums::WindowID, WindowData>::Element *E = windows.find(p_window);
+	ERR_FAIL_NULL(E);
+	E->value().input_text_callback = p_callable;
 }
 
 void DisplayServerWindows::window_set_drop_files_callback(const Callable &p_callable, DisplayServerEnums::WindowID p_window) {
 	_THREAD_SAFE_METHOD_
 
-	ERR_FAIL_COND(!windows.has(p_window));
-	WindowData &window_data = windows[p_window];
+	RBMap<DisplayServerEnums::WindowID, WindowData>::Element *E = windows.find(p_window);
+	ERR_FAIL_NULL(E);
+	WindowData &window_data = E->value();
 
 	window_data.drop_files_callback = p_callable;
 
@@ -2241,8 +2250,9 @@ void DisplayServerWindows::window_set_drop_files_callback(const Callable &p_call
 void DisplayServerWindows::window_set_title(const String &p_title, DisplayServerEnums::WindowID p_window) {
 	_THREAD_SAFE_METHOD_
 
-	ERR_FAIL_COND(!windows.has(p_window));
-	SetWindowTextW(windows[p_window].hWnd, (LPCWSTR)(p_title.utf16().get_data()));
+	RBMap<DisplayServerEnums::WindowID, WindowData>::Element *E = windows.find(p_window);
+	ERR_FAIL_NULL(E);
+	SetWindowTextW(E->value().hWnd, (LPCWSTR)(p_title.utf16().get_data()));
 }
 
 Size2i DisplayServerWindows::window_get_title_size(const String &p_title, DisplayServerEnums::WindowID p_window) const {
