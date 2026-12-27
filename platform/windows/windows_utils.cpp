@@ -246,11 +246,11 @@ Error WindowsUtils::copy_and_rename_pdb(const String &p_dll_path) {
 
 void WindowsUtils::remove_temp_pdbs(const String &p_dll_path) {
 #ifdef DEBUG_ENABLED
-	if (temp_pdbs.has(p_dll_path)) {
+	if (Vector<String> *pdbs = temp_pdbs.getptr(p_dll_path)) {
 		Vector<String> removed;
 		int failed = 0;
 		const int failed_limit = 10;
-		for (const String &pdb : temp_pdbs[p_dll_path]) {
+		for (const String &pdb : *pdbs) {
 			if (FileAccess::exists(pdb)) {
 				Error err = DirAccess::remove_absolute(pdb);
 				if (err == OK) {
@@ -271,7 +271,7 @@ void WindowsUtils::remove_temp_pdbs(const String &p_dll_path) {
 		}
 
 		for (const String &pdb : removed) {
-			temp_pdbs[p_dll_path].erase(pdb);
+			pdbs->erase(pdb);
 		}
 	}
 #endif
