@@ -288,7 +288,7 @@ void JoltHeightMapShape3D::set_data(const Variant &p_data) {
 #ifdef REAL_T_IS_DOUBLE
 		ERR_FAIL_COND_MSG(height < -double(FLT_MAX) || height > double(FLT_MAX), vformat("Failed to set data for Jolt Physics height map shape. Height sample at index %d exceeds float range.", i));
 #endif
-		const double height_d = (double)height;
+		const double height_d = (double)(float)height;
 		if (height_d == double(FLT_MAX)) {
 			continue;
 		}
