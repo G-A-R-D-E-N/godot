@@ -92,6 +92,7 @@ private:
 
 	RID owned_mesh;
 	Ref<Mesh> last_valid_mesh;
+	Ref<Mesh> rejected_mesh;
 	uint32_t collision_mask = 1;
 	uint32_t collision_layer = 1;
 	NodePath parent_collision_ignore;
@@ -112,6 +113,9 @@ private:
 
 	void _prepare_physics_server();
 	void _become_mesh_owner();
+	void _set_rejected_mesh(const Ref<Mesh> &p_mesh);
+	void _clear_rejected_mesh();
+	void _on_rejected_mesh_changed();
 
 protected:
 	bool _set(const StringName &p_name, const Variant &p_value);
