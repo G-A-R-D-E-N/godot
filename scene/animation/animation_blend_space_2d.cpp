@@ -85,10 +85,11 @@ void AnimationNodeBlendSpace2D::add_blend_point(const Ref<AnimationRootNode> &p_
 		for (int i = blend_points_used; i > p_at_index; i--) {
 			blend_points[i] = blend_points[i - 1];
 		}
+		BlendTriangle *tris_ptr = triangles.is_empty() ? nullptr : triangles.ptrw();
 		for (int i = 0; i < triangles.size(); i++) {
 			for (int j = 0; j < 3; j++) {
-				if (triangles[i].points[j] >= p_at_index) {
-					triangles.write[i].points[j]++;
+				if (tris_ptr[i].points[j] >= p_at_index) {
+					tris_ptr[i].points[j]++;
 				}
 			}
 		}
@@ -212,14 +213,15 @@ void AnimationNodeBlendSpace2D::reorder_blend_point(int p_from_index, int p_to_i
 	}
 
 	// Update triangle indices for swap operation
+	BlendTriangle *tris_ptr = triangles.is_empty() ? nullptr : triangles.ptrw();
 	for (int i = 0; i < triangles.size(); i++) {
 		for (int j = 0; j < 3; j++) {
-			int point_ref = triangles[i].points[j];
+			int point_ref = tris_ptr[i].points[j];
 
 			if (point_ref == p_from_index) {
-				triangles.write[i].points[j] = p_to_index;
+				tris_ptr[i].points[j] = p_to_index;
 			} else if (point_ref == p_to_index) {
-				triangles.write[i].points[j] = p_from_index;
+				tris_ptr[i].points[j] = p_from_index;
 			}
 		}
 	}
@@ -409,10 +411,11 @@ Vector<int> AnimationNodeBlendSpace2D::_get_triangles() const {
 	}
 
 	t.resize(triangles.size() * 3);
+	int *t_ptr = t.is_empty() ? nullptr : t.ptrw();
 	for (int i = 0; i < triangles.size(); i++) {
-		t.write[i * 3 + 0] = triangles[i].points[0];
-		t.write[i * 3 + 1] = triangles[i].points[1];
-		t.write[i * 3 + 2] = triangles[i].points[2];
+		t_ptr[i * 3 + 0] = triangles[i].points[0];
+		t_ptr[i * 3 + 1] = triangles[i].points[1];
+		t_ptr[i * 3 + 2] = triangles[i].points[2];
 	}
 	return t;
 }
@@ -501,8 +504,9 @@ void AnimationNodeBlendSpace2D::_update_triangles() {
 
 	Vector<Vector2> points;
 	points.resize(blend_points_used);
+	Vector2 *points_ptr = points.ptrw();
 	for (int i = 0; i < blend_points_used; i++) {
-		points.write[i] = blend_points[i].position;
+		points_ptr[i] = blend_points[i].position;
 	}
 
 	Vector<Delaunay2D::Triangle> tr = Delaunay2D::triangulate(points);

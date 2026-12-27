@@ -45,9 +45,10 @@ FabrikInverseKinematic::ChainItem *FabrikInverseKinematic::ChainItem::find_child
 FabrikInverseKinematic::ChainItem *FabrikInverseKinematic::ChainItem::add_child(const BoneId p_bone_id) {
 	const int infant_child_id = children.size();
 	children.resize(infant_child_id + 1);
-	children.write[infant_child_id].bone = p_bone_id;
-	children.write[infant_child_id].parent_item = this;
-	return &children.write[infant_child_id];
+	ChainItem &child = children.write[infant_child_id];
+	child.bone = p_bone_id;
+	child.parent_item = this;
+	return &child;
 }
 
 /// Build a chain that starts from the root to tip
@@ -68,6 +69,7 @@ bool FabrikInverseKinematic::build_chain(Task *p_task, bool p_force_simple_chain
 	int sub_chain_size;
 	// Resize only one time in order to fit all joints for performance reason
 	chain_ids.resize(p_task->skeleton->get_bone_count());
+	BoneId *chain_ids_ptr = chain_ids.is_empty() ? nullptr : chain_ids.ptrw();
 
 	for (int x = p_task->end_effectors.size() - 1; 0 <= x; --x) {
 		const EndEffector *ee(&p_task->end_effectors[x]);
@@ -78,7 +80,7 @@ bool FabrikInverseKinematic::build_chain(Task *p_task, bool p_force_simple_chain
 		// Picks all IDs that composing a single chain in reverse order (except the root)
 		BoneId chain_sub_tip(ee->tip_bone);
 		while (chain_sub_tip > p_task->root_bone) {
-			chain_ids.write[sub_chain_size++] = chain_sub_tip;
+			chain_ids_ptr[sub_chain_size++] = chain_sub_tip;
 			chain_sub_tip = p_task->skeleton->get_bone_parent(chain_sub_tip);
 		}
 
@@ -112,8 +114,9 @@ bool FabrikInverseKinematic::build_chain(Task *p_task, bool p_force_simple_chain
 		}
 
 		// Initialize current tip
-		chain.tips.write[x].chain_item = sub_chain;
-		chain.tips.write[x].end_effector = ee;
+		ChainTip &tip = chain.tips.write[x];
+		tip.chain_item = sub_chain;
+		tip.end_effector = ee;
 
 		if (p_force_simple_chain) {
 			// NOTE:
