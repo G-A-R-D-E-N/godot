@@ -1935,7 +1935,7 @@ private:
 	void _release_transfer_worker(TransferWorker *p_transfer_worker);
 	void _end_transfer_worker(TransferWorker *p_transfer_worker);
 	void _submit_transfer_worker(TransferWorker *p_transfer_worker, VectorView<RDD::SemaphoreID> p_signal_semaphores = VectorView<RDD::SemaphoreID>());
-	void _wait_for_transfer_worker(TransferWorker *p_transfer_worker);
+	Error _wait_for_transfer_worker(TransferWorker *p_transfer_worker);
 	void _flush_barriers_for_transfer_worker(TransferWorker *p_transfer_worker);
 	void _check_transfer_worker_operation(uint32_t p_transfer_worker_index, uint64_t p_transfer_worker_operation);
 	bool _compute_list_bind_dirty_sets(bool p_allow_batching);
@@ -2144,7 +2144,7 @@ public:
 	bool _frame_end_hand_over(bool p_present);
 	void _frame_end_join();
 	void _frame_end_thread_stop();
-	void _stall_for_frame(uint32_t p_frame, bool p_finish_downloads = true);
+	Error _stall_for_frame(uint32_t p_frame, bool p_finish_downloads = true);
 	void _finish_downloads(uint32_t p_frame);
 	void _stall_for_previous_frames();
 	void _flush_and_stall_for_all_frames(bool p_begin_frame = true);

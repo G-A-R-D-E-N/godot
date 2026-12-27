@@ -97,6 +97,10 @@ void RenderingDevice::draw_list_submit_fast_batch(DrawListID p_list, const FastD
 			if (unlikely(va == nullptr)) {
 				continue;
 			}
+			if (unlikely(va->buffers.size() > 32)) {
+				ERR_PRINT("Vertex array buffer count exceeded the maximum supported binding count (32).");
+				continue;
+			}
 			if (unlikely(!va->transfer_worker_indices.is_empty())) {
 				_check_transfer_worker_vertex_array(va);
 			}
