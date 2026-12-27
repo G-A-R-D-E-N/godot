@@ -96,8 +96,6 @@ bool Rect2::intersects_segment(const Point2 &p_from, const Point2 &p_to, Point2 
 		}
 	}
 
-	Vector2 rel = p_to - p_from;
-
 	if (r_normal) {
 		Vector2 normal;
 		normal[axis] = sign;
@@ -105,7 +103,7 @@ bool Rect2::intersects_segment(const Point2 &p_from, const Point2 &p_to, Point2 
 	}
 
 	if (r_pos) {
-		*r_pos = p_from + rel * min;
+		*r_pos = p_from + (p_to - p_from) * min;
 	}
 
 	return true;
@@ -128,10 +126,12 @@ bool Rect2::intersects_ray(const Point2 &p_from, const Vector2 &p_dir, Point2 *r
 		dir.y = 1e-10;
 	}
 
-	real_t t_x1 = (position.x - p_from.x) / dir.x;
-	real_t t_x2 = (position.x + size.x - p_from.x) / dir.x;
-	real_t t_y1 = (position.y - p_from.y) / dir.y;
-	real_t t_y2 = (position.y + size.y - p_from.y) / dir.y;
+	const real_t inv_dir_x = (real_t)1.0 / dir.x;
+	const real_t inv_dir_y = (real_t)1.0 / dir.y;
+	real_t t_x1 = (position.x - p_from.x) * inv_dir_x;
+	real_t t_x2 = (position.x + size.x - p_from.x) * inv_dir_x;
+	real_t t_y1 = (position.y - p_from.y) * inv_dir_y;
+	real_t t_y2 = (position.y + size.y - p_from.y) * inv_dir_y;
 
 	real_t t_min = MAX(MIN(t_x1, t_x2), MIN(t_y1, t_y2));
 	real_t t_max = MIN(MAX(t_x1, t_x2), MAX(t_y1, t_y2));
@@ -155,11 +155,14 @@ bool Rect2::intersects_transformed(const Transform2D &p_xform, const Rect2 &p_re
 #endif
 	//SAT intersection between local and transformed rect2
 
+	const Vector2 p0 = p_xform.xform(p_rect.position);
+	const Vector2 dx = p_xform.columns[0] * p_rect.size.x;
+	const Vector2 dy = p_xform.columns[1] * p_rect.size.y;
 	Vector2 xf_points[4] = {
-		p_xform.xform(p_rect.position),
-		p_xform.xform(Vector2(p_rect.position.x + p_rect.size.x, p_rect.position.y)),
-		p_xform.xform(Vector2(p_rect.position.x, p_rect.position.y + p_rect.size.y)),
-		p_xform.xform(Vector2(p_rect.position.x + p_rect.size.x, p_rect.position.y + p_rect.size.y)),
+		p0,
+		p0 + dx,
+		p0 + dy,
+		p0 + dx + dy,
 	};
 
 	real_t low_limit;
@@ -338,16 +341,22 @@ Rect2 Rect2::intersection_transformed(const Transform2D &p_xform, const Rect2 &p
 		return Rect2();
 	}
 
+	const Vector2 p0 = p_xform.xform(p_rect.position);
+	const Vector2 dx = p_xform.columns[0] * p_rect.size.x;
+	const Vector2 dy = p_xform.columns[1] * p_rect.size.y;
 	const Vector2 xf_points[4] = {
-		p_xform.xform(p_rect.position),
-		p_xform.xform(Vector2(p_rect.position.x + p_rect.size.x, p_rect.position.y)),
-		p_xform.xform(Vector2(p_rect.position.x + p_rect.size.x, p_rect.position.y + p_rect.size.y)),
-		p_xform.xform(Vector2(p_rect.position.x, p_rect.position.y + p_rect.size.y)),
+		p0,
+		p0 + dx,
+		p0 + dx + dy,
+		p0 + dy,
 	};
 
 	// Use Sutherland–Hodgman algorithm.
 
-	Vector2 subject[8];
+	Vector2 buf_a[8];
+	Vector2 buf_b[8];
+	Vector2 *subject = buf_a;
+	Vector2 *output = buf_b;
 	int subject_count = 4;
 	subject[0] = xf_points[0];
 	subject[1] = xf_points[1];
@@ -364,7 +373,6 @@ Rect2 Rect2::intersection_transformed(const Transform2D &p_xform, const Rect2 &p
 		const bool is_min = (edge < 2);
 		intersected[axis] = is_min ? min[axis] : max[axis];
 
-		Vector2 output[8];
 		int output_count = 0;
 
 		Vector2 prev = subject[subject_count - 1];
@@ -386,10 +394,7 @@ Rect2 Rect2::intersection_transformed(const Transform2D &p_xform, const Rect2 &p
 			prev_in_halfplane = curr_in_halfplane;
 		}
 
-		for (int i = 0; i < output_count; i++) {
-			subject[i] = output[i];
-		}
-
+		SWAP(subject, output);
 		subject_count = output_count;
 		if (subject_count == 0) {
 			break;
@@ -408,6 +413,12 @@ Rect2 Rect2::intersection_transformed(const Transform2D &p_xform, const Rect2 &p
 		max,
 		Vector2(min.x, max.y)
 	};
+	const Vector2 xf_edges[4] = {
+		xf_points[1] - xf_points[0],
+		xf_points[2] - xf_points[1],
+		xf_points[3] - xf_points[2],
+		xf_points[0] - xf_points[3],
+	};
 
 	Vector2 inside_points[4];
 	int inside_count = 0;
@@ -416,10 +427,8 @@ Rect2 Rect2::intersection_transformed(const Transform2D &p_xform, const Rect2 &p
 		bool has_pos = false;
 		bool has_neg = false;
 		for (int idx = 0; idx < 4; idx++) {
-			const int next_idx = (idx + 1) % 4;
-			Vector2 v0 = xf_points[next_idx] - xf_points[idx];
 			Vector2 v1 = corners[point_idx] - xf_points[idx];
-			real_t cross = v0.cross(v1);
+			real_t cross = xf_edges[idx].cross(v1);
 			if (cross > CMP_EPSILON) {
 				has_pos = true;
 			}

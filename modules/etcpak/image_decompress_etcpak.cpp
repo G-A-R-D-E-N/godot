@@ -59,6 +59,7 @@ static inline void _safe_decompress_mipmap(int width, int height, const uint8_t 
 	const int block_pitch = 4 * pixel_size;
 	// The pitch of the last block in bytes.
 	const int odd_pitch = width_diff * pixel_size;
+	const int row_skip = 3 * image_pitch;
 
 	size_t src_pos = 0;
 	size_t dst_pos = 0;
@@ -86,7 +87,7 @@ static inline void _safe_decompress_mipmap(int width, int height, const uint8_t 
 		}
 
 		// Skip to the next row of blocks, the current one has already been filled.
-		dst_pos += 3 * image_pitch;
+		dst_pos += row_skip;
 	}
 
 	// Decompress the blocks at the bottom of the image.
@@ -126,6 +127,7 @@ static inline void _decompress_mipmap(int width, int height, const uint8_t *src,
 
 	// The size of a single block in bytes.
 	const int block_pitch = 4 * pixel_size;
+	const size_t row_skip = static_cast<size_t>(3) * width * pixel_size;
 
 	for (int y = 0; y < height; y += 4) {
 		for (int x = 0; x < width; x += 4) {
@@ -135,7 +137,7 @@ static inline void _decompress_mipmap(int width, int height, const uint8_t *src,
 		}
 
 		// Skip to the next row of blocks, the current one has already been filled.
-		dst_pos += 3 * width * pixel_size;
+		dst_pos += row_skip;
 	}
 }
 
@@ -180,10 +182,12 @@ static void decompress_image(EtcpakFormat format, const void *src, void *dst, co
 }
 
 void _decompress_etc(Image *p_image) {
-	uint64_t start_time = OS::get_singleton()->get_ticks_msec();
+	const bool verbose = OS::get_singleton()->is_stdout_verbose();
+	const uint64_t start_time = verbose ? OS::get_singleton()->get_ticks_msec() : 0;
 
 	int width = p_image->get_width();
 	int height = p_image->get_height();
+	const bool has_mipmaps = p_image->has_mipmaps();
 
 	Image::Format source_format = p_image->get_format();
 	Image::Format target_format = Image::FORMAT_RGBA8;
@@ -214,12 +218,12 @@ void _decompress_etc(Image *p_image) {
 			break;
 	}
 
-	int mm_count = p_image->has_mipmaps() ? Image::get_image_required_mipmaps(width, height, target_format) : 0;
-	int64_t target_size = Image::get_image_data_size(width, height, target_format, p_image->has_mipmaps());
+	int mm_count = has_mipmaps ? Image::get_image_required_mipmaps(width, height, target_format) : 0;
+	int64_t target_size = Image::get_image_data_size(width, height, target_format, has_mipmaps);
 
 	// Decompressed data.
 	Vector<uint8_t> data;
-	data.resize(target_size);
+	data.resize_uninitialized(target_size);
 	uint8_t *wb = data.ptrw();
 
 	// Source data.
@@ -233,13 +237,15 @@ void _decompress_etc(Image *p_image) {
 		decompress_image(etcpak_format, rb + src_ofs, wb + dst_ofs, mipmap_w, mipmap_h);
 	}
 
-	p_image->set_data(p_image->get_width(), p_image->get_height(), p_image->has_mipmaps(), target_format, data);
+	p_image->set_data(width, height, has_mipmaps, target_format, data);
 
 	// Swap channels if the format is using a channel swizzle.
 	if (source_format == Image::FORMAT_ETC2_RA_AS_RG) {
 		p_image->convert_ra_rgba8_to_rg();
 	}
 
-	print_verbose(vformat("etcpak: Decompression of %dx%d %s image %s with %d mipmaps took %d ms.",
-			p_image->get_width(), p_image->get_height(), Image::get_format_name(source_format), p_image->get_path(), p_image->get_mipmap_count(), OS::get_singleton()->get_ticks_msec() - start_time));
+	if (verbose) {
+		print_verbose(vformat("etcpak: Decompression of %dx%d %s image %s with %d mipmaps took %d ms.",
+				width, height, Image::get_format_name(source_format), p_image->get_path(), p_image->get_mipmap_count(), OS::get_singleton()->get_ticks_msec() - start_time));
+	}
 }
