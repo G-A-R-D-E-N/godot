@@ -261,6 +261,122 @@ static float _gi_float(const char *p_name) {
 	return float(GLOBAL_GET(String(RESTIR_GI) + p_name));
 }
 
+struct RestirGiSettings {
+	uint32_t mode = RESTIR_MODE_B2;
+	bool compat = false;
+	uint32_t compat_k = 16;
+	uint32_t compat_gate = RESTIR_GATE_SIMILAR;
+	bool compat_early_stop = true;
+	bool trace_all_tiles = true;
+	bool replay_seed = false;
+	bool own_sampler = false;
+	bool event_reshade = false;
+	bool sky_reread = false;
+	bool m_cap_follows_rate = true;
+	bool confidence_ramp = false;
+	bool fresh_lo = false;
+	bool deterministic = false;
+	bool visibility_reuse = false;
+	bool blocked_keeps_coverage = true;
+	bool pack_m = false;
+	bool reval_budget = false;
+	bool reval_share = false;
+	bool spatial_hold_uncapped = true;
+	bool denoise_r2 = true;
+	bool has_dump_path = false;
+	int fold_k = 0;
+	uint32_t m_light_frames = 4;
+	uint32_t spatial_neighbors = 3;
+	uint32_t spatial_radius = 24;
+	uint32_t spatial_passes = 1;
+	uint32_t m_max = 32;
+	uint32_t n_target = 8;
+	uint32_t m_temporal_cap = 20;
+	uint32_t ramp_m_min = 4;
+	uint32_t ramp_frames = 64;
+	uint32_t m_light = 2;
+	uint32_t denoise_history_cap = 4;
+	uint32_t revalidate_period = 3;
+	uint32_t revalidate_cut_m = 1;
+	float revalidate_threshold = 0.5f;
+	uint32_t revalidate_share = 8;
+	uint32_t reshade_budget = 25;
+	uint32_t event_m_cap = 0;
+	uint32_t jump_m_cap = 0;
+	float event_reach_scale = 2.0f;
+	float event_solid_angle = 0.05f;
+	uint32_t spatial_hold_frames = 40;
+	uint32_t rtgi_seed = 0;
+	float rtgi_origin_scale = 0.0f;
+	float rtgi_origin_floor = 0.0f;
+};
+
+static RestirGiSettings _gi_settings() {
+	static_assert(std::is_trivially_destructible<RestirGiSettings>::value, "RestirGiSettings must stay trivially destructible.");
+	static SpinLock lock;
+	static uint32_t cached_version = 0;
+	static RestirGiSettings cached;
+	const uint32_t version = ProjectSettings::get_singleton()->get_version();
+	lock.lock();
+	if (cached_version != version) {
+		RestirGiSettings s;
+		s.mode = _gi_mode();
+		s.compat = _gi_text("neighbor_selection") == "compatibility";
+		s.compat_k = uint32_t(CLAMP(_gi_int("compat_candidates"), 1, 64));
+		const String gate = _gi_text("compat_gate");
+		s.compat_gate = gate == "none" ? RESTIR_GATE_NONE : (gate == "binary" ? RESTIR_GATE_BINARY : RESTIR_GATE_SIMILAR);
+		s.compat_early_stop = _gi_bool("compat_early_stop");
+		s.trace_all_tiles = _gi_bool("trace_all_tiles");
+		s.replay_seed = _gi_bool("replay_seed");
+		s.own_sampler = _gi_bool("own_sampler");
+		s.event_reshade = _gi_bool("event_reshade");
+		s.sky_reread = _gi_bool("sky_reread");
+		s.m_cap_follows_rate = _gi_bool("m_cap_follows_rate");
+		s.confidence_ramp = _gi_bool("confidence_ramp");
+		s.fresh_lo = _gi_bool("fresh_lo");
+		s.deterministic = _gi_bool("deterministic");
+		s.visibility_reuse = _gi_bool("visibility_reuse");
+		s.blocked_keeps_coverage = _gi_bool("blocked_keeps_coverage");
+		s.pack_m = _gi_text("confidence") == "frames_and_m";
+		const String reval_text = _gi_text("revalidate");
+		s.reval_budget = reval_text == "budget";
+		s.reval_share = reval_text == "share";
+		s.spatial_hold_uncapped = _gi_text("spatial_hold") == "uncapped";
+		s.denoise_r2 = _gi_text("denoise") == "r2";
+		s.has_dump_path = !_gi_text("dump_path").is_empty();
+		s.fold_k = _gi_int("fold_k");
+		s.m_light_frames = uint32_t(CLAMP(_gi_int("m_light_frames"), 0, 64));
+		s.spatial_neighbors = uint32_t(CLAMP(_gi_int("spatial_neighbors"), 0, 8));
+		s.spatial_radius = uint32_t(CLAMP(_gi_int("spatial_radius"), 1, 128));
+		s.spatial_passes = uint32_t(CLAMP(_gi_int("spatial_passes"), 1, 2));
+		s.m_max = uint32_t(CLAMP(_gi_int("m_max"), 1, 512));
+		s.n_target = uint32_t(CLAMP(_gi_int("n_target"), 1, 64));
+		s.m_temporal_cap = uint32_t(CLAMP(_gi_int("m_temporal_cap"), 1, 256));
+		s.ramp_m_min = uint32_t(CLAMP(_gi_int("ramp_m_min"), 1, 255));
+		s.ramp_frames = uint32_t(CLAMP(_gi_int("ramp_frames"), 1, 4096));
+		s.m_light = uint32_t(CLAMP(_gi_int("m_light"), 1, 32));
+		s.denoise_history_cap = uint32_t(CLAMP(_gi_int("denoise_history_cap"), 1, 255));
+		s.revalidate_period = uint32_t(CLAMP(_gi_int("revalidate_period"), 2, 16));
+		s.revalidate_cut_m = uint32_t(CLAMP(_gi_int("revalidate_cut_m"), 0, 16));
+		s.revalidate_threshold = float(CLAMP(_gi_int("revalidate_threshold"), 1, 1000)) * 0.01f;
+		s.revalidate_share = uint32_t(CLAMP(_gi_int("revalidate_share"), 1, 1024));
+		s.reshade_budget = uint32_t(CLAMP(_gi_int("reshade_budget"), 0, 100));
+		s.event_m_cap = uint32_t(CLAMP(_gi_int("event_m_cap"), 0, 256));
+		s.jump_m_cap = uint32_t(CLAMP(_gi_int("jump_m_cap"), 0, 256));
+		s.event_reach_scale = CLAMP(_gi_float("event_reach_scale"), 0.0f, 64.0f);
+		s.event_solid_angle = CLAMP(_gi_float("event_solid_angle"), 0.0f, float(Math::TAU * 2.0));
+		s.spatial_hold_frames = uint32_t(CLAMP(_gi_int("spatial_hold_frames"), 1, 256));
+		s.rtgi_seed = uint32_t(int(GLOBAL_GET("rendering/global_illumination/rtgi/seed")));
+		s.rtgi_origin_scale = MAX(float(GLOBAL_GET("rendering/global_illumination/rtgi/origin_scale")), 0.0f);
+		s.rtgi_origin_floor = MAX(float(GLOBAL_GET("rendering/global_illumination/rtgi/origin_floor")), 0.0f);
+		cached = s;
+		cached_version = version;
+	}
+	const RestirGiSettings result = cached;
+	lock.unlock();
+	return result;
+}
+
 static uint32_t _ramped_cap(uint32_t p_cap, uint32_t p_m_min, uint32_t p_frames, uint32_t p_since_cut) {
 	if (p_cap <= p_m_min || p_frames == 0u) {
 		return p_cap;
@@ -269,12 +385,11 @@ static uint32_t _ramped_cap(uint32_t p_cap, uint32_t p_m_min, uint32_t p_frames,
 	return CLAMP(uint32_t(Math::round(float(p_m_min) + float(p_cap - p_m_min) * t)), 1u, p_cap);
 }
 
-static void _apply_selection(RestirFrameParams &r_params, const RestirTestOptions &p_options) {
-	r_params.compat = _gi_text("neighbor_selection") == "compatibility";
-	r_params.compat_k = uint32_t(CLAMP(_gi_int("compat_candidates"), 1, 64));
-	const String gate = _gi_text("compat_gate");
-	r_params.compat_gate = gate == "none" ? RESTIR_GATE_NONE : (gate == "binary" ? RESTIR_GATE_BINARY : RESTIR_GATE_SIMILAR);
-	r_params.compat_early_stop = _gi_bool("compat_early_stop");
+static void _apply_selection(RestirFrameParams &r_params, const RestirGiSettings &p_cfg, const RestirTestOptions &p_options) {
+	r_params.compat = p_cfg.compat;
+	r_params.compat_k = p_cfg.compat_k;
+	r_params.compat_gate = p_cfg.compat_gate;
+	r_params.compat_early_stop = p_cfg.compat_early_stop;
 	if (p_options.neighbor_selection >= 0) {
 		r_params.compat = p_options.neighbor_selection > 0;
 	}
@@ -308,11 +423,11 @@ bool RestirGiBackend::is_active() const {
 }
 
 bool RestirGiBackend::wants_all_tiles() const {
-	return _gi_bool("trace_all_tiles");
+	return _gi_settings().trace_all_tiles;
 }
 
 bool RestirGiBackend::wants_replay() const {
-	return _gi_bool("replay_seed");
+	return _gi_settings().replay_seed;
 }
 
 void RestirGiBackend::_free_state(RestirGiState &r_state) {
@@ -367,11 +482,12 @@ bool RestirGiBackend::begin_frame(const RtgiFrameInputs &p_inputs) {
 		}
 		return _refuse(hardware ? "hardware shader variant did not compile" : "shader variant did not compile");
 	}
-	if (_gi_bool("own_sampler") && !rays) {
+	const RestirGiSettings cfg = _gi_settings();
+	if (cfg.own_sampler && !rays) {
 		return _refuse("own sampler needs the ray scene");
 	}
-	if (_gi_bool("event_reshade")) {
-		if (!_gi_bool("replay_seed")) {
+	if (cfg.event_reshade) {
+		if (!cfg.replay_seed) {
 			return _refuse("event_reshade needs replay_seed");
 		}
 		if (!rays) {
@@ -380,7 +496,7 @@ bool RestirGiBackend::begin_frame(const RtgiFrameInputs &p_inputs) {
 		if (!p_inputs.shade.valid) {
 			return _refuse("event_reshade needs the DDGI shading inputs");
 		}
-		if (_gi_text("revalidate") == "budget") {
+		if (cfg.reval_budget) {
 			return _refuse("event_reshade does not run with revalidate budget");
 		}
 	}
@@ -421,38 +537,39 @@ void RestirGiBackend::resample(const RtgiFrameInputs &p_inputs, RtgiResampleOutp
 		return;
 	}
 	RestirGiState &state = *found;
+	const RestirGiSettings cfg = _gi_settings();
 	RestirTestOptions &options = restir_test_options();
 	if (options.freeze && state.have_history) {
 		r_output.radiance = state.resources.radiance;
 		r_output.coverage = state.resources.coverage;
 		r_output.valid = true;
-		if (_gi_text("denoise") == "r2") {
+		if (cfg.denoise_r2) {
 			RestirGiInputs frozen;
 			frozen.geo_position = p_inputs.geo_position;
 			frozen.candidate_second = p_inputs.candidate_second;
 			frozen.tile_texture = p_inputs.tile_texture;
 			get_core()->run_pack(state.resources, frozen);
 			r_output.denoise = true;
-			r_output.history_cap = uint32_t(CLAMP(_gi_int("denoise_history_cap"), 1, 255));
+			r_output.history_cap = cfg.denoise_history_cap;
 			r_output.mode = state.route.module_output ? RTGI_OUTPUT_MODULE : RTGI_OUTPUT_PLAIN;
 			r_output.n_target = state.route.n_target;
 		}
 		return;
 	}
 	RayScene *ray_scene = p_inputs.ray_scene && p_inputs.ray_scene->is_ready() ? p_inputs.ray_scene : nullptr;
-	const bool events_on = _gi_bool("event_reshade") && _gi_bool("replay_seed");
+	const bool events_on = cfg.event_reshade && cfg.replay_seed;
 	if (events_on) {
 		state.light_soft_frames = 0;
 	}
 
-	const bool sky_reread_asked = _gi_bool("sky_reread");
+	const bool sky_reread_asked = cfg.sky_reread;
 	const bool sky_reread_inputs = ray_scene != nullptr && p_inputs.shade.valid && p_inputs.shade.ddgi_ubo.is_valid();
 	const bool sky_reread = sky_reread_asked && sky_reread_inputs && get_core()->is_sky_valid(ray_scene->uses_hardware() ? RestirGiCore::VARIANT_HW : RestirGiCore::VARIANT_SW);
 
-	const uint32_t mode = _gi_mode();
+	const uint32_t mode = cfg.mode;
 	const bool feedback = options.spatial_feedback < 0 ? mode == RESTIR_MODE_U1 : options.spatial_feedback > 0;
 	RestirFoldFrame fold;
-	fold.k = restir_fold_k(_gi_int("fold_k"));
+	fold.k = restir_fold_k(cfg.fold_k);
 	fold.mode = mode;
 	fold.feedback = feedback;
 	fold.k_eff = restir_fold_k_eff(fold.k, mode != RESTIR_MODE_U1, feedback);
@@ -467,7 +584,7 @@ void RestirGiBackend::resample(const RtgiFrameInputs &p_inputs, RtgiResampleOutp
 	epoch_inputs.current = p_inputs.epochs;
 	epoch_inputs.anchor = ray_scene ? ray_scene->get_anchor() : Vector3();
 	epoch_inputs.light_soft_frames = state.light_soft_frames;
-	epoch_inputs.m_light_frames = events_on ? 0u : uint32_t(CLAMP(_gi_int("m_light_frames"), 0, 64));
+	epoch_inputs.m_light_frames = events_on ? 0u : cfg.m_light_frames;
 	LocalVector<AABB> dirty_boxes;
 	if (ray_scene) {
 		ray_scene->acquire_dirty_feed(RayScene::FEED_MODULE);
@@ -491,7 +608,7 @@ void RestirGiBackend::resample(const RtgiFrameInputs &p_inputs, RtgiResampleOutp
 		}
 	}
 	const bool use_history = !cut && options.history;
-	const bool dump_wanted = !String(GLOBAL_GET(String(RESTIR_GI) + "dump_path")).is_empty();
+	const bool dump_wanted = cfg.has_dump_path;
 	state.resources.ensure_debug(state.resources.debug.is_valid() || p_inputs.debug_view >= 0 || options.readback || options.capture || options.capture_final || dump_wanted);
 	state.resources.ensure_fold_dump(options.fold_dump && options.readback);
 	state.resources.ensure_fold_lineage(options.fold_lineage && options.fold_dump && options.readback);
@@ -501,31 +618,31 @@ void RestirGiBackend::resample(const RtgiFrameInputs &p_inputs, RtgiResampleOutp
 	params.screen_size = p_inputs.screen_size;
 	params.trace_scale = p_inputs.trace_scale;
 	params.frame_index = p_inputs.frame_index;
-	params.seed = uint32_t(int(GLOBAL_GET("rendering/global_illumination/rtgi/seed"))) + options.seed_offset;
+	params.seed = cfg.rtgi_seed + options.seed_offset;
 	params.mode = mode;
-	params.spatial_count = uint32_t(CLAMP(_gi_int("spatial_neighbors"), 0, 8));
-	params.spatial_radius = uint32_t(CLAMP(_gi_int("spatial_radius"), 1, 128));
-	params.spatial_passes = uint32_t(CLAMP(_gi_int("spatial_passes"), 1, 2));
+	params.spatial_count = cfg.spatial_neighbors;
+	params.spatial_radius = cfg.spatial_radius;
+	params.spatial_passes = cfg.spatial_passes;
 	params.spatial_feedback = feedback;
-	_apply_selection(params, options);
-	params.m_max = uint32_t(CLAMP(_gi_int("m_max"), 1, 512));
-	params.n_target = uint32_t(CLAMP(_gi_int("n_target"), 1, 64));
-	params.m_temporal_cap = uint32_t(CLAMP(_gi_int("m_temporal_cap"), 1, 256));
-	if (_gi_bool("m_cap_follows_rate") && p_inputs.ray_fraction < 1.0f) {
+	_apply_selection(params, cfg, options);
+	params.m_max = cfg.m_max;
+	params.n_target = cfg.n_target;
+	params.m_temporal_cap = cfg.m_temporal_cap;
+	if (cfg.m_cap_follows_rate && p_inputs.ray_fraction < 1.0f) {
 		const float rate = CLAMP(p_inputs.ray_fraction, 0.0f, 1.0f);
 		params.m_temporal_cap = MAX(1u, uint32_t(Math::ceil(float(params.m_temporal_cap) * rate)));
 		params.m_max = MIN(params.m_max, params.m_temporal_cap + 1u);
 	}
-	const bool ramp = _gi_bool("confidence_ramp");
-	const uint32_t ramp_m_min = uint32_t(CLAMP(_gi_int("ramp_m_min"), 1, 255));
-	const uint32_t ramp_frames = uint32_t(CLAMP(_gi_int("ramp_frames"), 1, 4096));
+	const bool ramp = cfg.confidence_ramp;
+	const uint32_t ramp_m_min = cfg.ramp_m_min;
+	const uint32_t ramp_frames = cfg.ramp_frames;
 	const uint32_t ramp_since_cut = state.frames_since_cut;
 	if (ramp) {
 		params.m_temporal_cap = _ramped_cap(params.m_temporal_cap, MIN(ramp_m_min, params.m_temporal_cap), ramp_frames, ramp_since_cut);
 	}
 	const bool light_cap = state.light_soft_frames > 0;
 	if (light_cap) {
-		const uint32_t m_light = uint32_t(CLAMP(_gi_int("m_light"), 1, 32));
+		const uint32_t m_light = cfg.m_light;
 		params.m_temporal_cap = MIN(params.m_temporal_cap, m_light);
 		params.m_max = MIN(params.m_max, m_light);
 		state.light_soft_frames--;
@@ -538,21 +655,21 @@ void RestirGiBackend::resample(const RtgiFrameInputs &p_inputs, RtgiResampleOutp
 			params.dirty_max[i] = plan.dirty_max[i];
 		}
 	}
-	const bool own_sampler = _gi_bool("own_sampler");
+	const bool own_sampler = cfg.own_sampler;
 	const RtgiShadeInputs &shade = p_inputs.shade;
 	const bool shade_valid = shade.valid && ray_scene != nullptr;
-	bool fresh_lo = _gi_bool("fresh_lo");
+	bool fresh_lo = cfg.fresh_lo;
 	if (fresh_lo && !own_sampler && !shade_valid) {
 		WARN_PRINT_ONCE("gi_restir: fresh_lo needs the own sampler or the DDGI shading inputs, so it is ignored");
 		fresh_lo = false;
 	}
 	const bool real_sky = shade_valid && (own_sampler ? !options.constant_sky : true);
-	params.flags = (own_sampler ? RESTIR_F_OWN_SAMPLER : 0u) | (real_sky ? RESTIR_F_REAL_SKY : 0u) | (shade_valid ? RESTIR_F_SHADE_DDGI : 0u) | (use_history ? RESTIR_F_HISTORY : 0u) | (fresh_lo ? RESTIR_F_FRESH_LO : 0u) | (_gi_bool("deterministic") ? RESTIR_F_DETERMINISTIC : 0u) | (_gi_bool("visibility_reuse") ? RESTIR_F_VIS_REUSE : 0u) | (_gi_bool("blocked_keeps_coverage") ? RESTIR_F_KEEP_BLOCKED : 0u) | (options.readback ? RESTIR_F_PROBE_STATS : 0u) | (options.pixel_detail ? RESTIR_F_PROBE_PIXELS : 0u);
-	if (_gi_bool("replay_seed")) {
+	params.flags = (own_sampler ? RESTIR_F_OWN_SAMPLER : 0u) | (real_sky ? RESTIR_F_REAL_SKY : 0u) | (shade_valid ? RESTIR_F_SHADE_DDGI : 0u) | (use_history ? RESTIR_F_HISTORY : 0u) | (fresh_lo ? RESTIR_F_FRESH_LO : 0u) | (cfg.deterministic ? RESTIR_F_DETERMINISTIC : 0u) | (cfg.visibility_reuse ? RESTIR_F_VIS_REUSE : 0u) | (cfg.blocked_keeps_coverage ? RESTIR_F_KEEP_BLOCKED : 0u) | (options.readback ? RESTIR_F_PROBE_STATS : 0u) | (options.pixel_detail ? RESTIR_F_PROBE_PIXELS : 0u);
+	if (cfg.replay_seed) {
 		params.flags |= RESTIR_F_REPLAY;
 	}
 	params.sky_reread = sky_reread;
-	const bool trace_all = _gi_bool("trace_all_tiles");
+	const bool trace_all = cfg.trace_all_tiles;
 	const bool have_tiles = p_inputs.tile_texture.is_valid();
 	uint32_t tiles_width = 0;
 	uint32_t tiles_height = 0;
@@ -563,19 +680,17 @@ void RestirGiBackend::resample(const RtgiFrameInputs &p_inputs, RtgiResampleOutp
 	}
 	const RestirTileState tile_state = restir_plan_tiles(trace_all, have_tiles, uint32_t(MAX(p_inputs.trace_size.x, 0)), uint32_t(MAX(p_inputs.trace_size.y, 0)), tiles_width, tiles_height);
 	params.tile_skip = tile_state == RESTIR_TILES_SKIP;
-	const String confidence = _gi_text("confidence");
-	params.pack_m = confidence == "frames_and_m";
-	const String reval_text = _gi_text("revalidate");
-	const bool reval_budget = reval_text == "budget";
-	const bool reval_share = reval_text == "share";
-	const uint32_t period = uint32_t(CLAMP(_gi_int("revalidate_period"), 2, 16));
+	params.pack_m = cfg.pack_m;
+	const bool reval_budget = cfg.reval_budget;
+	const bool reval_share = cfg.reval_share;
+	const uint32_t period = cfg.revalidate_period;
 	params.fold_clock = state.frames;
 	params.fold_k_eff = fold.k_eff;
 	params.fold_pre_frame = fold.k_eff != 0u && restir_fold_pre_frame(reval_budget, ray_scene != nullptr, p_inputs.frame_index, period);
 	if (use_history && ray_scene != nullptr && (reval_budget || reval_share)) {
-		params.reval_cut_m = uint32_t(CLAMP(_gi_int("revalidate_cut_m"), 0, 16));
-		params.reval_threshold = float(CLAMP(_gi_int("revalidate_threshold"), 1, 1000)) * 0.01f;
-		params.reval_share_denom = uint32_t(CLAMP(_gi_int("revalidate_share"), 1, 1024));
+		params.reval_cut_m = cfg.revalidate_cut_m;
+		params.reval_threshold = cfg.revalidate_threshold;
+		params.reval_share_denom = cfg.revalidate_share;
 		if (reval_share) {
 			params.flags |= RESTIR_F_REVAL_SHARE;
 			params.reval_pass = true;
@@ -593,11 +708,11 @@ void RestirGiBackend::resample(const RtgiFrameInputs &p_inputs, RtgiResampleOutp
 	{
 		RestirEventInputs event_inputs;
 		event_inputs.settings.events_on = events_on;
-		event_inputs.settings.reshade_budget = uint32_t(CLAMP(_gi_int("reshade_budget"), 0, 100));
-		event_inputs.settings.event_m_cap = uint32_t(CLAMP(_gi_int("event_m_cap"), 0, 256));
-		event_inputs.settings.jump_m_cap = uint32_t(CLAMP(_gi_int("jump_m_cap"), 0, 256));
-		event_inputs.settings.reach_scale = CLAMP(_gi_float("event_reach_scale"), 0.0f, 64.0f);
-		event_inputs.settings.solid_angle = CLAMP(_gi_float("event_solid_angle"), 0.0f, float(Math::TAU * 2.0));
+		event_inputs.settings.reshade_budget = cfg.reshade_budget;
+		event_inputs.settings.event_m_cap = cfg.event_m_cap;
+		event_inputs.settings.jump_m_cap = cfg.jump_m_cap;
+		event_inputs.settings.reach_scale = cfg.event_reach_scale;
+		event_inputs.settings.solid_angle = cfg.event_solid_angle;
 		LocalVector<RestirEventSphere> spheres;
 		if (events_on && p_inputs.events) {
 			const uint32_t count = MIN(p_inputs.event_count, RESTIR_EVENT_MAX);
@@ -618,8 +733,8 @@ void RestirGiBackend::resample(const RtgiFrameInputs &p_inputs, RtgiResampleOutp
 		event_inputs.trace_height = uint32_t(MAX(p_inputs.trace_size.y, 0));
 		event_inputs.history = use_history && ray_scene != nullptr;
 		restir_plan_events(event_inputs, event_plan);
-		hold_on = event_plan.active && ray_scene != nullptr && _gi_text("spatial_hold") == "uncapped";
-		hold_frames = uint32_t(CLAMP(_gi_int("spatial_hold_frames"), 1, 256));
+		hold_on = event_plan.active && ray_scene != nullptr && cfg.spatial_hold_uncapped;
+		hold_frames = cfg.spatial_hold_frames;
 		if (!hold_on || !event_inputs.history || event_plan.jump_frame) {
 			restir_hold_clear(state.hold);
 		}
@@ -666,8 +781,8 @@ void RestirGiBackend::resample(const RtgiFrameInputs &p_inputs, RtgiResampleOutp
 			params.emission_exposure = shade.emission_exposure;
 		}
 	}
-	params.origin_scale = MAX(float(GLOBAL_GET("rendering/global_illumination/rtgi/origin_scale")), 0.0f);
-	params.origin_floor = MAX(float(GLOBAL_GET("rendering/global_illumination/rtgi/origin_floor")), 0.0f);
+	params.origin_scale = cfg.rtgi_origin_scale;
+	params.origin_floor = cfg.rtgi_origin_floor;
 	params.debug_view = p_inputs.debug_view >= 0 ? uint32_t(57 + p_inputs.debug_view) : 0u;
 	restir_reuse_apply(restir_reuse_read(), params);
 	if (options.d_min >= 0.0f) {
@@ -706,7 +821,7 @@ void RestirGiBackend::resample(const RtgiFrameInputs &p_inputs, RtgiResampleOutp
 	if (own_sampler && (params.flags & RESTIR_F_REVAL_FRAME) == 0u) {
 		get_core()->run_source(state.resources, params, inputs);
 	}
-	const String dump_path = GLOBAL_GET(String(RESTIR_GI) + "dump_path");
+	const String dump_path = cfg.has_dump_path ? _gi_text("dump_path") : String();
 	const bool dump_now = !dump_path.is_empty() && !options.dumped && state.frames >= options.dump_after && use_history;
 	if (options.capture || dump_now) {
 		RestirFrameParams captured = params;
@@ -734,7 +849,7 @@ void RestirGiBackend::resample(const RtgiFrameInputs &p_inputs, RtgiResampleOutp
 		restir_final_capture() = RestirHarness::capture_final(*get_core(), final_params, inputs, state.resources);
 		options.capture_final = false;
 	}
-	const bool denoise = _gi_text("denoise") == "r2";
+	const bool denoise = cfg.denoise_r2;
 	if (denoise) {
 		get_core()->run_pack(state.resources, inputs);
 	}
@@ -898,7 +1013,7 @@ void RestirGiBackend::resample(const RtgiFrameInputs &p_inputs, RtgiResampleOutp
 	r_output.valid = true;
 	r_output.denoise = denoise;
 	r_output.history_cut = cut;
-	uint32_t route_cap = uint32_t(CLAMP(_gi_int("denoise_history_cap"), 1, 255));
+	uint32_t route_cap = cfg.denoise_history_cap;
 	if (ramp) {
 		route_cap = _ramped_cap(route_cap, MIN(ramp_m_min, route_cap), ramp_frames, ramp_since_cut);
 	}

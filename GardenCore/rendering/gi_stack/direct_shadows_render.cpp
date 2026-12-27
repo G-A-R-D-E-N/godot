@@ -77,7 +77,7 @@ bool DirectShadows::process(const FrameInput &p_input, DirectLightTable &p_table
 		settings.entries = entries;
 	}
 	Ref<ViewportData> viewport = _viewport(p_input.render_buffers);
-	const bool emitter_visibility_traced = emitters && bool(GLOBAL_GET("rendering/global_illumination/direct/resampled/emitters/visibility")) && !bool(GLOBAL_GET("rendering/global_illumination/direct/resampled/emitters/spatial"));
+	const bool emitter_visibility_traced = emitters && GLOBAL_GET_CACHED(bool, "rendering/global_illumination/direct/resampled/emitters/visibility") && !GLOBAL_GET_CACHED(bool, "rendering/global_illumination/direct/resampled/emitters/spatial");
 	const bool emitter_gate = !emitters || emitter_visibility_traced;
 	if (external && settings.half_resampled && !emitter_gate && !half_gate_printed) {
 		half_gate_printed = true;
@@ -126,7 +126,7 @@ bool DirectShadows::process(const FrameInput &p_input, DirectLightTable &p_table
 		params.camera_basis[r * 4 + 2] = float(p_input.camera.basis.rows[r][2]);
 		params.region_half[r] = float(p_input.region_half[r]);
 	}
-	params.bias = float(GLOBAL_GET("rendering/global_illumination/direct/ray_bias")) + settings.emitter_shorten;
+	params.bias = GLOBAL_GET_CACHED(float, "rendering/global_illumination/direct/ray_bias") + settings.emitter_shorten;
 	params.size[0] = viewport->grid.x;
 	params.size[1] = viewport->grid.y;
 	params.full_size[0] = size.x;
@@ -167,7 +167,7 @@ bool DirectShadows::process(const FrameInput &p_input, DirectLightTable &p_table
 	params.world_per_pixel = (quarter ? 4.0f : 2.0f) * Math::abs(float(inverse.columns[1][1])) / float(size.y);
 	constexpr uint32_t rest_arm = 15;
 	constexpr uint32_t rest_print = 31;
-	const bool debug_readback = bool(GLOBAL_GET("rendering/global_illumination/direct/resampled/emitters/debug_reuse_readback"));
+	const bool debug_readback = GLOBAL_GET_CACHED(bool, "rendering/global_illumination/direct/resampled/emitters/debug_reuse_readback");
 	params.count = (viewport->counted ? 1u : 0u) | ((debug_readback && viewport->debug_rest.counting(rest_arm, rest_print)) ? 2u : 0u);
 	const Vector3 ray_anchor = RayScene::get_singleton()->get_anchor();
 	params.anchor[0] = ray_anchor.x;
@@ -478,7 +478,7 @@ void DirectShadows::serve_dump_request(const Ref<RenderSceneBuffersRD> &p_render
 	if (!p_render_buffers->has_custom_data(RB_SCOPE_DIRECT_SHADOWS)) {
 		return;
 	}
-	const String request = GLOBAL_GET("rendering/global_illumination/direct/dump_request");
+	const String request = _get_dump_request();
 	if (request.is_empty()) {
 		return;
 	}

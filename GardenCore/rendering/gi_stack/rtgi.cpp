@@ -277,7 +277,24 @@ bool RtgiPass::process(const Ref<RenderSceneBuffersRD> &p_render_buffers, DDGI &
 	}
 
 	const bool ran = singleton->_process(p_render_buffers, buffers, p_ddgi, p_inputs);
-	const String status_path = GLOBAL_GET("rendering/global_illumination/rtgi/debug_status_path");
+	static SpinLock status_lock;
+	static uint32_t status_version = 0;
+	static bool status_non_empty = false;
+	const uint32_t version = ProjectSettings::get_singleton()->get_version();
+	String status_path;
+	status_lock.lock();
+	if (status_version != version) {
+		status_path = GLOBAL_GET("rendering/global_illumination/rtgi/debug_status_path");
+		status_non_empty = !status_path.is_empty();
+		status_version = version;
+		status_lock.unlock();
+	} else {
+		const bool active = status_non_empty;
+		status_lock.unlock();
+		if (active) {
+			status_path = GLOBAL_GET("rendering/global_illumination/rtgi/debug_status_path");
+		}
+	}
 	if (!status_path.is_empty()) {
 		singleton->_write_status(p_render_buffers, buffers, status_path);
 	}

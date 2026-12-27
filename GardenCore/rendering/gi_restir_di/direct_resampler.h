@@ -61,7 +61,7 @@
 
 class DirectResamplerRD : public RendererRD::DirectResampler {
 public:
-	struct Settings {
+	struct ScalarSettings {
 		bool enabled = false;
 		bool emitters = false;
 		bool emitter_temporal = false;
@@ -73,10 +73,8 @@ public:
 		bool live_energy = true;
 		uint32_t tail_visibility = 0;
 		bool stale_prior = false;
-		String debug_log;
 #ifdef DI_RESAMPLER_LAB
 		bool no_stamp = false;
-		String lab_log;
 #endif
 		uint32_t reservoirs = 0;
 		bool temporal_reuse = true;
@@ -98,6 +96,13 @@ public:
 		float reuse_depth = 0.01f;
 		bool emitter_room_pick = false;
 		bool emitter_debug_reuse_readback = false;
+	};
+
+	struct Settings : ScalarSettings {
+		String debug_log;
+#ifdef DI_RESAMPLER_LAB
+		String lab_log;
+#endif
 	};
 
 	struct Params {

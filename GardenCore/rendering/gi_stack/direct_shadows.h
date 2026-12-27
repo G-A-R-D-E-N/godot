@@ -282,6 +282,7 @@ private:
 	Size2i largest_size_before;
 
 	static Vector<String> _trace_modes();
+	static String _get_dump_request();
 	void _ensure_shaders();
 	void _ensure_trace();
 	bool _ensure_quarter(bool p_external);

@@ -117,24 +117,59 @@ uint32_t DirectResamplerRD::advance_counter(uint32_t p_counter, bool p_continuou
 }
 
 DirectResamplerRD::Settings DirectResamplerRD::get_project_settings() {
-	Settings settings = clamp_settings(GLOBAL_GET(DI_RESAMPLED_SETTING("enabled")), GLOBAL_GET(DI_RESAMPLED_SETTING("head")), GLOBAL_GET(DI_RESAMPLED_SETTING("tail_samples")), GLOBAL_GET(DI_RESAMPLED_SETTING("floor")), GLOBAL_GET(DI_RESAMPLED_SETTING("energy_arm")));
-	settings.tail_visibility = uint32_t(CLAMP(int(GLOBAL_GET(DI_RESAMPLED_SETTING("debug/tail_visibility"))), 0, 2));
-	settings.emitters = GLOBAL_GET(DI_RESAMPLED_SETTING("emitters/enabled"));
-	settings.emitter_temporal = GLOBAL_GET(DI_RESAMPLED_SETTING("emitters/temporal"));
-	settings.emitter_spatial = GLOBAL_GET(DI_RESAMPLED_SETTING("emitters/spatial"));
-	settings.emitter_visibility = GLOBAL_GET(DI_RESAMPLED_SETTING("emitters/visibility"));
-	settings.emitter_clamp = GLOBAL_GET(DI_RESAMPLED_SETTING("emitters/firefly_clamp"));
-	settings.reuse_normal = CLAMP(float(GLOBAL_GET(DI_RESAMPLED_SETTING("reuse_normal"))), 0.0f, 1.0f);
-	settings.reuse_depth = CLAMP(float(GLOBAL_GET(DI_RESAMPLED_SETTING("reuse_depth"))), 0.001f, 0.2f);
-	settings.emitter_room_pick = GLOBAL_GET(DI_RESAMPLED_SETTING("emitters/room_pick"));
-	settings.emitter_debug_reuse_readback = GLOBAL_GET(DI_RESAMPLED_SETTING("emitters/debug_reuse_readback"));
-	settings.stale_prior = GLOBAL_GET(DI_RESAMPLED_SETTING("debug/stale_prior"));
-	settings.debug_log = GLOBAL_GET(DI_RESAMPLED_SETTING("debug/log"));
+	struct CachedScalars {
+		ScalarSettings scalars;
+		bool has_debug_log = false;
 #ifdef DI_RESAMPLER_LAB
-	settings.no_stamp = GLOBAL_GET(DI_RESAMPLED_SETTING("debug/no_stamp"));
-	settings.lab_log = GLOBAL_GET(DI_RESAMPLED_SETTING("debug/lab_log"));
+		bool has_lab_log = false;
 #endif
-	clamp_reservoir_settings(settings, GLOBAL_GET(DI_RESAMPLED_SETTING("reservoirs")), GLOBAL_GET(DI_RESAMPLED_SETTING("temporal_reuse")), GLOBAL_GET(DI_RESAMPLED_SETTING("spatial_neighbors")), GLOBAL_GET(DI_RESAMPLED_SETTING("spatial_radius")), GLOBAL_GET(DI_RESAMPLED_SETTING("c_full")), GLOBAL_GET(DI_RESAMPLED_SETTING("m_temporal_cap")), GLOBAL_GET(DI_RESAMPLED_SETTING("m_stored_cap")), GLOBAL_GET("rendering/global_illumination/direct/dynamic_history_cap"), GLOBAL_GET(DI_RESAMPLED_SETTING("head_rank")), GLOBAL_GET(DI_RESAMPLED_SETTING("head_swap_margin")), GLOBAL_GET(DI_RESAMPLED_SETTING("head_swap_frames")), GLOBAL_GET(DI_RESAMPLED_SETTING("debug/head_swap_window")), GLOBAL_GET(DI_RESAMPLED_SETTING("skip_empty_tail")), GLOBAL_GET(DI_RESAMPLED_SETTING("exact_early_out")), GLOBAL_GET(DI_RESAMPLED_SETTING("debug/skip_walks")));
+	};
+	static_assert(std::is_trivially_destructible<CachedScalars>::value, "CachedScalars must stay trivially destructible.");
+	static SpinLock lock;
+	static uint32_t cached_version = 0;
+	static CachedScalars cached;
+	const uint32_t version = ProjectSettings::get_singleton()->get_version();
+	lock.lock();
+	if (cached_version != version) {
+		Settings fresh = clamp_settings(GLOBAL_GET(DI_RESAMPLED_SETTING("enabled")), GLOBAL_GET(DI_RESAMPLED_SETTING("head")), GLOBAL_GET(DI_RESAMPLED_SETTING("tail_samples")), GLOBAL_GET(DI_RESAMPLED_SETTING("floor")), GLOBAL_GET(DI_RESAMPLED_SETTING("energy_arm")));
+		fresh.tail_visibility = uint32_t(CLAMP(int(GLOBAL_GET(DI_RESAMPLED_SETTING("debug/tail_visibility"))), 0, 2));
+		fresh.emitters = GLOBAL_GET(DI_RESAMPLED_SETTING("emitters/enabled"));
+		fresh.emitter_temporal = GLOBAL_GET(DI_RESAMPLED_SETTING("emitters/temporal"));
+		fresh.emitter_spatial = GLOBAL_GET(DI_RESAMPLED_SETTING("emitters/spatial"));
+		fresh.emitter_visibility = GLOBAL_GET(DI_RESAMPLED_SETTING("emitters/visibility"));
+		fresh.emitter_clamp = GLOBAL_GET(DI_RESAMPLED_SETTING("emitters/firefly_clamp"));
+		fresh.reuse_normal = CLAMP(float(GLOBAL_GET(DI_RESAMPLED_SETTING("reuse_normal"))), 0.0f, 1.0f);
+		fresh.reuse_depth = CLAMP(float(GLOBAL_GET(DI_RESAMPLED_SETTING("reuse_depth"))), 0.001f, 0.2f);
+		fresh.emitter_room_pick = GLOBAL_GET(DI_RESAMPLED_SETTING("emitters/room_pick"));
+		fresh.emitter_debug_reuse_readback = GLOBAL_GET(DI_RESAMPLED_SETTING("emitters/debug_reuse_readback"));
+		fresh.stale_prior = GLOBAL_GET(DI_RESAMPLED_SETTING("debug/stale_prior"));
+		fresh.debug_log = GLOBAL_GET(DI_RESAMPLED_SETTING("debug/log"));
+#ifdef DI_RESAMPLER_LAB
+		fresh.no_stamp = GLOBAL_GET(DI_RESAMPLED_SETTING("debug/no_stamp"));
+		fresh.lab_log = GLOBAL_GET(DI_RESAMPLED_SETTING("debug/lab_log"));
+#endif
+		clamp_reservoir_settings(fresh, GLOBAL_GET(DI_RESAMPLED_SETTING("reservoirs")), GLOBAL_GET(DI_RESAMPLED_SETTING("temporal_reuse")), GLOBAL_GET(DI_RESAMPLED_SETTING("spatial_neighbors")), GLOBAL_GET(DI_RESAMPLED_SETTING("spatial_radius")), GLOBAL_GET(DI_RESAMPLED_SETTING("c_full")), GLOBAL_GET(DI_RESAMPLED_SETTING("m_temporal_cap")), GLOBAL_GET(DI_RESAMPLED_SETTING("m_stored_cap")), GLOBAL_GET("rendering/global_illumination/direct/dynamic_history_cap"), GLOBAL_GET(DI_RESAMPLED_SETTING("head_rank")), GLOBAL_GET(DI_RESAMPLED_SETTING("head_swap_margin")), GLOBAL_GET(DI_RESAMPLED_SETTING("head_swap_frames")), GLOBAL_GET(DI_RESAMPLED_SETTING("debug/head_swap_window")), GLOBAL_GET(DI_RESAMPLED_SETTING("skip_empty_tail")), GLOBAL_GET(DI_RESAMPLED_SETTING("exact_early_out")), GLOBAL_GET(DI_RESAMPLED_SETTING("debug/skip_walks")));
+		cached.scalars = fresh;
+		cached.has_debug_log = !fresh.debug_log.is_empty();
+#ifdef DI_RESAMPLER_LAB
+		cached.has_lab_log = !fresh.lab_log.is_empty();
+#endif
+		cached_version = version;
+		lock.unlock();
+		return fresh;
+	}
+	const CachedScalars c = cached;
+	lock.unlock();
+	Settings settings;
+	static_cast<ScalarSettings &>(settings) = c.scalars;
+	if (c.has_debug_log) {
+		settings.debug_log = GLOBAL_GET(DI_RESAMPLED_SETTING("debug/log"));
+	}
+#ifdef DI_RESAMPLER_LAB
+	if (c.has_lab_log) {
+		settings.lab_log = GLOBAL_GET(DI_RESAMPLED_SETTING("debug/lab_log"));
+	}
+#endif
 	return settings;
 }
 
@@ -172,7 +207,7 @@ String DirectResamplerRD::lab_settings_text(const Settings &p_settings) {
 #endif
 
 bool DirectResamplerRD::is_enabled() const {
-	return GLOBAL_GET(DI_RESAMPLED_SETTING("enabled"));
+	return GLOBAL_GET_CACHED(bool, DI_RESAMPLED_SETTING("enabled"));
 }
 
 RID DirectResamplerRD::_dummy(RD::DataFormat p_format, RD::TextureType p_type, const char *p_name) {
@@ -499,7 +534,7 @@ bool DirectResamplerRD::run(const Input &p_input, Output &r_output) {
 			static bool rdi_temporal_printed = false;
 			if (!rdi_temporal_printed) {
 				rdi_temporal_printed = true;
-				const bool want_temporal = GLOBAL_GET("rendering/global_illumination/direct/resampled/emitters/temporal");
+				const bool want_temporal = GLOBAL_GET_CACHED(bool, "rendering/global_illumination/direct/resampled/emitters/temporal");
 				print_verbose(vformat("DIRECT_EMITTERS temporal: setting %s history %s", want_temporal, want_temporal ? "allocated" : "off"));
 			}
 		}
@@ -609,9 +644,9 @@ bool DirectResamplerRD::run(const Input &p_input, Output &r_output) {
 	params.jitter_delta[0] = float(jitter_delta.x);
 	params.jitter_delta[1] = float(jitter_delta.y);
 	params.emitter_room_pick = settings.emitter_room_pick ? 1u : 0u;
-	params.emitter_half = settings.emitters && !settings.emitter_temporal && GLOBAL_GET(DI_RESAMPLED_SETTING("emitters/half_res")) ? 1u : 0u;
-	params.emitter_count_misses = bool(GLOBAL_GET(DI_RESAMPLED_SETTING("emitters/count_initial_misses"))) ? 1u : 0u;
-	params.emitter_spatial_taps = uint32_t(CLAMP(int(GLOBAL_GET(DI_RESAMPLED_SETTING("emitters/spatial_taps"))), 1, 64));
+	params.emitter_half = settings.emitters && !settings.emitter_temporal && GLOBAL_GET_CACHED(bool, DI_RESAMPLED_SETTING("emitters/half_res")) ? 1u : 0u;
+	params.emitter_count_misses = GLOBAL_GET_CACHED(bool, DI_RESAMPLED_SETTING("emitters/count_initial_misses")) ? 1u : 0u;
+	params.emitter_spatial_taps = uint32_t(CLAMP(GLOBAL_GET_CACHED(int, DI_RESAMPLED_SETTING("emitters/spatial_taps")), 1, 64));
 	params.pad_emitter_c = 0u;
 	params.emitter_visibility = settings.emitters && settings.emitter_visibility ? 1u : 0u;
 	params.pad_visibility_a = settings.skip_empty_tail ? 1u : 0u;
