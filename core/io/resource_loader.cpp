@@ -437,12 +437,14 @@ void ResourceLoader::_run_load_task(void *p_userdata) {
 		//    and more than one thread thought they had to restart
 
 		ThreadLoadStatus status;
+		bool cleaning = false;
 		LocalVector<int> chain;
 
 		do {
 			chain.clear();
 
 			thread_load_mutex.lock();
+			cleaning = cleaning_tasks;
 
 			int waiting_on_thread = load_task.thread_index;
 			int current_thread = waiting_on_thread;
@@ -529,6 +531,10 @@ void ResourceLoader::_run_load_task(void *p_userdata) {
 				wait = false;
 			}
 
+			if (cleaning) {
+				wait = false;
+			}
+
 			// Only yield if we ultimately found a task that we are waiting on.
 			bool should_yield = progress_blocked && wait && waiting_on_task && thread_index >= 0;
 
@@ -550,6 +556,7 @@ void ResourceLoader::_run_load_task(void *p_userdata) {
 				thread_load_mutex.lock();
 				yielders.erase(thread_index);
 				status = load_task.status;
+				cleaning = cleaning_tasks;
 				thread_load_mutex.unlock();
 			} else if (wait) {
 				_progress_main_thread_wait();
@@ -561,12 +568,12 @@ void ResourceLoader::_run_load_task(void *p_userdata) {
 				// yield.
 				OS::get_singleton()->delay_usec(1000);
 			}
-		} while (wait && status == THREAD_LOAD_IN_PROGRESS && !cleaning_tasks);
+		} while (wait && status == THREAD_LOAD_IN_PROGRESS && !cleaning);
 
-		if (cleaning_tasks || status != THREAD_LOAD_IN_PROGRESS) {
+		if (cleaning || status != THREAD_LOAD_IN_PROGRESS) {
 			curr_load_task = curr_load_task_backup;
 			MutexLock thread_load_lock(thread_load_mutex);
-			if (cleaning_tasks) {
+			if (cleaning || cleaning_tasks) {
 				load_task.status = THREAD_LOAD_FAILED;
 			}
 			_restore_thread_wait(thread_index, thread_waiting_on_backup);
@@ -1480,12 +1487,23 @@ void ResourceLoader::resource_changed_disconnect(Resource *p_source, const Calla
 void ResourceLoader::resource_changed_emit(Resource *p_source) {
 	print_lt(vformat("%d\t%ud:%s\t" FUNCTION_STR, Thread::get_caller_id(), p_source->get_instance_id(), p_source->get_class()));
 
-	MutexLock lock(thread_load_mutex);
+	LocalVector<Callable> callables;
+	Ref<Resource> source_ref;
+	{
+		MutexLock lock(thread_load_mutex);
 
-	for (const ThreadLoadTask::ResourceChangedConnection &rcc : curr_load_task->resource_changed_connections) {
-		if (unlikely(rcc.source == p_source)) {
-			rcc.callable.call();
+		for (const ThreadLoadTask::ResourceChangedConnection &rcc : curr_load_task->resource_changed_connections) {
+			if (unlikely(rcc.source == p_source)) {
+				callables.push_back(rcc.callable);
+			}
 		}
+		if (!callables.is_empty()) {
+			source_ref = p_source;
+		}
+	}
+
+	for (const Callable &callable : callables) {
+		callable.call();
 	}
 }
 
