@@ -126,57 +126,51 @@ uint PatternFixupID(uint i) {
 	return ret;
 }
 
-uint Pattern(uint p, uint i) {
-	uint p2 = p / 2u;
-	uint p3 = p - p2 * 2u;
+const uint PATTERN_LUT[16] = uint[16](
+	2290666700u, 3972591342u, 4276930688u, 3967876808u,
+	4293707776u, 3892379264u, 4278255592u, 4026597360u,
+	9369360u, 147747072u, 1930428556u, 2362323200u,
+	823134348u, 913073766u, 267393000u, 966553998u
+);
 
-	uint enc = 0u;
-	enc = p2 == 0u ? 2290666700u : enc;
-	enc = p2 == 1u ? 3972591342u : enc;
-	enc = p2 == 2u ? 4276930688u : enc;
-	enc = p2 == 3u ? 3967876808u : enc;
-	enc = p2 == 4u ? 4293707776u : enc;
-	enc = p2 == 5u ? 3892379264u : enc;
-	enc = p2 == 6u ? 4278255592u : enc;
-	enc = p2 == 7u ? 4026597360u : enc;
-	enc = p2 == 8u ? 9369360u : enc;
-	enc = p2 == 9u ? 147747072u : enc;
-	enc = p2 == 10u ? 1930428556u : enc;
-	enc = p2 == 11u ? 2362323200u : enc;
-	enc = p2 == 12u ? 823134348u : enc;
-	enc = p2 == 13u ? 913073766u : enc;
-	enc = p2 == 14u ? 267393000u : enc;
-	enc = p2 == 15u ? 966553998u : enc;
+const float WEIGHT4[16] = float[16](
+	0.0f, 4.0f, 9.0f, 13.0f, 17.0f, 21.0f, 26.0f, 30.0f,
+	34.0f, 38.0f, 43.0f, 47.0f, 51.0f, 55.0f, 60.0f, 64.0f
+);
 
-	enc = p3 != 0u ? enc >> 16u : enc;
-	uint ret = (enc >> i) & 0x1u;
-	return ret;
+const float WEIGHT3[8] = float[8](
+	0.0f, 9.0f, 18.0f, 27.0f, 37.0f, 46.0f, 55.0f, 64.0f
+);
+
+uint PatternMask(uint p) {
+	uint enc = PATTERN_LUT[p >> 1u];
+	return ((p & 1u) != 0u) ? (enc >> 16u) : enc;
 }
 
 #ifndef SIGNED
 //UF
 vec3 Quantize7(vec3 x) {
-	return (f32tof16(x) * 128.0f) / (0x7bff + 1.0f);
+	return f32tof16(x) * (128.0f / (0x7bff + 1.0f));
 }
 
 vec3 Quantize9(vec3 x) {
-	return (f32tof16(x) * 512.0f) / (0x7bff + 1.0f);
+	return f32tof16(x) * (512.0f / (0x7bff + 1.0f));
 }
 
 vec3 Quantize10(vec3 x) {
-	return (f32tof16(x) * 1024.0f) / (0x7bff + 1.0f);
+	return f32tof16(x) * (1024.0f / (0x7bff + 1.0f));
 }
 
 vec3 Unquantize7(vec3 x) {
-	return (x * 65536.0f + 0x8000) / 128.0f;
+	return (x * 65536.0f + 0x8000) * (1.0f / 128.0f);
 }
 
 vec3 Unquantize9(vec3 x) {
-	return (x * 65536.0f + 0x8000) / 512.0f;
+	return (x * 65536.0f + 0x8000) * (1.0f / 512.0f);
 }
 
 vec3 Unquantize10(vec3 x) {
-	return (x * 65536.0f + 0x8000) / 1024.0f;
+	return (x * 65536.0f + 0x8000) * (1.0f / 1024.0f);
 }
 
 vec3 FinishUnquantize(vec3 endpoint0Unq, vec3 endpoint1Unq, float weight) {
@@ -196,23 +190,23 @@ vec3 cmpSign(vec3 value) {
 
 vec3 Quantize7(vec3 x) {
 	vec3 signVal = cmpSign(x);
-	return signVal * (f32tof16(abs(x)) * 64.0f) / (0x7bff + 1.0f);
+	return signVal * (f32tof16(abs(x)) * (64.0f / (0x7bff + 1.0f)));
 }
 
 vec3 Quantize9(vec3 x) {
 	vec3 signVal = cmpSign(x);
-	return signVal * (f32tof16(abs(x)) * 256.0f) / (0x7bff + 1.0f);
+	return signVal * (f32tof16(abs(x)) * (256.0f / (0x7bff + 1.0f)));
 }
 
 vec3 Quantize10(vec3 x) {
 	vec3 signVal = cmpSign(x);
-	return signVal * (f32tof16(abs(x)) * 512.0f) / (0x7bff + 1.0f);
+	return signVal * (f32tof16(abs(x)) * (512.0f / (0x7bff + 1.0f)));
 }
 
 vec3 Unquantize7(vec3 x) {
 	vec3 signVal = sign(x);
 	x = abs(x);
-	vec3 finalVal = signVal * (x * 32768.0f + 0x4000) / 64.0f;
+	vec3 finalVal = signVal * (x * 32768.0f + 0x4000) * (1.0f / 64.0f);
 	finalVal.x = x.x >= 64.0f ? 32767.0 : finalVal.x;
 	finalVal.y = x.y >= 64.0f ? 32767.0 : finalVal.y;
 	finalVal.z = x.z >= 64.0f ? 32767.0 : finalVal.z;
@@ -222,7 +216,7 @@ vec3 Unquantize7(vec3 x) {
 vec3 Unquantize9(vec3 x) {
 	vec3 signVal = sign(x);
 	x = abs(x);
-	vec3 finalVal = signVal * (x * 32768.0f + 0x4000) / 256.0f;
+	vec3 finalVal = signVal * (x * 32768.0f + 0x4000) * (1.0f / 256.0f);
 	finalVal.x = x.x >= 256.0f ? 32767.0 : finalVal.x;
 	finalVal.y = x.y >= 256.0f ? 32767.0 : finalVal.y;
 	finalVal.z = x.z >= 256.0f ? 32767.0 : finalVal.z;
@@ -232,7 +226,7 @@ vec3 Unquantize9(vec3 x) {
 vec3 Unquantize10(vec3 x) {
 	vec3 signVal = sign(x);
 	x = abs(x);
-	vec3 finalVal = signVal * (x * 32768.0f + 0x4000) / 512.0f;
+	vec3 finalVal = signVal * (x * 32768.0f + 0x4000) * (1.0f / 512.0f);
 	finalVal.x = x.x >= 512.0f ? 32767.0 : finalVal.x;
 	finalVal.y = x.y >= 512.0f ? 32767.0 : finalVal.y;
 	finalVal.z = x.z >= 512.0f ? 32767.0 : finalVal.z;
@@ -257,14 +251,14 @@ void Swap(inout float a, inout float b) {
 	b = tmp;
 }
 
-uint ComputeIndex3(float texelPos, float endPoint0Pos, float endPoint1Pos) {
-	float r = (texelPos - endPoint0Pos) / (endPoint1Pos - endPoint0Pos);
-	return uint(clamp(r * 6.98182f + 0.00909f + 0.5f, 0.0f, 7.0f));
+uint ComputeIndex3Inv(float texelPos, float endPoint0Pos, float invRange) {
+	float r = (texelPos - endPoint0Pos) * invRange;
+	return uint(clamp(r * 6.98182f + 0.50909f, 0.0f, 7.0f));
 }
 
-uint ComputeIndex4(float texelPos, float endPoint0Pos, float endPoint1Pos) {
-	float r = (texelPos - endPoint0Pos) / (endPoint1Pos - endPoint0Pos);
-	return uint(clamp(r * 14.93333f + 0.03333f + 0.5f, 0.0f, 15.0f));
+uint ComputeIndex4Inv(float texelPos, float endPoint0Pos, float invRange) {
+	float r = (texelPos - endPoint0Pos) * invRange;
+	return uint(clamp(r * 14.93333f + 0.53333f, 0.0f, 15.0f));
 }
 
 // This adds a bitflag to quantized values that signifies whether they are negative.
@@ -306,7 +300,7 @@ void EncodeP1(inout uvec4 block, inout float blockMSLE, vec3 texels[16]) {
 	blockMax = customExp2(logBlockMax);
 
 	vec3 blockDir = blockMax - blockMin;
-	blockDir = blockDir / (blockDir.x + blockDir.y + blockDir.z);
+	blockDir *= 1.0f / (blockDir.x + blockDir.y + blockDir.z);
 
 	vec3 endpoint0 = Quantize10(blockMin);
 	vec3 endpoint1 = Quantize10(blockMax);
@@ -320,18 +314,20 @@ void EncodeP1(inout uvec4 block, inout float blockMSLE, vec3 texels[16]) {
 #endif
 
 	// check if endpoint swap is required
+	float invRange = 1.0f / (endPoint1Pos - endPoint0Pos);
 	float fixupTexelPos = f32tof16(dot(texels[0], blockDir));
-	uint fixupIndex = ComputeIndex4(fixupTexelPos, endPoint0Pos, endPoint1Pos);
-	if (fixupIndex > 7) {
+	uint fixupIndex = ComputeIndex4Inv(fixupTexelPos, endPoint0Pos, invRange);
+	if (fixupIndex > 7u) {
 		Swap(endPoint0Pos, endPoint1Pos);
 		Swap(endpoint0, endpoint1);
+		invRange = -invRange;
 	}
 
 	// compute indices
-	uint indices[16] = { 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u };
+	uint indices[16];
 	for (uint i = 0u; i < 16u; ++i) {
 		float texelPos = f32tof16(dot(texels[i], blockDir));
-		indices[i] = ComputeIndex4(texelPos, endPoint0Pos, endPoint1Pos);
+		indices[i] = ComputeIndex4Inv(texelPos, endPoint0Pos, invRange);
 	}
 
 	// compute compression error (MSLE)
@@ -339,7 +335,7 @@ void EncodeP1(inout uvec4 block, inout float blockMSLE, vec3 texels[16]) {
 	vec3 endpoint1Unq = Unquantize10(endpoint1);
 	float msle = 0.0f;
 	for (uint i = 0u; i < 16u; ++i) {
-		float weight = floor((indices[i] * 64.0f) / 15.0f + 0.5f);
+		float weight = WEIGHT4[indices[i]];
 		vec3 texelUnc = FinishUnquantize(endpoint0Unq, endpoint1Unq, weight);
 
 		msle += CalcMSLE(texels[i], texelUnc);
@@ -391,15 +387,15 @@ float DistToLineSq(vec3 PointOnLine, vec3 LineDirection, vec3 Point) {
 }
 
 // Gets the deviation from the source data of a particular pattern (smaller is better).
-float EvaluateP2Pattern(uint pattern, vec3 texels[16]) {
+float EvaluateP2Pattern(uint pattern, vec3 texels[16], float bestScore) {
 	vec3 p0BlockMin = vec3(HALF_MAX, HALF_MAX, HALF_MAX);
 	vec3 p0BlockMax = vec3(HALF_MIN, HALF_MIN, HALF_MIN);
 	vec3 p1BlockMin = vec3(HALF_MAX, HALF_MAX, HALF_MAX);
 	vec3 p1BlockMax = vec3(HALF_MIN, HALF_MIN, HALF_MIN);
+	uint patMask = PatternMask(pattern);
 
-	for (uint i = 0; i < 16; ++i) {
-		uint paletteID = Pattern(pattern, i);
-		if (paletteID == 0) {
+	for (uint i = 0u; i < 16u; ++i) {
+		if ((patMask & (1u << i)) == 0u) {
 			p0BlockMin = min(p0BlockMin, texels[i]);
 			p0BlockMax = max(p0BlockMax, texels[i]);
 		} else {
@@ -413,12 +409,14 @@ float EvaluateP2Pattern(uint pattern, vec3 texels[16]) {
 
 	float sqDistanceFromLine = 0.0f;
 
-	for (uint i = 0; i < 16; ++i) {
-		uint paletteID = Pattern(pattern, i);
-		if (paletteID == 0) {
+	for (uint i = 0u; i < 16u; ++i) {
+		if ((patMask & (1u << i)) == 0u) {
 			sqDistanceFromLine += DistToLineSq(p0BlockMin, p0BlockDir, texels[i]);
 		} else {
 			sqDistanceFromLine += DistToLineSq(p1BlockMin, p1BlockDir, texels[i]);
+		}
+		if (sqDistanceFromLine >= bestScore) {
+			return sqDistanceFromLine;
 		}
 	}
 
@@ -431,10 +429,10 @@ void EncodeP2Pattern(inout uvec4 block, inout float blockMSLE, uint pattern, vec
 	vec3 p0BlockMax = vec3(HALF_MIN, HALF_MIN, HALF_MIN);
 	vec3 p1BlockMin = vec3(HALF_MAX, HALF_MAX, HALF_MAX);
 	vec3 p1BlockMax = vec3(HALF_MIN, HALF_MIN, HALF_MIN);
+	uint patMask = PatternMask(pattern);
 
 	for (uint i = 0u; i < 16u; ++i) {
-		uint paletteID = Pattern(pattern, i);
-		if (paletteID == 0) {
+		if ((patMask & (1u << i)) == 0u) {
 			p0BlockMin = min(p0BlockMin, texels[i]);
 			p0BlockMax = max(p0BlockMax, texels[i]);
 		} else {
@@ -445,37 +443,41 @@ void EncodeP2Pattern(inout uvec4 block, inout float blockMSLE, uint pattern, vec
 
 	vec3 p0BlockDir = p0BlockMax - p0BlockMin;
 	vec3 p1BlockDir = p1BlockMax - p1BlockMin;
-	p0BlockDir = p0BlockDir / (p0BlockDir.x + p0BlockDir.y + p0BlockDir.z);
-	p1BlockDir = p1BlockDir / (p1BlockDir.x + p1BlockDir.y + p1BlockDir.z);
+	p0BlockDir *= 1.0f / (p0BlockDir.x + p0BlockDir.y + p0BlockDir.z);
+	p1BlockDir *= 1.0f / (p1BlockDir.x + p1BlockDir.y + p1BlockDir.z);
 
 	float p0Endpoint0Pos = f32tof16(dot(p0BlockMin, p0BlockDir));
 	float p0Endpoint1Pos = f32tof16(dot(p0BlockMax, p0BlockDir));
 	float p1Endpoint0Pos = f32tof16(dot(p1BlockMin, p1BlockDir));
 	float p1Endpoint1Pos = f32tof16(dot(p1BlockMax, p1BlockDir));
+	float p0InvRange = 1.0f / (p0Endpoint1Pos - p0Endpoint0Pos);
+	float p1InvRange = 1.0f / (p1Endpoint1Pos - p1Endpoint0Pos);
 
 	uint fixupID = PatternFixupID(pattern);
 	float p0FixupTexelPos = f32tof16(dot(texels[0], p0BlockDir));
 	float p1FixupTexelPos = f32tof16(dot(texels[fixupID], p1BlockDir));
-	uint p0FixupIndex = ComputeIndex3(p0FixupTexelPos, p0Endpoint0Pos, p0Endpoint1Pos);
-	uint p1FixupIndex = ComputeIndex3(p1FixupTexelPos, p1Endpoint0Pos, p1Endpoint1Pos);
+	uint p0FixupIndex = ComputeIndex3Inv(p0FixupTexelPos, p0Endpoint0Pos, p0InvRange);
+	uint p1FixupIndex = ComputeIndex3Inv(p1FixupTexelPos, p1Endpoint0Pos, p1InvRange);
 	if (p0FixupIndex > 3u) {
 		Swap(p0Endpoint0Pos, p0Endpoint1Pos);
 		Swap(p0BlockMin, p0BlockMax);
+		p0InvRange = -p0InvRange;
 	}
 	if (p1FixupIndex > 3u) {
 		Swap(p1Endpoint0Pos, p1Endpoint1Pos);
 		Swap(p1BlockMin, p1BlockMax);
+		p1InvRange = -p1InvRange;
 	}
 
-	uint indices[16] = { 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u };
+	uint indices[16];
 	for (uint i = 0u; i < 16u; ++i) {
-		float p0TexelPos = f32tof16(dot(texels[i], p0BlockDir));
-		float p1TexelPos = f32tof16(dot(texels[i], p1BlockDir));
-		uint p0Index = ComputeIndex3(p0TexelPos, p0Endpoint0Pos, p0Endpoint1Pos);
-		uint p1Index = ComputeIndex3(p1TexelPos, p1Endpoint0Pos, p1Endpoint1Pos);
-
-		uint paletteID = Pattern(pattern, i);
-		indices[i] = paletteID == 0u ? p0Index : p1Index;
+		if ((patMask & (1u << i)) == 0u) {
+			float p0TexelPos = f32tof16(dot(texels[i], p0BlockDir));
+			indices[i] = ComputeIndex3Inv(p0TexelPos, p0Endpoint0Pos, p0InvRange);
+		} else {
+			float p1TexelPos = f32tof16(dot(texels[i], p1BlockDir));
+			indices[i] = ComputeIndex3Inv(p1TexelPos, p1Endpoint0Pos, p1InvRange);
+		}
 	}
 
 	vec3 endpoint760 = floor(Quantize7(p0BlockMin));
@@ -525,33 +527,20 @@ void EncodeP2Pattern(inout uvec4 block, inout float blockMSLE, uint pattern, vec
 	float msle76 = 0.0f;
 	float msle95 = 0.0f;
 	for (uint i = 0u; i < 16u; ++i) {
-		uint paletteID = Pattern(pattern, i);
+		bool is_p0 = (patMask & (1u << i)) == 0u;
 
-		vec3 tmp760Unq = paletteID == 0u ? endpoint760Unq : endpoint762Unq;
-		vec3 tmp761Unq = paletteID == 0u ? endpoint761Unq : endpoint763Unq;
-		vec3 tmp950Unq = paletteID == 0u ? endpoint950Unq : endpoint952Unq;
-		vec3 tmp951Unq = paletteID == 0u ? endpoint951Unq : endpoint953Unq;
+		vec3 tmp760Unq = is_p0 ? endpoint760Unq : endpoint762Unq;
+		vec3 tmp761Unq = is_p0 ? endpoint761Unq : endpoint763Unq;
+		vec3 tmp950Unq = is_p0 ? endpoint950Unq : endpoint952Unq;
+		vec3 tmp951Unq = is_p0 ? endpoint951Unq : endpoint953Unq;
 
-		float weight = floor((indices[i] * 64.0f) / 7.0f + 0.5f);
+		float weight = WEIGHT3[indices[i]];
 		vec3 texelUnc76 = FinishUnquantize(tmp760Unq, tmp761Unq, weight);
 		vec3 texelUnc95 = FinishUnquantize(tmp950Unq, tmp951Unq, weight);
 
 		msle76 += CalcMSLE(texels[i], texelUnc76);
 		msle95 += CalcMSLE(texels[i], texelUnc95);
 	}
-
-	SignExtend(endpoint761, 0x1F, 0x20);
-	SignExtend(endpoint762, 0x1F, 0x20);
-	SignExtend(endpoint763, 0x1F, 0x20);
-
-	SignExtend(endpoint951, 0xF, 0x10);
-	SignExtend(endpoint952, 0xF, 0x10);
-	SignExtend(endpoint953, 0xF, 0x10);
-
-#ifdef SIGNED
-	SignExtend(endpoint760, 0x3F, 0x40);
-	SignExtend(endpoint950, 0xFF, 0x100);
-#endif
 
 	// encode block
 	float p2MSLE = min(msle76, msle95);
@@ -560,6 +549,12 @@ void EncodeP2Pattern(inout uvec4 block, inout float blockMSLE, uint pattern, vec
 		block = uvec4(0u, 0u, 0u, 0u);
 
 		if (p2MSLE == msle76) {
+			SignExtend(endpoint761, 0x1F, 0x20);
+			SignExtend(endpoint762, 0x1F, 0x20);
+			SignExtend(endpoint763, 0x1F, 0x20);
+#ifdef SIGNED
+			SignExtend(endpoint760, 0x3F, 0x40);
+#endif
 			// 7.6
 			block.x = 0x1u;
 			block.x |= (uint(endpoint762.y) & 0x20u) >> 3u;
@@ -587,6 +582,12 @@ void EncodeP2Pattern(inout uvec4 block, inout float blockMSLE, uint pattern, vec
 			block.z |= uint(endpoint762.x) << 1u;
 			block.z |= uint(endpoint763.x) << 7u;
 		} else {
+			SignExtend(endpoint951, 0xF, 0x10);
+			SignExtend(endpoint952, 0xF, 0x10);
+			SignExtend(endpoint953, 0xF, 0x10);
+#ifdef SIGNED
+			SignExtend(endpoint950, 0xFF, 0x100);
+#endif
 			// 9.5
 			block.x = 0xEu;
 			block.x |= uint(endpoint950.x) << 5u;
@@ -613,7 +614,7 @@ void EncodeP2Pattern(inout uvec4 block, inout float blockMSLE, uint pattern, vec
 		}
 
 		block.z |= pattern << 13u;
-		uint blockFixupID = PatternFixupID(pattern);
+		uint blockFixupID = fixupID;
 		if (blockFixupID == 15u) {
 			block.z |= indices[0] << 18u;
 			block.z |= indices[1] << 20u;
@@ -681,10 +682,11 @@ void main() {
 	// 8 9 10 11
 	// 12 13 14 15
 	vec2 uv = gl_GlobalInvocationID.xy * params.p_textureSizeRcp * 4.0f + params.p_textureSizeRcp;
+	vec2 step2 = 2.0f * params.p_textureSizeRcp;
 	vec2 block0UV = uv;
-	vec2 block1UV = uv + vec2(2.0f * params.p_textureSizeRcp.x, 0.0f);
-	vec2 block2UV = uv + vec2(0.0f, 2.0f * params.p_textureSizeRcp.y);
-	vec2 block3UV = uv + vec2(2.0f * params.p_textureSizeRcp.x, 2.0f * params.p_textureSizeRcp.y);
+	vec2 block1UV = uv + vec2(step2.x, 0.0f);
+	vec2 block2UV = uv + vec2(0.0f, step2.y);
+	vec2 block3UV = uv + step2;
 	vec4 block0X = textureGather(srcTexture, block0UV, 0);
 	vec4 block1X = textureGather(srcTexture, block1UV, 0);
 	vec4 block2X = textureGather(srcTexture, block2UV, 0);
@@ -722,11 +724,11 @@ void main() {
 	EncodeP1(block, blockMSLE, texels);
 
 #ifdef QUALITY
-	float bestScore = EvaluateP2Pattern(0, texels);
-	uint bestPattern = 0;
+	float bestScore = EvaluateP2Pattern(0u, texels, 3.402823466e+38f);
+	uint bestPattern = 0u;
 
 	for (uint i = 1u; i < PATTERN_NUM; ++i) {
-		float score = EvaluateP2Pattern(i, texels);
+		float score = EvaluateP2Pattern(i, texels, bestScore);
 
 		if (score < bestScore) {
 			bestPattern = i;
