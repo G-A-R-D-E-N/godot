@@ -172,6 +172,7 @@ public:
 	struct SSGIRenderBuffers {
 		bool half_size = true;
 		bool unified_hiz = false;
+		bool output_valid = false;
 		uint32_t rays = 1;
 		uint32_t mipmaps = 1;
 		Size2i trace_size;
@@ -287,6 +288,7 @@ public:
 		bool half_size = false;
 		bool stochastic = false;
 		bool unified_hiz = false;
+		bool output_valid = false;
 		uint32_t rays = 1;
 		uint32_t history_index = 0;
 		StringName hiz_scope;

@@ -2083,9 +2083,8 @@ void RenderForwardClustered::_process_ssgi(Ref<RenderSceneBuffersRD> p_render_bu
 	settings.history_valid = rb_data->ss_effects_data.ssgi_history && !p_render_buffers->get_history_discard();
 	settings.debug_mode = get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_SSGI_TERMINATION ? 1 : (get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_SSGI_CONFIDENCE ? 2 : 0);
 	rb_data->ss_effects_data.ssgi_last_frame_transform = p_transform;
-	rb_data->ss_effects_data.ssgi_history = settings.debug_mode == 0 && GLOBAL_GET_CACHED(bool, "rendering/environment/ssgi/temporal");
-
 	ss_effects->screen_space_gi(p_render_buffers, rb_data->ss_effects_data.ssgi, p_normal_slices, *copy_effects, settings);
+	rb_data->ss_effects_data.ssgi_history = rb_data->ss_effects_data.ssgi.output_valid && settings.debug_mode == 0 && GLOBAL_GET_CACHED(bool, "rendering/environment/ssgi/temporal");
 }
 
 void RenderForwardClustered::_select_local_contact_shadows(RenderDataRD *p_render_data) {
@@ -5169,7 +5168,7 @@ RID RenderForwardClustered::_setup_render_pass_uniform_set(RenderListType p_rend
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 35, ssr.is_valid() ? ssr : default_black));
 	}
 	{
-		RID ssr_mip_level = (rb_data.is_valid() && !rb_data->ss_effects_data.ssr.half_size && !rb_data->ss_effects_data.ssr.stochastic && rb->has_texture(RB_SCOPE_SSR, RB_MIP_LEVEL)) ? rb->get_texture(RB_SCOPE_SSR, RB_MIP_LEVEL) : RID();
+		RID ssr_mip_level = (rb_data.is_valid() && rb_data->ss_effects_data.ssr.output_valid && !rb_data->ss_effects_data.ssr.half_size && !rb_data->ss_effects_data.ssr.stochastic && rb->has_texture(RB_SCOPE_SSR, RB_MIP_LEVEL)) ? rb->get_texture(RB_SCOPE_SSR, RB_MIP_LEVEL) : RID();
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 36, ssr_mip_level.is_valid() ? ssr_mip_level : default_black));
 	}
 	{
