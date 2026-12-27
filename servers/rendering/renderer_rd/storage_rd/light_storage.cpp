@@ -2556,7 +2556,7 @@ void LightStorage::lightmap_set_textures(RID p_lightmap, RID p_light, bool p_use
 		}
 	}
 
-	lm->light_texture = p_light;
+	lm->light_texture = t ? p_light : RID();
 	lm->uses_spherical_harmonics = p_uses_spherical_haromics;
 
 	if (!t) {
@@ -2783,7 +2783,7 @@ void LightStorage::lightmap_set_shadowmask_textures(RID p_lightmap, RID p_shadow
 		}
 	}
 
-	lm->shadow_texture = p_shadow;
+	lm->shadow_texture = t ? p_shadow : RID();
 
 	if (!t) {
 		if (using_lightmap_array && lm->array_index >= 0) {

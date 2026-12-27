@@ -2017,10 +2017,13 @@ void MeshStorage::_multimesh_set_mesh(RID p_multimesh, RID p_mesh) {
 			Vector<uint8_t> buffer = RD::get_singleton()->buffer_get_data(multimesh->buffer);
 			uint64_t offset_bytes = uint64_t(multimesh->motion_vectors_current_offset) * uint64_t(multimesh->stride_cache) * uint64_t(sizeof(float));
 			uint64_t expected_bytes = uint64_t(multimesh->instances) * uint64_t(multimesh->stride_cache) * uint64_t(sizeof(float));
-			ERR_FAIL_COND(uint64_t(buffer.size()) < offset_bytes || uint64_t(buffer.size()) - offset_bytes < expected_bytes);
-			const uint8_t *r = buffer.ptr() + offset_bytes;
-			const float *data = reinterpret_cast<const float *>(r);
-			_multimesh_re_create_aabb(multimesh, data, multimesh->instances);
+			if (uint64_t(buffer.size()) >= offset_bytes && uint64_t(buffer.size()) - offset_bytes >= expected_bytes) {
+				const uint8_t *r = buffer.ptr() + offset_bytes;
+				const float *data = reinterpret_cast<const float *>(r);
+				_multimesh_re_create_aabb(multimesh, data, multimesh->instances);
+			} else {
+				ERR_PRINT("MultiMesh readback buffer size is smaller than expected.");
+			}
 		}
 	}
 
