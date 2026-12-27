@@ -99,7 +99,7 @@ void compute_dxil_hash(const BYTE *pData, UINT byteCount, BYTE *pOutHash) {
 		UINT x[16];
 		const UINT *pX;
 		if (i == NextEndState) {
-			if (!bTwoRowsPadding && i == N - 1) {
+			if (!bTwoRowsPadding) {
 				UINT remainder = byteCount - offset;
 				x[0] = byteCount << 3;
 				if (remainder > 0) {
@@ -107,19 +107,15 @@ void compute_dxil_hash(const BYTE *pData, UINT byteCount, BYTE *pOutHash) {
 				}
 				memcpy((BYTE *)x + 4 + remainder, padding, padAmount);
 				x[15] = 1 | (byteCount << 1);
-			} else if (bTwoRowsPadding) {
-				if (i == N - 2) {
-					UINT remainder = byteCount - offset;
-					if (remainder > 0) {
-						memcpy(x, pCurrData, remainder);
-					}
-					memcpy((BYTE *)x + remainder, padding, padAmount - 56);
-					NextEndState = N - 1;
-				} else if (i == N - 1) {
-					x[0] = byteCount << 3;
-					memcpy((BYTE *)x + 4, padding + padAmount - 56, 56);
-					x[15] = 1 | (byteCount << 1);
-				}
+			} else if (i == N - 2) {
+				UINT remainder = byteCount - offset;
+				memcpy(x, pCurrData, remainder);
+				memcpy((BYTE *)x + remainder, padding, padAmount - 56);
+				NextEndState = N - 1;
+			} else {
+				x[0] = byteCount << 3;
+				memcpy((BYTE *)x + 4, padding + padAmount - 56, 56);
+				x[15] = 1 | (byteCount << 1);
 			}
 			pX = x;
 		} else {

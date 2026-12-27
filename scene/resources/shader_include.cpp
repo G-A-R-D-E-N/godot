@@ -66,7 +66,7 @@ void ShaderInclude::set_code(const String &p_code) {
 	}
 
 	if (!dependencies.is_empty()) {
-		if (!dep_changed.is_valid()) {
+		if (dep_changed.is_null()) {
 			dep_changed = callable_mp(this, &ShaderInclude::_dependency_changed);
 		}
 		for (const Ref<ShaderInclude> &E : dependencies) {
