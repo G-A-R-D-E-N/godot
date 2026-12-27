@@ -2330,7 +2330,7 @@ uint64_t RenderingDeviceDriverVulkan::buffer_get_dynamic_offsets(Span<BufferID> 
 			continue;
 		}
 		ERR_FAIL_COND_V_MSG(shift >= 64u, mask, "Vertex buffer bindings exceeded the dynamic offset mask capacity (32 dynamic buffers).");
-		ERR_FAIL_COND_V_MSG(buf_info->frame_idx >= 4u, mask, vformat("Dynamic vertex buffer frame index (%u) exceeded the 2-bit encoding limit.", buf_info->frame_idx));
+		ERR_FAIL_COND_V_MSG(buf_info->frame_idx >= 4u, mask, vformat("Dynamic vertex buffer frame index (%ud) exceeded the 2-bit encoding limit.", buf_info->frame_idx));
 		mask |= uint64_t(buf_info->frame_idx) << shift;
 		// We can encode the frame index in 2 bits since frame_count won't be > 4.
 		shift += 2u;
@@ -5389,13 +5389,6 @@ RDD::UniformSetID RenderingDeviceDriverVulkan::uniform_set_create(VectorView<Bou
 
 			// "Fragmented pool" and "out of memory pool" errors are handled by creating more pools. Any other error is unexpected.
 			if (res != VK_ERROR_FRAGMENTED_POOL && res != VK_ERROR_OUT_OF_POOL_MEMORY) {
-				if (inserted_pool_entry && pool_sets_it->value.is_empty()) {
-					if (linear_pool) {
-						linear_descriptor_set_pools[p_linear_pool_index].remove(pool_sets_it);
-					} else {
-						descriptor_set_pools.remove(pool_sets_it);
-					}
-				}
 				ERR_FAIL_V_MSG(UniformSetID(), vformat("Couldn't allocate Vulkan descriptor sets (VkResult error %d).", res));
 			}
 		}
@@ -5517,10 +5510,10 @@ uint32_t RenderingDeviceDriverVulkan::uniform_sets_get_dynamic_offsets(VectorVie
 	for (uint32_t i = 0; i < p_set_count; i++) {
 		const UniformSetInfo *usi = (const UniformSetInfo *)p_uniform_sets[i].id;
 		const uint32_t dynamic_offset_count = uint32_t(usi->dynamic_buffers.size());
-		ERR_FAIL_COND_V_MSG(curr_dynamic_offset + dynamic_offset_count > MAX_DYNAMIC_BUFFERS, 0u, vformat("Batched uniform sets exceeded the limit of dynamic/persistent buffers (%u).", MAX_DYNAMIC_BUFFERS));
+		ERR_FAIL_COND_V_MSG(curr_dynamic_offset + dynamic_offset_count > MAX_DYNAMIC_BUFFERS, 0u, vformat("Batched uniform sets exceeded the limit of dynamic/persistent buffers (%ud).", MAX_DYNAMIC_BUFFERS));
 
 		for (const BufferInfo *dynamic_buffer : usi->dynamic_buffers) {
-			ERR_FAIL_COND_V_MSG(dynamic_buffer->frame_idx >= 16u, 0u, vformat("Dynamic buffer frame index (%u) exceeded the 4-bit encoding limit.", dynamic_buffer->frame_idx));
+			ERR_FAIL_COND_V_MSG(dynamic_buffer->frame_idx >= 16u, 0u, vformat("Dynamic buffer frame index (%ud) exceeded the 4-bit encoding limit.", dynamic_buffer->frame_idx));
 			mask |= dynamic_buffer->frame_idx << shift;
 			shift += 4u;
 		}
@@ -6270,7 +6263,7 @@ void RenderingDeviceDriverVulkan::_bind_uniform_sets_vk(VkPipelineBindPoint p_bi
 		sets[i] = usi->vk_descriptor_set;
 		const uint32_t dynamic_offset_count = uint32_t(usi->dynamic_buffers.size());
 		if (unlikely(dynamic_offset_count > 0)) {
-			ERR_FAIL_COND_MSG(curr_dynamic_offset + dynamic_offset_count > MAX_DYNAMIC_BUFFERS, vformat("Batched uniform sets exceeded the limit of dynamic/persistent buffers (%u).", MAX_DYNAMIC_BUFFERS));
+			ERR_FAIL_COND_MSG(curr_dynamic_offset + dynamic_offset_count > MAX_DYNAMIC_BUFFERS, vformat("Batched uniform sets exceeded the limit of dynamic/persistent buffers (%ud).", MAX_DYNAMIC_BUFFERS));
 			for (uint32_t j = 0u; j < dynamic_offset_count; ++j) {
 				const uint32_t frame_idx = (p_dynamic_offsets >> shift) & 0xFu;
 				shift += 4u;
@@ -6331,12 +6324,15 @@ void RenderingDeviceDriverVulkan::command_render_bind_vertex_buffers(CommandBuff
 	uint64_t stack_offsets[STACK_VB_CAP];
 	VkBuffer *vk_buffers = p_binding_count <= STACK_VB_CAP ? stack_buffers : ALLOCA_ARRAY(VkBuffer, p_binding_count);
 	uint64_t *vk_offsets = p_binding_count <= STACK_VB_CAP ? stack_offsets : ALLOCA_ARRAY(uint64_t, p_binding_count);
+	uint32_t dynamic_idx = 0u;
 	for (uint32_t i = 0; i < p_binding_count; i++) {
 		const BufferInfo *buf_info = (const BufferInfo *)p_buffers[i].id;
 		uint64_t offset = p_offsets[i];
 		if (unlikely(buf_info->is_dynamic())) {
+			ERR_FAIL_COND_MSG(dynamic_idx >= 32u, "Dynamic vertex buffer bindings exceeded the dynamic offset mask capacity (32 dynamic buffers).");
 			uint64_t frame_idx = p_dynamic_offsets & 0x3; // Assuming max 4 frames.
 			p_dynamic_offsets >>= 2;
+			dynamic_idx++;
 			offset += frame_idx * buf_info->size;
 		}
 		vk_buffers[i] = buf_info->vk_buffer;

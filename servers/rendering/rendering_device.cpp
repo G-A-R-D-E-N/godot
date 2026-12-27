@@ -1695,7 +1695,8 @@ Error RenderingDevice::_read_static_buffers(const LocalVector<Buffer *> &p_buffe
 	driver->command_buffer_end(readback.command_buffer);
 	const Error submit_err = driver->command_queue_execute_and_present(transfer_queue, {}, readback.command_buffer, {}, readback.fence, {});
 	if (submit_err == OK) {
-		driver->fence_wait(readback.fence);
+		const Error wait_err = driver->fence_wait(readback.fence);
+		ERR_FAIL_COND_V_MSG(wait_err != OK, wait_err, "Could not wait for the copy fence when reading buffer data back.");
 	}
 	driver->command_pool_reset(readback.command_pool);
 	ERR_FAIL_COND_V_MSG(submit_err != OK, submit_err, "Could not submit the copy for reading mesh data back.");
@@ -8174,7 +8175,8 @@ void RenderingDevice::_submit_transfer_worker(TransferWorker *p_transfer_worker,
 }
 
 void RenderingDevice::_wait_for_transfer_worker(TransferWorker *p_transfer_worker) {
-	driver->fence_wait(p_transfer_worker->command_fence);
+	const Error err = driver->fence_wait(p_transfer_worker->command_fence);
+	ERR_FAIL_COND_MSG(err != OK, "Could not wait for transfer worker fence.");
 	driver->command_pool_reset(p_transfer_worker->command_pool);
 	p_transfer_worker->staging_buffer_size_in_use = 0;
 	p_transfer_worker->submitted = false;
@@ -9483,7 +9485,8 @@ void RenderingDevice::_stall_for_frame(uint32_t p_frame, bool p_finish_downloads
 		GodotProfileZoneGroupedFirst(_profile_zone, "driver->fence_wait");
 		const uint64_t window_asked = frames[p_frame].window_asked_usec;
 		const uint64_t window_wait_begin = unlikely(window_asked != 0) ? OS::get_singleton()->get_ticks_usec() : 0;
-		driver->fence_wait(frames[p_frame].fence);
+		const Error err = driver->fence_wait(frames[p_frame].fence);
+		ERR_FAIL_COND_MSG(err != OK, "Could not wait for frame fence.");
 		frames[p_frame].fence_signaled = false;
 		if (unlikely(window_asked != 0)) {
 			const uint64_t seen = OS::get_singleton()->get_ticks_usec();
@@ -9646,7 +9649,7 @@ Error RenderingDevice::initialize(RenderingContextDriver *p_context, DisplayServ
 
 	uint32_t frame_count = 1;
 	if (main_surface != 0) {
-		frame_count = MAX(2U, uint32_t(GLOBAL_GET("rendering/rendering_device/vsync/frame_queue_size")));
+		frame_count = CLAMP(uint32_t(GLOBAL_GET("rendering/rendering_device/vsync/frame_queue_size")), 2U, 4U);
 	}
 
 	frame = 0;

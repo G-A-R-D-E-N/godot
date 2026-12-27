@@ -322,7 +322,11 @@ VkAllocationCallbacks *RenderingContextDriverVulkan::get_allocation_callbacks(Vk
 			const VkSystemAllocationScope old_scope = header->allocation_scope;
 			const VkTrackedObjectType old_type = header->type;
 			const size_t new_alignment = MAX(alignment, orig_alignment);
-			if (size > SIZE_MAX - new_alignment) {
+			if (new_alignment > (SIZE_MAX - (sizeof(uint32_t) - 1)) / 2) {
+				return nullptr;
+			}
+			const size_t overhead = 2 * new_alignment - 1 + sizeof(uint32_t);
+			if (size > SIZE_MAX - overhead) {
 				return nullptr;
 			}
 
@@ -333,14 +337,12 @@ VkAllocationCallbacks *RenderingContextDriverVulkan::get_allocation_callbacks(Vk
 
 			memcpy(ret + new_alignment, mem, MIN(old_size, size));
 
-			// Track new allocation
 			TrackedMemHeader *new_header = reinterpret_cast<TrackedMemHeader *>(ret);
 			new_header->size = size;
 			new_header->allocation_scope = old_scope;
 			new_header->type = old_type;
 			*reinterpret_cast<size_t *>(ret + new_alignment - sizeof(size_t)) = new_alignment;
 
-			// Update allocation size
 			driver_memory_total_memory.sub(old_size);
 			driver_memory_total_memory.add(size);
 			driver_memory_tracker[old_type][old_scope].sub(old_size);
