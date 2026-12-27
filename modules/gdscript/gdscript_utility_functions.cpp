@@ -294,19 +294,20 @@ struct GDScriptUtilityFunctionsDefinitions {
 		DEBUG_VALIDATE_ARG_COUNT(1, 1);
 		DEBUG_VALIDATE_ARG_TYPE(0, Variant::DICTIONARY);
 
-		Dictionary d = *p_args[0];
+		const Dictionary d = *p_args[0];
 
-		VALIDATE_ARG_CUSTOM(0, Variant::DICTIONARY, !d.has("@path"), "Invalid instance dictionary format (missing @path).");
+		const Variant *path_v = d.getptr("@path");
+		VALIDATE_ARG_CUSTOM(0, Variant::DICTIONARY, !path_v, "Invalid instance dictionary format (missing @path).");
 
-		Ref<Script> scr = ResourceLoader::load(d["@path"]);
+		Ref<Script> scr = ResourceLoader::load(*path_v);
 		VALIDATE_ARG_CUSTOM(0, Variant::DICTIONARY, scr.is_null(), "Invalid instance dictionary format (can't load script at @path).");
 
 		Ref<GDScript> gdscr = scr;
 		VALIDATE_ARG_CUSTOM(0, Variant::DICTIONARY, gdscr.is_null(), "Invalid instance dictionary format (invalid script at @path).");
 
 		NodePath sub;
-		if (d.has("@subpath")) {
-			sub = d["@subpath"];
+		if (const Variant *sub_v = d.getptr("@subpath")) {
+			sub = *sub_v;
 		}
 
 		for (int i = 0; i < sub.get_name_count(); i++) {
@@ -324,8 +325,8 @@ struct GDScriptUtilityFunctionsDefinitions {
 		Ref<GDScript> gd_ref(static_cast<GDScript *>(inst->get_script()));
 
 		for (KeyValue<StringName, GDScript::MemberInfo> &E : gd_ref->member_indices) {
-			if (d.has(E.key)) {
-				inst->members[E.value.index] = d[E.key];
+			if (const Variant *val_v = d.getptr(E.key)) {
+				inst->members[E.value.index] = *val_v;
 			}
 		}
 	}
