@@ -36,11 +36,16 @@
 Vector4i::Axis Vector4i::min_axis_index() const {
 	uint32_t min_index = 0;
 	int32_t min_value = x;
-	for (uint32_t i = 1; i < 4; i++) {
-		if (operator[](i) <= min_value) {
-			min_index = i;
-			min_value = operator[](i);
-		}
+	if (y <= min_value) {
+		min_index = 1;
+		min_value = y;
+	}
+	if (z <= min_value) {
+		min_index = 2;
+		min_value = z;
+	}
+	if (w <= min_value) {
+		min_index = 3;
 	}
 	return Vector4i::Axis(min_index);
 }
@@ -48,11 +53,16 @@ Vector4i::Axis Vector4i::min_axis_index() const {
 Vector4i::Axis Vector4i::max_axis_index() const {
 	uint32_t max_index = 0;
 	int32_t max_value = x;
-	for (uint32_t i = 1; i < 4; i++) {
-		if (operator[](i) > max_value) {
-			max_index = i;
-			max_value = operator[](i);
-		}
+	if (y > max_value) {
+		max_index = 1;
+		max_value = y;
+	}
+	if (z > max_value) {
+		max_index = 2;
+		max_value = z;
+	}
+	if (w > max_value) {
+		max_index = 3;
 	}
 	return Vector4i::Axis(max_index);
 }
