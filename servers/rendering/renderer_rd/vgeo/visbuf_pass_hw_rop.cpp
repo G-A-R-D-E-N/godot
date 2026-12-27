@@ -58,9 +58,7 @@ RID VisbufPass::_ensure_hw_rop_framebuffer(Ref<RenderSceneBuffersRD> p_render_bu
 		}
 		hw_rop_framebuffer = RID();
 	}
-	Vector<RID> attachments;
-	attachments.push_back(payload_tex);
-	attachments.push_back(depth_tex);
+	const Vector<RID> attachments = { payload_tex, depth_tex };
 	hw_rop_framebuffer = rd->framebuffer_create(attachments);
 	hw_rop_payload_texture = payload_tex;
 	hw_rop_depth_texture = depth_tex;
@@ -145,14 +143,14 @@ bool VisbufPass::rasterize_hw(Ref<RenderSceneBuffersRD> p_render_buffers, const 
 
 	RD::DrawListID dl = RD::INVALID_ID;
 	if (hw_rop) {
-		static const Vector<Color> clear_colors = { Color(0.0f, 0.0f, 0.0f, 0.0f) };
+		const Color clear_color(0.0f, 0.0f, 0.0f, 0.0f);
 		BitField<RD::DrawFlags> draw_flags = RD::DRAW_DEFAULT_ALL;
 		if (!p_second_look) {
 			draw_flags = p_frame.clear_background_depth
 					? BitField<RD::DrawFlags>(RD::DRAW_CLEAR_COLOR_0 | RD::DRAW_CLEAR_DEPTH)
 					: BitField<RD::DrawFlags>(RD::DRAW_CLEAR_COLOR_0);
 		}
-		dl = rd->draw_list_begin(target_fb, draw_flags, clear_colors, 0.0f);
+		dl = rd->draw_list_begin(target_fb, draw_flags, VectorView(&clear_color, 1), 0.0f);
 	} else {
 		dl = rd->draw_list_begin(target_fb, RD::DRAW_IGNORE_ALL);
 	}
@@ -448,11 +446,14 @@ RID VisbufPass::get_bin_draw_set(RID p_shader, uint32_t p_set, RID p_instance_ro
 	const RID keys[7] = { singleton->sorted_clusters_buffer, inputs.meshlet_desc_buffer, inputs.placements_buffer, inputs.resident_vertex_buffer, inputs.packed_triangles_buffer, singleton->view_ubo, p_instance_rows };
 	CachedPassSet &cached_set = singleton->cached_draw_set;
 	if (!cached_set.matches(keys, 7, RD::get_singleton())) {
-		LocalVector<RD::Uniform> uniforms;
-		for (int binding = 0; binding < 7; binding++) {
-			uniforms.push_back(RD::Uniform(binding == 5 ? RD::UNIFORM_TYPE_UNIFORM_BUFFER : RD::UNIFORM_TYPE_STORAGE_BUFFER, binding, keys[binding]));
-		}
-		cached_set.store(UniformSetCacheRD::get_singleton()->get_cache_vec(p_shader, p_set, uniforms), keys, 7);
+		const RD::Uniform u0(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, keys[0]);
+		const RD::Uniform u1(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, keys[1]);
+		const RD::Uniform u2(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, keys[2]);
+		const RD::Uniform u3(RD::UNIFORM_TYPE_STORAGE_BUFFER, 3, keys[3]);
+		const RD::Uniform u4(RD::UNIFORM_TYPE_STORAGE_BUFFER, 4, keys[4]);
+		const RD::Uniform u5(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 5, keys[5]);
+		const RD::Uniform u6(RD::UNIFORM_TYPE_STORAGE_BUFFER, 6, keys[6]);
+		cached_set.store(UniformSetCacheRD::get_singleton()->get_cache(p_shader, p_set, u0, u1, u2, u3, u4, u5, u6), keys, 7);
 	}
 	return cached_set.set;
 }
