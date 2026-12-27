@@ -624,11 +624,12 @@ Error CompressedTextureLayered::_load_data(const String &p_path, Vector<Ref<Imag
 	f->get_32();
 
 	images.resize(layer_count);
+	Ref<Image> *images_ptr = layer_count > 0 ? images.ptrw() : nullptr;
 
 	for (uint32_t i = 0; i < layer_count; i++) {
 		Ref<Image> image = CompressedTexture2D::load_image_from_file(f);
 		ERR_FAIL_COND_V(image.is_null() || image->is_empty(), ERR_CANT_OPEN);
-		images.write[i] = image;
+		images_ptr[i] = image;
 	}
 
 	return OK;
