@@ -208,16 +208,17 @@ void RenderingContextDriverVulkan::memory_report_callback(const VkDeviceMemoryRe
 
 	if (p_callback_data->type == VK_DEVICE_MEMORY_REPORT_EVENT_TYPE_ALLOCATE_EXT) {
 		// Realloc, update size
-		if (memory_report_table.has(obj_id)) {
-			memory_report_total_memory.sub(memory_report_table[obj_id]);
-			memory_report_mem_usage[obj_type].sub(memory_report_table[obj_id]);
+		if (size_t *existing = memory_report_table.getptr(obj_id)) {
+			const size_t prev_size = *existing;
+			memory_report_total_memory.sub(prev_size);
+			memory_report_mem_usage[obj_type].sub(prev_size);
 
 			memory_report_total_memory.add(p_callback_data->size);
 			memory_report_mem_usage[obj_type].add(p_callback_data->size);
 
-			memory_report_table[p_callback_data->memoryObjectId] = p_callback_data->size;
+			*existing = p_callback_data->size;
 		} else {
-			memory_report_table[obj_id] = p_callback_data->size;
+			memory_report_table.insert(obj_id, p_callback_data->size);
 
 			memory_report_total_alloc_count.increment();
 			memory_report_allocation_count[obj_type].increment();
@@ -225,13 +226,13 @@ void RenderingContextDriverVulkan::memory_report_callback(const VkDeviceMemoryRe
 			memory_report_total_memory.add(p_callback_data->size);
 		}
 	} else if (p_callback_data->type == VK_DEVICE_MEMORY_REPORT_EVENT_TYPE_FREE_EXT) {
-		if (memory_report_table.has(obj_id)) {
+		if (HashMap<uint64_t, size_t>::Iterator E = memory_report_table.find(obj_id)) {
 			memory_report_total_alloc_count.decrement();
 			memory_report_allocation_count[obj_type].decrement();
 			memory_report_mem_usage[obj_type].sub(p_callback_data->size);
 			memory_report_total_memory.sub(p_callback_data->size);
 
-			memory_report_table.remove(memory_report_table.find(obj_id));
+			memory_report_table.remove(E);
 		}
 	}
 }
