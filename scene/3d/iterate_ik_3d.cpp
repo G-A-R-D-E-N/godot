@@ -118,7 +118,12 @@ bool IterateIK3D::_get(const StringName &p_path, Variant &r_ret) const {
 }
 
 void IterateIK3D::_get_property_list(List<PropertyInfo> *p_list) const {
+	uint32_t total_joints = 0;
+	for (uint32_t i = 0; i < settings.size(); i++) {
+		total_joints += iterate_settings[i]->joints.size();
+	}
 	LocalVector<PropertyInfo> props;
+	props.reserve(total_joints * 7);
 	for (uint32_t i = 0; i < settings.size(); i++) {
 		String path = "settings/" + itos(i) + "/";
 		p_list->push_back(PropertyInfo(Variant::NODE_PATH, path + "target_node"));
@@ -494,29 +499,32 @@ void IterateIK3D::_update_bone_axis(Skeleton3D *p_skeleton, int p_index) {
 	int len = (int)solver_info_list.size() - 1;
 	for (int j = 0; j < len; j++) {
 		IterateIK3DJointSetting *joint_setting = setting->joint_settings[j];
-		if (!joint_setting || !solver_info_list[j]) {
+		IKModifier3DSolverInfo *solver_info = solver_info_list[j];
+		if (!joint_setting || !solver_info) {
 			continue;
 		}
 		Vector3 axis = p_skeleton->get_bone_pose(joints[j + 1].bone).origin;
 		if (axis.is_zero_approx()) {
 			continue;
 		}
+		const real_t axis_len = axis.length();
+		const Vector3 axis_dir = axis / axis_len;
 		// Less computing.
 #ifdef TOOLS_ENABLED
 		if (!changed) {
-			Vector3 old_v = solver_info_list[j]->forward_vector;
-			solver_info_list[j]->forward_vector = snap_vector_to_plane(joint_setting->get_rotation_axis_vector(), axis.normalized());
-			changed = changed || !old_v.is_equal_approx(solver_info_list[j]->forward_vector);
-			float old_l = solver_info_list[j]->length;
-			solver_info_list[j]->length = axis.length();
-			changed = changed || !Math::is_equal_approx(old_l, solver_info_list[j]->length);
+			Vector3 old_v = solver_info->forward_vector;
+			solver_info->forward_vector = snap_vector_to_plane(joint_setting->get_rotation_axis_vector(), axis_dir);
+			changed = changed || !old_v.is_equal_approx(solver_info->forward_vector);
+			float old_l = solver_info->length;
+			solver_info->length = axis_len;
+			changed = changed || !Math::is_equal_approx(old_l, solver_info->length);
 		} else {
-			solver_info_list[j]->forward_vector = snap_vector_to_plane(joint_setting->get_rotation_axis_vector(), axis.normalized());
-			solver_info_list[j]->length = axis.length();
+			solver_info->forward_vector = snap_vector_to_plane(joint_setting->get_rotation_axis_vector(), axis_dir);
+			solver_info->length = axis_len;
 		}
 #else
-		solver_info_list[j]->forward_vector = snap_vector_to_plane(joint_setting->get_rotation_axis_vector(), axis.normalized());
-		solver_info_list[j]->length = axis.length();
+		solver_info->forward_vector = snap_vector_to_plane(joint_setting->get_rotation_axis_vector(), axis_dir);
+		solver_info->length = axis_len;
 #endif // TOOLS_ENABLED
 	}
 	if (setting->extend_end_bone && len >= 0) {
@@ -568,8 +576,9 @@ void IterateIK3D::_process_ik(Skeleton3D *p_skeleton, double p_delta) {
 	min_distance_squared = min_distance * min_distance;
 	for (uint32_t i = 0; i < settings.size(); i++) {
 		_init_joints(p_skeleton, i);
-		Node3D *target = Object::cast_to<Node3D>(get_node_or_null(iterate_settings[i]->target_node));
-		if (!target || iterate_settings[i]->chain.is_empty()) {
+		IterateIK3DSetting *setting = iterate_settings[i];
+		Node3D *target = Object::cast_to<Node3D>(get_node_or_null(setting->target_node));
+		if (!target || setting->chain.is_empty()) {
 			continue; // Abort.
 		}
 		iterate_settings[i]->cache_current_joint_rotations(p_skeleton); // Iterate over first to detect parent (outside of the chain) bone pose changes.
@@ -579,7 +588,7 @@ void IterateIK3D::_process_ik(Skeleton3D *p_skeleton, double p_delta) {
 #endif // TOOLS_ENABLED
 
 		Vector3 destination = cached_space.affine_inverse().xform(target->get_global_transform_interpolated().origin);
-		_process_joints(p_delta, p_skeleton, iterate_settings[i], destination);
+		_process_joints(p_delta, p_skeleton, setting, destination);
 	}
 }
 

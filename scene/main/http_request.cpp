@@ -113,7 +113,7 @@ Error HTTPRequest::request(const String &p_url, const Vector<String> &p_custom_h
 	CharString charstr = p_request_data.utf8();
 	size_t len = charstr.length();
 	if (len > 0) {
-		raw_data.resize(len);
+		raw_data.resize_uninitialized(len);
 		uint8_t *w = raw_data.ptrw();
 		memcpy(w, charstr.ptr(), len);
 	}
@@ -230,6 +230,7 @@ bool HTTPRequest::_is_method_safe() const {
 }
 
 Error HTTPRequest::_get_redirect_headers(Vector<String> *r_headers) {
+	r_headers->reserve(r_headers->size() + headers.size());
 	for (const String &E : headers) {
 		const String h = E.to_lower();
 		// We strip content headers when changing a redirect to GET.
@@ -272,6 +273,7 @@ bool HTTPRequest::_handle_response(bool *ret_value) {
 	final_body_size.set(0);
 	decompressor.unref();
 
+	response_headers.reserve(rheaders.size());
 	for (const String &E : rheaders) {
 		response_headers.push_back(E);
 	}
@@ -475,10 +477,15 @@ bool HTTPRequest::_update_connection() {
 					int w = 0;
 					Error err = decompressor->put_partial_data(compressed.ptr() + pos, left, w);
 					if (err == OK) {
-						PackedByteArray dc;
-						dc.resize(decompressor->get_available_bytes());
-						err = decompressor->get_data(dc.ptrw(), dc.size());
-						chunk.append_array(dc);
+						int avail = decompressor->get_available_bytes();
+						if (avail > 0) {
+							PackedByteArray dc;
+							dc.resize_uninitialized(avail);
+							err = decompressor->get_data(dc.ptrw(), avail);
+							if (err == OK) {
+								chunk.append_array(dc);
+							}
+						}
 					}
 					if (err != OK) {
 						_defer_done(RESULT_BODY_DECOMPRESS_FAILED, response_code, response_headers, PackedByteArray());
