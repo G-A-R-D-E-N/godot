@@ -629,6 +629,7 @@ void RenderingDeviceDriverD3D12::_resource_transition_batch(CommandBufferInfo *p
 							}
 							// There's another group with the final states; relocate to it.
 							if (br.groups[i].states == final_states) {
+								br.groups[i].subres_mask_qword(subres_qword) |= subres_mask_piece;
 								br.groups[curr_group_idx].subres_mask_qword(subres_qword) &= ~subres_mask_piece;
 								relocated = true;
 								break;
