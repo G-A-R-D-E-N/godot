@@ -163,11 +163,11 @@ void main() {
 		float w = weights[i - 1];
 		ivec3 step_v = params.axis * i;
 		ivec3 at_neg = cell - step_v;
-		if (all(greaterThanEqual(at_neg, ivec3(0))) && all(lessThan(at_neg, size))) {
+		if (all(lessThan(uvec3(at_neg), uvec3(size)))) {
 			total += w * texelFetch(source_grid, at_neg, 0).rg;
 		}
 		ivec3 at_pos = cell + step_v;
-		if (all(greaterThanEqual(at_pos, ivec3(0))) && all(lessThan(at_pos, size))) {
+		if (all(lessThan(uvec3(at_pos), uvec3(size)))) {
 			total += w * texelFetch(source_grid, at_pos, 0).rg;
 		}
 	}

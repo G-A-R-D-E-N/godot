@@ -12,7 +12,7 @@
 #pragma use_vulkan_memory_model
 #endif
 
-#if defined(MODE_DENSITY) || defined(MODE_TEMPORAL)
+#ifdef MODE_DENSITY
 layout(local_size_x = 4, local_size_y = 4, local_size_z = 4) in;
 #else
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
@@ -75,18 +75,6 @@ layout(rgba16f, set = 0, binding = 10) uniform restrict writeonly image3D dest_m
 #if defined(MODE_FILTER) || defined(MODE_TEMPORAL)
 layout(rgba16f, set = 0, binding = 9) uniform restrict readonly image3D source_map;
 layout(rgba16f, set = 0, binding = 10) uniform restrict writeonly image3D dest_map;
-#endif
-
-#ifdef MODE_FILTER
-#ifdef FILTER_AXIS_Y
-shared vec4 filter_tile[14][8];
-#else
-shared vec4 filter_tile[8][14];
-#endif
-#endif
-
-#ifdef MODE_TEMPORAL
-shared vec4 temporal_tile[6][6][6];
 #endif
 
 layout(set = 0, binding = 11) uniform sampler shadow_sampler;
@@ -186,7 +174,7 @@ layout(set = 0, binding = 15, std140) uniform Params {
 	float fog_frustum_end;
 	float ambient_inject;
 	float z_far;
-	bool has_fog_volumes;
+	int filter_axis;
 
 	vec3 ambient_color;
 	float sky_contribution;
@@ -273,11 +261,18 @@ vec3 hash3f(uvec3 x) {
 
 float get_omni_attenuation(float dist, float inv_range, float decay, float min_dist) {
 	float nd = dist * inv_range;
+	if (nd >= 1.0) {
+		return 0.0;
+	}
 	nd *= nd;
 	nd *= nd; // nd^4
 	nd = max(1.0 - nd, 0.0);
 	nd *= nd; // nd^2
-	return nd * pow(max(dist, min_dist), -decay);
+	float d = max(dist, min_dist);
+	if (decay == 2.0) {
+		return nd / (d * d);
+	}
+	return nd * pow(d, -decay);
 }
 
 void cluster_get_item_range(uint p_offset, out uint item_min, out uint item_max, out uint item_from, out uint item_to) {
@@ -307,6 +302,10 @@ vec3 safe_normalize(vec3 v) {
 	return (length_squared > 1e-12) ? v * inversesqrt(length_squared) : vec3(0.0);
 }
 
+bool vf_has_nonfinite(vec4 v) {
+	return any(equal(floatBitsToUint(v) & uvec4(0x7F800000u), uvec4(0x7F800000u)));
+}
+
 #define TEMPORAL_FRAMES 16
 
 const vec3 halton_map[TEMPORAL_FRAMES] = vec3[](
@@ -330,6 +329,15 @@ const vec3 halton_map[TEMPORAL_FRAMES] = vec3[](
 // Higher values will make light in volumetric fog fade out sooner when it's occluded by shadow.
 const float INV_FOG_FADE = 10.0;
 const float LOCAL_INV_FOG_FADE = 30.0;
+
+#ifdef MODE_FILTER
+shared vec4 s_fog_filter[112];
+#endif
+
+#ifdef MODE_TEMPORAL
+shared vec4 s_fog_min[10][10];
+shared vec4 s_fog_max[10][10];
+#endif
 
 void main() {
 	vec3 fog_cell_size = 1.0 / vec3(params.fog_volume_size);
@@ -399,66 +407,77 @@ void main() {
 	vec3 total_light = vec3(0.0);
 
 	float total_density = params.base_density;
-	vec3 scattering = params.base_scattering * params.base_density;
-	vec3 emission = params.base_emission * params.base_density;
-#ifndef NO_IMAGE_ATOMICS
-	bool split_density = false;
-	bool exact_color = false;
-#endif
-	if (params.has_fog_volumes) {
 #ifdef NO_IMAGE_ATOMICS
-		uint pos_density = density_only_map[lpos * 2u];
-		uint neg_density = density_only_map[lpos * 2u + 1u];
+	uint pos_density = density_only_map[lpos * 2u];
+	uint neg_density = density_only_map[lpos * 2u + 1u];
+	float net_density = pos_density >= neg_density ? float(pos_density - neg_density) : -float(neg_density - pos_density);
+	total_density += net_density * (1.0 / DENSITY_SCALE);
+#else
+	bool split_density = imageSize(density_only_map).z > params.fog_volume_size.z;
+	uint pos_density = 0u;
+	uint neg_density = 0u;
+	uint local_density = 0u;
+	if (split_density) {
+		ivec3 d_pos = ivec3(pos.xy, pos.z * 2);
+		pos_density = imageLoad(density_only_map, d_pos).x;
+		neg_density = imageLoad(density_only_map, d_pos + ivec3(0, 0, 1)).x;
 		float net_density = pos_density >= neg_density ? float(pos_density - neg_density) : -float(neg_density - pos_density);
 		total_density += net_density * (1.0 / DENSITY_SCALE);
-#else
-		split_density = imageSize(density_only_map).z > params.fog_volume_size.z;
-		if (split_density) {
-			ivec3 d_pos = ivec3(pos.xy, pos.z * 2);
-			uint pos_density = imageLoad(density_only_map, d_pos).x;
-			uint neg_density = imageLoad(density_only_map, d_pos + ivec3(0, 0, 1)).x;
-			float net_density = pos_density >= neg_density ? float(pos_density - neg_density) : -float(neg_density - pos_density);
-			total_density += net_density * (1.0 / DENSITY_SCALE);
-		} else {
-			uint local_density = imageLoad(density_only_map, pos).x;
-			total_density += float(int(local_density)) * (1.0 / DENSITY_SCALE);
-		}
+	} else {
+		local_density = imageLoad(density_only_map, pos).x;
+		total_density += float(int(local_density)) * (1.0 / DENSITY_SCALE);
+	}
 #endif
-		total_density = max(0.0, total_density);
+	total_density = max(0.0, total_density);
+
+	vec3 scattering;
+	vec3 emission;
+	bool exact_color = false;
+	uint scattering_u = 0u;
+	uint emission_u = 0u;
 #ifndef NO_IMAGE_ATOMICS
-		exact_color = imageSize(light_only_map).z > params.fog_volume_size.z;
-		if (exact_color) {
-			ivec3 light_pos = ivec3(pos.xy, pos.z * 4);
-			ivec3 emission_pos = ivec3(pos.xy, pos.z * 3);
-			vec3 volume_scattering = vec3(imageLoad(light_only_map, light_pos).x, imageLoad(light_only_map, light_pos + ivec3(0, 0, 1)).x, imageLoad(light_only_map, light_pos + ivec3(0, 0, 2)).x) * (1.0 / DENSITY_SCALE);
-			float positive_density = float(imageLoad(light_only_map, light_pos + ivec3(0, 0, 3)).x) * (1.0 / DENSITY_SCALE);
-			vec3 volume_emission = vec3(imageLoad(emissive_only_map, emission_pos).x, imageLoad(emissive_only_map, emission_pos + ivec3(0, 0, 1)).x, imageLoad(emissive_only_map, emission_pos + ivec3(0, 0, 2)).x) * (1.0 / DENSITY_SCALE);
-			float medium = params.base_density + positive_density;
-			float carve = medium > 0.0 ? min(1.0, total_density / medium) : 0.0;
-			scattering = (volume_scattering + scattering) * carve;
-			emission = (volume_emission + emission) * carve;
-		} else
+	uvec4 exact_light_u = uvec4(0u);
+	uvec3 exact_emit_u = uvec3(0u);
+	exact_color = imageSize(light_only_map).z > params.fog_volume_size.z;
+	if (exact_color) {
+		ivec3 light_pos = ivec3(pos.xy, pos.z * 4);
+		ivec3 emission_pos = ivec3(pos.xy, pos.z * 3);
+		exact_light_u = uvec4(
+				imageLoad(light_only_map, light_pos).x,
+				imageLoad(light_only_map, light_pos + ivec3(0, 0, 1)).x,
+				imageLoad(light_only_map, light_pos + ivec3(0, 0, 2)).x,
+				imageLoad(light_only_map, light_pos + ivec3(0, 0, 3)).x);
+		exact_emit_u = uvec3(
+				imageLoad(emissive_only_map, emission_pos).x,
+				imageLoad(emissive_only_map, emission_pos + ivec3(0, 0, 1)).x,
+				imageLoad(emissive_only_map, emission_pos + ivec3(0, 0, 2)).x);
+		vec3 volume_scattering = vec3(exact_light_u.xyz) * (1.0 / DENSITY_SCALE);
+		float positive_density = float(exact_light_u.w) * (1.0 / DENSITY_SCALE);
+		vec3 volume_emission = vec3(exact_emit_u) * (1.0 / DENSITY_SCALE);
+		float medium = params.base_density + positive_density;
+		float carve = medium > 0.0 ? min(1.0, total_density / medium) : 0.0;
+		scattering = (volume_scattering + params.base_scattering * params.base_density) * carve;
+		emission = (volume_emission + params.base_emission * params.base_density) * carve;
+	} else
 #endif
-		{
+	{
 #ifdef NO_IMAGE_ATOMICS
-			uint scattering_u = light_only_map[lpos];
+		scattering_u = light_only_map[lpos];
 #else
-			uint scattering_u = imageLoad(light_only_map, pos).x;
+		scattering_u = imageLoad(light_only_map, pos).x;
 #endif
-			scattering += vec3(scattering_u >> 21, (scattering_u << 11) >> 21, scattering_u & 1023u) * vec3(1.0 / 2047.0, 1.0 / 2047.0, 1.0 / 1023.0);
+		scattering = vec3(scattering_u >> 21, (scattering_u << 11) >> 21, scattering_u & 1023u) * vec3(1.0 / 2047.0, 1.0 / 2047.0, 1.0 / 1023.0);
+		scattering += params.base_scattering * params.base_density;
 
 #ifdef NO_IMAGE_ATOMICS
-			uint emission_u = emissive_only_map[lpos];
+		emission_u = emissive_only_map[lpos];
 #else
-			uint emission_u = imageLoad(emissive_only_map, pos).x;
+		emission_u = imageLoad(emissive_only_map, pos).x;
 #endif
-			emission += vec3(emission_u >> 21, (emission_u << 11) >> 21, emission_u & 1023u) * vec3(1.0 / 511.0, 1.0 / 511.0, 1.0 / 255.0);
-		}
-	} else {
-		total_density = max(0.0, total_density);
+		emission = vec3(emission_u >> 21, (emission_u << 11) >> 21, emission_u & 1023u) * vec3(1.0 / 511.0, 1.0 / 511.0, 1.0 / 255.0);
+		emission += params.base_emission * params.base_density;
 	}
 
-	float cell_depth_size = abs(view_pos.z - get_depth_at_pos(fog_cell_size.z, pos.z + 1));
 	//compute directional lights
 
 	if (total_density > 1e-6) {
@@ -469,41 +488,46 @@ void main() {
 
 				if (directional_lights.data[i].shadow_opacity > 0.001) {
 					float depth_z = directional_zone_depth(directional_lights.data[i].fade_by_distance, view_pos);
+					float fade_from = directional_lights.data[i].fade_from;
+					float fade_to = directional_lights.data[i].fade_to;
+					if (-depth_z < fade_to || fade_to <= fade_from) {
+						vec4 pssm_coord;
+						vec4 v = vec4(view_pos, 1.0);
+						float z_range;
 
-					vec4 pssm_coord;
-					vec3 light_dir = directional_lights.data[i].direction;
-					vec4 v = vec4(view_pos, 1.0);
-					float z_range;
+						if (depth_z < directional_lights.data[i].shadow_split_offsets.x) {
+							pssm_coord = (directional_lights.data[i].shadow_matrix1 * v);
+							z_range = directional_lights.data[i].shadow_z_range.x;
 
-					if (depth_z < directional_lights.data[i].shadow_split_offsets.x) {
-						pssm_coord = (directional_lights.data[i].shadow_matrix1 * v);
-						z_range = directional_lights.data[i].shadow_z_range.x;
+						} else if (depth_z < directional_lights.data[i].shadow_split_offsets.y) {
+							pssm_coord = (directional_lights.data[i].shadow_matrix2 * v);
+							z_range = directional_lights.data[i].shadow_z_range.y;
 
-					} else if (depth_z < directional_lights.data[i].shadow_split_offsets.y) {
-						pssm_coord = (directional_lights.data[i].shadow_matrix2 * v);
-						z_range = directional_lights.data[i].shadow_z_range.y;
+						} else if (depth_z < directional_lights.data[i].shadow_split_offsets.z) {
+							pssm_coord = (directional_lights.data[i].shadow_matrix3 * v);
+							z_range = directional_lights.data[i].shadow_z_range.z;
 
-					} else if (depth_z < directional_lights.data[i].shadow_split_offsets.z) {
-						pssm_coord = (directional_lights.data[i].shadow_matrix3 * v);
-						z_range = directional_lights.data[i].shadow_z_range.z;
+						} else {
+							pssm_coord = (directional_lights.data[i].shadow_matrix4 * v);
+							z_range = directional_lights.data[i].shadow_z_range.w;
+						}
+						pssm_coord *= 1.0 / pssm_coord.w;
 
-					} else {
-						pssm_coord = (directional_lights.data[i].shadow_matrix4 * v);
-						z_range = directional_lights.data[i].shadow_z_range.w;
+						float depth = texture(sampler2D(directional_shadow_atlas, linear_sampler), pssm_coord.xy).r;
+						float shadow = exp2(min(0.0, (pssm_coord.z - depth)) * (z_range * (INV_FOG_FADE * 1.4426950408889634)));
+
+						shadow = mix(shadow, 1.0, smoothstep(fade_from, fade_to, -depth_z));
+
+						shadow_attenuation = mix(vec3(1.0 - directional_lights.data[i].shadow_opacity), vec3(1.0), shadow);
 					}
-					pssm_coord *= 1.0 / pssm_coord.w;
-
-					float depth = texture(sampler2D(directional_shadow_atlas, linear_sampler), pssm_coord.xy).r;
-					float shadow = exp(min(0.0, (pssm_coord.z - depth)) * z_range * INV_FOG_FADE);
-
-					shadow = mix(shadow, 1.0, smoothstep(directional_lights.data[i].fade_from, directional_lights.data[i].fade_to, -depth_z));
-
-					shadow_attenuation = mix(vec3(1.0 - directional_lights.data[i].shadow_opacity), vec3(1.0), shadow);
 				}
 
 				if (directional_lights.data[i].cloud_shadow_strength > 0.0) {
-					vec2 cloud_uv = vec2(dot(directional_lights.data[i].cloud_shadow_u.xyz, view_pos), dot(directional_lights.data[i].cloud_shadow_v.xyz, view_pos)) + vec2(directional_lights.data[i].cloud_shadow_u.w, directional_lights.data[i].cloud_shadow_v.w);
-					shadow_attenuation *= mix(1.0, pow(max(textureLod(sampler2D(cloud_shadow_textures[i], cloud_shadow_sampler), cloud_uv, 0.0).r, 0.0), directional_lights.data[i].cloud_shadow_exponent), directional_lights.data[i].cloud_shadow_strength * clamp(-dot(directional_lights.data[i].cloud_shadow_plane, vec4(view_pos, 1.0)), 0.0, 1.0));
+					float cloud_below = clamp(-dot(directional_lights.data[i].cloud_shadow_plane, vec4(view_pos, 1.0)), 0.0, 1.0);
+					if (cloud_below > 0.0) {
+						vec2 cloud_uv = vec2(dot(directional_lights.data[i].cloud_shadow_u.xyz, view_pos), dot(directional_lights.data[i].cloud_shadow_v.xyz, view_pos)) + vec2(directional_lights.data[i].cloud_shadow_u.w, directional_lights.data[i].cloud_shadow_v.w);
+						shadow_attenuation *= mix(1.0, pow(max(textureLod(sampler2D(cloud_shadow_textures[i], cloud_shadow_sampler), cloud_uv, 0.0).r, 0.0), directional_lights.data[i].cloud_shadow_exponent), directional_lights.data[i].cloud_shadow_strength * cloud_below);
+					}
 				}
 
 				total_light += shadow_attenuation * directional_lights.data[i].color * directional_lights.data[i].energy * henyey_greenstein(dot(view_dir, safe_normalize(directional_lights.data[i].direction)), params.phase_g) * directional_lights.data[i].volumetric_fog_energy;
@@ -521,18 +545,27 @@ void main() {
 #endif
 
 		// Compute light from sky
+#ifdef ENABLE_DDGI
+		if (params.ambient_inject > 0.0 && ddgi_medium.a < 1.0) {
+#else
 		if (params.ambient_inject > 0.0) {
+#endif
 			vec3 isotropic = vec3(0.0);
 			vec3 anisotropic = vec3(0.0);
 			if (params.sky_contribution > 0.0) {
 				float mip_bias = 2.0 + total_density * (MAX_SKY_LOD - 2.0); // Not physically based, but looks nice
-				vec3 scatter_direction = (params.radiance_inverse_xform * view_dir) * sign(params.phase_g);
 #ifdef USE_RADIANCE_OCTMAP_ARRAY
 				isotropic = texture(sampler2DArray(sky_texture, linear_sampler_with_mipmaps), vec3(vec3_to_oct_with_border(vec3(0.0, 1.0, 0.0), params.sky_border_size), mip_bias)).rgb;
-				anisotropic = texture(sampler2DArray(sky_texture, linear_sampler_with_mipmaps), vec3(vec3_to_oct_with_border(scatter_direction, params.sky_border_size), mip_bias)).rgb;
+				if (params.phase_g != 0.0) {
+					vec3 scatter_direction = (params.radiance_inverse_xform * view_dir) * sign(params.phase_g);
+					anisotropic = texture(sampler2DArray(sky_texture, linear_sampler_with_mipmaps), vec3(vec3_to_oct_with_border(scatter_direction, params.sky_border_size), mip_bias)).rgb;
+				}
 #else
 				isotropic = textureLod(sampler2D(sky_texture, linear_sampler_with_mipmaps), vec3_to_oct_with_border(vec3(0.0, 1.0, 0.0), params.sky_border_size), mip_bias).rgb;
-				anisotropic = textureLod(sampler2D(sky_texture, linear_sampler_with_mipmaps), vec3_to_oct_with_border(scatter_direction, params.sky_border_size), mip_bias).rgb;
+				if (params.phase_g != 0.0) {
+					vec3 scatter_direction = (params.radiance_inverse_xform * view_dir) * sign(params.phase_g);
+					anisotropic = textureLod(sampler2D(sky_texture, linear_sampler_with_mipmaps), vec3_to_oct_with_border(scatter_direction, params.sky_border_size), mip_bias).rgb;
+				}
 #endif //USE_RADIANCE_OCTMAP_ARRAY
 			}
 
@@ -544,14 +577,16 @@ void main() {
 		}
 
 #ifdef ENABLE_DDGI
+		if (ddgi_medium.a > 0.0 && params.gi_inject > 0.0) {
 #ifdef DDGI_MEDIUM_DIRECTIONAL
-		vec3 ddgi_view = safe_normalize(ddgi_world_pos);
-		vec3 ddgi_first = vec3(dot(ddgi_view, ddgi_moment[0]), dot(ddgi_view, ddgi_moment[1]), dot(ddgi_view, ddgi_moment[2]));
-		vec3 ddgi_light = max(ddgi_medium.rgb + 3.0 * params.phase_g * ddgi_first, vec3(0.0));
-		total_light += ddgi_light * ddgi_medium.a * ddgi.energy * params.gi_inject;
+			vec3 ddgi_view = safe_normalize(ddgi_world_pos);
+			vec3 ddgi_first = vec3(dot(ddgi_view, ddgi_moment[0]), dot(ddgi_view, ddgi_moment[1]), dot(ddgi_view, ddgi_moment[2]));
+			vec3 ddgi_light = max(ddgi_medium.rgb + 3.0 * params.phase_g * ddgi_first, vec3(0.0));
+			total_light += ddgi_light * (ddgi_medium.a * ddgi.energy * params.gi_inject);
 #else
-		total_light += ddgi_medium.rgb * ddgi_medium.a * ddgi.energy * params.gi_inject;
+			total_light += ddgi_medium.rgb * (ddgi_medium.a * ddgi.energy * params.gi_inject);
 #endif
+		}
 #endif
 
 		//compute lights from cluster
@@ -577,20 +612,24 @@ void main() {
 					merged_mask &= merged_mask - 1u;
 
 					uint light_index = 32 * i + bit;
-
+					float fog_energy = omni_lights.data[light_index].volumetric_fog_energy;
+					if (fog_energy <= 0.001) {
+						continue;
+					}
 					vec3 light_rel_vec = omni_lights.data[light_index].position - view_pos;
 					float d_sq = dot(light_rel_vec, light_rel_vec);
 					float inv_r = omni_lights.data[light_index].inv_radius;
 					float shadow_attenuation = 1.0;
 
-					if (omni_lights.data[light_index].volumetric_fog_energy > 0.001 && d_sq * (inv_r * inv_r) < 1.0) {
+					if (d_sq * (inv_r * inv_r) < 1.0) {
 						float inv_d = d_sq > 1e-12 ? inversesqrt(d_sq) : 0.0;
 						float d = d_sq * inv_d;
 						float attenuation = get_omni_attenuation(d, inv_r, omni_lights.data[light_index].attenuation, 0.35);
 
 						vec3 light = omni_lights.data[light_index].color;
 
-						if (omni_lights.data[light_index].shadow_opacity > 0.001) {
+						float shadow_opacity = omni_lights.data[light_index].shadow_opacity;
+						if (shadow_opacity > 0.001) {
 							//has shadow
 							vec4 uv_rect = omni_lights.data[light_index].atlas_rect;
 							vec2 flip_offset = omni_lights.data[light_index].direction.xy;
@@ -617,10 +656,10 @@ void main() {
 							float depth = texture(sampler2D(shadow_atlas, linear_sampler), pos.xy).r;
 
 							if (pos.z < depth) {
-								shadow_attenuation = mix(1.0 - omni_lights.data[light_index].shadow_opacity, 1.0, exp((pos.z - depth) / inv_r * LOCAL_INV_FOG_FADE));
+								shadow_attenuation = mix(1.0 - shadow_opacity, 1.0, exp((pos.z - depth) / inv_r * LOCAL_INV_FOG_FADE));
 							}
 						}
-						total_light += light * attenuation * shadow_attenuation * henyey_greenstein(dot(light_rel_vec * inv_d, view_dir), params.phase_g) * omni_lights.data[light_index].volumetric_fog_energy;
+						total_light += light * attenuation * shadow_attenuation * henyey_greenstein(dot(light_rel_vec * inv_d, view_dir), params.phase_g) * fog_energy;
 					}
 				}
 			}
@@ -647,12 +686,15 @@ void main() {
 					merged_mask &= merged_mask - 1u;
 
 					uint light_index = 32 * i + bit;
-
+					float fog_energy = spot_lights.data[light_index].volumetric_fog_energy;
+					if (fog_energy <= 0.001) {
+						continue;
+					}
 					vec3 light_rel_vec = spot_lights.data[light_index].position - view_pos;
 					float d_sq = dot(light_rel_vec, light_rel_vec);
 					float inv_r = spot_lights.data[light_index].inv_radius;
 
-					if (spot_lights.data[light_index].volumetric_fog_energy > 0.001 && d_sq * (inv_r * inv_r) < 1.0) {
+					if (d_sq * (inv_r * inv_r) < 1.0) {
 						float inv_d = d_sq > 1e-12 ? inversesqrt(d_sq) : 0.0;
 						vec3 light_dir_norm = light_rel_vec * inv_d;
 						vec3 spot_dir = spot_lights.data[light_index].direction;
@@ -670,7 +712,8 @@ void main() {
 						vec3 light = spot_lights.data[light_index].color;
 						float shadow_attenuation = 1.0;
 
-						if (spot_lights.data[light_index].shadow_opacity > 0.001) {
+						float shadow_opacity = spot_lights.data[light_index].shadow_opacity;
+						if (shadow_opacity > 0.001) {
 							//has shadow
 							vec4 uv_rect = spot_lights.data[light_index].atlas_rect;
 
@@ -693,10 +736,10 @@ void main() {
 							float occluder_dist = z_nf / max(z_near + clamp(depth, 0.0, 1.0) * z_diff, 1e-6);
 
 							if (occluder_dist < sample_dist) {
-								shadow_attenuation = mix(1.0 - spot_lights.data[light_index].shadow_opacity, 1.0, exp((occluder_dist - sample_dist) * LOCAL_INV_FOG_FADE));
+								shadow_attenuation = mix(1.0 - shadow_opacity, 1.0, exp((occluder_dist - sample_dist) * LOCAL_INV_FOG_FADE));
 							}
 						}
-						total_light += light * attenuation * shadow_attenuation * henyey_greenstein(dot(light_dir_norm, view_dir), params.phase_g) * spot_lights.data[light_index].volumetric_fog_energy;
+						total_light += light * attenuation * shadow_attenuation * henyey_greenstein(dot(light_dir_norm, view_dir), params.phase_g) * fog_energy;
 					}
 				}
 			}
@@ -723,6 +766,10 @@ void main() {
 					merged_mask &= merged_mask - 1u;
 
 					uint light_index = 32 * i + bit;
+					float fog_energy = area_lights.data[light_index].volumetric_fog_energy;
+					if (fog_energy <= 0.001) {
+						continue;
+					}
 					float shadow_attenuation = 1.0;
 
 					vec3 area_width = area_lights.data[light_index].area_width;
@@ -732,7 +779,7 @@ void main() {
 					float w_len_sq = dot(area_width, area_width);
 					float h_len_sq = dot(area_height, area_height);
 
-					if (area_lights.data[light_index].volumetric_fog_energy > 0.001 && w_len_sq > EPSILON && h_len_sq > EPSILON) {
+					if (w_len_sq > EPSILON && h_len_sq > EPSILON) {
 						vec3 light_center = area_lights.data[light_index].position;
 						vec3 light_to_vert = view_pos - light_center;
 						float front_dot = dot(area_direction, light_to_vert);
@@ -781,7 +828,8 @@ void main() {
 							attenuation *= ltc_diffuse * cutoff;
 							vec3 light_color = area_lights.data[light_index].color * texture_color;
 
-							if (area_lights.data[light_index].shadow_opacity > 0.001) {
+							float shadow_opacity = area_lights.data[light_index].shadow_opacity;
+							if (shadow_opacity > 0.001) {
 								//has shadow
 								vec4 uv_rect = area_lights.data[light_index].atlas_rect;
 
@@ -803,18 +851,24 @@ void main() {
 								float depth = texture(sampler2D(shadow_atlas, linear_sampler), pos.xy).r;
 
 								if (pos.z < depth) {
-									shadow_attenuation = mix(1.0 - area_lights.data[light_index].shadow_opacity, 1.0, exp((pos.z - depth) / inv_center_range * INV_FOG_FADE));
+									shadow_attenuation = mix(1.0 - shadow_opacity, 1.0, exp((pos.z - depth) / inv_center_range * INV_FOG_FADE));
 								}
 							}
 							float cos_theta = rel_len_sq > EPSILON ? dot(light_vec, view_dir) : 0.0;
-							total_light += light_color * attenuation * shadow_attenuation * henyey_greenstein(cos_theta, params.phase_g) * area_lights.data[light_index].volumetric_fog_energy;
+							total_light += light_color * attenuation * shadow_attenuation * henyey_greenstein(cos_theta, params.phase_g) * fog_energy;
 						}
 					}
 				}
 			}
 		}
 
+#ifdef ENABLE_DDGI
+		vec3 world_pos = ddgi_world_pos;
+#elif defined(ENABLE_SDFGI)
 		vec3 world_pos = mat3(params.cam_rotation) * view_pos;
+#else
+		vec3 world_pos = params.max_voxel_gi_instances > 0u ? (mat3(params.cam_rotation) * view_pos) : vec3(0.0);
+#endif
 
 		for (uint i = 0; i < params.max_voxel_gi_instances; i++) {
 			vec3 position = (voxel_gi_instances.data[i].xform * vec4(world_pos, 1.0)).xyz;
@@ -915,8 +969,8 @@ void main() {
 	}
 
 	vec4 final_density = vec4(total_light * scattering + emission, total_density);
-	bool is_reprojected_density_invalid = any(isnan(reprojected_density)) || any(isinf(reprojected_density));
-	bool is_final_density_invalid = any(isnan(final_density)) || any(isinf(final_density));
+	bool is_reprojected_density_invalid = vf_has_nonfinite(reprojected_density);
+	bool is_final_density_invalid = vf_has_nonfinite(final_density);
 
 	if (is_final_density_invalid) {
 		final_density = is_reprojected_density_invalid ? vec4(0.0) : reprojected_density;
@@ -926,32 +980,56 @@ void main() {
 	final_density = clamp(final_density, vec4(0.0), vec4(65504.0));
 
 	imageStore(density_map, pos, final_density);
-	if (params.has_fog_volumes) {
 #ifdef NO_IMAGE_ATOMICS
-		density_only_map[lpos * 2u] = 0;
-		density_only_map[lpos * 2u + 1u] = 0;
-		light_only_map[lpos] = 0;
-		emissive_only_map[lpos] = 0;
+	if (pos_density != 0u) {
+		density_only_map[lpos * 2u] = 0u;
+	}
+	if (neg_density != 0u) {
+		density_only_map[lpos * 2u + 1u] = 0u;
+	}
+	if (scattering_u != 0u) {
+		light_only_map[lpos] = 0u;
+	}
+	if (emission_u != 0u) {
+		emissive_only_map[lpos] = 0u;
+	}
 #else
-		if (split_density) {
+	if (split_density) {
+		if (pos_density != 0u) {
 			imageStore(density_only_map, ivec3(pos.xy, pos.z * 2), uvec4(0));
-			imageStore(density_only_map, ivec3(pos.xy, pos.z * 2 + 1), uvec4(0));
-		} else {
-			imageStore(density_only_map, pos, uvec4(0));
 		}
-		if (exact_color) {
+		if (neg_density != 0u) {
+			imageStore(density_only_map, ivec3(pos.xy, pos.z * 2 + 1), uvec4(0));
+		}
+	} else if (local_density != 0u) {
+		imageStore(density_only_map, pos, uvec4(0));
+	}
+	if (exact_color) {
+		if (any(notEqual(exact_light_u, uvec4(0u)))) {
+			ivec3 light_pos = ivec3(pos.xy, pos.z * 4);
 			for (int c = 0; c < 4; c++) {
-				imageStore(light_only_map, ivec3(pos.xy, pos.z * 4 + c), uvec4(0));
+				if (exact_light_u[c] != 0u) {
+					imageStore(light_only_map, light_pos + ivec3(0, 0, c), uvec4(0));
+				}
 			}
+		}
+		if (any(notEqual(exact_emit_u, uvec3(0u)))) {
+			ivec3 emission_pos = ivec3(pos.xy, pos.z * 3);
 			for (int c = 0; c < 3; c++) {
-				imageStore(emissive_only_map, ivec3(pos.xy, pos.z * 3 + c), uvec4(0));
+				if (exact_emit_u[c] != 0u) {
+					imageStore(emissive_only_map, emission_pos + ivec3(0, 0, c), uvec4(0));
+				}
 			}
-		} else {
+		}
+	} else {
+		if (scattering_u != 0u) {
 			imageStore(light_only_map, pos, uvec4(0));
+		}
+		if (emission_u != 0u) {
 			imageStore(emissive_only_map, pos, uvec4(0));
 		}
-#endif
 	}
+#endif
 #endif
 
 #ifdef MODE_FOG
@@ -973,7 +1051,7 @@ void main() {
 	float prev_z = 0.0;
 
 	vec2 column_ndc = (vec2(pos.xy) + 0.5) * fog_cell_size.xy * 2.0 - 1.0;
-	vec2 column_slope = column_ndc * (params.fog_frustum_size_end - params.fog_frustum_size_begin) / params.fog_frustum_end;
+	vec2 column_slope = column_ndc * (params.fog_frustum_size_end - params.fog_frustum_size_begin) * (1.0 / params.fog_frustum_end);
 	float path_scale = sqrt(1.0 + dot(column_slope, column_slope));
 
 	for (int i = 0; i < params.fog_volume_size.z; i++) {
@@ -983,79 +1061,96 @@ void main() {
 		if (fog.a > 0.0) {
 			float d = abs(prev_z - z) * path_scale;
 			float tau = d * fog.a;
-			float transmittance = exp(-tau);
+			float transmittance = exp2(-tau * 1.4426950408889634);
 			vec3 in_scatter = tau > 0.05 ? fog.rgb * ((1.0 - transmittance) / fog.a) : fog.rgb * (d * (1.0 - tau * (0.5 - tau * (1.0 / 6.0 - tau * (1.0 / 24.0)))));
 			fog_accum.rgb += in_scatter * fog_accum.a;
 			fog_accum.a *= transmittance;
 		}
 		prev_z = z;
-		vec4 final_fog = (any(isnan(fog_accum)) || any(isinf(fog_accum))) ? vec4(0.0) : clamp(fog_accum, vec4(0.0), vec4(65504.0));
+		vec4 final_fog = vf_has_nonfinite(fog_accum) ? vec4(0.0) : clamp(fog_accum, vec4(0.0), vec4(65504.0));
 		imageStore(fog_map, fog_pos, final_fog);
 	}
 
 #endif
 
 #ifdef MODE_FILTER
+	ivec3 pos = ivec3(gl_GlobalInvocationID.xyz);
 	ivec3 max_pos = params.fog_volume_size - ivec3(1);
-	int slice_z = min(int(gl_GlobalInvocationID.z), max_pos.z);
-#ifdef FILTER_AXIS_Y
-	ivec2 group_base = ivec2(gl_WorkGroupID.xy) * 8 - ivec2(0, 3);
-	for (uint idx = gl_LocalInvocationIndex; idx < 112u; idx += 64u) {
-		int tx = int(idx & 7u);
-		int ty = int(idx >> 3u);
-		filter_tile[ty][tx] = imageLoad(source_map, ivec3(clamp(group_base + ivec2(tx, ty), ivec2(0), max_pos.xy), slice_z));
+	int axis = params.filter_axis;
+	if (axis == 0 || axis == 1) {
+		ivec3 wg_origin = ivec3(gl_WorkGroupID.xy * 8u, gl_WorkGroupID.z);
+		bool in_z = wg_origin.z < params.fog_volume_size.z;
+		if (in_z) {
+			uint lid = gl_LocalInvocationIndex;
+			for (uint idx = lid; idx < 112u; idx += 64u) {
+				ivec3 sp;
+				if (axis == 0) {
+					int ly = int(idx / 14u);
+					int lx = int(idx - uint(ly) * 14u);
+					sp = ivec3(wg_origin.x + lx - 3, wg_origin.y + ly, wg_origin.z);
+				} else {
+					int ly = int(idx / 8u);
+					int lx = int(idx - uint(ly) * 8u);
+					sp = ivec3(wg_origin.x + lx, wg_origin.y + ly - 3, wg_origin.z);
+				}
+				s_fog_filter[idx] = imageLoad(source_map, clamp(sp, ivec3(0), max_pos));
+			}
+		}
+		memoryBarrierShared();
+		barrier();
+		if (any(greaterThanEqual(pos, params.fog_volume_size))) {
+			return;
+		}
+		int lx = int(gl_LocalInvocationID.x);
+		int ly = int(gl_LocalInvocationID.y);
+		int center = axis == 0 ? (ly * 14 + lx + 3) : ((ly + 3) * 8 + lx);
+		int stride = axis == 0 ? 1 : 8;
+		vec4 accum = s_fog_filter[center] * 0.214607 +
+				(s_fog_filter[center - stride] + s_fog_filter[center + stride]) * 0.189879 +
+				(s_fog_filter[center - stride * 2] + s_fog_filter[center + stride * 2]) * 0.131514 +
+				(s_fog_filter[center - stride * 3] + s_fog_filter[center + stride * 3]) * 0.071303;
+		imageStore(dest_map, pos, accum);
+		return;
 	}
-#else
-	ivec2 group_base = ivec2(gl_WorkGroupID.xy) * 8 - ivec2(3, 0);
-	for (uint idx = gl_LocalInvocationIndex; idx < 112u; idx += 64u) {
-		int tx = int(idx % 14u);
-		int ty = int(idx / 14u);
-		filter_tile[ty][tx] = imageLoad(source_map, ivec3(clamp(group_base + ivec2(tx, ty), ivec2(0), max_pos.xy), slice_z));
+	if (any(greaterThanEqual(pos, params.fog_volume_size))) {
+		return;
 	}
+	ivec3 offset = ivec3(0, 0, 1);
+	vec4 accum = imageLoad(source_map, pos) * 0.214607 +
+			(imageLoad(source_map, clamp(pos - offset, ivec3(0), max_pos)) + imageLoad(source_map, clamp(pos + offset, ivec3(0), max_pos))) * 0.189879 +
+			(imageLoad(source_map, clamp(pos - offset * 2, ivec3(0), max_pos)) + imageLoad(source_map, clamp(pos + offset * 2, ivec3(0), max_pos))) * 0.131514 +
+			(imageLoad(source_map, clamp(pos - offset * 3, ivec3(0), max_pos)) + imageLoad(source_map, clamp(pos + offset * 3, ivec3(0), max_pos))) * 0.071303;
+	imageStore(dest_map, pos, accum);
 #endif
+
+#ifdef MODE_TEMPORAL
+	ivec3 pos = ivec3(gl_GlobalInvocationID.xyz);
+	ivec3 max_pos = params.fog_volume_size - ivec3(1);
+	ivec3 wg_origin = ivec3(gl_WorkGroupID.xy * 8u, gl_WorkGroupID.z);
+	if (wg_origin.z < params.fog_volume_size.z) {
+		int zm = max(wg_origin.z - 1, 0);
+		int zc = wg_origin.z;
+		int zp = min(wg_origin.z + 1, max_pos.z);
+		for (uint idx = gl_LocalInvocationIndex; idx < 100u; idx += 64u) {
+			int ty = int(idx / 10u);
+			int tx = int(idx - uint(ty) * 10u);
+			ivec2 xy = clamp(wg_origin.xy + ivec2(tx - 1, ty - 1), ivec2(0), max_pos.xy);
+			vec4 v0 = imageLoad(source_map, ivec3(xy, zm));
+			vec4 v1 = imageLoad(source_map, ivec3(xy, zc));
+			vec4 v2 = imageLoad(source_map, ivec3(xy, zp));
+			s_fog_min[ty][tx] = min(min(v0, v1), v2);
+			s_fog_max[ty][tx] = max(max(v0, v1), v2);
+		}
+	}
 	memoryBarrierShared();
 	barrier();
-
-	ivec3 pos = ivec3(gl_GlobalInvocationID.xyz);
 	if (any(greaterThanEqual(pos, params.fog_volume_size))) {
 		return;
 	}
 
 	int lx = int(gl_LocalInvocationID.x);
 	int ly = int(gl_LocalInvocationID.y);
-#ifdef FILTER_AXIS_Y
-	vec4 accum = filter_tile[ly + 3][lx] * 0.214607 +
-			(filter_tile[ly + 2][lx] + filter_tile[ly + 4][lx]) * 0.189879 +
-			(filter_tile[ly + 1][lx] + filter_tile[ly + 5][lx]) * 0.131514 +
-			(filter_tile[ly][lx] + filter_tile[ly + 6][lx]) * 0.071303;
-#else
-	vec4 accum = filter_tile[ly][lx + 3] * 0.214607 +
-			(filter_tile[ly][lx + 2] + filter_tile[ly][lx + 4]) * 0.189879 +
-			(filter_tile[ly][lx + 1] + filter_tile[ly][lx + 5]) * 0.131514 +
-			(filter_tile[ly][lx] + filter_tile[ly][lx + 6]) * 0.071303;
-#endif
-	imageStore(dest_map, pos, accum);
-#endif
-
-#ifdef MODE_TEMPORAL
-	ivec3 max_pos = params.fog_volume_size - ivec3(1);
-	ivec3 group_base = ivec3(gl_WorkGroupID.xyz) * 4 - ivec3(1);
-	for (uint idx = gl_LocalInvocationIndex; idx < 216u; idx += 64u) {
-		int tx = int(idx % 6u);
-		int ty = int((idx / 6u) % 6u);
-		int tz = int(idx / 36u);
-		temporal_tile[tz][ty][tx] = imageLoad(source_map, clamp(group_base + ivec3(tx, ty, tz), ivec3(0), max_pos));
-	}
-	memoryBarrierShared();
-	barrier();
-
-	ivec3 pos = ivec3(gl_GlobalInvocationID.xyz);
-	if (any(greaterThanEqual(pos, params.fog_volume_size))) {
-		return;
-	}
-
-	ivec3 local_pos = ivec3(gl_LocalInvocationID.xyz) + ivec3(1);
-	vec4 current = temporal_tile[local_pos.z][local_pos.y][local_pos.x];
+	vec4 current = imageLoad(source_map, pos);
 
 	vec3 fog_unit_pos = vec3(pos) * fog_cell_size + fog_cell_size * 0.5;
 	fog_unit_pos.z = pow(fog_unit_pos.z, params.detail_spread);
@@ -1065,6 +1160,7 @@ void main() {
 	vec3 prev_view = (params.to_prev_view * vec4(view_pos, 1.0)).xyz;
 	prev_view.y = -prev_view.y;
 	prev_view.z /= -params.fog_frustum_end;
+
 	vec4 result = current;
 	if (prev_view.z > 0.0 && prev_view.z < 1.0) {
 		prev_view.xy /= mix(params.fog_frustum_size_begin, params.fog_frustum_size_end, vec2(prev_view.z));
@@ -1072,19 +1168,16 @@ void main() {
 		if (all(greaterThan(prev_view.xy, vec2(0.0))) && all(lessThan(prev_view.xy, vec2(1.0)))) {
 			prev_view.z = pow(prev_view.z, 1.0 / params.detail_spread);
 			vec4 history = textureLod(sampler3D(prev_density_texture, linear_sampler), prev_view, 0.0);
-			if (!any(isnan(history)) && !any(isinf(history))) {
-				vec4 neighborhood_min = current;
-				vec4 neighborhood_max = current;
-				for (int z = -1; z <= 1; z++) {
-					for (int y = -1; y <= 1; y++) {
-						for (int x = -1; x <= 1; x++) {
-							if (x == 0 && y == 0 && z == 0) {
-								continue;
-							}
-							vec4 neighbor = temporal_tile[local_pos.z + z][local_pos.y + y][local_pos.x + x];
-							neighborhood_min = min(neighborhood_min, neighbor);
-							neighborhood_max = max(neighborhood_max, neighbor);
+			if (!vf_has_nonfinite(history)) {
+				vec4 neighborhood_min = s_fog_min[ly + 1][lx + 1];
+				vec4 neighborhood_max = s_fog_max[ly + 1][lx + 1];
+				for (int dy = 0; dy <= 2; dy++) {
+					for (int dx = 0; dx <= 2; dx++) {
+						if (dx == 1 && dy == 1) {
+							continue;
 						}
+						neighborhood_min = min(neighborhood_min, s_fog_min[ly + dy][lx + dx]);
+						neighborhood_max = max(neighborhood_max, s_fog_max[ly + dy][lx + dx]);
 					}
 				}
 				vec4 clamped_history = clamp(history, neighborhood_min, neighborhood_max);
