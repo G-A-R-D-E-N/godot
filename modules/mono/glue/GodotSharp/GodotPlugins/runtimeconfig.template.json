@@ -1,0 +1,7 @@
+{
+  "configProperties": {
+    "System.GC.Server": true,
+    "System.GC.HeapCount": 8,
+    "System.GC.ConserveMemory": 5
+  }
+}
