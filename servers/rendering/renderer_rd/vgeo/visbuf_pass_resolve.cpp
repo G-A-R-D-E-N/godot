@@ -158,7 +158,7 @@ void VisbufPass::resolve_materials(Ref<RenderSceneBuffersRD> p_render_buffers, c
 		output_flags &= ~32u;
 	}
 	if (!own_light_ubo_valid || memcmp(&last_own_light_ubo, &p_own_light.numbers, sizeof(OwnLightUBO)) != 0) {
-		rd->buffer_update(own_light_ubo, 0, sizeof(OwnLightUBO), &p_own_light.numbers);
+		ERR_FAIL_COND(rd->buffer_update(own_light_ubo, 0, sizeof(OwnLightUBO), &p_own_light.numbers) != OK);
 		last_own_light_ubo = p_own_light.numbers;
 		own_light_ubo_valid = true;
 	}

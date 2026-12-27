@@ -1014,8 +1014,13 @@ bool RenderingShaderContainer::compress_code(const uint8_t *p_decompressed_bytes
 
 	*r_compressed_flags = 0;
 
-	LocalVector<uint8_t> zstd_bytes;
 	const int64_t zstd_max_bytes = Compression::get_max_compressed_buffer_size(p_decompressed_size, Compression::MODE_ZSTD);
+	if (zstd_max_bytes > UINT32_MAX) {
+		memcpy(p_compressed_bytes, p_decompressed_bytes, p_decompressed_size);
+		*r_compressed_size = p_decompressed_size;
+		return true;
+	}
+	LocalVector<uint8_t> zstd_bytes;
 	zstd_bytes.resize_uninitialized(uint32_t(zstd_max_bytes));
 
 	const int64_t zstd_size = Compression::compress(zstd_bytes.ptr(), p_decompressed_bytes, p_decompressed_size, Compression::MODE_ZSTD);
