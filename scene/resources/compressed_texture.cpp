@@ -493,11 +493,13 @@ Error CompressedTexture3D::load(const String &p_path) {
 
 	RETURN_IF_ERROR(_load_data(p_path, data, tfmt, tw, th, td, tmm));
 
+	RID new_texture = RS::get_singleton()->texture_3d_create(tfmt, tw, th, td, tmm, data);
+	ERR_FAIL_COND_V_MSG(new_texture.is_null(), ERR_CANT_CREATE, vformat("Failed to create 3D texture for '%s'.", p_path));
+
 	if (texture.is_valid()) {
-		RID new_texture = RS::get_singleton()->texture_3d_create(tfmt, tw, th, td, tmm, data);
 		RS::get_singleton()->texture_replace(texture, new_texture);
 	} else {
-		texture = RS::get_singleton()->texture_3d_create(tfmt, tw, th, td, tmm, data);
+		texture = new_texture;
 	}
 
 	w = tw;

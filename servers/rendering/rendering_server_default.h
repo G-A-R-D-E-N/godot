@@ -227,6 +227,7 @@ public:
 		if (Thread::get_caller_id() == server_thread || RSG::rasterizer->can_create_resources_async()) { \
 			RSG::texture_storage->m_type##_initialize(ret, p1, p2, p3, p4, p5, p6); \
 			if (!RSG::texture_storage->texture_is_initialized(ret)) { \
+				RSG::texture_storage->texture_free_uninitialized(ret); \
 				return RID(); \
 			} \
 		} else { \

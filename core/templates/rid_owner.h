@@ -341,6 +341,73 @@ public:
 		return owned;
 	}
 
+	_FORCE_INLINE_ bool is_initialized(const RID &p_rid) const {
+		if (p_rid == RID()) {
+			return false;
+		}
+
+		if constexpr (THREAD_SAFE) {
+			mutex.lock();
+		}
+
+		uint64_t id = p_rid.get_id();
+		uint32_t idx = uint32_t(id & 0xFFFFFFFF);
+		if (unlikely(idx >= max_alloc)) {
+			if constexpr (THREAD_SAFE) {
+				mutex.unlock();
+			}
+			return false;
+		}
+
+		uint32_t idx_chunk = idx / elements_in_chunk;
+		uint32_t idx_element = idx % elements_in_chunk;
+
+		uint32_t validator = uint32_t(id >> 32);
+
+		bool initialized = chunks[idx_chunk][idx_element].validator == validator;
+
+		if constexpr (THREAD_SAFE) {
+			mutex.unlock();
+		}
+
+		return initialized;
+	}
+
+	_FORCE_INLINE_ void free_uninitialized(const RID &p_rid) {
+		if constexpr (THREAD_SAFE) {
+			mutex.lock();
+		}
+
+		uint64_t id = p_rid.get_id();
+		uint32_t idx = uint32_t(id & 0xFFFFFFFF);
+		if (unlikely(idx >= max_alloc)) {
+			if constexpr (THREAD_SAFE) {
+				mutex.unlock();
+			}
+			ERR_FAIL();
+		}
+
+		uint32_t idx_chunk = idx / elements_in_chunk;
+		uint32_t idx_element = idx % elements_in_chunk;
+
+		uint32_t validator = uint32_t(id >> 32);
+		if (unlikely(chunks[idx_chunk][idx_element].validator != (validator | 0x80000000))) {
+			if constexpr (THREAD_SAFE) {
+				mutex.unlock();
+			}
+			ERR_FAIL_MSG("Attempted to free an initialized or invalid RID as uninitialized");
+		}
+
+		chunks[idx_chunk][idx_element].validator = 0xFFFFFFFF; // go invalid
+
+		alloc_count--;
+		free_list_chunks[alloc_count / elements_in_chunk][alloc_count % elements_in_chunk] = idx;
+
+		if constexpr (THREAD_SAFE) {
+			mutex.unlock();
+		}
+	}
+
 	_FORCE_INLINE_ void free(const RID &p_rid) {
 		if constexpr (THREAD_SAFE) {
 			mutex.lock();
@@ -561,6 +628,14 @@ public:
 
 	_FORCE_INLINE_ bool owns(const RID &p_rid) const {
 		return alloc.owns(p_rid);
+	}
+
+	_FORCE_INLINE_ bool is_initialized(const RID &p_rid) const {
+		return alloc.is_initialized(p_rid);
+	}
+
+	_FORCE_INLINE_ void free_uninitialized(const RID &p_rid) {
+		alloc.free_uninitialized(p_rid);
 	}
 
 	_FORCE_INLINE_ void free(const RID &p_rid) {

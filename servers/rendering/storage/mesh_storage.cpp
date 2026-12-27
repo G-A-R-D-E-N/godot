@@ -57,6 +57,9 @@ void RendererMeshStorage::multimesh_allocate_data(RID p_multimesh, int p_instanc
 
 	if (mmi) {
 		ERR_FAIL_COND(p_instances < 0);
+		if (mmi->_num_instances == p_instances && mmi->_transform_format == p_transform_format && mmi->_use_colors == p_use_colors && mmi->_use_custom_data == p_use_custom_data && mmi->_use_indirect == p_use_indirect) {
+			return;
+		}
 		vf_size_xform = p_transform_format == RSE::MULTIMESH_TRANSFORM_2D ? 8 : 12;
 		vf_size_color = p_use_colors ? 4 : 0;
 		vf_size_data = p_use_custom_data ? 4 : 0;
@@ -74,12 +77,13 @@ void RendererMeshStorage::multimesh_allocate_data(RID p_multimesh, int p_instanc
 		new_interpolated.fill(0.0f);
 	}
 
-	_multimesh_allocate_data(p_multimesh, p_instances, p_transform_format, p_use_colors, p_use_custom_data, p_use_indirect);
+	const bool allocated = _multimesh_allocate_data_checked(p_multimesh, p_instances, p_transform_format, p_use_colors, p_use_custom_data, p_use_indirect);
 
-	if (mmi && _multimesh_get_instance_count(p_multimesh) == p_instances) {
+	if (mmi && allocated) {
 		mmi->_transform_format = p_transform_format;
 		mmi->_use_colors = p_use_colors;
 		mmi->_use_custom_data = p_use_custom_data;
+		mmi->_use_indirect = p_use_indirect;
 		mmi->_num_instances = p_instances;
 
 		mmi->_vf_size_xform = int(vf_size_xform);

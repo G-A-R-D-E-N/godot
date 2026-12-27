@@ -109,6 +109,7 @@ public:
 		RSE::MultimeshTransformFormat _transform_format = RSE::MULTIMESH_TRANSFORM_3D;
 		bool _use_colors = false;
 		bool _use_custom_data = false;
+		bool _use_indirect = false;
 
 		// The stride of the buffer in floats.
 		int _stride = 0;
@@ -177,6 +178,10 @@ public:
 	virtual void _multimesh_free(RID p_rid) = 0;
 
 	virtual void _multimesh_allocate_data(RID p_multimesh, int p_instances, RSE::MultimeshTransformFormat p_transform_format, bool p_use_colors = false, bool p_use_custom_data = false, bool p_use_indirect = false) = 0;
+	virtual bool _multimesh_allocate_data_checked(RID p_multimesh, int p_instances, RSE::MultimeshTransformFormat p_transform_format, bool p_use_colors = false, bool p_use_custom_data = false, bool p_use_indirect = false) {
+		_multimesh_allocate_data(p_multimesh, p_instances, p_transform_format, p_use_colors, p_use_custom_data, p_use_indirect);
+		return _multimesh_get_instance_count(p_multimesh) == p_instances;
+	}
 
 	virtual int _multimesh_get_instance_count(RID p_multimesh) const = 0;
 
