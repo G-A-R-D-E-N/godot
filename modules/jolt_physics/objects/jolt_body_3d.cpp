@@ -44,6 +44,8 @@
 
 #include "servers/physics_3d/physics_server_3d_constants.h"
 
+#include <utility>
+
 JPH::BroadPhaseLayer JoltBody3D::_get_broad_phase_layer() const {
 	switch (mode) {
 		case PS3DE::BODY_MODE_STATIC: {
@@ -402,8 +404,7 @@ void JoltBody3D::_destroy_joint_constraints() {
 }
 
 void JoltBody3D::_detach_joints() {
-	LocalVector<JoltJoint3D *> joints_to_detach = joints;
-	joints.clear();
+	LocalVector<JoltJoint3D *> joints_to_detach = std::move(joints);
 
 	for (JoltJoint3D *joint : joints_to_detach) {
 		joint->detach_bodies();
