@@ -40,20 +40,21 @@
 #define TEST_MOTION_MARGIN_MIN_VALUE 0.0001
 #define TEST_MOTION_MIN_CONTACT_DEPTH_FACTOR 0.05
 
-_FORCE_INLINE_ static bool _can_collide_with(GodotCollisionObject3D *p_object, uint32_t p_collision_mask, bool p_collide_with_bodies, bool p_collide_with_areas) {
+_FORCE_INLINE_ static bool _can_collide_with(const GodotCollisionObject3D *p_object, uint32_t p_collision_mask, bool p_collide_with_bodies, bool p_collide_with_areas) {
 	if (!(p_object->get_collision_layer() & p_collision_mask)) {
 		return false;
 	}
 
-	if (p_object->get_type() == GodotCollisionObject3D::TYPE_AREA && !p_collide_with_areas) {
+	const GodotCollisionObject3D::Type type = p_object->get_type();
+	if (type == GodotCollisionObject3D::TYPE_AREA && !p_collide_with_areas) {
 		return false;
 	}
 
-	if (p_object->get_type() == GodotCollisionObject3D::TYPE_BODY && !p_collide_with_bodies) {
+	if (type == GodotCollisionObject3D::TYPE_BODY && !p_collide_with_bodies) {
 		return false;
 	}
 
-	if (p_object->get_type() == GodotCollisionObject3D::TYPE_SOFT_BODY && !p_collide_with_bodies) {
+	if (type == GodotCollisionObject3D::TYPE_SOFT_BODY && !p_collide_with_bodies) {
 		return false;
 	}
 
@@ -67,26 +68,27 @@ int GodotPhysicsDirectSpaceState3D::intersect_point(const PS3DT::PointParameters
 
 	//Transform3D ai = p_xform.affine_inverse();
 
+	const bool has_exclude = !p_parameters.exclude.is_empty();
+
 	for (int i = 0; i < amount; i++) {
 		if (cc >= p_result_max) {
 			break;
 		}
 
-		if (!_can_collide_with(space->intersection_query_results[i], p_parameters.collision_mask, p_parameters.collide_with_bodies, p_parameters.collide_with_areas)) {
+		const GodotCollisionObject3D *col_obj = space->intersection_query_results[i];
+		if (!_can_collide_with(col_obj, p_parameters.collision_mask, p_parameters.collide_with_bodies, p_parameters.collide_with_areas)) {
 			continue;
 		}
 
 		//area can't be picked by ray (default)
 
-		if (p_parameters.exclude.has(space->intersection_query_results[i]->get_self())) {
+		if (has_exclude && p_parameters.exclude.has(col_obj->get_self())) {
 			continue;
 		}
 
-		const GodotCollisionObject3D *col_obj = space->intersection_query_results[i];
 		int shape_idx = space->intersection_query_subindex_results[i];
 
-		Transform3D inv_xform = col_obj->get_transform() * col_obj->get_shape_transform(shape_idx);
-		inv_xform.affine_invert();
+		Transform3D inv_xform = col_obj->get_shape_inv_transform(shape_idx) * col_obj->get_inv_transform();
 
 		if (!col_obj->get_shape(shape_idx)->intersect_point(inv_xform.xform(p_parameters.position))) {
 			continue;
@@ -122,20 +124,21 @@ bool GodotPhysicsDirectSpaceState3D::intersect_ray(const PS3DT::RayParameters &p
 	const GodotCollisionObject3D *res_obj = nullptr;
 	real_t min_d = 1e10;
 
+	const bool has_exclude = !p_parameters.exclude.is_empty();
+
 	for (int i = 0; i < amount; i++) {
-		if (!_can_collide_with(space->intersection_query_results[i], p_parameters.collision_mask, p_parameters.collide_with_bodies, p_parameters.collide_with_areas)) {
-			continue;
-		}
-
-		if (p_parameters.pick_ray && !(space->intersection_query_results[i]->is_ray_pickable())) {
-			continue;
-		}
-
-		if (p_parameters.exclude.has(space->intersection_query_results[i]->get_self())) {
-			continue;
-		}
-
 		const GodotCollisionObject3D *col_obj = space->intersection_query_results[i];
+		if (!_can_collide_with(col_obj, p_parameters.collision_mask, p_parameters.collide_with_bodies, p_parameters.collide_with_areas)) {
+			continue;
+		}
+
+		if (p_parameters.pick_ray && !col_obj->is_ray_pickable()) {
+			continue;
+		}
+
+		if (has_exclude && p_parameters.exclude.has(col_obj->get_self())) {
+			continue;
+		}
 
 		int shape_idx = space->intersection_query_subindex_results[i];
 		Transform3D inv_xform = col_obj->get_shape_inv_transform(shape_idx) * col_obj->get_inv_transform();
@@ -213,22 +216,24 @@ int GodotPhysicsDirectSpaceState3D::intersect_shape(const PS3DT::ShapeParameters
 
 	//Transform3D ai = p_xform.affine_inverse();
 
+	const bool has_exclude = !p_parameters.exclude.is_empty();
+
 	for (int i = 0; i < amount; i++) {
 		if (cc >= p_result_max) {
 			break;
 		}
 
-		if (!_can_collide_with(space->intersection_query_results[i], p_parameters.collision_mask, p_parameters.collide_with_bodies, p_parameters.collide_with_areas)) {
+		const GodotCollisionObject3D *col_obj = space->intersection_query_results[i];
+		if (!_can_collide_with(col_obj, p_parameters.collision_mask, p_parameters.collide_with_bodies, p_parameters.collide_with_areas)) {
 			continue;
 		}
 
 		//area can't be picked by ray (default)
 
-		if (p_parameters.exclude.has(space->intersection_query_results[i]->get_self())) {
+		if (has_exclude && p_parameters.exclude.has(col_obj->get_self())) {
 			continue;
 		}
 
-		const GodotCollisionObject3D *col_obj = space->intersection_query_results[i];
 		int shape_idx = space->intersection_query_subindex_results[i];
 
 		if (!GodotCollisionSolver3D::solve_static(shape, p_parameters.transform, col_obj->get_shape(shape_idx), col_obj->get_transform() * col_obj->get_shape_transform(shape_idx), nullptr, nullptr, nullptr, p_parameters.margin, 0)) {
@@ -261,41 +266,44 @@ bool GodotPhysicsDirectSpaceState3D::cast_motion(const PS3DT::ShapeParameters &p
 	real_t best_unsafe = 1;
 
 	Transform3D xform_inv = p_parameters.transform.affine_inverse();
+	const Vector3 local_motion = xform_inv.basis.xform(p_parameters.motion);
 	GodotMotionShape3D mshape;
 	mshape.shape = shape;
-	mshape.motion = xform_inv.basis.xform(p_parameters.motion);
+	mshape.motion = local_motion;
 
 	bool best_first = true;
 
 	Vector3 motion_normal = p_parameters.motion.normalized();
 
 	Vector3 closest_A, closest_B;
+	const bool has_exclude = !p_parameters.exclude.is_empty();
 
 	for (int i = 0; i < amount; i++) {
-		if (!_can_collide_with(space->intersection_query_results[i], p_parameters.collision_mask, p_parameters.collide_with_bodies, p_parameters.collide_with_areas)) {
+		const GodotCollisionObject3D *col_obj = space->intersection_query_results[i];
+		if (!_can_collide_with(col_obj, p_parameters.collision_mask, p_parameters.collide_with_bodies, p_parameters.collide_with_areas)) {
 			continue;
 		}
 
-		if (p_parameters.exclude.has(space->intersection_query_results[i]->get_self())) {
+		if (has_exclude && p_parameters.exclude.has(col_obj->get_self())) {
 			continue; //ignore excluded
 		}
 
-		const GodotCollisionObject3D *col_obj = space->intersection_query_results[i];
 		int shape_idx = space->intersection_query_subindex_results[i];
+		const GodotShape3D *col_shape = col_obj->get_shape(shape_idx);
 
 		Vector3 point_A, point_B;
 		Vector3 sep_axis = motion_normal;
 
 		Transform3D col_obj_xform = col_obj->get_transform() * col_obj->get_shape_transform(shape_idx);
 		//test initial overlap, does it collide if going all the way?
-		if (GodotCollisionSolver3D::solve_distance(&mshape, p_parameters.transform, col_obj->get_shape(shape_idx), col_obj_xform, point_A, point_B, aabb, &sep_axis)) {
+		if (GodotCollisionSolver3D::solve_distance(&mshape, p_parameters.transform, col_shape, col_obj_xform, point_A, point_B, aabb, &sep_axis)) {
 			continue;
 		}
 
 		//test initial overlap, ignore objects it's inside of.
 		sep_axis = motion_normal;
 
-		if (!GodotCollisionSolver3D::solve_distance(shape, p_parameters.transform, col_obj->get_shape(shape_idx), col_obj_xform, point_A, point_B, aabb, &sep_axis)) {
+		if (!GodotCollisionSolver3D::solve_distance(shape, p_parameters.transform, col_shape, col_obj_xform, point_A, point_B, aabb, &sep_axis)) {
 			continue;
 		}
 
@@ -306,11 +314,11 @@ bool GodotPhysicsDirectSpaceState3D::cast_motion(const PS3DT::ShapeParameters &p
 		for (int j = 0; j < 8; j++) { //steps should be customizable..
 			real_t fraction = low + (hi - low) * fraction_coeff;
 
-			mshape.motion = xform_inv.basis.xform(p_parameters.motion * fraction);
+			mshape.motion = local_motion * fraction;
 
 			Vector3 lA, lB;
 			Vector3 sep = motion_normal; //important optimization for this to work fast enough
-			bool collided = !GodotCollisionSolver3D::solve_distance(&mshape, p_parameters.transform, col_obj->get_shape(shape_idx), col_obj_xform, lA, lB, aabb, &sep);
+			bool collided = !GodotCollisionSolver3D::solve_distance(&mshape, p_parameters.transform, col_shape, col_obj_xform, lA, lB, aabb, &sep);
 
 			if (collided) {
 				hi = fraction;
@@ -390,14 +398,15 @@ bool GodotPhysicsDirectSpaceState3D::collide_shape(const PS3DT::ShapeParameters 
 
 	GodotPhysicsServer3D::CollCbkData *cbkptr = &cbk;
 
+	const bool has_exclude = !p_parameters.exclude.is_empty();
+
 	for (int i = 0; i < amount; i++) {
-		if (!_can_collide_with(space->intersection_query_results[i], p_parameters.collision_mask, p_parameters.collide_with_bodies, p_parameters.collide_with_areas)) {
+		const GodotCollisionObject3D *col_obj = space->intersection_query_results[i];
+		if (!_can_collide_with(col_obj, p_parameters.collision_mask, p_parameters.collide_with_bodies, p_parameters.collide_with_areas)) {
 			continue;
 		}
 
-		const GodotCollisionObject3D *col_obj = space->intersection_query_results[i];
-
-		if (p_parameters.exclude.has(col_obj->get_self())) {
+		if (has_exclude && p_parameters.exclude.has(col_obj->get_self())) {
 			continue;
 		}
 
@@ -514,14 +523,15 @@ bool GodotPhysicsDirectSpaceState3D::rest_info(const PS3DT::ShapeParameters &p_p
 	real_t min_contact_depth = margin * TEST_MOTION_MIN_CONTACT_DEPTH_FACTOR;
 	rcd.min_allowed_depth = MIN(motion_length, min_contact_depth);
 
+	const bool has_exclude = !p_parameters.exclude.is_empty();
+
 	for (int i = 0; i < amount; i++) {
-		if (!_can_collide_with(space->intersection_query_results[i], p_parameters.collision_mask, p_parameters.collide_with_bodies, p_parameters.collide_with_areas)) {
+		const GodotCollisionObject3D *col_obj = space->intersection_query_results[i];
+		if (!_can_collide_with(col_obj, p_parameters.collision_mask, p_parameters.collide_with_bodies, p_parameters.collide_with_areas)) {
 			continue;
 		}
 
-		const GodotCollisionObject3D *col_obj = space->intersection_query_results[i];
-
-		if (p_parameters.exclude.has(col_obj->get_self())) {
+		if (has_exclude && p_parameters.exclude.has(col_obj->get_self())) {
 			continue;
 		}
 
@@ -565,25 +575,30 @@ Vector3 GodotPhysicsDirectSpaceState3D::get_closest_point_to_object_volume(RID p
 
 	ERR_FAIL_COND_V(obj->get_space() != space, Vector3());
 
-	real_t min_distance = 1e20;
+	double min_distance_sq = 1e40;
 	Vector3 min_point;
 
 	bool shapes_found = false;
+	const int shape_count = obj->get_shape_count();
+	const Transform3D &obj_xform = obj->get_transform();
+	const Transform3D &obj_inv_xform = obj->get_inv_transform();
 
-	for (int i = 0; i < obj->get_shape_count(); i++) {
+	for (int i = 0; i < shape_count; i++) {
 		if (obj->is_shape_disabled(i)) {
 			continue;
 		}
 
-		Transform3D shape_xform = obj->get_transform() * obj->get_shape_transform(i);
+		Transform3D shape_xform = obj_xform * obj->get_shape_transform(i);
+		Transform3D shape_inv_xform = obj->get_shape_inv_transform(i) * obj_inv_xform;
 		GodotShape3D *shape = obj->get_shape(i);
 
-		Vector3 point = shape->get_closest_point_to(shape_xform.affine_inverse().xform(p_point));
+		Vector3 point = shape->get_closest_point_to(shape_inv_xform.xform(p_point));
 		point = shape_xform.xform(point);
 
-		real_t dist = point.distance_to(p_point);
-		if (dist < min_distance) {
-			min_distance = dist;
+		const Vector3 diff = point - p_point;
+		const double dist_sq = double(diff.x) * double(diff.x) + double(diff.y) * double(diff.y) + double(diff.z) * double(diff.z);
+		if (dist_sq < min_distance_sq) {
+			min_distance_sq = dist_sq;
 			min_point = point;
 		}
 		shapes_found = true;
@@ -605,19 +620,26 @@ GodotPhysicsDirectSpaceState3D::GodotPhysicsDirectSpaceState3D() {
 int GodotSpace3D::_cull_aabb_for_body(GodotBody3D *p_body, const AABB &p_aabb) {
 	int amount = broadphase->cull_aabb(p_aabb, intersection_query_results, INTERSECTION_QUERY_MAX, intersection_query_subindex_results);
 
+	const RID body_rid = p_body->get_self();
+
 	for (int i = 0; i < amount; i++) {
 		bool keep = true;
+		GodotCollisionObject3D *obj = intersection_query_results[i];
 
-		if (intersection_query_results[i] == p_body) {
+		if (obj == p_body) {
 			keep = false;
-		} else if (intersection_query_results[i]->get_type() == GodotCollisionObject3D::TYPE_AREA) {
-			keep = false;
-		} else if (intersection_query_results[i]->get_type() == GodotCollisionObject3D::TYPE_SOFT_BODY) {
-			keep = false;
-		} else if (!p_body->collides_with(static_cast<GodotBody3D *>(intersection_query_results[i]))) {
-			keep = false;
-		} else if (static_cast<GodotBody3D *>(intersection_query_results[i])->has_exception(p_body->get_self()) || p_body->has_exception(intersection_query_results[i]->get_self())) {
-			keep = false;
+		} else {
+			const GodotCollisionObject3D::Type type = obj->get_type();
+			if (type == GodotCollisionObject3D::TYPE_AREA || type == GodotCollisionObject3D::TYPE_SOFT_BODY) {
+				keep = false;
+			} else {
+				GodotBody3D *body = static_cast<GodotBody3D *>(obj);
+				if (!p_body->collides_with(body)) {
+					keep = false;
+				} else if (body->has_exception(body_rid) || p_body->has_exception(obj->get_self())) {
+					keep = false;
+				}
+			}
 		}
 
 		if (!keep) {
@@ -650,8 +672,11 @@ bool GodotSpace3D::test_body_motion(GodotBody3D *p_body, const PS3DT::MotionPara
 
 	AABB body_aabb;
 	bool shapes_found = false;
+	const int shape_count = p_body->get_shape_count();
+	const bool has_exclude_bodies = !p_parameters.exclude_bodies.is_empty();
+	const bool has_exclude_objects = !p_parameters.exclude_objects.is_empty();
 
-	for (int i = 0; i < p_body->get_shape_count(); i++) {
+	for (int i = 0; i < shape_count; i++) {
 		if (p_body->is_shape_disabled(i)) {
 			continue;
 		}
@@ -709,7 +734,7 @@ bool GodotSpace3D::test_body_motion(GodotBody3D *p_body, const PS3DT::MotionPara
 
 			int amount = _cull_aabb_for_body(p_body, body_aabb);
 
-			for (int j = 0; j < p_body->get_shape_count(); j++) {
+			for (int j = 0; j < shape_count; j++) {
 				if (p_body->is_shape_disabled(j)) {
 					continue;
 				}
@@ -719,10 +744,10 @@ bool GodotSpace3D::test_body_motion(GodotBody3D *p_body, const PS3DT::MotionPara
 
 				for (int i = 0; i < amount; i++) {
 					const GodotCollisionObject3D *col_obj = intersection_query_results[i];
-					if (p_parameters.exclude_bodies.has(col_obj->get_self())) {
+					if (has_exclude_bodies && p_parameters.exclude_bodies.has(col_obj->get_self())) {
 						continue;
 					}
-					if (p_parameters.exclude_objects.has(col_obj->get_instance_id())) {
+					if (has_exclude_objects && p_parameters.exclude_objects.has(col_obj->get_instance_id())) {
 						continue;
 					}
 
@@ -793,7 +818,7 @@ bool GodotSpace3D::test_body_motion(GodotBody3D *p_body, const PS3DT::MotionPara
 
 		int amount = _cull_aabb_for_body(p_body, motion_aabb);
 
-		for (int j = 0; j < p_body->get_shape_count(); j++) {
+		for (int j = 0; j < shape_count; j++) {
 			if (p_body->is_shape_disabled(j)) {
 				continue;
 			}
@@ -812,9 +837,10 @@ bool GodotSpace3D::test_body_motion(GodotBody3D *p_body, const PS3DT::MotionPara
 			Transform3D body_shape_xform = body_transform * p_body->get_shape_transform(j);
 
 			Transform3D body_shape_xform_inv = body_shape_xform.affine_inverse();
+			const Vector3 local_motion = body_shape_xform_inv.basis.xform(p_parameters.motion);
 			GodotMotionShape3D mshape;
 			mshape.shape = body_shape;
-			mshape.motion = body_shape_xform_inv.basis.xform(p_parameters.motion);
+			mshape.motion = local_motion;
 
 			bool stuck = false;
 
@@ -823,14 +849,15 @@ bool GodotSpace3D::test_body_motion(GodotBody3D *p_body, const PS3DT::MotionPara
 
 			for (int i = 0; i < amount; i++) {
 				const GodotCollisionObject3D *col_obj = intersection_query_results[i];
-				if (p_parameters.exclude_bodies.has(col_obj->get_self())) {
+				if (has_exclude_bodies && p_parameters.exclude_bodies.has(col_obj->get_self())) {
 					continue;
 				}
-				if (p_parameters.exclude_objects.has(col_obj->get_instance_id())) {
+				if (has_exclude_objects && p_parameters.exclude_objects.has(col_obj->get_instance_id())) {
 					continue;
 				}
 
 				int shape_idx = intersection_query_subindex_results[i];
+				const GodotShape3D *col_shape = col_obj->get_shape(shape_idx);
 
 				//test initial overlap, does it collide if going all the way?
 				Vector3 point_A, point_B;
@@ -838,12 +865,12 @@ bool GodotSpace3D::test_body_motion(GodotBody3D *p_body, const PS3DT::MotionPara
 
 				Transform3D col_obj_xform = col_obj->get_transform() * col_obj->get_shape_transform(shape_idx);
 				//test initial overlap, does it collide if going all the way?
-				if (GodotCollisionSolver3D::solve_distance(&mshape, body_shape_xform, col_obj->get_shape(shape_idx), col_obj_xform, point_A, point_B, motion_aabb, &sep_axis)) {
+				if (GodotCollisionSolver3D::solve_distance(&mshape, body_shape_xform, col_shape, col_obj_xform, point_A, point_B, motion_aabb, &sep_axis)) {
 					continue;
 				}
 				sep_axis = motion_normal;
 
-				if (!GodotCollisionSolver3D::solve_distance(body_shape, body_shape_xform, col_obj->get_shape(shape_idx), col_obj_xform, point_A, point_B, motion_aabb, &sep_axis)) {
+				if (!GodotCollisionSolver3D::solve_distance(body_shape, body_shape_xform, col_shape, col_obj_xform, point_A, point_B, motion_aabb, &sep_axis)) {
 					stuck = true;
 					break;
 				}
@@ -855,11 +882,11 @@ bool GodotSpace3D::test_body_motion(GodotBody3D *p_body, const PS3DT::MotionPara
 				for (int k = 0; k < 8; k++) { //steps should be customizable..
 					real_t fraction = low + (hi - low) * fraction_coeff;
 
-					mshape.motion = body_shape_xform_inv.basis.xform(p_parameters.motion * fraction);
+					mshape.motion = local_motion * fraction;
 
 					Vector3 lA, lB;
 					Vector3 sep = motion_normal; //important optimization for this to work fast enough
-					bool collided = !GodotCollisionSolver3D::solve_distance(&mshape, body_shape_xform, col_obj->get_shape(shape_idx), col_obj_xform, lA, lB, motion_aabb, &sep);
+					bool collided = !GodotCollisionSolver3D::solve_distance(&mshape, body_shape_xform, col_shape, col_obj_xform, lA, lB, motion_aabb, &sep);
 
 					if (collided) {
 						hi = fraction;
@@ -934,7 +961,7 @@ bool GodotSpace3D::test_body_motion(GodotBody3D *p_body, const PS3DT::MotionPara
 		int amount = _cull_aabb_for_body(p_body, body_aabb);
 
 		int from_shape = best_shape != -1 ? best_shape : 0;
-		int to_shape = best_shape != -1 ? best_shape + 1 : p_body->get_shape_count();
+		int to_shape = best_shape != -1 ? best_shape + 1 : shape_count;
 
 		for (int j = from_shape; j < to_shape; j++) {
 			if (p_body->is_shape_disabled(j)) {
@@ -946,10 +973,10 @@ bool GodotSpace3D::test_body_motion(GodotBody3D *p_body, const PS3DT::MotionPara
 
 			for (int i = 0; i < amount; i++) {
 				const GodotCollisionObject3D *col_obj = intersection_query_results[i];
-				if (p_parameters.exclude_bodies.has(col_obj->get_self())) {
+				if (has_exclude_bodies && p_parameters.exclude_bodies.has(col_obj->get_self())) {
 					continue;
 				}
-				if (p_parameters.exclude_objects.has(col_obj->get_instance_id())) {
+				if (has_exclude_objects && p_parameters.exclude_objects.has(col_obj->get_instance_id())) {
 					continue;
 				}
 
@@ -983,12 +1010,14 @@ bool GodotSpace3D::test_body_motion(GodotBody3D *p_body, const PS3DT::MotionPara
 					const GodotBody3D *body = static_cast<const GodotBody3D *>(result.object);
 
 					Vector3 rel_vec = result.contact - (body->get_transform().origin + body->get_center_of_mass());
-					collision.collider_velocity = body->get_linear_velocity() + (body->get_angular_velocity()).cross(rel_vec);
-					collision.collider_angular_velocity = body->get_angular_velocity();
+					const Vector3 ang_vel = body->get_angular_velocity();
+					collision.collider_velocity = body->get_linear_velocity() + ang_vel.cross(rel_vec);
+					collision.collider_angular_velocity = ang_vel;
 				}
 
-				r_result->travel = safe * p_parameters.motion;
-				r_result->remainder = p_parameters.motion - safe * p_parameters.motion;
+				const Vector3 travel = safe * p_parameters.motion;
+				r_result->travel = travel;
+				r_result->remainder = p_parameters.motion - travel;
 				r_result->travel += (body_transform.get_origin() - p_parameters.from.get_origin());
 
 				r_result->collision_safe_fraction = safe;
