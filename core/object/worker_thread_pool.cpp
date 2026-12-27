@@ -149,8 +149,12 @@ void WorkerThreadPool::_process_task(Task *p_task) {
 
 		if (finished_users == max_users) {
 			// Get rid of the group, because nobody else is using it.
-			MutexLock task_lock(task_mutex);
-			group_allocator.free(p_task->group);
+			Callable finished_callable;
+			SWAP(finished_callable, p_task->group->callable);
+			{
+				MutexLock task_lock(task_mutex);
+				group_allocator.free(p_task->group);
+			}
 		}
 
 		// For groups, tasks get rid of themselves.
@@ -881,6 +885,8 @@ WorkerThreadPool::GroupID WorkerThreadPool::_add_group_task(const Callable &p_ca
 	ERR_FAIL_COND_V(p_elements < 0, INVALID_TASK_ID);
 	if (p_tasks < 0) {
 		p_tasks = MAX(1u, threads.size());
+	} else if (p_tasks == 0 && p_elements > 0) {
+		p_tasks = 1;
 	}
 
 	if (p_elements == 0 && p_template_userdata) {
@@ -998,40 +1004,42 @@ void WorkerThreadPool::wait_for_group_task_completion(GroupID p_group, bool p_pr
 
 void WorkerThreadPool::wait_for_group_task_completion_without_help(GroupID p_group, bool p_progress_main_thread) {
 #ifdef THREADS_ENABLED
-	task_mutex.lock();
-	Group **groupp = groups.getptr(p_group);
-	task_mutex.unlock();
-	if (!groupp) {
-		ERR_FAIL_MSG("Invalid Group ID.");
-	}
-
+	Group *group = nullptr;
 	{
-		Group *group = *groupp;
-
-		if (this == singleton) {
-			_unlock_unlockable_mutexes();
+		MutexLock task_lock(task_mutex);
+		Group **groupp = groups.getptr(p_group);
+		if (!groupp) {
+			ERR_FAIL_MSG("Invalid Group ID.");
 		}
-		_wait_for_semaphore(group->done_semaphore, p_progress_main_thread);
-		if (this == singleton) {
-			_lock_unlockable_mutexes();
-		}
-
-		uint32_t max_users = group->tasks_used + 1; // Add 1 because the thread waiting for it is also user. Read before to avoid another thread freeing task after increment.
-		uint32_t finished_users = group->finished.increment(); // fetch happens before inc, so increment later.
-
-		if (finished_users == max_users) {
-			// All tasks using this group are gone (finished before the group), so clear the group too.
-			Callable finished_callable;
-			SWAP(finished_callable, group->callable);
-			{
-				MutexLock task_lock(task_mutex);
-				group_allocator.free(group);
-			}
-		}
+		group = *groupp;
 	}
 
-	MutexLock task_lock(task_mutex); // This mutex is needed when Physics 2D and/or 3D is selected to run on a separate thread.
-	groups.erase(p_group);
+	if (this == singleton) {
+		_unlock_unlockable_mutexes();
+	}
+	_wait_for_semaphore(group->done_semaphore, p_progress_main_thread);
+	if (this == singleton) {
+		_lock_unlockable_mutexes();
+	}
+
+	uint32_t max_users = group->tasks_used + 1; // Add 1 because the thread waiting for it is also user. Read before to avoid another thread freeing task after increment.
+	uint32_t finished_users = 0;
+	{
+		// Erase from groups before relinquishing waiter ownership so neither this thread nor a worker can free `group` while `groups` still holds it.
+		MutexLock task_lock(task_mutex); // This mutex is needed when Physics 2D and/or 3D is selected to run on a separate thread.
+		groups.erase(p_group);
+		finished_users = group->finished.increment(); // fetch happens before inc, so increment later.
+	}
+
+	if (finished_users == max_users) {
+		// All tasks using this group are gone (finished before the group), so clear the group too.
+		Callable finished_callable;
+		SWAP(finished_callable, group->callable);
+		{
+			MutexLock task_lock(task_mutex);
+			group_allocator.free(group);
+		}
+	}
 #endif
 }
 
