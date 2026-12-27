@@ -565,6 +565,7 @@ private:
 		MultiUmaBuffer<1u> instance_buffer[RENDER_LIST_MAX] = { MultiUmaBuffer<1u>("RENDER_LIST_OPAQUE"), MultiUmaBuffer<1u>("RENDER_LIST_MOTION"), MultiUmaBuffer<1u>("RENDER_LIST_FADE"), MultiUmaBuffer<1u>("RENDER_LIST_ALPHA"), MultiUmaBuffer<1u>("RENDER_LIST_SECONDARY") };
 		InstanceData *curr_gpu_ptr[RENDER_LIST_MAX] = {};
 		LocalVector<InstanceData> kept_instance_data;
+		LocalVector<InstanceData> secondary_instance_mirror;
 
 		LightmapCaptureData *lightmap_captures = nullptr;
 		uint32_t max_lightmap_captures;
@@ -760,6 +761,7 @@ private:
 	static constexpr uint32_t MAX_PREPARED_TASKS = 4;
 	WorkerThreadPool::TaskID prepared_tasks[MAX_PREPARED_TASKS] = {};
 	uint32_t prepared_task_count = 0;
+	std::atomic<uint32_t> prepared_list_active_workers = { 0 };
 	uint64_t instance_count_changes = 0;
 	void _start_prepared_lists();
 	void _move_skin_to_end(bool p_move_in_motion_list, bool p_only_mark = false);
@@ -1420,7 +1422,7 @@ protected:
 	bool _clusters_can_give_mirror(const RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_rb) const;
 	void _prepare_late_mirror(Ref<RenderSceneBuffersRD> p_rb, Ref<RenderBufferDataForwardClustered> p_rb_data);
 	void _draw_late_mirror(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_rb, Ref<RenderBufferDataForwardClustered> p_rb_data);
-	void _write_visbuf_normals(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_rb, Ref<RenderBufferDataForwardClustered> p_rb_data, uint32_t p_uniform_buffer_index);
+	void _write_visbuf_normals(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_rb, Ref<RenderBufferDataForwardClustered> p_rb_data, uint32_t p_uniform_buffer_index, bool p_force = false);
 	void _execute_visbuf_resolve(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_rb, Ref<RenderBufferDataForwardClustered> p_rb_data, uint32_t p_uniform_buffer_index, RID p_opaque_fb, BitField<RD::DrawFlags> &r_draw_flags, const Vector<Color> &p_clear, RID p_radiance_texture, bool p_separate_specular, bool p_using_motion_pass, bool p_clear_alpha);
 	virtual void _render_buffers_debug_draw(const RenderDataRD *p_render_data) override;
 

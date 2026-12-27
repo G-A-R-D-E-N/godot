@@ -234,15 +234,20 @@ void RenderForwardClustered::_fill_instance_data(RenderListType p_render_list, i
 	const uint32_t original_offset = p_offset;
 	bool rebuilt_from_zero = false;
 	const bool keeps_data = !p_update_buffer && SceneState::fits_instance_buffers();
+	const bool mirror_secondary = (p_render_list == RENDER_LIST_SECONDARY && !keeps_data);
 	if (keeps_data) {
 		scene_state.kept_instance_data.resize(p_offset + element_total);
 	} else {
 		scene_state.grow_instance_buffer(p_render_list, p_offset + element_total, p_offset != 0u);
 		if (!scene_state.curr_gpu_ptr[p_render_list] && element_total > 0u) {
-			rebuilt_from_zero = p_offset != 0u;
-			element_total += p_offset;
-			p_offset = 0u;
 			scene_state.curr_gpu_ptr[p_render_list] = reinterpret_cast<SceneState::InstanceData *>(scene_state.instance_buffer[p_render_list].map_raw_for_upload(0u));
+			if (mirror_secondary && p_offset > 0u && scene_state.curr_gpu_ptr[p_render_list] && scene_state.secondary_instance_mirror.size() >= p_offset) {
+				memcpy(scene_state.curr_gpu_ptr[p_render_list], scene_state.secondary_instance_mirror.ptr(), p_offset * sizeof(SceneState::InstanceData));
+			} else {
+				rebuilt_from_zero = p_offset != 0u;
+				element_total += p_offset;
+				p_offset = 0u;
+			}
 		}
 	}
 
@@ -337,6 +342,13 @@ void RenderForwardClustered::_fill_instance_data(RenderListType p_render_list, i
 
 	if (repeats > 0) {
 		_flush_repeat_run(rl, p_offset + element_total, repeats);
+	}
+
+	if (mirror_secondary) {
+		scene_state.secondary_instance_mirror.resize(p_offset + element_total);
+		if (element_total > 0u && gpu_ptr != nullptr) {
+			memcpy(scene_state.secondary_instance_mirror.ptr() + p_offset, gpu_ptr, element_total * sizeof(SceneState::InstanceData));
+		}
 	}
 
 	if (on_worker) {

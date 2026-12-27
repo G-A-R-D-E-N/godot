@@ -666,7 +666,8 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 				vertex_array_rd = prev_cached_va_rd;
 				vertex_format = prev_vertex_format;
 			} else {
-				const auto va_res = RendererForwardClusteredFastPath::resolve_cached_va<RD::VertexFormatID>(mesh_storage, surf, { mesh_surface, input_mask, (p_pass_mode == PASS_MODE_COLOR) ? 1u : 0u, pipeline_motion_vectors, emulate_point_size }, p_params->read_only_vertex_cache);
+				const bool read_only_va = p_params->read_only_vertex_cache || (prepared_list_active_workers.load(std::memory_order_acquire) > 0);
+				const auto va_res = RendererForwardClusteredFastPath::resolve_cached_va<RD::VertexFormatID>(mesh_storage, surf, { mesh_surface, input_mask, (p_pass_mode == PASS_MODE_COLOR) ? 1u : 0u, pipeline_motion_vectors, emulate_point_size }, read_only_va);
 				vertex_array_rd = va_res.vertex_array_rd;
 				vertex_format = va_res.vertex_format;
 				prev_mesh_surface = mesh_surface;
@@ -3234,10 +3235,10 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		if (visbuf_active && cluster_draw.mode == CLUSTERS_NORMAL_SHADER && depth_pass_mode == PASS_MODE_DEPTH_NORMAL_ROUGHNESS) {
 			RENDER_TIMESTAMP("Render Cluster Normals");
 			_draw_clusters(depth_framebuffer, RD::DRAW_DEFAULT_ALL, Vector<Color>(), _setup_render_pass_uniform_set(RENDER_LIST_OPAQUE, nullptr, is_multiview, RID(), samplers, depth_prepass_uniform_buffer_index, false, true, p_render_data), p_render_data->render_region, false);
-		} else if (visbuf_active && depth_pass_mode != PASS_MODE_DEPTH && (using_ssao || using_ssil || using_ssgi || using_ssr) && cluster_draw.mode == CLUSTERS_RESOLVE) {
+		} else if (visbuf_active && depth_pass_mode != PASS_MODE_DEPTH && (using_ssao || using_ssil || using_ssgi || using_ssr || using_voxelgi || using_sdfgi || using_ddgi || ce_needs_normal_roughness) && cluster_draw.mode == CLUSTERS_RESOLVE) {
 			cluster_draw.gives_mirror = using_ssr && !using_ssil && !using_ssgi && !using_sdfgi && !using_voxelgi && !using_ddgi && !using_direct_lights && !using_pt_signals && !needs_pre_resolve && !ce_needs_normal_roughness && _clusters_can_give_mirror(p_render_data, rb);
 			if (!cluster_draw.gives_mirror) {
-				_write_visbuf_normals(p_render_data, rb, rb_data, depth_prepass_uniform_buffer_index);
+				_write_visbuf_normals(p_render_data, rb, rb_data, depth_prepass_uniform_buffer_index, using_voxelgi || using_sdfgi || using_ddgi || ce_needs_normal_roughness);
 			}
 		}
 

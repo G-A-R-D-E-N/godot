@@ -210,6 +210,12 @@ void RenderForwardClustered::_prepare_chunk(PreparedList &p_list, uint32_t p_chu
 
 void RenderForwardClustered::_run_prepared_lists(void *p_self) {
 	RenderForwardClustered *self = static_cast<RenderForwardClustered *>(p_self);
+	struct ActiveWorkerGuard {
+		std::atomic<uint32_t> &counter;
+		~ActiveWorkerGuard() {
+			counter.fetch_sub(1, std::memory_order_release);
+		}
+	} guard{ self->prepared_list_active_workers };
 	for (PreparedList &list : self->prepared_lists) {
 		for (uint32_t i = 0; i < list.chunk_count && !list.cancelled.load(std::memory_order_relaxed); i++) {
 			uint32_t expected = PreparedList::CHUNK_FREE;
@@ -274,6 +280,7 @@ void RenderForwardClustered::_start_prepared_lists() {
 	}
 	if (any) {
 		prepared_task_count = CLAMP(GLOBAL_GET_CACHED(int, "rendering/limits/forward_renderer/prepare_lists_tasks"), 1, int(MAX_PREPARED_TASKS));
+		prepared_list_active_workers.store(prepared_task_count, std::memory_order_release);
 		for (uint32_t i = 0; i < prepared_task_count; i++) {
 			prepared_tasks[i] = WorkerThreadPool::get_singleton()->add_native_task(&_run_prepared_lists, this, true);
 		}
