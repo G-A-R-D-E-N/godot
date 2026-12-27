@@ -60,7 +60,7 @@ void main() {
 	//normal.z = sqrt(1.0 - dot(normal.xy, normal.xy));
 	//normal.xy *= 1.0 + normal.z;
 
-	normal.z = 0.5 - 0.5 * ((normal.x * normal.x) + (normal.y * normal.y));
+	normal.z = 0.5 - 0.5 * dot(normal.xy, normal.xy);
 	normal = normalize(normal);
 	/*
 	normal.z = 0.5;
@@ -76,23 +76,7 @@ void main() {
 
 	// absolute values for direction cosines, bigger value equals closer to basis axis
 	vec3 unorm = abs(normal);
-
-	if ((unorm.x >= unorm.y) && (unorm.x >= unorm.z)) {
-		// x code
-		unorm = normal.x > 0.0 ? vec3(1.0, 0.0, 0.0) : vec3(-1.0, 0.0, 0.0);
-	} else if ((unorm.y > unorm.x) && (unorm.y >= unorm.z)) {
-		// y code
-		unorm = normal.y > 0.0 ? vec3(0.0, 1.0, 0.0) : vec3(0.0, -1.0, 0.0);
-	} else if ((unorm.z > unorm.x) && (unorm.z > unorm.y)) {
-		// z code
-		unorm = normal.z > 0.0 ? vec3(0.0, 0.0, 1.0) : vec3(0.0, 0.0, -1.0);
-	} else {
-		// oh-no we messed up code
-		// has to be
-		unorm = vec3(1.0, 0.0, 0.0);
-	}
-
-	float depth_fix = 1.0 / dot(normal, unorm);
+	float depth_fix = 1.0 / max(unorm.x, max(unorm.y, unorm.z));
 
 	depth = 2.0 * depth - 1.0;
 	float linear_depth = 2.0 * z_near * z_far / (z_far + z_near + depth * (z_far - z_near));
