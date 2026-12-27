@@ -48,14 +48,18 @@ GodotArea2D::BodyKey::BodyKey(GodotArea2D *p_body, uint32_t p_body_shape, uint32
 }
 
 void GodotArea2D::_shapes_changed() {
-	if (!moved_list.in_list() && get_space()) {
-		get_space()->area_add_to_moved_list(&moved_list);
+	if (!moved_list.in_list()) {
+		if (GodotSpace2D *current_space = get_space()) {
+			current_space->area_add_to_moved_list(&moved_list);
+		}
 	}
 }
 
 void GodotArea2D::set_transform(const Transform2D &p_transform) {
-	if (!moved_list.in_list() && get_space()) {
-		get_space()->area_add_to_moved_list(&moved_list);
+	if (!moved_list.in_list()) {
+		if (GodotSpace2D *current_space = get_space()) {
+			current_space->area_add_to_moved_list(&moved_list);
+		}
 	}
 
 	_set_transform(p_transform);
@@ -63,12 +67,12 @@ void GodotArea2D::set_transform(const Transform2D &p_transform) {
 }
 
 void GodotArea2D::set_space(GodotSpace2D *p_space) {
-	if (get_space()) {
+	if (GodotSpace2D *current_space = get_space()) {
 		if (monitor_query_list.in_list()) {
-			get_space()->area_remove_from_monitor_query_list(&monitor_query_list);
+			current_space->area_remove_from_monitor_query_list(&monitor_query_list);
 		}
 		if (moved_list.in_list()) {
-			get_space()->area_remove_from_moved_list(&moved_list);
+			current_space->area_remove_from_moved_list(&moved_list);
 		}
 	}
 
@@ -77,8 +81,10 @@ void GodotArea2D::set_space(GodotSpace2D *p_space) {
 
 	_set_space(p_space);
 
-	if (!moved_list.in_list() && get_space()) {
-		get_space()->area_add_to_moved_list(&moved_list);
+	if (!moved_list.in_list()) {
+		if (GodotSpace2D *current_space = get_space()) {
+			current_space->area_add_to_moved_list(&moved_list);
+		}
 	}
 }
 
@@ -92,8 +98,10 @@ void GodotArea2D::set_monitor_callback(const Callable &p_callback) {
 
 	_shape_changed();
 
-	if (!moved_list.in_list() && get_space()) {
-		get_space()->area_add_to_moved_list(&moved_list);
+	if (!moved_list.in_list()) {
+		if (GodotSpace2D *current_space = get_space()) {
+			current_space->area_add_to_moved_list(&moved_list);
+		}
 	}
 }
 
@@ -107,8 +115,10 @@ void GodotArea2D::set_area_monitor_callback(const Callable &p_callback) {
 
 	_shape_changed();
 
-	if (!moved_list.in_list() && get_space()) {
-		get_space()->area_add_to_moved_list(&moved_list);
+	if (!moved_list.in_list()) {
+		if (GodotSpace2D *current_space = get_space()) {
+			current_space->area_add_to_moved_list(&moved_list);
+		}
 	}
 }
 
@@ -206,10 +216,7 @@ void GodotArea2D::call_queries() {
 	if (!monitor_callback.is_null() && !monitored_bodies.is_empty()) {
 		if (monitor_callback.is_valid()) {
 			Variant res[5];
-			Variant *resptr[5];
-			for (int i = 0; i < 5; i++) {
-				resptr[i] = &res[i];
-			}
+			Variant *resptr[5] = { &res[0], &res[1], &res[2], &res[3], &res[4] };
 
 			// The first pass issues `AREA_BODY_ADDED`, while the second pass issues `AREA_BODY_REMOVED`.
 			// This execution order ensures that the callback doesn't incorrectly issue a body_exit signal.
@@ -252,10 +259,7 @@ void GodotArea2D::call_queries() {
 	if (!area_monitor_callback.is_null() && !monitored_areas.is_empty()) {
 		if (area_monitor_callback.is_valid()) {
 			Variant res[5];
-			Variant *resptr[5];
-			for (int i = 0; i < 5; i++) {
-				resptr[i] = &res[i];
-			}
+			Variant *resptr[5] = { &res[0], &res[1], &res[2], &res[3], &res[4] };
 
 			bool first_pass = true;
 			for (HashMap<BodyKey, BodyState, BodyKey>::Iterator next = monitored_areas.begin(), E = next; E; E = next) {
@@ -302,7 +306,12 @@ void GodotArea2D::compute_gravity(const Vector2 &p_position, Vector2 &r_gravity)
 			const real_t v_length_sq = v.length_squared();
 			if (v_length_sq > 0) {
 				const real_t gravity_strength = get_gravity() * gr_unit_dist * gr_unit_dist / v_length_sq;
-				r_gravity = v.normalized() * gravity_strength;
+				if (likely(Math::is_finite(v_length_sq))) {
+					const real_t v_length = Math::sqrt(v_length_sq);
+					r_gravity = (v / v_length) * gravity_strength;
+				} else {
+					r_gravity = v.normalized() * gravity_strength;
+				}
 			} else {
 				r_gravity = Vector2();
 			}

@@ -154,8 +154,8 @@ void ColorPickerShape::_emit_color_changed() {
 }
 
 bool ColorPickerShape::can_handle(const Ref<InputEvent> &p_event, Vector2 &r_position, bool *r_is_click) {
-	Ref<InputEventMouseButton> mb = p_event;
-	if (mb.is_valid()) {
+	const InputEventMouseButton *mb = Object::cast_to<const InputEventMouseButton>(p_event.ptr());
+	if (mb) {
 		if (mb->get_button_index() != MouseButton::LEFT) {
 			return false;
 		}
@@ -178,10 +178,12 @@ bool ColorPickerShape::can_handle(const Ref<InputEvent> &p_event, Vector2 &r_pos
 		}
 	}
 
-	Ref<InputEventMouseMotion> mm = p_event;
-	if (is_dragging && mm.is_valid()) {
-		r_position = mm->get_position();
-		return true;
+	if (is_dragging) {
+		const InputEventMouseMotion *mm = Object::cast_to<const InputEventMouseMotion>(p_event.ptr());
+		if (mm) {
+			r_position = mm->get_position();
+			return true;
+		}
 	}
 	return false;
 }
@@ -282,9 +284,10 @@ void ColorPickerShape::draw_cursor(Control *p_control, const Vector2 &p_center, 
 
 void ColorPickerShape::draw_circle_cursor(Control *p_control, float p_hue, float p_saturation) {
 	const Vector2 center = p_control->get_size() * 0.5;
+	const double angle = p_hue * Math::TAU;
 	const Vector2 cursor_pos(
-			center.x + (center.x * Math::cos(p_hue * Math::TAU) * p_saturation),
-			center.y + (center.y * Math::sin(p_hue * Math::TAU) * p_saturation));
+			center.x + (center.x * Math::cos(angle) * p_saturation),
+			center.y + (center.y * Math::sin(angle) * p_saturation));
 
 	draw_cursor(p_control, cursor_pos);
 }
@@ -297,7 +300,7 @@ void ColorPickerShape::connect_shape_focus(Control *p_shape) {
 
 void ColorPickerShape::shape_focus_entered() {
 	Input *input = Input::get_singleton();
-	if (!(input->is_action_pressed("ui_up") || input->is_action_pressed("ui_down") || input->is_action_pressed("ui_left") || input->is_action_pressed("ui_right"))) {
+	if (!(input->is_action_pressed(SNAME("ui_up")) || input->is_action_pressed(SNAME("ui_down")) || input->is_action_pressed(SNAME("ui_left")) || input->is_action_pressed(SNAME("ui_right")))) {
 		cursor_editing = true;
 	}
 }
@@ -307,13 +310,13 @@ void ColorPickerShape::shape_focus_exited() {
 }
 
 void ColorPickerShape::handle_cursor_editing(const Ref<InputEvent> &p_event, Control *p_control) {
-	if (p_event->is_action_pressed("ui_accept", false, true)) {
+	if (p_event->is_action_pressed(SNAME("ui_accept"), false, true)) {
 		cursor_editing = !cursor_editing;
 		p_control->queue_redraw();
 		color_picker->accept_event();
 	}
 
-	if (cursor_editing && p_event->is_action_pressed("ui_cancel", false, true)) {
+	if (cursor_editing && p_event->is_action_pressed(SNAME("ui_cancel"), false, true)) {
 		cursor_editing = false;
 		p_control->queue_redraw();
 		color_picker->accept_event();
@@ -323,10 +326,8 @@ void ColorPickerShape::handle_cursor_editing(const Ref<InputEvent> &p_event, Con
 		return;
 	}
 
-	Input *input = Input::get_singleton();
-	bool is_joypad_event = Object::cast_to<InputEventJoypadMotion>(p_event.ptr()) || Object::cast_to<InputEventJoypadButton>(p_event.ptr());
-
-	if (p_event->is_action_pressed("ui_left", true) || p_event->is_action_pressed("ui_right", true) || p_event->is_action_pressed("ui_up", true) || p_event->is_action_pressed("ui_down", true)) {
+	if (p_event->is_action_pressed(SNAME("ui_left"), true) || p_event->is_action_pressed(SNAME("ui_right"), true) || p_event->is_action_pressed(SNAME("ui_up"), true) || p_event->is_action_pressed(SNAME("ui_down"), true)) {
+		const bool is_joypad_event = Object::cast_to<InputEventJoypadMotion>(p_event.ptr()) || Object::cast_to<InputEventJoypadButton>(p_event.ptr());
 		if (is_joypad_event) {
 			if (color_picker->is_processing_internal()) {
 				color_picker->accept_event();
@@ -335,9 +336,10 @@ void ColorPickerShape::handle_cursor_editing(const Ref<InputEvent> &p_event, Con
 			color_picker->set_process_internal(true);
 		}
 
+		Input *input = Input::get_singleton();
 		Vector2 color_change_vector = Vector2(
-				input->is_action_pressed("ui_right") - input->is_action_pressed("ui_left"),
-				input->is_action_pressed("ui_down") - input->is_action_pressed("ui_up"));
+				input->is_action_pressed(SNAME("ui_right")) - input->is_action_pressed(SNAME("ui_left")),
+				input->is_action_pressed(SNAME("ui_down")) - input->is_action_pressed(SNAME("ui_up")));
 		update_cursor(color_change_vector, p_event->is_echo());
 		color_picker->accept_event();
 	}
@@ -719,12 +721,12 @@ void ColorPickerShapeWheel::_wheel_input(const Ref<InputEvent> &p_event) {
 	handle_cursor_editing(p_event, wheel_uv);
 	if (!cursor_editing) {
 		// Wheel and inner square are the same control, so focus has to be moved manually.
-		if (!wheel_focused && p_event->is_action_pressed("ui_down", true)) {
+		if (!wheel_focused && p_event->is_action_pressed(SNAME("ui_down"), true)) {
 			wheel_focused = true;
 			wheel_uv->queue_redraw();
 			color_picker->accept_event();
 			return;
-		} else if (wheel_focused && p_event->is_action_pressed("ui_up", true)) {
+		} else if (wheel_focused && p_event->is_action_pressed(SNAME("ui_up"), true)) {
 			wheel_focused = false;
 			wheel_uv->queue_redraw();
 			color_picker->accept_event();
@@ -806,9 +808,10 @@ void ColorPickerShapeWheel::_wheel_uv_draw() {
 
 	float radius = WHEEL_RADIUS * 2.0;
 	radius += (1.0 - radius) * 0.5;
+	const double angle = color_picker->h * Math::TAU;
 	const Vector2 cursor_pos = center +
-			Vector2(center.x * Math::cos(color_picker->h * Math::TAU) * radius,
-					center.y * Math::sin(color_picker->h * Math::TAU) * radius);
+			Vector2(center.x * Math::cos(angle) * radius,
+					center.y * Math::sin(angle) * radius);
 	draw_cursor(wheel_uv, cursor_pos, false);
 }
 
@@ -816,7 +819,7 @@ void ColorPickerShapeWheel::_initialize_controls() {
 	Ref<ShaderMaterial> material;
 	material.instantiate();
 	material->set_shader(ColorPickerShape::wheel_shader);
-	material->set_shader_parameter("wheel_radius", WHEEL_RADIUS);
+	material->set_shader_parameter(SNAME("wheel_radius"), WHEEL_RADIUS);
 
 	wheel = memnew(Control);
 	wheel->set_material(material);

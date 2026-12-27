@@ -84,27 +84,29 @@ void PluralRules::_cache_plural_tests(const String &p_plural_rule, Ref<EQNode> &
 	// "n != 1" (English)
 
 	String rule = p_plural_rule;
-	if (rule.begins_with("(") && rule.ends_with(")")) {
+	const int rule_len = rule.length();
+	const char32_t *rule_ptr = rule.get_data();
+	if (rule_len >= 2 && rule_ptr[0] == '(' && rule_ptr[rule_len - 1] == ')') {
 		int bcount = 0;
-		for (int i = 1; i < rule.length() - 1 && bcount >= 0; i++) {
-			if (rule[i] == '(') {
+		for (int i = 1; i < rule_len - 1 && bcount >= 0; i++) {
+			if (rule_ptr[i] == '(') {
 				bcount++;
-			} else if (rule[i] == ')') {
+			} else if (rule_ptr[i] == ')') {
 				bcount--;
 			}
 		}
 		if (bcount == 0) {
-			rule = rule.substr(1, rule.length() - 2);
+			rule = rule.substr(1, rule_len - 2);
 		}
 	}
 
 	int first_ques_mark = _find_unquoted(rule, '?');
-	int first_colon = _find_unquoted(rule, ':');
-
 	if (first_ques_mark == -1) {
 		p_node->regex = rule.strip_edges();
 		return;
 	}
+
+	int first_colon = _find_unquoted(rule, ':');
 
 	p_node->regex = rule.substr(0, first_ques_mark).strip_edges();
 

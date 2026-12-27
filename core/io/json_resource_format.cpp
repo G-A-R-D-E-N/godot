@@ -49,11 +49,12 @@ Ref<Resource> ResourceFormatLoaderJSON::load(const String &p_path, const String 
 	Ref<JSON> json;
 	json.instantiate();
 
-	Error err = json->parse(FileAccess::get_file_as_string(p_path), Engine::get_singleton()->is_editor_hint());
+	const bool is_editor = Engine::get_singleton()->is_editor_hint();
+	Error err = json->parse(FileAccess::get_file_as_string(p_path), is_editor);
 	if (err != OK) {
 		String err_text = "Error parsing JSON file at '" + p_path + "', on line " + itos(json->get_error_line()) + ": " + json->get_error_message();
 
-		if (Engine::get_singleton()->is_editor_hint()) {
+		if (is_editor) {
 			// If running on editor, still allow opening the JSON so the code editor can edit it.
 			WARN_PRINT(err_text);
 		} else {
@@ -91,7 +92,10 @@ Error ResourceFormatSaverJSON::save(const Ref<Resource> &p_resource, const Strin
 	Ref<JSON> json = p_resource;
 	ERR_FAIL_COND_V(json.is_null(), ERR_INVALID_PARAMETER);
 
-	String source = json->get_parsed_text().is_empty() ? JSON::stringify(json->get_data(), "\t", false, true) : json->get_parsed_text();
+	String source = json->get_parsed_text();
+	if (source.is_empty()) {
+		source = JSON::stringify(json->get_data(), "\t", false, true);
+	}
 
 	Error err;
 	Ref<FileAccess> file = FileAccess::open(p_path, FileAccess::WRITE, &err);
@@ -99,7 +103,8 @@ Error ResourceFormatSaverJSON::save(const Ref<Resource> &p_resource, const Strin
 	ERR_FAIL_COND_V_MSG(err, err, vformat("Cannot save json '%s'.", p_path));
 
 	file->store_string(source);
-	if (file->get_error() != OK && file->get_error() != ERR_FILE_EOF) {
+	const Error file_err = file->get_error();
+	if (file_err != OK && file_err != ERR_FILE_EOF) {
 		return ERR_CANT_CREATE;
 	}
 
@@ -107,8 +112,7 @@ Error ResourceFormatSaverJSON::save(const Ref<Resource> &p_resource, const Strin
 }
 
 void ResourceFormatSaverJSON::get_recognized_extensions(const Ref<Resource> &p_resource, List<String> *p_extensions) const {
-	Ref<JSON> json = p_resource;
-	if (json.is_valid()) {
+	if (Object::cast_to<JSON>(p_resource.ptr()) != nullptr) {
 		p_extensions->push_back("json");
 	}
 }

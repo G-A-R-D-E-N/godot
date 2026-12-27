@@ -84,29 +84,35 @@ void LightmapGIGizmoPlugin::redraw(EditorNode3DGizmo *p_gizmo) {
 		return;
 	}
 
+	Vector<Vector3> points = data->get_capture_points();
+	if (points.is_empty()) {
+		return;
+	}
+	const int point_count = points.size();
+	Vector<Color> sh = data->get_capture_sh();
+	if (sh.size() != point_count * 9) {
+		return;
+	}
+
 	Ref<Material> material_lines = get_material("lightmap_lines", p_gizmo);
 	Ref<Material> material_probes = get_material("lightmap_probe_material", p_gizmo);
 
 	Vector<Vector3> lines;
 	HashSet<Vector2i> lines_found;
 
-	Vector<Vector3> points = data->get_capture_points();
-	if (points.is_empty()) {
-		return;
-	}
-	Vector<Color> sh = data->get_capture_sh();
-	if (sh.size() != points.size() * 9) {
-		return;
-	}
-
 	Vector<int> tetrahedrons = data->get_capture_tetrahedra();
+	const int tetra_size = tetrahedrons.size();
+	const int *tetra_ptr = tetrahedrons.ptr();
+	const Vector3 *points_ptr = points.ptr();
+	const Color *sh_ptr = sh.ptr();
+	lines_found.reserve(tetra_size);
 
-	for (int i = 0; i < tetrahedrons.size(); i += 4) {
+	for (int i = 0; i < tetra_size; i += 4) {
 		for (int j = 0; j < 4; j++) {
 			for (int k = j + 1; k < 4; k++) {
 				Vector2i pair;
-				pair.x = tetrahedrons[i + j];
-				pair.y = tetrahedrons[i + k];
+				pair.x = tetra_ptr[i + j];
+				pair.y = tetra_ptr[i + k];
 
 				if (pair.y < pair.x) {
 					SWAP(pair.x, pair.y);
@@ -115,26 +121,54 @@ void LightmapGIGizmoPlugin::redraw(EditorNode3DGizmo *p_gizmo) {
 					continue;
 				}
 				lines_found.insert(pair);
-				lines.push_back(points[pair.x]);
-				lines.push_back(points[pair.y]);
+				lines.push_back(points_ptr[pair.x]);
+				lines.push_back(points_ptr[pair.y]);
 			}
 		}
 	}
 
 	p_gizmo->add_lines(lines, material_lines);
 
-	int stack_count = 8;
-	int sector_count = 16;
+	constexpr int stack_count = 8;
+	constexpr int sector_count = 16;
+	constexpr int verts_per_probe = (stack_count + 1) * (sector_count + 1);
+	constexpr int indices_per_probe = (stack_count - 1) * sector_count * 6;
 
 	float sector_step = (Math::PI * 2.0) / sector_count;
 	float stack_step = Math::PI / stack_count;
 
-	LocalVector<Vector3> vertices;
-	LocalVector<Color> colors;
-	LocalVector<int> indices;
 	float radius = probe_size * 0.5f;
 
 	if (!Math::is_zero_approx(radius)) {
+		LocalVector<Vector3> vertices;
+		LocalVector<Color> colors;
+		LocalVector<int> indices;
+		vertices.reserve(uint32_t(point_count) * verts_per_probe);
+		colors.reserve(uint32_t(point_count) * verts_per_probe);
+		indices.reserve(uint32_t(point_count) * indices_per_probe);
+
+		Vector3 sphere_offsets[verts_per_probe];
+		Vector3 sphere_normals[verts_per_probe];
+		int v_idx = 0;
+		for (int i = 0; i <= stack_count; ++i) {
+			float stack_angle = Math::PI / 2 - i * stack_step;
+			float xy = radius * Math::cos(stack_angle);
+			float z = radius * Math::sin(stack_angle);
+
+			for (int j = 0; j <= sector_count; ++j) {
+				float sector_angle = j * sector_step;
+
+				float x = xy * Math::cos(sector_angle);
+				float y = xy * Math::sin(sector_angle);
+
+				Vector3 n = Vector3(x, z, y);
+				sphere_offsets[v_idx] = n;
+				n.normalize();
+				sphere_normals[v_idx] = n;
+				v_idx++;
+			}
+		}
+
 		// L2 Spherical Harmonics evaluation and diffuse convolution coefficients.
 		const float sh_coeffs[5] = {
 			static_cast<float>(sqrt(1.0 / (4.0 * Math::PI)) * Math::PI),
@@ -144,45 +178,32 @@ void LightmapGIGizmoPlugin::redraw(EditorNode3DGizmo *p_gizmo) {
 			static_cast<float>(sqrt(15.0 / (16.0 * Math::PI)) * Math::PI * 1.0 / 4.0)
 		};
 
-		for (int p = 0; p < points.size(); p++) {
+		for (int p = 0; p < point_count; p++) {
 			int vertex_base = vertices.size();
+			const Vector3 &probe_pos = points_ptr[p];
+			const Color *sh_base = sh_ptr + p * 9;
 			Vector3 sh_col[9];
 			for (int i = 0; i < 9; i++) {
-				sh_col[i].x = sh[p * 9 + i].r;
-				sh_col[i].y = sh[p * 9 + i].g;
-				sh_col[i].z = sh[p * 9 + i].b;
+				sh_col[i].x = sh_base[i].r;
+				sh_col[i].y = sh_base[i].g;
+				sh_col[i].z = sh_base[i].b;
 			}
 
-			for (int i = 0; i <= stack_count; ++i) {
-				float stack_angle = Math::PI / 2 - i * stack_step; // starting from pi/2 to -pi/2
-				float xy = radius * Math::cos(stack_angle); // r * cos(u)
-				float z = radius * Math::sin(stack_angle); // r * sin(u)
+			for (int v = 0; v < verts_per_probe; v++) {
+				vertices.push_back(probe_pos + sphere_offsets[v]);
+				const Vector3 &n = sphere_normals[v];
 
-				// add (sector_count+1) vertices per stack
-				// the first and last vertices have same position and normal, but different tex coords
-				for (int j = 0; j <= sector_count; ++j) {
-					float sector_angle = j * sector_step; // starting from 0 to 2pi
+				const Vector3 light = (sh_coeffs[0] * sh_col[0] +
+						sh_coeffs[1] * sh_col[1] * n.y +
+						sh_coeffs[1] * sh_col[2] * n.z +
+						sh_coeffs[1] * sh_col[3] * n.x +
+						sh_coeffs[2] * sh_col[4] * n.x * n.y +
+						sh_coeffs[2] * sh_col[5] * n.y * n.z +
+						sh_coeffs[3] * sh_col[6] * (3.0 * n.z * n.z - 1.0) +
+						sh_coeffs[2] * sh_col[7] * n.x * n.z +
+						sh_coeffs[4] * sh_col[8] * (n.x * n.x - n.y * n.y));
 
-					// vertex position (x, y, z)
-					float x = xy * Math::cos(sector_angle); // r * cos(u) * cos(v)
-					float y = xy * Math::sin(sector_angle); // r * cos(u) * sin(v)
-
-					Vector3 n = Vector3(x, z, y);
-					vertices.push_back(points[p] + n);
-					n.normalize();
-
-					const Vector3 light = (sh_coeffs[0] * sh_col[0] +
-							sh_coeffs[1] * sh_col[1] * n.y +
-							sh_coeffs[1] * sh_col[2] * n.z +
-							sh_coeffs[1] * sh_col[3] * n.x +
-							sh_coeffs[2] * sh_col[4] * n.x * n.y +
-							sh_coeffs[2] * sh_col[5] * n.y * n.z +
-							sh_coeffs[3] * sh_col[6] * (3.0 * n.z * n.z - 1.0) +
-							sh_coeffs[2] * sh_col[7] * n.x * n.z +
-							sh_coeffs[4] * sh_col[8] * (n.x * n.x - n.y * n.y));
-
-					colors.push_back(Color(light.x, light.y, light.z, 1));
-				}
+				colors.push_back(Color(light.x, light.y, light.z, 1));
 			}
 
 			for (int i = 0; i < stack_count; ++i) {
