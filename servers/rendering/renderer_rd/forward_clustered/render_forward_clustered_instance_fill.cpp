@@ -231,12 +231,15 @@ void RenderForwardClustered::_fill_instance_data(RenderListType p_render_list, i
 	if (p_render_list == RENDER_LIST_OPAQUE) {
 		RenderingDevice::get_singleton()->buffer_write_tasks_wait();
 	}
+	const uint32_t original_offset = p_offset;
+	bool rebuilt_from_zero = false;
 	const bool keeps_data = !p_update_buffer && SceneState::fits_instance_buffers();
 	if (keeps_data) {
 		scene_state.kept_instance_data.resize(p_offset + element_total);
 	} else {
 		scene_state.grow_instance_buffer(p_render_list, p_offset + element_total, p_offset != 0u);
 		if (!scene_state.curr_gpu_ptr[p_render_list] && element_total > 0u) {
+			rebuilt_from_zero = p_offset != 0u;
 			element_total += p_offset;
 			p_offset = 0u;
 			scene_state.curr_gpu_ptr[p_render_list] = reinterpret_cast<SceneState::InstanceData *>(scene_state.instance_buffer[p_render_list].map_raw_for_upload(0u));
@@ -244,7 +247,7 @@ void RenderForwardClustered::_fill_instance_data(RenderListType p_render_list, i
 	}
 
 	if (p_render_info) {
-		p_render_info[RSE::VIEWPORT_RENDER_INFO_OBJECTS_IN_FRAME] += element_total;
+		p_render_info[RSE::VIEWPORT_RENDER_INFO_OBJECTS_IN_FRAME] += rebuilt_from_zero ? (element_total - original_offset) : element_total;
 	}
 
 #ifdef MODULE_TEXTURE_STREAMING_ENABLED
@@ -304,13 +307,17 @@ void RenderForwardClustered::_fill_instance_data(RenderListType p_render_list, i
 			gpu_ptr[i] = instance_data;
 		}
 
+		if (rebuilt_from_zero && p_offset + i < original_offset) {
+			continue;
+		}
+
 		const bool cant_repeat = inst->flags_cache & INSTANCE_DATA_FLAG_MULTIMESH || inst->mesh_instance.is_valid();
 		const bool dithered_fade = inst->dithered_fade_cache && p_render_list != RENDER_LIST_ALPHA && (p_render_list == RENDER_LIST_SECONDARY || !(surface->flags & GeometryInstanceSurfaceDataCache::FLAG_PASS_ALPHA));
 
 		constexpr uint32_t SHADOW_MERGE_BASE_FLAGS_MASK = INSTANCE_DATA_FLAG_MULTIMESH | INSTANCE_DATA_FLAG_MULTIMESH_FORMAT_2D | INSTANCE_DATA_FLAG_MULTIMESH_HAS_COLOR | INSTANCE_DATA_FLAG_MULTIMESH_HAS_CUSTOM_DATA | INSTANCE_DATA_FLAG_PARTICLES | INSTANCE_DATA_FLAG_MULTIMESH_INDIRECT;
 		const bool can_merge = !cant_repeat && p_offset + i != skin_from && (p_shadow_merge
 				? RendererForwardClusteredFastPath::can_merge_shadow_surface<GeometryInstanceSurfaceDataCache, GeometryInstanceSurfaceDataCache::FLAG_USES_DOUBLE_SIDED_SHADOWS, GeometryInstanceSurfaceDataCache::FLAG_USES_PARTICLE_TRAILS, SHADOW_MERGE_BASE_FLAGS_MASK>(prev_surface, surface, prev_dithered_fade, dithered_fade, repeats, RenderElementInfo::MAX_REPEATS)
-				: (prev_surface != nullptr && ((prev_surface->sort.sort_key1 ^ surface->sort.sort_key1) & merge_key_mask) == 0 && prev_surface->sort.sort_key2 == surface->sort.sort_key2 && prev_surface->uses_lightmap_specular == surface->uses_lightmap_specular && inst->mirror == prev_surface->owner->mirror && dithered_fade == prev_dithered_fade && repeats < RenderElementInfo::MAX_REPEATS));
+				: (prev_surface != nullptr && ((prev_surface->sort.sort_key1 ^ surface->sort.sort_key1) & merge_key_mask) == 0 && prev_surface->sort.sort_key2 == surface->sort.sort_key2 && prev_surface->uses_lightmap_specular == surface->uses_lightmap_specular && prev_surface->color_pass_inclusion_mask == surface->color_pass_inclusion_mask && inst->mirror == prev_surface->owner->mirror && dithered_fade == prev_dithered_fade && repeats < RenderElementInfo::MAX_REPEATS));
 		if (can_merge) {
 			repeats++;
 		} else {

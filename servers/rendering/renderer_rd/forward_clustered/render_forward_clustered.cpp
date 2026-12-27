@@ -531,6 +531,7 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 		}
 		const GeometryInstanceSurfaceDataCache *surf = p_params->elements[i];
 		const RenderElementInfo &element_info = p_params->element_info[i];
+		const uint32_t clamped_repeat = MIN(MAX(1u, uint32_t(element_info.repeat)), p_to_element - i);
 
 		if (p_pass_mode == PASS_MODE_COLOR && surf->color_pass_inclusion_mask && (p_color_pass_flags & surf->color_pass_inclusion_mask) == 0) {
 			// Some surfaces can be repeated in multiple render lists. We exclude them from being rendered on the color pass based on the
@@ -543,7 +544,7 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 		}
 
 		if (unlikely(skips_left_out && _was_left_out(surf->color_left_out_frame, frame_number))) {
-			i += element_info.repeat - 1;
+			i += clamped_repeat - 1;
 			continue;
 		}
 
@@ -587,7 +588,7 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 			continue;
 		}
 		if (p_params->indirect_pass2_only && (shadow_pass || !mesh_storage->mesh_surface_has_indirect_draw_pass2(mesh_surface))) {
-			i += element_info.repeat - 1;
+			i += clamped_repeat - 1;
 			continue;
 		}
 
@@ -665,7 +666,7 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 				vertex_array_rd = prev_cached_va_rd;
 				vertex_format = prev_vertex_format;
 			} else {
-				const auto va_res = RendererForwardClusteredFastPath::resolve_cached_va<RD::VertexFormatID>(mesh_storage, surf, { mesh_surface, input_mask, (p_pass_mode == PASS_MODE_COLOR) ? 1u : 0u, pipeline_motion_vectors, emulate_point_size });
+				const auto va_res = RendererForwardClusteredFastPath::resolve_cached_va<RD::VertexFormatID>(mesh_storage, surf, { mesh_surface, input_mask, (p_pass_mode == PASS_MODE_COLOR) ? 1u : 0u, pipeline_motion_vectors, emulate_point_size }, p_params->read_only_vertex_cache);
 				vertex_array_rd = va_res.vertex_array_rd;
 				vertex_format = va_res.vertex_format;
 				prev_mesh_surface = mesh_surface;
@@ -696,7 +697,7 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 							left_out_frame.set(RSG::rasterizer->get_frame_number());
 						}
 						if constexpr (p_pass_mode == PASS_MODE_COLOR && (p_color_pass_flags & COLOR_PASS_FLAG_TRANSPARENT) == 0) {
-							const uint32_t group_end = MIN(i + element_info.repeat, p_to_element);
+							const uint32_t group_end = i + clamped_repeat;
 							for (uint32_t j = i; j < group_end; j++) {
 								p_params->elements[j]->color_left_out_frame = frame_number;
 							}
@@ -720,13 +721,13 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 
 		if (pipeline_valid) {
 			if (unlikely(vertex_array_rd.is_null()) && surf->owner->mesh_instance.is_null()) {
-				i += element_info.repeat - 1;
+				i += clamped_repeat - 1;
 				continue;
 			}
 			if (!emulate_point_size) {
 				index_array_rd = likely(element_info.lod_index == 0) ? RendererForwardClusteredFastPath::get_lod0_index_array(mesh_storage, surf, shadow_pass || p_pass_mode == PASS_MODE_DEPTH) : mesh_storage->mesh_surface_get_index_array(mesh_surface, element_info.lod_index);
 				if (unlikely(index_array_rd.is_null()) && !mesh_storage->mesh_surface_has_buffers(mesh_surface)) {
-					i += element_info.repeat - 1;
+					i += clamped_repeat - 1;
 					continue;
 				}
 			} else {
@@ -735,7 +736,7 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 
 			RendererForwardClusteredFastPath::fill_motion_vector_offsets(particles_storage, mesh_storage, surf, any_mm_mv, INSTANCE_DATA_FLAG_PARTICLES, INSTANCE_DATA_FLAG_MULTIMESH, push_constant);
 
-			uint32_t instance_count = surf->owner->instance_count > 1 ? surf->owner->instance_count : element_info.repeat;
+			uint32_t instance_count = surf->owner->instance_count > 1 ? surf->owner->instance_count : clamped_repeat;
 			if (unlikely(surf->flags & GeometryInstanceSurfaceDataCache::FLAG_USES_PARTICLE_TRAILS)) {
 				instance_count /= surf->owner->trail_steps;
 			}
@@ -796,7 +797,7 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 			}
 		}
 
-		i += element_info.repeat - 1;
+		i += clamped_repeat - 1;
 	}
 
 	fast_batch.flush(rd, draw_list);
@@ -2972,7 +2973,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 					scene_state.used_normal_texture) {
 				depth_pass_mode = PASS_MODE_DEPTH_NORMAL_ROUGHNESS;
 			}
-		} else if (using_pt_signals || using_direct_lights || get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_NORMAL_BUFFER || scene_state.used_normal_texture) {
+		} else if (using_pt_signals || using_direct_lights || ce_needs_normal_roughness || get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_NORMAL_BUFFER || scene_state.used_normal_texture) {
 			depth_pass_mode = PASS_MODE_DEPTH_NORMAL_ROUGHNESS;
 		}
 
@@ -3191,7 +3192,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 
 	bool debug_voxelgis = get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_VOXEL_GI_ALBEDO || get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_VOXEL_GI_LIGHTING || get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_VOXEL_GI_EMISSION;
 	bool debug_sdfgi_probes = get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_SDFGI_PROBES;
-	bool force_depth_pre_pass = scene_state.used_opaque_stencil || using_ssao || using_ssr || using_sscs || using_ssil || using_ssgi || using_direct_lights || using_pt_signals;
+	bool force_depth_pre_pass = scene_state.used_opaque_stencil || using_ssao || using_ssr || using_sscs || using_ssil || using_ssgi || using_voxelgi || using_sdfgi || using_ddgi || using_direct_lights || using_pt_signals || ce_needs_normal_roughness;
 	bool depth_pre_pass = (force_depth_pre_pass || scene_shader.depth_prepass_enabled) && depth_framebuffer.is_valid();
 
 	SceneShaderForwardClustered::ShaderSpecialization base_specialization = scene_shader.default_specialization;
@@ -3292,7 +3293,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 			}
 		}
 	}
-	_pre_opaque_render(p_render_data, using_ssao, using_ssil, using_ssgi, using_ssr && !cluster_draw.gives_mirror, using_sscs, using_sdfgi || using_voxelgi || using_ddgi, normal_roughness_views, voxel_gi_views, using_direct_lights && depth_pre_pass);
+	_pre_opaque_render(p_render_data, using_ssao, using_ssil, using_ssgi, using_ssr && !cluster_draw.gives_mirror, using_sscs, (using_sdfgi || using_voxelgi || using_ddgi) && depth_pre_pass, normal_roughness_views, voxel_gi_views, using_direct_lights && depth_pre_pass);
 	if (cluster_draw.gives_mirror) {
 		_prepare_late_mirror(rb, rb_data);
 	}
@@ -3792,7 +3793,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		bool using_dof = RSG::camera_attributes->camera_attributes_uses_dof(p_render_data->camera_attributes);
 		const bool meter_needs_depth = RSG::camera_attributes->camera_attributes_uses_auto_exposure(p_render_data->camera_attributes) && GLOBAL_GET_CACHED(double, "rendering/environment/auto_exposure/skip_nearer_than") > 0.0;
 		bool resolve_transparent_depth = (using_taa || using_upscaling || using_dof || compositor_needs_resolved_depth || meter_needs_depth);
-		bool resolve_velocity_buffer = (using_taa || using_upscaling || ce_needs_motion_vectors || using_pt_signals_mv) && rb->has_velocity_buffer(true);
+		bool resolve_velocity_buffer = motion_vectors_required && rb->has_velocity_buffer(true);
 
 		RENDER_TIMESTAMP("Resolve Color");
 		for (uint32_t v = 0; v < rb->get_view_count(); v++) {
