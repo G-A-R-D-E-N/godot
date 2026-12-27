@@ -482,22 +482,23 @@ void Mesh::generate_debug_mesh_lines(Vector<Vector3> &r_lines) {
 	const int triangles_num = tm->get_triangles().size();
 	Vector<Vector3> vertices = tm->get_vertices();
 
-	debug_lines.resize(tm->get_triangles().size() * 6); // 3 lines x 2 points each line
+	debug_lines.resize(triangles_num * 6);
 
 	const int *ind_r = triangle_indices.ptr();
 	const Vector3 *ver_r = vertices.ptr();
+	Vector3 *lines_w = debug_lines.ptrw();
 	for (int j = 0, x = 0, i = 0; i < triangles_num; j += 6, x += 3, ++i) {
 		// Triangle line 1
-		debug_lines.write[j + 0] = ver_r[ind_r[x + 0]];
-		debug_lines.write[j + 1] = ver_r[ind_r[x + 1]];
+		lines_w[j + 0] = ver_r[ind_r[x + 0]];
+		lines_w[j + 1] = ver_r[ind_r[x + 1]];
 
 		// Triangle line 2
-		debug_lines.write[j + 2] = ver_r[ind_r[x + 1]];
-		debug_lines.write[j + 3] = ver_r[ind_r[x + 2]];
+		lines_w[j + 2] = ver_r[ind_r[x + 1]];
+		lines_w[j + 3] = ver_r[ind_r[x + 2]];
 
 		// Triangle line 3
-		debug_lines.write[j + 4] = ver_r[ind_r[x + 2]];
-		debug_lines.write[j + 5] = ver_r[ind_r[x + 0]];
+		lines_w[j + 4] = ver_r[ind_r[x + 2]];
+		lines_w[j + 5] = ver_r[ind_r[x + 0]];
 	}
 
 	r_lines = debug_lines;
@@ -513,8 +514,8 @@ void Mesh::generate_debug_mesh_indices(Vector<Vector3> &r_points) {
 
 	int vertices_size = vertices.size();
 	r_points.resize(vertices_size);
-	for (int i = 0; i < vertices_size; ++i) {
-		r_points.write[i] = vertices[i];
+	if (vertices_size > 0) {
+		memcpy(r_points.ptrw(), vertices.ptr(), sizeof(Vector3) * vertices_size);
 	}
 }
 
@@ -584,14 +585,17 @@ Ref<ConcavePolygonShape3D> Mesh::create_trimesh_shape() const {
 		return Ref<ConcavePolygonShape3D>();
 	}
 
+	const int64_t face_count = faces.size();
 	Vector<Vector3> face_points;
-	face_points.resize(faces.size() * 3);
+	face_points.resize(face_count * 3);
+	const Face3 *faces_r = faces.ptr();
+	Vector3 *fp_w = face_points.ptrw();
 
-	for (int i = 0; i < face_points.size(); i += 3) {
-		Face3 f = faces.get(i / 3);
-		face_points.set(i, f.vertex[0]);
-		face_points.set(i + 1, f.vertex[1]);
-		face_points.set(i + 2, f.vertex[2]);
+	for (int64_t i = 0; i < face_count; i++) {
+		const Face3 &f = faces_r[i];
+		fp_w[i * 3 + 0] = f.vertex[0];
+		fp_w[i * 3 + 1] = f.vertex[1];
+		fp_w[i * 3 + 2] = f.vertex[2];
 	}
 
 	Ref<ConcavePolygonShape3D> shape = memnew(ConcavePolygonShape3D);
@@ -1521,8 +1525,10 @@ void ArrayMesh::_set_blend_shape_names(const PackedStringArray &p_names) {
 	ERR_FAIL_COND(surfaces.size() > 0);
 
 	blend_shapes.resize(p_names.size());
+	StringName *bs_w = blend_shapes.ptrw();
+	const String *names_r = p_names.ptr();
 	for (int i = 0; i < p_names.size(); i++) {
-		blend_shapes.write[i] = p_names[i];
+		bs_w[i] = names_r[i];
 	}
 
 	if (mesh.is_valid()) {
@@ -1533,8 +1539,10 @@ void ArrayMesh::_set_blend_shape_names(const PackedStringArray &p_names) {
 PackedStringArray ArrayMesh::_get_blend_shape_names() const {
 	PackedStringArray sarr;
 	sarr.resize(blend_shapes.size());
+	String *sarr_w = sarr.ptrw();
+	const StringName *bs_r = blend_shapes.ptr();
 	for (int i = 0; i < blend_shapes.size(); i++) {
-		sarr.write[i] = blend_shapes[i];
+		sarr_w[i] = bs_r[i];
 	}
 	return sarr;
 }
@@ -1677,44 +1685,56 @@ void ArrayMesh::_create_if_empty() const {
 }
 
 void ArrayMesh::_set_surfaces(const Array &p_surfaces) {
+	const int surface_count = p_surfaces.size();
 	Vector<RenderingServerTypes::SurfaceData> surface_data;
 	Vector<Ref<Material>> surface_materials;
 	Vector<String> surface_names;
 	Vector<bool> surface_2d;
+	surface_data.reserve(surface_count);
+	surface_materials.reserve(surface_count);
+	surface_names.reserve(surface_count);
+	surface_2d.reserve(surface_count);
 
-	for (int i = 0; i < p_surfaces.size(); i++) {
+	for (int i = 0; i < surface_count; i++) {
 		RenderingServerTypes::SurfaceData surface;
-		Dictionary d = p_surfaces[i];
-		ERR_FAIL_COND(!d.has("format"));
-		ERR_FAIL_COND(!d.has("primitive"));
-		ERR_FAIL_COND(!d.has("vertex_data"));
-		ERR_FAIL_COND(!d.has("vertex_count"));
-		ERR_FAIL_COND(!d.has("aabb"));
-		surface.format = d["format"];
-		surface.primitive = RSE::PrimitiveType(int(d["primitive"]));
-		surface.vertex_data = d["vertex_data"];
-		surface.vertex_count = d["vertex_count"];
-		if (d.has("attribute_data")) {
-			surface.attribute_data = d["attribute_data"];
+		const Dictionary d = p_surfaces[i];
+		const Variant *format_v = d.getptr("format");
+		const Variant *primitive_v = d.getptr("primitive");
+		const Variant *vertex_data_v = d.getptr("vertex_data");
+		const Variant *vertex_count_v = d.getptr("vertex_count");
+		const Variant *aabb_v = d.getptr("aabb");
+		ERR_FAIL_NULL(format_v);
+		ERR_FAIL_NULL(primitive_v);
+		ERR_FAIL_NULL(vertex_data_v);
+		ERR_FAIL_NULL(vertex_count_v);
+		ERR_FAIL_NULL(aabb_v);
+		surface.format = *format_v;
+		surface.primitive = RSE::PrimitiveType(int(*primitive_v));
+		surface.vertex_data = *vertex_data_v;
+		surface.vertex_count = *vertex_count_v;
+		if (const Variant *v = d.getptr("attribute_data")) {
+			surface.attribute_data = *v;
 		}
-		if (d.has("skin_data")) {
-			surface.skin_data = d["skin_data"];
+		if (const Variant *v = d.getptr("skin_data")) {
+			surface.skin_data = *v;
 		}
-		surface.aabb = d["aabb"];
+		surface.aabb = *aabb_v;
 
-		if (d.has("uv_scale")) {
-			surface.uv_scale = d["uv_scale"];
+		if (const Variant *v = d.getptr("uv_scale")) {
+			surface.uv_scale = *v;
 		}
 
-		if (d.has("index_data")) {
-			ERR_FAIL_COND(!d.has("index_count"));
-			surface.index_data = d["index_data"];
-			surface.index_count = d["index_count"];
+		if (const Variant *index_data_v = d.getptr("index_data")) {
+			const Variant *index_count_v = d.getptr("index_count");
+			ERR_FAIL_NULL(index_count_v);
+			surface.index_data = *index_data_v;
+			surface.index_count = *index_count_v;
 		}
 
-		if (d.has("lods")) {
-			Array lods = d["lods"];
+		if (const Variant *v = d.getptr("lods")) {
+			Array lods = *v;
 			ERR_FAIL_COND(lods.size() & 1); //must be even
+			surface.lods.reserve(lods.size() / 2);
 			for (int j = 0; j < lods.size(); j += 2) {
 				RenderingServerTypes::SurfaceData::LOD lod;
 				lod.edge_length = lods[j + 0];
@@ -1723,33 +1743,34 @@ void ArrayMesh::_set_surfaces(const Array &p_surfaces) {
 			}
 		}
 
-		if (d.has("bone_aabbs")) {
-			Array bone_aabbs = d["bone_aabbs"];
+		if (const Variant *v = d.getptr("bone_aabbs")) {
+			Array bone_aabbs = *v;
+			surface.bone_aabbs.reserve(bone_aabbs.size());
 			for (int j = 0; j < bone_aabbs.size(); j++) {
 				surface.bone_aabbs.push_back(bone_aabbs[j]);
 			}
 		}
 
-		if (d.has("blend_shapes")) {
-			surface.blend_shape_data = d["blend_shapes"];
+		if (const Variant *v = d.getptr("blend_shapes")) {
+			surface.blend_shape_data = *v;
 		}
 
 		Ref<Material> material;
-		if (d.has("material")) {
-			material = d["material"];
+		if (const Variant *v = d.getptr("material")) {
+			material = *v;
 			if (material.is_valid()) {
 				surface.material = material->get_rid();
 			}
 		}
 
 		String surf_name;
-		if (d.has("name")) {
-			surf_name = d["name"];
+		if (const Variant *v = d.getptr("name")) {
+			surf_name = *v;
 		}
 
 		bool _2d = false;
-		if (d.has("2d")) {
-			_2d = d["2d"];
+		if (const Variant *v = d.getptr("2d")) {
+			_2d = *v;
 		}
 
 #ifndef DISABLE_DEPRECATED
@@ -1777,9 +1798,10 @@ void ArrayMesh::_set_surfaces(const Array &p_surfaces) {
 		for (int i = 0; i < surface_data.size(); i++) {
 			whole_aabb = i == 0 ? surface_data[i].aabb : whole_aabb.merge(surface_data[i].aabb);
 		}
+		RenderingServerTypes::SurfaceData *sd_w = surface_data.ptrw();
 		for (int i = 0; i < surface_data.size(); i++) {
-			surface_data.write[i].whole_mesh_aabb = whole_aabb;
-			RS::get_singleton()->mesh_add_surface(mesh, surface_data[i]);
+			sd_w[i].whole_mesh_aabb = whole_aabb;
+			RS::get_singleton()->mesh_add_surface(mesh, sd_w[i]);
 		}
 	} else {
 		// if mesh does not exist (first time this is loaded, most likely),
@@ -1790,6 +1812,7 @@ void ArrayMesh::_set_surfaces(const Array &p_surfaces) {
 	}
 
 	surfaces.clear();
+	surfaces.reserve(surface_data.size());
 	clear_cache();
 
 	aabb = AABB();
