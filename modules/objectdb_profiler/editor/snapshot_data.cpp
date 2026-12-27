@@ -340,7 +340,7 @@ void GameStateSnapshot::recompute_references() {
 
 		_get_rc_cycles(obj.value, obj.value, HashSet<SnapshotDataObject *>(), cycles, "");
 		Array cycles_array;
-		cycles_array.resize(cycles.size());
+		ERR_CONTINUE(cycles_array.resize(cycles.size()) != OK);
 		for (uint32_t i = 0; i < cycles.size(); i++) {
 			cycles_array[i] = cycles[i];
 		}

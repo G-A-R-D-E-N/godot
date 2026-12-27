@@ -177,12 +177,12 @@ void Light3DGizmoPlugin::set_handle(const EditorNode3DGizmo *p_gizmo, int p_id, 
 			light->set_param(Light3D::PARAM_SPOT_ANGLE, CLAMP(a, 0.01, 89.99));
 		} else if (AreaLight3D *al = Object::cast_to<AreaLight3D>(light)) {
 			Vector3 cfv = p_camera->get_transform().basis.get_column(2);
-			const Vector3 light_right = gt.basis.get_column(0);
 			float cf_dot_lu = cfv.dot(gt.basis.get_column(1));
 			const float min_cos_angle = 0.001; // if cosine of angle between cam forward and the edited light axis is less than this, we don't move the gizmo at all to prevent unstable results
 
 			if (Math::abs(cf_dot_lu) < 1.0 - min_cos_angle) {
 				const Vector3 light_forward = gt.basis.get_column(2);
+				const Vector3 light_right = gt.basis.get_column(0);
 				float cf_dot_lf = cfv.dot(light_forward);
 				float cf_dot_lr = cfv.dot(light_right);
 				Plane p;

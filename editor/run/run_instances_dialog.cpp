@@ -69,7 +69,7 @@ void RunInstancesDialog::_refresh_argument_count() {
 		stored_data.append(Dictionary());
 	}
 
-	instances_data.resize(count);
+	ERR_FAIL_COND(instances_data.resize(count) != OK);
 	InstanceData *instances_write = instances_data.ptrw();
 
 	for (int i = 0; i < count; i++) {

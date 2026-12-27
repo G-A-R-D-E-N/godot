@@ -179,7 +179,7 @@ void EditorNetworkProfiler::refresh_replication_data() {
 
 Array EditorNetworkProfiler::pop_missing_node_data() {
 	Array out;
-	out.resize(missing_node_data.size());
+	ERR_FAIL_COND_V(out.resize(missing_node_data.size()) != OK, Array());
 	int idx = 0;
 	for (const ObjectID &id : missing_node_data) {
 		out[idx++] = id;

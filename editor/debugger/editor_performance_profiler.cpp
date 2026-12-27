@@ -142,9 +142,9 @@ void EditorPerformanceProfiler::_monitor_draw() {
 	const Color base_accent_color = get_theme_color(SNAME("accent_color"), EditorStringName(Editor));
 	const float accent_s = base_accent_color.get_s() * 0.9f;
 	const float accent_v = base_accent_color.get_v() * value_multiplier;
-	const float font_ascent = graph_font->get_ascent(font_size);
-	const float font_descent = graph_font->get_descent(font_size);
-	const float font_height = graph_font->get_height(font_size);
+	const real_t font_ascent = graph_font->get_ascent(font_size);
+	const real_t font_descent = graph_font->get_descent(font_size);
+	const real_t font_height = graph_font->get_height(font_size);
 	const float line_width = Math::round(EDSCALE);
 
 	for (int i = 0; i < active_count; i++) {
