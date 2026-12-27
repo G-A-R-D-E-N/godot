@@ -265,7 +265,8 @@ void WorkerThreadPool::_post_tasks(Task **p_tasks, uint32_t p_count, bool p_high
 		return;
 	}
 
-	ThreadData *caller_pool_thread = thread_ids.has(Thread::get_caller_id()) ? &threads[thread_ids[Thread::get_caller_id()]] : nullptr;
+	const int *caller_idx = thread_ids.getptr(Thread::get_caller_id());
+	ThreadData *caller_pool_thread = caller_idx ? &threads[*caller_idx] : nullptr;
 
 	while (runlevel == RUNLEVEL_EXIT_LANGUAGES && (caller_pool_thread == nullptr || caller_pool_thread->exited_languages)) {
 		control_cond_var.wait(p_lock);
@@ -604,7 +605,8 @@ Error WorkerThreadPool::wait_for_task_completion(TaskID p_task_id, bool p_progre
 		return OK;
 	}
 
-	ThreadData *caller_pool_thread = thread_ids.has(Thread::get_caller_id()) ? &threads[thread_ids[Thread::get_caller_id()]] : nullptr;
+	const int *caller_idx = thread_ids.getptr(Thread::get_caller_id());
+	ThreadData *caller_pool_thread = caller_idx ? &threads[*caller_idx] : nullptr;
 	if (caller_pool_thread && p_task_id <= caller_pool_thread->current_task->self) {
 		// Deadlock prevention:
 		// When a pool thread wants to wait for an older task, the following situations can happen:
@@ -1028,8 +1030,8 @@ void WorkerThreadPool::wait_for_group_task_completion_without_help(GroupID p_gro
 }
 
 int WorkerThreadPool::get_thread_index() const {
-	Thread::ID tid = Thread::get_caller_id();
-	return thread_ids.has(tid) ? thread_ids[tid] : -1;
+	const int *idx = thread_ids.getptr(Thread::get_caller_id());
+	return idx ? *idx : -1;
 }
 
 WorkerThreadPool::TaskID WorkerThreadPool::get_caller_task_id() const {

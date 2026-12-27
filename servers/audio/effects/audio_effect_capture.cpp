@@ -47,12 +47,14 @@ PackedVector2Array AudioEffectCapture::get_buffer(int p_frames) {
 
 	PackedVector2Array ret;
 	ret.resize(p_frames);
+	Vector2 *ret_ptr = ret.ptrw();
 
 	Vector<AudioFrame> streaming_data;
 	streaming_data.resize(p_frames);
-	buffer.read(streaming_data.ptrw(), p_frames);
+	AudioFrame *src_ptr = streaming_data.ptrw();
+	buffer.read(src_ptr, p_frames);
 	for (int32_t i = 0; i < p_frames; i++) {
-		ret.write[i] = Vector2(streaming_data[i].left, streaming_data[i].right);
+		ret_ptr[i] = Vector2(src_ptr[i].left, src_ptr[i].right);
 	}
 	return ret;
 }
