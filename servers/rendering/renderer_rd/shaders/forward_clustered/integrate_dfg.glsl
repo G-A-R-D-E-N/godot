@@ -19,70 +19,37 @@ layout(rg16f, set = 0, binding = 0) uniform restrict writeonly image2D current_i
 // http://holger.dammertz.org/stuff/notes_HammersleyOnHemisphere.html
 // efficient VanDerCorpus calculation
 float radical_inverse_vdc(uint bits) {
-	bits = (bits << 16u) | (bits >> 16u);
-	bits = ((bits & 0x55555555u) << 1u) | ((bits & 0xAAAAAAAAu) >> 1u);
-	bits = ((bits & 0x33333333u) << 2u) | ((bits & 0xCCCCCCCCu) >> 2u);
-	bits = ((bits & 0x0F0F0F0Fu) << 4u) | ((bits & 0xF0F0F0F0u) >> 4u);
-	bits = ((bits & 0x00FF00FFu) << 8u) | ((bits & 0xFF00FF00u) >> 8u);
-	return float(bits) * 2.3283064365386963e-10; // / 0x100000000
+	return float(bitfieldReverse(bits)) * 2.3283064365386963e-10; // / 0x100000000
 }
 
-vec2 hammersley(uint i, float n) {
-	return vec2(float(i) / n, radical_inverse_vdc(i));
+vec2 hammersley(uint i, float inv_n) {
+	return vec2(float(i) * inv_n, radical_inverse_vdc(i));
 }
 
-vec3 importance_sample_ggx(vec2 Xi, vec3 N, float roughness) {
-	float a = roughness * roughness;
-
+vec3 importance_sample_ggx_z_up(vec2 Xi, float a2_minus_1) {
 	float phi = 2.0 * M_PI * Xi.x;
-	float cosTheta = sqrt((1.0 - Xi.y) / (1.0 + (a * a - 1.0) * Xi.y));
+	float cosTheta = sqrt((1.0 - Xi.y) / (1.0 + a2_minus_1 * Xi.y));
 	float sinTheta = sqrt(1.0 - cosTheta * cosTheta);
 
-	// from spherical coordinates to cartesian coordinates - halfway vector
-	vec3 H;
-	H.x = cos(phi) * sinTheta;
-	H.y = sin(phi) * sinTheta;
-	H.z = cosTheta;
-
-	// from tangent-space H vector to world-space sample vector
-	vec3 up = abs(N.z) < 0.999 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0);
-	vec3 tangent = normalize(cross(up, N));
-	vec3 bitangent = cross(N, tangent);
-
-	vec3 sampleVec = tangent * H.x + bitangent * H.y + N * H.z;
+	// Tangent basis for N = (0, 0, 1) is constant: tangent = (0, -1, 0), bitangent = (1, 0, 0).
+	vec3 sampleVec = vec3(sin(phi) * sinTheta, -cos(phi) * sinTheta, cosTheta);
 	return normalize(sampleVec);
 }
 
-float geometry_schlick_ggx(float NdotV, float roughness) {
-	// note that we use a different k for IBL
-	float a = roughness;
-	float k = (a * a) / 2.0;
-
-	float nom = NdotV;
-	float denom = NdotV * (1.0 - k) + k;
-
-	return nom / denom;
-}
-
-float geometry_smith(vec3 N, vec3 V, vec3 L, float roughness) {
-	float NdotV = saturate(dot(N, V));
-	float NdotL = saturate(dot(N, L));
-	float ggx2 = geometry_schlick_ggx(NdotV, roughness);
-	float ggx1 = geometry_schlick_ggx(NdotL, roughness);
-
-	return ggx1 * ggx2;
-}
-
 vec2 integrate_brdf(float n_dot_v, float roughness) {
-	vec3 v = vec3(sqrt(1.0 - n_dot_v * n_dot_v), 0, n_dot_v);
-	vec3 n = vec3(0.0f, 0.0f, 1.0f);
+	vec3 v = vec3(sqrt(1.0 - n_dot_v * n_dot_v), 0.0, n_dot_v);
+	float a = roughness * roughness;
+	float a2_minus_1 = a * a - 1.0;
+	float k = a * 0.5;
+	float one_minus_k = 1.0 - k;
+	float ggx2 = saturate(n_dot_v) / (saturate(n_dot_v) * one_minus_k + k);
+	const float inv_sample_count = 1.0 / float(SAMPLE_COUNT);
 	float A = 0.0f;
 	float B = 0.0f;
-	float C = 0.0f;
 
 	for (uint i = 0; i < SAMPLE_COUNT; ++i) {
-		vec2 Xi = hammersley(i, SAMPLE_COUNT);
-		vec3 h = importance_sample_ggx(Xi, n, roughness);
+		vec2 Xi = hammersley(i, inv_sample_count);
+		vec3 h = importance_sample_ggx_z_up(Xi, a2_minus_1);
 		vec3 l = normalize(2.0 * dot(v, h) * h - v);
 
 		float n_dot_l = saturate(l.z);
@@ -90,9 +57,12 @@ vec2 integrate_brdf(float n_dot_v, float roughness) {
 		float v_dot_h = saturate(dot(v, h));
 
 		if (n_dot_l > 0.0) {
-			float G = geometry_smith(n, v, l, roughness);
+			float ggx1 = n_dot_l / (n_dot_l * one_minus_k + k);
+			float G = ggx1 * ggx2;
 			float G_Vis = (G * v_dot_h) / (n_dot_h * n_dot_v);
-			float Fc = pow(1.0 - v_dot_h, 5.0);
+			float omv = 1.0 - v_dot_h;
+			float omv2 = omv * omv;
+			float Fc = omv2 * omv2 * omv;
 
 			// LDFG term for multiscattering
 			// https://google.github.io/filament/Filament.html#toc5.3.4.7
@@ -101,8 +71,8 @@ vec2 integrate_brdf(float n_dot_v, float roughness) {
 		}
 	}
 
-	A /= float(SAMPLE_COUNT);
-	B /= float(SAMPLE_COUNT);
+	A *= inv_sample_count;
+	B *= inv_sample_count;
 
 	return vec2(A, B);
 }

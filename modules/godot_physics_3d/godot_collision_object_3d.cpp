@@ -62,8 +62,9 @@ void GodotCollisionObject3D::set_shape(int p_index, GodotShape3D *p_shape) {
 void GodotCollisionObject3D::set_shape_transform(int p_index, const Transform3D &p_transform) {
 	ERR_FAIL_INDEX(p_index, shapes.size());
 
-	shapes.write[p_index].xform = p_transform;
-	shapes.write[p_index].xform_inv = p_transform.affine_inverse();
+	Shape &s = shapes.write[p_index];
+	s.xform = p_transform;
+	s.xform_inv = p_transform.affine_inverse();
 	if (!pending_shape_update_list.in_list()) {
 		GodotPhysicsServer3D::godot_singleton->pending_shape_update_list.add(&pending_shape_update_list);
 	}
@@ -109,15 +110,16 @@ void GodotCollisionObject3D::remove_shape(GodotShape3D *p_shape) {
 void GodotCollisionObject3D::remove_shape(int p_index) {
 	//remove anything from shape to be erased to end, so subindices don't change
 	ERR_FAIL_INDEX(p_index, shapes.size());
+	Shape *shapes_ptr = shapes.ptrw();
 	for (int i = p_index; i < shapes.size(); i++) {
-		if (shapes[i].bpid == 0) {
+		if (shapes_ptr[i].bpid == 0) {
 			continue;
 		}
 		//should never get here with a null owner
-		space->get_broadphase()->remove(shapes[i].bpid);
-		shapes.write[i].bpid = 0;
+		space->get_broadphase()->remove(shapes_ptr[i].bpid);
+		shapes_ptr[i].bpid = 0;
 	}
-	shapes[p_index].shape->remove_owner(this);
+	shapes_ptr[p_index].shape->remove_owner(this);
 	shapes.remove_at(p_index);
 
 	if (!pending_shape_update_list.in_list()) {
@@ -143,8 +145,9 @@ void GodotCollisionObject3D::_set_static(bool p_static) {
 }
 
 void GodotCollisionObject3D::_unregister_shapes() {
+	Shape *shapes_ptr = shapes.is_empty() ? nullptr : shapes.ptrw();
 	for (int i = 0; i < shapes.size(); i++) {
-		Shape &s = shapes.write[i];
+		Shape &s = shapes_ptr[i];
 		if (s.bpid > 0) {
 			space->get_broadphase()->remove(s.bpid);
 			s.bpid = 0;
@@ -157,8 +160,10 @@ void GodotCollisionObject3D::_update_shapes() {
 		return;
 	}
 
+	GodotBroadPhase3D *broadphase = space->get_broadphase();
+	Shape *shapes_ptr = shapes.is_empty() ? nullptr : shapes.ptrw();
 	for (int i = 0; i < shapes.size(); i++) {
-		Shape &s = shapes.write[i];
+		Shape &s = shapes_ptr[i];
 		if (s.disabled) {
 			continue;
 		}
@@ -174,11 +179,11 @@ void GodotCollisionObject3D::_update_shapes() {
 		s.area_cache = s.shape->get_volume() * scale.x * scale.y * scale.z;
 
 		if (s.bpid == 0) {
-			s.bpid = space->get_broadphase()->create(this, i, shape_aabb, _static);
-			space->get_broadphase()->set_static(s.bpid, _static);
+			s.bpid = broadphase->create(this, i, shape_aabb, _static);
+			broadphase->set_static(s.bpid, _static);
 		}
 
-		space->get_broadphase()->move(s.bpid, shape_aabb);
+		broadphase->move(s.bpid, shape_aabb);
 	}
 }
 
@@ -187,8 +192,10 @@ void GodotCollisionObject3D::_update_shapes_with_motion(const Vector3 &p_motion)
 		return;
 	}
 
+	GodotBroadPhase3D *broadphase = space->get_broadphase();
+	Shape *shapes_ptr = shapes.is_empty() ? nullptr : shapes.ptrw();
 	for (int i = 0; i < shapes.size(); i++) {
-		Shape &s = shapes.write[i];
+		Shape &s = shapes_ptr[i];
 		if (s.disabled) {
 			continue;
 		}
@@ -201,11 +208,11 @@ void GodotCollisionObject3D::_update_shapes_with_motion(const Vector3 &p_motion)
 		s.aabb_cache = shape_aabb;
 
 		if (s.bpid == 0) {
-			s.bpid = space->get_broadphase()->create(this, i, shape_aabb, _static);
-			space->get_broadphase()->set_static(s.bpid, _static);
+			s.bpid = broadphase->create(this, i, shape_aabb, _static);
+			broadphase->set_static(s.bpid, _static);
 		}
 
-		space->get_broadphase()->move(s.bpid, shape_aabb);
+		broadphase->move(s.bpid, shape_aabb);
 	}
 }
 
@@ -216,10 +223,12 @@ void GodotCollisionObject3D::_set_space(GodotSpace3D *p_space) {
 	if (old_space) {
 		old_space->remove_object(this);
 
+		GodotBroadPhase3D *old_broadphase = old_space->get_broadphase();
+		Shape *shapes_ptr = shapes.is_empty() ? nullptr : shapes.ptrw();
 		for (int i = 0; i < shapes.size(); i++) {
-			Shape &s = shapes.write[i];
+			Shape &s = shapes_ptr[i];
 			if (s.bpid) {
-				old_space->get_broadphase()->remove(s.bpid);
+				old_broadphase->remove(s.bpid);
 				s.bpid = 0;
 			}
 		}

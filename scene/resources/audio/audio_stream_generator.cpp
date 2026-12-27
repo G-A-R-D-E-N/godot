@@ -126,6 +126,9 @@ bool AudioStreamGeneratorPlayback::can_push_buffer(int p_frames) const {
 
 bool AudioStreamGeneratorPlayback::push_buffer(const PackedVector2Array &p_frames) {
 	int to_write = p_frames.size();
+	if (to_write <= 0) {
+		return true;
+	}
 	if (buffer.space_left() < to_write) {
 		return false;
 	}
@@ -137,14 +140,14 @@ bool AudioStreamGeneratorPlayback::push_buffer(const PackedVector2Array &p_frame
 	} else {
 		//convert from double
 		AudioFrame buf[2048];
-		int ofs = 0;
-		while (to_write) {
-			int w = MIN(to_write, 2048);
+		const Vector2 *src = r;
+		while (to_write > 0) {
+			const int w = MIN(to_write, 2048);
 			for (int i = 0; i < w; i++) {
-				buf[i] = AudioFrame(r[i + ofs]);
+				buf[i] = AudioFrame(src[i]);
 			}
 			buffer.write(buf, w);
-			ofs += w;
+			src += w;
 			to_write -= w;
 		}
 	}
@@ -170,18 +173,13 @@ int AudioStreamGeneratorPlayback::_mix_internal(AudioFrame *p_buffer, int p_fram
 		return 0;
 	}
 
-	int read_amount = buffer.data_left();
-	if (p_frames < read_amount) {
-		read_amount = p_frames;
+	const int read_amount = MIN(buffer.data_left(), p_frames);
+	if (read_amount > 0) {
+		buffer.read(p_buffer, read_amount);
 	}
 
-	buffer.read(p_buffer, read_amount);
-
 	if (read_amount < p_frames) {
-		// Fill with zeros as fallback in case of buffer underrun.
-		for (int i = read_amount; i < p_frames; i++) {
-			p_buffer[i] = AudioFrame(0, 0);
-		}
+		memset(p_buffer + read_amount, 0, sizeof(AudioFrame) * (p_frames - read_amount));
 		skips++;
 	}
 

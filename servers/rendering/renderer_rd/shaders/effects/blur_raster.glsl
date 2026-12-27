@@ -80,10 +80,13 @@ vec4 BloomDownKernel4(sampler2D Tex, vec2 uv0) {
 
 	vec2 o = (0.5 + la) * RcpSrcTexRes;
 
-	vec4 c = textureLod(Tex, tc + vec2(-1.0, -1.0) * o, 0.0);
-	c += textureLod(Tex, tc + vec2(1.0, -1.0) * o, 0.0);
-	c += textureLod(Tex, tc + vec2(-1.0, 1.0) * o, 0.0);
-	c += textureLod(Tex, tc + vec2(1.0, 1.0) * o, 0.0);
+	vec2 lo = tc - o;
+	vec2 hi = tc + o;
+
+	vec4 c = textureLod(Tex, vec2(lo.x, lo.y), 0.0);
+	c += textureLod(Tex, vec2(hi.x, lo.y), 0.0);
+	c += textureLod(Tex, vec2(lo.x, hi.y), 0.0);
+	c += textureLod(Tex, vec2(hi.x, hi.y), 0.0);
 
 	return c * 0.25;
 }
@@ -116,17 +119,21 @@ vec4 BloomUpKernel4(sampler2D Tex, vec2 uv0) {
 	lx *= RcpSrcTexRes.xx;
 	ly *= RcpSrcTexRes.yy;
 
-	vec4 c00 = textureLod(Tex, tc + vec2(lx.x, ly.x), 0.0);
-	vec4 c10 = textureLod(Tex, tc + vec2(lx.y, ly.x), 0.0);
-	vec4 c01 = textureLod(Tex, tc + vec2(lx.x, ly.y), 0.0);
-	vec4 c11 = textureLod(Tex, tc + vec2(lx.y, ly.y), 0.0);
+	vec2 tx = tc.x + lx;
+	vec2 ty = tc.y + ly;
+
+	vec4 c00 = textureLod(Tex, vec2(tx.x, ty.x), 0.0);
+	vec4 c10 = textureLod(Tex, vec2(tx.y, ty.x), 0.0);
+	vec4 c01 = textureLod(Tex, vec2(tx.x, ty.y), 0.0);
+	vec4 c11 = textureLod(Tex, vec2(tx.y, ty.y), 0.0);
 
 	vec2 w = abs(uvF * 2.0 - lw);
+	vec2 inv_w = 1.0 - w;
 
-	vec4 cx0 = c00 * (1.0 - w.x) + (c10 * w.x);
-	vec4 cx1 = c01 * (1.0 - w.x) + (c11 * w.x);
+	vec4 cx0 = c00 * inv_w.x + (c10 * w.x);
+	vec4 cx1 = c01 * inv_w.x + (c11 * w.x);
 
-	vec4 cxy = cx0 * (1.0 - w.y) + (cx1 * w.y);
+	vec4 cxy = cx0 * inv_w.y + (cx1 * w.y);
 
 	return cxy;
 }
@@ -152,19 +159,25 @@ void main() {
 	// For Gaussian Blur we use 13 taps in a single pass instead of 12 taps over 2 passes.
 	// This minimizes the number of times we change framebuffers which is very important for mobile.
 	// Source: http://www.iryoku.com/next-generation-post-processing-in-call-of-duty-advanced-warfare
-	vec4 A = texture(source_color, uv_interp + blur.dest_pixel_size * vec2(-1.0, -1.0));
-	vec4 B = texture(source_color, uv_interp + blur.dest_pixel_size * vec2(0.0, -1.0));
-	vec4 C = texture(source_color, uv_interp + blur.dest_pixel_size * vec2(1.0, -1.0));
-	vec4 D = texture(source_color, uv_interp + blur.dest_pixel_size * vec2(-0.5, -0.5));
-	vec4 E = texture(source_color, uv_interp + blur.dest_pixel_size * vec2(0.5, -0.5));
-	vec4 F = texture(source_color, uv_interp + blur.dest_pixel_size * vec2(-1.0, 0.0));
+	vec2 d = blur.dest_pixel_size;
+	vec2 hd = d * 0.5;
+	vec2 lo = uv_interp - d;
+	vec2 hi = uv_interp + d;
+	vec2 hlo = uv_interp - hd;
+	vec2 hhi = uv_interp + hd;
+	vec4 A = texture(source_color, vec2(lo.x, lo.y));
+	vec4 B = texture(source_color, vec2(uv_interp.x, lo.y));
+	vec4 C = texture(source_color, vec2(hi.x, lo.y));
+	vec4 D = texture(source_color, vec2(hlo.x, hlo.y));
+	vec4 E = texture(source_color, vec2(hhi.x, hlo.y));
+	vec4 F = texture(source_color, vec2(lo.x, uv_interp.y));
 	vec4 G = texture(source_color, uv_interp);
-	vec4 H = texture(source_color, uv_interp + blur.dest_pixel_size * vec2(1.0, 0.0));
-	vec4 I = texture(source_color, uv_interp + blur.dest_pixel_size * vec2(-0.5, 0.5));
-	vec4 J = texture(source_color, uv_interp + blur.dest_pixel_size * vec2(0.5, 0.5));
-	vec4 K = texture(source_color, uv_interp + blur.dest_pixel_size * vec2(-1.0, 1.0));
-	vec4 L = texture(source_color, uv_interp + blur.dest_pixel_size * vec2(0.0, 1.0));
-	vec4 M = texture(source_color, uv_interp + blur.dest_pixel_size * vec2(1.0, 1.0));
+	vec4 H = texture(source_color, vec2(hi.x, uv_interp.y));
+	vec4 I = texture(source_color, vec2(hlo.x, hhi.y));
+	vec4 J = texture(source_color, vec2(hhi.x, hhi.y));
+	vec4 K = texture(source_color, vec2(lo.x, hi.y));
+	vec4 L = texture(source_color, vec2(uv_interp.x, hi.y));
+	vec4 M = texture(source_color, vec2(hi.x, hi.y));
 
 	frag_color = (D + E + I + J + G) * 0.125 + (B + F + H + L) * 0.0625 + (A + C + K + M) * 0.03125;
 #endif
@@ -183,7 +196,7 @@ void main() {
 	vec4 color = vec4(0.0);
 	for (int t = 0; t < 4; t++) {
 		vec4 sample_val = textureLod(source_color, (block_pos + tap_offsets[t]) * blur.source_pixel_size, 0.0);
-		bvec3 bad = bvec3(isnan(sample_val.r) || isinf(sample_val.r), isnan(sample_val.g) || isinf(sample_val.g), isnan(sample_val.b) || isinf(sample_val.b));
+		bvec3 bad = equal(floatBitsToUint(sample_val.rgb) & uvec3(0x7F800000u), uvec3(0x7F800000u));
 		sample_val.rgb = mix(clamp(sample_val.rgb, vec3(0.0), vec3(65504.0)), vec3(0.0), bad);
 		color += sample_val;
 	}

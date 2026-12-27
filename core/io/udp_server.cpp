@@ -47,22 +47,23 @@ void UDPServer::_bind_methods() {
 
 Error UDPServer::poll() {
 	ERR_FAIL_COND_V(_sock.is_null(), ERR_UNAVAILABLE);
-	if (!_sock->is_open()) {
+	NetSocket *sock = _sock.ptr();
+	if (!sock->is_open()) {
 		return ERR_UNCONFIGURED;
 	}
 	Error err;
 	int read;
 	IPAddress ip;
 	uint16_t port;
+	Peer p;
 	while (true) {
-		err = _sock->recvfrom(recv_buffer, sizeof(recv_buffer), read, ip, port);
+		err = sock->recvfrom(recv_buffer, sizeof(recv_buffer), read, ip, port);
 		if (err != OK) {
 			if (err == ERR_BUSY) {
 				break;
 			}
 			return FAILED;
 		}
-		Peer p;
 		p.ip = ip;
 		p.port = port;
 		List<Peer>::Element *E = peers.find(p);
@@ -77,14 +78,11 @@ Error UDPServer::poll() {
 				continue;
 			}
 			// It's a new peer, add it to the pending list.
-			Peer peer;
-			peer.ip = ip;
-			peer.port = port;
 			Ref<PacketPeerUDP> peer_ref = memnew(PacketPeerUDP);
-			peer.peer = peer_ref.ptr();
-			peer.peer->connect_shared_socket(_sock, ip, port, this);
-			peer.peer->store_packet(ip, port, recv_buffer, read);
-			pending.push_back(peer);
+			p.peer = peer_ref.ptr();
+			p.peer->connect_shared_socket(_sock, ip, port, this);
+			p.peer->store_packet(ip, port, recv_buffer, read);
+			pending.push_back(p);
 
 			// FIXME: peer.peer is intentionally leaked such that it can destruct
 			//        when the client no longer needs it.
@@ -101,7 +99,8 @@ Error UDPServer::poll() {
 
 Error UDPServer::listen(uint16_t p_port, const IPAddress &p_bind_address) {
 	ERR_FAIL_COND_V(_sock.is_null(), ERR_UNAVAILABLE);
-	ERR_FAIL_COND_V(_sock->is_open(), ERR_ALREADY_IN_USE);
+	NetSocket *sock = _sock.ptr();
+	ERR_FAIL_COND_V(sock->is_open(), ERR_ALREADY_IN_USE);
 	ERR_FAIL_COND_V(!p_bind_address.is_valid() && !p_bind_address.is_wildcard(), ERR_INVALID_PARAMETER);
 
 	Error err;
@@ -111,16 +110,16 @@ Error UDPServer::listen(uint16_t p_port, const IPAddress &p_bind_address) {
 		ip_type = p_bind_address.is_ipv4() ? IP::TYPE_IPV4 : IP::TYPE_IPV6;
 	}
 
-	err = _sock->open(NetSocket::Family::INET, NetSocket::TYPE_UDP, ip_type);
+	err = sock->open(NetSocket::Family::INET, NetSocket::TYPE_UDP, ip_type);
 
 	if (err != OK) {
 		return ERR_CANT_CREATE;
 	}
 
-	_sock->set_blocking_enabled(false);
-	_sock->set_reuse_address_enabled(true);
+	sock->set_blocking_enabled(false);
+	sock->set_reuse_address_enabled(true);
 	NetSocket::Address addr(p_bind_address, p_port);
-	err = _sock->bind(addr);
+	err = sock->bind(addr);
 
 	if (err != OK) {
 		stop();

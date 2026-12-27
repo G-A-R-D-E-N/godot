@@ -147,25 +147,27 @@ void ParticlesStorage::_particles_free_data(Particles *particles) {
 	particles->num_attrib_arrays_cache = 0;
 	particles->process_buffer_stride_cache = 0;
 
+	GLES3::Utilities *utilities = GLES3::Utilities::get_singleton();
+
 	if (particles->front_process_buffer != 0) {
 		glDeleteVertexArrays(1, &particles->front_vertex_array);
-		GLES3::Utilities::get_singleton()->buffer_free_data(particles->front_process_buffer);
-		GLES3::Utilities::get_singleton()->buffer_free_data(particles->front_instance_buffer);
+		utilities->buffer_free_data(particles->front_process_buffer);
+		utilities->buffer_free_data(particles->front_instance_buffer);
 		particles->front_vertex_array = 0;
 		particles->front_process_buffer = 0;
 		particles->front_instance_buffer = 0;
 
 		glDeleteVertexArrays(1, &particles->back_vertex_array);
-		GLES3::Utilities::get_singleton()->buffer_free_data(particles->back_process_buffer);
-		GLES3::Utilities::get_singleton()->buffer_free_data(particles->back_instance_buffer);
+		utilities->buffer_free_data(particles->back_process_buffer);
+		utilities->buffer_free_data(particles->back_instance_buffer);
 		particles->back_vertex_array = 0;
 		particles->back_process_buffer = 0;
 		particles->back_instance_buffer = 0;
 	}
 
 	if (particles->sort_buffer != 0) {
-		GLES3::Utilities::get_singleton()->buffer_free_data(particles->last_frame_buffer);
-		GLES3::Utilities::get_singleton()->buffer_free_data(particles->sort_buffer);
+		utilities->buffer_free_data(particles->last_frame_buffer);
+		utilities->buffer_free_data(particles->sort_buffer);
 		particles->last_frame_buffer = 0;
 		particles->sort_buffer = 0;
 		particles->sort_buffer_filled = false;
@@ -173,7 +175,7 @@ void ParticlesStorage::_particles_free_data(Particles *particles) {
 	}
 
 	if (particles->frame_params_ubo != 0) {
-		GLES3::Utilities::get_singleton()->buffer_free_data(particles->frame_params_ubo);
+		utilities->buffer_free_data(particles->frame_params_ubo);
 		particles->frame_params_ubo = 0;
 	}
 }
@@ -418,10 +420,12 @@ AABB ParticlesStorage::particles_get_current_aabb(RID p_particles) {
 	Vector<uint8_t> buffer = Utilities::buffer_get_data(GL_ARRAY_BUFFER, read_buffer, total_amount * sizeof(ParticleInstanceData3D));
 	ERR_FAIL_COND_V(buffer.size() != (int)(total_amount * sizeof(ParticleInstanceData3D)), AABB());
 
-	Transform3D inv = particles->emission_transform.affine_inverse();
-
 	AABB aabb;
 	if (buffer.size()) {
+		Transform3D inv;
+		if (!particles->use_local_coords) {
+			inv = particles->emission_transform.affine_inverse();
+		}
 		bool first = true;
 
 		const uint8_t *data_ptr = (const uint8_t *)buffer.ptr();
@@ -446,10 +450,15 @@ AABB ParticlesStorage::particles_get_current_aabb(RID p_particles) {
 	}
 
 	float longest_axis_size = 0;
-	for (int i = 0; i < particles->draw_passes.size(); i++) {
-		if (particles->draw_passes[i].is_valid()) {
-			AABB maabb = MeshStorage::get_singleton()->mesh_get_aabb(particles->draw_passes[i], RID());
-			longest_axis_size = MAX(maabb.get_longest_axis_size(), longest_axis_size);
+	const int draw_pass_count = particles->draw_passes.size();
+	if (draw_pass_count > 0) {
+		MeshStorage *mesh_storage = MeshStorage::get_singleton();
+		const RID *draw_passes_ptr = particles->draw_passes.ptr();
+		for (int i = 0; i < draw_pass_count; i++) {
+			if (draw_passes_ptr[i].is_valid()) {
+				AABB maabb = mesh_storage->mesh_get_aabb(draw_passes_ptr[i], RID());
+				longest_axis_size = MAX(maabb.get_longest_axis_size(), longest_axis_size);
+			}
 		}
 	}
 
@@ -578,7 +587,7 @@ void ParticlesStorage::_particles_process(Particles *p_particles, double p_delta
 		GLuint collision_heightmap_texture = 0;
 
 		Transform3D to_particles;
-		if (p_particles->use_local_coords) {
+		if (p_particles->use_local_coords && !p_particles->collisions.is_empty()) {
 			to_particles = p_particles->emission_transform.affine_inverse();
 		}
 
@@ -589,39 +598,42 @@ void ParticlesStorage::_particles_process(Particles *p_particles, double p_delta
 
 			if (!p_particles->use_local_coords) {
 				Transform2D emission;
-				emission.columns[0] = Vector2(p_particles->emission_transform.basis.get_column(0).x, p_particles->emission_transform.basis.get_column(0).y);
-				emission.columns[1] = Vector2(p_particles->emission_transform.basis.get_column(1).x, p_particles->emission_transform.basis.get_column(1).y);
+				const Vector3 col0 = p_particles->emission_transform.basis.get_column(0);
+				const Vector3 col1 = p_particles->emission_transform.basis.get_column(1);
+				emission.columns[0] = Vector2(col0.x, col0.y);
+				emission.columns[1] = Vector2(col1.x, col1.y);
 				emission.set_origin(Vector2(p_particles->emission_transform.origin.x, p_particles->emission_transform.origin.y));
 				xform = xform * emission.affine_inverse();
 			}
 
 			Transform2D revert = xform.affine_inverse();
 			frame_params.collider_count = 1;
-			frame_params.colliders[0].transform[0] = xform.columns[0][0];
-			frame_params.colliders[0].transform[1] = xform.columns[0][1];
-			frame_params.colliders[0].transform[2] = 0;
-			frame_params.colliders[0].transform[3] = xform.columns[2][0];
+			ParticlesFrameParams::Collider &col0_param = frame_params.colliders[0];
+			col0_param.transform[0] = xform.columns[0][0];
+			col0_param.transform[1] = xform.columns[0][1];
+			col0_param.transform[2] = 0;
+			col0_param.transform[3] = xform.columns[2][0];
 
-			frame_params.colliders[0].transform[4] = xform.columns[1][0];
-			frame_params.colliders[0].transform[5] = xform.columns[1][1];
-			frame_params.colliders[0].transform[6] = 0;
-			frame_params.colliders[0].transform[7] = xform.columns[2][1];
+			col0_param.transform[4] = xform.columns[1][0];
+			col0_param.transform[5] = xform.columns[1][1];
+			col0_param.transform[6] = 0;
+			col0_param.transform[7] = xform.columns[2][1];
 
-			frame_params.colliders[0].transform[8] = revert.columns[0][0];
-			frame_params.colliders[0].transform[9] = revert.columns[0][1];
-			frame_params.colliders[0].transform[10] = 0;
-			frame_params.colliders[0].transform[11] = revert.columns[2][0];
+			col0_param.transform[8] = revert.columns[0][0];
+			col0_param.transform[9] = revert.columns[0][1];
+			col0_param.transform[10] = 0;
+			col0_param.transform[11] = revert.columns[2][0];
 
-			frame_params.colliders[0].transform[12] = revert.columns[1][0];
-			frame_params.colliders[0].transform[13] = revert.columns[1][1];
-			frame_params.colliders[0].transform[14] = 0;
-			frame_params.colliders[0].transform[15] = revert.columns[2][1];
+			col0_param.transform[12] = revert.columns[1][0];
+			col0_param.transform[13] = revert.columns[1][1];
+			col0_param.transform[14] = 0;
+			col0_param.transform[15] = revert.columns[2][1];
 
-			frame_params.colliders[0].extents[0] = p_particles->sdf_collision_to_screen.size.x;
-			frame_params.colliders[0].extents[1] = p_particles->sdf_collision_to_screen.size.y;
-			frame_params.colliders[0].extents[2] = p_particles->sdf_collision_to_screen.position.x;
-			frame_params.colliders[0].scale = p_particles->sdf_collision_to_screen.position.y;
-			frame_params.colliders[0].type = ParticlesFrameParams::COLLISION_TYPE_2D_SDF;
+			col0_param.extents[0] = p_particles->sdf_collision_to_screen.size.x;
+			col0_param.extents[1] = p_particles->sdf_collision_to_screen.size.y;
+			col0_param.extents[2] = p_particles->sdf_collision_to_screen.position.x;
+			col0_param.scale = p_particles->sdf_collision_to_screen.position.y;
+			col0_param.type = ParticlesFrameParams::COLLISION_TYPE_2D_SDF;
 
 			collision_heightmap_texture = p_particles->sdf_collision_texture;
 		}
@@ -774,15 +786,16 @@ void ParticlesStorage::_particles_process(Particles *p_particles, double p_delta
 		version = m->shader_data->version;
 	}
 
-	bool success = material_storage->shaders.particles_process_shader.version_bind_shader(version, variant, specialization);
+	ParticlesShaderGLES3 &process_shader = material_storage->shaders.particles_process_shader;
+	bool success = process_shader.version_bind_shader(version, variant, specialization);
 	if (!success) {
 		return;
 	}
 
-	material_storage->shaders.particles_process_shader.version_set_uniform(ParticlesShaderGLES3::LIFETIME, p_particles->lifetime, version, variant, specialization);
-	material_storage->shaders.particles_process_shader.version_set_uniform(ParticlesShaderGLES3::CLEAR, p_particles->clear, version, variant, specialization);
-	material_storage->shaders.particles_process_shader.version_set_uniform(ParticlesShaderGLES3::TOTAL_PARTICLES, uint32_t(p_particles->amount), version, variant, specialization);
-	material_storage->shaders.particles_process_shader.version_set_uniform(ParticlesShaderGLES3::USE_FRACTIONAL_DELTA, p_particles->fractional_delta, version, variant, specialization);
+	process_shader.version_set_uniform(ParticlesShaderGLES3::LIFETIME, p_particles->lifetime, version, variant, specialization);
+	process_shader.version_set_uniform(ParticlesShaderGLES3::CLEAR, p_particles->clear, version, variant, specialization);
+	process_shader.version_set_uniform(ParticlesShaderGLES3::TOTAL_PARTICLES, uint32_t(p_particles->amount), version, variant, specialization);
+	process_shader.version_set_uniform(ParticlesShaderGLES3::USE_FRACTIONAL_DELTA, p_particles->fractional_delta, version, variant, specialization);
 
 	p_particles->clear = false;
 
@@ -882,11 +895,14 @@ void ParticlesStorage::_particles_update_buffers(Particles *particles) {
 		particles->num_attrib_arrays_cache = 5 + userdata_count + (xform_size - 2);
 		particles->process_buffer_stride_cache = sizeof(float) * 4 * particles->num_attrib_arrays_cache;
 
+		const uint32_t process_buffer_size = particles->process_buffer_stride_cache * total_amount;
 		PackedByteArray data;
-		data.resize_initialized(particles->process_buffer_stride_cache * total_amount);
+		data.resize_initialized(process_buffer_size);
 
 		PackedByteArray instance_data;
 		instance_data.resize_initialized(particles->instance_buffer_size_cache);
+
+		GLES3::Utilities *utilities = GLES3::Utilities::get_singleton();
 
 		{
 			glGenVertexArrays(1, &particles->front_vertex_array);
@@ -895,7 +911,7 @@ void ParticlesStorage::_particles_update_buffers(Particles *particles) {
 			glGenBuffers(1, &particles->front_instance_buffer);
 
 			glBindBuffer(GL_ARRAY_BUFFER, particles->front_process_buffer);
-			GLES3::Utilities::get_singleton()->buffer_allocate_data(GL_ARRAY_BUFFER, particles->front_process_buffer, particles->process_buffer_stride_cache * total_amount, data.ptr(), GL_DYNAMIC_COPY, "Particles front process buffer");
+			utilities->buffer_allocate_data(GL_ARRAY_BUFFER, particles->front_process_buffer, process_buffer_size, data.ptr(), GL_DYNAMIC_COPY, "Particles front process buffer");
 
 			for (uint32_t j = 0; j < particles->num_attrib_arrays_cache; j++) {
 				glEnableVertexAttribArray(j);
@@ -904,7 +920,7 @@ void ParticlesStorage::_particles_update_buffers(Particles *particles) {
 			glBindVertexArray(0);
 
 			glBindBuffer(GL_ARRAY_BUFFER, particles->front_instance_buffer);
-			GLES3::Utilities::get_singleton()->buffer_allocate_data(GL_ARRAY_BUFFER, particles->front_instance_buffer, particles->instance_buffer_size_cache, instance_data.ptr(), GL_DYNAMIC_COPY, "Particles front instance buffer");
+			utilities->buffer_allocate_data(GL_ARRAY_BUFFER, particles->front_instance_buffer, particles->instance_buffer_size_cache, instance_data.ptr(), GL_DYNAMIC_COPY, "Particles front instance buffer");
 		}
 
 		{
@@ -914,7 +930,7 @@ void ParticlesStorage::_particles_update_buffers(Particles *particles) {
 			glGenBuffers(1, &particles->back_instance_buffer);
 
 			glBindBuffer(GL_ARRAY_BUFFER, particles->back_process_buffer);
-			GLES3::Utilities::get_singleton()->buffer_allocate_data(GL_ARRAY_BUFFER, particles->back_process_buffer, particles->process_buffer_stride_cache * total_amount, data.ptr(), GL_DYNAMIC_COPY, "Particles back process buffer");
+			utilities->buffer_allocate_data(GL_ARRAY_BUFFER, particles->back_process_buffer, process_buffer_size, data.ptr(), GL_DYNAMIC_COPY, "Particles back process buffer");
 
 			for (uint32_t j = 0; j < particles->num_attrib_arrays_cache; j++) {
 				glEnableVertexAttribArray(j);
@@ -923,7 +939,7 @@ void ParticlesStorage::_particles_update_buffers(Particles *particles) {
 			glBindVertexArray(0);
 
 			glBindBuffer(GL_ARRAY_BUFFER, particles->back_instance_buffer);
-			GLES3::Utilities::get_singleton()->buffer_allocate_data(GL_ARRAY_BUFFER, particles->back_instance_buffer, particles->instance_buffer_size_cache, instance_data.ptr(), GL_DYNAMIC_COPY, "Particles back instance buffer");
+			utilities->buffer_allocate_data(GL_ARRAY_BUFFER, particles->back_instance_buffer, particles->instance_buffer_size_cache, instance_data.ptr(), GL_DYNAMIC_COPY, "Particles back instance buffer");
 		}
 		glBindBuffer(GL_ARRAY_BUFFER, 0);
 	}
@@ -931,13 +947,14 @@ void ParticlesStorage::_particles_update_buffers(Particles *particles) {
 
 void ParticlesStorage::_particles_allocate_history_buffers(Particles *particles) {
 	if (particles->sort_buffer == 0) {
+		GLES3::Utilities *utilities = GLES3::Utilities::get_singleton();
 		glGenBuffers(1, &particles->last_frame_buffer);
 		glBindBuffer(GL_ARRAY_BUFFER, particles->last_frame_buffer);
-		GLES3::Utilities::get_singleton()->buffer_allocate_data(GL_ARRAY_BUFFER, particles->last_frame_buffer, particles->instance_buffer_size_cache, nullptr, GL_DYNAMIC_READ, "Particles last frame buffer");
+		utilities->buffer_allocate_data(GL_ARRAY_BUFFER, particles->last_frame_buffer, particles->instance_buffer_size_cache, nullptr, GL_DYNAMIC_READ, "Particles last frame buffer");
 
 		glGenBuffers(1, &particles->sort_buffer);
 		glBindBuffer(GL_ARRAY_BUFFER, particles->sort_buffer);
-		GLES3::Utilities::get_singleton()->buffer_allocate_data(GL_ARRAY_BUFFER, particles->sort_buffer, particles->instance_buffer_size_cache, nullptr, GL_DYNAMIC_READ, "Particles sort buffer");
+		utilities->buffer_allocate_data(GL_ARRAY_BUFFER, particles->sort_buffer, particles->instance_buffer_size_cache, nullptr, GL_DYNAMIC_READ, "Particles sort buffer");
 
 		particles->sort_buffer_filled = false;
 		particles->last_frame_buffer_filled = false;
@@ -1047,6 +1064,9 @@ void ParticlesStorage::update_particles() {
 	glActiveTexture(GL_TEXTURE0 + GLES3::Config::get_singleton()->max_texture_image_units - 2);
 	glBindTexture(GL_TEXTURE_2D, GLES3::MaterialStorage::get_singleton()->global_shader_parameters_get_texture());
 
+	const double frame_delta = RSG::rasterizer->get_frame_delta_time();
+	const uint64_t frame_num = RSG::rasterizer->get_frame_number();
+
 	while (particle_update_list.first()) {
 		// Use transform feedback to process particles.
 
@@ -1082,7 +1102,7 @@ void ParticlesStorage::update_particles() {
 			particles->inactive = false;
 			particles->inactive_time = 0;
 		} else {
-			particles->inactive_time += particles->speed_scale * RSG::rasterizer->get_frame_delta_time();
+			particles->inactive_time += particles->speed_scale * frame_delta;
 			if (particles->inactive_time > particles->lifetime * 1.2) {
 				particles->inactive = true;
 				continue;
@@ -1163,7 +1183,7 @@ void ParticlesStorage::update_particles() {
 
 		if (fixed_fps > 0) {
 			double frame_time = 1.0 / fixed_fps;
-			double delta = RSG::rasterizer->get_frame_delta_time();
+			double delta = frame_delta;
 			if (delta > 0.1) { //avoid recursive stalls if fps goes below 10
 				delta = 0.1;
 			} else if (delta < 0.0) {
@@ -1179,7 +1199,7 @@ void ParticlesStorage::update_particles() {
 			particles->frame_remainder = todo;
 
 		} else {
-			_particles_process(particles, RSG::rasterizer->get_frame_delta_time() * time_scale);
+			_particles_process(particles, frame_delta * time_scale);
 		}
 
 		if (particles->request_process_time > 0.0) {
@@ -1216,7 +1236,7 @@ void ParticlesStorage::update_particles() {
 		}
 
 		SWAP(particles->front_instance_buffer, particles->back_instance_buffer);
-		particles->last_change = RSG::rasterizer->get_frame_number();
+		particles->last_change = frame_num;
 
 		// At the end of update, the back_buffer contains the most up-to-date-information to read from.
 

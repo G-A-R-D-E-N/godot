@@ -1388,49 +1388,58 @@ static bool compare_value(const String &p_path, const String &p_field, const Var
 
 static bool compare_dict_array(const Dictionary &p_old_api, const Dictionary &p_new_api, const String &p_base_array, const String &p_name_field, const Vector<String> &p_fields_to_compare, bool p_compare_hashes, const String &p_outer_class = String(), bool p_compare_operators = false, bool p_compare_enum_value = false) {
 	String base_array = p_outer_class + p_base_array;
-	if (!p_old_api.has(p_base_array)) {
+	const Variant *old_api_v = p_old_api.getptr(p_base_array);
+	if (!old_api_v) {
 		return true; // May just not have this array and its still good. Probably added recently.
 	}
 	bool failed = false;
-	ERR_FAIL_COND_V_MSG(!p_new_api.has(p_base_array), false, vformat("New API lacks base array: %s", p_base_array));
-	Array new_api = p_new_api[p_base_array];
+	const Variant *new_api_v = p_new_api.getptr(p_base_array);
+	ERR_FAIL_NULL_V_MSG(new_api_v, false, vformat("New API lacks base array: %s", p_base_array));
+	Array new_api = *new_api_v;
 	HashMap<String, Dictionary> new_api_assoc;
 
 	for (const Variant &var : new_api) {
-		Dictionary elem = var;
-		ERR_FAIL_COND_V_MSG(!elem.has(p_name_field), false, vformat("Validate extension JSON: Element of base_array '%s' is missing field '%s'. This is a bug.", base_array, p_name_field));
-		String name = elem[p_name_field];
+		const Dictionary elem = var;
+		const Variant *name_v = elem.getptr(p_name_field);
+		ERR_FAIL_NULL_V_MSG(name_v, false, vformat("Validate extension JSON: Element of base_array '%s' is missing field '%s'. This is a bug.", base_array, p_name_field));
+		String name = *name_v;
 		if (name.is_valid_float()) {
 			name = name.trim_suffix(".0"); // Make "integers" stringified as integers.
 		}
-		if (p_compare_operators && elem.has("right_type")) {
-			name += " " + String(elem["right_type"]);
+		if (p_compare_operators) {
+			if (const Variant *right_type_v = elem.getptr("right_type")) {
+				name += " " + String(*right_type_v);
+			}
 		}
 		new_api_assoc.insert(name, elem);
 	}
 
-	Array old_api = p_old_api[p_base_array];
+	Array old_api = *old_api_v;
 	for (const Variant &var : old_api) {
-		Dictionary old_elem = var;
-		if (!old_elem.has(p_name_field)) {
+		const Dictionary old_elem = var;
+		const Variant *old_name_v = old_elem.getptr(p_name_field);
+		if (!old_name_v) {
 			failed = true;
 			print_error(vformat("Validate extension JSON: JSON file: element of base array '%s' is missing the field: '%s'.", base_array, p_name_field));
 			continue;
 		}
-		String name = old_elem[p_name_field];
+		String name = *old_name_v;
 		if (name.is_valid_float()) {
 			name = name.trim_suffix(".0"); // Make "integers" stringified as integers.
 		}
-		if (p_compare_operators && old_elem.has("right_type")) {
-			name += " " + String(old_elem["right_type"]);
+		if (p_compare_operators) {
+			if (const Variant *old_right_type_v = old_elem.getptr("right_type")) {
+				name += " " + String(*old_right_type_v);
+			}
 		}
-		if (!new_api_assoc.has(name)) {
+		const Dictionary *new_elem_ptr = new_api_assoc.getptr(name);
+		if (!new_elem_ptr) {
 			failed = true;
 			print_error(vformat("Validate extension JSON: API was removed: %s/%s", base_array, name));
 			continue;
 		}
 
-		Dictionary new_elem = new_api_assoc[name];
+		const Dictionary &new_elem = *new_elem_ptr;
 
 		for (int j = 0; j < p_fields_to_compare.size(); j++) {
 			String field = p_fields_to_compare[j];
@@ -1460,7 +1469,9 @@ static bool compare_dict_array(const Dictionary &p_old_api, const Dictionary &p_
 
 			Variant old_value;
 
-			if (!old_elem.has(field)) {
+			if (const Variant *old_field_v = old_elem.getptr(field)) {
+				old_value = *old_field_v;
+			} else {
 				if (optional) {
 					if (new_elem.has(field)) {
 						failed = true;
@@ -1473,17 +1484,16 @@ static bool compare_dict_array(const Dictionary &p_old_api, const Dictionary &p_
 					print_error(vformat("Validate extension JSON: JSON file: Missing field in '%s/%s': %s", base_array, name, field));
 				}
 				continue;
-			} else {
-				old_value = old_elem[field];
 			}
 
-			if (!new_elem.has(field)) {
+			const Variant *new_field_v = new_elem.getptr(field);
+			if (!new_field_v) {
 				failed = true;
 				ERR_PRINT(vformat("Validate extension JSON: Missing field in current API '%s/%s': %s. This is a bug.", base_array, name, field));
 				continue;
 			}
 
-			Variant new_value = new_elem[field];
+			Variant new_value = *new_field_v;
 
 			if (p_compare_enum_value && name.ends_with("_MAX")) {
 				if (static_cast<int64_t>(new_value) > static_cast<int64_t>(old_value)) {
@@ -1501,8 +1511,10 @@ static bool compare_dict_array(const Dictionary &p_old_api, const Dictionary &p_
 		}
 
 		if (p_compare_hashes) {
-			if (!old_elem.has("hash")) {
-				if (old_elem.has("is_virtual") && bool(old_elem["is_virtual"]) && !old_elem.has("hash")) {
+			const Variant *old_hash_v = old_elem.getptr("hash");
+			if (!old_hash_v) {
+				const Variant *is_virtual_v = old_elem.getptr("is_virtual");
+				if (is_virtual_v && bool(*is_virtual_v)) {
 					continue; // Virtual methods didn't use to have hashes, so skip check if it's missing in the old file.
 				}
 
@@ -1511,20 +1523,21 @@ static bool compare_dict_array(const Dictionary &p_old_api, const Dictionary &p_
 				continue;
 			}
 
-			uint64_t old_hash = old_elem["hash"];
+			uint64_t old_hash = *old_hash_v;
 
-			if (!new_elem.has("hash")) {
+			const Variant *new_hash_v = new_elem.getptr("hash");
+			if (!new_hash_v) {
 				failed = true;
 				print_error(vformat("Validate extension JSON: Error: Field '%s' is missing the field: 'hash'.", base_array));
 				continue;
 			}
 
-			uint64_t new_hash = new_elem["hash"];
+			uint64_t new_hash = *new_hash_v;
 			bool hash_found = false;
 			if (old_hash == new_hash) {
 				hash_found = true;
-			} else if (new_elem.has("hash_compatibility")) {
-				Array compatibility = new_elem["hash_compatibility"];
+			} else if (const Variant *compat_v = new_elem.getptr("hash_compatibility")) {
+				Array compatibility = *compat_v;
 				for (int j = 0; j < compatibility.size(); j++) {
 					new_hash = compatibility[j];
 					if (new_hash == old_hash) {
@@ -1546,31 +1559,36 @@ static bool compare_dict_array(const Dictionary &p_old_api, const Dictionary &p_
 }
 
 static bool compare_sub_dict_array(HashSet<String> &r_removed_classes_registered, const String &p_outer, const String &p_outer_name, const Dictionary &p_old_api, const Dictionary &p_new_api, const String &p_base_array, const String &p_name_field, const Vector<String> &p_fields_to_compare, bool p_compare_hashes, bool p_compare_operators = false) {
-	if (!p_old_api.has(p_outer)) {
+	const Variant *old_outer_v = p_old_api.getptr(p_outer);
+	if (!old_outer_v) {
 		return true; // May just not have this array and its still good. Probably added recently or optional.
 	}
 	bool failed = false;
-	ERR_FAIL_COND_V_MSG(!p_new_api.has(p_outer), false, vformat("New API lacks base array: %s", p_outer));
-	Array new_api = p_new_api[p_outer];
+	const Variant *new_outer_v = p_new_api.getptr(p_outer);
+	ERR_FAIL_NULL_V_MSG(new_outer_v, false, vformat("New API lacks base array: %s", p_outer));
+	Array new_api = *new_outer_v;
 	HashMap<String, Dictionary> new_api_assoc;
 
 	for (const Variant &var : new_api) {
-		Dictionary elem = var;
-		ERR_FAIL_COND_V_MSG(!elem.has(p_outer_name), false, vformat("Validate extension JSON: Element of base_array '%s' is missing field '%s'. This is a bug.", p_outer, p_outer_name));
-		new_api_assoc.insert(elem[p_outer_name], elem);
+		const Dictionary elem = var;
+		const Variant *outer_name_v = elem.getptr(p_outer_name);
+		ERR_FAIL_NULL_V_MSG(outer_name_v, false, vformat("Validate extension JSON: Element of base_array '%s' is missing field '%s'. This is a bug.", p_outer, p_outer_name));
+		new_api_assoc.insert(*outer_name_v, elem);
 	}
 
-	Array old_api = p_old_api[p_outer];
+	Array old_api = *old_outer_v;
 
 	for (const Variant &var : old_api) {
-		Dictionary old_elem = var;
-		if (!old_elem.has(p_outer_name)) {
+		const Dictionary old_elem = var;
+		const Variant *old_outer_name_v = old_elem.getptr(p_outer_name);
+		if (!old_outer_name_v) {
 			failed = true;
 			print_error(vformat("Validate extension JSON: JSON file: element of base array '%s' is missing the field: '%s'.", p_outer, p_outer_name));
 			continue;
 		}
-		String name = old_elem[p_outer_name];
-		if (!new_api_assoc.has(name)) {
+		String name = *old_outer_name_v;
+		const Dictionary *new_elem_ptr = new_api_assoc.getptr(name);
+		if (!new_elem_ptr) {
 			failed = true;
 			if (!r_removed_classes_registered.has(name)) {
 				print_error(vformat("Validate extension JSON: API was removed: %s/%s", p_outer, name));
@@ -1579,7 +1597,7 @@ static bool compare_sub_dict_array(HashSet<String> &r_removed_classes_registered
 			continue;
 		}
 
-		Dictionary new_elem = new_api_assoc[name];
+		const Dictionary &new_elem = *new_elem_ptr;
 
 		if (!compare_dict_array(old_elem, new_elem, p_base_array, p_name_field, p_fields_to_compare, p_compare_hashes, p_outer + "/" + name + "/", p_compare_operators)) {
 			failed = true;
@@ -1609,11 +1627,13 @@ Error GDExtensionAPIDump::validate_extension_json_file(const String &p_path) {
 	Dictionary new_api = generate_extension_api();
 
 	{ // Validate header:
-		Dictionary header = old_api["header"];
-		ERR_FAIL_COND_V(!header.has("version_major"), ERR_INVALID_DATA);
-		ERR_FAIL_COND_V(!header.has("version_minor"), ERR_INVALID_DATA);
-		int major = header["version_major"];
-		int minor = header["version_minor"];
+		const Dictionary header = old_api["header"];
+		const Variant *major_v = header.getptr("version_major");
+		ERR_FAIL_NULL_V(major_v, ERR_INVALID_DATA);
+		const Variant *minor_v = header.getptr("version_minor");
+		ERR_FAIL_NULL_V(minor_v, ERR_INVALID_DATA);
+		int major = *major_v;
+		int minor = *minor_v;
 
 		ERR_FAIL_COND_V_MSG(major != GODOT_VERSION_MAJOR, ERR_INVALID_DATA, vformat("JSON API dump is for a different engine version (%d) than this one (%d)", major, GODOT_VERSION_MAJOR));
 		ERR_FAIL_COND_V_MSG(minor > GODOT_VERSION_MINOR, ERR_INVALID_DATA, vformat("JSON API dump is for a newer version of the engine: %d.%d", major, minor));

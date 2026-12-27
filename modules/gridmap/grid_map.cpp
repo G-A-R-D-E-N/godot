@@ -532,8 +532,9 @@ void GridMap::set_cell_item(const Vector3i &p_position, int p_item, int p_rot) {
 		if (cell_map.has(key)) {
 			OctantKey octantkey = ok;
 
-			ERR_FAIL_COND(!octant_map.has(octantkey));
-			Octant &g = *octant_map[octantkey];
+			Octant **oct_ptr = octant_map.getptr(octantkey);
+			ERR_FAIL_NULL(oct_ptr);
+			Octant &g = **oct_ptr;
 			g.cells.erase(key);
 			g.dirty = true;
 			cell_map.erase(key);
@@ -544,7 +545,10 @@ void GridMap::set_cell_item(const Vector3i &p_position, int p_item, int p_rot) {
 
 	OctantKey octantkey = ok;
 
-	if (!octant_map.has(octantkey)) {
+	Octant *octant = nullptr;
+	if (Octant **oct_ptr = octant_map.getptr(octantkey)) {
+		octant = *oct_ptr;
+	} else {
 		//create octant because it does not exist
 		Octant *g = memnew(Octant);
 		g->dirty = true;
@@ -580,6 +584,7 @@ void GridMap::set_cell_item(const Vector3i &p_position, int p_item, int p_rot) {
 #endif // PHYSICS_3D_DISABLED
 
 		octant_map[octantkey] = g;
+		octant = g;
 
 		if (is_inside_world()) {
 			_octant_enter_world(octantkey);
@@ -587,7 +592,7 @@ void GridMap::set_cell_item(const Vector3i &p_position, int p_item, int p_rot) {
 		}
 	}
 
-	Octant &g = *octant_map[octantkey];
+	Octant &g = *octant;
 	g.cells.insert(key);
 	g.dirty = true;
 	_queue_octants_dirty();
@@ -609,10 +614,11 @@ int GridMap::get_cell_item(const Vector3i &p_position) const {
 	key.y = p_position.y;
 	key.z = p_position.z;
 
-	if (!cell_map.has(key)) {
+	const Cell *c = cell_map.getptr(key);
+	if (!c) {
 		return INVALID_CELL_ITEM;
 	}
-	return cell_map[key].item;
+	return c->item;
 }
 
 int GridMap::get_cell_item_orientation(const Vector3i &p_position) const {
@@ -625,10 +631,11 @@ int GridMap::get_cell_item_orientation(const Vector3i &p_position) const {
 	key.y = p_position.y;
 	key.z = p_position.z;
 
-	if (!cell_map.has(key)) {
+	const Cell *c = cell_map.getptr(key);
+	if (!c) {
 		return -1;
 	}
-	return cell_map[key].rot;
+	return c->rot;
 }
 
 static const Basis _ortho_bases[24] = {
@@ -741,8 +748,9 @@ Vector3 GridMap::map_to_local(const Vector3i &p_map_position) const {
 }
 
 void GridMap::_octant_transform(const OctantKey &p_key) {
-	ERR_FAIL_COND(!octant_map.has(p_key));
-	Octant &g = *octant_map[p_key];
+	Octant **oct_ptr = octant_map.getptr(p_key);
+	ERR_FAIL_NULL(oct_ptr);
+	Octant &g = **oct_ptr;
 #ifndef PHYSICS_3D_DISABLED
 	PhysicsServer3D::get_singleton()->body_set_state(g.static_body, PS3DE::BODY_STATE_TRANSFORM, get_global_transform());
 
@@ -771,8 +779,9 @@ void GridMap::_octant_transform(const OctantKey &p_key) {
 }
 
 bool GridMap::_octant_update(const OctantKey &p_key) {
-	ERR_FAIL_COND_V(!octant_map.has(p_key), false);
-	Octant &g = *octant_map[p_key];
+	Octant **oct_ptr = octant_map.getptr(p_key);
+	ERR_FAIL_NULL_V(oct_ptr, false);
+	Octant &g = **oct_ptr;
 	if (!g.dirty) {
 		return false;
 	}
@@ -845,8 +854,9 @@ bool GridMap::_octant_update(const OctantKey &p_key) {
 	}
 
 	for (const IndexKey &E : g.cells) {
-		ERR_CONTINUE(!cell_map.has(E));
-		const Cell &c = cell_map[E];
+		const Cell *c_ptr = cell_map.getptr(E);
+		ERR_CONTINUE(!c_ptr);
+		const Cell &c = *c_ptr;
 
 		if (mesh_library.is_null() || !mesh_library->has_item(c.item)) {
 			continue;
@@ -862,10 +872,6 @@ bool GridMap::_octant_update(const OctantKey &p_key) {
 		xform.basis.scale(Vector3(cell_scale, cell_scale, cell_scale));
 		if (baked_meshes.is_empty()) {
 			if (mesh_library->get_item_mesh(c.item).is_valid()) {
-				if (!item_id_to_multimesh_item_placements.has(c.item)) {
-					item_id_to_multimesh_item_placements[c.item] = LocalVector<MultiMeshItemPlacement>();
-				}
-
 				MultiMeshItemPlacement p;
 				p.transform = xform * mesh_library->get_item_mesh_transform(c.item);
 				p.index_key = E;
@@ -1032,8 +1038,9 @@ void GridMap::_update_physics_bodies_characteristics() {
 #endif // PHYSICS_3D_DISABLED
 
 void GridMap::_octant_enter_world(const OctantKey &p_key) {
-	ERR_FAIL_COND(!octant_map.has(p_key));
-	Octant &g = *octant_map[p_key];
+	Octant **oct_ptr = octant_map.getptr(p_key);
+	ERR_FAIL_NULL(oct_ptr);
+	Octant &g = **oct_ptr;
 
 	const RID scenario = get_world_3d()->get_scenario();
 
@@ -1057,21 +1064,24 @@ void GridMap::_octant_enter_world(const OctantKey &p_key) {
 
 	if (bake_navigation && mesh_library.is_valid()) {
 		for (KeyValue<IndexKey, Octant::NavigationCell> &F : g.navigation_cell_ids) {
-			if (cell_map.has(F.key) && F.value.region.is_valid() == false) {
-				Ref<NavigationMesh> navigation_mesh = mesh_library->get_item_navigation_mesh(cell_map[F.key].item);
-				if (navigation_mesh.is_valid()) {
-					RID region = NavigationServer3D::get_singleton()->region_create();
-					NavigationServer3D::get_singleton()->region_set_owner_id(region, get_instance_id());
-					NavigationServer3D::get_singleton()->region_set_navigation_layers(region, F.value.navigation_layers);
-					NavigationServer3D::get_singleton()->region_set_navigation_mesh(region, navigation_mesh);
-					NavigationServer3D::get_singleton()->region_set_transform(region, get_global_transform() * F.value.xform);
-					if (map_override.is_valid()) {
-						NavigationServer3D::get_singleton()->region_set_map(region, map_override);
-					} else {
-						NavigationServer3D::get_singleton()->region_set_map(region, navigation_map);
-					}
+			if (!F.value.region.is_valid()) {
+				const Cell *cell = cell_map.getptr(F.key);
+				if (cell) {
+					Ref<NavigationMesh> navigation_mesh = mesh_library->get_item_navigation_mesh(cell->item);
+					if (navigation_mesh.is_valid()) {
+						RID region = NavigationServer3D::get_singleton()->region_create();
+						NavigationServer3D::get_singleton()->region_set_owner_id(region, get_instance_id());
+						NavigationServer3D::get_singleton()->region_set_navigation_layers(region, F.value.navigation_layers);
+						NavigationServer3D::get_singleton()->region_set_navigation_mesh(region, navigation_mesh);
+						NavigationServer3D::get_singleton()->region_set_transform(region, get_global_transform() * F.value.xform);
+						if (map_override.is_valid()) {
+							NavigationServer3D::get_singleton()->region_set_map(region, map_override);
+						} else {
+							NavigationServer3D::get_singleton()->region_set_map(region, navigation_map);
+						}
 
-					F.value.region = region;
+						F.value.region = region;
+					}
 				}
 			}
 		}
@@ -1101,8 +1111,9 @@ void GridMap::_octant_exit_world(const OctantKey &p_key) {
 	ERR_FAIL_NULL(NavigationServer3D::get_singleton());
 #endif // NAVIGATION_3D_DISABLED
 
-	ERR_FAIL_COND(!octant_map.has(p_key));
-	Octant &g = *octant_map[p_key];
+	Octant **oct_ptr = octant_map.getptr(p_key);
+	ERR_FAIL_NULL(oct_ptr);
+	Octant &g = **oct_ptr;
 
 #ifndef PHYSICS_3D_DISABLED
 	PhysicsServer3D::get_singleton()->body_set_state(g.static_body, PS3DE::BODY_STATE_TRANSFORM, get_global_transform());
@@ -1154,8 +1165,9 @@ void GridMap::_octant_clean_up(const OctantKey &p_key) {
 	ERR_FAIL_NULL(NavigationServer3D::get_singleton());
 #endif // NAVIGATION_3D_DISABLED
 
-	ERR_FAIL_COND(!octant_map.has(p_key));
-	Octant &g = *octant_map[p_key];
+	Octant **oct_ptr = octant_map.getptr(p_key);
+	ERR_FAIL_NULL(oct_ptr);
+	Octant &g = **oct_ptr;
 
 #ifndef PHYSICS_3D_DISABLED
 	if (g.collision_debug.is_valid()) {
@@ -1587,11 +1599,12 @@ TypedArray<Vector3i> GridMap::get_used_cells_in_octant(const Vector3i &p_octant_
 	TypedArray<Vector3i> cell_coords;
 
 	const OctantKey octantkey = get_octant_key_from_cell_coords(p_octant_coords);
-	if (!octant_map.has(octantkey)) {
+	Octant *const *oct_ptr = octant_map.getptr(octantkey);
+	if (!oct_ptr) {
 		return cell_coords;
 	}
 
-	const Octant &octant = *octant_map[octantkey];
+	const Octant &octant = **oct_ptr;
 
 	for (const IndexKey &cell_key : octant.cells) {
 		Vector3i cell_coord(cell_key.x, cell_key.y, cell_key.z);
@@ -1605,11 +1618,12 @@ TypedArray<Vector3i> GridMap::get_used_cells_in_octant_by_item(const Vector3i &p
 	TypedArray<Vector3i> cell_coords;
 
 	const OctantKey octantkey = get_octant_key_from_cell_coords(p_octant_coords);
-	if (!octant_map.has(octantkey)) {
+	Octant *const *oct_ptr = octant_map.getptr(octantkey);
+	if (!oct_ptr) {
 		return cell_coords;
 	}
 
-	const Octant &octant = *octant_map[octantkey];
+	const Octant &octant = **oct_ptr;
 
 	for (const IndexKey &cell_key : octant.cells) {
 		const Cell &cell = cell_map[cell_key];
@@ -1824,10 +1838,6 @@ void GridMap::make_baked_meshes(bool p_gen_lightmap_uv, float p_lightmap_uv_texe
 
 		const OctantKey ok = get_octant_key_from_index_key(key);
 
-		if (!surface_map.has(ok)) {
-			surface_map[ok] = HashMap<Ref<Material>, Ref<SurfaceTool>>();
-		}
-
 		HashMap<Ref<Material>, Ref<SurfaceTool>> &mat_map = surface_map[ok];
 
 		for (int i = 0; i < mesh->get_surface_count(); i++) {
@@ -1836,15 +1846,14 @@ void GridMap::make_baked_meshes(bool p_gen_lightmap_uv, float p_lightmap_uv_texe
 			}
 
 			Ref<Material> surf_mat = mesh->surface_get_material(i);
-			if (!mat_map.has(surf_mat)) {
-				Ref<SurfaceTool> st;
+			Ref<SurfaceTool> &st = mat_map[surf_mat];
+			if (st.is_null()) {
 				st.instantiate();
 				st->begin(Mesh::PRIMITIVE_TRIANGLES);
 				st->set_material(surf_mat);
-				mat_map[surf_mat] = st;
 			}
 
-			mat_map[surf_mat]->append_from(mesh, i, xform);
+			st->append_from(mesh, i, xform);
 		}
 	}
 
@@ -2126,8 +2135,9 @@ GridMap::~GridMap() {
 
 #if defined(DEBUG_ENABLED) && !defined(NAVIGATION_3D_DISABLED)
 void GridMap::_update_octant_navigation_debug_edge_connections_mesh(const OctantKey &p_key) {
-	ERR_FAIL_COND(!octant_map.has(p_key));
-	Octant &g = *octant_map[p_key];
+	Octant **oct_ptr = octant_map.getptr(p_key);
+	ERR_FAIL_NULL(oct_ptr);
+	Octant &g = **oct_ptr;
 
 	if (!NavigationServer3D::get_singleton()->get_debug_navigation_enabled()) {
 		if (g.navigation_debug_edge_connections_instance.is_valid()) {

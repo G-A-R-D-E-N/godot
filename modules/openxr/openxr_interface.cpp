@@ -361,8 +361,8 @@ void OpenXRInterface::_load_action_map() {
 					Ref<OpenXRAction> xr_action = xr_binding->get_action();
 
 					Action *action = nullptr;
-					if (xr_actions.has(xr_action)) {
-						action = xr_actions[xr_action];
+					if (Action *const *action_ptr = xr_actions.getptr(xr_action)) {
+						action = *action_ptr;
 					} else {
 						print_line("Action ", xr_action->get_name(), " isn't part of an action set!");
 						continue;

@@ -745,24 +745,30 @@ SpriteBase3D::SpriteBase3D() {
 	mesh_uvs.resize(4);
 
 	// Create basic mesh and store format information.
+	Vector3 *normals_ptr = mesh_normals.ptrw();
+	float *tangents_ptr = mesh_tangents.ptrw();
+	Color *colors_ptr = mesh_colors.ptrw();
+	Vector2 *uvs_ptr = mesh_uvs.ptrw();
+	Vector3 *verts_ptr = mesh_vertices.ptrw();
 	for (int i = 0; i < 4; i++) {
-		mesh_normals.write[i] = Vector3(0.0, 0.0, 1.0);
-		mesh_tangents.write[i * 4 + 0] = 1.0;
-		mesh_tangents.write[i * 4 + 1] = 0.0;
-		mesh_tangents.write[i * 4 + 2] = 0.0;
-		mesh_tangents.write[i * 4 + 3] = 1.0;
-		mesh_colors.write[i] = Color(1.0, 1.0, 1.0, 1.0);
-		mesh_uvs.write[i] = Vector2(0.0, 0.0);
-		mesh_vertices.write[i] = Vector3(0.0, 0.0, 0.0);
+		normals_ptr[i] = Vector3(0.0, 0.0, 1.0);
+		tangents_ptr[i * 4 + 0] = 1.0;
+		tangents_ptr[i * 4 + 1] = 0.0;
+		tangents_ptr[i * 4 + 2] = 0.0;
+		tangents_ptr[i * 4 + 3] = 1.0;
+		colors_ptr[i] = Color(1.0, 1.0, 1.0, 1.0);
+		uvs_ptr[i] = Vector2(0.0, 0.0);
+		verts_ptr[i] = Vector3(0.0, 0.0, 0.0);
 	}
 
 	indices.resize(6);
-	indices.write[0] = 0;
-	indices.write[1] = 1;
-	indices.write[2] = 2;
-	indices.write[3] = 0;
-	indices.write[4] = 2;
-	indices.write[5] = 3;
+	int32_t *indices_ptr = indices.ptrw();
+	indices_ptr[0] = 0;
+	indices_ptr[1] = 1;
+	indices_ptr[2] = 2;
+	indices_ptr[3] = 0;
+	indices_ptr[4] = 2;
+	indices_ptr[5] = 3;
 
 	Array mesh_array;
 	mesh_array.resize(RSE::ARRAY_MAX);
@@ -1376,7 +1382,7 @@ void AnimatedSprite3D::play(const StringName &p_name, float p_custom_scale, bool
 	}
 
 	ERR_FAIL_COND_MSG(frames.is_null(), vformat("There is no animation with name '%s'.", name));
-	ERR_FAIL_COND_MSG(!frames->get_animation_names().has(name), vformat("There is no animation with name '%s'.", name));
+	ERR_FAIL_COND_MSG(!frames->has_animation(name), vformat("There is no animation with name '%s'.", name));
 
 	if (frames->get_frame_count(name) == 0) {
 		return;
@@ -1462,7 +1468,7 @@ void AnimatedSprite3D::set_animation(const StringName &p_name) {
 	if (animation == StringName() || frames->get_frame_count(animation) == 0) {
 		stop();
 		return;
-	} else if (!frames->get_animation_names().has(animation)) {
+	} else if (!frames->has_animation(animation)) {
 		animation = StringName();
 		stop();
 		ERR_FAIL_MSG(vformat("There is no animation with name '%s'.", p_name));

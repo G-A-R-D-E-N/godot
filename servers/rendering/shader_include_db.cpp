@@ -46,9 +46,13 @@ void ShaderIncludeDB::register_built_in_include_file(const String &p_filename, c
 
 PackedStringArray ShaderIncludeDB::list_built_in_include_files() {
 	PackedStringArray ret;
-
-	for (const KeyValue<String, String> &e : built_in_includes) {
-		ret.push_back(e.key);
+	if (!built_in_includes.is_empty()) {
+		ret.resize(built_in_includes.size());
+		String *ret_ptr = ret.ptrw();
+		int idx = 0;
+		for (const KeyValue<String, String> &e : built_in_includes) {
+			ret_ptr[idx++] = e.key;
+		}
 	}
 
 	return ret;

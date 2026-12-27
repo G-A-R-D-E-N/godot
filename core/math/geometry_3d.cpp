@@ -142,11 +142,13 @@ void Geometry3D::MeshData::optimize_vertices() {
 
 	for (MeshData::Face &face : faces) {
 		for (int &index : face.indices) {
-			if (!vtx_remap.has(index)) {
+			if (const int *mapped = vtx_remap.getptr(index)) {
+				index = *mapped;
+			} else {
 				int ni = vtx_remap.size();
 				vtx_remap[index] = ni;
+				index = ni;
 			}
-			index = vtx_remap[index];
 		}
 	}
 
@@ -154,25 +156,28 @@ void Geometry3D::MeshData::optimize_vertices() {
 		int a = edge.vertex_a;
 		int b = edge.vertex_b;
 
-		if (!vtx_remap.has(a)) {
+		if (const int *mapped_a = vtx_remap.getptr(a)) {
+			edge.vertex_a = *mapped_a;
+		} else {
 			int ni = vtx_remap.size();
 			vtx_remap[a] = ni;
+			edge.vertex_a = ni;
 		}
-		if (!vtx_remap.has(b)) {
+		if (const int *mapped_b = vtx_remap.getptr(b)) {
+			edge.vertex_b = *mapped_b;
+		} else {
 			int ni = vtx_remap.size();
 			vtx_remap[b] = ni;
+			edge.vertex_b = ni;
 		}
-
-		edge.vertex_a = vtx_remap[a];
-		edge.vertex_b = vtx_remap[b];
 	}
 
 	LocalVector<Vector3> new_vertices;
 	new_vertices.resize(vtx_remap.size());
 
 	for (uint32_t i = 0; i < vertices.size(); i++) {
-		if (vtx_remap.has(i)) {
-			new_vertices[vtx_remap[i]] = vertices[i];
+		if (const int *mapped = vtx_remap.getptr(i)) {
+			new_vertices[*mapped] = vertices[i];
 		}
 	}
 	vertices = new_vertices;

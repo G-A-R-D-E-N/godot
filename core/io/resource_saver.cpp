@@ -118,12 +118,10 @@ Error ResourceSaver::save(RequiredParam<Resource> p_resource, const String &p_pa
 			continue;
 		}
 
-		String old_path = resource->get_path();
-
-		String local_path = ProjectSettings::get_singleton()->localize_path(path);
-
+		String old_path;
 		if (p_flags & FLAG_CHANGE_PATH) {
-			resource->set_path(local_path);
+			old_path = resource->get_path();
+			resource->set_path(ProjectSettings::get_singleton()->localize_path(path));
 		}
 
 		err = saver[i]->save(resource, path, p_flags);
@@ -220,7 +218,8 @@ void ResourceSaver::remove_resource_format_saver(Ref<ResourceFormatSaver> p_form
 
 Ref<ResourceFormatSaver> ResourceSaver::_find_custom_resource_format_saver(const String &p_path) {
 	for (int i = 0; i < saver_count; ++i) {
-		if (saver[i]->get_script_instance() && saver[i]->get_script_instance()->get_script()->get_path() == p_path) {
+		ScriptInstance *si = saver[i]->get_script_instance();
+		if (si && si->get_script()->get_path() == p_path) {
 			return saver[i];
 		}
 	}
@@ -254,7 +253,7 @@ bool ResourceSaver::add_custom_resource_format_saver(const String &p_script_path
 void ResourceSaver::add_custom_savers() {
 	// Custom resource savers exploits global class names
 
-	String custom_saver_base_class = ResourceFormatSaver::get_class_static();
+	const StringName custom_saver_base_class = ResourceFormatSaver::get_class_static();
 
 	LocalVector<StringName> global_classes;
 	ScriptServer::get_global_class_list(global_classes);
@@ -270,15 +269,10 @@ void ResourceSaver::add_custom_savers() {
 }
 
 void ResourceSaver::remove_custom_savers() {
-	Vector<Ref<ResourceFormatSaver>> custom_savers;
-	for (int i = 0; i < saver_count; ++i) {
+	for (int i = saver_count - 1; i >= 0; --i) {
 		if (saver[i]->get_script_instance()) {
-			custom_savers.push_back(saver[i]);
+			remove_resource_format_saver(saver[i]);
 		}
-	}
-
-	for (int i = 0; i < custom_savers.size(); ++i) {
-		remove_resource_format_saver(custom_savers[i]);
 	}
 }
 

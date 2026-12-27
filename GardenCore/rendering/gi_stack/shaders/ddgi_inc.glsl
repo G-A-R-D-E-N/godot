@@ -61,8 +61,13 @@ vec3 ddgi_ray_direction(uint p_index) {
 }
 
 ivec3 ddgi_local_from_index(uint p_index) {
-	uint plane = uint(ddgi.dims.x * ddgi.dims.y);
-	return ivec3(int(p_index % uint(ddgi.dims.x)), int((p_index % plane) / uint(ddgi.dims.x)), int(p_index / plane));
+	uint dx = uint(ddgi.dims.x);
+	uint dy = uint(ddgi.dims.y);
+	uint q = p_index / dx;
+	uint x = p_index - q * dx;
+	uint z = q / dy;
+	uint y = q - z * dy;
+	return ivec3(int(x), int(y), int(z));
 }
 
 ivec3 ddgi_slot(uint p_level, ivec3 p_local) {
@@ -117,24 +122,42 @@ vec3 ddgi_sample_level(uint p_level, vec3 p_position, vec3 p_normal, vec3 p_view
 	vec3 alpha = grid - vec3(base);
 	vec2 dir_oct = vec3_to_oct(p_direction) * float(DDGI_IRRADIANCE_SIZE);
 	vec2 opp_oct = p_sharpen > 0.0 ? vec3_to_oct(-p_direction) * float(DDGI_IRRADIANCE_SIZE) : vec2(0.0);
+	ivec3 dims_m1 = ddgi.dims - 1;
+	ivec3 local0 = clamp(base, ivec3(0), dims_m1);
+	ivec3 local1 = clamp(base + 1, ivec3(0), dims_m1);
+	ivec3 slot0 = ddgi_slot(p_level, local0);
+	ivec3 slot1 = ddgi_slot(p_level, local1);
+	int sy0 = slot0.y * ddgi.dims.x;
+	int sy1 = slot1.y * ddgi.dims.x;
+	ivec3 g_min = ddgi.levels[p_level].g_min;
+	uvec3 tag0 = uvec3(g_min + local0) & uvec3(0x3FFu);
+	uvec3 tag1 = uvec3(g_min + local1) & uvec3(0x3FFu);
+	tag0.yz <<= uvec2(10u, 20u);
+	tag1.yz <<= uvec2(10u, 20u);
+	vec3 inv_alpha = 1.0 - alpha;
+	float level_f = float(p_level);
+	float sharpen_p1 = 1.0 + p_sharpen;
 
 	vec3 irradiance = vec3(0.0);
 	float weight_sum = 0.0;
 	for (int i = 0; i < 8; i++) {
-		ivec3 corner = ivec3(i, i >> 1, i >> 2) & ivec3(1);
-		ivec3 local = clamp(base + corner, ivec3(0), ddgi.dims - 1);
-		ivec3 slot = ddgi_slot(p_level, local);
-		uvec4 data = texelFetch(ddgi_probe_texture, ddgi_probe_texel(p_level, slot), 0);
-		uint state = ddgi_state(data, p_level, local);
-		if (state == DDGI_STATE_NONE || state == DDGI_STATE_INSIDE) {
-			continue;
-		}
-
-		vec3 trilinear = mix(1.0 - alpha, alpha, vec3(corner));
+		bvec3 c_hi = bvec3((i & 1) != 0, (i & 2) != 0, (i & 4) != 0);
+		vec3 trilinear = mix(inv_alpha, alpha, c_hi);
 		float trilinear_weight = trilinear.x * trilinear.y * trilinear.z;
 		if (trilinear_weight <= 0.0) {
 			continue;
 		}
+		ivec2 probe_xy = ivec2((c_hi.x ? slot1.x : slot0.x) + (c_hi.y ? sy1 : sy0), c_hi.z ? slot1.z : slot0.z);
+		uvec4 data = texelFetch(ddgi_probe_texture, ivec3(probe_xy, int(p_level)), 0);
+		uint tag = (c_hi.x ? tag1.x : tag0.x) | (c_hi.y ? tag1.y : tag0.y) | (c_hi.z ? tag1.z : tag0.z);
+		if ((data.w & 0x3FFFFFFFu) != tag) {
+			continue;
+		}
+		uint state = data.w >> 30u;
+		if (state == DDGI_STATE_NONE || state == DDGI_STATE_INSIDE) {
+			continue;
+		}
+		ivec3 local = ivec3(c_hi.x ? local1.x : local0.x, c_hi.y ? local1.y : local0.y, c_hi.z ? local1.z : local0.z);
 
 		vec3 probe_position = ddgi_probe_position(p_level, local, ddgi_offset(data));
 		vec3 probe_delta = probe_position - p_position;
@@ -146,8 +169,8 @@ vec3 ddgi_sample_level(uint p_level, vec3 p_position, vec3 p_normal, vec3 p_view
 		float dist_sq = dot(probe_to_biased, probe_to_biased);
 		float inv_dist = inversesqrt(max(dist_sq, 1e-8));
 		float distance_to_biased = dist_sq * inv_dist;
-		vec2 distance_uv = (vec2(ddgi_tile_origin(slot, DDGI_DISTANCE_SIZE)) + 1.0 + vec3_to_oct(probe_to_biased * inv_dist) * float(DDGI_DISTANCE_SIZE)) * ddgi.distance_texel_size;
-		vec2 moments = textureLod(sampler2DArray(ddgi_distance_texture, ddgi_linear_sampler), vec3(distance_uv, float(p_level)), 0.0).xy;
+		vec2 distance_uv = (vec2(probe_xy * (DDGI_DISTANCE_SIZE + 2)) + 1.0 + vec3_to_oct(probe_to_biased * inv_dist) * float(DDGI_DISTANCE_SIZE)) * ddgi.distance_texel_size;
+		vec2 moments = textureLod(sampler2DArray(ddgi_distance_texture, ddgi_linear_sampler), vec3(distance_uv, level_f), 0.0).xy;
 		if (distance_to_biased > moments.x) {
 			float variance = abs(moments.y - moments.x * moments.x);
 			float delta = distance_to_biased - moments.x;
@@ -170,12 +193,12 @@ vec3 ddgi_sample_level(uint p_level, vec3 p_position, vec3 p_normal, vec3 p_view
 			continue;
 		}
 
-		vec2 tile = vec2(ddgi_tile_origin(slot, DDGI_IRRADIANCE_SIZE)) + 1.0;
+		vec2 tile = vec2(probe_xy * (DDGI_IRRADIANCE_SIZE + 2)) + 1.0;
 		vec2 irradiance_uv = (tile + dir_oct) * ddgi.irradiance_texel_size;
-		vec3 probe_irradiance = textureLod(sampler2DArray(ddgi_irradiance_texture, ddgi_linear_sampler), vec3(irradiance_uv, float(p_level)), 0.0).rgb;
+		vec3 probe_irradiance = textureLod(sampler2DArray(ddgi_irradiance_texture, ddgi_linear_sampler), vec3(irradiance_uv, level_f), 0.0).rgb;
 		if (p_sharpen > 0.0) {
 			vec2 opposite_uv = (tile + opp_oct) * ddgi.irradiance_texel_size;
-			probe_irradiance = probe_irradiance * (1.0 + p_sharpen) - textureLod(sampler2DArray(ddgi_irradiance_texture, ddgi_linear_sampler), vec3(opposite_uv, float(p_level)), 0.0).rgb * p_sharpen;
+			probe_irradiance = probe_irradiance * sharpen_p1 - textureLod(sampler2DArray(ddgi_irradiance_texture, ddgi_linear_sampler), vec3(opposite_uv, level_f), 0.0).rgb * p_sharpen;
 		}
 		irradiance += weight * probe_irradiance;
 		weight_sum += weight;
@@ -210,6 +233,23 @@ vec3 ddgi_medium_level(uint p_level, vec3 p_position, out float r_weight, out fl
 	ivec3 base = ivec3(floor(grid));
 	vec3 alpha = grid - vec3(base);
 
+	ivec3 dims_m1 = ddgi.dims - 1;
+	ivec3 local0 = clamp(base, ivec3(0), dims_m1);
+	ivec3 local1 = clamp(base + 1, ivec3(0), dims_m1);
+	ivec3 slot0 = ddgi_slot(p_level, local0);
+	ivec3 slot1 = ddgi_slot(p_level, local1);
+	int sy0 = slot0.y * ddgi.dims.x;
+	int sy1 = slot1.y * ddgi.dims.x;
+	ivec3 g_min = ddgi.levels[p_level].g_min;
+	uvec3 tag0 = uvec3(g_min + local0) & uvec3(0x3FFu);
+	uvec3 tag1 = uvec3(g_min + local1) & uvec3(0x3FFu);
+	tag0.yz <<= uvec2(10u, 20u);
+	tag1.yz <<= uvec2(10u, 20u);
+	vec3 inv_alpha = 1.0 - alpha;
+#ifdef DDGI_MEDIUM_VISIBILITY
+	float level_f = float(p_level);
+#endif
+
 	vec3 mean = vec3(0.0);
 #ifdef DDGI_MEDIUM_DIRECTIONAL
 	vec3 moment[3] = vec3[3](vec3(0.0), vec3(0.0), vec3(0.0));
@@ -217,24 +257,32 @@ vec3 ddgi_medium_level(uint p_level, vec3 p_position, out float r_weight, out fl
 	float weight_sum = 0.0;
 	float trilinear_sum = 0.0;
 	for (int i = 0; i < 8; i++) {
-		ivec3 corner = ivec3(i, i >> 1, i >> 2) & ivec3(1);
-		ivec3 local = clamp(base + corner, ivec3(0), ddgi.dims - 1);
-		ivec3 slot = ddgi_slot(p_level, local);
-		uvec4 data = texelFetch(ddgi_probe_texture, ddgi_probe_texel(p_level, slot), 0);
-		uint state = ddgi_state(data, p_level, local);
+		bvec3 c_hi = bvec3((i & 1) != 0, (i & 2) != 0, (i & 4) != 0);
+		vec3 trilinear = mix(inv_alpha, alpha, c_hi);
+		float trilinear_weight = trilinear.x * trilinear.y * trilinear.z;
+		if (trilinear_weight <= 0.0) {
+			continue;
+		}
+		ivec2 probe_xy = ivec2((c_hi.x ? slot1.x : slot0.x) + (c_hi.y ? sy1 : sy0), c_hi.z ? slot1.z : slot0.z);
+		ivec3 probe_texel = ivec3(probe_xy, int(p_level));
+		uvec4 data = texelFetch(ddgi_probe_texture, probe_texel, 0);
+		uint tag = (c_hi.x ? tag1.x : tag0.x) | (c_hi.y ? tag1.y : tag0.y) | (c_hi.z ? tag1.z : tag0.z);
+		if ((data.w & 0x3FFFFFFFu) != tag) {
+			continue;
+		}
+		uint state = data.w >> 30u;
 		if (state == DDGI_STATE_NONE || state == DDGI_STATE_INSIDE) {
 			continue;
 		}
 
-		vec3 trilinear = mix(1.0 - alpha, alpha, vec3(corner));
-		float trilinear_weight = trilinear.x * trilinear.y * trilinear.z;
 		float weight = 1.0;
 #ifdef DDGI_MEDIUM_VISIBILITY
+		ivec3 local = ivec3(c_hi.x ? local1.x : local0.x, c_hi.y ? local1.y : local0.y, c_hi.z ? local1.z : local0.z);
 		vec3 probe_position = ddgi_probe_position(p_level, local, ddgi_offset(data));
 		vec3 probe_to_point = p_position - probe_position;
 		float distance_to_point = length(probe_to_point);
-		vec2 distance_uv = (vec2(ddgi_tile_origin(slot, DDGI_DISTANCE_SIZE)) + 1.0 + vec3_to_oct(distance_to_point > 1e-4 ? probe_to_point / distance_to_point : vec3(0.0, 1.0, 0.0)) * float(DDGI_DISTANCE_SIZE)) * ddgi.distance_texel_size;
-		vec2 moments = textureLod(sampler2DArray(ddgi_distance_texture, ddgi_linear_sampler), vec3(distance_uv, float(p_level)), 0.0).xy;
+		vec2 distance_uv = (vec2(probe_xy * (DDGI_DISTANCE_SIZE + 2)) + 1.0 + vec3_to_oct(distance_to_point > 1e-4 ? probe_to_point / distance_to_point : vec3(0.0, 1.0, 0.0)) * float(DDGI_DISTANCE_SIZE)) * ddgi.distance_texel_size;
+		vec2 moments = textureLod(sampler2DArray(ddgi_distance_texture, ddgi_linear_sampler), vec3(distance_uv, level_f), 0.0).xy;
 		if (distance_to_point > moments.x) {
 			float variance = abs(moments.y - moments.x * moments.x);
 			float delta = distance_to_point - moments.x;
@@ -254,10 +302,10 @@ vec3 ddgi_medium_level(uint p_level, vec3 p_position, out float r_weight, out fl
 #endif
 		weight *= trilinear_weight;
 
-		mean += weight * texelFetch(ddgi_mean_texture, ddgi_probe_texel(p_level, slot), 0).rgb;
+		mean += weight * texelFetch(ddgi_mean_texture, probe_texel, 0).rgb;
 #ifdef DDGI_MEDIUM_DIRECTIONAL
 		for (uint c = 0u; c < 3u; c++) {
-			moment[c] += weight * texelFetch(ddgi_moment_texture, ddgi_moment_texel(p_level, slot, c), 0).xyz;
+			moment[c] += weight * texelFetch(ddgi_moment_texture, ivec3(probe_xy, int(p_level + c * ddgi.level_count)), 0).xyz;
 		}
 #endif
 		weight_sum += weight;

@@ -78,36 +78,33 @@ void NavigationPathQueryResult3D::set_data(const LocalVector<Vector3> &p_path, c
 	path_owner_ids.clear();
 
 	{
-		path.resize(p_path.size());
-		Vector3 *w = path.ptrw();
-		const Vector3 *r = p_path.ptr();
-		for (uint32_t i = 0; i < p_path.size(); i++) {
-			w[i] = r[i];
+		const uint32_t count = p_path.size();
+		if (count > 0 && likely(path.resize_uninitialized(count) == OK)) {
+			memcpy(path.ptrw(), p_path.ptr(), sizeof(Vector3) * count);
 		}
 	}
 
 	{
-		path_types.resize(p_path_types.size());
-		int32_t *w = path_types.ptrw();
-		const int32_t *r = p_path_types.ptr();
-		for (uint32_t i = 0; i < p_path_types.size(); i++) {
-			w[i] = r[i];
+		const uint32_t count = p_path_types.size();
+		if (count > 0 && likely(path_types.resize_uninitialized(count) == OK)) {
+			memcpy(path_types.ptrw(), p_path_types.ptr(), sizeof(int32_t) * count);
 		}
 	}
 
 	{
-		path_rids.resize(p_path_rids.size());
-		for (uint32_t i = 0; i < p_path_rids.size(); i++) {
-			path_rids[i] = p_path_rids[i];
+		const uint32_t count = p_path_rids.size();
+		if (count > 0 && likely(path_rids.resize(count) == OK)) {
+			const RID *r = p_path_rids.ptr();
+			for (uint32_t i = 0; i < count; i++) {
+				path_rids[i] = r[i];
+			}
 		}
 	}
 
 	{
-		path_owner_ids.resize(p_path_owner_ids.size());
-		int64_t *w = path_owner_ids.ptrw();
-		const int64_t *r = p_path_owner_ids.ptr();
-		for (uint32_t i = 0; i < p_path_owner_ids.size(); i++) {
-			w[i] = r[i];
+		const uint32_t count = p_path_owner_ids.size();
+		if (count > 0 && likely(path_owner_ids.resize_uninitialized(count) == OK)) {
+			memcpy(path_owner_ids.ptrw(), p_path_owner_ids.ptr(), sizeof(int64_t) * count);
 		}
 	}
 }

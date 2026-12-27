@@ -200,13 +200,21 @@ namespace Godot.Collections
 
         public void Dispose(bool disposing)
         {
-            if (!disposing && DisposablesTracker.ShuttingDown)
+            if (!disposing && !DisposablesTracker.TryEnterFinalizerDisposal())
                 return;
 
-            // Always dispose `NativeValue` even if disposing is true
-            NativeValue.DangerousSelfRef.Dispose();
+            try
+            {
+                // Always dispose `NativeValue` even if disposing is true
+                NativeValue.DangerousSelfRef.Dispose();
 
-            DisposablesTracker.UnregisterDisposable(ref _trackerSlot);
+                DisposablesTracker.UnregisterDisposable(ref _trackerSlot);
+            }
+            finally
+            {
+                if (!disposing)
+                    DisposablesTracker.ExitFinalizerDisposal();
+            }
         }
 
         /// <summary>

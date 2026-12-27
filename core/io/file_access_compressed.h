@@ -44,6 +44,7 @@ class FileAccessCompressed : public FileAccess {
 	uint32_t block_size = 0;
 	mutable bool read_eof = false;
 	mutable bool at_end = false;
+	mutable Error last_error = OK;
 
 	struct ReadBlock {
 		uint32_t csize;

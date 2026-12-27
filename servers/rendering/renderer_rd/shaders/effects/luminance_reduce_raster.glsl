@@ -39,6 +39,15 @@ layout(set = 1, binding = 0) uniform sampler2D prev_luminance;
 layout(location = 0) out highp float luminance;
 
 void main() {
+#ifdef FINAL_PASS
+	highp float prev_lum = texelFetch(prev_luminance, ivec2(0, 0), 0).r;
+	bool prev_valid = prev_lum > 0.0 && !isnan(prev_lum) && !isinf(prev_lum);
+	if (settings.hold != 0u && prev_valid) {
+		luminance = prev_lum;
+		return;
+	}
+#endif
+
 	ivec2 dest_pos = ivec2(gl_FragCoord.xy);
 	ivec2 src_pos = dest_pos * 8;
 	ivec2 src_end = min(src_pos + ivec2(8), settings.source_size);
@@ -77,15 +86,10 @@ void main() {
 	}
 
 #ifdef FINAL_PASS
-	highp float prev_lum = texelFetch(prev_luminance, ivec2(0, 0), 0).r;
-	bool prev_valid = prev_lum > 0.0 && !isnan(prev_lum) && !isinf(prev_lum);
 	if (prev_valid) {
 		luminance = clamp(prev_lum + (luminance - prev_lum) * clamp(settings.exposure_adjust, 0.0, 1.0), settings.min_luminance, settings.max_luminance);
 		if (settings.light_limit > 0.0) {
 			luminance = max(min(luminance, prev_lum * settings.light_limit), settings.min_luminance);
-		}
-		if (settings.hold != 0u) {
-			luminance = prev_lum;
 		}
 	}
 #endif

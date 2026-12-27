@@ -142,6 +142,7 @@ void SkeletonModification2DFABRIK::_execute(float p_delta) {
 		fabrik_transform_chain.resize(fabrik_data_chain.size());
 	}
 
+	Transform2D *trans_ptr = fabrik_transform_chain.is_empty() ? nullptr : fabrik_transform_chain.ptrw();
 	for (int i = 0; i < fabrik_data_chain.size(); i++) {
 		// Update the transform chain
 		if (fabrik_data_chain[i].bone2d_node_cache.is_null() && !fabrik_data_chain[i].bone2d_node.is_empty()) {
@@ -153,7 +154,7 @@ void SkeletonModification2DFABRIK::_execute(float p_delta) {
 			ERR_PRINT_ONCE("FABRIK Joint " + itos(i) + " does not have a Bone2D node set! Cannot execute modification!");
 			return;
 		}
-		fabrik_transform_chain.write[i] = joint_bone2d_node->get_global_transform();
+		trans_ptr[i] = joint_bone2d_node->get_global_transform();
 	}
 
 	Bone2D *final_bone2d_node = ObjectDB::get_instance<Bone2D>(fabrik_data_chain[fabrik_data_chain.size() - 1].bone2d_node_cache);
@@ -216,8 +217,9 @@ void SkeletonModification2DFABRIK::_execute(float p_delta) {
 
 void SkeletonModification2DFABRIK::chain_backwards() {
 	int final_joint_index = fabrik_data_chain.size() - 1;
+	Transform2D *trans_ptr = fabrik_transform_chain.ptrw();
 	Bone2D *final_bone2d_node = ObjectDB::get_instance<Bone2D>(fabrik_data_chain[final_joint_index].bone2d_node_cache);
-	Transform2D final_bone2d_trans = fabrik_transform_chain[final_joint_index];
+	Transform2D final_bone2d_trans = trans_ptr[final_joint_index];
 
 	// Apply magnet position
 	if (final_joint_index != 0) {
@@ -237,14 +239,14 @@ void SkeletonModification2DFABRIK::chain_backwards() {
 	final_bone2d_trans.set_origin(target_global_pose.get_origin() - (final_bone2d_direction * final_bone2d_length));
 
 	// Save the transform
-	fabrik_transform_chain.write[final_joint_index] = final_bone2d_trans;
+	trans_ptr[final_joint_index] = final_bone2d_trans;
 
 	int i = final_joint_index;
 	while (i >= 1) {
-		Transform2D previous_pose = fabrik_transform_chain[i];
+		Transform2D previous_pose = trans_ptr[i];
 		i -= 1;
 		Bone2D *current_bone2d_node = ObjectDB::get_instance<Bone2D>(fabrik_data_chain[i].bone2d_node_cache);
-		Transform2D current_pose = fabrik_transform_chain[i];
+		Transform2D current_pose = trans_ptr[i];
 
 		// Apply magnet position
 		if (i != 0) {
@@ -257,20 +259,21 @@ void SkeletonModification2DFABRIK::chain_backwards() {
 		current_pose.set_origin(finish_position);
 
 		// Save the transform
-		fabrik_transform_chain.write[i] = current_pose;
+		trans_ptr[i] = current_pose;
 	}
 }
 
 void SkeletonModification2DFABRIK::chain_forwards() {
-	Transform2D origin_bone2d_trans = fabrik_transform_chain[0];
+	Transform2D *trans_ptr = fabrik_transform_chain.ptrw();
+	Transform2D origin_bone2d_trans = trans_ptr[0];
 	origin_bone2d_trans.set_origin(origin_global_pose.get_origin());
 	// Save the position
-	fabrik_transform_chain.write[0] = origin_bone2d_trans;
+	trans_ptr[0] = origin_bone2d_trans;
 
 	for (int i = 0; i < fabrik_data_chain.size() - 1; i++) {
 		Bone2D *current_bone2d_node = ObjectDB::get_instance<Bone2D>(fabrik_data_chain[i].bone2d_node_cache);
-		Transform2D current_pose = fabrik_transform_chain[i];
-		Transform2D next_pose = fabrik_transform_chain[i + 1];
+		Transform2D current_pose = trans_ptr[i];
+		Transform2D next_pose = trans_ptr[i + 1];
 
 		float current_bone2d_node_length = current_bone2d_node->get_length() * MIN(current_bone2d_node->get_global_scale().x, current_bone2d_node->get_global_scale().y);
 		float length = current_bone2d_node_length / (next_pose.get_origin().distance_to(current_pose.get_origin()));
@@ -278,7 +281,7 @@ void SkeletonModification2DFABRIK::chain_forwards() {
 		current_pose.set_origin(finish_position);
 
 		// Apply to the bone
-		fabrik_transform_chain.write[i + 1] = current_pose;
+		trans_ptr[i + 1] = current_pose;
 	}
 }
 
@@ -329,20 +332,20 @@ void SkeletonModification2DFABRIK::fabrik_joint_update_bone2d_cache(int p_joint_
 		return;
 	}
 
-	fabrik_data_chain.write[p_joint_idx].bone2d_node_cache = ObjectID();
+	FABRIK_Joint_Data2D &joint = fabrik_data_chain.write[p_joint_idx];
+	joint.bone2d_node_cache = ObjectID();
 	if (stack->skeleton) {
 		if (stack->skeleton->is_inside_tree()) {
-			if (stack->skeleton->has_node(fabrik_data_chain[p_joint_idx].bone2d_node)) {
-				Node *node = stack->skeleton->get_node(fabrik_data_chain[p_joint_idx].bone2d_node);
-				ERR_FAIL_COND_MSG(!node || stack->skeleton == node,
+			if (Node *node = stack->skeleton->get_node_or_null(joint.bone2d_node)) {
+				ERR_FAIL_COND_MSG(stack->skeleton == node,
 						"Cannot update FABRIK joint " + itos(p_joint_idx) + " Bone2D cache: node is this modification's skeleton or cannot be found!");
 				ERR_FAIL_COND_MSG(!node->is_inside_tree(),
 						"Cannot update FABRIK joint " + itos(p_joint_idx) + " Bone2D cache: node is not in scene tree!");
-				fabrik_data_chain.write[p_joint_idx].bone2d_node_cache = node->get_instance_id();
+				joint.bone2d_node_cache = node->get_instance_id();
 
 				Bone2D *bone = Object::cast_to<Bone2D>(node);
 				if (bone) {
-					fabrik_data_chain.write[p_joint_idx].bone_idx = bone->get_index_in_skeleton();
+					joint.bone_idx = bone->get_index_in_skeleton();
 				} else {
 					ERR_FAIL_MSG("FABRIK joint " + itos(p_joint_idx) + " Bone2D cache: Nodepath to Bone2D is not a Bone2D node!");
 				}
@@ -389,9 +392,11 @@ void SkeletonModification2DFABRIK::set_fabrik_joint_bone_index(int p_joint_idx, 
 	if (is_setup) {
 		if (stack->skeleton) {
 			ERR_FAIL_INDEX_MSG(p_bone_idx, stack->skeleton->get_bone_count(), "Passed-in Bone index is out of range!");
-			fabrik_data_chain.write[p_joint_idx].bone_idx = p_bone_idx;
-			fabrik_data_chain.write[p_joint_idx].bone2d_node_cache = stack->skeleton->get_bone(p_bone_idx)->get_instance_id();
-			fabrik_data_chain.write[p_joint_idx].bone2d_node = stack->skeleton->get_path_to(stack->skeleton->get_bone(p_bone_idx));
+			Bone2D *bone = stack->skeleton->get_bone(p_bone_idx);
+			FABRIK_Joint_Data2D &joint = fabrik_data_chain.write[p_joint_idx];
+			joint.bone_idx = p_bone_idx;
+			joint.bone2d_node_cache = bone->get_instance_id();
+			joint.bone2d_node = stack->skeleton->get_path_to(bone);
 		} else {
 			WARN_PRINT("Cannot verify the FABRIK joint " + itos(p_joint_idx) + " bone index for this modification...");
 			fabrik_data_chain.write[p_joint_idx].bone_idx = p_bone_idx;

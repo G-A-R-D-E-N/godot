@@ -183,10 +183,11 @@ GDScriptFunction *GDScriptByteCodeGenerator::write_end() {
 #endif
 	append_opcode(GDScriptFunction::OPCODE_END);
 
+	int *opcodes_ptr = opcodes.is_empty() ? nullptr : opcodes.ptrw();
 	for (int i = 0; i < temporaries.size(); i++) {
 		int stack_index = i + max_locals + GDScriptFunction::FIXED_ADDRESSES_MAX;
 		for (int j = 0; j < temporaries[i].bytecode_indices.size(); j++) {
-			opcodes.write[temporaries[i].bytecode_indices[j]] = stack_index | (GDScriptFunction::ADDR_TYPE_STACK << GDScriptFunction::ADDR_BITS);
+			opcodes_ptr[temporaries[i].bytecode_indices[j]] = stack_index | (GDScriptFunction::ADDR_TYPE_STACK << GDScriptFunction::ADDR_BITS);
 		}
 		if (temporaries[i].type != Variant::NIL) {
 			function->temporary_slots.push_back(Pair(stack_index, temporaries[i].type));
@@ -198,10 +199,10 @@ GDScriptFunction *GDScriptByteCodeGenerator::write_end() {
 		function->constants.resize(constant_map.size());
 		function->_constants_ptr = function->constants.ptrw();
 		for (const KeyValue<Variant, int> &K : constant_map) {
-			function->constants.write[K.value] = K.key;
+			function->_constants_ptr[K.value] = K.key;
 		}
 		for (const KeyValue<StringName, int> &K : local_constants) {
-			function->constant_map.insert(K.key, function->constants[K.value]);
+			function->constant_map.insert(K.key, function->_constants_ptr[K.value]);
 		}
 	} else {
 		function->_constants_ptr = nullptr;
@@ -210,9 +211,10 @@ GDScriptFunction *GDScriptByteCodeGenerator::write_end() {
 
 	if (name_map.size()) {
 		function->global_names.resize(name_map.size());
-		function->_global_names_ptr = &function->global_names[0];
+		StringName *global_names_ptr = function->global_names.ptrw();
+		function->_global_names_ptr = global_names_ptr;
 		for (const KeyValue<StringName, int> &E : name_map) {
-			function->global_names.write[E.value] = E.key;
+			global_names_ptr[E.value] = E.key;
 		}
 		function->_global_names_count = function->global_names.size();
 
@@ -242,9 +244,10 @@ GDScriptFunction *GDScriptByteCodeGenerator::write_end() {
 	if (operator_func_map.size()) {
 		function->operator_funcs.resize(operator_func_map.size());
 		function->_operator_funcs_count = function->operator_funcs.size();
-		function->_operator_funcs_ptr = function->operator_funcs.ptr();
+		Variant::ValidatedOperatorEvaluator *operator_funcs_ptr = function->operator_funcs.ptrw();
+		function->_operator_funcs_ptr = operator_funcs_ptr;
 		for (const KeyValue<Variant::ValidatedOperatorEvaluator, int> &E : operator_func_map) {
-			function->operator_funcs.write[E.value] = E.key;
+			operator_funcs_ptr[E.value] = E.key;
 		}
 	} else {
 		function->_operator_funcs_count = 0;
@@ -254,9 +257,10 @@ GDScriptFunction *GDScriptByteCodeGenerator::write_end() {
 	if (setters_map.size()) {
 		function->setters.resize(setters_map.size());
 		function->_setters_count = function->setters.size();
-		function->_setters_ptr = function->setters.ptr();
+		Variant::ValidatedSetter *setters_ptr = function->setters.ptrw();
+		function->_setters_ptr = setters_ptr;
 		for (const KeyValue<Variant::ValidatedSetter, int> &E : setters_map) {
-			function->setters.write[E.value] = E.key;
+			setters_ptr[E.value] = E.key;
 		}
 	} else {
 		function->_setters_count = 0;
@@ -266,9 +270,10 @@ GDScriptFunction *GDScriptByteCodeGenerator::write_end() {
 	if (getters_map.size()) {
 		function->getters.resize(getters_map.size());
 		function->_getters_count = function->getters.size();
-		function->_getters_ptr = function->getters.ptr();
+		Variant::ValidatedGetter *getters_ptr = function->getters.ptrw();
+		function->_getters_ptr = getters_ptr;
 		for (const KeyValue<Variant::ValidatedGetter, int> &E : getters_map) {
-			function->getters.write[E.value] = E.key;
+			getters_ptr[E.value] = E.key;
 		}
 	} else {
 		function->_getters_count = 0;
@@ -278,9 +283,10 @@ GDScriptFunction *GDScriptByteCodeGenerator::write_end() {
 	if (keyed_setters_map.size()) {
 		function->keyed_setters.resize(keyed_setters_map.size());
 		function->_keyed_setters_count = function->keyed_setters.size();
-		function->_keyed_setters_ptr = function->keyed_setters.ptr();
+		Variant::ValidatedKeyedSetter *keyed_setters_ptr = function->keyed_setters.ptrw();
+		function->_keyed_setters_ptr = keyed_setters_ptr;
 		for (const KeyValue<Variant::ValidatedKeyedSetter, int> &E : keyed_setters_map) {
-			function->keyed_setters.write[E.value] = E.key;
+			keyed_setters_ptr[E.value] = E.key;
 		}
 	} else {
 		function->_keyed_setters_count = 0;
@@ -290,9 +296,10 @@ GDScriptFunction *GDScriptByteCodeGenerator::write_end() {
 	if (keyed_getters_map.size()) {
 		function->keyed_getters.resize(keyed_getters_map.size());
 		function->_keyed_getters_count = function->keyed_getters.size();
-		function->_keyed_getters_ptr = function->keyed_getters.ptr();
+		Variant::ValidatedKeyedGetter *keyed_getters_ptr = function->keyed_getters.ptrw();
+		function->_keyed_getters_ptr = keyed_getters_ptr;
 		for (const KeyValue<Variant::ValidatedKeyedGetter, int> &E : keyed_getters_map) {
-			function->keyed_getters.write[E.value] = E.key;
+			keyed_getters_ptr[E.value] = E.key;
 		}
 	} else {
 		function->_keyed_getters_count = 0;
@@ -302,9 +309,10 @@ GDScriptFunction *GDScriptByteCodeGenerator::write_end() {
 	if (indexed_setters_map.size()) {
 		function->indexed_setters.resize(indexed_setters_map.size());
 		function->_indexed_setters_count = function->indexed_setters.size();
-		function->_indexed_setters_ptr = function->indexed_setters.ptr();
+		Variant::ValidatedIndexedSetter *indexed_setters_ptr = function->indexed_setters.ptrw();
+		function->_indexed_setters_ptr = indexed_setters_ptr;
 		for (const KeyValue<Variant::ValidatedIndexedSetter, int> &E : indexed_setters_map) {
-			function->indexed_setters.write[E.value] = E.key;
+			indexed_setters_ptr[E.value] = E.key;
 		}
 	} else {
 		function->_indexed_setters_count = 0;
@@ -314,9 +322,10 @@ GDScriptFunction *GDScriptByteCodeGenerator::write_end() {
 	if (indexed_getters_map.size()) {
 		function->indexed_getters.resize(indexed_getters_map.size());
 		function->_indexed_getters_count = function->indexed_getters.size();
-		function->_indexed_getters_ptr = function->indexed_getters.ptr();
+		Variant::ValidatedIndexedGetter *indexed_getters_ptr = function->indexed_getters.ptrw();
+		function->_indexed_getters_ptr = indexed_getters_ptr;
 		for (const KeyValue<Variant::ValidatedIndexedGetter, int> &E : indexed_getters_map) {
-			function->indexed_getters.write[E.value] = E.key;
+			indexed_getters_ptr[E.value] = E.key;
 		}
 	} else {
 		function->_indexed_getters_count = 0;
@@ -325,10 +334,11 @@ GDScriptFunction *GDScriptByteCodeGenerator::write_end() {
 
 	if (builtin_method_map.size()) {
 		function->builtin_methods.resize(builtin_method_map.size());
-		function->_builtin_methods_ptr = function->builtin_methods.ptr();
+		Variant::ValidatedBuiltInMethod *builtin_methods_ptr = function->builtin_methods.ptrw();
+		function->_builtin_methods_ptr = builtin_methods_ptr;
 		function->_builtin_methods_count = builtin_method_map.size();
 		for (const KeyValue<Variant::ValidatedBuiltInMethod, int> &E : builtin_method_map) {
-			function->builtin_methods.write[E.value] = E.key;
+			builtin_methods_ptr[E.value] = E.key;
 		}
 	} else {
 		function->_builtin_methods_ptr = nullptr;
@@ -337,10 +347,11 @@ GDScriptFunction *GDScriptByteCodeGenerator::write_end() {
 
 	if (constructors_map.size()) {
 		function->constructors.resize(constructors_map.size());
-		function->_constructors_ptr = function->constructors.ptr();
+		Variant::ValidatedConstructor *constructors_ptr = function->constructors.ptrw();
+		function->_constructors_ptr = constructors_ptr;
 		function->_constructors_count = constructors_map.size();
 		for (const KeyValue<Variant::ValidatedConstructor, int> &E : constructors_map) {
-			function->constructors.write[E.value] = E.key;
+			constructors_ptr[E.value] = E.key;
 		}
 	} else {
 		function->_constructors_ptr = nullptr;
@@ -349,10 +360,11 @@ GDScriptFunction *GDScriptByteCodeGenerator::write_end() {
 
 	if (utilities_map.size()) {
 		function->utilities.resize(utilities_map.size());
-		function->_utilities_ptr = function->utilities.ptr();
+		Variant::ValidatedUtilityFunction *utilities_ptr = function->utilities.ptrw();
+		function->_utilities_ptr = utilities_ptr;
 		function->_utilities_count = utilities_map.size();
 		for (const KeyValue<Variant::ValidatedUtilityFunction, int> &E : utilities_map) {
-			function->utilities.write[E.value] = E.key;
+			utilities_ptr[E.value] = E.key;
 		}
 	} else {
 		function->_utilities_ptr = nullptr;
@@ -361,10 +373,11 @@ GDScriptFunction *GDScriptByteCodeGenerator::write_end() {
 
 	if (gds_utilities_map.size()) {
 		function->gds_utilities.resize(gds_utilities_map.size());
-		function->_gds_utilities_ptr = function->gds_utilities.ptr();
+		GDScriptUtilityFunctions::FunctionPtr *gds_utilities_ptr = function->gds_utilities.ptrw();
+		function->_gds_utilities_ptr = gds_utilities_ptr;
 		function->_gds_utilities_count = gds_utilities_map.size();
 		for (const KeyValue<GDScriptUtilityFunctions::FunctionPtr, int> &E : gds_utilities_map) {
-			function->gds_utilities.write[E.value] = E.key;
+			gds_utilities_ptr[E.value] = E.key;
 		}
 	} else {
 		function->_gds_utilities_ptr = nullptr;
@@ -373,10 +386,11 @@ GDScriptFunction *GDScriptByteCodeGenerator::write_end() {
 
 	if (method_bind_map.size()) {
 		function->methods.resize(method_bind_map.size());
-		function->_methods_ptr = function->methods.ptrw();
+		const MethodBind **methods_ptr = function->methods.ptrw();
+		function->_methods_ptr = methods_ptr;
 		function->_methods_count = method_bind_map.size();
 		for (const KeyValue<const MethodBind *, int> &E : method_bind_map) {
-			function->methods.write[E.value] = E.key;
+			methods_ptr[E.value] = E.key;
 		}
 	} else {
 		function->_methods_ptr = nullptr;
@@ -388,7 +402,7 @@ GDScriptFunction *GDScriptByteCodeGenerator::write_end() {
 		function->_lambdas_ptr = function->lambdas.ptrw();
 		function->_lambdas_count = lambdas_map.size();
 		for (const KeyValue<GDScriptFunction *, int> &E : lambdas_map) {
-			function->lambdas.write[E.value] = E.key;
+			function->_lambdas_ptr[E.value] = E.key;
 		}
 	} else {
 		function->_lambdas_ptr = nullptr;

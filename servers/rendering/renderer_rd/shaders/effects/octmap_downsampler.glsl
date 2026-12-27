@@ -49,6 +49,11 @@ float calcWeight(vec2 uv) {
 	return 1.0 / (s * s * s);
 }
 
+bool tap_is_finite(vec4 v) {
+	uvec4 b = floatBitsToUint(v) & 0x7fffffffu;
+	return max(max(b.x, b.y), max(b.z, b.w)) < 0x7f800000u;
+}
+
 void main() {
 	uvec2 id = gl_GlobalInvocationID.xy;
 	if (id.x < params.size && id.y < params.size) {
@@ -56,30 +61,36 @@ void main() {
 
 		vec2 uv0 = (vec2(id) + 0.125f) * inv_size;
 		vec2 uv1 = (vec2(id) + 0.875f) * inv_size;
-		vec2 sample_uvs[4] = vec2[](
-				vec2(uv0.x, uv0.y),
-				vec2(uv1.x, uv0.y),
-				vec2(uv0.x, uv1.y),
-				vec2(uv1.x, uv1.y));
-		float weights[4];
-		weights[0] = calcWeight(sample_uvs[0]);
-		weights[1] = calcWeight(sample_uvs[1]);
-		weights[2] = calcWeight(sample_uvs[2]);
-		weights[3] = calcWeight(sample_uvs[3]);
+		vec2 s0 = vec2(uv0.x, uv0.y);
+		vec2 s1 = vec2(uv1.x, uv0.y);
+		vec2 s2 = vec2(uv0.x, uv1.y);
+		vec2 s3 = vec2(uv1.x, uv1.y);
+		vec4 w = vec4(calcWeight(s0), calcWeight(s1), calcWeight(s2), calcWeight(s3));
 
-		const float wsum = 0.5 / (weights[0] + weights[1] + weights[2] + weights[3]);
-		for (int i = 0; i < 4; i++) {
-			weights[i] = weights[i] * wsum + 0.125;
-		}
+		float wsum = 0.5 / (w.x + w.y + w.z + w.w);
+		w = w * wsum + 0.125;
 
 		vec4 color = vec4(0.0);
 		float valid_w = 0.0;
-		for (int i = 0; i < 4; i++) {
-			vec4 tap = textureLod(source_octmap, sample_uvs[i], 0.0);
-			if (!any(isnan(tap)) && !any(isinf(tap))) {
-				color += tap * weights[i];
-				valid_w += weights[i];
-			}
+		vec4 t0 = textureLod(source_octmap, s0, 0.0);
+		if (tap_is_finite(t0)) {
+			color += t0 * w.x;
+			valid_w += w.x;
+		}
+		vec4 t1 = textureLod(source_octmap, s1, 0.0);
+		if (tap_is_finite(t1)) {
+			color += t1 * w.y;
+			valid_w += w.y;
+		}
+		vec4 t2 = textureLod(source_octmap, s2, 0.0);
+		if (tap_is_finite(t2)) {
+			color += t2 * w.z;
+			valid_w += w.z;
+		}
+		vec4 t3 = textureLod(source_octmap, s3, 0.0);
+		if (tap_is_finite(t3)) {
+			color += t3 * w.w;
+			valid_w += w.w;
 		}
 		if (valid_w > 1e-6) {
 			color *= (1.0 / valid_w);

@@ -115,19 +115,21 @@ void RasterizerCanvasGLES3::canvas_render_items(RID p_to_render_target, Item *p_
 	// Clear out any state that may have been left from the 3D pass.
 	reset_canvas();
 
-	if (state.canvas_instance_data_buffers[state.current_data_buffer_index].fence != GLsync()) {
+	DataBuffer &cur_buf = state.canvas_instance_data_buffers[state.current_data_buffer_index];
+	if (cur_buf.fence != GLsync()) {
 		GLint syncStatus;
-		glGetSynciv(state.canvas_instance_data_buffers[state.current_data_buffer_index].fence, GL_SYNC_STATUS, 1, nullptr, &syncStatus);
+		glGetSynciv(cur_buf.fence, GL_SYNC_STATUS, 1, nullptr, &syncStatus);
+		const uint64_t frame_num = RSG::rasterizer->get_frame_number();
 		if (syncStatus == GL_UNSIGNALED) {
 			// If older than 2 frames, wait for sync OpenGL can have up to 3 frames in flight, any more and we need to sync anyway.
-			if (state.canvas_instance_data_buffers[state.current_data_buffer_index].last_frame_used < RSG::rasterizer->get_frame_number() - 2) {
+			if (cur_buf.last_frame_used < frame_num - 2) {
 #ifndef WEB_ENABLED
 				// On web, we do nothing as the glSubBufferData will force a sync anyway and WebGL does not like waiting.
 				glClientWaitSync(state.canvas_instance_data_buffers[state.current_data_buffer_index].fence, 0, 100000000); // wait for up to 100ms
 #endif
-				state.canvas_instance_data_buffers[state.current_data_buffer_index].last_frame_used = RSG::rasterizer->get_frame_number();
-				glDeleteSync(state.canvas_instance_data_buffers[state.current_data_buffer_index].fence);
-				state.canvas_instance_data_buffers[state.current_data_buffer_index].fence = GLsync();
+				cur_buf.last_frame_used = frame_num;
+				glDeleteSync(cur_buf.fence);
+				cur_buf.fence = GLsync();
 			} else {
 				// Used in last frame or frame before that. OpenGL can get up to two frames behind, so these buffers may still be in use
 				// Allocate a new buffer and use that.
@@ -135,11 +137,13 @@ void RasterizerCanvasGLES3::canvas_render_items(RID p_to_render_target, Item *p_
 			}
 		} else {
 			// Already finished all rendering commands, we can use it.
-			state.canvas_instance_data_buffers[state.current_data_buffer_index].last_frame_used = RSG::rasterizer->get_frame_number();
-			glDeleteSync(state.canvas_instance_data_buffers[state.current_data_buffer_index].fence);
-			state.canvas_instance_data_buffers[state.current_data_buffer_index].fence = GLsync();
+			cur_buf.last_frame_used = frame_num;
+			glDeleteSync(cur_buf.fence);
+			cur_buf.fence = GLsync();
 		}
 	}
+
+	const double shadow_tex_inv = state.shadow_fb != 0 ? (1.0 / state.shadow_texture_size) : 0.0;
 
 	//setup directional lights if exist
 
@@ -164,36 +168,37 @@ void RasterizerCanvasGLES3::canvas_render_items(RID p_to_render_target, Item *p_
 			}
 
 			Vector2 canvas_light_dir = l->xform_cache.columns[1].normalized();
+			LightUniform &lu = state.light_uniforms[index];
 
-			state.light_uniforms[index].position[0] = -canvas_light_dir.x;
-			state.light_uniforms[index].position[1] = -canvas_light_dir.y;
+			lu.position[0] = -canvas_light_dir.x;
+			lu.position[1] = -canvas_light_dir.y;
 
-			_update_transform_2d_to_mat2x4(clight->shadow.directional_xform, state.light_uniforms[index].shadow_matrix);
+			_update_transform_2d_to_mat2x4(clight->shadow.directional_xform, lu.shadow_matrix);
 
 			state.light_uniforms[index].height = l->height; //0..1 here
 
 			for (int i = 0; i < 4; i++) {
-				state.light_uniforms[index].shadow_color[i] = uint8_t(CLAMP(int32_t(l->shadow_color[i] * 255.0), 0, 255));
-				state.light_uniforms[index].color[i] = l->color[i];
+				lu.shadow_color[i] = uint8_t(CLAMP(int32_t(l->shadow_color[i] * 255.0), 0, 255));
+				lu.color[i] = l->color[i];
 			}
 
 			state.light_uniforms[index].color[3] *= l->energy; //use alpha for energy, so base color can go separate
 
 			if (state.shadow_fb != 0) {
-				state.light_uniforms[index].shadow_pixel_size = (1.0 / state.shadow_texture_size) * (1.0 + l->shadow_smooth);
-				state.light_uniforms[index].shadow_z_far_inv = 1.0 / clight->shadow.z_far;
-				state.light_uniforms[index].shadow_y_ofs = clight->shadow.y_offset;
+				lu.shadow_pixel_size = shadow_tex_inv * (1.0 + l->shadow_smooth);
+				lu.shadow_z_far_inv = 1.0 / clight->shadow.z_far;
+				lu.shadow_y_ofs = clight->shadow.y_offset;
 			} else {
-				state.light_uniforms[index].shadow_pixel_size = 1.0;
-				state.light_uniforms[index].shadow_z_far_inv = 1.0;
-				state.light_uniforms[index].shadow_y_ofs = 0;
+				lu.shadow_pixel_size = 1.0;
+				lu.shadow_z_far_inv = 1.0;
+				lu.shadow_y_ofs = 0;
 			}
 
-			state.light_uniforms[index].flags = l->blend_mode << LIGHT_FLAGS_BLEND_SHIFT;
-			state.light_uniforms[index].flags |= l->shadow_filter << LIGHT_FLAGS_FILTER_SHIFT;
+			lu.flags = l->blend_mode << LIGHT_FLAGS_BLEND_SHIFT;
+			lu.flags |= l->shadow_filter << LIGHT_FLAGS_FILTER_SHIFT;
 
 			if (clight->shadow.enabled) {
-				state.light_uniforms[index].flags |= LIGHT_FLAGS_HAS_SHADOW;
+				lu.flags |= LIGHT_FLAGS_HAS_SHADOW;
 			}
 
 			l->render_index_cache = index;
@@ -236,49 +241,50 @@ void RasterizerCanvasGLES3::canvas_render_items(RID p_to_render_target, Item *p_
 			}
 			// Convert light position to canvas coordinates, as all computation is done in canvas coordinates to avoid precision loss.
 			Vector2 canvas_light_pos = p_canvas_transform.xform(final_xform.get_origin());
-			state.light_uniforms[index].position[0] = canvas_light_pos.x;
-			state.light_uniforms[index].position[1] = canvas_light_pos.y;
+			LightUniform &lu = state.light_uniforms[index];
+			lu.position[0] = canvas_light_pos.x;
+			lu.position[1] = canvas_light_pos.y;
 
-			_update_transform_2d_to_mat2x4(l->light_shader_xform.affine_inverse(), state.light_uniforms[index].matrix);
-			_update_transform_2d_to_mat2x4(l->xform_cache.affine_inverse(), state.light_uniforms[index].shadow_matrix);
+			_update_transform_2d_to_mat2x4(l->light_shader_xform.affine_inverse(), lu.matrix);
+			_update_transform_2d_to_mat2x4(l->xform_cache.affine_inverse(), lu.shadow_matrix);
 
 			state.light_uniforms[index].height = l->height * (p_canvas_transform.columns[0].length() + p_canvas_transform.columns[1].length()) * 0.5; //approximate height conversion to the canvas size, since all calculations are done in canvas coords to avoid precision loss
 			for (int i = 0; i < 4; i++) {
-				state.light_uniforms[index].shadow_color[i] = uint8_t(CLAMP(int32_t(l->shadow_color[i] * 255.0), 0, 255));
-				state.light_uniforms[index].color[i] = l->color[i];
+				lu.shadow_color[i] = uint8_t(CLAMP(int32_t(l->shadow_color[i] * 255.0), 0, 255));
+				lu.color[i] = l->color[i];
 			}
 
 			state.light_uniforms[index].color[3] *= l->energy; //use alpha for energy, so base color can go separate
 
 			if (state.shadow_fb != 0) {
-				state.light_uniforms[index].shadow_pixel_size = (1.0 / state.shadow_texture_size) * (1.0 + l->shadow_smooth);
-				state.light_uniforms[index].shadow_z_far_inv = 1.0 / clight->shadow.z_far;
-				state.light_uniforms[index].shadow_y_ofs = clight->shadow.y_offset;
+				lu.shadow_pixel_size = shadow_tex_inv * (1.0 + l->shadow_smooth);
+				lu.shadow_z_far_inv = 1.0 / clight->shadow.z_far;
+				lu.shadow_y_ofs = clight->shadow.y_offset;
 			} else {
-				state.light_uniforms[index].shadow_pixel_size = 1.0;
-				state.light_uniforms[index].shadow_z_far_inv = 1.0;
-				state.light_uniforms[index].shadow_y_ofs = 0;
+				lu.shadow_pixel_size = 1.0;
+				lu.shadow_z_far_inv = 1.0;
+				lu.shadow_y_ofs = 0;
 			}
 
-			state.light_uniforms[index].flags = l->blend_mode << LIGHT_FLAGS_BLEND_SHIFT;
-			state.light_uniforms[index].flags |= l->shadow_filter << LIGHT_FLAGS_FILTER_SHIFT;
+			lu.flags = l->blend_mode << LIGHT_FLAGS_BLEND_SHIFT;
+			lu.flags |= l->shadow_filter << LIGHT_FLAGS_FILTER_SHIFT;
 
 			if (clight->shadow.enabled) {
-				state.light_uniforms[index].flags |= LIGHT_FLAGS_HAS_SHADOW;
+				lu.flags |= LIGHT_FLAGS_HAS_SHADOW;
 			}
 
 			if (clight->texture.is_valid()) {
-				Rect2 atlas_rect = GLES3::TextureStorage::get_singleton()->texture_atlas_get_texture_rect(clight->texture);
-				state.light_uniforms[index].atlas_rect[0] = atlas_rect.position.x;
-				state.light_uniforms[index].atlas_rect[1] = atlas_rect.position.y;
-				state.light_uniforms[index].atlas_rect[2] = atlas_rect.size.width;
-				state.light_uniforms[index].atlas_rect[3] = atlas_rect.size.height;
+				Rect2 atlas_rect = texture_storage->texture_atlas_get_texture_rect(clight->texture);
+				lu.atlas_rect[0] = atlas_rect.position.x;
+				lu.atlas_rect[1] = atlas_rect.position.y;
+				lu.atlas_rect[2] = atlas_rect.size.width;
+				lu.atlas_rect[3] = atlas_rect.size.height;
 
 			} else {
-				state.light_uniforms[index].atlas_rect[0] = 0;
-				state.light_uniforms[index].atlas_rect[1] = 0;
-				state.light_uniforms[index].atlas_rect[2] = 0;
-				state.light_uniforms[index].atlas_rect[3] = 0;
+				lu.atlas_rect[0] = 0;
+				lu.atlas_rect[1] = 0;
+				lu.atlas_rect[2] = 0;
+				lu.atlas_rect[3] = 0;
 			}
 
 			l->render_index_cache = index;
@@ -289,6 +295,8 @@ void RasterizerCanvasGLES3::canvas_render_items(RID p_to_render_target, Item *p_
 
 		light_count = index;
 	}
+
+	const int max_texture_image_units = GLES3::Config::get_singleton()->max_texture_image_units;
 
 	if (light_count > 0) {
 		glBindBufferBase(GL_UNIFORM_BUFFER, LIGHT_UNIFORM_LOCATION, state.canvas_instance_data_buffers[state.current_data_buffer_index].light_ubo);
@@ -307,22 +315,22 @@ void RasterizerCanvasGLES3::canvas_render_items(RID p_to_render_target, Item *p_
 			GLES3::Texture *tex = texture_storage->get_texture(texture_storage->texture_gl_get_default(GLES3::DEFAULT_GL_TEXTURE_WHITE));
 			texture_atlas = tex->tex_id;
 		}
-		glActiveTexture(GL_TEXTURE0 + GLES3::Config::get_singleton()->max_texture_image_units - 2);
+		glActiveTexture(GL_TEXTURE0 + max_texture_image_units - 2);
 		glBindTexture(GL_TEXTURE_2D, texture_atlas);
 		GLuint shadow_tex = state.shadow_texture;
 		if (shadow_tex == 0) {
 			GLES3::Texture *tex = texture_storage->get_texture(texture_storage->texture_gl_get_default(GLES3::DEFAULT_GL_TEXTURE_WHITE));
 			shadow_tex = tex->tex_id;
 		}
-		glActiveTexture(GL_TEXTURE0 + GLES3::Config::get_singleton()->max_texture_image_units - 3);
+		glActiveTexture(GL_TEXTURE0 + max_texture_image_units - 3);
 		glBindTexture(GL_TEXTURE_2D, shadow_tex);
 	}
 
+	const Size2i ssize = texture_storage->render_target_get_size(p_to_render_target);
+	const Size2 render_target_size(ssize);
 	{
 		//update canvas state uniform buffer
 		StateBuffer state_buffer;
-
-		Size2i ssize = texture_storage->render_target_get_size(p_to_render_target);
 
 		// If we've overridden the render target's color texture, then we need
 		// to invert the Y axis, so 2D texture appear right side up.
@@ -346,7 +354,6 @@ void RasterizerCanvasGLES3::canvas_render_items(RID p_to_render_target, Item *p_
 		state_buffer.canvas_modulate[2] = p_modulate.b;
 		state_buffer.canvas_modulate[3] = p_modulate.a;
 
-		Size2 render_target_size = texture_storage->render_target_get_size(p_to_render_target);
 		state_buffer.screen_pixel_size[0] = 1.0 / render_target_size.x;
 		state_buffer.screen_pixel_size[1] = 1.0 / render_target_size.y;
 
@@ -378,11 +385,11 @@ void RasterizerCanvasGLES3::canvas_render_items(RID p_to_render_target, Item *p_
 
 		glBindBuffer(GL_UNIFORM_BUFFER, 0);
 
-		glActiveTexture(GL_TEXTURE0 + GLES3::Config::get_singleton()->max_texture_image_units - 8);
+		glActiveTexture(GL_TEXTURE0 + max_texture_image_units - 8);
 		glBindTexture(GL_TEXTURE_2D, material_storage->global_shader_parameters_get_texture());
 	}
 
-	glActiveTexture(GL_TEXTURE0 + GLES3::Config::get_singleton()->max_texture_image_units - 5);
+	glActiveTexture(GL_TEXTURE0 + max_texture_image_units - 5);
 	glBindTexture(GL_TEXTURE_2D, texture_storage->render_target_get_sdf_texture(p_to_render_target));
 
 	{
@@ -390,8 +397,7 @@ void RasterizerCanvasGLES3::canvas_render_items(RID p_to_render_target, Item *p_
 		state.default_repeat = p_default_repeat;
 	}
 
-	Size2 render_target_size = texture_storage->render_target_get_size(p_to_render_target);
-	glViewport(0, 0, render_target_size.x, render_target_size.y);
+	glViewport(0, 0, ssize.x, ssize.y);
 
 	r_sdf_used = false;
 	int item_count = 0;

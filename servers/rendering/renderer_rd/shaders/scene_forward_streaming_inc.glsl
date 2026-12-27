@@ -14,7 +14,7 @@ float streaming_footprint_sq(vec2 uv_ddx, vec2 uv_ddy) {
 
 	return max(
 			min(uv_ddx_sq, uv_ddy_sq),
-			max(uv_ddx_sq, uv_ddy_sq) / (MAX_ANISOTROPY * MAX_ANISOTROPY));
+			max(uv_ddx_sq, uv_ddy_sq) * (1.0 / (MAX_ANISOTROPY * MAX_ANISOTROPY)));
 }
 
 // Undoes the reference offset on a shader-supplied STREAMING_LOD, so both feedback paths

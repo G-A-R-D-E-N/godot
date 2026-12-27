@@ -118,7 +118,7 @@ void RenderForwardClustered::_fill_pt_sky_inputs(const RenderDataRD *p_render_da
 				continue;
 			}
 			const RID base = light_storage->light_instance_get_base_light(light_inst);
-			if (base.is_null() || light_storage->light_get_type(base) != RSE::LIGHT_DIRECTIONAL) {
+			if (base.is_null() || light_storage->light_get_type(base) != RSE::LIGHT_DIRECTIONAL || light_storage->light_directional_get_sky_mode(base) == RSE::LIGHT_DIRECTIONAL_SKY_MODE_SKY_ONLY) {
 				continue;
 			}
 			const RID ctex = light_storage->light_directional_get_cloud_shadow_texture(base);

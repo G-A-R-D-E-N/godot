@@ -56,14 +56,16 @@ void GPUParticlesCollision3D::_bind_methods() {
 }
 
 GPUParticlesCollision3D::GPUParticlesCollision3D(RSE::ParticlesCollisionType p_type) {
-	collision = RS::get_singleton()->particles_collision_create();
-	RS::get_singleton()->particles_collision_set_collision_type(collision, p_type);
+	RS *rs = RS::get_singleton();
+	collision = rs->particles_collision_create();
+	rs->particles_collision_set_collision_type(collision, p_type);
 	set_base(collision);
 }
 
 GPUParticlesCollision3D::~GPUParticlesCollision3D() {
-	ERR_FAIL_NULL(RenderingServer::get_singleton());
-	RS::get_singleton()->free_rid(collision);
+	RS *rs = RS::get_singleton();
+	ERR_FAIL_NULL(rs);
+	rs->free_rid(collision);
 }
 
 /////////////////////////////////
@@ -173,22 +175,26 @@ void GPUParticlesCollisionSDF3D::_find_meshes(const AABB &p_aabb, Node *p_at_nod
 	if (s) {
 		if (s->is_visible_in_tree()) {
 			Array meshes = p_at_node->call("get_meshes");
-			for (int i = 0; i < meshes.size(); i += 2) {
-				Transform3D mxf = meshes[i];
-				Ref<Mesh> mesh = meshes[i + 1];
-				if (mesh.is_null()) {
-					continue;
-				}
+			const int mesh_count = meshes.size();
+			if (mesh_count > 0) {
+				const Transform3D base_xf = get_global_transform().affine_inverse() * s->get_global_transform();
+				for (int i = 0; i < mesh_count; i += 2) {
+					Transform3D mxf = meshes[i];
+					Ref<Mesh> mesh = meshes[i + 1];
+					if (mesh.is_null()) {
+						continue;
+					}
 
-				AABB aabb = mesh->get_aabb();
+					AABB aabb = mesh->get_aabb();
 
-				Transform3D xf = get_global_transform().affine_inverse() * (s->get_global_transform() * mxf);
+					Transform3D xf = base_xf * mxf;
 
-				if (p_aabb.intersects(xf.xform(aabb))) {
-					PlotMesh pm;
-					pm.local_xform = xf;
-					pm.mesh = mesh;
-					plot_meshes.push_back(pm);
+					if (p_aabb.intersects(xf.xform(aabb))) {
+						PlotMesh pm;
+						pm.local_xform = xf;
+						pm.mesh = mesh;
+						plot_meshes.push_back(pm);
+					}
 				}
 			}
 		}
@@ -215,10 +221,10 @@ uint32_t GPUParticlesCollisionSDF3D::_create_bvh(LocalVector<BVH> &bvh_tree, Fac
 			aabb.expand_to(f.vertex[1]);
 			aabb.expand_to(f.vertex[2]);
 			if (p_thickness > 0.0) {
-				Vector3 normal = p_triangles[p_faces[i].index].get_plane().normal;
-				aabb.expand_to(f.vertex[0] - normal * p_thickness);
-				aabb.expand_to(f.vertex[1] - normal * p_thickness);
-				aabb.expand_to(f.vertex[2] - normal * p_thickness);
+				Vector3 normal_offset = f.get_plane().normal * p_thickness;
+				aabb.expand_to(f.vertex[0] - normal_offset);
+				aabb.expand_to(f.vertex[1] - normal_offset);
+				aabb.expand_to(f.vertex[2] - normal_offset);
 			}
 			if (i == 0) {
 				bvh.bounds = aabb;
@@ -253,18 +259,19 @@ void GPUParticlesCollisionSDF3D::_find_closest_distance(const Vector3 &p_pos, co
 		p_bvh_cell &= BVH::LEAF_MASK; //remove bit
 
 		Vector3 point = p_pos;
-		Plane p = p_triangles[p_bvh_cell].get_plane();
+		const Face3 &tri = p_triangles[p_bvh_cell];
+		Plane p = tri.get_plane();
 		float d = p.distance_to(point);
 		float inside_d = 1e20;
 		if (d < 0 && d > -p_thickness) {
 			//inside planes, do this in 2D
 
-			Vector3 x_axis = (p_triangles[p_bvh_cell].vertex[0] - p_triangles[p_bvh_cell].vertex[1]).normalized();
+			Vector3 x_axis = (tri.vertex[0] - tri.vertex[1]).normalized();
 			Vector3 y_axis = p.normal.cross(x_axis).normalized();
 
 			Vector2 points[3];
 			for (int i = 0; i < 3; i++) {
-				points[i] = Vector2(x_axis.dot(p_triangles[p_bvh_cell].vertex[i]), y_axis.dot(p_triangles[p_bvh_cell].vertex[i]));
+				points[i] = Vector2(x_axis.dot(tri.vertex[i]), y_axis.dot(tri.vertex[i]));
 			}
 
 			Vector2 p2d = Vector2(x_axis.dot(point), y_axis.dot(point));
@@ -303,9 +310,9 @@ void GPUParticlesCollisionSDF3D::_find_closest_distance(const Vector3 &p_pos, co
 			}
 
 			// https://iquilezles.org/www/articles/distfunctions/distfunctions.htm
-			Vector3 a = p_triangles[p_bvh_cell].vertex[0];
-			Vector3 b = p_triangles[p_bvh_cell].vertex[1];
-			Vector3 c = p_triangles[p_bvh_cell].vertex[2];
+			Vector3 a = tri.vertex[0];
+			Vector3 b = tri.vertex[1];
+			Vector3 c = tri.vertex[2];
 
 			Vector3 ba = b - a;
 			Vector3 pa = point - a;
@@ -314,6 +321,7 @@ void GPUParticlesCollisionSDF3D::_find_closest_distance(const Vector3 &p_pos, co
 			Vector3 ac = a - c;
 			Vector3 pc = point - c;
 			Vector3 nor = ba.cross(ac);
+			float nor_dot_pa = nor.dot(pa);
 
 			inside_d = Math::sqrt(
 					(SIGN(ba.cross(nor).dot(pa)) + SIGN(cb.cross(nor).dot(pb)) + SIGN(ac.cross(nor).dot(pc)) < 2.0)
@@ -321,30 +329,34 @@ void GPUParticlesCollisionSDF3D::_find_closest_distance(const Vector3 &p_pos, co
 										  Vector3_dot2(ba * CLAMP(ba.dot(pa) / Vector3_dot2(ba), 0.0, 1.0) - pa),
 										  Vector3_dot2(cb * CLAMP(cb.dot(pb) / Vector3_dot2(cb), 0.0, 1.0) - pb)),
 									  Vector3_dot2(ac * CLAMP(ac.dot(pc) / Vector3_dot2(ac), 0.0, 1.0) - pc))
-							: nor.dot(pa) * nor.dot(pa) / Vector3_dot2(nor));
+							: nor_dot_pa * nor_dot_pa / Vector3_dot2(nor));
 
 			r_closest_distance = MIN(r_closest_distance, inside_d);
 		}
 
 	} else {
+		const BVH &node = p_bvh[p_bvh_cell];
 		bool pass = true;
-		if (!p_bvh[p_bvh_cell].bounds.has_point(p_pos)) {
+		if (!node.bounds.has_point(p_pos)) {
 			//outside, find closest point
-			Vector3 he = p_bvh[p_bvh_cell].bounds.size * 0.5f;
-			Vector3 center = p_bvh[p_bvh_cell].bounds.position + he;
+			bool discard = r_closest_distance <= 0.0f;
+			if (!discard) {
+				Vector3 he = node.bounds.size * 0.5f;
+				Vector3 center = node.bounds.position + he;
 
-			Vector3 rel = (p_pos - center).abs();
-			Vector3 closest = rel.min(he);
-			float d = rel.distance_to(closest);
+				Vector3 rel = (p_pos - center).abs();
+				Vector3 closest = rel.min(he);
+				discard = rel.distance_squared_to(closest) >= r_closest_distance * r_closest_distance;
+			}
 
-			if (d >= r_closest_distance) {
+			if (discard) {
 				pass = false; //already closer than this aabb, discard
 			}
 		}
 
 		if (pass) {
-			_find_closest_distance(p_pos, p_bvh, p_bvh[p_bvh_cell].children[0], p_triangles, p_thickness, r_closest_distance);
-			_find_closest_distance(p_pos, p_bvh, p_bvh[p_bvh_cell].children[1], p_triangles, p_thickness, r_closest_distance);
+			_find_closest_distance(p_pos, p_bvh, node.children[0], p_triangles, p_thickness, r_closest_distance);
+			_find_closest_distance(p_pos, p_bvh, node.children[1], p_triangles, p_thickness, r_closest_distance);
 		}
 	}
 }
@@ -367,14 +379,15 @@ void GPUParticlesCollisionSDF3D::_compute_sdf_z(uint32_t p_z, ComputeSDFParams *
 }
 
 void GPUParticlesCollisionSDF3D::_compute_sdf(ComputeSDFParams *params) {
-	WorkerThreadPool::GroupID group_task = WorkerThreadPool::get_singleton()->add_template_group_task(this, &GPUParticlesCollisionSDF3D::_compute_sdf_z, params, params->size.z);
-	while (!WorkerThreadPool::get_singleton()->is_group_task_completed(group_task)) {
+	WorkerThreadPool *wtp = WorkerThreadPool::get_singleton();
+	WorkerThreadPool::GroupID group_task = wtp->add_template_group_task(this, &GPUParticlesCollisionSDF3D::_compute_sdf_z, params, params->size.z);
+	while (!wtp->is_group_task_completed(group_task)) {
 		OS::get_singleton()->delay_usec(10000);
 		if (bake_step_function) {
-			bake_step_function(WorkerThreadPool::get_singleton()->get_group_processed_element_count(group_task) * 100 / params->size.z, "Baking SDF");
+			bake_step_function(wtp->get_group_processed_element_count(group_task) * 100 / params->size.z, "Baking SDF");
 		}
 	}
-	WorkerThreadPool::get_singleton()->wait_for_group_task_completion(group_task);
+	wtp->wait_for_group_task_completion(group_task);
 }
 
 Vector3i GPUParticlesCollisionSDF3D::get_estimated_cell_size() const {
@@ -416,6 +429,9 @@ Ref<Image> GPUParticlesCollisionSDF3D::bake() {
 		bake_step_function(0, "Finding Meshes");
 	}
 
+	const Vector3 aabb_center = aabb.get_center();
+	const Vector3 aabb_half_size = aabb.size * 0.5;
+
 	for (const PlotMesh &pm : plot_meshes) {
 		for (int i = 0; i < pm.mesh->get_surface_count(); i++) {
 			if (pm.mesh->surface_get_primitive_type(i) != Mesh::PRIMITIVE_TRIANGLES) {
@@ -440,7 +456,7 @@ Ref<Image> GPUParticlesCollisionSDF3D::bake() {
 					}
 
 					//test against original bounds
-					if (!Geometry3D::triangle_box_overlap(aabb.get_center(), aabb.size * 0.5, face.vertex)) {
+					if (!Geometry3D::triangle_box_overlap(aabb_center, aabb_half_size, face.vertex)) {
 						continue;
 					}
 
@@ -458,7 +474,7 @@ Ref<Image> GPUParticlesCollisionSDF3D::bake() {
 					}
 
 					//test against original bounds
-					if (!Geometry3D::triangle_box_overlap(aabb.get_center(), aabb.size * 0.5, face.vertex)) {
+					if (!Geometry3D::triangle_box_overlap(aabb_center, aabb_half_size, face.vertex)) {
 						continue;
 					}
 
@@ -479,15 +495,17 @@ Ref<Image> GPUParticlesCollisionSDF3D::bake() {
 
 	LocalVector<FacePos> face_pos;
 
-	face_pos.resize(faces.size());
+	const uint32_t face_count = faces.size();
+	face_pos.resize_uninitialized(face_count);
 
 	float th = cell_size * thickness;
+	const float half_th = th * 0.5f;
 
-	for (uint32_t i = 0; i < faces.size(); i++) {
+	for (uint32_t i = 0; i < face_count; i++) {
 		face_pos[i].index = i;
 		face_pos[i].center = (faces[i].vertex[0] + faces[i].vertex[1] + faces[i].vertex[2]) / 2;
 		if (th > 0.0) {
-			face_pos[i].center -= faces[i].get_plane().normal * th * 0.5;
+			face_pos[i].center -= faces[i].get_plane().normal * half_th;
 		}
 	}
 
@@ -500,7 +518,7 @@ Ref<Image> GPUParticlesCollisionSDF3D::bake() {
 	_create_bvh(bvh, face_pos.ptr(), face_pos.size(), faces.ptr(), th);
 
 	Vector<uint8_t> cells_data;
-	cells_data.resize(sdf_size.z * sdf_size.y * sdf_size.x * (int)sizeof(float));
+	cells_data.resize_uninitialized(sdf_size.z * sdf_size.y * sdf_size.x * (int)sizeof(float));
 
 	if (bake_step_function) {
 		bake_step_function(0, "Baking SDF");
@@ -675,14 +693,16 @@ void GPUParticlesCollisionHeightField3D::_notification(int p_what) {
 				RS::get_singleton()->particles_collision_height_field_update(_get_collision());
 			}
 
-			if (follow_camera_mode && get_viewport()) {
-				Camera3D *cam = get_viewport()->get_camera_3d();
+			if (follow_camera_mode) {
+				Viewport *vp = get_viewport();
+				Camera3D *cam = vp ? vp->get_camera_3d() : nullptr;
 				if (cam) {
 					Transform3D xform = get_global_transform();
 					Vector3 x_axis = xform.basis.get_column(Vector3::AXIS_X).normalized();
 					Vector3 z_axis = xform.basis.get_column(Vector3::AXIS_Z).normalized();
-					float x_len = xform.basis.get_scale().x;
-					float z_len = xform.basis.get_scale().z;
+					const Vector3 scale = xform.basis.get_scale();
+					float x_len = scale.x;
+					float z_len = scale.z;
 
 					Vector3 cam_pos = cam->get_global_transform().origin;
 					Transform3D new_xform = xform;
@@ -772,9 +792,11 @@ bool GPUParticlesCollisionHeightField3D::_get(const StringName &p_name, Variant 
 
 void GPUParticlesCollisionHeightField3D::set_size(const Vector3 &p_size) {
 	size = p_size;
-	RS::get_singleton()->particles_collision_set_box_extents(_get_collision(), size / 2);
+	RS *rs = RS::get_singleton();
+	const RID col = _get_collision();
+	rs->particles_collision_set_box_extents(col, size / 2);
 	update_gizmos();
-	RS::get_singleton()->particles_collision_height_field_update(_get_collision());
+	rs->particles_collision_height_field_update(col);
 }
 
 Vector3 GPUParticlesCollisionHeightField3D::get_size() const {
@@ -783,9 +805,11 @@ Vector3 GPUParticlesCollisionHeightField3D::get_size() const {
 
 void GPUParticlesCollisionHeightField3D::set_resolution(Resolution p_resolution) {
 	resolution = p_resolution;
-	RS::get_singleton()->particles_collision_set_height_field_resolution(_get_collision(), RSE::ParticlesCollisionHeightfieldResolution(resolution));
+	RS *rs = RS::get_singleton();
+	const RID col = _get_collision();
+	rs->particles_collision_set_height_field_resolution(col, RSE::ParticlesCollisionHeightfieldResolution(resolution));
 	update_gizmos();
-	RS::get_singleton()->particles_collision_height_field_update(_get_collision());
+	rs->particles_collision_height_field_update(col);
 }
 
 GPUParticlesCollisionHeightField3D::Resolution GPUParticlesCollisionHeightField3D::get_resolution() const {
@@ -908,13 +932,15 @@ void GPUParticlesAttractor3D::_bind_methods() {
 }
 
 GPUParticlesAttractor3D::GPUParticlesAttractor3D(RSE::ParticlesCollisionType p_type) {
-	collision = RS::get_singleton()->particles_collision_create();
-	RS::get_singleton()->particles_collision_set_collision_type(collision, p_type);
+	RS *rs = RS::get_singleton();
+	collision = rs->particles_collision_create();
+	rs->particles_collision_set_collision_type(collision, p_type);
 	set_base(collision);
 }
 GPUParticlesAttractor3D::~GPUParticlesAttractor3D() {
-	ERR_FAIL_NULL(RenderingServer::get_singleton());
-	RS::get_singleton()->free_rid(collision);
+	RS *rs = RS::get_singleton();
+	ERR_FAIL_NULL(rs);
+	rs->free_rid(collision);
 }
 
 /////////////////////////////////

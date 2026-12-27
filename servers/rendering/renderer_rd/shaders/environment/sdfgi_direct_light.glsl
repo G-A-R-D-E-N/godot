@@ -209,6 +209,13 @@ void main() {
 			vec3(-1, 0, 0),
 			vec3(0, -1, 0),
 			vec3(0, 0, -1));
+	const vec2 aniso_oct[6] = vec2[](
+			vec2(1.0, 0.5),
+			vec2(0.5, 1.0),
+			vec2(0.5, 0.5),
+			vec2(0.0, 0.5),
+			vec2(0.5, 0.0),
+			vec2(1.0, 1.0));
 
 	vec3 pos_to_uvw = 1.0 / params.grid_size;
 
@@ -272,7 +279,7 @@ void main() {
 					}
 
 					if (weight > 0.0) {
-						vec3 tex_posf = base_tex_posf + vec3(octahedron_encode(n) * float(OCT_SIZE), 0.0);
+						vec3 tex_posf = base_tex_posf + vec3(aniso_oct[k] * float(OCT_SIZE), 0.0);
 						tex_posf.xy *= tex_pixel_size;
 
 						vec3 pos_uvw = tex_posf;
@@ -330,15 +337,23 @@ void main() {
 			case LIGHT_TYPE_OMNI: {
 				vec3 rel_vec = lights.data[i].position - position;
 				float dist_sq = dot(rel_vec, rel_vec);
+				float radius = lights.data[i].radius;
+				if (dist_sq >= radius * radius) {
+					continue;
+				}
 				float inv_dist = inversesqrt(dist_sq);
 				direction = rel_vec * inv_dist;
 				light_distance = dist_sq * inv_dist;
-				attenuation = get_omni_attenuation(light_distance, 1.0 / lights.data[i].radius, lights.data[i].attenuation);
+				attenuation = get_omni_attenuation(light_distance, 1.0 / radius, lights.data[i].attenuation);
 
 			} break;
 			case LIGHT_TYPE_SPOT: {
 				vec3 rel_vec = lights.data[i].position - position;
 				float dist_sq = dot(rel_vec, rel_vec);
+				float radius = lights.data[i].radius;
+				if (dist_sq >= radius * radius) {
+					continue;
+				}
 				float inv_dist = inversesqrt(dist_sq);
 				direction = rel_vec * inv_dist;
 				light_distance = dist_sq * inv_dist;
@@ -350,7 +365,7 @@ void main() {
 					continue;
 				}
 
-				attenuation = get_omni_attenuation(light_distance, 1.0 / lights.data[i].radius, lights.data[i].attenuation);
+				attenuation = get_omni_attenuation(light_distance, 1.0 / radius, lights.data[i].attenuation);
 
 				float scos = max(cos_angle, cos_spot_angle);
 				float spot_rim = max(0.0001, (1.0 - scos) / (1.0 - cos_spot_angle));

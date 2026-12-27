@@ -93,9 +93,14 @@ int EGLManager::_get_gldisplay_id(void *p_display) {
 		// eglGetPlatformDisplayEXT wants its attributes as EGLint, so we'll truncate
 		// what we already have. It's a bit naughty but I'm really not sure what else
 		// we could do here.
+		const Vector<EGLAttrib> platform_attribs = _get_platform_display_attributes();
 		Vector<EGLint> attribs;
-		for (const EGLAttrib &attrib : _get_platform_display_attributes()) {
-			attribs.push_back((EGLint)attrib);
+		if (!platform_attribs.is_empty()) {
+			attribs.resize(platform_attribs.size());
+			EGLint *attribs_ptr = attribs.ptrw();
+			for (int i = 0; i < platform_attribs.size(); i++) {
+				attribs_ptr[i] = (EGLint)platform_attribs[i];
+			}
 		}
 
 		new_gldisplay.egl_display = eglGetPlatformDisplayEXT(_get_platform_extension_enum(), new_gldisplay.display, (attribs.size() > 0) ? attribs.ptr() : nullptr);
@@ -258,7 +263,7 @@ int EGLManager::display_get_native_visual_id(void *p_display) {
 	int gldisplay_id = _get_gldisplay_id(p_display);
 	ERR_FAIL_COND_V(gldisplay_id < 0, ERR_CANT_CREATE);
 
-	GLDisplay gldisplay = displays[gldisplay_id];
+	const GLDisplay &gldisplay = displays[gldisplay_id];
 
 	EGLint native_visual_id = -1;
 
@@ -292,6 +297,7 @@ Error EGLManager::window_create(DisplayServerEnums::WindowID p_window_id, void *
 		if (eglGetConfigAttrib(gldisplay.egl_display, gldisplay.egl_config, EGL_OPTIMAL_SURFACE_ORIENTATION_ANGLE, &optimal_orientation)) {
 			// We only need to support inverting Y for optimizing ANGLE on D3D11.
 			if (optimal_orientation & EGL_SURFACE_ORIENTATION_INVERT_Y_ANGLE && !(optimal_orientation & EGL_SURFACE_ORIENTATION_INVERT_X_ANGLE)) {
+				egl_attribs.reserve(3);
 				egl_attribs.push_back(EGL_SURFACE_ORIENTATION_ANGLE);
 				egl_attribs.push_back(EGL_SURFACE_ORIENTATION_INVERT_Y_ANGLE);
 			}
@@ -476,9 +482,14 @@ Error EGLManager::initialize(void *p_native_display) {
 	if (GLAD_EGL_EXT_platform_base) {
 #ifdef EGL_EXT_platform_base
 		// eglGetPlatformDisplayEXT wants its attributes as EGLint.
+		const Vector<EGLAttrib> platform_attribs = _get_platform_display_attributes();
 		Vector<EGLint> attribs;
-		for (const EGLAttrib &attrib : _get_platform_display_attributes()) {
-			attribs.push_back((EGLint)attrib);
+		if (!platform_attribs.is_empty()) {
+			attribs.resize(platform_attribs.size());
+			EGLint *attribs_ptr = attribs.ptrw();
+			for (int i = 0; i < platform_attribs.size(); i++) {
+				attribs_ptr[i] = (EGLint)platform_attribs[i];
+			}
 		}
 		tmp_display = eglGetPlatformDisplayEXT(_get_platform_extension_enum(), p_native_display, attribs.ptr());
 #endif // EGL_EXT_platform_base

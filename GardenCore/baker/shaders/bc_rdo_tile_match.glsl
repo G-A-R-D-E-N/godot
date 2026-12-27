@@ -45,15 +45,11 @@ uint read_bits(uvec4 blk, inout uint pos, uint bits) {
 	return v & ((1u << bits) - 1u);
 }
 
-uint bc7_interp(uint e0, uint e1, uint w) {
-	return ((64u - w) * e0 + w * e1 + 32u) >> 6u;
-}
-
 vec4 unpack_u8(uint p) {
-	return vec4(float(p & 0xFFu), float((p >> 8u) & 0xFFu), float((p >> 16u) & 0xFFu), float((p >> 24u) & 0xFFu));
+	return vec4(float(p & 0xFFu), float((p >> 8u) & 0xFFu), float((p >> 16u) & 0xFFu), float(p >> 24u));
 }
 
-float eval_bc7_mode6_sse(uvec4 blk, vec4 tex[16]) {
+float eval_bc7_mode6_sse(uvec4 blk, vec4 tex[16], float sse_limit) {
 	// Only Mode 6 blocks (mode bits 0000001) are decoded here; other modes return huge SSE.
 	if ((blk.x & 0x7Fu) != 0x40u) {
 		return 1e30;
@@ -73,14 +69,12 @@ float eval_bc7_mode6_sse(uvec4 blk, vec4 tex[16]) {
 	for (int i = 0; i < 16; i++) {
 		uint k = read_bits(blk, pos, (i == 0) ? 3u : 4u);
 		uint w = WEIGHTS4[k];
-		vec4 dec = vec4(
-			float(bc7_interp(e0.r, e1.r, w)),
-			float(bc7_interp(e0.g, e1.g, w)),
-			float(bc7_interp(e0.b, e1.b, w)),
-			float(bc7_interp(e0.a, e1.a, w))
-		);
+		vec4 dec = vec4(((64u - w) * e0 + w * e1 + 32u) >> 6u);
 		vec4 diff = tex[i] - dec;
 		sse += dot(diff, diff);
+		if (sse > sse_limit) {
+			return sse;
+		}
 	}
 	return sse;
 }
@@ -104,13 +98,14 @@ void main() {
 		vec4 tex[16];
 		for (uint py = 0u; py < 4u; py++) {
 			uint sy = min(params.height - 1u, bg.y * 4u + py);
+			uint row_base = params.src_offset_u32 + sy * params.width;
 			for (uint px = 0u; px < 4u; px++) {
 				uint sx = min(params.width - 1u, bg.x * 4u + px);
-				tex[py * 4u + px] = unpack_u8(src_rgba8[params.src_offset_u32 + sy * params.width + sx]);
+				tex[py * 4u + px] = unpack_u8(src_rgba8[row_base + sx]);
 			}
 		}
 
-		float base_sse = eval_bc7_mode6_sse(self_blk, tex);
+		float base_sse = eval_bc7_mode6_sse(self_blk, tex, 1e30);
 		float best_score = base_sse;
 		float sse_cap = base_sse + params.max_block_sse;
 
@@ -126,7 +121,7 @@ void main() {
 				continue;
 			}
 			uvec4 cand = s_tile[neigh_ids[n]];
-			float sse = eval_bc7_mode6_sse(cand, tex);
+			float sse = (cand == self_blk) ? base_sse : eval_bc7_mode6_sse(cand, tex, sse_cap);
 			if (sse <= sse_cap && (sse - params.bonus) < best_score) {
 				best_score = sse - params.bonus;
 				chosen = cand;

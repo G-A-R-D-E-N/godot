@@ -638,6 +638,30 @@ void GPUParticles2D::_notification(int p_what) {
 				int total_segments = trail_sections * trail_section_subdivisions;
 				real_t depth = size.height * trail_sections;
 
+				Vector2 *points_ptr = nullptr;
+				Vector2 *uvs_ptr = nullptr;
+				int32_t *bone_indices_ptr = nullptr;
+				float *bone_weights_ptr = nullptr;
+				int32_t *indices_ptr = nullptr;
+				if (total_segments >= 0) {
+					const int row_count = total_segments + 1;
+					points.resize(row_count * 2);
+					uvs.resize(row_count * 2);
+					bone_indices.resize(row_count * 8);
+					bone_weights.resize(row_count * 8);
+					points_ptr = points.ptrw();
+					uvs_ptr = uvs.ptrw();
+					bone_indices_ptr = bone_indices.ptrw();
+					bone_weights_ptr = bone_weights.ptrw();
+					if (total_segments > 0) {
+						indices.resize(total_segments * 6);
+						indices_ptr = indices.ptrw();
+					}
+				}
+				int p_idx = 0;
+				int b_idx = 0;
+				int i_idx = 0;
+
 				for (int j = 0; j <= total_segments; j++) {
 					real_t v = j;
 					v /= total_segments;
@@ -650,33 +674,31 @@ void GPUParticles2D::_notification(int p_what) {
 
 					real_t s = size.width;
 
-					points.push_back(Vector2(-s * 0.5, 0));
-					points.push_back(Vector2(+s * 0.5, 0));
-
-					uvs.push_back(Vector2(0, v));
-					uvs.push_back(Vector2(1, v));
+					points_ptr[p_idx] = Vector2(-s * 0.5, 0);
+					uvs_ptr[p_idx++] = Vector2(0, v);
+					points_ptr[p_idx] = Vector2(+s * 0.5, 0);
+					uvs_ptr[p_idx++] = Vector2(1, v);
 
 					for (int i = 0; i < 2; i++) {
-						bone_indices.push_back(bone);
-						bone_indices.push_back(MIN(trail_sections, bone + 1));
-						bone_indices.push_back(0);
-						bone_indices.push_back(0);
-
-						bone_weights.push_back(blend);
-						bone_weights.push_back(1.0 - blend);
-						bone_weights.push_back(0);
-						bone_weights.push_back(0);
+						bone_indices_ptr[b_idx] = bone;
+						bone_weights_ptr[b_idx++] = float(blend);
+						bone_indices_ptr[b_idx] = MIN(trail_sections, bone + 1);
+						bone_weights_ptr[b_idx++] = float(1.0 - blend);
+						bone_indices_ptr[b_idx] = 0;
+						bone_weights_ptr[b_idx++] = 0.0f;
+						bone_indices_ptr[b_idx] = 0;
+						bone_weights_ptr[b_idx++] = 0.0f;
 					}
 
 					if (j > 0) {
 						int base = j * 2 - 2;
-						indices.push_back(base + 0);
-						indices.push_back(base + 1);
-						indices.push_back(base + 2);
+						indices_ptr[i_idx++] = base + 0;
+						indices_ptr[i_idx++] = base + 1;
+						indices_ptr[i_idx++] = base + 2;
 
-						indices.push_back(base + 1);
-						indices.push_back(base + 3);
-						indices.push_back(base + 2);
+						indices_ptr[i_idx++] = base + 1;
+						indices_ptr[i_idx++] = base + 3;
+						indices_ptr[i_idx++] = base + 2;
 					}
 				}
 
@@ -691,12 +713,17 @@ void GPUParticles2D::_notification(int p_what) {
 				RS::get_singleton()->mesh_add_surface_from_arrays(mesh, RSE::PRIMITIVE_TRIANGLES, arr, Array(), Dictionary(), RSE::ARRAY_FLAG_USE_2D_VERTICES);
 
 				Vector<Transform3D> xforms;
+				Transform3D *xforms_ptr = nullptr;
+				if (trail_sections >= 0) {
+					xforms.resize(trail_sections + 1);
+					xforms_ptr = xforms.ptrw();
+				}
 				for (int i = 0; i <= trail_sections; i++) {
 					Transform3D xform;
 					/*
 					xform.origin.y = depth / 2.0 - size.height * real_t(i);
 					xform.origin.y = -xform.origin.y; //bind is an inverse transform, so negate y */
-					xforms.push_back(xform);
+					xforms_ptr[i] = xform;
 				}
 
 				RS::get_singleton()->particles_set_trail_bind_poses(particles, xforms);
@@ -712,19 +739,21 @@ void GPUParticles2D::_notification(int p_what) {
 				};
 
 				Vector<Vector2> uvs;
+				uvs.resize(4);
+				Vector2 *uvs_ptr = uvs.ptrw();
 				AtlasTexture *atlas_texture = Object::cast_to<AtlasTexture>(*texture);
 				if (atlas_texture && atlas_texture->get_atlas().is_valid()) {
 					Rect2 region_rect = atlas_texture->get_region();
 					Size2 atlas_size = atlas_texture->get_atlas()->get_size();
-					uvs.push_back(Vector2(region_rect.position.x / atlas_size.x, region_rect.position.y / atlas_size.y));
-					uvs.push_back(Vector2((region_rect.position.x + region_rect.size.x) / atlas_size.x, region_rect.position.y / atlas_size.y));
-					uvs.push_back(Vector2((region_rect.position.x + region_rect.size.x) / atlas_size.x, (region_rect.position.y + region_rect.size.y) / atlas_size.y));
-					uvs.push_back(Vector2(region_rect.position.x / atlas_size.x, (region_rect.position.y + region_rect.size.y) / atlas_size.y));
+					uvs_ptr[0] = Vector2(region_rect.position.x / atlas_size.x, region_rect.position.y / atlas_size.y);
+					uvs_ptr[1] = Vector2((region_rect.position.x + region_rect.size.x) / atlas_size.x, region_rect.position.y / atlas_size.y);
+					uvs_ptr[2] = Vector2((region_rect.position.x + region_rect.size.x) / atlas_size.x, (region_rect.position.y + region_rect.size.y) / atlas_size.y);
+					uvs_ptr[3] = Vector2(region_rect.position.x / atlas_size.x, (region_rect.position.y + region_rect.size.y) / atlas_size.y);
 				} else {
-					uvs.push_back(Vector2(0, 0));
-					uvs.push_back(Vector2(1, 0));
-					uvs.push_back(Vector2(1, 1));
-					uvs.push_back(Vector2(0, 1));
+					uvs_ptr[0] = Vector2(0, 0);
+					uvs_ptr[1] = Vector2(1, 0);
+					uvs_ptr[2] = Vector2(1, 1);
+					uvs_ptr[3] = Vector2(0, 1);
 				}
 
 				Vector<int> indices = { 0, 1, 2, 0, 2, 3 };

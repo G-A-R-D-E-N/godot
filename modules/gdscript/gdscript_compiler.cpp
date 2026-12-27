@@ -274,13 +274,15 @@ GDScriptCodeGenerator::Address GDScriptCompiler::_parse_expression(CodeGen &code
 				case GDScriptParser::IdentifierNode::LOCAL_ITERATOR:
 				case GDScriptParser::IdentifierNode::LOCAL_BIND: {
 					// Try function parameters.
-					if (codegen.parameters.has(identifier)) {
-						return codegen.parameters[identifier];
+					if (const GDScriptCodeGenerator::Address *param = codegen.parameters.getptr(identifier)) {
+						return *param;
 					}
 
 					// Try local variables and constants.
-					if (!p_initializer && codegen.locals.has(identifier)) {
-						return codegen.locals[identifier];
+					if (!p_initializer) {
+						if (const GDScriptCodeGenerator::Address *local = codegen.locals.getptr(identifier)) {
+							return *local;
+						}
 					}
 				} break;
 
@@ -300,16 +302,16 @@ GDScriptCodeGenerator::Address GDScriptCompiler::_parse_expression(CodeGen &code
 					// Try members.
 					if (!codegen.function_node || !codegen.function_node->is_static) {
 						// Try member variables.
-						if (codegen.script->member_indices.has(identifier)) {
-							if (codegen.script->member_indices[identifier].getter != StringName() && codegen.script->member_indices[identifier].getter != codegen.function_name) {
+						if (const GDScript::MemberInfo *minfo = codegen.script->member_indices.getptr(identifier)) {
+							if (minfo->getter != StringName() && minfo->getter != codegen.function_name) {
 								// Perform getter.
-								GDScriptCodeGenerator::Address temp = codegen.add_temporary(codegen.script->member_indices[identifier].data_type);
+								GDScriptCodeGenerator::Address temp = codegen.add_temporary(minfo->data_type);
 								Vector<GDScriptCodeGenerator::Address> args; // No argument needed.
-								gen->write_call_self(temp, codegen.script->member_indices[identifier].getter, args);
+								gen->write_call_self(temp, minfo->getter, args);
 								return temp;
 							} else {
 								// No getter or inside getter: direct member access.
-								int idx = codegen.script->member_indices[identifier].index;
+								int idx = minfo->index;
 								return GDScriptCodeGenerator::Address(GDScriptCodeGenerator::Address::MEMBER, idx, codegen.script->get_member_type(identifier));
 							}
 						}
@@ -392,19 +394,19 @@ GDScriptCodeGenerator::Address GDScriptCompiler::_parse_expression(CodeGen &code
 					// Try static variables.
 					GDScript *scr = codegen.script;
 					while (scr) {
-						if (scr->static_variables_indices.has(identifier)) {
-							if (scr->static_variables_indices[identifier].getter != StringName() && scr->static_variables_indices[identifier].getter != codegen.function_name) {
+						if (const GDScript::MemberInfo *minfo = scr->static_variables_indices.getptr(identifier)) {
+							if (minfo->getter != StringName() && minfo->getter != codegen.function_name) {
 								// Perform getter.
-								GDScriptCodeGenerator::Address temp = codegen.add_temporary(scr->static_variables_indices[identifier].data_type);
+								GDScriptCodeGenerator::Address temp = codegen.add_temporary(minfo->data_type);
 								GDScriptCodeGenerator::Address class_addr(GDScriptCodeGenerator::Address::CLASS);
 								Vector<GDScriptCodeGenerator::Address> args; // No argument needed.
-								gen->write_call(temp, class_addr, scr->static_variables_indices[identifier].getter, args);
+								gen->write_call(temp, class_addr, minfo->getter, args);
 								return temp;
 							} else {
 								// No getter or inside getter: direct variable access.
-								GDScriptCodeGenerator::Address temp = codegen.add_temporary(scr->static_variables_indices[identifier].data_type);
+								GDScriptCodeGenerator::Address temp = codegen.add_temporary(minfo->data_type);
 								GDScriptCodeGenerator::Address _class = codegen.add_constant(scr);
-								int index = scr->static_variables_indices[identifier].index;
+								int index = minfo->index;
 								gen->write_get_static_variable(temp, _class, index);
 								return temp;
 							}
@@ -417,18 +419,17 @@ GDScriptCodeGenerator::Address GDScriptCompiler::_parse_expression(CodeGen &code
 				case GDScriptParser::IdentifierNode::NATIVE_CLASS:
 				case GDScriptParser::IdentifierNode::UNDEFINED_SOURCE: {
 					// Try globals.
-					if (GDScriptLanguage::get_singleton()->get_global_map().has(identifier)) {
+					if (const int *idx_ptr = GDScriptLanguage::get_singleton()->get_global_map().getptr(identifier)) {
 						// If it's an autoload singleton, we postpone to load it at runtime.
 						// This is so one autoload doesn't try to load another before it's compiled.
-						HashMap<StringName, ProjectSettings::AutoloadInfo> autoloads(ProjectSettings::get_singleton()->get_autoload_list());
-						if (autoloads.has(identifier) && autoloads[identifier].is_singleton) {
+						const HashMap<StringName, ProjectSettings::AutoloadInfo> &autoloads = ProjectSettings::get_singleton()->get_autoload_list();
+						const ProjectSettings::AutoloadInfo *autoload = autoloads.getptr(identifier);
+						if (autoload && autoload->is_singleton) {
 							GDScriptCodeGenerator::Address global = codegen.add_temporary(_gdtype_from_datatype(in->type_constraint, codegen.script));
-							int idx = GDScriptLanguage::get_singleton()->get_global_map()[identifier];
-							gen->write_store_global(global, idx);
+							gen->write_store_global(global, *idx_ptr);
 							return global;
 						} else {
-							int idx = GDScriptLanguage::get_singleton()->get_global_map()[identifier];
-							Variant global = GDScriptLanguage::get_singleton()->get_global_array()[idx];
+							Variant global = GDScriptLanguage::get_singleton()->get_global_array()[*idx_ptr];
 							return codegen.add_constant(global);
 						}
 					}
@@ -1030,30 +1031,28 @@ GDScriptCodeGenerator::Address GDScriptCompiler::_parse_expression(CodeGen &code
 								if (_is_class_member_property(codegen, var_name)) {
 									assign_class_member_property = var_name;
 								} else if (!_is_local_or_parameter(codegen, var_name)) {
-									if (codegen.script->member_indices.has(var_name)) {
+									if (const GDScript::MemberInfo *minfo = codegen.script->member_indices.getptr(var_name)) {
 										is_member_property = true;
 										is_static = false;
-										const GDScript::MemberInfo &minfo = codegen.script->member_indices[var_name];
-										member_property_setter_function = minfo.setter;
+										member_property_setter_function = minfo->setter;
 										member_property_has_setter = member_property_setter_function != StringName();
 										member_property_is_in_setter = member_property_has_setter && member_property_setter_function == codegen.function_name;
 										target_member_property.mode = GDScriptCodeGenerator::Address::MEMBER;
-										target_member_property.address = minfo.index;
-										target_member_property.type = minfo.data_type;
+										target_member_property.address = minfo->index;
+										target_member_property.type = minfo->data_type;
 									} else {
 										// Try static variables.
 										GDScript *scr = codegen.script;
 										while (scr) {
-											if (scr->static_variables_indices.has(var_name)) {
+											if (const GDScript::MemberInfo *static_minfo = scr->static_variables_indices.getptr(var_name)) {
 												is_member_property = true;
 												is_static = true;
-												const GDScript::MemberInfo &minfo = scr->static_variables_indices[var_name];
-												member_property_setter_function = minfo.setter;
+												member_property_setter_function = static_minfo->setter;
 												member_property_has_setter = member_property_setter_function != StringName();
 												member_property_is_in_setter = member_property_has_setter && member_property_setter_function == codegen.function_name;
 												static_var_class = codegen.add_constant(scr);
-												static_var_index = minfo.index;
-												static_var_data_type = minfo.data_type;
+												static_var_index = static_minfo->index;
+												static_var_data_type = static_minfo->data_type;
 												break;
 											}
 											scr = scr->base.ptr();
@@ -1299,30 +1298,28 @@ GDScriptCodeGenerator::Address GDScriptCompiler::_parse_expression(CodeGen &code
 				StringName setter_function;
 				var_name = static_cast<const GDScriptParser::IdentifierNode *>(assignment->assignee)->name;
 				if (!_is_local_or_parameter(codegen, var_name)) {
-					if (codegen.script->member_indices.has(var_name)) {
+					if (const GDScript::MemberInfo *minfo = codegen.script->member_indices.getptr(var_name)) {
 						is_member = true;
 						is_static = false;
-						GDScript::MemberInfo &minfo = codegen.script->member_indices[var_name];
-						setter_function = minfo.setter;
+						setter_function = minfo->setter;
 						has_setter = setter_function != StringName();
 						is_in_setter = has_setter && setter_function == codegen.function_name;
 						member.mode = GDScriptCodeGenerator::Address::MEMBER;
-						member.address = minfo.index;
-						member.type = minfo.data_type;
+						member.address = minfo->index;
+						member.type = minfo->data_type;
 					} else {
 						// Try static variables.
 						GDScript *scr = codegen.script;
 						while (scr) {
-							if (scr->static_variables_indices.has(var_name)) {
+							if (const GDScript::MemberInfo *static_minfo = scr->static_variables_indices.getptr(var_name)) {
 								is_member = true;
 								is_static = true;
-								GDScript::MemberInfo &minfo = scr->static_variables_indices[var_name];
-								setter_function = minfo.setter;
+								setter_function = static_minfo->setter;
 								has_setter = setter_function != StringName();
 								is_in_setter = has_setter && setter_function == codegen.function_name;
 								static_var_class = codegen.add_constant(scr);
-								static_var_index = minfo.index;
-								static_var_data_type = minfo.data_type;
+								static_var_index = static_minfo->index;
+								static_var_data_type = static_minfo->data_type;
 								break;
 							}
 							scr = scr->base.ptr();
@@ -3136,8 +3133,8 @@ void GDScriptCompiler::make_scripts(GDScript *p_script, const GDScriptParser::Cl
 
 		Ref<GDScript> subclass;
 
-		if (old_subclasses.has(name)) {
-			subclass = old_subclasses[name];
+		if (const Ref<GDScript> *old_sub = old_subclasses.getptr(name)) {
+			subclass = *old_sub;
 		} else {
 			subclass = GDScriptLanguage::get_singleton()->get_orphan_subclass(inner_class->fqcn);
 		}
