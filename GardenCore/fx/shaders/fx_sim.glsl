@@ -258,19 +258,22 @@ void main() {
 	ivec3 dims = ivec3(push.target.yzw);
 	ivec3 lo = max(ivec3(ceil(l - reach)), ivec3(0));
 	ivec3 hi = min(ivec3(floor(l + reach)), dims - 1);
+	if (any(greaterThan(lo, hi))) {
+		return;
+	}
 	float inv_r2 = 1.0 / (radius * radius);
 	float inv_delta = (1.0 / (along * along)) - inv_r2;
 	float scale = push.splat.x * density;
 	float kk = mix(push.heat.x, push.heat.y, t);
 	bool hot = push.info.y != FX_NO_HEAT && kk > 0.0;
 	uint dither = fx_hash(index ^ floatBitsToUint(part.position_age.w));
-	for (int z = lo.z; z <= hi.z; z++) {
+	for (int z = lo.z + int(gl_WorkGroupID.y); z <= hi.z; z += int(gl_NumWorkGroups.y)) {
 		float dz = float(z) - l.z;
 		float dz2 = dz * dz;
 		float dp_z = dz * axis.z;
 		uint z_base = uint(dims.y) * uint(z);
 		uint hash_z = dither + 9277u * uint(z);
-		for (int y = lo.y; y <= hi.y; y++) {
+		for (int y = lo.y + int(gl_WorkGroupID.z); y <= hi.y; y += int(gl_NumWorkGroups.z)) {
 			float dy = float(y) - l.y;
 			float dyz2 = dy * dy + dz2;
 			float dp_yz = dy * axis.y + dp_z;

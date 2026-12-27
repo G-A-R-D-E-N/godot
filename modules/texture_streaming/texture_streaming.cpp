@@ -569,13 +569,6 @@ RID TextureStreaming::_feedback_buffer_get_next() {
 	return buffer;
 }
 
-uint32_t TextureStreaming::feedback_buffer_material_index(RID p_material) {
-	ERR_NOT_ON_RENDER_THREAD_V(UINT32_MAX);
-	ERR_FAIL_COND_V(p_material.is_null(), UINT32_MAX);
-
-	return current_feedback_buffer.is_valid() ? material_info_owner.get_index(p_material) : UINT32_MAX;
-}
-
 void TextureStreaming::_feedback_handle_data(const PackedByteArray &p_array, RID p_buffer) {
 	if (TextureStreaming::get_singleton() == nullptr) {
 		return;
@@ -586,14 +579,15 @@ void TextureStreaming::_feedback_handle_data(const PackedByteArray &p_array, RID
 		return;
 	}
 
-	mb->data = p_array;
+	mb->data.resize(p_array.size());
+	memcpy(mb->data.ptr(), p_array.ptr(), p_array.size());
 
 	uint64_t current_ticks = OS::get_singleton()->get_ticks_msec();
 	command_queue.push_internal("_process_material_feedback_buffer", this, &TextureStreaming::_process_material_feedback_buffer, mb, current_ticks);
 }
 
 void TextureStreaming::_process_material_feedback_buffer(MaterialFeedbackBuffer *p_mb, uint64_t p_ticks_msec) {
-	uint32_t *data_ptr = (uint32_t *)p_mb->data.ptrw();
+	uint32_t *data_ptr = (uint32_t *)p_mb->data.ptr();
 	ERR_FAIL_NULL(data_ptr);
 
 	// Distribute feedback to materials and their associated textures

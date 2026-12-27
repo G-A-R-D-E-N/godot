@@ -52,6 +52,8 @@ public:
 	static constexpr uint32_t PARTICLE_BYTES = 64;
 	static constexpr uint32_t EVENT_HEADER_BYTES = 48;
 	static constexpr uint32_t GROUP_SIZE = 64;
+	static constexpr uint32_t SPLAT_MOST_GROUPS = 16384;
+	static constexpr uint32_t SPLAT_MOST_ROWS = 6;
 	static constexpr uint32_t DISPATCH_WRITE = 1;
 	static constexpr uint32_t DISPATCH_WRITE_PREVIOUS = 2;
 	static constexpr double MAX_INHERIT_SPEED = 100.0;

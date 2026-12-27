@@ -6572,8 +6572,8 @@ bool RenderForwardClustered::_mesh_generate_all_pipelines_for_surface_cache(Geom
 }
 
 bool RenderForwardClustered::_update_surface_pipelines(GeometryInstanceSurfaceDataCache *p_surface_cache, const GlobalPipelineData &p_global) {
-	const bool ready = _mesh_generate_all_pipelines_for_surface_cache(p_surface_cache, p_global, &p_surface_cache->motion_pipelines_ready);
-	return ready && (!_do_motion_pipelines_come_later() || p_surface_cache->motion_pipelines_ready);
+	_mesh_generate_all_pipelines_for_surface_cache(p_surface_cache, p_global, &p_surface_cache->motion_pipelines_ready);
+	return p_surface_cache->motion_pipelines_ready;
 }
 
 void RenderForwardClustered::_update_dirty_geometry_instances() {
@@ -6584,21 +6584,38 @@ void RenderForwardClustered::_update_dirty_geometry_instances() {
 	_update_dirty_geometry_pipelines();
 }
 
+void RenderForwardClustered::_update_or_retry_surface_pipelines(GeometryInstanceSurfaceDataCache *p_surface_cache, const GlobalPipelineData &p_global) {
+	const bool ready = _update_surface_pipelines(p_surface_cache, p_global);
+	p_surface_cache->compilation_dirty_element.remove_from_list();
+	if (!ready) {
+		p_surface_cache->pipelines_retry_turn = geometry_surface_retry_turn;
+		geometry_surface_compilation_retry_list.add_last(&p_surface_cache->compilation_dirty_element);
+	}
+}
+
+bool RenderForwardClustered::_is_pipeline_retry_waiting() const {
+	const SelfList<GeometryInstanceSurfaceDataCache> *first = geometry_surface_compilation_retry_list.first();
+	return first != nullptr && first->self()->pipelines_retry_turn != geometry_surface_retry_turn;
+}
+
 void RenderForwardClustered::_update_dirty_geometry_pipelines() {
 	const uint64_t variants_finished = ShaderRD::get_lazy_variants_finished();
-	{
-		MutexLock cache_lock(surface_pipeline_cache_mutex);
-		pending_surface_pipeline_cache.clear();
+	const bool variants_changed = variants_finished != geometry_surface_retry_generation;
+	const uint64_t now_msec = OS::get_singleton()->get_ticks_msec();
+	const bool checks_again = now_msec >= next_pipelines_check_msec;
+	if (checks_again) {
+		next_pipelines_check_msec = now_msec + PIPELINES_CHECK_INTERVAL_MSEC;
 	}
+	const bool motion_comes_later = _do_motion_pipelines_come_later();
+	if (checks_again || variants_changed || motion_comes_later != motion_pipelines_came_later || !_is_pipeline_retry_waiting()) {
+		begin_pipelines_ready_checks();
+	}
+	motion_pipelines_came_later = motion_comes_later;
 	const GlobalPipelineData global_pipeline_data_wanted = _get_wanted_pipeline_data();
 	if (global_pipeline_data_wanted.key != global_pipeline_data_compiled.key) {
 		// Go through the entire list of surfaces and compile pipelines for everything again.
 		for (GeometryInstanceSurfaceDataCache &surface_cache : geometry_surface_compilation_all_list) {
-			const bool ready = _update_surface_pipelines(&surface_cache, global_pipeline_data_wanted);
-			surface_cache.compilation_dirty_element.remove_from_list();
-			if (!ready) {
-				geometry_surface_compilation_retry_list.add(&surface_cache.compilation_dirty_element);
-			}
+			_update_or_retry_surface_pipelines(&surface_cache, global_pipeline_data_wanted);
 		}
 
 		global_pipeline_data_compiled.key = global_pipeline_data_wanted.key;
@@ -6606,26 +6623,23 @@ void RenderForwardClustered::_update_dirty_geometry_pipelines() {
 			_store_pipeline_features(false);
 		}
 	} else {
-		const bool motion_comes_later = _do_motion_pipelines_come_later();
-		const uint64_t now_msec = motion_comes_later ? OS::get_singleton()->get_ticks_msec() : 0;
-		const bool checks_motion = motion_comes_later && now_msec >= next_motion_pipelines_check_msec;
-		if (checks_motion) {
-			next_motion_pipelines_check_msec = now_msec + MOTION_PIPELINES_CHECK_INTERVAL_MSEC;
+		if (variants_changed) {
+			geometry_surface_retry_turn++;
+			retry_budget_usec = NEW_VARIANT_RETRY_BUDGET_USEC;
+		} else if (checks_again && motion_comes_later && !_is_pipeline_retry_waiting()) {
+			geometry_surface_retry_turn++;
+			retry_budget_usec = MOTION_RETRY_BUDGET_USEC;
 		}
-		if (geometry_surface_compilation_retry_list.first() != nullptr && (checks_motion || variants_finished != geometry_surface_retry_generation)) {
-			while (geometry_surface_compilation_retry_list.first() != nullptr) {
-				SelfList<GeometryInstanceSurfaceDataCache> *element = geometry_surface_compilation_retry_list.first();
-				element->remove_from_list();
-				geometry_surface_compilation_dirty_list.add(element);
-			}
-		}
-
 		while (geometry_surface_compilation_dirty_list.first() != nullptr) {
-			GeometryInstanceSurfaceDataCache *surface_cache = geometry_surface_compilation_dirty_list.first()->self();
-			surface_cache->compilation_dirty_element.remove_from_list();
-			if (!_update_surface_pipelines(surface_cache, global_pipeline_data_compiled)) {
-				geometry_surface_compilation_retry_list.add(&surface_cache->compilation_dirty_element);
-			}
+			_update_or_retry_surface_pipelines(geometry_surface_compilation_dirty_list.first()->self(), global_pipeline_data_compiled);
+		}
+		if (_is_pipeline_retry_waiting()) {
+			const uint64_t until_usec = OS::get_singleton()->get_ticks_usec() + retry_budget_usec;
+			uint32_t retried = 0;
+			do {
+				_update_or_retry_surface_pipelines(geometry_surface_compilation_retry_list.first()->self(), global_pipeline_data_compiled);
+				retried++;
+			} while (_is_pipeline_retry_waiting() && (retried % 16 != 0 || OS::get_singleton()->get_ticks_usec() < until_usec));
 		}
 	}
 	geometry_surface_retry_generation = variants_finished;

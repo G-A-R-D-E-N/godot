@@ -104,49 +104,92 @@ float get_blur_size(float depth) {
 
 #if defined(MODE_BOKEH_BOX) || defined(MODE_BOKEH_HEXAGONAL)
 
-vec4 weighted_filter_dir(vec2 dir, vec2 uv, vec2 pixel_size) {
+vec3 compress_by(vec3 color, float scale) {
+	color = min(color, vec3(65504.0));
+	return color / (1.0 + scale * max(color.r, max(color.g, color.b)));
+}
+
+int steps_in_reach(float own_size, float blur_scale) {
+	return params.blur_near_active ? params.blur_steps : min(params.blur_steps, int((own_size - DEPTH_GAP + 0.5) / max(blur_scale, 1e-6)));
+}
+
+vec2 pair_weights(vec2 sizes, float own_size, float radius) {
+	vec2 t = clamp(abs(min(sizes, vec2(own_size))) - DEPTH_GAP - radius + 0.5, 0.0, 1.0);
+	return t * t * (3.0 - 2.0 * t);
+}
+
+vec4 filter_one_dir(vec2 dir, vec2 uv, vec2 pixel_size, vec4 color, float scale) {
 	dir *= pixel_size;
-	vec4 color = sample_source(uv);
-	if (params.keep_sharp && color.a == 0.0) {
-		return color;
-	}
-
-	vec4 accum = color;
-	float total = 1.0;
-
 	float blur_scale = params.blur_size / max(float(params.blur_steps), 1.0);
 
 	if (params.use_jitter) {
 		uv += dir * (hash12n(uv + params.jitter_seed) - 0.5);
 	}
 
-	for (int i = -params.blur_steps; i <= params.blur_steps; i++) {
-		if (i == 0) {
-			continue;
-		}
+	int steps = steps_in_reach(color.a, blur_scale);
+	vec4 accum = vec4(0.0);
+	float mixed = 0.0;
+
+	for (int i = 1; i <= steps; i++) {
 		float radius = float(i) * blur_scale;
-		vec2 suv = uv + dir * radius;
-		radius = abs(radius);
-
-		vec4 sample_color = sample_source(suv);
-		float limit;
-
-		if (sample_color.a < color.a) {
-			limit = abs(sample_color.a);
-		} else {
-			limit = abs(color.a);
+		vec2 uv_a = uv + dir * radius;
+		vec2 uv_b = uv - dir * radius;
+		vec4 sample_a = textureLod(color_texture, uv_a, 0.0);
+		vec4 sample_b = textureLod(color_texture, uv_b, 0.0);
+		if (scale > 0.0) {
+			sample_a.rgb = compress_by(sample_a.rgb, scale);
+			sample_b.rgb = compress_by(sample_b.rgb, scale);
 		}
 
-		limit -= DEPTH_GAP;
-
-		float m = smoothstep(radius - 0.5, radius + 0.5, limit);
-
-		accum += mix(color, sample_color, m);
-
-		total += 1.0;
+		vec2 m = pair_weights(vec2(sample_a.a, sample_b.a), color.a, radius);
+		accum += sample_a * m.x + sample_b * m.y;
+		mixed += m.x + m.y;
 	}
 
-	return accum / total;
+	float total = float(2 * params.blur_steps + 1);
+	return (accum + color * (total - mixed)) / total;
+}
+
+vec4 filter_two_dirs(vec2 dir_1, vec2 dir_2, vec2 uv, vec2 pixel_size, vec4 color) {
+	dir_1 *= pixel_size;
+	dir_2 *= pixel_size;
+	float blur_scale = params.blur_size / max(float(params.blur_steps), 1.0);
+
+	vec2 uv_1 = uv;
+	vec2 uv_2 = uv;
+	if (params.use_jitter) {
+		float shift = hash12n(uv + params.jitter_seed) - 0.5;
+		uv_1 += dir_1 * shift;
+		uv_2 += dir_2 * shift;
+	}
+
+	int steps = steps_in_reach(color.a, blur_scale);
+	vec4 accum_1 = vec4(0.0);
+	vec4 accum_2 = vec4(0.0);
+	vec2 mixed = vec2(0.0);
+
+	for (int i = 1; i <= steps; i++) {
+		float radius = float(i) * blur_scale;
+		vec2 uv_a = uv_1 + dir_1 * radius;
+		vec2 uv_b = uv_1 - dir_1 * radius;
+		vec2 uv_c = uv_2 + dir_2 * radius;
+		vec2 uv_d = uv_2 - dir_2 * radius;
+		vec4 sample_a = textureLod(color_texture, uv_a, 0.0);
+		vec4 sample_b = textureLod(color_texture, uv_b, 0.0);
+		vec4 sample_c = textureLod(color_texture, uv_c, 0.0);
+		vec4 sample_d = textureLod(color_texture, uv_d, 0.0);
+
+		vec2 m_1 = pair_weights(vec2(sample_a.a, sample_b.a), color.a, radius);
+		vec2 m_2 = pair_weights(vec2(sample_c.a, sample_d.a), color.a, radius);
+		accum_1 += sample_a * m_1.x + sample_b * m_1.y;
+		accum_2 += sample_c * m_2.x + sample_d * m_2.y;
+		mixed += vec2(m_1.x + m_1.y, m_2.x + m_2.y);
+	}
+
+	float total = float(2 * params.blur_steps + 1);
+	vec4 color_1 = (accum_1 + color * (total - mixed.x)) / total;
+	vec4 color_2 = (accum_2 + color * (total - mixed.y)) / total;
+	return vec4(min(color_1.rgb, color_2.rgb), (color_1.a + color_2.a) * 0.5);
 }
 
 #endif
@@ -183,7 +226,11 @@ void main() {
 
 	vec2 dir = (params.second_pass ? vec2(0.0, 1.0) : vec2(1.0, 0.0));
 
-	vec4 color = weighted_filter_dir(dir, uv, pixel_size);
+	float scale = params.second_pass ? 0.0 : highlight_scale();
+	vec4 color = sample_source(uv);
+	if (!(params.keep_sharp && color.a == 0.0)) {
+		color = filter_one_dir(dir, uv, pixel_size, color, scale);
+	}
 	if (params.second_pass && !params.half_size) {
 		color.rgb = expand_highlights(color.rgb);
 	}
@@ -201,17 +248,13 @@ void main() {
 		uv += pixel_size * 0.25; //half pixel to read centers from full res
 	}
 
-	vec2 dir = (params.second_pass ? vec2(0.8660254037844386, 0.5) : vec2(0.0, 1.0));
-
-	vec4 color = weighted_filter_dir(dir, uv, pixel_size);
-
-	if (params.second_pass) {
-		dir = vec2(-0.8660254037844386, 0.5);
-
-		vec4 color2 = weighted_filter_dir(dir, uv, pixel_size);
-
-		color.rgb = min(color.rgb, color2.rgb);
-		color.a = (color.a + color2.a) * 0.5;
+	vec4 color = sample_source(uv);
+	if (!(params.keep_sharp && color.a == 0.0)) {
+		if (params.second_pass) {
+			color = filter_two_dirs(vec2(0.8660254037844386, 0.5), vec2(-0.8660254037844386, 0.5), uv, pixel_size, color);
+		} else {
+			color = filter_one_dir(vec2(0.0, 1.0), uv, pixel_size, color, highlight_scale());
+		}
 	}
 	if (params.second_pass && !params.half_size) {
 		color.rgb = expand_highlights(color.rgb);

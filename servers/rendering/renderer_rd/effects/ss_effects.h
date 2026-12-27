@@ -339,6 +339,7 @@ public:
 	struct SSCSRenderBuffers {
 		Size2i size;
 		uint32_t light_count = 0;
+		uint32_t layer_count = 0;
 	};
 
 	struct SSCSSettings {

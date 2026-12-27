@@ -23,7 +23,7 @@ params;
 
 layout(set = 0, binding = 0) uniform sampler2D source_depth;
 #ifndef DEPTH_NORMALS
-layout(rgba8, set = 0, binding = 1) uniform restrict readonly image2D source_normal;
+layout(set = 0, binding = 1) uniform sampler2D source_normal;
 #endif
 
 layout(r32f, set = 1, binding = 0) uniform restrict writeonly image2D dest_depth0;
@@ -43,7 +43,7 @@ float prefilter_view_depth(ivec2 p_pixel) {
 
 #ifndef DEPTH_NORMALS
 uint prefilter_normal(ivec2 p_pixel) {
-	vec3 normal = normalize(imageLoad(source_normal, p_pixel).xyz * 2.0 - 1.0);
+	vec3 normal = normalize(texelFetch(source_normal, p_pixel, 0).xyz * 2.0 - 1.0);
 	return XeGTAO_FLOAT3_to_R11G11B10_UNORM(vec3(normal.xy, -normal.z) * 0.5 + 0.5);
 }
 #endif
@@ -268,7 +268,7 @@ layout(set = 0, binding = 0) uniform usampler2D source_ao_term;
 layout(set = 0, binding = 1) uniform sampler2D source_working_depth;
 #ifndef DEPTH_NORMALS
 layout(r32ui, set = 0, binding = 2) uniform restrict readonly uimage2D source_working_normal;
-layout(rgba8, set = 0, binding = 4) uniform restrict readonly image2D source_normal;
+layout(set = 0, binding = 4) uniform sampler2D source_normal;
 #endif
 layout(set = 0, binding = 3) uniform sampler2D source_depth;
 const float GTAO_UPSAMPLE_DEPTH_SIGMA = 0.02;
@@ -305,7 +305,7 @@ void main() {
 	}
 	float reference_z = XeGTAO_ScreenSpaceToViewSpaceDepth(raw_depth, params.consts);
 #ifndef DEPTH_NORMALS
-	vec3 reference_normal = normalize(imageLoad(source_normal, pixel).xyz * 2.0 - 1.0);
+	vec3 reference_normal = normalize(texelFetch(source_normal, pixel, 0).xyz * 2.0 - 1.0);
 	reference_normal.z = -reference_normal.z;
 #endif
 

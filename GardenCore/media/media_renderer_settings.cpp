@@ -81,7 +81,7 @@ void MediaRendererRD::register_settings() {
 	GLOBAL_DEF(GARDEN_MEDIA_SETTING("multi_scatter_grid"), true);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, GARDEN_MEDIA_SETTING("multi_scatter_grid_cells"), PROPERTY_HINT_RANGE, "4,16,1"), 12);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, GARDEN_MEDIA_SETTING("multi_scatter_grid_iterations"), PROPERTY_HINT_RANGE, "1,128,1"), 32);
-	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, GARDEN_MEDIA_SETTING("multi_scatter_grid_threads"), PROPERTY_HINT_RANGE, "64,256,64"), 256);
+	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, GARDEN_MEDIA_SETTING("multi_scatter_grid_threads"), PROPERTY_HINT_RANGE, "64,1024,64"), 1024);
 	GLOBAL_DEF(GARDEN_MEDIA_SETTING("multi_scatter_grid_split"), true);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, GARDEN_MEDIA_SETTING("march_downscale"), PROPERTY_HINT_RANGE, "1,4,1"), 2);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, GARDEN_MEDIA_SETTING("march_depth_sharpness"), PROPERTY_HINT_RANGE, "0,256,0.5"), 32.0);

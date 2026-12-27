@@ -192,6 +192,24 @@ vec3 XeGTAO_NormalFromDepth(const uvec2 pixCoord, const GTAOConstants consts, sa
 	return normal;
 }
 
+vec3 XeGTAO_ThreeDepths(sampler2D sourceViewspaceDepth, vec3 screenX, vec3 screenY, vec3 mipLevel) {
+	return vec3(textureLod(sourceViewspaceDepth, vec2(screenX.x, screenY.x), mipLevel.x).x,
+			textureLod(sourceViewspaceDepth, vec2(screenX.y, screenY.y), mipLevel.y).x,
+			textureLod(sourceViewspaceDepth, vec2(screenX.z, screenY.z), mipLevel.z).x);
+}
+
+float XeGTAO_ThreeStepHorizon(vec3 screenX, vec3 screenY, vec3 depths, vec3 center, vec3 viewVec, float lowHorizonCos, float falloffMul, float falloffAdd, const GTAOConstants consts) {
+	vec3 deltaX = (consts.NDCToViewMul.x * screenX + consts.NDCToViewAdd.x) * depths - center.x;
+	vec3 deltaY = (consts.NDCToViewMul.y * screenY + consts.NDCToViewAdd.y) * depths - center.y;
+	vec3 deltaZ = depths - center.z;
+	vec3 distanceSq = deltaX * deltaX + deltaY * deltaY + deltaZ * deltaZ;
+	vec3 invDistance = inversesqrt(max(distanceSq, vec3(1e-12)));
+	vec3 weight = clamp(distanceSq * invDistance * falloffMul + falloffAdd, 0.0, 1.0);
+	vec3 sampleHorizonCos = (deltaX * viewVec.x + deltaY * viewVec.y + deltaZ * viewVec.z) * invDistance;
+	vec3 horizonCos = mix(vec3(lowHorizonCos), sampleHorizonCos, weight);
+	return max(max(lowHorizonCos, horizonCos.x), max(horizonCos.y, horizonCos.z));
+}
+
 void XeGTAO_MainPass(const uvec2 pixCoord, float sliceCount, float stepsPerSlice, const vec2 localNoise, vec3 viewspaceNormal, const GTAOConstants consts,
 		sampler2D sourceViewspaceDepth, out uint outWorkingAOTerm, out float outWorkingEdges) {
 	vec2 normalizedScreenPos = (vec2(pixCoord) + vec2(0.5)) * consts.ViewportPixelSize;
@@ -257,6 +275,10 @@ void XeGTAO_MainPass(const uvec2 pixCoord, float sliceCount, float stepsPerSlice
 		const bool no_thin_comp = (consts.ThinOccluderCompensation == 0.0);
 		const float effectRadiusSq = effectRadius * effectRadius;
 
+		const float normalDotView = dot(viewspaceNormal, viewVec);
+		const bool three_steps = stepsPerSlice == 3.0 && pow2_dist && consts.ThinOccluderCompensation == 0.0;
+		const float loop_steps = three_steps ? 0.0 : stepsPerSlice;
+
 		for (float slice = 0.0; slice < sliceCount; slice++) {
 			float sliceK = (slice + noiseSlice) * inv_slices;
 			float phi = sliceK * XE_GTAO_PI;
@@ -268,16 +290,15 @@ void XeGTAO_MainPass(const uvec2 pixCoord, float sliceCount, float stepsPerSlice
 
 			const vec3 directionVec = vec3(cosPhi, sinPhi, 0.0);
 
-			const vec3 orthoDirectionVec = directionVec - (dot(directionVec, viewVec) * viewVec);
+			const float directionDotView = dot(directionVec.xy, viewVec.xy);
+			const float normalDotTangent = (dot(directionVec.xy, viewspaceNormal.xy) - directionDotView * normalDotView) * inversesqrt(1.0 - directionDotView * directionDotView);
+			const float projectedLengthSq = normalDotView * normalDotView + normalDotTangent * normalDotTangent;
+			const float invProjectedLength = inversesqrt(max(projectedLengthSq, 1e-12));
 
-			const vec3 axisVec = normalize(cross(orthoDirectionVec, viewVec));
+			float signNorm = sign(normalDotTangent);
 
-			vec3 projectedNormalVec = viewspaceNormal - axisVec * dot(viewspaceNormal, axisVec);
-
-			float signNorm = sign(dot(orthoDirectionVec, projectedNormalVec));
-
-			float projectedNormalVecLength = length(projectedNormalVec);
-			float cosNorm = clamp(dot(projectedNormalVec, viewVec) / max(projectedNormalVecLength, 1e-6), 0.0, 1.0);
+			float projectedNormalVecLength = projectedLengthSq * invProjectedLength;
+			float cosNorm = clamp(normalDotView * invProjectedLength, 0.0, 1.0);
 
 			float n = signNorm * XeGTAO_FastACos(cosNorm);
 			float sin_n = sin(n);
@@ -291,7 +312,20 @@ void XeGTAO_MainPass(const uvec2 pixCoord, float sliceCount, float stepsPerSlice
 			const float sliceNoiseBase = slice * 0.6180339887498948482;
 			const float stepNoiseStride = stepsPerSlice * 0.6180339887498948482;
 
-			for (float stepIndex = 0.0; stepIndex < stepsPerSlice; stepIndex++) {
+			if (three_steps) {
+				const vec3 threeIndex = vec3(0.0, 1.0, 2.0);
+				vec3 s = (threeIndex + fract(noiseSample + sliceNoiseBase + threeIndex * stepNoiseStride)) * inv_steps;
+				s = s * s + minS;
+				const vec3 offsetX = roundEven(s * omega.x) * consts.ViewportPixelSize.x;
+				const vec3 offsetY = roundEven(s * omega.y) * consts.ViewportPixelSize.y;
+				const vec3 mipLevels = clamp(log2(s * abs_screenspace_radius) - consts.DepthMIPSamplingOffset, 0.0, float(XE_GTAO_DEPTH_MIP_LEVELS));
+				const vec3 ahead = XeGTAO_ThreeDepths(sourceViewspaceDepth, normalizedScreenPos.x + offsetX, normalizedScreenPos.y + offsetY, mipLevels);
+				const vec3 behind = XeGTAO_ThreeDepths(sourceViewspaceDepth, normalizedScreenPos.x - offsetX, normalizedScreenPos.y - offsetY, mipLevels);
+				horizonCos0 = XeGTAO_ThreeStepHorizon(normalizedScreenPos.x + offsetX, normalizedScreenPos.y + offsetY, ahead, pixCenterPos, viewVec, lowHorizonCos0, falloffMul, falloffAdd, consts);
+				horizonCos1 = XeGTAO_ThreeStepHorizon(normalizedScreenPos.x - offsetX, normalizedScreenPos.y - offsetY, behind, pixCenterPos, viewVec, lowHorizonCos1, falloffMul, falloffAdd, consts);
+			}
+
+			for (float stepIndex = 0.0; stepIndex < loop_steps; stepIndex++) {
 				float stepNoise = fract(noiseSample + sliceNoiseBase + stepIndex * stepNoiseStride);
 
 				float s = (stepIndex + stepNoise) * inv_steps;

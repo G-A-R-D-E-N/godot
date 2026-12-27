@@ -13,10 +13,13 @@ layout(rgba16f, set = 0, binding = 3) uniform restrict writeonly image2D dest_le
 layout(rgba16f, set = 0, binding = 4) uniform restrict writeonly image2D dest_level3;
 layout(rgba16f, set = 0, binding = 5) uniform restrict writeonly image2D dest_level4;
 
+#define FLAG_COPIES_SOURCE 1u
+#define FLAG_ROUNDS_LEVELS 2u
+
 layout(push_constant, std430) uniform Params {
 	ivec2 size;
 	int levels;
-	uint copies_source;
+	uint flags;
 }
 params;
 
@@ -26,6 +29,10 @@ vec4 average(vec4 p_sum) {
 	vec4 color = p_sum / 4.0;
 	color = mix(color, vec4(100.0, 100.0, 100.0, 1.0), isinf(color));
 	return mix(color, vec4(100.0, 100.0, 100.0, 1.0), isnan(color));
+}
+
+vec4 as_stored(vec4 p_color) {
+	return vec4(unpackHalf2x16(packHalf2x16(p_color.xy)), unpackHalf2x16(packHalf2x16(p_color.zw)));
 }
 
 void store(int p_level, ivec2 p_pos, vec4 p_color) {
@@ -48,7 +55,7 @@ void main() {
 	vec4 color = vec4(0.0);
 
 	if (all(lessThan(pos, size))) {
-		if (params.copies_source != 0u) {
+		if ((params.flags & FLAG_COPIES_SOURCE) != 0u) {
 			color = texelFetch(source_color, pos, 0);
 		} else {
 			ivec2 last = textureSize(source_color, 0) - ivec2(1);
@@ -59,6 +66,9 @@ void main() {
 			color += texelFetch(source_color, ivec2(b.x, a.y), 0);
 			color += texelFetch(source_color, b, 0);
 			color = average(color);
+			if ((params.flags & FLAG_ROUNDS_LEVELS) != 0u) {
+				color = as_stored(color);
+			}
 		}
 		imageStore(dest_level0, pos, color);
 	}
@@ -75,6 +85,9 @@ void main() {
 			ivec2 a = min(local << 1, last);
 			ivec2 b = min((local << 1) + ivec2(1), last);
 			color = average(texels[a.y][a.x] + texels[b.y][a.x] + texels[a.y][b.x] + texels[b.y][b.x]);
+			if ((params.flags & FLAG_ROUNDS_LEVELS) != 0u) {
+				color = as_stored(color);
+			}
 			store(level, pos, color);
 		}
 		memoryBarrierShared();

@@ -875,7 +875,7 @@ void VisbufPass::_coarsen_when_crowded() {
 	const bool may_crowd = _get_listed_clusters() > MAX_LIVE_CLUSTERS && get_lod_error_px() > 0.0f;
 	if (!may_crowd) {
 		crowd_error_scale = MAX(crowd_error_scale * 0.99f, 1.0f);
-	} else if ((crowd_check_frame++ % 4u) == 0u) {
+	} else if (!looked_without_pyramid && (crowd_check_frame++ % 4u) == 0u) {
 		RD::get_singleton()->buffer_get_data_async(hw_draw_count_buffer, callable_mp_static(&VisbufPass::_use_drawn_count), 4 * sizeof(uint32_t), sizeof(uint32_t));
 	}
 }
@@ -979,6 +979,7 @@ void VisbufPass::classify_clusters(const SceneInputs &p_inputs, const FrameParam
 			collects_stats = true;
 		}
 		_coarsen_when_crowded();
+		looked_without_pyramid = p_frame.looks_twice && p_frame.hiz_mipmaps == 0;
 		_reset_indirect_counters();
 	}
 	_reset_sw_queue();
@@ -1020,6 +1021,10 @@ void VisbufPass::classify_clusters(const SceneInputs &p_inputs, const FrameParam
 	if (GLOBAL_GET_CACHED(bool, "rendering/occlusion/visbuf_hide_surfaces_with_depth_offset") && !p_frame.projection.is_orthogonal()) {
 		pc.flags |= 2048u;
 		pc.strongest_pull = 1.0f - float(material_table.get_largest_depth_offset()) * 0.0001f;
+	}
+
+	if (p_frame.looks_twice && !p_second_look && _use_hw_rop()) {
+		pc.flags |= 4096u;
 	}
 
 	if (p_inputs.uses_placement_tree) {

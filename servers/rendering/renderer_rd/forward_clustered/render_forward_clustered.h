@@ -885,6 +885,7 @@ private:
 		GeometryInstanceForwardClustered *owner = nullptr;
 		ClusterRow cluster_row;
 		SelfList<GeometryInstanceSurfaceDataCache> compilation_dirty_element;
+		uint32_t pipelines_retry_turn = 0;
 		SelfList<GeometryInstanceSurfaceDataCache> compilation_all_element;
 
 		GeometryInstanceSurfaceDataCache() :
@@ -970,6 +971,11 @@ private:
 	SelfList<GeometryInstanceSurfaceDataCache>::List geometry_surface_compilation_all_list;
 	SelfList<GeometryInstanceSurfaceDataCache>::List geometry_surface_compilation_retry_list;
 	uint64_t geometry_surface_retry_generation = 0;
+	uint32_t geometry_surface_retry_turn = 0;
+	uint64_t retry_budget_usec = 0;
+	static constexpr uint64_t NEW_VARIANT_RETRY_BUDGET_USEC = 1000;
+	static constexpr uint64_t MOTION_RETRY_BUDGET_USEC = 250;
+	bool motion_pipelines_came_later = false;
 
 	PagedAllocator<GeometryInstanceForwardClustered> geometry_instance_alloc;
 	PagedAllocator<GeometryInstanceSurfaceDataCache> geometry_instance_surface_alloc;
@@ -1077,8 +1083,8 @@ private:
 	uint64_t main_pass_motion_frame = 0;
 	static constexpr uint64_t MAIN_PASS_MOTION_FRAMES = 60;
 	bool _do_motion_pipelines_come_later() const;
-	uint64_t next_motion_pipelines_check_msec = 0;
-	static constexpr uint64_t MOTION_PIPELINES_CHECK_INTERVAL_MSEC = 200;
+	uint64_t next_pipelines_check_msec = 0;
+	static constexpr uint64_t PIPELINES_CHECK_INTERVAL_MSEC = 200;
 
 	typedef Pair<SceneShaderForwardClustered::ShaderData *, SceneShaderForwardClustered::ShaderData::PipelineKey> ShaderPipelinePair;
 
@@ -1094,6 +1100,8 @@ private:
 	bool _update_surface_pipelines(GeometryInstanceSurfaceDataCache *p_surface_cache, const GlobalPipelineData &p_global);
 	void _update_dirty_geometry_instances();
 	void _update_dirty_geometry_pipelines();
+	void _update_or_retry_surface_pipelines(GeometryInstanceSurfaceDataCache *p_surface_cache, const GlobalPipelineData &p_global);
+	bool _is_pipeline_retry_waiting() const;
 
 	// Global data about the scene that can be used to pre-allocate resources without relying on culling.
 	struct GlobalSurfaceData {
