@@ -82,7 +82,8 @@ void EditorStandardSyntaxHighlighter::_update_cache() {
 	highlighter->set_symbol_color(EDITOR_GET("text_editor/theme/highlighting/symbol_color"));
 	highlighter->set_function_color(EDITOR_GET("text_editor/theme/highlighting/function_color"));
 	highlighter->set_number_color(EDITOR_GET("text_editor/theme/highlighting/number_color"));
-	highlighter->set_member_variable_color(EDITOR_GET("text_editor/theme/highlighting/member_variable_color"));
+	const Color member_variable_color = EDITOR_GET("text_editor/theme/highlighting/member_variable_color");
+	highlighter->set_member_variable_color(member_variable_color);
 
 	/* Engine types. */
 	const Color type_color = EDITOR_GET("text_editor/theme/highlighting/engine_type_color");
@@ -101,7 +102,7 @@ void EditorStandardSyntaxHighlighter::_update_cache() {
 	}
 
 	/* Autoloads. */
-	HashMap<StringName, ProjectSettings::AutoloadInfo> autoloads(ProjectSettings::get_singleton()->get_autoload_list());
+	const HashMap<StringName, ProjectSettings::AutoloadInfo> &autoloads = ProjectSettings::get_singleton()->get_autoload_list();
 	for (const KeyValue<StringName, ProjectSettings::AutoloadInfo> &E : autoloads) {
 		const ProjectSettings::AutoloadInfo &info = E.value;
 		if (info.is_singleton) {
@@ -141,15 +142,14 @@ void EditorStandardSyntaxHighlighter::_update_cache() {
 		}
 
 		/* Member types. */
-		const Color member_variable_color = EDITOR_GET("text_editor/theme/highlighting/member_variable_color");
 		if (instance_base != StringName()) {
 			List<PropertyInfo> plist;
 			ClassDB::get_property_list(instance_base, &plist);
 			for (const PropertyInfo &E : plist) {
-				String prop_name = E.name;
 				if (E.usage & PROPERTY_USAGE_CATEGORY || E.usage & PROPERTY_USAGE_GROUP || E.usage & PROPERTY_USAGE_SUBGROUP) {
 					continue;
 				}
+				const String &prop_name = E.name;
 				if (prop_name.contains_char('/')) {
 					continue;
 				}
@@ -166,25 +166,40 @@ void EditorStandardSyntaxHighlighter::_update_cache() {
 		/* Comments */
 		const Color comment_color = EDITOR_GET("text_editor/theme/highlighting/comment_color");
 		for (const String &comment : scr_lang->get_comment_delimiters()) {
-			String beg = comment.get_slicec(' ', 0);
-			String end = comment.get_slice_count(" ") > 1 ? comment.get_slicec(' ', 1) : String();
-			highlighter->add_color_region(beg, end, comment_color, end.is_empty());
+			const int sep = comment.find_char(' ');
+			if (sep < 0) {
+				highlighter->add_color_region(comment, String(), comment_color, true);
+			} else {
+				const String beg = comment.left(sep);
+				const String end = comment.get_slicec(' ', 1);
+				highlighter->add_color_region(beg, end, comment_color, end.is_empty());
+			}
 		}
 
 		/* Doc comments */
 		const Color doc_comment_color = EDITOR_GET("text_editor/theme/highlighting/doc_comment_color");
 		for (const String &doc_comment : scr_lang->get_doc_comment_delimiters()) {
-			String beg = doc_comment.get_slicec(' ', 0);
-			String end = doc_comment.get_slice_count(" ") > 1 ? doc_comment.get_slicec(' ', 1) : String();
-			highlighter->add_color_region(beg, end, doc_comment_color, end.is_empty());
+			const int sep = doc_comment.find_char(' ');
+			if (sep < 0) {
+				highlighter->add_color_region(doc_comment, String(), doc_comment_color, true);
+			} else {
+				const String beg = doc_comment.left(sep);
+				const String end = doc_comment.get_slicec(' ', 1);
+				highlighter->add_color_region(beg, end, doc_comment_color, end.is_empty());
+			}
 		}
 
 		/* Strings */
 		const Color string_color = EDITOR_GET("text_editor/theme/highlighting/string_color");
 		for (const String &string : scr_lang->get_string_delimiters()) {
-			String beg = string.get_slicec(' ', 0);
-			String end = string.get_slice_count(" ") > 1 ? string.get_slicec(' ', 1) : String();
-			highlighter->add_color_region(beg, end, string_color, end.is_empty());
+			const int sep = string.find_char(' ');
+			if (sep < 0) {
+				highlighter->add_color_region(string, String(), string_color, true);
+			} else {
+				const String beg = string.left(sep);
+				const String end = string.get_slicec(' ', 1);
+				highlighter->add_color_region(beg, end, string_color, end.is_empty());
+			}
 		}
 	}
 }
@@ -233,10 +248,11 @@ void EditorMarkdownSyntaxHighlighter::_update_cache() {
 	highlighter->clear_color_regions();
 
 	// Disable automatic symbolic highlights, as these don't make sense for prose.
-	highlighter->set_symbol_color(EDITOR_GET("text_editor/theme/highlighting/text_color"));
-	highlighter->set_number_color(EDITOR_GET("text_editor/theme/highlighting/text_color"));
-	highlighter->set_member_variable_color(EDITOR_GET("text_editor/theme/highlighting/text_color"));
-	highlighter->set_function_color(EDITOR_GET("text_editor/theme/highlighting/text_color"));
+	const Color text_color = EDITOR_GET("text_editor/theme/highlighting/text_color");
+	highlighter->set_symbol_color(text_color);
+	highlighter->set_number_color(text_color);
+	highlighter->set_member_variable_color(text_color);
+	highlighter->set_function_color(text_color);
 
 	// Headings (any level).
 	const Color function_color = EDITOR_GET("text_editor/theme/highlighting/function_color");
@@ -321,7 +337,8 @@ void GDShaderSyntaxHighlighter::_update_cache() {
 	highlighter->set_number_color(EDITOR_GET("text_editor/theme/highlighting/number_color"));
 	highlighter->set_symbol_color(EDITOR_GET("text_editor/theme/highlighting/symbol_color"));
 	highlighter->set_function_color(EDITOR_GET("text_editor/theme/highlighting/function_color"));
-	highlighter->set_member_variable_color(EDITOR_GET("text_editor/theme/highlighting/member_variable_color"));
+	const Color member_variable_color = EDITOR_GET("text_editor/theme/highlighting/member_variable_color");
+	highlighter->set_member_variable_color(member_variable_color);
 
 	const Color keyword_color = EDITOR_GET("text_editor/theme/highlighting/keyword_color");
 	const Color control_flow_keyword_color = EDITOR_GET("text_editor/theme/highlighting/control_flow_keyword_color");
@@ -365,45 +382,41 @@ void GDShaderSyntaxHighlighter::_update_cache() {
 	// Colorize built-ins like `COLOR` differently to make them easier
 	// to distinguish from keywords at a quick glance.
 
-	Ref<ShaderInclude> shader_inc = _get_edited_resource();
-	Ref<Shader> shader = _get_edited_resource();
+	const Ref<Resource> edited_res = _get_edited_resource();
+	Ref<ShaderInclude> shader_inc = edited_res;
+	Ref<Shader> shader = edited_res;
 
-	LocalVector<Vector<ShaderLanguage::ModeInfo>> modes_list;
-	LocalVector<String> built_ins;
+	const Color user_type_color = EDITOR_GET("text_editor/theme/highlighting/user_type_color");
 
-	ShaderTypes *st = ShaderTypes::get_singleton();
 	if (shader_inc.is_valid() || shader.is_valid()) {
+		ShaderTypes *st = ShaderTypes::get_singleton();
+		auto add_modes = [&](const Vector<ShaderLanguage::ModeInfo> &p_modes) {
+			for (const ShaderLanguage::ModeInfo &mode_info : p_modes) {
+				if (!mode_info.options.is_empty()) {
+					const String mode_prefix = String(mode_info.name) + "_";
+					for (const StringName &option : mode_info.options) {
+						highlighter->add_keyword_color(mode_prefix + String(option), user_type_color);
+					}
+				} else {
+					highlighter->add_keyword_color(String(mode_info.name), user_type_color);
+				}
+			}
+		};
+
 		for (int i = 0; i < RSE::SHADER_MAX; i++) {
 			if (shader_inc.is_null() && shader->get_mode() != i) {
 				continue;
 			}
 
-			for (const KeyValue<StringName, ShaderLanguage::FunctionInfo> &E : st->get_functions(RSE::ShaderMode(i))) {
+			const RSE::ShaderMode mode = RSE::ShaderMode(i);
+			for (const KeyValue<StringName, ShaderLanguage::FunctionInfo> &E : st->get_functions(mode)) {
 				for (const KeyValue<StringName, ShaderLanguage::BuiltInInfo> &F : E.value.built_ins) {
-					built_ins.push_back(F.key);
+					highlighter->add_keyword_color(F.key, user_type_color);
 				}
 			}
-			modes_list.push_back(st->get_modes(RSE::ShaderMode(i)));
-			modes_list.push_back(st->get_stencil_modes(RSE::ShaderMode(i)));
+			add_modes(st->get_modes(mode));
+			add_modes(st->get_stencil_modes(mode));
 		}
-	}
-
-	for (const Vector<ShaderLanguage::ModeInfo> &modes : modes_list) {
-		for (const ShaderLanguage::ModeInfo &mode_info : modes) {
-			if (!mode_info.options.is_empty()) {
-				for (const StringName &option : mode_info.options) {
-					built_ins.push_back(String(mode_info.name) + "_" + String(option));
-				}
-			} else {
-				built_ins.push_back(String(mode_info.name));
-			}
-		}
-	}
-
-	const Color user_type_color = EDITOR_GET("text_editor/theme/highlighting/user_type_color");
-
-	for (const String &E : built_ins) {
-		highlighter->add_keyword_color(E, user_type_color);
 	}
 }
 
