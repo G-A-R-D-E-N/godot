@@ -27,13 +27,13 @@ This is the custom **Godot 4.8** engine fork maintained by **G-A-R-D-E-N** for *
 ## Game Support Roadmap
 
 <p align="center">
-  <img src="misc/logo/garden_engine_roadmap.jpg" width="100%" alt="Garden Engine Game Support Roadmap: Phase 01 Fallout 4 (Current Focus) -> Phase 02 Fallout 3 (Next) -> Phase 03 Fallout: New Vegas (Planned) -> Phase 04 Beyond (Future)">
+  <img src="misc/logo/garden_engine_roadmap.png" width="100%" alt="Garden Engine Game Support Roadmap: Phase 01 Fallout 4 (Q1 2027 Target) -> Phase 02 Fallout 3 (Full-Scope Upgrade) -> Phase 03 Fallout: New Vegas (Full-Scope Upgrade) -> Phase 04 Beyond">
 </p>
 
-1. **Phase 01 — Fallout 4 *(Current Focus)***: Core engine & rendering, real-time destruction, driveable vehicles, co-op multiplayer, and full mod & script parity.
-2. **Phase 02 — Fallout 3 *(Next)***: Capital Wasteland support, quests/AI/combat parity, and modernized visuals & physics.
-3. **Phase 03 — Fallout: New Vegas *(Planned)***: Mojave Wasteland support, reputation & faction systems, and full mod ecosystem support.
-4. **Phase 04 — Beyond *(Future)***: Expanding Garden Engine to additional classic RPGs and community-driven worlds.
+1. **Phase 01 — Fallout 4 *(Current Focus • Target Release: Q1 2027)***: Core engine, OpenPBR, VanillaSky & Jolt physics, real-time destruction, driveable vehicles, co-op multiplayer, DLSS/FSR, zero plugin limit, full mod & script parity, and full questline completion.
+2. **Phase 02 — Fallout 3 *(Next • Full-Scope Engine Upgrade)***: Full Capital Wasteland world, OpenPBR & weather pipeline, real-time destruction, driveable vehicles, co-op multiplayer, full quests/AI/combat/DLC/script parity, zero plugin limit, and full mod ecosystem compatibility.
+3. **Phase 03 — Fallout: New Vegas *(Planned • Full-Scope Engine Upgrade)***: Full Mojave Wasteland world, OpenPBR & weather pipeline, real-time destruction, driveable vehicles, co-op multiplayer, factions, reputation, Hardcore mode, full quest parity, zero plugin limit, and full mod ecosystem compatibility.
+4. **Phase 04 — Beyond *(Future)***: Expanding Garden Engine's shared modern renderer, physics, and multiplayer core to additional classic open-world RPGs and community-driven worlds.
 
 ---
 
