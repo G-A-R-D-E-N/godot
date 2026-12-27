@@ -34,6 +34,8 @@
 #include "core/os/memory.h"
 #include "servers/audio/audio_frame.h"
 
+#include <cstring>
+
 int AudioRBResampler::get_channel_count() const {
 	if (!rb) {
 		return 0;
@@ -47,29 +49,41 @@ int AudioRBResampler::get_channel_count() const {
 // but it wasn't obvious to integrate that with VideoStreamPlayer
 template <int C>
 uint32_t AudioRBResampler::_resample(AudioFrame *p_dest, int p_todo, int32_t p_increment) {
-	uint32_t read = offset & MIX_FRAC_MASK;
+	uint32_t cur_offset = offset;
+	uint32_t read = cur_offset & MIX_FRAC_MASK;
+	const uint32_t offset_mask = (1u << (rb_bits + MIX_FRAC_BITS)) - 1;
+	const uint32_t len = rb_len;
+	const uint32_t mask = rb_mask;
+	const float *rb_ptr = rb;
+	constexpr float inv_mix_frac_len = 1.0f / float(MIX_FRAC_LEN);
+	constexpr float inv_sqrt2 = float(Math::SQRT12);
 
 	for (int i = 0; i < p_todo; i++) {
-		offset = (offset + p_increment) & (((1 << (rb_bits + MIX_FRAC_BITS)) - 1));
+		cur_offset = (cur_offset + p_increment) & offset_mask;
 		read += p_increment;
-		uint32_t pos = offset >> MIX_FRAC_BITS;
-		float frac = float(offset & MIX_FRAC_MASK) / float(MIX_FRAC_LEN);
-		ERR_FAIL_COND_V(pos >= rb_len, 0);
-		uint32_t pos_next = (pos + 1) & rb_mask;
+		const uint32_t pos = cur_offset >> MIX_FRAC_BITS;
+		const float frac = float(cur_offset & MIX_FRAC_MASK) * inv_mix_frac_len;
+		if (unlikely(pos >= len)) {
+			offset = cur_offset;
+			ERR_FAIL_V(0);
+		}
+		const uint32_t pos_next = (pos + 1) & mask;
 
 		// since this is a template with a known compile time value (C), conditionals go away when compiling.
 		if constexpr (C == 1) {
-			float v0 = rb[pos];
-			float v0n = rb[pos_next];
+			float v0 = rb_ptr[pos];
+			float v0n = rb_ptr[pos_next];
 			v0 += (v0n - v0) * frac;
 			p_dest[i] = AudioFrame(v0, v0);
 		}
 
 		if constexpr (C == 2) {
-			float v0 = rb[(pos << 1) + 0];
-			float v1 = rb[(pos << 1) + 1];
-			float v0n = rb[(pos_next << 1) + 0];
-			float v1n = rb[(pos_next << 1) + 1];
+			const float *p0 = rb_ptr + (pos << 1);
+			const float *p1 = rb_ptr + (pos_next << 1);
+			float v0 = p0[0];
+			float v1 = p0[1];
+			float v0n = p1[0];
+			float v1n = p1[1];
 
 			v0 += (v0n - v0) * frac;
 			v1 += (v1n - v1) * frac;
@@ -80,10 +94,12 @@ uint32_t AudioRBResampler::_resample(AudioFrame *p_dest, int p_todo, int32_t p_i
 
 		// four channels - channel order: front left, front right, rear left, rear right
 		if constexpr (C == 4) {
-			float v0 = rb[(pos << 2) + 0] + rb[(pos << 2) + 2] / 2;
-			float v1 = rb[(pos << 2) + 1] + rb[(pos << 2) + 3] / 2;
-			float v0n = rb[(pos_next << 2) + 0] + rb[(pos_next << 2) + 2] / 2;
-			float v1n = rb[(pos_next << 2) + 1] + rb[(pos_next << 2) + 3] / 2;
+			const float *p0 = rb_ptr + (pos << 2);
+			const float *p1 = rb_ptr + (pos_next << 2);
+			float v0 = p0[0] + p0[2] * 0.5f;
+			float v1 = p0[1] + p0[3] * 0.5f;
+			float v0n = p1[0] + p1[2] * 0.5f;
+			float v1n = p1[1] + p1[3] * 0.5f;
 			v0 += (v0n - v0) * frac;
 			v1 += (v1n - v1) * frac;
 			p_dest[i] = AudioFrame(v0, v1);
@@ -91,10 +107,14 @@ uint32_t AudioRBResampler::_resample(AudioFrame *p_dest, int p_todo, int32_t p_i
 
 		// six channels - channel order: front left, center, front right, rear left, rear right, LFE
 		if constexpr (C == 6) {
-			float v0 = rb[(pos * 6) + 0] + rb[(pos * 6) + 1] / Math::SQRT2 + rb[(pos * 6) + 3] / 2;
-			float v1 = rb[(pos * 6) + 2] + rb[(pos * 6) + 1] / Math::SQRT2 + rb[(pos * 6) + 4] / 2;
-			float v0n = rb[(pos_next * 6) + 0] + rb[(pos_next * 6) + 1] / Math::SQRT2 + rb[(pos_next * 6) + 3] / 2;
-			float v1n = rb[(pos_next * 6) + 2] + rb[(pos_next * 6) + 1] / Math::SQRT2 + rb[(pos_next * 6) + 4] / 2;
+			const float *p0 = rb_ptr + (pos * 6);
+			const float *p1 = rb_ptr + (pos_next * 6);
+			const float c0 = p0[1] * inv_sqrt2;
+			const float c1 = p1[1] * inv_sqrt2;
+			float v0 = p0[0] + c0 + p0[3] * 0.5f;
+			float v1 = p0[2] + c0 + p0[4] * 0.5f;
+			float v0n = p1[0] + c1 + p1[3] * 0.5f;
+			float v1n = p1[2] + c1 + p1[4] * 0.5f;
 			v0 += (v0n - v0) * frac;
 			v1 += (v1n - v1) * frac;
 			p_dest[i] = AudioFrame(v0, v1);
@@ -103,16 +123,21 @@ uint32_t AudioRBResampler::_resample(AudioFrame *p_dest, int p_todo, int32_t p_i
 		// eight channels - channel order: front left, center, front right, side left, side right, rear left, rear
 		// right, LFE
 		if constexpr (C == 8) {
-			float v0 = rb[(pos << 3) + 0] + rb[(pos << 3) + 1] / Math::SQRT2 + rb[(pos << 3) + 3] / Math::SQRT2 + rb[(pos << 3) + 5] / 2;
-			float v1 = rb[(pos << 3) + 2] + rb[(pos << 3) + 1] / Math::SQRT2 + rb[(pos << 3) + 4] / Math::SQRT2 + rb[(pos << 3) + 6] / 2;
-			float v0n = rb[(pos_next << 3) + 0] + rb[(pos_next << 3) + 1] / Math::SQRT2 + rb[(pos_next << 3) + 3] / Math::SQRT2 + rb[(pos_next << 3) + 5] / 2;
-			float v1n = rb[(pos_next << 3) + 2] + rb[(pos_next << 3) + 1] / Math::SQRT2 + rb[(pos_next << 3) + 4] / Math::SQRT2 + rb[(pos_next << 3) + 6] / 2;
+			const float *p0 = rb_ptr + (pos << 3);
+			const float *p1 = rb_ptr + (pos_next << 3);
+			const float c0 = p0[1] * inv_sqrt2;
+			const float c1 = p1[1] * inv_sqrt2;
+			float v0 = p0[0] + c0 + p0[3] * inv_sqrt2 + p0[5] * 0.5f;
+			float v1 = p0[2] + c0 + p0[4] * inv_sqrt2 + p0[6] * 0.5f;
+			float v0n = p1[0] + c1 + p1[3] * inv_sqrt2 + p1[5] * 0.5f;
+			float v1n = p1[2] + c1 + p1[4] * inv_sqrt2 + p1[6] * 0.5f;
 			v0 += (v0n - v0) * frac;
 			v1 += (v1n - v1) * frac;
 			p_dest[i] = AudioFrame(v0, v1);
 		}
 	}
 
+	offset = cur_offset;
 	return read >> MIX_FRAC_BITS; //rb_read_pos = offset >> MIX_FRAC_BITS;
 }
 
@@ -152,15 +177,16 @@ bool AudioRBResampler::mix(AudioFrame *p_dest, int p_frames) {
 		rb_read_pos.set((rb_read_pos.get() + src_read) & rb_mask);
 
 		// Create fadeout effect for the end of stream (note that it can be because of slow writer)
-		if (p_frames - target_todo > 0) {
+		if (p_frames - target_todo > 0 && target_todo > 0) {
+			const float inv_target_todo = 1.0f / float(target_todo);
 			for (int i = 0; i < target_todo; i++) {
-				p_dest[i] = p_dest[i] * float(target_todo - i) / float(target_todo);
+				p_dest[i] = p_dest[i] * (float(target_todo - i) * inv_target_todo);
 			}
 		}
 
 		// Fill zeros (silence) for the rest of frames
-		for (int i = target_todo; i < p_frames; i++) {
-			p_dest[i] = AudioFrame(0, 0);
+		if (p_frames > target_todo) {
+			memset(&p_dest[target_todo], 0, size_t(p_frames - target_todo) * sizeof(AudioFrame));
 		}
 	}
 
@@ -206,9 +232,10 @@ Error AudioRBResampler::setup(int p_channels, int p_src_mix_rate, int p_target_m
 	rb_write_pos.set(0);
 
 	//avoid maybe strange noises upon load
-	for (unsigned int i = 0; i < (rb_len * channels); i++) {
-		rb[i] = 0;
-		read_buf[i] = 0;
+	const size_t total_bytes = size_t(rb_len) * size_t(channels) * sizeof(float);
+	if (total_bytes > 0) {
+		memset(rb, 0, total_bytes);
+		memset(read_buf, 0, total_bytes);
 	}
 
 	return OK;
