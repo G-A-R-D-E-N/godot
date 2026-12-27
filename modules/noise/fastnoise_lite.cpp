@@ -83,6 +83,9 @@ FastNoiseLite::~FastNoiseLite() {
 // General settings.
 
 void FastNoiseLite::set_noise_type(NoiseType p_noise_type) {
+	if (noise_type == p_noise_type) {
+		return;
+	}
 	noise_type = p_noise_type;
 	_noise.SetNoiseType((_FastNoiseLite::NoiseType)p_noise_type);
 	emit_changed();
@@ -94,6 +97,9 @@ FastNoiseLite::NoiseType FastNoiseLite::get_noise_type() const {
 }
 
 void FastNoiseLite::set_seed(int p_seed) {
+	if (seed == p_seed) {
+		return;
+	}
 	seed = p_seed;
 	_noise.SetSeed(p_seed);
 	_domain_warp_noise.SetSeed(p_seed);
@@ -105,6 +111,9 @@ int FastNoiseLite::get_seed() const {
 }
 
 void FastNoiseLite::set_frequency(real_t p_freq) {
+	if (frequency == p_freq) {
+		return;
+	}
 	frequency = p_freq;
 	_noise.SetFrequency(p_freq);
 	emit_changed();
@@ -115,6 +124,9 @@ real_t FastNoiseLite::get_frequency() const {
 }
 
 void FastNoiseLite::set_offset(Vector3 p_offset) {
+	if (offset == p_offset) {
+		return;
+	}
 	offset = p_offset;
 	emit_changed();
 }
@@ -126,6 +138,9 @@ Vector3 FastNoiseLite::get_offset() const {
 // Fractal.
 
 void FastNoiseLite::set_fractal_type(FractalType p_type) {
+	if (fractal_type == p_type) {
+		return;
+	}
 	fractal_type = p_type;
 	_noise.SetFractalType((_FastNoiseLite::FractalType)p_type);
 	emit_changed();
@@ -137,6 +152,9 @@ FastNoiseLite::FractalType FastNoiseLite::get_fractal_type() const {
 }
 
 void FastNoiseLite::set_fractal_octaves(int p_octaves) {
+	if (fractal_octaves == p_octaves) {
+		return;
+	}
 	fractal_octaves = p_octaves;
 	_noise.SetFractalOctaves(p_octaves);
 	emit_changed();
@@ -147,6 +165,9 @@ int FastNoiseLite::get_fractal_octaves() const {
 }
 
 void FastNoiseLite::set_fractal_lacunarity(real_t p_lacunarity) {
+	if (fractal_lacunarity == p_lacunarity) {
+		return;
+	}
 	fractal_lacunarity = p_lacunarity;
 	_noise.SetFractalLacunarity(p_lacunarity);
 	emit_changed();
@@ -157,6 +178,9 @@ real_t FastNoiseLite::get_fractal_lacunarity() const {
 }
 
 void FastNoiseLite::set_fractal_gain(real_t p_gain) {
+	if (fractal_gain == p_gain) {
+		return;
+	}
 	fractal_gain = p_gain;
 	_noise.SetFractalGain(p_gain);
 	emit_changed();
@@ -167,6 +191,9 @@ real_t FastNoiseLite::get_fractal_gain() const {
 }
 
 void FastNoiseLite::set_fractal_weighted_strength(real_t p_weighted_strength) {
+	if (fractal_weighted_strength == p_weighted_strength) {
+		return;
+	}
 	fractal_weighted_strength = p_weighted_strength;
 	_noise.SetFractalWeightedStrength(p_weighted_strength);
 	emit_changed();
@@ -176,6 +203,9 @@ real_t FastNoiseLite::get_fractal_weighted_strength() const {
 }
 
 void FastNoiseLite::set_fractal_ping_pong_strength(real_t p_ping_pong_strength) {
+	if (fractal_ping_pong_strength == p_ping_pong_strength) {
+		return;
+	}
 	fractal_ping_pong_strength = p_ping_pong_strength;
 	_noise.SetFractalPingPongStrength(p_ping_pong_strength);
 	emit_changed();
@@ -187,6 +217,9 @@ real_t FastNoiseLite::get_fractal_ping_pong_strength() const {
 // Cellular.
 
 void FastNoiseLite::set_cellular_distance_function(CellularDistanceFunction p_func) {
+	if (cellular_distance_function == p_func) {
+		return;
+	}
 	cellular_distance_function = p_func;
 	_noise.SetCellularDistanceFunction((_FastNoiseLite::CellularDistanceFunction)p_func);
 	emit_changed();
@@ -197,6 +230,9 @@ FastNoiseLite::CellularDistanceFunction FastNoiseLite::get_cellular_distance_fun
 }
 
 void FastNoiseLite::set_cellular_jitter(real_t p_jitter) {
+	if (cellular_jitter == p_jitter) {
+		return;
+	}
 	cellular_jitter = p_jitter;
 	_noise.SetCellularJitter(p_jitter);
 	emit_changed();
@@ -207,6 +243,9 @@ real_t FastNoiseLite::get_cellular_jitter() const {
 }
 
 void FastNoiseLite::set_cellular_return_type(CellularReturnType p_ret) {
+	if (cellular_return_type == p_ret) {
+		return;
+	}
 	cellular_return_type = p_ret;
 	_noise.SetCellularReturnType((_FastNoiseLite::CellularReturnType)p_ret);
 	emit_changed();
@@ -231,6 +270,9 @@ bool FastNoiseLite::is_domain_warp_enabled() const {
 }
 
 void FastNoiseLite::set_domain_warp_type(DomainWarpType p_domain_warp_type) {
+	if (domain_warp_type == p_domain_warp_type) {
+		return;
+	}
 	domain_warp_type = p_domain_warp_type;
 	_domain_warp_noise.SetDomainWarpType((_FastNoiseLite::DomainWarpType)p_domain_warp_type);
 	emit_changed();
@@ -241,6 +283,9 @@ FastNoiseLite::DomainWarpType FastNoiseLite::get_domain_warp_type() const {
 }
 
 void FastNoiseLite::set_domain_warp_amplitude(real_t p_amplitude) {
+	if (domain_warp_amplitude == p_amplitude) {
+		return;
+	}
 	domain_warp_amplitude = p_amplitude;
 	_domain_warp_noise.SetDomainWarpAmp(p_amplitude);
 	emit_changed();
@@ -250,6 +295,9 @@ real_t FastNoiseLite::get_domain_warp_amplitude() const {
 }
 
 void FastNoiseLite::set_domain_warp_frequency(real_t p_frequency) {
+	if (domain_warp_frequency == p_frequency) {
+		return;
+	}
 	domain_warp_frequency = p_frequency;
 	_domain_warp_noise.SetFrequency(p_frequency);
 	emit_changed();
@@ -260,6 +308,9 @@ real_t FastNoiseLite::get_domain_warp_frequency() const {
 }
 
 void FastNoiseLite::set_domain_warp_fractal_type(DomainWarpFractalType p_domain_warp_fractal_type) {
+	if (domain_warp_fractal_type == p_domain_warp_fractal_type) {
+		return;
+	}
 	domain_warp_fractal_type = p_domain_warp_fractal_type;
 
 	_domain_warp_noise.SetFractalType(_convert_domain_warp_fractal_type_enum(p_domain_warp_fractal_type));
@@ -271,6 +322,9 @@ FastNoiseLite::DomainWarpFractalType FastNoiseLite::get_domain_warp_fractal_type
 }
 
 void FastNoiseLite::set_domain_warp_fractal_octaves(int p_octaves) {
+	if (domain_warp_fractal_octaves == p_octaves) {
+		return;
+	}
 	domain_warp_fractal_octaves = p_octaves;
 	_domain_warp_noise.SetFractalOctaves(p_octaves);
 	emit_changed();
@@ -281,6 +335,9 @@ int FastNoiseLite::get_domain_warp_fractal_octaves() const {
 }
 
 void FastNoiseLite::set_domain_warp_fractal_lacunarity(real_t p_lacunarity) {
+	if (domain_warp_fractal_lacunarity == p_lacunarity) {
+		return;
+	}
 	domain_warp_fractal_lacunarity = p_lacunarity;
 	_domain_warp_noise.SetFractalLacunarity(p_lacunarity);
 	emit_changed();
@@ -291,6 +348,9 @@ real_t FastNoiseLite::get_domain_warp_fractal_lacunarity() const {
 }
 
 void FastNoiseLite::set_domain_warp_fractal_gain(real_t p_gain) {
+	if (domain_warp_fractal_gain == p_gain) {
+		return;
+	}
 	domain_warp_fractal_gain = p_gain;
 	_domain_warp_noise.SetFractalGain(p_gain);
 	emit_changed();
@@ -490,7 +550,7 @@ void FastNoiseLite::_validate_property(PropertyInfo &p_property) const {
 		return;
 	}
 
-	if (p_property.name != "fractal_type" && p_property.name.begins_with("fractal")) {
+	if (p_property.name.begins_with("fractal") && p_property.name != "fractal_type") {
 		if (get_fractal_type() == FRACTAL_NONE) {
 			p_property.usage = PROPERTY_USAGE_NO_EDITOR;
 		}
