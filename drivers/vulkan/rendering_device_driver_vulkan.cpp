@@ -3508,7 +3508,7 @@ Error RenderingDeviceDriverVulkan::command_queue_execute_and_present(CommandQueu
 		}
 	}
 
-	if (p_cmd_buffers.size() > 0 || window_swap_chains.size() < p_swap_chains.size()) {
+	if (p_cmd_buffers.size() > 0 || window_swap_chains.size() < p_swap_chains.size() || vk_fence != VK_NULL_HANDLE || p_cmd_semaphores.size() > 0) {
 		thread_local LocalVector<VkCommandBuffer> command_buffers;
 		thread_local LocalVector<VkSemaphore> present_semaphores;
 		thread_local LocalVector<VkSemaphore> signal_semaphores;

@@ -190,6 +190,7 @@ void DDGI::Volume::free_data() {
 	for (uint32_t l = 0; l < MAX_LEVELS; l++) {
 		level_valid[l] = false;
 	}
+	debug_produced_frame = UINT64_MAX;
 }
 
 void DDGI::Volume::schedule(const Vector3 &p_camera_position) {
@@ -881,6 +882,7 @@ bool DDGI::trace_reflect(const Ref<Volume> &p_volume, const ReflectInputs &p_inp
 }
 
 void DDGI::process(const Ref<Volume> &p_volume, RID p_environment, SkyRD::Sky *p_sky, RID p_camera_attributes, const Projection &p_projection, const Transform3D &p_camera_transform, const Size2i &p_screen_size, uint64_t p_source) {
+	p_volume->debug_produced_frame = UINT64_MAX;
 	RayScene *ray_scene = RayScene::get_singleton();
 	DDGILightTracker::geometry_begin(ray_scene && p_volume->settings.geometry_change_reset, p_volume->settings.geometry_change_min_size);
 	if (p_volume->settings.geometry_change_reset && p_source != 0) {
@@ -954,4 +956,5 @@ void DDGI::process(const Ref<Volume> &p_volume, RID p_environment, SkyRD::Sky *p
 	RD::get_singleton()->draw_command_begin_label("DDGI Debug");
 	_trace(TRACE_MODE_DEBUG, p_volume, p_volume->debug_texture, push_constant, Math::division_round_up(uint32_t(p_screen_size.x), 8u), Math::division_round_up(uint32_t(p_screen_size.y), 8u));
 	RD::get_singleton()->draw_command_end_label();
+	p_volume->debug_produced_frame = RSG::rasterizer->get_frame_number();
 }
