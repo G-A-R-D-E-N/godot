@@ -1,5 +1,4 @@
 using Godot;
-using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
@@ -14,9 +13,9 @@ internal static class FinalizerRegistration
     private static readonly List<FinalizerRegistrationSentinel> Sentinels = new();
     private static readonly List<RefCounted> Producers = new();
     private static IntPtr producer;
-    private static WeakReference<GodotObject>? producerKey;
+    private static TrackerEntry? producerKey;
     private static IntPtr child;
-    private static WeakReference<GodotObject>? childKey;
+    private static TrackerEntry? childKey;
     private static int constructed;
     private static int nativeDisposals;
     private static int childDisposals;
@@ -36,33 +35,24 @@ internal static class FinalizerRegistration
             Producers.Add(new RefCounted());
             Sentinels.Add(new FinalizerRegistrationSentinel());
         }
-        var keys = DisposeShim.Instances().Keys.ToList();
-        int firstSentinel = Sentinels.Select(item => keys.IndexOf(DisposeShim.Tracked(item))).Where(index => index >= 0).Min();
-        int selected = Producers.FindIndex(item => keys.IndexOf(DisposeShim.Tracked(item)) > firstSentinel);
+        int selected = Producers.FindIndex(IsSweptAfterASentinel);
         if (selected < 0)
             throw new Exception("Could not select a producer after a sentinel.");
         producer = Producers[selected].NativeInstance;
-        producerKey = DisposeShim.Tracked(Producers[selected]);
+        producerKey = new TrackerEntry(Producers[selected]);
         Producers.RemoveAt(selected);
     }
 
-    private static void PlaceSentinel()
+    private static bool IsSweptAfterASentinel(GodotObject item)
     {
-        var instances = DisposeShim.Instances();
-        for (int i = 0; i < 512; i++)
-        {
-            var sentinel = new FinalizerRegistrationSentinel();
-            Sentinels.Add(sentinel);
-            var keys = instances.Keys.ToList();
-            int producerIndex = keys.IndexOf(producerKey!);
-            if (producerIndex >= 0 && Sentinels.Any(item =>
-                {
-                    int index = keys.IndexOf(DisposeShim.Tracked(item));
-                    return index >= 0 && index < producerIndex;
-                }))
-                return;
-        }
-        throw new Exception("Could not place a sentinel before the finalizer owner.");
+        var entry = new TrackerEntry(item);
+        return Sentinels.Any(sentinel => entry.IsSweptAfter(new TrackerEntry(sentinel)));
+    }
+
+    private static void CheckSentinel()
+    {
+        if (!Sentinels.Any(sentinel => producerKey!.IsSweptAfter(new TrackerEntry(sentinel))))
+            throw new Exception("No sentinel is before the finalizer owner.");
     }
 
     internal static void Start()
@@ -80,7 +70,7 @@ internal static class FinalizerRegistration
         GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, true, true);
         if (!Entered.Wait(TimeSpan.FromSeconds(5)))
             throw new Exception("Replacement constructor did not enter.");
-        PlaceSentinel();
+        CheckSentinel();
         GD.Print("READY finalizer-registration constructor held.");
         new Thread(ObserveShutdown) { IsBackground = true }.Start();
     }
@@ -88,7 +78,7 @@ internal static class FinalizerRegistration
     internal static void ChildConstructing(FinalizerRegistrationChild instance)
     {
         child = instance.NativeInstance;
-        childKey = DisposeShim.Tracked(instance);
+        childKey = new TrackerEntry(instance);
         Entered.Set();
         if (!Release.Wait(TimeSpan.FromSeconds(20)))
             Fail("constructor release timed out.");
@@ -110,9 +100,9 @@ internal static class FinalizerRegistration
             bool retained;
             lock (gate)
             {
-                var pending = (IDictionary?)tracker.GetField("PendingFinalizerRegistrations", BindingFlags.NonPublic | BindingFlags.Static)?.GetValue(null)
+                var pending = (IEnumerable<GodotObject>?)tracker.GetField("PendingFinalizerRegistrations", BindingFlags.NonPublic | BindingFlags.Static)?.GetValue(null)
                     ?? throw new Exception("Pending registration table unavailable.");
-                retained = childKey != null && pending.Contains(childKey);
+                retained = childKey != null && pending.Any(item => item.NativeInstance == child);
             }
             if (!retained)
                 Fail("replacement was not retained while its constructor was active.");
@@ -135,7 +125,7 @@ internal static class FinalizerRegistration
     {
         if (!disposing || Volatile.Read(ref constructed) == 0 || Interlocked.Increment(ref childDisposals) != 1)
             Fail("replacement was disposed before construction finished or more than once.");
-        if (instance.NativeInstance != IntPtr.Zero || Volatile.Read(ref nativeDisposals) != 1 || childKey == null || DisposeShim.Instances().ContainsKey(childKey))
+        if (instance.NativeInstance != IntPtr.Zero || Volatile.Read(ref nativeDisposals) != 1 || childKey == null || childKey.IsPresent)
             Fail("replacement native ownership or tracker entry was not released exactly once.");
         if (Volatile.Read(ref failed) == 0)
             GD.Print("PASS finalizer-registration: construction finished before shutdown disposed the replacement.");
