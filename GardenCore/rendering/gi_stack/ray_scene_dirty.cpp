@@ -230,7 +230,7 @@ void RayScene::_feed_end() {
 	feed.tracked = feed_records.size();
 	feed.mover_count = mover_count;
 	feed.boxes = feed_raw;
-	feed.mover_boxes = movers;
+	SWAP(feed.mover_boxes, movers);
 	feed_generation_before = structure_generation;
 	if (feed_frame_needs_epoch(feed.changes, feed_raw_overflow, GIEpochs::get_singleton()->get(GIEpochs::SOURCE_SCENE) != feed_epoch_before)) {
 		GIEpochs::get_singleton()->bump(GIEpochs::SOURCE_SCENE);
