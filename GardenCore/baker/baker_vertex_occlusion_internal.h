@@ -201,6 +201,10 @@ struct BvhTraverseState {
 struct ObscuranceKernel {
 	const FlatBvh *bvh = nullptr;
 	OcclusionParams params;
+	float inv_radius = 1.0f;
+	float inv_sample_area = 1.0f;
+	double inv_rays_d = 1.0;
+	float inv_rays_f = 1.0f;
 	std::vector<double> cos_tbl;
 	std::vector<double> sin_tbl;
 };
@@ -276,8 +280,8 @@ inline float half_area(const Vec3f &p_lo, const Vec3f &p_hi) {
 	return dx * dy + dy * dz + dz * dx;
 }
 
-inline int sah_bin_idx(float p_val, float p_origin, float p_extent) {
-	return std::clamp(static_cast<int>((p_val - p_origin) / p_extent * static_cast<float>(BVH_SAH_BINS)), 0, BVH_SAH_BINS - 1);
+inline int sah_bin_idx_scaled(float p_val, float p_origin, float p_inv_extent_bins) {
+	return std::clamp(static_cast<int>((p_val - p_origin) * p_inv_extent_bins), 0, BVH_SAH_BINS - 1);
 }
 
 inline bool slab_enter(const BvhNode &p_node, const RaySpec &p_ray, const BvhTraverseState &p_st, float p_tmax, float &r_enter) {

@@ -48,9 +48,10 @@ void eval_sah_axis(const BvhBuildState &p_st, const SahAxisReq &p_req, SahBest &
 		lo[b] = { F_INF, F_INF, F_INF };
 		hi[b] = { -F_INF, -F_INF, -F_INF };
 	}
+	const float inv_extent_bins = static_cast<float>(BVH_SAH_BINS) / p_req.extent;
 	for (int i = p_req.start; i < p_req.start + p_req.count; i++) {
 		const size_t t = static_cast<size_t>(p_st.order[static_cast<size_t>(i)]);
-		const int b = sah_bin_idx(p_st.centroids[t].axis(p_req.axis), p_req.origin, p_req.extent);
+		const int b = sah_bin_idx_scaled(p_st.centroids[t].axis(p_req.axis), p_req.origin, inv_extent_bins);
 		counts[b]++;
 		lo[b] = Vec3f::vmin(lo[b], p_st.tri_min[t]);
 		hi[b] = Vec3f::vmax(hi[b], p_st.tri_max[t]);
@@ -94,10 +95,11 @@ int sah_partition(BvhBuildState &r_st, int p_start, int p_count, const Bounds3 &
 	}
 	const float origin = p_cb.bmin.axis(best.axis);
 	const float extent = p_cb.bmax.axis(best.axis) - origin;
+	const float inv_extent_bins = static_cast<float>(BVH_SAH_BINS) / extent;
 	int mid = p_start;
 	for (int i = p_start; i < p_start + p_count; i++) {
 		const size_t t = static_cast<size_t>(r_st.order[static_cast<size_t>(i)]);
-		if (sah_bin_idx(r_st.centroids[t].axis(best.axis), origin, extent) < best.bin) {
+		if (sah_bin_idx_scaled(r_st.centroids[t].axis(best.axis), origin, inv_extent_bins) < best.bin) {
 			std::swap(r_st.order[static_cast<size_t>(i)], r_st.order[static_cast<size_t>(mid)]);
 			mid++;
 		}
@@ -119,10 +121,10 @@ int midpoint_partition(BvhBuildState &r_st, int p_start, int p_count, const Boun
 	}
 	if (mid == p_start || mid == p_start + p_count) {
 		const std::vector<Vec3f> &cents = r_st.centroids;
-		std::sort(r_st.order.begin() + p_start, r_st.order.begin() + p_start + p_count, [&cents, axis](int32_t p_a, int32_t p_b) {
+		mid = p_start + p_count / 2;
+		std::nth_element(r_st.order.begin() + p_start, r_st.order.begin() + mid, r_st.order.begin() + p_start + p_count, [&cents, axis](int32_t p_a, int32_t p_b) {
 			return cents[static_cast<size_t>(p_a)].axis(axis) < cents[static_cast<size_t>(p_b)].axis(axis);
 		});
-		mid = p_start + p_count / 2;
 	}
 	return mid;
 }
@@ -208,7 +210,17 @@ inline void intersect_tri(const BvhTri *p_tris, int p_idx, const RaySpec &p_ray,
 	if (!tri_bary_inside(u_num, v_num, det, back)) {
 		return;
 	}
-	const float hit_t = tri.e2.dot(q) / det;
+	const float t_num = tri.e2.dot(q);
+	if (back) {
+		if (t_num < p_ray.t_min * det || t_num > r_hit.t * det || t_num < p_ray.back_face_min * det) {
+			return;
+		}
+	} else {
+		if (t_num > p_ray.t_min * det || t_num < r_hit.t * det) {
+			return;
+		}
+	}
+	const float hit_t = t_num / det;
 	if (!(hit_t > p_ray.t_min && hit_t <= r_hit.t) || (back && hit_t < p_ray.back_face_min)) {
 		return;
 	}
@@ -218,20 +230,18 @@ inline void intersect_tri(const BvhTri *p_tris, int p_idx, const RaySpec &p_ray,
 	}
 }
 
-inline void intersect_leaf(const FlatBvh &p_bvh, const BvhNode &p_node, const RaySpec &p_ray, RayHit &r_hit) {
+inline void intersect_leaf(const BvhTri *p_tris, const BvhNode &p_node, const RaySpec &p_ray, RayHit &r_hit) {
 	const int end = p_node.child_or_start + p_node.count;
-	const BvhTri *tris = p_bvh.tris.data();
 	for (int i = p_node.child_or_start; i < end; i++) {
-		intersect_tri(tris, i, p_ray, r_hit);
+		intersect_tri(p_tris, i, p_ray, r_hit);
 	}
 }
 
-inline int32_t step_bvh_children(const FlatBvh &p_bvh, int32_t p_idx, const RaySpec &p_ray, BvhTraverseState &r_st, float p_best_t) {
-	const BvhNode *nodes = p_bvh.nodes.data();
-	const int32_t left = p_idx + 1, right = nodes[p_idx].child_or_start;
+inline int32_t step_bvh_children(const BvhNode *p_nodes, int32_t p_idx, const RaySpec &p_ray, BvhTraverseState &r_st, float p_best_t) {
+	const int32_t left = p_idx + 1, right = p_nodes[p_idx].child_or_start;
 	float enter_l = 0.0f, enter_r = 0.0f;
-	const bool hit_l = slab_enter(nodes[left], p_ray, r_st, p_best_t, enter_l);
-	const bool hit_r = slab_enter(nodes[right], p_ray, r_st, p_best_t, enter_r);
+	const bool hit_l = slab_enter(p_nodes[left], p_ray, r_st, p_best_t, enter_l);
+	const bool hit_r = slab_enter(p_nodes[right], p_ray, r_st, p_best_t, enter_r);
 	if (hit_l && hit_r) {
 		if (enter_l <= enter_r) {
 			r_st.push(right, enter_r);
@@ -243,35 +253,39 @@ inline int32_t step_bvh_children(const FlatBvh &p_bvh, int32_t p_idx, const RayS
 	return hit_l ? left : (hit_r ? right : -1);
 }
 
-bool intersect_bvh(const FlatBvh &p_bvh, const RaySpec &p_ray, RayHit &r_hit) {
+inline void init_bvh_traverse_state(const Vec3f &p_origin, const Vec3f &p_dir, BvhTraverseState &r_st) {
+	r_st.inv = { 1.0f / non_zero(p_dir.x), 1.0f / non_zero(p_dir.y), 1.0f / non_zero(p_dir.z) };
+#if GARDEN_OCC_SSE2
+	r_st.orig_v = _mm_set_ps(0.0f, p_origin.z, p_origin.y, p_origin.x);
+	r_st.inv_v = _mm_set_ps(1.0f, r_st.inv.z, r_st.inv.y, r_st.inv.x);
+#endif
+}
+
+bool intersect_bvh_with_state(const FlatBvh &p_bvh, const RaySpec &p_ray, BvhTraverseState &r_st, RayHit &r_hit) {
 	r_hit = { p_ray.t_max, -1 };
 	if (p_bvh.tris.empty() || p_bvh.nodes.empty()) {
 		return false;
 	}
-	BvhTraverseState st;
-	st.inv = { 1.0f / non_zero(p_ray.dir.x), 1.0f / non_zero(p_ray.dir.y), 1.0f / non_zero(p_ray.dir.z) };
-#if GARDEN_OCC_SSE2
-	st.orig_v = _mm_set_ps(0.0f, p_ray.origin.z, p_ray.origin.y, p_ray.origin.x);
-	st.inv_v = _mm_set_ps(1.0f, st.inv.z, st.inv.y, st.inv.x);
-#endif
+	r_st.sp = 0;
 	float root_enter = 0.0f;
 	const BvhNode *nodes = p_bvh.nodes.data();
-	if (!slab_enter(nodes[0], p_ray, st, r_hit.t, root_enter)) {
+	const BvhTri *tris = p_bvh.tris.data();
+	if (!slab_enter(nodes[0], p_ray, r_st, r_hit.t, root_enter)) {
 		return false;
 	}
 	int32_t cur = 0;
 	while (true) {
 		const BvhNode &node = nodes[cur];
 		if (node.count > 0) {
-			intersect_leaf(p_bvh, node, p_ray, r_hit);
+			intersect_leaf(tris, node, p_ray, r_hit);
 			cur = -1;
 		} else {
-			cur = step_bvh_children(p_bvh, cur, p_ray, st, r_hit.t);
+			cur = step_bvh_children(nodes, cur, p_ray, r_st, r_hit.t);
 		}
-		while (cur < 0 && st.sp > 0) {
-			st.sp--;
-			if (st.stack_enter[st.sp] <= r_hit.t) {
-				cur = st.stack_idx[st.sp];
+		while (cur < 0 && r_st.sp > 0) {
+			r_st.sp--;
+			if (r_st.stack_enter[r_st.sp] <= r_hit.t) {
+				cur = r_st.stack_idx[r_st.sp];
 			}
 		}
 		if (cur < 0) {
@@ -284,6 +298,10 @@ bool intersect_bvh(const FlatBvh &p_bvh, const RaySpec &p_ray, RayHit &r_hit) {
 void init_kernel(const FlatBvh &p_bvh, const OcclusionParams &p_params, ObscuranceKernel &r_k) {
 	r_k.bvh = &p_bvh;
 	r_k.params = p_params;
+	r_k.inv_radius = 1.0f / p_params.radius;
+	r_k.inv_sample_area = 1.0f / (OCC_SAMPLE_AREA * p_params.radius * p_params.radius);
+	r_k.inv_rays_d = 1.0 / static_cast<double>(p_params.rays);
+	r_k.inv_rays_f = 1.0f / static_cast<float>(p_params.rays);
 	r_k.cos_tbl.resize(static_cast<size_t>(p_params.rays));
 	r_k.sin_tbl.resize(static_cast<size_t>(p_params.rays));
 	for (int i = 0; i < p_params.rays; i++) {
@@ -296,13 +314,17 @@ void init_kernel(const FlatBvh &p_bvh, const OcclusionParams &p_params, Obscuran
 float trace_ray(const ObscuranceKernel &p_k, const Vec3f &p_origin, const Vec3f &p_dir) {
 	float transmit = 1.0f, stopped = 0.0f, from = -0.5f * p_k.params.bias;
 	const float radius = p_k.params.radius;
+	const float inv_radius = p_k.inv_radius;
+	const BvhTri *tris = p_k.bvh->tris.data();
+	BvhTraverseState st;
+	init_bvh_traverse_state(p_origin, p_dir, st);
 	for (int layer = 0; layer <= OCC_MAX_ALPHA_LAYERS; layer++) {
 		RayHit hit;
-		if (!intersect_bvh(*p_k.bvh, { p_origin, p_dir, from, radius, p_k.params.bias }, hit)) {
+		if (!intersect_bvh_with_state(*p_k.bvh, { p_origin, p_dir, from, radius, p_k.params.bias }, st, hit)) {
 			return stopped + transmit;
 		}
-		const float open = std::clamp(hit.t / radius, 0.0f, 1.0f);
-		const float opacity = p_k.bvh->tris[static_cast<size_t>(hit.tri)].resolved_opacity;
+		const float open = std::clamp(hit.t * inv_radius, 0.0f, 1.0f);
+		const float opacity = tris[static_cast<size_t>(hit.tri)].resolved_opacity;
 		if (opacity >= 1.0f || layer == OCC_MAX_ALPHA_LAYERS) {
 			return stopped + transmit * open;
 		}
@@ -324,16 +346,18 @@ float sample_point(const ObscuranceKernel &p_k, const Vec3f &p_pos, const Vec3f 
 	hash_point(p_pos, rot, jit);
 	const double cr = std::cos(rot * OCC_TWO_PI), sr = std::sin(rot * OCC_TWO_PI);
 	const int rays = p_k.params.rays;
-	const double inv_rays = 1.0 / static_cast<double>(rays);
+	const double inv_rays = p_k.inv_rays_d;
+	const double *cos_ptr = p_k.cos_tbl.data();
+	const double *sin_ptr = p_k.sin_tbl.data();
 	float open = 0.0f;
 	for (int k = 0; k < rays; k++) {
 		const double u = (static_cast<double>(k) + jit) * inv_rays, r = std::sqrt(u);
-		const double ck = p_k.cos_tbl[static_cast<size_t>(k)], sk = p_k.sin_tbl[static_cast<size_t>(k)];
+		const double ck = cos_ptr[k], sk = sin_ptr[k];
 		const float x = static_cast<float>(r * (ck * cr - sk * sr)), y = static_cast<float>(r * (sk * cr + ck * sr));
 		const float z = static_cast<float>(std::sqrt(std::max(0.0, 1.0 - u)));
-		open += trace_ray(p_k, origin, (t * x + b * y + n * z).normalized());
+		open += trace_ray(p_k, origin, t * x + b * y + n * z);
 	}
-	return open / static_cast<float>(rays);
+	return open * p_k.inv_rays_f;
 }
 
 void sample_single_triangle(const ObscuranceKernel &p_k, const MeshData &p_mesh, int p_t, float *r_sum6) {
@@ -349,7 +373,7 @@ void sample_single_triangle(const ObscuranceKernel &p_k, const MeshData &p_mesh,
 	if (!(area > 0.0f) || !std::isfinite(area)) {
 		return;
 	}
-	const float raw_samples = std::ceil(area / (OCC_SAMPLE_AREA * p_k.params.radius * p_k.params.radius));
+	const float raw_samples = std::ceil(area * p_k.inv_sample_area);
 	const int n = static_cast<int>(std::clamp(raw_samples, 1.0f, static_cast<float>(OCC_MAX_TRIANGLE_SAMPLES)));
 	const Vec3f n0 = p_mesh.normals[static_cast<size_t>(i0)], n1 = p_mesh.normals[static_cast<size_t>(i1)], n2 = p_mesh.normals[static_cast<size_t>(i2)];
 	if (n == 1) {
@@ -360,9 +384,10 @@ void sample_single_triangle(const ObscuranceKernel &p_k, const MeshData &p_mesh,
 		r_sum6[3] = r_sum6[4] = r_sum6[5] = w3;
 		return;
 	}
-	const float w = area / static_cast<float>(n);
+	const float inv_n = 1.0f / static_cast<float>(n);
+	const float w = area * inv_n;
 	for (int k = 0; k < n; k++) {
-		const float root = std::sqrt((static_cast<float>(k) + 0.5f) / static_cast<float>(n));
+		const float root = std::sqrt((static_cast<float>(k) + 0.5f) * inv_n);
 		const float raw_v = 0.5f + static_cast<float>(k) * 0.618034f;
 		const float v = raw_v - std::floor(raw_v);
 		const float b1 = root * (1.0f - v), b2 = root * v, b0 = 1.0f - b1 - b2;
@@ -400,33 +425,46 @@ void bake_mesh_openness(const ObscuranceKernel &p_k, const MeshData &p_mesh, boo
 		return;
 	}
 	const int tri_count = static_cast<int>(p_mesh.indices.size()) / 3;
-	std::vector<float> sums(static_cast<size_t>(tri_count) * 6, 0.0f);
 	const int chunks = (tri_count + OCC_TRI_CHUNK_SIZE - 1) / OCC_TRI_CHUNK_SIZE;
+	std::vector<double> value(static_cast<size_t>(vcount), 0.0), weight(static_cast<size_t>(vcount), 0.0);
 	if (p_allow_parallel && p_k.params.parallel && tri_count >= OCC_PARALLEL_TRI_THRESHOLD && can_use_worker_pool(chunks)) {
+		std::vector<float> sums(static_cast<size_t>(tri_count) * 6, 0.0f);
 		TriChunkCtx ctx{ &p_k, &p_mesh, sums.data(), tri_count };
 		WorkerThreadPool *wtp = WorkerThreadPool::get_singleton();
 		WorkerThreadPool::GroupID gid = wtp->add_native_group_task(&eval_tri_chunk_cb, &ctx, chunks, -1, true, "GardenVertexOcc");
 		wtp->wait_for_group_task_completion(gid);
+		for (int t = 0; t < tri_count; t++) {
+			const int32_t i0 = p_mesh.indices[static_cast<size_t>(t) * 3 + 0];
+			const int32_t i1 = p_mesh.indices[static_cast<size_t>(t) * 3 + 1];
+			const int32_t i2 = p_mesh.indices[static_cast<size_t>(t) * 3 + 2];
+			if (i0 < 0 || i1 < 0 || i2 < 0 || i0 >= vcount || i1 >= vcount || i2 >= vcount) {
+				continue;
+			}
+			const float *s = sums.data() + static_cast<size_t>(t) * 6;
+			value[static_cast<size_t>(i0)] += s[0];
+			value[static_cast<size_t>(i1)] += s[1];
+			value[static_cast<size_t>(i2)] += s[2];
+			weight[static_cast<size_t>(i0)] += s[3];
+			weight[static_cast<size_t>(i1)] += s[4];
+			weight[static_cast<size_t>(i2)] += s[5];
+		}
 	} else {
 		for (int t = 0; t < tri_count; t++) {
-			sample_single_triangle(p_k, p_mesh, t, sums.data() + static_cast<size_t>(t) * 6);
+			float s[6] = {};
+			sample_single_triangle(p_k, p_mesh, t, s);
+			const int32_t i0 = p_mesh.indices[static_cast<size_t>(t) * 3 + 0];
+			const int32_t i1 = p_mesh.indices[static_cast<size_t>(t) * 3 + 1];
+			const int32_t i2 = p_mesh.indices[static_cast<size_t>(t) * 3 + 2];
+			if (i0 < 0 || i1 < 0 || i2 < 0 || i0 >= vcount || i1 >= vcount || i2 >= vcount) {
+				continue;
+			}
+			value[static_cast<size_t>(i0)] += s[0];
+			value[static_cast<size_t>(i1)] += s[1];
+			value[static_cast<size_t>(i2)] += s[2];
+			weight[static_cast<size_t>(i0)] += s[3];
+			weight[static_cast<size_t>(i1)] += s[4];
+			weight[static_cast<size_t>(i2)] += s[5];
 		}
-	}
-	std::vector<double> value(static_cast<size_t>(vcount), 0.0), weight(static_cast<size_t>(vcount), 0.0);
-	for (int t = 0; t < tri_count; t++) {
-		const int32_t i0 = p_mesh.indices[static_cast<size_t>(t) * 3 + 0];
-		const int32_t i1 = p_mesh.indices[static_cast<size_t>(t) * 3 + 1];
-		const int32_t i2 = p_mesh.indices[static_cast<size_t>(t) * 3 + 2];
-		if (i0 < 0 || i1 < 0 || i2 < 0 || i0 >= vcount || i1 >= vcount || i2 >= vcount) {
-			continue;
-		}
-		const float *s = sums.data() + static_cast<size_t>(t) * 6;
-		value[static_cast<size_t>(i0)] += s[0];
-		value[static_cast<size_t>(i1)] += s[1];
-		value[static_cast<size_t>(i2)] += s[2];
-		weight[static_cast<size_t>(i0)] += s[3];
-		weight[static_cast<size_t>(i1)] += s[4];
-		weight[static_cast<size_t>(i2)] += s[5];
 	}
 	for (int i = 0; i < vcount; i++) {
 		const size_t idx = static_cast<size_t>(i);
@@ -455,6 +493,11 @@ void append_mesh_occluders(const MeshData &p_mesh, BvhBuildState &r_st) {
 	}
 	const int vcount = static_cast<int>(p_mesh.positions.size()), tri_count = static_cast<int>(p_mesh.indices.size()) / 3;
 	const bool has_tf = static_cast<int>(p_mesh.tri_flags.size()) >= tri_count, has_to = static_cast<int>(p_mesh.tri_opacity.size()) >= tri_count;
+	const size_t cap = r_st.src_tris.size() + static_cast<size_t>(tri_count);
+	r_st.src_tris.reserve(cap);
+	r_st.tri_min.reserve(cap);
+	r_st.tri_max.reserve(cap);
+	r_st.centroids.reserve(cap);
 	for (int t = 0; t < tri_count; t++) {
 		const int32_t i0 = p_mesh.indices[static_cast<size_t>(t) * 3 + 0], i1 = p_mesh.indices[static_cast<size_t>(t) * 3 + 1], i2 = p_mesh.indices[static_cast<size_t>(t) * 3 + 2];
 		if (i0 < 0 || i1 < 0 || i2 < 0 || i0 >= vcount || i1 >= vcount || i2 >= vcount) {
