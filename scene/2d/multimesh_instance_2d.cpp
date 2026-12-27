@@ -218,13 +218,13 @@ void MultiMeshInstance2D::navmesh_parse_source_geometry(const Ref<NavigationPoly
 
 		for (const PathD &mesh_path : mesh_path_solution) {
 			Vector<Vector2> shape_outline;
-
-			for (const PointD &mesh_path_point : mesh_path) {
-				shape_outline.push_back(Point2(static_cast<real_t>(mesh_path_point.x), static_cast<real_t>(mesh_path_point.y)));
-			}
-
-			for (int j = 0; j < shape_outline.size(); j++) {
-				shape_outline.write[j] = multimesh_instance_mesh_instance_xform.xform(shape_outline[j]);
+			if (!mesh_path.empty()) {
+				shape_outline.resize(mesh_path.size());
+				Vector2 *outline_ptr = shape_outline.ptrw();
+				int j = 0;
+				for (const PointD &mesh_path_point : mesh_path) {
+					outline_ptr[j++] = multimesh_instance_mesh_instance_xform.xform(Point2(static_cast<real_t>(mesh_path_point.x), static_cast<real_t>(mesh_path_point.y)));
+				}
 			}
 			p_source_geometry_data->add_obstruction_outline(shape_outline);
 		}
