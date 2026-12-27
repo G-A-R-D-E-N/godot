@@ -343,10 +343,7 @@ public:
 		int32_t parent_array_index = -1;
 		int32_t visibility_index = -1;
 		StaticShadowState static_shadow;
-		// Mirror of FLAG_VISIBILITY_DEPENDENCY_MASK written only during main-thread setup
-		// and barrier-separated _visibility_cull so _scene_cull workers can read parent
-		// visibility state without racing against concurrent writes to parent InstanceData::flags.
-		uint8_t visibility_dependency_flags = 0;
+		uint8_t visibility_dependency_flags = 0; // Mirror of FLAG_VISIBILITY_DEPENDENCY_MASK for thread-safe parent reads.
 
 		_FORCE_INLINE_ void sync_visibility_dependency_flags() {
 			visibility_dependency_flags = uint8_t((flags & FLAG_VISIBILITY_DEPENDENCY_MASK) >> FLAG_VISIBILITY_DEPENDENCY_SHIFT);
