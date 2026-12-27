@@ -105,6 +105,7 @@ public:
 	void set_collision_disabled(bool p_disabled);
 
 	void destroy();
+	void detach_bodies();
 
 	virtual void rebuild() {}
 };

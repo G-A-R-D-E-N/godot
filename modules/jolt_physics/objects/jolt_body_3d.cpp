@@ -401,6 +401,15 @@ void JoltBody3D::_destroy_joint_constraints() {
 	}
 }
 
+void JoltBody3D::_detach_joints() {
+	LocalVector<JoltJoint3D *> joints_to_detach = joints;
+	joints.clear();
+
+	for (JoltJoint3D *joint : joints_to_detach) {
+		joint->detach_bodies();
+	}
+}
+
 void JoltBody3D::_clear_areas() {
 	if (!in_space()) {
 		return;
@@ -511,6 +520,8 @@ JoltBody3D::JoltBody3D() :
 }
 
 JoltBody3D::~JoltBody3D() {
+	_detach_joints();
+
 	if (direct_state != nullptr) {
 		memdelete(direct_state);
 		direct_state = nullptr;
@@ -1068,9 +1079,9 @@ void JoltBody3D::add_joint(JoltJoint3D *p_joint) {
 }
 
 void JoltBody3D::remove_joint(JoltJoint3D *p_joint) {
-	joints.erase(p_joint);
-
-	_joints_changed();
+	if (joints.erase(p_joint)) {
+		_joints_changed();
+	}
 }
 
 void JoltBody3D::call_queries() {
