@@ -33,6 +33,7 @@
 #include "core/config/project_settings.h"
 #include "core/io/config_file.h"
 #include "core/os/os.h"
+#include "core/string/string_builder.h"
 #include "editor/debugger/editor_debugger_node.h"
 #include "editor/editor_node.h"
 #include "editor/run/run_instances_dialog.h"
@@ -61,21 +62,24 @@ Error EditorRun::run(const String &p_scene, const String &p_write_movie, const V
 		args.push_back(resource_path.replace(" ", "%20"));
 	}
 
-	const String debug_uri = EditorDebuggerNode::get_singleton()->get_server_uri();
+	EditorDebuggerNode *debugger = EditorDebuggerNode::get_singleton();
+	const String debug_uri = debugger->get_server_uri();
 	if (debug_uri.size()) {
 		args.push_back("--remote-debug");
 		args.push_back(debug_uri);
 	}
 
+	OS *os = OS::get_singleton();
 	args.push_back("--editor-pid");
-	args.push_back(itos(OS::get_singleton()->get_process_id()));
+	args.push_back(itos(os->get_process_id()));
 
-	bool debug_collisions = EditorSettings::get_singleton()->get_project_metadata("debug_options", "run_debug_collisions", false);
-	bool debug_paths = EditorSettings::get_singleton()->get_project_metadata("debug_options", "run_debug_paths", false);
-	bool debug_navigation = EditorSettings::get_singleton()->get_project_metadata("debug_options", "run_debug_navigation", false);
-	bool debug_avoidance = EditorSettings::get_singleton()->get_project_metadata("debug_options", "run_debug_avoidance", false);
-	bool debug_canvas_redraw = EditorSettings::get_singleton()->get_project_metadata("debug_options", "run_debug_canvas_redraw", false);
-	bool debug_mute_audio = EditorDebuggerNode::get_singleton()->get_debug_mute_audio();
+	EditorSettings *ed_settings = EditorSettings::get_singleton();
+	bool debug_collisions = ed_settings->get_project_metadata("debug_options", "run_debug_collisions", false);
+	bool debug_paths = ed_settings->get_project_metadata("debug_options", "run_debug_paths", false);
+	bool debug_navigation = ed_settings->get_project_metadata("debug_options", "run_debug_navigation", false);
+	bool debug_avoidance = ed_settings->get_project_metadata("debug_options", "run_debug_avoidance", false);
+	bool debug_canvas_redraw = ed_settings->get_project_metadata("debug_options", "run_debug_canvas_redraw", false);
+	bool debug_mute_audio = debugger->get_debug_mute_audio();
 
 	if (debug_collisions) {
 		args.push_back("--debug-collisions");
@@ -101,7 +105,7 @@ Error EditorRun::run(const String &p_scene, const String &p_write_movie, const V
 		args.push_back("--debug-mute-audio");
 	}
 
-	if (p_write_movie != "") {
+	if (!p_write_movie.is_empty()) {
 		args.push_back("--write-movie");
 		args.push_back(p_write_movie);
 		args.push_back("--fixed-fps");
@@ -130,22 +134,22 @@ Error EditorRun::run(const String &p_scene, const String &p_write_movie, const V
 
 	if (!breakpoints.is_empty()) {
 		args.push_back("--breakpoints");
-		String bpoints;
+		StringBuilder bpoints;
 		for (const List<String>::Element *E = breakpoints.front(); E; E = E->next()) {
-			bpoints += E->get().replace(" ", "%20");
+			bpoints.append(E->get().replace(" ", "%20"));
 			if (E->next()) {
-				bpoints += ",";
+				bpoints.append(",");
 			}
 		}
 
-		args.push_back(bpoints);
+		args.push_back(bpoints.as_string());
 	}
 
-	if (EditorDebuggerNode::get_singleton()->is_skip_breakpoints()) {
+	if (debugger->is_skip_breakpoints()) {
 		args.push_back("--skip-breakpoints");
 	}
 
-	if (EditorDebuggerNode::get_singleton()->is_ignore_error_breaks()) {
+	if (debugger->is_ignore_error_breaks()) {
 		args.push_back("--ignore-error-breaks");
 	}
 
@@ -160,12 +164,19 @@ Error EditorRun::run(const String &p_scene, const String &p_write_movie, const V
 		}
 	}
 
-	String exec = OS::get_singleton()->get_executable_path();
-	int instance_count = RunInstancesDialog::get_singleton()->get_instance_count();
+	String exec = os->get_executable_path();
+	RunInstancesDialog *run_instances_dialog = RunInstancesDialog::get_singleton();
+	int instance_count = run_instances_dialog->get_instance_count();
+	const bool verbose = os->is_stdout_verbose();
 	for (int i = 0; i < instance_count; i++) {
-		List<String> instance_args(args);
-		RunInstancesDialog::get_singleton()->get_argument_list_for_instance(i, instance_args);
-		RunInstancesDialog::get_singleton()->apply_custom_features(i);
+		List<String> instance_args;
+		if (i == instance_count - 1) {
+			instance_args = std::move(args);
+		} else {
+			instance_args = args;
+		}
+		run_instances_dialog->get_argument_list_for_instance(i, instance_args);
+		run_instances_dialog->apply_custom_features(i);
 		if (instance_starting_callback) {
 			instance_starting_callback(i, instance_args);
 		}
@@ -177,7 +188,7 @@ Error EditorRun::run(const String &p_scene, const String &p_write_movie, const V
 		instance_args.push_back(itos(i));
 #endif
 
-		if (OS::get_singleton()->is_stdout_verbose()) {
+		if (verbose) {
 			PackedStringArray output;
 			output.reserve_exact(instance_args.size() + 1);
 			output.append(vformat("Running: %s", exec));
@@ -188,7 +199,7 @@ Error EditorRun::run(const String &p_scene, const String &p_write_movie, const V
 		}
 
 		ProcessID pid = 0;
-		Error err = OS::get_singleton()->create_instance(instance_args, &pid);
+		Error err = os->create_instance(instance_args, &pid);
 		ERR_FAIL_COND_V(err, err);
 		if (pid != 0) {
 			pids.push_back(pid);
@@ -200,7 +211,7 @@ Error EditorRun::run(const String &p_scene, const String &p_write_movie, const V
 		running_scene = p_scene;
 	}
 	// Clear debug features in environment
-	OS::get_singleton()->unset_environment("GODOT_EDITOR_CUSTOM_FEATURES");
+	os->unset_environment("GODOT_EDITOR_CUSTOM_FEATURES");
 	return OK;
 }
 
@@ -222,16 +233,18 @@ bool EditorRun::has_child_process(ProcessID p_pid) const {
 }
 
 void EditorRun::stop_child_process(ProcessID p_pid) {
-	if (has_child_process(p_pid)) {
+	List<ProcessID>::Element *E = pids.find(p_pid);
+	if (E) {
 		OS::get_singleton()->kill(p_pid);
-		pids.erase(p_pid);
+		pids.erase(E);
 	}
 }
 
 void EditorRun::stop() {
 	if (status != STATUS_STOP && pids.size() > 0) {
+		OS *os = OS::get_singleton();
 		for (const ProcessID &E : pids) {
-			OS::get_singleton()->kill(E);
+			os->kill(E);
 		}
 		pids.clear();
 	}
@@ -249,30 +262,31 @@ ProcessID EditorRun::get_current_process() const {
 
 EditorRun::WindowPlacement EditorRun::get_window_placement() {
 	WindowPlacement placement = WindowPlacement();
+	DisplayServer *ds = DisplayServer::get_singleton();
 	placement.screen = EDITOR_GET("run/window_placement/screen");
 	if (placement.screen == -5) {
 		// Same as editor
-		placement.screen = DisplayServer::get_singleton()->window_get_current_screen();
+		placement.screen = ds->window_get_current_screen();
 	} else if (placement.screen == -4) {
 		// Previous monitor (wrap to the other end if needed)
 		placement.screen = Math::wrapi(
-				DisplayServer::get_singleton()->window_get_current_screen() - 1,
+				ds->window_get_current_screen() - 1,
 				0,
-				DisplayServer::get_singleton()->get_screen_count());
+				ds->get_screen_count());
 	} else if (placement.screen == -3) {
 		// Next monitor (wrap to the other end if needed)
 		placement.screen = Math::wrapi(
-				DisplayServer::get_singleton()->window_get_current_screen() + 1,
+				ds->window_get_current_screen() + 1,
 				0,
-				DisplayServer::get_singleton()->get_screen_count());
+				ds->get_screen_count());
 	} else if (placement.screen == -2) {
 		// Primary screen
-		placement.screen = DisplayServer::get_singleton()->get_primary_screen();
+		placement.screen = ds->get_primary_screen();
 	}
 
 	Ref<ConfigFile> cfg_override;
-	cfg_override.instantiate();
 	if (!bool(GLOBAL_GET("application/config/disable_project_settings_override")) && FileAccess::exists("res://override.cfg")) {
+		cfg_override.instantiate();
 		Error err = cfg_override->load("res://override.cfg");
 		if (err != OK) {
 			WARN_PRINT("Found override.cfg but could not load it.");
@@ -280,7 +294,7 @@ EditorRun::WindowPlacement EditorRun::get_window_placement() {
 	}
 
 #define GET_CONFIG_WITH_OVERRIDE(m_section, m_key) \
-	cfg_override->get_value(m_section, m_key, GLOBAL_GET(vformat("%s/%s", m_section, m_key)))
+	(cfg_override.is_valid() ? cfg_override->get_value(m_section, m_key, GLOBAL_GET(m_section "/" m_key)) : GLOBAL_GET(m_section "/" m_key))
 
 	placement.size.x = GET_CONFIG_WITH_OVERRIDE("display", "window/size/viewport_width");
 	placement.size.y = GET_CONFIG_WITH_OVERRIDE("display", "window/size/viewport_height");
@@ -292,11 +306,11 @@ EditorRun::WindowPlacement EditorRun::get_window_placement() {
 		placement.size = desired_size;
 	}
 
-	Rect2 screen_rect = DisplayServer::get_singleton()->screen_get_usable_rect(placement.screen);
+	Rect2 screen_rect = ds->screen_get_usable_rect(placement.screen);
 
 	int window_placement = EDITOR_GET("run/window_placement/rect");
 	if (screen_rect != Rect2()) {
-		if (DisplayServer::get_singleton()->has_feature(DisplayServerEnums::FEATURE_HIDPI)) {
+		if (ds->has_feature(DisplayServerEnums::FEATURE_HIDPI)) {
 			bool hidpi_proj = GET_CONFIG_WITH_OVERRIDE("display", "window/dpi/allow_hidpi");
 			int display_scale = 1;
 

@@ -45,11 +45,18 @@ static bool _property_path_matches(const String &p_property_path, const String &
 		return true;
 	}
 
-	const Vector<String> sections = p_property_path.split("/");
-	for (int i = 0; i < sections.size(); i++) {
-		if (p_filter.is_subsequence_ofn(EditorPropertyNameProcessor::get_singleton()->process_name(sections[i], p_style, p_property_path))) {
+	EditorPropertyNameProcessor *processor = EditorPropertyNameProcessor::get_singleton();
+	int start = 0;
+	while (true) {
+		const int sep = p_property_path.find_char('/', start);
+		const String seg = (sep == -1) ? (start == 0 ? p_property_path : p_property_path.substr(start)) : p_property_path.substr(start, sep - start);
+		if (p_filter.is_subsequence_ofn(processor->process_name(seg, p_style, p_property_path))) {
 			return true;
 		}
+		if (sep == -1) {
+			break;
+		}
+		start = sep + 1;
 	}
 	return false;
 }
@@ -98,19 +105,20 @@ class SectionedInspectorFilter : public Object {
 
 		List<PropertyInfo> pinfo;
 		edited->get_property_list(&pinfo);
+		const String section_prefix = section + "/";
+		const int prefix_len = section_prefix.length();
 		for (PropertyInfo &pi : pinfo) {
-			int sp = pi.name.find_char('/');
-
 			if (pi.name == "resource_path" || pi.name == "resource_name" || pi.name == "resource_local_to_scene" || pi.name.begins_with("script/") || pi.name.begins_with("_global_script")) { //skip resource stuff
 				continue;
 			}
 
+			int sp = pi.name.find_char('/');
 			if (sp == -1) {
 				pi.name = "global/" + pi.name;
 			}
 
-			if (pi.name.begins_with(section + "/")) {
-				pi.name = pi.name.replace_first(section + "/", "");
+			if (pi.name.begins_with(section_prefix)) {
+				pi.name = pi.name.substr(prefix_len);
 				if (!allow_sub && pi.name.contains_char('/')) {
 					continue;
 				}
@@ -147,28 +155,30 @@ void SectionedInspector::_bind_methods() {
 }
 
 void SectionedInspector::_section_selected() {
-	if (!sections->get_selected()) {
+	TreeItem *selected = sections->get_selected();
+	if (!selected) {
 		return;
 	}
 
-	selected_category = sections->get_selected()->get_metadata(0);
-	filter->set_section(selected_category, sections->get_selected()->get_first_child() == nullptr);
+	selected_category = selected->get_metadata(0);
+	filter->set_section(selected_category, selected->get_first_child() == nullptr);
 	inspector->set_property_prefix(selected_category + "/");
 	inspector->set_scroll_offset(0);
 	emit_signal(SNAME("category_changed"), selected_category);
 }
 
 void SectionedInspector::set_current_section(const String &p_section) {
-	if (section_map.has(p_section)) {
-		TreeItem *item = section_map[p_section];
+	if (TreeItem **item_ptr = section_map.getptr(p_section)) {
+		TreeItem *item = *item_ptr;
 		item->select(0);
 		sections->scroll_to_item(item);
 	}
 }
 
 String SectionedInspector::get_current_section() const {
-	if (sections->get_selected()) {
-		return sections->get_selected()->get_metadata(0);
+	TreeItem *selected = sections->get_selected();
+	if (selected) {
+		return selected->get_metadata(0);
 	} else {
 		return "";
 	}
@@ -242,14 +252,17 @@ void SectionedInspector::update_category_list() {
 		filter_text = search_box->get_text();
 	}
 
+	const bool has_filter = !filter_text.is_empty();
 	const EditorPropertyNameProcessor::Style name_style = EditorPropertyNameProcessor::get_settings_style();
 	const EditorPropertyNameProcessor::Style tooltip_style = EditorPropertyNameProcessor::get_tooltip_style(name_style);
+	EditorPropertyNameProcessor *processor = EditorPropertyNameProcessor::get_singleton();
+	const Ref<Font> bold_font = get_theme_font(SNAME("bold"), EditorStringName(EditorFonts));
 
 	for (PropertyInfo &pi : pinfo) {
 		if (pi.usage & PROPERTY_USAGE_CATEGORY) {
 			continue;
 		} else if (!(pi.usage & PROPERTY_USAGE_EDITOR) ||
-				(filter_text.is_empty() && restrict_to_basic && !(pi.usage & PROPERTY_USAGE_EDITOR_BASIC_SETTING))) {
+				(!has_filter && restrict_to_basic && !(pi.usage & PROPERTY_USAGE_EDITOR_BASIC_SETTING))) {
 			continue;
 		}
 
@@ -257,37 +270,46 @@ void SectionedInspector::update_category_list() {
 			continue;
 		}
 
-		if (!filter_text.is_empty() && !_property_path_matches(pi.name, filter_text, name_style)) {
+		if (has_filter && !_property_path_matches(pi.name, filter_text, name_style)) {
 			continue;
 		}
 
 		int sp = pi.name.find_char('/');
 		if (sp == -1) {
 			pi.name = "global/" + pi.name;
+			sp = 6;
 		}
 
-		Vector<String> sectionarr = pi.name.split("/");
-		String metasection;
+		String section_parts[2];
+		section_parts[0] = pi.name.substr(0, sp);
+		int sc = 1;
+		const int sp2 = pi.name.find_char('/', sp + 1);
+		if (sp2 != -1) {
+			section_parts[1] = pi.name.substr(sp + 1, sp2 - sp - 1);
+			sc = 2;
+		}
 
-		int sc = MIN(2, sectionarr.size() - 1);
+		String metasection;
+		TreeItem *parent = root;
 
 		for (int i = 0; i < sc; i++) {
-			TreeItem *parent = section_map[metasection];
-			//parent->set_custom_bg_color(0, get_theme_color(SNAME("prop_subsection"), EditorStringName(Editor)));
-			parent->set_custom_font(0, get_theme_font(SNAME("bold"), EditorStringName(EditorFonts)));
+			parent->set_custom_font(0, bold_font);
 
 			if (i > 0) {
-				metasection += "/" + sectionarr[i];
+				metasection += "/" + section_parts[i];
 			} else {
-				metasection = sectionarr[i];
+				metasection = section_parts[i];
 			}
 
-			if (!section_map.has(metasection)) {
-				TreeItem *ms = sections->create_item(parent);
-				section_map[metasection] = ms;
+			TreeItem *ms = nullptr;
+			if (TreeItem **existing = section_map.getptr(metasection)) {
+				ms = *existing;
+			} else {
+				ms = sections->create_item(parent);
+				section_map.insert(metasection, ms);
 
-				const String text = EditorPropertyNameProcessor::get_singleton()->process_name(sectionarr[i], name_style, pi.name);
-				const String tooltip = EditorPropertyNameProcessor::get_singleton()->process_name(sectionarr[i], tooltip_style, pi.name);
+				const String text = processor->process_name(section_parts[i], name_style, pi.name);
+				const String tooltip = processor->process_name(section_parts[i], tooltip_style, pi.name);
 
 				ms->set_text(0, text);
 				ms->set_tooltip_text(0, tooltip);
@@ -296,14 +318,14 @@ void SectionedInspector::update_category_list() {
 			}
 
 			if (i == sc - 1) {
-				//if it has children, make selectable
-				section_map[metasection]->set_selectable(0, true);
+				ms->set_selectable(0, true);
 			}
+			parent = ms;
 		}
 	}
 
-	if (section_map.has(selected_category)) {
-		section_map[selected_category]->select(0);
+	if (TreeItem **selected = section_map.getptr(selected_category)) {
+		(*selected)->select(0);
 	}
 
 	inspector->update_tree();

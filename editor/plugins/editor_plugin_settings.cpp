@@ -36,6 +36,7 @@
 #include "core/io/dir_access.h"
 #include "core/io/file_access.h"
 #include "core/object/callable_mp.h"
+#include "core/string/string_builder.h"
 #include "editor/editor_node.h"
 #include "editor/editor_string_names.h"
 #include "editor/themes/editor_scale.h"
@@ -76,64 +77,73 @@ void EditorPluginSettings::update_plugins() {
 	Vector<String> plugins = _get_plugins("res://addons");
 	plugins.sort();
 
-	for (int i = 0; i < plugins.size(); i++) {
+	if (!plugins.is_empty()) {
+		EditorNode *editor_node = EditorNode::get_singleton();
+		const Color disabled_color = get_theme_color(SNAME("font_disabled_color"), EditorStringName(Editor));
+		const Ref<Font> source_font = get_theme_font(SNAME("source"), EditorStringName(EditorFonts));
+		const Ref<Texture2D> edit_icon = get_editor_theme_icon(SNAME("Edit"));
+		const String tooltip_fmt = TTR("Name: %s\nPath: %s\nMain Script: %s\n\n%s");
 		Ref<ConfigFile> cfg;
 		cfg.instantiate();
-		const String &path = plugins[i];
 
-		Error err = cfg->load(path);
+		for (int i = 0; i < plugins.size(); i++) {
+			cfg->clear();
+			const String &path = plugins[i];
 
-		if (err != OK) {
-			WARN_PRINT("Can't load plugin config at: " + path);
-		} else {
-			Vector<String> missing_keys;
-			for (const String required_key : { "name", "author", "version", "description", "script" }) {
-				if (!cfg->has_section_key("plugin", required_key)) {
-					missing_keys.append("\"plugin/" + required_key + "\"");
-				}
-			}
+			Error err = cfg->load(path);
 
-			if (!missing_keys.is_empty()) {
-				WARN_PRINT(vformat("Plugin config at \"%s\" is missing the following keys: %s", path, String(",").join(missing_keys)));
+			if (err != OK) {
+				WARN_PRINT("Can't load plugin config at: " + path);
 			} else {
-				String name = cfg->get_value("plugin", "name");
-				String author = cfg->get_value("plugin", "author");
-				String version = cfg->get_value("plugin", "version");
-				String description = cfg->get_value("plugin", "description");
-				String scr = cfg->get_value("plugin", "script");
-
-				bool is_enabled = EditorNode::get_singleton()->is_addon_plugin_enabled(path);
-				Color disabled_color = get_theme_color(SNAME("font_disabled_color"), EditorStringName(Editor));
-
-				const PackedInt32Array boundaries = TS->string_get_word_breaks(description, "", 80);
-				String wrapped_description;
-
-				for (int j = 0; j < boundaries.size(); j += 2) {
-					const int start = boundaries[j];
-					const int end = boundaries[j + 1];
-					wrapped_description += "\n" + description.substr(start, end - start).rstrip("\n");
+				Vector<String> missing_keys;
+				for (const char *required_key : { "name", "author", "version", "description", "script" }) {
+					if (!cfg->has_section_key("plugin", required_key)) {
+						missing_keys.append(String("\"plugin/") + required_key + "\"");
+					}
 				}
 
-				TreeItem *item = plugin_list->create_item(root);
-				item->set_text(COLUMN_NAME, name);
-				item->set_auto_translate_mode(COLUMN_NAME, AUTO_TRANSLATE_MODE_DISABLED);
-				if (!is_enabled) {
-					item->set_custom_color(COLUMN_NAME, disabled_color);
+				if (!missing_keys.is_empty()) {
+					WARN_PRINT(vformat("Plugin config at \"%s\" is missing the following keys: %s", path, String(",").join(missing_keys)));
+				} else {
+					String name = cfg->get_value("plugin", "name");
+					String author = cfg->get_value("plugin", "author");
+					String version = cfg->get_value("plugin", "version");
+					String description = cfg->get_value("plugin", "description");
+					String scr = cfg->get_value("plugin", "script");
+
+					bool is_enabled = editor_node->is_addon_plugin_enabled(path);
+
+					const PackedInt32Array boundaries = TS->string_get_word_breaks(description, "", 80);
+					StringBuilder wrapped_description;
+
+					for (int j = 0; j < boundaries.size(); j += 2) {
+						const int start = boundaries[j];
+						const int end = boundaries[j + 1];
+						wrapped_description.append("\n");
+						wrapped_description.append(description.substr(start, end - start).rstrip("\n"));
+					}
+
+					TreeItem *item = plugin_list->create_item(root);
+					item->set_text(COLUMN_NAME, name);
+					item->set_auto_translate_mode(COLUMN_NAME, AUTO_TRANSLATE_MODE_DISABLED);
+					if (!is_enabled) {
+						item->set_custom_color(COLUMN_NAME, disabled_color);
+					}
+					item->set_tooltip_text(COLUMN_NAME, vformat(tooltip_fmt, name, path, scr, wrapped_description.as_string()));
+					item->set_metadata(COLUMN_NAME, path);
+					item->set_text(COLUMN_VERSION, version);
+					item->set_auto_translate_mode(COLUMN_VERSION, AUTO_TRANSLATE_MODE_DISABLED);
+					item->set_custom_font(COLUMN_VERSION, source_font);
+					item->set_metadata(COLUMN_VERSION, scr);
+					item->set_text(COLUMN_AUTHOR, author);
+					item->set_auto_translate_mode(COLUMN_AUTHOR, AUTO_TRANSLATE_MODE_DISABLED);
+					item->set_metadata(COLUMN_AUTHOR, description);
+					item->set_cell_mode(COLUMN_STATUS, TreeItem::CELL_MODE_CHECK);
+					item->set_text(COLUMN_STATUS, TTRC("On"));
+					item->set_checked(COLUMN_STATUS, is_enabled);
+					item->set_editable(COLUMN_STATUS, true);
+					item->add_button(COLUMN_EDIT, edit_icon, BUTTON_PLUGIN_EDIT, false, TTRC("Edit Plugin"));
 				}
-				item->set_tooltip_text(COLUMN_NAME, vformat(TTR("Name: %s\nPath: %s\nMain Script: %s\n\n%s"), name, path, scr, wrapped_description));
-				item->set_metadata(COLUMN_NAME, path);
-				item->set_text(COLUMN_VERSION, version);
-				item->set_auto_translate_mode(COLUMN_VERSION, AUTO_TRANSLATE_MODE_DISABLED);
-				item->set_custom_font(COLUMN_VERSION, get_theme_font("source", EditorStringName(EditorFonts)));
-				item->set_metadata(COLUMN_VERSION, scr);
-				item->set_text(COLUMN_AUTHOR, author);
-				item->set_auto_translate_mode(COLUMN_AUTHOR, AUTO_TRANSLATE_MODE_DISABLED);
-				item->set_metadata(COLUMN_AUTHOR, description);
-				item->set_cell_mode(COLUMN_STATUS, TreeItem::CELL_MODE_CHECK);
-				item->set_text(COLUMN_STATUS, TTRC("On"));
-				item->set_checked(COLUMN_STATUS, is_enabled);
-				item->set_editable(COLUMN_STATUS, true);
-				item->add_button(COLUMN_EDIT, get_editor_theme_icon(SNAME("Edit")), BUTTON_PLUGIN_EDIT, false, TTRC("Edit Plugin"));
 			}
 		}
 	}
@@ -151,9 +161,10 @@ void EditorPluginSettings::_plugin_activity_changed() {
 	bool checked = ti->is_checked(COLUMN_STATUS);
 	String name = ti->get_metadata(COLUMN_NAME);
 
-	EditorNode::get_singleton()->set_addon_plugin_enabled(name, checked, true);
+	EditorNode *editor_node = EditorNode::get_singleton();
+	editor_node->set_addon_plugin_enabled(name, checked, true);
 
-	bool is_enabled = EditorNode::get_singleton()->is_addon_plugin_enabled(name);
+	bool is_enabled = editor_node->is_addon_plugin_enabled(name);
 
 	if (is_enabled != checked) {
 		updating = true;
@@ -189,14 +200,13 @@ void EditorPluginSettings::_cell_button_pressed(Object *p_item, int p_column, in
 	}
 }
 
-Vector<String> EditorPluginSettings::_get_plugins(const String &p_dir) {
+static void _collect_plugins(const String &p_dir, Vector<String> &r_plugins) {
 	Ref<DirAccess> da = DirAccess::create(DirAccess::ACCESS_RESOURCES);
 	Error err = da->change_dir(p_dir);
 	if (err != OK) {
-		return Vector<String>();
+		return;
 	}
 
-	Vector<String> plugins;
 	da->list_dir_begin();
 	for (String path = da->get_next(); !path.is_empty(); path = da->get_next()) {
 		if (path[0] == '.' || !da->current_is_dir()) {
@@ -206,13 +216,18 @@ Vector<String> EditorPluginSettings::_get_plugins(const String &p_dir) {
 		const String full_path = p_dir.path_join(path);
 		const String plugin_config = full_path.path_join("plugin.cfg");
 		if (FileAccess::exists(plugin_config)) {
-			plugins.push_back(plugin_config);
+			r_plugins.push_back(plugin_config);
 		} else {
-			plugins.append_array(_get_plugins(full_path));
+			_collect_plugins(full_path, r_plugins);
 		}
 	}
 
 	da->list_dir_end();
+}
+
+Vector<String> EditorPluginSettings::_get_plugins(const String &p_dir) {
+	Vector<String> plugins;
+	_collect_plugins(p_dir, plugins);
 	return plugins;
 }
 
