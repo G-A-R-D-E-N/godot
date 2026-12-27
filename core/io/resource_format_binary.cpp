@@ -823,7 +823,7 @@ Error ResourceLoaderBinary::load() {
 #endif
 
 		if (progress) {
-			*progress = (i + 1) / float(internal_resources.size());
+			ResourceLoader::report_load_progress(progress, (i + 1) / float(internal_resources.size()));
 		}
 
 		resource_cache.push_back(res);
