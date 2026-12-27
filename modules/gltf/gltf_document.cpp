@@ -603,11 +603,14 @@ Error GLTFDocument::_parse_nodes(Ref<GLTFState> p_state) {
 		if (const Variant *ch_v = n.getptr("children")) {
 			const Array children = *ch_v;
 			const int child_count = children.size();
-			const int64_t prev_size = node->children.size();
-			node->children.resize_uninitialized(prev_size + child_count);
-			GLTFNodeIndex *children_w = node->children.ptrw();
-			for (int j = 0; j < child_count; j++) {
-				children_w[prev_size + j] = children[j];
+			if (child_count > 0) {
+				const int64_t prev_size = node->children.size();
+				const Error resize_err = node->children.resize_uninitialized(prev_size + child_count);
+				ERR_FAIL_COND_V(resize_err != OK, resize_err);
+				GLTFNodeIndex *children_w = node->children.ptrw();
+				for (int j = 0; j < child_count; j++) {
+					children_w[prev_size + j] = children[j];
+				}
 			}
 		}
 

@@ -439,9 +439,11 @@ bool CodeHighlighter::has_keyword_color(const String &p_keyword) const {
 }
 
 Color CodeHighlighter::get_keyword_color(const String &p_keyword) const {
-	const Variant *v = keywords.getptr(p_keyword);
-	ERR_FAIL_NULL_V(v, Color());
-	return *v;
+	if (const Variant *v = keywords.getptr(p_keyword)) {
+		return *v;
+	}
+	ERR_FAIL_COND_V(!keywords.has(p_keyword), Color());
+	return Color();
 }
 
 void CodeHighlighter::set_keyword_colors(const Dictionary p_keywords) {
@@ -473,9 +475,11 @@ bool CodeHighlighter::has_member_keyword_color(const String &p_member_keyword) c
 }
 
 Color CodeHighlighter::get_member_keyword_color(const String &p_member_keyword) const {
-	const Variant *v = member_keywords.getptr(p_member_keyword);
-	ERR_FAIL_NULL_V(v, Color());
-	return *v;
+	if (const Variant *v = member_keywords.getptr(p_member_keyword)) {
+		return *v;
+	}
+	ERR_FAIL_COND_V(!member_keywords.has(p_member_keyword), Color());
+	return Color();
 }
 
 void CodeHighlighter::set_member_keyword_colors(const Dictionary &p_member_keywords) {

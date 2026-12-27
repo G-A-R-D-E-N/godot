@@ -168,7 +168,8 @@ Error GLTFSkin::from_dictionary(const Dictionary &dict) {
 	ERR_FAIL_NULL_V(joints_orig_v, ERR_INVALID_DATA);
 	Array joints_original_array = *joints_orig_v;
 	const int joints_orig_size = joints_original_array.size();
-	joints_original.resize_uninitialized(joints_orig_size);
+	Error resize_err = joints_original.resize_uninitialized(joints_orig_size);
+	ERR_FAIL_COND_V(resize_err != OK, resize_err);
 	GLTFNodeIndex *joints_orig_w = joints_original.ptrw();
 	for (int i = 0; i < joints_orig_size; ++i) {
 		joints_orig_w[i] = joints_original_array[i];
@@ -187,7 +188,8 @@ Error GLTFSkin::from_dictionary(const Dictionary &dict) {
 	ERR_FAIL_NULL_V(joints_v, ERR_INVALID_DATA);
 	Array joints_array = *joints_v;
 	const int joints_size = joints_array.size();
-	joints.resize_uninitialized(joints_size);
+	resize_err = joints.resize_uninitialized(joints_size);
+	ERR_FAIL_COND_V(resize_err != OK, resize_err);
 	GLTFNodeIndex *joints_w = joints.ptrw();
 	for (int i = 0; i < joints_size; ++i) {
 		joints_w[i] = joints_array[i];
@@ -197,7 +199,8 @@ Error GLTFSkin::from_dictionary(const Dictionary &dict) {
 	ERR_FAIL_NULL_V(non_joints_v, ERR_INVALID_DATA);
 	Array non_joints_array = *non_joints_v;
 	const int non_joints_size = non_joints_array.size();
-	non_joints.resize_uninitialized(non_joints_size);
+	resize_err = non_joints.resize_uninitialized(non_joints_size);
+	ERR_FAIL_COND_V(resize_err != OK, resize_err);
 	GLTFNodeIndex *non_joints_w = non_joints.ptrw();
 	for (int i = 0; i < non_joints_size; ++i) {
 		non_joints_w[i] = non_joints_array[i];
@@ -207,7 +210,8 @@ Error GLTFSkin::from_dictionary(const Dictionary &dict) {
 	ERR_FAIL_NULL_V(roots_v, ERR_INVALID_DATA);
 	Array roots_array = *roots_v;
 	const int roots_size = roots_array.size();
-	roots.resize_uninitialized(roots_size);
+	resize_err = roots.resize_uninitialized(roots_size);
+	ERR_FAIL_COND_V(resize_err != OK, resize_err);
 	GLTFNodeIndex *roots_w = roots.ptrw();
 	for (int i = 0; i < roots_size; ++i) {
 		roots_w[i] = roots_array[i];

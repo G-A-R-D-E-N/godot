@@ -394,6 +394,8 @@ Error SceneReplicationInterface::_update_spawn_visibility(int p_peer, const Obje
 	ERR_FAIL_NULL_V(node, ERR_BUG);
 	ERR_FAIL_NULL_V(spawner, ERR_BUG);
 	ERR_FAIL_COND_V(!_has_authority(spawner), ERR_BUG);
+	tnode = tracked_nodes.getptr(p_oid);
+	ERR_FAIL_NULL_V(tnode, ERR_BUG);
 	const HashSet<ObjectID> synchronizers(tnode->synchronizers);
 	bool is_visible = true;
 	for (const ObjectID &sid : synchronizers) {
