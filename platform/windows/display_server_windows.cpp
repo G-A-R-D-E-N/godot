@@ -5880,6 +5880,10 @@ LRESULT DisplayServerWindows::WndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARA
 			// to be called immediately in '_process_activate_event' when the window is not yet activated,
 			// as it would reset the currently pressed keys when hiding a window, which is incorrect behavior.
 			windows[window_id].activate_state = GET_WM_ACTIVATE_STATE(wParam, lParam);
+			if (windows[window_id].activate_state == WA_INACTIVE) {
+				windows[window_id].pending_high_surrogate = 0;
+				windows[window_id].surrogate_epoch++;
+			}
 			if (windows[window_id].first_activation_done && (windows[window_id].activate_state == WA_ACTIVE || windows[window_id].activate_state == WA_CLICKACTIVE)) {
 				_process_activate_event(window_id);
 			} else {
@@ -7039,6 +7043,7 @@ LRESULT DisplayServerWindows::WndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARA
 
 			ke.wParam = wParam;
 			ke.lParam = lParam;
+			ke.surrogate_epoch = windows[window_id].surrogate_epoch;
 			key_event_buffer[key_event_pos++] = ke;
 
 		} break;
@@ -7204,6 +7209,9 @@ void DisplayServerWindows::_process_key_events() {
 		WindowData &wd = E->value();
 		switch (ke.uMsg) {
 			case WM_CHAR: {
+				if (ke.surrogate_epoch != wd.surrogate_epoch) {
+					break;
+				}
 				// Extended keys should only be processed as WM_KEYDOWN message.
 				bool prev_is_same_window_key = (i > 0 && key_event_buffer[i - 1].window_id == ke.window_id && key_event_buffer[i - 1].uMsg != WM_CHAR);
 				if (!KeyMappingWindows::is_extended_key(ke.wParam) && !prev_is_same_window_key) {
@@ -7332,7 +7340,7 @@ void DisplayServerWindows::_process_key_events() {
 				k->set_location(location);
 				k->set_key_label(key_label);
 
-				if (i + 1 < key_event_pos && key_event_buffer[i + 1].uMsg == WM_CHAR && key_event_buffer[i + 1].window_id == ke.window_id) {
+				if (i + 1 < key_event_pos && key_event_buffer[i + 1].uMsg == WM_CHAR && key_event_buffer[i + 1].window_id == ke.window_id && key_event_buffer[i + 1].surrogate_epoch == wd.surrogate_epoch) {
 					char32_t unicode = key_event_buffer[i + 1].wParam;
 					char16_t &pending_high_surrogate = wd.pending_high_surrogate;
 					if ((unicode & 0xfffffc00) == 0xd800) {
