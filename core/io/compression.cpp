@@ -193,7 +193,10 @@ int64_t Compression::decompress(uint8_t *p_dst, int64_t p_dst_max_size, const ui
 
 			if (p_dst_max_size < 16) {
 				uint8_t dst[16];
-				fastlz_decompress(p_src, p_src_size, dst, 16);
+				const int decoded = fastlz_decompress(p_src, p_src_size, dst, 16);
+				if (decoded != 16) {
+					return -1;
+				}
 				memcpy(p_dst, dst, p_dst_max_size);
 				ret_size = p_dst_max_size;
 			} else {

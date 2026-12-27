@@ -73,20 +73,16 @@ void NavRegionBuilder3D::_build_step_process_navmesh_data(NavRegionIterationBuil
 	const Vector3 *vertices_ptr = _navmesh_vertices.ptr();
 	const Vector<int> *polygons_ptr = _navmesh_polygons.ptr();
 
-	navmesh_polygons.resize(_navmesh_polygons.size());
+	navmesh_polygons.clear();
+	navmesh_polygons.reserve(_navmesh_polygons.size());
 
 	real_t _new_region_surface_area = 0.0;
 	AABB _new_region_bounds;
 
 	bool first_vertex = true;
 
-	for (uint32_t i = 0; i < navmesh_polygons.size(); i++) {
-		Polygon &polygon = navmesh_polygons[i];
-		polygon.id = i;
-		polygon.owner = region_iteration.ptr();
-		polygon.surface_area = 0.0;
-
-		Vector<int> polygon_indices = polygons_ptr[i];
+	for (int64_t i = 0; i < _navmesh_polygons.size(); i++) {
+		const Vector<int> &polygon_indices = polygons_ptr[i];
 
 		int polygon_size = polygon_indices.size();
 		if (polygon_size < 3) {
@@ -105,11 +101,19 @@ void NavRegionBuilder3D::_build_step_process_navmesh_data(NavRegionIterationBuil
 		}
 
 		if (!polygon_valid) {
-			polygon.surface_area = 0.0;
-			polygon.vertices.clear();
-			ERR_FAIL_COND_MSG(!polygon_valid, "Corrupted navigation mesh set on region. The indices of a polygon are out of range.");
+			navmesh_polygons.clear();
+			region_iteration->surface_area = 0.0;
+			region_iteration->bounds = AABB();
+			performance_data.pm_polygon_count = 0;
+			ERR_FAIL_MSG("Corrupted navigation mesh set on region. The indices of a polygon are out of range.");
 		}
 
+		const uint32_t new_index = navmesh_polygons.size();
+		navmesh_polygons.push_back(Polygon());
+		Polygon &polygon = navmesh_polygons[new_index];
+		polygon.id = new_index;
+		polygon.owner = region_iteration.ptr();
+		polygon.surface_area = 0.0;
 		polygon.vertices.resize(polygon_size);
 
 		for (int j(0); j < polygon_size; j++) {
