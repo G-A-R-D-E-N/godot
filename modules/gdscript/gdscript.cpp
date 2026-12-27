@@ -361,7 +361,8 @@ bool GDScript::has_method(const StringName &p_method) const {
 }
 
 bool GDScript::has_static_method(const StringName &p_method) const {
-	return member_functions.has(p_method) && member_functions[p_method]->is_static();
+	GDScriptFunction *const *fn = member_functions.getptr(p_method);
+	return fn && (*fn)->is_static();
 }
 
 int GDScript::get_script_method_argument_count(const StringName &p_method, bool *r_is_valid) const {
@@ -1711,11 +1712,11 @@ bool GDScriptInstance::get(const StringName &p_name, Variant &r_ret) const {
 }
 
 Variant::Type GDScriptInstance::get_property_type(const StringName &p_name, bool *r_is_valid) const {
-	if (script->member_indices.has(p_name)) {
+	if (const GDScript::MemberInfo *mi = script->member_indices.getptr(p_name)) {
 		if (r_is_valid) {
 			*r_is_valid = true;
 		}
-		return script->member_indices[p_name].property_info.type;
+		return mi->property_info.type;
 	}
 
 	if (r_is_valid) {
@@ -1801,24 +1802,26 @@ void GDScriptInstance::get_property_list(List<PropertyInfo> *r_properties) const
 #endif // DISABLE_DEPRECATED
 
 					for (int i = 0; i < arr.size(); i++) {
-						Dictionary d = arr[i];
-						ERR_CONTINUE(!d.has("name"));
-						ERR_CONTINUE(!d.has("type"));
+						const Dictionary d = arr[i];
+						const Variant *name_v = d.getptr("name");
+						ERR_CONTINUE(!name_v);
+						const Variant *type_v = d.getptr("type");
+						ERR_CONTINUE(!type_v);
 
 						PropertyInfo pinfo;
-						pinfo.name = d["name"];
-						pinfo.type = Variant::Type(d["type"].operator int());
-						if (d.has("hint")) {
-							pinfo.hint = PropertyHint(d["hint"].operator int());
+						pinfo.type = Variant::Type(type_v->operator int());
+						pinfo.name = *name_v;
+						if (const Variant *v = d.getptr("hint")) {
+							pinfo.hint = PropertyHint(v->operator int());
 						}
-						if (d.has("hint_string")) {
-							pinfo.hint_string = d["hint_string"];
+						if (const Variant *v = d.getptr("hint_string")) {
+							pinfo.hint_string = *v;
 						}
-						if (d.has("usage")) {
-							pinfo.usage = d["usage"];
+						if (const Variant *v = d.getptr("usage")) {
+							pinfo.usage = *v;
 						}
-						if (d.has("class_name")) {
-							pinfo.class_name = d["class_name"];
+						if (const Variant *v = d.getptr("class_name")) {
+							pinfo.class_name = *v;
 						}
 
 						ERR_CONTINUE(pinfo.name.is_empty() && (pinfo.usage & PROPERTY_USAGE_STORAGE));
@@ -2103,9 +2106,9 @@ String GDScriptLanguage::get_name() const {
 /* LANGUAGE FUNCTIONS */
 
 void GDScriptLanguage::_add_global(const StringName &p_name, const Variant &p_value) {
-	if (globals.has(p_name)) {
+	if (const int *idx = globals.getptr(p_name)) {
 		//overwrite existing
-		global_array.write[globals[p_name]] = p_value;
+		global_array.write[*idx] = p_value;
 		return;
 	}
 
@@ -2122,11 +2125,13 @@ void GDScriptLanguage::_add_global(const StringName &p_name, const Variant &p_va
 }
 
 void GDScriptLanguage::_remove_global(const StringName &p_name) {
-	if (!globals.has(p_name)) {
+	const int *idx_ptr = globals.getptr(p_name);
+	if (!idx_ptr) {
 		return;
 	}
-	global_array_empty_indexes.push_back(globals[p_name]);
-	global_array.write[globals[p_name]] = Variant::NIL;
+	const int idx = *idx_ptr;
+	global_array_empty_indexes.push_back(idx);
+	global_array.write[idx] = Variant::NIL;
 	globals.erase(p_name);
 }
 
@@ -2139,18 +2144,17 @@ void GDScriptLanguage::add_named_global_constant(const StringName &p_name, const
 }
 
 Variant GDScriptLanguage::get_any_global_constant(const StringName &p_name) {
-	if (named_globals.has(p_name)) {
-		return named_globals[p_name];
+	if (const Variant *val = named_globals.getptr(p_name)) {
+		return *val;
 	}
-	if (globals.has(p_name)) {
-		return _global_array[globals[p_name]];
+	if (const int *idx = globals.getptr(p_name)) {
+		return _global_array[*idx];
 	}
 	ERR_FAIL_V_MSG(Variant(), vformat("Could not find any global constant with name: %s.", p_name));
 }
 
 void GDScriptLanguage::remove_named_global_constant(const StringName &p_name) {
-	ERR_FAIL_COND(!named_globals.has(p_name));
-	named_globals.erase(p_name);
+	ERR_FAIL_COND(!named_globals.erase(p_name));
 }
 
 void GDScriptLanguage::init() {
