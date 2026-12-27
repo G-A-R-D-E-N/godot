@@ -2523,6 +2523,7 @@ void LightStorage::lightmap_initialize(RID p_lightmap) {
 
 void LightStorage::lightmap_free(RID p_rid) {
 	lightmap_set_textures(p_rid, RID(), false);
+	lightmap_set_shadowmask_textures(p_rid, RID());
 	Lightmap *lightmap = lightmap_owner.get_or_null(p_rid);
 	lightmap->dependency.deleted_notify(p_rid);
 	lightmap_owner.free(p_rid);
@@ -2534,26 +2535,41 @@ void LightStorage::lightmap_set_textures(RID p_lightmap, RID p_light, bool p_use
 	Lightmap *lm = lightmap_owner.get_or_null(p_lightmap);
 	ERR_FAIL_NULL(lm);
 
+	TextureStorage::Texture *t = texture_storage->get_texture(p_light);
+	RID default_2d_array = texture_storage->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_WHITE);
+
+	int32_t new_array_index = lm->array_index;
+	if (t && using_lightmap_array && new_array_index < 0) {
+		// Not in array, try to reserve a free paired slot before mutating state.
+		for (int i = 0; i < lightmap_textures.size(); i++) {
+			if (lightmap_textures[i] == default_2d_array && shadowmask_textures[i] == default_2d_array) {
+				new_array_index = i;
+				break;
+			}
+		}
+		ERR_FAIL_COND_MSG(new_array_index < 0, "Maximum amount of lightmaps in use (" + itos(lightmap_textures.size()) + ") has been exceeded, lightmap will not display properly.");
+	}
+
 	lightmap_array_version++;
 
 	//erase lightmap users
 	if (lm->light_texture.is_valid()) {
-		TextureStorage::Texture *t = texture_storage->get_texture(lm->light_texture);
-		if (t) {
-			t->lightmap_users.erase(p_lightmap);
+		TextureStorage::Texture *old_t = texture_storage->get_texture(lm->light_texture);
+		if (old_t) {
+			old_t->lightmap_users.erase(p_lightmap);
 		}
 	}
 
-	TextureStorage::Texture *t = texture_storage->get_texture(p_light);
-	lm->light_texture = p_light;
+	lm->light_texture = t ? p_light : RID();
 	lm->uses_spherical_harmonics = p_uses_spherical_haromics;
 
-	RID default_2d_array = texture_storage->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_WHITE);
 	if (!t) {
 		if (using_lightmap_array) {
 			if (lm->array_index >= 0) {
 				lightmap_textures.write[lm->array_index] = default_2d_array;
-				lm->array_index = -1;
+				if (!lm->shadow_texture.is_valid()) {
+					lm->array_index = -1;
+				}
 			}
 		}
 
@@ -2564,17 +2580,7 @@ void LightStorage::lightmap_set_textures(RID p_lightmap, RID p_light, bool p_use
 	lm->light_texture_size = Vector2i(t->width, t->height);
 
 	if (using_lightmap_array) {
-		if (lm->array_index < 0) {
-			//not in array, try to put in array
-			for (int i = 0; i < lightmap_textures.size(); i++) {
-				if (lightmap_textures[i] == default_2d_array) {
-					lm->array_index = i;
-					break;
-				}
-			}
-		}
-		ERR_FAIL_COND_MSG(lm->array_index < 0, "Maximum amount of lightmaps in use (" + itos(lightmap_textures.size()) + ") has been exceeded, lightmap will not display properly.");
-
+		lm->array_index = new_array_index;
 		lightmap_textures.write[lm->array_index] = t->rd_texture;
 	}
 }
@@ -2596,9 +2602,34 @@ void LightStorage::lightmap_set_probe_capture_data(RID p_lightmap, const PackedV
 	ERR_FAIL_NULL(lm);
 
 	if (p_points.size()) {
-		ERR_FAIL_COND(p_points.size() * 9 != p_point_sh.size());
+		const int64_t point_count = p_points.size();
+		ERR_FAIL_COND(point_count * 9 != p_point_sh.size());
 		ERR_FAIL_COND((p_tetrahedra.size() % 4) != 0);
 		ERR_FAIL_COND((p_bsp_tree.size() % 6) != 0);
+
+		const int64_t tetra_count = p_tetrahedra.size() / 4;
+		for (int64_t i = 0; i < p_tetrahedra.size(); i++) {
+			const int32_t vertex_idx = p_tetrahedra[i];
+			ERR_FAIL_COND_MSG(vertex_idx < 0 || int64_t(vertex_idx) >= point_count, "Lightmap tetrahedron vertex index out of bounds.");
+		}
+
+		static_assert(sizeof(Lightmap::BSP) == 24);
+		const int64_t node_count = p_bsp_tree.size() / 6;
+		const Lightmap::BSP *bsp = reinterpret_cast<const Lightmap::BSP *>(p_bsp_tree.ptr());
+		for (int64_t i = 0; i < node_count; i++) {
+			const int32_t children[2] = { bsp[i].over, bsp[i].under };
+			for (int c = 0; c < 2; c++) {
+				const int32_t child = children[c];
+				if (child >= 0) {
+					ERR_FAIL_COND_MSG(child <= i || child >= node_count, "Lightmap BSP internal child index out of bounds or cyclic.");
+				} else if (child != Lightmap::BSP::EMPTY_LEAF) {
+					const int64_t tetra_idx = -int64_t(child) - 1;
+					ERR_FAIL_COND_MSG(tetra_idx < 0 || tetra_idx >= tetra_count, "Lightmap BSP leaf tetrahedron index out of bounds.");
+				}
+			}
+		}
+	} else {
+		ERR_FAIL_COND_MSG(!p_point_sh.is_empty() || !p_tetrahedra.is_empty() || !p_bsp_tree.is_empty(), "Lightmap probe capture data must be empty when points are empty.");
 	}
 
 	lm->points = p_points;
@@ -2664,18 +2695,29 @@ void LightStorage::lightmap_tap_sh_light(RID p_lightmap, const Vector3 &p_point,
 
 	static_assert(sizeof(Lightmap::BSP) == 24);
 
-	const Lightmap::BSP *bsp = (const Lightmap::BSP *)lm->bsp_tree.ptr();
+	const int64_t node_count = lm->bsp_tree.size() / 6;
+	const int64_t tetra_count = lm->tetrahedra.size() / 4;
+	const int64_t point_count = lm->points.size();
+	if (node_count <= 0 || tetra_count <= 0 || (lm->bsp_tree.size() % 6) != 0 || (lm->tetrahedra.size() % 4) != 0 || point_count * 9 != lm->point_sh.size()) {
+		return;
+	}
+
+	const Lightmap::BSP *bsp = reinterpret_cast<const Lightmap::BSP *>(lm->bsp_tree.ptr());
 	int32_t node = 0;
+	int64_t steps = 0;
 	while (node >= 0) {
+		ERR_FAIL_COND(node >= node_count);
+		ERR_FAIL_COND(steps >= node_count);
+		steps++;
 		if (Plane(bsp[node].plane[0], bsp[node].plane[1], bsp[node].plane[2], bsp[node].plane[3]).is_point_over(p_point)) {
 #ifdef DEBUG_ENABLED
-			ERR_FAIL_COND(bsp[node].over >= 0 && bsp[node].over < node);
+			ERR_FAIL_COND(bsp[node].over >= 0 && bsp[node].over <= node);
 #endif
 
 			node = bsp[node].over;
 		} else {
 #ifdef DEBUG_ENABLED
-			ERR_FAIL_COND(bsp[node].under >= 0 && bsp[node].under < node);
+			ERR_FAIL_COND(bsp[node].under >= 0 && bsp[node].under <= node);
 #endif
 			node = bsp[node].under;
 		}
@@ -2685,9 +2727,13 @@ void LightStorage::lightmap_tap_sh_light(RID p_lightmap, const Vector3 &p_point,
 		return; //nothing could be done
 	}
 
-	node = Math::abs(node) - 1;
+	const int64_t tetra_idx = -int64_t(node) - 1;
+	ERR_FAIL_COND(tetra_idx < 0 || tetra_idx >= tetra_count);
 
-	uint32_t *tetrahedron = (uint32_t *)&lm->tetrahedra[node * 4];
+	const int32_t *tetrahedron = &lm->tetrahedra[tetra_idx * 4];
+	for (int i = 0; i < 4; i++) {
+		ERR_FAIL_COND(tetrahedron[i] < 0 || int64_t(tetrahedron[i]) >= point_count);
+	}
 	Vector3 points[4] = { lm->points[tetrahedron[0]], lm->points[tetrahedron[1]], lm->points[tetrahedron[2]], lm->points[tetrahedron[3]] };
 	const Color *sh_colors[4]{ &lm->point_sh[tetrahedron[0] * 9], &lm->point_sh[tetrahedron[1] * 9], &lm->point_sh[tetrahedron[2] * 9], &lm->point_sh[tetrahedron[3] * 9] };
 	Color barycentric = Geometry3D::tetrahedron_get_barycentric_coords(points[0], points[1], points[2], points[3], p_point);
@@ -2718,22 +2764,37 @@ void LightStorage::lightmap_set_shadowmask_textures(RID p_lightmap, RID p_shadow
 	Lightmap *lm = lightmap_owner.get_or_null(p_lightmap);
 	ERR_FAIL_NULL(lm);
 
+	TextureStorage::Texture *t = texture_storage->get_texture(p_shadow);
+	RID default_2d_array = texture_storage->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_WHITE);
+
+	int32_t new_array_index = lm->array_index;
+	if (t && using_lightmap_array && new_array_index < 0) {
+		// Not in array, try to reserve a free paired slot before mutating state.
+		for (int i = 0; i < shadowmask_textures.size(); i++) {
+			if (shadowmask_textures[i] == default_2d_array && lightmap_textures[i] == default_2d_array) {
+				new_array_index = i;
+				break;
+			}
+		}
+		ERR_FAIL_COND_MSG(new_array_index < 0, vformat("Maximum amount of shadowmasks in use (%d) has been exceeded, shadowmask will not display properly.", shadowmask_textures.size()));
+	}
+
 	// Erase lightmap users from shadow texture.
 	if (lm->shadow_texture.is_valid()) {
-		TextureStorage::Texture *t = texture_storage->get_texture(lm->shadow_texture);
-		if (t) {
-			t->lightmap_users.erase(p_lightmap);
+		TextureStorage::Texture *old_t = texture_storage->get_texture(lm->shadow_texture);
+		if (old_t) {
+			old_t->lightmap_users.erase(p_lightmap);
 		}
 	}
 
-	TextureStorage::Texture *t = texture_storage->get_texture(p_shadow);
-	lm->shadow_texture = p_shadow;
+	lm->shadow_texture = t ? p_shadow : RID();
 
-	RID default_2d_array = texture_storage->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_WHITE);
 	if (!t) {
-		if (lm->array_index >= 0) {
+		if (using_lightmap_array && lm->array_index >= 0) {
 			shadowmask_textures.write[lm->array_index] = default_2d_array;
-			lm->array_index = -1;
+			if (!lm->light_texture.is_valid()) {
+				lm->array_index = -1;
+			}
 		}
 
 		return;
@@ -2741,19 +2802,10 @@ void LightStorage::lightmap_set_shadowmask_textures(RID p_lightmap, RID p_shadow
 
 	t->lightmap_users.insert(p_lightmap);
 
-	if (lm->array_index < 0) {
-		// Not in array, try to put in array.
-		for (int i = 0; i < shadowmask_textures.size(); i++) {
-			if (shadowmask_textures[i] == default_2d_array) {
-				lm->array_index = i;
-				break;
-			}
-		}
+	if (using_lightmap_array) {
+		lm->array_index = new_array_index;
+		shadowmask_textures.write[lm->array_index] = t->rd_texture;
 	}
-
-	ERR_FAIL_COND_MSG(lm->array_index < 0, vformat("Maximum amount of shadowmasks in use (%d) has been exceeded, shadowmask will not display properly.", shadowmask_textures.size()));
-
-	shadowmask_textures.write[lm->array_index] = t->rd_texture;
 }
 
 RSE::ShadowmaskMode LightStorage::lightmap_get_shadowmask_mode(RID p_lightmap) {
