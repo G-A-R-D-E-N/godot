@@ -202,13 +202,14 @@ void OpenXRVisibilityMaskExtension::_update_mesh_data(uint32_t p_view) {
 		}
 
 		// Resize buffers
-		mesh_data[p_view].vertices.resize(visibility_mask_data.vertexCountOutput);
-		mesh_data[p_view].indices.resize(visibility_mask_data.indexCountOutput);
+		MeshData &view_mesh_data = mesh_data[p_view];
+		view_mesh_data.vertices.resize(visibility_mask_data.vertexCountOutput);
+		view_mesh_data.indices.resize(visibility_mask_data.indexCountOutput);
 
 		visibility_mask_data.vertexCapacityInput = visibility_mask_data.vertexCountOutput;
-		visibility_mask_data.vertices = mesh_data[p_view].vertices.ptrw();
+		visibility_mask_data.vertices = visibility_mask_data.vertexCountOutput > 0 ? view_mesh_data.vertices.ptrw() : nullptr;
 		visibility_mask_data.indexCapacityInput = visibility_mask_data.indexCountOutput;
-		visibility_mask_data.indices = mesh_data[p_view].indices.ptrw();
+		visibility_mask_data.indices = visibility_mask_data.indexCountOutput > 0 ? view_mesh_data.indices.ptrw() : nullptr;
 
 		result = xrGetVisibilityMaskKHR(session, view_configuration_type, p_view, XR_VISIBILITY_MASK_TYPE_HIDDEN_TRIANGLE_MESH_KHR, &visibility_mask_data);
 		if (XR_FAILED(result)) {
@@ -259,22 +260,26 @@ void OpenXRVisibilityMaskExtension::_update_mesh() {
 		int32_t *i_out = indices.ptrw();
 
 		for (uint32_t i = 0; i < mesh_count; i++) {
-			const XrVector2f *v_in = mesh_data[i].vertices.ptr();
-			for (uint32_t j = 0; j < mesh_data[i].vertices.size(); j++) {
+			const MeshData &view_mesh_data = mesh_data[i];
+			const uint32_t v_count = view_mesh_data.vertices.size();
+			const XrVector2f *v_in = view_mesh_data.vertices.ptr();
+			const float view_z = float(i);
+			for (uint32_t j = 0; j < v_count; j++) {
 				v_out->x = v_in->x;
 				v_out->y = v_in->y;
-				v_out->z = float(i); // We store our view in our Z component, our shader will filter the right faces out.
+				v_out->z = view_z;
 				v_out++;
 				v_in++;
 			}
-			const uint32_t *i_in = mesh_data[i].indices.ptr();
-			for (uint32_t j = 0; j < mesh_data[i].indices.size(); j++) {
+			const uint32_t i_count = view_mesh_data.indices.size();
+			const uint32_t *i_in = view_mesh_data.indices.ptr();
+			for (uint32_t j = 0; j < i_count; j++) {
 				*i_out = offset + *i_in;
 				i_out++;
 				i_in++;
 			}
 
-			offset += mesh_data[i].vertices.size();
+			offset += v_count;
 		}
 
 		// Create our mesh if we don't have one yet.

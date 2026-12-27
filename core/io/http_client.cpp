@@ -31,6 +31,7 @@
 #include "http_client.h"
 
 #include "core/object/class_db.h"
+#include "core/string/string_builder.h"
 
 const char *HTTPClient::_methods[METHOD_MAX] = {
 	"GET",
@@ -71,39 +72,59 @@ Error HTTPClient::_request(Method p_method, const String &p_url, const Vector<St
 }
 
 String HTTPClient::query_string_from_dict(const Dictionary &p_dict) {
-	String query = "";
+	StringBuilder query;
+	bool first = true;
 	for (const KeyValue<Variant, Variant> &kv : p_dict) {
-		String encoded_key = String(kv.key).uri_encode();
+		const String encoded_key = String(kv.key).uri_encode();
 		const Variant &value = kv.value;
 		switch (value.get_type()) {
 			case Variant::ARRAY: {
 				// Repeat the key with every values
-				Array values = value;
-				for (int j = 0; j < values.size(); ++j) {
-					query += "&" + encoded_key + "=" + String(values[j]).uri_encode();
+				const Array values = value;
+				const int count = values.size();
+				for (int j = 0; j < count; ++j) {
+					if (!first) {
+						query.append("&");
+					}
+					first = false;
+					query.append(encoded_key);
+					query.append("=");
+					query.append(String(values[j]).uri_encode());
 				}
 				break;
 			}
 			case Variant::NIL: {
 				// Add the key with no value
-				query += "&" + encoded_key;
+				if (!first) {
+					query.append("&");
+				}
+				first = false;
+				query.append(encoded_key);
 				break;
 			}
 			default: {
 				// Add the key-value pair
-				query += "&" + encoded_key + "=" + String(value).uri_encode();
+				if (!first) {
+					query.append("&");
+				}
+				first = false;
+				query.append(encoded_key);
+				query.append("=");
+				query.append(String(value).uri_encode());
 			}
 		}
 	}
-	return query.substr(1);
+	return query.as_string();
 }
 
 Error HTTPClient::verify_headers(const Vector<String> &p_headers) {
-	for (int i = 0; i < p_headers.size(); i++) {
-		String sanitized = p_headers[i].strip_edges();
+	const int count = p_headers.size();
+	const String *headers_ptr = p_headers.ptr();
+	for (int i = 0; i < count; i++) {
+		const String sanitized = headers_ptr[i].strip_edges();
 		ERR_FAIL_COND_V_MSG(sanitized.is_empty(), ERR_INVALID_PARAMETER, vformat("Invalid HTTP header at index %d: empty.", i));
 		ERR_FAIL_COND_V_MSG(sanitized.find_char(':') < 1, ERR_INVALID_PARAMETER,
-				vformat("Invalid HTTP header at index %d: String must contain header-value pair, delimited by ':', but was: '%s'.", i, p_headers[i]));
+				vformat("Invalid HTTP header at index %d: String must contain header-value pair, delimited by ':', but was: '%s'.", i, headers_ptr[i]));
 	}
 
 	return OK;
@@ -129,11 +150,16 @@ Dictionary HTTPClient::_get_response_headers_as_dictionary() {
 PackedStringArray HTTPClient::_get_response_headers() {
 	List<String> rh;
 	get_response_headers(&rh);
+	const int count = rh.size();
+	if (count == 0) {
+		return PackedStringArray();
+	}
 	PackedStringArray ret;
-	ret.resize(rh.size());
+	ret.resize(count);
+	String *w = ret.ptrw();
 	int idx = 0;
 	for (const String &E : rh) {
-		ret.set(idx++, E);
+		w[idx++] = E;
 	}
 
 	return ret;
