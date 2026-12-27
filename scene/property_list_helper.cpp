@@ -46,8 +46,8 @@ void PropertyListHelper::register_base_helper(const StringName &p_class_name, Pr
 }
 
 Vector<PropertyListHelper *> PropertyListHelper::get_helpers_for_class(const StringName &p_class_name) {
-	if (base_helpers.has(p_class_name)) {
-		return base_helpers[p_class_name];
+	if (const Vector<PropertyListHelper *> *helpers = base_helpers.getptr(p_class_name)) {
+		return *helpers;
 	} else {
 		return Vector<PropertyListHelper *>();
 	}
@@ -196,8 +196,8 @@ bool PropertyListHelper::documentation_has_property(const String &p_property) co
 
 Variant PropertyListHelper::documentation_get_default_value(const String &p_property) const {
 	String name = p_property.trim_prefix(vformat("%s{index}/", prefix));
-	if (property_list.has(name)) {
-		return property_list[name].default_value;
+	if (const Property *prop = property_list.getptr(name)) {
+		return prop->default_value;
 	} else {
 		return Variant();
 	}
