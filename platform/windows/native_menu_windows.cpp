@@ -69,8 +69,8 @@ HBITMAP NativeMenuWindows::_make_bitmap(const Ref<Image> &p_img) const {
 }
 
 void NativeMenuWindows::_menu_activate(HMENU p_menu, int p_index) const {
-	if (menu_lookup.has(p_menu)) {
-		MenuData *md = menus.get_or_null(menu_lookup[p_menu]);
+	if (const RID *rid = menu_lookup.getptr(p_menu)) {
+		MenuData *md = menus.get_or_null(*rid);
 		if (md) {
 			int count = GetMenuItemCount(md->menu);
 			if (p_index >= 0 && p_index < count) {
@@ -749,8 +749,8 @@ RID NativeMenuWindows::get_item_submenu(const RID &p_rid, int p_idx) const {
 	item.cbSize = sizeof(item);
 	item.fMask = MIIM_SUBMENU;
 	if (GetMenuItemInfoW(md->menu, p_idx, true, &item)) {
-		if (menu_lookup.has(item.hSubMenu)) {
-			return menu_lookup[item.hSubMenu];
+		if (const RID *rid = menu_lookup.getptr(item.hSubMenu)) {
+			return *rid;
 		}
 	}
 	return RID();
