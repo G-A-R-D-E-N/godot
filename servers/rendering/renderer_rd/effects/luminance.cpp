@@ -45,6 +45,7 @@ Luminance::Luminance(bool p_prefer_raster_effects) {
 		luminance_reduce_modes.push_back("\n#define FIRST_PASS\n"); // LUMINANCE_REDUCE_FRAGMENT_FIRST
 		luminance_reduce_modes.push_back("\n"); // LUMINANCE_REDUCE_FRAGMENT
 		luminance_reduce_modes.push_back("\n#define FINAL_PASS\n"); // LUMINANCE_REDUCE_FRAGMENT_FINAL
+		luminance_reduce_modes.push_back("\n#define FIRST_PASS\n#define FINAL_PASS\n"); // LUMINANCE_REDUCE_FRAGMENT_FIRST_FINAL
 
 		luminance_reduce_raster.shader.initialize(luminance_reduce_modes);
 		luminance_reduce_raster.shader_version = luminance_reduce_raster.shader.version_create();
@@ -58,9 +59,11 @@ Luminance::Luminance(bool p_prefer_raster_effects) {
 		luminance_reduce_modes.push_back("\n#define READ_TEXTURE\n");
 		luminance_reduce_modes.push_back("\n");
 		luminance_reduce_modes.push_back("\n#define WRITE_LUMINANCE\n");
+		luminance_reduce_modes.push_back("\n#define READ_TEXTURE\n#define WRITE_LUMINANCE\n");
 		luminance_reduce_modes.push_back("\n#define READ_TEXTURE\n#define SKIP_NEAR\n");
 		luminance_reduce_modes.push_back("\n#define SKIP_NEAR\n");
 		luminance_reduce_modes.push_back("\n#define WRITE_LUMINANCE\n#define SKIP_NEAR\n");
+		luminance_reduce_modes.push_back("\n#define READ_TEXTURE\n#define WRITE_LUMINANCE\n#define SKIP_NEAR\n");
 		luminance_reduce_modes.push_back("\n#define LAST_LEVEL\n#define SKIP_NEAR\n");
 
 		luminance_reduce.shader.initialize(luminance_reduce_modes);
@@ -255,7 +258,16 @@ void Luminance::luminance_reduction(RID p_source_texture, const Size2i p_source_
 			push_constant.final_level = i == level_count - 1 ? 1 : 0;
 
 			bool final = !p_set && (dest_size.x == 1) && (dest_size.y == 1);
-			LuminanceReduceRasterMode mode = final ? LUMINANCE_REDUCE_FRAGMENT_FINAL : (i == 0 ? LUMINANCE_REDUCE_FRAGMENT_FIRST : LUMINANCE_REDUCE_FRAGMENT);
+			LuminanceReduceRasterMode mode;
+			if (i == 0 && final) {
+				mode = LUMINANCE_REDUCE_FRAGMENT_FIRST_FINAL;
+			} else if (final) {
+				mode = LUMINANCE_REDUCE_FRAGMENT_FINAL;
+			} else if (i == 0) {
+				mode = LUMINANCE_REDUCE_FRAGMENT_FIRST;
+			} else {
+				mode = LUMINANCE_REDUCE_FRAGMENT;
+			}
 			RID shader = luminance_reduce_raster.shader.version_get_shader(luminance_reduce_raster.shader_version, mode);
 
 			RID framebuffer = FramebufferCacheRD::get_singleton()->get_cache(p_luminance_buffers->reduce[i]);
@@ -313,7 +325,10 @@ void Luminance::luminance_reduction(RID p_source_texture, const Size2i p_source_
 			push_constant.final_level = i == level_count - 1 ? 1 : 0;
 
 			if (i == 0) {
-				const LuminanceReduceMode mode = skips_near ? LUMINANCE_REDUCE_SKIP_NEAR_READ : LUMINANCE_REDUCE_READ;
+				const bool single_final = (i == level_count - 1 && !p_set);
+				const LuminanceReduceMode mode = skips_near
+						? (single_final ? LUMINANCE_REDUCE_SKIP_NEAR_READ_WRITE : LUMINANCE_REDUCE_SKIP_NEAR_READ)
+						: (single_final ? LUMINANCE_REDUCE_READ_WRITE : LUMINANCE_REDUCE_READ);
 				shader = luminance_reduce.shader.version_get_shader(luminance_reduce.shader_version, mode);
 				RD::Uniform u_source_texture(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, default_sampler, p_source_texture);
 
