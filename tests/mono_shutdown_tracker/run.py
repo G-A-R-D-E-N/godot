@@ -222,7 +222,7 @@ def judge(version, case, result, elapsed, output, engine):
                 line.startswith("FAIL ") and not line.startswith(f"FAIL {case}:")
                 for line in output.splitlines()
             )
-            failed = f"FAIL {case}:" in output or result.returncode != 0
+            failed = f"FAIL {case}:" in output
             return passed and failed and not setup_error and f"PASS {case}:" not in output, diagnostics, assembly_lines
         return passed and success, diagnostics, assembly_lines
     ready = "READY running finalizer held before base disposal." if running else "READY queued finalizer held."

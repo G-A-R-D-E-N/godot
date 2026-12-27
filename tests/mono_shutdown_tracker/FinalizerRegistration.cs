@@ -27,6 +27,12 @@ internal static class FinalizerRegistration
         GD.PrintErr("FAIL finalizer-registration: " + message);
     }
 
+    private static void SetupFail(string message)
+    {
+        Interlocked.Exchange(ref failed, 1);
+        GD.PrintErr("FAIL setup finalizer-registration: " + message);
+    }
+
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static void MakeProducer()
     {
@@ -117,7 +123,7 @@ internal static class FinalizerRegistration
         }
         catch (Exception error)
         {
-            Fail(error.Message);
+            SetupFail(error.Message);
         }
         finally
         {
