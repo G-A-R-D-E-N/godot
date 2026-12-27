@@ -195,13 +195,13 @@ void JoltJobSystem::flush_timings() {
 
 	if (engine_debugger->is_profiling(profiler_name)) {
 		Array timings;
+		timings.reserve(timings_by_job.size() * 2 + 1);
+		timings.push_back("physics_3d");
 
 		for (const KeyValue<const void *, uint64_t> &E : timings_by_job) {
 			timings.push_back(static_cast<const char *>(E.key));
 			timings.push_back(USEC_TO_SEC(E.value));
 		}
-
-		timings.push_front("physics_3d");
 
 		engine_debugger->profiler_add_frame_data(profiler_name, timings);
 	}
