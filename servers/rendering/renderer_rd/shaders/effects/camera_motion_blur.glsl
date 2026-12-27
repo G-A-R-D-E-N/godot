@@ -37,31 +37,37 @@ void main() {
 		return;
 	}
 
-	vec2 uv = (vec2(pos) + 0.5) / params.resolution;
+	vec2 inv_res = 1.0 / params.resolution;
+	vec2 uv = (vec2(pos) + 0.5) * inv_res;
 	vec4 color = textureLod(color_buffer, uv, 0.0);
 	float depth = textureLod(depth_buffer, uv, 0.0).x;
 	float share = motion_share(depth);
 	if (share > 0.0) {
 		vec2 motion = derive_motion_vector(uv, depth, params.reprojection_matrix);
 		vec2 pixels = all(equal(motion, vec2(2.0))) ? vec2(0.0) : motion * params.resolution * share;
-		float len = length(pixels);
-		if (len > 0.5) {
-			motion = pixels * min(1.0, params.max_pixels / len) / params.resolution;
+		float len2 = dot(pixels, pixels);
+		if (len2 > 0.25) {
+			float inv_len = inversesqrt(len2);
+			float len = len2 * inv_len;
+			motion = pixels * (min(1.0, params.max_pixels * inv_len) * inv_res);
 			uint samples = clamp(uint(min(len, params.max_pixels) * 1.5) + 1u, params.least_samples, params.samples);
+			float inv_samples = 1.0 / float(samples);
 			float offset = interleaved_gradient_noise(vec2(pos));
 			vec3 sum = vec3(0.0);
 			float weight = 0.0;
 			for (uint i = 0u; i < samples; i++) {
-				vec2 sample_uv = uv + motion * ((float(i) + offset) / float(samples) - 0.5);
+				vec2 sample_uv = uv + motion * ((float(i) + offset) * inv_samples - 0.5);
 				if (any(lessThan(sample_uv, vec2(0.0))) || any(greaterThan(sample_uv, vec2(1.0)))) {
 					continue;
 				}
 				float w = motion_share(textureLod(depth_buffer, sample_uv, 0.0).x);
-				sum += textureLod(color_buffer, sample_uv, 0.0).rgb * w;
-				weight += w;
+				if (w > 0.0) {
+					sum += textureLod(color_buffer, sample_uv, 0.0).rgb * w;
+					weight += w;
+				}
 			}
 			if (weight > 0.0) {
-				color.rgb = sum / weight;
+				color.rgb = sum * (1.0 / weight);
 			}
 		}
 	}
