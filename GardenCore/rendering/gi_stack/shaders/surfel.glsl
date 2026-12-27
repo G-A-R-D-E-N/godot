@@ -90,6 +90,13 @@ layout(set = 0, binding = 13, std430) restrict buffer SmoothSH {
 smooth_sh;
 #endif
 
+#ifdef MODE_TRACE_APPLY
+layout(set = 0, binding = 14, std430) restrict readonly buffer TraceResults {
+	SurfelTraceResult data[];
+}
+trace_results;
+#endif
+
 #if defined(MODE_VALIDATE) || defined(MODE_SMOOTH_GATHER)
 #include "surfel_gather_inc.glsl"
 #endif
@@ -305,6 +312,36 @@ void main() {
 		if (lookup.coverage <= 3.0) {
 			atomicAdd(counters.data.saturated_kills, 1u);
 		}
+	}
+}
+
+#endif
+
+#ifdef MODE_TRACE_APPLY
+
+void main() {
+	uint tid = gl_GlobalInvocationID.x;
+	if (tid >= counters.data.update_count) {
+		return;
+	}
+	uint idx = update_list.data[tid];
+	SurfelTraceResult res = trace_results.data[tid];
+	uint flags = res.meta.z;
+	if ((flags & 2u) != 0u) {
+		surfels.data[idx].clip = res.meta.y;
+	}
+	surfels.data[idx].inside_count = res.meta.w;
+	if ((flags & 4u) != 0u) {
+		surfels.data[idx].flags |= SURFEL_FLAG_KILL;
+		return;
+	}
+	if ((flags & 1u) != 0u) {
+		surfels.data[idx].sh_r = res.sh_r;
+		surfels.data[idx].sh_g = res.sh_g;
+		surfels.data[idx].sh_b = res.sh_b;
+		surfels.data[idx].short_mean = vec3(res.stats.x, res.stats.y, 0.0);
+		surfels.data[idx].variance = res.stats.z;
+		surfels.data[idx].samples = res.meta.x;
 	}
 }
 

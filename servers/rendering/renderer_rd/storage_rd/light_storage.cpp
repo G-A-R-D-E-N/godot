@@ -3548,7 +3548,7 @@ uint32_t LightStorage::get_primary_directional_index(uint32_t p_count) const {
 	return primary;
 }
 
-uint32_t LightStorage::get_other_directional_lights(uint32_t p_count, RID &r_cloud_texture) const {
+uint32_t LightStorage::get_other_directional_lights(uint32_t p_count) const {
 	const uint32_t primary = get_primary_directional_index(p_count);
 	uint32_t others = 0;
 	for (uint32_t i = 0; directional_lights && i < p_count; i++) {
@@ -3556,9 +3556,6 @@ uint32_t LightStorage::get_other_directional_lights(uint32_t p_count, RID &r_clo
 			continue;
 		}
 		others |= 1U << i;
-		if (r_cloud_texture.is_null() && directional_lights[i].cloud_shadow_strength > 0.0f) {
-			r_cloud_texture = directional_cloud_shadow_textures[i];
-		}
 	}
 	return others;
 }

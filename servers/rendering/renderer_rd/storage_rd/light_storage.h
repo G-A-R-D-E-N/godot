@@ -980,7 +980,7 @@ public:
 	RID get_directional_light_buffer() { return directional_light_buffer; }
 	uint32_t get_max_directional_lights() { return max_directional_lights; }
 	uint32_t get_primary_directional_index(uint32_t p_count) const;
-	uint32_t get_other_directional_lights(uint32_t p_count, RID &r_cloud_texture) const;
+	uint32_t get_other_directional_lights(uint32_t p_count) const;
 	bool get_primary_directional_light(uint32_t p_count, Vector3 &r_view_dir, Color &r_color, float &r_energy) const {
 		if (p_count == 0 || !directional_lights) {
 			return false;
