@@ -936,6 +936,7 @@ struct DirectionalShadowSpreadFrame {
 	uint64_t *drawn_casters = nullptr;
 	uint64_t *casters = nullptr;
 	DirectionalShadowSpreadRedraw *redraw = nullptr;
+	DirectionalShadowSpreadRedraw *slice_owner = nullptr;
 	DirectionalCascadeCache *caches = nullptr;
 	uint64_t most_casters = 0;
 	bool splits_meshes = false;
@@ -944,6 +945,7 @@ struct DirectionalShadowSpreadFrame {
 		draw_cascade = -1;
 		adopt_cascade = -1;
 		redraw = nullptr;
+		slice_owner = nullptr;
 		caches = nullptr;
 		most_casters = 0;
 		drawn_casters = nullptr;
@@ -1510,7 +1512,6 @@ struct DirectionalShadowLightCacheSession {
 			spread->slices_since_part = 0;
 			return;
 		}
-		spread->slices_since_part++;
 		spread->cache.fill_cascade(r_spread.cascade);
 		r_spread.draw_cascade = spread->cascade;
 		r_spread.draw_id = spread->id;
@@ -1518,7 +1519,8 @@ struct DirectionalShadowLightCacheSession {
 			spread->drawn_casters = 0;
 		}
 		r_spread.drawn_casters = &spread->drawn_casters;
-		r_spread.slice = spread->slice++;
+		r_spread.slice_owner = spread;
+		r_spread.slice = spread->slice;
 		r_spread.slice_count = spread->slice_count;
 		r_spread.splits_meshes = spread->splits_meshes;
 	}
