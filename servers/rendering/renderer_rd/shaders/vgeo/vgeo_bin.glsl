@@ -60,7 +60,7 @@ layout(push_constant, std430) uniform Params {
 #ifdef STEP_PREPARE
 void main() {
 	if (gl_GlobalInvocationID.x == 0u) {
-		bin_dispatch.x = (min(counters.slots, params.max_clusters) + 63u) / 64u;
+		bin_dispatch.x = (min(counters.slots, params.max_clusters) + 63u) >> 6u;
 		bin_dispatch.y = 1u;
 		bin_dispatch.z = 1u;
 		bin_dispatch.total = 0u;
@@ -86,15 +86,17 @@ void main() {
 		return;
 	}
 	VisbufClusterRef cref = visible_clusters.clusters[slot];
+	uint batch_bin = batches.items[cref.batch_index].bin;
 	uint size_class = min((max(vgeo_get_triangle_count(meshlet_descs.meshlets[cref.meshlet_index]), 1u) - 1u) / VGEO_BIN_TRIANGLE_STEP, VGEO_BIN_SIZE_CLASSES - 1u);
-	uint draw = batches.items[cref.batch_index].bin * VGEO_BIN_SIZE_CLASSES + size_class;
+	uint draw = batch_bin * VGEO_BIN_SIZE_CLASSES + size_class;
 	if (draw >= params.draw_count) {
 		return;
 	}
 	uint index = atomicAdd(bin_draws.items[draw].instance_count, 1u);
 #ifdef STEP_SORT
+	uint instance_row = batches.items[cref.batch_index].instance_row;
 	uint depth_offset = (cref.draw_flags & VGEO_DRAW_DEPTH_OFFSET) != 0u && cref.material_id != 0xFFFFFFFFu ? material_table.materials[cref.material_id].flags >> 24u : 0u;
-	sorted_clusters.items[bin_draws.items[draw].first_instance + index] = VisbufSortedCluster(cref.meshlet_index, cref.placement_index, batches.items[cref.batch_index].instance_row, (cref.draw_flags & 0xFFFFFFu) | (depth_offset << 24u));
+	sorted_clusters.items[bin_draws.items[draw].first_instance + index] = VisbufSortedCluster(cref.meshlet_index, cref.placement_index, instance_row, (cref.draw_flags & 0xFFFFFFu) | (depth_offset << 24u));
 #endif
 }
 #endif

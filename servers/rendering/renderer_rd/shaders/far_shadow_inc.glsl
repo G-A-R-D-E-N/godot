@@ -17,23 +17,33 @@ float far_shadow_horizon(float p_height, float p_distance, float p_tan_elevation
 	return atan((p_height + d * p_tan_elevation - p_z) / d);
 }
 
-float far_shadow_tap(uint p_slot, vec3 p_uvw, float p_world_y, float p_tan_elevation, float p_elevation, float p_inv_radius, bool p_near) {
+float far_shadow_eval_near(uint p_slot, vec3 p_uvw, vec2 p_near_val, float p_world_y, float p_tan_elevation, float p_elevation, float p_inv_radius) {
 	float terrain = textureLod(sampler2DArray(far_shadow_terrain[p_slot], SAMPLER_LINEAR_CLAMP), p_uvw, 0.0).r;
 	float z = max(p_world_y - terrain, 0.0);
-	if (p_near) {
-		vec2 near = textureLod(sampler2DArray(far_shadow_near[p_slot], SAMPLER_LINEAR_CLAMP), p_uvw, 0.0).rg;
-		return 1.0 - far_shadow_below(far_shadow_horizon(near.r, near.g, p_tan_elevation, z), p_elevation, p_inv_radius);
-	}
-	vec4 heights = textureLod(sampler2DArray(far_shadow_heights[p_slot], SAMPLER_LINEAR_CLAMP), p_uvw, 0.0);
-	float solid = far_shadow_horizon(heights.r, heights.g, p_tan_elevation, z);
+	return 1.0 - far_shadow_below(far_shadow_horizon(p_near_val.r, p_near_val.g, p_tan_elevation, z), p_elevation, p_inv_radius);
+}
+
+float far_shadow_eval_heights(uint p_slot, vec3 p_uvw, vec4 p_heights, float p_world_y, float p_tan_elevation, float p_elevation, float p_inv_radius) {
+	float terrain = textureLod(sampler2DArray(far_shadow_terrain[p_slot], SAMPLER_LINEAR_CLAMP), p_uvw, 0.0).r;
+	float z = max(p_world_y - terrain, 0.0);
+	float solid = far_shadow_horizon(p_heights.r, p_heights.g, p_tan_elevation, z);
 	float blocked = far_shadow_below(solid, p_elevation, p_inv_radius);
-	if (blocked < 1.0 && heights.a > heights.b) {
+	if (blocked < 1.0 && p_heights.a > p_heights.b) {
 		float band_distance = textureLod(sampler2DArray(far_shadow_bands[p_slot], SAMPLER_LINEAR_CLAMP), p_uvw, 0.0).r;
-		float low = far_shadow_horizon(heights.b, band_distance, p_tan_elevation, z);
-		float high = far_shadow_horizon(heights.a, band_distance, p_tan_elevation, z);
+		float low = far_shadow_horizon(p_heights.b, band_distance, p_tan_elevation, z);
+		float high = far_shadow_horizon(p_heights.a, band_distance, p_tan_elevation, z);
 		blocked += max(0.0, far_shadow_below(high, p_elevation, p_inv_radius) - far_shadow_below(max(low, solid), p_elevation, p_inv_radius));
 	}
 	return 1.0 - min(blocked, 1.0);
+}
+
+float far_shadow_tap(uint p_slot, vec3 p_uvw, float p_world_y, float p_tan_elevation, float p_elevation, float p_inv_radius, bool p_near) {
+	if (p_near) {
+		vec2 near = textureLod(sampler2DArray(far_shadow_near[p_slot], SAMPLER_LINEAR_CLAMP), p_uvw, 0.0).rg;
+		return far_shadow_eval_near(p_slot, p_uvw, near, p_world_y, p_tan_elevation, p_elevation, p_inv_radius);
+	}
+	vec4 heights = textureLod(sampler2DArray(far_shadow_heights[p_slot], SAMPLER_LINEAR_CLAMP), p_uvw, 0.0);
+	return far_shadow_eval_heights(p_slot, p_uvw, heights, p_world_y, p_tan_elevation, p_elevation, p_inv_radius);
 }
 
 float far_shadow_level(uint p_slot, uint p_level, vec2 p_offset, float p_world_y, vec2 p_across, float p_tan_elevation, float p_elevation, float p_inv_radius, bool p_near) {
@@ -43,11 +53,19 @@ float far_shadow_level(uint p_slot, uint p_level, vec2 p_offset, float p_world_y
 	if (slot.tan_radius <= 0.0) {
 		return far_shadow_tap(p_slot, uvw, p_world_y, p_tan_elevation, p_elevation, p_inv_radius, p_near);
 	}
-	float caster_distance = p_near ? textureLod(sampler2DArray(far_shadow_near[p_slot], SAMPLER_LINEAR_CLAMP), uvw, 0.0).g
-								   : textureLod(sampler2DArray(far_shadow_heights[p_slot], SAMPLER_LINEAR_CLAMP), uvw, 0.0).g;
-	float spread = max(caster_distance, 0.0) * slot.tan_radius * level.z;
-	if (spread <= 0.0) {
-		return far_shadow_tap(p_slot, uvw, p_world_y, p_tan_elevation, p_elevation, p_inv_radius, p_near);
+	float spread;
+	if (p_near) {
+		vec2 near = textureLod(sampler2DArray(far_shadow_near[p_slot], SAMPLER_LINEAR_CLAMP), uvw, 0.0).rg;
+		spread = max(near.g, 0.0) * slot.tan_radius * level.z;
+		if (spread <= 0.0) {
+			return far_shadow_eval_near(p_slot, uvw, near, p_world_y, p_tan_elevation, p_elevation, p_inv_radius);
+		}
+	} else {
+		vec4 heights = textureLod(sampler2DArray(far_shadow_heights[p_slot], SAMPLER_LINEAR_CLAMP), uvw, 0.0);
+		spread = max(heights.g, 0.0) * slot.tan_radius * level.z;
+		if (spread <= 0.0) {
+			return far_shadow_eval_heights(p_slot, uvw, heights, p_world_y, p_tan_elevation, p_elevation, p_inv_radius);
+		}
 	}
 	vec2 tap_step = p_across * spread;
 	float jitter = (fract(scene_data_block.data.taa_frame_count * 0.618034 + 0.5) - 0.5) * 0.5;
