@@ -163,8 +163,10 @@ void Bone2D::_notification(int p_what) {
 
 		case NOTIFICATION_EXIT_TREE: {
 			if (skeleton) {
-				for (uint32_t i = 0; i < skeleton->bones.size(); i++) {
-					if (skeleton->bones[i].bone == this) {
+				const uint32_t bone_count = skeleton->bones.size();
+				Skeleton2D::Bone *bones_ptr = skeleton->bones.ptr();
+				for (uint32_t i = 0; i < bone_count; i++) {
+					if (bones_ptr[i].bone == this) {
 						skeleton->bones.remove_at(i);
 						break;
 					}
@@ -198,13 +200,14 @@ void Bone2D::_notification(int p_what) {
 				return;
 			}
 
+			RS *rs = RS::get_singleton();
 			if (editor_gizmo_rid.is_null()) {
-				editor_gizmo_rid = RenderingServer::get_singleton()->canvas_item_create();
-				RenderingServer::get_singleton()->canvas_item_set_parent(editor_gizmo_rid, get_canvas_item());
-				RenderingServer::get_singleton()->canvas_item_set_z_as_relative_to_parent(editor_gizmo_rid, true);
-				RenderingServer::get_singleton()->canvas_item_set_z_index(editor_gizmo_rid, 10);
+				editor_gizmo_rid = rs->canvas_item_create();
+				rs->canvas_item_set_parent(editor_gizmo_rid, get_canvas_item());
+				rs->canvas_item_set_z_as_relative_to_parent(editor_gizmo_rid, true);
+				rs->canvas_item_set_z_index(editor_gizmo_rid, 10);
 			}
-			RenderingServer::get_singleton()->canvas_item_clear(editor_gizmo_rid);
+			rs->canvas_item_clear(editor_gizmo_rid);
 
 			if (!_editor_show_bone_gizmo) {
 				return;
@@ -213,7 +216,7 @@ void Bone2D::_notification(int p_what) {
 			// Undo scaling
 			Transform2D editor_gizmo_trans;
 			editor_gizmo_trans.set_scale(Vector2(1, 1) / get_global_scale());
-			RenderingServer::get_singleton()->canvas_item_set_transform(editor_gizmo_rid, editor_gizmo_trans);
+			rs->canvas_item_set_transform(editor_gizmo_rid, editor_gizmo_trans);
 
 			Color bone_color1 = EDITOR_GET("editors/2d/bone_color1");
 			Color bone_color2 = EDITOR_GET("editors/2d/bone_color2");
@@ -221,92 +224,51 @@ void Bone2D::_notification(int p_what) {
 			Color bone_outline_color = EDITOR_GET("editors/2d/bone_outline_color");
 			Color bone_selected_color = EDITOR_GET("editors/2d/bone_selected_color");
 
+			Vector<Color> colors;
+			colors.resize(4);
+			Color *colors_w = colors.ptrw();
+			if (has_meta(SNAME("_local_pose_override_enabled_"))) {
+				colors_w[0] = bone_ik_color;
+				colors_w[1] = bone_ik_color;
+				colors_w[2] = bone_ik_color;
+				colors_w[3] = bone_ik_color;
+			} else {
+				colors_w[0] = bone_color1;
+				colors_w[1] = bone_color2;
+				colors_w[2] = bone_color1;
+				colors_w[3] = bone_color2;
+			}
+
+			Vector<Color> outline_colors;
+			outline_colors.resize(6);
+			Color *outline_w = outline_colors.ptrw();
+			const Color &out_col = CanvasItemEditor::get_singleton()->editor_selection->is_selected(this) ? bone_selected_color : bone_outline_color;
+			for (int k = 0; k < 6; k++) {
+				outline_w[k] = out_col;
+			}
+
+			Vector<Vector2> bone_shape;
+			Vector<Vector2> bone_shape_outline;
 			bool Bone2D_found = false;
-			for (int i = 0; i < get_child_count(); i++) {
-				Bone2D *child_node = nullptr;
-				child_node = Object::cast_to<Bone2D>(get_child(i));
+			const int child_count = get_child_count();
+			for (int i = 0; i < child_count; i++) {
+				Bone2D *child_node = Object::cast_to<Bone2D>(get_child(i));
 				if (!child_node) {
 					continue;
 				}
 				Bone2D_found = true;
 
-				Vector<Vector2> bone_shape;
-				Vector<Vector2> bone_shape_outline;
-
 				_editor_get_bone_shape(&bone_shape, &bone_shape_outline, child_node);
 
-				Vector<Color> colors;
-				if (has_meta("_local_pose_override_enabled_")) {
-					colors.push_back(bone_ik_color);
-					colors.push_back(bone_ik_color);
-					colors.push_back(bone_ik_color);
-					colors.push_back(bone_ik_color);
-				} else {
-					colors.push_back(bone_color1);
-					colors.push_back(bone_color2);
-					colors.push_back(bone_color1);
-					colors.push_back(bone_color2);
-				}
-
-				Vector<Color> outline_colors;
-				if (CanvasItemEditor::get_singleton()->editor_selection->is_selected(this)) {
-					outline_colors.push_back(bone_selected_color);
-					outline_colors.push_back(bone_selected_color);
-					outline_colors.push_back(bone_selected_color);
-					outline_colors.push_back(bone_selected_color);
-					outline_colors.push_back(bone_selected_color);
-					outline_colors.push_back(bone_selected_color);
-				} else {
-					outline_colors.push_back(bone_outline_color);
-					outline_colors.push_back(bone_outline_color);
-					outline_colors.push_back(bone_outline_color);
-					outline_colors.push_back(bone_outline_color);
-					outline_colors.push_back(bone_outline_color);
-					outline_colors.push_back(bone_outline_color);
-				}
-
-				RenderingServer::get_singleton()->canvas_item_add_polygon(editor_gizmo_rid, bone_shape_outline, outline_colors);
-				RenderingServer::get_singleton()->canvas_item_add_polygon(editor_gizmo_rid, bone_shape, colors);
+				rs->canvas_item_add_polygon(editor_gizmo_rid, bone_shape_outline, outline_colors);
+				rs->canvas_item_add_polygon(editor_gizmo_rid, bone_shape, colors);
 			}
 
 			if (!Bone2D_found) {
-				Vector<Vector2> bone_shape;
-				Vector<Vector2> bone_shape_outline;
-
 				_editor_get_bone_shape(&bone_shape, &bone_shape_outline, nullptr);
 
-				Vector<Color> colors;
-				if (has_meta("_local_pose_override_enabled_")) {
-					colors.push_back(bone_ik_color);
-					colors.push_back(bone_ik_color);
-					colors.push_back(bone_ik_color);
-					colors.push_back(bone_ik_color);
-				} else {
-					colors.push_back(bone_color1);
-					colors.push_back(bone_color2);
-					colors.push_back(bone_color1);
-					colors.push_back(bone_color2);
-				}
-
-				Vector<Color> outline_colors;
-				if (CanvasItemEditor::get_singleton()->editor_selection->is_selected(this)) {
-					outline_colors.push_back(bone_selected_color);
-					outline_colors.push_back(bone_selected_color);
-					outline_colors.push_back(bone_selected_color);
-					outline_colors.push_back(bone_selected_color);
-					outline_colors.push_back(bone_selected_color);
-					outline_colors.push_back(bone_selected_color);
-				} else {
-					outline_colors.push_back(bone_outline_color);
-					outline_colors.push_back(bone_outline_color);
-					outline_colors.push_back(bone_outline_color);
-					outline_colors.push_back(bone_outline_color);
-					outline_colors.push_back(bone_outline_color);
-					outline_colors.push_back(bone_outline_color);
-				}
-
-				RenderingServer::get_singleton()->canvas_item_add_polygon(editor_gizmo_rid, bone_shape_outline, outline_colors);
-				RenderingServer::get_singleton()->canvas_item_add_polygon(editor_gizmo_rid, bone_shape, colors);
+				rs->canvas_item_add_polygon(editor_gizmo_rid, bone_shape_outline, outline_colors);
+				rs->canvas_item_add_polygon(editor_gizmo_rid, bone_shape, colors);
 			}
 		} break;
 #endif // TOOLS_ENABLED
@@ -559,17 +521,21 @@ void Skeleton2D::_update_bone_setup() {
 
 	bones.sort(); //sorting so that they are always in the same order/index
 
-	for (uint32_t i = 0; i < bones.size(); i++) {
-		bones[i].rest_inverse = bones[i].bone->get_skeleton_rest().affine_inverse(); //bind pose
-		bones[i].bone->skeleton_index = i;
-		Bone2D *parent_bone = Object::cast_to<Bone2D>(bones[i].bone->get_parent());
+	const uint32_t bone_count = bones.size();
+	Bone *bones_ptr = bones.ptr();
+	for (uint32_t i = 0; i < bone_count; i++) {
+		Bone &b = bones_ptr[i];
+		const Transform2D skel_rest = b.bone->get_skeleton_rest();
+		b.rest_inverse = skel_rest.affine_inverse();
+		b.bone->skeleton_index = i;
+		Bone2D *parent_bone = Object::cast_to<Bone2D>(b.bone->get_parent());
 		if (parent_bone) {
-			bones[i].parent_index = parent_bone->skeleton_index;
+			b.parent_index = parent_bone->skeleton_index;
 		} else {
-			bones[i].parent_index = -1;
+			b.parent_index = -1;
 		}
 
-		bones[i].local_pose_override = bones[i].bone->get_skeleton_rest();
+		b.local_pose_override = skel_rest;
 	}
 
 	transform_dirty = true;
@@ -598,18 +564,22 @@ void Skeleton2D::_update_transform() {
 
 	transform_dirty = false;
 
-	for (uint32_t i = 0; i < bones.size(); i++) {
-		ERR_CONTINUE(bones[i].parent_index >= (int)i);
-		if (bones[i].parent_index >= 0) {
-			bones[i].accum_transform = bones[bones[i].parent_index].accum_transform * bones[i].bone->get_transform();
+	const uint32_t bone_count = bones.size();
+	Bone *bones_ptr = bones.ptr();
+	for (uint32_t i = 0; i < bone_count; i++) {
+		Bone &b = bones_ptr[i];
+		ERR_CONTINUE(b.parent_index >= (int)i);
+		if (b.parent_index >= 0) {
+			b.accum_transform = bones_ptr[b.parent_index].accum_transform * b.bone->get_transform();
 		} else {
-			bones[i].accum_transform = bones[i].bone->get_transform();
+			b.accum_transform = b.bone->get_transform();
 		}
 	}
 
-	for (uint32_t i = 0; i < bones.size(); i++) {
-		Transform2D final_xform = bones[i].accum_transform * bones[i].rest_inverse;
-		RS::get_singleton()->skeleton_bone_set_transform_2d(skeleton, i, final_xform);
+	RS *rs = RS::get_singleton();
+	for (uint32_t i = 0; i < bone_count; i++) {
+		Transform2D final_xform = bones_ptr[i].accum_transform * bones_ptr[i].rest_inverse;
+		rs->skeleton_bone_set_transform_2d(skeleton, i, final_xform);
 	}
 }
 
@@ -776,8 +746,10 @@ void Skeleton2D::execute_modifications(real_t p_delta, int p_execution_mode) {
 	}
 
 	// Do not cache the transform changes caused by the modifications!
-	for (uint32_t i = 0; i < bones.size(); i++) {
-		bones[i].bone->copy_transform_to_cache = false;
+	const uint32_t bone_count = bones.size();
+	Bone *bones_ptr = bones.ptr();
+	for (uint32_t i = 0; i < bone_count; i++) {
+		bones_ptr[i].bone->copy_transform_to_cache = false;
 	}
 
 	if (modification_stack->skeleton != this) {
@@ -788,29 +760,35 @@ void Skeleton2D::execute_modifications(real_t p_delta, int p_execution_mode) {
 
 	// Only apply the local pose override on _process. Otherwise, just calculate the local_pose_override and reset the transform.
 	if (p_execution_mode == SkeletonModificationStack2D::EXECUTION_MODE::execution_mode_process) {
+		const StringName meta_key = SNAME("_local_pose_override_enabled_");
+		const StringName force_update_name = SNAME("force_update_transform");
 		for (uint32_t i = 0; i < bones.size(); i++) {
 			if (bones[i].local_pose_override_amount > 0) {
-				bones[i].bone->set_meta("_local_pose_override_enabled_", true);
+				Bone2D *bone_node = bones[i].bone;
+				bone_node->set_meta(meta_key, true);
 
-				Transform2D final_trans = bones[i].bone->cache_transform;
+				Transform2D final_trans = bone_node->cache_transform;
 				final_trans = final_trans.interpolate_with(bones[i].local_pose_override, bones[i].local_pose_override_amount);
-				bones[i].bone->set_transform(final_trans);
-				bones[i].bone->propagate_call("force_update_transform");
+				bone_node->set_transform(final_trans);
+				bone_node->propagate_call(force_update_name);
 
-				if (bones[i].local_pose_override_persistent) {
+				if (i < bones.size() && bones[i].local_pose_override_persistent) {
 					bones[i].local_pose_override_amount = 0.0;
 				}
 			} else {
 				// TODO: see if there is a way to undo the override without having to resort to setting every bone's transform.
-				bones[i].bone->remove_meta("_local_pose_override_enabled_");
-				bones[i].bone->set_transform(bones[i].bone->cache_transform);
+				Bone2D *bone_node = bones[i].bone;
+				bone_node->remove_meta(meta_key);
+				bone_node->set_transform(bone_node->cache_transform);
 			}
 		}
 	}
 
 	// Cache any future transform changes
-	for (uint32_t i = 0; i < bones.size(); i++) {
-		bones[i].bone->copy_transform_to_cache = true;
+	const uint32_t cache_bone_count = bones.size();
+	Bone *cache_bones_ptr = bones.ptr();
+	for (uint32_t i = 0; i < cache_bone_count; i++) {
+		cache_bones_ptr[i].bone->copy_transform_to_cache = true;
 	}
 
 #ifdef TOOLS_ENABLED
