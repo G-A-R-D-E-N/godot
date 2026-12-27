@@ -291,6 +291,13 @@ private:
 	RID emitter_reuse_counters;
 	uint32_t emitter_cdf_capacity = 0;
 	uint32_t emitter_samples_bytes = 0;
+	bool emitter_table_valid = false;
+	uint32_t emitter_table_generation = 0;
+	uint32_t emitter_table_count = 0;
+	bool emitter_table_proxy_traced = false;
+	LocalVector<RD::Uniform> uniforms_scratch;
+	LocalVector<RD::Uniform> spatial_uniforms_scratch;
+	LocalVector<RD::Uniform> ray_uniforms_scratch;
 	bool emitter_device_ready = false;
 	bool device_ready = false;
 	Ref<FileAccess> debug_file;
