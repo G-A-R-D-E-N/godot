@@ -40,8 +40,7 @@
 Vector<String> EditorFolding::_get_unfolds(const Object *p_object) {
 	const HashSet<String> &folding = p_object->editor_get_section_folding();
 	Vector<String> sections;
-	if (!folding.is_empty()) {
-		sections.resize(folding.size());
+	if (!folding.is_empty() && sections.resize(folding.size()) == OK) {
 		String *w = sections.ptrw();
 		int idx = 0;
 		for (const String &E : folding) {
@@ -384,8 +383,7 @@ void EditorFolding::unfold_scene(Node *p_scene) {
 Vector<String> EditorFolding::_get_animation_folds(const Animation *p_animation) {
 	const HashSet<StringName> &folded = p_animation->editor_get_folded_groups();
 	Vector<String> folded_groups;
-	if (!folded.is_empty()) {
-		folded_groups.resize(folded.size());
+	if (!folded.is_empty() && folded_groups.resize(folded.size()) == OK) {
 		String *w = folded_groups.ptrw();
 		int idx = 0;
 		for (const StringName &group_name : folded) {

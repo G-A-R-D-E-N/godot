@@ -337,8 +337,7 @@ void GDShaderSyntaxHighlighter::_update_cache() {
 	highlighter->set_number_color(EDITOR_GET("text_editor/theme/highlighting/number_color"));
 	highlighter->set_symbol_color(EDITOR_GET("text_editor/theme/highlighting/symbol_color"));
 	highlighter->set_function_color(EDITOR_GET("text_editor/theme/highlighting/function_color"));
-	const Color member_variable_color = EDITOR_GET("text_editor/theme/highlighting/member_variable_color");
-	highlighter->set_member_variable_color(member_variable_color);
+	highlighter->set_member_variable_color(EDITOR_GET("text_editor/theme/highlighting/member_variable_color"));
 
 	const Color keyword_color = EDITOR_GET("text_editor/theme/highlighting/keyword_color");
 	const Color control_flow_keyword_color = EDITOR_GET("text_editor/theme/highlighting/control_flow_keyword_color");
@@ -386,9 +385,8 @@ void GDShaderSyntaxHighlighter::_update_cache() {
 	Ref<ShaderInclude> shader_inc = edited_res;
 	Ref<Shader> shader = edited_res;
 
-	const Color user_type_color = EDITOR_GET("text_editor/theme/highlighting/user_type_color");
-
 	if (shader_inc.is_valid() || shader.is_valid()) {
+		const Color user_type_color = EDITOR_GET("text_editor/theme/highlighting/user_type_color");
 		ShaderTypes *st = ShaderTypes::get_singleton();
 		auto add_modes = [&](const Vector<ShaderLanguage::ModeInfo> &p_modes) {
 			for (const ShaderLanguage::ModeInfo &mode_info : p_modes) {

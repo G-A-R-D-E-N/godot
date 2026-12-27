@@ -197,7 +197,7 @@ Error ResourceImporterTextureAtlas::import_group_file(const String &p_group_file
 	charts.reserve(p_source_file_options.size());
 	Vector<PackData> pack_data_files;
 
-	pack_data_files.resize(p_source_file_options.size());
+	ERR_FAIL_COND_V(pack_data_files.resize(p_source_file_options.size()) != OK, ERR_OUT_OF_MEMORY);
 	PackData *pack_data_w = pack_data_files.ptrw();
 
 	int idx = 0;
