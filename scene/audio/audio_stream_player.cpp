@@ -73,9 +73,12 @@ void AudioStreamPlayer::set_volume_db(float p_volume) {
 	ERR_FAIL_COND_MSG(Math::is_nan(p_volume), "Volume can't be set to NaN.");
 	internal->volume_db = p_volume;
 
-	Vector<AudioFrame> volume_vector = _get_volume_vector();
-	for (Ref<AudioStreamPlayback> &playback : internal->stream_playbacks) {
-		AudioServer::get_singleton()->set_playback_all_bus_volumes_linear(playback, volume_vector);
+	if (!internal->stream_playbacks.is_empty()) {
+		AudioServer *as = AudioServer::get_singleton();
+		Vector<AudioFrame> volume_vector = _get_volume_vector();
+		for (Ref<AudioStreamPlayback> &playback : internal->stream_playbacks) {
+			as->set_playback_all_bus_volumes_linear(playback, volume_vector);
+		}
 	}
 }
 
@@ -112,17 +115,22 @@ void AudioStreamPlayer::play(float p_from_pos) {
 	if (stream_playback.is_null()) {
 		return;
 	}
-	AudioServer::get_singleton()->start_playback_stream(stream_playback, internal->bus, _get_volume_vector(), p_from_pos, internal->pitch_scale, !can_process());
+	AudioServer *as = AudioServer::get_singleton();
+	const Vector<AudioFrame> volume_vector = _get_volume_vector();
+	const bool paused = !can_process();
+	as->start_playback_stream(stream_playback, internal->bus, volume_vector, p_from_pos, internal->pitch_scale, paused);
 	internal->ensure_playback_limit();
 
 	// Sample handling.
-	if (stream_playback->get_is_sample() && stream_playback->get_sample_playback().is_valid()) {
+	if (stream_playback->get_is_sample()) {
 		Ref<AudioSamplePlayback> sample_playback = stream_playback->get_sample_playback();
-		sample_playback->offset = p_from_pos;
-		sample_playback->volume_vector = _get_volume_vector();
-		sample_playback->bus = get_bus();
+		if (sample_playback.is_valid()) {
+			sample_playback->offset = p_from_pos;
+			sample_playback->volume_vector = volume_vector;
+			sample_playback->bus = get_bus();
 
-		AudioServer::get_singleton()->start_sample_playback(sample_playback, !can_process());
+			as->start_sample_playback(sample_playback, paused);
+		}
 	}
 }
 
@@ -144,8 +152,12 @@ float AudioStreamPlayer::get_playback_position() {
 
 void AudioStreamPlayer::set_bus(const StringName &p_bus) {
 	internal->bus = p_bus;
-	for (const Ref<AudioStreamPlayback> &playback : internal->stream_playbacks) {
-		AudioServer::get_singleton()->set_playback_bus_exclusive(playback, p_bus, _get_volume_vector());
+	if (!internal->stream_playbacks.is_empty()) {
+		AudioServer *as = AudioServer::get_singleton();
+		const Vector<AudioFrame> volume_vector = _get_volume_vector();
+		for (const Ref<AudioStreamPlayback> &playback : internal->stream_playbacks) {
+			as->set_playback_bus_exclusive(playback, p_bus, volume_vector);
+		}
 	}
 }
 

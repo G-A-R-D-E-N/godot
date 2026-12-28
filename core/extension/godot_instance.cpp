@@ -94,8 +94,8 @@ void GodotInstance::stop() {
 void GodotInstance::focus_out() {
 	print_verbose("GodotInstance::focus_out()");
 	if (started) {
-		if (OS::get_singleton()->get_main_loop()) {
-			OS::get_singleton()->get_main_loop()->notification(MainLoop::NOTIFICATION_APPLICATION_FOCUS_OUT);
+		if (MainLoop *ml = OS::get_singleton()->get_main_loop()) {
+			ml->notification(MainLoop::NOTIFICATION_APPLICATION_FOCUS_OUT);
 		}
 	}
 }
@@ -103,8 +103,8 @@ void GodotInstance::focus_out() {
 void GodotInstance::focus_in() {
 	print_verbose("GodotInstance::focus_in()");
 	if (started) {
-		if (OS::get_singleton()->get_main_loop()) {
-			OS::get_singleton()->get_main_loop()->notification(MainLoop::NOTIFICATION_APPLICATION_FOCUS_IN);
+		if (MainLoop *ml = OS::get_singleton()->get_main_loop()) {
+			ml->notification(MainLoop::NOTIFICATION_APPLICATION_FOCUS_IN);
 		}
 	}
 }
@@ -112,8 +112,8 @@ void GodotInstance::focus_in() {
 void GodotInstance::pause() {
 	print_verbose("GodotInstance::pause()");
 	if (started) {
-		if (OS::get_singleton()->get_main_loop()) {
-			OS::get_singleton()->get_main_loop()->notification(MainLoop::NOTIFICATION_APPLICATION_PAUSED);
+		if (MainLoop *ml = OS::get_singleton()->get_main_loop()) {
+			ml->notification(MainLoop::NOTIFICATION_APPLICATION_PAUSED);
 		}
 	}
 }
@@ -121,8 +121,8 @@ void GodotInstance::pause() {
 void GodotInstance::resume() {
 	print_verbose("GodotInstance::resume()");
 	if (started) {
-		if (OS::get_singleton()->get_main_loop()) {
-			OS::get_singleton()->get_main_loop()->notification(MainLoop::NOTIFICATION_APPLICATION_RESUMED);
+		if (MainLoop *ml = OS::get_singleton()->get_main_loop()) {
+			ml->notification(MainLoop::NOTIFICATION_APPLICATION_RESUMED);
 		}
 	}
 }

@@ -45,36 +45,35 @@ void StreamPeerTCP::accept_socket(Ref<NetSocket> p_sock, const NetSocket::Addres
 }
 
 Error StreamPeerTCP::bind(int p_port, const IPAddress &p_host) {
-	ERR_FAIL_COND_V(_sock.is_null(), ERR_UNAVAILABLE);
-	ERR_FAIL_COND_V(_sock->is_open(), ERR_ALREADY_IN_USE);
+	NetSocket *sock = _sock.ptr();
+	ERR_FAIL_NULL_V(sock, ERR_UNAVAILABLE);
+	ERR_FAIL_COND_V(sock->is_open(), ERR_ALREADY_IN_USE);
 	ERR_FAIL_COND_V_MSG(p_port < 0 || p_port > 65535, ERR_INVALID_PARAMETER, "The local port number must be between 0 and 65535 (inclusive).");
 
-	IP::Type ip_type = p_host.is_ipv4() ? IP::TYPE_IPV4 : IP::TYPE_IPV6;
-	if (p_host.is_wildcard()) {
-		ip_type = IP::TYPE_ANY;
-	}
-	RETURN_IF_ERROR(_sock->open(NetSocket::Family::INET, NetSocket::TYPE_TCP, ip_type));
-	_sock->set_blocking_enabled(false);
+	IP::Type ip_type = p_host.is_wildcard() ? IP::TYPE_ANY : (p_host.is_ipv4() ? IP::TYPE_IPV4 : IP::TYPE_IPV6);
+	RETURN_IF_ERROR(sock->open(NetSocket::Family::INET, NetSocket::TYPE_TCP, ip_type));
+	sock->set_blocking_enabled(false);
 	NetSocket::Address addr(p_host, p_port);
-	return _sock->bind(addr);
+	return sock->bind(addr);
 }
 
 Error StreamPeerTCP::connect_to_host(const IPAddress &p_host, int p_port) {
-	ERR_FAIL_COND_V(_sock.is_null(), ERR_UNAVAILABLE);
+	NetSocket *sock = _sock.ptr();
+	ERR_FAIL_NULL_V(sock, ERR_UNAVAILABLE);
 	ERR_FAIL_COND_V(status != STATUS_NONE, ERR_ALREADY_IN_USE);
 	ERR_FAIL_COND_V(!p_host.is_valid(), ERR_INVALID_PARAMETER);
 	ERR_FAIL_COND_V_MSG(p_port < 1 || p_port > 65535, ERR_INVALID_PARAMETER, "The remote port number must be between 1 and 65535 (inclusive).");
 
-	if (!_sock->is_open()) {
+	if (!sock->is_open()) {
 		IP::Type ip_type = p_host.is_ipv4() ? IP::TYPE_IPV4 : IP::TYPE_IPV6;
-		RETURN_IF_ERROR(_sock->open(NetSocket::Family::INET, NetSocket::TYPE_TCP, ip_type));
-		_sock->set_blocking_enabled(false);
+		RETURN_IF_ERROR(sock->open(NetSocket::Family::INET, NetSocket::TYPE_TCP, ip_type));
+		sock->set_blocking_enabled(false);
 	}
 
 	timeout = OS::get_singleton()->get_ticks_msec() + (((uint64_t)GLOBAL_GET("network/limits/tcp/connect_timeout_seconds")) * 1000);
 
 	NetSocket::Address addr(p_host, p_port);
-	Error err = _sock->connect_to_host(addr);
+	Error err = sock->connect_to_host(addr);
 
 	if (err == OK) {
 		status = STATUS_CONNECTED;
@@ -92,8 +91,9 @@ Error StreamPeerTCP::connect_to_host(const IPAddress &p_host, int p_port) {
 }
 
 void StreamPeerTCP::set_no_delay(bool p_enabled) {
-	ERR_FAIL_COND(_sock.is_null() || !_sock->is_open());
-	_sock->set_tcp_no_delay_enabled(p_enabled);
+	NetSocket *sock = _sock.ptr();
+	ERR_FAIL_COND(sock == nullptr || !sock->is_open());
+	sock->set_tcp_no_delay_enabled(p_enabled);
 }
 
 IPAddress StreamPeerTCP::get_connected_host() const {

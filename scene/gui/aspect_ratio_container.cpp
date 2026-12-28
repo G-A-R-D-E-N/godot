@@ -70,91 +70,84 @@ void AspectRatioContainer::set_alignment_vertical(AlignmentMode p_alignment_vert
 }
 
 Vector<int> AspectRatioContainer::get_allowed_size_flags_horizontal() const {
-	Vector<int> flags;
-	flags.append(SIZE_FILL);
-	flags.append(SIZE_SHRINK_BEGIN);
-	flags.append(SIZE_SHRINK_CENTER);
-	flags.append(SIZE_SHRINK_END);
-	flags.append(SIZE_MAXIMIZE);
-	return flags;
+	return { SIZE_FILL, SIZE_SHRINK_BEGIN, SIZE_SHRINK_CENTER, SIZE_SHRINK_END, SIZE_MAXIMIZE };
 }
 
 Vector<int> AspectRatioContainer::get_allowed_size_flags_vertical() const {
-	Vector<int> flags;
-	flags.append(SIZE_FILL);
-	flags.append(SIZE_SHRINK_BEGIN);
-	flags.append(SIZE_SHRINK_CENTER);
-	flags.append(SIZE_SHRINK_END);
-	flags.append(SIZE_MAXIMIZE);
-	return flags;
+	return { SIZE_FILL, SIZE_SHRINK_BEGIN, SIZE_SHRINK_CENTER, SIZE_SHRINK_END, SIZE_MAXIMIZE };
 }
 
 void AspectRatioContainer::_notification(int p_what) {
 	switch (p_what) {
 		case NOTIFICATION_SORT_CHILDREN: {
+			if (get_child_count() == 0) {
+				return;
+			}
 			bool rtl = is_layout_rtl();
 			Size2 size = get_size();
+			Size2 base_child_size = Size2(ratio, 1.0);
+			float scale_factor = 1.0;
+
+			switch (stretch_mode) {
+				case STRETCH_WIDTH_CONTROLS_HEIGHT: {
+					scale_factor = size.x / base_child_size.x;
+				} break;
+				case STRETCH_HEIGHT_CONTROLS_WIDTH: {
+					scale_factor = size.y / base_child_size.y;
+				} break;
+				case STRETCH_FIT: {
+					scale_factor = MIN(size.x / base_child_size.x, size.y / base_child_size.y);
+				} break;
+				case STRETCH_COVER: {
+					scale_factor = MAX(size.x / base_child_size.x, size.y / base_child_size.y);
+				} break;
+			}
+			base_child_size *= scale_factor;
+
+			float align_x = 0.5;
+			switch (alignment_horizontal) {
+				case ALIGNMENT_BEGIN: {
+					align_x = 0.0;
+				} break;
+				case ALIGNMENT_CENTER: {
+					align_x = 0.5;
+				} break;
+				case ALIGNMENT_END: {
+					align_x = 1.0;
+				} break;
+			}
+			float align_y = 0.5;
+			switch (alignment_vertical) {
+				case ALIGNMENT_BEGIN: {
+					align_y = 0.0;
+				} break;
+				case ALIGNMENT_CENTER: {
+					align_y = 0.5;
+				} break;
+				case ALIGNMENT_END: {
+					align_y = 1.0;
+				} break;
+			}
+			const Vector2 align(align_x, align_y);
+
 			for (int i = 0; i < get_child_count(); i++) {
 				Control *c = as_sortable_control(get_child(i));
 				if (!c) {
 					continue;
 				}
 
-				// Temporary fix for editor crash.
 				TextureRect *trect = Object::cast_to<TextureRect>(c);
 				if (trect) {
-					if (trect->get_expand_mode() == TextureRect::EXPAND_FIT_WIDTH_PROPORTIONAL || trect->get_expand_mode() == TextureRect::EXPAND_FIT_HEIGHT_PROPORTIONAL) {
+					const TextureRect::ExpandMode expand_mode = trect->get_expand_mode();
+					if (expand_mode == TextureRect::EXPAND_FIT_WIDTH_PROPORTIONAL || expand_mode == TextureRect::EXPAND_FIT_HEIGHT_PROPORTIONAL) {
 						WARN_PRINT_ONCE("Proportional TextureRect is currently not supported inside AspectRatioContainer");
 						continue;
 					}
 				}
 
 				Size2 child_minsize = c->get_bound_minimum_size();
-				Size2 child_size = Size2(ratio, 1.0);
-				float scale_factor = 1.0;
-
-				switch (stretch_mode) {
-					case STRETCH_WIDTH_CONTROLS_HEIGHT: {
-						scale_factor = size.x / child_size.x;
-					} break;
-					case STRETCH_HEIGHT_CONTROLS_WIDTH: {
-						scale_factor = size.y / child_size.y;
-					} break;
-					case STRETCH_FIT: {
-						scale_factor = MIN(size.x / child_size.x, size.y / child_size.y);
-					} break;
-					case STRETCH_COVER: {
-						scale_factor = MAX(size.x / child_size.x, size.y / child_size.y);
-					} break;
-				}
-				child_size *= scale_factor;
-				child_size = child_size.max(child_minsize);
-
-				float align_x = 0.5;
-				switch (alignment_horizontal) {
-					case ALIGNMENT_BEGIN: {
-						align_x = 0.0;
-					} break;
-					case ALIGNMENT_CENTER: {
-						align_x = 0.5;
-					} break;
-					case ALIGNMENT_END: {
-						align_x = 1.0;
-					} break;
-				}
-				float align_y = 0.5;
-				switch (alignment_vertical) {
-					case ALIGNMENT_BEGIN: {
-						align_y = 0.0;
-					} break;
-					case ALIGNMENT_CENTER: {
-						align_y = 0.5;
-					} break;
-					case ALIGNMENT_END: {
-						align_y = 1.0;
-					} break;
-				}
-				Vector2 offset = (size - child_size) * Vector2(align_x, align_y);
+				Size2 child_size = base_child_size.max(child_minsize);
+				Vector2 offset = (size - child_size) * align;
 
 				if (rtl) {
 					fit_child_in_rect(c, Rect2(Vector2(size.x - offset.x - child_size.x, offset.y), child_size));

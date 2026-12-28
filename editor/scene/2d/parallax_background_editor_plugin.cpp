@@ -31,6 +31,8 @@
 #include "parallax_background_editor_plugin.h"
 
 #include "core/object/callable_mp.h"
+#include "core/string/string_name.h"
+#include "core/templates/local_vector.h"
 #include "editor/docks/scene_tree_dock.h"
 #include "editor/editor_node.h"
 #include "editor/editor_undo_redo_manager.h"
@@ -65,52 +67,62 @@ void ParallaxBackgroundEditorPlugin::_menu_callback(int p_idx) {
 
 void ParallaxBackgroundEditorPlugin::convert_to_parallax2d() {
 	ParallaxBackground *parallax_bg = parallax_background;
-	TypedArray<Node> children = parallax_bg->get_children();
+	const int child_count = parallax_bg->get_child_count();
+	LocalVector<ParallaxLayer *> layers;
+	for (int i = 0; i < child_count; i++) {
+		if (ParallaxLayer *parallax_layer = Object::cast_to<ParallaxLayer>(parallax_bg->get_child(i))) {
+			layers.push_back(parallax_layer);
+		}
+	}
 
 	EditorUndoRedoManager *ur = EditorUndoRedoManager::get_singleton();
 	ur->create_action(TTR("Convert to Parallax2D"), UndoRedo::MERGE_DISABLE, parallax_bg);
 
-	for (int i = 0; i < children.size(); i++) {
-		ParallaxLayer *parallax_layer = Object::cast_to<ParallaxLayer>(children[i]);
+	SceneTreeDock *scene_tree_dock = SceneTreeDock::get_singleton();
+	const Point2 scroll_base_offset = parallax_bg->get_scroll_base_offset();
+	const Point2 scroll_base_scale = parallax_bg->get_scroll_base_scale();
+	const Point2 bg_limit_begin = parallax_bg->get_limit_begin();
+	const Point2 bg_limit_end = parallax_bg->get_limit_end();
+	const bool ignore_camera_zoom = parallax_bg->is_ignore_camera_zoom();
+	const bool has_limit_x = bg_limit_begin.x != 0 || bg_limit_end.x != 0;
+	const bool has_limit_y = bg_limit_begin.y != 0 || bg_limit_end.y != 0;
 
-		if (!parallax_layer) {
-			continue;
-		}
-
+	for (ParallaxLayer *parallax_layer : layers) {
 		Parallax2D *parallax2d = memnew(Parallax2D);
 
-		Point2 offset = parallax_bg->get_scroll_base_offset() * parallax_layer->get_motion_scale();
+		const Point2 motion_scale = parallax_layer->get_motion_scale();
+		Point2 offset = scroll_base_offset * motion_scale;
 		offset += parallax_layer->get_motion_offset() + parallax_layer->get_position();
 		parallax2d->set_scroll_offset(offset);
 
 		Point2 limit_begin = parallax2d->get_limit_begin();
 		Point2 limit_end = parallax2d->get_limit_end();
 
-		if (parallax_bg->get_limit_begin().x != 0 || parallax_bg->get_limit_end().x != 0) {
-			limit_begin.x = parallax_bg->get_limit_begin().x;
-			limit_end.x = parallax_bg->get_limit_end().x;
+		if (has_limit_x) {
+			limit_begin.x = bg_limit_begin.x;
+			limit_end.x = bg_limit_end.x;
 		}
 
-		if (parallax_bg->get_limit_begin().y != 0 || parallax_bg->get_limit_end().y != 0) {
-			limit_begin.y = parallax_bg->get_limit_begin().y;
-			limit_end.y = parallax_bg->get_limit_end().y;
+		if (has_limit_y) {
+			limit_begin.y = bg_limit_begin.y;
+			limit_end.y = bg_limit_end.y;
 		}
 
 		parallax2d->set_limit_begin(limit_begin);
 		parallax2d->set_limit_end(limit_end);
-		parallax2d->set_follow_viewport(!parallax_bg->is_ignore_camera_zoom());
+		parallax2d->set_follow_viewport(!ignore_camera_zoom);
 		parallax2d->set_repeat_size(parallax_layer->get_mirroring());
-		parallax2d->set_scroll_scale(parallax_bg->get_scroll_base_scale() * parallax_layer->get_motion_scale());
+		parallax2d->set_scroll_scale(scroll_base_scale * motion_scale);
 
-		SceneTreeDock::get_singleton()->replace_node(parallax_layer, parallax2d);
+		scene_tree_dock->replace_node(parallax_layer, parallax2d);
 	}
 
-	if (parallax_bg->is_ignore_camera_zoom()) {
+	if (ignore_camera_zoom) {
 		CanvasLayer *canvas_layer = memnew(CanvasLayer);
-		SceneTreeDock::get_singleton()->replace_node(parallax_bg, canvas_layer);
+		scene_tree_dock->replace_node(parallax_bg, canvas_layer);
 	} else {
 		Node2D *node2d = memnew(Node2D);
-		SceneTreeDock::get_singleton()->replace_node(parallax_bg, node2d);
+		scene_tree_dock->replace_node(parallax_bg, node2d);
 	}
 
 	ur->commit_action(false);
@@ -135,6 +147,6 @@ ParallaxBackgroundEditorPlugin::ParallaxBackgroundEditorPlugin() {
 	menu->set_text(TTR("ParallaxBackground"));
 	menu->set_switch_on_hover(true);
 	menu->set_flat(false);
-	menu->set_theme_type_variation("FlatMenuButton");
+	menu->set_theme_type_variation(SNAME("FlatMenuButton"));
 	toolbar->add_child(menu);
 }

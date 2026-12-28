@@ -104,19 +104,26 @@ void Sprite2D::_get_rects(Rect2 &r_src_rect, Rect2 &r_dst_rect, bool &r_filter_c
 		base_rect = Rect2(0, 0, texture->get_width(), texture->get_height());
 	}
 
-	Size2 frame_size = base_rect.size / Size2(hframes, vframes);
-	Point2 frame_offset = Point2(frame % hframes, frame / hframes);
-	frame_offset *= frame_size;
+	Size2 frame_size;
+	if (hframes == 1 && vframes == 1) {
+		frame_size = base_rect.size;
+		r_src_rect = base_rect;
+	} else {
+		frame_size = base_rect.size / Size2(hframes, vframes);
+		Point2 frame_offset = Point2(frame % hframes, frame / hframes);
+		frame_offset *= frame_size;
 
-	r_src_rect.size = frame_size;
-	r_src_rect.position = base_rect.position + frame_offset;
+		r_src_rect.size = frame_size;
+		r_src_rect.position = base_rect.position + frame_offset;
+	}
 
 	Point2 dest_offset = offset;
 	if (centered) {
 		dest_offset -= frame_size / 2;
 	}
 
-	if (get_viewport() && get_viewport()->is_snap_2d_transforms_to_pixel_enabled()) {
+	Viewport *vp = get_viewport();
+	if (vp && vp->is_snap_2d_transforms_to_pixel_enabled()) {
 		dest_offset = (dest_offset + Point2(0.5, 0.5)).floor();
 	}
 
@@ -136,7 +143,8 @@ Point2 Sprite2D::_get_rect_offset(const Size2i &p_size) const {
 		ofs -= Size2(p_size) / 2;
 	}
 
-	if (get_viewport() && get_viewport()->is_snap_2d_transforms_to_pixel_enabled()) {
+	Viewport *vp = get_viewport();
+	if (vp && vp->is_snap_2d_transforms_to_pixel_enabled()) {
 		ofs = (ofs + Point2(0.5, 0.5)).floor();
 	}
 
@@ -151,9 +159,10 @@ void Sprite2D::_notification(int p_what) {
 
 			Rect2 dst_rect = get_rect();
 
-			AccessibilityServer::get_singleton()->update_set_role(ae, AccessibilityServerEnums::AccessibilityRole::ROLE_IMAGE);
-			AccessibilityServer::get_singleton()->update_set_transform(ae, get_transform());
-			AccessibilityServer::get_singleton()->update_set_bounds(ae, dst_rect);
+			AccessibilityServer *as = AccessibilityServer::get_singleton();
+			as->update_set_role(ae, AccessibilityServerEnums::AccessibilityRole::ROLE_IMAGE);
+			as->update_set_transform(ae, get_transform());
+			as->update_set_bounds(ae, dst_rect);
 		} break;
 
 		case NOTIFICATION_DRAW: {
@@ -378,7 +387,8 @@ bool Sprite2D::is_pixel_opaque(const Point2 &p_point) const {
 		return false;
 	}
 
-	if (texture->get_size().width == 0 || texture->get_size().height == 0) {
+	const Size2 tex_size = texture->get_size();
+	if (tex_size.width == 0 || tex_size.height == 0) {
 		return false;
 	}
 
@@ -406,19 +416,19 @@ bool Sprite2D::is_pixel_opaque(const Point2 &p_point) const {
 		int mirror_x = 0;
 		int mirror_y = 0;
 		if (is_mirrored_repeat) {
-			mirror_x = (int)(q.x / texture->get_size().width);
-			mirror_y = (int)(q.y / texture->get_size().height);
+			mirror_x = (int)(q.x / tex_size.width);
+			mirror_y = (int)(q.y / tex_size.height);
 		}
-		q.x = Math::fmod(q.x, texture->get_size().width);
-		q.y = Math::fmod(q.y, texture->get_size().height);
+		q.x = Math::fmod(q.x, tex_size.width);
+		q.y = Math::fmod(q.y, tex_size.height);
 		if (mirror_x % 2 == 1) {
-			q.x = texture->get_size().width - q.x - 1;
+			q.x = tex_size.width - q.x - 1;
 		}
 		if (mirror_y % 2 == 1) {
-			q.y = texture->get_size().height - q.y - 1;
+			q.y = tex_size.height - q.y - 1;
 		}
 	} else {
-		q = q.min(texture->get_size() - Vector2(1, 1));
+		q = q.min(tex_size - Vector2(1, 1));
 	}
 
 	return texture->is_pixel_opaque((int)q.x, (int)q.y);
@@ -450,7 +460,9 @@ Rect2 Sprite2D::get_rect() const {
 		s = texture->get_size();
 	}
 
-	s = s / Point2(hframes, vframes);
+	if (hframes != 1 || vframes != 1) {
+		s = s / Point2(hframes, vframes);
+	}
 
 	Point2 ofs = _get_rect_offset(s);
 

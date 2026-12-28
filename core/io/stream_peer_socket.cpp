@@ -36,17 +36,17 @@
 
 Error StreamPeerSocket::poll() {
 	if (status == STATUS_CONNECTED) {
-		Error err;
-		err = _sock->poll(NetSocket::POLL_TYPE_IN, 0);
+		NetSocket *sock = _sock.ptr();
+		Error err = sock->poll(NetSocket::POLL_TYPE_IN, 0);
 		if (err == OK) {
 			// FIN received
-			if (_sock->get_available_bytes() == 0) {
+			if (sock->get_available_bytes() == 0) {
 				disconnect_from_host();
 				return OK;
 			}
 		}
 		// Also poll write
-		err = _sock->poll(NetSocket::POLL_TYPE_IN_OUT, 0);
+		err = sock->poll(NetSocket::POLL_TYPE_IN_OUT, 0);
 		if (err != OK && err != ERR_BUSY) {
 			// Got an error
 			disconnect_from_host();
@@ -86,6 +86,7 @@ Error StreamPeerSocket::write(const uint8_t *p_data, int p_bytes, int &r_sent, b
 		return FAILED;
 	}
 
+	NetSocket *sock = _sock.ptr();
 	Error err;
 	int data_to_send = p_bytes;
 	const uint8_t *offset = p_data;
@@ -93,7 +94,7 @@ Error StreamPeerSocket::write(const uint8_t *p_data, int p_bytes, int &r_sent, b
 
 	while (data_to_send) {
 		int sent_amount = 0;
-		err = _sock->send(offset, data_to_send, sent_amount);
+		err = sock->send(offset, data_to_send, sent_amount);
 
 		if (err != OK) {
 			if (err != ERR_BUSY) {
@@ -107,7 +108,7 @@ Error StreamPeerSocket::write(const uint8_t *p_data, int p_bytes, int &r_sent, b
 			}
 
 			// Block and wait for the socket to accept more data
-			err = _sock->poll(NetSocket::POLL_TYPE_OUT, -1);
+			err = sock->poll(NetSocket::POLL_TYPE_OUT, -1);
 			if (err != OK) {
 				disconnect_from_host();
 				return FAILED;
@@ -129,6 +130,7 @@ Error StreamPeerSocket::read(uint8_t *p_buffer, int p_bytes, int &r_received, bo
 		return FAILED;
 	}
 
+	NetSocket *sock = _sock.ptr();
 	Error err;
 	int to_read = p_bytes;
 	int total_read = 0;
@@ -136,7 +138,7 @@ Error StreamPeerSocket::read(uint8_t *p_buffer, int p_bytes, int &r_received, bo
 
 	while (to_read) {
 		int read = 0;
-		err = _sock->recv(p_buffer + total_read, to_read, read);
+		err = sock->recv(p_buffer + total_read, to_read, read);
 
 		if (err != OK) {
 			if (err != ERR_BUSY) {
@@ -149,7 +151,7 @@ Error StreamPeerSocket::read(uint8_t *p_buffer, int p_bytes, int &r_received, bo
 				return OK;
 			}
 
-			err = _sock->poll(NetSocket::POLL_TYPE_IN, -1);
+			err = sock->poll(NetSocket::POLL_TYPE_IN, -1);
 
 			if (err != OK) {
 				disconnect_from_host();
@@ -182,8 +184,9 @@ StreamPeerSocket::Status StreamPeerSocket::get_status() const {
 }
 
 void StreamPeerSocket::disconnect_from_host() {
-	if (_sock.is_valid() && _sock->is_open()) {
-		_sock->close();
+	NetSocket *sock = _sock.ptr();
+	if (sock != nullptr && sock->is_open()) {
+		sock->close();
 	}
 
 	timeout = 0;
@@ -192,8 +195,9 @@ void StreamPeerSocket::disconnect_from_host() {
 }
 
 Error StreamPeerSocket::wait(NetSocket::PollType p_type, int p_timeout) {
-	ERR_FAIL_COND_V(_sock.is_null() || !_sock->is_open(), ERR_UNAVAILABLE);
-	return _sock->poll(p_type, p_timeout);
+	NetSocket *sock = _sock.ptr();
+	ERR_FAIL_COND_V(sock == nullptr || !sock->is_open(), ERR_UNAVAILABLE);
+	return sock->poll(p_type, p_timeout);
 }
 
 Error StreamPeerSocket::put_data(const uint8_t *p_data, int p_bytes) {

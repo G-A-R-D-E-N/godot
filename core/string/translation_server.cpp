@@ -186,41 +186,50 @@ TranslationServer::Locale::Locale(const TranslationServer &p_server, const Strin
 	if (locale_elements.size() >= 3) {
 		if (locale_elements[2].length() == 2 && is_ascii_upper_case(locale_elements[2][0]) && is_ascii_upper_case(locale_elements[2][1])) {
 			country = locale_elements[2];
-		} else if (p_server.variant_map.has(locale_elements[2].to_lower()) && p_server.variant_map[locale_elements[2].to_lower()] == language) {
-			variant = locale_elements[2].to_lower();
+		} else {
+			String elem2_lower = locale_elements[2].to_lower();
+			const String *var_lang = p_server.variant_map.getptr(elem2_lower);
+			if (var_lang && *var_lang == language) {
+				variant = elem2_lower;
+			}
 		}
 	}
 	if (locale_elements.size() >= 4) {
-		if (p_server.variant_map.has(locale_elements[3].to_lower()) && p_server.variant_map[locale_elements[3].to_lower()] == language) {
-			variant = locale_elements[3].to_lower();
+		String elem3_lower = locale_elements[3].to_lower();
+		const String *var_lang = p_server.variant_map.getptr(elem3_lower);
+		if (var_lang && *var_lang == language) {
+			variant = elem3_lower;
 		}
 	}
 
 	// Try extract script and variant from the extra part.
 	Vector<String> script_extra = univ_locale.get_slicec('@', 1).split(";");
 	for (int i = 0; i < script_extra.size(); i++) {
-		if (script_extra[i].to_lower() == "cyrillic") {
+		String extra_lower = script_extra[i].to_lower();
+		if (extra_lower == "cyrillic") {
 			script = "Cyrl";
 			break;
-		} else if (script_extra[i].to_lower() == "latin") {
+		} else if (extra_lower == "latin") {
 			script = "Latn";
 			break;
-		} else if (script_extra[i].to_lower() == "devanagari") {
+		} else if (extra_lower == "devanagari") {
 			script = "Deva";
 			break;
-		} else if (p_server.variant_map.has(script_extra[i].to_lower()) && p_server.variant_map[script_extra[i].to_lower()] == language) {
-			variant = script_extra[i].to_lower();
+		} else if (const String *var_lang = p_server.variant_map.getptr(extra_lower)) {
+			if (*var_lang == language) {
+				variant = extra_lower;
+			}
 		}
 	}
 
 	// Handles known non-ISO language names used e.g. on Windows.
-	if (p_server.locale_rename_map.has(language)) {
-		language = p_server.locale_rename_map[language];
+	if (const String *renamed_lang = p_server.locale_rename_map.getptr(language)) {
+		language = *renamed_lang;
 	}
 
 	// Handle country renames.
-	if (p_server.country_rename_map.has(country)) {
-		country = p_server.country_rename_map[country];
+	if (const String *renamed_country = p_server.country_rename_map.getptr(country)) {
+		country = *renamed_country;
 	}
 
 	// Remove unsupported script codes.
@@ -256,12 +265,12 @@ TranslationServer::Locale::Locale(const TranslationServer &p_server, const Strin
 
 String TranslationServer::format_number(const String &p_string, const String &p_locale) const {
 	ERR_FAIL_COND_V(p_locale.is_empty(), p_string);
-	if (!num_system_map.has(p_locale)) {
+	const int *index_ptr = num_system_map.getptr(p_locale);
+	if (!index_ptr) {
 		return p_string;
 	}
 
-	int index = num_system_map[p_locale];
-	const NumSystemData &nsd = num_system_data[index];
+	const NumSystemData &nsd = num_system_data[*index_ptr];
 
 	String res = p_string;
 	res = res.replace("e", nsd.exp_l);
@@ -279,12 +288,12 @@ String TranslationServer::format_number(const String &p_string, const String &p_
 
 String TranslationServer::parse_number(const String &p_string, const String &p_locale) const {
 	ERR_FAIL_COND_V(p_locale.is_empty(), p_string);
-	if (!num_system_map.has(p_locale)) {
+	const int *index_ptr = num_system_map.getptr(p_locale);
+	if (!index_ptr) {
 		return p_string;
 	}
 
-	int index = num_system_map[p_locale];
-	const NumSystemData &nsd = num_system_data[index];
+	const NumSystemData &nsd = num_system_data[*index_ptr];
 
 	String res = p_string;
 	res = res.replace(nsd.exp_l, "e");
@@ -297,6 +306,7 @@ String TranslationServer::parse_number(const String &p_string, const String &p_l
 			for (int k = 0; k < 10; k++) {
 				if (data[j] == nsd.digits[k]) {
 					data[j] = 0x30 + k;
+					break;
 				}
 			}
 		}
@@ -306,12 +316,12 @@ String TranslationServer::parse_number(const String &p_string, const String &p_l
 
 String TranslationServer::get_percent_sign(const String &p_locale) const {
 	ERR_FAIL_COND_V(p_locale.is_empty(), "%");
-	if (!num_system_map.has(p_locale)) {
+	const int *index_ptr = num_system_map.getptr(p_locale);
+	if (!index_ptr) {
 		return "%";
 	}
 
-	int index = num_system_map[p_locale];
-	return num_system_data[index].percent_sign;
+	return num_system_data[*index_ptr].percent_sign;
 }
 
 String TranslationServer::standardize_locale(const String &p_locale, bool p_add_defaults) const {

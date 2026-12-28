@@ -34,7 +34,9 @@
 #include "core/os/os.h"
 #include "editor/docks/filesystem_dock.h"
 #include "editor/file_system/dependency_editor.h"
+#include "editor/file_system/editor_file_system.h"
 #include "editor/settings/editor_settings.h"
+#include "scene/gui/item_list.h"
 
 #ifndef DISABLE_DEPRECATED
 #include "core/object/class_db.h"
@@ -43,7 +45,8 @@
 void EditorFileDialog::_item_menu_id_pressed(int p_option) {
 	// Use dependency dialog to delete the entry in the editor, but only for project files.
 	if (p_option == ITEM_MENU_DELETE && get_access() == ACCESS_RESOURCES) {
-		const PackedInt32Array selected = get_file_item_list()->get_selected_items();
+		ItemList *item_list = get_file_item_list();
+		const PackedInt32Array selected = item_list->get_selected_items();
 		if (selected.is_empty()) {
 			return;
 		}
@@ -53,7 +56,7 @@ void EditorFileDialog::_item_menu_id_pressed(int p_option) {
 			add_child(dependency_remove_dialog);
 		}
 
-		const Dictionary meta = get_file_item_list()->get_item_metadata(selected[0]);
+		const Dictionary meta = item_list->get_item_metadata(selected[0]);
 		const String delete_path = dir_access->get_current_dir().path_join(meta["name"]);
 
 		if (meta["dir"]) {
@@ -108,7 +111,8 @@ void EditorFileDialog::_validate_property(PropertyInfo &p_property) const {
 }
 
 void EditorFileDialog::_dir_contents_changed() {
-	if (!EditorFileSystem::get_singleton()) {
+	EditorFileSystem *efs = EditorFileSystem::get_singleton();
+	if (!efs) {
 		return;
 	}
 
@@ -127,17 +131,18 @@ void EditorFileDialog::_dir_contents_changed() {
 		} break;
 	}
 	if (scan_required) {
-		EditorFileSystem::get_singleton()->scan_changes();
+		efs->scan_changes();
 	}
 }
 
 void EditorFileDialog::_notification(int p_what) {
 	switch (p_what) {
 		case NOTIFICATION_VISIBILITY_CHANGED: {
-			if (!is_visible()) {
+			if (!is_visible() && (favorites_changed || recents_changed)) {
+				EditorSettings *es = EditorSettings::get_singleton();
 				// Synchronize back favorites and recent directories if they have changed.
 				if (favorites_changed) {
-					Vector<String> settings_favorites = EditorSettings::get_singleton()->get_favorites();
+					Vector<String> settings_favorites = es->get_favorites();
 					Vector<String> current_favorites = get_favorite_list();
 					LocalVector<String> to_erase;
 
@@ -157,10 +162,10 @@ void EditorFileDialog::_notification(int p_what) {
 						settings_favorites.erase(fav);
 					}
 					settings_favorites.append_array(current_favorites);
-					EditorSettings::get_singleton()->set_favorites(settings_favorites, false);
+					es->set_favorites(settings_favorites, false);
 				}
 				if (recents_changed) {
-					EditorSettings::get_singleton()->set_recent_dirs(get_recent_list(), false);
+					es->set_recent_dirs(get_recent_list(), false);
 				}
 			}
 		} break;

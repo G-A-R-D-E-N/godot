@@ -49,7 +49,7 @@ bool MultiplayerEditorDebugger::has_capture(const String &p_capture) const {
 }
 
 void MultiplayerEditorDebugger::_open_request(const String &p_path) {
-	emit_signal("open_request", p_path);
+	emit_signal(SNAME("open_request"), p_path);
 }
 
 bool MultiplayerEditorDebugger::capture(const String &p_message, const Array &p_data, int p_session) {
@@ -58,7 +58,8 @@ bool MultiplayerEditorDebugger::capture(const String &p_message, const Array &p_
 	if (p_message == "multiplayer:rpc") {
 		MultiplayerDebugger::RPCFrame frame;
 		frame.deserialize(p_data);
-		for (int i = 0; i < frame.infos.size(); i++) {
+		const int64_t count = frame.infos.size();
+		for (int64_t i = 0; i < count; i++) {
 			profiler->add_rpc_frame_data(frame.infos[i]);
 		}
 		return true;
@@ -76,7 +77,8 @@ bool MultiplayerEditorDebugger::capture(const String &p_message, const Array &p_
 		return true;
 	} else if (p_message == "multiplayer:cache") {
 		ERR_FAIL_COND_V(p_data.size() % 3, false);
-		for (int i = 0; i < p_data.size(); i += 3) {
+		const int data_size = p_data.size();
+		for (int i = 0; i < data_size; i += 3) {
 			EditorNetworkProfiler::NodeInfo info;
 			info.id = p_data[i].operator ObjectID();
 			info.type = p_data[i + 1].operator String();
@@ -104,11 +106,11 @@ void MultiplayerEditorDebugger::setup_session(int p_session_id) {
 	Ref<EditorDebuggerSession> session = get_session(p_session_id);
 	ERR_FAIL_COND(session.is_null());
 	EditorNetworkProfiler *profiler = memnew(EditorNetworkProfiler);
-	profiler->connect("enable_profiling", callable_mp(this, &MultiplayerEditorDebugger::_profiler_activate).bind(p_session_id));
-	profiler->connect("open_request", callable_mp(this, &MultiplayerEditorDebugger::_open_request));
+	profiler->connect(SNAME("enable_profiling"), callable_mp(this, &MultiplayerEditorDebugger::_profiler_activate).bind(p_session_id));
+	profiler->connect(SNAME("open_request"), callable_mp(this, &MultiplayerEditorDebugger::_open_request));
 	profiler->set_name(TTRC("Network Profiler"));
-	session->connect("started", callable_mp(profiler, &EditorNetworkProfiler::started));
-	session->connect("stopped", callable_mp(profiler, &EditorNetworkProfiler::stopped));
+	session->connect(SNAME("started"), callable_mp(profiler, &EditorNetworkProfiler::started));
+	session->connect(SNAME("stopped"), callable_mp(profiler, &EditorNetworkProfiler::stopped));
 	session->add_session_tab(profiler);
 	profilers[p_session_id] = profiler;
 }
@@ -121,7 +123,7 @@ MultiplayerEditorPlugin::MultiplayerEditorPlugin() {
 	repl_editor->close();
 	repl_editor->get_pin()->connect(SceneStringName(pressed), callable_mp(this, &MultiplayerEditorPlugin::_pinned));
 	debugger.instantiate();
-	debugger->connect("open_request", callable_mp(this, &MultiplayerEditorPlugin::_open_request));
+	debugger->connect(SNAME("open_request"), callable_mp(this, &MultiplayerEditorPlugin::_open_request));
 }
 
 void MultiplayerEditorPlugin::_open_request(const String &p_path) {
@@ -131,7 +133,7 @@ void MultiplayerEditorPlugin::_open_request(const String &p_path) {
 void MultiplayerEditorPlugin::_notification(int p_what) {
 	switch (p_what) {
 		case NOTIFICATION_ENTER_TREE: {
-			get_tree()->connect("node_removed", callable_mp(this, &MultiplayerEditorPlugin::_node_removed));
+			get_tree()->connect(SNAME("node_removed"), callable_mp(this, &MultiplayerEditorPlugin::_node_removed));
 			add_debugger_plugin(debugger);
 		} break;
 		case NOTIFICATION_EXIT_TREE: {
@@ -159,7 +161,7 @@ void MultiplayerEditorPlugin::edit(Object *p_object) {
 }
 
 bool MultiplayerEditorPlugin::handles(Object *p_object) const {
-	return p_object->is_class("MultiplayerSynchronizer");
+	return Object::cast_to<MultiplayerSynchronizer>(p_object) != nullptr;
 }
 
 void MultiplayerEditorPlugin::make_visible(bool p_visible) {

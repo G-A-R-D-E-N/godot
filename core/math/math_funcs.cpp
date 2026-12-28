@@ -75,6 +75,9 @@ int Math::step_decimals(double p_step) {
 
 	double abs = Math::abs(p_step);
 	double decs = abs - (int)abs; // Strip away integer part
+	if (decs < sd[maxn - 1]) {
+		return 0;
+	}
 	for (int i = 0; i < maxn; i++) {
 		if (decs >= sd[i]) {
 			return i;
@@ -100,6 +103,9 @@ double Math::ease(double p_x, double p_c) {
 		p_x = 1.0;
 	}
 	if (p_c > 0) {
+		if (p_c == 1.0 || p_x == 1.0 || (p_x == 0.0 && !std::signbit(p_x))) {
+			return p_x;
+		}
 		if (p_c < 1.0) {
 			return 1.0 - Math::pow(1.0 - p_x, 1.0 / p_c);
 		} else {
@@ -107,6 +113,9 @@ double Math::ease(double p_x, double p_c) {
 		}
 	} else if (p_c < 0) {
 		//inout ease
+		if (p_c == -1.0 || p_x == 1.0 || (p_x == 0.0 && !std::signbit(p_x))) {
+			return p_x;
+		}
 
 		if (p_x < 0.5) {
 			return Math::pow(p_x * 2.0, -p_c) * 0.5;
@@ -159,14 +168,19 @@ uint32_t Math::larger_prime(uint32_t p_val) {
 		0,
 	};
 
-	int idx = 0;
-	while (true) {
-		ERR_FAIL_COND_V(primes[idx] == 0, 0);
-		if (primes[idx] > p_val) {
-			return primes[idx];
+	constexpr int prime_count = int(sizeof(primes) / sizeof(primes[0])) - 1;
+	ERR_FAIL_COND_V(p_val >= primes[prime_count - 1], 0);
+	int lo = 0;
+	int hi = prime_count - 1;
+	while (lo < hi) {
+		int mid = lo + (hi - lo) / 2;
+		if (primes[mid] > p_val) {
+			hi = mid;
+		} else {
+			lo = mid + 1;
 		}
-		idx++;
 	}
+	return primes[lo];
 }
 
 double Math::random(double p_from, double p_to) {

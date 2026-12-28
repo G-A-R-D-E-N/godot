@@ -61,12 +61,13 @@ void FBXImporterManager::show_dialog(bool p_exclusive) {
 	set_flag(Window::FLAG_BORDERLESS, p_exclusive); // Avoid closing accidentally.
 	set_close_on_escape(!p_exclusive);
 
+	Button *cancel_btn = get_cancel_button();
 	if (is_importing) {
-		get_cancel_button()->set_text(TTR("Disable FBX2glTF & Restart"));
-		get_cancel_button()->set_tooltip_text(TTR("Canceling this dialog will disable the FBX2glTF importer and use the ufbx importer.\nYou can re-enable FBX2glTF in the Project Settings under Filesystem > Import > FBX > Enabled.\n\nThe editor will restart as importers are registered when the editor starts."));
+		cancel_btn->set_text(TTR("Disable FBX2glTF & Restart"));
+		cancel_btn->set_tooltip_text(TTR("Canceling this dialog will disable the FBX2glTF importer and use the ufbx importer.\nYou can re-enable FBX2glTF in the Project Settings under Filesystem > Import > FBX > Enabled.\n\nThe editor will restart as importers are registered when the editor starts."));
 	} else {
-		get_cancel_button()->set_text(TTR("Cancel"));
-		get_cancel_button()->set_tooltip_text("");
+		cancel_btn->set_text(TTR("Cancel"));
+		cancel_btn->set_tooltip_text("");
 	}
 
 	popup_centered();
@@ -76,7 +77,7 @@ void FBXImporterManager::_validate_path(const String &p_path) {
 	String error;
 	bool success = false;
 
-	if (p_path == "") {
+	if (p_path.is_empty()) {
 		error = TTR("Path to FBX2glTF executable is empty.");
 	} else if (!FileAccess::exists(p_path)) {
 		error = TTR("Path to FBX2glTF executable is invalid.");
@@ -111,8 +112,9 @@ void FBXImporterManager::_select_file(const String &p_path) {
 
 void FBXImporterManager::_path_confirmed() {
 	String path = fbx_path->get_text();
-	EditorSettings::get_singleton()->set("filesystem/import/fbx/fbx2gltf_path", path);
-	EditorSettings::get_singleton()->save();
+	EditorSettings *es = EditorSettings::get_singleton();
+	es->set("filesystem/import/fbx/fbx2gltf_path", path);
+	es->save();
 }
 
 void FBXImporterManager::_cancel_setup() {
@@ -120,15 +122,18 @@ void FBXImporterManager::_cancel_setup() {
 		return; // No worry.
 	}
 	// No escape.
-	ProjectSettings::get_singleton()->set("filesystem/import/fbx2gltf/enabled", false);
-	ProjectSettings::get_singleton()->save();
-	EditorNode::get_singleton()->save_all_scenes();
-	EditorNode::get_singleton()->restart_editor();
+	ProjectSettings *ps = ProjectSettings::get_singleton();
+	ps->set("filesystem/import/fbx2gltf/enabled", false);
+	ps->save();
+	EditorNode *en = EditorNode::get_singleton();
+	en->save_all_scenes();
+	en->restart_editor();
 }
 
 void FBXImporterManager::_browse_install() {
-	if (fbx_path->get_text() != String()) {
-		browse_dialog->set_current_file(fbx_path->get_text());
+	const String current_path = fbx_path->get_text();
+	if (!current_path.is_empty()) {
+		browse_dialog->set_current_file(current_path);
 	}
 
 	browse_dialog->popup_centered_ratio();
@@ -181,7 +186,7 @@ FBXImporterManager::FBXImporterManager() {
 	browse_dialog->add_filter("*.exe");
 #endif
 
-	browse_dialog->connect("file_selected", callable_mp(this, &FBXImporterManager::_select_file));
+	browse_dialog->connect(SNAME("file_selected"), callable_mp(this, &FBXImporterManager::_select_file));
 
 	add_child(browse_dialog);
 }

@@ -65,27 +65,29 @@ void PhysicalBone3DGizmoPlugin::redraw(EditorNode3DGizmo *p_gizmo) {
 		return;
 	}
 
-	PhysicalBone3D *pb(sm->get_physical_bone(physical_bone->get_bone_id()));
+	const int bone_id = physical_bone->get_bone_id();
+	PhysicalBone3D *pb(sm->get_physical_bone(bone_id));
 	if (!pb) {
 		return;
 	}
 
-	PhysicalBone3D *pbp(sm->get_physical_bone_parent(physical_bone->get_bone_id()));
+	PhysicalBone3D *pbp(sm->get_physical_bone_parent(bone_id));
 	if (!pbp) {
 		return;
 	}
 
 	Vector<Vector3> points;
+	const Transform3D &joint_offset = physical_bone->get_joint_offset();
 
 	switch (physical_bone->get_joint_type()) {
 		case PhysicalBone3D::JOINT_TYPE_PIN: {
-			Joint3DGizmoPlugin::CreatePinJointGizmo(physical_bone->get_joint_offset(), points);
+			Joint3DGizmoPlugin::CreatePinJointGizmo(joint_offset, points);
 		} break;
 		case PhysicalBone3D::JOINT_TYPE_CONE: {
 			const PhysicalBone3D::ConeJointData *cjd(static_cast<const PhysicalBone3D::ConeJointData *>(physical_bone->get_joint_data()));
 			Joint3DGizmoPlugin::CreateConeTwistJointGizmo(
-					physical_bone->get_joint_offset(),
-					physical_bone->get_global_transform() * physical_bone->get_joint_offset(),
+					joint_offset,
+					physical_bone->get_global_transform() * joint_offset,
 					pb->get_global_transform(),
 					pbp->get_global_transform(),
 					cjd->swing_span,
@@ -96,8 +98,8 @@ void PhysicalBone3DGizmoPlugin::redraw(EditorNode3DGizmo *p_gizmo) {
 		case PhysicalBone3D::JOINT_TYPE_HINGE: {
 			const PhysicalBone3D::HingeJointData *hjd(static_cast<const PhysicalBone3D::HingeJointData *>(physical_bone->get_joint_data()));
 			Joint3DGizmoPlugin::CreateHingeJointGizmo(
-					physical_bone->get_joint_offset(),
-					physical_bone->get_global_transform() * physical_bone->get_joint_offset(),
+					joint_offset,
+					physical_bone->get_global_transform() * joint_offset,
 					pb->get_global_transform(),
 					pbp->get_global_transform(),
 					hjd->angular_limit_lower,
@@ -110,8 +112,8 @@ void PhysicalBone3DGizmoPlugin::redraw(EditorNode3DGizmo *p_gizmo) {
 		case PhysicalBone3D::JOINT_TYPE_SLIDER: {
 			const PhysicalBone3D::SliderJointData *sjd(static_cast<const PhysicalBone3D::SliderJointData *>(physical_bone->get_joint_data()));
 			Joint3DGizmoPlugin::CreateSliderJointGizmo(
-					physical_bone->get_joint_offset(),
-					physical_bone->get_global_transform() * physical_bone->get_joint_offset(),
+					joint_offset,
+					physical_bone->get_global_transform() * joint_offset,
 					pb->get_global_transform(),
 					pbp->get_global_transform(),
 					sjd->angular_limit_lower,
@@ -125,9 +127,9 @@ void PhysicalBone3DGizmoPlugin::redraw(EditorNode3DGizmo *p_gizmo) {
 		case PhysicalBone3D::JOINT_TYPE_6DOF: {
 			const PhysicalBone3D::SixDOFJointData *sdofjd(static_cast<const PhysicalBone3D::SixDOFJointData *>(physical_bone->get_joint_data()));
 			Joint3DGizmoPlugin::CreateGeneric6DOFJointGizmo(
-					physical_bone->get_joint_offset(),
+					joint_offset,
 
-					physical_bone->get_global_transform() * physical_bone->get_joint_offset(),
+					physical_bone->get_global_transform() * joint_offset,
 					pb->get_global_transform(),
 					pbp->get_global_transform(),
 

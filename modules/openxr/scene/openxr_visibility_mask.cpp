@@ -88,19 +88,19 @@ AABB OpenXRVisibilityMask::get_aabb() const {
 }
 
 OpenXRVisibilityMask::OpenXRVisibilityMask() {
-	Ref<OpenXRInterface> openxr_interface = XRServer::get_singleton()->find_interface("OpenXR");
+	Ref<OpenXRInterface> openxr_interface = XRServer::get_singleton()->find_interface(SNAME("OpenXR"));
 	if (openxr_interface.is_valid()) {
-		openxr_interface->connect("session_begun", callable_mp(this, &OpenXRVisibilityMask::_on_openxr_session_begun));
-		openxr_interface->connect("session_stopping", callable_mp(this, &OpenXRVisibilityMask::_on_openxr_session_stopping));
+		openxr_interface->connect(SNAME("session_begun"), callable_mp(this, &OpenXRVisibilityMask::_on_openxr_session_begun));
+		openxr_interface->connect(SNAME("session_stopping"), callable_mp(this, &OpenXRVisibilityMask::_on_openxr_session_stopping));
 	}
 
 	RS::get_singleton()->instance_geometry_set_cast_shadows_setting(get_instance(), RSE::SHADOW_CASTING_SETTING_OFF);
 }
 
 OpenXRVisibilityMask::~OpenXRVisibilityMask() {
-	Ref<OpenXRInterface> openxr_interface = XRServer::get_singleton()->find_interface("OpenXR");
+	Ref<OpenXRInterface> openxr_interface = XRServer::get_singleton()->find_interface(SNAME("OpenXR"));
 	if (openxr_interface.is_valid()) {
-		openxr_interface->disconnect("session_begun", callable_mp(this, &OpenXRVisibilityMask::_on_openxr_session_begun));
-		openxr_interface->disconnect("session_stopping", callable_mp(this, &OpenXRVisibilityMask::_on_openxr_session_stopping));
+		openxr_interface->disconnect(SNAME("session_begun"), callable_mp(this, &OpenXRVisibilityMask::_on_openxr_session_begun));
+		openxr_interface->disconnect(SNAME("session_stopping"), callable_mp(this, &OpenXRVisibilityMask::_on_openxr_session_stopping));
 	}
 }

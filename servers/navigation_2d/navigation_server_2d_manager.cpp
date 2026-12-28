@@ -32,6 +32,7 @@
 
 #include "core/config/project_settings.h"
 #include "core/object/class_db.h"
+#include "core/string/string_builder.h"
 #include "servers/navigation_2d/navigation_server_2d.h"
 #include "servers/navigation_2d/navigation_server_2d_dummy.h"
 
@@ -41,11 +42,12 @@ void NavigationServer2DManager::initialize_server() {
 	ERR_FAIL_COND(navigation_server_2d != nullptr);
 
 	// Init 2D Navigation Server.
-	navigation_server_2d = NavigationServer2DManager::get_singleton()->new_server(
+	NavigationServer2DManager *manager = NavigationServer2DManager::get_singleton();
+	navigation_server_2d = manager->new_server(
 			GLOBAL_GET(NavigationServer2DManager::setting_property_name));
 	if (!navigation_server_2d) {
 		// Navigation server not found, use the default.
-		navigation_server_2d = NavigationServer2DManager::get_singleton()->new_default_server();
+		navigation_server_2d = manager->new_default_server();
 	}
 
 	// Fall back to dummy if no default server has been registered.
@@ -69,13 +71,16 @@ void NavigationServer2DManager::finalize_server() {
 const String NavigationServer2DManager::setting_property_name(PNAME("navigation/2d/navigation_engine"));
 
 void NavigationServer2DManager::on_servers_changed() {
-	String navigation_servers_enum_str("DEFAULT");
-	for (int i = get_servers_count() - 1; 0 <= i; --i) {
-		navigation_servers_enum_str += "," + get_server_name(i);
+	StringBuilder navigation_servers_enum_str;
+	navigation_servers_enum_str.append("DEFAULT");
+	for (int i = navigation_servers.size() - 1; 0 <= i; --i) {
+		navigation_servers_enum_str.append(",");
+		navigation_servers_enum_str.append(navigation_servers[i].name);
 	}
-	ProjectSettings::get_singleton()->set_custom_property_info(PropertyInfo(Variant::STRING, setting_property_name, PROPERTY_HINT_ENUM, navigation_servers_enum_str));
-	ProjectSettings::get_singleton()->set_restart_if_changed(setting_property_name, true);
-	ProjectSettings::get_singleton()->set_as_basic(setting_property_name, true);
+	ProjectSettings *ps = ProjectSettings::get_singleton();
+	ps->set_custom_property_info(PropertyInfo(Variant::STRING, setting_property_name, PROPERTY_HINT_ENUM, navigation_servers_enum_str.as_string()));
+	ps->set_restart_if_changed(setting_property_name, true);
+	ps->set_as_basic(setting_property_name, true);
 }
 
 void NavigationServer2DManager::_bind_methods() {

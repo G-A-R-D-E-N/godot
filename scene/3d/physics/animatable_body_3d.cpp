@@ -63,13 +63,8 @@ void AnimatableBody3D::_update_kinematic_motion() {
 	}
 #endif
 
-	if (sync_to_physics) {
-		set_only_update_transform_changes(true);
-		set_notify_local_transform(true);
-	} else {
-		set_only_update_transform_changes(false);
-		set_notify_local_transform(false);
-	}
+	set_only_update_transform_changes(sync_to_physics);
+	set_notify_local_transform(sync_to_physics);
 }
 
 void AnimatableBody3D::_body_state_changed(PhysicsDirectBodyState3D *p_state) {
@@ -88,23 +83,34 @@ void AnimatableBody3D::_body_state_changed(PhysicsDirectBodyState3D *p_state) {
 }
 
 void AnimatableBody3D::_notification(int p_what) {
-#ifdef TOOLS_ENABLED
-	if (Engine::get_singleton()->is_editor_hint()) {
-		return;
-	}
-#endif
 	switch (p_what) {
 		case NOTIFICATION_ENTER_TREE: {
+#ifdef TOOLS_ENABLED
+			if (Engine::get_singleton()->is_editor_hint()) {
+				return;
+			}
+#endif
 			last_valid_transform = get_global_transform();
-			_update_kinematic_motion();
+			set_only_update_transform_changes(sync_to_physics);
+			set_notify_local_transform(sync_to_physics);
 		} break;
 
 		case NOTIFICATION_EXIT_TREE: {
+#ifdef TOOLS_ENABLED
+			if (Engine::get_singleton()->is_editor_hint()) {
+				return;
+			}
+#endif
 			set_only_update_transform_changes(false);
 			set_notify_local_transform(false);
 		} break;
 
 		case NOTIFICATION_LOCAL_TRANSFORM_CHANGED: {
+#ifdef TOOLS_ENABLED
+			if (Engine::get_singleton()->is_editor_hint()) {
+				return;
+			}
+#endif
 			// Used by sync to physics, send the new transform to the physics...
 			Transform3D new_transform = get_global_transform();
 

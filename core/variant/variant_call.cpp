@@ -1159,9 +1159,37 @@ struct _VariantCall {
 		uint64_t size = p_instance->size();
 		const String *r = p_instance->ptr();
 
-		for (uint64_t i = 0; i < size; i++) {
-			ret.append_array(r[i].to_utf8_buffer());
-			ret.append(0);
+		if (size > 0) {
+			int64_t reserved_cap = 0;
+			for (uint64_t i = 0; i < size; i++) {
+				reserved_cap += r[i].length() + 1;
+			}
+			ret.reserve(reserved_cap);
+
+			for (uint64_t i = 0; i < size; i++) {
+				const int64_t old_size = ret.size();
+				if (r[i].is_empty()) {
+					const int64_t needed = old_size + 1;
+					if (needed > reserved_cap) {
+						reserved_cap = MAX(reserved_cap * 2, needed);
+						ret.reserve(reserved_cap);
+					}
+					ret.resize_uninitialized(needed);
+					ret.ptrw()[old_size] = 0;
+				} else {
+					const CharString utf8 = r[i].utf8();
+					const int64_t len = utf8.length();
+					const int64_t needed = old_size + len + 1;
+					if (needed > reserved_cap) {
+						reserved_cap = MAX(reserved_cap * 2, needed);
+						ret.reserve(reserved_cap);
+					}
+					ret.resize_uninitialized(needed);
+					uint8_t *w = ret.ptrw();
+					memcpy(w + old_size, utf8.ptr(), len);
+					w[old_size + len] = 0;
+				}
+			}
 		}
 		return ret;
 	}
@@ -1627,9 +1655,11 @@ Vector<uint32_t> Variant::get_builtin_method_compatibility_hashes(Variant::Type 
 #ifndef DISABLE_DEPRECATED
 	ERR_FAIL_INDEX_V(p_type, Variant::VARIANT_MAX, method_hashes);
 	const LocalVector<VariantBuiltInMethodInfo> *compat_methods = builtin_compat_method_info[p_type].getptr(p_method);
-	if (compat_methods) {
-		for (const VariantBuiltInMethodInfo &imi : *compat_methods) {
-			method_hashes.push_back(imi.get_hash());
+	if (compat_methods && !compat_methods->is_empty()) {
+		method_hashes.resize(compat_methods->size());
+		uint32_t *w = method_hashes.ptrw();
+		for (uint32_t i = 0; i < compat_methods->size(); i++) {
+			w[i] = (*compat_methods)[i].get_hash();
 		}
 	}
 #endif

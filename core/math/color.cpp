@@ -37,6 +37,8 @@
 
 #include <thirdparty/misc/ok_color.h>
 
+#include <cmath>
+
 uint32_t Color::to_argb32() const {
 	uint32_t c = (uint8_t)Math::round(a * 255.0f);
 	c <<= 8;
@@ -118,8 +120,9 @@ void _append_hex(float p_val, char32_t *r_string) {
 }
 
 String Color::to_html(bool p_alpha) const {
+	const int len = p_alpha ? 9 : 7;
 	String txt;
-	txt.resize_uninitialized(p_alpha ? 9 : 7);
+	txt.resize_uninitialized(len);
 	char32_t *ptr = txt.ptrw();
 
 	_append_hex(r, ptr + 0);
@@ -128,7 +131,7 @@ String Color::to_html(bool p_alpha) const {
 	if (p_alpha) {
 		_append_hex(a, ptr + 6);
 	}
-	ptr[txt.size() - 1] = '\0';
+	ptr[len - 1] = '\0';
 
 	return txt;
 }
@@ -305,8 +308,8 @@ Color Color::hex64(uint64_t p_hex) {
 	return Color(r, g, b, a);
 }
 
-static int _parse_col4(const String &p_str, int p_ofs) {
-	char character = p_str[p_ofs];
+static int _parse_col4(const char32_t *p_str, int p_ofs) {
+	char32_t character = p_str[p_ofs];
 
 	if (character >= '0' && character <= '9') {
 		return character - '0';
@@ -318,7 +321,7 @@ static int _parse_col4(const String &p_str, int p_ofs) {
 	return -1;
 }
 
-static int _parse_col8(const String &p_str, int p_ofs) {
+static int _parse_col8(const char32_t *p_str, int p_ofs) {
 	return _parse_col4(p_str, p_ofs) * 16 + _parse_col4(p_str, p_ofs + 1);
 }
 
@@ -333,30 +336,31 @@ Color Color::html(const String &p_rgba) {
 		return Color();
 	}
 
-	const int current_pos = (p_rgba[0] == '#') ? 1 : 0;
+	const char32_t *ptr = p_rgba.ptr();
+	const int current_pos = (ptr[0] == '#') ? 1 : 0;
 	const int num_of_digits = p_rgba.length() - current_pos;
 
 	float r, g, b, a = 1.0f;
 
 	if (num_of_digits == 3) {
 		// #rgb
-		r = _parse_col4(p_rgba, current_pos) / 15.0f;
-		g = _parse_col4(p_rgba, current_pos + 1) / 15.0f;
-		b = _parse_col4(p_rgba, current_pos + 2) / 15.0f;
+		r = _parse_col4(ptr, current_pos) / 15.0f;
+		g = _parse_col4(ptr, current_pos + 1) / 15.0f;
+		b = _parse_col4(ptr, current_pos + 2) / 15.0f;
 	} else if (num_of_digits == 4) {
-		r = _parse_col4(p_rgba, current_pos) / 15.0f;
-		g = _parse_col4(p_rgba, current_pos + 1) / 15.0f;
-		b = _parse_col4(p_rgba, current_pos + 2) / 15.0f;
-		a = _parse_col4(p_rgba, current_pos + 3) / 15.0f;
+		r = _parse_col4(ptr, current_pos) / 15.0f;
+		g = _parse_col4(ptr, current_pos + 1) / 15.0f;
+		b = _parse_col4(ptr, current_pos + 2) / 15.0f;
+		a = _parse_col4(ptr, current_pos + 3) / 15.0f;
 	} else if (num_of_digits == 6) {
-		r = _parse_col8(p_rgba, current_pos) / 255.0f;
-		g = _parse_col8(p_rgba, current_pos + 2) / 255.0f;
-		b = _parse_col8(p_rgba, current_pos + 4) / 255.0f;
+		r = _parse_col8(ptr, current_pos) / 255.0f;
+		g = _parse_col8(ptr, current_pos + 2) / 255.0f;
+		b = _parse_col8(ptr, current_pos + 4) / 255.0f;
 	} else if (num_of_digits == 8) {
-		r = _parse_col8(p_rgba, current_pos) / 255.0f;
-		g = _parse_col8(p_rgba, current_pos + 2) / 255.0f;
-		b = _parse_col8(p_rgba, current_pos + 4) / 255.0f;
-		a = _parse_col8(p_rgba, current_pos + 6) / 255.0f;
+		r = _parse_col8(ptr, current_pos) / 255.0f;
+		g = _parse_col8(ptr, current_pos + 2) / 255.0f;
+		b = _parse_col8(ptr, current_pos + 4) / 255.0f;
+		a = _parse_col8(ptr, current_pos + 6) / 255.0f;
 	} else {
 		ERR_FAIL_V_MSG(Color(), "Invalid color code: " + p_rgba + ".");
 	}
@@ -370,14 +374,13 @@ Color Color::html(const String &p_rgba) {
 }
 
 bool Color::html_is_valid(const String &p_color) {
-	String color = p_color;
-
-	if (color.is_empty()) {
+	if (p_color.is_empty()) {
 		return false;
 	}
 
-	const int current_pos = (color[0] == '#') ? 1 : 0;
-	const int len = color.length();
+	const char32_t *ptr = p_color.ptr();
+	const int current_pos = (ptr[0] == '#') ? 1 : 0;
+	const int len = p_color.length();
 	const int num_of_digits = len - current_pos;
 	if (!(num_of_digits == 3 || num_of_digits == 4 || num_of_digits == 6 || num_of_digits == 8)) {
 		return false;
@@ -385,7 +388,7 @@ bool Color::html_is_valid(const String &p_color) {
 
 	// Check if each hex digit is valid.
 	for (int i = current_pos; i < len; i++) {
-		if (!is_hex_digit(p_color[i])) {
+		if (!is_hex_digit(ptr[i])) {
 			return false;
 		}
 	}
@@ -410,14 +413,33 @@ Color Color::named(const String &p_name, const Color &p_default) {
 }
 
 int Color::find_named_color(const String &p_name) {
-	String name = p_name;
-	// Normalize name.
-	name = name.remove_chars(" -_'.");
-	name = name.to_upper();
+	String name;
+	const int src_len = p_name.length();
+	const char32_t *src = p_name.ptr();
+	char ascii_buf[64];
+	int out_len = 0;
+	bool use_fast = true;
+	for (int i = 0; i < src_len; i++) {
+		const char32_t c = src[i];
+		if (c == ' ' || c == '-' || c == '_' || c == '\'' || c == '.') {
+			continue;
+		}
+		if (c >= 128 || out_len >= (int)sizeof(ascii_buf)) {
+			use_fast = false;
+			break;
+		}
+		ascii_buf[out_len++] = (c >= 'a' && c <= 'z') ? (char)(c - ('a' - 'A')) : (char)c;
+	}
+	if (use_fast) {
+		name = String::ascii(Span(ascii_buf, out_len));
+	} else {
+		name = p_name.remove_chars(" -_'.").to_upper();
+	}
 
 	static HashMap<String, int> named_colors_hashmap;
 	if (unlikely(named_colors_hashmap.is_empty())) {
 		const int named_color_count = get_named_color_count();
+		named_colors_hashmap.reserve(named_color_count);
 		for (int i = 0; i < named_color_count; i++) {
 			named_colors_hashmap[String(named_colors[i].name).remove_char('_')] = i;
 		}
@@ -465,8 +487,7 @@ Color Color::from_rgbe9995(uint32_t p_rgbe) {
 	float r = p_rgbe & 0x1ff;
 	float g = (p_rgbe >> 9) & 0x1ff;
 	float b = (p_rgbe >> 18) & 0x1ff;
-	float e = (p_rgbe >> 27);
-	float m = Math::pow(2.0f, e - 15.0f - 9.0f);
+	float m = std::ldexp(1.0f, int(p_rgbe >> 27) - 24);
 
 	float rd = r * m;
 	float gd = g * m;

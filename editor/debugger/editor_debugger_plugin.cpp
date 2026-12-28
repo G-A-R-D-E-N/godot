@@ -112,9 +112,9 @@ void EditorDebuggerSession::detach_debugger() {
 	if (!debugger || !ObjectDB::get_instance(debugger_id)) {
 		return;
 	}
-	debugger->disconnect("started", callable_mp(this, &EditorDebuggerSession::_started));
-	debugger->disconnect("stopped", callable_mp(this, &EditorDebuggerSession::_stopped));
-	debugger->disconnect("breaked", callable_mp(this, &EditorDebuggerSession::_breaked));
+	debugger->disconnect(SNAME("started"), callable_mp(this, &EditorDebuggerSession::_started));
+	debugger->disconnect(SNAME("stopped"), callable_mp(this, &EditorDebuggerSession::_stopped));
+	debugger->disconnect(SNAME("breaked"), callable_mp(this, &EditorDebuggerSession::_breaked));
 	for (Control *tab : tabs) {
 		debugger->remove_debugger_tab(tab);
 	}
@@ -126,9 +126,9 @@ EditorDebuggerSession::EditorDebuggerSession(ScriptEditorDebugger *p_debugger) {
 	ERR_FAIL_NULL(p_debugger);
 	debugger = p_debugger;
 	debugger_id = p_debugger->get_instance_id();
-	debugger->connect("started", callable_mp(this, &EditorDebuggerSession::_started));
-	debugger->connect("stopped", callable_mp(this, &EditorDebuggerSession::_stopped));
-	debugger->connect("breaked", callable_mp(this, &EditorDebuggerSession::_breaked));
+	debugger->connect(SNAME("started"), callable_mp(this, &EditorDebuggerSession::_started));
+	debugger->connect(SNAME("stopped"), callable_mp(this, &EditorDebuggerSession::_stopped));
+	debugger->connect(SNAME("breaked"), callable_mp(this, &EditorDebuggerSession::_breaked));
 }
 
 EditorDebuggerSession::~EditorDebuggerSession() {
@@ -164,8 +164,11 @@ Ref<EditorDebuggerSession> EditorDebuggerPlugin::get_session(int p_idx) {
 
 Array EditorDebuggerPlugin::get_sessions() {
 	Array ret;
-	for (const Ref<EditorDebuggerSession> &session : sessions) {
-		ret.push_back(session);
+	if (ret.resize(sessions.size()) == OK) {
+		int i = 0;
+		for (const Ref<EditorDebuggerSession> &session : sessions) {
+			ret[i++] = session;
+		}
 	}
 	return ret;
 }
@@ -210,7 +213,8 @@ void EditorDebuggerPlugin::_bind_methods() {
 }
 
 EditorDebuggerPlugin::EditorDebuggerPlugin() {
-	EditorDebuggerNode::get_singleton()->connect("goto_script_line", callable_mp(this, &EditorDebuggerPlugin::goto_script_line));
-	EditorDebuggerNode::get_singleton()->connect("breakpoints_cleared_in_tree", callable_mp(this, &EditorDebuggerPlugin::breakpoints_cleared_in_tree));
-	EditorDebuggerNode::get_singleton()->connect("breakpoint_set_in_tree", callable_mp(this, &EditorDebuggerPlugin::breakpoint_set_in_tree));
+	EditorDebuggerNode *debugger_node = EditorDebuggerNode::get_singleton();
+	debugger_node->connect(SNAME("goto_script_line"), callable_mp(this, &EditorDebuggerPlugin::goto_script_line));
+	debugger_node->connect(SNAME("breakpoints_cleared_in_tree"), callable_mp(this, &EditorDebuggerPlugin::breakpoints_cleared_in_tree));
+	debugger_node->connect(SNAME("breakpoint_set_in_tree"), callable_mp(this, &EditorDebuggerPlugin::breakpoint_set_in_tree));
 }

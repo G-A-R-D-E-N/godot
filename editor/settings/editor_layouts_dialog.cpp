@@ -40,30 +40,28 @@
 #include "scene/gui/margin_container.h"
 
 void EditorLayoutsDialog::_validate_name() {
-	const String layout_name = name->get_text().strip_edges();
-
-	if (!layout_names->is_anything_selected()) {
-		String error;
-
-		if (layout_name.is_empty()) {
-			error = TTRC("Layout name can't be empty.");
-		} else if (layout_name.contains_char('/') || layout_name.contains_char('\\')) {
-			error = TTRC("Layout name contains invalid characters: \"/\" or \"\\\".");
-		}
-
-		if (error != "") {
-			validation->set_message(0, error, EditorValidationPanel::MSG_ERROR);
-			return;
-		}
-	}
-
 	if (layout_names->is_anything_selected()) {
 		validation->set_message(0, TTRC("Selected layout will be overridden."), EditorValidationPanel::MSG_OK);
 		return;
 	}
 
+	const String layout_name = name->get_text().strip_edges();
+
+	String error;
+	if (layout_name.is_empty()) {
+		error = TTRC("Layout name can't be empty.");
+	} else if (layout_name.contains_char('/') || layout_name.contains_char('\\')) {
+		error = TTRC("Layout name contains invalid characters: \"/\" or \"\\\".");
+	}
+
+	if (!error.is_empty()) {
+		validation->set_message(0, error, EditorValidationPanel::MSG_ERROR);
+		return;
+	}
+
 	bool name_in_use = false;
-	for (int i = 0; i < layout_names->get_item_count(); i++) {
+	const int item_count = layout_names->get_item_count();
+	for (int i = 0; i < item_count; i++) {
 		if (layout_names->get_item_metadata(i) == layout_name) {
 			name_in_use = true;
 			break;
@@ -83,8 +81,9 @@ void EditorLayoutsDialog::_multi_selected() {
 }
 
 void EditorLayoutsDialog::_item_activated() {
-	if (layout_names->is_anything_selected()) {
-		for (const int item : layout_names->get_selected_items()) {
+	const Vector<int> selected = layout_names->get_selected_items();
+	if (!selected.is_empty()) {
+		for (const int item : selected) {
 			emit_signal(SNAME("name_confirmed"), layout_names->get_item_metadata(item));
 		}
 
@@ -97,12 +96,16 @@ void EditorLayoutsDialog::_bind_methods() {
 }
 
 void EditorLayoutsDialog::ok_pressed() {
-	if (layout_names->is_anything_selected()) {
-		for (const int item : layout_names->get_selected_items()) {
+	const Vector<int> selected = layout_names->get_selected_items();
+	if (!selected.is_empty()) {
+		for (const int item : selected) {
 			emit_signal(SNAME("name_confirmed"), layout_names->get_item_metadata(item));
 		}
-	} else if (name->is_visible() && !name->get_text().strip_edges().is_empty()) {
-		emit_signal(SNAME("name_confirmed"), name->get_text().strip_edges());
+	} else if (name->is_visible()) {
+		const String trimmed = name->get_text().strip_edges();
+		if (!trimmed.is_empty()) {
+			emit_signal(SNAME("name_confirmed"), trimmed);
+		}
 	}
 }
 
@@ -156,12 +159,12 @@ EditorLayoutsDialog::EditorLayoutsDialog() {
 	layout_names->set_scroll_hint_mode(ItemList::SCROLL_HINT_MODE_BOTH);
 	layout_names->connect(SceneStringName(item_selected), callable_mp(validation, &EditorValidationPanel::update).unbind(1));
 	layout_names->connect("multi_selected", callable_mp(this, &EditorLayoutsDialog::_multi_selected).unbind(2)); // For deletion mode.
-	layout_names->connect("item_activated", callable_mp(this, &EditorLayoutsDialog::_item_activated).unbind(1));
+	layout_names->connect(SNAME("item_activated"), callable_mp(this, &EditorLayoutsDialog::_item_activated).unbind(1));
 
 	MarginContainer *mc = makevb->add_margin_child(TTRC("Select Existing Layout:"), layout_names);
 	mc->set_custom_minimum_size(Size2(300 * EDSCALE, 50 * EDSCALE));
 	mc->set_v_size_flags(Control::SIZE_EXPAND_FILL);
-	mc->set_theme_type_variation("NoBorderHorizontalWindow");
+	mc->set_theme_type_variation(SNAME("NoBorderHorizontalWindow"));
 
 	name = memnew(LineEdit);
 	makevb->add_child(name);

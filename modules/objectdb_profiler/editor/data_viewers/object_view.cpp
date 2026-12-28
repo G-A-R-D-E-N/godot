@@ -31,6 +31,7 @@
 #include "object_view.h"
 
 #include "core/object/callable_mp.h"
+#include "core/templates/hash_map.h"
 #include "editor/editor_node.h"
 #include "editor/themes/editor_scale.h"
 #include "scene/gui/rich_text_label.h"
@@ -134,22 +135,36 @@ void SnapshotObjectView::show_snapshot(GameStateSnapshot *p_data, GameStateSnaps
 }
 
 void SnapshotObjectView::_insert_data(GameStateSnapshot *p_snapshot, const String &p_name) {
+	TreeItem *list_root = object_list->get_root();
+	const int offset = diff_data ? 1 : 0;
+	const StringName editor_icons = SNAME("EditorIcons");
+	Ref<Texture2D> default_obj_icon;
+	HashMap<String, Ref<Texture2D>> icon_cache;
 	for (const KeyValue<ObjectID, SnapshotDataObject *> &pair : p_snapshot->objects) {
-		TreeItem *item = object_list->create_item(object_list->get_root());
-		int offset = 0;
+		TreeItem *item = object_list->create_item(list_root);
 		if (diff_data) {
 			item->set_text(0, p_name);
 			item->set_tooltip_text(0, p_snapshot->name);
 			item->set_auto_translate_mode(0, AUTO_TRANSLATE_MODE_DISABLED);
-			offset = 1;
 		}
 		item->set_auto_translate_mode(offset + 0, AUTO_TRANSLATE_MODE_DISABLED);
 		item->set_auto_translate_mode(offset + 1, AUTO_TRANSLATE_MODE_DISABLED);
 		item->set_text(offset + 0, pair.value->type_name);
-		if (has_theme_icon(pair.value->type_name, SNAME("EditorIcons"))) {
-			item->set_icon(offset + 0, get_editor_theme_icon(pair.value->type_name));
+		Ref<Texture2D> *cached_icon = icon_cache.getptr(pair.value->type_name);
+		if (cached_icon) {
+			item->set_icon(offset + 0, *cached_icon);
 		} else {
-			item->set_icon(offset + 0, get_editor_theme_icon(SNAME("Object")));
+			Ref<Texture2D> icon;
+			if (has_theme_icon(pair.value->type_name, editor_icons)) {
+				icon = get_editor_theme_icon(pair.value->type_name);
+			} else {
+				if (default_obj_icon.is_null()) {
+					default_obj_icon = get_editor_theme_icon(SNAME("Object"));
+				}
+				icon = default_obj_icon;
+			}
+			icon_cache.insert(pair.value->type_name, icon);
+			item->set_icon(offset + 0, icon);
 		}
 		item->set_text(offset + 1, pair.value->get_name());
 		item->set_tooltip_text(offset + 1, pair.value->remote_path);
@@ -163,7 +178,8 @@ void SnapshotObjectView::_insert_data(GameStateSnapshot *p_snapshot, const Strin
 void SnapshotObjectView::_object_selected() {
 	reference_item_map.clear();
 
-	for (int i = 0; i < object_details->get_child_count(); i++) {
+	const int child_count = object_details->get_child_count();
+	for (int i = 0; i < child_count; i++) {
 		object_details->get_child(i)->queue_free();
 	}
 
@@ -229,9 +245,10 @@ void SnapshotObjectView::_reference_selected(Tree *p_source_tree) {
 			// Clear the filter if we can't see the node we just chose.
 			filter_bar->clear_filter();
 		}
-		other->get_tree()->deselect_all();
-		other->get_tree()->set_selected(other);
-		other->get_tree()->ensure_cursor_is_visible();
+		Tree *target_tree = other->get_tree();
+		target_tree->deselect_all();
+		target_tree->set_selected(other);
+		target_tree->ensure_cursor_is_visible();
 	}
 }
 

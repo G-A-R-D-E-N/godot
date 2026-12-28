@@ -73,18 +73,18 @@ Ref<Resource> ResourceFormatLoaderCSharpScript::load(const String &p_path, const
 	ERR_FAIL_COND_V_MSG(!scr->get_path().is_empty() && scr->get_path() != p_original_path, Ref<Resource>(),
 			"The C# script path is different from the path it was registered in the C# dictionary.");
 
-	Ref<Resource> existing = ResourceCache::get_ref(p_path);
 	switch (p_cache_mode) {
 		case ResourceFormatLoader::CACHE_MODE_IGNORE:
 		case ResourceFormatLoader::CACHE_MODE_IGNORE_DEEP:
 			break;
-		case ResourceFormatLoader::CACHE_MODE_REUSE:
+		case ResourceFormatLoader::CACHE_MODE_REUSE: {
+			Ref<Resource> existing = ResourceCache::get_ref(p_path);
 			if (existing.is_null()) {
 				scr->set_path(p_original_path);
 			} else {
 				scr = existing;
 			}
-			break;
+		} break;
 		case ResourceFormatLoader::CACHE_MODE_REPLACE:
 		case ResourceFormatLoader::CACHE_MODE_REPLACE_DEEP:
 			scr->set_path(p_original_path, true);
@@ -135,7 +135,8 @@ Error ResourceFormatSaverCSharpScript::save(const Ref<Resource> &p_resource, con
 
 		file->store_string(source);
 
-		if (file->get_error() != OK && file->get_error() != ERR_FILE_EOF) {
+		const Error file_err = file->get_error();
+		if (file_err != OK && file_err != ERR_FILE_EOF) {
 			return ERR_CANT_CREATE;
 		}
 	}

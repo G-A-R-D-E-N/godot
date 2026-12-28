@@ -617,11 +617,8 @@ float Input::get_joy_axis(int p_device, JoyAxis p_axis) const {
 	}
 
 	JoyAxis c = _combine_device(p_axis, p_device);
-	if (_joy_axis.has(c)) {
-		return _joy_axis[c];
-	} else {
-		return 0;
-	}
+	const RBMap<JoyAxis, float>::Element *E = _joy_axis.find(c);
+	return E ? E->get() : 0;
 }
 
 String Input::get_joy_name(int p_idx) {
@@ -630,27 +627,18 @@ String Input::get_joy_name(int p_idx) {
 }
 
 Vector2 Input::get_joy_vibration_strength(int p_device) {
-	if (joy_vibration.has(p_device)) {
-		return Vector2(joy_vibration[p_device].weak_magnitude, joy_vibration[p_device].strong_magnitude);
-	} else {
-		return Vector2(0, 0);
-	}
+	const VibrationInfo *vib = joy_vibration.getptr(p_device);
+	return vib ? Vector2(vib->weak_magnitude, vib->strong_magnitude) : Vector2(0, 0);
 }
 
 uint64_t Input::get_joy_vibration_timestamp(int p_device) {
-	if (joy_vibration.has(p_device)) {
-		return joy_vibration[p_device].timestamp;
-	} else {
-		return 0;
-	}
+	const VibrationInfo *vib = joy_vibration.getptr(p_device);
+	return vib ? vib->timestamp : 0;
 }
 
 float Input::get_joy_vibration_duration(int p_device) {
-	if (joy_vibration.has(p_device)) {
-		return joy_vibration[p_device].duration;
-	} else {
-		return 0.f;
-	}
+	const VibrationInfo *vib = joy_vibration.getptr(p_device);
+	return vib ? vib->duration : 0.f;
 }
 
 float Input::get_joy_vibration_remaining_duration(int p_device) {

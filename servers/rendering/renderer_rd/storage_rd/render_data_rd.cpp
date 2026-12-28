@@ -122,8 +122,9 @@ bool RenderDataRD::set_water_fog_mask(RID p_mask) {
 		water_fog_mask = RID();
 		return true;
 	}
-	ERR_FAIL_COND_V(render_buffers.is_null() || !RD::get_singleton()->texture_is_valid(p_mask), false);
-	RD::TextureFormat format = RD::get_singleton()->texture_get_format(p_mask);
+	RD *rd = RD::get_singleton();
+	ERR_FAIL_COND_V(render_buffers.is_null() || !rd->texture_is_valid(p_mask), false);
+	RD::TextureFormat format = rd->texture_get_format(p_mask);
 	const Size2i size = render_buffers->get_internal_size();
 	ERR_FAIL_COND_V(format.texture_type != RD::TEXTURE_TYPE_2D_ARRAY || format.width != uint32_t(size.x) || format.height != uint32_t(size.y) || format.array_layers != render_buffers->get_view_count(), false);
 	ERR_FAIL_COND_V(!(format.usage_bits & RD::TEXTURE_USAGE_SAMPLING_BIT), false);
@@ -134,9 +135,10 @@ bool RenderDataRD::set_water_fog_mask(RID p_mask) {
 
 Dictionary RenderDataRD::get_water_fog_data() const {
 	Dictionary result;
+	RD *rd = RD::get_singleton();
 	result["abi_version"] = 1;
 	result["water_fog_mask"] = water_fog_mask;
-	result["ownership_active"] = OS::get_singleton()->get_current_rendering_method() == "forward_plus" && water_fog_mask.is_valid() && RD::get_singleton()->texture_is_valid(water_fog_mask);
+	result["ownership_active"] = water_fog_mask.is_valid() && rd->texture_is_valid(water_fog_mask) && OS::get_singleton()->get_current_rendering_method() == "forward_plus";
 	result["fog_enabled"] = false;
 	result["volumetric_enabled"] = false;
 	result["volumetric_requested"] = false;
@@ -177,8 +179,8 @@ Dictionary RenderDataRD::get_water_fog_data() const {
 	if (sky_rid.is_valid() && scene_data) {
 		RID radiance = renderer->get_sky()->sky_get_radiance_texture_rd(sky_rid);
 		result["radiance_texture"] = radiance;
-		if (radiance.is_valid() && RD::get_singleton()->texture_is_valid(radiance)) {
-			RD::TextureFormat radiance_format = RD::get_singleton()->texture_get_format(radiance);
+		if (radiance.is_valid() && rd->texture_is_valid(radiance)) {
+			RD::TextureFormat radiance_format = rd->texture_get_format(radiance);
 			result["radiance_is_array"] = radiance_format.texture_type == RD::TEXTURE_TYPE_2D_ARRAY;
 			result["radiance_layers"] = radiance_format.array_layers;
 			result["radiance_mipmaps"] = radiance_format.mipmaps;
@@ -226,8 +228,9 @@ bool RenderDataRD::set_water_temporal_data(uint32_t p_view, RID p_reactivity, bo
 	ERR_FAIL_COND_V(render_buffers.is_null(), false);
 	ERR_FAIL_UNSIGNED_INDEX_V(p_view, render_buffers->get_view_count(), false);
 	if (p_reactivity.is_valid()) {
-		ERR_FAIL_COND_V(!RD::get_singleton()->texture_is_valid(p_reactivity), false);
-		RD::TextureFormat format = RD::get_singleton()->texture_get_format(p_reactivity);
+		RD *rd = RD::get_singleton();
+		ERR_FAIL_COND_V(!rd->texture_is_valid(p_reactivity), false);
+		RD::TextureFormat format = rd->texture_get_format(p_reactivity);
 		Size2i size = render_buffers->get_internal_size();
 		ERR_FAIL_COND_V(format.texture_type != RD::TEXTURE_TYPE_2D || format.width != uint32_t(size.x) || format.height != uint32_t(size.y), false);
 		ERR_FAIL_COND_V(!(format.usage_bits & RD::TEXTURE_USAGE_SAMPLING_BIT), false);

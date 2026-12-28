@@ -78,17 +78,14 @@ void collide_ray_vs_shape(const JPH::Shape *p_shape1, const JPH::Shape *p_shape2
 	const float ray_length = shape1->length;
 	const float ray_length_padded = ray_length + margin;
 
-	const JPH::Mat44 transform1 = p_center_of_mass_transform1 * JPH::Mat44::sScale(p_scale1);
-	const JPH::Mat44 transform2 = p_center_of_mass_transform2 * JPH::Mat44::sScale(p_scale2);
+	const JPH::Mat44 transform2 = p_center_of_mass_transform2.PreScaled(p_scale2);
 	const JPH::Mat44 transform_inv2 = transform2.Inversed();
 
-	const JPH::Vec3 ray_start = transform1.GetTranslation();
-	const JPH::Vec3 ray_direction = transform1.GetAxisZ();
-	const JPH::Vec3 ray_vector = ray_direction * ray_length;
+	const JPH::Vec3 ray_start = p_center_of_mass_transform1.GetTranslation();
+	const JPH::Vec3 ray_direction = p_center_of_mass_transform1.GetAxisZ() * p_scale1.GetZ();
 	const JPH::Vec3 ray_vector_padded = ray_direction * ray_length_padded;
 
 	const JPH::Vec3 ray_start2 = transform_inv2 * ray_start;
-	const JPH::Vec3 ray_direction2 = transform_inv2.Multiply3x3(ray_direction);
 	const JPH::Vec3 ray_vector_padded2 = transform_inv2.Multiply3x3(ray_vector_padded);
 
 	const JPH::RayCast ray_cast(ray_start2, ray_vector_padded2);
@@ -113,6 +110,9 @@ void collide_ray_vs_shape(const JPH::Shape *p_shape1, const JPH::Shape *p_shape2
 	if (-hit_depth >= p_collector.GetEarlyOutFraction()) {
 		return;
 	}
+
+	const JPH::Vec3 ray_vector = ray_direction * ray_length;
+	const JPH::Vec3 ray_direction2 = transform_inv2.Multiply3x3(ray_direction);
 
 	// Since `hit.mSubShapeID2` could represent a path not only from `p_shape2` but also any
 	// compound shape that it's contained within, we need to split this path into something that

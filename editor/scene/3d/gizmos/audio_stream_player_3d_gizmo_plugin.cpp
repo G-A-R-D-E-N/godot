@@ -83,23 +83,23 @@ void AudioStreamPlayer3DGizmoPlugin::set_handle(const EditorNode3DGizmo *p_gizmo
 	ray_from = gi.xform(ray_from);
 	ray_to = gi.xform(ray_to);
 
-	float closest_dist = 1e20;
+	double closest_dist_sq = 1e40;
 	float closest_angle = 1e20;
 
+	Vector3 from(0, 0, -1);
 	for (int i = 0; i < 180; i++) {
-		float a = Math::deg_to_rad((float)i);
 		float an = Math::deg_to_rad((float)(i + 1));
-
-		Vector3 from(Math::sin(a), 0, -Math::cos(a));
 		Vector3 to(Math::sin(an), 0, -Math::cos(an));
 
 		Vector3 r1, r2;
 		Geometry3D::get_closest_points_between_segments(from, to, ray_from, ray_to, r1, r2);
-		float d = r1.distance_to(r2);
-		if (d < closest_dist) {
-			closest_dist = d;
+		const Vector3 diff = r1 - r2;
+		const double d_sq = (double)diff.x * diff.x + (double)diff.y * diff.y + (double)diff.z * diff.z;
+		if (d_sq < closest_dist_sq) {
+			closest_dist_sq = d_sq;
 			closest_angle = i;
 		}
+		from = to;
 	}
 
 	if (closest_angle < 91) {
@@ -128,7 +128,9 @@ void AudioStreamPlayer3DGizmoPlugin::redraw(EditorNode3DGizmo *p_gizmo) {
 	if (p_gizmo->is_selected()) {
 		const AudioStreamPlayer3D *player = Object::cast_to<AudioStreamPlayer3D>(p_gizmo->get_node_3d());
 
-		if (player->get_attenuation_model() != AudioStreamPlayer3D::ATTENUATION_DISABLED || player->get_max_distance() > CMP_EPSILON) {
+		const AudioStreamPlayer3D::AttenuationModel atten_model = player->get_attenuation_model();
+		const float max_distance = player->get_max_distance();
+		if (atten_model != AudioStreamPlayer3D::ATTENUATION_DISABLED || max_distance > CMP_EPSILON) {
 			// Draw a circle to represent sound volume attenuation.
 			// Use only a billboard circle to represent radius.
 			// This helps distinguish AudioStreamPlayer3D gizmos from OmniLight3D gizmos.
@@ -137,20 +139,25 @@ void AudioStreamPlayer3DGizmoPlugin::redraw(EditorNode3DGizmo *p_gizmo) {
 			// Soft distance cap varies depending on attenuation model, as some will fade out more aggressively than others.
 			// Multipliers were empirically determined through testing.
 			float soft_multiplier;
-			switch (player->get_attenuation_model()) {
+			Color color;
+			switch (atten_model) {
 				case AudioStreamPlayer3D::ATTENUATION_INVERSE_DISTANCE:
 					soft_multiplier = 12.0;
+					color = Color(0.4, 0.8, 1);
 					break;
 				case AudioStreamPlayer3D::ATTENUATION_INVERSE_SQUARE_DISTANCE:
 					soft_multiplier = 4.0;
+					color = Color(0.4, 0.5, 1);
 					break;
 				case AudioStreamPlayer3D::ATTENUATION_LOGARITHMIC:
 					soft_multiplier = 3.25;
+					color = Color(0.4, 0.2, 1);
 					break;
 				default:
 					// Ensures Max Distance's radius visualization is not capped by Unit Size
 					// (when the attenuation mode is Disabled).
 					soft_multiplier = 10000.0;
+					color = Color(1, 1, 1);
 					break;
 			}
 
@@ -160,8 +167,8 @@ void AudioStreamPlayer3DGizmoPlugin::redraw(EditorNode3DGizmo *p_gizmo) {
 			// When Max Distance is 0.0, `r` represents the distance above which the
 			// sound can't be heard in *most* (but not all) scenarios.
 			float radius = player->get_unit_size() * soft_multiplier;
-			if (player->get_max_distance() > CMP_EPSILON) {
-				radius = MIN(radius, player->get_max_distance());
+			if (max_distance > CMP_EPSILON) {
+				radius = MIN(radius, max_distance);
 			}
 
 #define PUSH_QUARTER_XY(m_from_x, m_from_y, m_to_x, m_to_y, m_y) \
@@ -183,7 +190,7 @@ void AudioStreamPlayer3DGizmoPlugin::redraw(EditorNode3DGizmo *p_gizmo) {
 			real_t r = 0;
 
 			Vector<Vector3> points_billboard;
-			points_billboard.resize(8 * points_in_octant * 2);
+			ERR_FAIL_COND(points_billboard.resize_uninitialized(8 * points_in_octant * 2) != OK);
 			Vector3 *points_ptrw = points_billboard.ptrw();
 
 			uint32_t index = 0;
@@ -203,29 +210,7 @@ void AudioStreamPlayer3DGizmoPlugin::redraw(EditorNode3DGizmo *p_gizmo) {
 
 #undef PUSH_QUARTER_XY
 
-			Color color;
-			switch (player->get_attenuation_model()) {
-				// Pick cold colors for all attenuation models (except Disabled),
-				// so that soft caps can be easily distinguished from hard caps
-				// (which use warm colors).
-				case AudioStreamPlayer3D::ATTENUATION_INVERSE_DISTANCE:
-					color = Color(0.4, 0.8, 1);
-					break;
-				case AudioStreamPlayer3D::ATTENUATION_INVERSE_SQUARE_DISTANCE:
-					color = Color(0.4, 0.5, 1);
-					break;
-				case AudioStreamPlayer3D::ATTENUATION_LOGARITHMIC:
-					color = Color(0.4, 0.2, 1);
-					break;
-				default:
-					// Disabled attenuation mode.
-					// This is never reached when Max Distance is 0, but the
-					// hue-inverted form of this color will be used if Max Distance is greater than 0.
-					color = Color(1, 1, 1);
-					break;
-			}
-
-			if (player->get_max_distance() > CMP_EPSILON) {
+			if (max_distance > CMP_EPSILON) {
 				// Sound is hard-capped by max distance. The attenuation model still matters,
 				// so invert the hue of the color that was chosen above.
 				color.set_h(color.get_h() + 0.5);
@@ -246,7 +231,7 @@ void AudioStreamPlayer3DGizmoPlugin::redraw(EditorNode3DGizmo *p_gizmo) {
 			real_t r = 0;
 
 			Vector<Vector3> points_primary;
-			points_primary.resize(8 * points_in_octant * 2);
+			ERR_FAIL_COND(points_primary.resize_uninitialized(8 * points_in_octant * 2) != OK);
 			Vector3 *points_ptrw = points_primary.ptrw();
 
 			uint32_t index = 0;
@@ -279,7 +264,7 @@ void AudioStreamPlayer3DGizmoPlugin::redraw(EditorNode3DGizmo *p_gizmo) {
 			p_gizmo->add_lines(points_primary, material_primary);
 
 			Vector<Vector3> points_secondary;
-			points_secondary.resize(16);
+			ERR_FAIL_COND(points_secondary.resize_uninitialized(16) != OK);
 			Vector3 *points_second_ptrw = points_secondary.ptrw();
 			uint32_t index2 = 0;
 			// Lines to the circle.
@@ -305,7 +290,7 @@ void AudioStreamPlayer3DGizmoPlugin::redraw(EditorNode3DGizmo *p_gizmo) {
 			p_gizmo->add_lines(points_secondary, material_secondary);
 
 			Vector<Vector3> handles;
-			handles.push_back(Vector3(Math::sin(ha), 0, -Math::cos(ha)));
+			handles.push_back(Vector3(radius, 0, ofs));
 			p_gizmo->add_handles(handles, get_material("handles"));
 		}
 	}

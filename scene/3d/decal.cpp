@@ -164,10 +164,7 @@ uint32_t Decal::get_cull_mask() const {
 }
 
 AABB Decal::get_aabb() const {
-	AABB aabb;
-	aabb.position = -size / 2;
-	aabb.size = size;
-	return aabb;
+	return AABB(-size / 2, size);
 }
 
 void Decal::_validate_property(PropertyInfo &p_property) const {
@@ -184,12 +181,12 @@ PackedStringArray Decal::get_configuration_warnings() const {
 		return warnings;
 	}
 
-	if (textures[TEXTURE_ALBEDO].is_null() && textures[TEXTURE_NORMAL].is_null() && textures[TEXTURE_ORM].is_null() && textures[TEXTURE_EMISSION].is_null()) {
-		warnings.push_back(RTR("The decal has no textures loaded into any of its texture properties, and will therefore not be visible."));
-	}
-
-	if ((textures[TEXTURE_NORMAL].is_valid() || textures[TEXTURE_ORM].is_valid()) && textures[TEXTURE_ALBEDO].is_null()) {
-		warnings.push_back(RTR("The decal has a Normal and/or ORM texture, but no Albedo texture is set.\nAn Albedo texture with an alpha channel is required to blend the normal/ORM maps onto the underlying surface.\nIf you don't want the Albedo texture to be visible, set Albedo Mix to 0."));
+	if (textures[TEXTURE_ALBEDO].is_null()) {
+		if (textures[TEXTURE_NORMAL].is_valid() || textures[TEXTURE_ORM].is_valid()) {
+			warnings.push_back(RTR("The decal has a Normal and/or ORM texture, but no Albedo texture is set.\nAn Albedo texture with an alpha channel is required to blend the normal/ORM maps onto the underlying surface.\nIf you don't want the Albedo texture to be visible, set Albedo Mix to 0."));
+		} else if (textures[TEXTURE_EMISSION].is_null()) {
+			warnings.push_back(RTR("The decal has no textures loaded into any of its texture properties, and will therefore not be visible."));
+		}
 	}
 
 	if (cull_mask == 0) {
@@ -292,11 +289,13 @@ bool Decal::_get(const StringName &p_name, Variant &r_property) const {
 #endif // DISABLE_DEPRECATED
 
 Decal::Decal() {
-	decal = RenderingServer::get_singleton()->decal_create();
-	RS::get_singleton()->instance_set_base(get_instance(), decal);
+	RS *rs = RS::get_singleton();
+	decal = rs->decal_create();
+	rs->instance_set_base(get_instance(), decal);
 }
 
 Decal::~Decal() {
-	ERR_FAIL_NULL(RenderingServer::get_singleton());
-	RS::get_singleton()->free_rid(decal);
+	RS *rs = RS::get_singleton();
+	ERR_FAIL_NULL(rs);
+	rs->free_rid(decal);
 }

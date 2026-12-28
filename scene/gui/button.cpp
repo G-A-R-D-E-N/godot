@@ -71,7 +71,7 @@ void Button::_update_theme_item_cache() {
 	} else {
 		_update_style_margins(theme_cache.normal);
 	}
-	if (has_theme_stylebox("hover_pressed")) {
+	if (has_theme_stylebox(SNAME("hover_pressed"))) {
 		if (rtl && has_theme_stylebox(SNAME("hover_pressed_mirrored"))) {
 			_update_style_margins(theme_cache.hover_pressed_mirrored);
 		} else {
@@ -104,56 +104,49 @@ Size2 Button::_get_largest_stylebox_size() const {
 }
 
 Ref<StyleBox> Button::_get_current_stylebox() const {
-	Ref<StyleBox> stylebox = theme_cache.normal;
 	const bool rtl = is_layout_rtl();
 
 	switch (get_draw_mode()) {
 		case DRAW_NORMAL: {
 			if (rtl && has_theme_stylebox(SNAME("normal_mirrored"))) {
-				stylebox = theme_cache.normal_mirrored;
-			} else {
-				stylebox = theme_cache.normal;
+				return theme_cache.normal_mirrored;
 			}
-		} break;
+			return theme_cache.normal;
+		}
 
 		case DRAW_HOVER_PRESSED: {
 			// Edge case for CheckButton and CheckBox.
-			if (has_theme_stylebox("hover_pressed")) {
+			if (has_theme_stylebox(SNAME("hover_pressed"))) {
 				if (rtl && has_theme_stylebox(SNAME("hover_pressed_mirrored"))) {
-					stylebox = theme_cache.hover_pressed_mirrored;
-				} else {
-					stylebox = theme_cache.hover_pressed;
+					return theme_cache.hover_pressed_mirrored;
 				}
-				break;
+				return theme_cache.hover_pressed;
 			}
 		}
 			[[fallthrough]];
 		case DRAW_PRESSED: {
 			if (rtl && has_theme_stylebox(SNAME("pressed_mirrored"))) {
-				stylebox = theme_cache.pressed_mirrored;
-			} else {
-				stylebox = theme_cache.pressed;
+				return theme_cache.pressed_mirrored;
 			}
-		} break;
+			return theme_cache.pressed;
+		}
 
 		case DRAW_HOVER: {
 			if (rtl && has_theme_stylebox(SNAME("hover_mirrored"))) {
-				stylebox = theme_cache.hover_mirrored;
-			} else {
-				stylebox = theme_cache.hover;
+				return theme_cache.hover_mirrored;
 			}
-		} break;
+			return theme_cache.hover;
+		}
 
 		case DRAW_DISABLED: {
 			if (rtl && has_theme_stylebox(SNAME("disabled_mirrored"))) {
-				stylebox = theme_cache.disabled_mirrored;
-			} else {
-				stylebox = theme_cache.disabled;
+				return theme_cache.disabled_mirrored;
 			}
-		} break;
+			return theme_cache.disabled;
+		}
 	}
 
-	return stylebox;
+	return theme_cache.normal;
 }
 
 String Button::_get_accessibility_name() const {
@@ -222,14 +215,15 @@ void Button::_notification(int p_what) {
 			const RID ci = get_canvas_item();
 			const Size2 size = get_size();
 
+			const Rect2 rect(Point2(), size);
 			Ref<StyleBox> style = _get_current_stylebox();
 			// Draws the stylebox in the current state.
 			if (!flat) {
-				style->draw(ci, Rect2(Point2(), size));
+				style->draw(ci, rect);
 			}
 
 			if (has_focus(true)) {
-				theme_cache.focus->draw(ci, Rect2(Point2(), size));
+				theme_cache.focus->draw(ci, rect);
 			}
 
 			Ref<Texture2D> _icon = icon;
@@ -241,10 +235,21 @@ void Button::_notification(int p_what) {
 				break;
 			}
 
-			const float style_margin_left = (theme_cache.align_to_largest_stylebox) ? theme_cache.style_margin_left : style->get_margin(SIDE_LEFT);
-			const float style_margin_right = (theme_cache.align_to_largest_stylebox) ? theme_cache.style_margin_right : style->get_margin(SIDE_RIGHT);
-			const float style_margin_top = (theme_cache.align_to_largest_stylebox) ? theme_cache.style_margin_top : style->get_margin(SIDE_TOP);
-			const float style_margin_bottom = (theme_cache.align_to_largest_stylebox) ? theme_cache.style_margin_bottom : style->get_margin(SIDE_BOTTOM);
+			float style_margin_left;
+			float style_margin_right;
+			float style_margin_top;
+			float style_margin_bottom;
+			if (theme_cache.align_to_largest_stylebox) {
+				style_margin_left = theme_cache.style_margin_left;
+				style_margin_right = theme_cache.style_margin_right;
+				style_margin_top = theme_cache.style_margin_top;
+				style_margin_bottom = theme_cache.style_margin_bottom;
+			} else {
+				style_margin_left = style->get_margin(SIDE_LEFT);
+				style_margin_right = style->get_margin(SIDE_RIGHT);
+				style_margin_top = style->get_margin(SIDE_TOP);
+				style_margin_bottom = style->get_margin(SIDE_BOTTOM);
+			}
 
 			Size2 drawable_size_remained = size;
 
@@ -505,8 +510,10 @@ Size2 Button::get_minimum_size_for_text_and_icon(const String &p_text, Ref<Textu
 		minsize.width = 0;
 	}
 
-	if (!expand_icon && p_icon.is_valid()) {
-		Size2 icon_size = _fit_icon_size(p_icon->get_size());
+	const bool has_icon = !expand_icon && p_icon.is_valid();
+	const Size2 icon_size = has_icon ? _fit_icon_size(p_icon->get_size()) : Size2();
+	const bool has_text = !xl_text.is_empty() || !p_text.is_empty();
+	if (has_icon) {
 		if (vertical_icon_alignment == VERTICAL_ALIGNMENT_CENTER) {
 			minsize.height = MAX(minsize.height, icon_size.height);
 		} else {
@@ -515,7 +522,7 @@ Size2 Button::get_minimum_size_for_text_and_icon(const String &p_text, Ref<Textu
 
 		if (horizontal_icon_alignment != HORIZONTAL_ALIGNMENT_CENTER) {
 			minsize.width += icon_size.width;
-			if (!xl_text.is_empty() || !p_text.is_empty()) {
+			if (has_text) {
 				minsize.width += MAX(0, theme_cache.h_separation);
 			}
 		} else {
@@ -523,8 +530,8 @@ Size2 Button::get_minimum_size_for_text_and_icon(const String &p_text, Ref<Textu
 		}
 	}
 
-	if (!xl_text.is_empty() || !p_text.is_empty()) {
-		Ref<Font> font = theme_cache.font;
+	if (has_text) {
+		const Ref<Font> &font = theme_cache.font;
 		float font_height = font->get_height(theme_cache.font_size);
 		if (vertical_icon_alignment == VERTICAL_ALIGNMENT_CENTER) {
 			minsize.height = MAX(font_height, minsize.height);
@@ -547,7 +554,7 @@ void Button::_shape(Ref<TextParagraph> p_paragraph, String p_text) const {
 
 	p_paragraph->clear();
 
-	Ref<Font> font = theme_cache.font;
+	const Ref<Font> &font = theme_cache.font;
 	int font_size = theme_cache.font_size;
 	if (font.is_null() || font_size == 0) {
 		// Can't shape without a valid font and a non-zero size.
@@ -677,14 +684,15 @@ void Button::set_button_icon(const Ref<Texture2D> &p_icon) {
 		return;
 	}
 
+	const Callable cb = callable_mp(this, &Button::_texture_changed);
 	if (icon.is_valid()) {
-		icon->disconnect_changed(callable_mp(this, &Button::_texture_changed));
+		icon->disconnect_changed(cb);
 	}
 
 	icon = p_icon;
 
 	if (icon.is_valid()) {
-		icon->connect_changed(callable_mp(this, &Button::_texture_changed));
+		icon->connect_changed(cb);
 	}
 
 	queue_redraw();

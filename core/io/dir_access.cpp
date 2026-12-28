@@ -61,7 +61,8 @@ String DirAccess::_get_root_string() const {
 
 int DirAccess::get_current_drive() {
 	String path = get_current_dir().to_lower();
-	for (int i = 0; i < get_drive_count(); i++) {
+	const int drive_count = get_drive_count();
+	for (int i = 0; i < drive_count; i++) {
 		String d = get_drive(i).to_lower();
 		if (path.begins_with(d)) {
 			return i;
@@ -116,8 +117,11 @@ static Error _erase_recursive(DirAccess *p_dir) {
 		}
 	}
 
-	for (const String &E : files) {
-		RETURN_IF_ERROR(p_dir->remove(p_dir->get_current_dir().path_join(E)));
+	if (!files.is_empty()) {
+		const String cur_dir = p_dir->get_current_dir();
+		for (const String &E : files) {
+			RETURN_IF_ERROR(p_dir->remove(cur_dir.path_join(E)));
+		}
 	}
 
 	return OK;
@@ -158,19 +162,24 @@ Error DirAccess::make_dir_recursive(const String &p_dir) {
 		base = full_dir.substr(0, pos + 1);
 	} else if (full_dir.begins_with("/")) {
 		base = "/";
-	} else if (full_dir.contains(":/")) {
-		base = full_dir.substr(0, full_dir.find(":/") + 2);
 	} else {
-		ERR_FAIL_V(ERR_INVALID_PARAMETER);
+		int colon_pos = full_dir.find(":/");
+		if (colon_pos != -1) {
+			base = full_dir.substr(0, colon_pos + 2);
+		} else {
+			ERR_FAIL_V(ERR_INVALID_PARAMETER);
+		}
 	}
 
 	full_dir = full_dir.replace_first(base, "").simplify_path();
 
 	Vector<String> subdirs = full_dir.split("/");
+	const int subdir_count = subdirs.size();
+	const String *subdirs_ptr = subdirs.ptr();
 
 	String curpath = base;
-	for (int i = 0; i < subdirs.size(); i++) {
-		curpath = curpath.path_join(subdirs[i]);
+	for (int i = 0; i < subdir_count; i++) {
+		curpath = curpath.path_join(subdirs_ptr[i]);
 		Error err = make_dir(curpath);
 		if (err != OK && err != ERR_ALREADY_EXISTS) {
 			ERR_FAIL_V_MSG(err, vformat("Could not create directory: '%s'.", curpath));
@@ -290,15 +299,17 @@ bool DirAccess::dir_exists_absolute(const String &p_dir) {
 Error DirAccess::copy_absolute(const String &p_from, const String &p_to, int p_chmod_flags) {
 	Ref<DirAccess> d = DirAccess::create(DirAccess::ACCESS_FILESYSTEM);
 	// Support copying from res:// to user:// etc.
-	String from = ProjectSettings::get_singleton()->globalize_path(p_from);
-	String to = ProjectSettings::get_singleton()->globalize_path(p_to);
+	ProjectSettings *ps = ProjectSettings::get_singleton();
+	String from = ps->globalize_path(p_from);
+	String to = ps->globalize_path(p_to);
 	return d->copy(from, to, p_chmod_flags);
 }
 
 Error DirAccess::rename_absolute(const String &p_from, const String &p_to) {
 	Ref<DirAccess> d = DirAccess::create(DirAccess::ACCESS_FILESYSTEM);
-	String from = ProjectSettings::get_singleton()->globalize_path(p_from);
-	String to = ProjectSettings::get_singleton()->globalize_path(p_to);
+	ProjectSettings *ps = ProjectSettings::get_singleton();
+	String from = ps->globalize_path(p_from);
+	String to = ps->globalize_path(p_to);
 	return d->rename(from, to);
 }
 
@@ -336,9 +347,10 @@ Ref<DirAccess> DirAccess::create_temp(const String &p_prefix, bool p_keep, Error
 
 	uint32_t suffix_i = 0;
 	String path;
+	Time *time = Time::get_singleton();
 	while (true) {
-		String datetime = Time::get_singleton()->get_datetime_string_from_system().remove_chars("-T:");
-		datetime += itos(Time::get_singleton()->get_ticks_usec());
+		String datetime = time->get_datetime_string_from_system().remove_chars("-T:");
+		datetime += itos(time->get_ticks_usec());
 		String suffix = datetime + (suffix_i > 0 ? itos(suffix_i) : "");
 		path = (p_prefix.is_empty() ? "" : p_prefix + "-") + suffix;
 		if (!path.is_valid_filename()) {
@@ -433,23 +445,26 @@ Error DirAccess::copy(const String &p_from, const String &p_to, int p_chmod_flag
 		err = OK;
 		size_t buffer_size = MIN(size * sizeof(uint8_t), copy_buffer_limit);
 		LocalVector<uint8_t> buffer;
-		buffer.resize(buffer_size);
+		buffer.resize_uninitialized(buffer_size);
+		uint8_t *buf_ptr = buffer.ptr();
 		while (size > 0) {
-			if (fsrc->get_error() != OK) {
-				err = fsrc->get_error();
+			Error src_err = fsrc->get_error();
+			if (src_err != OK) {
+				err = src_err;
 				break;
 			}
-			if (fdst->get_error() != OK) {
-				err = fdst->get_error();
+			Error dst_err = fdst->get_error();
+			if (dst_err != OK) {
+				err = dst_err;
 				break;
 			}
 
-			int bytes_read = fsrc->get_buffer(buffer.ptr(), buffer_size);
+			int bytes_read = fsrc->get_buffer(buf_ptr, buffer_size);
 			if (bytes_read <= 0) {
 				err = FAILED;
 				break;
 			}
-			fdst->store_buffer(buffer.ptr(), bytes_read);
+			fdst->store_buffer(buf_ptr, bytes_read);
 
 			size -= bytes_read;
 		}
@@ -487,12 +502,13 @@ public:
 Error DirAccess::_copy_dir(Ref<DirAccess> &p_target_da, const String &p_to, int p_chmod_flags, bool p_copy_links) {
 	List<String> dirs;
 
+	const String cur_dir = get_current_dir();
 	list_dir_begin();
 	String n = get_next();
 	while (!n.is_empty()) {
 		if (n != "." && n != "..") {
-			if (p_copy_links && is_link(get_current_dir().path_join(n))) {
-				Error err = p_target_da->create_link(read_link(get_current_dir().path_join(n)), p_to + n);
+			if (p_copy_links && is_link(cur_dir.path_join(n))) {
+				Error err = p_target_da->create_link(read_link(cur_dir.path_join(n)), p_to + n);
 				if (err) {
 					ERR_PRINT(vformat("Failed to copy symlink \"%s\".", n));
 				}
@@ -504,7 +520,7 @@ Error DirAccess::_copy_dir(Ref<DirAccess> &p_target_da, const String &p_to, int 
 					list_dir_end();
 					ERR_FAIL_V_MSG(ERR_BUG, vformat("BUG: \"%s\" is not a relative path.", n));
 				}
-				Error err = copy(get_current_dir().path_join(n), p_to + rel_path, p_chmod_flags);
+				Error err = copy(cur_dir.path_join(n), p_to + rel_path, p_chmod_flags);
 				if (err) {
 					list_dir_end();
 					ERR_FAIL_V_MSG(err, vformat("Failed to copy file \"%s\".", n));

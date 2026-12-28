@@ -39,87 +39,90 @@ Vector<StringName> EditorTheme::editor_theme_types;
 
 // Keep in sync with Theme::get_color.
 Color EditorTheme::get_color(const StringName &p_name, const StringName &p_theme_type) const {
-	if (color_map.has(p_theme_type) && color_map[p_theme_type].has(p_name)) {
-		return color_map[p_theme_type][p_name];
-	} else {
-		if (editor_theme_types.has(p_theme_type)) {
-			WARN_PRINT(vformat("Trying to access a non-existing editor theme color '%s' in '%s'.", p_name, p_theme_type));
+	if (const HashMap<StringName, Color> *type_map = color_map.getptr(p_theme_type)) {
+		if (const Color *val = type_map->getptr(p_name)) {
+			return *val;
 		}
-		return Color();
 	}
+	if (editor_theme_types.has(p_theme_type)) {
+		WARN_PRINT(vformat("Trying to access a non-existing editor theme color '%s' in '%s'.", p_name, p_theme_type));
+	}
+	return Color();
 }
 
 // Keep in sync with Theme::get_constant.
 int EditorTheme::get_constant(const StringName &p_name, const StringName &p_theme_type) const {
-	if (constant_map.has(p_theme_type) && constant_map[p_theme_type].has(p_name)) {
-		return constant_map[p_theme_type][p_name];
-	} else {
-		if (editor_theme_types.has(p_theme_type)) {
-			WARN_PRINT(vformat("Trying to access a non-existing editor theme constant '%s' in '%s'.", p_name, p_theme_type));
+	if (const HashMap<StringName, int> *type_map = constant_map.getptr(p_theme_type)) {
+		if (const int *val = type_map->getptr(p_name)) {
+			return *val;
 		}
-		return 0;
 	}
+	if (editor_theme_types.has(p_theme_type)) {
+		WARN_PRINT(vformat("Trying to access a non-existing editor theme constant '%s' in '%s'.", p_name, p_theme_type));
+	}
+	return 0;
 }
 
 // Keep in sync with Theme::get_font.
 Ref<Font> EditorTheme::get_font(const StringName &p_name, const StringName &p_theme_type) const {
-	if (font_map.has(p_theme_type) && font_map[p_theme_type].has(p_name) && font_map[p_theme_type][p_name].is_valid()) {
-		return font_map[p_theme_type][p_name];
-	} else if (has_default_font()) {
-		if (editor_theme_types.has(p_theme_type)) {
-			WARN_PRINT(vformat("Trying to access a non-existing editor theme font '%s' in '%s'.", p_name, p_theme_type));
+	if (const HashMap<StringName, Ref<Font>> *type_map = font_map.getptr(p_theme_type)) {
+		if (const Ref<Font> *val = type_map->getptr(p_name); val && val->is_valid()) {
+			return *val;
 		}
-		return default_font;
-	} else {
-		if (editor_theme_types.has(p_theme_type)) {
-			WARN_PRINT(vformat("Trying to access a non-existing editor theme font '%s' in '%s'.", p_name, p_theme_type));
-		}
-		return ThemeDB::get_singleton()->get_fallback_font();
 	}
+	if (editor_theme_types.has(p_theme_type)) {
+		WARN_PRINT(vformat("Trying to access a non-existing editor theme font '%s' in '%s'.", p_name, p_theme_type));
+	}
+	if (has_default_font()) {
+		return default_font;
+	}
+	return ThemeDB::get_singleton()->get_fallback_font();
 }
 
 // Keep in sync with Theme::get_font_size.
 int EditorTheme::get_font_size(const StringName &p_name, const StringName &p_theme_type) const {
-	if (font_size_map.has(p_theme_type) && font_size_map[p_theme_type].has(p_name) && (font_size_map[p_theme_type][p_name] > 0)) {
-		return font_size_map[p_theme_type][p_name];
-	} else if (has_default_font_size()) {
-		if (editor_theme_types.has(p_theme_type)) {
-			WARN_PRINT(vformat("Trying to access a non-existing editor theme font size '%s' in '%s'.", p_name, p_theme_type));
+	if (const HashMap<StringName, int> *type_map = font_size_map.getptr(p_theme_type)) {
+		if (const int *val = type_map->getptr(p_name); val && (*val > 0)) {
+			return *val;
 		}
-		return default_font_size;
-	} else {
-		if (editor_theme_types.has(p_theme_type)) {
-			WARN_PRINT(vformat("Trying to access a non-existing editor theme font size '%s' in '%s'.", p_name, p_theme_type));
-		}
-		return ThemeDB::get_singleton()->get_fallback_font_size();
 	}
+	if (editor_theme_types.has(p_theme_type)) {
+		WARN_PRINT(vformat("Trying to access a non-existing editor theme font size '%s' in '%s'.", p_name, p_theme_type));
+	}
+	if (has_default_font_size()) {
+		return default_font_size;
+	}
+	return ThemeDB::get_singleton()->get_fallback_font_size();
 }
 
 // Keep in sync with Theme::get_icon.
 Ref<Texture2D> EditorTheme::get_icon(const StringName &p_name, const StringName &p_theme_type) const {
-	if (icon_map.has(p_theme_type) && icon_map[p_theme_type].has(p_name) && icon_map[p_theme_type][p_name].is_valid()) {
-		return icon_map[p_theme_type][p_name];
-	} else {
-		if (editor_theme_types.has(p_theme_type)) {
-			WARN_PRINT(vformat("Trying to access a non-existing editor theme icon '%s' in '%s'.", p_name, p_theme_type));
+	if (const HashMap<StringName, Ref<Texture2D>> *type_map = icon_map.getptr(p_theme_type)) {
+		if (const Ref<Texture2D> *val = type_map->getptr(p_name); val && val->is_valid()) {
+			return *val;
 		}
-		return ThemeDB::get_singleton()->get_fallback_icon();
 	}
+	if (editor_theme_types.has(p_theme_type)) {
+		WARN_PRINT(vformat("Trying to access a non-existing editor theme icon '%s' in '%s'.", p_name, p_theme_type));
+	}
+	return ThemeDB::get_singleton()->get_fallback_icon();
 }
 
 // Keep in sync with Theme::get_stylebox.
 Ref<StyleBox> EditorTheme::get_stylebox(const StringName &p_name, const StringName &p_theme_type) const {
-	if (style_map.has(p_theme_type) && style_map[p_theme_type].has(p_name) && style_map[p_theme_type][p_name].is_valid()) {
-		return style_map[p_theme_type][p_name];
-	} else {
-		if (editor_theme_types.has(p_theme_type)) {
-			WARN_PRINT(vformat("Trying to access a non-existing editor theme stylebox '%s' in '%s'.", p_name, p_theme_type));
+	if (const HashMap<StringName, Ref<StyleBox>> *type_map = style_map.getptr(p_theme_type)) {
+		if (const Ref<StyleBox> *val = type_map->getptr(p_name); val && val->is_valid()) {
+			return *val;
 		}
-		return ThemeDB::get_singleton()->get_fallback_stylebox();
 	}
+	if (editor_theme_types.has(p_theme_type)) {
+		WARN_PRINT(vformat("Trying to access a non-existing editor theme stylebox '%s' in '%s'.", p_name, p_theme_type));
+	}
+	return ThemeDB::get_singleton()->get_fallback_stylebox();
 }
 
 void EditorTheme::initialize() {
+	editor_theme_types.reserve(4);
 	editor_theme_types.append(EditorStringName(Editor));
 	editor_theme_types.append(EditorStringName(EditorFonts));
 	editor_theme_types.append(EditorStringName(EditorIcons));

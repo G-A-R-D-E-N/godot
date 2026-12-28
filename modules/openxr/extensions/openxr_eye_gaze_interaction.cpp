@@ -56,8 +56,11 @@ HashMap<String, bool *> OpenXREyeGazeInteractionExtension::get_requested_extensi
 
 	// Only enable this extension when requested.
 	// We still register our meta data or the action map editor will fail.
-	if (GLOBAL_GET_CACHED(bool, "xr/openxr/extensions/eye_gaze_interaction") && (!OS::get_singleton()->has_feature("mobile") || OS::get_singleton()->has_feature(XR_EXT_EYE_GAZE_INTERACTION_EXTENSION_NAME))) {
-		request_extensions[XR_EXT_EYE_GAZE_INTERACTION_EXTENSION_NAME] = &available;
+	if (GLOBAL_GET_CACHED(bool, "xr/openxr/extensions/eye_gaze_interaction")) {
+		OS *os = OS::get_singleton();
+		if (!os->has_feature("mobile") || os->has_feature(XR_EXT_EYE_GAZE_INTERACTION_EXTENSION_NAME)) {
+			request_extensions[XR_EXT_EYE_GAZE_INTERACTION_EXTENSION_NAME] = &available;
+		}
 	}
 
 	return request_extensions;
@@ -90,19 +93,24 @@ bool OpenXREyeGazeInteractionExtension::supports_eye_gaze_interaction() {
 	// Thus both need to be true.
 	// In addition, on mobile runtimes, the proper permission needs to be granted.
 	if (available && properties.supportsEyeGazeInteraction) {
-		return !OS::get_singleton()->has_feature("mobile") || OS::get_singleton()->has_feature("PERMISSION_XR_EXT_eye_gaze_interaction");
+		OS *os = OS::get_singleton();
+		return !os->has_feature("mobile") || os->has_feature("PERMISSION_XR_EXT_eye_gaze_interaction");
 	}
 
 	return false;
 }
 
 void OpenXREyeGazeInteractionExtension::on_register_metadata(OpenXRInteractionProfileMetadata *p_interaction_profile_metadata) {
+	const String eyes_path = "/user/eyes_ext";
+	const String profile_path = "/interaction_profiles/ext/eye_gaze_interaction";
+	const String ext_name = XR_EXT_EYE_GAZE_INTERACTION_EXTENSION_NAME;
+
 	// Eyes top path
-	p_interaction_profile_metadata->register_top_level_path("Eye gaze tracker", "/user/eyes_ext", XR_EXT_EYE_GAZE_INTERACTION_EXTENSION_NAME);
+	p_interaction_profile_metadata->register_top_level_path("Eye gaze tracker", eyes_path, ext_name);
 
 	// Eye gaze interaction
-	p_interaction_profile_metadata->register_interaction_profile("Eye gaze", "/interaction_profiles/ext/eye_gaze_interaction", XR_EXT_EYE_GAZE_INTERACTION_EXTENSION_NAME);
-	p_interaction_profile_metadata->register_io_path("/interaction_profiles/ext/eye_gaze_interaction", "Gaze pose", "/user/eyes_ext", "/user/eyes_ext/input/gaze_ext/pose", "", OpenXRAction::OPENXR_ACTION_POSE);
+	p_interaction_profile_metadata->register_interaction_profile("Eye gaze", profile_path, ext_name);
+	p_interaction_profile_metadata->register_io_path(profile_path, "Gaze pose", eyes_path, "/user/eyes_ext/input/gaze_ext/pose", String(), OpenXRAction::OPENXR_ACTION_POSE);
 }
 
 bool OpenXREyeGazeInteractionExtension::get_eye_gaze_pose(double p_dist, Vector3 &r_eye_pose) {

@@ -166,8 +166,8 @@ public:
 		}
 
 		// Not in cache, create:
-
-		return _allocate_from_uniforms(p_shader, p_set, h, table_idx, Vector<RD::Uniform>{ args... });
+		RD::Uniform uniforms[sizeof...(Args)] = { args... };
+		return _allocate_from_uniforms(p_shader, p_set, h, table_idx, VectorView<RD::Uniform>(uniforms, sizeof...(Args)));
 	}
 
 	template <typename... Args>

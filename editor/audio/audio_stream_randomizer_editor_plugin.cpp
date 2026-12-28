@@ -31,6 +31,7 @@
 #include "audio_stream_randomizer_editor_plugin.h"
 
 #include "core/object/callable_mp.h"
+#include "core/string/string_name.h"
 #include "editor/editor_node.h"
 #include "editor/editor_undo_redo_manager.h"
 #include "scene/resources/audio/audio_stream_randomizer.h"
@@ -54,53 +55,50 @@ void AudioStreamRandomizerEditorPlugin::_move_stream_array_element(Object *p_und
 		return;
 	}
 
-	// Compute the array indices to save.
 	int begin = 0;
-	int end;
+	int streams_count = 0;
 	if (p_array_prefix == "stream_") {
-		end = randomizer->get_streams_count();
+		streams_count = randomizer->get_streams_count();
 	} else {
 		ERR_FAIL_MSG("Invalid array prefix for AudioStreamRandomizer.");
 	}
+	int end = streams_count;
 	if (p_from_index < 0) {
-		// Adding new.
 		if (p_to_pos >= 0) {
 			begin = p_to_pos;
 		} else {
-			end = 0; // Nothing to save when adding at the end.
+			end = 0;
 		}
 	} else if (p_to_pos < 0) {
-		// Removing.
 		begin = p_from_index;
 	} else {
-		// Moving.
 		begin = MIN(p_from_index, p_to_pos);
 		end = MIN(MAX(p_from_index, p_to_pos) + 1, end);
 	}
 
 #define ADD_UNDO(obj, property) undo_redo_man->add_undo_property(obj, property, obj->get(property));
-	// Save layers' properties.
 	if (p_from_index < 0) {
-		undo_redo_man->add_undo_method(randomizer, "remove_stream", p_to_pos < 0 ? randomizer->get_streams_count() : p_to_pos);
+		undo_redo_man->add_undo_method(randomizer, SNAME("remove_stream"), p_to_pos < 0 ? streams_count : p_to_pos);
 	} else if (p_to_pos < 0) {
-		undo_redo_man->add_undo_method(randomizer, "add_stream", p_from_index, Ref<AudioStream>());
+		undo_redo_man->add_undo_method(randomizer, SNAME("add_stream"), p_from_index, Ref<AudioStream>());
 	}
 
-	List<PropertyInfo> properties;
-	randomizer->get_property_list(&properties);
-	for (PropertyInfo pi : properties) {
-		if (pi.name.begins_with(p_array_prefix)) {
-			String str = pi.name.trim_prefix(p_array_prefix);
-			int to_char_index = 0;
-			while (to_char_index < str.length()) {
-				if (str[to_char_index] < '0' || str[to_char_index] > '9') {
-					break;
+	if (begin < end) {
+		List<PropertyInfo> properties;
+		randomizer->get_property_list(&properties);
+		const int prefix_len = p_array_prefix.length();
+		for (const PropertyInfo &pi : properties) {
+			if (pi.name.begins_with(p_array_prefix)) {
+				int64_t array_index = 0;
+				int idx = prefix_len;
+				const int name_len = pi.name.length();
+				while (idx < name_len && pi.name[idx] >= '0' && pi.name[idx] <= '9') {
+					if (array_index < end) {
+						array_index = array_index * 10 + (pi.name[idx] - '0');
+					}
+					idx++;
 				}
-				to_char_index++;
-			}
-			if (to_char_index > 0) {
-				int array_index = str.left(to_char_index).to_int();
-				if (array_index >= begin && array_index < end) {
+				if (idx > prefix_len && array_index >= begin && array_index < end) {
 					ADD_UNDO(randomizer, pi.name);
 				}
 			}
@@ -109,11 +107,11 @@ void AudioStreamRandomizerEditorPlugin::_move_stream_array_element(Object *p_und
 #undef ADD_UNDO
 
 	if (p_from_index < 0) {
-		undo_redo_man->add_do_method(randomizer, "add_stream", p_to_pos, Ref<AudioStream>());
+		undo_redo_man->add_do_method(randomizer, SNAME("add_stream"), p_to_pos, Ref<AudioStream>());
 	} else if (p_to_pos < 0) {
-		undo_redo_man->add_do_method(randomizer, "remove_stream", p_from_index);
+		undo_redo_man->add_do_method(randomizer, SNAME("remove_stream"), p_from_index);
 	} else {
-		undo_redo_man->add_do_method(randomizer, "move_stream", p_from_index, p_to_pos);
+		undo_redo_man->add_do_method(randomizer, SNAME("move_stream"), p_from_index, p_to_pos);
 	}
 }
 

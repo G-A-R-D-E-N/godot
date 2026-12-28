@@ -56,9 +56,16 @@ void WindowsTerminalLogger::logv(const char *p_format, va_list p_list, bool p_er
 	}
 	va_end(list_copy);
 
-	String str_buf = String::utf8(buf, len).replace("\r\n", "\n").replace("\n", "\r\n");
+	if (len == 0) {
+		return;
+	}
+
+	String str_buf = String::utf8(buf, len);
 	if (len >= static_buffer_size) {
 		memfree(buf);
+	}
+	if (str_buf.contains_char('\n')) {
+		str_buf = str_buf.replace("\r\n", "\n").replace("\n", "\r\n");
 	}
 	CharString cstr_buf = str_buf.utf8();
 	if (cstr_buf.length() == 0) {
@@ -110,8 +117,9 @@ void WindowsTerminalLogger::log_error(const char *p_function, const char *p_file
 		SetConsoleTextAttribute(hCon, basecol | FOREGROUND_INTENSITY);
 		logf_error("%s:", error_type_string(p_type));
 
+		const bool has_rationale = p_rationale && p_rationale[0];
 		SetConsoleTextAttribute(hCon, basecol);
-		if (p_rationale && p_rationale[0]) {
+		if (has_rationale) {
 			logf_error(" %s\n", p_rationale);
 		} else {
 			logf_error(" %s\n", p_code);
@@ -119,15 +127,19 @@ void WindowsTerminalLogger::log_error(const char *p_function, const char *p_file
 
 		// `FOREGROUND_INTENSITY` alone results in gray text.
 		SetConsoleTextAttribute(hCon, FOREGROUND_INTENSITY);
-		if (p_rationale && p_rationale[0]) {
-			logf_error("%sat: (%s:%i)\n", error_type_indent(p_type), p_file, p_line);
+		const char *indent = error_type_indent(p_type);
+		if (has_rationale) {
+			logf_error("%sat: (%s:%i)\n", indent, p_file, p_line);
 		} else {
-			logf_error("%sat: %s (%s:%i)\n", error_type_indent(p_type), p_function, p_file, p_line);
+			logf_error("%sat: %s (%s:%i)\n", indent, p_function, p_file, p_line);
 		}
 
-		for (const Ref<ScriptBacktrace> &backtrace : p_script_backtraces) {
-			if (!backtrace->is_empty()) {
-				logf_error("%s\n", backtrace->format(strlen(error_type_indent(p_type))).utf8().get_data());
+		if (!p_script_backtraces.is_empty()) {
+			const size_t indent_len = strlen(indent);
+			for (const Ref<ScriptBacktrace> &backtrace : p_script_backtraces) {
+				if (!backtrace->is_empty()) {
+					logf_error("%s\n", backtrace->format(indent_len).utf8().get_data());
+				}
 			}
 		}
 

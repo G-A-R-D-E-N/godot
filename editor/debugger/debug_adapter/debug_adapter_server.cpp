@@ -30,6 +30,8 @@
 
 #include "debug_adapter_server.h"
 
+#include "core/io/ip_address.h"
+#include "core/variant/variant.h"
 #include "editor/editor_log.h"
 #include "editor/editor_node.h"
 #include "editor/settings/editor_settings.h"
@@ -80,12 +82,12 @@ void DebugAdapterServer::_notification(int p_what) {
 
 void DebugAdapterServer::start() {
 	remote_port = (DebugAdapterServer::port_override > -1) ? DebugAdapterServer::port_override : (int)_EDITOR_GET("network/debug_adapter/remote_port");
-	const Error status = protocol.start(remote_port, IPAddress("127.0.0.1"));
+	const Error status = protocol.start(remote_port, IPAddress(127, 0, 0, 1));
 	if (status != OK) {
-		EditorNode::get_log()->add_message("--- Failed to start Debug adapter server on port " + itos(remote_port) + ": " + error_names[status] + " ---", EditorLog::MSG_TYPE_EDITOR);
+		EditorNode::get_log()->add_message(vformat("--- Failed to start Debug adapter server on port %d: %s ---", remote_port, error_names[status]), EditorLog::MSG_TYPE_EDITOR);
 		return;
 	}
-	EditorNode::get_log()->add_message("--- Debug adapter server started on port " + itos(remote_port) + " ---", EditorLog::MSG_TYPE_EDITOR);
+	EditorNode::get_log()->add_message(vformat("--- Debug adapter server started on port %d ---", remote_port), EditorLog::MSG_TYPE_EDITOR);
 	set_process_internal(true);
 	started = true;
 }
