@@ -283,6 +283,9 @@ void GardenMediaServer::instance_set_visible(RID p_instance, bool p_visible) {
 	MutexLock lock(mutex);
 	Instance *instance = instance_owner.get_or_null(p_instance);
 	ERR_FAIL_NULL(instance);
+	if (instance->visible == p_visible) {
+		return;
+	}
 	instance->visible = p_visible;
 	_recount();
 }
@@ -306,6 +309,10 @@ int GardenMediaServer::get_drawn_count() const {
 uint32_t GardenMediaServer::snapshot(LocalVector<Snapshot> &r_out) const {
 	MutexLock lock(mutex);
 	r_out.clear();
+	if (visible_count == 0) {
+		return layout_version;
+	}
+	r_out.reserve(visible_count);
 	for (const RID &rid : instances) {
 		Instance *instance = instance_owner.get_or_null(rid);
 		if (instance == nullptr || !instance->visible || instance->material.is_null()) {

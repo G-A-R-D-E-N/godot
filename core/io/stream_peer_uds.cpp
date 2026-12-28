@@ -64,11 +64,9 @@ Error StreamPeerUDS::connect_to_host(const String &p_path) {
 	ERR_FAIL_COND_V(_sock->is_open(), ERR_ALREADY_IN_USE);
 	ERR_FAIL_COND_V(p_path.is_empty(), ERR_INVALID_PARAMETER);
 
-	if (!_sock->is_open()) {
-		IP::Type ip_type = IP::TYPE_NONE;
-		RETURN_IF_ERROR(_sock->open(NetSocket::Family::UNIX, NetSocket::TYPE_NONE, ip_type));
-		_sock->set_blocking_enabled(false);
-	}
+	IP::Type ip_type = IP::TYPE_NONE;
+	RETURN_IF_ERROR(_sock->open(NetSocket::Family::UNIX, NetSocket::TYPE_NONE, ip_type));
+	_sock->set_blocking_enabled(false);
 
 	timeout = OS::get_singleton()->get_ticks_msec() + (((uint64_t)GLOBAL_GET("network/limits/unix/connect_timeout_seconds")) * 1000);
 	NetSocket::Address addr(p_path);

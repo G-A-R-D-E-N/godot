@@ -32,6 +32,7 @@
 
 #include "core/config/project_settings.h"
 #include "core/object/class_db.h"
+#include "core/string/string_builder.h"
 #include "servers/physics_3d/physics_server_3d.h"
 #include "servers/physics_3d/physics_server_3d_dummy.h"
 
@@ -54,11 +55,12 @@ void PhysicsServer3DManager::finalize_server_manager() {
 void PhysicsServer3DManager::initialize_server() {
 #ifndef PHYSICS_3D_DISABLED
 	/// 3D Physics Server
-	physics_server_3d = PhysicsServer3DManager::get_singleton()->new_server(
+	PhysicsServer3DManager *manager = PhysicsServer3DManager::get_singleton();
+	physics_server_3d = manager->new_server(
 			GLOBAL_GET(PhysicsServer3DManager::setting_property_name));
 	if (!physics_server_3d) {
 		// Physics server not found, Use the default physics
-		physics_server_3d = PhysicsServer3DManager::get_singleton()->new_default_server();
+		physics_server_3d = manager->new_default_server();
 	}
 
 	// Fall back to dummy if no default server has been registered.
@@ -81,13 +83,16 @@ void PhysicsServer3DManager::finalize_server() {
 }
 
 void PhysicsServer3DManager::on_servers_changed() {
-	String physics_servers2("DEFAULT");
-	for (int i = get_servers_count() - 1; 0 <= i; --i) {
-		physics_servers2 += "," + get_server_name(i);
+	StringBuilder physics_servers2;
+	physics_servers2.append("DEFAULT");
+	for (int i = physics_servers.size() - 1; 0 <= i; --i) {
+		physics_servers2.append(",");
+		physics_servers2.append(physics_servers[i].name);
 	}
-	ProjectSettings::get_singleton()->set_custom_property_info(PropertyInfo(Variant::STRING, setting_property_name, PROPERTY_HINT_ENUM, physics_servers2));
-	ProjectSettings::get_singleton()->set_restart_if_changed(setting_property_name, true);
-	ProjectSettings::get_singleton()->set_as_basic(setting_property_name, true);
+	ProjectSettings *ps = ProjectSettings::get_singleton();
+	ps->set_custom_property_info(PropertyInfo(Variant::STRING, setting_property_name, PROPERTY_HINT_ENUM, physics_servers2.as_string()));
+	ps->set_restart_if_changed(setting_property_name, true);
+	ps->set_as_basic(setting_property_name, true);
 }
 
 void PhysicsServer3DManager::_bind_methods() {

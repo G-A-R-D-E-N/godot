@@ -57,17 +57,19 @@ void OpenXRActionEditor::_notification(int p_what) {
 }
 
 void OpenXRActionEditor::_on_action_name_changed(const String &p_new_text) {
-	if (action->get_name() != p_new_text) {
+	const String old_name = action->get_name();
+	if (old_name != p_new_text) {
 		undo_redo->create_action(TTR("Rename Action"));
-		undo_redo->add_do_method(this, "_do_set_name", p_new_text);
-		undo_redo->add_undo_method(this, "_do_set_name", action->get_name());
+		undo_redo->add_do_method(this, SNAME("_do_set_name"), p_new_text);
+		undo_redo->add_undo_method(this, SNAME("_do_set_name"), old_name);
 		undo_redo->commit_action(false);
 
 		// If our localized name matches our action name, set this too
-		if (action->get_name() == action->get_localized_name()) {
+		const String old_localized_name = action->get_localized_name();
+		if (old_name == old_localized_name) {
 			undo_redo->create_action(TTR("Rename Actions Localized name"));
-			undo_redo->add_do_method(this, "_do_set_localized_name", p_new_text);
-			undo_redo->add_undo_method(this, "_do_set_localized_name", action->get_localized_name());
+			undo_redo->add_do_method(this, SNAME("_do_set_localized_name"), p_new_text);
+			undo_redo->add_undo_method(this, SNAME("_do_set_localized_name"), old_localized_name);
 			undo_redo->commit_action(false);
 
 			action->set_localized_name(p_new_text);
@@ -87,10 +89,11 @@ void OpenXRActionEditor::_do_set_name(const String &p_new_text) {
 }
 
 void OpenXRActionEditor::_on_action_localized_name_changed(const String &p_new_text) {
-	if (action->get_localized_name() != p_new_text) {
+	const String old_localized_name = action->get_localized_name();
+	if (old_localized_name != p_new_text) {
 		undo_redo->create_action(TTR("Rename Actions Localized name"));
-		undo_redo->add_do_method(this, "_do_set_localized_name", p_new_text);
-		undo_redo->add_undo_method(this, "_do_set_localized_name", action->get_localized_name());
+		undo_redo->add_do_method(this, SNAME("_do_set_localized_name"), p_new_text);
+		undo_redo->add_undo_method(this, SNAME("_do_set_localized_name"), old_localized_name);
 		undo_redo->commit_action(false);
 
 		action->set_localized_name(p_new_text);
@@ -108,11 +111,12 @@ void OpenXRActionEditor::_on_item_selected(int p_idx) {
 	ERR_FAIL_INDEX(p_idx, OpenXRAction::OPENXR_ACTION_MAX);
 
 	OpenXRAction::ActionType action_type = OpenXRAction::ActionType(p_idx);
+	const OpenXRAction::ActionType old_action_type = action->get_action_type();
 
-	if (action->get_action_type() != action_type) {
+	if (old_action_type != action_type) {
 		undo_redo->create_action(TTR("Change Action Type"));
-		undo_redo->add_do_method(this, "_do_set_action_type", action_type);
-		undo_redo->add_undo_method(this, "_do_set_action_type", action->get_action_type());
+		undo_redo->add_do_method(this, SNAME("_do_set_action_type"), action_type);
+		undo_redo->add_undo_method(this, SNAME("_do_set_action_type"), old_action_type);
 		undo_redo->commit_action(false);
 
 		action->set_action_type(action_type);
@@ -127,12 +131,12 @@ void OpenXRActionEditor::_do_set_action_type(OpenXRAction::ActionType p_action_t
 }
 
 void OpenXRActionEditor::_on_remove_action() {
-	emit_signal("remove", this);
+	emit_signal(SNAME("remove"), this);
 }
 
 void OpenXRActionEditor::_on_focus_exit() {
 	if (action_name_dirty) {
-		emit_signal("action_renamed", this);
+		emit_signal(SNAME("action_renamed"), this);
 		action_name_dirty = false;
 	}
 }

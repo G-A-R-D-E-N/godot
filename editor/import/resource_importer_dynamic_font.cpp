@@ -199,22 +199,29 @@ Error ResourceImporterDynamicFont::import(ResourceUID::ID p_source_id, const Str
 	if (subpixel_positioning == 4 || hinting == 3 || hinting == 4) /* Dected Pixel Fonts */ {
 		Array rids = font->get_rids();
 		if (!rids.is_empty()) {
-			PackedInt32Array glyphs = TS->font_get_supported_glyphs(rids[0]);
+			const RID font_rid = rids[0];
+			PackedInt32Array glyphs = TS->font_get_supported_glyphs(font_rid);
 			bool is_pixel = true;
 			for (int32_t gl : glyphs) {
-				Dictionary ct = TS->font_get_glyph_contours(rids[0], 16, gl);
+				Dictionary ct = TS->font_get_glyph_contours(font_rid, 16, gl);
 				PackedInt32Array contours = ct["contours"];
 				PackedVector3Array points = ct["points"];
+				const int contour_count = contours.size();
+				const int32_t *contours_ptr = contours.ptr();
+				const Vector3 *points_ptr = points.ptr();
 				int prev_start = 0;
-				for (int i = 0; i < contours.size(); i++) {
-					for (int j = prev_start; j <= contours[i]; j++) {
-						int next_point = (j < contours[i]) ? (j + 1) : prev_start;
-						if ((points[j].z != (real_t)TextServer::CONTOUR_CURVE_TAG_ON) || (!Math::is_equal_approx(points[j].x, points[next_point].x) && !Math::is_equal_approx(points[j].y, points[next_point].y))) {
+				for (int i = 0; i < contour_count; i++) {
+					const int contour_end = contours_ptr[i];
+					for (int j = prev_start; j <= contour_end; j++) {
+						int next_point = (j < contour_end) ? (j + 1) : prev_start;
+						const Vector3 &pt = points_ptr[j];
+						const Vector3 &next_pt = points_ptr[next_point];
+						if ((pt.z != (real_t)TextServer::CONTOUR_CURVE_TAG_ON) || (!Math::is_equal_approx(pt.x, next_pt.x) && !Math::is_equal_approx(pt.y, next_pt.y))) {
 							is_pixel = false;
 							break;
 						}
 					}
-					prev_start = contours[i] + 1;
+					prev_start = contour_end + 1;
 					if (!is_pixel) {
 						break;
 					}
@@ -223,8 +230,9 @@ Error ResourceImporterDynamicFont::import(ResourceUID::ID p_source_id, const Str
 					break;
 				}
 			}
+			const bool detected_pixel = is_pixel && !glyphs.is_empty();
 			if (subpixel_positioning == 4) { // Auto (Except Pixel Fonts)
-				if (is_pixel && !glyphs.is_empty()) {
+				if (detected_pixel) {
 					print_line(vformat("%s: Pixel font detected, disabling subpixel positioning.", p_source_file));
 					subpixel_positioning = TextServer::SUBPIXEL_POSITIONING_DISABLED;
 				} else {
@@ -232,14 +240,14 @@ Error ResourceImporterDynamicFont::import(ResourceUID::ID p_source_id, const Str
 				}
 			}
 			if (hinting == 3) { // Light (Except Pixel Fonts)
-				if (is_pixel && !glyphs.is_empty()) {
+				if (detected_pixel) {
 					print_line(vformat("%s: Pixel font detected, disabling hinting.", p_source_file));
 					hinting = TextServer::HINTING_NONE;
 				} else {
 					hinting = TextServer::HINTING_LIGHT;
 				}
 			} else if (hinting == 4) { // Normal (Except Pixel Fonts)
-				if (is_pixel && !glyphs.is_empty()) {
+				if (detected_pixel) {
 					print_line(vformat("%s: Pixel font detected, disabling hinting.", p_source_file));
 					hinting = TextServer::HINTING_NONE;
 				} else {
@@ -268,25 +276,28 @@ Error ResourceImporterDynamicFont::import(ResourceUID::ID p_source_id, const Str
 
 	Array preload_configurations = p_options["preload"];
 
-	for (int i = 0; i < preload_configurations.size(); i++) {
+	const int preload_count = preload_configurations.size();
+	for (int i = 0; i < preload_count; i++) {
 		Dictionary preload_config = preload_configurations[i];
 
-		Dictionary variation = preload_config.has("variation_opentype") ? preload_config["variation_opentype"].operator Dictionary() : Dictionary();
-		double embolden = preload_config.has("variation_embolden") ? preload_config["variation_embolden"].operator double() : 0;
-		int face_index = preload_config.has("variation_face_index") ? preload_config["variation_face_index"].operator int() : 0;
-		Transform2D transform = preload_config.has("variation_transform") ? preload_config["variation_transform"].operator Transform2D() : Transform2D();
-		Vector2i size = preload_config.has("size") ? preload_config["size"].operator Vector2i() : Vector2i(16, 0);
+		Dictionary variation = preload_config.get("variation_opentype", Dictionary());
+		double embolden = preload_config.get("variation_embolden", 0.0);
+		int face_index = preload_config.get("variation_face_index", 0);
+		Transform2D transform = preload_config.get("variation_transform", Transform2D());
+		Vector2i size = preload_config.get("size", Vector2i(16, 0));
 
 		RID conf_rid = font->find_variation(variation, face_index, embolden, transform);
 
 		Array chars = preload_config["chars"];
-		for (int j = 0; j < chars.size(); j++) {
+		const int chars_count = chars.size();
+		for (int j = 0; j < chars_count; j++) {
 			char32_t c = chars[j].operator int();
 			TS->font_render_range(conf_rid, size, c, c);
 		}
 
 		Array glyphs = preload_config["glyphs"];
-		for (int j = 0; j < glyphs.size(); j++) {
+		const int glyphs_count = glyphs.size();
+		for (int j = 0; j < glyphs_count; j++) {
 			int32_t c = glyphs[j];
 			TS->font_render_glyph(conf_rid, size, c);
 		}
@@ -297,9 +308,10 @@ Error ResourceImporterDynamicFont::import(ResourceUID::ID p_source_id, const Str
 		flg |= ResourceSaver::SaverFlags::FLAG_COMPRESS;
 	}
 
-	print_verbose("Saving to: " + p_save_path + ".fontdata");
-	Error err = ResourceSaver::save(font, p_save_path + ".fontdata", flg);
+	const String save_file = p_save_path + ".fontdata";
+	print_verbose("Saving to: " + save_file);
+	Error err = ResourceSaver::save(font, save_file, flg);
 	ERR_FAIL_COND_V_MSG(err != OK, err, "Cannot save font to file \"" + p_save_path + ".res\".");
-	print_verbose("Done saving to: " + p_save_path + ".fontdata");
+	print_verbose("Done saving to: " + save_file);
 	return OK;
 }

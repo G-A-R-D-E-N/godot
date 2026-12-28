@@ -30,17 +30,20 @@
 
 #include "marker_3d_gizmo_plugin.h"
 
+#include "core/string/string_name.h"
 #include "editor/editor_node.h"
 #include "editor/editor_string_names.h"
 #include "scene/3d/marker_3d.h"
+#include "scene/resources/theme.h"
 
 Marker3DGizmoPlugin::Marker3DGizmoPlugin() {
 	pos3d_mesh.instantiate();
 
 	Vector<Vector3> cursor_points;
 	Vector<Color> cursor_colors;
+	cursor_points.reserve(12);
+	cursor_colors.reserve(12);
 	const float cs = 1.0;
-	// Add more points to create a "hard stop" in the color gradient.
 	cursor_points.push_back(Vector3(+cs, 0, 0));
 	cursor_points.push_back(Vector3());
 	cursor_points.push_back(Vector3());
@@ -56,27 +59,29 @@ Marker3DGizmoPlugin::Marker3DGizmoPlugin() {
 	cursor_points.push_back(Vector3());
 	cursor_points.push_back(Vector3(0, 0, -cs));
 
-	// Use the axis color which is brighter for the positive axis.
-	// Use a darkened axis color for the negative axis.
-	// This makes it possible to see in which direction the Marker3D node is rotated
-	// (which can be important depending on how it's used).
-	const Color color_x = EditorNode::get_singleton()->get_editor_theme()->get_color(SNAME("axis_x_color"), EditorStringName(Editor));
+	const Ref<Theme> editor_theme = EditorNode::get_singleton()->get_editor_theme();
+	const StringName &editor_theme_type = EditorStringName(Editor);
+
+	const Color color_x = editor_theme->get_color(SNAME("axis_x_color"), editor_theme_type);
+	const Color color_x_dark = color_x.darkened(0.5);
 	cursor_colors.push_back(color_x);
 	cursor_colors.push_back(color_x);
-	cursor_colors.push_back(color_x.darkened(0.5));
-	cursor_colors.push_back(color_x.darkened(0.5));
+	cursor_colors.push_back(color_x_dark);
+	cursor_colors.push_back(color_x_dark);
 
-	const Color color_y = EditorNode::get_singleton()->get_editor_theme()->get_color(SNAME("axis_y_color"), EditorStringName(Editor));
+	const Color color_y = editor_theme->get_color(SNAME("axis_y_color"), editor_theme_type);
+	const Color color_y_dark = color_y.darkened(0.5);
 	cursor_colors.push_back(color_y);
 	cursor_colors.push_back(color_y);
-	cursor_colors.push_back(color_y.darkened(0.5));
-	cursor_colors.push_back(color_y.darkened(0.5));
+	cursor_colors.push_back(color_y_dark);
+	cursor_colors.push_back(color_y_dark);
 
-	const Color color_z = EditorNode::get_singleton()->get_editor_theme()->get_color(SNAME("axis_z_color"), EditorStringName(Editor));
+	const Color color_z = editor_theme->get_color(SNAME("axis_z_color"), editor_theme_type);
+	const Color color_z_dark = color_z.darkened(0.5);
 	cursor_colors.push_back(color_z);
 	cursor_colors.push_back(color_z);
-	cursor_colors.push_back(color_z.darkened(0.5));
-	cursor_colors.push_back(color_z.darkened(0.5));
+	cursor_colors.push_back(color_z_dark);
+	cursor_colors.push_back(color_z_dark);
 
 	Ref<StandardMaterial3D> mat = memnew(StandardMaterial3D);
 	mat->set_shading_mode(StandardMaterial3D::SHADING_MODE_UNSHADED);

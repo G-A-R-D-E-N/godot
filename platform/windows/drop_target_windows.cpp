@@ -156,6 +156,9 @@ HRESULT DropTargetWindows::handle_hdrop_format(Vector<String> *p_files, IDataObj
 	}
 
 	int fcount = DragQueryFileW(hDropInfo, 0xFFFFFFFF, nullptr, 0);
+	if (fcount > 0) {
+		p_files->reserve(p_files->size() + fcount);
+	}
 
 	for (int i = 0; i < fcount; i++) {
 		int buffsize = DragQueryFileW(hDropInfo, i, nullptr, 0);
@@ -209,13 +212,19 @@ HRESULT DropTargetWindows::handle_filedescriptor_format(Vector<String> *p_files,
 	}
 
 	copied = dir_access->get_files();
-	for (const String &file : copied) {
-		p_files->push_back(tmp_path.path_join(file));
+	if (!copied.is_empty()) {
+		p_files->reserve(p_files->size() + copied.size());
+		for (const String &file : copied) {
+			p_files->push_back(tmp_path.path_join(file));
+		}
 	}
 
 	copied = dir_access->get_directories();
-	for (const String &dir : copied) {
-		p_files->push_back(tmp_path.path_join(dir));
+	if (!copied.is_empty()) {
+		p_files->reserve(p_files->size() + copied.size());
+		for (const String &dir : copied) {
+			p_files->push_back(tmp_path.path_join(dir));
+		}
 	}
 
 cleanup:
@@ -342,7 +351,7 @@ HRESULT STDMETHODCALLTYPE DropTargetWindows::Drop(IDataObject *pDataObj, DWORD g
 		if (res != S_OK) {
 			return res;
 		}
-	} else if (pDataObj->QueryGetData(&filedesc_fmt) == S_OK && is_valid_filedescriptor()) {
+	} else if (is_valid_filedescriptor() && pDataObj->QueryGetData(&filedesc_fmt) == S_OK) {
 		HRESULT res = handle_filedescriptor_format(&files, pDataObj);
 		if (res != S_OK) {
 			return res;

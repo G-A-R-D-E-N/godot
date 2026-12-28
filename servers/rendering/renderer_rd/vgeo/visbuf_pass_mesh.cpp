@@ -135,18 +135,25 @@ RID VisbufPass::_get_mesh_uniform_set(int p_pass, int p_variant, RID p_visbuf_te
 	const RID keys[10] = { p_inputs.visible_clusters_buffer, p_inputs.meshlet_desc_buffer, p_inputs.placements_buffer, p_inputs.resident_vertex_buffer, p_inputs.packed_triangles_buffer, p_inputs.material_table_buffer, view_ubo, draw_slots_buffer, draw_lists_buffer, p_visbuf_texture };
 	CachedPassSet &cached_set = cached_mesh_sets[p_pass];
 	if (!cached_set.matches(keys, 10, rd)) {
-		LocalVector<RD::Uniform> uniforms;
-		for (uint32_t i = 0; i < 5; i++) {
-			uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, i, keys[i]));
-		}
+		RID shader = mesh_vis_shader.version_get_shader(mesh_vis_version, p_variant);
+		const RD::Uniform u0(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, keys[0]);
+		const RD::Uniform u1(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, keys[1]);
+		const RD::Uniform u2(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, keys[2]);
+		const RD::Uniform u3(RD::UNIFORM_TYPE_STORAGE_BUFFER, 3, keys[3]);
+		const RD::Uniform u4(RD::UNIFORM_TYPE_STORAGE_BUFFER, 4, keys[4]);
+		const RD::Uniform u7(RD::UNIFORM_TYPE_STORAGE_BUFFER, 7, p_inputs.material_table_buffer);
+		const RD::Uniform u8(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 8, view_ubo);
+		const RD::Uniform u9(RD::UNIFORM_TYPE_STORAGE_BUFFER, 9, draw_slots_buffer);
+		const RD::Uniform u10(RD::UNIFORM_TYPE_STORAGE_BUFFER, 10, draw_lists_buffer);
+		UniformSetCacheRD *usc = UniformSetCacheRD::get_singleton();
+		RID set;
 		if (p_visbuf_texture.is_valid()) {
-			uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 5, p_visbuf_texture));
+			const RD::Uniform u5(RD::UNIFORM_TYPE_IMAGE, 5, p_visbuf_texture);
+			set = usc->get_cache(shader, 0, u0, u1, u2, u3, u4, u5, u7, u8, u9, u10);
+		} else {
+			set = usc->get_cache(shader, 0, u0, u1, u2, u3, u4, u7, u8, u9, u10);
 		}
-		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 7, p_inputs.material_table_buffer));
-		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 8, view_ubo));
-		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 9, draw_slots_buffer));
-		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 10, draw_lists_buffer));
-		cached_set.store(UniformSetCacheRD::get_singleton()->get_cache_vec(mesh_vis_shader.version_get_shader(mesh_vis_version, p_variant), 0, uniforms), keys, 10);
+		cached_set.store(set, keys, 10);
 	}
 	return cached_set.set;
 }
@@ -197,14 +204,14 @@ bool VisbufPass::_rasterize_mesh(Ref<RenderSceneBuffersRD> p_render_buffers, RID
 
 	RD::DrawListID draw_list = RD::INVALID_ID;
 	if (hw_rop) {
-		static const Vector<Color> clear_colors = { Color(0.0f, 0.0f, 0.0f, 0.0f) };
+		const Color clear_color(0.0f, 0.0f, 0.0f, 0.0f);
 		BitField<RD::DrawFlags> draw_flags = RD::DRAW_DEFAULT_ALL;
 		if (!p_second_look) {
 			draw_flags = p_frame.clear_background_depth
 					? BitField<RD::DrawFlags>(RD::DRAW_CLEAR_COLOR_0 | RD::DRAW_CLEAR_DEPTH)
 					: BitField<RD::DrawFlags>(RD::DRAW_CLEAR_COLOR_0);
 		}
-		draw_list = rd->draw_list_begin(p_framebuffer, draw_flags, clear_colors, 0.0f);
+		draw_list = rd->draw_list_begin(p_framebuffer, draw_flags, VectorView(&clear_color, 1), 0.0f);
 	} else {
 		draw_list = rd->draw_list_begin(p_framebuffer, RD::DRAW_IGNORE_ALL);
 	}

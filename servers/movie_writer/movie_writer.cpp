@@ -112,9 +112,11 @@ void MovieWriter::begin(const Size2i &p_movie_size, uint32_t p_fps, const String
 		path = "res://" + path;
 	}
 	Ref<DirAccess> dir = DirAccess::open(path);
-	if (dir->get_space_left() < 10 * Math::pow(1024.0, 3.0)) {
+	const uint64_t space_left = dir->get_space_left();
+	constexpr uint64_t min_free_bytes = 10ULL * 1024 * 1024 * 1024;
+	if (space_left < min_free_bytes) {
 		// Less than 10 GiB available.
-		WARN_PRINT(vformat("Current available space on disk is low (%s). MovieWriter will fail during movie recording if the disk runs out of available space.", String::humanize_size(dir->get_space_left())));
+		WARN_PRINT(vformat("Current available space on disk is low (%s). MovieWriter will fail during movie recording if the disk runs out of available space.", String::humanize_size(space_left)));
 	}
 
 	cpu_time = 0.0f;
@@ -122,14 +124,15 @@ void MovieWriter::begin(const Size2i &p_movie_size, uint32_t p_fps, const String
 	encoding_time_usec = 0;
 
 	mix_rate = get_audio_mix_rate();
-	AudioDriverDummy::get_dummy_singleton()->set_mix_rate(mix_rate);
-	AudioDriverDummy::get_dummy_singleton()->set_speaker_mode(AudioDriver::SpeakerMode(get_audio_speaker_mode()));
+	AudioDriverDummy *audio_driver = AudioDriverDummy::get_dummy_singleton();
+	audio_driver->set_mix_rate(mix_rate);
+	audio_driver->set_speaker_mode(AudioDriver::SpeakerMode(get_audio_speaker_mode()));
 	fps = p_fps;
 	if ((mix_rate % fps) != 0) {
 		WARN_PRINT("MovieWriter's audio mix rate (" + itos(mix_rate) + ") can not be divided by the recording FPS (" + itos(fps) + "). Audio may go out of sync over time.");
 	}
 
-	audio_channels = AudioDriverDummy::get_dummy_singleton()->get_channels();
+	audio_channels = audio_driver->get_channels();
 	audio_mix_buffer.resize(mix_rate * audio_channels / fps);
 
 	write_begin(movie_size, p_fps, p_base_path);
@@ -184,8 +187,9 @@ void MovieWriter::set_extensions_hint() {
 }
 
 void MovieWriter::add_frame() {
-	const int movie_time_seconds = Engine::get_singleton()->get_frames_drawn() / fps;
-	const int frame_remainder = Engine::get_singleton()->get_frames_drawn() % fps;
+	const uint64_t frames_drawn = Engine::get_singleton()->get_frames_drawn();
+	const int movie_time_seconds = frames_drawn / fps;
+	const int frame_remainder = frames_drawn % fps;
 	const String movie_time = vformat("%s:%s:%s:%s",
 			String::num(movie_time_seconds / 3600, 0).pad_zeros(2),
 			String::num((movie_time_seconds % 3600) / 60, 0).pad_zeros(2),
@@ -194,23 +198,25 @@ void MovieWriter::add_frame() {
 
 	Window *main_window = Window::get_from_id(DisplayServerEnums::MAIN_WINDOW_ID);
 	if (main_window) {
-		main_window->set_title(vformat("MovieWriter: Frame %d (time: %s) - %s", Engine::get_singleton()->get_frames_drawn(), movie_time, project_name));
+		main_window->set_title(vformat("MovieWriter: Frame %d (time: %s) - %s", frames_drawn, movie_time, project_name));
 	}
 
-	RID main_vp_rid = RenderingServer::get_singleton()->viewport_find_from_screen_attachment(DisplayServerEnums::MAIN_WINDOW_ID);
-	RID main_vp_texture = RenderingServer::get_singleton()->viewport_get_texture(main_vp_rid);
-	Ref<Image> vp_tex = RenderingServer::get_singleton()->texture_2d_get(main_vp_texture);
+	RenderingServer *rs = RenderingServer::get_singleton();
+	RID main_vp_rid = rs->viewport_find_from_screen_attachment(DisplayServerEnums::MAIN_WINDOW_ID);
+	RID main_vp_texture = rs->viewport_get_texture(main_vp_rid);
+	Ref<Image> vp_tex = rs->texture_2d_get(main_vp_texture);
 
-	if (vp_tex->get_size() != movie_size) {
+	const Size2i tex_size = vp_tex->get_size();
+	if (tex_size != movie_size) {
 		// Resize the texture to the output resolution if it differs from the current viewport size.
 		// This ensures all frames have the same resolution, as not all video formats and players
 		// support resolution changes during playback.
 
-		const float src_aspect = vp_tex->get_size().aspect();
+		const float src_aspect = tex_size.aspect();
 		const float dst_aspect = movie_size.aspect();
 
-		int crop_width = vp_tex->get_size().width;
-		int crop_height = vp_tex->get_size().height;
+		int crop_width = tex_size.width;
+		int crop_height = tex_size.height;
 		int crop_x = 0;
 		int crop_y = 0;
 
@@ -218,48 +224,51 @@ void MovieWriter::add_frame() {
 		// in a way similar to `TextureRect.STRETCH_KEEP_ASPECT_COVERED`.
 		if (src_aspect > dst_aspect) {
 			// Source is wider, crop horizontally.
-			crop_width = int(vp_tex->get_size().height * dst_aspect);
-			crop_x = (vp_tex->get_size().width - crop_width) / 2;
+			crop_width = int(tex_size.height * dst_aspect);
+			crop_x = (tex_size.width - crop_width) / 2;
 			vp_tex->crop_from_point(crop_x, crop_y, crop_width, crop_height);
 		} else if (src_aspect < dst_aspect) {
 			// Source is taller, crop vertically.
-			crop_height = int(vp_tex->get_size().width / dst_aspect);
-			crop_y = (vp_tex->get_size().height - crop_height) / 2;
+			crop_height = int(tex_size.width / dst_aspect);
+			crop_y = (tex_size.height - crop_height) / 2;
 			vp_tex->crop_from_point(crop_x, crop_y, crop_width, crop_height);
 		}
 
 		vp_tex->resize(movie_size.width, movie_size.height, Image::INTERPOLATE_BILINEAR);
 	}
 
-	if (RenderingServer::get_singleton()->viewport_is_using_hdr_2d(main_vp_rid)) {
-		if (RenderingServer::get_singleton()->get_current_rendering_method() != "gl_compatibility") {
+	if (rs->viewport_is_using_hdr_2d(main_vp_rid)) {
+		if (rs->get_current_rendering_method() != "gl_compatibility") {
 			vp_tex->linear_to_srgb();
 		}
 		vp_tex->convert(Image::FORMAT_RGBA8);
 	}
 
-	RenderingServer::get_singleton()->viewport_set_measure_render_time(main_vp_rid, true);
-	cpu_time += RenderingServer::get_singleton()->viewport_get_measured_render_time_cpu(main_vp_rid);
-	cpu_time += RenderingServer::get_singleton()->get_frame_setup_time_cpu();
-	gpu_time += RenderingServer::get_singleton()->viewport_get_measured_render_time_gpu(main_vp_rid);
+	rs->viewport_set_measure_render_time(main_vp_rid, true);
+	cpu_time += rs->viewport_get_measured_render_time_cpu(main_vp_rid);
+	cpu_time += rs->get_frame_setup_time_cpu();
+	gpu_time += rs->viewport_get_measured_render_time_gpu(main_vp_rid);
 
 	AudioDriverDummy::get_dummy_singleton()->mix_audio(mix_rate / fps, audio_mix_buffer.ptr());
 
-	uint64_t encoding_start_usec = Time::get_singleton()->get_ticks_usec();
+	Time *time = Time::get_singleton();
+	uint64_t encoding_start_usec = time->get_ticks_usec();
 	write_frame(vp_tex, audio_mix_buffer.ptr());
-	uint64_t encoding_end_usec = Time::get_singleton()->get_ticks_usec();
+	uint64_t encoding_end_usec = time->get_ticks_usec();
 	encoding_time_usec += encoding_end_usec - encoding_start_usec;
 }
 
 void MovieWriter::end() {
-	uint64_t encoding_start_usec = Time::get_singleton()->get_ticks_usec();
+	Time *time = Time::get_singleton();
+	uint64_t encoding_start_usec = time->get_ticks_usec();
 	write_end();
-	uint64_t encoding_end_usec = Time::get_singleton()->get_ticks_usec();
+	uint64_t encoding_end_usec = time->get_ticks_usec();
 	encoding_time_usec += encoding_end_usec - encoding_start_usec;
 
 	// Print a report with various statistics.
 	print_line("--------------------------------------------------------------------------------");
-	String movie_path = Engine::get_singleton()->get_write_movie_path();
+	Engine *engine = Engine::get_singleton();
+	String movie_path = engine->get_write_movie_path();
 	if (movie_path.is_relative_path()) {
 		// Print absolute path to make finding the file easier,
 		// and to make it clickable in terminal emulators that support this.
@@ -267,23 +276,24 @@ void MovieWriter::end() {
 	}
 	print_line(vformat("Done recording movie at path: %s", movie_path));
 
-	const int movie_time_seconds = Engine::get_singleton()->get_frames_drawn() / fps;
-	const int frame_remainder = Engine::get_singleton()->get_frames_drawn() % fps;
+	const uint64_t frames_drawn = engine->get_frames_drawn();
+	const int movie_time_seconds = frames_drawn / fps;
+	const int frame_remainder = frames_drawn % fps;
 	const String movie_time = vformat("%s:%s:%s:%s",
 			String::num(movie_time_seconds / 3600, 0).pad_zeros(2),
 			String::num((movie_time_seconds % 3600) / 60, 0).pad_zeros(2),
 			String::num(movie_time_seconds % 60, 0).pad_zeros(2),
 			String::num(frame_remainder, 0).pad_zeros(2));
 
-	const int real_time_seconds = Time::get_singleton()->get_ticks_msec() / 1000;
+	const int real_time_seconds = time->get_ticks_msec() / 1000;
 	const String real_time = vformat("%s:%s:%s",
 			String::num(real_time_seconds / 3600, 0).pad_zeros(2),
 			String::num((real_time_seconds % 3600) / 60, 0).pad_zeros(2),
 			String::num(real_time_seconds % 60, 0).pad_zeros(2));
 
-	print_line(vformat("%d frames at %d FPS (movie length: %s), recorded in %s (%d%% of real-time speed).", Engine::get_singleton()->get_frames_drawn(), fps, movie_time, real_time, (float(MAX(1, movie_time_seconds)) / MAX(1, real_time_seconds)) * 100));
-	print_line(vformat("CPU render time: %.2f seconds (average: %.2f ms/frame)", cpu_time / 1000, cpu_time / Engine::get_singleton()->get_frames_drawn()));
-	print_line(vformat("GPU render time: %.2f seconds (average: %.2f ms/frame)", gpu_time / 1000, gpu_time / Engine::get_singleton()->get_frames_drawn()));
-	print_line(vformat("Encoding time: %.2f seconds (average: %.2f ms/frame)", encoding_time_usec / 1000000.f, encoding_time_usec / 1000.f / Engine::get_singleton()->get_frames_drawn()));
+	print_line(vformat("%d frames at %d FPS (movie length: %s), recorded in %s (%d%% of real-time speed).", frames_drawn, fps, movie_time, real_time, (float(MAX(1, movie_time_seconds)) / MAX(1, real_time_seconds)) * 100));
+	print_line(vformat("CPU render time: %.2f seconds (average: %.2f ms/frame)", cpu_time / 1000, cpu_time / frames_drawn));
+	print_line(vformat("GPU render time: %.2f seconds (average: %.2f ms/frame)", gpu_time / 1000, gpu_time / frames_drawn));
+	print_line(vformat("Encoding time: %.2f seconds (average: %.2f ms/frame)", encoding_time_usec / 1000000.f, encoding_time_usec / 1000.f / frames_drawn));
 	print_line("--------------------------------------------------------------------------------");
 }

@@ -52,34 +52,37 @@ Utilities::~Utilities() {
 /* INSTANCES */
 
 RSE::InstanceType Utilities::get_base_type(RID p_rid) const {
-	if (RendererRD::MeshStorage::get_singleton()->owns_mesh(p_rid)) {
+	MeshStorage *mesh_storage = MeshStorage::get_singleton();
+	if (mesh_storage->owns_mesh(p_rid)) {
 		return RSE::INSTANCE_MESH;
 	}
-	if (RendererRD::MeshStorage::get_singleton()->owns_multimesh(p_rid)) {
+	if (mesh_storage->owns_multimesh(p_rid)) {
 		return RSE::INSTANCE_MULTIMESH;
 	}
-	if (RendererRD::LightStorage::get_singleton()->owns_reflection_probe(p_rid)) {
+	LightStorage *light_storage = LightStorage::get_singleton();
+	if (light_storage->owns_reflection_probe(p_rid)) {
 		return RSE::INSTANCE_REFLECTION_PROBE;
 	}
-	if (RendererRD::TextureStorage::get_singleton()->owns_decal(p_rid)) {
+	if (TextureStorage::get_singleton()->owns_decal(p_rid)) {
 		return RSE::INSTANCE_DECAL;
 	}
-	if (RendererRD::GI::get_singleton()->owns_voxel_gi(p_rid)) {
+	if (GI::get_singleton()->owns_voxel_gi(p_rid)) {
 		return RSE::INSTANCE_VOXEL_GI;
 	}
-	if (RendererRD::LightStorage::get_singleton()->owns_light(p_rid)) {
+	if (light_storage->owns_light(p_rid)) {
 		return RSE::INSTANCE_LIGHT;
 	}
-	if (RendererRD::LightStorage::get_singleton()->owns_lightmap(p_rid)) {
+	if (light_storage->owns_lightmap(p_rid)) {
 		return RSE::INSTANCE_LIGHTMAP;
 	}
-	if (RendererRD::ParticlesStorage::get_singleton()->owns_particles(p_rid)) {
+	ParticlesStorage *particles_storage = ParticlesStorage::get_singleton();
+	if (particles_storage->owns_particles(p_rid)) {
 		return RSE::INSTANCE_PARTICLES;
 	}
-	if (RendererRD::ParticlesStorage::get_singleton()->owns_particles_collision(p_rid)) {
+	if (particles_storage->owns_particles_collision(p_rid)) {
 		return RSE::INSTANCE_PARTICLES_COLLISION;
 	}
-	if (RendererRD::Fog::get_singleton()->owns_fog_volume(p_rid)) {
+	if (Fog::get_singleton()->owns_fog_volume(p_rid)) {
 		return RSE::INSTANCE_FOG_VOLUME;
 	}
 	if (owns_visibility_notifier(p_rid)) {
@@ -90,25 +93,27 @@ RSE::InstanceType Utilities::get_base_type(RID p_rid) const {
 }
 
 bool Utilities::can_free_later(RID p_rid) const {
-	return MaterialStorage::get_singleton()->owns_material(p_rid) || TextureStorage::get_singleton()->texture_can_free_later(p_rid) || MeshStorage::get_singleton()->mesh_can_free_later(p_rid) || MeshStorage::get_singleton()->owns_multimesh(p_rid) || MaterialStorage::get_singleton()->owns_shader(p_rid);
+	MaterialStorage *material_storage = MaterialStorage::get_singleton();
+	MeshStorage *mesh_storage = MeshStorage::get_singleton();
+	return material_storage->owns_material(p_rid) || TextureStorage::get_singleton()->texture_can_free_later(p_rid) || mesh_storage->mesh_can_free_later(p_rid) || mesh_storage->owns_multimesh(p_rid) || material_storage->owns_shader(p_rid);
 }
 
 bool Utilities::free(RID p_rid) {
-	if (RendererRD::LightStorage::get_singleton()->free(p_rid)) {
+	if (LightStorage::get_singleton()->free(p_rid)) {
 		return true;
-	} else if (RendererRD::MaterialStorage::get_singleton()->free(p_rid)) {
+	} else if (MaterialStorage::get_singleton()->free(p_rid)) {
 		return true;
-	} else if (RendererRD::MeshStorage::get_singleton()->free(p_rid)) {
+	} else if (MeshStorage::get_singleton()->free(p_rid)) {
 		return true;
-	} else if (RendererRD::ParticlesStorage::get_singleton()->free(p_rid)) {
+	} else if (ParticlesStorage::get_singleton()->free(p_rid)) {
 		return true;
-	} else if (RendererRD::TextureStorage::get_singleton()->free(p_rid)) {
+	} else if (TextureStorage::get_singleton()->free(p_rid)) {
 		return true;
-	} else if (RendererRD::GI::get_singleton()->owns_voxel_gi(p_rid)) {
-		RendererRD::GI::get_singleton()->voxel_gi_free(p_rid);
+	} else if (GI *gi = GI::get_singleton(); gi->owns_voxel_gi(p_rid)) {
+		gi->voxel_gi_free(p_rid);
 		return true;
-	} else if (RendererRD::Fog::get_singleton()->owns_fog_volume(p_rid)) {
-		RendererRD::Fog::get_singleton()->fog_volume_free(p_rid);
+	} else if (Fog *fog = Fog::get_singleton(); fog->owns_fog_volume(p_rid)) {
+		fog->fog_volume_free(p_rid);
 		return true;
 	} else if (owns_visibility_notifier(p_rid)) {
 		visibility_notifier_free(p_rid);
@@ -121,40 +126,41 @@ bool Utilities::free(RID p_rid) {
 /* DEPENDENCIES */
 
 void Utilities::base_update_dependency(RID p_base, DependencyTracker *p_instance) {
-	if (MeshStorage::get_singleton()->owns_mesh(p_base)) {
-		Dependency *dependency = MeshStorage::get_singleton()->mesh_get_dependency(p_base);
+	MeshStorage *mesh_storage = MeshStorage::get_singleton();
+	if (mesh_storage->owns_mesh(p_base)) {
+		Dependency *dependency = mesh_storage->mesh_get_dependency(p_base);
 		p_instance->update_dependency(dependency);
-	} else if (MeshStorage::get_singleton()->owns_multimesh(p_base)) {
-		Dependency *dependency = MeshStorage::get_singleton()->multimesh_get_dependency(p_base);
+	} else if (mesh_storage->owns_multimesh(p_base)) {
+		Dependency *dependency = mesh_storage->multimesh_get_dependency(p_base);
 		p_instance->update_dependency(dependency);
 
-		RID mesh = MeshStorage::get_singleton()->multimesh_get_mesh(p_base);
+		RID mesh = mesh_storage->multimesh_get_mesh(p_base);
 		if (mesh.is_valid()) {
 			base_update_dependency(mesh, p_instance);
 		}
-	} else if (LightStorage::get_singleton()->owns_reflection_probe(p_base)) {
-		Dependency *dependency = LightStorage::get_singleton()->reflection_probe_get_dependency(p_base);
+	} else if (LightStorage *light_storage = LightStorage::get_singleton(); light_storage->owns_reflection_probe(p_base)) {
+		Dependency *dependency = light_storage->reflection_probe_get_dependency(p_base);
 		p_instance->update_dependency(dependency);
-	} else if (TextureStorage::get_singleton()->owns_decal(p_base)) {
-		Dependency *dependency = TextureStorage::get_singleton()->decal_get_dependency(p_base);
+	} else if (TextureStorage *texture_storage = TextureStorage::get_singleton(); texture_storage->owns_decal(p_base)) {
+		Dependency *dependency = texture_storage->decal_get_dependency(p_base);
 		p_instance->update_dependency(dependency);
-	} else if (GI::get_singleton()->owns_voxel_gi(p_base)) {
-		Dependency *dependency = GI::get_singleton()->voxel_gi_get_dependency(p_base);
+	} else if (GI *gi = GI::get_singleton(); gi->owns_voxel_gi(p_base)) {
+		Dependency *dependency = gi->voxel_gi_get_dependency(p_base);
 		p_instance->update_dependency(dependency);
-	} else if (LightStorage::get_singleton()->owns_lightmap(p_base)) {
-		Dependency *dependency = LightStorage::get_singleton()->lightmap_get_dependency(p_base);
+	} else if (light_storage->owns_lightmap(p_base)) {
+		Dependency *dependency = light_storage->lightmap_get_dependency(p_base);
 		p_instance->update_dependency(dependency);
-	} else if (LightStorage::get_singleton()->owns_light(p_base)) {
-		Dependency *dependency = LightStorage::get_singleton()->light_get_dependency(p_base);
+	} else if (light_storage->owns_light(p_base)) {
+		Dependency *dependency = light_storage->light_get_dependency(p_base);
 		p_instance->update_dependency(dependency);
-	} else if (ParticlesStorage::get_singleton()->owns_particles(p_base)) {
-		Dependency *dependency = ParticlesStorage::get_singleton()->particles_get_dependency(p_base);
+	} else if (ParticlesStorage *particles_storage = ParticlesStorage::get_singleton(); particles_storage->owns_particles(p_base)) {
+		Dependency *dependency = particles_storage->particles_get_dependency(p_base);
 		p_instance->update_dependency(dependency);
-	} else if (ParticlesStorage::get_singleton()->owns_particles_collision(p_base)) {
-		Dependency *dependency = ParticlesStorage::get_singleton()->particles_collision_get_dependency(p_base);
+	} else if (particles_storage->owns_particles_collision(p_base)) {
+		Dependency *dependency = particles_storage->particles_collision_get_dependency(p_base);
 		p_instance->update_dependency(dependency);
-	} else if (Fog::get_singleton()->owns_fog_volume(p_base)) {
-		Dependency *dependency = Fog::get_singleton()->fog_volume_get_dependency(p_base);
+	} else if (Fog *fog = Fog::get_singleton(); fog->owns_fog_volume(p_base)) {
+		Dependency *dependency = fog->fog_volume_get_dependency(p_base);
 		p_instance->update_dependency(dependency);
 	} else if (owns_visibility_notifier(p_base)) {
 		VisibilityNotifier *vn = get_visibility_notifier(p_base);

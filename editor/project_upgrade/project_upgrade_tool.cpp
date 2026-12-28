@@ -45,21 +45,35 @@
 
 void ProjectUpgradeTool::_add_files(EditorFileSystemDirectory *p_dir, Vector<String> &r_reimport_paths, Vector<String> &r_resave_scenes, Vector<String> &r_resave_resources) {
 	Ref<DirAccess> da = DirAccess::create(DirAccess::ACCESS_RESOURCES);
-	for (int i = 0; i < p_dir->get_file_count(); i++) {
-		const String path = p_dir->get_file_path(i);
-		const String ext = path.get_extension();
-		if (ext == "tscn" || ext == "scn") {
-			r_resave_scenes.append(path);
-		} else if (ext == "tres" || ext == "res") {
-			r_resave_resources.append(path);
-		} else if (da->file_exists(path + ".import")) {
-			r_reimport_paths.append(path);
-		}
-	}
+	struct FileCollector {
+		DirAccess *da;
+		Vector<String> &reimport_paths;
+		Vector<String> &resave_scenes;
+		Vector<String> &resave_resources;
 
-	for (int i = 0; i < p_dir->get_subdir_count(); i++) {
-		_add_files(p_dir->get_subdir(i), r_reimport_paths, r_resave_scenes, r_resave_resources);
-	}
+		void collect(EditorFileSystemDirectory *p_subdir) {
+			const int file_count = p_subdir->get_file_count();
+			for (int i = 0; i < file_count; i++) {
+				const String path = p_subdir->get_file_path(i);
+				const String ext = path.get_extension();
+				if (ext == "tscn" || ext == "scn") {
+					resave_scenes.append(path);
+				} else if (ext == "tres" || ext == "res") {
+					resave_resources.append(path);
+				} else if (da->file_exists(path + ".import")) {
+					reimport_paths.append(path);
+				}
+			}
+
+			const int subdir_count = p_subdir->get_subdir_count();
+			for (int i = 0; i < subdir_count; i++) {
+				collect(p_subdir->get_subdir(i));
+			}
+		}
+	};
+
+	FileCollector collector{ da.ptr(), r_reimport_paths, r_resave_scenes, r_resave_resources };
+	collector.collect(p_dir);
 }
 
 void ProjectUpgradeTool::_bind_methods() {
@@ -80,11 +94,13 @@ void ProjectUpgradeTool::popup_dialog() {
 }
 
 void ProjectUpgradeTool::prepare_upgrade() {
-	EditorSettings::get_singleton()->set_project_metadata(META_PROJECT_UPGRADE_TOOL, META_RUN_ON_RESTART, true);
+	EditorSettings *es = EditorSettings::get_singleton();
+	es->set_project_metadata(META_PROJECT_UPGRADE_TOOL, META_RUN_ON_RESTART, true);
 
 #ifndef DISABLE_DEPRECATED
-	ProjectSettings::get_singleton()->set_setting("animation/compatibility/default_parent_skeleton_in_mesh_instance_3d", false);
-	ProjectSettings::get_singleton()->save();
+	ProjectSettings *ps = ProjectSettings::get_singleton();
+	ps->set_setting("animation/compatibility/default_parent_skeleton_in_mesh_instance_3d", false);
+	ps->save();
 #endif
 
 	Vector<String> reimport_paths;
@@ -92,9 +108,9 @@ void ProjectUpgradeTool::prepare_upgrade() {
 	Vector<String> resave_resources;
 	_add_files(EditorFileSystem::get_singleton()->get_filesystem(), reimport_paths, resave_scenes, resave_resources);
 
-	EditorSettings::get_singleton()->set_project_metadata(META_PROJECT_UPGRADE_TOOL, META_REIMPORT_PATHS, reimport_paths);
-	EditorSettings::get_singleton()->set_project_metadata(META_PROJECT_UPGRADE_TOOL, META_RESAVE_SCENES, resave_scenes);
-	EditorSettings::get_singleton()->set_project_metadata(META_PROJECT_UPGRADE_TOOL, META_RESAVE_RESOURCES, resave_resources);
+	es->set_project_metadata(META_PROJECT_UPGRADE_TOOL, META_REIMPORT_PATHS, reimport_paths);
+	es->set_project_metadata(META_PROJECT_UPGRADE_TOOL, META_RESAVE_SCENES, resave_scenes);
+	es->set_project_metadata(META_PROJECT_UPGRADE_TOOL, META_RESAVE_RESOURCES, resave_resources);
 
 	// Delay to avoid deadlocks, since this dialog can be triggered by loading a scene.
 	callable_mp(EditorNode::get_singleton(), &EditorNode::restart_editor).call_deferred(false);
@@ -106,28 +122,31 @@ void ProjectUpgradeTool::begin_upgrade() {
 }
 
 void ProjectUpgradeTool::finish_upgrade() {
-	EditorNode::get_singleton()->trigger_menu_option(EditorNode::SCENE_CLOSE_ALL, true);
+	EditorNode *en = EditorNode::get_singleton();
+	EditorSettings *es = EditorSettings::get_singleton();
+	en->trigger_menu_option(EditorNode::SCENE_CLOSE_ALL, true);
 
-	Vector<String> paths = EditorSettings::get_singleton()->get_project_metadata(META_PROJECT_UPGRADE_TOOL, META_REIMPORT_PATHS, Vector<String>());
+	Vector<String> paths = es->get_project_metadata(META_PROJECT_UPGRADE_TOOL, META_REIMPORT_PATHS, Vector<String>());
 	EditorFileSystem::get_singleton()->reimport_files(paths);
-	EditorSettings::get_singleton()->set_project_metadata(META_PROJECT_UPGRADE_TOOL, META_REIMPORT_PATHS, Variant());
+	es->set_project_metadata(META_PROJECT_UPGRADE_TOOL, META_REIMPORT_PATHS, Variant());
 
 #ifndef DISABLE_DEPRECATED
 	MeshInstance3D::upgrading_skeleton_compat = true;
 #endif
 
 	{
-		paths = EditorSettings::get_singleton()->get_project_metadata(META_PROJECT_UPGRADE_TOOL, META_RESAVE_SCENES, Vector<String>());
+		paths = es->get_project_metadata(META_PROJECT_UPGRADE_TOOL, META_RESAVE_SCENES, Vector<String>());
 		EditorProgress ep("uid_upgrade_resave", TTR("Updating Project Scenes"), paths.size());
+		const String resaving_scene_prefix = TTR("Re-saving scene:") + " ";
 
 		int step = 0;
 		for (const String &file_path : paths) {
-			ep.step(TTR("Re-saving scene:") + " " + file_path, step++);
-			EditorNode::get_singleton()->open_scene(file_path);
-			EditorNode::get_singleton()->trigger_menu_option(EditorNode::SCENE_SAVE_SCENE, true);
-			EditorNode::get_singleton()->trigger_menu_option(EditorNode::SCENE_CLOSE, true);
+			ep.step(resaving_scene_prefix + file_path, step++);
+			en->open_scene(file_path);
+			en->trigger_menu_option(EditorNode::SCENE_SAVE_SCENE, true);
+			en->trigger_menu_option(EditorNode::SCENE_CLOSE, true);
 		}
-		EditorSettings::get_singleton()->set_project_metadata(META_PROJECT_UPGRADE_TOOL, META_RESAVE_SCENES, Variant());
+		es->set_project_metadata(META_PROJECT_UPGRADE_TOOL, META_RESAVE_SCENES, Variant());
 	}
 
 #ifndef DISABLE_DEPRECATED
@@ -135,18 +154,19 @@ void ProjectUpgradeTool::finish_upgrade() {
 #endif
 
 	{
-		paths = EditorSettings::get_singleton()->get_project_metadata(META_PROJECT_UPGRADE_TOOL, META_RESAVE_RESOURCES, Vector<String>());
+		paths = es->get_project_metadata(META_PROJECT_UPGRADE_TOOL, META_RESAVE_RESOURCES, Vector<String>());
 		EditorProgress ep("uid_upgrade_resave", TTR("Updating Project Resources"), paths.size());
+		const String resaving_resource_prefix = TTR("Re-saving resource:") + " ";
 
 		int step = 0;
 		for (const String &file_path : paths) {
-			ep.step(TTR("Re-saving resource:") + " " + file_path, step++);
+			ep.step(resaving_resource_prefix + file_path, step++);
 			Ref<Resource> res = ResourceLoader::load(file_path, "", ResourceFormatLoader::CACHE_MODE_REPLACE);
 			if (res.is_valid()) {
 				ResourceSaver::save(res);
 			}
 		}
-		EditorSettings::get_singleton()->set_project_metadata(META_PROJECT_UPGRADE_TOOL, META_RESAVE_RESOURCES, Variant());
+		es->set_project_metadata(META_PROJECT_UPGRADE_TOOL, META_RESAVE_RESOURCES, Variant());
 	}
 
 	emit_signal(UPGRADE_FINISHED);

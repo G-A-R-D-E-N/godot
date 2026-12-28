@@ -244,7 +244,7 @@ private:
 
 	struct Data {
 		// Camera frustum planes (world space) - order ePlane.
-		Vector<Plane> frustum_planes;
+		Plane frustum_planes[NUM_CAM_PLANES];
 
 		// Camera frustum corners (world space) - order ePoint.
 		Vector3 frustum_points[NUM_CAM_POINTS];

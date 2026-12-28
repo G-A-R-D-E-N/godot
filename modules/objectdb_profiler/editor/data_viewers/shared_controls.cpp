@@ -31,6 +31,7 @@
 #include "shared_controls.h"
 
 #include "core/object/callable_mp.h"
+#include "core/templates/local_vector.h"
 #include "editor/editor_node.h"
 #include "editor/editor_string_names.h"
 #include "editor/themes/editor_scale.h"
@@ -42,7 +43,7 @@
 SpanningHeader::SpanningHeader(const String &p_text) {
 	Ref<StyleBoxFlat> title_sbf;
 	title_sbf.instantiate();
-	title_sbf->set_bg_color(EditorNode::get_singleton()->get_editor_theme()->get_color("dark_color_3", "Editor"));
+	title_sbf->set_bg_color(EditorNode::get_singleton()->get_editor_theme()->get_color(SNAME("dark_color_3"), EditorStringName(Editor)));
 	add_theme_style_override(SceneStringName(panel), title_sbf);
 	set_h_size_flags(SizeFlags::SIZE_EXPAND_FILL);
 	Label *title = memnew(Label(p_text));
@@ -56,7 +57,7 @@ DarkPanelContainer::DarkPanelContainer() {
 	set_v_size_flags(SizeFlags::SIZE_EXPAND_FILL);
 	Ref<StyleBoxFlat> content_wrapper_sbf;
 	content_wrapper_sbf.instantiate();
-	content_wrapper_sbf->set_bg_color(EditorNode::get_singleton()->get_editor_theme()->get_color("dark_color_2", "Editor"));
+	content_wrapper_sbf->set_bg_color(EditorNode::get_singleton()->get_editor_theme()->get_color(SNAME("dark_color_2"), EditorStringName(Editor)));
 	add_theme_style_override(SceneStringName(panel), content_wrapper_sbf);
 }
 
@@ -69,78 +70,104 @@ void TreeSortAndFilterBar::_apply_filter(TreeItem *p_current_node) {
 		return;
 	}
 
-	// Reset ourselves to default state.
-	p_current_node->set_visible(true);
-	p_current_node->clear_custom_color(0);
+	const String filter_str = filter_edit->get_text().strip_edges(true, true).to_lower();
+	const int column_count = managed_tree->get_columns();
 
-	// Go through each child and filter them.
-	bool any_child_visible = false;
-	for (TreeItem *child = p_current_node->get_first_child(); child; child = child->get_next()) {
-		_apply_filter(child);
-		if (child->is_visible()) {
-			any_child_visible = true;
+	struct FilterPass {
+		TreeSortAndFilterBar *bar;
+		const String &filter;
+		int columns;
+		Color disabled_color = Color();
+		bool has_disabled_color = false;
+
+		void run(TreeItem *p_node) {
+			p_node->set_visible(true);
+			p_node->clear_custom_color(0);
+
+			bool any_child_visible = false;
+			for (TreeItem *child = p_node->get_first_child(); child; child = child->get_next()) {
+				run(child);
+				if (child->is_visible()) {
+					any_child_visible = true;
+				}
+			}
+
+			if (filter.is_empty()) {
+				return;
+			}
+
+			bool matches_filter = false;
+			for (int i = 0; i < columns; i++) {
+				if (p_node->get_text(i).to_lower().contains(filter)) {
+					matches_filter = true;
+					break;
+				}
+			}
+			if (matches_filter) {
+				p_node->set_visible(true);
+			} else if (any_child_visible) {
+				if (!has_disabled_color) {
+					disabled_color = bar->get_theme_color(SNAME("font_disabled_color"), EditorStringName(Editor));
+					has_disabled_color = true;
+				}
+				p_node->set_custom_color(0, disabled_color);
+			} else {
+				p_node->set_visible(false);
+			}
 		}
-	}
+	};
 
-	// Check if we match the filter.
-	String filter_str = filter_edit->get_text().strip_edges(true, true).to_lower();
-
-	// We are visible.
-	bool matches_filter = false;
-	for (int i = 0; i < managed_tree->get_columns(); i++) {
-		if (p_current_node->get_text(i).to_lower().contains(filter_str)) {
-			matches_filter = true;
-			break;
-		}
-	}
-	if (matches_filter || filter_str.is_empty()) {
-		p_current_node->set_visible(true);
-	} else if (any_child_visible) {
-		// We have a visible child.
-		p_current_node->set_custom_color(0, get_theme_color(SNAME("font_disabled_color"), EditorStringName(Editor)));
-	} else {
-		// We and our children are not visible.
-		p_current_node->set_visible(false);
-	}
+	FilterPass pass{ this, filter_str, column_count };
+	pass.run(p_current_node);
 }
 
 void TreeSortAndFilterBar::_apply_sort() {
 	if (!sort_button->is_visible()) {
 		return;
 	}
-	for (int i = 0; i != sort_button->get_popup()->get_item_count(); i++) {
+	PopupMenu *popup = sort_button->get_popup();
+	const int item_count = popup->get_item_count();
+	for (int i = 0; i != item_count; i++) {
 		// Update the popup buttons to be checked/unchecked.
-		sort_button->get_popup()->set_item_checked(i, (i == (int)current_sort));
+		popup->set_item_checked(i, (i == (int)current_sort));
 	}
 
-	SortItem sort = sort_items[current_sort];
+	TreeItem *root_item = managed_tree->get_root();
+	if (!root_item) {
+		return;
+	}
 
-	List<TreeItem *> items_to_sort;
-	items_to_sort.push_back(managed_tree->get_root());
+	const SortItem &sort = sort_items[current_sort];
 
-	while (items_to_sort.size() > 0) {
-		TreeItem *to_sort = items_to_sort.front()->get();
-		items_to_sort.pop_front();
+	LocalVector<TreeItem *> items_to_sort;
+	items_to_sort.push_back(root_item);
+	LocalVector<TreeItemColumn> items;
 
-		LocalVector<TreeItemColumn> items;
-		items.reserve(to_sort->get_child_count());
-		for (int i = 0; i < to_sort->get_child_count(); i++) {
-			items.push_back(TreeItemColumn(to_sort->get_child(i), sort.column));
+	for (uint32_t read_idx = 0; read_idx < items_to_sort.size(); read_idx++) {
+		TreeItem *to_sort = items_to_sort[read_idx];
+
+		items.clear();
+		for (TreeItem *child = to_sort->get_first_child(); child; child = child->get_next()) {
+			items.push_back(TreeItemColumn(child, sort.column));
 		}
 
-		if (sort.type == ALPHA_SORT && sort.ascending == true) {
+		if (items.size() <= 1) {
+			if (items.size() == 1) {
+				items_to_sort.push_back(items[0].item);
+			}
+			continue;
+		}
+
+		if (sort.type == ALPHA_SORT) {
 			items.sort_custom<TreeItemAlphaComparator>();
-		}
-		if (sort.type == ALPHA_SORT && sort.ascending == false) {
-			items.sort_custom<TreeItemAlphaComparator>();
-			items.reverse();
-		}
-		if (sort.type == NUMERIC_SORT && sort.ascending == true) {
+			if (!sort.ascending) {
+				items.reverse();
+			}
+		} else if (sort.type == NUMERIC_SORT) {
 			items.sort_custom<TreeItemNumericComparator>();
-		}
-		if (sort.type == NUMERIC_SORT && sort.ascending == false) {
-			items.sort_custom<TreeItemNumericComparator>();
-			items.reverse();
+			if (!sort.ascending) {
+				items.reverse();
+			}
 		}
 
 		TreeItem *previous = nullptr;
@@ -168,7 +195,7 @@ void TreeSortAndFilterBar::_filter_changed(const String &p_filter) {
 TreeSortAndFilterBar::TreeSortAndFilterBar(Tree *p_managed_tree, const String &p_filter_placeholder_text) :
 		managed_tree(p_managed_tree) {
 	set_h_size_flags(SizeFlags::SIZE_EXPAND_FILL);
-	add_theme_constant_override("h_separation", 10 * EDSCALE);
+	add_theme_constant_override(SNAME("h_separation"), 10 * EDSCALE);
 	filter_edit = memnew(LineEdit);
 	filter_edit->set_clear_button_enabled(true);
 	filter_edit->set_h_size_flags(SizeFlags::SIZE_EXPAND_FILL);
@@ -179,7 +206,7 @@ TreeSortAndFilterBar::TreeSortAndFilterBar(Tree *p_managed_tree, const String &p
 	sort_button = memnew(MenuButton);
 	sort_button->set_visible(false);
 	sort_button->set_flat(false);
-	sort_button->set_theme_type_variation("FlatMenuButton");
+	sort_button->set_theme_type_variation(SNAME("FlatMenuButton"));
 	PopupMenu *p = sort_button->get_popup();
 	p->connect(SceneStringName(id_pressed), callable_mp(this, &TreeSortAndFilterBar::_sort_changed));
 
@@ -199,17 +226,18 @@ void TreeSortAndFilterBar::_notification(int p_what) {
 
 TreeSortAndFilterBar::SortOptionIndexes TreeSortAndFilterBar::add_sort_option(const String &p_new_option, SortType p_sort_type, int p_sort_column, bool p_is_default) {
 	sort_button->set_visible(true);
+	PopupMenu *popup = sort_button->get_popup();
 	bool is_first_item = sort_items.is_empty();
 	SortItem item_ascending(sort_items.size(), vformat(TTR("Sort By %s (Ascending)"), p_new_option), p_sort_type, true, p_sort_column);
 	sort_items[item_ascending.id] = item_ascending;
-	sort_button->get_popup()->add_radio_check_item(item_ascending.label, item_ascending.id);
+	popup->add_radio_check_item(item_ascending.label, item_ascending.id);
 
 	SortItem item_descending(sort_items.size(), vformat(TTR("Sort By %s (Descending)"), p_new_option), p_sort_type, false, p_sort_column);
 	sort_items[item_descending.id] = item_descending;
-	sort_button->get_popup()->add_radio_check_item(item_descending.label, item_descending.id);
+	popup->add_radio_check_item(item_descending.label, item_descending.id);
 
 	if (is_first_item) {
-		sort_button->get_popup()->set_item_checked(0, true);
+		popup->set_item_checked(0, true);
 	}
 
 	SortOptionIndexes indexes;

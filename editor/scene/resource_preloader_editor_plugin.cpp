@@ -61,11 +61,15 @@ void ResourcePreloaderEditor::_notification(int p_what) {
 }
 
 void ResourcePreloaderEditor::_files_load_request(const Vector<String> &p_paths) {
+	if (p_paths.is_empty()) {
+		return;
+	}
+	EditorUndoRedoManager *undo_redo = EditorUndoRedoManager::get_singleton();
+	const String action_name = TTR("Add Resource");
 	for (int i = 0; i < p_paths.size(); i++) {
 		const String &path = p_paths[i];
 
-		Ref<Resource> resource;
-		resource = ResourceLoader::load(path);
+		Ref<Resource> resource = ResourceLoader::load(path);
 
 		if (resource.is_null()) {
 			dialog->set_text(TTRC("ERROR: Couldn't load resource!"));
@@ -81,8 +85,7 @@ void ResourcePreloaderEditor::_files_load_request(const Vector<String> &p_paths)
 			name = basename + " " + itos(counter);
 		}
 
-		EditorUndoRedoManager *undo_redo = EditorUndoRedoManager::get_singleton();
-		undo_redo->create_action(TTR("Add Resource"));
+		undo_redo->create_action(action_name);
 		undo_redo->add_do_method(preloader, "add_resource", name, resource);
 		undo_redo->add_undo_method(preloader, "remove_resource", name);
 		undo_redo->add_do_method(this, "_update_library");
@@ -106,11 +109,10 @@ void ResourcePreloaderEditor::_load_pressed() {
 }
 
 void ResourcePreloaderEditor::_item_edited() {
-	if (!tree->get_selected()) {
+	TreeItem *s = tree->get_selected();
+	if (!s) {
 		return;
 	}
-
-	TreeItem *s = tree->get_selected();
 
 	if (tree->get_selected_column() == 0) {
 		// renamed
@@ -210,12 +212,26 @@ void ResourcePreloaderEditor::_update_library() {
 	List<StringName> rnames;
 	preloader->get_resource_list(&rnames);
 
-	List<String> names;
+	LocalVector<String> names;
+	names.reserve(rnames.size());
 	for (const StringName &E : rnames) {
 		names.push_back(E);
 	}
 
 	names.sort();
+
+	if (names.is_empty()) {
+		return;
+	}
+
+	EditorNode *editor_node = EditorNode::get_singleton();
+	const String instance_prefix = TTR("Instance:") + " ";
+	const String type_prefix = "\n" + TTR("Type:") + " ";
+	const String open_tooltip = TTR("Open in Editor");
+	const String remove_tooltip = TTR("Remove");
+	const Ref<Texture2D> icon_scene = get_editor_theme_icon(SNAME("InstanceOptions"));
+	const Ref<Texture2D> icon_load = get_editor_theme_icon(SNAME("Load"));
+	const Ref<Texture2D> icon_remove = get_editor_theme_icon(SNAME("Remove"));
 
 	for (const String &E : names) {
 		TreeItem *ti = tree->create_item(root);
@@ -230,19 +246,20 @@ void ResourcePreloaderEditor::_update_library() {
 		ERR_CONTINUE(r.is_null());
 
 		String type = r->get_class();
-		ti->set_icon(0, EditorNode::get_singleton()->get_class_icon(type));
-		ti->set_tooltip_text(0, TTR("Instance:") + " " + r->get_path() + "\n" + TTR("Type:") + " " + type);
+		const String res_path = r->get_path();
+		ti->set_icon(0, editor_node->get_class_icon(type));
+		ti->set_tooltip_text(0, instance_prefix + res_path + type_prefix + type);
 
-		ti->set_text(1, r->get_path());
+		ti->set_text(1, res_path);
 		ti->set_editable(1, false);
 		ti->set_selectable(1, false);
 
 		if (type == "PackedScene") {
-			ti->add_button(1, get_editor_theme_icon(SNAME("InstanceOptions")), BUTTON_OPEN_SCENE, false, TTR("Open in Editor"));
+			ti->add_button(1, icon_scene, BUTTON_OPEN_SCENE, false, open_tooltip);
 		} else {
-			ti->add_button(1, get_editor_theme_icon(SNAME("Load")), BUTTON_EDIT_RESOURCE, false, TTR("Open in Editor"));
+			ti->add_button(1, icon_load, BUTTON_EDIT_RESOURCE, false, open_tooltip);
 		}
-		ti->add_button(1, get_editor_theme_icon(SNAME("Remove")), BUTTON_REMOVE, false, TTR("Remove"));
+		ti->add_button(1, icon_remove, BUTTON_REMOVE, false, remove_tooltip);
 	}
 }
 
@@ -306,13 +323,14 @@ bool ResourcePreloaderEditor::can_drop_data_fw(const Point2 &p_point, const Vari
 		return false;
 	}
 
-	if (String(d["type"]) == "resource" && d.has("resource")) {
+	const String type = d["type"];
+	if (type == "resource" && d.has("resource")) {
 		Ref<Resource> r = d["resource"];
 
 		return r.is_valid();
 	}
 
-	if (String(d["type"]) == "files") {
+	if (type == "files") {
 		Vector<String> files = d["files"];
 
 		return files.size() != 0;
@@ -331,17 +349,19 @@ void ResourcePreloaderEditor::drop_data_fw(const Point2 &p_point, const Variant 
 		return;
 	}
 
-	if (String(d["type"]) == "resource" && d.has("resource")) {
+	const String type = d["type"];
+	if (type == "resource" && d.has("resource")) {
 		Ref<Resource> r = d["resource"];
 
 		if (r.is_valid()) {
-			String basename;
-			if (!r->get_name().is_empty()) {
-				basename = r->get_name();
-			} else if (r->get_path().is_resource_file()) {
-				basename = r->get_path().get_basename();
-			} else {
-				basename = "Resource";
+			String basename = r->get_name();
+			if (basename.is_empty()) {
+				const String r_path = r->get_path();
+				if (r_path.is_resource_file()) {
+					basename = r_path.get_basename();
+				} else {
+					basename = "Resource";
+				}
 			}
 
 			String name = basename;
@@ -359,9 +379,7 @@ void ResourcePreloaderEditor::drop_data_fw(const Point2 &p_point, const Variant 
 			undo_redo->add_undo_method(this, "_update_library");
 			undo_redo->commit_action();
 		}
-	}
-
-	if (String(d["type"]) == "files") {
+	} else if (type == "files") {
 		Vector<String> files = d["files"];
 
 		_files_load_request(files);

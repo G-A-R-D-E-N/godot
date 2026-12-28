@@ -35,8 +35,12 @@
 
 void PhysicsRayQueryParameters3D::set_exclude(const TypedArray<RID> &p_exclude) {
 	parameters.exclude.clear();
-	for (int i = 0; i < p_exclude.size(); i++) {
-		parameters.exclude.insert(p_exclude[i]);
+	const int count = p_exclude.size();
+	if (count > 0) {
+		parameters.exclude.reserve(count);
+		for (int i = 0; i < count; i++) {
+			parameters.exclude.insert(p_exclude[i]);
+		}
 	}
 }
 

@@ -360,10 +360,12 @@ void Area2D::_area_inout(int p_status, const RID &p_area, ObjectID p_instance, i
 void Area2D::_clear_monitoring() {
 	ERR_FAIL_COND_MSG(locked, "This function can't be used during the in/out signal.");
 
-	{
+	if (!body_map.is_empty()) {
 		HashMap<ObjectID, BodyState> bmcopy(body_map);
 		body_map.clear();
 		//disconnect all monitored stuff
+		const Callable enter_cb = callable_mp(this, &Area2D::_body_enter_tree);
+		const Callable exit_cb = callable_mp(this, &Area2D::_body_exit_tree);
 
 		for (const KeyValue<ObjectID, BodyState> &E : bmcopy) {
 			Object *obj = ObjectDB::get_instance(E.key);
@@ -373,14 +375,15 @@ void Area2D::_clear_monitoring() {
 				continue;
 			}
 
-			node->disconnect(SceneStringName(tree_entered), callable_mp(this, &Area2D::_body_enter_tree));
-			node->disconnect(SceneStringName(tree_exiting), callable_mp(this, &Area2D::_body_exit_tree));
+			node->disconnect(SceneStringName(tree_entered), enter_cb);
+			node->disconnect(SceneStringName(tree_exiting), exit_cb);
 
 			if (!E.value.in_tree) {
 				continue;
 			}
 
-			for (int i = 0; i < E.value.shapes.size(); i++) {
+			const int shape_count = E.value.shapes.size();
+			for (int i = 0; i < shape_count; i++) {
 				emit_signal(SceneStringName(body_shape_exited), E.value.rid, node, E.value.shapes[i].body_shape, E.value.shapes[i].area_shape);
 			}
 
@@ -388,10 +391,12 @@ void Area2D::_clear_monitoring() {
 		}
 	}
 
-	{
+	if (!area_map.is_empty()) {
 		HashMap<ObjectID, AreaState> bmcopy(area_map);
 		area_map.clear();
 		//disconnect all monitored stuff
+		const Callable enter_cb = callable_mp(this, &Area2D::_area_enter_tree);
+		const Callable exit_cb = callable_mp(this, &Area2D::_area_exit_tree);
 
 		for (const KeyValue<ObjectID, AreaState> &E : bmcopy) {
 			Object *obj = ObjectDB::get_instance(E.key);
@@ -401,14 +406,15 @@ void Area2D::_clear_monitoring() {
 				continue;
 			}
 
-			node->disconnect(SceneStringName(tree_entered), callable_mp(this, &Area2D::_area_enter_tree));
-			node->disconnect(SceneStringName(tree_exiting), callable_mp(this, &Area2D::_area_exit_tree));
+			node->disconnect(SceneStringName(tree_entered), enter_cb);
+			node->disconnect(SceneStringName(tree_exiting), exit_cb);
 
 			if (!E.value.in_tree) {
 				continue;
 			}
 
-			for (int i = 0; i < E.value.shapes.size(); i++) {
+			const int shape_count = E.value.shapes.size();
+			for (int i = 0; i < shape_count; i++) {
 				emit_signal(SceneStringName(area_shape_exited), E.value.rid, node, E.value.shapes[i].area_shape, E.value.shapes[i].self_shape);
 			}
 
@@ -431,12 +437,14 @@ void Area2D::set_monitoring(bool p_enable) {
 
 	monitoring = p_enable;
 
+	PhysicsServer2D *ps2d = PhysicsServer2D::get_singleton();
+	const RID area_rid = get_rid();
 	if (monitoring) {
-		PhysicsServer2D::get_singleton()->area_set_monitor_callback(get_rid(), callable_mp(this, &Area2D::_body_inout));
-		PhysicsServer2D::get_singleton()->area_set_area_monitor_callback(get_rid(), callable_mp(this, &Area2D::_area_inout));
+		ps2d->area_set_monitor_callback(area_rid, callable_mp(this, &Area2D::_body_inout));
+		ps2d->area_set_area_monitor_callback(area_rid, callable_mp(this, &Area2D::_area_inout));
 	} else {
-		PhysicsServer2D::get_singleton()->area_set_monitor_callback(get_rid(), Callable());
-		PhysicsServer2D::get_singleton()->area_set_area_monitor_callback(get_rid(), Callable());
+		ps2d->area_set_monitor_callback(area_rid, Callable());
+		ps2d->area_set_area_monitor_callback(area_rid, Callable());
 		_clear_monitoring();
 	}
 }
@@ -464,6 +472,9 @@ bool Area2D::is_monitorable() const {
 TypedArray<Node2D> Area2D::get_overlapping_bodies() const {
 	TypedArray<Node2D> ret;
 	ERR_FAIL_COND_V_MSG(!monitoring, ret, "Can't find overlapping bodies when monitoring is off.");
+	if (body_map.is_empty()) {
+		return ret;
+	}
 	ret.resize(body_map.size());
 	int idx = 0;
 	for (const KeyValue<ObjectID, BodyState> &E : body_map) {
@@ -481,6 +492,9 @@ TypedArray<Node2D> Area2D::get_overlapping_bodies() const {
 TypedArray<Area2D> Area2D::get_overlapping_areas() const {
 	TypedArray<Area2D> ret;
 	ERR_FAIL_COND_V_MSG(!monitoring, ret, "Can't find overlapping areas when monitoring is off.");
+	if (area_map.is_empty()) {
+		return ret;
+	}
 	ret.resize(area_map.size());
 	int idx = 0;
 	for (const KeyValue<ObjectID, AreaState> &E : area_map) {
@@ -536,8 +550,10 @@ void Area2D::set_audio_bus_name(const StringName &p_audio_bus) {
 }
 
 StringName Area2D::get_audio_bus_name() const {
-	for (int i = 0; i < AudioServer::get_singleton()->get_bus_count(); i++) {
-		if (AudioServer::get_singleton()->get_bus_name(i) == audio_bus) {
+	AudioServer *audio_server = AudioServer::get_singleton();
+	const int bus_count = audio_server->get_bus_count();
+	for (int i = 0; i < bus_count; i++) {
+		if (audio_server->get_bus_name(i) == audio_bus) {
 			return audio_bus;
 		}
 	}

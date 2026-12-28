@@ -405,10 +405,7 @@ void ToneMapper::tonemapper_subpass(RD::DrawListID p_subpass_draw_list, RID p_so
 	RID default_sampler = material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
 	RID default_mipmap_sampler = material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR_WITH_MIPMAPS, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
 
-	RD::Uniform u_source_color;
-	u_source_color.uniform_type = RD::UNIFORM_TYPE_INPUT_ATTACHMENT;
-	u_source_color.binding = 0;
-	u_source_color.append_id(p_source_color);
+	RD::Uniform u_source_color(RD::UNIFORM_TYPE_INPUT_ATTACHMENT, 0, p_source_color);
 
 	RD::Uniform u_glow_texture(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 1, default_mipmap_sampler, p_settings.glow_texture);
 	RD::Uniform u_glow_map(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 2, default_mipmap_sampler, p_settings.glow_map);

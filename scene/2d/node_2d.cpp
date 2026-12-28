@@ -252,12 +252,20 @@ Transform2D Node2D::get_transform() const {
 
 void Node2D::rotate(real_t p_radians) {
 	ERR_THREAD_GUARD;
-	set_rotation(get_rotation() + p_radians);
+	if (_is_xform_dirty()) {
+		_update_xform_values();
+	}
+	rotation += p_radians;
+	_update_transform();
 }
 
 void Node2D::translate(const Vector2 &p_amount) {
 	ERR_THREAD_GUARD;
-	set_position(get_position() + p_amount);
+	if (_is_xform_dirty()) {
+		_update_xform_values();
+	}
+	position += p_amount;
+	_update_transform();
 }
 
 void Node2D::global_translate(const Vector2 &p_amount) {
@@ -272,7 +280,7 @@ void Node2D::apply_scale(const Size2 &p_amount) {
 
 void Node2D::move_x(real_t p_delta, bool p_scaled) {
 	ERR_THREAD_GUARD;
-	Transform2D t = get_transform();
+	const Transform2D &t = transform;
 	Vector2 m = t[0];
 	if (!p_scaled) {
 		m.normalize();
@@ -282,7 +290,7 @@ void Node2D::move_x(real_t p_delta, bool p_scaled) {
 
 void Node2D::move_y(real_t p_delta, bool p_scaled) {
 	ERR_THREAD_GUARD;
-	Transform2D t = get_transform();
+	const Transform2D &t = transform;
 	Vector2 m = t[1];
 	if (!p_scaled) {
 		m.normalize();
@@ -326,7 +334,7 @@ void Node2D::set_global_rotation(const real_t p_radians) {
 	CanvasItem *parent = get_parent_item();
 	if (parent) {
 		Transform2D parent_global_transform = parent->get_global_transform();
-		Transform2D new_transform = parent_global_transform * get_transform();
+		Transform2D new_transform = parent_global_transform * transform;
 		new_transform.set_rotation(p_radians);
 		new_transform = parent_global_transform.affine_inverse() * new_transform;
 		set_rotation(new_transform.get_rotation());
@@ -345,7 +353,7 @@ void Node2D::set_global_skew(const real_t p_radians) {
 	CanvasItem *parent = get_parent_item();
 	if (parent) {
 		Transform2D parent_global_transform = parent->get_global_transform();
-		Transform2D new_transform = parent_global_transform * get_transform();
+		Transform2D new_transform = parent_global_transform * transform;
 		new_transform.set_skew(p_radians);
 		new_transform = parent_global_transform.affine_inverse() * new_transform;
 		set_skew(new_transform.get_skew());
@@ -364,7 +372,7 @@ void Node2D::set_global_scale(const Size2 &p_scale) {
 	CanvasItem *parent = get_parent_item();
 	if (parent) {
 		Transform2D parent_global_transform = parent->get_global_transform();
-		Transform2D new_transform = parent_global_transform * get_transform();
+		Transform2D new_transform = parent_global_transform * transform;
 		new_transform.set_scale(p_scale);
 		new_transform = parent_global_transform.affine_inverse() * new_transform;
 		set_scale(new_transform.get_scale());
@@ -444,15 +452,15 @@ void Node2D::_notification(int p_notification) {
 		case NOTIFICATION_ENTER_TREE: {
 			ERR_MAIN_THREAD_GUARD;
 
-			if (get_viewport()) {
-				get_parent()->connect(SNAME("child_order_changed"), callable_mp(get_viewport(), &Viewport::gui_set_root_order_dirty), CONNECT_REFERENCE_COUNTED);
+			if (Viewport *vp = get_viewport()) {
+				get_parent()->connect(SNAME("child_order_changed"), callable_mp(vp, &Viewport::gui_set_root_order_dirty), CONNECT_REFERENCE_COUNTED);
 			}
 		} break;
 		case NOTIFICATION_EXIT_TREE: {
 			ERR_MAIN_THREAD_GUARD;
 
-			if (get_viewport()) {
-				get_parent()->disconnect(SNAME("child_order_changed"), callable_mp(get_viewport(), &Viewport::gui_set_root_order_dirty));
+			if (Viewport *vp = get_viewport()) {
+				get_parent()->disconnect(SNAME("child_order_changed"), callable_mp(vp, &Viewport::gui_set_root_order_dirty));
 			}
 		} break;
 	}

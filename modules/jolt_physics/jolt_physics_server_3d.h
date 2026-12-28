@@ -58,6 +58,9 @@ class JoltPhysicsServer3D final : public PhysicsServer3D {
 	HashSet<JoltSpace3D *> active_spaces;
 	LocalVector<JoltSpace3D *> deferred_free_spaces;
 
+	LocalVector<JoltArea3D *> pending_destroy_areas;
+	LocalVector<JoltBody3D *> pending_destroy_bodies;
+
 	JoltJobSystem *job_system = nullptr;
 	JoltTempAllocator *temp_allocator = nullptr;
 
@@ -65,6 +68,8 @@ class JoltPhysicsServer3D final : public PhysicsServer3D {
 	bool active = true;
 	bool flushing_queries = false;
 	bool doing_sync = false;
+
+	void _flush_pending_destroy();
 
 public:
 	enum HingeJointParamJolt {

@@ -63,16 +63,19 @@ Ref<ShaderMaterial> MaterialEditor::make_shader_material(const Ref<Material> &p_
 	Ref<Shader> shader;
 	shader.instantiate();
 
-	String code = RS::get_singleton()->shader_get_code(p_from->get_shader_rid());
+	RS *rs = RS::get_singleton();
+	const RID shader_rid = p_from->get_shader_rid();
+	String code = rs->shader_get_code(shader_rid);
 	shader->set_code(code);
 	smat->set_shader(shader);
 
 	if (p_copy_params) {
+		const RID mat_rid = p_from->get_rid();
 		List<PropertyInfo> params;
-		RS::get_singleton()->get_shader_parameter_list(p_from->get_shader_rid(), &params);
+		rs->get_shader_parameter_list(shader_rid, &params);
 
 		for (const PropertyInfo &E : params) {
-			Variant value = RS::get_singleton()->material_get_param(p_from->get_rid(), E.name);
+			Variant value = rs->material_get_param(mat_rid, E.name);
 			smat->set_shader_parameter(E.name, value);
 		}
 	}
@@ -88,8 +91,9 @@ void MaterialEditor::gui_input(const Ref<InputEvent> &p_event) {
 
 	Ref<InputEventMouseMotion> mm = p_event;
 	if (mm.is_valid() && (mm->get_button_mask().has_flag(MouseButtonMask::LEFT))) {
-		rot.x -= mm->get_relative().y * 0.01;
-		rot.y -= mm->get_relative().x * 0.01;
+		const Vector2 relative = mm->get_relative();
+		rot.x -= relative.y * 0.01;
+		rot.y -= relative.x * 0.01;
 		if (quad_instance->is_visible()) {
 			// Clamp rotation so the quad is always visible.
 			const real_t limit = Math::deg_to_rad(80.0);
@@ -425,7 +429,8 @@ MaterialEditor::MaterialEditor() {
 	vb_light->add_child(light_2_switch);
 	light_2_switch->connect(SceneStringName(pressed), callable_mp(this, &MaterialEditor::_on_light_2_switch_pressed));
 
-	String shape = EditorSettings::get_singleton()->get_project_metadata("inspector_options", "material_preview_mesh", "sphere");
+	EditorSettings *es = EditorSettings::get_singleton();
+	String shape = es->get_project_metadata("inspector_options", "material_preview_mesh", "sphere");
 	if (shape == "sphere") {
 		box_instance->hide();
 		quad_instance->hide();
@@ -440,11 +445,12 @@ MaterialEditor::MaterialEditor() {
 		quad_switch->set_pressed_no_signal(true);
 	}
 
-	Vector2 stored_rot = EditorSettings::get_singleton()->get_project_metadata("inspector_options", "material_preview_rotation", Vector2());
+	Vector2 stored_rot = es->get_project_metadata("inspector_options", "material_preview_rotation", Vector2());
 	_set_rotation(stored_rot.x, stored_rot.y);
 
-	EditorNode::get_singleton()->register_hdr_viewport(viewport);
-	EditorNode::get_singleton()->register_hdr_viewport(viewport_2d);
+	EditorNode *en = EditorNode::get_singleton();
+	en->register_hdr_viewport(viewport);
+	en->register_hdr_viewport(viewport_2d);
 }
 
 ///////////////////////
@@ -568,17 +574,20 @@ Ref<Resource> BlitMaterialConversionPlugin::convert(const Ref<Resource> &p_resou
 	Ref<Shader> shader;
 	shader.instantiate();
 
-	String code = RS::get_singleton()->shader_get_code(mat->get_shader_rid());
+	RS *rs = RS::get_singleton();
+	const RID shader_rid = mat->get_shader_rid();
+	const RID mat_rid = mat->get_rid();
+	String code = rs->shader_get_code(shader_rid);
 
 	shader->set_code(code);
 
 	smat->set_shader(shader);
 
 	List<PropertyInfo> params;
-	RS::get_singleton()->get_shader_parameter_list(mat->get_shader_rid(), &params);
+	rs->get_shader_parameter_list(shader_rid, &params);
 
 	for (const PropertyInfo &E : params) {
-		Variant value = RS::get_singleton()->material_get_param(mat->get_rid(), E.name);
+		Variant value = rs->material_get_param(mat_rid, E.name);
 		smat->set_shader_parameter(E.name, value);
 	}
 

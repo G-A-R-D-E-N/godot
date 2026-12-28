@@ -33,7 +33,9 @@
 #include "../noise.h"
 #include "../noise_texture_2d.h"
 
+#include "core/math/vector2i.h"
 #include "core/object/callable_mp.h"
+#include "core/string/string_name.h"
 #include "editor/inspector/editor_inspector.h"
 #include "editor/themes/editor_scale.h"
 #include "scene/gui/button.h"
@@ -70,13 +72,13 @@ public:
 		add_child(_3d_space_switch);
 	}
 
-	void set_noise(Ref<Noise> noise) {
+	void set_noise(const Ref<Noise> &noise) {
 		if (_noise == noise) {
 			return;
 		}
 		_noise = noise;
 		if (_noise.is_valid()) {
-			if (_noise->has_meta("_preview_in_3d_space_")) {
+			if (_noise->has_meta(SNAME("_preview_in_3d_space_"))) {
 				_3d_space_switch->set_pressed(true);
 			}
 
@@ -87,9 +89,9 @@ public:
 private:
 	void _on_3d_button_pressed() {
 		if (_3d_space_switch->is_pressed()) {
-			_noise->set_meta("_preview_in_3d_space_", true);
+			_noise->set_meta(SNAME("_preview_in_3d_space_"), true);
 		} else {
-			_noise->remove_meta("_preview_in_3d_space_");
+			_noise->remove_meta(SNAME("_preview_in_3d_space_"));
 		}
 		update_preview();
 	}
@@ -97,8 +99,11 @@ private:
 	void _notification(int p_what) {
 		switch (p_what) {
 			case NOTIFICATION_RESIZED: {
-				_preview_texture_size = get_size();
-				update_preview();
+				const Size2i new_size = get_size();
+				if (new_size != _preview_texture_size) {
+					_preview_texture_size = new_size;
+					update_preview();
+				}
 			} break;
 		}
 	}

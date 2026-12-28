@@ -212,7 +212,7 @@ void XRFaceTracker::set_blend_shape(BlendShapeEntry p_blend_shape, float p_value
 PackedFloat32Array XRFaceTracker::get_blend_shapes() const {
 	// Create a packed float32 array and copy the blend shape values into it.
 	PackedFloat32Array data;
-	data.resize(FT_MAX);
+	ERR_FAIL_COND_V(data.resize_uninitialized(FT_MAX) != OK, PackedFloat32Array());
 	memcpy(data.ptrw(), blend_shape_values, sizeof(blend_shape_values));
 
 	// Return the blend shape array.

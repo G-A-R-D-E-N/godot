@@ -42,13 +42,13 @@
 #endif
 
 size_t NetSocketWinSock::_set_addr_storage(struct sockaddr_storage *p_addr, const IPAddress &p_ip, uint16_t p_port, IP::Type p_ip_type) {
-	memset(p_addr, 0, sizeof(struct sockaddr_storage));
 	if (p_ip_type == IP::TYPE_IPV6 || p_ip_type == IP::TYPE_ANY) { // IPv6 socket.
 
 		// IPv6 only socket with IPv4 address.
 		ERR_FAIL_COND_V(!p_ip.is_wildcard() && p_ip_type == IP::TYPE_IPV6 && p_ip.is_ipv4(), 0);
 
 		struct sockaddr_in6 *addr6 = (struct sockaddr_in6 *)p_addr;
+		memset(addr6, 0, sizeof(sockaddr_in6));
 		addr6->sin6_family = AF_INET6;
 		addr6->sin6_port = htons(p_port);
 		if (p_ip.is_valid()) {
@@ -63,6 +63,7 @@ size_t NetSocketWinSock::_set_addr_storage(struct sockaddr_storage *p_addr, cons
 		ERR_FAIL_COND_V(!p_ip.is_wildcard() && !p_ip.is_ipv4(), 0);
 
 		struct sockaddr_in *addr4 = (struct sockaddr_in *)p_addr;
+		memset(addr4, 0, sizeof(sockaddr_in));
 		addr4->sin_family = AF_INET;
 		addr4->sin_port = htons(p_port); // Short, network byte order.
 
@@ -171,25 +172,29 @@ _FORCE_INLINE_ Error NetSocketWinSock::_change_multicast_group(IPAddress p_ip, S
 	uint32_t if_v6id = 0;
 	HashMap<String, IP::Interface_Info> if_info;
 	IP::get_singleton()->get_local_interfaces(&if_info);
-	for (KeyValue<String, IP::Interface_Info> &E : if_info) {
-		IP::Interface_Info &c = E.value;
-		if (c.name != p_if_name) {
-			continue;
-		}
-
-		if_v6id = (uint32_t)c.index.to_int();
-		if (type == IP::TYPE_IPV6) {
-			break; // IPv6 uses index.
-		}
-
-		for (const IPAddress &F : c.ip_addresses) {
-			if (!F.is_ipv4()) {
-				continue; // Wrong IP type.
+	const IP::Interface_Info *found_if = if_info.getptr(p_if_name);
+	if (found_if && found_if->name != p_if_name) {
+		found_if = nullptr;
+	}
+	if (!found_if) {
+		for (const KeyValue<String, IP::Interface_Info> &E : if_info) {
+			if (E.value.name == p_if_name) {
+				found_if = &E.value;
+				break;
 			}
-			if_ip = F;
-			break;
 		}
-		break;
+	}
+	if (found_if) {
+		if_v6id = (uint32_t)found_if->index.to_int();
+		if (type != IP::TYPE_IPV6) {
+			for (const IPAddress &F : found_if->ip_addresses) {
+				if (!F.is_ipv4()) {
+					continue;
+				}
+				if_ip = F;
+				break;
+			}
+		}
 	}
 
 	if (level == IPPROTO_IP) {
@@ -343,28 +348,32 @@ Error NetSocketWinSock::poll(PollType p_type, int p_timeout) const {
 	fd_set rd, wr, ex;
 	fd_set *rdp = nullptr;
 	fd_set *wrp = nullptr;
-	FD_ZERO(&rd);
-	FD_ZERO(&wr);
 	FD_ZERO(&ex);
 	FD_SET(_sock, &ex);
-	struct timeval timeout = { p_timeout / 1000, (p_timeout % 1000) * 1000 };
+	struct timeval timeout;
 	// For blocking operation, pass nullptr timeout pointer to select.
 	struct timeval *tp = nullptr;
 	if (p_timeout >= 0) {
 		// If timeout is non-negative, we want to specify the timeout instead.
+		timeout.tv_sec = p_timeout / 1000;
+		timeout.tv_usec = (p_timeout % 1000) * 1000;
 		tp = &timeout;
 	}
 
 	switch (p_type) {
 		case POLL_TYPE_IN:
+			FD_ZERO(&rd);
 			FD_SET(_sock, &rd);
 			rdp = &rd;
 			break;
 		case POLL_TYPE_OUT:
+			FD_ZERO(&wr);
 			FD_SET(_sock, &wr);
 			wrp = &wr;
 			break;
 		case POLL_TYPE_IN_OUT:
+			FD_ZERO(&rd);
+			FD_ZERO(&wr);
 			FD_SET(_sock, &rd);
 			FD_SET(_sock, &wr);
 			rdp = &rd;

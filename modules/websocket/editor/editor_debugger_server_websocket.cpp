@@ -42,8 +42,7 @@ void EditorDebuggerServerWebSocket::poll() {
 		Ref<WebSocketPeer> peer = Ref<WebSocketPeer>(WebSocketPeer::create());
 		ERR_FAIL_COND(peer.is_null()); // Bug.
 
-		Vector<String> ws_protocols;
-		ws_protocols.push_back("binary"); // Compatibility for emscripten TCP-to-WebSocket.
+		const Vector<String> ws_protocols = { "binary" };
 		peer->set_supported_protocols(ws_protocols);
 
 		Error err = peer->accept_stream(tcp_server->take_connection());
@@ -56,10 +55,9 @@ void EditorDebuggerServerWebSocket::poll() {
 		pending_peer->poll();
 		WebSocketPeer::State ready_state = pending_peer->get_ready_state();
 		if (ready_state != WebSocketPeer::STATE_CONNECTING && ready_state != WebSocketPeer::STATE_OPEN) {
-			pending_peer.unref(); // Failed.
-		}
-		if (ready_state == WebSocketPeer::STATE_CONNECTING && OS::get_singleton()->get_ticks_msec() - pending_timer > 3000) {
-			pending_peer.unref(); // Timeout.
+			pending_peer.unref();
+		} else if (ready_state == WebSocketPeer::STATE_CONNECTING && OS::get_singleton()->get_ticks_msec() - pending_timer > 3000) {
+			pending_peer.unref();
 		}
 	}
 }

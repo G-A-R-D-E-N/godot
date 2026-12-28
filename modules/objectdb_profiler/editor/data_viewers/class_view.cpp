@@ -34,6 +34,8 @@
 
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
+#include "core/templates/hash_set.h"
+#include "core/templates/local_vector.h"
 #include "editor/editor_node.h"
 #include "editor/themes/editor_scale.h"
 #include "scene/gui/split_container.h"
@@ -49,13 +51,16 @@ int ClassData::instance_count(GameStateSnapshot *p_snapshot) {
 }
 
 int ClassData::get_recursive_instance_count(HashMap<String, ClassData> &p_all_classes, GameStateSnapshot *p_snapshot) {
-	if (!recursive_instance_count_cache.has(p_snapshot)) {
-		recursive_instance_count_cache[p_snapshot] = instance_count(p_snapshot);
-		for (const String &child : child_classes) {
-			recursive_instance_count_cache[p_snapshot] += p_all_classes[child].get_recursive_instance_count(p_all_classes, p_snapshot);
-		}
+	if (const int *cached = recursive_instance_count_cache.getptr(p_snapshot)) {
+		return *cached;
 	}
-	return recursive_instance_count_cache[p_snapshot];
+	int count = instance_count(p_snapshot);
+	int &entry = recursive_instance_count_cache.insert(p_snapshot, count)->value;
+	for (const String &child : child_classes) {
+		count += p_all_classes[child].get_recursive_instance_count(p_all_classes, p_snapshot);
+	}
+	entry = count;
+	return count;
 }
 
 SnapshotClassView::SnapshotClassView() {
@@ -143,13 +148,14 @@ void SnapshotClassView::show_snapshot(GameStateSnapshot *p_data, GameStateSnapsh
 	}
 
 	grouped_by_class[""].tree_node = class_tree->create_item();
-	List<String> classes_todo;
+	LocalVector<String> classes_todo;
 	for (const String &c : grouped_by_class[""].child_classes) {
-		classes_todo.push_front(c);
+		classes_todo.push_back(c);
 	}
-	while (classes_todo.size() > 0) {
-		String next_class_name = classes_todo.front()->get();
-		classes_todo.pop_front();
+	while (!classes_todo.is_empty()) {
+		const uint32_t last = classes_todo.size() - 1;
+		String next_class_name = classes_todo[last];
+		classes_todo.resize(last);
 		ClassData &next = grouped_by_class[next_class_name];
 		ClassData &nexts_parent = grouped_by_class[next.parent_class_name];
 		next.tree_node = class_tree->create_item(nexts_parent.tree_node);
@@ -164,7 +170,7 @@ void SnapshotClassView::show_snapshot(GameStateSnapshot *p_data, GameStateSnapsh
 		}
 		next.tree_node->set_metadata(0, next_class_name);
 		for (const String &c : next.child_classes) {
-			classes_todo.push_front(c);
+			classes_todo.push_back(c);
 		}
 	}
 
@@ -193,27 +199,38 @@ Tree *SnapshotClassView::_make_object_list_tree(const String &p_column_name) {
 }
 
 void SnapshotClassView::_add_objects_to_class_map(HashMap<String, ClassData> &p_class_map, GameStateSnapshot *p_objects) {
+	HashSet<StringName> linked_classes;
 	for (const KeyValue<ObjectID, SnapshotDataObject *> &pair : p_objects->objects) {
 		StringName class_name = pair.value->type_name;
-		StringName parent_class_name = !class_name.is_empty() && ClassDB::class_exists(class_name) ? ClassDB::get_parent_class(class_name) : "";
+		p_class_map[pair.value->type_name].instances.push_back(pair.value);
 
-		p_class_map[class_name].instances.push_back(pair.value);
+		if (class_name.is_empty() || linked_classes.has(class_name)) {
+			continue;
+		}
+
+		StringName parent_class_name = ClassDB::class_exists(class_name) ? ClassDB::get_parent_class(class_name) : StringName();
 
 		// Go up the tree and insert all parents/grandparents.
-		while (!class_name.is_empty()) {
-			if (!p_class_map.has(class_name)) {
-				p_class_map[class_name] = ClassData(class_name, parent_class_name);
+		while (!class_name.is_empty() && !linked_classes.has(class_name)) {
+			linked_classes.insert(class_name);
+			const String class_str = class_name;
+			const String parent_str = parent_class_name;
+			ClassData *class_entry = p_class_map.getptr(class_str);
+			if (!class_entry) {
+				class_entry = &p_class_map.insert(class_str, ClassData(class_str, parent_str))->value;
+			} else {
+				class_entry->parent_class_name = parent_str;
 			}
 
-			if (!p_class_map.has(parent_class_name)) {
+			ClassData *parent_entry = p_class_map.getptr(parent_str);
+			if (!parent_entry) {
 				// Leave our grandparent blank for now. Next iteration of the while loop will fill it in.
-				p_class_map[parent_class_name] = ClassData(parent_class_name, "");
+				parent_entry = &p_class_map.insert(parent_str, ClassData(parent_str, ""))->value;
 			}
-			p_class_map[class_name].parent_class_name = parent_class_name;
-			p_class_map[parent_class_name].child_classes.insert(class_name);
+			parent_entry->child_classes.insert(class_str);
 
 			class_name = parent_class_name;
-			parent_class_name = !class_name.is_empty() ? ClassDB::get_parent_class(class_name) : "";
+			parent_class_name = !class_name.is_empty() ? ClassDB::get_parent_class(class_name) : StringName();
 		}
 	}
 }
@@ -279,8 +296,9 @@ void SnapshotClassView::_update_lists() {
 
 void SnapshotClassView::_notification(int p_what) {
 	if (p_what == NOTIFICATION_THEME_CHANGED) {
+		EditorNode *editor_node = EditorNode::get_singleton();
 		for (TreeItem *item : _get_children_recursive(class_tree)) {
-			item->set_icon(0, EditorNode::get_singleton()->get_class_icon(item->get_metadata(0), ""));
+			item->set_icon(0, editor_node->get_class_icon(item->get_metadata(0), ""));
 		}
 	} else if (p_what == NOTIFICATION_TRANSLATION_CHANGED) {
 		_update_lists();

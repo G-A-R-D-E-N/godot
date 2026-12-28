@@ -113,13 +113,13 @@ bool OpenXRFBUpdateSwapchainExtension::is_android_ext_enabled() const {
 }
 
 void OpenXRFBUpdateSwapchainExtension::update_swapchain_state(XrSwapchain p_swapchain, const OpenXRCompositionLayerExtension::SwapchainState *p_swapchain_state) {
-	if (!p_swapchain_state) {
+	if (!p_swapchain_state || !fb_swapchain_update_state_ext) {
 		return;
 	}
 
 	if (rendering_driver == "vulkan") {
 #ifdef XR_USE_GRAPHICS_API_VULKAN
-		if (!fb_swapchain_update_state_ext || !fb_swapchain_update_state_vulkan_ext) {
+		if (!fb_swapchain_update_state_vulkan_ext) {
 			return;
 		}
 
@@ -148,7 +148,7 @@ void OpenXRFBUpdateSwapchainExtension::update_swapchain_state(XrSwapchain p_swap
 #endif
 	} else if (rendering_driver == "opengl3" || rendering_driver == "opengl3_es") {
 #ifdef XR_USE_GRAPHICS_API_OPENGL_ES
-		if (!fb_swapchain_update_state_ext || !fb_swapchain_update_state_opengles_ext) {
+		if (!fb_swapchain_update_state_opengles_ext) {
 			return;
 		}
 

@@ -146,13 +146,14 @@ Error ResourceImporterImageFont::import(ResourceUID::ID p_source_id, const Strin
 			};
 			RangeParseStep step = STEP_START_BEGIN;
 			String token;
-			for (int c = 0; c < range.length(); c++) {
+			const int range_len = range.length();
+			for (int c = 0; c < range_len; c++) {
 				switch (step) {
 					case STEP_START_BEGIN:
 					case STEP_END_BEGIN: {
 						// Read range start/end first symbol.
 						if (range[c] == 'U' || range[c] == 'u') {
-							if ((c <= range.length() - 2) && range[c + 1] == '+') {
+							if ((c <= range_len - 2) && range[c + 1] == '+') {
 								token = String();
 								if (step == STEP_START_BEGIN) {
 									step = STEP_START_READ_HEX;
@@ -162,7 +163,7 @@ Error ResourceImporterImageFont::import(ResourceUID::ID p_source_id, const Strin
 								c++; // Skip "+".
 								continue;
 							}
-						} else if (range[c] == '0' && (c <= range.length() - 2) && (range[c + 1] == 'x' || range[c + 1] == 'X')) {
+						} else if (range[c] == '0' && (c <= range_len - 2) && (range[c + 1] == 'x' || range[c + 1] == 'X')) {
 							// Read hexadecimal value, start.
 							token = String();
 							if (step == STEP_START_BEGIN) {
@@ -173,11 +174,11 @@ Error ResourceImporterImageFont::import(ResourceUID::ID p_source_id, const Strin
 							c++; // Skip "x".
 							continue;
 						} else if (range[c] == '\'' || range[c] == '\"') {
-							if ((c <= range.length() - 3) && (range[c + 2] == '\'' || range[c + 2] == '\"')) {
+							if ((c <= range_len - 3) && (range[c + 2] == '\'' || range[c + 2] == '\"')) {
 								token = String();
 								if (step == STEP_START_BEGIN) {
 									start = range.unicode_at(c + 1);
-									if ((c <= range.length() - 4) && (range[c + 3] == ',')) {
+									if ((c <= range_len - 4) && (range[c + 3] == ',')) {
 										list.push_back(start);
 										step = STEP_START_BEGIN;
 									} else {
@@ -210,7 +211,7 @@ Error ResourceImporterImageFont::import(ResourceUID::ID p_source_id, const Strin
 						if (range[c] == ' ') {
 							int next = range.find_char(' ', c + 1);
 							if (next < c) {
-								next = range.length();
+								next = range_len;
 							}
 							if (step == STEP_OFF_X_BEGIN) {
 								chr_off.x = range.substr(c + 1, next - (c + 1)).to_int();
@@ -295,29 +296,38 @@ Error ResourceImporterImageFont::import(ResourceUID::ID p_source_id, const Strin
 			}
 		}
 
+		const Vector2i glyph_size_key(chr_height, 0);
+		const Vector2 glyph_advance(chr_width + chr_adv, 0);
+		const Vector2i glyph_offset = Vector2i(0, -0.5 * chr_height) + chr_off;
+		const Vector2 glyph_size(chr_width, chr_height);
+		const int base_x = img_margin.position.x + char_margin.position.x;
+		const int base_y = img_margin.position.y + char_margin.position.y;
+
 		if (!list.is_empty()) {
 			ERR_FAIL_COND_V_MSG(list.size() > remaining, ERR_CANT_CREATE, vformat("Too many characters in range \"%s\", got %d but expected be %d.", range, list.size(), remaining));
 			for (int32_t idx : list) {
 				int x = pos % columns;
 				int y = pos / columns;
-				font->set_glyph_advance(0, chr_height, idx, Vector2(chr_width + chr_adv, 0));
-				font->set_glyph_offset(0, Vector2i(chr_height, 0), idx, Vector2i(0, -0.5 * chr_height) + chr_off);
-				font->set_glyph_size(0, Vector2i(chr_height, 0), idx, Vector2(chr_width, chr_height));
-				font->set_glyph_uv_rect(0, Vector2i(chr_height, 0), idx, Rect2(img_margin.position.x + chr_cell_width * x + char_margin.position.x, img_margin.position.y + chr_cell_height * y + char_margin.position.y, chr_width, chr_height));
-				font->set_glyph_texture_idx(0, Vector2i(chr_height, 0), idx, 0);
+				font->set_glyph_advance(0, chr_height, idx, glyph_advance);
+				font->set_glyph_offset(0, glyph_size_key, idx, glyph_offset);
+				font->set_glyph_size(0, glyph_size_key, idx, glyph_size);
+				font->set_glyph_uv_rect(0, glyph_size_key, idx, Rect2(base_x + chr_cell_width * x, base_y + chr_cell_height * y, chr_width, chr_height));
+				font->set_glyph_texture_idx(0, glyph_size_key, idx, 0);
 				pos++;
 			}
 			remaining -= list.size();
 		} else {
 			ERR_FAIL_COND_V_MSG(Math::abs(end - start) > remaining, ERR_CANT_CREATE, vformat("Too many characters in range \"%s\", got %d but expected %d.", range, Math::abs(end - start), remaining));
-			for (int32_t idx = MIN(start, end); idx <= MAX(start, end); idx++) {
+			const int32_t range_min = MIN(start, end);
+			const int32_t range_max = MAX(start, end);
+			for (int32_t idx = range_min; idx <= range_max; idx++) {
 				int x = pos % columns;
 				int y = pos / columns;
-				font->set_glyph_advance(0, chr_height, idx, Vector2(chr_width + chr_adv, 0));
-				font->set_glyph_offset(0, Vector2i(chr_height, 0), idx, Vector2i(0, -0.5 * chr_height) + chr_off);
-				font->set_glyph_size(0, Vector2i(chr_height, 0), idx, Vector2(chr_width, chr_height));
-				font->set_glyph_uv_rect(0, Vector2i(chr_height, 0), idx, Rect2(img_margin.position.x + chr_cell_width * x + char_margin.position.x, img_margin.position.y + chr_cell_height * y + char_margin.position.y, chr_width, chr_height));
-				font->set_glyph_texture_idx(0, Vector2i(chr_height, 0), idx, 0);
+				font->set_glyph_advance(0, chr_height, idx, glyph_advance);
+				font->set_glyph_offset(0, glyph_size_key, idx, glyph_offset);
+				font->set_glyph_size(0, glyph_size_key, idx, glyph_size);
+				font->set_glyph_uv_rect(0, glyph_size_key, idx, Rect2(base_x + chr_cell_width * x, base_y + chr_cell_height * y, chr_width, chr_height));
+				font->set_glyph_texture_idx(0, glyph_size_key, idx, 0);
 				pos++;
 			}
 			remaining -= abs(end - start);
@@ -329,31 +339,39 @@ Error ResourceImporterImageFont::import(ResourceUID::ID p_source_id, const Strin
 			WARN_PRINT(vformat("Invalid kerning pairs string: \"%s\"", kp));
 			continue;
 		}
+		const String &from_str = kp_tokens[0];
+		const int from_len = from_str.length();
 		String from_tokens;
-		for (int i = 0; i < kp_tokens[0].length(); i++) {
-			if (i <= kp_tokens[0].length() - 6 && kp_tokens[0][i] == '\\' && kp_tokens[0][i + 1] == 'u' && is_hex_digit(kp_tokens[0][i + 2]) && is_hex_digit(kp_tokens[0][i + 3]) && is_hex_digit(kp_tokens[0][i + 4]) && is_hex_digit(kp_tokens[0][i + 5])) {
-				char32_t charcode = kp_tokens[0].substr(i + 2, 4).hex_to_int();
+		for (int i = 0; i < from_len; i++) {
+			if (i <= from_len - 6 && from_str[i] == '\\' && from_str[i + 1] == 'u' && is_hex_digit(from_str[i + 2]) && is_hex_digit(from_str[i + 3]) && is_hex_digit(from_str[i + 4]) && is_hex_digit(from_str[i + 5])) {
+				char32_t charcode = from_str.substr(i + 2, 4).hex_to_int();
 				from_tokens += charcode;
 				i += 5;
 			} else {
-				from_tokens += kp_tokens[0][i];
+				from_tokens += from_str[i];
 			}
 		}
+		const String &to_str = kp_tokens[1];
+		const int to_len = to_str.length();
 		String to_tokens;
-		for (int i = 0; i < kp_tokens[1].length(); i++) {
-			if (i <= kp_tokens[1].length() - 6 && kp_tokens[1][i] == '\\' && kp_tokens[1][i + 1] == 'u' && is_hex_digit(kp_tokens[1][i + 2]) && is_hex_digit(kp_tokens[1][i + 3]) && is_hex_digit(kp_tokens[1][i + 4]) && is_hex_digit(kp_tokens[1][i + 5])) {
-				char32_t charcode = kp_tokens[1].substr(i + 2, 4).hex_to_int();
+		for (int i = 0; i < to_len; i++) {
+			if (i <= to_len - 6 && to_str[i] == '\\' && to_str[i + 1] == 'u' && is_hex_digit(to_str[i + 2]) && is_hex_digit(to_str[i + 3]) && is_hex_digit(to_str[i + 4]) && is_hex_digit(to_str[i + 5])) {
+				char32_t charcode = to_str.substr(i + 2, 4).hex_to_int();
 				to_tokens += charcode;
 				i += 5;
 			} else {
-				to_tokens += kp_tokens[1][i];
+				to_tokens += to_str[i];
 			}
 		}
 		int offset = kp_tokens[2].to_int();
+		const Vector2 kern_vec(offset, 0);
+		const int from_tok_len = from_tokens.length();
+		const int to_tok_len = to_tokens.length();
 
-		for (int a = 0; a < from_tokens.length(); a++) {
-			for (int b = 0; b < to_tokens.length(); b++) {
-				font->set_kerning(0, chr_height, Vector2i(from_tokens.unicode_at(a), to_tokens.unicode_at(b)), Vector2(offset, 0));
+		for (int a = 0; a < from_tok_len; a++) {
+			const char32_t from_char = from_tokens.unicode_at(a);
+			for (int b = 0; b < to_tok_len; b++) {
+				font->set_kerning(0, chr_height, Vector2i(from_char, to_tokens.unicode_at(b)), kern_vec);
 			}
 		}
 	}
@@ -375,9 +393,10 @@ Error ResourceImporterImageFont::import(ResourceUID::ID p_source_id, const Strin
 		flg |= ResourceSaver::SaverFlags::FLAG_COMPRESS;
 	}
 
-	print_verbose("Saving to: " + p_save_path + ".fontdata");
-	err = ResourceSaver::save(font, p_save_path + ".fontdata", flg);
+	const String save_file = p_save_path + ".fontdata";
+	print_verbose("Saving to: " + save_file);
+	err = ResourceSaver::save(font, save_file, flg);
 	ERR_FAIL_COND_V_MSG(err != OK, err, "Cannot save font to file \"" + p_save_path + ".res\".");
-	print_verbose("Done saving to: " + p_save_path + ".fontdata");
+	print_verbose("Done saving to: " + save_file);
 	return OK;
 }

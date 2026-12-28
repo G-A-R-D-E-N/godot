@@ -219,17 +219,15 @@ void Shader::set_default_texture_parameter(const StringName &p_name, const Ref<T
 	_check_shader_rid();
 
 	if (p_texture.is_valid()) {
-		if (!default_textures.has(p_name)) {
-			default_textures[p_name] = HashMap<int, Ref<Texture>>();
-		}
 		default_textures[p_name][p_index] = p_texture;
 		RS::get_singleton()->shader_set_default_texture_parameter(shader_rid, p_name, p_texture->get_rid(), p_index);
 	} else {
-		if (default_textures.has(p_name) && default_textures[p_name].has(p_index)) {
-			default_textures[p_name].erase(p_index);
+		HashMap<StringName, HashMap<int, Ref<Texture>>>::Iterator E = default_textures.find(p_name);
+		if (E) {
+			E->value.erase(p_index);
 
-			if (default_textures[p_name].is_empty()) {
-				default_textures.erase(p_name);
+			if (E->value.is_empty()) {
+				default_textures.remove(E);
 			}
 		}
 		RS::get_singleton()->shader_set_default_texture_parameter(shader_rid, p_name, RID(), p_index);
@@ -239,8 +237,10 @@ void Shader::set_default_texture_parameter(const StringName &p_name, const Ref<T
 }
 
 Ref<Texture> Shader::get_default_texture_parameter(const StringName &p_name, int p_index) const {
-	if (default_textures.has(p_name) && default_textures[p_name].has(p_index)) {
-		return default_textures[p_name][p_index];
+	if (const HashMap<int, Ref<Texture>> *tex_map = default_textures.getptr(p_name)) {
+		if (const Ref<Texture> *tex = tex_map->getptr(p_index)) {
+			return *tex;
+		}
 	}
 	return Ref<Texture2D>();
 }

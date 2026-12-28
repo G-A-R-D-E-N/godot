@@ -103,22 +103,18 @@ void HingeJoint3D::_configure_joint(RID p_joint, PhysicsBody3D *body_a, PhysicsB
 
 	Transform3D local_a = ainv * gt;
 	local_a.orthonormalize();
-	Transform3D local_b = gt;
-
-	if (body_b) {
-		Transform3D binv = body_b->get_global_transform().affine_inverse();
-		local_b = binv * gt;
-	}
+	Transform3D local_b = body_b ? body_b->get_global_transform().affine_inverse() * gt : gt;
 
 	local_b.orthonormalize();
 
-	PhysicsServer3D::get_singleton()->joint_make_hinge(p_joint, body_a->get_rid(), local_a, body_b ? body_b->get_rid() : RID(), local_b);
+	PhysicsServer3D *ps = PhysicsServer3D::get_singleton();
+	ps->joint_make_hinge(p_joint, body_a->get_rid(), local_a, body_b ? body_b->get_rid() : RID(), local_b);
 	for (int i = 0; i < PARAM_MAX; i++) {
-		PhysicsServer3D::get_singleton()->hinge_joint_set_param(p_joint, PS3DE::HingeJointParam(i), params[i]);
+		ps->hinge_joint_set_param(p_joint, PS3DE::HingeJointParam(i), params[i]);
 	}
 	for (int i = 0; i < FLAG_MAX; i++) {
 		set_flag(Flag(i), flags[i]);
-		PhysicsServer3D::get_singleton()->hinge_joint_set_flag(p_joint, PS3DE::HingeJointFlag(i), flags[i]);
+		ps->hinge_joint_set_flag(p_joint, PS3DE::HingeJointFlag(i), flags[i]);
 	}
 }
 

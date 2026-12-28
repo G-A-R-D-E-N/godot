@@ -34,8 +34,9 @@
 #include "servers/audio/audio_server.h"
 
 void AudioEffectCompressorInstance::process(const AudioFrame *p_src_frames, AudioFrame *p_dst_frames, int p_frame_count) {
+	AudioServer *as = AudioServer::get_singleton();
 	float threshold = Math::db_to_linear(base->threshold);
-	float sample_rate = AudioServer::get_singleton()->get_mix_rate();
+	float sample_rate = as->get_mix_rate();
 
 	float ratatcoef = std::exp(-1 / (0.00001f * sample_rate));
 	float ratrelcoef = std::exp(-1 / (0.5f * sample_rate));
@@ -47,14 +48,18 @@ void AudioEffectCompressorInstance::process(const AudioFrame *p_src_frames, Audi
 	float makeup = Math::db_to_linear(base->gain);
 
 	float mix = base->mix;
+	const float dry_scale = 1.0 - mix;
+	const float cratio = base->ratio;
+	const bool valid_cratio = cratio != 0.0f && Math::is_finite(cratio);
+	const bool positive_threshold = threshold > 0.0f && Math::is_finite(threshold);
 	float gr_meter_decay = std::exp(1 / (1 * sample_rate));
 
 	const AudioFrame *src = p_src_frames;
 
 	if (base->sidechain != StringName() && current_channel != -1) {
-		int bus = AudioServer::get_singleton()->thread_find_bus_index(base->sidechain);
+		int bus = as->thread_find_bus_index(base->sidechain);
 		if (bus >= 0) {
-			src = AudioServer::get_singleton()->thread_get_channel_mix_buffer(bus, current_channel);
+			src = as->thread_get_channel_mix_buffer(bus, current_channel);
 		}
 	}
 
@@ -66,10 +71,14 @@ void AudioEffectCompressorInstance::process(const AudioFrame *p_src_frames, Audi
 
 		float peak = MAX(s.left, s.right);
 
-		float overdb = 2.08136898f * Math::linear_to_db(peak / threshold);
-
-		if (overdb < 0.0) { //we only care about what goes over to compress
-			overdb = 0.0;
+		float overdb;
+		if (positive_threshold && peak <= threshold) {
+			overdb = 0.0f;
+		} else {
+			overdb = 2.08136898f * Math::linear_to_db(peak / threshold);
+			if (overdb < 0.0) {
+				overdb = 0.0;
+			}
 		}
 
 		if (overdb - rundb > 5) { // diffeence is too large
@@ -87,16 +96,11 @@ void AudioEffectCompressorInstance::process(const AudioFrame *p_src_frames, Audi
 		overdb = rundb;
 		averatio = runratio;
 
-		float cratio;
-
-		if (false) { //rato all-in
-			cratio = 12 + averatio;
-		} else {
-			cratio = base->ratio;
+		float grv = 1.0f;
+		if (overdb != 0.0f || !valid_cratio) {
+			float gr = (-overdb * (cratio - 1)) / cratio;
+			grv = Math::db_to_linear(gr);
 		}
-
-		float gr = -overdb * (cratio - 1) / cratio;
-		float grv = Math::db_to_linear(gr);
 
 		runmax = maxover + relcoef * (runmax - maxover); // highest peak for setting att/rel decays in reltime
 		maxover = runmax;
@@ -110,7 +114,8 @@ void AudioEffectCompressorInstance::process(const AudioFrame *p_src_frames, Audi
 			}
 		}
 
-		p_dst_frames[i] = p_src_frames[i] * grv * makeup * mix + p_src_frames[i] * (1.0 - mix);
+		const AudioFrame in_frame = p_src_frames[i];
+		p_dst_frames[i] = in_frame * grv * makeup * mix + in_frame * dry_scale;
 	}
 }
 
@@ -177,9 +182,10 @@ float AudioEffectCompressor::get_mix() const {
 }
 
 void AudioEffectCompressor::set_sidechain(const StringName &p_sidechain) {
-	AudioServer::get_singleton()->lock();
+	AudioServer *as = AudioServer::get_singleton();
+	as->lock();
 	sidechain = p_sidechain;
-	AudioServer::get_singleton()->unlock();
+	as->unlock();
 }
 
 StringName AudioEffectCompressor::get_sidechain() const {

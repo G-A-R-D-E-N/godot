@@ -34,7 +34,6 @@
 #include "../gdscript_analyzer.h"
 
 #include "core/io/resource_loader.h"
-#include "core/templates/fixed_vector.h"
 
 void GDScriptEditorTranslationParserPlugin::get_recognized_extensions(List<String> *r_extensions) const {
 	r_extensions->push_back(GDScriptLanguage::get_singleton()->get_extension());
@@ -81,8 +80,8 @@ bool GDScriptEditorTranslationParserPlugin::_is_constant_string(const GDScriptPa
 
 String GDScriptEditorTranslationParserPlugin::_parse_comment(int p_line, bool &r_skip) const {
 	// Parse inline comment.
-	if (comment_data->has(p_line)) {
-		const String stripped_comment = comment_data->get(p_line).comment.trim_prefix("#").strip_edges();
+	if (const auto *cd = comment_data->getptr(p_line)) {
+		const String stripped_comment = cd->comment.trim_prefix("#").strip_edges();
 
 		if (stripped_comment.begins_with("TRANSLATORS:")) {
 			return stripped_comment.trim_prefix("TRANSLATORS:").strip_edges(true, false);
@@ -95,8 +94,12 @@ String GDScriptEditorTranslationParserPlugin::_parse_comment(int p_line, bool &r
 
 	// Parse multiline comment.
 	String multiline_comment;
-	for (int line = p_line - 1; comment_data->has(line) && comment_data->get(line).new_line; line--) {
-		const String stripped_comment = comment_data->get(line).comment.trim_prefix("#").strip_edges();
+	for (int line = p_line - 1;; line--) {
+		const auto *cd = comment_data->getptr(line);
+		if (!cd || !cd->new_line) {
+			break;
+		}
+		const String stripped_comment = cd->comment.trim_prefix("#").strip_edges();
 
 		if (stripped_comment.is_empty()) {
 			continue;
@@ -332,42 +335,45 @@ void GDScriptEditorTranslationParserPlugin::_assess_call(const GDScriptParser::C
 	// Extract the translatable strings coming from function calls. For example:
 	// tr("___"), get_node("Label").set_text("____"), get_node("LineEdit").set_placeholder("____").
 
-	StringName function_name = p_call->function_name;
-
-	// Variables for extracting tr() and tr_n().
-	Vector<String> id_ctx_plural;
-	id_ctx_plural.resize(3);
-	bool extract_id_ctx_plural = true;
+	const StringName &function_name = p_call->function_name;
 
 	if (function_name == tr_func || function_name == atr_func) {
 		// Extract from `tr(id, ctx)` or `atr(id, ctx)`.
+		bool all_constant = true;
+		Vector<String> extracted;
+		ERR_FAIL_COND(extracted.resize(3) != OK);
 		for (uint32_t i = 0; i < p_call->arguments.size(); i++) {
 			if (_is_constant_string(p_call->arguments[i])) {
-				id_ctx_plural.write[i] = p_call->arguments[i]->reduced_value;
+				extracted.write[i] = p_call->arguments[i]->reduced_value;
 			} else {
 				// Avoid adding something like tr("Flying dragon", var_context_level_1). We want to extract both id and context together.
-				extract_id_ctx_plural = false;
+				all_constant = false;
+				break;
 			}
 		}
-		if (extract_id_ctx_plural) {
-			_add_id_ctx_plural(id_ctx_plural, p_call->start_line);
+		if (all_constant) {
+			_add_id_ctx_plural(extracted, p_call->start_line);
 		}
 	} else if (function_name == trn_func || function_name == atrn_func) {
 		// Extract from `tr_n(id, plural, n, ctx)` or `atr_n(id, plural, n, ctx)`.
-		FixedVector<uint32_t, 3> indices = { 0, 3, 1 };
-		for (uint32_t i = 0; i < indices.size(); i++) {
+		bool all_constant = true;
+		Vector<String> extracted;
+		ERR_FAIL_COND(extracted.resize(3) != OK);
+		static constexpr uint32_t indices[3] = { 0, 3, 1 };
+		for (uint32_t i = 0; i < 3; i++) {
 			if (indices[i] >= p_call->arguments.size()) {
 				continue;
 			}
 
 			if (_is_constant_string(p_call->arguments[indices[i]])) {
-				id_ctx_plural.write[i] = p_call->arguments[indices[i]]->reduced_value;
+				extracted.write[i] = p_call->arguments[indices[i]]->reduced_value;
 			} else {
-				extract_id_ctx_plural = false;
+				all_constant = false;
+				break;
 			}
 		}
-		if (extract_id_ctx_plural) {
-			_add_id_ctx_plural(id_ctx_plural, p_call->start_line);
+		if (all_constant) {
+			_add_id_ctx_plural(extracted, p_call->start_line);
 		}
 	} else if (first_arg_patterns.has(function_name)) {
 		if (!p_call->arguments.is_empty() && _is_constant_string(p_call->arguments[0])) {
@@ -399,9 +405,10 @@ void GDScriptEditorTranslationParserPlugin::_extract_fd_filter_string(const GDSc
 	// Extract the description from `"filter; Description"` format.
 	// The description part is optional, so we skip if it's missing or empty.
 	if (_is_constant_string(p_expression)) {
-		const PackedStringArray arr = p_expression->reduced_value.operator String().split(";", true, 1);
-		if (arr.size() >= 2) {
-			const String description = arr[1].strip_edges();
+		const String filter = p_expression->reduced_value.operator String();
+		const int sep = filter.find_char(';');
+		if (sep != -1) {
+			const String description = filter.substr(sep + 1).strip_edges();
 			if (!description.is_empty()) {
 				_add_id(description, p_line);
 			}
