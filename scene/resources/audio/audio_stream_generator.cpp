@@ -179,7 +179,9 @@ int AudioStreamGeneratorPlayback::_mix_internal(AudioFrame *p_buffer, int p_fram
 	}
 
 	if (read_amount < p_frames) {
-		memset(p_buffer + read_amount, 0, sizeof(AudioFrame) * (p_frames - read_amount));
+		for (int i = read_amount; i < p_frames; i++) {
+			p_buffer[i] = AudioFrame(0, 0);
+		}
 		skips++;
 	}
 

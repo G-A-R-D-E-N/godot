@@ -186,7 +186,9 @@ bool AudioRBResampler::mix(AudioFrame *p_dest, int p_frames) {
 
 		// Fill zeros (silence) for the rest of frames
 		if (p_frames > target_todo) {
-			memset(&p_dest[target_todo], 0, size_t(p_frames - target_todo) * sizeof(AudioFrame));
+			for (int i = target_todo; i < p_frames; i++) {
+				p_dest[i] = AudioFrame(0, 0);
+			}
 		}
 	}
 

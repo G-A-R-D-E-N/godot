@@ -131,7 +131,9 @@ int AudioStreamPlaybackPolyphonic::mix(AudioFrame *p_buffer, float p_rate_scale,
 
 	// Pre-clear buffer.
 	if (p_frames > 0) {
-		memset(p_buffer, 0, sizeof(AudioFrame) * p_frames);
+		for (int i = 0; i < p_frames; i++) {
+			p_buffer[i] = AudioFrame(0, 0);
+		}
 	}
 
 	for (Stream &s : streams) {

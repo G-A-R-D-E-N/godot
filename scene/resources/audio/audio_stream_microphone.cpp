@@ -70,7 +70,9 @@ int AudioStreamPlaybackMicrophone::_mix_internal(AudioFrame *p_buffer, int p_fra
 
 	if (playback_delay > input_size) {
 		if (p_frames > 0) {
-			memset(p_buffer, 0, sizeof(AudioFrame) * p_frames);
+			for (int i = 0; i < p_frames; i++) {
+				p_buffer[i] = AudioFrame(0, 0);
+			}
 		}
 		input_ofs = 0;
 	} else {
