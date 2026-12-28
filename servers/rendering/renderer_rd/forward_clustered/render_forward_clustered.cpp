@@ -678,7 +678,8 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 				vertex_format = prev_vertex_format;
 			} else {
 				const bool read_only_va = p_params->read_only_vertex_cache || (prepared_list_active_workers.load(std::memory_order_acquire) > 0);
-				const auto va_res = RendererForwardClusteredFastPath::resolve_cached_va<RD::VertexFormatID>(mesh_storage, surf, { mesh_surface, input_mask, (p_pass_mode == PASS_MODE_COLOR) ? 1u : 0u, pipeline_motion_vectors, emulate_point_size }, read_only_va);
+				const uint32_t va_slot = (p_pass_mode == PASS_MODE_COLOR) ? 1u : ((shadow_pass || p_pass_mode == PASS_MODE_BACK_DEPTH) ? 2u : 0u);
+				const auto va_res = RendererForwardClusteredFastPath::resolve_cached_va<RD::VertexFormatID>(mesh_storage, surf, { mesh_surface, input_mask, va_slot, pipeline_motion_vectors, emulate_point_size }, read_only_va);
 				vertex_array_rd = va_res.vertex_array_rd;
 				vertex_format = va_res.vertex_format;
 				prev_mesh_surface = mesh_surface;
