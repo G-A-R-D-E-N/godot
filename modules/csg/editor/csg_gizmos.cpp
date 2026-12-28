@@ -258,21 +258,21 @@ void CSGShape3DGizmoPlugin::set_handle(const EditorNode3DGizmo *p_gizmo, int p_i
 		}
 
 		s->set_radius(d);
-	} else if (CSGBox3D *s = Object::cast_to<CSGBox3D>(cs)) {
-		Vector3 size = s->get_size();
+	} else if (CSGBox3D *box = Object::cast_to<CSGBox3D>(cs)) {
+		Vector3 size = box->get_size();
 		Vector3 position;
 		helper->box_set_handle(sg, p_id, size, position);
-		s->set_size(size);
-		s->set_global_position(position);
-	} else if (CSGCylinder3D *s = Object::cast_to<CSGCylinder3D>(cs)) {
-		real_t height = s->get_height();
-		real_t radius = s->get_radius();
+		box->set_size(size);
+		box->set_global_position(position);
+	} else if (CSGCylinder3D *cylinder = Object::cast_to<CSGCylinder3D>(cs)) {
+		real_t height = cylinder->get_height();
+		real_t radius = cylinder->get_radius();
 		Vector3 position;
 		helper->cylinder_set_handle(sg, p_id, height, radius, position);
-		s->set_height(height);
-		s->set_radius(radius);
-		s->set_global_position(position);
-	} else if (CSGTorus3D *s = Object::cast_to<CSGTorus3D>(cs)) {
+		cylinder->set_height(height);
+		cylinder->set_radius(radius);
+		cylinder->set_global_position(position);
+	} else if (CSGTorus3D *torus = Object::cast_to<CSGTorus3D>(cs)) {
 		Vector3 axis;
 		axis[0] = 1.0;
 		Vector3 ra, rb;
@@ -288,9 +288,9 @@ void CSGShape3DGizmoPlugin::set_handle(const EditorNode3DGizmo *p_gizmo, int p_i
 		}
 
 		if (p_id == 0) {
-			s->set_inner_radius(d);
+			torus->set_inner_radius(d);
 		} else if (p_id == 1) {
-			s->set_outer_radius(d);
+			torus->set_outer_radius(d);
 		}
 	}
 }
@@ -313,12 +313,12 @@ void CSGShape3DGizmoPlugin::commit_handle(const EditorNode3DGizmo *p_gizmo, int 
 		helper->box_commit_handle(TTR("Change CSG Box Size"), p_cancel, cs);
 	} else if (Object::cast_to<CSGCylinder3D>(cs)) {
 		helper->cylinder_commit_handle(p_id, TTR("Change CSG Cylinder Radius"), TTR("Change CSG Cylinder Height"), p_cancel, cs);
-	} else if (CSGTorus3D *s = Object::cast_to<CSGTorus3D>(cs)) {
+	} else if (CSGTorus3D *torus = Object::cast_to<CSGTorus3D>(cs)) {
 		if (p_cancel) {
 			if (p_id == 0) {
-				s->set_inner_radius(p_restore);
+				torus->set_inner_radius(p_restore);
 			} else {
-				s->set_outer_radius(p_restore);
+				torus->set_outer_radius(p_restore);
 			}
 			return;
 		}
@@ -326,12 +326,12 @@ void CSGShape3DGizmoPlugin::commit_handle(const EditorNode3DGizmo *p_gizmo, int 
 		EditorUndoRedoManager *ur = EditorUndoRedoManager::get_singleton();
 		if (p_id == 0) {
 			ur->create_action(TTR("Change Torus Inner Radius"));
-			ur->add_do_method(s, "set_inner_radius", s->get_inner_radius());
-			ur->add_undo_method(s, "set_inner_radius", p_restore);
+			ur->add_do_method(torus, "set_inner_radius", torus->get_inner_radius());
+			ur->add_undo_method(torus, "set_inner_radius", p_restore);
 		} else {
 			ur->create_action(TTR("Change Torus Outer Radius"));
-			ur->add_do_method(s, "set_outer_radius", s->get_outer_radius());
-			ur->add_undo_method(s, "set_outer_radius", p_restore);
+			ur->add_do_method(torus, "set_outer_radius", torus->get_outer_radius());
+			ur->add_undo_method(torus, "set_outer_radius", p_restore);
 		}
 
 		ur->commit_action();
@@ -435,16 +435,16 @@ void CSGShape3DGizmoPlugin::redraw(EditorNode3DGizmo *p_gizmo) {
 		Vector<Vector3> handles;
 		handles.push_back(Vector3(r, 0, 0));
 		p_gizmo->add_handles(handles, handles_material);
-	} else if (CSGBox3D *s = Object::cast_to<CSGBox3D>(cs)) {
-		Vector<Vector3> handles = helper->box_get_handles(s->get_size());
+	} else if (CSGBox3D *box = Object::cast_to<CSGBox3D>(cs)) {
+		Vector<Vector3> handles = helper->box_get_handles(box->get_size());
 		p_gizmo->add_handles(handles, handles_material);
-	} else if (CSGCylinder3D *s = Object::cast_to<CSGCylinder3D>(cs)) {
-		Vector<Vector3> handles = helper->cylinder_get_handles(s->get_height(), s->get_radius());
+	} else if (CSGCylinder3D *cylinder = Object::cast_to<CSGCylinder3D>(cs)) {
+		Vector<Vector3> handles = helper->cylinder_get_handles(cylinder->get_height(), cylinder->get_radius());
 		p_gizmo->add_handles(handles, handles_material);
-	} else if (CSGTorus3D *s = Object::cast_to<CSGTorus3D>(cs)) {
+	} else if (CSGTorus3D *torus = Object::cast_to<CSGTorus3D>(cs)) {
 		Vector<Vector3> handles = {
-			Vector3(s->get_inner_radius(), 0, 0),
-			Vector3(s->get_outer_radius(), 0, 0)
+			Vector3(torus->get_inner_radius(), 0, 0),
+			Vector3(torus->get_outer_radius(), 0, 0)
 		};
 		p_gizmo->add_handles(handles, handles_material);
 	}
