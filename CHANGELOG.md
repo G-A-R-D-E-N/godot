@@ -6,6 +6,7 @@ Every pull request must add at least one timestamped entry below describing what
 
 Format: `- [YYYY-MM-DD HH:MM UTC] Clear description of what the PR changes.`
 
+- [2026-12-27 18:41 UTC] Eliminate per-entry heap reallocs in RD pipeline/uniform caches and cache per-frame singletons in VisBuf surface uploads.
 - [2026-12-27 17:15 UTC] Fix Jolt area/body callback re-entrancy and deferred destruction, and guard detached body direct-state space lookups.
 - [2026-12-27 17:12 UTC] Guard transfer-worker staging buffer allocation and `buffer_map` calls in `RenderingDevice` to prevent null buffer/pointer crashes and worker pool leaks on allocation or map failure.
 - [2026-12-27 23:34 UTC] Consolidate 32 audited C++ hot-path optimizations across RenderingDeviceGraph, Vulkan context, viewport/canvas/cluster rendering, StyleBox/Timer/FastNoise/glTF/Jolt runtime paths, and editor gizmos/importers/debugger (supersedes non-overlapping files of #591 and #593; includes audited batches HZ-IC).
