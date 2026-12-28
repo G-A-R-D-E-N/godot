@@ -36,8 +36,9 @@
 #include "godot_space_2d.h"
 
 void GodotBody2D::_mass_properties_changed() {
-	if (get_space() && !mass_properties_update_list.in_list()) {
-		get_space()->body_add_to_mass_properties_update_list(&mass_properties_update_list);
+	GodotSpace2D *body_space = get_space();
+	if (body_space && !mass_properties_update_list.in_list()) {
+		body_space->body_add_to_mass_properties_update_list(&mass_properties_update_list);
 	}
 }
 
@@ -46,27 +47,29 @@ void GodotBody2D::update_mass_properties() {
 
 	switch (mode) {
 		case PS2DE::BODY_MODE_RIGID: {
+			const int shape_count = get_shape_count();
 			real_t total_area = 0;
-			for (int i = 0; i < get_shape_count(); i++) {
+			for (int i = 0; i < shape_count; i++) {
 				if (is_shape_disabled(i)) {
 					continue;
 				}
 				total_area += get_shape_aabb(i).get_area();
 			}
 
+			const real_t mass_per_area = (total_area != 0.0) ? (mass / total_area) : 0.0;
+
 			if (calculate_center_of_mass) {
 				// We have to recompute the center of mass.
 				center_of_mass_local = Vector2();
 
 				if (total_area != 0.0) {
-					for (int i = 0; i < get_shape_count(); i++) {
+					for (int i = 0; i < shape_count; i++) {
 						if (is_shape_disabled(i)) {
 							continue;
 						}
 
 						real_t area = get_shape_aabb(i).get_area();
-
-						real_t mass_new = area * mass / total_area;
+						real_t mass_new = area * mass_per_area;
 
 						// NOTE: we assume that the shape origin is also its center of mass.
 						center_of_mass_local += mass_new * get_shape_transform(i).get_origin();
@@ -79,24 +82,26 @@ void GodotBody2D::update_mass_properties() {
 			if (calculate_inertia) {
 				inertia = 0;
 
-				for (int i = 0; i < get_shape_count(); i++) {
-					if (is_shape_disabled(i)) {
-						continue;
+				if (total_area != 0.0) {
+					for (int i = 0; i < shape_count; i++) {
+						if (is_shape_disabled(i)) {
+							continue;
+						}
+
+						const GodotShape2D *shape = get_shape(i);
+
+						real_t area = get_shape_aabb(i).get_area();
+						if (area == 0.0) {
+							continue;
+						}
+
+						real_t mass_new = area * mass_per_area;
+
+						const Transform2D &mtx = get_shape_transform(i);
+						Vector2 scale = mtx.get_scale();
+						Vector2 shape_origin = mtx.get_origin() - center_of_mass_local;
+						inertia += shape->get_moment_of_inertia(mass_new, scale) + mass_new * shape_origin.length_squared();
 					}
-
-					const GodotShape2D *shape = get_shape(i);
-
-					real_t area = get_shape_aabb(i).get_area();
-					if (area == 0.0) {
-						continue;
-					}
-
-					real_t mass_new = area * mass / total_area;
-
-					Transform2D mtx = get_shape_transform(i);
-					Vector2 scale = mtx.get_scale();
-					Vector2 shape_origin = mtx.get_origin() - center_of_mass_local;
-					inertia += shape->get_moment_of_inertia(mass_new, scale) + mass_new * shape_origin.length_squared();
 				}
 			}
 
@@ -390,27 +395,29 @@ Variant GodotBody2D::get_state(PS2DE::BodyState p_state) const {
 }
 
 void GodotBody2D::set_space(GodotSpace2D *p_space) {
-	if (get_space()) {
+	GodotSpace2D *old_space = get_space();
+	if (old_space) {
 		wakeup_neighbours();
 
 		if (mass_properties_update_list.in_list()) {
-			get_space()->body_remove_from_mass_properties_update_list(&mass_properties_update_list);
+			old_space->body_remove_from_mass_properties_update_list(&mass_properties_update_list);
 		}
 		if (active_list.in_list()) {
-			get_space()->body_remove_from_active_list(&active_list);
+			old_space->body_remove_from_active_list(&active_list);
 		}
 		if (direct_state_query_list.in_list()) {
-			get_space()->body_remove_from_state_query_list(&direct_state_query_list);
+			old_space->body_remove_from_state_query_list(&direct_state_query_list);
 		}
 	}
 
 	_set_space(p_space);
 
-	if (get_space()) {
+	GodotSpace2D *new_space = get_space();
+	if (new_space) {
 		_mass_properties_changed();
 
 		if (active && !active_list.in_list()) {
-			get_space()->body_add_to_active_list(&active_list);
+			new_space->body_add_to_active_list(&active_list);
 		}
 	}
 }
@@ -424,7 +431,8 @@ void GodotBody2D::integrate_forces(real_t p_step) {
 		return;
 	}
 
-	ERR_FAIL_NULL(get_space());
+	GodotSpace2D *body_space = get_space();
+	ERR_FAIL_NULL(body_space);
 
 	int ac = areas.size();
 
@@ -439,16 +447,19 @@ void GodotBody2D::integrate_forces(real_t p_step) {
 	total_linear_damp = 0.0;
 	total_angular_damp = 0.0;
 
+	const Vector2 &body_origin = get_transform().get_origin();
+
 	// Combine gravity and damping from overlapping areas in priority order.
 	if (ac) {
 		areas.sort();
 		const AreaCMP *aa = &areas[0];
 		for (int i = ac - 1; i >= 0 && !stopped; i--) {
+			GodotArea2D *area = aa[i].area;
 			if (!gravity_done) {
-				PS2DE::AreaSpaceOverrideMode area_gravity_mode = (PS2DE::AreaSpaceOverrideMode)(int)aa[i].area->get_param(PS2DE::AREA_PARAM_GRAVITY_OVERRIDE_MODE);
+				PS2DE::AreaSpaceOverrideMode area_gravity_mode = (PS2DE::AreaSpaceOverrideMode)(int)area->get_param(PS2DE::AREA_PARAM_GRAVITY_OVERRIDE_MODE);
 				if (area_gravity_mode != PS2DE::AREA_SPACE_OVERRIDE_DISABLED) {
 					Vector2 area_gravity;
-					aa[i].area->compute_gravity(get_transform().get_origin(), area_gravity);
+					area->compute_gravity(body_origin, area_gravity);
 					switch (area_gravity_mode) {
 						case PS2DE::AREA_SPACE_OVERRIDE_COMBINE:
 						case PS2DE::AREA_SPACE_OVERRIDE_COMBINE_REPLACE: {
@@ -466,9 +477,9 @@ void GodotBody2D::integrate_forces(real_t p_step) {
 				}
 			}
 			if (!linear_damp_done) {
-				PS2DE::AreaSpaceOverrideMode area_linear_damp_mode = (PS2DE::AreaSpaceOverrideMode)(int)aa[i].area->get_param(PS2DE::AREA_PARAM_LINEAR_DAMP_OVERRIDE_MODE);
+				PS2DE::AreaSpaceOverrideMode area_linear_damp_mode = (PS2DE::AreaSpaceOverrideMode)(int)area->get_param(PS2DE::AREA_PARAM_LINEAR_DAMP_OVERRIDE_MODE);
 				if (area_linear_damp_mode != PS2DE::AREA_SPACE_OVERRIDE_DISABLED) {
-					real_t area_linear_damp = aa[i].area->get_linear_damp();
+					real_t area_linear_damp = area->get_linear_damp();
 					switch (area_linear_damp_mode) {
 						case PS2DE::AREA_SPACE_OVERRIDE_COMBINE:
 						case PS2DE::AREA_SPACE_OVERRIDE_COMBINE_REPLACE: {
@@ -486,9 +497,9 @@ void GodotBody2D::integrate_forces(real_t p_step) {
 				}
 			}
 			if (!angular_damp_done) {
-				PS2DE::AreaSpaceOverrideMode area_angular_damp_mode = (PS2DE::AreaSpaceOverrideMode)(int)aa[i].area->get_param(PS2DE::AREA_PARAM_ANGULAR_DAMP_OVERRIDE_MODE);
+				PS2DE::AreaSpaceOverrideMode area_angular_damp_mode = (PS2DE::AreaSpaceOverrideMode)(int)area->get_param(PS2DE::AREA_PARAM_ANGULAR_DAMP_OVERRIDE_MODE);
 				if (area_angular_damp_mode != PS2DE::AREA_SPACE_OVERRIDE_DISABLED) {
-					real_t area_angular_damp = aa[i].area->get_angular_damp();
+					real_t area_angular_damp = area->get_angular_damp();
 					switch (area_angular_damp_mode) {
 						case PS2DE::AREA_SPACE_OVERRIDE_COMBINE:
 						case PS2DE::AREA_SPACE_OVERRIDE_COMBINE_REPLACE: {
@@ -511,12 +522,12 @@ void GodotBody2D::integrate_forces(real_t p_step) {
 
 	// Add default gravity and damping from space area.
 	if (!stopped) {
-		GodotArea2D *default_area = get_space()->get_default_area();
+		GodotArea2D *default_area = body_space->get_default_area();
 		ERR_FAIL_NULL(default_area);
 
 		if (!gravity_done) {
 			Vector2 default_gravity;
-			default_area->compute_gravity(get_transform().get_origin(), default_gravity);
+			default_area->compute_gravity(body_origin, default_gravity);
 			gravity += default_gravity;
 		}
 
@@ -616,17 +627,18 @@ void GodotBody2D::integrate_velocities(real_t p_step) {
 		return;
 	}
 
-	ERR_FAIL_NULL(get_space());
+	GodotSpace2D *body_space = get_space();
+	ERR_FAIL_NULL(body_space);
 
 	if (fi_callback_data || body_state_callback.is_valid()) {
-		get_space()->body_add_to_state_query_list(&direct_state_query_list);
+		body_space->body_add_to_state_query_list(&direct_state_query_list);
 	}
 
 	if (mode == PS2DE::BODY_MODE_KINEMATIC) {
 		_set_transform(new_transform, continuous_cd_mode == PS2DE::CCD_MODE_DISABLED);
 		_set_inv_transform(new_transform.affine_inverse());
 		if (contacts.is_empty() && linear_velocity == Vector2() && angular_velocity == 0) {
-			set_active(false); //stopped moving, deactivate
+			set_active(false);
 		}
 		return;
 	}
@@ -634,20 +646,22 @@ void GodotBody2D::integrate_velocities(real_t p_step) {
 	real_t total_angular_velocity = angular_velocity + biased_angular_velocity;
 	Vector2 total_linear_velocity = linear_velocity + biased_linear_velocity;
 
+	const Transform2D &cur_xform = get_transform();
 	real_t angle_delta = total_angular_velocity * p_step;
-	real_t angle = get_transform().get_rotation() + angle_delta;
-	Vector2 pos = get_transform().get_origin() + total_linear_velocity * p_step;
+	real_t angle = cur_xform.get_rotation() + angle_delta;
+	Vector2 pos = cur_xform.get_origin() + total_linear_velocity * p_step;
 
-	if (center_of_mass.length_squared() > CMP_EPSILON2) {
+	if (angle_delta != 0.0 && center_of_mass.length_squared() > CMP_EPSILON2) {
 		// Calculate displacement due to center of mass offset.
 		pos += center_of_mass - center_of_mass.rotated(angle_delta);
 	}
 
-	_set_transform(Transform2D(angle, pos), continuous_cd_mode == PS2DE::CCD_MODE_DISABLED);
-	_set_inv_transform(get_transform().inverse());
+	const Transform2D xform_new(angle, pos);
+	_set_transform(xform_new, continuous_cd_mode == PS2DE::CCD_MODE_DISABLED);
+	_set_inv_transform(xform_new.inverse());
 
 	if (continuous_cd_mode != PS2DE::CCD_MODE_DISABLED) {
-		new_transform = get_transform();
+		new_transform = xform_new;
 	}
 
 	_update_transform_dependent();
@@ -707,14 +721,16 @@ bool GodotBody2D::sleep_test(real_t p_step) {
 		return false;
 	}
 
-	ERR_FAIL_NULL_V(get_space(), true);
+	GodotSpace2D *body_space = get_space();
+	ERR_FAIL_NULL_V(body_space, true);
 
-	if (Math::abs(angular_velocity) < get_space()->get_body_angular_velocity_sleep_threshold() && Math::abs(linear_velocity.length_squared()) < get_space()->get_body_linear_velocity_sleep_threshold() * get_space()->get_body_linear_velocity_sleep_threshold()) {
+	const real_t lin_thresh = body_space->get_body_linear_velocity_sleep_threshold();
+	if (Math::abs(angular_velocity) < body_space->get_body_angular_velocity_sleep_threshold() && linear_velocity.length_squared() < lin_thresh * lin_thresh) {
 		still_time += p_step;
 
-		return still_time > get_space()->get_body_time_to_sleep();
+		return still_time > body_space->get_body_time_to_sleep();
 	} else {
-		still_time = 0; //maybe this should be set to 0 on set_active?
+		still_time = 0;
 		return false;
 	}
 }

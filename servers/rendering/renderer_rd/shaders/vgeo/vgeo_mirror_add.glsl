@@ -36,6 +36,9 @@ void main() {
 	vec2 screen_uv = (vec2(pixel) + 0.5) / vec2(params.size);
 	float level = params.resolves != 0u ? textureLod(sampler2D(ssr_mip_level_buffer, linear_sampler), screen_uv, 0.0).x * 14.0 : 0.0;
 	vec4 light = textureLod(sampler2D(ssr_buffer, linear_sampler), screen_uv, level + params.mirror_level_bias);
+	if (light == vec4(0.0)) {
+		return;
+	}
 	if (params.resolves != 0u) {
 		light.rgb *= max(texelFetch(sampler2D(ss_exposure_texture, linear_sampler), ivec2(0), 0).r, 1e-6) / (max(1.0 - dot(light.rgb, vec3(0.2126, 0.7152, 0.0722)), 1e-4) * params.ss_exposure);
 	}

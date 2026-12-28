@@ -198,9 +198,13 @@ Vector<Ref<Image>> Texture3D::get_data() const {
 	TypedArray<Image> ret;
 	GDVIRTUAL_CALL(_get_data, ret);
 	Vector<Ref<Image>> data;
-	data.resize(ret.size());
-	for (int i = 0; i < data.size(); i++) {
-		data.write[i] = ret[i];
+	const int count = ret.size();
+	if (count > 0) {
+		data.resize(count);
+		Ref<Image> *data_ptr = data.ptrw();
+		for (int i = 0; i < count; i++) {
+			data_ptr[i] = ret[i];
+		}
 	}
 	return data;
 }

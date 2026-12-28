@@ -211,6 +211,11 @@ layout(set = RAY_SCENE_SET, binding = 18, std430) coherent restrict buffer RaySc
 }
 ray_scene_sharc_accum;
 
+bool ray_scene_finite(vec3 p_value) {
+	uvec3 exponent = floatBitsToUint(p_value) & 0x7f800000u;
+	return all(notEqual(exponent, uvec3(0x7f800000u)));
+}
+
 bool ray_scene_sharc_query(vec3 p_pos, vec3 p_normal, out vec3 r_radiance, out float r_samples) {
 	r_radiance = vec3(0.0);
 	r_samples = 0.0;
@@ -223,17 +228,15 @@ bool ray_scene_sharc_query(vec3 p_pos, vec3 p_normal, out vec3 r_radiance, out f
 	uint base = key.x & mask;
 	for (uint s = 0u; s < SHARC_PROBE_STEPS; s++) {
 		uint slot = (base + s) & mask;
-		uint kx = atomicAdd(ray_scene_sharc_resolved.entries[slot].key_frame.x, 0u);
-		if (kx == key.x) {
-			if (ray_scene_sharc_resolved.entries[slot].key_frame.y == key.y) {
-				vec4 rs = ray_scene_sharc_resolved.entries[slot].radiance_samples;
-				if (rs.a >= 1.0 && !any(isnan(rs.rgb)) && !any(isinf(rs.rgb))) {
-					r_radiance = max(rs.rgb, vec3(0.0));
-					r_samples = rs.a;
-					return true;
-				}
-				return false;
+		uvec2 kf = ray_scene_sharc_resolved.entries[slot].key_frame.xy;
+		if (kf.x == key.x && kf.y == key.y) {
+			vec4 rs = ray_scene_sharc_resolved.entries[slot].radiance_samples;
+			if (rs.a >= 1.0 && ray_scene_finite(rs.rgb)) {
+				r_radiance = max(rs.rgb, vec3(0.0));
+				r_samples = rs.a;
+				return true;
 			}
+			return false;
 		}
 	}
 	return false;
@@ -241,7 +244,7 @@ bool ray_scene_sharc_query(vec3 p_pos, vec3 p_normal, out vec3 r_radiance, out f
 
 void ray_scene_sharc_update(vec3 p_pos, vec3 p_normal, vec3 p_radiance) {
 	uint cap = ray_scene.sharc_capacity;
-	if (cap == 0u || any(isnan(p_radiance)) || any(isinf(p_radiance))) {
+	if (cap == 0u || !ray_scene_finite(p_radiance)) {
 		return;
 	}
 	vec3 clamped = clamp(p_radiance, vec3(0.0), vec3(SHARC_MAX_RADIANCE));
@@ -290,9 +293,16 @@ void ray_scene_sharc_update(vec3 p_pos, vec3 p_normal, vec3 p_radiance) {
 		cur_count = prev_count;
 	}
 	if (accepted) {
-		atomicAdd(ray_scene_sharc_accum.entries[target_slot].r, uint(clamped.r * SHARC_FIXED_SCALE + 0.5));
-		atomicAdd(ray_scene_sharc_accum.entries[target_slot].g, uint(clamped.g * SHARC_FIXED_SCALE + 0.5));
-		atomicAdd(ray_scene_sharc_accum.entries[target_slot].b, uint(clamped.b * SHARC_FIXED_SCALE + 0.5));
+		uvec3 q = uvec3(clamped * SHARC_FIXED_SCALE + 0.5);
+		if (q.r != 0u) {
+			atomicAdd(ray_scene_sharc_accum.entries[target_slot].r, q.r);
+		}
+		if (q.g != 0u) {
+			atomicAdd(ray_scene_sharc_accum.entries[target_slot].g, q.g);
+		}
+		if (q.b != 0u) {
+			atomicAdd(ray_scene_sharc_accum.entries[target_slot].b, q.b);
+		}
 	}
 }
 
@@ -377,20 +387,22 @@ vec3 ray_scene_triangle_emitter_emission(uint p_material) {
 }
 
 vec2 ray_scene_triangle_emitter_uv(uint p_uv_index, vec3 p_bary) {
-	uint base = p_uv_index * 4u;
+	uint base = p_uv_index << 2u;
 	float w0 = 1.0 - p_bary.x - p_bary.y;
 	return unpackHalf2x16(ray_scene_triangle_uvs.data[base]) * w0 + unpackHalf2x16(ray_scene_triangle_uvs.data[base + 1u]) * p_bary.x + unpackHalf2x16(ray_scene_triangle_uvs.data[base + 2u]) * p_bary.y;
 }
 
 vec3 ray_scene_triangle_emitter_emission_texel(uint p_material, vec2 p_uv) {
-	RaySceneMaterial material = ray_scene_materials.data[p_material];
-	if (material.emission_texture == 0u || material.emission_texture > ray_scene.emission_texture_count) {
-		return material.emission;
+	uint emission_texture = ray_scene_materials.data[p_material].emission_texture;
+	if (emission_texture == 0u || emission_texture > ray_scene.emission_texture_count) {
+		return ray_scene_materials.data[p_material].emission;
 	}
-	vec2 uv = p_uv * material.emission_uv_scale + material.emission_uv_offset;
-	vec4 texel = textureLod(ray_scene_emission_textures, vec3(uv, float(material.emission_texture - 1u)), 0.0);
-	float nits = (material.emission_flags & RAY_SCENE_EMISSION_TEXTURE_RANGES) != 0u ? mix(material.emission_nits_range.x, material.emission_nits_range.y, texel.a) : texel.a;
-	return texel.rgb * nits * material.emission_texel_scale;
+	vec2 uv = p_uv * ray_scene_materials.data[p_material].emission_uv_scale + ray_scene_materials.data[p_material].emission_uv_offset;
+	vec4 texel = textureLod(ray_scene_emission_textures, vec3(uv, float(emission_texture - 1u)), 0.0);
+	uint emission_flags = ray_scene_materials.data[p_material].emission_flags;
+	vec2 nits_range = ray_scene_materials.data[p_material].emission_nits_range;
+	float nits = (emission_flags & RAY_SCENE_EMISSION_TEXTURE_RANGES) != 0u ? mix(nits_range.x, nits_range.y, texel.a) : texel.a;
+	return texel.rgb * nits * ray_scene_materials.data[p_material].emission_texel_scale;
 }
 
 float ray_scene_triangle_emitter_mean_luminance(uint p_material) {
@@ -483,16 +495,16 @@ bool ray_scene_alpha_culled(uint p_bits, uint p_flags, bool p_backface, bool p_s
 	return cull == RAY_SCENE_ALPHA_CULL_BACK ? seen_back : !seen_back;
 }
 
-bool ray_scene_alpha_covered(RaySceneAlphaEntry p_entry, uint p_triangle, uint p_instance, vec2 p_bary, uint p_seed) {
-	uint base = p_triangle * 4u;
+bool ray_scene_alpha_covered(uint p_layer, vec2 p_scale, vec2 p_offset, uint p_triangle, uint p_instance, vec2 p_bary, uint p_seed) {
+	uint base = p_triangle << 2u;
 	float w0 = 1.0 - p_bary.x - p_bary.y;
 	vec2 uv = unpackHalf2x16(ray_scene_triangle_uvs.data[base]) * w0 + unpackHalf2x16(ray_scene_triangle_uvs.data[base + 1u]) * p_bary.x + unpackHalf2x16(ray_scene_triangle_uvs.data[base + 2u]) * p_bary.y;
-	uv = uv * p_entry.scale + p_entry.offset;
-	float coverage = textureLod(ray_scene_alpha_layers, vec3(uv, float(p_entry.layer)), 0.0).r;
+	uv = uv * p_scale + p_offset;
+	float coverage = textureLod(ray_scene_alpha_layers, vec3(uv, float(p_layer)), 0.0).r;
 #ifdef RAY_SCENE_ALPHA_THRESHOLD
 	return coverage >= 0.5;
 #else
-	return coverage > float(ray_scene_hash(ray_scene_hash(p_seed ^ (p_triangle * 0x9e3779b9u)) + p_instance) >> 8u) / 16777216.0;
+	return coverage > float(ray_scene_hash(ray_scene_hash(p_seed ^ (p_triangle * 0x9e3779b9u)) + p_instance) >> 8u) * (1.0 / 16777216.0);
 #endif
 }
 
@@ -501,14 +513,13 @@ bool ray_scene_alpha_passes(uint p_flags, uint p_triangle, uint p_instance, vec2
 	if (index == 0u) {
 		return true;
 	}
-	RaySceneAlphaEntry entry = ray_scene_alpha_table.data[index];
-	if (entry.state != RAY_SCENE_ALPHA_STATE_READY) {
+	if (ray_scene_alpha_table.data[index].state != RAY_SCENE_ALPHA_STATE_READY) {
 		return true;
 	}
-	if (ray_scene_alpha_culled(entry.bits, p_flags, p_backface, p_shadow)) {
+	if (ray_scene_alpha_culled(ray_scene_alpha_table.data[index].bits, p_flags, p_backface, p_shadow)) {
 		return false;
 	}
-	return ray_scene_alpha_covered(entry, p_triangle, p_instance, p_bary, p_seed);
+	return ray_scene_alpha_covered(ray_scene_alpha_table.data[index].layer, ray_scene_alpha_table.data[index].scale, ray_scene_alpha_table.data[index].offset, p_triangle, p_instance, p_bary, p_seed);
 }
 #endif
 
@@ -525,11 +536,6 @@ bool ray_scene_box(vec3 p_origin, vec3 p_inv_direction, vec3 p_min, vec3 p_max, 
 	r_t_near = max(max(t_min.x, t_min.y), max(t_min.z, 0.0));
 	float t_far = min(min(t_max.x, t_max.y), min(t_max.z, p_t_max));
 	return r_t_near <= t_far;
-}
-
-bool ray_scene_finite(vec3 p_value) {
-	uvec3 exponent = floatBitsToUint(p_value) & 0x7f800000u;
-	return all(notEqual(exponent, uvec3(0x7f800000u)));
 }
 
 #ifndef RAY_SCENE_HW
@@ -712,6 +718,11 @@ bool ray_scene_trace_masked_near(vec3 p_origin, vec3 p_direction, float p_t_max,
 	}
 	return r_hit.instance != RAY_SCENE_NO_HIT;
 }
+
+bool ray_scene_trace_occluded_near(vec3 p_origin, vec3 p_direction, float p_t_max, bool p_shadow, uint p_skip, uint p_caster_mask, uint p_seed, float p_near_backface) {
+	RaySceneHit hit;
+	return ray_scene_trace_masked_near(p_origin, p_direction, p_t_max, true, p_shadow, p_skip, p_caster_mask, p_seed, p_near_backface, hit);
+}
 #else
 #include "ray_scene_hw_inc.glsl"
 #endif
@@ -723,8 +734,7 @@ bool ray_scene_sampled_visibility(vec3 p_from, vec3 p_to, uint p_instance_mask, 
 	if (distance <= 0.0) {
 		return true;
 	}
-	RaySceneHit hit;
-	return !ray_scene_trace_masked_near(p_from, offset / distance, distance, true, true, 0u, p_instance_mask, p_seed, 0.0, hit);
+	return !ray_scene_trace_occluded_near(p_from, offset / distance, distance, true, 0u, p_instance_mask, p_seed, 0.0);
 }
 bool ray_scene_sampled_visibility_blocker(vec3 p_from, vec3 p_to, uint p_instance_mask, uint p_seed, int p_skip_instance, out uint r_blocker, out float r_blocker_distance, out uint r_blocker_triangle) {
 	r_blocker = 0xFFFFFFFFu;
@@ -821,42 +831,73 @@ vec2 ray_scene_hit_bary(RaySceneHit p_hit, vec3 p_position) {
 	return vec2((d22 * dp1 - d12 * dp2) / denom, (d11 * dp2 - d12 * dp1) / denom);
 }
 
-vec3 ray_scene_hit_emission(RaySceneHit p_hit, vec3 p_position) {
-	RaySceneInstance instance = ray_scene_instances.data[p_hit.instance];
-	RaySceneTriangle triangle = ray_scene_triangles.data[p_hit.triangle];
-	uint material_index = instance.material_offset + triangle.surface;
-	RaySceneMaterial material = ray_scene_materials.data[material_index];
-	if ((material.flags & RAY_SCENE_MATERIAL_PROXIED_EMISSION) != 0u && ray_scene.proxy_emitters_traced == 0u) {
+vec3 ray_scene_hit_emission_from(RaySceneHit p_hit, vec3 p_position, uint p_material_index, RaySceneMaterial p_material) {
+	if ((p_material.flags & RAY_SCENE_MATERIAL_PROXIED_EMISSION) != 0u && ray_scene.proxy_emitters_traced == 0u) {
 		return vec3(0.0);
 	}
-	if (ray_scene.hit_emission_texel == 0u || material.emission_texture == 0u || material.emission_texture > ray_scene.emission_texture_count) {
-		return material.emission;
+	if (ray_scene.hit_emission_texel == 0u || p_material.emission_texture == 0u || p_material.emission_texture > ray_scene.emission_texture_count) {
+		return p_material.emission;
 	}
 	vec2 bary = ray_scene_hit_bary(p_hit, p_position);
-	return ray_scene_triangle_emitter_emission_texel(material_index, ray_scene_triangle_emitter_uv(p_hit.triangle, vec3(bary, 0.0)));
+	return ray_scene_triangle_emitter_emission_texel(p_material_index, ray_scene_triangle_emitter_uv(p_hit.triangle, vec3(bary, 0.0)));
 }
 
-vec3 ray_scene_hit_normal(RaySceneHit p_hit) {
-	RaySceneTriangle triangle = ray_scene_triangles.data[p_hit.triangle];
-	RaySceneInstance instance = ray_scene_instances.data[p_hit.instance];
-	mat3 normal_matrix = mat3(instance.world_to_object[0].xyz, instance.world_to_object[1].xyz, instance.world_to_object[2].xyz);
-	vec3 face = cross(triangle.e2.xyz, triangle.e1.xyz);
+vec3 ray_scene_hit_emission(RaySceneHit p_hit, vec3 p_position) {
+	uint material_index = ray_scene_instances.data[p_hit.instance].material_offset + ray_scene_triangles.data[p_hit.triangle].surface;
+	RaySceneMaterial material = ray_scene_materials.data[material_index];
+	return ray_scene_hit_emission_from(p_hit, p_position, material_index, material);
+}
+
+vec3 ray_scene_hit_normal_from(RaySceneHit p_hit, RaySceneInstance p_instance, RaySceneTriangle p_triangle) {
+	mat3 normal_matrix = mat3(p_instance.world_to_object[0].xyz, p_instance.world_to_object[1].xyz, p_instance.world_to_object[2].xyz);
+	vec3 face;
 #ifdef RAY_SCENE_POSITION_FETCH
 	if (dot(p_hit.posed_normal, p_hit.posed_normal) > 0.0) {
 		face = p_hit.posed_normal;
+	} else {
+		face = cross(p_triangle.e2.xyz, p_triangle.e1.xyz);
 	}
+#else
+	face = cross(p_triangle.e2.xyz, p_triangle.e1.xyz);
+#endif
+	return normalize(normal_matrix * face);
+}
+
+vec3 ray_scene_hit_normal(RaySceneHit p_hit) {
+	mat3 normal_matrix = mat3(
+			ray_scene_instances.data[p_hit.instance].world_to_object[0].xyz,
+			ray_scene_instances.data[p_hit.instance].world_to_object[1].xyz,
+			ray_scene_instances.data[p_hit.instance].world_to_object[2].xyz);
+	vec3 face;
+#ifdef RAY_SCENE_POSITION_FETCH
+	if (dot(p_hit.posed_normal, p_hit.posed_normal) > 0.0) {
+		face = p_hit.posed_normal;
+	} else {
+		face = cross(ray_scene_triangles.data[p_hit.triangle].e2.xyz, ray_scene_triangles.data[p_hit.triangle].e1.xyz);
+	}
+#else
+	face = cross(ray_scene_triangles.data[p_hit.triangle].e2.xyz, ray_scene_triangles.data[p_hit.triangle].e1.xyz);
 #endif
 	return normalize(normal_matrix * face);
 }
 
 RaySceneMaterial ray_scene_hit_material(RaySceneHit p_hit) {
-	RaySceneTriangle triangle = ray_scene_triangles.data[p_hit.triangle];
+	return ray_scene_materials.data[ray_scene_instances.data[p_hit.instance].material_offset + ray_scene_triangles.data[p_hit.triangle].surface];
+}
+
+void ray_scene_hit_load(RaySceneHit p_hit, out uint r_material_index, out RaySceneMaterial r_material, out vec3 r_normal) {
 	RaySceneInstance instance = ray_scene_instances.data[p_hit.instance];
-	return ray_scene_materials.data[instance.material_offset + triangle.surface];
+	RaySceneTriangle triangle = ray_scene_triangles.data[p_hit.triangle];
+	r_material_index = instance.material_offset + triangle.surface;
+	r_material = ray_scene_materials.data[r_material_index];
+	r_normal = ray_scene_hit_normal_from(p_hit, instance, triangle);
 }
 
 float ray_scene_omni_attenuation(float p_distance, float p_inv_range, float p_decay) {
 	float nd = p_distance * p_inv_range;
+	if (nd >= 1.0) {
+		return 0.0;
+	}
 	nd *= nd;
 	nd *= nd;
 	nd = max(1.0 - nd, 0.0);
@@ -865,8 +906,7 @@ float ray_scene_omni_attenuation(float p_distance, float p_inv_range, float p_de
 }
 
 bool ray_scene_unshadowed(vec3 p_position, vec3 p_normal, float p_bias, vec3 p_to_light, float p_distance, uint p_caster_mask, uint p_seed) {
-	RaySceneHit shadow;
-	return !ray_scene_trace_masked_near(p_position + p_normal * p_bias, p_to_light, max(p_distance - p_bias, 0.0), true, true, 0u, p_caster_mask, p_seed, 0.25 * p_bias, shadow);
+	return !ray_scene_trace_occluded_near(p_position + p_normal * p_bias, p_to_light, max(p_distance - p_bias, 0.0), true, 0u, p_caster_mask, p_seed, 0.25 * p_bias);
 }
 
 uint ray_scene_light_list(vec3 p_position, out uint r_start, out bool r_listed) {
@@ -912,45 +952,84 @@ vec3 ray_scene_direct_light(vec3 p_position, vec3 p_normal, float p_bias, float 
 	uint light_total = grid_prefix + ray_scene_light_list(p_position, grid_start, grid_listed);
 	for (uint k = 0u; k < light_total; k++) {
 		uint i = (grid_listed && k >= grid_prefix) ? ray_scene_light_grid_entries.data[grid_start + (k - grid_prefix)] : k;
-		RaySceneLight light = ray_scene_lights.data[i];
+		uint light_type = ray_scene_lights.data[i].type;
 		vec3 to_light;
 		float attenuation = 1.0;
 		float distance = p_max_distance;
-		if (light.type == RAY_SCENE_LIGHT_DIRECTIONAL) {
-			to_light = -light.direction;
-		} else if (light.type == RAY_SCENE_LIGHT_AREA) {
-			vec3 offset = p_position - light.position;
-			if (dot(light.direction, offset) <= 0.0) {
+		float n_dot_l = 0.0;
+		if (light_type == RAY_SCENE_LIGHT_DIRECTIONAL) {
+			to_light = -ray_scene_lights.data[i].direction;
+			n_dot_l = dot(p_normal, to_light);
+			if (n_dot_l <= 0.0) {
 				continue;
 			}
-			uint rect_seed = ray_scene_hash(p_seed + 0x68bc21ebu) ^ (RAY_SCENE_LIGHT_KEY(i, light.pad) * 0x9e3779b9u);
-			vec2 rect_uv = vec2(float(ray_scene_hash(rect_seed) >> 8u), float(ray_scene_hash(rect_seed ^ 0x2f8f3d5bu) >> 8u)) * (2.0 / 16777216.0) - 1.0;
-			vec3 relative = light.position + light.half_a * rect_uv.x + light.half_b * rect_uv.y - p_position;
-			distance = length(relative);
-			to_light = relative / max(distance, 1e-4);
-			vec2 extent = max(vec2(dot(light.half_a, light.half_a), dot(light.half_b, light.half_b)), vec2(1e-12));
-			vec2 closest = clamp(vec2(dot(offset, light.half_a), dot(offset, light.half_b)) / extent, -1.0, 1.0);
-			float closest_distance = length(offset - light.half_a * closest.x - light.half_b * closest.y);
-			float window = ray_scene_omni_attenuation(closest_distance, light.inv_radius, light.attenuation) * closest_distance * closest_distance;
-			attenuation = window * light.area * max(dot(-to_light, light.direction), 0.0) / max(distance * distance, 1e-8);
-		} else {
-			vec3 relative = light.position - p_position;
-			distance = length(relative);
-			to_light = relative / max(distance, 1e-4);
-			attenuation = ray_scene_omni_attenuation(distance, light.inv_radius, light.attenuation);
-			if (light.type == RAY_SCENE_LIGHT_SPOT) {
-				float spot_cos = max(dot(-to_light, light.direction), light.cos_spot_angle);
-				float spot_rim = max(1e-4, (1.0 - spot_cos) / (1.0 - light.cos_spot_angle));
-				attenuation *= 1.0 - pow(spot_rim, light.inv_spot_attenuation);
+		} else if (light_type == RAY_SCENE_LIGHT_AREA) {
+			vec3 light_pos = ray_scene_lights.data[i].position;
+			vec3 light_dir = ray_scene_lights.data[i].direction;
+			vec3 offset = p_position - light_pos;
+			if (dot(light_dir, offset) <= 0.0) {
+				continue;
 			}
+			vec3 half_a = ray_scene_lights.data[i].half_a;
+			vec3 half_b = ray_scene_lights.data[i].half_b;
+			vec2 extent = max(vec2(dot(half_a, half_a), dot(half_b, half_b)), vec2(1e-12));
+			vec2 closest = clamp(vec2(dot(offset, half_a), dot(offset, half_b)) / extent, -1.0, 1.0);
+			float closest_distance = length(offset - half_a * closest.x - half_b * closest.y);
+			float inv_radius = ray_scene_lights.data[i].inv_radius;
+			if (closest_distance * inv_radius >= 1.0) {
+				continue;
+			}
+			uint rect_seed = ray_scene_hash(p_seed + 0x68bc21ebu) ^ (RAY_SCENE_LIGHT_KEY(i, ray_scene_lights.data[i].pad) * 0x9e3779b9u);
+			vec2 rect_uv = vec2(float(ray_scene_hash(rect_seed) >> 8u), float(ray_scene_hash(rect_seed ^ 0x2f8f3d5bu) >> 8u)) * (2.0 / 16777216.0) - 1.0;
+			vec3 relative = light_pos + half_a * rect_uv.x + half_b * rect_uv.y - p_position;
+			if (dot(p_normal, relative) <= 0.0) {
+				continue;
+			}
+			distance = length(relative);
+			to_light = relative / max(distance, 1e-4);
+			n_dot_l = dot(p_normal, to_light);
+			float light_cos = dot(-to_light, light_dir);
+			if (n_dot_l <= 0.0 || light_cos <= 0.0) {
+				continue;
+			}
+			float window = ray_scene_omni_attenuation(closest_distance, inv_radius, ray_scene_lights.data[i].attenuation) * closest_distance * closest_distance;
+			attenuation = window * ray_scene_lights.data[i].area * light_cos / max(distance * distance, 1e-8);
+		} else {
+			vec3 relative = ray_scene_lights.data[i].position - p_position;
+			float dist2 = dot(relative, relative);
+			float inv_radius = ray_scene_lights.data[i].inv_radius;
+			if (dist2 * inv_radius * inv_radius >= 1.0 || dot(p_normal, relative) <= 0.0) {
+				continue;
+			}
+			float inv_dist = inversesqrt(max(dist2, 1e-8));
+			distance = dist2 > 1e-8 ? dist2 * inv_dist : sqrt(dist2);
+			to_light = relative * inv_dist;
+			if (light_type == RAY_SCENE_LIGHT_SPOT) {
+				float spot_cos = dot(-to_light, ray_scene_lights.data[i].direction);
+				float cos_spot_angle = ray_scene_lights.data[i].cos_spot_angle;
+				if (spot_cos <= cos_spot_angle) {
+					continue;
+				}
+				attenuation = ray_scene_omni_attenuation(distance, inv_radius, ray_scene_lights.data[i].attenuation);
+				float spot_rim = max(1e-4, (1.0 - spot_cos) / (1.0 - cos_spot_angle));
+				attenuation *= 1.0 - pow(spot_rim, ray_scene_lights.data[i].inv_spot_attenuation);
+			} else {
+				attenuation = ray_scene_omni_attenuation(distance, inv_radius, ray_scene_lights.data[i].attenuation);
+			}
+			n_dot_l = dot(p_normal, to_light);
 		}
-		float n_dot_l = dot(p_normal, to_light);
 		if (n_dot_l <= 0.0 || attenuation <= 0.0) {
 			continue;
 		}
-		vec3 light_value = light.color * (light.energy * attenuation * n_dot_l / 3.14159265359);
-		if (light.type == RAY_SCENE_LIGHT_DIRECTIONAL) {
-			if (ray_scene_unshadowed(p_position, p_normal, p_bias, to_light, distance, light.caster_mask, (p_seed + RAY_SCENE_LIGHT_KEY(i, light.pad) * 0x632be5abu) ^ 0x85ebca6bu)) {
+		vec3 light_color = ray_scene_lights.data[i].color;
+		float light_energy = ray_scene_lights.data[i].energy;
+		uint light_caster_mask = ray_scene_lights.data[i].caster_mask;
+#ifdef RAY_SCENE_REPLAY
+		uint light_pad = ray_scene_lights.data[i].pad;
+#endif
+		vec3 light_value = light_color * (light_energy * attenuation * n_dot_l / 3.14159265359);
+		if (light_type == RAY_SCENE_LIGHT_DIRECTIONAL) {
+			if (ray_scene_unshadowed(p_position, p_normal, p_bias, to_light, distance, light_caster_mask, (p_seed + RAY_SCENE_LIGHT_KEY(i, light_pad) * 0x632be5abu) ^ 0x85ebca6bu)) {
 				light_sum += light_value;
 			}
 			continue;
@@ -960,7 +1039,7 @@ vec3 ray_scene_direct_light(vec3 p_position, vec3 p_normal, float p_bias, float 
 			continue;
 		}
 #ifdef RAY_SCENE_REPLAY
-		if (ray_scene_replay && !(weight >= RAY_SCENE_MIN_TARGET && !isinf(weight))) {
+		if (ray_scene_replay && !(weight >= RAY_SCENE_MIN_TARGET && (floatBitsToUint(weight) & 0x7f800000u) != 0x7f800000u)) {
 			continue;
 		}
 #endif
@@ -969,18 +1048,18 @@ vec3 ray_scene_direct_light(vec3 p_position, vec3 p_normal, float p_bias, float 
 			exact_light[local_count] = light_value;
 			exact_direction[local_count] = to_light;
 			exact_distance[local_count] = distance;
-			exact_mask[local_count] = light.caster_mask;
+			exact_mask[local_count] = light_caster_mask;
 #ifdef RAY_SCENE_REPLAY
-			exact_id[local_count] = light.pad;
+			exact_id[local_count] = light_pad;
 #endif
 		}
 		local_count++;
-		if (RAY_SCENE_PICKS(float(ray_scene_hash(p_seed ^ (i * 0x9e3779b9u)) >> 8u) * total_weight < weight * 16777216.0, ray_scene_race_step(race_key, race_id, race_seed, light.pad, weight))) {
+		if (RAY_SCENE_PICKS(float(ray_scene_hash(p_seed ^ (i * 0x9e3779b9u)) >> 8u) * total_weight < weight * 16777216.0, ray_scene_race_step(race_key, race_id, race_seed, light_pad, weight))) {
 			chosen_light = light_value;
 			chosen_direction = to_light;
 			chosen_distance = distance;
 			chosen_weight = weight;
-			chosen_mask = light.caster_mask;
+			chosen_mask = light_caster_mask;
 		}
 	}
 	if (local_count <= RAY_SCENE_EXACT_LIGHTS) {

@@ -137,7 +137,11 @@ public:
 
 			Projection ssgi_last_frame_projections[RendererSceneRender::MAX_RENDER_VIEWS];
 			Transform3D ssgi_last_frame_transform;
+			float ssgi_last_frame_intensity = 1.0f;
 			bool ssgi_history = false;
+			bool ssil_active = false;
+			bool ssgi_active = false;
+			bool ssr_active = false;
 
 			RendererRD::SSEffects::SSILRenderBuffers ssil;
 			RendererRD::SSEffects::SSGIRenderBuffers ssgi;
@@ -352,6 +356,7 @@ private:
 		bool use_material_feedback = false;
 		bool indirect_pass2_only = false;
 		bool leave_out_unready = false;
+		bool read_only_vertex_cache = false;
 		PreparedList *prepared = nullptr;
 
 		RenderListParameters(GeometryInstanceSurfaceDataCache **p_elements, RenderElementInfo *p_element_info, int p_element_count, bool p_reverse_cull, PassMode p_pass_mode, uint32_t p_color_pass_flags, bool p_no_gi, bool p_use_directional_soft_shadows, RID p_render_pass_uniform_set, bool p_force_wireframe = false, const Vector2 &p_uv_offset = Vector2(), float p_lod_distance_multiplier = 0.0, float p_screen_mesh_lod_threshold = 0.0, uint32_t p_view_count = 1, uint32_t p_element_offset = 0, SceneShaderForwardClustered::ShaderSpecialization p_base_specialization = {}, bool p_use_material_feedback = false) {
@@ -564,6 +569,7 @@ private:
 		MultiUmaBuffer<1u> instance_buffer[RENDER_LIST_MAX] = { MultiUmaBuffer<1u>("RENDER_LIST_OPAQUE"), MultiUmaBuffer<1u>("RENDER_LIST_MOTION"), MultiUmaBuffer<1u>("RENDER_LIST_FADE"), MultiUmaBuffer<1u>("RENDER_LIST_ALPHA"), MultiUmaBuffer<1u>("RENDER_LIST_SECONDARY") };
 		InstanceData *curr_gpu_ptr[RENDER_LIST_MAX] = {};
 		LocalVector<InstanceData> kept_instance_data;
+		LocalVector<InstanceData> secondary_instance_mirror;
 
 		LightmapCaptureData *lightmap_captures = nullptr;
 		uint32_t max_lightmap_captures;
@@ -615,7 +621,7 @@ private:
 		ShadowStaticCacheOverride shadow_cache_override;
 
 		static bool fits_instance_buffers();
-		void upload_kept_instance_data(RenderListType p_render_list, uint32_t p_element_count);
+		bool upload_kept_instance_data(RenderListType p_render_list, uint32_t p_element_count);
 		void grow_instance_buffer(RenderListType p_render_list, uint32_t p_req_element_count, bool p_append);
 	} scene_state;
 
@@ -655,7 +661,7 @@ private:
 	void _render_list(RenderingDevice::DrawListID p_draw_list, RenderingDevice::FramebufferFormatID p_framebuffer_Format, RenderListParameters *p_params, uint32_t p_from_element, uint32_t p_to_element);
 	void _render_list_with_draw_list(RenderListParameters *p_params, RID p_framebuffer, BitField<RD::DrawFlags> p_draw_flags = RD::DRAW_DEFAULT_ALL, const Vector<Color> &p_clear_color_values = Vector<Color>(), float p_clear_depth_value = 0.0, uint32_t p_clear_stencil_value = 0, const Rect2 &p_region = Rect2(), const Rect2i &p_viewport = Rect2i());
 
-	void _fill_instance_data(RenderListType p_render_list, int *p_render_info = nullptr, uint32_t p_offset = 0, int32_t p_max_elements = -1, bool p_update_buffer = true, bool p_shadow_merge = false);
+	bool _fill_instance_data(RenderListType p_render_list, int *p_render_info = nullptr, uint32_t p_offset = 0, int32_t p_max_elements = -1, bool p_update_buffer = true, bool p_shadow_merge = false);
 	struct InstanceSurfaceBounds {
 		const void *surface = nullptr;
 		AABB aabb = AABB(Vector3(0.0, 0.0, 0.0), Vector3(1.0, 1.0, 1.0));
@@ -759,6 +765,7 @@ private:
 	static constexpr uint32_t MAX_PREPARED_TASKS = 4;
 	WorkerThreadPool::TaskID prepared_tasks[MAX_PREPARED_TASKS] = {};
 	uint32_t prepared_task_count = 0;
+	std::atomic<uint32_t> prepared_list_active_workers = { 0 };
 	uint64_t instance_count_changes = 0;
 	void _start_prepared_lists();
 	void _move_skin_to_end(bool p_move_in_motion_list, bool p_only_mark = false);
@@ -1243,6 +1250,7 @@ private:
 	void _process_ssil(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_environment, const RID *p_normal_buffers, const Projection *p_projections, const Transform3D &p_transform, float p_exposure, RID p_exposure_texture);
 	void _process_ssr(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_environment, const RID *p_normal_slices, const Projection *p_projections, const Vector3 *p_eye_offsets, const Transform3D &p_transform, float p_exposure, RID p_exposure_texture, bool p_use_gi);
 	void _process_ssgi(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_environment, const RID *p_normal_slices, const Projection *p_projections, const Vector3 *p_eye_offsets, const Transform3D &p_transform, float p_exposure, RID p_exposure_texture);
+	RID _get_ss_indirect_output(Ref<RenderSceneBuffersRD> p_render_buffers, const Ref<RenderBufferDataForwardClustered> &p_rb_data, int p_view = -1) const;
 	void _select_local_contact_shadows(RenderDataRD *p_render_data);
 	void _process_sscs(Ref<RenderSceneBuffersRD> p_render_buffers, const Projection *p_projections, const Transform3D &p_transform, const LocalVector<int> &p_contact_shadows, const LocalVector<RID> &p_local_contact_shadows, const RenderShadowData *p_render_shadows, float p_taa_frame_count);
 	void _copy_framebuffer_to_ss_effects(Ref<RenderSceneBuffersRD> p_render_buffers, bool p_use_ssil, bool p_use_ssr);
@@ -1419,7 +1427,7 @@ protected:
 	bool _clusters_can_give_mirror(const RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_rb) const;
 	void _prepare_late_mirror(Ref<RenderSceneBuffersRD> p_rb, Ref<RenderBufferDataForwardClustered> p_rb_data);
 	void _draw_late_mirror(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_rb, Ref<RenderBufferDataForwardClustered> p_rb_data);
-	void _write_visbuf_normals(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_rb, Ref<RenderBufferDataForwardClustered> p_rb_data, uint32_t p_uniform_buffer_index);
+	void _write_visbuf_normals(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_rb, Ref<RenderBufferDataForwardClustered> p_rb_data, uint32_t p_uniform_buffer_index, bool p_force = false);
 	void _execute_visbuf_resolve(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_rb, Ref<RenderBufferDataForwardClustered> p_rb_data, uint32_t p_uniform_buffer_index, RID p_opaque_fb, BitField<RD::DrawFlags> &r_draw_flags, const Vector<Color> &p_clear, RID p_radiance_texture, bool p_separate_specular, bool p_using_motion_pass, bool p_clear_alpha);
 	virtual void _render_buffers_debug_draw(const RenderDataRD *p_render_data) override;
 

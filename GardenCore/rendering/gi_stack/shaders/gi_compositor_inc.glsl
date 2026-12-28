@@ -16,7 +16,7 @@ vec4 gi_compositor_blend(vec4 p_lower, vec3 p_provider, float p_coverage) {
 	if (!(alpha > 0.0)) {
 		return p_lower;
 	}
-	vec3 rgb = (p_lower.rgb * (p_lower.a * (1.0 - c)) + p_provider * c) / alpha;
+	vec3 rgb = (p_lower.rgb * (p_lower.a * (1.0 - c)) + p_provider * c) * (1.0 / alpha);
 	return vec4(rgb, alpha);
 }
 
@@ -24,7 +24,7 @@ float gi_compositor_pattern_coverage(uint p_pattern, float p_coverage, uvec2 p_p
 	if (p_pattern == GI_COMPOSITOR_PATTERN_RAMP) {
 		return gi_compositor_clamp_unit(p_coverage) * float(p_pos.x) / float(max(p_size.x, 2u) - 1u);
 	} else if (p_pattern == GI_COMPOSITOR_PATTERN_CHECKER) {
-		uvec2 cell = p_pos / GI_COMPOSITOR_CHECKER_CELL;
+		uvec2 cell = p_pos >> 3u;
 		return ((cell.x + cell.y) & 1u) == 0u ? gi_compositor_clamp_unit(p_coverage) : 0.0;
 	}
 	return gi_compositor_clamp_unit(p_coverage);

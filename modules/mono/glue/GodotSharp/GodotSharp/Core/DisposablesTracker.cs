@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
@@ -52,7 +51,7 @@ namespace Godot
             GC.Collect(2, GCCollectionMode.Forced, blocking: true, compacting: false);
             bool drained = WaitForPendingFinalizers(DrainWaitMilliseconds);
 
-            List<GodotObject> godotObjects = BeginFinalizerShutdown(out var seen);
+            List<GodotObject> godotObjects = BeginFinalizerShutdown(out HashSet<GodotObject> seen);
             bool settled = WaitForPendingFinalizers(SettleWaitMilliseconds);
             AppendTrackedGodotObjects(godotObjects, seen);
 
@@ -75,7 +74,7 @@ namespace Godot
             ReleasingShared = true;
             try
             {
-                foreach (IDisposable self in LivingDisposables())
+                foreach (IDisposable self in Living(OtherInstances))
                 {
                     try
                     {
@@ -113,34 +112,35 @@ namespace Godot
         private static readonly object FinalizerAdmissionGate = new();
         private static int InFlightFinalizerDisposals;
         private static List<GodotObject> ShutdownRegistrations = new();
-        private static readonly Dictionary<WeakReference<GodotObject>, GodotObject> PendingFinalizerRegistrations = new();
+        private static readonly HashSet<GodotObject> PendingFinalizerRegistrations = new(ReferenceEqualityComparer.Instance);
         [ThreadStatic] private static int FinalizerAdmissionDepth;
-        [ThreadStatic] private static List<WeakReference<GodotObject>>? PendingFinalizerKeys;
+        [ThreadStatic] private static List<GodotObject>? RegisteredByFinalizer;
         [ThreadStatic] private static int ShutdownDisposalDepth;
 
         [ThreadStatic] private static bool ReleasingShared;
 
         internal static bool DisposingForShutdown => ReleasingShared;
 
-        private static List<GodotObject> BeginFinalizerShutdown(out HashSet<WeakReference<GodotObject>> seen)
+        private static List<GodotObject> BeginFinalizerShutdown(out HashSet<GodotObject> seen)
         {
             lock (FinalizerAdmissionGate)
             {
                 var objects = new List<GodotObject>();
-                seen = new HashSet<WeakReference<GodotObject>>();
+                seen = new HashSet<GodotObject>(ReferenceEqualityComparer.Instance);
                 AppendTrackedGodotObjects(objects, seen);
                 ShuttingDown = true;
                 return objects;
             }
         }
 
-        private static void AppendTrackedGodotObjects(List<GodotObject> objects, HashSet<WeakReference<GodotObject>> seen)
+        private static void AppendTrackedGodotObjects(List<GodotObject> objects, HashSet<GodotObject> seen)
         {
             lock (FinalizerAdmissionGate)
             {
-                foreach (WeakReference<GodotObject> item in GodotObjectInstances.Keys)
+                foreach (IDisposable item in Living(GodotObjectInstances))
                 {
-                    if (!PendingFinalizerRegistrations.ContainsKey(item) && seen.Add(item) && item.TryGetTarget(out GodotObject? self))
+                    var self = (GodotObject)item;
+                    if (!PendingFinalizerRegistrations.Contains(self) && seen.Add(self))
                         objects.Add(self);
                 }
             }
@@ -203,14 +203,14 @@ namespace Godot
             lock (FinalizerAdmissionGate)
             {
                 FinalizerAdmissionDepth--;
-                if (FinalizerAdmissionDepth == 0 && PendingFinalizerKeys != null)
+                if (FinalizerAdmissionDepth == 0 && RegisteredByFinalizer != null)
                 {
-                    foreach (WeakReference<GodotObject> key in PendingFinalizerKeys)
+                    foreach (GodotObject self in RegisteredByFinalizer)
                     {
-                        if (PendingFinalizerRegistrations.Remove(key, out GodotObject? self) && ShuttingDown)
+                        if (PendingFinalizerRegistrations.Remove(self) && ShuttingDown)
                             ShutdownRegistrations.Add(self);
                     }
-                    PendingFinalizerKeys = null;
+                    RegisteredByFinalizer = null;
                 }
                 InFlightFinalizerDisposals--;
                 Monitor.PulseAll(FinalizerAdmissionGate);
@@ -270,10 +270,7 @@ namespace Godot
             return true;
         }
 
-        private static ConcurrentDictionary<WeakReference<GodotObject>, byte> GodotObjectInstances { get; } =
-            new();
-
-        private sealed class WeakSlots
+        private sealed class WeakSlots(GCHandleType handleType)
         {
             private readonly object _gate = new();
             private GCHandle[] _handles = new GCHandle[256];
@@ -296,7 +293,7 @@ namespace Godot
                         System.Array.Resize(ref _handles, _used * 2);
                         System.Array.Resize(ref _free, _used * 2);
                     }
-                    _handles[_used] = GCHandle.Alloc(target, GCHandleType.Weak);
+                    _handles[_used] = GCHandle.Alloc(target, handleType);
                     return _used++;
                 }
             }
@@ -324,59 +321,58 @@ namespace Godot
         }
 
         private const int SlotTableBits = 3;
-        private static readonly WeakSlots[] OtherInstances = CreateSlotTables();
+        private static readonly WeakSlots[] GodotObjectInstances = CreateSlotTables(GCHandleType.WeakTrackResurrection);
+        private static readonly WeakSlots[] OtherInstances = CreateSlotTables(GCHandleType.Weak);
 
-        private static WeakSlots[] CreateSlotTables()
+        private static WeakSlots[] CreateSlotTables(GCHandleType handleType)
         {
             var tables = new WeakSlots[1 << SlotTableBits];
             for (int i = 0; i < tables.Length; i++)
-                tables[i] = new WeakSlots();
+                tables[i] = new WeakSlots(handleType);
             return tables;
         }
 
-        private static List<IDisposable> LivingDisposables()
+        private static List<IDisposable> Living(WeakSlots[] tables)
         {
             var living = new List<IDisposable>();
-            foreach (WeakSlots table in OtherInstances)
+            foreach (WeakSlots table in tables)
                 table.AppendLiving(living);
             return living;
         }
 
-        public static void RegisterGodotObject(GodotObject godotObject, out WeakReference<GodotObject>? weakReferenceToSelf)
+        private static int Register(WeakSlots[] tables, IDisposable self)
+        {
+            int table = System.Environment.CurrentManagedThreadId & (tables.Length - 1);
+            return ((tables[table].Add(self) << SlotTableBits) | table) + 1;
+        }
+
+        private static void Unregister(WeakSlots[] tables, ref int trackerSlot)
+        {
+            int value = Interlocked.Exchange(ref trackerSlot, 0) - 1;
+            if (value >= 0)
+                tables[value & (tables.Length - 1)].Remove(value >> SlotTableBits);
+        }
+
+        public static void RegisterGodotObject(GodotObject godotObject, out int trackerSlot)
         {
             lock (FinalizerAdmissionGate)
             {
-                var reference = new WeakReference<GodotObject>(godotObject, trackResurrection: true);
-                weakReferenceToSelf = reference;
-                GodotObjectInstances.TryAdd(reference, 0);
+                trackerSlot = Register(GodotObjectInstances, godotObject);
                 if (FinalizerAdmissionDepth > 0)
                 {
-                    PendingFinalizerRegistrations.Add(reference, godotObject);
-                    (PendingFinalizerKeys ??= new List<WeakReference<GodotObject>>()).Add(reference);
+                    PendingFinalizerRegistrations.Add(godotObject);
+                    (RegisteredByFinalizer ??= new List<GodotObject>()).Add(godotObject);
                 }
                 else if (ShuttingDown && ShutdownDisposalDepth > 0)
                     ShutdownRegistrations.Add(godotObject);
             }
         }
 
-        public static int RegisterDisposable(IDisposable disposable)
-        {
-            int table = System.Environment.CurrentManagedThreadId & (OtherInstances.Length - 1);
-            return ((OtherInstances[table].Add(disposable) << SlotTableBits) | table) + 1;
-        }
+        public static int RegisterDisposable(IDisposable disposable) => Register(OtherInstances, disposable);
 
-        public static void UnregisterGodotObject(GodotObject godotObject, WeakReference<GodotObject> weakReferenceToSelf)
-        {
-            if (!GodotObjectInstances.TryRemove(weakReferenceToSelf, out _))
-                throw new ArgumentException("Godot Object not registered.", nameof(weakReferenceToSelf));
-        }
+        public static void UnregisterGodotObject(ref int trackerSlot) => Unregister(GodotObjectInstances, ref trackerSlot);
 
-        public static void UnregisterDisposable(ref int trackerSlot)
-        {
-            int value = Interlocked.Exchange(ref trackerSlot, 0) - 1;
-            if (value >= 0)
-                OtherInstances[value & (OtherInstances.Length - 1)].Remove(value >> SlotTableBits);
-        }
+        public static void UnregisterDisposable(ref int trackerSlot) => Unregister(OtherInstances, ref trackerSlot);
     }
 
     internal sealed class SharedByText<T>(int sets) where T : class

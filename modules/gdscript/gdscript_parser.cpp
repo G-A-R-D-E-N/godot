@@ -59,8 +59,8 @@ Variant::Type GDScriptParser::get_builtin_type(const StringName &p_type) {
 		}
 	}
 
-	if (builtin_types.has(p_type)) {
-		return builtin_types[p_type];
+	if (const Variant::Type *type = builtin_types.getptr(p_type)) {
+		return *type;
 	}
 	return Variant::VARIANT_MAX;
 }
@@ -850,9 +850,14 @@ void GDScriptParser::parse_program() {
 	int line = 0;
 	while (line <= max_line) {
 		// Find the start.
-		if (comments.has(line) && comments[line].new_line && comments[line].comment.begins_with("##")) {
+		const GDScriptTokenizer::CommentData *cd = comments.getptr(line);
+		if (cd && cd->new_line && cd->comment.begins_with("##")) {
 			// Find the end.
-			while (line + 1 <= max_line && comments.has(line + 1) && comments[line + 1].new_line && comments[line + 1].comment.begins_with("##")) {
+			while (line + 1 <= max_line) {
+				const GDScriptTokenizer::CommentData *next_cd = comments.getptr(line + 1);
+				if (!next_cd || !next_cd->new_line || !next_cd->comment.begins_with("##")) {
+					break;
+				}
 				line++;
 			}
 			head->doc_data = parse_class_doc_comment(line);
@@ -871,8 +876,8 @@ void GDScriptParser::parse_program() {
 
 Ref<GDScriptParserRef> GDScriptParser::get_depended_parser_for(const String &p_path) {
 	Ref<GDScriptParserRef> ref;
-	if (depended_parsers.has(p_path)) {
-		ref = depended_parsers[p_path];
+	if (const Ref<GDScriptParserRef> *cached = depended_parsers.getptr(p_path)) {
+		ref = *cached;
 	} else {
 		Error err = OK;
 		ref = GDScriptCache::get_parser(p_path, GDScriptParserRef::EMPTY, err, script_path);
@@ -1857,7 +1862,8 @@ GDScriptParser::AnnotationNode *GDScriptParser::parse_annotation(uint32_t p_vali
 
 	bool valid = true;
 
-	if (!valid_annotations.has(annotation->name)) {
+	AnnotationInfo *annot_info = valid_annotations.getptr(annotation->name);
+	if (!annot_info) {
 		if (annotation->name == "@deprecated") {
 			push_error(R"("@deprecated" annotation does not exist. Use "## @deprecated: Reason here." instead.)");
 		} else if (annotation->name == "@experimental") {
@@ -1871,7 +1877,7 @@ GDScriptParser::AnnotationNode *GDScriptParser::parse_annotation(uint32_t p_vali
 	}
 
 	if (valid) {
-		annotation->info = &valid_annotations[annotation->name];
+		annotation->info = annot_info;
 
 		if (!annotation->applies_to(p_valid_targets)) {
 			if (annotation->applies_to(AnnotationInfo::SCRIPT)) {
@@ -4068,14 +4074,14 @@ static void _process_doc_line(const String &p_line, String &r_text, const String
 }
 
 bool GDScriptParser::has_comment(int p_line, bool p_must_be_doc) {
-	bool has_comment = tokenizer->get_comments().has(p_line);
+	const GDScriptTokenizer::CommentData *cd = tokenizer->get_comments().getptr(p_line);
 	// If there are no comments or if we don't care whether the comment
 	// is a docstring, we have our result.
-	if (!p_must_be_doc || !has_comment) {
-		return has_comment;
+	if (!p_must_be_doc || !cd) {
+		return cd != nullptr;
 	}
 
-	return tokenizer->get_comments()[p_line].comment.begins_with("##");
+	return cd->comment.begins_with("##");
 }
 
 GDScriptParser::MemberDocData GDScriptParser::parse_doc_comment(int p_line, bool p_single_line) {
@@ -4085,7 +4091,10 @@ GDScriptParser::MemberDocData GDScriptParser::parse_doc_comment(int p_line, bool
 	int line = p_line;
 
 	if (!p_single_line) {
-		while (comments.has(line - 1) && comments[line - 1].new_line && comments[line - 1].comment.begins_with("##")) {
+		while (const GDScriptTokenizer::CommentData *cd = comments.getptr(line - 1)) {
+			if (!cd->new_line || !cd->comment.begins_with("##")) {
+				break;
+			}
 			line--;
 		}
 	}
@@ -4094,9 +4103,10 @@ GDScriptParser::MemberDocData GDScriptParser::parse_doc_comment(int p_line, bool
 
 	String space_prefix;
 	{
+		const String &first_comment = comments[line].comment;
 		int i = 2;
-		for (; i < comments[line].comment.length(); i++) {
-			if (comments[line].comment[i] != ' ') {
+		for (; i < first_comment.length(); i++) {
+			if (first_comment[i] != ' ') {
 				break;
 			}
 		}
@@ -4140,7 +4150,10 @@ GDScriptParser::ClassDocData GDScriptParser::parse_class_doc_comment(int p_line,
 	int line = p_line;
 
 	if (!p_single_line) {
-		while (comments.has(line - 1) && comments[line - 1].new_line && comments[line - 1].comment.begins_with("##")) {
+		while (const GDScriptTokenizer::CommentData *cd = comments.getptr(line - 1)) {
+			if (!cd->new_line || !cd->comment.begins_with("##")) {
+				break;
+			}
 			line--;
 		}
 	}
@@ -4149,9 +4162,10 @@ GDScriptParser::ClassDocData GDScriptParser::parse_class_doc_comment(int p_line,
 
 	String space_prefix;
 	{
+		const String &first_comment = comments[line].comment;
 		int i = 2;
-		for (; i < comments[line].comment.length(); i++) {
-			if (comments[line].comment[i] != ' ') {
+		for (; i < first_comment.length(); i++) {
+			if (first_comment[i] != ' ') {
 				break;
 			}
 		}
@@ -4386,8 +4400,8 @@ bool GDScriptParser::SuiteNode::has_local(const StringName &p_name) const {
 }
 
 const GDScriptParser::SuiteNode::Local &GDScriptParser::SuiteNode::get_local(const StringName &p_name) const {
-	if (locals_indices.has(p_name)) {
-		return locals[locals_indices[p_name]];
+	if (const uint32_t *idx = locals_indices.getptr(p_name)) {
+		return locals[*idx];
 	}
 	if (parent_block != nullptr) {
 		return parent_block->get_local(p_name);
@@ -4408,9 +4422,10 @@ bool GDScriptParser::AnnotationNode::applies_to(uint32_t p_target_kinds) const {
 }
 
 bool GDScriptParser::validate_annotation_arguments(AnnotationNode *p_annotation) {
-	ERR_FAIL_COND_V_MSG(!valid_annotations.has(p_annotation->name), false, vformat(R"(Annotation "%s" not found to validate.)", p_annotation->name));
+	const AnnotationInfo *annot_info = valid_annotations.getptr(p_annotation->name);
+	ERR_FAIL_NULL_V_MSG(annot_info, false, vformat(R"(Annotation "%s" not found to validate.)", p_annotation->name));
 
-	const MethodInfo &info = valid_annotations[p_annotation->name].info;
+	const MethodInfo &info = annot_info->info;
 
 	if (((info.flags & METHOD_FLAG_VARARG) == 0) && p_annotation->arguments.size() > info.arguments.size()) {
 		push_error(vformat(R"(Annotation "%s" requires at most %d arguments, but %d were given.)", p_annotation->name, info.arguments.size(), p_annotation->arguments.size()));

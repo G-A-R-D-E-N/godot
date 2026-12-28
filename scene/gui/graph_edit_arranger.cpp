@@ -258,12 +258,13 @@ HashMap<int, Vector<StringName>> GraphEditArranger::_layering(const HashSet<Stri
 			if (_set_operations(GraphEditArranger::IS_SUBSET, n, z)) {
 				Vector<StringName> t;
 				t.push_back(E);
-				if (!l.has(current_layer)) {
-					l.insert(current_layer, Vector<StringName>{});
-				}
 				selected = true;
-				t.append_array(l[current_layer]);
-				l.insert(current_layer, t);
+				if (Vector<StringName> *layer_vec = l.getptr(current_layer)) {
+					t.append_array(*layer_vec);
+					*layer_vec = t;
+				} else {
+					l.insert(current_layer, t);
+				}
 				u.insert(E);
 			}
 		}
@@ -274,8 +275,8 @@ HashMap<int, Vector<StringName>> GraphEditArranger::_layering(const HashSet<Stri
 			if (z.size() == previous_size_z) {
 				WARN_PRINT("Graph contains cycle(s). The cycle(s) will not be rearranged accurately.");
 				Vector<StringName> t;
-				if (l.has(0)) {
-					t.append_array(l[0]);
+				if (const Vector<StringName> *layer0 = l.getptr(0)) {
+					t.append_array(*layer0);
 				}
 				for (const StringName &E : p) {
 					t.push_back(E);
@@ -335,10 +336,12 @@ void GraphEditArranger::_horizontal_alignment(Dictionary &r_root, Dictionary &r_
 		for (int j = 0; j < lower_layer.size(); j++) {
 			Vector<Pair<int, StringName>> up;
 			const StringName &current_node = lower_layer[j];
-			for (int k = 0; k < upper_layer.size(); k++) {
-				const StringName &adjacent_neighbour = upper_layer[k];
-				if (r_upper_neighbours[current_node].has(adjacent_neighbour)) {
-					up.push_back(Pair<int, StringName>(k, adjacent_neighbour));
+			if (const HashSet<StringName> *upper_neighbors = r_upper_neighbours.getptr(current_node)) {
+				for (int k = 0; k < upper_layer.size(); k++) {
+					const StringName &adjacent_neighbour = upper_layer[k];
+					if (upper_neighbors->has(adjacent_neighbour)) {
+						up.push_back(Pair<int, StringName>(k, adjacent_neighbour));
+					}
 				}
 			}
 
@@ -369,18 +372,21 @@ void GraphEditArranger::_crossing_minimisation(HashMap<int, Vector<StringName>> 
 
 		for (int j = 0; j < lower_layer.size(); j++) {
 			const StringName &p = lower_layer[j];
+			const HashSet<StringName> *p_neighbors = r_upper_neighbours.getptr(p);
 			Dictionary d;
 
 			for (int k = 0; k < lower_layer.size(); k++) {
 				unsigned int crossings = 0;
 				const StringName &q = lower_layer[k];
 
-				if (j != k) {
-					for (int h = 1; h < upper_layer.size(); h++) {
-						if (r_upper_neighbours[p].has(upper_layer[h])) {
-							for (int g = 0; g < h; g++) {
-								if (r_upper_neighbours[q].has(upper_layer[g])) {
-									crossings++;
+				if (j != k && p_neighbors) {
+					if (const HashSet<StringName> *q_neighbors = r_upper_neighbours.getptr(q)) {
+						for (int h = 1; h < upper_layer.size(); h++) {
+							if (p_neighbors->has(upper_layer[h])) {
+								for (int g = 0; g < h; g++) {
+									if (q_neighbors->has(upper_layer[g])) {
+										crossings++;
+									}
 								}
 							}
 						}

@@ -56,14 +56,16 @@ GodotArea3D::BodyKey::BodyKey(GodotArea3D *p_body, uint32_t p_body_shape, uint32
 }
 
 void GodotArea3D::_shapes_changed() {
-	if (!moved_list.in_list() && get_space()) {
-		get_space()->area_add_to_moved_list(&moved_list);
+	GodotSpace3D *cur_space = get_space();
+	if (!moved_list.in_list() && cur_space) {
+		cur_space->area_add_to_moved_list(&moved_list);
 	}
 }
 
 void GodotArea3D::set_transform(const Transform3D &p_transform) {
-	if (!moved_list.in_list() && get_space()) {
-		get_space()->area_add_to_moved_list(&moved_list);
+	GodotSpace3D *cur_space = get_space();
+	if (!moved_list.in_list() && cur_space) {
+		cur_space->area_add_to_moved_list(&moved_list);
 	}
 
 	_set_transform(p_transform);
@@ -71,12 +73,13 @@ void GodotArea3D::set_transform(const Transform3D &p_transform) {
 }
 
 void GodotArea3D::set_space(GodotSpace3D *p_space) {
-	if (get_space()) {
+	GodotSpace3D *old_space = get_space();
+	if (old_space) {
 		if (monitor_query_list.in_list()) {
-			get_space()->area_remove_from_monitor_query_list(&monitor_query_list);
+			old_space->area_remove_from_monitor_query_list(&monitor_query_list);
 		}
 		if (moved_list.in_list()) {
-			get_space()->area_remove_from_moved_list(&moved_list);
+			old_space->area_remove_from_moved_list(&moved_list);
 		}
 	}
 
@@ -85,8 +88,8 @@ void GodotArea3D::set_space(GodotSpace3D *p_space) {
 
 	_set_space(p_space);
 
-	if (!moved_list.in_list() && get_space()) {
-		get_space()->area_add_to_moved_list(&moved_list);
+	if (!moved_list.in_list() && p_space) {
+		p_space->area_add_to_moved_list(&moved_list);
 	}
 }
 
@@ -100,8 +103,9 @@ void GodotArea3D::set_monitor_callback(const Callable &p_callback) {
 
 	_shape_changed();
 
-	if (!moved_list.in_list() && get_space()) {
-		get_space()->area_add_to_moved_list(&moved_list);
+	GodotSpace3D *cur_space = get_space();
+	if (!moved_list.in_list() && cur_space) {
+		cur_space->area_add_to_moved_list(&moved_list);
 	}
 }
 
@@ -115,8 +119,9 @@ void GodotArea3D::set_area_monitor_callback(const Callable &p_callback) {
 
 	_shape_changed();
 
-	if (!moved_list.in_list() && get_space()) {
-		get_space()->area_add_to_moved_list(&moved_list);
+	GodotSpace3D *cur_space = get_space();
+	if (!moved_list.in_list() && cur_space) {
+		cur_space->area_add_to_moved_list(&moved_list);
 	}
 }
 
@@ -215,10 +220,11 @@ Variant GodotArea3D::get_param(PS3DE::AreaParameter p_param) const {
 }
 
 void GodotArea3D::_queue_monitor_update() {
-	ERR_FAIL_NULL(get_space());
+	GodotSpace3D *cur_space = get_space();
+	ERR_FAIL_NULL(cur_space);
 
 	if (!monitor_query_list.in_list()) {
-		get_space()->area_add_to_monitor_query_list(&monitor_query_list);
+		cur_space->area_add_to_monitor_query_list(&monitor_query_list);
 	}
 }
 
@@ -236,10 +242,7 @@ void GodotArea3D::call_queries() {
 	if (!monitor_callback.is_null() && !monitored_bodies.is_empty()) {
 		if (monitor_callback.is_valid()) {
 			Variant res[5];
-			Variant *resptr[5];
-			for (int i = 0; i < 5; i++) {
-				resptr[i] = &res[i];
-			}
+			const Variant *resptr[5] = { &res[0], &res[1], &res[2], &res[3], &res[4] };
 
 			for (HashMap<BodyKey, BodyState, BodyKey>::Iterator E = monitored_bodies.begin(); E;) {
 				if (E->value.state == 0) { // Nothing happened
@@ -263,10 +266,10 @@ void GodotArea3D::call_queries() {
 
 				Callable::CallError ce;
 				Variant ret;
-				monitor_callback.callp((const Variant **)resptr, 5, ret, ce);
+				monitor_callback.callp(resptr, 5, ret, ce);
 
 				if (ce.error != Callable::CallError::CALL_OK) {
-					ERR_PRINT_ONCE("Error calling monitor callback method " + Variant::get_callable_error_text(monitor_callback, (const Variant **)resptr, 5, ce));
+					ERR_PRINT_ONCE("Error calling monitor callback method " + Variant::get_callable_error_text(monitor_callback, resptr, 5, ce));
 				}
 			}
 		} else {
@@ -278,10 +281,7 @@ void GodotArea3D::call_queries() {
 	if (!area_monitor_callback.is_null() && !monitored_areas.is_empty()) {
 		if (area_monitor_callback.is_valid()) {
 			Variant res[5];
-			Variant *resptr[5];
-			for (int i = 0; i < 5; i++) {
-				resptr[i] = &res[i];
-			}
+			const Variant *resptr[5] = { &res[0], &res[1], &res[2], &res[3], &res[4] };
 
 			for (HashMap<BodyKey, BodyState, BodyKey>::Iterator E = monitored_areas.begin(); E;) {
 				if (E->value.state == 0) { // Nothing happened
@@ -305,10 +305,10 @@ void GodotArea3D::call_queries() {
 
 				Callable::CallError ce;
 				Variant ret;
-				area_monitor_callback.callp((const Variant **)resptr, 5, ret, ce);
+				area_monitor_callback.callp(resptr, 5, ret, ce);
 
 				if (ce.error != Callable::CallError::CALL_OK) {
-					ERR_PRINT_ONCE("Error calling area monitor callback method " + Variant::get_callable_error_text(area_monitor_callback, (const Variant **)resptr, 5, ce));
+					ERR_PRINT_ONCE("Error calling area monitor callback method " + Variant::get_callable_error_text(area_monitor_callback, resptr, 5, ce));
 				}
 			}
 		} else {
@@ -321,12 +321,16 @@ void GodotArea3D::call_queries() {
 void GodotArea3D::compute_gravity(const Vector3 &p_position, Vector3 &r_gravity) const {
 	if (is_gravity_point()) {
 		const real_t gr_unit_dist = get_gravity_point_unit_distance();
-		Vector3 v = get_transform().xform(get_gravity_vector()) - p_position;
+		const Vector3 v = get_transform().xform(get_gravity_vector()) - p_position;
 		if (gr_unit_dist > 0) {
 			const real_t v_length_sq = v.length_squared();
 			if (v_length_sq > 0) {
 				const real_t gravity_strength = get_gravity() * gr_unit_dist * gr_unit_dist / v_length_sq;
-				r_gravity = v.normalized() * gravity_strength;
+				if (likely(Math::is_finite(v_length_sq))) {
+					r_gravity = (v / Math::sqrt(v_length_sq)) * gravity_strength;
+				} else {
+					r_gravity = v.normalized() * gravity_strength;
+				}
 			} else {
 				r_gravity = Vector3();
 			}

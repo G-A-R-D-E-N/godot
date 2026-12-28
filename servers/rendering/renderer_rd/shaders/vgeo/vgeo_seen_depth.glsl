@@ -33,14 +33,23 @@ void main() {
 		seen.ticket = uvec4(params.ticket, 0u, 0u, 0u);
 	}
 	vec2 range = texelFetch(depth_ranges, cell, params.mip).xy;
+	if (range.x <= 0.0 && range.y <= 0.0) {
+		seen.cells[cell.y * params.cells.x + cell.x] = vec2(1e30);
+		return;
+	}
 	vec2 low_pixel = vec2(cell << params.mip);
 	vec2 high_pixel = mix(vec2((cell + ivec2(1)) << params.mip), params.size, equal(cell, params.cells - ivec2(1)));
 	vec2 a = (low_pixel - params.ray_offset) * params.ray_scale;
 	vec2 b = (high_pixel - params.ray_offset) * params.ray_scale;
-	vec2 widest = max(abs(a), abs(b));
-	vec2 narrowest = mix(min(abs(a), abs(b)), vec2(0.0), lessThan(a * b, vec2(0.0)));
-	vec2 ahead = vec2(params.depth_scale) / max(range.yx + vec2(params.depth_offset), vec2(1e-30));
-	float farthest = range.y > 0.0 ? ahead.x * length(vec3(widest, 1.0)) : 1e30;
-	float nearest = range.x > 0.0 ? ahead.y * length(vec3(narrowest, 1.0)) : 1e30;
+	float farthest = 1e30;
+	if (range.y > 0.0) {
+		vec2 widest = max(abs(a), abs(b));
+		farthest = (params.depth_scale / max(range.y + params.depth_offset, 1e-30)) * sqrt(dot(widest, widest) + 1.0);
+	}
+	float nearest = 1e30;
+	if (range.x > 0.0) {
+		vec2 narrowest = mix(min(abs(a), abs(b)), vec2(0.0), lessThan(a * b, vec2(0.0)));
+		nearest = (params.depth_scale / max(range.x + params.depth_offset, 1e-30)) * sqrt(dot(narrowest, narrowest) + 1.0);
+	}
 	seen.cells[cell.y * params.cells.x + cell.x] = vec2(farthest, nearest);
 }

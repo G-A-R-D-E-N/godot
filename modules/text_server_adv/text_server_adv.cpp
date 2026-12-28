@@ -787,8 +787,8 @@ void TextServerAdvanced::_insert_feature_sets() {
 }
 
 int64_t TextServerAdvanced::_name_to_tag(const String &p_name) const {
-	if (feature_sets.has(p_name)) {
-		return feature_sets[p_name];
+	if (const int32_t *tag = feature_sets.getptr(p_name)) {
+		return *tag;
 	}
 
 	// No readable name, use tag string.
@@ -796,22 +796,22 @@ int64_t TextServerAdvanced::_name_to_tag(const String &p_name) const {
 }
 
 Variant::Type TextServerAdvanced::_get_tag_type(int64_t p_tag) const {
-	if (feature_sets_inv.has(p_tag)) {
-		return feature_sets_inv[p_tag].vtype;
+	if (const FeatureInfo *info = feature_sets_inv.getptr(p_tag)) {
+		return info->vtype;
 	}
 	return Variant::Type::INT;
 }
 
 bool TextServerAdvanced::_get_tag_hidden(int64_t p_tag) const {
-	if (feature_sets_inv.has(p_tag)) {
-		return feature_sets_inv[p_tag].hidden;
+	if (const FeatureInfo *info = feature_sets_inv.getptr(p_tag)) {
+		return info->hidden;
 	}
 	return false;
 }
 
 String TextServerAdvanced::_tag_to_name(int64_t p_tag) const {
-	if (feature_sets_inv.has(p_tag)) {
-		return feature_sets_inv[p_tag].name;
+	if (const FeatureInfo *info = feature_sets_inv.getptr(p_tag)) {
+		return info->name;
 	}
 
 	// No readable name, use tag string.
@@ -4007,17 +4007,17 @@ Vector2 TextServerAdvanced::_font_get_kerning(const RID &p_font_rid, int64_t p_s
 
 	const HashMap<Vector2i, Vector2> &kern = ffsd->kerning_map;
 
-	if (kern.has(p_glyph_pair)) {
+	if (const Vector2 *kv = kern.getptr(p_glyph_pair)) {
 		if (fd->msdf) {
-			return kern[p_glyph_pair] * (double)p_size / (double)fd->msdf_source_size;
+			return (*kv) * (double)p_size / (double)fd->msdf_source_size;
 		} else if (fd->fixed_size > 0 && fd->fixed_size_scale_mode != FIXED_SIZE_SCALE_DISABLE && size.x != p_size * 64) {
 			if (fd->fixed_size_scale_mode == FIXED_SIZE_SCALE_ENABLED) {
-				return kern[p_glyph_pair] * (double)p_size / (double)fd->fixed_size;
+				return (*kv) * (double)p_size / (double)fd->fixed_size;
 			} else {
-				return kern[p_glyph_pair] * Math::round((double)p_size / (double)fd->fixed_size);
+				return (*kv) * Math::round((double)p_size / (double)fd->fixed_size);
 			}
 		} else {
-			return kern[p_glyph_pair];
+			return *kv;
 		}
 	} else {
 #ifdef MODULE_FREETYPE_ENABLED
@@ -4089,8 +4089,8 @@ int64_t TextServerAdvanced::_font_get_char_from_glyph_index(const RID &p_font_ri
 		}
 	}
 
-	if (ffsd->inv_glyph_map.has(p_glyph_index)) {
-		return ffsd->inv_glyph_map[p_glyph_index];
+	if (const int64_t *ch = ffsd->inv_glyph_map.getptr(p_glyph_index)) {
+		return *ch;
 	} else {
 		return 0;
 	}
@@ -4545,11 +4545,11 @@ bool TextServerAdvanced::_font_is_language_supported(const RID &p_font_rid, cons
 	ERR_FAIL_NULL_V(fd, false);
 
 	MutexLock lock(fd->mutex);
-	if (fd->language_support_overrides.has(p_language)) {
-		return fd->language_support_overrides[p_language];
+	if (const bool *supported = fd->language_support_overrides.getptr(p_language)) {
+		return *supported;
 	} else {
-		if (fd->language_support_overrides.has("*")) {
-			return fd->language_support_overrides["*"];
+		if (const bool *wildcard = fd->language_support_overrides.getptr("*")) {
+			return *wildcard;
 		}
 		return true;
 	}
@@ -4596,11 +4596,11 @@ bool TextServerAdvanced::_font_is_script_supported(const RID &p_font_rid, const 
 	ERR_FAIL_NULL_V(fd, false);
 
 	MutexLock lock(fd->mutex);
-	if (fd->script_support_overrides.has(p_script)) {
-		return fd->script_support_overrides[p_script];
+	if (const bool *supported = fd->script_support_overrides.getptr(p_script)) {
+		return *supported;
 	} else {
-		if (fd->script_support_overrides.has("*")) {
-			return fd->script_support_overrides["*"];
+		if (const bool *wildcard = fd->script_support_overrides.getptr("*")) {
+			return *wildcard;
 		}
 		Vector2i size = _get_size(fd, 16);
 		FontForSizeAdvanced *ffsd = nullptr;
@@ -6064,17 +6064,17 @@ RID TextServerAdvanced::_find_sys_font_for_text(const RID &p_fdef, const String 
 	BitField<FontStyle> font_style = _font_get_style(p_fdef);
 	int font_weight = _font_get_weight(p_fdef);
 	int font_stretch = _font_get_stretch(p_fdef);
-	Dictionary dvar = _font_get_variation_coordinates(p_fdef);
+	const Dictionary dvar = _font_get_variation_coordinates(p_fdef);
 	static int64_t wgth_tag = _name_to_tag("weight");
 	static int64_t wdth_tag = _name_to_tag("width");
 	static int64_t ital_tag = _name_to_tag("italic");
-	if (dvar.has(wgth_tag)) {
-		font_weight = dvar[wgth_tag].operator int();
+	if (const Variant *v = dvar.getptr(wgth_tag)) {
+		font_weight = v->operator int();
 	}
-	if (dvar.has(wdth_tag)) {
-		font_stretch = dvar[wdth_tag].operator int();
+	if (const Variant *v = dvar.getptr(wdth_tag)) {
+		font_stretch = v->operator int();
 	}
-	if (dvar.has(ital_tag) && dvar[ital_tag].operator int() == 1) {
+	if (const Variant *v = dvar.getptr(ital_tag); v && v->operator int() == 1) {
 		font_style.set_flag(TextServer::FONT_ITALIC);
 	}
 	if (p_script_code == "Zsye") {
@@ -6091,8 +6091,9 @@ RID TextServerAdvanced::_find_sys_font_for_text(const RID &p_fdef, const String 
 	PackedStringArray fallback_font_name = OS::get_singleton()->get_system_font_path_for_text(font_name, p_text, locale, p_script_code, font_weight, font_stretch, font_style & TextServer::FONT_ITALIC);
 	for (const String &E : fallback_font_name) {
 		SystemFontKey key = SystemFontKey(E, font_style & TextServer::FONT_ITALIC, font_weight, font_stretch, p_fdef, this);
-		if (system_fonts.has(key)) {
-			const SystemFontCache &sysf_cache = system_fonts[key];
+		const SystemFontCache *sysf_cache_ptr = system_fonts.getptr(key);
+		if (sysf_cache_ptr) {
+			const SystemFontCache &sysf_cache = *sysf_cache_ptr;
 			int best_score = 0;
 			int best_match = -1;
 			for (int face_idx = 0; face_idx < sysf_cache.var.size(); face_idx++) {
@@ -6121,19 +6122,19 @@ RID TextServerAdvanced::_find_sys_font_for_text(const RID &p_fdef, const String 
 			}
 		}
 		if (!f.is_valid()) {
-			if (system_fonts.has(key)) {
-				const SystemFontCache &sysf_cache = system_fonts[key];
-				if (sysf_cache.max_var == sysf_cache.var.size()) {
+			if (sysf_cache_ptr) {
+				if (sysf_cache_ptr->max_var == sysf_cache_ptr->var.size()) {
 					// All subfonts already tested, skip.
 					continue;
 				}
 			}
 
-			if (!system_font_data.has(E)) {
-				system_font_data[E] = FileAccess::get_file_as_bytes(E);
+			PackedByteArray *font_data_ptr = system_font_data.getptr(E);
+			if (!font_data_ptr) {
+				font_data_ptr = &system_font_data.insert(E, FileAccess::get_file_as_bytes(E))->value;
 			}
 
-			const PackedByteArray &font_data = system_font_data[E];
+			const PackedByteArray &font_data = *font_data_ptr;
 
 			SystemFontCacheRec sysf;
 			sysf.rid = _create_font();
@@ -6703,8 +6704,8 @@ bool TextServerAdvanced::_shaped_text_update_breaks(const RID &p_shaped) {
 			if (is_underscore(c)) {
 				sd_glyphs_new[sd_shift + i].flags |= GRAPHEME_IS_UNDERSCORE;
 			}
-			if (sd->breaks.has(sd_glyphs[i].end)) {
-				if (sd->breaks[sd_glyphs[i].end] && (is_linebreak(c))) {
+			if (const bool *brk = sd->breaks.getptr(sd_glyphs[i].end)) {
+				if (*brk && (is_linebreak(c))) {
 					sd_glyphs_new[sd_shift + i].flags |= GRAPHEME_IS_BREAK_HARD;
 				} else if (is_whitespace(c) || c == 0x00ad) {
 					sd_glyphs_new[sd_shift + i].flags |= GRAPHEME_IS_BREAK_SOFT;
@@ -6930,11 +6931,11 @@ bool TextServerAdvanced::_shaped_text_update_justification_ops(const RID &p_shap
 				if (c == 0x0640 && sd_glyphs[i].start == sd_glyphs[i].end - 1) {
 					sd_glyphs[i].flags |= GRAPHEME_IS_ELONGATION;
 				}
-				if (sd->jstops.has(sd_glyphs[i].start)) {
+				if (const bool *jstop = sd->jstops.getptr(sd_glyphs[i].start)) {
 					if (c == 0xfffc || c == 0x00ad) {
 						continue;
 					}
-					if (sd->jstops[sd_glyphs[i].start]) {
+					if (*jstop) {
 						if (c != 0x0640) {
 							if (sd_glyphs[i].font_rid != RID()) {
 								Glyph gl = _shape_single_glyph(sd, 0x0640, HB_SCRIPT_ARABIC, HB_DIRECTION_RTL, sd->glyphs[i].font_rid, sd->glyphs[i].font_size);
@@ -7839,8 +7840,9 @@ Vector2i TextServerAdvanced::_shaped_text_get_object_range(const RID &p_shaped, 
 	ERR_FAIL_NULL_V(sd, Vector2i());
 
 	MutexLock lock(sd->mutex);
-	ERR_FAIL_COND_V(!sd->objects.has(p_key), Vector2i());
-	return Vector2i(sd->objects[p_key].start, sd->objects[p_key].end);
+	const ShapedTextDataAdvanced::EmbeddedObject *obj = sd->objects.getptr(p_key);
+	ERR_FAIL_NULL_V(obj, Vector2i());
+	return Vector2i(obj->start, obj->end);
 }
 
 int64_t TextServerAdvanced::_shaped_text_get_object_glyph(const RID &p_shaped, const Variant &p_key) const {

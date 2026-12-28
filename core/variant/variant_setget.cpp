@@ -159,7 +159,8 @@ void unregister_named_setters_getters() {
 bool Variant::has_member(Variant::Type p_type, const StringName &p_member) {
 	ERR_FAIL_INDEX_V(p_type, Variant::VARIANT_MAX, false);
 
-	for (const StringName &member : variant_setters_getters_names[p_type]) {
+	const LocalVector<StringName> &names = variant_setters_getters_names[p_type];
+	for (const StringName &member : names) {
 		if (member == p_member) {
 			return true;
 		}
@@ -170,8 +171,11 @@ bool Variant::has_member(Variant::Type p_type, const StringName &p_member) {
 Variant::Type Variant::get_member_type(Variant::Type p_type, const StringName &p_member) {
 	ERR_FAIL_INDEX_V(p_type, Variant::VARIANT_MAX, Variant::VARIANT_MAX);
 
-	for (uint32_t i = 0; i < variant_setters_getters_names[p_type].size(); i++) {
-		if (variant_setters_getters_names[p_type][i] == p_member) {
+	const LocalVector<StringName> &names = variant_setters_getters_names[p_type];
+	const uint32_t s = names.size();
+	const StringName *names_ptr = names.ptr();
+	for (uint32_t i = 0; i < s; i++) {
+		if (names_ptr[i] == p_member) {
 			return variant_setters_getters[p_type][i].member_type;
 		}
 	}
@@ -193,8 +197,11 @@ int Variant::get_member_count(Type p_type) {
 Variant::ValidatedSetter Variant::get_member_validated_setter(Variant::Type p_type, const StringName &p_member) {
 	ERR_FAIL_INDEX_V(p_type, Variant::VARIANT_MAX, nullptr);
 
-	for (uint32_t i = 0; i < variant_setters_getters_names[p_type].size(); i++) {
-		if (variant_setters_getters_names[p_type][i] == p_member) {
+	const LocalVector<StringName> &names = variant_setters_getters_names[p_type];
+	const uint32_t s = names.size();
+	const StringName *names_ptr = names.ptr();
+	for (uint32_t i = 0; i < s; i++) {
+		if (names_ptr[i] == p_member) {
 			return variant_setters_getters[p_type][i].validated_setter;
 		}
 	}
@@ -204,8 +211,11 @@ Variant::ValidatedSetter Variant::get_member_validated_setter(Variant::Type p_ty
 Variant::ValidatedGetter Variant::get_member_validated_getter(Variant::Type p_type, const StringName &p_member) {
 	ERR_FAIL_INDEX_V(p_type, Variant::VARIANT_MAX, nullptr);
 
-	for (uint32_t i = 0; i < variant_setters_getters_names[p_type].size(); i++) {
-		if (variant_setters_getters_names[p_type][i] == p_member) {
+	const LocalVector<StringName> &names = variant_setters_getters_names[p_type];
+	const uint32_t s = names.size();
+	const StringName *names_ptr = names.ptr();
+	for (uint32_t i = 0; i < s; i++) {
+		if (names_ptr[i] == p_member) {
 			return variant_setters_getters[p_type][i].validated_getter;
 		}
 	}
@@ -216,8 +226,11 @@ Variant::ValidatedGetter Variant::get_member_validated_getter(Variant::Type p_ty
 Variant::PTRSetter Variant::get_member_ptr_setter(Variant::Type p_type, const StringName &p_member) {
 	ERR_FAIL_INDEX_V(p_type, Variant::VARIANT_MAX, nullptr);
 
-	for (uint32_t i = 0; i < variant_setters_getters_names[p_type].size(); i++) {
-		if (variant_setters_getters_names[p_type][i] == p_member) {
+	const LocalVector<StringName> &names = variant_setters_getters_names[p_type];
+	const uint32_t s = names.size();
+	const StringName *names_ptr = names.ptr();
+	for (uint32_t i = 0; i < s; i++) {
+		if (names_ptr[i] == p_member) {
 			return variant_setters_getters[p_type][i].ptr_setter;
 		}
 	}
@@ -228,8 +241,11 @@ Variant::PTRSetter Variant::get_member_ptr_setter(Variant::Type p_type, const St
 Variant::PTRGetter Variant::get_member_ptr_getter(Variant::Type p_type, const StringName &p_member) {
 	ERR_FAIL_INDEX_V(p_type, Variant::VARIANT_MAX, nullptr);
 
-	for (uint32_t i = 0; i < variant_setters_getters_names[p_type].size(); i++) {
-		if (variant_setters_getters_names[p_type][i] == p_member) {
+	const LocalVector<StringName> &names = variant_setters_getters_names[p_type];
+	const uint32_t s = names.size();
+	const StringName *names_ptr = names.ptr();
+	for (uint32_t i = 0; i < s; i++) {
+		if (names_ptr[i] == p_member) {
 			return variant_setters_getters[p_type][i].ptr_getter;
 		}
 	}
@@ -238,10 +254,12 @@ Variant::PTRGetter Variant::get_member_ptr_getter(Variant::Type p_type, const St
 }
 
 void Variant::set_named(const StringName &p_member, const Variant &p_value, bool &r_valid) {
-	uint32_t s = variant_setters_getters[type].size();
+	const LocalVector<StringName> &names = variant_setters_getters_names[type];
+	const uint32_t s = names.size();
 	if (s) {
+		const StringName *names_ptr = names.ptr();
 		for (uint32_t i = 0; i < s; i++) {
-			if (variant_setters_getters_names[type][i] == p_member) {
+			if (names_ptr[i] == p_member) {
 				variant_setters_getters[type][i].setter(this, &p_value, r_valid);
 				return;
 			}
@@ -265,10 +283,12 @@ void Variant::set_named(const StringName &p_member, const Variant &p_value, bool
 }
 
 Variant Variant::get_named(const StringName &p_member, bool &r_valid) const {
-	uint32_t s = variant_setters_getters[type].size();
+	const LocalVector<StringName> &names = variant_setters_getters_names[type];
+	const uint32_t s = names.size();
 	if (s) {
+		const StringName *names_ptr = names.ptr();
 		for (uint32_t i = 0; i < s; i++) {
-			if (variant_setters_getters_names[type][i] == p_member) {
+			if (names_ptr[i] == p_member) {
 				Variant ret;
 				variant_setters_getters[type][i].getter(this, &ret);
 				r_valid = true;
@@ -657,7 +677,8 @@ Variant Variant::get_named(const StringName &p_member, bool &r_valid) const {
 
 struct VariantIndexedSetGet_Array {
 	static void get(const Variant *p_base, int64_t p_index, Variant *r_value, bool *r_oob) {
-		int64_t size = VariantInternalAccessor<Array>::get(p_base).size();
+		const Array &arr = VariantInternalAccessor<Array>::get(p_base);
+		int64_t size = arr.size();
 		if (p_index < 0) {
 			p_index += size;
 		}
@@ -665,7 +686,7 @@ struct VariantIndexedSetGet_Array {
 			*r_oob = true;
 			return;
 		}
-		*r_value = (VariantInternalAccessor<Array>::get(p_base))[p_index];
+		*r_value = arr[p_index];
 		*r_oob = false;
 	}
 	static void ptr_get(const void *p_base, int64_t p_index, void *p_member) {
@@ -678,12 +699,13 @@ struct VariantIndexedSetGet_Array {
 		PtrToArg<Variant>::encode(v[p_index], p_member);
 	}
 	static void set(Variant *r_base, int64_t p_index, const Variant *p_value, bool *r_valid, bool *r_oob) {
-		if (VariantInternalAccessor<Array>::get(r_base).is_read_only()) {
+		Array &arr = VariantInternalAccessor<Array>::get(r_base);
+		if (arr.is_read_only()) {
 			*r_valid = false;
 			*r_oob = true;
 			return;
 		}
-		int64_t size = VariantInternalAccessor<Array>::get(r_base).size();
+		int64_t size = arr.size();
 		if (p_index < 0) {
 			p_index += size;
 		}
@@ -692,16 +714,17 @@ struct VariantIndexedSetGet_Array {
 			*r_valid = false;
 			return;
 		}
-		VariantInternalAccessor<Array>::get(r_base).set(p_index, *p_value);
+		arr.set(p_index, *p_value);
 		*r_oob = false;
 		*r_valid = true;
 	}
 	static void validated_set(Variant *r_base, int64_t p_index, const Variant *p_value, bool *r_oob) {
-		if (VariantInternalAccessor<Array>::get(r_base).is_read_only()) {
+		Array &arr = VariantInternalAccessor<Array>::get(r_base);
+		if (arr.is_read_only()) {
 			*r_oob = true;
 			return;
 		}
-		int64_t size = VariantInternalAccessor<Array>::get(r_base).size();
+		int64_t size = arr.size();
 		if (p_index < 0) {
 			p_index += size;
 		}
@@ -709,7 +732,7 @@ struct VariantIndexedSetGet_Array {
 			*r_oob = true;
 			return;
 		}
-		VariantInternalAccessor<Array>::get(r_base).set(p_index, *p_value);
+		arr.set(p_index, *p_value);
 		*r_oob = false;
 	}
 	static void ptr_set(void *r_base, int64_t p_index, const void *p_member) {
@@ -744,12 +767,14 @@ struct VariantIndexedSetGet_Dictionary {
 		PtrToArg<Variant>::encode(*ptr, p_member);
 	}
 	static void set(Variant *r_base, int64_t p_index, const Variant *p_value, bool *r_valid, bool *r_oob) {
-		*r_valid = VariantInternalAccessor<Dictionary>::get(r_base).set(p_index, *p_value);
-		*r_oob = VariantInternalAccessor<Dictionary>::get(r_base).is_read_only();
+		Dictionary &dict = VariantInternalAccessor<Dictionary>::get(r_base);
+		*r_valid = dict.set(p_index, *p_value);
+		*r_oob = dict.is_read_only();
 	}
 	static void validated_set(Variant *r_base, int64_t p_index, const Variant *p_value, bool *r_oob) {
-		VariantInternalAccessor<Dictionary>::get(r_base).set(p_index, *p_value);
-		*r_oob = VariantInternalAccessor<Dictionary>::get(r_base).is_read_only();
+		Dictionary &dict = VariantInternalAccessor<Dictionary>::get(r_base);
+		dict.set(p_index, *p_value);
+		*r_oob = dict.is_read_only();
 	}
 	static void ptr_set(void *r_base, int64_t p_index, const void *p_member) {
 		Dictionary &v = *reinterpret_cast<Dictionary *>(r_base);

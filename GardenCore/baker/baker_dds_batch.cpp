@@ -409,13 +409,13 @@ void run_dds_pack_phase(std::vector<DdsBatchItem> &r_items, const Vector<BakeJob
 	}
 }
 
-Dictionary build_dds_item_result(DdsBatchItem &r_item, GpakWriter *p_writer) {
+Dictionary build_dds_item_result(DdsBatchItem &r_item, GpakWriter *p_writer, uint64_t p_expected_session_id) {
 	if (r_item.ok && p_writer != nullptr) {
 		if (r_item.virtual_path.is_empty()) {
 			r_item.ok = false;
 			r_item.error = "empty virtual_path with GpakWriter";
 		} else {
-			const Error add_err = p_writer->add_bytes(r_item.virtual_path, r_item.stex_bytes, GpakWriter::COMPRESSION_RAW);
+			const Error add_err = p_writer->add_bytes_for_session(r_item.virtual_path, r_item.stex_bytes, GpakWriter::COMPRESSION_RAW, p_expected_session_id);
 			if (add_err != OK) {
 				r_item.ok = false;
 				r_item.error = vformat("gpak add_bytes failed (%d)", static_cast<int>(add_err));
@@ -451,6 +451,8 @@ Array execute_dds_stex_batch(
 		return out;
 	}
 
+	const uint64_t expected_session_id = p_writer.is_valid() ? p_writer->get_session_id() : 0;
+
 	std::vector<DdsBatchItem> items;
 	parse_dds_batch_specs(p_specs, items);
 	run_dds_prep_phase(items);
@@ -462,7 +464,7 @@ Array execute_dds_stex_batch(
 	GpakWriter *writer_ptr = p_writer.is_valid() ? p_writer.ptr() : nullptr;
 	out.resize(count);
 	for (int i = 0; i < count; i++) {
-		out[i] = build_dds_item_result(items[static_cast<size_t>(i)], writer_ptr);
+		out[i] = build_dds_item_result(items[static_cast<size_t>(i)], writer_ptr, expected_session_id);
 	}
 	return out;
 }

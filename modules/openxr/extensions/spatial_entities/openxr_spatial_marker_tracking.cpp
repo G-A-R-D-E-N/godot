@@ -707,13 +707,12 @@ void OpenXRSpatialMarkerTrackingCapability::stop_built_in_tracking(bool p_clear_
 		OpenXRSpatialEntityExtension *se_extension = OpenXRSpatialEntityExtension::get_singleton();
 		ERR_FAIL_NULL(se_extension);
 
-		if (p_clear_trackers && marker_trackers.has(spatial_context)) {
+		if (HashMap<XrSpatialEntityIdEXT, Ref<OpenXRMarkerTracker>> *markers = p_clear_trackers ? marker_trackers.getptr(spatial_context) : nullptr) {
 			XRServer *xr_server = XRServer::get_singleton();
 			ERR_FAIL_NULL(xr_server);
 
 			// Free and unregister our markers
-			HashMap<XrSpatialEntityIdEXT, Ref<OpenXRMarkerTracker>> &markers = marker_trackers[spatial_context];
-			for (const KeyValue<XrSpatialEntityIdEXT, Ref<OpenXRMarkerTracker>> &marker : markers) {
+			for (const KeyValue<XrSpatialEntityIdEXT, Ref<OpenXRMarkerTracker>> &marker : *markers) {
 				xr_server->remove_tracker(marker.value);
 			}
 			marker_trackers.erase(spatial_context);
@@ -858,8 +857,8 @@ void OpenXRSpatialMarkerTrackingCapability::_process_snapshot(RID p_snapshot, RI
 			if (entity_state == XR_SPATIAL_ENTITY_TRACKING_STATE_STOPPED_EXT) {
 				// We should only get this status on update queries.
 				// We'll remove the marker.
-				if (markers.has(entity_id)) {
-					Ref<OpenXRMarkerTracker> marker_tracker = markers[entity_id];
+				if (Ref<OpenXRMarkerTracker> *marker_ptr = markers.getptr(entity_id)) {
+					Ref<OpenXRMarkerTracker> marker_tracker = *marker_ptr;
 
 					marker_tracker->invalidate_pose(SNAME("default"));
 					marker_tracker->set_spatial_tracking_state(XR_SPATIAL_ENTITY_TRACKING_STATE_STOPPED_EXT);
@@ -875,15 +874,15 @@ void OpenXRSpatialMarkerTrackingCapability::_process_snapshot(RID p_snapshot, RI
 				bool add_to_xr_server = false;
 				Ref<OpenXRMarkerTracker> marker_tracker;
 
-				if (markers.has(entity_id)) {
+				if (Ref<OpenXRMarkerTracker> *marker_ptr = markers.getptr(entity_id)) {
 					// We know about this one already.
-					marker_tracker = markers[entity_id];
+					marker_tracker = *marker_ptr;
 				} else {
 					// Create a new anchor.
 					marker_tracker.instantiate();
 					marker_tracker->set_spatial_context(p_spatial_context);
 					marker_tracker->set_entity(se_extension->make_spatial_entity(se_extension->get_spatial_snapshot_context(p_snapshot), entity_id));
-					markers[entity_id] = marker_tracker;
+					markers.insert(entity_id, marker_tracker);
 
 					add_to_xr_server = true;
 				}
@@ -928,8 +927,8 @@ void OpenXRSpatialMarkerTrackingCapability::_process_snapshot(RID p_snapshot, RI
 		if (p_is_discovery) {
 			// Remove any markers that are no longer there...
 			for (const XrSpatialEntityIdEXT &entity_id : current_markers) {
-				if (markers.has(entity_id)) {
-					Ref<OpenXRMarkerTracker> marker_tracker = markers[entity_id];
+				if (Ref<OpenXRMarkerTracker> *marker_ptr = markers.getptr(entity_id)) {
+					Ref<OpenXRMarkerTracker> marker_tracker = *marker_ptr;
 
 					// Just in case there are still references out there to this marker,
 					// reset some stuff.

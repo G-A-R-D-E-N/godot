@@ -42,7 +42,7 @@ internal static class DisposeFailure
 {
     private static readonly ManualResetEventSlim Recovered = new();
     private static RefCounted? held;
-    private static WeakReference<GodotObject>? tracked;
+    private static TrackerEntry? tracked;
     private static IntPtr target;
     private static string label = "";
     private static bool finalizerDriven;
@@ -80,7 +80,7 @@ internal static class DisposeFailure
     private static void FailFirstDisposal()
     {
         held = new FailingResource();
-        tracked = DisposeShim.Tracked(held);
+        tracked = new TrackerEntry(held);
         target = held.NativeInstance;
         pendingThrow = 1;
         try
@@ -92,7 +92,7 @@ internal static class DisposeFailure
         {
         }
         if (held.NativeInstance == IntPtr.Zero) Fail("native pointer was released although disposal failed.");
-        if (!DisposeShim.Instances().ContainsKey(tracked)) Fail("tracker entry was removed although disposal failed.");
+        if (!tracked.IsPresent) Fail("tracker entry was removed although disposal failed.");
         if (Volatile.Read(ref nativeCalls) != 0) Fail("native dispose ran although disposal failed.");
         try
         {
@@ -125,7 +125,7 @@ internal static class DisposeFailure
     private static void FailReentrantDisposal()
     {
         held = new ReentrantFailingResource();
-        tracked = DisposeShim.Tracked(held);
+        tracked = new TrackerEntry(held);
         target = held.NativeInstance;
         pendingThrow = 1;
         try
@@ -137,7 +137,7 @@ internal static class DisposeFailure
         {
         }
         if (held.NativeInstance == IntPtr.Zero) Fail("native pointer was released although disposal failed.");
-        if (!DisposeShim.Instances().ContainsKey(tracked)) Fail("tracker entry was removed although disposal failed.");
+        if (!tracked.IsPresent) Fail("tracker entry was removed although disposal failed.");
         if (Volatile.Read(ref nativeCalls) != 0) Fail("native dispose ran although disposal failed.");
     }
 
@@ -158,7 +158,7 @@ internal static class DisposeFailure
     {
         if (resource.NativeInstance != IntPtr.Zero) Fail("native pointer remained after disposal.");
         if (Volatile.Read(ref nativeCalls) != 1) Fail($"native dispose count was {nativeCalls}.");
-        if (DisposeShim.Instances().ContainsKey(tracked!)) Fail("tracker entry remained after disposal.");
+        if (tracked!.IsPresent) Fail("tracker entry remained after disposal.");
         Pass(
             "failed pre-base disposal left the object live; the later "
             + (finalizerDriven ? "finalizer" : "shutdown")
@@ -173,7 +173,7 @@ internal static class DisposeFailure
     {
         Arm("owner-api", false);
         owner = new OwnerApiResource();
-        tracked = DisposeShim.Tracked(owner);
+        tracked = new TrackerEntry(owner);
         target = owner.NativeInstance;
         owner.Dispose();
     }
@@ -217,7 +217,7 @@ internal static class DisposeFailure
         }
         if (resource.NativeInstance != IntPtr.Zero) Fail("native pointer remained after disposal.");
         if (Volatile.Read(ref nativeCalls) != 1) Fail($"native dispose count was {nativeCalls}.");
-        if (DisposeShim.Instances().ContainsKey(tracked!)) Fail("tracker entry remained after disposal.");
+        if (tracked!.IsPresent) Fail("tracker entry remained after disposal.");
         Pass(
             "the owner used the object before base disposal, a competing thread was refused, and cleanup made one "
             + "native dispose and one tracker removal."

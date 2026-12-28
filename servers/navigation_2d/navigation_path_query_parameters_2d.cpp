@@ -106,33 +106,47 @@ real_t NavigationPathQueryParameters2D::get_simplify_epsilon() const {
 }
 
 void NavigationPathQueryParameters2D::set_included_regions(const TypedArray<RID> &p_regions) {
-	_included_regions.resize(p_regions.size());
-	for (uint32_t i = 0; i < _included_regions.size(); i++) {
-		_included_regions[i] = p_regions[i];
+	const uint32_t count = p_regions.size();
+	_included_regions.resize(count);
+	RID *dst = _included_regions.ptr();
+	for (uint32_t i = 0; i < count; i++) {
+		dst[i] = p_regions[i];
 	}
 }
 
 TypedArray<RID> NavigationPathQueryParameters2D::get_included_regions() const {
 	TypedArray<RID> r_regions;
-	r_regions.resize(_included_regions.size());
-	for (uint32_t i = 0; i < _included_regions.size(); i++) {
-		r_regions[i] = _included_regions[i];
+	const uint32_t count = _included_regions.size();
+	if (count == 0) {
+		return r_regions;
+	}
+	ERR_FAIL_COND_V(r_regions.resize(count) != OK, TypedArray<RID>());
+	const RID *src = _included_regions.ptr();
+	for (uint32_t i = 0; i < count; i++) {
+		r_regions[i] = src[i];
 	}
 	return r_regions;
 }
 
 void NavigationPathQueryParameters2D::set_excluded_regions(const TypedArray<RID> &p_regions) {
-	_excluded_regions.resize(p_regions.size());
-	for (uint32_t i = 0; i < _excluded_regions.size(); i++) {
-		_excluded_regions[i] = p_regions[i];
+	const uint32_t count = p_regions.size();
+	_excluded_regions.resize(count);
+	RID *dst = _excluded_regions.ptr();
+	for (uint32_t i = 0; i < count; i++) {
+		dst[i] = p_regions[i];
 	}
 }
 
 TypedArray<RID> NavigationPathQueryParameters2D::get_excluded_regions() const {
 	TypedArray<RID> r_regions;
-	r_regions.resize(_excluded_regions.size());
-	for (uint32_t i = 0; i < _excluded_regions.size(); i++) {
-		r_regions[i] = _excluded_regions[i];
+	const uint32_t count = _excluded_regions.size();
+	if (count == 0) {
+		return r_regions;
+	}
+	ERR_FAIL_COND_V(r_regions.resize(count) != OK, TypedArray<RID>());
+	const RID *src = _excluded_regions.ptr();
+	for (uint32_t i = 0; i < count; i++) {
+		r_regions[i] = src[i];
 	}
 	return r_regions;
 }

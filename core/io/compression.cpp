@@ -193,7 +193,10 @@ int64_t Compression::decompress(uint8_t *p_dst, int64_t p_dst_max_size, const ui
 
 			if (p_dst_max_size < 16) {
 				uint8_t dst[16];
-				fastlz_decompress(p_src, p_src_size, dst, 16);
+				const int decoded = fastlz_decompress(p_src, p_src_size, dst, 16);
+				if (decoded != 16) {
+					return -1;
+				}
 				memcpy(p_dst, dst, p_dst_max_size);
 				ret_size = p_dst_max_size;
 			} else {
@@ -231,6 +234,7 @@ int64_t Compression::decompress(uint8_t *p_dst, int64_t p_dst_max_size, const ui
 			decompressor_ctx.invalidate(zstd_long_distance_matching, zstd_window_log_size);
 
 			size_t ret = ZSTD_decompressDCtx(decompressor_ctx.zstd_d_ctx, p_dst, p_dst_max_size, p_src, p_src_size);
+			ERR_FAIL_COND_V_MSG(ZSTD_isError(ret), -1, vformat("Zstd decompression error: %s", ZSTD_getErrorName(ret)));
 			return (int64_t)ret;
 		} break;
 	}

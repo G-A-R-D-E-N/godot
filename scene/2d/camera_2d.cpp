@@ -52,18 +52,19 @@ void Camera2D::_update_scroll() {
 
 		Size2 screen_size = _get_camera_screen_size();
 
+		const Point2 half_screen = screen_size * 0.5;
 		Transform2D xform;
 		if (is_physics_interpolated_and_enabled()) {
 			xform = _interpolation_data.xform_prev.interpolate_with(_interpolation_data.xform_curr, Engine::get_singleton()->get_physics_interpolation_fraction());
-			camera_screen_center = xform.affine_inverse().xform(0.5 * screen_size);
+			camera_screen_center = xform.affine_inverse().xform(half_screen);
 		} else {
 			xform = get_camera_transform();
 		}
 
 		viewport->set_canvas_transform(xform);
 
-		Point2 screen_offset = (anchor_mode == ANCHOR_MODE_DRAG_CENTER ? (screen_size * 0.5) : Point2());
-		Point2 adj_screen_pos = camera_screen_center - (screen_size * 0.5);
+		Point2 screen_offset = (anchor_mode == ANCHOR_MODE_DRAG_CENTER ? half_screen : Point2());
+		Point2 adj_screen_pos = camera_screen_center - half_screen;
 
 		// TODO: Remove xform and screen_offset when ParallaxBackground/ParallaxLayer is removed.
 		get_tree()->call_group(group_name, SNAME("_camera_moved"), xform, screen_offset, adj_screen_pos);
@@ -125,34 +126,38 @@ Transform2D Camera2D::get_camera_transform() {
 	ERR_FAIL_COND_V(custom_viewport && !ObjectDB::get_instance(custom_viewport_id), Transform2D());
 
 	Size2 screen_size = _get_camera_screen_size();
+	const Size2 half_screen = screen_size * 0.5;
+	const Size2 scaled_screen = screen_size * zoom_scale;
+	const Point2 base_screen_offset = (anchor_mode == ANCHOR_MODE_DRAG_CENTER ? (scaled_screen * 0.5) : Point2());
+	const bool in_editor = is_part_of_edited_scene();
 
 	Point2 new_camera_pos = get_global_position();
 	Point2 ret_camera_pos;
 
 	if (!first) {
 		if (anchor_mode == ANCHOR_MODE_DRAG_CENTER) {
-			if (drag_horizontal_enabled && !is_part_of_edited_scene() && !drag_horizontal_offset_changed) {
-				camera_pos.x = MIN(camera_pos.x, (new_camera_pos.x + screen_size.x * 0.5 * zoom_scale.x * drag_margin[SIDE_LEFT]));
-				camera_pos.x = MAX(camera_pos.x, (new_camera_pos.x - screen_size.x * 0.5 * zoom_scale.x * drag_margin[SIDE_RIGHT]));
+			if (drag_horizontal_enabled && !in_editor && !drag_horizontal_offset_changed) {
+				camera_pos.x = MIN(camera_pos.x, (new_camera_pos.x + half_screen.x * zoom_scale.x * drag_margin[SIDE_LEFT]));
+				camera_pos.x = MAX(camera_pos.x, (new_camera_pos.x - half_screen.x * zoom_scale.x * drag_margin[SIDE_RIGHT]));
 			} else {
 				if (drag_horizontal_offset < 0) {
-					camera_pos.x = new_camera_pos.x + screen_size.x * 0.5 * drag_margin[SIDE_RIGHT] * drag_horizontal_offset;
+					camera_pos.x = new_camera_pos.x + half_screen.x * drag_margin[SIDE_RIGHT] * drag_horizontal_offset;
 				} else {
-					camera_pos.x = new_camera_pos.x + screen_size.x * 0.5 * drag_margin[SIDE_LEFT] * drag_horizontal_offset;
+					camera_pos.x = new_camera_pos.x + half_screen.x * drag_margin[SIDE_LEFT] * drag_horizontal_offset;
 				}
 
 				drag_horizontal_offset_changed = false;
 			}
 
-			if (drag_vertical_enabled && !is_part_of_edited_scene() && !drag_vertical_offset_changed) {
-				camera_pos.y = MIN(camera_pos.y, (new_camera_pos.y + screen_size.y * 0.5 * zoom_scale.y * drag_margin[SIDE_TOP]));
-				camera_pos.y = MAX(camera_pos.y, (new_camera_pos.y - screen_size.y * 0.5 * zoom_scale.y * drag_margin[SIDE_BOTTOM]));
+			if (drag_vertical_enabled && !in_editor && !drag_vertical_offset_changed) {
+				camera_pos.y = MIN(camera_pos.y, (new_camera_pos.y + half_screen.y * zoom_scale.y * drag_margin[SIDE_TOP]));
+				camera_pos.y = MAX(camera_pos.y, (new_camera_pos.y - half_screen.y * zoom_scale.y * drag_margin[SIDE_BOTTOM]));
 
 			} else {
 				if (drag_vertical_offset < 0) {
-					camera_pos.y = new_camera_pos.y + screen_size.y * 0.5 * drag_margin[SIDE_BOTTOM] * drag_vertical_offset;
+					camera_pos.y = new_camera_pos.y + half_screen.y * drag_margin[SIDE_BOTTOM] * drag_vertical_offset;
 				} else {
-					camera_pos.y = new_camera_pos.y + screen_size.y * 0.5 * drag_margin[SIDE_TOP] * drag_vertical_offset;
+					camera_pos.y = new_camera_pos.y + half_screen.y * drag_margin[SIDE_TOP] * drag_vertical_offset;
 				}
 
 				drag_vertical_offset_changed = false;
@@ -162,8 +167,7 @@ Transform2D Camera2D::get_camera_transform() {
 			camera_pos = new_camera_pos;
 		}
 
-		Point2 screen_offset = (anchor_mode == ANCHOR_MODE_DRAG_CENTER ? (screen_size * 0.5 * zoom_scale) : Point2());
-		Rect2 screen_rect(-screen_offset + camera_pos, screen_size * zoom_scale);
+		Rect2 screen_rect(-base_screen_offset + camera_pos, scaled_screen);
 
 		if (limit_enabled && limit_smoothing_enabled) {
 			// Apply horizontal limiting.
@@ -196,7 +200,7 @@ Transform2D Camera2D::get_camera_transform() {
 		// It may be called MULTIPLE TIMES on certain frames,
 		// therefore smoothing is not currently applied only once per frame / tick,
 		// which will result in some haphazard results.
-		if (position_smoothing_enabled && !is_part_of_edited_scene()) {
+		if (position_smoothing_enabled && !in_editor) {
 			bool physics_process = (process_callback == CAMERA2D_PROCESS_PHYSICS) || is_physics_interpolated_and_enabled();
 			real_t delta = physics_process ? get_physics_process_delta_time() : get_process_delta_time();
 			real_t c = position_smoothing_speed * delta;
@@ -212,10 +216,10 @@ Transform2D Camera2D::get_camera_transform() {
 		first = false;
 	}
 
-	Point2 screen_offset = (anchor_mode == ANCHOR_MODE_DRAG_CENTER ? (screen_size * 0.5 * zoom_scale) : Point2());
+	Point2 screen_offset = base_screen_offset;
 
 	if (!ignore_rotation) {
-		if (rotation_smoothing_enabled && !is_part_of_edited_scene()) {
+		if (rotation_smoothing_enabled && !in_editor) {
 			real_t step = rotation_smoothing_speed * (process_callback == CAMERA2D_PROCESS_PHYSICS ? get_physics_process_delta_time() : get_process_delta_time());
 			camera_angle = Math::lerp_angle(camera_angle, get_global_rotation(), step);
 		} else {
@@ -224,7 +228,7 @@ Transform2D Camera2D::get_camera_transform() {
 		screen_offset = screen_offset.rotated(camera_angle);
 	}
 
-	Rect2 screen_rect(-screen_offset + ret_camera_pos, screen_size * zoom_scale);
+	Rect2 screen_rect(-screen_offset + ret_camera_pos, scaled_screen);
 
 	if (limit_enabled && (!position_smoothing_enabled || !limit_smoothing_enabled)) {
 		Point2 bottom_right_corner = Point2(screen_rect.position + 2.0 * (ret_camera_pos - screen_rect.position));
@@ -264,7 +268,7 @@ Transform2D Camera2D::get_camera_transform() {
 	}
 	xform.set_origin(screen_rect.position);
 
-	camera_screen_center = xform.xform(0.5 * screen_size);
+	camera_screen_center = xform.xform(half_screen);
 
 	return xform.affine_inverse();
 }

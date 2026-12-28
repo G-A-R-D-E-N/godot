@@ -46,6 +46,7 @@
 
 class RenderingContextDriverD3D12 : public RenderingContextDriver {
 	Microsoft::WRL::ComPtr<ID3D12DeviceFactory> device_factory;
+	mutable Mutex dxgi_factory_mutex;
 	Microsoft::WRL::ComPtr<IDXGIFactory2> dxgi_factory;
 	TightLocalVector<Device> driver_devices;
 	bool tearing_supported = false;
@@ -118,7 +119,7 @@ public:
 
 	IDXGIAdapter1 *create_adapter(uint32_t p_adapter_index) const;
 	ID3D12DeviceFactory *device_factory_get() const;
-	IDXGIFactory2 *dxgi_factory_get();
+	Microsoft::WRL::ComPtr<IDXGIFactory2> dxgi_factory_get();
 	bool get_tearing_supported() const;
 	bool use_validation_layers() const;
 

@@ -33,9 +33,10 @@
 #include "core/object/class_db.h"
 
 void Shortcut::set_events(const Array &p_events) {
-	for (int i = 0; i < p_events.size(); i++) {
-		Ref<InputEventShortcut> ies = p_events[i];
-		ERR_FAIL_COND_MSG(ies.is_valid(), "Cannot set a shortcut event to an instance of InputEventShortcut.");
+	const int count = p_events.size();
+	for (int i = 0; i < count; i++) {
+		const Object *obj = p_events[i].get_validated_object();
+		ERR_FAIL_COND_MSG(Object::cast_to<InputEventShortcut>(obj) != nullptr, "Cannot set a shortcut event to an instance of InputEventShortcut.");
 	}
 
 	events = p_events;
@@ -43,10 +44,19 @@ void Shortcut::set_events(const Array &p_events) {
 }
 
 void Shortcut::set_events_list(const List<Ref<InputEvent>> *p_events) {
-	events.clear();
+	if (unlikely(events.is_read_only() || events.is_typed())) {
+		events.clear();
+		for (const Ref<InputEvent> &ie : *p_events) {
+			events.push_back(ie);
+		}
+		return;
+	}
+
+	events.resize(p_events->size());
+	int idx = 0;
 
 	for (const Ref<InputEvent> &ie : *p_events) {
-		events.push_back(ie);
+		events[idx++] = ie;
 	}
 }
 
@@ -55,16 +65,16 @@ Array Shortcut::get_events() const {
 }
 
 bool Shortcut::matches_event(const Ref<InputEvent> &p_event) const {
-	Ref<InputEventShortcut> ies = p_event;
-	if (ies.is_valid()) {
+	if (InputEventShortcut *ies = Object::cast_to<InputEventShortcut>(p_event.ptr())) {
 		if (ies->get_shortcut().ptr() == this) {
 			return true;
 		}
 	}
 
-	for (int i = 0; i < events.size(); i++) {
-		Ref<InputEvent> ie = events[i];
-		bool valid = ie.is_valid() && ie->is_match(p_event);
+	const int count = events.size();
+	for (int i = 0; i < count; i++) {
+		const InputEvent *ie = Object::cast_to<InputEvent>(events[i].get_validated_object());
+		bool valid = ie && ie->is_match(p_event);
 
 		// Stop on first valid event - don't need to check further.
 		if (valid) {
@@ -76,10 +86,11 @@ bool Shortcut::matches_event(const Ref<InputEvent> &p_event) const {
 }
 
 String Shortcut::get_as_text() const {
-	for (int i = 0; i < events.size(); i++) {
-		Ref<InputEvent> ie = events[i];
+	const int count = events.size();
+	for (int i = 0; i < count; i++) {
+		const InputEvent *ie = Object::cast_to<InputEvent>(events[i].get_validated_object());
 		// Return first shortcut which is valid
-		if (ie.is_valid()) {
+		if (ie) {
 			return ie->as_text();
 		}
 	}
@@ -100,9 +111,9 @@ Ref<Shortcut> Shortcut::make_from_action(const StringName &p_action) {
 
 bool Shortcut::has_valid_event() const {
 	// Tests if there is ANY input event which is valid.
-	for (int i = 0; i < events.size(); i++) {
-		Ref<InputEvent> ie = events[i];
-		if (ie.is_valid()) {
+	const int count = events.size();
+	for (int i = 0; i < count; i++) {
+		if (Object::cast_to<InputEvent>(events[i].get_validated_object()) != nullptr) {
 			return true;
 		}
 	}
@@ -123,16 +134,17 @@ void Shortcut::_bind_methods() {
 }
 
 bool Shortcut::is_event_array_equal(const Array &p_event_array1, const Array &p_event_array2) {
-	if (p_event_array1.size() != p_event_array2.size()) {
+	const int count = p_event_array1.size();
+	if (count != p_event_array2.size()) {
 		return false;
 	}
 
 	bool is_same = true;
-	for (int i = 0; i < p_event_array1.size(); i++) {
-		Ref<InputEvent> ie_1 = p_event_array1[i];
+	for (int i = 0; i < count; i++) {
+		const InputEvent *ie_1 = Object::cast_to<InputEvent>(p_event_array1[i].get_validated_object());
 		Ref<InputEvent> ie_2 = p_event_array2[i];
 
-		is_same = ie_1->is_match(ie_2);
+		is_same = ie_1 && ie_1->is_match(ie_2);
 
 		// Break on the first that doesn't match - don't need to check further.
 		if (!is_same) {

@@ -2509,7 +2509,7 @@ void Node::add_to_group(const StringName &p_identifier, bool p_persistent) {
 
 	gd.persistent = p_persistent;
 
-	data.grouped[p_identifier] = gd;
+	data.grouped.insert(p_identifier, gd);
 	if (p_persistent) {
 		_emit_editor_state_changed();
 	}
@@ -3046,9 +3046,11 @@ void Node::remap_node_resources(Node *p_node, Node *p_scene_root, HashMap<Node *
 		if (res->is_built_in()) {
 			// Use nullptr instead of a specific node (current scene root node) to represent the scene,
 			// as the Make Scene Root operation may be executed.
-			if (p_resource_remap[nullptr].has(res)) {
-				p_node->set(E.name, p_resource_remap[nullptr][res]);
-				remap_nested_resources(res, p_resource_remap[nullptr]);
+			if (HashMap<Ref<Resource>, Ref<Resource>> *root_remap = p_resource_remap.getptr(nullptr)) {
+				if (const Ref<Resource> *remapped = root_remap->getptr(res)) {
+					p_node->set(E.name, *remapped);
+					remap_nested_resources(res, *root_remap);
+				}
 			}
 		}
 	}
@@ -3071,8 +3073,8 @@ void Node::remap_nested_resources(Ref<Resource> p_resource, HashMap<Ref<Resource
 		if (v.is_ref_counted()) {
 			Ref<Resource> res = v;
 			if (res.is_valid()) {
-				if (p_resource_remap.has(res)) {
-					p_resource->set(E.name, p_resource_remap[res]);
+				if (const Ref<Resource> *remapped = p_resource_remap.getptr(res)) {
+					p_resource->set(E.name, *remapped);
 					remap_nested_resources(res, p_resource_remap);
 				}
 			}

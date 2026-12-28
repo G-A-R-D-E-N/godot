@@ -52,7 +52,8 @@ void main() {
 	float r2 = dot(normal_accum, normal_accum);
 	float limit = 0.0;
 	if (r2 < 1.0) {
-		limit = min(pow(acos(clamp(sqrt(r2), 0.0, 1.0)) * (1.0 / HALF_PI), params.curve * 0.5), 0.4);
+		float ang = acos(clamp(sqrt(r2), 0.0, 1.0)) * (1.0 / HALF_PI);
+		limit = ang > 0.0 ? min(exp2(log2(ang) * (params.curve * 0.5)), 0.4) : 0.0;
 	}
 
 	imageStore(dest_roughness, pos, vec4(limit));

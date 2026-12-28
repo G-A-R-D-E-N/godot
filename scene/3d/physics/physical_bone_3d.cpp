@@ -958,15 +958,16 @@ void PhysicalBone3D::_fix_joint_offset() {
 }
 
 void PhysicalBone3D::_reload_joint() {
+	PhysicsServer3D *ps = PhysicsServer3D::get_singleton();
 	PhysicalBoneSimulator3D *simulator = get_simulator();
 	if (!simulator || !simulator->get_skeleton()) {
-		PhysicsServer3D::get_singleton()->joint_clear(joint);
+		ps->joint_clear(joint);
 		return;
 	}
 
 	PhysicalBone3D *body_a = simulator->get_physical_bone_parent(bone_id);
 	if (!body_a) {
-		PhysicsServer3D::get_singleton()->joint_clear(joint);
+		ps->joint_clear(joint);
 		return;
 	}
 
@@ -974,76 +975,81 @@ void PhysicalBone3D::_reload_joint() {
 	Transform3D local_a = body_a->get_global_transform().affine_inverse() * joint_transf;
 	local_a.orthonormalize();
 
+	const RID body_a_rid = body_a->get_rid();
+	const RID body_rid = get_rid();
+
 	switch (get_joint_type()) {
 		case JOINT_TYPE_PIN: {
-			PhysicsServer3D::get_singleton()->joint_make_pin(joint, body_a->get_rid(), local_a.origin, get_rid(), joint_offset.origin);
+			ps->joint_make_pin(joint, body_a_rid, local_a.origin, body_rid, joint_offset.origin);
 			const PinJointData *pjd(static_cast<const PinJointData *>(joint_data));
-			PhysicsServer3D::get_singleton()->pin_joint_set_param(joint, PS3DE::PIN_JOINT_BIAS, pjd->bias);
-			PhysicsServer3D::get_singleton()->pin_joint_set_param(joint, PS3DE::PIN_JOINT_DAMPING, pjd->damping);
-			PhysicsServer3D::get_singleton()->pin_joint_set_param(joint, PS3DE::PIN_JOINT_IMPULSE_CLAMP, pjd->impulse_clamp);
+			ps->pin_joint_set_param(joint, PS3DE::PIN_JOINT_BIAS, pjd->bias);
+			ps->pin_joint_set_param(joint, PS3DE::PIN_JOINT_DAMPING, pjd->damping);
+			ps->pin_joint_set_param(joint, PS3DE::PIN_JOINT_IMPULSE_CLAMP, pjd->impulse_clamp);
 
 		} break;
 		case JOINT_TYPE_CONE: {
-			PhysicsServer3D::get_singleton()->joint_make_cone_twist(joint, body_a->get_rid(), local_a, get_rid(), joint_offset);
+			ps->joint_make_cone_twist(joint, body_a_rid, local_a, body_rid, joint_offset);
 			const ConeJointData *cjd(static_cast<const ConeJointData *>(joint_data));
-			PhysicsServer3D::get_singleton()->cone_twist_joint_set_param(joint, PS3DE::CONE_TWIST_JOINT_SWING_SPAN, cjd->swing_span);
-			PhysicsServer3D::get_singleton()->cone_twist_joint_set_param(joint, PS3DE::CONE_TWIST_JOINT_TWIST_SPAN, cjd->twist_span);
-			PhysicsServer3D::get_singleton()->cone_twist_joint_set_param(joint, PS3DE::CONE_TWIST_JOINT_BIAS, cjd->bias);
-			PhysicsServer3D::get_singleton()->cone_twist_joint_set_param(joint, PS3DE::CONE_TWIST_JOINT_SOFTNESS, cjd->softness);
-			PhysicsServer3D::get_singleton()->cone_twist_joint_set_param(joint, PS3DE::CONE_TWIST_JOINT_RELAXATION, cjd->relaxation);
+			ps->cone_twist_joint_set_param(joint, PS3DE::CONE_TWIST_JOINT_SWING_SPAN, cjd->swing_span);
+			ps->cone_twist_joint_set_param(joint, PS3DE::CONE_TWIST_JOINT_TWIST_SPAN, cjd->twist_span);
+			ps->cone_twist_joint_set_param(joint, PS3DE::CONE_TWIST_JOINT_BIAS, cjd->bias);
+			ps->cone_twist_joint_set_param(joint, PS3DE::CONE_TWIST_JOINT_SOFTNESS, cjd->softness);
+			ps->cone_twist_joint_set_param(joint, PS3DE::CONE_TWIST_JOINT_RELAXATION, cjd->relaxation);
 
 		} break;
 		case JOINT_TYPE_HINGE: {
-			PhysicsServer3D::get_singleton()->joint_make_hinge(joint, body_a->get_rid(), local_a, get_rid(), joint_offset);
+			ps->joint_make_hinge(joint, body_a_rid, local_a, body_rid, joint_offset);
 			const HingeJointData *hjd(static_cast<const HingeJointData *>(joint_data));
-			PhysicsServer3D::get_singleton()->hinge_joint_set_flag(joint, PS3DE::HINGE_JOINT_FLAG_USE_LIMIT, hjd->angular_limit_enabled);
-			PhysicsServer3D::get_singleton()->hinge_joint_set_param(joint, PS3DE::HINGE_JOINT_LIMIT_UPPER, hjd->angular_limit_upper);
-			PhysicsServer3D::get_singleton()->hinge_joint_set_param(joint, PS3DE::HINGE_JOINT_LIMIT_LOWER, hjd->angular_limit_lower);
-			PhysicsServer3D::get_singleton()->hinge_joint_set_param(joint, PS3DE::HINGE_JOINT_LIMIT_BIAS, hjd->angular_limit_bias);
-			PhysicsServer3D::get_singleton()->hinge_joint_set_param(joint, PS3DE::HINGE_JOINT_LIMIT_SOFTNESS, hjd->angular_limit_softness);
-			PhysicsServer3D::get_singleton()->hinge_joint_set_param(joint, PS3DE::HINGE_JOINT_LIMIT_RELAXATION, hjd->angular_limit_relaxation);
+			ps->hinge_joint_set_flag(joint, PS3DE::HINGE_JOINT_FLAG_USE_LIMIT, hjd->angular_limit_enabled);
+			ps->hinge_joint_set_param(joint, PS3DE::HINGE_JOINT_LIMIT_UPPER, hjd->angular_limit_upper);
+			ps->hinge_joint_set_param(joint, PS3DE::HINGE_JOINT_LIMIT_LOWER, hjd->angular_limit_lower);
+			ps->hinge_joint_set_param(joint, PS3DE::HINGE_JOINT_LIMIT_BIAS, hjd->angular_limit_bias);
+			ps->hinge_joint_set_param(joint, PS3DE::HINGE_JOINT_LIMIT_SOFTNESS, hjd->angular_limit_softness);
+			ps->hinge_joint_set_param(joint, PS3DE::HINGE_JOINT_LIMIT_RELAXATION, hjd->angular_limit_relaxation);
 
 		} break;
 		case JOINT_TYPE_SLIDER: {
-			PhysicsServer3D::get_singleton()->joint_make_slider(joint, body_a->get_rid(), local_a, get_rid(), joint_offset);
+			ps->joint_make_slider(joint, body_a_rid, local_a, body_rid, joint_offset);
 			const SliderJointData *sjd(static_cast<const SliderJointData *>(joint_data));
-			PhysicsServer3D::get_singleton()->slider_joint_set_param(joint, PS3DE::SLIDER_JOINT_LINEAR_LIMIT_UPPER, sjd->linear_limit_upper);
-			PhysicsServer3D::get_singleton()->slider_joint_set_param(joint, PS3DE::SLIDER_JOINT_LINEAR_LIMIT_LOWER, sjd->linear_limit_lower);
-			PhysicsServer3D::get_singleton()->slider_joint_set_param(joint, PS3DE::SLIDER_JOINT_LINEAR_LIMIT_SOFTNESS, sjd->linear_limit_softness);
-			PhysicsServer3D::get_singleton()->slider_joint_set_param(joint, PS3DE::SLIDER_JOINT_LINEAR_LIMIT_RESTITUTION, sjd->linear_limit_restitution);
-			PhysicsServer3D::get_singleton()->slider_joint_set_param(joint, PS3DE::SLIDER_JOINT_LINEAR_LIMIT_DAMPING, sjd->linear_limit_restitution);
-			PhysicsServer3D::get_singleton()->slider_joint_set_param(joint, PS3DE::SLIDER_JOINT_ANGULAR_LIMIT_UPPER, sjd->angular_limit_upper);
-			PhysicsServer3D::get_singleton()->slider_joint_set_param(joint, PS3DE::SLIDER_JOINT_ANGULAR_LIMIT_LOWER, sjd->angular_limit_lower);
-			PhysicsServer3D::get_singleton()->slider_joint_set_param(joint, PS3DE::SLIDER_JOINT_ANGULAR_LIMIT_SOFTNESS, sjd->angular_limit_softness);
-			PhysicsServer3D::get_singleton()->slider_joint_set_param(joint, PS3DE::SLIDER_JOINT_ANGULAR_LIMIT_SOFTNESS, sjd->angular_limit_softness);
-			PhysicsServer3D::get_singleton()->slider_joint_set_param(joint, PS3DE::SLIDER_JOINT_ANGULAR_LIMIT_DAMPING, sjd->angular_limit_damping);
+			ps->slider_joint_set_param(joint, PS3DE::SLIDER_JOINT_LINEAR_LIMIT_UPPER, sjd->linear_limit_upper);
+			ps->slider_joint_set_param(joint, PS3DE::SLIDER_JOINT_LINEAR_LIMIT_LOWER, sjd->linear_limit_lower);
+			ps->slider_joint_set_param(joint, PS3DE::SLIDER_JOINT_LINEAR_LIMIT_SOFTNESS, sjd->linear_limit_softness);
+			ps->slider_joint_set_param(joint, PS3DE::SLIDER_JOINT_LINEAR_LIMIT_RESTITUTION, sjd->linear_limit_restitution);
+			ps->slider_joint_set_param(joint, PS3DE::SLIDER_JOINT_LINEAR_LIMIT_DAMPING, sjd->linear_limit_restitution);
+			ps->slider_joint_set_param(joint, PS3DE::SLIDER_JOINT_ANGULAR_LIMIT_UPPER, sjd->angular_limit_upper);
+			ps->slider_joint_set_param(joint, PS3DE::SLIDER_JOINT_ANGULAR_LIMIT_LOWER, sjd->angular_limit_lower);
+			ps->slider_joint_set_param(joint, PS3DE::SLIDER_JOINT_ANGULAR_LIMIT_SOFTNESS, sjd->angular_limit_softness);
+			ps->slider_joint_set_param(joint, PS3DE::SLIDER_JOINT_ANGULAR_LIMIT_SOFTNESS, sjd->angular_limit_softness);
+			ps->slider_joint_set_param(joint, PS3DE::SLIDER_JOINT_ANGULAR_LIMIT_DAMPING, sjd->angular_limit_damping);
 
 		} break;
 		case JOINT_TYPE_6DOF: {
-			PhysicsServer3D::get_singleton()->joint_make_generic_6dof(joint, body_a->get_rid(), local_a, get_rid(), joint_offset);
+			ps->joint_make_generic_6dof(joint, body_a_rid, local_a, body_rid, joint_offset);
 			const SixDOFJointData *g6dofjd(static_cast<const SixDOFJointData *>(joint_data));
 			for (int axis = 0; axis < 3; ++axis) {
-				PhysicsServer3D::get_singleton()->generic_6dof_joint_set_flag(joint, static_cast<Vector3::Axis>(axis), PS3DE::G6DOF_JOINT_FLAG_ENABLE_LINEAR_LIMIT, g6dofjd->axis_data[axis].linear_limit_enabled);
-				PhysicsServer3D::get_singleton()->generic_6dof_joint_set_param(joint, static_cast<Vector3::Axis>(axis), PS3DE::G6DOF_JOINT_LINEAR_UPPER_LIMIT, g6dofjd->axis_data[axis].linear_limit_upper);
-				PhysicsServer3D::get_singleton()->generic_6dof_joint_set_param(joint, static_cast<Vector3::Axis>(axis), PS3DE::G6DOF_JOINT_LINEAR_LOWER_LIMIT, g6dofjd->axis_data[axis].linear_limit_lower);
-				PhysicsServer3D::get_singleton()->generic_6dof_joint_set_param(joint, static_cast<Vector3::Axis>(axis), PS3DE::G6DOF_JOINT_LINEAR_LIMIT_SOFTNESS, g6dofjd->axis_data[axis].linear_limit_softness);
-				PhysicsServer3D::get_singleton()->generic_6dof_joint_set_flag(joint, static_cast<Vector3::Axis>(axis), PS3DE::G6DOF_JOINT_FLAG_ENABLE_LINEAR_SPRING, g6dofjd->axis_data[axis].linear_spring_enabled);
-				PhysicsServer3D::get_singleton()->generic_6dof_joint_set_param(joint, static_cast<Vector3::Axis>(axis), PS3DE::G6DOF_JOINT_LINEAR_SPRING_STIFFNESS, g6dofjd->axis_data[axis].linear_spring_stiffness);
-				PhysicsServer3D::get_singleton()->generic_6dof_joint_set_param(joint, static_cast<Vector3::Axis>(axis), PS3DE::G6DOF_JOINT_LINEAR_SPRING_DAMPING, g6dofjd->axis_data[axis].linear_spring_damping);
-				PhysicsServer3D::get_singleton()->generic_6dof_joint_set_param(joint, static_cast<Vector3::Axis>(axis), PS3DE::G6DOF_JOINT_LINEAR_SPRING_EQUILIBRIUM_POINT, g6dofjd->axis_data[axis].linear_equilibrium_point);
-				PhysicsServer3D::get_singleton()->generic_6dof_joint_set_param(joint, static_cast<Vector3::Axis>(axis), PS3DE::G6DOF_JOINT_LINEAR_RESTITUTION, g6dofjd->axis_data[axis].linear_restitution);
-				PhysicsServer3D::get_singleton()->generic_6dof_joint_set_param(joint, static_cast<Vector3::Axis>(axis), PS3DE::G6DOF_JOINT_LINEAR_DAMPING, g6dofjd->axis_data[axis].linear_damping);
-				PhysicsServer3D::get_singleton()->generic_6dof_joint_set_flag(joint, static_cast<Vector3::Axis>(axis), PS3DE::G6DOF_JOINT_FLAG_ENABLE_ANGULAR_LIMIT, g6dofjd->axis_data[axis].angular_limit_enabled);
-				PhysicsServer3D::get_singleton()->generic_6dof_joint_set_param(joint, static_cast<Vector3::Axis>(axis), PS3DE::G6DOF_JOINT_ANGULAR_UPPER_LIMIT, g6dofjd->axis_data[axis].angular_limit_upper);
-				PhysicsServer3D::get_singleton()->generic_6dof_joint_set_param(joint, static_cast<Vector3::Axis>(axis), PS3DE::G6DOF_JOINT_ANGULAR_LOWER_LIMIT, g6dofjd->axis_data[axis].angular_limit_lower);
-				PhysicsServer3D::get_singleton()->generic_6dof_joint_set_param(joint, static_cast<Vector3::Axis>(axis), PS3DE::G6DOF_JOINT_ANGULAR_LIMIT_SOFTNESS, g6dofjd->axis_data[axis].angular_limit_softness);
-				PhysicsServer3D::get_singleton()->generic_6dof_joint_set_param(joint, static_cast<Vector3::Axis>(axis), PS3DE::G6DOF_JOINT_ANGULAR_RESTITUTION, g6dofjd->axis_data[axis].angular_restitution);
-				PhysicsServer3D::get_singleton()->generic_6dof_joint_set_param(joint, static_cast<Vector3::Axis>(axis), PS3DE::G6DOF_JOINT_ANGULAR_DAMPING, g6dofjd->axis_data[axis].angular_damping);
-				PhysicsServer3D::get_singleton()->generic_6dof_joint_set_param(joint, static_cast<Vector3::Axis>(axis), PS3DE::G6DOF_JOINT_ANGULAR_ERP, g6dofjd->axis_data[axis].erp);
-				PhysicsServer3D::get_singleton()->generic_6dof_joint_set_flag(joint, static_cast<Vector3::Axis>(axis), PS3DE::G6DOF_JOINT_FLAG_ENABLE_ANGULAR_SPRING, g6dofjd->axis_data[axis].angular_spring_enabled);
-				PhysicsServer3D::get_singleton()->generic_6dof_joint_set_param(joint, static_cast<Vector3::Axis>(axis), PS3DE::G6DOF_JOINT_ANGULAR_SPRING_STIFFNESS, g6dofjd->axis_data[axis].angular_spring_stiffness);
-				PhysicsServer3D::get_singleton()->generic_6dof_joint_set_param(joint, static_cast<Vector3::Axis>(axis), PS3DE::G6DOF_JOINT_ANGULAR_SPRING_DAMPING, g6dofjd->axis_data[axis].angular_spring_damping);
-				PhysicsServer3D::get_singleton()->generic_6dof_joint_set_param(joint, static_cast<Vector3::Axis>(axis), PS3DE::G6DOF_JOINT_ANGULAR_SPRING_EQUILIBRIUM_POINT, g6dofjd->axis_data[axis].angular_equilibrium_point);
+				const Vector3::Axis v_axis = static_cast<Vector3::Axis>(axis);
+				const auto &ad = g6dofjd->axis_data[axis];
+				ps->generic_6dof_joint_set_flag(joint, v_axis, PS3DE::G6DOF_JOINT_FLAG_ENABLE_LINEAR_LIMIT, ad.linear_limit_enabled);
+				ps->generic_6dof_joint_set_param(joint, v_axis, PS3DE::G6DOF_JOINT_LINEAR_UPPER_LIMIT, ad.linear_limit_upper);
+				ps->generic_6dof_joint_set_param(joint, v_axis, PS3DE::G6DOF_JOINT_LINEAR_LOWER_LIMIT, ad.linear_limit_lower);
+				ps->generic_6dof_joint_set_param(joint, v_axis, PS3DE::G6DOF_JOINT_LINEAR_LIMIT_SOFTNESS, ad.linear_limit_softness);
+				ps->generic_6dof_joint_set_flag(joint, v_axis, PS3DE::G6DOF_JOINT_FLAG_ENABLE_LINEAR_SPRING, ad.linear_spring_enabled);
+				ps->generic_6dof_joint_set_param(joint, v_axis, PS3DE::G6DOF_JOINT_LINEAR_SPRING_STIFFNESS, ad.linear_spring_stiffness);
+				ps->generic_6dof_joint_set_param(joint, v_axis, PS3DE::G6DOF_JOINT_LINEAR_SPRING_DAMPING, ad.linear_spring_damping);
+				ps->generic_6dof_joint_set_param(joint, v_axis, PS3DE::G6DOF_JOINT_LINEAR_SPRING_EQUILIBRIUM_POINT, ad.linear_equilibrium_point);
+				ps->generic_6dof_joint_set_param(joint, v_axis, PS3DE::G6DOF_JOINT_LINEAR_RESTITUTION, ad.linear_restitution);
+				ps->generic_6dof_joint_set_param(joint, v_axis, PS3DE::G6DOF_JOINT_LINEAR_DAMPING, ad.linear_damping);
+				ps->generic_6dof_joint_set_flag(joint, v_axis, PS3DE::G6DOF_JOINT_FLAG_ENABLE_ANGULAR_LIMIT, ad.angular_limit_enabled);
+				ps->generic_6dof_joint_set_param(joint, v_axis, PS3DE::G6DOF_JOINT_ANGULAR_UPPER_LIMIT, ad.angular_limit_upper);
+				ps->generic_6dof_joint_set_param(joint, v_axis, PS3DE::G6DOF_JOINT_ANGULAR_LOWER_LIMIT, ad.angular_limit_lower);
+				ps->generic_6dof_joint_set_param(joint, v_axis, PS3DE::G6DOF_JOINT_ANGULAR_LIMIT_SOFTNESS, ad.angular_limit_softness);
+				ps->generic_6dof_joint_set_param(joint, v_axis, PS3DE::G6DOF_JOINT_ANGULAR_RESTITUTION, ad.angular_restitution);
+				ps->generic_6dof_joint_set_param(joint, v_axis, PS3DE::G6DOF_JOINT_ANGULAR_DAMPING, ad.angular_damping);
+				ps->generic_6dof_joint_set_param(joint, v_axis, PS3DE::G6DOF_JOINT_ANGULAR_ERP, ad.erp);
+				ps->generic_6dof_joint_set_flag(joint, v_axis, PS3DE::G6DOF_JOINT_FLAG_ENABLE_ANGULAR_SPRING, ad.angular_spring_enabled);
+				ps->generic_6dof_joint_set_param(joint, v_axis, PS3DE::G6DOF_JOINT_ANGULAR_SPRING_STIFFNESS, ad.angular_spring_stiffness);
+				ps->generic_6dof_joint_set_param(joint, v_axis, PS3DE::G6DOF_JOINT_ANGULAR_SPRING_DAMPING, ad.angular_spring_damping);
+				ps->generic_6dof_joint_set_param(joint, v_axis, PS3DE::G6DOF_JOINT_ANGULAR_SPRING_EQUILIBRIUM_POINT, ad.angular_equilibrium_point);
 			}
 
 		} break;
@@ -1309,8 +1315,9 @@ PhysicalBone3D::~PhysicalBone3D() {
 #ifdef TOOLS_ENABLED
 	memdelete(joint_defaults);
 #endif
-	ERR_FAIL_NULL(PhysicsServer3D::get_singleton());
-	PhysicsServer3D::get_singleton()->free_rid(joint);
+	PhysicsServer3D *ps = PhysicsServer3D::get_singleton();
+	ERR_FAIL_NULL(ps);
+	ps->free_rid(joint);
 }
 
 void PhysicalBone3D::update_bone_id() {
@@ -1362,31 +1369,35 @@ void PhysicalBone3D::_start_physics_simulation() {
 	}
 	reset_to_rest_position();
 	set_body_mode(PS3DE::BODY_MODE_RIGID);
-	PhysicsServer3D::get_singleton()->body_set_collision_layer(get_rid(), get_collision_layer());
-	PhysicsServer3D::get_singleton()->body_set_collision_mask(get_rid(), get_collision_mask());
-	PhysicsServer3D::get_singleton()->body_set_collision_priority(get_rid(), get_collision_priority());
-	PhysicsServer3D::get_singleton()->body_set_state_sync_callback(get_rid(), callable_mp(this, &PhysicalBone3D::_body_state_changed));
+	PhysicsServer3D *ps = PhysicsServer3D::get_singleton();
+	const RID body_rid = get_rid();
+	ps->body_set_collision_layer(body_rid, get_collision_layer());
+	ps->body_set_collision_mask(body_rid, get_collision_mask());
+	ps->body_set_collision_priority(body_rid, get_collision_priority());
+	ps->body_set_state_sync_callback(body_rid, callable_mp(this, &PhysicalBone3D::_body_state_changed));
 	set_as_top_level(true);
 	_internal_simulate_physics = true;
 }
 
 void PhysicalBone3D::_stop_physics_simulation() {
+	PhysicsServer3D *ps = PhysicsServer3D::get_singleton();
+	const RID body_rid = get_rid();
 	PhysicalBoneSimulator3D *simulator = get_simulator();
 	if (simulator) {
 		if (simulator->is_active() && bone_id != -1) {
 			set_body_mode(PS3DE::BODY_MODE_KINEMATIC);
-			PhysicsServer3D::get_singleton()->body_set_collision_layer(get_rid(), get_collision_layer());
-			PhysicsServer3D::get_singleton()->body_set_collision_mask(get_rid(), get_collision_mask());
-			PhysicsServer3D::get_singleton()->body_set_collision_priority(get_rid(), get_collision_priority());
+			ps->body_set_collision_layer(body_rid, get_collision_layer());
+			ps->body_set_collision_mask(body_rid, get_collision_mask());
+			ps->body_set_collision_priority(body_rid, get_collision_priority());
 		} else {
 			set_body_mode(PS3DE::BODY_MODE_STATIC);
-			PhysicsServer3D::get_singleton()->body_set_collision_layer(get_rid(), 0);
-			PhysicsServer3D::get_singleton()->body_set_collision_mask(get_rid(), 0);
-			PhysicsServer3D::get_singleton()->body_set_collision_priority(get_rid(), 1.0);
+			ps->body_set_collision_layer(body_rid, 0);
+			ps->body_set_collision_mask(body_rid, 0);
+			ps->body_set_collision_priority(body_rid, 1.0);
 		}
 	}
 	if (_internal_simulate_physics) {
-		PhysicsServer3D::get_singleton()->body_set_state_sync_callback(get_rid(), Callable());
+		ps->body_set_state_sync_callback(body_rid, Callable());
 		set_as_top_level(false);
 		_internal_simulate_physics = false;
 	}

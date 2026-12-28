@@ -41,18 +41,19 @@ vec4 texture_array_bicubic(texture2DArray tex, vec3 uv, vec2 texture_size) {
 	vec2 iuv = floor(uv.xy);
 	vec2 fuv = fract(uv.xy);
 
-	float g0x = g0(fuv.x);
-	float g1x = g1(fuv.x);
-	float h0x = h0(fuv.x);
-	float h1x = h1(fuv.x);
-	float h0y = h0(fuv.y);
-	float h1y = h1(fuv.y);
+	vec2 f2 = fuv * fuv;
+	vec2 f3 = f2 * fuv;
+	vec2 w1_6 = 3.0 * f3 - 6.0 * f2 + 4.0;
+	vec2 g0_6 = 2.0 * f3 - 3.0 * f2 - 3.0 * fuv + 5.0;
+	vec2 g1_6 = 6.0 - g0_6;
+	vec2 h0v = (iuv - vec2(1.5) + w1_6 / g0_6) * texel_size;
+	vec2 h1v = (iuv + vec2(0.5) + f3 / g1_6) * texel_size;
+	vec2 g0v = g0_6 * (1.0 / 6.0);
 
-	vec2 p0 = (vec2(iuv.x + h0x, iuv.y + h0y) - vec2(0.5)) * texel_size;
-	vec2 p1 = (vec2(iuv.x + h1x, iuv.y + h0y) - vec2(0.5)) * texel_size;
-	vec2 p2 = (vec2(iuv.x + h0x, iuv.y + h1y) - vec2(0.5)) * texel_size;
-	vec2 p3 = (vec2(iuv.x + h1x, iuv.y + h1y) - vec2(0.5)) * texel_size;
+	vec4 s0 = texture(sampler2DArray(tex, SAMPLER_LINEAR_CLAMP), vec3(h0v.x, h0v.y, uv.z));
+	vec4 s1 = texture(sampler2DArray(tex, SAMPLER_LINEAR_CLAMP), vec3(h1v.x, h0v.y, uv.z));
+	vec4 s2 = texture(sampler2DArray(tex, SAMPLER_LINEAR_CLAMP), vec3(h0v.x, h1v.y, uv.z));
+	vec4 s3 = texture(sampler2DArray(tex, SAMPLER_LINEAR_CLAMP), vec3(h1v.x, h1v.y, uv.z));
 
-	return (g0(fuv.y) * (g0x * texture(sampler2DArray(tex, SAMPLER_LINEAR_CLAMP), vec3(p0, uv.z)) + g1x * texture(sampler2DArray(tex, SAMPLER_LINEAR_CLAMP), vec3(p1, uv.z)))) +
-			(g1(fuv.y) * (g0x * texture(sampler2DArray(tex, SAMPLER_LINEAR_CLAMP), vec3(p2, uv.z)) + g1x * texture(sampler2DArray(tex, SAMPLER_LINEAR_CLAMP), vec3(p3, uv.z))));
+	return mix(mix(s3, s2, g0v.x), mix(s1, s0, g0v.x), g0v.y);
 }

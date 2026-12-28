@@ -29,13 +29,14 @@ layout(push_constant, std430) uniform Params {
 // O(1) direct projection SSE evaluation for the 8-entry interpolated RGTC mode (e0 > e1).
 float eval_rgtc_sse_only(float vals[16], uint e0, uint e1) {
 	float f0 = float(e0);
-	float f1 = float(e1);
-	float inv_span = 7.0 / (f0 - f1);
+	float span = f0 - float(e1);
+	float inv_span = 7.0 / span;
+	float step_v = span * (1.0 / 7.0);
 	float sse = 0.0;
 	for (int i = 0; i < 16; i++) {
-		float q = clamp(ceil((f0 - vals[i]) * inv_span - 0.5), 0.0, 7.0);
-		float p = ((7.0 - q) * f0 + q * f1) / 7.0;
-		float d = vals[i] - p;
+		float diff = f0 - vals[i];
+		float q = clamp(ceil(diff * inv_span - 0.5), 0.0, 7.0);
+		float d = q * step_v - diff;
 		sse += d * d;
 	}
 	return sse;
@@ -109,13 +110,17 @@ void main() {
 
 	float r_vals[16];
 	float g_vals[16];
+	bool need_g = params.format != 3u;
 	for (uint py = 0u; py < 4u; py++) {
 		uint sy = min(params.height - 1u, bg.y * 4u + py);
+		uint row_base = params.src_offset_u32 + sy * params.width;
 		for (uint px = 0u; px < 4u; px++) {
 			uint sx = min(params.width - 1u, bg.x * 4u + px);
-			uint p = src_rgba8[params.src_offset_u32 + sy * params.width + sx];
+			uint p = src_rgba8[row_base + sx];
 			r_vals[py * 4u + px] = float(p & 0xFFu);
-			g_vals[py * 4u + px] = float((p >> 8u) & 0xFFu);
+			if (need_g) {
+				g_vals[py * 4u + px] = float((p >> 8u) & 0xFFu);
+			}
 		}
 	}
 

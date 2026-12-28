@@ -218,35 +218,37 @@ public:
 
 	void write_frame_data(Vector<FunctionInfo> &r_funcs, uint64_t &r_total, bool p_accumulated) {
 		int ofs = 0;
+		ScriptLanguage::ProfilingInfo *info_ptr = info.is_empty() ? nullptr : info.ptrw();
 		for (int i = 0; i < ScriptServer::get_language_count(); i++) {
 			if (p_accumulated) {
-				ofs += ScriptServer::get_language(i)->profiling_get_accumulated_data(&info.write[ofs], info.size() - ofs);
+				ofs += ScriptServer::get_language(i)->profiling_get_accumulated_data(&info_ptr[ofs], info.size() - ofs);
 			} else {
-				ofs += ScriptServer::get_language(i)->profiling_get_frame_data(&info.write[ofs], info.size() - ofs);
+				ofs += ScriptServer::get_language(i)->profiling_get_frame_data(&info_ptr[ofs], info.size() - ofs);
 			}
 		}
 
+		ScriptLanguage::ProfilingInfo **ptrs_ptr = ptrs.is_empty() ? nullptr : ptrs.ptrw();
 		for (int i = 0; i < ofs; i++) {
-			ptrs.write[i] = &info.write[i];
+			ptrs_ptr[i] = &info_ptr[i];
 		}
 
 		SortArray<ScriptLanguage::ProfilingInfo *, ProfileInfoSort> sa;
-		sa.sort(ptrs.ptrw(), ofs);
+		sa.sort(ptrs_ptr, ofs);
 
 		int to_send = MIN(ofs, max_frame_functions);
 
 		// Check signatures first, and compute total time.
 		r_total = 0;
 		for (int i = 0; i < to_send; i++) {
-			if (!sig_map.has(ptrs[i]->signature)) {
+			if (!sig_map.has(ptrs_ptr[i]->signature)) {
 				int idx = sig_map.size();
 				FunctionSignature sig;
-				sig.name = ptrs[i]->signature;
+				sig.name = ptrs_ptr[i]->signature;
 				sig.id = idx;
 				EngineDebugger::get_singleton()->send_message("servers:function_signature", sig.serialize());
-				sig_map[ptrs[i]->signature] = idx;
+				sig_map[ptrs_ptr[i]->signature] = idx;
 			}
-			r_total += ptrs[i]->self_time;
+			r_total += ptrs_ptr[i]->self_time;
 		}
 
 		// Send frame, script time, functions information then
@@ -254,13 +256,13 @@ public:
 
 		FunctionInfo *w = r_funcs.ptrw();
 		for (int i = 0; i < to_send; i++) {
-			if (sig_map.has(ptrs[i]->signature)) {
-				w[i].sig_id = sig_map[ptrs[i]->signature];
+			if (const int *sig_id = sig_map.getptr(ptrs_ptr[i]->signature)) {
+				w[i].sig_id = *sig_id;
 			}
-			w[i].call_count = ptrs[i]->call_count;
-			w[i].total_time = ptrs[i]->total_time / 1000000.0;
-			w[i].self_time = ptrs[i]->self_time / 1000000.0;
-			w[i].internal_time = ptrs[i]->internal_time / 1000000.0;
+			w[i].call_count = ptrs_ptr[i]->call_count;
+			w[i].total_time = ptrs_ptr[i]->total_time / 1000000.0;
+			w[i].self_time = ptrs_ptr[i]->self_time / 1000000.0;
+			w[i].internal_time = ptrs_ptr[i]->internal_time / 1000000.0;
 		}
 	}
 
@@ -325,12 +327,13 @@ public:
 
 	void add(const Array &p_data) {
 		String name = p_data[0];
-		if (!server_data.has(name)) {
+		ServerInfo *srv_ptr = server_data.getptr(name);
+		if (!srv_ptr) {
 			ServerInfo info;
 			info.name = name;
-			server_data[name] = info;
+			srv_ptr = &server_data.insert(name, info)->value;
 		}
-		ServerInfo &srv = server_data[name];
+		ServerInfo &srv = *srv_ptr;
 
 		for (int idx = 1; idx < p_data.size() - 1; idx += 2) {
 			ServerFunctionInfo fi;

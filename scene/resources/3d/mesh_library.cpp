@@ -203,57 +203,67 @@ void MeshLibrary::set_item_preview(int p_item, const Ref<Texture2D> &p_preview) 
 }
 
 String MeshLibrary::get_item_name(int p_item) const {
-	ERR_FAIL_COND_V_MSG(!item_map.has(p_item), "", "Requested for nonexistent MeshLibrary item '" + itos(p_item) + "'.");
-	return item_map[p_item].name;
+	const RBMap<int, Item>::Element *E = item_map.find(p_item);
+	ERR_FAIL_NULL_V_MSG(E, "", "Requested for nonexistent MeshLibrary item '" + itos(p_item) + "'.");
+	return E->value().name;
 }
 
 StringName MeshLibrary::get_item_category(int p_item) const {
-	ERR_FAIL_COND_V_MSG(!item_map.has(p_item), StringName(), "Requested for nonexistent MeshLibrary item '" + itos(p_item) + "'.");
-	return item_map[p_item].category;
+	const RBMap<int, Item>::Element *E = item_map.find(p_item);
+	ERR_FAIL_NULL_V_MSG(E, StringName(), "Requested for nonexistent MeshLibrary item '" + itos(p_item) + "'.");
+	return E->value().category;
 }
 
 Ref<Mesh> MeshLibrary::get_item_mesh(int p_item) const {
-	ERR_FAIL_COND_V_MSG(!item_map.has(p_item), Ref<Mesh>(), "Requested for nonexistent MeshLibrary item '" + itos(p_item) + "'.");
-	return item_map[p_item].mesh;
+	const RBMap<int, Item>::Element *E = item_map.find(p_item);
+	ERR_FAIL_NULL_V_MSG(E, Ref<Mesh>(), "Requested for nonexistent MeshLibrary item '" + itos(p_item) + "'.");
+	return E->value().mesh;
 }
 
 Transform3D MeshLibrary::get_item_mesh_transform(int p_item) const {
-	ERR_FAIL_COND_V_MSG(!item_map.has(p_item), Transform3D(), "Requested for nonexistent MeshLibrary item '" + itos(p_item) + "'.");
-	return item_map[p_item].mesh_transform;
+	const RBMap<int, Item>::Element *E = item_map.find(p_item);
+	ERR_FAIL_NULL_V_MSG(E, Transform3D(), "Requested for nonexistent MeshLibrary item '" + itos(p_item) + "'.");
+	return E->value().mesh_transform;
 }
 
 RSE::ShadowCastingSetting MeshLibrary::get_item_mesh_cast_shadow(int p_item) const {
-	ERR_FAIL_COND_V_MSG(!item_map.has(p_item), RSE::ShadowCastingSetting::SHADOW_CASTING_SETTING_ON, "Requested for nonexistent MeshLibrary item '" + itos(p_item) + "'.");
-	return item_map[p_item].mesh_cast_shadow;
+	const RBMap<int, Item>::Element *E = item_map.find(p_item);
+	ERR_FAIL_NULL_V_MSG(E, RSE::ShadowCastingSetting::SHADOW_CASTING_SETTING_ON, "Requested for nonexistent MeshLibrary item '" + itos(p_item) + "'.");
+	return E->value().mesh_cast_shadow;
 }
 
 #ifndef PHYSICS_3D_DISABLED
 Vector<MeshLibrary::ShapeData> MeshLibrary::get_item_shapes(int p_item) const {
-	ERR_FAIL_COND_V_MSG(!item_map.has(p_item), Vector<ShapeData>(), "Requested for nonexistent MeshLibrary item '" + itos(p_item) + "'.");
-	return item_map[p_item].shapes;
+	const RBMap<int, Item>::Element *E = item_map.find(p_item);
+	ERR_FAIL_NULL_V_MSG(E, Vector<ShapeData>(), "Requested for nonexistent MeshLibrary item '" + itos(p_item) + "'.");
+	return E->value().shapes;
 }
 #endif // PHYSICS_3D_DISABLED
 
 #ifndef NAVIGATION_3D_DISABLED
 Ref<NavigationMesh> MeshLibrary::get_item_navigation_mesh(int p_item) const {
-	ERR_FAIL_COND_V_MSG(!item_map.has(p_item), Ref<NavigationMesh>(), "Requested for nonexistent MeshLibrary item '" + itos(p_item) + "'.");
-	return item_map[p_item].navigation_mesh;
+	const RBMap<int, Item>::Element *E = item_map.find(p_item);
+	ERR_FAIL_NULL_V_MSG(E, Ref<NavigationMesh>(), "Requested for nonexistent MeshLibrary item '" + itos(p_item) + "'.");
+	return E->value().navigation_mesh;
 }
 
 Transform3D MeshLibrary::get_item_navigation_mesh_transform(int p_item) const {
-	ERR_FAIL_COND_V_MSG(!item_map.has(p_item), Transform3D(), "Requested for nonexistent MeshLibrary item '" + itos(p_item) + "'.");
-	return item_map[p_item].navigation_mesh_transform;
+	const RBMap<int, Item>::Element *E = item_map.find(p_item);
+	ERR_FAIL_NULL_V_MSG(E, Transform3D(), "Requested for nonexistent MeshLibrary item '" + itos(p_item) + "'.");
+	return E->value().navigation_mesh_transform;
 }
 
 uint32_t MeshLibrary::get_item_navigation_layers(int p_item) const {
-	ERR_FAIL_COND_V_MSG(!item_map.has(p_item), 0, "Requested for nonexistent MeshLibrary item '" + itos(p_item) + "'.");
-	return item_map[p_item].navigation_layers;
+	const RBMap<int, Item>::Element *E = item_map.find(p_item);
+	ERR_FAIL_NULL_V_MSG(E, 0, "Requested for nonexistent MeshLibrary item '" + itos(p_item) + "'.");
+	return E->value().navigation_layers;
 }
 #endif // NAVIGATION_3D_DISABLED
 
 Ref<Texture2D> MeshLibrary::get_item_preview(int p_item) const {
-	ERR_FAIL_COND_V_MSG(!item_map.has(p_item), Ref<Texture2D>(), "Requested for nonexistent MeshLibrary item '" + itos(p_item) + "'.");
-	return item_map[p_item].preview;
+	const RBMap<int, Item>::Element *E = item_map.find(p_item);
+	ERR_FAIL_NULL_V_MSG(E, Ref<Texture2D>(), "Requested for nonexistent MeshLibrary item '" + itos(p_item) + "'.");
+	return E->value().preview;
 }
 
 bool MeshLibrary::has_item(int p_item) const {
@@ -261,8 +271,9 @@ bool MeshLibrary::has_item(int p_item) const {
 }
 
 void MeshLibrary::remove_item(int p_item) {
-	ERR_FAIL_COND_MSG(!item_map.has(p_item), "Requested for nonexistent MeshLibrary item '" + itos(p_item) + "'.");
-	item_map.erase(p_item);
+	RBMap<int, Item>::Element *E = item_map.find(p_item);
+	ERR_FAIL_NULL_MSG(E, "Requested for nonexistent MeshLibrary item '" + itos(p_item) + "'.");
+	item_map.erase(E);
 	notify_property_list_changed();
 	emit_changed();
 }
@@ -276,9 +287,10 @@ void MeshLibrary::clear() {
 Vector<int> MeshLibrary::get_item_list() const {
 	Vector<int> ret;
 	ret.resize(item_map.size());
+	int *ret_w = ret.ptrw();
 	int idx = 0;
 	for (const KeyValue<int, Item> &E : item_map) {
-		ret.write[idx++] = E.key;
+		ret_w[idx++] = E.key;
 	}
 
 	return ret;
@@ -306,8 +318,9 @@ void MeshLibrary::_set_item_shapes(int p_item, const Array &p_shapes) {
 	Array arr_shapes = p_shapes;
 	int size = p_shapes.size();
 	if (size & 1) {
-		ERR_FAIL_COND_MSG(!item_map.has(p_item), "Requested for nonexistent MeshLibrary item '" + itos(p_item) + "'.");
-		int prev_size = item_map[p_item].shapes.size() * 2;
+		const RBMap<int, Item>::Element *E = item_map.find(p_item);
+		ERR_FAIL_NULL_MSG(E, "Requested for nonexistent MeshLibrary item '" + itos(p_item) + "'.");
+		int64_t prev_size = E->value().shapes.size() * 2;
 
 		if (prev_size < size) {
 			// Check if last element is a shape.

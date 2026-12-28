@@ -146,7 +146,7 @@ int32_t GardenTextureBaker::enqueue_pack_texture(int64_t p_batch_id, const Dicti
 	BatchState **batch_ptr = batches.getptr(p_batch_id);
 	ERR_FAIL_NULL_V_MSG(batch_ptr, -1, "Invalid GardenTextureBaker batch ID.");
 	BatchState *batch = *batch_ptr;
-	ERR_FAIL_COND_V_MSG(batch->submitted, -1, "Cannot enqueue into an already submitted batch.");
+	ERR_FAIL_COND_V_MSG(batch->submitted || batch->waiting, -1, "Cannot enqueue into an already submitted or waiting batch.");
 
 	GardenBaker::BakeJob job;
 	job.job_id = static_cast<int32_t>(batch->jobs.size());
@@ -203,7 +203,7 @@ int32_t GardenTextureBaker::enqueue_normal_to_height(int64_t p_batch_id, const D
 	BatchState **batch_ptr = batches.getptr(p_batch_id);
 	ERR_FAIL_NULL_V_MSG(batch_ptr, -1, "Invalid GardenTextureBaker batch ID.");
 	BatchState *batch = *batch_ptr;
-	ERR_FAIL_COND_V_MSG(batch->submitted, -1, "Cannot enqueue into an already submitted batch.");
+	ERR_FAIL_COND_V_MSG(batch->submitted || batch->waiting, -1, "Cannot enqueue into an already submitted or waiting batch.");
 
 	GardenBaker::BakeJob job;
 	job.job_id = static_cast<int32_t>(batch->jobs.size());
@@ -241,7 +241,7 @@ int32_t GardenTextureBaker::enqueue_linear_mips_tail(
 	BatchState **batch_ptr = batches.getptr(p_batch_id);
 	ERR_FAIL_NULL_V_MSG(batch_ptr, -1, "Invalid GardenTextureBaker batch ID.");
 	BatchState *batch = *batch_ptr;
-	ERR_FAIL_COND_V_MSG(batch->submitted, -1, "Cannot enqueue into an already submitted batch.");
+	ERR_FAIL_COND_V_MSG(batch->submitted || batch->waiting, -1, "Cannot enqueue into an already submitted or waiting batch.");
 
 	GardenBaker::BakeJob job;
 	job.job_id = static_cast<int32_t>(batch->jobs.size());
@@ -306,7 +306,7 @@ Error GardenTextureBaker::submit_batch(int64_t p_batch_id) {
 		BatchState **batch_ptr = batches.getptr(p_batch_id);
 		ERR_FAIL_NULL_V_MSG(batch_ptr, ERR_INVALID_PARAMETER, "Invalid GardenTextureBaker batch ID.");
 		batch = *batch_ptr;
-		if (batch->submitted) {
+		if (batch->submitted || batch->waiting) {
 			return OK;
 		}
 		if (batch->jobs.is_empty()) {
@@ -371,8 +371,12 @@ Array GardenTextureBaker::wait_batch(int64_t p_batch_id) {
 				ERR_FAIL_V_MSG(Array(), "Cannot block a WorkerThreadPool thread waiting on an in-flight GardenTextureBaker batch.");
 			}
 		}
-		batch->waiting = true;
 		was_submitted = batch->submitted;
+		batch->submitted = true;
+		batch->waiting = true;
+		if (!was_submitted) {
+			batches.erase(p_batch_id);
+		}
 	}
 
 	if (!was_submitted) {

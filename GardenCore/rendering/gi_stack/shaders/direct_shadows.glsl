@@ -184,7 +184,6 @@ float tail_rays[MAX_ENTRIES];
 uint emitter_tail_factor = 0u;
 bool emitter_tail = false;
 vec4 emitter_geometry = vec4(0.0);
-vec4 emitter_color = vec4(0.0);
 #endif
 
 float rest_total = 0.0;
@@ -218,6 +217,9 @@ float luminance(vec3 p_color) {
 
 float lamp_attenuation(float p_distance, float p_inv_range, float p_decay) {
 	float nd = p_distance * p_inv_range;
+	if (nd >= 1.0) {
+		return 0.0;
+	}
 	nd *= nd;
 	nd *= nd;
 	nd = max(1.0 - nd, 0.0);
@@ -225,28 +227,38 @@ float lamp_attenuation(float p_distance, float p_inv_range, float p_decay) {
 	return nd * pow(max(p_distance, 0.0001), -p_decay);
 }
 
-float surface_response(vec3 p_to_light, vec3 p_normal, vec3 p_view, float p_roughness, float p_specular) {
-	float n_dot_l = dot(p_normal, p_to_light);
-	if (n_dot_l <= 0.0) {
-		return 0.0;
-	}
+struct SurfaceCtx {
+	float alpha2_m1;
+	float alpha2_inv_pi;
+	float k;
+	float one_minus_k;
+	float g_v;
+};
+
+SurfaceCtx make_surface_ctx(vec3 p_normal, vec3 p_view, float p_roughness) {
+	float n_dot_v = max(dot(p_normal, p_view), 1e-3);
+	float alpha = max(p_roughness * p_roughness, 1e-3);
+	float alpha2 = alpha * alpha;
+	const float INV_PI = 1.0 / PI;
+	float k = alpha * 0.5;
+	float one_minus_k = 1.0 - k;
+	return SurfaceCtx(alpha2 - 1.0, alpha2 * INV_PI, k, one_minus_k, n_dot_v * one_minus_k + k);
+}
+
+float surface_response(vec3 p_to_light, float p_n_dot_l, vec3 p_normal, vec3 p_view, SurfaceCtx p_ctx, float p_specular) {
 	vec3 hv = p_to_light + p_view;
 	float h_len2 = dot(hv, hv);
 	vec3 h = h_len2 > 1e-12 ? hv * inversesqrt(h_len2) : p_normal;
 	float n_dot_h = max(dot(p_normal, h), 0.0);
-	float n_dot_v = max(dot(p_normal, p_view), 1e-3);
 	float v_dot_h = clamp(dot(p_view, h), 0.0, 1.0);
-	float alpha = max(p_roughness * p_roughness, 1e-3);
-	float alpha2 = alpha * alpha;
-	float d = n_dot_h * n_dot_h * (alpha2 - 1.0) + 1.0;
+	float d = n_dot_h * n_dot_h * p_ctx.alpha2_m1 + 1.0;
 	const float INV_PI = 1.0 / PI;
-	d = (alpha2 * INV_PI) / (d * d);
-	float k = alpha * 0.5;
-	float g = 0.25 / ((n_dot_l * (1.0 - k) + k) * (n_dot_v * (1.0 - k) + k));
+	d = p_ctx.alpha2_inv_pi / (d * d);
+	float g = 0.25 / ((p_n_dot_l * p_ctx.one_minus_k + p_ctx.k) * p_ctx.g_v);
 	float om = 1.0 - v_dot_h;
 	float om2 = om * om;
 	float f = 0.06 + 0.94 * (om2 * om2 * om);
-	return n_dot_l * (0.18 * INV_PI + d * g * f * p_specular);
+	return p_n_dot_l * (0.18 * INV_PI + d * g * f * p_specular);
 }
 
 vec3 rest_sample(uint p_pick, float p_visible) {
@@ -332,7 +344,6 @@ void read_entries(ivec2 p_pixel) {
 		emitter_tail_factor = params.entries + 2u;
 		uint sample_index = uint(p_pixel.y) * uint(params.full_size[0]) + uint(p_pixel.x);
 		emitter_geometry = direct_emitter_samples.data[sample_index * 2u];
-		emitter_color = direct_emitter_samples.data[sample_index * 2u + 1u];
 	}
 	for (uint k = 0u; k < tail_count; k++) {
 		uint base = own_limit + 3u * k;
@@ -348,52 +359,62 @@ void read_entries(ivec2 p_pixel) {
 }
 #endif
 
-void consider(LightData p_light, bool p_spot, vec3 p_vertex, vec3 p_normal, vec3 p_view, float p_roughness) {
-	if ((p_light.flags & 1u) == 0u) {
+void consider(uint p_index, bool p_spot, vec3 p_vertex, vec3 p_normal, vec3 p_view, SurfaceCtx p_ctx) {
+	uint flags = p_spot ? spot_lights.data[p_index].flags : omni_lights.data[p_index].flags;
+	if ((flags & 1u) == 0u) {
 		return;
 	}
-	vec3 rel = p_light.position - p_vertex;
+	vec3 light_pos = p_spot ? spot_lights.data[p_index].position : omni_lights.data[p_index].position;
+	vec3 rel = light_pos - p_vertex;
 	float dist_sq = dot(rel, rel);
-	if (dist_sq * p_light.inv_radius * p_light.inv_radius >= 1.001 && p_light.attenuation >= 0.0 && p_light.attenuation <= 9.0) {
+	float inv_radius = p_spot ? spot_lights.data[p_index].inv_radius : omni_lights.data[p_index].inv_radius;
+	float light_atten = p_spot ? spot_lights.data[p_index].attenuation : omni_lights.data[p_index].attenuation;
+	if (dist_sq * inv_radius * inv_radius >= 1.001 && light_atten >= 0.0 && light_atten <= 9.0) {
 		return;
 	}
 	float inv_dist = inversesqrt(max(dist_sq, 1e-10));
 	vec3 to_light = rel * inv_dist;
-	bool culled = dot(p_normal, to_light) <= 0.0;
+	float n_dot_l = dot(p_normal, to_light);
+	bool culled = n_dot_l <= 0.0;
 	float spot_cos = 0.0;
+	float cone_angle = 0.0;
 	if (!culled && p_spot) {
-		spot_cos = dot(-to_light, p_light.direction);
-		culled = spot_cos <= p_light.cone_angle;
+		spot_cos = dot(-to_light, spot_lights.data[p_index].direction);
+		cone_angle = spot_lights.data[p_index].cone_angle;
+		culled = spot_cos <= cone_angle;
 	}
 	if (culled) {
 #ifdef EXTERNAL_ENTRIES
-		add_external((p_light.flags >> 1) & 0xFFFFu, 0.0, p_light.position, vec3(0.0));
+		add_external((flags >> 1) & 0xFFFFu, 0.0, light_pos, vec3(0.0));
 #endif
 		return;
 	}
 	float distance = dist_sq * inv_dist;
-	float attenuation = lamp_attenuation(distance, p_light.inv_radius, p_light.attenuation);
+	float attenuation = lamp_attenuation(distance, inv_radius, light_atten);
 	if (attenuation <= 0.0) {
 		return;
 	}
 	if (p_spot) {
-		float rim = max(1e-4, (1.0 - spot_cos) / max(1.0 - p_light.cone_angle, 1e-5));
-		attenuation *= 1.0 - pow(rim, p_light.cone_attenuation);
+		float rim = max(1e-4, (1.0 - spot_cos) / max(1.0 - cone_angle, 1e-5));
+		attenuation *= 1.0 - pow(rim, spot_lights.data[p_index].cone_attenuation);
 	}
-	float response = surface_response(to_light, p_normal, p_view, p_roughness, p_light.specular_amount);
-	vec3 target = p_light.color * attenuation * response;
+	float specular_amount = p_spot ? spot_lights.data[p_index].specular_amount : omni_lights.data[p_index].specular_amount;
+	float response = surface_response(to_light, n_dot_l, p_normal, p_view, p_ctx, specular_amount);
+	vec3 light_color = p_spot ? spot_lights.data[p_index].color : omni_lights.data[p_index].color;
+	vec3 target = light_color * attenuation * response;
 	float weight = luminance(target);
+	bool valid_weight = weight > 0.0 && (floatBitsToUint(weight) & 0x7F800000u) != 0x7F800000u;
 #ifdef EXTERNAL_ENTRIES
-	add_external((p_light.flags >> 1) & 0xFFFFu, weight > 0.0 && !isinf(weight) ? weight : 0.0, p_light.position, target);
+	add_external((flags >> 1) & 0xFFFFu, valid_weight ? weight : 0.0, light_pos, target);
 #else
-	if (!(weight > 0.0) || isinf(weight)) {
+	if (!valid_weight) {
 		return;
 	}
-	add_lamp((p_light.flags >> 1) & 0xFFFFu, weight, p_light.position, target);
+	add_lamp((flags >> 1) & 0xFFFFu, weight, light_pos, target);
 #endif
 }
 
-void walk_cluster(uint p_cluster_offset, uint p_cluster_z, bool p_spot, vec3 p_vertex, vec3 p_normal, vec3 p_view, float p_roughness) {
+void walk_cluster(uint p_cluster_offset, uint p_cluster_z, bool p_spot, vec3 p_vertex, vec3 p_normal, vec3 p_view, SurfaceCtx p_ctx) {
 	uint header = cluster_buffer.data[p_cluster_offset + params.max_cluster_element_count_div_32 + p_cluster_z];
 	uint item_min = header & 0xFFFFu;
 	uint item_max = header >> 16;
@@ -401,26 +422,26 @@ void walk_cluster(uint p_cluster_offset, uint p_cluster_z, bool p_spot, vec3 p_v
 	uint item_to = item_max == 0u ? 0u : ((item_max - 1u) >> 5) + 1u;
 	for (uint i = item_from; i < item_to; i++) {
 		uint mask = cluster_buffer.data[p_cluster_offset + i];
-		uint begin = max(item_min, i * 32u) - i * 32u;
-		uint end = min(item_max, (i + 1u) * 32u) - i * 32u;
+		uint base = i << 5u;
+		uint begin = max(item_min, base) - base;
+		uint end = min(item_max, base + 32u) - base;
 		mask &= (end >= 32u ? 0xFFFFFFFFu : ((1u << end) - 1u)) & ~((1u << begin) - 1u);
 		while (mask != 0u) {
 			uint bit = findLSB(mask);
 			mask &= mask - 1u;
-			uint index = 32u * i + bit;
+			uint index = base + bit;
 			walked++;
-			consider(p_spot ? spot_lights.data[index] : omni_lights.data[index], p_spot, p_vertex, p_normal, p_view, p_roughness);
+			consider(index, p_spot, p_vertex, p_normal, p_view, p_ctx);
 		}
 	}
 }
 
-bool lamp_ray(vec3 p_vertex, vec3 p_anchored, vec3 p_normal, vec3 p_lamp, uint p_slot, float p_u, float p_v, uint p_seed) {
-	DirectLamp lamp = direct_lamps.data[p_slot];
+bool lamp_ray(vec3 p_vertex, vec3 p_anchored, vec3 p_world_normal, vec3 p_lamp, uint p_slot, float p_u, float p_v, uint p_seed) {
 	vec3 rel = p_lamp - p_vertex;
 	float distance = length(rel);
 	vec3 axis = rel / max(distance, 1e-5);
-	float radius = max(lamp.size, 0.0);
-	float clear = max(lamp.clearance, radius);
+	float radius = max(direct_lamps.data[p_slot].size, 0.0);
+	float clear = max(direct_lamps.data[p_slot].clearance, radius);
 	if (clear > 0.0 && distance <= clear) {
 		return true;
 	}
@@ -432,18 +453,19 @@ bool lamp_ray(vec3 p_vertex, vec3 p_anchored, vec3 p_normal, vec3 p_lamp, uint p
 		float cos_theta = mix(cos_max, 1.0, p_u);
 		float sin_theta = sqrt(max(1.0 - cos_theta * cos_theta, 0.0));
 		float phi = 2.0 * PI * p_v;
-		vec3 side = abs(axis.y) < 0.99 ? normalize(cross(axis, vec3(0.0, 1.0, 0.0))) : normalize(cross(axis, vec3(1.0, 0.0, 0.0)));
+		vec3 side = abs(axis.y) < 0.99 ? normalize(vec3(-axis.z, 0.0, axis.x)) : normalize(vec3(0.0, axis.z, -axis.y));
 		vec3 up = cross(axis, side);
 		direction = normalize(side * cos(phi) * sin_theta + up * sin(phi) * sin_theta + axis * cos_theta);
 		reach = distance * cos_theta - sqrt(max(clear * clear - distance * distance * sin_theta * sin_theta, 0.0));
 	}
-	exclude_first = lamp.exclude >> 3u;
-	exclude_count = lamp.exclude & 7u;
-	return ray_scene_unshadowed(p_anchored, to_world(p_normal), params.bias, to_world(direction), reach, lamp.caster_mask, p_seed);
+	uint lamp_exclude = direct_lamps.data[p_slot].exclude;
+	exclude_first = lamp_exclude >> 3u;
+	exclude_count = lamp_exclude & 7u;
+	return ray_scene_unshadowed(p_anchored, p_world_normal, params.bias, to_world(direction), reach, direct_lamps.data[p_slot].caster_mask, p_seed);
 }
 
 #ifdef EXTERNAL_ENTRIES
-float tail_visible(ivec2 p_pixel, uint p_k, vec3 p_vertex, vec3 p_anchored, vec3 p_normal) {
+float tail_visible(ivec2 p_pixel, uint p_k, vec3 p_vertex, vec3 p_anchored, vec3 p_world_normal) {
 	float u = random_value();
 	float v = random_value();
 	if (params.tail_visibility == 1u) {
@@ -455,7 +477,7 @@ float tail_visible(ivec2 p_pixel, uint p_k, vec3 p_vertex, vec3 p_anchored, vec3
 		uint h = ray_scene_hash(ray_scene_hash(uint(p_pixel.y) * 65537u + uint(p_pixel.x)) ^ ray_scene_hash(params.frame ^ 0x5bd1e995u) ^ ray_scene_hash(slot + 0x27d4eb2fu));
 		return float(h >> 8u) * (1.0 / 16777216.0) < rho ? 1.0 : 0.0;
 	}
-	return lamp_ray(p_vertex, p_anchored, p_normal, tail_position[p_k], tail_slot[p_k], u, v, rng_state) ? 1.0 : 0.0;
+	return lamp_ray(p_vertex, p_anchored, p_world_normal, tail_position[p_k], tail_slot[p_k], u, v, rng_state) ? 1.0 : 0.0;
 }
 #endif
 
@@ -505,15 +527,19 @@ float candidate_weight[QUARTER_CANDIDATES];
 uint candidate_count = 0u;
 float candidate_total = 0.0;
 
-bool pick_representative(ivec2 p_block, out ivec2 r_pixel, out uint r_phase) {
+bool pick_representative(ivec2 p_block, out ivec2 r_pixel, out uint r_phase, out vec3 r_vertex, out vec3 r_normal, out float r_roughness) {
 	float depth_of[4];
 	vec3 normal_of[4];
 	vec3 position_of[4];
+	vec3 vertex_of[4];
+	float rough_of[4];
 	int nearest = -1;
 	for (uint k = 0u; k < 4u; k++) {
 		depth_of[k] = 0.0;
 		normal_of[k] = vec3(0.0);
 		position_of[k] = vec3(0.0);
+		vertex_of[k] = vec3(0.0);
+		rough_of[k] = 0.0;
 		ivec2 at = direct_block_pixel(p_block, k);
 		if (any(greaterThanEqual(at, params.full_size))) {
 			continue;
@@ -523,12 +549,16 @@ bool pick_representative(ivec2 p_block, out ivec2 r_pixel, out uint r_phase) {
 			continue;
 		}
 		vec4 view_h = params.inv_projection * vec4(((vec2(at) + 0.5) * params.pixel_size) * 2.0 - 1.0, raw, 1.0);
-		float linear_depth = -(view_h.z / view_h.w);
+		vec3 vtx = view_h.xyz / view_h.w;
+		float linear_depth = -vtx.z;
 		if (linear_depth <= 0.0) {
 			continue;
 		}
 		depth_of[k] = linear_depth;
-		normal_of[k] = normalize(texelFetch(normal_roughness_buffer, at, 0).xyz * 2.0 - 1.0);
+		vertex_of[k] = vtx;
+		vec4 nr = texelFetch(normal_roughness_buffer, at, 0);
+		normal_of[k] = normalize(nr.xyz * 2.0 - 1.0);
+		rough_of[k] = nr.w;
 		position_of[k] = direct_rebuild_position(at, linear_depth);
 		if (nearest < 0 || linear_depth < depth_of[nearest]) {
 			nearest = int(k);
@@ -561,6 +591,9 @@ bool pick_representative(ivec2 p_block, out ivec2 r_pixel, out uint r_phase) {
 		r_phase = uint(nearest);
 	}
 	r_pixel = direct_block_pixel(p_block, r_phase);
+	r_vertex = vertex_of[r_phase];
+	r_normal = normal_of[r_phase];
+	r_roughness = rough_of[r_phase];
 	return true;
 }
 
@@ -636,7 +669,8 @@ void write_empty(ivec2 p_pixel, uint p_factor_layers) {
 	for (uint i = 0u; i < params.entries; i++) {
 		imageStore(slot_image, ivec3(p_pixel, int(i)), vec4(0.0));
 	}
-	for (int i = 0; i < imageSize(accum_image).z; i++) {
+	int accum_layers = imageSize(accum_image).z;
+	for (int i = 0; i < accum_layers; i++) {
 		imageStore(accum_image, ivec3(p_pixel, i), vec4(0.0));
 	}
 	for (uint i = 0u; i < p_factor_layers; i++) {
@@ -662,13 +696,23 @@ void main() {
 #ifdef TRACE_QUARTER
 	ivec2 pixel;
 	uint phase;
-	if (!pick_representative(at, pixel, phase)) {
+	vec3 vertex;
+	vec3 normal;
+	float roughness;
+	if (!pick_representative(at, pixel, phase, vertex, normal, roughness)) {
 		write_empty(at, factor_layers);
+		return;
+	}
+	vec3 relative = to_world(vertex);
+	if (any(greaterThan(abs(relative), params.region_half))) {
+		write_empty(at, factor_layers);
+		if (params.count != 0u) {
+			atomicAdd(counters.past_region_pixels, 1u);
+		}
 		return;
 	}
 #else
 	ivec2 pixel = at;
-#endif
 	float depth = texelFetch(depth_buffer, pixel, 0).r;
 	if (depth <= 0.0) {
 		write_empty(at, factor_layers);
@@ -689,6 +733,7 @@ void main() {
 	vec4 normal_roughness = texelFetch(normal_roughness_buffer, pixel, 0);
 	vec3 normal = normalize(normal_roughness.xyz * 2.0 - 1.0);
 	float roughness = normal_roughness.w;
+#endif
 	if (roughness > 0.5) {
 		roughness = 1.0 - roughness;
 	}
@@ -704,8 +749,9 @@ void main() {
 	uvec2 cluster_pos = uvec2(pixel) >> params.cluster_shift;
 	uint cluster_offset = (params.cluster_width * cluster_pos.y + cluster_pos.x) * (params.max_cluster_element_count_div_32 + 32u);
 	uint cluster_z = uint(clamp((-vertex.z / params.z_far) * 32.0, 0.0, 31.0));
-	walk_cluster(cluster_offset, cluster_z, false, vertex, normal, view, roughness);
-	walk_cluster(cluster_offset + params.cluster_type_size, cluster_z, true, vertex, normal, view, roughness);
+	SurfaceCtx surface_ctx = make_surface_ctx(normal, view, roughness);
+	walk_cluster(cluster_offset, cluster_z, false, vertex, normal, view, surface_ctx);
+	walk_cluster(cluster_offset + params.cluster_type_size, cluster_z, true, vertex, normal, view, surface_ctx);
 	if (params.count != 0u) {
 		atomicAdd(counters.walked_lights, walked);
 		atomicMax(counters.most_walked, walked);
@@ -738,21 +784,34 @@ void main() {
 	gather_history(at, pixel, vertex, normal, view);
 	bool has_history = candidate_count > 0u;
 	imageStore(guide_image, at, uvec4((floatBitsToUint(-vertex.z) & ~3u) | phase, packSnorm2x16(direct_oct_encode(normal)), 0u, 0u));
+	uint need_hist_mask = 0u;
 	for (uint i = 0u; i < own_count; i++) {
 		accum[i] = vec2(0.0);
-		if (direct_lamps.data[own[i].slot].reset_frame > params.last_frame || cold_lamp(own[i].slot)) {
-			continue;
+		if (has_history) {
+			uint rf = direct_lamps.data[own[i].slot].reset_frame;
+			if (rf <= params.last_frame && (params.cold_frames == 0u || params.frame - rf >= params.cold_frames)) {
+				need_hist_mask |= 1u << i;
+			}
 		}
+	}
+	if (need_hist_mask != 0u) {
 		for (uint c = 0u; c < candidate_count; c++) {
-			for (uint j = 0u; j < own_limit; j++) {
-				if (uint(round(imageLoad(history_slots, ivec3(candidate_block[c], int(j))).r * 65535.0)) == own[i].slot) {
-					accum[i] += candidate_weight[c] * imageLoad(history_accum, ivec3(candidate_block[c], int(j))).rg;
-					break;
+			uint cand_mask = need_hist_mask;
+			for (uint j = 0u; j < own_limit && cand_mask != 0u; j++) {
+				uint hist_slot = uint(round(imageLoad(history_slots, ivec3(candidate_block[c], int(j))).r * 65535.0));
+				for (uint i = 0u; i < own_count; i++) {
+					uint bit = 1u << i;
+					if ((cand_mask & bit) != 0u && own[i].slot == hist_slot) {
+						accum[i] += candidate_weight[c] * imageLoad(history_accum, ivec3(candidate_block[c], int(j))).rg;
+						cand_mask &= ~bit;
+					}
 				}
 			}
 		}
-		if (has_history) {
-			accum[i] /= candidate_total;
+		for (uint i = 0u; i < own_count; i++) {
+			if ((need_hist_mask & (1u << i)) != 0u) {
+				accum[i] /= candidate_total;
+			}
 		}
 	}
 	if (has_rest) {
@@ -772,21 +831,25 @@ void main() {
 	ivec2 history_pixel;
 	bool has_history = find_history(pixel, vertex, normal, view, history_pixel);
 	imageStore(guide_image, pixel, uvec4(floatBitsToUint(-vertex.z), packSnorm2x16(direct_oct_encode(normal)), 0u, 0u));
-	uint old_slots[MAX_ENTRIES];
-	vec2 old_accum[MAX_ENTRIES];
-	for (uint i = 0u; i < own_limit; i++) {
-		old_slots[i] = has_history ? uint(round(imageLoad(history_slots, ivec3(history_pixel, int(i))).r * 65535.0)) : 0u;
-		old_accum[i] = has_history ? imageLoad(history_accum, ivec3(history_pixel, int(i))).rg : vec2(0.0);
-	}
+	uint need_hist_mask = 0u;
 	for (uint i = 0u; i < own_count; i++) {
 		accum[i] = vec2(0.0);
-		if (direct_lamps.data[own[i].slot].reset_frame > params.last_frame || cold_lamp(own[i].slot)) {
-			continue;
+		if (has_history) {
+			uint rf = direct_lamps.data[own[i].slot].reset_frame;
+			if (rf <= params.last_frame && (params.cold_frames == 0u || params.frame - rf >= params.cold_frames)) {
+				need_hist_mask |= 1u << i;
+			}
 		}
-		for (uint j = 0u; j < own_limit; j++) {
-			if (old_slots[j] == own[i].slot) {
-				accum[i] = old_accum[j];
-				break;
+	}
+	if (need_hist_mask != 0u) {
+		for (uint j = 0u; j < own_limit && need_hist_mask != 0u; j++) {
+			uint hist_slot = uint(round(imageLoad(history_slots, ivec3(history_pixel, int(j))).r * 65535.0));
+			for (uint i = 0u; i < own_count; i++) {
+				uint bit = 1u << i;
+				if ((need_hist_mask & bit) != 0u && own[i].slot == hist_slot) {
+					accum[i] = imageLoad(history_accum, ivec3(history_pixel, int(j))).rg;
+					need_hist_mask &= ~bit;
+				}
 			}
 		}
 	}
@@ -806,6 +869,7 @@ void main() {
 	float rest_history = rest_accum.a;
 
 	vec3 anchored = relative + ray_scene.camera_to_anchor;
+	vec3 world_normal = to_world(normal);
 	if (params.count != 0u) {
 		const float receiver_camera_distance = length(anchored - ray_scene.camera_to_anchor);
 		if (receiver_camera_distance < 3.0) {
@@ -837,7 +901,7 @@ void main() {
 	uint emitter_traces = 0u;
 	if (emitter_tail && emitter_geometry.w > 0.0 && (params.pad0 & 2u) == 0u) {
 		vec3 emitter_point = to_world(emitter_geometry.xyz) + ray_scene.camera_to_anchor;
-		vec3 emitter_from = anchored + to_world(normal) * params.bias;
+		vec3 emitter_from = anchored + world_normal * params.bias;
 		if (params.count != 0u && abs(emitter_point.x) < 2048.0 && abs(emitter_point.y) < 2048.0 && abs(emitter_point.z) < 2048.0) {
 			uint sx = uint(clamp((emitter_point.x + 2048.0) * 16.0, 0.0, 131071.0));
 			uint sy = uint(clamp((emitter_point.y + 2048.0) * 16.0, 0.0, 131071.0));
@@ -852,8 +916,9 @@ void main() {
 		}
 		vec3 emitter_offset = emitter_point - emitter_from;
 		float emitter_reach = length(emitter_offset);
-		float emitter_ndotl = dot(to_world(normal), normalize(emitter_point - anchored));
-		if (emitter_ndotl <= 0.0) {
+		vec3 to_emitter = emitter_point - anchored;
+		bool emitter_backface = dot(to_emitter, to_emitter) > 0.0 && dot(world_normal, to_emitter) <= 0.0;
+		if (emitter_backface) {
 			emitter_visible = 1.0;
 			emitter_traces = 0u;
 			if (params.count != 0u) {
@@ -996,7 +1061,7 @@ void main() {
 			for (uint r = 0u; r < REFERENCE_RAYS; r++) {
 				float u = (float(r & 3u) + random_value()) * 0.25;
 				float v = (float(r >> 2u) + random_value()) * 0.25;
-				if (lamp_ray(vertex, anchored, normal, own[i].position, own[i].slot, u, v, rng_state)) {
+				if (lamp_ray(vertex, anchored, world_normal, own[i].position, own[i].slot, u, v, rng_state)) {
 					accum[i].x += 1.0;
 				}
 				accum[i].y += 1.0;
@@ -1009,7 +1074,7 @@ void main() {
 				continue;
 			}
 			for (uint r = 0u; r < REFERENCE_RAYS; r++) {
-				float visible = tail_visible(pixel, k, vertex, anchored, normal);
+				float visible = tail_visible(pixel, k, vertex, anchored, world_normal);
 				tail_hits[k] += visible;
 				tail_rays[k] += 1.0;
 				rest_accum.rgb += visible * tail_scale[k];
@@ -1020,7 +1085,7 @@ void main() {
 #else
 		if (has_rest) {
 			for (uint r = 0u; r < REFERENCE_RAYS; r++) {
-				float visible = lamp_ray(vertex, anchored, normal, rest_position[r], rest_slot[r], random_value(), random_value(), rng_state) ? 1.0 : 0.0;
+				float visible = lamp_ray(vertex, anchored, world_normal, rest_position[r], rest_slot[r], random_value(), random_value(), rng_state) ? 1.0 : 0.0;
 				rest_accum.rgb += rest_sample(r, visible);
 				rest_accum.a += 1.0;
 				traced_rays++;
@@ -1044,7 +1109,8 @@ void main() {
 #else
 		uint pick_count = own_count + (has_rest ? 1u : 0u);
 #endif
-		float floor_share = 1.0 / (4.0 * float(pick_count));
+		float inv_pick_count = pick_count > 0u ? 1.0 / float(pick_count) : 0.0;
+		float floor_share = 0.25 * inv_pick_count;
 		float total = 0.0;
 		for (uint i = 0u; i < own_count; i++) {
 			float count = accum[i].y;
@@ -1065,13 +1131,22 @@ void main() {
 		}
 #endif
 		float share_total = 0.0;
+		uint own_dynamic_mask = 0u;
 		for (uint i = 0u; i < pick_count; i++) {
+			bool dynamic;
+			if (i < own_count) {
+				dynamic = direct_lamps.data[own[i].slot].dynamic != 0u;
+				if (dynamic) {
+					own_dynamic_mask |= 1u << i;
+				}
+			} else {
 #ifdef EXTERNAL_ENTRIES
-			bool dynamic = i < own_count ? direct_lamps.data[own[i].slot].dynamic != 0u : tail_dynamic;
+				dynamic = tail_dynamic;
 #else
-			bool dynamic = i < own_count ? direct_lamps.data[own[i].slot].dynamic != 0u : rest_dynamic;
+				dynamic = rest_dynamic;
 #endif
-			pick[i] = max(pick[i] / max(total, 1e-20), dynamic ? 1.0 / float(pick_count) : floor_share);
+			}
+			pick[i] = max(pick[i] / max(total, 1e-20), dynamic ? inv_pick_count : floor_share);
 			share_total += pick[i];
 		}
 		for (uint i = 0u; i < pick_count; i++) {
@@ -1091,7 +1166,7 @@ void main() {
 				continue;
 			}
 			if (chosen < own_count) {
-				bool hit = lamp_ray(vertex, anchored, normal, own[chosen].position, own[chosen].slot, random_value(), random_value(), rng_state);
+				bool hit = lamp_ray(vertex, anchored, world_normal, own[chosen].position, own[chosen].slot, random_value(), random_value(), rng_state);
 				if (hit) {
 					accum[chosen].x += 1.0;
 				}
@@ -1100,12 +1175,12 @@ void main() {
 			} else {
 #ifdef EXTERNAL_ENTRIES
 				uint k = tail_of_pick[chosen - own_count];
-				float visible = tail_visible(pixel, k, vertex, anchored, normal);
+				float visible = tail_visible(pixel, k, vertex, anchored, world_normal);
 				tail_hits[k] += visible;
 				tail_rays[k] += 1.0;
 				rest_accum.rgb += visible * tail_scale[k];
 #else
-				float visible = lamp_ray(vertex, anchored, normal, rest_position[0], rest_slot[0], random_value(), random_value(), rng_state) ? 1.0 : 0.0;
+				float visible = lamp_ray(vertex, anchored, world_normal, rest_position[0], rest_slot[0], random_value(), random_value(), rng_state) ? 1.0 : 0.0;
 				rest_accum.rgb += rest_sample(0u, visible);
 #endif
 				rest_accum.a += 1.0;
@@ -1113,7 +1188,7 @@ void main() {
 			traced_rays += chosen < own_count || params.tail_visibility == 0u ? 1u : 0u;
 		}
 		for (uint i = 0u; i < pick_count; i++) {
-			bool dynamic = i < own_count ? direct_lamps.data[own[i].slot].dynamic != 0u : rest_dynamic;
+			bool dynamic = i < own_count ? ((own_dynamic_mask & (1u << i)) != 0u) : rest_dynamic;
 			float limit = history_limit(dynamic);
 			if (i < own_count) {
 				if (accum[i].y > limit) {
