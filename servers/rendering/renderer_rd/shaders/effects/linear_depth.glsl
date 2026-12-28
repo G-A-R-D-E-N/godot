@@ -36,6 +36,6 @@ void main() {
 	float depth = textureLod(source_depth, uv_interp, 0.0).x;
 	vec4 view = params.inv_projection * vec4(uv_interp * 2.0 - 1.0, depth, 1.0);
 	float linear_depth = -view.z / view.w;
-	float mapped = 1.0 - clamp(log(max(linear_depth, params.z_near) / params.z_near) / log(params.z_far / params.z_near), 0.0, 1.0);
+	float mapped = 1.0 - clamp(log2(max(linear_depth, params.z_near) / params.z_near) / log2(params.z_far / params.z_near), 0.0, 1.0);
 	frag_color = vec4(vec3(mapped), 1.0);
 }

@@ -709,6 +709,7 @@ void ButtonGroup::get_buttons(List<BaseButton *> *r_buttons) {
 
 TypedArray<BaseButton> ButtonGroup::_get_buttons() {
 	TypedArray<BaseButton> btns;
+	btns.reserve(buttons.size());
 	for (const BaseButton *E : buttons) {
 		btns.push_back(E);
 	}

@@ -108,7 +108,8 @@ void SceneCacheInterface::process_simplify_path(int p_from, const uint8_t *p_pac
 	int id = decode_uint32(&p_packet[ofs]);
 	ofs += 4;
 
-	ERR_FAIL_COND_MSG(peers_info[p_from].recv_nodes.has(id), vformat("Duplicate remote cache ID %d for peer %d", id, p_from));
+	PeerInfo &peer_info = peers_info[p_from];
+	ERR_FAIL_COND_MSG(peer_info.recv_nodes.has(id), vformat("Duplicate remote cache ID %d for peer %d", id, p_from));
 
 	String paths = String::utf8((const char *)(p_packet + ofs), p_packet_len - ofs);
 
@@ -121,16 +122,17 @@ void SceneCacheInterface::process_simplify_path(int p_from, const uint8_t *p_pac
 		ERR_PRINT("The rpc node checksum failed. Make sure to have the same methods on both nodes. Node path: " + String(path));
 	}
 
-	peers_info[p_from].recv_nodes.insert(id, RecvNode(node->get_instance_id(), path));
+	peer_info.recv_nodes.insert(id, RecvNode(node->get_instance_id(), path));
 	NodeCache &cache = _track(node);
 	cache.recv_ids.insert(p_from, id);
 
 	// Send ack.
 	Vector<uint8_t> packet;
 	packet.resize(1 + 1 + 4);
-	packet.write[0] = SceneMultiplayer::NETWORK_COMMAND_CONFIRM_PATH;
-	packet.write[1] = valid_rpc_checksum;
-	encode_uint32(id, &packet.write[2]);
+	uint8_t *packet_ptr = packet.ptrw();
+	packet_ptr[0] = SceneMultiplayer::NETWORK_COMMAND_CONFIRM_PATH;
+	packet_ptr[1] = valid_rpc_checksum;
+	encode_uint32(id, &packet_ptr[2]);
 
 	Ref<MultiplayerPeer> multiplayer_peer = multiplayer->get_multiplayer_peer();
 	ERR_FAIL_COND(multiplayer_peer.is_null());
@@ -178,16 +180,17 @@ Error SceneCacheInterface::_send_confirm_path(Node *p_node, NodeCache &p_cache, 
 
 	Vector<uint8_t> packet;
 	packet.resize(1 + 4 + path_len + methods_md5_len);
+	uint8_t *packet_ptr = packet.ptrw();
 	int ofs = 0;
 
-	packet.write[ofs] = SceneMultiplayer::NETWORK_COMMAND_SIMPLIFY_PATH;
+	packet_ptr[ofs] = SceneMultiplayer::NETWORK_COMMAND_SIMPLIFY_PATH;
 	ofs += 1;
 
-	ofs += encode_cstring(methods_md5.utf8().get_data(), &packet.write[ofs]);
+	ofs += encode_cstring(methods_md5.utf8().get_data(), &packet_ptr[ofs]);
 
-	ofs += encode_uint32(p_cache.cache_id, &packet.write[ofs]);
+	ofs += encode_uint32(p_cache.cache_id, &packet_ptr[ofs]);
 
-	ofs += encode_cstring(path.get_data(), &packet.write[ofs]);
+	ofs += encode_cstring(path.get_data(), &packet_ptr[ofs]);
 
 	Ref<MultiplayerPeer> multiplayer_peer = multiplayer->get_multiplayer_peer();
 	ERR_FAIL_COND_V(multiplayer_peer.is_null(), ERR_BUG);
@@ -200,8 +203,9 @@ Error SceneCacheInterface::_send_confirm_path(Node *p_node, NodeCache &p_cache, 
 		ERR_FAIL_COND_V(err != OK, err);
 		// Insert into confirmed, but as false since it was not confirmed.
 		p_cache.confirmed_peers.insert(peer_id, false);
-		ERR_CONTINUE(!peers_info.has(peer_id));
-		peers_info[peer_id].sent_nodes.insert(p_node->get_instance_id());
+		PeerInfo *peer_info = peers_info.getptr(peer_id);
+		ERR_CONTINUE(!peer_info);
+		peer_info->sent_nodes.insert(p_node->get_instance_id());
 	}
 	return err;
 }

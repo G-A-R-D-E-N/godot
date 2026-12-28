@@ -70,6 +70,10 @@ layout(push_constant, std430) uniform Params {
 	bool orthogonal;
 	int view_index;
 	float exposure;
+	bool skip_rough_tiles;
+	int pad;
+	int pad2;
+	int pad3;
 }
 params;
 
@@ -110,22 +114,18 @@ vec3 compute_view_pos(vec3 screen_pos) {
 	pos.z = screen_pos.z;
 	pos.w = 1.0;
 	pos = scene_data.inv_projection[params.view_index] * pos;
-	return pos.xyz / pos.w;
+	return pos.xyz * (1.0 / pos.w);
 }
 
 vec3 compute_screen_pos(vec3 pos) {
 	vec4 screen_pos = scene_data.projection[params.view_index] * vec4(pos, 1.0);
-	screen_pos.xyz /= screen_pos.w;
+	screen_pos.xyz *= (1.0 / screen_pos.w);
 	screen_pos.xy = screen_pos.xy * 0.5 + 0.5;
 	return screen_pos.xyz;
 }
 
 float decode_roughness(float p_encoded) {
-	float roughness = p_encoded;
-	if (roughness > 0.5) {
-		roughness = 1.0 - roughness;
-	}
-	return roughness * (255.0 / 127.0);
+	return min(p_encoded, 1.0 - p_encoded) * (255.0 / 127.0);
 }
 
 float interleaved_gradient_noise(vec2 p_pos) {
@@ -134,14 +134,17 @@ float interleaved_gradient_noise(vec2 p_pos) {
 
 float ggx_d(float p_n_dot_h, float p_alpha) {
 	float a2 = p_alpha * p_alpha;
-	float nh2 = p_n_dot_h * p_n_dot_h;
-	float d = max(1.0 - nh2, 0.0) + nh2 * a2;
+	float d = p_n_dot_h * p_n_dot_h * (a2 - 1.0) + 1.0;
 	return a2 / (M_PI * d * d);
 }
 
-float smith_lambda(float p_n_dot_x, float p_alpha) {
+float smith_lambda_a2(float p_n_dot_x, float p_a2) {
 	float x2 = max(p_n_dot_x * p_n_dot_x, 1e-6);
-	return 0.5 * (sqrt(1.0 + p_alpha * p_alpha * (1.0 - x2) / x2) - 1.0);
+	return 0.5 * (sqrt(1.0 + p_a2 * (1.0 - x2) / x2) - 1.0);
+}
+
+float smith_lambda(float p_n_dot_x, float p_alpha) {
+	return smith_lambda_a2(p_n_dot_x, p_alpha * p_alpha);
 }
 
 float luminance(vec3 p_color) {
@@ -157,13 +160,11 @@ vec2 compute_cell_count(int level) {
 }
 
 float linearize_depth(float depth) {
-	mat4 inv_proj = scene_data.inv_projection[params.view_index];
-	float z = inv_proj[2][2] * depth + inv_proj[3][2];
-	float w = inv_proj[2][3] * depth + inv_proj[3][3];
-	return z / w;
+	vec2 zw = scene_data.inv_projection[params.view_index][2].zw * depth + scene_data.inv_projection[params.view_index][3].zw;
+	return zw.x / zw.y;
 }
 
-vec3 compute_geometric_normal(ivec2 pixel_pos, float depth_c, vec3 view_c, float pixel_offset, vec2 inv_screen_size) {
+vec3 compute_geometric_normal(ivec2 pixel_pos, float depth_c, vec3 view_c, float pixel_offset) {
 	ivec2 last = params.screen_size - 1;
 	vec4 H = vec4(
 			texelFetch(source_hiz, clamp(pixel_pos + ivec2(-1, 0), ivec2(0), last), 0).x,
@@ -183,8 +184,8 @@ vec3 compute_geometric_normal(ivec2 pixel_pos, float depth_c, vec3 view_c, float
 	int h_sign = he.x < he.y ? -1 : 1;
 	int v_sign = ve.x < ve.y ? -1 : 1;
 
-	vec3 view_h = compute_view_pos(vec3((vec2(pixel_pos) + vec2(float(h_sign), 0.0) + pixel_offset) * inv_screen_size, H[1 + int(h_sign)]));
-	vec3 view_v = compute_view_pos(vec3((vec2(pixel_pos) + vec2(0.0, float(v_sign)) + pixel_offset) * inv_screen_size, V[1 + int(v_sign)]));
+	vec3 view_h = compute_view_pos(vec3((pixel_pos + vec2(h_sign, 0) + pixel_offset) / params.screen_size, H[1 + int(h_sign)]));
+	vec3 view_v = compute_view_pos(vec3((pixel_pos + vec2(0, v_sign) + pixel_offset) / params.screen_size, V[1 + int(v_sign)]));
 
 	vec3 h_der = h_sign * (view_h - view_c);
 	vec3 v_der = v_sign * (view_v - view_c);
@@ -202,8 +203,9 @@ vec3 sample_ggx_vndf(vec3 p_view, float p_alpha, vec2 p_u) {
 	float s1 = r * cos(phi);
 	float s2 = r * sin(phi);
 	float s = 0.5 * (1.0 + vh.z);
-	s2 = (1.0 - s) * sqrt(1.0 - s1 * s1) + s * s2;
-	vec3 nh = s1 * t1 + s2 * t2 + sqrt(max(0.0, 1.0 - s1 * s1 - s2 * s2)) * vh;
+	float s1_sq = s1 * s1;
+	s2 = (1.0 - s) * sqrt(1.0 - s1_sq) + s * s2;
+	vec3 nh = s1 * t1 + s2 * t2 + sqrt(max(0.0, 1.0 - s1_sq - s2 * s2)) * vh;
 	return normalize(vec3(p_alpha * nh.x, p_alpha * nh.y, max(0.0, nh.z)));
 }
 
@@ -213,13 +215,16 @@ uint sequence_hash(uint p_value) {
 	return (word >> 22u) ^ word;
 }
 
-vec2 sample_sequence(ivec2 p_pixel, uint p_index) {
+vec2 sample_sequence_offset(ivec2 p_pixel) {
 	uint hash = sequence_hash(uint(p_pixel.x) + sequence_hash(uint(p_pixel.y)));
-	vec2 offset = vec2(uvec2(hash, hash >> 16u) & 0xffffu) * (1.0 / 65536.0);
-	return fract(offset + float(p_index + 1u) * vec2(0.7548776662466927, 0.5698402909980532));
+	return vec2(uvec2(hash, hash >> 16u) & 0xffffu) * (1.0 / 65536.0);
 }
 
-bool trace_ray(vec3 p_pos, vec3 p_screen_pos, vec3 p_ray_dir, vec2 inv_screen_size, out vec3 r_hit_screen_pos, out float r_screen_length) {
+vec2 sample_sequence_from_offset(vec2 p_offset, uint p_index) {
+	return fract(p_offset + float(p_index + 1u) * vec2(0.7548776662466927, 0.5698402909980532));
+}
+
+bool trace_ray(vec3 p_pos, vec3 p_screen_pos, vec3 p_ray_dir, out vec3 r_hit_screen_pos, out float r_screen_length) {
 	vec3 end_pos = p_pos + p_ray_dir;
 	if (end_pos.z > 0.0) {
 		end_pos -= p_ray_dir / p_ray_dir.z * (end_pos.z + 0.00001);
@@ -227,18 +232,18 @@ bool trace_ray(vec3 p_pos, vec3 p_screen_pos, vec3 p_ray_dir, vec2 inv_screen_si
 
 	vec3 screen_end_pos = compute_screen_pos(end_pos);
 	vec3 screen_ray_dir = screen_end_pos - p_screen_pos;
-	screen_ray_dir /= abs(screen_ray_dir.z);
+	screen_ray_dir *= (1.0 / abs(screen_ray_dir.z));
 
 	bool facing_camera = screen_ray_dir.z >= 0.0;
-	vec2 inv_ray_xy = 1.0 / screen_ray_dir.xy;
 
-	vec2 t0 = -p_screen_pos.xy * inv_ray_xy;
-	vec2 t1 = (vec2(1.0) - p_screen_pos.xy) * inv_ray_xy;
+	vec2 inv_screen_ray_dir = 1.0 / screen_ray_dir.xy;
+	vec2 t0 = (vec2(0.0) - p_screen_pos.xy) * inv_screen_ray_dir;
+	vec2 t1 = (vec2(1.0) - p_screen_pos.xy) * inv_screen_ray_dir;
 	vec2 t2 = max(t0, t1);
 	float t_max = min(t2.x, t2.y);
 
 	vec2 cell_step = vec2(screen_ray_dir.x < 0.0 ? -1.0 : 1.0, screen_ray_dir.y < 0.0 ? -1.0 : 1.0);
-	vec2 cell_step_bias = clamp(cell_step, vec2(0.0), vec2(1.0));
+	vec2 cell_offset = clamp(cell_step, vec2(0.0), vec2(1.0));
 	vec2 cell_eps = cell_step * 0.000001;
 
 	int cur_level = 0;
@@ -247,9 +252,9 @@ bool trace_ray(vec3 p_pos, vec3 p_screen_pos, vec3 p_ray_dir, vec2 inv_screen_si
 	float t;
 	{
 		vec2 cell_index = floor(p_screen_pos.xy * params.screen_size);
-		vec2 new_cell_index = cell_index + cell_step_bias;
-		vec2 new_cell_pos = (new_cell_index * inv_screen_size) + cell_eps;
-		vec2 pos_t = (new_cell_pos - p_screen_pos.xy) * inv_ray_xy;
+		vec2 new_cell_index = cell_index + cell_offset;
+		vec2 new_cell_pos = (new_cell_index / params.screen_size) + cell_eps;
+		vec2 pos_t = (new_cell_pos - p_screen_pos.xy) * inv_screen_ray_dir;
 		t = min(pos_t.x, pos_t.y);
 	}
 
@@ -261,9 +266,9 @@ bool trace_ray(vec3 p_pos, vec3 p_screen_pos, vec3 p_ray_dir, vec2 inv_screen_si
 		float cell_depth = texelFetch(source_hiz, ivec2(cell_index), cur_level).x;
 		float depth_t = (cell_depth - p_screen_pos.z) * screen_ray_dir.z;
 
-		vec2 new_cell_index = cell_index + cell_step_bias;
-		vec2 new_cell_pos = (cur_level == 0 ? (new_cell_index * inv_screen_size) : (new_cell_index / cell_count)) + cell_eps;
-		vec2 pos_t = (new_cell_pos - p_screen_pos.xy) * inv_ray_xy;
+		vec2 new_cell_index = cell_index + cell_offset;
+		vec2 new_cell_pos = (new_cell_index / cell_count) + cell_eps;
+		vec2 pos_t = (new_cell_pos - p_screen_pos.xy) * inv_screen_ray_dir;
 		float edge_t = min(pos_t.x, pos_t.y);
 
 		bool hit = facing_camera ? (t <= depth_t) : (depth_t <= edge_t);
@@ -307,13 +312,10 @@ void main() {
 	screen_pos.xy = (vec2(pixel_pos) + 0.5) * inv_screen_size;
 	screen_pos.z = texelFetch(source_hiz, pixel_pos, 0).x;
 
+	vec4 normal_roughness = vec4(0.0);
 	float roughness = 1.0;
-	vec3 origin = vec3(0.0);
-	vec3 normal = vec3(0.0, 0.0, 1.0);
 	if (screen_pos.z != 0.0) {
-		origin = compute_view_pos(screen_pos);
-		vec4 normal_roughness = texelFetch(source_normal_roughness, pixel_pos, 0);
-		normal = normalize(normal_roughness.xyz * 2.0 - 1.0);
+		normal_roughness = texelFetch(source_normal_roughness, pixel_pos, 0);
 		roughness = decode_roughness(normal_roughness.w);
 	}
 
@@ -331,7 +333,10 @@ void main() {
 		return;
 	}
 
-	vec3 geom_normal_raw = compute_geometric_normal(pixel_pos, screen_pos.z, origin, 0.5, inv_screen_size);
+	vec3 origin = compute_view_pos(screen_pos);
+	vec3 normal = normalize(normal_roughness.xyz * 2.0 - 1.0);
+
+	vec3 geom_normal_raw = compute_geometric_normal(pixel_pos, screen_pos.z, origin, 0.5);
 	vec3 geom_normal = dot(geom_normal_raw, geom_normal_raw) > 1e-12 ? normalize(geom_normal_raw) : normal;
 	float view_depth = params.orthogonal ? 1.0 : max(-origin.z, 1e-3);
 	float ndg = clamp(dot(normal, geom_normal), 0.0, 1.0);
@@ -343,25 +348,36 @@ void main() {
 	}
 	vec3 pos = origin + geom_normal * normal_bias;
 	vec3 ray_screen_pos = compute_screen_pos(pos);
-	vec2 source_size = vec2(textureSize(source_color, 0));
 	vec3 view_dir = params.orthogonal ? vec3(0.0, 0.0, -1.0) : normalize(pos - scene_data.eye_offset[params.view_index].xyz);
 	float alpha = max(roughness * roughness, 1e-4);
-	float n_dot_v = max(dot(normal, -view_dir), 1e-4);
-
-	vec3 tangent = normalize(cross(abs(normal.z) < 0.999 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0), normal));
-	vec3 bitangent = cross(normal, tangent);
-	vec3 local_view = vec3(dot(-view_dir, tangent), dot(-view_dir, bitangent), n_dot_v);
-	float vndf_denom = mirror ? 1.0 : ((1.0 + smith_lambda(n_dot_v, alpha)) * 4.0 * n_dot_v);
-	vec2 border_size = 0.05 * vec2(float(params.screen_size.y) / float(params.screen_size.x), 1.0);
+	vec3 tangent = vec3(0.0);
+	vec3 bitangent = vec3(0.0);
+	vec3 local_view = vec3(0.0);
+	float vndf_denom = 1.0;
+	vec2 seq_offset = vec2(0.0);
+	vec3 mirror_ray_dir = vec3(0.0);
+	uint seq_base = params.frame * uint(params.rays);
+	if (!mirror) {
+		float n_dot_v = max(dot(normal, -view_dir), 1e-4);
+		tangent = normalize(abs(normal.z) < 0.999 ? vec3(-normal.y, normal.x, 0.0) : vec3(0.0, -normal.z, normal.y));
+		bitangent = cross(normal, tangent);
+		local_view = vec3(dot(-view_dir, tangent), dot(-view_dir, bitangent), n_dot_v);
+		vndf_denom = (1.0 + smith_lambda(n_dot_v, alpha)) * 4.0 * n_dot_v;
+		seq_offset = sample_sequence_offset(pixel_pos);
+	} else {
+		mirror_ray_dir = normalize(reflect(view_dir, normal));
+	}
+	vec2 border_size = 0.05 * vec2(float(params.screen_size.y) * inv_screen_size.x, 1.0);
+	vec2 color_tex_size = (params.validate_source && !params.orthogonal) ? vec2(textureSize(source_color, 0)) : vec2(0.0);
 
 	for (int r = 0; r < params.rays; r++) {
 		vec3 ray_dir;
 		float inv_pdf;
 		if (mirror) {
-			ray_dir = normalize(reflect(view_dir, normal));
+			ray_dir = mirror_ray_dir;
 			inv_pdf = -1.0;
 		} else {
-			vec3 local_half = sample_ggx_vndf(local_view, alpha, sample_sequence(pixel_pos, params.frame * uint(params.rays) + uint(r)));
+			vec3 local_half = sample_ggx_vndf(local_view, alpha, sample_sequence_from_offset(seq_offset, seq_base + uint(r)));
 			vec3 half_vector = normalize(tangent * local_half.x + bitangent * local_half.y + normal * local_half.z);
 			ray_dir = normalize(reflect(view_dir, half_vector));
 			float pdf = ggx_d(max(local_half.z, 0.0), alpha) / vndf_denom;
@@ -376,7 +392,7 @@ void main() {
 
 		vec3 cur_screen_pos;
 		float screen_length;
-		bool found = trace_ray(pos, ray_screen_pos, ray_dir, inv_screen_size, cur_screen_pos, screen_length);
+		bool found = trace_ray(pos, ray_screen_pos, ray_dir, cur_screen_pos, screen_length);
 
 		float hit_depth = 0.0;
 		float confidence = 0.0;
@@ -392,13 +408,15 @@ void main() {
 					hit_pos = compute_view_pos(vec3(cur_screen_pos.xy, hit_depth));
 					float thickness = 1.0 - smoothstep(0.0, params.depth_tolerance, length(cur_pos - hit_pos));
 					confidence *= thickness * thickness;
-
-					vec2 border = smoothstep(vec2(0.0), border_size, cur_screen_pos.xy) * (1.0 - smoothstep(vec2(1.0) - border_size, vec2(1.0), cur_screen_pos.xy));
-					confidence *= border.x * border.y;
-
-					float fade_in = params.curve_fade_in == 0.0 ? 1.0 : pow(clamp(screen_length, 0.0, 1.0), params.curve_fade_in);
-					float fade_out = params.distance_fade == 0.0 ? 1.0 : pow(clamp(1.0 - screen_length, 0.0, 1.0), params.distance_fade);
-					confidence *= fade_in * fade_out;
+					if (confidence > 0.0) {
+						vec2 border = smoothstep(vec2(0.0), border_size, cur_screen_pos.xy) * (1.0 - smoothstep(vec2(1.0) - border_size, vec2(1.0), cur_screen_pos.xy));
+						confidence *= border.x * border.y;
+					}
+					if (confidence > 0.0) {
+						float fade_in = params.curve_fade_in == 0.0 ? 1.0 : pow(clamp(screen_length, 0.0, 1.0), params.curve_fade_in);
+						float fade_out = params.distance_fade == 0.0 ? 1.0 : pow(clamp(1.0 - screen_length, 0.0, 1.0), params.distance_fade);
+						confidence *= fade_in * fade_out;
+					}
 				}
 			}
 		}
@@ -408,10 +426,10 @@ void main() {
 		if (confidence > 0.0) {
 			hit_vector = hit_pos - origin;
 			vec4 hit_reprojected = scene_data.reprojection[params.view_index] * vec4(cur_screen_pos.xy * 2.0 - 1.0, hit_depth, 1.0);
-			vec2 previous_uv = hit_reprojected.w > 0.0 ? (hit_reprojected.xy / hit_reprojected.w * 0.5 + 0.5) : vec2(-1.0);
+			vec2 previous_uv = hit_reprojected.w > 0.0 ? (hit_reprojected.xy * (0.5 / hit_reprojected.w) + 0.5) : vec2(-1.0);
 			bool valid = hit_reprojected.w > 0.0 && all(greaterThanEqual(previous_uv, vec2(0.0))) && all(lessThanEqual(previous_uv, vec2(1.0)));
 			if (valid && params.validate_source && !params.orthogonal) {
-				valid = source_sample_valid(source_color, hit_reprojected, -hit_pos.z, source_size);
+				valid = source_sample_valid(source_color, hit_reprojected, -hit_pos.z, color_tex_size);
 			}
 			if (!valid) {
 				radiance = vec4(0.0, 0.0, 0.0, REJECTED_CONFIDENCE);
@@ -445,9 +463,14 @@ void main() {
 	}
 
 	float depth = texelFetch(source_depth, pixel_pos, 0).x;
-	vec4 normal_roughness = texelFetch(source_normal_roughness, pixel_pos, 0);
-	float roughness = decode_roughness(normal_roughness.w);
-	float fade = 1.0 - smoothstep(params.roughness_cutoff - 0.1, params.roughness_cutoff, roughness);
+	vec4 normal_roughness = vec4(0.0);
+	float roughness = 1.0;
+	float fade = 0.0;
+	if (depth != 0.0) {
+		normal_roughness = texelFetch(source_normal_roughness, pixel_pos, 0);
+		roughness = decode_roughness(normal_roughness.w);
+		fade = 1.0 - smoothstep(params.roughness_cutoff - 0.1, params.roughness_cutoff, roughness);
+	}
 
 	vec4 current = vec4(0.0);
 	float hit_distance = 0.0;
@@ -461,22 +484,35 @@ void main() {
 		vec3 pos = compute_view_pos(vec3(uv, depth));
 		vec3 normal = normalize(normal_roughness.xyz * 2.0 - 1.0);
 		vec3 view = params.orthogonal ? vec3(0.0, 0.0, 1.0) : normalize(scene_data.eye_offset[params.view_index].xyz - pos);
-		float n_dot_v = max(dot(normal, view), 1e-4);
-		float inv_4_ndv = 0.25 / n_dot_v;
 		float alpha = max(roughness * roughness, 1e-4);
-		float lambda_v = smith_lambda(n_dot_v, alpha);
+		float a2 = alpha * alpha;
+		float a2_m1 = a2 - 1.0;
 		bool mirror = roughness < MIRROR_ROUGHNESS;
+		float raw_ndv = 0.0;
+		float a2_inv_4pi_ndv = 0.0;
+		float one_plus_lambda_v = 1.0;
+		if (!mirror) {
+			raw_ndv = dot(normal, view);
+			float n_dot_v = max(raw_ndv, 1e-4);
+			a2_inv_4pi_ndv = (a2 * (0.25 / M_PI)) / n_dot_v;
+			one_plus_lambda_v = 1.0 + smith_lambda_a2(n_dot_v, a2);
+		}
 		float inv_view_depth = 1.0 / max(-pos.z, 1e-3);
+		float plane_d = dot(normal, pos);
 		float exposure_scale = params.exposure / max(texelFetch(source_exposure, ivec2(0, 0), 0).r, 1e-6);
+		float max_raw_luma = exposure_scale > 0.0 ? (MAX_SAMPLE_LUMINANCE / exposure_scale) : 3.4e38;
 
-		vec2 trace_pos = uv * vec2(params.trace_size) - 0.5;
+		vec2 trace_pos = (vec2(pixel_pos) + 0.5) * vec2(params.trace_size) * inv_screen_size - 0.5;
 		ivec2 base = ivec2(floor(trace_pos));
 		vec2 bilinear = trace_pos - vec2(base);
-		float radius = 2.0 + 2.0 * clamp((roughness - MIRROR_ROUGHNESS) * 2.0, 0.0, 1.0);
-		float angle = 2.0 * M_PI * interleaved_gradient_noise(vec2(pixel_pos) + 5.588238 * float(params.frame & 63u));
-		float cos_a = cos(angle);
-		float sin_a = sin(angle);
-		mat2 rotation = mat2(cos_a, sin_a, -sin_a, cos_a) * radius;
+		mat2 rot_radius = mat2(0.0);
+		if (!mirror) {
+			float radius = 2.0 + 2.0 * clamp((roughness - MIRROR_ROUGHNESS) / 0.5, 0.0, 1.0);
+			float angle = 2.0 * M_PI * interleaved_gradient_noise(vec2(pixel_pos) + 5.588238 * float(params.frame & 63u));
+			float ca = cos(angle) * radius;
+			float sa = sin(angle) * radius;
+			rot_radius = mat2(ca, sa, -sa, ca);
+		}
 
 		float weight_sum = 0.0;
 		float confidence_sum = 0.0;
@@ -498,10 +534,10 @@ void main() {
 				kernel = (offset.x == 1 ? bilinear.x : 1.0 - bilinear.x) * (offset.y == 1 ? bilinear.y : 1.0 - bilinear.y);
 				kernel = mirror ? kernel : 0.25 + kernel;
 			} else {
-				trace_pixel = ivec2(floor(trace_pos + 0.5 + rotation * RING[s - 4]));
+				trace_pixel = ivec2(floor(trace_pos + 0.5 + rot_radius * RING[s - 4]));
 				kernel = 0.5;
 			}
-			if (any(lessThan(trace_pixel, ivec2(0))) || any(greaterThanEqual(trace_pixel, params.trace_size))) {
+			if (uint(trace_pixel.x) >= uint(params.trace_size.x) || uint(trace_pixel.y) >= uint(params.trace_size.y)) {
 				continue;
 			}
 
@@ -510,12 +546,15 @@ void main() {
 				continue;
 			}
 			vec3 trace_origin = compute_view_pos(vec3((vec2(trace_pixel) + 0.5) * inv_trace_size, trace_depth));
+			float plane_distance = abs(dot(normal, trace_origin) - plane_d) * inv_view_depth;
+			if (plane_distance >= 0.03) {
+				continue;
+			}
 			vec3 trace_normal = normalize(texelFetch(source_normal_roughness_trace, trace_pixel, 0).xyz * 2.0 - 1.0);
-			float plane_distance = abs(dot(normal, trace_origin - pos)) * inv_view_depth;
-			float ndt = clamp(dot(normal, trace_normal), 0.0, 1.0);
-			float ndt2 = ndt * ndt;
-			float ndt4 = ndt2 * ndt2;
-			float geometry = (1.0 - smoothstep(0.005, 0.03, plane_distance)) * (ndt4 * ndt4);
+			float n_align = clamp(dot(normal, trace_normal), 0.0, 1.0);
+			float n_align2 = n_align * n_align;
+			float n_align4 = n_align2 * n_align2;
+			float geometry = (1.0 - smoothstep(0.005, 0.03, plane_distance)) * (n_align4 * n_align4);
 			if (geometry <= 0.0) {
 				continue;
 			}
@@ -541,9 +580,11 @@ void main() {
 				if (!mirror) {
 					vec3 light = to_hit * inv_hit_dist;
 					float n_dot_l = n_dot_to_hit * inv_hit_dist;
-					float n_dot_h = clamp(dot(normal, normalize(view + light)), 0.0, 1.0);
-					float g2 = 1.0 / (1.0 + lambda_v + smith_lambda(n_dot_l, alpha));
-					weight *= min(ggx_d(n_dot_h, alpha) * g2 * inv_4_ndv * hit.w, MAX_SAMPLE_WEIGHT);
+					vec3 h_sum = view + light;
+					float n_dot_h = clamp((raw_ndv + n_dot_l) * inversesqrt(dot(h_sum, h_sum)), 0.0, 1.0);
+					float d = n_dot_h * n_dot_h * a2_m1 + 1.0;
+					float denom = (d * d) * (one_plus_lambda_v + smith_lambda_a2(n_dot_l, a2));
+					weight *= min((a2_inv_4pi_ndv * hit.w) / denom, MAX_SAMPLE_WEIGHT);
 				}
 				if (weight <= 0.0) {
 					continue;
@@ -551,31 +592,36 @@ void main() {
 				vec4 radiance = texelFetch(ray_radiance, ray_coord, 0);
 
 				float confidence = max(radiance.a, 0.0);
+				float w_conf = weight * confidence;
 				weight_sum += weight;
-				confidence_sum += weight * confidence;
+				confidence_sum += w_conf;
 				rejected_sum += radiance.a < 0.0 ? weight : 0.0;
 				float rad_luma = 0.0;
 				if (confidence > 0.0) {
-					rad_luma = luminance(radiance.rgb);
-					float luma_scale = min(1.0, MAX_SAMPLE_LUMINANCE / max(rad_luma * exposure_scale, 1e-6));
-					radiance.rgb *= luma_scale;
-					rad_luma *= luma_scale;
-					float wc = weight * confidence;
-					hit_weight_sum += wc;
-					radiance_sum += wc * radiance.rgb;
-					distance_sum += wc * (hit_dist_sq * inv_hit_dist);
+					float raw_luma = luminance(radiance.rgb);
+					if (raw_luma > max_raw_luma) {
+						float clamp_scale = max_raw_luma / raw_luma;
+						radiance.rgb *= clamp_scale;
+						rad_luma = max_raw_luma;
+					} else {
+						rad_luma = raw_luma;
+					}
+					hit_weight_sum += w_conf;
+					radiance_sum += w_conf * radiance.rgb;
+					distance_sum += w_conf * (hit_dist_sq > 0.0 ? (hit_dist_sq * inv_hit_dist) : 0.0);
 				}
-				vec2 sample_value = vec2(confidence * rad_luma, confidence);
+				vec2 sample_value = vec2(confidence > 0.0 ? confidence * rad_luma : 0.0, confidence);
+				vec2 w_sv = weight * sample_value;
 				weight_square_sum += weight * weight;
-				sample_sum += weight * sample_value;
-				sample_square_sum += weight * sample_value * sample_value;
+				sample_sum += w_sv;
+				sample_square_sum += w_sv * sample_value;
 			}
 		}
 
 		if (weight_sum > 0.0) {
 			float inv_weight_sum = 1.0 / weight_sum;
 			float confidence = confidence_sum * inv_weight_sum;
-			vec3 radiance = hit_weight_sum > 0.0 ? radiance_sum / hit_weight_sum : vec3(0.0);
+			vec3 radiance = hit_weight_sum > 0.0 ? radiance_sum * (1.0 / hit_weight_sum) : vec3(0.0);
 			current = vec4(radiance * confidence, confidence) * fade;
 			hit_distance = confidence_sum > 0.0 ? distance_sum / confidence_sum : 0.0;
 			reactive = rejected_sum * inv_weight_sum;
@@ -599,86 +645,181 @@ vec4 clip_to_box(vec4 p_box_min, vec4 p_box_max, vec4 p_value) {
 	vec4 offset = p_value - center;
 	vec4 units = abs(offset / extent);
 	float largest = max(max(units.x, units.y), max(units.z, units.w));
-	return largest > 1.0 ? center + offset / largest : p_value;
+	return largest > 1.0 ? center + offset * (1.0 / largest) : p_value;
 }
 
 const float NEIGHBORHOOD_WEIGHTS[5] = float[5](1.0, 0.88692044, 0.61878339, 0.33959553, 0.14660696);
+const float MOMENT_W = NEIGHBORHOOD_WEIGHTS[0] + 2.0 * (NEIGHBORHOOD_WEIGHTS[1] + NEIGHBORHOOD_WEIGHTS[2] + NEIGHBORHOOD_WEIGHTS[3] + NEIGHBORHOOD_WEIGHTS[4]);
+const float INV_MOMENT_W2 = 1.0 / (MOMENT_W * MOMENT_W);
 
-shared vec4 neighborhood[16][16];
-shared vec2 neighborhood_noise[16][16];
-shared vec4 row_moment1[16][8];
-shared vec4 row_moment2[16][8];
-shared vec2 row_noise[16][8];
+shared uvec2 s_buf[640];
+shared uint tile_active;
+
+vec4 load_neighborhood(int p_row, int p_col) {
+	uvec2 p = s_buf[p_row * 16 + p_col];
+	return vec4(unpackHalf2x16(p.x), unpackHalf2x16(p.y));
+}
+
+vec2 load_neighborhood_noise(int p_row, int p_col) {
+	return unpackHalf2x16(s_buf[256 + p_row * 16 + p_col].x);
+}
+
+vec4 load_row_moment1(int p_row, int p_col) {
+	int p = (p_row * 8 + p_col) * 2;
+	return vec4(uintBitsToFloat(s_buf[p]), uintBitsToFloat(s_buf[p + 1]));
+}
+
+vec4 load_row_moment2(int p_row, int p_col) {
+	int p = 256 + (p_row * 8 + p_col) * 2;
+	return vec4(uintBitsToFloat(s_buf[p]), uintBitsToFloat(s_buf[p + 1]));
+}
+
+vec2 load_row_noise(int p_row, int p_col) {
+	return uintBitsToFloat(s_buf[512 + p_row * 8 + p_col]);
+}
 
 void main() {
 	ivec2 pixel_pos = ivec2(gl_GlobalInvocationID.xy);
 	ivec2 local_pos = ivec2(gl_LocalInvocationID.xy);
+	bool in_bounds = all(lessThan(pixel_pos, params.screen_size));
+	ivec2 pixel = min(pixel_pos, params.screen_size - 1);
+	float depth = texelFetch(source_depth, pixel, 0).x;
 
+	if (!params.temporal || !params.history_valid) {
+		if (in_bounds) {
+			imageStore(output_color, pixel_pos, texelFetch(resolved, pixel_pos, 0));
+			imageStore(output_length, pixel_pos, vec4(depth == 0.0 ? 0.0 : 1.0 / 255.0));
+		}
+		return;
+	}
+
+	vec2 inv_screen_size = 1.0 / vec2(params.screen_size);
 	ivec2 tile_origin = ivec2(gl_WorkGroupID.xy) * 8 - NEIGHBORHOOD_RADIUS;
+	vec4 normal_roughness = depth != 0.0 ? texelFetch(source_normal_roughness, pixel, 0) : vec4(0.0);
+	float roughness = depth != 0.0 ? decode_roughness(normal_roughness.w) : 1.0;
+	if (params.skip_rough_tiles) {
+		if (gl_LocalInvocationIndex == 0u) {
+			tile_active = 0u;
+		}
+		memoryBarrierShared();
+		barrier();
+
+		bool glossy = depth != 0.0 && roughness < params.roughness_cutoff;
+		if (glossy || any(notEqual(textureGather(resolved, (vec2(tile_origin + local_pos * 2) + 1.0) * inv_screen_size, 3), vec4(0.0)))) {
+			atomicOr(tile_active, 1u);
+		}
+		memoryBarrierShared();
+		barrier();
+
+		if (tile_active == 0u) {
+			if (in_bounds) {
+				imageStore(output_color, pixel_pos, vec4(0.0));
+				imageStore(output_length, pixel_pos, vec4(depth == 0.0 ? 0.0 : 1.0 / 255.0));
+			}
+			return;
+		}
+	}
+
 	for (int i = 0; i < 4; i++) {
 		ivec2 tile_pos = local_pos + ivec2(i & 1, i >> 1) * 8;
 		ivec2 tile_pixel = clamp(tile_origin + tile_pos, ivec2(0), params.screen_size - 1);
-		neighborhood[tile_pos.y][tile_pos.x] = texelFetch(resolved, tile_pixel, 0);
-		neighborhood_noise[tile_pos.y][tile_pos.x] = texelFetch(resolved_info, tile_pixel, 0).yz;
+		int tidx = tile_pos.y * 16 + tile_pos.x;
+		vec4 res_tap = texelFetch(resolved, tile_pixel, 0);
+		s_buf[tidx] = uvec2(packHalf2x16(res_tap.rg), packHalf2x16(res_tap.ba));
+		vec3 info_tap = texelFetch(resolved_info, tile_pixel, 0).xyz;
+		s_buf[256 + tidx] = uvec2(packHalf2x16(info_tap.yz), floatBitsToUint(info_tap.x));
 	}
 	memoryBarrierShared();
 	barrier();
 
-	for (int i = 0; i < 2; i++) {
-		int row = local_pos.y + i * 8;
-		int cx = local_pos.x + NEIGHBORHOOD_RADIUS;
-		vec4 c = neighborhood[row][cx];
-		vec4 sum1 = c * NEIGHBORHOOD_WEIGHTS[0];
-		vec4 sum2 = (c * c) * NEIGHBORHOOD_WEIGHTS[0];
-		vec2 noise_sum = neighborhood_noise[row][cx] * NEIGHBORHOOD_WEIGHTS[0];
+	int cx = local_pos.x + NEIGHBORHOOD_RADIUS;
+	int cy = local_pos.y + NEIGHBORHOOD_RADIUS;
+	vec4 current = load_neighborhood(cy, cx);
+	float info_x = uintBitsToFloat(s_buf[256 + cy * 16 + cx].y);
+
+	vec4 sum1_0, sum2_0, sum1_1, sum2_1;
+	vec2 noise_0, noise_1;
+	{
+		int row = local_pos.y;
+		vec4 center_val = load_neighborhood(row, cx);
+		sum1_0 = center_val * NEIGHBORHOOD_WEIGHTS[0];
+		sum2_0 = center_val * center_val * NEIGHBORHOOD_WEIGHTS[0];
+		noise_0 = load_neighborhood_noise(row, cx) * NEIGHBORHOOD_WEIGHTS[0];
 		for (int x = 1; x <= NEIGHBORHOOD_RADIUS; x++) {
 			float wx = NEIGHBORHOOD_WEIGHTS[x];
-			vec4 n0 = neighborhood[row][cx - x];
-			vec4 n1 = neighborhood[row][cx + x];
-			sum1 += (n0 + n1) * wx;
-			sum2 += (n0 * n0 + n1 * n1) * wx;
-			noise_sum += (neighborhood_noise[row][cx - x] + neighborhood_noise[row][cx + x]) * wx;
+			vec4 n_l = load_neighborhood(row, cx - x);
+			vec4 n_r = load_neighborhood(row, cx + x);
+			sum1_0 += (n_l + n_r) * wx;
+			sum2_0 += (n_l * n_l + n_r * n_r) * wx;
+			noise_0 += (load_neighborhood_noise(row, cx - x) + load_neighborhood_noise(row, cx + x)) * wx;
 		}
-		row_moment1[row][local_pos.x] = sum1;
-		row_moment2[row][local_pos.x] = sum2;
-		row_noise[row][local_pos.x] = noise_sum;
+	}
+	{
+		int row = local_pos.y + 8;
+		vec4 center_val = load_neighborhood(row, cx);
+		sum1_1 = center_val * NEIGHBORHOOD_WEIGHTS[0];
+		sum2_1 = center_val * center_val * NEIGHBORHOOD_WEIGHTS[0];
+		noise_1 = load_neighborhood_noise(row, cx) * NEIGHBORHOOD_WEIGHTS[0];
+		for (int x = 1; x <= NEIGHBORHOOD_RADIUS; x++) {
+			float wx = NEIGHBORHOOD_WEIGHTS[x];
+			vec4 n_l = load_neighborhood(row, cx - x);
+			vec4 n_r = load_neighborhood(row, cx + x);
+			sum1_1 += (n_l + n_r) * wx;
+			sum2_1 += (n_l * n_l + n_r * n_r) * wx;
+			noise_1 += (load_neighborhood_noise(row, cx - x) + load_neighborhood_noise(row, cx + x)) * wx;
+		}
 	}
 	memoryBarrierShared();
 	barrier();
 
-	if (any(greaterThanEqual(pixel_pos, params.screen_size))) {
+	{
+		int p0 = (local_pos.y * 8 + local_pos.x) * 2;
+		s_buf[p0] = floatBitsToUint(sum1_0.xy);
+		s_buf[p0 + 1] = floatBitsToUint(sum1_0.zw);
+		s_buf[256 + p0] = floatBitsToUint(sum2_0.xy);
+		s_buf[256 + p0 + 1] = floatBitsToUint(sum2_0.zw);
+		s_buf[512 + local_pos.y * 8 + local_pos.x] = floatBitsToUint(noise_0);
+
+		int r1 = local_pos.y + 8;
+		int p1 = (r1 * 8 + local_pos.x) * 2;
+		s_buf[p1] = floatBitsToUint(sum1_1.xy);
+		s_buf[p1 + 1] = floatBitsToUint(sum1_1.zw);
+		s_buf[256 + p1] = floatBitsToUint(sum2_1.xy);
+		s_buf[256 + p1 + 1] = floatBitsToUint(sum2_1.zw);
+		s_buf[512 + r1 * 8 + local_pos.x] = floatBitsToUint(noise_1);
+	}
+	memoryBarrierShared();
+	barrier();
+
+	if (!in_bounds) {
 		return;
 	}
 
-	vec4 current = neighborhood[local_pos.y + NEIGHBORHOOD_RADIUS][local_pos.x + NEIGHBORHOOD_RADIUS];
-	float depth = texelFetch(source_depth, pixel_pos, 0).x;
-	if (!params.temporal || !params.history_valid || depth == 0.0) {
+	if (depth == 0.0) {
 		imageStore(output_color, pixel_pos, current);
-		imageStore(output_length, pixel_pos, vec4(depth == 0.0 ? 0.0 : 1.0 / 255.0));
+		imageStore(output_length, pixel_pos, vec4(0.0));
 		return;
 	}
 
-	vec4 info = texelFetch(resolved_info, pixel_pos, 0);
-	if (info.x < 0.0) {
+	bool reactive = info_x < 0.0;
+	if (reactive) {
 		imageStore(output_color, pixel_pos, current);
 		imageStore(output_length, pixel_pos, vec4(1.0 / 255.0));
 		return;
 	}
-	float hit_distance = info.x;
 
-	vec4 normal_roughness = texelFetch(source_normal_roughness, pixel_pos, 0);
-	float roughness = decode_roughness(normal_roughness.w);
 	vec3 normal = normalize(normal_roughness.xyz * 2.0 - 1.0);
-	vec2 uv = (vec2(pixel_pos) + 0.5) / vec2(params.screen_size);
+	vec2 uv = (vec2(pixel_pos) + 0.5) * inv_screen_size;
 	vec3 pos = compute_view_pos(vec3(uv, depth));
-	vec3 view = params.orthogonal ? vec3(0.0, 0.0, 1.0) : normalize(scene_data.eye_offset[params.view_index].xyz - pos);
+	float hit_distance = info_x;
 
 	vec4 surface_reprojected = scene_data.reprojection[params.view_index] * vec4(uv * 2.0 - 1.0, depth, 1.0);
-	vec2 history_uv = surface_reprojected.xy / surface_reprojected.w * 0.5 + 0.5;
+	vec2 history_uv = surface_reprojected.xy * (0.5 / surface_reprojected.w) + 0.5;
 	if (hit_distance > 0.0 && !params.orthogonal) {
+		vec3 view = normalize(scene_data.eye_offset[params.view_index].xyz - pos);
 		vec3 virtual_pos = pos - view * hit_distance;
 		vec4 virtual_reprojected = scene_data.reprojection[params.view_index] * vec4(uv * 2.0 - 1.0, compute_screen_pos(virtual_pos).z, 1.0);
-		vec2 virtual_uv = virtual_reprojected.xy / virtual_reprojected.w * 0.5 + 0.5;
+		vec2 virtual_uv = virtual_reprojected.xy * (0.5 / virtual_reprojected.w) + 0.5;
 		history_uv = mix(virtual_uv, history_uv, smoothstep(0.2, 0.6, roughness));
 	}
 
@@ -695,9 +836,9 @@ void main() {
 			if (previous_depths[i] <= 0.0) {
 				continue;
 			}
-			vec2 texel_uv = gather_uv + vec2(i == 0 || i == 3 ? -0.5 : 0.5, i < 2 ? 0.5 : -0.5) * inv_previous_size;
+			vec2 texel_uv = gather_uv + (vec2(i == 0 || i == 3 ? -0.5 : 0.5, i < 2 ? 0.5 : -0.5)) * inv_previous_size;
 			vec4 ray = scene_data.prev_inv_projection[params.view_index] * vec4(texel_uv * 2.0 - 1.0, 0.5, 1.0);
-			vec3 ray_dir = ray.xyz / ray.w;
+			vec3 ray_dir = ray.xyz * (1.0 / ray.w);
 			vec3 previous_point = ray_dir * (previous_depths[i] / max(-ray_dir.z, 1e-6));
 			if (abs(dot(previous_normal, previous_point - previous_pos)) <= 0.02 * previous_depths[i] + 0.01) {
 				history_found = true;
@@ -709,21 +850,18 @@ void main() {
 	vec4 result = current;
 	float length_out = 1.0;
 	if (history_found) {
-		int cy = local_pos.y + NEIGHBORHOOD_RADIUS;
-		vec4 moment1 = row_moment1[cy][local_pos.x] * NEIGHBORHOOD_WEIGHTS[0];
-		vec4 moment2 = row_moment2[cy][local_pos.x] * NEIGHBORHOOD_WEIGHTS[0];
-		vec2 noise = row_noise[cy][local_pos.x] * NEIGHBORHOOD_WEIGHTS[0];
+		vec4 moment1 = load_row_moment1(cy, local_pos.x) * NEIGHBORHOOD_WEIGHTS[0];
+		vec4 moment2 = load_row_moment2(cy, local_pos.x) * NEIGHBORHOOD_WEIGHTS[0];
+		vec2 noise = load_row_noise(cy, local_pos.x) * NEIGHBORHOOD_WEIGHTS[0];
 		for (int y = 1; y <= NEIGHBORHOOD_RADIUS; y++) {
 			float wy = NEIGHBORHOOD_WEIGHTS[y];
-			moment1 += (row_moment1[cy - y][local_pos.x] + row_moment1[cy + y][local_pos.x]) * wy;
-			moment2 += (row_moment2[cy - y][local_pos.x] + row_moment2[cy + y][local_pos.x]) * wy;
-			noise += (row_noise[cy - y][local_pos.x] + row_noise[cy + y][local_pos.x]) * wy;
+			moment1 += (load_row_moment1(cy - y, local_pos.x) + load_row_moment1(cy + y, local_pos.x)) * wy;
+			moment2 += (load_row_moment2(cy - y, local_pos.x) + load_row_moment2(cy + y, local_pos.x)) * wy;
+			noise += (load_row_noise(cy - y, local_pos.x) + load_row_noise(cy + y, local_pos.x)) * wy;
 		}
-		float moment_w = NEIGHBORHOOD_WEIGHTS[0] + 2.0 * (NEIGHBORHOOD_WEIGHTS[1] + NEIGHBORHOOD_WEIGHTS[2] + NEIGHBORHOOD_WEIGHTS[3] + NEIGHBORHOOD_WEIGHTS[4]);
-		float inv_moment_w2 = 1.0 / (moment_w * moment_w);
-		moment1 *= inv_moment_w2;
-		moment2 *= inv_moment_w2;
-		noise *= inv_moment_w2;
+		moment1 *= INV_MOMENT_W2;
+		moment2 *= INV_MOMENT_W2;
+		noise *= INV_MOMENT_W2;
 
 		vec4 previous = textureLod(history, history_uv, 0.0);
 		float previous_length = floor(texelFetch(history_length, min(ivec2(history_uv * vec2(params.screen_size)), params.screen_size - 1), 0).r * 255.0 + 0.5);
@@ -737,5 +875,6 @@ void main() {
 	imageStore(output_color, pixel_pos, result);
 	imageStore(output_length, pixel_pos, vec4(length_out / 255.0));
 }
+
 
 #endif

@@ -130,6 +130,7 @@ Error MeshDataTool::create_from_surface(const Ref<ArrayMesh> &p_mesh, int p_surf
 	}
 
 	vertices.resize(vcount);
+	Vertex *vertices_ptr = vcount > 0 ? vertices.ptrw() : nullptr;
 
 	for (int i = 0; i < vcount; i++) {
 		Vertex v;
@@ -164,13 +165,13 @@ Error MeshDataTool::create_from_surface(const Ref<ArrayMesh> &p_mesh, int p_surf
 			v.bones.push_back(bo[i * 4 + 3]);
 		}
 
-		vertices.write[i] = v;
+		vertices_ptr[i] = v;
 	}
 
 	HashMap<Point2i, int> edge_indices;
 
 	for (int i = 0; i < icount; i += 3) {
-		Vertex *v[3] = { &vertices.write[r[i + 0]], &vertices.write[r[i + 1]], &vertices.write[r[i + 2]] };
+		Vertex *v[3] = { &vertices_ptr[r[i + 0]], &vertices_ptr[r[i + 1]], &vertices_ptr[r[i + 2]] };
 
 		int fidx = faces.size();
 		Face face;
@@ -183,8 +184,8 @@ Error MeshDataTool::create_from_surface(const Ref<ArrayMesh> &p_mesh, int p_surf
 				SWAP(edge.x, edge.y);
 			}
 
-			if (edge_indices.has(edge)) {
-				face.edges[j] = edge_indices[edge];
+			if (const int *edge_idx = edge_indices.getptr(edge)) {
+				face.edges[j] = *edge_idx;
 
 			} else {
 				face.edges[j] = edge_indices.size();

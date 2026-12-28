@@ -116,8 +116,8 @@ void main() {
 	uint aux = 0;
 
 	float unit_depth = depth_interp * state.inv_z_far;
-	float safe_depth = isnan(unit_depth) ? 0.0 : clamp(unit_depth, 0.0, 1.0);
-	uint z_bit = uint(clamp(floor(safe_depth * 32.0), 0.0, 31.0));
+	float safe_depth = ((floatBitsToUint(unit_depth) & 0x7fffffffu) > 0x7f800000u) ? 0.0 : clamp(unit_depth, 0.0, 1.0);
+	uint z_bit = uint(min(safe_depth * 32.0, 31.0));
 
 	uint z_write_offset = cluster_offset + state.cluster_depth_offset + element_index;
 	uint z_write_bit = 1u << z_bit;

@@ -80,6 +80,9 @@ bool OptimizedTranslation::generate(const Ref<Translation> &p_from) {
 	buckets.resize(size);
 	compressed.resize(keys.size());
 
+	Vector<Pair<int, CharString>> *buckets_ptr = buckets.is_empty() ? nullptr : buckets.ptrw();
+	CompressedString *compressed_ptr = compressed.is_empty() ? nullptr : compressed.ptrw();
+
 	int idx = 0;
 	int total_compression_size = 0;
 
@@ -90,7 +93,7 @@ bool OptimizedTranslation::generate(const Ref<Translation> &p_from) {
 		Pair<int, CharString> p;
 		p.first = idx;
 		p.second = cs;
-		buckets.write[h % size].push_back(p);
+		buckets_ptr[h % size].push_back(p);
 
 		//compress string
 		CharString src_s = p_from->get_message(E).string().utf8();
@@ -117,16 +120,19 @@ bool OptimizedTranslation::generate(const Ref<Translation> &p_from) {
 			ps.compressed[0] = 0;
 		}
 
-		compressed.write[idx] = ps;
+		compressed_ptr[idx] = ps;
 		total_compression_size += ps.compressed.size();
 		idx++;
 	}
 
 	int bucket_table_size = 0;
 
+	HashMap<uint32_t, int> *table_ptr = table.is_empty() ? nullptr : table.ptrw();
+	uint32_t *hfunc_table_ptr = hfunc_table.is_empty() ? nullptr : hfunc_table.ptrw();
+
 	for (int i = 0; i < size; i++) {
 		const Vector<Pair<int, CharString>> &b = buckets[i];
-		HashMap<uint32_t, int> &t = table.write[i];
+		HashMap<uint32_t, int> &t = table_ptr[i];
 
 		if (b.is_empty()) {
 			continue;
@@ -142,12 +148,12 @@ bool OptimizedTranslation::generate(const Ref<Translation> &p_from) {
 				d++;
 				t.clear();
 			} else {
-				t[slot] = b[item].first;
+				t.insert(slot, b[item].first);
 				item++;
 			}
 		}
 
-		hfunc_table.write[i] = d;
+		hfunc_table_ptr[i] = d;
 		bucket_table_size += 2 + b.size() * 4;
 	}
 
@@ -176,10 +182,11 @@ bool OptimizedTranslation::generate(const Ref<Translation> &p_from) {
 		btw[btindex++] = hfunc_table[i];
 
 		for (const KeyValue<uint32_t, int> &E : t) {
+			const CompressedString &comp = compressed[E.value];
 			btw[btindex++] = E.key;
-			btw[btindex++] = compressed[E.value].offset;
-			btw[btindex++] = compressed[E.value].compressed.size();
-			btw[btindex++] = compressed[E.value].orig_len;
+			btw[btindex++] = comp.offset;
+			btw[btindex++] = comp.compressed.size();
+			btw[btindex++] = comp.orig_len;
 		}
 	}
 

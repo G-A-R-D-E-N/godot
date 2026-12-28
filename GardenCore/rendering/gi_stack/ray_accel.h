@@ -47,6 +47,7 @@ class RayAccel {
 public:
 	static constexpr uint32_t TLAS_MIN_CAPACITY = 1024;
 	static constexpr uint32_t SOUP_BYTES_PER_TRIANGLE = 36;
+	static constexpr uint64_t OMM_BLAS_RETIRE_FRAMES = 4u;
 
 	enum BlasResult {
 		BLAS_READY,
@@ -126,6 +127,7 @@ private:
 		RayOmm::BuiltMicromap omm;
 		uint64_t generation = 0;
 		uint64_t split_key = 0;
+		uint64_t last_used_frame = 0;
 		uint32_t triangles = 0;
 		uint32_t soup_bytes = 0;
 		uint64_t storage_bytes = 0;
@@ -169,6 +171,7 @@ private:
 		RID mesh;
 		uint64_t generation = 0;
 		uint64_t split_key = 0;
+		uint64_t last_used_frame = 0;
 		RID soup;
 		RID blas;
 		uint32_t soup_bytes = 0;
@@ -182,6 +185,7 @@ private:
 	struct Gather {
 		uint64_t generation = 0;
 		uint64_t split_key = 0;
+		uint64_t last_used_frame = 0;
 		RID table;
 		LocalVector<uint32_t> ranges;
 	};
@@ -198,6 +202,7 @@ private:
 	void _free_blas(Blas &r_blas);
 	void _free_tlas();
 	void _finish_compactions();
+	void _retire_unused_omm_blases();
 	void _release(RID p_rid);
 	void _free_skinned(Skinned &r_skinned);
 	bool _ensure_gather_pipeline();

@@ -99,18 +99,17 @@ void ResourcePreloader::add_resource(const StringName &p_name, const Ref<Resourc
 }
 
 void ResourcePreloader::remove_resource(const StringName &p_name) {
-	ERR_FAIL_COND(!resources.has(p_name));
-	if (resources.erase(p_name)) {
+	ERR_FAIL_COND(!resources.erase(p_name));
 #ifdef TOOLS_ENABLED
-		emit_signal("_resource_changed");
+	emit_signal("_resource_changed");
 #endif
-	}
 }
 
 void ResourcePreloader::rename_resource(const StringName &p_from_name, const StringName &p_to_name) {
-	ERR_FAIL_COND(!resources.has(p_from_name));
+	const Ref<Resource> *res_ptr = resources.getptr(p_from_name);
+	ERR_FAIL_NULL(res_ptr);
 
-	Ref<Resource> res = resources[p_from_name];
+	Ref<Resource> res = *res_ptr;
 
 	resources.erase(p_from_name);
 	add_resource(p_to_name, res);
@@ -121,17 +120,21 @@ bool ResourcePreloader::has_resource(const StringName &p_name) const {
 }
 
 Ref<Resource> ResourcePreloader::get_resource(const StringName &p_name) const {
-	ERR_FAIL_COND_V(!resources.has(p_name), Ref<Resource>());
-	return resources[p_name];
+	const Ref<Resource> *res = resources.getptr(p_name);
+	ERR_FAIL_NULL_V(res, Ref<Resource>());
+	return *res;
 }
 
 Vector<String> ResourcePreloader::_get_resource_list() const {
 	Vector<String> res;
 	res.resize(resources.size());
-	int i = 0;
-	for (const KeyValue<StringName, Ref<Resource>> &E : resources) {
-		res.set(i, E.key);
-		i++;
+	if (!res.is_empty()) {
+		String *res_ptr = res.ptrw();
+		int i = 0;
+		for (const KeyValue<StringName, Ref<Resource>> &E : resources) {
+			res_ptr[i] = E.key;
+			i++;
+		}
 	}
 
 	return res;

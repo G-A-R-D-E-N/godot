@@ -74,7 +74,12 @@ void main() {
 
 	vec3 vertex = cube_triangles[gl_VertexIndex] * 0.5 + 0.5;
 #ifdef MODE_DEBUG_LIGHT_FULL
-	uvec3 posu = uvec3(gl_InstanceIndex % params.bounds.x, (gl_InstanceIndex / params.bounds.x) % params.bounds.y, gl_InstanceIndex / (params.bounds.y * params.bounds.x));
+	uint inst = uint(gl_InstanceIndex);
+	uint bx = uint(params.bounds.x);
+	uint by = uint(params.bounds.y);
+	uint qx = inst / bx;
+	uint qy = qx / by;
+	uvec3 posu = uvec3(inst - qx * bx, qx - qy * by, qy);
 #else
 	uint cell_index = gl_InstanceIndex + params.cell_offset;
 
@@ -82,7 +87,8 @@ void main() {
 #endif
 
 #ifdef MODE_DEBUG_EMISSION
-	color_interp.xyz = vec3(uvec3(cell_data.data[cell_index].emission & 0x1ff, (cell_data.data[cell_index].emission >> 9) & 0x1ff, (cell_data.data[cell_index].emission >> 18) & 0x1ff)) * pow(2.0, float(cell_data.data[cell_index].emission >> 27) - 15.0 - 9.0);
+	uint em = cell_data.data[cell_index].emission;
+	color_interp.xyz = vec3(uvec3(em & 0x1ffu, (em >> 9u) & 0x1ffu, (em >> 18u) & 0x1ffu)) * exp2(float(em >> 27u) - 24.0);
 #endif
 
 #ifdef MODE_DEBUG_COLOR
@@ -123,61 +129,13 @@ void main() {
 
 	//there really is no alpha, so use dither
 
-	int x = int(gl_FragCoord.x) % 4;
-	int y = int(gl_FragCoord.y) % 4;
-	int index = x + y * 4;
-	float limit = 0.0;
-	if (x < 8) {
-		if (index == 0) {
-			limit = 0.0625;
-		}
-		if (index == 1) {
-			limit = 0.5625;
-		}
-		if (index == 2) {
-			limit = 0.1875;
-		}
-		if (index == 3) {
-			limit = 0.6875;
-		}
-		if (index == 4) {
-			limit = 0.8125;
-		}
-		if (index == 5) {
-			limit = 0.3125;
-		}
-		if (index == 6) {
-			limit = 0.9375;
-		}
-		if (index == 7) {
-			limit = 0.4375;
-		}
-		if (index == 8) {
-			limit = 0.25;
-		}
-		if (index == 9) {
-			limit = 0.75;
-		}
-		if (index == 10) {
-			limit = 0.125;
-		}
-		if (index == 11) {
-			limit = 0.625;
-		}
-		if (index == 12) {
-			limit = 1.0;
-		}
-		if (index == 13) {
-			limit = 0.5;
-		}
-		if (index == 14) {
-			limit = 0.875;
-		}
-		if (index == 15) {
-			limit = 0.375;
-		}
-	}
-	if (frag_color.a < limit) {
+	const float BAYER4[16] = float[16](
+			0.0625, 0.5625, 0.1875, 0.6875,
+			0.8125, 0.3125, 0.9375, 0.4375,
+			0.25, 0.75, 0.125, 0.625,
+			1.0, 0.5, 0.875, 0.375);
+	int index = (int(gl_FragCoord.x) & 3) + ((int(gl_FragCoord.y) & 3) << 2);
+	if (frag_color.a < BAYER4[index]) {
 		discard;
 	}
 #endif

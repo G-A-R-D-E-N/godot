@@ -327,7 +327,7 @@ inline void draw_rounded_rectangle(Vector<Vector2> &verts, Vector<int> &indices,
 	set_corner_scale(style_rect, ring_rect, ring_corner_radius, ring_scale);
 
 	// Corner radius center points.
-	Vector<Point2> outer_points = {
+	const Point2 outer_points[4] = {
 		ring_rect.position + Vector2(ring_corner_radius[0], ring_corner_radius[0]) * ring_scale[0], //tl
 		Point2(ring_rect.position.x + ring_rect.size.x - ring_corner_radius[1] * ring_scale[1].x, ring_rect.position.y + ring_corner_radius[1] * ring_scale[1].y), //tr
 		ring_rect.position + ring_rect.size - Vector2(ring_corner_radius[2], ring_corner_radius[2]) * ring_scale[2], //br
@@ -340,7 +340,7 @@ inline void draw_rounded_rectangle(Vector<Vector2> &verts, Vector<int> &indices,
 	Point2 inner_scale[4];
 	set_corner_scale(style_rect, inner_rect, inner_corner_radius, inner_scale);
 
-	Vector<Point2> inner_points = {
+	const Point2 inner_points[4] = {
 		inner_rect.position + Vector2(inner_corner_radius[0], inner_corner_radius[0]) * inner_scale[0], //tl
 		Point2(inner_rect.position.x + inner_rect.size.x - inner_corner_radius[1] * inner_scale[1].x, inner_rect.position.y + inner_corner_radius[1] * inner_scale[1].y), //tr
 		inner_rect.position + inner_rect.size - Vector2(inner_corner_radius[2], inner_corner_radius[2]) * inner_scale[2], //br
@@ -358,8 +358,8 @@ inline void draw_rounded_rectangle(Vector<Vector2> &verts, Vector<int> &indices,
 	const int verts_size = verts.size();
 	const int new_verts_amount = (adapted_corner_detail + 1) * (draw_border ? 8 : 4);
 
-	colors.resize(colors_size + new_verts_amount);
-	verts.resize(verts_size + new_verts_amount);
+	colors.resize_uninitialized(colors_size + new_verts_amount);
+	verts.resize_uninitialized(verts_size + new_verts_amount);
 	Color *colors_ptr = colors.ptrw();
 	Vector2 *verts_ptr = verts.ptrw();
 
@@ -400,7 +400,7 @@ inline void draw_rounded_rectangle(Vector<Vector2> &verts, Vector<int> &indices,
 
 	if (draw_border) {
 		int indices_size = indices.size();
-		indices.resize(indices_size + ring_vert_count * 3);
+		indices.resize_uninitialized(indices_size + ring_vert_count * 3);
 		int *indices_ptr = indices.ptrw();
 
 		for (int i = 0; i < ring_vert_count; i++) {
@@ -419,7 +419,7 @@ inline void draw_rounded_rectangle(Vector<Vector2> &verts, Vector<int> &indices,
 		int last_vert_id = ring_vert_count - 1;
 
 		int indices_size = indices.size();
-		indices.resize(indices_size + stripes_count * 6);
+		indices.resize_uninitialized(indices_size + stripes_count * 6);
 		int *indices_ptr = indices.ptrw();
 
 		for (int i = 0; i < stripes_count; i++) {
@@ -635,11 +635,15 @@ void StyleBoxFlat::draw(RID p_canvas_item, const Rect2 &p_rect) const {
 
 	// Compute UV coordinates.
 	Rect2 uv_rect = style_rect.grow(aa_on ? aa_size_scaled : 0);
-	uvs.resize(verts.size());
-	Point2 *uvs_ptr = uvs.ptrw();
-	for (int i = 0; i < verts.size(); i++) {
-		uvs_ptr[i].x = (verts[i].x - uv_rect.position.x) / uv_rect.size.width;
-		uvs_ptr[i].y = (verts[i].y - uv_rect.position.y) / uv_rect.size.height;
+	const int verts_count = verts.size();
+	if (verts_count > 0) {
+		uvs.resize_uninitialized(verts_count);
+		const Point2 *verts_ptr = verts.ptr();
+		Point2 *uvs_ptr = uvs.ptrw();
+		for (int i = 0; i < verts_count; i++) {
+			uvs_ptr[i].x = (verts_ptr[i].x - uv_rect.position.x) / uv_rect.size.width;
+			uvs_ptr[i].y = (verts_ptr[i].y - uv_rect.position.y) / uv_rect.size.height;
+		}
 	}
 
 	// Draw stylebox.

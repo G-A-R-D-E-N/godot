@@ -60,6 +60,7 @@ public:
 		Projection prev_view_projection;
 		uint32_t frame_index = 0;
 		bool has_initial_reservoirs = false;
+		bool has_prev_gbuffer = false;
 		bool unified_direct = false;
 		float spatial_radius = 24.0f;
 		float max_temporal_m = 20.0f;
@@ -72,7 +73,7 @@ public:
 
 	bool sync_buffers(const Size2i &p_size);
 	void reset_history();
-	void run(const RunInputs &p_inputs);
+	bool run(const RunInputs &p_inputs);
 	void release_buffers();
 	void release();
 
@@ -103,6 +104,7 @@ private:
 	Size2i allocated_size;
 	bool history_valid = false;
 	uint32_t history_slot = 0;
+	uint32_t last_frame_index = 0;
 
 	RID initial_reservoirs;
 	RID temporal_reservoirs;
@@ -128,7 +130,7 @@ private:
 	bool _ensure_spatial_hw_pipeline(uint32_t p_alpha_gen);
 	bool _ensure_shared_resources(RD *p_rd);
 	bool _allocate_buffers(const Size2i &p_size);
-	void _update_params(RD *p_rd, const RunInputs &p_inputs, bool p_use_history);
+	bool _update_params(RD *p_rd, const RunInputs &p_inputs, bool p_use_history);
 	RID _build_temporal_uniform_set(RD *p_rd, const RunInputs &p_inputs, RID p_prev_reservoirs);
 	RID _build_spatial_uniform_set(RD *p_rd, const RunInputs &p_inputs, RID p_out_reservoirs, RID p_shader_rid);
 	static void _store_projection(const Projection &p_proj, float *r_out);

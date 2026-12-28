@@ -212,11 +212,12 @@ void FlowContainer::_resort() {
 				line_stretch_ratio_total += line_child_data.stretch_ratio;
 			}
 
+			bool *active_ptr = stretch_children_active.is_empty() ? nullptr : stretch_children_active.ptrw();
 			while (line_stretch_ratio_total > 0) {
 				bool refit_successful = true;
 
 				for (int j = 0; j < stretch_children.size(); j++) {
-					if (!stretch_children_active[j]) {
+					if (!active_ptr[j]) {
 						continue;
 					}
 
@@ -233,7 +234,7 @@ void FlowContainer::_resort() {
 
 					if (child_stretch > max_stretch) {
 						line_child_data.stretch_size = max_stretch;
-						stretch_children_active.write[j] = false;
+						active_ptr[j] = false;
 						line_stretch_ratio_total -= stretch_ratio;
 						line_remaining_stretch -= max_stretch;
 						refit_successful = false;
@@ -243,7 +244,7 @@ void FlowContainer::_resort() {
 
 				if (refit_successful) {
 					for (int j = 0; j < stretch_children.size(); j++) {
-						if (!stretch_children_active[j]) {
+						if (!active_ptr[j]) {
 							continue;
 						}
 

@@ -58,20 +58,21 @@ void main() {
 	barrier();
 
 	if (all(lessThan(ssC, imageSize(dest_image)))) {
-		vec2 uv = (vec2(ssC) + 0.5f) * params.half_screen_pixel_size * 2.0;
 		vec2 half_pixel = params.half_screen_pixel_size;
+		vec2 uv = (vec2(ssC) + 0.5f) * (half_pixel * 2.0);
+		vec2 hp3 = half_pixel * 3.0;
 
 		vec4 vals;
-		vals.x = textureLod(source_importance, uv + vec2(-half_pixel.x, -half_pixel.y * 3), 0.0).x;
-		vals.y = textureLod(source_importance, uv + vec2(+half_pixel.x * 3, -half_pixel.y), 0.0).x;
-		vals.z = textureLod(source_importance, uv + vec2(+half_pixel.x, +half_pixel.y * 3), 0.0).x;
-		vals.w = textureLod(source_importance, uv + vec2(-half_pixel.x * 3, +half_pixel.y), 0.0).x;
+		vals.x = textureLod(source_importance, uv + vec2(-half_pixel.x, -hp3.y), 0.0).x;
+		vals.y = textureLod(source_importance, uv + vec2(+hp3.x, -half_pixel.y), 0.0).x;
+		vals.z = textureLod(source_importance, uv + vec2(+half_pixel.x, +hp3.y), 0.0).x;
+		vals.w = textureLod(source_importance, uv + vec2(-hp3.x, +half_pixel.y), 0.0).x;
 
-		float avg = dot(vals, vec4(0.25, 0.25, 0.25, 0.25));
+		float avg = (vals.x + vals.y + vals.z + vals.w) * 0.25;
 		imageStore(dest_image, ssC, vec4(avg));
 
 		uint sum = uint(clamp(avg, 0.0, 1.0) * 255.0 + 0.5);
-		if (sum > 0u && ((ssC.x % 3) + (ssC.y % 3)) == 0) {
+		if (sum > 0u && (ssC.x % 3) == 0 && (ssC.y % 3) == 0) {
 			atomicAdd(local_sum, sum);
 		}
 	}
@@ -102,23 +103,23 @@ void main() {
 		minV = min(minV, min(min(a, b), min(c, d)));
 	}
 
-	float min_max_diff = maxV - minV;
+	float min_max_diff = clamp((maxV - minV) * 2.0, 0.0, 1.0);
 
-	imageStore(dest_image, ssC, vec4(pow(clamp(min_max_diff * 2.0, 0.0, 1.0), 0.6)));
+	imageStore(dest_image, ssC, vec4(min_max_diff > 0.0 ? exp2(log2(min_max_diff) * 0.6) : 0.0));
 #endif
 
 #ifdef PROCESS_MAPA
-	vec2 uv = (vec2(ssC) + 0.5) * params.half_screen_pixel_size * 2.0;
-
 	vec2 half_pixel = params.half_screen_pixel_size;
+	vec2 uv = (vec2(ssC) + 0.5) * (half_pixel * 2.0);
+	vec2 hp3 = half_pixel * 3.0;
 
 	vec4 vals;
-	vals.x = textureLod(source_importance, uv + vec2(-half_pixel.x * 3, -half_pixel.y), 0.0).x;
-	vals.y = textureLod(source_importance, uv + vec2(+half_pixel.x, -half_pixel.y * 3), 0.0).x;
-	vals.z = textureLod(source_importance, uv + vec2(+half_pixel.x * 3, +half_pixel.y), 0.0).x;
-	vals.w = textureLod(source_importance, uv + vec2(-half_pixel.x, +half_pixel.y * 3), 0.0).x;
+	vals.x = textureLod(source_importance, uv + vec2(-hp3.x, -half_pixel.y), 0.0).x;
+	vals.y = textureLod(source_importance, uv + vec2(+half_pixel.x, -hp3.y), 0.0).x;
+	vals.z = textureLod(source_importance, uv + vec2(+hp3.x, +half_pixel.y), 0.0).x;
+	vals.w = textureLod(source_importance, uv + vec2(-half_pixel.x, +hp3.y), 0.0).x;
 
-	float avg = dot(vals, vec4(0.25, 0.25, 0.25, 0.25));
+	float avg = (vals.x + vals.y + vals.z + vals.w) * 0.25;
 
 	imageStore(dest_image, ssC, vec4(avg));
 #endif

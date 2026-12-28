@@ -169,14 +169,14 @@ void NavMeshQueries2D::map_query_path(NavMap2D *p_map, const Ref<NavigationPathQ
 	query_task.include_regions = _included_region_count > 0;
 
 	if (query_task.exclude_regions) {
-		query_task.excluded_regions.resize(_excluded_region_count);
+		query_task.excluded_regions.resize_uninitialized(_excluded_region_count);
 		for (uint32_t i = 0; i < _excluded_region_count; i++) {
 			query_task.excluded_regions[i] = _excluded_regions[i];
 		}
 	}
 
 	if (query_task.include_regions) {
-		query_task.included_regions.resize(_included_region_count);
+		query_task.included_regions.resize_uninitialized(_included_region_count);
 		for (uint32_t i = 0; i < _included_region_count; i++) {
 			query_task.included_regions[i] = _included_regions[i];
 		}
@@ -253,12 +253,18 @@ void NavMeshQueries2D::_query_task_find_start_end_positions(NavMeshPathQueryTask
 				continue;
 			}
 
+			const uint32_t vert_count = p.vertices.size();
+			if (vert_count < 3) {
+				continue;
+			}
+			const Vector2 *verts = p.vertices.ptr();
+			const Vector2 &v0 = verts[0];
 			// For each triangle check the distance between the origin/destination.
-			for (uint32_t point_id = 2; point_id < p.vertices.size(); point_id++) {
-				const Triangle2 triangle(p.vertices[0], p.vertices[point_id - 1], p.vertices[point_id]);
+			for (uint32_t point_id = 2; point_id < vert_count; point_id++) {
+				const Triangle2 triangle(v0, verts[point_id - 1], verts[point_id]);
 
 				Vector2 point = triangle.get_closest_point_to(p_query_task.start_position);
-				real_t distance_to_point = point.distance_to(p_query_task.start_position);
+				real_t distance_to_point = point.distance_squared_to(p_query_task.start_position);
 				if (distance_to_point < begin_d) {
 					begin_d = distance_to_point;
 					p_query_task.begin_polygon = &p;
@@ -266,7 +272,7 @@ void NavMeshQueries2D::_query_task_find_start_end_positions(NavMeshPathQueryTask
 				}
 
 				point = triangle.get_closest_point_to(p_query_task.target_position);
-				distance_to_point = point.distance_to(p_query_task.target_position);
+				distance_to_point = point.distance_squared_to(p_query_task.target_position);
 				if (distance_to_point < end_d) {
 					end_d = distance_to_point;
 					p_query_task.end_polygon = &p;
@@ -335,7 +341,8 @@ void NavMeshQueries2D::_query_task_build_path_corridor(NavMeshPathQueryTask2D &p
 	}
 
 	// Initialize the matching navigation polygon.
-	NavigationPoly &begin_navigation_poly = navigation_polys[p_query_task.path_query_slot->poly_to_id[begin_poly]];
+	uint32_t least_cost_id = p_query_task.path_query_slot->poly_to_id[begin_poly];
+	NavigationPoly &begin_navigation_poly = navigation_polys[least_cost_id];
 	begin_navigation_poly.poly = begin_poly;
 	begin_navigation_poly.entry = begin_point;
 	begin_navigation_poly.back_navigation_edge_pathway_start = begin_point;
@@ -343,7 +350,6 @@ void NavMeshQueries2D::_query_task_build_path_corridor(NavMeshPathQueryTask2D &p
 	begin_navigation_poly.traveled_distance = 0.f;
 
 	// This is an implementation of the A* algorithm.
-	uint32_t least_cost_id = p_query_task.path_query_slot->poly_to_id[begin_poly];
 	bool found_route = false;
 
 	const Polygon *reachable_end = nullptr;
@@ -459,23 +465,24 @@ void NavMeshQueries2D::_query_task_build_path_corridor(NavMeshPathQueryTask2D &p
 		} else {
 			// Pop the polygon with the lowest travel cost from the heap of traversable polygons.
 			least_cost_id = p_query_task.path_query_slot->poly_to_id[traversable_polys.pop()->poly];
+			const NavigationPoly &next_poly = navigation_polys[least_cost_id];
 
 			// Store the farthest reachable end polygon in case our goal is not reachable.
 			if (is_reachable) {
-				real_t distance = navigation_polys[least_cost_id].entry.distance_squared_to(p_target_position);
+				real_t distance = next_poly.entry.distance_squared_to(p_target_position);
 				if (distance_to_reachable_end > distance) {
 					distance_to_reachable_end = distance;
-					reachable_end = navigation_polys[least_cost_id].poly;
+					reachable_end = next_poly.poly;
 				}
 			}
 
 			// Check if we reached the end
-			if (navigation_polys[least_cost_id].poly == end_poly) {
+			if (next_poly.poly == end_poly) {
 				found_route = true;
 				break;
 			}
 
-			if (navigation_polys[least_cost_id].poly->owner->get_self() != least_cost_poly.poly->owner->get_self()) {
+			if (next_poly.poly->owner->get_self() != least_cost_poly.poly->owner->get_self()) {
 				ERR_FAIL_NULL(least_cost_poly.poly->owner);
 				poly_enter_cost = least_cost_poly.poly->owner->get_enter_cost();
 			}
@@ -841,17 +848,19 @@ void NavMeshQueries2D::_query_task_post_process_edgecentered(NavMeshPathQueryTas
 	// Add mid points.
 	int np_id = least_cost_id;
 	while (np_id != -1 && navigation_polys[np_id].back_navigation_poly_id != -1) {
-		if (navigation_polys[np_id].back_navigation_edge != -1) {
-			int prev = navigation_polys[np_id].back_navigation_edge;
-			int prev_n = (navigation_polys[np_id].back_navigation_edge + 1) % navigation_polys[np_id].poly->vertices.size();
-			Vector2 point = (navigation_polys[np_id].poly->vertices[prev] + navigation_polys[np_id].poly->vertices[prev_n]) * 0.5;
+		const NavigationPoly &nav_poly = navigation_polys[np_id];
+		if (nav_poly.back_navigation_edge != -1) {
+			int prev = nav_poly.back_navigation_edge;
+			const uint32_t vert_count = nav_poly.poly->vertices.size();
+			int prev_n = (uint32_t)(prev + 1) < vert_count ? (prev + 1) : 0;
+			Vector2 point = (nav_poly.poly->vertices[prev] + nav_poly.poly->vertices[prev_n]) * 0.5;
 
-			_query_task_push_back_point_with_metadata(p_query_task, point, navigation_polys[np_id].poly);
+			_query_task_push_back_point_with_metadata(p_query_task, point, nav_poly.poly);
 		} else {
-			_query_task_push_back_point_with_metadata(p_query_task, navigation_polys[np_id].entry, navigation_polys[np_id].poly);
+			_query_task_push_back_point_with_metadata(p_query_task, nav_poly.entry, nav_poly.poly);
 		}
 
-		np_id = navigation_polys[np_id].back_navigation_poly_id;
+		np_id = nav_poly.back_navigation_poly_id;
 	}
 
 	_query_task_push_back_point_with_metadata(p_query_task, begin_point, begin_poly);
@@ -870,9 +879,10 @@ void NavMeshQueries2D::_query_task_post_process_nopostprocessing(NavMeshPathQuer
 	// Add mid points.
 	int np_id = least_cost_id;
 	while (np_id != -1 && navigation_polys[np_id].back_navigation_poly_id != -1) {
-		_query_task_push_back_point_with_metadata(p_query_task, navigation_polys[np_id].entry, navigation_polys[np_id].poly);
+		const NavigationPoly &nav_poly = navigation_polys[np_id];
+		_query_task_push_back_point_with_metadata(p_query_task, nav_poly.entry, nav_poly.poly);
 
-		np_id = navigation_polys[np_id].back_navigation_poly_id;
+		np_id = nav_poly.back_navigation_poly_id;
 	}
 
 	_query_task_push_back_point_with_metadata(p_query_task, begin_point, begin_poly);
@@ -897,13 +907,16 @@ ClosestPointQueryResult NavMeshQueries2D::map_iteration_get_closest_point_info(c
 	const LocalVector<Ref<NavRegionIteration2D>> &regions = p_map_iteration.region_iterations;
 	for (const Ref<NavRegionIteration2D> &region : regions) {
 		for (const Polygon &polygon : region->get_navmesh_polygons()) {
-			real_t cross = -(polygon.vertices[1] - polygon.vertices[0]).cross(polygon.vertices[2] - polygon.vertices[0]);
+			const uint32_t vert_count = polygon.vertices.size();
+			const Vector2 *verts = polygon.vertices.ptr();
+			real_t cross = -(verts[1] - verts[0]).cross(verts[2] - verts[0]);
 			Vector2 closest_on_polygon;
 			real_t closest = FLT_MAX;
 			bool inside = true;
-			Vector2 previous = polygon.vertices[polygon.vertices.size() - 1];
-			for (uint32_t point_id = 0; point_id < polygon.vertices.size(); ++point_id) {
-				Vector2 edge = polygon.vertices[point_id] - previous;
+			Vector2 previous = verts[vert_count - 1];
+			for (uint32_t point_id = 0; point_id < vert_count; ++point_id) {
+				const Vector2 &curr = verts[point_id];
+				Vector2 edge = curr - previous;
 				Vector2 to_point = p_point - previous;
 				real_t edge_to_point_cross = -edge.cross(to_point);
 				bool clockwise = (edge_to_point_cross * cross) > 0;
@@ -914,9 +927,9 @@ ClosestPointQueryResult NavMeshQueries2D::map_iteration_get_closest_point_info(c
 					real_t edge_square = edge.length_squared();
 
 					if (point_projected_on_edge > edge_square) {
-						real_t distance = polygon.vertices[point_id].distance_squared_to(p_point);
+						real_t distance = curr.distance_squared_to(p_point);
 						if (distance < closest) {
-							closest_on_polygon = polygon.vertices[point_id];
+							closest_on_polygon = curr;
 							closest = distance;
 						}
 					} else if (point_projected_on_edge < 0.0) {
@@ -932,7 +945,7 @@ ClosestPointQueryResult NavMeshQueries2D::map_iteration_get_closest_point_info(c
 						break;
 					}
 				}
-				previous = polygon.vertices[point_id];
+				previous = curr;
 			}
 
 			if (inside) {
@@ -1029,13 +1042,16 @@ ClosestPointQueryResult NavMeshQueries2D::polygons_get_closest_point_info(const 
 	// TODO: Check for further 2D improvements.
 
 	for (const Polygon &polygon : p_polygons) {
-		real_t cross = -(polygon.vertices[1] - polygon.vertices[0]).cross(polygon.vertices[2] - polygon.vertices[0]);
+		const uint32_t vert_count = polygon.vertices.size();
+		const Vector2 *verts = polygon.vertices.ptr();
+		real_t cross = -(verts[1] - verts[0]).cross(verts[2] - verts[0]);
 		Vector2 closest_on_polygon;
 		real_t closest = FLT_MAX;
 		bool inside = true;
-		Vector2 previous = polygon.vertices[polygon.vertices.size() - 1];
-		for (uint32_t point_id = 0; point_id < polygon.vertices.size(); ++point_id) {
-			Vector2 edge = polygon.vertices[point_id] - previous;
+		Vector2 previous = verts[vert_count - 1];
+		for (uint32_t point_id = 0; point_id < vert_count; ++point_id) {
+			const Vector2 &curr = verts[point_id];
+			Vector2 edge = curr - previous;
 			Vector2 to_point = p_point - previous;
 			real_t edge_to_point_cross = -edge.cross(to_point);
 			bool clockwise = (edge_to_point_cross * cross) > 0;
@@ -1046,9 +1062,9 @@ ClosestPointQueryResult NavMeshQueries2D::polygons_get_closest_point_info(const 
 				real_t edge_square = edge.length_squared();
 
 				if (point_projected_on_edge > edge_square) {
-					real_t distance = polygon.vertices[point_id].distance_squared_to(p_point);
+					real_t distance = curr.distance_squared_to(p_point);
 					if (distance < closest) {
-						closest_on_polygon = polygon.vertices[point_id];
+						closest_on_polygon = curr;
 						closest = distance;
 					}
 				} else if (point_projected_on_edge < 0.0) {
@@ -1064,7 +1080,7 @@ ClosestPointQueryResult NavMeshQueries2D::polygons_get_closest_point_info(const 
 					break;
 				}
 			}
-			previous = polygon.vertices[point_id];
+			previous = curr;
 		}
 
 		if (inside) {

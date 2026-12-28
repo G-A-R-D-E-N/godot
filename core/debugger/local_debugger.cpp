@@ -78,16 +78,17 @@ struct LocalDebugger::ScriptsProfiler {
 		idle_accum = OS::get_singleton()->get_ticks_usec();
 
 		int ofs = 0;
+		ScriptLanguage::ProfilingInfo *pinfo_ptr = pinfo.is_empty() ? nullptr : pinfo.ptrw();
 		for (int i = 0; i < ScriptServer::get_language_count(); i++) {
 			if (p_accumulated) {
-				ofs += ScriptServer::get_language(i)->profiling_get_accumulated_data(&pinfo.write[ofs], pinfo.size() - ofs);
+				ofs += ScriptServer::get_language(i)->profiling_get_accumulated_data(pinfo_ptr ? &pinfo_ptr[ofs] : nullptr, pinfo.size() - ofs);
 			} else {
-				ofs += ScriptServer::get_language(i)->profiling_get_frame_data(&pinfo.write[ofs], pinfo.size() - ofs);
+				ofs += ScriptServer::get_language(i)->profiling_get_frame_data(pinfo_ptr ? &pinfo_ptr[ofs] : nullptr, pinfo.size() - ofs);
 			}
 		}
 
 		SortArray<ScriptLanguage::ProfilingInfo, ProfileInfoSort> sort;
-		sort.sort(pinfo.ptrw(), ofs);
+		sort.sort(pinfo_ptr, ofs);
 
 		// compute total script frame time
 		uint64_t script_time_us = 0;
@@ -185,13 +186,14 @@ void LocalDebugger::debug(bool p_can_continue, bool p_is_error_breakpoint) {
 				} else {
 					String key = key_value.left(value_pos);
 
-					if (!options.has(key)) {
+					String *opt_ptr = options.getptr(key);
+					if (!opt_ptr) {
 						print_line("Error: Unknown option " + key);
 					} else {
 						// Allow explicit tab character
 						String value = key_value.substr(value_pos + 1).replace("\\t", "\t");
 
-						options[key] = value;
+						*opt_ptr = value;
 					}
 				}
 			}

@@ -137,15 +137,7 @@ JoltJoint3D::JoltJoint3D(const JoltJoint3D &p_old_joint, JoltBody3D *p_body_a, J
 }
 
 JoltJoint3D::~JoltJoint3D() {
-	if (body_a != nullptr) {
-		body_a->remove_joint(this);
-	}
-
-	if (body_b != nullptr) {
-		body_b->remove_joint(this);
-	}
-
-	destroy();
+	detach_bodies();
 }
 
 JoltSpace3D *JoltJoint3D::get_space() const {
@@ -241,4 +233,22 @@ void JoltJoint3D::destroy() {
 	}
 
 	jolt_ref = nullptr;
+}
+
+void JoltJoint3D::detach_bodies() {
+	destroy();
+
+	JoltBody3D *prev_body_a = body_a;
+	JoltBody3D *prev_body_b = body_b;
+
+	body_a = nullptr;
+	body_b = nullptr;
+
+	if (prev_body_a != nullptr) {
+		prev_body_a->remove_joint(this);
+	}
+
+	if (prev_body_b != nullptr && prev_body_b != prev_body_a) {
+		prev_body_b->remove_joint(this);
+	}
 }

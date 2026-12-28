@@ -38,6 +38,7 @@ STATIC_ASSERT_INCOMPLETE_TYPE(class, RenderingServer);
 #include "scene/main/scene_tree.h"
 #include "scene/resources/material.h"
 #include "servers/rendering/rendering_server.h"
+#include "scene/3d/multimesh_instance_3d.h"
 
 AABB VisualInstance3D::get_aabb() const {
 	AABB ret;
@@ -204,6 +205,15 @@ void VisualInstance3D::set_base(const RID &p_base) {
 }
 
 RID VisualInstance3D::get_base() const {
+	if (base.is_valid()) {
+		const MultiMeshInstance3D *mmi = Object::cast_to<MultiMeshInstance3D>(this);
+		if (mmi != nullptr) {
+			const Ref<MultiMesh> mm = mmi->get_multimesh();
+			if (mm.is_valid() && mm->get_rid_for_instance() == base) {
+				(void)mm->get_rid();
+			}
+		}
+	}
 	return base;
 }
 

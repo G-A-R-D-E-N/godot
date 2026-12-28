@@ -787,12 +787,14 @@ void Environment::_update_glow() {
 	Vector<float> normalized_levels;
 	if (glow_normalize_levels) {
 		normalized_levels.resize(7);
+		const float *levels_ptr = glow_levels.ptr();
+		float *norm_ptr = normalized_levels.ptrw();
 		float size = 0.0;
 		for (int i = 0; i < glow_levels.size(); i++) {
-			size += glow_levels[i];
+			size += levels_ptr[i];
 		}
 		for (int i = 0; i < glow_levels.size(); i++) {
-			normalized_levels.write[i] = glow_levels[i] / size;
+			norm_ptr[i] = levels_ptr[i] / size;
 		}
 	} else {
 		normalized_levels = glow_levels;
@@ -1997,13 +1999,14 @@ Environment::Environment() {
 	set_camera_feed_id(bg_camera_feed_id);
 
 	glow_levels.resize(7);
-	glow_levels.write[0] = 0.0;
-	glow_levels.write[1] = 0.8;
-	glow_levels.write[2] = 0.4;
-	glow_levels.write[3] = 0.1;
-	glow_levels.write[4] = 0.0;
-	glow_levels.write[5] = 0.0;
-	glow_levels.write[6] = 0.0;
+	float *levels_ptr = glow_levels.ptrw();
+	levels_ptr[0] = 0.0;
+	levels_ptr[1] = 0.8;
+	levels_ptr[2] = 0.4;
+	levels_ptr[3] = 0.1;
+	levels_ptr[4] = 0.0;
+	levels_ptr[5] = 0.0;
+	levels_ptr[6] = 0.0;
 
 	_update_ambient_light();
 	_update_tonemap();

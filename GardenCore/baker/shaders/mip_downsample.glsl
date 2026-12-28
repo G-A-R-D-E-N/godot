@@ -53,10 +53,12 @@ void main() {
 	uvec2 s0 = min(gid * 2u, uvec2(params.src_w - 1u, params.src_h - 1u));
 	uvec2 s1 = min(gid * 2u + 1u, uvec2(params.src_w - 1u, params.src_h - 1u));
 
-	vec4 c00 = src_rgba[params.src_offset_u32 + s0.y * params.src_w + s0.x];
-	vec4 c10 = src_rgba[params.src_offset_u32 + s0.y * params.src_w + s1.x];
-	vec4 c01 = src_rgba[params.src_offset_u32 + s1.y * params.src_w + s0.x];
-	vec4 c11 = src_rgba[params.src_offset_u32 + s1.y * params.src_w + s1.x];
+	uint row0 = params.src_offset_u32 + s0.y * params.src_w;
+	uint row1 = params.src_offset_u32 + s1.y * params.src_w;
+	vec4 c00 = src_rgba[row0 + s0.x];
+	vec4 c10 = src_rgba[row0 + s1.x];
+	vec4 c01 = src_rgba[row1 + s0.x];
+	vec4 c11 = src_rgba[row1 + s1.x];
 
 	bool is_normal = (params.flags & 2u) != 0u;
 	bool alpha_weighted = ((params.flags & 4u) != 0u) && !is_normal;
@@ -65,7 +67,7 @@ void main() {
 	if (alpha_weighted) {
 		float sum_a = c00.a + c10.a + c01.a + c11.a;
 		if (sum_a > 1e-6) {
-			avg.rgb = (c00.rgb * c00.a + c10.rgb * c10.a + c01.rgb * c01.a + c11.rgb * c11.a) / sum_a;
+			avg.rgb = (c00.rgb * c00.a + c10.rgb * c10.a + c01.rgb * c01.a + c11.rgb * c11.a) * (1.0 / sum_a);
 			avg.a = 0.25 * sum_a;
 		} else {
 			avg.rgb = 0.25 * (c00.rgb + c10.rgb + c01.rgb + c11.rgb);
@@ -76,9 +78,15 @@ void main() {
 	}
 
 	if (is_normal) {
-		float len = length(avg.rgb);
-		normal_len[dst_idx] = min(1.0, len);
-		avg.rgb = (len > 1e-6) ? (avg.rgb / len) : vec3(0.0, 0.0, 1.0);
+		float len2 = dot(avg.rgb, avg.rgb);
+		if (len2 > 1e-12) {
+			float inv_len = inversesqrt(len2);
+			normal_len[dst_idx] = min(1.0, len2 * inv_len);
+			avg.rgb *= inv_len;
+		} else {
+			normal_len[dst_idx] = sqrt(len2);
+			avg.rgb = vec3(0.0, 0.0, 1.0);
+		}
 	}
 	dst_rgba[dst_idx] = avg;
 }

@@ -828,7 +828,15 @@ void main() {
 			vec3 ln1 = v1.normal;
 			vec3 ln2 = v2.normal;
 			world_normal = normalize(nrm_mat * (ln0 * bc.bary.x + ln1 * bc.bary.y + ln2 * bc.bary.z));
-			bool seen_from_behind = double_sided && dot(cross(wp2 - wp0, wp1 - wp0), resolve_frame.camera_pos_exposure.xyz - wp0) < 0.0;
+			bool is_ortho = (abs(resolve_frame.view_proj[0][3]) + abs(resolve_frame.view_proj[1][3]) + abs(resolve_frame.view_proj[2][3])) < 1e-6;
+			vec3 face_view = is_ortho
+					? vec3(resolve_frame.view_matrix[0][2], resolve_frame.view_matrix[1][2], resolve_frame.view_matrix[2][2])
+					: (resolve_frame.camera_pos_exposure.xyz - wp0);
+			float face_dot = dot(cross(wp2 - wp0, wp1 - wp0), face_view);
+			if (m3_det < 0.0) {
+				face_dot = -face_dot;
+			}
+			bool seen_from_behind = double_sided && face_dot < 0.0;
 			if (seen_from_behind) {
 				world_normal = -world_normal;
 			}

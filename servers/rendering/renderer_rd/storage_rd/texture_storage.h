@@ -594,6 +594,8 @@ public:
 	/* Texture API */
 
 	bool owns_texture(RID p_rid) const { return texture_owner.owns(p_rid); }
+	virtual bool texture_is_initialized(RID p_rid) const override { return texture_owner.is_initialized(p_rid); }
+	virtual void texture_free_uninitialized(RID p_rid) override { texture_owner.free_uninitialized(p_rid); }
 	bool texture_can_free_later(RID p_rid) const {
 		if (!texture_owner.owns(p_rid)) {
 			return false;

@@ -35,13 +35,14 @@
 Error ImageLoaderPNG::load_image(Ref<Image> p_image, Ref<FileAccess> f, BitField<ImageFormatLoader::LoaderFlags> p_flags, float p_scale) {
 	const uint64_t buffer_size = f->get_length();
 	Vector<uint8_t> file_buffer;
-	RETURN_IF_ERROR(file_buffer.resize(buffer_size));
-	{
+	uint64_t read_len = 0;
+	if (buffer_size > 0) {
+		RETURN_IF_ERROR(file_buffer.resize_uninitialized(buffer_size));
 		uint8_t *writer = file_buffer.ptrw();
-		f->get_buffer(writer, buffer_size);
+		read_len = f->get_buffer(writer, buffer_size);
 	}
 	const uint8_t *reader = file_buffer.ptr();
-	return PNGDriverCommon::png_to_image(reader, buffer_size, p_flags & FLAG_FORCE_LINEAR, p_image);
+	return PNGDriverCommon::png_to_image(reader, read_len, p_flags & FLAG_FORCE_LINEAR, p_image);
 }
 
 void ImageLoaderPNG::get_recognized_extensions(List<String> *p_extensions) const {
@@ -73,7 +74,7 @@ Vector<uint8_t> ImageLoaderPNG::lossless_pack_png(const Ref<Image> &p_image) {
 	Vector<uint8_t> out_buffer;
 
 	// add Godot's own "PNG " prefix
-	if (out_buffer.resize(4) != OK) {
+	if (out_buffer.resize_uninitialized(4) != OK) {
 		ERR_FAIL_V(Vector<uint8_t>());
 	}
 

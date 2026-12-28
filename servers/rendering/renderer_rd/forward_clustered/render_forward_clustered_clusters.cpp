@@ -331,7 +331,7 @@ uint32_t RenderForwardClustered::_get_cluster_bin(const GeometryInstanceSurfaceD
 	} else {
 		free_bins.resize(free_bins.size() - 1);
 	}
-	cluster_draw.bins[bin] = { p_surf->shader, p_surf->material_uniform_set, UINT32_MAX, has_feedback, material, 0 };
+	cluster_draw.bins[bin] = { p_surf->shader, p_surf->material_uniform_set, UINT32_MAX, has_feedback, material, 0, {} };
 	_use_cluster_bin(bin);
 	return bin;
 }

@@ -120,7 +120,7 @@ void Path3D::_update_debug_mesh() {
 	interval = length / (sample_count - 1);
 
 	Vector<Vector3> ribbon;
-	ribbon.resize(sample_count);
+	ribbon.resize_uninitialized(sample_count);
 	Vector3 *ribbon_ptr = ribbon.ptrw();
 
 	Vector<Vector3> bones;
@@ -131,9 +131,6 @@ void Path3D::_update_debug_mesh() {
 		const Transform3D r = curve->sample_baked_with_rotation(i * interval, true, true);
 
 		const Vector3 p1 = r.origin;
-		const Vector3 side = r.basis.get_column(0);
-		const Vector3 up = r.basis.get_column(1);
-		const Vector3 forward = r.basis.get_column(2);
 
 		// Path3D as a ribbon.
 		ribbon_ptr[i] = p1;
@@ -141,6 +138,9 @@ void Path3D::_update_debug_mesh() {
 		if (i % 4 == 0) {
 			// Draw fish bone every 4 points to reduce visual noise and performance impact
 			// (compared to drawing it for every point).
+			const Vector3 side = r.basis.get_column(0);
+			const Vector3 up = r.basis.get_column(1);
+			const Vector3 forward = r.basis.get_column(2);
 			const Vector3 p_left = p1 + (side + forward - up * 0.3) * 0.06;
 			const Vector3 p_right = p1 + (-side + forward - up * 0.3) * 0.06;
 
@@ -169,11 +169,12 @@ void Path3D::_update_debug_mesh() {
 	debug_mesh->surface_set_material(0, debug_material);
 	debug_mesh->surface_set_material(1, debug_material);
 
-	RS::get_singleton()->instance_set_base(debug_instance, debug_mesh->get_rid());
+	RS *rs = RS::get_singleton();
+	rs->instance_set_base(debug_instance, debug_mesh->get_rid());
 	if (is_inside_tree()) {
-		RS::get_singleton()->instance_set_scenario(debug_instance, get_world_3d()->get_scenario());
-		RS::get_singleton()->instance_set_transform(debug_instance, get_global_transform());
-		RS::get_singleton()->instance_set_visible(debug_instance, is_visible_in_tree());
+		rs->instance_set_scenario(debug_instance, get_world_3d()->get_scenario());
+		rs->instance_set_transform(debug_instance, get_global_transform());
+		rs->instance_set_visible(debug_instance, is_visible_in_tree());
 	}
 }
 
@@ -360,11 +361,12 @@ PackedStringArray PathFollow3D::get_configuration_warnings() const {
 	PackedStringArray warnings = Node3D::get_configuration_warnings();
 
 	if (is_visible_in_tree() && is_inside_tree()) {
-		if (!Object::cast_to<Path3D>(get_parent())) {
+		Path3D *p = Object::cast_to<Path3D>(get_parent());
+		if (!p) {
 			warnings.push_back(RTR("PathFollow3D only works when set as a child of a Path3D node."));
 		} else {
-			Path3D *p = Object::cast_to<Path3D>(get_parent());
-			if (p->get_curve().is_valid() && !p->get_curve()->is_up_vector_enabled() && rotation_mode == ROTATION_ORIENTED) {
+			Ref<Curve3D> c = p->get_curve();
+			if (c.is_valid() && !c->is_up_vector_enabled() && rotation_mode == ROTATION_ORIENTED) {
 				warnings.push_back(RTR("PathFollow3D's ROTATION_ORIENTED requires \"Up Vector\" to be enabled in its parent Path3D's Curve resource."));
 			}
 		}

@@ -30,9 +30,12 @@
 
 #pragma once
 
+#include "core/os/mutex.h"
 #include "core/os/thread.h"
 #include "scene/resources/audio/audio_stream_wav.h"
 #include "servers/audio/audio_effect.h"
+
+#include <atomic>
 
 class AudioEffectRecord;
 
@@ -40,15 +43,17 @@ class AudioEffectRecordInstance : public AudioEffectInstance {
 	GDCLASS(AudioEffectRecordInstance, AudioEffectInstance);
 	friend class AudioEffectRecord;
 
-	bool is_recording;
+	std::atomic<bool> is_recording{ false };
 	Thread io_thread;
+	mutable Mutex recording_data_mutex;
 
 	Vector<AudioFrame> ring_buffer;
 	Vector<float> recording_data;
 
-	unsigned int ring_buffer_pos;
-	unsigned int ring_buffer_mask;
-	unsigned int ring_buffer_read_pos;
+	std::atomic<unsigned int> ring_buffer_pos{ 0 };
+	std::atomic<unsigned int> ring_buffer_read_pos{ 0 };
+	std::atomic<int> active_process{ 0 };
+	unsigned int ring_buffer_mask = 0;
 
 	void _io_thread_process();
 	void _io_store_buffer();
@@ -62,6 +67,7 @@ public:
 	void finish();
 	virtual void process(const AudioFrame *p_src_frames, AudioFrame *p_dst_frames, int p_frame_count) override;
 	virtual bool process_silence() const override;
+	~AudioEffectRecordInstance();
 };
 
 class AudioEffectRecord : public AudioEffect {
@@ -73,6 +79,7 @@ class AudioEffectRecord : public AudioEffect {
 		IO_BUFFER_SIZE_MS = 1500
 	};
 
+	mutable Mutex instance_mutex;
 	Ref<AudioEffectRecordInstance> current_instance;
 
 	AudioStreamWAV::Format format;

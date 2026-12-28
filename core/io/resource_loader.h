@@ -138,7 +138,6 @@ public:
 		String user_path;
 		uint32_t user_rc = 0; // Having user RC implies regular RC incremented in one, until the user RC reaches zero.
 		ThreadLoadTask *task_if_unregistered = nullptr;
-		bool native_task_finished = false;
 
 		void clear();
 
@@ -208,6 +207,7 @@ private:
 		bool started_load : 1;
 		bool finished_load : 1;
 		bool connections_propagated : 1;
+		bool native_task_finished : 1;
 
 		struct ResourceChangedConnection {
 			Resource *source = nullptr;
@@ -222,7 +222,8 @@ private:
 				use_sub_threads(false),
 				started_load(false),
 				finished_load(false),
-				connections_propagated(false) {}
+				connections_propagated(false),
+				native_task_finished(false) {}
 	};
 	static void _run_load_task(void *p_userdata);
 	static void _run_load_task_native(void *p_userdata);
@@ -244,6 +245,7 @@ private:
 	static thread_local int load_nesting;
 	static thread_local HashMap<int, HashMap<String, Ref<Resource>>> res_ref_overrides; // Outermost key is nesting level.
 	static thread_local ThreadLoadTask *curr_load_task;
+	static thread_local float *curr_load_task_progress;
 
 	struct RunningLoad {
 		const ThreadLoadTask *task = nullptr;
@@ -256,6 +258,7 @@ private:
 
 	class UnrelatedWorkScope {
 		ThreadLoadTask *curr_load_task_backup = curr_load_task;
+		float *curr_load_task_progress_backup = curr_load_task_progress;
 		const RunningLoad *running_loads_backup = running_loads;
 		int load_nesting_backup = load_nesting;
 		HashMap<int, HashMap<String, Ref<Resource>>> res_ref_overrides_backup = std::move(res_ref_overrides);
@@ -263,12 +266,14 @@ private:
 	public:
 		UnrelatedWorkScope() {
 			curr_load_task = nullptr;
+			curr_load_task_progress = nullptr;
 			running_loads = nullptr;
 			load_nesting = 0;
 		}
 		~UnrelatedWorkScope() {
 			DEV_ASSERT(load_nesting == 0);
 			curr_load_task = curr_load_task_backup;
+			curr_load_task_progress = curr_load_task_progress_backup;
 			running_loads = running_loads_backup;
 			load_nesting = load_nesting_backup;
 			res_ref_overrides = std::move(res_ref_overrides_backup);
@@ -279,7 +284,11 @@ private:
 	friend SafeBinaryMutex<BINARY_MUTEX_TAG> &_get_res_loader_mutex();
 
 	static HashMap<String, ThreadLoadTask> thread_load_tasks;
-	static HashMap<WorkerThreadPool::TaskID, Ref<LoadToken>> native_load_tasks;
+	struct NativeLoadTask {
+		Ref<LoadToken> load_token;
+		bool finished = false;
+	};
+	static HashMap<WorkerThreadPool::TaskID, NativeLoadTask> native_load_tasks;
 	struct ThreadWait {
 		String path;
 		bool passive = false;
@@ -298,6 +307,7 @@ private:
 
 	static HashMap<String, LoadToken *> user_load_tokens;
 
+	static float _task_get_progress(ThreadLoadTask &p_load_task);
 	static float _dependency_get_progress(const String &p_path);
 
 	static bool _ensure_load_progress();
@@ -307,6 +317,7 @@ private:
 public:
 	static Error load_threaded_request(const String &p_path, const String &p_type_hint = "", bool p_use_sub_threads = false, CacheMode p_cache_mode = CACHE_MODE_REUSE);
 	static ThreadLoadStatus load_threaded_get_status(const String &p_path, float *r_progress = nullptr);
+	static void report_load_progress(float *r_progress, float p_progress);
 	static Ref<Resource> load_threaded_get(const String &p_path, Error *r_error = nullptr);
 
 	static bool is_within_load() { return load_nesting > 0; }

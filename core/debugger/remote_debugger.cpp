@@ -363,33 +363,35 @@ void RemoteDebugger::_poll_messages() {
 
 		Thread::ID thread = cmd[1];
 
-		if (!messages.has(thread)) {
+		List<Message> *message_list = messages.getptr(thread);
+		if (!message_list) {
 			continue; // This thread is not around to receive the messages
 		}
 
 		Message msg;
 		msg.message = cmd[0];
 		msg.data = cmd[2];
-		messages[thread].push_back(msg);
+		message_list->push_back(msg);
 	}
 }
 
 bool RemoteDebugger::_has_messages() {
 	MutexLock mutex_lock(mutex);
-	return messages.has(Thread::get_caller_id()) && !messages[Thread::get_caller_id()].is_empty();
+	const List<Message> *message_list = messages.getptr(Thread::get_caller_id());
+	return message_list && !message_list->is_empty();
 }
 
 Array RemoteDebugger::_get_message() {
 	MutexLock mutex_lock(mutex);
-	ERR_FAIL_COND_V(!messages.has(Thread::get_caller_id()), Array());
-	List<Message> &message_list = messages[Thread::get_caller_id()];
-	ERR_FAIL_COND_V(message_list.is_empty(), Array());
+	List<Message> *message_list = messages.getptr(Thread::get_caller_id());
+	ERR_FAIL_COND_V(!message_list, Array());
+	ERR_FAIL_COND_V(message_list->is_empty(), Array());
 
 	Array msg;
 	msg.resize(2);
-	msg[0] = message_list.front()->get().message;
-	msg[1] = message_list.front()->get().data;
-	message_list.pop_front();
+	msg[0] = message_list->front()->get().message;
+	msg[1] = message_list->front()->get().data;
+	message_list->pop_front();
 	return msg;
 }
 
