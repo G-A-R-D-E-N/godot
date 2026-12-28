@@ -117,7 +117,7 @@ vec3 portal_sky_radiance_in(vec3 p_direction) {
 #define SURFEL_FOLLOW_MEMORY 0.7
 #define SURFEL_FOLLOW_FLOOR 1e-5
 
-layout(set = 3, binding = 1, std430) restrict buffer Surfels {
+layout(set = 3, binding = 1, std430) restrict readonly buffer Surfels {
 	Surfel data[];
 }
 surfels;
@@ -141,6 +141,11 @@ layout(set = 3, binding = 5, std430) restrict readonly buffer Cells {
 	uint data[];
 }
 surfel_cells;
+
+layout(set = 3, binding = 6, std430) restrict writeonly buffer TraceResults {
+	SurfelTraceResult data[];
+}
+trace_results;
 
 #include "surfel_gather_inc.glsl"
 
@@ -291,18 +296,16 @@ void main() {
 		backfaces += value.a;
 	}
 
+	uint packed = 0u;
 	if (refresh_clip) {
-		uint packed = 0u;
 		for (uint k = 0u; k < SURFEL_RAYS; k++) {
 			packed |= clip_bits[local + k];
 		}
-		surfels.data[index].clip = packed;
 	}
 
 	uint inside = backfaces > float(SURFEL_RAYS) * 0.5 ? surfels.data[index].inside_count + 1u : 0u;
-	surfels.data[index].inside_count = inside;
 	if (inside > 2u) {
-		surfels.data[index].flags |= SURFEL_FLAG_KILL;
+		trace_results.data[slot].meta = uvec4(0u, packed, refresh_clip ? 6u : 4u, inside);
 		return;
 	}
 
@@ -362,12 +365,11 @@ void main() {
 		next_sh_g = mix(next_sh_g, neighbors.sh_g, share);
 		next_sh_b = mix(next_sh_b, neighbors.sh_b, share);
 	}
-	surfels.data[index].sh_r = next_sh_r;
-	surfels.data[index].sh_g = next_sh_g;
-	surfels.data[index].sh_b = next_sh_b;
-	surfels.data[index].short_mean = vec3(short_luma, probe_reference, 0.0);
-	surfels.data[index].variance = variance;
-	surfels.data[index].samples = min(samples + 1u, surfel_data.max_samples);
+	trace_results.data[slot].sh_r = next_sh_r;
+	trace_results.data[slot].sh_g = next_sh_g;
+	trace_results.data[slot].sh_b = next_sh_b;
+	trace_results.data[slot].stats = vec4(short_luma, probe_reference, variance, 0.0);
+	trace_results.data[slot].meta = uvec4(min(samples + 1u, surfel_data.max_samples), packed, refresh_clip ? 3u : 1u, inside);
 }
 
 #endif

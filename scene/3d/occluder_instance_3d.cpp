@@ -90,24 +90,29 @@ Vector<Vector3> Occluder3D::get_debug_lines() const {
 		return debug_lines;
 	}
 
-	if (indices.size() % 3 != 0) {
+	if (indices.is_empty() || indices.size() % 3 != 0) {
 		return Vector<Vector3>();
 	}
 
 	const Vector3 *vertices_ptr = vertices.ptr();
-	debug_lines.resize(indices.size() / 3 * 6);
-	Vector3 *line_ptr = debug_lines.ptrw();
+	const int32_t *indices_ptr = indices.ptr();
+	const int vert_count = vertices.size();
+	const int tri_count = indices.size() / 3;
+	Vector<Vector3> lines;
+	lines.resize_uninitialized(tri_count * 6);
+	Vector3 *line_ptr = lines.ptrw();
 	int line_i = 0;
-	for (int i = 0; i < indices.size() / 3; i++) {
+	for (int i = 0; i < tri_count; i++) {
 		for (int j = 0; j < 3; j++) {
-			int a = indices[i * 3 + j];
-			int b = indices[i * 3 + (j + 1) % 3];
-			ERR_FAIL_INDEX_V_MSG(a, vertices.size(), Vector<Vector3>(), "Occluder indices are out of range.");
-			ERR_FAIL_INDEX_V_MSG(b, vertices.size(), Vector<Vector3>(), "Occluder indices are out of range.");
+			int a = indices_ptr[i * 3 + j];
+			int b = indices_ptr[i * 3 + (j + 1) % 3];
+			ERR_FAIL_INDEX_V_MSG(a, vert_count, Vector<Vector3>(), "Occluder indices are out of range.");
+			ERR_FAIL_INDEX_V_MSG(b, vert_count, Vector<Vector3>(), "Occluder indices are out of range.");
 			line_ptr[line_i++] = vertices_ptr[a];
 			line_ptr[line_i++] = vertices_ptr[b];
 		}
 	}
+	debug_lines = lines;
 	return debug_lines;
 }
 
@@ -318,11 +323,11 @@ float SphereOccluder3D::get_radius() const {
 }
 
 void SphereOccluder3D::_update_arrays(PackedVector3Array &r_vertices, PackedInt32Array &r_indices) {
-	r_vertices.resize((RINGS + 2) * (RADIAL_SEGMENTS + 1));
+	r_vertices.resize_uninitialized((RINGS + 2) * (RADIAL_SEGMENTS + 1));
 	int vertex_i = 0;
 	Vector3 *vertex_ptr = r_vertices.ptrw();
 
-	r_indices.resize((RINGS + 1) * RADIAL_SEGMENTS * 6);
+	r_indices.resize_uninitialized((RINGS + 1) * RADIAL_SEGMENTS * 6);
 	int idx_i = 0;
 	int *idx_ptr = r_indices.ptrw();
 
@@ -402,15 +407,14 @@ void PolygonOccluder3D::_update_arrays(PackedVector3Array &r_vertices, PackedInt
 		ERR_FAIL_MSG("Failed to triangulate PolygonOccluder3D. Make sure the polygon doesn't have any intersecting edges.");
 	}
 
-	r_vertices.resize(occluder_polygon.size());
+	r_vertices.resize_uninitialized(occluder_polygon.size());
 	Vector3 *vertex_ptr = r_vertices.ptrw();
 	const Vector2 *polygon_ptr = occluder_polygon.ptr();
 	for (int i = 0; i < occluder_polygon.size(); i++) {
 		vertex_ptr[i] = Vector3(polygon_ptr[i].x, polygon_ptr[i].y, 0.0);
 	}
 
-	r_indices.resize(occluder_indices.size());
-	memcpy(r_indices.ptrw(), occluder_indices.ptr(), occluder_indices.size() * sizeof(int));
+	r_indices = occluder_indices;
 }
 
 bool PolygonOccluder3D::_has_editable_3d_polygon_no_depth() const {
@@ -563,14 +567,19 @@ void OccluderInstance3D::_bake_surface(const Transform3D &p_transform, Array p_s
 	SurfaceTool::strip_mesh_arrays(vertices, indices);
 
 	int vertex_offset = r_vertices.size();
-	r_vertices.resize(vertex_offset + vertices.size());
-	memcpy(r_vertices.ptrw() + vertex_offset, vertices.ptr(), vertices.size() * sizeof(Vector3));
+	if (!vertices.is_empty()) {
+		r_vertices.resize_uninitialized(vertex_offset + vertices.size());
+		memcpy(r_vertices.ptrw() + vertex_offset, vertices.ptr(), vertices.size() * sizeof(Vector3));
+	}
 
 	int index_offset = r_indices.size();
-	r_indices.resize(index_offset + indices.size());
-	int *idx_ptr = r_indices.ptrw();
-	for (int j = 0; j < indices.size(); j++) {
-		idx_ptr[index_offset + j] = vertex_offset + indices[j];
+	if (!indices.is_empty()) {
+		r_indices.resize_uninitialized(index_offset + indices.size());
+		const int32_t *src_idx_ptr = indices.ptr();
+		int *idx_ptr = r_indices.ptrw();
+		for (int j = 0; j < indices.size(); j++) {
+			idx_ptr[index_offset + j] = vertex_offset + src_idx_ptr[j];
+		}
 	}
 }
 

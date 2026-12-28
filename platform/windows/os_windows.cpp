@@ -380,6 +380,17 @@ void OS_Windows::finalize() {
 	main_loop = nullptr;
 }
 
+static void _close_process_handles(PROCESS_INFORMATION &p_pi) {
+	if (p_pi.hProcess != nullptr && p_pi.hProcess != INVALID_HANDLE_VALUE && p_pi.hProcess != GetCurrentProcess()) {
+		CloseHandle(p_pi.hProcess);
+	}
+	p_pi.hProcess = nullptr;
+	if (p_pi.hThread != nullptr && p_pi.hThread != INVALID_HANDLE_VALUE) {
+		CloseHandle(p_pi.hThread);
+	}
+	p_pi.hThread = nullptr;
+}
+
 void OS_Windows::finalize_core() {
 	while (!temp_libraries.is_empty()) {
 		_remove_temp_library(temp_libraries.last()->key);
@@ -391,7 +402,14 @@ void OS_Windows::finalize_core() {
 	timeEndPeriod(1);
 #endif
 
-	memdelete(process_map);
+	if (process_map) {
+		MutexLock lock(process_map_mutex);
+		for (KeyValue<ProcessID, ProcessInfo> &E : *process_map) {
+			_close_process_handles(E.value.pi);
+		}
+		memdelete(process_map);
+		process_map = nullptr;
+	}
 	NetSocketWinSock::cleanup();
 
 #ifdef WINDOWS_DEBUG_OUTPUT_ENABLED
@@ -576,11 +594,11 @@ Error OS_Windows::close_dynamic_library(void *p_library_handle) {
 }
 
 void OS_Windows::_remove_temp_library(void *p_library_handle) {
-	if (temp_libraries.has(p_library_handle)) {
-		String path = temp_libraries[p_library_handle];
+	if (const String *path_ptr = temp_libraries.getptr(p_library_handle)) {
+		String path = *path_ptr;
+		temp_libraries.erase(p_library_handle);
 		DirAccess::remove_absolute(path);
 		WindowsUtils::remove_temp_pdbs(path);
-		temp_libraries.erase(p_library_handle);
 	}
 }
 
@@ -1630,13 +1648,23 @@ Error OS_Windows::kill(const ProcessID &p_pid) {
 	int ret = 0;
 	MutexLock lock(process_map_mutex);
 	if (process_map->has(p_pid)) {
-		const PROCESS_INFORMATION pi = (*process_map)[p_pid].pi;
-		process_map->erase(p_pid);
+		ProcessInfo &info = (*process_map)[p_pid];
+		if (!info.is_running || info.pi.hProcess == nullptr || info.pi.hProcess == INVALID_HANDLE_VALUE || info.pi.hProcess == GetCurrentProcess()) {
+			return FAILED;
+		}
 
-		ret = TerminateProcess(pi.hProcess, 0);
-
-		CloseHandle(pi.hProcess);
-		CloseHandle(pi.hThread);
+		ret = TerminateProcess(info.pi.hProcess, 0);
+		if (ret != 0) {
+			_close_process_handles(info.pi);
+			process_map->erase(p_pid);
+		} else {
+			DWORD dw_exit_code = 0;
+			if (GetExitCodeProcess(info.pi.hProcess, &dw_exit_code) && dw_exit_code != STILL_ACTIVE) {
+				info.is_running = false;
+				info.exit_code = dw_exit_code;
+				_close_process_handles(info.pi);
+			}
+		}
 	} else {
 		HANDLE hProcess = OpenProcess(PROCESS_TERMINATE, false, (DWORD)p_pid);
 		if (hProcess != nullptr) {
@@ -1664,15 +1692,19 @@ bool OS_Windows::is_process_running(const ProcessID &p_pid) const {
 		return false;
 	}
 
-	const PROCESS_INFORMATION &pi = info.pi;
+	if (info.pi.hProcess == nullptr) {
+		return false;
+	}
+
 	DWORD dw_exit_code = 0;
-	if (!GetExitCodeProcess(pi.hProcess, &dw_exit_code)) {
+	if (!GetExitCodeProcess(info.pi.hProcess, &dw_exit_code)) {
 		return false;
 	}
 
 	if (dw_exit_code != STILL_ACTIVE) {
 		info.is_running = false;
 		info.exit_code = dw_exit_code;
+		_close_process_handles(info.pi);
 		return false;
 	}
 
@@ -1690,10 +1722,12 @@ int OS_Windows::get_process_exit_code(const ProcessID &p_pid) const {
 		return info.exit_code;
 	}
 
-	const PROCESS_INFORMATION &pi = info.pi;
+	if (info.pi.hProcess == nullptr) {
+		return -1;
+	}
 
 	DWORD dw_exit_code = 0;
-	if (!GetExitCodeProcess(pi.hProcess, &dw_exit_code)) {
+	if (!GetExitCodeProcess(info.pi.hProcess, &dw_exit_code)) {
 		return -1;
 	}
 
@@ -1703,6 +1737,7 @@ int OS_Windows::get_process_exit_code(const ProcessID &p_pid) const {
 
 	info.is_running = false;
 	info.exit_code = dw_exit_code;
+	_close_process_handles(info.pi);
 	return dw_exit_code;
 }
 
@@ -1970,16 +2005,17 @@ Vector<String> OS_Windows::get_system_font_path_for_text(const String &p_font_na
 	}
 
 	Vector<String> ret;
+	ComAutoreleaseRef<IDWriteFontFile> *files_ptr = number_of_files > 0 ? files.ptrw() : nullptr;
 	for (UINT32 i = 0; i < number_of_files; i++) {
 		const void *reference_key = nullptr;
 		UINT32 reference_key_size = 0;
 		ComAutoreleaseRef<IDWriteLocalFontFileLoader> loader;
 
-		hr = files.write[i]->GetLoader((IDWriteFontFileLoader **)&loader.reference);
+		hr = files_ptr[i]->GetLoader((IDWriteFontFileLoader **)&loader.reference);
 		if (FAILED(hr) || loader.is_null()) {
 			continue;
 		}
-		hr = files.write[i]->GetReferenceKey(&reference_key, &reference_key_size);
+		hr = files_ptr[i]->GetReferenceKey(&reference_key, &reference_key_size);
 		if (FAILED(hr)) {
 			continue;
 		}
@@ -2049,16 +2085,17 @@ String OS_Windows::get_system_font_path(const String &p_font_name, int p_weight,
 		return String();
 	}
 
+	ComAutoreleaseRef<IDWriteFontFile> *files_ptr = number_of_files > 0 ? files.ptrw() : nullptr;
 	for (UINT32 i = 0; i < number_of_files; i++) {
 		const void *reference_key = nullptr;
 		UINT32 reference_key_size = 0;
 		ComAutoreleaseRef<IDWriteLocalFontFileLoader> loader;
 
-		hr = files.write[i]->GetLoader((IDWriteFontFileLoader **)&loader.reference);
+		hr = files_ptr[i]->GetLoader((IDWriteFontFileLoader **)&loader.reference);
 		if (FAILED(hr) || loader.is_null()) {
 			continue;
 		}
-		hr = files.write[i]->GetReferenceKey(&reference_key, &reference_key_size);
+		hr = files_ptr[i]->GetReferenceKey(&reference_key, &reference_key_size);
 		if (FAILED(hr)) {
 			continue;
 		}
@@ -2369,8 +2406,10 @@ struct CpuSetInfo {
 		BYTE LogicalProcessorIndex;
 	} CpuSet;
 };
+constexpr DWORD CPU_SET_INFO_TYPE = 0;
 #else
 using CpuSetInfo = SYSTEM_CPU_SET_INFORMATION;
+constexpr DWORD CPU_SET_INFO_TYPE = CpuSetInformation;
 #endif
 
 using GetSystemCpuSetInformationPtr = BOOL(WINAPI *)(CpuSetInfo *, ULONG, PULONG, HANDLE, ULONG);
@@ -2458,13 +2497,21 @@ bool OS_Windows::keep_frame_cores_free(int p_cores, bool p_all_threads) {
 		LocalVector<ULONG> left;
 		if (sets_length != 0 && get_cpu_sets((CpuSetInfo *)data.ptr(), sets_length, &sets_length, GetCurrentProcess(), 0)) {
 			for (ULONG at = 0; at < sets_length;) {
-				const CpuSetInfo *set = (const CpuSetInfo *)(data.ptr() + at);
-				const DWORD_PTR bit = set->CpuSet.Group == 0 ? DWORD_PTR(1) << set->CpuSet.LogicalProcessorIndex : 0;
-				if (bit & used) {
-					frame_cores_used_sets.push_back(set->CpuSet.Id);
+				if (sets_length - at < sizeof(CpuSetInfo)) {
+					break;
 				}
-				if (bit & process_mask & ~kept) {
-					left.push_back(set->CpuSet.Id);
+				const CpuSetInfo *set = (const CpuSetInfo *)(data.ptr() + at);
+				if (set->Size < sizeof(CpuSetInfo) || set->Size > sets_length - at) {
+					break;
+				}
+				if (set->Type == CPU_SET_INFO_TYPE && set->CpuSet.Group == 0 && set->CpuSet.LogicalProcessorIndex < sizeof(DWORD_PTR) * 8) {
+					const DWORD_PTR bit = DWORD_PTR(1) << set->CpuSet.LogicalProcessorIndex;
+					if (bit & used) {
+						frame_cores_used_sets.push_back(set->CpuSet.Id);
+					}
+					if (bit & process_mask & ~kept) {
+						left.push_back(set->CpuSet.Id);
+					}
 				}
 				at += set->Size;
 			}

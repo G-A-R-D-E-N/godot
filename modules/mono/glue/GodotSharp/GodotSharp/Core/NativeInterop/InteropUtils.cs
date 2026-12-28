@@ -8,6 +8,30 @@ namespace Godot.NativeInterop
 {
     internal static class InteropUtils
     {
+        [ThreadStatic]
+        private static object _capturedTarget;
+
+        [UnmanagedCallersOnly]
+        private static godot_bool TryCaptureGCHandleTarget(IntPtr gcHandlePtr)
+        {
+            if (gcHandlePtr == IntPtr.Zero)
+            {
+                _capturedTarget = null;
+                return godot_bool.False;
+            }
+
+            object target = GCHandle.FromIntPtr(gcHandlePtr).Target;
+            _capturedTarget = target;
+            return (target != null).ToGodotBool();
+        }
+
+        private static GodotObject TakeCapturedTarget()
+        {
+            object target = _capturedTarget;
+            _capturedTarget = null;
+            return (GodotObject)target;
+        }
+
         public static GodotObject UnmanagedGetManaged(IntPtr unmanaged)
         {
             // The native pointer may be null
@@ -30,21 +54,33 @@ namespace Godot.NativeInterop
             if (hasCsScriptInstance.ToBool())
                 return null;
 
-            // If it doesn't have a CSharpInstance script instance, try with native instance bindings
+            // If it doesn't have a CSharpInstance script instance, try with native instance bindings.
+            // Resolve GCHandle.Target inside the native instance binding mutex via TryCaptureGCHandleTarget
+            // so concurrent handle swaps cannot free the handle before we dereference it.
+            try
+            {
+                unsafe
+                {
+                    gcHandlePtr = NativeFuncs.godotsharp_internal_unmanaged_get_instance_binding_managed_captured(
+                        unmanaged, &TryCaptureGCHandleTarget);
 
-            gcHandlePtr = NativeFuncs.godotsharp_internal_unmanaged_get_instance_binding_managed(unmanaged);
+                    GodotObject target = TakeCapturedTarget();
 
-            object target = gcHandlePtr != IntPtr.Zero ? GCHandle.FromIntPtr(gcHandlePtr).Target : null;
+                    if (target != null)
+                        return target;
 
-            if (target != null)
-                return (GodotObject)target;
+                    // If the native instance binding GC handle target was collected, create a new one
 
-            // If the native instance binding GC handle target was collected, create a new one
+                    gcHandlePtr = NativeFuncs.godotsharp_internal_unmanaged_instance_binding_create_managed_captured(
+                        unmanaged, gcHandlePtr, &TryCaptureGCHandleTarget);
 
-            gcHandlePtr = NativeFuncs.godotsharp_internal_unmanaged_instance_binding_create_managed(
-                unmanaged, gcHandlePtr);
-
-            return gcHandlePtr != IntPtr.Zero ? (GodotObject)GCHandle.FromIntPtr(gcHandlePtr).Target : null;
+                    return TakeCapturedTarget();
+                }
+            }
+            finally
+            {
+                _capturedTarget = null;
+            }
         }
 
         public static void TieManagedToUnmanaged(GodotObject managed, IntPtr unmanaged,

@@ -1975,70 +1975,81 @@ TypedArray<Dictionary> RenderingServer::_shader_get_shader_parameter_list(RID p_
 }
 
 static RenderingServerTypes::SurfaceData _dict_to_surf(const Dictionary &p_dictionary) {
-	ERR_FAIL_COND_V(!p_dictionary.has("primitive"), RenderingServerTypes::SurfaceData());
-	ERR_FAIL_COND_V(!p_dictionary.has("format"), RenderingServerTypes::SurfaceData());
-	ERR_FAIL_COND_V(!p_dictionary.has("vertex_data"), RenderingServerTypes::SurfaceData());
-	ERR_FAIL_COND_V(!p_dictionary.has("vertex_count"), RenderingServerTypes::SurfaceData());
-	ERR_FAIL_COND_V(!p_dictionary.has("aabb"), RenderingServerTypes::SurfaceData());
+	const Variant *primitive_v = p_dictionary.getptr("primitive");
+	const Variant *format_v = p_dictionary.getptr("format");
+	const Variant *vertex_data_v = p_dictionary.getptr("vertex_data");
+	const Variant *vertex_count_v = p_dictionary.getptr("vertex_count");
+	const Variant *aabb_v = p_dictionary.getptr("aabb");
+	ERR_FAIL_NULL_V(primitive_v, RenderingServerTypes::SurfaceData());
+	ERR_FAIL_NULL_V(format_v, RenderingServerTypes::SurfaceData());
+	ERR_FAIL_NULL_V(vertex_data_v, RenderingServerTypes::SurfaceData());
+	ERR_FAIL_NULL_V(vertex_count_v, RenderingServerTypes::SurfaceData());
+	ERR_FAIL_NULL_V(aabb_v, RenderingServerTypes::SurfaceData());
 
 	RenderingServerTypes::SurfaceData sd;
 
-	sd.primitive = RSE::PrimitiveType(int(p_dictionary["primitive"]));
-	sd.format = p_dictionary["format"];
-	sd.vertex_data = p_dictionary["vertex_data"];
-	if (p_dictionary.has("attribute_data")) {
-		sd.attribute_data = p_dictionary["attribute_data"];
+	sd.primitive = RSE::PrimitiveType(int(*primitive_v));
+	sd.format = *format_v;
+	sd.vertex_data = *vertex_data_v;
+	if (const Variant *v = p_dictionary.getptr("attribute_data")) {
+		sd.attribute_data = *v;
 	}
-	if (p_dictionary.has("skin_data")) {
-		sd.skin_data = p_dictionary["skin_data"];
-	}
-
-	sd.vertex_count = p_dictionary["vertex_count"];
-
-	if (p_dictionary.has("index_data")) {
-		sd.index_data = p_dictionary["index_data"];
-		ERR_FAIL_COND_V(!p_dictionary.has("index_count"), RenderingServerTypes::SurfaceData());
-		sd.index_count = p_dictionary["index_count"];
+	if (const Variant *v = p_dictionary.getptr("skin_data")) {
+		sd.skin_data = *v;
 	}
 
-	sd.aabb = p_dictionary["aabb"];
-	if (p_dictionary.has("uv_scale")) {
-		sd.uv_scale = p_dictionary["uv_scale"];
+	sd.vertex_count = *vertex_count_v;
+
+	if (const Variant *index_data_v = p_dictionary.getptr("index_data")) {
+		sd.index_data = *index_data_v;
+		const Variant *index_count_v = p_dictionary.getptr("index_count");
+		ERR_FAIL_NULL_V(index_count_v, RenderingServerTypes::SurfaceData());
+		sd.index_count = *index_count_v;
 	}
 
-	if (p_dictionary.has("lods")) {
-		Array lods = p_dictionary["lods"];
+	sd.aabb = *aabb_v;
+	if (const Variant *v = p_dictionary.getptr("uv_scale")) {
+		sd.uv_scale = *v;
+	}
+
+	if (const Variant *v = p_dictionary.getptr("lods")) {
+		Array lods = *v;
+		sd.lods.reserve(lods.size());
 		for (int i = 0; i < lods.size(); i++) {
-			Dictionary lod = lods[i];
-			ERR_CONTINUE(!lod.has("edge_length"));
-			ERR_CONTINUE(!lod.has("index_data"));
+			const Dictionary lod = lods[i];
+			const Variant *edge_v = lod.getptr("edge_length");
+			const Variant *idx_v = lod.getptr("index_data");
+			ERR_CONTINUE(!edge_v);
+			ERR_CONTINUE(!idx_v);
 			RenderingServerTypes::SurfaceData::LOD l;
-			l.edge_length = lod["edge_length"];
-			l.index_data = lod["index_data"];
+			l.edge_length = *edge_v;
+			l.index_data = *idx_v;
 			sd.lods.push_back(l);
 		}
 	}
 
-	if (p_dictionary.has("bone_aabbs")) {
-		Array aabbs = p_dictionary["bone_aabbs"];
+	if (const Variant *v = p_dictionary.getptr("bone_aabbs")) {
+		Array aabbs = *v;
+		sd.bone_aabbs.reserve(aabbs.size());
 		for (int i = 0; i < aabbs.size(); i++) {
 			AABB aabb = aabbs[i];
 			sd.bone_aabbs.push_back(aabb);
 		}
 	}
 
-	if (p_dictionary.has("blend_shape_data")) {
-		sd.blend_shape_data = p_dictionary["blend_shape_data"];
+	if (const Variant *v = p_dictionary.getptr("blend_shape_data")) {
+		sd.blend_shape_data = *v;
 	}
 
-	if (p_dictionary.has("material")) {
-		sd.material = p_dictionary["material"];
+	if (const Variant *v = p_dictionary.getptr("material")) {
+		sd.material = *v;
 	}
 
 	return sd;
 }
 RID RenderingServer::_mesh_create_from_surfaces(const TypedArray<Dictionary> &p_surfaces, int p_blend_shape_count) {
 	Vector<RenderingServerTypes::SurfaceData> surfaces;
+	surfaces.reserve(p_surfaces.size());
 	for (int i = 0; i < p_surfaces.size(); i++) {
 		surfaces.push_back(_dict_to_surf(p_surfaces[i]));
 	}
@@ -3839,6 +3850,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/lights_and_shadows/positional_shadow/soft_shadow_filter_quality", PROPERTY_HINT_ENUM, "Hard (Fastest),Soft Very Low (Faster),Soft Low (Fast),Soft Medium (Average),Soft High (Slow),Soft Ultra (Slowest)"), 2);
 	GLOBAL_DEF("rendering/lights_and_shadows/positional_shadow/soft_shadow_filter_quality.mobile", 0);
 	GLOBAL_DEF("rendering/lights_and_shadows/positional_shadow/atlas_16_bits", true);
+	GLOBAL_DEF("rendering/lights_and_shadows/positional_shadow/redraw_once_without_better_slot", true);
 	GLOBAL_DEF("rendering/lights_and_shadows/positional_shadow/keep_still_area_light_shadows", false);
 	GLOBAL_DEF("rendering/lights_and_shadows/soft_shadows_stop_early", false);
 
@@ -4271,6 +4283,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF("rendering/global_illumination/ray_scene/skip_additive_surfaces", true);
 	GLOBAL_DEF("rendering/global_illumination/ray_scene/release_blas_build_data", true);
 	GLOBAL_DEF("rendering/global_illumination/ray_scene/compact_blas", true);
+	GLOBAL_DEF("rendering/global_illumination/ray_scene/update_only_changes", true);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/global_illumination/ray_scene/skinned_instances", PROPERTY_HINT_RANGE, "0,256,1"), 16);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/global_illumination/ray_scene/skinned_distance", PROPERTY_HINT_RANGE, "0,500,0.5,suffix:m"), 40.0);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/global_illumination/ray_scene/skinned_rebuild_interval", PROPERTY_HINT_RANGE, "1,600,1"), 30);

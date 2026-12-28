@@ -37,20 +37,22 @@ bool MissingResource::_set(const StringName &p_name, const Variant &p_value) {
 		properties.insert(p_name, p_value);
 		return true; //always valid to set (add)
 	} else {
-		if (!properties.has(p_name)) {
+		Variant *val = properties.getptr(p_name);
+		if (!val) {
 			return false;
 		}
 
-		properties[p_name] = p_value;
+		*val = p_value;
 		return true;
 	}
 }
 
 bool MissingResource::_get(const StringName &p_name, Variant &r_ret) const {
-	if (!properties.has(p_name)) {
+	const Variant *val = properties.getptr(p_name);
+	if (!val) {
 		return false;
 	}
-	r_ret = properties[p_name];
+	r_ret = *val;
 	return true;
 }
 

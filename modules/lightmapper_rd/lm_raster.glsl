@@ -27,34 +27,44 @@ layout(push_constant, std430) uniform Params {
 params;
 
 void main() {
-	uint triangle_idx = params.base_triangle + gl_VertexIndex / 3;
-	uint triangle_subidx = gl_VertexIndex % 3;
+	uint v_idx = uint(gl_VertexIndex);
+	uint tri_offset = v_idx / 3u;
+	uint triangle_idx = params.base_triangle + tri_offset;
+	uint triangle_subidx = v_idx - tri_offset * 3u;
 
 	vertex_indices = triangles.data[triangle_idx].indices;
 
+	vec3 pos_a = vertices.data[vertex_indices.x].position;
+	vec3 pos_b = vertices.data[vertex_indices.y].position;
+	vec3 pos_c = vertices.data[vertex_indices.z].position;
+	vec3 norm_a = vec3(vertices.data[vertex_indices.x].normal_xy, vertices.data[vertex_indices.x].normal_z);
+	vec3 norm_b = vec3(vertices.data[vertex_indices.y].normal_xy, vertices.data[vertex_indices.y].normal_z);
+	vec3 norm_c = vec3(vertices.data[vertex_indices.z].normal_xy, vertices.data[vertex_indices.z].normal_z);
+
 	uint vertex_idx;
-	if (triangle_subidx == 0) {
+	if (triangle_subidx == 0u) {
 		vertex_idx = vertex_indices.x;
+		vertex_interp = pos_a;
+		normal_interp = norm_a;
 		barycentric = vec3(1, 0, 0);
-	} else if (triangle_subidx == 1) {
+	} else if (triangle_subidx == 1u) {
 		vertex_idx = vertex_indices.y;
+		vertex_interp = pos_b;
+		normal_interp = norm_b;
 		barycentric = vec3(0, 1, 0);
 	} else {
 		vertex_idx = vertex_indices.z;
+		vertex_interp = pos_c;
+		normal_interp = norm_c;
 		barycentric = vec3(0, 0, 1);
 	}
 
-	vertex_interp = vertices.data[vertex_idx].position;
 	uv_interp = vertices.data[vertex_idx].uv;
-	normal_interp = vec3(vertices.data[vertex_idx].normal_xy, vertices.data[vertex_idx].normal_z);
 
-	face_normal = -normalize(cross((vertices.data[vertex_indices.x].position - vertices.data[vertex_indices.y].position), (vertices.data[vertex_indices.x].position - vertices.data[vertex_indices.z].position)));
+	face_normal = -normalize(cross(pos_a - pos_b, pos_a - pos_c));
 
 	{
 		const float FLAT_THRESHOLD = 0.99;
-		const vec3 norm_a = vec3(vertices.data[vertex_indices.x].normal_xy, vertices.data[vertex_indices.x].normal_z);
-		const vec3 norm_b = vec3(vertices.data[vertex_indices.y].normal_xy, vertices.data[vertex_indices.y].normal_z);
-		const vec3 norm_c = vec3(vertices.data[vertex_indices.z].normal_xy, vertices.data[vertex_indices.z].normal_z);
 		fragment_action = (dot(norm_a, norm_b) < FLAT_THRESHOLD || dot(norm_a, norm_c) < FLAT_THRESHOLD || dot(norm_b, norm_c) < FLAT_THRESHOLD) ? FA_SMOOTHEN_POSITION : FA_NONE;
 	}
 
@@ -142,7 +152,7 @@ void main() {
 
 		vec3 smooth_position = proj_a * barycentric.x + proj_b * barycentric.y + proj_c * barycentric.z;
 
-		if (dot(face_normal, smooth_position) > dot(face_normal, vertex_pos)) { //only project outwards
+		if (dot(face_normal, smooth_position - vertex_pos) > 0.0) {
 			vertex_pos = smooth_position;
 		}
 	}
@@ -154,7 +164,7 @@ void main() {
 		/* compute texel size */
 		vec3 delta_uv = max(abs(dFdx(vertex_interp)), abs(dFdy(vertex_interp)));
 		float texel_size = max(delta_uv.x, max(delta_uv.y, delta_uv.z));
-		texel_size *= sqrt(2.0); //expand to unit box edge length (again, worst case)
+		texel_size *= 1.4142135623730951;
 
 		unocclude.xyz = face_normal;
 		unocclude.w = texel_size;

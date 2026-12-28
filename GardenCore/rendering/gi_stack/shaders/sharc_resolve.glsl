@@ -20,12 +20,12 @@ layout(push_constant, std430) uniform Params {
 }
 params;
 
-layout(set = 0, binding = 0, std430) coherent restrict buffer SharcResolvedBuffer {
+layout(set = 0, binding = 0, std430) restrict buffer SharcResolvedBuffer {
 	SharcResolvedEntry entries[];
 }
 sharc_resolved;
 
-layout(set = 0, binding = 1, std430) coherent restrict buffer SharcAccumBuffer {
+layout(set = 0, binding = 1, std430) restrict buffer SharcAccumBuffer {
 	SharcAccumEntry entries[];
 }
 sharc_accum;
@@ -50,31 +50,31 @@ void main() {
 		return;
 	}
 
-	SharcResolvedEntry cur = sharc_resolved.entries[idx];
-	if (cur.key_frame.x == SHARC_KEY_RESERVED) {
+	uint kf_x = sharc_resolved.entries[idx].key_frame.x;
+	if (kf_x == SHARC_KEY_RESERVED) {
 		sharc_resolved.entries[idx].radiance_samples = vec4(0.0);
 		sharc_resolved.entries[idx].key_frame = uvec4(0u);
 		return;
 	}
-	bool occupied = cur.key_frame.x != SHARC_KEY_EMPTY;
-	if (!occupied) {
+	if (kf_x == SHARC_KEY_EMPTY) {
 		return;
 	}
 
 	if (acc.count > 0u) {
+		vec4 prev_rs = sharc_resolved.entries[idx].radiance_samples;
 		uint clamped_count = min(acc.count, SHARC_MAX_ACCUM_SAMPLES);
 		float inv_scale = 1.0 / (SHARC_FIXED_SCALE * float(clamped_count));
 		vec3 frame_rad = clamp(vec3(float(acc.r), float(acc.g), float(acc.b)) * inv_scale, vec3(0.0), vec3(SHARC_MAX_RADIANCE));
-		float prev_samples = max(cur.radiance_samples.a, 0.0);
+		float prev_samples = max(prev_rs.a, 0.0);
 		float next_samples = min(prev_samples + float(clamped_count), params.max_history);
 		float alpha = prev_samples <= 0.0 ? 1.0 : max(float(clamped_count) / max(next_samples, 1.0), params.min_blend);
-		vec3 blended = mix(cur.radiance_samples.rgb, frame_rad, clamp(alpha, 0.0, 1.0));
+		vec3 blended = mix(prev_rs.rgb, frame_rad, clamp(alpha, 0.0, 1.0));
 		sharc_resolved.entries[idx].radiance_samples = vec4(blended, next_samples);
 		sharc_resolved.entries[idx].key_frame.z = params.frame_index;
 		return;
 	}
 
-	uint age = params.frame_index - cur.key_frame.z;
+	uint age = params.frame_index - sharc_resolved.entries[idx].key_frame.z;
 	if (age > params.stale_frames) {
 		sharc_resolved.entries[idx].radiance_samples = vec4(0.0);
 		sharc_resolved.entries[idx].key_frame = uvec4(0u);

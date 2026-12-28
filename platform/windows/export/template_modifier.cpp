@@ -516,11 +516,11 @@ TemplateModifier::VersionInfo TemplateModifier::_create_version_info(const HashM
 	string_file_info.string_table = string_table;
 
 	FixedFileInfo fixed_file_info;
-	if (p_strings.has("FileVersion")) {
-		fixed_file_info.set_file_version(p_strings["FileVersion"]);
+	if (const String *file_version = p_strings.getptr("FileVersion")) {
+		fixed_file_info.set_file_version(*file_version);
 	}
-	if (p_strings.has("ProductVersion")) {
-		fixed_file_info.set_product_version(p_strings["ProductVersion"]);
+	if (const String *product_version = p_strings.getptr("ProductVersion")) {
+		fixed_file_info.set_product_version(*product_version);
 	}
 
 	VersionInfo version_info;
@@ -664,8 +664,9 @@ Error TemplateModifier::_modify_template(const Ref<EditorExportPreset> &p_preset
 	Vector<Vector<uint8_t>> moved_section_data;
 	uint32_t prev_virtual_address = resources_section_entry.virtual_address;
 	uint32_t prev_virtual_size = resources_section_entry.virtual_size;
+	SectionEntry *section_entries_ptr = resource_index + 1 < section_entries.size() ? section_entries.ptrw() : nullptr;
 	for (int i = resource_index + 1; i < section_entries.size(); i++) {
-		SectionEntry &section_entry = section_entries.write[i];
+		SectionEntry &section_entry = section_entries_ptr[i];
 		template_file->seek(section_entry.pointer_to_raw_data);
 		Vector<uint8_t> data = template_file->get_buffer(section_entry.size_of_raw_data);
 		moved_section_data.push_back(data);

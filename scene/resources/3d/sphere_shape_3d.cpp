@@ -38,6 +38,9 @@ Vector<Vector3> SphereShape3D::get_debug_mesh_lines() const {
 	float r = get_radius();
 
 	Vector<Vector3> points;
+	points.resize(361 * 6);
+	Vector3 *points_ptr = points.ptrw();
+	int idx = 0;
 
 	for (int i = 0; i <= 360; i++) {
 		float ra = Math::deg_to_rad((float)i);
@@ -45,12 +48,12 @@ Vector<Vector3> SphereShape3D::get_debug_mesh_lines() const {
 		Point2 a = Vector2(Math::sin(ra), Math::cos(ra)) * r;
 		Point2 b = Vector2(Math::sin(rb), Math::cos(rb)) * r;
 
-		points.push_back(Vector3(a.x, 0, a.y));
-		points.push_back(Vector3(b.x, 0, b.y));
-		points.push_back(Vector3(0, a.x, a.y));
-		points.push_back(Vector3(0, b.x, b.y));
-		points.push_back(Vector3(a.x, a.y, 0));
-		points.push_back(Vector3(b.x, b.y, 0));
+		points_ptr[idx++] = Vector3(a.x, 0, a.y);
+		points_ptr[idx++] = Vector3(b.x, 0, b.y);
+		points_ptr[idx++] = Vector3(0, a.x, a.y);
+		points_ptr[idx++] = Vector3(0, b.x, b.y);
+		points_ptr[idx++] = Vector3(a.x, a.y, 0);
+		points_ptr[idx++] = Vector3(b.x, b.y, 0);
 	}
 
 	return points;

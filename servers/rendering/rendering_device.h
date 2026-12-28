@@ -181,7 +181,7 @@ private:
 	};
 
 	Error _staging_buffer_allocate(StagingBuffers &p_staging_buffers, uint32_t p_amount, uint32_t p_required_align, uint32_t &r_alloc_offset, uint32_t &r_alloc_size, StagingRequiredAction &r_required_action, bool p_can_segment = true);
-	void _staging_buffer_execute_required_action(StagingBuffers &p_staging_buffers, StagingRequiredAction p_required_action);
+	bool _staging_buffer_execute_required_action(StagingBuffers &p_staging_buffers, StagingRequiredAction p_required_action);
 	Error _insert_staging_block(StagingBuffers &p_staging_buffers);
 
 	StagingBuffers upload_staging_buffers;
@@ -1246,6 +1246,7 @@ private:
 		bool is_linear_pool = false;
 		bool keeps_without_textures = false;
 		bool has_dynamic_buffers = false;
+		uint32_t dynamic_buffer_count = 0;
 		bool waits_for_bind = false;
 		uint64_t last_bound_frame = 0;
 	};
@@ -1908,6 +1909,8 @@ private:
 		RDD::FenceID fence;
 		RDD::BufferID staging_buffer;
 		uint64_t staging_size = 0;
+		bool fence_pending = false;
+		bool pool_needs_recreate = false;
 	} static_readback;
 
 	Error _read_static_buffers(const LocalVector<Buffer *> &p_buffers, const LocalVector<uint64_t> &p_offsets, uint64_t p_total_size, LocalVector<Vector<uint8_t>> &r_data);
@@ -2057,6 +2060,8 @@ private:
 		};
 		TightLocalVector<Part> parts;
 		uint32_t parts_sent = 0;
+		bool part_submit_failed = false;
+		bool begin_failed = false;
 
 		// Extra command buffer pool used for driver workarounds or to reduce GPU bubbles by
 		// splitting the final render pass to the swapchain into its own cmd buffer.
@@ -2116,7 +2121,7 @@ protected:
 public:
 	void _free_internal(RID p_id);
 
-	void _begin_frame(bool p_presented = false, bool p_mid_frame = false);
+	bool _begin_frame(bool p_presented = false, bool p_mid_frame = false);
 	RDD::CommandBufferID _finish_recording();
 	void _replay_frame(RDG &p_graph, uint32_t p_frame, RDD::CommandBufferID p_command_buffer);
 	void _end_frame();
@@ -2130,6 +2135,8 @@ public:
 		RDD::CommandBufferID command_buffer;
 		LocalVector<RDD::SemaphoreID> part_waits;
 		RDD::SemaphoreID part_done;
+		RDD::SemaphoreID part_failed_semaphore;
+		Error part_submit_error = OK;
 		uint32_t frame = 0;
 		bool present = false;
 		bool exit = false;
@@ -2146,10 +2153,10 @@ public:
 	bool _frame_end_hand_over(bool p_present);
 	void _frame_end_join();
 	void _frame_end_thread_stop();
-	void _stall_for_frame(uint32_t p_frame, bool p_finish_downloads = true);
+	bool _stall_for_frame(uint32_t p_frame, bool p_finish_downloads = true);
 	void _finish_downloads(uint32_t p_frame);
-	void _stall_for_previous_frames();
-	void _flush_and_stall_for_all_frames(bool p_begin_frame = true);
+	bool _stall_for_previous_frames();
+	bool _flush_and_stall_for_all_frames(bool p_begin_frame = true);
 
 	template <typename T>
 	void _free_rids(T &p_owner, const char *p_type);

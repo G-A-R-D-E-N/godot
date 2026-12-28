@@ -61,6 +61,9 @@ void main() {
 		T[1] = cross(N, T[0]);
 		T[2] = N;
 
+		float f_sample_count = float(params.sample_count);
+		bool is_zero_roughness = params.roughness == 0.0;
+
 		for (uint sampleNum = 0u; sampleNum < params.sample_count; sampleNum++) {
 			vec2 xi = Hammersley(sampleNum, params.sample_count);
 
@@ -72,11 +75,11 @@ void main() {
 
 			if (ndotl > 0.0) {
 				float D = DistributionGGX(NdotH, roughness4);
-				float pdf = D * NdotH / (4.0 * NdotH) + 0.0001;
+				float pdf = D * 0.25 + 0.0001;
 
-				float solid_angle_sample = 1.0 / (float(params.sample_count) * pdf + 0.0001);
+				float solid_angle_sample = 1.0 / (f_sample_count * pdf + 0.0001);
 
-				float mipLevel = params.roughness == 0.0 ? 0.0 : 0.5 * log2(solid_angle_sample / texel_solid_angle(L));
+				float mipLevel = is_zero_roughness ? 0.0 : 0.5 * log2(solid_angle_sample / texel_solid_angle(L));
 
 				vec2 sample_uv = vec3_to_oct_with_border(L, params.border_size);
 				sum.rgb += textureLod(source_oct, sample_uv, mipLevel).rgb * ndotl;

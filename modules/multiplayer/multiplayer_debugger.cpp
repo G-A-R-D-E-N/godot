@@ -117,13 +117,15 @@ void MultiplayerDebugger::BandwidthProfiler::toggle(bool p_enable, const Array &
 	} else {
 		bandwidth_in_ptr = 0;
 		bandwidth_in.resize(16384); // ~128kB
+		BandwidthFrame *in_ptr = bandwidth_in.ptrw();
 		for (int i = 0; i < bandwidth_in.size(); ++i) {
-			bandwidth_in.write[i].packet_size = -1;
+			in_ptr[i].packet_size = -1;
 		}
 		bandwidth_out_ptr = 0;
 		bandwidth_out.resize(16384); // ~128kB
+		BandwidthFrame *out_ptr = bandwidth_out.ptrw();
 		for (int i = 0; i < bandwidth_out.size(); ++i) {
-			bandwidth_out.write[i].packet_size = -1;
+			out_ptr[i].packet_size = -1;
 		}
 	}
 }
@@ -134,12 +136,14 @@ void MultiplayerDebugger::BandwidthProfiler::add(const Array &p_data) {
 	int time = p_data[1];
 	int size = p_data[2];
 	if (inout == "in") {
-		bandwidth_in.write[bandwidth_in_ptr].timestamp = time;
-		bandwidth_in.write[bandwidth_in_ptr].packet_size = size;
+		BandwidthFrame &frame = bandwidth_in.write[bandwidth_in_ptr];
+		frame.timestamp = time;
+		frame.packet_size = size;
 		bandwidth_in_ptr = (bandwidth_in_ptr + 1) % bandwidth_in.size();
 	} else if (inout == "out") {
-		bandwidth_out.write[bandwidth_out_ptr].timestamp = time;
-		bandwidth_out.write[bandwidth_out_ptr].packet_size = size;
+		BandwidthFrame &frame = bandwidth_out.write[bandwidth_out_ptr];
+		frame.timestamp = time;
+		frame.packet_size = size;
 		bandwidth_out_ptr = (bandwidth_out_ptr + 1) % bandwidth_out.size();
 	}
 }
@@ -177,14 +181,16 @@ bool MultiplayerDebugger::RPCFrame::deserialize(const Array &p_arr) {
 	ERR_FAIL_COND_V(size % 6, false);
 	ERR_FAIL_COND_V((uint32_t)p_arr.size() != size + 1, false);
 	infos.resize(size / 6);
+	RPCNodeInfo *infos_ptr = infos.is_empty() ? nullptr : infos.ptrw();
 	int idx = 1;
 	for (uint32_t i = 0; i < size / 6; i++) {
-		infos.write[i].node = uint64_t(p_arr[idx]);
-		infos.write[i].node_path = p_arr[idx + 1];
-		infos.write[i].incoming_rpc = p_arr[idx + 2];
-		infos.write[i].incoming_size = p_arr[idx + 3];
-		infos.write[i].outgoing_rpc = p_arr[idx + 4];
-		infos.write[i].outgoing_size = p_arr[idx + 5];
+		RPCNodeInfo &info = infos_ptr[i];
+		info.node = uint64_t(p_arr[idx]);
+		info.node_path = p_arr[idx + 1];
+		info.incoming_rpc = p_arr[idx + 2];
+		info.incoming_size = p_arr[idx + 3];
+		info.outgoing_rpc = p_arr[idx + 4];
+		info.outgoing_size = p_arr[idx + 5];
 		idx += 6;
 	}
 	return true;
@@ -194,9 +200,10 @@ void MultiplayerDebugger::RPCProfiler::init_node(const ObjectID p_node) {
 	if (rpc_node_data.has(p_node)) {
 		return;
 	}
-	rpc_node_data.insert(p_node, RPCNodeInfo());
-	rpc_node_data[p_node].node = p_node;
-	rpc_node_data[p_node].node_path = String(ObjectDB::get_instance<Node>(p_node)->get_path());
+	RPCNodeInfo info;
+	info.node = p_node;
+	info.node_path = String(ObjectDB::get_instance<Node>(p_node)->get_path());
+	rpc_node_data.insert(p_node, info);
 }
 
 void MultiplayerDebugger::RPCProfiler::toggle(bool p_enable, const Array &p_opts) {
@@ -303,10 +310,11 @@ void MultiplayerDebugger::ReplicationProfiler::add(const Array &p_data) {
 	const uint64_t size = p_data[2];
 	MultiplayerSynchronizer *sync = ObjectDB::get_instance<MultiplayerSynchronizer>(id);
 	ERR_FAIL_NULL(sync);
-	if (!sync_data.has(id)) {
-		sync_data[id] = SyncInfo(sync);
+	SyncInfo *info_ptr = sync_data.getptr(id);
+	if (!info_ptr) {
+		info_ptr = &sync_data.insert(id, SyncInfo(sync))->value;
 	}
-	SyncInfo &info = sync_data[id];
+	SyncInfo &info = *info_ptr;
 	if (what == "sync_in") {
 		info.incoming_syncs++;
 		info.incoming_size += size;

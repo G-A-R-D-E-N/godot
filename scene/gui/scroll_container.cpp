@@ -149,25 +149,27 @@ bool ScrollContainer::_is_v_scroll_visible() const {
 }
 
 Rect2 ScrollContainer::_get_margins() const {
-	float right_margin = theme_cache.panel_style->get_margin(SIDE_RIGHT);
-	float left_margin = theme_cache.panel_style->get_margin(SIDE_LEFT);
-	float top_margin = theme_cache.panel_style->get_margin(SIDE_TOP);
-	float bottom_margin = theme_cache.panel_style->get_margin(SIDE_BOTTOM);
+	const StyleBox *panel_style = theme_cache.panel_style.ptr();
+	float right_margin = panel_style->get_margin(SIDE_RIGHT);
+	float left_margin = panel_style->get_margin(SIDE_LEFT);
+	float top_margin = panel_style->get_margin(SIDE_TOP);
+	float bottom_margin = panel_style->get_margin(SIDE_BOTTOM);
 	if (draw_focus_border) {
 		// Only update margins if the focus style's margins don't fit into the panel style's margins.
-		float focus_margin = theme_cache.focus_style->get_margin(SIDE_RIGHT);
+		const StyleBox *focus_style = theme_cache.focus_style.ptr();
+		float focus_margin = focus_style->get_margin(SIDE_RIGHT);
 		if (focus_margin > right_margin) {
 			right_margin = focus_margin;
 		}
-		focus_margin = theme_cache.focus_style->get_margin(SIDE_LEFT);
+		focus_margin = focus_style->get_margin(SIDE_LEFT);
 		if (focus_margin > left_margin) {
 			left_margin = focus_margin;
 		}
-		focus_margin = theme_cache.focus_style->get_margin(SIDE_TOP);
+		focus_margin = focus_style->get_margin(SIDE_TOP);
 		if (focus_margin > top_margin) {
 			top_margin = focus_margin;
 		}
-		focus_margin = theme_cache.focus_style->get_margin(SIDE_BOTTOM);
+		focus_margin = focus_style->get_margin(SIDE_BOTTOM);
 		if (focus_margin > bottom_margin) {
 			bottom_margin = focus_margin;
 		}
@@ -181,7 +183,8 @@ Rect2 ScrollContainer::_get_local_visible_rect() const {
 	const float bottom_margin = h_scroll->is_visible() ? h_scroll->get_size().y : 0.0f;
 
 	Point2 origin = Point2(is_layout_rtl() ? side_margin : 0.0f, 0.0f);
-	Size2 size = Size2(get_size().x - side_margin, get_size().y - bottom_margin);
+	const Size2 cur_size = get_size();
+	Size2 size = Size2(cur_size.x - side_margin, cur_size.y - bottom_margin);
 
 	return Rect2(origin, size);
 }
@@ -202,10 +205,11 @@ void ScrollContainer::gui_input(const Ref<InputEvent> &p_gui_input) {
 		if (mb->is_pressed()) {
 			bool scroll_value_modified = false;
 			bool swap_axes = scroll_horizontal_by_default != mb->is_shift_pressed();
+			const MouseButton btn = mb->get_button_index();
 
-			bool v_scroll_hidden = !v_scroll->is_visible() && vertical_scroll_mode != SCROLL_MODE_SHOW_NEVER;
-			if (mb->get_button_index() == MouseButton::WHEEL_UP) {
+			if (btn == MouseButton::WHEEL_UP) {
 				// By default, the vertical orientation takes precedence. This is an exception.
+				bool v_scroll_hidden = !v_scroll->is_visible() && vertical_scroll_mode != SCROLL_MODE_SHOW_NEVER;
 				if ((h_scroll_enabled && swap_axes) || v_scroll_hidden) {
 					h_scroll->scroll(-h_scroll->get_page() / ScrollBar::PAGE_DIVISOR * mb->get_factor());
 					scroll_value_modified = true;
@@ -213,8 +217,8 @@ void ScrollContainer::gui_input(const Ref<InputEvent> &p_gui_input) {
 					v_scroll->scroll(-v_scroll->get_page() / ScrollBar::PAGE_DIVISOR * mb->get_factor());
 					scroll_value_modified = true;
 				}
-			}
-			if (mb->get_button_index() == MouseButton::WHEEL_DOWN) {
+			} else if (btn == MouseButton::WHEEL_DOWN) {
+				bool v_scroll_hidden = !v_scroll->is_visible() && vertical_scroll_mode != SCROLL_MODE_SHOW_NEVER;
 				if ((h_scroll_enabled && swap_axes) || v_scroll_hidden) {
 					h_scroll->scroll(h_scroll->get_page() / ScrollBar::PAGE_DIVISOR * mb->get_factor());
 					scroll_value_modified = true;
@@ -222,11 +226,9 @@ void ScrollContainer::gui_input(const Ref<InputEvent> &p_gui_input) {
 					v_scroll->scroll(v_scroll->get_page() / ScrollBar::PAGE_DIVISOR * mb->get_factor());
 					scroll_value_modified = true;
 				}
-			}
-
-			bool h_scroll_hidden = !h_scroll->is_visible() && horizontal_scroll_mode != SCROLL_MODE_SHOW_NEVER;
-			if (mb->get_button_index() == MouseButton::WHEEL_LEFT) {
+			} else if (btn == MouseButton::WHEEL_LEFT) {
 				// By default, the horizontal orientation takes precedence. This is an exception.
+				bool h_scroll_hidden = !h_scroll->is_visible() && horizontal_scroll_mode != SCROLL_MODE_SHOW_NEVER;
 				if ((v_scroll_enabled && swap_axes) || h_scroll_hidden) {
 					v_scroll->scroll(-v_scroll->get_page() / ScrollBar::PAGE_DIVISOR * mb->get_factor());
 					scroll_value_modified = true;
@@ -234,8 +236,8 @@ void ScrollContainer::gui_input(const Ref<InputEvent> &p_gui_input) {
 					h_scroll->scroll(-h_scroll->get_page() / ScrollBar::PAGE_DIVISOR * mb->get_factor());
 					scroll_value_modified = true;
 				}
-			}
-			if (mb->get_button_index() == MouseButton::WHEEL_RIGHT) {
+			} else if (btn == MouseButton::WHEEL_RIGHT) {
+				bool h_scroll_hidden = !h_scroll->is_visible() && horizontal_scroll_mode != SCROLL_MODE_SHOW_NEVER;
 				if ((v_scroll_enabled && swap_axes) || h_scroll_hidden) {
 					v_scroll->scroll(v_scroll->get_page() / ScrollBar::PAGE_DIVISOR * mb->get_factor());
 					scroll_value_modified = true;
@@ -598,17 +600,18 @@ void ScrollContainer::_notification(int p_what) {
 			RID ae = get_accessibility_element();
 			ERR_FAIL_COND(ae.is_null());
 
+			AccessibilityServer *as = AccessibilityServer::get_singleton();
 			if (is_accessibility_region()) {
-				AccessibilityServer::get_singleton()->update_set_role(ae, AccessibilityServerEnums::AccessibilityRole::ROLE_REGION);
+				as->update_set_role(ae, AccessibilityServerEnums::AccessibilityRole::ROLE_REGION);
 			} else {
-				AccessibilityServer::get_singleton()->update_set_role(ae, AccessibilityServerEnums::AccessibilityRole::ROLE_SCROLL_VIEW);
+				as->update_set_role(ae, AccessibilityServerEnums::AccessibilityRole::ROLE_SCROLL_VIEW);
 			}
 
-			AccessibilityServer::get_singleton()->update_add_action(ae, AccessibilityServerEnums::AccessibilityAction::ACTION_SCROLL_DOWN, callable_mp(this, &ScrollContainer::_accessibility_action_scroll_down));
-			AccessibilityServer::get_singleton()->update_add_action(ae, AccessibilityServerEnums::AccessibilityAction::ACTION_SCROLL_LEFT, callable_mp(this, &ScrollContainer::_accessibility_action_scroll_left));
-			AccessibilityServer::get_singleton()->update_add_action(ae, AccessibilityServerEnums::AccessibilityAction::ACTION_SCROLL_RIGHT, callable_mp(this, &ScrollContainer::_accessibility_action_scroll_right));
-			AccessibilityServer::get_singleton()->update_add_action(ae, AccessibilityServerEnums::AccessibilityAction::ACTION_SCROLL_UP, callable_mp(this, &ScrollContainer::_accessibility_action_scroll_up));
-			AccessibilityServer::get_singleton()->update_add_action(ae, AccessibilityServerEnums::AccessibilityAction::ACTION_SET_SCROLL_OFFSET, callable_mp(this, &ScrollContainer::_accessibility_action_scroll_set));
+			as->update_add_action(ae, AccessibilityServerEnums::AccessibilityAction::ACTION_SCROLL_DOWN, callable_mp(this, &ScrollContainer::_accessibility_action_scroll_down));
+			as->update_add_action(ae, AccessibilityServerEnums::AccessibilityAction::ACTION_SCROLL_LEFT, callable_mp(this, &ScrollContainer::_accessibility_action_scroll_left));
+			as->update_add_action(ae, AccessibilityServerEnums::AccessibilityAction::ACTION_SCROLL_RIGHT, callable_mp(this, &ScrollContainer::_accessibility_action_scroll_right));
+			as->update_add_action(ae, AccessibilityServerEnums::AccessibilityAction::ACTION_SCROLL_UP, callable_mp(this, &ScrollContainer::_accessibility_action_scroll_up));
+			as->update_add_action(ae, AccessibilityServerEnums::AccessibilityAction::ACTION_SET_SCROLL_OFFSET, callable_mp(this, &ScrollContainer::_accessibility_action_scroll_set));
 		} break;
 
 		case NOTIFICATION_THEME_CHANGED: {
@@ -658,35 +661,40 @@ void ScrollContainer::_notification(int p_what) {
 		} break;
 
 		case NOTIFICATION_INTERNAL_PROCESS: {
-			if (scroll_on_drag_hover && get_viewport()->gui_is_dragging()) {
-				Point2 mouse_position = get_viewport()->get_mouse_position() - get_global_position();
-				Transform2D xform = get_transform();
-				if (Rect2(Point2(), xform.get_scale() * get_size()).grow(scroll_border).has_point(mouse_position)) {
-					Point2 point;
+			const double delta = get_process_delta_time();
+			if (scroll_on_drag_hover) {
+				Viewport *vp = get_viewport();
+				if (vp->gui_is_dragging()) {
+					Point2 mouse_position = vp->get_mouse_position() - get_global_position();
+					Transform2D xform = get_transform();
+					const Size2 cur_size = get_size();
+					if (Rect2(Point2(), xform.get_scale() * cur_size).grow(scroll_border).has_point(mouse_position)) {
+						Point2 point;
 
-					if ((Math::abs(mouse_position.x) < Math::abs(mouse_position.x - get_size().width)) && (Math::abs(mouse_position.x) < scroll_border)) {
-						point.x = mouse_position.x - scroll_border;
-					} else if (Math::abs(mouse_position.x - get_size().width) < scroll_border) {
-						point.x = mouse_position.x - (get_size().width - scroll_border);
+						if ((Math::abs(mouse_position.x) < Math::abs(mouse_position.x - cur_size.width)) && (Math::abs(mouse_position.x) < scroll_border)) {
+							point.x = mouse_position.x - scroll_border;
+						} else if (Math::abs(mouse_position.x - cur_size.width) < scroll_border) {
+							point.x = mouse_position.x - (cur_size.width - scroll_border);
+						}
+
+						if ((Math::abs(mouse_position.y) < Math::abs(mouse_position.y - cur_size.height)) && (Math::abs(mouse_position.y) < scroll_border)) {
+							point.y = mouse_position.y - scroll_border;
+						} else if (Math::abs(mouse_position.y - cur_size.height) < scroll_border) {
+							point.y = mouse_position.y - (cur_size.height - scroll_border);
+						}
+
+						point *= scroll_speed * delta;
+						point += Point2(get_h_scroll(), get_v_scroll());
+						h_scroll->set_value(point.x);
+						v_scroll->set_value(point.y);
 					}
-
-					if ((Math::abs(mouse_position.y) < Math::abs(mouse_position.y - get_size().height)) && (Math::abs(mouse_position.y) < scroll_border)) {
-						point.y = mouse_position.y - scroll_border;
-					} else if (Math::abs(mouse_position.y - get_size().height) < scroll_border) {
-						point.y = mouse_position.y - (get_size().height - scroll_border);
-					}
-
-					point *= scroll_speed * get_process_delta_time();
-					point += Point2(get_h_scroll(), get_v_scroll());
-					h_scroll->set_value(point.x);
-					v_scroll->set_value(point.y);
 				}
 			}
 
 			if (drag_touching) {
 				if (drag_touching_deaccel) {
 					Vector2 pos = Vector2(h_scroll->get_value(), v_scroll->get_value());
-					pos += drag_speed * get_process_delta_time();
+					pos += drag_speed * delta;
 
 					bool turnoff_h = false;
 					bool turnoff_v = false;
@@ -695,8 +703,9 @@ void ScrollContainer::_notification(int p_what) {
 						pos.x = 0;
 						turnoff_h = true;
 					}
-					if (pos.x > (h_scroll->get_max() - h_scroll->get_page())) {
-						pos.x = h_scroll->get_max() - h_scroll->get_page();
+					const double h_max_scroll = h_scroll->get_max() - h_scroll->get_page();
+					if (pos.x > h_max_scroll) {
+						pos.x = h_max_scroll;
 						turnoff_h = true;
 					}
 
@@ -704,8 +713,9 @@ void ScrollContainer::_notification(int p_what) {
 						pos.y = 0;
 						turnoff_v = true;
 					}
-					if (pos.y > (v_scroll->get_max() - v_scroll->get_page())) {
-						pos.y = v_scroll->get_max() - v_scroll->get_page();
+					const double v_max_scroll = v_scroll->get_max() - v_scroll->get_page();
+					if (pos.y > v_max_scroll) {
+						pos.y = v_max_scroll;
 						turnoff_v = true;
 					}
 
@@ -716,9 +726,10 @@ void ScrollContainer::_notification(int p_what) {
 						v_scroll->scroll_to(pos.y);
 					}
 
+					const double deaccel = 1000 * delta;
 					float sgn_x = drag_speed.x < 0 ? -1 : 1;
 					float val_x = Math::abs(drag_speed.x);
-					val_x -= 1000 * get_process_delta_time();
+					val_x -= deaccel;
 
 					if (val_x < 0) {
 						turnoff_h = true;
@@ -726,7 +737,7 @@ void ScrollContainer::_notification(int p_what) {
 
 					float sgn_y = drag_speed.y < 0 ? -1 : 1;
 					float val_y = Math::abs(drag_speed.y);
-					val_y -= 1000 * get_process_delta_time();
+					val_y -= deaccel;
 
 					if (val_y < 0) {
 						turnoff_v = true;
@@ -742,10 +753,10 @@ void ScrollContainer::_notification(int p_what) {
 					if (time_since_motion == 0 || time_since_motion > 0.1) {
 						Vector2 diff = drag_accum - last_drag_accum;
 						last_drag_accum = drag_accum;
-						drag_speed = diff / get_process_delta_time();
+						drag_speed = diff / delta;
 					}
 
-					time_since_motion += get_process_delta_time();
+					time_since_motion += delta;
 				}
 			}
 		} break;
@@ -1119,7 +1130,8 @@ bool ScrollContainer::get_draw_focus_border() {
 }
 
 bool ScrollContainer::child_has_focus() {
-	const Control *focus_owner = get_viewport() ? get_viewport()->gui_get_focus_owner() : nullptr;
+	Viewport *vp = get_viewport();
+	const Control *focus_owner = vp ? vp->gui_get_focus_owner() : nullptr;
 	return focus_owner && focus_owner->has_focus(true) && is_ancestor_of(focus_owner);
 }
 

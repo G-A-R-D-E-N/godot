@@ -33,6 +33,7 @@
 #include "core/config/engine.h"
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
+#include "core/string/string_builder.h"
 #include "scene/main/viewport.h"
 #include "servers/display/accessibility_server.h"
 
@@ -133,26 +134,33 @@ void AnimatedSprite2D::_validate_property(PropertyInfo &p_property) const {
 
 		bool current_found = false;
 		bool is_first_element = true;
+		StringBuilder hint_sb;
+		if (!p_property.hint_string.is_empty()) {
+			hint_sb.append(p_property.hint_string);
+		}
 
 		for (const StringName &E : names) {
 			if (!is_first_element) {
-				p_property.hint_string += ",";
+				hint_sb.append(",");
 			} else {
 				is_first_element = false;
 			}
 
-			p_property.hint_string += String(E);
+			hint_sb.append(String(E));
 			if (animation == E) {
 				current_found = true;
 			}
 		}
 
+		String built_hint = hint_sb.as_string();
 		if (!current_found) {
-			if (p_property.hint_string.is_empty()) {
+			if (built_hint.is_empty()) {
 				p_property.hint_string = String(animation);
 			} else {
-				p_property.hint_string = String(animation) + "," + p_property.hint_string;
+				p_property.hint_string = String(animation) + "," + built_hint;
 			}
+		} else {
+			p_property.hint_string = built_hint;
 		}
 		return;
 	}
@@ -164,8 +172,9 @@ void AnimatedSprite2D::_validate_property(PropertyInfo &p_property) const {
 		}
 
 		p_property.hint = PROPERTY_HINT_RANGE;
-		if (frames->has_animation(animation) && frames->get_frame_count(animation) > 0) {
-			p_property.hint_string = "0," + itos(frames->get_frame_count(animation) - 1) + ",1";
+		const int fc = frames->has_animation(animation) ? frames->get_frame_count(animation) : 0;
+		if (fc > 0) {
+			p_property.hint_string = "0," + itos(fc - 1) + ",1";
 		} else {
 			// Avoid an error, `hint_string` is required for `PROPERTY_HINT_RANGE`.
 			p_property.hint_string = "0,0,1";
@@ -182,9 +191,10 @@ void AnimatedSprite2D::_notification(int p_what) {
 
 			Rect2 dst_rect = _get_rect();
 
-			AccessibilityServer::get_singleton()->update_set_role(ae, AccessibilityServerEnums::AccessibilityRole::ROLE_IMAGE);
-			AccessibilityServer::get_singleton()->update_set_transform(ae, get_transform());
-			AccessibilityServer::get_singleton()->update_set_bounds(ae, dst_rect);
+			AccessibilityServer *as = AccessibilityServer::get_singleton();
+			as->update_set_role(ae, AccessibilityServerEnums::AccessibilityRole::ROLE_IMAGE);
+			as->update_set_transform(ae, get_transform());
+			as->update_set_bounds(ae, dst_rect);
 		} break;
 
 		case NOTIFICATION_READY: {
@@ -302,7 +312,8 @@ void AnimatedSprite2D::_notification(int p_what) {
 				ofs -= s / 2;
 			}
 
-			if (get_viewport() && get_viewport()->is_snap_2d_transforms_to_pixel_enabled()) {
+			Viewport *vp = get_viewport();
+			if (vp && vp->is_snap_2d_transforms_to_pixel_enabled()) {
 				ofs = (ofs + Point2(0.5, 0.5)).floor();
 			}
 
@@ -315,7 +326,7 @@ void AnimatedSprite2D::_notification(int p_what) {
 				dst_rect.size.y = -dst_rect.size.y;
 			}
 
-			texture->draw_rect_region(ci, dst_rect, Rect2(Vector2(), texture->get_size()), Color(1, 1, 1), false);
+			texture->draw_rect_region(ci, dst_rect, Rect2(Vector2(), s), Color(1, 1, 1), false);
 		} break;
 	}
 }
@@ -500,18 +511,19 @@ void AnimatedSprite2D::play(const StringName &p_name, float p_custom_scale, bool
 	}
 
 	ERR_FAIL_COND_MSG(frames.is_null(), vformat("There is no animation with name '%s'.", name));
-	ERR_FAIL_COND_MSG(!frames->get_animation_names().has(name), vformat("There is no animation with name '%s'.", name));
+	ERR_FAIL_COND_MSG(!frames->has_animation(name), vformat("There is no animation with name '%s'.", name));
 
-	if (frames->get_frame_count(name) == 0) {
+	const int fc = frames->get_frame_count(name);
+	if (fc == 0) {
 		return;
 	}
 
 	playing = true;
 	custom_speed_scale = p_custom_scale;
 
+	const int end_frame = MAX(0, fc - 1);
 	if (name != animation) {
 		animation = name;
-		int end_frame = MAX(0, frames->get_frame_count(animation) - 1);
 
 		if (p_from_end) {
 			set_frame_and_progress(end_frame, 1.0);
@@ -520,7 +532,6 @@ void AnimatedSprite2D::play(const StringName &p_name, float p_custom_scale, bool
 		}
 		emit_signal(SceneStringName(animation_changed));
 	} else {
-		int end_frame = MAX(0, frames->get_frame_count(animation) - 1);
 		bool is_backward = std::signbit(speed_scale * custom_speed_scale);
 
 		if (p_from_end && is_backward && frame == 0 && frame_progress <= 0.0) {
@@ -583,17 +594,18 @@ void AnimatedSprite2D::set_animation(const StringName &p_name) {
 		ERR_FAIL_MSG(vformat("There is no animation with name '%s'.", p_name));
 	}
 
-	if (animation == StringName() || frames->get_frame_count(animation) == 0) {
+	const int fc = animation != StringName() ? frames->get_frame_count(animation) : 0;
+	if (animation == StringName() || fc == 0) {
 		stop();
 		return;
-	} else if (!frames->get_animation_names().has(animation)) {
+	} else if (!frames->has_animation(animation)) {
 		animation = StringName();
 		stop();
 		ERR_FAIL_MSG(vformat("There is no animation with name '%s'.", p_name));
 	}
 
 	if (std::signbit(get_playing_speed())) {
-		set_frame_and_progress(frames->get_frame_count(animation) - 1, 1.0);
+		set_frame_and_progress(fc - 1, 1.0);
 	} else {
 		set_frame_and_progress(0, 0.0);
 	}

@@ -68,7 +68,7 @@ void main() {
 	ivec2 center = base + ivec2(shift);
 
 	ivec2 rel = ivec2(32767);
-	float d = 1e20;
+	float d2 = 1e38;
 	int found = 0;
 	int solid_found = 0;
 	for (int i = 0; i < s; i++) {
@@ -79,9 +79,10 @@ void main() {
 			}
 			bool solid = texelFetch(src_pixels, src_pos, 0).r > 0.5;
 			if (solid) {
-				float dist = length(vec2(src_pos - center));
-				if (dist < d) {
-					d = dist;
+				vec2 delta = vec2(src_pos - center);
+				float dist2 = dot(delta, delta);
+				if (dist2 < d2) {
+					d2 = dist2;
 					rel = src_pos;
 				}
 				solid_found++;
@@ -126,7 +127,8 @@ void main() {
 				ivec2(0, +1),
 				ivec2(+1, +1));
 
-		float dist = length(vec2(rel - center));
+		vec2 rel_delta = vec2(rel - center);
+		float dist2 = dot(rel_delta, rel_delta);
 		for (int i = 0; i < ofs_table_size; i++) {
 			ivec2 src_pos = pos + ofs_table[i] * stride;
 			if (any(lessThan(src_pos, ivec2(0))) || any(greaterThanEqual(src_pos, size))) {
@@ -139,12 +141,13 @@ void main() {
 			}
 
 			if (src_solid != solid) {
-				src_rel = ivec2(src_pos << shift); //point to itself if of different type
+				src_rel = ivec2(src_pos << shift);
 			}
 
-			float src_dist = length(vec2(src_rel - center));
-			if (src_dist < dist) {
-				dist = src_dist;
+			vec2 src_delta = vec2(src_rel - center);
+			float src_dist2 = dot(src_delta, src_delta);
+			if (src_dist2 < dist2) {
+				dist2 = src_dist2;
 				rel = src_rel;
 			}
 		}
@@ -173,7 +176,7 @@ void main() {
 		d = -d;
 	}
 
-	d /= SDF_MAX_LENGTH;
+	d *= (1.0 / SDF_MAX_LENGTH);
 	d = clamp(d, -1.0, 1.0);
 	distance_field = float_to_vec4(d*0.5+0.5);
 
@@ -197,7 +200,7 @@ void main() {
 	if (solid) {
 		d = -d;
 	}
-	d /= SDF_MAX_LENGTH;
+	d *= (1.0 / SDF_MAX_LENGTH);
 	d = clamp(d, -1.0, 1.0);
 	distance_field = float_to_vec4(d*0.5+0.5);
 

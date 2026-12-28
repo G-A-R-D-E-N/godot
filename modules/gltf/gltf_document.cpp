@@ -534,56 +534,59 @@ Error GLTFDocument::_parse_scenes(Ref<GLTFState> p_state) {
 }
 
 Error GLTFDocument::_parse_nodes(Ref<GLTFState> p_state) {
-	if (!p_state->json.has("nodes")) {
+	const Dictionary &json = p_state->json;
+	const Variant *nodes_v = json.getptr("nodes");
+	if (!nodes_v) {
 		return OK; // No nodes to parse.
 	}
-	const Array &nodes = p_state->json["nodes"];
+	const Array nodes = *nodes_v;
 	for (int i = 0; i < nodes.size(); i++) {
 		Ref<GLTFNode> node;
 		node.instantiate();
-		const Dictionary &n = nodes[i];
+		const Dictionary n = nodes[i];
 
-		if (n.has("name")) {
-			node->set_original_name(n["name"]);
-			node->set_name(n["name"]);
+		if (const Variant *name_v = n.getptr("name")) {
+			const String node_name = *name_v;
+			node->set_original_name(node_name);
+			node->set_name(node_name);
 		}
-		if (n.has("camera")) {
-			node->camera = n["camera"];
+		if (const Variant *cam_v = n.getptr("camera")) {
+			node->camera = *cam_v;
 		}
-		if (n.has("mesh")) {
-			node->mesh = n["mesh"];
+		if (const Variant *mesh_v = n.getptr("mesh")) {
+			node->mesh = *mesh_v;
 		}
-		if (n.has("skin")) {
-			node->skin = n["skin"];
+		if (const Variant *skin_v = n.getptr("skin")) {
+			node->skin = *skin_v;
 		}
-		if (n.has("matrix")) {
-			node->transform = _arr_to_xform(n["matrix"]);
+		if (const Variant *mat_v = n.getptr("matrix")) {
+			node->transform = _arr_to_xform(*mat_v);
 		} else {
-			if (n.has("translation")) {
-				node->set_position(_arr_to_vec3(n["translation"]));
+			if (const Variant *t_v = n.getptr("translation")) {
+				node->set_position(_arr_to_vec3(*t_v));
 			}
-			if (n.has("rotation")) {
-				node->set_rotation(_arr_to_quaternion(n["rotation"]));
+			if (const Variant *r_v = n.getptr("rotation")) {
+				node->set_rotation(_arr_to_quaternion(*r_v));
 			}
-			if (n.has("scale")) {
-				node->set_scale(_arr_to_vec3(n["scale"]));
+			if (const Variant *s_v = n.getptr("scale")) {
+				node->set_scale(_arr_to_vec3(*s_v));
 			}
 		}
 		node->set_additional_data("GODOT_rest_transform", node->transform);
 
-		if (n.has("extensions")) {
-			Dictionary extensions = n["extensions"];
-			if (extensions.has("KHR_lights_punctual")) {
-				Dictionary lights_punctual = extensions["KHR_lights_punctual"];
-				if (lights_punctual.has("light")) {
-					GLTFLightIndex light = lights_punctual["light"];
+		if (const Variant *ext_v = n.getptr("extensions")) {
+			const Dictionary extensions = *ext_v;
+			if (const Variant *lp_v = extensions.getptr("KHR_lights_punctual")) {
+				const Dictionary lights_punctual = *lp_v;
+				if (const Variant *light_v = lights_punctual.getptr("light")) {
+					GLTFLightIndex light = *light_v;
 					node->light = light;
 				}
 			}
-			if (extensions.has("KHR_node_visibility")) {
-				Dictionary khr_node_visibility = extensions["KHR_node_visibility"];
-				if (khr_node_visibility.has("visible")) {
-					node->visible = khr_node_visibility["visible"];
+			if (const Variant *nv_v = extensions.getptr("KHR_node_visibility")) {
+				const Dictionary khr_node_visibility = *nv_v;
+				if (const Variant *vis_v = khr_node_visibility.getptr("visible")) {
+					node->visible = *vis_v;
 				}
 			}
 			for (Ref<GLTFDocumentExtension> ext : document_extensions) {
@@ -593,14 +596,21 @@ Error GLTFDocument::_parse_nodes(Ref<GLTFState> p_state) {
 			}
 		}
 
-		if (n.has("extras")) {
-			_attach_extras_to_meta(n["extras"], node);
+		if (const Variant *ex_v = n.getptr("extras")) {
+			_attach_extras_to_meta(*ex_v, node);
 		}
 
-		if (n.has("children")) {
-			const Array &children = n["children"];
-			for (int j = 0; j < children.size(); j++) {
-				node->children.push_back(children[j]);
+		if (const Variant *ch_v = n.getptr("children")) {
+			const Array children = *ch_v;
+			const int child_count = children.size();
+			if (child_count > 0) {
+				const int64_t prev_size = node->children.size();
+				const Error resize_err = node->children.resize_uninitialized(prev_size + child_count);
+				ERR_FAIL_COND_V(resize_err != OK, resize_err);
+				GLTFNodeIndex *children_w = node->children.ptrw();
+				for (int j = 0; j < child_count; j++) {
+					children_w[prev_size + j] = children[j];
+				}
 			}
 		}
 
@@ -1400,30 +1410,37 @@ Error GLTFDocument::_serialize_meshes(Ref<GLTFState> p_state) {
 }
 
 Error GLTFDocument::_parse_meshes(Ref<GLTFState> p_state) {
-	if (!p_state->json.has("meshes")) {
+	const Dictionary &json = p_state->json;
+	const Variant *meshes_v = json.getptr("meshes");
+	if (!meshes_v) {
 		return OK;
 	}
 
-	Array meshes = p_state->json["meshes"];
+	const Array meshes = *meshes_v;
 	for (GLTFMeshIndex i = 0; i < meshes.size(); i++) {
 		print_verbose("glTF: Parsing mesh: " + itos(i));
-		Dictionary mesh_dict = meshes[i];
+		const Dictionary mesh_dict = meshes[i];
 
 		Ref<GLTFMesh> mesh;
 		mesh.instantiate();
 		bool has_vertex_color = false;
 
-		ERR_FAIL_COND_V(!mesh_dict.has("primitives"), ERR_PARSE_ERROR);
+		const Variant *primitives_v = mesh_dict.getptr("primitives");
+		ERR_FAIL_NULL_V(primitives_v, ERR_PARSE_ERROR);
 
-		Array primitives = mesh_dict["primitives"];
-		const Dictionary &extras = mesh_dict.has("extras") ? (Dictionary)mesh_dict["extras"] : Dictionary();
+		const Array primitives = *primitives_v;
+		const Variant *extras_v = mesh_dict.getptr("extras");
+		const Dictionary extras = extras_v ? Dictionary(*extras_v) : Dictionary();
 		_attach_extras_to_meta(extras, mesh);
 		Ref<ImporterMesh> import_mesh;
 		import_mesh.instantiate();
 		String mesh_name = "mesh";
-		if (mesh_dict.has("name") && !String(mesh_dict["name"]).is_empty()) {
-			mesh_name = mesh_dict["name"];
-			mesh->set_original_name(mesh_name);
+		if (const Variant *name_v = mesh_dict.getptr("name")) {
+			const String parsed_name = *name_v;
+			if (!parsed_name.is_empty()) {
+				mesh_name = parsed_name;
+				mesh->set_original_name(mesh_name);
+			}
 		}
 		import_mesh->set_name(_gen_unique_name(p_state, vformat("%s_%s", p_state->scene_name, mesh_name)));
 		mesh->set_name(import_mesh->get_name());
@@ -1431,11 +1448,13 @@ Error GLTFDocument::_parse_meshes(Ref<GLTFState> p_state) {
 
 		for (int j = 0; j < primitives.size(); j++) {
 			uint64_t flags = RSE::ARRAY_FLAG_COMPRESS_ATTRIBUTES;
-			Dictionary mesh_prim = primitives[j];
+			const Dictionary mesh_prim = primitives[j];
 
-			ERR_FAIL_COND_V(!mesh_prim.has("attributes"), ERR_PARSE_ERROR);
-			const Dictionary a = mesh_prim["attributes"];
-			has_vertex_color = a.has("COLOR_0");
+			const Variant *attr_v = mesh_prim.getptr("attributes");
+			ERR_FAIL_NULL_V(attr_v, ERR_PARSE_ERROR);
+			const Dictionary a = *attr_v;
+			const Variant *color0_v = a.getptr("COLOR_0");
+			has_vertex_color = color0_v != nullptr;
 
 			// Read the material.
 			Ref<Material> mat;
@@ -1443,20 +1462,21 @@ Error GLTFDocument::_parse_meshes(Ref<GLTFState> p_state) {
 			String mat_primary_texture_coord = "TEXCOORD_0";
 			String mat_secondary_texture_coord = "TEXCOORD_1";
 			if (!p_state->discard_meshes_and_materials) {
-				if (mesh_prim.has("material")) {
-					const int material = mesh_prim["material"];
+				if (const Variant *mat_v = mesh_prim.getptr("material")) {
+					const int material = *mat_v;
 					ERR_FAIL_INDEX_V(material, p_state->materials.size(), ERR_FILE_CORRUPT);
 					Ref<Material> mat3d = p_state->materials[material];
 					ERR_FAIL_COND_V(mat3d.is_null(), ERR_FILE_CORRUPT);
 					// Remap the glTF file's UV texture coordinates to Godot's UV and UV2 as best as possible.
+					const bool has_secondary_tc = mat3d->has_meta("_gltf_secondary_texture_coord");
 					if (mat3d->has_meta("_gltf_primary_texture_coord")) {
 						const int tex_coord = mat3d->get_meta("_gltf_primary_texture_coord");
 						mat_primary_texture_coord = "TEXCOORD_" + itos(tex_coord);
-						if (tex_coord != 0 && !mat3d->has_meta("_gltf_secondary_texture_coord")) {
+						if (tex_coord != 0 && !has_secondary_tc) {
 							mat_secondary_texture_coord = "TEXCOORD_0";
 						}
 					}
-					if (mat3d->has_meta("_gltf_secondary_texture_coord")) {
+					if (has_secondary_tc) {
 						const int tex_coord = mat3d->get_meta("_gltf_secondary_texture_coord");
 						mat_secondary_texture_coord = "TEXCOORD_" + itos(tex_coord);
 					}
@@ -1485,8 +1505,8 @@ Error GLTFDocument::_parse_meshes(Ref<GLTFState> p_state) {
 			array.resize(Mesh::ARRAY_MAX);
 
 			Mesh::PrimitiveType primitive = Mesh::PRIMITIVE_TRIANGLES;
-			if (mesh_prim.has("mode")) {
-				const int mode = mesh_prim["mode"];
+			if (const Variant *mode_v = mesh_prim.getptr("mode")) {
+				const int mode = *mode_v;
 				ERR_FAIL_INDEX_V(mode, 7, ERR_FILE_CORRUPT);
 				// Convert mesh.primitive.mode to Godot Mesh enum. See:
 				// https://www.khronos.org/registry/glTF/specs/2.0/glTF-2.0.html#_mesh_primitive_mode
@@ -1505,9 +1525,10 @@ Error GLTFDocument::_parse_meshes(Ref<GLTFState> p_state) {
 			}
 
 			int32_t orig_vertex_num = 0;
-			ERR_FAIL_COND_V(!a.has("POSITION"), ERR_PARSE_ERROR);
-			if (a.has("POSITION")) {
-				PackedVector3Array vertices = _decode_accessor_as_vec3(p_state, a["POSITION"]);
+			const Variant *pos_v = a.getptr("POSITION");
+			ERR_FAIL_NULL_V(pos_v, ERR_PARSE_ERROR);
+			{
+				PackedVector3Array vertices = _decode_accessor_as_vec3(p_state, *pos_v);
 				array[Mesh::ARRAY_VERTEX] = vertices;
 				orig_vertex_num = vertices.size();
 			}
@@ -1517,8 +1538,8 @@ Error GLTFDocument::_parse_meshes(Ref<GLTFState> p_state) {
 			Vector<int> indices_mapping;
 			Vector<int> indices_rev_mapping;
 			Vector<int> indices_vec4_mapping;
-			if (mesh_prim.has("indices")) {
-				indices = _decode_accessor_as_int32s(p_state, mesh_prim["indices"]);
+			if (const Variant *indices_v = mesh_prim.getptr("indices")) {
+				indices = _decode_accessor_as_int32s(p_state, *indices_v);
 				const int index_count = indices.size();
 
 				if (primitive == Mesh::PRIMITIVE_TRIANGLES) {
@@ -1556,23 +1577,25 @@ Error GLTFDocument::_parse_meshes(Ref<GLTFState> p_state) {
 			}
 			ERR_FAIL_COND_V(vertex_num <= 0, ERR_INVALID_DECLARATION);
 
-			if (a.has("POSITION")) {
-				PackedVector3Array vertices = _decode_accessor_as_vec3(p_state, a["POSITION"], indices_mapping);
+			{
+				PackedVector3Array vertices = _decode_accessor_as_vec3(p_state, *pos_v, indices_mapping);
 				array[Mesh::ARRAY_VERTEX] = vertices;
 			}
-			if (a.has("NORMAL")) {
-				array[Mesh::ARRAY_NORMAL] = _decode_accessor_as_vec3(p_state, a["NORMAL"], indices_mapping);
+			const Variant *norm_v = a.getptr("NORMAL");
+			if (norm_v) {
+				array[Mesh::ARRAY_NORMAL] = _decode_accessor_as_vec3(p_state, *norm_v, indices_mapping);
 			}
-			if (a.has("TANGENT")) {
-				array[Mesh::ARRAY_TANGENT] = _decode_accessor_as_float32s(p_state, a["TANGENT"], indices_vec4_mapping);
+			const Variant *tan_v = a.getptr("TANGENT");
+			if (tan_v) {
+				array[Mesh::ARRAY_TANGENT] = _decode_accessor_as_float32s(p_state, *tan_v, indices_vec4_mapping);
 			}
 			// Usually mat_primary_texture_coord is "TEXCOORD_0", but in some edge cases it might be different.
-			if (a.has(mat_primary_texture_coord)) {
-				array[Mesh::ARRAY_TEX_UV] = _decode_accessor_as_vec2(p_state, a[mat_primary_texture_coord], indices_mapping);
+			if (const Variant *uv_v = a.getptr(mat_primary_texture_coord)) {
+				array[Mesh::ARRAY_TEX_UV] = _decode_accessor_as_vec2(p_state, *uv_v, indices_mapping);
 			}
 			// Usually mat_secondary_texture_coord is "TEXCOORD_1", but in some edge cases it might be different.
-			if (a.has(mat_secondary_texture_coord)) {
-				array[Mesh::ARRAY_TEX_UV2] = _decode_accessor_as_vec2(p_state, a[mat_secondary_texture_coord], indices_mapping);
+			if (const Variant *uv2_v = a.getptr(mat_secondary_texture_coord)) {
+				array[Mesh::ARRAY_TEX_UV2] = _decode_accessor_as_vec2(p_state, *uv2_v, indices_mapping);
 			}
 			for (int custom_i = 0; custom_i < 4; custom_i++) {
 				Vector<float> cur_custom;
@@ -1580,15 +1603,18 @@ Error GLTFDocument::_parse_meshes(Ref<GLTFState> p_state) {
 
 				// Attempt to read from "_CUSTOM" attributes first.
 				String gltf_custom_key = vformat("_CUSTOM%d", custom_i);
-				if (a.has(gltf_custom_key)) {
+				if (const Variant *custom_v = a.getptr(gltf_custom_key)) {
 					num_channels = 4;
-					Vector<Vector4> custom_vector4 = _decode_accessor_as_vec4(p_state, a[gltf_custom_key], indices_mapping);
+					Vector<Vector4> custom_vector4 = _decode_accessor_as_vec4(p_state, *custom_v, indices_mapping);
 					cur_custom.resize_initialized(vertex_num * 4);
-					for (int32_t uv_i = 0; uv_i < custom_vector4.size() && uv_i < vertex_num; uv_i++) {
-						cur_custom.write[uv_i * 4 + 0] = custom_vector4[uv_i].x;
-						cur_custom.write[uv_i * 4 + 1] = custom_vector4[uv_i].y;
-						cur_custom.write[uv_i * 4 + 2] = custom_vector4[uv_i].z;
-						cur_custom.write[uv_i * 4 + 3] = custom_vector4[uv_i].w;
+					float *cur_custom_w = cur_custom.ptrw();
+					const Vector4 *custom_r = custom_vector4.ptr();
+					const int32_t custom_count = MIN(int32_t(custom_vector4.size()), vertex_num);
+					for (int32_t uv_i = 0; uv_i < custom_count; uv_i++) {
+						cur_custom_w[uv_i * 4 + 0] = custom_r[uv_i].x;
+						cur_custom_w[uv_i * 4 + 1] = custom_r[uv_i].y;
+						cur_custom_w[uv_i * 4 + 2] = custom_r[uv_i].z;
+						cur_custom_w[uv_i * 4 + 3] = custom_r[uv_i].w;
 					}
 				} else {
 					// Attempt to read from UVs 3 to 10 as an alternative source for custom data.
@@ -1598,13 +1624,13 @@ Error GLTFDocument::_parse_meshes(Ref<GLTFState> p_state) {
 					Vector<Vector2> texcoord_second;
 					int texcoord_i = 2 + 2 * custom_i;
 					String gltf_texcoord_key = vformat("TEXCOORD_%d", texcoord_i);
-					if (a.has(gltf_texcoord_key)) {
-						texcoord_first = _decode_accessor_as_vec2(p_state, a[gltf_texcoord_key], indices_mapping);
+					if (const Variant *tc1_v = a.getptr(gltf_texcoord_key)) {
+						texcoord_first = _decode_accessor_as_vec2(p_state, *tc1_v, indices_mapping);
 						num_channels = 2;
 					}
 					gltf_texcoord_key = vformat("TEXCOORD_%d", texcoord_i + 1);
-					if (a.has(gltf_texcoord_key)) {
-						texcoord_second = _decode_accessor_as_vec2(p_state, a[gltf_texcoord_key], indices_mapping);
+					if (const Variant *tc2_v = a.getptr(gltf_texcoord_key)) {
+						texcoord_second = _decode_accessor_as_vec2(p_state, *tc2_v, indices_mapping);
 						num_channels = 4;
 					}
 					if (!num_channels) {
@@ -1612,14 +1638,19 @@ Error GLTFDocument::_parse_meshes(Ref<GLTFState> p_state) {
 					}
 					if (num_channels == 2 || num_channels == 4) {
 						cur_custom.resize_initialized(vertex_num * num_channels);
-						for (int32_t uv_i = 0; uv_i < texcoord_first.size() && uv_i < vertex_num; uv_i++) {
-							cur_custom.write[uv_i * num_channels + 0] = texcoord_first[uv_i].x;
-							cur_custom.write[uv_i * num_channels + 1] = texcoord_first[uv_i].y;
+						float *cur_custom_w = cur_custom.ptrw();
+						const Vector2 *tc1_r = texcoord_first.ptr();
+						const int32_t tc1_count = MIN(int32_t(texcoord_first.size()), vertex_num);
+						for (int32_t uv_i = 0; uv_i < tc1_count; uv_i++) {
+							cur_custom_w[uv_i * num_channels + 0] = tc1_r[uv_i].x;
+							cur_custom_w[uv_i * num_channels + 1] = tc1_r[uv_i].y;
 						}
 						if (num_channels == 4) {
-							for (int32_t uv_i = 0; uv_i < texcoord_second.size() && uv_i < vertex_num; uv_i++) {
-								cur_custom.write[uv_i * num_channels + 2] = texcoord_second[uv_i].x;
-								cur_custom.write[uv_i * num_channels + 3] = texcoord_second[uv_i].y;
+							const Vector2 *tc2_r = texcoord_second.ptr();
+							const int32_t tc2_count = MIN(int32_t(texcoord_second.size()), vertex_num);
+							for (int32_t uv_i = 0; uv_i < tc2_count; uv_i++) {
+								cur_custom_w[uv_i * num_channels + 2] = tc2_r[uv_i].x;
+								cur_custom_w[uv_i * num_channels + 3] = tc2_r[uv_i].y;
 							}
 						}
 					}
@@ -1635,37 +1666,44 @@ Error GLTFDocument::_parse_meshes(Ref<GLTFState> p_state) {
 				}
 			}
 			if (has_vertex_color) {
-				array[Mesh::ARRAY_COLOR] = _decode_accessor_as_color(p_state, a["COLOR_0"], indices_mapping);
+				array[Mesh::ARRAY_COLOR] = _decode_accessor_as_color(p_state, *color0_v, indices_mapping);
 			}
-			if (a.has("JOINTS_0") && !a.has("JOINTS_1")) {
-				PackedInt32Array joints_0 = _decode_accessor_as_int32s(p_state, a["JOINTS_0"], indices_vec4_mapping);
+			const Variant *joints0_v = a.getptr("JOINTS_0");
+			const Variant *joints1_v = a.getptr("JOINTS_1");
+			if (joints0_v && !joints1_v) {
+				PackedInt32Array joints_0 = _decode_accessor_as_int32s(p_state, *joints0_v, indices_vec4_mapping);
 				ERR_FAIL_COND_V(joints_0.size() != 4 * vertex_num, ERR_INVALID_DATA);
 				array[Mesh::ARRAY_BONES] = joints_0;
-			} else if (a.has("JOINTS_0") && a.has("JOINTS_1")) {
-				PackedInt32Array joints_0 = _decode_accessor_as_int32s(p_state, a["JOINTS_0"], indices_vec4_mapping);
-				PackedInt32Array joints_1 = _decode_accessor_as_int32s(p_state, a["JOINTS_1"], indices_vec4_mapping);
+			} else if (joints0_v && joints1_v) {
+				PackedInt32Array joints_0 = _decode_accessor_as_int32s(p_state, *joints0_v, indices_vec4_mapping);
+				PackedInt32Array joints_1 = _decode_accessor_as_int32s(p_state, *joints1_v, indices_vec4_mapping);
 				ERR_FAIL_COND_V(joints_0.size() != joints_1.size(), ERR_INVALID_DATA);
 				ERR_FAIL_COND_V(joints_0.size() != 4 * vertex_num, ERR_INVALID_DATA);
 				int32_t weight_8_count = JOINT_GROUP_SIZE * 2;
 				Vector<int> joints;
 				joints.resize(vertex_num * weight_8_count);
+				int *joints_w = joints.ptrw();
+				const int32_t *joints_0_r = joints_0.ptr();
+				const int32_t *joints_1_r = joints_1.ptr();
 				for (int32_t vertex_i = 0; vertex_i < vertex_num; vertex_i++) {
-					joints.write[vertex_i * weight_8_count + 0] = joints_0[vertex_i * JOINT_GROUP_SIZE + 0];
-					joints.write[vertex_i * weight_8_count + 1] = joints_0[vertex_i * JOINT_GROUP_SIZE + 1];
-					joints.write[vertex_i * weight_8_count + 2] = joints_0[vertex_i * JOINT_GROUP_SIZE + 2];
-					joints.write[vertex_i * weight_8_count + 3] = joints_0[vertex_i * JOINT_GROUP_SIZE + 3];
-					joints.write[vertex_i * weight_8_count + 4] = joints_1[vertex_i * JOINT_GROUP_SIZE + 0];
-					joints.write[vertex_i * weight_8_count + 5] = joints_1[vertex_i * JOINT_GROUP_SIZE + 1];
-					joints.write[vertex_i * weight_8_count + 6] = joints_1[vertex_i * JOINT_GROUP_SIZE + 2];
-					joints.write[vertex_i * weight_8_count + 7] = joints_1[vertex_i * JOINT_GROUP_SIZE + 3];
+					joints_w[vertex_i * weight_8_count + 0] = joints_0_r[vertex_i * JOINT_GROUP_SIZE + 0];
+					joints_w[vertex_i * weight_8_count + 1] = joints_0_r[vertex_i * JOINT_GROUP_SIZE + 1];
+					joints_w[vertex_i * weight_8_count + 2] = joints_0_r[vertex_i * JOINT_GROUP_SIZE + 2];
+					joints_w[vertex_i * weight_8_count + 3] = joints_0_r[vertex_i * JOINT_GROUP_SIZE + 3];
+					joints_w[vertex_i * weight_8_count + 4] = joints_1_r[vertex_i * JOINT_GROUP_SIZE + 0];
+					joints_w[vertex_i * weight_8_count + 5] = joints_1_r[vertex_i * JOINT_GROUP_SIZE + 1];
+					joints_w[vertex_i * weight_8_count + 6] = joints_1_r[vertex_i * JOINT_GROUP_SIZE + 2];
+					joints_w[vertex_i * weight_8_count + 7] = joints_1_r[vertex_i * JOINT_GROUP_SIZE + 3];
 				}
 				array[Mesh::ARRAY_BONES] = joints;
 			}
 			// glTF stores weights as a VEC4 array or multiple VEC4 arrays, but Godot's
 			// ArrayMesh uses a flat array of either 4 or 8 floats per vertex.
 			// Therefore, decode up to two glTF VEC4 arrays as float arrays.
-			if (a.has("WEIGHTS_0") && !a.has("WEIGHTS_1")) {
-				Vector<float> weights = _decode_accessor_as_float32s(p_state, a["WEIGHTS_0"], indices_vec4_mapping);
+			const Variant *weights0_v = a.getptr("WEIGHTS_0");
+			const Variant *weights1_v = weights0_v ? a.getptr("WEIGHTS_1") : nullptr;
+			if (weights0_v && !weights1_v) {
+				Vector<float> weights = _decode_accessor_as_float32s(p_state, *weights0_v, indices_vec4_mapping);
 				ERR_FAIL_COND_V(weights.size() != 4 * vertex_num, ERR_INVALID_DATA);
 				{ // glTF does not seem to normalize the weights for some reason.
 					int wc = weights.size();
@@ -1686,23 +1724,26 @@ Error GLTFDocument::_parse_meshes(Ref<GLTFState> p_state) {
 					}
 				}
 				array[Mesh::ARRAY_WEIGHTS] = weights;
-			} else if (a.has("WEIGHTS_0") && a.has("WEIGHTS_1")) {
-				Vector<float> weights_0 = _decode_accessor_as_float32s(p_state, a["WEIGHTS_0"], indices_vec4_mapping);
-				Vector<float> weights_1 = _decode_accessor_as_float32s(p_state, a["WEIGHTS_1"], indices_vec4_mapping);
+			} else if (weights0_v && weights1_v) {
+				Vector<float> weights_0 = _decode_accessor_as_float32s(p_state, *weights0_v, indices_vec4_mapping);
+				Vector<float> weights_1 = _decode_accessor_as_float32s(p_state, *weights1_v, indices_vec4_mapping);
 				Vector<float> weights;
 				ERR_FAIL_COND_V(weights_0.size() != weights_1.size(), ERR_INVALID_DATA);
 				ERR_FAIL_COND_V(weights_0.size() != 4 * vertex_num, ERR_INVALID_DATA);
 				int32_t weight_8_count = JOINT_GROUP_SIZE * 2;
 				weights.resize(vertex_num * weight_8_count);
+				float *weights_w = weights.ptrw();
+				const float *weights_0_r = weights_0.ptr();
+				const float *weights_1_r = weights_1.ptr();
 				for (int32_t vertex_i = 0; vertex_i < vertex_num; vertex_i++) {
-					weights.write[vertex_i * weight_8_count + 0] = weights_0[vertex_i * JOINT_GROUP_SIZE + 0];
-					weights.write[vertex_i * weight_8_count + 1] = weights_0[vertex_i * JOINT_GROUP_SIZE + 1];
-					weights.write[vertex_i * weight_8_count + 2] = weights_0[vertex_i * JOINT_GROUP_SIZE + 2];
-					weights.write[vertex_i * weight_8_count + 3] = weights_0[vertex_i * JOINT_GROUP_SIZE + 3];
-					weights.write[vertex_i * weight_8_count + 4] = weights_1[vertex_i * JOINT_GROUP_SIZE + 0];
-					weights.write[vertex_i * weight_8_count + 5] = weights_1[vertex_i * JOINT_GROUP_SIZE + 1];
-					weights.write[vertex_i * weight_8_count + 6] = weights_1[vertex_i * JOINT_GROUP_SIZE + 2];
-					weights.write[vertex_i * weight_8_count + 7] = weights_1[vertex_i * JOINT_GROUP_SIZE + 3];
+					weights_w[vertex_i * weight_8_count + 0] = weights_0_r[vertex_i * JOINT_GROUP_SIZE + 0];
+					weights_w[vertex_i * weight_8_count + 1] = weights_0_r[vertex_i * JOINT_GROUP_SIZE + 1];
+					weights_w[vertex_i * weight_8_count + 2] = weights_0_r[vertex_i * JOINT_GROUP_SIZE + 2];
+					weights_w[vertex_i * weight_8_count + 3] = weights_0_r[vertex_i * JOINT_GROUP_SIZE + 3];
+					weights_w[vertex_i * weight_8_count + 4] = weights_1_r[vertex_i * JOINT_GROUP_SIZE + 0];
+					weights_w[vertex_i * weight_8_count + 5] = weights_1_r[vertex_i * JOINT_GROUP_SIZE + 1];
+					weights_w[vertex_i * weight_8_count + 6] = weights_1_r[vertex_i * JOINT_GROUP_SIZE + 2];
+					weights_w[vertex_i * weight_8_count + 7] = weights_1_r[vertex_i * JOINT_GROUP_SIZE + 3];
 				}
 				{ // glTF does not seem to normalize the weights for some reason.
 					int wc = weights.size();
@@ -1736,9 +1777,10 @@ Error GLTFDocument::_parse_meshes(Ref<GLTFState> p_state) {
 
 			if (!indices.is_empty()) {
 				int *w = indices.ptrw();
+				const int *rev_r = indices_rev_mapping.ptr();
 				const int is = indices.size();
 				for (int ind_i = 0; ind_i < is; ind_i++) {
-					w[ind_i] = indices_rev_mapping[indices[ind_i]];
+					w[ind_i] = rev_r[w[ind_i]];
 				}
 				array[Mesh::ARRAY_INDEX] = indices;
 
@@ -1760,17 +1802,20 @@ Error GLTFDocument::_parse_meshes(Ref<GLTFState> p_state) {
 				array[Mesh::ARRAY_INDEX] = indices;
 			}
 
-			bool generate_tangents = p_state->force_generate_tangents && (primitive == Mesh::PRIMITIVE_TRIANGLES && !a.has("TANGENT") && a.has("NORMAL"));
+			bool generate_tangents = p_state->force_generate_tangents && (primitive == Mesh::PRIMITIVE_TRIANGLES && !tan_v && norm_v);
+			const bool has_texcoord0 = generate_tangents && a.has("TEXCOORD_0");
 
-			if (generate_tangents && !a.has("TEXCOORD_0")) {
+			if (generate_tangents && !has_texcoord0) {
 				// If we don't have UVs we provide a dummy tangent array.
 				Vector<float> tangents;
 				tangents.resize(vertex_num * 4);
 				float *tangentsw = tangents.ptrw();
 
 				Vector<Vector3> normals = array[Mesh::ARRAY_NORMAL];
+				ERR_FAIL_COND_V(normals.size() < vertex_num, ERR_INVALID_DATA);
+				const Vector3 *normals_r = normals.ptr();
 				for (int k = 0; k < vertex_num; k++) {
-					Vector3 tan = Vector3(normals[k].z, -normals[k].x, normals[k].y).cross(normals[k].normalized()).normalized();
+					Vector3 tan = Vector3(normals_r[k].z, -normals_r[k].x, normals_r[k].y).cross(normals_r[k].normalized()).normalized();
 					tangentsw[k * 4 + 0] = tan.x;
 					tangentsw[k * 4 + 1] = tan.y;
 					tangentsw[k * 4 + 2] = tan.z;
@@ -1781,31 +1826,34 @@ Error GLTFDocument::_parse_meshes(Ref<GLTFState> p_state) {
 
 			// Disable compression if all z equals 0 (the mesh is 2D).
 			const Vector<Vector3> &vertices = array[Mesh::ARRAY_VERTEX];
+			const Vector3 *verts_r = vertices.ptr();
+			const int64_t verts_size = vertices.size();
 			bool is_mesh_2d = true;
-			for (int k = 0; k < vertices.size(); k++) {
-				if (!Math::is_zero_approx(vertices[k].z)) {
+			for (int64_t k = 0; k < verts_size; k++) {
+				if (!Math::is_zero_approx(verts_r[k].z)) {
 					is_mesh_2d = false;
 					break;
 				}
 			}
 
-			if (p_state->force_disable_compression || is_mesh_2d || !a.has("POSITION") || !a.has("NORMAL") || mesh_prim.has("targets") || (a.has("JOINTS_0") || a.has("JOINTS_1"))) {
+			const Variant *targets_v = mesh_prim.getptr("targets");
+			if (p_state->force_disable_compression || is_mesh_2d || !norm_v || targets_v || (joints0_v || joints1_v)) {
 				flags &= ~RSE::ARRAY_FLAG_COMPRESS_ATTRIBUTES;
 			}
 
 			Ref<SurfaceTool> mesh_surface_tool;
 			mesh_surface_tool.instantiate();
 			mesh_surface_tool->create_from_triangle_arrays(array);
-			if (a.has("JOINTS_0") && a.has("JOINTS_1")) {
+			if (joints0_v && joints1_v) {
 				mesh_surface_tool->set_skin_weight_count(SurfaceTool::SKIN_8_WEIGHTS);
 			}
 			mesh_surface_tool->index();
-			if (generate_tangents && a.has("TEXCOORD_0")) {
+			if (has_texcoord0) {
 				mesh_surface_tool->generate_tangents(/*split*/ !mesh_prim.has("targets"));
 			}
 			array = mesh_surface_tool->commit_to_arrays();
 
-			if ((flags & RSE::ARRAY_FLAG_COMPRESS_ATTRIBUTES) && a.has("NORMAL") && (a.has("TANGENT") || generate_tangents)) {
+			if ((flags & RSE::ARRAY_FLAG_COMPRESS_ATTRIBUTES) && norm_v && (tan_v || generate_tangents)) {
 				// Compression is enabled, so let's validate that the normals and tangents are correct.
 				Vector<Vector3> normals = array[Mesh::ARRAY_NORMAL];
 				Vector<float> tangents = array[Mesh::ARRAY_TANGENT];
@@ -1813,11 +1861,15 @@ Error GLTFDocument::_parse_meshes(Ref<GLTFState> p_state) {
 					ERR_PRINT("glTF import: Mesh " + itos(i) + " has invalid tangents.");
 					flags &= ~RSE::ARRAY_FLAG_COMPRESS_ATTRIBUTES;
 				} else {
-					for (int vert = 0; vert < normals.size(); vert++) {
-						Vector3 tan = Vector3(tangents[vert * 4 + 0], tangents[vert * 4 + 1], tangents[vert * 4 + 2]);
-						if (std::abs(tan.dot(normals[vert])) > 0.0001) {
+					const Vector3 *normals_r = normals.ptr();
+					const float *tangents_r = tangents.ptr();
+					const int64_t normal_count = normals.size();
+					for (int64_t vert = 0; vert < normal_count; vert++) {
+						Vector3 tan = Vector3(tangents_r[vert * 4 + 0], tangents_r[vert * 4 + 1], tangents_r[vert * 4 + 2]);
+						if (std::abs(tan.dot(normals_r[vert])) > 0.0001) {
 							// Tangent is not perpendicular to the normal, so we can't use compression.
 							flags &= ~RSE::ARRAY_FLAG_COMPRESS_ATTRIBUTES;
+							break;
 						}
 					}
 				}
@@ -1825,14 +1877,15 @@ Error GLTFDocument::_parse_meshes(Ref<GLTFState> p_state) {
 
 			Array morphs;
 			// Blend shapes
-			if (mesh_prim.has("targets")) {
+			if (targets_v) {
 				print_verbose("glTF: Mesh has targets");
-				const Array &targets = mesh_prim["targets"];
+				const Array targets = *targets_v;
 
 				import_mesh->set_blend_shape_mode(Mesh::BLEND_SHAPE_MODE_NORMALIZED);
 
 				if (j == 0) {
-					const Array &target_names = extras.has("targetNames") ? (Array)extras["targetNames"] : Array();
+					const Variant *target_names_v = extras.getptr("targetNames");
+					const Array target_names = target_names_v ? Array(*target_names_v) : Array();
 					for (int k = 0; k < targets.size(); k++) {
 						String bs_name;
 						if (k < target_names.size() && ((String)target_names[k]).size() != 0) {
@@ -2968,92 +3021,99 @@ Error GLTFDocument::_serialize_materials(Ref<GLTFState> p_state) {
 }
 
 Error GLTFDocument::_parse_materials(Ref<GLTFState> p_state) {
-	if (!p_state->json.has("materials")) {
+	const Dictionary &json = p_state->json;
+	const Variant *materials_v = json.getptr("materials");
+	if (!materials_v) {
 		return OK;
 	}
 
-	const Array &materials = p_state->json["materials"];
+	const Array materials = *materials_v;
 	for (GLTFMaterialIndex i = 0; i < materials.size(); i++) {
-		const Dictionary &material_dict = materials[i];
+		const Dictionary material_dict = materials[i];
 
 		Ref<StandardMaterial3D> material;
 		material.instantiate();
-		if (material_dict.has("name") && !String(material_dict["name"]).is_empty()) {
-			material->set_name(material_dict["name"]);
+		const Variant *name_v = material_dict.getptr("name");
+		if (name_v) {
+			const String mat_name = *name_v;
+			if (!mat_name.is_empty()) {
+				material->set_name(mat_name);
+			} else {
+				material->set_name(vformat("material_%s", itos(i)));
+			}
 		} else {
 			material->set_name(vformat("material_%s", itos(i)));
 		}
-		Dictionary material_extensions;
-		if (material_dict.has("extensions")) {
-			material_extensions = material_dict["extensions"];
-		}
+		const Variant *ext_v = material_dict.getptr("extensions");
+		const Dictionary material_extensions = ext_v ? Dictionary(*ext_v) : Dictionary();
 
 		if (material_extensions.has("KHR_materials_unlit")) {
 			material->set_shading_mode(BaseMaterial3D::SHADING_MODE_UNSHADED);
 		}
 
-		if (material_extensions.has("KHR_materials_emissive_strength")) {
-			Dictionary emissive_strength = material_extensions["KHR_materials_emissive_strength"];
-			if (emissive_strength.has("emissiveStrength")) {
-				material->set_emission_energy_multiplier(emissive_strength["emissiveStrength"]);
+		if (const Variant *es_v = material_extensions.getptr("KHR_materials_emissive_strength")) {
+			const Dictionary emissive_strength = *es_v;
+			if (const Variant *strength_v = emissive_strength.getptr("emissiveStrength")) {
+				material->set_emission_energy_multiplier(*strength_v);
 			}
 		}
 
 		int primary_texture_coord = -1; // Which UV map to use.
-		if (material_extensions.has("KHR_materials_pbrSpecularGlossiness")) {
+		if (const Variant *sg_v = material_extensions.getptr("KHR_materials_pbrSpecularGlossiness")) {
 			WARN_PRINT("Material uses a specular and glossiness workflow. Textures will be converted to roughness and metallic workflow, which may not be 100% accurate.");
-			Dictionary spec_gloss_ext_dict = material_extensions["KHR_materials_pbrSpecularGlossiness"];
+			const Dictionary spec_gloss_ext_dict = *sg_v;
 
 			Ref<GLTFSpecGloss> spec_gloss;
 			spec_gloss.instantiate();
-			if (spec_gloss_ext_dict.has("diffuseTexture")) {
-				const Dictionary &diffuse_texture_dict = spec_gloss_ext_dict["diffuseTexture"];
-				if (diffuse_texture_dict.has("index")) {
-					Ref<GLTFTextureSampler> diffuse_sampler = _get_sampler_for_texture(p_state, diffuse_texture_dict["index"]);
+			if (const Variant *dt_v = spec_gloss_ext_dict.getptr("diffuseTexture")) {
+				const Dictionary diffuse_texture_dict = *dt_v;
+				if (const Variant *idx_v = diffuse_texture_dict.getptr("index")) {
+					const GLTFTextureIndex tex_index = *idx_v;
+					Ref<GLTFTextureSampler> diffuse_sampler = _get_sampler_for_texture(p_state, tex_index);
 					if (diffuse_sampler.is_valid()) {
 						material->set_texture_filter(diffuse_sampler->get_filter_mode());
 						material->set_flag(BaseMaterial3D::FLAG_USE_TEXTURE_REPEAT, diffuse_sampler->get_wrap_mode());
 					}
-					Ref<Texture2D> diffuse_texture = _get_texture(p_state, diffuse_texture_dict["index"], TEXTURE_TYPE_GENERIC);
+					Ref<Texture2D> diffuse_texture = _get_texture(p_state, tex_index, TEXTURE_TYPE_GENERIC);
 					if (diffuse_texture.is_valid()) {
 						spec_gloss->diffuse_img = diffuse_texture->get_image();
 						material->set_texture(BaseMaterial3D::TEXTURE_ALBEDO, diffuse_texture);
 					}
 				}
-				if (diffuse_texture_dict.has("texCoord")) {
-					primary_texture_coord = diffuse_texture_dict["texCoord"];
+				if (const Variant *tc_v = diffuse_texture_dict.getptr("texCoord")) {
+					primary_texture_coord = *tc_v;
 				} else {
 					primary_texture_coord = 0;
 				}
 			}
-			if (spec_gloss_ext_dict.has("diffuseFactor")) {
-				const Array &arr = spec_gloss_ext_dict["diffuseFactor"];
+			if (const Variant *df_v = spec_gloss_ext_dict.getptr("diffuseFactor")) {
+				const Array arr = *df_v;
 				ERR_FAIL_COND_V(arr.size() != 4, ERR_PARSE_ERROR);
 				const Color c = Color(arr[0], arr[1], arr[2], arr[3]).linear_to_srgb();
 				spec_gloss->diffuse_factor = c;
 				material->set_albedo(spec_gloss->diffuse_factor);
 			}
 
-			if (spec_gloss_ext_dict.has("specularFactor")) {
-				const Array &arr = spec_gloss_ext_dict["specularFactor"];
+			if (const Variant *sf_v = spec_gloss_ext_dict.getptr("specularFactor")) {
+				const Array arr = *sf_v;
 				ERR_FAIL_COND_V(arr.size() != 3, ERR_PARSE_ERROR);
 				spec_gloss->specular_factor = Color(arr[0], arr[1], arr[2]);
 			}
 
-			if (spec_gloss_ext_dict.has("glossinessFactor")) {
-				spec_gloss->gloss_factor = spec_gloss_ext_dict["glossinessFactor"];
+			if (const Variant *gf_v = spec_gloss_ext_dict.getptr("glossinessFactor")) {
+				spec_gloss->gloss_factor = *gf_v;
 				material->set_roughness(1.0f - CLAMP(spec_gloss->gloss_factor, 0.0f, 1.0f));
 			}
-			if (spec_gloss_ext_dict.has("specularGlossinessTexture")) {
-				const Dictionary &spec_gloss_texture = spec_gloss_ext_dict["specularGlossinessTexture"];
-				if (spec_gloss_texture.has("index")) {
-					const Ref<Texture2D> orig_texture = _get_texture(p_state, spec_gloss_texture["index"], TEXTURE_TYPE_GENERIC);
+			if (const Variant *sgt_v = spec_gloss_ext_dict.getptr("specularGlossinessTexture")) {
+				const Dictionary spec_gloss_texture = *sgt_v;
+				if (const Variant *idx_v = spec_gloss_texture.getptr("index")) {
+					const Ref<Texture2D> orig_texture = _get_texture(p_state, *idx_v, TEXTURE_TYPE_GENERIC);
 					if (orig_texture.is_valid()) {
 						spec_gloss->spec_gloss_img = orig_texture->get_image();
 					}
 				}
-				if (spec_gloss_texture.has("texCoord")) {
-					const int spec_gloss_tex_coord = spec_gloss_texture["texCoord"];
+				if (const Variant *tc_v = spec_gloss_texture.getptr("texCoord")) {
+					const int spec_gloss_tex_coord = *tc_v;
 					if (primary_texture_coord == -1) {
 						primary_texture_coord = spec_gloss_tex_coord;
 					} else if (spec_gloss_tex_coord != primary_texture_coord) {
@@ -3063,19 +3123,20 @@ Error GLTFDocument::_parse_materials(Ref<GLTFState> p_state) {
 			}
 			spec_gloss_to_rough_metal(spec_gloss, material);
 
-		} else if (material_dict.has("pbrMetallicRoughness")) {
-			const Dictionary &metal_rough_dict = material_dict["pbrMetallicRoughness"];
-			if (metal_rough_dict.has("baseColorFactor")) {
-				const Array &arr = metal_rough_dict["baseColorFactor"];
+		} else if (const Variant *pbr_v = material_dict.getptr("pbrMetallicRoughness")) {
+			const Dictionary metal_rough_dict = *pbr_v;
+			const Variant *bcf_v = metal_rough_dict.getptr("baseColorFactor");
+			if (bcf_v) {
+				const Array arr = *bcf_v;
 				ERR_FAIL_COND_V(arr.size() != 4, ERR_PARSE_ERROR);
 				const Color c = Color(arr[0], arr[1], arr[2], arr[3]).linear_to_srgb();
 				material->set_albedo(c);
 			}
 
-			if (metal_rough_dict.has("baseColorTexture")) {
-				const Dictionary &base_color_tex_dict = metal_rough_dict["baseColorTexture"];
-				if (base_color_tex_dict.has("index")) {
-					const GLTFTextureIndex base_color_texture_index = base_color_tex_dict["index"];
+			if (const Variant *bct_v = metal_rough_dict.getptr("baseColorTexture")) {
+				const Dictionary base_color_tex_dict = *bct_v;
+				if (const Variant *idx_v = base_color_tex_dict.getptr("index")) {
+					const GLTFTextureIndex base_color_texture_index = *idx_v;
 					material->set_texture(BaseMaterial3D::TEXTURE_ALBEDO, _get_texture(p_state, base_color_texture_index, TEXTURE_TYPE_GENERIC));
 					const Ref<GLTFTextureSampler> bct_sampler = _get_sampler_for_texture(p_state, base_color_texture_index);
 					if (bct_sampler.is_valid()) {
@@ -3083,46 +3144,48 @@ Error GLTFDocument::_parse_materials(Ref<GLTFState> p_state) {
 						material->set_flag(BaseMaterial3D::FLAG_USE_TEXTURE_REPEAT, bct_sampler->get_wrap_mode());
 					}
 				}
-				if (base_color_tex_dict.has("texCoord")) {
-					primary_texture_coord = base_color_tex_dict["texCoord"];
+				if (const Variant *tc_v = base_color_tex_dict.getptr("texCoord")) {
+					primary_texture_coord = *tc_v;
 				} else {
 					primary_texture_coord = 0;
 				}
-				if (!metal_rough_dict.has("baseColorFactor")) {
+				if (!bcf_v) {
 					material->set_albedo(Color(1, 1, 1));
 				}
 				_set_texture_transform_uv1(base_color_tex_dict, material);
 			}
 
-			if (metal_rough_dict.has("metallicFactor")) {
-				material->set_metallic(metal_rough_dict["metallicFactor"]);
+			const Variant *mf_v = metal_rough_dict.getptr("metallicFactor");
+			if (mf_v) {
+				material->set_metallic(*mf_v);
 			} else {
 				material->set_metallic(1.0);
 			}
 
-			if (metal_rough_dict.has("roughnessFactor")) {
-				material->set_roughness(metal_rough_dict["roughnessFactor"]);
+			const Variant *rf_v = metal_rough_dict.getptr("roughnessFactor");
+			if (rf_v) {
+				material->set_roughness(*rf_v);
 			} else {
 				material->set_roughness(1.0);
 			}
 
-			if (metal_rough_dict.has("metallicRoughnessTexture")) {
-				const Dictionary &metal_rough_tex_dict = metal_rough_dict["metallicRoughnessTexture"];
-				if (metal_rough_tex_dict.has("index")) {
-					const Ref<Texture2D> t = _get_texture(p_state, metal_rough_tex_dict["index"], TEXTURE_TYPE_GENERIC);
+			if (const Variant *mrt_v = metal_rough_dict.getptr("metallicRoughnessTexture")) {
+				const Dictionary metal_rough_tex_dict = *mrt_v;
+				if (const Variant *idx_v = metal_rough_tex_dict.getptr("index")) {
+					const Ref<Texture2D> t = _get_texture(p_state, *idx_v, TEXTURE_TYPE_GENERIC);
 					material->set_texture(BaseMaterial3D::TEXTURE_METALLIC, t);
 					material->set_metallic_texture_channel(BaseMaterial3D::TEXTURE_CHANNEL_BLUE);
 					material->set_texture(BaseMaterial3D::TEXTURE_ROUGHNESS, t);
 					material->set_roughness_texture_channel(BaseMaterial3D::TEXTURE_CHANNEL_GREEN);
-					if (!metal_rough_dict.has("metallicFactor")) {
+					if (!mf_v) {
 						material->set_metallic(1);
 					}
-					if (!metal_rough_dict.has("roughnessFactor")) {
+					if (!rf_v) {
 						material->set_roughness(1);
 					}
 				}
-				if (metal_rough_tex_dict.has("texCoord")) {
-					const int metal_rough_tex_coord = metal_rough_tex_dict["texCoord"];
+				if (const Variant *tc_v = metal_rough_tex_dict.getptr("texCoord")) {
+					const int metal_rough_tex_coord = *tc_v;
 					if (primary_texture_coord == -1) {
 						primary_texture_coord = metal_rough_tex_coord;
 					} else if (metal_rough_tex_coord != primary_texture_coord) {
@@ -3132,34 +3195,34 @@ Error GLTFDocument::_parse_materials(Ref<GLTFState> p_state) {
 			}
 		}
 
-		if (material_dict.has("normalTexture")) {
-			const Dictionary &normal_tex_dict = material_dict["normalTexture"];
-			if (normal_tex_dict.has("index")) {
-				material->set_texture(BaseMaterial3D::TEXTURE_NORMAL, _get_texture(p_state, normal_tex_dict["index"], TEXTURE_TYPE_NORMAL));
+		if (const Variant *nt_v = material_dict.getptr("normalTexture")) {
+			const Dictionary normal_tex_dict = *nt_v;
+			if (const Variant *idx_v = normal_tex_dict.getptr("index")) {
+				material->set_texture(BaseMaterial3D::TEXTURE_NORMAL, _get_texture(p_state, *idx_v, TEXTURE_TYPE_NORMAL));
 				material->set_feature(BaseMaterial3D::FEATURE_NORMAL_MAPPING, true);
 			}
-			if (normal_tex_dict.has("texCoord")) {
-				const int normal_tex_coord = normal_tex_dict["texCoord"];
+			if (const Variant *tc_v = normal_tex_dict.getptr("texCoord")) {
+				const int normal_tex_coord = *tc_v;
 				if (primary_texture_coord == -1) {
 					primary_texture_coord = normal_tex_coord;
 				} else if (normal_tex_coord != primary_texture_coord) {
 					WARN_PRINT("glTF: File uses different UV maps for normal and base color textures. Godot does not support this. Using base color texture's UV map only and ignoring normal texture's UV map.");
 				}
 			}
-			if (normal_tex_dict.has("scale")) {
-				material->set_normal_scale(normal_tex_dict["scale"]);
+			if (const Variant *sc_v = normal_tex_dict.getptr("scale")) {
+				material->set_normal_scale(*sc_v);
 			}
 		}
 		int secondary_texture_coord = -1;
-		if (material_dict.has("occlusionTexture")) {
-			const Dictionary &occlusion_tex_dict = material_dict["occlusionTexture"];
-			if (occlusion_tex_dict.has("index")) {
-				material->set_texture(BaseMaterial3D::TEXTURE_AMBIENT_OCCLUSION, _get_texture(p_state, occlusion_tex_dict["index"], TEXTURE_TYPE_GENERIC));
+		if (const Variant *ot_v = material_dict.getptr("occlusionTexture")) {
+			const Dictionary occlusion_tex_dict = *ot_v;
+			if (const Variant *idx_v = occlusion_tex_dict.getptr("index")) {
+				material->set_texture(BaseMaterial3D::TEXTURE_AMBIENT_OCCLUSION, _get_texture(p_state, *idx_v, TEXTURE_TYPE_GENERIC));
 				material->set_ao_texture_channel(BaseMaterial3D::TEXTURE_CHANNEL_RED);
 				material->set_feature(BaseMaterial3D::FEATURE_AMBIENT_OCCLUSION, true);
 			}
-			if (occlusion_tex_dict.has("texCoord")) {
-				int occlusion_tex_coord = occlusion_tex_dict["texCoord"];
+			if (const Variant *tc_v = occlusion_tex_dict.getptr("texCoord")) {
+				int occlusion_tex_coord = *tc_v;
 				if (unlikely(primary_texture_coord == -1)) {
 					primary_texture_coord = occlusion_tex_coord;
 				} else if (occlusion_tex_coord != primary_texture_coord) {
@@ -3169,8 +3232,9 @@ Error GLTFDocument::_parse_materials(Ref<GLTFState> p_state) {
 			}
 		}
 
-		if (material_dict.has("emissiveFactor")) {
-			const Array &arr = material_dict["emissiveFactor"];
+		const Variant *ef_v = material_dict.getptr("emissiveFactor");
+		if (ef_v) {
+			const Array arr = *ef_v;
 			ERR_FAIL_COND_V(arr.size() != 3, ERR_PARSE_ERROR);
 			const Color c = Color(arr[0], arr[1], arr[2]).linear_to_srgb();
 			material->set_feature(BaseMaterial3D::FEATURE_EMISSION, true);
@@ -3178,19 +3242,19 @@ Error GLTFDocument::_parse_materials(Ref<GLTFState> p_state) {
 			material->set_emission(c);
 		}
 
-		if (material_dict.has("emissiveTexture")) {
-			const Dictionary &emissive_tex_dict = material_dict["emissiveTexture"];
-			if (emissive_tex_dict.has("index")) {
-				material->set_texture(BaseMaterial3D::TEXTURE_EMISSION, _get_texture(p_state, emissive_tex_dict["index"], TEXTURE_TYPE_GENERIC));
+		if (const Variant *et_v = material_dict.getptr("emissiveTexture")) {
+			const Dictionary emissive_tex_dict = *et_v;
+			if (const Variant *idx_v = emissive_tex_dict.getptr("index")) {
+				material->set_texture(BaseMaterial3D::TEXTURE_EMISSION, _get_texture(p_state, *idx_v, TEXTURE_TYPE_GENERIC));
 				material->set_feature(BaseMaterial3D::FEATURE_EMISSION, true);
 				material->set_emission_operator(BaseMaterial3D::EMISSION_OP_MULTIPLY);
 				// glTF spec: emissiveFactor × emissiveTexture. Use WHITE if no factor specified.
-				if (!material_dict.has("emissiveFactor")) {
+				if (!ef_v) {
 					material->set_emission(Color(1, 1, 1));
 				}
 			}
-			if (emissive_tex_dict.has("texCoord")) {
-				int emissive_tex_coord = emissive_tex_dict["texCoord"];
+			if (const Variant *tc_v = emissive_tex_dict.getptr("texCoord")) {
+				int emissive_tex_coord = *tc_v;
 				if (unlikely(primary_texture_coord == -1)) {
 					primary_texture_coord = emissive_tex_coord;
 				} else if (emissive_tex_coord != primary_texture_coord) {
@@ -3204,28 +3268,28 @@ Error GLTFDocument::_parse_materials(Ref<GLTFState> p_state) {
 			}
 		}
 
-		if (material_dict.has("doubleSided")) {
-			const bool ds = material_dict["doubleSided"];
+		if (const Variant *ds_v = material_dict.getptr("doubleSided")) {
+			const bool ds = *ds_v;
 			if (ds) {
 				material->set_cull_mode(BaseMaterial3D::CULL_DISABLED);
 			}
 		}
-		if (material_dict.has("alphaMode")) {
-			const String &am = material_dict["alphaMode"];
+		if (const Variant *am_v = material_dict.getptr("alphaMode")) {
+			const String am = *am_v;
 			if (am == "BLEND") {
 				material->set_transparency(BaseMaterial3D::TRANSPARENCY_ALPHA_DEPTH_PRE_PASS);
 			} else if (am == "MASK") {
 				material->set_transparency(BaseMaterial3D::TRANSPARENCY_ALPHA_SCISSOR);
 			}
 		}
-		if (material_dict.has("alphaCutoff")) {
-			material->set_alpha_scissor_threshold(material_dict["alphaCutoff"]);
+		if (const Variant *ac_v = material_dict.getptr("alphaCutoff")) {
+			material->set_alpha_scissor_threshold(*ac_v);
 		} else {
 			material->set_alpha_scissor_threshold(0.5f);
 		}
 
-		if (material_dict.has("extras")) {
-			_attach_extras_to_meta(material_dict["extras"], material);
+		if (const Variant *ex_v = material_dict.getptr("extras")) {
+			_attach_extras_to_meta(*ex_v, material);
 		}
 		if (_texture_map_mode == TEXTURE_MAP_MODE_REMAP_TO_STANDARD_MATERIAL) {
 			if (primary_texture_coord != -1) {
@@ -3244,21 +3308,21 @@ Error GLTFDocument::_parse_materials(Ref<GLTFState> p_state) {
 }
 
 void GLTFDocument::_set_texture_transform_uv1(const Dictionary &p_dict, Ref<BaseMaterial3D> p_material) {
-	if (p_dict.has("extensions")) {
-		const Dictionary &extensions = p_dict["extensions"];
-		if (extensions.has("KHR_texture_transform")) {
+	if (const Variant *ext_v = p_dict.getptr("extensions")) {
+		const Dictionary extensions = *ext_v;
+		if (const Variant *tt_v = extensions.getptr("KHR_texture_transform")) {
 			if (p_material.is_valid()) {
-				const Dictionary &texture_transform = extensions["KHR_texture_transform"];
-				if (texture_transform.has("offset")) {
-					const Array offset_arr = texture_transform["offset"];
+				const Dictionary texture_transform = *tt_v;
+				if (const Variant *off_v = texture_transform.getptr("offset")) {
+					const Array offset_arr = *off_v;
 					if (offset_arr.size() == 2) {
 						const Vector3 offset_vector3 = Vector3(offset_arr[0], offset_arr[1], 0.0f);
 						p_material->set_uv1_offset(offset_vector3);
 					}
 				}
 
-				if (texture_transform.has("scale")) {
-					const Array scale_arr = texture_transform["scale"];
+				if (const Variant *sc_v = texture_transform.getptr("scale")) {
+					const Array scale_arr = *sc_v;
 					if (scale_arr.size() == 2) {
 						const Vector3 scale_vector3 = Vector3(scale_arr[0], scale_arr[1], 1.0f);
 						p_material->set_uv1_scale(scale_vector3);

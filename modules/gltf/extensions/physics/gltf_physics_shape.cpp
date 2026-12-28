@@ -267,10 +267,11 @@ Ref<Shape3D> GLTFPhysicsShape::to_resource(bool p_cache_shapes) {
 }
 
 Ref<GLTFPhysicsShape> GLTFPhysicsShape::from_dictionary(const Dictionary &p_dictionary) {
-	ERR_FAIL_COND_V_MSG(!p_dictionary.has("type"), Ref<GLTFPhysicsShape>(), "Failed to parse GLTFPhysicsShape, missing required field 'type'.");
+	const Variant *type_v = p_dictionary.getptr("type");
+	ERR_FAIL_NULL_V_MSG(type_v, Ref<GLTFPhysicsShape>(), "Failed to parse GLTFPhysicsShape, missing required field 'type'.");
 	Ref<GLTFPhysicsShape> gltf_shape;
 	gltf_shape.instantiate();
-	String declared_shape_type = p_dictionary["type"];
+	String declared_shape_type = *type_v;
 	String shape_type;
 	// Compatibility aliases for different iterations of the physics extensions.
 	// Khronos glTF 2.1: convexMesh and mesh. OMI_physics_shape: convex and trimesh. OMI_collider: hull and trimesh.
@@ -285,20 +286,16 @@ Ref<GLTFPhysicsShape> GLTFPhysicsShape::from_dictionary(const Dictionary &p_dict
 	if (shape_type != "box" && shape_type != "capsule" && shape_type != "cylinder" && shape_type != "sphere" && shape_type != "convex" && shape_type != "trimesh") {
 		ERR_PRINT("GLTFPhysicsShape: Error parsing unknown shape type '" + shape_type + "'. Only box, capsule, cylinder, sphere, convex, and trimesh are supported.");
 	}
-	Dictionary properties;
-	if (p_dictionary.has(declared_shape_type)) {
-		properties = p_dictionary[declared_shape_type];
-	} else {
-		properties = p_dictionary;
+	const Variant *props_v = p_dictionary.getptr(declared_shape_type);
+	const Dictionary properties = props_v ? Dictionary(*props_v) : p_dictionary;
+	if (const Variant *v = properties.getptr("radius")) {
+		gltf_shape->set_radius(*v);
 	}
-	if (properties.has("radius")) {
-		gltf_shape->set_radius(properties["radius"]);
+	if (const Variant *v = properties.getptr("height")) {
+		gltf_shape->set_height(*v);
 	}
-	if (properties.has("height")) {
-		gltf_shape->set_height(properties["height"]);
-	}
-	if (properties.has("size")) {
-		const Array &arr = properties["size"];
+	if (const Variant *v = properties.getptr("size")) {
+		const Array arr = *v;
 		if (arr.size() == 3) {
 			gltf_shape->set_size(Vector3(arr[0], arr[1], arr[2]));
 		} else {
@@ -307,12 +304,12 @@ Ref<GLTFPhysicsShape> GLTFPhysicsShape::from_dictionary(const Dictionary &p_dict
 	}
 #ifndef DISABLE_DEPRECATED
 	// "isTrigger" is only present in the deprecated OMI_collider extension.
-	if (properties.has("isTrigger")) {
-		gltf_shape->set_is_trigger(properties["isTrigger"]);
+	if (const Variant *v = properties.getptr("isTrigger")) {
+		gltf_shape->set_is_trigger(*v);
 	}
 #endif // DISABLE_DEPRECATED
-	if (properties.has("mesh")) {
-		gltf_shape->set_mesh_index(properties["mesh"]);
+	if (const Variant *v = properties.getptr("mesh")) {
+		gltf_shape->set_mesh_index(*v);
 	}
 	if (unlikely(gltf_shape->get_mesh_index() < 0 && (shape_type == "convex" || shape_type == "trimesh"))) {
 		ERR_PRINT("Error parsing GLTFPhysicsShape: The mesh-based shape type '" + shape_type + "' does not have a valid mesh index.");

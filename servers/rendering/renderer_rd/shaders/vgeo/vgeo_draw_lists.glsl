@@ -48,8 +48,9 @@ void main() {
 #ifdef STEP_OFFSETS
 	uint end = min(counters.slots, params.max_clusters);
 	draw_lists.ends[params.look] = end;
-	sort_dispatch.groups = uvec4((end - first + 63u) / 64u, 1u, 1u, 0u);
-	for (uint i = params.look * VGEO_DRAW_LISTS; i < (params.look + 1u) * VGEO_DRAW_LISTS; i++) {
+	sort_dispatch.groups = uvec4((end - first + 63u) >> 6u, 1u, 1u, 0u);
+	uint list_base = params.look * VGEO_DRAW_LISTS;
+	for (uint i = list_base; i < list_base + VGEO_DRAW_LISTS; i++) {
 		draw_lists.draws[i].first_instance = first;
 		first += draw_lists.draws[i].instance_count;
 		draw_lists.draws[i].instance_count = 0u;

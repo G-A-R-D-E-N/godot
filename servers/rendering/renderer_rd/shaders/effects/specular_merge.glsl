@@ -66,20 +66,20 @@ layout(location = 0) out vec4 frag_color;
 
 void main() {
 	frag_color = texture(specular, uv_interp);
-	if (any(isnan(frag_color.rgb)) || any(isinf(frag_color.rgb))) {
+	if (any(equal(floatBitsToUint(frag_color.rgb) & uvec3(0x7F800000u), uvec3(0x7F800000u)))) {
 		frag_color.rgb = vec3(0.0);
 	}
 #ifdef MODE_SSR
 
 	vec4 ssr_color = texture(ssr, uv_interp);
-	if (!any(isnan(ssr_color)) && !any(isinf(ssr_color))) {
+	if (!any(equal(floatBitsToUint(ssr_color) & uvec4(0x7F800000u), uvec4(0x7F800000u)))) {
 		frag_color.rgb = mix(frag_color.rgb, ssr_color.rgb, clamp(ssr_color.a, 0.0, 1.0));
 	}
 #endif
 
 #ifdef MODE_MERGE
 	vec3 diffuse_color = texture(diffuse, uv_interp).rgb;
-	if (!any(isnan(diffuse_color)) && !any(isinf(diffuse_color))) {
+	if (!any(equal(floatBitsToUint(diffuse_color) & uvec3(0x7F800000u), uvec3(0x7F800000u)))) {
 		frag_color.rgb += diffuse_color;
 	}
 #endif

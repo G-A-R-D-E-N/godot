@@ -560,6 +560,15 @@ void GDScriptTokenizerText::make_keyword_list() {
 }
 #endif // DEBUG_ENABLED
 
+static _FORCE_INLINE_ bool _matches_ascii(const char32_t *p_src, const char *p_kw, int p_len) {
+	for (int i = 0; i < p_len; i++) {
+		if (p_src[i] != static_cast<char32_t>(static_cast<unsigned char>(p_kw[i]))) {
+			return false;
+		}
+	}
+	return true;
+}
+
 GDScriptTokenizer::Token GDScriptTokenizerText::potential_identifier() {
 	bool only_ascii = _peek(-1) < 128;
 
@@ -578,22 +587,24 @@ GDScriptTokenizer::Token GDScriptTokenizerText::potential_identifier() {
 		return token;
 	}
 
-	String name = String::utf32(Span(_start, len));
 	if (len < MIN_KEYWORD_LENGTH || len > MAX_KEYWORD_LENGTH) {
 		// Cannot be a keyword, as the length doesn't match any.
-		return make_identifier(name);
+		Token id = make_token(Token::IDENTIFIER);
+		id.literal = StringName(id.source);
+		return id;
 	}
 
 	if (!only_ascii) {
 		// Kept here in case the order with push_error matters.
-		Token id = make_identifier(name);
+		Token id = make_token(Token::IDENTIFIER);
+		id.literal = StringName(id.source);
 
 #ifdef DEBUG_ENABLED
 		// Additional checks for identifiers but only in debug and if it's available in TextServer.
 		if (TS->has_feature(TextServer::FEATURE_UNICODE_SECURITY)) {
-			int64_t confusable = TS->is_confusable(name, keyword_list);
+			int64_t confusable = TS->is_confusable(id.source, keyword_list);
 			if (confusable >= 0) {
-				push_error(vformat(R"(Identifier "%s" is visually similar to the GDScript keyword "%s" and thus not allowed.)", name, keyword_list[confusable]));
+				push_error(vformat(R"(Identifier "%s" is visually similar to the GDScript keyword "%s" and thus not allowed.)", id.source, keyword_list[confusable]));
 			}
 		}
 #endif // DEBUG_ENABLED
@@ -611,9 +622,9 @@ GDScriptTokenizer::Token GDScriptTokenizerText::potential_identifier() {
 		const int keyword_length = sizeof(keyword) - 1; \
 		static_assert(keyword_length <= MAX_KEYWORD_LENGTH, "There's a keyword longer than the defined maximum length"); \
 		static_assert(keyword_length >= MIN_KEYWORD_LENGTH, "There's a keyword shorter than the defined minimum length"); \
-		if (keyword_length == len && name == keyword) { \
+		if (keyword_length == len && _matches_ascii(_start, keyword, keyword_length)) { \
 			Token kw = make_token(token_type); \
-			kw.literal = name; \
+			kw.literal = kw.source; \
 			return kw; \
 		} \
 	}
@@ -627,19 +638,21 @@ GDScriptTokenizer::Token GDScriptTokenizerText::potential_identifier() {
 
 	// Check if it's a special literal
 	if (len == 4) {
-		if (name == "true") {
+		if (_matches_ascii(_start, "true", 4)) {
 			return make_literal(true);
-		} else if (name == "null") {
+		} else if (_matches_ascii(_start, "null", 4)) {
 			return make_literal(Variant());
 		}
 	} else if (len == 5) {
-		if (name == "false") {
+		if (_matches_ascii(_start, "false", 5)) {
 			return make_literal(false);
 		}
 	}
 
 	// Not a keyword, so must be an identifier.
-	return make_identifier(name);
+	Token id = make_token(Token::IDENTIFIER);
+	id.literal = StringName(id.source);
+	return id;
 
 #undef KEYWORD_GROUP_CASE
 #undef KEYWORD
@@ -705,9 +718,12 @@ GDScriptTokenizer::Token GDScriptTokenizerText::number() {
 		push_error(error);
 		has_error = true;
 	}
+	bool has_underscore = false;
 	bool previous_was_underscore = false; // Allow `_` to be used in a number, for readability.
-	while (digit_check_func(_peek()) || is_underscore(_peek())) {
-		if (is_underscore(_peek())) {
+	for (;;) {
+		const char32_t ch = _peek();
+		if (is_underscore(ch)) {
+			has_underscore = true;
 			if (previous_was_underscore) {
 				Token error = make_error(R"(Multiple underscores cannot be adjacent in a numeric literal.)");
 				error.start_column = column;
@@ -715,9 +731,11 @@ GDScriptTokenizer::Token GDScriptTokenizerText::number() {
 				push_error(error);
 			}
 			previous_was_underscore = true;
-		} else {
+		} else if (digit_check_func(ch)) {
 			need_digits = false;
 			previous_was_underscore = false;
+		} else {
+			break;
 		}
 		_advance();
 	}
@@ -757,8 +775,10 @@ GDScriptTokenizer::Token GDScriptTokenizerText::number() {
 				has_error = true;
 			}
 			previous_was_underscore = false;
-			while (is_digit(_peek()) || is_underscore(_peek())) {
-				if (is_underscore(_peek())) {
+			for (;;) {
+				const char32_t ch = _peek();
+				if (is_underscore(ch)) {
+					has_underscore = true;
 					if (previous_was_underscore) {
 						Token error = make_error(R"(Multiple underscores cannot be adjacent in a numeric literal.)");
 						error.start_column = column;
@@ -766,8 +786,10 @@ GDScriptTokenizer::Token GDScriptTokenizerText::number() {
 						push_error(error);
 					}
 					previous_was_underscore = true;
-				} else {
+				} else if (is_digit(ch)) {
 					previous_was_underscore = false;
+				} else {
+					break;
 				}
 				_advance();
 			}
@@ -789,8 +811,10 @@ GDScriptTokenizer::Token GDScriptTokenizerText::number() {
 				push_error(error);
 			}
 			previous_was_underscore = false;
-			while (is_digit(_peek()) || is_underscore(_peek())) {
-				if (is_underscore(_peek())) {
+			for (;;) {
+				const char32_t ch = _peek();
+				if (is_underscore(ch)) {
+					has_underscore = true;
 					if (previous_was_underscore) {
 						Token error = make_error(R"(Multiple underscores cannot be adjacent in a numeric literal.)");
 						error.start_column = column;
@@ -798,8 +822,10 @@ GDScriptTokenizer::Token GDScriptTokenizerText::number() {
 						push_error(error);
 					}
 					previous_was_underscore = true;
-				} else {
+				} else if (is_digit(ch)) {
 					previous_was_underscore = false;
+				} else {
+					break;
 				}
 				_advance();
 			}
@@ -828,7 +854,10 @@ GDScriptTokenizer::Token GDScriptTokenizerText::number() {
 
 	// Create a string with the whole number.
 	int len = _current - _start;
-	String number = String::utf32(Span(_start, len)).remove_char('_');
+	String number = String::utf32(Span(_start, len));
+	if (has_underscore) {
+		number = number.remove_char('_');
+	}
 
 	// Convert to the appropriate literal type.
 	if (base == 16) {
@@ -877,7 +906,7 @@ GDScriptTokenizer::Token GDScriptTokenizerText::string() {
 		_advance();
 	}
 
-	String result;
+	LocalVector<char32_t> result_chars;
 	char32_t prev = 0;
 	int prev_pos = 0;
 	int prev_line = 0;
@@ -916,17 +945,17 @@ GDScriptTokenizer::Token GDScriptTokenizerText::string() {
 					if (_is_at_end()) {
 						return make_error("Unterminated string.");
 					}
-					result += '\\';
-					result += quote_char;
+					result_chars.push_back('\\');
+					result_chars.push_back(quote_char);
 				} else if (_peek() == '\\') { // For `\\\"`.
 					_advance();
 					if (_is_at_end()) {
 						return make_error("Unterminated string.");
 					}
-					result += '\\';
-					result += '\\';
+					result_chars.push_back('\\');
+					result_chars.push_back('\\');
 				} else {
-					result += '\\';
+					result_chars.push_back('\\');
 				}
 			} else {
 				// Grab escape character.
@@ -1010,7 +1039,7 @@ GDScriptTokenizer::Token GDScriptTokenizerText::string() {
 						if (_peek() != '\n') {
 							// Carriage return without newline in string. (???)
 							// Just add it to the string and keep going.
-							result += ch;
+							result_chars.push_back(ch);
 							_advance();
 							break;
 						}
@@ -1068,7 +1097,7 @@ GDScriptTokenizer::Token GDScriptTokenizerText::string() {
 				}
 
 				if (valid_escape) {
-					result += escaped;
+					result_chars.push_back(escaped);
 				}
 			}
 		} else if (ch == quote_char) {
@@ -1090,7 +1119,7 @@ GDScriptTokenizer::Token GDScriptTokenizerText::string() {
 					break;
 				} else {
 					// Not a multiline string termination, add consumed quote.
-					result += quote_char;
+					result_chars.push_back(quote_char);
 				}
 			} else {
 				// Ended single-line string.
@@ -1106,7 +1135,7 @@ GDScriptTokenizer::Token GDScriptTokenizerText::string() {
 				push_error(error);
 				prev = 0;
 			}
-			result += ch;
+			result_chars.push_back(ch);
 			_advance();
 			if (ch == '\n') {
 				newline(false);
@@ -1122,6 +1151,8 @@ GDScriptTokenizer::Token GDScriptTokenizerText::string() {
 		push_error(error);
 		prev = 0;
 	}
+
+	String result = result_chars.is_empty() ? String() : String::utf32(Span(result_chars.ptr(), result_chars.size()));
 
 	// Make the literal.
 	Variant string;
@@ -1653,8 +1684,9 @@ GDScriptTokenizer::Token GDScriptTokenizerText::scan() {
 
 GDScriptTokenizerText::GDScriptTokenizerText() {
 #ifdef TOOLS_ENABLED
-	if (EditorSettings::get_singleton()) {
-		tab_size = EditorSettings::get_singleton()->get_setting("text_editor/behavior/indent/size");
+	EditorSettings *es = EditorSettings::get_singleton();
+	if (es) {
+		tab_size = es->get_setting("text_editor/behavior/indent/size");
 	}
 #endif // TOOLS_ENABLED
 #ifdef DEBUG_ENABLED

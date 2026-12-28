@@ -37,6 +37,9 @@ void main() {
 		uint samples_per_thread = max(1, ((scaled_samples) / (GROUP_SIZE * GROUP_SIZE)));
 		uint total_samples = samples_per_thread * (GROUP_SIZE * GROUP_SIZE);
 
+		float half_log2_scale = 0.5 * log2(sample_scale);
+		float total_samples_f = float(total_samples);
+
 		for (uint local_sample = 0; local_sample < samples_per_thread; local_sample++) {
 			uint sample_idx = local_sample * (GROUP_SIZE * GROUP_SIZE) + gl_LocalInvocationIndex;
 			vec2 xi = Hammersley(sample_idx, total_samples);
@@ -49,9 +52,7 @@ void main() {
 				float D = DistributionGGX(NdotH, roughness4);
 				float pdf = D * 0.25 + 0.0001;
 
-				float solid_angle_sample = 1.0 / (float(total_samples) * pdf + 0.0001);
-
-				samples[sample_idx] = vec4(L_local, 0.5 * log2(solid_angle_sample * sample_scale));
+				samples[sample_idx] = vec4(L_local, half_log2_scale - 0.5 * log2(total_samples_f * pdf + 0.0001));
 			} else {
 				samples[sample_idx] = vec4(-1.0);
 			}
@@ -63,9 +64,9 @@ void main() {
 		if (id.x < params.dest_size && id.y < params.dest_size) {
 			vec3 N = oct_to_vec3_with_border(uv, params.border_size.y);
 			vec4 sum = vec4(0.0, 0.0, 0.0, 0.0);
-			vec3 UpVector = abs(N.y) < 0.99999 ? vec3(0.0, 1.0, 0.0) : vec3(0.0, 0.0, 1.0);
+			vec3 t0 = abs(N.y) < 0.99999 ? vec3(N.z, 0.0, -N.x) : vec3(-N.y, N.x, 0.0);
 			mat3 T;
-			T[0] = normalize(cross(UpVector, N));
+			T[0] = t0 * inversesqrt(dot(t0, t0));
 			T[1] = cross(N, T[0]);
 			T[2] = N;
 

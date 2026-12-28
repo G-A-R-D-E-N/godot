@@ -190,6 +190,7 @@ static Array array_from_info(const char *const *p_info_list) {
 
 static Array array_from_info_count(const char *const *p_info_list, int p_info_count) {
 	Array arr;
+	arr.reserve(p_info_count);
 	for (int i = 0; i < p_info_count; i++) {
 		arr.push_back(String::utf8(p_info_list[i]));
 	}
@@ -214,6 +215,7 @@ TypedArray<Dictionary> Engine::get_copyright_info() const {
 		Dictionary component_dict;
 		component_dict["name"] = String::utf8(cp_info.name);
 		Array parts;
+		parts.reserve(cp_info.part_count);
 		for (int i = 0; i < cp_info.part_count; i++) {
 			const ComponentCopyrightPart &cp_part = cp_info.parts[i];
 			Dictionary part_dict;

@@ -175,20 +175,27 @@ int AudioStreamInteractive::get_clip_auto_advance_next_clip(int p_clip) const {
 void AudioStreamInteractive::_set_transitions(const Dictionary &p_transitions) {
 	for (const KeyValue<Variant, Variant> &kv : p_transitions) {
 		Vector2i k = kv.key;
-		Dictionary data = kv.value;
-		ERR_CONTINUE(!data.has("from_time"));
-		ERR_CONTINUE(!data.has("to_time"));
-		ERR_CONTINUE(!data.has("fade_mode"));
-		ERR_CONTINUE(!data.has("fade_beats"));
+		const Dictionary data = kv.value;
+		const Variant *from_time_v = data.getptr("from_time");
+		ERR_CONTINUE(!from_time_v);
+		const Variant *to_time_v = data.getptr("to_time");
+		ERR_CONTINUE(!to_time_v);
+		const Variant *fade_mode_v = data.getptr("fade_mode");
+		ERR_CONTINUE(!fade_mode_v);
+		const Variant *fade_beats_v = data.getptr("fade_beats");
+		ERR_CONTINUE(!fade_beats_v);
 		bool use_filler_clip = false;
 		int filler_clip = 0;
-		if (data.has("use_filler_clip") && data.has("filler_clip")) {
-			use_filler_clip = data["use_filler_clip"];
-			filler_clip = data["filler_clip"];
+		const Variant *use_filler_v = data.getptr("use_filler_clip");
+		const Variant *filler_v = use_filler_v ? data.getptr("filler_clip") : nullptr;
+		if (use_filler_v && filler_v) {
+			use_filler_clip = *use_filler_v;
+			filler_clip = *filler_v;
 		}
-		bool hold_previous = data.has("hold_previous") ? bool(data["hold_previous"]) : false;
+		const Variant *hold_prev_v = data.getptr("hold_previous");
+		bool hold_previous = hold_prev_v ? bool(*hold_prev_v) : false;
 
-		add_transition(k.x, k.y, TransitionFromTime(int(data["from_time"])), TransitionToTime(int(data["to_time"])), FadeMode(int(data["fade_mode"])), data["fade_beats"], use_filler_clip, filler_clip, hold_previous);
+		add_transition(k.x, k.y, TransitionFromTime(int(*from_time_v)), TransitionToTime(int(*to_time_v)), FadeMode(int(*fade_mode_v)), *fade_beats_v, use_filler_clip, filler_clip, hold_previous);
 	}
 }
 
@@ -235,10 +242,12 @@ void AudioStreamInteractive::erase_transition(int p_from_clip, int p_to_clip) {
 
 PackedInt32Array AudioStreamInteractive::get_transition_list() const {
 	PackedInt32Array ret;
-
+	ret.resize_uninitialized(transition_map.size() * 2);
+	int32_t *w = ret.ptrw();
+	int64_t idx = 0;
 	for (const KeyValue<TransitionKey, Transition> &K : transition_map) {
-		ret.push_back(K.key.from_clip);
-		ret.push_back(K.key.to_clip);
+		w[idx++] = K.key.from_clip;
+		w[idx++] = K.key.to_clip;
 	}
 	return ret;
 }
@@ -268,44 +277,51 @@ void AudioStreamInteractive::add_transition(int p_from_clip, int p_to_clip, Tran
 
 AudioStreamInteractive::TransitionFromTime AudioStreamInteractive::get_transition_from_time(int p_from_clip, int p_to_clip) const {
 	TransitionKey tk(p_from_clip, p_to_clip);
-	ERR_FAIL_COND_V(!transition_map.has(tk), TRANSITION_FROM_TIME_END);
-	return transition_map[tk].from_time;
+	const Transition *tr = transition_map.getptr(tk);
+	ERR_FAIL_NULL_V(tr, TRANSITION_FROM_TIME_END);
+	return tr->from_time;
 }
 
 AudioStreamInteractive::TransitionToTime AudioStreamInteractive::get_transition_to_time(int p_from_clip, int p_to_clip) const {
 	TransitionKey tk(p_from_clip, p_to_clip);
-	ERR_FAIL_COND_V(!transition_map.has(tk), TRANSITION_TO_TIME_START);
-	return transition_map[tk].to_time;
+	const Transition *tr = transition_map.getptr(tk);
+	ERR_FAIL_NULL_V(tr, TRANSITION_TO_TIME_START);
+	return tr->to_time;
 }
 
 AudioStreamInteractive::FadeMode AudioStreamInteractive::get_transition_fade_mode(int p_from_clip, int p_to_clip) const {
 	TransitionKey tk(p_from_clip, p_to_clip);
-	ERR_FAIL_COND_V(!transition_map.has(tk), FADE_DISABLED);
-	return transition_map[tk].fade_mode;
+	const Transition *tr = transition_map.getptr(tk);
+	ERR_FAIL_NULL_V(tr, FADE_DISABLED);
+	return tr->fade_mode;
 }
 
 float AudioStreamInteractive::get_transition_fade_beats(int p_from_clip, int p_to_clip) const {
 	TransitionKey tk(p_from_clip, p_to_clip);
-	ERR_FAIL_COND_V(!transition_map.has(tk), -1);
-	return transition_map[tk].fade_beats;
+	const Transition *tr = transition_map.getptr(tk);
+	ERR_FAIL_NULL_V(tr, -1);
+	return tr->fade_beats;
 }
 
 bool AudioStreamInteractive::is_transition_using_filler_clip(int p_from_clip, int p_to_clip) const {
 	TransitionKey tk(p_from_clip, p_to_clip);
-	ERR_FAIL_COND_V(!transition_map.has(tk), false);
-	return transition_map[tk].use_filler_clip;
+	const Transition *tr = transition_map.getptr(tk);
+	ERR_FAIL_NULL_V(tr, false);
+	return tr->use_filler_clip;
 }
 
 int AudioStreamInteractive::get_transition_filler_clip(int p_from_clip, int p_to_clip) const {
 	TransitionKey tk(p_from_clip, p_to_clip);
-	ERR_FAIL_COND_V(!transition_map.has(tk), -1);
-	return transition_map[tk].filler_clip;
+	const Transition *tr = transition_map.getptr(tk);
+	ERR_FAIL_NULL_V(tr, -1);
+	return tr->filler_clip;
 }
 
 bool AudioStreamInteractive::is_transition_holding_previous(int p_from_clip, int p_to_clip) const {
 	TransitionKey tk(p_from_clip, p_to_clip);
-	ERR_FAIL_COND_V(!transition_map.has(tk), false);
-	return transition_map[tk].hold_previous;
+	const Transition *tr = transition_map.getptr(tk);
+	ERR_FAIL_NULL_V(tr, false);
+	return tr->hold_previous;
 }
 
 #ifdef TOOLS_ENABLED
@@ -653,8 +669,8 @@ void AudioStreamPlaybackInteractive::_queue(int p_to_clip_index, bool p_is_auto_
 	};
 
 	for (int i = 0; i < 4; i++) {
-		if (stream->transition_map.has(tkeys[i])) {
-			transition = stream->transition_map[tkeys[i]];
+		if (const AudioStreamInteractive::Transition *tr = stream->transition_map.getptr(tkeys[i])) {
+			transition = *tr;
 			break;
 		}
 	}

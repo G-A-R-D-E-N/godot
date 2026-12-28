@@ -194,12 +194,18 @@ static const uint8_t MONTH_DAYS_TABLE[2][12] = {
 #define EXTRACT_FROM_DICTIONARY \
 	/* Get all time values from the dictionary. If it doesn't exist, set the */ \
 	/* values to the default values for Unix epoch (1970-01-01 00:00:00). */ \
-	int64_t year = p_datetime.has(YEAR_KEY) ? int64_t(p_datetime[YEAR_KEY]) : UNIX_EPOCH_YEAR_AD; \
-	Month month = Month((p_datetime.has(MONTH_KEY)) ? int(p_datetime[MONTH_KEY]) : 1); \
-	int day = p_datetime.has(DAY_KEY) ? int(p_datetime[DAY_KEY]) : 1; \
-	int hour = p_datetime.has(HOUR_KEY) ? int(p_datetime[HOUR_KEY]) : 0; \
-	int minute = p_datetime.has(MINUTE_KEY) ? int(p_datetime[MINUTE_KEY]) : 0; \
-	int second = p_datetime.has(SECOND_KEY) ? int(p_datetime[SECOND_KEY]) : 0;
+	const Variant *_year_v = p_datetime.getptr(YEAR_KEY); \
+	const Variant *_month_v = p_datetime.getptr(MONTH_KEY); \
+	const Variant *_day_v = p_datetime.getptr(DAY_KEY); \
+	const Variant *_hour_v = p_datetime.getptr(HOUR_KEY); \
+	const Variant *_minute_v = p_datetime.getptr(MINUTE_KEY); \
+	const Variant *_second_v = p_datetime.getptr(SECOND_KEY); \
+	int64_t year = _year_v ? int64_t(*_year_v) : UNIX_EPOCH_YEAR_AD; \
+	Month month = Month(_month_v ? int(*_month_v) : 1); \
+	int day = _day_v ? int(*_day_v) : 1; \
+	int hour = _hour_v ? int(*_hour_v) : 0; \
+	int minute = _minute_v ? int(*_minute_v) : 0; \
+	int second = _second_v ? int(*_second_v) : 0;
 
 Time *Time::singleton = nullptr;
 

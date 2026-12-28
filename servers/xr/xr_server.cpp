@@ -358,8 +358,8 @@ void XRServer::add_tracker(const Ref<XRTracker> &p_tracker) {
 	ERR_FAIL_COND(p_tracker.is_null());
 
 	StringName tracker_name = p_tracker->get_tracker_name();
-	if (trackers.has(tracker_name)) {
-		if (trackers[tracker_name] != p_tracker) {
+	if (const Variant *existing = static_cast<const Dictionary &>(trackers).getptr(tracker_name)) {
+		if (*existing != p_tracker) {
 			// We already have a tracker with this name, we're going to replace it
 			trackers[tracker_name] = p_tracker;
 			emit_signal(SNAME("tracker_updated"), tracker_name, p_tracker->get_tracker_type());
@@ -397,8 +397,8 @@ Dictionary XRServer::get_trackers(int p_tracker_types) {
 }
 
 Ref<XRTracker> XRServer::get_tracker(const StringName &p_name) const {
-	if (trackers.has(p_name)) {
-		return trackers[p_name];
+	if (const Variant *tracker = trackers.getptr(p_name)) {
+		return *tracker;
 	} else {
 		// tracker hasn't been registered yet, which is fine, no need to spam the error log...
 		return Ref<XRTracker>();

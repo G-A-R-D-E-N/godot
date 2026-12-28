@@ -47,28 +47,28 @@ PropertyInfo::operator Dictionary() const {
 PropertyInfo PropertyInfo::from_dict(const Dictionary &p_dict) {
 	PropertyInfo pi;
 
-	if (p_dict.has("type")) {
-		pi.type = Variant::Type(int(p_dict["type"]));
+	if (const Variant *v = p_dict.getptr("type")) {
+		pi.type = Variant::Type(int(*v));
 	}
 
-	if (p_dict.has("name")) {
-		pi.name = p_dict["name"];
+	if (const Variant *v = p_dict.getptr("name")) {
+		pi.name = *v;
 	}
 
-	if (p_dict.has("class_name")) {
-		pi.class_name = p_dict["class_name"];
+	if (const Variant *v = p_dict.getptr("class_name")) {
+		pi.class_name = *v;
 	}
 
-	if (p_dict.has("hint")) {
-		pi.hint = PropertyHint(int(p_dict["hint"]));
+	if (const Variant *v = p_dict.getptr("hint")) {
+		pi.hint = PropertyHint(int(*v));
 	}
 
-	if (p_dict.has("hint_string")) {
-		pi.hint_string = p_dict["hint_string"];
+	if (const Variant *v = p_dict.getptr("hint_string")) {
+		pi.hint_string = *v;
 	}
 
-	if (p_dict.has("usage")) {
-		pi.usage = p_dict["usage"];
+	if (const Variant *v = p_dict.getptr("usage")) {
+		pi.usage = *v;
 	}
 
 	return pi;

@@ -54,10 +54,6 @@ void MaterialStorage::global_shader_parameter_add(const StringName &p_name, RSE:
 }
 
 void MaterialStorage::global_shader_parameter_remove(const StringName &p_name) {
-	if (!global_shader_variables.has(p_name)) {
-		return;
-	}
-
 	global_shader_variables.erase(p_name);
 }
 
@@ -71,12 +67,13 @@ Vector<StringName> MaterialStorage::global_shader_parameter_get_list() const {
 }
 
 RSE::GlobalShaderParameterType MaterialStorage::global_shader_parameter_get_type(const StringName &p_name) const {
-	if (!global_shader_variables.has(p_name)) {
+	const RSE::GlobalShaderParameterType *type = global_shader_variables.getptr(p_name);
+	if (!type) {
 		print_line("don't have name, sorry");
 		return RSE::GLOBAL_VAR_TYPE_MAX;
 	}
 
-	return global_shader_variables[p_name];
+	return *type;
 }
 
 void MaterialStorage::global_shader_parameters_load_settings(bool p_load_textures) {
@@ -86,12 +83,13 @@ void MaterialStorage::global_shader_parameters_load_settings(bool p_load_texture
 	for (const PropertyInfo &E : settings) {
 		if (E.name.begins_with("shader_globals/")) {
 			StringName name = E.name.get_slicec('/', 1);
-			Dictionary d = GLOBAL_GET(E.name);
+			const Dictionary d = GLOBAL_GET(E.name);
 
-			ERR_CONTINUE(!d.has("type"));
+			const Variant *type_v = d.getptr("type");
+			ERR_CONTINUE(!type_v);
 			ERR_CONTINUE(!d.has("value"));
 
-			String type = d["type"];
+			String type = *type_v;
 
 			static const char *global_var_type_names[RSE::GLOBAL_VAR_TYPE_MAX] = {
 				"bool",

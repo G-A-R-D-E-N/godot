@@ -34,6 +34,8 @@
 #include "core/object/worker_thread_pool.h"
 #include "servers/navigation_3d/navigation_server_3d.h"
 
+#include <atomic>
+
 class Node;
 class NavigationMesh;
 class NavigationMeshSourceGeometryData3D;
@@ -87,7 +89,7 @@ private:
 		WorkerThreadPool::TaskID thread_task_id = WorkerThreadPool::INVALID_TASK_ID;
 		NavMeshGeneratorTask3D::TaskStatus status = NavMeshGeneratorTask3D::TaskStatus::BAKING_STARTED;
 
-		NavMeshBakeState bake_state = NavMeshBakeState::BAKE_STATE_NONE;
+		std::atomic<NavMeshBakeState> bake_state{ NavMeshBakeState::BAKE_STATE_NONE };
 	};
 
 	static HashMap<WorkerThreadPool::TaskID, NavMeshGeneratorTask3D *> generator_tasks;

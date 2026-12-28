@@ -162,28 +162,33 @@ bool WSLPeer::_parse_client_request() {
 		ERR_FAIL_COND_V_MSG(header.size() != 2, false, "Invalid header -> " + psa[i]);
 		String name = header[0].to_lower();
 		String value = header[1].strip_edges();
-		if (headers.has(name)) {
-			headers[name] += "," + value;
+		if (String *existing = headers.getptr(name)) {
+			*existing += "," + value;
 		} else {
 			headers[name] = value;
 		}
 	}
-	requested_host = headers.has("host") ? headers.get("host") : "";
+	const String *host_hdr = headers.getptr("host");
+	requested_host = host_hdr ? *host_hdr : "";
 	requested_url = (use_tls ? "wss://" : "ws://") + requested_host + req[1];
 #define WSL_CHECK(NAME, VALUE) \
-	ERR_FAIL_COND_V_MSG(!headers.has(NAME) || headers[NAME].to_lower() != VALUE, false, \
-			"Missing or invalid header '" + String(NAME) + "'. Expected value '" + VALUE + "'.");
+	do { \
+		const String *_hdr = headers.getptr(NAME); \
+		ERR_FAIL_COND_V_MSG(!_hdr || _hdr->to_lower() != VALUE, false, \
+				"Missing or invalid header '" + String(NAME) + "'. Expected value '" + VALUE + "'."); \
+	} while (false)
 #define WSL_CHECK_EX(NAME) \
 	ERR_FAIL_COND_V_MSG(!headers.has(NAME), false, "Missing header '" + String(NAME) + "'.");
 	WSL_CHECK("upgrade", "websocket");
 	WSL_CHECK("sec-websocket-version", "13");
-	WSL_CHECK_EX("sec-websocket-key");
+	const String *key_hdr = headers.getptr("sec-websocket-key");
+	ERR_FAIL_NULL_V_MSG(key_hdr, false, "Missing header 'sec-websocket-key'.");
 	WSL_CHECK_EX("connection");
 #undef WSL_CHECK_EX
 #undef WSL_CHECK
-	session_key = headers["sec-websocket-key"];
-	if (headers.has("sec-websocket-protocol")) {
-		Vector<String> protos = headers["sec-websocket-protocol"].split(",");
+	session_key = *key_hdr;
+	if (const String *proto_hdr = headers.getptr("sec-websocket-protocol")) {
+		Vector<String> protos = proto_hdr->split(",");
 		for (int i = 0; i < protos.size(); i++) {
 			String proto = protos[i].strip_edges();
 			// Check if we have the given protocol
@@ -428,32 +433,39 @@ bool WSLPeer::_verify_server_response() {
 		ERR_FAIL_COND_V_MSG(header.size() != 2, false, "Invalid header -> " + psa[i] + ".");
 		String name = header[0].to_lower();
 		String value = header[1].strip_edges();
-		if (headers.has(name)) {
-			headers[name] += "," + value;
+		if (String *existing = headers.getptr(name)) {
+			*existing += "," + value;
 		} else {
 			headers[name] = value;
 		}
 	}
 
 #define WSL_CHECK(NAME, VALUE) \
-	ERR_FAIL_COND_V_MSG(!headers.has(NAME) || headers[NAME].to_lower() != VALUE, false, \
-			"Missing or invalid header '" + String(NAME) + "'. Expected value '" + VALUE + "'.");
+	do { \
+		const String *_hdr = headers.getptr(NAME); \
+		ERR_FAIL_COND_V_MSG(!_hdr || _hdr->to_lower() != VALUE, false, \
+				"Missing or invalid header '" + String(NAME) + "'. Expected value '" + VALUE + "'."); \
+	} while (false)
 #define WSL_CHECK_NC(NAME, VALUE) \
-	ERR_FAIL_COND_V_MSG(!headers.has(NAME) || headers[NAME] != VALUE, false, \
-			"Missing or invalid header '" + String(NAME) + "'. Expected value '" + VALUE + "'.");
+	do { \
+		const String *_hdr = headers.getptr(NAME); \
+		ERR_FAIL_COND_V_MSG(!_hdr || *_hdr != VALUE, false, \
+				"Missing or invalid header '" + String(NAME) + "'. Expected value '" + VALUE + "'."); \
+	} while (false)
 	WSL_CHECK("connection", "upgrade");
 	WSL_CHECK("upgrade", "websocket");
 	WSL_CHECK_NC("sec-websocket-accept", _compute_key_response(session_key));
 #undef WSL_CHECK_NC
 #undef WSL_CHECK
+	const String *proto_hdr = headers.getptr("sec-websocket-protocol");
 	if (supported_protocols.is_empty()) {
 		// We didn't request a custom protocol
-		ERR_FAIL_COND_V_MSG(headers.has("sec-websocket-protocol"), false, "Received unrequested sub-protocol -> " + headers["sec-websocket-protocol"]);
+		ERR_FAIL_COND_V_MSG(proto_hdr != nullptr, false, "Received unrequested sub-protocol -> " + *proto_hdr);
 	} else {
 		// We requested at least one custom protocol but didn't receive one
-		ERR_FAIL_COND_V_MSG(!headers.has("sec-websocket-protocol"), false, "Requested sub-protocol(s) but received none.");
+		ERR_FAIL_NULL_V_MSG(proto_hdr, false, "Requested sub-protocol(s) but received none.");
 		// Check received sub-protocol was one of those requested.
-		selected_protocol = headers["sec-websocket-protocol"];
+		selected_protocol = *proto_hdr;
 		bool valid = false;
 		for (int i = 0; i < supported_protocols.size(); i++) {
 			if (supported_protocols[i] != selected_protocol) {

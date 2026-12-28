@@ -7,7 +7,10 @@ Every pull request must add at least one timestamped entry below describing what
 Format: `- [YYYY-MM-DD HH:MM UTC] Clear description of what the PR changes.`
 
 - [2026-12-27 17:12 UTC] Guard transfer-worker staging buffer allocation and `buffer_map` calls in `RenderingDevice` to prevent null buffer/pointer crashes and worker pool leaks on allocation or map failure.
+- [2026-12-27 17:15 UTC] Harden audio effects against reverb spread buffer overruns, recording worker data races, invalid capture lengths, and spectrum analyzer divide-by-zero.
+- [2026-12-27 18:50 UTC] Cancel queued async navigation region iteration builds and drain them inline in `NavRegion3D` and `NavRegion2D` destructors so unloading regions never stalls the main thread behind a busy `WorkerThreadPool`.
 - [2026-12-27 17:18 UTC] Update README, AGENTS.md, and CONTRIBUTING.md to Godot 4.9, remove em dashes, and add a newcomer and AI-assisted (Claude/GPT/Gemini) contributor guide.
+- [2026-12-27 17:12 UTC] Default GodotPlugins.runtimeconfig.json to .NET Server GC with 8 heaps and ConserveMemory=5 so direct editor-binary runs avoid Workstation GC frame stalls.
 - [2026-12-27 16:16 UTC] Update README with Garden Engine branding, official logo, Game Support Roadmap graphic, and fork-PR contribution guide.
 - [2026-12-27 15:54 UTC] Require every pull request to add a timestamped description entry to `CHANGELOG.md` in the `PR governance` CI gate.
 

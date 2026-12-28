@@ -42,13 +42,11 @@
 
 class JoltJobSystem final : public JPH::JobSystemWithBarrier {
 	class Job : public JPH::JobSystem::Job {
-		inline static std::atomic<Job *> completed_head = nullptr;
-		inline static SpinLock pop_lock;
-
 #ifdef DEBUG_ENABLED
 		const char *name = nullptr;
 #endif
 
+		JoltJobSystem *owner = nullptr;
 		int64_t task_id = -1;
 
 		std::atomic<Job *> completed_next = nullptr;
@@ -57,19 +55,19 @@ class JoltJobSystem final : public JPH::JobSystemWithBarrier {
 		static bool _is_finished(void *p_user_data);
 
 	public:
-		Job(const char *p_name, JPH::ColorArg p_color, JPH::JobSystem *p_job_system, const JPH::JobSystem::JobFunction &p_job_function, JPH::uint32 p_dependency_count);
+		Job(const char *p_name, JPH::ColorArg p_color, JoltJobSystem *p_job_system, const JPH::JobSystem::JobFunction &p_job_function, JPH::uint32 p_dependency_count);
 		Job(const Job &p_other) = delete;
 		Job(Job &&p_other) = delete;
 		~Job();
 
-		static void push_completed(Job *p_job);
-		static Job *pop_completed();
 		static bool run_finished();
 
 		void queue();
 
 		Job &operator=(const Job &p_other) = delete;
 		Job &operator=(Job &&p_other) = delete;
+
+		friend class JoltJobSystem;
 	};
 
 #ifdef DEBUG_ENABLED
@@ -80,6 +78,10 @@ class JoltJobSystem final : public JPH::JobSystemWithBarrier {
 	// TODO: Check whether the usage of SpinLock is justified or if this should be a mutex instead.
 	inline static SpinLock timings_lock;
 #endif
+
+	std::atomic<Job *> completed_head = nullptr;
+	SpinLock pop_lock;
+	std::atomic<uint32_t> active_tasks = 0;
 
 	JPH::FixedSizeFreeList<Job> jobs;
 
@@ -92,10 +94,13 @@ class JoltJobSystem final : public JPH::JobSystemWithBarrier {
 	virtual void QueueJobs(JPH::JobSystem::Job **p_jobs, JPH::uint p_job_count) override;
 	virtual void FreeJob(JPH::JobSystem::Job *p_job) override;
 
+	void _push_completed(Job *p_job);
+	Job *_pop_completed();
 	void _reclaim_jobs();
 
 public:
 	JoltJobSystem();
+	~JoltJobSystem();
 
 	void pre_step();
 	void post_step();

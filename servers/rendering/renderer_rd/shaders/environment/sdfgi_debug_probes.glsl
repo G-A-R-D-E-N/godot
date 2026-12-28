@@ -41,7 +41,8 @@ vec3 get_sphere_vertex(uint p_vertex_id) {
 	x_angle *= params.section_arc * 0.5f; // remember - 180AA x rot not 360
 	y_angle *= -params.section_arc;
 
-	vec3 point = vec3(sin(x_angle) * sin(y_angle), cos(x_angle), sin(x_angle) * cos(y_angle));
+	float sin_x = sin(x_angle);
+	vec3 point = vec3(sin_x * sin(y_angle), cos(x_angle), sin_x * cos(y_angle));
 
 	return point;
 }
@@ -88,14 +89,18 @@ void main() {
 
 	vec3 vertex = normal_interp * 0.2;
 
-	float probe_cell_size = float(params.grid_size / float(params.probe_axis_size - 1)) / cascades.data[params.cascade].to_cell;
+	float inv_to_cell = 1.0 / cascades.data[params.cascade].to_cell;
+	float probe_cell_size = float(params.grid_size / float(params.probe_axis_size - 1)) * inv_to_cell;
 
+	int axis = params.probe_axis_size;
+	int pi = int(probe_index);
+	int q = pi / axis;
 	ivec3 probe_cell;
-	probe_cell.x = int(probe_index % params.probe_axis_size);
-	probe_cell.y = int(probe_index / (params.probe_axis_size * params.probe_axis_size));
-	probe_cell.z = int((probe_index / params.probe_axis_size) % params.probe_axis_size);
+	probe_cell.x = pi - q * axis;
+	probe_cell.y = q / axis;
+	probe_cell.z = q - probe_cell.y * axis;
 
-	vertex += (cascades.data[params.cascade].offset + vec3(probe_cell) * probe_cell_size) / vec3(1.0, params.y_mult, 1.0);
+	vertex += (cascades.data[params.cascade].offset + vec3(probe_cell) * probe_cell_size) * vec3(1.0, 1.0 / params.y_mult, 1.0);
 
 	gl_Position = scene_data.projection[ViewIndex] * vec4(vertex, 1.0);
 #endif
@@ -106,28 +111,31 @@ void main() {
 
 	vec3 vertex = get_sphere_vertex(gl_VertexIndex) * 0.01;
 
-	float probe_cell_size = float(params.grid_size / float(params.probe_axis_size - 1)) / cascades.data[params.cascade].to_cell;
+	float cell_size = 1.0 / cascades.data[params.cascade].to_cell;
+	float inv_y_mult = 1.0 / params.y_mult;
+	float probe_cell_size = float(params.grid_size / float(params.probe_axis_size - 1)) * cell_size;
 
+	int axis = params.probe_axis_size;
+	int q = probe_index / axis;
 	ivec3 probe_cell;
-	probe_cell.x = int(probe_index % params.probe_axis_size);
-	probe_cell.y = int((probe_index % (params.probe_axis_size * params.probe_axis_size)) / params.probe_axis_size);
-	probe_cell.z = int(probe_index / (params.probe_axis_size * params.probe_axis_size));
+	probe_cell.x = probe_index - q * axis;
+	probe_cell.z = q / axis;
+	probe_cell.y = q - probe_cell.z * axis;
 
-	vertex += (cascades.data[params.cascade].offset + vec3(probe_cell) * probe_cell_size) / vec3(1.0, params.y_mult, 1.0);
+	vertex += (cascades.data[params.cascade].offset + vec3(probe_cell) * probe_cell_size) * vec3(1.0, inv_y_mult, 1.0);
 
 	int probe_voxels = int(params.grid_size.x) / int(params.probe_axis_size - 1);
 	int occluder_index = int(gl_InstanceIndex);
 
 	int diameter = probe_voxels * 2;
+	int oq = occluder_index / diameter;
 	ivec3 occluder_pos;
-	occluder_pos.x = int(occluder_index % diameter);
-	occluder_pos.y = int(occluder_index / (diameter * diameter));
-	occluder_pos.z = int((occluder_index / diameter) % diameter);
+	occluder_pos.x = occluder_index - oq * diameter;
+	occluder_pos.y = oq / diameter;
+	occluder_pos.z = oq - occluder_pos.y * diameter;
 
-	float cell_size = 1.0 / cascades.data[params.cascade].to_cell;
-
-	ivec3 occluder_offset = occluder_pos - ivec3(diameter / 2);
-	vertex += ((vec3(occluder_offset) + vec3(0.5)) * cell_size) / vec3(1.0, params.y_mult, 1.0);
+	ivec3 occluder_offset = occluder_pos - ivec3(probe_voxels);
+	vertex += ((vec3(occluder_offset) + vec3(0.5)) * cell_size) * vec3(1.0, inv_y_mult, 1.0);
 
 	ivec3 global_cell = probe_cell + cascades.data[params.cascade].probe_world_offset;
 	uint occlusion_layer = 0;
@@ -210,7 +218,7 @@ vec2 octahedron_wrap(vec2 v) {
 
 vec2 octahedron_encode(vec3 n) {
 	// https://twitter.com/Stubbesaurus/status/937994790553227264
-	n /= (abs(n.x) + abs(n.y) + abs(n.z));
+	n *= 1.0 / (abs(n.x) + abs(n.y) + abs(n.z));
 	n.xy = n.z >= 0.0 ? n.xy : octahedron_wrap(n.xy);
 	n.xy = n.xy * 0.5 + 0.5;
 	return n.xy;
@@ -219,10 +227,12 @@ vec2 octahedron_encode(vec3 n) {
 void main() {
 #ifdef MODE_PROBES
 
+	int axis2 = params.probe_axis_size * params.probe_axis_size;
+	int pi = int(probe_index);
+	int py = pi / axis2;
 	ivec3 tex_pos;
-	tex_pos.x = int(probe_index) % params.probe_axis_size; //x
-	tex_pos.y = int(probe_index) / (params.probe_axis_size * params.probe_axis_size);
-	tex_pos.x += params.probe_axis_size * ((int(probe_index) / params.probe_axis_size) % params.probe_axis_size); //z
+	tex_pos.x = pi - py * axis2;
+	tex_pos.y = py;
 	tex_pos.z = int(params.cascade);
 
 	vec3 tex_pos_ofs = vec3(octahedron_encode(normal_interp) * float(OCT_SIZE), 0.0);

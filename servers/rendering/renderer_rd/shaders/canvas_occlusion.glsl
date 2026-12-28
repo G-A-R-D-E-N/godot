@@ -44,8 +44,9 @@ layout(location = 0) out highp float depth;
 
 void main() {
 #ifdef POSITIONAL_SHADOW
-	float c = -(constants.z_far + constants.z_near) / (constants.z_far - constants.z_near);
-	float d = -2.0 * constants.z_far * constants.z_near / (constants.z_far - constants.z_near);
+	float inv_span = 1.0 / (constants.z_far - constants.z_near);
+	float c = -(constants.z_far + constants.z_near) * inv_span;
+	float d = -2.0 * constants.z_far * constants.z_near * inv_span;
 
 	mat4 projection = mat4(vec4(1.0, 0.0, 0.0, 0.0),
 			vec4(0.0, 1.0, 0.0, 0.0),
