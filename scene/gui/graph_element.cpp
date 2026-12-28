@@ -51,14 +51,14 @@ Size2 GraphElement::get_minimum_size() const {
 }
 
 void GraphElement::_resort() {
-	Size2 size = get_size();
+	const Rect2 child_rect(Point2(), get_size());
 
 	for (int i = 0; i < get_child_count(); i++) {
 		Control *child = as_sortable_control(get_child(i));
 		if (!child) {
 			continue;
 		}
-		fit_child_in_rect(child, Rect2(Point2(), size));
+		fit_child_in_rect(child, child_rect);
 	}
 }
 
@@ -78,14 +78,8 @@ void GraphElement::_notification(int p_what) {
 }
 
 void GraphElement::_validate_property(PropertyInfo &p_property) const {
-	if (!Engine::get_singleton()->is_editor_hint()) {
-		return;
-	}
-	GraphEdit *graph = Object::cast_to<GraphEdit>(get_parent());
-	if (graph) {
-		if (p_property.name == "position") {
-			p_property.usage |= PROPERTY_USAGE_READ_ONLY;
-		}
+	if (p_property.name == "position" && Engine::get_singleton()->is_editor_hint() && Object::cast_to<GraphEdit>(get_parent())) {
+		p_property.usage |= PROPERTY_USAGE_READ_ONLY;
 	}
 }
 
@@ -131,44 +125,45 @@ Vector2 GraphElement::get_drag_from() {
 void GraphElement::gui_input(const Ref<InputEvent> &p_ev) {
 	ERR_FAIL_COND(p_ev.is_null());
 
-	Ref<InputEventMouseButton> mb = p_ev;
-	if (mb.is_valid()) {
+	const InputEventMouseButton *mb = Object::cast_to<InputEventMouseButton>(p_ev.ptr());
+	if (mb) {
 		ERR_FAIL_NULL_MSG(get_parent_control(), "GraphElement must be the child of a GraphEdit node.");
 
-		if (mb->is_pressed() && mb->get_button_index() == MouseButton::LEFT) {
-			Vector2 mpos = mb->get_position();
+		if (mb->get_button_index() == MouseButton::LEFT) {
+			if (mb->is_pressed()) {
+				Vector2 mpos = mb->get_position();
+				const Size2 cur_size = get_size();
 
-			if (resizable && mpos.x > get_size().x - theme_cache.resizer->get_width() && mpos.y > get_size().y - theme_cache.resizer->get_height()) {
-				resizing = true;
-				resizing_from = mpos;
-				resizing_from_size = get_size();
-				accept_event();
-				return;
-			}
+				if (resizable && mpos.x > cur_size.x - theme_cache.resizer->get_width() && mpos.y > cur_size.y - theme_cache.resizer->get_height()) {
+					resizing = true;
+					resizing_from = mpos;
+					resizing_from_size = cur_size;
+					accept_event();
+					return;
+				}
 
-			emit_signal(SNAME("raise_request"));
-		}
-
-		if (!mb->is_pressed() && mb->get_button_index() == MouseButton::LEFT) {
-			if (resizing) {
+				emit_signal(SNAME("raise_request"));
+			} else if (resizing) {
 				resizing = false;
 				emit_signal(SNAME("resize_end"), get_size());
 				return;
 			}
 		}
+	} else if (resizing) {
+		const InputEventMouseMotion *mm = Object::cast_to<InputEventMouseMotion>(p_ev.ptr());
+		if (mm) {
+			Vector2 mpos = mm->get_position();
+			Vector2 diff = mpos - resizing_from;
+
+			emit_signal(SNAME("resize_request"), resizing_from_size + diff);
+		}
 	}
 
-	Ref<InputEventMouseMotion> mm = p_ev;
-	if (resizing && mm.is_valid()) {
-		Vector2 mpos = mm->get_position();
-		Vector2 diff = mpos - resizing_from;
-
-		emit_signal(SNAME("resize_request"), resizing_from_size + diff);
-	}
-
-	GraphEdit *graph = Object::cast_to<GraphEdit>(get_parent());
-	if (graph && has_focus()) {
-		graph->key_input(p_ev);
+	if (has_focus()) {
+		GraphEdit *graph = Object::cast_to<GraphEdit>(get_parent());
+		if (graph) {
+			graph->key_input(p_ev);
+		}
 	}
 }
 

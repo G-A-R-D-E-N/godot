@@ -31,6 +31,7 @@
 #include "translation_domain.h"
 
 #include "core/object/class_db.h"
+#include "core/string/string_buffer.h"
 #include "core/string/translation.h"
 #include "core/string/translation_server.h"
 #include "core/variant/typed_array.h"
@@ -96,7 +97,8 @@ static _character_accent_pair _character_to_accented[] = {
 };
 
 String TranslationDomain::_get_override_string(const String &p_message) const {
-	String res;
+	StringBuffer<> res;
+	res.reserve(p_message.length() + 1);
 	for (int i = 0; i < p_message.length(); i++) {
 		if (pseudolocalization.skip_placeholders_enabled && _is_placeholder(p_message, i)) {
 			res += p_message[i];
@@ -106,11 +108,12 @@ String TranslationDomain::_get_override_string(const String &p_message) const {
 		}
 		res += '*';
 	}
-	return res;
+	return res.as_string();
 }
 
 String TranslationDomain::_double_vowels(const String &p_message) const {
-	String res;
+	StringBuffer<> res;
+	res.reserve(p_message.length() + 1);
 	for (int i = 0; i < p_message.length(); i++) {
 		if (pseudolocalization.skip_placeholders_enabled && _is_placeholder(p_message, i)) {
 			res += p_message[i];
@@ -124,11 +127,12 @@ String TranslationDomain::_double_vowels(const String &p_message) const {
 			res += p_message[i];
 		}
 	}
-	return res;
+	return res.as_string();
 }
 
 String TranslationDomain::_replace_with_accented_string(const String &p_message) const {
-	String res;
+	StringBuffer<> res;
+	res.reserve(p_message.length() + 1);
 	for (int i = 0; i < p_message.length(); i++) {
 		if (pseudolocalization.skip_placeholders_enabled && _is_placeholder(p_message, i)) {
 			res += p_message[i];
@@ -143,11 +147,12 @@ String TranslationDomain::_replace_with_accented_string(const String &p_message)
 			res += p_message[i];
 		}
 	}
-	return res;
+	return res.as_string();
 }
 
 String TranslationDomain::_wrap_with_fakebidi_characters(const String &p_message) const {
-	String res;
+	StringBuffer<> res;
+	res.reserve(p_message.length() + 3);
 	char32_t fakebidiprefix = U'\u202e';
 	char32_t fakebidisuffix = U'\u202c';
 	res += fakebidiprefix;
@@ -168,7 +173,7 @@ String TranslationDomain::_wrap_with_fakebidi_characters(const String &p_message
 		}
 	}
 	res += fakebidisuffix;
-	return res;
+	return res.as_string();
 }
 
 String TranslationDomain::_add_padding(const String &p_message, int p_length) const {
@@ -180,16 +185,12 @@ String TranslationDomain::_add_padding(const String &p_message, int p_length) co
 }
 
 const char32_t *TranslationDomain::_get_accented_version(char32_t p_character) const {
-	if (!is_ascii_alphabet_char(p_character)) {
-		return nullptr;
+	if (p_character >= 'A' && p_character <= 'Z') {
+		return _character_to_accented[p_character - 'A'].accented_character;
 	}
-
-	for (unsigned int i = 0; i < std_size(_character_to_accented); i++) {
-		if (_character_to_accented[i].character == p_character) {
-			return _character_to_accented[i].accented_character;
-		}
+	if (p_character >= 'a' && p_character <= 'z') {
+		return _character_to_accented[26 + (p_character - 'a')].accented_character;
 	}
-
 	return nullptr;
 }
 
@@ -203,8 +204,9 @@ StringName TranslationDomain::get_message_from_translations(const String &p_loca
 	StringName res;
 	int best_score = 0;
 
+	TranslationServer *ts = TranslationServer::get_singleton();
 	for (const Ref<Translation> &E : translations) {
-		int score = TranslationServer::get_singleton()->compare_locales(p_locale, E->get_locale());
+		int score = ts->compare_locales(p_locale, E->get_locale());
 		if (score > 0 && score >= best_score) {
 			const StringName r = E->get_message(p_message, p_context);
 			if (!r) {
@@ -225,8 +227,9 @@ StringName TranslationDomain::get_message_from_translations(const String &p_loca
 	StringName res;
 	int best_score = 0;
 
+	TranslationServer *ts = TranslationServer::get_singleton();
 	for (const Ref<Translation> &E : translations) {
-		int score = TranslationServer::get_singleton()->compare_locales(p_locale, E->get_locale());
+		int score = ts->compare_locales(p_locale, E->get_locale());
 		if (score > 0 && score >= best_score) {
 			const StringName r = E->get_plural_message(p_message, p_message_plural, p_n, p_context);
 			if (!r) {
@@ -245,6 +248,7 @@ StringName TranslationDomain::get_message_from_translations(const String &p_loca
 
 PackedStringArray TranslationDomain::get_loaded_locales() const {
 	PackedStringArray locales;
+	locales.reserve(translations.size());
 	for (const Ref<Translation> &E : translations) {
 		const String &locale = E->get_locale();
 		if (!locales.has(locale)) {
@@ -259,8 +263,9 @@ Ref<Translation> TranslationDomain::get_translation_object(const String &p_local
 	Ref<Translation> res;
 	int best_score = 0;
 
+	TranslationServer *ts = TranslationServer::get_singleton();
 	for (const Ref<Translation> &E : translations) {
-		int score = TranslationServer::get_singleton()->compare_locales(p_locale, E->get_locale());
+		int score = ts->compare_locales(p_locale, E->get_locale());
 		if (score > 0 && score >= best_score) {
 			res = E;
 			best_score = score;
@@ -299,8 +304,9 @@ HashSet<Ref<Translation>> TranslationDomain::find_translations(const String &p_l
 			}
 		}
 	} else {
+		TranslationServer *ts = TranslationServer::get_singleton();
 		for (const Ref<Translation> &E : translations) {
-			if (TranslationServer::get_singleton()->compare_locales(p_locale, E->get_locale()) > 0) {
+			if (ts->compare_locales(p_locale, E->get_locale()) > 0) {
 				res.insert(E);
 			}
 		}
@@ -320,8 +326,9 @@ bool TranslationDomain::has_translation_for_locale(const String &p_locale, bool 
 			}
 		}
 	} else {
+		TranslationServer *ts = TranslationServer::get_singleton();
 		for (const Ref<Translation> &E : translations) {
-			if (TranslationServer::get_singleton()->compare_locales(p_locale, E->get_locale()) > 0) {
+			if (ts->compare_locales(p_locale, E->get_locale()) > 0) {
 				return true;
 			}
 		}
@@ -357,9 +364,11 @@ StringName TranslationDomain::translate(const StringName &p_message, const Strin
 	const String &locale = locale_override.is_empty() ? TranslationServer::get_singleton()->get_locale() : locale_override;
 	StringName res = get_message_from_translations(locale, p_message, p_context);
 
-	const String &fallback = TranslationServer::get_singleton()->get_fallback_locale();
-	if (!res && fallback.length() >= 2) {
-		res = get_message_from_translations(fallback, p_message, p_context);
+	if (!res) {
+		const String &fallback = TranslationServer::get_singleton()->get_fallback_locale();
+		if (fallback.length() >= 2) {
+			res = get_message_from_translations(fallback, p_message, p_context);
+		}
 	}
 
 	if (!res) {
@@ -376,9 +385,11 @@ StringName TranslationDomain::translate_plural(const StringName &p_message, cons
 	const String &locale = locale_override.is_empty() ? TranslationServer::get_singleton()->get_locale() : locale_override;
 	StringName res = get_message_from_translations(locale, p_message, p_message_plural, p_n, p_context);
 
-	const String &fallback = TranslationServer::get_singleton()->get_fallback_locale();
-	if (!res && fallback.length() >= 2) {
-		res = get_message_from_translations(fallback, p_message, p_message_plural, p_n, p_context);
+	if (!res) {
+		const String &fallback = TranslationServer::get_singleton()->get_fallback_locale();
+		if (fallback.length() >= 2) {
+			res = get_message_from_translations(fallback, p_message, p_message_plural, p_n, p_context);
+		}
 	}
 
 	if (!res) {

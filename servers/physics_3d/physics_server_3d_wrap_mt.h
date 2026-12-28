@@ -31,8 +31,11 @@
 #pragma once
 
 #include "core/object/worker_thread_pool.h"
+#include "core/os/mutex.h"
 #include "core/os/thread.h"
 #include "core/templates/command_queue_mt.h"
+#include "core/templates/hash_set.h"
+#include "core/templates/local_vector.h"
 #include "servers/physics_3d/physics_server_3d.h"
 
 #define ASYNC_COND_PUSH (Thread::get_caller_id() != server_thread && !(doing_sync.is_set() && Thread::is_main_thread()))
@@ -60,6 +63,11 @@
 
 #include "servers/server_wrap_mt_common.h"
 
+#define FUNCRID_SHAPE(m_type) \
+	virtual RID m_type##_create() override { \
+		return _track_shape_rid(physics_server_3d->m_type##_create()); \
+	}
+
 class PhysicsServer3DWrapMT : public PhysicsServer3D {
 	GDSOFTCLASS(PhysicsServer3DWrapMT, PhysicsServer3D);
 
@@ -73,6 +81,32 @@ class PhysicsServer3DWrapMT : public PhysicsServer3D {
 	bool create_thread = false;
 	SafeFlag doing_sync;
 
+	struct BackgroundFree {
+		RID rid;
+		uint64_t queued_usec = 0;
+	};
+	static constexpr uint32_t BACKGROUND_FREE_MAX_COUNT = 5000;
+	static constexpr uint64_t BACKGROUND_FREE_MAX_AGE_USEC = 2000000;
+	static constexpr uint64_t DEFAULT_BACKGROUND_FREE_BUDGET_USEC = 1000;
+	static constexpr uint32_t BACKGROUND_FREE_MAX_STEPS = 64;
+
+	mutable BinaryMutex background_free_mutex;
+	mutable HashSet<uint64_t> shape_rids;
+	LocalVector<BackgroundFree> background_free_queue;
+	uint32_t background_free_head = 0;
+	uint64_t background_free_popped = 0;
+	uint32_t background_free_steps = 0;
+	uint64_t background_free_budget_override_usec = UINT64_MAX;
+	std::atomic<bool> background_free_enabled{ false };
+	bool background_free_stopped = false;
+
+	RID _track_shape_rid(RID p_rid);
+	bool _try_queue_background_shape_free(RID p_rid);
+	void _untrack_shape_rid(RID p_rid);
+	uint64_t _mark_background_frees();
+	uint64_t _resolve_background_free_budget_usec() const;
+	void _run_background_frees(uint64_t p_until, uint64_t p_budget_usec);
+
 	void _assign_mt_ids(WorkerThreadPool::TaskID p_pump_task_id);
 	void _thread_exit();
 	void _thread_step(real_t p_delta);
@@ -81,16 +115,16 @@ class PhysicsServer3DWrapMT : public PhysicsServer3D {
 
 public:
 	//FUNC1RID(shape,PS3DE::ShapeType); todo fix
-	FUNCRID(world_boundary_shape)
-	FUNCRID(separation_ray_shape)
-	FUNCRID(sphere_shape)
-	FUNCRID(box_shape)
-	FUNCRID(capsule_shape)
-	FUNCRID(cylinder_shape)
-	FUNCRID(convex_polygon_shape)
-	FUNCRID(concave_polygon_shape)
-	FUNCRID(heightmap_shape)
-	FUNCRID(custom_shape)
+	FUNCRID_SHAPE(world_boundary_shape)
+	FUNCRID_SHAPE(separation_ray_shape)
+	FUNCRID_SHAPE(sphere_shape)
+	FUNCRID_SHAPE(box_shape)
+	FUNCRID_SHAPE(capsule_shape)
+	FUNCRID_SHAPE(cylinder_shape)
+	FUNCRID_SHAPE(convex_polygon_shape)
+	FUNCRID_SHAPE(concave_polygon_shape)
+	FUNCRID_SHAPE(heightmap_shape)
+	FUNCRID_SHAPE(custom_shape)
 
 	FUNC2(shape_set_data, RID, const Variant &);
 	FUNC2(shape_set_custom_solver_bias, RID, real_t);
@@ -396,8 +430,21 @@ public:
 
 	/* MISC */
 
-	FUNC1(free_rid, RID);
+	virtual void free_rid(RID p_rid) override {
+		if (ASYNC_COND_PUSH) {
+			if (!_try_queue_background_shape_free(p_rid)) {
+				command_queue.push(physics_server_3d, &PhysicsServer3D::free_rid, p_rid);
+			}
+		} else {
+			_untrack_shape_rid(p_rid);
+			command_queue.flush_if_pending();
+			physics_server_3d->free_rid(p_rid);
+		}
+	}
 	FUNC1(set_active, bool);
+
+	void set_background_free_budget_usec_override(uint64_t p_budget_usec);
+	uint32_t get_pending_background_free_count() const;
 
 	virtual void init() override;
 	virtual void step(real_t p_step) override;
@@ -418,6 +465,7 @@ public:
 	~PhysicsServer3DWrapMT();
 };
 
+#undef FUNCRID_SHAPE
 #undef ServerNameWrapMT
 #undef ServerName
 #undef server_name

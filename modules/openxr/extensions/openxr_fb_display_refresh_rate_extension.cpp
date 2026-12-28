@@ -87,10 +87,11 @@ float OpenXRDisplayRefreshRateExtension::get_refresh_rate() const {
 	float refresh_rate = 0.0;
 
 	if (display_refresh_rate_ext) {
+		OpenXRAPI *openxr_api = OpenXRAPI::get_singleton();
 		float rate;
-		XrResult result = xrGetDisplayRefreshRateFB(OpenXRAPI::get_singleton()->get_session(), &rate);
+		XrResult result = xrGetDisplayRefreshRateFB(openxr_api->get_session(), &rate);
 		if (XR_FAILED(result)) {
-			print_line("OpenXR: Failed to obtain refresh rate [", OpenXRAPI::get_singleton()->get_error_string(result), "]");
+			print_line("OpenXR: Failed to obtain refresh rate [", openxr_api->get_error_string(result), "]");
 		} else {
 			refresh_rate = rate;
 		}
@@ -101,9 +102,10 @@ float OpenXRDisplayRefreshRateExtension::get_refresh_rate() const {
 
 void OpenXRDisplayRefreshRateExtension::set_refresh_rate(float p_refresh_rate) {
 	if (display_refresh_rate_ext) {
-		XrResult result = xrRequestDisplayRefreshRateFB(OpenXRAPI::get_singleton()->get_session(), p_refresh_rate);
+		OpenXRAPI *openxr_api = OpenXRAPI::get_singleton();
+		XrResult result = xrRequestDisplayRefreshRateFB(openxr_api->get_session(), p_refresh_rate);
 		if (XR_FAILED(result)) {
-			print_line("OpenXR: Failed to set refresh rate [", OpenXRAPI::get_singleton()->get_error_string(result), "]");
+			print_line("OpenXR: Failed to set refresh rate [", openxr_api->get_error_string(result), "]");
 		}
 	}
 }
@@ -113,29 +115,32 @@ Array OpenXRDisplayRefreshRateExtension::get_available_refresh_rates() const {
 	XrResult result;
 
 	if (display_refresh_rate_ext) {
+		OpenXRAPI *openxr_api = OpenXRAPI::get_singleton();
+		XrSession session = openxr_api->get_session();
 		uint32_t display_refresh_rate_count = 0;
-		result = xrEnumerateDisplayRefreshRatesFB(OpenXRAPI::get_singleton()->get_session(), 0, &display_refresh_rate_count, nullptr);
+		result = xrEnumerateDisplayRefreshRatesFB(session, 0, &display_refresh_rate_count, nullptr);
 		if (XR_FAILED(result)) {
-			print_line("OpenXR: Failed to obtain refresh rates count [", OpenXRAPI::get_singleton()->get_error_string(result), "]");
+			print_line("OpenXR: Failed to obtain refresh rates count [", openxr_api->get_error_string(result), "]");
 		}
 
 		if (display_refresh_rate_count > 0) {
 			float *display_refresh_rates = (float *)memalloc(sizeof(float) * display_refresh_rate_count);
 			if (display_refresh_rates == nullptr) {
-				print_line("OpenXR: Failed to obtain refresh rates memory buffer [", OpenXRAPI::get_singleton()->get_error_string(result), "]");
+				print_line("OpenXR: Failed to obtain refresh rates memory buffer [", openxr_api->get_error_string(result), "]");
 				return arr;
 			}
 
-			result = xrEnumerateDisplayRefreshRatesFB(OpenXRAPI::get_singleton()->get_session(), display_refresh_rate_count, &display_refresh_rate_count, display_refresh_rates);
+			result = xrEnumerateDisplayRefreshRatesFB(session, display_refresh_rate_count, &display_refresh_rate_count, display_refresh_rates);
 			if (XR_FAILED(result)) {
-				print_line("OpenXR: Failed to obtain refresh rates count [", OpenXRAPI::get_singleton()->get_error_string(result), "]");
+				print_line("OpenXR: Failed to obtain refresh rates count [", openxr_api->get_error_string(result), "]");
 				memfree(display_refresh_rates);
 				return arr;
 			}
 
-			for (uint32_t i = 0; i < display_refresh_rate_count; i++) {
-				float refresh_rate = display_refresh_rates[i];
-				arr.push_back(Variant(refresh_rate));
+			if (arr.resize(display_refresh_rate_count) == OK) {
+				for (uint32_t i = 0; i < display_refresh_rate_count; i++) {
+					arr[i] = display_refresh_rates[i];
+				}
 			}
 
 			memfree(display_refresh_rates);

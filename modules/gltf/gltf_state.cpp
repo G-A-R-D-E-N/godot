@@ -375,10 +375,8 @@ void GLTFState::set_animations_bind(const TypedArray<GLTFAnimation> &p_animation
 }
 
 Node *GLTFState::get_scene_node(GLTFNodeIndex p_gltf_node_index) const {
-	if (!scene_nodes.has(p_gltf_node_index)) {
-		return nullptr;
-	}
-	return scene_nodes[p_gltf_node_index];
+	Node *const *node_ptr = scene_nodes.getptr(p_gltf_node_index);
+	return node_ptr ? *node_ptr : nullptr;
 }
 
 GLTFNodeIndex GLTFState::get_node_index(Node *p_node) const {
@@ -488,7 +486,7 @@ GLTFNodeIndex GLTFState::append_gltf_node(Ref<GLTFNode> p_gltf_node, Node *p_god
 	if (p_parent_node_index == -1) {
 		root_nodes.append(new_index);
 	} else if (p_parent_node_index < new_index) {
-		nodes.write[p_parent_node_index]->append_child_index(new_index);
+		nodes[p_parent_node_index]->append_child_index(new_index);
 	}
 	return new_index;
 }

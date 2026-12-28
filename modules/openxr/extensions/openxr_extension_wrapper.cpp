@@ -102,6 +102,10 @@ HashMap<String, bool *> OpenXRExtensionWrapper::get_requested_extensions(XrVersi
 
 	if (GDVIRTUAL_CALL(_get_requested_extensions, (uint64_t)p_xr_version, request_extension)) {
 		HashMap<String, bool *> result;
+		const int count = request_extension.size();
+		if (count > 0) {
+			result.reserve(count);
+		}
 		for (const KeyValue<Variant, Variant> &kv : request_extension) {
 			GDExtensionPtr<bool> value = VariantCaster<GDExtensionPtr<bool>>::cast(kv.value);
 			result.insert(kv.key, value);
@@ -112,6 +116,10 @@ HashMap<String, bool *> OpenXRExtensionWrapper::get_requested_extensions(XrVersi
 #ifndef DISABLE_DEPRECATED
 	if (GDVIRTUAL_CALL(_get_requested_extensions_bind_compat_109302, request_extension)) {
 		HashMap<String, bool *> result;
+		const int count = request_extension.size();
+		if (count > 0) {
+			result.reserve(count);
+		}
 		for (const KeyValue<Variant, Variant> &kv : request_extension) {
 			GDExtensionPtr<bool> value = VariantCaster<GDExtensionPtr<bool>>::cast(kv.value);
 			result.insert(kv.key, value);
@@ -425,7 +433,8 @@ void OpenXRExtensionWrapper::get_viewport_composition_layer_extension_properties
 	TypedArray<Dictionary> properties;
 
 	if (GDVIRTUAL_CALL(_get_viewport_composition_layer_extension_properties, properties)) {
-		for (int i = 0; i < properties.size(); i++) {
+		const int count = properties.size();
+		for (int i = 0; i < count; i++) {
 			p_property_list->push_back(PropertyInfo::from_dict(properties[i]));
 		}
 	}

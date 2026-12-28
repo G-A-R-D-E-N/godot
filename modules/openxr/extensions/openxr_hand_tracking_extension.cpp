@@ -133,7 +133,8 @@ void OpenXRHandTrackingExtension::on_process() {
 	}
 
 	// process our hands
-	const XrTime time = OpenXRAPI::get_singleton()->get_predicted_display_time();
+	OpenXRAPI *openxr_api = OpenXRAPI::get_singleton();
+	const XrTime time = openxr_api->get_predicted_display_time();
 	if (time == 0) {
 		// we don't have timing info yet, or we're skipping a frame...
 		return;
@@ -170,10 +171,10 @@ void OpenXRHandTrackingExtension::on_process() {
 				XR_HAND_JOINT_SET_DEFAULT_EXT, // handJointSet
 			};
 
-			result = xrCreateHandTrackerEXT(OpenXRAPI::get_singleton()->get_session(), &create_info, &hand_trackers[i].hand_tracker);
+			result = xrCreateHandTrackerEXT(openxr_api->get_session(), &create_info, &hand_trackers[i].hand_tracker);
 			if (XR_FAILED(result)) {
 				// not successful? then we do nothing.
-				print_line("OpenXR: Failed to obtain hand tracking information [", OpenXRAPI::get_singleton()->get_error_string(result), "]");
+				print_line("OpenXR: Failed to obtain hand tracking information [", openxr_api->get_error_string(result), "]");
 				hand_trackers[i].is_initialized = false;
 			} else {
 				next_pointer = nullptr;
@@ -193,7 +194,7 @@ void OpenXRHandTrackingExtension::on_process() {
 				}
 
 				// Needed for vendor hand tracking extensions implemented from GDExtension.
-				for (OpenXRExtensionWrapper *wrapper : OpenXRAPI::get_singleton()->get_registered_extension_wrappers()) {
+				for (OpenXRExtensionWrapper *wrapper : openxr_api->get_registered_extension_wrappers()) {
 					void *np = wrapper->set_hand_joint_locations_and_get_next_pointer(i, next_pointer);
 					if (np != nullptr) {
 						next_pointer = np;
@@ -218,7 +219,7 @@ void OpenXRHandTrackingExtension::on_process() {
 		}
 
 		if (hand_trackers[i].is_initialized) {
-			Ref<XRHandTracker> godot_tracker = hand_trackers[i].godot_tracker;
+			const Ref<XRHandTracker> &godot_tracker = hand_trackers[i].godot_tracker;
 			void *next_pointer = nullptr;
 
 			XrHandJointsMotionRangeInfoEXT motion_range_info = { XR_TYPE_HAND_JOINTS_MOTION_RANGE_INFO_EXT, next_pointer, hand_trackers[i].motion_range };
@@ -236,10 +237,10 @@ void OpenXRHandTrackingExtension::on_process() {
 			result = xrLocateHandJointsEXT(hand_trackers[i].hand_tracker, &locateInfo, &hand_trackers[i].locations);
 			if (XR_FAILED(result)) {
 				// not successful? then we do nothing.
-				print_line("OpenXR: Failed to get tracking for hand", i, "[", OpenXRAPI::get_singleton()->get_error_string(result), "]");
+				print_line("OpenXR: Failed to get tracking for hand", i, "[", openxr_api->get_error_string(result), "]");
 				godot_tracker->set_hand_tracking_source(XRHandTracker::HAND_TRACKING_SOURCE_UNKNOWN);
 				godot_tracker->set_has_tracking_data(false);
-				godot_tracker->invalidate_pose("default");
+				godot_tracker->invalidate_pose(SNAME("default"));
 				continue;
 			}
 
@@ -253,7 +254,7 @@ void OpenXRHandTrackingExtension::on_process() {
 				// SKELETON_RIG_HUMANOID bone adjustment. This rotation performs:
 				// OpenXR Z+ -> Godot Humanoid Y-  (Back along the bone)
 				// OpenXR Y+ -> Godot Humanoid Z- (Out the back of the hand)
-				const Quaternion bone_adjustment(0.0, -Math::SQRT12, Math::SQRT12, 0.0);
+				static const Quaternion bone_adjustment(0.0, -Math::SQRT12, Math::SQRT12, 0.0);
 
 				for (int joint = 0; joint < XR_HAND_JOINT_COUNT_EXT; joint++) {
 					const XrHandJointLocationEXT &location = hand_trackers[i].joint_locations[joint];
@@ -316,18 +317,18 @@ void OpenXRHandTrackingExtension::on_process() {
 							}
 							godot_tracker->set_hand_tracking_source(source);
 							godot_tracker->set_has_tracking_data(true);
-							godot_tracker->set_pose("default", transform, linear_velocity, angular_velocity);
+							godot_tracker->set_pose(SNAME("default"), transform, linear_velocity, angular_velocity);
 						} else {
 							godot_tracker->set_hand_tracking_source(hand_tracking_source_ext ? XRHandTracker::HAND_TRACKING_SOURCE_NOT_TRACKED : XRHandTracker::HAND_TRACKING_SOURCE_UNKNOWN);
 							godot_tracker->set_has_tracking_data(false);
-							godot_tracker->invalidate_pose("default");
+							godot_tracker->invalidate_pose(SNAME("default"));
 						}
 					}
 				}
 			} else {
 				godot_tracker->set_hand_tracking_source(hand_tracking_source_ext ? XRHandTracker::HAND_TRACKING_SOURCE_NOT_TRACKED : XRHandTracker::HAND_TRACKING_SOURCE_UNKNOWN);
 				godot_tracker->set_has_tracking_data(false);
-				godot_tracker->invalidate_pose("default");
+				godot_tracker->invalidate_pose(SNAME("default"));
 			}
 		}
 	}
@@ -349,7 +350,7 @@ void OpenXRHandTrackingExtension::cleanup_hand_tracking() {
 			hand_trackers[i].is_initialized = false;
 			hand_trackers[i].hand_tracker = XR_NULL_HANDLE;
 
-			XRServer::get_singleton()->remove_tracker(hand_trackers[i].godot_tracker);
+			xr_server->remove_tracker(hand_trackers[i].godot_tracker);
 		}
 	}
 }

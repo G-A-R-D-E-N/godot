@@ -109,7 +109,7 @@ void CreditsRoll::input(const Ref<InputEvent> &p_event) {
 void CreditsRoll::_notification(int p_what) {
 	switch (p_what) {
 		case NOTIFICATION_POSTINITIALIZE: {
-			connect("visibility_changed", callable_mp(this, &CreditsRoll::_visibility_changed));
+			connect(SNAME("visibility_changed"), callable_mp(this, &CreditsRoll::_visibility_changed));
 		} break;
 
 		case NOTIFICATION_TRANSLATION_CHANGED: {
@@ -125,18 +125,19 @@ void CreditsRoll::_notification(int p_what) {
 				break;
 			}
 
-			if (Input::get_singleton()->is_mouse_button_pressed(MouseButton::RIGHT) || Input::get_singleton()->is_action_pressed(SNAME("ui_cancel"))) {
+			Input *input = Input::get_singleton();
+			if (input->is_mouse_button_pressed(MouseButton::RIGHT) || input->is_action_pressed(SNAME("ui_cancel"))) {
 				hide();
 				break;
 			}
 
-			bool lmb = Input::get_singleton()->is_mouse_button_pressed(MouseButton::LEFT);
+			bool lmb = input->is_mouse_button_pressed(MouseButton::LEFT);
 			if (!mouse_enabled && !lmb) {
 				// Makes sure that the initial double click does not speed up text.
 				mouse_enabled = true;
 			}
 
-			if ((mouse_enabled && lmb) || Input::get_singleton()->is_action_pressed(SNAME("ui_accept"))) {
+			if ((mouse_enabled && lmb) || input->is_action_pressed(SNAME("ui_accept"))) {
 				content->set_position(Vector2(pos.x, pos.y - 2000 * get_process_delta_time()));
 			} else {
 				content->set_position(Vector2(pos.x, pos.y - 100 * get_process_delta_time()));
@@ -148,20 +149,20 @@ void CreditsRoll::_notification(int p_what) {
 void CreditsRoll::roll_credits() {
 	if (!project_manager) {
 		Ref<Theme> theme;
-		if (EditorNode::get_singleton()) {
-			theme = EditorNode::get_singleton()->get_editor_theme();
-		} else if (ProjectManager::get_singleton()) {
-			theme = ProjectManager::get_singleton()->get_theme();
+		if (EditorNode *editor = EditorNode::get_singleton()) {
+			theme = editor->get_editor_theme();
+		} else if (ProjectManager *pm = ProjectManager::get_singleton()) {
+			theme = pm->get_theme();
 		} else {
 			return;
 		}
-		font_size_normal = theme->get_font_size("main_size", EditorStringName(EditorFonts)) * 2;
+		font_size_normal = theme->get_font_size(SNAME("main_size"), EditorStringName(EditorFonts)) * 2;
 		font_size_header = font_size_normal + 10 * EDSCALE;
 		font_size_big_header = font_size_header + 20 * EDSCALE;
-		bold_font = theme->get_font("bold", EditorStringName(EditorFonts));
+		bold_font = theme->get_font(SNAME("bold"), EditorStringName(EditorFonts));
 
 		{
-			const Ref<Texture2D> logo_texture = theme->get_icon("Logo", EditorStringName(EditorIcons));
+			const Ref<Texture2D> logo_texture = theme->get_icon(SNAME("Logo"), EditorStringName(EditorIcons));
 
 			TextureRect *logo = memnew(TextureRect);
 			logo->set_custom_minimum_size(Vector2(0, logo_texture->get_height() * 3));

@@ -34,56 +34,69 @@
 #include "core/io/file_access_memory.h"
 #include "core/io/translation_loader_po.h"
 #include "core/string/translation_server.h"
+#include "core/templates/local_vector.h"
 #include "editor/translations/doc_translations.gen.h"
 #include "editor/translations/editor_translations.gen.h"
 #include "editor/translations/extractable_translations.gen.h"
 #include "editor/translations/property_translations.gen.h"
 
 Vector<String> get_editor_locales() {
+	int count = 0;
+	for (const EditorTranslationList *etl = _editor_translations; etl->lang; etl++) {
+		count++;
+	}
+
 	Vector<String> locales;
+	locales.reserve(count);
 
 	for (const EditorTranslationList *etl = _editor_translations; etl->lang; etl++) {
-		const String &locale = etl->lang;
-		locales.push_back(locale);
+		locales.push_back(etl->lang);
 	}
 
 	return locales;
 }
 
 static void _load(const Ref<TranslationDomain> p_domain, const String &p_locale, const EditorTranslationList *p_etl, const uint8_t *p_data, unsigned int p_decomp_size, unsigned int p_comp_size) {
+	const String &full_locale = p_locale;
+	const String base_locale = p_locale.get_slicec('@', 0).get_slicec('_', 0);
+	LocalVector<const EditorTranslationList *> matched;
+	for (const EditorTranslationList *etl = p_etl; etl->lang; etl++) {
+		if (full_locale == etl->lang || base_locale == etl->lang) {
+			matched.push_back(etl);
+		}
+	}
+	if (matched.is_empty()) {
+		return;
+	}
+
 	LocalVector<uint8_t> data;
 	data.resize_uninitialized(p_decomp_size);
 	const int64_t ret = Compression::decompress(data.ptr(), p_decomp_size, p_data, p_comp_size, Compression::MODE_ZSTD);
 	ERR_FAIL_COND_MSG(ret == -1, "Compressed file is corrupt.");
 
-	String full_locale = p_locale;
-	String base_locale = p_locale.get_slicec('@', 0).split("_")[0];
-	for (const EditorTranslationList *etl = p_etl; etl->lang; etl++) {
-		if (etl->lang == full_locale || etl->lang == base_locale) {
-			ERR_CONTINUE(etl->offset + etl->size > data.size());
+	for (const EditorTranslationList *etl : matched) {
+		ERR_CONTINUE(etl->offset + etl->size > data.size());
 
-			Ref<FileAccessMemory> fa;
-			fa.instantiate();
-			fa->open_custom(data.ptr() + etl->offset, etl->size);
+		Ref<FileAccessMemory> fa;
+		fa.instantiate();
+		fa->open_custom(data.ptr() + etl->offset, etl->size);
 
-			Ref<Translation> tr = TranslationLoaderPO::load_translation(fa);
-			if (tr.is_valid()) {
-				tr->set_locale(etl->lang);
-				p_domain->add_translation(tr);
-			}
+		Ref<Translation> tr = TranslationLoaderPO::load_translation(fa);
+		if (tr.is_valid()) {
+			tr->set_locale(etl->lang);
+			p_domain->add_translation(tr);
 		}
 	}
 }
 
 void load_editor_translations(const String &p_locale) {
-	Ref<TranslationDomain> domain;
-
-	domain = TranslationServer::get_singleton()->get_editor_domain();
+	TranslationServer *ts = TranslationServer::get_singleton();
+	Ref<TranslationDomain> domain = ts->get_editor_domain();
 	domain->clear();
 	_load(domain, p_locale, _editor_translations, (const uint8_t *)_editor_translation_compressed, _editor_decomp_size, _editor_comp_size);
 	_load(domain, p_locale, _extractable_translations, (const uint8_t *)_extractable_translation_compressed, _extractable_decomp_size, _extractable_comp_size);
 
-	domain = TranslationServer::get_singleton()->get_property_domain();
+	domain = ts->get_property_domain();
 	domain->clear();
 	_load(domain, p_locale, _property_translations, (const uint8_t *)_property_translation_compressed, _property_decomp_size, _property_comp_size);
 }
@@ -156,11 +169,7 @@ Vector<Vector<String>> get_extractable_message_list() {
 					// In POT files, "msgctxt" appears before "msgid". If we encounter a "msgctxt", we add what we have read
 					// and set "entered_context" to true to prevent adding twice.
 					if (!msg_id.is_empty()) {
-						Vector<String> msgs;
-						msgs.push_back(msg_id);
-						msgs.push_back(msg_context);
-						msgs.push_back(msg_id_plural);
-						list.push_back(msgs);
+						list.push_back({ msg_id, msg_context, msg_id_plural });
 					}
 					msg_context = "";
 					l = l.substr(7).strip_edges();
@@ -178,11 +187,7 @@ Vector<Vector<String>> get_extractable_message_list() {
 					ERR_FAIL_COND_V_MSG(status == STATUS_READING_ID, Vector<Vector<String>>(), "Unexpected 'msgid', was expecting 'msgstr' while parsing: " + path + ":" + itos(line));
 
 					if (!msg_id.is_empty() && !entered_context) {
-						Vector<String> msgs;
-						msgs.push_back(msg_id);
-						msgs.push_back(msg_context);
-						msgs.push_back(msg_id_plural);
-						list.push_back(msgs);
+						list.push_back({ msg_id, msg_context, msg_id_plural });
 					}
 
 					l = l.substr(5).strip_edges();
@@ -220,13 +225,15 @@ Vector<Vector<String>> get_extractable_message_list() {
 				// where the backslash is the one being escaped, not the quote.
 				int end_pos = -1;
 				bool escape_next = false;
-				for (int i = 0; i < l.length(); i++) {
-					if (l[i] == '\\' && !escape_next) {
+				const int line_len = l.length();
+				for (int i = 0; i < line_len; i++) {
+					const char32_t c = l[i];
+					if (c == '\\' && !escape_next) {
 						escape_next = true;
 						continue;
 					}
 
-					if (l[i] == '"' && !escape_next) {
+					if (c == '"' && !escape_next) {
 						end_pos = i;
 						break;
 					}

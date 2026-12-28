@@ -115,8 +115,9 @@ void ReflectionProbeGizmoPlugin::set_handle(const EditorNode3DGizmo *p_gizmo, in
 		Geometry3D::get_closest_points_between_segments(origin - axis * 16384, origin + axis * 16384, sg[0], sg[1], ra, rb);
 		// Adjust the actual position to account for the gizmo handle position
 		float d = ra[p_id] + 0.25;
-		if (Node3DEditor::get_singleton()->is_snap_enabled()) {
-			d = Math::snapped(d, Node3DEditor::get_singleton()->get_translate_snap());
+		Node3DEditor *n3e = Node3DEditor::get_singleton();
+		if (n3e->is_snap_enabled()) {
+			d = Math::snapped(d, n3e->get_translate_snap());
 		}
 
 		origin[p_id] = d;
@@ -142,8 +143,8 @@ void ReflectionProbeGizmoPlugin::commit_handle(const EditorNode3DGizmo *p_gizmo,
 
 	EditorUndoRedoManager *ur = EditorUndoRedoManager::get_singleton();
 	ur->create_action(TTR("Change Probe Origin Offset"));
-	ur->add_do_method(probe, "set_origin_offset", probe->get_origin_offset());
-	ur->add_undo_method(probe, "set_origin_offset", restore.position);
+	ur->add_do_method(probe, SNAME("set_origin_offset"), probe->get_origin_offset());
+	ur->add_undo_method(probe, SNAME("set_origin_offset"), restore.position);
 	ur->commit_action();
 }
 
@@ -154,23 +155,29 @@ void ReflectionProbeGizmoPlugin::redraw(EditorNode3DGizmo *p_gizmo) {
 		ReflectionProbe *probe = Object::cast_to<ReflectionProbe>(p_gizmo->get_node_3d());
 		Vector<Vector3> lines;
 		Vector<Vector3> internal_lines;
-		Vector3 size = probe->get_size();
+		const Vector3 size = probe->get_size();
+		const float blend_distance = probe->get_blend_distance();
+		const Vector3 origin_offset = probe->get_origin_offset();
+		const bool has_origin_offset = origin_offset != Vector3(0.0, 0.0, 0.0);
 
-		AABB aabb;
-		aabb.position = -size / 2;
-		aabb.size = size;
+		lines.reserve((blend_distance != 0.0 ? 24 : 0) + (has_origin_offset ? 6 : 0));
 
-		AABB blend_aabb;
-		for (int i = 0; i < 3; i++) {
-			blend_aabb.position[i] = aabb.position[i] + probe->get_blend_distance();
-			blend_aabb.size[i] = aabb.size[i] - probe->get_blend_distance() * 2.0;
-			if (blend_aabb.size[i] < blend_aabb.position[i]) {
-				blend_aabb.position[i] = aabb.position[i] + aabb.size[i] / 2.0;
-				blend_aabb.size[i] = 0.0;
+		if (blend_distance != 0.0) {
+			AABB aabb;
+			aabb.position = -size / 2;
+			aabb.size = size;
+
+			AABB blend_aabb;
+			const float blend_twice = blend_distance * 2.0;
+			for (int i = 0; i < 3; i++) {
+				blend_aabb.position[i] = aabb.position[i] + blend_distance;
+				blend_aabb.size[i] = aabb.size[i] - blend_twice;
+				if (blend_aabb.size[i] < blend_aabb.position[i]) {
+					blend_aabb.position[i] = aabb.position[i] + aabb.size[i] / 2.0;
+					blend_aabb.size[i] = 0.0;
+				}
 			}
-		}
 
-		if (probe->get_blend_distance() != 0.0) {
 			for (int i = 0; i < 12; i++) {
 				Vector3 a;
 				Vector3 b;
@@ -179,6 +186,7 @@ void ReflectionProbeGizmoPlugin::redraw(EditorNode3DGizmo *p_gizmo) {
 				lines.push_back(b);
 			}
 
+			internal_lines.reserve(16);
 			for (int i = 0; i < 8; i++) {
 				Vector3 ep = aabb.get_endpoint(i);
 				internal_lines.push_back(blend_aabb.get_endpoint(i));
@@ -186,11 +194,11 @@ void ReflectionProbeGizmoPlugin::redraw(EditorNode3DGizmo *p_gizmo) {
 			}
 		}
 
-		Vector<Vector3> handles = helper->box_get_handles(probe->get_size());
+		Vector<Vector3> handles = helper->box_get_handles(size);
 
-		if (probe->get_origin_offset() != Vector3(0.0, 0.0, 0.0)) {
+		if (has_origin_offset) {
 			for (int i = 0; i < 3; i++) {
-				Vector3 orig_handle = probe->get_origin_offset();
+				Vector3 orig_handle = origin_offset;
 				orig_handle[i] -= 0.25;
 				lines.push_back(orig_handle);
 

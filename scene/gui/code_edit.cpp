@@ -3508,17 +3508,19 @@ void CodeEdit::_update_delimiter_cache(int p_from_line, int p_to_line) {
 	}
 
 	int in_region = -1;
+	RBMap<int, int> *cache_ptr = delimiter_cache.is_empty() ? nullptr : delimiter_cache.ptrw();
 	for (int i = start_line; i < MIN(end_line + 1, line_count); i++) {
-		int current_end_region = (i < 0 || delimiter_cache[i].size() < 1) ? -1 : delimiter_cache[i].back()->value();
-		in_region = (i <= 0 || delimiter_cache[i - 1].size() < 1) ? -1 : delimiter_cache[i - 1].back()->value();
+		int current_end_region = (i < 0 || cache_ptr[i].size() < 1) ? -1 : cache_ptr[i].back()->value();
+		in_region = (i <= 0 || cache_ptr[i - 1].size() < 1) ? -1 : cache_ptr[i - 1].back()->value();
 
 		const String &str = get_line(i);
 		const int line_length = str.length();
-		delimiter_cache.write[i].clear();
+		RBMap<int, int> &line_cache = cache_ptr[i];
+		line_cache.clear();
 
 		if (str.length() == 0) {
 			if (in_region != -1) {
-				delimiter_cache.write[i][0] = in_region;
+				line_cache[0] = in_region;
 			}
 			if (i == end_line && current_end_region != in_region) {
 				end_line++;
@@ -3564,14 +3566,14 @@ void CodeEdit::_update_delimiter_cache(int p_from_line, int p_to_line) {
 					}
 					same_line = true;
 					in_region = d;
-					delimiter_cache.write[i][from + 1] = d;
+					line_cache[from + 1] = d;
 					from += start_key_length;
 
 					/* check if it's the whole line */
 					if (end_key_length == 0 || delimiters[d].line_only || from + end_key_length > line_length) {
 						j = line_length;
 						if (delimiters[d].line_only) {
-							delimiter_cache.write[i][line_length + 1] = -1;
+							line_cache[line_length + 1] = -1;
 						} else {
 							end_region = in_region;
 						}
@@ -3619,7 +3621,7 @@ void CodeEdit::_update_delimiter_cache(int p_from_line, int p_to_line) {
 			j = from + (end_key_length - 1);
 			end_region = (region_end_index == -1) ? in_region : -1;
 			if (!same_line || region_end_index != -1) {
-				delimiter_cache.write[i][j + 1] = end_region;
+				line_cache[j + 1] = end_region;
 			}
 			in_region = -1;
 		}

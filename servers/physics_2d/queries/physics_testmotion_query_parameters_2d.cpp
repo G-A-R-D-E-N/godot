@@ -38,7 +38,7 @@ TypedArray<RID> PhysicsTestMotionParameters2D::get_exclude_bodies() const {
 	exclude.resize(parameters.exclude_bodies.size());
 
 	int body_index = 0;
-	for (RID body : parameters.exclude_bodies) {
+	for (const RID &body : parameters.exclude_bodies) {
 		exclude[body_index++] = body;
 	}
 
@@ -47,7 +47,11 @@ TypedArray<RID> PhysicsTestMotionParameters2D::get_exclude_bodies() const {
 
 void PhysicsTestMotionParameters2D::set_exclude_bodies(const TypedArray<RID> &p_exclude) {
 	parameters.exclude_bodies.clear();
-	for (int i = 0; i < p_exclude.size(); i++) {
+	const int count = p_exclude.size();
+	if (count > 0) {
+		parameters.exclude_bodies.reserve(count);
+	}
+	for (int i = 0; i < count; i++) {
 		parameters.exclude_bodies.insert(p_exclude[i]);
 	}
 }
@@ -57,7 +61,7 @@ TypedArray<uint64_t> PhysicsTestMotionParameters2D::get_exclude_objects() const 
 	exclude.resize(parameters.exclude_objects.size());
 
 	int object_index = 0;
-	for (ObjectID object_id : parameters.exclude_objects) {
+	for (const ObjectID &object_id : parameters.exclude_objects) {
 		exclude[object_index++] = object_id;
 	}
 
@@ -66,7 +70,11 @@ TypedArray<uint64_t> PhysicsTestMotionParameters2D::get_exclude_objects() const 
 
 void PhysicsTestMotionParameters2D::set_exclude_objects(const TypedArray<uint64_t> &p_exclude) {
 	parameters.exclude_objects.clear();
-	for (int i = 0; i < p_exclude.size(); ++i) {
+	const int count = p_exclude.size();
+	if (count > 0) {
+		parameters.exclude_objects.reserve(count);
+	}
+	for (int i = 0; i < count; ++i) {
 		ObjectID object_id = p_exclude[i];
 		ERR_CONTINUE(object_id.is_null());
 		parameters.exclude_objects.insert(object_id);

@@ -104,14 +104,16 @@ void EditorExport::_save() {
 		config->set_value(section, "script_export_mode", preset->get_script_export_mode());
 		credentials->set_value(section, "script_encryption_key", preset->get_script_encryption_key());
 
-		String option_section = "preset." + itos(i) + ".options";
+		const String option_section = section + ".options";
 
 		for (const KeyValue<StringName, Variant> &E : preset->values) {
 			PropertyInfo *prop = preset->properties.getptr(E.key);
-			if (prop && prop->usage & PROPERTY_USAGE_SECRET && prop->usage & PROPERTY_USAGE_STORAGE) {
-				credentials->set_value(option_section, E.key, E.value);
-			} else if (prop && prop->usage & PROPERTY_USAGE_STORAGE) {
-				config->set_value(option_section, E.key, E.value);
+			if (prop && (prop->usage & PROPERTY_USAGE_STORAGE)) {
+				if (prop->usage & PROPERTY_USAGE_SECRET) {
+					credentials->set_value(option_section, E.key, E.value);
+				} else {
+					config->set_value(option_section, E.key, E.value);
+				}
 			}
 		}
 	}
@@ -157,8 +159,9 @@ int EditorExport::get_export_platform_count() const {
 }
 
 int EditorExport::get_export_platform_index_by_name(const String &p_name) {
-	for (int j = 0; j < get_export_platform_count(); j++) {
-		Ref<EditorExportPlatform> plat = get_export_platform(j);
+	const int count = export_platforms.size();
+	for (int j = 0; j < count; j++) {
+		const Ref<EditorExportPlatform> &plat = export_platforms[j];
 		if (!plat.is_null() && plat->get_name().nocasecmp_to(p_name) == 0) {
 			return j;
 		}
@@ -232,9 +235,10 @@ void EditorExport::set_runnable_preset(const Ref<EditorExportPreset> &p_preset) 
 }
 
 void EditorExport::unset_runnable_preset(const Ref<EditorExportPreset> &p_preset) {
-	const Ref<EditorExportPreset> *current = runnable_presets.getptr(p_preset->get_platform());
+	const Ref<EditorExportPlatform> platform = p_preset->get_platform();
+	const Ref<EditorExportPreset> *current = runnable_presets.getptr(platform);
 	if (current && *current == p_preset) {
-		runnable_presets.erase(p_preset->get_platform());
+		runnable_presets.erase(platform);
 		emit_presets_runnable_changed();
 		save_presets();
 	}
@@ -257,13 +261,13 @@ void EditorExport::_notification(int p_what) {
 
 		case NOTIFICATION_EXIT_TREE: {
 			for (int i = 0; i < export_platforms.size(); i++) {
-				export_platforms.write[i]->cleanup();
+				export_platforms[i]->cleanup();
 			}
 		} break;
 
 		case EditorSettings::NOTIFICATION_EDITOR_SETTINGS_CHANGED: {
 			for (int i = 0; i < export_platforms.size(); i++) {
-				export_platforms.write[i]->notification(p_what);
+				export_platforms[i]->notification(p_what);
 			}
 		} break;
 	}
@@ -317,7 +321,7 @@ void EditorExport::load_config() {
 				const String preset_name = config->get_value(section, "name");
 				preset->set_name(preset_name);
 
-				const String *runnable_preset = runnable_loading.getptr(export_platform->get_name());
+				const String *runnable_preset = runnable_loading.getptr(platform);
 				if (runnable_preset && *runnable_preset == preset_name) {
 					runnable_presets[export_platform] = preset;
 				}
@@ -416,7 +420,7 @@ void EditorExport::load_config() {
 			preset->set_script_encryption_key(credentials->get_value(section, "script_encryption_key"));
 		}
 
-		String option_section = "preset." + itos(index) + ".options";
+		const String option_section = section + ".options";
 
 		Vector<String> options = config->get_section_keys(option_section);
 
@@ -459,7 +463,7 @@ void EditorExport::update_export_presets() {
 		bool should_update = should_update_presets;
 		should_update |= platform->should_update_export_options();
 		for (int j = 0; j < export_plugins.size(); j++) {
-			should_update |= export_plugins.write[j]->_should_update_export_options(platform);
+			should_update |= export_plugins[j]->_should_update_export_options(platform);
 		}
 
 		if (should_update) {
@@ -470,7 +474,7 @@ void EditorExport::update_export_presets() {
 				export_plugins[j]->_get_export_options(platform, &options);
 			}
 
-			platform_options[platform->get_name()] = options;
+			platform_options[platform->get_name()] = std::move(options);
 		}
 	}
 	should_update_presets = false;
@@ -478,17 +482,17 @@ void EditorExport::update_export_presets() {
 	bool export_presets_updated = false;
 	for (int i = 0; i < export_presets.size(); i++) {
 		Ref<EditorExportPreset> preset = export_presets[i];
-		if (platform_options.has(preset->get_platform()->get_name())) {
+		const List<EditorExportPlatform::ExportOption> *options = platform_options.getptr(preset->get_platform()->get_name());
+		if (options) {
 			export_presets_updated = true;
 
 			bool update_value_overrides = false;
-			List<EditorExportPlatform::ExportOption> options(platform_options[preset->get_platform()->get_name()]);
 
 			// Clear the preset properties prior to reloading, keep the values to preserve options from plugins that may be currently disabled.
 			preset->properties.clear();
 			preset->update_visibility.clear();
 
-			for (const EditorExportPlatform::ExportOption &E : options) {
+			for (const EditorExportPlatform::ExportOption &E : *options) {
 				StringName option_name = E.option.name;
 				preset->properties[option_name] = E.option;
 				if (!preset->has(option_name)) {
@@ -514,7 +518,7 @@ void EditorExport::update_export_presets() {
 bool EditorExport::poll_export_platforms() {
 	bool changed = false;
 	for (int i = 0; i < export_platforms.size(); i++) {
-		if (export_platforms.write[i]->poll_export()) {
+		if (export_platforms[i]->poll_export()) {
 			changed = true;
 		}
 	}

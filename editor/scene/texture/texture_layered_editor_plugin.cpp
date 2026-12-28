@@ -153,23 +153,30 @@ void TextureLayeredEditor::gui_input(const Ref<InputEvent> &p_event) {
 	}
 
 	Ref<InputEventMouseMotion> mm = p_event;
-	if (mm.is_valid() && mm->get_button_mask().has_flag(MouseButtonMask::RIGHT)) {
-		if (Input::get_singleton()->get_mouse_mode() == Input::MouseMode::MOUSE_MODE_VISIBLE) {
-			Input::get_singleton()->set_mouse_mode(Input::MouseMode::MOUSE_MODE_CAPTURED);
+	if (mm.is_valid()) {
+		if (mm->get_button_mask().has_flag(MouseButtonMask::RIGHT)) {
+			Input *input = Input::get_singleton();
+			if (input->get_mouse_mode() == Input::MouseMode::MOUSE_MODE_VISIBLE) {
+				input->set_mouse_mode(Input::MouseMode::MOUSE_MODE_CAPTURED);
+			}
+
+			const Vector2 rel = mm->get_relative();
+			y_rot += rel.x * 0.01;
+			x_rot = CLAMP(x_rot - rel.y * 0.01, -Math::PI * 0.5f, Math::PI * 0.5f);
+
+			_update_material(false);
 		}
-
-		y_rot += mm->get_relative().x * 0.01;
-		x_rot = CLAMP(x_rot - mm->get_relative().y * 0.01, -Math::PI * 0.5f, Math::PI * 0.5f);
-
-		_update_material(false);
+		return;
 	}
 
 	Ref<InputEventMouseButton> mb = p_event;
 	if (mb.is_valid() && mb->get_button_index() == MouseButton::RIGHT) {
-		if (Input::get_singleton()->get_mouse_mode() == Input::MouseMode::MOUSE_MODE_CAPTURED) {
-			Input::get_singleton()->set_mouse_mode(Input::MouseMode::MOUSE_MODE_VISIBLE);
-			Input::get_singleton()->warp_mouse(original_mouse_pos);
-		} else if (Input::get_singleton()->get_mouse_mode() == Input::MouseMode::MOUSE_MODE_VISIBLE) {
+		Input *input = Input::get_singleton();
+		const Input::MouseMode mode = input->get_mouse_mode();
+		if (mode == Input::MouseMode::MOUSE_MODE_CAPTURED) {
+			input->set_mouse_mode(Input::MouseMode::MOUSE_MODE_VISIBLE);
+			input->warp_mouse(original_mouse_pos);
+		} else if (mode == Input::MouseMode::MOUSE_MODE_VISIBLE) {
 			original_mouse_pos = mb->get_global_position();
 		}
 	}
@@ -188,16 +195,19 @@ void TextureLayeredEditor::_update_gui() {
 
 	const Image::Format format = texture->get_format();
 	const String format_name = Image::get_format_name(format);
+	const int tex_width = texture->get_width();
+	const int tex_height = texture->get_height();
+	const int tex_layers = texture->get_layers();
 	String texture_info;
 
 	switch (texture->get_layered_type()) {
 		case TextureLayered::LAYERED_TYPE_2D_ARRAY: {
-			layer->set_max(texture->get_layers() - 1);
+			layer->set_max(tex_layers - 1);
 
 			texture_info = vformat(String::utf8("%d×%d (×%d) %s\n"),
-					texture->get_width(),
-					texture->get_height(),
-					texture->get_layers(),
+					tex_width,
+					tex_height,
+					tex_layers,
 					format_name);
 
 		} break;
@@ -205,18 +215,19 @@ void TextureLayeredEditor::_update_gui() {
 			layer->hide();
 
 			texture_info = vformat(String::utf8("%d×%d %s\n"),
-					texture->get_width(),
-					texture->get_height(),
+					tex_width,
+					tex_height,
 					format_name);
 
 		} break;
 		case TextureLayered::LAYERED_TYPE_CUBEMAP_ARRAY: {
-			layer->set_max(texture->get_layers() / 6 - 1);
+			const int cubemap_count = tex_layers / 6;
+			layer->set_max(cubemap_count - 1);
 
 			texture_info = vformat(String::utf8("%d×%d (×%d) %s\n"),
-					texture->get_width(),
-					texture->get_height(),
-					texture->get_layers() / 6,
+					tex_width,
+					tex_height,
+					cubemap_count,
 					format_name);
 
 		} break;
@@ -226,15 +237,15 @@ void TextureLayeredEditor::_update_gui() {
 	}
 
 	if (texture->has_mipmaps()) {
-		const int mip_count = Image::get_image_required_mipmaps(texture->get_width(), texture->get_height(), format);
-		const int memory = Image::get_image_data_size(texture->get_width(), texture->get_height(), format, true) * texture->get_layers();
+		const int mip_count = Image::get_image_required_mipmaps(tex_width, tex_height, format);
+		const int memory = Image::get_image_data_size(tex_width, tex_height, format, true) * tex_layers;
 
 		texture_info += vformat(TTR("%s Mipmaps") + "\n" + TTR("Memory: %s"),
 				mip_count,
 				String::humanize_size(memory));
 
 	} else {
-		const int memory = Image::get_image_data_size(texture->get_width(), texture->get_height(), format, false) * texture->get_layers();
+		const int memory = Image::get_image_data_size(tex_width, tex_height, format, false) * tex_layers;
 
 		texture_info += vformat(TTR("No Mipmaps") + "\n" + TTR("Memory: %s"),
 				String::humanize_size(memory));
@@ -291,8 +302,9 @@ void TextureLayeredEditor::_texture_changed() {
 }
 
 void TextureLayeredEditor::_update_material(bool p_texture_changed) {
-	materials[0]->set_shader_parameter("layer", layer->get_value());
-	materials[2]->set_shader_parameter("layer", layer->get_value());
+	const double layer_val = layer->get_value();
+	materials[0]->set_shader_parameter("layer", layer_val);
+	materials[2]->set_shader_parameter("layer", layer_val);
 
 	Vector3 v(-1, -1, -1);
 	v.normalize();
@@ -310,7 +322,7 @@ void TextureLayeredEditor::_update_material(bool p_texture_changed) {
 		const TextureLayered::LayeredType type = texture->get_layered_type();
 		use_rotation = type == TextureLayered::LAYERED_TYPE_CUBEMAP || type == TextureLayered::LAYERED_TYPE_CUBEMAP_ARRAY;
 
-		materials[texture->get_layered_type()]->set_shader_parameter("tex", texture->get_rid());
+		materials[type]->set_shader_parameter("tex", texture->get_rid());
 	}
 
 	const Vector4 channel_factors = channel_selector->get_selected_channel_factors();
@@ -324,8 +336,9 @@ void TextureLayeredEditor::on_selected_channels_changed() {
 }
 
 void TextureLayeredEditor::_toggle_info() {
-	info->set_visible(!info->is_visible());
-	info_toggle->set_modulate(Color(1, 1, 1, info->is_visible() ? 0.8 : 0.4));
+	const bool new_visible = !info->is_visible();
+	info->set_visible(new_visible);
+	info_toggle->set_modulate(Color(1, 1, 1, new_visible ? 0.8 : 0.4));
 }
 
 void TextureLayeredEditor::_draw_outline() {
@@ -343,12 +356,14 @@ void TextureLayeredEditor::_make_materials() {
 
 void TextureLayeredEditor::_texture_rect_update_area() {
 	Size2 size = get_size();
-	int tex_width = texture->get_width() * size.height / texture->get_height();
+	const int src_width = texture->get_width();
+	const int src_height = texture->get_height();
+	int tex_width = src_width * size.height / src_height;
 	int tex_height = size.height;
 
 	if (tex_width > size.width) {
 		tex_width = size.width;
-		tex_height = texture->get_height() * tex_width / texture->get_width();
+		tex_height = src_height * tex_width / src_width;
 	}
 
 	// Prevent the texture from being unpreviewable after the rescale, so that we can still see something
@@ -384,8 +399,10 @@ void TextureLayeredEditor::finish_shaders() {
 }
 
 void TextureLayeredEditor::edit(Ref<TextureLayered> p_texture) {
+	Callable tex_changed;
 	if (texture.is_valid()) {
-		texture->disconnect_changed(callable_mp(this, &TextureLayeredEditor::_texture_changed));
+		tex_changed = callable_mp(this, &TextureLayeredEditor::_texture_changed);
+		texture->disconnect_changed(tex_changed);
 	}
 
 	texture = p_texture;
@@ -395,7 +412,10 @@ void TextureLayeredEditor::edit(Ref<TextureLayered> p_texture) {
 			_make_materials();
 		}
 
-		texture->connect_changed(callable_mp(this, &TextureLayeredEditor::_texture_changed));
+		if (tex_changed.is_null()) {
+			tex_changed = callable_mp(this, &TextureLayeredEditor::_texture_changed);
+		}
+		texture->connect_changed(tex_changed);
 		texture_rect->set_material(materials[texture->get_layered_type()]);
 
 		setting = true;

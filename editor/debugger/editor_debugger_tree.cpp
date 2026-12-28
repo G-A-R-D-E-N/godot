@@ -126,7 +126,7 @@ void EditorDebuggerTree::_scene_tree_selection_changed(TreeItem *p_item, int p_c
 		} else if (!inspected_object_ids.has(id)) {
 			inspected_object_ids.append(id);
 		}
-	} else if (inspected_object_ids.has(id)) {
+	} else {
 		inspected_object_ids.erase(id);
 	}
 
@@ -215,6 +215,7 @@ void EditorDebuggerTree::update_scene_tree(const SceneDebuggerTree *p_tree, int 
 
 	updating_scene_tree = true;
 	const String filter = SceneTreeDock::get_singleton()->get_filter();
+	const bool has_filter = !filter.is_empty();
 	LocalVector<TreeItem *> select_items;
 	bool hide_filtered_out_parents = EDITOR_GET("docks/scene_tree/hide_filtered_out_parents");
 	debugger_id = p_debugger; // Needed by hook, could be avoided if every debugger had its own tree.
@@ -223,6 +224,16 @@ void EditorDebuggerTree::update_scene_tree(const SceneDebuggerTree *p_tree, int 
 	scrolling_to_item = false;
 	TreeItem *scroll_item = nullptr;
 	TypedArray<uint64_t> ids_present;
+
+	EditorNode *editor_node = EditorNode::get_singleton();
+	const String type_prefix = "\n" + TTR("Type:") + " ";
+	const String instance_prefix = "\n" + TTR("Instance:") + " ";
+	const Color remote_button_color = Color(1, 1, 1, 0.8);
+	Ref<Texture2D> instance_options_icon;
+	String instance_tooltip_fmt;
+	Ref<Texture2D> vis_visible_icon;
+	Ref<Texture2D> vis_hidden_icon;
+	String toggle_vis_tooltip;
 
 	// Nodes are in a flatten list, depth first. Use a stack of parents, avoid recursion.
 	List<ParentItem> parents;
@@ -235,13 +246,13 @@ void EditorDebuggerTree::update_scene_tree(const SceneDebuggerTree *p_tree, int 
 			if (!(--p.child_count)) { // If no child left, remove it.
 				parents.pop_front();
 
-				if (hide_filtered_out_parents && !filter.is_subsequence_ofn(parent->get_text(0))) {
+				if (hide_filtered_out_parents && has_filter && !filter.is_subsequence_ofn(parent->get_text(0))) {
 					if (parent == get_root()) {
 						set_hide_root(true);
 					} else {
 						move_from_to.first = parent;
 						// Find the closest ancestor that matches the filter.
-						for (const ParentItem p2 : parents) {
+						for (const ParentItem &p2 : parents) {
 							move_from_to.second = p2.tree_item;
 							if (p2.matches_filter || move_from_to.second == get_root()) {
 								break;
@@ -261,11 +272,11 @@ void EditorDebuggerTree::update_scene_tree(const SceneDebuggerTree *p_tree, int 
 		item->set_text(0, node.name);
 		item->set_text_overrun_behavior(0, TextServer::OVERRUN_NO_TRIMMING);
 		if (node.scene_file_path.is_empty()) {
-			item->set_tooltip_text(0, node.name + "\n" + TTR("Type:") + " " + node.type_name);
+			item->set_tooltip_text(0, node.name + type_prefix + node.type_name);
 		} else {
-			item->set_tooltip_text(0, node.name + "\n" + TTR("Instance:") + " " + node.scene_file_path + "\n" + TTR("Type:") + " " + node.type_name);
+			item->set_tooltip_text(0, node.name + instance_prefix + node.scene_file_path + type_prefix + node.type_name);
 		}
-		Ref<Texture2D> icon = EditorNode::get_singleton()->get_class_icon(node.type_name);
+		Ref<Texture2D> icon = editor_node->get_class_icon(node.type_name);
 		if (icon.is_valid()) {
 			item->set_icon(0, icon);
 		}
@@ -280,10 +291,10 @@ void EditorDebuggerTree::update_scene_tree(const SceneDebuggerTree *p_tree, int 
 				item->set_collapsed(true);
 			}
 		}
-		item->set_meta("node_path", current_path + "/" + item->get_text(0));
+		item->set_meta("node_path", current_path + "/" + node.name);
 
 		// Select previously selected nodes.
-		if (inspected_object_ids.has(uint64_t(node.id))) {
+		if (!inspected_object_ids.is_empty() && inspected_object_ids.has(uint64_t(node.id))) {
 			ids_present.append(node.id);
 			select_items.push_back(item);
 			if (should_scroll) {
@@ -299,25 +310,39 @@ void EditorDebuggerTree::update_scene_tree(const SceneDebuggerTree *p_tree, int 
 		}
 
 		// Add buttons.
-		const Color remote_button_color = Color(1, 1, 1, 0.8);
 		if (!node.scene_file_path.is_empty() && ResourceLoader::exists(node.scene_file_path, "PackedScene")) {
-			String node_scene_file_path = node.scene_file_path;
-			Ref<Texture2D> button_icon = get_editor_theme_icon(SNAME("InstanceOptions"));
-			String tooltip = vformat(TTR("This node has been instantiated from a PackedScene file:\n%s\nClick to open the original file in the Editor."), node_scene_file_path);
+			if (instance_options_icon.is_null()) {
+				instance_options_icon = get_editor_theme_icon(SNAME("InstanceOptions"));
+				instance_tooltip_fmt = TTR("This node has been instantiated from a PackedScene file:\n%s\nClick to open the original file in the Editor.");
+			}
+			String tooltip = vformat(instance_tooltip_fmt, node.scene_file_path);
 
-			item->set_meta("scene_file_path", node_scene_file_path);
-			item->add_button(0, button_icon, BUTTON_SUBSCENE, false, tooltip);
+			item->set_meta("scene_file_path", node.scene_file_path);
+			item->add_button(0, instance_options_icon, BUTTON_SUBSCENE, false, tooltip);
 			item->set_button_color(0, item->get_button_count(0) - 1, remote_button_color);
 		}
 
 		if (node.view_flags & SceneDebuggerTree::RemoteNode::VIEW_HAS_VISIBLE_METHOD) {
 			bool node_visible = node.view_flags & SceneDebuggerTree::RemoteNode::VIEW_VISIBLE;
 			bool node_visible_in_tree = node.view_flags & SceneDebuggerTree::RemoteNode::VIEW_VISIBLE_IN_TREE;
-			Ref<Texture2D> button_icon = get_editor_theme_icon(node_visible ? SNAME("GuiVisibilityVisible") : SNAME("GuiVisibilityHidden"));
-			String tooltip = TTR("Toggle Visibility");
+			if (toggle_vis_tooltip.is_empty()) {
+				toggle_vis_tooltip = TTR("Toggle Visibility");
+			}
+			Ref<Texture2D> button_icon;
+			if (node_visible) {
+				if (vis_visible_icon.is_null()) {
+					vis_visible_icon = get_editor_theme_icon(SNAME("GuiVisibilityVisible"));
+				}
+				button_icon = vis_visible_icon;
+			} else {
+				if (vis_hidden_icon.is_null()) {
+					vis_hidden_icon = get_editor_theme_icon(SNAME("GuiVisibilityHidden"));
+				}
+				button_icon = vis_hidden_icon;
+			}
 
 			item->set_meta("visible", node_visible);
-			item->add_button(0, button_icon, BUTTON_VISIBILITY, false, tooltip);
+			item->add_button(0, button_icon, BUTTON_VISIBILITY, false, toggle_vis_tooltip);
 			if (ClassDB::is_parent_class(node.type_name, "CanvasItem") || ClassDB::is_parent_class(node.type_name, "Node3D")) {
 				item->set_button_color(0, item->get_button_count(0) - 1, node_visible_in_tree ? remote_button_color : Color(1, 1, 1, 0.6));
 			} else {
@@ -327,8 +352,8 @@ void EditorDebuggerTree::update_scene_tree(const SceneDebuggerTree *p_tree, int 
 
 		// Add in front of the parents stack if children are expected.
 		if (node.child_count) {
-			parents.push_front(ParentItem(item, node.child_count, filter.is_subsequence_ofn(item->get_text(0))));
-		} else {
+			parents.push_front(ParentItem(item, node.child_count, !has_filter || filter.is_subsequence_ofn(node.name)));
+		} else if (has_filter) {
 			// Apply filters.
 			while (parent) {
 				const bool had_siblings = item->get_prev() || item->get_next();
@@ -465,12 +490,15 @@ Variant EditorDebuggerTree::get_drag_data(const Point2 &p_point) {
 	hb->add_child(label);
 	set_drag_preview(hb);
 
-	if (!selected->get_parent() || !selected->get_parent()->get_parent()) {
+	TreeItem *parent = selected->get_parent();
+	if (!parent || !parent->get_parent()) {
 		path = ".";
 	} else {
-		while (selected->get_parent()->get_parent() != get_root()) {
-			selected = selected->get_parent();
+		TreeItem *tree_root = get_root();
+		while (parent->get_parent() != tree_root) {
+			selected = parent;
 			path = selected->get_text(0) + "/" + path;
+			parent = selected->get_parent();
 		}
 	}
 
@@ -487,10 +515,11 @@ void EditorDebuggerTree::update_icon_max_width() {
 }
 
 String EditorDebuggerTree::get_selected_path() {
-	if (!get_selected()) {
+	TreeItem *selected = get_selected();
+	if (!selected) {
 		return "";
 	}
-	return get_selected()->get_meta("node_path");
+	return selected->get_meta("node_path");
 }
 
 void EditorDebuggerTree::_item_menu_id_pressed(int p_option) {
@@ -520,7 +549,7 @@ void EditorDebuggerTree::_item_menu_id_pressed(int p_option) {
 			if (text == "/root") {
 				text = ".";
 			} else if (text.begins_with("/root/")) {
-				text = text.substr(String("/root/").length());
+				text = text.trim_prefix("/root/");
 			}
 			DisplayServer::get_singleton()->clipboard_set(text);
 		} break;
