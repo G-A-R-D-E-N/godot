@@ -6777,6 +6777,18 @@ void RenderForwardClustered::_geometry_instance_dependency_changed(Dependency::D
 			static_cast<RenderGeometryInstance *>(p_tracker->userdata)->_mark_dirty();
 			static_cast<GeometryInstanceForwardClustered *>(p_tracker->userdata)->data->dirty_dependencies = true;
 		} break;
+		case Dependency::DEPENDENCY_CHANGED_MATERIAL_UNIFORM_SET: {
+			GeometryInstanceForwardClustered *ginstance = static_cast<GeometryInstanceForwardClustered *>(p_tracker->userdata);
+			for (GeometryInstanceSurfaceDataCache *surf = ginstance->surface_caches; surf; surf = surf->next) {
+				if (surf->material) {
+					const RID uniform_set = surf->material->uniform_set;
+					surf->material_uniform_set = uniform_set;
+					if (!(surf->flags & GeometryInstanceSurfaceDataCache::FLAG_USES_SHARED_SHADOW_MATERIAL)) {
+						surf->material_uniform_set_shadow = uniform_set;
+					}
+				}
+			}
+		} break;
 		case Dependency::DEPENDENCY_CHANGED_MULTIMESH_VISIBLE_INSTANCES: {
 			GeometryInstanceForwardClustered *ginstance = static_cast<GeometryInstanceForwardClustered *>(p_tracker->userdata);
 			if (ginstance->data->base_type == RSE::INSTANCE_MULTIMESH) {
