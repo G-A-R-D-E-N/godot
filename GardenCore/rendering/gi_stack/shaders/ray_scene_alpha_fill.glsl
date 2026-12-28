@@ -47,6 +47,8 @@ void main() {
 	float alpha_sum = 0.0;
 	uint samples = 1u;
 	float value = 0.0;
+	bool invert = params.invert != 0u;
+	uint cutoff = params.cutoff;
 	if (params.source_width >= params.layer_size && params.source_height >= params.layer_size) {
 		uint x0 = (id.x * params.source_width) / params.layer_size;
 		uint x1 = ((id.x + 1u) * params.source_width) / params.layer_size;
@@ -57,17 +59,19 @@ void main() {
 			for (uint x = x0; x < x1; x++) {
 				float alpha = texelFetch(source_texture, ivec2(x, y), 0).a;
 				alpha_sum += alpha;
-				bool pass = params.invert != 0u ? uint(round(alpha * 255.0)) <= params.cutoff : uint(round(alpha * 255.0)) >= params.cutoff;
-				count += pass ? 1u : 0u;
+				uint q = uint(round(alpha * 255.0));
+				bool pass = invert ? q <= cutoff : q >= cutoff;
+				count += uint(pass);
 			}
 		}
 		samples = (x1 - x0) * (y1 - y0);
-		value = float(count) / float(samples);
+		value = float(count) * (1.0 / float(samples));
 	} else {
-		vec2 uv = (vec2(id) + vec2(0.5)) / float(params.layer_size);
+		vec2 uv = (vec2(id) + vec2(0.5)) * (1.0 / float(params.layer_size));
 		float alpha = textureLod(source_texture, uv, 0.0).a;
 		alpha_sum = alpha;
-		bool pass = params.invert != 0u ? alpha * 255.0 <= float(params.cutoff) : alpha * 255.0 >= float(params.cutoff);
+		float scaled = alpha * 255.0;
+		bool pass = invert ? scaled <= float(cutoff) : scaled >= float(cutoff);
 		value = pass ? 1.0 : 0.0;
 	}
 	imageStore(alpha_layers, ivec3(id, params.layer), vec4(value, 0.0, 0.0, 1.0));

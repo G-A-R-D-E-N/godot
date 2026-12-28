@@ -43,6 +43,8 @@ params;
 
 shared uint group_max;
 shared uint group_quarters;
+shared uvec3 s_brick;
+shared uvec3 s_base;
 
 float shape_falloff(uint p_index, uvec3 p_lattice) {
 	vec3 p = vec3(p_lattice) * instances.data[p_index].origin_voxel.w;
@@ -83,18 +85,23 @@ void main() {
 	if (job_index >= params.atlas_bricks.w) {
 		return;
 	}
+	uvec2 job = jobs.data[job_index];
+	uint index = job.x;
+	uint slot = pages.data[instances.data[index].bricks.w + job.y];
+	if (slot == MEDIA_EMPTY_SLOT) {
+		return;
+	}
 	if (gl_LocalInvocationIndex == 0u) {
 		group_max = 0u;
 		group_quarters = 0u;
+		s_brick = media_unlinear(job.y, instances.data[index].bricks.xyz);
+		s_base = media_slot_coord(slot, params.atlas_bricks.xyz) * MEDIA_BRICK_SAMPLES;
 	}
+	memoryBarrierShared();
 	barrier();
 
-	uvec2 job = jobs.data[job_index];
-	uint index = job.x;
-	uvec3 bricks = instances.data[index].bricks.xyz;
 	uvec3 lattice_dims = instances.data[index].lattice.xyz;
-	uvec3 brick = media_unlinear(job.y, bricks);
-	uint slot = pages.data[instances.data[index].bricks.w + job.y];
+	uvec3 brick = s_brick;
 	uvec3 l = gl_LocalInvocationID;
 	uvec3 g = min(brick * MEDIA_BRICK_CELLS + l, lattice_dims - 1u);
 
@@ -118,10 +125,8 @@ void main() {
 	density = max(density * instances.data[index].shape.x, 0.0);
 	heat = max(heat * instances.data[index].shape.x, 0.0);
 
-	if (slot != MEDIA_EMPTY_SLOT) {
-		uvec3 base = media_slot_coord(slot, params.atlas_bricks.xyz) * MEDIA_BRICK_SAMPLES;
-		imageStore(atlas, ivec3(base + l), vec4(density, heat, 0.0, 0.0));
-	}
+	uvec3 base = s_base;
+	imageStore(atlas, ivec3(base + l), vec4(density, heat, 0.0, 0.0));
 
 	if (density > 0.0) {
 		atomicMax(group_max, floatBitsToUint(density));
@@ -130,9 +135,10 @@ void main() {
 		uint bits = (l.z <= 4u ? xym : 0u) | (l.z >= 4u ? (xym << 4u) : 0u);
 		atomicOr(group_quarters, bits);
 	}
+	memoryBarrierShared();
 	barrier();
 
-	if (gl_LocalInvocationIndex == 0u && slot != MEDIA_EMPTY_SLOT) {
+	if (gl_LocalInvocationIndex == 0u) {
 		occupancy.data[slot] = uvec2(group_max > 0u ? group_quarters : 0u, group_max);
 	}
 }

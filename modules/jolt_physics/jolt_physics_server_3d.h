@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "core/templates/local_vector.h"
 #include "core/templates/rid_owner.h"
 #include "servers/physics_3d/physics_server_3d.h"
 
@@ -55,6 +56,7 @@ class JoltPhysicsServer3D final : public PhysicsServer3D {
 	mutable RID_PtrOwner<JoltJoint3D, true> joint_owner;
 
 	HashSet<JoltSpace3D *> active_spaces;
+	LocalVector<JoltSpace3D *> deferred_free_spaces;
 
 	JoltJobSystem *job_system = nullptr;
 	JoltTempAllocator *temp_allocator = nullptr;

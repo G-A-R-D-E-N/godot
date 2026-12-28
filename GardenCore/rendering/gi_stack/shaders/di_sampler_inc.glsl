@@ -19,11 +19,18 @@ float di_luminance(vec3 p_color) {
 
 float di_window(float p_distance, float p_inv_range, float p_decay) {
 	float nd = p_distance * p_inv_range;
+	if (nd >= 1.0) {
+		return 0.0;
+	}
 	nd *= nd;
 	nd *= nd;
 	nd = max(1.0 - nd, 0.0);
 	nd *= nd;
-	return nd * pow(max(p_distance, 0.0001), -p_decay);
+	float d = max(p_distance, 0.0001);
+	if (p_decay == 2.0) {
+		return nd / (d * d);
+	}
+	return nd * pow(d, -p_decay);
 }
 
 float di_spot_cone(vec3 p_to_light, vec3 p_direction, float p_cos_angle, float p_cone_attenuation) {
@@ -83,8 +90,11 @@ float di_surface_response(vec3 p_to_light, vec3 p_normal, vec3 p_view, float p_r
 	float d = n_dot_h * n_dot_h * (alpha2 - 1.0) + 1.0;
 	d = alpha2 / (DI_SAMPLER_PI * d * d);
 	float k = alpha * 0.5;
-	float g = 0.25 / ((n_dot_l * (1.0 - k) + k) * (n_dot_v * (1.0 - k) + k));
-	float f = 0.06 + 0.94 * pow(1.0 - v_dot_h, 5.0);
+	float one_m_k = 1.0 - k;
+	float g = 0.25 / ((n_dot_l * one_m_k + k) * (n_dot_v * one_m_k + k));
+	float om = 1.0 - v_dot_h;
+	float om2 = om * om;
+	float f = 0.06 + 0.94 * (om2 * om2 * om);
 	return n_dot_l * (0.18 / DI_SAMPLER_PI + d * g * f * p_specular);
 }
 
@@ -100,7 +110,7 @@ float di_resample_weight(vec3 p_target, float p_prior, float p_floor) {
 }
 
 bool di_candidate(float p_target) {
-	return p_target >= DI_MIN_TARGET && !isinf(p_target);
+	return p_target >= DI_MIN_TARGET && floatBitsToUint(p_target) < 0x7f800000u;
 }
 
 float di_weight(float p_total, float p_pick_target) {
@@ -224,7 +234,7 @@ DiList di_list_begin(uint p_seed) {
 }
 
 void di_list_step(inout DiList r_list, float p_target, uint p_position, uint p_index) {
-	if (!(p_target > 0.0) || isinf(p_target)) {
+	if (!(p_target > 0.0) || floatBitsToUint(p_target) >= 0x7f800000u) {
 		return;
 	}
 	r_list.total += p_target;

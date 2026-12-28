@@ -201,27 +201,26 @@ void XRBodyModifier3D::_get_joint_data() {
 	}
 
 	// Find the skeleton-bones associated with each joint.
+	const bool update_upper = body_update.has_flag(BODY_UPDATE_UPPER_BODY);
+	const bool update_lower = body_update.has_flag(BODY_UPDATE_LOWER_BODY);
+	const bool update_hands = body_update.has_flag(BODY_UPDATE_HANDS);
 	int bones[XRBodyTracker::JOINT_MAX];
 	for (int i = 0; i < XRBodyTracker::JOINT_MAX; i++) {
-		// Skip upper body joints if not enabled.
-		if (!body_update.has_flag(BODY_UPDATE_UPPER_BODY) && i >= XRBodyTracker::JOINT_HIPS && i <= XRBodyTracker::JOINT_RIGHT_LOWER_ARM) {
+		if (!update_upper && i >= XRBodyTracker::JOINT_HIPS && i <= XRBodyTracker::JOINT_RIGHT_LOWER_ARM) {
 			bones[i] = -1;
 			continue;
 		}
 
-		// Skip lower body joints if not enabled.
-		if (!body_update.has_flag(BODY_UPDATE_LOWER_BODY) && i >= XRBodyTracker::JOINT_LEFT_UPPER_LEG && i <= XRBodyTracker::JOINT_RIGHT_TOES) {
+		if (!update_lower && i >= XRBodyTracker::JOINT_LEFT_UPPER_LEG && i <= XRBodyTracker::JOINT_RIGHT_TOES) {
 			bones[i] = -1;
 			continue;
 		}
 
-		// Skip hand joints if not enabled.
-		if (!body_update.has_flag(BODY_UPDATE_HANDS) && i >= XRBodyTracker::JOINT_LEFT_HAND && i <= XRBodyTracker::JOINT_RIGHT_PINKY_FINGER_TIP) {
+		if (!update_hands && i >= XRBodyTracker::JOINT_LEFT_HAND && i <= XRBodyTracker::JOINT_RIGHT_PINKY_FINGER_TIP) {
 			bones[i] = -1;
 			continue;
 		}
 
-		// Find the skeleton bone.
 		bones[i] = skeleton->find_bone(bone_names[i]);
 		if (bones[i] == -1) {
 			WARN_PRINT(vformat("Couldn't obtain bone for %s", bone_names[i]));
@@ -278,6 +277,11 @@ void XRBodyModifier3D::_process_modification(double p_delta) {
 		return;
 	}
 
+	const BitField<XRBodyTracker::JointFlags> root_flags = tracker->get_joint_flags(XRBodyTracker::JOINT_ROOT);
+	if (!root_flags.has_flag(XRBodyTracker::JOINT_FLAG_ORIENTATION_VALID) || !root_flags.has_flag(XRBodyTracker::JOINT_FLAG_POSITION_VALID)) {
+		return;
+	}
+
 	// Get the world and skeleton scale.
 	const float ss = skeleton->get_motion_scale();
 
@@ -287,7 +291,7 @@ void XRBodyModifier3D::_process_modification(double p_delta) {
 	Transform3D transforms[XRBodyTracker::JOINT_MAX];
 	Transform3D inv_transforms[XRBodyTracker::JOINT_MAX];
 	for (int joint = 0; joint < XRBodyTracker::JOINT_MAX; joint++) {
-		BitField<XRBodyTracker::JointFlags> flags = tracker->get_joint_flags(static_cast<XRBodyTracker::Joint>(joint));
+		BitField<XRBodyTracker::JointFlags> flags = (joint == XRBodyTracker::JOINT_ROOT) ? root_flags : tracker->get_joint_flags(static_cast<XRBodyTracker::Joint>(joint));
 		has_valid_data[joint] = flags.has_flag(XRBodyTracker::JOINT_FLAG_ORIENTATION_VALID) && flags.has_flag(XRBodyTracker::JOINT_FLAG_POSITION_VALID);
 
 		if (has_valid_data[joint]) {
@@ -295,11 +299,6 @@ void XRBodyModifier3D::_process_modification(double p_delta) {
 			transforms[joint].origin *= ss;
 			inv_transforms[joint] = transforms[joint].inverse();
 		}
-	}
-
-	// Skip if root joint not tracked.
-	if (!has_valid_data[XRBodyTracker::JOINT_ROOT]) {
-		return;
 	}
 
 	// Apply the joint information to the skeleton.
@@ -322,11 +321,11 @@ void XRBodyModifier3D::_process_modification(double p_delta) {
 		// Update the bone position if enabled by update mode, or if the joint is the hips, to allow
 		// for climbing or crouching.
 		if (bone_update == BONE_UPDATE_FULL || joint == XRBodyTracker::JOINT_HIPS) {
-			skeleton->set_bone_pose_position(joints[joint].bone, relative_transform.origin);
+			skeleton->set_bone_pose_position(bone, relative_transform.origin);
 		}
 
 		// Always update the bone rotation.
-		skeleton->set_bone_pose_rotation(joints[joint].bone, Quaternion(relative_transform.basis));
+		skeleton->set_bone_pose_rotation(bone, Quaternion(relative_transform.basis));
 	}
 }
 
@@ -345,18 +344,20 @@ void XRBodyModifier3D::_notification(int p_what) {
 		case NOTIFICATION_ENTER_TREE: {
 			XRServer *xr_server = XRServer::get_singleton();
 			if (xr_server) {
-				xr_server->connect("tracker_added", callable_mp(this, &XRBodyModifier3D::_tracker_changed));
-				xr_server->connect("tracker_updated", callable_mp(this, &XRBodyModifier3D::_tracker_changed));
-				xr_server->connect("tracker_removed", callable_mp(this, &XRBodyModifier3D::_tracker_changed));
+				const Callable cb = callable_mp(this, &XRBodyModifier3D::_tracker_changed);
+				xr_server->connect(SNAME("tracker_added"), cb);
+				xr_server->connect(SNAME("tracker_updated"), cb);
+				xr_server->connect(SNAME("tracker_removed"), cb);
 			}
 			_get_joint_data();
 		} break;
 		case NOTIFICATION_EXIT_TREE: {
 			XRServer *xr_server = XRServer::get_singleton();
 			if (xr_server) {
-				xr_server->disconnect("tracker_added", callable_mp(this, &XRBodyModifier3D::_tracker_changed));
-				xr_server->disconnect("tracker_updated", callable_mp(this, &XRBodyModifier3D::_tracker_changed));
-				xr_server->disconnect("tracker_removed", callable_mp(this, &XRBodyModifier3D::_tracker_changed));
+				const Callable cb = callable_mp(this, &XRBodyModifier3D::_tracker_changed);
+				xr_server->disconnect(SNAME("tracker_added"), cb);
+				xr_server->disconnect(SNAME("tracker_updated"), cb);
+				xr_server->disconnect(SNAME("tracker_removed"), cb);
 			}
 			for (int i = 0; i < XRBodyTracker::JOINT_MAX; i++) {
 				joints[i].bone = -1;

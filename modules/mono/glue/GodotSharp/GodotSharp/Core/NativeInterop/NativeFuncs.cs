@@ -613,5 +613,13 @@ namespace Godot.NativeInterop
         // Object
 
         public static partial void godotsharp_object_to_string(IntPtr ptr, out godot_string r_str);
+
+        // Captured GC handle instance binding lookups (appended for UnmanagedCallbacks ABI safety)
+
+        internal static partial IntPtr godotsharp_internal_unmanaged_get_instance_binding_managed_captured(IntPtr p_unmanaged,
+            delegate* unmanaged<IntPtr, godot_bool> p_capture_target);
+
+        internal static partial IntPtr godotsharp_internal_unmanaged_instance_binding_create_managed_captured(IntPtr p_unmanaged,
+            IntPtr oldGCHandlePtr, delegate* unmanaged<IntPtr, godot_bool> p_capture_target);
     }
 }

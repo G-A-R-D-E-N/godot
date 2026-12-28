@@ -140,8 +140,9 @@ void MultiplayerSpawner::clear_spawnable_scenes() {
 Vector<String> MultiplayerSpawner::_get_spawnable_scenes() const {
 	Vector<String> ss;
 	ss.resize(spawnable_scenes.size());
+	String *ss_ptr = ss.is_empty() ? nullptr : ss.ptrw();
 	for (int i = 0; i < ss.size(); i++) {
-		ss.write[i] = ResourceUID::path_to_uid(spawnable_scenes[i].path);
+		ss_ptr[i] = ResourceUID::path_to_uid(spawnable_scenes[i].path);
 	}
 	return ss;
 }
@@ -271,8 +272,7 @@ void MultiplayerSpawner::_spawn_notify(ObjectID p_id) {
 void MultiplayerSpawner::_node_exit(ObjectID p_id) {
 	Node *node = ObjectDB::get_instance<Node>(p_id);
 	ERR_FAIL_NULL(node);
-	if (tracked_nodes.has(p_id)) {
-		tracked_nodes.erase(p_id);
+	if (tracked_nodes.erase(p_id)) {
 		get_multiplayer()->object_configuration_remove(node, this);
 	}
 }

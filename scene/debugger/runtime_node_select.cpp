@@ -888,13 +888,14 @@ void RuntimeNodeSelect::_set_selected_nodes(const Vector<Node *> &p_nodes) {
 				continue;
 			}
 
-			if (!changed || !selected_3d_nodes.has(id)) {
+			const Ref<SelectionBox> *existing_sb = selected_3d_nodes.getptr(id);
+			if (!changed || !existing_sb) {
 				changed = true;
 			}
 
-			if (selected_3d_nodes.has(id)) {
+			if (existing_sb) {
 				// Assign an already available visual instance.
-				nodes_3d[id] = selected_3d_nodes[id];
+				nodes_3d[id] = *existing_sb;
 				continue;
 			}
 
@@ -1803,8 +1804,9 @@ void RuntimeNodeSelect::_save_canvas_state_requested(const Array &p_selection, b
 	for (const Variant &var : p_selection) {
 		CanvasItem *ci = Object::cast_to<CanvasItem>(var);
 		ObjectID id = ci->get_instance_id();
-		ERR_CONTINUE(!selected_ci_nodes.has(id));
-		selected_ci_nodes[id] = ci->_edit_get_state();
+		Dictionary *state_ptr = selected_ci_nodes.getptr(id);
+		ERR_CONTINUE(!state_ptr);
+		*state_ptr = ci->_edit_get_state();
 	}
 }
 
@@ -1812,8 +1814,10 @@ void RuntimeNodeSelect::_restore_canvas_state_requested(const Array &p_selection
 	for (const Variant &var : p_selection) {
 		CanvasItem *ci = Object::cast_to<CanvasItem>(var);
 		ObjectID id = ci->get_instance_id();
-		ERR_CONTINUE(!selected_ci_nodes.has(id));
-		ci->_edit_set_state(selected_ci_nodes[id]);
+		const Dictionary *state_ptr = selected_ci_nodes.getptr(id);
+		ERR_CONTINUE(!state_ptr);
+		Dictionary state = *state_ptr;
+		ci->_edit_set_state(state);
 	}
 }
 
@@ -1828,11 +1832,13 @@ void RuntimeNodeSelect::_commit_canvas_state_requested(const Array &p_selection,
 
 		ObjectID id = ci->get_instance_id();
 
-		Dictionary states;
-		states["undo"] = selected_ci_nodes[id];
-		states["redo"] = ci->_edit_get_state();
+		Dictionary undo_state = selected_ci_nodes[id];
+		Dictionary redo_state = ci->_edit_get_state();
 
-		if (states["undo"].hash() != states["redo"].hash()) {
+		if (undo_state.hash() != redo_state.hash()) {
+			Dictionary states;
+			states["undo"] = undo_state;
+			states["redo"] = redo_state;
 			ids[id] = states;
 		}
 	}

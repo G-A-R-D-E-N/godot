@@ -166,19 +166,6 @@ RayScenePbrHit ray_scene_make_pbr_hit(vec3 p_pos, vec3 p_geom_n, vec3 p_shade_n,
 	return hit;
 }
 
-void ray_scene_material_pbr(RaySceneMaterial p_mat, out float r_roughness, out float r_metallic, out float r_f0) {
-	uint pbr_packed = floatBitsToUint(p_mat.pad);
-	if ((pbr_packed & (1u << 24u)) == 0u) {
-		r_roughness = 0.7;
-		r_metallic = 0.0;
-		r_f0 = 0.04;
-		return;
-	}
-	r_roughness = float(pbr_packed & 0xFFu) * (1.0 / 255.0);
-	r_metallic = float((pbr_packed >> 8u) & 0xFFu) * (1.0 / 255.0);
-	r_f0 = float((pbr_packed >> 16u) & 0xFFu) * (0.25 / 255.0);
-}
-
 RayScenePbrHit ray_scene_shade_hit(RaySceneHit p_hit, vec3 p_ray_origin, vec3 p_ray_dir) {
 	RayScenePbrHit out_hit;
 	out_hit.position = p_ray_origin + p_ray_dir * p_hit.t;

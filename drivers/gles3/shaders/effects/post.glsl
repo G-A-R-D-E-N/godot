@@ -55,20 +55,20 @@ uniform float srgb_white;
 vec4 get_glow_color(vec2 uv) {
 	vec2 half_pixel = pixel_size * 0.5;
 
-	vec4 color = textureLod(glow_color, uv + vec2(-half_pixel.x * 2.0, 0.0), 0.0);
+	vec4 color = textureLod(glow_color, uv + vec2(-pixel_size.x, 0.0), 0.0);
 	color += textureLod(glow_color, uv + vec2(-half_pixel.x, half_pixel.y), 0.0) * 2.0;
-	color += textureLod(glow_color, uv + vec2(0.0, half_pixel.y * 2.0), 0.0);
+	color += textureLod(glow_color, uv + vec2(0.0, pixel_size.y), 0.0);
 	color += textureLod(glow_color, uv + vec2(half_pixel.x, half_pixel.y), 0.0) * 2.0;
-	color += textureLod(glow_color, uv + vec2(half_pixel.x * 2.0, 0.0), 0.0);
+	color += textureLod(glow_color, uv + vec2(pixel_size.x, 0.0), 0.0);
 	color += textureLod(glow_color, uv + vec2(half_pixel.x, -half_pixel.y), 0.0) * 2.0;
-	color += textureLod(glow_color, uv + vec2(0.0, -half_pixel.y * 2.0), 0.0);
+	color += textureLod(glow_color, uv + vec2(0.0, -pixel_size.y), 0.0);
 	color += textureLod(glow_color, uv + vec2(-half_pixel.x, -half_pixel.y), 0.0) * 2.0;
 
 #ifdef USE_LUMINANCE_MULTIPLIER
-	color = color / luminance_multiplier;
+	return color * (1.0 / (12.0 * luminance_multiplier));
+#else
+	return color * (1.0 / 12.0);
 #endif
-
-	return color / 12.0;
 }
 #endif // USE_GLOW
 
@@ -126,7 +126,7 @@ void main() {
 #endif
 
 #ifdef USE_LUMINANCE_MULTIPLIER
-	color = color / luminance_multiplier;
+	color *= 1.0 / luminance_multiplier;
 #endif
 
 #ifdef USE_GLOW
@@ -154,7 +154,7 @@ void main() {
 	//color.rgb *= srgb_white;
 
 	// The following is a mathematically simplified version of the above.
-	color.rgb = color.rgb + glow.rgb - (color.rgb * glow.rgb / srgb_white);
+	color.rgb = color.rgb + glow.rgb - (color.rgb * glow.rgb) * (1.0 / srgb_white);
 #endif // USE_GLOW
 
 	color.rgb = srgb_to_linear(color.rgb);

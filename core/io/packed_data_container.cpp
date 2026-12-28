@@ -214,8 +214,8 @@ uint32_t PackedDataContainer::_pack(const Variant &p_data, Vector<uint8_t> &r_tm
 	switch (p_data.get_type()) {
 		case Variant::STRING: {
 			String s = p_data;
-			if (r_string_cache.has(s)) {
-				return r_string_cache[s];
+			if (const uint32_t *cached = r_string_cache.getptr(s)) {
+				return *cached;
 			}
 
 			r_string_cache[s] = r_tmpdata.size();
@@ -266,8 +266,9 @@ uint32_t PackedDataContainer::_pack(const Variant &p_data, Vector<uint8_t> &r_tm
 			uint32_t pos = r_tmpdata.size();
 			int len = d.size();
 			r_tmpdata.resize(r_tmpdata.size() + len * 12 + 8);
-			encode_uint32(TYPE_DICT, &r_tmpdata.write[pos + 0]);
-			encode_uint32(len, &r_tmpdata.write[pos + 4]);
+			uint8_t *w = r_tmpdata.ptrw();
+			encode_uint32(TYPE_DICT, &w[pos + 0]);
+			encode_uint32(len, &w[pos + 4]);
 
 			List<DictKey> sortk;
 
@@ -299,8 +300,9 @@ uint32_t PackedDataContainer::_pack(const Variant &p_data, Vector<uint8_t> &r_tm
 			uint32_t pos = r_tmpdata.size();
 			int len = a.size();
 			r_tmpdata.resize(r_tmpdata.size() + len * 4 + 8);
-			encode_uint32(TYPE_ARRAY, &r_tmpdata.write[pos + 0]);
-			encode_uint32(len, &r_tmpdata.write[pos + 4]);
+			uint8_t *w = r_tmpdata.ptrw();
+			encode_uint32(TYPE_ARRAY, &w[pos + 0]);
+			encode_uint32(len, &w[pos + 4]);
 
 			for (int i = 0; i < len; i++) {
 				uint32_t ofs = _pack(a[i], r_tmpdata, r_string_cache);
@@ -325,9 +327,7 @@ Error PackedDataContainer::pack(const Variant &p_data) {
 	HashMap<String, uint32_t> string_cache;
 	_pack(p_data, tmpdata, string_cache);
 	datalen = tmpdata.size();
-	data.resize(tmpdata.size());
-	uint8_t *w = data.ptrw();
-	memcpy(w, tmpdata.ptr(), tmpdata.size());
+	data = tmpdata;
 
 	return OK;
 }

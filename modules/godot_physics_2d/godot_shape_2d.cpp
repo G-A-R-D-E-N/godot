@@ -805,8 +805,9 @@ int GodotConcavePolygonShape2D::_generate_bvh(BVH *p_bvh, int p_len, int p_depth
 
 	int l = _generate_bvh(p_bvh, median, p_depth + 1);
 	int r = _generate_bvh(&p_bvh[median], p_len - median, p_depth + 1);
-	bvh.write[node_idx].left = l;
-	bvh.write[node_idx].right = r;
+	BVH &bvh_node = bvh.write[node_idx];
+	bvh_node.left = l;
+	bvh_node.right = r;
 
 	return node_idx;
 }
@@ -843,18 +844,18 @@ void GodotConcavePolygonShape2D::set_data(const Variant &p_data) {
 			Point2 p2 = arr[i + 1];
 			int idx_p1, idx_p2;
 
-			if (pointmap.has(p1)) {
-				idx_p1 = pointmap[p1];
+			if (const int *p1_ptr = pointmap.getptr(p1)) {
+				idx_p1 = *p1_ptr;
 			} else {
 				idx_p1 = pointmap.size();
-				pointmap[p1] = idx_p1;
+				pointmap.insert(p1, idx_p1);
 			}
 
-			if (pointmap.has(p2)) {
-				idx_p2 = pointmap[p2];
+			if (const int *p2_ptr = pointmap.getptr(p2)) {
+				idx_p2 = *p2_ptr;
 			} else {
 				idx_p2 = pointmap.size();
-				pointmap[p2] = idx_p2;
+				pointmap.insert(p2, idx_p2);
 			}
 
 			Segment s;
@@ -864,22 +865,24 @@ void GodotConcavePolygonShape2D::set_data(const Variant &p_data) {
 		}
 
 		points.resize(pointmap.size());
+		Point2 *points_ptr = points.ptrw();
 		aabb_new.position = pointmap.begin()->key;
 		for (const KeyValue<Point2, int> &E : pointmap) {
 			aabb_new.expand_to(E.key);
-			points.write[E.value] = E.key;
+			points_ptr[E.value] = E.key;
 		}
 
 		Vector<BVH> main_vbh;
 		main_vbh.resize(segments.size());
+		BVH *bvh_ptr = main_vbh.ptrw();
 		for (int i = 0; i < main_vbh.size(); i++) {
-			main_vbh.write[i].aabb.position = points[segments[i].points[0]];
-			main_vbh.write[i].aabb.expand_to(points[segments[i].points[1]]);
-			main_vbh.write[i].left = -1;
-			main_vbh.write[i].right = i;
+			bvh_ptr[i].aabb.position = points_ptr[segments[i].points[0]];
+			bvh_ptr[i].aabb.expand_to(points_ptr[segments[i].points[1]]);
+			bvh_ptr[i].left = -1;
+			bvh_ptr[i].right = i;
 		}
 
-		_generate_bvh(main_vbh.ptrw(), main_vbh.size(), 1);
+		_generate_bvh(bvh_ptr, main_vbh.size(), 1);
 
 	} else {
 		//dictionary with arrays

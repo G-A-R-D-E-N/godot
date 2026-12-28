@@ -153,8 +153,10 @@ bool Array::recursive_equal(const Array &p_array, int p_recursion_count) const {
 		return true;
 	}
 	p_recursion_count++;
+	const Variant *r1 = a1.ptr();
+	const Variant *r2 = a2.ptr();
 	for (int i = 0; i < size; i++) {
-		if (!a1[i].hash_compare(a2[i], p_recursion_count, false)) {
+		if (!r1[i].hash_compare(r2[i], p_recursion_count, false)) {
 			return false;
 		}
 	}
@@ -167,11 +169,13 @@ bool Array::operator<(const Array &p_array) const {
 	int b_len = p_array.size();
 
 	int min_cmp = MIN(a_len, b_len);
+	const Variant *a_ptr = _p->array.ptr();
+	const Variant *b_ptr = p_array._p->array.ptr();
 
 	for (int i = 0; i < min_cmp; i++) {
-		if (operator[](i) < p_array[i]) {
+		if (a_ptr[i] < b_ptr[i]) {
 			return true;
-		} else if (p_array[i] < operator[](i)) {
+		} else if (b_ptr[i] < a_ptr[i]) {
 			return false;
 		}
 	}
@@ -202,8 +206,10 @@ uint32_t Array::recursive_hash(int p_recursion_count) const {
 	uint32_t h = hash_murmur3_one_32(Variant::ARRAY);
 
 	p_recursion_count++;
-	for (int i = 0; i < _p->array.size(); i++) {
-		h = hash_murmur3_one_32(_p->array[i].recursive_hash(p_recursion_count), h);
+	const int len = _p->array.size();
+	const Variant *r = _p->array.ptr();
+	for (int i = 0; i < len; i++) {
+		h = hash_murmur3_one_32(r[i].recursive_hash(p_recursion_count), h);
 	}
 	return hash_fmix32(h);
 }
@@ -300,11 +306,12 @@ void Array::append_array(const Array &p_array) {
 	const Vector<Variant> source = p_array._p->array;
 	const Variant *read = source.ptr();
 
+	const int count = source.size();
 	Vector<Variant> validated_array;
-	validated_array.resize(source.size());
+	validated_array.resize(count);
 	Variant *write = validated_array.ptrw();
 
-	for (int i = 0; i < validated_array.size(); ++i) {
+	for (int i = 0; i < count; ++i) {
 		const Variant *value = _p->typed.validate(read[i], write[i], "append_array");
 		ERR_FAIL_NULL(value);
 		if (value != &write[i]) {
@@ -391,12 +398,14 @@ int Array::find(const Variant &p_value, int p_from) const {
 
 	int ret = -1;
 
-	if (p_from < 0 || size() == 0) {
+	const int len = _p->array.size();
+	if (p_from < 0 || len == 0) {
 		return ret;
 	}
 
-	for (int i = p_from; i < size(); i++) {
-		if (StringLikeVariantComparator::compare(_p->array[i], *value)) {
+	const Variant *r = _p->array.ptr();
+	for (int i = p_from; i < len; i++) {
+		if (StringLikeVariantComparator::compare(r[i], *value)) {
 			ret = i;
 			break;
 		}
@@ -450,8 +459,9 @@ int Array::rfind(const Variant &p_value, int p_from) const {
 		p_from = _p->array.size() - 1;
 	}
 
+	const Variant *r = _p->array.ptr();
 	for (int i = p_from; i >= 0; i--) {
-		if (StringLikeVariantComparator::compare(_p->array[i], *value)) {
+		if (StringLikeVariantComparator::compare(r[i], *value)) {
 			return i;
 		}
 	}
@@ -503,8 +513,10 @@ int Array::count(const Variant &p_value) const {
 	ERR_FAIL_NULL_V(value, 0);
 
 	int amount = 0;
-	for (int i = 0; i < _p->array.size(); i++) {
-		if (StringLikeVariantComparator::compare(_p->array[i], *value)) {
+	const int len = _p->array.size();
+	const Variant *r = _p->array.ptr();
+	for (int i = 0; i < len; i++) {
+		if (StringLikeVariantComparator::compare(r[i], *value)) {
 			amount++;
 		}
 	}
@@ -855,9 +867,10 @@ Variant Array::min() const {
 
 	int min_index = 0;
 	Variant is_less;
+	const Variant *r = _p->array.ptr();
 	for (int i = 1; i < array_size; i++) {
 		bool valid;
-		Variant::evaluate(Variant::OP_LESS, _p->array[i], _p->array[min_index], is_less, valid);
+		Variant::evaluate(Variant::OP_LESS, r[i], r[min_index], is_less, valid);
 		if (!valid) {
 			return Variant(); //not a valid comparison
 		}
@@ -865,7 +878,7 @@ Variant Array::min() const {
 			min_index = i;
 		}
 	}
-	return _p->array[min_index];
+	return r[min_index];
 }
 
 Variant Array::max() const {
@@ -876,9 +889,10 @@ Variant Array::max() const {
 
 	int max_index = 0;
 	Variant is_greater;
+	const Variant *r = _p->array.ptr();
 	for (int i = 1; i < array_size; i++) {
 		bool valid;
-		Variant::evaluate(Variant::OP_GREATER, _p->array[i], _p->array[max_index], is_greater, valid);
+		Variant::evaluate(Variant::OP_GREATER, r[i], r[max_index], is_greater, valid);
 		if (!valid) {
 			return Variant(); //not a valid comparison
 		}
@@ -886,7 +900,7 @@ Variant Array::max() const {
 			max_index = i;
 		}
 	}
-	return _p->array[max_index];
+	return r[max_index];
 }
 
 const void *Array::id() const {

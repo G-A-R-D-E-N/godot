@@ -75,19 +75,12 @@ void main() {
 	frag_color = max(vec2(1.0f) - color.rg, vec2(1.0f / 255.0f));
 #else
 	// Output image shading rate image for VRS according to VK_KHR_fragment_shading_rate.
-	color.r = clamp(floor(color.r * params.max_texel_factor + 0.1), 0.0, params.max_texel_factor);
-	color.g = clamp(floor(color.g * params.max_texel_factor + 0.1), 0.0, params.max_texel_factor);
+	vec2 rate = clamp(floor(color.rg * params.max_texel_factor + 0.1), 0.0, params.max_texel_factor);
 
 	// Note 1x4, 4x1, 1x8, 8x1, 2x8 and 8x2 are not supported:
-	if (color.r < (color.g - 1.0)) {
-		color.r = color.g - 1.0;
-	}
-	if (color.g < (color.r - 1.0)) {
-		color.g = color.r - 1.0;
-	}
+	rate = max(rate, rate.gr - 1.0);
 
 	// Encode to frag_color;
-	frag_color = int(color.r + 0.1) << 2;
-	frag_color += int(color.g + 0.1);
+	frag_color = (uint(rate.r + 0.1) << 2u) + uint(rate.g + 0.1);
 #endif
 }

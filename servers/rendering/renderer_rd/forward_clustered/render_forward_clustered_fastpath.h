@@ -388,7 +388,13 @@ struct VertexCacheResult {
 };
 
 template <typename TVertexFormat, typename TMeshStorage, typename TSurf>
-_FORCE_INLINE_ VertexCacheResult<TVertexFormat> resolve_cached_va(TMeshStorage *p_ms, TSurf *p_surf, const VertexCacheKey &p_key) {
+_FORCE_INLINE_ VertexCacheResult<TVertexFormat> resolve_cached_va(TMeshStorage *p_ms, TSurf *p_surf, const VertexCacheKey &p_key, bool p_read_only = false) {
+	if (unlikely(p_read_only)) {
+		RID va;
+		TVertexFormat vf;
+		p_ms->mesh_surface_get_vertex_arrays_and_format(p_key.mesh_surface, p_key.input_mask, p_key.mv, p_key.pt, va, vf);
+		return { va, vf };
+	}
 	const uint8_t flags = (p_key.mv ? 1u : 0u) | (p_key.pt ? 2u : 0u);
 	auto &fva = p_surf->fast_va[p_key.slot];
 	if (likely(fva.surface == p_key.mesh_surface && fva.input_mask == p_key.input_mask && fva.flags == flags)) {

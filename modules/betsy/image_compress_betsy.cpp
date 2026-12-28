@@ -524,7 +524,7 @@ Error BetsyCompressor::_compress(BetsyFormat p_format, Image *r_img) {
 	// Encoding table setup.
 	if ((dest_format == Image::FORMAT_DXT1 || dest_format == Image::FORMAT_DXT5) && dxt1_encoding_table_buffer.is_null()) {
 		LocalVector<float> dxt1_encoding_table;
-		dxt1_encoding_table.resize(256 * 4);
+		dxt1_encoding_table.resize_uninitialized(256 * 4);
 
 		for (int i = 0; i < 256; i++) {
 			dxt1_encoding_table[i * 2 + 0] = static_cast<float>(stb__OMatch5[i][0]);
@@ -540,8 +540,31 @@ Error BetsyCompressor::_compress(BetsyFormat p_format, Image *r_img) {
 
 	// Container for the compressed data.
 	Vector<uint8_t> dst_data;
-	dst_data.resize(Image::get_image_data_size(img_width, img_height, dest_format, r_img->has_mipmaps()));
+	const int64_t dst_size = Image::get_image_data_size(img_width, img_height, dest_format, r_img->has_mipmaps());
+	if (dst_size > 0) {
+		dst_data.resize_uninitialized(dst_size);
+	}
 	uint8_t *dst_data_ptr = dst_data.ptrw();
+
+	BetsyShaderType rgb_shader_type = BETSY_SHADER_MAX;
+	if (needs_rgb_to_rgba) {
+		switch (r_img->get_format()) {
+			case Image::FORMAT_RGB8:
+				rgb_shader_type = BETSY_SHADER_RGB_TO_RGBA_UNORM8;
+				break;
+			case Image::FORMAT_RGBH:
+				rgb_shader_type = BETSY_SHADER_RGB_TO_RGBA_HALF;
+				break;
+			case Image::FORMAT_RGBF:
+				rgb_shader_type = BETSY_SHADER_RGB_TO_RGBA_FLOAT;
+				break;
+			case Image::FORMAT_RGB16:
+				rgb_shader_type = BETSY_SHADER_RGB_TO_RGBA_UNORM16;
+				break;
+			default:
+				break;
+		}
+	}
 
 	Vector<Vector<uint8_t>> src_images;
 	src_images.push_back(Vector<uint8_t>());
@@ -550,7 +573,7 @@ Error BetsyCompressor::_compress(BetsyFormat p_format, Image *r_img) {
 	// Compress each mipmap.
 	for (int i = 0; i < mip_count; i++) {
 		int width, height;
-		Image::get_image_mipmap_offset_and_dimensions(img_width, img_height, dest_format, i, width, height);
+		int64_t dst_ofs = Image::get_image_mipmap_offset_and_dimensions(img_width, img_height, dest_format, i, width, height);
 
 		int64_t src_mip_ofs, src_mip_size;
 		int src_mip_w, src_mip_h;
@@ -571,24 +594,6 @@ Error BetsyCompressor::_compress(BetsyFormat p_format, Image *r_img) {
 		if (needs_rgb_to_rgba) {
 			// RGB textures cannot be sampled directly on most hardware, so we do a little trick involving a compute shader
 			// which takes the input data as an SSBO and converts it directly into an RGBA image.
-			BetsyShaderType rgb_shader_type = BETSY_SHADER_MAX;
-
-			switch (r_img->get_format()) {
-				case Image::FORMAT_RGB8:
-					rgb_shader_type = BETSY_SHADER_RGB_TO_RGBA_UNORM8;
-					break;
-				case Image::FORMAT_RGBH:
-					rgb_shader_type = BETSY_SHADER_RGB_TO_RGBA_HALF;
-					break;
-				case Image::FORMAT_RGBF:
-					rgb_shader_type = BETSY_SHADER_RGB_TO_RGBA_FLOAT;
-					break;
-				case Image::FORMAT_RGB16:
-					rgb_shader_type = BETSY_SHADER_RGB_TO_RGBA_UNORM16;
-					break;
-				default:
-					break;
-			}
 
 			// The source 'RGB' buffer.
 			RID source_buffer = compress_rd->storage_buffer_create(src_mip_size, Span<uint8_t>(r_img->ptr() + src_mip_ofs, src_mip_size));
@@ -598,21 +603,16 @@ Error BetsyCompressor::_compress(BetsyFormat p_format, Image *r_img) {
 			src_texture = compress_rd->texture_create(rgba_texture_format, src_texture_view);
 
 			Vector<RD::Uniform> uniforms;
+			uniforms.resize(2);
 			{
-				{
-					RD::Uniform u;
-					u.uniform_type = RD::UNIFORM_TYPE_STORAGE_BUFFER;
-					u.binding = 0;
-					u.append_id(source_buffer);
-					uniforms.push_back(u);
-				}
-				{
-					RD::Uniform u;
-					u.uniform_type = RD::UNIFORM_TYPE_IMAGE;
-					u.binding = 1;
-					u.append_id(src_texture);
-					uniforms.push_back(u);
-				}
+				RD::Uniform *u_w = uniforms.ptrw();
+				u_w[0].uniform_type = RD::UNIFORM_TYPE_STORAGE_BUFFER;
+				u_w[0].binding = 0;
+				u_w[0].append_id(source_buffer);
+
+				u_w[1].uniform_type = RD::UNIFORM_TYPE_IMAGE;
+				u_w[1].binding = 1;
+				u_w[1].append_id(src_texture);
 			}
 
 			BetsyShader &rgb_shader = cached_shaders[rgb_shader_type];
@@ -636,37 +636,35 @@ Error BetsyCompressor::_compress(BetsyFormat p_format, Image *r_img) {
 			compress_rd->free_rid(source_buffer);
 		} else {
 			// Create a buffer filled with the source mip layer data.
-			src_image_ptr[0].resize(src_mip_size);
-			memcpy(src_image_ptr[0].ptrw(), r_img->ptr() + src_mip_ofs, src_mip_size);
+			if (src_mip_size > 0) {
+				src_image_ptr[0].resize_uninitialized(src_mip_size);
+				memcpy(src_image_ptr[0].ptrw(), r_img->ptr() + src_mip_ofs, src_mip_size);
+			} else {
+				src_image_ptr[0].clear();
+			}
 
 			src_texture = compress_rd->texture_create(src_texture_format, src_texture_view, src_images);
 		}
 
 		{
+			const bool has_dxt1_table = (dest_format == Image::FORMAT_DXT1 || dest_format == Image::FORMAT_DXT5);
 			Vector<RD::Uniform> uniforms;
+			uniforms.resize(has_dxt1_table ? 3 : 2);
 			{
-				{
-					RD::Uniform u;
-					u.uniform_type = RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE;
-					u.binding = 0;
-					u.append_id(src_sampler);
-					u.append_id(src_texture);
-					uniforms.push_back(u);
-				}
-				{
-					RD::Uniform u;
-					u.uniform_type = RD::UNIFORM_TYPE_IMAGE;
-					u.binding = 1;
-					u.append_id(dst_texture_primary);
-					uniforms.push_back(u);
-				}
+				RD::Uniform *u_w = uniforms.ptrw();
+				u_w[0].uniform_type = RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE;
+				u_w[0].binding = 0;
+				u_w[0].append_id(src_sampler);
+				u_w[0].append_id(src_texture);
 
-				if (dest_format == Image::FORMAT_DXT1 || dest_format == Image::FORMAT_DXT5) {
-					RD::Uniform u;
-					u.uniform_type = RD::UNIFORM_TYPE_STORAGE_BUFFER;
-					u.binding = 2;
-					u.append_id(dxt1_encoding_table_buffer);
-					uniforms.push_back(u);
+				u_w[1].uniform_type = RD::UNIFORM_TYPE_IMAGE;
+				u_w[1].binding = 1;
+				u_w[1].append_id(dst_texture_primary);
+
+				if (has_dxt1_table) {
+					u_w[2].uniform_type = RD::UNIFORM_TYPE_STORAGE_BUFFER;
+					u_w[2].binding = 2;
+					u_w[2].append_id(dxt1_encoding_table_buffer);
 				}
 			}
 
@@ -726,22 +724,17 @@ Error BetsyCompressor::_compress(BetsyFormat p_format, Image *r_img) {
 
 			{
 				Vector<RD::Uniform> uniforms;
+				uniforms.resize(2);
 				{
-					{
-						RD::Uniform u;
-						u.uniform_type = RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE;
-						u.binding = 0;
-						u.append_id(src_sampler);
-						u.append_id(src_texture);
-						uniforms.push_back(u);
-					}
-					{
-						RD::Uniform u;
-						u.uniform_type = RD::UNIFORM_TYPE_IMAGE;
-						u.binding = 1;
-						u.append_id(dst_texture_alpha);
-						uniforms.push_back(u);
-					}
+					RD::Uniform *u_w = uniforms.ptrw();
+					u_w[0].uniform_type = RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE;
+					u_w[0].binding = 0;
+					u_w[0].append_id(src_sampler);
+					u_w[0].append_id(src_texture);
+
+					u_w[1].uniform_type = RD::UNIFORM_TYPE_IMAGE;
+					u_w[1].binding = 1;
+					u_w[1].append_id(dst_texture_alpha);
 				}
 
 				RID uniform_set = compress_rd->uniform_set_create(uniforms, secondary_shader.compiled, 0);
@@ -769,30 +762,22 @@ Error BetsyCompressor::_compress(BetsyFormat p_format, Image *r_img) {
 
 			{
 				Vector<RD::Uniform> uniforms;
+				uniforms.resize(3);
 				{
-					{
-						RD::Uniform u;
-						u.uniform_type = RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE;
-						u.binding = 0;
-						u.append_id(src_sampler);
-						u.append_id(dest_format == Image::FORMAT_DXT5 ? dst_texture_alpha : dst_texture_primary);
-						uniforms.push_back(u);
-					}
-					{
-						RD::Uniform u;
-						u.uniform_type = RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE;
-						u.binding = 1;
-						u.append_id(src_sampler);
-						u.append_id(dest_format == Image::FORMAT_DXT5 ? dst_texture_primary : dst_texture_alpha);
-						uniforms.push_back(u);
-					}
-					{
-						RD::Uniform u;
-						u.uniform_type = RD::UNIFORM_TYPE_IMAGE;
-						u.binding = 2;
-						u.append_id(dst_texture_combined);
-						uniforms.push_back(u);
-					}
+					RD::Uniform *u_w = uniforms.ptrw();
+					u_w[0].uniform_type = RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE;
+					u_w[0].binding = 0;
+					u_w[0].append_id(src_sampler);
+					u_w[0].append_id(dest_format == Image::FORMAT_DXT5 ? dst_texture_alpha : dst_texture_primary);
+
+					u_w[1].uniform_type = RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE;
+					u_w[1].binding = 1;
+					u_w[1].append_id(src_sampler);
+					u_w[1].append_id(dest_format == Image::FORMAT_DXT5 ? dst_texture_primary : dst_texture_alpha);
+
+					u_w[2].uniform_type = RD::UNIFORM_TYPE_IMAGE;
+					u_w[2].binding = 2;
+					u_w[2].append_id(dst_texture_combined);
 				}
 
 				RID uniform_set = compress_rd->uniform_set_create(uniforms, stitch_shader.compiled, 0);
@@ -816,7 +801,6 @@ Error BetsyCompressor::_compress(BetsyFormat p_format, Image *r_img) {
 
 		// Copy data from the GPU to the buffer.
 		const Vector<uint8_t> texture_data = compress_rd->texture_get_data(dst_texture_rid, 0);
-		int64_t dst_ofs = Image::get_image_mipmap_offset(img_width, img_height, dest_format, i);
 
 		memcpy(dst_data_ptr + dst_ofs, texture_data.ptr(), texture_data.size());
 

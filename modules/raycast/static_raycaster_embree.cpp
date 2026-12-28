@@ -63,29 +63,41 @@ bool StaticRaycasterEmbree::intersect(Ray &r_ray) {
 }
 
 void StaticRaycasterEmbree::intersect(Vector<Ray> &r_rays) {
+	const int count = r_rays.size();
+	if (count == 0) {
+		return;
+	}
 	Ray *rays = r_rays.ptrw();
-	for (int i = 0; i < r_rays.size(); ++i) {
-		intersect(rays[i]);
+	RTCRayQueryContext context;
+	rtcInitRayQueryContext(&context);
+	RTCIntersectArguments args;
+	rtcInitIntersectArguments(&args);
+	args.context = &context;
+	for (int i = 0; i < count; ++i) {
+		rtcIntersect1(embree_scene, (RTCRayHit *)&rays[i], &args);
 	}
 }
 
 void StaticRaycasterEmbree::add_mesh(const PackedVector3Array &p_vertices, const PackedInt32Array &p_indices, unsigned int p_id) {
 	RTCGeometry embree_mesh = rtcNewGeometry(embree_device, RTC_GEOMETRY_TYPE_TRIANGLE);
 
-	int vertex_count = p_vertices.size();
+	const int vertex_count = p_vertices.size();
 
 	Vector3 *embree_vertices = (Vector3 *)rtcSetNewGeometryBuffer(embree_mesh, RTC_BUFFER_TYPE_VERTEX, 0, RTC_FORMAT_FLOAT3, sizeof(Vector3), vertex_count);
-	memcpy(embree_vertices, p_vertices.ptr(), sizeof(Vector3) * vertex_count);
+	if (vertex_count > 0) {
+		memcpy(embree_vertices, p_vertices.ptr(), sizeof(Vector3) * vertex_count);
+	}
 
-	if (p_indices.is_empty()) {
+	const int index_count = p_indices.size();
+	if (index_count == 0) {
 		ERR_FAIL_COND(vertex_count % 3 != 0);
 		uint32_t *embree_triangles = (uint32_t *)rtcSetNewGeometryBuffer(embree_mesh, RTC_BUFFER_TYPE_INDEX, 0, RTC_FORMAT_UINT3, sizeof(uint32_t) * 3, vertex_count / 3);
 		for (int i = 0; i < vertex_count; i++) {
 			embree_triangles[i] = i;
 		}
 	} else {
-		uint32_t *embree_triangles = (uint32_t *)rtcSetNewGeometryBuffer(embree_mesh, RTC_BUFFER_TYPE_INDEX, 0, RTC_FORMAT_UINT3, sizeof(uint32_t) * 3, p_indices.size() / 3);
-		memcpy(embree_triangles, p_indices.ptr(), sizeof(uint32_t) * p_indices.size());
+		uint32_t *embree_triangles = (uint32_t *)rtcSetNewGeometryBuffer(embree_mesh, RTC_BUFFER_TYPE_INDEX, 0, RTC_FORMAT_UINT3, sizeof(uint32_t) * 3, index_count / 3);
+		memcpy(embree_triangles, p_indices.ptr(), sizeof(uint32_t) * index_count);
 	}
 
 	rtcCommitGeometry(embree_mesh);

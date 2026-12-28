@@ -70,8 +70,8 @@ int VideoStreamPlayer::_audio_mix_callback(void *p_udata, const float *p_data, i
 	float *wb = vp->resampler.get_write_buffer();
 	int c = vp->resampler.get_channel_count();
 
-	for (int i = 0; i < todo * c; i++) {
-		wb[i] = p_data[i];
+	if (todo > 0 && c > 0) {
+		memcpy(wb, p_data, static_cast<size_t>(todo) * c * sizeof(float));
 	}
 	vp->resampler.write(todo);
 
@@ -101,29 +101,46 @@ void VideoStreamPlayer::_mix_audio() {
 	}
 
 	AudioFrame vol = AudioFrame(volume, volume);
+	const bool unity_vol = (volume == 1.0f);
 
-	int cc = AudioServer::get_singleton()->get_channel_count();
+	AudioServer *audio_server = AudioServer::get_singleton();
+	int cc = audio_server->get_channel_count();
 
 	if (cc == 1) {
-		AudioFrame *target = AudioServer::get_singleton()->thread_get_channel_mix_buffer(bus_index, 0);
+		AudioFrame *target = audio_server->thread_get_channel_mix_buffer(bus_index, 0);
 		ERR_FAIL_NULL(target);
 
-		for (int j = 0; j < buffer_size; j++) {
-			target[j] += buffer[j] * vol;
+		if (unity_vol) {
+			for (int j = 0; j < buffer_size; j++) {
+				target[j] += buffer[j];
+			}
+		} else {
+			for (int j = 0; j < buffer_size; j++) {
+				target[j] += buffer[j] * vol;
+			}
 		}
 
 	} else {
 		AudioFrame *targets[4];
 
 		for (int k = 0; k < cc; k++) {
-			targets[k] = AudioServer::get_singleton()->thread_get_channel_mix_buffer(bus_index, k);
+			targets[k] = audio_server->thread_get_channel_mix_buffer(bus_index, k);
 			ERR_FAIL_NULL(targets[k]);
 		}
 
-		for (int j = 0; j < buffer_size; j++) {
-			AudioFrame frame = buffer[j] * vol;
-			for (int k = 0; k < cc; k++) {
-				targets[k][j] += frame;
+		if (unity_vol) {
+			for (int j = 0; j < buffer_size; j++) {
+				const AudioFrame frame = buffer[j];
+				for (int k = 0; k < cc; k++) {
+					targets[k][j] += frame;
+				}
+			}
+		} else {
+			for (int j = 0; j < buffer_size; j++) {
+				AudioFrame frame = buffer[j] * vol;
+				for (int k = 0; k < cc; k++) {
+					targets[k][j] += frame;
+				}
 			}
 		}
 	}
@@ -272,8 +289,9 @@ void VideoStreamPlayer::set_stream(const Ref<VideoStream> &p_stream) {
 		stream->disconnect_changed(callable_mp(this, &VideoStreamPlayer::set_stream));
 	}
 
-	AudioServer::get_singleton()->lock();
-	mix_buffer.resize(AudioServer::get_singleton()->thread_get_mix_buffer_size());
+	AudioServer *audio_server = AudioServer::get_singleton();
+	audio_server->lock();
+	mix_buffer.resize(audio_server->thread_get_mix_buffer_size());
 	stream = p_stream;
 	if (stream.is_valid()) {
 		stream->set_audio_track(audio_track);
@@ -281,7 +299,7 @@ void VideoStreamPlayer::set_stream(const Ref<VideoStream> &p_stream) {
 	} else {
 		playback = Ref<VideoStreamPlayback>();
 	}
-	AudioServer::get_singleton()->unlock();
+	audio_server->unlock();
 
 	if (stream.is_valid()) {
 		stream->connect_changed(callable_mp(this, &VideoStreamPlayer::set_stream).bind(stream));
@@ -302,13 +320,13 @@ void VideoStreamPlayer::set_stream(const Ref<VideoStream> &p_stream) {
 
 		const int channels = playback->get_channels();
 
-		AudioServer::get_singleton()->lock();
+		audio_server->lock();
 		if (channels > 0) {
-			resampler.setup(channels, playback->get_mix_rate(), AudioServer::get_singleton()->get_mix_rate(), buffering_ms, 0);
+			resampler.setup(channels, playback->get_mix_rate(), audio_server->get_mix_rate(), buffering_ms, 0);
 		} else {
 			resampler.clear();
 		}
-		AudioServer::get_singleton()->unlock();
+		audio_server->unlock();
 
 		if (channels > 0) {
 			playback->set_mix_callback(_audio_mix_callback, this);
@@ -316,9 +334,9 @@ void VideoStreamPlayer::set_stream(const Ref<VideoStream> &p_stream) {
 
 	} else {
 		texture.unref();
-		AudioServer::get_singleton()->lock();
+		audio_server->lock();
 		resampler.clear();
-		AudioServer::get_singleton()->unlock();
+		audio_server->unlock();
 	}
 
 	queue_redraw();
@@ -501,8 +519,10 @@ void VideoStreamPlayer::set_bus(const StringName &p_bus) {
 }
 
 StringName VideoStreamPlayer::get_bus() const {
-	for (int i = 0; i < AudioServer::get_singleton()->get_bus_count(); i++) {
-		if (AudioServer::get_singleton()->get_bus_name(i) == bus) {
+	AudioServer *audio_server = AudioServer::get_singleton();
+	const int bus_count = audio_server->get_bus_count();
+	for (int i = 0; i < bus_count; i++) {
+		if (audio_server->get_bus_name(i) == bus) {
 			return bus;
 		}
 	}

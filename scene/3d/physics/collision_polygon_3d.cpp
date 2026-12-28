@@ -55,18 +55,21 @@ void CollisionPolygon3D::_build_polygon() {
 	//here comes the sun, lalalala
 	//decompose concave into multiple convex polygons and add them
 
+	const real_t half_depth = depth * 0.5;
 	for (int i = 0; i < decomp.size(); i++) {
 		Ref<ConvexPolygonShape3D> convex = memnew(ConvexPolygonShape3D);
+		const Vector<Vector2> &poly = decomp[i];
+		const int cs = poly.size();
 		Vector<Vector3> cp;
-		int cs = decomp[i].size();
-		cp.resize(cs * 2);
-		{
+		if (cs > 0) {
+			cp.resize_uninitialized(cs * 2);
 			Vector3 *w = cp.ptrw();
+			const Vector2 *r = poly.ptr();
 			int idx = 0;
 			for (int j = 0; j < cs; j++) {
-				Vector2 d = decomp[i][j];
-				w[idx++] = Vector3(d.x, d.y, depth * 0.5);
-				w[idx++] = Vector3(d.x, d.y, -depth * 0.5);
+				const Vector2 &d = r[j];
+				w[idx++] = Vector3(d.x, d.y, half_depth);
+				w[idx++] = Vector3(d.x, d.y, -half_depth);
 			}
 		}
 
@@ -75,8 +78,8 @@ void CollisionPolygon3D::_build_polygon() {
 		convex->set_debug_color(debug_color);
 		convex->set_debug_fill(debug_fill);
 		collision_object->shape_owner_add_shape(owner_id, convex);
-		collision_object->shape_owner_set_disabled(owner_id, disabled);
 	}
+	collision_object->shape_owner_set_disabled(owner_id, disabled);
 }
 
 void CollisionPolygon3D::_update_in_shape_owner(bool p_xform_only) {

@@ -2843,11 +2843,11 @@ ParticleProcessMaterial::~ParticleProcessMaterial() {
 	ERR_FAIL_NULL(RenderingServer::get_singleton());
 	MutexLock lock(shader_map_mutex);
 
-	if (shader_map.has(current_key)) {
-		shader_map[current_key].users--;
-		if (shader_map[current_key].users == 0) {
+	if (ShaderData *v = shader_map.getptr(current_key)) {
+		v->users--;
+		if (v->users == 0) {
 			//deallocate shader, as it's no longer in use
-			RS::get_singleton()->free_rid(shader_map[current_key].shader);
+			RS::get_singleton()->free_rid(v->shader);
 			shader_map.erase(current_key);
 		}
 
