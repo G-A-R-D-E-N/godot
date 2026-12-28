@@ -194,8 +194,10 @@ struct KeptCullBlocks {
 	}
 
 	static _FORCE_INLINE_ uint32_t count_bits(uint64_t p_bits) {
-#if defined(_MSC_VER) && defined(_WIN64) && !defined(__clang__)
+#if defined(_MSC_VER) && defined(_M_X64) && !defined(__clang__)
 		return uint32_t(__popcnt64(p_bits));
+#elif defined(_MSC_VER) && defined(_M_ARM64) && !defined(__clang__)
+		return uint32_t(_CountOneBits64(p_bits));
 #elif defined(__GNUC__) || defined(__clang__)
 		return uint32_t(__builtin_popcountll(p_bits));
 #else
