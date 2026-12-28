@@ -78,7 +78,7 @@ public:
 	static inline bool upgrading_skeleton_compat = false;
 #endif
 
-	void set_mesh(const Ref<Mesh> &p_mesh);
+	virtual void set_mesh(const Ref<Mesh> &p_mesh);
 	Ref<Mesh> get_mesh() const;
 
 	void set_skin(const Ref<Skin> &p_skin);

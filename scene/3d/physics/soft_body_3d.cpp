@@ -511,17 +511,25 @@ void SoftBody3D::_on_rejected_mesh_changed() {
 #endif
 }
 
+void SoftBody3D::set_mesh(const Ref<Mesh> &p_mesh) {
+	if (mesh.is_valid() && mesh == last_valid_mesh) {
+		_remember_mesh_state();
+	}
+	MeshInstance3D::set_mesh(p_mesh);
+}
+
 void SoftBody3D::_clear_last_valid_mesh() {
 	last_valid_mesh.unref();
-	last_valid_override_material.unref();
+	last_valid_override_materials.clear();
 	last_valid_blend_weights.clear();
 }
 
 void SoftBody3D::_restore_last_valid_mesh() {
 	_clear_rejected_mesh();
 	set_mesh(last_valid_mesh);
-	if (get_surface_override_material_count() > 0) {
-		set_surface_override_material(0, last_valid_override_material);
+	const int surface_count = MIN(get_surface_override_material_count(), int(last_valid_override_materials.size()));
+	for (int i = 0; i < surface_count; i++) {
+		set_surface_override_material(i, last_valid_override_materials[i]);
 	}
 	const int blend_count = MIN(get_blend_shape_count(), int(last_valid_blend_weights.size()));
 	for (int i = 0; i < blend_count; i++) {
@@ -530,9 +538,7 @@ void SoftBody3D::_restore_last_valid_mesh() {
 }
 
 void SoftBody3D::_remember_mesh_state() {
-	if (get_surface_override_material_count() > 0) {
-		last_valid_override_material = get_surface_override_material(0);
-	}
+	last_valid_override_materials = surface_override_materials;
 	last_valid_blend_weights.resize(get_blend_shape_count());
 	for (int i = 0; i < get_blend_shape_count(); i++) {
 		last_valid_blend_weights.write[i] = get_blend_shape_value(i);
@@ -575,8 +581,6 @@ void SoftBody3D::_draw_soft_mesh() {
 		}
 	}
 
-	_remember_mesh_state();
-
 	if (!rendering_server_handler->is_ready(mesh_rid)) {
 		rendering_server_handler->prepare(mesh_rid, 0);
 
@@ -609,7 +613,6 @@ void SoftBody3D::_prepare_physics_server() {
 			} else {
 				_clear_rejected_mesh();
 				last_valid_mesh = mesh;
-				_remember_mesh_state();
 				PhysicsServer3D::get_singleton()->soft_body_set_mesh(physics_rid, mesh->get_rid());
 			}
 		} else {
@@ -641,7 +644,6 @@ void SoftBody3D::_prepare_physics_server() {
 				if (_become_mesh_owner()) {
 					mesh_rid = mesh->get_rid();
 					last_valid_mesh = mesh;
-					_remember_mesh_state();
 					mesh_ready = true;
 				} else {
 					_set_rejected_mesh(mesh);

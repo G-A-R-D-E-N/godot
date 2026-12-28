@@ -93,7 +93,7 @@ private:
 	RID owned_mesh;
 	Ref<Mesh> last_valid_mesh;
 	Ref<Mesh> rejected_mesh;
-	Ref<Material> last_valid_override_material;
+	Vector<Ref<Material>> last_valid_override_materials;
 	Vector<float> last_valid_blend_weights;
 	bool pending_initial_transform = false;
 	uint32_t collision_mask = 1;
@@ -145,6 +145,8 @@ protected:
 
 public:
 	RID get_physics_rid() const { return physics_rid; }
+
+	void set_mesh(const Ref<Mesh> &p_mesh) override;
 
 	void set_collision_mask(uint32_t p_mask);
 	uint32_t get_collision_mask() const;
