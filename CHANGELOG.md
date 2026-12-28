@@ -7,6 +7,7 @@ Every pull request must add at least one timestamped entry below describing what
 Format: `- [YYYY-MM-DD HH:MM UTC] Clear description of what the PR changes.`
 
 - [2026-12-27 17:15 UTC] Validate Jolt soft-body triangle mesh topology/indices and enforce positive solver iteration precision.
+- [2026-12-28 03:43 UTC] Fix a deadlock with `physics/3d/run_on_separate_thread` where creating or re-adding a soft body outside the physics process could leave the main and physics threads waiting on each other while the mesh was read back.
 - [2026-12-27 18:52 UTC] Optimize GNMP2 CPU PBR transcode and tiled decode with a bit-exact FP16-to-U8 LUT, hoisted resize coordinates, and pre-decoded conv2d weights.
 - [2026-12-28 02:55 UTC] Fix the Windows MSVC build by giving the CPU set type constant the enum type it is compared against.
 - [2026-12-27 17:15 UTC] Synchronize AudioServer bus mutations, routing snapshot reclamation, mix callback teardown, channel lookups, and guard null audio effect instances.
