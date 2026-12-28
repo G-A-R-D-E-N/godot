@@ -38,6 +38,10 @@
 #include "servers/physics_3d/queries/physics_testmotion_query_parameters_3d.h"
 #include "servers/physics_3d/queries/physics_testmotion_query_result_3d.h"
 
+namespace RenderingServerTypes {
+struct SurfaceData;
+}
+
 class PhysicsDirectSpaceState3D;
 template <typename T>
 class TypedArray;
@@ -61,6 +65,7 @@ class PhysicsServer3D : public Object {
 
 protected:
 	static void _bind_methods();
+	static RenderingServerTypes::SurfaceData soft_body_read_mesh_surface(RID p_mesh);
 
 public:
 	static PhysicsServer3D *get_singleton();
@@ -267,6 +272,7 @@ public:
 	virtual RID soft_body_get_space(RID p_body) const = 0;
 
 	virtual void soft_body_set_mesh(RID p_body, RID p_mesh) = 0;
+	virtual void soft_body_set_mesh_surface(RID p_body, RID p_mesh, const RenderingServerTypes::SurfaceData &p_surface) { soft_body_set_mesh(p_body, p_mesh); }
 
 	virtual AABB soft_body_get_bounds(RID p_body) const = 0;
 

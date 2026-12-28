@@ -34,6 +34,7 @@
 #include "core/config/project_settings.h"
 #include "core/object/callable_mp.h"
 #include "core/os/os.h"
+#include "servers/rendering/rendering_server_types.h"
 
 RID PhysicsServer3DWrapMT::_track_shape_rid(RID p_rid) {
 	if (likely(p_rid.is_valid())) {
@@ -175,32 +176,15 @@ void PhysicsServer3DWrapMT::_thread_sync() {
 	doing_sync.set();
 }
 
-void PhysicsServer3DWrapMT::_thread_pause() {
-	pump_paused.post();
-	pump_resume.wait();
-}
-
-// Constraint: soft-body mesh and space changes read the mesh from the RenderingServer, so the main thread must not queue them.
-void PhysicsServer3DWrapMT::_run_mesh_read_call(void (PhysicsServer3D::*p_method)(RID, RID), RID p_body, RID p_value) {
+void PhysicsServer3DWrapMT::soft_body_set_mesh(RID p_body, RID p_mesh) {
 	if (!ASYNC_COND_PUSH) {
 		command_queue.flush_if_pending();
-		(physics_server_3d->*p_method)(p_body, p_value);
-	} else if (Thread::is_main_thread()) {
-		command_queue.push(this, &PhysicsServer3DWrapMT::_thread_pause);
-		pump_paused.wait();
-		(physics_server_3d->*p_method)(p_body, p_value);
-		pump_resume.post();
+		physics_server_3d->soft_body_set_mesh(p_body, p_mesh);
+	} else if (create_thread) {
+		command_queue.push(physics_server_3d, &PhysicsServer3D::soft_body_set_mesh_surface, p_body, p_mesh, PhysicsServer3D::soft_body_read_mesh_surface(p_mesh));
 	} else {
-		command_queue.push(physics_server_3d, p_method, p_body, p_value);
+		command_queue.push(physics_server_3d, &PhysicsServer3D::soft_body_set_mesh, p_body, p_mesh);
 	}
-}
-
-void PhysicsServer3DWrapMT::soft_body_set_space(RID p_body, RID p_space) {
-	_run_mesh_read_call(&PhysicsServer3D::soft_body_set_space, p_body, p_space);
-}
-
-void PhysicsServer3DWrapMT::soft_body_set_mesh(RID p_body, RID p_mesh) {
-	_run_mesh_read_call(&PhysicsServer3D::soft_body_set_mesh, p_body, p_mesh);
 }
 
 /* EVENT QUEUING */

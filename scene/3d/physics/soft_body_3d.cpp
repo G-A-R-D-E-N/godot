@@ -291,6 +291,12 @@ void SoftBody3D::_notification(int p_what) {
 				return;
 			}
 
+			if (!owned_mesh.is_valid()) {
+				pending_initial_transform = true;
+				return;
+			}
+
+			pending_initial_transform = false;
 			PhysicsServer3D::get_singleton()->soft_body_set_transform(physics_rid, get_global_transform());
 
 			set_notify_transform(false);
@@ -305,7 +311,11 @@ void SoftBody3D::_notification(int p_what) {
 		} break;
 
 		case NOTIFICATION_EXIT_WORLD: {
+			_clear_rejected_mesh();
 			PhysicsServer3D::get_singleton()->soft_body_set_space(physics_rid, RID());
+			if (RS::get_singleton()->is_connected("frame_pre_draw", callable_mp(this, &SoftBody3D::_draw_soft_mesh))) {
+				RS::get_singleton()->disconnect("frame_pre_draw", callable_mp(this, &SoftBody3D::_draw_soft_mesh));
+			}
 		} break;
 
 		case NOTIFICATION_DISABLED: {
@@ -432,16 +442,143 @@ void SoftBody3D::_update_physics_server() {
 	}
 }
 
+namespace {
+
+bool validate_soft_body_mesh(const Ref<Mesh> &p_mesh) {
+	if (p_mesh.is_null()) {
+		return false;
+	}
+	ERR_FAIL_COND_V_MSG(p_mesh->get_surface_count() <= 0, false, "SoftBody3D mesh must have at least one surface.");
+	ERR_FAIL_COND_V_MSG(p_mesh->surface_get_primitive_type(0) != Mesh::PRIMITIVE_TRIANGLES, false, vformat("SoftBody3D surface 0 must use triangle primitive type (got %d).", (int)p_mesh->surface_get_primitive_type(0)));
+
+	const Array surface_arrays = p_mesh->surface_get_arrays(0);
+	ERR_FAIL_COND_V_MSG(surface_arrays.size() <= Mesh::ARRAY_INDEX, false, "SoftBody3D surface 0 arrays are missing vertex or index data.");
+
+	const PackedVector3Array vertices = surface_arrays[Mesh::ARRAY_VERTEX];
+	ERR_FAIL_COND_V_MSG(vertices.is_empty(), false, "SoftBody3D surface 0 has no vertices.");
+
+	const PackedInt32Array indices = surface_arrays[Mesh::ARRAY_INDEX];
+	const int index_count = indices.size();
+	ERR_FAIL_COND_V_MSG(index_count < 3 || (index_count % 3) != 0, false, vformat("SoftBody3D surface 0 index count (%d) must be a positive multiple of 3.", index_count));
+
+	const int vertex_count = vertices.size();
+	for (int i = 0; i < index_count; ++i) {
+		const int idx = indices[i];
+		ERR_FAIL_COND_V_MSG(idx < 0 || idx >= vertex_count, false, vformat("SoftBody3D surface 0 index %d at element %d is out of bounds for %d vertices.", idx, i, vertex_count));
+	}
+
+	return true;
+}
+
+} // namespace
+
+void SoftBody3D::_apply_initial_physics_transform() {
+	pending_initial_transform = false;
+	PhysicsServer3D::get_singleton()->soft_body_set_transform(physics_rid, get_global_transform());
+
+	set_notify_transform(false);
+	// Required to be top level with Transform at center of world in order to modify RenderingServer only to support custom Transform
+	set_as_top_level(true);
+	set_transform(Transform3D());
+	RS::get_singleton()->instance_set_transform(get_instance(), Transform3D());
+	set_notify_transform(true);
+}
+
+void SoftBody3D::_set_rejected_mesh(const Ref<Mesh> &p_mesh) {
+	if (rejected_mesh == p_mesh) {
+		return;
+	}
+	_clear_rejected_mesh();
+	rejected_mesh = p_mesh;
+	if (rejected_mesh.is_valid()) {
+		rejected_mesh->connect_changed(callable_mp(this, &SoftBody3D::_on_rejected_mesh_changed));
+	}
+}
+
+void SoftBody3D::_clear_rejected_mesh() {
+	if (rejected_mesh.is_valid()) {
+		rejected_mesh->disconnect_changed(callable_mp(this, &SoftBody3D::_on_rejected_mesh_changed));
+		rejected_mesh.unref();
+	}
+}
+
+void SoftBody3D::_on_rejected_mesh_changed() {
+	_clear_rejected_mesh();
+#ifdef TOOLS_ENABLED
+	if (Engine::get_singleton()->is_editor_hint() && is_inside_tree()) {
+		callable_mp(this, &SoftBody3D::_prepare_physics_server).call_deferred();
+	}
+#endif
+}
+
+void SoftBody3D::set_mesh(const Ref<Mesh> &p_mesh) {
+	if (mesh.is_valid() && mesh == last_valid_mesh) {
+		_remember_mesh_state();
+	}
+	MeshInstance3D::set_mesh(p_mesh);
+}
+
+void SoftBody3D::_clear_last_valid_mesh() {
+	last_valid_mesh.unref();
+	last_valid_override_materials.clear();
+	last_valid_blend_weights.clear();
+}
+
+void SoftBody3D::_restore_last_valid_mesh() {
+	_clear_rejected_mesh();
+	set_mesh(last_valid_mesh);
+	const int surface_count = MIN(get_surface_override_material_count(), int(last_valid_override_materials.size()));
+	for (int i = 0; i < surface_count; i++) {
+		set_surface_override_material(i, last_valid_override_materials[i]);
+	}
+	const int blend_count = MIN(get_blend_shape_count(), int(last_valid_blend_weights.size()));
+	for (int i = 0; i < blend_count; i++) {
+		set_blend_shape_value(i, last_valid_blend_weights[i]);
+	}
+}
+
+void SoftBody3D::_remember_mesh_state() {
+	last_valid_override_materials = surface_override_materials;
+	last_valid_blend_weights.resize(get_blend_shape_count());
+	for (int i = 0; i < get_blend_shape_count(); i++) {
+		last_valid_blend_weights.write[i] = get_blend_shape_value(i);
+	}
+}
+
 void SoftBody3D::_draw_soft_mesh() {
 	if (mesh.is_null()) {
+		_clear_last_valid_mesh();
+		_clear_rejected_mesh();
 		return;
 	}
 
 	RID mesh_rid = mesh->get_rid();
 	if (owned_mesh != mesh_rid) {
-		_become_mesh_owner();
-		mesh_rid = mesh->get_rid();
-		PhysicsServer3D::get_singleton()->soft_body_set_mesh(physics_rid, mesh_rid);
+		if (mesh == rejected_mesh) {
+			return;
+		}
+		if (!validate_soft_body_mesh(mesh)) {
+			if (last_valid_mesh.is_valid()) {
+				_restore_last_valid_mesh();
+				mesh_rid = mesh->get_rid();
+			} else {
+				_set_rejected_mesh(mesh);
+				return;
+			}
+		} else {
+			_clear_rejected_mesh();
+			const bool first_valid_mesh = !owned_mesh.is_valid();
+			if (!_become_mesh_owner()) {
+				_set_rejected_mesh(mesh);
+				return;
+			}
+			mesh_rid = mesh->get_rid();
+			last_valid_mesh = mesh;
+			PhysicsServer3D::get_singleton()->soft_body_set_mesh(physics_rid, mesh_rid);
+			if (first_valid_mesh && pending_initial_transform) {
+				_apply_initial_physics_transform();
+			}
+		}
 	}
 
 	if (!rendering_server_handler->is_ready(mesh_rid)) {
@@ -466,8 +603,21 @@ void SoftBody3D::_prepare_physics_server() {
 #ifdef TOOLS_ENABLED
 	if (Engine::get_singleton()->is_editor_hint()) {
 		if (mesh.is_valid()) {
-			PhysicsServer3D::get_singleton()->soft_body_set_mesh(physics_rid, mesh->get_rid());
+			if (!validate_soft_body_mesh(mesh)) {
+				if (last_valid_mesh.is_valid()) {
+					_restore_last_valid_mesh();
+				} else {
+					_set_rejected_mesh(mesh);
+					PhysicsServer3D::get_singleton()->soft_body_set_mesh(physics_rid, RID());
+				}
+			} else {
+				_clear_rejected_mesh();
+				last_valid_mesh = mesh;
+				PhysicsServer3D::get_singleton()->soft_body_set_mesh(physics_rid, mesh->get_rid());
+			}
 		} else {
+			_clear_last_valid_mesh();
+			_clear_rejected_mesh();
 			PhysicsServer3D::get_singleton()->soft_body_set_mesh(physics_rid, RID());
 		}
 
@@ -477,13 +627,47 @@ void SoftBody3D::_prepare_physics_server() {
 
 	if (mesh.is_valid() && (is_enabled() || (disable_mode != DISABLE_MODE_REMOVE))) {
 		RID mesh_rid = mesh->get_rid();
-		if (owned_mesh != mesh_rid) {
-			_become_mesh_owner();
-			mesh_rid = mesh->get_rid();
+		bool mesh_ready = (owned_mesh == mesh_rid);
+		bool first_valid_mesh = false;
+		if (!mesh_ready) {
+			if (!validate_soft_body_mesh(mesh)) {
+				if (last_valid_mesh.is_valid()) {
+					_restore_last_valid_mesh();
+					mesh_rid = mesh->get_rid();
+					mesh_ready = true;
+				} else {
+					_set_rejected_mesh(mesh);
+				}
+			} else {
+				_clear_rejected_mesh();
+				first_valid_mesh = !owned_mesh.is_valid();
+				if (_become_mesh_owner()) {
+					mesh_rid = mesh->get_rid();
+					last_valid_mesh = mesh;
+					mesh_ready = true;
+				} else {
+					_set_rejected_mesh(mesh);
+				}
+			}
+		} else {
+			_clear_rejected_mesh();
 		}
-		PhysicsServer3D::get_singleton()->soft_body_set_mesh(physics_rid, mesh_rid);
-		RS::get_singleton()->connect("frame_pre_draw", callable_mp(this, &SoftBody3D::_draw_soft_mesh));
+		if (mesh_ready) {
+			PhysicsServer3D::get_singleton()->soft_body_set_mesh(physics_rid, mesh_rid);
+			if (first_valid_mesh && pending_initial_transform) {
+				_apply_initial_physics_transform();
+			}
+		} else {
+			PhysicsServer3D::get_singleton()->soft_body_set_mesh(physics_rid, RID());
+		}
+		if (!RS::get_singleton()->is_connected("frame_pre_draw", callable_mp(this, &SoftBody3D::_draw_soft_mesh))) {
+			RS::get_singleton()->connect("frame_pre_draw", callable_mp(this, &SoftBody3D::_draw_soft_mesh));
+		}
 	} else {
+		if (mesh.is_null()) {
+			_clear_last_valid_mesh();
+			_clear_rejected_mesh();
+		}
 		PhysicsServer3D::get_singleton()->soft_body_set_mesh(physics_rid, RID());
 		if (RS::get_singleton()->is_connected("frame_pre_draw", callable_mp(this, &SoftBody3D::_draw_soft_mesh))) {
 			RS::get_singleton()->disconnect("frame_pre_draw", callable_mp(this, &SoftBody3D::_draw_soft_mesh));
@@ -491,10 +675,10 @@ void SoftBody3D::_prepare_physics_server() {
 	}
 }
 
-void SoftBody3D::_become_mesh_owner() {
+bool SoftBody3D::_become_mesh_owner() {
 	Vector<Ref<Material>> copy_materials = surface_override_materials;
 
-	ERR_FAIL_COND(!mesh->get_surface_count());
+	ERR_FAIL_COND_V(!mesh->get_surface_count(), false);
 
 	// Get current mesh array and create new mesh array with necessary flag for SoftBody
 	Array surface_arrays = mesh->surface_get_arrays(0);
@@ -507,7 +691,15 @@ void SoftBody3D::_become_mesh_owner() {
 
 	Ref<ArrayMesh> soft_mesh;
 	soft_mesh.instantiate();
+	for (int i = 0; i < mesh->get_blend_shape_count(); i++) {
+		soft_mesh->add_blend_shape(mesh->get_blend_shape_name(i));
+	}
+	Ref<ArrayMesh> source_array_mesh = mesh;
+	if (source_array_mesh.is_valid()) {
+		soft_mesh->set_blend_shape_mode(source_array_mesh->get_blend_shape_mode());
+	}
 	soft_mesh->add_surface_from_arrays(Mesh::PRIMITIVE_TRIANGLES, surface_arrays, surface_blend_arrays, surface_lods, surface_format);
+	ERR_FAIL_COND_V(!soft_mesh->get_surface_count(), false);
 	soft_mesh->surface_set_material(0, mesh->surface_get_material(0));
 
 	set_mesh(soft_mesh);
@@ -517,6 +709,7 @@ void SoftBody3D::_become_mesh_owner() {
 	}
 
 	owned_mesh = soft_mesh->get_rid();
+	return true;
 }
 
 void SoftBody3D::set_collision_mask(uint32_t p_mask) {
@@ -757,6 +950,7 @@ SoftBody3D::SoftBody3D() :
 }
 
 SoftBody3D::~SoftBody3D() {
+	_clear_rejected_mesh();
 	memdelete(rendering_server_handler);
 	ERR_FAIL_NULL(PhysicsServer3D::get_singleton());
 	PhysicsServer3D::get_singleton()->free_rid(physics_rid);
