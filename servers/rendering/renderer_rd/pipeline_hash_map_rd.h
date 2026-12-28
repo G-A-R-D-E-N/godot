@@ -234,6 +234,15 @@ public:
 		return task_it == compilation_tasks.end() || WorkerThreadPool::get_singleton()->is_task_completed(task_it->value);
 	}
 
+	bool can_never_be_ready(uint32_t p_key_hash) {
+		if (!was_requested(p_key_hash) || !is_finished(p_key_hash)) {
+			return false;
+		}
+		_add_new_pipelines_to_map();
+		const RID *made = hash_map.getptr(p_key_hash);
+		return made == nullptr || made->is_null();
+	}
+
 	void move_pipeline_to_front(uint32_t p_key_hash) {
 		MutexLock local_lock(local_mutex);
 		HashMap<uint32_t, WorkerThreadPool::TaskID>::Iterator task_it = compilation_tasks.find(p_key_hash);

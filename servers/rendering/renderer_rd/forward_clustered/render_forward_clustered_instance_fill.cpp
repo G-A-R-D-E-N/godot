@@ -274,7 +274,8 @@ bool RenderForwardClustered::_fill_instance_data(RenderListType p_render_list, i
 	}
 
 #ifdef MODULE_TEXTURE_STREAMING_ENABLED
-	TextureStreaming *texture_streaming = TextureStreaming::get_singleton();
+	const TextureStreaming *texture_streaming = TextureStreaming::get_singleton();
+	const bool takes_feedback = texture_streaming && texture_streaming->has_feedback_buffer();
 	const void *prev_feedback_material = nullptr;
 	uint32_t prev_feedback_index = UINT32_MAX;
 #endif
@@ -314,8 +315,8 @@ bool RenderForwardClustered::_fill_instance_data(RenderListType p_render_list, i
 			material_feedback_index = prev_feedback_index;
 		} else {
 			prev_feedback_material = surface->material;
-			if (surface->material->material_feedback_rid.is_valid()) {
-				material_feedback_index = texture_streaming->feedback_buffer_material_index(surface->material->material_feedback_rid);
+			if (takes_feedback) {
+				material_feedback_index = surface->material->material_feedback_number;
 			}
 			prev_feedback_index = material_feedback_index;
 		}

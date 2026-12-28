@@ -520,7 +520,7 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 	}
 	const bool pipeline_motion_vectors = (base_color_pass_flags & SceneShaderForwardClustered::PIPELINE_COLOR_PASS_FLAG_MOTION_VECTORS) != 0;
 	const uint64_t frame_number = RSG::rasterizer->get_frame_number();
-	const bool skips_left_out = !shadow_pass && p_pass_mode != PASS_MODE_COLOR && p_params->leave_out_unready && _was_left_out(last_color_left_out_frame.get(), frame_number);
+	const bool skips_left_out = !shadow_pass && p_pass_mode != PASS_MODE_COLOR && p_params->leave_out_unready && !leaves_out_of_probe && _was_left_out(last_color_left_out_frame.get(), frame_number);
 
 	for (uint32_t i = p_from_element; i < p_to_element; i++) {
 		if (read_ahead) {
@@ -705,15 +705,21 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 					if (p_params->leave_out_unready && pipeline_key.ubershader) {
 						shader->pipeline_hash_map.move_pipeline_to_front(pipeline_hash);
 						should_request_redraw = true;
-						if (covered_by_loading_screen) {
-							left_out_frame.set(RSG::rasterizer->get_frame_number());
-						}
-						if constexpr (p_pass_mode == PASS_MODE_COLOR && (p_color_pass_flags & COLOR_PASS_FLAG_TRANSPARENT) == 0) {
-							const uint32_t group_end = i + clamped_repeat;
-							for (uint32_t j = i; j < group_end; j++) {
-								p_params->elements[j]->color_left_out_frame = frame_number;
+						if (leaves_out_of_probe) {
+							if (!shader->pipeline_hash_map.can_never_be_ready(pipeline_hash)) {
+								probe_has_holes.set();
 							}
-							last_color_left_out_frame.set(frame_number);
+						} else {
+							if (covered_by_loading_screen) {
+								left_out_frame.set(RSG::rasterizer->get_frame_number());
+							}
+							if constexpr (p_pass_mode == PASS_MODE_COLOR && (p_color_pass_flags & COLOR_PASS_FLAG_TRANSPARENT) == 0) {
+								const uint32_t group_end = i + clamped_repeat;
+								for (uint32_t j = i; j < group_end; j++) {
+									p_params->elements[j]->color_left_out_frame = frame_number;
+								}
+								last_color_left_out_frame.set(frame_number);
+							}
 						}
 					}
 					pipeline_key.ubershader++;
@@ -900,7 +906,7 @@ void RenderForwardClustered::_render_list_with_draw_list(RenderListParameters *p
 	RD::get_singleton()->draw_list_end();
 }
 
-void RenderForwardClustered::_render_back_depth_pass(const RenderDataRD *p_render_data, bool p_reverse_cull, bool p_is_multiview, RID p_radiance_texture, const RendererRD::MaterialStorage::Samplers &p_samplers, uint32_t p_uniform_buffer_index, const SceneShaderForwardClustered::ShaderSpecialization &p_base_specialization) {
+void RenderForwardClustered::_render_back_depth_pass(const RenderDataRD *p_render_data, bool p_reverse_cull, bool p_is_multiview, RID p_radiance_texture, const RendererRD::MaterialStorage::Samplers &p_samplers, uint32_t p_uniform_buffer_index, const SceneShaderForwardClustered::ShaderSpecialization &p_base_specialization, bool p_leave_out_unready) {
 	Ref<RenderSceneBuffersRD> rb = p_render_data->render_buffers;
 	ERR_FAIL_COND(rb.is_null());
 
@@ -918,6 +924,7 @@ void RenderForwardClustered::_render_back_depth_pass(const RenderDataRD *p_rende
 	RID rp_uniform_set = _setup_render_pass_uniform_set(RENDER_LIST_ALPHA, p_render_data, p_is_multiview, p_radiance_texture, p_samplers, p_uniform_buffer_index, true, false);
 
 	RenderListParameters render_list_params(render_list[RENDER_LIST_ALPHA].elements.ptr(), render_list[RENDER_LIST_ALPHA].element_info.ptr(), render_list[RENDER_LIST_ALPHA].elements.size(), p_reverse_cull, PASS_MODE_BACK_DEPTH, 0, true, p_render_data->directional_light_soft_shadows, rp_uniform_set, get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_WIREFRAME, Vector2(), p_render_data->scene_data->lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, p_render_data->scene_data->view_count, 0, p_base_specialization, false);
+	render_list_params.leave_out_unready = p_leave_out_unready;
 	_render_list_with_draw_list(&render_list_params, framebuffer, RD::DRAW_CLEAR_ALL, Vector<Color>(), 0.0f, 0u, p_render_data->render_region);
 
 	RD::get_singleton()->draw_command_end_label();
@@ -2722,7 +2729,8 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	taa->begin_frame(rb);
 	bool is_reflection_probe = p_render_data->reflection_probe.is_valid();
 	const int leave_out_when = GLOBAL_GET_CACHED(int, "rendering/limits/forward_renderer/leave_out_unready_surfaces");
-	const bool leave_out_unready = !is_reflection_probe && (leave_out_when == LEAVE_OUT_ALWAYS || (leave_out_when == LEAVE_OUT_BEHIND_LOADING_SCREEN && covered_by_loading_screen));
+	leaves_out_of_probe = is_reflection_probe && leave_out_when != LEAVE_OUT_NEVER && GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/leave_out_unready_in_reflection_probes");
+	const bool leave_out_unready = leaves_out_of_probe || (!is_reflection_probe && (leave_out_when == LEAVE_OUT_ALWAYS || (leave_out_when == LEAVE_OUT_BEHIND_LOADING_SCREEN && covered_by_loading_screen)));
 	bool is_multiview = rb->get_view_count() > 1;
 
 	static const int texture_multisamples[RSE::VIEWPORT_MSAA_MAX] = { 1, 2, 4, 8 };
@@ -3262,6 +3270,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 
 	const bool using_unified_hiz = !is_reflection_probe && rb_data.is_valid() && _should_build_unified_hiz(p_render_data, using_ssr, using_ssgi, depth_pass_mode);
 	Pass2PrepassContext prepass_ctx = { p_render_data, rb, rb_data, depth_pass_mode, depth_framebuffer, samplers, depth_prepass_uniform_buffer_index, reverse_cull, is_multiview, use_msaa, using_voxelgi, using_unified_hiz, texture_multisamples[msaa], base_specialization };
+	prepass_ctx.leave_out_unready = leave_out_unready;
 
 	bool visbuf_active = !is_reflection_probe && !use_msaa && p_render_data->scene_data->view_count == 1 && depth_pre_pass && RendererRD::VisbufPass::has_live_submissions();
 	if (cluster_draw.context != nullptr) {
@@ -3656,6 +3665,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		RD::get_singleton()->draw_command_begin_label("Blend Fading Objects");
 		const bool wireframe = get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_WIREFRAME;
 		RenderListParameters fade_params(render_list[RENDER_LIST_FADE].elements.ptr(), render_list[RENDER_LIST_FADE].element_info.ptr(), render_list[RENDER_LIST_FADE].elements.size(), reverse_cull, depth_pass_mode, 0, false, p_render_data->directional_light_soft_shadows, RID(), wireframe, Vector2(), p_render_data->scene_data->lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, p_render_data->scene_data->view_count, 0, base_specialization, true);
+		fade_params.leave_out_unready = leave_out_unready;
 		if (scene_shader.depth_prepass_enabled) {
 			fade_params.render_pass_uniform_set = _setup_render_pass_uniform_set(RENDER_LIST_FADE, nullptr, is_multiview, RID(), samplers, depth_prepass_uniform_buffer_index, false, true, p_render_data);
 			_render_list_with_draw_list(&fade_params, depth_framebuffer);
@@ -3823,7 +3833,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	base_specialization.use_direct_resampled = false;
 
 	if (scene_state.used_back_depth_texture && rb_data.is_valid()) {
-		_render_back_depth_pass(p_render_data, reverse_cull, is_multiview, radiance_texture, samplers, transparent_pass_uniform_buffer_index, base_specialization);
+		_render_back_depth_pass(p_render_data, reverse_cull, is_multiview, radiance_texture, samplers, transparent_pass_uniform_buffer_index, base_specialization, leave_out_unready);
 		RENDER_TIMESTAMP("Render Transparent After Back Faces");
 	}
 
@@ -6680,8 +6690,8 @@ bool RenderForwardClustered::_mesh_generate_all_pipelines_for_surface_cache(Geom
 }
 
 bool RenderForwardClustered::_update_surface_pipelines(GeometryInstanceSurfaceDataCache *p_surface_cache, const GlobalPipelineData &p_global) {
-	const bool ready = _mesh_generate_all_pipelines_for_surface_cache(p_surface_cache, p_global, &p_surface_cache->motion_pipelines_ready);
-	return ready && (!_do_motion_pipelines_come_later() || p_surface_cache->motion_pipelines_ready);
+	_mesh_generate_all_pipelines_for_surface_cache(p_surface_cache, p_global, &p_surface_cache->motion_pipelines_ready);
+	return p_surface_cache->motion_pipelines_ready;
 }
 
 void RenderForwardClustered::_update_dirty_geometry_instances() {
@@ -6692,21 +6702,38 @@ void RenderForwardClustered::_update_dirty_geometry_instances() {
 	_update_dirty_geometry_pipelines();
 }
 
+void RenderForwardClustered::_update_or_retry_surface_pipelines(GeometryInstanceSurfaceDataCache *p_surface_cache, const GlobalPipelineData &p_global) {
+	const bool ready = _update_surface_pipelines(p_surface_cache, p_global);
+	p_surface_cache->compilation_dirty_element.remove_from_list();
+	if (!ready) {
+		p_surface_cache->pipelines_retry_turn = geometry_surface_retry_turn;
+		geometry_surface_compilation_retry_list.add_last(&p_surface_cache->compilation_dirty_element);
+	}
+}
+
+bool RenderForwardClustered::_is_pipeline_retry_waiting() const {
+	const SelfList<GeometryInstanceSurfaceDataCache> *first = geometry_surface_compilation_retry_list.first();
+	return first != nullptr && first->self()->pipelines_retry_turn != geometry_surface_retry_turn;
+}
+
 void RenderForwardClustered::_update_dirty_geometry_pipelines() {
 	const uint64_t variants_finished = ShaderRD::get_lazy_variants_finished();
-	{
-		MutexLock cache_lock(surface_pipeline_cache_mutex);
-		pending_surface_pipeline_cache.clear();
+	const bool variants_changed = variants_finished != geometry_surface_retry_generation;
+	const uint64_t now_msec = OS::get_singleton()->get_ticks_msec();
+	const bool checks_again = now_msec >= next_pipelines_check_msec;
+	if (checks_again) {
+		next_pipelines_check_msec = now_msec + PIPELINES_CHECK_INTERVAL_MSEC;
 	}
+	const bool motion_comes_later = _do_motion_pipelines_come_later();
+	if (checks_again || variants_changed || motion_comes_later != motion_pipelines_came_later || !_is_pipeline_retry_waiting()) {
+		begin_pipelines_ready_checks();
+	}
+	motion_pipelines_came_later = motion_comes_later;
 	const GlobalPipelineData global_pipeline_data_wanted = _get_wanted_pipeline_data();
 	if (global_pipeline_data_wanted.key != global_pipeline_data_compiled.key) {
 		// Go through the entire list of surfaces and compile pipelines for everything again.
 		for (GeometryInstanceSurfaceDataCache &surface_cache : geometry_surface_compilation_all_list) {
-			const bool ready = _update_surface_pipelines(&surface_cache, global_pipeline_data_wanted);
-			surface_cache.compilation_dirty_element.remove_from_list();
-			if (!ready) {
-				geometry_surface_compilation_retry_list.add(&surface_cache.compilation_dirty_element);
-			}
+			_update_or_retry_surface_pipelines(&surface_cache, global_pipeline_data_wanted);
 		}
 
 		global_pipeline_data_compiled.key = global_pipeline_data_wanted.key;
@@ -6714,26 +6741,23 @@ void RenderForwardClustered::_update_dirty_geometry_pipelines() {
 			_store_pipeline_features(false);
 		}
 	} else {
-		const bool motion_comes_later = _do_motion_pipelines_come_later();
-		const uint64_t now_msec = motion_comes_later ? OS::get_singleton()->get_ticks_msec() : 0;
-		const bool checks_motion = motion_comes_later && now_msec >= next_motion_pipelines_check_msec;
-		if (checks_motion) {
-			next_motion_pipelines_check_msec = now_msec + MOTION_PIPELINES_CHECK_INTERVAL_MSEC;
+		if (variants_changed) {
+			geometry_surface_retry_turn++;
+			retry_budget_usec = NEW_VARIANT_RETRY_BUDGET_USEC;
+		} else if (checks_again && motion_comes_later && !_is_pipeline_retry_waiting()) {
+			geometry_surface_retry_turn++;
+			retry_budget_usec = MOTION_RETRY_BUDGET_USEC;
 		}
-		if (geometry_surface_compilation_retry_list.first() != nullptr && (checks_motion || variants_finished != geometry_surface_retry_generation)) {
-			while (geometry_surface_compilation_retry_list.first() != nullptr) {
-				SelfList<GeometryInstanceSurfaceDataCache> *element = geometry_surface_compilation_retry_list.first();
-				element->remove_from_list();
-				geometry_surface_compilation_dirty_list.add(element);
-			}
-		}
-
 		while (geometry_surface_compilation_dirty_list.first() != nullptr) {
-			GeometryInstanceSurfaceDataCache *surface_cache = geometry_surface_compilation_dirty_list.first()->self();
-			surface_cache->compilation_dirty_element.remove_from_list();
-			if (!_update_surface_pipelines(surface_cache, global_pipeline_data_compiled)) {
-				geometry_surface_compilation_retry_list.add(&surface_cache->compilation_dirty_element);
-			}
+			_update_or_retry_surface_pipelines(geometry_surface_compilation_dirty_list.first()->self(), global_pipeline_data_compiled);
+		}
+		if (_is_pipeline_retry_waiting()) {
+			const uint64_t until_usec = OS::get_singleton()->get_ticks_usec() + retry_budget_usec;
+			uint32_t retried = 0;
+			do {
+				_update_or_retry_surface_pipelines(geometry_surface_compilation_retry_list.first()->self(), global_pipeline_data_compiled);
+				retried++;
+			} while (_is_pipeline_retry_waiting() && (retried % 16 != 0 || OS::get_singleton()->get_ticks_usec() < until_usec));
 		}
 	}
 	geometry_surface_retry_generation = variants_finished;

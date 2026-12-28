@@ -66,9 +66,9 @@ VisbufShadowView::VisbufShadowView() {
 		draw_pipelines[i].setup(draw_shader.version_get_shader(draw_version, i), RD::RENDER_PRIMITIVE_TRIANGLES, raster_state, RD::PipelineMultisampleState(), depth_state, RD::PipelineColorBlendState::create_disabled(0), 0);
 	}
 
-	rounds_buffer = rd->storage_buffer_create(MAX_ROUNDS * sizeof(RoundGpu));
-	counters_buffer = rd->storage_buffer_create(MAX_ROUNDS * sizeof(RoundCounters), {}, RD::STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT);
-	pieces_dispatch_buffer = rd->storage_buffer_create(MAX_ROUNDS * 4u * sizeof(uint32_t), {}, RD::STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT);
+	rounds_buffer = rd->storage_buffer_create(MAX_PARTS * sizeof(RoundGpu));
+	counters_buffer = rd->storage_buffer_create(MAX_PARTS * sizeof(RoundCounters), {}, RD::STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT);
+	pieces_dispatch_buffer = rd->storage_buffer_create(MAX_PARTS * 4u * sizeof(uint32_t), {}, RD::STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT);
 	stats_buffer = rd->storage_buffer_create(4u * sizeof(uint32_t));
 }
 
@@ -141,13 +141,48 @@ bool VisbufShadowView::_make_room(const Room &p_room) {
 	return true;
 }
 
+void VisbufShadowView::_close_part() {
+	if (open.batches == 0) {
+		return;
+	}
+	Part part;
+	part.room = open;
+	part.first_batch = taken.batches;
+	part.first_cluster = taken.get_clusters();
+	part.first_piece = taken.pieces;
+	part.list = list;
+	open_parts.push_back(part);
+	taken.batches += open.batches;
+	taken.pieces += open.pieces;
+	for (int i = 0; i < SURFACES_MAX; i++) {
+		taken.clusters[i] += open.clusters[i];
+	}
+	open = Room();
+}
+
+bool VisbufShadowView::_begin_next_list() {
+	const uint32_t rounds_left = MAX_ROUNDS - rounds.size();
+	if (!GLOBAL_GET_CACHED(bool, "rendering/occlusion/visbuf_shadow_more_lists") || parts.size() + open_parts.size() + 1u + rounds_left > MAX_PARTS) {
+		return false;
+	}
+	_close_part();
+	const uint32_t batch_count = taken.batches;
+	taken = Room();
+	taken.batches = batch_count;
+	list++;
+	return true;
+}
+
 void VisbufShadowView::begin_shadows() {
 	if (singleton) {
 		singleton->batches.clear();
+		singleton->parts.clear();
 		singleton->rounds.clear();
 		singleton->rounds_gpu.clear();
 		singleton->taken = Room();
 		singleton->open = Room();
+		singleton->list = 0;
+		singleton->chosen_list = UINT32_MAX;
 		singleton->refused_surfaces = 0;
 	}
 }
@@ -161,6 +196,9 @@ bool VisbufShadowView::begin_round() {
 		singleton = memnew(VisbufShadowView);
 	}
 	singleton->open = Room();
+	singleton->open_parts.clear();
+	singleton->taken_before_round = singleton->taken;
+	singleton->list_before_round = singleton->list;
 	return singleton->rounds.size() < MAX_ROUNDS;
 }
 
@@ -172,7 +210,7 @@ bool VisbufShadowView::try_submit_surface(VisbufPass::Placements &r_placements, 
 	}
 	Room &open = singleton->open;
 	const uint64_t cluster_count = uint64_t(r_placements.count) * uint64_t(p_meshlet_count);
-	if (uint64_t(singleton->taken.get_clusters()) + open.get_clusters() + cluster_count > MAX_CLUSTERS) {
+	if (uint64_t(singleton->taken.get_clusters()) + open.get_clusters() + cluster_count > MAX_CLUSTERS && (cluster_count > MAX_CLUSTERS || !singleton->_begin_next_list())) {
 		singleton->refused_surfaces++;
 		return false;
 	}
@@ -197,23 +235,26 @@ bool VisbufShadowView::try_submit_surface(VisbufPass::Placements &r_placements, 
 }
 
 int32_t VisbufShadowView::end_round(const Light &p_light) {
-	const Room open = singleton->open;
-	Room &taken = singleton->taken;
-	if (open.batches == 0 || open.batches < p_light.least_batches) {
-		singleton->batches.resize(taken.batches);
-		return NO_ROUND;
-	}
-	Room wanted = taken;
-	wanted.batches += open.batches;
-	wanted.pieces += open.pieces;
-	for (int i = 0; i < SURFACES_MAX; i++) {
-		wanted.clusters[i] += open.clusters[i];
-	}
+	singleton->_close_part();
+	const uint32_t batch_count = singleton->taken.batches - singleton->taken_before_round.batches;
+	bool has_room = batch_count > 0 && batch_count >= p_light.least_batches;
 	VisbufPass *pass = VisbufPass::singleton;
-	const bool has_placements = pass->_flush_placements();
-	pass->live_frame_inputs.placements_buffer = pass->placements_buffer;
-	if (!has_placements || !singleton->_make_room(wanted)) {
-		singleton->batches.resize(taken.batches);
+	if (has_room) {
+		has_room = pass->_flush_placements();
+		pass->live_frame_inputs.placements_buffer = pass->placements_buffer;
+	}
+	for (uint32_t i = 0; i < singleton->open_parts.size() && has_room; i++) {
+		const Part &part = singleton->open_parts[i];
+		Room wanted = part.room;
+		wanted.batches = singleton->taken.batches;
+		wanted.clusters[SURFACES_OPAQUE] += part.first_cluster;
+		wanted.pieces += part.first_piece;
+		has_room = singleton->_make_room(wanted);
+	}
+	if (!has_room) {
+		singleton->taken = singleton->taken_before_round;
+		singleton->list = singleton->list_before_round;
+		singleton->batches.resize(singleton->taken.batches);
 		return NO_ROUND;
 	}
 
@@ -243,14 +284,16 @@ int32_t VisbufShadowView::end_round(const Light &p_light) {
 	round.shadow_error = texels > 0.0 && picture_error_px > 0.0f ? float(2.0 / texels) * error_texels : 0.0f;
 	round.picture_error_px = p_light.is_kept && round.shadow_error > 0.0f ? 0.0f : picture_error_px;
 	round.flags = (p_light.flips_winding ? uint32_t(ROUND_FLIP_WINDING) : 0u) | (p_light.flattens_near_casters ? uint32_t(ROUND_PANCAKE) : 0u);
-	round.first_batch = taken.batches;
-	round.batch_count = open.batches;
-	round.first_cluster = taken.get_clusters();
-	round.first_piece = taken.pieces;
-	round.first_cut_out = round.first_cluster + open.clusters[SURFACES_OPAQUE];
-	singleton->rounds_gpu.push_back(round);
-	singleton->rounds.push_back({ open, round.first_cluster });
-	taken = wanted;
+	singleton->rounds.push_back({ singleton->parts.size(), singleton->open_parts.size() });
+	for (const Part &part : singleton->open_parts) {
+		round.first_batch = part.first_batch;
+		round.batch_count = part.room.batches;
+		round.first_cluster = part.first_cluster;
+		round.first_piece = part.first_piece;
+		round.first_cut_out = part.first_cluster + part.room.clusters[SURFACES_OPAQUE];
+		singleton->rounds_gpu.push_back(round);
+		singleton->parts.push_back(part);
+	}
 	return int32_t(singleton->rounds.size()) - 1;
 }
 
@@ -259,7 +302,6 @@ void VisbufShadowView::classify_rounds() {
 		return;
 	}
 	RD *rd = RD::get_singleton();
-	const uint32_t round_count = singleton->rounds.size();
 	const uint64_t now = OS::get_singleton()->get_ticks_usec();
 	const bool collects_stats = unlikely(VisbufPass::is_stats_enabled()) && now - singleton->last_stats_usec >= 1000000u;
 	if (collects_stats) {
@@ -268,18 +310,46 @@ void VisbufShadowView::classify_rounds() {
 			round.flags |= ROUND_COLLECT_STATS;
 		}
 		rd->buffer_clear(singleton->stats_buffer, 0, 4u * sizeof(uint32_t));
+		uint64_t clusters = 0;
+		uint64_t cut_out = 0;
+		uint64_t pieces = 0;
+		for (const Part &part : singleton->parts) {
+			clusters += part.room.get_clusters();
+			cut_out += part.room.clusters[SURFACES_CUT_OUT];
+			pieces += part.room.pieces;
+		}
+		print_line(vformat("[GARDEN_VGEO_SHADOWS] rounds=%d batches=%d clusters_listed=%d cut_out_listed=%d pieces_listed=%d refused_surfaces=%d room_mb=%.1f lists=%d",
+				singleton->rounds.size(), singleton->batches.size(), clusters, cut_out, pieces, singleton->refused_surfaces,
+				(uint64_t(singleton->clusters_capacity) * (sizeof(VisbufPass::ClusterRefGpu) + VisbufPass::HW_DRAW_STRIDE) + uint64_t(singleton->pieces_capacity) * sizeof(VisbufPass::ClusterRefGpu)) / 1048576.0, singleton->list + 1u));
 	}
-	uint32_t dispatches[MAX_ROUNDS][4];
-	for (uint32_t i = 0; i < round_count; i++) {
-		dispatches[i][0] = 64u;
-		dispatches[i][1] = 0u;
-		dispatches[i][2] = 1u;
-		dispatches[i][3] = 0u;
-	}
+	singleton->reads_stats = collects_stats;
 	rd->buffer_update(singleton->batches_buffer, 0, singleton->batches.size() * sizeof(VisbufPass::SurfaceBatchGpu), singleton->batches.ptr());
-	rd->buffer_update(singleton->rounds_buffer, 0, round_count * sizeof(RoundGpu), singleton->rounds_gpu.ptr());
-	rd->buffer_update(singleton->pieces_dispatch_buffer, 0, round_count * sizeof(dispatches[0]), dispatches);
-	rd->buffer_clear(singleton->counters_buffer, 0, round_count * sizeof(RoundCounters));
+	rd->buffer_update(singleton->rounds_buffer, 0, singleton->rounds_gpu.size() * sizeof(RoundGpu), singleton->rounds_gpu.ptr());
+	singleton->_choose_list(singleton->parts[0].list);
+}
+
+void VisbufShadowView::_choose_list(uint32_t p_list) {
+	uint32_t from = 0;
+	while (from < parts.size() && parts[from].list != p_list) {
+		from++;
+	}
+	uint32_t to = from;
+	bool has_pieces = false;
+	uint32_t dispatches[MAX_PARTS][4];
+	while (to < parts.size() && parts[to].list == p_list) {
+		has_pieces = has_pieces || (parts[to].room.pieces > 0 && !parts[to].is_drawn);
+		uint32_t *dispatch = dispatches[to - from];
+		dispatch[0] = 64u;
+		dispatch[1] = 0u;
+		dispatch[2] = 1u;
+		dispatch[3] = 0u;
+		to++;
+	}
+	ERR_FAIL_COND(from == to);
+	chosen_list = p_list;
+	RD *rd = RD::get_singleton();
+	rd->buffer_update(pieces_dispatch_buffer, from * sizeof(dispatches[0]), (to - from) * sizeof(dispatches[0]), dispatches);
+	rd->buffer_clear(counters_buffer, from * sizeof(RoundCounters), (to - from) * sizeof(RoundCounters));
 
 	const RD::Uniform u_clusters(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, singleton->clusters_buffer);
 	const RD::Uniform u_meshlets(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, VisbufGeometryPool::get_singleton()->get_meshlet_buffer());
@@ -294,36 +364,43 @@ void VisbufShadowView::classify_rounds() {
 
 	rd->draw_command_begin_label("VGeo Shadow Classify");
 	for (int step = 0; step < STEP_MAX; step++) {
-		if (step == STEP_PIECES && singleton->taken.pieces == 0) {
+		if (step == STEP_PIECES && !has_pieces) {
 			break;
 		}
-		const RID uniform_set = UniformSetCacheRD::get_singleton()->get_cache(singleton->classify_shader.version_get_shader(singleton->classify_version, step), 0, u_clusters, u_meshlets, u_placements, u_batches, u_draws, u_counters, u_pieces_dispatch, u_pieces, u_rounds, u_stats);
-		const RD::ComputeListID list = rd->compute_list_begin();
-		rd->compute_list_bind_compute_pipeline(list, singleton->classify_pipelines[step]);
-		rd->compute_list_bind_uniform_set(list, uniform_set, 0);
-		for (uint32_t i = 0; i < round_count; i++) {
-			const Room &room = singleton->rounds[i].room;
-			if (step == STEP_PIECES && room.pieces == 0) {
+		const RID uniform_set = UniformSetCacheRD::get_singleton()->get_cache(classify_shader.version_get_shader(classify_version, step), 0, u_clusters, u_meshlets, u_placements, u_batches, u_draws, u_counters, u_pieces_dispatch, u_pieces, u_rounds, u_stats);
+		const RD::ComputeListID compute_list = rd->compute_list_begin();
+		rd->compute_list_bind_compute_pipeline(compute_list, classify_pipelines[step]);
+		rd->compute_list_bind_uniform_set(compute_list, uniform_set, 0);
+		for (uint32_t i = from; i < to; i++) {
+			const Room &room = parts[i].room;
+			if (parts[i].is_drawn || (step == STEP_PIECES && room.pieces == 0)) {
 				continue;
 			}
 			PushConstant push_constant = {};
 			push_constant.round_index = i;
-			rd->compute_list_set_push_constant(list, &push_constant, sizeof(push_constant));
+			rd->compute_list_set_push_constant(compute_list, &push_constant, sizeof(push_constant));
 			if (step == STEP_PIECES) {
-				rd->compute_list_dispatch_indirect(list, singleton->pieces_dispatch_buffer, i * 4u * sizeof(uint32_t));
+				rd->compute_list_dispatch_indirect(compute_list, pieces_dispatch_buffer, i * 4u * sizeof(uint32_t));
 			} else {
-				rd->compute_list_dispatch(list, 64u, (room.batches + 63u) / 64u, 1u);
+				rd->compute_list_dispatch(compute_list, 64u, (room.batches + 63u) / 64u, 1u);
 			}
 		}
 		rd->compute_list_end();
 	}
 	rd->draw_command_end_label();
 
-	if (collects_stats) {
-		print_line(vformat("[GARDEN_VGEO_SHADOWS] rounds=%d batches=%d clusters_listed=%d cut_out_listed=%d pieces_listed=%d refused_surfaces=%d room_mb=%.1f",
-				round_count, singleton->taken.batches, singleton->taken.get_clusters(), singleton->taken.clusters[SURFACES_CUT_OUT], singleton->taken.pieces, singleton->refused_surfaces,
-				(uint64_t(singleton->clusters_capacity) * (sizeof(VisbufPass::ClusterRefGpu) + VisbufPass::HW_DRAW_STRIDE) + uint64_t(singleton->pieces_capacity) * sizeof(VisbufPass::ClusterRefGpu)) / 1048576.0));
-		rd->buffer_get_data_async(singleton->stats_buffer, callable_mp_static(&VisbufShadowView::_print_stats), 0, 4u * sizeof(uint32_t));
+	if (unlikely(reads_stats)) {
+		for (uint32_t i = from; i < to; i++) {
+			rounds_gpu[i].flags &= ~ROUND_COLLECT_STATS;
+		}
+		rd->buffer_update(rounds_buffer, from * sizeof(RoundGpu), (to - from) * sizeof(RoundGpu), &rounds_gpu[from]);
+		reads_stats = false;
+		for (const RoundGpu &round : rounds_gpu) {
+			reads_stats = reads_stats || (round.flags & ROUND_COLLECT_STATS);
+		}
+		if (!reads_stats) {
+			rd->buffer_get_data_async(stats_buffer, callable_mp_static(&VisbufShadowView::_print_stats), 0, 4u * sizeof(uint32_t));
+		}
 	}
 }
 
@@ -338,14 +415,25 @@ void VisbufShadowView::draw_round(int32_t p_round, RID p_framebuffer, const Rect
 	if (!singleton || p_round < 0 || uint32_t(p_round) >= singleton->rounds.size()) {
 		return;
 	}
+	const Round &round = singleton->rounds[p_round];
+	for (uint32_t i = round.first_part; i < round.first_part + round.part_count; i++) {
+		if (singleton->parts[i].list != singleton->chosen_list) {
+			singleton->_choose_list(singleton->parts[i].list);
+		}
+		singleton->_draw_part(i, p_framebuffer, p_rect, p_viewport);
+		singleton->parts[i].is_drawn = true;
+	}
+}
+
+void VisbufShadowView::_draw_part(uint32_t p_part, RID p_framebuffer, const Rect2i &p_rect, const Rect2i &p_viewport) {
 	RD *rd = RD::get_singleton();
 	const VisbufPass *pass = VisbufPass::singleton;
 	const VisbufGeometryPool *pool = VisbufGeometryPool::get_singleton();
-	const Round &round = singleton->rounds[p_round];
+	const Part &part = parts[p_part];
 	const RD::FramebufferFormatID format = rd->framebuffer_get_format(p_framebuffer);
 	const RID bindless_set = pass->material_table.get_hw_bindless_uniform_set();
 	PushConstant push_constant = {};
-	push_constant.round_index = uint32_t(p_round);
+	push_constant.round_index = p_part;
 	push_constant.texture_bias = -pass->material_table.get_sampler_bias();
 
 	const RD::Uniform u_clusters(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, singleton->clusters_buffer);
@@ -357,7 +445,7 @@ void VisbufShadowView::draw_round(int32_t p_round, RID p_framebuffer, const Rect
 	RID pipelines[SURFACES_MAX];
 	RID uniform_sets[SURFACES_MAX];
 	for (int i = 0; i < SURFACES_MAX; i++) {
-		if (round.room.clusters[i] == 0) {
+		if (part.room.clusters[i] == 0) {
 			continue;
 		}
 		const RID draw_shader_rid = singleton->draw_shader.version_get_shader(singleton->draw_version, i);
@@ -366,23 +454,23 @@ void VisbufShadowView::draw_round(int32_t p_round, RID p_framebuffer, const Rect
 		} else {
 			uniform_sets[i] = UniformSetCacheRD::get_singleton()->get_cache(draw_shader_rid, 0, u_clusters, u_meshlets, u_placements, u_vertices, u_triangles, u_rounds);
 		}
-		pipelines[i] = singleton->draw_pipelines[i].get_render_pipeline(RD::INVALID_ID, format);
+		pipelines[i] = draw_pipelines[i].get_render_pipeline(RD::INVALID_ID, format);
 	}
 
-	const RD::DrawListID list = rd->draw_list_begin(p_framebuffer, RD::DRAW_DEFAULT_ALL, Vector<Color>(), 0.0f, 0, p_rect);
-	rd->draw_list_set_viewport(list, p_viewport);
-	uint32_t first_draw = round.first_cluster;
+	const RD::DrawListID draw_list = rd->draw_list_begin(p_framebuffer, RD::DRAW_DEFAULT_ALL, Vector<Color>(), 0.0f, 0, p_rect);
+	rd->draw_list_set_viewport(draw_list, p_viewport);
+	uint32_t first_draw = part.first_cluster;
 	for (int i = 0; i < SURFACES_MAX; i++) {
 		if (pipelines[i].is_valid()) {
-			rd->draw_list_bind_render_pipeline(list, pipelines[i]);
-			rd->draw_list_bind_uniform_set(list, uniform_sets[i], 0);
+			rd->draw_list_bind_render_pipeline(draw_list, pipelines[i]);
+			rd->draw_list_bind_uniform_set(draw_list, uniform_sets[i], 0);
 			if (i == SURFACES_CUT_OUT) {
-				rd->draw_list_bind_uniform_set(list, bindless_set, 1);
+				rd->draw_list_bind_uniform_set(draw_list, bindless_set, 1);
 			}
-			rd->draw_list_set_push_constant(list, &push_constant, sizeof(push_constant));
-			rd->draw_list_draw_indirect_count(list, false, singleton->draws_buffer, first_draw * VisbufPass::HW_DRAW_STRIDE, singleton->counters_buffer, uint32_t(p_round) * uint32_t(sizeof(RoundCounters)) + uint32_t(i) * uint32_t(sizeof(uint32_t)), round.room.clusters[i], VisbufPass::HW_DRAW_STRIDE);
+			rd->draw_list_set_push_constant(draw_list, &push_constant, sizeof(push_constant));
+			rd->draw_list_draw_indirect_count(draw_list, false, draws_buffer, first_draw * VisbufPass::HW_DRAW_STRIDE, counters_buffer, p_part * uint32_t(sizeof(RoundCounters)) + uint32_t(i) * uint32_t(sizeof(uint32_t)), part.room.clusters[i], VisbufPass::HW_DRAW_STRIDE);
 		}
-		first_draw += round.room.clusters[i];
+		first_draw += part.room.clusters[i];
 	}
 	rd->draw_list_end();
 }

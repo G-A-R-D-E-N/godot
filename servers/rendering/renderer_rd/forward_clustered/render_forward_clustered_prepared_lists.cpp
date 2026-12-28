@@ -49,7 +49,7 @@ _FORCE_INLINE_ bool RenderForwardClustered::_prepare_element(const PreparedList 
 	if (owner->mesh_instance.is_valid() || (surf->flags & GeometryInstanceSurfaceDataCache::FLAG_USES_PARTICLE_TRAILS)) {
 		return false;
 	}
-	if ((owner->base_flags & (INSTANCE_DATA_FLAG_PARTICLES | INSTANCE_DATA_FLAG_MULTIMESH_INDIRECT)) || (p_list.multimesh_motion_vectors && (owner->base_flags & INSTANCE_DATA_FLAG_MULTIMESH))) {
+	if (owner->base_flags & (INSTANCE_DATA_FLAG_PARTICLES | INSTANCE_DATA_FLAG_MULTIMESH_INDIRECT)) {
 		return false;
 	}
 	if (surf->indirect_gen != p_list.indirect_generation) {
@@ -143,6 +143,9 @@ _FORCE_INLINE_ bool RenderForwardClustered::_prepare_element(const PreparedList 
 	r_item.push_data[1] = 0;
 	r_item.push_data[2] = 0;
 	r_item.push_data[3] = 0;
+	if (p_list.multimesh_motion_vectors && (owner->base_flags & INSTANCE_DATA_FLAG_MULTIMESH)) {
+		RendererRD::MeshStorage::get_singleton()->_multimesh_get_motion_vectors_offsets(owner->data->base, r_item.push_data[2], r_item.push_data[3]);
+	}
 	r_item.instance_count = owner->instance_count > 1 ? owner->instance_count : info.repeat;
 	r_item.use_indices = r_item.index_array.is_valid();
 	return true;
@@ -257,6 +260,7 @@ void RenderForwardClustered::_start_prepared_lists() {
 		list.indirect_generation = mesh_storage->get_indirect_draw_generation();
 		list.emulate_point_size = scene_shader.emulate_point_size;
 		list.instance_count_changes = instance_count_changes;
+		list.multimesh_offset_changes = mesh_storage->get_multimesh_offset_changes();
 		list.encode = encode;
 		list.encode_without_materials = encode_without_materials;
 		list.cancelled.store(false, std::memory_order_relaxed);
@@ -321,7 +325,8 @@ bool RenderForwardClustered::_render_prepared_list(RD::DrawListID p_draw_list, R
 		return false;
 	}
 	if (!(list.params == actual) || list.elements != p_params->elements || list.element_info != p_params->element_info || list.element_count != uint32_t(p_params->element_count) || p_params->indirect_pass2_only ||
-			list.specialization_changes != scene_shader.default_specialization_changes || list.instance_count_changes != instance_count_changes || list.indirect_generation != RendererRD::MeshStorage::get_singleton()->get_indirect_draw_generation()) {
+			list.specialization_changes != scene_shader.default_specialization_changes || list.instance_count_changes != instance_count_changes || list.multimesh_offset_changes != RendererRD::MeshStorage::get_singleton()->get_multimesh_offset_changes() ||
+			list.indirect_generation != RendererRD::MeshStorage::get_singleton()->get_indirect_draw_generation()) {
 		list.cancelled.store(true, std::memory_order_relaxed);
 		p_params->read_only_vertex_cache = true;
 		return false;

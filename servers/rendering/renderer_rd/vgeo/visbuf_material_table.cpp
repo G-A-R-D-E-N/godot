@@ -107,6 +107,7 @@ void VisbufMaterialTable::cleanup() {
 	hw_list = TextureList();
 	linear_sampler = RID();
 	material_buffer = RID();
+	material_room = 0;
 	materials.clear();
 	material_versions.clear();
 	material_rids.clear();
@@ -130,8 +131,8 @@ void VisbufMaterialTable::cleanup() {
 	doubled_texture_slots.clear();
 	texture_to_slot.clear();
 	uploaded_materials = 0;
-	dirty_material_min = UINT32_MAX;
-	dirty_material_max = 0;
+	dirty_materials.clear();
+	material_is_dirty.clear();
 }
 
 RID VisbufMaterialTable::_get_rd_texture(RID p_texture, bool p_srgb) {
@@ -168,7 +169,7 @@ uint32_t VisbufMaterialTable::_register_texture(RID p_tex_rid, bool p_srgb) {
 		free_texture_slots.resize(free_texture_slots.size() - 1);
 		texture_rids[slot] = rd_tex;
 		texture_sources[slot] = { p_tex_rid, p_srgb };
-	} else if (texture_rids.size() < MAX_BINDLESS_TEXTURES) {
+	} else if (texture_rids.size() < get_texture_places()) {
 		slot = texture_rids.size();
 		texture_rids.push_back(rd_tex);
 		texture_sources.push_back({ p_tex_rid, p_srgb });
@@ -178,6 +179,15 @@ uint32_t VisbufMaterialTable::_register_texture(RID p_tex_rid, bool p_srgb) {
 	texture_to_slot.insert(rd_tex, slot);
 	changed_texture_slots.push_back(slot);
 	return slot;
+}
+
+uint32_t VisbufMaterialTable::get_texture_places() {
+	static const uint32_t places = []() {
+		const uint32_t asked = CLAMP(int(GLOBAL_GET("rendering/occlusion/visbuf_texture_places")), int(DEFAULT_TEXTURE_PLACES), int(MAX_TEXTURE_PLACES));
+		const RD *rd = RD::get_singleton();
+		return rd && MIN(rd->limit_get(RD::LIMIT_MAX_TEXTURES_PER_SHADER_STAGE), rd->limit_get(RD::LIMIT_MAX_TEXTURES_PER_UNIFORM_SET)) >= asked + 1024u ? asked : DEFAULT_TEXTURE_PLACES;
+	}();
+	return places;
 }
 
 bool VisbufMaterialTable::_is_full_shader(RID p_material_rid) {
@@ -667,26 +677,33 @@ void VisbufMaterialTable::_reject_material(RID p_material_rid, uint32_t p_versio
 	known_materials[p_depth_only].rejected.insert(p_material_rid, p_version);
 	if (p_reason == REJECT_TEXTURE_NOT_READY) {
 		texture_retry_materials.push_back(p_material_rid);
-		if (free_texture_slots.is_empty() && texture_rids.size() >= MAX_BINDLESS_TEXTURES) {
+		if (free_texture_slots.is_empty() && texture_rids.size() >= get_texture_places()) {
+			WARN_PRINT_ONCE(vformat("All %d places for textures of the cluster pass are taken. Objects with further textures are drawn one by one, which is much slower. See rendering/occlusion/visbuf_texture_places.", get_texture_places()));
 			p_reason = REJECT_TABLE_FULL;
 		}
 	}
 	reject_counts[p_reason]++;
 }
 
-void VisbufMaterialTable::set_texture_filter(float p_mipmap_bias, uint32_t p_anisotropy_level) {
+void VisbufMaterialTable::set_texture_filter(float p_mipmap_bias, uint32_t p_anisotropy_level, uint32_t p_pixels) {
 	RD *rd = RD::get_singleton();
+	const uint64_t now = rd->get_frames_drawn();
+	if (p_pixels < sampler_pixels && now < sampler_used_frame + 60u) {
+		return;
+	}
+	sampler_pixels = p_pixels;
+	sampler_used_frame = now;
 	if (sampler_bias == p_mipmap_bias && sampler_anisotropy == p_anisotropy_level) {
 		return;
 	}
 	if (linear_sampler.is_valid()) {
-		if (rd->get_frames_drawn() < sampler_change_frame + 60u) {
+		if (now < sampler_change_frame + 60u) {
 			return;
 		}
 		rd->free_rid(linear_sampler);
 		linear_sampler = RID();
 	}
-	sampler_change_frame = rd->get_frames_drawn();
+	sampler_change_frame = now;
 	sampler_bias = p_mipmap_bias;
 	sampler_anisotropy = p_anisotropy_level;
 }
@@ -749,8 +766,13 @@ void VisbufMaterialTable::begin_frame() {
 }
 
 void VisbufMaterialTable::_mark_material_dirty(uint32_t p_id) {
-	dirty_material_min = MIN(dirty_material_min, p_id);
-	dirty_material_max = MAX(dirty_material_max, p_id + 1u);
+	if (material_is_dirty.size() <= p_id) {
+		material_is_dirty.resize_initialized(p_id + 1u);
+	}
+	if (!material_is_dirty[p_id]) {
+		material_is_dirty[p_id] = true;
+		dirty_materials.push_back(p_id);
+	}
 	largest_depth_offset = MAX(largest_depth_offset, materials[p_id].flags >> 24u);
 }
 
@@ -761,7 +783,7 @@ void VisbufMaterialTable::_set_material_feedback(uint32_t p_id) {
 	const MaterialStorage::MaterialData *data = MaterialStorage::get_singleton()->material_get_data(material_rids[p_id], MaterialStorage::SHADER_TYPE_3D);
 	if (data != nullptr && data->material_feedback_rid.is_valid()) {
 		feedback = data->material_feedback_rid;
-		materials[p_id].feedback_index = TextureStreaming::get_singleton()->feedback_buffer_material_index(feedback);
+		materials[p_id].feedback_index = TextureStreaming::get_singleton()->has_feedback_buffer() ? data->material_feedback_number : UINT32_MAX;
 	}
 #endif
 	streamed_materials += uint32_t(feedback.is_valid()) - uint32_t(material_feedback[p_id].is_valid());
@@ -874,6 +896,7 @@ uint32_t VisbufMaterialTable::get_or_register_material(RID p_material_rid, bool 
 		}
 	}
 	if (free_material_ids.is_empty() && materials.size() >= MAX_MATERIALS - 1u) {
+		WARN_PRINT_ONCE(vformat("All %d places for materials of the cluster pass are taken. Objects with further materials are drawn one by one, which is much slower.", MAX_MATERIALS - 1u));
 		texture_retry_materials.push_back(p_material_rid);
 		reject_counts[REJECT_TABLE_FULL]++;
 		return UINT32_MAX;
@@ -959,7 +982,7 @@ uint32_t VisbufMaterialTable::get_material_state(RID p_material_rid, bool p_uses
 	RejectReason reason = REJECT_UNSUPPORTED;
 	if (_extract_material_desc(p_material_rid, desc, { p_uses_vertex, p_alpha_clip, p_depth_only }, reason)) {
 		reason = REJECT_TABLE_FULL;
-	} else if (reason == REJECT_TEXTURE_NOT_READY && free_texture_slots.is_empty() && texture_rids.size() >= MAX_BINDLESS_TEXTURES) {
+	} else if (reason == REJECT_TEXTURE_NOT_READY && free_texture_slots.is_empty() && texture_rids.size() >= get_texture_places()) {
 		reason = REJECT_TABLE_FULL;
 	}
 	return uint32_t(STATE_MATERIAL_REFUSED) + uint32_t(reason);
@@ -1008,7 +1031,7 @@ void VisbufMaterialTable::_collect_lost_textures() {
 	if (lost.is_empty()) {
 		return;
 	}
-	static bool dead[MAX_BINDLESS_TEXTURES];
+	static bool dead[MAX_TEXTURE_PLACES];
 	memset(dead, 0, sizeof(dead));
 	bool any_dead = false;
 	const auto refresh_slot = [&](uint32_t p_slot) {
@@ -1065,12 +1088,12 @@ void VisbufMaterialTable::_collect_lost_textures() {
 	MaterialStorage *ms = MaterialStorage::get_singleton();
 	for (uint32_t mi = 0; mi < materials.size(); mi++) {
 		VisbufMaterialDescGpu &m = materials[mi];
-		bool changed = _clear_dead_tex_ref(m.albedo_tex_index, m.flags, MAT_FLAG_HAS_ALBEDO_TEX, dead, MAX_BINDLESS_TEXTURES);
-		changed |= _clear_dead_tex_ref(m.normal_tex_index, m.flags, MAT_FLAG_HAS_NORMAL_TEX, dead, MAX_BINDLESS_TEXTURES);
-		changed |= _clear_dead_tex_ref(m.orm_tex_index, m.flags, MAT_FLAG_HAS_ORM_TEX, dead, MAX_BINDLESS_TEXTURES);
-		changed |= _clear_dead_tex_ref(m.spec_tex_index, m.extra_flags, MAT_EXTRA_HAS_SPEC_TEX, dead, MAX_BINDLESS_TEXTURES);
-		changed |= _clear_dead_tex_ref(m.emission_tex_index, m.extra_flags, MAT_EXTRA_HAS_EMISSION_TEX, dead, MAX_BINDLESS_TEXTURES);
-		changed |= _clear_dead_tex_ref(m.base_weight_tex_index, m.extra_flags, MAT_EXTRA_HAS_BASE_WEIGHT_TEX, dead, MAX_BINDLESS_TEXTURES);
+		bool changed = _clear_dead_tex_ref(m.albedo_tex_index, m.flags, MAT_FLAG_HAS_ALBEDO_TEX, dead, MAX_TEXTURE_PLACES);
+		changed |= _clear_dead_tex_ref(m.normal_tex_index, m.flags, MAT_FLAG_HAS_NORMAL_TEX, dead, MAX_TEXTURE_PLACES);
+		changed |= _clear_dead_tex_ref(m.orm_tex_index, m.flags, MAT_FLAG_HAS_ORM_TEX, dead, MAX_TEXTURE_PLACES);
+		changed |= _clear_dead_tex_ref(m.spec_tex_index, m.extra_flags, MAT_EXTRA_HAS_SPEC_TEX, dead, MAX_TEXTURE_PLACES);
+		changed |= _clear_dead_tex_ref(m.emission_tex_index, m.extra_flags, MAT_EXTRA_HAS_EMISSION_TEX, dead, MAX_TEXTURE_PLACES);
+		changed |= _clear_dead_tex_ref(m.base_weight_tex_index, m.extra_flags, MAT_EXTRA_HAS_BASE_WEIGHT_TEX, dead, MAX_TEXTURE_PLACES);
 		if (changed) {
 			material_versions[mi] = 0;
 			_mark_material_dirty(mi);
@@ -1114,9 +1137,10 @@ bool VisbufMaterialTable::_create_texture_list_copy(TextureList &r_list) {
 	const RID default_white = TextureStorage::get_singleton()->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_WHITE);
 	static const bool can_update = rd->uniform_sets_can_update_textures();
 	Vector<RID> textures;
-	textures.resize(MAX_BINDLESS_TEXTURES);
+	const uint32_t places = get_texture_places();
+	textures.resize(places);
 	RID *textures_ptr = textures.ptrw();
-	for (uint32_t i = 0; i < MAX_BINDLESS_TEXTURES; i++) {
+	for (uint32_t i = 0; i < places; i++) {
 		textures_ptr[i] = !can_update && i < texture_rids.size() && texture_rids[i].is_valid() ? texture_rids[i] : default_white;
 	}
 	const RD::Uniform uniforms[2] = {
@@ -1188,18 +1212,37 @@ bool VisbufMaterialTable::flush_and_prepare(RID p_resolve_shader, RID p_hw_shade
 	}
 	_collect_lost_textures();
 
-	if (material_buffer.is_null()) {
-		material_buffer = rd->storage_buffer_create(MAX_MATERIALS * sizeof(VisbufMaterialDescGpu));
+	if (materials.size() > material_room) {
+		const uint32_t room = materials.size() > FIRST_MATERIAL_ROOM ? MAX_MATERIALS : FIRST_MATERIAL_ROOM;
+		const RID larger = rd->storage_buffer_create(room * sizeof(VisbufMaterialDescGpu));
+		ERR_FAIL_COND_V(larger.is_null(), false);
+		if (material_buffer.is_valid()) {
+			rd->free_rid(material_buffer);
+		}
+		material_buffer = larger;
+		material_room = room;
 		uploaded_materials = 0;
 	}
-	const uint32_t upload_from = MIN(uploaded_materials, dirty_material_min);
-	const uint32_t upload_to = uploaded_materials < materials.size() ? materials.size() : dirty_material_max;
-	if (upload_from < upload_to) {
-		rd->buffer_update(material_buffer, uint64_t(upload_from) * sizeof(VisbufMaterialDescGpu), uint64_t(upload_to - upload_from) * sizeof(VisbufMaterialDescGpu), materials.ptr() + upload_from);
-		uploaded_materials = materials.size();
-		dirty_material_min = UINT32_MAX;
-		dirty_material_max = 0;
+	const auto upload = [&](uint32_t p_from, uint32_t p_to) {
+		rd->buffer_update(material_buffer, p_from * uint32_t(sizeof(VisbufMaterialDescGpu)), (p_to - p_from) * uint32_t(sizeof(VisbufMaterialDescGpu)), materials.ptr() + p_from);
+	};
+	dirty_materials.sort();
+	for (uint32_t i = 0; i < dirty_materials.size() && dirty_materials[i] < uploaded_materials;) {
+		const uint32_t from = dirty_materials[i];
+		uint32_t last = from;
+		while (i < dirty_materials.size() && dirty_materials[i] < uploaded_materials && dirty_materials[i] <= last + MOST_CLEAN_BETWEEN) {
+			last = dirty_materials[i++];
+		}
+		upload(from, last + 1u);
 	}
+	if (uploaded_materials < materials.size()) {
+		upload(uploaded_materials, materials.size());
+		uploaded_materials = materials.size();
+	}
+	for (const uint32_t id : dirty_materials) {
+		material_is_dirty[id] = false;
+	}
+	dirty_materials.clear();
 
 	if (linear_sampler.is_null()) {
 		RD::SamplerState ss;

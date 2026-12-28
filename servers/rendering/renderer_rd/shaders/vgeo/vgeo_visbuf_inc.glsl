@@ -250,7 +250,9 @@ struct VisbufMaterialDesc {
 	uint base_weight_range;
 };
 
+#ifndef VGEO_MAX_TEXTURES
 #define VGEO_MAX_TEXTURES 16384
+#endif
 
 struct VisbufBarycentrics {
 	vec3 bary;

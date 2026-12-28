@@ -3371,6 +3371,7 @@ void RenderingServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("instance_teleport", "instance"), &RenderingServer::instance_teleport);
 	ClassDB::bind_method(D_METHOD("instance_waits_for_pipelines", "instance"), &RenderingServer::instance_waits_for_pipelines);
 	ClassDB::bind_method(D_METHOD("count_instances_waiting_for_pipelines", "box"), &RenderingServer::count_instances_waiting_for_pipelines);
+	ClassDB::bind_method(D_METHOD("count_reflection_probes_in_work"), &RenderingServer::count_reflection_probes_in_work);
 	ClassDB::bind_method(D_METHOD("set_new_instances_budget", "usec"), &RenderingServer::set_new_instances_budget);
 
 	ClassDB::bind_method(D_METHOD("instance_set_custom_aabb", "instance", "aabb"), &RenderingServer::instance_set_custom_aabb);
@@ -4082,6 +4083,8 @@ void RenderingServer::init() {
 	GLOBAL_DEF("rendering/textures/screen_copy/mipmaps_at_once", false);
 	GLOBAL_DEF("rendering/limits/forward_renderer/add_objects_when_pipelines_ready", false);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/limits/forward_renderer/leave_out_unready_surfaces", PROPERTY_HINT_ENUM, "Never,Behind Loading Screen,Always"), 0);
+	GLOBAL_DEF("rendering/limits/forward_renderer/leave_out_unready_in_reflection_probes", false);
+	GLOBAL_DEF("rendering/limits/forward_renderer/cast_shadows_when_pipelines_ready", false);
 	GLOBAL_DEF_RST("rendering/limits/forward_renderer/leave_out_unready_sky", false);
 	GLOBAL_DEF_RST("rendering/limits/forward_renderer/show_objects_before_motion_pipelines", false);
 	GLOBAL_DEF_RST("rendering/limits/forward_renderer/needed_pipelines_first", false);
@@ -4145,6 +4148,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF("rendering/occlusion/visbuf_shadows", false);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/occlusion/visbuf_shadow_error_texels", PROPERTY_HINT_RANGE, "0,4,0.05"), 0.0);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/occlusion/visbuf_shadow_least_objects", PROPERTY_HINT_RANGE, "0,1024,1"), 16);
+	GLOBAL_DEF("rendering/occlusion/visbuf_shadow_more_lists", false);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/occlusion/visbuf_debug_view", PROPERTY_HINT_ENUM, "Disabled,Clusters,Triangles,Detail Steps"), 0);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/occlusion/cluster_draw_mode", PROPERTY_HINT_ENUM, "Own Lighting,Normal Shader"), 0);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/occlusion/visbuf_own_light_parts", PROPERTY_HINT_FLAGS, "Lamps,Occlusion,Decals,Probes,Glow,Wet,Screen"), 127);
@@ -4156,6 +4160,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF("rendering/occlusion/visbuf_skip_covered_textures", false);
 	GLOBAL_DEF("rendering/occlusion/visbuf_full_highlights", false);
 	GLOBAL_DEF("rendering/occlusion/visbuf_mirror_inputs", false);
+	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/occlusion/visbuf_texture_places", PROPERTY_HINT_RANGE, "16384,32768,1024"), 16384);
 	GLOBAL_DEF("rendering/occlusion/visbuf_trees_before_pipelines", true);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/occlusion/cluster_change_wait_msec", PROPERTY_HINT_RANGE, "0,60000,1,or_greater,suffix:ms"), 10000);
 	GLOBAL_DEF("rendering/occlusion/visbuf_placement_tree", false);

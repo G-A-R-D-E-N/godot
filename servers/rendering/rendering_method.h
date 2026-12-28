@@ -107,6 +107,7 @@ public:
 	virtual bool instance_can_stay_in_cluster_list(RID p_instance) const { return false; }
 	virtual void instance_set_in_cluster_list(RID p_instance, bool p_listed) {}
 	virtual int count_instances_waiting_for_pipelines(const AABB &p_box) const = 0;
+	virtual int count_reflection_probes_in_work() const { return 0; }
 	virtual void set_new_instances_budget(int p_usec) = 0;
 
 	virtual void instance_set_custom_aabb(RID p_instance, AABB p_aabb) = 0;

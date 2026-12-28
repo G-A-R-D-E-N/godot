@@ -1936,6 +1936,7 @@ bool MeshStorage::_multimesh_allocate_data_checked(RID p_multimesh, int p_instan
 	multimesh->motion_vectors_previous_offset = 0;
 	multimesh->motion_vectors_last_change = -1;
 	multimesh->motion_vectors_enabled = false;
+	multimesh_offset_changes++;
 
 	multimesh->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_MULTIMESH);
 	return true;
@@ -2007,19 +2008,17 @@ void MeshStorage::_multimesh_enable_motion_vectors(MultiMesh *multimesh) {
 	multimesh->motion_vectors_current_offset = 0;
 	multimesh->motion_vectors_previous_offset = 0;
 	multimesh->motion_vectors_last_change = -1;
+	multimesh_offset_changes++;
 
 	// Invalidate any references to the buffer that was released and the uniform sets that were pointing to it.
 	multimesh->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_MULTIMESH);
 }
 
-void MeshStorage::_multimesh_get_motion_vectors_offsets(RID p_multimesh, uint32_t &r_current_offset, uint32_t &r_prev_offset) {
-	MultiMesh *multimesh = multimesh_owner.get_or_null(p_multimesh);
+void MeshStorage::_multimesh_get_motion_vectors_offsets(RID p_multimesh, uint32_t &r_current_offset, uint32_t &r_prev_offset) const {
+	const MultiMesh *multimesh = multimesh_owner.get_or_null(p_multimesh);
 	ERR_FAIL_NULL(multimesh);
 	r_current_offset = multimesh->motion_vectors_current_offset;
-	if (!_multimesh_uses_motion_vectors(multimesh)) {
-		multimesh->motion_vectors_previous_offset = multimesh->motion_vectors_current_offset;
-	}
-	r_prev_offset = multimesh->motion_vectors_previous_offset;
+	r_prev_offset = _multimesh_uses_motion_vectors(multimesh) ? multimesh->motion_vectors_previous_offset : multimesh->motion_vectors_current_offset;
 }
 
 bool MeshStorage::_multimesh_uses_motion_vectors_offsets(RID p_multimesh) {
@@ -2131,9 +2130,7 @@ void MeshStorage::_multimesh_update_motion_vectors_data_cache(MultiMesh *multime
 
 	uint32_t frame = RSG::rasterizer->get_frame_number();
 	if (multimesh->motion_vectors_last_change != frame) {
-		multimesh->motion_vectors_previous_offset = multimesh->motion_vectors_current_offset;
-		multimesh->motion_vectors_current_offset = multimesh->instances - multimesh->motion_vectors_current_offset;
-		multimesh->motion_vectors_last_change = frame;
+		_multimesh_flip_motion_vectors(multimesh, frame);
 
 		if (multimesh->previous_data_cache_dirty_region_count > 0) {
 			uint8_t *data = (uint8_t *)multimesh->data_cache.ptrw();
@@ -2153,7 +2150,14 @@ void MeshStorage::_multimesh_update_motion_vectors_data_cache(MultiMesh *multime
 	}
 }
 
-bool MeshStorage::_multimesh_uses_motion_vectors(MultiMesh *multimesh) {
+void MeshStorage::_multimesh_flip_motion_vectors(MultiMesh *multimesh, uint32_t p_frame) {
+	multimesh->motion_vectors_previous_offset = multimesh->motion_vectors_current_offset;
+	multimesh->motion_vectors_current_offset = multimesh->instances - multimesh->motion_vectors_current_offset;
+	multimesh->motion_vectors_last_change = p_frame;
+	multimesh_offset_changes++;
+}
+
+bool MeshStorage::_multimesh_uses_motion_vectors(const MultiMesh *multimesh) const {
 	return (RSG::rasterizer->get_frame_number() - multimesh->motion_vectors_last_change) < 2;
 }
 
@@ -2515,9 +2519,7 @@ void MeshStorage::_multimesh_set_buffer(RID p_multimesh, const Vector<float> &p_
 		uint32_t frame = RSG::rasterizer->get_frame_number();
 
 		if (multimesh->motion_vectors_last_change != frame) {
-			multimesh->motion_vectors_previous_offset = multimesh->motion_vectors_current_offset;
-			multimesh->motion_vectors_current_offset = multimesh->instances - multimesh->motion_vectors_current_offset;
-			multimesh->motion_vectors_last_change = frame;
+			_multimesh_flip_motion_vectors(multimesh, frame);
 		}
 	}
 
@@ -2575,9 +2577,7 @@ bool MeshStorage::multimesh_gpu_write_begin(RID p_multimesh, RID &r_buffer, uint
 	if (multimesh->motion_vectors_enabled) {
 		uint32_t frame = RSG::rasterizer->get_frame_number();
 		if (multimesh->motion_vectors_last_change != frame) {
-			multimesh->motion_vectors_previous_offset = multimesh->motion_vectors_current_offset;
-			multimesh->motion_vectors_current_offset = multimesh->instances - multimesh->motion_vectors_current_offset;
-			multimesh->motion_vectors_last_change = frame;
+			_multimesh_flip_motion_vectors(multimesh, frame);
 		}
 	}
 	multimesh->buffer_set = true;

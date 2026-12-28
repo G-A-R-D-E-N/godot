@@ -156,6 +156,7 @@ void RenderForwardClustered::_run_pass2_depth_prepass(const Pass2PrepassContext 
 	RID rp_uniform_set = _setup_render_pass_uniform_set(RENDER_LIST_OPAQUE, nullptr, p_ctx.is_multiview, RID(), p_ctx.samplers, p_ctx.uniform_buffer_index, false, true, p_ctx.render_data);
 	RenderListParameters pass2_params(render_list[RENDER_LIST_OPAQUE].elements.ptr(), render_list[RENDER_LIST_OPAQUE].element_info.ptr(), render_list[RENDER_LIST_OPAQUE].elements.size(), p_ctx.reverse_cull, p_ctx.depth_pass_mode, 0, p_ctx.rb_data.is_null(), p_ctx.render_data->directional_light_soft_shadows, rp_uniform_set, get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_WIREFRAME, Vector2(), p_ctx.render_data->scene_data->lod_distance_multiplier, p_ctx.render_data->scene_data->screen_mesh_lod_threshold, p_ctx.render_data->scene_data->view_count, 0, p_ctx.base_spec, true);
 	pass2_params.indirect_pass2_only = true;
+	pass2_params.leave_out_unready = p_ctx.leave_out_unready;
 	_render_list_with_draw_list(&pass2_params, p_ctx.depth_framebuffer, RD::DRAW_DEFAULT_ALL, Vector<Color>(), 0.0f, 0u, p_ctx.render_data->render_region);
 	RD::get_singleton()->draw_command_end_label();
 

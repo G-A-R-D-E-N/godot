@@ -1046,7 +1046,7 @@ bool RenderingShaderContainer::decompress_code(const uint8_t *p_compressed_bytes
 
 	bool uses_zstd = p_compressed_flags & COMPRESSION_FLAG_ZSTD;
 	if (uses_zstd) {
-		if (!Compression::decompress(p_decompressed_bytes, p_decompressed_size, p_compressed_bytes, p_compressed_size, Compression::MODE_ZSTD)) {
+		if (Compression::decompress(p_decompressed_bytes, p_decompressed_size, p_compressed_bytes, p_compressed_size, Compression::MODE_ZSTD) != int64_t(p_decompressed_size)) {
 			ERR_FAIL_V_MSG(false, "Malformed zstd input for decompressing shader code.");
 		}
 	} else {

@@ -63,6 +63,19 @@ namespace RendererRD {
 
 class VisbufPlacementTree;
 
+class VisbufLastPyramids {
+	struct Kept {
+		ObjectID view;
+		Projection view_proj;
+	};
+	LocalVector<Kept> kept;
+
+public:
+	static constexpr uint32_t MOST_VIEWS = 4u;
+	bool take(ObjectID p_view, Projection &r_view_proj);
+	void keep(ObjectID p_view, const Projection &p_view_proj);
+};
+
 class VisbufPass {
 	friend class VisbufShadowView;
 
@@ -72,7 +85,7 @@ public:
 	static constexpr uint32_t MAX_LISTED_PLACEMENTS = 1048576u;
 	static constexpr uint32_t MAX_PIECES = 262144u;
 	static constexpr uint32_t BATCH_PLACEMENTS = 64u;
-	static constexpr uint32_t COUNTER_COUNT = 20u;
+	static constexpr uint32_t COUNTER_COUNT = 21u;
 	static constexpr uint32_t HW_DRAW_STRIDE = 4u * sizeof(uint32_t);
 	static constexpr uint32_t DRAW_SIZE_CLASSES = 8u;
 	static constexpr uint32_t DRAW_TRIANGLE_STEP = 16u;
@@ -129,6 +142,7 @@ public:
 		Color sun_color = Color(1.0f, 0.98f, 0.92f, 0.25f);
 		Size2i viewport_size;
 		bool clear_background_depth = false;
+		bool looks_twice = false;
 		RID hiz_texture;
 		Projection hiz_view_proj;
 		Size2i hiz_size;
@@ -441,8 +455,7 @@ private:
 	RID hidden_objects_dispatch_buffer;
 	RID hidden_clusters_buffer;
 	RID hidden_clusters_dispatch_buffer;
-	ObjectID pyramid_owner;
-	Projection pyramid_view_proj;
+	VisbufLastPyramids last_pyramids;
 	bool pyramid_without_copy = false;
 	RID nearest_hiz_sampler;
 	RID live_clusters_buffer;
@@ -561,6 +574,8 @@ private:
 	bool draws_kept = false;
 	float crowd_error_scale = 1.0f;
 	uint32_t crowd_check_frame = 0;
+	static constexpr uint32_t MOST_SKIPPED_CROWD_CHECKS = 4u;
+	uint32_t pictures_without_pyramid = 0;
 	VisbufMaterialTable material_table;
 	SceneInputs live_frame_inputs;
 	FrameParams live_frame_params;

@@ -280,7 +280,7 @@ private:
 	void _fill_pt_sky_inputs(const RenderDataRD *p_render_data, RendererRD::PtIntegrator::FrameInputs &r_inputs);
 	void _render_path_tracing(const RenderDataRD *p_render_data);
 #endif
-	void _render_back_depth_pass(const RenderDataRD *p_render_data, bool p_reverse_cull, bool p_is_multiview, RID p_radiance_texture, const RendererRD::MaterialStorage::Samplers &p_samplers, uint32_t p_uniform_buffer_index, const SceneShaderForwardClustered::ShaderSpecialization &p_base_specialization);
+	void _render_back_depth_pass(const RenderDataRD *p_render_data, bool p_reverse_cull, bool p_is_multiview, RID p_radiance_texture, const RendererRD::MaterialStorage::Samplers &p_samplers, uint32_t p_uniform_buffer_index, const SceneShaderForwardClustered::ShaderSpecialization &p_base_specialization, bool p_leave_out_unready);
 	RID _setup_sdfgi_render_pass_uniform_set(RID p_albedo_texture, RID p_emission_texture, RID p_emission_aniso_texture, RID p_geom_facing_texture, const RendererRD::MaterialStorage::Samplers &p_samplers, uint32_t p_uniform_buffer_index);
 	RID _setup_render_pass_uniform_set(RenderListType p_render_list, const RenderDataRD *p_render_data, bool p_is_multiview, RID p_radiance_texture, const RendererRD::MaterialStorage::Samplers &p_samplers, uint32_t p_uniform_buffer_index, bool p_use_directional_shadow_atlas = false, bool p_bind_back_depth = true, const RenderDataRD *p_exposure_data = nullptr);
 
@@ -752,6 +752,7 @@ private:
 		LocalVector<Learned> learned;
 		uint64_t specialization_changes = 0;
 		uint64_t instance_count_changes = 0;
+		uint64_t multimesh_offset_changes = 0;
 
 		void learn(uint64_t p_shader_generation, uint32_t p_hash, RID p_pipeline) {
 			learned.push_back({ { p_shader_generation, p_hash }, p_pipeline });
@@ -893,6 +894,7 @@ private:
 		GeometryInstanceForwardClustered *owner = nullptr;
 		ClusterRow cluster_row;
 		SelfList<GeometryInstanceSurfaceDataCache> compilation_dirty_element;
+		uint32_t pipelines_retry_turn = 0;
 		SelfList<GeometryInstanceSurfaceDataCache> compilation_all_element;
 
 		GeometryInstanceSurfaceDataCache() :
@@ -978,6 +980,11 @@ private:
 	SelfList<GeometryInstanceSurfaceDataCache>::List geometry_surface_compilation_all_list;
 	SelfList<GeometryInstanceSurfaceDataCache>::List geometry_surface_compilation_retry_list;
 	uint64_t geometry_surface_retry_generation = 0;
+	uint32_t geometry_surface_retry_turn = 0;
+	uint64_t retry_budget_usec = 0;
+	static constexpr uint64_t NEW_VARIANT_RETRY_BUDGET_USEC = 1000;
+	static constexpr uint64_t MOTION_RETRY_BUDGET_USEC = 250;
+	bool motion_pipelines_came_later = false;
 
 	PagedAllocator<GeometryInstanceForwardClustered> geometry_instance_alloc;
 	PagedAllocator<GeometryInstanceSurfaceDataCache> geometry_instance_surface_alloc;
@@ -1085,8 +1092,8 @@ private:
 	uint64_t main_pass_motion_frame = 0;
 	static constexpr uint64_t MAIN_PASS_MOTION_FRAMES = 60;
 	bool _do_motion_pipelines_come_later() const;
-	uint64_t next_motion_pipelines_check_msec = 0;
-	static constexpr uint64_t MOTION_PIPELINES_CHECK_INTERVAL_MSEC = 200;
+	uint64_t next_pipelines_check_msec = 0;
+	static constexpr uint64_t PIPELINES_CHECK_INTERVAL_MSEC = 200;
 
 	typedef Pair<SceneShaderForwardClustered::ShaderData *, SceneShaderForwardClustered::ShaderData::PipelineKey> ShaderPipelinePair;
 
@@ -1102,6 +1109,8 @@ private:
 	bool _update_surface_pipelines(GeometryInstanceSurfaceDataCache *p_surface_cache, const GlobalPipelineData &p_global);
 	void _update_dirty_geometry_instances();
 	void _update_dirty_geometry_pipelines();
+	void _update_or_retry_surface_pipelines(GeometryInstanceSurfaceDataCache *p_surface_cache, const GlobalPipelineData &p_global);
+	bool _is_pipeline_retry_waiting() const;
 
 	// Global data about the scene that can be used to pre-allocate resources without relying on culling.
 	struct GlobalSurfaceData {
@@ -1295,6 +1304,7 @@ protected:
 		bool using_unified_hiz = false;
 		int samples = 1;
 		SceneShaderForwardClustered::ShaderSpecialization base_spec;
+		bool leave_out_unready = false;
 	};
 	enum class IndirectDrawSlot : uint8_t { PASS1,
 		PASS2,
@@ -1420,6 +1430,7 @@ protected:
 
 	void _note_normal_draw(const GeometryInstanceForwardClustered *p_inst, const GeometryInstanceSurfaceDataCache *p_surf, bool p_instance_fits, bool p_flags_fit);
 	SafeNumeric<uint64_t> last_color_left_out_frame;
+	bool leaves_out_of_probe = false;
 	static constexpr bool _was_left_out(uint64_t p_left_out_frame, uint64_t p_frame) { return p_left_out_frame > 0 && p_left_out_frame + 1 >= p_frame; }
 	void _print_normal_draw_notes();
 	bool _try_submit_visbuf_surface(GeometryInstanceForwardClustered *p_inst, GeometryInstanceSurfaceDataCache *p_surf, float p_fade_alpha, RendererRD::MeshStorage *p_mesh_storage, uint64_t p_visbuf_epoch);

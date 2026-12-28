@@ -559,6 +559,7 @@ public:
 
 		SelfList<Instance> update_item;
 		SelfList<Instance> pipeline_wait_item;
+		SelfList<Instance> shadow_wait_item;
 		uint64_t pipeline_wait_start_msec = 0;
 		std::atomic<bool> was_in_scene = { false };
 		uint64_t known_until_frame = 0;
@@ -661,7 +662,8 @@ public:
 		Instance() :
 				scenario_item(this),
 				update_item(this),
-				pipeline_wait_item(this) {
+				pipeline_wait_item(this),
+				shadow_wait_item(this) {
 			base_type = RSE::INSTANCE_NONE;
 			cast_shadows = RSE::SHADOW_CASTING_SETTING_ON;
 			receive_shadows = true;
@@ -714,6 +716,10 @@ public:
 
 	mutable SelfList<Instance>::List _instance_update_list;
 	mutable SelfList<Instance>::List _instance_pipeline_wait_list;
+	mutable SelfList<Instance>::List _instance_shadow_wait_list;
+	mutable uint64_t _next_shadow_wait_check_usec = 0;
+	mutable HashSet<RID> _scenarios_with_released_shadows;
+	mutable uint64_t _last_shadow_release_usec = 0;
 	static constexpr uint32_t LEAST_NEW_INSTANCES = 32u;
 	mutable bool _adding_ready_instances = false;
 	mutable BinaryMutex _waiting_bounds_mutex;
@@ -722,6 +728,7 @@ public:
 	mutable uint64_t _last_instance_update_usec = 0;
 	mutable uint64_t _new_instances_budget_usec = 1500;
 	uint64_t _least_new_instances_budget_usec = 0;
+	uint64_t _loading_screen_end_msec = 0;
 	bool _add_at_once(const Instance *p_instance) const;
 	void _publish_waiting_bounds() const;
 	void _instance_queue_update(Instance *p_instance, bool p_update_aabb, bool p_update_dependencies = false) const;
@@ -746,6 +753,7 @@ public:
 		}
 	};
 
+	static constexpr uint32_t PROBE_SETTLE_FRAMES = 6;
 	struct InstanceReflectionProbeData : public InstanceBaseData {
 		Instance *owner = nullptr;
 
@@ -753,11 +761,22 @@ public:
 
 		RID instance;
 		SelfList<InstanceReflectionProbeData> update_list;
+		SelfList<InstanceReflectionProbeData> holes_item;
 
 		int render_step;
+		bool has_holes = false;
+		uint64_t holes_since_msec = 0;
+		uint64_t look_again_msec = 0;
+		uint32_t settle_frames = 0;
+
+		void settle_before_drawing() {
+			if (!update_list.in_list() || render_step > 0) {
+				settle_frames = PROBE_SETTLE_FRAMES;
+			}
+		}
 
 		InstanceReflectionProbeData() :
-				update_list(this) {
+				update_list(this), holes_item(this) {
 			render_step = -1;
 		}
 	};
@@ -774,6 +793,9 @@ public:
 	};
 
 	SelfList<InstanceReflectionProbeData>::List reflection_probe_render_list;
+	SelfList<InstanceReflectionProbeData>::List reflection_probes_with_holes;
+	SafeNumeric<uint32_t> reflection_probes_in_work;
+	bool reflection_probes_settle = false;
 
 	struct InstanceParticlesCollisionData : public InstanceBaseData {
 		RID instance;
@@ -1266,6 +1288,7 @@ public:
 	static void _visit_kept_again(const Instance *p_instance);
 	void _change_layers_in_place(Instance *p_instance, uint32_t p_mask);
 	virtual int count_instances_waiting_for_pipelines(const AABB &p_box) const;
+	virtual int count_reflection_probes_in_work() const override { return int(reflection_probes_in_work.get()); }
 	virtual void set_new_instances_budget(int p_usec);
 
 	virtual void instance_set_custom_aabb(RID p_instance, AABB p_aabb);
@@ -1417,9 +1440,16 @@ public:
 	void render_camera(const Ref<RenderSceneBuffers> &p_render_buffers, RID p_camera, RID p_scenario, RID p_viewport, Size2 p_viewport_size, uint32_t p_jitter_phase_count, float p_screen_mesh_lod_threshold, RID p_shadow_atlas, float p_window_output_max_value, RenderingServerTypes::RenderInfo *r_render_info = nullptr);
 	void update_dirty_instances() const;
 	bool _add_ready_instances() const;
-	void _update_captures_around(const Instance *p_instance) const;
+	bool _shadow_has_to_wait(const Instance *p_instance) const;
+	void _hold_shadow_until_ready(Instance *p_instance) const;
+	void _cast_shadows_of_ready_instances() const;
+	void _set_no_raster_shadow(Instance *p_instance, bool p_enabled) const;
+	void _update_captures_around(const Instance *p_instance, bool p_only_shadow_changed = false) const;
+	void _update_captures_in(Scenario *p_scenario, const AABB &p_box, bool p_only_shadow_changed) const;
 
 	void render_particle_colliders();
+	void _plan_reflection_probe_again(InstanceReflectionProbeData *p_probe);
+	uint32_t _look_again_at_reflection_probes();
 	virtual void render_probes();
 
 	TypedArray<Image> bake_render_uv2(RID p_base, const TypedArray<RID> &p_material_overrides, const Size2i &p_image_size);

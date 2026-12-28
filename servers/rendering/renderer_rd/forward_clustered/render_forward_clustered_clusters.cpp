@@ -340,7 +340,7 @@ void RenderForwardClustered::_use_cluster_bin(uint32_t p_bin) {
 	ClusterDraw::Bin &bin = cluster_draw.bins[p_bin];
 #ifdef MODULE_TEXTURE_STREAMING_ENABLED
 	if (bin.has_feedback) {
-		bin.feedback_index = TextureStreaming::get_singleton()->feedback_buffer_material_index(bin.material->material_feedback_rid);
+		bin.feedback_index = TextureStreaming::get_singleton()->has_feedback_buffer() ? bin.material->material_feedback_number : UINT32_MAX;
 	}
 #endif
 	cluster_draw.order.add(bin.shader->index, p_bin);

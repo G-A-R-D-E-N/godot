@@ -1204,6 +1204,12 @@
 				Returns how many instances whose bounds touch [param box] (in world space) are held back until their pipelines are compiled or until the time budget of a frame allows to add them. The count is from the last update of the rendering thread and this does not wait for it. See [member ProjectSettings.rendering/limits/forward_renderer/add_objects_when_pipelines_ready].
 			</description>
 		</method>
+		<method name="count_reflection_probes_in_work" qualifiers="const">
+			<return type="int" />
+			<description>
+				Returns how many reflection probes are being drawn or are about to be drawn. The count is from the last update of the rendering thread and this does not wait for it. A probe that the engine draws again by itself is counted for some frames before it is drawn, so that a project that hides parts of the world can show them in time. See [member ProjectSettings.rendering/limits/forward_renderer/leave_out_unready_in_reflection_probes].
+			</description>
+		</method>
 		<method name="create_local_rendering_device" qualifiers="const">
 			<return type="RenderingDevice" />
 			<description>

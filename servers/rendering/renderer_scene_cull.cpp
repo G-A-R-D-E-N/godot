@@ -683,6 +683,9 @@ void RendererSceneCull::instance_set_base(RID p_instance, RID p_base) {
 				if (reflection_probe->update_list.in_list()) {
 					reflection_probe_render_list.remove(&reflection_probe->update_list);
 				}
+				if (reflection_probe->holes_item.in_list()) {
+					reflection_probes_with_holes.remove(&reflection_probe->holes_item);
+				}
 			} break;
 			case RSE::INSTANCE_DECAL: {
 				InstanceDecalData *decal = static_cast<InstanceDecalData *>(instance->base_data);
@@ -1623,30 +1626,44 @@ void RendererSceneCull::instance_geometry_set_flag(RID p_instance, RSE::Instance
 			}
 		} break;
 		case RSE::INSTANCE_FLAG_NO_RASTER_SHADOW: {
-			if (p_enabled == instance->no_raster_shadow) {
+			if (instance->shadow_wait_item.in_list()) {
+				if (p_enabled) {
+					_instance_shadow_wait_list.remove(&instance->shadow_wait_item);
+				}
 				return;
 			}
-
-			if (((1 << instance->base_type) & RSE::INSTANCE_GEOMETRY_MASK) && instance->base_data && static_cast<InstanceGeometryData *>(instance->base_data)->can_cast_shadows) {
-				mark_paired_lights_shadow_dirty_for_geom<Instance, InstanceData, InstanceGeometryData, HashSet<Instance *>, InstanceLightData>(instance, static_cast<InstanceGeometryData *>(instance->base_data)->lights, true);
+			if (!p_enabled && instance->no_raster_shadow && instance->indexer_id.is_valid() && _shadow_has_to_wait(instance)) {
+				_instance_shadow_wait_list.add_last(&instance->shadow_wait_item);
+				return;
 			}
-
-			instance->no_raster_shadow = p_enabled;
-
-			if (instance->scenario && instance->array_index >= 0) {
-				InstanceData &idata = instance->scenario->instance_data[instance->array_index];
-				if (instance->no_raster_shadow) {
-					idata.flags |= InstanceData::FLAG_NO_RASTER_SHADOW;
-				} else {
-					idata.flags &= ~InstanceData::FLAG_NO_RASTER_SHADOW;
-				}
-				_visit_kept_again(instance);
-			}
-			bump_static_shadow_on_visibility<Instance, InstanceData>(instance, true);
+			_set_no_raster_shadow(instance, p_enabled);
 		} break;
 		default: {
 		}
 	}
+}
+
+void RendererSceneCull::_set_no_raster_shadow(Instance *p_instance, bool p_enabled) const {
+	if (p_enabled == p_instance->no_raster_shadow) {
+		return;
+	}
+
+	if (((1 << p_instance->base_type) & RSE::INSTANCE_GEOMETRY_MASK) && p_instance->base_data && static_cast<InstanceGeometryData *>(p_instance->base_data)->can_cast_shadows) {
+		mark_paired_lights_shadow_dirty_for_geom<Instance, InstanceData, InstanceGeometryData, HashSet<Instance *>, InstanceLightData>(p_instance, static_cast<InstanceGeometryData *>(p_instance->base_data)->lights, true);
+	}
+
+	p_instance->no_raster_shadow = p_enabled;
+
+	if (p_instance->scenario && p_instance->array_index >= 0) {
+		InstanceData &idata = p_instance->scenario->instance_data[p_instance->array_index];
+		if (p_instance->no_raster_shadow) {
+			idata.flags |= InstanceData::FLAG_NO_RASTER_SHADOW;
+		} else {
+			idata.flags &= ~InstanceData::FLAG_NO_RASTER_SHADOW;
+		}
+		_visit_kept_again(p_instance);
+	}
+	bump_static_shadow_on_visibility<Instance, InstanceData>(p_instance, true);
 }
 
 void RendererSceneCull::instance_geometry_set_cast_shadows_setting(RID p_instance, RSE::ShadowCastingSetting p_shadow_casting_setting) {
@@ -1655,7 +1672,12 @@ void RendererSceneCull::instance_geometry_set_cast_shadows_setting(RID p_instanc
 	if (instance->cast_shadows == p_shadow_casting_setting) {
 		return;
 	}
+	const bool cast_none = instance->cast_shadows == RSE::SHADOW_CASTING_SETTING_OFF;
 	instance->cast_shadows = p_shadow_casting_setting;
+	if (cast_none && instance->indexer_id.is_valid() && !instance->no_raster_shadow && _shadow_has_to_wait(instance)) {
+		_set_no_raster_shadow(instance, true);
+		_instance_shadow_wait_list.add_last(&instance->shadow_wait_item);
+	}
 
 	if (instance->scenario && instance->array_index >= 0) {
 		InstanceData &idata = instance->scenario->instance_data[instance->array_index];
@@ -2083,6 +2105,7 @@ void RendererSceneCull::_update_instance(Instance *p_instance) const {
 		if (p_instance->scenario && p_instance->array_index >= 0) {
 			InstanceData &idata = p_instance->scenario->instance_data[p_instance->array_index];
 			idata.flags |= InstanceData::FLAG_REFLECTION_PROBE_DIRTY;
+			reflection_probe->settle_before_drawing();
 		}
 	} else if (p_instance->base_type == RSE::INSTANCE_DECAL) {
 		InstanceDecalData *decal = static_cast<InstanceDecalData *>(p_instance->base_data);
@@ -2219,6 +2242,7 @@ void RendererSceneCull::_update_instance(Instance *p_instance) const {
 		}
 		p_instance->was_in_scene = true;
 		if ((1 << p_instance->base_type) & RSE::INSTANCE_GEOMETRY_MASK) {
+			_hold_shadow_until_ready(p_instance);
 			p_instance->indexer_id = p_instance->scenario->indexers[Scenario::INDEXER_GEOMETRY].insert(bvh_aabb, p_instance);
 			invalidate_static_shadow_on_bvh_insert<Instance, InstanceData, InstanceGeometryData>(p_instance);
 		} else {
@@ -3680,7 +3704,13 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 							cull_data.cull->lock.lock();
 							if (!reflection_probe->update_list.in_list()) {
 								reflection_probe->render_step = 0;
+								if (!(idata.flags & InstanceData::FLAG_REFLECTION_PROBE_DIRTY)) {
+									reflection_probe->settle_before_drawing();
+								}
 								reflection_probe_render_list.add_last(&reflection_probe->update_list);
+								if (reflection_probes_settle) {
+									RenderingServerDefault::redraw_request();
+								}
 								idata.flags &= ~InstanceData::FLAG_REFLECTION_PROBE_DIRTY;
 							}
 							cull_data.cull->lock.unlock();
@@ -4648,9 +4678,11 @@ bool RendererSceneCull::_render_reflection_probe_step(Instance *p_instance, int 
 	RenderingServerDefault::redraw_request(); //update, so it updates in editor
 
 	if (p_step == 0) {
+		reflection_probe->has_holes = reflection_probe->holes_since_msec != 0 && RSG::light_storage->reflection_probe_instance_has_reflection(reflection_probe->instance);
 		if (!RSG::light_storage->reflection_probe_instance_begin_render(reflection_probe->instance, scenario->reflection_atlas)) {
 			return true;
 		}
+		reflection_probe->has_holes = false;
 	} else if (!RSG::light_storage->reflection_probe_has_atlas_index(reflection_probe->instance)) {
 		return true;
 	}
@@ -4691,6 +4723,7 @@ bool RendererSceneCull::_render_reflection_probe_step(Instance *p_instance, int 
 		camera_data.set_camera(xform, cm, false, false);
 		RENDER_TIMESTAMP("Render ReflectionProbe, Face " + itos(face));
 		_render_scene(&camera_data, render_buffers, environment, RID(), RID(), RSG::light_storage->reflection_probe_get_cull_mask(p_instance->base), p_instance->scenario->self, RID(), shadow_atlas, reflection_probe->instance, face, mesh_lod_threshold, use_shadows);
+		reflection_probe->has_holes = scene_render->take_probe_has_holes() || reflection_probe->has_holes;
 		if (face == 5) {
 			RSG::light_storage->reflection_probe_instance_end_render(reflection_probe->instance, scenario->reflection_atlas);
 		}
@@ -4701,8 +4734,49 @@ bool RendererSceneCull::_render_reflection_probe_step(Instance *p_instance, int 
 	return false;
 }
 
+void RendererSceneCull::_plan_reflection_probe_again(InstanceReflectionProbeData *p_probe) {
+	if (p_probe->has_holes) {
+		const uint64_t now_msec = OS::get_singleton()->get_ticks_msec();
+		if (p_probe->holes_since_msec == 0) {
+			p_probe->holes_since_msec = MAX(now_msec, uint64_t(1));
+		}
+		p_probe->look_again_msec = now_msec + CLAMP((now_msec - p_probe->holes_since_msec) / 4, uint64_t(2000), uint64_t(30000));
+		if (!p_probe->holes_item.in_list()) {
+			reflection_probes_with_holes.add(&p_probe->holes_item);
+		}
+		return;
+	}
+	p_probe->holes_since_msec = 0;
+	if (p_probe->holes_item.in_list()) {
+		reflection_probes_with_holes.remove(&p_probe->holes_item);
+	}
+}
+
+uint32_t RendererSceneCull::_look_again_at_reflection_probes() {
+	uint32_t count = 0;
+	const uint64_t now_msec = scene_render->is_covered_by_loading_screen() ? UINT64_MAX : OS::get_singleton()->get_ticks_msec();
+	SelfList<InstanceReflectionProbeData> *next = nullptr;
+	for (SelfList<InstanceReflectionProbeData> *E = reflection_probes_with_holes.first(); E != nullptr; E = next) {
+		next = E->next();
+		if (now_msec < E->self()->look_again_msec) {
+			continue;
+		}
+		reflection_probes_with_holes.remove(E);
+		E->self()->settle_before_drawing();
+		const Instance *owner = E->self()->owner;
+		if (owner->scenario != nullptr && owner->array_index >= 0) {
+			owner->scenario->instance_data[owner->array_index].flags |= InstanceData::FLAG_REFLECTION_PROBE_DIRTY;
+			count++;
+		}
+	}
+	return count;
+}
+
 void RendererSceneCull::render_probes() {
 	/* REFLECTION PROBES */
+
+	uint32_t probes_in_work = _look_again_at_reflection_probes();
+	reflection_probes_settle = GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/leave_out_unready_in_reflection_probes") || GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/add_objects_when_pipelines_ready");
 
 	SelfList<InstanceReflectionProbeData> *ref_probe = reflection_probe_render_list.first();
 	Vector<SelfList<InstanceReflectionProbeData> *> done_list;
@@ -4725,6 +4799,11 @@ void RendererSceneCull::render_probes() {
 
 			switch (RSG::light_storage->reflection_probe_get_update_mode(base)) {
 				case RSE::REFLECTION_PROBE_UPDATE_ONCE: {
+					if (reflection_probes_settle && ref_probe->self()->render_step == 0 && ref_probe->self()->settle_frames > 0) {
+						ref_probe->self()->settle_frames--;
+						RenderingServerDefault::redraw_request();
+						break;
+					}
 					if (busy) {
 						break;
 					}
@@ -4759,8 +4838,18 @@ void RendererSceneCull::render_probes() {
 		// Now remove from our list
 		for (SelfList<InstanceReflectionProbeData> *rp : done_list) {
 			reflection_probe_render_list.remove(rp);
+			_plan_reflection_probe_again(rp->self());
 		}
 	}
+	if (scene_render->is_covered_by_loading_screen()) {
+		for (const SelfList<InstanceReflectionProbeData> *E = reflection_probes_with_holes.first(); E != nullptr; E = E->next()) {
+			probes_in_work++;
+		}
+	}
+	for (const SelfList<InstanceReflectionProbeData> *E = reflection_probe_render_list.first(); E != nullptr; E = E->next()) {
+		probes_in_work++;
+	}
+	reflection_probes_in_work.set(probes_in_work);
 
 	/* VOXEL GIS */
 
@@ -5313,7 +5402,76 @@ void RendererSceneCull::update_dirty_instances() const {
 	_publish_waiting_bounds();
 }
 
+bool RendererSceneCull::_shadow_has_to_wait(const Instance *p_instance) const {
+	if (!GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/cast_shadows_when_pipelines_ready") || !GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/add_objects_when_pipelines_ready")) {
+		return false;
+	}
+	if (!((1 << p_instance->base_type) & RSE::INSTANCE_GEOMETRY_MASK) || p_instance->base_type == RSE::INSTANCE_PARTICLES || p_instance->base_data == nullptr || p_instance->cast_shadows == RSE::SHADOW_CASTING_SETTING_OFF) {
+		return false;
+	}
+	return !static_cast<const InstanceGeometryData *>(p_instance->base_data)->geometry_instance->are_pipelines_ready();
+}
+
+void RendererSceneCull::_hold_shadow_until_ready(Instance *p_instance) const {
+	if (p_instance->no_raster_shadow || !_shadow_has_to_wait(p_instance)) {
+		return;
+	}
+	p_instance->no_raster_shadow = true;
+	_instance_shadow_wait_list.add_last(&p_instance->shadow_wait_item);
+}
+
+void RendererSceneCull::_cast_shadows_of_ready_instances() const {
+	constexpr uint64_t LEAST_CHECK_BUDGET_USEC = 200;
+	constexpr uint64_t CONTINUE_AFTER_USEC = 10000;
+	constexpr uint64_t CHECK_AGAIN_AFTER_USEC = 100000;
+	constexpr uint64_t REDRAW_ALL_CAPTURES_AFTER_USEC = 1000000;
+	if (_instance_shadow_wait_list.first() == nullptr && _scenarios_with_released_shadows.is_empty()) {
+		return;
+	}
+	const uint64_t start_usec = OS::get_singleton()->get_ticks_usec();
+	if (start_usec < _next_shadow_wait_check_usec) {
+		return;
+	}
+	scene_render->begin_pipelines_ready_checks();
+	const uint64_t budget_usec = MAX(LEAST_CHECK_BUDGET_USEC, (uint64_t)_least_new_instances_budget_usec);
+	const SelfList<Instance> *first_waiting = nullptr;
+	SelfList<Instance> *E = _instance_shadow_wait_list.first();
+	const SelfList<Instance> *first = E;
+	for (; E != nullptr && E != first_waiting && (E == first || OS::get_singleton()->get_ticks_usec() - start_usec < budget_usec); E = _instance_shadow_wait_list.first()) {
+		Instance *instance = E->self();
+		_instance_shadow_wait_list.remove(E);
+		if (_shadow_has_to_wait(instance)) {
+			_instance_shadow_wait_list.add_last(E);
+			if (first_waiting == nullptr) {
+				first_waiting = E;
+			}
+			continue;
+		}
+		_set_no_raster_shadow(instance, false);
+		if (instance->indexer_id.is_valid()) {
+			_update_captures_around(instance, true);
+			_scenarios_with_released_shadows.insert(instance->scenario->self);
+			_last_shadow_release_usec = start_usec;
+		}
+	}
+	if (_instance_shadow_wait_list.first() == nullptr || start_usec - _last_shadow_release_usec >= REDRAW_ALL_CAPTURES_AFTER_USEC) {
+		const real_t reach = 1e18f;
+		const AABB everywhere(Vector3(-reach, -reach, -reach), Vector3(2, 2, 2) * reach);
+		for (const RID &rid : _scenarios_with_released_shadows) {
+			Scenario *scenario = scenario_owner.get_or_null(rid);
+			if (scenario != nullptr) {
+				_update_captures_in(scenario, everywhere, true);
+			}
+		}
+		_scenarios_with_released_shadows.clear();
+	}
+	_next_shadow_wait_check_usec = start_usec + (E == nullptr || E == first_waiting ? CHECK_AGAIN_AFTER_USEC : CONTINUE_AFTER_USEC);
+}
+
 void RendererSceneCull::set_new_instances_budget(int p_usec) {
+	if (p_usec <= 0 && scene_render->is_covered_by_loading_screen()) {
+		_loading_screen_end_msec = OS::get_singleton()->get_ticks_msec();
+	}
 	_least_new_instances_budget_usec = MAX(0, p_usec);
 	scene_render->set_covered_by_loading_screen(p_usec > 0);
 }
@@ -5351,14 +5509,23 @@ int RendererSceneCull::count_instances_waiting_for_pipelines(const AABB &p_box) 
 	return count + int(scene_render->leaves_out_surfaces(RSG::rasterizer->get_frame_number()));
 }
 
-void RendererSceneCull::_update_captures_around(const Instance *p_instance) const {
+void RendererSceneCull::_update_captures_around(const Instance *p_instance, bool p_only_shadow_changed) const {
+	_update_captures_in(p_instance->scenario, p_instance->transformed_aabb, p_only_shadow_changed);
+}
+
+void RendererSceneCull::_update_captures_in(Scenario *p_scenario, const AABB &p_box, bool p_only_shadow_changed) const {
 	struct MarkCapture {
 		const RendererSceneCull *cull;
+		bool only_shadow_changed;
 		_FORCE_INLINE_ bool operator()(void *p_data) {
 			Instance *volume = (Instance *)p_data;
 			if (volume->base_type == RSE::INSTANCE_REFLECTION_PROBE) {
+				if (only_shadow_changed && !RSG::light_storage->reflection_probe_renders_shadows(volume->base)) {
+					return false;
+				}
 				volume->scenario->instance_data[volume->array_index].flags |= InstanceData::FLAG_REFLECTION_PROBE_DIRTY;
-			} else if (volume->base_type == RSE::INSTANCE_PARTICLES_COLLISION && RSG::particles_storage->particles_collision_is_heightfield(volume->base)) {
+				static_cast<InstanceReflectionProbeData *>(volume->base_data)->settle_before_drawing();
+			} else if (!only_shadow_changed && volume->base_type == RSE::INSTANCE_PARTICLES_COLLISION && RSG::particles_storage->particles_collision_is_heightfield(volume->base)) {
 				cull->heightfield_particle_colliders_update_list.insert(volume);
 			}
 			return false;
@@ -5366,7 +5533,8 @@ void RendererSceneCull::_update_captures_around(const Instance *p_instance) cons
 	};
 	MarkCapture mark;
 	mark.cull = this;
-	p_instance->scenario->indexers[Scenario::INDEXER_VOLUMES].aabb_query(p_instance->transformed_aabb, mark);
+	mark.only_shadow_changed = p_only_shadow_changed;
+	p_scenario->indexers[Scenario::INDEXER_VOLUMES].aabb_query(p_box, mark);
 }
 
 bool RendererSceneCull::_add_ready_instances() const {
@@ -5398,7 +5566,7 @@ bool RendererSceneCull::_add_ready_instances() const {
 				continue;
 			}
 		}
-		if (!geom->geometry_instance->are_pipelines_ready() && now_msec - inst->pipeline_wait_start_msec < 30000u) {
+		if (!geom->geometry_instance->are_pipelines_ready() && (scene_render->is_covered_by_loading_screen() || now_msec < MAX(inst->pipeline_wait_start_msec, _loading_screen_end_msec) + 30000u)) {
 			continue;
 		}
 		_instance_pipeline_wait_list.remove(E);
@@ -5426,6 +5594,10 @@ void RendererSceneCull::update() {
 	}
 	scene_render->update();
 	update_dirty_instances();
+	_cast_shadows_of_ready_instances();
+	if (_instance_shadow_wait_list.first() != nullptr || reflection_probes_with_holes.first() != nullptr) {
+		RenderingServerDefault::redraw_request();
+	}
 	render_particle_colliders();
 }
 

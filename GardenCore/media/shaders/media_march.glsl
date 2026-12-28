@@ -645,6 +645,31 @@ float media_density(uint p_index, vec3 p_box) {
 	return media_sample_slot(p_index, p_box, slot, local).x;
 }
 
+vec4 media_density_of_four(float p_voxel, uvec4 p_bricks, vec3 p_boxes[4]) {
+	vec3 limit = vec3(p_bricks.xyz * MEDIA_BRICK_CELLS);
+	vec3 local[4];
+	uint slot[4];
+	bool inside[4];
+	for (int i = 0; i < 4; i++) {
+		vec3 g = p_boxes[i] / p_voxel;
+		inside[i] = all(greaterThanEqual(g, vec3(0.0))) && all(lessThan(g, limit));
+		g = clamp(g, vec3(0.0), limit);
+		uvec3 brick = min(uvec3(g) / MEDIA_BRICK_CELLS, p_bricks.xyz - 1u);
+		local[i] = g - vec3(brick * MEDIA_BRICK_CELLS);
+		slot[i] = pages.data[p_bricks.w + media_linear(brick, p_bricks.xyz)];
+	}
+	uint occupied[4];
+	vec4 density;
+	for (int i = 0; i < 4; i++) {
+		inside[i] = inside[i] && slot[i] != MEDIA_EMPTY_SLOT;
+		slot[i] = inside[i] ? slot[i] : 0u;
+		occupied[i] = occupancy.data[slot[i]].x;
+		vec3 texel = vec3(media_slot_coord(slot[i], params.atlas_bricks.xyz) * MEDIA_BRICK_SAMPLES) + local[i] + 0.5;
+		density[i] = textureLod(sampler3D(atlas_texture, linear_sampler), texel * params.atlas_inv_size.xyz, 0.0).r;
+	}
+	return mix(vec4(0.0), density, bvec4(inside[0] && occupied[0] != 0u, inside[1] && occupied[1] != 0u, inside[2] && occupied[2] != 0u, inside[3] && occupied[3] != 0u));
+}
+
 vec3 media_blackbody(float p_kk) {
 	float x = clamp(p_kk * (1.0 / MEDIA_BLACKBODY_MAX_KK), 0.0, 1.0) * float(MEDIA_BLACKBODY_SAMPLES - 1u);
 	uint i = min(uint(x), MEDIA_BLACKBODY_SAMPLES - 2u);
@@ -665,7 +690,17 @@ vec4 media_ambient_at(uint p_visible, vec3 p_box, vec3 p_size) {
 	return sum;
 }
 
+#ifdef MEDIA_MS_INIT
+#define MEDIA_NEAR_WORDS 72u
+#define media_optical_depth_of(m_from, m_to, m_k) media_optical_depth_near(m_from, m_to, m_k)
+shared uint media_tau_near[MEDIA_NEAR_WORDS + 8u];
+
+vec3 media_optical_depth_near(vec3 p_from, vec3 p_to, uint p_k) {
+#else
+#define media_optical_depth_of(m_from, m_to, m_k) media_optical_depth(m_from, m_to)
+
 vec3 media_optical_depth(vec3 p_from, vec3 p_to) {
+#endif
 	vec3 tau = vec3(0.0);
 	vec3 dir = p_to - p_from;
 	float len = length(dir);
@@ -673,8 +708,17 @@ vec3 media_optical_depth(vec3 p_from, vec3 p_to) {
 		return tau;
 	}
 	dir /= len;
+#ifdef MEDIA_MS_INIT
+	for (uint w = 0u; w < 8u; w++) {
+		uint bits = media_tau_near[p_k * 8u + w];
+		while (bits != 0u) {
+			uint v = w * 32u + uint(findLSB(bits));
+			bits &= bits - 1u;
+#else
 	uint count = params.atlas_bricks.w;
-	for (uint v = 0u; v < count; v++) {
+	{
+		for (uint v = 0u; v < count; v++) {
+#endif
 		vec4 bound = view_instances.data[v].bound;
 		vec3 to_centre = bound.xyz - p_from;
 		vec3 off = to_centre - dir * clamp(dot(to_centre, dir), 0.0, len);
@@ -699,13 +743,32 @@ vec3 media_optical_depth(vec3 p_from, vec3 p_to) {
 		uint n = clamp(uint(ceil((t1 - t0) / (voxel * 2.0))), 1u, max(uint(params.shadow_steps), 1u));
 		float ds = (t1 - t0) / float(n);
 		float sum = 0.0;
+#ifdef MEDIA_MS_INIT
+		uvec4 bricks = instances.data[index].bricks;
+		for (uint k = 0u; k < n; k += 4u) {
+			vec4 at = t0 + (vec4(float(k)) + vec4(0.5, 1.5, 2.5, 3.5)) * ds;
+			vec4 rho = media_density_of_four(voxel, bricks, vec3[](o + d * at.x, o + d * at.y, o + d * at.z, o + d * at.w));
+			rho = mix(vec4(0.0), rho, lessThan(uvec4(k) + uvec4(0u, 1u, 2u, 3u), uvec4(n)));
+			sum = sum + rho.x + rho.y + rho.z + rho.w;
+		}
+#else
 		for (uint k = 0u; k < n; k++) {
 			sum += media_density(index, o + d * (t0 + (float(k) + 0.5) * ds));
 		}
+#endif
 		tau += (instances.data[index].medium.sigma_s.rgb + instances.data[index].medium.sigma_a.rgb) * (sum * ds);
+		}
 	}
 	return tau;
 }
+
+#ifdef MEDIA_MS_INIT
+#define MEDIA_NEAR_ALL 9u
+
+vec3 media_optical_depth(vec3 p_from, vec3 p_to) {
+	return media_optical_depth_near(p_from, p_to, MEDIA_NEAR_ALL);
+}
+#endif
 
 uint media_octaves(bool p_grid_lit) {
 	return p_grid_lit && params.ms_grid != 0u ? 1u : max(uint(params.multi_scatter.x), 1u);
@@ -1024,32 +1087,38 @@ vec3 media_sun_shadow(uint i, vec3 p) {
 	vec3 shadow = vec3(1.0);
 	if (directional_lights.data[i].shadow_opacity > 0.001) {
 		float depth_z = directional_zone_depth(directional_lights.data[i].fade_by_distance, p);
-		vec4 v = vec4(p, 1.0);
-		vec4 coord;
-		float z_range;
-		if (depth_z < directional_lights.data[i].shadow_split_offsets.x || directional_lights.data[i].shadow_split_offsets.y <= 0.0) {
-			coord = directional_lights.data[i].shadow_matrix1 * v;
-			z_range = directional_lights.data[i].shadow_z_range.x;
-		} else if (depth_z < directional_lights.data[i].shadow_split_offsets.y || directional_lights.data[i].shadow_split_offsets.z <= 0.0) {
-			coord = directional_lights.data[i].shadow_matrix2 * v;
-			z_range = directional_lights.data[i].shadow_z_range.y;
-		} else if (depth_z < directional_lights.data[i].shadow_split_offsets.z || directional_lights.data[i].shadow_split_offsets.w <= 0.0) {
-			coord = directional_lights.data[i].shadow_matrix3 * v;
-			z_range = directional_lights.data[i].shadow_z_range.z;
-		} else {
-			coord = directional_lights.data[i].shadow_matrix4 * v;
-			z_range = directional_lights.data[i].shadow_z_range.w;
+		float fade = smoothstep(-directional_lights.data[i].fade_from, -directional_lights.data[i].fade_to, depth_z);
+		if (fade < 1.0) {
+			vec4 v = vec4(p, 1.0);
+			vec4 coord;
+			float z_range;
+			if (depth_z < directional_lights.data[i].shadow_split_offsets.x || directional_lights.data[i].shadow_split_offsets.y <= 0.0) {
+				coord = directional_lights.data[i].shadow_matrix1 * v;
+				z_range = directional_lights.data[i].shadow_z_range.x;
+			} else if (depth_z < directional_lights.data[i].shadow_split_offsets.y || directional_lights.data[i].shadow_split_offsets.z <= 0.0) {
+				coord = directional_lights.data[i].shadow_matrix2 * v;
+				z_range = directional_lights.data[i].shadow_z_range.y;
+			} else if (depth_z < directional_lights.data[i].shadow_split_offsets.z || directional_lights.data[i].shadow_split_offsets.w <= 0.0) {
+				coord = directional_lights.data[i].shadow_matrix3 * v;
+				z_range = directional_lights.data[i].shadow_z_range.z;
+			} else {
+				coord = directional_lights.data[i].shadow_matrix4 * v;
+				z_range = directional_lights.data[i].shadow_z_range.w;
+			}
+			coord /= coord.w;
+			float depth = textureLod(sampler2D(directional_shadow_atlas, linear_sampler), coord.xy, 0.0).r;
+			float lit = exp(min(0.0, coord.z - depth) * z_range * MEDIA_SUN_SHADOW_FADE);
+			lit = mix(lit, 1.0, fade);
+			shadow = vec3(mix(1.0 - directional_lights.data[i].shadow_opacity, 1.0, lit));
 		}
-		coord /= coord.w;
-		float depth = textureLod(sampler2D(directional_shadow_atlas, linear_sampler), coord.xy, 0.0).r;
-		float lit = exp(min(0.0, coord.z - depth) * z_range * MEDIA_SUN_SHADOW_FADE);
-		lit = mix(lit, 1.0, smoothstep(-directional_lights.data[i].fade_from, -directional_lights.data[i].fade_to, depth_z));
-		shadow = vec3(mix(1.0 - directional_lights.data[i].shadow_opacity, 1.0, lit));
 	}
-	if (directional_lights.data[i].cloud_shadow_strength > 0.0) {
-		vec2 cloud_uv = vec2(dot(directional_lights.data[i].cloud_shadow_u.xyz, p), dot(directional_lights.data[i].cloud_shadow_v.xyz, p)) + vec2(directional_lights.data[i].cloud_shadow_u.w, directional_lights.data[i].cloud_shadow_v.w);
-		float cloud = pow(textureLod(sampler2D(cloud_shadow_textures[i], cloud_shadow_sampler), cloud_uv, 0.0).r, directional_lights.data[i].cloud_shadow_exponent);
-		shadow *= mix(1.0, cloud, directional_lights.data[i].cloud_shadow_strength * clamp(-dot(directional_lights.data[i].cloud_shadow_plane, vec4(p, 1.0)), 0.0, 1.0));
+	if (directional_lights.data[i].cloud_shadow_strength > 0.0 && max3(shadow) > 0.0) {
+		float below = clamp(-dot(directional_lights.data[i].cloud_shadow_plane, vec4(p, 1.0)), 0.0, 1.0);
+		if (below > 0.0) {
+			vec2 cloud_uv = vec2(dot(directional_lights.data[i].cloud_shadow_u.xyz, p), dot(directional_lights.data[i].cloud_shadow_v.xyz, p)) + vec2(directional_lights.data[i].cloud_shadow_u.w, directional_lights.data[i].cloud_shadow_v.w);
+			float cloud = pow(textureLod(sampler2D(cloud_shadow_textures[i], cloud_shadow_sampler), cloud_uv, 0.0).r, directional_lights.data[i].cloud_shadow_exponent);
+			shadow *= mix(1.0, cloud, directional_lights.data[i].cloud_shadow_strength * below);
+		}
 	}
 	return shadow;
 }
@@ -1082,6 +1151,9 @@ vec3 media_sun(vec3 p, vec3 ray_dir, MediumPoint mp, MediaTauCell p_tau, inout f
 
 vec4 media_fog(vec3 p_view, vec2 p_uv, float p_aerial_vis) {
 	vec4 fog = vec4(0.0, 0.0, 0.0, 1.0);
+	if ((params.flags & (MEDIA_FLAG_FOG | MEDIA_FLAG_AERIAL | MEDIA_FLAG_VOLUMETRIC_FOG)) == 0u) {
+		return fog;
+	}
 	float dist = length(p_view);
 	if ((params.flags & MEDIA_FLAG_FOG) != 0u) {
 		float amount;
@@ -1149,14 +1221,14 @@ void media_tau_store(vec3 p, uint p_v, uint p_at, float p_reach) {
 			vec3 lamp = spot ? spot_lights.data[li].position : omni_lights.data[li].position;
 			float inv_radius = spot ? spot_lights.data[li].inv_radius : omni_lights.data[li].inv_radius;
 			if (max(distance(lamp, p) - p_reach, 0.0) * inv_radius < 1.0) {
-				tau = media_optical_depth(p, lamp);
+				tau = media_optical_depth_of(p, lamp, k);
 			}
 		}
 		media_tau_put(p_at + k, tau);
 	}
 	vec3 sun = vec3(0.0);
 	if (params.directional_light_count > 0u && directional_lights.data[0].energy > 0.0) {
-		sun = media_optical_depth(p, p + directional_lights.data[0].direction * MEDIA_SUN_REACH);
+		sun = media_optical_depth_of(p, p + directional_lights.data[0].direction * MEDIA_SUN_REACH, MEDIA_TAU_SUN);
 	}
 	media_tau_put(p_at + MEDIA_TAU_SUN, sun);
 }
@@ -1253,14 +1325,80 @@ bool media_ms_lit(uint p_v) {
 	return lit;
 }
 
+#ifdef MEDIA_MS_INIT
+void media_tau_gather(uint p_v, MediaMsGrid p_g, uint p_t) {
+	uint size = gl_WorkGroupSize.x;
+	for (uint i = p_t; i < MEDIA_NEAR_WORDS + 8u; i += size) {
+		media_tau_near[i] = 0u;
+	}
+	memoryBarrierShared();
+	barrier();
+	uint n = p_g.n;
+	uint c0 = min(gl_WorkGroupID.y * size, p_g.count - 1u);
+	uvec3 lo = media_unlinear(c0, uvec3(n));
+	uvec3 hi = media_unlinear(min(c0 + size, p_g.count) - 1u, uvec3(n));
+	if (lo.z != hi.z) {
+		lo.xy = uvec2(0u);
+		hi.xy = uvec2(n - 1u);
+	} else if (lo.y != hi.y) {
+		lo.x = 0u;
+		hi.x = n - 1u;
+	}
+	vec3 centre = p_g.to_view * ((vec3(lo + hi) + 1.0) * 0.5 * p_g.h - p_g.box_origin);
+	vec3 a = p_g.to_view[0] * (float(hi.x - lo.x) * 0.5 * p_g.h.x);
+	vec3 b = p_g.to_view[1] * (float(hi.y - lo.y) * 0.5 * p_g.h.y);
+	vec3 c = p_g.to_view[2] * (float(hi.z - lo.z) * 0.5 * p_g.h.z);
+	float spread = max(max(length(a + b + c), length(a + b - c)), max(length(a - b + c), length(b + c - a)));
+	uint count = params.atlas_bricks.w;
+	for (uint i = p_t; i < count * (MEDIA_NEAR_ALL + 1u); i += size) {
+		uint v = i / (MEDIA_NEAR_ALL + 1u);
+		uint k = i % (MEDIA_NEAR_ALL + 1u);
+		if (k < MEDIA_NEAR_ALL) {
+			vec3 to = vec3(0.0);
+			if (k == MEDIA_TAU_SUN) {
+				if (params.directional_light_count == 0u) {
+					continue;
+				}
+				to = directional_lights.data[0].direction * MEDIA_SUN_REACH;
+			} else {
+				uint key = lamp_picks.data[p_v * MEDIA_LAMP_STRIDE + k];
+				if (key == MEDIA_LAMP_NONE) {
+					continue;
+				}
+				uint li = key & ~MEDIA_LAMP_SPOT;
+				to = ((key & MEDIA_LAMP_SPOT) != 0u ? spot_lights.data[li].position : omni_lights.data[li].position) - centre;
+			}
+			float len = length(to);
+			vec3 dir = to / max(len, 1.0e-5);
+			vec4 bound = view_instances.data[v].bound;
+			vec3 to_centre = bound.xyz - centre;
+			vec3 off = to_centre - dir * clamp(dot(to_centre, dir), 0.0, len);
+			if (length(off) > bound.w * 1.001 + spread * 1.001 + 0.02) {
+				continue;
+			}
+		}
+		atomicOr(media_tau_near[k * 8u + (v >> 5u)], 1u << (v & 31u));
+	}
+	memoryBarrierShared();
+	barrier();
+}
+#endif
+
 void media_ms_cell(uint p_v, MediaMsGrid p_g, MediumParams p_m, uint p_c) {
 	vec3 centre = (vec3(media_unlinear(p_c, uvec3(p_g.n))) + 0.5) * p_g.h;
 	vec3 at_view = p_g.to_view * (centre - p_g.box_origin);
 	uint at = (p_g.base + p_c) * MEDIA_TAU_SLOTS;
 	media_tau_store(at_view, p_v, at, p_g.reach);
 	float rho = 0.0;
-	for (uint sub = 0u; sub < 8u; sub++) {
-		rho += media_density(p_g.index, centre + (vec3(media_sub_coord(sub)) - 0.5) * 0.5 * p_g.h);
+	float voxel = instances.data[p_g.index].origin_voxel.w;
+	uvec4 bricks = instances.data[p_g.index].bricks;
+	for (uint sub = 0u; sub < 8u; sub += 4u) {
+		vec3 corners[4];
+		for (uint i = 0u; i < 4u; i++) {
+			corners[i] = centre + (vec3(media_sub_coord(sub + i)) - 0.5) * 0.5 * p_g.h;
+		}
+		vec4 part = media_density_of_four(voxel, bricks, corners);
+		rho = rho + part.x + part.y + part.z + part.w;
 	}
 	rho *= 0.125;
 	vec3 s = p_m.sigma_s.rgb * rho;
@@ -1280,6 +1418,7 @@ void media_ms_cell(uint p_v, MediaMsGrid p_g, MediumParams p_m, uint p_c) {
 
 #ifdef MEDIA_MS_SOLVE
 shared vec4 media_ms_shared[MEDIA_MS_SHARED_CELLS];
+shared uint media_ms_any;
 #endif
 
 vec4 media_ms_get(MediaMsGrid p_g, bool p_shared, uint p_c) {
@@ -1309,10 +1448,104 @@ void media_ms_sync() {
 	barrier();
 }
 
+bool media_ms_medium(MediaMsGrid p_g, uint p_c) {
+	return ms_grid.data[p_g.source + p_c].w >= 0.0;
+}
+
+#ifdef MEDIA_MS_SOLVE
+#define MEDIA_MS_OWN ((MEDIA_MS_SHARED_CELLS + 2 * MEDIA_GRID_THREADS - 1) / (2 * MEDIA_GRID_THREADS))
+
+uint media_ms_coloured(uint p_j, uint p_n, uint p_colour) {
+	uint c = 2u * p_j;
+	uint row = c / p_n;
+	return c + ((p_n & 1u) != 0u ? p_colour : (row % p_n + row / p_n + p_colour) & 1u);
+}
+
+void media_ms_sweep(MediaMsGrid p_g, uint p_t, uint p_iterations, vec3 p_inv_h2) {
+	uint own_cell[2 * MEDIA_MS_OWN];
+	vec4 own_source[2 * MEDIA_MS_OWN];
+	vec3 own_below[2 * MEDIA_MS_OWN];
+	vec3 own_above[2 * MEDIA_MS_OWN];
+	uvec3 hop = uvec3(1u, p_g.n, p_g.n * p_g.n);
+	bool lit = false;
+	for (int i = 0; i < 2 * MEDIA_MS_OWN; i++) {
+		own_cell[i] = 0xFFFFFFFFu;
+		own_source[i] = vec4(0.0);
+		own_below[i] = vec3(0.0);
+		own_above[i] = vec3(0.0);
+		uint c = media_ms_coloured(p_t + uint(i % MEDIA_MS_OWN) * gl_WorkGroupSize.x, p_g.n, uint(i / MEDIA_MS_OWN));
+		if (c >= p_g.count) {
+			continue;
+		}
+		float here = media_ms_shared[c].w;
+		if (here <= 0.0) {
+			continue;
+		}
+		vec4 src = ms_grid.data[p_g.source + c];
+		uvec3 cell = media_unlinear(c, uvec3(p_g.n));
+		float diag = src.w;
+		for (int axis = 0; axis < 3; axis++) {
+			float open_side = here / (p_g.h[axis] * (0.5 * p_g.h[axis] + MEDIA_MS_EXTRAPOLATION * here));
+			bool has_below = cell[axis] > 0u;
+			bool has_above = cell[axis] + 1u < p_g.n;
+			float below = media_ms_shared[has_below ? c - hop[axis] : c].w;
+			float above = media_ms_shared[has_above ? c + hop[axis] : c].w;
+			float k_below = has_below && below > 0.0 ? 2.0 * here * below / (here + below) * p_inv_h2[axis] : 0.0;
+			float k_above = has_above && above > 0.0 ? 2.0 * here * above / (here + above) * p_inv_h2[axis] : 0.0;
+			diag += has_below && below > 0.0 ? k_below : open_side;
+			diag += has_above && above > 0.0 ? k_above : open_side;
+			own_below[i][axis] = k_below;
+			own_above[i][axis] = k_above;
+		}
+		own_cell[i] = c;
+		own_source[i] = vec4(src.rgb, 1.0 / max(diag, 1.0e-12));
+		lit = lit || any(greaterThan(src.rgb, vec3(0.0)));
+	}
+	if (lit) {
+		atomicOr(media_ms_any, 1u);
+	}
+	memoryBarrierShared();
+	barrier();
+	if (media_ms_any == 0u) {
+		return;
+	}
+
+	for (uint it = 0u; it < p_iterations; it++) {
+		for (int colour = 0; colour < 2; colour++) {
+			for (int s = 0; s < MEDIA_MS_OWN; s++) {
+				int at = colour * MEDIA_MS_OWN + s;
+				uint c = own_cell[at];
+				if (c == 0xFFFFFFFFu) {
+					continue;
+				}
+				vec4 src = own_source[at];
+				vec3 below = own_below[at];
+				vec3 above = own_above[at];
+				uvec3 lo = c - mix(uvec3(0u), hop, greaterThan(below, vec3(0.0)));
+				uvec3 hi = c + mix(uvec3(0u), hop, greaterThan(above, vec3(0.0)));
+				vec3 sum = src.rgb;
+				sum += below.x * media_ms_shared[lo.x].rgb;
+				sum += above.x * media_ms_shared[hi.x].rgb;
+				sum += below.y * media_ms_shared[lo.y].rgb;
+				sum += above.y * media_ms_shared[hi.y].rgb;
+				sum += below.z * media_ms_shared[lo.z].rgb;
+				sum += above.z * media_ms_shared[hi.z].rgb;
+				media_ms_shared[c].rgb = max(mix(media_ms_shared[c].rgb, sum * src.w, MEDIA_MS_SOR), vec3(0.0));
+			}
+			memoryBarrierShared();
+			barrier();
+		}
+	}
+}
+#endif
+
 void media_ms_solve(MediaMsGrid p_g, uint p_t) {
 	uint stride = gl_WorkGroupSize.x;
 #ifdef MEDIA_MS_SOLVE
 	bool in_shared = p_g.count <= MEDIA_MS_SHARED_CELLS;
+	if (p_t == 0u) {
+		media_ms_any = 0u;
+	}
 	if (in_shared) {
 		for (uint c = p_t; c < p_g.count; c += stride) {
 			media_ms_shared[c] = ms_grid.data[p_g.base + c];
@@ -1325,6 +1558,12 @@ void media_ms_solve(MediaMsGrid p_g, uint p_t) {
 
 	uint iterations = (params.ms_grid >> 8u) & 0xFFu;
 	vec3 inv_h2 = 1.0 / (p_g.h * p_g.h);
+#ifdef MEDIA_MS_SOLVE
+	if (in_shared) {
+		media_ms_sweep(p_g, p_t, iterations, inv_h2);
+		iterations = 0u;
+	}
+#endif
 	for (uint it = 0u; it < iterations; it++) {
 		for (uint colour = 0u; colour < 2u; colour++) {
 			for (uint c = p_t; c < p_g.count; c += stride) {
@@ -1359,7 +1598,7 @@ void media_ms_solve(MediaMsGrid p_g, uint p_t) {
 	}
 
 	for (uint c = p_t; c < p_g.count; c += stride) {
-		if (ms_grid.data[p_g.source + c].w >= 0.0) {
+		if (media_ms_medium(p_g, c)) {
 			continue;
 		}
 		uvec3 cell = media_unlinear(c, uvec3(p_g.n));
@@ -1373,7 +1612,7 @@ void media_ms_solve(MediaMsGrid p_g, uint p_t) {
 				continue;
 			}
 			uint j = media_linear(uvec3(nb), uvec3(p_g.n));
-			if (ms_grid.data[p_g.source + j].w < 0.0) {
+			if (!media_ms_medium(p_g, j)) {
 				continue;
 			}
 			vec4 o = media_ms_get(p_g, in_shared, j);
@@ -1381,7 +1620,8 @@ void media_ms_solve(MediaMsGrid p_g, uint p_t) {
 			sides += 1.0;
 		}
 		if (sides > 0.0) {
-			media_ms_set(p_g, in_shared, c, ghost / sides);
+			ghost /= sides;
+			media_ms_set(p_g, in_shared, c, vec4(ghost.rgb, in_shared ? -ghost.w : ghost.w));
 		}
 	}
 
@@ -1389,7 +1629,7 @@ void media_ms_solve(MediaMsGrid p_g, uint p_t) {
 	if (in_shared) {
 		media_ms_sync();
 		for (uint c = p_t; c < p_g.count; c += stride) {
-			ms_grid.data[p_g.base + c] = media_ms_shared[c];
+			ms_grid.data[p_g.base + c] = vec4(media_ms_shared[c].rgb, abs(media_ms_shared[c].w));
 		}
 	}
 #endif
@@ -1410,6 +1650,9 @@ void main() {
 	bool lit = media_ms_lit(v);
 #if defined(MEDIA_MS_INIT)
 	uint c = gl_WorkGroupID.y * gl_WorkGroupSize.x + t;
+	if (lit) {
+		media_tau_gather(v, g, t);
+	}
 	if (c >= g.count) {
 		return;
 	}

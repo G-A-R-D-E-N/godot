@@ -660,12 +660,15 @@ void SSEffects::build_lighting_source_mipmaps(Ref<RenderSceneBuffersRD> p_render
 			continue;
 		}
 		uint32_t mipmaps = p_render_buffers->get_texture_format(context, RB_SOURCE).mipmaps;
+		if (mipmaps < 2) {
+			continue;
+		}
 		for (uint32_t v = 0; v < p_render_buffers->get_view_count(); v++) {
+			LocalVector<RID> levels;
 			for (uint32_t m = 1; m < mipmaps; m++) {
-				RID source = p_render_buffers->get_texture_slice(context, RB_SOURCE, v, m - 1);
-				RID dest = p_render_buffers->get_texture_slice(context, RB_SOURCE, v, m);
-				p_copy_effects.make_mipmap(source, dest, RD::get_singleton()->texture_size(dest));
+				levels.push_back(p_render_buffers->get_texture_slice(context, RB_SOURCE, v, m));
 			}
+			p_copy_effects.copy_with_mipmaps(p_render_buffers->get_texture_slice(context, RB_SOURCE, v, 0), levels, RD::get_singleton()->texture_size(levels[0]), false);
 		}
 	}
 }
@@ -1168,8 +1171,9 @@ void SSEffects::screen_space_indirect_lighting(Ref<RenderSceneBuffersRD> p_rende
 			u_depth_texture_view.append_id(depth_texture_view);
 
 			RD::Uniform u_normal_buffer;
-			u_normal_buffer.uniform_type = RD::UNIFORM_TYPE_IMAGE;
+			u_normal_buffer.uniform_type = RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE;
 			u_normal_buffer.binding = 1;
+			u_normal_buffer.append_id(default_sampler);
 			u_normal_buffer.append_id(p_normal_buffer);
 
 			RD::Uniform u_gather_constants_buffer;
@@ -1375,26 +1379,21 @@ void SSEffects::screen_space_indirect_lighting(Ref<RenderSceneBuffersRD> p_rende
 
 	RD::get_singleton()->compute_list_end();
 
-	int zero[1] = { 0 };
-	RD::get_singleton()->buffer_update(ssil.importance_map_load_counter, 0, sizeof(uint32_t), &zero);
+	if (ssil_quality == RSE::ENV_SSIL_QUALITY_ULTRA) {
+		int zero[1] = { 0 };
+		RD::get_singleton()->buffer_update(ssil.importance_map_load_counter, 0, sizeof(uint32_t), &zero);
+	}
 }
 
 void SSEffects::ssil_store_previous_depth(Ref<RenderSceneBuffersRD> p_render_buffers) {
 	if (!p_render_buffers->has_texture(RB_SCOPE_SSDS, RB_LINEAR_DEPTH)) {
 		return;
 	}
-	const RD::TextureFormat format = p_render_buffers->get_texture_format(RB_SCOPE_SSDS, RB_LINEAR_DEPTH);
 	if (!p_render_buffers->has_texture(RB_SCOPE_SSDS, RB_LINEAR_DEPTH_PREVIOUS)) {
-		p_render_buffers->create_texture(RB_SCOPE_SSDS, RB_LINEAR_DEPTH_PREVIOUS, format.format, RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_CAN_COPY_TO_BIT, RD::TEXTURE_SAMPLES_1, Size2i(format.width, format.height), format.array_layers, format.mipmaps);
+		const RD::TextureFormat format = p_render_buffers->get_texture_format(RB_SCOPE_SSDS, RB_LINEAR_DEPTH);
+		p_render_buffers->create_texture(RB_SCOPE_SSDS, RB_LINEAR_DEPTH_PREVIOUS, format.format, format.usage_bits, format.samples, Size2i(format.width, format.height), format.array_layers, format.mipmaps);
 	}
-	RID source = p_render_buffers->get_texture(RB_SCOPE_SSDS, RB_LINEAR_DEPTH);
-	RID destination = p_render_buffers->get_texture(RB_SCOPE_SSDS, RB_LINEAR_DEPTH_PREVIOUS);
-	for (uint32_t m = 0; m < format.mipmaps; m++) {
-		Vector3 size(MAX(1u, format.width >> m), MAX(1u, format.height >> m), 1);
-		for (uint32_t layer = 0; layer < format.array_layers; layer++) {
-			RD::get_singleton()->texture_copy(source, destination, Vector3(), Vector3(), size, m, m, layer, layer);
-		}
-	}
+	ERR_FAIL_COND(!p_render_buffers->swap_textures(RB_SCOPE_SSDS, RB_LINEAR_DEPTH, RB_SCOPE_SSDS, RB_LINEAR_DEPTH_PREVIOUS));
 }
 
 /* SSAO */
@@ -1870,7 +1869,7 @@ void SSEffects::generate_gtao(Ref<RenderSceneBuffersRD> p_render_buffers, GTAORe
 	push_constant.ndc_to_view_mul_x_pixel_size[0] = push_constant.ndc_to_view_mul[0] * push_constant.viewport_pixel_size[0];
 	push_constant.ndc_to_view_mul_x_pixel_size[1] = push_constant.ndc_to_view_mul[1] * push_constant.viewport_pixel_size[1];
 
-	push_constant.effect_radius = p_settings.radius;
+	push_constant.effect_radius = MAX(p_settings.radius, 1e-4f);
 	push_constant.effect_falloff_range = 0.615f;
 	push_constant.radius_multiplier = 1.457f;
 	push_constant.thin_surface_relief = CLAMP(GLOBAL_GET_CACHED(float, "rendering/environment/gtao/thin_surface_relief"), 0.0f, 1.0f);
@@ -1906,7 +1905,7 @@ void SSEffects::generate_gtao(Ref<RenderSceneBuffersRD> p_render_buffers, GTAORe
 		RID shader = gtao.shader.version_get_shader(gtao.shader_version, mode);
 
 		RD::Uniform u_depth(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, gtao.point_sampler, depth_texture);
-		RD::Uniform u_normal(RD::UNIFORM_TYPE_IMAGE, 1, p_normal_buffer);
+		RD::Uniform u_normal(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 1, gtao.point_sampler, p_normal_buffer);
 
 		thread_local LocalVector<RD::Uniform> u_outputs;
 		u_outputs.clear();
@@ -1984,7 +1983,7 @@ void SSEffects::generate_gtao(Ref<RenderSceneBuffersRD> p_render_buffers, GTAORe
 		RD::Uniform u_term(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, gtao.point_sampler, terms[denoise_passes % 2]);
 		RD::Uniform u_working_depth(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 1, gtao.point_sampler, working_depth);
 		RD::Uniform u_source_depth(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 3, gtao.point_sampler, depth_texture);
-		RID inputs = normals_from_depth ? uniform_set_cache->get_cache(shader, 0, u_term, u_working_depth, u_source_depth) : uniform_set_cache->get_cache(shader, 0, u_term, u_working_depth, RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 2, working_normal), u_source_depth, RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 4, p_normal_buffer));
+		RID inputs = normals_from_depth ? uniform_set_cache->get_cache(shader, 0, u_term, u_working_depth, u_source_depth) : uniform_set_cache->get_cache(shader, 0, u_term, u_working_depth, RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 2, working_normal), u_source_depth, RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 4, gtao.point_sampler, p_normal_buffer));
 		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, inputs, 0);
 		bind_final_outputs(shader);
 		RD::get_singleton()->compute_list_set_push_constant(compute_list, &push_constant, sizeof(GTAOPushConstant));
@@ -2864,21 +2863,22 @@ void SSEffects::screen_space_gi(Ref<RenderSceneBuffersRD> p_render_buffers, SSGI
 
 /* Screen Space Shadows */
 void SSEffects::sscs_allocate_buffers(Ref<RenderSceneBuffersRD> p_render_buffers, SSCSRenderBuffers &p_sscs_buffers, uint32_t p_contact_shadow_count) {
-	if (p_sscs_buffers.light_count != p_contact_shadow_count) {
+	uint32_t view_count = p_render_buffers->get_view_count();
+
+	if (p_sscs_buffers.layer_count < p_contact_shadow_count * view_count) {
 		p_render_buffers->clear_context(RB_SCOPE_SSCS);
+		p_sscs_buffers.layer_count = p_contact_shadow_count * view_count;
 	}
 
 	p_sscs_buffers.size = p_render_buffers->get_internal_size();
 	p_sscs_buffers.light_count = p_contact_shadow_count;
-
-	uint32_t view_count = p_render_buffers->get_view_count();
 
 	if (p_contact_shadow_count > 0) {
 		RD::TextureFormat tf;
 		tf.format = RD::DATA_FORMAT_R8_UNORM;
 		tf.width = p_sscs_buffers.size.width;
 		tf.height = p_sscs_buffers.size.height;
-		tf.array_layers = p_contact_shadow_count * view_count;
+		tf.array_layers = p_sscs_buffers.layer_count;
 		tf.texture_type = RD::TEXTURE_TYPE_2D_ARRAY;
 		tf.usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_CAN_COPY_TO_BIT;
 

@@ -579,6 +579,11 @@ Error RenderingDeviceDriverVulkan::_initialize_device_extensions() {
 	_register_requested_device_extension(VK_KHR_IMAGE_FORMAT_LIST_EXTENSION_NAME, false);
 	_register_requested_device_extension(VK_KHR_MAINTENANCE_2_EXTENSION_NAME, false);
 	_register_requested_device_extension(VK_EXT_PIPELINE_CREATION_CACHE_CONTROL_EXTENSION_NAME, false);
+	if (VulkanPipelineStore::is_wanted()) {
+		_register_requested_device_extension(VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME, false);
+		_register_requested_device_extension(VK_KHR_MAINTENANCE_5_EXTENSION_NAME, false);
+		_register_requested_device_extension(VK_KHR_PIPELINE_BINARY_EXTENSION_NAME, false);
+	}
 	_register_requested_device_extension(VK_EXT_SUBGROUP_SIZE_CONTROL_EXTENSION_NAME, false);
 	_register_requested_device_extension(VK_EXT_ASTC_DECODE_MODE_EXTENSION_NAME, false);
 	_register_requested_device_extension(VK_KHR_BUFFER_DEVICE_ADDRESS_EXTENSION_NAME, false);
@@ -1373,6 +1378,7 @@ Error RenderingDeviceDriverVulkan::_check_device_capabilities() {
 
 	vulkan_mesh_shader_probe_capabilities(physical_device, context_driver->functions_get().GetPhysicalDeviceFeatures2, context_driver->functions_get().GetPhysicalDeviceProperties2, enabled_device_extension_names.has(VK_EXT_MESH_SHADER_EXTENSION_NAME), (physical_device_properties.apiVersion >= VK_API_VERSION_1_2) || enabled_device_extension_names.has(VK_KHR_SPIRV_1_4_EXTENSION_NAME), mesh_shader_capabilities);
 	vulkan_mesh_shader_log_probe(vulkan_mesh_shader_enabled_by_config(), mesh_shader_capabilities);
+	pipeline_store.probe(physical_device, context_driver->functions_get().GetPhysicalDeviceFeatures2, enabled_device_extension_names.has(VK_KHR_PIPELINE_BINARY_EXTENSION_NAME) && enabled_device_extension_names.has(VK_KHR_MAINTENANCE_5_EXTENSION_NAME) && enabled_device_extension_names.has(VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME));
 
 	return OK;
 }
@@ -1580,6 +1586,7 @@ Error RenderingDeviceDriverVulkan::_initialize_device(const LocalVector<VkDevice
 	ser_device_chain.attach_device_create_pnext(ser_caps, create_info_next);
 	VulkanMeshShaderDeviceChain mesh_shader_device_chain;
 	mesh_shader_device_chain.attach_device_create_pnext(mesh_shader_capabilities, create_info_next);
+	pipeline_store.attach_device_create_pnext(create_info_next);
 
 	VkPhysicalDeviceVulkan11Features vulkan_1_1_features = {};
 	VkPhysicalDevice16BitStorageFeaturesKHR storage_features = {};
@@ -4914,6 +4921,17 @@ static VkShaderStageFlagBits RD_STAGE_TO_VK_SHADER_STAGE_BITS[RDD::SHADER_STAGE_
 	VK_SHADER_STAGE_MESH_BIT_EXT,
 };
 
+static Vector<uint8_t> _stage_code_to_spirv(const Vector<uint8_t> &p_code) {
+	const size_t unpacked_size = smolv::GetDecodedBufferSize(p_code.ptr(), p_code.size());
+	if (unpacked_size == 0) {
+		return p_code;
+	}
+	Vector<uint8_t> spirv;
+	spirv.resize(unpacked_size);
+	smolv::Decode(p_code.ptr(), p_code.size(), spirv.ptrw(), spirv.size());
+	return spirv;
+}
+
 RDD::ShaderID RenderingDeviceDriverVulkan::shader_create_from_container(const Ref<RenderingShaderContainer> &p_shader_container, const Vector<ImmutableSampler> &p_immutable_samplers) {
 	ShaderReflection shader_refl = p_shader_container->get_shader_reflection();
 	ShaderInfo shader_info;
@@ -5011,7 +5029,7 @@ RDD::ShaderID RenderingDeviceDriverVulkan::shader_create_from_container(const Re
 	VkShaderModule vk_module;
 	PackedByteArray decoded_spirv;
 	const bool use_respv = (RESPV_ENABLED == 1) && !shader_container_format.get_debug_info_enabled();
-	const bool store_respv = use_respv && !shader_refl.specialization_constants.is_empty();
+	const bool store_respv = use_respv && shader_refl.pipeline_type == PIPELINE_TYPE_RASTERIZATION && !shader_refl.specialization_constants.is_empty();
 	const int64_t stage_count = shader_refl.stages_vector.size();
 	shader_info.vk_stages_create_info.reserve(stage_count);
 	shader_info.original_stage_size.reserve(stage_count);
@@ -5057,12 +5075,18 @@ RDD::ShaderID RenderingDeviceDriverVulkan::shader_create_from_container(const Re
 		shader_info.original_stage_size.push_back(decoded_spirv.size());
 
 		if (store_respv) {
-			if (shader.code_compression_flags & RenderingShaderContainerVulkan::COMPRESSION_FLAG_SMOLV) {
-				shader_info.respv_stage_code.push_back(requires_decompression ? decompressed_code : shader.code_compressed_bytes);
-			} else {
-				shader_info.respv_stage_code.push_back(decoded_spirv);
-			}
-		} else if (use_respv && !(decoded_spirv.size() >= 8 && *reinterpret_cast<const uint32_t *>(decoded_spirv.ptr() + 4) >= 0x10500u && shader_refl.specialization_constants.is_empty())) {
+			shader_info.respv_stage_code.push_back(requires_decompression ? decompressed_code : shader.code_compressed_bytes);
+#if RECORD_PIPELINE_STATISTICS
+			shader_info.spirv_stage_bytes.push_back(decoded_spirv);
+#endif
+			VkPipelineShaderStageCreateInfo create_info = {};
+			create_info.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+			create_info.stage = RD_STAGE_TO_VK_SHADER_STAGE_BITS[shader_refl.stages_vector[i]];
+			create_info.pName = "main";
+			shader_info.vk_stages_create_info.push_back(create_info);
+			continue;
+		}
+		if (use_respv && shader_refl.specialization_constants.is_empty() && !(decoded_spirv.size() >= 8 && *reinterpret_cast<const uint32_t *>(decoded_spirv.ptr() + 4) >= 0x10500u)) {
 			respv::Shader respv_shader(decoded_spirv.ptr(), decoded_spirv.size(), RESPV_ONLY_INLINE_SHADERS_WITH_SPEC_CONSTANTS == 0);
 			if (respv_shader.empty()) {
 #if RESPV_VERBOSE
@@ -6074,6 +6098,10 @@ bool RenderingDeviceDriverVulkan::pipeline_cache_join_new() {
 	return true;
 }
 
+bool RenderingDeviceDriverVulkan::pipeline_store_open(const String &p_folder) {
+	return pipeline_store.open(vk_device, context_driver->functions_get().GetDeviceProcAddr, p_folder);
+}
+
 void RenderingDeviceDriverVulkan::pipeline_cache_free() {
 	DEV_ASSERT(pipelines_cache.vk_cache);
 
@@ -6926,13 +6954,7 @@ RDD::PipelineID RenderingDeviceDriverVulkan::render_pipeline_create(
 #if RECORD_PIPELINE_STATISTICS
 				uint64_t respv_start_time = OS::get_singleton()->get_ticks_usec();
 #endif
-				const Vector<uint8_t> &code = shader_info->respv_stage_code[i];
-				Vector<uint8_t> spirv = code;
-				const size_t unpacked_size = smolv::GetDecodedBufferSize(code.ptr(), code.size());
-				if (unpacked_size > 0) {
-					spirv.resize(unpacked_size);
-					smolv::Decode(code.ptr(), code.size(), spirv.ptrw(), spirv.size());
-				}
+				const Vector<uint8_t> spirv = _stage_code_to_spirv(shader_info->respv_stage_code[i]);
 				const respv::Shader respv_shader(spirv.ptr(), spirv.size(), true);
 				// Attempt to optimize the shader using re-spirv before relying on the driver.
 				respv_spec_constants.resize(p_specialization_constants.size());
@@ -7010,6 +7032,26 @@ RDD::PipelineID RenderingDeviceDriverVulkan::render_pipeline_create(
 				vk_pipeline_stages[i].pSpecializationInfo = specialization_info;
 			}
 		}
+
+		if (vk_pipeline_stages[i].module == VK_NULL_HANDLE) {
+			const Vector<uint8_t> spirv = _stage_code_to_spirv(shader_info->respv_stage_code[i]);
+			VkShaderModuleCreateInfo shader_module_create_info = {};
+			shader_module_create_info.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
+			shader_module_create_info.pCode = (const uint32_t *)spirv.ptr();
+			shader_module_create_info.codeSize = spirv.size();
+
+			POWERVR_ROGUE_SHADER_CRASH_WORKAROUND_MUTEX_LOCK
+			const VkResult module_err = vkCreateShaderModule(vk_device, &shader_module_create_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_SHADER_MODULE), &vk_pipeline_stages[i].module);
+			POWERVR_ROGUE_SHADER_CRASH_WORKAROUND_MUTEX_UNLOCK
+
+			if (module_err != VK_SUCCESS) {
+				for (VkShaderModule vk_module : respv_shader_modules) {
+					vkDestroyShaderModule(vk_device, vk_module, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_SHADER_MODULE));
+				}
+				ERR_FAIL_V_MSG(PipelineID(), vformat("Couldn't create the module for a shader stage of %s (VkResult error %d).", shader_info->name, module_err));
+			}
+			respv_shader_modules.push_back(vk_pipeline_stages[i].module);
+		}
 	}
 
 	const RenderPassInfo *render_pass = (const RenderPassInfo *)(p_render_pass.id);
@@ -7037,8 +7079,12 @@ RDD::PipelineID RenderingDeviceDriverVulkan::render_pipeline_create(
 	VkPipeline vk_pipeline = VK_NULL_HANDLE;
 
 	POWERVR_ROGUE_SHADER_CRASH_WORKAROUND_MUTEX_LOCK
-	VkResult err = _create_pipeline_from_stores(pipeline_create_info, [&](VkPipelineCache p_cache) { return vkCreateGraphicsPipelines(vk_device, p_cache, 1, &pipeline_create_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_PIPELINE), &vk_pipeline); });
+	VkResult err = _create_pipeline_from_stores(pipeline_create_info, vk_pipeline, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_PIPELINE), [&](VkPipelineCache p_cache) { return vkCreateGraphicsPipelines(vk_device, p_cache, 1, &pipeline_create_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_PIPELINE), &vk_pipeline); });
 	POWERVR_ROGUE_SHADER_CRASH_WORKAROUND_MUTEX_UNLOCK
+
+	for (VkShaderModule vk_module : respv_shader_modules) {
+		vkDestroyShaderModule(vk_device, vk_module, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_SHADER_MODULE));
+	}
 
 	// Don't print error for VK_ERROR_UNKNOWN on Adreno 660.
 	if (unlikely(err == VK_ERROR_UNKNOWN && driver_workarounds.dont_print_on_render_pipeline_creation_failure)) {
@@ -7068,11 +7114,6 @@ RDD::PipelineID RenderingDeviceDriverVulkan::render_pipeline_create(
 		pipeline_statistics.file_access->flush();
 	}
 #endif
-
-	// Destroy any modules created temporarily by re-spirv.
-	for (VkShaderModule vk_module : respv_shader_modules) {
-		vkDestroyShaderModule(vk_device, vk_module, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_SHADER_MODULE));
-	}
 
 	return PipelineID(vk_pipeline);
 }
@@ -7499,7 +7540,7 @@ RDD::RaytracingPipelineID RenderingDeviceDriverVulkan::raytracing_pipeline_creat
 	pipeline_create_info.maxPipelineRayRecursionDepth = p_max_trace_recursion_depth;
 
 	VkPipeline vk_pipeline = VK_NULL_HANDLE;
-	VkResult err = _create_pipeline_from_stores(pipeline_create_info, [&](VkPipelineCache p_cache) { return device_functions.CreateRaytracingPipelinesKHR(vk_device, VK_NULL_HANDLE, p_cache, 1, &pipeline_create_info, nullptr, &vk_pipeline); });
+	VkResult err = _create_pipeline_from_stores(pipeline_create_info, vk_pipeline, nullptr, [&](VkPipelineCache p_cache) { return device_functions.CreateRaytracingPipelinesKHR(vk_device, VK_NULL_HANDLE, p_cache, 1, &pipeline_create_info, nullptr, &vk_pipeline); });
 	ERR_FAIL_COND_V_MSG(err, RaytracingPipelineID(), vformat("Couldn't create Vulkan raytracing pipelines (VkResult error %d).", err));
 
 	return RaytracingPipelineID(vk_pipeline);
@@ -7590,7 +7631,7 @@ RDD::PipelineID RenderingDeviceDriverVulkan::compute_pipeline_create(ShaderID p_
 	VkPipeline vk_pipeline = VK_NULL_HANDLE;
 
 	POWERVR_ROGUE_SHADER_CRASH_WORKAROUND_MUTEX_LOCK
-	VkResult err = _create_pipeline_from_stores(pipeline_create_info, [&](VkPipelineCache p_cache) { return vkCreateComputePipelines(vk_device, p_cache, 1, &pipeline_create_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_PIPELINE), &vk_pipeline); });
+	VkResult err = _create_pipeline_from_stores(pipeline_create_info, vk_pipeline, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_PIPELINE), [&](VkPipelineCache p_cache) { return vkCreateComputePipelines(vk_device, p_cache, 1, &pipeline_create_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_PIPELINE), &vk_pipeline); });
 	POWERVR_ROGUE_SHADER_CRASH_WORKAROUND_MUTEX_UNLOCK
 
 	ERR_FAIL_COND_V_MSG(err, PipelineID(), vformat("Couldn't create Vulkan compute pipelines (VkResult error %d).", err));
@@ -8419,6 +8460,7 @@ RenderingDeviceDriverVulkan::~RenderingDeviceDriverVulkan() {
 		}
 	}
 
+	pipeline_store.close();
 	if (vk_device != VK_NULL_HANDLE) {
 		vkDestroyDevice(vk_device, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_DEVICE));
 	}

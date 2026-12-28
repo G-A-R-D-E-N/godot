@@ -150,7 +150,8 @@ bool VisbufPass::is_compact_geometry_enabled() {
 }
 
 String VisbufPass::get_geometry_defines() {
-	return is_compact_geometry_enabled() ? "\n#define VGEO_COMPACT_GEOMETRY\n" : "";
+	const uint32_t places = VisbufMaterialTable::get_texture_places();
+	return String(is_compact_geometry_enabled() ? "\n#define VGEO_COMPACT_GEOMETRY\n" : "") + (places != VisbufMaterialTable::DEFAULT_TEXTURE_PLACES ? vformat("\n#define VGEO_MAX_TEXTURES %d\n", places) : String());
 }
 
 void VisbufPass::_store_projection(const Projection &p_proj, float r_out[16]) {
@@ -823,7 +824,7 @@ void VisbufPass::_print_last_stats() {
 			st[9], st[10], st[11], st[7], st[12], st[13], st[14], st[8], st[15], st[16], st[0], st[1], st[2], st[3], st[5], st[6], st[17], st[18],
 			pending_batches.size(), placement_ranges.get_used(), placements_written, _get_listed_clusters(), draws_kept ? kept_count : 0u, kept_batches.size(), mesh_shaders_ready ? 1 : 0));
 	if (is_compact_geometry_enabled()) {
-		print_line(vformat("[GARDEN_VGEO_CONES] faces_away=%d", st[20]));
+		print_line(vformat("[GARDEN_VGEO_CONES] faces_away=%d", st[21]));
 	}
 	if (packs_small_batches()) {
 		uint32_t groups = 0;
@@ -875,7 +876,7 @@ void VisbufPass::_coarsen_when_crowded() {
 	const bool may_crowd = _get_listed_clusters() > MAX_LIVE_CLUSTERS && get_lod_error_px() > 0.0f;
 	if (!may_crowd) {
 		crowd_error_scale = MAX(crowd_error_scale * 0.99f, 1.0f);
-	} else if ((crowd_check_frame++ % 4u) == 0u) {
+	} else if ((pictures_without_pyramid == 0u || pictures_without_pyramid > MOST_SKIPPED_CROWD_CHECKS) && (crowd_check_frame++ % 4u) == 0u) {
 		RD::get_singleton()->buffer_get_data_async(hw_draw_count_buffer, callable_mp_static(&VisbufPass::_use_drawn_count), 4 * sizeof(uint32_t), sizeof(uint32_t));
 	}
 }
@@ -979,6 +980,7 @@ void VisbufPass::classify_clusters(const SceneInputs &p_inputs, const FrameParam
 			collects_stats = true;
 		}
 		_coarsen_when_crowded();
+		pictures_without_pyramid = p_frame.looks_twice && p_frame.hiz_mipmaps == 0 ? MIN(pictures_without_pyramid + 1u, MOST_SKIPPED_CROWD_CHECKS + 1u) : 0u;
 		_reset_indirect_counters();
 	}
 	_reset_sw_queue();
@@ -1023,6 +1025,10 @@ void VisbufPass::classify_clusters(const SceneInputs &p_inputs, const FrameParam
 	}
 	if (p_frame.projection.is_orthogonal()) {
 		pc.flags |= 4096u;
+	}
+
+	if (p_frame.looks_twice && !p_second_look && _use_hw_rop()) {
+		pc.flags |= 8192u;
 	}
 
 	if (p_inputs.uses_placement_tree) {

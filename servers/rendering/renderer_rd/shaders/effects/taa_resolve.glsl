@@ -144,13 +144,9 @@ vec3 reinhard_inverse(vec3 sdr) {
 float picture_exposure = 1.0;
 float spread_out = 0.0;
 
-void load_picture_exposure() {
-	if (params.exposure_scale > 0.0) {
-		float average = texelFetch(average_luminance, ivec2(0), 0).r;
-		if (average > 0.0 && !isinf(average)) {
-			picture_exposure = clamp(params.exposure_scale / average, 1e-4, 1e6);
-		}
-	}
+void set_picture_exposure(float average) {
+	bool usable = params.exposure_scale > 0.0 && average > 0.0 && !isinf(average);
+	picture_exposure = usable ? clamp(params.exposure_scale / average, 1e-4, 1e6) : 1.0;
 }
 
 vec3 expose(vec3 hdr) {
@@ -206,21 +202,33 @@ void store_depth(uvec2 group_thread_id, float depth) {
 	tile_depth[group_thread_id.y][group_thread_id.x] = depth;
 }
 
-void store_color_depth(uvec2 group_thread_id, ivec2 thread_id) {
-	// out of bounds clamp
-	thread_id = clamp(thread_id, ivec2(0, 0), ivec2(params.resolution) - ivec2(1, 1));
-
-	store_color(group_thread_id, expose(sanitize_hdr(imageLoad(color_buffer, thread_id).rgb)));
-	store_depth(group_thread_id, get_depth(thread_id));
-}
-
-void populate_group_shared_memory(uvec2 group_id, uint group_index) {
+void populate_group_shared_memory(uvec2 group_id, uint group_index, float average) {
 	ivec2 group_top_left = ivec2(group_id) * kGroupSize - kBorderSize;
-	for (uint idx = group_index; idx < uint(kTileDimension2); idx += uint(kGroupSize * kGroupSize)) {
-		uint ty = (idx * 205u) >> 11u;
-		uint tx = idx - ty * uint(kTileDimension);
-		ivec2 tile_coord = ivec2(int(tx), int(ty));
-		store_color_depth(uvec2(tile_coord), group_top_left + tile_coord);
+	ivec2 last_pos = ivec2(params.resolution) - ivec2(1, 1);
+	uint second_index = group_index + uint(kGroupSize * kGroupSize);
+	bool has_second = second_index < uint(kTileDimension2);
+	uint first_row = (group_index * 205u) >> 11u;
+	uint second_row = (second_index * 205u) >> 11u;
+	ivec2 first_tile = ivec2(int(group_index - first_row * uint(kTileDimension)), int(first_row));
+	ivec2 second_tile = ivec2(int(second_index - second_row * uint(kTileDimension)), int(second_row));
+
+	ivec2 first_pos = clamp(group_top_left + first_tile, ivec2(0, 0), last_pos);
+	vec3 first_color = imageLoad(color_buffer, first_pos).rgb;
+	float first_depth = get_depth(first_pos);
+	vec3 second_color = vec3(0.0);
+	float second_depth = 0.0;
+	if (has_second) {
+		ivec2 second_pos = clamp(group_top_left + second_tile, ivec2(0, 0), last_pos);
+		second_color = imageLoad(color_buffer, second_pos).rgb;
+		second_depth = get_depth(second_pos);
+	}
+
+	set_picture_exposure(average);
+	store_color(uvec2(first_tile), expose(sanitize_hdr(first_color)));
+	store_depth(uvec2(first_tile), first_depth);
+	if (has_second) {
+		store_color(uvec2(second_tile), expose(sanitize_hdr(second_color)));
+		store_depth(uvec2(second_tile), second_depth);
 	}
 
 	// Wait for group threads to load store data.
@@ -436,16 +444,8 @@ ivec2 clamp_reprojected_coord(vec2 uv_reprojected) {
 
 // This is "velocity disocclusion" as described by https://www.elopezr.com/temporal-aa-and-the-quest-for-the-holy-trail/.
 // We use texel space, so our scale and threshold differ.
-float get_factor_disocclusion(vec2 uv_reprojected, vec2 velocity, vec2 vel_px, out ivec2 r_last_pos, out vec2 r_prev_vel) {
-	r_last_pos = ivec2(0);
-	r_prev_vel = vec2(0.0);
-	if (any(isnan(uv_reprojected)) || any(isinf(uv_reprojected))) {
-		return 1.0;
-	}
-	r_last_pos = clamp_reprojected_coord(uv_reprojected);
-	vec2 velocity_previous = imageLoad(last_velocity_buffer, r_last_pos).xy;
-	r_prev_vel = velocity_previous;
-	if (any(isnan(velocity)) || any(isinf(velocity)) || any(isnan(velocity_previous)) || any(isinf(velocity_previous))) {
+float get_factor_disocclusion(vec2 uv_reprojected, vec2 velocity, vec2 vel_px, vec2 velocity_previous) {
+	if (any(isnan(uv_reprojected)) || any(isinf(uv_reprojected)) || any(isnan(velocity)) || any(isinf(velocity)) || any(isnan(velocity_previous)) || any(isinf(velocity_previous))) {
 		return 1.0;
 	}
 	vec2 prev_velocity_texels = velocity_previous * params.resolution * params.step_ratio;
@@ -454,15 +454,10 @@ float get_factor_disocclusion(vec2 uv_reprojected, vec2 velocity, vec2 vel_px, o
 }
 
 #ifdef GARDEN_TAA
-float get_factor_garden_disocclusion(vec2 uv_reprojected, vec2 velocity, float mask, float id, out ivec2 r_last_pos, out vec2 r_prev_vel) {
-	r_last_pos = ivec2(0);
-	r_prev_vel = vec2(0.0);
+float get_factor_garden_disocclusion(vec2 uv_reprojected, vec2 velocity, float mask, float id, vec4 prev_vel_id) {
 	if (any(isnan(uv_reprojected)) || any(isinf(uv_reprojected))) {
 		return 1.0;
 	}
-	r_last_pos = clamp_reprojected_coord(uv_reprojected);
-	vec4 prev_vel_id = imageLoad(last_velocity_buffer, r_last_pos);
-	r_prev_vel = prev_vel_id.xy;
 	if (id > 0.5 && prev_vel_id.w > 0.5 && abs(id - prev_vel_id.w) > 0.5) {
 		return 1.0;
 	}
@@ -494,16 +489,16 @@ void store_rejected_history(uvec2 pos_screen, vec2 uv_reprojected, float factor_
 }
 #endif
 
-vec3 temporal_antialiasing(uvec2 pos_group_top_left, uvec2 pos_group, uvec2 pos_screen, vec2 uv, vec2 inv_res, sampler2D tex_history) {
+vec3 temporal_antialiasing(uvec2 pos_group_top_left, uvec2 pos_group, uvec2 pos_screen, vec2 uv, vec2 inv_res, sampler2D tex_history, vec4 velocity_here, float reactive_raw, float water_react_raw) {
 	// Get the velocity of the current pixel
 #ifdef GARDEN_TAA
-	vec4 velocity_mask_id = imageLoad(velocity_buffer, ivec2(pos_screen));
+	vec4 velocity_mask_id = velocity_here;
 	vec4 velocity_front = get_front_pixel_velocity_3x3(pos_group, pos_group_top_left, ivec2(pos_screen), velocity_mask_id);
 	float mask_raw = max(velocity_mask_id.z, velocity_front.z);
 	float mask = (isnan(mask_raw) || isinf(mask_raw)) ? 0.0 : clamp(mask_raw, 0.0, 1.0);
 	vec2 velocity = mix(velocity_mask_id.xy, velocity_front.xy, mask);
 #else
-	vec2 velocity = imageLoad(velocity_buffer, ivec2(pos_screen)).xy;
+	vec2 velocity = velocity_here.xy;
 #endif
 	vec2 velocity_own = velocity;
 	vec2 velocity_closest = vec2(0.0);
@@ -529,24 +524,46 @@ vec3 temporal_antialiasing(uvec2 pos_group_top_left, uvec2 pos_group, uvec2 pos_
 	vec2 uv_reprojected = uv + velocity;
 
 	bool in_screen = vel_ok && all(greaterThanEqual(uv_reprojected, vec2(0.0))) && all(lessThanEqual(uv_reprojected, vec2(1.0)));
+
+	float reactive = (isnan(reactive_raw) || isinf(reactive_raw)) ? 1.0 : clamp(reactive_raw, 0.0, 1.0);
+	bool use_history = vel_ok;
+#ifndef MODE_REJECTED_HISTORY
+	if (reactive >= 1.0 && params.spread_memory <= 0.0) {
+		return expand(compress(load_color(pos_group)));
+	}
+	use_history = use_history && reactive < 1.0;
+#endif
+
+	ivec2 last_pos = clamp_reprojected_coord(uv_reprojected);
+	vec4 last_velocity = imageLoad(last_velocity_buffer, last_pos);
+	float kept = 1.0;
+	if (params.spread_memory > 0.0) {
+		kept = texelFetch(tex_history, last_pos, 0).a;
+	}
+	vec3 history_here = vec3(0.0);
+	if (use_history) {
+		if (params.sharp_history != 0u) {
+			history_here = sample_wide_13(tex_history, uv_reprojected, params.resolution, inv_res);
+		} else {
+			history_here = sample_catmull_rom_9(tex_history, uv_reprojected, params.resolution, inv_res);
+		}
+	}
+
 	vec2 vel_own_px = velocity_own * params.resolution;
-	ivec2 last_pos;
-	vec2 prev_vel;
 #ifdef GARDEN_TAA
-	float factor_disocclusion = get_factor_garden_disocclusion(uv_reprojected, velocity_own, mask, velocity_mask_id.w, last_pos, prev_vel);
+	float factor_disocclusion = get_factor_garden_disocclusion(uv_reprojected, velocity_own, mask, velocity_mask_id.w, last_velocity);
 #else
-	float factor_disocclusion = get_factor_disocclusion(uv_reprojected, velocity_own, vel_own_px, last_pos, prev_vel);
+	float factor_disocclusion = get_factor_disocclusion(uv_reprojected, velocity_own, vel_own_px, last_velocity.xy);
 #endif
 	float remembered_spread = 0.0;
 	float spread_share = 1.0;
 	if (params.spread_memory > 0.0 && in_screen) {
-		float slip = length(prev_vel * (params.time_ratio * params.resolution) - vel_own_px);
+		float slip = length(last_velocity.xy * (params.time_ratio * params.resolution) - vel_own_px);
 		slip = max(slip - length(vel_own_px), length((velocity_closest - velocity_own) * params.resolution));
 		spread_share = 1.0 - smoothstep(0.25, 1.0, slip * params.spread_loss_per_pixel);
 		if (isnan(spread_share)) {
 			spread_share = 0.0;
 		}
-		float kept = texelFetch(tex_history, last_pos, 0).a;
 		remembered_spread = (1.0 / clamp(kept, 0.5, 1.0) - 1.0) * (1.0 - factor_disocclusion) * spread_share;
 		remembered_spread *= 1.0 - smoothstep(0.5, 2.0, length((velocity - velocity_own) * params.resolution));
 #ifdef GARDEN_TAA
@@ -560,22 +577,7 @@ vec3 temporal_antialiasing(uvec2 pos_group_top_left, uvec2 pos_group, uvec2 pos_
 	// Get input color
 	vec3 color_input = load_color(pos_group);
 
-	float reactive_raw = texelFetch(reactive_buffer, ivec2(pos_screen), 0).r;
-	float reactive = (isnan(reactive_raw) || isinf(reactive_raw)) ? 1.0 : clamp(reactive_raw, 0.0, 1.0);
-#ifndef MODE_REJECTED_HISTORY
-	if (reactive >= 1.0 && params.spread_memory <= 0.0) {
-		return expand(compress(color_input));
-	}
-#endif
-
-	vec3 color_history = color_input;
-	if (vel_ok
-#ifndef MODE_REJECTED_HISTORY
-			&& reactive < 1.0
-#endif
-	) {
-		color_history = expose(sanitize_hdr(params.sharp_history != 0u ? sample_wide_13(tex_history, uv_reprojected, params.resolution, inv_res) : sample_catmull_rom_9(tex_history, uv_reprojected, params.resolution, inv_res)));
-	}
+	vec3 color_history = use_history ? expose(sanitize_hdr(history_here)) : color_input;
 #ifdef MODE_REJECTED_HISTORY
 	vec3 history_unclipped = color_history;
 #endif
@@ -620,7 +622,6 @@ vec3 temporal_antialiasing(uvec2 pos_group_top_left, uvec2 pos_group, uvec2 pos_
 			blend_factor = max(blend_factor, new_share * 0.25);
 		}
 
-		float water_react_raw = textureLod(water_reactivity, uv, 0.0).r;
 		float water_react = (isnan(water_react_raw) || isinf(water_react_raw)) ? 1.0 : clamp(water_react_raw, 0.0, 1.0);
 		blend_factor = max(blend_factor, water_react);
 
@@ -635,8 +636,15 @@ vec3 temporal_antialiasing(uvec2 pos_group_top_left, uvec2 pos_group, uvec2 pos_
 }
 
 void main() {
-	load_picture_exposure();
-	populate_group_shared_memory(gl_WorkGroupID.xy, gl_LocalInvocationIndex);
+	const vec2 inv_res = 1.0 / params.resolution;
+	const vec2 uv = (vec2(gl_GlobalInvocationID.xy) + 0.5f) * inv_res;
+	const ivec2 pos_inside = min(ivec2(gl_GlobalInvocationID.xy), ivec2(params.resolution) - ivec2(1));
+
+	float average = texelFetch(average_luminance, ivec2(0), 0).r;
+	vec4 velocity_here = imageLoad(velocity_buffer, pos_inside);
+	float reactive_raw = texelFetch(reactive_buffer, pos_inside, 0).r;
+	float water_react_raw = textureLod(water_reactivity, uv, 0.0).r;
+	populate_group_shared_memory(gl_WorkGroupID.xy, gl_LocalInvocationIndex, average);
 
 	// Out of bounds check
 	if (any(greaterThanEqual(vec2(gl_GlobalInvocationID.xy), params.resolution))) {
@@ -646,10 +654,8 @@ void main() {
 	const uvec2 pos_group = gl_LocalInvocationID.xy;
 	const uvec2 pos_group_top_left = gl_WorkGroupID.xy * kGroupSize - kBorderSize;
 	const uvec2 pos_screen = gl_GlobalInvocationID.xy;
-	const vec2 inv_res = 1.0 / params.resolution;
-	const vec2 uv = (vec2(gl_GlobalInvocationID.xy) + 0.5f) * inv_res;
 
-	vec3 result = temporal_antialiasing(pos_group_top_left, pos_group, pos_screen, uv, inv_res, history_buffer);
+	vec3 result = temporal_antialiasing(pos_group_top_left, pos_group, pos_screen, uv, inv_res, history_buffer, velocity_here, reactive_raw, water_react_raw);
 	if (params.rounding_step > 0u) {
 		result = round_by_chance(result, vec2(pos_screen));
 	}

@@ -64,7 +64,7 @@ const int num_taps[5] = { 3, 5, 12, 0, 0 };
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
 layout(set = 0, binding = 0) uniform sampler2DArray source_depth_mipmaps;
-layout(rgba8, set = 0, binding = 1) uniform restrict readonly image2D source_normal;
+layout(set = 0, binding = 1) uniform sampler2D source_normal;
 layout(set = 0, binding = 2) uniform Constants { //get into a lower set
 	vec4 rotation_matrices[20];
 }
@@ -164,14 +164,20 @@ vec4 calculate_edges(const float p_center_z, const float p_left_z, const float p
 	return clamp((1.3 - edgesLRTB * (25.0 / p_center_z)), 0.0, 1.0);
 }
 
+vec3 load_encoded_normal(ivec2 p_pos) {
+	ivec2 last = params.screen_size - ivec2(1);
+	vec3 encoded_normal = texelFetch(source_normal, clamp(p_pos, ivec2(0), last), 0).xyz;
+	return mix(encoded_normal, vec3(0.0), bvec3(any(greaterThan(uvec2(p_pos), uvec2(last)))));
+}
+
 vec3 load_normal(ivec2 p_pos) {
-	vec3 encoded_normal = normalize(imageLoad(source_normal, p_pos).xyz * 2.0 - 1.0);
+	vec3 encoded_normal = normalize(load_encoded_normal(p_pos) * 2.0 - 1.0);
 	encoded_normal.z = -encoded_normal.z;
 	return encoded_normal;
 }
 
 vec3 load_normal(ivec2 p_pos, ivec2 p_offset) {
-	vec3 encoded_normal = normalize(imageLoad(source_normal, p_pos + p_offset).xyz * 2.0 - 1.0);
+	vec3 encoded_normal = normalize(load_encoded_normal(p_pos + p_offset) * 2.0 - 1.0);
 	encoded_normal.z = -encoded_normal.z;
 	return encoded_normal;
 }
@@ -234,23 +240,30 @@ void SSIL_tap_inner(const int p_quality_level, inout vec3 r_color_sum, inout flo
 	const vec4 sample_pos = projection_constants.reprojection * vec4(p_sampling_uv * 2.0 - 1.0, (viewspace_sample_z - params.z_near) * inv_depth_span - 1.0, 1.0);
 #endif
 	vec2 reprojected_sampling_uv = sample_pos.xy * (0.5 / sample_pos.w) + 0.5;
+	vec3 encoded_normal = load_encoded_normal(ivec2(p_sampling_uv * screen_size_f));
+	vec3 sample_color = textureLod(last_frame, reprojected_sampling_uv, 5.0).rgb;
 #ifdef VALIDATE_SOURCE
-	if (!previous_depth_matches(reprojected_sampling_uv, p_mip_level, sample_pos.w * viewspace_sample_z)) {
+	float expected_z = sample_pos.w * viewspace_sample_z;
+	if (p_quality_level < SSIL_DEPTH_MIPS_ENABLE_AT_QUALITY_PRESET) {
+		vec2 previous_size = vec2(textureSize(previous_depth_mipmaps, 0).xy);
+		vec4 previous_z = textureGather(previous_depth_mipmaps, vec3(floor(reprojected_sampling_uv * previous_size + 0.5) * inv_prev_depth_size, params.pass));
+		if (!any(lessThanEqual(abs(previous_z - expected_z), vec4(max(expected_z * 0.03, 0.02))))) {
+			return;
+		}
+	} else if (!previous_depth_matches(reprojected_sampling_uv, p_mip_level, expected_z)) {
 		return;
 	}
 #endif
 
 	r_obscurance_sum += obscurance * weight;
 
-	float normal_weight = 1.0;
-	if (params.normal_rejection_amount > 0.0) {
-		vec3 sample_normal = load_normal(ivec2(p_sampling_uv * screen_size_f));
-		normal_weight = mix(1.0, smoothstep(0.0, 0.1, -dot(sample_normal, hit_delta) * inv_len), params.normal_rejection_amount);
-		if (normal_weight <= 0.0) {
-			return;
-		}
+	vec3 sample_normal = normalize(encoded_normal * 2.0 - 1.0);
+	sample_normal.z = -sample_normal.z;
+	float normal_weight = mix(1.0, smoothstep(0.0, 0.1, -dot(sample_normal, hit_delta) * inv_len), params.normal_rejection_amount);
+	if (normal_weight <= 0.0) {
+		return;
 	}
-	vec3 sample_color = textureLod(last_frame, reprojected_sampling_uv, 5.0).rgb * sample_exposure;
+	sample_color *= sample_exposure;
 	sample_color *= 1.0 / (1.0 + dot(sample_color, vec3(0.299, 0.587, 0.114)));
 	r_color_sum += sample_color * (obscurance * weight * normal_weight);
 }

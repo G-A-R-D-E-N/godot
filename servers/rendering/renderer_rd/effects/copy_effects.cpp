@@ -113,8 +113,10 @@ CopyEffects::CopyEffects(BitField<RasterEffects> p_raster_effects) {
 			}
 		}
 
-		if (!raster_effects.has_flag(RASTER_EFFECT_COPY) && GLOBAL_GET("rendering/textures/screen_copy/mipmaps_at_once")) {
-			_make_copy_mipmaps();
+		if (!raster_effects.has_flag(RASTER_EFFECT_COPY)) {
+			copy_mipmaps.shader.initialize({ "" });
+			copy_mipmaps.shader_version = copy_mipmaps.shader.version_create();
+			copy_mipmaps.pipeline.create_compute_pipeline(copy_mipmaps.shader.version_get_shader(copy_mipmaps.shader_version, 0));
 		}
 	}
 
@@ -998,13 +1000,7 @@ void CopyEffects::make_mipmap(RID p_source_rd_texture, RID p_dest_texture, const
 	RD::get_singleton()->compute_list_end();
 }
 
-void CopyEffects::_make_copy_mipmaps() {
-	copy_mipmaps.shader.initialize({ "" });
-	copy_mipmaps.shader_version = copy_mipmaps.shader.version_create();
-	copy_mipmaps.pipeline.create_compute_pipeline(copy_mipmaps.shader.version_get_shader(copy_mipmaps.shader_version, 0));
-}
-
-void CopyEffects::copy_with_mipmaps(RID p_source_rd_texture, const LocalVector<RID> &p_dest_levels, const Size2i &p_size) {
+void CopyEffects::copy_with_mipmaps(RID p_source_rd_texture, const LocalVector<RID> &p_dest_levels, const Size2i &p_size, bool p_copies_source) {
 	ERR_FAIL_COND_MSG(raster_effects.has_flag(RASTER_EFFECT_COPY), "Can't use the compute version of the copy_with_mipmaps shader.");
 
 	UniformSetCacheRD *uniform_set_cache = UniformSetCacheRD::get_singleton();
@@ -1013,9 +1009,6 @@ void CopyEffects::copy_with_mipmaps(RID p_source_rd_texture, const LocalVector<R
 	ERR_FAIL_NULL(material_storage);
 
 	RID default_sampler = material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
-	if (copy_mipmaps.shader_version.is_null()) {
-		_make_copy_mipmaps();
-	}
 	RID shader = copy_mipmaps.shader.version_get_shader(copy_mipmaps.shader_version, 0);
 	ERR_FAIL_COND(shader.is_null());
 
@@ -1024,7 +1017,7 @@ void CopyEffects::copy_with_mipmaps(RID p_source_rd_texture, const LocalVector<R
 		push_constant.size[0] = MAX(1, p_size.width >> first);
 		push_constant.size[1] = MAX(1, p_size.height >> first);
 		push_constant.levels = MIN(p_dest_levels.size() - first, CopyMipmaps::LEVELS_AT_ONCE);
-		push_constant.copies_source = first == 0;
+		push_constant.flags = (p_copies_source && first == 0 ? CopyMipmaps::FLAG_COPIES_SOURCE : 0u) | (p_copies_source ? 0u : CopyMipmaps::FLAG_ROUNDS_LEVELS);
 
 		RD::Uniform u_source(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, default_sampler, first == 0 ? p_source_rd_texture : p_dest_levels[first - 1]);
 		RD::Uniform u_levels[CopyMipmaps::LEVELS_AT_ONCE];

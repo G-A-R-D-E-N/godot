@@ -4003,6 +4003,10 @@
 		<member name="rendering/limits/forward_renderer/blended_edges_smallest_px" type="float" setter="" getter="" default="0.0">
 			If greater than [code]0.0[/code], blended edges (see [member rendering/limits/forward_renderer/blended_edges_shaders]) are not drawn once their mesh is smaller than this size on screen, in pixels, and fade out between one and a half times that size and the size. For a multimesh, the largest copy at the nearest point of the bounds counts. Only affects meshes that also have surfaces drawn with virtual geometry, so that their solid part stays.
 		</member>
+		<member name="rendering/limits/forward_renderer/cast_shadows_when_pipelines_ready" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], an object that is added to the scene before its pipelines are compiled casts no shadow until they are, instead of stopping the whole project when its shadow is drawn. The shadows it belongs to are drawn again as soon as it is ready. This happens to objects that waited for a long time, to objects longer than [member rendering/limits/forward_renderer/add_at_once_above_size] and to objects that were created with [RenderingServer] and belong to no node. Until then light passes through them, also through objects that only cast a shadow.
+			[b]Note:[/b] Only has an effect if [member rendering/limits/forward_renderer/add_objects_when_pipelines_ready] is [code]true[/code]. Works best if [member rendering/limits/forward_renderer/leave_out_unready_surfaces] leaves the object itself out for the same time.
+		</member>
 		<member name="rendering/limits/forward_renderer/encode_draws_without_materials" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], [member rendering/limits/forward_renderer/encode_lists_on_worker] also records draws that have no material uniform set.
 			[b]Note:[/b] Only used by the Forward+ renderer.
@@ -4027,11 +4031,14 @@
 			If [code]true[/code] and [member rendering/limits/forward_renderer/fit_instance_buffers] is [code]true[/code], a render list keeps one copy in video memory and its buffer is used again once the GPU is done with it. If [code]false[/code], every buffer keeps one copy per frame in flight, also when its list is only drawn once in a while. The picture is the same in both cases.
 			[b]Note:[/b] This property is only read when the project starts. Only used by the Forward+ renderer on Vulkan.
 		</member>
+		<member name="rendering/limits/forward_renderer/leave_out_unready_in_reflection_probes" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], [member rendering/limits/forward_renderer/leave_out_unready_surfaces] also holds for reflection probes, with and without a loading screen. A probe that had to leave surfaces out is drawn again, first after two seconds and then less often the longer it takes, until nothing is missing. Behind a loading screen it is drawn again at once, and [method RenderingServer.count_reflection_probes_in_work] counts it until nothing is missing or it is out of view. If [code]false[/code], the whole project stops when a probe is drawn whose pipelines are not ready.
+		</member>
 		<member name="rendering/limits/forward_renderer/leave_out_unready_sky" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], the pipelines of a sky are compiled on other threads and the picture is drawn without the sky until they are ready, instead of stopping for them. This happens only until the first sky was drawn and while [method RenderingServer.set_new_instances_budget] is set to more than [code]0[/code], that is while a loading screen covers the view. Until the sky can be drawn, [method RenderingServer.count_instances_waiting_for_pipelines] returns at least [code]1[/code].
 		</member>
 		<member name="rendering/limits/forward_renderer/leave_out_unready_surfaces" type="int" setter="" getter="" default="0">
-			Whether surfaces whose pipeline is still being compiled are left out of the picture instead of stopping it. Their pipelines are compiled first. Shadows and reflection probes always wait, because they are kept for later pictures.
+			Whether surfaces whose pipeline is still being compiled are left out of the picture instead of stopping it. Their pipelines are compiled first. Shadows always wait, because they are kept for later pictures. See [member rendering/limits/forward_renderer/cast_shadows_when_pipelines_ready] for a way around that. Reflection probes wait too, unless [member rendering/limits/forward_renderer/leave_out_unready_in_reflection_probes] is enabled.
 			[b]Never:[/b] The picture waits for the pipeline.
 			[b]Behind Loading Screen:[/b] Surfaces are left out only while [method RenderingServer.set_new_instances_budget] is set to more than [code]0[/code], that is while a loading screen covers the view. Until all of them can be drawn, [method RenderingServer.count_instances_waiting_for_pipelines] returns at least [code]1[/code], so the loading screen can wait for them.
 			[b]Always:[/b] Surfaces are left out in every picture. The project never stops for them, but they appear later.
@@ -4278,6 +4285,9 @@
 		<member name="rendering/occlusion/visbuf_shadow_least_objects" type="int" setter="" getter="" default="16">
 			A part of a directional shadow map whose surfaces fill fewer groups than this value is drawn the normal way, because clusters cost a fixed amount per part. One surface of an object, or of up to 64 copies of a [MultiMesh], fills one group. Only used if [member rendering/occlusion/visbuf_shadows] is [code]true[/code].
 		</member>
+		<member name="rendering/occlusion/visbuf_shadow_more_lists" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], shadow maps with more clusters than fit into the shared list are drawn from several lists, one after the other in the same memory. A single surface that does not fit into an empty list, such as a very large [MultiMesh], is still drawn the normal way. If [code]false[/code], every surface that no longer fits is drawn the normal way with its own draw call, which can make a frame many times longer when a large shadow map is drawn again. Only used if [member rendering/occlusion/visbuf_shadows] is [code]true[/code].
+		</member>
 		<member name="rendering/occlusion/visbuf_shadows" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], directional shadows of surfaces in the cluster renderer are also drawn from clusters.
 		</member>
@@ -4302,6 +4312,10 @@
 		</member>
 		<member name="rendering/occlusion/visbuf_sw_threshold_px" type="float" setter="" getter="" default="8.0">
 			Clusters below this size, in pixels, are drawn by the compute shader of [member rendering/occlusion/visbuf_sw_raster].
+		</member>
+		<member name="rendering/occlusion/visbuf_texture_places" type="int" setter="" getter="" default="16384">
+			The number of textures that the materials of all clusters can use together. A material whose textures no longer fit is drawn without clusters. Graphics cards that cannot bind this many textures at once keep [code]16384[/code].
+			[b]Note:[/b] This property is only read when the project starts.
 		</member>
 		<member name="rendering/occlusion/visbuf_tree_pack" type="String" setter="" getter="" default="&quot;&quot;">
 			The file with saved clusters. Meshes that are listed in it load their clusters instead of building them while the project runs.
@@ -4540,6 +4554,10 @@
 		<member name="rendering/rendering_device/pipeline_cache/max_size_mb" type="int" setter="" getter="" default="2048">
 			The largest pipeline cache file, in mebibytes, that is loaded when the project starts. The cache keeps every pipeline it has ever stored, including those of earlier versions of the project, so the file only grows. A file larger than this limit is ignored and replaced by a new cache, which may result in stuttering until the pipelines in use have been compiled again. The limit applies to loading only: a run always saves its whole cache, and prints a warning when the cache grows past the limit. If one run alone compiles more than the limit, every start discards the file, so raise the value. Set to [code]0[/code] to disable the limit.
 			[b]Note:[/b] The check on the file uses the value the project starts with. The warning uses the value at the time of each save.
+		</member>
+		<member name="rendering/rendering_device/pipeline_cache/one_file_per_pipeline" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], every compiled pipeline is saved in a file of its own as soon as it is compiled, and only the pipelines that a run uses are read. The single pipeline cache file is then neither loaded nor saved, and neither its size limit nor its copy in memory applies. The files of a graphics driver that wasn't used for 30 days are removed at the start. Only supported by the Vulkan driver, and only used if the driver supports pipeline binaries. Otherwise the single file is used.
+			[b]Note:[/b] Changing this property requires a restart to take effect.
 		</member>
 		<member name="rendering/rendering_device/pipeline_cache/save_check_interval_msec" type="int" setter="" getter="" default="1000">
 			The shortest time, in milliseconds, between two checks of the pipeline cache size while the project runs. Each check asks the graphics driver for the size of the whole cache while holding the rendering device lock, which with a large cache can hold up frames when many pipelines compile at once. New pipelines made between checks are still saved by the next check or when the project closes. Set to [code]0[/code] to check after every new pipeline.
