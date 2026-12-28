@@ -1122,8 +1122,9 @@ static _FORCE_INLINE_ bool _is_valid_meta_identifier(const StringName &p_name) {
 
 void Object::set_meta(const StringName &p_name, const Variant &p_value) {
 	if (p_value.get_type() == Variant::NIL) {
-		if (metadata.has(p_name)) {
-			metadata.erase(p_name);
+		HashMap<StringName, Variant>::Iterator E = metadata.find(p_name);
+		if (E) {
+			metadata.remove(E);
 
 			if (signal_mutex || !signal_map.is_empty() || script_instance) {
 				const String sname = p_name.string();
@@ -1153,14 +1154,15 @@ void Object::set_meta(const StringName &p_name, const Variant &p_value) {
 }
 
 Variant Object::get_meta(const StringName &p_name, const Variant &p_default) const {
-	if (!metadata.has(p_name)) {
+	const Variant *val = metadata.getptr(p_name);
+	if (!val) {
 		if (p_default != Variant()) {
 			return p_default;
 		} else {
 			ERR_FAIL_V_MSG(Variant(), vformat("The object does not have any 'meta' values with the key '%s'.", p_name));
 		}
 	}
-	return metadata[p_name];
+	return *val;
 }
 
 void Object::remove_meta(const StringName &p_name) {
@@ -1170,10 +1172,17 @@ void Object::remove_meta(const StringName &p_name) {
 }
 
 void Object::merge_meta_from(const Object *p_src) {
-	List<StringName> meta_keys;
-	p_src->get_meta_list(&meta_keys);
-	for (const StringName &key : meta_keys) {
-		set_meta(key, p_src->get_meta(key));
+	if (p_src == this || p_src->metadata.is_empty()) {
+		return;
+	}
+	LocalVector<StringName> keys;
+	keys.reserve(p_src->metadata.size());
+	for (const KeyValue<StringName, Variant> &E : p_src->metadata) {
+		keys.push_back(E.key);
+	}
+	for (const StringName &key : keys) {
+		Variant value = p_src->get_meta(key);
+		set_meta(key, value);
 	}
 }
 
@@ -1301,6 +1310,7 @@ Error Object::emit_signalp(const StringName &p_name, const Variant **p_args, int
 	Callable *slot_callables = (Callable *)slot_callable_stack;
 	uint32_t *slot_flags = slot_flags_stack;
 	uint32_t slot_count = 0;
+	bool has_one_shot = false;
 
 	{
 		ObjectSignalLock signal_lock(this);
@@ -1326,7 +1336,9 @@ Error Object::emit_signalp(const StringName &p_name, const Variant **p_args, int
 		// will not affect the signal calling.
 		for (const KeyValue<Callable, SignalData::Slot> &slot_kv : s->slot_map) {
 			memnew_placement(&slot_callables[slot_count], Callable(slot_kv.value.conn.callable));
-			slot_flags[slot_count] = slot_kv.value.conn.flags;
+			const uint32_t f = slot_kv.value.conn.flags;
+			slot_flags[slot_count] = f;
+			has_one_shot = has_one_shot || (f & CONNECT_ONE_SHOT);
 			++slot_count;
 		}
 
@@ -1334,7 +1346,7 @@ Error Object::emit_signalp(const StringName &p_name, const Variant **p_args, int
 	}
 
 	// Disconnect all one-shot connections before emitting to prevent recursion.
-	for (uint32_t i = 0; i < slot_count; ++i) {
+	for (uint32_t i = 0; has_one_shot && i < slot_count; ++i) {
 		bool disconnect = slot_flags[i] & CONNECT_ONE_SHOT;
 #ifdef TOOLS_ENABLED
 		if (disconnect && (slot_flags[i] & CONNECT_PERSIST) && Engine::get_singleton()->is_editor_hint()) {
@@ -1652,14 +1664,14 @@ Error Object::connect(const StringName &p_signal, const Callable &p_callable, ui
 
 		ERR_FAIL_COND_V_MSG(!signal_is_valid, ERR_INVALID_PARAMETER, vformat("In Object of type '%s': Attempt to connect nonexistent signal '%s' to callable '%s'.", String(get_class()), p_signal, p_callable));
 
-		signal_map[p_signal] = SignalData();
-		s = &signal_map[p_signal];
+		s = &signal_map.insert(p_signal, SignalData())->value;
 	}
 
 	//compare with the base callable, so binds can be ignored
-	if (s->slot_map.has(*p_callable.get_base_comparator())) {
+	const Callable &base_comp = *p_callable.get_base_comparator();
+	if (SignalData::Slot *existing_slot = s->slot_map.getptr(base_comp)) {
 		if (p_flags & CONNECT_REFERENCE_COUNTED) {
-			s->slot_map[*p_callable.get_base_comparator()].reference_count++;
+			existing_slot->reference_count++;
 			return OK;
 		} else {
 			ERR_FAIL_V_MSG(ERR_INVALID_PARAMETER, vformat("Signal '%s' is already connected to given callable '%s' in that object.", p_signal, p_callable));
@@ -1681,7 +1693,7 @@ Error Object::connect(const StringName &p_signal, const Callable &p_callable, ui
 	}
 
 	//use callable version as key, so binds can be ignored
-	s->slot_map[*p_callable.get_base_comparator()] = slot;
+	s->slot_map.insert(base_comp, slot);
 
 	return OK;
 }
@@ -1745,9 +1757,10 @@ bool Object::_disconnect(const StringName &p_signal, const Callable &p_callable,
 	}
 	ERR_FAIL_NULL_V_MSG(s, false, vformat("Disconnecting nonexistent signal '%s' in '%s'.", p_signal, to_string()));
 
-	ERR_FAIL_COND_V_MSG(!s->slot_map.has(*p_callable.get_base_comparator()), false, vformat("Attempt to disconnect a nonexistent connection from '%s'. Signal: '%s', callable: '%s'.", to_string(), p_signal, p_callable));
+	HashMap<Callable, SignalData::Slot>::Iterator E = s->slot_map.find(*p_callable.get_base_comparator());
+	ERR_FAIL_COND_V_MSG(!E, false, vformat("Attempt to disconnect a nonexistent connection from '%s'. Signal: '%s', callable: '%s'.", to_string(), p_signal, p_callable));
 
-	SignalData::Slot *slot = &s->slot_map[*p_callable.get_base_comparator()];
+	SignalData::Slot *slot = &E->value;
 
 	if (!p_force) {
 		slot->reference_count--; // by default is zero, if it was not referenced it will go below it
@@ -1760,10 +1773,10 @@ bool Object::_disconnect(const StringName &p_signal, const Callable &p_callable,
 		target_object->connections.erase(slot->cE);
 	}
 
-	s->slot_map.erase(*p_callable.get_base_comparator());
+	s->slot_map.remove(E);
 
-	const GDType::Member *member = get_gdtype().members().getptr(p_signal);
-	if (s->slot_map.is_empty() && member && member->type == GDType::Member::Type::SIGNAL) {
+	const GDType::Member *member = s->slot_map.is_empty() ? get_gdtype().members().getptr(p_signal) : nullptr;
+	if (member && member->type == GDType::Member::Type::SIGNAL) {
 		//not user signal, delete
 		signal_map.erase(p_signal);
 	}

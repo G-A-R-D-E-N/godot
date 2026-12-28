@@ -1820,7 +1820,8 @@ void TextureStorage::texture_drawable_blit_rect(const TypedArray<RID> &p_texture
 	int TEX_BLIT_TEXTURE_SET = 0;
 	int srgb_mask = 0;
 	const int srgbMaskArray[4] = { 1, 2, 4, 8 };
-	LocalVector<RD::Uniform> uniforms;
+	thread_local LocalVector<RD::Uniform> uniforms;
+	uniforms.clear();
 
 	int i = 0;
 	while (i < 4) {
@@ -1837,32 +1838,20 @@ void TextureStorage::texture_drawable_blit_rect(const TypedArray<RID> &p_texture
 		}
 
 		// Load and bind source textures, load default Black if source is bad.
-		RD::Uniform u;
-		u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
-		u.binding = i;
+		RID src_rid = default_tex_rid;
 		if (i < p_source_textures.size()) {
 			src_textures[i] = get_texture(p_source_textures[i]);
-			if (!src_textures[i]) {
-				u.append_id(default_tex_rid);
-			} else {
+			if (src_textures[i]) {
 				_keep_streamed_texture_full(p_source_textures[i]);
-				u.append_id(src_textures[i]->rd_texture);
+				src_rid = src_textures[i]->rd_texture;
 			}
-		} else {
-			u.append_id(default_tex_rid);
 		}
-		uniforms.push_back(u);
+		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, i, src_rid));
 
 		i += 1;
 	}
 
-	{
-		RD::Uniform u;
-		u.uniform_type = RD::UNIFORM_TYPE_STORAGE_BUFFER;
-		u.binding = 4;
-		u.append_id(RendererRD::MaterialStorage::get_singleton()->global_shader_uniforms_get_storage_buffer());
-		uniforms.push_back(u);
-	}
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 4, RendererRD::MaterialStorage::get_singleton()->global_shader_uniforms_get_storage_buffer()));
 
 	// Calculates the Rects Offset & Size in UV space for Shader to scale Vertex Quad correctly
 	Vector2i size = texture_2d_get_size(p_textures[0]);
@@ -5390,44 +5379,51 @@ void TextureStorage::render_target_sdf_process(RID p_render_target) {
 		};
 	}
 
-	RD::ComputeListID compute_list = RD::get_singleton()->compute_list_begin();
+	RD *rd = RD::get_singleton();
+	RD::ComputeListID compute_list = rd->compute_list_begin();
 
 	/* Load */
 
-	RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, rt_sdf.pipelines[shrink ? RenderTargetSDF::SHADER_LOAD_SHRINK : RenderTargetSDF::SHADER_LOAD]);
-	RD::get_singleton()->compute_list_bind_uniform_set(compute_list, rt->sdf_buffer_process_uniform_sets[1], 0); //fill [0]
-	RD::get_singleton()->compute_list_set_push_constant(compute_list, &push_constant, sizeof(RenderTargetSDF::PushConstant));
+	rd->compute_list_bind_compute_pipeline(compute_list, rt_sdf.pipelines[shrink ? RenderTargetSDF::SHADER_LOAD_SHRINK : RenderTargetSDF::SHADER_LOAD]);
+	rd->compute_list_bind_uniform_set(compute_list, rt->sdf_buffer_process_uniform_sets[1], 0);
+	rd->compute_list_set_push_constant(compute_list, &push_constant, sizeof(RenderTargetSDF::PushConstant));
 
-	RD::get_singleton()->compute_list_dispatch_threads(compute_list, push_constant.size[0], push_constant.size[1], 1);
+	rd->compute_list_dispatch_threads(compute_list, push_constant.size[0], push_constant.size[1], 1);
+	rd->compute_list_end();
 
 	/* Process */
 
 	int stride = Math::nearest_power_of_2_templated(MAX(push_constant.size[0], push_constant.size[1]) / 2);
 
-	RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, rt_sdf.pipelines[RenderTargetSDF::SHADER_PROCESS]);
-
-	RD::get_singleton()->compute_list_add_barrier(compute_list);
 	bool swap = false;
 
 	//jumpflood
-	while (stride > 0) {
-		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, rt->sdf_buffer_process_uniform_sets[swap ? 1 : 0], 0);
-		push_constant.stride = stride;
-		RD::get_singleton()->compute_list_set_push_constant(compute_list, &push_constant, sizeof(RenderTargetSDF::PushConstant));
-		RD::get_singleton()->compute_list_dispatch_threads(compute_list, push_constant.size[0], push_constant.size[1], 1);
-		stride /= 2;
-		swap = !swap;
-		RD::get_singleton()->compute_list_add_barrier(compute_list);
+	if (stride > 0) {
+		compute_list = rd->compute_list_begin();
+		rd->compute_list_bind_compute_pipeline(compute_list, rt_sdf.pipelines[RenderTargetSDF::SHADER_PROCESS]);
+		while (stride > 0) {
+			rd->compute_list_bind_uniform_set(compute_list, rt->sdf_buffer_process_uniform_sets[swap ? 1 : 0], 0);
+			push_constant.stride = stride;
+			rd->compute_list_set_push_constant(compute_list, &push_constant, sizeof(RenderTargetSDF::PushConstant));
+			rd->compute_list_dispatch_threads(compute_list, push_constant.size[0], push_constant.size[1], 1);
+			stride /= 2;
+			swap = !swap;
+			if (stride > 0) {
+				rd->compute_list_add_barrier(compute_list);
+			}
+		}
+		rd->compute_list_end();
 	}
 
 	/* Store */
 
-	RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, rt_sdf.pipelines[shrink ? RenderTargetSDF::SHADER_STORE_SHRINK : RenderTargetSDF::SHADER_STORE]);
-	RD::get_singleton()->compute_list_bind_uniform_set(compute_list, rt->sdf_buffer_process_uniform_sets[swap ? 1 : 0], 0);
-	RD::get_singleton()->compute_list_set_push_constant(compute_list, &push_constant, sizeof(RenderTargetSDF::PushConstant));
-	RD::get_singleton()->compute_list_dispatch_threads(compute_list, push_constant.size[0], push_constant.size[1], 1);
+	compute_list = rd->compute_list_begin();
+	rd->compute_list_bind_compute_pipeline(compute_list, rt_sdf.pipelines[shrink ? RenderTargetSDF::SHADER_STORE_SHRINK : RenderTargetSDF::SHADER_STORE]);
+	rd->compute_list_bind_uniform_set(compute_list, rt->sdf_buffer_process_uniform_sets[swap ? 1 : 0], 0);
+	rd->compute_list_set_push_constant(compute_list, &push_constant, sizeof(RenderTargetSDF::PushConstant));
+	rd->compute_list_dispatch_threads(compute_list, push_constant.size[0], push_constant.size[1], 1);
 
-	RD::get_singleton()->compute_list_end();
+	rd->compute_list_end();
 }
 
 void TextureStorage::render_target_copy_to_back_buffer(RID p_render_target, const Rect2i &p_region, bool p_gen_mipmaps) {

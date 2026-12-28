@@ -145,7 +145,7 @@ void Luminance::LuminanceBuffers::configure(RenderSceneBuffersRD *p_render_buffe
 
 		if (final) {
 			tf.usage_bits |= RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_CAN_COPY_TO_BIT;
-			if (GLOBAL_GET("rendering/environment/auto_exposure/debug_log")) {
+			if (GLOBAL_GET_CACHED(bool, "rendering/environment/auto_exposure/debug_log")) {
 				tf.usage_bits |= RD::TEXTURE_USAGE_CAN_COPY_FROM_BIT;
 			}
 		}
@@ -342,7 +342,8 @@ void Luminance::luminance_reduction(RID p_source_texture, const Size2i p_source_
 				RD::Uniform u_prev_texture(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, default_sampler, p_luminance_buffers->current);
 				RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 2, u_prev_texture), 2);
 			} else {
-				RD::get_singleton()->compute_list_add_barrier(compute_list); //needs barrier, wait until previous is done
+				RD::get_singleton()->compute_list_end();
+				compute_list = RD::get_singleton()->compute_list_begin();
 
 				if (i == level_count - 1 && !p_set) {
 					const LuminanceReduceMode mode = skips_near ? LUMINANCE_REDUCE_SKIP_NEAR_WRITE : LUMINANCE_REDUCE_WRITE;
@@ -433,7 +434,8 @@ void Luminance::luminance_histogram_meter(RID p_source_texture, const Size2i p_s
 	RD::get_singleton()->compute_list_set_push_constant(compute_list, &push_constant, sizeof(LuminanceHistogramPushConstant));
 	RD::get_singleton()->compute_list_dispatch_threads(compute_list, Math::division_round_up(p_source_size.x, stride), Math::division_round_up(p_source_size.y, stride), 1);
 
-	RD::get_singleton()->compute_list_add_barrier(compute_list);
+	RD::get_singleton()->compute_list_end();
+	compute_list = RD::get_singleton()->compute_list_begin();
 
 	shader = luminance_histogram.shader.version_get_shader(luminance_histogram.shader_version, LUMINANCE_HISTOGRAM_RESOLVE);
 	RD::Uniform u_prev_texture(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, default_sampler, p_luminance_buffers->current);
