@@ -6,6 +6,7 @@ Every pull request must add at least one timestamped entry below describing what
 
 Format: `- [YYYY-MM-DD HH:MM UTC] Clear description of what the PR changes.`
 
+- [2026-12-27 23:44 UTC] Reduce SceneTree COW copies, per-frame animation/audio allocations, PCK overhead, and nested map lookups across 30 core, scene, animation, UI, and server files.
 - [2026-12-27 23:45 UTC] Split cross-pipeline compute barriers and reduce Post-FX, SMAA, compositor, VisBuf, and MediaRenderer per-frame allocations.
 - [2026-12-27 17:15 UTC] Harden audio effects against reverb spread buffer overruns, recording worker data races, invalid capture lengths, and spectrum analyzer divide-by-zero.
 - [2026-12-27 18:50 UTC] Cancel queued async navigation region iteration builds and drain them inline in `NavRegion3D` and `NavRegion2D` destructors so unloading regions never stalls the main thread behind a busy `WorkerThreadPool`.

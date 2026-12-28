@@ -437,11 +437,12 @@ Error ResourceLoaderBinary::parse_variant(Variant &r_v) {
 					}
 
 					//always use internal cache for loading internal resources
-					if (!internal_index_cache.has(path)) {
+					const Ref<Resource> *cached = internal_index_cache.getptr(path);
+					if (!cached) {
 						WARN_PRINT(vformat("Couldn't load resource (no cache): %s.", path));
 						r_v = Variant();
 					} else {
-						r_v = internal_index_cache[path];
+						r_v = *cached;
 					}
 				} break;
 				case OBJECT_EXTERNAL_RESOURCE: {
@@ -461,8 +462,8 @@ Error ResourceLoaderBinary::parse_variant(Variant &r_v) {
 						path = ProjectSettings::get_singleton()->localize_path(res_path.get_base_dir().path_join(path));
 					}
 
-					if (remaps.find(path)) {
-						path = remaps[path];
+					if (const String *remapped = remaps.getptr(path)) {
+						path = *remapped;
 					}
 
 					Ref<Resource> res = ResourceLoader::load(path, exttype, cache_mode_for_external);
@@ -679,8 +680,8 @@ Error ResourceLoaderBinary::load() {
 	for (int i = 0; i < external_resources.size(); i++) {
 		String path = external_resources[i].path;
 
-		if (remaps.has(path)) {
-			path = remaps[path];
+		if (const String *remapped = remaps.getptr(path)) {
+			path = *remapped;
 		}
 
 		if (!path.contains("://") && path.is_relative_path()) {
@@ -718,7 +719,7 @@ Error ResourceLoaderBinary::load() {
 				internal_resources.write[i].path = path; // Update path.
 			}
 
-			if (cache_mode == ResourceFormatLoader::CACHE_MODE_REUSE && ResourceCache::has(path)) {
+			if (cache_mode == ResourceFormatLoader::CACHE_MODE_REUSE) {
 				Ref<Resource> cached = ResourceCache::get_ref(path);
 				if (cached.is_valid()) {
 					//already loaded, don't do anything

@@ -58,6 +58,10 @@ int ShaderPreprocessor::Tokenizer::get_index() const {
 }
 
 void ShaderPreprocessor::Tokenizer::get_and_clear_generated(LocalVector<char32_t> *r_out) {
+	if (generated.is_empty()) {
+		return;
+	}
+	r_out->reserve(r_out->size() + generated.size());
 	for (uint32_t i = 0; i < generated.size(); i++) {
 		r_out->push_back(generated[i].text);
 	}
@@ -256,6 +260,7 @@ bool ShaderPreprocessor::CommentRemover::advance(char32_t p_what) {
 
 String ShaderPreprocessor::CommentRemover::strip() {
 	stripped.clear();
+	stripped.reserve(code.size());
 	index = 0;
 	line = 0;
 	comment_line_open = 0;
@@ -1222,8 +1227,11 @@ String ShaderPreprocessor::next_directive(Tokenizer *p_tokenizer, const Vector<S
 }
 
 void ShaderPreprocessor::add_to_output(const String &p_str) {
-	for (int i = 0; i < p_str.length(); i++) {
-		output.push_back(p_str[i]);
+	const int len = p_str.length();
+	if (len > 0) {
+		const uint32_t old_size = output.size();
+		output.resize(old_size + uint32_t(len));
+		memcpy(output.ptr() + old_size, p_str.ptr(), size_t(len) * sizeof(char32_t));
 	}
 }
 
@@ -1272,6 +1280,7 @@ Error ShaderPreprocessor::preprocess(State *p_state, const String &p_code, Strin
 		set_error(error, remover.get_error_line());
 		return FAILED;
 	}
+	output.reserve(stripped.size());
 
 	// Track code hashes to prevent cyclic include.
 	uint64_t code_hash = p_code.hash64();
