@@ -371,25 +371,25 @@ bool Control::_set(const StringName &p_name, const Variant &p_value) {
 
 	if (p_value.get_type() == Variant::NIL || (p_value.get_type() == Variant::OBJECT && (Object *)p_value == nullptr)) {
 		if (name.begins_with("theme_override_icons/")) {
-			String dname = name.get_slicec('/', 1);
-			if (data.theme_icon_override.has(dname)) {
-				data.theme_icon_override[dname]->disconnect_changed(callable_mp(this, &Control::_notify_theme_override_changed));
+			const StringName dname = name.get_slicec('/', 1);
+			if (auto it = data.theme_icon_override.find(dname)) {
+				it->value->disconnect_changed(callable_mp(this, &Control::_notify_theme_override_changed));
+				data.theme_icon_override.remove(it);
 			}
-			data.theme_icon_override.erase(dname);
 			_notify_theme_override_changed();
 		} else if (name.begins_with("theme_override_styles/")) {
-			String dname = name.get_slicec('/', 1);
-			if (data.theme_style_override.has(dname)) {
-				data.theme_style_override[dname]->disconnect_changed(callable_mp(this, &Control::_notify_theme_override_changed));
+			const StringName dname = name.get_slicec('/', 1);
+			if (auto it = data.theme_style_override.find(dname)) {
+				it->value->disconnect_changed(callable_mp(this, &Control::_notify_theme_override_changed));
+				data.theme_style_override.remove(it);
 			}
-			data.theme_style_override.erase(dname);
 			_notify_theme_override_changed();
 		} else if (name.begins_with("theme_override_fonts/")) {
-			String dname = name.get_slicec('/', 1);
-			if (data.theme_font_override.has(dname)) {
-				data.theme_font_override[dname]->disconnect_changed(callable_mp(this, &Control::_notify_theme_override_changed));
+			const StringName dname = name.get_slicec('/', 1);
+			if (auto it = data.theme_font_override.find(dname)) {
+				it->value->disconnect_changed(callable_mp(this, &Control::_notify_theme_override_changed));
+				data.theme_font_override.remove(it);
 			}
-			data.theme_font_override.erase(dname);
 			_notify_theme_override_changed();
 		} else if (name.begins_with("theme_override_font_sizes/")) {
 			String dname = name.get_slicec('/', 1);
@@ -404,11 +404,11 @@ bool Control::_set(const StringName &p_name, const Variant &p_value) {
 			data.theme_constant_override.erase(dname);
 			_notify_theme_override_changed();
 		} else if (name.begins_with("theme_override_sounds/")) {
-			String dname = name.get_slicec('/', 1);
-			if (data.theme_sound_override.has(dname)) {
-				data.theme_sound_override[dname]->disconnect_changed(callable_mp(this, &Control::_notify_theme_override_changed));
+			const StringName dname = name.get_slicec('/', 1);
+			if (auto it = data.theme_sound_override.find(dname)) {
+				it->value->disconnect_changed(callable_mp(this, &Control::_notify_theme_override_changed));
+				data.theme_sound_override.remove(it);
 			}
-			data.theme_sound_override.erase(dname);
 			_notify_theme_override_changed();
 		} else {
 			return false;
@@ -452,26 +452,26 @@ bool Control::_get(const StringName &p_name, Variant &r_ret) const {
 	}
 
 	if (sname.begins_with("theme_override_icons/")) {
-		String name = sname.get_slicec('/', 1);
-		r_ret = data.theme_icon_override.has(name) ? Variant(data.theme_icon_override[name]) : Variant();
+		const Ref<Texture2D> *val = data.theme_icon_override.getptr(StringName(sname.get_slicec('/', 1)));
+		r_ret = val ? Variant(*val) : Variant();
 	} else if (sname.begins_with("theme_override_styles/")) {
-		String name = sname.get_slicec('/', 1);
-		r_ret = data.theme_style_override.has(name) ? Variant(data.theme_style_override[name]) : Variant();
+		const Ref<StyleBox> *val = data.theme_style_override.getptr(StringName(sname.get_slicec('/', 1)));
+		r_ret = val ? Variant(*val) : Variant();
 	} else if (sname.begins_with("theme_override_fonts/")) {
-		String name = sname.get_slicec('/', 1);
-		r_ret = data.theme_font_override.has(name) ? Variant(data.theme_font_override[name]) : Variant();
+		const Ref<Font> *val = data.theme_font_override.getptr(StringName(sname.get_slicec('/', 1)));
+		r_ret = val ? Variant(*val) : Variant();
 	} else if (sname.begins_with("theme_override_font_sizes/")) {
-		String name = sname.get_slicec('/', 1);
-		r_ret = data.theme_font_size_override.has(name) ? Variant(data.theme_font_size_override[name]) : Variant();
+		const int *val = data.theme_font_size_override.getptr(StringName(sname.get_slicec('/', 1)));
+		r_ret = val ? Variant(*val) : Variant();
 	} else if (sname.begins_with("theme_override_colors/")) {
-		String name = sname.get_slicec('/', 1);
-		r_ret = data.theme_color_override.has(name) ? Variant(data.theme_color_override[name]) : Variant();
+		const Color *val = data.theme_color_override.getptr(StringName(sname.get_slicec('/', 1)));
+		r_ret = val ? Variant(*val) : Variant();
 	} else if (sname.begins_with("theme_override_constants/")) {
-		String name = sname.get_slicec('/', 1);
-		r_ret = data.theme_constant_override.has(name) ? Variant(data.theme_constant_override[name]) : Variant();
+		const int *val = data.theme_constant_override.getptr(StringName(sname.get_slicec('/', 1)));
+		r_ret = val ? Variant(*val) : Variant();
 	} else if (sname.begins_with("theme_override_sounds/")) {
-		String name = sname.get_slicec('/', 1);
-		r_ret = data.theme_sound_override.has(name) ? Variant(data.theme_sound_override[name]) : Variant();
+		const Ref<AudioStream> *val = data.theme_sound_override.getptr(StringName(sname.get_slicec('/', 1)));
+		r_ret = val ? Variant(*val) : Variant();
 	} else {
 		return false;
 	}

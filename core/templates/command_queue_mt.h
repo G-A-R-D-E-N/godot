@@ -110,13 +110,15 @@ class CommandQueueMT {
 
 	BinaryMutex mutex;
 	LocalVector<uint8_t> command_mem;
+	LocalVector<uint8_t> flush_mem;
 	ConditionVariable sync_cond_var;
 	uint32_t sync_head = 0;
 	uint32_t sync_tail = 0;
 	uint32_t sync_awaiters = 0;
 	WorkerThreadPool::TaskID pump_task_id = WorkerThreadPool::INVALID_TASK_ID;
-	uint64_t flush_read_ptr = 0;
 	uint32_t wake_batch_bytes = 0;
+	bool flush_in_progress = false;
+	bool reentrant_push = false;
 	std::atomic<bool> pending{ false };
 
 	template <typename T, typename... Args>
@@ -130,13 +132,16 @@ class CommandQueueMT {
 		*(uint64_t *)&command_mem[size] = alloc_size;
 		void *cmd = &command_mem[size + sizeof(uint64_t)];
 		memnew_placement(cmd, T(std::forward<Args>(p_args)...));
-		pending.store(true);
+		pending.store(true, std::memory_order_release);
 	}
 
 	template <typename T, bool NeedsSync, typename... Args>
 	_FORCE_INLINE_ void _push_internal(MutexLock<BinaryMutex> &p_lock, Args &&...p_args) {
 		const uint64_t size_before = command_mem.size();
 		create_command<T>(std::forward<Args>(p_args)...);
+		if (flushing) {
+			reentrant_push = true;
+		}
 
 		if (pump_task_id != WorkerThreadPool::INVALID_TASK_ID) {
 			if (NeedsSync || wake_batch_bytes == 0 || size_before / wake_batch_bytes != command_mem.size() / wake_batch_bytes) {
@@ -176,43 +181,58 @@ class CommandQueueMT {
 
 		MutexLock lock(mutex);
 
-		if (unlikely(flush_read_ptr)) {
+		if (unlikely(flush_in_progress)) {
 			// Another thread is flushing.
 			_sync_internal(lock);
 			flushing = false;
 			return;
 		}
 
-		alignas(uint64_t) char cmd_local_mem[MAX_COMMAND_SIZE];
-
-		while (flush_read_ptr < command_mem.size()) {
-			uint64_t size = *(uint64_t *)&command_mem[flush_read_ptr];
-			flush_read_ptr += sizeof(uint64_t);
-
-			CommandBase *cmd_original = reinterpret_cast<CommandBase *>(&command_mem[flush_read_ptr]);
-			CommandBase *cmd_local = reinterpret_cast<CommandBase *>(cmd_local_mem);
-			memcpy(cmd_local_mem, (char *)cmd_original, size);
-
-			lock.temp_unlock();
-			cmd_local->call();
-			const bool needs_sync = cmd_local->sync;
-			cmd_local->~CommandBase();
-			lock.temp_relock();
-
-			if (unlikely(needs_sync)) {
-				sync_head++;
-				lock.temp_unlock();
-				sync_cond_var.notify_all();
-				lock.temp_relock();
-			}
-
-			flush_read_ptr += size;
+		if (command_mem.is_empty()) {
+			pending.store(false, std::memory_order_release);
+			flushing = false;
+			return;
 		}
 
-		command_mem.clear();
-		pending.store(false);
-		flush_read_ptr = 0;
+		flush_in_progress = true;
 
+		while (!command_mem.is_empty()) {
+			SWAP(command_mem, flush_mem);
+			reentrant_push = false;
+
+			lock.temp_unlock();
+
+			uint64_t read_ptr = 0;
+			const uint64_t flush_size = flush_mem.size();
+			while (read_ptr < flush_size) {
+				uint64_t size = *(uint64_t *)&flush_mem[read_ptr];
+				read_ptr += sizeof(uint64_t);
+
+				CommandBase *cmd = reinterpret_cast<CommandBase *>(&flush_mem[read_ptr]);
+				const bool needs_sync = cmd->sync;
+				cmd->call();
+				cmd->~CommandBase();
+
+				if (unlikely(needs_sync)) {
+					lock.temp_relock();
+					sync_head++;
+					lock.temp_unlock();
+					sync_cond_var.notify_all();
+				}
+
+				read_ptr += size;
+			}
+
+			flush_mem.clear();
+			lock.temp_relock();
+
+			if (pump_task_id == WorkerThreadPool::INVALID_TASK_ID && sync_awaiters == 0 && !reentrant_push) {
+				break;
+			}
+		}
+
+		flush_in_progress = false;
+		pending.store(!command_mem.is_empty(), std::memory_order_release);
 		_prevent_sync_wraparound();
 
 		flushing = false;
@@ -259,7 +279,7 @@ public:
 	}
 
 	_FORCE_INLINE_ void flush_if_pending() {
-		if (unlikely(pending.load())) {
+		if (unlikely(pending.load(std::memory_order_acquire))) {
 			_flush();
 		}
 	}

@@ -246,6 +246,11 @@ void VisbufGeometryPool::_start_step_changes_locked() {
 	static constexpr uint32_t MOST_CHANGES = 16u;
 	const uint64_t frame = RSG::rasterizer->get_frame_number();
 	StepChoice &choice = *step_choice;
+	if (step_changes.size() >= MOST_CHANGES || choice.queue_at >= choice.queue.size()) {
+		return;
+	}
+	WorkerThreadPool *pool = WorkerThreadPool::get_singleton();
+	const bool before_pipelines = GLOBAL_GET_CACHED(bool, "rendering/occlusion/visbuf_trees_before_pipelines");
 	while (step_changes.size() < MOST_CHANGES && choice.queue_at < choice.queue.size()) {
 		const VisbufStepChooser::Change &wanted = choice.queue[choice.queue_at++];
 		StepTree *tree = _find_step_tree_locked(wanted);
@@ -259,9 +264,9 @@ void VisbufGeometryPool::_start_step_changes_locked() {
 		change->step = wanted.step;
 		tree->change = change;
 		step_changes.push_back(change);
-		change->task_id = WorkerThreadPool::get_singleton()->add_native_task(&_read_steps_worker, change, false, "VisbufStepRead");
-		if (GLOBAL_GET_CACHED(bool, "rendering/occlusion/visbuf_trees_before_pipelines")) {
-			WorkerThreadPool::get_singleton()->move_task_to_front(change->task_id);
+		change->task_id = pool->add_native_task(&_read_steps_worker, change, false, "VisbufStepRead");
+		if (before_pipelines) {
+			pool->move_task_to_front(change->task_id);
 		}
 	}
 }
@@ -298,6 +303,7 @@ uint64_t VisbufGeometryPool::_upload_step_locked(StepChange &r_change, uint64_t 
 		uint64_t size;
 		const void *data;
 	};
+	RD *rd = RD::get_singleton();
 	uint64_t part_start = 0;
 	uint64_t sent_bytes = 0;
 	for (uint32_t i = 0; i < r_change.ranges.size(); i++) {
@@ -315,7 +321,7 @@ uint64_t VisbufGeometryPool::_upload_step_locked(StepChange &r_change, uint64_t 
 			if (sent_bytes < p_budget && r_change.uploaded_bytes < part_start + part.size) {
 				const uint64_t from = r_change.uploaded_bytes - part_start;
 				const uint64_t count = MIN(part.size - from, p_budget - sent_bytes);
-				RD::get_singleton()->buffer_update(part.buffer, uint32_t(part.offset + from), uint32_t(count), static_cast<const uint8_t *>(part.data) + from);
+				rd->buffer_update(part.buffer, uint32_t(part.offset + from), uint32_t(count), static_cast<const uint8_t *>(part.data) + from);
 				r_change.uploaded_bytes += count;
 				sent_bytes += count;
 			}
