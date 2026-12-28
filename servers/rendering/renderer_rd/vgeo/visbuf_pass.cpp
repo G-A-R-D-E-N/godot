@@ -824,7 +824,7 @@ void VisbufPass::_print_last_stats() {
 			st[9], st[10], st[11], st[7], st[12], st[13], st[14], st[8], st[15], st[16], st[0], st[1], st[2], st[3], st[5], st[6], st[17], st[18],
 			pending_batches.size(), placement_ranges.get_used(), placements_written, _get_listed_clusters(), draws_kept ? kept_count : 0u, kept_batches.size(), mesh_shaders_ready ? 1 : 0));
 	if (is_compact_geometry_enabled()) {
-		print_line(vformat("[GARDEN_VGEO_CONES] faces_away=%d", st[20]));
+		print_line(vformat("[GARDEN_VGEO_CONES] faces_away=%d", st[21]));
 	}
 	if (packs_small_batches()) {
 		uint32_t groups = 0;

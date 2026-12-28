@@ -85,7 +85,7 @@ public:
 	static constexpr uint32_t MAX_LISTED_PLACEMENTS = 1048576u;
 	static constexpr uint32_t MAX_PIECES = 262144u;
 	static constexpr uint32_t BATCH_PLACEMENTS = 64u;
-	static constexpr uint32_t COUNTER_COUNT = 20u;
+	static constexpr uint32_t COUNTER_COUNT = 21u;
 	static constexpr uint32_t HW_DRAW_STRIDE = 4u * sizeof(uint32_t);
 	static constexpr uint32_t DRAW_SIZE_CLASSES = 8u;
 	static constexpr uint32_t DRAW_TRIANGLE_STEP = 16u;

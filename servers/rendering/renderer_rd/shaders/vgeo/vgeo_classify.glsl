@@ -57,6 +57,7 @@ layout(set = 0, binding = 6, std430) buffer CountersBuffer {
 	uint stat_refused;
 	uint stat_without_piece;
 	uint listed_objects;
+	uint spare_slots;
 #ifdef VGEO_HAS_CONES
 	uint stat_faces_away;
 #endif
@@ -349,21 +350,31 @@ bool vgeo_look_again(VisbufClusterRef p_cref) {
 }
 #endif
 
-void vgeo_draw_cluster(VisbufClusterRef p_cref, MeshletDesc p_meshlet, vec3 p_center, float p_radius) {
+void vgeo_draw_cluster(VisbufClusterRef p_cref, MeshletDesc p_meshlet, vec3 p_center, float p_radius, bool p_was_hidden) {
 	uint slot = atomicAdd(counters.slots, 1u);
 	if (slot >= vgeo_get_slot_limit()) {
+		uint spare = SECOND_LOOK_ROOM;
 #ifndef STEP_CLUSTERS
 		if ((params.flags & FLAG_LOOKS_AGAIN) != 0u) {
-			atomicAdd(counters.slots, 0xFFFFFFFFu);
-			if (vgeo_look_again(p_cref)) {
+			bool waits = vgeo_look_again(p_cref);
+			if (!waits && !p_was_hidden) {
+				spare = atomicAdd(counters.spare_slots, 1u);
+			}
+			if (spare >= SECOND_LOOK_ROOM) {
+				atomicAdd(counters.slots, 0xFFFFFFFFu);
+			}
+			if (waits) {
 				return;
 			}
 		}
 #endif
-		if (vgeo_collects_stats()) {
-			atomicAdd(counters.stat_refused, 1u);
+		if (spare >= SECOND_LOOK_ROOM) {
+			if (vgeo_collects_stats()) {
+				atomicAdd(counters.stat_refused, 1u);
+			}
+			return;
 		}
-		return;
+		slot = vgeo_get_slot_limit() + spare;
 	}
 	uint look = vgeo_get_look();
 	uint needs_discard = (p_cref.draw_flags & VGEO_DRAW_ALPHA_CLIP) != 0u || vgeo_get_fade(p_cref.draw_flags) < 0.999 ? 1u : 0u;
@@ -428,7 +439,7 @@ void main() {
 		}
 		return;
 	}
-	vgeo_draw_cluster(cref, meshlet, center, radius);
+	vgeo_draw_cluster(cref, meshlet, center, radius, false);
 }
 #else
 void vgeo_test_cluster(VisbufClusterRef p_cref) {
@@ -471,7 +482,8 @@ void vgeo_test_cluster(VisbufClusterRef p_cref) {
 		return;
 	}
 #endif
-	if (vgeo_is_drawn_hidden(center, radius, p_cref.draw_flags)) {
+	bool was_hidden = vgeo_is_drawn_hidden(center, radius, p_cref.draw_flags);
+	if (was_hidden) {
 		if (vgeo_get_look() == 1u) {
 			if (vgeo_collects_stats()) {
 				atomicAdd(counters.stat_hidden, 1u);
@@ -482,7 +494,7 @@ void vgeo_test_cluster(VisbufClusterRef p_cref) {
 			return;
 		}
 	}
-	vgeo_draw_cluster(p_cref, meshlet, center, radius);
+	vgeo_draw_cluster(p_cref, meshlet, center, radius, was_hidden);
 }
 #endif
 
@@ -605,6 +617,7 @@ void vgeo_test_few_clusters(VisbufClusterRef p_cref, uint p_count, VisbufPlaceme
 	uint look = vgeo_get_look();
 	hidden &= seen;
 	uint drawn = seen & ~hidden;
+	uint unqueued = 0u;
 	if (hidden != 0u && look == 1u) {
 		if (vgeo_collects_stats()) {
 			atomicAdd(counters.stat_hidden, uint(bitCount(hidden)));
@@ -624,9 +637,10 @@ void vgeo_test_few_clusters(VisbufClusterRef p_cref, uint p_count, VisbufPlaceme
 				p_cref.meshlet_index = first_meshlet + i;
 				hidden_clusters.items[first + k] = p_cref;
 			} else {
-				drawn |= 1u << i;
+				unqueued |= 1u << i;
 			}
 		}
+		drawn |= unqueued;
 	}
 	if (drawn == 0u) {
 		return;
@@ -637,38 +651,51 @@ void vgeo_test_few_clusters(VisbufClusterRef p_cref, uint p_count, VisbufPlaceme
 	uint limit = vgeo_get_slot_limit();
 	uint fits = min(count, limit - min(first_slot, limit));
 	uint refused = count - fits;
+	uint first_spare = 0u;
+	uint spares = 0u;
 	if (refused > 0u && (params.flags & FLAG_LOOKS_AGAIN) != 0u) {
-		atomicAdd(counters.slots, 0u - refused);
+		uint unplaced = 0u;
 		for (uint k = refused; k > 0u; k--) {
 			uint i = uint(findMSB(drawn));
 			drawn ^= 1u << i;
 			p_cref.meshlet_index = first_meshlet + i;
-			refused -= vgeo_look_again(p_cref) ? 1u : 0u;
+			unplaced |= vgeo_look_again(p_cref) ? 0u : 1u << i;
 		}
+		uint seen_unplaced = unplaced & ~unqueued;
+		uint wanted = uint(bitCount(seen_unplaced));
+		if (wanted > 0u) {
+			first_spare = atomicAdd(counters.spare_slots, wanted);
+			spares = min(wanted, SECOND_LOOK_ROOM - min(first_spare, SECOND_LOOK_ROOM));
+		}
+		atomicAdd(counters.slots, 0u - (refused - spares));
+		refused = uint(bitCount(unplaced)) - spares;
+		drawn |= seen_unplaced;
 	}
+	uint placed = fits + spares;
 	uint needs_discard = (p_cref.draw_flags & VGEO_DRAW_ALPHA_CLIP) != 0u || vgeo_get_fade(p_cref.draw_flags) < 0.999 ? 1u : 0u;
 	if (vgeo_collects_stats()) {
 		atomicAdd(counters.stat_refused, refused);
-		atomicAdd(counters.stat_drawn, fits);
-		atomicAdd(counters.draws[needs_discard * 2u + look], fits);
+		atomicAdd(counters.stat_drawn, placed);
+		atomicAdd(counters.draws[needs_discard * 2u + look], placed);
 	}
-	if (fits == 0u) {
+	if (placed == 0u) {
 		return;
 	}
 	uint kind = (p_cref.draw_flags & VGEO_DRAW_DOUBLE_SIDED) + ((params.flags & FLAG_SPLIT_ALPHA) != 0u ? needs_discard * 2u : 2u);
 	uint counted = kind * VGEO_DRAW_KIND_LISTS + VGEO_DRAW_KIND_LISTS - 1u;
-	uint item = atomicAdd(draw_lists.draws[look * VGEO_DRAW_LISTS + counted].instance_count, fits);
+	uint item = atomicAdd(draw_lists.draws[look * VGEO_DRAW_LISTS + counted].instance_count, placed);
 	uint first = kind * params.max_clusters + (look == 1u ? draw_lists.draws[counted].instance_count : 0u) + item;
-	uint rows = vgeo_count_rows(item, fits);
+	uint rows = vgeo_count_rows(item, placed);
 	if (rows > 0u) {
 		atomicAdd(mesh_dispatches.items[look * 4u + kind].y, rows);
 	}
-	for (uint k = 0u; k < fits; k++) {
+	for (uint k = 0u; k < placed; k++) {
 		uint i = uint(findLSB(drawn));
 		drawn &= drawn - 1u;
 		p_cref.meshlet_index = first_meshlet + i;
-		draw_slots.items[first + k] = first_slot + k;
-		visible_clusters.clusters[first_slot + k] = p_cref;
+		uint slot = k < fits ? first_slot + k : limit + first_spare + k - fits;
+		draw_slots.items[first + k] = slot;
+		visible_clusters.clusters[slot] = p_cref;
 		if (vgeo_collects_stats()) {
 			atomicAdd(counters.stat_triangles, vgeo_load_meshlet(meshlet_descs.meshlets[p_cref.meshlet_index]).triangle_count);
 		}
