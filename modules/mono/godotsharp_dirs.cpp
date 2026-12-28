@@ -69,13 +69,14 @@ String _get_expected_build_config() {
 
 String _get_mono_user_dir() {
 #ifdef TOOLS_ENABLED
-	if (EditorPaths::get_singleton()) {
-		return EditorPaths::get_singleton()->get_data_dir().path_join("mono");
+	if (EditorPaths *editor_paths = EditorPaths::get_singleton()) {
+		return editor_paths->get_data_dir().path_join("mono");
 	} else {
-		String settings_path = OS::get_singleton()->get_data_path().path_join(OS::get_singleton()->get_godot_dir_name());
+		OS *os = OS::get_singleton();
+		String settings_path = os->get_data_path().path_join(os->get_godot_dir_name());
 
 		// Self-contained mode if a `._sc_` or `_sc_` file is present in executable dir.
-		String exe_dir = OS::get_singleton()->get_executable_path().get_base_dir();
+		String exe_dir = os->get_executable_path().get_base_dir();
 		Ref<DirAccess> d = DirAccess::create_for_path(exe_dir);
 		if (d->file_exists("._sc_") || d->file_exists("_sc_")) {
 			// contain yourself
@@ -84,7 +85,7 @@ String _get_mono_user_dir() {
 
 		// On macOS, look outside .app bundle, since .app bundle is read-only.
 		// Note: This will not work if Gatekeeper path randomization is active.
-		if (OS::get_singleton()->has_feature("macos") && exe_dir.ends_with("MacOS") && exe_dir.path_join("..").simplify_path().ends_with("Contents")) {
+		if (os->has_feature("macos") && exe_dir.ends_with("MacOS") && exe_dir.path_join("..").simplify_path().ends_with("Contents")) {
 			exe_dir = exe_dir.path_join("../../..").simplify_path();
 			d = DirAccess::create_for_path(exe_dir);
 			if (d->file_exists("._sc_") || d->file_exists("_sc_")) {
@@ -102,7 +103,7 @@ String _get_mono_user_dir() {
 
 #if !TOOLS_ENABLED
 // This should be the equivalent of GodotTools.Utils.OS.PlatformNameMap.
-static const char *platform_name_map[][2] = {
+static constexpr const char *platform_name_map[][2] = {
 	{ "Windows", "windows" },
 	{ "macOS", "macos" },
 	{ "Linux", "linuxbsd" },
@@ -144,7 +145,9 @@ public:
 
 private:
 	_GodotSharpDirs() {
-		String res_data_dir = ProjectSettings::get_singleton()->get_project_data_path().path_join("mono");
+		ProjectSettings *ps = ProjectSettings::get_singleton();
+		OS *os = OS::get_singleton();
+		String res_data_dir = ps->get_project_data_path().path_join("mono");
 		res_metadata_dir = res_data_dir.path_join("metadata");
 
 		// TODO use paths from csproj
@@ -156,9 +159,9 @@ private:
 		mono_user_dir = _get_mono_user_dir();
 #endif
 
-		String exe_dir = OS::get_singleton()->get_executable_path().get_base_dir();
+		String exe_dir = os->get_executable_path().get_base_dir();
 #ifdef MACOS_ENABLED
-		String res_dir = OS::get_singleton()->get_bundle_resource_dir();
+		String res_dir = os->get_bundle_resource_dir();
 #endif
 
 #ifdef TOOLS_ENABLED
@@ -186,11 +189,11 @@ private:
 #else
 		if (DirAccess::exists(packed_path)) {
 			// The dotnet publish data is packed in the pck/zip.
-			String data_dir_root = OS::get_singleton()->get_cache_path().path_join("data_" + appname_safe + "_" + platform + "_" + arch);
+			String data_dir_root = os->get_cache_path().path_join("data_" + appname_safe + "_" + platform + "_" + arch);
 			bool has_data = false;
 			if (!has_data) {
 				// 1. Try to access the data directly.
-				String global_packed = ProjectSettings::get_singleton()->globalize_path(packed_path);
+				String global_packed = ps->globalize_path(packed_path);
 				if (global_packed.is_absolute_path() && FileAccess::exists(global_packed.path_join(".dotnet-publish-manifest"))) {
 					data_dir_root = global_packed;
 					has_data = true;

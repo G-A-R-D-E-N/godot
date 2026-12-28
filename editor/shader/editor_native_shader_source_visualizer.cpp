@@ -31,6 +31,7 @@
 #include "editor_native_shader_source_visualizer.h"
 
 #include "core/object/class_db.h"
+#include "core/templates/local_vector.h"
 #include "editor/editor_string_names.h"
 #include "editor/settings/editor_settings.h"
 #include "editor/themes/editor_scale.h"
@@ -85,68 +86,103 @@ void EditorNativeShaderSourceVisualizer::_inspect_shader(RID p_shader) {
 	_load_theme_settings();
 
 	versions = memnew(TabContainer);
-	versions->set_theme_type_variation("TabContainerInner");
+	versions->set_theme_type_variation(SNAME("TabContainerInner"));
 	versions->set_tab_alignment(TabBar::ALIGNMENT_CENTER);
 	versions->set_v_size_flags(Control::SIZE_EXPAND_FILL);
 	versions->set_h_size_flags(Control::SIZE_EXPAND_FILL);
+
+	bool has_stages = false;
+	LocalVector<TabContainer *> vtabs;
+	vtabs.reserve(nsc.versions.size());
 	for (int i = 0; i < nsc.versions.size(); i++) {
 		TabContainer *vtab = memnew(TabContainer);
-		vtab->set_theme_type_variation("TabContainerInner");
+		vtab->set_theme_type_variation(SNAME("TabContainerInner"));
 		vtab->set_name("Version " + itos(i));
 		vtab->set_tab_alignment(TabBar::ALIGNMENT_CENTER);
 		vtab->set_v_size_flags(Control::SIZE_EXPAND_FILL);
 		vtab->set_h_size_flags(Control::SIZE_EXPAND_FILL);
 		versions->add_child(vtab);
-		for (int j = 0; j < nsc.versions[i].stages.size(); j++) {
-			CodeEdit *code_edit = memnew(CodeEdit);
-			code_edit->set_editable(false);
-			code_edit->set_syntax_highlighter(syntax_highlighter);
-			code_edit->add_theme_font_override(SceneStringName(font), get_theme_font("source", EditorStringName(EditorFonts)));
-			code_edit->add_theme_font_size_override(SceneStringName(font_size), get_theme_font_size("source_size", EditorStringName(EditorFonts)));
-			code_edit->add_theme_constant_override("line_spacing", EDITOR_GET("text_editor/appearance/whitespace/line_spacing"));
+		vtabs.push_back(vtab);
+		if (!nsc.versions[i].stages.is_empty()) {
+			has_stages = true;
+		}
+	}
 
-			// Appearance: Caret
-			code_edit->set_caret_type((TextEdit::CaretType)EDITOR_GET("text_editor/appearance/caret/type").operator int());
-			code_edit->set_caret_blink_enabled(EDITOR_GET("text_editor/appearance/caret/caret_blink"));
-			code_edit->set_caret_blink_interval(EDITOR_GET("text_editor/appearance/caret/caret_blink_interval"));
-			code_edit->set_highlight_current_line(EDITOR_GET("text_editor/appearance/caret/highlight_current_line"));
-			code_edit->set_highlight_all_occurrences(EDITOR_GET("text_editor/appearance/caret/highlight_all_occurrences"));
+	if (has_stages) {
+		const Ref<Font> source_font = get_theme_font(SNAME("source"), EditorStringName(EditorFonts));
+		const int source_font_size = get_theme_font_size(SNAME("source_size"), EditorStringName(EditorFonts));
+		const int line_spacing = EDITOR_GET("text_editor/appearance/whitespace/line_spacing");
+		const TextEdit::CaretType caret_type = (TextEdit::CaretType)EDITOR_GET("text_editor/appearance/caret/type").operator int();
+		const bool caret_blink = EDITOR_GET("text_editor/appearance/caret/caret_blink");
+		const float caret_blink_interval = EDITOR_GET("text_editor/appearance/caret/caret_blink_interval");
+		const bool highlight_current_line = EDITOR_GET("text_editor/appearance/caret/highlight_current_line");
+		const bool highlight_all_occurrences = EDITOR_GET("text_editor/appearance/caret/highlight_all_occurrences");
+		const bool show_line_numbers = EDITOR_GET("text_editor/appearance/gutters/show_line_numbers");
+		const bool line_numbers_zero_padded = EDITOR_GET("text_editor/appearance/gutters/line_numbers_zero_padded");
+		const bool show_minimap = EDITOR_GET("text_editor/appearance/minimap/show_minimap");
+		const int minimap_width = (int)EDITOR_GET("text_editor/appearance/minimap/minimap_width") * EDSCALE;
+		const bool code_folding = EDITOR_GET("text_editor/appearance/lines/code_folding");
+		const TextEdit::LineWrappingMode word_wrap = (TextEdit::LineWrappingMode)EDITOR_GET("text_editor/appearance/lines/word_wrap").operator int();
+		const TextServer::AutowrapMode autowrap_mode = (TextServer::AutowrapMode)EDITOR_GET("text_editor/appearance/lines/autowrap_mode").operator int();
+		const bool draw_tabs = EDITOR_GET("text_editor/appearance/whitespace/draw_tabs");
+		const bool draw_spaces = EDITOR_GET("text_editor/appearance/whitespace/draw_spaces");
+		const bool scroll_past_end_of_file = EDITOR_GET("text_editor/behavior/navigation/scroll_past_end_of_file");
+		const bool smooth_scrolling = EDITOR_GET("text_editor/behavior/navigation/smooth_scrolling");
+		const float v_scroll_speed = EDITOR_GET("text_editor/behavior/navigation/v_scroll_speed");
+		const bool drag_and_drop_selection = EDITOR_GET("text_editor/behavior/navigation/drag_and_drop_selection");
+		const int indent_size = EDITOR_GET("text_editor/behavior/indent/size");
+		const bool auto_indent = EDITOR_GET("text_editor/behavior/indent/auto_indent");
+		const bool indent_wrapped_lines = EDITOR_GET("text_editor/behavior/indent/indent_wrapped_lines");
 
-			// Appearance: Gutters
-			code_edit->set_draw_line_numbers(EDITOR_GET("text_editor/appearance/gutters/show_line_numbers"));
-			code_edit->set_line_numbers_zero_padded(EDITOR_GET("text_editor/appearance/gutters/line_numbers_zero_padded"));
+		for (int i = 0; i < nsc.versions.size(); i++) {
+			const auto &stages = nsc.versions[i].stages;
+			if (stages.is_empty()) {
+				continue;
+			}
+			TabContainer *vtab = vtabs[i];
+			for (int j = 0; j < stages.size(); j++) {
+				CodeEdit *code_edit = memnew(CodeEdit);
+				code_edit->set_editable(false);
+				code_edit->set_syntax_highlighter(syntax_highlighter);
+				code_edit->add_theme_font_override(SceneStringName(font), source_font);
+				code_edit->add_theme_font_size_override(SceneStringName(font_size), source_font_size);
+				code_edit->add_theme_constant_override(SNAME("line_spacing"), line_spacing);
 
-			// Appearance: Minimap
-			code_edit->set_draw_minimap(EDITOR_GET("text_editor/appearance/minimap/show_minimap"));
-			code_edit->set_minimap_width((int)EDITOR_GET("text_editor/appearance/minimap/minimap_width") * EDSCALE);
+				code_edit->set_caret_type(caret_type);
+				code_edit->set_caret_blink_enabled(caret_blink);
+				code_edit->set_caret_blink_interval(caret_blink_interval);
+				code_edit->set_highlight_current_line(highlight_current_line);
+				code_edit->set_highlight_all_occurrences(highlight_all_occurrences);
 
-			// Appearance: Lines
-			code_edit->set_line_folding_enabled(EDITOR_GET("text_editor/appearance/lines/code_folding"));
-			code_edit->set_draw_fold_gutter(EDITOR_GET("text_editor/appearance/lines/code_folding"));
-			code_edit->set_line_wrapping_mode((TextEdit::LineWrappingMode)EDITOR_GET("text_editor/appearance/lines/word_wrap").operator int());
-			code_edit->set_autowrap_mode((TextServer::AutowrapMode)EDITOR_GET("text_editor/appearance/lines/autowrap_mode").operator int());
+				code_edit->set_draw_line_numbers(show_line_numbers);
+				code_edit->set_line_numbers_zero_padded(line_numbers_zero_padded);
 
-			// Appearance: Whitespace
-			code_edit->set_draw_tabs(EDITOR_GET("text_editor/appearance/whitespace/draw_tabs"));
-			code_edit->set_draw_spaces(EDITOR_GET("text_editor/appearance/whitespace/draw_spaces"));
-			code_edit->add_theme_constant_override("line_spacing", EDITOR_GET("text_editor/appearance/whitespace/line_spacing"));
+				code_edit->set_draw_minimap(show_minimap);
+				code_edit->set_minimap_width(minimap_width);
 
-			// Behavior: Navigation
-			code_edit->set_scroll_past_end_of_file_enabled(EDITOR_GET("text_editor/behavior/navigation/scroll_past_end_of_file"));
-			code_edit->set_smooth_scroll_enabled(EDITOR_GET("text_editor/behavior/navigation/smooth_scrolling"));
-			code_edit->set_v_scroll_speed(EDITOR_GET("text_editor/behavior/navigation/v_scroll_speed"));
-			code_edit->set_drag_and_drop_selection_enabled(EDITOR_GET("text_editor/behavior/navigation/drag_and_drop_selection"));
+				code_edit->set_line_folding_enabled(code_folding);
+				code_edit->set_draw_fold_gutter(code_folding);
+				code_edit->set_line_wrapping_mode(word_wrap);
+				code_edit->set_autowrap_mode(autowrap_mode);
 
-			// Behavior: Indent
-			code_edit->set_indent_size(EDITOR_GET("text_editor/behavior/indent/size"));
-			code_edit->set_auto_indent_enabled(EDITOR_GET("text_editor/behavior/indent/auto_indent"));
-			code_edit->set_indent_wrapped_lines(EDITOR_GET("text_editor/behavior/indent/indent_wrapped_lines"));
+				code_edit->set_draw_tabs(draw_tabs);
+				code_edit->set_draw_spaces(draw_spaces);
 
-			code_edit->set_name(nsc.versions[i].stages[j].name);
-			code_edit->set_text(nsc.versions[i].stages[j].code);
-			code_edit->set_v_size_flags(Control::SIZE_EXPAND_FILL);
-			code_edit->set_h_size_flags(Control::SIZE_EXPAND_FILL);
-			vtab->add_child(code_edit);
+				code_edit->set_scroll_past_end_of_file_enabled(scroll_past_end_of_file);
+				code_edit->set_smooth_scroll_enabled(smooth_scrolling);
+				code_edit->set_v_scroll_speed(v_scroll_speed);
+				code_edit->set_drag_and_drop_selection_enabled(drag_and_drop_selection);
+
+				code_edit->set_indent_size(indent_size);
+				code_edit->set_auto_indent_enabled(auto_indent);
+				code_edit->set_indent_wrapped_lines(indent_wrapped_lines);
+
+				code_edit->set_name(stages[j].name);
+				code_edit->set_text(stages[j].code);
+				code_edit->set_v_size_flags(Control::SIZE_EXPAND_FILL);
+				code_edit->set_h_size_flags(Control::SIZE_EXPAND_FILL);
+				vtab->add_child(code_edit);
+			}
 		}
 	}
 	add_child(versions);
@@ -160,6 +196,6 @@ void EditorNativeShaderSourceVisualizer::_bind_methods() {
 EditorNativeShaderSourceVisualizer::EditorNativeShaderSourceVisualizer() {
 	syntax_highlighter.instantiate();
 
-	add_to_group("_native_shader_source_visualizer");
+	add_to_group(SNAME("_native_shader_source_visualizer"));
 	set_title(TTR("Native Shader Source Inspector"));
 }

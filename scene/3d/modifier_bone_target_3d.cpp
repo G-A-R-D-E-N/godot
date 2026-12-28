@@ -85,6 +85,7 @@ int ModifierBoneTarget3D::get_bone() const {
 void ModifierBoneTarget3D::_validate_property(PropertyInfo &p_property) const {
 	if (p_property.name == "influence") {
 		p_property.usage = PROPERTY_USAGE_READ_ONLY;
+		return;
 	}
 	if (!Engine::get_singleton()->is_editor_hint()) {
 		return;
@@ -112,8 +113,11 @@ void ModifierBoneTarget3D::_bind_methods() {
 }
 
 void ModifierBoneTarget3D::_process_modification(double p_delta) {
+	if (bone < 0) {
+		return;
+	}
 	Skeleton3D *skeleton = get_skeleton();
-	if (!skeleton || bone < 0 || bone >= skeleton->get_bone_count()) {
+	if (!skeleton || bone >= skeleton->get_bone_count()) {
 		return;
 	}
 

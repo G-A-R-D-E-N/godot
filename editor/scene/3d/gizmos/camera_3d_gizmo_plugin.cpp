@@ -90,9 +90,8 @@ void Camera3DGizmoPlugin::set_handle(const EditorNode3DGizmo *p_gizmo, int p_id,
 	Vector3 s[2] = { gi.xform(ray_from), gi.xform(ray_from + ray_dir * 4096) };
 
 	if (camera->get_projection() == Camera3D::PROJECTION_PERSPECTIVE) {
-		Transform3D gt2 = camera->get_global_transform();
-		float a = _find_closest_angle_to_half_pi_arc(s[0], s[1], 1.0, gt2);
-		camera->set("fov", CLAMP(a * 2.0, 1, 179));
+		float a = _find_closest_angle_to_half_pi_arc(s[0], s[1], 1.0, gt);
+		camera->set(SNAME("fov"), CLAMP(a * 2.0, 1, 179));
 	} else {
 		Camera3D::KeepAspect aspect = camera->get_keep_aspect_mode();
 		Vector3 camera_far = aspect == Camera3D::KeepAspect::KEEP_WIDTH ? Vector3(4096, 0, -1) : Vector3(0, 4096, -1);
@@ -100,13 +99,14 @@ void Camera3DGizmoPlugin::set_handle(const EditorNode3DGizmo *p_gizmo, int p_id,
 		Vector3 ra, rb;
 		Geometry3D::get_closest_points_between_segments(Vector3(0, 0, -1), camera_far, s[0], s[1], ra, rb);
 		float d = aspect == Camera3D::KeepAspect::KEEP_WIDTH ? ra.x * 2 : ra.y * 2;
-		if (Node3DEditor::get_singleton()->is_snap_enabled()) {
-			d = Math::snapped(d, Node3DEditor::get_singleton()->get_translate_snap());
+		Node3DEditor *node_3d_editor = Node3DEditor::get_singleton();
+		if (node_3d_editor->is_snap_enabled()) {
+			d = Math::snapped(d, node_3d_editor->get_translate_snap());
 		}
 
 		d = CLAMP(d, 0.1, 16384);
 
-		camera->set("size", d);
+		camera->set(SNAME("size"), d);
 	}
 }
 
@@ -115,23 +115,23 @@ void Camera3DGizmoPlugin::commit_handle(const EditorNode3DGizmo *p_gizmo, int p_
 
 	if (camera->get_projection() == Camera3D::PROJECTION_PERSPECTIVE) {
 		if (p_cancel) {
-			camera->set("fov", p_restore);
+			camera->set(SNAME("fov"), p_restore);
 		} else {
 			EditorUndoRedoManager *ur = EditorUndoRedoManager::get_singleton();
 			ur->create_action(TTR("Change Camera FOV"));
-			ur->add_do_property(camera, "fov", camera->get_fov());
-			ur->add_undo_property(camera, "fov", p_restore);
+			ur->add_do_property(camera, SNAME("fov"), camera->get_fov());
+			ur->add_undo_property(camera, SNAME("fov"), p_restore);
 			ur->commit_action();
 		}
 
 	} else {
 		if (p_cancel) {
-			camera->set("size", p_restore);
+			camera->set(SNAME("size"), p_restore);
 		} else {
 			EditorUndoRedoManager *ur = EditorUndoRedoManager::get_singleton();
 			ur->create_action(TTR("Change Camera Size"));
-			ur->add_do_property(camera, "size", camera->get_size());
-			ur->add_undo_property(camera, "size", p_restore);
+			ur->add_do_property(camera, SNAME("size"), camera->get_size());
+			ur->add_undo_property(camera, SNAME("size"), p_restore);
 			ur->commit_action();
 		}
 	}
@@ -176,11 +176,14 @@ void Camera3DGizmoPlugin::redraw(EditorNode3DGizmo *p_gizmo) {
 
 	switch (camera->get_projection()) {
 		case Camera3D::PROJECTION_PERSPECTIVE: {
+			lines.reserve(30);
+			handles.reserve(1);
 			// The real FOV is halved for accurate representation
 			float fov = camera->get_fov() / 2.0;
 
-			const float hsize = Math::sin(Math::deg_to_rad(fov));
-			const float depth = -Math::cos(Math::deg_to_rad(fov));
+			const float fov_rad = Math::deg_to_rad(fov);
+			const float hsize = Math::sin(fov_rad);
+			const float depth = -Math::cos(fov_rad);
 
 			Vector3 side;
 			if (camera->get_keep_aspect_mode() == Camera3D::KEEP_WIDTH) {
@@ -204,6 +207,8 @@ void Camera3DGizmoPlugin::redraw(EditorNode3DGizmo *p_gizmo) {
 		} break;
 
 		case Camera3D::PROJECTION_ORTHOGONAL: {
+			lines.reserve(38);
+			handles.reserve(1);
 			Camera3D::KeepAspect aspect = camera->get_keep_aspect_mode();
 
 			float size = camera->get_size();
@@ -233,13 +238,15 @@ void Camera3DGizmoPlugin::redraw(EditorNode3DGizmo *p_gizmo) {
 		} break;
 
 		case Camera3D::PROJECTION_FRUSTUM: {
+			lines.reserve(30);
 			float hsize = camera->get_size() / 2.0;
 
 			Vector3 side = Vector3(hsize, 0, -camera->get_near()).normalized();
 			side.x *= size_factor.x;
 			Vector3 nside = Vector3(-side.x, side.y, side.z);
 			Vector3 up = Vector3(0, hsize * size_factor.y, 0);
-			Vector3 offset = Vector3(camera->get_frustum_offset().x, camera->get_frustum_offset().y, 0.0);
+			const Vector2 frustum_offset = camera->get_frustum_offset();
+			Vector3 offset = Vector3(frustum_offset.x, frustum_offset.y, 0.0);
 
 			ADD_TRIANGLE(Vector3(), side + up + offset, side - up + offset);
 			ADD_TRIANGLE(Vector3(), nside + up + offset, nside - up + offset);
@@ -271,10 +278,10 @@ float Camera3DGizmoPlugin::_find_closest_angle_to_half_pi_arc(const Vector3 &p_f
 	float min_d = 1e20;
 	Vector3 min_p;
 
+	const float step = Math::PI * 0.5 / arc_test_points;
+	Vector3 p = Vector3(p_arc_radius, 0, 0);
 	for (int i = 0; i < arc_test_points; i++) {
-		float a = i * Math::PI * 0.5 / arc_test_points;
-		float an = (i + 1) * Math::PI * 0.5 / arc_test_points;
-		Vector3 p = Vector3(Math::cos(a), 0, -Math::sin(a)) * p_arc_radius;
+		float an = (i + 1) * step;
 		Vector3 n = Vector3(Math::cos(an), 0, -Math::sin(an)) * p_arc_radius;
 
 		Vector3 ra, rb;
@@ -285,6 +292,7 @@ float Camera3DGizmoPlugin::_find_closest_angle_to_half_pi_arc(const Vector3 &p_f
 			min_d = d;
 			min_p = ra;
 		}
+		p = n;
 	}
 
 	//min_p = p_arc_xform.affine_inverse().xform(min_p);

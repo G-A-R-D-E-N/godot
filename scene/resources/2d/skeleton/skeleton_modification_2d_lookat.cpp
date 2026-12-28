@@ -201,26 +201,22 @@ void SkeletonModification2DLookAt::update_bone2d_cache() {
 	}
 
 	bone2d_node_cache = ObjectID();
-	if (stack->skeleton) {
-		if (stack->skeleton->is_inside_tree()) {
-			if (stack->skeleton->has_node(bone2d_node)) {
-				Node *node = stack->skeleton->get_node(bone2d_node);
-				ERR_FAIL_COND_MSG(!node || stack->skeleton == node,
-						"Cannot update Bone2D cache: node is this modification's skeleton or cannot be found!");
-				ERR_FAIL_COND_MSG(!node->is_inside_tree(),
-						"Cannot update Bone2D cache: node is not in the scene tree!");
-				bone2d_node_cache = node->get_instance_id();
+	if (stack->skeleton && stack->skeleton->is_inside_tree()) {
+		if (Node *node = stack->skeleton->get_node_or_null(bone2d_node)) {
+			ERR_FAIL_COND_MSG(stack->skeleton == node,
+					"Cannot update Bone2D cache: node is this modification's skeleton or cannot be found!");
+			ERR_FAIL_COND_MSG(!node->is_inside_tree(),
+					"Cannot update Bone2D cache: node is not in the scene tree!");
+			bone2d_node_cache = node->get_instance_id();
 
-				Bone2D *bone = Object::cast_to<Bone2D>(node);
-				if (bone) {
-					bone_idx = bone->get_index_in_skeleton();
-				} else {
-					ERR_FAIL_MSG("Error Bone2D cache: Nodepath to Bone2D is not a Bone2D node!");
-				}
-
-				// Set this to null so we update it
-				target_node_reference = nullptr;
+			Bone2D *bone = Object::cast_to<Bone2D>(node);
+			if (bone) {
+				bone_idx = bone->get_index_in_skeleton();
+			} else {
+				ERR_FAIL_MSG("Error Bone2D cache: Nodepath to Bone2D is not a Bone2D node!");
 			}
+
+			target_node_reference = nullptr;
 		}
 	}
 }
@@ -245,8 +241,9 @@ void SkeletonModification2DLookAt::set_bone_index(int p_bone_idx) {
 		if (stack->skeleton) {
 			ERR_FAIL_INDEX_MSG(p_bone_idx, stack->skeleton->get_bone_count(), "Passed-in Bone index is out of range!");
 			bone_idx = p_bone_idx;
-			bone2d_node_cache = stack->skeleton->get_bone(p_bone_idx)->get_instance_id();
-			bone2d_node = stack->skeleton->get_path_to(stack->skeleton->get_bone(p_bone_idx));
+			Bone2D *bone = stack->skeleton->get_bone(p_bone_idx);
+			bone2d_node_cache = bone->get_instance_id();
+			bone2d_node = stack->skeleton->get_path_to(bone);
 		} else {
 			WARN_PRINT("Cannot verify the bone index for this modification...");
 			bone_idx = p_bone_idx;
@@ -267,16 +264,13 @@ void SkeletonModification2DLookAt::update_target_cache() {
 	}
 
 	target_node_cache = ObjectID();
-	if (stack->skeleton) {
-		if (stack->skeleton->is_inside_tree()) {
-			if (stack->skeleton->has_node(target_node)) {
-				Node *node = stack->skeleton->get_node(target_node);
-				ERR_FAIL_COND_MSG(!node || stack->skeleton == node,
-						"Cannot update target cache: node is this modification's skeleton or cannot be found!");
-				ERR_FAIL_COND_MSG(!node->is_inside_tree(),
-						"Cannot update target cache: node is not in the scene tree!");
-				target_node_cache = node->get_instance_id();
-			}
+	if (stack->skeleton && stack->skeleton->is_inside_tree()) {
+		if (Node *node = stack->skeleton->get_node_or_null(target_node)) {
+			ERR_FAIL_COND_MSG(stack->skeleton == node,
+					"Cannot update target cache: node is this modification's skeleton or cannot be found!");
+			ERR_FAIL_COND_MSG(!node->is_inside_tree(),
+					"Cannot update target cache: node is not in the scene tree!");
+			target_node_cache = node->get_instance_id();
 		}
 	}
 }

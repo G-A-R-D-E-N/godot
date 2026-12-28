@@ -46,9 +46,9 @@ void RichTextEffect::_bind_methods(){
 
 Variant RichTextEffect::get_bbcode() const {
 	Variant r;
-	if (get_script_instance()) {
-		if (!get_script_instance()->get("bbcode", r)) {
-			String path = get_script_instance()->get_script()->get_path();
+	if (ScriptInstance *si = get_script_instance()) {
+		if (!si->get(SNAME("bbcode"), r)) {
+			String path = si->get_script()->get_path();
 			r = path.get_file().get_basename();
 		}
 	}

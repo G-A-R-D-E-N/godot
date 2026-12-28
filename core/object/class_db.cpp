@@ -344,8 +344,8 @@ StringName ClassDB::get_compatibility_remapped_class(const StringName &p_class) 
 		return p_class;
 	}
 
-	if (compat_classes.has(p_class)) {
-		return compat_classes[p_class];
+	if (const StringName *remapped = compat_classes.getptr(p_class)) {
+		return *remapped;
 	}
 
 	return p_class;
@@ -376,8 +376,8 @@ uint32_t ClassDB::get_api_hash(APIType p_api) {
 #ifdef DEBUG_ENABLED
 	Locker::Lock lock(Locker::STATE_WRITE);
 
-	if (api_hashes_cache.has(p_api)) {
-		return api_hashes_cache[p_api];
+	if (const uint32_t *cached = api_hashes_cache.getptr(p_api)) {
+		return *cached;
 	}
 
 	uint64_t hash = hash_murmur3_one_64(HashMapHasherDefault::hash(GODOT_VERSION_FULL_CONFIG));

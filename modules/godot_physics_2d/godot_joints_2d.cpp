@@ -107,40 +107,30 @@ bool GodotPinJoint2D::setup(real_t p_step) {
 	GodotSpace2D *space = A->get_space();
 	ERR_FAIL_NULL_V(space, false);
 
-	rA = A->get_transform().basis_xform(anchor_A);
+	const Transform2D &A_xform = A->get_transform();
+	rA = A_xform.basis_xform(anchor_A);
 	rB = B ? B->get_transform().basis_xform(anchor_B) : anchor_B;
 
-	real_t B_inv_mass = B ? B->get_inv_mass() : 0.0;
-
-	Transform2D K1;
-	K1[0].x = A->get_inv_mass() + B_inv_mass;
-	K1[1].x = 0.0f;
-	K1[0].y = 0.0f;
-	K1[1].y = A->get_inv_mass() + B_inv_mass;
-
-	Vector2 r1 = rA - A->get_center_of_mass();
-
-	Transform2D K2;
-	K2[0].x = A->get_inv_inertia() * r1.y * r1.y;
-	K2[1].x = -A->get_inv_inertia() * r1.x * r1.y;
-	K2[0].y = -A->get_inv_inertia() * r1.x * r1.y;
-	K2[1].y = A->get_inv_inertia() * r1.x * r1.x;
+	const real_t inv_mass_sum = A->get_inv_mass() + (B ? B->get_inv_mass() : (real_t)0.0);
+	const Vector2 r1 = rA - A->get_center_of_mass();
+	const real_t A_inv_inertia = A->get_inv_inertia();
+	const real_t k12_a = -A_inv_inertia * r1.x * r1.y;
 
 	Transform2D K;
-	K[0] = K1[0] + K2[0];
-	K[1] = K1[1] + K2[1];
+	K[0].x = inv_mass_sum + A_inv_inertia * r1.y * r1.y;
+	K[1].x = k12_a;
+	K[0].y = k12_a;
+	K[1].y = inv_mass_sum + A_inv_inertia * r1.x * r1.x;
 
 	if (B) {
-		Vector2 r2 = rB - B->get_center_of_mass();
+		const Vector2 r2 = rB - B->get_center_of_mass();
+		const real_t B_inv_inertia = B->get_inv_inertia();
+		const real_t k12_b = -B_inv_inertia * r2.x * r2.y;
 
-		Transform2D K3;
-		K3[0].x = B->get_inv_inertia() * r2.y * r2.y;
-		K3[1].x = -B->get_inv_inertia() * r2.x * r2.y;
-		K3[0].y = -B->get_inv_inertia() * r2.x * r2.y;
-		K3[1].y = B->get_inv_inertia() * r2.x * r2.x;
-
-		K[0] += K3[0];
-		K[1] += K3[1];
+		K[0].x += B_inv_inertia * r2.y * r2.y;
+		K[1].x += k12_b;
+		K[0].y += k12_b;
+		K[1].y += B_inv_inertia * r2.x * r2.x;
 	}
 
 	K[0].x += softness;
@@ -148,12 +138,13 @@ bool GodotPinJoint2D::setup(real_t p_step) {
 
 	M = K.affine_inverse();
 
-	Vector2 gA = rA + A->get_transform().get_origin();
+	Vector2 gA = rA + A_xform.get_origin();
 	Vector2 gB = B ? rB + B->get_transform().get_origin() : rB;
 
 	Vector2 delta = gB - gA;
 
-	bias = delta * -(get_bias() == 0 ? space->get_constraint_bias() : get_bias()) * (1.0 / p_step);
+	const real_t joint_bias = get_bias();
+	bias = delta * -(joint_bias == 0 ? space->get_constraint_bias() : joint_bias) * (1.0 / p_step);
 
 	// Compute max impulse.
 	jn_max = get_max_force() * p_step;
@@ -189,7 +180,7 @@ bool GodotPinJoint2D::pre_solve(real_t p_step) {
 		} else if (dist < angular_limit_lower) {
 			pdist = dist - angular_limit_lower;
 		}
-		real_t error_bias = Math::pow(1.0 - 0.15, 60.0);
+		static const real_t error_bias = Math::pow(1.0 - 0.15, 60.0);
 		// Calculate bias velocity.
 		bias_velocity = -CLAMP((-1.0 - Math::pow(error_bias, p_step)) * pdist / p_step, -get_max_bias(), get_max_bias());
 		// If the bias velocity is 0, the joint is not at a limit.
@@ -393,30 +384,35 @@ bool GodotGrooveJoint2D::setup(real_t p_step) {
 	GodotSpace2D *space = A->get_space();
 	ERR_FAIL_NULL_V(space, false);
 
+	const Transform2D &A_xform = A->get_transform();
+	const Vector2 A_origin = A_xform.get_origin();
+	const Transform2D &B_xform = B->get_transform();
+
 	// calculate endpoints in worldspace
-	Vector2 ta = A->get_transform().xform(A_groove_1);
-	Vector2 tb = A->get_transform().xform(A_groove_2);
+	Vector2 ta = A_xform.xform(A_groove_1);
+	Vector2 tb = A_xform.xform(A_groove_2);
 
 	// calculate axis
 	Vector2 n = -(tb - ta).orthogonal().normalized();
 	real_t d = ta.dot(n);
 
 	xf_normal = n;
-	rB = B->get_transform().basis_xform(B_anchor);
+	rB = B_xform.basis_xform(B_anchor);
+	const Vector2 B_anchor_world = B_xform.get_origin() + rB;
 
 	// calculate tangential distance along the axis of rB
-	real_t td = (B->get_transform().get_origin() + rB).cross(n);
+	real_t td = B_anchor_world.cross(n);
 	// calculate clamping factor and rB
 	if (td <= ta.cross(n)) {
 		clamp = 1.0f;
-		rA = ta - A->get_transform().get_origin();
+		rA = ta - A_origin;
 	} else if (td >= tb.cross(n)) {
 		clamp = -1.0f;
-		rA = tb - A->get_transform().get_origin();
+		rA = tb - A_origin;
 	} else {
 		clamp = 0.0f;
 		//joint->r1 = cpvsub(cpvadd(cpvmult(cpvperp(n), -td), cpvmult(n, d)), a->p);
-		rA = ((-n.orthogonal() * -td) + n * d) - A->get_transform().get_origin();
+		rA = ((-n.orthogonal() * -td) + n * d) - A_origin;
 	}
 
 	// Calculate mass tensor
@@ -429,7 +425,7 @@ bool GodotGrooveJoint2D::setup(real_t p_step) {
 	//cpVect delta = cpvsub(cpvadd(b->p, joint->r2), cpvadd(a->p, joint->r1));
 	//joint->bias = cpvclamp(cpvmult(delta, -joint->constraint.biasCoef*dt_inv), joint->constraint.maxBias);
 
-	Vector2 delta = (B->get_transform().get_origin() + rB) - (A->get_transform().get_origin() + rA);
+	Vector2 delta = B_anchor_world - (A_origin + rA);
 
 	real_t _b = get_bias();
 	gbias = (delta * -(_b == 0 ? space->get_constraint_bias() : _b) * (1.0 / p_step)).limit_length(get_max_bias());
@@ -496,10 +492,12 @@ bool GodotDampedSpringJoint2D::setup(real_t p_step) {
 		return false;
 	}
 
-	rA = A->get_transform().basis_xform(anchor_A);
-	rB = B->get_transform().basis_xform(anchor_B);
+	const Transform2D &A_xform = A->get_transform();
+	const Transform2D &B_xform = B->get_transform();
+	rA = A_xform.basis_xform(anchor_A);
+	rB = B_xform.basis_xform(anchor_B);
 
-	Vector2 delta = (B->get_transform().get_origin() + rB) - (A->get_transform().get_origin() + rA);
+	Vector2 delta = (B_xform.get_origin() + rB) - (A_xform.get_origin() + rA);
 	real_t dist = delta.length();
 
 	if (dist) {

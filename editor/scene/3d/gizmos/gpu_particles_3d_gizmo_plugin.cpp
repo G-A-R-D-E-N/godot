@@ -38,7 +38,6 @@
 GPUParticles3DGizmoPlugin::GPUParticles3DGizmoPlugin() {
 	Color gizmo_color = EDITOR_GET("editors/3d_gizmos/gizmo_colors/particles");
 	create_material("particles_material", gizmo_color);
-	gizmo_color.a = MAX((gizmo_color.a - 0.2) * 0.02, 0.0);
 	create_icon_material("particles_icon", EditorNode::get_singleton()->get_editor_theme()->get_icon(SNAME("GizmoGPUParticles3D"), EditorStringName(EditorIcons)));
 }
 
@@ -65,6 +64,7 @@ void GPUParticles3DGizmoPlugin::redraw(EditorNode3DGizmo *p_gizmo) {
 		GPUParticles3D *particles = Object::cast_to<GPUParticles3D>(p_gizmo->get_node_3d());
 
 		Vector<Vector3> lines;
+		lines.reserve(24);
 		AABB aabb = particles->get_visibility_aabb();
 
 		for (int i = 0; i < 12; i++) {

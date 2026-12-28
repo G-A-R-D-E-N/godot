@@ -107,7 +107,8 @@ void RenderingServerDefault::finish_background_frees() {
 }
 
 void RenderingServerDefault::_run_background_frees(uint64_t p_until, uint64_t p_budget_usec) {
-	const uint64_t start = OS::get_singleton()->get_ticks_usec();
+	OS *os = OS::get_singleton();
+	const uint64_t start = os->get_ticks_usec();
 	uint64_t budget = p_budget_usec;
 	uint32_t waiting = 0;
 	uint64_t oldest = 0;
@@ -141,9 +142,7 @@ void RenderingServerDefault::_run_background_frees(uint64_t p_until, uint64_t p_
 				background_free_steps = 0;
 			} else if (background_free_head >= 4096 && background_free_head * 2 >= background_free_queue.size()) {
 				const uint32_t left = background_free_queue.size() - background_free_head;
-				for (uint32_t i = 0; i < left; i++) {
-					background_free_queue[i] = background_free_queue[background_free_head + i];
-				}
+				memmove(background_free_queue.ptr(), background_free_queue.ptr() + background_free_head, left * sizeof(BackgroundFree));
 				background_free_queue.resize(left);
 				background_free_head = 0;
 			}
@@ -153,7 +152,9 @@ void RenderingServerDefault::_run_background_frees(uint64_t p_until, uint64_t p_
 		} else {
 			_free(rid);
 		}
-		now = OS::get_singleton()->get_ticks_usec();
+		if (p_budget_usec > 0) {
+			now = os->get_ticks_usec();
+		}
 	}
 }
 
@@ -228,16 +229,20 @@ void RenderingServerDefault::_draw(bool p_swap_buffers, double frame_step, doubl
 		_run_post_draw_steps();
 	}
 
-	if (RSG::utilities->get_captured_timestamps_count()) {
+	const uint32_t timestamp_count = RSG::utilities->get_captured_timestamps_count();
+	if (timestamp_count) {
 		GodotProfileZoneGrouped(_profile_zone, "frame_profile");
+		const bool capturing = RSG::utilities->capturing_timestamps;
 		Vector<RenderingServerTypes::FrameProfileArea> new_profile;
-		if (RSG::utilities->capturing_timestamps) {
-			new_profile.resize(RSG::utilities->get_captured_timestamps_count());
+		RenderingServerTypes::FrameProfileArea *profile_ptr = nullptr;
+		if (capturing) {
+			new_profile.resize(timestamp_count);
+			profile_ptr = new_profile.ptrw();
 		}
 
 		uint64_t base_cpu = RSG::utilities->get_captured_timestamp_cpu_time(0);
 		uint64_t base_gpu = RSG::utilities->get_captured_timestamp_gpu_time(0);
-		for (uint32_t i = 0; i < RSG::utilities->get_captured_timestamps_count(); i++) {
+		for (uint32_t i = 0; i < timestamp_count; i++) {
 			uint64_t time_cpu = RSG::utilities->get_captured_timestamp_cpu_time(i);
 			uint64_t time_gpu = RSG::utilities->get_captured_timestamp_gpu_time(i);
 
@@ -247,10 +252,10 @@ void RenderingServerDefault::_draw(bool p_swap_buffers, double frame_step, doubl
 				RSG::viewport->handle_timestamp(name, time_cpu, time_gpu);
 			}
 
-			if (RSG::utilities->capturing_timestamps) {
-				new_profile.write[i].gpu_msec = double((time_gpu - base_gpu) / 1000) / 1000.0;
-				new_profile.write[i].cpu_msec = double(time_cpu - base_cpu) / 1000.0;
-				new_profile.write[i].name = RSG::utilities->get_captured_timestamp_name(i);
+			if (capturing) {
+				profile_ptr[i].gpu_msec = double((time_gpu - base_gpu) / 1000) / 1000.0;
+				profile_ptr[i].cpu_msec = double(time_cpu - base_cpu) / 1000.0;
+				profile_ptr[i].name = name;
 			}
 		}
 
@@ -261,23 +266,24 @@ void RenderingServerDefault::_draw(bool p_swap_buffers, double frame_step, doubl
 
 	if (print_gpu_profile) {
 		GodotProfileZoneGrouped(_profile_zone, "gpu_profile");
+		OS *os = OS::get_singleton();
 		if (print_frame_profile_ticks_from == 0) {
-			print_frame_profile_ticks_from = OS::get_singleton()->get_ticks_usec();
+			print_frame_profile_ticks_from = os->get_ticks_usec();
 		}
 		double total_time = 0.0;
 
 		for (int i = 0; i < frame_profile.size() - 1; i++) {
-			String name = frame_profile[i].name;
+			const String &name = frame_profile[i].name;
 			if (name[0] == '<' || name[0] == '>') {
 				continue;
 			}
 
 			double time = frame_profile[i + 1].gpu_msec - frame_profile[i].gpu_msec;
 
-			if (print_gpu_profile_task_time.has(name)) {
-				print_gpu_profile_task_time[name] += time;
+			if (float *existing = print_gpu_profile_task_time.getptr(name)) {
+				*existing += time;
 			} else {
-				print_gpu_profile_task_time[name] = time;
+				print_gpu_profile_task_time.insert(name, time);
 			}
 		}
 
@@ -285,7 +291,7 @@ void RenderingServerDefault::_draw(bool p_swap_buffers, double frame_step, doubl
 			total_time = frame_profile[frame_profile.size() - 1].gpu_msec;
 		}
 
-		uint64_t ticks_elapsed = OS::get_singleton()->get_ticks_usec() - print_frame_profile_ticks_from;
+		uint64_t ticks_elapsed = os->get_ticks_usec() - print_frame_profile_ticks_from;
 		print_frame_profile_frame_count++;
 		if (ticks_elapsed > 1000000) {
 			print_line("GPU PROFILE (total " + rtos(total_time) + "ms): ");
@@ -298,7 +304,7 @@ void RenderingServerDefault::_draw(bool p_swap_buffers, double frame_step, doubl
 				}
 			}
 			print_gpu_profile_task_time.clear();
-			print_frame_profile_ticks_from = OS::get_singleton()->get_ticks_usec();
+			print_frame_profile_ticks_from = os->get_ticks_usec();
 			print_frame_profile_frame_count = 0;
 		}
 	}

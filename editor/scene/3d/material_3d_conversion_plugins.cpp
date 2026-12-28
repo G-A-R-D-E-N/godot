@@ -40,8 +40,7 @@ String StandardMaterial3DConversionPlugin::converts_to() const {
 }
 
 bool StandardMaterial3DConversionPlugin::handles(const Ref<Resource> &p_resource) const {
-	Ref<StandardMaterial3D> mat = p_resource;
-	return mat.is_valid();
+	return Object::cast_to<StandardMaterial3D>(p_resource.ptr()) != nullptr;
 }
 
 Ref<Resource> StandardMaterial3DConversionPlugin::convert(const Ref<Resource> &p_resource) const {
@@ -51,18 +50,19 @@ Ref<Resource> StandardMaterial3DConversionPlugin::convert(const Ref<Resource> &p
 		return smat;
 	}
 
+	RS *rs = RS::get_singleton();
+	const RID mat_rid = mat->get_rid();
 	List<PropertyInfo> params;
-	RS::get_singleton()->get_shader_parameter_list(mat->get_shader_rid(), &params);
+	rs->get_shader_parameter_list(mat->get_shader_rid(), &params);
 
 	for (const PropertyInfo &E : params) {
-		// Texture parameter has to be treated specially since StandardMaterial3D saved it
-		// as RID but ShaderMaterial needs Texture itself
-		Ref<Texture2D> texture = mat->get_texture_by_name(E.name);
+		const StringName param_name(E.name);
+		Ref<Texture2D> texture = mat->get_texture_by_name(param_name);
 		if (texture.is_valid()) {
-			smat->set_shader_parameter(E.name, texture);
+			smat->set_shader_parameter(param_name, texture);
 		} else {
-			Variant value = RS::get_singleton()->material_get_param(mat->get_rid(), E.name);
-			smat->set_shader_parameter(E.name, value);
+			Variant value = rs->material_get_param(mat_rid, param_name);
+			smat->set_shader_parameter(param_name, value);
 		}
 	}
 	return smat;
@@ -73,8 +73,7 @@ String ORMMaterial3DConversionPlugin::converts_to() const {
 }
 
 bool ORMMaterial3DConversionPlugin::handles(const Ref<Resource> &p_resource) const {
-	Ref<ORMMaterial3D> mat = p_resource;
-	return mat.is_valid();
+	return Object::cast_to<ORMMaterial3D>(p_resource.ptr()) != nullptr;
 }
 
 Ref<Resource> ORMMaterial3DConversionPlugin::convert(const Ref<Resource> &p_resource) const {
@@ -84,18 +83,19 @@ Ref<Resource> ORMMaterial3DConversionPlugin::convert(const Ref<Resource> &p_reso
 		return smat;
 	}
 
+	RS *rs = RS::get_singleton();
+	const RID mat_rid = mat->get_rid();
 	List<PropertyInfo> params;
-	RS::get_singleton()->get_shader_parameter_list(mat->get_shader_rid(), &params);
+	rs->get_shader_parameter_list(mat->get_shader_rid(), &params);
 
 	for (const PropertyInfo &E : params) {
-		// Texture parameter has to be treated specially since ORMMaterial3D saved it
-		// as RID but ShaderMaterial needs Texture itself
-		Ref<Texture2D> texture = mat->get_texture_by_name(E.name);
+		const StringName param_name(E.name);
+		Ref<Texture2D> texture = mat->get_texture_by_name(param_name);
 		if (texture.is_valid()) {
-			smat->set_shader_parameter(E.name, texture);
+			smat->set_shader_parameter(param_name, texture);
 		} else {
-			Variant value = RS::get_singleton()->material_get_param(mat->get_rid(), E.name);
-			smat->set_shader_parameter(E.name, value);
+			Variant value = rs->material_get_param(mat_rid, param_name);
+			smat->set_shader_parameter(param_name, value);
 		}
 	}
 	return smat;
@@ -106,8 +106,7 @@ String ProceduralSkyMaterialConversionPlugin::converts_to() const {
 }
 
 bool ProceduralSkyMaterialConversionPlugin::handles(const Ref<Resource> &p_resource) const {
-	Ref<ProceduralSkyMaterial> mat = p_resource;
-	return mat.is_valid();
+	return Object::cast_to<ProceduralSkyMaterial>(p_resource.ptr()) != nullptr;
 }
 
 Ref<Resource> ProceduralSkyMaterialConversionPlugin::convert(const Ref<Resource> &p_resource) const {
@@ -119,8 +118,7 @@ String PanoramaSkyMaterialConversionPlugin::converts_to() const {
 }
 
 bool PanoramaSkyMaterialConversionPlugin::handles(const Ref<Resource> &p_resource) const {
-	Ref<PanoramaSkyMaterial> mat = p_resource;
-	return mat.is_valid();
+	return Object::cast_to<PanoramaSkyMaterial>(p_resource.ptr()) != nullptr;
 }
 
 Ref<Resource> PanoramaSkyMaterialConversionPlugin::convert(const Ref<Resource> &p_resource) const {
@@ -132,8 +130,7 @@ String PhysicalSkyMaterialConversionPlugin::converts_to() const {
 }
 
 bool PhysicalSkyMaterialConversionPlugin::handles(const Ref<Resource> &p_resource) const {
-	Ref<PhysicalSkyMaterial> mat = p_resource;
-	return mat.is_valid();
+	return Object::cast_to<PhysicalSkyMaterial>(p_resource.ptr()) != nullptr;
 }
 
 Ref<Resource> PhysicalSkyMaterialConversionPlugin::convert(const Ref<Resource> &p_resource) const {
@@ -145,8 +142,7 @@ String FogMaterialConversionPlugin::converts_to() const {
 }
 
 bool FogMaterialConversionPlugin::handles(const Ref<Resource> &p_resource) const {
-	Ref<FogMaterial> mat = p_resource;
-	return mat.is_valid();
+	return Object::cast_to<FogMaterial>(p_resource.ptr()) != nullptr;
 }
 
 Ref<Resource> FogMaterialConversionPlugin::convert(const Ref<Resource> &p_resource) const {

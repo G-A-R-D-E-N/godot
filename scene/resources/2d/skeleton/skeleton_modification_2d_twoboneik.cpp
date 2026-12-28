@@ -39,55 +39,57 @@
 #endif // TOOLS_ENABLED
 
 bool SkeletonModification2DTwoBoneIK::_set(const StringName &p_path, const Variant &p_value) {
-	String path = p_path;
-
-	if (path == "joint_one_bone_idx") {
+	if (p_path == SNAME("joint_one_bone_idx")) {
 		set_joint_one_bone_idx(p_value);
-	} else if (path == "joint_one_bone2d_node") {
+		return true;
+	} else if (p_path == SNAME("joint_one_bone2d_node")) {
 		set_joint_one_bone2d_node(p_value);
-	} else if (path == "joint_two_bone_idx") {
+		return true;
+	} else if (p_path == SNAME("joint_two_bone_idx")) {
 		set_joint_two_bone_idx(p_value);
-	} else if (path == "joint_two_bone2d_node") {
+		return true;
+	} else if (p_path == SNAME("joint_two_bone2d_node")) {
 		set_joint_two_bone2d_node(p_value);
+		return true;
 	}
 #ifdef TOOLS_ENABLED
-	else if (path.begins_with("editor/draw_gizmo")) {
+	String path = p_path;
+	if (path.begins_with("editor/draw_gizmo")) {
 		set_editor_draw_gizmo(p_value);
+		return true;
 	} else if (path.begins_with("editor/draw_min_max")) {
 		set_editor_draw_min_max(p_value);
+		return true;
 	}
 #endif // TOOLS_ENABLED
-	else {
-		return false;
-	}
-
-	return true;
+	return false;
 }
 
 bool SkeletonModification2DTwoBoneIK::_get(const StringName &p_path, Variant &r_ret) const {
-	String path = p_path;
-
-	if (path == "joint_one_bone_idx") {
+	if (p_path == SNAME("joint_one_bone_idx")) {
 		r_ret = get_joint_one_bone_idx();
-	} else if (path == "joint_one_bone2d_node") {
+		return true;
+	} else if (p_path == SNAME("joint_one_bone2d_node")) {
 		r_ret = get_joint_one_bone2d_node();
-	} else if (path == "joint_two_bone_idx") {
+		return true;
+	} else if (p_path == SNAME("joint_two_bone_idx")) {
 		r_ret = get_joint_two_bone_idx();
-	} else if (path == "joint_two_bone2d_node") {
+		return true;
+	} else if (p_path == SNAME("joint_two_bone2d_node")) {
 		r_ret = get_joint_two_bone2d_node();
+		return true;
 	}
 #ifdef TOOLS_ENABLED
-	else if (path.begins_with("editor/draw_gizmo")) {
+	String path = p_path;
+	if (path.begins_with("editor/draw_gizmo")) {
 		r_ret = get_editor_draw_gizmo();
+		return true;
 	} else if (path.begins_with("editor/draw_min_max")) {
 		r_ret = get_editor_draw_min_max();
+		return true;
 	}
 #endif // TOOLS_ENABLED
-	else {
-		return false;
-	}
-
-	return true;
+	return false;
 }
 
 void SkeletonModification2DTwoBoneIK::_get_property_list(List<PropertyInfo> *p_list) const {
@@ -153,8 +155,11 @@ void SkeletonModification2DTwoBoneIK::_execute(float p_delta) {
 	float joint_one_to_target = target_difference.length();
 	float angle_atan = target_difference.angle();
 
-	float bone_one_length = joint_one_bone->get_length() * MIN(joint_one_bone->get_global_scale().abs().x, joint_one_bone->get_global_scale().abs().y);
-	float bone_two_length = joint_two_bone->get_length() * MIN(joint_two_bone->get_global_scale().abs().x, joint_two_bone->get_global_scale().abs().y);
+	const Vector2 j1_scale = joint_one_bone->get_global_scale();
+	const Vector2 j1_scale_abs = j1_scale.abs();
+	const Vector2 j2_scale_abs = joint_two_bone->get_global_scale().abs();
+	float bone_one_length = joint_one_bone->get_length() * MIN(j1_scale_abs.x, j1_scale_abs.y);
+	float bone_two_length = joint_two_bone->get_length() * MIN(j2_scale_abs.x, j2_scale_abs.y);
 	bool override_angles_due_to_out_of_range = false;
 	bool same_scale_sign = true;
 
@@ -169,13 +174,17 @@ void SkeletonModification2DTwoBoneIK::_execute(float p_delta) {
 		override_angles_due_to_out_of_range = true;
 	}
 
-	if (joint_one_bone->get_global_scale().sign().x != joint_one_bone->get_global_scale().sign().y) {
+	const Vector2 j1_scale_sign = j1_scale.sign();
+	if (j1_scale_sign.x != j1_scale_sign.y) {
 		same_scale_sign = false;
 	}
 
 	if (!override_angles_due_to_out_of_range) {
-		float angle_0 = Math::acos(((joint_one_to_target * joint_one_to_target) + (bone_one_length * bone_one_length) - (bone_two_length * bone_two_length)) / (2.0 * joint_one_to_target * bone_one_length));
-		float angle_1 = Math::acos(((bone_two_length * bone_two_length) + (bone_one_length * bone_one_length) - (joint_one_to_target * joint_one_to_target)) / (2.0 * bone_two_length * bone_one_length));
+		const float dist_sq = joint_one_to_target * joint_one_to_target;
+		const float b1_sq = bone_one_length * bone_one_length;
+		const float b2_sq = bone_two_length * bone_two_length;
+		float angle_0 = Math::acos((dist_sq + b1_sq - b2_sq) / (2.0 * joint_one_to_target * bone_one_length));
+		float angle_1 = Math::acos((b2_sq + b1_sq - dist_sq) / (2.0 * bone_two_length * bone_one_length));
 
 		if (flip_bend_direction) {
 			angle_0 = -angle_0;
@@ -185,13 +194,14 @@ void SkeletonModification2DTwoBoneIK::_execute(float p_delta) {
 		if (std::isnan(angle_0) || std::isnan(angle_1)) {
 			// We cannot solve for this angle! Do nothing to avoid setting the rotation (and scale) to NaN.
 		} else {
+			const real_t j1_bone_angle = joint_one_bone->get_bone_angle();
 			if (same_scale_sign) {
-				joint_one_bone->set_global_rotation(angle_atan - angle_0 - joint_one_bone->get_bone_angle());
+				joint_one_bone->set_global_rotation(angle_atan - angle_0 - j1_bone_angle);
 			} else {
-				joint_one_bone->set_global_rotation(angle_atan + angle_0 + joint_one_bone->get_bone_angle());
+				joint_one_bone->set_global_rotation(angle_atan + angle_0 + j1_bone_angle);
 			}
 
-			joint_two_bone->set_rotation(-Math::PI - angle_1 - joint_two_bone->get_bone_angle() + joint_one_bone->get_bone_angle());
+			joint_two_bone->set_rotation(-Math::PI - angle_1 - joint_two_bone->get_bone_angle() + j1_bone_angle);
 		}
 
 	} else {
@@ -277,16 +287,13 @@ void SkeletonModification2DTwoBoneIK::update_target_cache() {
 	}
 
 	target_node_cache = ObjectID();
-	if (stack->skeleton) {
-		if (stack->skeleton->is_inside_tree()) {
-			if (stack->skeleton->has_node(target_node)) {
-				Node *node = stack->skeleton->get_node(target_node);
-				ERR_FAIL_COND_MSG(!node || stack->skeleton == node,
-						"Cannot update target cache: node is this modification's skeleton or cannot be found!");
-				ERR_FAIL_COND_MSG(!node->is_inside_tree(),
-						"Cannot update target cache: node is not in the scene tree!");
-				target_node_cache = node->get_instance_id();
-			}
+	if (stack->skeleton && stack->skeleton->is_inside_tree()) {
+		if (Node *node = stack->skeleton->get_node_or_null(target_node)) {
+			ERR_FAIL_COND_MSG(stack->skeleton == node,
+					"Cannot update target cache: node is this modification's skeleton or cannot be found!");
+			ERR_FAIL_COND_MSG(!node->is_inside_tree(),
+					"Cannot update target cache: node is not in the scene tree!");
+			target_node_cache = node->get_instance_id();
 		}
 	}
 }
@@ -300,22 +307,19 @@ void SkeletonModification2DTwoBoneIK::update_joint_one_bone2d_cache() {
 	}
 
 	joint_one_bone2d_node_cache = ObjectID();
-	if (stack->skeleton) {
-		if (stack->skeleton->is_inside_tree()) {
-			if (stack->skeleton->has_node(joint_one_bone2d_node)) {
-				Node *node = stack->skeleton->get_node(joint_one_bone2d_node);
-				ERR_FAIL_COND_MSG(!node || stack->skeleton == node,
-						"Cannot update joint one Bone2D cache: node is this modification's skeleton or cannot be found!");
-				ERR_FAIL_COND_MSG(!node->is_inside_tree(),
-						"Cannot update joint one Bone2D cache: node is not in the scene tree!");
-				joint_one_bone2d_node_cache = node->get_instance_id();
+	if (stack->skeleton && stack->skeleton->is_inside_tree()) {
+		if (Node *node = stack->skeleton->get_node_or_null(joint_one_bone2d_node)) {
+			ERR_FAIL_COND_MSG(stack->skeleton == node,
+					"Cannot update joint one Bone2D cache: node is this modification's skeleton or cannot be found!");
+			ERR_FAIL_COND_MSG(!node->is_inside_tree(),
+					"Cannot update joint one Bone2D cache: node is not in the scene tree!");
+			joint_one_bone2d_node_cache = node->get_instance_id();
 
-				Bone2D *bone = Object::cast_to<Bone2D>(node);
-				if (bone) {
-					joint_one_bone_idx = bone->get_index_in_skeleton();
-				} else {
-					ERR_FAIL_MSG("Update joint one Bone2D cache: Nodepath to Bone2D is not a Bone2D node!");
-				}
+			Bone2D *bone = Object::cast_to<Bone2D>(node);
+			if (bone) {
+				joint_one_bone_idx = bone->get_index_in_skeleton();
+			} else {
+				ERR_FAIL_MSG("Update joint one Bone2D cache: Nodepath to Bone2D is not a Bone2D node!");
 			}
 		}
 	}
@@ -330,22 +334,19 @@ void SkeletonModification2DTwoBoneIK::update_joint_two_bone2d_cache() {
 	}
 
 	joint_two_bone2d_node_cache = ObjectID();
-	if (stack->skeleton) {
-		if (stack->skeleton->is_inside_tree()) {
-			if (stack->skeleton->has_node(joint_two_bone2d_node)) {
-				Node *node = stack->skeleton->get_node(joint_two_bone2d_node);
-				ERR_FAIL_COND_MSG(!node || stack->skeleton == node,
-						"Cannot update joint two Bone2D cache: node is this modification's skeleton or cannot be found!");
-				ERR_FAIL_COND_MSG(!node->is_inside_tree(),
-						"Cannot update joint two Bone2D cache: node is not in scene tree!");
-				joint_two_bone2d_node_cache = node->get_instance_id();
+	if (stack->skeleton && stack->skeleton->is_inside_tree()) {
+		if (Node *node = stack->skeleton->get_node_or_null(joint_two_bone2d_node)) {
+			ERR_FAIL_COND_MSG(stack->skeleton == node,
+					"Cannot update joint two Bone2D cache: node is this modification's skeleton or cannot be found!");
+			ERR_FAIL_COND_MSG(!node->is_inside_tree(),
+					"Cannot update joint two Bone2D cache: node is not in scene tree!");
+			joint_two_bone2d_node_cache = node->get_instance_id();
 
-				Bone2D *bone = Object::cast_to<Bone2D>(node);
-				if (bone) {
-					joint_two_bone_idx = bone->get_index_in_skeleton();
-				} else {
-					ERR_FAIL_MSG("Update joint two Bone2D cache: Nodepath to Bone2D is not a Bone2D node!");
-				}
+			Bone2D *bone = Object::cast_to<Bone2D>(node);
+			if (bone) {
+				joint_two_bone_idx = bone->get_index_in_skeleton();
+			} else {
+				ERR_FAIL_MSG("Update joint two Bone2D cache: Nodepath to Bone2D is not a Bone2D node!");
 			}
 		}
 	}
@@ -419,8 +420,9 @@ void SkeletonModification2DTwoBoneIK::set_joint_one_bone_idx(int p_bone_idx) {
 		if (stack->skeleton) {
 			ERR_FAIL_INDEX_MSG(p_bone_idx, stack->skeleton->get_bone_count(), "Passed-in Bone index is out of range!");
 			joint_one_bone_idx = p_bone_idx;
-			joint_one_bone2d_node_cache = stack->skeleton->get_bone(p_bone_idx)->get_instance_id();
-			joint_one_bone2d_node = stack->skeleton->get_path_to(stack->skeleton->get_bone(p_bone_idx));
+			Bone2D *bone = stack->skeleton->get_bone(p_bone_idx);
+			joint_one_bone2d_node_cache = bone->get_instance_id();
+			joint_one_bone2d_node = stack->skeleton->get_path_to(bone);
 		} else {
 			WARN_PRINT("TwoBoneIK: Cannot verify the joint bone index for joint one...");
 			joint_one_bone_idx = p_bone_idx;
@@ -443,8 +445,9 @@ void SkeletonModification2DTwoBoneIK::set_joint_two_bone_idx(int p_bone_idx) {
 		if (stack->skeleton) {
 			ERR_FAIL_INDEX_MSG(p_bone_idx, stack->skeleton->get_bone_count(), "Passed-in Bone index is out of range!");
 			joint_two_bone_idx = p_bone_idx;
-			joint_two_bone2d_node_cache = stack->skeleton->get_bone(p_bone_idx)->get_instance_id();
-			joint_two_bone2d_node = stack->skeleton->get_path_to(stack->skeleton->get_bone(p_bone_idx));
+			Bone2D *bone = stack->skeleton->get_bone(p_bone_idx);
+			joint_two_bone2d_node_cache = bone->get_instance_id();
+			joint_two_bone2d_node = stack->skeleton->get_path_to(bone);
 		} else {
 			WARN_PRINT("TwoBoneIK: Cannot verify the joint bone index for joint two...");
 			joint_two_bone_idx = p_bone_idx;

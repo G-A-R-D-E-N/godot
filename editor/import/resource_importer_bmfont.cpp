@@ -32,6 +32,7 @@
 
 #include "core/io/config_file.h"
 #include "core/io/resource_saver.h"
+#include "core/string/string_name.h"
 #include "scene/resources/font.h"
 #include "servers/text/text_server.h"
 
@@ -72,8 +73,8 @@ void ResourceImporterBMFont::get_import_options(const String &p_path, List<Impor
 Error ResourceImporterBMFont::import(ResourceUID::ID p_source_id, const String &p_source_file, const String &p_save_path, const HashMap<StringName, Variant> &p_options, List<String> *r_platform_variants, List<String> *r_gen_files, Variant *r_metadata) {
 	print_verbose("Importing BMFont font from: " + p_source_file);
 
-	Array fallbacks = p_options["fallbacks"];
-	TextServer::FixedSizeScaleMode smode = (TextServer::FixedSizeScaleMode)p_options["scaling_mode"].operator int();
+	Array fallbacks = p_options[SNAME("fallbacks")];
+	TextServer::FixedSizeScaleMode smode = (TextServer::FixedSizeScaleMode)p_options[SNAME("scaling_mode")].operator int();
 
 	Ref<FontFile> font;
 	font.instantiate();
@@ -82,17 +83,19 @@ Error ResourceImporterBMFont::import(ResourceUID::ID p_source_id, const String &
 	Error err = font->_load_bitmap_font(p_source_file, &image_files);
 	ERR_FAIL_COND_V_MSG(err != OK, err, "Cannot load font to file \"" + p_source_file + "\".");
 
-	// Update import settings for the image files used by font.
-	for (const String &file : image_files) {
+	if (!image_files.is_empty()) {
 		Ref<ConfigFile> config;
 		config.instantiate();
-
-		err = config->load(file + ".import");
-		if (err == OK) {
+		for (const String &file : image_files) {
 			config->clear();
-			config->set_value("remap", "importer", "skip");
+			const String import_path = file + ".import";
+			err = config->load(import_path);
+			if (err == OK) {
+				config->clear();
+				config->set_value("remap", "importer", "skip");
 
-			config->save(file + ".import");
+				config->save(import_path);
+			}
 		}
 	}
 
@@ -101,13 +104,14 @@ Error ResourceImporterBMFont::import(ResourceUID::ID p_source_id, const String &
 	font->set_fixed_size_scale_mode(smode);
 
 	int flg = 0;
-	if ((bool)p_options["compress"]) {
+	if ((bool)p_options[SNAME("compress")]) {
 		flg |= ResourceSaver::SaverFlags::FLAG_COMPRESS;
 	}
 
-	print_verbose("Saving to: " + p_save_path + ".fontdata");
-	err = ResourceSaver::save(font, p_save_path + ".fontdata", flg);
+	const String save_file = p_save_path + ".fontdata";
+	print_verbose("Saving to: " + save_file);
+	err = ResourceSaver::save(font, save_file, flg);
 	ERR_FAIL_COND_V_MSG(err != OK, err, "Cannot save font to file \"" + p_save_path + ".res\".");
-	print_verbose("Done saving to: " + p_save_path + ".fontdata");
+	print_verbose("Done saving to: " + save_file);
 	return OK;
 }

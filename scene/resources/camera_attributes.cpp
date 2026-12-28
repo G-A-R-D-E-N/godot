@@ -110,9 +110,10 @@ void CameraAttributes::_update_auto_exposure_meter() {
 }
 
 void CameraAttributes::_update_auto_exposure_response() {
-	RS::get_singleton()->camera_attributes_set_auto_exposure_response(camera_attributes, auto_exposure_exponential_response, auto_exposure_light_adaptation_time, auto_exposure_dark_adaptation_time);
-	RS::get_singleton()->camera_attributes_set_auto_exposure_guard(camera_attributes, auto_exposure_light_adaptation_limit, auto_exposure_hold);
-	RS::get_singleton()->camera_attributes_set_auto_exposure_highlight(camera_attributes, auto_exposure_highlight_percentile, auto_exposure_highlight_ceiling, auto_exposure_highlight_max_shift, auto_exposure_highlight_adaptation_time, auto_exposure_highlight_release_time);
+	RS *rs = RS::get_singleton();
+	rs->camera_attributes_set_auto_exposure_response(camera_attributes, auto_exposure_exponential_response, auto_exposure_light_adaptation_time, auto_exposure_dark_adaptation_time);
+	rs->camera_attributes_set_auto_exposure_guard(camera_attributes, auto_exposure_light_adaptation_limit, auto_exposure_hold);
+	rs->camera_attributes_set_auto_exposure_highlight(camera_attributes, auto_exposure_highlight_percentile, auto_exposure_highlight_ceiling, auto_exposure_highlight_max_shift, auto_exposure_highlight_adaptation_time, auto_exposure_highlight_release_time);
 	emit_changed();
 }
 
@@ -265,7 +266,7 @@ void CameraAttributes::_validate_property(PropertyInfo &p_property) const {
 		return;
 	}
 
-	if (p_property.name.begins_with("auto_exposure_") && p_property.name != "auto_exposure_enabled" && !auto_exposure_enabled) {
+	if (!auto_exposure_enabled && p_property.name.begins_with("auto_exposure_") && p_property.name != "auto_exposure_enabled") {
 		p_property.usage = PROPERTY_USAGE_NO_EDITOR | PROPERTY_USAGE_INTERNAL;
 		return;
 	}
@@ -350,8 +351,9 @@ CameraAttributes::CameraAttributes() {
 }
 
 CameraAttributes::~CameraAttributes() {
-	ERR_FAIL_NULL(RenderingServer::get_singleton());
-	RS::get_singleton()->free_rid(camera_attributes);
+	RS *rs = RS::get_singleton();
+	ERR_FAIL_NULL(rs);
+	rs->free_rid(camera_attributes);
 }
 
 //////////////////////////////////////////////////////
@@ -466,14 +468,17 @@ float CameraAttributesPractical::get_auto_exposure_adaptation_pivot_sensitivity(
 }
 
 void CameraAttributesPractical::_update_auto_exposure() {
-	RS::get_singleton()->camera_attributes_set_auto_exposure(
-			get_rid(),
+	RS *rs = RS::get_singleton();
+	const RID rid = get_rid();
+	const double sens_scale = (12.5 / 100.0) / exposure_sensitivity;
+	rs->camera_attributes_set_auto_exposure(
+			rid,
 			auto_exposure_enabled,
-			auto_exposure_min * ((12.5 / 100.0) / exposure_sensitivity), // Convert from Sensitivity to Luminance
-			auto_exposure_max * ((12.5 / 100.0) / exposure_sensitivity), // Convert from Sensitivity to Luminance
+			auto_exposure_min * sens_scale,
+			auto_exposure_max * sens_scale,
 			auto_exposure_speed,
 			auto_exposure_scale);
-	RS::get_singleton()->camera_attributes_set_auto_exposure_adaptation(get_rid(), auto_exposure_adaptation, auto_exposure_adaptation_pivot * ((12.5 / 100.0) / exposure_sensitivity));
+	rs->camera_attributes_set_auto_exposure_adaptation(rid, auto_exposure_adaptation, auto_exposure_adaptation_pivot * sens_scale);
 	emit_changed();
 }
 
@@ -481,8 +486,8 @@ void CameraAttributesPractical::_validate_property(PropertyInfo &p_property) con
 	if (!Engine::get_singleton()->is_editor_hint()) {
 		return;
 	}
-	if ((p_property.name != "dof_blur_far_enabled" && !dof_blur_far_enabled && p_property.name.begins_with("dof_blur_far_")) ||
-			(p_property.name != "dof_blur_near_enabled" && !dof_blur_near_enabled && p_property.name.begins_with("dof_blur_near_"))) {
+	if ((!dof_blur_far_enabled && p_property.name.begins_with("dof_blur_far_") && p_property.name != "dof_blur_far_enabled") ||
+			(!dof_blur_near_enabled && p_property.name.begins_with("dof_blur_near_") && p_property.name != "dof_blur_near_enabled")) {
 		p_property.usage = PROPERTY_USAGE_NO_EDITOR;
 	}
 }
@@ -619,9 +624,11 @@ void CameraAttributesPhysical::_update_frustum() {
 	// that it is not picked up by the camera sensors.
 	// To be properly physically-based, we would run the DoF shader at all depths. To be efficient, we are only running it where the CoC
 	// will be visible, this introduces some value shifts in the near field that we have to compensate for below.
-	float depth_near = ((hyperfocal_length * u) / (hyperfocal_length + (u - frustum_focal_length))) / 1000.0; // In meters.
-	float depth_far = ((hyperfocal_length * u) / (hyperfocal_length - (u - frustum_focal_length))) / 1000.0; // In meters.
-	float scale = (frustum_focal_length / (u - frustum_focal_length)) * (frustum_focal_length / exposure_aperture);
+	const float u_minus_f = u - frustum_focal_length;
+	const float hyper_u = hyperfocal_length * u;
+	float depth_near = (hyper_u / (hyperfocal_length + u_minus_f)) / 1000.0;
+	float depth_far = (hyper_u / (hyperfocal_length - u_minus_f)) / 1000.0;
+	float scale = (frustum_focal_length / u_minus_f) * (frustum_focal_length / exposure_aperture);
 
 	bool use_far = (depth_far < frustum_far) && (depth_far > 0.0);
 	bool use_near = depth_near > frustum_near;
@@ -632,13 +639,14 @@ void CameraAttributesPhysical::_update_frustum() {
 		use_near = false;
 	}
 #endif
+	const float focus_dist_m = u / 1000.0;
 	RS::get_singleton()->camera_attributes_set_dof_blur(
 			get_rid(),
 			use_far,
-			u / 1000.0, // Focus distance clampd to focal length expressed in meters.
+			focus_dist_m,
 			-1.0, // Negative to tell Bokeh effect to use physically-based scaling.
 			use_near,
-			u / 1000.0,
+			focus_dist_m,
 			-1.0,
 			scale / 5.0); // Arbitrary scaling to get close to how much blur there should be.
 }
@@ -676,14 +684,17 @@ float CameraAttributesPhysical::get_auto_exposure_adaptation_pivot_exposure_valu
 }
 
 void CameraAttributesPhysical::_update_auto_exposure() {
-	RS::get_singleton()->camera_attributes_set_auto_exposure(
-			get_rid(),
+	RS *rs = RS::get_singleton();
+	const RID rid = get_rid();
+	const double inv_sens = 12.5 / exposure_sensitivity;
+	rs->camera_attributes_set_auto_exposure(
+			rid,
 			auto_exposure_enabled,
-			std::pow(2.0, auto_exposure_min) * (12.5 / exposure_sensitivity), // Convert from EV100 to Luminance
-			std::pow(2.0, auto_exposure_max) * (12.5 / exposure_sensitivity), // Convert from EV100 to Luminance
+			std::pow(2.0, auto_exposure_min) * inv_sens,
+			std::pow(2.0, auto_exposure_max) * inv_sens,
 			auto_exposure_speed,
 			auto_exposure_scale);
-	RS::get_singleton()->camera_attributes_set_auto_exposure_adaptation(get_rid(), auto_exposure_adaptation, std::pow(2.0, auto_exposure_adaptation_pivot) * (12.5 / exposure_sensitivity));
+	rs->camera_attributes_set_auto_exposure_adaptation(rid, auto_exposure_adaptation, std::pow(2.0, auto_exposure_adaptation_pivot) * inv_sens);
 	emit_changed();
 }
 

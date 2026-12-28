@@ -51,19 +51,21 @@ void Particles3DEditorPlugin::_generate_aabb() {
 
 	EditorProgress ep("gen_aabb", TTR("Generating Visibility AABB (Waiting for Particle Simulation)"), int(time));
 
+	OS *os = OS::get_singleton();
 	bool was_emitting = edited_node->get("emitting");
 	if (!was_emitting) {
 		edited_node->set("emitting", true);
-		OS::get_singleton()->delay_usec(1000);
+		os->delay_usec(1000);
 	}
 
 	AABB rect;
 	Callable capture_aabb = Callable(edited_node, "capture_aabb");
+	const String step_label = TTR("Generating...");
 
 	while (running < time) {
-		uint64_t ticks = OS::get_singleton()->get_ticks_usec();
-		ep.step(TTR("Generating..."), int(running), true);
-		OS::get_singleton()->delay_usec(1000);
+		uint64_t ticks = os->get_ticks_usec();
+		ep.step(step_label, int(running), true);
+		os->delay_usec(1000);
 
 		AABB capture = capture_aabb.call();
 		if (rect == AABB()) {
@@ -72,7 +74,7 @@ void Particles3DEditorPlugin::_generate_aabb() {
 			rect.merge_with(capture);
 		}
 
-		running += (OS::get_singleton()->get_ticks_usec() - ticks) / 1000000.0;
+		running += (os->get_ticks_usec() - ticks) / 1000000.0;
 	}
 
 	if (!was_emitting) {
@@ -98,12 +100,13 @@ void Particles3DEditorPlugin::_node_selected(const NodePath &p_path) {
 	}
 
 	MeshInstance3D *mi = Object::cast_to<MeshInstance3D>(sel);
-	if (!mi || mi->get_mesh().is_null()) {
+	Ref<Mesh> mesh = mi ? mi->get_mesh() : Ref<Mesh>();
+	if (mesh.is_null()) {
 		EditorNode::get_singleton()->show_warning(vformat(TTR("\"%s\" doesn't contain geometry."), sel->get_name()));
 		return;
 	}
 
-	geometry = mi->get_mesh()->get_faces();
+	geometry = mesh->get_faces();
 	if (geometry.is_empty()) {
 		EditorNode::get_singleton()->show_warning(vformat(TTR("\"%s\" doesn't contain face geometry."), sel->get_name()));
 		return;
@@ -150,38 +153,66 @@ void Particles3DEditorPlugin::_add_menu_options(PopupMenu *p_menu) {
 }
 
 bool Particles3DEditorPlugin::_generate(Vector<Vector3> &r_points, Vector<Vector3> &r_normals) {
-	bool use_normals = emission_fill->get_selected() == 1;
+	const int fill_mode = emission_fill->get_selected();
+	bool use_normals = fill_mode == 1;
 
-	if (emission_fill->get_selected() < 2) {
+	if (fill_mode < 2) {
 		float area_accum = 0;
-		RBMap<float, int> triangle_area_map;
+		const int face_count = geometry.size();
+		const Face3 *r = geometry.ptr();
+		LocalVector<float> accum_areas;
+		LocalVector<int> face_indices;
+		accum_areas.reserve(face_count);
+		face_indices.reserve(face_count);
 
-		for (int i = 0; i < geometry.size(); i++) {
-			float area = geometry[i].get_area();
+		for (int i = 0; i < face_count; i++) {
+			float area = r[i].get_area();
 			if (area < CMP_EPSILON) {
 				continue;
 			}
-			triangle_area_map[area_accum] = i;
+			if (!accum_areas.is_empty() && accum_areas[accum_areas.size() - 1] == area_accum) {
+				face_indices[face_indices.size() - 1] = i;
+			} else {
+				accum_areas.push_back(area_accum);
+				face_indices.push_back(i);
+			}
 			area_accum += area;
 		}
 
-		if (!triangle_area_map.size() || area_accum == 0) {
+		if (accum_areas.is_empty() || area_accum == 0) {
 			EditorNode::get_singleton()->show_warning(TTR("The geometry's faces don't contain any area."));
 			return false;
 		}
 
 		int emissor_count = emission_amount->get_value();
+		r_points.reserve(r_points.size() + emissor_count);
+		if (use_normals) {
+			r_normals.reserve(r_normals.size() + emissor_count);
+		}
+
+		const uint32_t accum_count = accum_areas.size();
+		const float *accum_areas_ptr = accum_areas.ptr();
+		const int *face_indices_ptr = face_indices.ptr();
 
 		for (int i = 0; i < emissor_count; i++) {
 			float areapos = Math::random(0.0f, area_accum);
 
-			RBMap<float, int>::Iterator E = triangle_area_map.find_closest(areapos);
-			ERR_FAIL_COND_V(!E, false);
-			int index = E->value;
-			ERR_FAIL_INDEX_V(index, geometry.size(), false);
+			uint32_t lo = 0;
+			uint32_t hi = accum_count;
+			while (lo < hi) {
+				uint32_t mid = lo + (hi - lo) / 2;
+				if (accum_areas_ptr[mid] <= areapos) {
+					lo = mid + 1;
+				} else {
+					hi = mid;
+				}
+			}
+			ERR_FAIL_COND_V(lo == 0, false);
+			int index = face_indices_ptr[lo - 1];
+			ERR_FAIL_INDEX_V(index, face_count, false);
 
 			// ok FINALLY get face
-			Face3 face = geometry[index];
+			const Face3 &face = r[index];
 			//now compute some position inside the face...
 
 			Vector3 pos = face.get_random_point_inside();
@@ -203,19 +234,18 @@ bool Particles3DEditorPlugin::_generate(Vector<Vector3> &r_points, Vector<Vector
 
 		const Face3 *r = geometry.ptr();
 
-		AABB aabb;
+		AABB aabb(r[0].vertex[0], Vector3());
+		aabb.expand_to(r[0].vertex[1]);
+		aabb.expand_to(r[0].vertex[2]);
 
-		for (int i = 0; i < gcount; i++) {
-			for (int j = 0; j < 3; j++) {
-				if (i == 0 && j == 0) {
-					aabb.position = r[i].vertex[j];
-				} else {
-					aabb.expand_to(r[i].vertex[j]);
-				}
-			}
+		for (int i = 1; i < gcount; i++) {
+			aabb.expand_to(r[i].vertex[0]);
+			aabb.expand_to(r[i].vertex[1]);
+			aabb.expand_to(r[i].vertex[2]);
 		}
 
 		int emissor_count = emission_amount->get_value();
+		r_points.reserve(r_points.size() + emissor_count);
 
 		for (int i = 0; i < emissor_count; i++) {
 			int attempts = 5;
@@ -280,7 +310,8 @@ Particles3DEditorPlugin::Particles3DEditorPlugin() {
 	generate_seconds->set_value(2);
 	genvb->add_margin_child(TTR("Generation Time (sec):"), generate_seconds);
 
-	EditorNode::get_singleton()->get_gui_base()->add_child(generate_aabb);
+	Control *gui_base = EditorNode::get_singleton()->get_gui_base();
+	gui_base->add_child(generate_aabb);
 
 	generate_aabb->connect(SceneStringName(confirmed), callable_mp(this, &Particles3DEditorPlugin::_generate_aabb));
 
@@ -288,12 +319,12 @@ Particles3DEditorPlugin::Particles3DEditorPlugin() {
 	Vector<StringName> valid_types;
 	valid_types.push_back("MeshInstance3D");
 	emission_tree_dialog->set_valid_types(valid_types);
-	EditorNode::get_singleton()->get_gui_base()->add_child(emission_tree_dialog);
+	gui_base->add_child(emission_tree_dialog);
 	emission_tree_dialog->connect("selected", callable_mp(this, &Particles3DEditorPlugin::_node_selected));
 
 	emission_dialog = memnew(ConfirmationDialog);
 	emission_dialog->set_title(TTR("Create Emitter"));
-	EditorNode::get_singleton()->get_gui_base()->add_child(emission_dialog);
+	gui_base->add_child(emission_dialog);
 
 	VBoxContainer *emd_vb = memnew(VBoxContainer);
 	emission_dialog->add_child(emd_vb);
@@ -354,18 +385,24 @@ void GPUParticles3DEditorPlugin::_generate_emission_points() {
 	int w = 2048;
 	int h = (point_count / 2048) + 1;
 
+	const int img_bytes = w * h * 3 * sizeof(float);
+	const int written_bytes = point_count * 3 * sizeof(float);
+	const int tail_bytes = img_bytes - written_bytes;
+
 	Vector<uint8_t> point_img;
-	point_img.resize(w * h * 3 * sizeof(float));
+	ERR_FAIL_COND(point_img.resize_uninitialized(img_bytes) != OK);
 
 	{
 		uint8_t *iw = point_img.ptrw();
-		memset(iw, 0, w * h * 3 * sizeof(float));
 		const Vector3 *r = points.ptr();
 		float *wf = reinterpret_cast<float *>(iw);
 		for (int i = 0; i < point_count; i++) {
 			wf[i * 3 + 0] = r[i].x;
 			wf[i * 3 + 1] = r[i].y;
 			wf[i * 3 + 2] = r[i].z;
+		}
+		if (tail_bytes > 0) {
+			memset(iw + written_bytes, 0, tail_bytes);
 		}
 	}
 
@@ -375,20 +412,13 @@ void GPUParticles3DEditorPlugin::_generate_emission_points() {
 	Ref<ParticleProcessMaterial> mat = particles->get_process_material();
 	ERR_FAIL_COND(mat.is_null());
 
-	EditorUndoRedoManager *undo_redo = EditorUndoRedoManager::get_singleton();
-	undo_redo->create_action(TTR("Create Emission Points"));
-	ParticleProcessMaterial *matptr = mat.ptr();
-
+	Ref<ImageTexture> normal_tex;
 	if (!normals.is_empty()) {
-		undo_redo->add_do_property(matptr, "emission_shape", ParticleProcessMaterial::EMISSION_SHAPE_DIRECTED_POINTS);
-		undo_redo->add_undo_property(matptr, "emission_shape", matptr->get_emission_shape());
-
 		Vector<uint8_t> point_img2;
-		point_img2.resize(w * h * 3 * sizeof(float));
+		ERR_FAIL_COND(point_img2.resize_uninitialized(img_bytes) != OK);
 
 		{
 			uint8_t *iw = point_img2.ptrw();
-			memset(iw, 0, w * h * 3 * sizeof(float));
 			const Vector3 *r = normals.ptr();
 			float *wf = reinterpret_cast<float *>(iw);
 			for (int i = 0; i < point_count; i++) {
@@ -396,10 +426,24 @@ void GPUParticles3DEditorPlugin::_generate_emission_points() {
 				wf[i * 3 + 1] = r[i].y;
 				wf[i * 3 + 2] = r[i].z;
 			}
+			if (tail_bytes > 0) {
+				memset(iw + written_bytes, 0, tail_bytes);
+			}
 		}
 
 		Ref<Image> image2 = memnew(Image(w, h, false, Image::FORMAT_RGBF, point_img2));
-		undo_redo->add_do_property(matptr, "emission_normal_texture", ImageTexture::create_from_image(image2));
+		normal_tex = ImageTexture::create_from_image(image2);
+	}
+
+	EditorUndoRedoManager *undo_redo = EditorUndoRedoManager::get_singleton();
+	undo_redo->create_action(TTR("Create Emission Points"));
+	ParticleProcessMaterial *matptr = mat.ptr();
+
+	if (normal_tex.is_valid()) {
+		undo_redo->add_do_property(matptr, "emission_shape", ParticleProcessMaterial::EMISSION_SHAPE_DIRECTED_POINTS);
+		undo_redo->add_undo_property(matptr, "emission_shape", matptr->get_emission_shape());
+
+		undo_redo->add_do_property(matptr, "emission_normal_texture", normal_tex);
 		undo_redo->add_undo_property(matptr, "emission_normal_texture", matptr->get_emission_normal_texture());
 	} else {
 		undo_redo->add_do_property(matptr, "emission_shape", ParticleProcessMaterial::EMISSION_SHAPE_POINTS);

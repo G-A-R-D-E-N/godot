@@ -76,7 +76,7 @@ bool Camera2DEditor::forward_canvas_gui_input(const Ref<InputEvent> &p_event) {
 					const Rect2 limit_rect = selected_camera->get_limit_rect();
 
 					drag_type = hover_type;
-					drag_revert = selected_camera->get_limit_rect();
+					drag_revert = limit_rect;
 					center_drag_point = pos - limit_rect.position;
 					return true;
 				}
@@ -110,8 +110,9 @@ bool Camera2DEditor::forward_canvas_gui_input(const Ref<InputEvent> &p_event) {
 			return false;
 		}
 
-		pos = CanvasItemEditor::get_singleton()->get_canvas_transform().affine_inverse().xform(pos);
-		pos = CanvasItemEditor::get_singleton()->get_canvas_item_manipulator()->snap_point(pos);
+		CanvasItemEditor *cie = CanvasItemEditor::get_singleton();
+		pos = cie->get_canvas_transform().affine_inverse().xform(pos);
+		pos = cie->get_canvas_item_manipulator()->snap_point(pos);
 
 		switch (drag_type) {
 			case Drag::LEFT: {
@@ -211,49 +212,54 @@ void Camera2DEditor::_update_overlays_if_needed(Camera2D *p_camera) {
 }
 
 void Camera2DEditor::_update_hover(const Vector2 &p_mouse_pos) {
-	if (CanvasItemEditor::get_singleton()->get_current_tool() != CanvasItemManipulator::TOOL_SELECT) {
+	CanvasItemEditor *cie = CanvasItemEditor::get_singleton();
+	if (cie->get_current_tool() != CanvasItemManipulator::TOOL_SELECT) {
 		hover_type = Drag::NONE;
-		CanvasItemEditor::get_singleton()->set_cursor_shape_override();
+		cie->set_cursor_shape_override();
 		return;
 	}
 
-	const Rect2 limit_rect = CanvasItemEditor::get_singleton()->get_canvas_transform().xform(selected_camera->get_limit_rect());
+	const Rect2 limit_rect = cie->get_canvas_transform().xform(selected_camera->get_limit_rect());
+	const Vector2 limit_end = limit_rect.get_end();
 	const float drag_tolerance = 8.0;
-	const Vector2 tolerance_vector = Vector2(1, 1) * drag_tolerance;
+	const Vector2 tolerance_vector = Vector2(drag_tolerance, drag_tolerance);
+	const Vector2 tolerance_size = tolerance_vector * 2;
 
 	hover_type = Drag::NONE;
-	if (Rect2(limit_rect.position - tolerance_vector, tolerance_vector * 2).has_point(p_mouse_pos)) {
+	if (Rect2(limit_rect.position - tolerance_vector, tolerance_size).has_point(p_mouse_pos)) {
 		hover_type = Drag::TOP_LEFT;
-	} else if (Rect2(Vector2(limit_rect.get_end().x, limit_rect.position.y) - tolerance_vector, tolerance_vector * 2).has_point(p_mouse_pos)) {
+	} else if (Rect2(Vector2(limit_end.x, limit_rect.position.y) - tolerance_vector, tolerance_size).has_point(p_mouse_pos)) {
 		hover_type = Drag::TOP_RIGHT;
-	} else if (Rect2(Vector2(limit_rect.position.x, limit_rect.get_end().y) - tolerance_vector, tolerance_vector * 2).has_point(p_mouse_pos)) {
+	} else if (Rect2(Vector2(limit_rect.position.x, limit_end.y) - tolerance_vector, tolerance_size).has_point(p_mouse_pos)) {
 		hover_type = Drag::BOTTOM_LEFT;
-	} else if (Rect2(limit_rect.get_end() - tolerance_vector, tolerance_vector * 2).has_point(p_mouse_pos)) {
+	} else if (Rect2(limit_end - tolerance_vector, tolerance_size).has_point(p_mouse_pos)) {
 		hover_type = Drag::BOTTOM_RIGHT;
-	} else if (p_mouse_pos.y > limit_rect.position.y && p_mouse_pos.y < limit_rect.get_end().y) {
+	} else if (p_mouse_pos.y > limit_rect.position.y && p_mouse_pos.y < limit_end.y) {
 		if (Math::abs(p_mouse_pos.x - limit_rect.position.x) < drag_tolerance) {
 			hover_type = Drag::LEFT;
-		} else if (Math::abs(p_mouse_pos.x - limit_rect.get_end().x) < drag_tolerance) {
+		} else if (Math::abs(p_mouse_pos.x - limit_end.x) < drag_tolerance) {
 			hover_type = Drag::RIGHT;
 		}
-	} else if (p_mouse_pos.x > limit_rect.position.x && p_mouse_pos.x < limit_rect.get_end().x) {
+	} else if (p_mouse_pos.x > limit_rect.position.x && p_mouse_pos.x < limit_end.x) {
 		if (Math::abs(p_mouse_pos.y - limit_rect.position.y) < drag_tolerance) {
 			hover_type = Drag::TOP;
-		} else if (Math::abs(p_mouse_pos.y - limit_rect.get_end().y) < drag_tolerance) {
+		} else if (Math::abs(p_mouse_pos.y - limit_end.y) < drag_tolerance) {
 			hover_type = Drag::BOTTOM;
 		}
 	}
 
 	if (hover_type == Drag::NONE && limit_rect.has_point(p_mouse_pos)) {
-		const Rect2 editor_rect = Rect2(Vector2(), CanvasItemEditor::get_singleton()->get_viewport_control()->get_size());
+		const Rect2 editor_rect = Rect2(Vector2(), cie->get_viewport_control()->get_size());
 		const Rect2 transformed_rect = selected_camera->get_viewport()->get_canvas_transform().xform_inv(limit_rect);
+		const Vector2 tr_end = transformed_rect.get_end();
+		const Vector2 ed_end = editor_rect.get_end();
 
 		// Only allow center drag if any limit edge is visible on screen.
-		bool edge_visible = false;
-		edge_visible = edge_visible || (transformed_rect.get_end().y > editor_rect.position.y && transformed_rect.position.y < editor_rect.get_end().y && transformed_rect.position.x > editor_rect.position.x && transformed_rect.position.x < editor_rect.get_end().x);
-		edge_visible = edge_visible || (transformed_rect.get_end().y > editor_rect.position.y && transformed_rect.position.y < editor_rect.get_end().y && transformed_rect.get_end().x > editor_rect.position.x && transformed_rect.get_end().x < editor_rect.get_end().x);
-		edge_visible = edge_visible || (transformed_rect.get_end().x > editor_rect.position.x && transformed_rect.position.x < editor_rect.get_end().x && transformed_rect.position.y > editor_rect.position.y && transformed_rect.position.y < editor_rect.get_end().y);
-		edge_visible = edge_visible || (transformed_rect.get_end().x > editor_rect.position.x && transformed_rect.position.x < editor_rect.get_end().x && transformed_rect.get_end().y > editor_rect.position.y && transformed_rect.get_end().y < editor_rect.get_end().y);
+		const bool y_overlap = tr_end.y > editor_rect.position.y && transformed_rect.position.y < ed_end.y;
+		const bool x_overlap = tr_end.x > editor_rect.position.x && transformed_rect.position.x < ed_end.x;
+		const bool edge_visible =
+				(y_overlap && ((transformed_rect.position.x > editor_rect.position.x && transformed_rect.position.x < ed_end.x) || (tr_end.x > editor_rect.position.x && tr_end.x < ed_end.x))) ||
+				(x_overlap && ((transformed_rect.position.y > editor_rect.position.y && transformed_rect.position.y < ed_end.y) || (tr_end.y > editor_rect.position.y && tr_end.y < ed_end.y)));
 
 		if (edge_visible) {
 			hover_type = Drag::CENTER;
@@ -262,26 +268,26 @@ void Camera2DEditor::_update_hover(const Vector2 &p_mouse_pos) {
 
 	switch (hover_type) {
 		case Drag::NONE: {
-			CanvasItemEditor::get_singleton()->set_cursor_shape_override();
+			cie->set_cursor_shape_override();
 		} break;
 		case Drag::LEFT:
 		case Drag::RIGHT: {
-			CanvasItemEditor::get_singleton()->set_cursor_shape_override(CURSOR_HSIZE);
+			cie->set_cursor_shape_override(CURSOR_HSIZE);
 		} break;
 		case Drag::TOP:
 		case Drag::BOTTOM: {
-			CanvasItemEditor::get_singleton()->set_cursor_shape_override(CURSOR_VSIZE);
+			cie->set_cursor_shape_override(CURSOR_VSIZE);
 		} break;
 		case Drag::TOP_LEFT:
 		case Drag::BOTTOM_RIGHT: {
-			CanvasItemEditor::get_singleton()->set_cursor_shape_override(CURSOR_FDIAGSIZE);
+			cie->set_cursor_shape_override(CURSOR_FDIAGSIZE);
 		} break;
 		case Drag::TOP_RIGHT:
 		case Drag::BOTTOM_LEFT: {
-			CanvasItemEditor::get_singleton()->set_cursor_shape_override(CURSOR_BDIAGSIZE);
+			cie->set_cursor_shape_override(CURSOR_BDIAGSIZE);
 		} break;
 		case Drag::CENTER: {
-			CanvasItemEditor::get_singleton()->set_cursor_shape_override(CURSOR_MOVE);
+			cie->set_cursor_shape_override(CURSOR_MOVE);
 		} break;
 	}
 }
@@ -306,11 +312,12 @@ Camera2DEditor::Camera2DEditor(EditorPlugin *p_plugin) {
 	options->set_text(TTRC("Camera2D"));
 	options->set_flat(false);
 	options->set_theme_type_variation("FlatMenuButtonNoIconTint");
-	options->get_popup()->add_item(TTRC("Snap the Limits to the Viewport"), MENU_SNAP_LIMITS_TO_VIEWPORT);
+	PopupMenu *popup = options->get_popup();
+	popup->add_item(TTRC("Snap the Limits to the Viewport"), MENU_SNAP_LIMITS_TO_VIEWPORT);
 	options->set_switch_on_hover(true);
 	options->hide();
 	CanvasItemEditor::get_singleton()->add_control_to_menu_panel(options);
-	options->get_popup()->connect(SceneStringName(id_pressed), callable_mp(this, &Camera2DEditor::_menu_option));
+	popup->connect(SceneStringName(id_pressed), callable_mp(this, &Camera2DEditor::_menu_option));
 }
 
 void Camera2DEditorPlugin::edit(Object *p_object) {

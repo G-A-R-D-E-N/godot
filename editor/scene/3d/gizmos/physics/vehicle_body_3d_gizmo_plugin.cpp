@@ -57,34 +57,38 @@ void VehicleWheel3DGizmoPlugin::redraw(EditorNode3DGizmo *p_gizmo) {
 
 	Vector<Vector3> points;
 
-	float r = car_wheel->get_radius();
-	const int skip = 10;
+	const float r = car_wheel->get_radius();
+	const float rest_len = car_wheel->get_suspension_rest_length();
+	const float t = rest_len * 5.0f;
+	constexpr int skip = 10;
+	constexpr int springsec = 4;
+	const float spring_step = t / springsec;
+	points.reserve((360 / skip + 1) * (2 + springsec * 2) + 12);
+
+	const float ra0 = Math::deg_to_rad(0.0f);
+	Point2 a = Vector2(Math::sin(ra0), Math::cos(ra0)) * r;
 	for (int i = 0; i <= 360; i += skip) {
-		float ra = Math::deg_to_rad((float)i);
-		float rb = Math::deg_to_rad((float)i + skip);
-		Point2 a = Vector2(Math::sin(ra), Math::cos(ra)) * r;
-		Point2 b = Vector2(Math::sin(rb), Math::cos(rb)) * r;
+		const float rb = Math::deg_to_rad((float)(i + skip));
+		const Point2 b = Vector2(Math::sin(rb), Math::cos(rb)) * r;
 
 		points.push_back(Vector3(0, a.x, a.y));
 		points.push_back(Vector3(0, b.x, b.y));
 
-		const int springsec = 4;
-
+		const double y_a_base = (i / 360.0) * spring_step;
+		const double y_b_base = ((i + skip) / 360.0) * spring_step;
 		for (int j = 0; j < springsec; j++) {
-			float t = car_wheel->get_suspension_rest_length() * 5;
-			points.push_back(Vector3(a.x, i / 360.0 * t / springsec + j * (t / springsec), a.y) * 0.2);
-			points.push_back(Vector3(b.x, (i + skip) / 360.0 * t / springsec + j * (t / springsec), b.y) * 0.2);
+			const double j_ofs = j * spring_step;
+			points.push_back(Vector3(a.x, y_a_base + j_ofs, a.y) * 0.2);
+			points.push_back(Vector3(b.x, y_b_base + j_ofs, b.y) * 0.2);
 		}
+		a = b;
 	}
 
-	//travel
 	points.push_back(Vector3(0, 0, 0));
-	points.push_back(Vector3(0, car_wheel->get_suspension_rest_length(), 0));
+	points.push_back(Vector3(0, rest_len, 0));
 
-	//axis
-	points.push_back(Vector3(r * 0.2, car_wheel->get_suspension_rest_length(), 0));
-	points.push_back(Vector3(-r * 0.2, car_wheel->get_suspension_rest_length(), 0));
-	//axis
+	points.push_back(Vector3(r * 0.2, rest_len, 0));
+	points.push_back(Vector3(-r * 0.2, rest_len, 0));
 	points.push_back(Vector3(r * 0.2, 0, 0));
 	points.push_back(Vector3(-r * 0.2, 0, 0));
 

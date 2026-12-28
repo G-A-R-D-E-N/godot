@@ -40,6 +40,8 @@ Error FileAccessPatched::_apply_patch() const {
 	String path = old_file->get_path();
 	Vector<PackedData::PackedFile> delta_patches = PackedData::get_singleton()->get_delta_patches(path);
 	Vector<uint8_t> old_file_data = old_file->get_buffer(old_file->get_length());
+	const bool verbose = is_print_verbose_enabled();
+	OS *os = verbose ? OS::get_singleton() : nullptr;
 
 	for (int i = 0; i < delta_patches.size(); ++i) {
 		const PackedData::PackedFile &delta_patch = delta_patches[i];
@@ -47,8 +49,12 @@ Error FileAccessPatched::_apply_patch() const {
 
 		Error err = OK;
 
-		uint64_t total_usec_start = OS::get_singleton()->get_ticks_usec();
-		uint64_t io_usec_start = OS::get_singleton()->get_ticks_usec();
+		uint64_t total_usec_start = 0;
+		uint64_t io_usec_start = 0;
+		if (unlikely(verbose)) {
+			total_usec_start = os->get_ticks_usec();
+			io_usec_start = total_usec_start;
+		}
 
 		Ref<FileAccess> patch_file = FileAccess::open(delta_patch.pack, FileAccess::READ, &err);
 		ERR_FAIL_COND_V(err != OK, err);
@@ -59,23 +65,31 @@ Error FileAccessPatched::_apply_patch() const {
 		Vector<uint8_t> patch_data = patch_file->get_buffer(delta_patch.size);
 		ERR_FAIL_COND_V(patch_data.is_empty(), ERR_FILE_CANT_READ);
 
-		uint64_t io_usec_end = OS::get_singleton()->get_ticks_usec();
-		uint64_t decode_usec_start = OS::get_singleton()->get_ticks_usec();
+		uint64_t io_usec_end = 0;
+		uint64_t decode_usec_start = 0;
+		if (unlikely(verbose)) {
+			io_usec_end = os->get_ticks_usec();
+			decode_usec_start = io_usec_end;
+		}
 
 		Vector<uint8_t> new_file_data;
 		err = DeltaEncoding::decode_delta(old_file_data, patch_data, new_file_data);
 		ERR_FAIL_COND_V_MSG(err != OK, err, vformat("Failed to apply delta patch (%d of %d) to \"%s\".", i + 1, delta_patches.size(), path));
 
-		uint64_t decode_usec_end = OS::get_singleton()->get_ticks_usec();
+		uint64_t decode_usec_end = 0;
+		if (unlikely(verbose)) {
+			decode_usec_end = os->get_ticks_usec();
+		}
 
-		old_file_data = new_file_data;
+		old_file_data = std::move(new_file_data);
 
-		uint64_t total_usec_end = OS::get_singleton()->get_ticks_usec();
-
-		print_verbose(vformat(U"Applied delta patch to \"%s\" from \"%s\" in %d μs (%d μs I/O, %d μs decoding).", path, delta_patch.pack.get_file(), total_usec_end - total_usec_start, io_usec_end - io_usec_start, decode_usec_end - decode_usec_start));
+		if (unlikely(verbose)) {
+			uint64_t total_usec_end = os->get_ticks_usec();
+			print_line(vformat(U"Applied delta patch to \"%s\" from \"%s\" in %d μs (%d μs I/O, %d μs decoding).", path, delta_patch.pack.get_file(), total_usec_end - total_usec_start, io_usec_end - io_usec_start, decode_usec_end - decode_usec_start));
+		}
 	}
 
-	patched_file_data = old_file_data;
+	patched_file_data = std::move(old_file_data);
 	patched_file.instantiate();
 	return patched_file->open_custom(patched_file_data.ptr(), patched_file_data.size());
 }

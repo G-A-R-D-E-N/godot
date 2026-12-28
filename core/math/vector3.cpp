@@ -40,9 +40,7 @@ void Vector3::rotate(const Vector3 &p_axis, real_t p_angle) {
 }
 
 Vector3 Vector3::rotated(const Vector3 &p_axis, real_t p_angle) const {
-	Vector3 r = *this;
-	r.rotate(p_axis, p_angle);
-	return r;
+	return Basis(p_axis, p_angle).xform(*this);
 }
 
 void Vector3::snap(const Vector3 &p_step) {
@@ -52,9 +50,7 @@ void Vector3::snap(const Vector3 &p_step) {
 }
 
 Vector3 Vector3::snapped(const Vector3 &p_step) const {
-	Vector3 v = *this;
-	v.snap(p_step);
-	return v;
+	return Vector3(Math::snapped(x, p_step.x), Math::snapped(y, p_step.y), Math::snapped(z, p_step.z));
 }
 
 void Vector3::snapf(real_t p_step) {
@@ -64,9 +60,7 @@ void Vector3::snapf(real_t p_step) {
 }
 
 Vector3 Vector3::snappedf(real_t p_step) const {
-	Vector3 v = *this;
-	v.snapf(p_step);
-	return v;
+	return Vector3(Math::snapped(x, p_step), Math::snapped(y, p_step), Math::snapped(z, p_step));
 }
 
 Vector3 Vector3::limit_length(real_t p_len) const {
@@ -81,22 +75,23 @@ Vector3 Vector3::limit_length(real_t p_len) const {
 }
 
 Vector3 Vector3::move_toward(const Vector3 &p_to, real_t p_delta) const {
-	Vector3 v = *this;
-	Vector3 vd = p_to - v;
+	Vector3 vd = p_to - *this;
 	real_t len = vd.length();
-	return len <= p_delta || len < (real_t)CMP_EPSILON ? p_to : v + vd / len * p_delta;
+	return len <= p_delta || len < (real_t)CMP_EPSILON ? p_to : *this + vd / len * p_delta;
 }
 
 Vector2 Vector3::octahedron_encode() const {
-	Vector3 n = *this;
-	n /= Math::abs(n.x) + Math::abs(n.y) + Math::abs(n.z);
+	const real_t inv_sum = real_t(1.0) / (Math::abs(x) + Math::abs(y) + Math::abs(z));
+	const real_t nx = x * inv_sum;
+	const real_t ny = y * inv_sum;
+	const real_t nz = z * inv_sum;
 	Vector2 o;
-	if (n.z >= 0.0f) {
-		o.x = n.x;
-		o.y = n.y;
+	if (nz >= 0.0f) {
+		o.x = nx;
+		o.y = ny;
 	} else {
-		o.x = (1.0f - Math::abs(n.y)) * (n.x >= 0.0f ? 1.0f : -1.0f);
-		o.y = (1.0f - Math::abs(n.x)) * (n.y >= 0.0f ? 1.0f : -1.0f);
+		o.x = (1.0f - Math::abs(ny)) * (nx >= 0.0f ? 1.0f : -1.0f);
+		o.y = (1.0f - Math::abs(nx)) * (ny >= 0.0f ? 1.0f : -1.0f);
 	}
 	o.x = o.x * 0.5f + 0.5f;
 	o.y = o.y * 0.5f + 0.5f;
@@ -122,12 +117,9 @@ Vector2 Vector3::octahedron_tangent_encode(float p_sign) const {
 }
 
 Vector3 Vector3::octahedron_tangent_decode(const Vector2 &p_oct, float *r_sign) {
-	Vector2 oct_compressed = p_oct;
-	oct_compressed.y = oct_compressed.y * 2 - 1;
-	*r_sign = oct_compressed.y >= 0.0f ? 1.0f : -1.0f;
-	oct_compressed.y = Math::abs(oct_compressed.y);
-	Vector3 res = Vector3::octahedron_decode(oct_compressed);
-	return res;
+	const real_t y_signed = p_oct.y * 2 - 1;
+	*r_sign = y_signed >= 0.0f ? 1.0f : -1.0f;
+	return Vector3::octahedron_decode(Vector2(p_oct.x, Math::abs(y_signed)));
 }
 
 Basis Vector3::outer(const Vector3 &p_with) const {

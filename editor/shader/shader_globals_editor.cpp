@@ -79,11 +79,12 @@ class ShaderGlobalsEditorInterface : public Object {
 
 	void _set_var(const StringName &p_name, const Variant &p_value, const Variant &p_prev_value) {
 		EditorUndoRedoManager *undo_redo = EditorUndoRedoManager::get_singleton();
+		RS *rs = RS::get_singleton();
 
 		undo_redo->create_action(TTR("Set Shader Global Variable"));
-		undo_redo->add_do_method(RS::get_singleton(), "global_shader_parameter_set", p_name, p_value);
-		undo_redo->add_undo_method(RS::get_singleton(), "global_shader_parameter_set", p_name, p_prev_value);
-		RSE::GlobalShaderParameterType type = RS::get_singleton()->global_shader_parameter_get_type(p_name);
+		undo_redo->add_do_method(rs, "global_shader_parameter_set", p_name, p_value);
+		undo_redo->add_undo_method(rs, "global_shader_parameter_set", p_name, p_prev_value);
+		RSE::GlobalShaderParameterType type = rs->global_shader_parameter_get_type(p_name);
 		Dictionary gv;
 		gv["type"] = global_var_type_names[type];
 		if (type >= RSE::GLOBAL_VAR_TYPE_SAMPLER2D) {
@@ -98,8 +99,9 @@ class ShaderGlobalsEditorInterface : public Object {
 		}
 
 		String path = "shader_globals/" + String(p_name);
-		undo_redo->add_do_property(ProjectSettings::get_singleton(), path, gv);
-		undo_redo->add_undo_property(ProjectSettings::get_singleton(), path, GLOBAL_GET(path));
+		ProjectSettings *ps = ProjectSettings::get_singleton();
+		undo_redo->add_do_property(ps, path, gv);
+		undo_redo->add_undo_property(ps, path, GLOBAL_GET(path));
 		undo_redo->add_do_method(this, "_var_changed");
 		undo_redo->add_undo_method(this, "_var_changed");
 		block_update = true;
@@ -134,13 +136,14 @@ protected:
 		return r_ret.get_type() != Variant::NIL;
 	}
 	void _get_property_list(List<PropertyInfo> *p_list) const {
-		Vector<StringName> variables;
-		variables = RS::get_singleton()->global_shader_parameter_get_list();
-		for (int i = 0; i < variables.size(); i++) {
+		RS *rs = RS::get_singleton();
+		Vector<StringName> variables = rs->global_shader_parameter_get_list();
+		const int var_count = variables.size();
+		for (int i = 0; i < var_count; i++) {
 			PropertyInfo pinfo;
 			pinfo.name = variables[i];
 
-			switch (RS::get_singleton()->global_shader_parameter_get_type(variables[i])) {
+			switch (rs->global_shader_parameter_get_type(variables[i])) {
 				case RSE::GLOBAL_VAR_TYPE_BOOL: {
 					pinfo.type = Variant::BOOL;
 				} break;
@@ -399,18 +402,23 @@ void ShaderGlobalsEditor::_variable_added() {
 	}
 
 	EditorUndoRedoManager *undo_redo = EditorUndoRedoManager::get_singleton();
+	RS *rs = RS::get_singleton();
+	ProjectSettings *ps = ProjectSettings::get_singleton();
+	const int selected_idx = variable_type->get_selected();
+	const RSE::GlobalShaderParameterType selected_type = RSE::GlobalShaderParameterType(selected_idx);
 
-	Variant value = create_var(RSE::GlobalShaderParameterType(variable_type->get_selected()));
+	Variant value = create_var(selected_type);
 
 	undo_redo->create_action(TTR("Add Shader Global Parameter"));
-	undo_redo->add_do_method(RS::get_singleton(), "global_shader_parameter_add", var, RSE::GlobalShaderParameterType(variable_type->get_selected()), value);
-	undo_redo->add_undo_method(RS::get_singleton(), "global_shader_parameter_remove", var);
+	undo_redo->add_do_method(rs, "global_shader_parameter_add", var, selected_type, value);
+	undo_redo->add_undo_method(rs, "global_shader_parameter_remove", var);
 	Dictionary gv;
-	gv["type"] = global_var_type_names[variable_type->get_selected()];
+	gv["type"] = global_var_type_names[selected_idx];
 	gv["value"] = value;
 
-	undo_redo->add_do_property(ProjectSettings::get_singleton(), "shader_globals/" + var, gv);
-	undo_redo->add_undo_property(ProjectSettings::get_singleton(), "shader_globals/" + var, Variant());
+	const String setting_path = "shader_globals/" + var;
+	undo_redo->add_do_property(ps, setting_path, gv);
+	undo_redo->add_undo_property(ps, setting_path, Variant());
 	undo_redo->add_do_method(this, "_changed");
 	undo_redo->add_undo_method(this, "_changed");
 	undo_redo->commit_action();
@@ -420,13 +428,16 @@ void ShaderGlobalsEditor::_variable_added() {
 
 void ShaderGlobalsEditor::_variable_deleted(const String &p_variable) {
 	EditorUndoRedoManager *undo_redo = EditorUndoRedoManager::get_singleton();
+	RS *rs = RS::get_singleton();
+	ProjectSettings *ps = ProjectSettings::get_singleton();
+	const String setting_path = "shader_globals/" + p_variable;
 
 	undo_redo->create_action(TTR("Add Shader Global Parameter"));
-	undo_redo->add_do_method(RS::get_singleton(), "global_shader_parameter_remove", p_variable);
-	undo_redo->add_undo_method(RS::get_singleton(), "global_shader_parameter_add", p_variable, RS::get_singleton()->global_shader_parameter_get_type(p_variable), RS::get_singleton()->global_shader_parameter_get(p_variable));
+	undo_redo->add_do_method(rs, "global_shader_parameter_remove", p_variable);
+	undo_redo->add_undo_method(rs, "global_shader_parameter_add", p_variable, rs->global_shader_parameter_get_type(p_variable), rs->global_shader_parameter_get(p_variable));
 
-	undo_redo->add_do_property(ProjectSettings::get_singleton(), "shader_globals/" + p_variable, Variant());
-	undo_redo->add_undo_property(ProjectSettings::get_singleton(), "shader_globals/" + p_variable, GLOBAL_GET("shader_globals/" + p_variable));
+	undo_redo->add_do_property(ps, setting_path, Variant());
+	undo_redo->add_undo_property(ps, setting_path, GLOBAL_GET(setting_path));
 	undo_redo->add_do_method(this, "_changed");
 	undo_redo->add_undo_method(this, "_changed");
 	undo_redo->commit_action();

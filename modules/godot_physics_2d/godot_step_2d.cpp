@@ -58,11 +58,13 @@ void GodotStep2D::_populate_island(GodotBody2D *p_body, LocalVector<GodotBody2D 
 		p_constraint_island.push_back(constraint);
 		all_constraints.push_back(constraint);
 
-		for (int i = 0; i < constraint->get_body_count(); i++) {
+		const int body_count = constraint->get_body_count();
+		GodotBody2D **bodies = constraint->get_body_ptr();
+		for (int i = 0; i < body_count; i++) {
 			if (i == E.second) {
 				continue;
 			}
-			GodotBody2D *other_body = constraint->get_body_ptr()[i];
+			GodotBody2D *other_body = bodies[i];
 			if (other_body->get_island_step() == _step) {
 				continue; // Already processed.
 			}
@@ -81,12 +83,13 @@ void GodotStep2D::_setup_constraint(uint32_t p_constraint_index, void *p_userdat
 
 void GodotStep2D::_pre_solve_island(LocalVector<GodotConstraint2D *> &p_constraint_island) const {
 	uint32_t constraint_count = p_constraint_island.size();
+	GodotConstraint2D **constraints = p_constraint_island.ptr();
 	uint32_t valid_constraint_count = 0;
 	for (uint32_t constraint_index = 0; constraint_index < constraint_count; ++constraint_index) {
-		GodotConstraint2D *constraint = p_constraint_island[constraint_index];
-		if (p_constraint_island[constraint_index]->pre_solve(delta)) {
+		GodotConstraint2D *constraint = constraints[constraint_index];
+		if (constraint->pre_solve(delta)) {
 			// Keep this constraint for solving.
-			p_constraint_island[valid_constraint_count++] = constraint;
+			constraints[valid_constraint_count++] = constraint;
 		}
 	}
 	p_constraint_island.resize(valid_constraint_count);
@@ -94,11 +97,12 @@ void GodotStep2D::_pre_solve_island(LocalVector<GodotConstraint2D *> &p_constrai
 
 void GodotStep2D::_solve_island(uint32_t p_island_index, void *p_userdata) const {
 	const LocalVector<GodotConstraint2D *> &constraint_island = constraint_islands[p_island_index];
+	const uint32_t constraint_count = constraint_island.size();
+	GodotConstraint2D *const *constraints = constraint_island.ptr();
 
 	for (int i = 0; i < iterations; i++) {
-		uint32_t constraint_count = constraint_island.size();
 		for (uint32_t constraint_index = 0; constraint_index < constraint_count; ++constraint_index) {
-			constraint_island[constraint_index]->solve(delta);
+			constraints[constraint_index]->solve(delta);
 		}
 	}
 }
@@ -107,8 +111,9 @@ void GodotStep2D::_check_suspend(LocalVector<GodotBody2D *> &p_body_island) cons
 	bool can_sleep = true;
 
 	uint32_t body_count = p_body_island.size();
+	GodotBody2D *const *bodies = p_body_island.ptr();
 	for (uint32_t body_index = 0; body_index < body_count; ++body_index) {
-		GodotBody2D *body = p_body_island[body_index];
+		GodotBody2D *body = bodies[body_index];
 
 		if (!body->sleep_test(delta)) {
 			can_sleep = false;
@@ -117,7 +122,7 @@ void GodotStep2D::_check_suspend(LocalVector<GodotBody2D *> &p_body_island) cons
 
 	// Put all to sleep or wake up everyone.
 	for (uint32_t body_index = 0; body_index < body_count; ++body_index) {
-		GodotBody2D *body = p_body_island[body_index];
+		GodotBody2D *body = bodies[body_index];
 
 		bool active = body->is_active();
 
@@ -141,7 +146,9 @@ void GodotStep2D::step(GodotSpace2D *p_space, real_t p_delta) {
 
 	/* INTEGRATE FORCES */
 
-	uint64_t profile_begtime = OS::get_singleton()->get_ticks_usec();
+	OS *os = OS::get_singleton();
+	WorkerThreadPool *wtp = WorkerThreadPool::get_singleton();
+	uint64_t profile_begtime = os->get_ticks_usec();
 	uint64_t profile_endtime = 0;
 
 	int active_count = 0;
@@ -159,7 +166,7 @@ void GodotStep2D::step(GodotSpace2D *p_space, real_t p_delta) {
 	p_space->update();
 
 	{ //profile
-		profile_endtime = OS::get_singleton()->get_ticks_usec();
+		profile_endtime = os->get_ticks_usec();
 		p_space->set_elapsed_time(GodotSpace2D::ELAPSED_TIME_INTEGRATE_FORCES, profile_endtime - profile_begtime);
 		profile_begtime = profile_endtime;
 	}
@@ -234,7 +241,7 @@ void GodotStep2D::step(GodotSpace2D *p_space, real_t p_delta) {
 	p_space->set_island_count((int)island_count);
 
 	{ //profile
-		profile_endtime = OS::get_singleton()->get_ticks_usec();
+		profile_endtime = os->get_ticks_usec();
 		p_space->set_elapsed_time(GodotSpace2D::ELAPSED_TIME_GENERATE_ISLANDS, profile_endtime - profile_begtime);
 		profile_begtime = profile_endtime;
 	}
@@ -242,11 +249,13 @@ void GodotStep2D::step(GodotSpace2D *p_space, real_t p_delta) {
 	/* SETUP CONSTRAINTS / PROCESS COLLISIONS */
 
 	uint32_t total_constraint_count = all_constraints.size();
-	WorkerThreadPool::GroupID group_task = WorkerThreadPool::get_singleton()->add_template_group_task(this, &GodotStep2D::_setup_constraint, nullptr, total_constraint_count, -1, true, SNAME("Physics2DConstraintSetup"));
-	WorkerThreadPool::get_singleton()->wait_for_group_task_completion(group_task);
+	if (total_constraint_count > 0) {
+		WorkerThreadPool::GroupID group_task = wtp->add_template_group_task(this, &GodotStep2D::_setup_constraint, nullptr, total_constraint_count, -1, true, SNAME("Physics2DConstraintSetup"));
+		wtp->wait_for_group_task_completion(group_task);
+	}
 
 	{ //profile
-		profile_endtime = OS::get_singleton()->get_ticks_usec();
+		profile_endtime = os->get_ticks_usec();
 		p_space->set_elapsed_time(GodotSpace2D::ELAPSED_TIME_SETUP_CONSTRAINTS, profile_endtime - profile_begtime);
 		profile_begtime = profile_endtime;
 	}
@@ -262,11 +271,13 @@ void GodotStep2D::step(GodotSpace2D *p_space, real_t p_delta) {
 
 	// WARNING: `_solve_island` modifies the constraint islands for optimization purpose,
 	// their content is not reliable after these calls and shouldn't be used anymore.
-	group_task = WorkerThreadPool::get_singleton()->add_template_group_task(this, &GodotStep2D::_solve_island, nullptr, island_count, -1, true, SNAME("Physics2DConstraintSolveIslands"));
-	WorkerThreadPool::get_singleton()->wait_for_group_task_completion(group_task);
+	if (island_count > 0) {
+		WorkerThreadPool::GroupID group_task = wtp->add_template_group_task(this, &GodotStep2D::_solve_island, nullptr, island_count, -1, true, SNAME("Physics2DConstraintSolveIslands"));
+		wtp->wait_for_group_task_completion(group_task);
+	}
 
 	{ //profile
-		profile_endtime = OS::get_singleton()->get_ticks_usec();
+		profile_endtime = os->get_ticks_usec();
 		p_space->set_elapsed_time(GodotSpace2D::ELAPSED_TIME_SOLVE_CONSTRAINTS, profile_endtime - profile_begtime);
 		profile_begtime = profile_endtime;
 	}
@@ -287,7 +298,7 @@ void GodotStep2D::step(GodotSpace2D *p_space, real_t p_delta) {
 	}
 
 	{ //profile
-		profile_endtime = OS::get_singleton()->get_ticks_usec();
+		profile_endtime = os->get_ticks_usec();
 		p_space->set_elapsed_time(GodotSpace2D::ELAPSED_TIME_INTEGRATE_VELOCITIES, profile_endtime - profile_begtime);
 		//profile_begtime=profile_endtime;
 	}

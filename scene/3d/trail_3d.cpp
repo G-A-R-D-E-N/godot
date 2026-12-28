@@ -560,15 +560,23 @@ void Trail3D::_do_rebuild() {
 	uint8_t *write_attrib = attribute_buffer.ptrw();
 
 	Color c = color.srgb_to_linear();
+	const bool is_billboard_mode = alignment == MESH_ALIGNMENT_BILLBOARD;
+	const real_t is_billboard = is_billboard_mode ? 0.0 : 1.0;
+	const real_t half_width_base = width * 0.5;
+	const bool has_width_curve = width_curve.is_valid();
+	const bool has_color_gradient = color_gradient.is_valid();
+	const Vector3 *points_ptr = points.ptr();
+	const Vector3 *normals_ptr = normals.ptr();
+	const Vector3 *tangents_ptr = tangents.ptr();
 	for (int i = 0; i < points_count; i++) {
 		int j0 = i * 3;
 		int j1 = j0 + 1;
 		int j2 = j0 + 2;
 
-		Vector3 p = points[i];
+		Vector3 p = points_ptr[i];
 
 		if (i > 0) {
-			dist += points[i - 1].distance_to(p);
+			dist += points_ptr[i - 1].distance_to(p);
 		}
 
 		real_t ratio = length > 0.0 ? dist / length : 0.0;
@@ -589,14 +597,14 @@ void Trail3D::_do_rebuild() {
 			}
 		}
 
-		real_t half_width = width * 0.5;
+		real_t half_width = half_width_base;
 
-		if (width_curve.is_valid()) {
+		if (has_width_curve) {
 			half_width *= width_curve->sample(ratio);
 		}
 
-		Vector3 tangent = tangents[i];
-		Vector3 normal = normals[i];
+		Vector3 tangent = tangents_ptr[i];
+		Vector3 normal = normals_ptr[i];
 		Vector3 curve_binormal = normal.cross(tangent);
 		curve_binormal *= half_width;
 		curve_binormal = inv_global_tf.basis.xform(curve_binormal);
@@ -612,7 +620,6 @@ void Trail3D::_do_rebuild() {
 		uint32_t vnormal = _encode_normal(normal);
 
 		// we don't actually add the side offset if we're billboarding
-		real_t is_billboard = alignment == MESH_ALIGNMENT_BILLBOARD ? 0.0 : 1.0;
 		_encode_vertex(p + curve_binormal * is_billboard, j2, write_vert);
 		_encode_vertex(p, j1, write_vert);
 		_encode_vertex(p - curve_binormal * is_billboard, j0, write_vert);
@@ -625,7 +632,7 @@ void Trail3D::_do_rebuild() {
 		_encode_uv(Vector2(length_uv, 0.5), j1, write_attrib);
 		_encode_uv(Vector2(length_uv, 1), j0, write_attrib);
 
-		if (alignment == MESH_ALIGNMENT_BILLBOARD) {
+		if (is_billboard_mode) {
 			Vector4 custom = Vector4();
 			custom.x = tangent.x;
 			custom.y = tangent.y;
@@ -640,7 +647,7 @@ void Trail3D::_do_rebuild() {
 		}
 
 		Color local_c = c;
-		if (color_gradient.is_valid()) {
+		if (has_color_gradient) {
 			local_c *= color_gradient->get_color_at_offset(ratio).srgb_to_linear();
 		}
 
@@ -661,9 +668,10 @@ void Trail3D::_do_rebuild() {
 
 	RID rid = _mesh->get_rid();
 
-	RS::get_singleton()->mesh_surface_update_vertex_region(rid, 0, 0, vertex_buffer);
-	RS::get_singleton()->mesh_surface_update_attribute_region(rid, 0, 0, attribute_buffer);
-	RS::get_singleton()->mesh_surface_update_index_region(rid, 0, 0, index_buffer);
+	RS *rs = RS::get_singleton();
+	rs->mesh_surface_update_vertex_region(rid, 0, 0, vertex_buffer);
+	rs->mesh_surface_update_attribute_region(rid, 0, 0, attribute_buffer);
+	rs->mesh_surface_update_index_region(rid, 0, 0, index_buffer);
 
 	set_custom_aabb(AABB(min_bounds, (max_bounds - min_bounds)));
 }

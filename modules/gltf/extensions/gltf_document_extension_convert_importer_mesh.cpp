@@ -30,6 +30,7 @@
 
 #include "gltf_document_extension_convert_importer_mesh.h"
 
+#include "core/templates/local_vector.h"
 #include "scene/3d/importer_mesh_instance_3d.h"
 #include "scene/3d/mesh_instance_3d.h"
 #include "scene/resources/3d/importer_mesh.h"
@@ -75,12 +76,12 @@ MeshInstance3D *GLTFDocumentExtensionConvertImporterMesh::convert_importer_mesh_
 
 Node *GLTFDocumentExtensionConvertImporterMesh::convert_importer_meshes_recursively(Node *p_root_node) {
 	ERR_FAIL_NULL_V(p_root_node, nullptr);
-	List<Node *> queue;
+	LocalVector<Node *> queue;
 	queue.push_back(p_root_node);
-	List<Node *> delete_queue;
-	while (!queue.is_empty()) {
-		List<Node *>::Element *E = queue.front();
-		Node *node = E->get();
+	LocalVector<Node *> delete_queue;
+	uint32_t head = 0;
+	while (head < queue.size()) {
+		Node *node = queue[head++];
 		ImporterMeshInstance3D *importer_mesh_3d = Object::cast_to<ImporterMeshInstance3D>(node);
 		if (importer_mesh_3d) {
 			delete_queue.push_back(importer_mesh_3d);
@@ -93,13 +94,9 @@ Node *GLTFDocumentExtensionConvertImporterMesh::convert_importer_meshes_recursiv
 		for (int i = 0; i < child_count; i++) {
 			queue.push_back(node->get_child(i));
 		}
-		queue.pop_front();
 	}
-	while (!delete_queue.is_empty()) {
-		List<Node *>::Element *E = delete_queue.front();
-		Node *node = E->get();
+	for (Node *node : delete_queue) {
 		memdelete(node);
-		delete_queue.pop_front();
 	}
 	return p_root_node;
 }

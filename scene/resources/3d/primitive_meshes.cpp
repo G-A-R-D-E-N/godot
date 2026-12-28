@@ -428,7 +428,7 @@ void CapsuleMesh::create_mesh_array(Array &p_arr, const float radius, const floa
 
 	// Use LocalVector for operations and copy to Vector at the end to save the cost of CoW semantics which aren't
 	// needed here and are very expensive in such a hot loop. Use reserve to avoid repeated memory allocations.
-	int num_points = (rings + 2) * (radial_segments + 1) * 2;
+	int num_points = (rings + 2) * (radial_segments + 1) * 3;
 	LocalVector<Vector3> points;
 	points.reserve(num_points);
 	LocalVector<Vector3> normals;
@@ -442,7 +442,7 @@ void CapsuleMesh::create_mesh_array(Array &p_arr, const float radius, const floa
 		uv2s.reserve(num_points);
 	}
 	LocalVector<int> indices;
-	indices.reserve((rings + 1) * (radial_segments) * 6 * 2);
+	indices.reserve((rings + 1) * (radial_segments) * 6 * 3);
 	point = 0;
 
 #define ADD_TANGENT(m_x, m_y, m_z, m_d) \
@@ -3064,6 +3064,7 @@ void TextMesh::_generate_glyph_mesh_data(const GlyphMeshKey &p_key, const Glyph 
 
 	// Approximate Bezier curves as polygons.
 	// See https://freetype.org/freetype2/docs/glyphs/glyphs-6.html, for more info.
+	gl_data.contours.reserve(contours.size());
 	for (int i = 0; i < contours.size(); i++) {
 		int32_t start = (i == 0) ? 0 : (contours[i - 1] + 1);
 		int32_t end = contours[i];
@@ -3162,6 +3163,7 @@ void TextMesh::_generate_glyph_mesh_data(const GlyphMeshKey &p_key, const Glyph 
 
 	// Calculate bounds.
 	List<TPPLPoly> in_poly;
+	gl_data.contours_info.reserve(gl_data.contours.size());
 	for (int i = 0; i < gl_data.contours.size(); i++) {
 		TPPLPoly inp;
 		inp.Init(gl_data.contours[i].size());
@@ -3197,6 +3199,7 @@ void TextMesh::_generate_glyph_mesh_data(const GlyphMeshKey &p_key, const Glyph 
 		}
 	}
 
+	gl_data.triangles.reserve(out_tris.size() * 3);
 	for (const TPPLPoly &tp : out_tris) {
 		ERR_FAIL_COND(tp.GetNumPoints() != 3); // Triangles only.
 
@@ -3280,6 +3283,7 @@ void TextMesh::_create_mesh_array(Array &p_arr) const {
 		PackedInt32Array line_breaks = TS->shaped_text_get_line_breaks(text_rid, width, 0, autowrap_flags);
 
 		float max_line_w = 0.0;
+		lines_rid.reserve(line_breaks.size() / 2);
 		for (int i = 0; i < line_breaks.size(); i = i + 2) {
 			RID line = TS->shaped_text_substr(text_rid, line_breaks[i], line_breaks[i + 1] - line_breaks[i]);
 			max_line_w = MAX(max_line_w, TS->shaped_text_get_width(line));
@@ -3341,6 +3345,8 @@ void TextMesh::_create_mesh_array(Array &p_arr) const {
 	int32_t p_size = 0;
 	int32_t i_size = 0;
 
+	const bool has_depth = !Math::is_zero_approx(depth);
+
 	Vector2 offset = Vector2(0, vbegin + lbl_offset.y * pixel_size);
 	for (int i = 0; i < lines_rid.size(); i++) {
 		const Glyph *glyphs = TS->shaped_text_get_glyphs(lines_rid[i]);
@@ -3361,8 +3367,6 @@ void TextMesh::_create_mesh_array(Array &p_arr) const {
 		}
 		offset.x += lbl_offset.x * pixel_size;
 		offset.y -= TS->shaped_text_get_ascent(lines_rid[i]) * pixel_size;
-
-		bool has_depth = !Math::is_zero_approx(depth);
 
 		for (int j = 0; j < gl_size; j++) {
 			if (glyphs[j].index == 0) {
@@ -3403,11 +3407,11 @@ void TextMesh::_create_mesh_array(Array &p_arr) const {
 		offset.y -= (TS->shaped_text_get_descent(lines_rid[i]) + line_spacing) * pixel_size;
 	}
 
-	vertices.resize(p_size);
-	normals.resize(p_size);
-	uvs.resize(p_size);
-	tangents.resize(p_size * 4);
-	indices.resize(i_size);
+	vertices.resize_uninitialized(p_size);
+	normals.resize_uninitialized(p_size);
+	uvs.resize_uninitialized(p_size);
+	tangents.resize_uninitialized(p_size * 4);
+	indices.resize_uninitialized(i_size);
 
 	Vector3 *vertices_ptr = vertices.ptrw();
 	Vector3 *normals_ptr = normals.ptrw();
@@ -3439,8 +3443,6 @@ void TextMesh::_create_mesh_array(Array &p_arr) const {
 		}
 		offset.x += lbl_offset.x * pixel_size;
 		offset.y -= TS->shaped_text_get_ascent(lines_rid[i]) * pixel_size;
-
-		bool has_depth = !Math::is_zero_approx(depth);
 
 		// Generate glyph data, precalculate size of the arrays and mesh bounds for UV.
 		for (int j = 0; j < gl_size; j++) {
@@ -3593,10 +3595,12 @@ void TextMesh::_create_mesh_array(Array &p_arr) const {
 		vertices.push_back(Vector3());
 		normals.push_back(Vector3());
 		uvs.push_back(Vector2());
+		tangents.reserve(4);
 		tangents.push_back(1.0);
 		tangents.push_back(0.0);
 		tangents.push_back(0.0);
 		tangents.push_back(1.0);
+		indices.reserve(3);
 		indices.push_back(0);
 		indices.push_back(0);
 		indices.push_back(0);

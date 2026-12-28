@@ -107,8 +107,9 @@ void RendererSceneOcclusionCull::HZBuffer::resize(const Size2i &p_size) {
 		h = MAX(1, h >> 1);
 	}
 
+	float *data_ptr = data.ptr();
 	for (int i = 0; i < data_size; i++) {
-		data[i] = FLT_MAX;
+		data_ptr[i] = FLT_MAX;
 	}
 
 	debug_data.resize(sizes[0].x * sizes[0].y);
@@ -189,9 +190,11 @@ RID RendererSceneOcclusionCull::HZBuffer::get_debug_texture() {
 	}
 
 	unsigned char *ptrw = debug_data.ptrw();
+	const float *mip0 = mips[0];
+	const int count = debug_data.size();
 	float denom = Math::log(1.0f + MAX(debug_tex_range, 1e-4f));
-	for (int i = 0; i < debug_data.size(); i++) {
-		ptrw[i] = MIN(Math::log(1.0f + MAX(mips[0][i], 0.0f)) / denom, 1.0f) * 255;
+	for (int i = 0; i < count; i++) {
+		ptrw[i] = MIN(Math::log(1.0f + MAX(mip0[i], 0.0f)) / denom, 1.0f) * 255;
 	}
 
 	debug_image->set_data(sizes[0].x, sizes[0].y, false, Image::FORMAT_L8, debug_data);

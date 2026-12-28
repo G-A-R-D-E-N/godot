@@ -64,20 +64,19 @@ void SortEffects::sort_buffer(RID p_uniform_set, int p_size) {
 		done = false;
 	}
 
-	RD::ComputeListID compute_list = RD::get_singleton()->compute_list_begin();
+	RD *rd = RD::get_singleton();
+	RD::ComputeListID compute_list = rd->compute_list_begin();
 
-	RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, pipelines[SORT_MODE_BLOCK]);
-	RD::get_singleton()->compute_list_bind_uniform_set(compute_list, p_uniform_set, 1);
-	RD::get_singleton()->compute_list_set_push_constant(compute_list, &push_constant, sizeof(PushConstant));
-	RD::get_singleton()->compute_list_dispatch(compute_list, numThreadGroups, 1, 1);
+	rd->compute_list_bind_compute_pipeline(compute_list, pipelines[SORT_MODE_BLOCK]);
+	rd->compute_list_bind_uniform_set(compute_list, p_uniform_set, 1);
+	rd->compute_list_set_push_constant(compute_list, &push_constant, sizeof(PushConstant));
+	rd->compute_list_dispatch(compute_list, numThreadGroups, 1, 1);
+	rd->compute_list_end();
 
 	int presorted = 512;
 
 	while (!done) {
-		RD::get_singleton()->compute_list_add_barrier(compute_list);
-
 		done = true;
-		RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, pipelines[SORT_MODE_STEP]);
 
 		numThreadGroups = 0;
 
@@ -95,6 +94,10 @@ void SortEffects::sort_buffer(RID p_uniform_set, int p_size) {
 
 		unsigned int nMergeSize = presorted * 2;
 
+		compute_list = rd->compute_list_begin();
+		rd->compute_list_bind_compute_pipeline(compute_list, pipelines[SORT_MODE_STEP]);
+		rd->compute_list_bind_uniform_set(compute_list, p_uniform_set, 1);
+
 		for (unsigned int nMergeSubSize = nMergeSize >> 1; nMergeSubSize > 256; nMergeSubSize = nMergeSubSize >> 1) {
 			push_constant.job_params[0] = nMergeSubSize;
 			if (nMergeSubSize == nMergeSize >> 1) {
@@ -106,17 +109,21 @@ void SortEffects::sort_buffer(RID p_uniform_set, int p_size) {
 			}
 			push_constant.job_params[3] = 0;
 
-			RD::get_singleton()->compute_list_set_push_constant(compute_list, &push_constant, sizeof(PushConstant));
-			RD::get_singleton()->compute_list_dispatch(compute_list, numThreadGroups, 1, 1);
-			RD::get_singleton()->compute_list_add_barrier(compute_list);
+			rd->compute_list_set_push_constant(compute_list, &push_constant, sizeof(PushConstant));
+			rd->compute_list_dispatch(compute_list, numThreadGroups, 1, 1);
+			if ((nMergeSubSize >> 1) > 256) {
+				rd->compute_list_add_barrier(compute_list);
+			}
 		}
+		rd->compute_list_end();
 
-		RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, pipelines[SORT_MODE_INNER]);
-		RD::get_singleton()->compute_list_set_push_constant(compute_list, &push_constant, sizeof(PushConstant));
-		RD::get_singleton()->compute_list_dispatch(compute_list, numThreadGroups, 1, 1);
+		compute_list = rd->compute_list_begin();
+		rd->compute_list_bind_compute_pipeline(compute_list, pipelines[SORT_MODE_INNER]);
+		rd->compute_list_bind_uniform_set(compute_list, p_uniform_set, 1);
+		rd->compute_list_set_push_constant(compute_list, &push_constant, sizeof(PushConstant));
+		rd->compute_list_dispatch(compute_list, numThreadGroups, 1, 1);
+		rd->compute_list_end();
 
 		presorted *= 2;
 	}
-
-	RD::get_singleton()->compute_list_end();
 }

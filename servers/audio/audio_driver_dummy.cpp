@@ -32,6 +32,8 @@
 
 #include "core/os/os.h"
 
+#include <cstring>
+
 AudioDriverDummy *AudioDriverDummy::singleton = nullptr;
 
 Error AudioDriverDummy::init() {
@@ -57,6 +59,7 @@ void AudioDriverDummy::thread_func(void *p_udata) {
 	AudioDriverDummy *ad = static_cast<AudioDriverDummy *>(p_udata);
 
 	uint64_t usdelay = (ad->buffer_frames / float(ad->mix_rate)) * 1000000;
+	OS *os = OS::get_singleton();
 
 	while (!ad->exit_thread.is_set()) {
 		if (ad->active.is_set()) {
@@ -69,7 +72,7 @@ void AudioDriverDummy::thread_func(void *p_udata) {
 			ad->unlock();
 		}
 
-		OS::get_singleton()->delay_usec(usdelay);
+		os->delay_usec(usdelay);
 	}
 }
 
@@ -113,18 +116,22 @@ uint32_t AudioDriverDummy::get_channels() const {
 void AudioDriverDummy::mix_audio(int p_frames, int32_t *p_buffer) {
 	ERR_FAIL_COND(!active.is_set()); // If not active, should not mix.
 	ERR_FAIL_COND(use_threads == true); // If using threads, this will not work well.
+	if (p_frames <= 0) {
+		return;
+	}
 
+	const uint32_t max_frames = buffer_frames;
+	const uint32_t ch = channels;
 	uint32_t todo = p_frames;
 	while (todo) {
-		uint32_t to_mix = MIN(buffer_frames, todo);
+		uint32_t to_mix = MIN(max_frames, todo);
 		lock();
 		audio_server_process(to_mix, samples_in);
 		unlock();
 
-		uint32_t total_samples = to_mix * channels;
-
-		for (uint32_t i = 0; i < total_samples; i++) {
-			p_buffer[i] = samples_in[i];
+		uint32_t total_samples = to_mix * ch;
+		if (total_samples > 0) {
+			memcpy(p_buffer, samples_in, size_t(total_samples) * sizeof(int32_t));
 		}
 
 		todo -= to_mix;

@@ -125,30 +125,24 @@ Ref<ArrayMesh> SpringBoneSimulator3DGizmoPlugin::get_joints_mesh(Skeleton3D *p_s
 		surface_tool->set_material(selection_materials.unselected_mat);
 	}
 
-	LocalVector<int> bones;
-	LocalVector<float> weights;
-	bones.resize(4);
-	weights.resize(4);
-	for (int i = 0; i < 4; i++) {
-		bones[i] = 0;
-		weights[i] = 0;
-	}
-	weights[0] = 1;
+	Vector<int> bones = { 0, 0, 0, 0 };
+	const Vector<float> weights = { 1.0f, 0.0f, 0.0f, 0.0f };
 
-	for (int i = 0; i < p_simulator->get_setting_count(); i++) {
+	const int setting_count = p_simulator->get_setting_count();
+	for (int i = 0; i < setting_count; i++) {
 		int current_bone = -1;
-		int prev_bone = -1;
+		Transform3D parent_global_pose;
 		int joint_end = p_simulator->get_joint_count(i) - 1;
 		bool is_extended = p_simulator->is_end_bone_extended(i) && p_simulator->get_end_bone_length(i) > 0;
 		for (int j = 0; j <= joint_end; j++) {
 			current_bone = p_simulator->get_joint_bone(i, j);
 			Transform3D global_pose = p_skeleton->get_bone_global_rest(current_bone);
 			if (j > 0) {
-				Transform3D parent_global_pose = p_skeleton->get_bone_global_rest(prev_bone);
 				Vector3 bone_vector = p_simulator->get_bone_vector(i, j - 1);
-				Vector3 center = parent_global_pose.translated_local(bone_vector).origin;
+				Vector3 center = parent_global_pose.xform(bone_vector);
+				const float prev_radius = p_simulator->get_joint_radius(i, j - 1);
 				draw_line(surface_tool, parent_global_pose.origin, center, bone_color);
-				draw_sphere(surface_tool, global_pose.basis, center, p_simulator->get_joint_radius(i, j - 1), bone_color);
+				draw_sphere(surface_tool, global_pose.basis, center, prev_radius, bone_color);
 
 				// Draw rotation axis vector if not ROTATION_AXIS_ALL.
 				if (j != joint_end || (j == joint_end && is_extended)) {
@@ -156,7 +150,7 @@ Ref<ArrayMesh> SpringBoneSimulator3DGizmoPlugin::get_joints_mesh(Skeleton3D *p_s
 					if (rotation_axis != SkeletonModifier3D::ROTATION_AXIS_ALL) {
 						Vector3 axis_vector = p_simulator->get_joint_rotation_axis_vector(i, j);
 						if (!axis_vector.is_zero_approx()) {
-							float line_length = p_simulator->get_joint_radius(i, j - 1) * 2.0;
+							float line_length = prev_radius * 2.0;
 							Vector3 axis = global_pose.basis.xform(axis_vector.normalized()) * line_length;
 							draw_line(surface_tool, center - axis, center + axis, bone_color);
 						}
@@ -168,16 +162,16 @@ Ref<ArrayMesh> SpringBoneSimulator3DGizmoPlugin::get_joints_mesh(Skeleton3D *p_s
 				if (bone_vector.is_zero_approx()) {
 					continue;
 				}
-				bones[0] = current_bone;
-				surface_tool->set_bones(Vector<int>(bones));
-				surface_tool->set_weights(Vector<float>(weights));
-				Vector3 center = global_pose.translated_local(bone_vector).origin;
+				bones.write[0] = current_bone;
+				surface_tool->set_bones(bones);
+				surface_tool->set_weights(weights);
+				Vector3 center = global_pose.xform(bone_vector);
 				draw_line(surface_tool, global_pose.origin, center, bone_color);
 				draw_sphere(surface_tool, global_pose.basis, center, p_simulator->get_joint_radius(i, j), bone_color);
 			} else {
-				bones[0] = current_bone;
-				surface_tool->set_bones(Vector<int>(bones));
-				surface_tool->set_weights(Vector<float>(weights));
+				bones.write[0] = current_bone;
+				surface_tool->set_bones(bones);
+				surface_tool->set_weights(weights);
 				if (j == 0) {
 					// Draw rotation axis vector if not ROTATION_AXIS_ALL.
 					SkeletonModifier3D::RotationAxis rotation_axis = p_simulator->get_joint_rotation_axis(i, j);
@@ -191,7 +185,7 @@ Ref<ArrayMesh> SpringBoneSimulator3DGizmoPlugin::get_joints_mesh(Skeleton3D *p_s
 					}
 				}
 			}
-			prev_bone = current_bone;
+			parent_global_pose = global_pose;
 		}
 	}
 
@@ -202,30 +196,40 @@ void SpringBoneSimulator3DGizmoPlugin::draw_sphere(Ref<SurfaceTool> &p_surface_t
 	static constexpr int STEP = 16;
 	static constexpr float SPPI = Math::TAU / (float)STEP;
 
+	const Vector3 up_r = p_basis.xform(Vector3::UP * p_radius);
+	const Vector3 right_r = p_basis.xform(Vector3::RIGHT * p_radius);
+	const Vector3 fwd_r = p_basis.xform(Vector3::FORWARD * p_radius);
+	const Vector3 axis_right = p_basis.xform(Vector3::RIGHT);
+	const Vector3 axis_fwd = p_basis.xform(Vector3::FORWARD);
+	const Vector3 axis_up = p_basis.xform(Vector3::UP);
+
+	p_surface_tool->set_color(p_color);
+	Vector3 prev = p_center + up_r;
 	for (int i = 1; i <= STEP; i++) {
-		p_surface_tool->set_color(p_color);
-		p_surface_tool->add_vertex(p_center + ((p_basis.xform(Vector3::UP * p_radius)).rotated(p_basis.xform(Vector3::RIGHT), SPPI * ((i - 1) % STEP))));
-		p_surface_tool->set_color(p_color);
-		p_surface_tool->add_vertex(p_center + ((p_basis.xform(Vector3::UP * p_radius)).rotated(p_basis.xform(Vector3::RIGHT), SPPI * (i % STEP))));
+		const Vector3 next = i == STEP ? (p_center + up_r) : (p_center + up_r.rotated(axis_right, SPPI * i));
+		p_surface_tool->add_vertex(prev);
+		p_surface_tool->add_vertex(next);
+		prev = next;
 	}
+	prev = p_center + right_r;
 	for (int i = 1; i <= STEP; i++) {
-		p_surface_tool->set_color(p_color);
-		p_surface_tool->add_vertex(p_center + ((p_basis.xform(Vector3::RIGHT * p_radius)).rotated(p_basis.xform(Vector3::FORWARD), SPPI * ((i - 1) % STEP))));
-		p_surface_tool->set_color(p_color);
-		p_surface_tool->add_vertex(p_center + ((p_basis.xform(Vector3::RIGHT * p_radius)).rotated(p_basis.xform(Vector3::FORWARD), SPPI * (i % STEP))));
+		const Vector3 next = i == STEP ? (p_center + right_r) : (p_center + right_r.rotated(axis_fwd, SPPI * i));
+		p_surface_tool->add_vertex(prev);
+		p_surface_tool->add_vertex(next);
+		prev = next;
 	}
+	prev = p_center + fwd_r;
 	for (int i = 1; i <= STEP; i++) {
-		p_surface_tool->set_color(p_color);
-		p_surface_tool->add_vertex(p_center + ((p_basis.xform(Vector3::FORWARD * p_radius)).rotated(p_basis.xform(Vector3::UP), SPPI * ((i - 1) % STEP))));
-		p_surface_tool->set_color(p_color);
-		p_surface_tool->add_vertex(p_center + ((p_basis.xform(Vector3::FORWARD * p_radius)).rotated(p_basis.xform(Vector3::UP), SPPI * (i % STEP))));
+		const Vector3 next = i == STEP ? (p_center + fwd_r) : (p_center + fwd_r.rotated(axis_up, SPPI * i));
+		p_surface_tool->add_vertex(prev);
+		p_surface_tool->add_vertex(next);
+		prev = next;
 	}
 }
 
 void SpringBoneSimulator3DGizmoPlugin::draw_line(Ref<SurfaceTool> &p_surface_tool, const Vector3 &p_begin_pos, const Vector3 &p_end_pos, const Color &p_color) {
 	p_surface_tool->set_color(p_color);
 	p_surface_tool->add_vertex(p_begin_pos);
-	p_surface_tool->set_color(p_color);
 	p_surface_tool->add_vertex(p_end_pos);
 }
 
@@ -294,7 +298,6 @@ void SpringBoneCollision3DGizmoPlugin::redraw(EditorNode3DGizmo *p_gizmo) {
 
 Ref<ArrayMesh> SpringBoneCollision3DGizmoPlugin::get_collision_mesh(SpringBoneCollision3D *p_collision, bool p_is_selected) {
 	Color collision_color = EDITOR_GET("editors/3d_gizmos/gizmo_colors/spring_bone_collision");
-	Color inside_collision_color = EDITOR_GET("editors/3d_gizmos/gizmo_colors/spring_bone_inside_collision");
 
 	Ref<SurfaceTool> surface_tool;
 	surface_tool.instantiate();
@@ -307,20 +310,19 @@ Ref<ArrayMesh> SpringBoneCollision3DGizmoPlugin::get_collision_mesh(SpringBoneCo
 		surface_tool->set_material(selection_materials.unselected_mat);
 	}
 
-	SpringBoneCollisionSphere3D *sphere = Object::cast_to<SpringBoneCollisionSphere3D>(p_collision);
-	if (sphere) {
-		draw_sphere(surface_tool, sphere->get_radius(), sphere->is_inside() ? inside_collision_color : collision_color);
+	if (SpringBoneCollisionSphere3D *sphere = Object::cast_to<SpringBoneCollisionSphere3D>(p_collision)) {
+		const Color draw_color = sphere->is_inside() ? Color(EDITOR_GET("editors/3d_gizmos/gizmo_colors/spring_bone_inside_collision")) : collision_color;
+		draw_sphere(surface_tool, sphere->get_radius(), draw_color);
 		return surface_tool->commit();
 	}
 
-	SpringBoneCollisionCapsule3D *capsule = Object::cast_to<SpringBoneCollisionCapsule3D>(p_collision);
-	if (capsule) {
-		draw_capsule(surface_tool, capsule->get_radius(), capsule->get_height(), capsule->is_inside() ? inside_collision_color : collision_color);
+	if (SpringBoneCollisionCapsule3D *capsule = Object::cast_to<SpringBoneCollisionCapsule3D>(p_collision)) {
+		const Color draw_color = capsule->is_inside() ? Color(EDITOR_GET("editors/3d_gizmos/gizmo_colors/spring_bone_inside_collision")) : collision_color;
+		draw_capsule(surface_tool, capsule->get_radius(), capsule->get_height(), draw_color);
 		return surface_tool->commit();
 	}
 
-	SpringBoneCollisionPlane3D *plane = Object::cast_to<SpringBoneCollisionPlane3D>(p_collision);
-	if (plane) {
+	if (Object::cast_to<SpringBoneCollisionPlane3D>(p_collision)) {
 		draw_plane(surface_tool, collision_color);
 		return surface_tool->commit();
 	}
@@ -332,23 +334,31 @@ void SpringBoneCollision3DGizmoPlugin::draw_sphere(Ref<SurfaceTool> &p_surface_t
 	static constexpr int STEP = 16;
 	static constexpr float SPPI = Math::TAU / (float)STEP;
 
+	const Vector3 up_r = Vector3::UP * p_radius;
+	const Vector3 right_r = Vector3::RIGHT * p_radius;
+	const Vector3 fwd_r = Vector3::FORWARD * p_radius;
+
+	p_surface_tool->set_color(p_color);
+	Vector3 prev = up_r;
 	for (int i = 1; i <= STEP; i++) {
-		p_surface_tool->set_color(p_color);
-		p_surface_tool->add_vertex((Vector3::UP * p_radius).rotated(Vector3::RIGHT, SPPI * ((i - 1) % STEP)));
-		p_surface_tool->set_color(p_color);
-		p_surface_tool->add_vertex((Vector3::UP * p_radius).rotated(Vector3::RIGHT, SPPI * (i % STEP)));
+		const Vector3 next = i == STEP ? up_r : up_r.rotated(Vector3::RIGHT, SPPI * i);
+		p_surface_tool->add_vertex(prev);
+		p_surface_tool->add_vertex(next);
+		prev = next;
 	}
+	prev = right_r;
 	for (int i = 1; i <= STEP; i++) {
-		p_surface_tool->set_color(p_color);
-		p_surface_tool->add_vertex((Vector3::RIGHT * p_radius).rotated(Vector3::FORWARD, SPPI * ((i - 1) % STEP)));
-		p_surface_tool->set_color(p_color);
-		p_surface_tool->add_vertex((Vector3::RIGHT * p_radius).rotated(Vector3::FORWARD, SPPI * (i % STEP)));
+		const Vector3 next = i == STEP ? right_r : right_r.rotated(Vector3::FORWARD, SPPI * i);
+		p_surface_tool->add_vertex(prev);
+		p_surface_tool->add_vertex(next);
+		prev = next;
 	}
+	prev = fwd_r;
 	for (int i = 1; i <= STEP; i++) {
-		p_surface_tool->set_color(p_color);
-		p_surface_tool->add_vertex((Vector3::FORWARD * p_radius).rotated(Vector3::UP, SPPI * ((i - 1) % STEP)));
-		p_surface_tool->set_color(p_color);
-		p_surface_tool->add_vertex((Vector3::FORWARD * p_radius).rotated(Vector3::UP, SPPI * (i % STEP)));
+		const Vector3 next = i == STEP ? fwd_r : fwd_r.rotated(Vector3::UP, SPPI * i);
+		p_surface_tool->add_vertex(prev);
+		p_surface_tool->add_vertex(next);
+		prev = next;
 	}
 }
 
@@ -358,42 +368,47 @@ void SpringBoneCollision3DGizmoPlugin::draw_capsule(Ref<SurfaceTool> &p_surface_
 	static constexpr float SPPI = (float)Math::TAU / STEP;
 	static constexpr float HALF_PI = (float)Math::PI * 0.5f;
 
-	Vector3 top = Vector3::UP * (p_height * 0.5 - p_radius);
-	Vector3 bottom = -top;
+	const Vector3 top = Vector3::UP * (p_height * 0.5 - p_radius);
+	const Vector3 bottom = -top;
+	const Vector3 up_r = Vector3::UP * p_radius;
+	const Vector3 right_r = Vector3::RIGHT * p_radius;
+	const Vector3 fwd_r = Vector3::FORWARD * p_radius;
 
+	p_surface_tool->set_color(p_color);
+	const Vector3 first_r = up_r.rotated(Vector3::RIGHT, -HALF_PI);
+	Vector3 prev = first_r;
 	for (int i = 1; i <= STEP; i++) {
-		p_surface_tool->set_color(p_color);
-		p_surface_tool->add_vertex((i - 1 < HALF_STEP ? top : bottom) + (Vector3::UP * p_radius).rotated(Vector3::RIGHT, -HALF_PI + SPPI * ((i - 1) % STEP)));
-		p_surface_tool->set_color(p_color);
-		p_surface_tool->add_vertex((i - 1 < HALF_STEP ? top : bottom) + (Vector3::UP * p_radius).rotated(Vector3::RIGHT, -HALF_PI + SPPI * (i % STEP)));
+		const Vector3 &cap = (i - 1 < HALF_STEP) ? top : bottom;
+		const Vector3 next = i == STEP ? first_r : up_r.rotated(Vector3::RIGHT, -HALF_PI + SPPI * i);
+		p_surface_tool->add_vertex(cap + prev);
+		p_surface_tool->add_vertex(cap + next);
+		prev = next;
 	}
+	prev = right_r;
 	for (int i = 1; i <= STEP; i++) {
-		p_surface_tool->set_color(p_color);
-		p_surface_tool->add_vertex((i - 1 < HALF_STEP ? top : bottom) + (Vector3::RIGHT * p_radius).rotated(Vector3::FORWARD, SPPI * ((i - 1) % STEP)));
-		p_surface_tool->set_color(p_color);
-		p_surface_tool->add_vertex((i - 1 < HALF_STEP ? top : bottom) + (Vector3::RIGHT * p_radius).rotated(Vector3::FORWARD, SPPI * (i % STEP)));
+		const Vector3 &cap = (i - 1 < HALF_STEP) ? top : bottom;
+		const Vector3 next = i == STEP ? right_r : right_r.rotated(Vector3::FORWARD, SPPI * i);
+		p_surface_tool->add_vertex(cap + prev);
+		p_surface_tool->add_vertex(cap + next);
+		prev = next;
 	}
+	prev = fwd_r;
 	for (int i = 1; i <= STEP; i++) {
-		p_surface_tool->set_color(p_color);
-		p_surface_tool->add_vertex(top + (Vector3::FORWARD * p_radius).rotated(Vector3::UP, SPPI * ((i - 1) % STEP)));
-		p_surface_tool->set_color(p_color);
-		p_surface_tool->add_vertex(top + (Vector3::FORWARD * p_radius).rotated(Vector3::UP, SPPI * (i % STEP)));
+		const Vector3 next = i == STEP ? fwd_r : fwd_r.rotated(Vector3::UP, SPPI * i);
+		p_surface_tool->add_vertex(top + prev);
+		p_surface_tool->add_vertex(top + next);
+		prev = next;
 	}
+	prev = fwd_r;
 	for (int i = 1; i <= STEP; i++) {
-		p_surface_tool->set_color(p_color);
-		p_surface_tool->add_vertex(bottom + (Vector3::FORWARD * p_radius).rotated(Vector3::UP, SPPI * ((i - 1) % STEP)));
-		p_surface_tool->set_color(p_color);
-		p_surface_tool->add_vertex(bottom + (Vector3::FORWARD * p_radius).rotated(Vector3::UP, SPPI * (i % STEP)));
+		const Vector3 next = i == STEP ? fwd_r : fwd_r.rotated(Vector3::UP, SPPI * i);
+		p_surface_tool->add_vertex(bottom + prev);
+		p_surface_tool->add_vertex(bottom + next);
+		prev = next;
 	}
-	LocalVector<Vector3> directions;
-	directions.resize(4);
-	directions[0] = Vector3::RIGHT;
-	directions[1] = Vector3::LEFT;
-	directions[2] = Vector3::FORWARD;
-	directions[3] = Vector3::BACK;
+	const Vector3 directions[4] = { Vector3::RIGHT, Vector3::LEFT, Vector3::FORWARD, Vector3::BACK };
 	for (int i = 0; i < 4; i++) {
 		Vector3 dir = directions[i] * p_radius;
-		p_surface_tool->set_color(p_color);
 		p_surface_tool->add_vertex(top + dir);
 		p_surface_tool->add_vertex(bottom + dir);
 	}
@@ -413,20 +428,21 @@ void SpringBoneCollision3DGizmoPlugin::draw_plane(Ref<SurfaceTool> &p_surface_to
 	p_surface_tool->set_color(p_color);
 
 	// Draw arrow of the normal.
-	LocalVector<Vector3> arrow;
-	arrow.resize(7);
-	arrow[0] = Vector3(0, ARROW_TOP, 0);
-	arrow[1] = Vector3(-ARROW_TOP_HALF_WIDTH, ARROW_LENGTH, 0);
-	arrow[2] = Vector3(-ARROW_HALF_WIDTH, ARROW_LENGTH, 0);
-	arrow[3] = Vector3(-ARROW_HALF_WIDTH, 0, 0);
-	arrow[4] = Vector3(ARROW_HALF_WIDTH, 0, 0);
-	arrow[5] = Vector3(ARROW_HALF_WIDTH, ARROW_LENGTH, 0);
-	arrow[6] = Vector3(ARROW_TOP_HALF_WIDTH, ARROW_LENGTH, 0);
+	static constexpr int ARROW_SIZE = 7;
+	const Vector3 arrow[ARROW_SIZE] = {
+		Vector3(0, ARROW_TOP, 0),
+		Vector3(-ARROW_TOP_HALF_WIDTH, ARROW_LENGTH, 0),
+		Vector3(-ARROW_HALF_WIDTH, ARROW_LENGTH, 0),
+		Vector3(-ARROW_HALF_WIDTH, 0, 0),
+		Vector3(ARROW_HALF_WIDTH, 0, 0),
+		Vector3(ARROW_HALF_WIDTH, ARROW_LENGTH, 0),
+		Vector3(ARROW_TOP_HALF_WIDTH, ARROW_LENGTH, 0)
+	};
 	for (int i = 0; i < 2; i++) {
 		Basis ma(Vector3::UP, HALF_PI * i);
-		for (uint32_t j = 0; j < arrow.size(); j++) {
+		for (int j = 0; j < ARROW_SIZE; j++) {
 			Vector3 v1 = arrow[j];
-			Vector3 v2 = arrow[(j + 1) % arrow.size()];
+			Vector3 v2 = arrow[(j + 1) % ARROW_SIZE];
 			p_surface_tool->add_vertex(ma.xform(v1));
 			p_surface_tool->add_vertex(ma.xform(v2));
 		}
@@ -435,10 +451,7 @@ void SpringBoneCollision3DGizmoPlugin::draw_plane(Ref<SurfaceTool> &p_surface_to
 	// Draw dashed line of the rect.
 	for (int i = 0; i < 4; i++) {
 		Basis ma(Vector3::UP, HALF_PI * i);
-		for (int j = 0; j < RECT_STEP_COUNT; j++) {
-			if (j % 2 == 1) {
-				continue;
-			}
+		for (int j = 0; j < RECT_STEP_COUNT; j += 2) {
 			Vector3 v1 = Vector3(RECT_HALF_SIZE, 0, RECT_HALF_SIZE - RECT_STEP * j);
 			Vector3 v2 = Vector3(RECT_HALF_SIZE, 0, RECT_HALF_SIZE - RECT_STEP * (j + 1));
 			p_surface_tool->add_vertex(ma.xform(v1));

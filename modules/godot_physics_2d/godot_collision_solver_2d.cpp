@@ -41,8 +41,9 @@ bool GodotCollisionSolver2D::solve_static_world_boundary(const GodotShape2D *p_s
 		return false;
 	}
 
-	Vector2 n = p_transform_A.basis_xform(world_boundary->get_normal()).normalized();
-	Vector2 p = p_transform_A.xform(world_boundary->get_normal() * world_boundary->get_d());
+	const Vector2 &wb_normal = world_boundary->get_normal();
+	Vector2 n = p_transform_A.basis_xform(wb_normal).normalized();
+	Vector2 p = p_transform_A.xform(wb_normal * world_boundary->get_d());
 	real_t d = n.dot(p);
 
 	Vector2 supports[2];
@@ -53,7 +54,9 @@ bool GodotCollisionSolver2D::solve_static_world_boundary(const GodotShape2D *p_s
 	bool found = false;
 
 	for (int i = 0; i < support_count; i++) {
-		supports[i] += p_margin * supports[i].normalized();
+		if (p_margin != 0) {
+			supports[i] += p_margin * supports[i].normalized();
+		}
 		supports[i] = p_transform_B.xform(supports[i]);
 		supports[i] += p_motion_B;
 		real_t pd = n.dot(supports[i]);
@@ -82,12 +85,16 @@ bool GodotCollisionSolver2D::solve_separation_ray(const GodotShape2D *p_shape_A,
 		return false;
 	}
 
+	const Vector2 &ray_axis = p_transform_A[1];
 	Vector2 from = p_transform_A.get_origin();
-	Vector2 to = from + p_transform_A[1] * (ray->get_length() + p_margin);
+	Vector2 to = from + ray_axis * (ray->get_length() + p_margin);
 	if (p_motion_A != Vector2()) {
 		//not the best but should be enough
 		Vector2 normal = (to - from).normalized();
-		to += normal * MAX(0.0, normal.dot(p_motion_A));
+		real_t motion_dot = normal.dot(p_motion_A);
+		if (motion_dot > 0.0) {
+			to += normal * motion_dot;
+		}
 	}
 	Vector2 support_A = to;
 
@@ -98,7 +105,7 @@ bool GodotCollisionSolver2D::solve_separation_ray(const GodotShape2D *p_shape_A,
 	Vector2 p, n;
 	if (!p_shape_B->intersect_segment(from, to, p, n)) {
 		if (r_sep_axis) {
-			*r_sep_axis = p_transform_A[1].normalized();
+			*r_sep_axis = ray_axis.normalized();
 		}
 		return false;
 	}
@@ -106,7 +113,7 @@ bool GodotCollisionSolver2D::solve_separation_ray(const GodotShape2D *p_shape_A,
 	// Discard contacts when the ray is fully contained inside the shape.
 	if (n == Vector2()) {
 		if (r_sep_axis) {
-			*r_sep_axis = p_transform_A[1].normalized();
+			*r_sep_axis = ray_axis.normalized();
 		}
 		return false;
 	}
@@ -114,7 +121,7 @@ bool GodotCollisionSolver2D::solve_separation_ray(const GodotShape2D *p_shape_A,
 	// Discard contacts in the wrong direction.
 	if (n.dot(from - to) < CMP_EPSILON) {
 		if (r_sep_axis) {
-			*r_sep_axis = p_transform_A[1].normalized();
+			*r_sep_axis = ray_axis.normalized();
 		}
 		return false;
 	}
@@ -179,13 +186,9 @@ bool GodotCollisionSolver2D::solve_concave(const GodotShape2D *p_shape_A, const 
 	cinfo.result_callback = p_result_callback;
 	cinfo.userdata = p_userdata;
 	cinfo.swap_result = p_swap_result;
-	cinfo.collided = false;
-	cinfo.collisions = 0;
 	cinfo.sep_axis = r_sep_axis;
 	cinfo.margin_A = p_margin_A;
 	cinfo.margin_B = p_margin_B;
-
-	cinfo.aabb_tests = 0;
 
 	Transform2D rel_transform = p_transform_A;
 	rel_transform.columns[2] -= p_transform_B.get_origin();
@@ -220,15 +223,12 @@ bool GodotCollisionSolver2D::solve_concave(const GodotShape2D *p_shape_A, const 
 bool GodotCollisionSolver2D::solve(const GodotShape2D *p_shape_A, const Transform2D &p_transform_A, const Vector2 &p_motion_A, const GodotShape2D *p_shape_B, const Transform2D &p_transform_B, const Vector2 &p_motion_B, CallbackResult p_result_callback, void *p_userdata, Vector2 *r_sep_axis, real_t p_margin_A, real_t p_margin_B) {
 	PS2DE::ShapeType type_A = p_shape_A->get_type();
 	PS2DE::ShapeType type_B = p_shape_B->get_type();
-	bool concave_A = p_shape_A->is_concave();
-	bool concave_B = p_shape_B->is_concave();
 	real_t margin_A = p_margin_A, margin_B = p_margin_B;
 
 	bool swap = false;
 
 	if (type_A > type_B) {
 		SWAP(type_A, type_B);
-		SWAP(concave_A, concave_B);
 		SWAP(margin_A, margin_B);
 		swap = true;
 	}
@@ -257,8 +257,8 @@ bool GodotCollisionSolver2D::solve(const GodotShape2D *p_shape_A, const Transfor
 			return solve_separation_ray(p_shape_A, p_motion_A, p_transform_A, p_shape_B, p_transform_B, p_result_callback, p_userdata, false, r_sep_axis, p_margin_A);
 		}
 
-	} else if (concave_B) {
-		if (concave_A) {
+	} else if ((swap ? p_shape_A : p_shape_B)->is_concave()) {
+		if ((swap ? p_shape_B : p_shape_A)->is_concave()) {
 			WARN_PRINT_ONCE("Collisions between two concave shapes are not supported.");
 			return false;
 		}

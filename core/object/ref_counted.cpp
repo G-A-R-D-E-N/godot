@@ -76,11 +76,11 @@ bool RefCounted::reference() {
 	bool success = rc_val != 0;
 
 	if (success && rc_val <= 2 /* higher is not relevant */) {
-		if (get_script_instance()) {
-			get_script_instance()->refcount_incremented();
+		if (ScriptInstance *si = get_script_instance()) {
+			si->refcount_incremented();
 		}
-		if (_get_extension() && _get_extension()->reference) {
-			_get_extension()->reference(_get_extension_instance());
+		if (const ObjectGDExtension *ext = _get_extension(); ext && ext->reference) {
+			ext->reference(_get_extension_instance());
 		}
 
 		_instance_binding_reference(true);
@@ -95,12 +95,12 @@ bool RefCounted::unreference() {
 	bool die = rc_val == 0;
 
 	if (rc_val <= 1 /* higher is not relevant */) {
-		if (get_script_instance()) {
-			bool script_ret = get_script_instance()->refcount_decremented();
+		if (ScriptInstance *si = get_script_instance()) {
+			bool script_ret = si->refcount_decremented();
 			die = die && script_ret;
 		}
-		if (_get_extension() && _get_extension()->unreference) {
-			_get_extension()->unreference(_get_extension_instance());
+		if (const ObjectGDExtension *ext = _get_extension(); ext && ext->unreference) {
+			ext->unreference(_get_extension_instance());
 		}
 
 		bool binding_ret = _instance_binding_reference(false);

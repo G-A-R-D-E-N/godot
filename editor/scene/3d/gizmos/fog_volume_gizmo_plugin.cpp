@@ -65,7 +65,8 @@ String FogVolumeGizmoPlugin::get_handle_name(const EditorNode3DGizmo *p_gizmo, i
 }
 
 Variant FogVolumeGizmoPlugin::get_handle_value(const EditorNode3DGizmo *p_gizmo, int p_id, bool p_secondary) const {
-	return Vector3(p_gizmo->get_node_3d()->call("get_size"));
+	FogVolume *fog_volume = Object::cast_to<FogVolume>(p_gizmo->get_node_3d());
+	return fog_volume->get_size();
 }
 
 void FogVolumeGizmoPlugin::begin_handle_action(const EditorNode3DGizmo *p_gizmo, int p_id, bool p_secondary) {
@@ -97,12 +98,11 @@ void FogVolumeGizmoPlugin::redraw(EditorNode3DGizmo *p_gizmo) {
 	if (fog_volume->get_shape() != RSE::FOG_VOLUME_SHAPE_WORLD) {
 		const Ref<Material> material =
 				get_material("shape_material", p_gizmo);
-		const Ref<Material> material_internal =
-				get_material("shape_material_internal", p_gizmo);
 
 		Ref<Material> handles_material = get_material("handles");
 
 		Vector<Vector3> lines;
+		lines.reserve(24);
 		AABB aabb;
 		aabb.size = fog_volume->get_size();
 		aabb.position = aabb.size / -2;
@@ -114,7 +114,7 @@ void FogVolumeGizmoPlugin::redraw(EditorNode3DGizmo *p_gizmo) {
 			lines.push_back(b);
 		}
 
-		Vector<Vector3> handles = helper->box_get_handles(fog_volume->get_size());
+		Vector<Vector3> handles = helper->box_get_handles(aabb.size);
 
 		p_gizmo->add_lines(lines, material);
 		p_gizmo->add_collision_segments(lines);

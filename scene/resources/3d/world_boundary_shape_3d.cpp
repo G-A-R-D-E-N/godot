@@ -35,16 +35,19 @@
 #include "servers/physics_3d/physics_server_3d.h"
 
 Vector<Vector3> WorldBoundaryShape3D::get_debug_mesh_lines() const {
-	Plane p = get_plane();
+	const Plane &p = get_plane();
 
 	Vector3 n1 = p.get_any_perpendicular_normal();
 	Vector3 n2 = p.normal.cross(n1).normalized();
+	const Vector3 center = p.normal * p.d;
+	const Vector3 n1_ext = n1 * 10.0;
+	const Vector3 n2_ext = n2 * 10.0;
 
 	Vector3 pface[4] = {
-		p.normal * p.d + n1 * 10.0 + n2 * 10.0,
-		p.normal * p.d + n1 * 10.0 + n2 * -10.0,
-		p.normal * p.d + n1 * -10.0 + n2 * -10.0,
-		p.normal * p.d + n1 * -10.0 + n2 * 10.0,
+		center + n1_ext + n2_ext,
+		center + n1_ext - n2_ext,
+		center - n1_ext - n2_ext,
+		center - n1_ext + n2_ext,
 	};
 
 	Vector<Vector3> points = {
@@ -56,24 +59,27 @@ Vector<Vector3> WorldBoundaryShape3D::get_debug_mesh_lines() const {
 		pface[3],
 		pface[3],
 		pface[0],
-		p.normal * p.d,
-		p.normal * p.d + p.normal * 3
+		center,
+		center + p.normal * 3
 	};
 
 	return points;
 }
 
 Ref<ArrayMesh> WorldBoundaryShape3D::get_debug_arraymesh_faces(const Color &p_modulate) const {
-	Plane p = get_plane();
+	const Plane &p = get_plane();
 
 	Vector3 n1 = p.get_any_perpendicular_normal();
 	Vector3 n2 = p.normal.cross(n1).normalized();
+	const Vector3 center = p.normal * p.d;
+	const Vector3 n1_ext = n1 * 10.0;
+	const Vector3 n2_ext = n2 * 10.0;
 
 	Vector3 pface[4] = {
-		p.normal * p.d + n1 * 10.0 + n2 * 10.0,
-		p.normal * p.d + n1 * 10.0 + n2 * -10.0,
-		p.normal * p.d + n1 * -10.0 + n2 * -10.0,
-		p.normal * p.d + n1 * -10.0 + n2 * 10.0,
+		center + n1_ext + n2_ext,
+		center + n1_ext - n2_ext,
+		center - n1_ext - n2_ext,
+		center - n1_ext + n2_ext,
 	};
 
 	Vector<Vector3> points = {

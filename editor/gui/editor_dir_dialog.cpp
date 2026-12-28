@@ -47,7 +47,8 @@ void EditorDirDialog::_update_dir(const Color &p_default_folder_color, const Dic
 	p_item->set_metadata(0, path);
 	p_item->set_icon(0, tree->get_editor_theme_icon(SNAME("Folder")));
 
-	if (!p_item->get_parent()) {
+	TreeItem *parent_item = p_item->get_parent();
+	if (!parent_item) {
 		p_item->set_text(0, "res://");
 		p_item->set_icon_modulate(0, p_default_folder_color);
 	} else {
@@ -62,7 +63,6 @@ void EditorDirDialog::_update_dir(const Color &p_default_folder_color, const Dic
 			p_item->set_icon_modulate(0, p_is_dark_icon_and_font ? folder_color : folder_color * FileSystemDock::ITEM_COLOR_SCALE);
 			p_item->set_custom_bg_color(0, Color(folder_color, p_is_dark_icon_and_font ? FileSystemDock::ITEM_ALPHA_MIN : FileSystemDock::ITEM_ALPHA_MAX));
 		} else {
-			TreeItem *parent_item = p_item->get_parent();
 			Color parent_bg_color = parent_item->get_custom_bg_color(0);
 			if (parent_bg_color != Color()) {
 				p_item->set_custom_bg_color(0, p_assigned_folder_colors.has(parent_item->get_metadata(0)) ? parent_bg_color.darkened(FileSystemDock::ITEM_BG_DARK_SCALE) : parent_bg_color);
@@ -73,12 +73,13 @@ void EditorDirDialog::_update_dir(const Color &p_default_folder_color, const Dic
 		}
 	}
 
-	if (path == new_dir_path || !p_item->get_parent()) {
+	if (path == new_dir_path || !parent_item) {
 		p_item->select(0);
 	}
 
 	updating = false;
-	for (int i = 0; i < p_dir->get_subdir_count(); i++) {
+	const int subdir_count = p_dir->get_subdir_count();
+	for (int i = 0; i < subdir_count; i++) {
 		TreeItem *ti = tree->create_item(p_item);
 		_update_dir(p_default_folder_color, p_assigned_folder_colors, p_folder_colors, p_is_dark_icon_and_font, ti, p_dir->get_subdir(i));
 	}
@@ -109,7 +110,8 @@ void EditorDirDialog::reload(const String &p_path) {
 
 	tree->clear();
 	TreeItem *root = tree->create_item();
-	_update_dir(tree->get_theme_color(SNAME("folder_icon_color"), SNAME("FileDialog")), FileSystemDock::get_singleton()->get_assigned_folder_colors(), FileSystemDock::get_singleton()->get_folder_colors(), EditorThemeManager::is_dark_icon_and_font(), root, EditorFileSystem::get_singleton()->get_filesystem(), p_path);
+	FileSystemDock *fs_dock = FileSystemDock::get_singleton();
+	_update_dir(tree->get_theme_color(SNAME("folder_icon_color"), SNAME("FileDialog")), fs_dock->get_assigned_folder_colors(), fs_dock->get_folder_colors(), EditorThemeManager::is_dark_icon_and_font(), root, EditorFileSystem::get_singleton()->get_filesystem(), p_path);
 	_item_collapsed(root);
 	new_dir_path.clear();
 	must_reload = false;
@@ -118,14 +120,14 @@ void EditorDirDialog::reload(const String &p_path) {
 void EditorDirDialog::_notification(int p_what) {
 	switch (p_what) {
 		case NOTIFICATION_ENTER_TREE: {
-			FileSystemDock::get_singleton()->connect("folder_color_changed", callable_mp(this, &EditorDirDialog::reload).bind(""));
-			EditorFileSystem::get_singleton()->connect("filesystem_changed", callable_mp(this, &EditorDirDialog::reload).bind(""));
+			FileSystemDock::get_singleton()->connect(SNAME("folder_color_changed"), callable_mp(this, &EditorDirDialog::reload).bind(""));
+			EditorFileSystem::get_singleton()->connect(SNAME("filesystem_changed"), callable_mp(this, &EditorDirDialog::reload).bind(""));
 			reload();
 		} break;
 
 		case NOTIFICATION_EXIT_TREE: {
-			EditorFileSystem::get_singleton()->disconnect("filesystem_changed", callable_mp(this, &EditorDirDialog::reload));
-			FileSystemDock::get_singleton()->disconnect("folder_color_changed", callable_mp(this, &EditorDirDialog::reload));
+			EditorFileSystem::get_singleton()->disconnect(SNAME("filesystem_changed"), callable_mp(this, &EditorDirDialog::reload));
+			FileSystemDock::get_singleton()->disconnect(SNAME("folder_color_changed"), callable_mp(this, &EditorDirDialog::reload));
 		} break;
 
 		case NOTIFICATION_VISIBILITY_CHANGED: {
@@ -144,13 +146,16 @@ void EditorDirDialog::_notification(int p_what) {
 					break;
 				}
 
+				const int part_count = parts.size();
 				int i = 0;
-				while (i < parts.size()) {
+				while (i < part_count) {
 					const String &folder = parts[i];
+					bool found = false;
 					for (TreeItem *child = item->get_first_child(); child; child = child->get_next()) {
 						if (child->get_text(0) == folder) {
+							found = true;
 							i++;
-							if (i == parts.size()) {
+							if (i == part_count) {
 								TreeItem *parent_item = child->get_parent();
 								while (parent_item) {
 									parent_item->set_collapsed(false);
@@ -163,6 +168,9 @@ void EditorDirDialog::_notification(int p_what) {
 							}
 							break;
 						}
+					}
+					if (!found) {
+						break;
 					}
 				}
 			}
@@ -187,7 +195,7 @@ void EditorDirDialog::_item_collapsed(Object *p_item) {
 void EditorDirDialog::_item_activated() {
 	TreeItem *ti = tree->get_selected();
 	ERR_FAIL_NULL(ti);
-	if (ti->get_child_count() > 0) {
+	if (ti->get_first_child()) {
 		ti->set_collapsed(!ti->is_collapsed());
 	}
 }
@@ -257,8 +265,8 @@ EditorDirDialog::EditorDirDialog() {
 	tree->set_auto_translate_mode(AUTO_TRANSLATE_MODE_DISABLED);
 	tree->set_v_size_flags(Control::SIZE_EXPAND_FILL);
 	vb->add_child(tree);
-	tree->connect("item_activated", callable_mp(this, &EditorDirDialog::_item_activated));
-	tree->connect("item_collapsed", callable_mp(this, &EditorDirDialog::_item_collapsed), CONNECT_DEFERRED);
+	tree->connect(SNAME("item_activated"), callable_mp(this, &EditorDirDialog::_item_activated));
+	tree->connect(SNAME("item_collapsed"), callable_mp(this, &EditorDirDialog::_item_collapsed), CONNECT_DEFERRED);
 
 	set_ok_button_text(TTR("Move"));
 

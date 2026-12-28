@@ -47,7 +47,7 @@ class JoltBroadPhaseMatrix {
 	typedef LayerType::Type UnderlyingType;
 
 public:
-	JoltBroadPhaseMatrix() {
+	constexpr JoltBroadPhaseMatrix() {
 		using namespace JoltBroadPhaseLayer;
 
 		allow_collision(BODY_STATIC, BODY_DYNAMIC);
@@ -72,11 +72,11 @@ public:
 		allow_collision(AREA_UNDETECTABLE, AREA_DETECTABLE);
 	}
 
-	void allow_collision(UnderlyingType p_layer1, UnderlyingType p_layer2) { masks[p_layer1] |= uint8_t(1U << p_layer2); }
-	void allow_collision(LayerType p_layer1, LayerType p_layer2) { allow_collision((UnderlyingType)p_layer1, (UnderlyingType)p_layer2); }
+	constexpr void allow_collision(UnderlyingType p_layer1, UnderlyingType p_layer2) { masks[p_layer1] |= uint8_t(1U << p_layer2); }
+	constexpr void allow_collision(LayerType p_layer1, LayerType p_layer2) { allow_collision((UnderlyingType)p_layer1, (UnderlyingType)p_layer2); }
 
-	bool should_collide(UnderlyingType p_layer1, UnderlyingType p_layer2) const { return (masks[p_layer1] & uint8_t(1U << p_layer2)) != 0; }
-	bool should_collide(LayerType p_layer1, LayerType p_layer2) const { return should_collide((UnderlyingType)p_layer1, (UnderlyingType)p_layer2); }
+	constexpr bool should_collide(UnderlyingType p_layer1, UnderlyingType p_layer2) const { return (masks[p_layer1] & uint8_t(1U << p_layer2)) != 0; }
+	constexpr bool should_collide(LayerType p_layer1, LayerType p_layer2) const { return should_collide((UnderlyingType)p_layer1, (UnderlyingType)p_layer2); }
 
 private:
 	uint8_t masks[TSize] = {};
@@ -163,7 +163,7 @@ bool JoltLayers::ShouldCollide(JPH::ObjectLayer p_encoded_layer1, JPH::ObjectLay
 }
 
 bool JoltLayers::ShouldCollide(JPH::ObjectLayer p_encoded_layer1, JPH::BroadPhaseLayer p_broad_phase_layer2) const {
-	static const JoltBroadPhaseMatrix matrix;
+	static constexpr JoltBroadPhaseMatrix matrix;
 
 	JPH::BroadPhaseLayer broad_phase_layer1 = JoltBroadPhaseLayer::BODY_STATIC;
 	JPH::ObjectLayer object_layer1 = 0;
@@ -175,8 +175,7 @@ bool JoltLayers::ShouldCollide(JPH::ObjectLayer p_encoded_layer1, JPH::BroadPhas
 JPH::ObjectLayer JoltLayers::_allocate_object_layer(uint64_t p_collision) {
 	const JPH::ObjectLayer new_object_layer = next_object_layer++;
 
-	collisions_by_layer.resize(new_object_layer + 1);
-	collisions_by_layer[new_object_layer] = p_collision;
+	collisions_by_layer.push_back(p_collision);
 
 	layers_by_collision[p_collision] = new_object_layer;
 
