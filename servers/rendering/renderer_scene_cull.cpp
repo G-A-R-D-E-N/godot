@@ -536,6 +536,7 @@ RID RendererSceneCull::scenario_get_environment(RID p_scenario) {
 }
 
 void RendererSceneCull::scenario_remove_viewport_visibility_mask(RID p_scenario, RID p_viewport) {
+	positional_shadow_cursors.erase(p_viewport);
 	Scenario *scenario = scenario_owner.get_or_null(p_scenario);
 	ERR_FAIL_NULL(scenario);
 	if (!scenario->viewport_visibility_masks.has(p_viewport)) {
@@ -4383,153 +4384,153 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 		}
 
 		// Positional Shadows
-		for (uint32_t i = 0; i < (uint32_t)scene_cull_result.lights.size(); i++) {
-			Instance *ins = scene_cull_result.lights[i];
+		if (p_shadow_atlas.is_valid() && scene_cull_result.lights.size() > 0) {
+			const Transform3D &cam_xf = p_camera_data->main_transform;
+			const Vector3 cam_x = cam_xf.basis.get_column(0);
+			const Vector3 cam_z = cam_xf.basis.get_column(2);
+			const float zn = p_camera_data->main_projection.get_z_near();
+			const Plane near_plane(-cam_z, cam_xf.origin + cam_z * -zn);
+			const Vector2 vp_half_extents = p_camera_data->main_projection.get_viewport_half_extents();
+			const float inv_vp_sum = 1.0f / (vp_half_extents.x + vp_half_extents.y);
+			const uint64_t frames_drawn = Engine::get_singleton()->get_frames_drawn();
+			const bool is_ortho = p_camera_data->is_orthogonal;
+			const uint32_t light_count = (uint32_t)scene_cull_result.lights.size();
+			const uint32_t dir_shadows_used = max_shadows_used;
+			const RSE::ViewportUpdateMode vp_update_mode = (p_viewport.is_valid() && RSG::viewport != nullptr) ? RSG::viewport->viewport_get_update_mode(p_viewport) : RSE::VIEWPORT_UPDATE_DISABLED;
+			const bool live_viewport = vp_update_mode != RSE::VIEWPORT_UPDATE_ONCE && vp_update_mode != RSE::VIEWPORT_UPDATE_DISABLED;
+			const bool pace_positional_shadows = p_reflection_probe.is_null() && live_viewport && !OS::get_singleton()->is_in_low_processor_usage_mode() && !scene_render->is_covered_by_loading_screen();
+			const uint32_t positional_shadow_budget = pace_positional_shadows ? 6u : uint32_t(MAX_UPDATE_SHADOWS);
+			const uint32_t *saved_cursor = pace_positional_shadows ? positional_shadow_cursors.getptr(p_viewport) : nullptr;
+			const uint32_t start_light = (saved_cursor != nullptr) ? (*saved_cursor % light_count) : 0u;
+			bool positional_shadows_deferred = false;
 
-			if (!p_shadow_atlas.is_valid()) {
-				continue;
-			}
+			for (uint32_t step = 0; step < light_count; step++) {
+				const uint32_t i = (start_light + step) % light_count;
+				Instance *ins = scene_cull_result.lights[i];
+				InstanceLightData *light = static_cast<InstanceLightData *>(ins->base_data);
 
-			InstanceLightData *light = static_cast<InstanceLightData *>(ins->base_data);
+				if (!RSG::light_storage->light_instance_is_shadow_visible_at_position(light->instance, camera_position)) {
+					continue;
+				}
 
-			if (!RSG::light_storage->light_instance_is_shadow_visible_at_position(light->instance, camera_position)) {
-				continue;
-			}
+				light->detect_light_intersects_multiple_cameras(frames_drawn);
 
-			float coverage = 0.f;
+				if (pace_positional_shadows && (max_shadows_used - dir_shadows_used) >= positional_shadow_budget) {
+					if (!positional_shadows_deferred) {
+						positional_shadow_cursors[p_viewport] = i;
+						positional_shadows_deferred = true;
+					}
+					continue;
+				}
 
-			{ //compute coverage
+				float coverage = 0.f;
 
-				Transform3D cam_xf = p_camera_data->main_transform;
-				float zn = p_camera_data->main_projection.get_z_near();
-				Plane p(-cam_xf.basis.get_column(2), cam_xf.origin + cam_xf.basis.get_column(2) * -zn); //camera near plane
+				{
+					switch (RSG::light_storage->light_get_type(ins->base)) {
+						case RSE::LIGHT_OMNI: {
+							float radius = RSG::light_storage->light_get_param(ins->base, RSE::LIGHT_PARAM_RANGE);
 
-				// near plane half width and height
-				Vector2 vp_half_extents = p_camera_data->main_projection.get_viewport_half_extents();
+							Vector3 points[2] = {
+								ins->transform.origin,
+								ins->transform.origin + cam_x * radius
+							};
 
-				switch (RSG::light_storage->light_get_type(ins->base)) {
-					case RSE::LIGHT_OMNI: {
-						float radius = RSG::light_storage->light_get_param(ins->base, RSE::LIGHT_PARAM_RANGE);
+							if (!is_ortho) {
+								for (int j = 0; j < 2; j++) {
+									if (near_plane.distance_to(points[j]) < 0) {
+										points[j].z = -zn;
+									}
 
-						//get two points parallel to near plane
-						Vector3 points[2] = {
-							ins->transform.origin,
-							ins->transform.origin + cam_xf.basis.get_column(0) * radius
-						};
-
-						if (!p_camera_data->is_orthogonal) {
-							//if using perspetive, map them to near plane
-							for (int j = 0; j < 2; j++) {
-								if (p.distance_to(points[j]) < 0) {
-									points[j].z = -zn; //small hack to keep size constant when hitting the screen
+									near_plane.intersects_segment(cam_xf.origin, points[j], &points[j]);
 								}
-
-								p.intersects_segment(cam_xf.origin, points[j], &points[j]); //map to plane
 							}
-						}
 
-						float screen_diameter = points[0].distance_to(points[1]) * 2;
-						coverage = screen_diameter / (vp_half_extents.x + vp_half_extents.y);
-					} break;
-					case RSE::LIGHT_SPOT: {
-						float radius = RSG::light_storage->light_get_param(ins->base, RSE::LIGHT_PARAM_RANGE);
-						float angle = RSG::light_storage->light_get_param(ins->base, RSE::LIGHT_PARAM_SPOT_ANGLE);
+							float screen_diameter = points[0].distance_to(points[1]) * 2;
+							coverage = screen_diameter * inv_vp_sum;
+						} break;
+						case RSE::LIGHT_SPOT: {
+							float radius = RSG::light_storage->light_get_param(ins->base, RSE::LIGHT_PARAM_RANGE);
+							float angle_rad = Math::deg_to_rad(RSG::light_storage->light_get_param(ins->base, RSE::LIGHT_PARAM_SPOT_ANGLE));
 
-						float w = radius * Math::sin(Math::deg_to_rad(angle));
-						float d = radius * Math::cos(Math::deg_to_rad(angle));
+							float w = radius * Math::sin(angle_rad);
+							float d = radius * Math::cos(angle_rad);
 
-						Vector3 base = ins->transform.origin - ins->transform.basis.get_column(2).normalized() * d;
+							Vector3 base = ins->transform.origin - ins->transform.basis.get_column(2).normalized() * d;
 
-						Vector3 points[2] = {
-							base,
-							base + cam_xf.basis.get_column(0) * w
-						};
+							Vector3 points[2] = {
+								base,
+								base + cam_x * w
+							};
 
-						if (!p_camera_data->is_orthogonal) {
-							//if using perspetive, map them to near plane
-							for (int j = 0; j < 2; j++) {
-								if (p.distance_to(points[j]) < 0) {
-									points[j].z = -zn; //small hack to keep size constant when hitting the screen
+							if (!is_ortho) {
+								for (int j = 0; j < 2; j++) {
+									if (near_plane.distance_to(points[j]) < 0) {
+										points[j].z = -zn;
+									}
+
+									near_plane.intersects_segment(cam_xf.origin, points[j], &points[j]);
 								}
-
-								p.intersects_segment(cam_xf.origin, points[j], &points[j]); //map to plane
 							}
-						}
 
-						float screen_diameter = points[0].distance_to(points[1]) * 2;
-						coverage = screen_diameter / (vp_half_extents.x + vp_half_extents.y);
+							float screen_diameter = points[0].distance_to(points[1]) * 2;
+							coverage = screen_diameter * inv_vp_sum;
 
-					} break;
-					case RSE::LIGHT_AREA: {
-						float diagonal = RSG::light_storage->light_area_get_size(ins->base).length();
-						float radius = RSG::light_storage->light_get_param(ins->base, RSE::LIGHT_PARAM_RANGE) + diagonal;
+						} break;
+						case RSE::LIGHT_AREA: {
+							float diagonal = RSG::light_storage->light_area_get_size(ins->base).length();
+							float radius = RSG::light_storage->light_get_param(ins->base, RSE::LIGHT_PARAM_RANGE) + diagonal;
 
-						//get two points parallel to near plane
-						Vector3 points[2] = {
-							ins->transform.origin,
-							ins->transform.origin + cam_xf.basis.get_column(0) * radius
-						};
+							Vector3 points[2] = {
+								ins->transform.origin,
+								ins->transform.origin + cam_x * radius
+							};
 
-						if (!p_camera_data->is_orthogonal) {
-							//if using perspetive, map them to near plane
-							for (int j = 0; j < 2; j++) {
-								if (p.distance_to(points[j]) < 0) {
-									points[j].z = -zn; //small hack to keep size constant when hitting the screen
+							if (!is_ortho) {
+								for (int j = 0; j < 2; j++) {
+									if (near_plane.distance_to(points[j]) < 0) {
+										points[j].z = -zn;
+									}
+
+									near_plane.intersects_segment(cam_xf.origin, points[j], &points[j]);
 								}
-
-								p.intersects_segment(cam_xf.origin, points[j], &points[j]); //map to plane
 							}
-						}
 
-						float screen_diameter = points[0].distance_to(points[1]) * 2;
-						coverage = screen_diameter / (vp_half_extents.x + vp_half_extents.y);
-					} break;
-					default: {
-						ERR_PRINT("Invalid Light Type");
+							float screen_diameter = points[0].distance_to(points[1]) * 2;
+							coverage = screen_diameter * inv_vp_sum;
+						} break;
+						default: {
+							ERR_PRINT("Invalid Light Type");
+						}
+					}
+				}
+
+				if (light->is_shadow_dirty()) {
+					bool allow_redraw = light_culler->prepare_regular_light(*ins);
+
+					DEV_CHECK_ONCE(RSG::light_storage->light_get_type(ins->base) != RSE::LIGHT_DIRECTIONAL);
+
+					if (allow_redraw) {
+						light->last_version++;
+						light->decrement_shadow_dirty();
+					}
+				}
+
+				bool redraw = RSG::light_storage->shadow_atlas_update_light(p_shadow_atlas, light->instance, coverage, light->last_version);
+
+				if (redraw && max_shadows_used < MAX_UPDATE_SHADOWS) {
+					RENDER_TIMESTAMP("> Render Light3D " + itos(i));
+					if (_light_instance_update_shadow(ins, p_camera_data->main_transform, p_camera_data->main_projection, p_camera_data->is_orthogonal, p_camera_data->vaspect, p_shadow_atlas, scenario, p_screen_mesh_lod_threshold, p_visible_layers)) {
+						light->make_shadow_dirty();
+					}
+					RENDER_TIMESTAMP("< Render Light3D " + itos(i));
+				} else {
+					if (redraw) {
+						light->make_shadow_dirty();
 					}
 				}
 			}
-
-			// We can detect whether multiple cameras are hitting this light, whether or not the shadow is dirty,
-			// so that we can turn off tighter caster culling.
-			light->detect_light_intersects_multiple_cameras(Engine::get_singleton()->get_frames_drawn());
-
-			if (light->is_shadow_dirty()) {
-				// Dirty shadows have no need to be drawn if
-				// the light volume doesn't intersect the camera frustum.
-
-				// Returns false if the entire light can be culled.
-				bool allow_redraw = light_culler->prepare_regular_light(*ins);
-
-				// Directional lights aren't handled here, _light_instance_update_shadow is called from elsewhere.
-				// Checking for this in case this changes, as this is assumed.
-				DEV_CHECK_ONCE(RSG::light_storage->light_get_type(ins->base) != RSE::LIGHT_DIRECTIONAL);
-
-				// Tighter caster culling to the camera frustum should work correctly with multiple viewports + cameras.
-				// The first camera will cull tightly, but if the light is present on more than 1 camera, the second will
-				// do a full render, and mark the light as non-dirty.
-				// There is however a cost to tighter shadow culling in this situation (2 shadow updates in 1 frame),
-				// so we should detect this and switch off tighter caster culling automatically.
-				// This is done in the logic for `decrement_shadow_dirty()`.
-				if (allow_redraw) {
-					light->last_version++;
-					light->decrement_shadow_dirty();
-				}
-			}
-
-			bool redraw = RSG::light_storage->shadow_atlas_update_light(p_shadow_atlas, light->instance, coverage, light->last_version);
-
-			if (redraw && max_shadows_used < MAX_UPDATE_SHADOWS) {
-				//must redraw!
-				RENDER_TIMESTAMP("> Render Light3D " + itos(i));
-				if (_light_instance_update_shadow(ins, p_camera_data->main_transform, p_camera_data->main_projection, p_camera_data->is_orthogonal, p_camera_data->vaspect, p_shadow_atlas, scenario, p_screen_mesh_lod_threshold, p_visible_layers)) {
-					light->make_shadow_dirty();
-				}
-				RENDER_TIMESTAMP("< Render Light3D " + itos(i));
-			} else {
-				if (redraw) {
-					light->make_shadow_dirty();
-				}
+			if (pace_positional_shadows && !positional_shadows_deferred) {
+				positional_shadow_cursors.erase(p_viewport);
 			}
 		}
 	}
