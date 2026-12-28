@@ -107,8 +107,9 @@ void GPUParticlesCollision3DGizmoPlugin::set_handle(const EditorNode3DGizmo *p_g
 		Vector3 ra, rb;
 		Geometry3D::get_closest_points_between_segments(Vector3(), Vector3(4096, 0, 0), sg[0], sg[1], ra, rb);
 		float d = ra.x;
-		if (Node3DEditor::get_singleton()->is_snap_enabled()) {
-			d = Math::snapped(d, Node3DEditor::get_singleton()->get_translate_snap());
+		Node3DEditor *n3d = Node3DEditor::get_singleton();
+		if (n3d->is_snap_enabled()) {
+			d = Math::snapped(d, n3d->get_translate_snap());
 		}
 
 		if (d < 0.001) {
@@ -116,9 +117,7 @@ void GPUParticlesCollision3DGizmoPlugin::set_handle(const EditorNode3DGizmo *p_g
 		}
 
 		sn->call("set_radius", d);
-	}
-
-	if (Object::cast_to<GPUParticlesCollisionBox3D>(sn) || Object::cast_to<GPUParticlesAttractorBox3D>(sn) || Object::cast_to<GPUParticlesAttractorVectorField3D>(sn) || Object::cast_to<GPUParticlesCollisionSDF3D>(sn) || Object::cast_to<GPUParticlesCollisionHeightField3D>(sn)) {
+	} else if (Object::cast_to<GPUParticlesCollisionBox3D>(sn) || Object::cast_to<GPUParticlesAttractorBox3D>(sn) || Object::cast_to<GPUParticlesAttractorVectorField3D>(sn) || Object::cast_to<GPUParticlesCollisionSDF3D>(sn) || Object::cast_to<GPUParticlesCollisionHeightField3D>(sn)) {
 		Vector3 size = sn->call("get_size");
 		Vector3 position;
 		helper->box_set_handle(sg, p_id, size, position);
@@ -141,9 +140,7 @@ void GPUParticlesCollision3DGizmoPlugin::commit_handle(const EditorNode3DGizmo *
 		ur->add_do_method(sn, "set_radius", sn->call("get_radius"));
 		ur->add_undo_method(sn, "set_radius", p_restore);
 		ur->commit_action();
-	}
-
-	if (Object::cast_to<GPUParticlesCollisionBox3D>(sn) || Object::cast_to<GPUParticlesAttractorBox3D>(sn) || Object::cast_to<GPUParticlesAttractorVectorField3D>(sn) || Object::cast_to<GPUParticlesCollisionSDF3D>(sn) || Object::cast_to<GPUParticlesCollisionHeightField3D>(sn)) {
+	} else if (Object::cast_to<GPUParticlesCollisionBox3D>(sn) || Object::cast_to<GPUParticlesAttractorBox3D>(sn) || Object::cast_to<GPUParticlesAttractorVectorField3D>(sn) || Object::cast_to<GPUParticlesCollisionSDF3D>(sn) || Object::cast_to<GPUParticlesCollisionHeightField3D>(sn)) {
 		helper->box_commit_handle("Change Box Shape Size", p_cancel, sn);
 	}
 }
@@ -153,15 +150,8 @@ void GPUParticlesCollision3DGizmoPlugin::redraw(EditorNode3DGizmo *p_gizmo) {
 
 	p_gizmo->clear();
 
-	Ref<Material> material;
-	Ref<Material> material_internal;
-	if (Object::cast_to<GPUParticlesAttractor3D>(cs)) {
-		material = get_material("shape_material_attractor", p_gizmo);
-		material_internal = get_material("shape_material_attractor_internal", p_gizmo);
-	} else {
-		material = get_material("shape_material_collision", p_gizmo);
-		material_internal = get_material("shape_material_collision_internal", p_gizmo);
-	}
+	const bool is_attractor = Object::cast_to<GPUParticlesAttractor3D>(cs) != nullptr;
+	Ref<Material> material = get_material(is_attractor ? "shape_material_attractor" : "shape_material_collision", p_gizmo);
 
 	const Ref<Material> handles_material = get_material("handles");
 
@@ -207,7 +197,7 @@ void GPUParticlesCollision3DGizmoPlugin::redraw(EditorNode3DGizmo *p_gizmo) {
 		real_t r = 0;
 
 		Vector<Vector3> points;
-		points.resize(3 * 8 * points_in_octant * 2);
+		ERR_FAIL_COND(points.resize_uninitialized(3 * 8 * points_in_octant * 2) != OK);
 		Vector3 *points_ptrw = points.ptrw();
 
 		uint32_t index = 0;
@@ -241,10 +231,9 @@ void GPUParticlesCollision3DGizmoPlugin::redraw(EditorNode3DGizmo *p_gizmo) {
 #undef PUSH_QUARTER
 #undef PUSH_QUARTER_XY
 #undef PUSH_QUARTER_YZ
-	}
-
-	if (Object::cast_to<GPUParticlesCollisionBox3D>(cs) || Object::cast_to<GPUParticlesAttractorBox3D>(cs) || Object::cast_to<GPUParticlesAttractorVectorField3D>(cs) || Object::cast_to<GPUParticlesCollisionSDF3D>(cs) || Object::cast_to<GPUParticlesCollisionHeightField3D>(cs)) {
+	} else if (Object::cast_to<GPUParticlesCollisionBox3D>(cs) || Object::cast_to<GPUParticlesAttractorBox3D>(cs) || Object::cast_to<GPUParticlesAttractorVectorField3D>(cs) || Object::cast_to<GPUParticlesCollisionSDF3D>(cs) || Object::cast_to<GPUParticlesCollisionHeightField3D>(cs)) {
 		Vector<Vector3> lines;
+		lines.reserve(24);
 		AABB aabb;
 		aabb.size = cs->call("get_size").operator Vector3();
 		aabb.position = aabb.size / -2;
@@ -269,10 +258,12 @@ void GPUParticlesCollision3DGizmoPlugin::redraw(EditorNode3DGizmo *p_gizmo) {
 			float cell_size = aabb.get_longest_axis_size() / subdiv;
 
 			lines.clear();
+			lines.reserve((subdiv - 1) * 24);
 
 			for (int i = 1; i < subdiv; i++) {
+				const float offset = cell_size * i;
 				for (int j = 0; j < 3; j++) {
-					if (cell_size * i > aabb.size[j]) {
+					if (offset > aabb.size[j]) {
 						continue;
 					}
 
@@ -281,8 +272,8 @@ void GPUParticlesCollision3DGizmoPlugin::redraw(EditorNode3DGizmo *p_gizmo) {
 
 					for (int k = 0; k < 4; k++) {
 						Vector3 from = aabb.position, to = aabb.position;
-						from[j] += cell_size * i;
-						to[j] += cell_size * i;
+						from[j] += offset;
+						to[j] += offset;
 
 						if (k & 1) {
 							to[j_n1] += aabb.size[j_n1];
@@ -301,6 +292,7 @@ void GPUParticlesCollision3DGizmoPlugin::redraw(EditorNode3DGizmo *p_gizmo) {
 				}
 			}
 
+			Ref<Material> material_internal = get_material("shape_material_collision_internal", p_gizmo);
 			p_gizmo->add_lines(lines, material_internal);
 		}
 	}

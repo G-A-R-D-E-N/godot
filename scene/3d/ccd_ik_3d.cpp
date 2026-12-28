@@ -51,20 +51,27 @@ void CCDIK3D::_solve_iteration(double p_delta, Skeleton3D *p_skeleton, IterateIK
 			Vector3 head_to_effector = current_effector - current_head;
 			Vector3 head_to_destination = p_destination - current_head;
 
-			if (Math::is_zero_approx(head_to_destination.length_squared() * head_to_effector.length_squared())) {
+			const real_t dst_len_sq = head_to_destination.length_squared();
+			const real_t eff_len_sq = head_to_effector.length_squared();
+			if (Math::is_zero_approx(dst_len_sq * eff_len_sq)) {
 				continue;
 			}
 
-			Quaternion to_rot = Quaternion(head_to_effector.normalized(), head_to_destination.normalized());
+			const Vector3 eff_dir = (eff_len_sq > 0 && Math::is_finite(eff_len_sq)) ? head_to_effector / Math::sqrt(eff_len_sq) : head_to_effector.normalized();
+			const Vector3 dst_dir = (dst_len_sq > 0 && Math::is_finite(dst_len_sq)) ? head_to_destination / Math::sqrt(dst_len_sq) : head_to_destination.normalized();
+			Quaternion to_rot = Quaternion(eff_dir, dst_dir);
 			Vector3 to_tail = p_setting->chain[TAIL] - current_head;
 
 			p_setting->update_chain_coordinate_fw(p_skeleton, TAIL, current_head + to_rot.xform(to_tail));
 
-			if (p_setting->joint_settings[HEAD]->rotation_axis != ROTATION_AXIS_ALL) {
-				p_setting->update_chain_coordinate_fw(p_skeleton, TAIL, p_setting->chain[HEAD] + p_setting->joint_settings[HEAD]->get_projected_rotation(solver_info->current_grest, p_setting->chain[TAIL] - p_setting->chain[HEAD]));
+			IterateIK3DJointSetting *joint_setting = p_setting->joint_settings[HEAD];
+			if (joint_setting->rotation_axis != ROTATION_AXIS_ALL) {
+				const Vector3 head_pos = p_setting->chain[HEAD];
+				p_setting->update_chain_coordinate_fw(p_skeleton, TAIL, head_pos + joint_setting->get_projected_rotation(solver_info->current_grest, p_setting->chain[TAIL] - head_pos));
 			}
-			if (p_setting->joint_settings[HEAD]->limitation.is_valid()) {
-				p_setting->update_chain_coordinate_fw(p_skeleton, TAIL, p_setting->chain[HEAD] + p_setting->joint_settings[HEAD]->get_limited_rotation(solver_info->current_grest, p_setting->chain[TAIL] - p_setting->chain[HEAD], solver_info->forward_vector));
+			if (joint_setting->limitation.is_valid()) {
+				const Vector3 head_pos = p_setting->chain[HEAD];
+				p_setting->update_chain_coordinate_fw(p_skeleton, TAIL, head_pos + joint_setting->get_limited_rotation(solver_info->current_grest, p_setting->chain[TAIL] - head_pos, solver_info->forward_vector));
 			}
 		}
 	}

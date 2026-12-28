@@ -35,6 +35,8 @@
 #include "core/object/class_db.h"
 #include "scene/resources/mesh.h"
 
+#include <climits>
+
 OpenXRCompositionLayerEquirect::OpenXRCompositionLayerEquirect() {
 	if (composition_layer_extension) {
 		XrCompositionLayerEquirect2KHR openxr_composition_layer = {
@@ -87,42 +89,63 @@ Ref<Mesh> OpenXRCompositionLayerEquirect::_create_fallback_mesh() {
 	Array arrays;
 	arrays.resize(ArrayMesh::ARRAY_MAX);
 
+	const uint32_t segs = fallback_segments;
+	const uint32_t stride = segs + 1;
+	const uint64_t vertex_count_64 = uint64_t(stride) * stride;
+	const uint64_t index_count_64 = uint64_t(segs) * segs * 6;
+	ERR_FAIL_COND_V(vertex_count_64 > INT_MAX || index_count_64 > INT_MAX, mesh);
+
 	Vector<Vector3> vertices;
 	Vector<Vector3> normals;
 	Vector<Vector2> uvs;
 	Vector<int> indices;
+	ERR_FAIL_COND_V(vertices.resize_uninitialized(vertex_count_64) != OK, mesh);
+	ERR_FAIL_COND_V(normals.resize_uninitialized(vertex_count_64) != OK, mesh);
+	ERR_FAIL_COND_V(uvs.resize_uninitialized(vertex_count_64) != OK, mesh);
+	ERR_FAIL_COND_V(indices.resize_uninitialized(index_count_64) != OK, mesh);
 
-	float step_horizontal = central_horizontal_angle / fallback_segments;
-	float step_vertical = (upper_vertical_angle + lower_vertical_angle) / fallback_segments;
+	Vector3 *vertices_ptr = vertices.ptrw();
+	Vector3 *normals_ptr = normals.ptrw();
+	Vector2 *uvs_ptr = uvs.ptrw();
+	int *indices_ptr = indices.ptrw();
 
-	float start_horizontal_angle = Math::PI - (central_horizontal_angle / 2.0);
+	const float inv_segs = 1.0f / segs;
+	const float step_horizontal = central_horizontal_angle * inv_segs;
+	const float step_vertical = (upper_vertical_angle + lower_vertical_angle) * inv_segs;
+	const float start_horizontal_angle = Math::PI - (central_horizontal_angle / 2.0);
+	const float r = radius;
 
-	for (uint32_t i = 0; i < fallback_segments + 1; i++) {
-		for (uint32_t j = 0; j < fallback_segments + 1; j++) {
-			float horizontal_angle = start_horizontal_angle + (step_horizontal * i);
-			float vertical_angle = -lower_vertical_angle + (step_vertical * j);
+	uint32_t v_idx = 0;
+	for (uint32_t i = 0; i < stride; i++) {
+		const float horizontal_angle = start_horizontal_angle + (step_horizontal * i);
+		const float sin_h = Math::sin(horizontal_angle);
+		const float cos_h = Math::cos(horizontal_angle);
+		const float u = 1.0 - ((float)i / segs);
+		for (uint32_t j = 0; j < stride; j++) {
+			const float vertical_angle = -lower_vertical_angle + (step_vertical * j);
+			const float cos_v = Math::cos(vertical_angle);
+			const float sin_v = Math::sin(vertical_angle);
 
-			Vector3 vertex(
-					radius * Math::cos(vertical_angle) * Math::sin(horizontal_angle),
-					radius * Math::sin(vertical_angle),
-					radius * Math::cos(vertical_angle) * Math::cos(horizontal_angle));
-
-			vertices.push_back(vertex);
-			normals.push_back(vertex.normalized());
-			uvs.push_back(Vector2(1.0 - ((float)i / fallback_segments), 1.0 - (float(j) / fallback_segments)));
+			const Vector3 normal(cos_v * sin_h, sin_v, cos_v * cos_h);
+			vertices_ptr[v_idx] = normal * r;
+			normals_ptr[v_idx] = normal;
+			uvs_ptr[v_idx] = Vector2(u, 1.0 - (float(j) / segs));
+			v_idx++;
 		}
 	}
 
-	for (uint32_t i = 0; i < fallback_segments; i++) {
-		for (uint32_t j = 0; j < fallback_segments; j++) {
-			uint32_t index = i * (fallback_segments + 1) + j;
-			indices.push_back(index);
-			indices.push_back(index + fallback_segments + 1);
-			indices.push_back(index + fallback_segments + 2);
+	uint32_t idx = 0;
+	for (uint32_t i = 0; i < segs; i++) {
+		const uint32_t row_base = i * stride;
+		for (uint32_t j = 0; j < segs; j++) {
+			const uint32_t index = row_base + j;
+			indices_ptr[idx++] = index;
+			indices_ptr[idx++] = index + stride;
+			indices_ptr[idx++] = index + stride + 1;
 
-			indices.push_back(index);
-			indices.push_back(index + fallback_segments + 2);
-			indices.push_back(index + 1);
+			indices_ptr[idx++] = index;
+			indices_ptr[idx++] = index + stride + 1;
+			indices_ptr[idx++] = index + 1;
 		}
 	}
 
@@ -210,8 +233,10 @@ Vector2 OpenXRCompositionLayerEquirect::intersects_ray(const Vector3 &p_origin, 
 		return Vector2(-1.0, -1.0);
 	}
 
-	float t0 = (-b - Math::sqrt(discriminant)) / (2.0 * a);
-	float t1 = (-b + Math::sqrt(discriminant)) / (2.0 * a);
+	const float sqrt_disc = Math::sqrt(discriminant);
+	const float denom = 2.0 * a;
+	float t0 = (-b - sqrt_disc) / denom;
+	float t1 = (-b + sqrt_disc) / denom;
 	float t = MAX(t0, t1);
 
 	if (t < 0.0) {

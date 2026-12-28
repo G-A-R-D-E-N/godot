@@ -67,14 +67,15 @@ void RoughnessLimiter::roughness_limit(RID p_source_normal, RID p_roughness, con
 	RD::Uniform u_source_normal(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, default_sampler, p_source_normal);
 	RD::Uniform u_roughness(RD::UNIFORM_TYPE_IMAGE, 0, p_roughness);
 
-	RD::ComputeListID compute_list = RD::get_singleton()->compute_list_begin();
-	RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, pipeline);
-	RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(rl_shader, 0, u_source_normal), 0);
-	RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(rl_shader, 1, u_roughness), 1);
+	RD *rd = RD::get_singleton();
+	RD::ComputeListID compute_list = rd->compute_list_begin();
+	rd->compute_list_bind_compute_pipeline(compute_list, pipeline);
+	rd->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(rl_shader, 0, u_source_normal), 0);
+	rd->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(rl_shader, 1, u_roughness), 1);
 
-	RD::get_singleton()->compute_list_set_push_constant(compute_list, &push_constant, sizeof(RoughnessLimiterPushConstant)); //not used but set anyway
+	rd->compute_list_set_push_constant(compute_list, &push_constant, sizeof(RoughnessLimiterPushConstant));
 
-	RD::get_singleton()->compute_list_dispatch_threads(compute_list, p_size.x, p_size.y, 1);
+	rd->compute_list_dispatch_threads(compute_list, p_size.x, p_size.y, 1);
 
-	RD::get_singleton()->compute_list_end();
+	rd->compute_list_end();
 }

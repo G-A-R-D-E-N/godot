@@ -53,7 +53,7 @@ PostEffects::PostEffects() {
 		glGenBuffers(1, &screen_triangle);
 		glBindBuffer(GL_ARRAY_BUFFER, screen_triangle);
 
-		const float qv[6] = {
+		static constexpr float qv[6] = {
 			-1.0f,
 			-1.0f,
 			3.0f,
@@ -109,16 +109,22 @@ void PostEffects::post_copy(
 		flags |= PostShaderGLES3::USE_GLOW;
 	}
 	if (p_ssao_enabled) {
-		if (p_ssao_quality_level == RSE::ENV_AO_QUALITY_VERY_LOW) {
-			flags |= PostShaderGLES3::USE_SSAO_ABYSS;
-		} else if (p_ssao_quality_level == RSE::ENV_AO_QUALITY_LOW) {
-			flags |= PostShaderGLES3::USE_SSAO_LOW;
-		} else if (p_ssao_quality_level == RSE::ENV_AO_QUALITY_HIGH) {
-			flags |= PostShaderGLES3::USE_SSAO_HIGH;
-		} else if (p_ssao_quality_level == RSE::ENV_AO_QUALITY_ULTRA) {
-			flags |= PostShaderGLES3::USE_SSAO_MEGA;
-		} else {
-			flags |= PostShaderGLES3::USE_SSAO_MED;
+		switch (p_ssao_quality_level) {
+			case RSE::ENV_AO_QUALITY_VERY_LOW:
+				flags |= PostShaderGLES3::USE_SSAO_ABYSS;
+				break;
+			case RSE::ENV_AO_QUALITY_LOW:
+				flags |= PostShaderGLES3::USE_SSAO_LOW;
+				break;
+			case RSE::ENV_AO_QUALITY_HIGH:
+				flags |= PostShaderGLES3::USE_SSAO_HIGH;
+				break;
+			case RSE::ENV_AO_QUALITY_ULTRA:
+				flags |= PostShaderGLES3::USE_SSAO_MEGA;
+				break;
+			default:
+				flags |= PostShaderGLES3::USE_SSAO_MED;
+				break;
 		}
 	}
 	if (p_luminance_multiplier != 1.0) {
@@ -134,8 +140,9 @@ void PostEffects::post_copy(
 	glActiveTexture(GL_TEXTURE0);
 	glBindTexture(texture_target, p_source_color);
 
-	glTexParameteri(texture_target, GL_TEXTURE_MAG_FILTER, p_bilinear_filtering ? GL_LINEAR : GL_NEAREST);
-	glTexParameteri(texture_target, GL_TEXTURE_MIN_FILTER, p_bilinear_filtering ? GL_LINEAR : GL_NEAREST);
+	const GLint filter = p_bilinear_filtering ? GL_LINEAR : GL_NEAREST;
+	glTexParameteri(texture_target, GL_TEXTURE_MAG_FILTER, filter);
+	glTexParameteri(texture_target, GL_TEXTURE_MIN_FILTER, filter);
 
 	if (p_ssao_enabled) {
 		glActiveTexture(GL_TEXTURE3);
@@ -143,11 +150,13 @@ void PostEffects::post_copy(
 		glTexParameteri(texture_target, GL_TEXTURE_MAG_FILTER, GL_NEAREST); // Thanks to mrjustaguy!
 		glTexParameteri(texture_target, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
 
+		static const float ssao_prn_x = (1.0f + sqrt(5.0f)) / 2.0f;
+		static const float ssao_prn_y = (9.0f + sqrt(221.0f)) / 10.0f;
 		post.shader.version_set_uniform(PostShaderGLES3::SSAO_INTENSITY, p_ssao_strength, post.shader_version, mode, flags);
 		post.shader.version_set_uniform(PostShaderGLES3::SSAO_RADIUS_FRAC, p_ssao_radius, post.shader_version, mode, flags);
 		post.shader.version_set_uniform(PostShaderGLES3::SSAO_PRN_UV, // This converts the UV coordinate into a pseudo-random number.
-				p_source_size.x * 1.087f * ((1.0f + sqrt(5.0f)) / 2.0f),
-				p_source_size.y * 1.087f * ((9.0f + sqrt(221.0f)) / 10.0f),
+				p_source_size.x * 1.087f * ssao_prn_x,
+				p_source_size.y * 1.087f * ssao_prn_y,
 				post.shader_version, mode, flags);
 	}
 

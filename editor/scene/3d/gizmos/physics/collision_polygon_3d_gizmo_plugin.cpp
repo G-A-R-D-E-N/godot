@@ -43,6 +43,7 @@ CollisionPolygon3DGizmoPlugin::CollisionPolygon3DGizmoPlugin() {
 
 void CollisionPolygon3DGizmoPlugin::create_collision_material(const String &p_name, float p_alpha) {
 	Vector<Ref<StandardMaterial3D>> mats;
+	mats.reserve(4);
 
 	const Color collision_color(1.0, 1.0, 1.0, p_alpha);
 
@@ -87,62 +88,82 @@ void CollisionPolygon3DGizmoPlugin::redraw(EditorNode3DGizmo *p_gizmo) {
 
 	p_gizmo->clear();
 
+	const bool disabled = polygon->is_disabled();
 	const Ref<StandardMaterial3D> material =
-			get_material(!polygon->is_disabled() ? "shape_material" : "shape_material_disabled", p_gizmo);
+			get_material(!disabled ? "shape_material" : "shape_material_disabled", p_gizmo);
 	const Ref<StandardMaterial3D> material_arraymesh =
-			get_material(!polygon->is_disabled() ? "shape_material_arraymesh" : "shape_material_arraymesh_disabled", p_gizmo);
+			get_material(!disabled ? "shape_material_arraymesh" : "shape_material_arraymesh_disabled", p_gizmo);
 
-	const Color collision_color = polygon->is_disabled() ? Color(1.0, 1.0, 1.0, 0.75) : polygon->get_debug_color();
+	const Color collision_color = disabled ? Color(1.0, 1.0, 1.0, 0.75) : polygon->get_debug_color();
 
 	Vector<Vector2> points = polygon->get_polygon();
+	const Vector2 *points_ptr = points.ptr();
 	float depth = polygon->get_depth() * 0.5;
 
 	Vector<Vector3> lines;
 	const int points_size = points.size();
+	lines.reserve(points_size * 6);
 
 	for (int i = 0; i < points_size; i++) {
 		int n = (i + 1) % points_size;
-		lines.push_back(Vector3(points[i].x, points[i].y, depth));
-		lines.push_back(Vector3(points[n].x, points[n].y, depth));
-		lines.push_back(Vector3(points[i].x, points[i].y, -depth));
-		lines.push_back(Vector3(points[n].x, points[n].y, -depth));
-		lines.push_back(Vector3(points[i].x, points[i].y, depth));
-		lines.push_back(Vector3(points[i].x, points[i].y, -depth));
+		const Vector2 &p = points_ptr[i];
+		const Vector2 &pn = points_ptr[n];
+		lines.push_back(Vector3(p.x, p.y, depth));
+		lines.push_back(Vector3(pn.x, pn.y, depth));
+		lines.push_back(Vector3(p.x, p.y, -depth));
+		lines.push_back(Vector3(pn.x, pn.y, -depth));
+		lines.push_back(Vector3(p.x, p.y, depth));
+		lines.push_back(Vector3(p.x, p.y, -depth));
 	}
 
 	if (polygon->get_debug_fill_enabled()) {
 		Ref<ArrayMesh> array_mesh;
 		array_mesh.instantiate();
 
+		Vector<Vector<Vector2>> decomp = Geometry2D::decompose_polygon_in_convex(points);
+		int total_cap_verts = 0;
+		int total_cap_indices = 0;
+		for (int i = 0; i < decomp.size(); i++) {
+			const int convex_size = decomp[i].size();
+			total_cap_verts += convex_size;
+			if (convex_size >= 3) {
+				total_cap_indices += (convex_size - 1) * 3;
+			}
+		}
+
 		Vector<Vector3> verts;
 		Vector<Color> colors;
 		Vector<int> indices;
+		verts.reserve(points_size * 2 + total_cap_verts * 2);
+		colors.reserve(points_size * 2 + total_cap_verts * 2);
+		indices.reserve(points_size * 6 + total_cap_indices * 2);
 
 		// Determine orientation of the 2D polygon's vertices to determine
 		// which direction to draw outer polygons.
 		float signed_area = 0.0f;
 		for (int i = 0; i < points_size; i++) {
 			const int j = (i + 1) % points_size;
-			signed_area += points[i].x * points[j].y - points[j].x * points[i].y;
+			signed_area += points_ptr[i].x * points_ptr[j].y - points_ptr[j].x * points_ptr[i].y;
 		}
 
 		// Generate triangles for the sides of the extruded polygon.
 		for (int i = 0; i < points_size; i++) {
-			verts.push_back(Vector3(points[i].x, points[i].y, depth));
-			verts.push_back(Vector3(points[i].x, points[i].y, -depth));
+			verts.push_back(Vector3(points_ptr[i].x, points_ptr[i].y, depth));
+			verts.push_back(Vector3(points_ptr[i].x, points_ptr[i].y, -depth));
 
 			colors.push_back(collision_color);
 			colors.push_back(collision_color);
 		}
 
 		const int verts_size = verts.size();
+		const bool negative_area = signed_area < 0;
 		for (int i = 0; i < verts_size; i += 2) {
 			const int j = (i + 1) % verts_size;
 			const int k = (i + 2) % verts_size;
 			const int l = (i + 3) % verts_size;
 
 			indices.push_back(i);
-			if (signed_area < 0) {
+			if (negative_area) {
 				indices.push_back(j);
 				indices.push_back(k);
 			} else {
@@ -151,7 +172,7 @@ void CollisionPolygon3DGizmoPlugin::redraw(EditorNode3DGizmo *p_gizmo) {
 			}
 
 			indices.push_back(j);
-			if (signed_area < 0) {
+			if (negative_area) {
 				indices.push_back(l);
 				indices.push_back(k);
 			} else {
@@ -160,66 +181,52 @@ void CollisionPolygon3DGizmoPlugin::redraw(EditorNode3DGizmo *p_gizmo) {
 			}
 		}
 
-		Vector<Vector<Vector2>> decomp = Geometry2D::decompose_polygon_in_convex(polygon->get_polygon());
-
 		// Generate triangles for the bottom cap of the extruded polygon.
 		for (int i = 0; i < decomp.size(); i++) {
-			Vector<Vector3> cap_verts_bottom;
-			Vector<Color> cap_colours_bottom;
-			Vector<int> cap_indices_bottom;
-
 			const int index_offset = verts.size();
 
 			const Vector<Vector2> &convex = decomp[i];
 			const int convex_size = convex.size();
+			const Vector2 *convex_ptr = convex.ptr();
 
 			for (int j = 0; j < convex_size; j++) {
-				cap_verts_bottom.push_back(Vector3(convex[j].x, convex[j].y, -depth));
-				cap_colours_bottom.push_back(collision_color);
+				verts.push_back(Vector3(convex_ptr[j].x, convex_ptr[j].y, -depth));
+				colors.push_back(collision_color);
 			}
 
 			if (convex_size >= 3) {
 				for (int j = 1; j < convex_size; j++) {
 					const int k = (j + 1) % convex_size;
 
-					cap_indices_bottom.push_back(index_offset + 0);
-					cap_indices_bottom.push_back(index_offset + j);
-					cap_indices_bottom.push_back(index_offset + k);
+					indices.push_back(index_offset + 0);
+					indices.push_back(index_offset + j);
+					indices.push_back(index_offset + k);
 				}
 			}
-			verts.append_array(cap_verts_bottom);
-			colors.append_array(cap_colours_bottom);
-			indices.append_array(cap_indices_bottom);
 		}
 
 		// Generate triangles for the top cap of the extruded polygon.
 		for (int i = 0; i < decomp.size(); i++) {
-			Vector<Vector3> cap_verts_top;
-			Vector<Color> cap_colours_top;
-			Vector<int> cap_indices_top;
-
 			const int index_offset = verts.size();
 
 			const Vector<Vector2> &convex = decomp[i];
 			const int convex_size = convex.size();
+			const Vector2 *convex_ptr = convex.ptr();
 
 			for (int j = 0; j < convex_size; j++) {
-				cap_verts_top.push_back(Vector3(convex[j].x, convex[j].y, depth));
-				cap_colours_top.push_back(collision_color);
+				verts.push_back(Vector3(convex_ptr[j].x, convex_ptr[j].y, depth));
+				colors.push_back(collision_color);
 			}
 
 			if (convex_size >= 3) {
 				for (int j = 1; j < convex_size; j++) {
 					const int k = (j + 1) % convex_size;
 
-					cap_indices_top.push_back(index_offset + k);
-					cap_indices_top.push_back(index_offset + j);
-					cap_indices_top.push_back(index_offset + 0);
+					indices.push_back(index_offset + k);
+					indices.push_back(index_offset + j);
+					indices.push_back(index_offset + 0);
 				}
 			}
-			verts.append_array(cap_verts_top);
-			colors.append_array(cap_colours_top);
-			indices.append_array(cap_indices_top);
 		}
 
 		Array a;

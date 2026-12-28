@@ -120,14 +120,15 @@ Error TLSContextMbedTLS::init_server(int p_transport, Ref<TLSOptions> p_options,
 		clear();
 		ERR_FAIL_V_MSG(ERR_INVALID_PARAMETER, "Failed to import key " + itos(ret));
 	}
-	ret = mbedtls_ssl_conf_own_cert(&conf, certs->get_context(), &pk);
+	mbedtls_x509_crt *cert_ctx = certs->get_context();
+	ret = mbedtls_ssl_conf_own_cert(&conf, cert_ctx, &pk);
 	if (ret != 0) {
 		clear();
 		ERR_FAIL_V_MSG(ERR_INVALID_PARAMETER, "Invalid cert/key combination " + itos(ret));
 	}
 	// Adding CA chain if available.
-	if (certs->get_context()->next) {
-		mbedtls_ssl_conf_ca_chain(&conf, certs->get_context()->next, nullptr);
+	if (cert_ctx->next) {
+		mbedtls_ssl_conf_ca_chain(&conf, cert_ctx->next, nullptr);
 	}
 	// DTLS Cookies
 	if (p_transport == MBEDTLS_SSL_TRANSPORT_DATAGRAM) {
@@ -140,8 +141,8 @@ Error TLSContextMbedTLS::init_server(int p_transport, Ref<TLSOptions> p_options,
 	}
 
 #ifdef TOOLS_ENABLED
-	if (EditorSettings::get_singleton()) {
-		if (!EditorSettings::get_singleton()->get_setting("network/tls/enable_tls_v1.3").operator bool()) {
+	if (EditorSettings *es = EditorSettings::get_singleton()) {
+		if (!es->get_setting("network/tls/enable_tls_v1.3").operator bool()) {
 			mbedtls_ssl_conf_max_tls_version(&conf, MBEDTLS_SSL_VERSION_TLS1_2);
 		}
 	} else
@@ -161,7 +162,8 @@ Error TLSContextMbedTLS::init_client(int p_transport, const String &p_hostname, 
 
 	int authmode = MBEDTLS_SSL_VERIFY_REQUIRED;
 	bool unsafe = p_options->is_unsafe_client();
-	if (unsafe && p_options->get_trusted_ca_chain().is_null()) {
+	Ref<X509Certificate> ca_chain = p_options->get_trusted_ca_chain();
+	if (unsafe && ca_chain.is_null()) {
 		authmode = MBEDTLS_SSL_VERIFY_NONE;
 	}
 
@@ -181,9 +183,9 @@ Error TLSContextMbedTLS::init_client(int p_transport, const String &p_hostname, 
 
 	Ref<X509CertificateMbedTLS> cas;
 
-	if (p_options->get_trusted_ca_chain().is_valid()) {
+	if (ca_chain.is_valid()) {
 		// Locking CA certificates
-		certs = p_options->get_trusted_ca_chain();
+		certs = ca_chain;
 		certs->lock();
 		cas = certs;
 	} else {
@@ -196,8 +198,8 @@ Error TLSContextMbedTLS::init_client(int p_transport, const String &p_hostname, 
 	}
 
 #ifdef TOOLS_ENABLED
-	if (EditorSettings::get_singleton()) {
-		if (!EditorSettings::get_singleton()->get_setting("network/tls/enable_tls_v1.3").operator bool()) {
+	if (EditorSettings *es = EditorSettings::get_singleton()) {
+		if (!es->get_setting("network/tls/enable_tls_v1.3").operator bool()) {
 			mbedtls_ssl_conf_max_tls_version(&conf, MBEDTLS_SSL_VERSION_TLS1_2);
 		}
 	} else

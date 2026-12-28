@@ -39,7 +39,7 @@ void ReferenceRect::_notification(int p_what) {
 			if (!is_inside_tree()) {
 				return;
 			}
-			if (Engine::get_singleton()->is_editor_hint() || !editor_only) {
+			if (!editor_only || Engine::get_singleton()->is_editor_hint()) {
 				draw_rect(Rect2(Point2(), get_size()), border_color, false, border_width);
 			}
 		} break;

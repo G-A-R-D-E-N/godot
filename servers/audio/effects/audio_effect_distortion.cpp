@@ -46,52 +46,85 @@ void AudioEffectDistortionInstance::process(const AudioFrame *p_src_frames, Audi
 	float pregain_f = Math::db_to_linear(base->pre_gain);
 	float postgain_f = Math::db_to_linear(base->post_gain);
 
-	float atan_mult = std::pow(10, drive_f * drive_f * 3.0) - 1.0 + 0.001;
-	float atan_div = 1.0 / (std::atan(atan_mult) * (1.0 + drive_f * 8));
+	const AudioEffectDistortion::Mode mode = base->mode;
+	const int sample_count = p_frame_count * 2;
 
-	float lofi_mult = std::pow(2.0, 2.0 + (1.0 - drive_f) * 14); //goes from 16 to 2 bits
-
-	for (int i = 0; i < p_frame_count * 2; i++) {
-		float out = undenormalize(src[i] * lpf_ic + lpf_c * h[i & 1]);
-		h[i & 1] = out;
-		float a = out;
-		float ha = src[i] - out; //high freqs
-		a *= pregain_f;
-
-		switch (base->mode) {
-			case AudioEffectDistortion::MODE_CLIP: {
+	switch (mode) {
+		case AudioEffectDistortion::MODE_CLIP: {
+			const double clip_exp = 1.0001 - drive_f;
+			for (int i = 0; i < sample_count; i++) {
+				float out = undenormalize(src[i] * lpf_ic + lpf_c * h[i & 1]);
+				h[i & 1] = out;
+				float a = out * pregain_f;
+				float ha = src[i] - out;
 				float a_sign = a < 0 ? -1.0f : 1.0f;
-				a = std::pow(std::abs(a), 1.0001 - drive_f) * a_sign;
+				a = std::pow(std::abs(a), clip_exp) * a_sign;
 				if (a > 1.0) {
 					a = 1.0;
 				} else if (a < (-1.0)) {
 					a = -1.0;
 				}
-
-			} break;
-			case AudioEffectDistortion::MODE_ATAN: {
+				dst[i] = a * postgain_f + ha;
+			}
+		} break;
+		case AudioEffectDistortion::MODE_ATAN: {
+			float atan_mult = std::pow(10, drive_f * drive_f * 3.0) - 1.0 + 0.001;
+			float atan_div = 1.0 / (std::atan(atan_mult) * (1.0 + drive_f * 8));
+			for (int i = 0; i < sample_count; i++) {
+				float out = undenormalize(src[i] * lpf_ic + lpf_c * h[i & 1]);
+				h[i & 1] = out;
+				float a = out * pregain_f;
+				float ha = src[i] - out;
 				a = std::atan(a * atan_mult) * atan_div;
-
-			} break;
-			case AudioEffectDistortion::MODE_LOFI: {
+				dst[i] = a * postgain_f + ha;
+			}
+		} break;
+		case AudioEffectDistortion::MODE_LOFI: {
+			float lofi_mult = std::pow(2.0, 2.0 + (1.0 - drive_f) * 14);
+			for (int i = 0; i < sample_count; i++) {
+				float out = undenormalize(src[i] * lpf_ic + lpf_c * h[i & 1]);
+				h[i & 1] = out;
+				float a = out * pregain_f;
+				float ha = src[i] - out;
 				a = std::floor(a * lofi_mult + 0.5) / lofi_mult;
-
-			} break;
-			case AudioEffectDistortion::MODE_OVERDRIVE: {
+				dst[i] = a * postgain_f + ha;
+			}
+		} break;
+		case AudioEffectDistortion::MODE_OVERDRIVE: {
+			for (int i = 0; i < sample_count; i++) {
+				float out = undenormalize(src[i] * lpf_ic + lpf_c * h[i & 1]);
+				h[i & 1] = out;
+				float a = out * pregain_f;
+				float ha = src[i] - out;
 				const double x = a * 0.686306;
 				const double z = 1 + std::exp(std::sqrt(std::abs(x)) * -0.75);
-				a = (std::exp(x) - std::exp(-x * z)) / (std::exp(x) + std::exp(-x));
-			} break;
-			case AudioEffectDistortion::MODE_WAVESHAPE: {
+				const double exp_x = std::exp(x);
+				a = (exp_x - std::exp(-x * z)) / (exp_x + std::exp(-x));
+				dst[i] = a * postgain_f + ha;
+			}
+		} break;
+		case AudioEffectDistortion::MODE_WAVESHAPE: {
+			const float k = 2 * drive_f / (1.00001 - drive_f);
+			const double one_plus_k = 1.0 + k;
+			for (int i = 0; i < sample_count; i++) {
+				float out = undenormalize(src[i] * lpf_ic + lpf_c * h[i & 1]);
+				h[i & 1] = out;
+				float a = out * pregain_f;
+				float ha = src[i] - out;
 				float x = a;
-				float k = 2 * drive_f / (1.00001 - drive_f);
-
-				a = (1.0 + k) * x / (1.0 + k * std::abs(x));
-
-			} break;
-		}
-
-		dst[i] = a * postgain_f + ha;
+				a = one_plus_k * x / (1.0 + k * std::abs(x));
+				dst[i] = a * postgain_f + ha;
+			}
+		} break;
+		default: {
+			for (int i = 0; i < sample_count; i++) {
+				float out = undenormalize(src[i] * lpf_ic + lpf_c * h[i & 1]);
+				h[i & 1] = out;
+				float a = out * pregain_f;
+				float ha = src[i] - out;
+				dst[i] = a * postgain_f + ha;
+			}
+		} break;
 	}
 }
 

@@ -55,33 +55,52 @@ String DirectoryCreateDialog::_validate_path(const String &p_path) const {
 		return TTR("File name can't end with /.");
 	}
 
-	const PackedStringArray splits = p_path.split("/");
-	for (int i = 0; i < splits.size(); i++) {
-		const String &part = splits[i];
-		bool is_file = mode == MODE_FILE && i == splits.size() - 1;
+	const int len = p_path.length();
+	const char32_t *chars = p_path.ptr();
+	int start = 0;
+	while (true) {
+		const int sep = p_path.find_char('/', start);
+		const int end = (sep == -1) ? len : sep;
+		const int part_len = end - start;
+		const bool is_file = (mode == MODE_FILE) && (sep == -1);
 
-		if (part.is_empty()) {
+		if (part_len == 0) {
 			if (is_file) {
 				return TTR("File name cannot be empty.");
 			} else {
 				return TTR("Folder name cannot be empty.");
 			}
 		}
-		if (part.contains_char('\\') || part.contains_char(':') || part.contains_char('*') ||
-				part.contains_char('|') || part.contains_char('>') || part.ends_with(".") || part.ends_with(" ")) {
+
+		bool has_invalid = chars[end - 1] == '.' || chars[end - 1] == ' ';
+		if (!has_invalid) {
+			for (int j = start; j < end; j++) {
+				const char32_t c = chars[j];
+				if (c == '\\' || c == ':' || c == '*' || c == '|' || c == '>') {
+					has_invalid = true;
+					break;
+				}
+			}
+		}
+		if (has_invalid) {
 			if (is_file) {
 				return TTR("File name contains invalid characters.");
 			} else {
 				return TTR("Folder name contains invalid characters.");
 			}
 		}
-		if (part[0] == '.') {
+		if (chars[start] == '.') {
 			if (is_file) {
 				return TTR("File name begins with a dot.");
 			} else {
 				return TTR("Folder name begins with a dot.");
 			}
 		}
+
+		if (sep == -1) {
+			break;
+		}
+		start = sep + 1;
 	}
 
 	Ref<DirAccess> da = DirAccess::create(DirAccess::ACCESS_RESOURCES);
@@ -164,7 +183,7 @@ DirectoryCreateDialog::DirectoryCreateDialog() {
 
 	Label *name_label = memnew(Label);
 	name_label->set_text(TTR("Name:"));
-	name_label->set_theme_type_variation("HeaderSmall");
+	name_label->set_theme_type_variation(SNAME("HeaderSmall"));
 	vb->add_child(name_label);
 
 	dir_path = memnew(LineEdit);

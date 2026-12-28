@@ -33,6 +33,7 @@
 
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
+#include "core/string/string_builder.h"
 #include "scene/3d/skeleton_modifier_3d.h"
 #if !defined(DISABLE_DEPRECATED) && !defined(PHYSICS_3D_DISABLED)
 #include "scene/3d/physics/physical_bone_simulator_3d.h"
@@ -294,14 +295,14 @@ void Skeleton3D::_update_process_order() const {
 }
 
 void Skeleton3D::_update_bone_names() const {
-	String names;
+	StringBuilder names;
 	for (uint32_t i = 0; i < bones.size(); i++) {
 		if (i > 0) {
-			names += ",";
+			names.append(",");
 		}
-		names += bones[i].name;
+		names.append(bones[i].name);
 	}
-	concatenated_bone_names = StringName(names);
+	concatenated_bone_names = StringName(names.as_string());
 }
 
 StringName Skeleton3D::get_concatenated_bone_names() const {
@@ -358,11 +359,11 @@ void Skeleton3D::_notification(int p_what) {
 			Bone *bonesptr = bones.ptr();
 			int len = bones.size();
 
-			LocalVector<bool> bone_global_pose_dirty_backup;
+			LocalVector<bool> bone_global_pose_dirty_backup = std::move(scratch_bone_global_pose_dirty_backup);
 
 			// Process modifiers.
 
-			LocalVector<BonePoseBackup> bones_backup;
+			LocalVector<BonePoseBackup> bones_backup = std::move(scratch_bones_backup);
 			_find_modifiers();
 			if (!modifiers.is_empty()) {
 				bones_backup.resize(bones.size());
@@ -371,7 +372,10 @@ void Skeleton3D::_notification(int p_what) {
 					bones_backup[i].save(bonesptr[i]);
 				}
 				// Store dirty flags for global bone poses.
-				bone_global_pose_dirty_backup = bone_global_pose_dirty;
+				bone_global_pose_dirty_backup.resize(bone_global_pose_dirty.size());
+				if (!bone_global_pose_dirty.is_empty()) {
+					memcpy(bone_global_pose_dirty_backup.ptr(), bone_global_pose_dirty.ptr(), bone_global_pose_dirty.size() * sizeof(bool));
+				}
 
 				if (update_flags & UPDATE_FLAG_MODIFIER) {
 					_process_modifiers();
@@ -380,6 +384,8 @@ void Skeleton3D::_notification(int p_what) {
 
 			// Abort if pose is not changed.
 			if (!(update_flags & UPDATE_FLAG_POSE)) {
+				scratch_bones_backup = std::move(bones_backup);
+				scratch_bone_global_pose_dirty_backup = std::move(bone_global_pose_dirty_backup);
 				updating = false;
 				update_flags = UPDATE_FLAG_NONE;
 				return;
@@ -395,7 +401,7 @@ void Skeleton3D::_notification(int p_what) {
 				uint32_t bind_count = skin->get_bind_count();
 
 				if (E->bind_count != bind_count) {
-					RS::get_singleton()->skeleton_allocate_data(skeleton, bind_count);
+					rs->skeleton_allocate_data(skeleton, bind_count);
 					E->bind_count = bind_count;
 					E->skin_bone_indices.resize(bind_count);
 					E->skin_bone_indices_ptrs = E->skin_bone_indices.ptrw();
@@ -407,16 +413,10 @@ void Skeleton3D::_notification(int p_what) {
 
 						if (bind_name != StringName()) {
 							// Bind name used, use this.
-							bool found = false;
-							for (int j = 0; j < len; j++) {
-								if (bonesptr[j].name == bind_name) {
-									E->skin_bone_indices_ptrs[i] = j;
-									found = true;
-									break;
-								}
-							}
-
-							if (!found) {
+							int found_idx = find_bone(bind_name);
+							if (found_idx >= 0) {
+								E->skin_bone_indices_ptrs[i] = found_idx;
+							} else {
 								ERR_PRINT("Skin bind #" + itos(i) + " contains named bind '" + String(bind_name) + "' but Skeleton3D has no bone by that name.");
 								E->skin_bone_indices_ptrs[i] = 0;
 							}
@@ -454,9 +454,14 @@ void Skeleton3D::_notification(int p_what) {
 					bones_backup[i].restore(bones[i]);
 				}
 				// Restore dirty flags for global bone poses.
-				bone_global_pose_dirty = bone_global_pose_dirty_backup;
+				bone_global_pose_dirty.resize(bone_global_pose_dirty_backup.size());
+				if (!bone_global_pose_dirty_backup.is_empty()) {
+					memcpy(bone_global_pose_dirty.ptr(), bone_global_pose_dirty_backup.ptr(), bone_global_pose_dirty_backup.size() * sizeof(bool));
+				}
 			}
 
+			scratch_bones_backup = std::move(bones_backup);
+			scratch_bone_global_pose_dirty_backup = std::move(bone_global_pose_dirty_backup);
 			updating = false;
 			update_flags = UPDATE_FLAG_NONE;
 		} break;
@@ -539,8 +544,8 @@ int Skeleton3D::_update_bone_nested_set(int p_bone, int p_offset) const {
 }
 
 void Skeleton3D::_make_bone_global_poses_dirty() const {
-	for (uint32_t i = 0; i < bone_global_pose_dirty.size(); i++) {
-		bone_global_pose_dirty[i] = true;
+	if (!bone_global_pose_dirty.is_empty()) {
+		memset(bone_global_pose_dirty.ptr(), 1, bone_global_pose_dirty.size() * sizeof(bool));
 	}
 }
 
@@ -557,9 +562,8 @@ void Skeleton3D::_make_bone_global_pose_subtree_dirty(int p_bone) const {
 	}
 
 	// Make global poses of subtree dirty.
-	int span_end = span_offset + bone.nested_set_span;
-	for (int i = span_offset; i < span_end; i++) {
-		bone_global_pose_dirty[i] = true;
+	if (bone.nested_set_span > 0) {
+		memset(bone_global_pose_dirty.ptr() + span_offset, 1, size_t(bone.nested_set_span) * sizeof(bool));
 	}
 }
 
@@ -697,10 +701,8 @@ Variant Skeleton3D::get_bone_meta(int p_bone, const StringName &p_key) const {
 	const int bone_size = bones.size();
 	ERR_FAIL_INDEX_V(p_bone, bone_size, Variant());
 
-	if (!bones[p_bone].metadata.has(p_key)) {
-		return Variant();
-	}
-	return bones[p_bone].metadata[p_key];
+	const Variant *val = bones[p_bone].metadata.getptr(p_key);
+	return val ? *val : Variant();
 }
 
 TypedArray<StringName> Skeleton3D::_get_bone_meta_list_bind(int p_bone) const {
@@ -1026,10 +1028,15 @@ void Skeleton3D::_update_deferred(UpdateFlag p_update_flag) {
 }
 
 void Skeleton3D::localize_rests() {
-	Vector<int> bones_to_process = get_parentless_bones();
-	while (bones_to_process.size() > 0) {
-		int current_bone_idx = bones_to_process[0];
-		bones_to_process.erase(current_bone_idx);
+	_update_process_order();
+	LocalVector<int> bones_to_process;
+	bones_to_process.reserve(bones.size());
+	for (int i = 0; i < parentless_bones.size(); i++) {
+		bones_to_process.push_back(parentless_bones[i]);
+	}
+	uint32_t head = 0;
+	while (head < bones_to_process.size()) {
+		int current_bone_idx = bones_to_process[head++];
 
 		if (bones[current_bone_idx].parent >= 0) {
 			set_bone_rest(current_bone_idx, bones[bones[current_bone_idx].parent].rest.affine_inverse() * bones[current_bone_idx].rest);
@@ -1058,14 +1065,17 @@ Ref<Skin> Skeleton3D::create_skin_from_rest_transforms() {
 	uint32_t len = bones.size();
 
 	// Calculate global rests and invert them.
+	_update_process_order();
 	LocalVector<int> bones_to_process;
-	bones_to_process = get_parentless_bones();
-	while (bones_to_process.size() > 0) {
-		int current_bone_idx = bones_to_process[0];
+	bones_to_process.reserve(len);
+	for (int i = 0; i < parentless_bones.size(); i++) {
+		bones_to_process.push_back(parentless_bones[i]);
+	}
+	uint32_t head = 0;
+	while (head < bones_to_process.size()) {
+		int current_bone_idx = bones_to_process[head++];
 		const Bone &b = bonesptr[current_bone_idx];
-		bones_to_process.erase(current_bone_idx);
-		LocalVector<int> child_bones_vector;
-		child_bones_vector = get_bone_children(current_bone_idx);
+		const Vector<int> &child_bones_vector = b.child_bones;
 		int child_bones_size = child_bones_vector.size();
 		if (b.parent < 0) {
 			skin->set_bind_pose(current_bone_idx, b.rest);
@@ -1075,7 +1085,7 @@ Ref<Skin> Skeleton3D::create_skin_from_rest_transforms() {
 			const Bone &cb = bonesptr[child_bone_idx];
 			skin->set_bind_pose(child_bone_idx, skin->get_bind_pose(current_bone_idx) * cb.rest);
 			// Add the bone's children to the list of bones to be processed.
-			bones_to_process.push_back(child_bones_vector[i]);
+			bones_to_process.push_back(child_bone_idx);
 		}
 	}
 
@@ -1136,8 +1146,8 @@ void Skeleton3D::force_update_all_bone_transforms() {
 
 void Skeleton3D::_force_update_all_bone_transforms() const {
 	_update_process_order();
-	for (int i = 0; i < parentless_bones.size(); i++) {
-		_force_update_bone_children_transforms(parentless_bones[i]);
+	if (!parentless_bones.is_empty()) {
+		_force_update_bone_children_transforms(parentless_bones[0]);
 	}
 	if (rest_dirty) {
 		rest_dirty = false;
@@ -1163,22 +1173,26 @@ void Skeleton3D::_force_update_bone_children_transforms(int p_bone_idx) const {
 	_update_process_order();
 
 	Bone *bonesptr = bones.ptr();
+	const int *offset_to_bone = nested_set_offset_to_bone_index.ptr();
+	bool *dirty_ptr = bone_global_pose_dirty.ptr();
+	const bool is_rest_dirty = rest_dirty;
+	const bool rest_only = show_rest_only;
 
 	// Loop through nested set.
 	for (int offset = 0; offset < bone_size; offset++) {
-		if (rest_dirty) {
-			int current_bone_idx = nested_set_offset_to_bone_index[offset];
+		if (is_rest_dirty) {
+			int current_bone_idx = offset_to_bone[offset];
 			Bone &b = bonesptr[current_bone_idx];
 			b.global_rest = b.parent >= 0 ? bonesptr[b.parent].global_rest * b.rest : b.rest; // Rest needs update apert from pose.
 		}
 
-		if (!bone_global_pose_dirty[offset]) {
+		if (!dirty_ptr[offset]) {
 			continue;
 		}
 
-		int current_bone_idx = nested_set_offset_to_bone_index[offset];
+		int current_bone_idx = offset_to_bone[offset];
 		Bone &b = bonesptr[current_bone_idx];
-		bool bone_enabled = b.enabled && !show_rest_only;
+		bool bone_enabled = b.enabled && !rest_only;
 
 		if (bone_enabled) {
 			b.update_pose_cache();
@@ -1220,7 +1234,7 @@ void Skeleton3D::_force_update_bone_children_transforms(int p_bone_idx) const {
 		}
 #endif // _DISABLE_DEPRECATED
 
-		bone_global_pose_dirty[offset] = false;
+		dirty_ptr[offset] = false;
 	}
 }
 

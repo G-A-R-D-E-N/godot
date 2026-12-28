@@ -31,6 +31,7 @@
 #include "string_utils.h"
 
 #include "core/io/file_access.h"
+#include "core/string/string_builder.h"
 
 #include <cstdio>
 
@@ -41,43 +42,20 @@ int sfind(const String &p_text, int p_from) {
 		return -1;
 	}
 
-	int src_len = 2;
-	int len = p_text.length();
-
-	if (len == 0) {
+	const int len = p_text.length();
+	if (len < 2) {
 		return -1;
 	}
 
 	const char32_t *src = p_text.get_data();
+	const int limit = len - 2;
 
-	for (int i = p_from; i <= (len - src_len); i++) {
-		bool found = true;
-
-		for (int j = 0; j < src_len; j++) {
-			int read_pos = i + j;
-
-			ERR_FAIL_COND_V(read_pos >= len, -1);
-
-			switch (j) {
-				case 0:
-					found = src[read_pos] == '%';
-					break;
-				case 1: {
-					char32_t c = src[read_pos];
-					found = src[read_pos] == 's' || (c >= '0' && c <= '5');
-					break;
-				}
-				default:
-					found = false;
+	for (int i = p_from; i <= limit; i++) {
+		if (src[i] == '%') {
+			char32_t c = src[i + 1];
+			if (c == 's' || (c >= '0' && c <= '5')) {
+				return i;
 			}
-
-			if (!found) {
-				break;
-			}
-		}
-
-		if (found) {
-			return i;
 		}
 	}
 
@@ -91,52 +69,91 @@ String sformat(const String &p_text, const String &p1, const String &p2,
 		return p_text;
 	}
 
-	String args[6] = { p1, p2, p3, p4, p5, p6 };
+	int result = sfind(p_text, 0);
+	if (result < 0) {
+		return p_text;
+	}
 
-	String new_string;
+	const String *args[6] = { &p1, &p2, &p3, &p4, &p5, &p6 };
+
+	StringBuilder new_string;
 
 	int findex = 0;
 	int search_from = 0;
-	int result = 0;
 
-	while ((result = sfind(p_text, search_from)) >= 0) {
+	do {
 		char32_t c = p_text[result + 1];
 
 		int req_index = (c == 's' ? findex++ : c - '0');
 
-		new_string += p_text.substr(search_from, result - search_from);
-		new_string += args[req_index];
+		if (result > search_from) {
+			new_string.append(p_text.substr(search_from, result - search_from));
+		}
+		new_string.append(*args[req_index]);
 		search_from = result + 2;
+	} while ((result = sfind(p_text, search_from)) >= 0);
+
+	if (search_from < p_text.length()) {
+		new_string.append(p_text.substr(search_from));
 	}
 
-	new_string += p_text.substr(search_from);
-
-	return new_string;
+	return new_string.as_string();
 }
 
 #ifdef TOOLS_ENABLED
 bool is_csharp_keyword(const String &p_name) {
 	// Reserved keywords
 
-	return p_name == "abstract" || p_name == "as" || p_name == "base" || p_name == "bool" ||
-			p_name == "break" || p_name == "byte" || p_name == "case" || p_name == "catch" ||
-			p_name == "char" || p_name == "checked" || p_name == "class" || p_name == "const" ||
-			p_name == "continue" || p_name == "decimal" || p_name == "default" || p_name == "delegate" ||
-			p_name == "do" || p_name == "double" || p_name == "else" || p_name == "enum" ||
-			p_name == "event" || p_name == "explicit" || p_name == "extern" || p_name == "false" ||
-			p_name == "finally" || p_name == "fixed" || p_name == "float" || p_name == "for" ||
-			p_name == "foreach" || p_name == "goto" || p_name == "if" || p_name == "implicit" ||
-			p_name == "in" || p_name == "int" || p_name == "interface" || p_name == "internal" ||
-			p_name == "is" || p_name == "lock" || p_name == "long" || p_name == "namespace" ||
-			p_name == "new" || p_name == "null" || p_name == "object" || p_name == "operator" ||
-			p_name == "out" || p_name == "override" || p_name == "params" || p_name == "private" ||
-			p_name == "protected" || p_name == "public" || p_name == "readonly" || p_name == "ref" ||
-			p_name == "return" || p_name == "sbyte" || p_name == "sealed" || p_name == "short" ||
-			p_name == "sizeof" || p_name == "stackalloc" || p_name == "static" || p_name == "string" ||
-			p_name == "struct" || p_name == "switch" || p_name == "this" || p_name == "throw" ||
-			p_name == "true" || p_name == "try" || p_name == "typeof" || p_name == "uint" || p_name == "ulong" ||
-			p_name == "unchecked" || p_name == "unsafe" || p_name == "ushort" || p_name == "using" ||
-			p_name == "virtual" || p_name == "volatile" || p_name == "void" || p_name == "while";
+	const int len = p_name.length();
+	if (len < 2 || len > 10) {
+		return false;
+	}
+
+	switch (p_name[0]) {
+		case 'a':
+			return p_name == "abstract" || p_name == "as";
+		case 'b':
+			return p_name == "base" || p_name == "bool" || p_name == "break" || p_name == "byte";
+		case 'c':
+			return p_name == "case" || p_name == "catch" || p_name == "char" || p_name == "checked" ||
+					p_name == "class" || p_name == "const" || p_name == "continue";
+		case 'd':
+			return p_name == "decimal" || p_name == "default" || p_name == "delegate" || p_name == "do" || p_name == "double";
+		case 'e':
+			return p_name == "else" || p_name == "enum" || p_name == "event" || p_name == "explicit" || p_name == "extern";
+		case 'f':
+			return p_name == "false" || p_name == "finally" || p_name == "fixed" || p_name == "float" ||
+					p_name == "for" || p_name == "foreach";
+		case 'g':
+			return p_name == "goto";
+		case 'i':
+			return p_name == "if" || p_name == "implicit" || p_name == "in" || p_name == "int" ||
+					p_name == "interface" || p_name == "internal" || p_name == "is";
+		case 'l':
+			return p_name == "lock" || p_name == "long";
+		case 'n':
+			return p_name == "namespace" || p_name == "new" || p_name == "null";
+		case 'o':
+			return p_name == "object" || p_name == "operator" || p_name == "out" || p_name == "override";
+		case 'p':
+			return p_name == "params" || p_name == "private" || p_name == "protected" || p_name == "public";
+		case 'r':
+			return p_name == "readonly" || p_name == "ref" || p_name == "return";
+		case 's':
+			return p_name == "sbyte" || p_name == "sealed" || p_name == "short" || p_name == "sizeof" ||
+					p_name == "stackalloc" || p_name == "static" || p_name == "string" || p_name == "struct" || p_name == "switch";
+		case 't':
+			return p_name == "this" || p_name == "throw" || p_name == "true" || p_name == "try" || p_name == "typeof";
+		case 'u':
+			return p_name == "uint" || p_name == "ulong" || p_name == "unchecked" || p_name == "unsafe" ||
+					p_name == "ushort" || p_name == "using";
+		case 'v':
+			return p_name == "virtual" || p_name == "volatile" || p_name == "void";
+		case 'w':
+			return p_name == "while";
+		default:
+			return false;
+	}
 }
 
 String escape_csharp_keyword(const String &p_name) {
@@ -151,7 +168,7 @@ Error read_all_file_utf8(const String &p_path, String &r_content) {
 	ERR_FAIL_COND_V_MSG(err != OK, err, "Cannot open file '" + p_path + "'.");
 
 	uint64_t len = f->get_length();
-	sourcef.resize(len + 1);
+	ERR_FAIL_COND_V(sourcef.resize_uninitialized(len + 1) != OK, ERR_OUT_OF_MEMORY);
 	uint8_t *w = sourcef.ptrw();
 	uint64_t r = f->get_buffer(w, len);
 	ERR_FAIL_COND_V(r != len, ERR_CANT_OPEN);

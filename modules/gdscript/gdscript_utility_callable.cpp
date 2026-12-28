@@ -43,19 +43,19 @@ uint32_t GDScriptUtilityCallable::hash() const {
 }
 
 String GDScriptUtilityCallable::get_as_text() const {
-	String scope;
+	const char *prefix = "";
 	switch (type) {
 		case TYPE_INVALID:
-			scope = "<invalid scope>";
+			prefix = "<invalid scope>::";
 			break;
 		case TYPE_GLOBAL:
-			scope = "@GlobalScope";
+			prefix = "@GlobalScope::";
 			break;
 		case TYPE_GDSCRIPT:
-			scope = "@GDScript";
+			prefix = "@GDScript::";
 			break;
 	}
-	return vformat("%s::%s", scope, function_name);
+	return String(prefix) + String(function_name);
 }
 
 CallableCustom::CompareEqualFunc GDScriptUtilityCallable::get_compare_equal_func() const {

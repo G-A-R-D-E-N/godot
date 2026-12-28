@@ -56,6 +56,7 @@ Error PCKPacker::pck_start(const String &p_pck_path, int p_alignment, const Stri
 
 	String _key = p_key.to_lower();
 	key.resize(32);
+	uint8_t *key_ptr = key.ptrw();
 	for (int i = 0; i < 32; i++) {
 		int v = 0;
 		if (i * 2 < _key.length()) {
@@ -77,7 +78,7 @@ Error PCKPacker::pck_start(const String &p_pck_path, int p_alignment, const Stri
 			}
 			v |= ct;
 		}
-		key.write[i] = v;
+		key_ptr[i] = v;
 	}
 	enc_dir = p_encrypt_directory;
 
@@ -173,8 +174,9 @@ Error PCKPacker::_add_file(const String &p_target_path, const String &p_source_p
 		unsigned char hash[16];
 		CryptoCore::md5(p_data.ptr(), p_data.size(), hash);
 		pf.md5.resize(16);
+		uint8_t *md5_ptr = pf.md5.ptrw();
 		for (int i = 0; i < 16; i++) {
-			pf.md5.write[i] = hash[i];
+			md5_ptr[i] = hash[i];
 		}
 	}
 	pf.encrypted = p_encrypt;

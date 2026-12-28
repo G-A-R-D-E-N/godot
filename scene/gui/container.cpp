@@ -52,11 +52,12 @@ void Container::add_child_notify(Node *p_child) {
 		return;
 	}
 
-	control->connect(SceneStringName(size_flags_changed), callable_mp(this, &Container::_child_minsize_changed));
-	control->connect(SceneStringName(minimum_size_changed), callable_mp(this, &Container::_child_minsize_changed));
-	control->connect(SceneStringName(maximum_size_changed), callable_mp(this, &Container::_child_minsize_changed));
-	control->connect("_desired_size_changed", callable_mp(this, &Container::_child_desired_size_changed));
-	control->connect(SceneStringName(visibility_changed), callable_mp(this, &Container::_child_minsize_changed));
+	const Callable minsize_cb = callable_mp(this, &Container::_child_minsize_changed);
+	control->connect(SceneStringName(size_flags_changed), minsize_cb);
+	control->connect(SceneStringName(minimum_size_changed), minsize_cb);
+	control->connect(SceneStringName(maximum_size_changed), minsize_cb);
+	control->connect(SNAME("_desired_size_changed"), callable_mp(this, &Container::_child_desired_size_changed));
+	control->connect(SceneStringName(visibility_changed), minsize_cb);
 
 	update_minimum_size();
 	queue_sort();
@@ -81,11 +82,12 @@ void Container::remove_child_notify(Node *p_child) {
 		return;
 	}
 
-	control->disconnect(SceneStringName(size_flags_changed), callable_mp(this, &Container::_child_minsize_changed));
-	control->disconnect(SceneStringName(minimum_size_changed), callable_mp(this, &Container::_child_minsize_changed));
-	control->disconnect(SceneStringName(maximum_size_changed), callable_mp(this, &Container::_child_minsize_changed));
-	control->disconnect("_desired_size_changed", callable_mp(this, &Container::_child_desired_size_changed));
-	control->disconnect(SceneStringName(visibility_changed), callable_mp(this, &Container::_child_minsize_changed));
+	const Callable minsize_cb = callable_mp(this, &Container::_child_minsize_changed);
+	control->disconnect(SceneStringName(size_flags_changed), minsize_cb);
+	control->disconnect(SceneStringName(minimum_size_changed), minsize_cb);
+	control->disconnect(SceneStringName(maximum_size_changed), minsize_cb);
+	control->disconnect(SNAME("_desired_size_changed"), callable_mp(this, &Container::_child_desired_size_changed));
+	control->disconnect(SceneStringName(visibility_changed), minsize_cb);
 
 	update_minimum_size();
 	queue_sort();
@@ -134,7 +136,6 @@ void Container::fit_child_in_rect(RequiredParam<Control> p_child, const Rect2 &p
 	EXTRACT_PARAM_OR_FAIL(child, p_child);
 	ERR_FAIL_COND(child->get_parent() != this);
 
-	bool rtl = is_layout_rtl();
 	Size2 minsize = child->get_combined_minimum_size();
 	Size2 desired_size = child->get_bound_desired_size();
 	Size2 maxsize = child->get_combined_maximum_size();
@@ -143,6 +144,7 @@ void Container::fit_child_in_rect(RequiredParam<Control> p_child, const Rect2 &p
 	BitField<SizeFlags> v_size_flags = child->get_v_size_flags();
 
 	if (!h_size_flags.has_flag(SIZE_FILL)) {
+		bool rtl = is_layout_rtl();
 		float final_width = minsize.width;
 		final_width = MAX(MIN(desired_size.width, r.size.width), final_width);
 		if (maxsize.width >= 0) {
@@ -211,13 +213,7 @@ Vector<int> Container::get_allowed_size_flags_horizontal() const {
 		return flags;
 	}
 
-	flags.append(SIZE_FILL);
-	flags.append(SIZE_EXPAND);
-	flags.append(SIZE_SHRINK_BEGIN);
-	flags.append(SIZE_SHRINK_CENTER);
-	flags.append(SIZE_SHRINK_END);
-	flags.append(SIZE_MAXIMIZE);
-	return flags;
+	return { SIZE_FILL, SIZE_EXPAND, SIZE_SHRINK_BEGIN, SIZE_SHRINK_CENTER, SIZE_SHRINK_END, SIZE_MAXIMIZE };
 }
 
 Vector<int> Container::get_allowed_size_flags_vertical() const {
@@ -226,13 +222,7 @@ Vector<int> Container::get_allowed_size_flags_vertical() const {
 		return flags;
 	}
 
-	flags.append(SIZE_FILL);
-	flags.append(SIZE_EXPAND);
-	flags.append(SIZE_SHRINK_BEGIN);
-	flags.append(SIZE_SHRINK_CENTER);
-	flags.append(SIZE_SHRINK_END);
-	flags.append(SIZE_MAXIMIZE);
-	return flags;
+	return { SIZE_FILL, SIZE_EXPAND, SIZE_SHRINK_BEGIN, SIZE_SHRINK_CENTER, SIZE_SHRINK_END, SIZE_MAXIMIZE };
 }
 
 void Container::_notification(int p_what) {
@@ -276,7 +266,7 @@ bool Container::is_accessibility_region() const {
 PackedStringArray Container::get_configuration_warnings() const {
 	PackedStringArray warnings = Control::get_configuration_warnings();
 
-	if (get_class() == "Container" && get_script().is_null()) {
+	if (get_class_name() == SNAME("Container") && get_script().is_null()) {
 		warnings.push_back(RTR("Container by itself serves no purpose unless a script configures its children placement behavior.\nIf you don't intend to add a script, use a plain Control node instead."));
 	}
 

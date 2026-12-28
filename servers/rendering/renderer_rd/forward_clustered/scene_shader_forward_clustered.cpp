@@ -1196,16 +1196,11 @@ void fragment() {
 	}
 
 	{
-		default_vec4_xform_buffer = RD::get_singleton()->storage_buffer_create(256);
-		default_material_feedback_buffer = RD::get_singleton()->storage_buffer_create(256);
-		Vector<RD::Uniform> uniforms;
-		RD::Uniform u;
-		u.uniform_type = RD::UNIFORM_TYPE_STORAGE_BUFFER;
-		u.append_id(default_vec4_xform_buffer);
-		u.binding = 0;
-		uniforms.push_back(u);
-
-		default_vec4_xform_uniform_set = RD::get_singleton()->uniform_set_create(uniforms, default_shader_rd, SceneShaderForwardClustered::TRANSFORMS_UNIFORM_SET);
+		RD *rd = RD::get_singleton();
+		default_vec4_xform_buffer = rd->storage_buffer_create(256);
+		default_material_feedback_buffer = rd->storage_buffer_create(256);
+		const RD::Uniform u(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, default_vec4_xform_buffer);
+		default_vec4_xform_uniform_set = rd->uniform_set_create(VectorView(&u, 1), default_shader_rd, SceneShaderForwardClustered::TRANSFORMS_UNIFORM_SET);
 	}
 	{
 		RD::SamplerState sampler;

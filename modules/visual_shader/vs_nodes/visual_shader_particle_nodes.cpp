@@ -418,6 +418,7 @@ String VisualShaderNodeParticleMeshEmitter::generate_code(Shader::Mode p_mode, V
 
 Vector<ShaderGraph::DefaultTextureParam> VisualShaderNodeParticleMeshEmitter::get_default_texture_parameters(VisualShader::Type p_type, int p_id) const {
 	Vector<ShaderGraph::DefaultTextureParam> ret;
+	ret.reserve(5);
 
 	if (is_output_port_connected(0)) {
 		ShaderGraph::DefaultTextureParam dtp;
@@ -540,6 +541,7 @@ void VisualShaderNodeParticleMeshEmitter::_update_textures() {
 			// position
 			if (surface_arrays_size > Mesh::ARRAY_VERTEX) {
 				Array vertex_array = surface_arrays[Mesh::ARRAY_VERTEX];
+				vertices.reserve(vertices.size() + vertex_array.size());
 				for (int j = 0; j < vertex_array.size(); j++) {
 					vertices.push_back((Vector3)vertex_array[j]);
 				}
@@ -548,6 +550,7 @@ void VisualShaderNodeParticleMeshEmitter::_update_textures() {
 			// normal
 			if (surface_arrays_size > Mesh::ARRAY_NORMAL) {
 				Array normal_array = surface_arrays[Mesh::ARRAY_NORMAL];
+				normals.reserve(normals.size() + normal_array.size());
 				for (int j = 0; j < normal_array.size(); j++) {
 					normals.push_back((Vector3)normal_array[j]);
 				}
@@ -556,6 +559,7 @@ void VisualShaderNodeParticleMeshEmitter::_update_textures() {
 			// color
 			if (surface_arrays_size > Mesh::ARRAY_COLOR) {
 				Array color_array = surface_arrays[Mesh::ARRAY_COLOR];
+				colors.reserve(colors.size() + color_array.size());
 				for (int j = 0; j < color_array.size(); j++) {
 					colors.push_back((Color)color_array[j]);
 				}
@@ -564,6 +568,7 @@ void VisualShaderNodeParticleMeshEmitter::_update_textures() {
 			// uv
 			if (surface_arrays_size > Mesh::ARRAY_TEX_UV) {
 				Array uv_array = surface_arrays[Mesh::ARRAY_TEX_UV];
+				uvs.reserve(uvs.size() + uv_array.size());
 				for (int j = 0; j < uv_array.size(); j++) {
 					uvs.push_back((Vector2)uv_array[j]);
 				}
@@ -572,6 +577,7 @@ void VisualShaderNodeParticleMeshEmitter::_update_textures() {
 			// uv2
 			if (surface_arrays_size > Mesh::ARRAY_TEX_UV2) {
 				Array uv2_array = surface_arrays[Mesh::ARRAY_TEX_UV2];
+				uvs2.reserve(uvs2.size() + uv2_array.size());
 				for (int j = 0; j < uv2_array.size(); j++) {
 					uvs2.push_back((Vector2)uv2_array[j]);
 				}
@@ -585,6 +591,7 @@ void VisualShaderNodeParticleMeshEmitter::_update_textures() {
 			// position
 			if (surface_arrays_size > Mesh::ARRAY_VERTEX) {
 				Array vertex_array = surface_arrays[Mesh::ARRAY_VERTEX];
+				vertices.reserve(vertex_array.size());
 				for (int i = 0; i < vertex_array.size(); i++) {
 					vertices.push_back((Vector3)vertex_array[i]);
 				}
@@ -593,6 +600,7 @@ void VisualShaderNodeParticleMeshEmitter::_update_textures() {
 			// normal
 			if (surface_arrays_size > Mesh::ARRAY_NORMAL) {
 				Array normal_array = surface_arrays[Mesh::ARRAY_NORMAL];
+				normals.reserve(normal_array.size());
 				for (int i = 0; i < normal_array.size(); i++) {
 					normals.push_back((Vector3)normal_array[i]);
 				}
@@ -601,6 +609,7 @@ void VisualShaderNodeParticleMeshEmitter::_update_textures() {
 			// color
 			if (surface_arrays_size > Mesh::ARRAY_COLOR) {
 				Array color_array = surface_arrays[Mesh::ARRAY_COLOR];
+				colors.reserve(color_array.size());
 				for (int i = 0; i < color_array.size(); i++) {
 					colors.push_back((Color)color_array[i]);
 				}
@@ -609,6 +618,7 @@ void VisualShaderNodeParticleMeshEmitter::_update_textures() {
 			// uv
 			if (surface_arrays_size > Mesh::ARRAY_TEX_UV) {
 				Array uv_array = surface_arrays[Mesh::ARRAY_TEX_UV];
+				uvs.reserve(uv_array.size());
 				for (int j = 0; j < uv_array.size(); j++) {
 					uvs.push_back((Vector2)uv_array[j]);
 				}
@@ -617,6 +627,7 @@ void VisualShaderNodeParticleMeshEmitter::_update_textures() {
 			// uv2
 			if (surface_arrays_size > Mesh::ARRAY_TEX_UV2) {
 				Array uv2_array = surface_arrays[Mesh::ARRAY_TEX_UV2];
+				uvs2.reserve(uv2_array.size());
 				for (int j = 0; j < uv2_array.size(); j++) {
 					uvs2.push_back((Vector2)uv2_array[j]);
 				}
@@ -1618,31 +1629,28 @@ String VisualShaderNodeParticleEmit::generate_code(Shader::Mode p_mode, VisualSh
 		custom_alpha = p_input_vars[6];
 	}
 
-	List<String> flags_arr;
-
-	if (has_flag(EmitFlags::EMIT_FLAG_POSITION)) {
-		flags_arr.push_back("FLAG_EMIT_POSITION");
-	}
-	if (has_flag(EmitFlags::EMIT_FLAG_ROT_SCALE)) {
-		flags_arr.push_back("FLAG_EMIT_ROT_SCALE");
-	}
-	if (has_flag(EmitFlags::EMIT_FLAG_VELOCITY)) {
-		flags_arr.push_back("FLAG_EMIT_VELOCITY");
-	}
-	if (has_flag(EmitFlags::EMIT_FLAG_COLOR)) {
-		flags_arr.push_back("FLAG_EMIT_COLOR");
-	}
-	if (has_flag(EmitFlags::EMIT_FLAG_CUSTOM)) {
-		flags_arr.push_back("FLAG_EMIT_CUSTOM");
-	}
-
 	String flags_str;
-
-	for (List<String>::ConstIterator itr = flags_arr.begin(); itr != flags_arr.end(); ++itr) {
-		if (itr != flags_arr.begin()) {
+	auto append_flag = [&flags_str](const char *p_flag) {
+		if (!flags_str.is_empty()) {
 			flags_str += "|";
 		}
-		flags_str += *itr;
+		flags_str += p_flag;
+	};
+
+	if (has_flag(EmitFlags::EMIT_FLAG_POSITION)) {
+		append_flag("FLAG_EMIT_POSITION");
+	}
+	if (has_flag(EmitFlags::EMIT_FLAG_ROT_SCALE)) {
+		append_flag("FLAG_EMIT_ROT_SCALE");
+	}
+	if (has_flag(EmitFlags::EMIT_FLAG_VELOCITY)) {
+		append_flag("FLAG_EMIT_VELOCITY");
+	}
+	if (has_flag(EmitFlags::EMIT_FLAG_COLOR)) {
+		append_flag("FLAG_EMIT_COLOR");
+	}
+	if (has_flag(EmitFlags::EMIT_FLAG_CUSTOM)) {
+		append_flag("FLAG_EMIT_CUSTOM");
 	}
 
 	if (flags_str.is_empty()) {

@@ -104,18 +104,21 @@ void ReflectionProbe::set_size(const Vector3 &p_size) {
 	size = p_size;
 
 	for (int i = 0; i < 3; i++) {
-		float half_size = size[i] / 2;
-		if (half_size < 0.01) {
-			half_size = 0.01;
+		float half_size = size[i] * 0.5f;
+		if (half_size < 0.01f) {
+			half_size = 0.01f;
 		}
 
-		if (half_size - 0.01 < Math::abs(origin_offset[i])) {
-			origin_offset[i] = SIGN(origin_offset[i]) * (half_size - 0.01);
+		const double limit = half_size - 0.01;
+		if (limit < Math::abs(origin_offset[i])) {
+			origin_offset[i] = SIGN(origin_offset[i]) * limit;
 		}
 	}
 
-	RS::get_singleton()->reflection_probe_set_size(get_base(), size);
-	RS::get_singleton()->reflection_probe_set_origin_offset(get_base(), origin_offset);
+	RS *rs = RS::get_singleton();
+	const RID base_rid = get_base();
+	rs->reflection_probe_set_size(base_rid, size);
+	rs->reflection_probe_set_origin_offset(base_rid, origin_offset);
 
 	update_gizmos();
 }
@@ -128,13 +131,16 @@ void ReflectionProbe::set_origin_offset(const Vector3 &p_offset) {
 	origin_offset = p_offset;
 
 	for (int i = 0; i < 3; i++) {
-		float half_size = size[i] / 2;
-		if (half_size - 0.01 < Math::abs(origin_offset[i])) {
-			origin_offset[i] = SIGN(origin_offset[i]) * (half_size - 0.01);
+		const float half_size = size[i] * 0.5f;
+		const double limit = half_size - 0.01;
+		if (limit < Math::abs(origin_offset[i])) {
+			origin_offset[i] = SIGN(origin_offset[i]) * limit;
 		}
 	}
-	RS::get_singleton()->reflection_probe_set_size(get_base(), size);
-	RS::get_singleton()->reflection_probe_set_origin_offset(get_base(), origin_offset);
+	RS *rs = RS::get_singleton();
+	const RID base_rid = get_base();
+	rs->reflection_probe_set_size(base_rid, size);
+	rs->reflection_probe_set_origin_offset(base_rid, origin_offset);
 
 	update_gizmos();
 }
@@ -205,13 +211,11 @@ AABB ReflectionProbe::get_aabb() const {
 }
 
 void ReflectionProbe::_validate_property(PropertyInfo &p_property) const {
-	if (!Engine::get_singleton()->is_editor_hint()) {
+	if (ambient_mode == AMBIENT_COLOR || !Engine::get_singleton()->is_editor_hint()) {
 		return;
 	}
 	if (p_property.name == "ambient_color" || p_property.name == "ambient_color_energy") {
-		if (ambient_mode != AMBIENT_COLOR) {
-			p_property.usage = PROPERTY_USAGE_NO_EDITOR;
-		}
+		p_property.usage = PROPERTY_USAGE_NO_EDITOR;
 	}
 }
 
@@ -289,7 +293,7 @@ void ReflectionProbe::_bind_methods() {
 
 #ifndef DISABLE_DEPRECATED
 bool ReflectionProbe::_set(const StringName &p_name, const Variant &p_value) {
-	if (p_name == "extents") { // Compatibility with Godot 3.x.
+	if (p_name == SNAME("extents")) {
 		set_size((Vector3)p_value * 2);
 		return true;
 	}
@@ -297,7 +301,7 @@ bool ReflectionProbe::_set(const StringName &p_name, const Variant &p_value) {
 }
 
 bool ReflectionProbe::_get(const StringName &p_name, Variant &r_property) const {
-	if (p_name == "extents") { // Compatibility with Godot 3.x.
+	if (p_name == SNAME("extents")) {
 		r_property = size / 2;
 		return true;
 	}
@@ -312,6 +316,7 @@ ReflectionProbe::ReflectionProbe() {
 }
 
 ReflectionProbe::~ReflectionProbe() {
-	ERR_FAIL_NULL(RenderingServer::get_singleton());
-	RS::get_singleton()->free_rid(get_base());
+	RS *rs = RS::get_singleton();
+	ERR_FAIL_NULL(rs);
+	rs->free_rid(get_base());
 }

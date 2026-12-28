@@ -112,8 +112,13 @@ GLTFAccessor::GLTFComponentType GLTFObjectModelProperty::get_component_type(cons
 		} break;
 		case GLTFObjectModelProperty::GLTF_OBJECT_MODEL_TYPE_INT: {
 			PackedInt64Array int_values;
-			for (int i = 0; i < p_values.size(); i++) {
-				int_values.append(p_values[i]);
+			const int count = p_values.size();
+			if (count > 0) {
+				ERR_FAIL_COND_V(int_values.resize_uninitialized(count) != OK, GLTFAccessor::COMPONENT_TYPE_UNSIGNED_BYTE);
+				int64_t *int_values_ptr = int_values.ptrw();
+				for (int i = 0; i < count; i++) {
+					int_values_ptr[i] = p_values[i];
+				}
 			}
 			return GLTFAccessor::get_minimal_integer_component_type_from_ints(int_values);
 		} break;
@@ -141,7 +146,7 @@ void GLTFObjectModelProperty::set_godot_to_gltf_expression(const Ref<Expression>
 }
 
 TypedArray<NodePath> GLTFObjectModelProperty::get_node_paths() const {
-	return TypedArray<NodePath>(node_paths);
+	return node_paths;
 }
 
 bool GLTFObjectModelProperty::has_node_paths() const {
@@ -149,7 +154,7 @@ bool GLTFObjectModelProperty::has_node_paths() const {
 }
 
 void GLTFObjectModelProperty::set_node_paths(const TypedArray<NodePath> &p_node_paths) {
-	node_paths = TypedArray<NodePath>(p_node_paths);
+	node_paths = p_node_paths;
 }
 
 GLTFObjectModelProperty::GLTFObjectModelType GLTFObjectModelProperty::get_object_model_type() const {

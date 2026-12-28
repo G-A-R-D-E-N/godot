@@ -80,14 +80,12 @@ JPH::ShapeRefC JoltConcavePolygonShape3D::_build() const {
 
 AABB JoltConcavePolygonShape3D::_calculate_aabb() const {
 	AABB result;
-
-	for (int i = 0; i < faces.size(); ++i) {
-		const Vector3 &vertex = faces[i];
-
-		if (i == 0) {
-			result.position = vertex;
-		} else {
-			result.expand_to(vertex);
+	const int count = faces.size();
+	if (count > 0) {
+		const Vector3 *ptr = faces.ptr();
+		result.position = ptr[0];
+		for (int i = 1; i < count; ++i) {
+			result.expand_to(ptr[i]);
 		}
 	}
 

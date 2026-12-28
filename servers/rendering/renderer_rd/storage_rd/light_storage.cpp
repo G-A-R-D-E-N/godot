@@ -2306,7 +2306,7 @@ bool LightStorage::reflection_probe_instance_postprocess_step(RID p_instance) {
 	} else {
 		const int mip_count = (int)data.layers[0].mipmaps.size();
 		const ReflectionProbe *rush_probe = reflection_probe_owner.get_or_null(rpi->probe);
-		const bool rush = rush_probe && rush_probe->priority != 0 && rpi->atlas_index < 0 && GLOBAL_GET("rendering/reflections/reflection_atlas/priority_fast_filter");
+		const bool rush = rush_probe && rush_probe->priority != 0 && rpi->atlas_index < 0 && GLOBAL_GET_CACHED(bool, "rendering/reflections/reflection_atlas/priority_fast_filter");
 		do {
 			if (rpi->processing_layer < mip_count) {
 				data.create_reflection_importance_sample(false, rpi->processing_layer, RendererSceneRenderRD::get_singleton()->get_sky()->sky_ggx_samples_quality);

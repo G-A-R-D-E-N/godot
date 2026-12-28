@@ -122,8 +122,9 @@ ScriptIterator::ScriptIterator(const String &p_string, int p_start, int p_length
 				ERR_FAIL_MSG(u_errorName(err));
 			}
 
-			if (u_getIntPropertyValue(ch, UCHAR_BIDI_PAIRED_BRACKET_TYPE) != U_BPT_NONE) {
-				if (u_getIntPropertyValue(ch, UCHAR_BIDI_PAIRED_BRACKET_TYPE) == U_BPT_OPEN) {
+			const int32_t bpt = u_getIntPropertyValue(ch, UCHAR_BIDI_PAIRED_BRACKET_TYPE);
+			if (bpt != U_BPT_NONE) {
+				if (bpt == U_BPT_OPEN) {
 					// If it's an open character, push it onto the stack.
 					paren_sp++;
 					if (unlikely(paren_sp >= paren_size)) {
@@ -161,7 +162,7 @@ ScriptIterator::ScriptIterator(const String &p_string, int p_start, int p_length
 						paren_stack[++start_sp].script_code = script_code;
 					}
 				}
-				if ((u_getIntPropertyValue(ch, UCHAR_BIDI_PAIRED_BRACKET_TYPE) == U_BPT_CLOSE) && paren_sp >= 0) {
+				if ((bpt == U_BPT_CLOSE) && paren_sp >= 0) {
 					// If this character is a close paired character pop the matching open character from the stack.
 					paren_sp -= 1;
 					if (start_sp >= 0) {
@@ -176,10 +177,11 @@ ScriptIterator::ScriptIterator(const String &p_string, int p_start, int p_length
 			emoji_stack[emoji_sp].end = script_end;
 		}
 
+		const hb_script_t hb_script = hb_icu_script_to_script(script_code);
 		for (int sub = 0; sub <= emoji_sp; sub++) {
 			if (emoji_stack[sub].start > script_start) {
 				ScriptRange rng;
-				rng.script = hb_icu_script_to_script(script_code);
+				rng.script = hb_script;
 				rng.start = script_start;
 				rng.end = emoji_stack[sub].start;
 				script_ranges.push_back(rng);
@@ -194,7 +196,7 @@ ScriptIterator::ScriptIterator(const String &p_string, int p_start, int p_length
 		}
 		if (script_start != script_end) {
 			ScriptRange rng;
-			rng.script = hb_icu_script_to_script(script_code);
+			rng.script = hb_script;
 			rng.start = script_start;
 			rng.end = script_end;
 			script_ranges.push_back(rng);

@@ -50,12 +50,13 @@ void AudioStreamSynchronized::set_sync_stream(int p_stream_index, Ref<AudioStrea
 	ERR_FAIL_COND(p_stream == this);
 	ERR_FAIL_INDEX(p_stream_index, MAX_STREAMS);
 
-	AudioServer::get_singleton()->lock();
+	AudioServer *audio_server = AudioServer::get_singleton();
+	audio_server->lock();
 	audio_streams[p_stream_index] = p_stream;
 	for (AudioStreamPlaybackSynchronized *E : playbacks) {
 		E->_update_playback_instances();
 	}
-	AudioServer::get_singleton()->unlock();
+	audio_server->unlock();
 }
 
 Ref<AudioStream> AudioStreamSynchronized::get_sync_stream(int p_stream_index) const {
@@ -76,8 +77,9 @@ float AudioStreamSynchronized::get_sync_stream_volume(int p_stream_index) const 
 
 double AudioStreamSynchronized::get_bpm() const {
 	for (int i = 0; i < stream_count; i++) {
-		if (audio_streams[i].is_valid()) {
-			double bpm = audio_streams[i]->get_bpm();
+		const AudioStream *s = audio_streams[i].ptr();
+		if (s) {
+			double bpm = s->get_bpm();
 			if (bpm != 0.0) {
 				return bpm;
 			}
@@ -89,8 +91,9 @@ double AudioStreamSynchronized::get_bpm() const {
 int AudioStreamSynchronized::get_beat_count() const {
 	int max_beats = 0;
 	for (int i = 0; i < stream_count; i++) {
-		if (audio_streams[i].is_valid()) {
-			max_beats = MAX(max_beats, audio_streams[i]->get_beat_count());
+		const AudioStream *s = audio_streams[i].ptr();
+		if (s) {
+			max_beats = MAX(max_beats, s->get_beat_count());
 		}
 	}
 	return max_beats;
@@ -98,8 +101,9 @@ int AudioStreamSynchronized::get_beat_count() const {
 
 int AudioStreamSynchronized::get_bar_beats() const {
 	for (int i = 0; i < stream_count; i++) {
-		if (audio_streams[i].is_valid()) {
-			int bar_beats = audio_streams[i]->get_bar_beats();
+		const AudioStream *s = audio_streams[i].ptr();
+		if (s) {
+			int bar_beats = s->get_bar_beats();
 			if (bar_beats != 0) {
 				return bar_beats;
 			}
@@ -110,10 +114,9 @@ int AudioStreamSynchronized::get_bar_beats() const {
 
 bool AudioStreamSynchronized::has_loop() const {
 	for (int i = 0; i < stream_count; i++) {
-		if (audio_streams[i].is_valid()) {
-			if (audio_streams[i]->has_loop()) {
-				return true;
-			}
+		const AudioStream *s = audio_streams[i].ptr();
+		if (s && s->has_loop()) {
+			return true;
 		}
 	}
 	return false;
@@ -122,8 +125,9 @@ bool AudioStreamSynchronized::has_loop() const {
 double AudioStreamSynchronized::get_length() const {
 	double max_length = 0.0;
 	for (int i = 0; i < stream_count; i++) {
-		if (audio_streams[i].is_valid()) {
-			max_length = MAX(max_length, audio_streams[i]->get_length());
+		const AudioStream *s = audio_streams[i].ptr();
+		if (s) {
+			max_length = MAX(max_length, s->get_length());
 		}
 	}
 	return max_length;
@@ -131,9 +135,10 @@ double AudioStreamSynchronized::get_length() const {
 
 void AudioStreamSynchronized::set_stream_count(int p_count) {
 	ERR_FAIL_COND(p_count < 0 || p_count > MAX_STREAMS);
-	AudioServer::get_singleton()->lock();
+	AudioServer *audio_server = AudioServer::get_singleton();
+	audio_server->lock();
 	stream_count = p_count;
-	AudioServer::get_singleton()->unlock();
+	audio_server->unlock();
 	notify_property_list_changed();
 }
 
@@ -184,7 +189,8 @@ AudioStreamPlaybackSynchronized::~AudioStreamPlaybackSynchronized() {
 
 void AudioStreamPlaybackSynchronized::stop() {
 	active = false;
-	for (int i = 0; i < stream->stream_count; i++) {
+	const int sc = stream->stream_count;
+	for (int i = 0; i < sc; i++) {
 		if (playback[i].is_valid()) {
 			playback[i]->stop();
 		}
@@ -196,7 +202,8 @@ void AudioStreamPlaybackSynchronized::start(double p_from_pos) {
 		stop();
 	}
 
-	for (int i = 0; i < stream->stream_count; i++) {
+	const int sc = stream->stream_count;
+	for (int i = 0; i < sc; i++) {
 		if (playback[i].is_valid()) {
 			playback[i]->start(p_from_pos);
 			active = true;
@@ -205,7 +212,8 @@ void AudioStreamPlaybackSynchronized::start(double p_from_pos) {
 }
 
 void AudioStreamPlaybackSynchronized::seek(double p_time) {
-	for (int i = 0; i < stream->stream_count; i++) {
+	const int sc = stream->stream_count;
+	for (int i = 0; i < sc; i++) {
 		if (playback[i].is_valid()) {
 			playback[i]->seek(p_time);
 		}
@@ -217,6 +225,8 @@ int AudioStreamPlaybackSynchronized::mix(AudioFrame *p_buffer, float p_rate_scal
 		return 0;
 	}
 
+	AudioStreamSynchronized *st = stream.ptr();
+	const int sc = st->stream_count;
 	int todo = p_frames;
 
 	bool any_active = false;
@@ -224,30 +234,38 @@ int AudioStreamPlaybackSynchronized::mix(AudioFrame *p_buffer, float p_rate_scal
 		int to_mix = MIN(todo, MIX_BUFFER_SIZE);
 
 		bool first = true;
-		for (int i = 0; i < stream->stream_count; i++) {
-			if (playback[i].is_valid() && playback[i]->is_playing()) {
-				float volume = Math::db_to_linear(stream->audio_stream_volume_db[i]);
+		for (int i = 0; i < sc; i++) {
+			AudioStreamPlayback *pb = playback[i].ptr();
+			if (pb && pb->is_playing()) {
+				const float volume_db = st->audio_stream_volume_db[i];
+				const float volume = (volume_db == 0.0f) ? 1.0f : Math::db_to_linear(volume_db);
 				if (first) {
-					playback[i]->mix(p_buffer, p_rate_scale, to_mix);
-					for (int j = 0; j < to_mix; j++) {
-						p_buffer[j] *= volume;
+					pb->mix(p_buffer, p_rate_scale, to_mix);
+					if (volume != 1.0f) {
+						for (int j = 0; j < to_mix; j++) {
+							p_buffer[j] *= volume;
+						}
 					}
 					first = false;
 					any_active = true;
 				} else {
-					playback[i]->mix(mix_buffer, p_rate_scale, to_mix);
-					for (int j = 0; j < to_mix; j++) {
-						p_buffer[j] += mix_buffer[j] * volume;
+					pb->mix(mix_buffer, p_rate_scale, to_mix);
+					if (volume == 1.0f) {
+						for (int j = 0; j < to_mix; j++) {
+							p_buffer[j] += mix_buffer[j];
+						}
+					} else {
+						for (int j = 0; j < to_mix; j++) {
+							p_buffer[j] += mix_buffer[j] * volume;
+						}
 					}
 				}
 			}
 		}
 
-		if (first) {
+		if (first && to_mix > 0) {
 			// Nothing mixed, put zeroes.
-			for (int j = 0; j < to_mix; j++) {
-				p_buffer[j] = AudioFrame(0, 0);
-			}
+			memset(p_buffer, 0, static_cast<size_t>(to_mix) * sizeof(AudioFrame));
 		}
 
 		p_buffer += to_mix;
@@ -262,21 +280,26 @@ int AudioStreamPlaybackSynchronized::mix(AudioFrame *p_buffer, float p_rate_scal
 
 void AudioStreamPlaybackSynchronized::tag_used_streams() {
 	if (active) {
-		for (int i = 0; i < stream->stream_count; i++) {
-			if (playback[i].is_valid() && playback[i]->is_playing()) {
-				stream->audio_streams[i]->tag_used(playback[i]->get_playback_position());
+		AudioStreamSynchronized *st = stream.ptr();
+		const int sc = st->stream_count;
+		for (int i = 0; i < sc; i++) {
+			const AudioStreamPlayback *pb = playback[i].ptr();
+			if (pb && pb->is_playing()) {
+				st->audio_streams[i]->tag_used(pb->get_playback_position());
 			}
 		}
-		stream->tag_used(0);
+		st->tag_used(0);
 	}
 }
 
 int AudioStreamPlaybackSynchronized::get_loop_count() const {
 	int min_loops = 0;
 	bool min_loops_found = false;
-	for (int i = 0; i < stream->stream_count; i++) {
-		if (playback[i].is_valid() && playback[i]->is_playing()) {
-			int loops = playback[i]->get_loop_count();
+	const int sc = stream->stream_count;
+	for (int i = 0; i < sc; i++) {
+		const AudioStreamPlayback *pb = playback[i].ptr();
+		if (pb && pb->is_playing()) {
+			int loops = pb->get_loop_count();
 			if (!min_loops_found || loops < min_loops) {
 				min_loops = loops;
 				min_loops_found = true;
@@ -289,9 +312,11 @@ int AudioStreamPlaybackSynchronized::get_loop_count() const {
 double AudioStreamPlaybackSynchronized::get_playback_position() const {
 	float max_pos = 0;
 	bool pos_found = false;
-	for (int i = 0; i < stream->stream_count; i++) {
-		if (playback[i].is_valid() && playback[i]->is_playing()) {
-			float pos = playback[i]->get_playback_position();
+	const int sc = stream->stream_count;
+	for (int i = 0; i < sc; i++) {
+		const AudioStreamPlayback *pb = playback[i].ptr();
+		if (pb && pb->is_playing()) {
+			float pos = pb->get_playback_position();
 			if (!pos_found || pos > max_pos) {
 				max_pos = pos;
 				pos_found = true;
@@ -308,9 +333,12 @@ bool AudioStreamPlaybackSynchronized::is_playing() const {
 void AudioStreamPlaybackSynchronized::_update_playback_instances() {
 	stop();
 
-	for (int i = 0; i < stream->stream_count; i++) {
-		if (stream->audio_streams[i].is_valid()) {
-			playback[i] = stream->audio_streams[i]->instantiate_playback();
+	AudioStreamSynchronized *st = stream.ptr();
+	const int sc = st->stream_count;
+	for (int i = 0; i < sc; i++) {
+		AudioStream *s = st->audio_streams[i].ptr();
+		if (s) {
+			playback[i] = s->instantiate_playback();
 		} else {
 			playback[i].unref();
 		}

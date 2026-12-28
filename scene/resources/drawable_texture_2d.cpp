@@ -41,18 +41,20 @@ DrawableTexture2D::DrawableTexture2D() {
 
 DrawableTexture2D::~DrawableTexture2D() {
 	if (texture.is_valid()) {
-		ERR_FAIL_NULL(RenderingServer::get_singleton());
-		RenderingServer::get_singleton()->free_rid(texture);
+		RenderingServer *rs = RenderingServer::get_singleton();
+		ERR_FAIL_NULL(rs);
+		rs->free_rid(texture);
 	}
 }
 
 // Initialize Texture Resource with a call to rendering server. Overwrite existing.
 void DrawableTexture2D::_initialize() {
+	RS *rs = RS::get_singleton();
 	if (texture.is_valid()) {
-		RID new_texture = RS::get_singleton()->texture_drawable_create(width, height, (RSE::TextureDrawableFormat)format, base_color, mipmaps);
-		RS::get_singleton()->texture_replace(texture, new_texture);
+		RID new_texture = rs->texture_drawable_create(width, height, (RSE::TextureDrawableFormat)format, base_color, mipmaps);
+		rs->texture_replace(texture, new_texture);
 	} else {
-		texture = RS::get_singleton()->texture_drawable_create(width, height, (RSE::TextureDrawableFormat)format, base_color, mipmaps);
+		texture = rs->texture_drawable_create(width, height, (RSE::TextureDrawableFormat)format, base_color, mipmaps);
 	}
 }
 
@@ -168,7 +170,7 @@ void DrawableTexture2D::blit_rect(const Rect2i p_rect, const Ref<Texture2D> &p_s
 		ERR_FAIL_COND_MSG(texture == p_source->get_rid(), "Cannot use self as a source.");
 	}
 	Array src_textures;
-	if (Ref<AtlasTexture>(p_source).is_valid()) {
+	if (Object::cast_to<AtlasTexture>(p_source.ptr())) {
 		WARN_PRINT("AtlasTexture not supported as a source for blit_rect. Using default White.");
 		src_textures.push_back(RID());
 	} else {
@@ -192,22 +194,22 @@ void DrawableTexture2D::blit_rect_multi(const Rect2i p_rect, const TypedArray<Te
 	// Rendering server expects textureParameters as a TypedArray[RID]
 	Array textures;
 	textures.push_back(texture);
-	int i = 0;
-	while (i < p_extra_targets.size()) {
+	const int extra_count = p_extra_targets.size();
+	for (int i = 0; i < extra_count; i++) {
 		textures.push_back(RID(p_extra_targets[i]));
-		i += 1;
 	}
-	i = 0;
 	Array src_textures;
-	while (i < p_sources.size()) {
-		if (Ref<AtlasTexture>(p_sources[i]).is_valid()) {
+	const int src_count = p_sources.size();
+	for (int i = 0; i < src_count; i++) {
+		const Variant &src_var = p_sources[i];
+		RID src_rid;
+		if (Object::cast_to<AtlasTexture>(src_var.get_validated_object())) {
 			WARN_PRINT("AtlasTexture not supported as a source for blit_rect. Using default White.");
-			src_textures.push_back(RID());
 		} else {
-			src_textures.push_back(RID(p_sources[i]));
+			src_rid = RID(src_var);
 		}
-		ERR_FAIL_COND_MSG(textures.has(RID(src_textures[i])), "Cannot use self as a source.");
-		i += 1;
+		src_textures.push_back(src_rid);
+		ERR_FAIL_COND_MSG(textures.has(src_rid), "Cannot use self as a source.");
 	}
 
 	RS::get_singleton()->texture_drawable_blit_rect(textures, p_rect, material, p_modulate, src_textures, p_mipmap);
