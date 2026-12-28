@@ -175,33 +175,32 @@ void PhysicsServer3DWrapMT::_thread_sync() {
 	doing_sync.set();
 }
 
+void PhysicsServer3DWrapMT::_thread_pause() {
+	pump_paused.post();
+	pump_resume.wait();
+}
+
 // Constraint: soft-body mesh and space changes read the mesh from the RenderingServer, so the main thread must not queue them.
-bool PhysicsServer3DWrapMT::_prepare_mesh_read_call() {
+void PhysicsServer3DWrapMT::_run_mesh_read_call(void (PhysicsServer3D::*p_method)(RID, RID), RID p_body, RID p_value) {
 	if (!ASYNC_COND_PUSH) {
 		command_queue.flush_if_pending();
-		return true;
+		(physics_server_3d->*p_method)(p_body, p_value);
+	} else if (Thread::is_main_thread()) {
+		command_queue.push(this, &PhysicsServer3DWrapMT::_thread_pause);
+		pump_paused.wait();
+		(physics_server_3d->*p_method)(p_body, p_value);
+		pump_resume.post();
+	} else {
+		command_queue.push(physics_server_3d, p_method, p_body, p_value);
 	}
-	if (Thread::is_main_thread()) {
-		command_queue.sync();
-		return true;
-	}
-	return false;
 }
 
 void PhysicsServer3DWrapMT::soft_body_set_space(RID p_body, RID p_space) {
-	if (_prepare_mesh_read_call()) {
-		physics_server_3d->soft_body_set_space(p_body, p_space);
-	} else {
-		command_queue.push(physics_server_3d, &PhysicsServer3D::soft_body_set_space, p_body, p_space);
-	}
+	_run_mesh_read_call(&PhysicsServer3D::soft_body_set_space, p_body, p_space);
 }
 
 void PhysicsServer3DWrapMT::soft_body_set_mesh(RID p_body, RID p_mesh) {
-	if (_prepare_mesh_read_call()) {
-		physics_server_3d->soft_body_set_mesh(p_body, p_mesh);
-	} else {
-		command_queue.push(physics_server_3d, &PhysicsServer3D::soft_body_set_mesh, p_body, p_mesh);
-	}
+	_run_mesh_read_call(&PhysicsServer3D::soft_body_set_mesh, p_body, p_mesh);
 }
 
 /* EVENT QUEUING */
