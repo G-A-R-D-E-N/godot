@@ -48,22 +48,36 @@ void main() {
 	}
 	vec2 inv_sz = 1.0 / vec2(textureSize(source_depth, 0));
 	vec2 base = vec2(hpx * 2);
-	float min_d = 1.0;
-	for (int dy = -2; dy <= 2; dy += 2) {
-		float v = clamp((base.y + float(dy) + 1.0) * inv_sz.y, inv_sz.y, 1.0 - inv_sz.y);
-		for (int dx = -2; dx <= 2; dx += 2) {
-			float u = clamp((base.x + float(dx) + 1.0) * inv_sz.x, inv_sz.x, 1.0 - inv_sz.x);
-			vec4 g = textureGather(source_depth, vec2(u, v), 0);
-			min_d = min(min_d, min(min(g.x, g.y), min(g.z, g.w)));
-			if (min_d <= 0.0) {
+	vec2 uv_c = clamp((base + 1.0) * inv_sz, inv_sz, vec2(1.0) - inv_sz);
+	vec4 gc = textureGather(source_depth, uv_c, 0);
+	bool has_sky = any(lessThanEqual(gc, vec4(0.0)));
+	if (!has_sky) {
+		float ux[3] = float[3](
+				clamp((base.x - 1.0) * inv_sz.x, inv_sz.x, 1.0 - inv_sz.x),
+				uv_c.x,
+				clamp((base.x + 3.0) * inv_sz.x, inv_sz.x, 1.0 - inv_sz.x));
+		float vy[3] = float[3](
+				clamp((base.y - 1.0) * inv_sz.y, inv_sz.y, 1.0 - inv_sz.y),
+				uv_c.y,
+				clamp((base.y + 3.0) * inv_sz.y, inv_sz.y, 1.0 - inv_sz.y));
+		for (int iy = 0; iy < 3; iy++) {
+			float v = vy[iy];
+			for (int ix = 0; ix < 3; ix++) {
+				if (ix == 1 && iy == 1) {
+					continue;
+				}
+				vec4 g = textureGather(source_depth, vec2(ux[ix], v), 0);
+				if (any(lessThanEqual(g, vec4(0.0)))) {
+					has_sky = true;
+					break;
+				}
+			}
+			if (has_sky) {
 				break;
 			}
 		}
-		if (min_d <= 0.0) {
-			break;
-		}
 	}
-	if (min_d > 0.0) {
+	if (!has_sky) {
 		frag_color = vec4(0.0, 0.0, 0.0, -1.0);
 		return;
 	}

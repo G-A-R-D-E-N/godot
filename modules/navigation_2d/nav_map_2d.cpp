@@ -429,7 +429,13 @@ void NavMap2D::_sync_avoidance() {
 void NavMap2D::_update_rvo_obstacles_tree() {
 	int obstacle_vertex_count = 0;
 	for (NavObstacle2D *obstacle : obstacles) {
-		obstacle_vertex_count += obstacle->get_vertices().size();
+		if (!obstacle->is_avoidance_enabled()) {
+			continue;
+		}
+		int vertex_count = obstacle->get_vertices().size();
+		if (vertex_count >= 2) {
+			obstacle_vertex_count += vertex_count;
+		}
 	}
 
 	// Cleaning old obstacles.
@@ -441,6 +447,8 @@ void NavMap2D::_update_rvo_obstacles_tree() {
 	// Cannot use LocalVector here as RVO library expects std::vector to build KdTree
 	std::vector<RVO2D::Obstacle2D *> &raw_obstacles = rvo_simulation.obstacles_;
 	raw_obstacles.reserve(obstacle_vertex_count);
+
+	std::vector<RVO2D::Vector2> rvo_vertices;
 
 	// The following block is modified copy from RVO2D::AddObstacle()
 	// Obstacles are linked and depend on all other obstacles.
@@ -455,7 +463,7 @@ void NavMap2D::_update_rvo_obstacles_tree() {
 			continue;
 		}
 
-		std::vector<RVO2D::Vector2> rvo_vertices;
+		rvo_vertices.clear();
 		rvo_vertices.reserve(_obstacle_vertices.size());
 
 		uint32_t _obstacle_avoidance_layers = obstacle->get_avoidance_layers();
@@ -519,10 +527,12 @@ void NavMap2D::_update_rvo_simulation() {
 }
 
 void NavMap2D::compute_single_avoidance_step(uint32_t p_index, NavAgent2D **p_agent) {
-	(*(p_agent + p_index))->get_rvo_agent()->computeNeighbors(&rvo_simulation);
-	(*(p_agent + p_index))->get_rvo_agent()->computeNewVelocity(&rvo_simulation);
-	(*(p_agent + p_index))->get_rvo_agent()->update(&rvo_simulation);
-	(*(p_agent + p_index))->update();
+	NavAgent2D *a = p_agent[p_index];
+	RVO2D::Agent2D *rvo_agent = a->get_rvo_agent();
+	rvo_agent->computeNeighbors(&rvo_simulation);
+	rvo_agent->computeNewVelocity(&rvo_simulation);
+	rvo_agent->update(&rvo_simulation);
+	a->update();
 }
 
 void NavMap2D::step(double p_delta_time) {

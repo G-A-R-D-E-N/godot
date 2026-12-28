@@ -342,12 +342,15 @@ Lightmapper::BakeError LightmapperRD::_blit_meshes_into_atlas(int p_max_texture_
 		Vector<int> source_indices;
 		source_sizes.resize(sizes.size());
 		source_indices.resize(sizes.size());
+		Vector2i *source_sizes_ptr = source_sizes.is_empty() ? nullptr : source_sizes.ptrw();
+		int *source_indices_ptr = source_indices.is_empty() ? nullptr : source_indices.ptrw();
+		const Vector2i padding = Vector2i(2, 2).maxi(p_denoiser_range) * p_supersampling_factor;
 		for (int i = 0; i < source_indices.size(); i++) {
 			// Add padding between lightmaps.
 			// Scale the padding if the lightmap will be downsampled at the end of the baking process
 			// Otherwise the padding would be insufficient.
-			source_sizes.write[i] = sizes[i] + Vector2i(2, 2).maxi(p_denoiser_range) * p_supersampling_factor;
-			source_indices.write[i] = i;
+			source_sizes_ptr[i] = sizes[i] + padding;
+			source_indices_ptr[i] = i;
 		}
 		Vector<Vector3i> atlas_offsets;
 		atlas_offsets.resize(source_sizes.size());
@@ -411,25 +414,28 @@ Lightmapper::BakeError LightmapperRD::_blit_meshes_into_atlas(int p_max_texture_
 		}
 	}
 
+	Ref<Image> *albedo_ptr = albedo_images.is_empty() ? nullptr : albedo_images.ptrw();
+	Ref<Image> *emission_ptr = emission_images.is_empty() ? nullptr : emission_images.ptrw();
 	for (int i = 0; i < atlas_slices; i++) {
 		Ref<Image> albedo = Image::create_empty(atlas_size.width, atlas_size.height, false, Image::FORMAT_RGBA8);
 		albedo->set_as_black();
-		albedo_images.write[i] = albedo;
+		albedo_ptr[i] = albedo;
 
 		Ref<Image> emission = Image::create_empty(atlas_size.width, atlas_size.height, false, Image::FORMAT_RGBAH);
 		emission->set_as_black();
-		emission_images.write[i] = emission;
+		emission_ptr[i] = emission;
 	}
 
 	//assign uv positions
 
+	MeshInstance *meshes_ptr = mesh_instances.is_empty() ? nullptr : mesh_instances.ptrw();
 	for (int m_i = 0; m_i < mesh_instances.size(); m_i++) {
-		MeshInstance &mi = mesh_instances.write[m_i];
+		MeshInstance &mi = meshes_ptr[m_i];
 		mi.offset.x = best_atlas_offsets[m_i].x;
 		mi.offset.y = best_atlas_offsets[m_i].y;
 		mi.slice = best_atlas_offsets[m_i].z;
-		albedo_images.write[mi.slice]->blit_rect(mi.data.albedo_on_uv2, Rect2i(Vector2i(), mi.data.albedo_on_uv2->get_size()), mi.offset);
-		emission_images.write[mi.slice]->blit_rect(mi.data.emission_on_uv2, Rect2(Vector2i(), mi.data.emission_on_uv2->get_size()), mi.offset);
+		albedo_ptr[mi.slice]->blit_rect(mi.data.albedo_on_uv2, Rect2i(Vector2i(), mi.data.albedo_on_uv2->get_size()), mi.offset);
+		emission_ptr[mi.slice]->blit_rect(mi.data.emission_on_uv2, Rect2(Vector2i(), mi.data.emission_on_uv2->get_size()), mi.offset);
 	}
 
 	return BAKE_OK;
@@ -445,10 +451,12 @@ void LightmapperRD::_create_acceleration_structures(RenderingDevice *rd, Size2i 
 
 	slice_triangle_count.resize(atlas_slices);
 	slice_seam_count.resize(atlas_slices);
+	int *slice_tri_ptr = slice_triangle_count.is_empty() ? nullptr : slice_triangle_count.ptrw();
+	int *slice_seam_ptr = slice_seam_count.is_empty() ? nullptr : slice_seam_count.ptrw();
 
 	for (int i = 0; i < atlas_slices; i++) {
-		slice_triangle_count.write[i] = 0;
-		slice_seam_count.write[i] = 0;
+		slice_tri_ptr[i] = 0;
+		slice_seam_ptr[i] = 0;
 	}
 
 	bounds = AABB();
@@ -543,7 +551,7 @@ void LightmapperRD::_create_acceleration_structures(RenderingDevice *rd, Size2i 
 					seam.b = euv2->indices;
 					seam.slice = mi.slice;
 					seams.push_back(seam);
-					slice_seam_count.write[mi.slice]++;
+					slice_seam_ptr[mi.slice]++;
 					euv2->seam_found = true;
 				}
 			}
@@ -563,7 +571,7 @@ void LightmapperRD::_create_acceleration_structures(RenderingDevice *rd, Size2i 
 			}
 			t.pad1 = 0; //make valgrind not complain
 			triangles.push_back(t);
-			slice_triangle_count.write[t.slice]++;
+			slice_tri_ptr[t.slice]++;
 		}
 	}
 
@@ -696,9 +704,10 @@ void LightmapperRD::_create_acceleration_structures(RenderingDevice *rd, Size2i 
 
 	Vector<Vector2i> seam_buffer_vec;
 	seam_buffer_vec.resize(seams.size() * 2);
+	Vector2i *seam_buf_ptr = seam_buffer_vec.is_empty() ? nullptr : seam_buffer_vec.ptrw();
 	for (uint32_t i = 0; i < seams.size(); i++) {
-		seam_buffer_vec.write[i * 2 + 0] = seams[i].a;
-		seam_buffer_vec.write[i * 2 + 1] = seams[i].b;
+		seam_buf_ptr[i * 2 + 0] = seams[i].a;
+		seam_buf_ptr[i * 2 + 1] = seams[i].b;
 	}
 
 	{ //buffers

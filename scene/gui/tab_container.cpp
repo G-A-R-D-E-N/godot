@@ -125,10 +125,13 @@ void TabContainer::_notification(int p_what) {
 				if (!control) {
 					AccessibilityServer::get_singleton()->update_add_child(ae, child_node->get_accessibility_element());
 				} else {
-					if (!tab_panels.has(child_node)) {
-						tab_panels[child_node] = AccessibilityServer::get_singleton()->create_sub_element(ae, AccessibilityServerEnums::AccessibilityRole::ROLE_TAB_PANEL);
+					RID panel;
+					if (const RID *existing = tab_panels.getptr(child_node)) {
+						panel = *existing;
+					} else {
+						panel = AccessibilityServer::get_singleton()->create_sub_element(ae, AccessibilityServerEnums::AccessibilityRole::ROLE_TAB_PANEL);
+						tab_panels.insert(child_node, panel);
 					}
-					RID panel = tab_panels[child_node];
 					RID tab = tab_bar->get_tab_accessibility_element(tab_index);
 
 					AccessibilityServer::get_singleton()->update_add_related_controls(tab, panel);
@@ -671,9 +674,10 @@ void TabContainer::move_child_notify(Node *p_child) {
 void TabContainer::remove_child_notify(Node *p_child) {
 	Container::remove_child_notify(p_child);
 
-	if (tab_panels.has(p_child)) {
-		AccessibilityServer::get_singleton()->free_element(tab_panels[p_child]);
+	if (const RID *panel = tab_panels.getptr(p_child)) {
+		RID panel_rid = *panel;
 		tab_panels.erase(p_child);
+		AccessibilityServer::get_singleton()->free_element(panel_rid);
 	}
 
 	if (p_child == internal_container) {

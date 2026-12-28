@@ -104,7 +104,8 @@ void JoltArea3D::_add_shape_pair(Overlap &p_overlap, const JPH::BodyID &p_body_i
 	p_overlap.rid = other_object->get_rid();
 	p_overlap.instance_id = other_object->get_instance_id();
 
-	HashMap<ShapeIDPair, ShapeIndexPair, ShapeIDPair>::Iterator shape_pair = p_overlap.shape_pairs.find(ShapeIDPair(p_other_shape_id, p_self_shape_id));
+	const ShapeIDPair key(p_other_shape_id, p_self_shape_id);
+	HashMap<ShapeIDPair, ShapeIndexPair, ShapeIDPair>::Iterator shape_pair = p_overlap.shape_pairs.find(key);
 	if (shape_pair == p_overlap.shape_pairs.end()) {
 		int other_shape_index = 0;
 		int self_shape_index = find_shape_index(p_self_shape_id);
@@ -112,7 +113,7 @@ void JoltArea3D::_add_shape_pair(Overlap &p_overlap, const JPH::BodyID &p_body_i
 			other_shape_index = other_shaped->find_shape_index(p_other_shape_id);
 		}
 
-		shape_pair = p_overlap.shape_pairs.insert(ShapeIDPair(p_other_shape_id, p_self_shape_id), ShapeIndexPair(other_shape_index, self_shape_index));
+		shape_pair = p_overlap.shape_pairs.insert(key, ShapeIndexPair(other_shape_index, self_shape_index));
 	}
 
 	p_overlap.pending_added.push_back(shape_pair->value);
@@ -135,6 +136,10 @@ bool JoltArea3D::_remove_shape_pair(Overlap &p_overlap, const JPH::SubShapeID &p
 }
 
 void JoltArea3D::_flush_events(OverlapsById &p_objects, Callable &p_callback) {
+	if (p_objects.is_empty()) {
+		return;
+	}
+
 	struct PendingEvent {
 		PS3DE::AreaBodyStatus status;
 		RID rid;
@@ -143,7 +148,6 @@ void JoltArea3D::_flush_events(OverlapsById &p_objects, Callable &p_callback) {
 	};
 
 	LocalVector<PendingEvent> events;
-
 	for (OverlapsById::Iterator E = p_objects.begin(); E;) {
 		Overlap &overlap = E->value;
 
@@ -156,11 +160,11 @@ void JoltArea3D::_flush_events(OverlapsById &p_objects, Callable &p_callback) {
 			}
 
 			for (const ShapeIndexPair &shape_indices : overlap.pending_removed) {
-				int &ref_count = overlap.ref_counts[shape_indices];
-				ERR_CONTINUE(ref_count <= 0);
-				if (--ref_count == 0) {
+				HashMap<ShapeIndexPair, int, ShapeIndexPair>::Iterator ref_it = overlap.ref_counts.find(shape_indices);
+				ERR_CONTINUE(ref_it == overlap.ref_counts.end() || ref_it->value <= 0);
+				if (--ref_it->value == 0) {
 					events.push_back({ PS3DE::AREA_BODY_REMOVED, overlap.rid, overlap.instance_id, shape_indices });
-					overlap.ref_counts.erase(shape_indices);
+					overlap.ref_counts.remove(ref_it);
 				}
 			}
 		}
@@ -594,15 +598,15 @@ Vector3 JoltArea3D::compute_gravity(const Vector3 &p_position) const {
 	const Vector3 point = get_transform_scaled().xform(gravity_vector);
 	const Vector3 to_point = point - p_position;
 	const real_t to_point_dist_sq = MAX(to_point.length_squared(), (real_t)CMP_EPSILON);
-	const Vector3 to_point_dir = to_point / Math::sqrt(to_point_dist_sq);
+	const real_t inv_dist = (real_t)1.0 / Math::sqrt(to_point_dist_sq);
 
 	if (point_gravity_distance == 0.0f) {
-		return to_point_dir * gravity;
+		return to_point * (gravity * inv_dist);
 	}
 
 	const float gravity_dist_sq = point_gravity_distance * point_gravity_distance;
 
-	return to_point_dir * (gravity * gravity_dist_sq / to_point_dist_sq);
+	return to_point * ((gravity * gravity_dist_sq / to_point_dist_sq) * inv_dist);
 }
 
 void JoltArea3D::body_shape_entered(const JPH::BodyID &p_body_id, const JPH::SubShapeID &p_other_shape_id, const JPH::SubShapeID &p_self_shape_id) {

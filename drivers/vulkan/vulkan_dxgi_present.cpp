@@ -84,6 +84,8 @@ struct VulkanDxgiPresent::Data {
 	VkSemaphore drawn_semaphore = VK_NULL_HANDLE;
 	VkSemaphore copied_semaphore = VK_NULL_HANDLE;
 
+	HMODULE dxgi_module = nullptr;
+	HMODULE d3d11_module = nullptr;
 	ComPtr<IDXGIFactory5> factory;
 	ComPtr<ID3D11Device5> device;
 	ComPtr<ID3D11DeviceContext4> context;
@@ -93,6 +95,7 @@ struct VulkanDxgiPresent::Data {
 
 	LocalVector<Image> images;
 	uint64_t last_picture = 0;
+	uint64_t last_signaled_copy = 0;
 	RECT client = {};
 	uint32_t next_image = 0;
 	bool can_tear = false;
@@ -167,13 +170,13 @@ bool VulkanDxgiPresent::_initialize(VkPhysicalDevice p_physical_device, VkDevice
 		return false;
 	}
 
-	const HMODULE dxgi_library = LoadLibraryExW(L"dxgi.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
-	const HMODULE d3d11_library = LoadLibraryExW(L"d3d11.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
-	if (dxgi_library == nullptr || d3d11_library == nullptr) {
+	d.dxgi_module = LoadLibraryExW(L"dxgi.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+	d.d3d11_module = LoadLibraryExW(L"d3d11.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+	if (d.dxgi_module == nullptr || d.d3d11_module == nullptr) {
 		return false;
 	}
-	const CreateFactoryFunction create_factory = CreateFactoryFunction((void *)GetProcAddress(dxgi_library, "CreateDXGIFactory2"));
-	const PFN_D3D11_CREATE_DEVICE create_device = PFN_D3D11_CREATE_DEVICE((void *)GetProcAddress(d3d11_library, "D3D11CreateDevice"));
+	const CreateFactoryFunction create_factory = CreateFactoryFunction((void *)GetProcAddress(d.dxgi_module, "CreateDXGIFactory2"));
+	const PFN_D3D11_CREATE_DEVICE create_device = PFN_D3D11_CREATE_DEVICE((void *)GetProcAddress(d.d3d11_module, "D3D11CreateDevice"));
 	if (create_factory == nullptr || create_device == nullptr || FAILED(create_factory(0, IID_PPV_ARGS(&d.factory)))) {
 		return false;
 	}
@@ -314,14 +317,14 @@ bool VulkanDxgiPresent::resize(const Size2i &p_size, const Size2i &p_window_size
 
 void VulkanDxgiPresent::_wait_for_copies() {
 	Data &d = *data;
-	if (d.last_picture == 0) {
+	if (d.last_signaled_copy == 0) {
 		return;
 	}
 	d.context->ClearState();
 	d.context->Flush();
 	const HANDLE event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
 	if (event != nullptr) {
-		if (SUCCEEDED(d.copied_fence->SetEventOnCompletion(d.last_picture, event))) {
+		if (SUCCEEDED(d.copied_fence->SetEventOnCompletion(d.last_signaled_copy, event))) {
 			WaitForSingleObject(event, 2000);
 		}
 		CloseHandle(event);
@@ -334,6 +337,7 @@ void VulkanDxgiPresent::release_images() {
 		return;
 	}
 	_wait_for_copies();
+	d.last_signaled_copy = 0;
 	for (Data::Image &image : d.images) {
 		vkDestroyImage(d.vk_device, image.vk_image, nullptr);
 		vkFreeMemory(d.vk_device, image.vk_memory, nullptr);
@@ -382,14 +386,23 @@ bool VulkanDxgiPresent::present(uint32_t p_image) {
 	Data &d = *data;
 	const uint64_t picture = ++d.last_picture;
 	Data::Image &image = d.images[p_image];
-	image.free_at = picture;
 	ComPtr<ID3D11Texture2D> target;
 	HRESULT result = d.swap_chain->GetBuffer(0, IID_PPV_ARGS(&target));
-	d.context->Wait(d.drawn_fence.Get(), picture);
-	if (SUCCEEDED(result)) {
-		d.context->CopyResource(target.Get(), image.texture.Get());
+	const HRESULT wait_result = d.context->Wait(d.drawn_fence.Get(), picture);
+	if (FAILED(wait_result)) {
+		result = wait_result;
+	} else {
+		if (SUCCEEDED(result)) {
+			d.context->CopyResource(target.Get(), image.texture.Get());
+		}
+		const HRESULT signal_result = d.context->Signal(d.copied_fence.Get(), picture);
+		if (SUCCEEDED(signal_result)) {
+			image.free_at = picture;
+			d.last_signaled_copy = picture;
+		} else if (SUCCEEDED(result)) {
+			result = signal_result;
+		}
 	}
-	d.context->Signal(d.copied_fence.Get(), picture);
 	if (SUCCEEDED(result)) {
 		result = d.swap_chain->Present(d.sync_interval, d.present_flags);
 	}
@@ -409,7 +422,15 @@ VulkanDxgiPresent::~VulkanDxgiPresent() {
 		data->context->ClearState();
 		data->context->Flush();
 	}
+	const HMODULE d3d11_module = data->d3d11_module;
+	const HMODULE dxgi_module = data->dxgi_module;
 	memdelete(data);
+	if (d3d11_module != nullptr) {
+		FreeLibrary(d3d11_module);
+	}
+	if (dxgi_module != nullptr) {
+		FreeLibrary(dxgi_module);
+	}
 }
 
 #else

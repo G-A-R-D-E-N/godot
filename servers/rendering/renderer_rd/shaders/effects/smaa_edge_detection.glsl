@@ -89,11 +89,10 @@ void main() {
 	t = abs(C - Ctop);
 	delta.y = max(max(t.r, t.g), t.b);
 
-	edges = step(threshold, delta.xy);
-
-	if (dot(edges, vec2(1.0, 1.0)) == 0.0) {
+	if (delta.x < params.threshold && delta.y < params.threshold) {
 		discard;
 	}
+	edges = step(threshold, delta.xy);
 
 	vec3 Cright = textureLod(color_tex, offset[1].xy, 0.0).rgb;
 	t = abs(C - Cright);

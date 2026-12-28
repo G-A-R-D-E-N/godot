@@ -85,7 +85,7 @@ layout(set = 1, binding = 0, std140) uniform MaterialUniforms {
 
 vec3 linear_to_srgb(vec3 color) {
 	const vec3 a = vec3(0.055f);
-	return mix((vec3(1.0f) + a) * pow(color.rgb, vec3(1.0f / 2.4f)) - a, 12.92f * color.rgb, lessThan(color.rgb, vec3(0.0031308f)));
+	return mix((vec3(1.0f) + a) * exp2(log2(max(color.rgb, vec3(1e-20f))) * (1.0f / 2.4f)) - a, 12.92f * color.rgb, lessThan(color.rgb, vec3(0.0031308f)));
 }
 
 void main() {

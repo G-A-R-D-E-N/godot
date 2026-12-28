@@ -2165,13 +2165,14 @@ void TextureStorage::_texture_set_3d_data(RID p_texture, const Vector<Ref<Image>
 
 	Vector<Ref<Image>> images;
 	images.resize(p_data.size());
+	Ref<Image> *images_ptr = images.is_empty() ? nullptr : images.ptrw();
 	for (int i = 0; i < p_data.size(); i++) {
 		Ref<Image> image = p_data[i];
 		if (image->get_format() != texture->format) {
 			image = image->duplicate();
 			image->convert(texture->format);
 		}
-		images.write[i] = image;
+		images_ptr[i] = image;
 	}
 
 	glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
@@ -2324,14 +2325,13 @@ void TextureStorage::texture_bind(RID p_texture, uint32_t p_texture_no) {
 /* TEXTURE ATLAS API */
 
 void TextureStorage::texture_add_to_texture_atlas(RID p_texture) {
-	if (!texture_atlas.textures.has(p_texture)) {
-		TextureAtlas::Texture t;
-		t.users = 1;
-		texture_atlas.textures[p_texture] = t;
-		texture_atlas.dirty = true;
-	} else {
-		TextureAtlas::Texture *t = texture_atlas.textures.getptr(p_texture);
+	if (TextureAtlas::Texture *t = texture_atlas.textures.getptr(p_texture)) {
 		t->users++;
+	} else {
+		TextureAtlas::Texture new_tex;
+		new_tex.users = 1;
+		texture_atlas.textures.insert(p_texture, new_tex);
+		texture_atlas.dirty = true;
 	}
 }
 
@@ -2356,8 +2356,7 @@ void TextureStorage::texture_atlas_mark_draw_on_texture(RID p_texture) {
 		return; // Don't mess with it while it's dirty anyway.
 	}
 
-	if (texture_atlas.textures.has(p_texture)) {
-		TextureAtlas::Texture *t = texture_atlas.textures.getptr(p_texture);
+	if (TextureAtlas::Texture *t = texture_atlas.textures.getptr(p_texture)) {
 		t->drawn = true;
 		texture_atlas.draw_dirty = true;
 	}
@@ -2397,12 +2396,13 @@ void TextureStorage::update_texture_atlas() {
 		//generate atlas
 		Vector<TextureAtlas::SortItem> itemsv;
 		itemsv.resize(texture_atlas.textures.size());
+		TextureAtlas::SortItem *itemsv_ptr = itemsv.ptrw();
 		uint32_t base_size = 8;
 
 		int idx = 0;
 
 		for (const KeyValue<RID, TextureAtlas::Texture> &E : texture_atlas.textures) {
-			TextureAtlas::SortItem &si = itemsv.write[idx];
+			TextureAtlas::SortItem &si = itemsv_ptr[idx];
 
 			Texture *src_tex = get_texture(E.key);
 
@@ -2727,12 +2727,13 @@ void TextureStorage::update_decal_atlas() {
 		//generate atlas
 		Vector<DecalAtlas::SortItem> itemsv;
 		itemsv.resize(decal_atlas.textures.size());
+		DecalAtlas::SortItem *itemsv_ptr = itemsv.ptrw();
 		uint32_t base_size = 8;
 
 		int idx = 0;
 
 		for (const KeyValue<RID, DecalAtlas::Texture> &E : decal_atlas.textures) {
-			DecalAtlas::SortItem &si = itemsv.write[idx];
+			DecalAtlas::SortItem &si = itemsv_ptr[idx];
 
 			Texture *src_tex = get_texture(E.key);
 

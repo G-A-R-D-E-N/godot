@@ -72,6 +72,7 @@ static void _digest_row_task(const CVTTCompressionJobParams &p_job_params, const
 	int bytes_per_pixel = p_job_params.bytes_per_pixel;
 	bool is_hdr = p_job_params.is_hdr;
 	bool is_signed = p_job_params.is_signed;
+	const int row_stride = w * bytes_per_pixel;
 
 	cvtt::PixelBlockU8 input_blocks_ldr[cvtt::NumParallelBlocks];
 	cvtt::PixelBlockF16 input_blocks_hdr[cvtt::NumParallelBlocks];
@@ -83,9 +84,9 @@ static void _digest_row_task(const CVTTCompressionJobParams &p_job_params, const
 			int first_input_element = (y - y_start) * 4;
 			const uint8_t *row_start;
 			if (y >= h) {
-				row_start = in_bytes + (h - 1) * (w * bytes_per_pixel);
+				row_start = in_bytes + (h - 1) * row_stride;
 			} else {
-				row_start = in_bytes + y * (w * bytes_per_pixel);
+				row_start = in_bytes + y * row_stride;
 			}
 
 			for (int x = x_start; x < x_end; x++) {
@@ -219,6 +220,15 @@ void image_compress_cvtt(Image *p_image, Image::UsedChannels p_channels, Image::
 	// The number of executions with different inputs can be increased while the latency is the same.
 
 	Vector<CVTTCompressionRowTask> tasks;
+	{
+		int total_tasks = 0;
+		for (int i = 0; i <= mm_count; i++) {
+			int mip_w, mip_h;
+			Image::get_image_mipmap_offset_and_dimensions(w, h, target_format, i, mip_w, mip_h);
+			total_tasks += (mip_h + 3) / 4;
+		}
+		tasks.reserve(total_tasks);
+	}
 
 	for (int i = 0; i <= mm_count; i++) {
 		Vector<uint8_t> in_data;
@@ -238,31 +248,36 @@ void image_compress_cvtt(Image *p_image, Image::UsedChannels p_channels, Image::
 
 			// Reserve the buffer for padded image data.
 			int px_size = Image::get_format_pixel_size(p_image->get_format());
-			in_data.resize(width * height * px_size);
+			in_data.resize_uninitialized(width * height * px_size);
 			uint8_t *ptrw = in_data.ptrw();
+			const size_t src_row_bytes = (size_t)src_mip_w * px_size;
+			const size_t dst_row_bytes = (size_t)width * px_size;
 
-			int x = 0, y = 0;
+			int y = 0;
 			for (y = 0; y < src_mip_h; y++) {
-				for (x = 0; x < src_mip_w; x++) {
-					memcpy(ptrw + (width * y + x) * px_size, src_mip_read + (src_mip_w * y + x) * px_size, px_size);
-				}
+				uint8_t *dst_row = ptrw + dst_row_bytes * y;
+				memcpy(dst_row, src_mip_read + src_row_bytes * y, src_row_bytes);
 
 				// First, smear in x.
-				for (; x < width; x++) {
-					memcpy(ptrw + (width * y + x) * px_size, ptrw + (width * y + x - 1) * px_size, px_size);
+				const uint8_t *last_px = dst_row + (size_t)(src_mip_w - 1) * px_size;
+				for (int x = src_mip_w; x < width; x++) {
+					memcpy(dst_row + (size_t)x * px_size, last_px, px_size);
 				}
 			}
 
 			// Then, smear in y.
-			for (; y < height; y++) {
-				for (x = 0; x < width; x++) {
-					memcpy(ptrw + (width * y + x) * px_size, ptrw + (width * y + x - width) * px_size, px_size);
+			if (y > 0) {
+				const uint8_t *last_row = ptrw + dst_row_bytes * (y - 1);
+				for (; y < height; y++) {
+					memcpy(ptrw + dst_row_bytes * y, last_row, dst_row_bytes);
 				}
 			}
 		} else {
 			// Create a buffer filled with the source mip layer data.
-			in_data.resize(src_mip_size);
-			memcpy(in_data.ptrw(), p_image->ptr() + src_mip_ofs, src_mip_size);
+			if (src_mip_size > 0) {
+				in_data.resize_uninitialized(src_mip_size);
+				memcpy(in_data.ptrw(), p_image->ptr() + src_mip_ofs, src_mip_size);
+			}
 		}
 
 		//const uint8_t *in_bytes = &rb[src_ofs];
@@ -342,12 +357,13 @@ void image_decompress_cvtt(Image *p_image) {
 		cvtt::PixelBlockU8 output_blocks_ldr[cvtt::NumParallelBlocks];
 		cvtt::PixelBlockF16 output_blocks_hdr[cvtt::NumParallelBlocks];
 
+		const int row_stride = w * bytes_per_pixel;
+
 		for (int y_start = 0; y_start < h; y_start += 4) {
 			int y_end = y_start + 4;
 
 			for (int x_start = 0; x_start < w; x_start += 4 * cvtt::NumParallelBlocks) {
 				uint8_t input_blocks[16 * cvtt::NumParallelBlocks];
-				memset(input_blocks, 0, sizeof(input_blocks));
 
 				unsigned int num_real_blocks = ((w - x_start) + 3) / 4;
 				if (num_real_blocks > cvtt::NumParallelBlocks) {
@@ -355,6 +371,9 @@ void image_decompress_cvtt(Image *p_image) {
 				}
 
 				memcpy(input_blocks, in_bytes, 16 * num_real_blocks);
+				if (num_real_blocks < cvtt::NumParallelBlocks) {
+					memset(input_blocks + 16 * num_real_blocks, 0, 16 * (cvtt::NumParallelBlocks - num_real_blocks));
+				}
 				in_bytes += 16 * num_real_blocks;
 
 				int x_end = x_start + 4 * num_real_blocks;
@@ -373,9 +392,9 @@ void image_decompress_cvtt(Image *p_image) {
 					int first_input_element = (y - y_start) * 4;
 					uint8_t *row_start;
 					if (y >= h) {
-						row_start = out_bytes + (h - 1) * (w * bytes_per_pixel);
+						row_start = out_bytes + (h - 1) * row_stride;
 					} else {
-						row_start = out_bytes + y * (w * bytes_per_pixel);
+						row_start = out_bytes + y * row_stride;
 					}
 
 					for (int x = x_start; x < x_end; x++) {

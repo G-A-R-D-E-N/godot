@@ -90,6 +90,7 @@ void BoneSpaceAdjuster3D::_get_property_list(List<PropertyInfo> *p_list) const {
 	}
 
 	LocalVector<PropertyInfo> props;
+	props.reserve(settings.size() * 4);
 
 	for (uint32_t i = 0; i < settings.size(); i++) {
 		String path = "settings/" + itos(i) + "/";
@@ -112,10 +113,19 @@ void BoneSpaceAdjuster3D::_validate_property(PropertyInfo &p_property) const {
 }
 
 void BoneSpaceAdjuster3D::_validate_dynamic_prop(PropertyInfo &p_property) const {
-	PackedStringArray split = p_property.name.split("/");
-	if (split.size() > 2 && split[0] == "settings") {
-		int which = split[1].to_int();
-		if (split[2] == "bone_scale" && is_using_bone_skin_scale(which)) {
+	const String &name = p_property.name;
+	if (!name.begins_with("settings/")) {
+		return;
+	}
+	const int slash2 = name.find_char('/', 9);
+	if (slash2 == -1) {
+		return;
+	}
+	const int slash3 = name.find_char('/', slash2 + 1);
+	const String prop = slash3 == -1 ? name.substr(slash2 + 1) : name.substr(slash2 + 1, slash3 - slash2 - 1);
+	if (prop == "bone_scale") {
+		const int which = name.substr(9, slash2 - 9).to_int();
+		if (is_using_bone_skin_scale(which)) {
 			p_property.usage = PROPERTY_USAGE_NONE;
 		}
 	}
@@ -227,7 +237,8 @@ void BoneSpaceAdjuster3D::_process_modification(double p_delta) {
 	}
 
 	if (use_bone_skin_scale_for_all_bones) {
-		for (int bone = 0; bone < skeleton->get_bone_count(); bone++) {
+		const int bone_count = skeleton->get_bone_count();
+		for (int bone = 0; bone < bone_count; bone++) {
 			Vector3 scl = skeleton->get_bone_skin_scale(bone);
 			if (scl == INITIAL_SCALE) {
 				continue;

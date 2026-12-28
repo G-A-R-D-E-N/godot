@@ -151,6 +151,7 @@ void AnimationNodeBlendSpace1D::_bind_methods() {
 }
 
 void AnimationNodeBlendSpace1D::get_child_nodes(LocalVector<ChildNode> *r_child_nodes) {
+	r_child_nodes->reserve(r_child_nodes->size() + blend_points_used);
 	for (int i = 0; i < blend_points_used; i++) {
 		ChildNode cn;
 		cn.name = blend_points[i].name;
@@ -227,8 +228,8 @@ void AnimationNodeBlendSpace1D::set_blend_point_name(int p_point, const StringNa
 	String new_name = p_name;
 	ERR_FAIL_COND(new_name.is_empty() || new_name.contains_char('.') || new_name.contains_char('/'));
 
-	String old_name = blend_points[p_point].name;
-	if (new_name != old_name) {
+	if (p_name != blend_points[p_point].name) {
+		String old_name = blend_points[p_point].name;
 		blend_points[p_point].name = p_name;
 		emit_signal(SNAME("animation_node_renamed"), get_instance_id(), old_name, new_name);
 	}
@@ -448,7 +449,7 @@ AnimationNode::NodeTimeInfo AnimationNodeBlendSpace1D::_process(ProcessState &p_
 	if (blend_points_used == 1) {
 		// only one point available, just play that animation
 		pi.weight = 1.0;
-		AnimationNodeInstance &other_instance = p_instance.get_child_instance_by_path(get_blend_point_name(0));
+		AnimationNodeInstance &other_instance = p_instance.get_child_instance_by_path(blend_points[0].name);
 		return blend_node(p_process_state, p_instance, &other_instance, pi, FILTER_IGNORE, true, p_test_only);
 	}
 
@@ -457,15 +458,8 @@ AnimationNode::NodeTimeInfo AnimationNodeBlendSpace1D::_process(ProcessState &p_
 	NodeTimeInfo mind;
 
 	// Build weights array for all blend points.
-	LocalVector<float> weights;
-	LocalVector<double> deltas;
-	weights.resize_initialized(blend_points_used);
-	deltas.resize_initialized(blend_points_used);
-	if (sync_mode == SYNC_MODE_NONE) {
-		for (int i = 0; i < blend_points_used; i++) {
-			deltas[i] = NAN; // Not process.
-		}
-	}
+	float weights[MAX_BLEND_POINTS] = {};
+	double deltas[MAX_BLEND_POINTS];
 
 	int new_closest = -1;
 	if (blend_mode == BLEND_MODE_INTERPOLATED) {
@@ -527,23 +521,25 @@ AnimationNode::NodeTimeInfo AnimationNodeBlendSpace1D::_process(ProcessState &p_
 		// Refresh cached lengths when blend points have changed.
 		if (lengths_dirty) {
 			cached_lengths.resize(blend_points_used);
+			double *cached_lengths_ptrw = cached_lengths.ptr();
 			for (int i = 0; i < blend_points_used; i++) {
 				AnimationMixer::PlaybackInfo test_pi = p_playback_info;
 				test_pi.weight = 0;
-				AnimationNodeInstance &other_instance = p_instance.get_child_instance_by_path(get_blend_point_name(i));
+				AnimationNodeInstance &other_instance = p_instance.get_child_instance_by_path(blend_points[i].name);
 				NodeTimeInfo info = blend_node(p_process_state, p_instance, &other_instance, test_pi, FILTER_IGNORE, true, true);
-				cached_lengths[i] = (info.length > CMP_EPSILON) ? info.length : 0.0;
+				cached_lengths_ptrw[i] = (info.length > CMP_EPSILON) ? info.length : 0.0;
 			}
 			lengths_dirty = false;
 		}
+		const double *cached_lengths_ptr = cached_lengths.ptr();
 		double inv_target_length = 0.0;
 		if (sync_mode == SYNC_MODE_CYCLIC_MUTABLE) {
 			// Compute blended_len from active weights.
 			double target_length = 0.0;
 			double total_weight = 0.0;
 			for (int i = 0; i < blend_points_used; i++) {
-				if (weights[i] > 0.0f && cached_lengths[i] > CMP_EPSILON) {
-					target_length += weights[i] * cached_lengths[i];
+				if (weights[i] > 0.0f && cached_lengths_ptr[i] > CMP_EPSILON) {
+					target_length += weights[i] * cached_lengths_ptr[i];
 					total_weight += weights[i];
 				}
 			}
@@ -556,7 +552,7 @@ AnimationNode::NodeTimeInfo AnimationNodeBlendSpace1D::_process(ProcessState &p_
 			inv_target_length = inverted_cycle_length;
 		}
 		for (int i = 0; i < blend_points_used; i++) {
-			deltas[i] = pi.delta * cached_lengths[i] * inv_target_length;
+			deltas[i] = pi.delta * cached_lengths_ptr[i] * inv_target_length;
 		}
 	} else if (sync_mode == SYNC_MODE_INDEPENDENT) {
 		for (int i = 0; i < blend_points_used; i++) {
@@ -565,16 +561,14 @@ AnimationNode::NodeTimeInfo AnimationNodeBlendSpace1D::_process(ProcessState &p_
 	} else {
 		// SYNC_MODE_NONE: only active points get delta.
 		for (int i = 0; i < blend_points_used; i++) {
-			if (weights[i] >= CMP_EPSILON) {
-				deltas[i] = pi.delta;
-			}
+			deltas[i] = (weights[i] >= CMP_EPSILON) ? pi.delta : NAN;
 		}
 	}
 
 	// Special case for discrete carry.
 	if (new_closest != cur_closest && new_closest != -1 && cur_closest != -1 && blend_mode == BLEND_MODE_DISCRETE_CARRY && sync_mode < SYNC_MODE_CYCLIC_MUTABLE) {
 		AnimationNodeInstance *instance_current_closest = p_instance.get_child_instance_by_path_or_null(get_blend_point_name(cur_closest));
-		AnimationNodeInstance *instance_new_closest = p_instance.get_child_instance_by_path_or_null(get_blend_point_name(new_closest));
+		AnimationNodeInstance *instance_new_closest = p_instance.get_child_instance_by_path_or_null(blend_points[new_closest].name);
 		NodeTimeInfo from;
 		// For ping-pong loop.
 		Ref<AnimationNodeAnimation> na_c = static_cast<Ref<AnimationNodeAnimation>>(blend_points[cur_closest].node);
@@ -603,7 +597,7 @@ AnimationNode::NodeTimeInfo AnimationNodeBlendSpace1D::_process(ProcessState &p_
 		pi = p_playback_info;
 		pi.weight = weights[i];
 		pi.delta = deltas[i];
-		AnimationNodeInstance &other_instance = p_instance.get_child_instance_by_path(get_blend_point_name(i));
+		AnimationNodeInstance &other_instance = p_instance.get_child_instance_by_path(blend_points[i].name);
 		NodeTimeInfo t = blend_node(p_process_state, p_instance, &other_instance, pi, FILTER_IGNORE, true, p_test_only);
 		if (i == new_closest) {
 			mind = t;
@@ -613,7 +607,7 @@ AnimationNode::NodeTimeInfo AnimationNodeBlendSpace1D::_process(ProcessState &p_
 	if (!p_test_only && new_closest != cur_closest && new_closest != -1) {
 		Ref<AnimationNodeObserverBlendSpace> observer_ref = p_instance.get_parameter_observer();
 		if (observer_ref.is_valid()) {
-			observer_ref->emit_signal("closest_point_changed", get_blend_point_name(new_closest));
+			observer_ref->emit_signal(SNAME("closest_point_changed"), blend_points[new_closest].name);
 		}
 	}
 

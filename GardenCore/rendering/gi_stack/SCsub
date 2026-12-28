@@ -49,6 +49,7 @@ env_gi_stack.add_source_files(
         "ray_scene_assembly.cpp",
         "ray_scene_backend.cpp",
         "ray_scene_bvh.cpp",
+        "ray_scene_changes.cpp",
         "ray_scene_dirty.cpp",
         "ray_scene_emitters.cpp",
         "ray_scene_lights.cpp",

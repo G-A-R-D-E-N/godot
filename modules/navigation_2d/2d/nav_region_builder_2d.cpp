@@ -56,15 +56,15 @@ void NavRegionBuilder2D::build_iteration(NavRegionIterationBuild2D &r_build) {
 }
 
 void NavRegionBuilder2D::_build_step_process_navmesh_data(NavRegionIterationBuild2D &r_build) {
-	Vector<Vector2> _navmesh_vertices = r_build.navmesh_data.vertices;
-	Vector<Vector<int>> _navmesh_polygons = r_build.navmesh_data.polygons;
+	const Vector<Vector2> &_navmesh_vertices = r_build.navmesh_data.vertices;
+	const Vector<Vector<int>> &_navmesh_polygons = r_build.navmesh_data.polygons;
 
 	if (_navmesh_vertices.is_empty() || _navmesh_polygons.is_empty()) {
 		return;
 	}
 
 	PerformanceData &performance_data = r_build.performance_data;
-	Ref<NavRegionIteration2D> region_iteration = r_build.region_iteration;
+	const Ref<NavRegionIteration2D> &region_iteration = r_build.region_iteration;
 
 	const Transform2D &region_transform = region_iteration->transform;
 	LocalVector<Nav2D::Polygon> &navmesh_polygons = region_iteration->navmesh_polygons;
@@ -74,22 +74,23 @@ void NavRegionBuilder2D::_build_step_process_navmesh_data(NavRegionIterationBuil
 	const Vector2 *vertices_ptr = _navmesh_vertices.ptr();
 	const Vector<int> *polygons_ptr = _navmesh_polygons.ptr();
 
-	navmesh_polygons.resize(_navmesh_polygons.size());
+	const uint32_t poly_count = _navmesh_polygons.size();
+	navmesh_polygons.resize(poly_count);
 
 	real_t _new_region_surface_area = 0.0;
 	Rect2 _new_region_bounds;
 
 	bool first_vertex = true;
 
-	for (uint32_t i = 0; i < navmesh_polygons.size(); i++) {
+	for (uint32_t i = 0; i < poly_count; i++) {
 		Polygon &polygon = navmesh_polygons[i];
 		polygon.id = i;
 		polygon.owner = region_iteration.ptr();
 		polygon.surface_area = 0.0;
 
-		Vector<int> polygon_indices = polygons_ptr[i];
+		const Vector<int> &polygon_indices = polygons_ptr[i];
 
-		int polygon_size = polygon_indices.size();
+		const int polygon_size = polygon_indices.size();
 		if (polygon_size < 3) {
 			continue;
 		}
@@ -98,33 +99,18 @@ void NavRegionBuilder2D::_build_step_process_navmesh_data(NavRegionIterationBuil
 
 		bool polygon_valid = true;
 
-		polygon.vertices.resize(polygon_size);
+		polygon.vertices.resize_uninitialized(polygon_size);
+		Vector2 *poly_verts = polygon.vertices.ptr();
 
-		{
-			real_t _new_polygon_surface_area = 0.0;
-
-			for (int j(2); j < polygon_size; j++) {
-				const Triangle2 triangle = Triangle2(
-						region_transform.xform(vertices_ptr[indices_ptr[0]]),
-						region_transform.xform(vertices_ptr[indices_ptr[j - 1]]),
-						region_transform.xform(vertices_ptr[indices_ptr[j]]));
-
-				_new_polygon_surface_area += triangle.get_area();
-			}
-
-			polygon.surface_area = _new_polygon_surface_area;
-			_new_region_surface_area += _new_polygon_surface_area;
-		}
-
-		for (int j(0); j < polygon_size; j++) {
-			int vertex_index = indices_ptr[j];
+		for (int j = 0; j < polygon_size; j++) {
+			const int vertex_index = indices_ptr[j];
 			if (vertex_index < 0 || vertex_index >= vertex_count) {
 				polygon_valid = false;
 				break;
 			}
 
 			const Vector2 point_position = region_transform.xform(vertices_ptr[vertex_index]);
-			polygon.vertices[j] = point_position;
+			poly_verts[j] = point_position;
 
 			if (first_vertex) {
 				first_vertex = false;
@@ -139,12 +125,26 @@ void NavRegionBuilder2D::_build_step_process_navmesh_data(NavRegionIterationBuil
 			polygon.vertices.clear();
 			ERR_FAIL_COND_MSG(!polygon_valid, "Corrupted navigation mesh set on region. The indices of a polygon are out of range.");
 		}
+
+		{
+			real_t _new_polygon_surface_area = 0.0;
+			const Vector2 &v0 = poly_verts[0];
+
+			for (int j = 2; j < polygon_size; j++) {
+				const Triangle2 triangle = Triangle2(v0, poly_verts[j - 1], poly_verts[j]);
+
+				_new_polygon_surface_area += triangle.get_area();
+			}
+
+			polygon.surface_area = _new_polygon_surface_area;
+			_new_region_surface_area += _new_polygon_surface_area;
+		}
 	}
 
 	region_iteration->surface_area = _new_region_surface_area;
 	region_iteration->bounds = _new_region_bounds;
 
-	performance_data.pm_polygon_count = navmesh_polygons.size();
+	performance_data.pm_polygon_count = poly_count;
 }
 
 Nav2D::PointKey NavRegionBuilder2D::get_point_key(const Vector2 &p_pos, const Vector2 &p_cell_size) {
@@ -167,7 +167,7 @@ void NavRegionBuilder2D::_build_step_find_edge_connection_pairs(NavRegionIterati
 	PerformanceData &performance_data = r_build.performance_data;
 
 	const Vector2 &map_cell_size = r_build.map_cell_size;
-	Ref<NavRegionIteration2D> region_iteration = r_build.region_iteration;
+	const Ref<NavRegionIteration2D> &region_iteration = r_build.region_iteration;
 	LocalVector<Nav2D::Polygon> &navmesh_polygons = region_iteration->navmesh_polygons;
 
 	HashMap<EdgeKey, EdgeConnectionPair, EdgeKey> &connection_pairs_map = r_build.iter_connection_pairs_map;
@@ -181,10 +181,19 @@ void NavRegionBuilder2D::_build_step_find_edge_connection_pairs(NavRegionIterati
 	int free_edges_count = 0;
 	int edge_merge_error_count = 0;
 
-	for (Polygon &poly : region_iteration->navmesh_polygons) {
-		for (uint32_t p = 0; p < poly.vertices.size(); p++) {
-			const int next_point = (p + 1) % poly.vertices.size();
-			const EdgeKey ek = get_edge_key(poly.vertices[p], poly.vertices[next_point], map_cell_size);
+	for (Polygon &poly : navmesh_polygons) {
+		const uint32_t poly_verts_size = poly.vertices.size();
+		if (poly_verts_size == 0) {
+			continue;
+		}
+		const Vector2 *poly_verts = poly.vertices.ptr();
+		const PointKey first_pk = get_point_key(poly_verts[0], map_cell_size);
+		PointKey curr_pk = first_pk;
+		for (uint32_t p = 0; p < poly_verts_size; p++) {
+			const uint32_t next_point = (p + 1 == poly_verts_size) ? 0 : (p + 1);
+			const PointKey next_pk = (next_point == 0) ? first_pk : get_point_key(poly_verts[next_point], map_cell_size);
+			const EdgeKey ek(curr_pk, next_pk);
+			curr_pk = next_pk;
 
 			HashMap<EdgeKey, EdgeConnectionPair, EdgeKey>::Iterator pair_it = connection_pairs_map.find(ek);
 			if (!pair_it) {
@@ -198,8 +207,8 @@ void NavRegionBuilder2D::_build_step_find_edge_connection_pairs(NavRegionIterati
 				Connection new_connection;
 				new_connection.polygon = &poly;
 				new_connection.edge = p;
-				new_connection.pathway_start = poly.vertices[p];
-				new_connection.pathway_end = poly.vertices[next_point];
+				new_connection.pathway_start = poly_verts[p];
+				new_connection.pathway_end = poly_verts[next_point];
 
 				pair.connections[pair.size] = new_connection;
 				++pair.size;
@@ -224,7 +233,12 @@ void NavRegionBuilder2D::_build_step_find_edge_connection_pairs(NavRegionIterati
 void NavRegionBuilder2D::_build_step_merge_edge_connection_pairs(NavRegionIterationBuild2D &r_build) {
 	PerformanceData &performance_data = r_build.performance_data;
 
-	Ref<NavRegionIteration2D> region_iteration = r_build.region_iteration;
+	const Ref<NavRegionIteration2D> &region_iteration = r_build.region_iteration;
+	LocalVector<LocalVector<Connection>> &internal_connections = region_iteration->internal_connections;
+	LocalVector<ConnectableEdge> &external_edges = region_iteration->external_edges;
+	if (performance_data.pm_edge_free_count > 0) {
+		external_edges.reserve(performance_data.pm_edge_free_count);
+	}
 
 	HashMap<EdgeKey, EdgeConnectionPair, EdgeKey> &connection_pairs_map = r_build.iter_connection_pairs_map;
 
@@ -234,8 +248,8 @@ void NavRegionBuilder2D::_build_step_merge_edge_connection_pairs(NavRegionIterat
 			// Connect edge that are shared in different polygons.
 			const Connection &c1 = pair.connections[0];
 			const Connection &c2 = pair.connections[1];
-			region_iteration->internal_connections[c1.polygon->id].push_back(c2);
-			region_iteration->internal_connections[c2.polygon->id].push_back(c1);
+			internal_connections[c1.polygon->id].push_back(c2);
+			internal_connections[c2.polygon->id].push_back(c1);
 			performance_data.pm_edge_merge_count += 1;
 
 		} else {
@@ -250,7 +264,7 @@ void NavRegionBuilder2D::_build_step_merge_edge_connection_pairs(NavRegionIterat
 			ce.pathway_start = connection.pathway_start;
 			ce.pathway_end = connection.pathway_end;
 
-			region_iteration->external_edges.push_back(ce);
+			external_edges.push_back(ce);
 		}
 	}
 }

@@ -83,13 +83,15 @@ void SceneRPCInterface::_parse_rpc_config(const Variant &p_config, bool p_for_no
 	for (int i = 0; i < names.size(); i++) {
 		ERR_CONTINUE(!names[i].is_string());
 		String name = names[i].operator String();
-		ERR_CONTINUE(config[name].get_type() != Variant::DICTIONARY);
-		ERR_CONTINUE(!config[name].operator Dictionary().has("rpc_mode"));
-		Dictionary dict = config[name];
+		const Variant *entry_v = config.getptr(name);
+		ERR_CONTINUE(!entry_v || entry_v->get_type() != Variant::DICTIONARY);
+		const Dictionary dict = *entry_v;
+		const Variant *rpc_mode_v = dict.getptr("rpc_mode");
+		ERR_CONTINUE(!rpc_mode_v);
 		// Default values should match GDScript `@rpc` annotation registration and `rpc_annotation()`.
 		RPCConfig cfg;
 		cfg.name = name;
-		cfg.rpc_mode = ((MultiplayerAPI::RPCMode)dict.get("rpc_mode", MultiplayerAPI::RPC_MODE_AUTHORITY).operator int());
+		cfg.rpc_mode = ((MultiplayerAPI::RPCMode)rpc_mode_v->operator int());
 		cfg.transfer_mode = ((MultiplayerPeer::TransferMode)dict.get("transfer_mode", MultiplayerPeer::TRANSFER_MODE_RELIABLE).operator int());
 		cfg.call_local = dict.get("call_local", false).operator bool();
 		cfg.channel = dict.get("channel", 0).operator int();
@@ -104,22 +106,21 @@ void SceneRPCInterface::_parse_rpc_config(const Variant &p_config, bool p_for_no
 
 const SceneRPCInterface::RPCConfigCache &SceneRPCInterface::_get_node_config(const Node *p_node) {
 	const ObjectID oid = p_node->get_instance_id();
-	if (rpc_cache.has(oid)) {
-		return rpc_cache[oid];
+	if (const RPCConfigCache *cached = rpc_cache.getptr(oid)) {
+		return *cached;
 	}
 	RPCConfigCache cache;
 	_parse_rpc_config(p_node->get_node_rpc_config(), true, cache);
 	if (p_node->get_script_instance()) {
 		_parse_rpc_config(p_node->get_script_instance()->get_rpc_config(), false, cache);
 	}
-	rpc_cache[oid] = cache;
-	return rpc_cache[oid];
+	return rpc_cache.insert(oid, cache)->value;
 }
 
 String SceneRPCInterface::get_rpc_md5(const Object *p_obj) {
 	const Node *node = Object::cast_to<Node>(p_obj);
 	ERR_FAIL_NULL_V(node, "");
-	const RPCConfigCache cache = _get_node_config(node);
+	const RPCConfigCache &cache = _get_node_config(node);
 	String rpc_list;
 	for (const KeyValue<uint16_t, RPCConfig> &config : cache.configs) {
 		rpc_list += String(config.value.name);
@@ -244,8 +245,9 @@ void SceneRPCInterface::_process_rpc(Node *p_node, const uint16_t p_rpc_method_i
 
 	// Check that remote can call the RPC on this node.
 	const RPCConfigCache &cache_config = _get_node_config(p_node);
-	ERR_FAIL_COND(!cache_config.configs.has(p_rpc_method_id));
-	const RPCConfig &config = cache_config.configs[p_rpc_method_id];
+	const RPCConfig *config_ptr = cache_config.configs.getptr(p_rpc_method_id);
+	ERR_FAIL_NULL(config_ptr);
+	const RPCConfig config = *config_ptr;
 
 	bool can_call = false;
 	switch (config.rpc_mode) {
@@ -288,8 +290,12 @@ void SceneRPCInterface::_process_rpc(Node *p_node, const uint16_t p_rpc_method_i
 
 	int out;
 	MultiplayerAPI::decode_and_decompress_variants(args, &p_packet[p_offset], p_packet_len - p_offset, out, byte_only_or_no_args, multiplayer->is_object_decoding_allowed());
-	for (int i = 0; i < argc; i++) {
-		argp.write[i] = &args[i];
+	if (argc > 0) {
+		const Variant **argp_ptr = argp.ptrw();
+		const Variant *args_ptr = args.ptr();
+		for (int i = 0; i < argc; i++) {
+			argp_ptr[i] = &args_ptr[i];
+		}
 	}
 
 	Callable::CallError ce;
@@ -481,9 +487,10 @@ Error SceneRPCInterface::rpcp(Object *p_obj, int p_peer_id, const StringName &p_
 	bool call_local_native = false;
 	bool call_local_script = false;
 	const RPCConfigCache &config_cache = _get_node_config(node);
-	uint16_t rpc_id = config_cache.ids.has(p_method) ? config_cache.ids[p_method] : UINT16_MAX;
-	ERR_FAIL_COND_V_MSG(rpc_id == UINT16_MAX, ERR_INVALID_PARAMETER,
+	const uint16_t *rpc_id_ptr = config_cache.ids.getptr(p_method);
+	ERR_FAIL_NULL_V_MSG(rpc_id_ptr, ERR_INVALID_PARAMETER,
 			vformat("Unable to get the RPC configuration for the function \"%s\" at path: \"%s\". This happens when the method is missing or not marked for RPCs in the local script.", p_method, node->get_path()));
+	uint16_t rpc_id = *rpc_id_ptr;
 	const RPCConfig &config = config_cache.configs[rpc_id];
 
 	ERR_FAIL_COND_V_MSG(p_peer_id == caller_id && !config.call_local, ERR_INVALID_PARAMETER, "RPC '" + p_method + "' on yourself is not allowed by selected mode.");

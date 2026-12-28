@@ -63,12 +63,12 @@ layout(location = 4) out vec3 v_uv_alpha;
 
 void main() {
 	uint slot = draw_slots.items[gl_InstanceIndex];
-	uint tri_id = uint(gl_VertexIndex) / 3u;
-	uint corner = uint(gl_VertexIndex) % 3u;
+	uint vidx = uint(gl_VertexIndex);
+	uint tri_id = (vidx * 43691u) >> 17u;
+	uint corner = vidx - tri_id * 3u;
 
 	VisbufClusterRef cref = visible_clusters.clusters[slot];
 	MeshletDesc m = vgeo_load_meshlet(meshlet_descs.meshlets[cref.meshlet_index]);
-	VisbufPlacement placement = placements.items[cref.placement_index];
 	if (tri_id >= m.triangle_count) {
 		gl_Position = vec4(-2.0, -2.0, 0.0, 1.0);
 		v_vis_payload = 0u;
@@ -80,6 +80,7 @@ void main() {
 #endif
 		return;
 	}
+	VisbufPlacement placement = placements.items[cref.placement_index];
 	if (vgeo_is_mirrored(placement) && corner > 0u) {
 		corner = 3u - corner;
 	}

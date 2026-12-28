@@ -838,8 +838,8 @@ void OpenXRSpatialAnchorCapability::_process_discovery_snapshot(RID p_snapshot, 
 
 			if (entity_state == XR_SPATIAL_ENTITY_TRACKING_STATE_STOPPED_EXT) {
 				// We shouldn't get stopped anchors for discovery queries, but JIC.
-				if (anchors.has(entity_id)) {
-					Ref<OpenXRAnchorTracker> anchor = anchors[entity_id];
+				if (Ref<OpenXRAnchorTracker> *anchor_ptr = anchors.getptr(entity_id)) {
+					Ref<OpenXRAnchorTracker> anchor = *anchor_ptr;
 					anchor->invalidate_pose(SNAME("default"));
 					anchor->set_spatial_tracking_state(XR_SPATIAL_ENTITY_TRACKING_STATE_STOPPED_EXT);
 				}
@@ -848,15 +848,15 @@ void OpenXRSpatialAnchorCapability::_process_discovery_snapshot(RID p_snapshot, 
 				bool add_to_xr_server = false;
 				Ref<OpenXRAnchorTracker> anchor;
 
-				if (anchors.has(entity_id)) {
+				if (Ref<OpenXRAnchorTracker> *anchor_ptr = anchors.getptr(entity_id)) {
 					// We know about this one already.
-					anchor = anchors[entity_id];
+					anchor = *anchor_ptr;
 				} else {
 					// Create a new anchor.
 					anchor.instantiate();
 					anchor->set_spatial_context(p_spatial_context);
 					anchor->set_entity(se_extension->make_spatial_entity(se_extension->get_spatial_snapshot_context(p_snapshot), entity_id));
-					anchors[entity_id] = anchor;
+					anchors.insert(entity_id, anchor);
 
 					add_to_xr_server = true;
 				}
@@ -939,9 +939,9 @@ void OpenXRSpatialAnchorCapability::_process_update_snapshot(RID p_snapshot, RID
 			XrSpatialEntityIdEXT entity_id = query_result_data->get_entity_id(i);
 			XrSpatialEntityTrackingStateEXT entity_state = query_result_data->get_entity_state(i);
 
-			if (anchors.has(entity_id)) {
+			if (Ref<OpenXRAnchorTracker> *anchor_ptr = anchors.getptr(entity_id)) {
 				// Process our entity.
-				Ref<OpenXRAnchorTracker> anchor = anchors[entity_id];
+				Ref<OpenXRAnchorTracker> anchor = *anchor_ptr;
 
 				if (entity_state == XR_SPATIAL_ENTITY_TRACKING_STATE_STOPPED_EXT) {
 					anchor->invalidate_pose(SNAME("default"));
@@ -1043,8 +1043,7 @@ void OpenXRSpatialAnchorCapability::remove_anchor(Ref<OpenXRAnchorTracker> p_anc
 
 	// Remove it from our entity list.
 	for (KeyValue<RID, HashMap<XrSpatialEntityIdEXT, Ref<OpenXRAnchorTracker>>> &anchors : anchor_trackers) {
-		if (anchors.value.has(entity_id)) {
-			anchors.value.erase(entity_id);
+		if (anchors.value.erase(entity_id)) {
 			break;
 		}
 	}

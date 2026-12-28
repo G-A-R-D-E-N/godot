@@ -32,6 +32,7 @@
 
 #include "core/core_globals.h"
 #include "core/os/os.h"
+#include "core/string/string_builder.h"
 
 #include <cstdio>
 
@@ -117,191 +118,189 @@ void __print_line_rich(const String &p_string) {
 	// Support of those ANSI escape codes varies across terminal emulators,
 	// especially for italic and strikethrough.
 
-	String output;
+	StringBuilder sb;
+	const int str_len = p_string.length();
 	int pos = 0;
 	bool in_named_url = false;
-	while (pos <= p_string.length()) {
+	while (pos <= str_len) {
 		int brk_pos = p_string.find_char('[', pos);
 
 		if (brk_pos < 0) {
-			brk_pos = p_string.length();
+			brk_pos = str_len;
 		}
 
-		String txt = brk_pos > pos ? p_string.substr(pos, brk_pos - pos) : "";
-		if (brk_pos == p_string.length()) {
-			output += txt;
+		if (brk_pos > pos) {
+			sb.append(p_string.substr(pos, brk_pos - pos));
+		}
+		if (brk_pos == str_len) {
 			break;
 		}
 
 		int brk_end = p_string.find_char(']', brk_pos + 1);
 
 		if (brk_end == -1) {
-			txt += p_string.substr(brk_pos);
-			output += txt;
+			sb.append(p_string.substr(brk_pos));
 			break;
 		}
 		pos = brk_end + 1;
-		output += txt;
 
-		String tag = p_string.substr(brk_pos + 1, brk_end - brk_pos - 1);
+		const String tag = p_string.substr(brk_pos + 1, brk_end - brk_pos - 1);
 		if (tag == "b") {
-			output += "\u001b[1m";
+			sb.append("\u001b[1m");
 		} else if (tag == "/b") {
-			output += "\u001b[22m";
+			sb.append("\u001b[22m");
 		} else if (tag == "i") {
-			output += "\u001b[3m";
+			sb.append("\u001b[3m");
 		} else if (tag == "/i") {
-			output += "\u001b[23m";
+			sb.append("\u001b[23m");
 		} else if (tag == "u") {
-			output += "\u001b[4m";
+			sb.append("\u001b[4m");
 		} else if (tag == "/u") {
-			output += "\u001b[24m";
+			sb.append("\u001b[24m");
 		} else if (tag == "s") {
-			output += "\u001b[9m";
+			sb.append("\u001b[9m");
 		} else if (tag == "/s") {
-			output += "\u001b[29m";
+			sb.append("\u001b[29m");
 		} else if (tag == "indent") {
-			output += "    ";
+			sb.append("    ");
 		} else if (tag == "/indent") {
-			output += "";
 		} else if (tag == "code") {
-			output += "\u001b[2m";
+			sb.append("\u001b[2m");
 		} else if (tag == "/code") {
-			output += "\u001b[22m";
+			sb.append("\u001b[22m");
 		} else if (tag.begins_with("url=")) {
 			// Support named URLs using OSC 8 escape codes:
 			// <https://gist.github.com/egmontkob/eb114294efbcd5adb1944c9f3cb5feda>
 			in_named_url = true;
-			const String url_link = tag.substr(strlen("url="));
-			output += vformat("\u001b]8;;%s\u001b\\", url_link);
+			const String url_link = tag.substr(4);
+			sb.append("\u001b]8;;");
+			sb.append(url_link);
+			sb.append("\u001b\\");
 		} else if (tag == "url") {
-			output += "";
 		} else if (tag == "/url") {
 			if (in_named_url) {
-				output += "\u001b]8;;\u001b\\";
+				sb.append("\u001b]8;;\u001b\\");
 				in_named_url = false;
 			} else {
 				// While it's legal to close an URL that was never opened using OSC 8 escape codes,
 				// it would result in the code being printed to unsupported terminal emulators
 				// when using unnamed URLs.
-				output += "";
 			}
 		} else if (tag == "center") {
-			output += "\n\t\t\t";
+			sb.append("\n\t\t\t");
 		} else if (tag == "/center") {
-			output += "";
 		} else if (tag == "right") {
-			output += "\n\t\t\t\t\t\t";
+			sb.append("\n\t\t\t\t\t\t");
 		} else if (tag == "/right") {
-			output += "";
 		} else if (tag.begins_with("color=")) {
-			String color_name = tag.trim_prefix("color=");
+			const String color_name = tag.substr(6);
 			if (color_name == "black") {
-				output += "\u001b[30m";
+				sb.append("\u001b[30m");
 			} else if (color_name == "red") {
-				output += "\u001b[91m";
+				sb.append("\u001b[91m");
 			} else if (color_name == "green") {
-				output += "\u001b[92m";
+				sb.append("\u001b[92m");
 			} else if (color_name == "lime") {
-				output += "\u001b[92m";
+				sb.append("\u001b[92m");
 			} else if (color_name == "yellow") {
-				output += "\u001b[93m";
+				sb.append("\u001b[93m");
 			} else if (color_name == "blue") {
-				output += "\u001b[94m";
+				sb.append("\u001b[94m");
 			} else if (color_name == "magenta") {
-				output += "\u001b[95m";
+				sb.append("\u001b[95m");
 			} else if (color_name == "pink") {
-				output += "\u001b[38;5;218m";
+				sb.append("\u001b[38;5;218m");
 			} else if (color_name == "purple") {
-				output += "\u001b[38;5;98m";
+				sb.append("\u001b[38;5;98m");
 			} else if (color_name == "cyan") {
-				output += "\u001b[96m";
+				sb.append("\u001b[96m");
 			} else if (color_name == "white") {
-				output += "\u001b[97m";
+				sb.append("\u001b[97m");
 			} else if (color_name == "orange") {
-				output += "\u001b[38;5;208m";
+				sb.append("\u001b[38;5;208m");
 			} else if (color_name == "gray") {
-				output += "\u001b[90m";
+				sb.append("\u001b[90m");
 			} else {
 				Color c = Color::from_string(color_name, Color());
-				output += vformat("\u001b[38;2;%d;%d;%dm", c.r * 255, c.g * 255, c.b * 255);
+				sb.append(vformat("\u001b[38;2;%d;%d;%dm", c.r * 255, c.g * 255, c.b * 255));
 			}
 		} else if (tag == "/color") {
-			output += "\u001b[39m";
+			sb.append("\u001b[39m");
 		} else if (tag.begins_with("bgcolor=")) {
-			String color_name = tag.trim_prefix("bgcolor=");
+			const String color_name = tag.substr(8);
 			if (color_name == "black") {
-				output += "\u001b[40m";
+				sb.append("\u001b[40m");
 			} else if (color_name == "red") {
-				output += "\u001b[101m";
+				sb.append("\u001b[101m");
 			} else if (color_name == "green") {
-				output += "\u001b[102m";
+				sb.append("\u001b[102m");
 			} else if (color_name == "lime") {
-				output += "\u001b[102m";
+				sb.append("\u001b[102m");
 			} else if (color_name == "yellow") {
-				output += "\u001b[103m";
+				sb.append("\u001b[103m");
 			} else if (color_name == "blue") {
-				output += "\u001b[104m";
+				sb.append("\u001b[104m");
 			} else if (color_name == "magenta") {
-				output += "\u001b[105m";
+				sb.append("\u001b[105m");
 			} else if (color_name == "pink") {
-				output += "\u001b[48;5;218m";
+				sb.append("\u001b[48;5;218m");
 			} else if (color_name == "purple") {
-				output += "\u001b[48;5;98m";
+				sb.append("\u001b[48;5;98m");
 			} else if (color_name == "cyan") {
-				output += "\u001b[106m";
+				sb.append("\u001b[106m");
 			} else if (color_name == "white") {
-				output += "\u001b[107m";
+				sb.append("\u001b[107m");
 			} else if (color_name == "orange") {
-				output += "\u001b[48;5;208m";
+				sb.append("\u001b[48;5;208m");
 			} else if (color_name == "gray") {
-				output += "\u001b[100m";
+				sb.append("\u001b[100m");
 			} else {
 				Color c = Color::from_string(color_name, Color());
-				output += vformat("\u001b[48;2;%d;%d;%dm", c.r * 255, c.g * 255, c.b * 255);
+				sb.append(vformat("\u001b[48;2;%d;%d;%dm", c.r * 255, c.g * 255, c.b * 255));
 			}
 		} else if (tag == "/bgcolor") {
-			output += "\u001b[49m";
+			sb.append("\u001b[49m");
 		} else if (tag.begins_with("fgcolor=")) {
-			String color_name = tag.trim_prefix("fgcolor=");
+			const String color_name = tag.substr(8);
 			if (color_name == "black") {
-				output += "\u001b[30;40m";
+				sb.append("\u001b[30;40m");
 			} else if (color_name == "red") {
-				output += "\u001b[91;101m";
+				sb.append("\u001b[91;101m");
 			} else if (color_name == "green") {
-				output += "\u001b[92;102m";
+				sb.append("\u001b[92;102m");
 			} else if (color_name == "lime") {
-				output += "\u001b[92;102m";
+				sb.append("\u001b[92;102m");
 			} else if (color_name == "yellow") {
-				output += "\u001b[93;103m";
+				sb.append("\u001b[93;103m");
 			} else if (color_name == "blue") {
-				output += "\u001b[94;104m";
+				sb.append("\u001b[94;104m");
 			} else if (color_name == "magenta") {
-				output += "\u001b[95;105m";
+				sb.append("\u001b[95;105m");
 			} else if (color_name == "pink") {
-				output += "\u001b[38;5;218;48;5;218m";
+				sb.append("\u001b[38;5;218;48;5;218m");
 			} else if (color_name == "purple") {
-				output += "\u001b[38;5;98;48;5;98m";
+				sb.append("\u001b[38;5;98;48;5;98m");
 			} else if (color_name == "cyan") {
-				output += "\u001b[96;106m";
+				sb.append("\u001b[96;106m");
 			} else if (color_name == "white") {
-				output += "\u001b[97;107m";
+				sb.append("\u001b[97;107m");
 			} else if (color_name == "orange") {
-				output += "\u001b[38;5;208;48;5;208m";
+				sb.append("\u001b[38;5;208;48;5;208m");
 			} else if (color_name == "gray") {
-				output += "\u001b[90;100m";
+				sb.append("\u001b[90;100m");
 			} else {
 				Color c = Color::from_string(color_name, Color());
-				output += vformat("\u001b[38;2;%d;%d;%d;48;2;%d;%d;%dm", c.r * 255, c.g * 255, c.b * 255, c.r * 255, c.g * 255, c.b * 255);
+				sb.append(vformat("\u001b[38;2;%d;%d;%d;48;2;%d;%d;%dm", c.r * 255, c.g * 255, c.b * 255, c.r * 255, c.g * 255, c.b * 255));
 			}
 		} else if (tag == "/fgcolor") {
-			output += "\u001b[39;49m";
+			sb.append("\u001b[39;49m");
 		} else {
-			output += "[";
+			sb.append("[");
 			pos = brk_pos + 1;
 		}
 	}
-	output += "\u001b[0m"; // Reset.
+	sb.append("\u001b[0m");
+	const String output = sb.as_string();
 
 	if (!CoreGlobals::print_ready) {
 		__print_fallback(output, false, false);
@@ -386,10 +385,14 @@ String stringify_variants(const Span<Variant> &p_vars) {
 	if (p_vars.is_empty()) {
 		return String();
 	}
-	String result = String(p_vars[0]);
-	for (const Variant &v : Span(p_vars.ptr() + 1, p_vars.size() - 1)) {
-		result += ' ';
-		result += v.operator String();
+	if (p_vars.size() == 1) {
+		return String(p_vars[0]);
 	}
-	return result;
+	StringBuilder sb;
+	sb.append(String(p_vars[0]));
+	for (const Variant &v : Span(p_vars.ptr() + 1, p_vars.size() - 1)) {
+		sb.append(" ");
+		sb.append(v.operator String());
+	}
+	return sb.as_string();
 }

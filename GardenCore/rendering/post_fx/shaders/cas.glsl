@@ -92,13 +92,18 @@ void cas_pass(AU2 ip) {
 #ifdef MODE_SCALE
 	CasFilter(color.r, color.g, color.b, ip, cas_const0, cas_const1, false);
 	AF4 plain = textureLod(source_image, (AF2(ip) + AF2(0.5)) * inv_dest_size, 0.0);
+	imageStore(dest_image, ASU2(ip), AF4(mix(plain.rgb, sqrt(color), params.amount), plain.a));
 #else
 	CasFilter(color.r, color.g, color.b, ip, cas_const0, cas_const1, true);
 	ASU2 lp = ASU2(ip) - tile_origin;
 	AF4 plain = s_tile[lp.y][lp.x];
-	plain.rgb = sqrt(plain.rgb);
+	if (params.amount == 1.0) {
+		imageStore(dest_image, ASU2(ip), AF4(sqrt(color), plain.a));
+	} else {
+		plain.rgb = sqrt(plain.rgb);
+		imageStore(dest_image, ASU2(ip), AF4(mix(plain.rgb, sqrt(color), params.amount), plain.a));
+	}
 #endif
-	imageStore(dest_image, ASU2(ip), AF4(mix(plain.rgb, sqrt(color), params.amount), plain.a));
 }
 
 void main() {

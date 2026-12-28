@@ -44,6 +44,8 @@
 
 #include "servers/physics_3d/physics_server_3d_constants.h"
 
+#include <utility>
+
 JPH::BroadPhaseLayer JoltBody3D::_get_broad_phase_layer() const {
 	switch (mode) {
 		case PS3DE::BODY_MODE_STATIC: {
@@ -401,6 +403,21 @@ void JoltBody3D::_destroy_joint_constraints() {
 	}
 }
 
+void JoltBody3D::_detach_joints() {
+	LocalVector<JoltJoint3D *> joints_to_detach = std::move(joints);
+
+	for (JoltJoint3D *joint : joints_to_detach) {
+		if (joint->is_collision_disabled()) {
+			JoltBody3D *other_body = joint->get_body_a() == this ? joint->get_body_b() : joint->get_body_a();
+			if (other_body != nullptr && other_body != this) {
+				other_body->remove_collision_exception(rid);
+			}
+		}
+
+		joint->detach_bodies();
+	}
+}
+
 void JoltBody3D::_clear_areas() {
 	if (!in_space()) {
 		return;
@@ -511,6 +528,8 @@ JoltBody3D::JoltBody3D() :
 }
 
 JoltBody3D::~JoltBody3D() {
+	_detach_joints();
+
 	if (direct_state != nullptr) {
 		memdelete(direct_state);
 		direct_state = nullptr;
@@ -1068,9 +1087,9 @@ void JoltBody3D::add_joint(JoltJoint3D *p_joint) {
 }
 
 void JoltBody3D::remove_joint(JoltJoint3D *p_joint) {
-	joints.erase(p_joint);
-
-	_joints_changed();
+	if (joints.erase(p_joint)) {
+		_joints_changed();
+	}
 }
 
 void JoltBody3D::call_queries() {

@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "GardenCore/rendering/gi_stack/ddgi_light_tracker.h"
 #include "GardenCore/rendering/gi_stack/shaders/ddgi.glsl.gen.h"
 #include "GardenCore/rendering/gi_stack/shaders/ddgi_trace.glsl.gen.h"
 
@@ -247,6 +248,7 @@ public:
 		RID geometry_reset_ubo;
 		RID debug_texture;
 		Size2i debug_size;
+		uint64_t debug_produced_frame = UINT64_MAX;
 		RID sky_texture;
 		RID light_query_buffer;
 		RID light_result_buffer;
@@ -279,6 +281,8 @@ private:
 	bool trace_hw_valid = false;
 	bool use_octmap_array = false;
 	RID reflect_ubo;
+	LocalVector<DDGILightTracker::Box> light_reset_boxes;
+	uint64_t light_reset_frame = UINT64_MAX;
 	LocalVector<AABB> geometry_boxes;
 	bool geometry_overflow = false;
 	uint64_t geometry_frame = UINT64_MAX;
@@ -305,7 +309,7 @@ public:
 	void free();
 
 	void update(const Ref<RenderSceneBuffersRD> &p_render_buffers, const Vector3 &p_camera_position, bool p_reset = false);
-	void trace_surfels(const Ref<Volume> &p_volume, const LocalVector<RD::Uniform> &p_surfel_uniforms, RID p_indirect_buffer, uint32_t p_indirect_offset);
+	bool trace_surfels(const Ref<Volume> &p_volume, const LocalVector<RD::Uniform> &p_surfel_uniforms, RID p_indirect_buffer, uint32_t p_indirect_offset);
 	bool trace_rtgi(const Ref<Volume> &p_volume, RID p_output, const LocalVector<RD::Uniform> &p_uniforms, uint32_t p_x_groups, uint32_t p_y_groups);
 	bool trace_light_queries(const Ref<Volume> &p_volume, RID p_render_target, RID p_environment, SkyRD::Sky *p_sky, RID p_camera_attributes, uint32_t p_flags);
 	bool trace_reflect(const Ref<Volume> &p_volume, const ReflectInputs &p_inputs);

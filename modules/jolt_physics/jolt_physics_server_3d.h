@@ -56,6 +56,7 @@ class JoltPhysicsServer3D final : public PhysicsServer3D {
 	mutable RID_PtrOwner<JoltJoint3D, true> joint_owner;
 
 	HashSet<JoltSpace3D *> active_spaces;
+	LocalVector<JoltSpace3D *> deferred_free_spaces;
 
 	LocalVector<JoltArea3D *> pending_destroy_areas;
 	LocalVector<JoltBody3D *> pending_destroy_bodies;

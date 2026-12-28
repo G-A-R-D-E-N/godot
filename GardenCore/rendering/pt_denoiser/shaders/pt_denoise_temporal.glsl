@@ -155,8 +155,8 @@ void main() {
 
 	vec2 mv_diff = textureLod(sampler2D(primary_mv_tex, nearest_sampler), uv, 0.0).xy;
 	if (params.use_matrices != 0u && mv_diff == vec2(-1.0)) {
-		// FSR2 leaves (-1, -1) on static geometry; rebuild camera motion from depth.
-		vec4 prev_clip = params.clip_to_prev_clip * vec4(uv * 2.0 - 1.0, depth * 2.0 - 1.0, 1.0);
+		// FSR2 leaves (-1, -1) on static geometry; rebuild camera motion from reverse-Z [0, 1] depth.
+		vec4 prev_clip = params.clip_to_prev_clip * vec4(uv * 2.0 - 1.0, depth, 1.0);
 		mv_diff = abs(prev_clip.w) > 1e-8 ? ((prev_clip.xy / prev_clip.w) * 0.5 + 0.5 - uv) : vec2(0.0);
 	}
 	vec2 mv_spec = textureLod(sampler2D(specular_mv_tex, nearest_sampler), uv, 0.0).xy;

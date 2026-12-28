@@ -189,6 +189,7 @@ bool PtRestir::_allocate_buffers(const Size2i &p_size) {
 	allocated_size = p_size;
 	history_valid = false;
 	history_slot = 0;
+	last_frame_index = 0;
 	return true;
 }
 
@@ -204,9 +205,10 @@ bool PtRestir::sync_buffers(const Size2i &p_size) {
 
 void PtRestir::reset_history() {
 	history_valid = false;
+	last_frame_index = 0;
 }
 
-void PtRestir::_update_params(RD *p_rd, const RunInputs &p_inputs, bool p_use_history) {
+bool PtRestir::_update_params(RD *p_rd, const RunInputs &p_inputs, bool p_use_history) {
 	ParamsUbo ubo;
 	_store_projection(p_inputs.inv_projection, ubo.inv_proj);
 	_store_transform(p_inputs.inv_view, ubo.inv_view);
@@ -223,7 +225,7 @@ void PtRestir::_update_params(RD *p_rd, const RunInputs &p_inputs, bool p_use_hi
 	ubo.max_spatial_m = p_inputs.max_spatial_m;
 	ubo.depth_threshold = 0.05f;
 	ubo.normal_threshold = 0.85f;
-	p_rd->buffer_update(params_ubo, 0, sizeof(ParamsUbo), &ubo);
+	return p_rd->buffer_update(params_ubo, 0, sizeof(ParamsUbo), &ubo) == OK;
 }
 
 RID PtRestir::_build_temporal_uniform_set(RD *p_rd, const RunInputs &p_inputs, RID p_prev_reservoirs) {
@@ -288,24 +290,38 @@ RID PtRestir::_build_spatial_uniform_set(RD *p_rd, const RunInputs &p_inputs, RI
 	return (cache && p_shader_rid.is_valid()) ? cache->get_cache_vec(p_shader_rid, 0, uniforms) : RID();
 }
 
-void PtRestir::run(const RunInputs &p_inputs) {
+bool PtRestir::run(const RunInputs &p_inputs) {
 	if (!is_ready() || temporal_pipeline.is_null() || spatial_pipeline.is_null()) {
-		return;
+		history_valid = false;
+		last_frame_index = 0;
+		return false;
 	}
 	if (p_inputs.depth_texture.is_null() || p_inputs.normal_roughness_texture.is_null() ||
 			p_inputs.in_diffuse_rad_dist.is_null() || p_inputs.in_specular_rad_dist.is_null() ||
 			p_inputs.out_diffuse_rad_dist.is_null() || p_inputs.out_specular_rad_dist.is_null()) {
-		return;
+		history_valid = false;
+		last_frame_index = 0;
+		return false;
 	}
 	RD *rd = RD::get_singleton();
 	if (rd == nullptr) {
-		return;
+		history_valid = false;
+		last_frame_index = 0;
+		return false;
+	}
+
+	if (history_valid && p_inputs.frame_index != last_frame_index + 1u) {
+		history_valid = false;
 	}
 
 	uint32_t read_slot = history_slot;
 	uint32_t write_slot = 1u - history_slot;
-	bool use_history = history_valid && p_inputs.prev_depth_texture.is_valid() && p_inputs.prev_normal_roughness_texture.is_valid();
-	_update_params(rd, p_inputs, use_history);
+	bool use_history = history_valid && p_inputs.has_prev_gbuffer && p_inputs.prev_depth_texture.is_valid() && p_inputs.prev_normal_roughness_texture.is_valid();
+	if (!_update_params(rd, p_inputs, use_history)) {
+		history_valid = false;
+		last_frame_index = 0;
+		return false;
+	}
 
 	uint32_t gx = uint32_t((allocated_size.width + 7) / 8);
 	uint32_t gy = uint32_t((allocated_size.height + 7) / 8);
@@ -313,15 +329,23 @@ void PtRestir::run(const RunInputs &p_inputs) {
 	static const bool pt_profile = (OS::get_singleton() && OS::get_singleton()->get_environment("GARDEN_PT_PROFILE") == "1") ||
 			(ProjectSettings::get_singleton() && ProjectSettings::get_singleton()->has_setting("rendering/global_illumination/path_tracing/profile") && bool(ProjectSettings::get_singleton()->get_setting("rendering/global_illumination/path_tracing/profile")));
 	RID temp_set = _build_temporal_uniform_set(rd, p_inputs, history_reservoirs[read_slot]);
-	if (temp_set.is_valid()) {
-		RD::ComputeListID cl = rd->compute_list_begin();
-		rd->compute_list_bind_compute_pipeline(cl, temporal_pipeline);
-		rd->compute_list_bind_uniform_set(cl, temp_set, 0);
-		rd->compute_list_dispatch(cl, gx, gy, 1);
-		rd->compute_list_end();
-		if (pt_profile) {
-			rd->capture_timestamp("PT ReSTIR Temporal End");
-		}
+	if (temp_set.is_null()) {
+		history_valid = false;
+		last_frame_index = 0;
+		return false;
+	}
+	RD::ComputeListID temp_cl = rd->compute_list_begin();
+	if (temp_cl == RD::INVALID_ID) {
+		history_valid = false;
+		last_frame_index = 0;
+		return false;
+	}
+	rd->compute_list_bind_compute_pipeline(temp_cl, temporal_pipeline);
+	rd->compute_list_bind_uniform_set(temp_cl, temp_set, 0);
+	rd->compute_list_dispatch(temp_cl, gx, gy, 1);
+	rd->compute_list_end();
+	if (pt_profile) {
+		rd->capture_timestamp("PT ReSTIR Temporal End");
 	}
 
 	bool use_vis = p_inputs.ray_scene != nullptr && p_inputs.ray_scene->is_ready() && p_inputs.ray_scene->uses_hardware() && _ensure_spatial_hw_pipeline(p_inputs.ray_scene->get_alpha_generation());
@@ -341,22 +365,32 @@ void PtRestir::run(const RunInputs &p_inputs) {
 		}
 	}
 	RID spat_set = _build_spatial_uniform_set(rd, p_inputs, history_reservoirs[write_slot], active_spatial_shader);
-	if (spat_set.is_valid()) {
-		RD::ComputeListID cl = rd->compute_list_begin();
-		rd->compute_list_bind_compute_pipeline(cl, active_spatial_pipe);
-		rd->compute_list_bind_uniform_set(cl, spat_set, 0);
-		if (use_vis) {
-			rd->compute_list_bind_uniform_set(cl, scene_set, 1);
-		}
-		rd->compute_list_dispatch(cl, gx, gy, 1);
-		rd->compute_list_end();
-		if (pt_profile) {
-			rd->capture_timestamp("PT ReSTIR Spatial End");
-		}
+	if (spat_set.is_null()) {
+		history_valid = false;
+		last_frame_index = 0;
+		return false;
+	}
+	RD::ComputeListID spat_cl = rd->compute_list_begin();
+	if (spat_cl == RD::INVALID_ID) {
+		history_valid = false;
+		last_frame_index = 0;
+		return false;
+	}
+	rd->compute_list_bind_compute_pipeline(spat_cl, active_spatial_pipe);
+	rd->compute_list_bind_uniform_set(spat_cl, spat_set, 0);
+	if (use_vis) {
+		rd->compute_list_bind_uniform_set(spat_cl, scene_set, 1);
+	}
+	rd->compute_list_dispatch(spat_cl, gx, gy, 1);
+	rd->compute_list_end();
+	if (pt_profile) {
+		rd->capture_timestamp("PT ReSTIR Spatial End");
 	}
 
 	history_slot = write_slot;
 	history_valid = true;
+	last_frame_index = p_inputs.frame_index;
+	return true;
 }
 
 void PtRestir::release_buffers() {
@@ -380,6 +414,7 @@ void PtRestir::release_buffers() {
 	history_reservoirs[1] = RID();
 	allocated_size = Size2i();
 	history_valid = false;
+	last_frame_index = 0;
 }
 
 void PtRestir::release() {

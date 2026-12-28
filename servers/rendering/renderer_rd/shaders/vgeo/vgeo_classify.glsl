@@ -153,6 +153,7 @@ layout(push_constant, std430) uniform Params {
 #define FLAG_EXACT_BOUNDS 256u
 #define FLAG_FINER_HIDDEN_TEST 512u
 #define FLAG_HIDE_PULLED 2048u
+#define FLAG_ORTHO 4096u
 #define FLAG_LISTED_COPIES 0x40000000u
 
 #define SW_MAX_EXTENT_PX 120.0
@@ -187,6 +188,9 @@ float vgeo_project_lod_error(vec3 p_world_center, float p_world_radius, float p_
 	}
 	if (p_world_error >= 5e29) {
 		return 1e30;
+	}
+	if ((params.flags & FLAG_ORTHO) != 0u) {
+		return p_world_error * p_proj_scale_y;
 	}
 	float dist = length(p_world_center - p_cam_pos) - p_world_radius;
 	if (dist <= 1e-4) {
@@ -473,7 +477,7 @@ void vgeo_test_object(uint p_batch, uint p_placement) {
 			atomicAdd(counters.stat_objects, 1u);
 		}
 	}
-	bool too_small = 2.0 * radius * params.viewport_and_thresh.w < params.smallest_object_px * distance(center, params.camera_pos.xyz);
+	bool too_small = 2.0 * radius * params.viewport_and_thresh.w < params.smallest_object_px * ((params.flags & FLAG_ORTHO) != 0u ? 1.0 : distance(center, params.camera_pos.xyz));
 	if (too_small || (look == 0u && !vgeo_sphere_in_frustum(center, radius, batch.draw_flags))) {
 		if (vgeo_collects_stats()) {
 			atomicAdd(counters.stat_objects_out_of_view, 1u);
@@ -497,7 +501,7 @@ void vgeo_test_object(uint p_batch, uint p_placement) {
 		}
 	}
 
-	float nearest = length(center - params.camera_pos.xyz) - radius;
+	float nearest = (params.flags & FLAG_ORTHO) != 0u ? 1.0 : (length(center - params.camera_pos.xyz) - radius);
 	float min_parent_error = max(params.camera_pos.w * nearest * 0.999 / (params.viewport_and_thresh.w * max(vgeo_get_scale(placement), 1e-6)), 0.0);
 	uint cluster_count = min_parent_error > 0.0 ? vgeo_count_near_enough(batch, min_parent_error) : batch.meshlet_count;
 	VisbufClusterRef cref = VisbufClusterRef(batch.meshlet_offset, p_placement, batch.draw_flags, batch.material_id, p_batch);

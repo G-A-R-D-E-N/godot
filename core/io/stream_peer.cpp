@@ -44,11 +44,12 @@ Error StreamPeer::_put_data(const Vector<uint8_t> &p_data) {
 
 Array StreamPeer::_put_partial_data(const Vector<uint8_t> &p_data) {
 	Array ret;
+	ret.resize(2);
 
 	int len = p_data.size();
 	if (len == 0) {
-		ret.push_back(OK);
-		ret.push_back(0);
+		ret[0] = OK;
+		ret[1] = 0;
 		return ret;
 	}
 
@@ -59,43 +60,45 @@ Array StreamPeer::_put_partial_data(const Vector<uint8_t> &p_data) {
 	if (err != OK) {
 		sent = 0;
 	}
-	ret.push_back(err);
-	ret.push_back(sent);
+	ret[0] = err;
+	ret[1] = sent;
 	return ret;
 }
 
 Array StreamPeer::_get_data(int p_bytes) {
 	Array ret;
+	ret.resize(2);
 
 	Vector<uint8_t> data;
 	data.resize(p_bytes);
 	if (data.size() != p_bytes) {
-		ret.push_back(ERR_OUT_OF_MEMORY);
-		ret.push_back(Vector<uint8_t>());
+		ret[0] = ERR_OUT_OF_MEMORY;
+		ret[1] = Vector<uint8_t>();
 		return ret;
 	}
 
 	uint8_t *w = data.ptrw();
 	Error err = get_data(&w[0], p_bytes);
 
-	ret.push_back(err);
-	ret.push_back(data);
+	ret[0] = err;
+	ret[1] = data;
 	return ret;
 }
 
 Array StreamPeer::_get_partial_data(int p_bytes) {
 	Array ret;
+	ret.resize(2);
 
 	Vector<uint8_t> data;
-	data.resize(p_bytes);
+	data.resize_uninitialized(p_bytes);
 	if (data.size() != p_bytes) {
-		ret.push_back(ERR_OUT_OF_MEMORY);
-		ret.push_back(Vector<uint8_t>());
+		ret[0] = ERR_OUT_OF_MEMORY;
+		ret[1] = Vector<uint8_t>();
 		return ret;
 	}
 
 	uint8_t *w = data.ptrw();
-	int received;
+	int received = 0;
 	Error err = get_partial_data(&w[0], p_bytes, received);
 
 	if (err != OK) {
@@ -104,8 +107,8 @@ Array StreamPeer::_get_partial_data(int p_bytes) {
 		data.resize(received);
 	}
 
-	ret.push_back(err);
-	ret.push_back(data);
+	ret[0] = err;
+	ret[1] = data;
 	return ret;
 }
 
@@ -231,7 +234,7 @@ void StreamPeer::put_var(const Variant &p_variant, bool p_full_objects) {
 	int len = 0;
 	Vector<uint8_t> buf;
 	encode_variant(p_variant, nullptr, len, p_full_objects);
-	buf.resize(len);
+	buf.resize_uninitialized(len);
 	put_32(len);
 	encode_variant(p_variant, buf.ptrw(), len, p_full_objects);
 	put_data(buf.ptr(), buf.size());
@@ -364,11 +367,12 @@ String StreamPeer::get_string(int p_bytes) {
 	ERR_FAIL_COND_V(p_bytes < 0, String());
 
 	Vector<char> buf;
-	Error err = buf.resize(p_bytes + 1);
+	Error err = buf.resize_uninitialized(p_bytes + 1);
 	ERR_FAIL_COND_V(err != OK, String());
-	err = get_data((uint8_t *)&buf[0], p_bytes);
+	char *w = buf.ptrw();
+	err = get_data((uint8_t *)w, p_bytes);
 	ERR_FAIL_COND_V(err != OK, String());
-	buf.write[p_bytes] = 0;
+	w[p_bytes] = 0;
 	return buf.ptr();
 }
 
@@ -379,7 +383,7 @@ String StreamPeer::get_utf8_string(int p_bytes) {
 	ERR_FAIL_COND_V(p_bytes < 0, String());
 
 	Vector<uint8_t> buf;
-	Error err = buf.resize(p_bytes);
+	Error err = buf.resize_uninitialized(p_bytes);
 	ERR_FAIL_COND_V(err != OK, String());
 	err = get_data(buf.ptrw(), p_bytes);
 	ERR_FAIL_COND_V(err != OK, String());
@@ -390,7 +394,7 @@ String StreamPeer::get_utf8_string(int p_bytes) {
 Variant StreamPeer::get_var(bool p_allow_objects) {
 	int len = get_32();
 	Vector<uint8_t> var;
-	Error err = var.resize(len);
+	Error err = var.resize_uninitialized(len);
 	ERR_FAIL_COND_V(err != OK, Variant());
 	err = get_data(var.ptrw(), len);
 	ERR_FAIL_COND_V(err != OK, Variant());
@@ -515,7 +519,9 @@ Error StreamPeerBuffer::put_data(const uint8_t *p_data, int p_bytes) {
 		return OK;
 	}
 
-	if (pointer + p_bytes > data.size()) {
+	if (pointer == data.size()) {
+		data.resize_uninitialized(pointer + p_bytes);
+	} else if (pointer + p_bytes > data.size()) {
 		data.resize(pointer + p_bytes);
 	}
 

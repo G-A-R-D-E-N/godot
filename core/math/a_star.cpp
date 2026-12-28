@@ -208,9 +208,13 @@ bool AStar3D::has_point(int64_t p_id) const {
 
 PackedInt64Array AStar3D::get_point_ids() {
 	PackedInt64Array point_list;
-
-	for (KeyValue<int64_t, Point *> &kv : points) {
-		point_list.push_back(kv.key);
+	if (!points.is_empty()) {
+		point_list.resize(points.size());
+		int64_t *list_ptr = point_list.ptrw();
+		int idx = 0;
+		for (const KeyValue<int64_t, Point *> &kv : points) {
+			list_ptr[idx++] = kv.key;
+		}
 	}
 
 	return point_list;
@@ -221,9 +225,14 @@ Vector<int64_t> AStar3D::get_point_connections(int64_t p_id) {
 	ERR_FAIL_COND_V_MSG(!p_entry, Vector<int64_t>(), vformat("Can't get point's connections. Point with id: %d doesn't exist.", p_id));
 
 	Vector<int64_t> point_list;
-
-	for (KeyValue<int64_t, Point *> &kv : (*p_entry)->neighbors) {
-		point_list.push_back(kv.key);
+	const AHashMap<int64_t, Point *> &neighbors = (*p_entry)->neighbors;
+	if (!neighbors.is_empty()) {
+		point_list.resize(neighbors.size());
+		int64_t *list_ptr = point_list.ptrw();
+		int idx = 0;
+		for (const KeyValue<int64_t, Point *> &kv : neighbors) {
+			list_ptr[idx++] = kv.key;
+		}
 	}
 
 	return point_list;

@@ -50,64 +50,82 @@ void AudioEffectDelayInstance::process(const AudioFrame *p_src_frames, AudioFram
 }
 
 void AudioEffectDelayInstance::_process_chunk(const AudioFrame *p_src_frames, AudioFrame *p_dst_frames, int p_frame_count) {
+	if (p_frame_count <= 0) {
+		return;
+	}
+
 	float main_level_f = base->dry;
 
 	float mix_rate = AudioServer::get_singleton()->get_mix_rate();
 
-	float tap_1_level_f = base->tap_1_active ? Math::db_to_linear(base->tap_1_level) : 0.0;
-	int tap_1_delay_frames = int((base->tap_1_delay_ms / 1000.0) * mix_rate);
+	const bool tap_1_active = base->tap_1_active;
+	int tap_1_delay_frames = 0;
+	AudioFrame tap1_vol;
+	if (tap_1_active) {
+		float tap_1_level_f = Math::db_to_linear(base->tap_1_level);
+		tap_1_delay_frames = int((base->tap_1_delay_ms / 1000.0) * mix_rate);
+		tap1_vol = AudioFrame(tap_1_level_f * CLAMP(1.0 - base->tap_1_pan, 0, 1), tap_1_level_f * CLAMP(1.0 + base->tap_1_pan, 0, 1));
+	}
 
-	float tap_2_level_f = base->tap_2_active ? Math::db_to_linear(base->tap_2_level) : 0.0;
-	int tap_2_delay_frames = int((base->tap_2_delay_ms / 1000.0) * mix_rate);
+	const bool tap_2_active = base->tap_2_active;
+	int tap_2_delay_frames = 0;
+	AudioFrame tap2_vol;
+	if (tap_2_active) {
+		float tap_2_level_f = Math::db_to_linear(base->tap_2_level);
+		tap_2_delay_frames = int((base->tap_2_delay_ms / 1000.0) * mix_rate);
+		tap2_vol = AudioFrame(tap_2_level_f * CLAMP(1.0 - base->tap_2_pan, 0, 1), tap_2_level_f * CLAMP(1.0 + base->tap_2_pan, 0, 1));
+	}
 
 	float feedback_level_f = base->feedback_active ? Math::db_to_linear(base->feedback_level) : 0.0;
 	unsigned int feedback_delay_frames = int((base->feedback_delay_ms / 1000.0) * mix_rate);
 
-	AudioFrame tap1_vol = AudioFrame(tap_1_level_f, tap_1_level_f);
-
-	tap1_vol.left *= CLAMP(1.0 - base->tap_1_pan, 0, 1);
-	tap1_vol.right *= CLAMP(1.0 + base->tap_1_pan, 0, 1);
-
-	AudioFrame tap2_vol = AudioFrame(tap_2_level_f, tap_2_level_f);
-
-	tap2_vol.left *= CLAMP(1.0 - base->tap_2_pan, 0, 1);
-	tap2_vol.right *= CLAMP(1.0 + base->tap_2_pan, 0, 1);
-
 	// feedback lowpass here
 	float lpf_c = std::exp(-Math::TAU * base->feedback_lowpass / mix_rate); // 0 .. 10khz
 	float lpf_ic = 1.0 - lpf_c;
+	const float fb_lpf_gain = feedback_level_f * lpf_ic;
 
 	const AudioFrame *src = p_src_frames;
 	AudioFrame *dst = p_dst_frames;
 	AudioFrame *rb_buf = ring_buffer.ptrw();
 	AudioFrame *fb_buf = feedback_buffer.ptrw();
 
+	uint32_t rb_pos = ring_buffer_pos;
+	const uint32_t rb_mask = ring_buffer_mask;
+	uint32_t fb_pos = feedback_buffer_pos;
+	AudioFrame cur_h = h;
+
 	for (int i = 0; i < p_frame_count; i++) {
-		rb_buf[ring_buffer_pos & ring_buffer_mask] = src[i];
+		rb_buf[rb_pos & rb_mask] = src[i];
 
-		AudioFrame main_val = src[i] * main_level_f;
-		AudioFrame tap_1_val = rb_buf[(ring_buffer_pos - tap_1_delay_frames) & ring_buffer_mask] * tap1_vol;
-		AudioFrame tap_2_val = rb_buf[(ring_buffer_pos - tap_2_delay_frames) & ring_buffer_mask] * tap2_vol;
+		AudioFrame out = src[i] * main_level_f;
+		if (tap_1_active) {
+			out += rb_buf[(rb_pos - tap_1_delay_frames) & rb_mask] * tap1_vol;
+		}
+		if (tap_2_active) {
+			out += rb_buf[(rb_pos - tap_2_delay_frames) & rb_mask] * tap2_vol;
+		}
 
-		AudioFrame out = main_val + tap_1_val + tap_2_val;
-
-		out += fb_buf[feedback_buffer_pos];
+		out += fb_buf[fb_pos];
 
 		//apply lowpass and feedback gain
-		AudioFrame fb_in = out * feedback_level_f * lpf_ic + h * lpf_c;
+		AudioFrame fb_in = out * fb_lpf_gain + cur_h * lpf_c;
 		fb_in.undenormalize(); //avoid denormals
 
-		h = fb_in;
-		fb_buf[feedback_buffer_pos] = fb_in;
+		cur_h = fb_in;
+		fb_buf[fb_pos] = fb_in;
 
 		dst[i] = out;
 
-		ring_buffer_pos++;
+		rb_pos++;
 
-		if ((++feedback_buffer_pos) >= feedback_delay_frames) {
-			feedback_buffer_pos = 0;
+		if ((++fb_pos) >= feedback_delay_frames) {
+			fb_pos = 0;
 		}
 	}
+
+	ring_buffer_pos = rb_pos;
+	feedback_buffer_pos = fb_pos;
+	h = cur_h;
 }
 
 Ref<AudioEffectInstance> AudioEffectDelay::instantiate() {

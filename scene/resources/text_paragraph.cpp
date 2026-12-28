@@ -182,18 +182,20 @@ void TextParagraph::_shape_lines() const {
 		int start = 0;
 		dropcap_lines = 0;
 
+		const Size2 dropcap_size = TS->shaped_text_get_size(dropcap_rid);
 		if (TS->shaped_text_get_orientation(dropcap_rid) == TextServer::ORIENTATION_HORIZONTAL) {
-			h_offset = TS->shaped_text_get_size(dropcap_rid).x + dropcap_margins.size.x + dropcap_margins.position.x;
-			v_offset = TS->shaped_text_get_size(dropcap_rid).y + dropcap_margins.size.y + dropcap_margins.position.y;
+			h_offset = dropcap_size.x + dropcap_margins.size.x + dropcap_margins.position.x;
+			v_offset = dropcap_size.y + dropcap_margins.size.y + dropcap_margins.position.y;
 		} else {
-			h_offset = TS->shaped_text_get_size(dropcap_rid).y + dropcap_margins.size.y + dropcap_margins.position.y;
-			v_offset = TS->shaped_text_get_size(dropcap_rid).x + dropcap_margins.size.x + dropcap_margins.position.x;
+			h_offset = dropcap_size.y + dropcap_margins.size.y + dropcap_margins.position.y;
+			v_offset = dropcap_size.x + dropcap_margins.size.x + dropcap_margins.position.x;
 		}
 
 		Size2i range = TS->shaped_text_get_range(rid);
 		if (h_offset > 0) {
 			// Dropcap, flow around.
 			PackedInt32Array line_breaks = TS->shaped_text_get_line_breaks(rid, width - h_offset, 0, brk_flags);
+			lines_rid.reserve(line_breaks.size() / 2);
 			for (int i = 0; i < line_breaks.size(); i = i + 2) {
 				RID line = TS->shaped_text_substr(rid, line_breaks[i], line_breaks[i + 1] - line_breaks[i]);
 				float h = (TS->shaped_text_get_orientation(line) == TextServer::ORIENTATION_HORIZONTAL) ? TS->shaped_text_get_size(line).y : TS->shaped_text_get_size(line).x;
@@ -213,6 +215,7 @@ void TextParagraph::_shape_lines() const {
 		// Use fixed for the rest of lines.
 		if (start == 0 || start < range.y) {
 			PackedInt32Array line_breaks = TS->shaped_text_get_line_breaks(rid, width, start, brk_flags);
+			lines_rid.reserve(lines_rid.size() + line_breaks.size() / 2);
 			for (int i = 0; i < line_breaks.size(); i = i + 2) {
 				RID line = TS->shaped_text_substr(rid, line_breaks[i], line_breaks[i + 1] - line_breaks[i]);
 				if (!tab_stops.is_empty()) {

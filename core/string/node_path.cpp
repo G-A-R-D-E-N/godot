@@ -230,15 +230,31 @@ StringName NodePath::get_concatenated_names() const {
 
 	if (!data->concatenated_path) {
 		int pc = data->path.size();
-		String concatenated;
-		const StringName *sn = data->path.ptr();
-		for (int i = 0; i < pc; i++) {
-			if (i > 0) {
-				concatenated += "/";
+		if (pc == 1) {
+			data->concatenated_path = data->path[0];
+		} else if (pc > 1) {
+			const StringName *sn = data->path.ptr();
+			int total_len = pc - 1;
+			for (int i = 0; i < pc; i++) {
+				total_len += sn[i].string().length();
 			}
-			concatenated += sn[i].string();
+			String concatenated;
+			concatenated.resize_uninitialized(total_len + 1);
+			char32_t *dst = concatenated.ptrw();
+			for (int i = 0; i < pc; i++) {
+				if (i > 0) {
+					*dst++ = '/';
+				}
+				const String &s = sn[i].string();
+				const int len = s.length();
+				if (len > 0) {
+					memcpy(dst, s.ptr(), sizeof(char32_t) * len);
+					dst += len;
+				}
+			}
+			*dst = 0;
+			data->concatenated_path = concatenated;
 		}
-		data->concatenated_path = concatenated;
 	}
 	return data->concatenated_path;
 }
@@ -248,15 +264,31 @@ StringName NodePath::get_concatenated_subnames() const {
 
 	if (!data->concatenated_subpath) {
 		int spc = data->subpath.size();
-		String concatenated;
-		const StringName *ssn = data->subpath.ptr();
-		for (int i = 0; i < spc; i++) {
-			if (i > 0) {
-				concatenated += ":";
+		if (spc == 1) {
+			data->concatenated_subpath = data->subpath[0];
+		} else if (spc > 1) {
+			const StringName *ssn = data->subpath.ptr();
+			int total_len = spc - 1;
+			for (int i = 0; i < spc; i++) {
+				total_len += ssn[i].string().length();
 			}
-			concatenated += ssn[i].string();
+			String concatenated;
+			concatenated.resize_uninitialized(total_len + 1);
+			char32_t *dst = concatenated.ptrw();
+			for (int i = 0; i < spc; i++) {
+				if (i > 0) {
+					*dst++ = ':';
+				}
+				const String &s = ssn[i].string();
+				const int len = s.length();
+				if (len > 0) {
+					memcpy(dst, s.ptr(), sizeof(char32_t) * len);
+					dst += len;
+				}
+			}
+			*dst = 0;
+			data->concatenated_subpath = concatenated;
 		}
-		data->concatenated_subpath = concatenated;
 	}
 	return data->concatenated_subpath;
 }
@@ -354,6 +386,22 @@ bool NodePath::is_empty() const {
 
 void NodePath::simplify() {
 	if (!data) {
+		return;
+	}
+	const int64_t path_size = data->path.size();
+	if (path_size <= 1) {
+		return;
+	}
+	bool needs_simplify = false;
+	const StringName *path_ptr = data->path.ptr();
+	for (int64_t i = 0; i < path_size; i++) {
+		const String &seg = path_ptr[i].string();
+		if (seg == "." || (i > 0 && seg == ".." && path_ptr[i - 1].string() != "." && path_ptr[i - 1].string() != "..")) {
+			needs_simplify = true;
+			break;
+		}
+	}
+	if (!needs_simplify) {
 		return;
 	}
 	_copy_on_write();
@@ -477,6 +525,7 @@ NodePath::NodePath(const String &p_path) {
 		return;
 	}
 	data->path.resize(slices);
+	StringName *path_w = data->path.ptrw();
 	last_is_slash = true;
 	int from = (int)absolute;
 	int slice = 0;
@@ -485,8 +534,8 @@ NodePath::NodePath(const String &p_path) {
 		if (path[i] == '/' || path[i] == 0) {
 			if (!last_is_slash) {
 				String name = path.substr(from, i - from);
-				ERR_FAIL_INDEX(slice, data->path.size());
-				data->path.write[slice++] = name;
+				ERR_FAIL_INDEX(slice, slices);
+				path_w[slice++] = name;
 			}
 			from = i + 1;
 			last_is_slash = true;

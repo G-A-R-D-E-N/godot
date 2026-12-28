@@ -3705,6 +3705,7 @@ bool OpenXRAPI::attach_action_sets(const Vector<RID> &p_action_sets) {
 
 	Vector<XrActionSet> action_handles;
 	action_handles.resize(p_action_sets.size());
+	XrActionSet *action_handles_ptr = action_handles.is_empty() ? nullptr : action_handles.ptrw();
 	for (int i = 0; i < p_action_sets.size(); i++) {
 		ActionSet *action_set = action_set_owner.get_or_null(p_action_sets[i]);
 		ERR_FAIL_NULL_V(action_set, false);
@@ -3713,7 +3714,7 @@ bool OpenXRAPI::attach_action_sets(const Vector<RID> &p_action_sets) {
 			return false;
 		}
 
-		action_handles.set(i, action_set->handle);
+		action_handles_ptr[i] = action_set->handle;
 	}
 
 	// So according to the docs, once we attach our action set to our session it becomes read only..

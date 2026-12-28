@@ -553,11 +553,12 @@ void GraphEdit::_ensure_node_order_from(Node *p_node) {
 		// Move the frame to the front of the background node index range.
 		attached_frame->get_parent()->call_deferred("move_child", attached_frame, background_nodes_separator_idx - 1);
 
-		if (!frame_attached_nodes.has(attached_frame->get_name())) {
+		const HashSet<StringName> *attached = frame_attached_nodes.getptr(attached_frame->get_name());
+		if (!attached) {
 			continue;
 		}
 
-		for (const StringName &attached_node_name : frame_attached_nodes.get(attached_frame->get_name())) {
+		for (const StringName &attached_node_name : *attached) {
 			GraphElement *attached_node = Object::cast_to<GraphElement>(get_node(NodePath(attached_node_name)));
 
 			GraphFrame *attached_child_frame_node = Object::cast_to<GraphFrame>(attached_node);
@@ -610,8 +611,8 @@ void GraphEdit::_graph_element_resize_request(const Vector2 &p_new_minsize, Node
 	}
 
 	// Update all parent frames recursively bottom-up.
-	if (linked_parent_map.has(graph_element->get_name())) {
-		GraphFrame *parent_frame = Object::cast_to<GraphFrame>(get_node_or_null(NodePath(linked_parent_map[graph_element->get_name()])));
+	if (const StringName *parent_name = linked_parent_map.getptr(graph_element->get_name())) {
+		GraphFrame *parent_frame = Object::cast_to<GraphFrame>(get_node_or_null(NodePath(*parent_name)));
 		if (parent_frame) {
 			_update_graph_frame(parent_frame);
 		}
@@ -671,8 +672,8 @@ void GraphEdit::_graph_node_rect_changed(GraphNode *p_node) {
 	callable_mp(this, &GraphEdit::_update_top_connection_layer).call_deferred();
 
 	// Update all parent frames recursively bottom-up.
-	if (linked_parent_map.has(p_node->get_name())) {
-		GraphFrame *parent_frame = Object::cast_to<GraphFrame>(get_node(NodePath(linked_parent_map[p_node->get_name()])));
+	if (const StringName *parent_name = linked_parent_map.getptr(p_node->get_name())) {
+		GraphFrame *parent_frame = Object::cast_to<GraphFrame>(get_node(NodePath(*parent_name)));
 		if (parent_frame) {
 			_update_graph_frame(parent_frame);
 		}
@@ -684,8 +685,8 @@ void GraphEdit::_ensure_node_order_from_root(const StringName &p_node) {
 	GraphElement *root_frame = Object::cast_to<GraphElement>(get_node(NodePath(p_node)));
 	ERR_FAIL_NULL(root_frame);
 
-	while (linked_parent_map.has(root_frame->get_name())) {
-		root_frame = Object::cast_to<GraphElement>(get_node(NodePath(linked_parent_map[root_frame->get_name()])));
+	while (const StringName *parent_name = linked_parent_map.getptr(root_frame->get_name())) {
+		root_frame = Object::cast_to<GraphElement>(get_node(NodePath(*parent_name)));
 	}
 
 	_ensure_node_order_from(root_frame);
@@ -782,25 +783,26 @@ void GraphEdit::remove_child_notify(Node *p_child) {
 			graph_element->disconnect("autoshrink_changed", callable_mp(this, &GraphEdit::_graph_frame_autoshrink_changed));
 		}
 
-		if (linked_parent_map.has(graph_element->get_name())) {
-			GraphFrame *parent_frame = Object::cast_to<GraphFrame>(get_node(NodePath(linked_parent_map[graph_element->get_name()])));
+		const StringName elem_name = graph_element->get_name();
+		if (const StringName *parent_name = linked_parent_map.getptr(elem_name)) {
+			GraphFrame *parent_frame = Object::cast_to<GraphFrame>(get_node(NodePath(*parent_name)));
 			if (parent_frame) {
-				if (frame_attached_nodes.has(parent_frame->get_name())) {
-					frame_attached_nodes.get(parent_frame->get_name()).erase(graph_element->get_name());
+				if (HashSet<StringName> *attached = frame_attached_nodes.getptr(parent_frame->get_name())) {
+					attached->erase(elem_name);
 				}
-				linked_parent_map.erase(graph_element->get_name());
+				linked_parent_map.erase(elem_name);
 				_update_graph_frame(parent_frame);
 			}
 		}
 
-		if (frame_attached_nodes.has(graph_element->get_name())) {
-			for (const StringName &attached_node_name : frame_attached_nodes.get(graph_element->get_name())) {
+		if (const HashSet<StringName> *attached = frame_attached_nodes.getptr(elem_name)) {
+			for (const StringName &attached_node_name : *attached) {
 				GraphElement *attached_node = Object::cast_to<GraphElement>(get_node(NodePath(attached_node_name)));
 				if (attached_node) {
 					linked_parent_map.erase(attached_node->get_name());
 				}
 			}
-			frame_attached_nodes.erase(graph_element->get_name());
+			frame_attached_nodes.erase(elem_name);
 		}
 
 		graph_element->disconnect("raise_request", callable_mp(this, &GraphEdit::_ensure_node_order_from));
@@ -883,18 +885,19 @@ Rect2 GraphEdit::_compute_shrinked_frame_rect(const GraphFrame *p_frame) {
 	Vector2 min_point{ FLT_MAX, FLT_MAX };
 	Vector2 max_point{ -FLT_MAX, -FLT_MAX };
 
-	if (!frame_attached_nodes.has(p_frame->get_name())) {
+	HashSet<StringName> *attached_nodes = frame_attached_nodes.getptr(p_frame->get_name());
+	if (!attached_nodes) {
 		return Rect2(p_frame->get_position_offset(), Size2());
 	}
 
 	int autoshrink_margin = p_frame->get_autoshrink_margin();
 
-	for (const StringName &attached_node_name : frame_attached_nodes.get(p_frame->get_name())) {
+	for (const StringName &attached_node_name : *attached_nodes) {
 		GraphElement *attached_node = Object::cast_to<GraphElement>(get_node_or_null(NodePath(attached_node_name)));
 
 		if (!attached_node || attached_node == p_frame) {
 			if (!attached_node) {
-				frame_attached_nodes.get(p_frame->get_name()).erase(attached_node_name);
+				attached_nodes->erase(attached_node_name);
 			}
 			continue;
 		}
@@ -925,7 +928,8 @@ void GraphEdit::_update_graph_frame(GraphFrame *p_frame) {
 	Vector2 max_point = frame_rect.position + frame_rect.size;
 
 	// Only update the size if there are attached nodes.
-	if (frame_attached_nodes.has(p_frame->get_name()) && frame_attached_nodes.get(p_frame->get_name()).size() > 0) {
+	const HashSet<StringName> *attached_nodes = frame_attached_nodes.getptr(p_frame->get_name());
+	if (attached_nodes && attached_nodes->size() > 0) {
 		if (!p_frame->is_autoshrink_enabled()) {
 			Vector2 old_offset = p_frame->get_position_offset();
 			min_point = min_point.min(old_offset);
@@ -944,8 +948,8 @@ void GraphEdit::_update_graph_frame(GraphFrame *p_frame) {
 	}
 
 	// Update all parent frames recursively bottom-up.
-	if (linked_parent_map.has(p_frame->get_name())) {
-		GraphFrame *parent_frame = Object::cast_to<GraphFrame>(get_node_or_null(NodePath(linked_parent_map[p_frame->get_name()])));
+	if (const StringName *parent_name = linked_parent_map.getptr(p_frame->get_name())) {
+		GraphFrame *parent_frame = Object::cast_to<GraphFrame>(get_node_or_null(NodePath(*parent_name)));
 		if (parent_frame) {
 			_update_graph_frame(parent_frame);
 		}
@@ -953,11 +957,12 @@ void GraphEdit::_update_graph_frame(GraphFrame *p_frame) {
 }
 
 void GraphEdit::_set_drag_frame_attached_nodes(GraphFrame *p_frame, bool p_drag) {
-	if (!frame_attached_nodes.has(p_frame->get_name())) {
+	const HashSet<StringName> *attached = frame_attached_nodes.getptr(p_frame->get_name());
+	if (!attached) {
 		return;
 	}
 
-	for (const StringName &attached_node_name : frame_attached_nodes.get(p_frame->get_name())) {
+	for (const StringName &attached_node_name : *attached) {
 		GraphElement *attached_node = Object::cast_to<GraphElement>(get_node(NodePath(attached_node_name)));
 
 		attached_node->set_drag(p_drag);
@@ -969,11 +974,12 @@ void GraphEdit::_set_drag_frame_attached_nodes(GraphFrame *p_frame, bool p_drag)
 }
 
 void GraphEdit::_set_position_of_frame_attached_nodes(GraphFrame *p_frame, const Vector2 &p_pos) {
-	if (!frame_attached_nodes.has(p_frame->get_name())) {
+	const HashSet<StringName> *attached = frame_attached_nodes.getptr(p_frame->get_name());
+	if (!attached) {
 		return;
 	}
 
-	for (const StringName &attached_node_name : frame_attached_nodes.get(p_frame->get_name())) {
+	for (const StringName &attached_node_name : *attached) {
 		GraphElement *attached_node = Object::cast_to<GraphElement>(get_node_or_null(NodePath(attached_node_name)));
 		if (!attached_node) {
 			continue;
@@ -2594,12 +2600,12 @@ TypedArray<Dictionary> GraphEdit::_get_connections_intersecting_with_rect(const 
 }
 
 TypedArray<Dictionary> GraphEdit::_get_connection_list_from_node(const StringName &p_node) const {
-	ERR_FAIL_COND_V(!connection_map.has(p_node), TypedArray<Dictionary>());
+	const List<Ref<GraphEdit::Connection>> *connections_from_node = connection_map.getptr(p_node);
+	ERR_FAIL_NULL_V(connections_from_node, TypedArray<Dictionary>());
 
-	List<Ref<GraphEdit::Connection>> connections_from_node(connection_map.get(p_node));
 	TypedArray<Dictionary> connections_from_node_dict;
 
-	for (const Ref<Connection> &conn : connections_from_node) {
+	for (const Ref<Connection> &conn : *connections_from_node) {
 		Dictionary d;
 		d["from_node"] = conn->from_node;
 		d["from_port"] = conn->from_port;
@@ -2669,10 +2675,11 @@ void GraphEdit::attach_graph_element_to_frame(const StringName &p_graph_element,
 }
 
 void GraphEdit::detach_graph_element_from_frame(const StringName &p_graph_element) {
-	if (!linked_parent_map.has(p_graph_element)) {
+	const StringName *parent_name = linked_parent_map.getptr(p_graph_element);
+	if (!parent_name) {
 		return;
 	}
-	GraphFrame *frame = Object::cast_to<GraphFrame>(get_node(NodePath(linked_parent_map[p_graph_element])));
+	GraphFrame *frame = Object::cast_to<GraphFrame>(get_node(NodePath(*parent_name)));
 	ERR_FAIL_NULL_MSG(frame, "Frame does not exist or is not of type GraphFrame.");
 	GraphElement *graph_element = Object::cast_to<GraphElement>(get_node(NodePath(p_graph_element)));
 	ERR_FAIL_NULL_MSG(graph_element, "Graph element to detach does not exist or is not of type GraphElement.");
@@ -2684,22 +2691,24 @@ void GraphEdit::detach_graph_element_from_frame(const StringName &p_graph_elemen
 }
 
 GraphFrame *GraphEdit::get_element_frame(const StringName &p_attached_graph_element) {
-	if (!linked_parent_map.has(p_attached_graph_element)) {
+	const StringName *parent_name = linked_parent_map.getptr(p_attached_graph_element);
+	if (!parent_name) {
 		return nullptr;
 	}
 
-	Node *parent = get_node_or_null(NodePath(linked_parent_map[p_attached_graph_element]));
+	Node *parent = get_node_or_null(NodePath(*parent_name));
 
 	return Object::cast_to<GraphFrame>(parent);
 }
 
 TypedArray<StringName> GraphEdit::get_attached_nodes_of_frame(const StringName &p_graph_frame) {
-	if (!frame_attached_nodes.has(p_graph_frame)) {
+	const HashSet<StringName> *attached = frame_attached_nodes.getptr(p_graph_frame);
+	if (!attached) {
 		return TypedArray<StringName>();
 	}
 
 	TypedArray<StringName> attached_nodes;
-	for (const StringName &node : frame_attached_nodes.get(p_graph_frame)) {
+	for (const StringName &node : *attached) {
 		attached_nodes.push_back(node);
 	}
 

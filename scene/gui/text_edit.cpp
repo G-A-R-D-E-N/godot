@@ -6353,10 +6353,11 @@ void TextEdit::merge_overlapping_carets() {
 		remove_caret(caret_to_remove);
 
 		// Update the rest of the sorted list.
+		int *sorted_carets_ptr = sorted_carets.is_empty() ? nullptr : sorted_carets.ptrw();
 		for (int j = i; j < sorted_carets.size(); j++) {
-			if (sorted_carets[j] > caret_to_remove) {
+			if (sorted_carets_ptr[j] > caret_to_remove) {
 				// Shift the index since a caret before it was removed.
-				sorted_carets.write[j] -= 1;
+				sorted_carets_ptr[j] -= 1;
 			}
 		}
 		// Remove the caret from the sorted array.
@@ -10065,8 +10066,9 @@ void TextEdit::_base_insert_text(int p_line, int p_char, const String &p_text, i
 
 	Vector<Array> bidi_override;
 	bidi_override.resize(substrings.size());
+	Array *bidi_ptr = bidi_override.is_empty() ? nullptr : bidi_override.ptrw();
 	for (int i = 0; i < substrings.size(); i++) {
-		bidi_override.write[i] = structured_text_parser(st_parser, st_args, substrings[i]);
+		bidi_ptr[i] = structured_text_parser(st_parser, st_args, substrings[i]);
 	}
 
 	text.insert(p_line, substrings, bidi_override);
@@ -10124,7 +10126,8 @@ void TextEdit::_base_remove_text(int p_from_line, int p_from_column, int p_to_li
 	String post_text = text[p_to_line].substr(p_to_column);
 
 	text.remove_range(p_from_line, p_to_line);
-	text.set(p_from_line, pre_text + post_text, structured_text_parser(st_parser, st_args, pre_text + post_text));
+	const String combined_text = pre_text + post_text;
+	text.set(p_from_line, combined_text, structured_text_parser(st_parser, st_args, combined_text));
 
 	_text_changed();
 	emit_signal(SNAME("lines_edited_from"), p_to_line, p_from_line);
@@ -10138,11 +10141,12 @@ void TextEdit::_draw_rect_unfilled(RID p_canvas_item, const Rect2 &p_rect, const
 	} else {
 		Vector<Vector2> points;
 		points.resize(5);
-		points.write[0] = rect.position;
-		points.write[1] = rect.position + Vector2(rect.size.x, 0);
-		points.write[2] = rect.position + rect.size;
-		points.write[3] = rect.position + Vector2(0, rect.size.y);
-		points.write[4] = rect.position;
+		Vector2 *points_ptr = points.ptrw();
+		points_ptr[0] = rect.position;
+		points_ptr[1] = rect.position + Vector2(rect.size.x, 0);
+		points_ptr[2] = rect.position + rect.size;
+		points_ptr[3] = rect.position + Vector2(0, rect.size.y);
+		points_ptr[4] = rect.position;
 
 		Vector<Color> colors = { p_color };
 

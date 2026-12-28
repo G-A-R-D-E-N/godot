@@ -50,37 +50,41 @@ Error AnimationLibrary::add_animation(const StringName &p_name, const Ref<Animat
 	ERR_FAIL_COND_V_MSG(!is_valid_animation_name(p_name), ERR_INVALID_PARAMETER, "Invalid animation name: '" + String(p_name) + "'.");
 	ERR_FAIL_COND_V(p_animation.is_null(), ERR_INVALID_PARAMETER);
 
-	if (animations.has(p_name)) {
-		animations[p_name]->disconnect_changed(callable_mp(this, &AnimationLibrary::_animation_changed));
-		animations.erase(p_name);
+	RBMap<StringName, Ref<Animation>, StringName::AlphCompare>::Element *E = animations.find(p_name);
+	if (E) {
+		E->value()->disconnect_changed(callable_mp(this, &AnimationLibrary::_animation_changed));
+		animations.erase(E);
 		emit_signal(SNAME("animation_removed"), p_name);
 	}
 
 	animations.insert(p_name, p_animation);
-	animations[p_name]->connect_changed(callable_mp(this, &AnimationLibrary::_animation_changed).bind(p_name));
+	p_animation->connect_changed(callable_mp(this, &AnimationLibrary::_animation_changed).bind(p_name));
 	emit_signal(SNAME("animation_added"), p_name);
 	notify_property_list_changed();
 	return OK;
 }
 
 void AnimationLibrary::remove_animation(const StringName &p_name) {
-	ERR_FAIL_COND_MSG(!animations.has(p_name), vformat("Animation not found: %s.", p_name));
+	RBMap<StringName, Ref<Animation>, StringName::AlphCompare>::Element *E = animations.find(p_name);
+	ERR_FAIL_COND_MSG(!E, vformat("Animation not found: %s.", p_name));
 
-	animations[p_name]->disconnect_changed(callable_mp(this, &AnimationLibrary::_animation_changed));
-	animations.erase(p_name);
+	E->value()->disconnect_changed(callable_mp(this, &AnimationLibrary::_animation_changed));
+	animations.erase(E);
 	emit_signal(SNAME("animation_removed"), p_name);
 	notify_property_list_changed();
 }
 
 void AnimationLibrary::rename_animation(const StringName &p_name, const StringName &p_new_name) {
-	ERR_FAIL_COND_MSG(!animations.has(p_name), vformat("Animation not found: %s.", p_name));
+	RBMap<StringName, Ref<Animation>, StringName::AlphCompare>::Element *E = animations.find(p_name);
+	ERR_FAIL_COND_MSG(!E, vformat("Animation not found: %s.", p_name));
 	ERR_FAIL_COND_MSG(!is_valid_animation_name(p_new_name), "Invalid animation name: '" + String(p_new_name) + "'.");
 	ERR_FAIL_COND_MSG(animations.has(p_new_name), vformat("Animation name \"%s\" already exists in library.", p_new_name));
 
-	animations[p_name]->disconnect_changed(callable_mp(this, &AnimationLibrary::_animation_changed));
-	animations[p_name]->connect_changed(callable_mp(this, &AnimationLibrary::_animation_changed).bind(p_new_name));
-	animations.insert(p_new_name, animations[p_name]);
-	animations.erase(p_name);
+	Ref<Animation> anim = E->value();
+	anim->disconnect_changed(callable_mp(this, &AnimationLibrary::_animation_changed));
+	anim->connect_changed(callable_mp(this, &AnimationLibrary::_animation_changed).bind(p_new_name));
+	animations.insert(p_new_name, anim);
+	animations.erase(E);
 	emit_signal(SNAME("animation_renamed"), p_name, p_new_name);
 }
 
@@ -89,9 +93,10 @@ bool AnimationLibrary::has_animation(const StringName &p_name) const {
 }
 
 Ref<Animation> AnimationLibrary::get_animation(const StringName &p_name) const {
-	ERR_FAIL_COND_V_MSG(!animations.has(p_name), Ref<Animation>(), vformat("Animation not found: \"%s\".", p_name));
+	const RBMap<StringName, Ref<Animation>, StringName::AlphCompare>::Element *E = animations.find(p_name);
+	ERR_FAIL_NULL_V_MSG(E, Ref<Animation>(), vformat("Animation not found: \"%s\".", p_name));
 
-	return animations[p_name];
+	return E->value();
 }
 
 TypedArray<StringName> AnimationLibrary::_get_animation_list() const {
@@ -109,16 +114,9 @@ void AnimationLibrary::_animation_changed(const StringName &p_name) {
 }
 
 void AnimationLibrary::get_animation_list(LocalVector<StringName> *p_animations) const {
-	LocalVector<StringName> anims;
-
+	p_animations->reserve(p_animations->size() + animations.size());
 	for (const KeyValue<StringName, Ref<Animation>> &E : animations) {
-		anims.push_back(E.key);
-	}
-
-	anims.sort_custom<StringName::AlphCompare>();
-
-	for (const StringName &E : anims) {
-		p_animations->push_back(E);
+		p_animations->push_back(E.key);
 	}
 }
 

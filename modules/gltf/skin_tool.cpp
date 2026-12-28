@@ -106,8 +106,9 @@ void SkinTool::_capture_nodes_for_multirooted_skin(Vector<Ref<GLTFNode>> &r_node
 
 	// Go up the tree till all of the multiple roots of the skin are at the same hierarchy level.
 	// This sucks, but 99% of all game engines (not just Godot) would have this same issue.
+	SkinNodeIndex *roots_ptr = roots.is_empty() ? nullptr : roots.ptrw();
 	for (int i = 0; i < roots.size(); ++i) {
-		SkinNodeIndex current_node = roots[i];
+		SkinNodeIndex current_node = roots_ptr[i];
 		while (r_nodes[current_node]->height > maxHeight) {
 			SkinNodeIndex parent = r_nodes[current_node]->parent;
 
@@ -121,7 +122,7 @@ void SkinTool::_capture_nodes_for_multirooted_skin(Vector<Ref<GLTFNode>> &r_node
 		}
 
 		// replace the roots
-		roots.write[i] = current_node;
+		roots_ptr[i] = current_node;
 	}
 
 	// Climb up the tree until they all have the same parent
@@ -129,15 +130,15 @@ void SkinTool::_capture_nodes_for_multirooted_skin(Vector<Ref<GLTFNode>> &r_node
 
 	do {
 		all_same = true;
-		const SkinNodeIndex first_parent = r_nodes[roots[0]]->parent;
+		const SkinNodeIndex first_parent = r_nodes[roots_ptr[0]]->parent;
 
 		for (int i = 1; i < roots.size(); ++i) {
-			all_same &= (first_parent == r_nodes[roots[i]]->parent);
+			all_same &= (first_parent == r_nodes[roots_ptr[i]]->parent);
 		}
 
 		if (!all_same) {
 			for (int i = 0; i < roots.size(); ++i) {
-				const SkinNodeIndex current_node = roots[i];
+				const SkinNodeIndex current_node = roots_ptr[i];
 				const SkinNodeIndex parent = r_nodes[current_node]->parent;
 
 				if (r_nodes[parent]->joint && !p_skin->joints.has(parent)) {
@@ -146,7 +147,7 @@ void SkinTool::_capture_nodes_for_multirooted_skin(Vector<Ref<GLTFNode>> &r_node
 					p_skin->non_joints.push_back(parent);
 				}
 
-				roots.write[i] = parent;
+				roots_ptr[i] = parent;
 			}
 		}
 
@@ -402,14 +403,14 @@ Error SkinTool::_determine_skeletons(
 		skeleton_sets.get_members(skeleton_nodes, skeleton_owner);
 
 		for (GLTFSkinIndex skin_i = 0; skin_i < skins.size(); ++skin_i) {
-			Ref<GLTFSkin> skin = skins.write[skin_i];
+			Ref<GLTFSkin> skin = skins[skin_i];
 
 			// If any of the skeletons nodes exist in a skin, that skin now maps to the skeleton
 			for (int i = 0; i < skeleton_nodes.size(); ++i) {
 				SkinNodeIndex skel_node_i = skeleton_nodes[i];
 				if (skin->joints.has(skel_node_i) || skin->non_joints.has(skel_node_i)) {
 					skin->skeleton = skel_i;
-					continue;
+					break;
 				}
 			}
 		}
@@ -435,11 +436,11 @@ Error SkinTool::_determine_skeletons(
 
 		skeletons.push_back(skeleton);
 
-		SkinTool::_reparent_non_joint_skeleton_subtrees(nodes, skeletons.write[skel_i], non_joints);
+		SkinTool::_reparent_non_joint_skeleton_subtrees(nodes, skeletons[skel_i], non_joints);
 	}
 
 	for (SkinSkeletonIndex skel_i = 0; skel_i < skeletons.size(); ++skel_i) {
-		Ref<GLTFSkeleton> skeleton = skeletons.write[skel_i];
+		Ref<GLTFSkeleton> skeleton = skeletons[skel_i];
 
 		for (int i = 0; i < skeleton->joints.size(); ++i) {
 			const SkinNodeIndex node_i = skeleton->joints[i];
@@ -523,7 +524,7 @@ Error SkinTool::_determine_skeleton_roots(
 		}
 	}
 
-	Ref<GLTFSkeleton> skeleton = skeletons.write[p_skel_i];
+	Ref<GLTFSkeleton> skeleton = skeletons[p_skel_i];
 
 	Vector<SkinNodeIndex> representatives;
 	disjoint_set.get_representatives(representatives);
@@ -570,7 +571,7 @@ Error SkinTool::_create_skeletons(
 	// This is the syntax to duplicate a Godot HashSet.
 	HashSet<String> unique_node_names(unique_names);
 	for (SkinSkeletonIndex skel_i = 0; skel_i < skeletons.size(); ++skel_i) {
-		Ref<GLTFSkeleton> gltf_skeleton = skeletons.write[skel_i];
+		Ref<GLTFSkeleton> gltf_skeleton = skeletons[skel_i];
 		HashSet<String> skel_unique_names(unique_node_names);
 
 		Skeleton3D *skeleton = memnew(Skeleton3D);
@@ -645,7 +646,7 @@ Error SkinTool::_create_skeletons(
 			if (node->parent >= 0 && nodes[node->parent]->skeleton == skel_i) {
 				const int bone_parent = skeleton->find_bone(nodes[node->parent]->get_name());
 				ERR_FAIL_COND_V(bone_parent < 0, FAILED);
-				skeleton->set_bone_parent(bone_index, skeleton->find_bone(nodes[node->parent]->get_name()));
+				skeleton->set_bone_parent(bone_index, bone_parent);
 			}
 
 			scene_nodes.insert(node_i, skeleton);
@@ -662,7 +663,7 @@ Error SkinTool::_map_skin_joints_indices_to_skeleton_bone_indices(
 		Vector<Ref<GLTFSkeleton>> &skeletons,
 		Vector<Ref<GLTFNode>> &nodes) {
 	for (GLTFSkinIndex skin_i = 0; skin_i < skins.size(); ++skin_i) {
-		Ref<GLTFSkin> skin = skins.write[skin_i];
+		Ref<GLTFSkin> skin = skins[skin_i];
 		ERR_CONTINUE(skin.is_null());
 
 		Ref<GLTFSkeleton> skeleton = skeletons[skin->skeleton];
@@ -683,7 +684,7 @@ Error SkinTool::_map_skin_joints_indices_to_skeleton_bone_indices(
 
 Error SkinTool::_create_skins(Vector<Ref<GLTFSkin>> &skins, Vector<Ref<GLTFNode>> &nodes, bool use_named_skin_binds, HashSet<String> &unique_names) {
 	for (GLTFSkinIndex skin_i = 0; skin_i < skins.size(); ++skin_i) {
-		Ref<GLTFSkin> gltf_skin = skins.write[skin_i];
+		Ref<GLTFSkin> gltf_skin = skins[skin_i];
 		ERR_CONTINUE(gltf_skin.is_null());
 
 		Ref<Skin> skin;
@@ -718,7 +719,7 @@ Error SkinTool::_create_skins(Vector<Ref<GLTFSkin>> &skins, Vector<Ref<GLTFNode>
 	// Create unique names now, after removing duplicates
 	for (GLTFSkinIndex skin_i = 0; skin_i < skins.size(); ++skin_i) {
 		ERR_CONTINUE(skins.get(skin_i).is_null());
-		Ref<Skin> skin = skins.write[skin_i]->godot_skin;
+		Ref<Skin> skin = skins[skin_i]->godot_skin;
 		ERR_CONTINUE(skin.is_null());
 		if (skin->get_name().is_empty()) {
 			// Make a unique name, no node represents this skin
@@ -785,7 +786,7 @@ void SkinTool::_remove_duplicate_skins(Vector<Ref<GLTFSkin>> &r_skins) {
 
 			if (_skins_are_same(skin_i, skin_j)) {
 				// replace it and delete the old
-				r_skins.write[j]->godot_skin = skin_i;
+				r_skins[j]->godot_skin = skin_i;
 			}
 		}
 	}

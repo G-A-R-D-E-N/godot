@@ -60,18 +60,19 @@ void PolygonPathFinder::setup(const Vector<Vector2> &p_points, const Vector<int>
 
 	int point_count = p_points.size();
 	points.resize(point_count + 2);
+	Point *points_ptr = points.ptrw();
 	bounds = Rect2();
 
 	for (int i = 0; i < p_points.size(); i++) {
-		points.write[i].pos = p_points[i];
-		points.write[i].penalty = 0;
+		points_ptr[i].pos = p_points[i];
+		points_ptr[i].penalty = 0;
 
 		outside_point = i == 0 ? p_points[0] : p_points[i].max(outside_point);
 
 		if (i == 0) {
-			bounds.position = points[i].pos;
+			bounds.position = points_ptr[i].pos;
 		} else {
-			bounds.expand_to(points[i].pos);
+			bounds.expand_to(points_ptr[i].pos);
 		}
 	}
 
@@ -84,8 +85,8 @@ void PolygonPathFinder::setup(const Vector<Vector2> &p_points, const Vector<int>
 		Edge e(p_connections[i], p_connections[i + 1]);
 		ERR_FAIL_INDEX(e.points[0], point_count);
 		ERR_FAIL_INDEX(e.points[1], point_count);
-		points.write[p_connections[i]].connections.insert(p_connections[i + 1]);
-		points.write[p_connections[i + 1]].connections.insert(p_connections[i]);
+		points_ptr[p_connections[i]].connections.insert(p_connections[i + 1]);
+		points_ptr[p_connections[i + 1]].connections.insert(p_connections[i]);
 		edges.insert(e);
 	}
 
@@ -97,8 +98,8 @@ void PolygonPathFinder::setup(const Vector<Vector2> &p_points, const Vector<int>
 				continue; //if in edge ignore
 			}
 
-			Vector2 from = points[i].pos;
-			Vector2 to = points[j].pos;
+			Vector2 from = points_ptr[i].pos;
+			Vector2 to = points_ptr[j].pos;
 
 			if (!_is_point_inside(from * 0.5 + to * 0.5)) { //connection between points in inside space
 				continue;
@@ -112,8 +113,8 @@ void PolygonPathFinder::setup(const Vector<Vector2> &p_points, const Vector<int>
 					continue;
 				}
 
-				Vector2 a = points[e.points[0]].pos;
-				Vector2 b = points[e.points[1]].pos;
+				Vector2 a = points_ptr[e.points[0]].pos;
+				Vector2 b = points_ptr[e.points[1]].pos;
 
 				if (Geometry2D::segment_intersects_segment(a, b, from, to, nullptr)) {
 					valid = false;
@@ -122,8 +123,8 @@ void PolygonPathFinder::setup(const Vector<Vector2> &p_points, const Vector<int>
 			}
 
 			if (valid) {
-				points.write[i].connections.insert(j);
-				points.write[j].connections.insert(i);
+				points_ptr[i].connections.insert(j);
+				points_ptr[j].connections.insert(i);
 			}
 		}
 	}
@@ -212,26 +213,27 @@ Vector<Vector2> PolygonPathFinder::find_path(const Vector2 &p_from, const Vector
 
 	int aidx = points.size() - 2;
 	int bidx = points.size() - 1;
-	points.write[aidx].pos = from;
-	points.write[bidx].pos = to;
-	points.write[aidx].distance = 0;
-	points.write[bidx].distance = 0;
-	points.write[aidx].prev = -1;
-	points.write[bidx].prev = -1;
-	points.write[aidx].penalty = 0;
-	points.write[bidx].penalty = 0;
+	Point *points_ptr = points.ptrw();
+	points_ptr[aidx].pos = from;
+	points_ptr[bidx].pos = to;
+	points_ptr[aidx].distance = 0;
+	points_ptr[bidx].distance = 0;
+	points_ptr[aidx].prev = -1;
+	points_ptr[bidx].prev = -1;
+	points_ptr[aidx].penalty = 0;
+	points_ptr[bidx].penalty = 0;
 
 	for (int i = 0; i < points.size() - 2; i++) {
 		bool valid_a = true;
 		bool valid_b = true;
-		points.write[i].prev = -1;
-		points.write[i].distance = 0;
+		points_ptr[i].prev = -1;
+		points_ptr[i].distance = 0;
 
-		if (!_is_point_inside(from * 0.5 + points[i].pos * 0.5)) {
+		if (!_is_point_inside(from * 0.5 + points_ptr[i].pos * 0.5)) {
 			valid_a = false;
 		}
 
-		if (!_is_point_inside(to * 0.5 + points[i].pos * 0.5)) {
+		if (!_is_point_inside(to * 0.5 + points_ptr[i].pos * 0.5)) {
 			valid_b = false;
 		}
 
@@ -242,15 +244,15 @@ Vector<Vector2> PolygonPathFinder::find_path(const Vector2 &p_from, const Vector
 				continue;
 			}
 
-			Vector2 a = points[e.points[0]].pos;
-			Vector2 b = points[e.points[1]].pos;
+			Vector2 a = points_ptr[e.points[0]].pos;
+			Vector2 b = points_ptr[e.points[1]].pos;
 
 			if (valid_a) {
 				if (e.points[0] != ignore_from_edge.points[1] &&
 						e.points[1] != ignore_from_edge.points[1] &&
 						e.points[0] != ignore_from_edge.points[0] &&
 						e.points[1] != ignore_from_edge.points[0]) {
-					if (Geometry2D::segment_intersects_segment(a, b, from, points[i].pos, nullptr)) {
+					if (Geometry2D::segment_intersects_segment(a, b, from, points_ptr[i].pos, nullptr)) {
 						valid_a = false;
 					}
 				}
@@ -261,7 +263,7 @@ Vector<Vector2> PolygonPathFinder::find_path(const Vector2 &p_from, const Vector
 						e.points[1] != ignore_to_edge.points[1] &&
 						e.points[0] != ignore_to_edge.points[0] &&
 						e.points[1] != ignore_to_edge.points[0]) {
-					if (Geometry2D::segment_intersects_segment(a, b, to, points[i].pos, nullptr)) {
+					if (Geometry2D::segment_intersects_segment(a, b, to, points_ptr[i].pos, nullptr)) {
 						valid_b = false;
 					}
 				}
@@ -273,25 +275,25 @@ Vector<Vector2> PolygonPathFinder::find_path(const Vector2 &p_from, const Vector
 		}
 
 		if (valid_a) {
-			points.write[i].connections.insert(aidx);
-			points.write[aidx].connections.insert(i);
+			points_ptr[i].connections.insert(aidx);
+			points_ptr[aidx].connections.insert(i);
 		}
 
 		if (valid_b) {
-			points.write[i].connections.insert(bidx);
-			points.write[bidx].connections.insert(i);
+			points_ptr[i].connections.insert(bidx);
+			points_ptr[bidx].connections.insert(i);
 		}
 	}
 	//solve graph
 
 	HashSet<int> open_list;
 
-	points.write[aidx].distance = 0;
-	points.write[aidx].prev = aidx;
-	for (const int &E : points[aidx].connections) {
+	points_ptr[aidx].distance = 0;
+	points_ptr[aidx].prev = aidx;
+	for (const int &E : points_ptr[aidx].connections) {
 		open_list.insert(E);
-		points.write[E].distance = from.distance_to(points[E].pos);
-		points.write[E].prev = aidx;
+		points_ptr[E].distance = from.distance_to(points_ptr[E].pos);
+		points_ptr[E].prev = aidx;
 	}
 
 	bool found_route = false;
@@ -308,7 +310,7 @@ Vector<Vector2> PolygonPathFinder::find_path(const Vector2 &p_from, const Vector
 
 		//this could be faster (cache previous results)
 		for (const int &E : open_list) {
-			const Point &p = points[E];
+			const Point &p = points_ptr[E];
 			float cost = p.distance;
 			cost += p.pos.distance_to(to);
 			cost += p.penalty;
@@ -319,11 +321,11 @@ Vector<Vector2> PolygonPathFinder::find_path(const Vector2 &p_from, const Vector
 			}
 		}
 
-		const Point &np = points[least_cost_point];
+		const Point &np = points_ptr[least_cost_point];
 		//open the neighbors for search
 
 		for (const int &E : np.connections) {
-			Point &p = points.write[E];
+			Point &p = points_ptr[E];
 			float distance = np.pos.distance_to(p.pos) + np.distance;
 
 			if (p.prev != -1) {
@@ -357,40 +359,44 @@ Vector<Vector2> PolygonPathFinder::find_path(const Vector2 &p_from, const Vector
 
 	if (found_route) {
 		int at = bidx;
-		path.push_back(points[at].pos);
+		path.push_back(points_ptr[at].pos);
 		do {
-			at = points[at].prev;
-			path.push_back(points[at].pos);
+			at = points_ptr[at].prev;
+			path.push_back(points_ptr[at].pos);
 		} while (at != aidx);
 
 		path.reverse();
 	}
 
 	for (int i = 0; i < points.size() - 2; i++) {
-		points.write[i].connections.erase(aidx);
-		points.write[i].connections.erase(bidx);
-		points.write[i].prev = -1;
-		points.write[i].distance = 0;
+		points_ptr[i].connections.erase(aidx);
+		points_ptr[i].connections.erase(bidx);
+		points_ptr[i].prev = -1;
+		points_ptr[i].distance = 0;
 	}
 
-	points.write[aidx].connections.clear();
-	points.write[aidx].prev = -1;
-	points.write[aidx].distance = 0;
-	points.write[bidx].connections.clear();
-	points.write[bidx].prev = -1;
-	points.write[bidx].distance = 0;
+	points_ptr[aidx].connections.clear();
+	points_ptr[aidx].prev = -1;
+	points_ptr[aidx].distance = 0;
+	points_ptr[bidx].connections.clear();
+	points_ptr[bidx].prev = -1;
+	points_ptr[bidx].distance = 0;
 
 	return path;
 }
 
 void PolygonPathFinder::_set_data(const Dictionary &p_data) {
-	ERR_FAIL_COND(!p_data.has("points"));
-	ERR_FAIL_COND(!p_data.has("connections"));
-	ERR_FAIL_COND(!p_data.has("segments"));
-	ERR_FAIL_COND(!p_data.has("bounds"));
+	const Variant *points_v = p_data.getptr("points");
+	ERR_FAIL_NULL(points_v);
+	const Variant *connections_v = p_data.getptr("connections");
+	ERR_FAIL_NULL(connections_v);
+	const Variant *segments_v = p_data.getptr("segments");
+	ERR_FAIL_NULL(segments_v);
+	const Variant *bounds_v = p_data.getptr("bounds");
+	ERR_FAIL_NULL(bounds_v);
 
-	Vector<Vector2> p = p_data["points"];
-	Array c = p_data["connections"];
+	Vector<Vector2> p = *points_v;
+	Array c = *connections_v;
 
 	ERR_FAIL_COND(c.size() != p.size());
 	if (c.size()) {
@@ -399,29 +405,30 @@ void PolygonPathFinder::_set_data(const Dictionary &p_data) {
 
 	int pc = p.size();
 	points.resize(pc + 2);
+	Point *points_ptr = points.ptrw();
 
 	const Vector2 *pr = p.ptr();
 	for (int i = 0; i < pc; i++) {
-		points.write[i].pos = pr[i];
+		points_ptr[i].pos = pr[i];
 		Vector<int> con = c[i];
 		const int *cr = con.ptr();
 		int cc = con.size();
 		for (int j = 0; j < cc; j++) {
-			points.write[i].connections.insert(cr[j]);
+			points_ptr[i].connections.insert(cr[j]);
 		}
 	}
 
-	if (p_data.has("penalties")) {
-		Vector<real_t> penalties = p_data["penalties"];
+	if (const Variant *penalties_v = p_data.getptr("penalties")) {
+		Vector<real_t> penalties = *penalties_v;
 		if (penalties.size() == pc) {
 			const real_t *pr2 = penalties.ptr();
 			for (int i = 0; i < pc; i++) {
-				points.write[i].penalty = pr2[i];
+				points_ptr[i].penalty = pr2[i];
 			}
 		}
 	}
 
-	Vector<int> segs = p_data["segments"];
+	Vector<int> segs = *segments_v;
 	int sc = segs.size();
 	ERR_FAIL_COND(sc & 1);
 	const int *sr = segs.ptr();
@@ -429,7 +436,7 @@ void PolygonPathFinder::_set_data(const Dictionary &p_data) {
 		Edge e(sr[i], sr[i + 1]);
 		edges.insert(e);
 	}
-	bounds = p_data["bounds"];
+	bounds = *bounds_v;
 }
 
 Dictionary PolygonPathFinder::_get_data() const {

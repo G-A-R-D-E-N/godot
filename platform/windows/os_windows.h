@@ -159,7 +159,7 @@ protected:
 
 	struct ProcessInfo {
 		STARTUPINFOEX si;
-		PROCESS_INFORMATION pi;
+		mutable PROCESS_INFORMATION pi;
 		mutable bool is_running = true;
 		mutable int exit_code = -1;
 	};

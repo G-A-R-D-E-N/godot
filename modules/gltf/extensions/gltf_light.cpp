@@ -199,34 +199,35 @@ Light3D *GLTFLight::to_node() const {
 }
 
 Ref<GLTFLight> GLTFLight::from_dictionary(const Dictionary &p_dictionary) {
-	ERR_FAIL_COND_V_MSG(!p_dictionary.has("type"), Ref<GLTFLight>(), "Failed to parse glTF light, missing required field 'type'.");
+	const Variant *type_v = p_dictionary.getptr("type");
+	ERR_FAIL_NULL_V_MSG(type_v, Ref<GLTFLight>(), "Failed to parse glTF light, missing required field 'type'.");
 	Ref<GLTFLight> light;
 	light.instantiate();
-	const String &type = p_dictionary["type"];
+	const String type = *type_v;
 	light->light_type = type;
 
-	if (p_dictionary.has("color")) {
-		const Array &arr = p_dictionary["color"];
+	if (const Variant *color_v = p_dictionary.getptr("color")) {
+		const Array arr = *color_v;
 		if (arr.size() == 3) {
 			light->color = Color(arr[0], arr[1], arr[2]);
 		} else {
 			ERR_PRINT("Error parsing glTF light: The color must have exactly 3 numbers.");
 		}
 	}
-	if (p_dictionary.has("intensity")) {
-		light->intensity = p_dictionary["intensity"];
+	if (const Variant *intensity_v = p_dictionary.getptr("intensity")) {
+		light->intensity = *intensity_v;
 	}
-	if (p_dictionary.has("range")) {
-		light->range = p_dictionary["range"];
+	if (const Variant *range_v = p_dictionary.getptr("range")) {
+		light->range = *range_v;
 	}
 	if (type == "spot") {
-		if (p_dictionary.has("spot")) {
-			const Dictionary &spot = p_dictionary["spot"];
-			if (spot.has("innerConeAngle")) {
-				light->inner_cone_angle = spot["innerConeAngle"];
+		if (const Variant *spot_v = p_dictionary.getptr("spot")) {
+			const Dictionary spot = *spot_v;
+			if (const Variant *inner_v = spot.getptr("innerConeAngle")) {
+				light->inner_cone_angle = *inner_v;
 			}
-			if (spot.has("outerConeAngle")) {
-				light->outer_cone_angle = spot["outerConeAngle"];
+			if (const Variant *outer_v = spot.getptr("outerConeAngle")) {
+				light->outer_cone_angle = *outer_v;
 			}
 			if (light->inner_cone_angle > light->outer_cone_angle) {
 				WARN_PRINT("Error parsing glTF light: The inner angle must not be greater than the outer angle.");

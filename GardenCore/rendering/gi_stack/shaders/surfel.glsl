@@ -90,6 +90,13 @@ layout(set = 0, binding = 13, std430) restrict buffer SmoothSH {
 smooth_sh;
 #endif
 
+#ifdef MODE_TRACE_APPLY
+layout(set = 0, binding = 14, std430) restrict readonly buffer TraceResults {
+	SurfelTraceResult data[];
+}
+trace_results;
+#endif
+
 #if defined(MODE_VALIDATE) || defined(MODE_SMOOTH_GATHER)
 #include "surfel_gather_inc.glsl"
 #endif
@@ -271,23 +278,27 @@ void main() {
 	if (clip.w > 0.0) {
 		vec2 ndc = clip.xy / clip.w;
 		if (all(lessThan(abs(ndc), vec2(1.0)))) {
-			ivec2 size = textureSize(depth_texture, 0);
-			float tolerance = max(radius, 0.02 * clip.w);
-			vec2 step = 4.0 / vec2(size);
-			float farthest = scene_distance(ndc, size);
-			float nearest = farthest;
-			for (int k = 0; k < 4; k++) {
-				vec2 offset = vec2(k == 0 ? step.x : (k == 1 ? -step.x : 0.0), k == 2 ? step.y : (k == 3 ? -step.y : 0.0));
-				float sample_distance = scene_distance(clamp(ndc + offset, vec2(-1.0), vec2(1.0)), size);
-				farthest = max(farthest, sample_distance);
-				nearest = min(nearest, sample_distance);
-			}
-			if (clip.w < nearest - tolerance * 2.0) {
-				surfels.data[index].flags |= SURFEL_FLAG_KILL;
-				return;
-			}
-			if (clip.w < farthest + tolerance) {
-				surfels.data[index].last_seen = surfel_data.frame;
+			vec4 view_pos = surfel_data.clip_to_view * vec4(ndc, clip.z / clip.w, 1.0);
+			float surfel_depth = abs(view_pos.w) > 1e-6 ? (-view_pos.z / view_pos.w) : 0.0;
+			if (surfel_depth > 0.0 && !isinf(surfel_depth) && !isnan(surfel_depth)) {
+				ivec2 size = textureSize(depth_texture, 0);
+				float tolerance = max(radius, 0.02 * surfel_depth);
+				vec2 step = 4.0 / vec2(size);
+				float farthest = scene_distance(ndc, size);
+				float nearest = farthest;
+				for (int k = 0; k < 4; k++) {
+					vec2 offset = vec2(k == 0 ? step.x : (k == 1 ? -step.x : 0.0), k == 2 ? step.y : (k == 3 ? -step.y : 0.0));
+					float sample_distance = scene_distance(clamp(ndc + offset, vec2(-1.0), vec2(1.0)), size);
+					farthest = max(farthest, sample_distance);
+					nearest = min(nearest, sample_distance);
+				}
+				if (surfel_depth < nearest - tolerance * 2.0) {
+					surfels.data[index].flags |= SURFEL_FLAG_KILL;
+					return;
+				}
+				if (surfel_depth < farthest + tolerance) {
+					surfels.data[index].last_seen = surfel_data.frame;
+				}
 			}
 		}
 	}
@@ -301,6 +312,36 @@ void main() {
 		if (lookup.coverage <= 3.0) {
 			atomicAdd(counters.data.saturated_kills, 1u);
 		}
+	}
+}
+
+#endif
+
+#ifdef MODE_TRACE_APPLY
+
+void main() {
+	uint tid = gl_GlobalInvocationID.x;
+	if (tid >= counters.data.update_count) {
+		return;
+	}
+	uint idx = update_list.data[tid];
+	SurfelTraceResult res = trace_results.data[tid];
+	uint flags = res.meta.z;
+	if ((flags & 2u) != 0u) {
+		surfels.data[idx].clip = res.meta.y;
+	}
+	surfels.data[idx].inside_count = res.meta.w;
+	if ((flags & 4u) != 0u) {
+		surfels.data[idx].flags |= SURFEL_FLAG_KILL;
+		return;
+	}
+	if ((flags & 1u) != 0u) {
+		surfels.data[idx].sh_r = res.sh_r;
+		surfels.data[idx].sh_g = res.sh_g;
+		surfels.data[idx].sh_b = res.sh_b;
+		surfels.data[idx].short_mean = vec3(res.stats.x, res.stats.y, 0.0);
+		surfels.data[idx].variance = res.stats.z;
+		surfels.data[idx].samples = res.meta.x;
 	}
 }
 

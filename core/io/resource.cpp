@@ -876,30 +876,34 @@ Ref<Resource> ResourceCache::get_ref(const String &p_path) {
 void ResourceCache::get_cached_resources(List<Ref<Resource>> *p_resources) {
 	MutexLock mutex_lock(lock);
 
-	LocalVector<String> to_remove;
-
-	LocalVector<Pair<String, Resource *>> entries;
+	LocalVector<String> paths;
+	paths.reserve(resources.size());
 	for (const KeyValue<String, Resource *> &E : resources) {
-		entries.push_back(Pair<String, Resource *>(E.key, E.value));
+		paths.push_back(E.key);
 	}
 
-	for (const Pair<String, Resource *> &E : entries) {
-		Ref<Resource> ref = Ref<Resource>(E.second);
-
-		if (ref.is_null()) {
-			// This resource is in the process of being deleted, ignore its existence
-			E.second->path_cache = String();
-			to_remove.push_back(E.first);
+	for (const String &path : paths) {
+		Resource **res = resources.getptr(path);
+		if (!res) {
 			continue;
 		}
 
-		if (resources.has(E.first)) {
+		Resource *raw_res = *res;
+		Ref<Resource> ref = Ref<Resource>(raw_res);
+
+		Resource **current = resources.getptr(path);
+		if (ref.is_null()) {
+			if (current && *current == raw_res) {
+				// This resource is in the process of being deleted, ignore its existence.
+				// Do not mutate path_cache here because ~Resource() reads it before locking.
+				resources.erase(path);
+			}
+			continue;
+		}
+
+		if (current && *current == raw_res) {
 			p_resources->push_back(ref);
 		}
-	}
-
-	for (const String &E : to_remove) {
-		resources.erase(E);
 	}
 }
 
