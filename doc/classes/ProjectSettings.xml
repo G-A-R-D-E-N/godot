@@ -723,7 +723,7 @@
 		<member name="debug/settings/profiler/max_functions" type="int" setter="" getter="" default="16384">
 			Maximum number of functions per frame allowed when profiling.
 		</member>
-		<member name="debug/settings/profiler/max_timestamp_query_elements" type="int" setter="" getter="" default="256">
+		<member name="debug/settings/profiler/max_timestamp_query_elements" type="int" setter="" getter="" default="1024">
 			Maximum number of timestamp query elements allowed per frame for visual profiling.
 		</member>
 		<member name="debug/settings/stdout/print_fps" type="bool" setter="" getter="" default="false">
@@ -3278,7 +3278,7 @@
 			If [code]true[/code], the separate specular light of materials with subsurface scattering is added by the last scattering step, only in the 8×8 pixel tiles that show such a material, instead of by a pass over the whole screen. Needs [member rendering/environment/subsurface_scattering/only_touched_tiles] and [member rendering/environment/subsurface_scattering/draw_skin_apart], no MSAA and one view. Only available in the Forward+ renderer.
 		</member>
 		<member name="rendering/environment/subsurface_scattering/draw_skin_apart" type="bool" setter="" getter="" default="false">
-			If [code]true[/code], only the surfaces with subsurface scattering are drawn into separate diffuse and specular targets, in a render pass of their own after all other opaque surfaces. A surface with a higher render priority that touches such a surface is drawn with it. If [member rendering/limits/forward_renderer/add_objects_when_pipelines_ready] is [code]true[/code] as well, the pipelines for these targets are only made for the surfaces that need them, instead of for every surface in the scene. If [code]false[/code], one visible surface with subsurface scattering makes the whole opaque pass write both targets, which takes longer on the GPU. Not used together with temporal upscaling, screen-space reflections, screen-space indirect lighting, compositor effects that need the specular target or clusters drawn with the Normal Shader mode of [code]rendering/occlusion/cluster_draw_mode[/code]. Only available in the Forward+ renderer.
+			If [code]true[/code], only the surfaces with subsurface scattering are drawn into separate diffuse and specular targets, in a render pass of their own after all other opaque surfaces. A surface with a higher render priority that touches such a surface is drawn with it. If [member rendering/limits/forward_renderer/add_objects_when_pipelines_ready] is [code]true[/code] as well, the pipelines for these targets are only made for the surfaces that need them, instead of for every surface in the scene. If [code]false[/code], one visible surface with subsurface scattering makes the whole opaque pass write both targets, which takes longer on the GPU. Not used together with temporal upscaling, screen-space reflections, screen-space indirect lighting, compositor effects that need the specular target or clusters drawn with the Normal Shader mode of [member rendering/occlusion/cluster_draw_mode]. Only available in the Forward+ renderer.
 		</member>
 		<member name="rendering/environment/subsurface_scattering/only_touched_tiles" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], subsurface scattering only works on the 8×8 pixel tiles that show a material with subsurface scattering, instead of copying the whole screen twice. The picture is the same. Only available in the Forward+ renderer.
@@ -3584,6 +3584,11 @@
 		<member name="rendering/global_illumination/gi/use_half_resolution" type="bool" setter="" getter="" default="false" keywords="size">
 			If [code]true[/code], renders [VoxelGI] and SDFGI ([member Environment.sdfgi_enabled]) buffers at halved resolution (e.g. 960×540 when the viewport size is 1920×1080). This improves performance significantly when VoxelGI or SDFGI is enabled, at the cost of artifacts that may be visible on polygon edges. The loss in quality becomes less noticeable as the viewport resolution increases. [LightmapGI] rendering is not affected by this setting.
 			[b]Note:[/b] This property is only read when the project starts. To set half-resolution GI at run-time, call [method RenderingServer.gi_set_use_half_resolution] instead.
+		</member>
+		<member name="rendering/global_illumination/path_tracing/compile_in_background" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the shaders and pipelines of the path tracer, its reservoir resampling, its signal buffers and its native denoiser compile on a worker thread. The viewport keeps drawing without path tracing until all of them are ready, and they are kept when the viewport is resized. If [code]false[/code], they compile on the rendering thread when path tracing is first drawn, which can stop it for a noticeable time.
+			[b]Note:[/b] The NRD and DLSS-RR denoiser backends still start on the rendering thread.
+			[b]Note:[/b] Changing this property requires a restart to take effect.
 		</member>
 		<member name="rendering/global_illumination/ray_scene/alpha_fill_texels_per_frame" type="int" setter="" getter="" default="67108864">
 			Source texels the cut-out store may read in one frame when it fills or refills its coverage layers. At least one layer is filled every frame. Layers past the budget wait for a later frame, and their surfaces stay solid until then. Read on every ray scene update.
@@ -4222,7 +4227,7 @@
 			If [code]true[/code], the second test of [member rendering/occlusion/visbuf_live_hiz] also covers clusters whose whole group was hidden in the previous frame.
 		</member>
 		<member name="rendering/occlusion/visbuf_mesh_lists_direct" type="bool" setter="" getter="" default="false">
-			If [code]true[/code], the culling steps of the cluster path write the lists the mesh shaders draw themselves, and three sorting steps per look are skipped. Needs [code]rendering/occlusion/visbuf_mesh_shaders[/code]. It has no effect while [code]rendering/occlusion/visbuf_near_first[/code] is on, or with [code]rendering/occlusion/visbuf_sw_raster[/code]. The same clusters are drawn either way.
+			If [code]true[/code], the culling steps of the cluster path write the lists the mesh shaders draw themselves, and three sorting steps per look are skipped. Needs [member rendering/occlusion/visbuf_mesh_shaders]. It has no effect while [member rendering/occlusion/visbuf_near_first] is on, or with [member rendering/occlusion/visbuf_sw_raster]. The same clusters are drawn either way.
 			[b]Note:[/b] This property is only read when the project starts.
 		</member>
 		<member name="rendering/occlusion/visbuf_mesh_shaders" type="bool" setter="" getter="" default="false">
@@ -4348,10 +4353,10 @@
 			If [code]true[/code], the depth pyramid is built whenever a mesh surface with indirect draws is visible. If [code]false[/code], it is only built when an effect that reads it is active, and the second indirect depth pass is skipped when it is not built.
 		</member>
 		<member name="rendering/occlusion_culling/unified_hiz_half_size" type="bool" setter="" getter="" default="false">
-			If [code]true[/code], the depth pyramid that [method RenderSceneBuffersRD.get_hiz_texture] returns begins at half the size of the picture. Together with [member rendering/occlusion/visbuf_hiz_without_copy], the full-size level is then left out, as long as no other effect needs it, which saves the GPU a step that the rest of the pyramid has to wait for. Occlusion culling that reads the pyramid can hide a little less, because its finest level is coarser. It never hides more.
+			If [code]true[/code], the depth pyramid that [code]RenderSceneBuffersRD.get_hiz_texture[/code] returns begins at half the size of the picture. Together with [member rendering/occlusion/visbuf_hiz_without_copy], the full-size level is then left out, as long as no other effect needs it, which saves the GPU a step that the rest of the pyramid has to wait for. Occlusion culling that reads the pyramid can hide a little less, because its finest level is coarser. It never hides more.
 		</member>
 		<member name="rendering/occlusion_culling/unified_hiz_once_per_picture" type="bool" setter="" getter="" default="false">
-			If [code]true[/code], [method RenderSceneBuffersRD.refresh_unified_hiz] keeps the depth pyramid that this picture already has, and the pyramid is not built again after the second look of indirect draws. The pyramid can then lack a few surfaces that were drawn after it, so occlusion culling hides the same or a little less, never more. Has no effect on pictures whose other effects need the full-size level, see [member rendering/occlusion_culling/unified_hiz_half_size].
+			If [code]true[/code], [code]RenderSceneBuffersRD.refresh_unified_hiz[/code] keeps the depth pyramid that this picture already has, and the pyramid is not built again after the second look of indirect draws. The pyramid can then lack a few surfaces that were drawn after it, so occlusion culling hides the same or a little less, never more. Has no effect on pictures whose other effects need the full-size level, see [member rendering/occlusion_culling/unified_hiz_half_size].
 		</member>
 		<member name="rendering/occlusion_culling/use_occlusion_culling" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], [OccluderInstance3D] nodes will be usable for occlusion culling in 3D in the root viewport. In custom viewports, [member Viewport.use_occlusion_culling] must be set to [code]true[/code] instead.
@@ -4552,6 +4557,10 @@
 		</member>
 		<member name="rendering/rendering_device/pipeline_cache/one_file_per_pipeline" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], every compiled pipeline is saved in a file of its own as soon as it is compiled, and only the pipelines that a run uses are read. The single pipeline cache file is then neither loaded nor saved, and neither its size limit nor its copy in memory applies. The files of a graphics driver that wasn't used for 30 days are removed at the start. Only supported by the Vulkan driver, and only used if the driver supports pipeline binaries. Otherwise the single file is used.
+			[b]Note:[/b] Changing this property requires a restart to take effect.
+		</member>
+		<member name="rendering/rendering_device/pipeline_cache/save_check_interval_msec" type="int" setter="" getter="" default="1000">
+			The shortest time, in milliseconds, between two checks of the pipeline cache size while the project runs. Each check asks the graphics driver for the size of the whole cache while holding the rendering device lock, which with a large cache can hold up frames when many pipelines compile at once. New pipelines made between checks are still saved by the next check or when the project closes. Set to [code]0[/code] to check after every new pipeline.
 			[b]Note:[/b] Changing this property requires a restart to take effect.
 		</member>
 		<member name="rendering/rendering_device/pipeline_cache/save_chunk_size_mb" type="float" setter="" getter="" default="3.0">

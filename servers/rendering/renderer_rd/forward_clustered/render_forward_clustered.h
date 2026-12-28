@@ -274,6 +274,8 @@ private:
 
 	void _update_render_base_uniform_set();
 #ifdef MODULE_GARDENCORE_ENABLED
+	static bool _is_path_tracing_compiled_in_background();
+	bool _warm_up_path_tracing(const Ref<RenderBufferDataForwardClustered> &p_rb_data, bool p_signals, bool p_path_tracing);
 	void _update_pt_signals(const RenderDataRD *p_render_data, bool p_using_ssr, bool p_has_pt_gbuffer);
 	void _fill_pt_sky_inputs(const RenderDataRD *p_render_data, RendererRD::PtIntegrator::FrameInputs &r_inputs);
 	void _render_path_tracing(const RenderDataRD *p_render_data);
@@ -1304,7 +1306,9 @@ protected:
 		SceneShaderForwardClustered::ShaderSpecialization base_spec;
 		bool leave_out_unready = false;
 	};
-	enum class IndirectDrawSlot : uint8_t { PASS1, PASS2, SHADOW };
+	enum class IndirectDrawSlot : uint8_t { PASS1,
+		PASS2,
+		SHADOW };
 	void _emit_indirect_draw(RD::DrawListID p_draw_list, bool p_indexed, void *p_mesh_surface, IndirectDrawSlot p_slot) const;
 	bool _try_emit_indirect_draw(RD::DrawListID p_draw_list, bool p_indexed, void *p_mesh_surface, bool p_shadow_pass, bool p_pass2_only, bool p_color_pass) const;
 	bool _has_indirect_opaque_surfaces(PassMode p_depth_pass_mode, bool p_pass2_only) const;

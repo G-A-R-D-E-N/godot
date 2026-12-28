@@ -6,6 +6,9 @@ Every pull request must add at least one timestamped entry below describing what
 
 Format: `- [YYYY-MM-DD HH:MM UTC] Clear description of what the PR changes.`
 
+- [2026-12-27 17:06 UTC] Compile path tracing pipelines on a worker thread behind a project setting (off by default), compile FSR2 passes in parallel, throttle pipeline cache size checks, and raise the default timestamp query limit to 1024.
+- [2026-12-28 03:43 UTC] Fix a deadlock with `physics/3d/run_on_separate_thread` where creating or re-adding a soft body outside the physics process could leave the main and physics threads waiting on each other while the mesh was read back.
+- [2026-12-27 18:52 UTC] Optimize GNMP2 CPU PBR transcode and tiled decode with a bit-exact FP16-to-U8 LUT, hoisted resize coordinates, and pre-decoded conv2d weights.
 - [2026-12-28 02:55 UTC] Fix the Windows MSVC build by giving the CPU set type constant the enum type it is compared against.
 - [2026-12-27 17:15 UTC] Synchronize AudioServer bus mutations, routing snapshot reclamation, mix callback teardown, channel lookups, and guard null audio effect instances.
 - [2026-12-28 04:58 UTC] Make room for the higher renderer quality levels (65,536 cluster materials, a configurable number of cluster texture places, optional cluster shadows drawn from several lists), add an optional Vulkan store with one file per compiled pipeline, let shadows and reflection probes wait for pipelines without gaps or stops, shorten several stalls and per-frame allocations (second views, finished downloads, prepared draw lists, volume and skeleton lists, `PackedScene` 3D properties), and use the Windows segment heap.

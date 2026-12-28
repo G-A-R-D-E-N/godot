@@ -5788,7 +5788,7 @@ RID RenderingDevice::render_pipeline_create(RID p_shader, FramebufferFormatID p_
 	ERR_FAIL_COND_V(!pipeline.driver_id, RID());
 
 	if (pipeline_cache_enabled) {
-		update_pipeline_cache();
+		_check_pipeline_cache();
 	}
 
 	pipeline.shader = p_shader;
@@ -5876,7 +5876,7 @@ RID RenderingDevice::compute_pipeline_create(RID p_shader, const Vector<Pipeline
 	ERR_FAIL_COND_V(!pipeline.driver_id, RID());
 
 	if (pipeline_cache_enabled) {
-		update_pipeline_cache();
+		_check_pipeline_cache();
 	}
 
 	pipeline.shader = p_shader;
@@ -6120,7 +6120,7 @@ RID RenderingDevice::raytracing_pipeline_create(Span<PipelineShader> p_raygen_sh
 	ERR_FAIL_COND_V(!pipeline.driver_id, RID());
 
 	if (pipeline_cache_enabled) {
-		update_pipeline_cache();
+		_check_pipeline_cache();
 	}
 
 	pipeline.layout_defining_shader = layout_defining_shader_rid;
@@ -9116,6 +9116,11 @@ void RenderingDevice::swap_buffers(bool p_present) {
 		ERR_PRINT("Could not begin next frame after swapping buffers.");
 		return;
 	}
+
+	// Pipelines created just after a check would otherwise wait for the next new pipeline to be saved.
+	if (pipeline_cache_check_gate.is_pending()) {
+		_check_pipeline_cache();
+	}
 }
 
 void RenderingDevice::submit() {
@@ -10362,6 +10367,13 @@ void RenderingDevice::_keep_new_pipelines_apart() {
 		pipeline_cache_new_apart = true;
 		pipeline_cache_base_size = pipeline_cache_size;
 		pipeline_cache_size = driver->pipeline_cache_query_size();
+	}
+}
+
+void RenderingDevice::_check_pipeline_cache() {
+	static const uint64_t check_interval_msec = (uint64_t)MAX((int64_t)GLOBAL_GET("rendering/rendering_device/pipeline_cache/save_check_interval_msec"), 0);
+	if (pipeline_cache_check_gate.try_pass(OS::get_singleton()->get_ticks_msec(), check_interval_msec)) {
+		update_pipeline_cache();
 	}
 }
 

@@ -33,6 +33,7 @@
 #include "core/math/projection.h"
 #include "core/math/transform_3d.h"
 #include "core/math/vector2i.h"
+#include "servers/rendering/renderer_rd/pipeline_warm_up_rd.h"
 #include "servers/rendering/rendering_device.h"
 
 class PtDemodPackShaderRD;
@@ -62,6 +63,8 @@ public:
 	PtSignals() = default;
 	~PtSignals();
 
+	// Compiles the pipelines on a worker thread. Returns false until they are ready.
+	bool warm_up_pipelines();
 	bool sync_buffers(const Size2i &p_size);
 	void dispatch_frame(const DemodPackInputs &p_demod, const SpecularMvInputs &p_mv);
 	void compute_specular_mv(const SpecularMvInputs &p_inputs);
@@ -123,7 +126,9 @@ private:
 	PtSpecularMvShaderRD *mv_shader = nullptr;
 	RID mv_version;
 	RID mv_pipeline;
+	PipelineWarmUpRD warm_up;
 
+	void _warm_up() { _ensure_pipelines(); }
 	bool _ensure_pipelines();
 	bool _ensure_shared_resources(RD *p_rd);
 	bool _allocate_textures(const Size2i &p_size);

@@ -130,6 +130,11 @@ public:
 		_start(c);
 	}
 
+	// True if it was never created, was freed, or get_rid() found that its creation failed. Never waits.
+	bool needs_creation() const {
+		return task == WorkerThreadPool::INVALID_TASK_ID && waiting == nullptr && pipeline.is_null();
+	}
+
 	RID get_rid() {
 		_wait();
 		_make_waiting();

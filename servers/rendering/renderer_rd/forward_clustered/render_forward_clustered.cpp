@@ -39,6 +39,7 @@
 #include "GardenCore/rendering/gi_stack/rtgi.h"
 #endif
 #include "GardenCore/rendering/gi_stack/positional_shadow_static_cache.h"
+
 #include "servers/rendering/renderer_rd/framebuffer_cache_rd.h"
 #include "servers/rendering/renderer_rd/storage_rd/light_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/mesh_storage.h"
@@ -163,9 +164,15 @@ void RenderForwardClustered::RenderBufferDataForwardClustered::free_data() {
 	}
 
 #ifdef MODULE_GARDENCORE_ENABLED
-	pt_signals.release();
 	pt_denoiser.release_textures();
-	pt_integrator.release();
+	if (RenderForwardClustered::_is_path_tracing_compiled_in_background()) {
+		// This also runs when the viewport is resized, so the pipelines stay until this object goes.
+		pt_signals.release_textures();
+		pt_integrator.release_sized_resources();
+	} else {
+		pt_signals.release();
+		pt_integrator.release();
+	}
 #endif
 
 #ifdef METAL_MFXTEMPORAL_ENABLED
@@ -577,7 +584,10 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 #endif
 				material_uniform_set = surf->material_uniform_set;
 				shader = surf->shader;
-				if (surf->material != prev_material) { surf->material->set_as_used(); prev_material = surf->material; }
+				if (surf->material != prev_material) {
+					surf->material->set_as_used();
+					prev_material = surf->material;
+				}
 #ifdef DEBUG_ENABLED
 			}
 #endif
@@ -754,7 +764,9 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 			if (likely(!emulate_point_size && !indirect && !has_mesh_indirect && !pipeline_key.ubershader)) {
 				fast_batch.push({ vertex_array_rd, index_array_rd, active_pipeline_rd, xforms_uniform_set, material_uniform_set, {}, instance_count, uint8_t(index_array_rd.is_valid() ? 1 : 0) }, &push_constant);
 			} else {
-				if (fast_batch.flush(rd, draw_list)) { prev_vertex_array_rd = prev_index_array_rd = prev_pipeline_rd = prev_xforms_uniform_set = prev_material_uniform_set = RID(); }
+				if (fast_batch.flush(rd, draw_list)) {
+					prev_vertex_array_rd = prev_index_array_rd = prev_pipeline_rd = prev_xforms_uniform_set = prev_material_uniform_set = RID();
+				}
 
 				if (prev_vertex_array_rd != vertex_array_rd) {
 					rd->draw_list_bind_vertex_array(draw_list, vertex_array_rd);
@@ -2823,7 +2835,12 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	uint32_t color_pass_flags = 0;
 	Vector<Color> depth_pass_clear;
 	bool using_separate_specular = false;
-	const bool using_pt = !is_reflection_probe && GLOBAL_GET_CACHED(bool, "rendering/global_illumination/path_tracing/enabled");
+	bool using_pt = !is_reflection_probe && GLOBAL_GET_CACHED(bool, "rendering/global_illumination/path_tracing/enabled");
+#ifdef MODULE_GARDENCORE_ENABLED
+	// Until its pipelines are ready, path tracing counts as off, so the effects it replaces keep running.
+	const bool pt_ready = !(using_pt || using_pt_signals_mv) || rb_data.is_null() || !_is_path_tracing_compiled_in_background() || _warm_up_path_tracing(rb_data, using_pt_signals_mv, using_pt);
+	using_pt = using_pt && pt_ready;
+#endif
 	bool using_ssao = !is_reflection_probe && !using_pt && p_render_data->environment.is_valid() && environment_get_ssao_enabled(p_render_data->environment);
 	bool using_ssr = false;
 	bool using_sscs = false;
@@ -2982,7 +2999,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	RD::get_singleton()->draw_command_end_label();
 
 #ifdef MODULE_GARDENCORE_ENABLED
-	const bool using_pt_signals = !is_reflection_probe && (using_pt || GLOBAL_GET_CACHED(bool, "rendering/global_illumination/path_tracing/signal_buffers"));
+	const bool using_pt_signals = !is_reflection_probe && (using_pt || (pt_ready && GLOBAL_GET_CACHED(bool, "rendering/global_illumination/path_tracing/signal_buffers")));
 	p_render_data->scene_data->pt_unified_direct = using_pt && using_pt_signals && rb_data.is_valid() && GLOBAL_GET_CACHED(bool, "rendering/global_illumination/path_tracing/unified_direct") && RendererRD::RayScene::get_singleton() && RendererRD::RayScene::get_singleton()->is_ready();
 #else
 	const bool using_pt_signals = false;
@@ -3089,7 +3106,13 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		rb_data->ensure_normal_roughness_texture();
 	}
 
-	if (using_sss || using_separate_specular || scene_state.used_lightmap || scene_state.lightmaps_used > 0 || using_voxelgi || global_surface_data.sss_used || depth_pass_mode == PASS_MODE_DEPTH_NORMAL_ROUGHNESS_PT_SIGNALS) {
+#ifdef MODULE_GARDENCORE_ENABLED
+	// Compile the scene's variants for path tracing together with its own pipelines.
+	const bool pt_gbuffer_comes = !pt_ready && using_pt_signals_mv && !using_voxelgi && rb->get_msaa_3d() == RSE::VIEWPORT_MSAA_DISABLED && rb->get_view_count() == 1;
+#else
+	const bool pt_gbuffer_comes = false;
+#endif
+	if (pt_gbuffer_comes || using_sss || using_separate_specular || scene_state.used_lightmap || scene_state.lightmaps_used > 0 || using_voxelgi || global_surface_data.sss_used || depth_pass_mode == PASS_MODE_DEPTH_NORMAL_ROUGHNESS_PT_SIGNALS) {
 		scene_shader.enable_advanced_shader_group(p_render_data->scene_data->view_count > 1);
 	}
 
@@ -3106,7 +3129,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		global_pipeline_data_required.use_voxelgi = true;
 	}
 
-	if (depth_pass_mode == PASS_MODE_DEPTH_NORMAL_ROUGHNESS_PT_SIGNALS) {
+	if (pt_gbuffer_comes || depth_pass_mode == PASS_MODE_DEPTH_NORMAL_ROUGHNESS_PT_SIGNALS) {
 		global_pipeline_data_required.use_pt_signals = true;
 	}
 
@@ -3880,7 +3903,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	}
 
 #ifdef MODULE_GARDENCORE_ENABLED
-	if (!is_reflection_probe && rb_data.is_valid() && !p_render_data->scene_data->pt_unified_direct) {
+	if (!is_reflection_probe && rb_data.is_valid() && pt_ready && !p_render_data->scene_data->pt_unified_direct) {
 		_update_pt_signals(p_render_data, using_ssr, depth_pre_pass && depth_pass_mode == PASS_MODE_DEPTH_NORMAL_ROUGHNESS_PT_SIGNALS);
 		if (using_pt) {
 			_render_path_tracing(p_render_data);
