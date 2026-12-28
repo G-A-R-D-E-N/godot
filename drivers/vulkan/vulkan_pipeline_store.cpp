@@ -241,7 +241,7 @@ bool VulkanPipelineStore::_load(const String &p_path, LocalVector<VkPipelineBina
 	return true;
 }
 
-void VulkanPipelineStore::_save(const String &p_path, VkPipeline p_pipeline) {
+void VulkanPipelineStore::_save(const String &p_path, VkPipeline p_pipeline, const VkAllocationCallbacks *p_allocator) {
 	VkPipelineBinaryCreateInfoKHR create_info = {};
 	create_info.sType = VK_STRUCTURE_TYPE_PIPELINE_BINARY_CREATE_INFO_KHR;
 	create_info.pipeline = p_pipeline;
@@ -279,7 +279,7 @@ void VulkanPipelineStore::_save(const String &p_path, VkPipeline p_pipeline) {
 	VkReleaseCapturedPipelineDataInfoKHR release_info = {};
 	release_info.sType = VK_STRUCTURE_TYPE_RELEASE_CAPTURED_PIPELINE_DATA_INFO_KHR;
 	release_info.pipeline = p_pipeline;
-	ReleaseCapturedPipelineDataKHR(device, &release_info, nullptr);
+	ReleaseCapturedPipelineDataKHR(device, &release_info, p_allocator);
 	const Vector<uint8_t> file = err == VK_SUCCESS && !entries.is_empty() ? pack(entries, data) : Vector<uint8_t>();
 	if (file.is_empty()) {
 		WARN_PRINT_ONCE(vformat("The Vulkan driver doesn't give out the data of a compiled pipeline (VkResult error %d). It is compiled again at the next start.", err));
@@ -293,7 +293,7 @@ void VulkanPipelineStore::_save(const String &p_path, VkPipeline p_pipeline) {
 		written = f.is_valid() && f->store_buffer(file) && f->get_error() == OK;
 	}
 	Ref<DirAccess> dir = DirAccess::create_for_path(temp_path);
-	if (!written || dir.is_null() || dir->rename(temp_path, p_path) != OK) {
+	if (!written || dir.is_null() || FileAccess::get_size(temp_path) != (int64_t)file.size() || dir->rename(temp_path, p_path) != OK) {
 		if (dir.is_valid()) {
 			dir->remove(temp_path);
 		}

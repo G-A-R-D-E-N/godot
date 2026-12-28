@@ -1448,12 +1448,7 @@ void media_ms_sync() {
 	barrier();
 }
 
-bool media_ms_medium(MediaMsGrid p_g, bool p_shared, uint p_c) {
-#ifdef MEDIA_MS_SOLVE
-	if (p_shared) {
-		return media_ms_shared[p_c].w > 0.0;
-	}
-#endif
+bool media_ms_medium(MediaMsGrid p_g, uint p_c) {
 	return ms_grid.data[p_g.source + p_c].w >= 0.0;
 }
 
@@ -1603,7 +1598,7 @@ void media_ms_solve(MediaMsGrid p_g, uint p_t) {
 	}
 
 	for (uint c = p_t; c < p_g.count; c += stride) {
-		if (media_ms_medium(p_g, in_shared, c)) {
+		if (media_ms_medium(p_g, c)) {
 			continue;
 		}
 		uvec3 cell = media_unlinear(c, uvec3(p_g.n));
@@ -1617,7 +1612,7 @@ void media_ms_solve(MediaMsGrid p_g, uint p_t) {
 				continue;
 			}
 			uint j = media_linear(uvec3(nb), uvec3(p_g.n));
-			if (!media_ms_medium(p_g, in_shared, j)) {
+			if (!media_ms_medium(p_g, j)) {
 				continue;
 			}
 			vec4 o = media_ms_get(p_g, in_shared, j);

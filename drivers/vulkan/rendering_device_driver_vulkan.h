@@ -669,9 +669,9 @@ private:
 	VulkanPipelineStore pipeline_store;
 
 	template <typename CreateInfo, typename Create>
-	_FORCE_INLINE_ VkResult _create_pipeline_from_stores(CreateInfo &r_create_info, const VkPipeline &p_pipeline, Create p_create) {
+	_FORCE_INLINE_ VkResult _create_pipeline_from_stores(CreateInfo &r_create_info, const VkPipeline &p_pipeline, const VkAllocationCallbacks *p_allocator, Create p_create) {
 		if (pipeline_store.is_open()) {
-			return pipeline_store.create_pipeline(r_create_info, p_pipeline, p_create);
+			return pipeline_store.create_pipeline(r_create_info, p_pipeline, p_allocator, p_create);
 		}
 		if (pipelines_cache.vk_new_cache != VK_NULL_HANDLE) {
 			r_create_info.flags |= VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT;

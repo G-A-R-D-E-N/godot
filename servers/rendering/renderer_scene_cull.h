@@ -718,6 +718,7 @@ public:
 	mutable SelfList<Instance>::List _instance_pipeline_wait_list;
 	mutable SelfList<Instance>::List _instance_shadow_wait_list;
 	mutable uint64_t _next_shadow_wait_check_usec = 0;
+	mutable HashSet<RID> _scenarios_with_released_shadows;
 	static constexpr uint32_t LEAST_NEW_INSTANCES = 32u;
 	mutable bool _adding_ready_instances = false;
 	mutable BinaryMutex _waiting_bounds_mutex;
@@ -1443,6 +1444,7 @@ public:
 	void _cast_shadows_of_ready_instances() const;
 	void _set_no_raster_shadow(Instance *p_instance, bool p_enabled) const;
 	void _update_captures_around(const Instance *p_instance, bool p_only_shadow_changed = false) const;
+	void _update_captures_in(Scenario *p_scenario, const AABB &p_box, bool p_only_shadow_changed) const;
 
 	void render_particle_colliders();
 	void _plan_reflection_probe_again(InstanceReflectionProbeData *p_probe);

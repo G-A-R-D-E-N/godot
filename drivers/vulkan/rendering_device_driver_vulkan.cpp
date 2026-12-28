@@ -7079,7 +7079,7 @@ RDD::PipelineID RenderingDeviceDriverVulkan::render_pipeline_create(
 	VkPipeline vk_pipeline = VK_NULL_HANDLE;
 
 	POWERVR_ROGUE_SHADER_CRASH_WORKAROUND_MUTEX_LOCK
-	VkResult err = _create_pipeline_from_stores(pipeline_create_info, vk_pipeline, [&](VkPipelineCache p_cache) { return vkCreateGraphicsPipelines(vk_device, p_cache, 1, &pipeline_create_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_PIPELINE), &vk_pipeline); });
+	VkResult err = _create_pipeline_from_stores(pipeline_create_info, vk_pipeline, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_PIPELINE), [&](VkPipelineCache p_cache) { return vkCreateGraphicsPipelines(vk_device, p_cache, 1, &pipeline_create_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_PIPELINE), &vk_pipeline); });
 	POWERVR_ROGUE_SHADER_CRASH_WORKAROUND_MUTEX_UNLOCK
 
 	for (VkShaderModule vk_module : respv_shader_modules) {
@@ -7540,7 +7540,7 @@ RDD::RaytracingPipelineID RenderingDeviceDriverVulkan::raytracing_pipeline_creat
 	pipeline_create_info.maxPipelineRayRecursionDepth = p_max_trace_recursion_depth;
 
 	VkPipeline vk_pipeline = VK_NULL_HANDLE;
-	VkResult err = _create_pipeline_from_stores(pipeline_create_info, vk_pipeline, [&](VkPipelineCache p_cache) { return device_functions.CreateRaytracingPipelinesKHR(vk_device, VK_NULL_HANDLE, p_cache, 1, &pipeline_create_info, nullptr, &vk_pipeline); });
+	VkResult err = _create_pipeline_from_stores(pipeline_create_info, vk_pipeline, nullptr, [&](VkPipelineCache p_cache) { return device_functions.CreateRaytracingPipelinesKHR(vk_device, VK_NULL_HANDLE, p_cache, 1, &pipeline_create_info, nullptr, &vk_pipeline); });
 	ERR_FAIL_COND_V_MSG(err, RaytracingPipelineID(), vformat("Couldn't create Vulkan raytracing pipelines (VkResult error %d).", err));
 
 	return RaytracingPipelineID(vk_pipeline);
@@ -7631,7 +7631,7 @@ RDD::PipelineID RenderingDeviceDriverVulkan::compute_pipeline_create(ShaderID p_
 	VkPipeline vk_pipeline = VK_NULL_HANDLE;
 
 	POWERVR_ROGUE_SHADER_CRASH_WORKAROUND_MUTEX_LOCK
-	VkResult err = _create_pipeline_from_stores(pipeline_create_info, vk_pipeline, [&](VkPipelineCache p_cache) { return vkCreateComputePipelines(vk_device, p_cache, 1, &pipeline_create_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_PIPELINE), &vk_pipeline); });
+	VkResult err = _create_pipeline_from_stores(pipeline_create_info, vk_pipeline, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_PIPELINE), [&](VkPipelineCache p_cache) { return vkCreateComputePipelines(vk_device, p_cache, 1, &pipeline_create_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_PIPELINE), &vk_pipeline); });
 	POWERVR_ROGUE_SHADER_CRASH_WORKAROUND_MUTEX_UNLOCK
 
 	ERR_FAIL_COND_V_MSG(err, PipelineID(), vformat("Couldn't create Vulkan compute pipelines (VkResult error %d).", err));

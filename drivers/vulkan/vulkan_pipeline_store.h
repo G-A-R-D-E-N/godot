@@ -79,7 +79,7 @@ private:
 
 	String _get_path(const void *p_create_info) const;
 	bool _load(const String &p_path, LocalVector<VkPipelineBinaryKHR> &r_binaries);
-	void _save(const String &p_path, VkPipeline p_pipeline);
+	void _save(const String &p_path, VkPipeline p_pipeline, const VkAllocationCallbacks *p_allocator);
 	void _free(const LocalVector<VkPipelineBinaryKHR> &p_binaries) const;
 
 public:
@@ -95,7 +95,7 @@ public:
 	_FORCE_INLINE_ bool is_open() const { return device != VK_NULL_HANDLE; }
 
 	template <typename CreateInfo, typename Create>
-	VkResult create_pipeline(CreateInfo &r_create_info, const VkPipeline &p_pipeline, Create p_create) {
+	VkResult create_pipeline(CreateInfo &r_create_info, const VkPipeline &p_pipeline, const VkAllocationCallbacks *p_allocator, Create p_create) {
 		const String path = _get_path(&r_create_info);
 		LocalVector<VkPipelineBinaryKHR> binaries;
 		if (!path.is_empty() && _load(path, binaries)) {
@@ -124,7 +124,7 @@ public:
 		const VkResult err = p_create(VK_NULL_HANDLE);
 		r_create_info.pNext = flags_info.pNext;
 		if (err == VK_SUCCESS) {
-			_save(path, p_pipeline);
+			_save(path, p_pipeline, p_allocator);
 		}
 		return err;
 	}

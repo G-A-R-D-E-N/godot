@@ -574,7 +574,8 @@ private:
 	bool draws_kept = false;
 	float crowd_error_scale = 1.0f;
 	uint32_t crowd_check_frame = 0;
-	bool looked_without_pyramid = false;
+	static constexpr uint32_t MOST_SKIPPED_CROWD_CHECKS = 4u;
+	uint32_t pictures_without_pyramid = 0;
 	VisbufMaterialTable material_table;
 	SceneInputs live_frame_inputs;
 	FrameParams live_frame_params;
