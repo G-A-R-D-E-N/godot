@@ -100,14 +100,15 @@ void NinePatchRect::set_texture(const Ref<Texture2D> &p_tex) {
 		return;
 	}
 
+	const Callable cb = callable_mp(this, &NinePatchRect::_texture_changed);
 	if (texture.is_valid()) {
-		texture->disconnect_changed(callable_mp(this, &NinePatchRect::_texture_changed));
+		texture->disconnect_changed(cb);
 	}
 
 	texture = p_tex;
 
 	if (texture.is_valid()) {
-		texture->connect_changed(callable_mp(this, &NinePatchRect::_texture_changed));
+		texture->connect_changed(cb);
 	}
 
 	queue_redraw();

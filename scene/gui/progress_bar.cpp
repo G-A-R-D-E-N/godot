@@ -38,12 +38,12 @@
 #include "servers/display/accessibility_server.h"
 
 Size2 ProgressBar::get_minimum_size() const {
-	Size2 minimum_size = theme_cache.background_style->get_minimum_size();
-	minimum_size = minimum_size.max(theme_cache.fill_style->get_minimum_size());
+	const Size2 bg_min = theme_cache.background_style->get_minimum_size();
+	Size2 minimum_size = bg_min.max(theme_cache.fill_style->get_minimum_size());
 	if (show_percentage) {
 		String txt = "100%";
 		TextLine tl = TextLine(txt, theme_cache.font, theme_cache.font_size);
-		minimum_size.height = MAX(minimum_size.height, theme_cache.background_style->get_minimum_size().height + tl.get_size().y);
+		minimum_size.height = MAX(minimum_size.height, bg_min.height + tl.get_size().y);
 	} else { // this is needed, else the progressbar will collapse
 		minimum_size = minimum_size.maxf(1);
 	}
@@ -54,7 +54,8 @@ void ProgressBar::_notification(int p_what) {
 	switch (p_what) {
 		case NOTIFICATION_INTERNAL_PROCESS: {
 			if (is_visible_in_tree()) {
-				_indeterminate_fill_progress += get_process_delta_time() * MAX(indeterminate_min_speed, MAX(get_size().width, get_size().height) / 2);
+				const Size2 size = get_size();
+				_indeterminate_fill_progress += get_process_delta_time() * MAX(indeterminate_min_speed, MAX(size.width, size.height) / 2);
 				queue_redraw();
 			}
 		} break;
@@ -67,10 +68,10 @@ void ProgressBar::_notification(int p_what) {
 		} break;
 
 		case NOTIFICATION_DRAW: {
-			draw_style_box(theme_cache.background_style, Rect2(Point2(), get_size()));
+			const Size2 size = get_size();
+			draw_style_box(theme_cache.background_style, Rect2(Point2(), size));
 
 			if (indeterminate) {
-				Size2 size = get_size();
 				real_t fill_size = MIN(size.width, size.height) * 2;
 
 				if (is_part_of_edited_scene() && !editor_preview_indeterminate) {
@@ -117,31 +118,33 @@ void ProgressBar::_notification(int p_what) {
 			switch (mode) {
 				case FILL_BEGIN_TO_END:
 				case FILL_END_TO_BEGIN: {
-					int mp = theme_cache.fill_style->get_minimum_size().width;
-					int p = std::round(r * (get_size().width - mp));
+					const real_t mp_f = theme_cache.fill_style->get_minimum_size().width;
+					int mp = mp_f;
+					int p = std::round(r * (size.width - mp));
 					// We want FILL_BEGIN_TO_END to map to right to left when UI layout is RTL,
 					// and left to right otherwise. And likewise for FILL_END_TO_BEGIN.
 					bool right_to_left = mode == (is_layout_rtl() ? FILL_BEGIN_TO_END : FILL_END_TO_BEGIN);
 					if (p > 0) {
 						if (right_to_left) {
-							int p_remaining = std::round((1.0 - r) * (get_size().width - mp));
-							draw_style_box(theme_cache.fill_style, Rect2(Point2(p_remaining, 0), Size2(p + theme_cache.fill_style->get_minimum_size().width, get_size().height)));
+							int p_remaining = std::round((1.0 - r) * (size.width - mp));
+							draw_style_box(theme_cache.fill_style, Rect2(Point2(p_remaining, 0), Size2(p + mp_f, size.height)));
 						} else {
-							draw_style_box(theme_cache.fill_style, Rect2(Point2(0, 0), Size2(p + theme_cache.fill_style->get_minimum_size().width, get_size().height)));
+							draw_style_box(theme_cache.fill_style, Rect2(Point2(0, 0), Size2(p + mp_f, size.height)));
 						}
 					}
 				} break;
 				case FILL_TOP_TO_BOTTOM:
 				case FILL_BOTTOM_TO_TOP: {
-					int mp = theme_cache.fill_style->get_minimum_size().height;
-					int p = std::round(r * (get_size().height - mp));
+					const real_t mp_f = theme_cache.fill_style->get_minimum_size().height;
+					int mp = mp_f;
+					int p = std::round(r * (size.height - mp));
 
 					if (p > 0) {
 						if (mode == FILL_TOP_TO_BOTTOM) {
-							draw_style_box(theme_cache.fill_style, Rect2(Point2(0, 0), Size2(get_size().width, p + theme_cache.fill_style->get_minimum_size().height)));
+							draw_style_box(theme_cache.fill_style, Rect2(Point2(0, 0), Size2(size.width, p + mp_f)));
 						} else {
-							int p_remaining = std::round((1.0 - r) * (get_size().height - mp));
-							draw_style_box(theme_cache.fill_style, Rect2(Point2(0, p_remaining), Size2(get_size().width, p + theme_cache.fill_style->get_minimum_size().height)));
+							int p_remaining = std::round((1.0 - r) * (size.height - mp));
+							draw_style_box(theme_cache.fill_style, Rect2(Point2(0, p_remaining), Size2(size.width, p + mp_f)));
 						}
 					}
 				} break;
@@ -151,19 +154,23 @@ void ProgressBar::_notification(int p_what) {
 
 			if (show_percentage) {
 				double ratio = 0;
+				const double min_val = get_min();
+				const double max_val = get_max();
+				const double cur_val = get_value();
 
 				// Avoid division by zero.
-				if (Math::is_equal_approx(get_max(), get_min())) {
+				if (Math::is_equal_approx(max_val, min_val)) {
 					ratio = 1;
-				} else if (is_ratio_exp() && get_min() >= 0 && get_value() >= 0) {
-					double exp_min = get_min() == 0 ? 0.0 : Math::log(get_min()) / Math::log((double)2);
-					double exp_max = Math::log(get_max()) / Math::log((double)2);
-					double exp_value = get_value() == 0 ? 0.0 : Math::log(get_value()) / Math::log((double)2);
+				} else if (is_ratio_exp() && min_val >= 0 && cur_val >= 0) {
+					const double ln2 = Math::log((double)2);
+					double exp_min = min_val == 0 ? 0.0 : Math::log(min_val) / ln2;
+					double exp_max = Math::log(max_val) / ln2;
+					double exp_value = cur_val == 0 ? 0.0 : Math::log(cur_val) / ln2;
 					double percentage = (exp_value - exp_min) / (exp_max - exp_min);
 
 					ratio = CLAMP(percentage, is_lesser_allowed() ? percentage : 0, is_greater_allowed() ? percentage : 1);
 				} else {
-					double percentage = (get_value() - get_min()) / (get_max() - get_min());
+					double percentage = (cur_val - min_val) / (max_val - min_val);
 
 					ratio = CLAMP(percentage, is_lesser_allowed() ? percentage : 0, is_greater_allowed() ? percentage : 1);
 				}
@@ -172,28 +179,33 @@ void ProgressBar::_notification(int p_what) {
 
 				if (is_localizing_numeral_system()) {
 					const String &lang = _get_locale();
-					txt = TranslationServer::get_singleton()->format_number(txt, lang) + TranslationServer::get_singleton()->get_percent_sign(lang);
+					TranslationServer *ts = TranslationServer::get_singleton();
+					txt = ts->format_number(txt, lang) + ts->get_percent_sign(lang);
 				} else {
-					txt += String("%");
+					txt += "%";
 				}
 
 				TextLine tl = TextLine(txt, theme_cache.font, theme_cache.font_size);
-				Vector2 text_pos = (Point2(get_size().width - tl.get_size().x, get_size().height - tl.get_size().y) / 2).round();
+				const Size2 tl_size = tl.get_size();
+				Vector2 text_pos = (Point2(size.width - tl_size.x, size.height - tl_size.y) / 2).round();
+				const RID ci = get_canvas_item();
 
 				if (theme_cache.font_outline_size > 0 && theme_cache.font_outline_color.a > 0) {
-					tl.draw_outline(get_canvas_item(), text_pos, theme_cache.font_outline_size, theme_cache.font_outline_color);
+					tl.draw_outline(ci, text_pos, theme_cache.font_outline_size, theme_cache.font_outline_color);
 				}
 
-				tl.draw(get_canvas_item(), text_pos, theme_cache.font_color);
+				tl.draw(ci, text_pos, theme_cache.font_color);
 			}
 		} break;
 	}
 }
 
 void ProgressBar::_validate_property(PropertyInfo &p_property) const {
-	if (Engine::get_singleton()->is_editor_hint() && indeterminate && p_property.name == "show_percentage") {
-		p_property.usage |= PROPERTY_USAGE_READ_ONLY;
-	} else if (!indeterminate && p_property.name == "editor_preview_indeterminate") {
+	if (indeterminate) {
+		if (Engine::get_singleton()->is_editor_hint() && p_property.name == "show_percentage") {
+			p_property.usage |= PROPERTY_USAGE_READ_ONLY;
+		}
+	} else if (p_property.name == "editor_preview_indeterminate") {
 		p_property.usage = PROPERTY_USAGE_NONE;
 	}
 }

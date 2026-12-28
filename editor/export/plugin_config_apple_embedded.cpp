@@ -69,8 +69,10 @@ String PluginConfigAppleEmbedded::resolve_system_dependency_path(String dependen
 
 Vector<String> PluginConfigAppleEmbedded::resolve_local_dependencies(String plugin_config_dir, Vector<String> p_paths) {
 	Vector<String> paths;
+	const int count = p_paths.size();
+	paths.reserve(count);
 
-	for (int i = 0; i < p_paths.size(); i++) {
+	for (int i = 0; i < count; i++) {
 		String path = resolve_local_dependency_path(plugin_config_dir, p_paths[i]);
 
 		if (path.is_empty()) {
@@ -85,8 +87,10 @@ Vector<String> PluginConfigAppleEmbedded::resolve_local_dependencies(String plug
 
 Vector<String> PluginConfigAppleEmbedded::resolve_system_dependencies(Vector<String> p_paths) {
 	Vector<String> paths;
+	const int count = p_paths.size();
+	paths.reserve(count);
 
-	for (int i = 0; i < p_paths.size(); i++) {
+	for (int i = 0; i < count; i++) {
 		String path = resolve_system_dependency_path(p_paths[i]);
 
 		if (path.is_empty()) {
@@ -111,7 +115,8 @@ bool PluginConfigAppleEmbedded::validate_plugin(PluginConfigAppleEmbedded &plugi
 		return false;
 	}
 
-	String plugin_extension = plugin_config.binary.get_extension().to_lower();
+	const String file_extension = plugin_config.binary.get_extension();
+	const String plugin_extension = file_extension.to_lower();
 
 	if ((plugin_extension == "a" && FileAccess::exists(plugin_config.binary)) ||
 			(plugin_extension == "xcframework" && DirAccess::exists(plugin_config.binary))) {
@@ -120,7 +125,6 @@ bool PluginConfigAppleEmbedded::validate_plugin(PluginConfigAppleEmbedded &plugi
 	} else {
 		String file_path = plugin_config.binary.get_base_dir();
 		String file_name = plugin_config.binary.get_basename().get_file();
-		String file_extension = plugin_config.binary.get_extension();
 		String release_file_name = file_path.path_join(file_name + ".release." + file_extension);
 		String debug_file_name = file_path.path_join(file_name + ".debug." + file_extension);
 
@@ -207,17 +211,21 @@ PluginConfigAppleEmbedded PluginConfigAppleEmbedded::load_plugin_config(Ref<Conf
 		plugin_config.linker_flags = config_file->get_value(PluginConfigAppleEmbedded::DEPENDENCIES_SECTION, PluginConfigAppleEmbedded::DEPENDENCIES_LINKER_FLAGS, Vector<String>());
 
 		Array spm_packages = config_file->get_value(PluginConfigAppleEmbedded::DEPENDENCIES_SECTION, PluginConfigAppleEmbedded::DEPENDENCIES_SPM_PACKAGES_KEY, Array());
-		for (int i = 0; i < spm_packages.size(); i++) {
+		const int spm_count = spm_packages.size();
+		plugin_config.spm_packages.reserve(spm_count);
+		for (int i = 0; i < spm_count; i++) {
 			Dictionary package_config = spm_packages[i];
 			PluginConfigAppleEmbedded::SPMPackage package;
 			package.url = package_config.get("url", String());
 			package.version = package_config.get("version", String());
 
 			Array products = package_config.get("products", Array());
-			for (int j = 0; j < products.size(); j++) {
+			const int product_count = products.size();
+			package.products.reserve(product_count);
+			for (int j = 0; j < product_count; j++) {
 				package.products.push_back(products[j]);
 			}
-			plugin_config.spm_packages.push_back(package);
+			plugin_config.spm_packages.push_back(std::move(package));
 		}
 	}
 
@@ -236,15 +244,16 @@ PluginConfigAppleEmbedded PluginConfigAppleEmbedded::load_plugin_config(Ref<Conf
 			} else if (key_components.size() == 2) {
 				key_value = key_components[0];
 
-				if (key_components[1].to_lower() == "string") {
+				const String type_lower = key_components[1].to_lower();
+				if (type_lower == "string") {
 					key_type = PluginConfigAppleEmbedded::PlistItemType::STRING;
-				} else if (key_components[1].to_lower() == "integer") {
+				} else if (type_lower == "integer") {
 					key_type = PluginConfigAppleEmbedded::PlistItemType::INTEGER;
-				} else if (key_components[1].to_lower() == "boolean") {
+				} else if (type_lower == "boolean") {
 					key_type = PluginConfigAppleEmbedded::PlistItemType::BOOLEAN;
-				} else if (key_components[1].to_lower() == "raw") {
+				} else if (type_lower == "raw") {
 					key_type = PluginConfigAppleEmbedded::PlistItemType::RAW;
-				} else if (key_components[1].to_lower() == "string_input") {
+				} else if (type_lower == "string_input") {
 					key_type = PluginConfigAppleEmbedded::PlistItemType::STRING_INPUT;
 				}
 			}
@@ -262,10 +271,7 @@ PluginConfigAppleEmbedded PluginConfigAppleEmbedded::load_plugin_config(Ref<Conf
 				} break;
 				case PluginConfigAppleEmbedded::PlistItemType::INTEGER: {
 					int raw_value = config_file->get_value(PluginConfigAppleEmbedded::PLIST_SECTION, key, 0);
-					Dictionary value_dictionary;
-					String value_format = "<integer>$value</integer>";
-					value_dictionary["value"] = raw_value;
-					value = value_format.format(value_dictionary, "$_");
+					value = "<integer>" + itos(raw_value) + "</integer>";
 				} break;
 				case PluginConfigAppleEmbedded::PlistItemType::BOOLEAN:
 					if (config_file->get_value(PluginConfigAppleEmbedded::PLIST_SECTION, key, false)) {

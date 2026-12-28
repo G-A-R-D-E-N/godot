@@ -96,20 +96,25 @@ void EngineUpdateLabel::_http_request_completed(int p_result, int p_response_cod
 		const Dictionary version_info = data_bit;
 
 		const String base_version_string = version_info.get("name", "");
-		const PackedStringArray version_bits = base_version_string.split(".");
-
-		if (version_bits.size() < 2) {
+		const int dot1 = base_version_string.find_char('.');
+		if (dot1 == -1) {
 			continue;
 		}
 
-		int minor = version_bits[1].to_int();
-		if (version_bits[0].to_int() != GODOT_VERSION_MAJOR || minor < GODOT_VERSION_MINOR) {
+		if (base_version_string.substr(0, dot1).to_int() != GODOT_VERSION_MAJOR) {
+			continue;
+		}
+
+		const int dot2 = base_version_string.find_char('.', dot1 + 1);
+		const int minor = (dot2 == -1 ? base_version_string.substr(dot1 + 1) : base_version_string.substr(dot1 + 1, dot2 - dot1 - 1)).to_int();
+		if (minor < GODOT_VERSION_MINOR) {
 			continue;
 		}
 
 		int patch = 0;
-		if (version_bits.size() >= 3) {
-			patch = version_bits[2].to_int();
+		if (dot2 != -1) {
+			const int dot3 = base_version_string.find_char('.', dot2 + 1);
+			patch = (dot3 == -1 ? base_version_string.substr(dot2 + 1) : base_version_string.substr(dot2 + 1, dot3 - dot2 - 1)).to_int();
 		}
 
 		if (minor == GODOT_VERSION_MINOR && patch < GODOT_VERSION_PATCH) {
@@ -158,14 +163,14 @@ void EngineUpdateLabel::_http_request_completed(int p_result, int p_response_cod
 	if (!available_newer_version.is_empty()) {
 		_set_status(UpdateStatus::UPDATE_AVAILABLE);
 		_set_message(TTRC("Update available: %s."), theme_cache.update_color, available_newer_version);
-	} else if (available_newer_version.is_empty()) {
+	} else {
 		_set_status(UpdateStatus::UP_TO_DATE);
 	}
 }
 
 void EngineUpdateLabel::_set_message(const String &p_message, const Color &p_color, const Variant &p_message_argument) {
 	if (is_disabled()) {
-		add_theme_color_override("font_disabled_color", p_color);
+		add_theme_color_override(SNAME("font_disabled_color"), p_color);
 	} else {
 		add_theme_color_override(SceneStringName(font_color), p_color);
 	}
@@ -226,19 +231,22 @@ EngineUpdateLabel::VersionType EngineUpdateLabel::_get_version_type(const String
 	VersionType type = VersionType::UNKNOWN;
 	String index_string;
 
-	static HashMap<String, VersionType> type_map;
-	if (type_map.is_empty()) {
-		type_map["stable"] = VersionType::STABLE;
-		type_map["rc"] = VersionType::RC;
-		type_map["beta"] = VersionType::BETA;
-		type_map["alpha"] = VersionType::ALPHA;
-		type_map["dev"] = VersionType::DEV;
-	}
+	struct TypeEntry {
+		const char *prefix;
+		VersionType type;
+	};
+	static constexpr TypeEntry type_entries[] = {
+		{ "stable", VersionType::STABLE },
+		{ "rc", VersionType::RC },
+		{ "beta", VersionType::BETA },
+		{ "alpha", VersionType::ALPHA },
+		{ "dev", VersionType::DEV },
+	};
 
-	for (const KeyValue<String, VersionType> &kv : type_map) {
-		if (p_string.begins_with(kv.key)) {
-			index_string = p_string.trim_prefix(kv.key);
-			type = kv.value;
+	for (const TypeEntry &entry : type_entries) {
+		if (p_string.begins_with(entry.prefix)) {
+			index_string = p_string.trim_prefix(entry.prefix);
+			type = entry.type;
 			break;
 		}
 	}
@@ -274,10 +282,10 @@ void EngineUpdateLabel::_notification(int p_what) {
 		} break;
 
 		case NOTIFICATION_THEME_CHANGED: {
-			theme_cache.default_color = get_theme_color(SceneStringName(font_color), "Button");
-			theme_cache.disabled_color = get_theme_color("font_disabled_color", "Button");
-			theme_cache.error_color = get_theme_color("error_color", EditorStringName(Editor));
-			theme_cache.update_color = get_theme_color("warning_color", EditorStringName(Editor));
+			theme_cache.default_color = get_theme_color(SceneStringName(font_color), SNAME("Button"));
+			theme_cache.disabled_color = get_theme_color(SNAME("font_disabled_color"), SNAME("Button"));
+			theme_cache.error_color = get_theme_color(SNAME("error_color"), EditorStringName(Editor));
+			theme_cache.update_color = get_theme_color(SNAME("warning_color"), EditorStringName(Editor));
 		} break;
 
 		case NOTIFICATION_TRANSLATION_CHANGED: {
@@ -303,7 +311,7 @@ void EngineUpdateLabel::_bind_methods() {
 void EngineUpdateLabel::pressed() {
 	switch (status) {
 		case UpdateStatus::OFFLINE: {
-			emit_signal("offline_clicked");
+			emit_signal(SNAME("offline_clicked"));
 		} break;
 
 		case UpdateStatus::ERROR: {
@@ -327,5 +335,5 @@ EngineUpdateLabel::EngineUpdateLabel() {
 	http->set_https_proxy(EDITOR_GET("network/http_proxy/host"), EDITOR_GET("network/http_proxy/port"));
 	http->set_timeout(10.0);
 	add_child(http);
-	http->connect("request_completed", callable_mp(this, &EngineUpdateLabel::_http_request_completed));
+	http->connect(SNAME("request_completed"), callable_mp(this, &EngineUpdateLabel::_http_request_completed));
 }

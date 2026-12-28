@@ -227,12 +227,14 @@ struct RenderingDeviceGraph::DrawListSplitState {
 		Slice binds[MAX_SETS];
 		uint32_t bind_count = 0;
 		for (const Slice &bind : set_bind) {
-			append_aligned(r_out, p_data + bind.offset, bind.size);
+			if (bind.size == 0) {
+				continue;
+			}
 			uint32_t pos = bind_count;
 			while (pos > 0 && binds[pos - 1].offset > bind.offset) {
 				pos--;
 			}
-			if (bind.size == 0 || (pos > 0 && binds[pos - 1].offset == bind.offset)) {
+			if (pos > 0 && binds[pos - 1].offset == bind.offset) {
 				continue;
 			}
 			for (uint32_t i = bind_count++; i > pos; i--) {
@@ -585,10 +587,12 @@ void RenderingDeviceGraph::_dispatch_secondary_draw_lists(const RecordedCommandS
 }
 
 void RenderingDeviceGraph::_wait_for_secondary_command_buffer_tasks() {
-	for (uint32_t i = 0; i < frames[frame].secondary_command_buffers_used; i++) {
-		WorkerThreadPool::TaskID &task = frames[frame].secondary_command_buffers[i].task;
+	Frame &f = frames[frame];
+	WorkerThreadPool *pool = WorkerThreadPool::get_singleton();
+	for (uint32_t i = 0; i < f.secondary_command_buffers_used; i++) {
+		WorkerThreadPool::TaskID &task = f.secondary_command_buffers[i].task;
 		if (task != WorkerThreadPool::INVALID_TASK_ID) {
-			WorkerThreadPool::get_singleton()->wait_for_task_completion_or_run_inline(task);
+			pool->wait_for_task_completion_or_run_inline(task);
 			task = WorkerThreadPool::INVALID_TASK_ID;
 		}
 	}

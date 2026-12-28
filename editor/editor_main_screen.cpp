@@ -30,7 +30,9 @@
 
 #include "editor_main_screen.h"
 
+#include "core/math/transform_2d.h"
 #include "core/object/callable_mp.h"
+#include "core/string/string_name.h"
 #include "editor/docks/editor_dock.h"
 #include "editor/docks/editor_dock_manager.h"
 #include "editor/editor_node.h"
@@ -38,6 +40,7 @@
 #include "editor/scene/3d/node_3d_editor_plugin.h"
 #include "editor/settings/editor_settings.h"
 #include "editor/themes/editor_scale.h"
+#include "scene/gui/tab_bar.h"
 
 #ifndef DISABLE_DEPRECATED
 void LegacyMainScreenContainer::_force_dock_visible(EditorDock *p_dock, CanvasItem *p_child) {
@@ -60,7 +63,7 @@ void LegacyMainScreenContainer::add_child_notify(Node *p_child) {
 	dock->set_icon_name(ms->adding_plugin->get_plugin_name());
 	EditorDockManager::get_singleton()->add_dock(dock);
 
-	ms->adding_plugin->set_meta("_dock", dock);
+	ms->adding_plugin->set_meta(SNAME("_dock"), dock);
 
 	CanvasItem *ci_child = Object::cast_to<CanvasItem>(p_child);
 	if (ci_child) {
@@ -93,15 +96,17 @@ void EditorMainScreen::_notification(int p_what) {
 		case NOTIFICATION_POSTINITIALIZE: {
 			set_tab_alignment(TabBar::ALIGNMENT_CENTER);
 			get_internal_container()->set_alignment(BoxContainer::ALIGNMENT_CENTER);
-			connect("tab_changed", callable_mp(this, &EditorMainScreen::_on_tab_changed));
+			connect(SNAME("tab_changed"), callable_mp(this, &EditorMainScreen::_on_tab_changed));
 		} break;
 
 		case NOTIFICATION_READY: {
 			set_popup(nullptr);
 
-			for (int i = 0; i < get_tab_count(); i++) {
+			Node3DEditor *n3e = Node3DEditor::get_singleton();
+			const int tab_count = get_tab_count();
+			for (int i = 0; i < tab_count; i++) {
 				EditorDock *dock = get_dock(i);
-				if (dock == Node3DEditor::get_singleton()) {
+				if (dock == n3e) {
 					dock->make_visible();
 					break;
 				}
@@ -119,41 +124,48 @@ Rect2 EditorMainScreen::get_drag_hint_rect() const {
 	const Rect2 content_rect = get_global_rect();
 	Rect2 final_rect = tab_rect.merge(content_rect);
 	if (get_tab_count() > 0) {
-		float tab_x = get_tab_bar()->get_global_transform().xform(get_tab_bar()->get_tab_rect(0).position).x;
+		TabBar *tb = get_tab_bar();
+		const Transform2D tab_bar_xform = tb->get_global_transform();
+		real_t tab_x = tab_bar_xform.xform(tb->get_tab_rect(0).position).x;
 		final_rect.position.x = MIN(tab_x, content_rect.position.x);
-		tab_x = get_tab_bar()->get_global_transform().xform(get_tab_bar()->get_tab_rect(-1).get_end()).x;
+		tab_x = tab_bar_xform.xform(tb->get_tab_rect(-1).get_end()).x;
 		final_rect.set_end(Vector2(MAX(tab_x, content_rect.get_end().x), final_rect.get_end().y));
 	}
 	return final_rect;
 }
 
 bool EditorMainScreen::can_switch_dock() const {
-	if (get_current_tab() == -1) {
+	const int current_tab = get_current_tab();
+	if (current_tab == -1) {
 		return true;
 	}
-	EditorDock *dock = get_dock(get_current_tab());
+	EditorDock *dock = get_dock(current_tab);
 	return dock->is_allow_switch_screen();
 }
 
 void EditorMainScreen::select_next() {
-	if (get_tab_count() == 0) {
+	const int tab_count = get_tab_count();
+	if (tab_count == 0) {
 		return;
 	}
-	if (get_current_tab() < get_tab_count() - 1) {
-		set_current_tab(get_current_tab() + 1);
+	const int current_tab = get_current_tab();
+	if (current_tab < tab_count - 1) {
+		set_current_tab(current_tab + 1);
 	} else {
 		set_current_tab(0);
 	}
 }
 
 void EditorMainScreen::select_prev() {
-	if (get_tab_count() == 0) {
+	const int tab_count = get_tab_count();
+	if (tab_count == 0) {
 		return;
 	}
-	if (get_current_tab() > 0) {
-		set_current_tab(get_current_tab() - 1);
+	const int current_tab = get_current_tab();
+	if (current_tab > 0) {
+		set_current_tab(current_tab - 1);
 	} else {
-		set_current_tab(get_tab_count() - 1);
+		set_current_tab(tab_count - 1);
 	}
 }
 
@@ -167,8 +179,9 @@ void EditorMainScreen::add_main_plugin(EditorPlugin *p_editor) {
 }
 
 void EditorMainScreen::remove_main_plugin(EditorPlugin *p_editor) {
-	if (p_editor->has_meta("_dock")) {
-		EditorDock *dock = Object::cast_to<EditorDock>(p_editor->get_meta("_dock").get_validated_object());
+	const StringName &dock_meta = SNAME("_dock");
+	if (p_editor->has_meta(dock_meta)) {
+		EditorDock *dock = Object::cast_to<EditorDock>(p_editor->get_meta(dock_meta).get_validated_object());
 		if (dock) {
 			EditorDockManager::get_singleton()->remove_dock(dock);
 		}
@@ -183,7 +196,7 @@ EditorMainScreen::EditorMainScreen() :
 	layout = EditorDock::DOCK_LAYOUT_MAIN_SCREEN;
 	grid_rect = Rect2i(2, 0, 4, 4);
 
-	set_theme_type_variation("MainScreenContainer");
+	set_theme_type_variation(SNAME("MainScreenContainer"));
 	set_custom_minimum_size(Size2(0, 80) * EDSCALE);
 	set_v_size_flags(Control::SIZE_EXPAND_FILL);
 	set_draw_behind_parent(true);

@@ -122,8 +122,36 @@ void VisbufStepChooser::_look_at(const Copies &p_copies, const View &p_view) {
 		return;
 	}
 	float &allowed_error = trees[p_copies.tree].allowed_error;
-	for (uint32_t i = p_copies.from; i < MIN(p_copies.from + p_copies.count, placements.size()); i++) {
-		allowed_error = MIN(allowed_error, get_allowed_error(placements[i], p_copies.sphere, p_view));
+	if (allowed_error <= 0.0f) {
+		return;
+	}
+	const uint32_t end = MIN(p_copies.from + p_copies.count, placements.size());
+	const Placement *placement_ptr = placements.ptr();
+	const float err_factor = p_view.error_per_meter * SAFETY;
+	const bool has_err_factor = err_factor > 0.0f && p_copies.sphere[3] >= 0.0f;
+	const float inv_err_factor = has_err_factor ? (1.0f / err_factor) : 0.0f;
+	for (uint32_t i = p_copies.from; i < end; i++) {
+		const Placement &placement = placement_ptr[i];
+		const float scale = MAX(Math::abs(placement.values[15]), 1e-4f);
+		float squared = 0.0f;
+		for (int axis = 0; axis < 3; axis++) {
+			const float *row = placement.values + axis * 4;
+			const float away = row[0] * p_copies.sphere[0] + row[1] * p_copies.sphere[1] + row[2] * p_copies.sphere[2] + row[3] - p_view.camera[axis];
+			squared += away * away;
+		}
+		if (has_err_factor && allowed_error < 1e15f) {
+			const float limit = (allowed_error * inv_err_factor + p_copies.sphere[3]) * scale;
+			if (limit > 0.0f && limit < 1e15f && squared > limit * limit * 1.0001f) {
+				continue;
+			}
+		}
+		const float error = MAX(Math::sqrt(squared) - p_copies.sphere[3] * scale, 0.0f) * p_view.error_per_meter * SAFETY / scale;
+		if (error < allowed_error) {
+			allowed_error = error;
+			if (allowed_error <= 0.0f) {
+				return;
+			}
+		}
 	}
 }
 
@@ -137,10 +165,14 @@ uint32_t VisbufStepChooser::pick_step(const Steps &p_steps, float p_allowed_erro
 
 uint32_t VisbufStepChooser::pick_next_step(const Steps &p_steps, uint32_t p_step, float p_allowed_error, uint64_t p_now_usec, uint64_t &r_coarser_since) {
 	const uint32_t wanted = pick_step(p_steps, p_allowed_error);
-	const uint32_t coarser = pick_step(p_steps, p_allowed_error / COARSER_DISTANCE);
-	if (wanted >= p_step || coarser >= p_step) {
+	if (wanted >= p_step) {
 		r_coarser_since = 0;
-		return MAX(wanted, p_step);
+		return wanted;
+	}
+	const uint32_t coarser = pick_step(p_steps, p_allowed_error / COARSER_DISTANCE);
+	if (coarser >= p_step) {
+		r_coarser_since = 0;
+		return p_step;
 	}
 	if (r_coarser_since == 0) {
 		r_coarser_since = p_now_usec;
@@ -150,13 +182,16 @@ uint32_t VisbufStepChooser::pick_next_step(const Steps &p_steps, uint32_t p_step
 
 void VisbufStepChooser::choose(const View &p_view, LocalVector<Change> &r_changes) {
 	r_changes.clear();
-	Notes taken;
+	taken_notes.trees.clear();
+	taken_notes.slots.clear();
+	taken_notes.placement_notes.clear();
+	taken_notes.placements.clear();
+	taken_notes.seen.clear();
 	{
 		MutexLock lock(notes_mutex);
-		taken = std::move(notes);
-		notes = Notes();
+		SWAP(notes, taken_notes);
 	}
-	_use_notes(taken);
+	_use_notes(taken_notes);
 
 	for (Tree &tree : trees) {
 		tree.allowed_error = FLT_MAX;
@@ -164,11 +199,12 @@ void VisbufStepChooser::choose(const View &p_view, LocalVector<Change> &r_change
 	for (const Copies &copies : slots) {
 		_look_at(copies, p_view);
 	}
-	for (const Copies &copies : taken.seen) {
+	for (const Copies &copies : taken_notes.seen) {
 		_look_at(copies, p_view);
 	}
 
-	LocalVector<Change> order;
+	LocalVector<Change> &order = order_scratch;
+	order.clear();
 	uint64_t tree_bytes = 0;
 	uint64_t next_bytes = 0;
 	for (uint32_t i = 0; i < trees.size(); i++) {

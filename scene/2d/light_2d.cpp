@@ -45,23 +45,21 @@ void Light2D::_update_light_visibility() {
 		return;
 	}
 
-	bool editor_ok = true;
-
+	bool light_enabled = enabled && is_visible_in_tree();
+	if (light_enabled && editor_only) {
 #ifdef TOOLS_ENABLED
-	if (editor_only) {
 		if (!Engine::get_singleton()->is_editor_hint()) {
-			editor_ok = false;
+			light_enabled = false;
 		} else {
-			editor_ok = (get_tree()->get_edited_scene_root() && (this == get_tree()->get_edited_scene_root() || get_owner() == get_tree()->get_edited_scene_root()));
+			Node *edited_scene_root = get_tree()->get_edited_scene_root();
+			light_enabled = (edited_scene_root && (this == edited_scene_root || get_owner() == edited_scene_root));
 		}
-	}
 #else
-	if (editor_only) {
-		editor_ok = false;
+		light_enabled = false;
+#endif
 	}
-#endif // TOOLS_ENABLED
 
-	RS::get_singleton()->canvas_light_set_enabled(canvas_light, enabled && is_visible_in_tree() && editor_ok);
+	RS::get_singleton()->canvas_light_set_enabled(canvas_light, light_enabled);
 }
 
 void Light2D::set_enabled(bool p_enabled) {
@@ -226,8 +224,9 @@ void Light2D::_notification(int p_what) {
 				// resetting. This is necessary because NOTIFICATION_TRANSFORM_CHANGED
 				// is normally deferred, and a client change to transform will not always be sent
 				// before the reset, so we need to guarantee this.
-				RS::get_singleton()->canvas_light_set_transform(canvas_light, get_global_transform());
-				RS::get_singleton()->canvas_light_reset_physics_interpolation(canvas_light);
+				RS *rs = RS::get_singleton();
+				rs->canvas_light_set_transform(canvas_light, get_global_transform());
+				rs->canvas_light_reset_physics_interpolation(canvas_light);
 			}
 		} break;
 
@@ -251,7 +250,7 @@ void Light2D::_validate_property(PropertyInfo &p_property) const {
 	if (!Engine::get_singleton()->is_editor_hint()) {
 		return;
 	}
-	if (shadow && p_property.name == "shadow_filter_smooth" && shadow_filter == SHADOW_FILTER_NONE) {
+	if (shadow && shadow_filter == SHADOW_FILTER_NONE && p_property.name == "shadow_filter_smooth") {
 		p_property.usage = PROPERTY_USAGE_NO_EDITOR;
 	}
 }
@@ -339,8 +338,9 @@ Light2D::Light2D() {
 }
 
 Light2D::~Light2D() {
-	ERR_FAIL_NULL(RenderingServer::get_singleton());
-	RenderingServer::get_singleton()->free_rid(canvas_light);
+	RS *rs = RS::get_singleton();
+	ERR_FAIL_NULL(rs);
+	rs->free_rid(canvas_light);
 }
 
 //////////////////////////////
@@ -395,6 +395,7 @@ Rect2 PointLight2D::get_anchorable_rect() const {
 
 void PointLight2D::set_texture(const Ref<Texture2D> &p_texture) {
 	texture = p_texture;
+	RID texture_rid;
 	if (texture.is_valid()) {
 #ifdef DEBUG_ENABLED
 		if (
@@ -405,14 +406,14 @@ void PointLight2D::set_texture(const Ref<Texture2D> &p_texture) {
 				p_texture->is_class("MeshTexture") ||
 				p_texture->is_class("Texture2DRD") ||
 				p_texture->is_class("ViewportTexture")) {
-			WARN_PRINT(vformat("%s cannot be used as a PointLight2D texture (%s). As a workaround, assign the value returned by %s's `get_image()` instead.", p_texture->get_class(), get_path(), p_texture->get_class()));
+			const String cls = p_texture->get_class();
+			WARN_PRINT(vformat("%s cannot be used as a PointLight2D texture (%s). As a workaround, assign the value returned by %s's `get_image()` instead.", cls, get_path(), cls));
 		}
 #endif
 
-		RS::get_singleton()->canvas_light_set_texture(_get_light(), texture->get_rid());
-	} else {
-		RS::get_singleton()->canvas_light_set_texture(_get_light(), RID());
+		texture_rid = texture->get_rid();
 	}
+	RS::get_singleton()->canvas_light_set_texture(_get_light(), texture_rid);
 
 	update_configuration_warnings();
 }

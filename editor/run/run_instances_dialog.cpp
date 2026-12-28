@@ -64,14 +64,15 @@ void RunInstancesDialog::_refresh_argument_count() {
 	instance_tree->clear();
 	instance_tree->create_item(); // Root.
 
-	while (instance_count->get_value() > stored_data.size()) {
+	const int count = instance_count->get_value();
+	while (count > stored_data.size()) {
 		stored_data.append(Dictionary());
 	}
 
-	instances_data.resize(instance_count->get_value());
+	ERR_FAIL_COND(instances_data.resize(count) != OK);
 	InstanceData *instances_write = instances_data.ptrw();
 
-	for (int i = 0; i < instances_data.size(); i++) {
+	for (int i = 0; i < count; i++) {
 		InstanceData instance;
 		const Dictionary &instance_data = stored_data[i];
 
@@ -83,10 +84,11 @@ void RunInstancesDialog::_refresh_argument_count() {
 void RunInstancesDialog::_create_instance(InstanceData &p_instance, const Dictionary &p_data, int p_idx) {
 	TreeItem *instance_item = instance_tree->create_item();
 	p_instance.item = instance_item;
+	const String enabled_text = TTR("Enabled");
 
 	instance_item->set_cell_mode(COLUMN_OVERRIDE_ARGS, TreeItem::CELL_MODE_CHECK);
 	instance_item->set_editable(COLUMN_OVERRIDE_ARGS, true);
-	instance_item->set_text(COLUMN_OVERRIDE_ARGS, TTR("Enabled"));
+	instance_item->set_text(COLUMN_OVERRIDE_ARGS, enabled_text);
 	instance_item->set_checked(COLUMN_OVERRIDE_ARGS, p_data.get("override_args", false));
 
 	instance_item->set_editable(COLUMN_LAUNCH_ARGUMENTS, true);
@@ -94,7 +96,7 @@ void RunInstancesDialog::_create_instance(InstanceData &p_instance, const Dictio
 
 	instance_item->set_cell_mode(COLUMN_OVERRIDE_FEATURES, TreeItem::CELL_MODE_CHECK);
 	instance_item->set_editable(COLUMN_OVERRIDE_FEATURES, true);
-	instance_item->set_text(COLUMN_OVERRIDE_FEATURES, TTR("Enabled"));
+	instance_item->set_text(COLUMN_OVERRIDE_FEATURES, enabled_text);
 	instance_item->set_checked(COLUMN_OVERRIDE_FEATURES, p_data.get("override_features", false));
 
 	instance_item->set_editable(COLUMN_FEATURE_TAGS, true);
@@ -102,14 +104,17 @@ void RunInstancesDialog::_create_instance(InstanceData &p_instance, const Dictio
 }
 
 void RunInstancesDialog::_save_main_args() {
-	ProjectSettings::get_singleton()->set_setting("editor/run/main_run_args", main_args_edit->get_text());
-	ProjectSettings::get_singleton()->save();
-	EditorSettings::get_singleton()->set_project_metadata("debug_options", "run_main_feature_tags", main_features_edit->get_text());
-	EditorSettings::get_singleton()->set_project_metadata("debug_options", "multiple_instances_enabled", enable_multiple_instances_checkbox->is_pressed());
+	ProjectSettings *ps = ProjectSettings::get_singleton();
+	ps->set_setting("editor/run/main_run_args", main_args_edit->get_text());
+	ps->save();
+	EditorSettings *es = EditorSettings::get_singleton();
+	es->set_project_metadata("debug_options", "run_main_feature_tags", main_features_edit->get_text());
+	es->set_project_metadata("debug_options", "multiple_instances_enabled", enable_multiple_instances_checkbox->is_pressed());
 }
 
 void RunInstancesDialog::_save_arguments() {
-	for (int i = 0; i < instances_data.size(); i++) {
+	const int count = instances_data.size();
+	for (int i = 0; i < count; i++) {
 		const InstanceData &instance = instances_data[i];
 		Dictionary dict;
 		dict["override_args"] = instance.overrides_run_args();
@@ -118,8 +123,9 @@ void RunInstancesDialog::_save_arguments() {
 		dict["features"] = instance.get_feature_tags();
 		stored_data[i] = dict;
 	}
-	EditorSettings::get_singleton()->set_project_metadata("debug_options", "run_instances_config", stored_data);
-	EditorSettings::get_singleton()->set_project_metadata("debug_options", "run_instance_count", instance_count->get_value());
+	EditorSettings *es = EditorSettings::get_singleton();
+	es->set_project_metadata("debug_options", "run_instances_config", stored_data);
+	es->set_project_metadata("debug_options", "run_instance_count", instance_count->get_value());
 }
 
 Vector<String> RunInstancesDialog::_split_cmdline_args(const String &p_arg_string) const {
@@ -129,10 +135,12 @@ Vector<String> RunInstancesDialog::_split_cmdline_args(const String &p_arg_strin
 	char32_t quote_char = '-';
 	char32_t arg_char;
 	int arg_length;
-	for (int i = 0; i < p_arg_string.length(); i++) {
-		arg_char = p_arg_string[i];
+	const int str_len = p_arg_string.length();
+	const char32_t *str_ptr = p_arg_string.ptr();
+	for (int i = 0; i < str_len; i++) {
+		arg_char = str_ptr[i];
 		if (arg_char == '\"' || arg_char == '\'') {
-			if (i == 0 || p_arg_string[i - 1] != '\\') {
+			if (i == 0 || str_ptr[i - 1] != '\\') {
 				if (is_quoted) {
 					if (arg_char == quote_char) {
 						is_quoted = false;
@@ -151,7 +159,7 @@ Vector<String> RunInstancesDialog::_split_cmdline_args(const String &p_arg_strin
 			arg_start = i + 1;
 		}
 	}
-	arg_length = p_arg_string.length() - arg_start;
+	arg_length = str_len - arg_start;
 	if (arg_length > 0) {
 		split_args.push_back(p_arg_string.substr(arg_start, arg_length));
 	}
@@ -252,7 +260,8 @@ void RunInstancesDialog::get_argument_list_for_instance(int p_idx, List<String> 
 			}
 
 			// Append Godot-specific custom arguments.
-			custom_args = _split_cmdline_args(raw_custom_args.substr(placeholder_pos + String("%command%").size()));
+			constexpr int placeholder_size = sizeof("%command%");
+			custom_args = _split_cmdline_args(raw_custom_args.substr(placeholder_pos + placeholder_size));
 			for (int i = 0; i < custom_args.size(); i++) {
 				r_list.push_back(custom_args[i].replace(" ", "%20"));
 			}
@@ -327,7 +336,8 @@ RunInstancesDialog::RunInstancesDialog() {
 		main_gc->add_child(l);
 	}
 
-	stored_data = TypedArray<Dictionary>(EditorSettings::get_singleton()->get_project_metadata("debug_options", "run_instances_config", TypedArray<Dictionary>()));
+	EditorSettings *es = EditorSettings::get_singleton();
+	stored_data = TypedArray<Dictionary>(es->get_project_metadata("debug_options", "run_instances_config", TypedArray<Dictionary>()));
 
 	main_args_edit = memnew(LineEdit);
 	main_args_edit->set_h_size_flags(Control::SIZE_EXPAND_FILL);
@@ -341,7 +351,7 @@ RunInstancesDialog::RunInstancesDialog() {
 	main_features_edit = memnew(LineEdit);
 	main_features_edit->set_h_size_flags(Control::SIZE_EXPAND_FILL);
 	main_features_edit->set_placeholder(TTR("Comma-separated tags, example: demo, steam, event"));
-	main_features_edit->set_text(EditorSettings::get_singleton()->get_project_metadata("debug_options", "run_main_feature_tags", ""));
+	main_features_edit->set_text(es->get_project_metadata("debug_options", "run_main_feature_tags", ""));
 	main_features_edit->set_accessibility_name(TTRC("Main Feature Tags:"));
 	main_gc->add_child(main_features_edit);
 	main_features_edit->connect(SceneStringName(text_changed), callable_mp(this, &RunInstancesDialog::_start_main_timer).unbind(1));
@@ -354,7 +364,7 @@ RunInstancesDialog::RunInstancesDialog() {
 
 	enable_multiple_instances_checkbox = memnew(CheckBox);
 	enable_multiple_instances_checkbox->set_text(TTRC("Enable Multiple Instances"));
-	enable_multiple_instances_checkbox->set_pressed(EditorSettings::get_singleton()->get_project_metadata("debug_options", "multiple_instances_enabled", false));
+	enable_multiple_instances_checkbox->set_pressed(es->get_project_metadata("debug_options", "multiple_instances_enabled", false));
 	instance_hb->add_child(enable_multiple_instances_checkbox);
 	enable_multiple_instances_checkbox->connect(SceneStringName(pressed), callable_mp(this, &RunInstancesDialog::_start_main_timer));
 #ifdef ANDROID_ENABLED
@@ -373,7 +383,7 @@ RunInstancesDialog::RunInstancesDialog() {
 #else
 	instance_count->set_max(20);
 #endif
-	instance_count->set_value(EditorSettings::get_singleton()->get_project_metadata("debug_options", "run_instance_count", stored_data.size()));
+	instance_count->set_value(es->get_project_metadata("debug_options", "run_instance_count", stored_data.size()));
 	instance_count->set_accessibility_name(TTRC("Number of Instances"));
 
 	instance_hb->add_child(instance_count);

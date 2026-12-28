@@ -50,13 +50,14 @@ RID World2D::get_canvas() const {
 #ifndef NAVIGATION_2D_DISABLED
 RID World2D::get_navigation_map() const {
 	if (navigation_map.is_null()) {
-		navigation_map = NavigationServer2D::get_singleton()->map_create();
-		NavigationServer2D::get_singleton()->map_set_active(navigation_map, true);
-		NavigationServer2D::get_singleton()->map_set_cell_size(navigation_map, GLOBAL_GET("navigation/2d/default_cell_size"));
-		NavigationServer2D::get_singleton()->map_set_merge_rasterizer_cell_scale(navigation_map, GLOBAL_GET("navigation/2d/merge_rasterizer_cell_scale"));
-		NavigationServer2D::get_singleton()->map_set_use_edge_connections(navigation_map, GLOBAL_GET("navigation/2d/use_edge_connections"));
-		NavigationServer2D::get_singleton()->map_set_edge_connection_margin(navigation_map, GLOBAL_GET("navigation/2d/default_edge_connection_margin"));
-		NavigationServer2D::get_singleton()->map_set_link_connection_radius(navigation_map, GLOBAL_GET("navigation/2d/default_link_connection_radius"));
+		NavigationServer2D *ns = NavigationServer2D::get_singleton();
+		navigation_map = ns->map_create();
+		ns->map_set_active(navigation_map, true);
+		ns->map_set_cell_size(navigation_map, GLOBAL_GET("navigation/2d/default_cell_size"));
+		ns->map_set_merge_rasterizer_cell_scale(navigation_map, GLOBAL_GET("navigation/2d/merge_rasterizer_cell_scale"));
+		ns->map_set_use_edge_connections(navigation_map, GLOBAL_GET("navigation/2d/use_edge_connections"));
+		ns->map_set_edge_connection_margin(navigation_map, GLOBAL_GET("navigation/2d/default_edge_connection_margin"));
+		ns->map_set_link_connection_radius(navigation_map, GLOBAL_GET("navigation/2d/default_link_connection_radius"));
 	}
 	return navigation_map;
 }
@@ -65,12 +66,13 @@ RID World2D::get_navigation_map() const {
 #ifndef PHYSICS_2D_DISABLED
 RID World2D::get_space() const {
 	if (space.is_null()) {
-		space = PhysicsServer2D::get_singleton()->space_create();
-		PhysicsServer2D::get_singleton()->space_set_active(space, true);
-		PhysicsServer2D::get_singleton()->area_set_param(space, PS2DE::AREA_PARAM_GRAVITY, GLOBAL_GET("physics/2d/default_gravity"));
-		PhysicsServer2D::get_singleton()->area_set_param(space, PS2DE::AREA_PARAM_GRAVITY_VECTOR, GLOBAL_GET("physics/2d/default_gravity_vector"));
-		PhysicsServer2D::get_singleton()->area_set_param(space, PS2DE::AREA_PARAM_LINEAR_DAMP, GLOBAL_GET("physics/2d/default_linear_damp"));
-		PhysicsServer2D::get_singleton()->area_set_param(space, PS2DE::AREA_PARAM_ANGULAR_DAMP, GLOBAL_GET("physics/2d/default_angular_damp"));
+		PhysicsServer2D *ps = PhysicsServer2D::get_singleton();
+		space = ps->space_create();
+		ps->space_set_active(space, true);
+		ps->area_set_param(space, PS2DE::AREA_PARAM_GRAVITY, GLOBAL_GET("physics/2d/default_gravity"));
+		ps->area_set_param(space, PS2DE::AREA_PARAM_GRAVITY_VECTOR, GLOBAL_GET("physics/2d/default_gravity_vector"));
+		ps->area_set_param(space, PS2DE::AREA_PARAM_LINEAR_DAMP, GLOBAL_GET("physics/2d/default_linear_damp"));
+		ps->area_set_param(space, PS2DE::AREA_PARAM_ANGULAR_DAMP, GLOBAL_GET("physics/2d/default_angular_damp"));
 	}
 	return space;
 }
@@ -110,20 +112,23 @@ World2D::World2D() {
 }
 
 World2D::~World2D() {
-	ERR_FAIL_NULL(RenderingServer::get_singleton());
-	RenderingServer::get_singleton()->free_rid(canvas);
+	RenderingServer *rs = RenderingServer::get_singleton();
+	ERR_FAIL_NULL(rs);
+	rs->free_rid(canvas);
 
 #ifndef NAVIGATION_2D_DISABLED
-	ERR_FAIL_NULL(NavigationServer2D::get_singleton());
+	NavigationServer2D *ns = NavigationServer2D::get_singleton();
+	ERR_FAIL_NULL(ns);
 	if (navigation_map.is_valid()) {
-		NavigationServer2D::get_singleton()->free_rid(navigation_map);
+		ns->free_rid(navigation_map);
 	}
 #endif // NAVIGATION_2D_DISABLED
 
 #ifndef PHYSICS_2D_DISABLED
-	ERR_FAIL_NULL(PhysicsServer2D::get_singleton());
+	PhysicsServer2D *ps = PhysicsServer2D::get_singleton();
+	ERR_FAIL_NULL(ps);
 	if (space.is_valid()) {
-		PhysicsServer2D::get_singleton()->free_rid(space);
+		ps->free_rid(space);
 	}
 #endif // PHYSICS_2D_DISABLED
 }

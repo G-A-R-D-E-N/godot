@@ -352,6 +352,7 @@ bool VisbufPass::_upload_batch_orders(uint32_t p_kept_end) {
 	for (const SurfaceBatchGpu &pending : pending_batches) {
 		_add_to_batch_order(batch++, pending.placement_count);
 	}
+	RD *rd = RD::get_singleton();
 	const bool lists_kept = draws_kept && !placement_tree_used;
 	for (uint32_t i = 0; i < BATCH_ORDERS; i++) {
 		BatchOrder &order = batch_orders[i];
@@ -361,7 +362,7 @@ bool VisbufPass::_upload_batch_orders(uint32_t p_kept_end) {
 		const uint32_t from = batch_order_capacity != last_capacity ? 0u : order.changed_from;
 		const uint32_t end = batch_order_capacity != last_capacity ? order.batches.size() : MIN(order.changed_end, order.batches.size());
 		if (from < end) {
-			RD::get_singleton()->buffer_update(batch_order_buffer, (i * batch_order_capacity + from) * uint32_t(sizeof(uint32_t)), (end - from) * uint32_t(sizeof(uint32_t)), order.batches.ptr() + from);
+			rd->buffer_update(batch_order_buffer, (i * batch_order_capacity + from) * uint32_t(sizeof(uint32_t)), (end - from) * uint32_t(sizeof(uint32_t)), order.batches.ptr() + from);
 		}
 		order.batches.resize(kept_counts[i]);
 		order.changed_from = UINT32_MAX;

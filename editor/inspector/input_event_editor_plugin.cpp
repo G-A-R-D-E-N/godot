@@ -53,16 +53,16 @@ void InputEventConfigContainer::_config_dialog_confirmed() {
 	// and when it is toggled to true, it should be set last.
 	bool will_toggle = false;
 	bool pending = false;
-	Ref<InputEventWithModifiers> iewm = input_event;
-	if (iewm.is_valid()) {
-		Variant new_value = ie->get("command_or_control_autoremap");
-		will_toggle = new_value != input_event->get("command_or_control_autoremap");
+	const StringName autoremap_prop = SNAME("command_or_control_autoremap");
+	if (Object::cast_to<InputEventWithModifiers>(input_event.ptr())) {
+		Variant new_value = ie->get(autoremap_prop);
+		will_toggle = new_value != input_event->get(autoremap_prop);
 		if (will_toggle) {
 			pending = new_value;
 			if (pending) {
-				undo_redo->add_undo_property(input_event.ptr(), "command_or_control_autoremap", !pending);
+				undo_redo->add_undo_property(input_event.ptr(), autoremap_prop, !pending);
 			} else {
-				undo_redo->add_do_property(input_event.ptr(), "command_or_control_autoremap", pending);
+				undo_redo->add_do_property(input_event.ptr(), autoremap_prop, pending);
 			}
 		}
 	}
@@ -76,41 +76,38 @@ void InputEventConfigContainer::_config_dialog_confirmed() {
 		if (E.name == "command_or_control_autoremap") {
 			continue; // Handle it separately.
 		}
-		Variant old_value = input_event->get(E.name);
-		Variant new_value = ie->get(E.name);
+		const StringName prop_name(E.name);
+		Variant old_value = input_event->get(prop_name);
+		Variant new_value = ie->get(prop_name);
 		if (old_value == new_value) {
 			continue;
 		}
-		undo_redo->add_do_property(input_event.ptr(), E.name, new_value);
-		undo_redo->add_undo_property(input_event.ptr(), E.name, old_value);
+		undo_redo->add_do_property(input_event.ptr(), prop_name, new_value);
+		undo_redo->add_undo_property(input_event.ptr(), prop_name, old_value);
 	}
 
 	if (will_toggle) {
 		if (pending) {
-			undo_redo->add_do_property(input_event.ptr(), "command_or_control_autoremap", pending);
+			undo_redo->add_do_property(input_event.ptr(), autoremap_prop, pending);
 		} else {
-			undo_redo->add_undo_property(input_event.ptr(), "command_or_control_autoremap", !pending);
+			undo_redo->add_undo_property(input_event.ptr(), autoremap_prop, !pending);
 		}
 	}
 
-	undo_redo->add_do_property(input_event_text, "text", ie->as_text());
-	undo_redo->add_undo_property(input_event_text, "text", input_event->as_text());
+	undo_redo->add_do_property(input_event_text, SNAME("text"), ie->as_text());
+	undo_redo->add_undo_property(input_event_text, SNAME("text"), input_event->as_text());
 	undo_redo->commit_action();
 }
 
 void InputEventConfigContainer::set_event(const Ref<InputEvent> &p_event) {
-	Ref<InputEventKey> k = p_event;
-	Ref<InputEventMouseButton> m = p_event;
-	Ref<InputEventJoypadButton> jb = p_event;
-	Ref<InputEventJoypadMotion> jm = p_event;
-
-	if (k.is_valid()) {
+	const InputEvent *event_ptr = p_event.ptr();
+	if (Object::cast_to<InputEventKey>(event_ptr)) {
 		config_dialog->set_allowed_input_types(INPUT_KEY);
-	} else if (m.is_valid()) {
+	} else if (Object::cast_to<InputEventMouseButton>(event_ptr)) {
 		config_dialog->set_allowed_input_types(INPUT_MOUSE_BUTTON);
-	} else if (jb.is_valid()) {
+	} else if (Object::cast_to<InputEventJoypadButton>(event_ptr)) {
 		config_dialog->set_allowed_input_types(INPUT_JOY_BUTTON);
-	} else if (jm.is_valid()) {
+	} else if (Object::cast_to<InputEventJoypadMotion>(event_ptr)) {
 		config_dialog->set_allowed_input_types(INPUT_JOY_MOTION);
 	}
 
@@ -141,12 +138,10 @@ InputEventConfigContainer::InputEventConfigContainer() {
 ///////////////////////
 
 bool EditorInspectorPluginInputEvent::can_handle(Object *p_object) {
-	Ref<InputEventKey> k = Ref<InputEventKey>(p_object);
-	Ref<InputEventMouseButton> m = Ref<InputEventMouseButton>(p_object);
-	Ref<InputEventJoypadButton> jb = Ref<InputEventJoypadButton>(p_object);
-	Ref<InputEventJoypadMotion> jm = Ref<InputEventJoypadMotion>(p_object);
-
-	return k.is_valid() || m.is_valid() || jb.is_valid() || jm.is_valid();
+	return Object::cast_to<InputEventKey>(p_object) != nullptr ||
+			Object::cast_to<InputEventMouseButton>(p_object) != nullptr ||
+			Object::cast_to<InputEventJoypadButton>(p_object) != nullptr ||
+			Object::cast_to<InputEventJoypadMotion>(p_object) != nullptr;
 }
 
 void EditorInspectorPluginInputEvent::parse_begin(Object *p_object) {

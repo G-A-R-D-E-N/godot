@@ -49,7 +49,7 @@ void BackgroundProgress::_add_task(const String &p_task, const String &p_label, 
 	l->set_text(p_label + " ");
 	t.hb->add_child(l);
 	t.progress = memnew(ProgressBar);
-	t.progress->set_theme_type_variation("PopupProgressBar");
+	t.progress->set_theme_type_variation(SNAME("PopupProgressBar"));
 	t.progress->set_max(p_steps);
 	t.progress->set_value(p_steps);
 	Control *ec = memnew(Control);
@@ -69,8 +69,12 @@ void BackgroundProgress::_update() {
 	_THREAD_SAFE_METHOD_
 
 	for (const KeyValue<String, int> &E : updates) {
-		if (tasks.has(E.key)) {
-			_task_step(E.key, E.value);
+		if (Task *t = tasks.getptr(E.key)) {
+			if (E.value < 0) {
+				t->progress->set_value(t->progress->get_value() + 1);
+			} else {
+				t->progress->set_value(E.value);
+			}
 		}
 	}
 
@@ -151,7 +155,7 @@ void ProgressDialog::_notification(int p_what) {
 			main->set_offset(SIDE_TOP, style->get_margin(SIDE_TOP));
 			main->set_offset(SIDE_BOTTOM, -style->get_margin(SIDE_BOTTOM));
 
-			center_panel->add_theme_style_override(SceneStringName(panel), get_theme_stylebox(SceneStringName(panel), "PopupPanel"));
+			center_panel->add_theme_style_override(SceneStringName(panel), get_theme_stylebox(SceneStringName(panel), SNAME("PopupPanel")));
 		} break;
 	}
 }
@@ -214,7 +218,7 @@ void ProgressDialog::add_task(const String &p_task, const String &p_label, int p
 	VBoxContainer *vb2 = memnew(VBoxContainer);
 	t.vb->add_margin_child(p_label, vb2);
 	t.progress = memnew(ProgressBar);
-	t.progress->set_theme_type_variation("PopupProgressBar");
+	t.progress->set_theme_type_variation(SNAME("PopupProgressBar"));
 	t.progress->set_max(p_steps);
 	t.progress->set_value(p_steps);
 	vb2->add_child(t.progress);
@@ -242,8 +246,9 @@ bool ProgressDialog::task_step(const String &p_task, const String &p_state, int 
 	ERR_FAIL_COND_V(!tasks.has(p_task), canceled);
 
 	Task &t = tasks[p_task];
+	OS *os = OS::get_singleton();
 	if (!p_force_redraw) {
-		uint64_t tus = OS::get_singleton()->get_ticks_usec();
+		uint64_t tus = os->get_ticks_usec();
 		if (tus - t.last_progress_tick < 200000) { //200ms
 			return canceled;
 		}
@@ -260,7 +265,7 @@ bool ProgressDialog::task_step(const String &p_task, const String &p_state, int 
 	}
 
 	t.state->set_text(p_state);
-	t.last_progress_tick = OS::get_singleton()->get_ticks_usec();
+	t.last_progress_tick = os->get_ticks_usec();
 	_update_ui();
 
 	return canceled;

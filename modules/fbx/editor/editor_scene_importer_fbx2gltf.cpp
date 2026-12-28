@@ -47,7 +47,7 @@ Node *EditorSceneFormatImporterFBX2GLTF::import_scene(const String &p_path, uint
 		const HashMap<StringName, Variant> &p_options,
 		List<String> *r_missing_deps, Error *r_err) {
 	// FIXME: Hack to work around GH-86309.
-	if (p_options.has("fbx/importer") && int(p_options["fbx/importer"]) == EditorSceneFormatImporterUFBX::FBX_IMPORTER_UFBX) {
+	if (const Variant *imp = p_options.getptr(SNAME("fbx/importer")); imp && int(*imp) == EditorSceneFormatImporterUFBX::FBX_IMPORTER_UFBX) {
 		Ref<EditorSceneFormatImporterUFBX> fbx2gltf_importer;
 		fbx2gltf_importer.instantiate();
 		Node *scene = fbx2gltf_importer->import_scene(p_path, p_flags, p_options, r_missing_deps, r_err);
@@ -63,10 +63,11 @@ Node *EditorSceneFormatImporterFBX2GLTF::import_scene(const String &p_path, uint
 	// Don't use `c_escape()` as it can generate broken paths. These paths will be
 	// enclosed in double quotes by OS::execute(), so we only need to escape those.
 	// `c_escape_multiline()` seems to do this (escapes `\` and `"` only).
-	const String source_global = ProjectSettings::get_singleton()->globalize_path(p_path).c_escape_multiline();
-	const String sink = ProjectSettings::get_singleton()->get_imported_files_path().path_join(
+	ProjectSettings *ps = ProjectSettings::get_singleton();
+	const String source_global = ps->globalize_path(p_path).c_escape_multiline();
+	const String sink = ps->get_imported_files_path().path_join(
 			vformat("%s-%s.glb", p_path.get_file().get_basename(), p_path.md5_text()));
-	const String sink_global = ProjectSettings::get_singleton()->globalize_path(sink).c_escape_multiline();
+	const String sink_global = ps->globalize_path(sink).c_escape_multiline();
 
 	// Run fbx2gltf.
 
@@ -101,11 +102,10 @@ Node *EditorSceneFormatImporterFBX2GLTF::import_scene(const String &p_path, uint
 	gltf.instantiate();
 	Ref<GLTFState> state;
 	state.instantiate();
-	if (p_options.has("fbx/naming_version")) {
-		int naming_version = p_options["fbx/naming_version"];
-		gltf->set_naming_version(naming_version);
+	if (const Variant *nv = p_options.getptr(SNAME("fbx/naming_version"))) {
+		gltf->set_naming_version(int(*nv));
 	}
-	if (p_options.has(SNAME("nodes/import_as_skeleton_bones")) ? (bool)p_options[SNAME("nodes/import_as_skeleton_bones")] : false) {
+	if (const Variant *skel = p_options.getptr(SNAME("nodes/import_as_skeleton_bones")); skel && bool(*skel)) {
 		state->set_import_as_skeleton_bones(true);
 	}
 	print_verbose(vformat("glTF path: %s", sink));
@@ -118,10 +118,11 @@ Node *EditorSceneFormatImporterFBX2GLTF::import_scene(const String &p_path, uint
 	}
 
 #ifndef DISABLE_DEPRECATED
-	bool trimming = p_options.has("animation/trimming") ? (bool)p_options["animation/trimming"] : false;
-	return gltf->generate_scene(state, (float)p_options["animation/fps"], trimming, false);
+	const Variant *trim = p_options.getptr(SNAME("animation/trimming"));
+	bool trimming = trim ? bool(*trim) : false;
+	return gltf->generate_scene(state, (float)p_options[SNAME("animation/fps")], trimming, false);
 #else
-	return gltf->generate_scene(state, (float)p_options["animation/fps"], (bool)p_options["animation/trimming"], false);
+	return gltf->generate_scene(state, (float)p_options[SNAME("animation/fps")], (bool)p_options[SNAME("animation/trimming")], false);
 #endif
 }
 
@@ -129,8 +130,10 @@ Variant EditorSceneFormatImporterFBX2GLTF::get_option_visibility(const String &p
 		const String &p_option, const HashMap<StringName, Variant> &p_options) {
 	// Remove all the FBX options except for 'fbx/importer' if the importer is fbx2gltf.
 	// These options are available only for ufbx.
-	if (p_option.begins_with("fbx/") && p_option != "fbx/importer" && p_options.has("fbx/importer") && int(p_options["fbx/importer"]) == EditorSceneFormatImporterUFBX::FBX_IMPORTER_FBX2GLTF) {
-		return false;
+	if (p_option.begins_with("fbx/") && p_option != "fbx/importer") {
+		if (const Variant *imp = p_options.getptr(SNAME("fbx/importer")); imp && int(*imp) == EditorSceneFormatImporterUFBX::FBX_IMPORTER_FBX2GLTF) {
+			return false;
+		}
 	}
 	return true;
 }
@@ -144,7 +147,8 @@ void EditorSceneFormatImporterFBX2GLTF::get_import_options(const String &p_path,
 }
 
 void EditorSceneFormatImporterFBX2GLTF::handle_compatibility_options(HashMap<StringName, Variant> &p_import_params) const {
-	if (!p_import_params.has("fbx/importer")) {
-		p_import_params["fbx/importer"] = EditorSceneFormatImporterUFBX::FBX_IMPORTER_UFBX;
+	const StringName imp_key = SNAME("fbx/importer");
+	if (!p_import_params.has(imp_key)) {
+		p_import_params.insert(imp_key, EditorSceneFormatImporterUFBX::FBX_IMPORTER_UFBX);
 	}
 }

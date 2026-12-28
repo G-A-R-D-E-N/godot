@@ -849,6 +849,7 @@ DisplayServerAndroid::DisplayServerAndroid(const String &p_rendering_driver, Dis
 
 		rendering_device = memnew(RenderingDevice);
 		if (rendering_device->initialize(rendering_context_global, DisplayServerEnums::MAIN_WINDOW_ID) != OK) {
+			memdelete(rendering_device);
 			rendering_device = nullptr;
 			r_error = ERR_UNAVAILABLE;
 			return;

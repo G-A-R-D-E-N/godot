@@ -233,20 +233,23 @@ int64_t VideoStreamPlaybackTheora::seek_streams(double p_time, int64_t &cur_vide
 }
 
 void VideoStreamPlaybackTheora::video_write(th_ycbcr_buffer yuv) {
-	uint8_t *w = frame_data.ptrw();
-	char *dst = (char *)w;
-	uint32_t y_offset = region.position.y * yuv[0].stride + region.position.x;
-	uint32_t uv_offset = 0;
+	uint8_t *dst = frame_data.ptrw();
+	const int reg_x = region.position.x;
+	const int reg_y = region.position.y;
+	const int reg_w = region.size.x;
+	const int reg_h = region.size.y;
+	const uint32_t y_offset = reg_y * yuv[0].stride + reg_x;
+	const int dst_stride = reg_w << 2;
 
 	if (px_fmt == TH_PF_444) {
-		uv_offset += region.position.y * yuv[1].stride + region.position.x;
-		yuv444_2_rgb8888((uint8_t *)dst, (uint8_t *)yuv[0].data + y_offset, (uint8_t *)yuv[1].data + uv_offset, (uint8_t *)yuv[2].data + uv_offset, region.size.x, region.size.y, yuv[0].stride, yuv[1].stride, region.size.x << 2);
+		const uint32_t uv_offset = reg_y * yuv[1].stride + reg_x;
+		yuv444_2_rgb8888(dst, (uint8_t *)yuv[0].data + y_offset, (uint8_t *)yuv[1].data + uv_offset, (uint8_t *)yuv[2].data + uv_offset, reg_w, reg_h, yuv[0].stride, yuv[1].stride, dst_stride);
 	} else if (px_fmt == TH_PF_422) {
-		uv_offset += region.position.y * yuv[1].stride + region.position.x / 2;
-		yuv422_2_rgb8888((uint8_t *)dst, (uint8_t *)yuv[0].data + y_offset, (uint8_t *)yuv[1].data + uv_offset, (uint8_t *)yuv[2].data + uv_offset, region.size.x, region.size.y, yuv[0].stride, yuv[1].stride, region.size.x << 2);
+		const uint32_t uv_offset = reg_y * yuv[1].stride + reg_x / 2;
+		yuv422_2_rgb8888(dst, (uint8_t *)yuv[0].data + y_offset, (uint8_t *)yuv[1].data + uv_offset, (uint8_t *)yuv[2].data + uv_offset, reg_w, reg_h, yuv[0].stride, yuv[1].stride, dst_stride);
 	} else if (px_fmt == TH_PF_420) {
-		uv_offset += region.position.y * yuv[1].stride / 2 + region.position.x / 2;
-		yuv420_2_rgb8888((uint8_t *)dst, (uint8_t *)yuv[0].data + y_offset, (uint8_t *)yuv[1].data + uv_offset, (uint8_t *)yuv[2].data + uv_offset, region.size.x, region.size.y, yuv[0].stride, yuv[1].stride, region.size.x << 2);
+		const uint32_t uv_offset = reg_y * yuv[1].stride / 2 + reg_x / 2;
+		yuv420_2_rgb8888(dst, (uint8_t *)yuv[0].data + y_offset, (uint8_t *)yuv[1].data + uv_offset, (uint8_t *)yuv[2].data + uv_offset, reg_w, reg_h, yuv[0].stride, yuv[1].stride, dst_stride);
 	}
 
 	Ref<Image> img;
@@ -471,11 +474,12 @@ void VideoStreamPlaybackTheora::set_file(const String &p_file) {
 		audio_buffer = memnew_arr(float, audio_buffer_size);
 	}
 
+	const uint64_t file_length = file->get_length();
 	stream_data_offset = file->get_position() - oy.fill + oy.returned;
-	stream_data_size = file->get_length() - stream_data_offset;
+	stream_data_size = file_length - stream_data_offset;
 
 	// Sync to last page to find video length.
-	int64_t seek_pos = MAX(stream_data_offset, (int64_t)file->get_length() - 64 * 1024);
+	int64_t seek_pos = MAX(stream_data_offset, (int64_t)file_length - 64 * 1024);
 	int64_t video_granulepos = INT64_MAX;
 	int64_t audio_granulepos = INT64_MAX;
 	file->seek(seek_pos);
@@ -518,6 +522,8 @@ void VideoStreamPlaybackTheora::update(double p_delta) {
 
 	double comp_time = get_time();
 	bool audio_ready = false;
+	const double pp_inc_thresh = frame_duration * 0.25;
+	const double pp_dec_thresh = frame_duration * 0.05;
 
 	// Read data until we fill the audio buffer and get a new video frame.
 	while ((!audio_ready && !audio_done) || (!video_ready && !video_done)) {
@@ -533,13 +539,27 @@ void VideoStreamPlaybackTheora::update(double p_delta) {
 			float **pcm;
 			int ret = vorbis_synthesis_pcmout(&vd, &pcm);
 			if (ret > 0) {
+				const int channels = vi.channels;
+				const int max_frames = audio_buffer_size / channels;
 				int frames_read = 0;
 				while (frames_read < ret) {
-					int m = MIN(audio_buffer_size / vi.channels, ret - frames_read);
-					int count = 0;
-					for (int j = 0; j < m; j++) {
-						for (int i = 0; i < vi.channels; i++) {
-							audio_buffer[count++] = pcm[i][frames_read + j];
+					int m = MIN(max_frames, ret - frames_read);
+					if (channels == 2) {
+						const float *ch0 = pcm[0] + frames_read;
+						const float *ch1 = pcm[1] + frames_read;
+						float *dst = audio_buffer;
+						for (int j = 0; j < m; j++) {
+							dst[j * 2] = ch0[j];
+							dst[j * 2 + 1] = ch1[j];
+						}
+					} else if (channels == 1) {
+						memcpy(audio_buffer, pcm[0] + frames_read, static_cast<size_t>(m) * sizeof(float));
+					} else {
+						int count = 0;
+						for (int j = 0; j < m; j++) {
+							for (int i = 0; i < channels; i++) {
+								audio_buffer[count++] = pcm[i][frames_read + j];
+							}
 						}
 					}
 					frames_read += m;
@@ -597,9 +617,9 @@ void VideoStreamPlaybackTheora::update(double p_delta) {
 
 		double tdiff = next_frame_time - comp_time;
 		/*If we have lots of extra time, increase the post-processing level.*/
-		if (tdiff > ti.fps_denominator * 0.25 / ti.fps_numerator) {
+		if (tdiff > pp_inc_thresh) {
 			pp_inc = pp_level < pp_level_max ? 1 : 0;
-		} else if (tdiff < ti.fps_denominator * 0.05 / ti.fps_numerator) {
+		} else if (tdiff < pp_dec_thresh) {
 			pp_inc = pp_level > 0 ? -1 : 0;
 		}
 	}
@@ -698,8 +718,9 @@ void VideoStreamPlaybackTheora::seek(double p_time) {
 	double last_audio_time = 0;
 	double last_video_time = 0;
 	bool first_frame_decoded = false;
+	const int64_t first_keyframe_granule = 1LL << ti.keyframe_granule_shift;
 	bool start_audio = (audio_granulepos == 0);
-	bool start_video = (video_granulepos == (1LL << ti.keyframe_granule_shift));
+	bool start_video = (video_granulepos == first_keyframe_granule);
 	bool keyframe_found = false;
 	uint64_t current_frame = 0;
 
@@ -733,7 +754,7 @@ void VideoStreamPlaybackTheora::seek(double p_time) {
 			}
 		}
 		while (last_video_time <= p_time && ogg_stream_packetout(&to, &op) > 0) {
-			if (!start_video && (op.granulepos >= video_granulepos || video_granulepos == (1LL << ti.keyframe_granule_shift))) {
+			if (!start_video && (op.granulepos >= video_granulepos || video_granulepos == first_keyframe_granule)) {
 				if (op.granulepos > 0) {
 					current_frame = th_granule_frame(td, op.granulepos);
 				}

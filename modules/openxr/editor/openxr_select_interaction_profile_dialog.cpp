@@ -34,6 +34,8 @@
 #include "../openxr_api.h"
 
 #include "core/object/callable_mp.h"
+#include "core/string/string_name.h"
+#include "core/templates/hash_set.h"
 #include "editor/themes/editor_scale.h"
 
 void OpenXRSelectInteractionProfileDialog::_bind_methods() {
@@ -49,7 +51,7 @@ void OpenXRSelectInteractionProfileDialog::_notification(int p_what) {
 }
 
 void OpenXRSelectInteractionProfileDialog::_on_select_interaction_profile(const String &p_interaction_profile) {
-	if (selected_interaction_profile != "") {
+	if (!selected_interaction_profile.is_empty()) {
 		NodePath button_path = ip_buttons[selected_interaction_profile];
 		Button *button = Object::cast_to<Button>(get_node(button_path));
 		if (button != nullptr) {
@@ -59,7 +61,7 @@ void OpenXRSelectInteractionProfileDialog::_on_select_interaction_profile(const 
 
 	selected_interaction_profile = p_interaction_profile;
 
-	if (selected_interaction_profile != "") {
+	if (!selected_interaction_profile.is_empty()) {
 		NodePath button_path = ip_buttons[selected_interaction_profile];
 		Button *button = Object::cast_to<Button>(get_node(button_path));
 		if (button != nullptr) {
@@ -74,25 +76,38 @@ void OpenXRSelectInteractionProfileDialog::open(const PackedStringArray &p_do_no
 	OpenXRInteractionProfileMetadata *meta_data = OpenXRInteractionProfileMetadata::get_singleton();
 	ERR_FAIL_NULL(meta_data);
 
-	// Out with the old.
-	while (main_vb->get_child_count() > 1) {
-		memdelete(main_vb->get_child(1));
+	for (int i = main_vb->get_child_count() - 1; i >= 1; i--) {
+		memdelete(main_vb->get_child(i));
 	}
 
-	PackedStringArray requested_extensions = OpenXRAPI::get_all_requested_extensions(0);
+	HashSet<String> excluded;
+	for (const String &excluded_path : p_do_not_include) {
+		excluded.insert(excluded_path);
+	}
 
-	selected_interaction_profile = "";
+	const PackedStringArray requested_extensions = OpenXRAPI::get_all_requested_extensions(0);
+	HashSet<String> requested_ext_set;
+	for (const String &ext : requested_extensions) {
+		requested_ext_set.insert(ext);
+	}
+
+	selected_interaction_profile.clear();
 	ip_buttons.clear();
 
-	// In with the new.
-	PackedStringArray interaction_profiles = meta_data->get_interaction_profile_paths();
+	const PackedStringArray interaction_profiles = meta_data->get_interaction_profile_paths();
 	for (const String &path : interaction_profiles) {
-		const Vector<String> extensions = meta_data->get_interaction_profile_extensions(path).split(",", false);
-		bool extension_is_requested = extensions.is_empty(); // If none, then yes we can use this.
-		for (const String &extension : extensions) {
-			extension_is_requested |= requested_extensions.has(extension);
+		if (excluded.has(path)) {
+			continue;
 		}
-		if (!p_do_not_include.has(path) && extension_is_requested) {
+		const Vector<String> extensions = meta_data->get_interaction_profile_extensions(path).split(",", false);
+		bool extension_is_requested = extensions.is_empty();
+		for (const String &extension : extensions) {
+			if (requested_ext_set.has(extension)) {
+				extension_is_requested = true;
+				break;
+			}
+		}
+		if (extension_is_requested) {
 			Button *ip_button = memnew(Button);
 			ip_button->set_flat(true);
 			ip_button->set_text(meta_data->get_profile(path)->display_name);
@@ -111,8 +126,8 @@ void OpenXRSelectInteractionProfileDialog::open(const PackedStringArray &p_do_no
 }
 
 void OpenXRSelectInteractionProfileDialog::ok_pressed() {
-	if (selected_interaction_profile != "") {
-		emit_signal("interaction_profile_selected", selected_interaction_profile);
+	if (!selected_interaction_profile.is_empty()) {
+		emit_signal(SNAME("interaction_profile_selected"), selected_interaction_profile);
 	}
 
 	hide();

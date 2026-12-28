@@ -306,9 +306,10 @@ int64_t MainTimerSync::DeltaSmoother::smooth_delta(int64_t p_delta) {
 	// in which case we should switch off delta smoothing, or re-estimate the refresh rate)
 	units = MAX(units, 1);
 
-	_leftover_time -= units * _vsync_delta;
+	const int64_t smoothed_delta = units * _vsync_delta;
+	_leftover_time -= smoothed_delta;
 
-	return units * _vsync_delta;
+	return smoothed_delta;
 }
 
 /////////////////////////////////////
@@ -353,7 +354,8 @@ MainFrameTime MainTimerSync::advance_core(double p_physics_step, int p_physics_t
 
 	// simple determination of number of physics iteration
 	time_accum += ret.process_step;
-	ret.physics_steps = std::floor(time_accum * p_physics_ticks_per_second);
+	const double scaled_time_accum = time_accum * p_physics_ticks_per_second;
+	ret.physics_steps = std::floor(scaled_time_accum);
 
 	int min_typical_steps = typical_physics_steps[0];
 	int max_typical_steps = min_typical_steps + 1;
@@ -386,7 +388,7 @@ MainFrameTime MainTimerSync::advance_core(double p_physics_step, int p_physics_t
 
 	// try to keep it consistent with previous iterations
 	if (ret.physics_steps < min_typical_steps) {
-		const int max_possible_steps = std::floor((time_accum)*p_physics_ticks_per_second + get_physics_jitter_fix());
+		const int max_possible_steps = std::floor(scaled_time_accum + get_physics_jitter_fix());
 		if (max_possible_steps < min_typical_steps) {
 			ret.physics_steps = max_possible_steps;
 			update_typical = true;
@@ -394,7 +396,7 @@ MainFrameTime MainTimerSync::advance_core(double p_physics_step, int p_physics_t
 			ret.physics_steps = min_typical_steps;
 		}
 	} else if (ret.physics_steps > max_typical_steps) {
-		const int min_possible_steps = std::floor((time_accum)*p_physics_ticks_per_second - get_physics_jitter_fix());
+		const int min_possible_steps = std::floor(scaled_time_accum - get_physics_jitter_fix());
 		if (min_possible_steps > max_typical_steps) {
 			ret.physics_steps = min_possible_steps;
 			update_typical = true;
@@ -417,10 +419,11 @@ MainFrameTime MainTimerSync::advance_core(double p_physics_step, int p_physics_t
 
 	if (update_typical) {
 		for (int i = CONTROL_STEPS - 1; i >= 0; --i) {
-			if (typical_physics_steps[i] > accumulated_physics_steps[i]) {
-				typical_physics_steps[i] = accumulated_physics_steps[i];
-			} else if (typical_physics_steps[i] < accumulated_physics_steps[i] - 1) {
-				typical_physics_steps[i] = accumulated_physics_steps[i] - 1;
+			const int accum = accumulated_physics_steps[i];
+			if (typical_physics_steps[i] > accum) {
+				typical_physics_steps[i] = accum;
+			} else if (typical_physics_steps[i] < accum - 1) {
+				typical_physics_steps[i] = accum - 1;
 			}
 		}
 	}

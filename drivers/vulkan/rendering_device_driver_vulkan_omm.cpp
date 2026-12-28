@@ -116,7 +116,8 @@ void RenderingDeviceDriverVulkan::_build_pending_micromaps(VkCommandBuffer p_cmd
 	if (!opacity_micromap_support || p_accel_info->omm.pending_micromaps.is_empty()) {
 		return;
 	}
-	LocalVector<VkMicromapBuildInfoEXT> omm_builds;
+	thread_local LocalVector<VkMicromapBuildInfoEXT> omm_builds;
+	omm_builds.clear();
 	for (uint32_t i = 0; i < p_accel_info->omm.pending_micromaps.size(); i++) {
 		MicromapInfo *omm = p_accel_info->omm.pending_micromaps[i];
 		if (omm && !omm->built && omm->vk_micromap != VK_NULL_HANDLE) {

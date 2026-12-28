@@ -33,6 +33,8 @@
 #include "core/crypto/crypto_core.h"
 #include "core/io/file_access_packed_byte_array.h"
 
+#include <cstring>
+
 uint32_t MachO::seg_align(uint64_t p_vmaddr, uint32_t p_min, uint32_t p_max) {
 	uint32_t salign = p_max;
 	if (p_vmaddr != 0) {
@@ -68,7 +70,8 @@ bool MachO::alloc_signature(uint64_t p_size) {
 		}
 		fa->store_buffer((const uint8_t *)&lc, sizeof(LoadCommandHeader));
 
-		uint32_t lc_offset = fa->get_length() + PAD(fa->get_length(), 16);
+		const uint64_t file_len = fa->get_length();
+		uint32_t lc_offset = file_len + PAD(file_len, 16);
 		uint32_t lc_size = 0;
 		if (swap) {
 			lc_offset = BSWAP32(lc_offset);
@@ -264,12 +267,12 @@ bool MachO::open_file(const Ref<FileAccess> &p_fb) {
 					lc_seg.vmsize = BSWAP32(lc_seg.vmsize);
 				}
 				align = MAX(align, seg_align(lc_seg.vmaddr, 2, 15));
-				if (String(lc_seg.segname) == "__TEXT") {
+				if (strncmp(lc_seg.segname, "__TEXT", 16) == 0) {
 					exe_limit = MAX(exe_limit, lc_seg.vmsize);
 					for (uint32_t j = 0; j < lc_seg.nsects; j++) {
 						Section lc_sect;
 						fa->get_buffer((uint8_t *)&lc_sect, sizeof(Section));
-						if (String(lc_sect.sectname) == "__text") {
+						if (strncmp(lc_sect.sectname, "__text", 16) == 0) {
 							if (swap) {
 								exe_base = MIN(exe_base, BSWAP32(lc_sect.offset));
 							} else {
@@ -282,7 +285,7 @@ bool MachO::open_file(const Ref<FileAccess> &p_fb) {
 							align = MAX(align, lc_sect.align);
 						}
 					}
-				} else if (String(lc_seg.segname) == "__LINKEDIT") {
+				} else if (strncmp(lc_seg.segname, "__LINKEDIT", 16) == 0) {
 					link_edit_offset = ps - 8;
 				}
 			} break;
@@ -295,12 +298,12 @@ bool MachO::open_file(const Ref<FileAccess> &p_fb) {
 					lc_seg.vmsize = BSWAP64(lc_seg.vmsize);
 				}
 				align = MAX(align, seg_align(lc_seg.vmaddr, 3, 15));
-				if (String(lc_seg.segname) == "__TEXT") {
+				if (strncmp(lc_seg.segname, "__TEXT", 16) == 0) {
 					exe_limit = MAX(exe_limit, lc_seg.vmsize);
 					for (uint32_t j = 0; j < lc_seg.nsects; j++) {
 						Section64 lc_sect;
 						fa->get_buffer((uint8_t *)&lc_sect, sizeof(Section64));
-						if (String(lc_sect.sectname) == "__text") {
+						if (strncmp(lc_sect.sectname, "__text", 16) == 0) {
 							if (swap) {
 								exe_base = MIN(exe_base, BSWAP32(lc_sect.offset));
 							} else {
@@ -313,7 +316,7 @@ bool MachO::open_file(const Ref<FileAccess> &p_fb) {
 							}
 						}
 					}
-				} else if (String(lc_seg.segname) == "__LINKEDIT") {
+				} else if (strncmp(lc_seg.segname, "__LINKEDIT", 16) == 0) {
 					link_edit_offset = ps - 8;
 				}
 			} break;
@@ -380,7 +383,8 @@ uint64_t MachO::get_code_limit() {
 	ERR_FAIL_COND_V_MSG(fa.is_null(), 0, "MachO: File not opened.");
 
 	if (signature_offset == 0) {
-		return fa->get_length() + PAD(fa->get_length(), 16);
+		const uint64_t file_len = fa->get_length();
+		return file_len + PAD(file_len, 16);
 	} else {
 		return get_signature_offset();
 	}
@@ -404,7 +408,8 @@ bool MachO::is_signed() {
 		return false;
 	}
 
-	fa->seek(get_signature_offset());
+	const uint64_t sig_offset = get_signature_offset();
+	fa->seek(sig_offset);
 	uint32_t magic = BSWAP32(fa->get_32());
 	if (magic != 0xfade0cc0) {
 		return false; // No SuperBlob found.
@@ -415,7 +420,7 @@ bool MachO::is_signed() {
 		uint32_t index_type = BSWAP32(fa->get_32());
 		uint32_t offset = BSWAP32(fa->get_32());
 		if (index_type == 0x00000000) { // CodeDirectory index type.
-			fa->seek(get_signature_offset() + offset + 12);
+			fa->seek(sig_offset + offset + 12);
 			uint32_t flags = BSWAP32(fa->get_32());
 			if (flags & 0x20000) {
 				return false; // Found CD, linker-signed.
@@ -433,7 +438,8 @@ PackedByteArray MachO::get_cdhash_sha1() {
 		return PackedByteArray();
 	}
 
-	fa->seek(get_signature_offset());
+	const uint64_t sig_offset = get_signature_offset();
+	fa->seek(sig_offset);
 	uint32_t magic = BSWAP32(fa->get_32());
 	if (magic != 0xfade0cc0) {
 		return PackedByteArray(); // No SuperBlob found.
@@ -445,21 +451,26 @@ PackedByteArray MachO::get_cdhash_sha1() {
 		uint32_t offset = BSWAP32(fa->get_32());
 		uint64_t pos = fa->get_position();
 
-		fa->seek(get_signature_offset() + offset);
+		fa->seek(sig_offset + offset);
 		uint32_t cdmagic = BSWAP32(fa->get_32());
 		uint32_t cdsize = BSWAP32(fa->get_32());
 		if (cdmagic == 0xfade0c02) { // CodeDirectory.
-			fa->seek(get_signature_offset() + offset + 36);
+			fa->seek(sig_offset + offset + 36);
 			uint8_t hash_size = fa->get_8();
 			uint8_t hash_type = fa->get_8();
 			if (hash_size == 0x14 && hash_type == 0x01) { /* SHA-1 */
 				PackedByteArray hash;
-				hash.resize(0x14);
+				ERR_FAIL_COND_V(hash.resize(0x14) != OK, PackedByteArray());
 
-				fa->seek(get_signature_offset() + offset);
+				fa->seek(sig_offset + offset);
 				PackedByteArray blob;
-				blob.resize(cdsize);
-				fa->get_buffer(blob.ptrw(), cdsize);
+				ERR_FAIL_COND_V(blob.resize_uninitialized(cdsize) != OK, PackedByteArray());
+				if (cdsize > 0) {
+					const uint64_t read = fa->get_buffer(blob.ptrw(), cdsize);
+					if (read < cdsize) {
+						memset(blob.ptrw() + read, 0, cdsize - read);
+					}
+				}
 
 				CryptoCore::SHA1Context ctx;
 				ctx.start();
@@ -480,7 +491,8 @@ PackedByteArray MachO::get_cdhash_sha256() {
 		return PackedByteArray();
 	}
 
-	fa->seek(get_signature_offset());
+	const uint64_t sig_offset = get_signature_offset();
+	fa->seek(sig_offset);
 	uint32_t magic = BSWAP32(fa->get_32());
 	if (magic != 0xfade0cc0) {
 		return PackedByteArray(); // No SuperBlob found.
@@ -492,21 +504,26 @@ PackedByteArray MachO::get_cdhash_sha256() {
 		uint32_t offset = BSWAP32(fa->get_32());
 		uint64_t pos = fa->get_position();
 
-		fa->seek(get_signature_offset() + offset);
+		fa->seek(sig_offset + offset);
 		uint32_t cdmagic = BSWAP32(fa->get_32());
 		uint32_t cdsize = BSWAP32(fa->get_32());
 		if (cdmagic == 0xfade0c02) { // CodeDirectory.
-			fa->seek(get_signature_offset() + offset + 36);
+			fa->seek(sig_offset + offset + 36);
 			uint8_t hash_size = fa->get_8();
 			uint8_t hash_type = fa->get_8();
 			if (hash_size == 0x20 && hash_type == 0x02) { /* SHA-256 */
 				PackedByteArray hash;
-				hash.resize(0x20);
+				ERR_FAIL_COND_V(hash.resize(0x20) != OK, PackedByteArray());
 
-				fa->seek(get_signature_offset() + offset);
+				fa->seek(sig_offset + offset);
 				PackedByteArray blob;
-				blob.resize(cdsize);
-				fa->get_buffer(blob.ptrw(), cdsize);
+				ERR_FAIL_COND_V(blob.resize_uninitialized(cdsize) != OK, PackedByteArray());
+				if (cdsize > 0) {
+					const uint64_t read = fa->get_buffer(blob.ptrw(), cdsize);
+					if (read < cdsize) {
+						memset(blob.ptrw() + read, 0, cdsize - read);
+					}
+				}
 
 				CryptoCore::SHA256Context ctx;
 				ctx.start();
@@ -527,7 +544,8 @@ PackedByteArray MachO::get_requirements() {
 		return PackedByteArray();
 	}
 
-	fa->seek(get_signature_offset());
+	const uint64_t sig_offset = get_signature_offset();
+	fa->seek(sig_offset);
 	uint32_t magic = BSWAP32(fa->get_32());
 	if (magic != 0xfade0cc0) {
 		return PackedByteArray(); // No SuperBlob found.
@@ -539,14 +557,19 @@ PackedByteArray MachO::get_requirements() {
 		uint32_t offset = BSWAP32(fa->get_32());
 		uint64_t pos = fa->get_position();
 
-		fa->seek(get_signature_offset() + offset);
+		fa->seek(sig_offset + offset);
 		uint32_t rqmagic = BSWAP32(fa->get_32());
 		uint32_t rqsize = BSWAP32(fa->get_32());
 		if (rqmagic == 0xfade0c01) { // Requirements.
 			PackedByteArray blob;
-			fa->seek(get_signature_offset() + offset);
-			blob.resize(rqsize);
-			fa->get_buffer(blob.ptrw(), rqsize);
+			fa->seek(sig_offset + offset);
+			ERR_FAIL_COND_V(blob.resize_uninitialized(rqsize) != OK, PackedByteArray());
+			if (rqsize > 0) {
+				const uint64_t read = fa->get_buffer(blob.ptrw(), rqsize);
+				if (read < rqsize) {
+					memset(blob.ptrw() + read, 0, rqsize - read);
+				}
+			}
 			return blob;
 		}
 		fa->seek(pos);
@@ -573,11 +596,20 @@ bool MachO::set_signature_size(uint64_t p_size) {
 	uint64_t old_size = get_signature_size();
 	uint64_t new_size = p_size + PAD(p_size, 16384);
 
-	if (new_size <= old_size) {
-		fa->seek(get_signature_offset());
-		for (uint64_t i = 0; i < old_size; i++) {
-			fa->store_8(0x00);
+	static constexpr uint8_t zero_buf[4096] = {};
+	auto write_zeros = [&](uint64_t p_bytes) {
+		uint64_t remaining = p_bytes;
+		while (remaining > 0) {
+			uint64_t chunk = MIN(remaining, (uint64_t)sizeof(zero_buf));
+			fa->store_buffer(zero_buf, chunk);
+			remaining -= chunk;
 		}
+	};
+
+	const uint64_t sig_offset = get_signature_offset();
+	if (new_size <= old_size) {
+		fa->seek(sig_offset);
+		write_zeros(old_size);
 		return true;
 	}
 
@@ -588,7 +620,7 @@ bool MachO::set_signature_size(uint64_t p_size) {
 		fa->store_32(new_size);
 	}
 
-	uint64_t end = get_signature_offset() + new_size;
+	uint64_t end = sig_offset + new_size;
 
 	// Update "__LINKEDIT" segment.
 	LoadCommandHeader lc;
@@ -641,9 +673,7 @@ bool MachO::set_signature_size(uint64_t p_size) {
 			ERR_FAIL_V_MSG(false, "MachO: Invalid __LINKEDIT segment type.");
 		} break;
 	}
-	fa->seek(get_signature_offset());
-	for (uint64_t i = 0; i < new_size; i++) {
-		fa->store_8(0x00);
-	}
+	fa->seek(sig_offset);
+	write_zeros(new_size);
 	return true;
 }

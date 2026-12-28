@@ -30,7 +30,9 @@
 
 #include "bit_map_editor_plugin.h"
 
+#include "core/math/vector2i.h"
 #include "core/object/callable_mp.h"
+#include "core/string/string_name.h"
 #include "editor/editor_string_names.h"
 #include "editor/themes/editor_scale.h"
 #include "scene/gui/aspect_ratio_container.h"
@@ -47,7 +49,8 @@ void BitMapEditor::setup(const Ref<BitMap> &p_bitmap) {
 		centering_container->set_ratio(bitmap_texture->get_size().aspect());
 		outline_overlay->connect(SceneStringName(draw), callable_mp(this, &BitMapEditor::_draw_outline));
 	}
-	size_label->set_text(vformat(U"%s×%s", p_bitmap->get_size().width, p_bitmap->get_size().height));
+	const Size2i bitmap_size = p_bitmap->get_size();
+	size_label->set_text(vformat(U"%s×%s", bitmap_size.width, bitmap_size.height));
 }
 
 void BitMapEditor::_notification(int p_what) {
@@ -66,11 +69,11 @@ void BitMapEditor::_draw_outline() {
 
 BitMapEditor::BitMapEditor() {
 	MarginContainer *margin_container = memnew(MarginContainer);
-	const float outline_width = Math::round(EDSCALE);
-	margin_container->add_theme_constant_override("margin_right", outline_width);
-	margin_container->add_theme_constant_override("margin_top", outline_width);
-	margin_container->add_theme_constant_override("margin_left", outline_width);
-	margin_container->add_theme_constant_override("margin_bottom", outline_width);
+	const int outline_width = int(Math::round(EDSCALE));
+	margin_container->add_theme_constant_override(SNAME("margin_right"), outline_width);
+	margin_container->add_theme_constant_override(SNAME("margin_top"), outline_width);
+	margin_container->add_theme_constant_override(SNAME("margin_left"), outline_width);
+	margin_container->add_theme_constant_override(SNAME("margin_bottom"), outline_width);
 	add_child(margin_container);
 
 	centering_container = memnew(AspectRatioContainer);

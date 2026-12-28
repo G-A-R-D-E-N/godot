@@ -298,34 +298,52 @@ void Theme::set_icon(const StringName &p_name, const StringName &p_theme_type, c
 	ERR_FAIL_COND_MSG(!is_valid_type_name(p_theme_type), vformat("Invalid type name: '%s'", p_theme_type));
 
 	bool existing = false;
-	if (icon_map[p_theme_type].has(p_name) && icon_map[p_theme_type][p_name].is_valid()) {
+	ThemeIconMap &type_map = icon_map[p_theme_type];
+	Ref<Texture2D> &slot = type_map[p_name];
+	if (slot.is_valid()) {
 		existing = true;
-		icon_map[p_theme_type][p_name]->disconnect_changed(callable_mp(this, &Theme::_emit_theme_changed));
+		slot->disconnect_changed(callable_mp(this, &Theme::_emit_theme_changed));
 	}
 
-	icon_map[p_theme_type][p_name] = p_icon;
+	slot = p_icon;
 
 	if (p_icon.is_valid()) {
-		icon_map[p_theme_type][p_name]->connect_changed(callable_mp(this, &Theme::_emit_theme_changed).bind(false), CONNECT_REFERENCE_COUNTED);
+		if (existing) {
+			if (ThemeIconMap *cur_map = icon_map.getptr(p_theme_type)) {
+				if (Ref<Texture2D> *cur_slot = cur_map->getptr(p_name)) {
+					if (cur_slot->is_valid()) {
+						(*cur_slot)->connect_changed(callable_mp(this, &Theme::_emit_theme_changed).bind(false), CONNECT_REFERENCE_COUNTED);
+					}
+				}
+			}
+		} else {
+			slot->connect_changed(callable_mp(this, &Theme::_emit_theme_changed).bind(false), CONNECT_REFERENCE_COUNTED);
+		}
 	}
 
 	_emit_theme_changed(!existing);
 }
 
 Ref<Texture2D> Theme::get_icon(const StringName &p_name, const StringName &p_theme_type) const {
-	if (icon_map.has(p_theme_type) && icon_map[p_theme_type].has(p_name) && icon_map[p_theme_type][p_name].is_valid()) {
-		return icon_map[p_theme_type][p_name];
-	} else {
-		return ThemeDB::get_singleton()->get_fallback_icon();
+	if (const ThemeIconMap *type_map = icon_map.getptr(p_theme_type)) {
+		if (const Ref<Texture2D> *val = type_map->getptr(p_name)) {
+			if (val->is_valid()) {
+				return *val;
+			}
+		}
 	}
+	return ThemeDB::get_singleton()->get_fallback_icon();
 }
 
 bool Theme::has_icon(const StringName &p_name, const StringName &p_theme_type) const {
-	return (icon_map.has(p_theme_type) && icon_map[p_theme_type].has(p_name) && icon_map[p_theme_type][p_name].is_valid());
+	const ThemeIconMap *type_map = icon_map.getptr(p_theme_type);
+	const Ref<Texture2D> *val = type_map ? type_map->getptr(p_name) : nullptr;
+	return val && val->is_valid();
 }
 
 bool Theme::has_icon_nocheck(const StringName &p_name, const StringName &p_theme_type) const {
-	return (icon_map.has(p_theme_type) && icon_map[p_theme_type].has(p_name));
+	const ThemeIconMap *type_map = icon_map.getptr(p_theme_type);
+	return type_map && type_map->has(p_name);
 }
 
 void Theme::rename_icon(const StringName &p_old_name, const StringName &p_name, const StringName &p_theme_type) {
@@ -419,34 +437,52 @@ void Theme::set_stylebox(const StringName &p_name, const StringName &p_theme_typ
 	ERR_FAIL_COND_MSG(!is_valid_type_name(p_theme_type), vformat("Invalid type name: '%s'", p_theme_type));
 
 	bool existing = false;
-	if (style_map[p_theme_type].has(p_name) && style_map[p_theme_type][p_name].is_valid()) {
+	ThemeStyleMap &type_map = style_map[p_theme_type];
+	Ref<StyleBox> &slot = type_map[p_name];
+	if (slot.is_valid()) {
 		existing = true;
-		style_map[p_theme_type][p_name]->disconnect_changed(callable_mp(this, &Theme::_emit_theme_changed));
+		slot->disconnect_changed(callable_mp(this, &Theme::_emit_theme_changed));
 	}
 
-	style_map[p_theme_type][p_name] = p_style;
+	slot = p_style;
 
 	if (p_style.is_valid()) {
-		style_map[p_theme_type][p_name]->connect_changed(callable_mp(this, &Theme::_emit_theme_changed).bind(false), CONNECT_REFERENCE_COUNTED);
+		if (existing) {
+			if (ThemeStyleMap *cur_map = style_map.getptr(p_theme_type)) {
+				if (Ref<StyleBox> *cur_slot = cur_map->getptr(p_name)) {
+					if (cur_slot->is_valid()) {
+						(*cur_slot)->connect_changed(callable_mp(this, &Theme::_emit_theme_changed).bind(false), CONNECT_REFERENCE_COUNTED);
+					}
+				}
+			}
+		} else {
+			slot->connect_changed(callable_mp(this, &Theme::_emit_theme_changed).bind(false), CONNECT_REFERENCE_COUNTED);
+		}
 	}
 
 	_emit_theme_changed(!existing);
 }
 
 Ref<StyleBox> Theme::get_stylebox(const StringName &p_name, const StringName &p_theme_type) const {
-	if (style_map.has(p_theme_type) && style_map[p_theme_type].has(p_name) && style_map[p_theme_type][p_name].is_valid()) {
-		return style_map[p_theme_type][p_name];
-	} else {
-		return ThemeDB::get_singleton()->get_fallback_stylebox();
+	if (const ThemeStyleMap *type_map = style_map.getptr(p_theme_type)) {
+		if (const Ref<StyleBox> *val = type_map->getptr(p_name)) {
+			if (val->is_valid()) {
+				return *val;
+			}
+		}
 	}
+	return ThemeDB::get_singleton()->get_fallback_stylebox();
 }
 
 bool Theme::has_stylebox(const StringName &p_name, const StringName &p_theme_type) const {
-	return (style_map.has(p_theme_type) && style_map[p_theme_type].has(p_name) && style_map[p_theme_type][p_name].is_valid());
+	const ThemeStyleMap *type_map = style_map.getptr(p_theme_type);
+	const Ref<StyleBox> *val = type_map ? type_map->getptr(p_name) : nullptr;
+	return val && val->is_valid();
 }
 
 bool Theme::has_stylebox_nocheck(const StringName &p_name, const StringName &p_theme_type) const {
-	return (style_map.has(p_theme_type) && style_map[p_theme_type].has(p_name));
+	const ThemeStyleMap *type_map = style_map.getptr(p_theme_type);
+	return type_map && type_map->has(p_name);
 }
 
 void Theme::rename_stylebox(const StringName &p_old_name, const StringName &p_name, const StringName &p_theme_type) {
@@ -540,24 +576,41 @@ void Theme::set_font(const StringName &p_name, const StringName &p_theme_type, c
 	ERR_FAIL_COND_MSG(!is_valid_type_name(p_theme_type), vformat("Invalid type name: '%s'", p_theme_type));
 
 	bool existing = false;
-	if (font_map[p_theme_type][p_name].is_valid()) {
+	ThemeFontMap &type_map = font_map[p_theme_type];
+	Ref<Font> &slot = type_map[p_name];
+	if (slot.is_valid()) {
 		existing = true;
-		font_map[p_theme_type][p_name]->disconnect_changed(callable_mp(this, &Theme::_emit_theme_changed));
+		slot->disconnect_changed(callable_mp(this, &Theme::_emit_theme_changed));
 	}
 
-	font_map[p_theme_type][p_name] = p_font;
+	slot = p_font;
 
 	if (p_font.is_valid()) {
-		font_map[p_theme_type][p_name]->connect_changed(callable_mp(this, &Theme::_emit_theme_changed).bind(false), CONNECT_REFERENCE_COUNTED);
+		if (existing) {
+			if (ThemeFontMap *cur_map = font_map.getptr(p_theme_type)) {
+				if (Ref<Font> *cur_slot = cur_map->getptr(p_name)) {
+					if (cur_slot->is_valid()) {
+						(*cur_slot)->connect_changed(callable_mp(this, &Theme::_emit_theme_changed).bind(false), CONNECT_REFERENCE_COUNTED);
+					}
+				}
+			}
+		} else {
+			slot->connect_changed(callable_mp(this, &Theme::_emit_theme_changed).bind(false), CONNECT_REFERENCE_COUNTED);
+		}
 	}
 
 	_emit_theme_changed(!existing);
 }
 
 Ref<Font> Theme::get_font(const StringName &p_name, const StringName &p_theme_type) const {
-	if (font_map.has(p_theme_type) && font_map[p_theme_type].has(p_name) && font_map[p_theme_type][p_name].is_valid()) {
-		return font_map[p_theme_type][p_name];
-	} else if (has_default_font()) {
+	if (const ThemeFontMap *type_map = font_map.getptr(p_theme_type)) {
+		if (const Ref<Font> *val = type_map->getptr(p_name)) {
+			if (val->is_valid()) {
+				return *val;
+			}
+		}
+	}
+	if (has_default_font()) {
 		return default_font;
 	} else {
 		return ThemeDB::get_singleton()->get_fallback_font();
@@ -565,15 +618,18 @@ Ref<Font> Theme::get_font(const StringName &p_name, const StringName &p_theme_ty
 }
 
 bool Theme::has_font(const StringName &p_name, const StringName &p_theme_type) const {
-	return ((font_map.has(p_theme_type) && font_map[p_theme_type].has(p_name) && font_map[p_theme_type][p_name].is_valid()) || has_default_font());
+	return has_font_no_default(p_name, p_theme_type) || has_default_font();
 }
 
 bool Theme::has_font_no_default(const StringName &p_name, const StringName &p_theme_type) const {
-	return (font_map.has(p_theme_type) && font_map[p_theme_type].has(p_name) && font_map[p_theme_type][p_name].is_valid());
+	const ThemeFontMap *type_map = font_map.getptr(p_theme_type);
+	const Ref<Font> *val = type_map ? type_map->getptr(p_name) : nullptr;
+	return val && val->is_valid();
 }
 
 bool Theme::has_font_nocheck(const StringName &p_name, const StringName &p_theme_type) const {
-	return (font_map.has(p_theme_type) && font_map[p_theme_type].has(p_name));
+	const ThemeFontMap *type_map = font_map.getptr(p_theme_type);
+	return type_map && type_map->has(p_name);
 }
 
 void Theme::rename_font(const StringName &p_old_name, const StringName &p_name, const StringName &p_theme_type) {
@@ -666,16 +722,27 @@ void Theme::set_font_size(const StringName &p_name, const StringName &p_theme_ty
 	ERR_FAIL_COND_MSG(!is_valid_item_name(p_name), vformat("Invalid item name: '%s'", p_name));
 	ERR_FAIL_COND_MSG(!is_valid_type_name(p_theme_type), vformat("Invalid type name: '%s'", p_theme_type));
 
-	bool existing = has_font_size_nocheck(p_name, p_theme_type);
-	font_size_map[p_theme_type][p_name] = p_font_size;
+	ThemeFontSizeMap &type_map = font_size_map[p_theme_type];
+	int *slot = type_map.getptr(p_name);
+	bool existing = slot != nullptr;
+	if (slot) {
+		*slot = p_font_size;
+	} else {
+		type_map.insert(p_name, p_font_size);
+	}
 
 	_emit_theme_changed(!existing);
 }
 
 int Theme::get_font_size(const StringName &p_name, const StringName &p_theme_type) const {
-	if (font_size_map.has(p_theme_type) && font_size_map[p_theme_type].has(p_name) && (font_size_map[p_theme_type][p_name] > 0)) {
-		return font_size_map[p_theme_type][p_name];
-	} else if (has_default_font_size()) {
+	if (const ThemeFontSizeMap *type_map = font_size_map.getptr(p_theme_type)) {
+		if (const int *val = type_map->getptr(p_name)) {
+			if (*val > 0) {
+				return *val;
+			}
+		}
+	}
+	if (has_default_font_size()) {
 		return default_font_size;
 	} else {
 		return ThemeDB::get_singleton()->get_fallback_font_size();
@@ -683,15 +750,18 @@ int Theme::get_font_size(const StringName &p_name, const StringName &p_theme_typ
 }
 
 bool Theme::has_font_size(const StringName &p_name, const StringName &p_theme_type) const {
-	return ((font_size_map.has(p_theme_type) && font_size_map[p_theme_type].has(p_name) && (font_size_map[p_theme_type][p_name] > 0)) || has_default_font_size());
+	return has_font_size_no_default(p_name, p_theme_type) || has_default_font_size();
 }
 
 bool Theme::has_font_size_no_default(const StringName &p_name, const StringName &p_theme_type) const {
-	return (font_size_map.has(p_theme_type) && font_size_map[p_theme_type].has(p_name) && (font_size_map[p_theme_type][p_name] > 0));
+	const ThemeFontSizeMap *type_map = font_size_map.getptr(p_theme_type);
+	const int *val = type_map ? type_map->getptr(p_name) : nullptr;
+	return val && (*val > 0);
 }
 
 bool Theme::has_font_size_nocheck(const StringName &p_name, const StringName &p_theme_type) const {
-	return (font_size_map.has(p_theme_type) && font_size_map[p_theme_type].has(p_name));
+	const ThemeFontSizeMap *type_map = font_size_map.getptr(p_theme_type);
+	return type_map && type_map->has(p_name);
 }
 
 void Theme::rename_font_size(const StringName &p_old_name, const StringName &p_name, const StringName &p_theme_type) {
@@ -769,26 +839,32 @@ void Theme::set_color(const StringName &p_name, const StringName &p_theme_type, 
 	ERR_FAIL_COND_MSG(!is_valid_item_name(p_name), vformat("Invalid item name: '%s'", p_name));
 	ERR_FAIL_COND_MSG(!is_valid_type_name(p_theme_type), vformat("Invalid type name: '%s'", p_theme_type));
 
-	bool existing = has_color_nocheck(p_name, p_theme_type);
-	color_map[p_theme_type][p_name] = p_color;
+	ThemeColorMap &type_map = color_map[p_theme_type];
+	Color *slot = type_map.getptr(p_name);
+	bool existing = slot != nullptr;
+	if (slot) {
+		*slot = p_color;
+	} else {
+		type_map.insert(p_name, p_color);
+	}
 
 	_emit_theme_changed(!existing);
 }
 
 Color Theme::get_color(const StringName &p_name, const StringName &p_theme_type) const {
-	if (color_map.has(p_theme_type) && color_map[p_theme_type].has(p_name)) {
-		return color_map[p_theme_type][p_name];
-	} else {
-		return Color();
-	}
+	const ThemeColorMap *type_map = color_map.getptr(p_theme_type);
+	const Color *val = type_map ? type_map->getptr(p_name) : nullptr;
+	return val ? *val : Color();
 }
 
 bool Theme::has_color(const StringName &p_name, const StringName &p_theme_type) const {
-	return (color_map.has(p_theme_type) && color_map[p_theme_type].has(p_name));
+	const ThemeColorMap *type_map = color_map.getptr(p_theme_type);
+	return type_map && type_map->has(p_name);
 }
 
 bool Theme::has_color_nocheck(const StringName &p_name, const StringName &p_theme_type) const {
-	return (color_map.has(p_theme_type) && color_map[p_theme_type].has(p_name));
+	const ThemeColorMap *type_map = color_map.getptr(p_theme_type);
+	return type_map && type_map->has(p_name);
 }
 
 void Theme::rename_color(const StringName &p_old_name, const StringName &p_name, const StringName &p_theme_type) {
@@ -866,26 +942,32 @@ void Theme::set_constant(const StringName &p_name, const StringName &p_theme_typ
 	ERR_FAIL_COND_MSG(!is_valid_item_name(p_name), vformat("Invalid item name: '%s'", p_name));
 	ERR_FAIL_COND_MSG(!is_valid_type_name(p_theme_type), vformat("Invalid type name: '%s'", p_theme_type));
 
-	bool existing = has_constant_nocheck(p_name, p_theme_type);
-	constant_map[p_theme_type][p_name] = p_constant;
+	ThemeConstantMap &type_map = constant_map[p_theme_type];
+	int *slot = type_map.getptr(p_name);
+	bool existing = slot != nullptr;
+	if (slot) {
+		*slot = p_constant;
+	} else {
+		type_map.insert(p_name, p_constant);
+	}
 
 	_emit_theme_changed(!existing);
 }
 
 int Theme::get_constant(const StringName &p_name, const StringName &p_theme_type) const {
-	if (constant_map.has(p_theme_type) && constant_map[p_theme_type].has(p_name)) {
-		return constant_map[p_theme_type][p_name];
-	} else {
-		return 0;
-	}
+	const ThemeConstantMap *type_map = constant_map.getptr(p_theme_type);
+	const int *val = type_map ? type_map->getptr(p_name) : nullptr;
+	return val ? *val : 0;
 }
 
 bool Theme::has_constant(const StringName &p_name, const StringName &p_theme_type) const {
-	return (constant_map.has(p_theme_type) && constant_map[p_theme_type].has(p_name));
+	const ThemeConstantMap *type_map = constant_map.getptr(p_theme_type);
+	return type_map && type_map->has(p_name);
 }
 
 bool Theme::has_constant_nocheck(const StringName &p_name, const StringName &p_theme_type) const {
-	return (constant_map.has(p_theme_type) && constant_map[p_theme_type].has(p_name));
+	const ThemeConstantMap *type_map = constant_map.getptr(p_theme_type);
+	return type_map && type_map->has(p_name);
 }
 
 void Theme::rename_constant(const StringName &p_old_name, const StringName &p_name, const StringName &p_theme_type) {
@@ -963,34 +1045,52 @@ void Theme::set_sound(const StringName &p_name, const StringName &p_theme_type, 
 	ERR_FAIL_COND_MSG(!is_valid_type_name(p_theme_type), vformat("Invalid type name: '%s'", p_theme_type));
 
 	bool existing = false;
-	if (sound_map[p_theme_type][p_name].is_valid()) {
+	ThemeSoundMap &type_map = sound_map[p_theme_type];
+	Ref<AudioStream> &slot = type_map[p_name];
+	if (slot.is_valid()) {
 		existing = true;
-		sound_map[p_theme_type][p_name]->disconnect_changed(callable_mp(this, &Theme::_emit_theme_changed));
+		slot->disconnect_changed(callable_mp(this, &Theme::_emit_theme_changed));
 	}
 
-	sound_map[p_theme_type][p_name] = p_sound;
+	slot = p_sound;
 
 	if (p_sound.is_valid()) {
-		sound_map[p_theme_type][p_name]->connect_changed(callable_mp(this, &Theme::_emit_theme_changed).bind(false), CONNECT_REFERENCE_COUNTED);
+		if (existing) {
+			if (ThemeSoundMap *cur_map = sound_map.getptr(p_theme_type)) {
+				if (Ref<AudioStream> *cur_slot = cur_map->getptr(p_name)) {
+					if (cur_slot->is_valid()) {
+						(*cur_slot)->connect_changed(callable_mp(this, &Theme::_emit_theme_changed).bind(false), CONNECT_REFERENCE_COUNTED);
+					}
+				}
+			}
+		} else {
+			slot->connect_changed(callable_mp(this, &Theme::_emit_theme_changed).bind(false), CONNECT_REFERENCE_COUNTED);
+		}
 	}
 
 	_emit_theme_changed(!existing);
 }
 
 Ref<AudioStream> Theme::get_sound(const StringName &p_name, const StringName &p_theme_type) const {
-	if (sound_map.has(p_theme_type) && sound_map[p_theme_type].has(p_name) && sound_map[p_theme_type][p_name].is_valid()) {
-		return sound_map[p_theme_type][p_name];
-	} else {
-		return ThemeDB::get_singleton()->get_fallback_sound();
+	if (const ThemeSoundMap *type_map = sound_map.getptr(p_theme_type)) {
+		if (const Ref<AudioStream> *val = type_map->getptr(p_name)) {
+			if (val->is_valid()) {
+				return *val;
+			}
+		}
 	}
+	return ThemeDB::get_singleton()->get_fallback_sound();
 }
 
 bool Theme::has_sound(const StringName &p_name, const StringName &p_theme_type) const {
-	return (sound_map.has(p_theme_type) && sound_map[p_theme_type].has(p_name) && sound_map[p_theme_type][p_name].is_valid());
+	const ThemeSoundMap *type_map = sound_map.getptr(p_theme_type);
+	const Ref<AudioStream> *val = type_map ? type_map->getptr(p_name) : nullptr;
+	return val && val->is_valid();
 }
 
 bool Theme::has_sound_nocheck(const StringName &p_name, const StringName &p_theme_type) const {
-	return (sound_map.has(p_theme_type) && sound_map[p_theme_type].has(p_name));
+	const ThemeSoundMap *type_map = sound_map.getptr(p_theme_type);
+	return type_map && type_map->has(p_name);
 }
 
 void Theme::rename_sound(const StringName &p_old_name, const StringName &p_name, const StringName &p_theme_type) {
@@ -1410,47 +1510,47 @@ void Theme::set_type_variation(const StringName &p_theme_type, const StringName 
 	ERR_FAIL_COND_MSG(p_base_type == StringName(), "An empty theme type cannot be the base type of a variation. Use clear_type_variation() instead if you want to unmark '" + String(p_theme_type) + "' as a variation.");
 	ERR_FAIL_COND_MSG(p_base_type == p_theme_type, "A type cannot be set as a variation of itself.");
 
-	if (variation_map.has(p_theme_type)) {
-		StringName old_base = variation_map[p_theme_type];
-		variation_base_map[old_base].erase(p_theme_type);
+	if (StringName *existing_base = variation_map.getptr(p_theme_type)) {
+		variation_base_map[*existing_base].erase(p_theme_type);
+		*existing_base = p_base_type;
+	} else {
+		variation_map.insert(p_theme_type, p_base_type);
 	}
-
-	variation_map[p_theme_type] = p_base_type;
 	variation_base_map[p_base_type].push_back(p_theme_type);
 
 	_emit_theme_changed(true);
 }
 
 bool Theme::is_type_variation(const StringName &p_theme_type, const StringName &p_base_type) const {
-	return (variation_map.has(p_theme_type) && variation_map[p_theme_type] == p_base_type);
+	const StringName *base = variation_map.getptr(p_theme_type);
+	return base && *base == p_base_type;
 }
 
 void Theme::clear_type_variation(const StringName &p_theme_type) {
-	ERR_FAIL_COND_MSG(!variation_map.has(p_theme_type), "Cannot clear the type variation '" + String(p_theme_type) + "' because it does not exist.");
+	HashMap<StringName, StringName>::Iterator E = variation_map.find(p_theme_type);
+	ERR_FAIL_COND_MSG(!E, "Cannot clear the type variation '" + String(p_theme_type) + "' because it does not exist.");
 
-	StringName base_type = variation_map[p_theme_type];
+	StringName base_type = E->value;
 	variation_base_map[base_type].erase(p_theme_type);
-	variation_map.erase(p_theme_type);
+	variation_map.remove(E);
 
 	_emit_theme_changed(true);
 }
 
 StringName Theme::get_type_variation_base(const StringName &p_theme_type) const {
-	if (!variation_map.has(p_theme_type)) {
-		return StringName();
-	}
-
-	return variation_map[p_theme_type];
+	const StringName *base = variation_map.getptr(p_theme_type);
+	return base ? *base : StringName();
 }
 
 void Theme::get_type_variation_list(const StringName &p_base_type, List<StringName> *p_list) const {
 	ERR_FAIL_NULL(p_list);
 
-	if (!variation_base_map.has(p_base_type)) {
+	const List<StringName> *variations = variation_base_map.getptr(p_base_type);
+	if (!variations) {
 		return;
 	}
 
-	for (const StringName &E : variation_base_map[p_base_type]) {
+	for (const StringName &E : *variations) {
 		// Prevent infinite loops if variants were set to be cross-dependent (that's still invalid usage, but handling for stability sake).
 		if (p_list->find(E)) {
 			continue;

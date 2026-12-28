@@ -38,6 +38,8 @@
 
 #include <openxr/openxr.h>
 
+#include <cstring>
+
 ////////////////////////////////////////////////////////////////////////////
 // OpenXRSpatialCapabilityConfigurationBaseHeader
 
@@ -127,12 +129,13 @@ RID OpenXRSpatialEntityTracker::get_spatial_context() const {
 }
 
 void OpenXRSpatialEntityTracker::set_entity(const RID &p_entity) {
+	OpenXRSpatialEntityExtension *se_extension = nullptr;
 	if (spatial_entity.is_valid()) {
 		if (spatial_entity == p_entity) {
 			return;
 		}
 
-		OpenXRSpatialEntityExtension *se_extension = OpenXRSpatialEntityExtension::get_singleton();
+		se_extension = OpenXRSpatialEntityExtension::get_singleton();
 		if (se_extension) {
 			se_extension->free_spatial_entity(spatial_entity);
 			spatial_entity = RID();
@@ -142,7 +145,9 @@ void OpenXRSpatialEntityTracker::set_entity(const RID &p_entity) {
 	spatial_entity = p_entity;
 
 	if (p_entity.is_valid()) {
-		OpenXRSpatialEntityExtension *se_extension = OpenXRSpatialEntityExtension::get_singleton();
+		if (!se_extension) {
+			se_extension = OpenXRSpatialEntityExtension::get_singleton();
+		}
 		ERR_FAIL_NULL(se_extension);
 
 		XrSpatialEntityIdEXT entity_id = se_extension->get_spatial_entity_id(p_entity);
@@ -466,31 +471,37 @@ PackedInt32Array OpenXRSpatialComponentMesh2DList::get_indices(RID p_snapshot, i
 		case XR_SPATIAL_BUFFER_TYPE_UINT8_EXT: {
 			PackedByteArray data = se_extension->get_uint8_buffer(p_snapshot, buffer.bufferId);
 
-			ret.resize(data.size());
-			int count = ret.size();
-			int32_t *ptr = ret.ptrw();
-			for (int i = 0; i < count; i++) {
-				ptr[i] = data[i];
+			const int count = data.size();
+			if (count > 0) {
+				ERR_FAIL_COND_V(ret.resize_uninitialized(count) != OK, PackedInt32Array());
+				const uint8_t *src = data.ptr();
+				int32_t *ptr = ret.ptrw();
+				for (int i = 0; i < count; i++) {
+					ptr[i] = src[i];
+				}
 			}
 		} break;
 		case XR_SPATIAL_BUFFER_TYPE_UINT16_EXT: {
 			Vector<uint16_t> data = se_extension->get_uint16_buffer(p_snapshot, buffer.bufferId);
 
-			ret.resize(data.size());
-			int count = ret.size();
-			int32_t *ptr = ret.ptrw();
-			for (int i = 0; i < count; i++) {
-				ptr[i] = data[i];
+			const int count = data.size();
+			if (count > 0) {
+				ERR_FAIL_COND_V(ret.resize_uninitialized(count) != OK, PackedInt32Array());
+				const uint16_t *src = data.ptr();
+				int32_t *ptr = ret.ptrw();
+				for (int i = 0; i < count; i++) {
+					ptr[i] = src[i];
+				}
 			}
 		} break;
 		case XR_SPATIAL_BUFFER_TYPE_UINT32_EXT: {
 			Vector<uint32_t> data = se_extension->get_uint32_buffer(p_snapshot, buffer.bufferId);
 
-			ret.resize(data.size());
-			int count = ret.size();
-			int32_t *ptr = ret.ptrw();
-			for (int i = 0; i < count; i++) {
-				ptr[i] = data[i];
+			const int count = data.size();
+			if (count > 0) {
+				ERR_FAIL_COND_V(ret.resize_uninitialized(count) != OK, PackedInt32Array());
+				static_assert(sizeof(int32_t) == sizeof(uint32_t));
+				memcpy(ret.ptrw(), data.ptr(), size_t(count) * sizeof(int32_t));
 			}
 		} break;
 		default: {

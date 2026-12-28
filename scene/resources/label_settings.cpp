@@ -155,12 +155,13 @@ real_t LabelSettings::get_paragraph_spacing() const {
 
 void LabelSettings::set_font(const Ref<Font> &p_font) {
 	if (font != p_font) {
+		const Callable cb = callable_mp(this, &LabelSettings::_font_changed);
 		if (font.is_valid()) {
-			font->disconnect_changed(callable_mp(this, &LabelSettings::_font_changed));
+			font->disconnect_changed(cb);
 		}
 		font = p_font;
 		if (font.is_valid()) {
-			font->connect_changed(callable_mp(this, &LabelSettings::_font_changed), CONNECT_REFERENCE_COUNTED);
+			font->connect_changed(cb, CONNECT_REFERENCE_COUNTED);
 		}
 		emit_changed();
 	}
@@ -277,8 +278,22 @@ void LabelSettings::add_stacked_outline(int p_index) {
 void LabelSettings::move_stacked_outline(int p_from_index, int p_to_position) {
 	ERR_FAIL_INDEX(p_from_index, stacked_outline_data.size());
 	ERR_FAIL_INDEX(p_to_position, stacked_outline_data.size() + 1);
-	stacked_outline_data.insert(p_to_position, stacked_outline_data[p_from_index]);
-	stacked_outline_data.remove_at(p_to_position < p_from_index ? p_from_index + 1 : p_from_index);
+	if (p_to_position < p_from_index) {
+		StackedOutlineData *w = stacked_outline_data.ptrw();
+		const StackedOutlineData item = w[p_from_index];
+		for (int i = p_from_index; i > p_to_position; i--) {
+			w[i] = w[i - 1];
+		}
+		w[p_to_position] = item;
+	} else if (p_to_position > p_from_index + 1) {
+		StackedOutlineData *w = stacked_outline_data.ptrw();
+		const StackedOutlineData item = w[p_from_index];
+		const int dest = p_to_position - 1;
+		for (int i = p_from_index; i < dest; i++) {
+			w[i] = w[i + 1];
+		}
+		w[dest] = item;
+	}
 	notify_property_list_changed();
 	emit_changed();
 }
@@ -346,8 +361,22 @@ void LabelSettings::add_stacked_shadow(int p_index) {
 void LabelSettings::move_stacked_shadow(int p_from_index, int p_to_position) {
 	ERR_FAIL_INDEX(p_from_index, stacked_shadow_data.size());
 	ERR_FAIL_INDEX(p_to_position, stacked_shadow_data.size() + 1);
-	stacked_shadow_data.insert(p_to_position, stacked_shadow_data[p_from_index]);
-	stacked_shadow_data.remove_at(p_to_position < p_from_index ? p_from_index + 1 : p_from_index);
+	if (p_to_position < p_from_index) {
+		StackedShadowData *w = stacked_shadow_data.ptrw();
+		const StackedShadowData item = w[p_from_index];
+		for (int i = p_from_index; i > p_to_position; i--) {
+			w[i] = w[i - 1];
+		}
+		w[p_to_position] = item;
+	} else if (p_to_position > p_from_index + 1) {
+		StackedShadowData *w = stacked_shadow_data.ptrw();
+		const StackedShadowData item = w[p_from_index];
+		const int dest = p_to_position - 1;
+		for (int i = p_from_index; i < dest; i++) {
+			w[i] = w[i + 1];
+		}
+		w[dest] = item;
+	}
 	notify_property_list_changed();
 	emit_changed();
 }
