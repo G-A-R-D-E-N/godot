@@ -114,8 +114,9 @@ void NavAgent3D::set_map(NavMap3D *p_map) {
 
 bool NavAgent3D::is_map_changed() {
 	if (map) {
-		bool is_changed = map->get_iteration_id() != last_map_iteration_id;
-		last_map_iteration_id = map->get_iteration_id();
+		const uint32_t current_iteration_id = map->get_iteration_id();
+		const bool is_changed = current_iteration_id != last_map_iteration_id;
+		last_map_iteration_id = current_iteration_id;
 		return is_changed;
 	} else {
 		return false;
@@ -135,13 +136,9 @@ void NavAgent3D::dispatch_avoidance_callback() {
 		return;
 	}
 
-	Vector3 new_velocity;
-
-	if (use_3d_avoidance) {
-		new_velocity = Vector3(rvo_agent_3d.velocity_.x(), rvo_agent_3d.velocity_.y(), rvo_agent_3d.velocity_.z());
-	} else {
-		new_velocity = Vector3(rvo_agent_2d.velocity_.x(), 0.0, rvo_agent_2d.velocity_.y());
-	}
+	Vector3 new_velocity = use_3d_avoidance
+			? Vector3(rvo_agent_3d.velocity_.x(), rvo_agent_3d.velocity_.y(), rvo_agent_3d.velocity_.z())
+			: Vector3(rvo_agent_2d.velocity_.x(), 0.0, rvo_agent_2d.velocity_.y());
 
 	if (clamp_speed) {
 		new_velocity = new_velocity.limit_length(max_speed);

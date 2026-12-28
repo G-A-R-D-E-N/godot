@@ -73,10 +73,9 @@ const Rect2 &RendererCanvasRender::Item::get_rect() const {
 			} break;
 			case Item::Command::TYPE_PRIMITIVE: {
 				const Item::CommandPrimitive *primitive = static_cast<const Item::CommandPrimitive *>(c);
-				for (uint32_t j = 0; j < primitive->point_count; j++) {
-					if (j == 0) {
-						r.position = primitive->points[0];
-					} else {
+				if (primitive->point_count > 0) {
+					r.position = primitive->points[0];
+					for (uint32_t j = 1; j < primitive->point_count; j++) {
 						r.expand_to(primitive->points[j]);
 					}
 				}

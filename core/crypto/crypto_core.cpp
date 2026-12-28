@@ -230,12 +230,15 @@ Error CryptoCore::generate_random(uint8_t *r_buffer, size_t p_buffer_len) {
 String CryptoCore::b64_encode_str(const uint8_t *p_src, size_t p_src_len) {
 	size_t b64len = p_src_len / 3 * 4 + 4 + 1;
 	Vector<uint8_t> b64buff;
-	b64buff.resize(b64len);
+	ERR_FAIL_COND_V(b64buff.resize_uninitialized(b64len) != OK, String());
 	uint8_t *w64 = b64buff.ptrw();
 	size_t strlen = 0;
 	int ret = b64_encode(&w64[0], b64len, &strlen, p_src, p_src_len);
+	if (ret) {
+		return String();
+	}
 	w64[strlen] = 0;
-	return ret ? String() : (const char *)&w64[0];
+	return (const char *)&w64[0];
 }
 
 Error CryptoCore::b64_encode(uint8_t *r_dst, size_t p_dst_len, size_t *r_len, const uint8_t *p_src, size_t p_src_len) {

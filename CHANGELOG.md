@@ -6,6 +6,7 @@ Every pull request must add at least one timestamped entry below describing what
 
 Format: `- [YYYY-MM-DD HH:MM UTC] Clear description of what the PR changes.`
 
+- [2026-12-27 23:29 UTC] Consolidate 95 audited C++ hot-path optimizations across OpenXR extensions, Jolt and 2D/3D physics, navigation, glTF, Windows drivers, WebSocket/ZIP/audio, core/scene paths, and editor tools (supersedes #693, #694, #695, #697; includes audited batches HI-HK).
 - [2026-12-27 23:28 UTC] Consolidate 95 audited C++ hot-path optimizations across scene 2D/3D/GUI nodes, audio DSP effects, scene resources/textures/worlds, IO/media codecs, 3D IK/skeletons, 2D/3D physics, networking, and editor tools (supersedes #685, #686, #687, #691; includes audited batches HF-HH).
 - [2026-12-27 23:27 UTC] Consolidate 98 audited C++ hot-path optimizations across core I/O/math, D3D12/GLES3/Windows drivers, Jolt/Godot physics, audio DSP, OpenXR, networking, and 2D/3D/GUI scene nodes (supersedes #623, #652, #682, #683, #684).
 - [2026-12-27 21:31 UTC] Optimize CPU BC1/BC2/BC3/BC4/BC5/BC7 texture baker encoders with O(1) RGTC lookup, early-exit SSE pruning, precomputed BC7 palettes, deferred mode-1 packing, and zero-copy RGTC plane extraction.

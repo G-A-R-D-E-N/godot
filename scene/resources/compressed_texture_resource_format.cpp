@@ -63,15 +63,16 @@ String ResourceFormatLoaderCompressedTexture2D::get_resource_type(const String &
 
 Ref<Resource> ResourceFormatLoaderCompressedTextureLayered::load(const String &p_path, const String &p_original_path, Error *r_error, bool p_use_sub_threads, float *r_progress, CacheMode p_cache_mode) {
 	Ref<CompressedTextureLayered> ct;
-	if (p_path.has_extension("ctexarray")) {
+	const String ext = p_path.get_extension().to_lower();
+	if (ext == "ctexarray") {
 		Ref<CompressedTexture2DArray> c;
 		c.instantiate();
 		ct = c;
-	} else if (p_path.has_extension("ccube")) {
+	} else if (ext == "ccube") {
 		Ref<CompressedCubemap> c;
 		c.instantiate();
 		ct = c;
-	} else if (p_path.has_extension("ccubearray")) {
+	} else if (ext == "ccubearray") {
 		Ref<CompressedCubemapArray> c;
 		c.instantiate();
 		ct = c;
@@ -103,13 +104,14 @@ bool ResourceFormatLoaderCompressedTextureLayered::handles_type(const String &p_
 }
 
 String ResourceFormatLoaderCompressedTextureLayered::get_resource_type(const String &p_path) const {
-	if (p_path.has_extension("ctexarray")) {
+	const String ext = p_path.get_extension().to_lower();
+	if (ext == "ctexarray") {
 		return "CompressedTexture2DArray";
 	}
-	if (p_path.has_extension("ccube")) {
+	if (ext == "ccube") {
 		return "CompressedCubemap";
 	}
-	if (p_path.has_extension("ccubearray")) {
+	if (ext == "ccubearray") {
 		return "CompressedCubemapArray";
 	}
 	return "";

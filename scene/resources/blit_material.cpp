@@ -38,7 +38,8 @@ void BlitMaterial::_update_shader(BlendMode p_blend) {
 	MutexLock shader_lock(shader_mutex);
 	int index = int(p_blend);
 	if (shader_cache[p_blend].is_null()) {
-		shader_cache[p_blend] = RS::get_singleton()->shader_create();
+		RenderingServer *rs = RS::get_singleton();
+		shader_cache[p_blend] = rs->shader_create();
 		String code = "// NOTE: Shader automatically converted from " GODOT_VERSION_NAME " " GODOT_VERSION_FULL_CONFIG "'s BlitMaterial.\n\n";
 
 		code += "shader_type texture_blit;\nrender_mode ";
@@ -78,7 +79,7 @@ void BlitMaterial::_update_shader(BlendMode p_blend) {
 		code += "	COLOR1 = texture(source_texture1, UV) * MODULATE;\n";
 		code += "	COLOR2 = texture(source_texture2, UV) * MODULATE;\n";
 		code += "	COLOR3 = texture(source_texture3, UV) * MODULATE;\n}";
-		RS::get_singleton()->shader_set_code(shader_cache[index], code);
+		rs->shader_set_code(shader_cache[index], code);
 	}
 }
 
@@ -116,9 +117,10 @@ Mutex BlitMaterial::shader_mutex;
 RID BlitMaterial::shader_cache[5];
 
 void BlitMaterial::cleanup_shader() {
+	RenderingServer *rs = RS::get_singleton();
 	for (int i = 0; i < 5; i++) {
 		if (shader_cache[i].is_valid()) {
-			RS::get_singleton()->free_rid(shader_cache[i]);
+			rs->free_rid(shader_cache[i]);
 		}
 	}
 }
