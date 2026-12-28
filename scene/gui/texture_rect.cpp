@@ -59,18 +59,20 @@ void TextureRect::_notification(int p_what) {
 					size = texture->get_size();
 				} break;
 				case STRETCH_KEEP_CENTERED: {
-					offset = (get_size() - texture->get_size()) / 2;
 					size = texture->get_size();
+					offset = (get_size() - size) / 2;
 				} break;
 				case STRETCH_KEEP_ASPECT_CENTERED:
 				case STRETCH_KEEP_ASPECT: {
 					size = get_size();
-					int tex_width = texture->get_width() * size.height / texture->get_height();
+					const int t_width = texture->get_width();
+					const int t_height = texture->get_height();
+					int tex_width = t_width * size.height / t_height;
 					int tex_height = size.height;
 
 					if (tex_width > size.width) {
 						tex_width = size.width;
-						tex_height = texture->get_height() * tex_width / texture->get_width();
+						tex_height = t_height * tex_width / t_width;
 					}
 
 					if (stretch_mode == STRETCH_KEEP_ASPECT_CENTERED) {
@@ -94,18 +96,25 @@ void TextureRect::_notification(int p_what) {
 				} break;
 			}
 
-			size.width *= hflip ? -1.0f : 1.0f;
-			size.height *= vflip ? -1.0f : 1.0f;
+			if (hflip) {
+				size.width = -size.width;
+			}
+			if (vflip) {
+				size.height = -size.height;
+			}
 
 			if (region.has_area()) {
 				draw_texture_rect_region(texture, Rect2(offset, size), region);
 			} else {
 				// `draw_texture_rect` doesn't support tiling an AtlasTexture.
 				// Workaround using nine patch. Doesn't work properly for non-zero margin, nesting AtlasTextures is fine otherwise.
-				if (tile && Object::cast_to<AtlasTexture>(*texture)) {
+				Ref<AtlasTexture> at;
+				if (tile) {
+					at = texture;
+				}
+				if (at.is_valid()) {
 					Rect2 src_rect(Vector2(), texture->get_size());
 					Rect2 dst_rect(offset, size);
-					Ref<AtlasTexture> at = texture;
 					bool anything_to_draw = true;
 					while (anything_to_draw && at.is_valid()) {
 						anything_to_draw = at->get_rect_region(dst_rect, src_rect, dst_rect, src_rect);
@@ -156,7 +165,7 @@ Size2 TextureRect::get_minimum_size() const {
 PackedStringArray TextureRect::get_configuration_warnings() const {
 	PackedStringArray warnings = Control::get_configuration_warnings();
 
-	if (stretch_mode == STRETCH_TILE) {
+	if (stretch_mode == STRETCH_TILE && texture.is_valid()) {
 		Ref<AtlasTexture> at = texture;
 		while (at.is_valid()) {
 			if (at->get_margin() != Rect2()) {

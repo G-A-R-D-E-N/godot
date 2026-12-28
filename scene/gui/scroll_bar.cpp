@@ -46,46 +46,50 @@ void ScrollBar::set_can_focus_by_default(bool p_can_focus) {
 void ScrollBar::gui_input(const Ref<InputEvent> &p_event) {
 	ERR_FAIL_COND(p_event.is_null());
 
-	Ref<InputEventMouseMotion> m = p_event;
+	InputEventPanGesture *pg = Object::cast_to<InputEventPanGesture>(p_event.ptr());
 
-	Ref<InputEventMouseButton> b = p_event;
-
-	Ref<InputEventPanGesture> pg = p_event;
-
-	if (pg.is_valid()) {
+	if (pg) {
 		accept_event();
 
+		const Vector2 delta = pg->get_delta();
+		const double step_val = get_step();
 		if (orientation == HORIZONTAL) {
-			if (pg->get_delta().x != 0) {
-				if (pg->get_delta().x < 0) {
-					scroll(-MAX(Math::abs(pg->get_delta().x), get_step()));
+			if (delta.x != 0) {
+				if (delta.x < 0) {
+					scroll(-MAX(Math::abs(delta.x), step_val));
 				}
-				if (pg->get_delta().x > 0) {
-					scroll(MAX(pg->get_delta().x, get_step()));
+				if (delta.x > 0) {
+					scroll(MAX(delta.x, step_val));
 				}
-			} else if (pg->get_delta().y != 0) {
-				if (pg->get_delta().y < 0) {
-					scroll(-MAX(Math::abs(pg->get_delta().y), get_step()));
+			} else if (delta.y != 0) {
+				if (delta.y < 0) {
+					scroll(-MAX(Math::abs(delta.y), step_val));
 				}
-				if (pg->get_delta().y > 0) {
-					scroll(MAX(pg->get_delta().y, get_step()));
+				if (delta.y > 0) {
+					scroll(MAX(delta.y, step_val));
 				}
 			}
 		} else {
-			if (pg->get_delta().y < 0) {
-				scroll(-MAX(Math::abs(pg->get_delta().y), get_step()));
+			if (delta.y < 0) {
+				scroll(-MAX(Math::abs(delta.y), step_val));
 			}
-			if (pg->get_delta().y > 0) {
-				scroll(MAX(pg->get_delta().y, get_step()));
+			if (delta.y > 0) {
+				scroll(MAX(delta.y, step_val));
 			}
 		}
+		return;
 	}
 
-	if (b.is_valid()) {
+	InputEventMouseButton *b = Object::cast_to<InputEventMouseButton>(p_event.ptr());
+
+	if (b) {
 		accept_event();
 
-		if (b->get_button_index() == MouseButton::WHEEL_DOWN && b->is_pressed()) {
-			double change = ((get_page() != 0.0) ? get_page() / PAGE_DIVISOR : (get_max() - get_min()) / 16.0) * b->get_factor();
+		const MouseButton btn = b->get_button_index();
+		const bool pressed = b->is_pressed();
+		if (btn == MouseButton::WHEEL_DOWN && pressed) {
+			const double page_val = get_page();
+			double change = ((page_val != 0.0) ? page_val / PAGE_DIVISOR : (get_max() - get_min()) / 16.0) * b->get_factor();
 			const double previous_value = get_value();
 			scroll(MAX(change, get_step()));
 			// If the value didn't change as a result of the scroll operation,
@@ -94,8 +98,9 @@ void ScrollBar::gui_input(const Ref<InputEvent> &p_event) {
 			accept_event();
 		}
 
-		if (b->get_button_index() == MouseButton::WHEEL_UP && b->is_pressed()) {
-			double change = ((get_page() != 0.0) ? get_page() / PAGE_DIVISOR : (get_max() - get_min()) / 16.0) * b->get_factor();
+		if (btn == MouseButton::WHEEL_UP && pressed) {
+			const double page_val = get_page();
+			double change = ((page_val != 0.0) ? page_val / PAGE_DIVISOR : (get_max() - get_min()) / 16.0) * b->get_factor();
 			const double previous_value = get_value();
 			scroll(-MAX(change, get_step()));
 			// If the value didn't change as a result of the scroll operation,
@@ -104,14 +109,14 @@ void ScrollBar::gui_input(const Ref<InputEvent> &p_event) {
 			accept_event();
 		}
 
-		if (b->get_button_index() != MouseButton::LEFT) {
+		if (btn != MouseButton::LEFT) {
 			return;
 		}
 
-		if (b->is_pressed()) {
+		if (pressed) {
 			double ofs = orientation == VERTICAL ? b->get_position().y : b->get_position().x;
-			Ref<Texture2D> decr = theme_cache.decrement_icon;
-			Ref<Texture2D> incr = theme_cache.increment_icon;
+			const Ref<Texture2D> &decr = theme_cache.decrement_icon;
+			const Ref<Texture2D> &incr = theme_cache.increment_icon;
 
 			Size2 decr_size = _fit_icon_size(decr->get_size()).round();
 			Size2 incr_size = _fit_icon_size(incr->get_size()).round();
@@ -141,11 +146,14 @@ void ScrollBar::gui_input(const Ref<InputEvent> &p_event) {
 			ofs -= decr_len + theme_cache.scroll_style->get_margin(orientation == VERTICAL ? SIDE_TOP : SIDE_LEFT);
 
 			if (ofs < grabber_ofs) {
+				const double page_val = get_page();
+				const double min_val = get_min();
+				const double max_val = get_max();
 				if (scrolling) {
-					target_scroll = CLAMP(target_scroll - get_page(), get_min(), get_max() - get_page());
+					target_scroll = CLAMP(target_scroll - page_val, min_val, max_val - page_val);
 				} else {
-					double change = get_page() != 0.0 ? get_page() : (get_max() - get_min()) / 16.0;
-					target_scroll = CLAMP(get_value() - change, get_min(), get_max() - get_page());
+					double change = page_val != 0.0 ? page_val : (max_val - min_val) / 16.0;
+					target_scroll = CLAMP(get_value() - change, min_val, max_val - page_val);
 				}
 
 				play_theme_sound(theme_cache.value_changed_sound);
@@ -170,11 +178,14 @@ void ScrollBar::gui_input(const Ref<InputEvent> &p_event) {
 				drag.value_at_click = get_as_ratio();
 				queue_redraw();
 			} else {
+				const double page_val = get_page();
+				const double min_val = get_min();
+				const double max_val = get_max();
 				if (scrolling) {
-					target_scroll = CLAMP(target_scroll + get_page(), get_min(), get_max() - get_page());
+					target_scroll = CLAMP(target_scroll + page_val, min_val, max_val - page_val);
 				} else {
-					double change = get_page() != 0.0 ? get_page() : (get_max() - get_min()) / 16.0;
-					target_scroll = CLAMP(get_value() + change, get_min(), get_max() - get_page());
+					double change = page_val != 0.0 ? page_val : (max_val - min_val) / 16.0;
+					target_scroll = CLAMP(get_value() + change, min_val, max_val - page_val);
 				}
 
 				play_theme_sound(theme_cache.value_changed_sound);
@@ -199,12 +210,14 @@ void ScrollBar::gui_input(const Ref<InputEvent> &p_event) {
 		}
 	}
 
-	if (m.is_valid()) {
+	InputEventMouseMotion *m = Object::cast_to<InputEventMouseMotion>(p_event.ptr());
+
+	if (m) {
 		accept_event();
 
 		if (drag.active) {
 			double ofs = orientation == VERTICAL ? m->get_position().y : m->get_position().x;
-			Ref<Texture2D> decr = theme_cache.decrement_icon;
+			const Ref<Texture2D> &decr = theme_cache.decrement_icon;
 			Size2 decr_size = _fit_icon_size(decr->get_size()).round();
 
 			double decr_len = orientation == VERTICAL ? decr_size.height : decr_size.width;
@@ -221,8 +234,8 @@ void ScrollBar::gui_input(const Ref<InputEvent> &p_event) {
 			}
 		} else {
 			double ofs = orientation == VERTICAL ? m->get_position().y : m->get_position().x;
-			Ref<Texture2D> decr = theme_cache.decrement_icon;
-			Ref<Texture2D> incr = theme_cache.increment_icon;
+			const Ref<Texture2D> &decr = theme_cache.decrement_icon;
+			const Ref<Texture2D> &incr = theme_cache.increment_icon;
 
 			Size2 decr_size = _fit_icon_size(decr->get_size()).round();
 			Size2 incr_size = _fit_icon_size(incr->get_size()).round();
@@ -248,6 +261,7 @@ void ScrollBar::gui_input(const Ref<InputEvent> &p_event) {
 				queue_redraw();
 			}
 		}
+		return;
 	}
 
 	if (p_event->is_pressed()) {
@@ -303,35 +317,13 @@ void ScrollBar::_notification(int p_what) {
 		case NOTIFICATION_DRAW: {
 			RID ci = get_canvas_item();
 
-			Ref<Texture2D> decr, incr;
-
-			if (decr_active) {
-				decr = theme_cache.decrement_pressed_icon;
-			} else if (highlight == HIGHLIGHT_DECR) {
-				decr = theme_cache.decrement_hl_icon;
-			} else {
-				decr = theme_cache.decrement_icon;
-			}
-
-			if (incr_active) {
-				incr = theme_cache.increment_pressed_icon;
-			} else if (highlight == HIGHLIGHT_INCR) {
-				incr = theme_cache.increment_hl_icon;
-			} else {
-				incr = theme_cache.increment_icon;
-			}
+			const Ref<Texture2D> &decr = decr_active ? theme_cache.decrement_pressed_icon : (highlight == HIGHLIGHT_DECR ? theme_cache.decrement_hl_icon : theme_cache.decrement_icon);
+			const Ref<Texture2D> &incr = incr_active ? theme_cache.increment_pressed_icon : (highlight == HIGHLIGHT_INCR ? theme_cache.increment_hl_icon : theme_cache.increment_icon);
 
 			Size2 decr_size = _fit_icon_size(decr->get_size()).round();
 			Size2 incr_size = _fit_icon_size(incr->get_size()).round();
 
-			Ref<StyleBox> grabber;
-			if (drag.active) {
-				grabber = theme_cache.grabber_pressed_style;
-			} else if (highlight == HIGHLIGHT_RANGE) {
-				grabber = theme_cache.grabber_hl_style;
-			} else {
-				grabber = theme_cache.grabber_style;
-			}
+			const Ref<StyleBox> &grabber = drag.active ? theme_cache.grabber_pressed_style : (highlight == HIGHLIGHT_RANGE ? theme_cache.grabber_hl_style : theme_cache.grabber_style);
 
 			Point2 ofs;
 
@@ -343,7 +335,8 @@ void ScrollBar::_notification(int p_what) {
 				ofs.y += decr_size.height;
 			}
 
-			Size2 area = get_size();
+			const Size2 cur_size = get_size();
+			Size2 area = cur_size;
 
 			if (orientation == HORIZONTAL) {
 				area.width -= incr_size.width + decr_size.width;
@@ -370,13 +363,13 @@ void ScrollBar::_notification(int p_what) {
 				int padding_top = MAX(theme_cache.padding_top, 0);
 				int padding_bottom = MAX(theme_cache.padding_bottom, 0);
 				grabber_rect.size.width = get_grabber_size();
-				grabber_rect.size.height = get_size().height - padding_top - padding_bottom;
+				grabber_rect.size.height = cur_size.height - padding_top - padding_bottom;
 				grabber_rect.position.y = padding_top;
 				grabber_rect.position.x = get_grabber_offset() + decr_size.width + theme_cache.scroll_style->get_margin(SIDE_LEFT);
 			} else {
 				int padding_left = MAX(theme_cache.padding_left, 0);
 				int padding_right = MAX(theme_cache.padding_right, 0);
-				grabber_rect.size.width = get_size().width - padding_left - padding_right;
+				grabber_rect.size.width = cur_size.width - padding_left - padding_right;
 				grabber_rect.size.height = get_grabber_size();
 				grabber_rect.position.y = get_grabber_offset() + decr_size.height + theme_cache.scroll_style->get_margin(SIDE_TOP);
 				grabber_rect.position.x = padding_left;
@@ -386,10 +379,7 @@ void ScrollBar::_notification(int p_what) {
 		} break;
 
 		case NOTIFICATION_ENTER_TREE: {
-			if (has_node(drag_node_path)) {
-				Node *n = get_node(drag_node_path);
-				drag_node = Object::cast_to<Control>(n);
-			}
+			drag_node = Object::cast_to<Control>(get_node_or_null(drag_node_path));
 
 			if (drag_node) {
 				drag_node->connect(SceneStringName(gui_input), callable_mp(this, &ScrollBar::_drag_node_input));
@@ -512,8 +502,7 @@ void ScrollBar::_notification(int p_what) {
 }
 
 double ScrollBar::get_grabber_min_size() const {
-	Ref<StyleBox> grabber = theme_cache.grabber_style;
-	Size2 gminsize = grabber->get_minimum_size();
+	Size2 gminsize = theme_cache.grabber_style->get_minimum_size();
 	return (orientation == VERTICAL) ? gminsize.height : gminsize.width;
 }
 
@@ -558,33 +547,33 @@ double ScrollBar::get_grabber_offset() const {
 }
 
 Size2 ScrollBar::get_minimum_size() const {
-	Ref<Texture2D> incr = theme_cache.increment_icon;
-	Ref<Texture2D> decr = theme_cache.decrement_icon;
+	const Ref<Texture2D> &incr = theme_cache.increment_icon;
+	const Ref<Texture2D> &decr = theme_cache.decrement_icon;
 	Size2 incr_size = _fit_icon_size(incr->get_size()).round();
 	Size2 decr_size = _fit_icon_size(decr->get_size()).round();
 
-	Ref<StyleBox> bg = theme_cache.scroll_style;
+	const Size2 bg_min = theme_cache.scroll_style->get_minimum_size();
 	Size2 minsize;
 
 	if (orientation == VERTICAL) {
 		int padding_left = MAX(theme_cache.padding_left, 0);
 		int padding_right = MAX(theme_cache.padding_right, 0);
-		minsize.width = MAX(incr_size.width, bg->get_minimum_size().width);
+		minsize.width = MAX(incr_size.width, bg_min.width);
 		minsize.width += padding_left + padding_right;
 		minsize.height += incr_size.height;
 		minsize.height += decr_size.height;
-		minsize.height += bg->get_minimum_size().height;
+		minsize.height += bg_min.height;
 		minsize.height += get_grabber_min_size();
 	}
 
 	if (orientation == HORIZONTAL) {
 		int padding_top = MAX(theme_cache.padding_top, 0);
 		int padding_bottom = MAX(theme_cache.padding_bottom, 0);
-		minsize.height = MAX(incr_size.height, bg->get_minimum_size().height);
+		minsize.height = MAX(incr_size.height, bg_min.height);
 		minsize.height += padding_top + padding_bottom;
 		minsize.width += incr_size.width;
 		minsize.width += decr_size.width;
-		minsize.width += bg->get_minimum_size().width;
+		minsize.width += bg_min.width;
 		minsize.width += get_grabber_min_size();
 	}
 
@@ -627,9 +616,9 @@ void ScrollBar::_drag_node_input(const Ref<InputEvent> &p_input) {
 		return;
 	}
 
-	Ref<InputEventScreenTouch> touch = p_input;
+	InputEventScreenTouch *touch = Object::cast_to<InputEventScreenTouch>(p_input.ptr());
 
-	if (touch.is_valid()) {
+	if (touch) {
 		if (touch->is_pressed()) {
 			drag_node_speed = Vector2();
 			drag_node_accum = Vector2();
@@ -639,27 +628,22 @@ void ScrollBar::_drag_node_input(const Ref<InputEvent> &p_input) {
 			drag_node_touching_deaccel = false;
 			time_since_motion = 0;
 
-			if (drag_node_touching) {
-				set_process_internal(true);
-				time_since_motion = 0;
-			}
-
-		} else {
-			if (drag_node_touching) {
-				if (drag_node_speed == Vector2()) {
-					drag_node_touching_deaccel = false;
-					drag_node_touching = false;
-					set_process_internal(false);
-				} else {
-					drag_node_touching_deaccel = true;
-				}
+			set_process_internal(true);
+		} else if (drag_node_touching) {
+			if (drag_node_speed == Vector2()) {
+				drag_node_touching_deaccel = false;
+				drag_node_touching = false;
+				set_process_internal(false);
+			} else {
+				drag_node_touching_deaccel = true;
 			}
 		}
+		return;
 	}
 
-	Ref<InputEventScreenDrag> s_drag = p_input;
+	InputEventScreenDrag *s_drag = Object::cast_to<InputEventScreenDrag>(p_input.ptr());
 
-	if (s_drag.is_valid()) {
+	if (s_drag) {
 		if (drag_node_touching && !drag_node_touching_deaccel) {
 			Vector2 motion = s_drag->get_relative();
 
@@ -704,10 +688,7 @@ void ScrollBar::set_drag_node(const NodePath &p_path) {
 	drag_node_path = p_path;
 
 	if (is_inside_tree()) {
-		if (has_node(p_path)) {
-			Node *n = get_node(p_path);
-			drag_node = Object::cast_to<Control>(n);
-		}
+		drag_node = Object::cast_to<Control>(get_node_or_null(p_path));
 
 		if (drag_node) {
 			drag_node->connect(SceneStringName(gui_input), callable_mp(this, &ScrollBar::_drag_node_input));

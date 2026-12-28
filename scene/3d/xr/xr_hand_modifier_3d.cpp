@@ -111,9 +111,9 @@ void XRHandModifier3D::_get_joint_data() {
 		"LittleTip",
 	};
 
-	static const String bone_name_format[2] = {
-		"Left<bone>",
-		"Right<bone>",
+	static const String bone_name_prefix[2] = {
+		"Left",
+		"Right",
 	};
 
 	// reset JIC
@@ -149,9 +149,10 @@ void XRHandModifier3D::_get_joint_data() {
 
 	// Find the skeleton-bones associated with each joint.
 	int bones[XRHandTracker::HAND_JOINT_MAX];
+	const String &prefix = bone_name_prefix[hand];
 	for (int i = 0; i < XRHandTracker::HAND_JOINT_MAX; i++) {
 		// Construct the expected bone name.
-		String bone_name = bone_name_format[hand].replace("<bone>", bone_names[i]);
+		String bone_name = prefix + bone_names[i];
 
 		// Find the skeleton bone.
 		bones[i] = skeleton->find_bone(bone_name);
@@ -212,6 +213,7 @@ void XRHandModifier3D::_process_modification(double p_delta) {
 		}
 
 		// Apply previous relative transforms if they are stored.
+		const Transform3D *prev_ptr = previous_relative_transforms.ptr();
 		for (int joint = 0; joint < XRHandTracker::HAND_JOINT_MAX; joint++) {
 			const int bone = joints[joint].bone;
 			if (bone == -1) {
@@ -219,11 +221,15 @@ void XRHandModifier3D::_process_modification(double p_delta) {
 			}
 
 			if (bone_update == BONE_UPDATE_FULL) {
-				skeleton->set_bone_pose_position(joints[joint].bone, previous_relative_transforms[joint].origin);
+				skeleton->set_bone_pose_position(bone, prev_ptr[joint].origin);
 			}
 
-			skeleton->set_bone_pose_rotation(joints[joint].bone, Quaternion(previous_relative_transforms[joint].basis));
+			skeleton->set_bone_pose_rotation(bone, Quaternion(prev_ptr[joint].basis));
 		}
+		return;
+	}
+
+	if (!tracker->get_hand_joint_flags(XRHandTracker::HAND_JOINT_PALM).has_flag(XRHandTracker::HAND_JOINT_FLAG_ORIENTATION_VALID)) {
 		return;
 	}
 
@@ -231,24 +237,16 @@ void XRHandModifier3D::_process_modification(double p_delta) {
 	const float ss = skeleton->get_motion_scale();
 
 	// We cache our transforms so we can quickly calculate local transforms.
-	bool has_valid_data[XRHandTracker::HAND_JOINT_MAX];
 	Transform3D transforms[XRHandTracker::HAND_JOINT_MAX];
 	Transform3D inv_transforms[XRHandTracker::HAND_JOINT_MAX];
 
 	for (int joint = 0; joint < XRHandTracker::HAND_JOINT_MAX; joint++) {
 		BitField<XRHandTracker::HandJointFlags> flags = tracker->get_hand_joint_flags((XRHandTracker::HandJoint)joint);
-		has_valid_data[joint] = flags.has_flag(XRHandTracker::HAND_JOINT_FLAG_ORIENTATION_VALID);
-
-		if (has_valid_data[joint]) {
+		if (flags.has_flag(XRHandTracker::HAND_JOINT_FLAG_ORIENTATION_VALID)) {
 			transforms[joint] = tracker->get_hand_joint_transform((XRHandTracker::HandJoint)joint);
 			transforms[joint].origin *= ss;
 			inv_transforms[joint] = transforms[joint].inverse();
 		}
-	}
-
-	// Skip if palm has no tracking data
-	if (!has_valid_data[XRHandTracker::HAND_JOINT_PALM]) {
-		return;
 	}
 
 	if (!has_stored_previous_transforms) {
@@ -271,11 +269,11 @@ void XRHandModifier3D::_process_modification(double p_delta) {
 
 		// Update the bone position if enabled by update mode.
 		if (bone_update == BONE_UPDATE_FULL) {
-			skeleton->set_bone_pose_position(joints[joint].bone, relative_transform.origin);
+			skeleton->set_bone_pose_position(bone, relative_transform.origin);
 		}
 
 		// Always update the bone rotation.
-		skeleton->set_bone_pose_rotation(joints[joint].bone, Quaternion(relative_transform.basis));
+		skeleton->set_bone_pose_rotation(bone, Quaternion(relative_transform.basis));
 	}
 }
 
@@ -305,9 +303,10 @@ void XRHandModifier3D::_notification(int p_what) {
 		case NOTIFICATION_ENTER_TREE: {
 			XRServer *xr_server = XRServer::get_singleton();
 			if (xr_server) {
-				xr_server->connect("tracker_added", callable_mp(this, &XRHandModifier3D::_tracker_changed));
-				xr_server->connect("tracker_updated", callable_mp(this, &XRHandModifier3D::_tracker_changed));
-				xr_server->connect("tracker_removed", callable_mp(this, &XRHandModifier3D::_tracker_changed));
+				const Callable cb = callable_mp(this, &XRHandModifier3D::_tracker_changed);
+				xr_server->connect(SNAME("tracker_added"), cb);
+				xr_server->connect(SNAME("tracker_updated"), cb);
+				xr_server->connect(SNAME("tracker_removed"), cb);
 			}
 
 			_get_joint_data();
@@ -315,9 +314,10 @@ void XRHandModifier3D::_notification(int p_what) {
 		case NOTIFICATION_EXIT_TREE: {
 			XRServer *xr_server = XRServer::get_singleton();
 			if (xr_server) {
-				xr_server->disconnect("tracker_added", callable_mp(this, &XRHandModifier3D::_tracker_changed));
-				xr_server->disconnect("tracker_updated", callable_mp(this, &XRHandModifier3D::_tracker_changed));
-				xr_server->disconnect("tracker_removed", callable_mp(this, &XRHandModifier3D::_tracker_changed));
+				const Callable cb = callable_mp(this, &XRHandModifier3D::_tracker_changed);
+				xr_server->disconnect(SNAME("tracker_added"), cb);
+				xr_server->disconnect(SNAME("tracker_updated"), cb);
+				xr_server->disconnect(SNAME("tracker_removed"), cb);
 			}
 
 			for (int i = 0; i < XRHandTracker::HAND_JOINT_MAX; i++) {

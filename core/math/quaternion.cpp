@@ -93,20 +93,18 @@ Quaternion Quaternion::log() const {
 		// by the Maclaurin expansion, xyz is nearly axis * angle / 2, so the log is nearly 2 * xyz.
 		return Quaternion(x * 2, y * 2, z * 2, 0);
 	}
-	Quaternion src = *this;
-	Vector3 src_v = src.get_axis() * src.get_angle();
-	return Quaternion(src_v.x, src_v.y, src_v.z, 0);
+	const real_t scale = (2 * Math::acos(w)) / Math::sqrt(1 - w * w);
+	return Quaternion(x * scale, y * scale, z * scale, 0);
 }
 
 Quaternion Quaternion::exp() const {
-	Quaternion src = *this;
-	Vector3 src_v = Vector3(src.x, src.y, src.z);
-	real_t theta = src_v.length();
-	src_v = src_v.normalized();
-	if (theta < CMP_EPSILON || !src_v.is_normalized()) {
+	real_t theta = Math::sqrt(x * x + y * y + z * z);
+	if (theta < (real_t)CMP_EPSILON || !Math::is_finite(theta)) {
 		return Quaternion(0, 0, 0, 1);
 	}
-	return Quaternion(src_v, theta);
+	real_t half_theta = theta * real_t(0.5);
+	real_t s = Math::sin(half_theta) / theta;
+	return Quaternion(x * s, y * s, z * s, Math::cos(half_theta));
 }
 
 // The expmap is derived from axis and angle, so it is not limited to +-360 deg, but log() makes it only within +-360 deg (the singularity)
@@ -135,7 +133,7 @@ Quaternion Quaternion::slerp(const Quaternion &p_to, real_t p_weight) const {
 	ERR_FAIL_COND_V_MSG(!p_to.is_normalized(), Quaternion(), "The end quaternion " + p_to.operator String() + " must be normalized.");
 #endif
 	Quaternion to1;
-	real_t omega, cosom, sinom, scale0, scale1;
+	real_t omega, cosom, scale0, scale1;
 
 	// calc cosine
 	cosom = dot(p_to);
@@ -153,9 +151,9 @@ Quaternion Quaternion::slerp(const Quaternion &p_to, real_t p_weight) const {
 	if ((1.0f - cosom) > (real_t)CMP_EPSILON) {
 		// standard case (slerp)
 		omega = Math::acos(cosom);
-		sinom = Math::sin(omega);
-		scale0 = Math::sin((1.0 - p_weight) * omega) / sinom;
-		scale1 = Math::sin(p_weight * omega) / sinom;
+		const real_t inv_sinom = real_t(1.0) / Math::sin(omega);
+		scale0 = Math::sin((1.0 - p_weight) * omega) * inv_sinom;
+		scale1 = Math::sin(p_weight * omega) * inv_sinom;
 	} else {
 		// "from" and "to" quaternions are very close
 		//  ... so we can do a linear interpolation
@@ -222,10 +220,11 @@ Quaternion Quaternion::spherical_cubic_interpolate(const Quaternion &p_b, const 
 	Quaternion blend_q = from_q.slerp(to_q, p_weight).normalized();
 
 	// Calc by Expmap in blend_q space.
-	Quaternion ln_from = (blend_q.inverse() * from_q).log();
-	Quaternion ln_to = (blend_q.inverse() * to_q).log();
-	Quaternion ln_pre = (blend_q.inverse() * pre_q).log();
-	Quaternion ln_post = (blend_q.inverse() * post_q).log();
+	const Quaternion inv_blend_q = blend_q.inverse();
+	Quaternion ln_from = (inv_blend_q * from_q).log();
+	Quaternion ln_to = (inv_blend_q * to_q).log();
+	Quaternion ln_pre = (inv_blend_q * pre_q).log();
+	Quaternion ln_post = (inv_blend_q * post_q).log();
 	Quaternion ln = Quaternion(0, 0, 0, 0);
 	ln.x = Math::cubic_interpolate(ln_from.x, ln_to.x, ln_pre.x, ln_post.x, p_weight);
 	ln.y = Math::cubic_interpolate(ln_from.y, ln_to.y, ln_pre.y, ln_post.y, p_weight);
@@ -262,10 +261,11 @@ Quaternion Quaternion::spherical_cubic_interpolate_in_time(const Quaternion &p_b
 	Quaternion blend_q = from_q.slerp(to_q, p_weight).normalized();
 
 	// Calc by Expmap in blend_q space.
-	Quaternion ln_from = (blend_q.inverse() * from_q).log();
-	Quaternion ln_to = (blend_q.inverse() * to_q).log();
-	Quaternion ln_pre = (blend_q.inverse() * pre_q).log();
-	Quaternion ln_post = (blend_q.inverse() * post_q).log();
+	const Quaternion inv_blend_q = blend_q.inverse();
+	Quaternion ln_from = (inv_blend_q * from_q).log();
+	Quaternion ln_to = (inv_blend_q * to_q).log();
+	Quaternion ln_pre = (inv_blend_q * pre_q).log();
+	Quaternion ln_post = (inv_blend_q * post_q).log();
 	Quaternion ln = Quaternion(0, 0, 0, 0);
 	ln.x = Math::cubic_interpolate_in_time(ln_from.x, ln_to.x, ln_pre.x, ln_post.x, p_weight, p_b_t, p_pre_a_t, p_post_b_t);
 	ln.y = Math::cubic_interpolate_in_time(ln_from.y, ln_to.y, ln_pre.y, ln_post.y, p_weight, p_b_t, p_pre_a_t, p_post_b_t);
@@ -330,9 +330,14 @@ Quaternion Quaternion::from_euler(const Vector3 &p_euler) {
 	real_t cos_a3 = Math::cos(half_a3);
 	real_t sin_a3 = Math::sin(half_a3);
 
+	const real_t s1_c2 = sin_a1 * cos_a2;
+	const real_t c1_s2 = cos_a1 * sin_a2;
+	const real_t s1_s2 = sin_a1 * sin_a2;
+	const real_t c1_c2 = cos_a1 * cos_a2;
+
 	return Quaternion(
-			sin_a1 * cos_a2 * sin_a3 + cos_a1 * sin_a2 * cos_a3,
-			sin_a1 * cos_a2 * cos_a3 - cos_a1 * sin_a2 * sin_a3,
-			-sin_a1 * sin_a2 * cos_a3 + cos_a1 * cos_a2 * sin_a3,
-			sin_a1 * sin_a2 * sin_a3 + cos_a1 * cos_a2 * cos_a3);
+			s1_c2 * sin_a3 + c1_s2 * cos_a3,
+			s1_c2 * cos_a3 - c1_s2 * sin_a3,
+			-s1_s2 * cos_a3 + c1_c2 * sin_a3,
+			s1_s2 * sin_a3 + c1_c2 * cos_a3);
 }

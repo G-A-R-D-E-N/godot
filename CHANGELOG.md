@@ -6,6 +6,7 @@ Every pull request must add at least one timestamped entry below describing what
 
 Format: `- [YYYY-MM-DD HH:MM UTC] Clear description of what the PR changes.`
 
+- [2026-12-27 23:27 UTC] Consolidate 98 audited C++ hot-path optimizations across core I/O/math, D3D12/GLES3/Windows drivers, Jolt/Godot physics, audio DSP, OpenXR, networking, and 2D/3D/GUI scene nodes (supersedes #623, #652, #682, #683, #684).
 - [2026-12-27 21:31 UTC] Optimize CPU BC1/BC2/BC3/BC4/BC5/BC7 texture baker encoders with O(1) RGTC lookup, early-exit SSE pruning, precomputed BC7 palettes, deferred mode-1 packing, and zero-copy RGTC plane extraction.
 - [2026-12-27 23:44 UTC] Hoist COW vector writes and single-lookup maps across audio effects, textures, physics, navigation, and resources, with checked vector resizes.
 - [2026-12-27 23:44 UTC] Hoist COW vector write pointers and remove redundant lookups across CodeEdit, GDScriptVM, Viewport, Navigation, CharacterBody, TextServer, and Audio effects.
