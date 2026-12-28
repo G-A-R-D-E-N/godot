@@ -280,31 +280,35 @@ Quaternion SkeletonModifier3D::get_local_pose_rotation(Skeleton3D *p_skeleton, i
 }
 
 Quaternion SkeletonModifier3D::get_from_to_rotation(const Vector3 &p_from, const Vector3 &p_to, const Quaternion &p_prev_rot) {
-	if (Math::is_equal_approx((float)p_from.dot(p_to), -1.0f)) {
+	const real_t dot = p_from.dot(p_to);
+	if (Math::is_equal_approx((float)dot, -1.0f)) {
 		return p_prev_rot; // For preventing to glitch, checking dot for detecting flip is more accurate than checking cross.
 	}
 	Vector3 axis = p_from.cross(p_to);
 	if (axis.is_zero_approx()) {
 		return p_prev_rot;
 	}
-	float angle = p_from.angle_to(p_to);
+	const real_t axis_len_sq = axis.length_squared();
+	const real_t axis_len = Math::sqrt(axis_len_sq);
+	float angle = Math::atan2(axis_len, dot);
 	if (Math::is_zero_approx(angle)) {
 		angle = 0.0;
 	}
-	return Quaternion(axis.normalized(), angle);
+	const Vector3 axis_dir = (axis_len_sq > 0 && Math::is_finite(axis_len_sq)) ? axis / axis_len : axis.normalized();
+	return Quaternion(axis_dir, angle);
 }
 
 Quaternion SkeletonModifier3D::get_from_to_rotation_by_axis(const Vector3 &p_from, const Vector3 &p_to, const Vector3 &p_axis) {
 	const double ALMOST_ONE = 1.0 - CMP_EPSILON;
-	double dot = p_from.dot(p_to);
+	const real_t dot = p_from.dot(p_to);
 	if (dot > ALMOST_ONE) {
 		return Quaternion();
 	}
 	if (dot < -ALMOST_ONE) {
 		return Quaternion(p_axis, Math::PI);
 	}
-	double angle = p_from.angle_to(p_to);
 	Vector3 cross = p_from.cross(p_to);
+	double angle = Math::atan2(cross.length(), dot);
 	if (std::signbit(cross.dot(p_axis))) {
 		angle = -angle;
 	}
@@ -336,12 +340,15 @@ Quaternion SkeletonModifier3D::get_swing(const Quaternion &p_rotation, const Vec
 }
 
 Vector3 SkeletonModifier3D::snap_vector_to_plane(const Vector3 &p_plane_normal, const Vector3 &p_vector) {
-	if (Math::is_zero_approx(p_plane_normal.length_squared())) {
+	const real_t normal_len_sq = p_plane_normal.length_squared();
+	if (Math::is_zero_approx(normal_len_sq)) {
 		return p_vector;
 	}
-	double length = p_vector.length();
-	Vector3 normalized_vec = p_vector.normalized();
-	Vector3 normal = p_plane_normal.normalized();
+	const real_t vec_len_sq = p_vector.length_squared();
+	const real_t vec_len = Math::sqrt(vec_len_sq);
+	double length = vec_len;
+	Vector3 normalized_vec = (vec_len_sq > 0 && Math::is_finite(vec_len_sq)) ? p_vector / vec_len : p_vector.normalized();
+	Vector3 normal = Math::is_finite(normal_len_sq) ? p_plane_normal / Math::sqrt(normal_len_sq) : p_plane_normal.normalized();
 	return normalized_vec.slide(normal) * length;
 }
 

@@ -273,7 +273,7 @@ void Node3D::_notification(int p_what) {
 
 #ifdef TOOLS_ENABLED
 			for (int i = 0; i < data.gizmos.size(); i++) {
-				data.gizmos.write[i]->transform();
+				data.gizmos[i]->transform();
 			}
 #endif
 		} break;
@@ -936,7 +936,7 @@ void Node3D::clear_gizmos() {
 	ERR_THREAD_GUARD;
 #ifdef TOOLS_ENABLED
 	for (int i = 0; i < data.gizmos.size(); i++) {
-		data.gizmos.write[i]->free();
+		data.gizmos[i]->free();
 	}
 	data.gizmos.clear();
 	data.gizmos_requested = false;
@@ -998,9 +998,9 @@ void Node3D::_update_gizmos() {
 	data.gizmos_dirty = false;
 	for (int i = 0; i < data.gizmos.size(); i++) {
 		if (is_visible_in_tree()) {
-			data.gizmos.write[i]->redraw();
+			data.gizmos[i]->redraw();
 		} else {
-			data.gizmos.write[i]->clear();
+			data.gizmos[i]->clear();
 		}
 	}
 #endif

@@ -52,21 +52,21 @@ Ref<DPITexture> editor_generate_icon(int p_index, float p_scale, float p_saturat
 }
 
 float get_gizmo_handle_scale(const String &p_gizmo_handle_name, float p_gizmo_handle_scale) {
-	if (p_gizmo_handle_scale > 1.0f) {
+	if (p_gizmo_handle_scale > 1.0f && p_gizmo_handle_name.begins_with("Editor")) {
 		// The names of the icons that require additional scaling.
-		static HashSet<StringName> gizmo_to_scale;
-		if (gizmo_to_scale.is_empty()) {
-			gizmo_to_scale.insert("EditorHandle");
-			gizmo_to_scale.insert("EditorHandleAdd");
-			gizmo_to_scale.insert("EditorHandleDisabled");
-			gizmo_to_scale.insert("EditorCurveHandle");
-			gizmo_to_scale.insert("EditorPathSharpHandle");
-			gizmo_to_scale.insert("EditorPathSmoothHandle");
-			gizmo_to_scale.insert("EditorControlAnchor");
-		}
-
-		if (gizmo_to_scale.has(p_gizmo_handle_name)) {
-			return EDSCALE * p_gizmo_handle_scale;
+		static constexpr const char *gizmo_to_scale[] = {
+			"EditorHandle",
+			"EditorHandleAdd",
+			"EditorHandleDisabled",
+			"EditorCurveHandle",
+			"EditorPathSharpHandle",
+			"EditorPathSmoothHandle",
+			"EditorControlAnchor",
+		};
+		for (const char *name : gizmo_to_scale) {
+			if (p_gizmo_handle_name == name) {
+				return EDSCALE * p_gizmo_handle_scale;
+			}
 		}
 	}
 
@@ -83,31 +83,28 @@ void editor_register_icons(const Ref<Theme> &p_theme, bool p_dark_theme, float p
 	// And then some icons are completely excluded from the conversion.
 
 	// Standard color conversion map.
-	Dictionary color_conversion_map_light;
-	Dictionary color_conversion_map_dark;
+	Dictionary color_conversion_map;
 	// Icons by default are set up for the dark theme, so if the theme is light,
 	// we apply the dark-to-light color conversion map.
-	for (KeyValue<Color, Color> &E : EditorColorMap::get_color_conversion_map()) {
-		color_conversion_map_light[E.key] = E.value;
+	if (!p_dark_theme) {
+		for (const KeyValue<Color, Color> &E : EditorColorMap::get_color_conversion_map()) {
+			color_conversion_map[E.key] = E.value;
+		}
 	}
 	// These colors should be converted even if we are using a dark theme.
 	const Color error_color = p_theme->get_color(SNAME("error_color"), EditorStringName(Editor));
 	const Color success_color = p_theme->get_color(SNAME("success_color"), EditorStringName(Editor));
 	const Color warning_color = p_theme->get_color(SNAME("warning_color"), EditorStringName(Editor));
-	color_conversion_map_dark[Color::html("#ff5f5f")] = error_color;
-	color_conversion_map_dark[Color::html("#5fff97")] = success_color;
-	color_conversion_map_dark[Color::html("#ffdd65")] = warning_color;
-	color_conversion_map_light[Color::html("#ff5f5f")] = error_color;
-	color_conversion_map_light[Color::html("#5fff97")] = success_color;
-	color_conversion_map_light[Color::html("#ffdd65")] = warning_color;
-
-	Dictionary color_conversion_map = p_dark_theme ? color_conversion_map_dark : color_conversion_map_light;
+	color_conversion_map[Color::html("#ff5f5f")] = error_color;
+	color_conversion_map[Color::html("#5fff97")] = success_color;
+	color_conversion_map[Color::html("#ffdd65")] = warning_color;
 
 	// The names of the icons to exclude from the standard color conversion.
-	HashSet<StringName> conversion_exceptions(EditorColorMap::get_color_conversion_exceptions());
+	const HashSet<StringName> &conversion_exceptions = EditorColorMap::get_color_conversion_exceptions();
 
 	// The names of the icons to exclude when adjusting for saturation.
 	HashSet<StringName> saturation_exceptions;
+	saturation_exceptions.reserve(8);
 	saturation_exceptions.insert("DefaultProjectIcon");
 	saturation_exceptions.insert("Godot");
 	saturation_exceptions.insert("GodotFile");
@@ -119,6 +116,7 @@ void editor_register_icons(const Ref<Theme> &p_theme, bool p_dark_theme, float p
 	// or light mode.
 	Dictionary accent_color_map;
 	HashSet<StringName> accent_color_icons;
+	accent_color_icons.reserve(16);
 
 	const Color accent_color = p_theme->get_color(SNAME("accent_color"), EditorStringName(Editor));
 	accent_color_map[Color::html("699ce8")] = accent_color;
@@ -137,24 +135,26 @@ void editor_register_icons(const Ref<Theme> &p_theme, bool p_dark_theme, float p
 	// Generate icons.
 	{
 		for (int i = 0; i < editor_icons_count; i++) {
-			const String &editor_icon_name = editor_icons_names[i];
+			const String editor_icon_name = editor_icons_names[i];
+			const StringName icon_sn(editor_icon_name);
+			const float icon_scale = get_gizmo_handle_scale(editor_icon_name, p_gizmo_handle_scale);
 			Ref<DPITexture> icon;
-			if (accent_color_icons.has(editor_icon_name)) {
-				icon = editor_generate_icon(i, get_gizmo_handle_scale(editor_icon_name, p_gizmo_handle_scale), 1.0, accent_color_map);
+			if (accent_color_icons.has(icon_sn)) {
+				icon = editor_generate_icon(i, icon_scale, 1.0, accent_color_map);
 			} else {
 				float saturation = p_icon_saturation;
-				if (saturation_exceptions.has(editor_icon_name)) {
+				if (saturation_exceptions.has(icon_sn)) {
 					saturation = 1.0;
 				}
 
-				if (conversion_exceptions.has(editor_icon_name)) {
-					icon = editor_generate_icon(i, get_gizmo_handle_scale(editor_icon_name, p_gizmo_handle_scale), saturation);
+				if (conversion_exceptions.has(icon_sn)) {
+					icon = editor_generate_icon(i, icon_scale, saturation);
 				} else {
-					icon = editor_generate_icon(i, get_gizmo_handle_scale(editor_icon_name, p_gizmo_handle_scale), saturation, color_conversion_map);
+					icon = editor_generate_icon(i, icon_scale, saturation, color_conversion_map);
 				}
 			}
 
-			p_theme->set_icon(editor_icon_name, EditorStringName(EditorIcons), icon);
+			p_theme->set_icon(icon_sn, EditorStringName(EditorIcons), icon);
 		}
 	}
 
@@ -164,54 +164,57 @@ void editor_register_icons(const Ref<Theme> &p_theme, bool p_dark_theme, float p
 		const float scale = (float)p_thumb_size / 64.0 * EDSCALE;
 		for (int i = 0; i < editor_bg_thumbs_count; i++) {
 			const int index = editor_bg_thumbs_indices[i];
+			const StringName icon_sn(editor_icons_names[index]);
 			Ref<DPITexture> icon;
 
-			if (accent_color_icons.has(editor_icons_names[index])) {
+			if (accent_color_icons.has(icon_sn)) {
 				icon = editor_generate_icon(index, scale, 1.0, accent_color_map);
 			} else {
 				float saturation = p_icon_saturation;
-				if (saturation_exceptions.has(editor_icons_names[index])) {
+				if (saturation_exceptions.has(icon_sn)) {
 					saturation = 1.0;
 				}
 
-				if (conversion_exceptions.has(editor_icons_names[index])) {
+				if (conversion_exceptions.has(icon_sn)) {
 					icon = editor_generate_icon(index, scale, saturation);
 				} else {
 					icon = editor_generate_icon(index, scale, saturation, color_conversion_map);
 				}
 			}
 
-			p_theme->set_icon(editor_icons_names[index], EditorStringName(EditorIcons), icon);
+			p_theme->set_icon(icon_sn, EditorStringName(EditorIcons), icon);
 		}
 	} else {
 		const float scale = (float)p_thumb_size / 32.0 * EDSCALE;
 		for (int i = 0; i < editor_md_thumbs_count; i++) {
 			const int index = editor_md_thumbs_indices[i];
+			const StringName icon_sn(editor_icons_names[index]);
 			Ref<DPITexture> icon;
 
-			if (accent_color_icons.has(editor_icons_names[index])) {
+			if (accent_color_icons.has(icon_sn)) {
 				icon = editor_generate_icon(index, scale, 1.0, accent_color_map);
 			} else {
 				float saturation = p_icon_saturation;
-				if (saturation_exceptions.has(editor_icons_names[index])) {
+				if (saturation_exceptions.has(icon_sn)) {
 					saturation = 1.0;
 				}
 
-				if (conversion_exceptions.has(editor_icons_names[index])) {
+				if (conversion_exceptions.has(icon_sn)) {
 					icon = editor_generate_icon(index, scale, saturation);
 				} else {
 					icon = editor_generate_icon(index, scale, saturation, color_conversion_map);
 				}
 			}
 
-			p_theme->set_icon(editor_icons_names[index], EditorStringName(EditorIcons), icon);
+			p_theme->set_icon(icon_sn, EditorStringName(EditorIcons), icon);
 		}
 	}
 }
 
 void editor_copy_icons(const Ref<Theme> &p_theme, const Ref<Theme> &p_old_theme) {
 	for (int i = 0; i < editor_icons_count; i++) {
-		p_theme->set_icon(editor_icons_names[i], EditorStringName(EditorIcons), p_old_theme->get_icon(editor_icons_names[i], EditorStringName(EditorIcons)));
+		const StringName icon_sn(editor_icons_names[i]);
+		p_theme->set_icon(icon_sn, EditorStringName(EditorIcons), p_old_theme->get_icon(icon_sn, EditorStringName(EditorIcons)));
 	}
 }
 

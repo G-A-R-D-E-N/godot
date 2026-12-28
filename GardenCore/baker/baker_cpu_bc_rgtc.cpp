@@ -43,7 +43,7 @@ struct RgtcBest {
 	float sse = 1e30f;
 };
 
-float eval_rgtc_palette(const float p_vals[16], uint8_t p_e0, uint8_t p_e1, uint8_t r_idx[16]) {
+float eval_rgtc_palette(const float p_vals[16], uint8_t p_e0, uint8_t p_e1, float p_best_sse, uint8_t r_idx[16]) {
 	float pal[8];
 	pal[0] = static_cast<float>(p_e0);
 	pal[1] = static_cast<float>(p_e1);
@@ -51,13 +51,64 @@ float eval_rgtc_palette(const float p_vals[16], uint8_t p_e0, uint8_t p_e1, uint
 		for (int i = 1; i <= 6; i++) {
 			pal[i + 1] = ((7 - i) * pal[0] + i * pal[1]) / 7.0f;
 		}
-	} else {
-		for (int i = 1; i <= 4; i++) {
-			pal[i + 1] = ((5 - i) * pal[0] + i * pal[1]) / 5.0f;
+		static constexpr uint8_t kOrder[8] = { 0, 2, 3, 4, 5, 6, 7, 1 };
+		const float inv_step = 7.0f / (pal[0] - pal[1]);
+		float sse = 0.0f;
+		for (int i = 0; i < 16; i++) {
+			const float v = p_vals[i];
+			uint8_t best_k = 0;
+			float best_d = 0.0f;
+			if (v >= pal[0]) {
+				const float d = v - pal[0];
+				best_d = d * d;
+				best_k = 0;
+			} else if (v <= pal[1]) {
+				const float d = v - pal[1];
+				best_d = d * d;
+				best_k = 1;
+			} else if (!(v > pal[1] && v < pal[0])) {
+				return p_best_sse;
+			} else {
+				const float t = (pal[0] - v) * inv_step;
+				int lo = static_cast<int>(t);
+				if (lo < 0) {
+					lo = 0;
+				} else if (lo > 6) {
+					lo = 6;
+				}
+				if (lo > 0 && v > pal[kOrder[lo]]) {
+					lo--;
+				} else if (lo < 6 && v < pal[kOrder[lo + 1]]) {
+					lo++;
+				}
+				const uint8_t ka = kOrder[lo];
+				const uint8_t kb = kOrder[lo + 1];
+				const float da_v = v - pal[ka];
+				const float db_v = v - pal[kb];
+				const float da = da_v * da_v;
+				const float db = db_v * db_v;
+				if (da < db || (da == db && ka < kb)) {
+					best_d = da;
+					best_k = ka;
+				} else {
+					best_d = db;
+					best_k = kb;
+				}
+			}
+			r_idx[i] = best_k;
+			sse += best_d;
+			if (sse >= p_best_sse) {
+				return sse;
+			}
 		}
-		pal[6] = 0.0f;
-		pal[7] = 255.0f;
+		return sse;
 	}
+
+	for (int i = 1; i <= 4; i++) {
+		pal[i + 1] = ((5 - i) * pal[0] + i * pal[1]) / 5.0f;
+	}
+	pal[6] = 0.0f;
+	pal[7] = 255.0f;
 
 	float sse = 0.0f;
 	for (int i = 0; i < 16; i++) {
@@ -72,13 +123,16 @@ float eval_rgtc_palette(const float p_vals[16], uint8_t p_e0, uint8_t p_e1, uint
 		}
 		r_idx[i] = best_k;
 		sse += best_d;
+		if (sse >= p_best_sse) {
+			return sse;
+		}
 	}
 	return sse;
 }
 
 void try_rgtc_candidate(const float p_vals[16], uint8_t p_e0, uint8_t p_e1, RgtcBest &r_best) {
 	uint8_t idx[16];
-	const float sse = eval_rgtc_palette(p_vals, p_e0, p_e1, idx);
+	const float sse = eval_rgtc_palette(p_vals, p_e0, p_e1, r_best.sse, idx);
 	if (sse < r_best.sse) {
 		r_best.sse = sse;
 		r_best.e0 = p_e0;
@@ -87,7 +141,7 @@ void try_rgtc_candidate(const float p_vals[16], uint8_t p_e0, uint8_t p_e1, Rgtc
 	}
 }
 
-void search_rgtc_window(const float p_vals[16], float p_lo, float p_hi, RgtcBest &r_best) {
+void search_rgtc_window(const float p_vals[16], float p_lo, float p_hi, uint8_t p_skip0, uint8_t p_skip1, RgtcBest &r_best) {
 	const int lo_min = std::max(0, static_cast<int>(std::floor(p_lo)) - 4);
 	const int lo_max = std::min(255, static_cast<int>(std::ceil(p_lo)) + 4);
 	const int hi_min = std::max(0, static_cast<int>(std::floor(p_hi)) - 4);
@@ -95,7 +149,7 @@ void search_rgtc_window(const float p_vals[16], float p_lo, float p_hi, RgtcBest
 
 	for (int e0 = hi_min; e0 <= hi_max; e0++) {
 		for (int e1 = lo_min; e1 <= lo_max; e1++) {
-			if (e0 > e1) {
+			if (e0 > e1 && (e0 != p_skip0 || e1 != p_skip1)) {
 				try_rgtc_candidate(p_vals, static_cast<uint8_t>(e0), static_cast<uint8_t>(e1), r_best);
 			}
 		}
@@ -108,6 +162,9 @@ bool refit_rgtc_step(const float p_vals[16], RgtcBest &r_best) {
 	const float before = r_best.sse;
 	for (int d0 = -1; d0 <= 1; d0++) {
 		for (int d1 = -1; d1 <= 1; d1++) {
+			if (d0 == 0 && d1 == 0) {
+				continue;
+			}
 			const int c0 = base0 + d0;
 			const int c1 = base1 + d1;
 			if (c0 >= 0 && c0 <= 255 && c1 >= 0 && c1 <= 255 && c0 > c1) {
@@ -174,7 +231,7 @@ float encode_bc4_block(const float p_vals[16], uint8_t r_out[8]) {
 
 	RgtcBest best;
 	try_rgtc_candidate(p_vals, init0, init1, best);
-	search_rgtc_window(p_vals, lo, hi, best);
+	search_rgtc_window(p_vals, lo, hi, init0, init1, best);
 	for (int pass = 0; pass < 3; pass++) {
 		if (!refit_rgtc_step(p_vals, best)) {
 			break;

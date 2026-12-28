@@ -64,6 +64,8 @@ void ExtendGDScriptParser::update_diagnostics() {
 	diagnostics.clear();
 
 	const List<ParserError> &parser_errors = get_errors();
+	const List<GDScriptWarning> &parser_warnings = get_warnings();
+	diagnostics.reserve(parser_errors.size() + parser_warnings.size());
 	for (const ParserError &error : parser_errors) {
 		LSP::Diagnostic diagnostic;
 		diagnostic.severity = LSP::DiagnosticSeverity::Error;
@@ -78,7 +80,6 @@ void ExtendGDScriptParser::update_diagnostics() {
 		diagnostics.push_back(diagnostic);
 	}
 
-	const List<GDScriptWarning> &parser_warnings = get_warnings();
 	for (const GDScriptWarning &warning : parser_warnings) {
 		LSP::Diagnostic diagnostic;
 		diagnostic.severity = LSP::DiagnosticSeverity::Warning;
@@ -194,6 +195,7 @@ void ExtendGDScriptParser::parse_class_symbol(const GDScriptParser::ClassNode *p
 		r_symbol.documentation = doc;
 	}
 
+	r_symbol.children.reserve(p_class->members.size());
 	for (const ClassNode::Member &m : p_class->members) {
 		switch (m.type) {
 			case ClassNode::Member::VARIABLE: {
@@ -301,6 +303,7 @@ void ExtendGDScriptParser::parse_class_symbol(const GDScriptParser::ClassNode *p
 				}
 				symbol.detail += ")";
 
+				symbol.children.reserve(m.signal->parameters.size());
 				for (GDScriptParser::ParameterNode *param : m.signal->parameters) {
 					LSP::DocumentSymbol param_symbol;
 					param_symbol.name = param->identifier->name;
@@ -355,7 +358,8 @@ void ExtendGDScriptParser::parse_class_symbol(const GDScriptParser::ClassNode *p
 				}
 				symbol.detail += "}";
 
-				for (GDScriptParser::EnumNode::Value value : m.m_enum->values) {
+				symbol.children.reserve(m.m_enum->values.size());
+				for (const GDScriptParser::EnumNode::Value &value : m.m_enum->values) {
 					LSP::DocumentSymbol child;
 
 					child.name = value.identifier->name;

@@ -107,18 +107,14 @@ void SliderJoint3D::_configure_joint(RID p_joint, PhysicsBody3D *body_a, Physics
 
 	Transform3D local_a = ainv * gt;
 	local_a.orthonormalize();
-	Transform3D local_b = gt;
-
-	if (body_b) {
-		Transform3D binv = body_b->get_global_transform().affine_inverse();
-		local_b = binv * gt;
-	}
+	Transform3D local_b = body_b ? body_b->get_global_transform().affine_inverse() * gt : gt;
 
 	local_b.orthonormalize();
 
-	PhysicsServer3D::get_singleton()->joint_make_slider(p_joint, body_a->get_rid(), local_a, body_b ? body_b->get_rid() : RID(), local_b);
+	PhysicsServer3D *ps = PhysicsServer3D::get_singleton();
+	ps->joint_make_slider(p_joint, body_a->get_rid(), local_a, body_b ? body_b->get_rid() : RID(), local_b);
 	for (int i = 0; i < PARAM_MAX; i++) {
-		PhysicsServer3D::get_singleton()->slider_joint_set_param(p_joint, PS3DE::SliderJointParam(i), params[i]);
+		ps->slider_joint_set_param(p_joint, PS3DE::SliderJointParam(i), params[i]);
 	}
 }
 

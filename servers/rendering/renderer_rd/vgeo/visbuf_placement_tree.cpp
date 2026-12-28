@@ -692,15 +692,17 @@ void VisbufPlacementTree::cull(const CullInputs &p_inputs, bool p_second_look) {
 			passed_dispatch = level_dispatch_buffers[p_second_look ? 1 : 0][level - 1u];
 			refused_dispatch = level_dispatch_buffers[1][level - 1u];
 		}
-		LocalVector<RD::Uniform> uniforms;
-		const RID storage_buffers[8] = { buffers[front].nodes, buffers[front].copies, queue_buffer, state_buffer, p_inputs.counters_buffer, p_inputs.hidden_objects_buffer, passed_dispatch, refused_dispatch };
-		for (int binding = 0; binding < 8; binding++) {
-			uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, binding, storage_buffers[binding]));
-		}
-		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 8, p_inputs.view_ubo));
-		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 9, p_inputs.pyramid_sampler, p_inputs.pyramid));
-
-		const RID uniform_set = UniformSetCacheRD::get_singleton()->get_cache_vec(shader_rid, 0, uniforms);
+		const RID uniform_set = UniformSetCacheRD::get_singleton()->get_cache(shader_rid, 0,
+				RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, buffers[front].nodes),
+				RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, buffers[front].copies),
+				RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, queue_buffer),
+				RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 3, state_buffer),
+				RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 4, p_inputs.counters_buffer),
+				RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 5, p_inputs.hidden_objects_buffer),
+				RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 6, passed_dispatch),
+				RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 7, refused_dispatch),
+				RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 8, p_inputs.view_ubo),
+				RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 9, p_inputs.pyramid_sampler, p_inputs.pyramid));
 		const RD::ComputeListID list = rd->compute_list_begin();
 		rd->compute_list_bind_compute_pipeline(list, pipeline);
 		rd->compute_list_bind_uniform_set(list, uniform_set, 0);

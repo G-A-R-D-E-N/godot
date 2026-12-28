@@ -34,42 +34,52 @@
 #include "servers/audio/audio_server.h"
 
 void AudioEffectStereoEnhanceInstance::process(const AudioFrame *p_src_frames, AudioFrame *p_dst_frames, int p_frame_count) {
-	float intensity = base->pan_pullout;
-	bool surround_mode = base->surround > 0;
-	float surround_amount = base->surround;
-	unsigned int delay_frames = (base->time_pullout / 1000.0) * AudioServer::get_singleton()->get_mix_rate();
+	const float intensity = base->pan_pullout;
+	const bool surround_mode = base->surround > 0;
+	const float surround_amount = base->surround;
+	const unsigned int delay_frames = (base->time_pullout / 1000.0) * AudioServer::get_singleton()->get_mix_rate();
+	float *rb = delay_ringbuff;
+	const unsigned int mask = ringbuff_mask;
+	unsigned int pos = ringbuff_pos;
 
-	for (int i = 0; i < p_frame_count; i++) {
-		float left = p_src_frames[i].left;
-		float right = p_src_frames[i].right;
+	if (surround_mode) {
+		for (int i = 0; i < p_frame_count; i++) {
+			float left = p_src_frames[i].left;
+			float right = p_src_frames[i].right;
 
-		float center = (left + right) / 2.0f;
+			float center = (left + right) * 0.5f;
 
-		left = (center + (left - center) * intensity);
-		right = (center + (right - center) * intensity);
+			left = center + (left - center) * intensity;
+			right = center + (right - center) * intensity;
 
-		if (surround_mode) {
-			float val = (left + right) / 2.0;
+			float val = (left + right) * 0.5f;
+			rb[pos & mask] = val;
 
-			delay_ringbuff[ringbuff_pos & ringbuff_mask] = val;
+			float out = rb[(pos - delay_frames) & mask] * surround_amount;
 
-			float out = delay_ringbuff[(ringbuff_pos - delay_frames) & ringbuff_mask] * surround_amount;
-
-			left += out;
-			right += -out;
-		} else {
-			float val = right;
-
-			delay_ringbuff[ringbuff_pos & ringbuff_mask] = val;
-
-			// The right channel is delayed.
-			right = delay_ringbuff[(ringbuff_pos - delay_frames) & ringbuff_mask];
+			p_dst_frames[i].left = left + out;
+			p_dst_frames[i].right = right - out;
+			pos++;
 		}
+	} else {
+		for (int i = 0; i < p_frame_count; i++) {
+			float left = p_src_frames[i].left;
+			float right = p_src_frames[i].right;
 
-		p_dst_frames[i].left = left;
-		p_dst_frames[i].right = right;
-		ringbuff_pos++;
+			float center = (left + right) * 0.5f;
+
+			left = center + (left - center) * intensity;
+			right = center + (right - center) * intensity;
+
+			rb[pos & mask] = right;
+
+			p_dst_frames[i].left = left;
+			p_dst_frames[i].right = rb[(pos - delay_frames) & mask];
+			pos++;
+		}
 	}
+
+	ringbuff_pos = pos;
 }
 
 AudioEffectStereoEnhanceInstance::~AudioEffectStereoEnhanceInstance() {

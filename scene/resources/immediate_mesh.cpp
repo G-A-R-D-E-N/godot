@@ -43,7 +43,7 @@ void ImmediateMesh::surface_set_color(const Color &p_color) {
 	ERR_FAIL_COND_MSG(!surface_active, "Not creating any surface. Use surface_begin() to do it.");
 
 	if (!uses_colors) {
-		colors.resize(vertices.size());
+		colors.resize_uninitialized(vertices.size());
 		for (Color &color : colors) {
 			color = p_color;
 		}
@@ -56,7 +56,7 @@ void ImmediateMesh::surface_set_normal(const Vector3 &p_normal) {
 	ERR_FAIL_COND_MSG(!surface_active, "Not creating any surface. Use surface_begin() to do it.");
 
 	if (!uses_normals) {
-		normals.resize(vertices.size());
+		normals.resize_uninitialized(vertices.size());
 		for (Vector3 &normal : normals) {
 			normal = p_normal;
 		}
@@ -68,7 +68,7 @@ void ImmediateMesh::surface_set_normal(const Vector3 &p_normal) {
 void ImmediateMesh::surface_set_tangent(const Plane &p_tangent) {
 	ERR_FAIL_COND_MSG(!surface_active, "Not creating any surface. Use surface_begin() to do it.");
 	if (!uses_tangents) {
-		tangents.resize(vertices.size());
+		tangents.resize_uninitialized(vertices.size());
 		for (Plane &tangent : tangents) {
 			tangent = p_tangent;
 		}
@@ -80,7 +80,7 @@ void ImmediateMesh::surface_set_tangent(const Plane &p_tangent) {
 void ImmediateMesh::surface_set_uv(const Vector2 &p_uv) {
 	ERR_FAIL_COND_MSG(!surface_active, "Not creating any surface. Use surface_begin() to do it.");
 	if (!uses_uvs) {
-		uvs.resize(vertices.size());
+		uvs.resize_uninitialized(vertices.size());
 		for (Vector2 &uv : uvs) {
 			uv = p_uv;
 		}
@@ -92,7 +92,7 @@ void ImmediateMesh::surface_set_uv(const Vector2 &p_uv) {
 void ImmediateMesh::surface_set_uv2(const Vector2 &p_uv2) {
 	ERR_FAIL_COND_MSG(!surface_active, "Not creating any surface. Use surface_begin() to do it.");
 	if (!uses_uv2s) {
-		uv2s.resize(vertices.size());
+		uv2s.resize_uninitialized(vertices.size());
 		for (Vector2 &uv : uv2s) {
 			uv = p_uv2;
 		}
@@ -152,10 +152,12 @@ void ImmediateMesh::surface_end() {
 	ERR_FAIL_COND_MSG(!surface_active, "Not creating any surface. Use surface_begin() to do it.");
 	ERR_FAIL_COND_MSG(vertices.is_empty(), "No vertices were added, surface can't be created.");
 
+	const uint32_t vtx_count = vertices.size();
+	const bool is_2d = active_surface_data.vertex_2d;
 	uint64_t format = ARRAY_FORMAT_VERTEX | ARRAY_FLAG_FORMAT_CURRENT_VERSION;
 
 	uint32_t vertex_stride = 0;
-	if (active_surface_data.vertex_2d) {
+	if (is_2d) {
 		format |= ARRAY_FLAG_USE_2D_VERTICES;
 		vertex_stride = sizeof(float) * 2;
 	} else {
@@ -165,39 +167,42 @@ void ImmediateMesh::surface_end() {
 	uint32_t normal_offset = 0;
 	if (uses_normals) {
 		format |= ARRAY_FORMAT_NORMAL;
-		normal_offset = vertex_stride * vertices.size();
+		normal_offset = vertex_stride * vtx_count;
 		normal_tangent_stride += sizeof(uint32_t);
 	}
 	uint32_t tangent_offset = 0;
 	if (uses_tangents || uses_normals) {
 		format |= ARRAY_FORMAT_TANGENT;
-		tangent_offset = vertex_stride * vertices.size() + normal_tangent_stride;
+		tangent_offset = vertex_stride * vtx_count + normal_tangent_stride;
 		normal_tangent_stride += sizeof(uint32_t);
 	}
 
 	AABB aabb;
 
 	{
-		surface_vertex_create_cache.resize((vertex_stride + normal_tangent_stride) * vertices.size());
+		surface_vertex_create_cache.resize_uninitialized((vertex_stride + normal_tangent_stride) * vtx_count);
 		uint8_t *surface_vertex_ptr = surface_vertex_create_cache.ptrw();
-		for (uint32_t i = 0; i < vertices.size(); i++) {
+		const Vector3 *vtx_ptr = vertices.ptr();
+		const Vector3 *nrm_ptr = normals.ptr();
+		const Plane *tan_ptr = tangents.ptr();
+		aabb = AABB(vtx_ptr[0], SMALL_VEC3);
+		for (uint32_t i = 0; i < vtx_count; i++) {
+			const Vector3 &v = vtx_ptr[i];
 			{
 				float *vtx = (float *)&surface_vertex_ptr[i * vertex_stride];
-				vtx[0] = vertices[i].x;
-				vtx[1] = vertices[i].y;
-				if (!active_surface_data.vertex_2d) {
-					vtx[2] = vertices[i].z;
+				vtx[0] = v.x;
+				vtx[1] = v.y;
+				if (!is_2d) {
+					vtx[2] = v.z;
 				}
-				if (i == 0) {
-					aabb = AABB(vertices[i], SMALL_VEC3); // Must have a bit of size.
-				} else {
-					aabb.expand_to(vertices[i]);
+				if (i > 0) {
+					aabb.expand_to(v);
 				}
 			}
 			if (uses_normals) {
 				uint32_t *normal = (uint32_t *)&surface_vertex_ptr[i * normal_tangent_stride + normal_offset];
 
-				Vector2 n = normals[i].octahedron_encode();
+				Vector2 n = nrm_ptr[i].octahedron_encode();
 
 				uint32_t value = 0;
 				value |= (uint16_t)CLAMP(n.x * 65535, 0, 65535);
@@ -209,9 +214,10 @@ void ImmediateMesh::surface_end() {
 				uint32_t *tangent = (uint32_t *)&surface_vertex_ptr[i * normal_tangent_stride + tangent_offset];
 				Vector2 t;
 				if (uses_tangents) {
-					t = tangents[i].normal.octahedron_tangent_encode(tangents[i].d);
+					t = tan_ptr[i].normal.octahedron_tangent_encode(tan_ptr[i].d);
 				} else {
-					Vector3 tan = Vector3(normals[i].z, -normals[i].x, normals[i].y).cross(normals[i].normalized()).normalized();
+					const Vector3 &ni = nrm_ptr[i];
+					Vector3 tan = Vector3(ni.z, -ni.x, ni.y).cross(ni.normalized()).normalized();
 					t = tan.octahedron_tangent_encode(1.0);
 				}
 
@@ -249,31 +255,35 @@ void ImmediateMesh::surface_end() {
 			attribute_stride += sizeof(float) * 2;
 		}
 
-		surface_attribute_create_cache.resize(vertices.size() * attribute_stride);
+		surface_attribute_create_cache.resize_uninitialized(vtx_count * attribute_stride);
 
 		uint8_t *surface_attribute_ptr = surface_attribute_create_cache.ptrw();
+		const Color *col_ptr = colors.ptr();
+		const Vector2 *uv_ptr = uvs.ptr();
+		const Vector2 *uv2_ptr = uv2s.ptr();
 
-		for (uint32_t i = 0; i < vertices.size(); i++) {
+		for (uint32_t i = 0; i < vtx_count; i++) {
+			uint8_t *attr_row = surface_attribute_ptr + i * attribute_stride;
 			if (uses_colors) {
-				uint8_t *color8 = (uint8_t *)&surface_attribute_ptr[i * attribute_stride];
+				uint8_t *color8 = attr_row;
 
-				color8[0] = uint8_t(CLAMP(colors[i].r * 255.0, 0.0, 255.0));
-				color8[1] = uint8_t(CLAMP(colors[i].g * 255.0, 0.0, 255.0));
-				color8[2] = uint8_t(CLAMP(colors[i].b * 255.0, 0.0, 255.0));
-				color8[3] = uint8_t(CLAMP(colors[i].a * 255.0, 0.0, 255.0));
+				color8[0] = uint8_t(CLAMP(col_ptr[i].r * 255.0, 0.0, 255.0));
+				color8[1] = uint8_t(CLAMP(col_ptr[i].g * 255.0, 0.0, 255.0));
+				color8[2] = uint8_t(CLAMP(col_ptr[i].b * 255.0, 0.0, 255.0));
+				color8[3] = uint8_t(CLAMP(col_ptr[i].a * 255.0, 0.0, 255.0));
 			}
 			if (uses_uvs) {
-				float *uv = (float *)&surface_attribute_ptr[i * attribute_stride + uv_offset];
+				float *uv = (float *)(attr_row + uv_offset);
 
-				uv[0] = uvs[i].x;
-				uv[1] = uvs[i].y;
+				uv[0] = uv_ptr[i].x;
+				uv[1] = uv_ptr[i].y;
 			}
 
 			if (uses_uv2s) {
-				float *uv2 = (float *)&surface_attribute_ptr[i * attribute_stride + uv2_offset];
+				float *uv2 = (float *)(attr_row + uv2_offset);
 
-				uv2[0] = uv2s[i].x;
-				uv2[1] = uv2s[i].y;
+				uv2[0] = uv2_ptr[i].x;
+				uv2[1] = uv2_ptr[i].y;
 			}
 		}
 	}
@@ -392,11 +402,13 @@ void ImmediateMesh::set_blend_shape_name(int p_index, const StringName &p_name) 
 
 AABB ImmediateMesh::get_aabb() const {
 	AABB aabb;
-	for (uint32_t i = 0; i < surfaces.size(); i++) {
+	const uint32_t surf_count = surfaces.size();
+	const Surface *surfs = surfaces.ptr();
+	for (uint32_t i = 0; i < surf_count; i++) {
 		if (i == 0) {
-			aabb = surfaces[i].aabb;
+			aabb = surfs[i].aabb;
 		} else {
-			aabb = aabb.merge(surfaces[i].aabb);
+			aabb = aabb.merge(surfs[i].aabb);
 		}
 	}
 	return aabb;

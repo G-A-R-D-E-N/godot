@@ -145,7 +145,6 @@ ENetConnection::EventType ENetConnection::_parse_event(const ENetEvent &p_event,
 		case ENET_EVENT_TYPE_RECEIVE: {
 			// Packet received.
 			if (p_event.peer->data != nullptr) {
-				Ref<ENetPacketPeer> pp = Ref<ENetPacketPeer>((ENetPacketPeer *)p_event.peer->data);
 				r_event.peer = Ref<ENetPacketPeer>((ENetPacketPeer *)p_event.peer->data);
 				r_event.channel_id = p_event.channelID;
 				r_event.packet = p_event.packet;
@@ -268,6 +267,7 @@ void ENetConnection::get_peers(List<Ref<ENetPacketPeer>> &r_peers) {
 TypedArray<ENetPacketPeer> ENetConnection::_get_peers() {
 	ERR_FAIL_NULL_V_MSG(host, TypedArray<ENetPacketPeer>(), "The ENetConnection instance isn't currently active.");
 	TypedArray<ENetPacketPeer> out;
+	out.reserve(peers.size());
 	for (const Ref<ENetPacketPeer> &I : peers) {
 		out.push_back(I);
 	}
@@ -322,7 +322,6 @@ Error ENetConnection::_create(ENetAddress *p_address, int p_max_peers, int p_max
 
 Array ENetConnection::_service(int p_timeout) {
 	Event event;
-	Ref<ENetPacketPeer> peer;
 	EventType ret = service(p_timeout, event);
 	Array out = { ret, event.peer, event.data, event.channel_id };
 	if (event.packet && event.peer.is_valid()) {

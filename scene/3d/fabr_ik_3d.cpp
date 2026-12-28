@@ -51,11 +51,14 @@ void FABRIK3D::_solve_iteration(double p_delta, Skeleton3D *p_skeleton, IterateI
 
 		p_setting->update_chain_coordinate_bw(p_skeleton, HEAD, limit_length(p_setting->chain[TAIL], p_setting->chain[HEAD], solver_info->length));
 
-		if (p_setting->joint_settings[HEAD]->rotation_axis != ROTATION_AXIS_ALL) {
-			p_setting->update_chain_coordinate_bw(p_skeleton, HEAD, p_setting->chain[TAIL] + p_setting->joint_settings[HEAD]->get_projected_rotation(solver_info->current_grest, p_setting->chain[HEAD] - p_setting->chain[TAIL]));
+		IterateIK3DJointSetting *joint_setting = p_setting->joint_settings[HEAD];
+		if (joint_setting->rotation_axis != ROTATION_AXIS_ALL) {
+			const Vector3 tail_pos = p_setting->chain[TAIL];
+			p_setting->update_chain_coordinate_bw(p_skeleton, HEAD, tail_pos + joint_setting->get_projected_rotation(solver_info->current_grest, p_setting->chain[HEAD] - tail_pos));
 		}
-		if (p_setting->joint_settings[HEAD]->limitation.is_valid()) {
-			p_setting->update_chain_coordinate_bw(p_skeleton, HEAD, p_setting->chain[TAIL] + p_setting->joint_settings[HEAD]->get_limited_rotation(solver_info->current_grest, p_setting->chain[HEAD] - p_setting->chain[TAIL], solver_info->forward_vector));
+		if (joint_setting->limitation.is_valid()) {
+			const Vector3 tail_pos = p_setting->chain[TAIL];
+			p_setting->update_chain_coordinate_bw(p_skeleton, HEAD, tail_pos + joint_setting->get_limited_rotation(solver_info->current_grest, p_setting->chain[HEAD] - tail_pos, solver_info->forward_vector));
 		}
 	}
 
@@ -77,11 +80,14 @@ void FABRIK3D::_solve_iteration(double p_delta, Skeleton3D *p_skeleton, IterateI
 
 		p_setting->update_chain_coordinate_fw(p_skeleton, TAIL, limit_length(p_setting->chain[HEAD], p_setting->chain[TAIL], solver_info->length));
 
-		if (p_setting->joint_settings[HEAD]->rotation_axis != ROTATION_AXIS_ALL) {
-			p_setting->update_chain_coordinate_fw(p_skeleton, TAIL, p_setting->chain[HEAD] + p_setting->joint_settings[HEAD]->get_projected_rotation(solver_info->current_grest, p_setting->chain[TAIL] - p_setting->chain[HEAD]));
+		IterateIK3DJointSetting *joint_setting = p_setting->joint_settings[HEAD];
+		if (joint_setting->rotation_axis != ROTATION_AXIS_ALL) {
+			const Vector3 head_pos = p_setting->chain[HEAD];
+			p_setting->update_chain_coordinate_fw(p_skeleton, TAIL, head_pos + joint_setting->get_projected_rotation(solver_info->current_grest, p_setting->chain[TAIL] - head_pos));
 		}
-		if (p_setting->joint_settings[HEAD]->limitation.is_valid()) {
-			p_setting->update_chain_coordinate_fw(p_skeleton, TAIL, p_setting->chain[HEAD] + p_setting->joint_settings[HEAD]->get_limited_rotation(solver_info->current_grest, p_setting->chain[TAIL] - p_setting->chain[HEAD], solver_info->forward_vector));
+		if (joint_setting->limitation.is_valid()) {
+			const Vector3 head_pos = p_setting->chain[HEAD];
+			p_setting->update_chain_coordinate_fw(p_skeleton, TAIL, head_pos + joint_setting->get_limited_rotation(solver_info->current_grest, p_setting->chain[TAIL] - head_pos, solver_info->forward_vector));
 		}
 	}
 }

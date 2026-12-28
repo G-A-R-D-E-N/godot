@@ -51,10 +51,11 @@ Vector<Vector3> ConcavePolygonShape3D::get_debug_mesh_lines() const {
 
 	Vector<Vector3> points;
 	points.resize(edges.size() * 2);
+	Vector3 *points_ptr = points.is_empty() ? nullptr : points.ptrw();
 	int idx = 0;
 	for (const DrawEdge &E : edges) {
-		points.write[idx + 0] = E.a;
-		points.write[idx + 1] = E.b;
+		points_ptr[idx + 0] = E.a;
+		points_ptr[idx + 1] = E.b;
 		idx += 2;
 	}
 

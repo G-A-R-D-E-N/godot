@@ -196,50 +196,27 @@ void SMAA::process(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_source_colo
 	RID edges_framebuffer = FramebufferCacheRD::get_singleton()->get_cache(edges_tex, stencil_buffer);
 	RID blend_framebuffer = FramebufferCacheRD::get_singleton()->get_cache(blend_tex, stencil_buffer);
 
-	RD::Uniform u_source_color;
-	u_source_color.uniform_type = RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE;
-	u_source_color.binding = 0;
-	u_source_color.append_id(linear_sampler);
-	u_source_color.append_id(p_source_color);
+	RD::Uniform u_source_color(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, linear_sampler, p_source_color);
+	RD::Uniform u_edges_texture(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, linear_sampler, edges_tex);
+	RD::Uniform u_area_texture(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, linear_sampler, smaa.area_tex);
+	RD::Uniform u_search_texture(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 1, linear_sampler, smaa.search_tex);
+	RD::Uniform u_blend_texture(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, linear_sampler, blend_tex);
 
-	RD::Uniform u_edges_texture;
-	u_edges_texture.uniform_type = RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE;
-	u_edges_texture.binding = 0;
-	u_edges_texture.append_id(linear_sampler);
-	u_edges_texture.append_id(edges_tex);
-
-	RD::Uniform u_area_texture;
-	u_area_texture.uniform_type = RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE;
-	u_area_texture.binding = 0;
-	u_area_texture.append_id(linear_sampler);
-	u_area_texture.append_id(smaa.area_tex);
-
-	RD::Uniform u_search_texture;
-	u_search_texture.uniform_type = RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE;
-	u_search_texture.binding = 1;
-	u_search_texture.append_id(linear_sampler);
-	u_search_texture.append_id(smaa.search_tex);
-
-	RD::Uniform u_blend_texture;
-	u_blend_texture.uniform_type = RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE;
-	u_blend_texture.binding = 0;
-	u_blend_texture.append_id(linear_sampler);
-	u_blend_texture.append_id(blend_tex);
-
-	static const Vector<Color> clear_color = { Color(0, 0, 0, 0) };
+	RD *rd = RD::get_singleton();
+	const Color clear_color(0, 0, 0, 0);
 
 	{
 		int mode = SMAA_EDGE_DETECTION_COLOR;
 		RID shader = smaa.edge_shader.version_get_shader(smaa.edge_shader_version, mode);
 		ERR_FAIL_COND(shader.is_null());
 
-		RD::DrawListID draw_list = RD::get_singleton()->draw_list_begin(edges_framebuffer, RD::DRAW_CLEAR_COLOR_0 | RD::DRAW_CLEAR_STENCIL, clear_color, 1.0f, 0);
-		RD::get_singleton()->draw_list_bind_render_pipeline(draw_list, smaa.pipelines[mode].get_render_pipeline(RD::INVALID_ID, RD::get_singleton()->framebuffer_get_format(edges_framebuffer), false, RD::get_singleton()->draw_list_get_current_pass()));
-		RD::get_singleton()->draw_list_bind_uniform_set(draw_list, uniform_set_cache->get_cache(shader, 0, u_source_color), 0);
+		RD::DrawListID draw_list = rd->draw_list_begin(edges_framebuffer, RD::DRAW_CLEAR_COLOR_0 | RD::DRAW_CLEAR_STENCIL, VectorView(&clear_color, 1), 1.0f, 0);
+		rd->draw_list_bind_render_pipeline(draw_list, smaa.pipelines[mode].get_render_pipeline(RD::INVALID_ID, rd->framebuffer_get_format(edges_framebuffer), false, rd->draw_list_get_current_pass()));
+		rd->draw_list_bind_uniform_set(draw_list, uniform_set_cache->get_cache(shader, 0, u_source_color), 0);
 
-		RD::get_singleton()->draw_list_set_push_constant(draw_list, &smaa.edge_push_constant, sizeof(SMAAEdgePushConstant));
-		RD::get_singleton()->draw_list_draw(draw_list, false, 1u, 3u);
-		RD::get_singleton()->draw_list_end();
+		rd->draw_list_set_push_constant(draw_list, &smaa.edge_push_constant, sizeof(SMAAEdgePushConstant));
+		rd->draw_list_draw(draw_list, false, 1u, 3u);
+		rd->draw_list_end();
 	}
 
 	{
@@ -247,14 +224,14 @@ void SMAA::process(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_source_colo
 		RID shader = smaa.weight_shader.version_get_shader(smaa.weight_shader_version, mode - SMAA_WEIGHT_FULL);
 		ERR_FAIL_COND(shader.is_null());
 
-		RD::DrawListID draw_list = RD::get_singleton()->draw_list_begin(blend_framebuffer, RD::DRAW_CLEAR_COLOR_0, clear_color);
-		RD::get_singleton()->draw_list_bind_render_pipeline(draw_list, smaa.pipelines[mode].get_render_pipeline(RD::INVALID_ID, RD::get_singleton()->framebuffer_get_format(blend_framebuffer), false, RD::get_singleton()->draw_list_get_current_pass()));
-		RD::get_singleton()->draw_list_bind_uniform_set(draw_list, uniform_set_cache->get_cache(shader, 0, u_edges_texture), 0);
-		RD::get_singleton()->draw_list_bind_uniform_set(draw_list, uniform_set_cache->get_cache(shader, 1, u_area_texture, u_search_texture), 1);
+		RD::DrawListID draw_list = rd->draw_list_begin(blend_framebuffer, RD::DRAW_CLEAR_COLOR_0, VectorView(&clear_color, 1));
+		rd->draw_list_bind_render_pipeline(draw_list, smaa.pipelines[mode].get_render_pipeline(RD::INVALID_ID, rd->framebuffer_get_format(blend_framebuffer), false, rd->draw_list_get_current_pass()));
+		rd->draw_list_bind_uniform_set(draw_list, uniform_set_cache->get_cache(shader, 0, u_edges_texture), 0);
+		rd->draw_list_bind_uniform_set(draw_list, uniform_set_cache->get_cache(shader, 1, u_area_texture, u_search_texture), 1);
 
-		RD::get_singleton()->draw_list_set_push_constant(draw_list, &smaa.weight_push_constant, sizeof(SMAAWeightPushConstant));
-		RD::get_singleton()->draw_list_draw(draw_list, false, 1u, 3u);
-		RD::get_singleton()->draw_list_end();
+		rd->draw_list_set_push_constant(draw_list, &smaa.weight_push_constant, sizeof(SMAAWeightPushConstant));
+		rd->draw_list_draw(draw_list, false, 1u, 3u);
+		rd->draw_list_end();
 	}
 
 	{
@@ -262,13 +239,13 @@ void SMAA::process(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_source_colo
 		RID shader = smaa.blend_shader.version_get_shader(smaa.blend_shader_version, mode - SMAA_BLENDING);
 		ERR_FAIL_COND(shader.is_null());
 
-		RD::DrawListID draw_list = RD::get_singleton()->draw_list_begin(p_dst_framebuffer, RD::DRAW_IGNORE_COLOR_0);
-		RD::get_singleton()->draw_list_bind_render_pipeline(draw_list, smaa.pipelines[mode].get_render_pipeline(RD::INVALID_ID, RD::get_singleton()->framebuffer_get_format(p_dst_framebuffer), false, RD::get_singleton()->draw_list_get_current_pass()));
-		RD::get_singleton()->draw_list_bind_uniform_set(draw_list, uniform_set_cache->get_cache(shader, 0, u_source_color), 0);
-		RD::get_singleton()->draw_list_bind_uniform_set(draw_list, uniform_set_cache->get_cache(shader, 1, u_blend_texture), 1);
+		RD::DrawListID draw_list = rd->draw_list_begin(p_dst_framebuffer, RD::DRAW_IGNORE_COLOR_0);
+		rd->draw_list_bind_render_pipeline(draw_list, smaa.pipelines[mode].get_render_pipeline(RD::INVALID_ID, rd->framebuffer_get_format(p_dst_framebuffer), false, rd->draw_list_get_current_pass()));
+		rd->draw_list_bind_uniform_set(draw_list, uniform_set_cache->get_cache(shader, 0, u_source_color), 0);
+		rd->draw_list_bind_uniform_set(draw_list, uniform_set_cache->get_cache(shader, 1, u_blend_texture), 1);
 
-		RD::get_singleton()->draw_list_set_push_constant(draw_list, &smaa.blend_push_constant, sizeof(SMAABlendPushConstant));
-		RD::get_singleton()->draw_list_draw(draw_list, false, 1u, 3u);
-		RD::get_singleton()->draw_list_end();
+		rd->draw_list_set_push_constant(draw_list, &smaa.blend_push_constant, sizeof(SMAABlendPushConstant));
+		rd->draw_list_draw(draw_list, false, 1u, 3u);
+		rd->draw_list_end();
 	}
 }

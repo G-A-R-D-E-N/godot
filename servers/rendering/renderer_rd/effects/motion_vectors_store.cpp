@@ -73,13 +73,14 @@ void MotionVectorsStore::process(Ref<RenderSceneBuffersRD> p_render_buffers,
 
 	RID default_sampler = material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
 
-	RD::get_singleton()->draw_command_begin_label("Motion Vector Store");
-
 	RID shader = motion_shader.version_get_shader(shader_version, 0);
 	ERR_FAIL_COND(shader.is_null());
 
-	RD::ComputeListID compute_list = RD::get_singleton()->compute_list_begin();
-	RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, pipeline);
+	RD *rd = RD::get_singleton();
+	rd->draw_command_begin_label("Motion Vector Store");
+
+	RD::ComputeListID compute_list = rd->compute_list_begin();
+	rd->compute_list_bind_compute_pipeline(compute_list, pipeline);
 
 	for (uint32_t v = 0; v < view_count; v++) {
 		RID velocity = p_render_buffers->get_velocity_buffer(false, v);
@@ -88,14 +89,14 @@ void MotionVectorsStore::process(Ref<RenderSceneBuffersRD> p_render_buffers,
 		RD::Uniform u_velocity(RD::UNIFORM_TYPE_IMAGE, 1, velocity);
 
 		RID uniform_set = uniform_set_cache->get_cache(shader, 0, u_depth, u_velocity);
-		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set, 0);
-		RD::get_singleton()->compute_list_set_push_constant(compute_list, &push_constant, sizeof(PushConstant));
-		RD::get_singleton()->compute_list_dispatch_threads(compute_list, internal_size.width, internal_size.height, 1);
+		rd->compute_list_bind_uniform_set(compute_list, uniform_set, 0);
+		rd->compute_list_set_push_constant(compute_list, &push_constant, sizeof(PushConstant));
+		rd->compute_list_dispatch_threads(compute_list, internal_size.width, internal_size.height, 1);
 	}
 
-	RD::get_singleton()->compute_list_end();
+	rd->compute_list_end();
 
-	RD::get_singleton()->draw_command_end_label();
+	rd->draw_command_end_label();
 }
 
 } //namespace RendererRD
