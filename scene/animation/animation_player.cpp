@@ -287,6 +287,9 @@ void AnimationPlayer::_blend_playback_data(double p_delta, bool p_started) {
 		}
 		return;
 	}
+	if (c.blend.is_empty()) {
+		return;
+	}
 	LocalVector<int> to_erase;
 	for (uint32_t i = 0; i < c.blend.size(); i++) {
 		Blend &b = c.blend[i];
@@ -463,7 +466,9 @@ void AnimationPlayer::play_section(const StringName &p_name, double p_start_time
 		name = playback.assigned;
 	}
 
-	ERR_FAIL_COND_MSG(!animation_set.has(name), vformat("Animation not found: %s.", name));
+	AnimationData *anim_data = animation_set.getptr(name);
+	ERR_FAIL_NULL_MSG(anim_data, vformat("Animation not found: %s.", name));
+	const Ref<Animation> anim = anim_data->animation;
 	ERR_FAIL_COND_MSG(p_start_time >= 0 && p_end_time >= 0 && Math::is_equal_approx(p_start_time, p_end_time), "Start time and end time must not equal to each other.");
 	ERR_FAIL_COND_MSG(p_start_time >= 0 && p_end_time >= 0 && Animation::is_greater_approx(p_start_time, p_end_time), vformat("Start time %f is greater than end time %f.", p_start_time, p_end_time));
 
@@ -478,18 +483,18 @@ void AnimationPlayer::play_section(const StringName &p_name, double p_start_time
 
 		if (Animation::is_greater_or_equal_approx(p_custom_blend, 0)) {
 			blend_time = p_custom_blend;
-		} else if (blend_times.has(bk)) {
-			blend_time = blend_times[bk];
+		} else if (const double *bt = blend_times.getptr(bk)) {
+			blend_time = *bt;
 		} else {
 			bk.from = SNAME("*");
-			if (blend_times.has(bk)) {
-				blend_time = blend_times[bk];
+			if (const double *bt_from = blend_times.getptr(bk)) {
+				blend_time = *bt_from;
 			} else {
 				bk.from = c.current.animation_name;
 				bk.to = SNAME("*");
 
-				if (blend_times.has(bk)) {
-					blend_time = blend_times[bk];
+				if (const double *bt_to = blend_times.getptr(bk)) {
+					blend_time = *bt_to;
 				}
 			}
 		}
@@ -514,7 +519,7 @@ void AnimationPlayer::play_section(const StringName &p_name, double p_start_time
 
 	c.current.is_enabled = true;
 	c.current.animation_name = name;
-	c.current.animation_length = animation_set[name].animation->get_length();
+	c.current.animation_length = anim->get_length();
 	c.current.speed_scale = p_custom_scale;
 	c.current.start_time = p_start_time;
 	c.current.end_time = p_end_time;

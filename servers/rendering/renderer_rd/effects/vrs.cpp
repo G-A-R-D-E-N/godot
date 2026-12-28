@@ -84,9 +84,10 @@ void VRS::copy_vrs(RID p_source_rd_texture, RID p_dest_framebuffer, bool p_multi
 
 	RD::Uniform u_source_rd_texture(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, default_sampler, p_source_rd_texture);
 
+	RD *rd = RD::get_singleton();
 	int mode = 0;
 	VRSPushConstant push_constant = {};
-	bool uses_rg_format = RD::get_singleton()->vrs_get_format() == RD::DATA_FORMAT_R8G8_UNORM;
+	bool uses_rg_format = rd->vrs_get_format() == RD::DATA_FORMAT_R8G8_UNORM;
 	if (uses_rg_format) {
 		mode = p_multiview ? VRS_RG_MULTIVIEW : VRS_RG;
 	} else {
@@ -100,12 +101,12 @@ void VRS::copy_vrs(RID p_source_rd_texture, RID p_dest_framebuffer, bool p_multi
 	RID shader = vrs_shader.shader.version_get_shader(vrs_shader.shader_version, mode);
 	ERR_FAIL_COND(shader.is_null());
 
-	RD::DrawListID draw_list = RD::get_singleton()->draw_list_begin(p_dest_framebuffer, RD::DRAW_IGNORE_ALL);
-	RD::get_singleton()->draw_list_bind_render_pipeline(draw_list, vrs_shader.pipelines[mode].get_render_pipeline(RD::INVALID_ID, RD::get_singleton()->framebuffer_get_format(p_dest_framebuffer)));
-	RD::get_singleton()->draw_list_bind_uniform_set(draw_list, uniform_set_cache->get_cache(shader, 0, u_source_rd_texture), 0);
-	RD::get_singleton()->draw_list_set_push_constant(draw_list, &push_constant, sizeof(VRSPushConstant));
-	RD::get_singleton()->draw_list_draw(draw_list, false, 1u, 3u);
-	RD::get_singleton()->draw_list_end();
+	RD::DrawListID draw_list = rd->draw_list_begin(p_dest_framebuffer, RD::DRAW_IGNORE_ALL);
+	rd->draw_list_bind_render_pipeline(draw_list, vrs_shader.pipelines[mode].get_render_pipeline(RD::INVALID_ID, rd->framebuffer_get_format(p_dest_framebuffer)));
+	rd->draw_list_bind_uniform_set(draw_list, uniform_set_cache->get_cache(shader, 0, u_source_rd_texture), 0);
+	rd->draw_list_set_push_constant(draw_list, &push_constant, sizeof(VRSPushConstant));
+	rd->draw_list_draw(draw_list, false, 1u, 3u);
+	rd->draw_list_end();
 }
 
 Size2i VRS::get_vrs_texture_size(const Size2i p_base_size) const {
@@ -119,7 +120,8 @@ void VRS::update_vrs_texture(RID p_vrs_fb, RID p_render_target) {
 	RSE::ViewportVRSUpdateMode vrs_update_mode = texture_storage->render_target_get_vrs_update_mode(p_render_target);
 
 	if (vrs_mode != RSE::VIEWPORT_VRS_DISABLED && vrs_update_mode != RSE::VIEWPORT_VRS_UPDATE_DISABLED) {
-		RD::get_singleton()->draw_command_begin_label("VRS Setup");
+		RD *rd = RD::get_singleton();
+		rd->draw_command_begin_label("VRS Setup");
 
 		if (vrs_mode == RSE::VIEWPORT_VRS_TEXTURE) {
 			RID vrs_texture = texture_storage->render_target_get_vrs_texture(p_render_target);
@@ -153,6 +155,6 @@ void VRS::update_vrs_texture(RID p_vrs_fb, RID p_render_target) {
 #endif // XR_DISABLED
 		}
 
-		RD::get_singleton()->draw_command_end_label();
+		rd->draw_command_end_label();
 	}
 }

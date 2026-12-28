@@ -79,12 +79,18 @@ bool RenderingDevice::_draw_list_prepare_mesh_draw() {
 			draw_graph.add_draw_list_uniform_set_prepare_for_use(draw_list.state.pipeline_shader_driver_id, draw_list.state.sets[i].uniform_set_driver_id, i);
 		}
 		if (!draw_list.state.sets[i].bound) {
-			draw_graph.add_draw_list_bind_uniform_set(draw_list.state.pipeline_shader_driver_id, draw_list.state.sets[i].uniform_set_driver_id, i);
 			UniformSet *uniform_set = draw_list.state.sets[i].uniform_set_ptr;
 			ERR_FAIL_NULL_V(uniform_set, false);
-			_uniform_set_update_shared(uniform_set);
-			_uniform_set_update_clears(uniform_set);
-			draw_graph.add_draw_list_usages(uniform_set->draw_trackers, uniform_set->draw_trackers_usage);
+			draw_graph.add_draw_list_bind_uniform_set(draw_list.state.pipeline_shader_driver_id, draw_list.state.sets[i].uniform_set_driver_id, i);
+			if (unlikely(!uniform_set->shared_textures_to_update.is_empty())) {
+				_uniform_set_update_shared(uniform_set);
+			}
+			if (unlikely(!uniform_set->pending_clear_textures.is_empty())) {
+				_uniform_set_update_clears(uniform_set);
+			}
+			if (unlikely(!uniform_set->draw_trackers.is_empty())) {
+				draw_graph.add_draw_list_usages(uniform_set->draw_trackers, uniform_set->draw_trackers_usage);
+			}
 			draw_list.state.sets[i].bound = true;
 		}
 	}

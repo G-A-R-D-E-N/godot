@@ -952,8 +952,8 @@ bool AnimationNodeStateMachinePlayback::_transition_to_next_recursive(AnimationN
 	AnimationMixer::PlaybackInfo pi;
 	pi.delta = p_delta;
 	NextInfo next;
-	Vector<StringName> transition_path;
-	transition_path.push_back(current);
+	LocalVector<StringName> transition_path;
+	const StringName start_state = current;
 	while (true) {
 		next = _find_next(p_process_state, p_instance, p_tree, p_state_machine);
 
@@ -961,11 +961,14 @@ bool AnimationNodeStateMachinePlayback::_transition_to_next_recursive(AnimationN
 			break; // Finish transition.
 		}
 
-		if (transition_path.has(next.node)) {
+		if (transition_path.is_empty() ? (next.node == start_state) : transition_path.has(next.node)) {
 			WARN_PRINT_ONCE_ED("AnimationNodeStateMachinePlayback: " + base_path + "playback has detected one or more looped transitions in a single frame and aborted to prevent an infinite loop. You may need to check the transition settings.");
 			break; // Maybe infinity loop, do nothing more.
 		}
 
+		if (transition_path.is_empty()) {
+			transition_path.push_back(start_state);
+		}
 		transition_path.push_back(next.node);
 
 		// Setting for fading.
