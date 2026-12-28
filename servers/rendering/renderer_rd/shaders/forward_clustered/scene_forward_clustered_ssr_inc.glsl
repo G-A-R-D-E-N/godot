@@ -97,6 +97,9 @@ vec4 transparent_ssr_trace(vec3 p_vertex, vec3 p_normal, vec3 p_view, float p_ro
 	float fade = edge.x * edge.y;
 	fade *= 1.0 - smoothstep(0.75 * max_distance, max_distance, hi);
 	fade *= 1.0 - smoothstep(0.25, 0.75, dir.z);
+	if (fade <= 0.0) {
+		return vec4(0.0);
+	}
 	float cone_px = p_roughness * p_roughness * hi * abs(p_projection[1][1]) / (max(hit_clip.z, 1e-3) * p_pixel_size.y);
 	vec3 color = TRANSPARENT_SSR_COLOR(hit_uv, log2(max(cone_px, 1.0)));
 	return vec4(color * fade, fade);

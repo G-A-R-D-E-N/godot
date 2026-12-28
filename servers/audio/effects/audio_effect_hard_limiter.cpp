@@ -34,27 +34,41 @@
 #include "servers/audio/audio_server.h"
 
 void AudioEffectHardLimiterInstance::process(const AudioFrame *p_src_frames, AudioFrame *p_dst_frames, int p_frame_count) {
+	if (p_frame_count <= 0) {
+		return;
+	}
+
 	float sample_rate = AudioServer::get_singleton()->get_mix_rate();
+	const double inv_sample_rate_d = 1.0 / sample_rate;
+	const float inv_sample_rate_f = 1.0f / sample_rate;
 
 	float ceiling = Math::db_to_linear(base->ceiling);
 	float release = base->release;
 	float attack = base->attack;
+	const float inv_release = (release > 0.0f) ? (1.0f / release) : 0.0f;
+	const float inv_attack = (attack > 0.0f) ? (1.0f / attack) : 0.0f;
 	float pre_gain = Math::db_to_linear(base->pre_gain);
 
-	for (int i = 0; i < p_frame_count; i++) {
-		float sample_left = p_src_frames[i].left;
-		float sample_right = p_src_frames[i].right;
+	float *buckets_ptr = gain_buckets.ptr();
+	const int bucket_count = (int)gain_buckets.size();
+	float *buf_left_ptr = sample_buffer_left.ptr();
+	float *buf_right_ptr = sample_buffer_right.ptr();
+	const int sample_buf_size = (int)sample_buffer_left.size();
 
-		sample_left *= pre_gain;
-		sample_right *= pre_gain;
+	int bucket_id = gain_bucket_cursor / gain_bucket_size;
+	int bucket_offset = gain_bucket_cursor - bucket_id * gain_bucket_size;
+
+	for (int i = 0; i < p_frame_count; i++) {
+		float sample_left = p_src_frames[i].left * pre_gain;
+		float sample_right = p_src_frames[i].right * pre_gain;
 
 		float largest_sample = MAX(Math::abs(sample_left), Math::abs(sample_right));
 
-		release_factor = MAX(0.0, release_factor - 1.0 / sample_rate);
+		release_factor = MAX(0.0, release_factor - inv_sample_rate_d);
 		release_factor = MIN(release_factor, release);
 
 		if (release_factor > 0.0) {
-			gain = Math::lerp(gain_target, 1.0f, 1.0f - release_factor / release);
+			gain = Math::lerp(gain_target, 1.0f, 1.0f - release_factor * inv_release);
 		}
 
 		if (largest_sample * gain > ceiling) {
@@ -64,36 +78,43 @@ void AudioEffectHardLimiterInstance::process(const AudioFrame *p_src_frames, Aud
 		}
 
 		// Lerp gain over attack time to avoid distortion.
-		attack_factor = MAX(0.0f, attack_factor - 1.0f / sample_rate);
+		attack_factor = MAX(0.0f, attack_factor - inv_sample_rate_f);
 		if (attack_factor > 0.0) {
-			gain = Math::lerp(gain_target, gain, 1.0f - attack_factor / attack);
+			gain = Math::lerp(gain_target, gain, 1.0f - attack_factor * inv_attack);
 		}
-
-		int bucket_id = gain_bucket_cursor / gain_bucket_size;
 
 		// If first item within the current bucket, reset the bucket.
-		if (gain_bucket_cursor % gain_bucket_size == 0) {
-			gain_buckets[bucket_id] = 1.0f;
+		if (bucket_offset == 0) {
+			buckets_ptr[bucket_id] = 1.0f;
 		}
 
-		gain_buckets[bucket_id] = MIN(gain_buckets[bucket_id], gain);
+		buckets_ptr[bucket_id] = MIN(buckets_ptr[bucket_id], gain);
 
-		gain_bucket_cursor = (gain_bucket_cursor + 1) % gain_samples_to_store;
+		if (++gain_bucket_cursor >= gain_samples_to_store) {
+			gain_bucket_cursor = 0;
+			bucket_id = 0;
+			bucket_offset = 0;
+		} else if (++bucket_offset == gain_bucket_size) {
+			bucket_offset = 0;
+			++bucket_id;
+		}
 
-		for (int j = 0; j < (int)gain_buckets.size(); j++) {
-			gain = MIN(gain, gain_buckets[j]);
+		for (int j = 0; j < bucket_count; j++) {
+			gain = MIN(gain, buckets_ptr[j]);
 		}
 
 		// Introduce latency by grabbing the AudioFrame stored previously,
 		// then overwrite it with current audioframe, then update circular
 		// buffer cursor.
-		float dst_buffer_left = sample_buffer_left[sample_cursor];
-		float dst_buffer_right = sample_buffer_right[sample_cursor];
+		float dst_buffer_left = buf_left_ptr[sample_cursor];
+		float dst_buffer_right = buf_right_ptr[sample_cursor];
 
-		sample_buffer_left[sample_cursor] = sample_left;
-		sample_buffer_right[sample_cursor] = sample_right;
+		buf_left_ptr[sample_cursor] = sample_left;
+		buf_right_ptr[sample_cursor] = sample_right;
 
-		sample_cursor = (sample_cursor + 1) % sample_buffer_left.size();
+		if (++sample_cursor >= sample_buf_size) {
+			sample_cursor = 0;
+		}
 
 		p_dst_frames[i].left = dst_buffer_left * gain;
 		p_dst_frames[i].right = dst_buffer_right * gain;
@@ -107,13 +128,19 @@ Ref<AudioEffectInstance> AudioEffectHardLimiter::instantiate() {
 
 	float mix_rate = AudioServer::get_singleton()->get_mix_rate();
 
-	for (int i = 0; i < (int)Math::ceil(mix_rate * attack) + 1; i++) {
+	const int sample_buf_len = (int)Math::ceil(mix_rate * attack) + 1;
+	ins->sample_buffer_left.reserve(sample_buf_len);
+	ins->sample_buffer_right.reserve(sample_buf_len);
+	for (int i = 0; i < sample_buf_len; i++) {
 		ins->sample_buffer_left.push_back(0.0f);
 		ins->sample_buffer_right.push_back(0.0f);
 	}
 
 	ins->gain_samples_to_store = (int)Math::ceil(mix_rate * (attack + sustain) + 1);
 	ins->gain_bucket_size = (int)(mix_rate * attack);
+	if (ins->gain_bucket_size > 0) {
+		ins->gain_buckets.reserve((ins->gain_samples_to_store + ins->gain_bucket_size - 1) / ins->gain_bucket_size);
+	}
 
 	for (int i = 0; i < ins->gain_samples_to_store; i += ins->gain_bucket_size) {
 		ins->gain_buckets.push_back(1.0f);

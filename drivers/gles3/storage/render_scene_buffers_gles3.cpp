@@ -208,6 +208,9 @@ void RenderSceneBuffersGLES3::_check_render_buffers() {
 		return;
 	}
 
+	GLES3::Utilities *utilities = GLES3::Utilities::get_singleton();
+	const uint32_t layer_pixels = internal_size.x * internal_size.y * view_count;
+
 	if (use_internal_buffer && internal3d.color == 0) {
 		// Setup our internal buffer.
 		GLenum texture_target = use_multiview ? GL_TEXTURE_2D_ARRAY : GL_TEXTURE_2D;
@@ -227,7 +230,7 @@ void RenderSceneBuffersGLES3::_check_render_buffers() {
 		glTexParameteri(texture_target, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
 		glTexParameteri(texture_target, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 
-		GLES3::Utilities::get_singleton()->texture_allocated_data(internal3d.color, internal_size.x * internal_size.y * view_count * color_format_size, "3D color texture");
+		utilities->texture_allocated_data(internal3d.color, layer_pixels * color_format_size, "3D color texture");
 
 		// Create our depth buffer.
 		glGenTextures(1, &internal3d.depth);
@@ -244,7 +247,7 @@ void RenderSceneBuffersGLES3::_check_render_buffers() {
 		glTexParameteri(texture_target, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
 		glTexParameteri(texture_target, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 
-		GLES3::Utilities::get_singleton()->texture_allocated_data(internal3d.depth, internal_size.x * internal_size.y * view_count * depth_format_size, "3D depth texture");
+		utilities->texture_allocated_data(internal3d.depth, layer_pixels * depth_format_size, "3D depth texture");
 
 		// Create our internal 3D FBO.
 		// Note that if MSAA is used and our rt_msaa_* extensions are available, this is only used for blitting and effects.
@@ -305,14 +308,14 @@ void RenderSceneBuffersGLES3::_check_render_buffers() {
 			glBindRenderbuffer(GL_RENDERBUFFER, msaa3d.color);
 
 			glRenderbufferStorageMultisample(GL_RENDERBUFFER, msaa3d.samples, color_internal_format, internal_size.x, internal_size.y);
-			GLES3::Utilities::get_singleton()->render_buffer_allocated_data(msaa3d.color, internal_size.x * internal_size.y * view_count * 4 * msaa3d.samples, "MSAA 3D color render buffer");
+			utilities->render_buffer_allocated_data(msaa3d.color, layer_pixels * 4 * msaa3d.samples, "MSAA 3D color render buffer");
 
 			// Create our depth buffer.
 			glGenRenderbuffers(1, &msaa3d.depth);
 			glBindRenderbuffer(GL_RENDERBUFFER, msaa3d.depth);
 
 			glRenderbufferStorageMultisample(GL_RENDERBUFFER, msaa3d.samples, depth_format, internal_size.x, internal_size.y);
-			GLES3::Utilities::get_singleton()->render_buffer_allocated_data(msaa3d.depth, internal_size.x * internal_size.y * view_count * depth_format_size * msaa3d.samples, "MSAA 3D depth render buffer");
+			utilities->render_buffer_allocated_data(msaa3d.depth, layer_pixels * depth_format_size * msaa3d.samples, "MSAA 3D depth render buffer");
 
 			// Create our MSAA 3D FBO.
 			glGenFramebuffers(1, &msaa3d.fbo);
@@ -346,7 +349,7 @@ void RenderSceneBuffersGLES3::_check_render_buffers() {
 			glTexImage3DMultisample(GL_TEXTURE_2D_MULTISAMPLE_ARRAY, msaa3d.samples, color_internal_format, internal_size.x, internal_size.y, view_count, GL_TRUE);
 #endif
 
-			GLES3::Utilities::get_singleton()->texture_allocated_data(msaa3d.color, internal_size.x * internal_size.y * view_count * color_format_size * msaa3d.samples, "MSAA 3D color texture");
+			utilities->texture_allocated_data(msaa3d.color, layer_pixels * color_format_size * msaa3d.samples, "MSAA 3D color texture");
 
 			// Create our depth buffer.
 			glGenTextures(1, &msaa3d.depth);
@@ -358,7 +361,7 @@ void RenderSceneBuffersGLES3::_check_render_buffers() {
 			glTexImage3DMultisample(GL_TEXTURE_2D_MULTISAMPLE_ARRAY, msaa3d.samples, depth_format, internal_size.x, internal_size.y, view_count, GL_TRUE);
 #endif
 
-			GLES3::Utilities::get_singleton()->texture_allocated_data(msaa3d.depth, internal_size.x * internal_size.y * view_count * depth_format_size * msaa3d.samples, "MSAA 3D depth texture");
+			utilities->texture_allocated_data(msaa3d.depth, layer_pixels * depth_format_size * msaa3d.samples, "MSAA 3D depth texture");
 
 			// Create our MSAA 3D FBO.
 			glGenFramebuffers(1, &msaa3d.fbo);
@@ -435,22 +438,25 @@ void RenderSceneBuffersGLES3::_clear_msaa3d_buffers() {
 		msaa3d.fbo = 0;
 	}
 
-	if (msaa3d.color != 0) {
-		if (view_count == 1) {
-			GLES3::Utilities::get_singleton()->render_buffer_free_data(msaa3d.color);
-		} else {
-			GLES3::Utilities::get_singleton()->texture_free_data(msaa3d.color);
+	if (msaa3d.color != 0 || msaa3d.depth != 0) {
+		GLES3::Utilities *utilities = GLES3::Utilities::get_singleton();
+		if (msaa3d.color != 0) {
+			if (view_count == 1) {
+				utilities->render_buffer_free_data(msaa3d.color);
+			} else {
+				utilities->texture_free_data(msaa3d.color);
+			}
+			msaa3d.color = 0;
 		}
-		msaa3d.color = 0;
-	}
 
-	if (msaa3d.depth != 0) {
-		if (view_count == 1) {
-			GLES3::Utilities::get_singleton()->render_buffer_free_data(msaa3d.depth);
-		} else {
-			GLES3::Utilities::get_singleton()->texture_free_data(msaa3d.depth);
+		if (msaa3d.depth != 0) {
+			if (view_count == 1) {
+				utilities->render_buffer_free_data(msaa3d.depth);
+			} else {
+				utilities->texture_free_data(msaa3d.depth);
+			}
+			msaa3d.depth = 0;
 		}
-		msaa3d.depth = 0;
 	}
 
 	msaa3d.samples = 1;
@@ -464,19 +470,24 @@ void RenderSceneBuffersGLES3::_clear_intermediate_buffers() {
 		internal3d.fbo = 0;
 	}
 
-	if (internal3d.color != 0) {
-		GLES3::Utilities::get_singleton()->texture_free_data(internal3d.color);
-		internal3d.color = 0;
-	}
+	if (internal3d.color != 0 || internal3d.depth != 0) {
+		GLES3::Utilities *utilities = GLES3::Utilities::get_singleton();
+		if (internal3d.color != 0) {
+			utilities->texture_free_data(internal3d.color);
+			internal3d.color = 0;
+		}
 
-	if (internal3d.depth != 0) {
-		GLES3::Utilities::get_singleton()->texture_free_data(internal3d.depth);
-		internal3d.depth = 0;
+		if (internal3d.depth != 0) {
+			utilities->texture_free_data(internal3d.depth);
+			internal3d.depth = 0;
+		}
 	}
 }
 
 void RenderSceneBuffersGLES3::check_backbuffer(bool p_need_color, bool p_need_depth, bool p_need_mipmaps) {
 	GLES3::TextureStorage *texture_storage = GLES3::TextureStorage::get_singleton();
+	GLES3::Utilities *utilities = GLES3::Utilities::get_singleton();
+	const uint32_t layer_pixels = internal_size.x * internal_size.y * view_count;
 
 	// Setup our back buffer
 	bool needs_init_check = false;
@@ -508,7 +519,7 @@ void RenderSceneBuffersGLES3::check_backbuffer(bool p_need_color, bool p_need_de
 		glTexParameteri(texture_target, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
 		glTexParameteri(texture_target, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 
-		GLES3::Utilities::get_singleton()->texture_allocated_data(backbuffer3d.color, internal_size.x * internal_size.y * view_count * color_format_size, "3D Back buffer color texture");
+		utilities->texture_allocated_data(backbuffer3d.color, layer_pixels * color_format_size, "3D Back buffer color texture");
 
 #ifndef IOS_ENABLED
 		if (emulate_multiview) {
@@ -533,7 +544,7 @@ void RenderSceneBuffersGLES3::check_backbuffer(bool p_need_color, bool p_need_de
 		}
 
 		Size2i level_size = internal_size;
-		uint32_t total_size = internal_size.x * internal_size.y * view_count * color_format_size;
+		uint32_t total_size = layer_pixels * color_format_size;
 		for (int level = 1; level < mipmap_count; level++) {
 			level_size = Size2i(level_size.x >> 1, level_size.y >> 1).maxi(1);
 			glTexImage2D(texture_target, level, color_internal_format, level_size.x, level_size.y, 0, color_format, color_type, nullptr);
@@ -543,7 +554,7 @@ void RenderSceneBuffersGLES3::check_backbuffer(bool p_need_color, bool p_need_de
 		glTexParameteri(texture_target, GL_TEXTURE_BASE_LEVEL, 0);
 		glTexParameteri(texture_target, GL_TEXTURE_MAX_LEVEL, mipmap_count - 1);
 
-		GLES3::Utilities::get_singleton()->texture_resize_data(backbuffer3d.color, total_size);
+		utilities->texture_resize_data(backbuffer3d.color, total_size);
 		backbuffer3d_mipmap_count = mipmap_count;
 	}
 
@@ -562,7 +573,7 @@ void RenderSceneBuffersGLES3::check_backbuffer(bool p_need_color, bool p_need_de
 		glTexParameteri(texture_target, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
 		glTexParameteri(texture_target, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 
-		GLES3::Utilities::get_singleton()->texture_allocated_data(backbuffer3d.depth, internal_size.x * internal_size.y * view_count * depth_format_size, "3D back buffer depth texture");
+		utilities->texture_allocated_data(backbuffer3d.depth, layer_pixels * depth_format_size, "3D back buffer depth texture");
 
 #ifndef IOS_ENABLED
 		if (emulate_multiview) {
@@ -636,14 +647,17 @@ void RenderSceneBuffersGLES3::_clear_back_buffers() {
 		backbuffer3d.fbo = 0;
 	}
 
-	if (backbuffer3d.color != 0) {
-		GLES3::Utilities::get_singleton()->texture_free_data(backbuffer3d.color);
-		backbuffer3d.color = 0;
-	}
+	if (backbuffer3d.color != 0 || backbuffer3d.depth != 0) {
+		GLES3::Utilities *utilities = GLES3::Utilities::get_singleton();
+		if (backbuffer3d.color != 0) {
+			utilities->texture_free_data(backbuffer3d.color);
+			backbuffer3d.color = 0;
+		}
 
-	if (backbuffer3d.depth != 0) {
-		GLES3::Utilities::get_singleton()->texture_free_data(backbuffer3d.depth);
-		backbuffer3d.depth = 0;
+		if (backbuffer3d.depth != 0) {
+			utilities->texture_free_data(backbuffer3d.depth);
+			backbuffer3d.depth = 0;
+		}
 	}
 }
 
@@ -662,6 +676,7 @@ void RenderSceneBuffersGLES3::check_glow_buffers() {
 	}
 
 	GLES3::TextureStorage *texture_storage = GLES3::TextureStorage::get_singleton();
+	GLES3::Utilities *utilities = GLES3::Utilities::get_singleton();
 	Size2i level_size = internal_size;
 	for (int i = 0; i < 4; i++) {
 		level_size = Size2i(level_size.x >> 1, level_size.y >> 1).maxi(4);
@@ -683,7 +698,7 @@ void RenderSceneBuffersGLES3::check_glow_buffers() {
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_BASE_LEVEL, 0);
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
 
-		GLES3::Utilities::get_singleton()->texture_allocated_data(glow.levels[i].color, level_size.x * level_size.y * color_format_size, String("Glow buffer ") + String::num_int64(i));
+		utilities->texture_allocated_data(glow.levels[i].color, level_size.x * level_size.y * color_format_size, String("Glow buffer ") + String::num_int64(i));
 
 		// Create our FBO
 		glGenFramebuffers(1, &glow.levels[i].fbo);
@@ -704,6 +719,7 @@ void RenderSceneBuffersGLES3::check_glow_buffers() {
 }
 
 void RenderSceneBuffersGLES3::_clear_glow_buffers() {
+	GLES3::Utilities *utilities = GLES3::Utilities::get_singleton();
 	for (int i = 0; i < 4; i++) {
 		if (glow.levels[i].fbo != 0) {
 			glDeleteFramebuffers(1, &glow.levels[i].fbo);
@@ -711,7 +727,7 @@ void RenderSceneBuffersGLES3::_clear_glow_buffers() {
 		}
 
 		if (glow.levels[i].color != 0) {
-			GLES3::Utilities::get_singleton()->texture_free_data(glow.levels[i].color);
+			utilities->texture_free_data(glow.levels[i].color);
 			glow.levels[i].color = 0;
 		}
 	}

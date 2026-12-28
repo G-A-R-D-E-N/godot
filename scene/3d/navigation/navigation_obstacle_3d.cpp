@@ -269,13 +269,15 @@ void NavigationObstacle3D::set_vertices(const Vector<Vector3> &p_vertices) {
 	vertices = p_vertices;
 
 	Vector<Vector2> vertices_2d;
-	vertices_2d.resize(vertices.size());
+	if (!vertices.is_empty()) {
+		vertices_2d.resize_uninitialized(vertices.size());
 
-	const Vector3 *vertices_ptr = vertices.ptr();
-	Vector2 *vertices_2d_ptrw = vertices_2d.ptrw();
+		const Vector3 *vertices_ptr = vertices.ptr();
+		Vector2 *vertices_2d_ptrw = vertices_2d.ptrw();
 
-	for (int i = 0; i < vertices.size(); i++) {
-		vertices_2d_ptrw[i] = Vector2(vertices_ptr[i].x, vertices_ptr[i].z);
+		for (int i = 0; i < vertices.size(); i++) {
+			vertices_2d_ptrw[i] = Vector2(vertices_ptr[i].x, vertices_ptr[i].z);
+		}
 	}
 
 	vertices_are_clockwise = !Geometry2D::is_polygon_clockwise(vertices_2d); // Geometry2D is inverted.
@@ -467,7 +469,7 @@ void NavigationObstacle3D::navmesh_parse_source_geometry(const Ref<NavigationMes
 		// No place for excessive "round" detail here. Every additional edge adds a high cost for something that needs to be quick, not pretty.
 		static const int circle_points = 12;
 
-		obstruction_circle_vertices.resize(circle_points);
+		obstruction_circle_vertices.resize_uninitialized(circle_points);
 		Vector3 *circle_vertices_ptrw = obstruction_circle_vertices.ptrw();
 		const real_t circle_point_step = Math::TAU / circle_points;
 
@@ -489,7 +491,7 @@ void NavigationObstacle3D::navmesh_parse_source_geometry(const Ref<NavigationMes
 	}
 
 	Vector<Vector3> obstruction_shape_vertices;
-	obstruction_shape_vertices.resize(obstacle_vertices.size());
+	obstruction_shape_vertices.resize_uninitialized(obstacle_vertices.size());
 
 	const Vector3 *obstacle_vertices_ptr = obstacle_vertices.ptr();
 	Vector3 *obstruction_shape_vertices_ptrw = obstruction_shape_vertices.ptrw();
@@ -511,17 +513,22 @@ void NavigationObstacle3D::_update_position(const Vector3 p_position) {
 }
 
 void NavigationObstacle3D::_update_transform() {
-	_update_position(get_global_position());
+	NavigationServer3D *ns3d = NavigationServer3D::get_singleton();
+	ns3d->obstacle_set_position(obstacle, get_global_position());
 
 	// Prevent non-positive or non-uniform scaling of dynamic obstacle radius.
 	const Vector3 safe_scale = get_global_basis().get_scale().abs().maxf(0.001);
 	const float scaling_max_value = safe_scale[safe_scale.max_axis_index()];
-	NavigationServer3D::get_singleton()->obstacle_set_radius(obstacle, scaling_max_value * radius);
+	ns3d->obstacle_set_radius(obstacle, scaling_max_value * radius);
 
 	// Apply modified node transform which only takes y-axis rotation into account to vertices.
-	const Transform3D safe_transform = Transform3D(Basis().scaled(safe_scale).rotated(Vector3(0.0, 1.0, 0.0), get_global_rotation().y), Vector3());
-	NavigationServer3D::get_singleton()->obstacle_set_vertices(obstacle, safe_transform.xform(vertices));
-	NavigationServer3D::get_singleton()->obstacle_set_height(obstacle, safe_scale.y * height);
+	if (vertices.is_empty()) {
+		ns3d->obstacle_set_vertices(obstacle, vertices);
+	} else {
+		const Transform3D safe_transform = Transform3D(Basis().scaled(safe_scale).rotated(Vector3(0.0, 1.0, 0.0), get_global_rotation().y), Vector3());
+		ns3d->obstacle_set_vertices(obstacle, safe_transform.xform(vertices));
+	}
+	ns3d->obstacle_set_height(obstacle, safe_scale.y * height);
 }
 
 void NavigationObstacle3D::_update_use_3d_avoidance(bool p_use_3d_avoidance) {
@@ -576,6 +583,9 @@ void NavigationObstacle3D::_update_fake_agent_radius_debug() {
 
 	int rings = 16;
 	int radial_segments = 32;
+
+	face_vertex_array.reserve((rings + 2) * (radial_segments + 1));
+	face_indices_array.reserve((rings + 1) * radial_segments * 6);
 
 	point = 0;
 
@@ -666,7 +676,7 @@ void NavigationObstacle3D::_update_static_obstacle_debug() {
 	}
 
 	Vector<Vector3> edge_vertex_array;
-	edge_vertex_array.resize(vertex_count * 8);
+	edge_vertex_array.resize_uninitialized(vertex_count * 8);
 
 	Vector3 *edge_vertex_array_ptrw = edge_vertex_array.ptrw();
 

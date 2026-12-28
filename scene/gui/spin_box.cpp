@@ -41,7 +41,8 @@
 void SpinBoxLineEdit::_accessibility_action_inc(const Variant &p_data) {
 	SpinBox *parent_sb = Object::cast_to<SpinBox>(get_parent());
 	if (parent_sb) {
-		double step = ((parent_sb->get_step() > 0) ? parent_sb->get_step() : 1);
+		const double parent_step = parent_sb->get_step();
+		double step = (parent_step > 0) ? parent_step : 1;
 		parent_sb->set_value(parent_sb->get_value() + step);
 	}
 }
@@ -49,7 +50,8 @@ void SpinBoxLineEdit::_accessibility_action_inc(const Variant &p_data) {
 void SpinBoxLineEdit::_accessibility_action_dec(const Variant &p_data) {
 	SpinBox *parent_sb = Object::cast_to<SpinBox>(get_parent());
 	if (parent_sb) {
-		double step = ((parent_sb->get_step() > 0) ? parent_sb->get_step() : 1);
+		const double parent_step = parent_sb->get_step();
+		double step = (parent_step > 0) ? parent_step : 1;
 		parent_sb->set_value(parent_sb->get_value() - step);
 	}
 }
@@ -72,19 +74,21 @@ void SpinBoxLineEdit::_notification(int p_what) {
 
 			SpinBox *parent_sb = Object::cast_to<SpinBox>(get_parent());
 			if (parent_sb) {
-				AccessibilityServer::get_singleton()->update_set_role(ae, AccessibilityServerEnums::AccessibilityRole::ROLE_SPIN_BUTTON);
-				AccessibilityServer::get_singleton()->update_set_description(ae, parent_sb->get_accessibility_description());
-				AccessibilityServer::get_singleton()->update_set_live(ae, parent_sb->get_accessibility_live());
-				AccessibilityServer::get_singleton()->update_set_num_value(ae, parent_sb->get_value());
-				AccessibilityServer::get_singleton()->update_set_num_range(ae, parent_sb->get_min(), parent_sb->get_max());
-				if (parent_sb->get_step() > 0) {
-					AccessibilityServer::get_singleton()->update_set_num_step(ae, parent_sb->get_step());
+				AccessibilityServer *as = AccessibilityServer::get_singleton();
+				as->update_set_role(ae, AccessibilityServerEnums::AccessibilityRole::ROLE_SPIN_BUTTON);
+				as->update_set_description(ae, parent_sb->get_accessibility_description());
+				as->update_set_live(ae, parent_sb->get_accessibility_live());
+				as->update_set_num_value(ae, parent_sb->get_value());
+				as->update_set_num_range(ae, parent_sb->get_min(), parent_sb->get_max());
+				const double parent_step = parent_sb->get_step();
+				if (parent_step > 0) {
+					as->update_set_num_step(ae, parent_step);
 				} else {
-					AccessibilityServer::get_singleton()->update_set_num_step(ae, 1);
+					as->update_set_num_step(ae, 1);
 				}
 				//AccessibilityServer::get_singleton()->update_set_num_jump(ae, ???);
-				AccessibilityServer::get_singleton()->update_add_action(ae, AccessibilityServerEnums::AccessibilityAction::ACTION_DECREMENT, callable_mp(this, &SpinBoxLineEdit::_accessibility_action_dec));
-				AccessibilityServer::get_singleton()->update_add_action(ae, AccessibilityServerEnums::AccessibilityAction::ACTION_INCREMENT, callable_mp(this, &SpinBoxLineEdit::_accessibility_action_inc));
+				as->update_add_action(ae, AccessibilityServerEnums::AccessibilityAction::ACTION_DECREMENT, callable_mp(this, &SpinBoxLineEdit::_accessibility_action_dec));
+				as->update_add_action(ae, AccessibilityServerEnums::AccessibilityAction::ACTION_INCREMENT, callable_mp(this, &SpinBoxLineEdit::_accessibility_action_inc));
 			}
 		} break;
 	}
@@ -267,32 +271,36 @@ void SpinBox::_range_click_timeout() {
 void SpinBox::_release_mouse_from_drag_mode() {
 	if (drag.enabled) {
 		drag.enabled = false;
-		Input::get_singleton()->set_mouse_mode(Input::MouseMode::MOUSE_MODE_HIDDEN);
+		Input *input = Input::get_singleton();
+		input->set_mouse_mode(Input::MouseMode::MOUSE_MODE_HIDDEN);
 		warp_mouse(drag.capture_pos);
-		Input::get_singleton()->set_mouse_mode(Input::MouseMode::MOUSE_MODE_VISIBLE);
+		input->set_mouse_mode(Input::MouseMode::MOUSE_MODE_VISIBLE);
 		play_theme_sound(theme_cache.drag_ended_sound);
 	}
 }
 
 void SpinBox::_arrow_clicked(bool p_up) {
-	double arrow_step = get_custom_arrow_step() != 0.0 ? get_custom_arrow_step() : get_step();
+	const double custom_step = get_custom_arrow_step();
+	const double cur_step = get_step();
+	double arrow_step = custom_step != 0.0 ? custom_step : cur_step;
 
 	// Play the sound before setting the value, so that the "disabled" sound
 	// does not play when the value was changed one last time before reaching the limit.
 	const bool disabled = !is_editable() || (p_up && state_cache.up_button_disabled) || (!p_up && state_cache.down_button_disabled);
 	play_theme_sound(disabled ? theme_cache.pressed_disabled_sound : theme_cache.pressed_sound);
 
+	const double cur_val = get_value();
 	if (custom_arrow_round) {
 		// Arrow button is being pressed, snap the value to next `arrow_step`.
 		// `arrow_step` should be a multiple of `step`, otherwise it may not be able to increase/decrease the value.
-		arrow_step = Math::snapped(arrow_step, get_step());
-		double new_value = _calc_value(get_value(), arrow_step);
-		if ((p_up && new_value <= get_value()) || (!p_up && new_value >= get_value())) {
-			new_value = _calc_value(get_value() + (p_up ? arrow_step : -arrow_step), arrow_step);
+		arrow_step = Math::snapped(arrow_step, cur_step);
+		double new_value = _calc_value(cur_val, arrow_step);
+		if ((p_up && new_value <= cur_val) || (!p_up && new_value >= cur_val)) {
+			new_value = _calc_value(cur_val + (p_up ? arrow_step : -arrow_step), arrow_step);
 		}
 		set_value(new_value);
 	} else {
-		set_value(get_value() + (p_up ? arrow_step : -arrow_step));
+		set_value(cur_val + (p_up ? arrow_step : -arrow_step));
 	}
 }
 
@@ -312,85 +320,85 @@ void SpinBox::gui_input(const Ref<InputEvent> &p_event) {
 	}
 
 	Ref<InputEventMouse> me = p_event;
+	if (me.is_null()) {
+		return;
+	}
+
 	Ref<InputEventMouseButton> mb = p_event;
-	Ref<InputEventMouseMotion> mm = p_event;
+	Ref<InputEventMouseMotion> mm = mb.is_valid() ? Ref<InputEventMouseMotion>() : Ref<InputEventMouseMotion>(p_event);
+	if (mb.is_null() && mm.is_null()) {
+		return;
+	}
 
 	double step = get_step();
-	Vector2 mpos;
-	bool mouse_on_up_button = false;
-	bool mouse_on_down_button = false;
-	if (mb.is_valid() || mm.is_valid()) {
-		Rect2 up_button_rc = Rect2(sizing_cache.buttons_left, 0, sizing_cache.buttons_width, sizing_cache.button_up_height);
-		Rect2 down_button_rc = Rect2(sizing_cache.buttons_left, sizing_cache.second_button_top, sizing_cache.buttons_width, sizing_cache.button_down_height);
+	Rect2 up_button_rc = Rect2(sizing_cache.buttons_left, 0, sizing_cache.buttons_width, sizing_cache.button_up_height);
+	Rect2 down_button_rc = Rect2(sizing_cache.buttons_left, sizing_cache.second_button_top, sizing_cache.buttons_width, sizing_cache.button_down_height);
 
-		mpos = me->get_position();
+	Vector2 mpos = me->get_position();
 
-		mouse_on_up_button = up_button_rc.has_point(mpos);
-		mouse_on_down_button = down_button_rc.has_point(mpos);
-	}
+	bool mouse_on_up_button = up_button_rc.has_point(mpos);
+	bool mouse_on_down_button = down_button_rc.has_point(mpos);
 
-	if (mb.is_valid() && mb->is_pressed()) {
-		switch (mb->get_button_index()) {
-			case MouseButton::LEFT: {
-				accepted = true;
-				line_edit->grab_focus(true);
+	if (mb.is_valid()) {
+		if (mb->is_pressed()) {
+			switch (mb->get_button_index()) {
+				case MouseButton::LEFT: {
+					accepted = true;
+					line_edit->grab_focus(true);
 
-				if (mouse_on_up_button || mouse_on_down_button) {
-					_arrow_clicked(mouse_on_up_button);
-				}
-				state_cache.up_button_pressed = mouse_on_up_button;
-				state_cache.down_button_pressed = mouse_on_down_button;
+					if (mouse_on_up_button || mouse_on_down_button) {
+						_arrow_clicked(mouse_on_up_button);
+					}
+					state_cache.up_button_pressed = mouse_on_up_button;
+					state_cache.down_button_pressed = mouse_on_down_button;
+					queue_redraw();
+
+					range_click_timer->set_wait_time(0.6);
+					range_click_timer->set_one_shot(true);
+					range_click_timer->start();
+
+					drag.allowed = true;
+					drag.capture_pos = mpos;
+				} break;
+				case MouseButton::RIGHT: {
+					line_edit->grab_focus(true);
+					if (mouse_on_up_button || mouse_on_down_button) {
+						const bool disabled = mouse_on_up_button ? state_cache.up_button_disabled : state_cache.down_button_disabled;
+						play_theme_sound(disabled ? theme_cache.pressed_disabled_sound : theme_cache.pressed_sound);
+						set_value(mouse_on_up_button ? get_max() : get_min());
+					}
+				} break;
+				case MouseButton::WHEEL_UP: {
+					if (line_edit->is_editing()) {
+						play_theme_sound(state_cache.up_button_disabled ? theme_cache.pressed_disabled_sound : theme_cache.pressed_sound);
+						set_value(get_value() + step * mb->get_factor());
+						accept_event();
+					}
+				} break;
+				case MouseButton::WHEEL_DOWN: {
+					if (line_edit->is_editing()) {
+						play_theme_sound(state_cache.down_button_disabled ? theme_cache.pressed_disabled_sound : theme_cache.pressed_sound);
+						set_value(get_value() - step * mb->get_factor());
+						accept_event();
+					}
+				} break;
+				default:
+					break;
+			}
+		} else if (mb->get_button_index() == MouseButton::LEFT) {
+			if (state_cache.up_button_pressed || state_cache.down_button_pressed) {
+				state_cache.up_button_pressed = false;
+				state_cache.down_button_pressed = false;
 				queue_redraw();
-
-				range_click_timer->set_wait_time(0.6);
-				range_click_timer->set_one_shot(true);
-				range_click_timer->start();
-
-				drag.allowed = true;
-				drag.capture_pos = mb->get_position();
-			} break;
-			case MouseButton::RIGHT: {
-				line_edit->grab_focus(true);
-				if (mouse_on_up_button || mouse_on_down_button) {
-					const bool disabled = mouse_on_up_button ? state_cache.up_button_disabled : state_cache.down_button_disabled;
-					play_theme_sound(disabled ? theme_cache.pressed_disabled_sound : theme_cache.pressed_sound);
-					set_value(mouse_on_up_button ? get_max() : get_min());
-				}
-			} break;
-			case MouseButton::WHEEL_UP: {
-				if (line_edit->is_editing()) {
-					play_theme_sound(state_cache.up_button_disabled ? theme_cache.pressed_disabled_sound : theme_cache.pressed_sound);
-					set_value(get_value() + step * mb->get_factor());
-					accept_event();
-				}
-			} break;
-			case MouseButton::WHEEL_DOWN: {
-				if (line_edit->is_editing()) {
-					play_theme_sound(state_cache.down_button_disabled ? theme_cache.pressed_disabled_sound : theme_cache.pressed_sound);
-					set_value(get_value() - step * mb->get_factor());
-					accept_event();
-				}
-			} break;
-			default:
-				break;
-		}
-	}
-
-	if (mb.is_valid() && !mb->is_pressed() && mb->get_button_index() == MouseButton::LEFT) {
-		if (state_cache.up_button_pressed || state_cache.down_button_pressed) {
-			state_cache.up_button_pressed = false;
-			state_cache.down_button_pressed = false;
-			queue_redraw();
-		}
+			}
 
 		//set_default_cursor_shape(CURSOR_ARROW);
-		range_click_timer->stop();
-		_release_mouse_from_drag_mode();
-		drag.allowed = false;
-		line_edit->clear_pending_select_all_on_focus();
-	}
-
-	if (mm.is_valid()) {
+			range_click_timer->stop();
+			_release_mouse_from_drag_mode();
+			drag.allowed = false;
+			line_edit->clear_pending_select_all_on_focus();
+		}
+	} else {
 		bool old_up_hovered = state_cache.up_button_hovered;
 		bool old_down_hovered = state_cache.down_button_hovered;
 
@@ -400,19 +408,19 @@ void SpinBox::gui_input(const Ref<InputEvent> &p_event) {
 		if (old_up_hovered != state_cache.up_button_hovered || old_down_hovered != state_cache.down_button_hovered) {
 			queue_redraw();
 		}
-	}
 
-	if (mm.is_valid() && (mm->get_button_mask().has_flag(MouseButtonMask::LEFT))) {
-		if (drag.enabled) {
-			drag.diff_y += mm->get_relative().y;
-			double diff_y = -0.01 * Math::pow(Math::abs(drag.diff_y), 1.8) * SIGN(drag.diff_y);
-			set_value(CLAMP(drag.base_val + step * diff_y, get_min(), get_max()));
-		} else if (drag.allowed && drag.capture_pos.distance_to(mm->get_position()) > 2) {
-			Input::get_singleton()->set_mouse_mode(Input::MouseMode::MOUSE_MODE_CAPTURED);
-			drag.enabled = true;
-			drag.base_val = get_value();
-			drag.diff_y = 0;
-			play_theme_sound(theme_cache.drag_started_sound);
+		if (mm->get_button_mask().has_flag(MouseButtonMask::LEFT)) {
+			if (drag.enabled) {
+				drag.diff_y += mm->get_relative().y;
+				double diff_y = -0.01 * Math::pow(Math::abs(drag.diff_y), 1.8) * SIGN(drag.diff_y);
+				set_value(CLAMP(drag.base_val + step * diff_y, get_min(), get_max()));
+			} else if (drag.allowed && drag.capture_pos.distance_squared_to(mpos) > 4.0f) {
+				Input::get_singleton()->set_mouse_mode(Input::MouseMode::MOUSE_MODE_CAPTURED);
+				drag.enabled = true;
+				drag.base_val = get_value();
+				drag.diff_y = 0;
+				play_theme_sound(theme_cache.drag_started_sound);
+			}
 		}
 	}
 }
@@ -441,14 +449,17 @@ void SpinBox::_line_edit_editing_toggled(bool p_toggled_on) {
 
 inline void SpinBox::_compute_sizes() {
 	int buttons_block_wanted_width = theme_cache.buttons_width + theme_cache.field_and_buttons_separation;
-	int buttons_block_icon_enforced_width = _get_widest_button_icon_width() + theme_cache.field_and_buttons_separation;
 
 #ifndef DISABLE_DEPRECATED
 	const bool min_width_from_icons = theme_cache.set_min_buttons_width_from_icons || (theme_cache.buttons_width < 0);
 #else
 	const bool min_width_from_icons = theme_cache.buttons_width < 0;
 #endif
-	int w = min_width_from_icons != 0 ? MAX(buttons_block_icon_enforced_width, buttons_block_wanted_width) : buttons_block_wanted_width;
+	int w = buttons_block_wanted_width;
+	if (min_width_from_icons) {
+		int buttons_block_icon_enforced_width = _get_widest_button_icon_width() + theme_cache.field_and_buttons_separation;
+		w = MAX(buttons_block_icon_enforced_width, buttons_block_wanted_width);
+	}
 
 	if (w != sizing_cache.buttons_block_width) {
 		line_edit->set_offset(SIDE_LEFT, 0);
@@ -457,16 +468,17 @@ inline void SpinBox::_compute_sizes() {
 	}
 
 	Size2i size = get_size();
+	const bool rtl = is_layout_rtl();
 
 	sizing_cache.buttons_width = w - theme_cache.field_and_buttons_separation;
 	sizing_cache.buttons_vertical_separation = CLAMP(theme_cache.buttons_vertical_separation, 0, size.height);
-	sizing_cache.buttons_left = is_layout_rtl() ? 0 : size.width - sizing_cache.buttons_width;
+	sizing_cache.buttons_left = rtl ? 0 : size.width - sizing_cache.buttons_width;
 	sizing_cache.button_up_height = (size.height - sizing_cache.buttons_vertical_separation) / 2;
 	sizing_cache.button_down_height = size.height - sizing_cache.button_up_height - sizing_cache.buttons_vertical_separation;
 	sizing_cache.second_button_top = size.height - sizing_cache.button_down_height;
 
 	sizing_cache.buttons_separator_top = sizing_cache.button_up_height;
-	sizing_cache.field_and_buttons_separator_left = is_layout_rtl() ? sizing_cache.buttons_width : size.width - sizing_cache.buttons_block_width;
+	sizing_cache.field_and_buttons_separator_left = rtl ? sizing_cache.buttons_width : size.width - sizing_cache.buttons_block_width;
 	sizing_cache.field_and_buttons_separator_width = theme_cache.field_and_buttons_separation;
 }
 

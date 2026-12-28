@@ -58,30 +58,37 @@ static Vector<Vector<Vector3>> convex_decompose(const real_t *p_vertices, int p_
 
 	Vector<Vector<Vector3>> ret;
 	ret.resize(hull_count);
+	Vector<Vector3> *ret_w = hull_count > 0 ? ret.ptrw() : nullptr;
 
+	Vector<uint32_t> *idx_w = nullptr;
 	if (r_convex_indices) {
 		r_convex_indices->resize(hull_count);
+		idx_w = hull_count > 0 ? r_convex_indices->ptrw() : nullptr;
 	}
 
 	for (int i = 0; i < hull_count; i++) {
 		VHACD::IVHACD::ConvexHull hull;
 		decomposer->GetConvexHull(i, hull);
 
-		Vector<Vector3> &points = ret.write[i];
-		points.resize(hull.m_nPoints);
+		Vector<Vector3> &points = ret_w[i];
+		if (hull.m_nPoints > 0) {
+			points.resize_uninitialized(hull.m_nPoints);
 
-		Vector3 *w = points.ptrw();
-		for (uint32_t j = 0; j < hull.m_nPoints; ++j) {
-			for (int k = 0; k < 3; k++) {
-				w[j][k] = hull.m_points[j * 3 + k];
+			Vector3 *w = points.ptrw();
+			for (uint32_t j = 0; j < hull.m_nPoints; ++j) {
+				for (int k = 0; k < 3; k++) {
+					w[j][k] = hull.m_points[j * 3 + k];
+				}
 			}
 		}
 
-		if (r_convex_indices) {
-			Vector<uint32_t> &indices = r_convex_indices->write[i];
-			indices.resize(hull.m_nTriangles * 3);
+		if (idx_w) {
+			Vector<uint32_t> &indices = idx_w[i];
+			if (hull.m_nTriangles > 0) {
+				indices.resize_uninitialized(hull.m_nTriangles * 3);
 
-			memcpy(indices.ptrw(), hull.m_triangles, hull.m_nTriangles * 3 * sizeof(uint32_t));
+				memcpy(indices.ptrw(), hull.m_triangles, hull.m_nTriangles * 3 * sizeof(uint32_t));
+			}
 		}
 	}
 

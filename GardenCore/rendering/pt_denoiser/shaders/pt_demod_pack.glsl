@@ -37,7 +37,7 @@ void main() {
 	float reactive = 0.0;
 	if (params.has_reactive != 0u) {
 		float raw_r = textureLod(sampler2D(reactive_tex, nearest_sampler), uv, 0.0).r;
-		if (!isnan(raw_r) && !isinf(raw_r)) {
+		if ((floatBitsToUint(raw_r) & 0x7f800000u) != 0x7f800000u) {
 			reactive = clamp(raw_r, 0.0, 1.0);
 		}
 	}
@@ -54,7 +54,7 @@ void main() {
 	if (roughness > 0.5) {
 		roughness = 1.0 - roughness;
 	}
-	roughness = clamp(roughness / (127.0 / 255.0), 0.0, 1.0);
+	roughness = clamp(roughness * (255.0 / 127.0), 0.0, 1.0);
 
 	vec3 albedo = vec3(0.5);
 	vec3 f0 = vec3(0.04);

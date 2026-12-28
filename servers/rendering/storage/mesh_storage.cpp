@@ -47,25 +47,54 @@ void RendererMeshStorage::multimesh_free(RID p_rid) {
 
 void RendererMeshStorage::multimesh_allocate_data(RID p_multimesh, int p_instances, RSE::MultimeshTransformFormat p_transform_format, bool p_use_colors, bool p_use_custom_data, bool p_use_indirect) {
 	MultiMeshInterpolator *mmi = _multimesh_get_interpolator(p_multimesh);
+	uint32_t vf_size_xform = 0;
+	uint32_t vf_size_color = 0;
+	uint32_t vf_size_data = 0;
+	uint32_t stride = 0;
+	Vector<float> new_curr;
+	Vector<float> new_prev;
+	Vector<float> new_interpolated;
+
 	if (mmi) {
+		ERR_FAIL_COND(p_instances < 0);
+		if (mmi->_stride > 0 && mmi->_num_instances == p_instances && mmi->_transform_format == p_transform_format && mmi->_use_colors == p_use_colors && mmi->_use_custom_data == p_use_custom_data && mmi->_use_indirect == p_use_indirect) {
+			return;
+		}
+		vf_size_xform = p_transform_format == RSE::MULTIMESH_TRANSFORM_2D ? 8 : 12;
+		vf_size_color = p_use_colors ? 4 : 0;
+		vf_size_data = p_use_custom_data ? 4 : 0;
+		stride = vf_size_xform + vf_size_color + vf_size_data;
+		const uint64_t size_in_floats_64 = uint64_t(p_instances) * uint64_t(stride);
+		const uint64_t buffer_size_64 = size_in_floats_64 * uint64_t(sizeof(float));
+		ERR_FAIL_COND_MSG(size_in_floats_64 > uint64_t(INT32_MAX) || buffer_size_64 > uint64_t(UINT32_MAX), "MultiMesh buffer size exceeds maximum supported storage buffer size.");
+
+		const int64_t size_in_floats = int64_t(size_in_floats_64);
+		ERR_FAIL_COND_MSG(new_curr.resize(size_in_floats) != OK, "Failed to allocate MultiMesh interpolation current buffer.");
+		ERR_FAIL_COND_MSG(new_prev.resize(size_in_floats) != OK, "Failed to allocate MultiMesh interpolation previous buffer.");
+		ERR_FAIL_COND_MSG(new_interpolated.resize(size_in_floats) != OK, "Failed to allocate MultiMesh interpolation buffer.");
+		new_curr.fill(0.0f);
+		new_prev.fill(0.0f);
+		new_interpolated.fill(0.0f);
+	}
+
+	const bool allocated = _multimesh_allocate_data_checked(p_multimesh, p_instances, p_transform_format, p_use_colors, p_use_custom_data, p_use_indirect);
+
+	if (mmi && allocated) {
 		mmi->_transform_format = p_transform_format;
 		mmi->_use_colors = p_use_colors;
 		mmi->_use_custom_data = p_use_custom_data;
+		mmi->_use_indirect = p_use_indirect;
 		mmi->_num_instances = p_instances;
 
-		mmi->_vf_size_xform = p_transform_format == RSE::MULTIMESH_TRANSFORM_2D ? 8 : 12;
-		mmi->_vf_size_color = p_use_colors ? 4 : 0;
-		mmi->_vf_size_data = p_use_custom_data ? 4 : 0;
+		mmi->_vf_size_xform = int(vf_size_xform);
+		mmi->_vf_size_color = int(vf_size_color);
+		mmi->_vf_size_data = int(vf_size_data);
+		mmi->_stride = int(stride);
 
-		mmi->_stride = mmi->_vf_size_xform + mmi->_vf_size_color + mmi->_vf_size_data;
-
-		int size_in_floats = p_instances * mmi->_stride;
-		mmi->_data_curr.resize_initialized(size_in_floats);
-		mmi->_data_prev.resize_initialized(size_in_floats);
-		mmi->_data_interpolated.resize_initialized(size_in_floats);
+		mmi->_data_curr = new_curr;
+		mmi->_data_prev = new_prev;
+		mmi->_data_interpolated = new_interpolated;
 	}
-
-	_multimesh_allocate_data(p_multimesh, p_instances, p_transform_format, p_use_colors, p_use_custom_data, p_use_indirect);
 }
 
 int RendererMeshStorage::multimesh_get_instance_count(RID p_multimesh) const {
@@ -290,16 +319,19 @@ void RendererMeshStorage::multimesh_set_physics_interpolated(RID p_multimesh, bo
 			return;
 		}
 
-		mmi->interpolated = p_interpolated;
-
 		// If we are turning on physics interpolation, as a convenience,
 		// we want to get the current buffer data from the backend,
 		// and reset all the instances.
 		if (p_interpolated) {
-			mmi->_data_curr = _multimesh_get_buffer(p_multimesh);
-			mmi->_data_prev = mmi->_data_curr;
-			mmi->_data_interpolated = mmi->_data_curr;
+			const int64_t expected_size = int64_t(mmi->_num_instances) * int64_t(mmi->_stride);
+			Vector<float> data = _multimesh_get_buffer(p_multimesh);
+			ERR_FAIL_COND_MSG(data.size() != expected_size, "Failed to read MultiMesh buffer for physics interpolation.");
+			mmi->_data_curr = data;
+			mmi->_data_prev = data;
+			mmi->_data_interpolated = data;
 		}
+
+		mmi->interpolated = p_interpolated;
 	}
 }
 
@@ -446,6 +478,9 @@ void RendererMeshStorage::update_interpolation_frame(bool p_process) {
 				}
 				DEV_ASSERT(mmi->_data_interpolated.size() >= mmi->_data_curr.size());
 
+				if (mmi->_stride <= 0) {
+					continue;
+				}
 				DEV_ASSERT((mmi->_data_curr.size() % mmi->_stride) == 0);
 				int num = mmi->_data_curr.size() / mmi->_stride;
 

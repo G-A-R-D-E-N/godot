@@ -41,11 +41,12 @@
 #ifdef DEBUG_ENABLED
 Rect2 OccluderPolygon2D::_edit_get_rect() const {
 	if (rect_cache_dirty) {
+		const int poly_size = polygon.size();
+		const Vector2 *r = polygon.ptr();
 		if (closed) {
-			const Vector2 *r = polygon.ptr();
 			item_rect = Rect2();
-			for (int i = 0; i < polygon.size(); i++) {
-				Vector2 pos = r[i];
+			for (int i = 0; i < poly_size; i++) {
+				const Vector2 &pos = r[i];
 				if (i == 0) {
 					item_rect.position = pos;
 				} else {
@@ -54,14 +55,14 @@ Rect2 OccluderPolygon2D::_edit_get_rect() const {
 			}
 			rect_cache_dirty = false;
 		} else {
-			if (polygon.is_empty()) {
+			if (poly_size == 0) {
 				item_rect = Rect2();
 			} else {
-				Vector2 d = Vector2(LINE_GRAB_WIDTH, LINE_GRAB_WIDTH);
-				item_rect = Rect2(polygon[0] - d, 2 * d);
-				for (int i = 1; i < polygon.size(); i++) {
-					item_rect.expand_to(polygon[i] - d);
-					item_rect.expand_to(polygon[i] + d);
+				const Vector2 d(LINE_GRAB_WIDTH, LINE_GRAB_WIDTH);
+				item_rect = Rect2(r[0] - d, 2 * d);
+				for (int i = 1; i < poly_size; i++) {
+					item_rect.expand_to(r[i] - d);
+					item_rect.expand_to(r[i] + d);
 				}
 			}
 		}
@@ -75,10 +76,15 @@ bool OccluderPolygon2D::_edit_is_selected_on_click(const Point2 &p_point, double
 		return Geometry2D::is_point_in_polygon(p_point, Variant(polygon));
 	} else {
 		const real_t d = LINE_GRAB_WIDTH / 2 + p_tolerance;
+		if (d < 0) {
+			return false;
+		}
+		const real_t d_sq = d * d;
+		const int seg_count = polygon.size() - 1;
 		const Vector2 *points = polygon.ptr();
-		for (int i = 0; i < polygon.size() - 1; i++) {
+		for (int i = 0; i < seg_count; i++) {
 			Vector2 p = Geometry2D::get_closest_point_to_segment(p_point, points[i], points[i + 1]);
-			if (p.distance_to(p_point) <= d) {
+			if (p.distance_squared_to(p_point) <= d_sq) {
 				return true;
 			}
 		}
@@ -169,9 +175,10 @@ void LightOccluder2D::_physics_interpolated_changed() {
 void LightOccluder2D::_notification(int p_what) {
 	switch (p_what) {
 		case NOTIFICATION_ENTER_CANVAS: {
-			RS::get_singleton()->canvas_light_occluder_attach_to_canvas(occluder, get_canvas());
-			RS::get_singleton()->canvas_light_occluder_set_transform(occluder, get_global_transform());
-			RS::get_singleton()->canvas_light_occluder_set_enabled(occluder, is_visible_in_tree());
+			RenderingServer *rs = RS::get_singleton();
+			rs->canvas_light_occluder_attach_to_canvas(occluder, get_canvas());
+			rs->canvas_light_occluder_set_transform(occluder, get_global_transform());
+			rs->canvas_light_occluder_set_enabled(occluder, is_visible_in_tree());
 		} break;
 
 		case NOTIFICATION_TRANSFORM_CHANGED: {
@@ -193,10 +200,11 @@ void LightOccluder2D::_notification(int p_what) {
 							color.push_back(Color(0, 0, 0, 0.6));
 							draw_polygon(Variant(poly), color);
 						} else {
-							int ps = poly.size();
+							const int ps = poly.size();
 							const Vector2 *r = poly.ptr();
+							const Color draw_color(0, 0, 0, 0.6);
 							for (int i = 0; i < ps - 1; i++) {
-								draw_line(r[i], r[i + 1], Color(0, 0, 0, 0.6), 3);
+								draw_line(r[i], r[i + 1], draw_color, 3);
 							}
 						}
 					}
@@ -214,8 +222,9 @@ void LightOccluder2D::_notification(int p_what) {
 				// resetting. This is necessary because NOTIFICATION_TRANSFORM_CHANGED
 				// is normally deferred, and a client change to transform will not always be sent
 				// before the reset, so we need to guarantee this.
-				RS::get_singleton()->canvas_light_occluder_set_transform(occluder, get_global_transform());
-				RS::get_singleton()->canvas_light_occluder_reset_physics_interpolation(occluder);
+				RenderingServer *rs = RS::get_singleton();
+				rs->canvas_light_occluder_set_transform(occluder, get_global_transform());
+				rs->canvas_light_occluder_reset_physics_interpolation(occluder);
 			}
 		} break;
 	}

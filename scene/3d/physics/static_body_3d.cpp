@@ -182,12 +182,22 @@ void StaticBody3D::navmesh_parse_source_geometry(const Ref<NavigationMesh> &p_na
 
 					if (err == OK) {
 						PackedVector3Array faces;
-
+						uint32_t face_vertex_count = 0;
 						for (const Geometry3D::MeshData::Face &face : md.faces) {
-							for (uint32_t k = 2; k < face.indices.size(); ++k) {
-								faces.push_back(md.vertices[face.indices[0]]);
-								faces.push_back(md.vertices[face.indices[k - 1]]);
-								faces.push_back(md.vertices[face.indices[k]]);
+							if (face.indices.size() > 2) {
+								face_vertex_count += (face.indices.size() - 2) * 3;
+							}
+						}
+						if (face_vertex_count > 0) {
+							faces.resize(face_vertex_count);
+							Vector3 *faces_ptr = faces.ptrw();
+							uint32_t idx = 0;
+							for (const Geometry3D::MeshData::Face &face : md.faces) {
+								for (uint32_t k = 2; k < face.indices.size(); ++k) {
+									faces_ptr[idx++] = md.vertices[face.indices[0]];
+									faces_ptr[idx++] = md.vertices[face.indices[k - 1]];
+									faces_ptr[idx++] = md.vertices[face.indices[k]];
+								}
 							}
 						}
 

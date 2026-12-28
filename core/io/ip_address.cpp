@@ -29,6 +29,8 @@
 /**************************************************************************/
 
 #include "ip_address.h"
+
+#include <cstdio>
 /*
 IPAddress::operator Variant() const {
 	return operator String();
@@ -44,19 +46,21 @@ IPAddress::operator String() const {
 	}
 
 	if (is_ipv4()) {
-		// IPv4 address mapped to IPv6.
-		return itos(field8[12]) + "." + itos(field8[13]) + "." + itos(field8[14]) + "." + itos(field8[15]);
+		char buf[16];
+		const int n = snprintf(buf, sizeof(buf), "%u.%u.%u.%u", field8[12], field8[13], field8[14], field8[15]);
+		return String::utf8(buf, n);
 	}
-	String ret;
-	for (int i = 0; i < 8; i++) {
-		if (i > 0) {
-			ret = ret + ":";
-		}
-		uint16_t num = (field8[i * 2] << 8) + field8[i * 2 + 1];
-		ret = ret + String::num_int64(num, 16);
-	}
-
-	return ret;
+	char buf[40];
+	const int n = snprintf(buf, sizeof(buf), "%x:%x:%x:%x:%x:%x:%x:%x",
+			(field8[0] << 8) | field8[1],
+			(field8[2] << 8) | field8[3],
+			(field8[4] << 8) | field8[5],
+			(field8[6] << 8) | field8[7],
+			(field8[8] << 8) | field8[9],
+			(field8[10] << 8) | field8[11],
+			(field8[12] << 8) | field8[13],
+			(field8[14] << 8) | field8[15]);
+	return String::utf8(buf, n);
 }
 
 bool IPAddress::_parse_ipv6(const String &p_string, IPAddress &r_ip) {
@@ -206,10 +210,13 @@ const uint8_t *IPAddress::get_ipv4() const {
 }
 
 void IPAddress::set_ipv4(const uint8_t *p_ip) {
-	clear();
-	valid = true;
+	field32[0] = 0;
+	field32[1] = 0;
+	field16[4] = 0;
 	field16[5] = 0xffff;
-	field32[3] = *((const uint32_t *)p_ip);
+	memcpy(&field8[12], p_ip, 4);
+	valid = true;
+	wildcard = false;
 }
 
 const uint8_t *IPAddress::get_ipv6() const {
@@ -217,18 +224,17 @@ const uint8_t *IPAddress::get_ipv6() const {
 }
 
 void IPAddress::set_ipv6(const uint8_t *p_buf) {
-	clear();
+	memcpy(field8, p_buf, 16);
 	valid = true;
-	for (int i = 0; i < 16; i++) {
-		field8[i] = p_buf[i];
-	}
+	wildcard = false;
 }
 
 bool IPAddress::is_valid_ip_address(const String &p_string) {
 	IPAddress addr;
-	if (p_string.length() < IPV6_MAX_STRING_LENGTH && p_string.contains_char(':')) {
+	const int len = p_string.length();
+	if (len < IPV6_MAX_STRING_LENGTH && p_string.contains_char(':')) {
 		return _parse_ipv6(p_string, addr);
-	} else if (p_string.length() < IPV4_MAX_STRING_LENGTH) { // Try IPv4.
+	} else if (len < IPV4_MAX_STRING_LENGTH) {
 		return _parse_ipv4(p_string, 0, &addr.field8[12]);
 	}
 	return false;
@@ -237,17 +243,15 @@ bool IPAddress::is_valid_ip_address(const String &p_string) {
 IPAddress::IPAddress(const String &p_string) {
 	clear();
 
-	if (p_string == "*") {
-		// Wildcard (not a valid IP).
+	const int len = p_string.length();
+	if (len == 1 && p_string[0] == '*') {
 		wildcard = true;
 
-	} else if (p_string.length() < IPV6_MAX_STRING_LENGTH && p_string.contains_char(':')) {
-		// IPv6.
+	} else if (len < IPV6_MAX_STRING_LENGTH && p_string.contains_char(':')) {
 		valid = _parse_ipv6(p_string, *this);
 		ERR_FAIL_COND_MSG(!valid, "Invalid IPv6 address: " + p_string);
 
-	} else if (p_string.length() < IPV4_MAX_STRING_LENGTH) {
-		// IPv4 (mapped to IPv6 internally).
+	} else if (len < IPV4_MAX_STRING_LENGTH) {
 		field16[5] = 0xffff;
 		valid = _parse_ipv4(p_string, 0, &field8[12]);
 		ERR_FAIL_COND_MSG(!valid, "Invalid IPv4 address: " + p_string);

@@ -1332,24 +1332,25 @@ void PopupMenu::_close_or_suspend() {
 }
 
 void PopupMenu::_shape_item(int p_idx) const {
-	if (items.write[p_idx].dirty) {
-		items.write[p_idx].text_buf->clear();
+	if (items[p_idx].dirty) {
+		Item &item = items.write[p_idx];
+		item.text_buf->clear();
 
-		Ref<Font> font = items[p_idx].separator ? theme_cache.font_separator : theme_cache.font;
-		int font_size = items[p_idx].separator ? theme_cache.font_separator_size : theme_cache.font_size;
+		Ref<Font> font = item.separator ? theme_cache.font_separator : theme_cache.font;
+		int font_size = item.separator ? theme_cache.font_separator_size : theme_cache.font_size;
 
-		if (items[p_idx].text_direction == Control::TEXT_DIRECTION_INHERITED) {
-			items.write[p_idx].text_buf->set_direction(is_layout_rtl() ? TextServer::DIRECTION_RTL : TextServer::DIRECTION_LTR);
+		if (item.text_direction == Control::TEXT_DIRECTION_INHERITED) {
+			item.text_buf->set_direction(is_layout_rtl() ? TextServer::DIRECTION_RTL : TextServer::DIRECTION_LTR);
 		} else {
-			items.write[p_idx].text_buf->set_direction((TextServer::Direction)items[p_idx].text_direction);
+			item.text_buf->set_direction((TextServer::Direction)item.text_direction);
 		}
-		const String &lang = items[p_idx].language.is_empty() ? _get_locale() : items[p_idx].language;
-		items.write[p_idx].text_buf->add_string(items.write[p_idx].xl_text, font, font_size, lang);
+		const String &lang = item.language.is_empty() ? _get_locale() : item.language;
+		item.text_buf->add_string(item.xl_text, font, font_size, lang);
 
-		items.write[p_idx].accel_text_buf->clear();
-		items.write[p_idx].accel_text_buf->set_direction(is_layout_rtl() ? TextServer::DIRECTION_RTL : TextServer::DIRECTION_LTR);
-		items.write[p_idx].accel_text_buf->add_string(_get_accel_text(items.write[p_idx]), font, font_size, lang);
-		items.write[p_idx].dirty = false;
+		item.accel_text_buf->clear();
+		item.accel_text_buf->set_direction(is_layout_rtl() ? TextServer::DIRECTION_RTL : TextServer::DIRECTION_LTR);
+		item.accel_text_buf->add_string(_get_accel_text(item), font, font_size, lang);
+		item.dirty = false;
 	}
 }
 
@@ -3315,18 +3316,19 @@ void PopupMenu::clear(bool p_free_submenus) {
 }
 
 void PopupMenu::_ref_shortcut(Ref<Shortcut> p_sc) {
-	if (!shortcut_refcount.has(p_sc)) {
+	if (int *cnt = shortcut_refcount.getptr(p_sc)) {
+		*cnt += 1;
+	} else {
 		shortcut_refcount[p_sc] = 1;
 		p_sc->connect_changed(callable_mp(this, &PopupMenu::_shortcut_changed));
-	} else {
-		shortcut_refcount[p_sc] += 1;
 	}
 }
 
 void PopupMenu::_unref_shortcut(Ref<Shortcut> p_sc) {
-	ERR_FAIL_COND(!shortcut_refcount.has(p_sc));
-	shortcut_refcount[p_sc]--;
-	if (shortcut_refcount[p_sc] == 0) {
+	int *cnt = shortcut_refcount.getptr(p_sc);
+	ERR_FAIL_NULL(cnt);
+	(*cnt)--;
+	if (*cnt == 0) {
 		p_sc->disconnect_changed(callable_mp(this, &PopupMenu::_shortcut_changed));
 		shortcut_refcount.erase(p_sc);
 	}

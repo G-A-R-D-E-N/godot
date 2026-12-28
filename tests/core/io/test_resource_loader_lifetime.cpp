@@ -651,7 +651,8 @@ TEST_CASE("[ResourceLoader] Full deferred queue preserves native task ownership"
 		stop_loader_test();
 		return;
 	}
-	CHECK(ObjectDB::get_instance(id) != nullptr);
+	CHECK(ObjectDB::get_instance(id) == nullptr);
+	CHECK(pool->is_task_completed(rejected_task_id));
 	queue->clear();
 	if (shutdown) {
 		ResourceLoader::clear_thread_load_tasks();

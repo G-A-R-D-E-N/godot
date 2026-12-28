@@ -61,20 +61,20 @@ void CanvasItemMaterial::_update_shader() {
 		return; //no update required in the end
 	}
 
-	if (shader_map.has(current_key)) {
-		shader_map[current_key].users--;
-		if (shader_map[current_key].users == 0) {
+	if (ShaderData *cur_data = shader_map.getptr(current_key)) {
+		cur_data->users--;
+		if (cur_data->users == 0) {
 			//deallocate shader, as it's no longer in use
-			RS::get_singleton()->free_rid(shader_map[current_key].shader);
+			RS::get_singleton()->free_rid(cur_data->shader);
 			shader_map.erase(current_key);
 		}
 	}
 
 	current_key = mk;
 
-	if (shader_map.has(mk)) {
-		RS::get_singleton()->material_set_shader(_get_material(), shader_map[mk].shader);
-		shader_map[mk].users++;
+	if (ShaderData *new_data = shader_map.getptr(mk)) {
+		RS::get_singleton()->material_set_shader(_get_material(), new_data->shader);
+		new_data->users++;
 		return;
 	}
 
@@ -233,8 +233,9 @@ void CanvasItemMaterial::_validate_property(PropertyInfo &p_property) const {
 }
 
 RID CanvasItemMaterial::get_shader_rid() const {
-	ERR_FAIL_COND_V(!shader_map.has(current_key), RID());
-	return shader_map[current_key].shader;
+	const ShaderData *data = shader_map.getptr(current_key);
+	ERR_FAIL_NULL_V(data, RID());
+	return data->shader;
 }
 
 Shader::Mode CanvasItemMaterial::get_shader_mode() const {
@@ -297,11 +298,11 @@ CanvasItemMaterial::~CanvasItemMaterial() {
 
 	ERR_FAIL_NULL(RenderingServer::get_singleton());
 
-	if (shader_map.has(current_key)) {
-		shader_map[current_key].users--;
-		if (shader_map[current_key].users == 0) {
+	if (ShaderData *cur_data = shader_map.getptr(current_key)) {
+		cur_data->users--;
+		if (cur_data->users == 0) {
 			//deallocate shader, as it's no longer in use
-			RS::get_singleton()->free_rid(shader_map[current_key].shader);
+			RS::get_singleton()->free_rid(cur_data->shader);
 			shader_map.erase(current_key);
 		}
 

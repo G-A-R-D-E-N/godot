@@ -284,14 +284,16 @@ int GPUParticles3D::get_draw_passes() const {
 void GPUParticles3D::set_draw_pass_mesh(int p_pass, const Ref<Mesh> &p_mesh) {
 	ERR_FAIL_INDEX(p_pass, draw_passes.size());
 
-	if (Engine::get_singleton()->is_editor_hint() && draw_passes.write[p_pass].is_valid()) {
-		draw_passes.write[p_pass]->disconnect_changed(callable_mp((Node *)this, &Node::update_configuration_warnings));
+	Ref<Mesh> &draw_pass = draw_passes.write[p_pass];
+	const bool is_editor = Engine::get_singleton()->is_editor_hint();
+	if (is_editor && draw_pass.is_valid()) {
+		draw_pass->disconnect_changed(callable_mp((Node *)this, &Node::update_configuration_warnings));
 	}
 
-	draw_passes.write[p_pass] = p_mesh;
+	draw_pass = p_mesh;
 
-	if (Engine::get_singleton()->is_editor_hint() && draw_passes.write[p_pass].is_valid()) {
-		draw_passes.write[p_pass]->connect_changed(callable_mp((Node *)this, &Node::update_configuration_warnings), CONNECT_DEFERRED);
+	if (is_editor && draw_pass.is_valid()) {
+		draw_pass->connect_changed(callable_mp((Node *)this, &Node::update_configuration_warnings), CONNECT_DEFERRED);
 	}
 
 	RID mesh_rid;
@@ -619,19 +621,25 @@ void GPUParticles3D::_notification(int p_what) {
 void GPUParticles3D::_skinning_changed() {
 	Vector<Transform3D> xforms;
 	if (skin.is_valid()) {
-		xforms.resize(skin->get_bind_count());
-		for (int i = 0; i < skin->get_bind_count(); i++) {
-			xforms.write[i] = skin->get_bind_pose(i);
+		const int bind_count = skin->get_bind_count();
+		xforms.resize(bind_count);
+		Transform3D *xforms_ptr = xforms.is_empty() ? nullptr : xforms.ptrw();
+		for (int i = 0; i < bind_count; i++) {
+			xforms_ptr[i] = skin->get_bind_pose(i);
 		}
 	} else {
 		for (int i = 0; i < draw_passes.size(); i++) {
 			Ref<Mesh> draw_pass = draw_passes[i];
-			if (draw_pass.is_valid() && draw_pass->get_builtin_bind_pose_count() > 0) {
-				xforms.resize(draw_pass->get_builtin_bind_pose_count());
-				for (int j = 0; j < draw_pass->get_builtin_bind_pose_count(); j++) {
-					xforms.write[j] = draw_pass->get_builtin_bind_pose(j);
+			if (draw_pass.is_valid()) {
+				const int bind_count = draw_pass->get_builtin_bind_pose_count();
+				if (bind_count > 0) {
+					xforms.resize(bind_count);
+					Transform3D *xforms_ptr = xforms.ptrw();
+					for (int j = 0; j < bind_count; j++) {
+						xforms_ptr[j] = draw_pass->get_builtin_bind_pose(j);
+					}
+					break;
 				}
-				break;
 			}
 		}
 	}

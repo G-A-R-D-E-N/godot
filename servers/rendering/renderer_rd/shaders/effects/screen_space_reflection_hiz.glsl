@@ -15,7 +15,7 @@ layout(set = 0, binding = 0) uniform sampler2D source;
 layout(rg32f, set = 0, binding = 1) uniform restrict writeonly image2D dest;
 #if defined(MODE_DUAL) || defined(MODE_TAIL)
 layout(rg32f, set = 0, binding = 2) uniform restrict writeonly image2D dest2;
-shared vec2 s_depth[16][16];
+shared vec2 s_depth[16][17];
 #endif
 #ifdef MODE_TAIL
 layout(rg32f, set = 0, binding = 3) uniform restrict writeonly image2D dest3;
@@ -25,7 +25,7 @@ layout(rg32f, set = 0, binding = 4) uniform restrict writeonly image2D dest4;
 layout(r32f, set = 0, binding = 1) uniform restrict writeonly image2D dest;
 #ifdef MODE_DUAL
 layout(r32f, set = 0, binding = 2) uniform restrict writeonly image2D dest2;
-shared float s_depth[16][16];
+shared float s_depth[16][17];
 #endif
 #endif
 
@@ -116,11 +116,14 @@ void run_minmax(ivec2 pixel_pos) {
 			imageStore(dest, cur_pos, vec4(depth, 0.0, 0.0));
 		}
 	}
+	int tail_count = params.pad.x;
+	if (tail_count <= 1) {
+		return;
+	}
 	s_depth[lx_ly.y][lx_ly.x] = depth;
 	memoryBarrierShared();
 	barrier();
 
-	int tail_count = params.pad.x;
 	for (int s = 1; s < 4; s++) {
 		if (s >= tail_count) {
 			break;
@@ -177,6 +180,9 @@ void run_minmax(ivec2 pixel_pos) {
 				}
 			}
 		}
+		if (s + 1 >= tail_count || s == 3) {
+			break;
+		}
 		memoryBarrierShared();
 		barrier();
 		s_depth[lx_ly.y][lx_ly.x] = next_d;
@@ -188,23 +194,29 @@ void run_minmax(ivec2 pixel_pos) {
 	vec2 depth = vec2(0.0, 1.0);
 	if (in_bounds) {
 		ivec2 base = pixel_pos * 2;
+#ifdef MODE_FROM_DEPTH
+		vec4 g = textureGather(source, (vec2(base) + 1.0) / vec2(textureSize(source, 0)), 0);
+		depth.x = max(max(g.x, g.y), max(g.z, g.w));
+		depth.y = min(min(g.x, g.y), min(g.z, g.w));
+#else
 		vec2 s00 = texelFetch(source, base + ivec2(0, 0), 0).SOURCE_RANGE;
 		vec2 s10 = texelFetch(source, base + ivec2(1, 0), 0).SOURCE_RANGE;
 		vec2 s01 = texelFetch(source, base + ivec2(0, 1), 0).SOURCE_RANGE;
 		vec2 s11 = texelFetch(source, base + ivec2(1, 1), 0).SOURCE_RANGE;
 		depth.x = max(max(s00.x, s10.x), max(s01.x, s11.x));
 		depth.y = min(min(s00.y, s10.y), min(s01.y, s11.y));
+#endif
 		imageStore(dest, pixel_pos, vec4(depth, 0.0, 0.0));
 	}
 	s_depth[gl_LocalInvocationID.y][gl_LocalInvocationID.x] = depth;
 	barrier();
 
 	if (gl_LocalInvocationID.x < 8u && gl_LocalInvocationID.y < 8u) {
-		ivec2 mip2_pos = ivec2(gl_WorkGroupID.xy) * 8 + ivec2(gl_LocalInvocationID.xy);
+		ivec2 mip2_pos = ivec2(gl_WorkGroupID.xy << 3u) + ivec2(gl_LocalInvocationID.xy);
 		ivec2 mip2_size = max(ivec2(1), params.screen_size >> 1);
 		if (all(lessThan(mip2_pos, mip2_size))) {
-			uint lx = gl_LocalInvocationID.x * 2u;
-			uint ly = gl_LocalInvocationID.y * 2u;
+			uint lx = gl_LocalInvocationID.x << 1u;
+			uint ly = gl_LocalInvocationID.y << 1u;
 			vec2 a = s_depth[ly][lx];
 			vec2 b = s_depth[ly][lx + 1u];
 			vec2 c = s_depth[ly + 1u][lx];
@@ -259,21 +271,19 @@ void run_legacy(ivec2 pixel_pos) {
 	bool in_bounds = all(lessThan(pixel_pos, params.screen_size));
 	float depth = 0.0;
 	if (in_bounds) {
-		depth = texelFetch(source, pixel_pos * 2 + ivec2(0, 0), 0).x;
-		depth = max(depth, texelFetch(source, pixel_pos * 2 + ivec2(1, 0), 0).x);
-		depth = max(depth, texelFetch(source, pixel_pos * 2 + ivec2(0, 1), 0).x);
-		depth = max(depth, texelFetch(source, pixel_pos * 2 + ivec2(1, 1), 0).x);
+		vec4 g = textureGather(source, (vec2(pixel_pos * 2) + 1.0) / vec2(textureSize(source, 0)), 0);
+		depth = max(max(g.x, g.y), max(g.z, g.w));
 		imageStore(dest, pixel_pos, vec4(depth, 0.0, 0.0, 0.0));
 	}
 	s_depth[gl_LocalInvocationID.y][gl_LocalInvocationID.x] = depth;
 	barrier();
 
 	if (gl_LocalInvocationID.x < 8u && gl_LocalInvocationID.y < 8u) {
-		ivec2 mip2_pos = ivec2(gl_WorkGroupID.xy) * 8 + ivec2(gl_LocalInvocationID.xy);
+		ivec2 mip2_pos = ivec2(gl_WorkGroupID.xy << 3u) + ivec2(gl_LocalInvocationID.xy);
 		ivec2 mip2_size = max(ivec2(1), params.screen_size >> 1);
 		if (all(lessThan(mip2_pos, mip2_size))) {
-			uint lx = gl_LocalInvocationID.x * 2u;
-			uint ly = gl_LocalInvocationID.y * 2u;
+			uint lx = gl_LocalInvocationID.x << 1u;
+			uint ly = gl_LocalInvocationID.y << 1u;
 			float d2 = max(
 					max(s_depth[ly][lx], s_depth[ly][lx + 1u]),
 					max(s_depth[ly + 1u][lx], s_depth[ly + 1u][lx + 1u]));

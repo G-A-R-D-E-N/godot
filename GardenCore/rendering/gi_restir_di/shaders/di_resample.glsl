@@ -1107,8 +1107,11 @@ float history_target() {
 }
 
 uint result_slot = 0u;
+uint result_mass = 0u;
 float result_weight = 0.0;
 vec3 result_target = vec3(0.0);
+
+shared uint tile_active;
 
 void resample_reservoir(ivec2 p_pixel, uint p_cluster_offset, uint p_cluster_z) {
 	strata_list = di_list_begin(stream_seed ^ di_hash(STREAM_SALT + STREAM_SELECT * STREAM_STEP));
@@ -1144,9 +1147,10 @@ void resample_reservoir(ivec2 p_pixel, uint p_cluster_offset, uint p_cluster_z) 
 		result_weight = weight;
 		result_target = pick == 0u ? own_target : other_target[0];
 	}
+	result_mass = mass;
 	imageStore(current_header, p_pixel, uvec4(reservoir_header(result_slot, mass), 0u, 0u, 0u));
 	imageStore(current_values, p_pixel, uvec4(floatBitsToUint(weight), floatBitsToUint(target), 0u, 0u));
-	imageStore(tile_flags, p_pixel >> 3, uvec4(params.counter, 0u, 0u, 0u));
+	atomicOr(tile_active, 1u);
 }
 #endif
 
@@ -1567,6 +1571,9 @@ void write_empty(ivec2 p_pixel) {
 #endif
 #endif
 #ifndef MODE_SPATIAL
+	if (params.reservoirs != RESERVOIRS_OFF) {
+		imageStore(current_header, p_pixel, uvec4(0u));
+	}
 	if (params.head_rank != 0u) {
 		imageStore(head_state, p_pixel, uvec4(0u));
 	}
@@ -1756,14 +1763,18 @@ void main() {
 }
 #elif !defined(MODE_SPATIAL)
 void main() {
+	if (gl_LocalInvocationIndex == 0u) {
+		tile_active = 0u;
+	}
+	memoryBarrierShared();
+	barrier();
 	ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
-	if (any(greaterThanEqual(pixel, params.size))) {
-		return;
-	}
-	if (!surface_at(pixel, vertex, normal, roughness, surface_packed_normal, surface_depth) || any(greaterThan(abs(vec3(dot(params.camera_basis[0].xyz, vertex), dot(params.camera_basis[1].xyz, vertex), dot(params.camera_basis[2].xyz, vertex))), params.region_half))) {
+	bool active_pixel = all(lessThan(pixel, params.size));
+	if (active_pixel && (!surface_at(pixel, vertex, normal, roughness, surface_packed_normal, surface_depth) || any(greaterThan(abs(vec3(dot(params.camera_basis[0].xyz, vertex), dot(params.camera_basis[1].xyz, vertex), dot(params.camera_basis[2].xyz, vertex))), params.region_half)))) {
 		write_empty(pixel);
-		return;
+		active_pixel = false;
 	}
+	if (active_pixel) {
 	view = -normalize(vertex);
 
 	load_history();
@@ -1845,6 +1856,8 @@ void main() {
 		}
 #endif
 		resample_reservoir(pixel, cluster_offset, cluster_z);
+	} else if (params.reservoirs != RESERVOIRS_OFF) {
+		imageStore(current_header, pixel, uvec4(0u));
 	}
 	bool exact = tail_lamps <= tails;
 	bool counting = (params.debug_flags & DEBUG_COUNT) != 0u;
@@ -1880,35 +1893,43 @@ void main() {
 				atomicAdd(lab_counts.finals[result_slot], 1u);
 #endif
 			}
+		} else if (result_mass == 0u || result_slot == 0u) {
+			write_sample(pixel, 0u, 0u, 0.0, 0.0, vec3(0.0));
 		}
-		return;
-	}
-	for (uint k = 0u; k < tails; k++) {
-		if (exact) {
-			if (k < tail_lamps) {
-				bool picked = exact_weight[k] > 0.0;
-				float share = picked ? sum_weight / float(tail_candidates) : 0.0;
-				write_sample(pixel, k, exact_slot[k], float(tails), share, picked ? rest_scale(exact_target[k], float(tail_candidates)) : vec3(0.0));
-				if (counting && picked) {
-					atomicAdd(debug_counts.selections[exact_slot[k]], 1u);
+	} else {
+		for (uint k = 0u; k < tails; k++) {
+			if (exact) {
+				if (k < tail_lamps) {
+					bool picked = exact_weight[k] > 0.0;
+					float share = picked ? sum_weight / float(tail_candidates) : 0.0;
+					write_sample(pixel, k, exact_slot[k], float(tails), share, picked ? rest_scale(exact_target[k], float(tail_candidates)) : vec3(0.0));
+					if (counting && picked) {
+						atomicAdd(debug_counts.selections[exact_slot[k]], 1u);
+					}
+				} else {
+					write_sample(pixel, k, 0u, 0.0, 0.0, vec3(0.0));
 				}
-			} else {
-				write_sample(pixel, k, 0u, 0.0, 0.0, vec3(0.0));
+				continue;
 			}
-			continue;
+			bool opened = inversions[k].pick != DI_SAMPLER_NO_PICK;
+			uint pick = di_inversion_end(inversions[k]);
+			if (pick == DI_SAMPLER_NO_PICK) {
+				write_sample(pixel, k, 0u, 0.0, 0.0, vec3(0.0));
+				continue;
+			}
+			vec3 target = opened ? pick_target[k] : last_target;
+			float weight = di_weight(sum_weight, inversions[k].pick_target);
+			write_sample(pixel, k, pick, weight, sum_weight / float(tails), rest_scale(target, weight));
+			if (counting) {
+				atomicAdd(debug_counts.selections[pick], 1u);
+			}
 		}
-		bool opened = inversions[k].pick != DI_SAMPLER_NO_PICK;
-		uint pick = di_inversion_end(inversions[k]);
-		if (pick == DI_SAMPLER_NO_PICK) {
-			write_sample(pixel, k, 0u, 0.0, 0.0, vec3(0.0));
-			continue;
-		}
-		vec3 target = opened ? pick_target[k] : last_target;
-		float weight = di_weight(sum_weight, inversions[k].pick_target);
-		write_sample(pixel, k, pick, weight, sum_weight / float(tails), rest_scale(target, weight));
-		if (counting) {
-			atomicAdd(debug_counts.selections[pick], 1u);
-		}
+	}
+	}
+	memoryBarrierShared();
+	barrier();
+	if (gl_LocalInvocationIndex == 0u && tile_active != 0u) {
+		imageStore(tile_flags, ivec2(gl_WorkGroupID.xy), uvec4(params.counter, 0u, 0u, 0u));
 	}
 }
 #else
@@ -1927,13 +1948,22 @@ void main() {
 		return;
 	}
 	if (imageLoad(tile_flags, pixel >> 3).r != params.counter) {
+		if (params.reservoirs == RESERVOIRS_U1) {
+			imageStore(history_header, pixel, uvec4(0u));
+		}
 		return;
 	}
 	uint header = imageLoad(current_header, pixel).r;
-	if ((header >> 25u) != (params.counter & 127u) || ((header >> 24u) & 1u) != reservoir_arm()) {
+	if ((header >> 25u) != (params.counter & 127u) || ((header >> 24u) & 1u) != reservoir_arm() || ((header >> 16u) & 0xFFu) == 0u) {
+		if (params.reservoirs == RESERVOIRS_U1) {
+			imageStore(history_header, pixel, uvec4(0u));
+		}
 		return;
 	}
 	if (!surface_at(pixel, vertex, normal, roughness, surface_packed_normal, surface_depth)) {
+		if (params.reservoirs == RESERVOIRS_U1) {
+			imageStore(history_header, pixel, uvec4(0u));
+		}
 		return;
 	}
 	view = -normalize(vertex);

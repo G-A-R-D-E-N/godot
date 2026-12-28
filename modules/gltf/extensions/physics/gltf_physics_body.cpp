@@ -254,22 +254,20 @@ CollisionObject3D *GLTFPhysicsBody::to_node() const {
 Ref<GLTFPhysicsBody> GLTFPhysicsBody::from_dictionary(const Dictionary &p_dictionary) {
 	Ref<GLTFPhysicsBody> physics_body;
 	physics_body.instantiate();
-	Dictionary motion;
-	if (p_dictionary.has("motion")) {
-		motion = p_dictionary["motion"];
+	const Variant *motion_v = p_dictionary.getptr("motion");
 #ifndef DISABLE_DEPRECATED
-	} else {
-		motion = p_dictionary;
+	const Dictionary motion = motion_v ? Dictionary(*motion_v) : p_dictionary;
+#else
+	const Dictionary motion = motion_v ? Dictionary(*motion_v) : Dictionary();
 #endif // DISABLE_DEPRECATED
-	}
-	if (motion.has("type")) {
+	if (const Variant *type_v = motion.getptr("type")) {
 		// Read the body type. This representation sits between glTF's and Godot's physics nodes.
 		// While we may only read "static", "kinematic", or "dynamic" from a valid glTF file, we
 		// want to allow another extension to override this to another Godot node type mid-import.
 		// For example, a vehicle extension may want to override the body type to "vehicle"
 		// so Godot generates a VehicleBody3D node. Therefore we distinguish by importing
 		// "dynamic" as "rigid", and "kinematic" as "animatable", in the GLTFPhysicsBody code.
-		String body_type_string = motion["type"];
+		String body_type_string = *type_v;
 		if (body_type_string == "static") {
 			physics_body->body_type = PhysicsBodyType::STATIC;
 		} else if (body_type_string == "kinematic") {
@@ -290,43 +288,43 @@ Ref<GLTFPhysicsBody> GLTFPhysicsBody::from_dictionary(const Dictionary &p_dictio
 			ERR_PRINT("Error parsing glTF physics body: The body type in the glTF file \"" + body_type_string + "\" was not recognized.");
 		}
 	}
-	if (motion.has("mass")) {
-		physics_body->mass = motion["mass"];
+	if (const Variant *v = motion.getptr("mass")) {
+		physics_body->mass = *v;
 	}
-	if (motion.has("linearVelocity")) {
-		const Array &arr = motion["linearVelocity"];
+	if (const Variant *v = motion.getptr("linearVelocity")) {
+		const Array arr = *v;
 		if (arr.size() == 3) {
 			physics_body->set_linear_velocity(Vector3(arr[0], arr[1], arr[2]));
 		} else {
 			ERR_PRINT("Error parsing glTF physics body: The linear velocity vector must have exactly 3 numbers.");
 		}
 	}
-	if (motion.has("angularVelocity")) {
-		const Array &arr = motion["angularVelocity"];
+	if (const Variant *v = motion.getptr("angularVelocity")) {
+		const Array arr = *v;
 		if (arr.size() == 3) {
 			physics_body->set_angular_velocity(Vector3(arr[0], arr[1], arr[2]));
 		} else {
 			ERR_PRINT("Error parsing glTF physics body: The angular velocity vector must have exactly 3 numbers.");
 		}
 	}
-	if (motion.has("centerOfMass")) {
-		const Array &arr = motion["centerOfMass"];
+	if (const Variant *v = motion.getptr("centerOfMass")) {
+		const Array arr = *v;
 		if (arr.size() == 3) {
 			physics_body->set_center_of_mass(Vector3(arr[0], arr[1], arr[2]));
 		} else {
 			ERR_PRINT("Error parsing glTF physics body: The center of mass vector must have exactly 3 numbers.");
 		}
 	}
-	if (motion.has("inertiaDiagonal")) {
-		const Array &arr = motion["inertiaDiagonal"];
+	if (const Variant *v = motion.getptr("inertiaDiagonal")) {
+		const Array arr = *v;
 		if (arr.size() == 3) {
 			physics_body->set_inertia_diagonal(Vector3(arr[0], arr[1], arr[2]));
 		} else {
 			ERR_PRINT("Error parsing glTF physics body: The inertia diagonal vector must have exactly 3 numbers.");
 		}
 	}
-	if (motion.has("inertiaOrientation")) {
-		const Array &arr = motion["inertiaOrientation"];
+	if (const Variant *v = motion.getptr("inertiaOrientation")) {
+		const Array arr = *v;
 		if (arr.size() == 4) {
 			physics_body->set_inertia_orientation(Quaternion(arr[0], arr[1], arr[2], arr[3]));
 		} else {

@@ -54,53 +54,31 @@ vec3 srgb_to_linear(vec3 color) {
 }
 
 vec3 texelCoordToVec(vec2 uv, int faceID) {
-	mat3 faceUvVectors[6];
-
-	// -x
-	faceUvVectors[1][0] = vec3(0.0, 0.0, 1.0); // u -> +z
-	faceUvVectors[1][1] = vec3(0.0, -1.0, 0.0); // v -> -y
-	faceUvVectors[1][2] = vec3(-1.0, 0.0, 0.0); // -x face
-
-	// +x
-	faceUvVectors[0][0] = vec3(0.0, 0.0, -1.0); // u -> -z
-	faceUvVectors[0][1] = vec3(0.0, -1.0, 0.0); // v -> -y
-	faceUvVectors[0][2] = vec3(1.0, 0.0, 0.0); // +x face
-
-	// -y
-	faceUvVectors[3][0] = vec3(1.0, 0.0, 0.0); // u -> +x
-	faceUvVectors[3][1] = vec3(0.0, 0.0, -1.0); // v -> -z
-	faceUvVectors[3][2] = vec3(0.0, -1.0, 0.0); // -y face
-
-	// +y
-	faceUvVectors[2][0] = vec3(1.0, 0.0, 0.0); // u -> +x
-	faceUvVectors[2][1] = vec3(0.0, 0.0, 1.0); // v -> +z
-	faceUvVectors[2][2] = vec3(0.0, 1.0, 0.0); // +y face
-
-	// -z
-	faceUvVectors[5][0] = vec3(-1.0, 0.0, 0.0); // u -> -x
-	faceUvVectors[5][1] = vec3(0.0, -1.0, 0.0); // v -> -y
-	faceUvVectors[5][2] = vec3(0.0, 0.0, -1.0); // -z face
-
-	// +z
-	faceUvVectors[4][0] = vec3(1.0, 0.0, 0.0); // u -> +x
-	faceUvVectors[4][1] = vec3(0.0, -1.0, 0.0); // v -> -y
-	faceUvVectors[4][2] = vec3(0.0, 0.0, 1.0); // +z face
-
-	// out = u * s_faceUv[0] + v * s_faceUv[1] + s_faceUv[2].
-	vec3 result = (faceUvVectors[faceID][0] * uv.x) + (faceUvVectors[faceID][1] * uv.y) + faceUvVectors[faceID][2];
+	vec3 result;
+	if (faceID == 0) {
+		result = vec3(1.0, -uv.y, -uv.x);
+	} else if (faceID == 1) {
+		result = vec3(-1.0, -uv.y, uv.x);
+	} else if (faceID == 2) {
+		result = vec3(uv.x, 1.0, uv.y);
+	} else if (faceID == 3) {
+		result = vec3(uv.x, -1.0, -uv.y);
+	} else if (faceID == 4) {
+		result = vec3(uv.x, -uv.y, 1.0);
+	} else {
+		result = vec3(-uv.x, -uv.y, -1.0);
+	}
 	return normalize(result);
 }
 
 void main() {
-	vec3 color = vec3(0.0);
-	vec2 uv = uv_interp;
-	vec3 N = texelCoordToVec(uv, face_id);
+	vec3 N = texelCoordToVec(uv_interp, face_id);
 
 #ifdef MODE_DIRECT_WRITE
 	frag_color = vec4(textureLod(source_cube, N, 0.0).rgb, 1.0);
 #else
 
-	vec4 sum = vec4(0.0);
+	vec3 sum = vec3(0.0);
 	vec3 UpVector = abs(N.z) < 0.999 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0);
 	mat3 T;
 	T[0] = normalize(cross(UpVector, N));
@@ -111,14 +89,13 @@ void main() {
 		vec4 sample_direction_mip = sample_directions_mip[sample_num];
 		vec3 L = T * sample_direction_mip.xyz;
 		vec3 val = textureLod(source_cube, L, sample_direction_mip.w).rgb;
-		// Mix using linear
 		val = srgb_to_linear(val);
-		sum.rgb += val * sample_direction_mip.z;
+		sum += val * sample_direction_mip.z;
 	}
 
-	sum /= weight;
+	sum *= 1.0 / weight;
 
-	sum.rgb = linear_to_srgb(sum.rgb);
-	frag_color = vec4(sum.rgb, 1.0);
+	sum = linear_to_srgb(sum);
+	frag_color = vec4(sum, 1.0);
 #endif
 }

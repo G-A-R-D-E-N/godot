@@ -41,35 +41,66 @@ layout(set = 0, binding = 3, std430) restrict writeonly buffer DstBuf {
 
 shared float s_tile[18][18];
 
-float sample_f4_bilinear_half_pixel(uint c, int y2, int x2) {
-	float fy = clamp((float(y2) + 0.5) * 0.5 - 0.5, 0.0, float(params.f4_h) - 1.0);
-	float fx = clamp((float(x2) + 0.5) * 0.5 - 0.5, 0.0, float(params.f4_w) - 1.0);
-	int y0 = int(floor(fy));
-	int x0 = int(floor(fx));
-	int y1 = min(y0 + 1, int(params.f4_h) - 1);
-	int x1 = min(x0 + 1, int(params.f4_w) - 1);
-	float wy = fy - float(y0);
-	float wx = fx - float(x0);
-	uint plane = c * params.f4_h * params.f4_w;
-	float v00 = float(f4_buf[plane + uint(y0) * params.f4_w + uint(x0)]);
-	float v01 = float(f4_buf[plane + uint(y0) * params.f4_w + uint(x1)]);
-	float v10 = float(f4_buf[plane + uint(y1) * params.f4_w + uint(x0)]);
-	float v11 = float(f4_buf[plane + uint(y1) * params.f4_w + uint(x1)]);
-	return mix(mix(v00, v01, wx), mix(v10, v11, wx), wy);
+struct TileTap {
+	bool in_bounds;
+	uint src_pix;
+	uint f00;
+	uint f01;
+	uint f10;
+	uint f11;
+	float wx;
+	float wy;
+};
+
+TileTap setup_tap(int y, int x) {
+	TileTap t;
+	t.in_bounds = y >= 0 && y < int(params.tile_h) && x >= 0 && x < int(params.tile_w);
+	if (!t.in_bounds) {
+		t.src_pix = 0u;
+		t.f00 = 0u;
+		t.f01 = 0u;
+		t.f10 = 0u;
+		t.f11 = 0u;
+		t.wx = 0.0;
+		t.wy = 0.0;
+		return t;
+	}
+	t.src_pix = uint(y) * params.tile_w + uint(x);
+	if (params.pass_idx == 0u) {
+		float fy = clamp((float(y) + 0.5) * 0.5 - 0.5, 0.0, float(params.f4_h) - 1.0);
+		float fx = clamp((float(x) + 0.5) * 0.5 - 0.5, 0.0, float(params.f4_w) - 1.0);
+		int y0 = int(floor(fy));
+		int x0 = int(floor(fx));
+		int y1 = min(y0 + 1, int(params.f4_h) - 1);
+		int x1 = min(x0 + 1, int(params.f4_w) - 1);
+		t.wy = fy - float(y0);
+		t.wx = fx - float(x0);
+		uint r0 = uint(y0) * params.f4_w;
+		uint r1 = uint(y1) * params.f4_w;
+		t.f00 = r0 + uint(x0);
+		t.f01 = r0 + uint(x1);
+		t.f10 = r1 + uint(x0);
+		t.f11 = r1 + uint(x1);
+	}
+	return t;
 }
 
-float load_input(uint c, int y, int x) {
-	if (y < 0 || y >= int(params.tile_h) || x < 0 || x >= int(params.tile_w)) {
+float eval_tap(uint c, uint f4_plane, uint src_plane, TileTap t) {
+	if (!t.in_bounds) {
 		return 0.0;
 	}
 	if (params.pass_idx == 0u) {
 		if (c < params.f4_ch) {
-			return sample_f4_bilinear_half_pixel(c, y, x);
+			uint plane = c * f4_plane;
+			float v00 = float(f4_buf[plane + t.f00]);
+			float v01 = float(f4_buf[plane + t.f01]);
+			float v10 = float(f4_buf[plane + t.f10]);
+			float v11 = float(f4_buf[plane + t.f11]);
+			return mix(mix(v00, v01, t.wx), mix(v10, v11, t.wx), t.wy);
 		}
-		uint dc = c - params.f4_ch;
-		return float(src_buf[dc * params.tile_h * params.tile_w + uint(y) * params.tile_w + uint(x)]);
+		return float(src_buf[(c - params.f4_ch) * src_plane + t.src_pix]);
 	}
-	return float(src_buf[c * params.tile_h * params.tile_w + uint(y) * params.tile_w + uint(x)]);
+	return float(src_buf[c * src_plane + t.src_pix]);
 }
 
 void main() {
@@ -95,11 +126,26 @@ void main() {
 	uint w2_base = params.weight_offset + (oc_base + 2u) * stride_oc;
 	uint w3_base = params.weight_offset + (oc_base + 3u) * stride_oc;
 
+	uint sy0 = tid / 18u;
+	uint sx0 = tid - sy0 * 18u;
+	TileTap tap0 = setup_tap(base_y + int(sy0), base_x + int(sx0));
+	bool has_tap1 = tid < 68u;
+	uint sy1 = 0u;
+	uint sx1 = 0u;
+	TileTap tap1;
+	if (has_tap1) {
+		uint idx1 = tid + 256u;
+		sy1 = idx1 / 18u;
+		sx1 = idx1 - sy1 * 18u;
+		tap1 = setup_tap(base_y + int(sy1), base_x + int(sx1));
+	}
+
+	uint f4_plane = params.f4_h * params.f4_w;
+	uint src_plane = params.tile_h * params.tile_w;
 	for (uint ic = 0u; ic < params.in_ch; ++ic) {
-		for (uint idx = tid; idx < 324u; idx += 256u) {
-			uint sy = idx / 18u;
-			uint sx = idx - sy * 18u;
-			s_tile[sy][sx] = load_input(ic, base_y + int(sy), base_x + int(sx));
+		s_tile[sy0][sx0] = eval_tap(ic, f4_plane, src_plane, tap0);
+		if (has_tap1) {
+			s_tile[sy1][sx1] = eval_tap(ic, f4_plane, src_plane, tap1);
 		}
 		barrier();
 

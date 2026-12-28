@@ -2241,11 +2241,13 @@ static bool _guess_expression_type(GDScriptParser::CompletionContext &p_context,
 						break;
 					}
 
-					if (base.value.get_type() == Variant::DICTIONARY && base.value.operator Dictionary().has(String(subscript->attribute->name))) {
-						Variant value = base.value.operator Dictionary()[String(subscript->attribute->name)];
-						r_type = _type_from_variant(value, p_context);
-						found = true;
-						break;
+					if (base.value.get_type() == Variant::DICTIONARY) {
+						const Dictionary base_dict = base.value.operator Dictionary();
+						if (const Variant *value_ptr = base_dict.getptr(String(subscript->attribute->name))) {
+							r_type = _type_from_variant(*value_ptr, p_context);
+							found = true;
+							break;
+						}
 					}
 
 					const GDScriptParser::DictionaryNode *dn = nullptr;
@@ -2295,11 +2297,13 @@ static bool _guess_expression_type(GDScriptParser::CompletionContext &p_context,
 
 					if (base.type.is_constant && index.type.is_constant) {
 						if (base.value.get_type() == Variant::DICTIONARY) {
-							Dictionary base_dict = base.value.operator Dictionary();
-							if (base_dict.get_key_validator().test_validate(index.value) && base_dict.has(index.value)) {
-								r_type = _type_from_variant(base_dict[index.value], p_context);
-								found = true;
-								break;
+							const Dictionary base_dict = base.value.operator Dictionary();
+							if (base_dict.get_key_validator().test_validate(index.value)) {
+								if (const Variant *val_ptr = base_dict.getptr(index.value)) {
+									r_type = _type_from_variant(*val_ptr, p_context);
+									found = true;
+									break;
+								}
 							}
 						} else {
 							bool valid;
@@ -2605,8 +2609,8 @@ static bool _guess_identifier_type(GDScriptParser::CompletionContext &p_context,
 				case GDScriptParser::DataType::CLASS:
 					if (base_type.class_type->has_function(p_context.current_function->identifier->name)) {
 						GDScriptParser::FunctionNode *parent_function = base_type.class_type->get_member(p_context.current_function->identifier->name).function;
-						if (parent_function->parameters_indices.has(p_identifier->name)) {
-							const GDScriptParser::ParameterNode *parameter = parent_function->parameters[parent_function->parameters_indices[p_identifier->name]];
+						if (const uint32_t *param_idx = parent_function->parameters_indices.getptr(p_identifier->name)) {
+							const GDScriptParser::ParameterNode *parameter = parent_function->parameters[*param_idx];
 							if ((!id_type.type.is_set() || id_type.type.is_variant()) && parameter->type_constraint.is_hard_type()) {
 								id_type.type = parameter->type_constraint;
 							}
@@ -2690,8 +2694,8 @@ static bool _guess_identifier_type(GDScriptParser::CompletionContext &p_context,
 	}
 
 	// Check global variables (including autoloads).
-	if (GDScriptLanguage::get_singleton()->get_named_globals_map().has(p_identifier->name)) {
-		r_type = _type_from_variant(GDScriptLanguage::get_singleton()->get_named_globals_map()[p_identifier->name], p_context);
+	if (const Variant *global_val = GDScriptLanguage::get_singleton()->get_named_globals_map().getptr(p_identifier->name)) {
+		r_type = _type_from_variant(*global_val, p_context);
 		return true;
 	}
 
@@ -2806,8 +2810,8 @@ static bool _guess_identifier_type_from_base(GDScriptParser::CompletionContext &
 				if (scr.is_valid()) {
 					HashMap<StringName, Variant> constants;
 					scr->get_constants(&constants);
-					if (constants.has(p_identifier)) {
-						r_type = _type_from_variant(constants[p_identifier], p_context);
+					if (const Variant *const_val = constants.getptr(p_identifier)) {
+						r_type = _type_from_variant(*const_val, p_context);
 						return true;
 					}
 
@@ -4606,8 +4610,8 @@ static Error _lookup_symbol_from_base(const GDScriptParser::DataType &p_base, co
 				}
 
 				const HashMap<StringName, int> &global_map = GDScriptLanguage::get_singleton()->get_global_map();
-				if (global_map.has(p_symbol)) {
-					Variant value = GDScriptLanguage::get_singleton()->get_global_array()[global_map[p_symbol]];
+				if (const int *global_idx = global_map.getptr(p_symbol)) {
+					Variant value = GDScriptLanguage::get_singleton()->get_global_array()[*global_idx];
 					if (value.get_type() == Variant::OBJECT) {
 						const Object *obj = value;
 						if (obj) {

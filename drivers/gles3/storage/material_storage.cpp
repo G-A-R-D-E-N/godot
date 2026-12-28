@@ -55,8 +55,11 @@ static void _fill_std140_variant_ubo_value(ShaderLanguage::DataType type, int p_
 
 			if (p_array_size > 0) {
 				PackedInt32Array ba = value;
-				for (int i = 0; i < ba.size(); i++) {
-					ba.set(i, ba[i] ? 1 : 0);
+				if (!ba.is_empty()) {
+					int32_t *ba_ptr = ba.ptrw();
+					for (int i = 0; i < ba.size(); i++) {
+						ba_ptr[i] = ba_ptr[i] ? 1 : 0;
+					}
 				}
 				write_array_std140<int32_t>(ba, gui, p_array_size, 4);
 			} else {
@@ -69,8 +72,11 @@ static void _fill_std140_variant_ubo_value(ShaderLanguage::DataType type, int p_
 
 			if (p_array_size > 0) {
 				PackedInt32Array ba = convert_array_std140<Vector2i, int32_t>(value);
-				for (int i = 0; i < ba.size(); i++) {
-					ba.set(i, ba[i] ? 1 : 0);
+				if (!ba.is_empty()) {
+					int32_t *ba_ptr = ba.ptrw();
+					for (int i = 0; i < ba.size(); i++) {
+						ba_ptr[i] = ba_ptr[i] ? 1 : 0;
+					}
 				}
 				write_array_std140<Vector2i>(ba, gui, p_array_size, 4);
 			} else {
@@ -84,8 +90,11 @@ static void _fill_std140_variant_ubo_value(ShaderLanguage::DataType type, int p_
 
 			if (p_array_size > 0) {
 				PackedInt32Array ba = convert_array_std140<Vector3i, int32_t>(value);
-				for (int i = 0; i < ba.size(); i++) {
-					ba.set(i, ba[i] ? 1 : 0);
+				if (!ba.is_empty()) {
+					int32_t *ba_ptr = ba.ptrw();
+					for (int i = 0; i < ba.size(); i++) {
+						ba_ptr[i] = ba_ptr[i] ? 1 : 0;
+					}
 				}
 				write_array_std140<Vector3i>(ba, gui, p_array_size, 4);
 			} else {
@@ -100,8 +109,11 @@ static void _fill_std140_variant_ubo_value(ShaderLanguage::DataType type, int p_
 
 			if (p_array_size > 0) {
 				PackedInt32Array ba = convert_array_std140<Vector4i, int32_t>(value);
-				for (int i = 0; i < ba.size(); i++) {
-					ba.set(i, ba[i] ? 1 : 0);
+				if (!ba.is_empty()) {
+					int32_t *ba_ptr = ba.ptrw();
+					for (int i = 0; i < ba.size(); i++) {
+						ba_ptr[i] = ba_ptr[i] ? 1 : 0;
+					}
 				}
 				write_array_std140<Vector4i>(ba, gui, p_array_size, 4);
 			} else {
@@ -511,29 +523,23 @@ void ShaderData::set_path_hint(const String &p_hint) {
 
 void ShaderData::set_default_texture_parameter(const StringName &p_name, RID p_texture, int p_index) {
 	if (!p_texture.is_valid()) {
-		if (default_texture_params.has(p_name) && default_texture_params[p_name].has(p_index)) {
-			default_texture_params[p_name].erase(p_index);
-
-			if (default_texture_params[p_name].is_empty()) {
+		if (HashMap<int, RID> *params = default_texture_params.getptr(p_name)) {
+			if (params->erase(p_index) && params->is_empty()) {
 				default_texture_params.erase(p_name);
 			}
 		}
 	} else {
-		if (!default_texture_params.has(p_name)) {
-			default_texture_params[p_name] = HashMap<int, RID>();
-		}
 		default_texture_params[p_name][p_index] = p_texture;
 	}
 }
 
 Variant ShaderData::get_default_parameter(const StringName &p_parameter) const {
-	if (uniforms.has(p_parameter)) {
-		ShaderLanguage::ShaderNode::Uniform uniform = uniforms[p_parameter];
-		Vector<ShaderLanguage::Scalar> default_value = uniform.default_value;
+	if (const ShaderLanguage::ShaderNode::Uniform *uniform = uniforms.getptr(p_parameter)) {
+		const Vector<ShaderLanguage::Scalar> &default_value = uniform->default_value;
 		if (default_value.is_empty()) {
-			return ShaderLanguage::get_default_datatype_value(uniform.type, uniform.array_size, uniform.hint);
+			return ShaderLanguage::get_default_datatype_value(uniform->type, uniform->array_size, uniform->hint);
 		}
-		return ShaderLanguage::constant_value_to_variant(default_value, uniform.type, uniform.array_size, uniform.hint);
+		return ShaderLanguage::constant_value_to_variant(default_value, uniform->type, uniform->array_size, uniform->hint);
 	}
 	return Variant();
 }

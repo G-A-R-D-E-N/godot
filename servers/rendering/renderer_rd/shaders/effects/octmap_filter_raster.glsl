@@ -186,13 +186,19 @@ void main() {
 					coeffsWeight[iCoeff] = data.coeffs[mip_level][4][iCoeff][index];
 				}
 
+				vec4 dir0 = coeffsDir0[0] + coeffsDir0[1] * theta2 + coeffsDir0[2] * phi2;
+				vec4 dir1 = coeffsDir1[0] + coeffsDir1[1] * theta2 + coeffsDir1[2] * phi2;
+				vec4 dir2 = coeffsDir2[0] + coeffsDir2[1] * theta2 + coeffsDir2[2] * phi2;
+				vec4 levels = coeffsLevel[0] + coeffsLevel[1] * theta2 + coeffsLevel[2] * phi2;
+				vec4 weights = coeffsWeight[0] + coeffsWeight[1] * theta2 + coeffsWeight[2] * phi2;
+
 				for (int iSubTap = 0; iSubTap < 4; iSubTap++) {
 					// determine sample attributes (dir, weight, mip_level)
-					vec3 sample_dir = frameX * (coeffsDir0[0][iSubTap] + coeffsDir0[1][iSubTap] * theta2 + coeffsDir0[2][iSubTap] * phi2) + frameY * (coeffsDir1[0][iSubTap] + coeffsDir1[1][iSubTap] * theta2 + coeffsDir1[2][iSubTap] * phi2) + frameZ * (coeffsDir2[0][iSubTap] + coeffsDir2[1][iSubTap] * theta2 + coeffsDir2[2][iSubTap] * phi2);
+					vec3 sample_dir = frameX * dir0[iSubTap] + frameY * dir1[iSubTap] + frameZ * dir2[iSubTap];
 
-					float sample_level = coeffsLevel[0][iSubTap] + coeffsLevel[1][iSubTap] * theta2 + coeffsLevel[2][iSubTap] * phi2;
+					float sample_level = levels[iSubTap];
 
-					float sample_weight = coeffsWeight[0][iSubTap] + coeffsWeight[1][iSubTap] * theta2 + coeffsWeight[2][iSubTap] * phi2;
+					float sample_weight = weights[iSubTap];
 #else
 				vec4 coeffsDir0 = data.coeffs[mip_level][0][index];
 				vec4 coeffsDir1 = data.coeffs[mip_level][1][index];

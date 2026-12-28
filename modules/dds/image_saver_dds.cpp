@@ -35,6 +35,8 @@
 #include "core/io/file_access.h"
 #include "core/io/stream_peer.h"
 
+#include <climits>
+
 Error save_dds(const String &p_path, const Ref<Image> &p_img) {
 	Vector<uint8_t> buffer = save_dds_buffer(p_img);
 
@@ -338,10 +340,37 @@ void _get_dds_pixel_bitmask(Image::Format p_format, uint32_t &r_bit_count, uint3
 }
 
 Vector<uint8_t> save_dds_buffer(const Ref<Image> &p_img) {
+	const Image *image = p_img.ptr();
+	const Image::Format img_format = image->get_format();
+	DDSFormat dds_format = _image_format_to_dds_format(img_format);
+	ERR_FAIL_COND_V_MSG(dds_format == DDS_MAX, Vector<uint8_t>(), vformat("DDS: Cannot save image with format %s.", Image::get_format_name(img_format)));
+
+	const DDSFormatInfo &info = dds_format_info[dds_format];
+	const DDSFormatType format_type = _dds_format_get_type(dds_format);
+	const uint32_t height = image->get_height();
+	const uint32_t width = image->get_width();
+	const uint32_t mipmaps = image->get_mipmap_count() + 1;
+
+	uint64_t total_size = (format_type == DDFT_DXGI) ? 148 : 128;
+	for (uint32_t mip_i = 0; mip_i < mipmaps; mip_i++) {
+		const uint32_t mip_width = MAX(1u, width >> mip_i);
+		const uint32_t mip_height = MAX(1u, height >> mip_i);
+		uint32_t mip_size = 0;
+		if (info.compressed) {
+			const uint32_t blocks_x = (mip_width + info.divisor - 1) / info.divisor;
+			const uint32_t blocks_y = (mip_height + info.divisor - 1) / info.divisor;
+			mip_size = blocks_x * blocks_y * info.block_size;
+		} else {
+			mip_size = mip_width * mip_height * info.block_size;
+		}
+		total_size += mip_size;
+	}
+
 	Ref<StreamPeerBuffer> stream_buffer;
 	stream_buffer.instantiate();
-
-	Ref<Image> image = p_img;
+	if (total_size <= (uint64_t)INT_MAX) {
+		stream_buffer->resize((int)total_size);
+	}
 
 	stream_buffer->put_u32(DDS_MAGIC);
 	stream_buffer->put_u32(DDS_HEADER_SIZE);
@@ -353,19 +382,10 @@ Vector<uint8_t> save_dds_buffer(const Ref<Image> &p_img) {
 	}
 
 	stream_buffer->put_u32(flags);
-
-	uint32_t height = image->get_height();
 	stream_buffer->put_u32(height);
-
-	uint32_t width = image->get_width();
 	stream_buffer->put_u32(width);
 
-	DDSFormat dds_format = _image_format_to_dds_format(image->get_format());
-	ERR_FAIL_COND_V_MSG(dds_format == DDS_MAX, Vector<uint8_t>(), vformat("DDS: Cannot save image with format %s.", Image::get_format_name(image->get_format())));
-
-	const DDSFormatInfo &info = dds_format_info[dds_format];
-
-	uint32_t depth = 1; // Default depth for 2D textures
+	uint32_t depth = 1;
 
 	uint32_t pitch;
 	if (info.compressed) {
@@ -376,25 +396,19 @@ Vector<uint8_t> save_dds_buffer(const Ref<Image> &p_img) {
 
 	stream_buffer->put_u32(pitch);
 	stream_buffer->put_u32(depth);
-
-	uint32_t mipmaps = image->get_mipmap_count() + 1;
 	stream_buffer->put_u32(mipmaps);
 
-	uint32_t reserved = 0;
-	for (int i = 0; i < 11; i++) {
-		stream_buffer->put_u32(reserved);
-	}
+	static const uint32_t reserved[11] = {};
+	stream_buffer->put_data(reinterpret_cast<const uint8_t *>(reserved), sizeof(reserved));
 
 	stream_buffer->put_u32(DDS_PIXELFORMAT_SIZE);
 
 	uint32_t pf_flags = 0;
 
-	DDSFormatType format_type = _dds_format_get_type(dds_format);
-
 	if (format_type == DDFT_BITMASK) {
 		pf_flags = DDPF_RGB;
 
-		if (image->get_format() == Image::FORMAT_LA8 || image->get_format() == Image::FORMAT_RG8 || image->get_format() == Image::FORMAT_RGBA8 || image->get_format() == Image::FORMAT_RGBA4444) {
+		if (img_format == Image::FORMAT_LA8 || img_format == Image::FORMAT_RG8 || img_format == Image::FORMAT_RGBA8 || img_format == Image::FORMAT_RGBA4444) {
 			pf_flags |= DDPF_ALPHAPIXELS;
 		}
 	} else {
@@ -406,11 +420,10 @@ Vector<uint8_t> save_dds_buffer(const Ref<Image> &p_img) {
 	bool needs_pixeldata_swap = false;
 
 	if (format_type == DDFT_BITMASK) {
-		// Uncompressed bitmasked.
-		stream_buffer->put_u32(0); // FourCC
+		stream_buffer->put_u32(0);
 
 		uint32_t bit_count, r_mask, g_mask, b_mask, a_mask;
-		_get_dds_pixel_bitmask(image->get_format(), bit_count, r_mask, g_mask, b_mask, a_mask);
+		_get_dds_pixel_bitmask(img_format, bit_count, r_mask, g_mask, b_mask, a_mask);
 
 		stream_buffer->put_u32(bit_count);
 		stream_buffer->put_u32(r_mask);
@@ -418,47 +431,39 @@ Vector<uint8_t> save_dds_buffer(const Ref<Image> &p_img) {
 		stream_buffer->put_u32(b_mask);
 		stream_buffer->put_u32(a_mask);
 
-		if (image->get_format() == Image::FORMAT_RGBA4444 || image->get_format() == Image::FORMAT_RGB8) {
+		if (img_format == Image::FORMAT_RGBA4444 || img_format == Image::FORMAT_RGB8) {
 			needs_pixeldata_swap = true;
 		}
 	} else if (format_type == DDFT_FOURCC) {
-		// FourCC.
-		uint32_t fourcc = _image_format_to_fourcc_format(image->get_format());
+		uint32_t fourcc = _image_format_to_fourcc_format(img_format);
 		stream_buffer->put_u32(fourcc);
 
-		stream_buffer->put_u32(0); // Bit count
-		stream_buffer->put_u32(0); // R Bitmask
-		stream_buffer->put_u32(0); // G Bitmask
-		stream_buffer->put_u32(0); // B Bitmask
-		stream_buffer->put_u32(0); // A Bitmask
+		static const uint32_t zero_masks[5] = {};
+		stream_buffer->put_data(reinterpret_cast<const uint8_t *>(zero_masks), sizeof(zero_masks));
 	} else {
-		// DXGI format and DX10 header.
 		stream_buffer->put_u32(DDFCC_DX10);
 
-		stream_buffer->put_u32(0); // Bit count
-		stream_buffer->put_u32(0); // R Bitmask
-		stream_buffer->put_u32(0); // G Bitmask
-		stream_buffer->put_u32(0); // B Bitmask
-		stream_buffer->put_u32(0); // A Bitmask
+		static const uint32_t zero_masks[5] = {};
+		stream_buffer->put_data(reinterpret_cast<const uint8_t *>(zero_masks), sizeof(zero_masks));
 	}
 
 	uint32_t caps1 = info.compressed ? DDSD_LINEARSIZE : DDSD_PITCH;
 	stream_buffer->put_u32(caps1);
 
-	stream_buffer->put_u32(0); // Caps2
-	stream_buffer->put_u32(0); // Caps3
-	stream_buffer->put_u32(0); // Caps4
-	stream_buffer->put_u32(0); // Reserved 2
+	static const uint32_t zero_caps[4] = {};
+	stream_buffer->put_data(reinterpret_cast<const uint8_t *>(zero_caps), sizeof(zero_caps));
 
 	if (format_type == DDFT_DXGI) {
-		// DX10 header.
-		uint32_t dxgi_format = _image_format_to_dxgi_format(image->get_format());
+		uint32_t dxgi_format = _image_format_to_dxgi_format(img_format);
 		stream_buffer->put_u32(dxgi_format);
 		stream_buffer->put_u32(DX10D_2D);
-		stream_buffer->put_u32(0); // Misc flags 1
-		stream_buffer->put_u32(1); // Array size
-		stream_buffer->put_u32(0); // Misc flags 2
+		stream_buffer->put_u32(0);
+		stream_buffer->put_u32(1);
+		stream_buffer->put_u32(0);
 	}
+
+	const uint8_t *img_ptr = image->ptr();
+	Vector<uint8_t> swap_buf;
 
 	for (uint32_t mip_i = 0; mip_i < mipmaps; mip_i++) {
 		uint32_t mip_width = MAX(1u, width >> mip_i);
@@ -473,48 +478,39 @@ Vector<uint8_t> save_dds_buffer(const Ref<Image> &p_img) {
 			expected_size = mip_width * mip_height * info.block_size;
 		}
 
+		int64_t ofs, size;
+		image->get_mipmap_offset_and_size(mip_i, ofs, size);
+
+		ERR_FAIL_COND_V_MSG(size != expected_size, Vector<uint8_t>(),
+				"Image data size mismatch for mipmap level " + itos(mip_i) +
+						". Expected size: " + itos(expected_size) + ", actual size: " + itos(size) + ".");
+
 		if (needs_pixeldata_swap) {
-			// The image's channels need to be swapped.
-			Ref<Image> mip_image = image->get_image_from_mipmap(mip_i);
-			Vector<uint8_t> data = mip_image->get_data();
+			if (size > 0) {
+				swap_buf.resize_uninitialized(size);
+				const uint8_t *src = img_ptr + ofs;
+				uint8_t *wb = swap_buf.ptrw();
 
-			ERR_FAIL_COND_V_MSG(data.size() != expected_size, Vector<uint8_t>(),
-					"Image data size mismatch for mipmap level " + itos(mip_i) +
-							". Expected size: " + itos(expected_size) + ", actual size: " + itos(data.size()) + ".");
+				if (img_format == Image::FORMAT_RGBA4444) {
+					for (int64_t data_i = 0; data_i < size; data_i += 2) {
+						uint8_t ar = src[data_i + 0];
+						uint8_t gb = src[data_i + 1];
 
-			if (mip_image->get_format() == Image::FORMAT_RGBA4444) {
-				// RGBA4 to BGRA4
-				const int64_t data_size = data.size();
-				uint8_t *wb = data.ptrw();
-
-				for (int64_t data_i = 0; data_i < data_size; data_i += 2) {
-					uint8_t ar = wb[data_i + 0];
-					uint8_t gb = wb[data_i + 1];
-
-					wb[data_i + 1] = ((ar & 0x0F) << 4) | ((gb & 0xF0) >> 4);
-					wb[data_i + 0] = ((ar & 0xF0) >> 4) | ((gb & 0x0F) << 4);
+						wb[data_i + 1] = ((ar & 0x0F) << 4) | ((gb & 0xF0) >> 4);
+						wb[data_i + 0] = ((ar & 0xF0) >> 4) | ((gb & 0x0F) << 4);
+					}
+				} else if (img_format == Image::FORMAT_RGB8) {
+					for (int64_t data_i = 0; data_i < size; data_i += 3) {
+						wb[data_i + 0] = src[data_i + 2];
+						wb[data_i + 1] = src[data_i + 1];
+						wb[data_i + 2] = src[data_i + 0];
+					}
 				}
-			} else if (mip_image->get_format() == Image::FORMAT_RGB8) {
-				// RGB8 to BGR8
-				const int64_t data_size = data.size();
-				uint8_t *wb = data.ptrw();
 
-				for (int64_t data_i = 0; data_i < data_size; data_i += 3) {
-					SWAP(wb[data_i], wb[data_i + 2]);
-				}
+				stream_buffer->put_data(swap_buf.ptr(), size);
 			}
-
-			stream_buffer->put_data(data.ptr(), data.size());
 		} else {
-			int64_t ofs, size;
-
-			image->get_mipmap_offset_and_size(mip_i, ofs, size);
-
-			ERR_FAIL_COND_V_MSG(size != expected_size, Vector<uint8_t>(),
-					"Image data size mismatch for mipmap level " + itos(mip_i) +
-							". Expected size: " + itos(expected_size) + ", actual size: " + itos(size) + ".");
-
-			stream_buffer->put_data(image->ptr() + ofs, size);
+			stream_buffer->put_data(img_ptr + ofs, size);
 		}
 	}
 

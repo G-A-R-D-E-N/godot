@@ -71,9 +71,11 @@ float ProceduralSkyMaterial::get_sky_curve() const {
 
 void ProceduralSkyMaterial::set_sky_energy_multiplier(float p_multiplier) {
 	sky_energy_multiplier = p_multiplier;
-	RS::get_singleton()->material_set_param(_get_material(), "sky_top_color", sky_top_color * sky_energy_multiplier);
-	RS::get_singleton()->material_set_param(_get_material(), "sky_horizon_color", sky_horizon_color * sky_energy_multiplier);
-	RS::get_singleton()->material_set_param(_get_material(), "sky_cover_modulate", Color(sky_cover_modulate.r, sky_cover_modulate.g, sky_cover_modulate.b, sky_cover_modulate.a * sky_energy_multiplier));
+	RS *rs = RS::get_singleton();
+	const RID mat = _get_material();
+	rs->material_set_param(mat, "sky_top_color", sky_top_color * sky_energy_multiplier);
+	rs->material_set_param(mat, "sky_horizon_color", sky_horizon_color * sky_energy_multiplier);
+	rs->material_set_param(mat, "sky_cover_modulate", Color(sky_cover_modulate.r, sky_cover_modulate.g, sky_cover_modulate.b, sky_cover_modulate.a * sky_energy_multiplier));
 }
 
 float ProceduralSkyMaterial::get_sky_energy_multiplier() const {
@@ -82,17 +84,20 @@ float ProceduralSkyMaterial::get_sky_energy_multiplier() const {
 
 void ProceduralSkyMaterial::set_sky_cover(const Ref<Texture2D> &p_sky_cover) {
 	sky_cover = p_sky_cover;
+	RS *rs = RS::get_singleton();
+	const RID mat = _get_material();
+	const bool has_cover = p_sky_cover.is_valid();
 
-	if (p_sky_cover.is_valid()) {
-		RS::get_singleton()->material_set_param(_get_material(), "sky_cover", p_sky_cover->get_rid());
+	if (has_cover) {
+		rs->material_set_param(mat, "sky_cover", p_sky_cover->get_rid());
 	} else {
-		RS::get_singleton()->material_set_param(_get_material(), "sky_cover", Variant());
+		rs->material_set_param(mat, "sky_cover", Variant());
 	}
 
-	_update_shader(use_debanding, sky_cover.is_valid());
+	_update_shader(use_debanding, has_cover);
 
 	if (shader_set) {
-		RS::get_singleton()->material_set_shader(_get_material(), get_shader_cache());
+		rs->material_set_shader(mat, get_shader_cache());
 	}
 }
 
@@ -140,8 +145,10 @@ float ProceduralSkyMaterial::get_ground_curve() const {
 
 void ProceduralSkyMaterial::set_ground_energy_multiplier(float p_multiplier) {
 	ground_energy_multiplier = p_multiplier;
-	RS::get_singleton()->material_set_param(_get_material(), "ground_bottom_color", ground_bottom_color * ground_energy_multiplier);
-	RS::get_singleton()->material_set_param(_get_material(), "ground_horizon_color", ground_horizon_color * ground_energy_multiplier);
+	RS *rs = RS::get_singleton();
+	const RID mat = _get_material();
+	rs->material_set_param(mat, "ground_bottom_color", ground_bottom_color * ground_energy_multiplier);
+	rs->material_set_param(mat, "ground_horizon_color", ground_horizon_color * ground_energy_multiplier);
 }
 
 float ProceduralSkyMaterial::get_ground_energy_multiplier() const {
@@ -290,9 +297,10 @@ void ProceduralSkyMaterial::_bind_methods() {
 }
 
 void ProceduralSkyMaterial::cleanup_shader() {
+	RS *rs = RS::get_singleton();
 	for (int i = 0; i < 4; i++) {
 		if (shader_cache[i].is_valid()) {
-			RS::get_singleton()->free_rid(shader_cache[i]);
+			rs->free_rid(shader_cache[i]);
 		}
 	}
 }
@@ -301,10 +309,11 @@ void ProceduralSkyMaterial::_update_shader(bool p_use_debanding, bool p_use_sky_
 	MutexLock shader_lock(shader_mutex);
 	int index = int(p_use_debanding) + int(p_use_sky_cover) * 2;
 	if (shader_cache[index].is_null()) {
-		shader_cache[index] = RS::get_singleton()->shader_create();
+		RS *rs = RS::get_singleton();
+		shader_cache[index] = rs->shader_create();
 
 		// Add a comment to describe the shader origin (useful when converting to ShaderMaterial).
-		RS::get_singleton()->shader_set_code(shader_cache[index], vformat(R"(
+		rs->shader_set_code(shader_cache[index], vformat(R"(
 // NOTE: Shader automatically converted from )" GODOT_VERSION_NAME " " GODOT_VERSION_FULL_CONFIG R"('s ProceduralSkyMaterial.
 
 shader_type sky;
@@ -480,9 +489,10 @@ Mutex PanoramaSkyMaterial::shader_mutex;
 RID PanoramaSkyMaterial::shader_cache[2];
 
 void PanoramaSkyMaterial::cleanup_shader() {
+	RS *rs = RS::get_singleton();
 	for (int i = 0; i < 2; i++) {
 		if (shader_cache[i].is_valid()) {
-			RS::get_singleton()->free_rid(shader_cache[i]);
+			rs->free_rid(shader_cache[i]);
 		}
 	}
 }
@@ -491,10 +501,11 @@ void PanoramaSkyMaterial::_update_shader(bool p_filter) {
 	MutexLock shader_lock(shader_mutex);
 	int index = int(p_filter);
 	if (shader_cache[index].is_null()) {
-		shader_cache[index] = RS::get_singleton()->shader_create();
+		RS *rs = RS::get_singleton();
+		shader_cache[index] = rs->shader_create();
 
 		// Add a comment to describe the shader origin (useful when converting to ShaderMaterial).
-		RS::get_singleton()->shader_set_code(shader_cache[index], vformat(R"(
+		rs->shader_set_code(shader_cache[index], vformat(R"(
 // NOTE: Shader automatically converted from )" GODOT_VERSION_NAME " " GODOT_VERSION_FULL_CONFIG R"('s PanoramaSkyMaterial.
 
 shader_type sky;
@@ -617,16 +628,19 @@ bool PhysicalSkyMaterial::get_use_debanding() const {
 
 void PhysicalSkyMaterial::set_night_sky(const Ref<Texture2D> &p_night_sky) {
 	night_sky = p_night_sky;
-	if (p_night_sky.is_valid()) {
-		RS::get_singleton()->material_set_param(_get_material(), "night_sky", p_night_sky->get_rid());
+	RS *rs = RS::get_singleton();
+	const RID mat = _get_material();
+	const bool has_night_sky = p_night_sky.is_valid();
+	if (has_night_sky) {
+		rs->material_set_param(mat, "night_sky", p_night_sky->get_rid());
 	} else {
-		RS::get_singleton()->material_set_param(_get_material(), "night_sky", Variant());
+		rs->material_set_param(mat, "night_sky", Variant());
 	}
 
-	_update_shader(use_debanding, night_sky.is_valid());
+	_update_shader(use_debanding, has_night_sky);
 
 	if (shader_set) {
-		RS::get_singleton()->material_set_shader(_get_material(), get_shader_cache());
+		rs->material_set_shader(mat, get_shader_cache());
 	}
 }
 
@@ -722,9 +736,10 @@ void PhysicalSkyMaterial::_bind_methods() {
 }
 
 void PhysicalSkyMaterial::cleanup_shader() {
+	RS *rs = RS::get_singleton();
 	for (int i = 0; i < 4; i++) {
 		if (shader_cache[i].is_valid()) {
-			RS::get_singleton()->free_rid(shader_cache[i]);
+			rs->free_rid(shader_cache[i]);
 		}
 	}
 }
@@ -733,10 +748,11 @@ void PhysicalSkyMaterial::_update_shader(bool p_use_debanding, bool p_use_night_
 	MutexLock shader_lock(shader_mutex);
 	int index = int(p_use_debanding) + int(p_use_night_sky) * 2;
 	if (shader_cache[index].is_null()) {
-		shader_cache[index] = RS::get_singleton()->shader_create();
+		RS *rs = RS::get_singleton();
+		shader_cache[index] = rs->shader_create();
 
 		// Add a comment to describe the shader origin (useful when converting to ShaderMaterial).
-		RS::get_singleton()->shader_set_code(shader_cache[index], vformat(R"(
+		rs->shader_set_code(shader_cache[index], vformat(R"(
 // NOTE: Shader automatically converted from )" GODOT_VERSION_NAME " " GODOT_VERSION_FULL_CONFIG R"('s PhysicalSkyMaterial.
 
 shader_type sky;

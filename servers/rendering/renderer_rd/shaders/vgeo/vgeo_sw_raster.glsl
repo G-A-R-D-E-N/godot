@@ -75,7 +75,7 @@ int get_edge(ivec2 p_d, ivec2 p_from, ivec2 p_point) {
 	return p_d.x * q.y - p_d.y * q.x;
 }
 
-void rasterize_triangle(uvec3 p_idx, uint p_visible_cluster_id, uint p_tri_id, bool p_double_sided, float p_fade_alpha) {
+void rasterize_triangle(uvec3 p_idx, uint p_visible_cluster_id, uint p_tri_id, bool p_double_sided, float p_fade_alpha, bool p_no_fade, uint p_fade_step, ivec2 p_vp_max) {
 	if ((s_vert_valid[p_idx.x] & s_vert_valid[p_idx.y] & s_vert_valid[p_idx.z]) == 0u) {
 		return;
 	}
@@ -87,7 +87,8 @@ void rasterize_triangle(uvec3 p_idx, uint p_visible_cluster_id, uint p_tri_id, b
 	float z1 = s_depth[p_idx.y];
 	float z2 = s_depth[p_idx.z];
 
-	int area2 = get_edge(fp1 - fp0, fp0, fp2);
+	ivec2 d2 = fp1 - fp0;
+	int area2 = get_edge(d2, fp0, fp2);
 	if (area2 < 0 && p_double_sided) {
 		ivec2 tfp = fp1;
 		fp1 = fp2;
@@ -96,6 +97,7 @@ void rasterize_triangle(uvec3 p_idx, uint p_visible_cluster_id, uint p_tri_id, b
 		z1 = z2;
 		z2 = tz;
 		area2 = -area2;
+		d2 = fp1 - fp0;
 	}
 	if (area2 <= 0) {
 		return;
@@ -103,10 +105,9 @@ void rasterize_triangle(uvec3 p_idx, uint p_visible_cluster_id, uint p_tri_id, b
 
 	ivec2 min_fp = min(min(fp0, fp1), fp2);
 	ivec2 max_fp = max(max(fp0, fp1), fp2);
-	ivec2 vp_max = ivec2(params.viewport_params.xy) - ivec2(1);
 
 	ivec2 min_px = max((min_fp + 127) >> VGEO_VISBUF_SUBPIXEL_BITS, ivec2(0));
-	ivec2 max_px = min((max_fp - 128) >> VGEO_VISBUF_SUBPIXEL_BITS, vp_max);
+	ivec2 max_px = min((max_fp - 128) >> VGEO_VISBUF_SUBPIXEL_BITS, p_vp_max);
 	if (min_px.x > max_px.x || min_px.y > max_px.y) {
 		return;
 	}
@@ -117,7 +118,6 @@ void rasterize_triangle(uvec3 p_idx, uint p_visible_cluster_id, uint p_tri_id, b
 
 	ivec2 d0 = fp2 - fp1;
 	ivec2 d1 = fp0 - fp2;
-	ivec2 d2 = fp1 - fp0;
 	int b0 = is_top_left_edge(d0) ? 0 : 1;
 	int b1 = is_top_left_edge(d1) ? 0 : 1;
 	int b2 = is_top_left_edge(d2) ? 0 : 1;
@@ -126,7 +126,13 @@ void rasterize_triangle(uvec3 p_idx, uint p_visible_cluster_id, uint p_tri_id, b
 	int row_w0 = get_edge(d0, fp1, p_start);
 	int row_w1 = get_edge(d1, fp2, p_start);
 	int row_w2 = get_edge(d2, fp0, p_start);
-	bool no_fade = p_fade_alpha >= 0.999;
+
+	int step_x0 = d0.y << VGEO_VISBUF_SUBPIXEL_BITS;
+	int step_x1 = d1.y << VGEO_VISBUF_SUBPIXEL_BITS;
+	int step_x2 = d2.y << VGEO_VISBUF_SUBPIXEL_BITS;
+	int step_y0 = d0.x << VGEO_VISBUF_SUBPIXEL_BITS;
+	int step_y1 = d1.x << VGEO_VISBUF_SUBPIXEL_BITS;
+	int step_y2 = d2.x << VGEO_VISBUF_SUBPIXEL_BITS;
 
 	for (int py = min_px.y; py <= max_px.y; py++) {
 		int w0 = row_w0;
@@ -136,23 +142,23 @@ void rasterize_triangle(uvec3 p_idx, uint p_visible_cluster_id, uint p_tri_id, b
 			if (w0 >= b0 && w1 >= b1 && w2 >= b2) {
 				precise float depth = z0 + (float(w1) * dz1 + float(w2) * dz2);
 				if (depth > 0.0 && depth <= 1.0) {
-					if (no_fade || !vgeo_is_faded_away(ivec2(px, py), p_fade_alpha, vgeo_get_fade_step(cluster_view.data))) {
+					if (p_no_fade || !vgeo_is_faded_away(ivec2(px, py), p_fade_alpha, p_fade_step)) {
 						write_visbuf_pixel(ivec2(px, py), depth, p_visible_cluster_id, p_tri_id);
 					}
 				}
 			}
-			w0 -= d0.y << VGEO_VISBUF_SUBPIXEL_BITS;
-			w1 -= d1.y << VGEO_VISBUF_SUBPIXEL_BITS;
-			w2 -= d2.y << VGEO_VISBUF_SUBPIXEL_BITS;
+			w0 -= step_x0;
+			w1 -= step_x1;
+			w2 -= step_x2;
 		}
-		row_w0 += d0.x << VGEO_VISBUF_SUBPIXEL_BITS;
-		row_w1 += d1.x << VGEO_VISBUF_SUBPIXEL_BITS;
-		row_w2 += d2.x << VGEO_VISBUF_SUBPIXEL_BITS;
+		row_w0 += step_y0;
+		row_w1 += step_y1;
+		row_w2 += step_y2;
 	}
 }
 
 void main() {
-	uint queue_idx = gl_WorkGroupID.y * 64u + gl_WorkGroupID.x;
+	uint queue_idx = (gl_WorkGroupID.y << 6u) + gl_WorkGroupID.x;
 	if (queue_idx >= sw_queue.count) {
 		return;
 	}
@@ -181,14 +187,28 @@ void main() {
 	bool double_sided = (cref.draw_flags & VGEO_DRAW_DOUBLE_SIDED) != 0u;
 	bool mirrored = vgeo_is_mirrored(placement);
 	float fade_alpha = vgeo_get_fade(cref.draw_flags);
+	bool no_fade = fade_alpha >= 0.999;
+	uint fade_step = no_fade ? 0u : vgeo_get_fade_step(cluster_view.data);
+	ivec2 vp_max = ivec2(params.viewport_params.xy) - ivec2(1);
 	for (uint tri = tid; tri < m.triangle_count; tri += 64u) {
+#ifdef VGEO_COMPACT_GEOMETRY
+		uint first_bit = tri * 18u;
+		uint first_shift = first_bit & 31u;
+		uint word_idx = m.triangle_offset + (first_bit >> 5u);
+		uint corners = packed_triangles.packed_bytes[word_idx] >> first_shift;
+		if (first_shift > 14u) {
+			corners |= (packed_triangles.packed_bytes[word_idx + 1u] << 1u) << (31u - first_shift);
+		}
+		uvec3 idx = uvec3(corners & 63u, (corners >> 6u) & 63u, (corners >> 12u) & 63u);
+#else
 		uvec3 idx = uvec3(
 				vgeo_load_corner(packed_triangles.packed_bytes, m, tri, 0u),
 				vgeo_load_corner(packed_triangles.packed_bytes, m, tri, 1u),
 				vgeo_load_corner(packed_triangles.packed_bytes, m, tri, 2u));
+#endif
 		if (mirrored) {
 			idx = idx.xzy;
 		}
-		rasterize_triangle(idx, slot, tri, double_sided, fade_alpha);
+		rasterize_triangle(idx, slot, tri, double_sided, fade_alpha, no_fade, fade_step, vp_max);
 	}
 }

@@ -40,16 +40,17 @@
 #define TEST_MOTION_MARGIN_MIN_VALUE 0.0001
 #define TEST_MOTION_MIN_CONTACT_DEPTH_FACTOR 0.05
 
-_FORCE_INLINE_ static bool _can_collide_with(GodotCollisionObject2D *p_object, uint32_t p_collision_mask, bool p_collide_with_bodies, bool p_collide_with_areas) {
+_FORCE_INLINE_ static bool _can_collide_with(const GodotCollisionObject2D *p_object, uint32_t p_collision_mask, bool p_collide_with_bodies, bool p_collide_with_areas) {
 	if (!(p_object->get_collision_layer() & p_collision_mask)) {
 		return false;
 	}
 
-	if (p_object->get_type() == GodotCollisionObject2D::TYPE_AREA && !p_collide_with_areas) {
+	const GodotCollisionObject2D::Type type = p_object->get_type();
+	if (type == GodotCollisionObject2D::TYPE_AREA && !p_collide_with_areas) {
 		return false;
 	}
 
-	if (p_object->get_type() == GodotCollisionObject2D::TYPE_BODY && !p_collide_with_bodies) {
+	if (type == GodotCollisionObject2D::TYPE_BODY && !p_collide_with_bodies) {
 		return false;
 	}
 
@@ -68,17 +69,21 @@ int GodotPhysicsDirectSpaceState2D::intersect_point(const PS2DT::PointParameters
 	int amount = space->broadphase->cull_aabb(aabb, space->intersection_query_results, GodotSpace2D::INTERSECTION_QUERY_MAX, space->intersection_query_subindex_results);
 
 	int cc = 0;
+	const bool has_exclude = !p_parameters.exclude.is_empty();
 
 	for (int i = 0; i < amount; i++) {
-		if (!_can_collide_with(space->intersection_query_results[i], p_parameters.collision_mask, p_parameters.collide_with_bodies, p_parameters.collide_with_areas)) {
-			continue;
-		}
-
-		if (p_parameters.exclude.has(space->intersection_query_results[i]->get_self())) {
-			continue;
+		if (cc >= p_result_max) {
+			break;
 		}
 
 		const GodotCollisionObject2D *col_obj = space->intersection_query_results[i];
+		if (!_can_collide_with(col_obj, p_parameters.collision_mask, p_parameters.collide_with_bodies, p_parameters.collide_with_areas)) {
+			continue;
+		}
+
+		if (has_exclude && p_parameters.exclude.has(col_obj->get_self())) {
+			continue;
+		}
 
 		if (p_parameters.pick_point && !col_obj->is_pickable()) {
 			continue;
@@ -92,13 +97,9 @@ int GodotPhysicsDirectSpaceState2D::intersect_point(const PS2DT::PointParameters
 
 		GodotShape2D *shape = col_obj->get_shape(shape_idx);
 
-		Vector2 local_point = (col_obj->get_transform() * col_obj->get_shape_transform(shape_idx)).affine_inverse().xform(p_parameters.position);
+		Vector2 local_point = (col_obj->get_shape_inv_transform(shape_idx) * col_obj->get_inv_transform()).xform(p_parameters.position);
 
 		if (!shape->contains_point(local_point)) {
-			continue;
-		}
-
-		if (cc >= p_result_max) {
 			continue;
 		}
 
@@ -131,16 +132,17 @@ bool GodotPhysicsDirectSpaceState2D::intersect_ray(const PS2DT::RayParameters &p
 	const GodotCollisionObject2D *res_obj = nullptr;
 	real_t min_d = 1e10;
 
+	const bool has_exclude = !p_parameters.exclude.is_empty();
+
 	for (int i = 0; i < amount; i++) {
-		if (!_can_collide_with(space->intersection_query_results[i], p_parameters.collision_mask, p_parameters.collide_with_bodies, p_parameters.collide_with_areas)) {
-			continue;
-		}
-
-		if (p_parameters.exclude.has(space->intersection_query_results[i]->get_self())) {
-			continue;
-		}
-
 		const GodotCollisionObject2D *col_obj = space->intersection_query_results[i];
+		if (!_can_collide_with(col_obj, p_parameters.collision_mask, p_parameters.collide_with_bodies, p_parameters.collide_with_areas)) {
+			continue;
+		}
+
+		if (has_exclude && p_parameters.exclude.has(col_obj->get_self())) {
+			continue;
+		}
 
 		int shape_idx = space->intersection_query_subindex_results[i];
 		Transform2D inv_xform = col_obj->get_shape_inv_transform(shape_idx) * col_obj->get_inv_transform();
@@ -214,21 +216,22 @@ int GodotPhysicsDirectSpaceState2D::intersect_shape(const PS2DT::ShapeParameters
 	int amount = space->broadphase->cull_aabb(aabb, space->intersection_query_results, GodotSpace2D::INTERSECTION_QUERY_MAX, space->intersection_query_subindex_results);
 
 	int cc = 0;
+	const bool has_exclude = !p_parameters.exclude.is_empty();
 
 	for (int i = 0; i < amount; i++) {
 		if (cc >= p_result_max) {
 			break;
 		}
 
-		if (!_can_collide_with(space->intersection_query_results[i], p_parameters.collision_mask, p_parameters.collide_with_bodies, p_parameters.collide_with_areas)) {
-			continue;
-		}
-
-		if (p_parameters.exclude.has(space->intersection_query_results[i]->get_self())) {
-			continue;
-		}
-
 		const GodotCollisionObject2D *col_obj = space->intersection_query_results[i];
+		if (!_can_collide_with(col_obj, p_parameters.collision_mask, p_parameters.collide_with_bodies, p_parameters.collide_with_areas)) {
+			continue;
+		}
+
+		if (has_exclude && p_parameters.exclude.has(col_obj->get_self())) {
+			continue;
+		}
+
 		int shape_idx = space->intersection_query_subindex_results[i];
 
 		if (!GodotCollisionSolver2D::solve(shape, p_parameters.transform, p_parameters.motion, col_obj->get_shape(shape_idx), col_obj->get_transform() * col_obj->get_shape_transform(shape_idx), Vector2(), nullptr, nullptr, nullptr, p_parameters.margin)) {
@@ -257,31 +260,32 @@ bool GodotPhysicsDirectSpaceState2D::cast_motion(const PS2DT::ShapeParameters &p
 
 	real_t best_safe = 1;
 	real_t best_unsafe = 1;
+	const bool has_exclude = !p_parameters.exclude.is_empty();
+	const Vector2 mnormal = p_parameters.motion.normalized();
 
 	for (int i = 0; i < amount; i++) {
-		if (!_can_collide_with(space->intersection_query_results[i], p_parameters.collision_mask, p_parameters.collide_with_bodies, p_parameters.collide_with_areas)) {
+		const GodotCollisionObject2D *col_obj = space->intersection_query_results[i];
+		if (!_can_collide_with(col_obj, p_parameters.collision_mask, p_parameters.collide_with_bodies, p_parameters.collide_with_areas)) {
 			continue;
 		}
 
-		if (p_parameters.exclude.has(space->intersection_query_results[i]->get_self())) {
+		if (has_exclude && p_parameters.exclude.has(col_obj->get_self())) {
 			continue; //ignore excluded
 		}
 
-		const GodotCollisionObject2D *col_obj = space->intersection_query_results[i];
 		int shape_idx = space->intersection_query_subindex_results[i];
+		const GodotShape2D *col_shape = col_obj->get_shape(shape_idx);
 
 		Transform2D col_obj_xform = col_obj->get_transform() * col_obj->get_shape_transform(shape_idx);
 		//test initial overlap, does it collide if going all the way?
-		if (!GodotCollisionSolver2D::solve(shape, p_parameters.transform, p_parameters.motion, col_obj->get_shape(shape_idx), col_obj_xform, Vector2(), nullptr, nullptr, nullptr, p_parameters.margin)) {
+		if (!GodotCollisionSolver2D::solve(shape, p_parameters.transform, p_parameters.motion, col_shape, col_obj_xform, Vector2(), nullptr, nullptr, nullptr, p_parameters.margin)) {
 			continue;
 		}
 
 		//test initial overlap, ignore objects it's inside of.
-		if (GodotCollisionSolver2D::solve(shape, p_parameters.transform, Vector2(), col_obj->get_shape(shape_idx), col_obj_xform, Vector2(), nullptr, nullptr, nullptr, p_parameters.margin)) {
+		if (GodotCollisionSolver2D::solve(shape, p_parameters.transform, Vector2(), col_shape, col_obj_xform, Vector2(), nullptr, nullptr, nullptr, p_parameters.margin)) {
 			continue;
 		}
-
-		Vector2 mnormal = p_parameters.motion.normalized();
 
 		//just do kinematic solving
 		real_t low = 0.0;
@@ -291,7 +295,7 @@ bool GodotPhysicsDirectSpaceState2D::cast_motion(const PS2DT::ShapeParameters &p
 			real_t fraction = low + (hi - low) * fraction_coeff;
 
 			Vector2 sep = mnormal; //important optimization for this to work fast enough
-			bool collided = GodotCollisionSolver2D::solve(shape, p_parameters.transform, p_parameters.motion * fraction, col_obj->get_shape(shape_idx), col_obj_xform, Vector2(), nullptr, nullptr, &sep, p_parameters.margin);
+			bool collided = GodotCollisionSolver2D::solve(shape, p_parameters.transform, p_parameters.motion * fraction, col_shape, col_obj_xform, Vector2(), nullptr, nullptr, &sep, p_parameters.margin);
 
 			if (collided) {
 				hi = fraction;
@@ -354,14 +358,15 @@ bool GodotPhysicsDirectSpaceState2D::collide_shape(const PS2DT::ShapeParameters 
 
 	GodotPhysicsServer2D::CollCbkData *cbkptr = &cbk;
 
+	const bool has_exclude = !p_parameters.exclude.is_empty();
+
 	for (int i = 0; i < amount; i++) {
-		if (!_can_collide_with(space->intersection_query_results[i], p_parameters.collision_mask, p_parameters.collide_with_bodies, p_parameters.collide_with_areas)) {
+		const GodotCollisionObject2D *col_obj = space->intersection_query_results[i];
+		if (!_can_collide_with(col_obj, p_parameters.collision_mask, p_parameters.collide_with_bodies, p_parameters.collide_with_areas)) {
 			continue;
 		}
 
-		const GodotCollisionObject2D *col_obj = space->intersection_query_results[i];
-
-		if (p_parameters.exclude.has(col_obj->get_self())) {
+		if (has_exclude && p_parameters.exclude.has(col_obj->get_self())) {
 			continue;
 		}
 
@@ -448,14 +453,15 @@ bool GodotPhysicsDirectSpaceState2D::rest_info(const PS2DT::ShapeParameters &p_p
 	real_t min_contact_depth = margin * TEST_MOTION_MIN_CONTACT_DEPTH_FACTOR;
 	rcd.min_allowed_depth = MIN(motion_length, min_contact_depth);
 
+	const bool has_exclude = !p_parameters.exclude.is_empty();
+
 	for (int i = 0; i < amount; i++) {
-		if (!_can_collide_with(space->intersection_query_results[i], p_parameters.collision_mask, p_parameters.collide_with_bodies, p_parameters.collide_with_areas)) {
+		const GodotCollisionObject2D *col_obj = space->intersection_query_results[i];
+		if (!_can_collide_with(col_obj, p_parameters.collision_mask, p_parameters.collide_with_bodies, p_parameters.collide_with_areas)) {
 			continue;
 		}
 
-		const GodotCollisionObject2D *col_obj = space->intersection_query_results[i];
-
-		if (p_parameters.exclude.has(col_obj->get_self())) {
+		if (has_exclude && p_parameters.exclude.has(col_obj->get_self())) {
 			continue;
 		}
 
@@ -483,7 +489,8 @@ bool GodotPhysicsDirectSpaceState2D::rest_info(const PS2DT::ShapeParameters &p_p
 	if (rcd.best_object->get_type() == GodotCollisionObject2D::TYPE_BODY) {
 		const GodotBody2D *body = static_cast<const GodotBody2D *>(rcd.best_object);
 		Vector2 rel_vec = r_info->point - (body->get_transform().get_origin() + body->get_center_of_mass());
-		r_info->linear_velocity = Vector2(-body->get_angular_velocity() * rel_vec.y, body->get_angular_velocity() * rel_vec.x) + body->get_linear_velocity();
+		const real_t ang_vel = body->get_angular_velocity();
+		r_info->linear_velocity = Vector2(-ang_vel * rel_vec.y, ang_vel * rel_vec.x) + body->get_linear_velocity();
 
 	} else {
 		r_info->linear_velocity = Vector2();
@@ -497,17 +504,23 @@ bool GodotPhysicsDirectSpaceState2D::rest_info(const PS2DT::ShapeParameters &p_p
 int GodotSpace2D::_cull_aabb_for_body(GodotBody2D *p_body, const Rect2 &p_aabb) {
 	int amount = broadphase->cull_aabb(p_aabb, intersection_query_results, INTERSECTION_QUERY_MAX, intersection_query_subindex_results);
 
+	const RID body_rid = p_body->get_self();
+
 	for (int i = 0; i < amount; i++) {
 		bool keep = true;
+		GodotCollisionObject2D *obj = intersection_query_results[i];
 
-		if (intersection_query_results[i] == p_body) {
+		if (obj == p_body) {
 			keep = false;
-		} else if (intersection_query_results[i]->get_type() == GodotCollisionObject2D::TYPE_AREA) {
+		} else if (obj->get_type() == GodotCollisionObject2D::TYPE_AREA) {
 			keep = false;
-		} else if (!p_body->collides_with(static_cast<GodotBody2D *>(intersection_query_results[i]))) {
-			keep = false;
-		} else if (static_cast<GodotBody2D *>(intersection_query_results[i])->has_exception(p_body->get_self()) || p_body->has_exception(intersection_query_results[i]->get_self())) {
-			keep = false;
+		} else {
+			GodotBody2D *body = static_cast<GodotBody2D *>(obj);
+			if (!p_body->collides_with(body)) {
+				keep = false;
+			} else if (body->has_exception(body_rid) || p_body->has_exception(obj->get_self())) {
+				keep = false;
+			}
 		}
 
 		if (!keep) {
@@ -540,8 +553,11 @@ bool GodotSpace2D::test_body_motion(GodotBody2D *p_body, const PS2DT::MotionPara
 	Rect2 body_aabb;
 
 	bool shapes_found = false;
+	const int shape_count = p_body->get_shape_count();
+	const bool has_exclude_bodies = !p_parameters.exclude_bodies.is_empty();
+	const bool has_exclude_objects = !p_parameters.exclude_objects.is_empty();
 
-	for (int i = 0; i < p_body->get_shape_count(); i++) {
+	for (int i = 0; i < shape_count; i++) {
 		if (p_body->is_shape_disabled(i)) {
 			continue;
 		}
@@ -606,7 +622,7 @@ bool GodotSpace2D::test_body_motion(GodotBody2D *p_body, const PS2DT::MotionPara
 
 			int amount = _cull_aabb_for_body(p_body, body_aabb);
 
-			for (int j = 0; j < p_body->get_shape_count(); j++) {
+			for (int j = 0; j < shape_count; j++) {
 				if (p_body->is_shape_disabled(j)) {
 					continue;
 				}
@@ -616,10 +632,10 @@ bool GodotSpace2D::test_body_motion(GodotBody2D *p_body, const PS2DT::MotionPara
 
 				for (int i = 0; i < amount; i++) {
 					const GodotCollisionObject2D *col_obj = intersection_query_results[i];
-					if (p_parameters.exclude_bodies.has(col_obj->get_self())) {
+					if (has_exclude_bodies && p_parameters.exclude_bodies.has(col_obj->get_self())) {
 						continue;
 					}
-					if (p_parameters.exclude_objects.has(col_obj->get_instance_id())) {
+					if (has_exclude_objects && p_parameters.exclude_objects.has(col_obj->get_instance_id())) {
 						continue;
 					}
 
@@ -641,9 +657,7 @@ bool GodotSpace2D::test_body_motion(GodotBody2D *p_body, const PS2DT::MotionPara
 								Vector2 lv = b->get_linear_velocity();
 								//compute displacement from linear velocity
 								Vector2 motion = lv * last_step;
-								real_t motion_len = motion.length();
-								motion.normalize();
-								cbk.valid_depth += motion_len * MAX(motion.dot(-cbk.valid_dir), 0.0);
+								cbk.valid_depth += MAX(motion.dot(-cbk.valid_dir), real_t(0.0));
 							}
 						}
 					} else {
@@ -736,7 +750,7 @@ bool GodotSpace2D::test_body_motion(GodotBody2D *p_body, const PS2DT::MotionPara
 
 		int amount = _cull_aabb_for_body(p_body, motion_aabb);
 
-		for (int body_shape_idx = 0; body_shape_idx < p_body->get_shape_count(); body_shape_idx++) {
+		for (int body_shape_idx = 0; body_shape_idx < shape_count; body_shape_idx++) {
 			if (p_body->is_shape_disabled(body_shape_idx)) {
 				continue;
 			}
@@ -761,10 +775,10 @@ bool GodotSpace2D::test_body_motion(GodotBody2D *p_body, const PS2DT::MotionPara
 
 			for (int i = 0; i < amount; i++) {
 				const GodotCollisionObject2D *col_obj = intersection_query_results[i];
-				if (p_parameters.exclude_bodies.has(col_obj->get_self())) {
+				if (has_exclude_bodies && p_parameters.exclude_bodies.has(col_obj->get_self())) {
 					continue;
 				}
-				if (p_parameters.exclude_objects.has(col_obj->get_instance_id())) {
+				if (has_exclude_objects && p_parameters.exclude_objects.has(col_obj->get_instance_id())) {
 					continue;
 				}
 
@@ -848,7 +862,7 @@ bool GodotSpace2D::test_body_motion(GodotBody2D *p_body, const PS2DT::MotionPara
 					cbk.valid_depth = 10e20;
 
 					Vector2 sep = motion_normal; //important optimization for this to work fast enough
-					bool collided = GodotCollisionSolver2D::solve(body_shape, body_shape_xform, p_parameters.motion * (hi + contact_max_allowed_penetration), col_obj->get_shape(col_shape_idx), col_obj_shape_xform, Vector2(), GodotPhysicsServer2D::_shape_col_cbk, &cbk, &sep, 0);
+					bool collided = GodotCollisionSolver2D::solve(body_shape, body_shape_xform, p_parameters.motion * (hi + contact_max_allowed_penetration), against_shape, col_obj_shape_xform, Vector2(), GodotPhysicsServer2D::_shape_col_cbk, &cbk, &sep, 0);
 					if (!collided || cbk.amount == 0) {
 						continue;
 					}
@@ -897,7 +911,7 @@ bool GodotSpace2D::test_body_motion(GodotBody2D *p_body, const PS2DT::MotionPara
 		int amount = _cull_aabb_for_body(p_body, body_aabb);
 
 		int from_shape = best_shape != -1 ? best_shape : 0;
-		int to_shape = best_shape != -1 ? best_shape + 1 : p_body->get_shape_count();
+		int to_shape = best_shape != -1 ? best_shape + 1 : shape_count;
 
 		for (int j = from_shape; j < to_shape; j++) {
 			if (p_body->is_shape_disabled(j)) {
@@ -909,10 +923,10 @@ bool GodotSpace2D::test_body_motion(GodotBody2D *p_body, const PS2DT::MotionPara
 
 			for (int i = 0; i < amount; i++) {
 				const GodotCollisionObject2D *col_obj = intersection_query_results[i];
-				if (p_parameters.exclude_bodies.has(col_obj->get_self())) {
+				if (has_exclude_bodies && p_parameters.exclude_bodies.has(col_obj->get_self())) {
 					continue;
 				}
-				if (p_parameters.exclude_objects.has(col_obj->get_instance_id())) {
+				if (has_exclude_objects && p_parameters.exclude_objects.has(col_obj->get_instance_id())) {
 					continue;
 				}
 
@@ -946,9 +960,7 @@ bool GodotSpace2D::test_body_motion(GodotBody2D *p_body, const PS2DT::MotionPara
 							Vector2 lv = b->get_linear_velocity();
 							//compute displacement from linear velocity
 							Vector2 motion = lv * last_step;
-							real_t motion_len = motion.length();
-							motion.normalize();
-							rcd.valid_depth += motion_len * MAX(motion.dot(-rcd.valid_dir), 0.0);
+							rcd.valid_depth += MAX(motion.dot(-rcd.valid_dir), real_t(0.0));
 						}
 					}
 				} else {
@@ -980,10 +992,12 @@ bool GodotSpace2D::test_body_motion(GodotBody2D *p_body, const PS2DT::MotionPara
 
 				const GodotBody2D *body = static_cast<const GodotBody2D *>(rcd.best_object);
 				Vector2 rel_vec = r_result->collision_point - (body->get_transform().get_origin() + body->get_center_of_mass());
-				r_result->collider_velocity = Vector2(-body->get_angular_velocity() * rel_vec.y, body->get_angular_velocity() * rel_vec.x) + body->get_linear_velocity();
+				const real_t ang_vel = body->get_angular_velocity();
+				r_result->collider_velocity = Vector2(-ang_vel * rel_vec.y, ang_vel * rel_vec.x) + body->get_linear_velocity();
 
-				r_result->travel = safe * p_parameters.motion;
-				r_result->remainder = p_parameters.motion - safe * p_parameters.motion;
+				const Vector2 travel = safe * p_parameters.motion;
+				r_result->travel = travel;
+				r_result->remainder = p_parameters.motion - travel;
 				r_result->travel += (body_transform.get_origin() - p_parameters.from.get_origin());
 			}
 

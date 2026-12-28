@@ -1191,7 +1191,7 @@ void TextureStorage::texture_3d_initialize(RID p_texture, Image::Format p_format
 	Vector<Texture::BufferSlice3D> slices;
 	{
 		Vector<Ref<Image>> images;
-		uint32_t all_data_size = 0;
+		uint64_t all_data_size = 0;
 		images.resize(p_data.size());
 		for (int i = 0; i < p_data.size(); i++) {
 			TextureToRDFormat f;
@@ -1201,21 +1201,33 @@ void TextureStorage::texture_3d_initialize(RID p_texture, Image::Format p_format
 				validated_format = images[0]->get_format();
 			}
 
-			all_data_size += images[i]->get_data().size();
+			const int64_t raw_size = images[i]->get_data().size();
+			ERR_FAIL_COND_MSG(raw_size < 0, "Invalid 3D texture slice data size.");
+			const uint64_t image_size = uint64_t(raw_size);
+			ERR_FAIL_COND_MSG(image_size > uint64_t(UINT32_MAX) || all_data_size > uint64_t(UINT32_MAX) - image_size, "3D texture data size exceeds maximum supported buffer size.");
+			all_data_size += image_size;
 		}
 
-		all_data.resize(all_data_size); //consolidate all data here
-		uint32_t offset = 0;
+		ERR_FAIL_COND_MSG(all_data_size > uint64_t(INT64_MAX) || all_data_size > uint64_t(UINT32_MAX), "3D texture data size exceeds maximum supported buffer size.");
+		ERR_FAIL_COND_MSG(all_data.resize(int64_t(all_data_size)) != OK, "Failed to allocate buffer for 3D texture data."); //consolidate all data here
+		uint8_t *all_data_w = all_data.ptrw();
+		uint64_t offset = 0;
 		for (int i = 0; i < p_data.size(); i++) {
-			uint32_t s = images[i]->get_data().size();
+			const Vector<uint8_t> img_data = images[i]->get_data();
+			const int64_t raw_size = img_data.size();
+			ERR_FAIL_COND_MSG(raw_size < 0, "Invalid 3D texture slice data size.");
+			const uint64_t s = uint64_t(raw_size);
+			ERR_FAIL_COND(offset > all_data_size || s > all_data_size - offset);
 
-			memcpy(&all_data.write[offset], images[i]->get_data().ptr(), s);
+			if (s > 0) {
+				memcpy(all_data_w + offset, img_data.ptr(), size_t(s));
+			}
 			{
 				Texture::BufferSlice3D slice;
 				slice.size.width = images[i]->get_width();
 				slice.size.height = images[i]->get_height();
-				slice.offset = offset;
-				slice.buffer_size = s;
+				slice.offset = uint32_t(offset);
+				slice.buffer_size = uint32_t(s);
 				slices.push_back(slice);
 			}
 			offset += s;
@@ -1665,6 +1677,9 @@ void TextureStorage::_texture_2d_update(RID p_texture, const Ref<Image> &p_image
 	Texture *base = _texture_get_base(tex);
 	ERR_FAIL_NULL(base);
 	if (RD::get_singleton()->texture_update(tex->rd_texture, p_layer, validated->get_data()) == OK) {
+#ifdef TOOLS_ENABLED
+		base->image_cache_2d.unref();
+#endif
 		base->data_version++;
 	}
 }
@@ -1691,7 +1706,7 @@ void TextureStorage::texture_3d_update(RID p_texture, const Vector<Ref<Image>> &
 	Vector<uint8_t> all_data;
 	{
 		Vector<Ref<Image>> images;
-		uint32_t all_data_size = 0;
+		uint64_t all_data_size = 0;
 		images.resize(p_data.size());
 		for (int i = 0; i < p_data.size(); i++) {
 			Ref<Image> image = p_data[i];
@@ -1699,16 +1714,28 @@ void TextureStorage::texture_3d_update(RID p_texture, const Vector<Ref<Image>> &
 				image = image->duplicate();
 				image->convert(tex->validated_format);
 			}
-			all_data_size += image->get_data().size();
+			const int64_t raw_size = image->get_data().size();
+			ERR_FAIL_COND_MSG(raw_size < 0, "Invalid 3D texture slice data size.");
+			const uint64_t image_size = uint64_t(raw_size);
+			ERR_FAIL_COND_MSG(image_size > uint64_t(UINT32_MAX) || all_data_size > uint64_t(UINT32_MAX) - image_size, "3D texture data size exceeds maximum supported buffer size.");
+			all_data_size += image_size;
 			images.write[i] = image;
 		}
 
-		all_data.resize(all_data_size); //consolidate all data here
-		uint32_t offset = 0;
+		ERR_FAIL_COND_MSG(all_data_size > uint64_t(INT64_MAX) || all_data_size > uint64_t(UINT32_MAX), "3D texture data size exceeds maximum supported buffer size.");
+		ERR_FAIL_COND_MSG(all_data.resize(int64_t(all_data_size)) != OK, "Failed to allocate buffer for 3D texture data."); //consolidate all data here
+		uint8_t *all_data_w = all_data.ptrw();
+		uint64_t offset = 0;
 
 		for (int i = 0; i < p_data.size(); i++) {
-			uint32_t s = images[i]->get_data().size();
-			memcpy(&all_data.write[offset], images[i]->get_data().ptr(), s);
+			const Vector<uint8_t> img_data = images[i]->get_data();
+			const int64_t raw_size = img_data.size();
+			ERR_FAIL_COND_MSG(raw_size < 0, "Invalid 3D texture slice data size.");
+			const uint64_t s = uint64_t(raw_size);
+			ERR_FAIL_COND(offset > all_data_size || s > all_data_size - offset);
+			if (s > 0) {
+				memcpy(all_data_w + offset, img_data.ptr(), size_t(s));
+			}
 			offset += s;
 		}
 	}
@@ -1916,6 +1943,9 @@ void TextureStorage::texture_drawable_blit_rect(const TypedArray<RID> &p_texture
 	for (int target = 0; target < MIN(p_textures.size(), 4); target++) {
 		Texture *base = _texture_get_base(get_texture(p_textures[target]));
 		if (base != nullptr) {
+#ifdef TOOLS_ENABLED
+			base->image_cache_2d.unref();
+#endif
 			base->data_version++;
 		}
 	}
@@ -1944,7 +1974,7 @@ void TextureStorage::texture_3d_placeholder_initialize(RID p_texture) {
 }
 
 Ref<Image> TextureStorage::texture_2d_get(RID p_texture) const {
-	Texture *tex = texture_owner.get_or_null(p_texture);
+	Texture *tex = _texture_get_base(texture_owner.get_or_null(p_texture));
 	ERR_FAIL_NULL_V(tex, Ref<Image>());
 
 #ifdef TOOLS_ENABLED
@@ -4537,6 +4567,7 @@ void TextureStorage::_clear_render_target(RenderTarget *rt) {
 	rt->overridden.color = RID();
 	rt->overridden.depth = RID();
 	rt->overridden.velocity = RID();
+	rt->overridden.velocity_depth = RID();
 	rt->overridden.cached_slices.clear(); // these are automatically freed when their parent textures are freed so just clear
 
 	// free in reverse dependency order
