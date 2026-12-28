@@ -50,7 +50,7 @@ Error RemoteDebuggerPeerWebSocket::connect_to_host(const String &p_uri) {
 	ws_peer->poll();
 	WebSocketPeer::State ready_state = ws_peer->get_ready_state();
 	if (ready_state != WebSocketPeer::STATE_CONNECTING && ready_state != WebSocketPeer::STATE_OPEN) {
-		ERR_PRINT(vformat("Remote Debugger: Unable to connect. State: %s.", ws_peer->get_ready_state()));
+		ERR_PRINT(vformat("Remote Debugger: Unable to connect. State: %s.", ready_state));
 		return FAILED;
 	}
 
@@ -58,14 +58,18 @@ Error RemoteDebuggerPeerWebSocket::connect_to_host(const String &p_uri) {
 }
 
 bool RemoteDebuggerPeerWebSocket::is_peer_connected() {
-	return ws_peer.is_valid() && (ws_peer->get_ready_state() == WebSocketPeer::STATE_OPEN || ws_peer->get_ready_state() == WebSocketPeer::STATE_CONNECTING);
+	if (ws_peer.is_null()) {
+		return false;
+	}
+	const WebSocketPeer::State state = ws_peer->get_ready_state();
+	return state == WebSocketPeer::STATE_OPEN || state == WebSocketPeer::STATE_CONNECTING;
 }
 
 void RemoteDebuggerPeerWebSocket::poll() {
 	ERR_FAIL_COND(ws_peer.is_null());
 	ws_peer->poll();
 
-	while (ws_peer->get_ready_state() == WebSocketPeer::STATE_OPEN && ws_peer->get_available_packet_count() > 0 && in_queue.size() < max_queued_messages) {
+	while (in_queue.size() < max_queued_messages && ws_peer->get_ready_state() == WebSocketPeer::STATE_OPEN && ws_peer->get_available_packet_count() > 0) {
 		Variant var;
 		Error err = ws_peer->get_var(var);
 		ERR_CONTINUE(err != OK);
@@ -73,8 +77,8 @@ void RemoteDebuggerPeerWebSocket::poll() {
 		in_queue.push_back(var);
 	}
 
-	while (ws_peer->get_ready_state() == WebSocketPeer::STATE_OPEN && out_queue.size() > 0) {
-		const Array var = out_queue.front()->get();
+	while (!out_queue.is_empty() && ws_peer->get_ready_state() == WebSocketPeer::STATE_OPEN) {
+		const Array &var = out_queue.front()->get();
 		Error err = ws_peer->put_var(var);
 		ERR_BREAK(err != OK); // Peer buffer full?
 		out_queue.pop_front();
@@ -87,7 +91,7 @@ int RemoteDebuggerPeerWebSocket::get_max_message_size() const {
 }
 
 bool RemoteDebuggerPeerWebSocket::has_message() {
-	return in_queue.size() > 0;
+	return !in_queue.is_empty();
 }
 
 Array RemoteDebuggerPeerWebSocket::get_message() {

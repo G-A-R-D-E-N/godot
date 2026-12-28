@@ -2409,7 +2409,7 @@ struct CpuSetInfo {
 constexpr DWORD CPU_SET_INFO_TYPE = 0;
 #else
 using CpuSetInfo = SYSTEM_CPU_SET_INFORMATION;
-constexpr DWORD CPU_SET_INFO_TYPE = CpuSetInformation;
+constexpr CPU_SET_INFORMATION_TYPE CPU_SET_INFO_TYPE = CpuSetInformation;
 #endif
 
 using GetSystemCpuSetInformationPtr = BOOL(WINAPI *)(CpuSetInfo *, ULONG, PULONG, HANDLE, ULONG);

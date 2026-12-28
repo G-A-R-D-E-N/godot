@@ -47,25 +47,25 @@ Node *EditorSceneFormatImporterGLTF::import_scene(const String &p_path, uint32_t
 	gltf_doc.instantiate();
 	Ref<GLTFState> gltf_state;
 	gltf_state.instantiate();
-	if (p_options.has("gltf/naming_version")) {
-		int naming_version = p_options["gltf/naming_version"];
+	if (const Variant *opt = p_options.getptr(SNAME("gltf/naming_version"))) {
+		int naming_version = *opt;
 		gltf_doc->set_naming_version(naming_version);
 	}
-	if (p_options.has("gltf/embedded_image_handling")) {
-		int32_t enum_option = p_options["gltf/embedded_image_handling"];
+	if (const Variant *opt = p_options.getptr(SNAME("gltf/embedded_image_handling"))) {
+		int32_t enum_option = *opt;
 		gltf_state->set_handle_binary_image_mode((GLTFState::HandleBinaryImageMode)enum_option);
 	}
-	if (p_options.has("gltf/texture_map_mode")) {
-		int32_t enum_option = p_options["gltf/texture_map_mode"];
+	if (const Variant *opt = p_options.getptr(SNAME("gltf/texture_map_mode"))) {
+		int32_t enum_option = *opt;
 		gltf_doc->set_texture_map_mode((GLTFDocument::TextureMapMode)enum_option);
 	}
-	if (p_options.has(SNAME("nodes/import_as_skeleton_bones")) ? (bool)p_options[SNAME("nodes/import_as_skeleton_bones")] : false) {
+	if (const Variant *opt = p_options.getptr(SNAME("nodes/import_as_skeleton_bones")); opt && (bool)*opt) {
 		gltf_state->set_import_as_skeleton_bones(true);
 	}
-	if (p_options.has(SNAME("extract_path"))) {
-		gltf_state->set_extract_path(p_options["extract_path"]);
+	if (const Variant *opt = p_options.getptr(SNAME("extract_path"))) {
+		gltf_state->set_extract_path(*opt);
 	}
-	gltf_state->set_bake_fps(p_options["animation/fps"]);
+	gltf_state->set_bake_fps(p_options[SNAME("animation/fps")]);
 	Error err = gltf_doc->append_from_file(p_path, gltf_state, p_flags);
 	if (err != OK) {
 		if (r_err) {
@@ -73,23 +73,28 @@ Node *EditorSceneFormatImporterGLTF::import_scene(const String &p_path, uint32_t
 		}
 		return nullptr;
 	}
-	if (p_options.has("animation/import")) {
-		gltf_state->set_create_animations(bool(p_options["animation/import"]));
+	if (const Variant *opt = p_options.getptr(SNAME("animation/import"))) {
+		gltf_state->set_create_animations(bool(*opt));
 	}
 
 #ifndef DISABLE_DEPRECATED
-	bool trimming = p_options.has("animation/trimming") ? (bool)p_options["animation/trimming"] : false;
+	const Variant *trimming_opt = p_options.getptr(SNAME("animation/trimming"));
+	bool trimming = trimming_opt ? (bool)*trimming_opt : false;
 	return gltf_doc->generate_scene(gltf_state, gltf_state->get_bake_fps(), trimming, false);
 #else
-	return gltf_doc->generate_scene(gltf_state, gltf_state->get_bake_fps(), (bool)p_options["animation/trimming"], false);
+	return gltf_doc->generate_scene(gltf_state, gltf_state->get_bake_fps(), (bool)p_options[SNAME("animation/trimming")], false);
 #endif
 }
 
 void EditorSceneFormatImporterGLTF::get_import_options(const String &p_path,
 		List<ResourceImporter::ImportOption> *r_options) {
-	String file_extension = p_path.get_extension().to_lower();
+	bool is_gltf = p_path.is_empty();
+	if (!is_gltf) {
+		const String file_extension = p_path.get_extension().to_lower();
+		is_gltf = (file_extension == "gltf" || file_extension == "glb");
+	}
 	// Returns all the options when path is empty because that means it's for the Project Settings.
-	if (p_path.is_empty() || file_extension == "gltf" || file_extension == "glb") {
+	if (is_gltf) {
 		r_options->push_back(ResourceImporterScene::ImportOption(PropertyInfo(Variant::INT, "gltf/naming_version", PROPERTY_HINT_ENUM, "Godot 4.0 or 4.1,Godot 4.2 to 4.4,Godot 4.5 or later"), 2));
 		r_options->push_back(ResourceImporterScene::ImportOption(PropertyInfo(Variant::INT, "gltf/embedded_image_handling", PROPERTY_HINT_ENUM, "Discard All Textures,Extract Textures,Embed as Basis Universal,Embed as Uncompressed", PROPERTY_USAGE_DEFAULT | PROPERTY_USAGE_UPDATE_ALL_IF_MODIFIED), GLTFState::HANDLE_BINARY_IMAGE_MODE_EXTRACT_TEXTURES));
 		r_options->push_back(ResourceImporterScene::ImportOption(PropertyInfo(Variant::INT, "gltf/texture_map_mode", PROPERTY_HINT_ENUM, "Do Not Remap,Remap to StandardMaterial3D", PROPERTY_USAGE_DEFAULT | PROPERTY_USAGE_UPDATE_ALL_IF_MODIFIED), GLTFDocument::TEXTURE_MAP_MODE_REMAP_TO_STANDARD_MATERIAL));
@@ -97,10 +102,11 @@ void EditorSceneFormatImporterGLTF::get_import_options(const String &p_path,
 }
 
 void EditorSceneFormatImporterGLTF::handle_compatibility_options(HashMap<StringName, Variant> &p_import_params) const {
-	if (!p_import_params.has("gltf/texture_map_mode")) {
+	const StringName key = SNAME("gltf/texture_map_mode");
+	if (!p_import_params.has(key)) {
 		// If an existing import file is missing the glTF
 		// texture map mode, we need to use "Do Not Remap".
-		p_import_params["gltf/texture_map_mode"] = (int64_t)GLTFDocument::TEXTURE_MAP_MODE_DO_NOT_REMAP;
+		p_import_params.insert(key, (int64_t)GLTFDocument::TEXTURE_MAP_MODE_DO_NOT_REMAP);
 	}
 }
 

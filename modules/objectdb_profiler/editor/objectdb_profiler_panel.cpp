@@ -62,13 +62,14 @@ void ObjectDBProfilerPanel::_request_object_snapshot() {
 	take_snapshot->set_disabled(true);
 	take_snapshot->set_text(TTRC("Generating Snapshot"));
 	// Pause the game while the snapshot is taken so the state of the game isn't modified as we capture the snapshot.
-	if (EditorDebuggerNode::get_singleton()->get_current_debugger()->is_breaked()) {
+	EditorDebuggerNode *debugger_node = EditorDebuggerNode::get_singleton();
+	if (debugger_node->get_current_debugger()->is_breaked()) {
 		requested_break_for_snapshot = false;
 		_begin_object_snapshot();
 	} else {
 		awaiting_debug_break = true;
 		requested_break_for_snapshot = true; // We only need to resume the game if we are the ones who paused it.
-		EditorDebuggerNode::get_singleton()->debug_break();
+		debugger_node->debug_break();
 	}
 }
 
@@ -88,8 +89,12 @@ bool ObjectDBProfilerPanel::handle_debug_message(const String &p_message, const 
 	if (p_message == "snapshot:snapshot_prepared") {
 		int request_id = p_data[0];
 		int total_size = p_data[1];
-		partial_snapshots[request_id] = PartialSnapshot();
-		partial_snapshots[request_id].total_size = total_size;
+		PartialSnapshot &partial = partial_snapshots[request_id];
+		partial = PartialSnapshot();
+		partial.total_size = total_size;
+		if (total_size > 0) {
+			partial.data.reserve(total_size);
+		}
 		Array args = { request_id, 0, SNAPSHOT_CHUNK_SIZE };
 		take_snapshot->set_text(vformat(TTR("Receiving Snapshot (0/%s MiB)"), _to_mb(total_size)));
 		EditorDebuggerNode::get_singleton()->get_current_debugger()->send_message("snapshot:request_snapshot_chunk", args);
@@ -99,9 +104,10 @@ bool ObjectDBProfilerPanel::handle_debug_message(const String &p_message, const 
 		int request_id = p_data[0];
 		PartialSnapshot &chunk = partial_snapshots[request_id];
 		chunk.data.append_array(p_data[1]);
-		take_snapshot->set_text(vformat(TTR("Receiving Snapshot (%s/%s MiB)"), _to_mb(chunk.data.size()), _to_mb(chunk.total_size)));
-		if (chunk.data.size() != chunk.total_size) {
-			Array args = { request_id, chunk.data.size(), chunk.data.size() + SNAPSHOT_CHUNK_SIZE };
+		const int current_size = chunk.data.size();
+		take_snapshot->set_text(vformat(TTR("Receiving Snapshot (%s/%s MiB)"), _to_mb(current_size), _to_mb(chunk.total_size)));
+		if (current_size != chunk.total_size) {
+			Array args = { request_id, current_size, current_size + SNAPSHOT_CHUNK_SIZE };
 			EditorDebuggerNode::get_singleton()->get_current_debugger()->send_message("snapshot:request_snapshot_chunk", args);
 			return true;
 		}
@@ -165,26 +171,29 @@ Ref<DirAccess> ObjectDBProfilerPanel::_get_and_create_snapshot_storage_dir() {
 }
 
 TreeItem *ObjectDBProfilerPanel::_add_snapshot_button(const String &p_snapshot_file_name, const String &p_full_file_path) {
-	TreeItem *item = snapshot_list->create_item(snapshot_list->get_root());
+	TreeItem *list_root = snapshot_list->get_root();
+	TreeItem *item = snapshot_list->create_item(list_root);
 	item->set_text(0, p_snapshot_file_name);
 	item->set_metadata(0, p_full_file_path);
 	item->set_auto_translate_mode(0, AUTO_TRANSLATE_MODE_DISABLED);
-	item->move_before(snapshot_list->get_root()->get_first_child());
+	item->move_before(list_root->get_first_child());
 	_update_diff_items();
 	_update_enabled_diff_items();
 	return item;
 }
 
 void ObjectDBProfilerPanel::_show_selected_snapshot() {
-	if (snapshot_list->get_selected()->get_text(0) == (String)diff_button->get_selected_metadata()) {
-		for (int i = 0; i < diff_button->get_item_count(); i++) {
+	const String selected_text = snapshot_list->get_selected()->get_text(0);
+	if (selected_text == (String)diff_button->get_selected_metadata()) {
+		const int item_count = diff_button->get_item_count();
+		for (int i = 0; i < item_count; i++) {
 			if (diff_button->get_item_text(i) == current_snapshot->name) {
 				diff_button->select(i);
 				break;
 			}
 		}
 	}
-	show_snapshot(snapshot_list->get_selected()->get_text(0), diff_button->get_selected_metadata());
+	show_snapshot(selected_text, diff_button->get_selected_metadata());
 	_update_enabled_diff_items();
 }
 
@@ -282,7 +291,8 @@ void ObjectDBProfilerPanel::_snapshot_rmb(const Vector2 &p_pos, MouseButton p_bu
 }
 
 void ObjectDBProfilerPanel::_rmb_menu_pressed(int p_tool, bool p_confirm_override) {
-	String file_path = snapshot_list->get_selected()->get_metadata(0);
+	TreeItem *selected = snapshot_list->get_selected();
+	String file_path = selected->get_metadata(0);
 	String global_path = ProjectSettings::get_singleton()->globalize_path(file_path);
 	switch (rmb_menu->get_item_id(p_tool)) {
 		case OdbProfilerMenuOptions::ODB_MENU_SHOW_IN_FOLDER: {
@@ -291,9 +301,10 @@ void ObjectDBProfilerPanel::_rmb_menu_pressed(int p_tool, bool p_confirm_overrid
 		}
 		case OdbProfilerMenuOptions::ODB_MENU_DELETE: {
 			DirAccess::remove_file_or_error(global_path);
-			snapshot_list->get_root()->remove_child(snapshot_list->get_selected());
-			if (snapshot_list->get_root()->get_child_count() > 0) {
-				snapshot_list->set_selected(snapshot_list->get_root()->get_first_child());
+			TreeItem *list_root = snapshot_list->get_root();
+			list_root->remove_child(selected);
+			if (list_root->get_child_count() > 0) {
+				snapshot_list->set_selected(list_root->get_first_child());
 			} else {
 				// If we deleted the last snapshot, jump back to the summary tab and clear everything out.
 				clear_snapshot();
@@ -309,8 +320,9 @@ void ObjectDBProfilerPanel::_rmb_menu_pressed(int p_tool, bool p_confirm_overrid
 }
 
 void ObjectDBProfilerPanel::_edit_snapshot_name() {
-	String new_snapshot_name = snapshot_list->get_selected()->get_text(0);
-	String full_file_with_path = snapshot_list->get_selected()->get_metadata(0);
+	TreeItem *selected = snapshot_list->get_selected();
+	String new_snapshot_name = selected->get_text(0);
+	String full_file_with_path = selected->get_metadata(0);
 	Vector<String> full_path_parts = full_file_with_path.rsplit("/", false, 1);
 	String full_file_path = full_path_parts[0];
 	String file_name = full_path_parts[1];
@@ -318,9 +330,11 @@ void ObjectDBProfilerPanel::_edit_snapshot_name() {
 	String new_full_file_path = full_file_path.path_join(new_snapshot_name) + ".odb_snapshot";
 
 	bool name_taken = false;
-	for (int i = 0; i < snapshot_list->get_root()->get_child_count(); i++) {
-		TreeItem *item = snapshot_list->get_root()->get_child(i);
-		if (item != snapshot_list->get_selected()) {
+	TreeItem *list_root = snapshot_list->get_root();
+	const int child_count = list_root->get_child_count();
+	for (int i = 0; i < child_count; i++) {
+		TreeItem *item = list_root->get_child(i);
+		if (item != selected) {
 			if (item->get_text(0) == new_snapshot_name) {
 				name_taken = true;
 				break;
@@ -330,16 +344,16 @@ void ObjectDBProfilerPanel::_edit_snapshot_name() {
 
 	if (name_taken || new_snapshot_name.contains_char(':') || new_snapshot_name.contains_char('\\') || new_snapshot_name.contains_char('/') || new_snapshot_name.begins_with(".") || new_snapshot_name.is_empty()) {
 		EditorNode::get_singleton()->show_warning(TTRC("Invalid snapshot name."));
-		snapshot_list->get_selected()->set_text(0, old_snapshot_name);
+		selected->set_text(0, old_snapshot_name);
 		return;
 	}
 
 	Error err = DirAccess::rename_absolute(full_file_with_path, new_full_file_path);
 	if (err != OK) {
 		EditorNode::get_singleton()->show_warning(TTRC("Snapshot rename failed"));
-		snapshot_list->get_selected()->set_text(0, old_snapshot_name);
+		selected->set_text(0, old_snapshot_name);
 	} else {
-		snapshot_list->get_selected()->set_metadata(0, new_full_file_path);
+		selected->set_metadata(0, new_full_file_path);
 	}
 
 	_update_diff_items();
@@ -424,10 +438,11 @@ ObjectDBProfilerPanel::ObjectDBProfilerPanel() {
 	// Load all the snapshot names from disk.
 	Ref<DirAccess> snapshot_dir = _get_and_create_snapshot_storage_dir();
 	if (snapshot_dir.is_valid()) {
+		const String current_dir = snapshot_dir->get_current_dir();
 		for (const String &file_name : snapshot_dir->get_files()) {
 			Vector<String> name_parts = file_name.split(".");
 			ERR_CONTINUE_MSG(name_parts.size() != 2 || name_parts[1] != "odb_snapshot", "ObjectDB snapshot file did not have .odb_snapshot extension. Skipping: " + file_name);
-			_add_snapshot_button(name_parts[0], snapshot_dir->get_current_dir().path_join(file_name));
+			_add_snapshot_button(name_parts[0], current_dir.path_join(file_name));
 		}
 	}
 }
@@ -440,7 +455,8 @@ void ObjectDBProfilerPanel::add_view(SnapshotView *p_to_add) {
 
 void ObjectDBProfilerPanel::_update_view_tabs() {
 	bool has_snapshot = current_snapshot.is_valid();
-	for (int i = 1; i < view_tabs->get_tab_count(); i++) {
+	const int tab_count = view_tabs->get_tab_count();
+	for (int i = 1; i < tab_count; i++) {
 		view_tabs->set_tab_disabled(i, !has_snapshot);
 	}
 
@@ -455,8 +471,10 @@ void ObjectDBProfilerPanel::_update_diff_items() {
 	diff_button->set_item_metadata(0, String());
 	diff_button->set_item_auto_translate_mode(0, Node::AUTO_TRANSLATE_MODE_ALWAYS);
 
-	for (int i = 0; i < snapshot_list->get_root()->get_child_count(); i++) {
-		String name = snapshot_list->get_root()->get_child(i)->get_text(0);
+	TreeItem *list_root = snapshot_list->get_root();
+	const int child_count = list_root->get_child_count();
+	for (int i = 0; i < child_count; i++) {
+		String name = list_root->get_child(i)->get_text(0);
 		diff_button->add_item(name);
 		diff_button->set_item_metadata(i + 1, name);
 	}
@@ -472,7 +490,8 @@ void ObjectDBProfilerPanel::_update_enabled_diff_items() {
 	diff_button->set_disabled(false);
 
 	String snapshot_name = selected_snapshot->get_text(0);
-	for (int i = 0; i < diff_button->get_item_count(); i++) {
+	const int item_count = diff_button->get_item_count();
+	for (int i = 0; i < item_count; i++) {
 		diff_button->set_item_disabled(i, diff_button->get_item_text(i) == snapshot_name);
 	}
 }

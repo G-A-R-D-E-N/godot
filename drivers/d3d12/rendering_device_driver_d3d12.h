@@ -239,17 +239,46 @@ private:
 
 	struct BarrierRequest {
 		static const uint32_t MAX_GROUPS = 4;
-		// Maybe this is too much data to have it locally. Benchmarking may reveal that
-		// cache would be used better by having a maximum of local subresource masks and beyond
-		// that have an allocated vector with the rest.
-		static const uint32_t MAX_SUBRESOURCES = 4096;
+		// Keep the first 4096 subresources inline to avoid heap allocations in the common case,
+		// and spill larger texture arrays into extra_subres_mask.
+		static const uint32_t INLINE_SUBRES_QWORDS = 64;
 		ID3D12Resource *dx_resource = nullptr;
-		uint8_t subres_mask_qwords = 0;
+		uint32_t subres_mask_qwords = 0;
 		uint8_t planes = 0;
 		struct Group {
 			D3D12_RESOURCE_STATES states = {};
-			static_assert(MAX_SUBRESOURCES % 64 == 0);
-			uint64_t subres_mask[MAX_SUBRESOURCES / 64] = {};
+			uint64_t inline_subres_mask[INLINE_SUBRES_QWORDS] = {};
+			LocalVector<uint64_t> extra_subres_mask;
+
+			_FORCE_INLINE_ uint64_t get_subres_mask_qword(uint32_t p_qword) const {
+				if (likely(p_qword < INLINE_SUBRES_QWORDS)) {
+					return inline_subres_mask[p_qword];
+				}
+				return extra_subres_mask[p_qword - INLINE_SUBRES_QWORDS];
+			}
+
+			_FORCE_INLINE_ uint64_t &subres_mask_qword(uint32_t p_qword) {
+				if (likely(p_qword < INLINE_SUBRES_QWORDS)) {
+					return inline_subres_mask[p_qword];
+				}
+				return extra_subres_mask[p_qword - INLINE_SUBRES_QWORDS];
+			}
+
+			_FORCE_INLINE_ void reset_subres_mask(uint32_t p_qwords, uint32_t p_set_qword, uint64_t p_set_mask) {
+				const uint32_t inline_count = MIN(p_qwords, INLINE_SUBRES_QWORDS);
+				for (uint32_t i = 0; i < inline_count; i++) {
+					inline_subres_mask[i] = unlikely(i == p_set_qword) ? p_set_mask : 0;
+				}
+				if (unlikely(p_qwords > INLINE_SUBRES_QWORDS)) {
+					const uint32_t extra_count = p_qwords - INLINE_SUBRES_QWORDS;
+					extra_subres_mask.resize(extra_count);
+					for (uint32_t i = 0; i < extra_count; i++) {
+						extra_subres_mask[i] = unlikely(i + INLINE_SUBRES_QWORDS == p_set_qword) ? p_set_mask : 0;
+					}
+				} else {
+					extra_subres_mask.clear();
+				}
+			}
 		} groups[MAX_GROUPS];
 		uint8_t groups_count = 0;
 		static const D3D12_RESOURCE_STATES DELETED_GROUP = D3D12_RESOURCE_STATES(0xFFFFFFFFU);
@@ -694,11 +723,41 @@ private:
 
 		TightLocalVector<DynamicBuffer> dynamic_buffers;
 
+		struct UniformIdxMask {
+			uint64_t inline_mask = 0;
+			LocalVector<uint64_t> extra_masks;
+
+			_FORCE_INLINE_ void set(uint32_t p_idx) {
+				const uint32_t word_idx = p_idx >> 6;
+				const uint64_t bit_mask = (uint64_t)1 << (p_idx & 63);
+				if (likely(word_idx == 0)) {
+					inline_mask |= bit_mask;
+				} else {
+					const uint32_t extra_idx = word_idx - 1;
+					if (extra_idx >= extra_masks.size()) {
+						extra_masks.resize_initialized(extra_idx + 1);
+					}
+					extra_masks[extra_idx] |= bit_mask;
+				}
+			}
+
+			_FORCE_INLINE_ uint32_t get_word_count() const {
+				return 1 + extra_masks.size();
+			}
+
+			_FORCE_INLINE_ uint64_t get_word(uint32_t p_word_idx) const {
+				if (likely(p_word_idx == 0)) {
+					return inline_mask;
+				}
+				return extra_masks[p_word_idx - 1];
+			}
+		};
+
 		struct StateRequirement {
 			ResourceInfo *resource = nullptr;
 			bool is_buffer = false;
 			D3D12_RESOURCE_STATES states = {};
-			uint64_t shader_uniform_idx_mask = 0;
+			UniformIdxMask shader_uniform_idx_mask;
 		};
 
 		TightLocalVector<StateRequirement> resource_states;

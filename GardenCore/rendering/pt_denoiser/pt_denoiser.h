@@ -197,6 +197,10 @@ private:
 	RID temporal_ubo;
 	RID atrous_ubos[MAX_ATROUS_ITERS];
 	RID remod_ubo;
+	AtrousParamsUbo cached_atrous_ubos[MAX_ATROUS_ITERS] = {};
+	bool cached_atrous_ubo_valid[MAX_ATROUS_ITERS] = {};
+	RemodulateParamsUbo cached_remod_ubo = {};
+	bool cached_remod_ubo_valid = false;
 
 	PtDenoiseTemporalShaderRD *temporal_shader = nullptr;
 	RID temporal_version;

@@ -107,7 +107,7 @@ Error EditorDebuggerServerTCP::start(const String &p_uri) {
 	}
 
 	// Endpoint that the client should connect to
-	endpoint = vformat("tcp://%s:%d", bind_host, bind_port);
+	endpoint = "tcp://" + bind_host + ":" + itos(bind_port);
 
 	return OK;
 }
@@ -171,7 +171,7 @@ Ref<EditorDebuggerServer> EditorDebuggerServer::create(const String &p_protocol)
 
 void EditorDebuggerServer::register_protocol_handler(const String &p_protocol, CreateServerFunc p_func) {
 	ERR_FAIL_COND(protocols.has(p_protocol));
-	protocols[p_protocol] = p_func;
+	protocols.insert(p_protocol, p_func);
 }
 
 void EditorDebuggerServer::initialize() {

@@ -121,15 +121,19 @@ Ref<ArrayMesh> TwoBoneIK3DGizmoPlugin::get_joints_mesh(Skeleton3D *p_skeleton, T
 
 	PackedInt32Array bones;
 	PackedFloat32Array weights;
-	bones.resize(4);
-	weights.resize(4);
+	ERR_FAIL_COND_V(bones.resize(4) != OK, Ref<ArrayMesh>());
+	ERR_FAIL_COND_V(weights.resize(4) != OK, Ref<ArrayMesh>());
+	int32_t *bones_w = bones.ptrw();
+	float *weights_w = weights.ptrw();
 	for (int i = 0; i < 4; i++) {
-		bones.write[i] = 0;
-		weights.write[i] = 0;
+		bones_w[i] = 0;
+		weights_w[i] = 0;
 	}
-	weights.write[0] = 1;
+	weights_w[0] = 1;
 
-	for (int i = 0; i < p_ik->get_setting_count(); i++) {
+	bool weights_set = false;
+	const int setting_count = p_ik->get_setting_count();
+	for (int i = 0; i < setting_count; i++) {
 		if (!p_ik->is_valid(i)) {
 			continue; // Skip invalid settings.
 		}
@@ -142,14 +146,16 @@ Ref<ArrayMesh> TwoBoneIK3DGizmoPlugin::get_joints_mesh(Skeleton3D *p_skeleton, T
 		Vector3 root_vec = p_ik->get_root_bone_vector(i);
 		Vector3 mid_vec = p_ik->get_middle_bone_vector(i);
 
+		if (!weights_set) {
+			surface_tool->set_weights(weights);
+			weights_set = true;
+		}
 		bones.write[0] = root_bone;
 		surface_tool->set_bones(bones);
-		surface_tool->set_weights(weights);
 		draw_line(surface_tool, root_gp.origin, root_gp.translated_local(root_vec).origin, bone_color);
 
 		bones.write[0] = middle_bone;
 		surface_tool->set_bones(bones);
-		surface_tool->set_weights(weights);
 		draw_line(surface_tool, mid_gp.origin, mid_gp.translated_local(mid_vec).origin, bone_color);
 
 		Vector3 pole_vector = p_ik->get_pole_direction_vector(i);
@@ -172,33 +178,24 @@ void TwoBoneIK3DGizmoPlugin::draw_line(Ref<SurfaceTool> &p_surface_tool, const V
 }
 
 void TwoBoneIK3DGizmoPlugin::draw_arrow(Ref<SurfaceTool> &p_surface_tool, const Vector3 &p_origin, const Vector3 &p_direction, real_t p_length, const Color &p_color) {
-	static const float HALF_PI = Math::PI * 0.5;
+	static constexpr real_t HALF_PI = Math::PI * 0.5;
 
 	p_surface_tool->set_color(p_color);
 
-	LocalVector<Vector3> arrow_body;
-	arrow_body.resize(2);
-	arrow_body[0] = Vector3(0, 0, 0);
-	arrow_body[1] = Vector3(0, p_length, 0);
-
-	LocalVector<Vector3> arrow_head;
-	arrow_head.resize(2);
-	arrow_head[0] = Vector3(0, p_length, 0);
-	arrow_head[1] = Vector3(p_length * 0.25, p_length * 0.75, 0);
+	const Vector3 arrow_tip(0, p_length, 0);
+	const Vector3 arrow_head[2] = { arrow_tip, Vector3(p_length * 0.25, p_length * 0.75, 0) };
 
 	Quaternion dir = Quaternion(Vector3(0, 1, 0), p_direction);
 
 	// Draw the arrow body.
-	p_surface_tool->add_vertex(arrow_body[0] + p_origin);
-	p_surface_tool->add_vertex(dir.xform(arrow_body[1]) + p_origin);
+	p_surface_tool->add_vertex(p_origin);
+	p_surface_tool->add_vertex(dir.xform(arrow_tip) + p_origin);
 
 	// Draw the arrow head 4 times, rotate around the arrow body.
 	for (int i = 0; i < 4; i++) {
 		Quaternion rotation = dir * Quaternion(Vector3(0, 1, 0), HALF_PI * i);
 		for (int j = 0; j < 2; j++) {
-			Vector3 v = arrow_head[j];
-			Vector3 rotated_v = rotation.xform(v);
-			p_surface_tool->add_vertex(rotated_v + p_origin);
+			p_surface_tool->add_vertex(rotation.xform(arrow_head[j]) + p_origin);
 		}
 	}
 }

@@ -38,6 +38,8 @@
 #include "core/os/time.h"
 #include "core/string/ustring.h"
 
+#include <cstring>
+
 String ProjectZIPPacker::get_project_zip_safe_name() {
 	// Name the downloaded ZIP file to contain the project name and download date for easier organization.
 	// Replace characters not allowed (or risky) in Windows file names with safe characters.
@@ -47,7 +49,7 @@ String ProjectZIPPacker::get_project_zip_safe_name() {
 	const String project_name_safe = project_name.to_lower().replace_char(' ', '_');
 	const String datetime_safe =
 			Time::get_singleton()->get_datetime_string_from_system(false, true).replace_char(' ', '_');
-	const String output_name = OS::get_singleton()->get_safe_dir_name(vformat("%s_%s.zip", project_name_safe, datetime_safe));
+	const String output_name = OS::get_singleton()->get_safe_dir_name(project_name_safe + "_" + datetime_safe + ".zip");
 	return output_name;
 }
 
@@ -89,16 +91,23 @@ void ProjectZIPPacker::_zip_file(const String &p_path, const String &p_base_path
 	}
 	Vector<uint8_t> data;
 	uint64_t len = f->get_length();
-	data.resize(len);
-	f->get_buffer(data.ptrw(), len);
+	ERR_FAIL_COND(data.resize_uninitialized(len) != OK);
+	if (len > 0) {
+		uint8_t *data_w = data.ptrw();
+		const uint64_t read = f->get_buffer(data_w, len);
+		if (read < len) {
+			memset(data_w + read, 0, len - read);
+		}
+	}
 
+	Time *time_singleton = Time::get_singleton();
 	uint64_t time = FileAccess::get_modified_time(p_path);
 	if (time == 0) {
-		time = Time::get_singleton()->get_unix_time_from_system();
+		time = time_singleton->get_unix_time_from_system();
 	}
-	Dictionary tz = Time::get_singleton()->get_time_zone_from_system();
+	Dictionary tz = time_singleton->get_time_zone_from_system();
 	time += tz["bias"].operator int() * 60;
-	Dictionary dt = Time::get_singleton()->get_datetime_dict_from_unix_time(time);
+	Dictionary dt = time_singleton->get_datetime_dict_from_unix_time(time);
 
 	zip_fileinfo zipfi;
 	zipfi.tmz_date.tm_year = dt["year"];
@@ -154,10 +163,12 @@ void ProjectZIPPacker::_zip_recursive(const String &p_path, const String &p_base
 	String cur = dir->get_next();
 	String project_data_dir_name = ProjectSettings::get_singleton()->get_project_data_dir_name();
 	while (!cur.is_empty()) {
-		String cs = p_path.path_join(cur);
 		if (cur == "." || cur == ".." || cur == project_data_dir_name) {
-			// Skip
-		} else if (dir->current_is_dir()) {
+			cur = dir->get_next();
+			continue;
+		}
+		String cs = p_path.path_join(cur);
+		if (dir->current_is_dir()) {
 			String path = cs.trim_prefix(p_base_path) + "/";
 			zipOpenNewFileInZip4(p_zip,
 					path.utf8().get_data(),

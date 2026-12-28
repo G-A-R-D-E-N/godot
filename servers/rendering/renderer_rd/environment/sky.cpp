@@ -2136,7 +2136,8 @@ bool SkyRD::_sh_dispatch(Sky *p_sky, RID p_dest, uint64_t p_generation, bool p_w
 	RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(tile_shader, 1, u_partials), 1);
 	RD::get_singleton()->compute_list_set_push_constant(compute_list, &push_constant, sizeof(SkySHPushConstant));
 	RD::get_singleton()->compute_list_dispatch(compute_list, groups_x, groups_y, 1);
-	RD::get_singleton()->compute_list_add_barrier(compute_list);
+	RD::get_singleton()->compute_list_end();
+	compute_list = RD::get_singleton()->compute_list_begin();
 	RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, sky_sh.reduce_pipeline.get_rid());
 	RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(reduce_shader, 0, u_partials), 0);
 	RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(reduce_shader, 1, u_dest), 1);

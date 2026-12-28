@@ -206,6 +206,9 @@ private:
 
 	PtRestir restir;
 	PtDenoiser denoiser;
+	LocalVector<RD::Uniform> uniforms_scratch;
+	LocalVector<RD::Uniform> scene_uniforms_scratch;
+	LocalVector<RD::Uniform> sky_uniforms_scratch;
 
 	bool _ensure_shared_resources(RD *p_rd);
 	bool _ensure_sw_pipelines(bool p_use_octmap_array, uint32_t p_alpha_gen);

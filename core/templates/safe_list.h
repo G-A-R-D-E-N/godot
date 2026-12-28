@@ -75,19 +75,27 @@ public:
 		SafeListNode *cursor = nullptr;
 		SafeList *list = nullptr;
 
+		struct LoadHeadTag {};
+
 		Iterator(SafeListNode *p_cursor, SafeList *p_list) :
 				cursor(p_cursor), list(p_list) {
-			list->active_iterator_count++;
+			list->active_iterator_count.fetch_add(1, std::memory_order_seq_cst);
+		}
+
+		Iterator(SafeList *p_list, LoadHeadTag) :
+				list(p_list) {
+			list->active_iterator_count.fetch_add(1, std::memory_order_seq_cst);
+			cursor = list->head.load(std::memory_order_seq_cst);
 		}
 
 	public:
 		Iterator(const Iterator &p_other) :
 				cursor(p_other.cursor), list(p_other.list) {
-			list->active_iterator_count++;
+			list->active_iterator_count.fetch_add(1, std::memory_order_seq_cst);
 		}
 
 		~Iterator() {
-			list->active_iterator_count--;
+			list->active_iterator_count.fetch_sub(1, std::memory_order_seq_cst);
 		}
 
 	public:
@@ -192,7 +200,7 @@ public:
 	}
 
 	Iterator begin() {
-		return Iterator(head.load(), this);
+		return Iterator(this, typename Iterator::LoadHeadTag{});
 	}
 
 	Iterator end() {
@@ -205,15 +213,15 @@ public:
 		SafeListNode *new_graveyard_head = nullptr;
 		do {
 			// The access order here is theoretically important.
-			cursor = graveyard_head.load();
-			if (active_iterator_count.load() != 0) {
+			cursor = graveyard_head.load(std::memory_order_seq_cst);
+			if (active_iterator_count.load(std::memory_order_seq_cst) != 0) {
 				// It's not safe to clean up with an active iterator, because that iterator
 				// could be pointing to an element that we want to delete.
 				return false;
 			}
 			// Any iterator created after this point will never point to a deleted node.
 			// Swap it out with the current graveyard head.
-		} while (!graveyard_head.compare_exchange_strong(/* expected= */ cursor, /* new= */ new_graveyard_head));
+		} while (!graveyard_head.compare_exchange_strong(/* expected= */ cursor, /* new= */ new_graveyard_head, std::memory_order_seq_cst));
 		// Our graveyard list is now unreachable by any active iterators,
 		// detached from the main graveyard head and ready for deletion.
 		while (cursor) {

@@ -330,7 +330,7 @@ void MediaRendererRD::_layout() {
 }
 
 void MediaRendererRD::_upload_instances() {
-	LocalVector<InstanceGPU> gpu;
+	LocalVector<InstanceGPU> &gpu = instance_gpu_scratch;
 	gpu.resize(snapshots.size());
 	pending_resolve_hashes.resize(snapshots.size());
 	double time = RSG::rasterizer->get_total_time();
@@ -382,15 +382,26 @@ void MediaRendererRD::_upload_instances() {
 		pending_resolve_hashes[i] = compute_static_resolve_hash(g);
 		gpu[i] = g;
 	}
+	const RID prev_buffer = instance_buffer;
 	if (_ensure_buffer(instance_buffer, instance_capacity, gpu.size(), sizeof(InstanceGPU), "Garden Media Instances") && gpu.size() > 0) {
-		RD::get_singleton()->buffer_update(instance_buffer, 0, gpu.size() * sizeof(InstanceGPU), gpu.ptr());
+		const bool buffer_recreated = instance_buffer != prev_buffer;
+		const bool unchanged = !buffer_recreated && gpu.size() == uploaded_instances.size() && memcmp(gpu.ptr(), uploaded_instances.ptr(), gpu.size() * sizeof(InstanceGPU)) == 0;
+		if (!unchanged) {
+			if (RD::get_singleton()->buffer_update(instance_buffer, 0, gpu.size() * sizeof(InstanceGPU), gpu.ptr()) == OK) {
+				SWAP(uploaded_instances, gpu);
+			} else {
+				uploaded_instances.clear();
+			}
+		}
 	}
 }
 
 void MediaRendererRD::_resolve() {
 	RenderingDevice *rd = RD::get_singleton();
-	LocalVector<uint32_t> jobs;
-	LocalVector<uint32_t> resolved_static_indices;
+	LocalVector<uint32_t> &jobs = resolve_jobs_scratch;
+	jobs.clear();
+	LocalVector<uint32_t> &resolved_static_indices = resolved_static_scratch;
+	resolved_static_indices.clear();
 	const bool hold = !splats_pending && _holds_splats();
 	for (uint32_t i = 0; i < allocations.size(); i++) {
 		const Allocation &a = allocations[i];
@@ -585,7 +596,8 @@ void MediaRendererRD::render(const RendererRD::MediaFrameView &p_view) {
 	}
 
 	Transform3D world_to_view = p_view.camera.affine_inverse();
-	LocalVector<ViewCandidate> candidates;
+	LocalVector<ViewCandidate> &candidates = candidates_scratch;
+	candidates.clear();
 	for (uint32_t i = 0; i < snapshots.size(); i++) {
 		if (!allocations[i].fits) {
 			continue;
@@ -600,7 +612,8 @@ void MediaRendererRD::render(const RendererRD::MediaFrameView &p_view) {
 		candidates.push_back({ nearest.length_squared(), i, box_to_view, box_view });
 	}
 	candidates.sort();
-	LocalVector<ViewInstanceGPU> view_instances;
+	LocalVector<ViewInstanceGPU> &view_instances = view_instances_scratch;
+	view_instances.clear();
 	Vector<Plane> frustum = p_view.projection.get_projection_planes(Transform3D());
 	uint32_t max_bricks = 0;
 	uint32_t in_frustum_count = 0;
@@ -821,12 +834,15 @@ void MediaRendererRD::render(const RendererRD::MediaFrameView &p_view) {
 	RendererRD::LightStorage *light_storage = RendererRD::LightStorage::get_singleton();
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 18, p_view.directional_light_buffer.is_valid() ? p_view.directional_light_buffer : light_storage->get_directional_light_buffer()));
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 19, p_view.directional_shadow_atlas.is_valid() ? p_view.directional_shadow_atlas : texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK)));
-	RD::Uniform cloud_shadows(RD::UNIFORM_TYPE_TEXTURE, 20, Vector<RID>());
+	Vector<RID> cloud_ids;
+	cloud_ids.resize(RendererSceneRender::MAX_DIRECTIONAL_LIGHTS);
+	RID *cloud_ids_w = cloud_ids.ptrw();
 	const RID *cloud_textures = light_storage->get_directional_cloud_shadow_textures();
+	const RID white_2d = texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_WHITE);
 	for (uint32_t i = 0; i < RendererSceneRender::MAX_DIRECTIONAL_LIGHTS; i++) {
-		cloud_shadows.append_id(cloud_textures[i].is_valid() ? cloud_textures[i] : texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_WHITE));
+		cloud_ids_w[i] = cloud_textures[i].is_valid() ? cloud_textures[i] : white_2d;
 	}
-	uniforms.push_back(cloud_shadows);
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 20, cloud_ids));
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 21, material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR_WITH_MIPMAPS, RSE::CANVAS_ITEM_TEXTURE_REPEAT_ENABLED)));
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 22, blackbody_buffer));
 	RID sky_black = texture_storage->texture_rd_get_default(sky_octmap_array ? RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_BLACK : RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
@@ -935,9 +951,16 @@ void MediaRendererRD::render(const RendererRD::MediaFrameView &p_view) {
 	rd->compute_list_bind_compute_pipeline(list, use_surfels ? surfel_ambient_pipeline.get_rid() : march_pipelines[ambient_variant].get_rid());
 	rd->compute_list_bind_uniform_set(list, cache->get_cache_vec(ambient_shader, 0, uniforms), 0);
 	if (use_ddgi) {
-		LocalVector<RD::Uniform> ddgi_uniforms = ddgi->gather_uniforms();
-		ddgi_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 4, linear));
-		rd->compute_list_bind_uniform_set(list, cache->get_cache_vec(ambient_shader, 1, ddgi_uniforms), 1);
+		rd->compute_list_bind_uniform_set(
+				list,
+				cache->get_cache(
+						ambient_shader, 1,
+						RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, ddgi->ubo),
+						RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, ddgi->probe_data),
+						RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, ddgi->irradiance),
+						RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, ddgi->distance),
+						RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 4, linear)),
+				1);
 	}
 	if (use_surfels) {
 		rd->compute_list_bind_uniform_set(
@@ -1033,6 +1056,7 @@ void MediaRendererRD::free_device_resources() {
 		march_shader = nullptr;
 	}
 	instance_capacity = 0;
+	uploaded_instances.clear();
 	view_capacity = 0;
 	page_capacity = 0;
 	job_capacity = 0;

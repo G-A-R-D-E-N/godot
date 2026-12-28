@@ -409,8 +409,8 @@ void ResourceLoader::_run_load_task(void *p_userdata) {
 		if (load_task.started_load && load_task.thread_index != thread_index) {
 			// If we were already waiting for task completion in a previous
 			// step make sure we don't clobber the old wait.
-			if (thread_waiting_on.has(thread_index)) {
-				thread_waiting_on_backup = thread_waiting_on[thread_index];
+			if (const ThreadWait *prev_wait = thread_waiting_on.getptr(thread_index)) {
+				thread_waiting_on_backup = *prev_wait;
 			}
 
 			thread_waiting_on[thread_index] = _make_thread_wait(load_task, false);
@@ -948,12 +948,12 @@ Ref<ResourceLoader::LoadToken> ResourceLoader::_load_start(const String &p_path,
 				return Ref<LoadToken>();
 			}
 		}
-		if (!ignoring_cache && thread_load_tasks.has(local_path)) {
-			ThreadLoadTask &existing_task = thread_load_tasks[local_path];
-			load_token = Ref<LoadToken>(existing_task.load_token);
+		ThreadLoadTask *existing_task = !ignoring_cache ? thread_load_tasks.getptr(local_path) : nullptr;
+		if (existing_task) {
+			load_token = Ref<LoadToken>(existing_task->load_token);
 			if (load_token.is_valid()) {
-				bool task_failed = existing_task.status == THREAD_LOAD_FAILED;
-				bool task_loaded = existing_task.status == THREAD_LOAD_LOADED;
+				bool task_failed = existing_task->status == THREAD_LOAD_FAILED;
+				bool task_loaded = existing_task->status == THREAD_LOAD_LOADED;
 				if (task_failed || (replacing_cache && task_loaded)) {
 					// Do not reuse completed replacement targets or failed tasks.
 					must_not_register = true;
@@ -968,7 +968,7 @@ Ref<ResourceLoader::LoadToken> ResourceLoader::_load_start(const String &p_path,
 			} else {
 				// The token is dying (reached 0 on another thread).
 				// Ensure it's killed now so the path can be safely reused right away.
-				existing_task.load_token->clear();
+				existing_task->load_token->clear();
 			}
 		}
 
@@ -1085,8 +1085,8 @@ float ResourceLoader::_task_get_progress(ThreadLoadTask &p_load_task) {
 }
 
 float ResourceLoader::_dependency_get_progress(const String &p_path) {
-	if (thread_load_tasks.has(p_path)) {
-		return _task_get_progress(thread_load_tasks[p_path]);
+	if (ThreadLoadTask *load_task_ptr = thread_load_tasks.getptr(p_path)) {
+		return _task_get_progress(*load_task_ptr);
 	} else {
 		return 1.0; //assume finished loading it so it no longer exists
 	}
@@ -1098,20 +1098,21 @@ ResourceLoader::ThreadLoadStatus ResourceLoader::load_threaded_get_status(const 
 	{
 		MutexLock thread_load_lock(thread_load_mutex);
 
-		if (!user_load_tokens.has(p_path)) {
+		LoadToken *const *token_ptr = user_load_tokens.getptr(p_path);
+		if (!token_ptr) {
 			print_verbose("load_threaded_get_status(): No threaded load for resource path '" + p_path + "' has been initiated or its result has already been collected.");
 			return THREAD_LOAD_INVALID_RESOURCE;
 		}
 
 		String local_path = _validate_local_path(p_path);
-		LoadToken *load_token = user_load_tokens[p_path];
+		LoadToken *load_token = *token_ptr;
 		ThreadLoadTask *load_task_ptr;
 
 		if (load_token->task_if_unregistered) {
 			load_task_ptr = load_token->task_if_unregistered;
 		} else {
-			ERR_FAIL_COND_V_MSG(!thread_load_tasks.has(local_path), THREAD_LOAD_INVALID_RESOURCE, "Bug in ResourceLoader logic, please report.");
-			load_task_ptr = &thread_load_tasks[local_path];
+			load_task_ptr = thread_load_tasks.getptr(local_path);
+			ERR_FAIL_NULL_V_MSG(load_task_ptr, THREAD_LOAD_INVALID_RESOURCE, "Bug in ResourceLoader logic, please report.");
 		}
 
 		status = load_task_ptr->status;
@@ -1146,7 +1147,8 @@ Ref<Resource> ResourceLoader::load_threaded_get(const String &p_path, Error *r_e
 	{
 		MutexLock thread_load_lock(thread_load_mutex);
 
-		if (!user_load_tokens.has(p_path)) {
+		LoadToken *const *token_ptr = user_load_tokens.getptr(p_path);
+		if (!token_ptr) {
 			print_verbose("load_threaded_get(): No threaded load for resource path '" + p_path + "' has been initiated or its result has already been collected.");
 			if (r_error) {
 				*r_error = ERR_INVALID_PARAMETER;
@@ -1154,7 +1156,7 @@ Ref<Resource> ResourceLoader::load_threaded_get(const String &p_path, Error *r_e
 			return Ref<Resource>();
 		}
 
-		LoadToken *load_token = user_load_tokens[p_path];
+		LoadToken *load_token = *token_ptr;
 		DEV_ASSERT(load_token->user_rc >= 1);
 		const Ref<LoadToken> keep_token(load_token);
 
@@ -1165,15 +1167,14 @@ Ref<Resource> ResourceLoader::load_threaded_get(const String &p_path, Error *r_e
 			if (load_token->task_if_unregistered) {
 				load_task_ptr = load_token->task_if_unregistered;
 			} else {
-				if (!thread_load_tasks.has(load_token->local_path)) {
+				load_task_ptr = thread_load_tasks.getptr(load_token->local_path);
+				if (!load_task_ptr) {
 					print_error("Bug in ResourceLoader logic, please report.");
 					if (r_error) {
 						*r_error = ERR_BUG;
 					}
 					return Ref<Resource>();
 				}
-
-				load_task_ptr = &thread_load_tasks[load_token->local_path];
 			}
 
 			const uint64_t wait_start = OS::get_singleton()->get_ticks_usec();

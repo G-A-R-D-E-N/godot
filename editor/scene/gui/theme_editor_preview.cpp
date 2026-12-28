@@ -117,8 +117,9 @@ void ThemeEditorPreview::add_preview_overlay(Control *p_overlay) {
 }
 
 void ThemeEditorPreview::_picker_button_cbk() {
-	picker_overlay->set_visible(picker_button->is_pressed());
-	if (picker_button->is_pressed()) {
+	const bool pressed = picker_button->is_pressed();
+	picker_overlay->set_visible(pressed);
+	if (pressed) {
 		_reset_picker_overlay();
 	}
 }
@@ -155,16 +156,15 @@ void ThemeEditorPreview::_draw_picker_overlay() {
 		return;
 	}
 
-	picker_overlay->draw_rect(Rect2(Vector2(0.0, 0.0), picker_overlay->get_size()), theme_cache.preview_picker_overlay_color);
+	const Size2 overlay_size = picker_overlay->get_size();
+	picker_overlay->draw_rect(Rect2(Vector2(0.0, 0.0), overlay_size), theme_cache.preview_picker_overlay_color);
 	if (hovered_control) {
 		Rect2 highlight_rect = hovered_control->get_global_rect();
 		highlight_rect.position = picker_overlay->get_global_transform().affine_inverse().xform(highlight_rect.position);
 		picker_overlay->draw_style_box(theme_cache.preview_picker_overlay, highlight_rect);
 
-		String highlight_name = hovered_control->get_theme_type_variation();
-		if (highlight_name == StringName()) {
-			highlight_name = hovered_control->get_class_name();
-		}
+		StringName theme_type = hovered_control->get_theme_type_variation();
+		String highlight_name = theme_type == StringName() ? String(hovered_control->get_class_name()) : String(theme_type);
 
 		Rect2 highlight_label_rect = highlight_rect;
 		highlight_label_rect.size = theme_cache.preview_picker_font->get_string_size(highlight_name, HORIZONTAL_ALIGNMENT_LEFT, -1, theme_cache.font_size);
@@ -176,7 +176,7 @@ void ThemeEditorPreview::_draw_picker_overlay() {
 		highlight_label_rect.size.x += margin_left + margin_right;
 		highlight_label_rect.size.y += margin_top + margin_bottom;
 
-		highlight_label_rect.position = highlight_label_rect.position.clamp(Vector2(), picker_overlay->get_size());
+		highlight_label_rect.position = highlight_label_rect.position.clamp(Vector2(), overlay_size);
 
 		picker_overlay->draw_style_box(theme_cache.preview_picker_label, highlight_label_rect);
 
@@ -194,8 +194,8 @@ void ThemeEditorPreview::_gui_input_picker_overlay(const Ref<InputEvent> &p_even
 
 	Ref<InputEventMouseButton> mb = p_event;
 
-	if (mb.is_valid() && mb->is_pressed() && mb->get_button_index() == MouseButton::LEFT) {
-		if (hovered_control) {
+	if (mb.is_valid()) {
+		if (mb->is_pressed() && mb->get_button_index() == MouseButton::LEFT && hovered_control) {
 			StringName theme_type = hovered_control->get_theme_type_variation();
 			if (theme_type == StringName()) {
 				theme_type = hovered_control->get_class_name();
@@ -206,14 +206,14 @@ void ThemeEditorPreview::_gui_input_picker_overlay(const Ref<InputEvent> &p_even
 			picker_overlay->set_visible(false);
 			return;
 		}
-	}
+	} else {
+		Ref<InputEventMouseMotion> mm = p_event;
 
-	Ref<InputEventMouseMotion> mm = p_event;
-
-	if (mm.is_valid()) {
-		Vector2 mp = preview_content->get_local_mouse_position();
-		hovered_control = _find_hovered_control(preview_content, mp);
-		picker_overlay->queue_redraw();
+		if (mm.is_valid()) {
+			Vector2 mp = preview_content->get_local_mouse_position();
+			hovered_control = _find_hovered_control(preview_content, mp);
+			picker_overlay->queue_redraw();
+		}
 	}
 
 	// Forward input to the scroll container underneath to allow scrolling.
@@ -236,9 +236,10 @@ void ThemeEditorPreview::_notification(int p_what) {
 		// Due to NOTIFICATION_READY being called only once, and theme contexts being destroyed on node removal,
 		// this is the notification needed, as it can be triggered indefinitely.
 		case NOTIFICATION_POST_ENTER_TREE: {
+			ThemeDB *theme_db = ThemeDB::get_singleton();
 			Vector<Ref<Theme>> preview_themes;
-			preview_themes.push_back(ThemeDB::get_singleton()->get_default_theme());
-			ThemeDB::get_singleton()->create_theme_context(preview_root, preview_themes);
+			preview_themes.push_back(theme_db->get_default_theme());
+			theme_db->create_theme_context(preview_root, preview_themes);
 		} break;
 
 		case NOTIFICATION_THEME_CHANGED: {
@@ -364,21 +365,22 @@ DefaultThemeEditorPreview::DefaultThemeEditorPreview() {
 
 	MenuButton *test_menu_button = memnew(MenuButton);
 	test_menu_button->set_text("MenuButton");
-	test_menu_button->get_popup()->add_item(TTRC("Item"));
-	test_menu_button->get_popup()->add_item(TTRC("Disabled Item"));
-	test_menu_button->get_popup()->set_item_disabled(1, true);
-	test_menu_button->get_popup()->add_separator();
-	test_menu_button->get_popup()->add_check_item(TTRC("Check Item"));
-	test_menu_button->get_popup()->add_check_item(TTRC("Checked Item"));
-	test_menu_button->get_popup()->set_item_checked(4, true);
-	test_menu_button->get_popup()->add_separator();
-	test_menu_button->get_popup()->add_radio_check_item(TTRC("Radio Item"));
-	test_menu_button->get_popup()->add_radio_check_item(TTRC("Checked Radio Item"));
-	test_menu_button->get_popup()->set_item_checked(7, true);
-	test_menu_button->get_popup()->add_separator(TTRC("Named Separator"));
+	PopupMenu *test_menu_popup = test_menu_button->get_popup();
+	test_menu_popup->add_item(TTRC("Item"));
+	test_menu_popup->add_item(TTRC("Disabled Item"));
+	test_menu_popup->set_item_disabled(1, true);
+	test_menu_popup->add_separator();
+	test_menu_popup->add_check_item(TTRC("Check Item"));
+	test_menu_popup->add_check_item(TTRC("Checked Item"));
+	test_menu_popup->set_item_checked(4, true);
+	test_menu_popup->add_separator();
+	test_menu_popup->add_radio_check_item(TTRC("Radio Item"));
+	test_menu_popup->add_radio_check_item(TTRC("Checked Radio Item"));
+	test_menu_popup->set_item_checked(7, true);
+	test_menu_popup->add_separator(TTRC("Named Separator"));
 
 	PopupMenu *test_submenu = memnew(PopupMenu);
-	test_menu_button->get_popup()->add_submenu_node_item(TTRC("Submenu"), test_submenu);
+	test_menu_popup->add_submenu_node_item(TTRC("Submenu"), test_submenu);
 	test_submenu->add_item(TTRC("Subitem 1"));
 	test_submenu->add_item(TTRC("Subitem 2"));
 	first_vb->add_child(test_menu_button);
@@ -457,14 +459,14 @@ DefaultThemeEditorPreview::DefaultThemeEditorPreview() {
 	third_vb->add_child(test_tree);
 	test_tree->set_custom_minimum_size(Size2(0, 175));
 
-	TreeItem *item = test_tree->create_item();
-	item->set_text(0, "Tree");
-	item = test_tree->create_item(test_tree->get_root());
+	TreeItem *tree_root = test_tree->create_item();
+	tree_root->set_text(0, "Tree");
+	TreeItem *item = test_tree->create_item(tree_root);
 	item->set_text(0, "Item");
-	item = test_tree->create_item(test_tree->get_root());
+	item = test_tree->create_item(tree_root);
 	item->set_editable(0, true);
 	item->set_text(0, TTRC("Editable Item"));
-	TreeItem *sub_tree = test_tree->create_item(test_tree->get_root());
+	TreeItem *sub_tree = test_tree->create_item(tree_root);
 	sub_tree->set_text(0, TTRC("Subtree"));
 	item = test_tree->create_item(sub_tree);
 	item->set_cell_mode(0, TreeItem::CELL_MODE_CHECK);
@@ -487,7 +489,8 @@ void SceneThemeEditorPreview::_reload_scene() {
 		return;
 	}
 
-	if (loaded_scene->get_path().is_empty() || !ResourceLoader::exists(loaded_scene->get_path())) {
+	const String &scene_path = loaded_scene->get_path();
+	if (scene_path.is_empty() || !ResourceLoader::exists(scene_path)) {
 		EditorNode::get_singleton()->show_warning(TTRC("Invalid path, the PackedScene resource was probably moved or removed."));
 		emit_signal(SNAME("scene_invalidated"));
 		return;

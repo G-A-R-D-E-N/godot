@@ -481,13 +481,14 @@ bool PtDenoiserNrd::_dispatch_pack(RD *p_rd, const PtDenoiser::FrameInputs &p_in
 		// Reconstruct view Z and world normals from the camera the depth buffer
 		// was rendered with, so orthographic cameras are handled correctly.
 		const Projection v2c = _nrd_from_col_major(p_inputs.view_to_clip);
+		const Projection inv_v2c = v2c.inverse();
 		const Projection w2v = _nrd_from_col_major(p_inputs.world_to_view);
 		const Projection v2w = w2v.inverse();
-		_nrd_store_col_major(v2c.inverse(), ubo.inv_view_to_clip);
+		_nrd_store_col_major(inv_v2c, ubo.inv_view_to_clip);
 		_nrd_store_col_major(v2w, ubo.view_to_world);
 		const Projection prev_v2c = _nrd_from_col_major(p_inputs.view_to_clip_prev);
 		const Projection prev_w2v = _nrd_from_col_major(p_inputs.world_to_view_prev);
-		_nrd_store_col_major(prev_v2c * prev_w2v * v2w * v2c.inverse(), ubo.clip_to_prev_clip);
+		_nrd_store_col_major(prev_v2c * prev_w2v * v2w * inv_v2c, ubo.clip_to_prev_clip);
 		ubo.use_matrices = 1u;
 	}
 	const NrdAbi::ReblurHitDistanceParameters hit_dist;
@@ -560,7 +561,8 @@ bool PtDenoiserNrd::_dispatch_nrd_pass(RD *p_rd, const NrdAbi::DispatchDesc &p_d
 		}
 	}
 
-	LocalVector<RD::Uniform> res_uniforms;
+	LocalVector<RD::Uniform> &res_uniforms = res_uniforms_scratch;
+	res_uniforms.clear();
 	uint32_t tex_idx = 0;
 	uint32_t uav_idx = 0;
 	for (uint32_t i = 0; i < p_disp.resourcesNum; i++) {
@@ -575,7 +577,8 @@ bool PtDenoiserNrd::_dispatch_nrd_pass(RD *p_rd, const NrdAbi::DispatchDesc &p_d
 		}
 	}
 
-	LocalVector<RD::Uniform> cb_uniforms;
+	LocalVector<RD::Uniform> &cb_uniforms = cb_uniforms_scratch;
+	cb_uniforms.clear();
 	if (cp.uses_sampler0) {
 		cb_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, lib_desc.spirvBindingOffsets.samplerOffset + 0, sampler_nearest));
 	}

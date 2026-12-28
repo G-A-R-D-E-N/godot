@@ -54,32 +54,36 @@ bool AudioStreamMicrophone::is_monophonic() const {
 }
 
 int AudioStreamPlaybackMicrophone::_mix_internal(AudioFrame *p_buffer, int p_frames) {
-	AudioDriver::get_singleton()->lock();
+	AudioDriver *driver = AudioDriver::get_singleton();
+	driver->lock();
 
-	Vector<int32_t> buf = AudioDriver::get_singleton()->get_input_buffer();
-	unsigned int input_size = AudioDriver::get_singleton()->get_input_size();
-	int mix_rate = AudioDriver::get_singleton()->get_input_mix_rate();
-	unsigned int playback_delay = MIN(((50 * mix_rate) / 1000) * 2, buf.size() >> 1);
+	Vector<int32_t> buf = driver->get_input_buffer();
+	const int buf_size = buf.size();
+	unsigned int input_size = driver->get_input_size();
+	int mix_rate = driver->get_input_mix_rate();
+	unsigned int playback_delay = MIN(((50 * mix_rate) / 1000) * 2, buf_size >> 1);
 #ifdef DEBUG_ENABLED
-	unsigned int input_position = AudioDriver::get_singleton()->get_input_position();
+	unsigned int input_position = driver->get_input_position();
 #endif
 
 	int mixed_frames = p_frames;
 
 	if (playback_delay > input_size) {
-		for (int i = 0; i < p_frames; i++) {
-			p_buffer[i] = AudioFrame(0.0f, 0.0f);
+		if (p_frames > 0) {
+			memset(p_buffer, 0, sizeof(AudioFrame) * p_frames);
 		}
 		input_ofs = 0;
 	} else {
+		const int32_t *buf_ptr = buf.ptr();
+		constexpr float inv_scale = 1.0f / 32768.0f;
 		for (int i = 0; i < p_frames; i++) {
-			if (input_size > input_ofs && (int)input_ofs < buf.size()) {
-				float l = (buf[input_ofs++] >> 16) / 32768.f;
-				if ((int)input_ofs >= buf.size()) {
+			if (input_size > input_ofs && (int)input_ofs < buf_size) {
+				float l = (buf_ptr[input_ofs++] >> 16) * inv_scale;
+				if ((int)input_ofs >= buf_size) {
 					input_ofs = 0;
 				}
-				float r = (buf[input_ofs++] >> 16) / 32768.f;
-				if ((int)input_ofs >= buf.size()) {
+				float r = (buf_ptr[input_ofs++] >> 16) * inv_scale;
+				if ((int)input_ofs >= buf_size) {
 					input_ofs = 0;
 				}
 
@@ -96,7 +100,7 @@ int AudioStreamPlaybackMicrophone::_mix_internal(AudioFrame *p_buffer, int p_fra
 	}
 #endif
 
-	AudioDriver::get_singleton()->unlock();
+	driver->unlock();
 
 	return mixed_frames;
 }

@@ -47,12 +47,13 @@ void AudioStreamPlaylist::set_list_stream(int p_stream_index, Ref<AudioStream> p
 	ERR_FAIL_COND(p_stream == this);
 	ERR_FAIL_INDEX(p_stream_index, MAX_STREAMS);
 
-	AudioServer::get_singleton()->lock();
+	AudioServer *audio_server = AudioServer::get_singleton();
+	audio_server->lock();
 	audio_streams[p_stream_index] = p_stream;
 	for (AudioStreamPlaybackPlaylist *E : playbacks) {
 		E->_update_playback_instances();
 	}
-	AudioServer::get_singleton()->unlock();
+	audio_server->unlock();
 }
 
 Ref<AudioStream> AudioStreamPlaylist::get_list_stream(int p_stream_index) const {
@@ -63,8 +64,9 @@ Ref<AudioStream> AudioStreamPlaylist::get_list_stream(int p_stream_index) const 
 
 double AudioStreamPlaylist::get_bpm() const {
 	for (int i = 0; i < stream_count; i++) {
-		if (audio_streams[i].is_valid()) {
-			double bpm = audio_streams[i]->get_bpm();
+		const AudioStream *s = audio_streams[i].ptr();
+		if (s) {
+			double bpm = s->get_bpm();
 			if (bpm != 0.0) {
 				return bpm;
 			}
@@ -76,13 +78,14 @@ double AudioStreamPlaylist::get_bpm() const {
 double AudioStreamPlaylist::get_length() const {
 	double total_length = 0.0;
 	for (int i = 0; i < stream_count; i++) {
-		if (audio_streams[i].is_valid()) {
-			double bpm = audio_streams[i]->get_bpm();
-			int beat_count = audio_streams[i]->get_beat_count();
+		const AudioStream *s = audio_streams[i].ptr();
+		if (s) {
+			double bpm = s->get_bpm();
+			int beat_count = s->get_beat_count();
 			if (bpm > 0.0 && beat_count > 0) {
 				total_length += beat_count * 60.0 / bpm;
 			} else {
-				total_length += audio_streams[i]->get_length();
+				total_length += s->get_length();
 			}
 		}
 	}
@@ -91,9 +94,10 @@ double AudioStreamPlaylist::get_length() const {
 
 void AudioStreamPlaylist::set_stream_count(int p_count) {
 	ERR_FAIL_COND(p_count < 0 || p_count > MAX_STREAMS);
-	AudioServer::get_singleton()->lock();
+	AudioServer *audio_server = AudioServer::get_singleton();
+	audio_server->lock();
 	stream_count = p_count;
-	AudioServer::get_singleton()->unlock();
+	audio_server->unlock();
 	notify_property_list_changed();
 }
 
@@ -176,7 +180,8 @@ AudioStreamPlaybackPlaylist::~AudioStreamPlaybackPlaylist() {
 
 void AudioStreamPlaybackPlaylist::stop() {
 	active = false;
-	for (int i = 0; i < playlist->stream_count; i++) {
+	const int sc = playlist->stream_count;
+	for (int i = 0; i < sc; i++) {
 		if (playback[i].is_valid()) {
 			playback[i]->stop();
 		}
@@ -184,13 +189,14 @@ void AudioStreamPlaybackPlaylist::stop() {
 }
 
 void AudioStreamPlaybackPlaylist::_update_order() {
-	for (int i = 0; i < playlist->stream_count; i++) {
+	const int sc = playlist->stream_count;
+	for (int i = 0; i < sc; i++) {
 		play_order[i] = i;
 	}
 
 	if (playlist->shuffle) {
-		for (int i = 0; i < playlist->stream_count; i++) {
-			int swap_with = Math::rand() % uint32_t(playlist->stream_count);
+		for (int i = 0; i < sc; i++) {
+			int swap_with = Math::rand() % uint32_t(sc);
 			SWAP(play_order[i], play_order[swap_with]);
 		}
 	}
@@ -216,16 +222,19 @@ void AudioStreamPlaybackPlaylist::start(double p_from_pos) {
 	play_index = -1;
 
 	double play_ofs = p_from_pos;
-	for (int i = 0; i < playlist->stream_count; i++) {
+	AudioStreamPlaylist *pl = playlist.ptr();
+	const int sc = pl->stream_count;
+	for (int i = 0; i < sc; i++) {
 		int idx = play_order[i];
-		if (playlist->audio_streams[idx].is_valid()) {
-			double bpm = playlist->audio_streams[idx]->get_bpm();
-			int beat_count = playlist->audio_streams[idx]->get_beat_count();
+		const AudioStream *s = pl->audio_streams[idx].ptr();
+		if (s) {
+			double bpm = s->get_bpm();
+			int beat_count = s->get_beat_count();
 			double length;
 			if (bpm > 0.0 && beat_count > 0) {
 				length = beat_count * 60.0 / bpm;
 			} else {
-				length = playlist->audio_streams[idx]->get_length();
+				length = s->get_length();
 			}
 			if (play_ofs < length) {
 				play_index = i;
@@ -259,8 +268,10 @@ int AudioStreamPlaybackPlaylist::mix(AudioFrame *p_buffer, float p_rate_scale, i
 		return 0;
 	}
 
-	double time_dec = (1.0 / AudioServer::get_singleton()->get_mix_rate());
-	double fade_dec = (1.0 / playlist->fade_time) / AudioServer::get_singleton()->get_mix_rate();
+	AudioStreamPlaylist *pl = playlist.ptr();
+	const double mix_rate = AudioServer::get_singleton()->get_mix_rate();
+	double time_dec = 1.0 / mix_rate;
+	double fade_dec = (1.0 / pl->fade_time) / mix_rate;
 
 	int todo = p_frames;
 
@@ -280,12 +291,13 @@ int AudioStreamPlaybackPlaylist::mix(AudioFrame *p_buffer, float p_rate_scale, i
 			if (stream_todo < 0) {
 				//find next stream.
 				int prev = play_order[play_index];
+				const int sc = pl->stream_count;
 
-				for (int j = 0; j < playlist->stream_count; j++) {
+				for (int j = 0; j < sc; j++) {
 					play_index++;
-					if (play_index >= playlist->stream_count) {
+					if (play_index >= sc) {
 						// No loop, exit.
-						if (!playlist->loop) {
+						if (!pl->loop) {
 							for (int k = i; k < todo - i; k++) {
 								p_buffer[k] = AudioFrame(0, 0);
 							}
@@ -308,16 +320,17 @@ int AudioStreamPlaybackPlaylist::mix(AudioFrame *p_buffer, float p_rate_scale, i
 					break;
 				}
 
-				if (playback[play_order[play_index]].is_null()) {
+				int idx = play_order[play_index];
+				if (playback[idx].is_null()) {
 					todo = to_mix; // Weird error.
 					active = false;
 					break;
 				}
 
 				bool restart = true;
-				if (prev == play_order[play_index]) {
+				if (prev == idx) {
 					// Went back to the same one, continue loop (if it loops) or restart if it does not.
-					if (playlist->audio_streams[prev]->has_loop()) {
+					if (pl->audio_streams[prev]->has_loop()) {
 						restart = false;
 					}
 					fade_index = -1;
@@ -325,15 +338,13 @@ int AudioStreamPlaybackPlaylist::mix(AudioFrame *p_buffer, float p_rate_scale, i
 					// Index i was already mixed but will be accessed later already, so set it to 0.
 					fade_buffer[i] = AudioFrame(0.0, 0.0);
 					// Move remaining mixed data to fade buffer.
-					for (int j = i + 1; j < to_mix; j++) {
-						fade_buffer[j] = mix_buffer[j];
+					if (i + 1 < to_mix) {
+						memcpy(fade_buffer + i + 1, mix_buffer + i + 1, static_cast<size_t>(to_mix - (i + 1)) * sizeof(AudioFrame));
 					}
 
 					fade_index = prev;
 					fade_volume = 1.0;
 				}
-
-				int idx = play_order[play_index];
 
 				if (restart) {
 					playback[idx]->start(0); // No loop, just cold-restart.
@@ -341,13 +352,14 @@ int AudioStreamPlaybackPlaylist::mix(AudioFrame *p_buffer, float p_rate_scale, i
 				}
 
 				// Update fade todo.
-				double bpm = playlist->audio_streams[idx]->get_bpm();
-				int beat_count = playlist->audio_streams[idx]->get_beat_count();
+				const AudioStream *next_stream = pl->audio_streams[idx].ptr();
+				double bpm = next_stream->get_bpm();
+				int beat_count = next_stream->get_beat_count();
 
 				if (bpm > 0.0 && beat_count > 0) {
 					stream_todo = beat_count * 60.0 / bpm;
 				} else {
-					stream_todo = playlist->audio_streams[idx]->get_length();
+					stream_todo = next_stream->get_length();
 				}
 			}
 
@@ -392,9 +404,12 @@ bool AudioStreamPlaybackPlaylist::is_playing() const {
 void AudioStreamPlaybackPlaylist::_update_playback_instances() {
 	stop();
 
-	for (int i = 0; i < playlist->stream_count; i++) {
-		if (playlist->audio_streams[i].is_valid()) {
-			playback[i] = playlist->audio_streams[i]->instantiate_playback();
+	AudioStreamPlaylist *pl = playlist.ptr();
+	const int sc = pl->stream_count;
+	for (int i = 0; i < sc; i++) {
+		AudioStream *s = pl->audio_streams[i].ptr();
+		if (s) {
+			playback[i] = s->instantiate_playback();
 		} else {
 			playback[i].unref();
 		}

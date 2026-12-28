@@ -572,15 +572,17 @@ void FxServer::_render_frame() {
 	}
 
 	uint32_t frame_bytes = packet.frames.size() * sizeof(GardenFx::EmitterFrameGPU);
-	if (frame_buffer.is_null() || frame_capacity < packet.frames.size()) {
-		if (frame_buffer.is_valid()) {
-			rd->free_rid(frame_buffer);
+	if (frame_bytes > 0) {
+		if (frame_buffer.is_null() || frame_capacity < packet.frames.size()) {
+			if (frame_buffer.is_valid()) {
+				rd->free_rid(frame_buffer);
+			}
+			frame_capacity = MAX(packet.frames.size(), frame_capacity * 2u);
+			frame_buffer = rd->storage_buffer_create(frame_capacity * sizeof(GardenFx::EmitterFrameGPU));
+			rd->set_resource_name(frame_buffer, "Garden Fx Frames");
 		}
-		frame_capacity = MAX(packet.frames.size(), frame_capacity * 2u);
-		frame_buffer = rd->storage_buffer_create(frame_capacity * sizeof(GardenFx::EmitterFrameGPU));
-		rd->set_resource_name(frame_buffer, "Garden Fx Frames");
+		rd->buffer_update(frame_buffer, 0, frame_bytes, packet.frames.ptr());
 	}
-	rd->buffer_update(frame_buffer, 0, frame_bytes, packet.frames.ptr());
 
 	struct Prepared {
 		RID particles;
@@ -603,6 +605,7 @@ void FxServer::_render_frame() {
 	prepared.resize_initialized(packet.emitters.size());
 	RendererRD::MeshStorage *mesh_storage = RendererRD::MeshStorage::get_singleton();
 	RendererRD::MediaRenderer *media = RendererRD::MediaRenderer::get_singleton();
+	UniformSetCacheRD *uniform_set_cache = UniformSetCacheRD::get_singleton();
 	RID sim = sim_shader->version_get_shader(sim_version, SIM_VARIANT_SIM);
 	uint32_t max_steps = 0;
 	bool any_splat = false;
@@ -707,7 +710,7 @@ void FxServer::_render_frame() {
 		any_splat = any_splat || pr.splat;
 		max_steps = MAX(max_steps, pe.frame_count);
 		if (pe.frame_count > 0) {
-			pr.sim_set = UniformSetCacheRD::get_singleton()->get_cache(sim, 0,
+			pr.sim_set = uniform_set_cache->get_cache(sim, 0,
 					RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, pr.particles),
 					RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, pr.params),
 					RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, frame_buffer),
@@ -719,38 +722,39 @@ void FxServer::_render_frame() {
 	if (max_steps == 0 && !any_splat) {
 		return;
 	}
-	RID splat = sim_shader->version_get_shader(sim_version, SIM_VARIANT_SPLAT);
 	rd->draw_command_begin_label("Garden Fx Simulation");
-	RD::ComputeListID list = rd->compute_list_begin();
 	if (max_steps > 0) {
+		RD::ComputeListID list = rd->compute_list_begin();
 		rd->compute_list_bind_compute_pipeline(list, pipelines[SIM_VARIANT_SIM].get_rid());
-	}
-	for (uint32_t it = 0; it < max_steps; it++) {
-		for (uint32_t i = 0; i < packet.emitters.size(); i++) {
-			const PacketEmitter &pe = packet.emitters[i];
-			if (it >= pe.frame_count) {
-				continue;
+		for (uint32_t it = 0; it < max_steps; it++) {
+			for (uint32_t i = 0; i < packet.emitters.size(); i++) {
+				const PacketEmitter &pe = packet.emitters[i];
+				if (it >= pe.frame_count) {
+					continue;
+				}
+				const Prepared &pr = prepared[i];
+				bool last = it + 1 == pe.frame_count;
+				SimPushGPU push = { pe.frame_first + it, pe.capacity, pr.current, pr.previous, pr.write ? pr.stride : 0u, (last && pr.write ? DISPATCH_WRITE : 0u) | (last && pr.write_previous ? DISPATCH_WRITE_PREVIOUS : 0u), pe.ring, pe.event_step + it };
+				rd->compute_list_bind_uniform_set(list, pr.sim_set, 0);
+				rd->compute_list_set_push_constant(list, &push, sizeof(SimPushGPU));
+				rd->compute_list_dispatch(list, Math::division_round_up(pe.capacity, GROUP_SIZE), 1, 1);
 			}
-			const Prepared &pr = prepared[i];
-			bool last = it + 1 == pe.frame_count;
-			SimPushGPU push = { pe.frame_first + it, pe.capacity, pr.current, pr.previous, pr.write ? pr.stride : 0u, (last && pr.write ? DISPATCH_WRITE : 0u) | (last && pr.write_previous ? DISPATCH_WRITE_PREVIOUS : 0u), pe.ring, pe.event_step + it };
-			rd->compute_list_bind_uniform_set(list, pr.sim_set, 0);
-			rd->compute_list_set_push_constant(list, &push, sizeof(SimPushGPU));
-			rd->compute_list_dispatch(list, Math::division_round_up(pe.capacity, GROUP_SIZE), 1, 1);
+			if (it + 1 < max_steps) {
+				rd->compute_list_add_barrier(list);
+			}
 		}
-		if (it + 1 < max_steps) {
-			rd->compute_list_add_barrier(list);
-		}
+		rd->compute_list_end();
 	}
 	if (any_splat) {
-		rd->compute_list_add_barrier(list);
+		RID splat = sim_shader->version_get_shader(sim_version, SIM_VARIANT_SPLAT);
+		RD::ComputeListID list = rd->compute_list_begin();
 		rd->compute_list_bind_compute_pipeline(list, pipelines[SIM_VARIANT_SPLAT].get_rid());
 		for (uint32_t i = 0; i < packet.emitters.size(); i++) {
 			const Prepared &pr = prepared[i];
 			if (!pr.splat) {
 				continue;
 			}
-			RID splat_set = UniformSetCacheRD::get_singleton()->get_cache(splat, 0,
+			RID splat_set = uniform_set_cache->get_cache(splat, 0,
 					RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, pr.particles),
 					RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, pr.params),
 					RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 4, pr.accum));
@@ -758,8 +762,8 @@ void FxServer::_render_frame() {
 			rd->compute_list_set_push_constant(list, &pr.splat_push, sizeof(SplatPushGPU));
 			rd->compute_list_dispatch(list, Math::division_round_up(packet.emitters[i].capacity, GROUP_SIZE), 1, 1);
 		}
+		rd->compute_list_end();
 	}
-	rd->compute_list_end();
 	rd->draw_command_end_label();
 }
 

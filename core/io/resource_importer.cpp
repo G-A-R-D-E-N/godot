@@ -70,9 +70,9 @@ Error ResourceFormatImporter::_get_path_and_type(const String &p_path, PathAndTy
 	String decomp_path;
 	bool decomp_path_found = false;
 	while (true) {
-		assign = Variant();
+		assign.clear();
 		next_tag.fields.clear();
-		next_tag.name = String();
+		next_tag.name.clear();
 
 		err = VariantParser::parse_tag_assign_eof(&stream, lines, error_text, next_tag, assign, value, nullptr, true);
 		if (err == ERR_FILE_EOF) {
@@ -202,10 +202,12 @@ Ref<Resource> ResourceFormatImporter::load_internal(const String &p_path, Error 
 
 void ResourceFormatImporter::get_recognized_extensions(List<String> *p_extensions) const {
 	HashSet<String> found;
+	const int importer_count = importers.size();
+	const Ref<ResourceImporter> *importers_ptr = importers.ptr();
 
-	for (int i = 0; i < importers.size(); i++) {
+	for (int i = 0; i < importer_count; i++) {
 		List<String> local_exts;
-		importers[i]->get_recognized_extensions(&local_exts);
+		importers_ptr[i]->get_recognized_extensions(&local_exts);
 		for (const String &F : local_exts) {
 			if (!found.has(F)) {
 				p_extensions->push_back(F);
@@ -222,9 +224,11 @@ void ResourceFormatImporter::get_recognized_extensions_for_type(const String &p_
 	}
 
 	HashSet<String> found;
+	const int importer_count = importers.size();
+	const Ref<ResourceImporter> *importers_ptr = importers.ptr();
 
-	for (int i = 0; i < importers.size(); i++) {
-		String res_type = importers[i]->get_resource_type();
+	for (int i = 0; i < importer_count; i++) {
+		String res_type = importers_ptr[i]->get_resource_type();
 		if (res_type.is_empty()) {
 			continue;
 		}
@@ -234,7 +238,7 @@ void ResourceFormatImporter::get_recognized_extensions_for_type(const String &p_
 		}
 
 		List<String> local_exts;
-		importers[i]->get_recognized_extensions(&local_exts);
+		importers_ptr[i]->get_recognized_extensions(&local_exts);
 		for (const String &F : local_exts) {
 			if (!found.has(F)) {
 				p_extensions->push_back(F);
@@ -302,8 +306,10 @@ int ResourceFormatImporter::get_import_order(const String &p_path) const {
 }
 
 bool ResourceFormatImporter::handles_type(const String &p_type) const {
-	for (int i = 0; i < importers.size(); i++) {
-		String res_type = importers[i]->get_resource_type();
+	const int importer_count = importers.size();
+	const Ref<ResourceImporter> *importers_ptr = importers.ptr();
+	for (int i = 0; i < importer_count; i++) {
+		String res_type = importers_ptr[i]->get_resource_type();
 		if (res_type.is_empty()) {
 			continue;
 		}
@@ -344,9 +350,9 @@ void ResourceFormatImporter::get_internal_resource_path_list(const String &p_pat
 	int lines = 0;
 	String error_text;
 	while (true) {
-		assign = Variant();
+		assign.clear();
 		next_tag.fields.clear();
-		next_tag.name = String();
+		next_tag.name.clear();
 
 		err = VariantParser::parse_tag_assign_eof(&stream, lines, error_text, next_tag, assign, value, nullptr, true);
 		if (err == ERR_FILE_EOF) {
@@ -482,9 +488,11 @@ void ResourceFormatImporter::get_build_dependencies(const String &p_path, HashSe
 }
 
 Ref<ResourceImporter> ResourceFormatImporter::get_importer_by_name(const String &p_name) const {
-	for (int i = 0; i < importers.size(); i++) {
-		if (importers[i]->get_importer_name() == p_name) {
-			return importers[i];
+	const int importer_count = importers.size();
+	const Ref<ResourceImporter> *importers_ptr = importers.ptr();
+	for (int i = 0; i < importer_count; i++) {
+		if (importers_ptr[i]->get_importer_name() == p_name) {
+			return importers_ptr[i];
 		}
 	}
 
@@ -501,12 +509,16 @@ void ResourceFormatImporter::add_importer(const Ref<ResourceImporter> &p_importe
 }
 
 void ResourceFormatImporter::get_importers_for_file(const String &p_file, List<Ref<ResourceImporter>> *r_importers) {
-	for (int i = 0; i < importers.size(); i++) {
+	const int file_len = p_file.length();
+	const int importer_count = importers.size();
+	const Ref<ResourceImporter> *importers_ptr = importers.ptr();
+	for (int i = 0; i < importer_count; i++) {
 		List<String> local_exts;
-		importers[i]->get_recognized_extensions(&local_exts);
+		importers_ptr[i]->get_recognized_extensions(&local_exts);
 		for (const String &F : local_exts) {
-			if (p_file.right(F.length()).nocasecmp_to(F) == 0) {
-				r_importers->push_back(importers[i]);
+			const int ext_len = F.length();
+			if (file_len >= ext_len && p_file.right(ext_len).nocasecmp_to(F) == 0) {
+				r_importers->push_back(importers_ptr[i]);
 				break;
 			}
 		}
@@ -514,22 +526,32 @@ void ResourceFormatImporter::get_importers_for_file(const String &p_file, List<R
 }
 
 void ResourceFormatImporter::get_importers(List<Ref<ResourceImporter>> *r_importers) {
-	for (int i = 0; i < importers.size(); i++) {
-		r_importers->push_back(importers[i]);
+	const int importer_count = importers.size();
+	const Ref<ResourceImporter> *importers_ptr = importers.ptr();
+	for (int i = 0; i < importer_count; i++) {
+		r_importers->push_back(importers_ptr[i]);
 	}
 }
 
 Ref<ResourceImporter> ResourceFormatImporter::get_importer_by_file(const String &p_file) const {
 	Ref<ResourceImporter> importer;
 	float priority = 0;
+	const int file_len = p_file.length();
+	const int importer_count = importers.size();
+	const Ref<ResourceImporter> *importers_ptr = importers.ptr();
 
-	for (int i = 0; i < importers.size(); i++) {
+	for (int i = 0; i < importer_count; i++) {
+		const float imp_prio = importers_ptr[i]->get_priority();
+		if (imp_prio <= priority) {
+			continue;
+		}
 		List<String> local_exts;
-		importers[i]->get_recognized_extensions(&local_exts);
+		importers_ptr[i]->get_recognized_extensions(&local_exts);
 		for (const String &F : local_exts) {
-			if (p_file.right(F.length()).nocasecmp_to(F) == 0 && importers[i]->get_priority() > priority) {
-				importer = importers[i];
-				priority = importers[i]->get_priority();
+			const int ext_len = F.length();
+			if (file_len >= ext_len && p_file.right(ext_len).nocasecmp_to(F) == 0) {
+				importer = importers_ptr[i];
+				priority = imp_prio;
 				break;
 			}
 		}
@@ -551,8 +573,10 @@ bool ResourceFormatImporter::are_import_settings_valid(const String &p_path) con
 		return false;
 	}
 
-	for (int i = 0; i < importers.size(); i++) {
-		if (importers[i]->get_importer_name() == pat.importer) {
+	const int importer_count = importers.size();
+	const Ref<ResourceImporter> *importers_ptr = importers.ptr();
+	for (int i = 0; i < importer_count; i++) {
+		if (importers_ptr[i]->get_importer_name() == pat.importer) {
 			if (!importers[i]->are_import_settings_valid(p_path, pat.metadata)) { //importer thinks this is not valid
 				return false;
 			}
@@ -602,9 +626,10 @@ void ResourceImporter::_bind_methods() {
 Error ResourceFormatImporterSaver::set_uid(const String &p_path, ResourceUID::ID p_uid) {
 	Ref<ConfigFile> cf;
 	cf.instantiate();
-	RETURN_IF_ERROR(cf->load(p_path + ".import"));
+	const String import_path = p_path + ".import";
+	RETURN_IF_ERROR(cf->load(import_path));
 	cf->set_value("remap", "uid", ResourceUID::get_singleton()->id_to_text(p_uid));
-	cf->save(p_path + ".import");
+	cf->save(import_path);
 
 	return OK;
 }

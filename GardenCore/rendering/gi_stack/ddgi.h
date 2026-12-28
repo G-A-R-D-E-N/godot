@@ -284,6 +284,9 @@ private:
 	LocalVector<DDGILightTracker::Box> light_reset_boxes;
 	uint64_t light_reset_frame = UINT64_MAX;
 	LocalVector<AABB> geometry_boxes;
+	LocalVector<AABB> geometry_clipped_boxes_scratch;
+	LocalVector<RD::Uniform> trace_scene_uniforms_scratch;
+	LocalVector<RD::Uniform> reflect_uniforms_scratch;
 	bool geometry_overflow = false;
 	uint64_t geometry_frame = UINT64_MAX;
 
@@ -294,6 +297,7 @@ private:
 	bool _light_query_pipeline_ready(bool p_hardware);
 
 	void _dispatch(Mode p_mode, const Ref<Volume> &p_volume, uint32_t p_x_groups, int32_t p_indirect_offset = -1);
+	void _dispatch_blend_pair(const Ref<Volume> &p_volume);
 	void _reset_counts(const Ref<Volume> &p_volume, const Vector3 &p_camera_position);
 	void _reset_geometry(const Ref<Volume> &p_volume, const Vector3 &p_camera_position);
 	void _dispatch_reset(const Ref<Volume> &p_volume, RID p_reset_ubo);

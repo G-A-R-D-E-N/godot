@@ -508,21 +508,27 @@ void NavMeshGenerator2D::generator_bake_from_source_geometry_data(Ref<Navigation
 
 	Vector<Vector2> new_vertices;
 	Vector<Vector<int>> new_polygons;
+	new_polygons.reserve(tppl_out_polygon.size());
 
 	HashMap<Vector2, int> points;
 	for (const TPPLPoly &tp : tppl_out_polygon) {
 		Vector<int> new_polygon;
+		const int64_t num_points = tp.GetNumPoints();
+		if (num_points > 0) {
+			new_polygon.resize(num_points);
+			int *poly_ptr = new_polygon.ptrw();
 
-		for (int64_t i = 0; i < tp.GetNumPoints(); i++) {
-			HashMap<Vector2, int>::Iterator E = points.find(tp[i]);
-			if (!E) {
-				E = points.insert(tp[i], new_vertices.size());
-				new_vertices.push_back(tp[i]);
+			for (int64_t i = 0; i < num_points; i++) {
+				HashMap<Vector2, int>::Iterator E = points.find(tp[i]);
+				if (!E) {
+					E = points.insert(tp[i], new_vertices.size());
+					new_vertices.push_back(tp[i]);
+				}
+				poly_ptr[i] = E->value;
 			}
-			new_polygon.push_back(E->value);
 		}
 
-		new_polygons.push_back(new_polygon);
+		new_polygons.push_back(std::move(new_polygon));
 	}
 
 	p_navigation_mesh->set_data(new_vertices, new_polygons);

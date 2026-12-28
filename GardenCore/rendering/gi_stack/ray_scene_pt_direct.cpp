@@ -30,15 +30,23 @@
 
 #include "ray_scene.h"
 
+#include "core/templates/hashfuncs.h"
 #include "servers/rendering/rendering_device.h"
+
+#include <cstring>
 
 namespace RendererRD {
 
 void RayScene::_update_pt_direct_buffers(bool p_proxy_traced) {
+	const RID prev_energy_buf = direct_light_energy_buffer;
 	_ensure_buffer(direct_light_energy_buffer, direct_light_energy_capacity, max_lights, sizeof(float) * 4, "Ray Scene Direct Energies");
-	LocalVector<uint32_t> dex;
+	if (direct_light_energy_buffer != prev_energy_buf) {
+		direct_light_energy_uploaded.clear();
+	}
+	LocalVector<uint32_t> &dex = direct_light_exclude_scratch;
+	dex.clear();
 	if (lights.size()) {
-		LocalVector<float> de;
+		LocalVector<float> &de = direct_light_energy_scratch;
 		de.resize(lights.size() * 4);
 		for (uint32_t i = 0; i < lights.size(); i++) {
 			const DirectLightInfo *f = direct_energy_by_pad.getptr(lights[i].pad);
@@ -72,14 +80,18 @@ void RayScene::_update_pt_direct_buffers(bool p_proxy_traced) {
 			}
 			memcpy(&de[i * 4 + 3], &flags, sizeof(float));
 		}
-		RD::get_singleton()->buffer_update(direct_light_energy_buffer, 0, de.size() * sizeof(float), de.ptr());
+		_upload_buffer_if_changed(direct_light_energy_buffer, de, direct_light_energy_hash, direct_light_energy_uploaded);
 	}
 	if (dex.is_empty()) {
 		dex.push_back(0u);
 		dex.push_back(0u);
 	}
+	const RID prev_exclude_buf = direct_light_exclude_buffer;
 	_ensure_buffer(direct_light_exclude_buffer, direct_light_exclude_capacity, MAX(dex.size() / 2, uint32_t(4)), sizeof(uint32_t) * 2, "Ray Scene Direct Excludes");
-	RD::get_singleton()->buffer_update(direct_light_exclude_buffer, 0, dex.size() * sizeof(uint32_t), dex.ptr());
+	if (direct_light_exclude_buffer != prev_exclude_buf) {
+		direct_light_exclude_uploaded.clear();
+	}
+	_upload_buffer_if_changed(direct_light_exclude_buffer, dex, direct_light_exclude_hash, direct_light_exclude_uploaded);
 
 	if (emitter_cdf_buffer.is_null() || emitter_cdf_generation != triangle_emitter_generation || emitter_cdf_proxy_traced != p_proxy_traced || emitter_cdf_count != triangle_emitter_count) {
 		emitter_cdf_generation = triangle_emitter_generation;

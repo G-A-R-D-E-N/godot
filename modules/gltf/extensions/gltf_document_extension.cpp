@@ -78,6 +78,9 @@ Vector<String> GLTFDocumentExtension::get_supported_extensions() {
 Error GLTFDocumentExtension::parse_node_extensions(Ref<GLTFState> p_state, Ref<GLTFNode> p_gltf_node, const Dictionary &p_extensions) {
 	ERR_FAIL_COND_V(p_state.is_null(), ERR_INVALID_PARAMETER);
 	ERR_FAIL_COND_V(p_gltf_node.is_null(), ERR_INVALID_PARAMETER);
+	if (!GDVIRTUAL_IS_OVERRIDDEN(_parse_node_extensions)) {
+		return OK;
+	}
 	Error err = OK;
 	GDVIRTUAL_CALL(_parse_node_extensions, p_state, p_gltf_node, Dictionary(p_extensions), err);
 	return err;
@@ -100,6 +103,9 @@ String GLTFDocumentExtension::get_image_file_extension() {
 Error GLTFDocumentExtension::parse_texture_json(Ref<GLTFState> p_state, const Dictionary &p_texture_json, Ref<GLTFTexture> r_gltf_texture) {
 	ERR_FAIL_COND_V(p_state.is_null(), ERR_INVALID_PARAMETER);
 	ERR_FAIL_COND_V(r_gltf_texture.is_null(), ERR_INVALID_PARAMETER);
+	if (!GDVIRTUAL_IS_OVERRIDDEN(_parse_texture_json)) {
+		return OK;
+	}
 	Error err = OK;
 	GDVIRTUAL_CALL(_parse_texture_json, p_state, Dictionary(p_texture_json), r_gltf_texture, err);
 	return err;
@@ -138,6 +144,9 @@ Error GLTFDocumentExtension::import_node(Ref<GLTFState> p_state, Ref<GLTFNode> p
 	ERR_FAIL_COND_V(p_state.is_null(), ERR_INVALID_PARAMETER);
 	ERR_FAIL_COND_V(p_gltf_node.is_null(), ERR_INVALID_PARAMETER);
 	ERR_FAIL_NULL_V(p_node, ERR_INVALID_PARAMETER);
+	if (!GDVIRTUAL_IS_OVERRIDDEN(_import_node)) {
+		return OK;
+	}
 	Error err = OK;
 	GDVIRTUAL_CALL(_import_node, p_state, p_gltf_node, Dictionary(r_dict), p_node, err);
 	return err;
@@ -153,13 +162,14 @@ Error GLTFDocumentExtension::import_post(Ref<GLTFState> p_state, Node *p_root) {
 
 // Export process.
 List<PropertyInfo> GLTFDocumentExtension::export_get_property_list(Node *p_root_node) {
-	TypedArray<Dictionary> ret_dicts;
-	GDVIRTUAL_CALL(_export_get_property_list, p_root_node, ret_dicts);
 	List<PropertyInfo> ret;
-	if (ret_dicts.is_empty()) {
+	if (!GDVIRTUAL_IS_OVERRIDDEN(_export_get_property_list)) {
 		return ret;
 	}
-	for (int i = 0; i < ret_dicts.size(); i++) {
+	TypedArray<Dictionary> ret_dicts;
+	GDVIRTUAL_CALL(_export_get_property_list, p_root_node, ret_dicts);
+	const int dict_count = ret_dicts.size();
+	for (int i = 0; i < dict_count; i++) {
 		ret.push_back(PropertyInfo::from_dict(ret_dicts[i]));
 	}
 	return ret;
@@ -213,6 +223,9 @@ PackedByteArray GLTFDocumentExtension::serialize_image_to_bytes(Ref<GLTFState> p
 	PackedByteArray ret;
 	ERR_FAIL_COND_V(p_state.is_null(), ret);
 	ERR_FAIL_COND_V(p_image.is_null(), ret);
+	if (!GDVIRTUAL_IS_OVERRIDDEN(_serialize_image_to_bytes)) {
+		return ret;
+	}
 	GDVIRTUAL_CALL(_serialize_image_to_bytes, p_state, p_image, Dictionary(r_image_dict), p_image_format, p_lossy_quality, ret);
 	return ret;
 }
@@ -228,6 +241,9 @@ Error GLTFDocumentExtension::save_image_at_path(Ref<GLTFState> p_state, Ref<Imag
 Error GLTFDocumentExtension::serialize_texture_json(Ref<GLTFState> p_state, Dictionary &r_texture_json, Ref<GLTFTexture> p_gltf_texture, const String &p_image_format) {
 	ERR_FAIL_COND_V(p_state.is_null(), ERR_INVALID_PARAMETER);
 	ERR_FAIL_COND_V(p_gltf_texture.is_null(), ERR_INVALID_PARAMETER);
+	if (!GDVIRTUAL_IS_OVERRIDDEN(_serialize_texture_json)) {
+		return OK;
+	}
 	Error err = OK;
 	GDVIRTUAL_CALL(_serialize_texture_json, p_state, Dictionary(r_texture_json), p_gltf_texture, p_image_format, err);
 	return err;
@@ -236,6 +252,9 @@ Error GLTFDocumentExtension::serialize_texture_json(Ref<GLTFState> p_state, Dict
 Error GLTFDocumentExtension::export_node(Ref<GLTFState> p_state, Ref<GLTFNode> p_gltf_node, Dictionary &r_dict, Node *p_node) {
 	ERR_FAIL_COND_V(p_state.is_null(), ERR_INVALID_PARAMETER);
 	ERR_FAIL_COND_V(p_gltf_node.is_null(), ERR_INVALID_PARAMETER);
+	if (!GDVIRTUAL_IS_OVERRIDDEN(_export_node)) {
+		return OK;
+	}
 	Error err = OK;
 	GDVIRTUAL_CALL(_export_node, p_state, p_gltf_node, Dictionary(r_dict), p_node, err);
 	return err;

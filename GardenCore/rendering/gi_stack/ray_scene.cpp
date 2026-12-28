@@ -48,6 +48,7 @@
 #include "servers/rendering/rendering_server_globals.h"
 
 #include <cfloat>
+#include <cstring>
 
 using namespace RendererRD;
 
@@ -205,12 +206,15 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 	const real_t skinned_reach = MAX(real_t(0.0), real_t(GLOBAL_GET_CACHED(float, "rendering/global_illumination/ray_scene/skinned_distance")));
 	const real_t skinned_reach2 = skinned_reach * skinned_reach;
 	const bool skinned_hits = skinned_cap > 0 && GLOBAL_GET_CACHED(bool, "rendering/global_illumination/ray_scene/skinned_hits") && RD::get_singleton()->has_feature(RD::SUPPORTS_RAY_TRACING_POSITION_FETCH);
-	LocalVector<SkinnedCandidate> skinned_candidates;
+	LocalVector<SkinnedCandidate> &skinned_candidates = skinned_candidates_scratch;
+	skinned_candidates.clear();
 
-	LocalVector<RID> referenced;
+	LocalVector<RID> &referenced = referenced_scratch;
+	referenced.clear();
 	const bool need_assembly = _prepare_referenced_meshes(p_camera_position, skinned_cap, skinned_reach2, referenced, skinned_candidates);
 	skinned_candidates.sort();
-	HashSet<RID> skinned_characters;
+	HashSet<RID> &skinned_characters = skinned_characters_scratch;
+	skinned_characters.clear();
 	MeshStorage *skin_storage = MeshStorage::get_singleton();
 	for (const SkinnedCandidate &candidate : skinned_candidates) {
 		if (!skinned_characters.has(candidate.skeleton)) {
@@ -233,7 +237,7 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 	}
 
 	MeshStorage *mesh_storage = MeshStorage::get_singleton();
-	const bool collect_instance_names = !ray_scene_instance_table_printed && GLOBAL_GET("rendering/global_illumination/ray_scene/print_instances");
+	const bool collect_instance_names = !ray_scene_instance_table_printed && GLOBAL_GET_CACHED(bool, "rendering/global_illumination/ray_scene/print_instances");
 	instances.clear();
 	placed_instances.clear();
 	instance_mesh_names.clear();
@@ -254,7 +258,8 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 	}
 	skip_additive = GLOBAL_GET_CACHED(bool, "rendering/global_illumination/ray_scene/skip_additive_surfaces");
 	shell_ranges.clear();
-	HashMap<RenderGeometryInstance *, RID> shell_geometry;
+	HashMap<RenderGeometryInstance *, RID> &shell_geometry = shell_geometry_scratch;
+	shell_geometry.clear();
 	const HashMap<RID, uint32_t> &shells = LightStorage::get_singleton()->get_direct_shells();
 	if (!shells.is_empty()) {
 		for (const KeyValue<RID, uint32_t> &shell : shells) {
@@ -273,13 +278,18 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 	const uint64_t current_frame = RSG::rasterizer->get_frame_number();
 	alpha_store.begin_update(current_frame);
 	_sync_material_cache_globals(current_frame);
-	LocalVector<BuildPrimitive> primitives;
+	LocalVector<BuildPrimitive> &primitives = primitives_scratch;
+	primitives.clear();
 	uint32_t signature = HASH_MURMUR3_SEED;
 	uint64_t scene_signature = 0;
 	uint32_t emitter_state = HASH_MURMUR3_SEED;
 	uint32_t emission_state = HASH_MURMUR3_SEED;
-	LocalVector<TriangleEmitterSource> emitter_sources;
-	LocalVector<uint32_t> scene_hashes;
+	LocalVector<TriangleEmitterSource> &emitter_sources = emitter_sources_scratch;
+	emitter_sources.clear();
+	LocalVector<uint32_t> &scene_hashes = scene_hashes_scratch;
+	scene_hashes.clear();
+	LocalVector<InstanceSource> &instance_sources = instance_sources_scratch;
+	instance_sources.clear();
 	scene_members.clear();
 	for (uint32_t i = 0; i < sorted_instances.size(); i++) {
 		RenderGeometryInstanceBase *geometry = static_cast<RenderGeometryInstanceBase *>(sorted_instances[i]);
@@ -292,7 +302,7 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 		}
 		const RID mesh_rid = geometry->data->base;
 		MeshEntry *mesh = meshes.getptr(mesh_rid);
-		if (!mesh || !mesh->built || !assembled_meshes.has(mesh_rid)) {
+		if (!mesh || !mesh->built || !mesh->assembled) {
 			continue;
 		}
 		if (skeletal) {
@@ -423,21 +433,13 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 			hw_instance_usable = hw_usable[hw_usable.size() - 1] != 0;
 		}
 
-		const AABB bounds = transform.xform(mesh->aabb);
-		BuildPrimitive primitive;
-		for (int k = 0; k < 3; k++) {
-			primitive.bmin[k] = bounds.position[k];
-			primitive.bmax[k] = bounds.position[k] + bounds.size[k];
-			primitive.centroid[k] = bounds.position[k] + bounds.size[k] * 0.5f;
-		}
-		primitive.index = instances.size();
 		if (feed_on) {
 			_feed_observe(geometry, geometry->transform, mesh_rid, *mesh, hw_instance_usable, feed_state);
 		}
 		if (geometry_on) {
 			_geometry_observe(geometry, geometry->transform, mesh_rid, *mesh, hw_instance_usable, feed_state, !skeletal);
 		}
-		primitives.push_back(primitive);
+		instance_sources.push_back({ mesh, geometry });
 		if (collect_instance_names) {
 			instance_mesh_names.push_back(MeshStorage::get_singleton()->mesh_get_path(mesh_rid));
 			instance_mesh_positions.push_back(geometry->transform.origin);
@@ -488,6 +490,19 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 
 	const bool rebuilt = signature != instance_signature || anchor_moved || need_assembly || tlas_node_buffer.is_null();
 	if (rebuilt) {
+		primitives.resize(instance_sources.size());
+		for (uint32_t i = 0; i < instance_sources.size(); i++) {
+			Transform3D t = instance_sources[i].geometry->transform;
+			t.origin -= anchor;
+			const AABB bounds = t.xform(instance_sources[i].mesh->aabb);
+			BuildPrimitive &primitive = primitives[i];
+			for (int k = 0; k < 3; k++) {
+				primitive.bmin[k] = bounds.position[k];
+				primitive.bmax[k] = bounds.position[k] + bounds.size[k];
+				primitive.centroid[k] = bounds.position[k] + bounds.size[k] * 0.5f;
+			}
+			primitive.index = i;
+		}
 		_rebuild_tlas(primitives, signature);
 	}
 
@@ -509,7 +524,7 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 		print_line(vformat("Ray scene additive skip: %s, %d materials skipped.", skip_additive ? "on" : "off", additive_skipped));
 	}
 
-	_upload_materials_if_changed();
+	const bool materials_changed = _upload_materials_if_changed();
 
 	const bool physical_units = GLOBAL_GET_CACHED(bool, "rendering/lights_and_shadows/use_physical_light_units");
 	const float exposure = p_camera_attributes.is_valid() ? RSG::camera_attributes->camera_attributes_get_exposure_normalization_factor(p_camera_attributes) : 1.0f;
@@ -531,11 +546,16 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 	const uint32_t fired_before = _light_tracker_begin(reset_on, RSG::rasterizer->get_frame_number());
 	direct_energy_by_pad.clear();
 	tracker_region = tracker_region_for(stable, p_camera_position, region_half);
+	const Variant debug_near_var = ProjectSettings::get_singleton()->get_setting("rendering/global_illumination/ray_scene/debug_emitters_near", Variant());
+	const bool has_debug_near = debug_near_var.get_type() == Variant::VECTOR3;
+	const Vector3 debug_near_world = has_debug_near ? Vector3(debug_near_var) : Vector3();
+	const float debug_near_radius = has_debug_near ? float(ProjectSettings::get_singleton()->get_setting("rendering/global_illumination/ray_scene/debug_emitters_radius", 8.0)) : 8.0f;
+	const Vector3 *debug_near_ptr = has_debug_near ? &debug_near_world : nullptr;
 	for (const RID &light_instance : p_directional_lights) {
-		_pack_light(light_instance, physical_units, exposure, max_lights, lights);
+		_pack_light(light_instance, physical_units, exposure, max_lights, lights, nullptr, debug_near_ptr, debug_near_radius);
 	}
 	for (uint32_t i = 0; i < p_lights.size(); i++) {
-		_pack_light(p_lights[i], physical_units, exposure, stable ? UINT32_MAX : MAX_CANDIDATE_LIGHTS, local_lights, stable ? &local_ids : nullptr);
+		_pack_light(p_lights[i], physical_units, exposure, stable ? UINT32_MAX : MAX_CANDIDATE_LIGHTS, local_lights, stable ? &local_ids : nullptr, debug_near_ptr, debug_near_radius);
 	}
 	uint32_t cand_in = 0;
 	uint32_t cand_out = 0;
@@ -625,11 +645,18 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 		last_pick_region = census.region_cell;
 		last_pick_slot = slot_index;
 	}
+	const RID prev_light_buffer = light_buffer;
 	_ensure_buffer(light_buffer, light_capacity, max_lights, sizeof(Light), "Ray Scene Lights");
-	if (lights.size()) {
-		RD::get_singleton()->buffer_update(light_buffer, 0, lights.size() * sizeof(Light), lights.ptr());
+	if (light_buffer != prev_light_buffer) {
+		light_buffer_uploaded.clear();
 	}
-	_update_pt_direct_buffers(int(GLOBAL_GET_CACHED(int, "rendering/global_illumination/ray_scene/proxy_emitters")) != 0);
+	if (lights.size()) {
+		_upload_buffer_if_changed(light_buffer, lights, light_buffer_hash, light_buffer_uploaded);
+	}
+	const bool proxy_emitters_traced = GLOBAL_GET_CACHED(int, "rendering/global_illumination/ray_scene/proxy_emitters") != 0;
+	if (GLOBAL_GET_CACHED(bool, "rendering/global_illumination/path_tracing/enabled")) {
+		_update_pt_direct_buffers(proxy_emitters_traced);
+	}
 	_update_light_grid();
 	sharc_cache.sync_settings();
 	if (sharc_cache.is_enabled()) {
@@ -640,7 +667,7 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 		}
 	}
 	if (accel) {
-		_hw_update(primitives, rebuilt);
+		_hw_update(primitives, rebuilt, materials_changed);
 	}
 	_print_tlas_rebuilds(false);
 
@@ -657,8 +684,9 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 	scene_data.emissive_exposure_normalization = emissive_exposure_normalization > 0.0f ? emissive_exposure_normalization : 1.0f;
 	scene_data.triangle_emitter_generation = triangle_emitter_generation;
 	scene_data.emission_texture_count = emission_texture_count;
-	scene_data.proxy_emitters_traced = int(GLOBAL_GET("rendering/global_illumination/ray_scene/proxy_emitters")) != 0 ? 1u : 0u;
-	scene_data.hit_emission_texel = GLOBAL_GET("rendering/global_illumination/ray_scene/hit_emission_texel") ? 1u : 0u;
+	scene_data.proxy_emitters_traced = proxy_emitters_traced ? 1u : 0u;
+	uploaded_proxy_emitters_traced = proxy_emitters_traced;
+	scene_data.hit_emission_texel = GLOBAL_GET_CACHED(bool, "rendering/global_illumination/ray_scene/hit_emission_texel") ? 1u : 0u;
 	scene_data.room_grid_origin[0] = float(emitter_room_grid.origin.x - anchor.x);
 	scene_data.room_grid_origin[1] = float(emitter_room_grid.origin.y - anchor.z);
 	scene_data.room_grid_cell = emitter_room_grid.cell_size;

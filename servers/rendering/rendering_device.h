@@ -2105,6 +2105,9 @@ public:
 	bool has_pending_resources_for_processing() const { return frames_pending_resources_for_processing != 0u; }
 
 private:
+	BinaryMutex pending_async_free_mutex;
+	LocalVector<RID> pending_async_free_rids;
+	void _drain_pending_async_frees();
 	void _free_pending_resources(int p_frame);
 
 	SafeNumeric<uint64_t> texture_memory;
@@ -2226,6 +2229,7 @@ public:
 	RenderingDeviceEnums::DeviceType get_device_type() const;
 	String get_device_api_name() const;
 	String get_device_api_version() const;
+	Dictionary get_video_adapter_info() const;
 	String get_device_pipeline_cache_uuid() const;
 	String get_pipeline_features_file_path() const { return pipeline_cache_file_path.is_empty() ? String() : pipeline_cache_file_path.get_basename() + ".features"; }
 

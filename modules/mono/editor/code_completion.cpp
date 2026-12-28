@@ -34,6 +34,7 @@
 #include "core/io/resource_loader.h"
 #include "core/object/class_db.h"
 #include "core/object/script_language.h"
+#include "core/templates/local_vector.h"
 #include "editor/file_system/editor_file_system.h"
 #include "editor/settings/editor_settings.h"
 #include "scene/gui/control.h"
@@ -46,7 +47,19 @@ namespace gdmono {
 // Almost everything here is taken from functions used by GDScript for code completion, adapted for C#.
 
 _FORCE_INLINE_ String quoted(const String &p_str) {
-	return "\"" + p_str + "\"";
+	const int len = p_str.length();
+	String res;
+	if (res.resize_uninitialized(len + 3) != OK) {
+		return "\"" + p_str + "\"";
+	}
+	char32_t *dst = res.ptrw();
+	dst[0] = '"';
+	if (len > 0) {
+		memcpy(dst + 1, p_str.ptr(), len * sizeof(char32_t));
+	}
+	dst[len + 1] = '"';
+	dst[len + 2] = 0;
+	return res;
 }
 
 void _add_nodes_suggestions(const Node *p_base, const Node *p_node, PackedStringArray &r_suggestions) {
@@ -58,7 +71,8 @@ void _add_nodes_suggestions(const Node *p_base, const Node *p_node, PackedString
 
 	r_suggestions.push_back(quoted(path_relative_to_orig));
 
-	for (int i = 0; i < p_node->get_child_count(); i++) {
+	const int child_count = p_node->get_child_count();
+	for (int i = 0; i < child_count; i++) {
 		_add_nodes_suggestions(p_base, p_node->get_child(i), r_suggestions);
 	}
 }
@@ -74,7 +88,8 @@ Node *_find_node_for_script(Node *p_base, Node *p_current, const Ref<Script> &p_
 		return p_current;
 	}
 
-	for (int i = 0; i < p_current->get_child_count(); i++) {
+	const int child_count = p_current->get_child_count();
+	for (int i = 0; i < child_count; i++) {
 		Node *found = _find_node_for_script(p_base, p_current->get_child(i), p_script);
 		if (found) {
 			return found;
@@ -85,16 +100,21 @@ Node *_find_node_for_script(Node *p_base, Node *p_current, const Ref<Script> &p_
 }
 
 void _get_directory_contents(EditorFileSystemDirectory *p_dir, PackedStringArray &r_suggestions) {
-	for (int i = 0; i < p_dir->get_file_count(); i++) {
-		r_suggestions.push_back(quoted(p_dir->get_file_path(i)));
+	const int file_count = p_dir->get_file_count();
+	if (file_count > 0) {
+		r_suggestions.reserve(r_suggestions.size() + file_count);
+		for (int i = 0; i < file_count; i++) {
+			r_suggestions.push_back(quoted(p_dir->get_file_path(i)));
+		}
 	}
 
-	for (int i = 0; i < p_dir->get_subdir_count(); i++) {
+	const int subdir_count = p_dir->get_subdir_count();
+	for (int i = 0; i < subdir_count; i++) {
 		_get_directory_contents(p_dir->get_subdir(i), r_suggestions);
 	}
 }
 
-Node *_try_find_owner_node_in_tree(const Ref<Script> p_script) {
+Node *_try_find_owner_node_in_tree(const Ref<Script> &p_script) {
 	SceneTree *tree = SceneTree::get_singleton();
 	if (!tree) {
 		return nullptr;
@@ -119,14 +139,15 @@ PackedStringArray get_code_completion(CompletionKind p_kind, const String &p_scr
 					continue;
 				}
 
-				String name = prop.name.substr(prop.name.find_char('/') + 1);
+				String name = prop.name.substr(6);
 				suggestions.push_back(quoted(name));
 			}
 		} break;
 		case CompletionKind::NODE_PATHS: {
 			{
 				// Autoloads.
-				HashMap<StringName, ProjectSettings::AutoloadInfo> autoloads(ProjectSettings::get_singleton()->get_autoload_list());
+				const HashMap<StringName, ProjectSettings::AutoloadInfo> &autoloads = ProjectSettings::get_singleton()->get_autoload_list();
+				suggestions.reserve(autoloads.size());
 
 				for (const KeyValue<StringName, ProjectSettings::AutoloadInfo> &E : autoloads) {
 					const ProjectSettings::AutoloadInfo &info = E.value;
@@ -150,13 +171,14 @@ PackedStringArray get_code_completion(CompletionKind p_kind, const String &p_scr
 		} break;
 		case CompletionKind::SCENE_PATHS: {
 			Ref<DirAccess> dir_access = DirAccess::create(DirAccess::ACCESS_RESOURCES);
-			List<String> directories;
+			LocalVector<String> directories;
 			directories.push_back(dir_access->get_current_dir());
 
 			while (!directories.is_empty()) {
-				dir_access->change_dir(directories.back()->get());
-				directories.pop_back();
+				dir_access->change_dir(directories[directories.size() - 1]);
+				directories.remove_at(directories.size() - 1);
 
+				const String current_dir = dir_access->get_current_dir();
 				dir_access->list_dir_begin();
 				String filename = dir_access->get_next();
 
@@ -167,9 +189,9 @@ PackedStringArray get_code_completion(CompletionKind p_kind, const String &p_scr
 					}
 
 					if (dir_access->dir_exists(filename)) {
-						directories.push_back(dir_access->get_current_dir().path_join(filename));
+						directories.push_back(current_dir.path_join(filename));
 					} else if (filename.ends_with(".tscn") || filename.ends_with(".scn")) {
-						suggestions.push_back(quoted(dir_access->get_current_dir().path_join(filename)));
+						suggestions.push_back(quoted(current_dir.path_join(filename)));
 					}
 
 					filename = dir_access->get_next();
@@ -190,9 +212,9 @@ PackedStringArray get_code_completion(CompletionKind p_kind, const String &p_scr
 				ClassDB::get_signal_list(native, &signals, /* p_no_inheritance: */ false);
 			}
 
+			suggestions.reserve(signals.size());
 			for (const MethodInfo &E : signals) {
-				const String &signal = E.name;
-				suggestions.push_back(quoted(signal));
+				suggestions.push_back(quoted(E.name));
 			}
 		} break;
 		case CompletionKind::THEME_COLORS: {
@@ -200,8 +222,9 @@ PackedStringArray get_code_completion(CompletionKind p_kind, const String &p_scr
 			Node *base = _try_find_owner_node_in_tree(script);
 			if (base && Object::cast_to<Control>(base)) {
 				List<StringName> sn;
-				ThemeDB::get_singleton()->get_default_theme()->get_color_list(base->get_class(), &sn);
+				ThemeDB::get_singleton()->get_default_theme()->get_color_list(base->get_class_name(), &sn);
 
+				suggestions.reserve(sn.size());
 				for (const StringName &E : sn) {
 					suggestions.push_back(quoted(E));
 				}
@@ -212,8 +235,9 @@ PackedStringArray get_code_completion(CompletionKind p_kind, const String &p_scr
 			Node *base = _try_find_owner_node_in_tree(script);
 			if (base && Object::cast_to<Control>(base)) {
 				List<StringName> sn;
-				ThemeDB::get_singleton()->get_default_theme()->get_constant_list(base->get_class(), &sn);
+				ThemeDB::get_singleton()->get_default_theme()->get_constant_list(base->get_class_name(), &sn);
 
+				suggestions.reserve(sn.size());
 				for (const StringName &E : sn) {
 					suggestions.push_back(quoted(E));
 				}
@@ -224,8 +248,9 @@ PackedStringArray get_code_completion(CompletionKind p_kind, const String &p_scr
 			Node *base = _try_find_owner_node_in_tree(script);
 			if (base && Object::cast_to<Control>(base)) {
 				List<StringName> sn;
-				ThemeDB::get_singleton()->get_default_theme()->get_font_list(base->get_class(), &sn);
+				ThemeDB::get_singleton()->get_default_theme()->get_font_list(base->get_class_name(), &sn);
 
+				suggestions.reserve(sn.size());
 				for (const StringName &E : sn) {
 					suggestions.push_back(quoted(E));
 				}
@@ -236,8 +261,9 @@ PackedStringArray get_code_completion(CompletionKind p_kind, const String &p_scr
 			Node *base = _try_find_owner_node_in_tree(script);
 			if (base && Object::cast_to<Control>(base)) {
 				List<StringName> sn;
-				ThemeDB::get_singleton()->get_default_theme()->get_font_size_list(base->get_class(), &sn);
+				ThemeDB::get_singleton()->get_default_theme()->get_font_size_list(base->get_class_name(), &sn);
 
+				suggestions.reserve(sn.size());
 				for (const StringName &E : sn) {
 					suggestions.push_back(quoted(E));
 				}
@@ -248,8 +274,9 @@ PackedStringArray get_code_completion(CompletionKind p_kind, const String &p_scr
 			Node *base = _try_find_owner_node_in_tree(script);
 			if (base && Object::cast_to<Control>(base)) {
 				List<StringName> sn;
-				ThemeDB::get_singleton()->get_default_theme()->get_stylebox_list(base->get_class(), &sn);
+				ThemeDB::get_singleton()->get_default_theme()->get_stylebox_list(base->get_class_name(), &sn);
 
+				suggestions.reserve(sn.size());
 				for (const StringName &E : sn) {
 					suggestions.push_back(quoted(E));
 				}

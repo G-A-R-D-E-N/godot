@@ -35,6 +35,7 @@
 #include "core/object/object_id.h"
 #include "core/object/script_language.h"
 #include "core/os/os.h"
+#include "core/string/string_builder.h"
 #include "core/string/ustring.h"
 
 #include <cstdio>
@@ -122,8 +123,9 @@ void _err_print_error(const char *p_function, const char *p_file, int p_line, co
 
 	is_printing_error = true;
 
-	if (OS::get_singleton()) {
-		OS::get_singleton()->print_error(p_function, p_file, p_line, p_error, p_message, p_editor_notify, (Logger::ErrorType)p_type, ScriptServer::capture_script_backtraces(false));
+	OS *os = OS::get_singleton();
+	if (os) {
+		os->print_error(p_function, p_file, p_line, p_error, p_message, p_editor_notify, (Logger::ErrorType)p_type, ScriptServer::capture_script_backtraces(false));
 	} else {
 		// Fallback if errors happen before OS init or after it's destroyed.
 		const char *err_details = (p_message && *p_message) ? p_message : p_error;
@@ -163,8 +165,9 @@ void _err_print_error_asap(const String &p_error, ErrorHandlerType p_type) {
 
 	is_printing_error = true;
 
-	if (OS::get_singleton()) {
-		OS::get_singleton()->printerr("%s: %s\n", _error_handler_type_string(p_type), err_details);
+	OS *os = OS::get_singleton();
+	if (os) {
+		os->printerr("%s: %s\n", _error_handler_type_string(p_type), err_details);
 	} else {
 		// Fallback if errors happen before OS init or after it's destroyed.
 		_err_print_fallback(nullptr, nullptr, 0, err_details, p_type, false);
@@ -198,9 +201,20 @@ void _err_print_error(const char *p_function, const char *p_file, int p_line, co
 
 // Index errors. (All combinations of p_message as String or char*.)
 void _err_print_index_error(const char *p_function, const char *p_file, int p_line, int64_t p_index, int64_t p_size, const char *p_index_str, const char *p_size_str, const char *p_message, bool p_editor_notify, bool p_fatal) {
-	String fstr(p_fatal ? "FATAL: " : "");
-	String err(fstr + "Index " + p_index_str + " = " + itos(p_index) + " is out of bounds (" + p_size_str + " = " + itos(p_size) + ").");
-	_err_print_error(p_function, p_file, p_line, err.utf8().get_data(), p_message, p_editor_notify, ERR_HANDLER_ERROR);
+	StringBuilder err;
+	if (p_fatal) {
+		err.append("FATAL: ");
+	}
+	err.append("Index ");
+	err.append(String(p_index_str));
+	err.append(" = ");
+	err.append(itos(p_index));
+	err.append(" is out of bounds (");
+	err.append(String(p_size_str));
+	err.append(" = ");
+	err.append(itos(p_size));
+	err.append(").");
+	_err_print_error(p_function, p_file, p_line, err.as_string().utf8().get_data(), p_message, p_editor_notify, ERR_HANDLER_ERROR);
 }
 
 void _err_print_index_error(const char *p_function, const char *p_file, int p_line, int64_t p_index, int64_t p_size, const char *p_index_str, const char *p_size_str, const String &p_message, bool p_editor_notify, bool p_fatal) {
@@ -236,21 +250,26 @@ void _physics_interpolation_warning(const char *p_function, const char *p_file, 
 
 		if (GLOBAL_GET("debug/settings/physics_interpolation/enable_warnings")) {
 			// UINT64_MAX means unused.
+			StringBuilder msg;
+			msg.append("[Physics interpolation] ");
+			msg.append(String(p_warn_string));
 			if (p_id.operator uint64_t() == UINT64_MAX) {
-				_err_print_error(p_function, p_file, p_line, "[Physics interpolation] " + String(p_warn_string) + " (possibly benign).", false, ERR_HANDLER_WARNING);
+				msg.append(" (possibly benign).");
 			} else {
-				String node_name;
+				msg.append(": ");
 				if (p_id.is_valid()) {
 					Node *node = ObjectDB::get_instance<Node>(p_id);
 					if (node && node->is_inside_tree()) {
-						node_name = "\"" + String(node->get_path()) + "\"";
+						msg.append("\"");
+						msg.append(String(node->get_path()));
+						msg.append("\"");
 					} else {
-						node_name = "\"unknown\"";
+						msg.append("\"unknown\"");
 					}
 				}
-
-				_err_print_error(p_function, p_file, p_line, "[Physics interpolation] " + String(p_warn_string) + ": " + node_name + " (possibly benign).", false, ERR_HANDLER_WARNING);
+				msg.append(" (possibly benign).");
 			}
+			_err_print_error(p_function, p_file, p_line, msg.as_string(), false, ERR_HANDLER_WARNING);
 		}
 	}
 #endif

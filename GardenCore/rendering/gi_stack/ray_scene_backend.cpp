@@ -117,16 +117,22 @@ void RayScene::_hw_free() {
 	hw_order.clear();
 	hw_transforms.clear();
 	hw_meshes.clear();
+	hw_blases.clear();
 	hw_omm_signatures.clear();
 	hw_classes.clear();
 	hw_usable.clear();
 	hw_skinned_instances.clear();
 	hw_group_count = 0;
+	hw_blend_counted = false;
 	hw_omm_selection_signature = 0;
 	memset(hw_groups, 0, sizeof(hw_groups));
 	for (KeyValue<RID, MeshEntry> &entry : meshes) {
 		entry.value.hw_generation = 0;
 		entry.value.hw_region = 0;
+		entry.value.hw_blas_topology = 0;
+		entry.value.hw_blas_generation = 0;
+		entry.value.hw_blas_rid = RID();
+		entry.value.hw_blas_failed = false;
 		entry.value.hw_order.clear();
 	}
 }
@@ -146,6 +152,7 @@ void RayScene::_hw_assembled() {
 		entry.value.hw_region = 0;
 	}
 	hw_remap_dirty = true;
+	hw_blend_counted = false;
 }
 
 void RayScene::refuse_hardware(const String &p_reason) {
@@ -206,8 +213,10 @@ void RayScene::_hw_begin() {
 	limits.skinned_rebuild_interval = uint32_t(MAX(1, int(GLOBAL_GET_CACHED(int, "rendering/global_illumination/ray_scene/skinned_rebuild_interval"))));
 	limits.skinned_refit_interval = uint32_t(MAX(1, int(GLOBAL_GET_CACHED(int, "rendering/global_illumination/ray_scene/skinned_refit_interval"))));
 	accel->begin_frame(limits);
+	hw_blas_topology_start = accel->get_blas_topology_generation();
 	hw_transforms.clear();
 	hw_meshes.clear();
+	hw_blases.clear();
 	hw_omm_signatures.clear();
 	hw_classes.clear();
 	hw_usable.clear();
@@ -429,6 +438,7 @@ void RayScene::_hw_instance(RID p_mesh_rid, MeshEntry &r_mesh, uint64_t p_materi
 
 	bool usable = false;
 	uint64_t omm_signature = 0;
+	RID resolved_blas;
 	if (hw_meshes.size() >= accel->get_max_instances()) {
 		hw_skipped_cap++;
 	} else if (p_mesh_instance.is_valid()) {
@@ -449,19 +459,32 @@ void RayScene::_hw_instance(RID p_mesh_rid, MeshEntry &r_mesh, uint64_t p_materi
 				}
 			}
 		}
-		const RayAccel::BlasResult result = accel->ensure_blas(p_mesh_rid, r_mesh.hw_generation, r_mesh.hw_split, omm_signature, r_mesh.bvh_triangles.ptr(), total, r_mesh.hw_order.is_empty() ? nullptr : r_mesh.hw_order.ptr(), r_mesh.hw_opaque, omm_ptr);
-		usable = result == RayAccel::BLAS_READY;
+		const uint64_t blas_topology = accel->get_blas_topology_generation();
+		if (omm_signature == 0 && r_mesh.hw_blas_topology == blas_topology && r_mesh.hw_blas_generation == r_mesh.hw_generation) {
+			usable = !r_mesh.hw_blas_failed;
+			resolved_blas = r_mesh.hw_blas_rid;
+		} else {
+			const RayAccel::BlasResult result = accel->ensure_blas(p_mesh_rid, r_mesh.hw_generation, r_mesh.hw_split, omm_signature, r_mesh.bvh_triangles.ptr(), total, r_mesh.hw_order.is_empty() ? nullptr : r_mesh.hw_order.ptr(), r_mesh.hw_opaque, omm_ptr, &resolved_blas);
+			usable = result == RayAccel::BLAS_READY;
+			if (omm_signature == 0 && result != RayAccel::BLAS_DEFERRED) {
+				r_mesh.hw_blas_topology = accel->get_blas_topology_generation();
+				r_mesh.hw_blas_generation = r_mesh.hw_generation;
+				r_mesh.hw_blas_rid = resolved_blas;
+				r_mesh.hw_blas_failed = (result == RayAccel::BLAS_FAILED);
+			}
+		}
 		hw_skipped_unbuilt += usable ? 0 : 1;
 	}
 	hw_transforms.push_back(p_transform);
 	hw_meshes.push_back(p_mesh_rid);
+	hw_blases.push_back(resolved_blas);
 	hw_omm_signatures.push_back(omm_signature);
 	hw_skinned_instances.push_back(p_mesh_instance);
 	hw_classes.push_back(instance_class_value);
 	hw_usable.push_back(usable ? 1 : 0);
 }
 
-void RayScene::_hw_update(const LocalVector<BuildPrimitive> &p_primitives, bool p_rebuilt) {
+void RayScene::_hw_update(const LocalVector<BuildPrimitive> &p_primitives, bool p_rebuilt, bool p_materials_changed) {
 	if (p_rebuilt) {
 		hw_order.resize(p_primitives.size());
 		for (uint32_t j = 0; j < p_primitives.size(); j++) {
@@ -494,19 +517,22 @@ void RayScene::_hw_update(const LocalVector<BuildPrimitive> &p_primitives, bool 
 		hw_remap_dirty = true;
 	}
 
-	uint32_t blend_instances = 0;
-	for (uint32_t i = 0; i < instances.size(); i++) {
-		const uint32_t end = i + 1 < instances.size() ? instances[i + 1].material_offset : materials.size();
-		for (uint32_t m = instances[i].material_offset; m < end; m++) {
-			if (materials[m].flags & MATERIAL_FLAG_BLEND) {
-				blend_instances++;
-				break;
+	if (p_rebuilt || p_materials_changed || !hw_blend_counted) {
+		uint32_t blend_instances = 0;
+		for (uint32_t i = 0; i < instances.size(); i++) {
+			const uint32_t end = i + 1 < instances.size() ? instances[i + 1].material_offset : materials.size();
+			for (uint32_t m = instances[i].material_offset; m < end; m++) {
+				if (materials[m].flags & MATERIAL_FLAG_BLEND) {
+					blend_instances++;
+					break;
+				}
 			}
 		}
-	}
-	if (hw_remap[HW_BLEND_INSTANCES] != blend_instances) {
-		hw_remap[HW_BLEND_INSTANCES] = blend_instances;
-		hw_remap_dirty = true;
+		if (hw_remap[HW_BLEND_INSTANCES] != blend_instances) {
+			hw_remap[HW_BLEND_INSTANCES] = blend_instances;
+			hw_remap_dirty = true;
+		}
+		hw_blend_counted = true;
 	}
 
 	if (hw_remap_dirty) {
@@ -532,6 +558,7 @@ void RayScene::_hw_update(const LocalVector<BuildPrimitive> &p_primitives, bool 
 	if (!p_rebuilt && !groups_changed && !omm_selection_changed && !accel->blas_changed_this_frame() && accel->is_ready()) {
 		return;
 	}
+	const bool blas_fast_path = accel->get_blas_topology_generation() == hw_blas_topology_start;
 	thread_local LocalVector<RayAccel::InstanceRecord> records;
 	records.clear();
 	for (uint32_t j = 0; j < hw_order.size(); j++) {
@@ -541,6 +568,7 @@ void RayScene::_hw_update(const LocalVector<BuildPrimitive> &p_primitives, bool 
 		}
 		RayAccel::InstanceRecord record;
 		record.mesh = hw_meshes[i];
+		record.blas = (blas_fast_path && i < hw_blases.size()) ? hw_blases[i] : RID();
 		record.skinned = i < hw_skinned_instances.size() ? hw_skinned_instances[i] : RID();
 		record.omm_signature = i < hw_omm_signatures.size() ? hw_omm_signatures[i] : 0u;
 		record.transform = hw_transforms[i];

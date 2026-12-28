@@ -491,6 +491,7 @@ PackedInt32Array SplitContainer::_get_desired_sizes() const {
 	ERR_FAIL_COND_V((int)default_dragger_positions.size() != split_offsets.size() || (int)valid_children.size() - 1 != split_offsets.size(), PackedInt32Array());
 	PackedInt32Array desired_sizes;
 	desired_sizes.resize_uninitialized((int)valid_children.size());
+	int32_t *desired_ptr = desired_sizes.is_empty() ? nullptr : desired_sizes.ptrw();
 
 	const int sep = _get_separation();
 	const int axis = vertical ? 1 : 0;
@@ -498,10 +499,10 @@ PackedInt32Array SplitContainer::_get_desired_sizes() const {
 	int desired_start_pos = 0;
 	for (int i = 0; i < (int)valid_children.size() - 1; i++) {
 		const int desired_end_pos = default_dragger_positions[i] + split_offsets[i];
-		desired_sizes.write[i] = desired_end_pos - desired_start_pos;
+		desired_ptr[i] = desired_end_pos - desired_start_pos;
 		desired_start_pos = desired_end_pos + sep;
 	}
-	desired_sizes.write[(int)valid_children.size() - 1] = (int)get_size()[axis] - desired_start_pos;
+	desired_ptr[(int)valid_children.size() - 1] = (int)get_size()[axis] - desired_start_pos;
 
 	return desired_sizes;
 }
@@ -694,6 +695,7 @@ void SplitContainer::_set_desired_sizes(const PackedInt32Array &p_desired_sizes,
 	split_offsets.resize(MAX(1, (int)default_dragger_positions.size()));
 	int pos = 0;
 	real_t error_accumulator = 0.0;
+	int32_t *offsets_ptr = split_offsets.is_empty() ? nullptr : split_offsets.ptrw();
 	for (int i = 0; i < (int)default_dragger_positions.size(); i++) {
 		int final_size = (int)stretch_data[i].final_size;
 		if (final_size == stretch_data[i].final_size) {
@@ -704,7 +706,7 @@ void SplitContainer::_set_desired_sizes(const PackedInt32Array &p_desired_sizes,
 			}
 		}
 		pos += final_size;
-		split_offsets.write[i] = pos - default_dragger_positions[i];
+		offsets_ptr[i] = pos - default_dragger_positions[i];
 		pos += sep;
 	}
 }
@@ -918,8 +920,9 @@ void SplitContainer::_update_dragger_positions(int p_clamp_index) {
 
 	// Clamp the split_offset if requested.
 	if (p_clamp_index != -1) {
+		int32_t *offsets_ptr = split_offsets.is_empty() ? nullptr : split_offsets.ptrw();
 		for (int i = 0; i < (int)dragger_positions.size(); i++) {
-			split_offsets.write[i] = dragger_positions[i] - default_dragger_positions[i];
+			offsets_ptr[i] = dragger_positions[i] - default_dragger_positions[i];
 		}
 	}
 

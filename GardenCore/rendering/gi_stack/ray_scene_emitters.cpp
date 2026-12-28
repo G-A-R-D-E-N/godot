@@ -34,6 +34,7 @@
 
 #include "core/config/project_settings.h"
 #include "core/os/os.h"
+#include "core/os/spin_lock.h"
 #include "core/templates/hashfuncs.h"
 #include "core/templates/sort_array.h"
 #include "servers/rendering/renderer_geometry_instance.h"
@@ -206,19 +207,27 @@ void RayScene::_update_light_grid() {
 					last[k] = CLAMP(int64_t(Math::floor((bound[k] + bound[3] - lo[k]) / cell)), int64_t(0), dims[k] - 1);
 				}
 				for (int64_t z = first[2]; z <= last[2]; z++) {
+					const double low_z = lo[2] + double(z) * cell;
+					const double dz = bound[2] - CLAMP(bound[2], low_z, low_z + cell);
+					const double dz2 = dz * dz;
+					if (dz2 > reach_squared) {
+						continue;
+					}
 					for (int64_t y = first[1]; y <= last[1]; y++) {
+						const double low_y = lo[1] + double(y) * cell;
+						const double dy = bound[1] - CLAMP(bound[1], low_y, low_y + cell);
+						const double dzy2 = dz2 + dy * dy;
+						if (dzy2 > reach_squared) {
+							continue;
+						}
+						const int64_t row_base = (z * dims[1] + y) * dims[0];
 						for (int64_t x = first[0]; x <= last[0]; x++) {
-							const int64_t cell_index[3] = { x, y, z };
-							double distance_squared = 0.0;
-							for (int k = 0; k < 3; k++) {
-								const double low = lo[k] + double(cell_index[k]) * cell;
-								const double nearest = CLAMP(bound[k], low, low + cell);
-								distance_squared += (bound[k] - nearest) * (bound[k] - nearest);
-							}
-							if (distance_squared > reach_squared) {
+							const double low_x = lo[0] + double(x) * cell;
+							const double dx = bound[0] - CLAMP(bound[0], low_x, low_x + cell);
+							if (dzy2 + dx * dx > reach_squared) {
 								continue;
 							}
-							const uint32_t flat = uint32_t((z * dims[1] + y) * dims[0] + x);
+							const uint32_t flat = uint32_t(row_base + x);
 							if (pass == 0) {
 								light_grid_offsets[flat + 1]++;
 							} else {
@@ -344,7 +353,7 @@ uint32_t RayScene::_emitter_room_at(const Vector3 &p_position) const {
 void RayScene::_update_triangle_emitters(const LocalVector<TriangleEmitterSource> &p_sources, const LocalVector<uint32_t> &p_order) {
 	triangle_emitters.clear();
 	_refresh_emitter_room_grid();
-	const int64_t emitter_filter = int64_t(GLOBAL_GET("rendering/global_illumination/ray_scene/emitter_instance"));
+	const int64_t emitter_filter = int64_t(GLOBAL_GET_CACHED(int, "rendering/global_illumination/ray_scene/emitter_instance"));
 	bool capped = false;
 	for (const TriangleEmitterSource &source : p_sources) {
 		const MeshEntry *mesh = meshes.getptr(source.mesh);
@@ -393,7 +402,26 @@ void RayScene::_update_triangle_emitters(const LocalVector<TriangleEmitterSource
 			break;
 		}
 	}
-	const Variant debug_near = ProjectSettings::get_singleton()->get_setting("rendering/global_illumination/ray_scene/debug_emitters_near", Variant());
+	Variant debug_near;
+	if (ProjectSettings *ps = ProjectSettings::get_singleton()) {
+		static SpinLock debug_near_lock;
+		static uint64_t debug_near_version = UINT64_MAX;
+		static bool has_debug_near = false;
+		const uint64_t version = ps->get_version();
+		debug_near_lock.lock();
+		const bool cached_hit = debug_near_version == version;
+		const bool cached_has = has_debug_near;
+		debug_near_lock.unlock();
+		if (!cached_hit || cached_has) {
+			debug_near = ps->get_setting("rendering/global_illumination/ray_scene/debug_emitters_near", Variant());
+			if (!cached_hit) {
+				debug_near_lock.lock();
+				debug_near_version = version;
+				has_debug_near = debug_near.get_type() == Variant::VECTOR3;
+				debug_near_lock.unlock();
+			}
+		}
+	}
 	if (debug_near.get_type() == Variant::VECTOR3) {
 		const Vector3 near_world = debug_near;
 		const Vector3 near_ray = near_world - anchor;
@@ -434,22 +462,19 @@ void RayScene::_update_triangle_emitters(const LocalVector<TriangleEmitterSource
 	triangle_emitter_count = triangle_emitters.size();
 	triangle_emitters_capped = capped;
 	emitter_room_starts.clear();
-	String room_log;
+	LocalVector<uint32_t> room_counts;
 	if (emitter_room_grid.valid && !capped) {
 		const uint32_t room_count = emitter_room_grid.room_count;
-		LocalVector<uint32_t> counts;
-		counts.resize(room_count + 1);
-		for (uint32_t r = 0; r <= room_count; r++) {
-			counts[r] = 0;
-		}
+		room_counts.resize(room_count + 1);
+		memset(room_counts.ptr(), 0, (room_count + 1) * sizeof(uint32_t));
 		for (const TriangleEmitter &emitter : triangle_emitters) {
-			counts[MIN(emitter.pad[0], room_count)]++;
+			room_counts[MIN(emitter.pad[0], room_count)]++;
 		}
 		emitter_room_starts.resize(room_count + 2);
 		uint32_t running = 0;
 		for (uint32_t r = 0; r <= room_count; r++) {
 			emitter_room_starts[r] = running;
-			running += counts[r];
+			running += room_counts[r];
 		}
 		emitter_room_starts[room_count + 1] = running;
 		LocalVector<TriangleEmitter> sorted;
@@ -459,14 +484,9 @@ void RayScene::_update_triangle_emitters(const LocalVector<TriangleEmitterSource
 			const uint32_t room = MIN(emitter.pad[0], room_count);
 			sorted[cursor[room]++] = emitter;
 		}
-		triangle_emitters = sorted;
+		SWAP(triangle_emitters, sorted);
 		emitter_room_count = room_count;
 		emitter_room_table_generation++;
-		String histogram;
-		for (uint32_t r = 0; r <= room_count; r++) {
-			histogram += String(r > 0 ? "," : "") + itos(counts[r]);
-		}
-		room_log = vformat("Ray scene emitter rooms: %d rooms, grid %dx%d cell %.2f origin %.2f,%.2f anchor %.2f,%.2f, %d emitters sorted, %d unassigned, counts %s", int(room_count), emitter_room_grid.size.x, emitter_room_grid.size.y, emitter_room_grid.cell_size, emitter_room_grid.origin.x - anchor.x, emitter_room_grid.origin.y - anchor.z, anchor.x, anchor.z, int(triangle_emitter_count), int(counts[room_count]), histogram);
 	} else {
 		emitter_room_count = 0;
 		emitter_room_table_generation++;
@@ -492,8 +512,13 @@ void RayScene::_update_triangle_emitters(const LocalVector<TriangleEmitterSource
 	const uint64_t log_key = (uint64_t(emitter_room_count) << 48) ^ (uint64_t(triangle_emitter_count) << 32) ^ (uint64_t(emitter_instances) << 8) ^ emitter_proxied_instances ^ (triangle_emitters_capped ? (uint64_t(1) << 63) : 0);
 	if (log_key != emitter_log_key) {
 		emitter_log_key = log_key;
-		if (!room_log.is_empty()) {
-			print_line(room_log);
+		if (!room_counts.is_empty()) {
+			const uint32_t room_count = emitter_room_count;
+			String histogram;
+			for (uint32_t r = 0; r <= room_count; r++) {
+				histogram += String(r > 0 ? "," : "") + itos(room_counts[r]);
+			}
+			print_line(vformat("Ray scene emitter rooms: %d rooms, grid %dx%d cell %.2f origin %.2f,%.2f anchor %.2f,%.2f, %d emitters sorted, %d unassigned, counts %s", int(room_count), emitter_room_grid.size.x, emitter_room_grid.size.y, emitter_room_grid.cell_size, emitter_room_grid.origin.x - anchor.x, emitter_room_grid.origin.y - anchor.z, anchor.x, anchor.z, int(triangle_emitter_count), int(room_counts[room_count]), histogram));
 		}
 		print_line(vformat("Ray scene triangle emitters: %d triangles across %d instances (%d proxied)%s", triangle_emitter_count, emitter_instances, emitter_proxied_instances, triangle_emitters_capped ? " (capped)" : ""));
 	}

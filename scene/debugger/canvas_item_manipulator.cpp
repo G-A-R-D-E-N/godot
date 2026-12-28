@@ -221,6 +221,7 @@ bool CanvasItemManipulator::_gui_input_scale(const Ref<InputEvent> &p_event) {
 			bool has_locked_items = get_selection_callback.call(selection);
 
 			drag_selection.clear();
+			drag_selection.reserve(selection.size());
 			// Remove unmovable nodes.
 			for (const Variant &var : selection) {
 				const Node *node = Object::cast_to<Node>(var);
@@ -429,6 +430,7 @@ bool CanvasItemManipulator::_gui_input_pivot(const Ref<InputEvent> &p_event) {
 			get_selection_callback.call(selection);
 
 			drag_selection.clear();
+			drag_selection.reserve(selection.size());
 			// Filters the selection with nodes that allow setting the pivot.
 			for (const Variant &var : selection) {
 				const CanvasItem *ci = Object::cast_to<CanvasItem>(var);
@@ -725,6 +727,7 @@ bool CanvasItemManipulator::_gui_input_rotate(const Ref<InputEvent> &p_event) {
 				bool has_locked_items = get_selection_callback.call(selection);
 
 				drag_selection.clear();
+				drag_selection.reserve(selection.size());
 				// Remove unmovable nodes.
 				for (const Variant &var : selection) {
 					const Node *node = Object::cast_to<Node>(var);
@@ -829,6 +832,7 @@ bool CanvasItemManipulator::_gui_input_move(const Ref<InputEvent> &p_event) {
 		bool has_locked_items = get_selection_callback.call(selection);
 
 		drag_selection.clear();
+		drag_selection.reserve(selection.size());
 		// Remove unmovable nodes.
 		for (const Variant &var : selection) {
 			const Node *node = Object::cast_to<Node>(var);
@@ -943,6 +947,7 @@ bool CanvasItemManipulator::_gui_input_move(const Ref<InputEvent> &p_event) {
 			get_selection_callback.call(selection);
 
 			drag_selection.clear();
+			drag_selection.reserve(selection.size());
 			// Remove unmovable nodes.
 			for (const Variant &var : selection) {
 				const Node *node = Object::cast_to<Node>(var);
@@ -1277,6 +1282,7 @@ bool CanvasItemManipulator::_gui_input_select(const Ref<InputEvent> &p_event) {
 				items.sort(); // Sorts items according the their z-index.
 
 				Array nodes;
+				nodes.reserve(items.size());
 				for (const DebuggerHelpers::SelectResult &item : items) {
 					nodes.append(item.item);
 				}
@@ -1355,6 +1361,7 @@ bool CanvasItemManipulator::_gui_input_select(const Ref<InputEvent> &p_event) {
 				get_selection_callback.call(selection);
 
 				drag_selection.clear();
+				drag_selection.reserve(selection.size());
 				for (const Variant &var : selection) {
 					const Node *node = Object::cast_to<Node>(var);
 					if (is_node_movable(node, true)) {
@@ -1395,6 +1402,7 @@ bool CanvasItemManipulator::_gui_input_select(const Ref<InputEvent> &p_event) {
 
 				if (!items.is_empty()) {
 					Array nodes;
+					nodes.reserve(items.size());
 					for (const DebuggerHelpers::SelectResult &item : items) {
 						nodes.append(item.item);
 					}
@@ -1645,6 +1653,7 @@ Point2 CanvasItemManipulator::snap_point(Point2 p_target, unsigned int p_modes, 
 	if ((is_snap_active && (snap_mode & SNAP_OTHER_NODES) && (p_modes & SNAP_OTHER_NODES)) || (p_forced_modes & SNAP_OTHER_NODES)) {
 		Transform2D to_snap_transform;
 		Array exceptions;
+		exceptions.reserve(p_other_nodes_exceptions.size() + (p_self_canvas_item ? 1 : 0));
 		for (const Variant &var : p_other_nodes_exceptions) {
 			exceptions.push_back(var);
 		}

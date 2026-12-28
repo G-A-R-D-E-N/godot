@@ -117,24 +117,59 @@ uint32_t DirectResamplerRD::advance_counter(uint32_t p_counter, bool p_continuou
 }
 
 DirectResamplerRD::Settings DirectResamplerRD::get_project_settings() {
-	Settings settings = clamp_settings(GLOBAL_GET(DI_RESAMPLED_SETTING("enabled")), GLOBAL_GET(DI_RESAMPLED_SETTING("head")), GLOBAL_GET(DI_RESAMPLED_SETTING("tail_samples")), GLOBAL_GET(DI_RESAMPLED_SETTING("floor")), GLOBAL_GET(DI_RESAMPLED_SETTING("energy_arm")));
-	settings.tail_visibility = uint32_t(CLAMP(int(GLOBAL_GET(DI_RESAMPLED_SETTING("debug/tail_visibility"))), 0, 2));
-	settings.emitters = GLOBAL_GET(DI_RESAMPLED_SETTING("emitters/enabled"));
-	settings.emitter_temporal = GLOBAL_GET(DI_RESAMPLED_SETTING("emitters/temporal"));
-	settings.emitter_spatial = GLOBAL_GET(DI_RESAMPLED_SETTING("emitters/spatial"));
-	settings.emitter_visibility = GLOBAL_GET(DI_RESAMPLED_SETTING("emitters/visibility"));
-	settings.emitter_clamp = GLOBAL_GET(DI_RESAMPLED_SETTING("emitters/firefly_clamp"));
-	settings.reuse_normal = CLAMP(float(GLOBAL_GET(DI_RESAMPLED_SETTING("reuse_normal"))), 0.0f, 1.0f);
-	settings.reuse_depth = CLAMP(float(GLOBAL_GET(DI_RESAMPLED_SETTING("reuse_depth"))), 0.001f, 0.2f);
-	settings.emitter_room_pick = GLOBAL_GET(DI_RESAMPLED_SETTING("emitters/room_pick"));
-	settings.emitter_debug_reuse_readback = GLOBAL_GET(DI_RESAMPLED_SETTING("emitters/debug_reuse_readback"));
-	settings.stale_prior = GLOBAL_GET(DI_RESAMPLED_SETTING("debug/stale_prior"));
-	settings.debug_log = GLOBAL_GET(DI_RESAMPLED_SETTING("debug/log"));
+	struct CachedScalars {
+		ScalarSettings scalars;
+		bool has_debug_log = false;
 #ifdef DI_RESAMPLER_LAB
-	settings.no_stamp = GLOBAL_GET(DI_RESAMPLED_SETTING("debug/no_stamp"));
-	settings.lab_log = GLOBAL_GET(DI_RESAMPLED_SETTING("debug/lab_log"));
+		bool has_lab_log = false;
 #endif
-	clamp_reservoir_settings(settings, GLOBAL_GET(DI_RESAMPLED_SETTING("reservoirs")), GLOBAL_GET(DI_RESAMPLED_SETTING("temporal_reuse")), GLOBAL_GET(DI_RESAMPLED_SETTING("spatial_neighbors")), GLOBAL_GET(DI_RESAMPLED_SETTING("spatial_radius")), GLOBAL_GET(DI_RESAMPLED_SETTING("c_full")), GLOBAL_GET(DI_RESAMPLED_SETTING("m_temporal_cap")), GLOBAL_GET(DI_RESAMPLED_SETTING("m_stored_cap")), GLOBAL_GET("rendering/global_illumination/direct/dynamic_history_cap"), GLOBAL_GET(DI_RESAMPLED_SETTING("head_rank")), GLOBAL_GET(DI_RESAMPLED_SETTING("head_swap_margin")), GLOBAL_GET(DI_RESAMPLED_SETTING("head_swap_frames")), GLOBAL_GET(DI_RESAMPLED_SETTING("debug/head_swap_window")), GLOBAL_GET(DI_RESAMPLED_SETTING("skip_empty_tail")), GLOBAL_GET(DI_RESAMPLED_SETTING("exact_early_out")), GLOBAL_GET(DI_RESAMPLED_SETTING("debug/skip_walks")));
+	};
+	static_assert(std::is_trivially_destructible<CachedScalars>::value, "CachedScalars must stay trivially destructible.");
+	static SpinLock lock;
+	static uint32_t cached_version = 0;
+	static CachedScalars cached;
+	const uint32_t version = ProjectSettings::get_singleton()->get_version();
+	lock.lock();
+	if (cached_version != version) {
+		Settings fresh = clamp_settings(GLOBAL_GET(DI_RESAMPLED_SETTING("enabled")), GLOBAL_GET(DI_RESAMPLED_SETTING("head")), GLOBAL_GET(DI_RESAMPLED_SETTING("tail_samples")), GLOBAL_GET(DI_RESAMPLED_SETTING("floor")), GLOBAL_GET(DI_RESAMPLED_SETTING("energy_arm")));
+		fresh.tail_visibility = uint32_t(CLAMP(int(GLOBAL_GET(DI_RESAMPLED_SETTING("debug/tail_visibility"))), 0, 2));
+		fresh.emitters = GLOBAL_GET(DI_RESAMPLED_SETTING("emitters/enabled"));
+		fresh.emitter_temporal = GLOBAL_GET(DI_RESAMPLED_SETTING("emitters/temporal"));
+		fresh.emitter_spatial = GLOBAL_GET(DI_RESAMPLED_SETTING("emitters/spatial"));
+		fresh.emitter_visibility = GLOBAL_GET(DI_RESAMPLED_SETTING("emitters/visibility"));
+		fresh.emitter_clamp = GLOBAL_GET(DI_RESAMPLED_SETTING("emitters/firefly_clamp"));
+		fresh.reuse_normal = CLAMP(float(GLOBAL_GET(DI_RESAMPLED_SETTING("reuse_normal"))), 0.0f, 1.0f);
+		fresh.reuse_depth = CLAMP(float(GLOBAL_GET(DI_RESAMPLED_SETTING("reuse_depth"))), 0.001f, 0.2f);
+		fresh.emitter_room_pick = GLOBAL_GET(DI_RESAMPLED_SETTING("emitters/room_pick"));
+		fresh.emitter_debug_reuse_readback = GLOBAL_GET(DI_RESAMPLED_SETTING("emitters/debug_reuse_readback"));
+		fresh.stale_prior = GLOBAL_GET(DI_RESAMPLED_SETTING("debug/stale_prior"));
+		fresh.debug_log = GLOBAL_GET(DI_RESAMPLED_SETTING("debug/log"));
+#ifdef DI_RESAMPLER_LAB
+		fresh.no_stamp = GLOBAL_GET(DI_RESAMPLED_SETTING("debug/no_stamp"));
+		fresh.lab_log = GLOBAL_GET(DI_RESAMPLED_SETTING("debug/lab_log"));
+#endif
+		clamp_reservoir_settings(fresh, GLOBAL_GET(DI_RESAMPLED_SETTING("reservoirs")), GLOBAL_GET(DI_RESAMPLED_SETTING("temporal_reuse")), GLOBAL_GET(DI_RESAMPLED_SETTING("spatial_neighbors")), GLOBAL_GET(DI_RESAMPLED_SETTING("spatial_radius")), GLOBAL_GET(DI_RESAMPLED_SETTING("c_full")), GLOBAL_GET(DI_RESAMPLED_SETTING("m_temporal_cap")), GLOBAL_GET(DI_RESAMPLED_SETTING("m_stored_cap")), GLOBAL_GET("rendering/global_illumination/direct/dynamic_history_cap"), GLOBAL_GET(DI_RESAMPLED_SETTING("head_rank")), GLOBAL_GET(DI_RESAMPLED_SETTING("head_swap_margin")), GLOBAL_GET(DI_RESAMPLED_SETTING("head_swap_frames")), GLOBAL_GET(DI_RESAMPLED_SETTING("debug/head_swap_window")), GLOBAL_GET(DI_RESAMPLED_SETTING("skip_empty_tail")), GLOBAL_GET(DI_RESAMPLED_SETTING("exact_early_out")), GLOBAL_GET(DI_RESAMPLED_SETTING("debug/skip_walks")));
+		cached.scalars = fresh;
+		cached.has_debug_log = !fresh.debug_log.is_empty();
+#ifdef DI_RESAMPLER_LAB
+		cached.has_lab_log = !fresh.lab_log.is_empty();
+#endif
+		cached_version = version;
+		lock.unlock();
+		return fresh;
+	}
+	const CachedScalars c = cached;
+	lock.unlock();
+	Settings settings;
+	static_cast<ScalarSettings &>(settings) = c.scalars;
+	if (c.has_debug_log) {
+		settings.debug_log = GLOBAL_GET(DI_RESAMPLED_SETTING("debug/log"));
+	}
+#ifdef DI_RESAMPLER_LAB
+	if (c.has_lab_log) {
+		settings.lab_log = GLOBAL_GET(DI_RESAMPLED_SETTING("debug/lab_log"));
+	}
+#endif
 	return settings;
 }
 
@@ -172,7 +207,7 @@ String DirectResamplerRD::lab_settings_text(const Settings &p_settings) {
 #endif
 
 bool DirectResamplerRD::is_enabled() const {
-	return GLOBAL_GET(DI_RESAMPLED_SETTING("enabled"));
+	return GLOBAL_GET_CACHED(bool, DI_RESAMPLED_SETTING("enabled"));
 }
 
 RID DirectResamplerRD::_dummy(RD::DataFormat p_format, RD::TextureType p_type, const char *p_name) {
@@ -262,10 +297,12 @@ bool DirectResamplerRD::_ensure_emitter_buffers(uint32_t p_count) {
 		emitter_cdf_capacity = MAX(floats * 2, 4096u);
 		emitter_cdf = rd->storage_buffer_create(emitter_cdf_capacity * uint32_t(sizeof(float)));
 		rd->set_resource_name(emitter_cdf, "Direct Resampler Emitter Cdf");
+		emitter_table_valid = false;
 	}
 	if (emitter_scan.is_null()) {
 		emitter_scan = rd->storage_buffer_create(EMITTER_SCAN_FLOATS * uint32_t(sizeof(float)));
 		rd->set_resource_name(emitter_scan, "Direct Resampler Emitter Scan");
+		emitter_table_valid = false;
 	}
 	return emitter_cdf.is_valid() && emitter_scan.is_valid();
 }
@@ -310,6 +347,7 @@ void DirectResamplerRD::_free_emitter_buffers() {
 	}
 	emitter_cdf_capacity = 0;
 	emitter_samples_bytes = 0;
+	emitter_table_valid = false;
 }
 
 void DirectResamplerRD::_write_debug_line() {
@@ -504,7 +542,7 @@ bool DirectResamplerRD::run(const Input &p_input, Output &r_output) {
 			static bool rdi_temporal_printed = false;
 			if (!rdi_temporal_printed) {
 				rdi_temporal_printed = true;
-				const bool want_temporal = GLOBAL_GET("rendering/global_illumination/direct/resampled/emitters/temporal");
+				const bool want_temporal = GLOBAL_GET_CACHED(bool, "rendering/global_illumination/direct/resampled/emitters/temporal");
 				print_verbose(vformat("DIRECT_EMITTERS temporal: setting %s history %s", want_temporal, want_temporal ? "allocated" : "off"));
 			}
 		}
@@ -614,9 +652,9 @@ bool DirectResamplerRD::run(const Input &p_input, Output &r_output) {
 	params.jitter_delta[0] = float(jitter_delta.x);
 	params.jitter_delta[1] = float(jitter_delta.y);
 	params.emitter_room_pick = settings.emitter_room_pick ? 1u : 0u;
-	params.emitter_half = settings.emitters && !settings.emitter_temporal && GLOBAL_GET(DI_RESAMPLED_SETTING("emitters/half_res")) ? 1u : 0u;
-	params.emitter_count_misses = bool(GLOBAL_GET(DI_RESAMPLED_SETTING("emitters/count_initial_misses"))) ? 1u : 0u;
-	params.emitter_spatial_taps = uint32_t(CLAMP(int(GLOBAL_GET(DI_RESAMPLED_SETTING("emitters/spatial_taps"))), 1, 64));
+	params.emitter_half = settings.emitters && !settings.emitter_temporal && GLOBAL_GET_CACHED(bool, DI_RESAMPLED_SETTING("emitters/half_res")) ? 1u : 0u;
+	params.emitter_count_misses = GLOBAL_GET_CACHED(bool, DI_RESAMPLED_SETTING("emitters/count_initial_misses")) ? 1u : 0u;
+	params.emitter_spatial_taps = uint32_t(CLAMP(GLOBAL_GET_CACHED(int, DI_RESAMPLED_SETTING("emitters/spatial_taps")), 1, 64));
 	params.pad_emitter_c = 0u;
 	params.emitter_visibility = settings.emitters && settings.emitter_visibility ? 1u : 0u;
 	params.pad_visibility_a = settings.skip_empty_tail ? 1u : 0u;
@@ -625,7 +663,8 @@ bool DirectResamplerRD::run(const Input &p_input, Output &r_output) {
 	rd->buffer_update(params_buffer, 0, sizeof(Params), &params);
 
 	RID sampler = RendererRD::MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
-	LocalVector<RD::Uniform> uniforms;
+	LocalVector<RD::Uniform> &uniforms = uniforms_scratch;
+	uniforms.clear();
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, p_input.cluster_buffer));
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, p_input.omni_buffer));
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, p_input.spot_buffer));
@@ -648,7 +687,8 @@ bool DirectResamplerRD::run(const Input &p_input, Output &r_output) {
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 20, lab_buffer));
 	}
 #endif
-	LocalVector<RD::Uniform> spatial_uniforms(uniforms);
+	LocalVector<RD::Uniform> &spatial_uniforms = spatial_uniforms_scratch;
+	spatial_uniforms = uniforms;
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 12, debug_buffer));
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 18, head_state_previous));
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 19, head_state_next));
@@ -657,7 +697,8 @@ bool DirectResamplerRD::run(const Input &p_input, Output &r_output) {
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 21, lab_mask_buffer));
 	}
 #endif
-	LocalVector<RD::Uniform> ray_uniforms;
+	LocalVector<RD::Uniform> &ray_uniforms = ray_uniforms_scratch;
+	ray_uniforms.clear();
 	if (emitter_active) {
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 22, emitter_cdf));
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 23, emitter_scan));
@@ -691,34 +732,44 @@ bool DirectResamplerRD::run(const Input &p_input, Output &r_output) {
 		main_pipeline = emitter_room ? &emitter_room_pipeline : (emitter_temporal ? &emitter_temporal_pipeline : &emitter_main_pipeline);
 	}
 	if (emitter_active) {
-		const uint32_t emitter_groups = Math::division_round_up(ray_scene->get_triangle_emitter_count(), EMITTER_CHUNK);
-		const int build_variants[3] = { VARIANT_EMITTER_SUM, VARIANT_EMITTER_SCAN, VARIANT_EMITTER_PREFIX };
-		PipelineDeferredRD *build_pipelines[3] = { &emitter_sum_pipeline, &emitter_scan_pipeline, &emitter_prefix_pipeline };
-		const uint32_t build_groups[3] = { emitter_groups, 1u, emitter_groups };
-		RENDER_TIMESTAMP("Direct Resample Emitter Table");
-		rd->draw_command_begin_label("Direct Resample Emitter Table");
-		for (int pass = 0; pass < 3; pass++) {
-			const RID build_shader = shader->version_get_shader(shader_version, build_variants[pass]);
-			RD::ComputeListID build_list = rd->compute_list_begin();
-			rd->compute_list_bind_compute_pipeline(build_list, build_pipelines[pass]->get_rid());
-			static int rdi_dispatch_printed = 0;
-			if (rdi_dispatch_printed < 3) {
-				rdi_dispatch_printed++;
-				const RID set0 = UniformSetCacheRD::get_singleton()->get_cache_vec(build_shader, 0, uniforms);
-				const RID set1 = UniformSetCacheRD::get_singleton()->get_cache_vec(build_shader, 1, ray_uniforms);
-				if (set0.is_null() || set1.is_null()) {
-					print_line(vformat("DIRECT_EMITTERS set null: set0 %s set1 %s uniforms %d ray_uniforms %d emitters %d", set0.is_null() ? "NULL" : "ok", set1.is_null() ? "NULL" : "ok", uniforms.size(), ray_uniforms.size(), int(ray_scene->get_triangle_emitter_count())));
+		const uint32_t emitter_gen = ray_scene->get_triangle_emitter_generation();
+		const uint32_t emitter_count = ray_scene->get_triangle_emitter_count();
+		const bool proxy_traced = ray_scene->get_proxy_emitters_traced();
+		const bool rebuild_emitter_table = !emitter_table_valid || emitter_table_generation != emitter_gen || emitter_table_count != emitter_count || emitter_table_proxy_traced != proxy_traced;
+		if (rebuild_emitter_table) {
+			const uint32_t emitter_groups = Math::division_round_up(emitter_count, EMITTER_CHUNK);
+			const int build_variants[3] = { VARIANT_EMITTER_SUM, VARIANT_EMITTER_SCAN, VARIANT_EMITTER_PREFIX };
+			PipelineDeferredRD *build_pipelines[3] = { &emitter_sum_pipeline, &emitter_scan_pipeline, &emitter_prefix_pipeline };
+			const uint32_t build_groups[3] = { emitter_groups, 1u, emitter_groups };
+			RENDER_TIMESTAMP("Direct Resample Emitter Table");
+			rd->draw_command_begin_label("Direct Resample Emitter Table");
+			for (int pass = 0; pass < 3; pass++) {
+				const RID build_shader = shader->version_get_shader(shader_version, build_variants[pass]);
+				RD::ComputeListID build_list = rd->compute_list_begin();
+				rd->compute_list_bind_compute_pipeline(build_list, build_pipelines[pass]->get_rid());
+				static int rdi_dispatch_printed = 0;
+				if (rdi_dispatch_printed < 3) {
+					rdi_dispatch_printed++;
+					const RID set0 = UniformSetCacheRD::get_singleton()->get_cache_vec(build_shader, 0, uniforms);
+					const RID set1 = UniformSetCacheRD::get_singleton()->get_cache_vec(build_shader, 1, ray_uniforms);
+					if (set0.is_null() || set1.is_null()) {
+						print_line(vformat("DIRECT_EMITTERS set null: set0 %s set1 %s uniforms %d ray_uniforms %d emitters %d", set0.is_null() ? "NULL" : "ok", set1.is_null() ? "NULL" : "ok", uniforms.size(), ray_uniforms.size(), int(emitter_count)));
+					}
+					print_line(vformat("DIRECT_EMITTERS dispatch pass %d emitters %d", pass, int(emitter_count)));
 				}
-				print_line(vformat("DIRECT_EMITTERS dispatch pass %d emitters %d", pass, int(ray_scene->get_triangle_emitter_count())));
+				rd->compute_list_bind_uniform_set(build_list, UniformSetCacheRD::get_singleton()->get_cache_vec(build_shader, 0, uniforms), 0);
+				rd->compute_list_bind_uniform_set(build_list, UniformSetCacheRD::get_singleton()->get_cache_vec(build_shader, 1, ray_uniforms), 1);
+				rd->compute_list_dispatch(build_list, build_groups[pass], 1, 1);
+				rd->compute_list_end();
 			}
-			rd->compute_list_bind_uniform_set(build_list, UniformSetCacheRD::get_singleton()->get_cache_vec(build_shader, 0, uniforms), 0);
-			rd->compute_list_bind_uniform_set(build_list, UniformSetCacheRD::get_singleton()->get_cache_vec(build_shader, 1, ray_uniforms), 1);
-			rd->compute_list_dispatch(build_list, build_groups[pass], 1, 1);
-			rd->compute_list_end();
+			rd->draw_command_end_label();
+			emitter_table_valid = true;
+			emitter_table_generation = emitter_gen;
+			emitter_table_count = emitter_count;
+			emitter_table_proxy_traced = proxy_traced;
 		}
-		rd->draw_command_end_label();
 	}
-	if (emitter_active && emitter_reuse_counters.is_valid()) {
+	if (emitter_active && emitter_reuse_counters.is_valid() && (params.debug_flags & DEBUG_FLAG_REUSE) != 0u) {
 		rd->buffer_clear(emitter_reuse_counters, 0, EMITTER_REUSE_COUNTER_BYTES);
 	}
 	const RID shader_rid = shader->version_get_shader(shader_version, main_variant);

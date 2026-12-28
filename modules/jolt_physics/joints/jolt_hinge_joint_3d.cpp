@@ -352,7 +352,8 @@ float JoltHingeJoint3D::get_applied_force() const {
 		return constraint->GetTotalLambdaPosition().Length() / last_step;
 	} else {
 		JPH::HingeConstraint *constraint = static_cast<JPH::HingeConstraint *>(jolt_ref.GetPtr());
-		const JPH::Vec3 total_lambda = JPH::Vec3(constraint->GetTotalLambdaRotation()[0], constraint->GetTotalLambdaRotation()[1], constraint->GetTotalLambdaRotationLimits() + constraint->GetTotalLambdaMotor());
+		const JPH::Vector<2> rot_lambda = constraint->GetTotalLambdaRotation();
+		const JPH::Vec3 total_lambda = JPH::Vec3(rot_lambda[0], rot_lambda[1], constraint->GetTotalLambdaRotationLimits() + constraint->GetTotalLambdaMotor());
 		return total_lambda.Length() / last_step;
 	}
 }
@@ -404,7 +405,8 @@ void JoltHingeJoint3D::rebuild() {
 
 	_shift_reference_frames(Vector3(), Vector3(0.0f, 0.0f, ref_shift), shifted_ref_a, shifted_ref_b);
 
-	if (_is_fixed()) {
+	const bool fixed = _is_fixed();
+	if (fixed) {
 		jolt_ref = _build_fixed(jolt_body_a, jolt_body_b, shifted_ref_a, shifted_ref_b);
 	} else {
 		jolt_ref = _build_hinge(jolt_body_a, jolt_body_b, shifted_ref_a, shifted_ref_b, limit);
@@ -414,7 +416,9 @@ void JoltHingeJoint3D::rebuild() {
 
 	_update_joint();
 
-	_update_motor_state();
-	_update_motor_velocity();
-	_update_motor_limit();
+	if (!fixed) {
+		_update_motor_state();
+		_update_motor_velocity();
+		_update_motor_limit();
+	}
 }

@@ -75,6 +75,7 @@ public:
 		uint32_t settings_hash = 0;
 		double waiting_time = 0.0;
 
+		bool is_complete() const;
 		bool start_update(bool p_can_skip, uint32_t p_settings_hash, uint64_t p_frame, double &r_time);
 		virtual void configure(RenderSceneBuffersRD *p_render_buffers) override;
 		virtual void free_data() override;

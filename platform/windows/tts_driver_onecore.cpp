@@ -85,17 +85,20 @@ class GodotMediaMarkerReachedEventHandler : public ROTypedEventHandler_MediaPlay
 		htext.instantiate();
 		ERR_FAIL_COND_V(FAILED(marker->get_Text((void **)htext->get_ptrw())), E_ABORT);
 
+		TTSDriverOneCore *tts = TTSDriverOneCore::singleton;
 		String text = htext->get_string();
-		TTSDriverOneCore::singleton->offset += text.length() + 1;
+		tts->offset += text.length() + 1;
 		int pos = 0;
-		for (int j = 0; j < MIN(TTSDriverOneCore::singleton->offset, TTSDriverOneCore::singleton->string.length()); j++) {
-			char16_t c = TTSDriverOneCore::singleton->string[j];
+		const int64_t limit = MIN(tts->offset, tts->string.length());
+		const char16_t *str_ptr = tts->string.ptr();
+		for (int j = 0; j < limit; j++) {
+			char16_t c = str_ptr[j];
 			if ((c & 0xfffffc00) == 0xd800) {
 				j++;
 			}
 			pos++;
 		}
-		callable_mp(TTSDriverOneCore::singleton, &TTSDriverOneCore::_speech_index_mark).call_deferred(TTSDriverOneCore::singleton->id, pos);
+		callable_mp(tts, &TTSDriverOneCore::_speech_index_mark).call_deferred(tts->id, pos);
 		return S_OK;
 	}
 };
@@ -124,15 +127,18 @@ class GodotMediaCueEventHandler : public ROTypedEventHandler_TimedMetadataTrack_
 		int32_t pos16 = 0;
 		ERR_FAIL_COND_V(FAILED(start_ref->get_Value(&pos16)), E_ABORT);
 
+		TTSDriverOneCore *tts = TTSDriverOneCore::singleton;
 		int pos = 0;
-		for (int j = 0; j < MIN(pos16, TTSDriverOneCore::singleton->string.length()); j++) {
-			char16_t c = TTSDriverOneCore::singleton->string[j];
+		const int limit = MIN(pos16, tts->string.length());
+		const char16_t *str_ptr = tts->string.ptr();
+		for (int j = 0; j < limit; j++) {
+			char16_t c = str_ptr[j];
 			if ((c & 0xfffffc00) == 0xd800) {
 				j++;
 			}
 			pos++;
 		}
-		callable_mp(TTSDriverOneCore::singleton, &TTSDriverOneCore::_speech_index_mark).call_deferred(TTSDriverOneCore::singleton->id, pos);
+		callable_mp(tts, &TTSDriverOneCore::_speech_index_mark).call_deferred(tts->id, pos);
 		return S_OK;
 	}
 };
@@ -190,7 +196,7 @@ void TTSDriverOneCore::_dispose_current(bool p_silent, bool p_canceled) {
 }
 
 void TTSDriverOneCore::process_events() {
-	if (update_requested && !paused && queue.size() > 0 && !is_speaking()) {
+	if (update_requested && !paused && !queue.is_empty() && !is_speaking()) {
 		TTSUtterance &message = queue.front()->get();
 		_dispose_current(true);
 		playing = true;

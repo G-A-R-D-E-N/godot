@@ -34,14 +34,12 @@
 
 void RemoteTransform2D::_update_cache() {
 	cache = ObjectID();
-	if (has_node(remote_node)) {
-		Node *node = get_node(remote_node);
-		if (!node || this == node || node->is_ancestor_of(this) || is_ancestor_of(node)) {
-			return;
-		}
-
-		cache = node->get_instance_id();
+	Node *node = get_node_or_null(remote_node);
+	if (!node || this == node || node->is_ancestor_of(this) || is_ancestor_of(node)) {
+		return;
 	}
+
+	cache = node->get_instance_id();
 }
 
 void RemoteTransform2D::_update_remote() {
@@ -215,7 +213,7 @@ void RemoteTransform2D::force_update_cache() {
 PackedStringArray RemoteTransform2D::get_configuration_warnings() const {
 	PackedStringArray warnings = Node2D::get_configuration_warnings();
 
-	if (!has_node(remote_node) || !Object::cast_to<Node2D>(get_node(remote_node))) {
+	if (!Object::cast_to<Node2D>(get_node_or_null(remote_node))) {
 		warnings.push_back(RTR("Path property must point to a valid Node2D node to work."));
 	}
 

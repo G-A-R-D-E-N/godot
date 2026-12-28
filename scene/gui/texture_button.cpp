@@ -35,27 +35,19 @@
 #include "core/typedefs.h"
 
 Size2 TextureButton::get_minimum_size() const {
-	Size2 rscale = Control::get_minimum_size();
+	if (ignore_texture_size) {
+		return Control::get_minimum_size().abs();
+	}
 
-	if (!ignore_texture_size) {
-		if (normal.is_null()) {
-			if (pressed.is_null()) {
-				if (hover.is_null()) {
-					if (click_mask.is_null()) {
-						rscale = Size2();
-					} else {
-						rscale = click_mask->get_size();
-					}
-				} else {
-					rscale = hover->get_size();
-				}
-			} else {
-				rscale = pressed->get_size();
-			}
-
-		} else {
-			rscale = normal->get_size();
-		}
+	Size2 rscale;
+	if (normal.is_valid()) {
+		rscale = normal->get_size();
+	} else if (pressed.is_valid()) {
+		rscale = pressed->get_size();
+	} else if (hover.is_valid()) {
+		rscale = hover->get_size();
+	} else if (click_mask.is_valid()) {
+		rscale = click_mask->get_size();
 	}
 
 	return rscale.abs();
@@ -118,12 +110,12 @@ void TextureButton::_notification(int p_what) {
 		case NOTIFICATION_DRAW: {
 			DrawMode draw_mode = get_draw_mode();
 
-			Ref<Texture2D> texdraw;
+			const Ref<Texture2D> *texdraw = nullptr;
 
 			switch (draw_mode) {
 				case DRAW_NORMAL: {
 					if (normal.is_valid()) {
-						texdraw = normal;
+						texdraw = &normal;
 					}
 				} break;
 				case DRAW_HOVER_PRESSED:
@@ -131,50 +123,50 @@ void TextureButton::_notification(int p_what) {
 					if (pressed.is_null()) {
 						if (hover.is_null()) {
 							if (normal.is_valid()) {
-								texdraw = normal;
+								texdraw = &normal;
 							}
 						} else {
-							texdraw = hover;
+							texdraw = &hover;
 						}
 
 					} else {
-						texdraw = pressed;
+						texdraw = &pressed;
 					}
 				} break;
 				case DRAW_HOVER: {
 					if (hover.is_null()) {
 						if (pressed.is_valid() && is_pressed()) {
-							texdraw = pressed;
+							texdraw = &pressed;
 						} else if (normal.is_valid()) {
-							texdraw = normal;
+							texdraw = &normal;
 						}
 					} else {
-						texdraw = hover;
+						texdraw = &hover;
 					}
 				} break;
 				case DRAW_DISABLED: {
 					if (disabled.is_null()) {
 						if (normal.is_valid()) {
-							texdraw = normal;
+							texdraw = &normal;
 						}
 					} else {
-						texdraw = disabled;
+						texdraw = &disabled;
 					}
 				} break;
 			}
 
 			Point2 ofs;
 			Size2 size;
-			bool draw_focus = (has_focus(true) && focused.is_valid());
+			bool draw_focus = (focused.is_valid() && has_focus(true));
 
 			// If no other texture is valid, try using focused texture.
-			bool draw_focus_only = draw_focus && texdraw.is_null();
+			bool draw_focus_only = draw_focus && !texdraw;
 			if (draw_focus_only) {
-				texdraw = focused;
+				texdraw = &focused;
 			}
 
-			if (texdraw.is_valid() || click_mask.is_valid()) {
-				const Size2 texdraw_size = texdraw.is_valid() ? texdraw->get_size() : Size2(click_mask->get_size());
+			if (texdraw || click_mask.is_valid()) {
+				const Size2 texdraw_size = texdraw ? (*texdraw)->get_size() : Size2(click_mask->get_size());
 
 				size = texdraw_size;
 				_texture_region = Rect2(Point2(), texdraw_size);
@@ -225,13 +217,11 @@ void TextureButton::_notification(int p_what) {
 				size.width *= hflip ? -1.0f : 1.0f;
 				size.height *= vflip ? -1.0f : 1.0f;
 
-				if (draw_focus_only) {
-					// Do nothing, we only needed to calculate the rectangle.
-				} else if (texdraw.is_valid()) {
+				if (!draw_focus_only && texdraw) {
 					if (_tile) {
-						draw_texture_rect(texdraw, Rect2(ofs, size), _tile);
+						draw_texture_rect(*texdraw, Rect2(ofs, size), _tile);
 					} else {
-						draw_texture_rect_region(texdraw, Rect2(ofs, size), _texture_region);
+						draw_texture_rect_region(*texdraw, Rect2(ofs, size), _texture_region);
 					}
 				}
 			} else {

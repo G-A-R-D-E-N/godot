@@ -82,9 +82,9 @@ void fit_rgb_pca_axis(const uint8_t p_rgba[64], float r_mean[3], float r_axis[3]
 		r_mean[1] += p_rgba[i * 4 + 1];
 		r_mean[2] += p_rgba[i * 4 + 2];
 	}
-	r_mean[0] /= 16.0f;
-	r_mean[1] /= 16.0f;
-	r_mean[2] /= 16.0f;
+	r_mean[0] *= (1.0f / 16.0f);
+	r_mean[1] *= (1.0f / 16.0f);
+	r_mean[2] *= (1.0f / 16.0f);
 
 	float cov[6] = {};
 	for (int i = 0; i < 16; i++) {
@@ -209,16 +209,22 @@ void encode_bc1_color_block(const uint8_t p_rgba[64], uint8_t r_out[8]) {
 	}
 
 	uint8_t pal[4][4];
-	for (int pass = 0; pass < 3; pass++) {
-		build_bc1_palette(c0, c1, pal);
-		const uint32_t idx = assign_bc1_indices(p_rgba, pal, (c0 > c1) ? 4 : 3);
-		if (!refit_bc1_endpoints(p_rgba, idx, c0, c1)) {
-			break;
+	uint32_t indices = 0;
+	if (c0 != c1) {
+		bool dirty = true;
+		for (int pass = 0; pass < 3; pass++) {
+			build_bc1_palette(c0, c1, pal);
+			indices = assign_bc1_indices(p_rgba, pal, (c0 > c1) ? 4 : 3);
+			if (!refit_bc1_endpoints(p_rgba, indices, c0, c1)) {
+				dirty = false;
+				break;
+			}
+		}
+		if (dirty) {
+			build_bc1_palette(c0, c1, pal);
+			indices = assign_bc1_indices(p_rgba, pal, (c0 > c1) ? 4 : 3);
 		}
 	}
-
-	build_bc1_palette(c0, c1, pal);
-	const uint32_t indices = assign_bc1_indices(p_rgba, pal, (c0 > c1) ? 4 : 3);
 
 	r_out[0] = static_cast<uint8_t>(c0 & 0xFFu);
 	r_out[1] = static_cast<uint8_t>((c0 >> 8) & 0xFFu);

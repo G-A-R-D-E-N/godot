@@ -162,7 +162,7 @@ void *OpenXRFBFoveationExtension::set_swapchain_create_info_and_get_next_pointer
 			if (meta_foveation_eye_tracked_ext && meta_foveation_eye_tracked_properties.supportsFoveationEyeTracked) {
 				meta_vulkan_swapchain_create_info.additionalCreateFlags |= VK_IMAGE_CREATE_FRAGMENT_DENSITY_MAP_OFFSET_BIT_QCOM;
 			}
-			if (is_foveation_with_subsampled_images_enabled() && foveation_with_subsampled_images_active) {
+			if (foveation_level > 0 && foveation_with_subsampled_images_enabled && foveation_with_subsampled_images_active) {
 				meta_vulkan_swapchain_create_info.additionalCreateFlags |= VK_IMAGE_CREATE_SUBSAMPLED_BIT_EXT;
 			}
 
@@ -233,7 +233,7 @@ void OpenXRFBFoveationExtension::get_fragment_density_offsets(LocalVector<Vector
 		return;
 	}
 
-	r_offsets.reserve(XR_FOVEATION_CENTER_SIZE_META);
+	r_offsets.reserve(r_offsets.size() + XR_FOVEATION_CENTER_SIZE_META);
 	Size2 dims = openxr_api->get_recommended_target_size() * 0.5;
 	for (uint32_t i = 0; i < XR_FOVEATION_CENTER_SIZE_META; ++i) {
 		const XrVector2f &xr_center = state.foveationCenter[i];

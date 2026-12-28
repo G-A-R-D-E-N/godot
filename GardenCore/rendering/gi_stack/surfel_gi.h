@@ -173,6 +173,8 @@ private:
 	SurfelShaderRD shader;
 	RID shader_version;
 	PipelineDeferredRD pipelines[MODE_MAX];
+	LocalVector<RD::Uniform> dispatch_uniforms_scratch;
+	LocalVector<RD::Uniform> trace_uniforms_scratch;
 
 	void _dispatch(Mode p_mode, const Ref<SurfelVolume> &p_volume, uint32_t p_x_groups, RID p_depth = RID());
 

@@ -52,7 +52,7 @@ void FogVolume::_bind_methods() {
 }
 
 void FogVolume::_validate_property(PropertyInfo &p_property) const {
-	if (p_property.name == "size" && shape == RSE::FOG_VOLUME_SHAPE_WORLD) {
+	if (shape == RSE::FOG_VOLUME_SHAPE_WORLD && p_property.name == "size") {
 		p_property.usage = PROPERTY_USAGE_NONE;
 	}
 }
@@ -76,8 +76,7 @@ bool FogVolume::_get(const StringName &p_name, Variant &r_property) const {
 #endif // DISABLE_DEPRECATED
 
 void FogVolume::set_size(const Vector3 &p_size) {
-	size = p_size;
-	size = size.maxf(0);
+	size = p_size.maxf(0);
 	RS::get_singleton()->fog_volume_set_size(_get_volume(), size);
 	update_gizmos();
 }
@@ -88,8 +87,9 @@ Vector3 FogVolume::get_size() const {
 
 void FogVolume::set_shape(RSE::FogVolumeShape p_type) {
 	shape = p_type;
-	RS::get_singleton()->fog_volume_set_shape(_get_volume(), shape);
-	RS::get_singleton()->instance_set_ignore_culling(get_instance(), shape == RSE::FOG_VOLUME_SHAPE_WORLD);
+	RS *rs = RS::get_singleton();
+	rs->fog_volume_set_shape(_get_volume(), shape);
+	rs->instance_set_ignore_culling(get_instance(), shape == RSE::FOG_VOLUME_SHAPE_WORLD);
 	update_gizmos();
 	notify_property_list_changed();
 }
@@ -122,13 +122,12 @@ AABB FogVolume::get_aabb() const {
 PackedStringArray FogVolume::get_configuration_warnings() const {
 	PackedStringArray warnings = VisualInstance3D::get_configuration_warnings();
 
-	Ref<Environment> environment = get_viewport()->find_world_3d()->get_environment();
-
 	if (OS::get_singleton()->get_current_rendering_method() != "forward_plus") {
 		warnings.push_back(RTR("Fog Volumes are only visible when using the Forward+ renderer."));
 		return warnings;
 	}
 
+	Ref<Environment> environment = get_viewport()->find_world_3d()->get_environment();
 	if (environment.is_valid() && !environment->is_volumetric_fog_enabled()) {
 		warnings.push_back(RTR("Fog Volumes need volumetric fog to be enabled in the scene's Environment in order to be visible."));
 	}
@@ -137,12 +136,14 @@ PackedStringArray FogVolume::get_configuration_warnings() const {
 }
 
 FogVolume::FogVolume() {
-	volume = RS::get_singleton()->fog_volume_create();
-	RS::get_singleton()->fog_volume_set_shape(volume, RSE::FOG_VOLUME_SHAPE_BOX);
+	RS *rs = RS::get_singleton();
+	volume = rs->fog_volume_create();
+	rs->fog_volume_set_shape(volume, RSE::FOG_VOLUME_SHAPE_BOX);
 	set_base(volume);
 }
 
 FogVolume::~FogVolume() {
-	ERR_FAIL_NULL(RenderingServer::get_singleton());
-	RS::get_singleton()->free_rid(volume);
+	RS *rs = RS::get_singleton();
+	ERR_FAIL_NULL(rs);
+	rs->free_rid(volume);
 }
