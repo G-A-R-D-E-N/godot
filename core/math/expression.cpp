@@ -1164,8 +1164,9 @@ Expression::ENode *Expression::_parse_expression() {
 				op->op = expression_nodes[i].op;
 				op->nodes[0] = expression_nodes[i + 1].node;
 				op->nodes[1] = nullptr;
-				expression_nodes.write[i].is_op = false;
-				expression_nodes.write[i].node = op;
+				ExpressionNode &enode = expression_nodes.write[i];
+				enode.is_op = false;
+				enode.node = op;
 				expression_nodes.remove_at(i + 1);
 			}
 
@@ -1371,6 +1372,8 @@ bool Expression::_execute(const Array &p_inputs, Object *p_instance, Expression:
 			Vector<const Variant *> argp;
 			arr.resize(constructor->arguments.size());
 			argp.resize(constructor->arguments.size());
+			Variant *arr_ptr = arr.is_empty() ? nullptr : arr.ptrw();
+			const Variant **argp_ptr = argp.is_empty() ? nullptr : argp.ptrw();
 
 			for (int i = 0; i < constructor->arguments.size(); i++) {
 				Variant value;
@@ -1379,8 +1382,8 @@ bool Expression::_execute(const Array &p_inputs, Object *p_instance, Expression:
 				if (ret) {
 					return true;
 				}
-				arr.write[i] = value;
-				argp.write[i] = &arr[i];
+				arr_ptr[i] = value;
+				argp_ptr[i] = &arr_ptr[i];
 			}
 
 			Callable::CallError ce;
@@ -1399,6 +1402,8 @@ bool Expression::_execute(const Array &p_inputs, Object *p_instance, Expression:
 			Vector<const Variant *> argp;
 			arr.resize(bifunc->arguments.size());
 			argp.resize(bifunc->arguments.size());
+			Variant *arr_ptr = arr.is_empty() ? nullptr : arr.ptrw();
+			const Variant **argp_ptr = argp.is_empty() ? nullptr : argp.ptrw();
 
 			for (int i = 0; i < bifunc->arguments.size(); i++) {
 				Variant value;
@@ -1406,8 +1411,8 @@ bool Expression::_execute(const Array &p_inputs, Object *p_instance, Expression:
 				if (ret) {
 					return true;
 				}
-				arr.write[i] = value;
-				argp.write[i] = &arr[i];
+				arr_ptr[i] = value;
+				argp_ptr[i] = &arr_ptr[i];
 			}
 
 			r_ret = Variant(); //may not return anything
@@ -1433,6 +1438,8 @@ bool Expression::_execute(const Array &p_inputs, Object *p_instance, Expression:
 			Vector<const Variant *> argp;
 			arr.resize(call->arguments.size());
 			argp.resize(call->arguments.size());
+			Variant *arr_ptr = arr.is_empty() ? nullptr : arr.ptrw();
+			const Variant **argp_ptr = argp.is_empty() ? nullptr : argp.ptrw();
 
 			for (int i = 0; i < call->arguments.size(); i++) {
 				Variant value;
@@ -1441,8 +1448,8 @@ bool Expression::_execute(const Array &p_inputs, Object *p_instance, Expression:
 				if (ret) {
 					return true;
 				}
-				arr.write[i] = value;
-				argp.write[i] = &arr[i];
+				arr_ptr[i] = value;
+				argp_ptr[i] = &arr_ptr[i];
 			}
 
 			Callable::CallError ce;

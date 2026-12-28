@@ -63,11 +63,13 @@ bool Path2D::_edit_use_rect() const {
 }
 
 bool Path2D::_edit_is_selected_on_click(const Point2 &p_point, double p_tolerance) const {
-	if (curve.is_null()) {
+	if (curve.is_null() || p_tolerance < 0.0) {
 		return false;
 	}
 
-	for (int i = 0; i < curve->get_point_count(); i++) {
+	const double tolerance_sq = p_tolerance * p_tolerance;
+	const int point_count = curve->get_point_count();
+	for (int i = 0; i < point_count; i++) {
 		Vector2 segment_a = curve->get_point_position(i);
 
 		for (int j = 1; j <= 8; j++) {
@@ -75,7 +77,7 @@ bool Path2D::_edit_is_selected_on_click(const Point2 &p_point, double p_toleranc
 			const Vector2 segment_b = curve->sample(i, frac);
 
 			Vector2 p = Geometry2D::get_closest_point_to_segment(p_point, segment_a, segment_b);
-			if (p.distance_to(p_point) <= p_tolerance) {
+			if (p.distance_squared_to(p_point) <= tolerance_sq) {
 				return true;
 			}
 
@@ -182,7 +184,7 @@ void Path2D::_debug_update() {
 	sample_interval = baked_length / (sample_count - 1); // Recalculate real interval length.
 
 	Vector<Transform2D> samples;
-	samples.resize(sample_count);
+	samples.resize_uninitialized(sample_count);
 	Transform2D *samples_ptrw = samples.ptrw();
 
 	for (int i = 0; i < sample_count; i++) {
@@ -194,7 +196,7 @@ void Path2D::_debug_update() {
 	// Draw curve segments
 	{
 		Vector<Vector2> ribbon;
-		ribbon.resize(sample_count);
+		ribbon.resize_uninitialized(sample_count);
 		Vector2 *ribbon_ptrw = ribbon.ptrw();
 
 		for (int i = 0; i < sample_count; i++) {
@@ -205,7 +207,7 @@ void Path2D::_debug_update() {
 		ribbon_array.resize(Mesh::ARRAY_MAX);
 		ribbon_array[Mesh::ARRAY_VERTEX] = ribbon;
 		Vector<Color> ribbon_color;
-		ribbon_color.resize(ribbon.size());
+		ribbon_color.resize_uninitialized(ribbon.size());
 		ribbon_color.fill(debug_color);
 		ribbon_array[Mesh::ARRAY_COLOR] = ribbon_color;
 
@@ -240,7 +242,7 @@ void Path2D::_debug_update() {
 		bone_array.resize(Mesh::ARRAY_MAX);
 		bone_array[Mesh::ARRAY_VERTEX] = bones;
 		Vector<Color> bones_color;
-		bones_color.resize(bones.size());
+		bones_color.resize_uninitialized(bones.size());
 		bones_color.fill(debug_color);
 		bone_array[Mesh::ARRAY_COLOR] = bones_color;
 

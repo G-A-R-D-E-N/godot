@@ -338,7 +338,7 @@ void LimitAngularVelocityModifier3D::_update_joints() {
 	LocalVector<int> tmp_joints;
 	for (uint32_t i = 0; i < chains.size(); i++) {
 		tmp_joints.clear();
-		Chain cn = chains[i];
+		const Chain &cn = chains[i];
 		int current_bone = cn.end_bone.bone;
 		int root_bone = cn.root_bone.bone;
 		if (current_bone < 0 || root_bone < 0) {
@@ -363,8 +363,7 @@ void LimitAngularVelocityModifier3D::_update_joints() {
 			current_bone = sk->get_bone_parent(current_bone);
 		}
 		tmp_joints.push_back(current_bone);
-		tmp_joints.reverse();
-		for (uint32_t j = 0; j < tmp_joints.size(); j++) {
+		for (int j = (int)tmp_joints.size() - 1; j >= 0; j--) {
 			int bn = tmp_joints[j];
 			if (!_is_joint_contained(bn)) {
 				BoneJoint bj;
@@ -376,7 +375,11 @@ void LimitAngularVelocityModifier3D::_update_joints() {
 	}
 
 	if (exclude) {
-		for (int b = 0; b < sk->get_bone_count(); b++) {
+		const int bone_count = sk->get_bone_count();
+		if (bone_count > 0) {
+			bones.reserve(bone_count);
+		}
+		for (int b = 0; b < bone_count; b++) {
 			if (_is_joint_contained(b)) {
 				continue;
 			}
@@ -386,6 +389,7 @@ void LimitAngularVelocityModifier3D::_update_joints() {
 			bones.push_back(br);
 		}
 	} else {
+		bones.reserve(joints.size());
 		for (const BoneJoint &E : joints) {
 			BoneRot br;
 			br.first = E.bone;
@@ -411,21 +415,21 @@ void LimitAngularVelocityModifier3D::_process_modification(double p_delta) {
 		// The pose retrieval within `_update_joints()` is done outside the skeleton's update process,
 		// so it ignores the pose resulting from the previous modifier's modification.
 		// This causes unintended initialization when `active` is set to true, so it must be initialized here.
-		for (uint32_t i = 0; i < bones.size(); i++) {
-			bones[i].second = skeleton->get_bone_pose_rotation(bones[i].first);
+		for (BoneRot &br : bones) {
+			br.second = skeleton->get_bone_pose_rotation(br.first);
 		}
 		init_needed = false;
 	}
 
 	double limit_in_frame = max_angular_velocity * p_delta;
-	for (uint32_t i = 0; i < bones.size(); i++) {
-		int bn = bones[i].first;
+	for (BoneRot &br : bones) {
+		int bn = br.first;
 		Quaternion dest = skeleton->get_bone_pose_rotation(bn);
-		double diff = bones[i].second.angle_to(dest);
+		double diff = br.second.angle_to(dest);
 		if (!Math::is_zero_approx(diff)) {
-			bones[i].second = bones[i].second.slerp(dest, MIN(1.0, limit_in_frame / diff));
+			br.second = br.second.slerp(dest, MIN(1.0, limit_in_frame / diff));
 		}
-		skeleton->set_bone_pose_rotation(bn, bones[i].second);
+		skeleton->set_bone_pose_rotation(bn, br.second);
 	}
 }
 

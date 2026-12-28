@@ -156,13 +156,11 @@ Vector<Vector2> GodotNavigationServer2D::simplify_path(const Vector<Vector2> &p_
 
 	p_epsilon = MAX(0.0, p_epsilon);
 
+	const uint32_t path_size = p_path.size();
 	LocalVector<Vector2> source_path;
 	{
-		source_path.resize(p_path.size());
-		const Vector2 *r = p_path.ptr();
-		for (uint32_t i = 0; i < p_path.size(); i++) {
-			source_path[i] = r[i];
-		}
+		source_path.resize_uninitialized(path_size);
+		memcpy(source_path.ptr(), p_path.ptr(), path_size * sizeof(Vector2));
 	}
 
 	LocalVector<uint32_t> simplified_path_indices = NavMeshQueries2D::get_simplified_path_indices(source_path, p_epsilon);
@@ -170,12 +168,13 @@ Vector<Vector2> GodotNavigationServer2D::simplify_path(const Vector<Vector2> &p_
 	uint32_t index_count = simplified_path_indices.size();
 
 	Vector<Vector2> simplified_path;
-	{
-		simplified_path.resize(index_count);
+	if (index_count > 0) {
+		simplified_path.resize_uninitialized(index_count);
 		Vector2 *w = simplified_path.ptrw();
 		const Vector2 *r = source_path.ptr();
+		const uint32_t *idx_ptr = simplified_path_indices.ptr();
 		for (uint32_t i = 0; i < index_count; i++) {
-			w[i] = r[simplified_path_indices[i]];
+			w[i] = r[idx_ptr[i]];
 		}
 	}
 
@@ -213,9 +212,10 @@ TypedArray<RID> GodotNavigationServer2D::map_get_links(RID p_map) const {
 	ERR_FAIL_NULL_V(map, link_rids);
 
 	const LocalVector<NavLink2D *> &links = map->get_links();
-	link_rids.resize(links.size());
+	const uint32_t count = links.size();
+	link_rids.resize(count);
 
-	for (uint32_t i = 0; i < links.size(); i++) {
+	for (uint32_t i = 0; i < count; i++) {
 		link_rids[i] = links[i]->get_self();
 	}
 	return link_rids;
@@ -227,9 +227,10 @@ TypedArray<RID> GodotNavigationServer2D::map_get_regions(RID p_map) const {
 	ERR_FAIL_NULL_V(map, regions_rids);
 
 	const LocalVector<NavRegion2D *> &regions = map->get_regions();
-	regions_rids.resize(regions.size());
+	const uint32_t count = regions.size();
+	regions_rids.resize(count);
 
-	for (uint32_t i = 0; i < regions.size(); i++) {
+	for (uint32_t i = 0; i < count; i++) {
 		regions_rids[i] = regions[i]->get_self();
 	}
 	return regions_rids;
@@ -241,9 +242,10 @@ TypedArray<RID> GodotNavigationServer2D::map_get_agents(RID p_map) const {
 	ERR_FAIL_NULL_V(map, agents_rids);
 
 	const LocalVector<NavAgent2D *> &agents = map->get_agents();
-	agents_rids.resize(agents.size());
+	const uint32_t count = agents.size();
+	agents_rids.resize(count);
 
-	for (uint32_t i = 0; i < agents.size(); i++) {
+	for (uint32_t i = 0; i < count; i++) {
 		agents_rids[i] = agents[i]->get_self();
 	}
 	return agents_rids;
@@ -253,9 +255,10 @@ TypedArray<RID> GodotNavigationServer2D::map_get_obstacles(RID p_map) const {
 	TypedArray<RID> obstacles_rids;
 	const NavMap2D *map = map_owner.get_or_null(p_map);
 	ERR_FAIL_NULL_V(map, obstacles_rids);
-	const LocalVector<NavObstacle2D *> obstacles(map->get_obstacles());
-	obstacles_rids.resize(obstacles.size());
-	for (uint32_t i = 0; i < obstacles.size(); i++) {
+	const LocalVector<NavObstacle2D *> &obstacles = map->get_obstacles();
+	const uint32_t count = obstacles.size();
+	obstacles_rids.resize(count);
+	for (uint32_t i = 0; i < count; i++) {
 		obstacles_rids[i] = obstacles[i]->get_self();
 	}
 	return obstacles_rids;
@@ -265,8 +268,8 @@ RID GodotNavigationServer2D::region_get_map(RID p_region) const {
 	NavRegion2D *region = region_owner.get_or_null(p_region);
 	ERR_FAIL_NULL_V(region, RID());
 
-	if (region->get_map()) {
-		return region->get_map()->get_self();
+	if (const NavMap2D *map = region->get_map()) {
+		return map->get_self();
 	}
 	return RID();
 }
@@ -275,8 +278,8 @@ RID GodotNavigationServer2D::agent_get_map(RID p_agent) const {
 	NavAgent2D *agent = agent_owner.get_or_null(p_agent);
 	ERR_FAIL_NULL_V(agent, RID());
 
-	if (agent->get_map()) {
-		return agent->get_map()->get_self();
+	if (const NavMap2D *map = agent->get_map()) {
+		return map->get_self();
 	}
 	return RID();
 }
@@ -1092,8 +1095,8 @@ COMMAND_2(obstacle_set_map, RID, p_obstacle, RID, p_map) {
 RID GodotNavigationServer2D::obstacle_get_map(RID p_obstacle) const {
 	NavObstacle2D *obstacle = obstacle_owner.get_or_null(p_obstacle);
 	ERR_FAIL_NULL_V(obstacle, RID());
-	if (obstacle->get_map()) {
-		return obstacle->get_map()->get_self();
+	if (const NavMap2D *map = obstacle->get_map()) {
+		return map->get_self();
 	}
 	return RID();
 }
@@ -1334,19 +1337,20 @@ void GodotNavigationServer2D::physics_process(double p_delta_time) {
 
 	MutexLock lock(operations_mutex);
 	for (uint32_t i(0); i < active_maps.size(); i++) {
-		active_maps[i]->sync();
-		active_maps[i]->step(p_delta_time);
-		active_maps[i]->dispatch_callbacks();
+		NavMap2D *map = active_maps[i];
+		map->sync();
+		map->step(p_delta_time);
+		map->dispatch_callbacks();
 
-		_new_pm_region_count += active_maps[i]->get_pm_region_count();
-		_new_pm_agent_count += active_maps[i]->get_pm_agent_count();
-		_new_pm_link_count += active_maps[i]->get_pm_link_count();
-		_new_pm_polygon_count += active_maps[i]->get_pm_polygon_count();
-		_new_pm_edge_count += active_maps[i]->get_pm_edge_count();
-		_new_pm_edge_merge_count += active_maps[i]->get_pm_edge_merge_count();
-		_new_pm_edge_connection_count += active_maps[i]->get_pm_edge_connection_count();
-		_new_pm_edge_free_count += active_maps[i]->get_pm_edge_free_count();
-		_new_pm_obstacle_count += active_maps[i]->get_pm_obstacle_count();
+		_new_pm_region_count += map->get_pm_region_count();
+		_new_pm_agent_count += map->get_pm_agent_count();
+		_new_pm_link_count += map->get_pm_link_count();
+		_new_pm_polygon_count += map->get_pm_polygon_count();
+		_new_pm_edge_count += map->get_pm_edge_count();
+		_new_pm_edge_merge_count += map->get_pm_edge_merge_count();
+		_new_pm_edge_connection_count += map->get_pm_edge_connection_count();
+		_new_pm_edge_free_count += map->get_pm_edge_free_count();
+		_new_pm_obstacle_count += map->get_pm_obstacle_count();
 	}
 
 	pm_region_count = _new_pm_region_count;

@@ -115,14 +115,15 @@ void NavigationObstacle2D::_notification(int p_what) {
 
 		case NOTIFICATION_SUSPENDED:
 		case NOTIFICATION_PAUSED: {
-			if (!can_process()) {
+			const bool processable = can_process();
+			if (!processable) {
 				map_before_pause = map_current;
 				_update_map(RID());
-			} else if (can_process() && !(map_before_pause == RID())) {
+			} else if (!(map_before_pause == RID())) {
 				_update_map(map_before_pause);
 				map_before_pause = RID();
 			}
-			NavigationServer2D::get_singleton()->obstacle_set_paused(obstacle, !can_process());
+			NavigationServer2D::get_singleton()->obstacle_set_paused(obstacle, !processable);
 		} break;
 
 		case NOTIFICATION_UNSUSPENDED: {
@@ -133,14 +134,15 @@ void NavigationObstacle2D::_notification(int p_what) {
 		}
 
 		case NOTIFICATION_UNPAUSED: {
-			if (!can_process()) {
+			const bool processable = can_process();
+			if (!processable) {
 				map_before_pause = map_current;
 				_update_map(RID());
-			} else if (can_process() && !(map_before_pause == RID())) {
+			} else if (!(map_before_pause == RID())) {
 				_update_map(map_before_pause);
 				map_before_pause = RID();
 			}
-			NavigationServer2D::get_singleton()->obstacle_set_paused(obstacle, !can_process());
+			NavigationServer2D::get_singleton()->obstacle_set_paused(obstacle, !processable);
 		} break;
 
 		case NOTIFICATION_VISIBILITY_CHANGED: {
@@ -187,16 +189,18 @@ void NavigationObstacle2D::_notification(int p_what) {
 }
 
 NavigationObstacle2D::NavigationObstacle2D() {
-	obstacle = NavigationServer2D::get_singleton()->obstacle_create();
+	NavigationServer2D *ns = NavigationServer2D::get_singleton();
+	obstacle = ns->obstacle_create();
 
-	NavigationServer2D::get_singleton()->obstacle_set_radius(obstacle, radius);
-	NavigationServer2D::get_singleton()->obstacle_set_vertices(obstacle, vertices);
-	NavigationServer2D::get_singleton()->obstacle_set_avoidance_layers(obstacle, avoidance_layers);
-	NavigationServer2D::get_singleton()->obstacle_set_avoidance_enabled(obstacle, avoidance_enabled);
+	ns->obstacle_set_radius(obstacle, radius);
+	ns->obstacle_set_vertices(obstacle, vertices);
+	ns->obstacle_set_avoidance_layers(obstacle, avoidance_layers);
+	ns->obstacle_set_avoidance_enabled(obstacle, avoidance_enabled);
 
 #ifdef DEBUG_ENABLED
-	debug_canvas_item = RenderingServer::get_singleton()->canvas_item_create();
-	debug_mesh_rid = RenderingServer::get_singleton()->mesh_create();
+	RenderingServer *rs = RenderingServer::get_singleton();
+	debug_canvas_item = rs->canvas_item_create();
+	debug_mesh_rid = rs->mesh_create();
 #endif // DEBUG_ENABLED
 }
 
@@ -385,7 +389,7 @@ void NavigationObstacle2D::navmesh_parse_source_geometry(const Ref<NavigationPol
 		// No place for excessive "round" detail here. Every additional edge adds a high cost for something that needs to be quick, not pretty.
 		static const int circle_points = 12;
 
-		obstruction_circle_vertices.resize(circle_points);
+		obstruction_circle_vertices.resize_uninitialized(circle_points);
 		Vector2 *circle_vertices_ptrw = obstruction_circle_vertices.ptrw();
 		const real_t circle_point_step = Math::TAU / circle_points;
 
@@ -407,7 +411,7 @@ void NavigationObstacle2D::navmesh_parse_source_geometry(const Ref<NavigationPol
 	}
 
 	Vector<Vector2> obstruction_shape_vertices;
-	obstruction_shape_vertices.resize(obstacle_vertices.size());
+	obstruction_shape_vertices.resize_uninitialized(obstacle_vertices.size());
 
 	const Vector2 *obstacle_vertices_ptr = obstacle_vertices.ptr();
 	Vector2 *obstruction_shape_vertices_ptrw = obstruction_shape_vertices.ptrw();
@@ -431,12 +435,15 @@ void NavigationObstacle2D::_update_position(const Vector2 p_position) {
 }
 
 void NavigationObstacle2D::_update_transform() {
-	_update_position(get_global_position());
+	const Transform2D global_xform = get_global_transform();
+	const Vector2 global_pos = global_xform.get_origin();
+	_update_position(global_pos);
 	// Prevent non-positive or non-uniform scaling of dynamic obstacle radius.
-	const Vector2 safe_scale = get_global_scale().abs().maxf(0.001);
+	const Vector2 safe_scale = global_xform.get_scale().abs().maxf(0.001);
 	const float scaling_max_value = safe_scale[safe_scale.max_axis_index()];
-	NavigationServer2D::get_singleton()->obstacle_set_radius(obstacle, scaling_max_value * radius);
-	NavigationServer2D::get_singleton()->obstacle_set_vertices(obstacle, get_global_transform().translated(-get_global_position()).xform(vertices));
+	NavigationServer2D *ns = NavigationServer2D::get_singleton();
+	ns->obstacle_set_radius(obstacle, scaling_max_value * radius);
+	ns->obstacle_set_vertices(obstacle, global_xform.translated(-global_pos).xform(vertices));
 #ifdef DEBUG_ENABLED
 	queue_redraw();
 #endif // DEBUG_ENABLED
@@ -472,7 +479,7 @@ void NavigationObstacle2D::_update_static_obstacle_debug() {
 	const int vertex_count = vertices.size();
 
 	Vector<Vector2> edge_vertex_array;
-	edge_vertex_array.resize(vertex_count * 4);
+	edge_vertex_array.resize_uninitialized(vertex_count * 4);
 
 	Vector2 *edge_vertex_array_ptrw = edge_vertex_array.ptrw();
 
@@ -502,7 +509,7 @@ void NavigationObstacle2D::_update_static_obstacle_debug() {
 	}
 
 	Vector<Color> line_color_array;
-	line_color_array.resize(edge_vertex_array.size());
+	line_color_array.resize_uninitialized(edge_vertex_array.size());
 	line_color_array.fill(debug_static_obstacle_edge_color);
 
 	Array edge_mesh_array;

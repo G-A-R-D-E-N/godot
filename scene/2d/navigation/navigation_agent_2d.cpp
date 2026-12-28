@@ -296,20 +296,23 @@ void NavigationAgent2D::_notification(int p_what) {
 		} break;
 
 		case NOTIFICATION_INTERNAL_PHYSICS_PROCESS: {
-			if (agent_parent && avoidance_enabled) {
-				NavigationServer2D::get_singleton()->agent_set_position(agent, agent_parent->get_global_position());
-			}
-			if (agent_parent && target_position_submitted) {
-				if (velocity_submitted) {
-					velocity_submitted = false;
-					if (avoidance_enabled) {
-						NavigationServer2D::get_singleton()->agent_set_velocity(agent, velocity);
-					}
+			if (agent_parent) {
+				NavigationServer2D *ns = NavigationServer2D::get_singleton();
+				if (avoidance_enabled) {
+					ns->agent_set_position(agent, agent_parent->get_global_position());
 				}
-				if (velocity_forced_submitted) {
-					velocity_forced_submitted = false;
-					if (avoidance_enabled) {
-						NavigationServer2D::get_singleton()->agent_set_velocity_forced(agent, velocity_forced);
+				if (target_position_submitted) {
+					if (velocity_submitted) {
+						velocity_submitted = false;
+						if (avoidance_enabled) {
+							ns->agent_set_velocity(agent, velocity);
+						}
+					}
+					if (velocity_forced_submitted) {
+						velocity_forced_submitted = false;
+						if (avoidance_enabled) {
+							ns->agent_set_velocity_forced(agent, velocity_forced);
+						}
 					}
 				}
 			}
@@ -323,20 +326,21 @@ void NavigationAgent2D::_notification(int p_what) {
 }
 
 NavigationAgent2D::NavigationAgent2D() {
-	agent = NavigationServer2D::get_singleton()->agent_create();
+	NavigationServer2D *ns = NavigationServer2D::get_singleton();
+	agent = ns->agent_create();
 
-	NavigationServer2D::get_singleton()->agent_set_neighbor_distance(agent, neighbor_distance);
-	NavigationServer2D::get_singleton()->agent_set_max_neighbors(agent, max_neighbors);
-	NavigationServer2D::get_singleton()->agent_set_time_horizon_agents(agent, time_horizon_agents);
-	NavigationServer2D::get_singleton()->agent_set_time_horizon_obstacles(agent, time_horizon_obstacles);
-	NavigationServer2D::get_singleton()->agent_set_radius(agent, radius);
-	NavigationServer2D::get_singleton()->agent_set_max_speed(agent, max_speed);
-	NavigationServer2D::get_singleton()->agent_set_avoidance_layers(agent, avoidance_layers);
-	NavigationServer2D::get_singleton()->agent_set_avoidance_mask(agent, avoidance_mask);
-	NavigationServer2D::get_singleton()->agent_set_avoidance_priority(agent, avoidance_priority);
-	NavigationServer2D::get_singleton()->agent_set_avoidance_enabled(agent, avoidance_enabled);
+	ns->agent_set_neighbor_distance(agent, neighbor_distance);
+	ns->agent_set_max_neighbors(agent, max_neighbors);
+	ns->agent_set_time_horizon_agents(agent, time_horizon_agents);
+	ns->agent_set_time_horizon_obstacles(agent, time_horizon_obstacles);
+	ns->agent_set_radius(agent, radius);
+	ns->agent_set_max_speed(agent, max_speed);
+	ns->agent_set_avoidance_layers(agent, avoidance_layers);
+	ns->agent_set_avoidance_mask(agent, avoidance_mask);
+	ns->agent_set_avoidance_priority(agent, avoidance_priority);
+	ns->agent_set_avoidance_enabled(agent, avoidance_enabled);
 	if (avoidance_enabled) {
-		NavigationServer2D::get_singleton()->agent_set_avoidance_callback(agent, callable_mp(this, &NavigationAgent2D::_avoidance_done));
+		ns->agent_set_avoidance_callback(agent, callable_mp(this, &NavigationAgent2D::_avoidance_done));
 	}
 
 	// Preallocate query and result objects to improve performance.
@@ -347,21 +351,23 @@ NavigationAgent2D::NavigationAgent2D() {
 	navigation_result.instantiate();
 
 #ifdef DEBUG_ENABLED
-	NavigationServer2D::get_singleton()->connect(SNAME("navigation_debug_changed"), callable_mp(this, &NavigationAgent2D::_navigation_debug_changed));
+	ns->connect(SNAME("navigation_debug_changed"), callable_mp(this, &NavigationAgent2D::_navigation_debug_changed));
 #endif // DEBUG_ENABLED
 }
 
 NavigationAgent2D::~NavigationAgent2D() {
-	ERR_FAIL_NULL(NavigationServer2D::get_singleton());
-	NavigationServer2D::get_singleton()->free_rid(agent);
+	NavigationServer2D *ns = NavigationServer2D::get_singleton();
+	ERR_FAIL_NULL(ns);
+	ns->free_rid(agent);
 	agent = RID(); // Pointless
 
 #ifdef DEBUG_ENABLED
-	NavigationServer2D::get_singleton()->disconnect(SNAME("navigation_debug_changed"), callable_mp(this, &NavigationAgent2D::_navigation_debug_changed));
+	ns->disconnect(SNAME("navigation_debug_changed"), callable_mp(this, &NavigationAgent2D::_navigation_debug_changed));
 
-	ERR_FAIL_NULL(RenderingServer::get_singleton());
+	RenderingServer *rs = RenderingServer::get_singleton();
+	ERR_FAIL_NULL(rs);
 	if (debug_path_instance.is_valid()) {
-		RenderingServer::get_singleton()->free_rid(debug_path_instance);
+		rs->free_rid(debug_path_instance);
 	}
 #endif // DEBUG_ENABLED
 }
@@ -373,12 +379,13 @@ void NavigationAgent2D::set_avoidance_enabled(bool p_enabled) {
 
 	avoidance_enabled = p_enabled;
 
+	NavigationServer2D *ns = NavigationServer2D::get_singleton();
 	if (avoidance_enabled) {
-		NavigationServer2D::get_singleton()->agent_set_avoidance_enabled(agent, true);
-		NavigationServer2D::get_singleton()->agent_set_avoidance_callback(agent, callable_mp(this, &NavigationAgent2D::_avoidance_done));
+		ns->agent_set_avoidance_enabled(agent, true);
+		ns->agent_set_avoidance_callback(agent, callable_mp(this, &NavigationAgent2D::_avoidance_done));
 	} else {
-		NavigationServer2D::get_singleton()->agent_set_avoidance_enabled(agent, false);
-		NavigationServer2D::get_singleton()->agent_set_avoidance_callback(agent, Callable());
+		ns->agent_set_avoidance_enabled(agent, false);
+		ns->agent_set_avoidance_callback(agent, Callable());
 	}
 }
 
@@ -391,25 +398,28 @@ void NavigationAgent2D::set_agent_parent(Node *p_agent_parent) {
 		return;
 	}
 
-	// remove agent from any avoidance map before changing parent or there will be leftovers on the RVO map
-	NavigationServer2D::get_singleton()->agent_set_avoidance_callback(agent, Callable());
+	NavigationServer2D *ns = NavigationServer2D::get_singleton();
 
-	if (Object::cast_to<Node2D>(p_agent_parent) != nullptr) {
+	// remove agent from any avoidance map before changing parent or there will be leftovers on the RVO map
+	ns->agent_set_avoidance_callback(agent, Callable());
+
+	Node2D *parent_node2d = Object::cast_to<Node2D>(p_agent_parent);
+	if (parent_node2d != nullptr) {
 		// place agent on navigation map first or else the RVO agent callback creation fails silently later
-		agent_parent = Object::cast_to<Node2D>(p_agent_parent);
+		agent_parent = parent_node2d;
 		if (map_override.is_valid()) {
-			NavigationServer2D::get_singleton()->agent_set_map(get_rid(), map_override);
+			ns->agent_set_map(get_rid(), map_override);
 		} else {
-			NavigationServer2D::get_singleton()->agent_set_map(get_rid(), agent_parent->get_world_2d()->get_navigation_map());
+			ns->agent_set_map(get_rid(), agent_parent->get_world_2d()->get_navigation_map());
 		}
 
 		// create new avoidance callback if enabled
 		if (avoidance_enabled) {
-			NavigationServer2D::get_singleton()->agent_set_avoidance_callback(agent, callable_mp(this, &NavigationAgent2D::_avoidance_done));
+			ns->agent_set_avoidance_callback(agent, callable_mp(this, &NavigationAgent2D::_avoidance_done));
 		}
 	} else {
 		agent_parent = nullptr;
-		NavigationServer2D::get_singleton()->agent_set_map(get_rid(), RID());
+		ns->agent_set_map(get_rid(), RID());
 	}
 }
 
@@ -683,7 +693,7 @@ bool NavigationAgent2D::is_target_reachable() {
 }
 
 bool NavigationAgent2D::_is_target_reachable() const {
-	return target_desired_distance >= _get_final_position().distance_to(target_position);
+	return target_desired_distance >= 0 && _get_final_position().distance_squared_to(target_position) <= target_desired_distance * target_desired_distance;
 }
 
 bool NavigationAgent2D::is_navigation_finished() {
@@ -760,7 +770,7 @@ void NavigationAgent2D::_update_navigation() {
 			const Vector2 segment_a = navigation_path[navigation_path_index - 1];
 			const Vector2 segment_b = navigation_path[navigation_path_index];
 			Vector2 p = Geometry2D::get_closest_point_to_segment(origin, segment_a, segment_b);
-			if (origin.distance_to(p) >= path_max_distance) {
+			if (path_max_distance <= 0 || origin.distance_squared_to(p) >= path_max_distance * path_max_distance) {
 				// To faraway, reload path
 				reload_path = true;
 			}
@@ -848,12 +858,18 @@ void NavigationAgent2D::_move_to_next_waypoint() {
 }
 
 bool NavigationAgent2D::_is_within_waypoint_distance(const Vector2 &p_origin) const {
+	if (path_desired_distance <= 0) {
+		return false;
+	}
 	const Vector<Vector2> &navigation_path = navigation_result->get_path();
-	return p_origin.distance_to(navigation_path[navigation_path_index]) < path_desired_distance;
+	return p_origin.distance_squared_to(navigation_path[navigation_path_index]) < path_desired_distance * path_desired_distance;
 }
 
 bool NavigationAgent2D::_is_within_target_distance(const Vector2 &p_origin) const {
-	return p_origin.distance_to(target_position) < target_desired_distance;
+	if (target_desired_distance <= 0) {
+		return false;
+	}
+	return p_origin.distance_squared_to(target_position) < target_desired_distance * target_desired_distance;
 }
 
 void NavigationAgent2D::_trigger_waypoint_reached() {
@@ -895,7 +911,7 @@ void NavigationAgent2D::_trigger_waypoint_reached() {
 			if (navlink) {
 				Vector2 link_global_start_position = navlink->get_global_start_position();
 				Vector2 link_global_end_position = navlink->get_global_end_position();
-				if (waypoint.distance_to(link_global_start_position) < waypoint.distance_to(link_global_end_position)) {
+				if (waypoint.distance_squared_to(link_global_start_position) < waypoint.distance_squared_to(link_global_end_position)) {
 					details[SNAME("link_entry_position")] = link_global_start_position;
 					details[SNAME("link_exit_position")] = link_global_end_position;
 				} else {
@@ -920,9 +936,10 @@ void NavigationAgent2D::_transition_to_navigation_finished() {
 	target_position_submitted = false;
 
 	if (avoidance_enabled) {
-		NavigationServer2D::get_singleton()->agent_set_position(agent, agent_parent->get_global_position());
-		NavigationServer2D::get_singleton()->agent_set_velocity(agent, Vector2(0.0, 0.0));
-		NavigationServer2D::get_singleton()->agent_set_velocity_forced(agent, Vector2(0.0, 0.0));
+		NavigationServer2D *ns = NavigationServer2D::get_singleton();
+		ns->agent_set_position(agent, agent_parent->get_global_position());
+		ns->agent_set_velocity(agent, Vector2(0.0, 0.0));
+		ns->agent_set_velocity_forced(agent, Vector2(0.0, 0.0));
 	}
 
 	emit_signal(SNAME("navigation_finished"));
@@ -1086,13 +1103,15 @@ void NavigationAgent2D::_update_debug_path() {
 	}
 	debug_path_dirty = false;
 
+	RenderingServer *rs = RenderingServer::get_singleton();
 	if (!debug_path_instance.is_valid()) {
-		debug_path_instance = RenderingServer::get_singleton()->canvas_item_create();
+		debug_path_instance = rs->canvas_item_create();
 	}
 
-	RenderingServer::get_singleton()->canvas_item_clear(debug_path_instance);
+	rs->canvas_item_clear(debug_path_instance);
 
-	if (!(debug_enabled && NavigationServer2D::get_singleton()->get_debug_navigation_enable_agent_paths())) {
+	NavigationServer2D *ns = NavigationServer2D::get_singleton();
+	if (!(debug_enabled && ns->get_debug_navigation_enable_agent_paths())) {
 		return;
 	}
 
@@ -1100,43 +1119,37 @@ void NavigationAgent2D::_update_debug_path() {
 		return;
 	}
 
-	RenderingServer::get_singleton()->canvas_item_set_parent(debug_path_instance, agent_parent->get_canvas());
-	RenderingServer::get_singleton()->canvas_item_set_z_index(debug_path_instance, RSE::CANVAS_ITEM_Z_MAX - 1);
-	RenderingServer::get_singleton()->canvas_item_set_visible(debug_path_instance, agent_parent->is_visible_in_tree());
+	rs->canvas_item_set_parent(debug_path_instance, agent_parent->get_canvas());
+	rs->canvas_item_set_z_index(debug_path_instance, RSE::CANVAS_ITEM_Z_MAX - 1);
+	rs->canvas_item_set_visible(debug_path_instance, agent_parent->is_visible_in_tree());
 
 	const Vector<Vector2> &navigation_path = navigation_result->get_path();
+	const int path_size = navigation_path.size();
 
-	if (navigation_path.size() <= 1) {
+	if (path_size <= 1) {
 		return;
 	}
 
-	Color debug_path_color = NavigationServer2D::get_singleton()->get_debug_navigation_agent_path_color();
-	if (debug_use_custom) {
-		debug_path_color = debug_path_custom_color;
-	}
+	Color debug_path_color = debug_use_custom ? debug_path_custom_color : ns->get_debug_navigation_agent_path_color();
 
 	Vector<Color> debug_path_colors;
-	debug_path_colors.resize(navigation_path.size());
+	debug_path_colors.resize_uninitialized(path_size);
 	debug_path_colors.fill(debug_path_color);
 
-	RenderingServer::get_singleton()->canvas_item_add_polyline(debug_path_instance, navigation_path, debug_path_colors, debug_path_custom_line_width, false);
+	rs->canvas_item_add_polyline(debug_path_instance, navigation_path, debug_path_colors, debug_path_custom_line_width, false);
 
 	if (debug_path_custom_point_size <= 0.0) {
 		return;
 	}
 
-	float point_size = NavigationServer2D::get_singleton()->get_debug_navigation_agent_path_point_size();
-	float half_point_size = point_size * 0.5;
+	float point_size = debug_use_custom ? debug_path_custom_point_size : ns->get_debug_navigation_agent_path_point_size();
+	float half_point_size = point_size * 0.5f;
 
-	if (debug_use_custom) {
-		point_size = debug_path_custom_point_size;
-		half_point_size = debug_path_custom_point_size * 0.5;
-	}
-
-	for (int i = 0; i < navigation_path.size(); i++) {
-		const Vector2 &vert = navigation_path[i];
+	const Vector2 *path_ptr = navigation_path.ptr();
+	for (int i = 0; i < path_size; i++) {
+		const Vector2 &vert = path_ptr[i];
 		Rect2 path_point_rect = Rect2(vert.x - half_point_size, vert.y - half_point_size, point_size, point_size);
-		RenderingServer::get_singleton()->canvas_item_add_rect(debug_path_instance, path_point_rect, debug_path_color);
+		rs->canvas_item_add_rect(debug_path_instance, path_point_rect, debug_path_color);
 	}
 }
 #endif // DEBUG_ENABLED

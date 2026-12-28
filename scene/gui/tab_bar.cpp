@@ -1498,15 +1498,16 @@ void TabBar::_update_cache(bool p_update_hover) {
 	int total_base_width = 0;
 	int max_base_width = 0;
 
+	Tab *tabs_ptr = tabs.is_empty() ? nullptr : tabs.ptrw();
 	for (int i = 0; i < tabs.size(); i++) {
 		// Update text buffer so that the sizing calculations use the correct text size.
-		tabs.write[i].text_buf->set_width(-1);
-		tabs.write[i].size_text = Math::ceil(tabs[i].text_buf->get_size().x);
+		tabs_ptr[i].text_buf->set_width(-1);
+		tabs_ptr[i].size_text = Math::ceil(tabs_ptr[i].text_buf->get_size().x);
 
 		int tab_width = get_tab_width(i);
-		tabs.write[i].size_cache = tab_width;
+		tabs_ptr[i].size_cache = tab_width;
 
-		if (tabs[i].hidden) {
+		if (tabs_ptr[i].hidden) {
 			continue;
 		}
 
@@ -1545,10 +1546,10 @@ void TabBar::_update_cache(bool p_update_hover) {
 				// Recalculate the remainder that results from integer rounding.
 				int simulated_total = 0;
 				for (int i = 0; i < tabs.size(); i++) {
-					if (tabs[i].hidden) {
+					if (tabs_ptr[i].hidden) {
 						continue;
 					}
-					simulated_total += (int)(tabs[i].size_cache * justify_ratio);
+					simulated_total += (int)(tabs_ptr[i].size_cache * justify_ratio);
 				}
 				expand_remainder = available_space - simulated_total;
 			}
@@ -1561,11 +1562,12 @@ void TabBar::_update_cache(bool p_update_hover) {
 	max_drawn_tab = tabs.size() - 1;
 
 	for (int i = 0; i < tabs.size(); i++) {
-		int natural_width = tabs[i].size_cache;
+		Tab &tab = tabs_ptr[i];
+		int natural_width = tab.size_cache;
 		int final_width = natural_width;
 
 		// Apply sizing.
-		if (!tabs[i].hidden) {
+		if (!tab.hidden) {
 			if (tab_sizing == TAB_SIZING_UNIFORM) {
 				final_width = uniform_width;
 			} else if (can_expand) {
@@ -1583,49 +1585,49 @@ void TabBar::_update_cache(bool p_update_hover) {
 			}
 		}
 
-		tabs.write[i].size_cache = final_width;
-		tabs.write[i].accessibility_item_dirty = true;
+		tab.size_cache = final_width;
+		tab.accessibility_item_dirty = true;
 
-		tabs.write[i].truncated = effective_max_width > 0 && effective_max_width < INT_MAX && tabs[i].size_cache > effective_max_width;
-		if (tabs[i].truncated) {
+		tab.truncated = effective_max_width > 0 && effective_max_width < INT_MAX && tab.size_cache > effective_max_width;
+		if (tab.truncated) {
 			int size_textless = natural_width;
-			if (!tabs[i].text.is_empty()) {
-				size_textless -= tabs[i].size_text;
+			if (!tab.text.is_empty()) {
+				size_textless -= tab.size_text;
 			}
 			int mw = MAX(size_textless, effective_max_width);
 
-			tabs.write[i].size_text = MAX(mw - size_textless, 1);
-			tabs.write[i].text_buf->set_width(tabs[i].size_text);
-			tabs.write[i].size_cache = size_textless + tabs[i].size_text;
+			tab.size_text = MAX(mw - size_textless, 1);
+			tab.text_buf->set_width(tab.size_text);
+			tab.size_cache = size_textless + tab.size_text;
 		}
 
 		if (i < offset || i > max_drawn_tab) {
-			tabs.write[i].ofs_cache = 0;
+			tab.ofs_cache = 0;
 			continue;
 		}
 
-		tabs.write[i].ofs_cache = w;
+		tab.ofs_cache = w;
 
-		if (tabs[i].hidden) {
+		if (tab.hidden) {
 			continue;
 		}
 
-		w += tabs[i].size_cache;
+		w += tab.size_cache;
 
 		// Check if all tabs would fit inside the area.
 		if (clip_tabs && i > offset && (w > limit || (offset > 0 && w > limit_minus_buttons))) {
-			tabs.write[i].ofs_cache = 0;
+			tab.ofs_cache = 0;
 
-			w -= tabs[i].size_cache;
+			w -= tab.size_cache;
 			w -= theme_cache.tab_separation;
 
 			max_drawn_tab = i - 1;
 
 			while (w > limit_minus_buttons && max_drawn_tab > offset) {
-				tabs.write[max_drawn_tab].ofs_cache = 0;
+				tabs_ptr[max_drawn_tab].ofs_cache = 0;
 
-				if (!tabs[max_drawn_tab].hidden) {
-					w -= tabs[max_drawn_tab].size_cache;
+				if (!tabs_ptr[max_drawn_tab].hidden) {
+					w -= tabs_ptr[max_drawn_tab].size_cache;
 					w -= theme_cache.tab_separation;
 				}
 
@@ -1654,10 +1656,10 @@ void TabBar::_update_cache(bool p_update_hover) {
 	}
 
 	for (int i = offset; i <= max_drawn_tab; i++) {
-		if (!tabs[i].hidden) {
-			tabs.write[i].ofs_cache = w;
+		if (!tabs_ptr[i].hidden) {
+			tabs_ptr[i].ofs_cache = w;
 
-			w += tabs[i].size_cache;
+			w += tabs_ptr[i].size_cache;
 			w += theme_cache.tab_separation;
 		}
 	}

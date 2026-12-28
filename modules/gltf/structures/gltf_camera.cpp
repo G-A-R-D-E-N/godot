@@ -102,24 +102,25 @@ Camera3D *GLTFCamera::to_node() const {
 }
 
 Ref<GLTFCamera> GLTFCamera::from_dictionary(const Dictionary &p_dictionary) {
-	ERR_FAIL_COND_V_MSG(!p_dictionary.has("type"), Ref<GLTFCamera>(), "Failed to parse glTF camera, missing required field 'type'.");
+	const Variant *type_v = p_dictionary.getptr("type");
+	ERR_FAIL_NULL_V_MSG(type_v, Ref<GLTFCamera>(), "Failed to parse glTF camera, missing required field 'type'.");
 	Ref<GLTFCamera> camera;
 	camera.instantiate();
-	const String &type = p_dictionary["type"];
+	const String type = *type_v;
 	if (type == "perspective") {
 		camera->set_perspective(true);
-		if (p_dictionary.has("perspective")) {
-			const Dictionary &persp = p_dictionary["perspective"];
+		if (const Variant *persp_v = p_dictionary.getptr("perspective")) {
+			const Dictionary persp = *persp_v;
 			camera->set_fov(persp["yfov"]);
-			if (persp.has("zfar")) {
-				camera->set_depth_far(persp["zfar"]);
+			if (const Variant *zfar_v = persp.getptr("zfar")) {
+				camera->set_depth_far(*zfar_v);
 			}
 			camera->set_depth_near(persp["znear"]);
 		}
 	} else if (type == "orthographic") {
 		camera->set_perspective(false);
-		if (p_dictionary.has("orthographic")) {
-			const Dictionary &ortho = p_dictionary["orthographic"];
+		if (const Variant *ortho_v = p_dictionary.getptr("orthographic")) {
+			const Dictionary ortho = *ortho_v;
 			camera->set_size_mag(ortho["ymag"]);
 			camera->set_depth_far(ortho["zfar"]);
 			camera->set_depth_near(ortho["znear"]);

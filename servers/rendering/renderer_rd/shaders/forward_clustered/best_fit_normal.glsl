@@ -14,18 +14,18 @@ layout(r8, set = 0, binding = 0) uniform restrict writeonly image2D current_imag
 // with the lest amount of error.
 
 vec3 quantize(vec3 c) {
-	return round(clamp(c * 0.5 + 0.5, 0.0, 1.0) * 255.0) * (1.0 / 255.0) * 2.0 - 1.0;
+	return round(clamp(c * 0.5 + 0.5, 0.0, 1.0) * 255.0) * (2.0 / 255.0) - 1.0;
 }
 
 float find_minimum_error(vec3 normal) {
 	float min_error = 100000.0;
 	float t_best = 0.0;
 	for (float nstep = 1.5; nstep < 127.5; ++nstep) {
-		float t = nstep / 127.5;
+		float t = nstep * (1.0 / 127.5);
 		vec3 vp = normal * t;
 		vec3 quantizedp = quantize(vp);
-		vec3 vdiff = (quantizedp - vp) / t;
-		float error = max(abs(vdiff.x), max(abs(vdiff.y), abs(vdiff.z)));
+		vec3 vdiff = abs(quantizedp - vp) * (127.5 / nstep);
+		float error = max(vdiff.x, max(vdiff.y, vdiff.z));
 		if (error < min_error) {
 			min_error = error;
 			t_best = t;

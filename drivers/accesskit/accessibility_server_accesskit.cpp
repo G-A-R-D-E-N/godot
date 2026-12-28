@@ -39,15 +39,15 @@
 #endif
 
 _FORCE_INLINE_ accesskit_role AccessibilityServerAccessKit::_accessibility_role(AccessibilityServerEnums::AccessibilityRole p_role) const {
-	if (role_map.has(p_role)) {
-		return role_map[p_role];
+	if (const accesskit_role *role = role_map.getptr(p_role)) {
+		return *role;
 	}
 	return ACCESSKIT_ROLE_UNKNOWN;
 }
 
 _FORCE_INLINE_ accesskit_action AccessibilityServerAccessKit::_accessibility_action(AccessibilityServerEnums::AccessibilityAction p_action) const {
-	if (action_map.has(p_action)) {
-		return action_map[p_action];
+	if (const accesskit_action *action = action_map.getptr(p_action)) {
+		return *action;
 	}
 	return ACCESSKIT_ACTION_CLICK;
 }
@@ -250,8 +250,8 @@ void AccessibilityServerAccessKit::_accessibility_action_callback(struct accessk
 		rq_data = ae->run;
 	}
 
-	if (ae->actions.has(p_request->action)) {
-		Callable &cb = ae->actions[p_request->action];
+	if (Callable *cb_ptr = ae->actions.getptr(p_request->action)) {
+		Callable &cb = *cb_ptr;
 		if (cb.is_valid()) {
 			if (p_request->data.has_value) {
 				switch (p_request->data.value.tag) {

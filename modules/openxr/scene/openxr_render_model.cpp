@@ -119,10 +119,12 @@ void OpenXRRenderModel::_notification(int p_what) {
 						uint32_t count = render_model_extension->render_model_get_animatable_node_count(render_model);
 						for (uint32_t i = 0; i < count; i++) {
 							String node_name = render_model_extension->render_model_get_animatable_node_name(render_model, i);
-							if (!node_name.is_empty() && animatable_nodes.has(node_name)) {
-								Node3D *child = animatable_nodes[node_name];
-								child->set_visible(render_model_extension->render_model_is_animatable_node_visible(render_model, i));
-								child->set_transform(render_model_extension->render_model_get_animatable_node_transform(render_model, i));
+							if (!node_name.is_empty()) {
+								if (Node3D *const *child_ptr = animatable_nodes.getptr(node_name)) {
+									Node3D *child = *child_ptr;
+									child->set_visible(render_model_extension->render_model_is_animatable_node_visible(render_model, i));
+									child->set_transform(render_model_extension->render_model_get_animatable_node_transform(render_model, i));
+								}
 							}
 						}
 					}

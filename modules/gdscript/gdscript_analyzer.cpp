@@ -4080,10 +4080,10 @@ void GDScriptAnalyzer::reduce_identifier_from_base(GDScriptParser::IdentifierNod
 
 	if (base.kind == GDScriptParser::DataType::ENUM) {
 		if (base.is_meta_type) {
-			if (base.enum_values.has(name)) {
+			if (const int64_t *enum_val = base.enum_values.getptr(name)) {
 				p_identifier->type_constraint = type_from_metatype(base);
 				p_identifier->is_constant = true;
-				p_identifier->reduced_value = base.enum_values[name];
+				p_identifier->reduced_value = *enum_val;
 				return;
 			}
 
@@ -4339,10 +4339,8 @@ void GDScriptAnalyzer::reduce_identifier_from_base(GDScriptParser::IdentifierNod
 		HashMap<StringName, Variant> constant_map;
 		script_type->get_constants(&constant_map);
 
-		if (constant_map.has(p_identifier->name)) {
-			Variant constant = constant_map.get(p_identifier->name);
-
-			p_identifier->type_constraint = make_builtin_meta_type(constant.get_type());
+		if (const Variant *constant = constant_map.getptr(p_identifier->name)) {
+			p_identifier->type_constraint = make_builtin_meta_type(constant->get_type());
 			p_identifier->source = GDScriptParser::IdentifierNode::MEMBER_CONSTANT;
 			return;
 		}
@@ -5438,6 +5436,7 @@ Variant GDScriptAnalyzer::make_call_reduced_value(GDScriptParser::CallNode *p_ca
 
 		Vector<Variant> args;
 		args.resize(p_call->arguments.size());
+		Variant *args_ptr = args.is_empty() ? nullptr : args.ptrw();
 		const Variant **argptrs = (const Variant **)alloca(sizeof(const Variant *) * args.size());
 		for (uint32_t i = 0; i < p_call->arguments.size(); i++) {
 			bool is_arg_value_reduced = false;
@@ -5445,8 +5444,8 @@ Variant GDScriptAnalyzer::make_call_reduced_value(GDScriptParser::CallNode *p_ca
 			if (!is_arg_value_reduced) {
 				return Variant();
 			}
-			args.write[i] = arg_value;
-			argptrs[i] = &args[i];
+			args_ptr[i] = arg_value;
+			argptrs[i] = &args_ptr[i];
 		}
 
 		Variant result;

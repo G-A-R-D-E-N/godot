@@ -958,6 +958,7 @@ bool rcBuildContours(rcContext* ctx, const rcCompactHeightfield& chf,
 					}
 					
 					rcContour* cont = &cset.conts[cset.nconts++];
+					memset(cont, 0, sizeof(rcContour));
 					
 					cont->nverts = simplified.size()/4;
 					cont->verts = (int*)rcAlloc(sizeof(int)*cont->nverts*4, RC_ALLOC_PERM);

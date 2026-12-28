@@ -80,33 +80,27 @@ layout(location = 0) in vec2 uv_interp;
 layout(location = 0) out vec4 frag_color;
 /* clang-format on */
 
-float calcWeight(float u, float v) {
-	float val = u * u + v * v + 1.0;
-	return val * sqrt(val);
-}
-
 void main() {
 #ifdef USE_HIGH_QUALITY
 	float inv_size = 1.0 / float(params.size);
-	float u0 = (uv_interp.x * 2.0f) + (1.0f - 0.75f) * inv_size - 1.0f;
-	float u1 = (uv_interp.x * 2.0f) + (1.0f + 0.75f) * inv_size - 1.0f;
-	float v0 = (uv_interp.y * 2.0f) + (1.0f - 0.75f) * inv_size - 1.0f;
-	float v1 = (uv_interp.y * 2.0f) + (1.0f + 0.75f) * inv_size - 1.0f;
-	float weights[4];
-	weights[0] = calcWeight(u0, v0);
-	weights[1] = calcWeight(u1, v0);
-	weights[2] = calcWeight(u0, v1);
-	weights[3] = calcWeight(u1, v1);
+	vec2 uv0 = uv_interp + (0.125f * inv_size);
+	vec2 uv1 = uv_interp + (0.875f * inv_size);
+	vec2 p0 = uv0 * 2.0f - 1.0f;
+	vec2 p1 = uv1 * 2.0f - 1.0f;
+	float u0_sq = p0.x * p0.x;
+	float u1_sq = p1.x * p1.x;
+	float v0_sq1 = p0.y * p0.y + 1.0;
+	float v1_sq1 = p1.y * p1.y + 1.0;
+	vec4 vals = vec4(u0_sq + v0_sq1, u1_sq + v0_sq1, u0_sq + v1_sq1, u1_sq + v1_sq1);
+	vec4 w = vals * sqrt(vals);
 
-	const float wsum = 0.5 / (weights[0] + weights[1] + weights[2] + weights[3]);
-	for (int i = 0; i < 4; i++) {
-		weights[i] = weights[i] * wsum + 0.125;
-	}
+	float wsum = 0.5 / (w.x + w.y + w.z + w.w);
+	w = w * wsum + 0.125;
 
-	frag_color = textureLod(source_octmap, vec2(u0, v0) * 0.5f + 0.5f, 0.0) * weights[0];
-	frag_color += textureLod(source_octmap, vec2(u1, v0) * 0.5f + 0.5f, 0.0) * weights[1];
-	frag_color += textureLod(source_octmap, vec2(u0, v1) * 0.5f + 0.5f, 0.0) * weights[2];
-	frag_color += textureLod(source_octmap, vec2(u1, v1) * 0.5f + 0.5f, 0.0) * weights[3];
+	frag_color = textureLod(source_octmap, vec2(uv0.x, uv0.y), 0.0) * w.x +
+			textureLod(source_octmap, vec2(uv1.x, uv0.y), 0.0) * w.y +
+			textureLod(source_octmap, vec2(uv0.x, uv1.y), 0.0) * w.z +
+			textureLod(source_octmap, vec2(uv1.x, uv1.y), 0.0) * w.w;
 #else
 	frag_color = textureLod(source_octmap, uv_interp, 0.0);
 #endif

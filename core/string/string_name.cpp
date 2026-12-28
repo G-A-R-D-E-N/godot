@@ -59,9 +59,7 @@ bool StringName::Table::configured = false;
 
 void StringName::setup() {
 	ERR_FAIL_COND(Table::configured);
-	for (uint32_t i = 0; i < Table::TABLE_LEN; i++) {
-		Table::table[i] = nullptr;
-	}
+	memset(Table::table, 0, sizeof(Table::table));
 	Table::configured = true;
 }
 
@@ -99,20 +97,26 @@ void StringName::cleanup() {
 	}
 #endif
 	int lost_strings = 0;
+	const bool stdout_verbose = OS::get_singleton()->is_stdout_verbose();
 	for (uint32_t i = 0; i < Table::TABLE_LEN; i++) {
-		while (Table::table[i]) {
-			_Data *d = Table::table[i];
+		_Data *d = Table::table[i];
+		if (!d) {
+			continue;
+		}
+		while (d) {
 			if (d->static_count.get() != d->refcount.get()) {
 				lost_strings++;
 
-				if (OS::get_singleton()->is_stdout_verbose()) {
+				if (stdout_verbose) {
 					print_line(vformat("Orphan StringName: %s (static: %d, total: %d)", d->name, d->static_count.get(), d->refcount.get()));
 				}
 			}
 
-			Table::table[i] = Table::table[i]->next;
+			_Data *next = d->next;
 			Table::allocator.free(d);
+			d = next;
 		}
+		Table::table[i] = nullptr;
 	}
 	if (lost_strings) {
 		print_verbose(vformat("StringName: %d unclaimed string names at exit.", lost_strings));
@@ -233,48 +237,48 @@ StringName::StringName(const char *p_name, bool p_static) {
 	const uint32_t idx = hash & Table::TABLE_MASK;
 
 	MutexLock lock(Table::mutex);
-	_data = Table::table[idx];
+	_Data *head = Table::table[idx];
+	_Data *d = head;
 
-	while (_data) {
-		// compare hash first
-		if (_data->hash == hash && _data->name == p_name) {
+	while (d) {
+		if (d->hash == hash && d->name == p_name) {
 			break;
 		}
-		_data = _data->next;
+		d = d->next;
 	}
 
-	if (_data && _data->refcount.ref()) {
-		// exists
+	if (d && d->refcount.ref()) {
+		_data = d;
 		if (p_static) {
-			_data->static_count.increment();
+			d->static_count.increment();
 		}
 #ifdef DEBUG_ENABLED
 		if (unlikely(debug_stringname)) {
-			_data->debug_references++;
+			d->debug_references++;
 		}
 #endif
 		return;
 	}
 
-	_data = Table::allocator.alloc();
-	_data->name = p_name;
-	_data->refcount.init();
-	_data->static_count.set(p_static ? 1 : 0);
-	_data->hash = hash;
-	_data->next = Table::table[idx];
-	_data->prev = nullptr;
+	d = Table::allocator.alloc();
+	d->name = p_name;
+	d->refcount.init();
+	d->static_count.set(p_static ? 1 : 0);
+	d->hash = hash;
+	d->next = head;
+	d->prev = nullptr;
 
 #ifdef DEBUG_ENABLED
 	if (unlikely(debug_stringname)) {
-		// Keep in memory, force static.
-		_data->refcount.ref();
-		_data->static_count.increment();
+		d->refcount.ref();
+		d->static_count.increment();
 	}
 #endif
-	if (Table::table[idx]) {
-		Table::table[idx]->prev = _data;
+	if (head) {
+		head->prev = d;
 	}
-	Table::table[idx] = _data;
+	Table::table[idx] = d;
+	_data = d;
 }
 
 StringName::StringName(const String &p_name, bool p_static) {
@@ -290,47 +294,48 @@ StringName::StringName(const String &p_name, bool p_static) {
 	const uint32_t idx = hash & Table::TABLE_MASK;
 
 	MutexLock lock(Table::mutex);
-	_data = Table::table[idx];
+	_Data *head = Table::table[idx];
+	_Data *d = head;
 
-	while (_data) {
-		if (_data->hash == hash && _data->name == p_name) {
+	while (d) {
+		if (d->hash == hash && d->name == p_name) {
 			break;
 		}
-		_data = _data->next;
+		d = d->next;
 	}
 
-	if (_data && _data->refcount.ref()) {
-		// exists
+	if (d && d->refcount.ref()) {
+		_data = d;
 		if (p_static) {
-			_data->static_count.increment();
+			d->static_count.increment();
 		}
 #ifdef DEBUG_ENABLED
 		if (unlikely(debug_stringname)) {
-			_data->debug_references++;
+			d->debug_references++;
 		}
 #endif
 		return;
 	}
 
-	_data = Table::allocator.alloc();
-	_data->name = p_name;
-	_data->refcount.init();
-	_data->static_count.set(p_static ? 1 : 0);
-	_data->hash = hash;
-	_data->next = Table::table[idx];
-	_data->prev = nullptr;
+	d = Table::allocator.alloc();
+	d->name = p_name;
+	d->refcount.init();
+	d->static_count.set(p_static ? 1 : 0);
+	d->hash = hash;
+	d->next = head;
+	d->prev = nullptr;
 #ifdef DEBUG_ENABLED
 	if (unlikely(debug_stringname)) {
-		// Keep in memory, force static.
-		_data->refcount.ref();
-		_data->static_count.increment();
+		d->refcount.ref();
+		d->static_count.increment();
 	}
 #endif
 
-	if (Table::table[idx]) {
-		Table::table[idx]->prev = _data;
+	if (head) {
+		head->prev = d;
 	}
-	Table::table[idx] = _data;
+	Table::table[idx] = d;
+	_data = d;
 }
 
 bool operator==(const String &p_name, const StringName &p_string_name) {

@@ -122,8 +122,10 @@ void SceneTreeFTI::tick_update() {
 	LocalVector<Node3D *> &prev = data.tick_xform_list[prev_mirror];
 
 	// First detect on the previous list but not on this tick list.
-	for (uint32_t n = 0; n < prev.size(); n++) {
-		Node3D *s = prev[n];
+	const uint32_t prev_size = prev.size();
+	Node3D *const *prev_ptr = prev.ptr();
+	for (uint32_t n = 0; n < prev_size; n++) {
+		Node3D *s = prev_ptr[n];
 		if (!s->data.fti_on_tick_xform_list) {
 			// Needs a reset so jittering will stop.
 			s->fti_pump_xform();
@@ -152,8 +154,10 @@ void SceneTreeFTI::tick_update() {
 	LocalVector<Node3D *> &prev_prop = data.tick_property_list[prev_mirror];
 
 	// Detect on the previous property list but not on this tick list.
-	for (uint32_t n = 0; n < prev_prop.size(); n++) {
-		Node3D *s = prev_prop[n];
+	const uint32_t prev_prop_size = prev_prop.size();
+	Node3D *const *prev_prop_ptr = prev_prop.ptr();
+	for (uint32_t n = 0; n < prev_prop_size; n++) {
+		Node3D *s = prev_prop_ptr[n];
 
 		if (!s->data.fti_on_tick_property_list) {
 			// Needs a reset so jittering will stop.
@@ -175,8 +179,10 @@ void SceneTreeFTI::tick_update() {
 	}
 
 	// Pump all on the property list that are NOT on the tick list.
-	for (uint32_t n = 0; n < curr_prop.size(); n++) {
-		Node3D *s = curr_prop[n];
+	const uint32_t curr_prop_size = curr_prop.size();
+	Node3D *const *curr_prop_ptr = curr_prop.ptr();
+	for (uint32_t n = 0; n < curr_prop_size; n++) {
+		Node3D *s = curr_prop_ptr[n];
 
 		// Reset, needs to be marked each tick.
 		s->data.fti_on_tick_property_list = false;
@@ -184,8 +190,10 @@ void SceneTreeFTI::tick_update() {
 	}
 
 	// Now pump all on the current list.
-	for (uint32_t n = 0; n < curr.size(); n++) {
-		Node3D *s = curr[n];
+	const uint32_t curr_size = curr.size();
+	Node3D *const *curr_ptr = curr.ptr();
+	for (uint32_t n = 0; n < curr_size; n++) {
+		Node3D *s = curr_ptr[n];
 
 		// Reset, needs to be marked each tick.
 		s->data.fti_on_tick_xform_list = false;
@@ -278,15 +286,18 @@ void SceneTreeFTI::_create_depth_lists() {
 		}
 #endif
 
-		for (uint32_t n = 0; n < source_list.size(); n++) {
-			Node3D *s = source_list[n];
+		const uint32_t list_size = source_list.size();
+		Node3D *const *src_ptr = source_list.ptr();
+		const int32_t max_depth = (int32_t)data.scene_tree_depth_limit - 1;
+		for (uint32_t n = 0; n < list_size; n++) {
+			Node3D *s = src_ptr[n];
 			s->data.fti_processed = false;
 
 			int32_t depth = s->_get_scene_tree_depth();
 
 			// This shouldn't happen, but wouldn't be terrible if it did.
 			DEV_ASSERT(depth >= 0);
-			depth = MIN(depth, (int32_t)data.scene_tree_depth_limit - 1);
+			depth = MIN(depth, max_depth);
 
 			LocalVector<Node3D *> &dest_list = data.dirty_node_depth_lists[depth];
 #ifdef GODOT_SCENE_TREE_FTI_EXTRA_CHECKS
@@ -425,6 +436,10 @@ void SceneTreeFTI::node_3d_notify_delete(Node3D *p_node) {
 		_node_remove_from_frame_list(*p_node, true);
 	}
 
+	const bool was_on_tick_xform = p_node->data.fti_on_tick_xform_list;
+	const bool was_on_tick_property = p_node->data.fti_on_tick_property_list;
+	const bool was_on_frame_property = p_node->data.fti_on_frame_property_list;
+
 	// Ensure this is kept in sync with the lists, in case a node
 	// is removed and re-added to the scene tree multiple times
 	// on the same frame / tick.
@@ -436,13 +451,21 @@ void SceneTreeFTI::node_3d_notify_delete(Node3D *p_node) {
 
 	// This can potentially be optimized for large scenes with large churn,
 	// as it will be doing a linear search through the lists.
-	data.tick_xform_list[0].erase_unordered(p_node);
-	data.tick_xform_list[1].erase_unordered(p_node);
+	const uint32_t curr_mirror = data.mirror;
+	const uint32_t prev_mirror = curr_mirror ? 0 : 1;
+	if (was_on_tick_xform) {
+		data.tick_xform_list[curr_mirror].erase_unordered(p_node);
+	}
+	data.tick_xform_list[prev_mirror].erase_unordered(p_node);
 
-	data.tick_property_list[0].erase_unordered(p_node);
-	data.tick_property_list[1].erase_unordered(p_node);
+	if (was_on_tick_property) {
+		data.tick_property_list[curr_mirror].erase_unordered(p_node);
+	}
+	data.tick_property_list[prev_mirror].erase_unordered(p_node);
 
-	data.frame_property_list.erase_unordered(p_node);
+	if (was_on_frame_property) {
+		data.frame_property_list.erase_unordered(p_node);
+	}
 	data.request_reset_list.erase_unordered(p_node);
 
 #ifdef GODOT_SCENE_TREE_FTI_EXTRA_CHECKS
@@ -596,8 +619,9 @@ void SceneTreeFTI::_update_dirty_nodes(Node *p_node, uint32_t p_current_half_fra
 	s->_clear_dirty_bits(Node3D::DIRTY_GLOBAL_INTERPOLATED_TRANSFORM);
 
 	// Recurse to children.
+	const Transform3D *child_parent_xform = s->data.fti_global_xform_interp_set ? &s->data.global_transform_interpolated : &s->data.global_transform;
 	for (Node *node : p_node->iterate_children()) {
-		_update_dirty_nodes(node, p_current_half_frame, p_interpolation_fraction, p_active, s->data.fti_global_xform_interp_set ? &s->data.global_transform_interpolated : &s->data.global_transform, p_depth + 1);
+		_update_dirty_nodes(node, p_current_half_frame, p_interpolation_fraction, p_active, child_parent_xform, p_depth + 1);
 	}
 }
 
@@ -612,8 +636,9 @@ void SceneTreeFTI::frame_update(Node *p_root, bool p_frame_start) {
 
 	_update_request_resets();
 
-	float interpolation_fraction = Engine::get_singleton()->get_physics_interpolation_fraction();
-	uint32_t frame = Engine::get_singleton()->get_frames_drawn();
+	Engine *engine = Engine::get_singleton();
+	float interpolation_fraction = engine->get_physics_interpolation_fraction();
+	uint32_t frame = engine->get_frames_drawn();
 
 	uint64_t before = 0;
 #ifdef DEBUG_ENABLED
@@ -672,7 +697,8 @@ void SceneTreeFTI::frame_update(Node *p_root, bool p_frame_start) {
 		// implementation when making changes.
 		_create_depth_lists();
 
-		for (uint32_t d = 0; d < data.scene_tree_depth_limit; d++) {
+		const uint32_t depth_limit = data.scene_tree_depth_limit;
+		for (uint32_t d = 0; d < depth_limit; d++) {
 			const LocalVector<Node3D *> &list = data.dirty_node_depth_lists[d];
 
 #if 0
@@ -681,9 +707,11 @@ void SceneTreeFTI::frame_update(Node *p_root, bool p_frame_start) {
 			}
 #endif
 
-			for (uint32_t n = 0; n < list.size(); n++) {
+			const uint32_t list_size = list.size();
+			Node3D *const *list_ptr = list.ptr();
+			for (uint32_t n = 0; n < list_size; n++) {
 				// Already processed this frame?
-				Node3D *s = list[n];
+				Node3D *s = list_ptr[n];
 
 				if (s->data.fti_processed) {
 #ifdef DEBUG_ENABLED
@@ -730,8 +758,9 @@ void SceneTreeFTI::frame_update(Node *p_root, bool p_frame_start) {
 	// This is not ideal in terms of cache coherence so perhaps another method can be
 	// explored in future.
 	uint32_t forced_list_size = data.frame_xform_list_forced.size();
+	Node3D *const *forced_ptr = data.frame_xform_list_forced.ptr();
 	for (uint32_t n = 0; n < forced_list_size; n++) {
-		Node3D *s = data.frame_xform_list_forced[n];
+		Node3D *s = forced_ptr[n];
 		s->data.fti_frame_xform_force_update = false;
 	}
 	data.frame_xform_list_forced.clear();
@@ -743,8 +772,10 @@ void SceneTreeFTI::frame_update(Node *p_root, bool p_frame_start) {
 	// Update the properties once off at the end of the frame.
 	// No need for two passes for properties.
 	if (!p_frame_start) {
-		for (uint32_t n = 0; n < data.frame_property_list.size(); n++) {
-			Node3D *s = data.frame_property_list[n];
+		const uint32_t prop_size = data.frame_property_list.size();
+		Node3D *const *prop_ptr = data.frame_property_list.ptr();
+		for (uint32_t n = 0; n < prop_size; n++) {
+			Node3D *s = prop_ptr[n];
 			s->fti_update_servers_property();
 		}
 	}

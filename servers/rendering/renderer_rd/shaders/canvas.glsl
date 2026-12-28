@@ -116,7 +116,7 @@ layout(set = 1, binding = 0, std140) uniform MaterialUniforms {
 
 #ifdef USE_ATTRIBUTES
 vec3 srgb_to_linear(vec3 color) {
-	return mix(pow((color.rgb + vec3(0.055)) * (1.0 / (1.0 + 0.055)), vec3(2.4)), color.rgb * (1.0 / 12.92), lessThan(color.rgb, vec3(0.04045)));
+	return mix(exp2(log2(max((color.rgb + vec3(0.055)) * (1.0 / (1.0 + 0.055)), vec3(1e-6))) * vec3(2.4)), color.rgb * (1.0 / 12.92), lessThan(color.rgb, vec3(0.04045)));
 }
 #endif
 
@@ -389,9 +389,8 @@ vec2 sdf_to_screen_uv(vec2 p_sdf) {
 
 // Emulate textureProjLod by doing it manually because the source texture is not an actual depth texture that can be used for this operation.
 // Since the sampler is configured to nearest use one textureGather tap to emulate bilinear.
-float texture_shadow(vec4 p) {
+float texture_shadow(vec4 p, float inv_shadow_pixel_size) {
 	// Manually round p to the nearest texel because textureGather uses strange rounding rules.
-	float inv_shadow_pixel_size = 1.0 / canvas_data.shadow_pixel_size;
 	vec2 scaled = p.xy * inv_shadow_pixel_size;
 	vec2 unit_p = floor(scaled) * canvas_data.shadow_pixel_size;
 	float depth = p.z;
@@ -483,7 +482,7 @@ vec3 light_normal_compute(vec3 light_vec, vec3 normal, vec3 base_color, vec3 lig
 		float cNdotV = max(normal.z, 0.0);
 		float cNdotH = max(dot(normal, half_vec), 0.0);
 		float shininess = exp2(15.0 * specular_shininess.a + 1.0) * 0.25;
-		float blinn = pow(cNdotH, shininess);
+		float blinn = cNdotH > 0.0 ? exp2(log2(cNdotH) * shininess) : 0.0;
 		blinn *= (shininess + 8.0) * (1.0 / (8.0 * M_PI));
 		float s = blinn / max(4.0 * cNdotV * cNdotL, 0.75);
 
@@ -503,35 +502,36 @@ vec4 light_shadow_compute(uint light_base, vec4 light_color, vec4 shadow_uv
 	float shadow;
 	uint shadow_mode = light_array.data[light_base].flags & LIGHT_FLAGS_FILTER_MASK;
 
+	float inv_shadow_pixel_size = 1.0 / canvas_data.shadow_pixel_size;
 	if (shadow_mode == LIGHT_FLAGS_SHADOW_NEAREST) {
-		vec2 unit_p = floor(shadow_uv.xy / canvas_data.shadow_pixel_size) * canvas_data.shadow_pixel_size;
+		vec2 unit_p = floor(shadow_uv.xy * inv_shadow_pixel_size) * canvas_data.shadow_pixel_size;
 		float depth_sample = texture(sampler2D(shadow_atlas_texture, shadow_sampler), unit_p.xy).r;
 		shadow = step(depth_sample, shadow_uv.z);
 	} else if (shadow_mode == LIGHT_FLAGS_SHADOW_PCF5) {
 		vec4 shadow_pixel_size = vec4(light_array.data[light_base].shadow_pixel_size, 0.0, 0.0, 0.0);
 		shadow = 0.0;
-		shadow += texture_shadow(shadow_uv - shadow_pixel_size * 2.0);
-		shadow += texture_shadow(shadow_uv - shadow_pixel_size);
-		shadow += texture_shadow(shadow_uv);
-		shadow += texture_shadow(shadow_uv + shadow_pixel_size);
-		shadow += texture_shadow(shadow_uv + shadow_pixel_size * 2.0);
+		shadow += texture_shadow(shadow_uv - shadow_pixel_size * 2.0, inv_shadow_pixel_size);
+		shadow += texture_shadow(shadow_uv - shadow_pixel_size, inv_shadow_pixel_size);
+		shadow += texture_shadow(shadow_uv, inv_shadow_pixel_size);
+		shadow += texture_shadow(shadow_uv + shadow_pixel_size, inv_shadow_pixel_size);
+		shadow += texture_shadow(shadow_uv + shadow_pixel_size * 2.0, inv_shadow_pixel_size);
 		shadow *= 0.2;
 	} else { //PCF13
 		vec4 shadow_pixel_size = vec4(light_array.data[light_base].shadow_pixel_size, 0.0, 0.0, 0.0);
 		shadow = 0.0;
-		shadow += texture_shadow(shadow_uv - shadow_pixel_size * 6.0);
-		shadow += texture_shadow(shadow_uv - shadow_pixel_size * 5.0);
-		shadow += texture_shadow(shadow_uv - shadow_pixel_size * 4.0);
-		shadow += texture_shadow(shadow_uv - shadow_pixel_size * 3.0);
-		shadow += texture_shadow(shadow_uv - shadow_pixel_size * 2.0);
-		shadow += texture_shadow(shadow_uv - shadow_pixel_size);
-		shadow += texture_shadow(shadow_uv);
-		shadow += texture_shadow(shadow_uv + shadow_pixel_size);
-		shadow += texture_shadow(shadow_uv + shadow_pixel_size * 2.0);
-		shadow += texture_shadow(shadow_uv + shadow_pixel_size * 3.0);
-		shadow += texture_shadow(shadow_uv + shadow_pixel_size * 4.0);
-		shadow += texture_shadow(shadow_uv + shadow_pixel_size * 5.0);
-		shadow += texture_shadow(shadow_uv + shadow_pixel_size * 6.0);
+		shadow += texture_shadow(shadow_uv - shadow_pixel_size * 6.0, inv_shadow_pixel_size);
+		shadow += texture_shadow(shadow_uv - shadow_pixel_size * 5.0, inv_shadow_pixel_size);
+		shadow += texture_shadow(shadow_uv - shadow_pixel_size * 4.0, inv_shadow_pixel_size);
+		shadow += texture_shadow(shadow_uv - shadow_pixel_size * 3.0, inv_shadow_pixel_size);
+		shadow += texture_shadow(shadow_uv - shadow_pixel_size * 2.0, inv_shadow_pixel_size);
+		shadow += texture_shadow(shadow_uv - shadow_pixel_size, inv_shadow_pixel_size);
+		shadow += texture_shadow(shadow_uv, inv_shadow_pixel_size);
+		shadow += texture_shadow(shadow_uv + shadow_pixel_size, inv_shadow_pixel_size);
+		shadow += texture_shadow(shadow_uv + shadow_pixel_size * 2.0, inv_shadow_pixel_size);
+		shadow += texture_shadow(shadow_uv + shadow_pixel_size * 3.0, inv_shadow_pixel_size);
+		shadow += texture_shadow(shadow_uv + shadow_pixel_size * 4.0, inv_shadow_pixel_size);
+		shadow += texture_shadow(shadow_uv + shadow_pixel_size * 5.0, inv_shadow_pixel_size);
+		shadow += texture_shadow(shadow_uv + shadow_pixel_size * 6.0, inv_shadow_pixel_size);
 		shadow *= (1.0 / 13.0);
 	}
 
@@ -610,12 +610,12 @@ void main() {
 
 		vec4 msdf_sample = texture(sampler2D(color_texture, texture_sampler), uv);
 		vec2 msdf_size = vec2(textureSize(sampler2D(color_texture, texture_sampler), 0));
-		vec2 dest_size = vec2(1.0) / fwidth(uv);
-		float px_size = max(0.5 * dot((vec2(px_range) / msdf_size), dest_size), 1.0);
+		vec2 denom = msdf_size * fwidth(uv);
+		float px_size = max((0.5 * px_range) * (1.0 / denom.x + 1.0 / denom.y), 1.0);
 		float d = msdf_median(msdf_sample.r, msdf_sample.g, msdf_sample.b);
 
 		if (outline_thickness > 0) {
-			float cr = clamp(outline_thickness, 0.0, (px_range / 2.0) - 1.0) / px_range;
+			float cr = clamp(outline_thickness, 0.0, px_range * 0.5 - 1.0) / px_range;
 			d = min(d, msdf_sample.a);
 			float a = clamp((d - 0.5 + cr) * px_size, 0.0, 1.0);
 			color.a = a * color.a;

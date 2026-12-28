@@ -157,7 +157,7 @@ void ResourceUID::add_id(ID p_id, const String &p_path) {
 	ERR_FAIL_COND(unique_ids.has(p_id));
 	Cache c;
 	c.cs = p_path.utf8();
-	unique_ids[p_id] = c;
+	unique_ids.insert(p_id, c);
 	if (use_reverse_cache) {
 		reverse_cache[c.cs] = p_id;
 	}
@@ -168,16 +168,17 @@ void ResourceUID::add_id(ID p_id, const String &p_path) {
 
 void ResourceUID::set_id(ID p_id, const String &p_path) {
 	MutexLock l(mutex);
-	ERR_FAIL_COND(!unique_ids.has(p_id));
+	Cache *entry = unique_ids.getptr(p_id);
+	ERR_FAIL_NULL(entry);
 	CharString cs = p_path.utf8();
 	const char *update_ptr = cs.ptr();
-	const char *cached_ptr = unique_ids[p_id].cs.ptr();
+	const char *cached_ptr = entry->cs.ptr();
 	if (update_ptr == nullptr && cached_ptr == nullptr) {
 		return; // Both are empty strings.
 	}
 	if ((update_ptr == nullptr) != (cached_ptr == nullptr) || strcmp(update_ptr, cached_ptr) != 0) {
-		unique_ids[p_id].cs = cs;
-		unique_ids[p_id].saved_to_cache = false; //changed
+		entry->cs = cs;
+		entry->saved_to_cache = false;
 		if (use_reverse_cache) {
 			reverse_cache[cs] = p_id;
 		}
@@ -229,11 +230,12 @@ ResourceUID::ID ResourceUID::get_path_id(const String &p_path) const {
 
 void ResourceUID::remove_id(ID p_id) {
 	MutexLock l(mutex);
-	ERR_FAIL_COND(!unique_ids.has(p_id));
+	HashMap<ID, Cache>::Iterator E = unique_ids.find(p_id);
+	ERR_FAIL_COND(!E);
 	if (use_reverse_cache) {
-		reverse_cache.erase(unique_ids[p_id].cs);
+		reverse_cache.erase(E->value.cs);
 	}
-	unique_ids.erase(p_id);
+	unique_ids.remove(E);
 }
 
 String ResourceUID::uid_to_path(const String &p_uid) {

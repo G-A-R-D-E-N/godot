@@ -70,11 +70,15 @@ void NavigationLink3D::_update_debug_mesh() {
 
 	debug_mesh->clear_surfaces();
 
+	const bool bidir = is_bidirectional();
 	Vector<Vector3> lines;
+	lines.resize(bidir ? 130 : 126);
+	Vector3 *lines_ptr = lines.ptrw();
+	int line_idx = 0;
 
 	// Draw line between the points.
-	lines.push_back(start_position);
-	lines.push_back(end_position);
+	lines_ptr[line_idx++] = start_position;
+	lines_ptr[line_idx++] = end_position;
 
 	// Draw start position search radius
 	for (int i = 0; i < 30; i++) {
@@ -87,16 +91,16 @@ void NavigationLink3D::_update_debug_mesh() {
 		// Draw axis-aligned circle
 		switch (up_axis) {
 			case Vector3::AXIS_X:
-				lines.append(start_position + Vector3(0, a.x, a.y));
-				lines.append(start_position + Vector3(0, b.x, b.y));
+				lines_ptr[line_idx++] = start_position + Vector3(0, a.x, a.y);
+				lines_ptr[line_idx++] = start_position + Vector3(0, b.x, b.y);
 				break;
 			case Vector3::AXIS_Y:
-				lines.append(start_position + Vector3(a.x, 0, a.y));
-				lines.append(start_position + Vector3(b.x, 0, b.y));
+				lines_ptr[line_idx++] = start_position + Vector3(a.x, 0, a.y);
+				lines_ptr[line_idx++] = start_position + Vector3(b.x, 0, b.y);
 				break;
 			case Vector3::AXIS_Z:
-				lines.append(start_position + Vector3(a.x, a.y, 0));
-				lines.append(start_position + Vector3(b.x, b.y, 0));
+				lines_ptr[line_idx++] = start_position + Vector3(a.x, a.y, 0);
+				lines_ptr[line_idx++] = start_position + Vector3(b.x, b.y, 0);
 				break;
 		}
 	}
@@ -112,16 +116,16 @@ void NavigationLink3D::_update_debug_mesh() {
 		// Draw axis-aligned circle
 		switch (up_axis) {
 			case Vector3::AXIS_X:
-				lines.append(end_position + Vector3(0, a.x, a.y));
-				lines.append(end_position + Vector3(0, b.x, b.y));
+				lines_ptr[line_idx++] = end_position + Vector3(0, a.x, a.y);
+				lines_ptr[line_idx++] = end_position + Vector3(0, b.x, b.y);
 				break;
 			case Vector3::AXIS_Y:
-				lines.append(end_position + Vector3(a.x, 0, a.y));
-				lines.append(end_position + Vector3(b.x, 0, b.y));
+				lines_ptr[line_idx++] = end_position + Vector3(a.x, 0, a.y);
+				lines_ptr[line_idx++] = end_position + Vector3(b.x, 0, b.y);
 				break;
 			case Vector3::AXIS_Z:
-				lines.append(end_position + Vector3(a.x, a.y, 0));
-				lines.append(end_position + Vector3(b.x, b.y, 0));
+				lines_ptr[line_idx++] = end_position + Vector3(a.x, a.y, 0);
+				lines_ptr[line_idx++] = end_position + Vector3(b.x, b.y, 0);
 				break;
 		}
 	}
@@ -134,24 +138,24 @@ void NavigationLink3D::_update_debug_mesh() {
 		Vector3 anchor = start_position + (link_segment * 0.75);
 		Vector3 direction = start_position.direction_to(end_position);
 		Vector3 arrow_dir = direction.cross(up);
-		lines.push_back(anchor);
-		lines.push_back(anchor + (arrow_dir - direction) * arror_len);
+		lines_ptr[line_idx++] = anchor;
+		lines_ptr[line_idx++] = anchor + (arrow_dir - direction) * arror_len;
 
 		arrow_dir = -direction.cross(up);
-		lines.push_back(anchor);
-		lines.push_back(anchor + (arrow_dir - direction) * arror_len);
+		lines_ptr[line_idx++] = anchor;
+		lines_ptr[line_idx++] = anchor + (arrow_dir - direction) * arror_len;
 	}
 
-	if (is_bidirectional()) {
+	if (bidir) {
 		Vector3 anchor = start_position + (link_segment * 0.25);
 		Vector3 direction = end_position.direction_to(start_position);
 		Vector3 arrow_dir = direction.cross(up);
-		lines.push_back(anchor);
-		lines.push_back(anchor + (arrow_dir - direction) * arror_len);
+		lines_ptr[line_idx++] = anchor;
+		lines_ptr[line_idx++] = anchor + (arrow_dir - direction) * arror_len;
 
 		arrow_dir = -direction.cross(up);
-		lines.push_back(anchor);
-		lines.push_back(anchor + (arrow_dir - direction) * arror_len);
+		lines_ptr[line_idx++] = anchor;
+		lines_ptr[line_idx++] = anchor + (arrow_dir - direction) * arror_len;
 	}
 
 	Array mesh_array;

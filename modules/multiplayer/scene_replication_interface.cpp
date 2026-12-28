@@ -52,24 +52,28 @@ _FORCE_INLINE_ void SceneReplicationInterface::_profile_node_data(const String &
 #endif
 
 SceneReplicationInterface::TrackedNode &SceneReplicationInterface::_track(const ObjectID &p_id) {
-	if (!tracked_nodes.has(p_id)) {
-		tracked_nodes[p_id] = TrackedNode(p_id);
-		Node *node = get_id_as<Node>(p_id);
-		node->connect(SceneStringName(tree_exited), callable_mp(this, &SceneReplicationInterface::_untrack).bind(p_id), Node::CONNECT_ONE_SHOT);
+	if (TrackedNode *existing = tracked_nodes.getptr(p_id)) {
+		return *existing;
 	}
-	return tracked_nodes[p_id];
+	TrackedNode &inserted = tracked_nodes.insert(p_id, TrackedNode(p_id))->value;
+	Node *node = get_id_as<Node>(p_id);
+	node->connect(SceneStringName(tree_exited), callable_mp(this, &SceneReplicationInterface::_untrack).bind(p_id), Node::CONNECT_ONE_SHOT);
+	return inserted;
 }
 
 void SceneReplicationInterface::_untrack(const ObjectID &p_id) {
-	if (!tracked_nodes.has(p_id)) {
+	const TrackedNode *tnode = tracked_nodes.getptr(p_id);
+	if (!tnode) {
 		return;
 	}
-	uint32_t net_id = tracked_nodes[p_id].net_id;
-	uint32_t peer = tracked_nodes[p_id].remote_peer;
+	uint32_t net_id = tnode->net_id;
+	uint32_t peer = tnode->remote_peer;
 	tracked_nodes.erase(p_id);
 	// If it was spawned by a remote, remove it from the received nodes.
-	if (peer && peers_info.has(peer)) {
-		peers_info[peer].recv_nodes.erase(net_id);
+	if (peer) {
+		if (PeerInfo *pinfo = peers_info.getptr(peer)) {
+			pinfo->recv_nodes.erase(net_id);
+		}
 	}
 	// If we spawned or synced it, we need to remove it from any peer it was sent to.
 	if (net_id || peer == 0) {
@@ -101,9 +105,10 @@ void SceneReplicationInterface::on_peer_change(int p_id, bool p_connected) {
 			_update_sync_visibility(p_id, get_id_as<MultiplayerSynchronizer>(oid));
 		}
 	} else {
-		ERR_FAIL_COND(!peers_info.has(p_id));
-		_free_remotes(peers_info[p_id]);
-		peers_info.erase(p_id);
+		HashMap<int, PeerInfo>::Iterator E = peers_info.find(p_id);
+		ERR_FAIL_COND(!E);
+		_free_remotes(E->value);
+		peers_info.remove(E);
 	}
 }
 
@@ -179,10 +184,10 @@ void SceneReplicationInterface::_node_ready(const ObjectID &p_oid) {
 	}
 
 	for (const ObjectID &oid : spawn_queue) {
-		ERR_CONTINUE(!tracked_nodes.has(oid));
+		TrackedNode *tobj = tracked_nodes.getptr(oid);
+		ERR_CONTINUE(!tobj);
 
-		TrackedNode &tobj = tracked_nodes[oid];
-		MultiplayerSpawner *spawner = get_id_as<MultiplayerSpawner>(tobj.spawner);
+		MultiplayerSpawner *spawner = get_id_as<MultiplayerSpawner>(tobj->spawner);
 		ERR_CONTINUE(!spawner);
 
 		spawned_nodes.insert(oid);
@@ -240,10 +245,11 @@ Error SceneReplicationInterface::on_replication_start(Object *p_obj, Variant p_c
 	if (pending_spawn == p_obj->get_instance_id() && sync->get_multiplayer_authority() == pending_spawn_remote) {
 		// Try to apply synchronizer Net ID
 		ERR_FAIL_COND_V_MSG(pending_sync_net_ids.is_empty(), ERR_INVALID_DATA, vformat("The MultiplayerSynchronizer at path \"%s\" is unable to process the pending spawn since it has no network ID. This might happen when changing the multiplayer authority during the \"_ready\" callback. Make sure to only change the authority of multiplayer synchronizers during the \"_enter_tree\" callback of their multiplayer spawner.", sync->get_path()));
-		ERR_FAIL_COND_V(!peers_info.has(pending_spawn_remote), ERR_INVALID_DATA);
+		PeerInfo *pinfo = peers_info.getptr(pending_spawn_remote);
+		ERR_FAIL_NULL_V(pinfo, ERR_INVALID_DATA);
 		uint32_t net_id = pending_sync_net_ids.front()->get();
 		pending_sync_net_ids.pop_front();
-		peers_info[pending_spawn_remote].recv_sync_ids[net_id] = sync->get_instance_id();
+		pinfo->recv_sync_ids[net_id] = sync->get_instance_id();
 		sync->set_net_id(net_id);
 
 		// Try to apply spawn state (before ready).
@@ -302,20 +308,21 @@ void SceneReplicationInterface::_visibility_changed(int p_peer, ObjectID p_sid) 
 }
 
 bool SceneReplicationInterface::is_rpc_visible(const ObjectID &p_oid, int p_peer) const {
-	if (!tracked_nodes.has(p_oid)) {
+	const TrackedNode *tnode = tracked_nodes.getptr(p_oid);
+	if (!tnode) {
 		return true; // Untracked nodes are always visible to RPCs.
 	}
 	ERR_FAIL_COND_V(p_peer < 0, false);
-	const TrackedNode &tnode = tracked_nodes[p_oid];
-	if (tnode.synchronizers.is_empty()) {
+	if (tnode->synchronizers.is_empty()) {
 		return true; // No synchronizers means no visibility restrictions.
 	}
-	if (tnode.remote_peer && uint32_t(p_peer) == tnode.remote_peer) {
+	if (tnode->remote_peer && uint32_t(p_peer) == tnode->remote_peer) {
 		return true; // RPCs on spawned nodes are always visible to spawner.
 	} else if (spawned_nodes.has(p_oid)) {
 		// It's a spawned node we control, this can be fast.
 		if (p_peer) {
-			return peers_info.has(p_peer) && peers_info[p_peer].spawn_nodes.has(p_oid);
+			const PeerInfo *pinfo = peers_info.getptr(p_peer);
+			return pinfo && pinfo->spawn_nodes.has(p_oid);
 		} else {
 			for (const KeyValue<int, PeerInfo> &E : peers_info) {
 				if (!E.value.spawn_nodes.has(p_oid)) {
@@ -326,7 +333,7 @@ bool SceneReplicationInterface::is_rpc_visible(const ObjectID &p_oid, int p_peer
 		}
 	} else {
 		// Cycle object synchronizers to check visibility.
-		for (const ObjectID &sid : tnode.synchronizers) {
+		for (const ObjectID &sid : tnode->synchronizers) {
 			MultiplayerSynchronizer *sync = get_id_as<MultiplayerSynchronizer>(sid);
 			ERR_CONTINUE(!sync);
 			// RPC visibility is composed using OR when multiple synchronizers are present.
@@ -364,15 +371,16 @@ Error SceneReplicationInterface::_update_sync_visibility(int p_peer, Multiplayer
 		}
 		return OK;
 	} else {
-		ERR_FAIL_COND_V(!peers_info.has(p_peer), ERR_INVALID_PARAMETER);
-		if (is_visible == peers_info[p_peer].sync_nodes.has(sid)) {
+		PeerInfo *pinfo = peers_info.getptr(p_peer);
+		ERR_FAIL_NULL_V(pinfo, ERR_INVALID_PARAMETER);
+		if (is_visible == pinfo->sync_nodes.has(sid)) {
 			return OK;
 		}
 		if (is_visible) {
-			peers_info[p_peer].sync_nodes.insert(sid);
+			pinfo->sync_nodes.insert(sid);
 		} else {
-			peers_info[p_peer].sync_nodes.erase(sid);
-			peers_info[p_peer].last_watch_usecs.erase(sid);
+			pinfo->sync_nodes.erase(sid);
+			pinfo->last_watch_usecs.erase(sid);
 		}
 		return OK;
 	}
@@ -386,8 +394,9 @@ Error SceneReplicationInterface::_update_spawn_visibility(int p_peer, const Obje
 	ERR_FAIL_NULL_V(node, ERR_BUG);
 	ERR_FAIL_NULL_V(spawner, ERR_BUG);
 	ERR_FAIL_COND_V(!_has_authority(spawner), ERR_BUG);
-	ERR_FAIL_COND_V(!tracked_nodes.has(p_oid), ERR_BUG);
-	const HashSet<ObjectID> synchronizers(tracked_nodes[p_oid].synchronizers);
+	tnode = tracked_nodes.getptr(p_oid);
+	ERR_FAIL_NULL_V(tnode, ERR_BUG);
+	const HashSet<ObjectID> synchronizers(tnode->synchronizers);
 	bool is_visible = true;
 	for (const ObjectID &sid : synchronizers) {
 		MultiplayerSynchronizer *sync = get_id_as<MultiplayerSynchronizer>(sid);
@@ -406,8 +415,9 @@ Error SceneReplicationInterface::_update_spawn_visibility(int p_peer, const Obje
 	HashSet<int> to_spawn;
 	HashSet<int> to_despawn;
 	if (p_peer) {
-		ERR_FAIL_COND_V(!peers_info.has(p_peer), ERR_INVALID_PARAMETER);
-		if (is_visible == peers_info[p_peer].spawn_nodes.has(p_oid)) {
+		const PeerInfo *pinfo = peers_info.getptr(p_peer);
+		ERR_FAIL_NULL_V(pinfo, ERR_INVALID_PARAMETER);
+		if (is_visible == pinfo->spawn_nodes.has(p_oid)) {
 			return OK;
 		}
 		if (is_visible) {
@@ -446,8 +456,9 @@ Error SceneReplicationInterface::_update_spawn_visibility(int p_peer, const Obje
 		int len = 0;
 		_make_despawn_packet(node, len);
 		for (int pid : to_despawn) {
-			ERR_CONTINUE(!peers_info.has(pid));
-			peers_info[pid].spawn_nodes.erase(p_oid);
+			PeerInfo *pinfo = peers_info.getptr(pid);
+			ERR_CONTINUE(!pinfo);
+			pinfo->spawn_nodes.erase(p_oid);
 			_send_raw(packet_cache.ptr(), len, pid, true);
 		}
 	}
@@ -621,14 +632,15 @@ Error SceneReplicationInterface::on_spawn_receive(int p_from, const uint8_t *p_b
 	node->set_name(name);
 
 	// Add and track remote
-	ERR_FAIL_COND_V(!peers_info.has(p_from), ERR_UNAVAILABLE);
-	ERR_FAIL_COND_V(peers_info[p_from].recv_nodes.has(net_id), ERR_ALREADY_IN_USE);
+	PeerInfo *pinfo = peers_info.getptr(p_from);
+	ERR_FAIL_NULL_V(pinfo, ERR_UNAVAILABLE);
+	ERR_FAIL_COND_V(pinfo->recv_nodes.has(net_id), ERR_ALREADY_IN_USE);
 	ObjectID oid = node->get_instance_id();
 	TrackedNode &tobj = _track(oid);
 	tobj.spawner = spawner->get_instance_id();
 	tobj.net_id = net_id;
 	tobj.remote_peer = p_from;
-	peers_info[p_from].recv_nodes[net_id] = oid;
+	pinfo->recv_nodes[net_id] = oid;
 
 	// The initial state will be applied during the sync config (i.e. before _ready).
 	pending_spawn = node->get_instance_id();
@@ -658,16 +670,18 @@ Error SceneReplicationInterface::on_despawn_receive(int p_from, const uint8_t *p
 	ofs += 4;
 
 	// Untrack remote
-	ERR_FAIL_COND_V(!peers_info.has(p_from), ERR_UNAUTHORIZED);
-	PeerInfo &pinfo = peers_info[p_from];
-	ERR_FAIL_COND_V(!pinfo.recv_nodes.has(net_id), ERR_UNAUTHORIZED);
-	Node *node = get_id_as<Node>(pinfo.recv_nodes[net_id]);
+	PeerInfo *pinfo = peers_info.getptr(p_from);
+	ERR_FAIL_NULL_V(pinfo, ERR_UNAUTHORIZED);
+	HashMap<uint32_t, ObjectID>::Iterator recv_E = pinfo->recv_nodes.find(net_id);
+	ERR_FAIL_COND_V(!recv_E, ERR_UNAUTHORIZED);
+	Node *node = get_id_as<Node>(recv_E->value);
 	ERR_FAIL_NULL_V(node, ERR_BUG);
-	pinfo.recv_nodes.erase(net_id);
+	pinfo->recv_nodes.remove(recv_E);
 
 	const ObjectID oid = node->get_instance_id();
-	ERR_FAIL_COND_V(!tracked_nodes.has(oid), ERR_BUG);
-	MultiplayerSpawner *spawner = get_id_as<MultiplayerSpawner>(tracked_nodes[oid].spawner);
+	const TrackedNode *tnode = tracked_nodes.getptr(oid);
+	ERR_FAIL_NULL_V(tnode, ERR_BUG);
+	MultiplayerSpawner *spawner = get_id_as<MultiplayerSpawner>(tnode->spawner);
 	ERR_FAIL_NULL_V(spawner, ERR_DOES_NOT_EXIST);
 	ERR_FAIL_COND_V(p_from != spawner->get_multiplayer_authority(), ERR_UNAUTHORIZED);
 
@@ -700,9 +714,8 @@ MultiplayerSynchronizer *SceneReplicationInterface::_find_synchronizer(int p_pee
 	MultiplayerSynchronizer *sync = nullptr;
 	if (p_net_id & 0x80000000) {
 		sync = Object::cast_to<MultiplayerSynchronizer>(multiplayer_cache->get_cached_object(p_peer, p_net_id & 0x7FFFFFFF));
-	} else if (peers_info[p_peer].recv_sync_ids.has(p_net_id)) {
-		const ObjectID &sid = peers_info[p_peer].recv_sync_ids[p_net_id];
-		sync = get_id_as<MultiplayerSynchronizer>(sid);
+	} else if (const ObjectID *sid = peers_info[p_peer].recv_sync_ids.getptr(p_net_id)) {
+		sync = get_id_as<MultiplayerSynchronizer>(*sid);
 	}
 	return sync;
 }
@@ -719,7 +732,8 @@ void SceneReplicationInterface::_send_delta(int p_peer, const HashSet<ObjectID> 
 		if (!_verify_synchronizer(p_peer, sync, net_id)) {
 			continue;
 		}
-		uint64_t last_usec = p_last_watch_usecs.has(oid) ? p_last_watch_usecs[oid] : 0;
+		const uint64_t *last_usec_ptr = p_last_watch_usecs.getptr(oid);
+		uint64_t last_usec = last_usec_ptr ? *last_usec_ptr : 0;
 		uint64_t indexes;
 		List<Variant> delta = sync->get_delta_state(p_usec, last_usec, indexes);
 

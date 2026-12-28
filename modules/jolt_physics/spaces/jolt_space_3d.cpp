@@ -440,12 +440,12 @@ void JoltSpace3D::remove_object(const JPH::BodyID &p_jolt_id) {
 }
 
 void JoltSpace3D::flush_pending_objects() {
+	// We only care about locking within this method, because it's called when performing queries, which aren't covered by `PhysicsServer3DWrapMT`.
+	MutexLock pending_objects_lock(pending_objects_mutex);
+
 	if (pending_objects_sleeping.is_empty() && pending_objects_awake.is_empty()) {
 		return;
 	}
-
-	// We only care about locking within this method, because it's called when performing queries, which aren't covered by `PhysicsServer3DWrapMT`.
-	MutexLock pending_objects_lock(pending_objects_mutex);
 
 	JPH::BodyInterface &body_iface = get_body_iface();
 

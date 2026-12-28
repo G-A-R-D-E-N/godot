@@ -68,8 +68,9 @@ Ref<AudioEffectInstance> AudioEffectEQ::instantiate() {
 	ins->gains.resize(eq.get_band_count());
 	for (int i = 0; i < 2; i++) {
 		ins->bands[i].resize(eq.get_band_count());
+		EQ::BandProcess *bands_ptr = ins->bands[i].is_empty() ? nullptr : ins->bands[i].ptrw();
 		for (int j = 0; j < ins->bands[i].size(); j++) {
-			ins->bands[i].write[j] = eq.get_band_processor(j);
+			bands_ptr[j] = eq.get_band_processor(j);
 		}
 	}
 
@@ -127,8 +128,9 @@ AudioEffectEQ::AudioEffectEQ(EQ::Preset p_preset) {
 	eq.set_mix_rate(AudioServer::get_singleton()->get_mix_rate());
 	eq.set_preset_band_mode(p_preset);
 	gain.resize(eq.get_band_count());
+	float *gain_ptr = gain.is_empty() ? nullptr : gain.ptrw();
 	for (int i = 0; i < gain.size(); i++) {
-		gain.write[i] = 0.0;
+		gain_ptr[i] = 0.0;
 		String band_name = "band_db/" + itos(eq.get_band_frequency(i)) + "_hz";
 		prop_band_map[band_name] = i;
 		band_names.push_back(band_name);

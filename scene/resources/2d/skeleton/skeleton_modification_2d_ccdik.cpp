@@ -321,20 +321,20 @@ void SkeletonModification2DCCDIK::ccdik_joint_update_bone2d_cache(int p_joint_id
 		return;
 	}
 
-	ccdik_data_chain.write[p_joint_idx].bone2d_node_cache = ObjectID();
+	CCDIK_Joint_Data2D &joint = ccdik_data_chain.write[p_joint_idx];
+	joint.bone2d_node_cache = ObjectID();
 	if (stack->skeleton) {
 		if (stack->skeleton->is_inside_tree()) {
-			if (stack->skeleton->has_node(ccdik_data_chain[p_joint_idx].bone2d_node)) {
-				Node *node = stack->skeleton->get_node(ccdik_data_chain[p_joint_idx].bone2d_node);
-				ERR_FAIL_COND_MSG(!node || stack->skeleton == node,
+			if (Node *node = stack->skeleton->get_node_or_null(joint.bone2d_node)) {
+				ERR_FAIL_COND_MSG(stack->skeleton == node,
 						"Cannot update CCDIK joint " + itos(p_joint_idx) + " Bone2D cache: node is this modification's skeleton or cannot be found!");
 				ERR_FAIL_COND_MSG(!node->is_inside_tree(),
 						"Cannot update CCDIK joint " + itos(p_joint_idx) + " Bone2D cache: node is not in the scene tree!");
-				ccdik_data_chain.write[p_joint_idx].bone2d_node_cache = node->get_instance_id();
+				joint.bone2d_node_cache = node->get_instance_id();
 
 				Bone2D *bone = Object::cast_to<Bone2D>(node);
 				if (bone) {
-					ccdik_data_chain.write[p_joint_idx].bone_idx = bone->get_index_in_skeleton();
+					joint.bone_idx = bone->get_index_in_skeleton();
 				} else {
 					ERR_FAIL_MSG("CCDIK joint " + itos(p_joint_idx) + " Bone2D cache: Nodepath to Bone2D is not a Bone2D node!");
 				}
@@ -390,9 +390,11 @@ void SkeletonModification2DCCDIK::set_ccdik_joint_bone_index(int p_joint_idx, in
 	if (is_setup) {
 		if (stack->skeleton) {
 			ERR_FAIL_INDEX_MSG(p_bone_idx, stack->skeleton->get_bone_count(), "Passed-in Bone index is out of range!");
-			ccdik_data_chain.write[p_joint_idx].bone_idx = p_bone_idx;
-			ccdik_data_chain.write[p_joint_idx].bone2d_node_cache = stack->skeleton->get_bone(p_bone_idx)->get_instance_id();
-			ccdik_data_chain.write[p_joint_idx].bone2d_node = stack->skeleton->get_path_to(stack->skeleton->get_bone(p_bone_idx));
+			Bone2D *bone = stack->skeleton->get_bone(p_bone_idx);
+			CCDIK_Joint_Data2D &joint = ccdik_data_chain.write[p_joint_idx];
+			joint.bone_idx = p_bone_idx;
+			joint.bone2d_node_cache = bone->get_instance_id();
+			joint.bone2d_node = stack->skeleton->get_path_to(bone);
 		} else {
 			WARN_PRINT("Cannot verify the CCDIK joint " + itos(p_joint_idx) + " bone index for this modification...");
 			ccdik_data_chain.write[p_joint_idx].bone_idx = p_bone_idx;

@@ -95,51 +95,52 @@ void GradientTexture1D::_update() const {
 		return;
 	}
 
+	RenderingServer *rs = RS::get_singleton();
+	Gradient &g = **gradient;
+	Ref<Image> image;
+
 	if (use_hdr) {
-		// High dynamic range.
-		Ref<Image> image = memnew(Image(width, 1, false, Image::FORMAT_RGBAF));
-		Gradient &g = **gradient;
-		// `create()` isn't available for non-uint8_t data, so fill in the data manually.
-		for (int i = 0; i < width; i++) {
-			float ofs = float(i) / (width - 1);
-			image->set_pixel(i, 0, g.get_color_at_offset(ofs));
-		}
-
-		if (texture.is_valid()) {
-			RID new_texture = RS::get_singleton()->texture_2d_create(image);
-			RS::get_singleton()->texture_replace(texture, new_texture);
-		} else {
-			texture = RS::get_singleton()->texture_2d_create(image);
-		}
-	} else {
-		// Low dynamic range. "Overbright" colors will be clamped.
 		Vector<uint8_t> data;
-		data.resize(width * 4);
+		data.resize_uninitialized(static_cast<int64_t>(width) * 4 * sizeof(float));
 		{
-			uint8_t *wd8 = data.ptrw();
-			Gradient &g = **gradient;
-
+			float *wdf = reinterpret_cast<float *>(data.ptrw());
 			for (int i = 0; i < width; i++) {
-				float ofs = float(i) / (width - 1);
-				Color color = g.get_color_at_offset(ofs);
-
-				wd8[i * 4 + 0] = uint8_t(color.get_r8());
-				wd8[i * 4 + 1] = uint8_t(color.get_g8());
-				wd8[i * 4 + 2] = uint8_t(color.get_b8());
-				wd8[i * 4 + 3] = uint8_t(color.get_a8());
+				const float ofs = float(i) / (width - 1);
+				const Color color = g.get_color_at_offset(ofs);
+				wdf[0] = color.r;
+				wdf[1] = color.g;
+				wdf[2] = color.b;
+				wdf[3] = color.a;
+				wdf += 4;
 			}
 		}
+		image = memnew(Image(width, 1, false, Image::FORMAT_RGBAF, data));
+	} else {
+		Vector<uint8_t> data;
+		data.resize_uninitialized(static_cast<int64_t>(width) * 4);
+		{
+			uint8_t *wd8 = data.ptrw();
+			for (int i = 0; i < width; i++) {
+				const float ofs = float(i) / (width - 1);
+				const Color color = g.get_color_at_offset(ofs);
 
-		Ref<Image> image = memnew(Image(width, 1, false, Image::FORMAT_RGBA8, data));
-
-		if (texture.is_valid()) {
-			RID new_texture = RS::get_singleton()->texture_2d_create(image);
-			RS::get_singleton()->texture_replace(texture, new_texture);
-		} else {
-			texture = RS::get_singleton()->texture_2d_create(image);
+				wd8[0] = uint8_t(color.get_r8());
+				wd8[1] = uint8_t(color.get_g8());
+				wd8[2] = uint8_t(color.get_b8());
+				wd8[3] = uint8_t(color.get_a8());
+				wd8 += 4;
+			}
 		}
+		image = memnew(Image(width, 1, false, Image::FORMAT_RGBA8, data));
 	}
-	RS::get_singleton()->texture_set_path(texture, get_path());
+
+	if (texture.is_valid()) {
+		RID new_texture = rs->texture_2d_create(image);
+		rs->texture_replace(texture, new_texture);
+	} else {
+		texture = rs->texture_2d_create(image);
+	}
+	rs->texture_set_path(texture, get_path());
 }
 
 void GradientTexture1D::set_width(int p_width) {
@@ -237,35 +238,98 @@ void GradientTexture2D::_update() const {
 	Ref<Image> image;
 	image.instantiate();
 
-	if (gradient->get_point_count() <= 1) { // No need to interpolate.
+	if (gradient->get_point_count() <= 1) {
 		image->initialize_data(width, height, false, (use_hdr) ? Image::FORMAT_RGBAF : Image::FORMAT_RGBA8);
 		image->fill((gradient->get_point_count() == 1) ? gradient->get_color(0) : Color(0, 0, 0, 1));
 	} else {
-		if (use_hdr) {
-			image->initialize_data(width, height, false, Image::FORMAT_RGBAF);
-			Gradient &g = **gradient;
-			// `create()` isn't available for non-uint8_t data, so fill in the data manually.
-			for (int y = 0; y < height; y++) {
-				for (int x = 0; x < width; x++) {
-					float ofs = _get_gradient_offset_at(x, y);
-					image->set_pixel(x, y, g.get_color_at_offset(ofs));
-				}
+		Gradient &g = **gradient;
+		const bool degenerate = (fill_to == fill_from);
+		const Vector2 fill_dir = fill_to - fill_from;
+		const float fill_len_sq = fill_dir.length_squared();
+		const float fill_len = Math::sqrt(fill_len_sq);
+		const float fill_max_abs = MAX(Math::abs(fill_dir.x), Math::abs(fill_dir.y));
+
+		LocalVector<float> px_table;
+		px_table.resize_uninitialized(width);
+		if (width > 1) {
+			const float w_denom = static_cast<float>(width - 1);
+			for (int x = 0; x < width; x++) {
+				px_table[x] = static_cast<float>(x) / w_denom;
 			}
 		} else {
+			px_table[0] = 0.0f;
+		}
+		const float *px_ptr = px_table.ptr();
+		const float h_denom = (height > 1) ? static_cast<float>(height - 1) : 1.0f;
+
+		auto compute_ofs = [&](float px, float py) -> float {
+			if (degenerate) {
+				return 0.0f;
+			}
+			const Vector2 rel(px - fill_from.x, py - fill_from.y);
+			float ofs = 0.0f;
+			if (fill == Fill::FILL_LINEAR) {
+				if (fill_len_sq >= 1e-20f) {
+					ofs = rel.dot(fill_dir) / fill_len_sq;
+				}
+			} else if (fill == Fill::FILL_RADIAL) {
+				ofs = rel.length() / fill_len;
+			} else if (fill == Fill::FILL_SQUARE) {
+				ofs = MAX(Math::abs(rel.x), Math::abs(rel.y)) / fill_max_abs;
+			} else if (fill == Fill::FILL_CONIC) {
+				float rel_angle = fill_dir.angle_to(rel);
+				ofs = static_cast<float>(Math::fposmod(static_cast<double>(rel_angle), Math::TAU) / Math::TAU);
+			}
+			if (repeat == Repeat::REPEAT_NONE) {
+				ofs = CLAMP(ofs, 0.0f, 1.0f);
+			} else if (repeat == Repeat::REPEAT) {
+				ofs = Math::fmod(ofs, 1.0f);
+				if (ofs < 0.0f) {
+					ofs = 1.0f + ofs;
+				}
+			} else if (repeat == Repeat::REPEAT_MIRROR) {
+				ofs = Math::abs(ofs);
+				ofs = Math::fmod(ofs, 2.0f);
+				if (ofs > 1.0f) {
+					ofs = 2.0f - ofs;
+				}
+			}
+			return ofs;
+		};
+
+		if (use_hdr) {
 			Vector<uint8_t> data;
-			data.resize(width * height * 4);
+			data.resize_uninitialized(static_cast<int64_t>(width) * height * 4 * sizeof(float));
+			{
+				float *wdf = reinterpret_cast<float *>(data.ptrw());
+				for (int y = 0; y < height; y++) {
+					const float py = (height > 1) ? (static_cast<float>(y) / h_denom) : 0.0f;
+					for (int x = 0; x < width; x++) {
+						const Color c = g.get_color_at_offset(compute_ofs(px_ptr[x], py));
+						wdf[0] = c.r;
+						wdf[1] = c.g;
+						wdf[2] = c.b;
+						wdf[3] = c.a;
+						wdf += 4;
+					}
+				}
+			}
+			image->set_data(width, height, false, Image::FORMAT_RGBAF, data);
+		} else {
+			Vector<uint8_t> data;
+			data.resize_uninitialized(static_cast<int64_t>(width) * height * 4);
 			{
 				uint8_t *wd8 = data.ptrw();
-				Gradient &g = **gradient;
 				for (int y = 0; y < height; y++) {
+					const float py = (height > 1) ? (static_cast<float>(y) / h_denom) : 0.0f;
 					for (int x = 0; x < width; x++) {
-						float ofs = _get_gradient_offset_at(x, y);
-						const Color &c = g.get_color_at_offset(ofs);
+						const Color c = g.get_color_at_offset(compute_ofs(px_ptr[x], py));
 
-						wd8[(x + (y * width)) * 4 + 0] = uint8_t(c.get_r8());
-						wd8[(x + (y * width)) * 4 + 1] = uint8_t(c.get_g8());
-						wd8[(x + (y * width)) * 4 + 2] = uint8_t(c.get_b8());
-						wd8[(x + (y * width)) * 4 + 3] = uint8_t(c.get_a8());
+						wd8[0] = uint8_t(c.get_r8());
+						wd8[1] = uint8_t(c.get_g8());
+						wd8[2] = uint8_t(c.get_b8());
+						wd8[3] = uint8_t(c.get_a8());
+						wd8 += 4;
 					}
 				}
 			}
@@ -273,13 +337,14 @@ void GradientTexture2D::_update() const {
 		}
 	}
 
+	RenderingServer *rs = RS::get_singleton();
 	if (texture.is_valid()) {
-		RID new_texture = RS::get_singleton()->texture_2d_create(image);
-		RS::get_singleton()->texture_replace(texture, new_texture);
+		RID new_texture = rs->texture_2d_create(image);
+		rs->texture_replace(texture, new_texture);
 	} else {
-		texture = RS::get_singleton()->texture_2d_create(image);
+		texture = rs->texture_2d_create(image);
 	}
-	RS::get_singleton()->texture_set_path(texture, get_path());
+	rs->texture_set_path(texture, get_path());
 }
 
 float GradientTexture2D::_get_gradient_offset_at(int x, int y) const {
@@ -294,18 +359,19 @@ float GradientTexture2D::_get_gradient_offset_at(int x, int y) const {
 	if (height > 1) {
 		pos.y = static_cast<float>(y) / (height - 1);
 	}
+	const Vector2 fill_dir = fill_to - fill_from;
+	const Vector2 rel = pos - fill_from;
 	if (fill == Fill::FILL_LINEAR) {
-		const Vector2 closest = Geometry2D::get_closest_point_to_segment_uncapped(pos, fill_from, fill_to);
-		ofs = (closest - fill_from).length() / (fill_to - fill_from).length();
-		if ((closest - fill_from).dot(fill_to - fill_from) < 0) {
-			ofs *= -1;
+		const float fill_len_sq = fill_dir.length_squared();
+		if (fill_len_sq >= 1e-20f) {
+			ofs = rel.dot(fill_dir) / fill_len_sq;
 		}
 	} else if (fill == Fill::FILL_RADIAL) {
-		ofs = (pos - fill_from).length() / (fill_to - fill_from).length();
+		ofs = rel.length() / fill_dir.length();
 	} else if (fill == Fill::FILL_SQUARE) {
-		ofs = MAX(Math::abs(pos.x - fill_from.x), Math::abs(pos.y - fill_from.y)) / MAX(Math::abs(fill_to.x - fill_from.x), Math::abs(fill_to.y - fill_from.y));
+		ofs = MAX(Math::abs(rel.x), Math::abs(rel.y)) / MAX(Math::abs(fill_dir.x), Math::abs(fill_dir.y));
 	} else if (fill == Fill::FILL_CONIC) {
-		float rel_angle = (fill_to - fill_from).angle_to(pos - fill_from);
+		float rel_angle = fill_dir.angle_to(rel);
 		ofs = Math::fposmod((double)rel_angle, Math::TAU) / Math::TAU;
 	}
 	if (repeat == Repeat::REPEAT_NONE) {

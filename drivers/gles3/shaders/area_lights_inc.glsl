@@ -33,7 +33,8 @@ float integrate_edge(vec3 p_proj0, vec3 p_proj1, vec3 p0, vec3 p1) {
 	bool opposite_sides = dot(p_proj0, p_proj1) < -1.0 + epsilon;
 	if (opposite_sides) {
 		// calculate the point on the line p0 to p1 that is closest to the vertex (origin)
-		vec3 half_point_t = p0 + normalize(p1 - p0) * dot(p0, normalize(p0 - p1));
+		vec3 edge = p1 - p0;
+		vec3 half_point_t = p0 - edge * (dot(p0, edge) / dot(edge, edge));
 		vec3 half_point = normalize(half_point_t);
 		return integrate_edge_hill(p_proj0, half_point).y + integrate_edge_hill(half_point, p_proj1).y;
 	}
@@ -52,10 +53,10 @@ float quad_solid_angle(vec3 L[4]) {
 	vec3 n1 = normalize(c2);
 	vec3 n2 = normalize(c3);
 	vec3 n3 = normalize(c4);
-	float g0 = acos(clamp(dot(-n0, n1), -1.0, 1.0));
-	float g1 = acos(clamp(dot(-n1, n2), -1.0, 1.0));
-	float g2 = acos(clamp(dot(-n2, n3), -1.0, 1.0));
-	float g3 = acos(clamp(dot(-n3, n0), -1.0, 1.0));
+	float g0 = acos(clamp(-dot(n0, n1), -1.0, 1.0));
+	float g1 = acos(clamp(-dot(n1, n2), -1.0, 1.0));
+	float g2 = acos(clamp(-dot(n2, n3), -1.0, 1.0));
+	float g3 = acos(clamp(-dot(n3, n0), -1.0, 1.0));
 
 	float angle_sum = g0 + g1 + g2 + g3;
 
@@ -180,12 +181,6 @@ void ltc_evaluate(vec3 normal, vec3 eye_vec, mat3 M_inv, vec3 points[4], out flo
 	L[2] = M_inv * points[2];
 	L[3] = M_inv * points[3];
 
-	vec3 L_unclipped[4];
-	L_unclipped[0] = L[0];
-	L_unclipped[1] = L[1];
-	L_unclipped[2] = L[2];
-	L_unclipped[3] = L[3];
-
 	int n;
 	clip_quad_to_horizon(L, n);
 	if (n == 0) {
@@ -199,7 +194,9 @@ void ltc_evaluate(vec3 normal, vec3 eye_vec, mat3 M_inv, vec3 points[4], out flo
 	L_proj[1] = normalize(L[1]);
 	L_proj[2] = normalize(L[2]);
 	L_proj[3] = normalize(L[3]);
-	L_proj[4] = normalize(L[4]);
+	if (n >= 4) {
+		L_proj[4] = normalize(L[4]);
+	}
 
 	// Prevent abnormal values when the light goes through (or close to) the fragment
 	vec3 pnorm = normalize(cross(L_proj[0] - L_proj[1], L_proj[2] - L_proj[1]));
@@ -220,13 +217,13 @@ void ltc_evaluate(vec3 normal, vec3 eye_vec, mat3 M_inv, vec3 points[4], out flo
 	}
 
 	float I = ltc_integrate_clipped_quad(L, L_proj, n);
-	integral = I / (2.0 * M_PI);
+	integral = I * (1.0 / M_TAU);
 }
 
 void ltc_evaluate_specular(vec3 normal, vec3 eye_vec, float roughness, vec3 points[4], sampler2D ltc_lut1, sampler2D ltc_lut2, out float ltc_specular, out vec2 fresnel) {
 	float theta = acos_approx(dot(normal, eye_vec));
 	const float LTC_LUT_SIZE = float(64.0);
-	vec2 lut_pos = vec2(max(roughness, float(0.02)), theta / float(0.5 * M_PI));
+	vec2 lut_pos = vec2(max(roughness, float(0.02)), theta * (1.0 / float(0.5 * M_PI)));
 	vec2 lut_uv = vec2(lut_pos * (float(63.0) / LTC_LUT_SIZE) + vec2(float(0.5) / LTC_LUT_SIZE)); // offset by 1 pixel
 	vec4 M_brdf_abcd = texture(ltc_lut1, lut_uv);
 	vec3 M_brdf_e_mag_fres = texture(ltc_lut2, lut_uv).xyz;

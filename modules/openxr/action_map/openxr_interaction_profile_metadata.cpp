@@ -62,8 +62,8 @@ void OpenXRInteractionProfileMetadata::register_profile_rename(const String &p_o
 }
 
 String OpenXRInteractionProfileMetadata::check_profile_name(const String &p_name) const {
-	if (profile_renames.has(p_name)) {
-		return profile_renames[p_name];
+	if (const String *renamed = profile_renames.getptr(p_name)) {
+		return *renamed;
 	}
 
 	return p_name;
@@ -76,8 +76,8 @@ void OpenXRInteractionProfileMetadata::register_path_rename(const String &p_old_
 }
 
 String OpenXRInteractionProfileMetadata::check_path_name(const String &p_name) const {
-	if (path_renames.has(p_name)) {
-		return path_renames[p_name];
+	if (const String *renamed = path_renames.getptr(p_name)) {
+		return *renamed;
 	}
 
 	return p_name;

@@ -320,9 +320,10 @@ void AudioStream::get_parameter_list(List<Parameter> *r_parameters) {
 	TypedArray<Dictionary> ret;
 	GDVIRTUAL_CALL(_get_parameter_list, ret);
 	for (int i = 0; i < ret.size(); i++) {
-		Dictionary d = ret[i];
-		ERR_CONTINUE(!d.has("default_value"));
-		r_parameters->push_back(Parameter(PropertyInfo::from_dict(d), d["default_value"]));
+		const Dictionary d = ret[i];
+		const Variant *default_value = d.getptr("default_value");
+		ERR_CONTINUE(!default_value);
+		r_parameters->push_back(Parameter(PropertyInfo::from_dict(d), *default_value));
 	}
 }
 

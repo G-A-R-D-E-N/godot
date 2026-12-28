@@ -69,23 +69,18 @@ PackedStringArray ZIPReader::get_files() {
 	err = unzGoToFirstFile(uzf);
 	ERR_FAIL_COND_V(err != UNZ_OK, PackedStringArray());
 
-	List<String> s;
+	PackedStringArray arr;
+	arr.reserve((int64_t)MIN<unsigned long>(gi.number_entry, 65536UL));
 	do {
 		unz_file_info64 file_info;
 		String filepath;
 
 		err = godot_unzip_get_current_file_info(uzf, file_info, filepath);
 		if (err == UNZ_OK) {
-			s.push_back(filepath);
+			arr.push_back(filepath);
 		}
 	} while (unzGoToNextFile(uzf) == UNZ_OK);
 
-	PackedStringArray arr;
-	arr.resize(s.size());
-	int idx = 0;
-	for (const List<String>::Element *E = s.front(); E; E = E->next()) {
-		arr.set(idx++, E->get());
-	}
 	return arr;
 }
 
@@ -108,16 +103,18 @@ PackedByteArray ZIPReader::read_file(const String &p_path, bool p_case_sensitive
 
 	// Read the file data.
 	PackedByteArray data;
-	data.resize(info.uncompressed_size);
-	uint8_t *buffer = data.ptrw();
-	int to_read = data.size();
-	while (to_read > 0) {
-		int bytes_read = unzReadCurrentFile(uzf, buffer, to_read);
-		ERR_FAIL_COND_V_MSG(bytes_read < 0, PackedByteArray(), "IO/zlib error reading file from zip archive.");
-		ERR_FAIL_COND_V_MSG(bytes_read == UNZ_EOF && to_read != 0, PackedByteArray(), "Incomplete file read from zip archive.");
-		DEV_ASSERT(bytes_read <= to_read);
-		buffer += bytes_read;
-		to_read -= bytes_read;
+	int to_read = (int)info.uncompressed_size;
+	if (to_read > 0) {
+		ERR_FAIL_COND_V(data.resize_uninitialized(to_read) != OK, PackedByteArray());
+		uint8_t *buffer = data.ptrw();
+		while (to_read > 0) {
+			int bytes_read = unzReadCurrentFile(uzf, buffer, to_read);
+			ERR_FAIL_COND_V_MSG(bytes_read < 0, PackedByteArray(), "IO/zlib error reading file from zip archive.");
+			ERR_FAIL_COND_V_MSG(bytes_read == UNZ_EOF && to_read != 0, PackedByteArray(), "Incomplete file read from zip archive.");
+			DEV_ASSERT(bytes_read <= to_read);
+			buffer += bytes_read;
+			to_read -= bytes_read;
+		}
 	}
 
 	// Verify the data and return.

@@ -429,9 +429,11 @@ void MeshInstance3D::_mesh_changed() {
 		}
 	}
 
+	RS *rs = RS::get_singleton();
+	const RID instance = get_instance();
 	for (int surface_index = 0; surface_index < surface_count; ++surface_index) {
 		if (surface_override_materials[surface_index].is_valid()) {
-			RS::get_singleton()->instance_set_surface_override_material(get_instance(), surface_index, surface_override_materials[surface_index]->get_rid());
+			rs->instance_set_surface_override_material(instance, surface_index, surface_override_materials[surface_index]->get_rid());
 		}
 	}
 
@@ -718,14 +720,18 @@ Ref<ArrayMesh> MeshInstance3D::bake_mesh_from_current_skeleton_pose(Ref<ArrayMes
 	RID skeleton = skin_ref->get_skeleton();
 	ERR_FAIL_COND_V_MSG(!skeleton.is_valid(), Ref<ArrayMesh>(), "The source mesh must have its skin registered with a valid skeleton.");
 
-	const int bone_count = RenderingServer::get_singleton()->skeleton_get_bone_count(skeleton);
+	RenderingServer *rs = RenderingServer::get_singleton();
+	const int bone_count = rs->skeleton_get_bone_count(skeleton);
 	ERR_FAIL_COND_V(bone_count <= 0, Ref<ArrayMesh>());
 	ERR_FAIL_COND_V(bone_count < skin_internal->get_bind_count(), Ref<ArrayMesh>());
 
 	LocalVector<Transform3D> bone_transforms;
-	bone_transforms.resize(bone_count);
+	bone_transforms.resize_uninitialized(bone_count);
+	LocalVector<Basis> bone_bases;
+	bone_bases.resize_uninitialized(bone_count);
 	for (int bone_index = 0; bone_index < bone_count; bone_index++) {
-		bone_transforms[bone_index] = RenderingServer::get_singleton()->skeleton_bone_get_transform(skeleton, bone_index);
+		bone_transforms[bone_index] = rs->skeleton_bone_get_transform(skeleton, bone_index);
+		bone_bases[bone_index] = bone_transforms[bone_index].basis.orthonormalized();
 	}
 
 	bake_mesh->clear_surfaces();
@@ -774,7 +780,10 @@ Ref<ArrayMesh> MeshInstance3D::bake_mesh_from_current_skeleton_pose(Ref<ArrayMes
 		bool use_tangent_array = source_mesh_tangent_array.size() / 4 == source_mesh_vertex_array.size();
 
 		Vector<Vector3> lerped_vertex_array = source_mesh_vertex_array;
-		Vector<Vector3> lerped_normal_array = source_mesh_normal_array;
+		Vector<Vector3> lerped_normal_array;
+		if (use_normal_array && vertex_count > 0) {
+			lerped_normal_array.resize_uninitialized(vertex_count);
+		}
 		Vector<float> lerped_tangent_array = source_mesh_tangent_array;
 
 		const Vector3 *source_vertices_ptr = source_mesh_vertex_array.ptr();
@@ -814,16 +823,16 @@ Ref<ArrayMesh> MeshInstance3D::bake_mesh_from_current_skeleton_pose(Ref<ArrayMes
 				source_tangent_vec3 = Vector3(source_tangent.x, source_tangent.y, source_tangent.z);
 			}
 
+			const unsigned int weight_base = vertex_index * bones_per_vertex;
 			for (unsigned int weight_index = 0; weight_index < bones_per_vertex; weight_index++) {
-				float bone_weight = source_weights_ptr[vertex_index * bones_per_vertex + weight_index];
+				float bone_weight = source_weights_ptr[weight_base + weight_index];
 				if (bone_weight < FLT_EPSILON) {
 					continue;
 				}
-				int vertex_bone_index = source_bones_ptr[vertex_index * bones_per_vertex + weight_index];
-				const Transform3D &bone_transform = bone_transforms[vertex_bone_index];
-				const Basis bone_basis = bone_transform.basis.orthonormalized();
-
+				int vertex_bone_index = source_bones_ptr[weight_base + weight_index];
 				ERR_FAIL_INDEX_V(vertex_bone_index, static_cast<int>(bone_transforms.size()), Ref<ArrayMesh>());
+				const Transform3D &bone_transform = bone_transforms[vertex_bone_index];
+				const Basis &bone_basis = bone_bases[vertex_bone_index];
 
 				lerped_vertex += source_vertex.lerp(bone_transform.xform(source_vertex), bone_weight) - source_vertex;
 				;
@@ -874,11 +883,12 @@ Ref<TriangleMesh> MeshInstance3D::generate_triangle_mesh() const {
 
 #ifndef NAVIGATION_3D_DISABLED
 void MeshInstance3D::navmesh_parse_init() {
-	ERR_FAIL_NULL(NavigationServer3D::get_singleton());
+	NavigationServer3D *ns = NavigationServer3D::get_singleton();
+	ERR_FAIL_NULL(ns);
 	if (!_navmesh_source_geometry_parser.is_valid()) {
 		_navmesh_source_geometry_parsing_callback = callable_mp_static(&MeshInstance3D::navmesh_parse_source_geometry);
-		_navmesh_source_geometry_parser = NavigationServer3D::get_singleton()->source_geometry_parser_create();
-		NavigationServer3D::get_singleton()->source_geometry_parser_set_callback(_navmesh_source_geometry_parser, _navmesh_source_geometry_parsing_callback);
+		_navmesh_source_geometry_parser = ns->source_geometry_parser_create();
+		ns->source_geometry_parser_set_callback(_navmesh_source_geometry_parser, _navmesh_source_geometry_parsing_callback);
 	}
 }
 

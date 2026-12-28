@@ -145,7 +145,8 @@ bool media_lamp_ray(vec3 p_rel, vec3 p_lamp, MediaDirectLamp p_data, float p_u, 
 	float dist_sq = dot(rel, rel);
 	float radius = max(p_data.size, 0.0);
 	float clear = max(p_data.clearance, radius);
-	if (clear > 0.0 && dist_sq <= clear * clear) {
+	float clear_sq = clear * clear;
+	if (clear > 0.0 && dist_sq <= clear_sq) {
 		return true;
 	}
 	float inv_dist = inversesqrt(max(dist_sq, 1e-10));
@@ -157,12 +158,14 @@ bool media_lamp_ray(vec3 p_rel, vec3 p_lamp, MediaDirectLamp p_data, float p_u, 
 		float sin_max = radius * inv_dist;
 		float cos_max = sqrt(max(1.0 - sin_max * sin_max, 0.0));
 		float cos_theta = mix(cos_max, 1.0, p_u);
-		float sin_theta = sqrt(max(1.0 - cos_theta * cos_theta, 0.0));
+		float sin_theta_sq = max(1.0 - cos_theta * cos_theta, 0.0);
+		float sin_theta = sqrt(sin_theta_sq);
 		float phi = 2.0 * MEDIA_RAY_PI * p_v;
-		vec3 side = normalize(abs(axis.y) < 0.99 ? vec3(-axis.z, 0.0, axis.x) : vec3(0.0, axis.z, -axis.y));
+		vec3 side = abs(axis.y) < 0.99 ? vec3(-axis.z, 0.0, axis.x) : vec3(0.0, axis.z, -axis.y);
+		side *= inversesqrt(dot(side, side));
 		vec3 up = cross(axis, side);
 		direction = (side * cos(phi) + up * sin(phi)) * sin_theta + axis * cos_theta;
-		reach = distance * cos_theta - sqrt(max(clear * clear - dist_sq * (sin_theta * sin_theta), 0.0));
+		reach = distance * cos_theta - sqrt(max(clear_sq - dist_sq * sin_theta_sq, 0.0));
 	}
 	exclude_first = p_data.exclude >> 3u;
 	exclude_count = p_data.exclude & 7u;
@@ -256,11 +259,12 @@ void main() {
 		float vis = 1.0;
 		if (ray_verdict[k] == MEDIA_RAY_TRACE) {
 			uvec3 cell = brick * MEDIA_BRICK_CELLS + media_sub_coord(sub) * 4u;
+			vec3 cell_base = vec3(cell) * voxel;
 			ray_rng = ray_scene_hash(ray_scene_hash(slot * 64u + t) ^ ray_scene_hash(params.frame ^ 0x5bd1e995u));
 			float seen = 0.0;
 			for (uint s = 0u; s < samples; s++) {
-				vec3 jitter = vec3(media_ray_random(), media_ray_random(), media_ray_random()) * 4.0;
-				vec3 rel = media_box_relative(vi, (vec3(cell) + jitter) * voxel);
+				vec3 jitter = vec3(media_ray_random(), media_ray_random(), media_ray_random()) * (4.0 * voxel);
+				vec3 rel = media_box_relative(vi, cell_base + jitter);
 				float u = media_ray_random();
 				float w = media_ray_random();
 				vec3 to_lamp = lamp_rel - rel;

@@ -41,18 +41,31 @@ layout(push_constant, std430) uniform Params {
 }
 params;
 
+shared vec3 s_cell_pos[64];
+
 void main() {
 	vec3 pos = vec3(gl_GlobalInvocationID);
 	float closest_dist_sq = MAX_DISTANCE * MAX_DISTANCE;
+	uint lid = gl_LocalInvocationIndex;
 
-	for (uint i = params.offset; i < params.end; i++) {
-		uint packed_pos = cell_data.data[i].position;
-		vec3 posu = vec3(uvec3(packed_pos & 0x7FFu, (packed_pos >> 11u) & 0x3FFu, packed_pos >> 21u));
-		vec3 diff = pos - posu;
-		float dist_sq = dot(diff, diff);
-		if (dist_sq < closest_dist_sq) {
-			closest_dist_sq = dist_sq;
+	for (uint base = params.offset; base < params.end; base += 64u) {
+		uint idx = base + lid;
+		if (idx < params.end) {
+			uint packed_pos = cell_data.data[idx].position;
+			s_cell_pos[lid] = vec3(uvec3(packed_pos & 0x7FFu, (packed_pos >> 11u) & 0x3FFu, packed_pos >> 21u));
 		}
+		memoryBarrierShared();
+		barrier();
+
+		uint tile_count = min(64u, params.end - base);
+		for (uint j = 0u; j < tile_count; j++) {
+			vec3 diff = pos - s_cell_pos[j];
+			float dist_sq = dot(diff, diff);
+			if (dist_sq < closest_dist_sq) {
+				closest_dist_sq = dist_sq;
+			}
+		}
+		barrier();
 	}
 
 	uint dist_8;

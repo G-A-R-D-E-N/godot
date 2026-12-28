@@ -234,28 +234,33 @@ void GLTFAccessor::set_sparse_values_byte_offset(int64_t p_sparse_values_byte_of
 
 void GLTFAccessor::_calculate_min_and_max(const PackedFloat64Array &p_numbers) {
 	const int64_t vector_size = _get_vector_size();
-	ERR_FAIL_COND(vector_size <= 0 || p_numbers.size() % vector_size != 0);
+	ERR_FAIL_COND(vector_size <= 0 || p_numbers.is_empty() || p_numbers.size() % vector_size != 0);
 	min.resize(vector_size);
 	max.resize(vector_size);
+	double *min_w = min.ptrw();
+	double *max_w = max.ptrw();
+	const double *num_r = p_numbers.ptr();
+	const int64_t num_size = p_numbers.size();
 	// Initialize min and max with the first vector element values.
 	for (int64_t in_vec = 0; in_vec < vector_size; in_vec++) {
-		min.write[in_vec] = p_numbers[in_vec];
-		max.write[in_vec] = p_numbers[in_vec];
+		min_w[in_vec] = num_r[in_vec];
+		max_w[in_vec] = num_r[in_vec];
 	}
 	// Iterate over the rest of the vectors.
-	for (int64_t which_vec = vector_size; which_vec < p_numbers.size(); which_vec += vector_size) {
+	for (int64_t which_vec = vector_size; which_vec < num_size; which_vec += vector_size) {
 		for (int64_t in_vec = 0; in_vec < vector_size; in_vec++) {
-			min.write[in_vec] = MIN(p_numbers[which_vec + in_vec], min[in_vec]);
-			max.write[in_vec] = MAX(p_numbers[which_vec + in_vec], max[in_vec]);
+			const double v = num_r[which_vec + in_vec];
+			min_w[in_vec] = MIN(v, min_w[in_vec]);
+			max_w[in_vec] = MAX(v, max_w[in_vec]);
 		}
 	}
 	// 3.6.2.5: For floating-point components, JSON-stored minimum and maximum values represent single precision
 	// floats and SHOULD be rounded to single precision before usage to avoid any potential boundary mismatches.
 	// https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html#accessors-bounds
 	if (component_type == GLTFAccessor::COMPONENT_TYPE_SINGLE_FLOAT) {
-		for (int64_t i = 0; i < min.size(); i++) {
-			min.write[i] = (double)(float)min[i];
-			max.write[i] = (double)(float)max[i];
+		for (int64_t i = 0; i < vector_size; i++) {
+			min_w[i] = (double)(float)min_w[i];
+			max_w[i] = (double)(float)max_w[i];
 		}
 	}
 }
@@ -1713,57 +1718,62 @@ GLTFAccessorIndex GLTFAccessor::encode_new_sparse_accessor_from_vec3s(const Ref<
 
 Ref<GLTFAccessor> GLTFAccessor::from_dictionary(const Dictionary &p_dict) {
 	// See https://github.com/KhronosGroup/glTF/blob/main/specification/2.0/schema/accessor.schema.json
-	ERR_FAIL_COND_V_MSG(!p_dict.has("componentType"), Ref<GLTFAccessor>(), "Failed to parse glTF accessor, missing required field 'componentType'.");
-	ERR_FAIL_COND_V_MSG(!p_dict.has("count"), Ref<GLTFAccessor>(), "Failed to parse glTF accessor, missing required field 'count'.");
-	ERR_FAIL_COND_V_MSG(!p_dict.has("type"), Ref<GLTFAccessor>(), "Failed to parse glTF accessor, missing required field 'type'.");
+	const Variant *component_type_v = p_dict.getptr("componentType");
+	ERR_FAIL_NULL_V_MSG(component_type_v, Ref<GLTFAccessor>(), "Failed to parse glTF accessor, missing required field 'componentType'.");
+	const Variant *count_v = p_dict.getptr("count");
+	ERR_FAIL_NULL_V_MSG(count_v, Ref<GLTFAccessor>(), "Failed to parse glTF accessor, missing required field 'count'.");
+	const Variant *type_v = p_dict.getptr("type");
+	ERR_FAIL_NULL_V_MSG(type_v, Ref<GLTFAccessor>(), "Failed to parse glTF accessor, missing required field 'type'.");
 	Ref<GLTFAccessor> accessor;
 	accessor.instantiate();
-	if (p_dict.has("count")) {
-		accessor->count = p_dict["count"];
-	}
+	accessor->count = *count_v;
 	ERR_FAIL_COND_V_MSG(accessor->count <= 0, Ref<GLTFAccessor>(), "glTF import: Invalid accessor count " + itos(accessor->count) + " for accessor. Accessor count must be greater than 0.");
-	if (p_dict.has("bufferView")) {
+	if (const Variant *v = p_dict.getptr("bufferView")) {
 		// bufferView is optional. If not present, the accessor is considered to be zero-initialized.
-		accessor->buffer_view = p_dict["bufferView"];
+		accessor->buffer_view = *v;
 	}
-	if (p_dict.has("byteOffset")) {
-		accessor->byte_offset = p_dict["byteOffset"];
+	if (const Variant *v = p_dict.getptr("byteOffset")) {
+		accessor->byte_offset = *v;
 	}
-	if (p_dict.has("componentType")) {
-		accessor->component_type = (GLTFAccessor::GLTFComponentType)(int32_t)p_dict["componentType"];
+	accessor->component_type = (GLTFAccessor::GLTFComponentType)(int32_t)(*component_type_v);
+	if (const Variant *v = p_dict.getptr("max")) {
+		accessor->max = *v;
 	}
-	if (p_dict.has("max")) {
-		accessor->max = p_dict["max"];
+	if (const Variant *v = p_dict.getptr("min")) {
+		accessor->min = *v;
 	}
-	if (p_dict.has("min")) {
-		accessor->min = p_dict["min"];
+	if (const Variant *v = p_dict.getptr("normalized")) {
+		accessor->normalized = *v;
 	}
-	if (p_dict.has("normalized")) {
-		accessor->normalized = p_dict["normalized"];
-	}
-	if (p_dict.has("sparse")) {
+	if (const Variant *sparse_v = p_dict.getptr("sparse")) {
 		// See https://github.com/KhronosGroup/glTF/blob/main/specification/2.0/schema/accessor.sparse.schema.json
-		const Dictionary &sparse_dict = p_dict["sparse"];
-		ERR_FAIL_COND_V(!sparse_dict.has("count"), Ref<GLTFAccessor>());
-		accessor->sparse_count = sparse_dict["count"];
-		ERR_FAIL_COND_V(!sparse_dict.has("indices"), Ref<GLTFAccessor>());
-		const Dictionary &sparse_indices_dict = sparse_dict["indices"];
-		ERR_FAIL_COND_V(!sparse_indices_dict.has("bufferView"), Ref<GLTFAccessor>());
-		accessor->sparse_indices_buffer_view = sparse_indices_dict["bufferView"];
-		ERR_FAIL_COND_V(!sparse_indices_dict.has("componentType"), Ref<GLTFAccessor>());
-		accessor->sparse_indices_component_type = (GLTFAccessor::GLTFComponentType)(int32_t)sparse_indices_dict["componentType"];
-		if (sparse_indices_dict.has("byteOffset")) {
-			accessor->sparse_indices_byte_offset = sparse_indices_dict["byteOffset"];
+		const Dictionary sparse_dict = *sparse_v;
+		const Variant *sc_v = sparse_dict.getptr("count");
+		ERR_FAIL_NULL_V(sc_v, Ref<GLTFAccessor>());
+		accessor->sparse_count = *sc_v;
+		const Variant *si_v = sparse_dict.getptr("indices");
+		ERR_FAIL_NULL_V(si_v, Ref<GLTFAccessor>());
+		const Dictionary sparse_indices_dict = *si_v;
+		const Variant *sibv_v = sparse_indices_dict.getptr("bufferView");
+		ERR_FAIL_NULL_V(sibv_v, Ref<GLTFAccessor>());
+		accessor->sparse_indices_buffer_view = *sibv_v;
+		const Variant *sict_v = sparse_indices_dict.getptr("componentType");
+		ERR_FAIL_NULL_V(sict_v, Ref<GLTFAccessor>());
+		accessor->sparse_indices_component_type = (GLTFAccessor::GLTFComponentType)(int32_t)(*sict_v);
+		if (const Variant *v = sparse_indices_dict.getptr("byteOffset")) {
+			accessor->sparse_indices_byte_offset = *v;
 		}
-		ERR_FAIL_COND_V(!sparse_dict.has("values"), Ref<GLTFAccessor>());
-		const Dictionary &sparse_values_dict = sparse_dict["values"];
-		ERR_FAIL_COND_V(!sparse_values_dict.has("bufferView"), Ref<GLTFAccessor>());
-		accessor->sparse_values_buffer_view = sparse_values_dict["bufferView"];
-		if (sparse_values_dict.has("byteOffset")) {
-			accessor->sparse_values_byte_offset = sparse_values_dict["byteOffset"];
+		const Variant *sv_v = sparse_dict.getptr("values");
+		ERR_FAIL_NULL_V(sv_v, Ref<GLTFAccessor>());
+		const Dictionary sparse_values_dict = *sv_v;
+		const Variant *svbv_v = sparse_values_dict.getptr("bufferView");
+		ERR_FAIL_NULL_V(svbv_v, Ref<GLTFAccessor>());
+		accessor->sparse_values_buffer_view = *svbv_v;
+		if (const Variant *v = sparse_values_dict.getptr("byteOffset")) {
+			accessor->sparse_values_byte_offset = *v;
 		}
 	}
-	accessor->accessor_type = _get_accessor_type_from_str(p_dict["type"]);
+	accessor->accessor_type = _get_accessor_type_from_str(*type_v);
 	return accessor;
 }
 

@@ -49,52 +49,8 @@ shared float16_t s_w[4096];
 
 f16vec4 gelu4(f16vec4 x) {
 	vec4 xf = vec4(x);
-	vec4 t = tanh(0.7978845608 * (xf + 0.044715 * xf * xf * xf));
+	vec4 t = tanh(xf * (0.7978845608 + (0.7978845608 * 0.044715) * (xf * xf)));
 	return f16vec4(0.5 * xf * (1.0 + t));
-}
-
-float16_t sample_fine_half_pixel(uint c, uint y, uint x) {
-	if (params.mip_level >= 2u) {
-		return float16_t(0.0);
-	}
-	if (params.mip_level == 1u) {
-		return grid_fine[c * params.fine_h * params.fine_w + y * params.fine_w + x];
-	}
-	float fy = clamp((float(y) + 0.5) * 0.5 - 0.5, 0.0, float(params.fine_h) - 1.0);
-	float fx = clamp((float(x) + 0.5) * 0.5 - 0.5, 0.0, float(params.fine_w) - 1.0);
-	uint y0 = uint(floor(fy));
-	uint x0 = uint(floor(fx));
-	uint y1 = min(y0 + 1u, params.fine_h - 1u);
-	uint x1 = min(x0 + 1u, params.fine_w - 1u);
-	float wy = fy - float(y0);
-	float wx = fx - float(x0);
-	uint plane = c * params.fine_h * params.fine_w;
-	float v00 = float(grid_fine[plane + y0 * params.fine_w + x0]);
-	float v01 = float(grid_fine[plane + y0 * params.fine_w + x1]);
-	float v10 = float(grid_fine[plane + y1 * params.fine_w + x0]);
-	float v11 = float(grid_fine[plane + y1 * params.fine_w + x1]);
-	return float16_t(mix(mix(v00, v01, wx), mix(v10, v11, wx), wy));
-}
-
-float16_t sample_coarse_half_pixel(uint c, uint y, uint x) {
-	if (params.mip_level >= 2u) {
-		return grid_coarse[c * params.coarse_h * params.coarse_w + y * params.coarse_w + x];
-	}
-	float scale = params.mip_level == 1u ? 0.5 : 0.25;
-	float fy = clamp((float(y) + 0.5) * scale - 0.5, 0.0, float(params.coarse_h) - 1.0);
-	float fx = clamp((float(x) + 0.5) * scale - 0.5, 0.0, float(params.coarse_w) - 1.0);
-	uint y0 = uint(floor(fy));
-	uint x0 = uint(floor(fx));
-	uint y1 = min(y0 + 1u, params.coarse_h - 1u);
-	uint x1 = min(x0 + 1u, params.coarse_w - 1u);
-	float wy = fy - float(y0);
-	float wx = fx - float(x0);
-	uint plane = c * params.coarse_h * params.coarse_w;
-	float v00 = float(grid_coarse[plane + y0 * params.coarse_w + x0]);
-	float v01 = float(grid_coarse[plane + y0 * params.coarse_w + x1]);
-	float v10 = float(grid_coarse[plane + y1 * params.coarse_w + x0]);
-	float v11 = float(grid_coarse[plane + y1 * params.coarse_w + x1]);
-	return float16_t(mix(mix(v00, v01, wx), mix(v10, v11, wx), wy));
 }
 
 void main() {
@@ -130,11 +86,72 @@ void main() {
 			feat[fi++] = float16_t(0.0);
 		}
 	}
-	for (uint c = 0u; c < params.c_fine; ++c) {
-		feat[fi++] = sample_fine_half_pixel(c, y, x);
+	if (params.mip_level >= 2u) {
+		for (uint c = 0u; c < params.c_fine; ++c) {
+			feat[fi++] = float16_t(0.0);
+		}
+	} else if (params.mip_level == 1u) {
+		uint fine_plane = params.fine_h * params.fine_w;
+		uint fine_pix = y * params.fine_w + x;
+		for (uint c = 0u; c < params.c_fine; ++c) {
+			feat[fi++] = grid_fine[c * fine_plane + fine_pix];
+		}
+	} else if (params.c_fine > 0u) {
+		float fy = clamp((float(y) + 0.5) * 0.5 - 0.5, 0.0, float(params.fine_h) - 1.0);
+		float fx = clamp((float(x) + 0.5) * 0.5 - 0.5, 0.0, float(params.fine_w) - 1.0);
+		uint y0 = uint(floor(fy));
+		uint x0 = uint(floor(fx));
+		uint y1 = min(y0 + 1u, params.fine_h - 1u);
+		uint x1 = min(x0 + 1u, params.fine_w - 1u);
+		float wy = fy - float(y0);
+		float wx = fx - float(x0);
+		uint fine_plane = params.fine_h * params.fine_w;
+		uint row0 = y0 * params.fine_w;
+		uint row1 = y1 * params.fine_w;
+		uint i00 = row0 + x0;
+		uint i01 = row0 + x1;
+		uint i10 = row1 + x0;
+		uint i11 = row1 + x1;
+		for (uint c = 0u; c < params.c_fine; ++c) {
+			uint plane = c * fine_plane;
+			float v00 = float(grid_fine[plane + i00]);
+			float v01 = float(grid_fine[plane + i01]);
+			float v10 = float(grid_fine[plane + i10]);
+			float v11 = float(grid_fine[plane + i11]);
+			feat[fi++] = float16_t(mix(mix(v00, v01, wx), mix(v10, v11, wx), wy));
+		}
 	}
-	for (uint c = 0u; c < params.c_coarse; ++c) {
-		feat[fi++] = sample_coarse_half_pixel(c, y, x);
+	if (params.mip_level >= 2u) {
+		uint coarse_plane = params.coarse_h * params.coarse_w;
+		uint coarse_pix = y * params.coarse_w + x;
+		for (uint c = 0u; c < params.c_coarse; ++c) {
+			feat[fi++] = grid_coarse[c * coarse_plane + coarse_pix];
+		}
+	} else if (params.c_coarse > 0u) {
+		float scale = params.mip_level == 1u ? 0.5 : 0.25;
+		float fy = clamp((float(y) + 0.5) * scale - 0.5, 0.0, float(params.coarse_h) - 1.0);
+		float fx = clamp((float(x) + 0.5) * scale - 0.5, 0.0, float(params.coarse_w) - 1.0);
+		uint y0 = uint(floor(fy));
+		uint x0 = uint(floor(fx));
+		uint y1 = min(y0 + 1u, params.coarse_h - 1u);
+		uint x1 = min(x0 + 1u, params.coarse_w - 1u);
+		float wy = fy - float(y0);
+		float wx = fx - float(x0);
+		uint coarse_plane = params.coarse_h * params.coarse_w;
+		uint row0 = y0 * params.coarse_w;
+		uint row1 = y1 * params.coarse_w;
+		uint i00 = row0 + x0;
+		uint i01 = row0 + x1;
+		uint i10 = row1 + x0;
+		uint i11 = row1 + x1;
+		for (uint c = 0u; c < params.c_coarse; ++c) {
+			uint plane = c * coarse_plane;
+			float v00 = float(grid_coarse[plane + i00]);
+			float v01 = float(grid_coarse[plane + i01]);
+			float v10 = float(grid_coarse[plane + i10]);
+			float v11 = float(grid_coarse[plane + i11]);
+			feat[fi++] = float16_t(mix(mix(v00, v01, wx), mix(v10, v11, wx), wy));
+		}
 	}
 
 	uint w0_off = 0u;
@@ -189,6 +206,6 @@ void main() {
 			f16vec4 prod = hv * wv;
 			acc += (prod.x + prod.y) + (prod.z + prod.w);
 		}
-		pbr_out[oc * spatial + pix] = float16_t(1.0 / (1.0 + exp(-float(acc))));
+		pbr_out[oc * spatial + pix] = float16_t(1.0 / (1.0 + exp2(float(acc) * (-1.44269504))));
 	}
 }

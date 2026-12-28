@@ -24,17 +24,22 @@ void main() {
 		return;
 	}
 
-	vec4 prepared = texelFetch(prepared_input_color, pos, 0);
+	if (params.reset != 0u) {
+		imageStore(rejected_buffer, pos, vec4(1.0));
+		return;
+	}
+
 	vec2 reprojected = (vec2(pos) + 0.5) / vec2(params.size) + texelFetch(dilated_motion_vectors, pos, 0).xy;
+	if (any(lessThan(reprojected, vec2(0.0))) || any(greaterThan(reprojected, vec2(1.0)))) {
+		imageStore(rejected_buffer, pos, vec4(0.0, 0.0, 1.0, 1.0));
+		return;
+	}
+
+	vec4 prepared = texelFetch(prepared_input_color, pos, 0);
 	float depth_clip = clamp(prepared.w, 0.0, 1.0);
 	float reactive = texelFetch(dilated_reactive_masks, pos, 0).x;
 	float luma = max(prepared.x, 0.0);
 
 	vec3 color = vec3(0.25 * luma / (1.0 + luma)) + vec3(depth_clip, reactive * (1.0 - depth_clip), 0.0);
-	if (params.reset != 0u) {
-		color = vec3(1.0);
-	} else if (any(lessThan(reprojected, vec2(0.0))) || any(greaterThan(reprojected, vec2(1.0)))) {
-		color = vec3(0.0, 0.0, 1.0);
-	}
 	imageStore(rejected_buffer, pos, vec4(min(color, vec3(1.0)), 1.0));
 }

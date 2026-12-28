@@ -90,9 +90,12 @@ void OpenXRActionSet::clear_actions() {
 		return;
 	}
 
-	for (int i = 0; i < actions.size(); i++) {
-		Ref<OpenXRAction> action = actions[i];
-		action->action_set = nullptr;
+	const int count = actions.size();
+	for (int i = 0; i < count; i++) {
+		OpenXRAction *action = Object::cast_to<OpenXRAction>(actions[i].get_validated_object());
+		if (action) {
+			action->action_set = nullptr;
+		}
 	}
 	actions.clear();
 	emit_changed();
@@ -113,10 +116,11 @@ Array OpenXRActionSet::get_actions() const {
 }
 
 Ref<OpenXRAction> OpenXRActionSet::get_action(const String &p_name) const {
-	for (int i = 0; i < actions.size(); i++) {
-		Ref<OpenXRAction> action = actions[i];
-		if (action->get_name() == p_name) {
-			return action;
+	const int count = actions.size();
+	for (int i = 0; i < count; i++) {
+		OpenXRAction *action = Object::cast_to<OpenXRAction>(actions[i].get_validated_object());
+		if (action && action->get_name() == p_name) {
+			return Ref<OpenXRAction>(action);
 		}
 	}
 

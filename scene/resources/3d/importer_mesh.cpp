@@ -1051,37 +1051,39 @@ Ref<ImporterMesh> ImporterMesh::get_shadow_mesh() const {
 
 void ImporterMesh::_set_data(const Dictionary &p_data) {
 	clear();
-	if (p_data.has("blend_shape_names")) {
-		blend_shapes = p_data["blend_shape_names"];
+	if (const Variant *v = p_data.getptr("blend_shape_names")) {
+		blend_shapes = *v;
 	}
-	if (p_data.has("surfaces")) {
-		Array surface_arr = p_data["surfaces"];
+	if (const Variant *surfaces_v = p_data.getptr("surfaces")) {
+		Array surface_arr = *surfaces_v;
 		for (int i = 0; i < surface_arr.size(); i++) {
-			Dictionary s = surface_arr[i];
-			ERR_CONTINUE(!s.has("primitive"));
-			ERR_CONTINUE(!s.has("arrays"));
-			Mesh::PrimitiveType prim = Mesh::PrimitiveType(int(s["primitive"]));
+			const Dictionary s = surface_arr[i];
+			const Variant *prim_v = s.getptr("primitive");
+			const Variant *arr_v = s.getptr("arrays");
+			ERR_CONTINUE(!prim_v);
+			ERR_CONTINUE(!arr_v);
+			Mesh::PrimitiveType prim = Mesh::PrimitiveType(int(*prim_v));
 			ERR_CONTINUE(prim >= Mesh::PRIMITIVE_MAX);
-			Array arr = s["arrays"];
+			Array arr = *arr_v;
 			Dictionary lods;
 			String surf_name;
-			if (s.has("name")) {
-				surf_name = s["name"];
+			if (const Variant *v = s.getptr("name")) {
+				surf_name = *v;
 			}
-			if (s.has("lods")) {
-				lods = s["lods"];
+			if (const Variant *v = s.getptr("lods")) {
+				lods = *v;
 			}
 			Array b_shapes;
-			if (s.has("b_shapes")) {
-				b_shapes = s["b_shapes"];
+			if (const Variant *v = s.getptr("b_shapes")) {
+				b_shapes = *v;
 			}
 			Ref<Material> material;
-			if (s.has("material")) {
-				material = s["material"];
+			if (const Variant *v = s.getptr("material")) {
+				material = *v;
 			}
 			uint64_t flags = 0;
-			if (s.has("flags")) {
-				flags = s["flags"];
+			if (const Variant *v = s.getptr("flags")) {
+				flags = *v;
 			}
 			add_surface(prim, arr, b_shapes, lods, material, surf_name, flags);
 		}
@@ -1272,30 +1274,35 @@ Ref<NavigationMesh> ImporterMesh::create_navigation_mesh() {
 	}
 
 	HashMap<Vector3, int> unique_vertices;
+	const int64_t face_count = faces.size();
+	const Face3 *faces_r = faces.ptr();
 	Vector<Vector<int>> face_polygons;
-	face_polygons.resize(faces.size());
+	face_polygons.resize(face_count);
+	Vector<int> *face_polygons_w = face_polygons.ptrw();
 
-	for (int i = 0; i < faces.size(); i++) {
+	for (int64_t i = 0; i < face_count; i++) {
 		Vector<int> face_indices;
 		face_indices.resize(3);
+		int *face_indices_w = face_indices.ptrw();
 		for (int j = 0; j < 3; j++) {
-			Vector3 v = faces[i].vertex[j];
+			const Vector3 &v = faces_r[i].vertex[j];
 			int idx;
-			if (unique_vertices.has(v)) {
-				idx = unique_vertices[v];
+			if (const int *existing = unique_vertices.getptr(v)) {
+				idx = *existing;
 			} else {
 				idx = unique_vertices.size();
-				unique_vertices[v] = idx;
+				unique_vertices.insert(v, idx);
 			}
-			face_indices.write[j] = idx;
+			face_indices_w[j] = idx;
 		}
-		face_polygons.write[i] = face_indices;
+		face_polygons_w[i] = face_indices;
 	}
 
 	Vector<Vector3> vertices;
 	vertices.resize(unique_vertices.size());
+	Vector3 *vertices_w = vertices.ptrw();
 	for (const KeyValue<Vector3, int> &E : unique_vertices) {
-		vertices.write[E.value] = E.key;
+		vertices_w[E.value] = E.key;
 	}
 
 	Ref<NavigationMesh> nm;

@@ -168,8 +168,9 @@ Error StreamPeerMbedTLS::put_partial_data(const uint8_t *p_data, int p_bytes, in
 		return OK;
 	}
 
+	mbedtls_ssl_context *ssl_ctx = tls_ctx->get_context();
 	do {
-		int ret = mbedtls_ssl_write(tls_ctx->get_context(), &p_data[r_sent], p_bytes - r_sent);
+		int ret = mbedtls_ssl_write(ssl_ctx, &p_data[r_sent], p_bytes - r_sent);
 		if (ret == MBEDTLS_ERR_SSL_WANT_READ || ret == MBEDTLS_ERR_SSL_WANT_WRITE) {
 			// Non blocking IO.
 			break;
@@ -214,8 +215,9 @@ Error StreamPeerMbedTLS::get_partial_data(uint8_t *p_buffer, int p_bytes, int &r
 
 	r_received = 0;
 
+	mbedtls_ssl_context *ssl_ctx = tls_ctx->get_context();
 	do {
-		int ret = mbedtls_ssl_read(tls_ctx->get_context(), &p_buffer[r_received], p_bytes - r_received);
+		int ret = mbedtls_ssl_read(ssl_ctx, &p_buffer[r_received], p_bytes - r_received);
 		if (ret == MBEDTLS_ERR_SSL_WANT_READ || ret == MBEDTLS_ERR_SSL_WANT_WRITE) {
 			// Non blocking IO.
 			break;
@@ -266,8 +268,8 @@ void StreamPeerMbedTLS::poll() {
 		return;
 	}
 
-	Ref<StreamPeerTCP> tcp = base;
-	if (tcp.is_valid() && tcp->get_status() != StreamPeerTCP::STATUS_CONNECTED) {
+	const StreamPeerTCP *tcp = Object::cast_to<StreamPeerTCP>(base.ptr());
+	if (tcp && tcp->get_status() != StreamPeerTCP::STATUS_CONNECTED) {
 		disconnect_from_stream();
 		return;
 	}
@@ -292,8 +294,8 @@ void StreamPeerMbedTLS::disconnect_from_stream() {
 		return;
 	}
 
-	Ref<StreamPeerTCP> tcp = base;
-	if (tcp.is_valid() && tcp->get_status() == StreamPeerTCP::STATUS_CONNECTED) {
+	const StreamPeerTCP *tcp = Object::cast_to<StreamPeerTCP>(base.ptr());
+	if (tcp && tcp->get_status() == StreamPeerTCP::STATUS_CONNECTED) {
 		// We are still connected on the socket, try to send close notify.
 		mbedtls_ssl_close_notify(tls_ctx->get_context());
 	}

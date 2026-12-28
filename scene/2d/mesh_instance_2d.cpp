@@ -206,12 +206,13 @@ void MeshInstance2D::navmesh_parse_source_geometry(const Ref<NavigationPolygon> 
 
 	for (const PathD &scaled_path : path_solution) {
 		Vector<Vector2> shape_outline;
-		for (const PointD &scaled_point : scaled_path) {
-			shape_outline.push_back(Point2(static_cast<real_t>(scaled_point.x), static_cast<real_t>(scaled_point.y)));
-		}
-
-		for (int i = 0; i < shape_outline.size(); i++) {
-			shape_outline.write[i] = mesh_instance_xform.xform(shape_outline[i]);
+		if (!scaled_path.empty()) {
+			shape_outline.resize(scaled_path.size());
+			Vector2 *outline_ptr = shape_outline.ptrw();
+			int i = 0;
+			for (const PointD &scaled_point : scaled_path) {
+				outline_ptr[i++] = mesh_instance_xform.xform(Point2(static_cast<real_t>(scaled_point.x), static_cast<real_t>(scaled_point.y)));
+			}
 		}
 
 		p_source_geometry_data->add_obstruction_outline(shape_outline);

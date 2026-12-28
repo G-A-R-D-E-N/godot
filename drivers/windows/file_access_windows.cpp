@@ -130,7 +130,8 @@ Error FileAccessWindows::open_internal(const String &p_path, int p_mode_flags) {
 	if (path.ends_with(":\\") || path.ends_with(":")) {
 		return ERR_FILE_CANT_OPEN;
 	}
-	DWORD file_attr = GetFileAttributesW((LPCWSTR)(path.utf16().get_data()));
+	const Char16String path_utf16 = path.utf16();
+	DWORD file_attr = GetFileAttributesW((LPCWSTR)(path_utf16.get_data()));
 	if (file_attr != INVALID_FILE_ATTRIBUTES && (file_attr & FILE_ATTRIBUTE_DIRECTORY)) {
 		return ERR_FILE_CANT_OPEN;
 	}
@@ -213,9 +214,10 @@ Error FileAccessWindows::open_internal(const String &p_path, int p_mode_flags) {
 			}
 		}
 		path = tmpfile;
+		f = _wfsopen((LPCWSTR)(path.utf16().get_data()), mode_string, _SH_DENYRW);
+	} else {
+		f = _wfsopen((LPCWSTR)(path_utf16.get_data()), mode_string, is_backup_save_enabled() ? ((p_mode_flags == READ) ? _SH_DENYWR : _SH_DENYRW) : _SH_DENYNO);
 	}
-
-	f = _wfsopen((LPCWSTR)(path.utf16().get_data()), mode_string, is_backup_save_enabled() ? ((p_mode_flags == READ) ? _SH_DENYWR : _SH_DENYRW) : _SH_DENYNO);
 
 	if (f == nullptr) {
 		switch (errno) {
@@ -509,8 +511,9 @@ int64_t FileAccessWindows::_get_size(const String &p_file) {
 		file = file.substr(0, file.length() - 1);
 	}
 
-	DWORD file_attr = GetFileAttributesW((LPCWSTR)(file.utf16().get_data()));
-	HANDLE handle = CreateFileW((LPCWSTR)(file.utf16().get_data()), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+	const Char16String file_utf16 = file.utf16();
+	DWORD file_attr = GetFileAttributesW((LPCWSTR)(file_utf16.get_data()));
+	HANDLE handle = CreateFileW((LPCWSTR)(file_utf16.get_data()), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
 
 	if (handle != INVALID_HANDLE_VALUE && !(file_attr & FILE_ATTRIBUTE_DIRECTORY)) {
 		LARGE_INTEGER fsize;
@@ -599,7 +602,7 @@ PackedByteArray FileAccessWindows::_get_extended_attribute(const String &p_file,
 
 		DWORD read = 0;
 		for (;;) {
-			data.resize(bytes_in_buffer + CHUNK_SIZE);
+			data.resize_uninitialized(bytes_in_buffer + CHUNK_SIZE);
 			bool success = ReadFile(h, data.ptrw() + bytes_in_buffer, CHUNK_SIZE, &read, nullptr);
 			if (!success || read == 0) {
 				break;
@@ -695,6 +698,7 @@ void FileAccessWindows::initialize() {
 	static const char *reserved_files[]{
 		"con", "prn", "aux", "nul", "com0", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8", "com9", "com¹", "com²", "com³", "lpt0", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9", "lpt¹", "lpt²", "lpt³", nullptr
 	};
+	invalid_files.reserve(30);
 	int reserved_file_index = 0;
 	while (reserved_files[reserved_file_index] != nullptr) {
 		invalid_files.insert(String::utf8(reserved_files[reserved_file_index]));

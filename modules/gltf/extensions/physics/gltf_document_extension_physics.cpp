@@ -44,13 +44,13 @@ Error GLTFDocumentExtensionPhysics::import_preflight(Ref<GLTFState> p_state, con
 	if (!p_extensions.has("OMI_collider") && !p_extensions.has("OMI_physics_body") && !p_extensions.has("OMI_physics_shape")) {
 		return ERR_SKIP;
 	}
-	Dictionary state_json = p_state->get_json();
-	if (state_json.has("extensions")) {
-		Dictionary state_extensions = state_json["extensions"];
-		if (state_extensions.has("OMI_physics_shape")) {
-			Dictionary omi_physics_shape_ext = state_extensions["OMI_physics_shape"];
-			if (omi_physics_shape_ext.has("shapes")) {
-				Array state_shape_dicts = omi_physics_shape_ext["shapes"];
+	const Dictionary state_json = p_state->get_json();
+	if (const Variant *ext_v = state_json.getptr("extensions")) {
+		const Dictionary state_extensions = *ext_v;
+		if (const Variant *shape_ext_v = state_extensions.getptr("OMI_physics_shape")) {
+			const Dictionary omi_physics_shape_ext = *shape_ext_v;
+			if (const Variant *shapes_v = omi_physics_shape_ext.getptr("shapes")) {
+				Array state_shape_dicts = *shapes_v;
 				if (state_shape_dicts.size() > 0) {
 					Array state_shapes;
 					for (int i = 0; i < state_shape_dicts.size(); i++) {
@@ -62,10 +62,10 @@ Error GLTFDocumentExtensionPhysics::import_preflight(Ref<GLTFState> p_state, con
 				}
 			}
 #ifndef DISABLE_DEPRECATED
-		} else if (state_extensions.has("OMI_collider")) {
-			Dictionary omi_collider_ext = state_extensions["OMI_collider"];
-			if (omi_collider_ext.has("colliders")) {
-				Array state_collider_dicts = omi_collider_ext["colliders"];
+		} else if (const Variant *collider_ext_v = state_extensions.getptr("OMI_collider")) {
+			const Dictionary omi_collider_ext = *collider_ext_v;
+			if (const Variant *colliders_v = omi_collider_ext.getptr("colliders")) {
+				Array state_collider_dicts = *colliders_v;
 				if (state_collider_dicts.size() > 0) {
 					Array state_colliders;
 					for (int i = 0; i < state_collider_dicts.size(); i++) {
@@ -92,11 +92,11 @@ Vector<String> GLTFDocumentExtensionPhysics::get_supported_extensions() {
 
 Error GLTFDocumentExtensionPhysics::parse_node_extensions(Ref<GLTFState> p_state, Ref<GLTFNode> p_gltf_node, const Dictionary &p_extensions) {
 #ifndef DISABLE_DEPRECATED
-	if (p_extensions.has("OMI_collider")) {
-		Dictionary node_collider_ext = p_extensions["OMI_collider"];
-		if (node_collider_ext.has("collider")) {
+	if (const Variant *omi_col_v = p_extensions.getptr("OMI_collider")) {
+		const Dictionary node_collider_ext = *omi_col_v;
+		if (const Variant *col_idx_v = node_collider_ext.getptr("collider")) {
 			// "collider" is the index of the collider in the state colliders array.
-			int node_collider_index = node_collider_ext["collider"];
+			int node_collider_index = *col_idx_v;
 			Array state_colliders = p_state->get_additional_data(StringName("GLTFPhysicsShapes"));
 			ERR_FAIL_INDEX_V_MSG(node_collider_index, state_colliders.size(), Error::ERR_FILE_CORRUPT, "glTF Physics: On node " + p_gltf_node->get_name() + ", the collider index " + itos(node_collider_index) + " is not in the state colliders (size: " + itos(state_colliders.size()) + ").");
 			p_gltf_node->set_additional_data(StringName("GLTFPhysicsShape"), state_colliders[node_collider_index]);
@@ -107,10 +107,10 @@ Error GLTFDocumentExtensionPhysics::parse_node_extensions(Ref<GLTFState> p_state
 		}
 	}
 #endif // DISABLE_DEPRECATED
-	if (p_extensions.has("OMI_physics_body")) {
-		Dictionary physics_body_ext = p_extensions["OMI_physics_body"];
-		if (physics_body_ext.has("collider")) {
-			Dictionary node_collider = physics_body_ext["collider"];
+	if (const Variant *body_ext_v = p_extensions.getptr("OMI_physics_body")) {
+		const Dictionary physics_body_ext = *body_ext_v;
+		if (const Variant *col_v = physics_body_ext.getptr("collider")) {
+			const Dictionary node_collider = *col_v;
 			// "shape" is the index of the shape in the state shapes array.
 			int node_shape_index = node_collider.get("shape", -1);
 			if (node_shape_index != -1) {
@@ -124,8 +124,8 @@ Error GLTFDocumentExtensionPhysics::parse_node_extensions(Ref<GLTFState> p_state
 				p_gltf_node->set_additional_data(StringName("GLTFPhysicsCompoundCollider"), true);
 			}
 		}
-		if (physics_body_ext.has("trigger")) {
-			Dictionary node_trigger = physics_body_ext["trigger"];
+		if (const Variant *trig_v = physics_body_ext.getptr("trigger")) {
+			const Dictionary node_trigger = *trig_v;
 			// "shape" is the index of the shape in the state shapes array.
 			int node_shape_index = node_trigger.get("shape", -1);
 			if (node_shape_index != -1) {
@@ -142,8 +142,8 @@ Error GLTFDocumentExtensionPhysics::parse_node_extensions(Ref<GLTFState> p_state
 				p_gltf_node->set_additional_data(StringName("GLTFPhysicsBody"), trigger_body);
 			}
 			// If this node defines explicit member shape nodes, save this information.
-			if (node_trigger.has("nodes")) {
-				Array compound_trigger_nodes = node_trigger["nodes"];
+			if (const Variant *nodes_v = node_trigger.getptr("nodes")) {
+				Array compound_trigger_nodes = *nodes_v;
 				p_gltf_node->set_additional_data(StringName("GLTFPhysicsCompoundTriggerNodes"), compound_trigger_nodes);
 			}
 		}

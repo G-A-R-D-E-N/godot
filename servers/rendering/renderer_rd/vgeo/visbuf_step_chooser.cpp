@@ -105,6 +105,9 @@ void VisbufStepChooser::_use_notes(const Notes &p_notes) {
 
 float VisbufStepChooser::get_allowed_error(const Placement &p_placement, const float p_sphere[4], const View &p_view) {
 	const float scale = MAX(Math::abs(p_placement.values[15]), 1e-4f);
+	if (p_view.orthogonal) {
+		return p_view.error_per_meter * SAFETY / scale;
+	}
 	float squared = 0.0f;
 	for (int axis = 0; axis < 3; axis++) {
 		const float *row = p_placement.values + axis * 4;

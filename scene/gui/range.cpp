@@ -116,17 +116,14 @@ void Range::_notification(int p_what) {
 			RID ae = get_accessibility_element();
 			ERR_FAIL_COND(ae.is_null());
 
-			AccessibilityServer::get_singleton()->update_set_role(ae, AccessibilityServerEnums::AccessibilityRole::ROLE_SPIN_BUTTON);
-			AccessibilityServer::get_singleton()->update_set_num_value(ae, shared->val);
-			AccessibilityServer::get_singleton()->update_set_num_range(ae, shared->min, shared->max);
-			if (shared->step > 0) {
-				AccessibilityServer::get_singleton()->update_set_num_step(ae, shared->step);
-			} else {
-				AccessibilityServer::get_singleton()->update_set_num_step(ae, 1);
-			}
-			AccessibilityServer::get_singleton()->update_add_action(ae, AccessibilityServerEnums::AccessibilityAction::ACTION_DECREMENT, callable_mp(this, &Range::_accessibility_action_dec));
-			AccessibilityServer::get_singleton()->update_add_action(ae, AccessibilityServerEnums::AccessibilityAction::ACTION_INCREMENT, callable_mp(this, &Range::_accessibility_action_inc));
-			AccessibilityServer::get_singleton()->update_add_action(ae, AccessibilityServerEnums::AccessibilityAction::ACTION_SET_VALUE, callable_mp(this, &Range::_accessibility_action_set_value));
+			AccessibilityServer *as = AccessibilityServer::get_singleton();
+			as->update_set_role(ae, AccessibilityServerEnums::AccessibilityRole::ROLE_SPIN_BUTTON);
+			as->update_set_num_value(ae, shared->val);
+			as->update_set_num_range(ae, shared->min, shared->max);
+			as->update_set_num_step(ae, shared->step > 0 ? shared->step : 1);
+			as->update_add_action(ae, AccessibilityServerEnums::AccessibilityAction::ACTION_DECREMENT, callable_mp(this, &Range::_accessibility_action_dec));
+			as->update_add_action(ae, AccessibilityServerEnums::AccessibilityAction::ACTION_INCREMENT, callable_mp(this, &Range::_accessibility_action_inc));
+			as->update_add_action(ae, AccessibilityServerEnums::AccessibilityAction::ACTION_SET_VALUE, callable_mp(this, &Range::_accessibility_action_set_value));
 		} break;
 	}
 }
@@ -299,41 +296,47 @@ double Range::get_page() const {
 }
 
 void Range::set_as_ratio(double p_value) {
+	const double min_val = shared->min;
+	const double max_val = shared->max;
 	double v;
 
-	if (shared->exp_ratio && get_min() >= 0) {
-		double exp_min = get_min() == 0 ? 0.0 : Math::log(get_min()) / Math::log((double)2);
-		double exp_max = Math::log(get_max()) / Math::log((double)2);
+	if (shared->exp_ratio && min_val >= 0) {
+		const double ln2 = Math::log(2.0);
+		double exp_min = min_val == 0 ? 0.0 : Math::log(min_val) / ln2;
+		double exp_max = Math::log(max_val) / ln2;
 		v = Math::pow(2, exp_min + (exp_max - exp_min) * p_value);
 	} else {
-		double percent = (get_max() - get_min()) * p_value;
-		if (get_step() > 0) {
-			double steps = std::round(percent / get_step());
-			v = steps * get_step() + get_min();
+		double percent = (max_val - min_val) * p_value;
+		const double step_val = shared->step;
+		if (step_val > 0) {
+			double steps = std::round(percent / step_val);
+			v = steps * step_val + min_val;
 		} else {
-			v = percent + get_min();
+			v = percent + min_val;
 		}
 	}
-	v = CLAMP(v, get_min(), get_max());
+	v = CLAMP(v, min_val, max_val);
 	set_value(v);
 }
 
 double Range::get_as_ratio() const {
-	if (Math::is_equal_approx(get_max(), get_min())) {
+	const double min_val = shared->min;
+	const double max_val = shared->max;
+	if (Math::is_equal_approx(max_val, min_val)) {
 		// Avoid division by zero.
 		return 1.0;
 	}
 
-	if (shared->exp_ratio && get_min() >= 0) {
-		double exp_min = get_min() == 0 ? 0.0 : Math::log(get_min()) / Math::log((double)2);
-		double exp_max = Math::log(get_max()) / Math::log((double)2);
-		double value = CLAMP(get_value(), shared->min, shared->max);
-		double v = Math::log(value) / Math::log((double)2);
+	const double value = CLAMP(shared->val, min_val, max_val);
+	if (shared->exp_ratio && min_val >= 0) {
+		const double ln2 = Math::log(2.0);
+		double exp_min = min_val == 0 ? 0.0 : Math::log(min_val) / ln2;
+		double exp_max = Math::log(max_val) / ln2;
+		double v = Math::log(value) / ln2;
 
 		return CLAMP((v - exp_min) / (exp_max - exp_min), 0, 1);
 	} else {
-		double value = CLAMP(get_value(), shared->min, shared->max);
-		return CLAMP((value - get_min()) / (get_max() - get_min()), 0, 1);
+		return CLAMP((value - min_val) / (max_val - min_val), 0, 1);
 	}
 }
 

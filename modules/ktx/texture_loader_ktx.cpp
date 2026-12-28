@@ -47,8 +47,12 @@ KTX_error_code ktx_read(ktxStream *stream, void *dst, const ktx_size_t count) {
 
 KTX_error_code ktx_skip(ktxStream *stream, const ktx_size_t count) {
 	Ref<FileAccess> *f = reinterpret_cast<Ref<FileAccess> *>(stream->data.custom_ptr.address);
-	for (ktx_size_t i = 0; i < count; ++i) {
-		(*f)->get_8();
+	FileAccess *fa = f->ptr();
+	const uint64_t pos = fa->get_position();
+	const uint64_t len = fa->get_length();
+	if (pos < len) {
+		const uint64_t remaining = len - pos;
+		fa->seek(count >= remaining ? len : pos + count);
 	}
 	return KTX_SUCCESS;
 }
@@ -292,11 +296,13 @@ static Ref<Image> load_from_file_access(Ref<FileAccess> f, Error *r_error) {
 					ERR_FAIL_V_MSG(Ref<Resource>(), "Invalid VK_FORMAT_UNDEFINED of KTX2 texture file.");
 				}
 				ktx_transcode_fmt_e ktxfmt;
+				const bool is_srgb = ktxTexture2_GetOETF_e(ktx_texture2) == KHR_DF_TRANSFER_SRGB;
+				RS *rs = RS::get_singleton();
 				switch (ktxTexture2_GetNumComponents(ktx_texture2)) {
 					case 1: {
-						if (ktxTexture2_GetOETF_e(ktx_texture2) == KHR_DF_TRANSFER_SRGB) { // TODO srgb native support
+						if (is_srgb) {
 							ktxfmt = KTX_TTF_RGBA32;
-						} else if (RS::get_singleton()->has_os_feature("rgtc")) {
+						} else if (rs->has_os_feature("rgtc")) {
 							ktxfmt = KTX_TTF_BC4_R;
 						} else {
 							ktxfmt = KTX_TTF_RGBA32;
@@ -304,9 +310,9 @@ static Ref<Image> load_from_file_access(Ref<FileAccess> f, Error *r_error) {
 						break;
 					}
 					case 2: {
-						if (ktxTexture2_GetOETF_e(ktx_texture2) == KHR_DF_TRANSFER_SRGB) { // TODO srgb native support
+						if (is_srgb) {
 							ktxfmt = KTX_TTF_RGBA32;
-						} else if (RS::get_singleton()->has_os_feature("rgtc")) {
+						} else if (rs->has_os_feature("rgtc")) {
 							ktxfmt = KTX_TTF_BC5_RG;
 						} else {
 							ktxfmt = KTX_TTF_RGBA32;
@@ -314,13 +320,13 @@ static Ref<Image> load_from_file_access(Ref<FileAccess> f, Error *r_error) {
 						break;
 					}
 					case 3: {
-						if (ktxTexture2_GetOETF_e(ktx_texture2) == KHR_DF_TRANSFER_SRGB) { // TODO: srgb native support
+						if (is_srgb) {
 							ktxfmt = KTX_TTF_RGBA32;
-						} else if (RS::get_singleton()->has_os_feature("bptc")) {
+						} else if (rs->has_os_feature("bptc")) {
 							ktxfmt = KTX_TTF_BC7_RGBA;
-						} else if (RS::get_singleton()->has_os_feature("s3tc")) {
+						} else if (rs->has_os_feature("s3tc")) {
 							ktxfmt = KTX_TTF_BC1_RGB;
-						} else if (RS::get_singleton()->has_os_feature("etc2")) {
+						} else if (rs->has_os_feature("etc2")) {
 							ktxfmt = KTX_TTF_ETC1_RGB;
 						} else {
 							ktxfmt = KTX_TTF_RGBA32;
@@ -328,15 +334,15 @@ static Ref<Image> load_from_file_access(Ref<FileAccess> f, Error *r_error) {
 						break;
 					}
 					case 4: {
-						if (ktxTexture2_GetOETF_e(ktx_texture2) == KHR_DF_TRANSFER_SRGB) { // TODO srgb native support
+						if (is_srgb) {
 							ktxfmt = KTX_TTF_RGBA32;
-						} else if (RS::get_singleton()->has_os_feature("astc")) {
+						} else if (rs->has_os_feature("astc")) {
 							ktxfmt = KTX_TTF_ASTC_4x4_RGBA;
-						} else if (RS::get_singleton()->has_os_feature("bptc")) {
+						} else if (rs->has_os_feature("bptc")) {
 							ktxfmt = KTX_TTF_BC7_RGBA;
-						} else if (RS::get_singleton()->has_os_feature("s3tc")) {
+						} else if (rs->has_os_feature("s3tc")) {
 							ktxfmt = KTX_TTF_BC3_RGBA;
-						} else if (RS::get_singleton()->has_os_feature("etc2")) {
+						} else if (rs->has_os_feature("etc2")) {
 							ktxfmt = KTX_TTF_ETC2_RGBA;
 						} else {
 							ktxfmt = KTX_TTF_RGBA32;
@@ -528,6 +534,8 @@ static Ref<Image> load_from_file_access(Ref<FileAccess> f, Error *r_error) {
 	Image::get_format_min_pixel_size(format, minw, minh);
 	int w = width;
 	int h = height;
+	const size_t max_data_size = (size_t)MIN<uint64_t>((uint64_t)SIZE_MAX, (uint64_t)INT64_MAX);
+	size_t total_size = 0;
 	for (uint32_t i = 0; i < mipmaps; ++i) {
 		ktx_size_t mip_size = ktxTexture_GetImageSize(ktx_texture, i);
 		size_t bw = w % block != 0 ? w + (block - w % block) : w;
@@ -541,22 +549,36 @@ static Ref<Image> load_from_file_access(Ref<FileAccess> f, Error *r_error) {
 				ERR_FAIL_V_MSG(Ref<Resource>(), "Unsupported padded KTX texture file.");
 			}
 			mipmaps = 1;
+			total_size = ktxTexture_GetImageSize(ktx_texture, 0);
 			break;
 		}
+		if (mip_size > max_data_size - total_size) {
+			ktxTexture_Destroy(ktx_texture);
+			ERR_FAIL_V_MSG(Ref<Resource>(), "KTX texture data size exceeds maximum supported size.");
+		}
+		total_size += mip_size;
 		w = MAX(minw, w >> 1);
 		h = MAX(minh, h >> 1);
 	}
 
-	for (uint32_t i = 0; i < mipmaps; ++i) {
-		ktx_size_t mip_size = ktxTexture_GetImageSize(ktx_texture, i);
-		ktx_size_t offset;
-		if (ktxTexture_GetImageOffset(ktx_texture, i, 0, 0, &offset) != KTX_SUCCESS) {
+	if (total_size > 0) {
+		if (src_data.resize_uninitialized(total_size) != OK) {
 			ktxTexture_Destroy(ktx_texture);
-			ERR_FAIL_V_MSG(Ref<Resource>(), "Invalid KTX texture file.");
+			ERR_FAIL_V_MSG(Ref<Resource>(), "Failed to allocate memory for KTX texture.");
 		}
-		int prev_size = src_data.size();
-		src_data.resize(prev_size + mip_size);
-		memcpy(src_data.ptrw() + prev_size, ktxTexture_GetData(ktx_texture) + offset, mip_size);
+		uint8_t *dst = src_data.ptrw();
+		const uint8_t *ktx_data = ktxTexture_GetData(ktx_texture);
+		size_t write_ofs = 0;
+		for (uint32_t i = 0; i < mipmaps; ++i) {
+			ktx_size_t mip_size = ktxTexture_GetImageSize(ktx_texture, i);
+			ktx_size_t offset;
+			if (ktxTexture_GetImageOffset(ktx_texture, i, 0, 0, &offset) != KTX_SUCCESS) {
+				ktxTexture_Destroy(ktx_texture);
+				ERR_FAIL_V_MSG(Ref<Resource>(), "Invalid KTX texture file.");
+			}
+			memcpy(dst + write_ofs, ktx_data + offset, mip_size);
+			write_ofs += mip_size;
+		}
 	}
 
 	Ref<Image> img = memnew(Image(width, height, mipmaps - 1, format, src_data));
@@ -583,7 +605,6 @@ Ref<Resource> ResourceFormatKTX::load(const String &p_path, const String &p_orig
 		return Ref<Resource>();
 	}
 
-	Ref<FileAccess> fref(f);
 	if (r_error) {
 		*r_error = ERR_FILE_CORRUPT;
 	}

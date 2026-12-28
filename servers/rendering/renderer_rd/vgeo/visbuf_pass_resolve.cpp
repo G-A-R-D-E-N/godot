@@ -174,10 +174,10 @@ void VisbufPass::resolve_materials(Ref<RenderSceneBuffersRD> p_render_buffers, c
 		fs_tex[i] = live_far_shadow_textures[i].is_valid() ? live_far_shadow_textures[i] : default_2d_arr;
 	}
 	RID cloud_tex = live_cloud_shadow_texture;
-	if (cloud_tex.is_null() && TextureStorage::get_singleton()) {
+	if ((cloud_tex.is_null() || !rd->texture_is_valid(cloud_tex)) && TextureStorage::get_singleton()) {
 		cloud_tex = TextureStorage::get_singleton()->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_WHITE);
 	}
-	if (sh_atlas.is_null() || shadow_sampler.is_null() || clamp_linear_sampler.is_null() || sh_buf.is_null() || rad_tex.is_null() || fs_tex[0].is_null() || cloud_tex.is_null() || live_dfg_texture.is_null() || live_aerial_texture.is_null() || live_volume_texture.is_null() || own_surface_textures[0].is_null()) {
+	if (sh_atlas.is_null() || shadow_sampler.is_null() || clamp_linear_sampler.is_null() || sh_buf.is_null() || rad_tex.is_null() || fs_tex[0].is_null() || cloud_tex.is_null() || !rd->texture_is_valid(cloud_tex) || live_dfg_texture.is_null() || live_aerial_texture.is_null() || live_volume_texture.is_null() || own_surface_textures[0].is_null()) {
 		WARN_PRINT_ONCE("A light texture was missing after the cluster depth was drawn. The clusters stay unlit in this picture.");
 		return;
 	}
@@ -242,6 +242,11 @@ void VisbufPass::resolve_materials(Ref<RenderSceneBuffersRD> p_render_buffers, c
 			uniforms.push_back(uniform);
 		}
 		uniform_set = usc->get_cache_vec(shader, 0, uniforms);
+		if (uniform_set.is_null() || !rd->uniform_set_is_valid(uniform_set)) {
+			cached_set.reset();
+			WARN_PRINT_ONCE("Could not create the resolve uniform set. The clusters stay unlit in this picture.");
+			return;
+		}
 		cached_set.store(uniform_set, r_keys.ptr(), r_keys.size());
 	}
 
@@ -330,6 +335,7 @@ void VisbufPass::begin_live_frame(const RenderDataRD *p_render_data, bool p_lead
 	for (int axis = 0; axis < 3; axis++) {
 		step_view.camera[axis] = float(p_render_data->scene_data->cam_transform.origin[axis]);
 	}
+	step_view.orthogonal = p_render_data->scene_data->cam_projection.is_orthogonal();
 	step_view.error_per_meter = MAX(get_lod_error_px(), 0.0f) / MAX(_get_proj_scale_y(p_render_data, p_render_data->render_buffers->get_internal_size()), 1e-4f);
 	VisbufGeometryPool *pool = VisbufGeometryPool::get_singleton_if_exists();
 	if (p_leads && pool && pool->get_step_chooser()) {
@@ -561,6 +567,7 @@ void VisbufPass::execute_resolve_pass(RenderDataRD *p_render_data, Ref<RenderSce
 	for (int i = 0; i < 4; i++) {
 		singleton->live_far_shadow_textures[i] = (ls_init && ls_init->has_far_shadow()) ? ls_init->get_directional_far_shadow_textures()[i] : RID();
 	}
+	singleton->live_cloud_shadow_texture = RID();
 	singleton->live_resolve_ubo = {};
 	singleton->live_own_light = p_own_light;
 

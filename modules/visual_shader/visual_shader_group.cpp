@@ -326,12 +326,10 @@ bool VisualShaderGroup::_set(const StringName &p_name, const Variant &p_value) {
 		const String node_info = prop_name_str.get_slicec('/', 2);
 		if (node_info == "node") {
 			const int id = index.to_int();
-			Ref<VisualShaderNodeGroupInput> input = graph->get_node_unchecked(id);
-			if (input.is_valid()) {
+			Ref<VisualShaderNode> node = graph->get_node_unchecked(id);
+			if (Ref<VisualShaderNodeGroupInput> input = node; input.is_valid()) {
 				input->set_group(this);
-			}
-			Ref<VisualShaderNodeGroupOutput> output = graph->get_node_unchecked(id);
-			if (output.is_valid()) {
+			} else if (Ref<VisualShaderNodeGroupOutput> output = node; output.is_valid()) {
 				output->set_group(this);
 			}
 		}
@@ -823,8 +821,9 @@ void VisualShaderNodeGroup::_update_default_input_values() {
 	for (int i = 0; i < get_input_port_count(); i++) {
 		const PortType type = get_input_port_type(i);
 		const Variant default_value_variant = VisualShaderNode::get_port_type_default_value_variant(type);
-		if (!default_input_values.has(i) ||
-				default_value_variant.get_type() != default_input_values[i].get_type()) {
+		const Variant *default_val = default_input_values.getptr(i);
+		if (!default_val ||
+				default_value_variant.get_type() != default_val->get_type()) {
 			set_input_port_default_value(i, default_value_variant);
 		}
 	}
@@ -1133,8 +1132,9 @@ void VisualShaderNodeGroupOutput::_group_changed() {
 	for (int i = 0; i < get_input_port_count(); i++) {
 		const PortType type = get_input_port_type(i);
 		const Variant default_value_variant = VisualShaderNode::get_port_type_default_value_variant(type);
-		if (!default_input_values.has(i) ||
-				default_value_variant.get_type() != default_input_values[i].get_type()) {
+		const Variant *default_val = default_input_values.getptr(i);
+		if (!default_val ||
+				default_value_variant.get_type() != default_val->get_type()) {
 			set_input_port_default_value(i, default_value_variant);
 		}
 	}

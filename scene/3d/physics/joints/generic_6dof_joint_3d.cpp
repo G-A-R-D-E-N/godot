@@ -423,126 +423,68 @@ void Generic6DOFJoint3D::_configure_joint(RID p_joint, PhysicsBody3D *body_a, Ph
 
 	local_b.orthonormalize();
 
-	PhysicsServer3D::get_singleton()->joint_make_generic_6dof(p_joint, body_a->get_rid(), local_a, body_b ? body_b->get_rid() : RID(), local_b);
+	PhysicsServer3D *ps = PhysicsServer3D::get_singleton();
+	ps->joint_make_generic_6dof(p_joint, body_a->get_rid(), local_a, body_b ? body_b->get_rid() : RID(), local_b);
 	for (int i = 0; i < PARAM_MAX; i++) {
 		const Param param = static_cast<Param>(i);
 		if (_should_replay_param(Vector3::AXIS_X, param)) {
-			PhysicsServer3D::get_singleton()->generic_6dof_joint_set_param(p_joint, Vector3::AXIS_X, PS3DE::G6DOFJointAxisParam(i), params_x[i]);
+			ps->generic_6dof_joint_set_param(p_joint, Vector3::AXIS_X, PS3DE::G6DOFJointAxisParam(i), params_x[i]);
 		}
 		if (_should_replay_param(Vector3::AXIS_Y, param)) {
-			PhysicsServer3D::get_singleton()->generic_6dof_joint_set_param(p_joint, Vector3::AXIS_Y, PS3DE::G6DOFJointAxisParam(i), params_y[i]);
+			ps->generic_6dof_joint_set_param(p_joint, Vector3::AXIS_Y, PS3DE::G6DOFJointAxisParam(i), params_y[i]);
 		}
 		if (_should_replay_param(Vector3::AXIS_Z, param)) {
-			PhysicsServer3D::get_singleton()->generic_6dof_joint_set_param(p_joint, Vector3::AXIS_Z, PS3DE::G6DOFJointAxisParam(i), params_z[i]);
+			ps->generic_6dof_joint_set_param(p_joint, Vector3::AXIS_Z, PS3DE::G6DOFJointAxisParam(i), params_z[i]);
 		}
 	}
 	for (int i = 0; i < FLAG_MAX; i++) {
-		PhysicsServer3D::get_singleton()->generic_6dof_joint_set_flag(p_joint, Vector3::AXIS_X, PS3DE::G6DOFJointAxisFlag(i), flags_x[i]);
-		PhysicsServer3D::get_singleton()->generic_6dof_joint_set_flag(p_joint, Vector3::AXIS_Y, PS3DE::G6DOFJointAxisFlag(i), flags_y[i]);
-		PhysicsServer3D::get_singleton()->generic_6dof_joint_set_flag(p_joint, Vector3::AXIS_Z, PS3DE::G6DOFJointAxisFlag(i), flags_z[i]);
+		ps->generic_6dof_joint_set_flag(p_joint, Vector3::AXIS_X, PS3DE::G6DOFJointAxisFlag(i), flags_x[i]);
+		ps->generic_6dof_joint_set_flag(p_joint, Vector3::AXIS_Y, PS3DE::G6DOFJointAxisFlag(i), flags_y[i]);
+		ps->generic_6dof_joint_set_flag(p_joint, Vector3::AXIS_Z, PS3DE::G6DOFJointAxisFlag(i), flags_z[i]);
 	}
 
 	if (has_angular_target_rotation) {
-		PhysicsServer3D::get_singleton()->generic_6dof_joint_set_angular_target_rotation(p_joint, angular_target_rotation);
+		ps->generic_6dof_joint_set_angular_target_rotation(p_joint, angular_target_rotation);
 	}
 }
 
 Generic6DOFJoint3D::Generic6DOFJoint3D() {
-	set_param_x(PARAM_LINEAR_LOWER_LIMIT, 0);
-	set_param_x(PARAM_LINEAR_UPPER_LIMIT, 0);
-	set_param_x(PARAM_LINEAR_LIMIT_SOFTNESS, 0.7);
-	set_param_x(PARAM_LINEAR_RESTITUTION, 0.5);
-	set_param_x(PARAM_LINEAR_DAMPING, 1.0);
-	set_param_x(PARAM_LINEAR_MOTOR_TARGET_VELOCITY, 0);
-	set_param_x(PARAM_LINEAR_MOTOR_FORCE_LIMIT, 0);
-	set_param_x(PARAM_LINEAR_SPRING_STIFFNESS, 0.01);
-	set_param_x(PARAM_LINEAR_SPRING_DAMPING, 0.01);
-	set_param_x(PARAM_LINEAR_SPRING_EQUILIBRIUM_POINT, 0.0);
-	set_param_x(PARAM_LINEAR_DRIVE_FORCE_LIMIT, FLT_MAX);
-	set_param_x(PARAM_ANGULAR_LOWER_LIMIT, 0);
-	set_param_x(PARAM_ANGULAR_UPPER_LIMIT, 0);
-	set_param_x(PARAM_ANGULAR_LIMIT_SOFTNESS, 0.5f);
-	set_param_x(PARAM_ANGULAR_DAMPING, 1.0f);
-	set_param_x(PARAM_ANGULAR_RESTITUTION, 0);
-	set_param_x(PARAM_ANGULAR_FORCE_LIMIT, 0);
-	set_param_x(PARAM_ANGULAR_ERP, 0.5);
-	set_param_x(PARAM_ANGULAR_MOTOR_TARGET_VELOCITY, 0);
-	set_param_x(PARAM_ANGULAR_MOTOR_FORCE_LIMIT, 300);
-	set_param_x(PARAM_ANGULAR_SPRING_STIFFNESS, 0);
-	set_param_x(PARAM_ANGULAR_SPRING_DAMPING, 0);
-	set_param_x(PARAM_ANGULAR_SPRING_EQUILIBRIUM_POINT, 0);
-	set_param_x(PARAM_ANGULAR_DRIVE_TORQUE_LIMIT, FLT_MAX);
+	params_x[PARAM_LINEAR_LOWER_LIMIT] = 0;
+	params_x[PARAM_LINEAR_UPPER_LIMIT] = 0;
+	params_x[PARAM_LINEAR_LIMIT_SOFTNESS] = 0.7;
+	params_x[PARAM_LINEAR_RESTITUTION] = 0.5;
+	params_x[PARAM_LINEAR_DAMPING] = 1.0;
+	params_x[PARAM_LINEAR_MOTOR_TARGET_VELOCITY] = 0;
+	params_x[PARAM_LINEAR_MOTOR_FORCE_LIMIT] = 0;
+	params_x[PARAM_LINEAR_SPRING_STIFFNESS] = 0.01;
+	params_x[PARAM_LINEAR_SPRING_DAMPING] = 0.01;
+	params_x[PARAM_LINEAR_SPRING_EQUILIBRIUM_POINT] = 0.0;
+	params_x[PARAM_LINEAR_DRIVE_FORCE_LIMIT] = FLT_MAX;
+	params_x[PARAM_ANGULAR_LOWER_LIMIT] = 0;
+	params_x[PARAM_ANGULAR_UPPER_LIMIT] = 0;
+	params_x[PARAM_ANGULAR_LIMIT_SOFTNESS] = 0.5f;
+	params_x[PARAM_ANGULAR_DAMPING] = 1.0f;
+	params_x[PARAM_ANGULAR_RESTITUTION] = 0;
+	params_x[PARAM_ANGULAR_FORCE_LIMIT] = 0;
+	params_x[PARAM_ANGULAR_ERP] = 0.5;
+	params_x[PARAM_ANGULAR_MOTOR_TARGET_VELOCITY] = 0;
+	params_x[PARAM_ANGULAR_MOTOR_FORCE_LIMIT] = 300;
+	params_x[PARAM_ANGULAR_SPRING_STIFFNESS] = 0;
+	params_x[PARAM_ANGULAR_SPRING_DAMPING] = 0;
+	params_x[PARAM_ANGULAR_SPRING_EQUILIBRIUM_POINT] = 0;
+	params_x[PARAM_ANGULAR_DRIVE_TORQUE_LIMIT] = FLT_MAX;
 
-	set_flag_x(FLAG_ENABLE_ANGULAR_LIMIT, true);
-	set_flag_x(FLAG_ENABLE_LINEAR_LIMIT, true);
-	set_flag_x(FLAG_ENABLE_ANGULAR_SPRING, false);
-	set_flag_x(FLAG_ENABLE_LINEAR_SPRING, false);
-	set_flag_x(FLAG_ENABLE_ANGULAR_MOTOR, false);
-	set_flag_x(FLAG_ENABLE_LINEAR_MOTOR, false);
+	flags_x[FLAG_ENABLE_ANGULAR_LIMIT] = true;
+	flags_x[FLAG_ENABLE_LINEAR_LIMIT] = true;
+	flags_x[FLAG_ENABLE_ANGULAR_SPRING] = false;
+	flags_x[FLAG_ENABLE_LINEAR_SPRING] = false;
+	flags_x[FLAG_ENABLE_ANGULAR_MOTOR] = false;
+	flags_x[FLAG_ENABLE_LINEAR_MOTOR] = false;
 
-	set_param_y(PARAM_LINEAR_LOWER_LIMIT, 0);
-	set_param_y(PARAM_LINEAR_UPPER_LIMIT, 0);
-	set_param_y(PARAM_LINEAR_LIMIT_SOFTNESS, 0.7);
-	set_param_y(PARAM_LINEAR_RESTITUTION, 0.5);
-	set_param_y(PARAM_LINEAR_DAMPING, 1.0);
-	set_param_y(PARAM_LINEAR_MOTOR_TARGET_VELOCITY, 0);
-	set_param_y(PARAM_LINEAR_MOTOR_FORCE_LIMIT, 0);
-	set_param_y(PARAM_LINEAR_SPRING_STIFFNESS, 0.01);
-	set_param_y(PARAM_LINEAR_SPRING_DAMPING, 0.01);
-	set_param_y(PARAM_LINEAR_SPRING_EQUILIBRIUM_POINT, 0.0);
-	set_param_y(PARAM_LINEAR_DRIVE_FORCE_LIMIT, FLT_MAX);
-	set_param_y(PARAM_ANGULAR_LOWER_LIMIT, 0);
-	set_param_y(PARAM_ANGULAR_UPPER_LIMIT, 0);
-	set_param_y(PARAM_ANGULAR_LIMIT_SOFTNESS, 0.5f);
-	set_param_y(PARAM_ANGULAR_DAMPING, 1.0f);
-	set_param_y(PARAM_ANGULAR_RESTITUTION, 0);
-	set_param_y(PARAM_ANGULAR_FORCE_LIMIT, 0);
-	set_param_y(PARAM_ANGULAR_ERP, 0.5);
-	set_param_y(PARAM_ANGULAR_MOTOR_TARGET_VELOCITY, 0);
-	set_param_y(PARAM_ANGULAR_MOTOR_FORCE_LIMIT, 300);
-	set_param_y(PARAM_ANGULAR_SPRING_STIFFNESS, 0);
-	set_param_y(PARAM_ANGULAR_SPRING_DAMPING, 0);
-	set_param_y(PARAM_ANGULAR_SPRING_EQUILIBRIUM_POINT, 0);
-	set_param_y(PARAM_ANGULAR_DRIVE_TORQUE_LIMIT, FLT_MAX);
-
-	set_flag_y(FLAG_ENABLE_ANGULAR_LIMIT, true);
-	set_flag_y(FLAG_ENABLE_LINEAR_LIMIT, true);
-	set_flag_y(FLAG_ENABLE_ANGULAR_SPRING, false);
-	set_flag_y(FLAG_ENABLE_LINEAR_SPRING, false);
-	set_flag_y(FLAG_ENABLE_ANGULAR_MOTOR, false);
-	set_flag_y(FLAG_ENABLE_LINEAR_MOTOR, false);
-
-	set_param_z(PARAM_LINEAR_LOWER_LIMIT, 0);
-	set_param_z(PARAM_LINEAR_UPPER_LIMIT, 0);
-	set_param_z(PARAM_LINEAR_LIMIT_SOFTNESS, 0.7);
-	set_param_z(PARAM_LINEAR_RESTITUTION, 0.5);
-	set_param_z(PARAM_LINEAR_DAMPING, 1.0);
-	set_param_z(PARAM_LINEAR_MOTOR_TARGET_VELOCITY, 0);
-	set_param_z(PARAM_LINEAR_MOTOR_FORCE_LIMIT, 0);
-	set_param_z(PARAM_LINEAR_SPRING_STIFFNESS, 0.01);
-	set_param_z(PARAM_LINEAR_SPRING_DAMPING, 0.01);
-	set_param_z(PARAM_LINEAR_SPRING_EQUILIBRIUM_POINT, 0.0);
-	set_param_z(PARAM_LINEAR_DRIVE_FORCE_LIMIT, FLT_MAX);
-	set_param_z(PARAM_ANGULAR_LOWER_LIMIT, 0);
-	set_param_z(PARAM_ANGULAR_UPPER_LIMIT, 0);
-	set_param_z(PARAM_ANGULAR_LIMIT_SOFTNESS, 0.5f);
-	set_param_z(PARAM_ANGULAR_DAMPING, 1.0f);
-	set_param_z(PARAM_ANGULAR_RESTITUTION, 0);
-	set_param_z(PARAM_ANGULAR_FORCE_LIMIT, 0);
-	set_param_z(PARAM_ANGULAR_ERP, 0.5);
-	set_param_z(PARAM_ANGULAR_MOTOR_TARGET_VELOCITY, 0);
-	set_param_z(PARAM_ANGULAR_MOTOR_FORCE_LIMIT, 300);
-	set_param_z(PARAM_ANGULAR_SPRING_STIFFNESS, 0);
-	set_param_z(PARAM_ANGULAR_SPRING_DAMPING, 0);
-	set_param_z(PARAM_ANGULAR_SPRING_EQUILIBRIUM_POINT, 0);
-	set_param_z(PARAM_ANGULAR_DRIVE_TORQUE_LIMIT, FLT_MAX);
-
-	set_flag_z(FLAG_ENABLE_ANGULAR_LIMIT, true);
-	set_flag_z(FLAG_ENABLE_LINEAR_LIMIT, true);
-	set_flag_z(FLAG_ENABLE_ANGULAR_SPRING, false);
-	set_flag_z(FLAG_ENABLE_LINEAR_SPRING, false);
-	set_flag_z(FLAG_ENABLE_ANGULAR_MOTOR, false);
-	set_flag_z(FLAG_ENABLE_LINEAR_MOTOR, false);
+	memcpy(params_y, params_x, sizeof(params_x));
+	memcpy(params_z, params_x, sizeof(params_x));
+	memcpy(flags_y, flags_x, sizeof(flags_x));
+	memcpy(flags_z, flags_x, sizeof(flags_x));
 
 	setting_default_params = false;
 }

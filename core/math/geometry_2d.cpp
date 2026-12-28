@@ -105,12 +105,16 @@ Vector<Vector<Vector2>> Geometry2D::decompose_many_polygons_in_convex(const Vect
 	}
 
 	decomp.resize(out_poly.size());
+	Vector<Vector2> *decomp_ptr = decomp.is_empty() ? nullptr : decomp.ptrw();
 	int idx = 0;
 	for (TPPLPoly &tp : out_poly) {
-		decomp.write[idx].resize(tp.GetNumPoints());
-
-		for (int64_t i = 0; i < tp.GetNumPoints(); i++) {
-			decomp.write[idx].write[i] = tp.GetPoint(i);
+		int64_t num_points = tp.GetNumPoints();
+		decomp_ptr[idx].resize(num_points);
+		if (num_points > 0) {
+			Vector2 *poly_ptr = decomp_ptr[idx].ptrw();
+			for (int64_t i = 0; i < num_points; i++) {
+				poly_ptr[i] = tp.GetPoint(i);
+			}
 		}
 
 		idx++;
@@ -153,9 +157,12 @@ void Geometry2D::make_atlas(const Vector<Size2i> &p_rects, Vector<Point2i> &r_re
 
 	Vector<_AtlasWorkRect> wrects;
 	wrects.resize(p_rects.size());
-	for (int i = 0; i < p_rects.size(); i++) {
-		wrects.write[i].s = p_rects[i];
-		wrects.write[i].idx = i;
+	{
+		_AtlasWorkRect *wrects_init = wrects.ptrw();
+		for (int i = 0; i < p_rects.size(); i++) {
+			wrects_init[i].s = p_rects[i];
+			wrects_init[i].idx = i;
+		}
 	}
 	wrects.sort();
 	int widest = wrects[0].s.width;
@@ -172,35 +179,35 @@ void Geometry2D::make_atlas(const Vector<Size2i> &p_rects, Vector<Point2i> &r_re
 
 		Vector<int> hmax;
 		hmax.resize(w);
-		for (int j = 0; j < w; j++) {
-			hmax.write[j] = 0;
-		}
+		int *hmax_ptr = hmax.ptrw();
+		memset(hmax_ptr, 0, sizeof(int) * w);
 
 		// Place them.
 		int ofs = 0;
 		int limit_h = 0;
+		_AtlasWorkRect *wrects_ptr = wrects.ptrw();
 		for (int j = 0; j < wrects.size(); j++) {
-			if (ofs + wrects[j].s.width > w) {
+			if (ofs + wrects_ptr[j].s.width > w) {
 				ofs = 0;
 			}
 
 			int from_y = 0;
-			for (int k = 0; k < wrects[j].s.width; k++) {
-				if (hmax[ofs + k] > from_y) {
-					from_y = hmax[ofs + k];
+			for (int k = 0; k < wrects_ptr[j].s.width; k++) {
+				if (hmax_ptr[ofs + k] > from_y) {
+					from_y = hmax_ptr[ofs + k];
 				}
 			}
 
-			wrects.write[j].p.x = ofs;
-			wrects.write[j].p.y = from_y;
-			int end_h = from_y + wrects[j].s.height;
-			int end_w = ofs + wrects[j].s.width;
+			wrects_ptr[j].p.x = ofs;
+			wrects_ptr[j].p.y = from_y;
+			int end_h = from_y + wrects_ptr[j].s.height;
+			int end_w = ofs + wrects_ptr[j].s.width;
 			if (ofs == 0) {
 				limit_h = end_h;
 			}
 
-			for (int k = 0; k < wrects[j].s.width; k++) {
-				hmax.write[ofs + k] = end_h;
+			for (int k = 0; k < wrects_ptr[j].s.width; k++) {
+				hmax_ptr[ofs + k] = end_h;
 			}
 
 			if (end_h > max_h) {
@@ -212,7 +219,7 @@ void Geometry2D::make_atlas(const Vector<Size2i> &p_rects, Vector<Point2i> &r_re
 			}
 
 			if (ofs == 0 || end_h > limit_h) { // While h limit not reached, keep stacking.
-				ofs += wrects[j].s.width;
+				ofs += wrects_ptr[j].s.width;
 			}
 		}
 
@@ -239,9 +246,11 @@ void Geometry2D::make_atlas(const Vector<Size2i> &p_rects, Vector<Point2i> &r_re
 	}
 
 	r_result.resize(p_rects.size());
+	Point2i *res_ptr = r_result.ptrw();
+	const Vector<_AtlasWorkRect> &best_rects = results[best].result;
 
 	for (int i = 0; i < p_rects.size(); i++) {
-		r_result.write[results[best].result[i].idx] = results[best].result[i].p;
+		res_ptr[best_rects[i].idx] = best_rects[i].p;
 	}
 
 	r_size = Size2(results[best].max_w, results[best].max_h);
@@ -296,15 +305,19 @@ Vector<Vector<Point2>> Geometry2D::_polypaths_do_operation(PolyBooleanOperation 
 
 	Vector<Vector<Point2>> polypaths;
 	polypaths.resize(paths.size());
+	Vector<Point2> *polypaths_ptr = polypaths.is_empty() ? nullptr : polypaths.ptrw();
 	for (PathsD::size_type i = 0; i < paths.size(); i++) {
 		const PathD &path = paths[i];
 
 		Vector<Vector2> polypath;
 		polypath.resize(path.size());
-		for (PathsD::size_type j = 0; j < path.size(); ++j) {
-			polypath.set(j, Point2(static_cast<real_t>(path[j].x), static_cast<real_t>(path[j].y)));
+		if (!polypath.is_empty()) {
+			Vector2 *pp_ptr = polypath.ptrw();
+			for (PathsD::size_type j = 0; j < path.size(); ++j) {
+				pp_ptr[j] = Point2(static_cast<real_t>(path[j].x), static_cast<real_t>(path[j].y));
+			}
 		}
-		polypaths.set(i, polypath);
+		polypaths_ptr[i] = polypath;
 	}
 	return polypaths;
 }
@@ -356,15 +369,19 @@ Vector<Vector<Point2>> Geometry2D::_polypath_offset(const Vector<Point2> &p_poly
 
 	Vector<Vector<Point2>> polypaths;
 	polypaths.resize(paths.size());
+	Vector<Point2> *polypaths_ptr = polypaths.is_empty() ? nullptr : polypaths.ptrw();
 	for (PathsD::size_type i = 0; i < paths.size(); ++i) {
 		const PathD &path = paths[i];
 
 		Vector<Vector2> polypath2;
 		polypath2.resize(path.size());
-		for (PathsD::size_type j = 0; j < path.size(); ++j) {
-			polypath2.set(j, Point2(static_cast<real_t>(path[j].x), static_cast<real_t>(path[j].y)));
+		if (!polypath2.is_empty()) {
+			Vector2 *pp_ptr = polypath2.ptrw();
+			for (PathsD::size_type j = 0; j < path.size(); ++j) {
+				pp_ptr[j] = Point2(static_cast<real_t>(path[j].x), static_cast<real_t>(path[j].y));
+			}
 		}
-		polypaths.set(i, polypath2);
+		polypaths_ptr[i] = polypath2;
 	}
 	return polypaths;
 }
@@ -380,13 +397,16 @@ Vector<Vector3i> Geometry2D::partial_pack_rects(const Vector<Vector2i> &p_sizes,
 	Vector<stbrp_rect> rects;
 	rects.resize(p_sizes.size());
 
-	for (int i = 0; i < p_sizes.size(); i++) {
-		rects.write[i].id = i;
-		rects.write[i].w = p_sizes[i].width;
-		rects.write[i].h = p_sizes[i].height;
-		rects.write[i].x = 0;
-		rects.write[i].y = 0;
-		rects.write[i].was_packed = 0;
+	if (!p_sizes.is_empty()) {
+		stbrp_rect *rects_ptr = rects.ptrw();
+		for (int i = 0; i < p_sizes.size(); i++) {
+			rects_ptr[i].id = i;
+			rects_ptr[i].w = p_sizes[i].width;
+			rects_ptr[i].h = p_sizes[i].height;
+			rects_ptr[i].x = 0;
+			rects_ptr[i].y = 0;
+			rects_ptr[i].was_packed = 0;
+		}
 	}
 
 	stbrp_pack_rects(&context, rects.ptrw(), rects.size());
@@ -394,8 +414,12 @@ Vector<Vector3i> Geometry2D::partial_pack_rects(const Vector<Vector2i> &p_sizes,
 	Vector<Vector3i> ret;
 	ret.resize(p_sizes.size());
 
-	for (int i = 0; i < p_sizes.size(); i++) {
-		ret.write[rects[i].id] = Vector3i(rects[i].x, rects[i].y, rects[i].was_packed != 0 ? 1 : 0);
+	if (!p_sizes.is_empty()) {
+		Vector3i *ret_ptr = ret.ptrw();
+		const stbrp_rect *rects_r = rects.ptr();
+		for (int i = 0; i < p_sizes.size(); i++) {
+			ret_ptr[rects_r[i].id] = Vector3i(rects_r[i].x, rects_r[i].y, rects_r[i].was_packed != 0 ? 1 : 0);
+		}
 	}
 
 	return ret;
