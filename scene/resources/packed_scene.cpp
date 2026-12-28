@@ -164,7 +164,8 @@ Ref<Resource> SceneState::get_remap_resource(const Ref<Resource> &p_resource, Ha
 	ERR_FAIL_COND_V(p_resource.is_null(), Ref<Resource>());
 
 	// Find the shared copy of the source resource.
-	HashMap<Ref<Resource>, Ref<Resource>>::Iterator R = remap_cache[p_for_scene].find(p_resource);
+	HashMap<Ref<Resource>, Ref<Resource>> &scene_remap = remap_cache[p_for_scene];
+	HashMap<Ref<Resource>, Ref<Resource>>::Iterator R = scene_remap.find(p_resource);
 	if (R) {
 		return R->value;
 	}
@@ -173,7 +174,7 @@ Ref<Resource> SceneState::get_remap_resource(const Ref<Resource> &p_resource, Ha
 
 	if (reuse_fallback) {
 		// The fallback resource can only be mapped at most once when it is valid.
-		for (const KeyValue<Ref<Resource>, Ref<Resource>> &E : remap_cache[p_for_scene]) {
+		for (const KeyValue<Ref<Resource>, Ref<Resource>> &E : scene_remap) {
 			if (E.value == p_fallback) {
 				reuse_fallback = false;
 				break;
@@ -203,8 +204,8 @@ Ref<Resource> SceneState::get_remap_resource(const Ref<Resource> &p_resource, Ha
 	}
 
 	// A copy of the source resource is required to overwrite the previous one.
-	Ref<Resource> local_dupe = p_resource->duplicate_for_local_scene(p_for_scene, remap_cache[p_for_scene]);
-	remap_cache[p_for_scene][p_resource] = local_dupe;
+	Ref<Resource> local_dupe = p_resource->duplicate_for_local_scene(p_for_scene, scene_remap);
+	scene_remap[p_resource] = local_dupe;
 	return local_dupe;
 }
 
@@ -265,13 +266,15 @@ Node *SceneState::_instantiate(GenEditState p_edit_state, LocalVector<DeferredNo
 
 	const NodeData *nd = &nodes[0];
 
-	Node **ret_nodes = (Node **)alloca(sizeof(Node *) * nc);
-	ret_nodes[0] = nullptr; // Sidesteps "maybe uninitialized" false-positives on GCC.
+	LocalVector<Node *> ret_nodes_vec;
+	ret_nodes_vec.resize_initialized(static_cast<uint32_t>(nc));
+	Node **ret_nodes = ret_nodes_vec.ptr();
 
+	LocalVector<uint32_t> child_counts_vec;
 	uint32_t *child_counts = nullptr;
 	if (nc > 16) {
-		child_counts = (uint32_t *)alloca(sizeof(uint32_t) * nc);
-		memset(child_counts, 0, sizeof(uint32_t) * nc);
+		child_counts_vec.resize_initialized(static_cast<uint32_t>(nc));
+		child_counts = child_counts_vec.ptr();
 		for (int i = 1; i < nc; i++) {
 			const int p = nd[i].parent;
 			if (!(p & FLAG_ID_IS_PATH) && p >= 0 && p < nc) {
@@ -484,7 +487,9 @@ Node *SceneState::_instantiate(GenEditState p_edit_state, LocalVector<DeferredNo
 				if (unlikely(!missing_resource_properties.is_empty())) {
 					missing_resource_properties.clear();
 				}
-				const bool fast_3d_ok = !is_editor && !missing_node && node->get_script_instance() == nullptr;
+#ifndef _3D_DISABLED
+				const bool fast_3d_ok = !is_editor && !missing_node && !meta_key_cache._has_loaded_extensions();
+#endif
 
 				for (int j = 0; j < nprop_count; j++) {
 					bool valid;
@@ -564,8 +569,9 @@ Node *SceneState::_instantiate(GenEditState p_edit_state, LocalVector<DeferredNo
 								} else if (p_edit_state == GEN_EDIT_STATE_MAIN) {
 									Ref<Resource> res(local_res);
 									Node *base = (i == 0 || node->is_instance()) ? node : (node->get_owner() ? node->get_owner() : ret_nodes[0]);
-									res->configure_for_local_scene(base, resources_local_to_scenes[base]);
-									resources_local_to_scenes[base][res] = res;
+									HashMap<Ref<Resource>, Ref<Resource>> &base_map = resources_local_to_scenes[base];
+									res->configure_for_local_scene(base, base_map);
+									base_map[res] = res;
 								}
 							}
 						} else if (unlikely(is_inherited_scene)) {
@@ -615,7 +621,7 @@ Node *SceneState::_instantiate(GenEditState p_edit_state, LocalVector<DeferredNo
 						if (set_valid && !meta_key_cache.try_apply_metadata(node, nprops[j].name, prop_name, *val_ptr, is_editor)) {
 							bool fast_applied = false;
 #ifndef _3D_DISABLED
-							if (fast_3d_ok) {
+							if (fast_3d_ok && node->get_script_instance() == nullptr) {
 								if (prop_name == sn_transform && val_ptr->get_type() == Variant::TRANSFORM3D) {
 									if (Node3D *n3d = Object::cast_to<Node3D>(node)) {
 										n3d->set_transform(val_ptr->operator Transform3D());
@@ -862,13 +868,12 @@ Node *SceneState::_instantiate(GenEditState p_edit_state, LocalVector<DeferredNo
 
 		Callable callable(cto, snames[c.method]);
 
-		Array binds;
-
-		for (int bind : c.binds) {
-			binds.push_back(props[bind]);
-		}
-
-		if (!binds.is_empty()) {
+		if (!c.binds.is_empty()) {
+			Array binds;
+			binds.resize(c.binds.size());
+			for (int b = 0; b < c.binds.size(); b++) {
+				binds[b] = props[c.binds[b]];
+			}
 			callable = callable.bindv(binds);
 		}
 
@@ -910,20 +915,21 @@ Variant SceneState::make_local_resource(Variant &p_value, const SceneState::Node
 	}
 
 	// Find the shared copy of the source resource.
-	HashMap<Ref<Resource>, Ref<Resource>>::Iterator R = p_resources_local_to_scenes[base].find(res);
+	HashMap<Ref<Resource>, Ref<Resource>> &base_map = p_resources_local_to_scenes[base];
+	HashMap<Ref<Resource>, Ref<Resource>>::Iterator R = base_map.find(res);
 	if (R) {
 		return R->value;
 	}
 
 	if (p_edit_state == GEN_EDIT_STATE_MAIN) { // For the main scene, use the resource as is
-		res->configure_for_local_scene(base, p_resources_local_to_scenes[base]);
-		p_resources_local_to_scenes[base][res] = res;
+		res->configure_for_local_scene(base, base_map);
+		base_map[res] = res;
 		return res;
 	}
 
 	// For instances, a copy must be made.
-	Ref<Resource> local_dupe = res->duplicate_for_local_scene(base, p_resources_local_to_scenes[base]);
-	p_resources_local_to_scenes[base][res] = local_dupe;
+	Ref<Resource> local_dupe = res->duplicate_for_local_scene(base, base_map);
+	base_map[res] = local_dupe;
 	return local_dupe;
 }
 
@@ -937,10 +943,27 @@ Array SceneState::setup_resources_in_array(Array &p_array_to_scan, const SceneSt
 }
 
 Dictionary SceneState::setup_resources_in_dictionary(Dictionary &p_dictionary_to_scan, const SceneState::NodeData &p_n, HashMap<Node *, HashMap<Ref<Resource>, Ref<Resource>>> &p_resources_local_to_scenes, Node *p_node, const StringName p_sname, int p_i, Node **p_ret_nodes, SceneState::GenEditState p_edit_state) const {
-	const Array keys = p_dictionary_to_scan.keys();
-	const Array values = p_dictionary_to_scan.values();
+	bool found_local = false;
+	for (const KeyValue<Variant, Variant> &kv : p_dictionary_to_scan) {
+		if (kv.value.get_type() == Variant::OBJECT) {
+			Ref<Resource> res = kv.value;
+			if (res.is_valid() && res->is_local_to_scene()) {
+				found_local = true;
+				break;
+			}
+		}
+		if (kv.key.get_type() == Variant::OBJECT) {
+			Ref<Resource> res = kv.key;
+			if (res.is_valid() && res->is_local_to_scene()) {
+				found_local = true;
+				break;
+			}
+		}
+	}
 
-	if (has_local_resource(values) || has_local_resource(keys)) {
+	if (found_local) {
+		const Array keys = p_dictionary_to_scan.keys();
+		const Array values = p_dictionary_to_scan.values();
 		Array duplicated_keys = keys.duplicate(true);
 		Array duplicated_values = values.duplicate(true);
 
@@ -958,31 +981,36 @@ Dictionary SceneState::setup_resources_in_dictionary(Dictionary &p_dictionary_to
 
 bool SceneState::has_local_resource(const Array &p_array) const {
 	for (int i = 0; i < p_array.size(); i++) {
-		Ref<Resource> res = p_array[i];
-		if (res.is_valid() && res->is_local_to_scene()) {
-			return true;
+		if (p_array[i].get_type() == Variant::OBJECT) {
+			Ref<Resource> res = p_array[i];
+			if (res.is_valid() && res->is_local_to_scene()) {
+				return true;
+			}
 		}
 	}
 	return false;
 }
 
 static int _nm_get_string(const String &p_string, HashMap<StringName, int> &name_map) {
-	if (name_map.has(p_string)) {
-		return name_map[p_string];
+	const StringName sname(p_string);
+	const int *existing = name_map.getptr(sname);
+	if (existing) {
+		return *existing;
 	}
 
 	int idx = name_map.size();
-	name_map[p_string] = idx;
+	name_map.insert(sname, idx);
 	return idx;
 }
 
 static int _vm_get_variant(const Variant &p_variant, HashMap<Variant, int> &variant_map) {
-	if (variant_map.has(p_variant)) {
-		return variant_map[p_variant];
+	const int *existing = variant_map.getptr(p_variant);
+	if (existing) {
+		return *existing;
 	}
 
 	int idx = variant_map.size();
-	variant_map[p_variant] = idx;
+	variant_map.insert(p_variant, idx);
 	return idx;
 }
 

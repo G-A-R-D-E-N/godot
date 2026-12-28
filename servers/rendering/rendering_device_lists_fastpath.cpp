@@ -43,9 +43,9 @@ void RenderingDevice::draw_list_submit_fast_batch(DrawListID p_list, const FastD
 	draw_graph.reserve_draw_list_bytes(p_count * 160u);
 
 	const bool fast_barriers = driver_honors_pipeline_barriers && descriptor_set_batching;
-	const bool read_ahead = GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/read_ahead");
 	static constexpr uint32_t FAR_AHEAD = 12;
 	static constexpr uint32_t NEAR_AHEAD = 6;
+	const bool read_ahead = p_count > FAR_AHEAD && GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/read_ahead");
 	struct Upcoming {
 		const VertexArray *vertex_array = nullptr;
 		const UniformSet *sets[2] = {};
@@ -95,6 +95,10 @@ void RenderingDevice::draw_list_submit_fast_batch(DrawListID p_list, const FastD
 		if (item.vertex_array != draw_list.state.vertex_array) {
 			VertexArray *va = vertex_array_owner.get_or_null(item.vertex_array);
 			if (unlikely(va == nullptr)) {
+				continue;
+			}
+			if (unlikely(va->buffers.size() > 32)) {
+				ERR_PRINT("Vertex array buffer count exceeded the maximum supported binding count (32).");
 				continue;
 			}
 			if (unlikely(!va->transfer_worker_indices.is_empty())) {
@@ -294,30 +298,45 @@ bool RenderingDevice::_compute_list_bind_dirty_sets(bool p_allow_batching) {
 		}
 	}
 
+	if (!found_first_set) {
+		return true;
+	}
+
+	constexpr uint32_t MAX_BATCH_DYNAMIC_BUFFERS = 8u;
+	uint32_t batch_dynamic_count = 0u;
 	for (uint32_t i = first_set_index; i < compute_list.state.set_count; i++) {
 		if (compute_list.state.sets[i].pipeline_expected_format == 0 || compute_list.state.sets[i].bound) {
 			continue;
 		}
 		UniformSet *uniform_set = compute_list.state.sets[i].uniform_set_ptr;
 		if (p_allow_batching) {
-			if (valid_set_count > 0 && i - last_set_index > 1) {
+			if (valid_set_count > 0 && (i - last_set_index > 1 || batch_dynamic_count + uniform_set->dynamic_buffer_count > MAX_BATCH_DYNAMIC_BUFFERS)) {
 				draw_graph.add_compute_list_bind_uniform_sets(compute_list.state.pipeline_shader_driver_id, VectorView<RDD::UniformSetID>(valid_descriptor_ids, valid_set_count), first_set_index, valid_set_count);
 				first_set_index = i;
 				valid_set_count = 1;
 				valid_descriptor_ids[0] = compute_list.state.sets[i].uniform_set_driver_id;
+				batch_dynamic_count = uniform_set->dynamic_buffer_count;
 			} else {
 				if (valid_set_count == 0) {
 					first_set_index = i;
+					batch_dynamic_count = 0u;
 				}
 				valid_descriptor_ids[valid_set_count++] = compute_list.state.sets[i].uniform_set_driver_id;
+				batch_dynamic_count += uniform_set->dynamic_buffer_count;
 			}
 			last_set_index = i;
 		} else {
 			draw_graph.add_compute_list_bind_uniform_set(compute_list.state.pipeline_shader_driver_id, compute_list.state.sets[i].uniform_set_driver_id, i);
 		}
-		_uniform_set_update_shared(uniform_set);
-		_uniform_set_update_clears(uniform_set);
-		draw_graph.add_compute_list_usages(uniform_set->draw_trackers, uniform_set->draw_trackers_usage);
+		if (unlikely(!uniform_set->shared_textures_to_update.is_empty())) {
+			_uniform_set_update_shared(uniform_set);
+		}
+		if (unlikely(!uniform_set->pending_clear_textures.is_empty())) {
+			_uniform_set_update_clears(uniform_set);
+		}
+		if (unlikely(!uniform_set->draw_trackers.is_empty())) {
+			draw_graph.add_compute_list_usages(uniform_set->draw_trackers, uniform_set->draw_trackers_usage);
+		}
 		compute_list.state.sets[i].bound = true;
 	}
 

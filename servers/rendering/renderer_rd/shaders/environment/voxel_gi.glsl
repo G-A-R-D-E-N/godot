@@ -277,6 +277,9 @@ bool compute_light_at_pos(uint index, vec3 pos, vec3 normal, inout vec3 light, i
 	if (!compute_light_vector(index, pos, attenuation, light_pos)) {
 		return false;
 	}
+	if (attenuation < 0.01) {
+		return false;
+	}
 
 	vec3 light_delta = pos - light_pos;
 	float light_len2 = dot(light_delta, light_delta);
@@ -286,8 +289,8 @@ bool compute_light_at_pos(uint index, vec3 pos, vec3 normal, inout vec3 light, i
 	light_dir = light_delta * inversesqrt(light_len2);
 
 	bool has_normal = dot(normal, normal) > 0.04;
-	if (attenuation < 0.01 || (has_normal && dot(normal, light_dir) >= 0)) {
-		return false; //not facing the light, or attenuation is near zero
+	if (has_normal && dot(normal, light_dir) >= 0) {
+		return false; //not facing the light
 	}
 
 	if (lights.data[index].has_shadow) {

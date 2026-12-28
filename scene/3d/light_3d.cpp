@@ -173,7 +173,8 @@ AABB Light3D::get_aabb() const {
 		return AABB(Vector3(-1, -1, -1), Vector3(2, 2, 2));
 
 	} else if (type == RSE::LIGHT_OMNI) {
-		return AABB(Vector3(-1, -1, -1) * param[PARAM_RANGE], Vector3(2, 2, 2) * param[PARAM_RANGE]);
+		const real_t range = param[PARAM_RANGE];
+		return AABB(Vector3(-1, -1, -1) * range, Vector3(2, 2, 2) * range);
 
 	} else if (type == RSE::LIGHT_SPOT) {
 		real_t cone_slant_height = param[PARAM_RANGE];
@@ -190,8 +191,9 @@ AABB Light3D::get_aabb() const {
 		float len = param[PARAM_RANGE];
 
 		const AreaLight3D *l = Object::cast_to<const AreaLight3D>(this);
-		float width = l->get_area_size().x / 2.0 + len;
-		float height = l->get_area_size().y / 2.0 + len;
+		const Vector2 area_size = l->get_area_size();
+		float width = area_size.x / 2.0 + len;
+		float height = area_size.y / 2.0 + len;
 
 		return AABB(-Vector3(width, height, 0), Vector3(width * 2, height * 2, -len));
 	}
@@ -310,7 +312,8 @@ void Light3D::_update_visibility() {
 		if (!Engine::get_singleton()->is_editor_hint()) {
 			editor_ok = false;
 		} else {
-			editor_ok = (get_tree()->get_edited_scene_root() && (this == get_tree()->get_edited_scene_root() || get_owner() == get_tree()->get_edited_scene_root()));
+			Node *edited_scene_root = get_tree()->get_edited_scene_root();
+			editor_ok = (edited_scene_root && (this == edited_scene_root || get_owner() == edited_scene_root));
 		}
 	}
 #else
@@ -344,16 +347,17 @@ bool Light3D::is_editor_only() const {
 }
 
 void Light3D::_validate_property(PropertyInfo &p_property) const {
-	if (get_light_type() != RSE::LIGHT_DIRECTIONAL && (p_property.name == "light_angular_distance" || p_property.name == "light_intensity_lux")) {
+	const RSE::LightType light_type = get_light_type();
+	if (light_type != RSE::LIGHT_DIRECTIONAL && (p_property.name == "light_angular_distance" || p_property.name == "light_intensity_lux")) {
 		// Angular distance and Light Intensity Lux are only used in DirectionalLight3D.
 		p_property.usage = PROPERTY_USAGE_NONE;
-	} else if (get_light_type() == RSE::LIGHT_DIRECTIONAL && p_property.name == "light_intensity_lumens") {
+	} else if (light_type == RSE::LIGHT_DIRECTIONAL && p_property.name == "light_intensity_lumens") {
 		p_property.usage = PROPERTY_USAGE_NONE;
 	} else if (!GLOBAL_GET_CACHED(bool, "rendering/lights_and_shadows/use_physical_light_units") && (p_property.name == "light_intensity_lumens" || p_property.name == "light_intensity_lux" || p_property.name == "light_temperature")) {
 		p_property.usage = PROPERTY_USAGE_NONE;
-	} else if (get_light_type() == RSE::LIGHT_AREA && p_property.name == "light_projector") {
+	} else if (light_type == RSE::LIGHT_AREA && p_property.name == "light_projector") {
 		p_property.usage = PROPERTY_USAGE_NONE;
-	} else if (get_light_type() == RSE::LIGHT_AREA && (p_property.name == "shadow_contact_shadows_allow" || p_property.name == "shadow_contact_shadows_blur")) {
+	} else if (light_type == RSE::LIGHT_AREA && (p_property.name == "shadow_contact_shadows_allow" || p_property.name == "shadow_contact_shadows_blur")) {
 		p_property.usage = PROPERTY_USAGE_NONE;
 	}
 }
@@ -538,11 +542,12 @@ Light3D::Light3D() {
 }
 
 Light3D::~Light3D() {
-	ERR_FAIL_NULL(RenderingServer::get_singleton());
+	RenderingServer *rs = RenderingServer::get_singleton();
+	ERR_FAIL_NULL(rs);
 	set_base(RID());
 
 	if (light.is_valid()) {
-		RenderingServer::get_singleton()->free_rid(light);
+		rs->free_rid(light);
 	}
 }
 
@@ -815,8 +820,11 @@ OmniLight3D::ShadowMode OmniLight3D::get_shadow_mode() const {
 PackedStringArray OmniLight3D::get_configuration_warnings() const {
 	PackedStringArray warnings = Light3D::get_configuration_warnings();
 
-	if (get_projector().is_valid() && (OS::get_singleton()->get_current_rendering_method() == "gl_compatibility" || OS::get_singleton()->get_current_rendering_method() == "dummy")) {
-		warnings.push_back(RTR("Projector textures are not supported when using the Compatibility renderer yet. Support will be added in a future release."));
+	if (get_projector().is_valid()) {
+		const String rendering_method = OS::get_singleton()->get_current_rendering_method();
+		if (rendering_method == "gl_compatibility" || rendering_method == "dummy") {
+			warnings.push_back(RTR("Projector textures are not supported when using the Compatibility renderer yet. Support will be added in a future release."));
+		}
 	}
 
 	return warnings;
@@ -847,8 +855,11 @@ PackedStringArray SpotLight3D::get_configuration_warnings() const {
 		warnings.push_back(RTR("A SpotLight3D with an angle wider than 90 degrees cannot cast shadows."));
 	}
 
-	if (get_projector().is_valid() && (OS::get_singleton()->get_current_rendering_method() == "gl_compatibility" || OS::get_singleton()->get_current_rendering_method() == "dummy")) {
-		warnings.push_back(RTR("Projector textures are not supported when using the Compatibility renderer yet. Support will be added in a future release."));
+	if (get_projector().is_valid()) {
+		const String rendering_method = OS::get_singleton()->get_current_rendering_method();
+		if (rendering_method == "gl_compatibility" || rendering_method == "dummy") {
+			warnings.push_back(RTR("Projector textures are not supported when using the Compatibility renderer yet. Support will be added in a future release."));
+		}
 	}
 
 	return warnings;

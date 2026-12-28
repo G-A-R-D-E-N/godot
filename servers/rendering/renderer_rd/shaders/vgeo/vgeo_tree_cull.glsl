@@ -103,22 +103,26 @@ layout(push_constant, std430) uniform Params {
 	uint pad1;
 } params;
 
-TreeBox vgeo_get_child_box(uint p_node, uint p_child) {
-	uint shift = (p_child & 3u) * 8u;
+TreeBox vgeo_get_child_box_loaded(TreeNode p_node, uint p_child) {
+	uint shift = (p_child & 3u) << 3u;
 	uvec3 low;
 	uvec3 high;
 	if (p_child < 4u) {
-		low = uvec3(nodes.items[p_node].low[0], nodes.items[p_node].low[2], nodes.items[p_node].low[4]);
-		high = uvec3(nodes.items[p_node].high[0], nodes.items[p_node].high[2], nodes.items[p_node].high[4]);
+		low = uvec3(p_node.low[0], p_node.low[2], p_node.low[4]);
+		high = uvec3(p_node.high[0], p_node.high[2], p_node.high[4]);
 	} else {
-		low = uvec3(nodes.items[p_node].low[1], nodes.items[p_node].low[3], nodes.items[p_node].low[5]);
-		high = uvec3(nodes.items[p_node].high[1], nodes.items[p_node].high[3], nodes.items[p_node].high[5]);
+		low = uvec3(p_node.low[1], p_node.low[3], p_node.low[5]);
+		high = uvec3(p_node.high[1], p_node.high[3], p_node.high[5]);
 	}
-	vec3 origin = nodes.items[p_node].origin_slack.xyz;
-	vec3 grid_step = nodes.items[p_node].step_mask.xyz;
+	vec3 origin = p_node.origin_slack.xyz;
+	vec3 grid_step = p_node.step_mask.xyz;
 	vec3 low_corner = origin + vec3((low >> shift) & 0xFFu) * grid_step;
 	vec3 high_corner = origin + vec3((high >> shift) & 0xFFu) * grid_step;
 	return TreeBox((low_corner + high_corner) * 0.5, (high_corner - low_corner) * 0.5);
+}
+
+TreeBox vgeo_get_child_box(uint p_node, uint p_child) {
+	return vgeo_get_child_box_loaded(nodes.items[p_node], p_child);
 }
 
 bool vgeo_box_in_frustum(TreeBox p_box, float p_slack) {
@@ -138,16 +142,30 @@ bool vgeo_project_box(mat4 p_view_proj, TreeBox p_box, out vec2 r_min, out vec2 
 	vec4 dx = p_view_proj[0] * p_box.extents.x;
 	vec4 dy = p_view_proj[1] * p_box.extents.y;
 	vec4 dz = p_view_proj[2] * p_box.extents.z;
-	for (int i = 0; i < 8; i++) {
-		vec4 corner = center + (((i & 1) != 0) ? dx : -dx) + (((i & 2) != 0) ? dy : -dy) + (((i & 4) != 0) ? dz : -dz);
-		if (corner.w <= 1e-4) {
+	vec4 mx = center - dx;
+	vec4 px = center + dx;
+	vec4 xy[4] = vec4[4](mx - dy, px - dy, mx + dy, px + dy);
+	for (int i = 0; i < 4; i++) {
+		vec4 c0 = xy[i] - dz;
+		if (c0.w <= 1e-4) {
 			return false;
 		}
-		vec3 ndc = corner.xyz / corner.w;
-		r_min = min(r_min, ndc.xy * 0.5 + 0.5);
-		r_max = max(r_max, ndc.xy * 0.5 + 0.5);
-		r_nearest_z = max(r_nearest_z, ndc.z);
+		vec3 ndc0 = c0.xyz * (1.0 / c0.w);
+		r_min = min(r_min, ndc0.xy);
+		r_max = max(r_max, ndc0.xy);
+		r_nearest_z = max(r_nearest_z, ndc0.z);
+
+		vec4 c1 = xy[i] + dz;
+		if (c1.w <= 1e-4) {
+			return false;
+		}
+		vec3 ndc1 = c1.xyz * (1.0 / c1.w);
+		r_min = min(r_min, ndc1.xy);
+		r_max = max(r_max, ndc1.xy);
+		r_nearest_z = max(r_nearest_z, ndc1.z);
 	}
+	r_min = r_min * 0.5 + 0.5;
+	r_max = r_max * 0.5 + 0.5;
 	return true;
 }
 
@@ -193,36 +211,65 @@ bool vgeo_box_is_hidden(TreeBox p_box) {
 	return nearest_z < farthest * 0.9999;
 }
 
-void vgeo_count_dispatch(uint p_slot, bool p_refused) {
-	if ((p_slot & 63u) != 0u) {
+void vgeo_count_dispatch_range(uint p_first, uint p_end, bool p_refused) {
+	if (p_end <= p_first) {
+		return;
+	}
+	uint groups = ((p_end + 63u) >> 6u) - ((p_first + 63u) >> 6u);
+	if (groups == 0u) {
 		return;
 	}
 	if (p_refused) {
-		atomicAdd(refused_dispatch.x, 1u);
+		atomicAdd(refused_dispatch.x, groups);
 	} else {
-		atomicAdd(passed_dispatch.x, 1u);
+		atomicAdd(passed_dispatch.x, groups);
 	}
 }
 
-void vgeo_queue_node(uint p_look, uint p_node, bool p_refused) {
+void vgeo_queue_nodes(uint p_look, uint p_child_base, uint p_mask, uint p_count, bool p_refused) {
+	if (p_count == 0u) {
+		return;
+	}
 	uint queue_look = p_refused ? 1u : p_look;
-	uint slot = atomicAdd(state.counts[queue_look * TREE_MAX_LEVELS + params.level - 1u], 1u);
-	queue.items[queue_look * params.queue_stride + params.child_from + slot] = p_node | (p_refused ? TREE_TEST_AGAIN : 0u);
-	vgeo_count_dispatch(slot, p_refused);
+	uint base = atomicAdd(state.counts[(queue_look << 3u) + params.level - 1u], p_count);
+	vgeo_count_dispatch_range(base, base + p_count, p_refused);
+	uint dst_base = queue_look * params.queue_stride + params.child_from + base;
+	uint tag = p_refused ? TREE_TEST_AGAIN : 0u;
+	uint m = p_mask;
+	uint off = 0u;
+	while (m != 0u) {
+		uint c = uint(findLSB(m));
+		m &= m - 1u;
+		queue.items[dst_base + off] = (p_child_base + c) | tag;
+		off++;
+	}
 }
 
-void vgeo_list_copy(uint p_look, uint p_place, bool p_refused) {
+void vgeo_list_copies(uint p_look, uint p_place_base, uint p_mask, uint p_count, bool p_refused) {
+	if (p_count == 0u) {
+		return;
+	}
 	bool is_first_list = p_look == 0u && !p_refused;
-	uint slot = atomicAdd(counters.values[is_first_list ? COUNTER_LISTED_OBJECTS : COUNTER_HIDDEN_OBJECTS], 1u);
-	if (slot < params.max_copies) {
-		hidden_objects.items[(is_first_list ? params.max_copies : 0u) + slot] = copies.items[p_place];
-		vgeo_count_dispatch(slot, p_refused);
+	uint base = atomicAdd(counters.values[is_first_list ? COUNTER_LISTED_OBJECTS : COUNTER_HIDDEN_OBJECTS], p_count);
+	uint write_end = min(base + p_count, params.max_copies);
+	if (base >= write_end) {
+		return;
+	}
+	vgeo_count_dispatch_range(base, write_end, p_refused);
+	uint dst_base = (is_first_list ? params.max_copies : 0u) + base;
+	uint m = p_mask;
+	uint off = 0u;
+	while (m != 0u && base + off < write_end) {
+		uint c = uint(findLSB(m));
+		m &= m - 1u;
+		hidden_objects.items[dst_base + off] = copies.items[p_place_base + c];
+		off++;
 	}
 }
 
 void vgeo_add_stat(uint p_look, uint p_stat, uint p_count) {
 	if (p_count > 0u) {
-		atomicAdd(state.stats[p_look * STAT_COUNT + p_stat], p_count);
+		atomicAdd(state.stats[(p_look << 3u) + p_stat], p_count);
 	}
 }
 
@@ -237,14 +284,14 @@ void main() {
 		}
 		node = params.node_from + index;
 	} else {
-		if (index >= state.counts[look * TREE_MAX_LEVELS + params.level]) {
+		if (index >= state.counts[(look << 3u) + params.level]) {
 			return;
 		}
 		uint queued = queue.items[look * params.queue_stride + params.node_from + index];
 		node = queued & ~TREE_TEST_AGAIN;
 		if ((queued & TREE_TEST_AGAIN) != 0u) {
 			uint place = node - params.node_from;
-			bool still_hidden = vgeo_box_is_hidden(vgeo_get_child_box(params.parent_from + place / TREE_WIDTH, place % TREE_WIDTH));
+			bool still_hidden = vgeo_box_is_hidden(vgeo_get_child_box(params.parent_from + (place >> 3u), place & 7u));
 			if (collects_stats) {
 				vgeo_add_stat(look, STAT_NODES_TESTED, 1u);
 				vgeo_add_stat(look, STAT_NODES_HIDDEN, still_hidden ? 1u : 0u);
@@ -256,20 +303,24 @@ void main() {
 	}
 
 	bool holds_copies = params.level == 0u;
-	uint mask = uint(nodes.items[node].step_mask.w);
-	float slack = nodes.items[node].origin_slack.w;
-	uint first_child = (node - params.node_from) * TREE_WIDTH;
+	TreeNode cur_node = nodes.items[node];
+	uint mask = uint(cur_node.step_mask.w) & ((1u << TREE_WIDTH) - 1u);
+	float slack = cur_node.origin_slack.w;
+	uint first_child = (node - params.node_from) << 3u;
 	uint tested = 0u;
 	uint out_of_view = 0u;
 	uint too_small = 0u;
 	uint hidden = 0u;
+	uint hidden_queued = 0u;
 	uint passed = 0u;
-	for (uint child = 0u; child < TREE_WIDTH; child++) {
-		if ((mask & (1u << child)) == 0u) {
-			continue;
-		}
+	uint passed_mask = 0u;
+	uint hidden_mask = 0u;
+	uint rem = mask;
+	while (rem != 0u) {
+		uint child = uint(findLSB(rem));
+		rem &= rem - 1u;
 		tested++;
-		TreeBox box = vgeo_get_child_box(node, child);
+		TreeBox box = vgeo_get_child_box_loaded(cur_node, child);
 		if (!vgeo_box_in_frustum(box, slack)) {
 			out_of_view++;
 			continue;
@@ -284,14 +335,19 @@ void main() {
 			if (look == 1u) {
 				continue;
 			}
+			hidden_queued++;
+			hidden_mask |= 1u << child;
 		} else {
 			passed++;
+			passed_mask |= 1u << child;
 		}
-		if (holds_copies) {
-			vgeo_list_copy(look, first_child + child, is_hidden);
-		} else {
-			vgeo_queue_node(look, params.child_from + first_child + child, is_hidden);
-		}
+	}
+	if (holds_copies) {
+		vgeo_list_copies(look, first_child, passed_mask, passed, false);
+		vgeo_list_copies(look, first_child, hidden_mask, hidden_queued, true);
+	} else {
+		vgeo_queue_nodes(look, params.child_from + first_child, passed_mask, passed, false);
+		vgeo_queue_nodes(look, params.child_from + first_child, hidden_mask, hidden_queued, true);
 	}
 
 	if (collects_stats) {

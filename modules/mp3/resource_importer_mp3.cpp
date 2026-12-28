@@ -96,11 +96,11 @@ void ResourceImporterMP3::show_advanced_options(const String &p_path) {
 #endif
 
 Error ResourceImporterMP3::import(ResourceUID::ID p_source_id, const String &p_source_file, const String &p_save_path, const HashMap<StringName, Variant> &p_options, List<String> *r_platform_variants, List<String> *r_gen_files, Variant *r_metadata) {
-	bool loop = p_options["loop"];
-	float loop_offset = p_options["loop_offset"];
-	double bpm = p_options["bpm"];
-	float beat_count = p_options["beat_count"];
-	float bar_beats = p_options["bar_beats"];
+	bool loop = p_options[SNAME("loop")];
+	float loop_offset = p_options[SNAME("loop_offset")];
+	double bpm = p_options[SNAME("bpm")];
+	float beat_count = p_options[SNAME("beat_count")];
+	float bar_beats = p_options[SNAME("bar_beats")];
 
 	Ref<AudioStreamMP3> mp3_stream = AudioStreamMP3::load_from_file(p_source_file);
 	if (mp3_stream.is_null()) {

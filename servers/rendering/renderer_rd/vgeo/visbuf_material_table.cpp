@@ -962,7 +962,7 @@ uint32_t VisbufMaterialTable::get_material_state(RID p_material_rid, bool p_uses
 	} else if (reason == REJECT_TEXTURE_NOT_READY && free_texture_slots.is_empty() && texture_rids.size() >= MAX_BINDLESS_TEXTURES) {
 		reason = REJECT_TABLE_FULL;
 	}
-	return STATE_MATERIAL_REFUSED + reason;
+	return uint32_t(STATE_MATERIAL_REFUSED) + uint32_t(reason);
 }
 
 static bool _clear_dead_tex_ref(uint32_t &r_index, uint32_t &r_flags, uint32_t p_flag_bit, const bool *p_dead, uint32_t p_live_count) {
@@ -1062,6 +1062,7 @@ void VisbufMaterialTable::_collect_lost_textures() {
 	if (!any_dead) {
 		return;
 	}
+	MaterialStorage *ms = MaterialStorage::get_singleton();
 	for (uint32_t mi = 0; mi < materials.size(); mi++) {
 		VisbufMaterialDescGpu &m = materials[mi];
 		bool changed = _clear_dead_tex_ref(m.albedo_tex_index, m.flags, MAT_FLAG_HAS_ALBEDO_TEX, dead, MAX_BINDLESS_TEXTURES);
@@ -1073,7 +1074,7 @@ void VisbufMaterialTable::_collect_lost_textures() {
 		if (changed) {
 			material_versions[mi] = 0;
 			_mark_material_dirty(mi);
-			MaterialStorage::get_singleton()->visbuf_look_up_again(material_rids[mi]);
+			ms->visbuf_look_up_again(material_rids[mi]);
 		}
 	}
 }
@@ -1118,11 +1119,12 @@ bool VisbufMaterialTable::_create_texture_list_copy(TextureList &r_list) {
 	for (uint32_t i = 0; i < MAX_BINDLESS_TEXTURES; i++) {
 		textures_ptr[i] = !can_update && i < texture_rids.size() && texture_rids[i].is_valid() ? texture_rids[i] : default_white;
 	}
-	Vector<RD::Uniform> uniforms;
-	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 0, linear_sampler));
-	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, textures));
+	const RD::Uniform uniforms[2] = {
+		RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 0, linear_sampler),
+		RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, textures),
+	};
 	TextureListCopy copy;
-	copy.set = rd->uniform_set_create(uniforms, r_list.shader, 1);
+	copy.set = rd->uniform_set_create(VectorView(uniforms, 2), r_list.shader, 1);
 	if (copy.set.is_null()) {
 		return false;
 	}
@@ -1138,8 +1140,13 @@ bool VisbufMaterialTable::_create_texture_list_copy(TextureList &r_list) {
 bool VisbufMaterialTable::_prepare_texture_list(TextureList &r_list, RID p_shader) {
 	RD *rd = RD::get_singleton();
 	bool stale = r_list.shader != p_shader;
-	for (const TextureListCopy &copy : r_list.copies) {
-		stale = stale || !rd->uniform_set_is_valid(copy.set);
+	if (!stale) {
+		for (const TextureListCopy &copy : r_list.copies) {
+			if (!rd->uniform_set_is_valid(copy.set)) {
+				stale = true;
+				break;
+			}
+		}
 	}
 	if (stale || (!r_list.copies.is_empty() && !r_list.copies[r_list.current].pending.is_empty() && !rd->uniform_sets_can_update_textures())) {
 		_free_texture_list(r_list);
@@ -1208,13 +1215,16 @@ bool VisbufMaterialTable::flush_and_prepare(RID p_resolve_shader, RID p_hw_shade
 		linear_sampler = rd->sampler_create(ss);
 	}
 
-	for (TextureList *list : { &resolve_list, &hw_list }) {
-		for (TextureListCopy &copy : list->copies) {
-			for (const uint32_t slot : changed_texture_slots) {
-				copy.pending.push_back(slot);
+	if (!changed_texture_slots.is_empty()) {
+		for (TextureList *list : { &resolve_list, &hw_list }) {
+			for (TextureListCopy &copy : list->copies) {
+				copy.pending.reserve(copy.pending.size() + changed_texture_slots.size());
+				for (const uint32_t slot : changed_texture_slots) {
+					copy.pending.push_back(slot);
+				}
 			}
 		}
+		changed_texture_slots.clear();
 	}
-	changed_texture_slots.clear();
 	return _prepare_texture_list(resolve_list, p_resolve_shader) && (p_hw_shader.is_null() || _prepare_texture_list(hw_list, p_hw_shader));
 }

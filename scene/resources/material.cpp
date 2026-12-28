@@ -454,11 +454,8 @@ void ShaderMaterial::set_shader_parameter(const StringName &p_param, const Varia
 }
 
 Variant ShaderMaterial::get_shader_parameter(const StringName &p_param) const {
-	if (param_cache.has(p_param)) {
-		return param_cache[p_param];
-	} else {
-		return Variant();
-	}
+	const Variant *val = param_cache.getptr(p_param);
+	return val ? *val : Variant();
 }
 
 Ref<ShaderMaterial> ShaderMaterial::duplicate_with_shader(const Ref<Shader> &p_shader, const TypedArray<StringName> &p_uniforms) const {
@@ -470,8 +467,8 @@ Ref<ShaderMaterial> ShaderMaterial::duplicate_with_shader(const Ref<Shader> &p_s
 	dst->set_shader(p_shader);
 	const int n = p_uniforms.size();
 	for (int i = 0; i < n; i++) {
-		const StringName name = p_uniforms[i];
-		const Variant *val = param_cache.getptr(name);
+		const StringName uniform_name = p_uniforms[i];
+		const Variant *val = param_cache.getptr(uniform_name);
 		if (!val || val->get_type() == Variant::NIL) {
 			continue;
 		}
@@ -481,8 +478,8 @@ Ref<ShaderMaterial> ShaderMaterial::duplicate_with_shader(const Ref<Shader> &p_s
 				continue;
 			}
 		}
-		dst->remap_cache["shader_parameter/" + name.string()] = name;
-		dst->param_cache.insert(name, *val);
+		dst->remap_cache["shader_parameter/" + uniform_name.string()] = uniform_name;
+		dst->param_cache.insert(uniform_name, *val);
 	}
 	List<StringName> metas;
 	get_meta_list(&metas);
@@ -3158,11 +3155,11 @@ Ref<Material> BaseMaterial3D::get_material_for_2d(bool p_shaded, Transparency p_
 	key |= ((int8_t)p_alpha_antialiasing_mode & 0x07) << 13; // Bits 13-15.
 	key |= ((int8_t)p_texture_repeat & 0x01) << 16;
 
-	if (materials_for_2d.has(key)) {
+	if (const Ref<StandardMaterial3D> *mat = materials_for_2d.getptr(key)) {
 		if (r_shader_rid) {
-			*r_shader_rid = materials_for_2d[key]->get_shader_rid();
+			*r_shader_rid = (*mat)->get_shader_rid();
 		}
-		return materials_for_2d[key];
+		return *mat;
 	}
 
 	Ref<StandardMaterial3D> material;
@@ -4141,12 +4138,13 @@ BaseMaterial3D::~BaseMaterial3D() {
 
 	{
 		MutexLock lock(shader_map_mutex);
-		if (shader_map.has(current_key)) {
-			shader_map[current_key].users--;
-			if (shader_map[current_key].users == 0) {
+		HashMap<MaterialKey, ShaderData, MaterialKey>::Iterator E = shader_map.find(current_key);
+		if (E) {
+			E->value.users--;
+			if (E->value.users == 0) {
 				// Deallocate shader which is no longer in use.
-				RS::get_singleton()->free_rid(shader_map[current_key].shader);
-				shader_map.erase(current_key);
+				RS::get_singleton()->free_rid(E->value.shader);
+				shader_map.remove(E);
 			}
 		}
 	}

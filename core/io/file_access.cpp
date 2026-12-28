@@ -412,14 +412,15 @@ class CharBuffer {
 			return false;
 		}
 
+		char *dst = vector.ptrw();
 		if (buffer == stack_buffer) { // first chunk?
 
 			for (int64_t i = 0; i < written; i++) {
-				vector.write[i] = stack_buffer[i];
+				dst[i] = stack_buffer[i];
 			}
 		}
 
-		buffer = vector.ptrw();
+		buffer = dst;
 		capacity = vector.size();
 		ERR_FAIL_COND_V(written >= capacity, false);
 

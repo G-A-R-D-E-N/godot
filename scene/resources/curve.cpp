@@ -529,16 +529,19 @@ void Curve::_bake() const {
 	_baked_cache.clear();
 
 	_baked_cache.resize(_bake_resolution);
+	real_t *cache_ptr = _baked_cache.is_empty() ? nullptr : _baked_cache.ptrw();
 
+	const real_t domain_range = get_domain_range();
+	const real_t denom = static_cast<real_t>(_bake_resolution - 1);
 	for (int i = 1; i < _bake_resolution - 1; ++i) {
-		real_t x = get_domain_range() * i / static_cast<real_t>(_bake_resolution - 1) + _min_domain;
+		real_t x = domain_range * i / denom + _min_domain;
 		real_t y = sample(x);
-		_baked_cache.write[i] = y;
+		cache_ptr[i] = y;
 	}
 
-	if (_points.size() != 0) {
-		_baked_cache.write[0] = _points[0].position.y;
-		_baked_cache.write[_baked_cache.size() - 1] = _points[_points.size() - 1].position.y;
+	if (_points.size() != 0 && !_baked_cache.is_empty()) {
+		cache_ptr[0] = _points[0].position.y;
+		cache_ptr[_baked_cache.size() - 1] = _points[_points.size() - 1].position.y;
 	}
 
 	_baked_cache_dirty = false;
@@ -1224,12 +1227,13 @@ PackedVector2Array Curve2D::tessellate(int p_max_stages, real_t p_tolerance) con
 	Vector<RBMap<real_t, Vector2>> midpoints;
 
 	midpoints.resize(points.size() - 1);
+	RBMap<real_t, Vector2> *midpoints_ptr = midpoints.is_empty() ? nullptr : midpoints.ptrw();
 
 	int pc = 1;
 	for (uint32_t i = 0; i < points.size() - 1; i++) {
-		_bake_segment2d(midpoints.write[i], 0, 1, points[i].position, points[i].out, points[i + 1].position, points[i + 1].in, 0, p_max_stages, p_tolerance);
+		_bake_segment2d(midpoints_ptr[i], 0, 1, points[i].position, points[i].out, points[i + 1].position, points[i + 1].in, 0, p_max_stages, p_tolerance);
 		pc++;
-		pc += midpoints[i].size();
+		pc += midpoints_ptr[i].size();
 	}
 
 	tess.resize(pc);
@@ -1255,9 +1259,10 @@ Vector<RBMap<real_t, Vector2>> Curve2D::_tessellate_even_length(int p_max_stages
 	ERR_FAIL_COND_V_MSG(points.size() < 2, midpoints, "Curve must have at least 2 control point");
 
 	midpoints.resize(points.size() - 1);
+	RBMap<real_t, Vector2> *midpoints_ptr = midpoints.is_empty() ? nullptr : midpoints.ptrw();
 
 	for (uint32_t i = 0; i < points.size() - 1; i++) {
-		_bake_segment2d_even_length(midpoints.write[i], 0, 1, points[i].position, points[i].out, points[i + 1].position, points[i + 1].in, 0, p_max_stages, p_length);
+		_bake_segment2d_even_length(midpoints_ptr[i], 0, 1, points[i].position, points[i].out, points[i + 1].position, points[i + 1].in, 0, p_max_stages, p_length);
 	}
 	return midpoints;
 }
@@ -2233,17 +2238,18 @@ PackedVector3Array Curve3D::tessellate(int p_max_stages, real_t p_tolerance) con
 
 	const int num_intervals = closed ? points.size() : points.size() - 1;
 	midpoints.resize(num_intervals);
+	RBMap<real_t, Vector3> *midpoints_ptr = midpoints.is_empty() ? nullptr : midpoints.ptrw();
 
 	// Point Count: Begins at 1 to account for the last point.
 	int pc = 1;
 	for (int i = 0; i < num_intervals; i++) {
 		if (!closed || i < num_intervals - 1) {
-			_bake_segment3d(midpoints.write[i], 0, 1, points[i].position, points[i].out, points[i + 1].position, points[i + 1].in, 0, p_max_stages, p_tolerance);
+			_bake_segment3d(midpoints_ptr[i], 0, 1, points[i].position, points[i].out, points[i + 1].position, points[i + 1].in, 0, p_max_stages, p_tolerance);
 		} else {
-			_bake_segment3d(midpoints.write[i], 0, 1, points[i].position, points[i].out, points[0].position, points[0].in, 0, p_max_stages, p_tolerance);
+			_bake_segment3d(midpoints_ptr[i], 0, 1, points[i].position, points[i].out, points[0].position, points[0].in, 0, p_max_stages, p_tolerance);
 		}
 		pc++;
-		pc += midpoints[i].size();
+		pc += midpoints_ptr[i].size();
 	}
 
 	tess.resize(pc);
@@ -2274,12 +2280,13 @@ Vector<RBMap<real_t, Vector3>> Curve3D::_tessellate_even_length(int p_max_stages
 
 	const int num_intervals = closed ? points.size() : points.size() - 1;
 	midpoints.resize(num_intervals);
+	RBMap<real_t, Vector3> *midpoints_ptr = midpoints.is_empty() ? nullptr : midpoints.ptrw();
 
 	for (int i = 0; i < num_intervals; i++) {
 		if (!closed || i < num_intervals - 1) {
-			_bake_segment3d_even_length(midpoints.write[i], 0, 1, points[i].position, points[i].out, points[i + 1].position, points[i + 1].in, 0, p_max_stages, p_length);
+			_bake_segment3d_even_length(midpoints_ptr[i], 0, 1, points[i].position, points[i].out, points[i + 1].position, points[i + 1].in, 0, p_max_stages, p_length);
 		} else {
-			_bake_segment3d_even_length(midpoints.write[i], 0, 1, points[i].position, points[i].out, points[0].position, points[0].in, 0, p_max_stages, p_length);
+			_bake_segment3d_even_length(midpoints_ptr[i], 0, 1, points[i].position, points[i].out, points[0].position, points[0].in, 0, p_max_stages, p_length);
 		}
 	}
 	return midpoints;

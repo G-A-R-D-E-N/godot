@@ -122,21 +122,23 @@ void AudioStreamPlaybackWAV::decode_samples(const Depth *p_src, AudioFrame *p_ds
 					-1, -1, -1, -1, 2, 4, 6, 8
 				};
 
-				for (int i = 0; i < (is_stereo ? 2 : 1); i++) {
+				constexpr int channels = is_stereo ? 2 : 1;
+				for (int i = 0; i < channels; i++) {
+					AudioStreamPlaybackWAV::IMA_ADPCM_State &st = p_ima_adpcm[i];
 					int16_t nibble, diff, step;
 
-					p_ima_adpcm[i].last_nibble++;
+					st.last_nibble++;
 
-					uint8_t nbb = p_src[(p_ima_adpcm[i].last_nibble >> 1) * (is_stereo ? 2 : 1) + i];
-					nibble = (p_ima_adpcm[i].last_nibble & 1) ? (nbb >> 4) : (nbb & 0xF);
-					step = _ima_adpcm_step_table[p_ima_adpcm[i].step_index];
+					uint8_t nbb = p_src[(st.last_nibble >> 1) * channels + i];
+					nibble = (st.last_nibble & 1) ? (nbb >> 4) : (nbb & 0xF);
+					step = _ima_adpcm_step_table[st.step_index];
 
-					p_ima_adpcm[i].step_index += _ima_adpcm_index_table[nibble];
-					if (p_ima_adpcm[i].step_index < 0) {
-						p_ima_adpcm[i].step_index = 0;
+					st.step_index += _ima_adpcm_index_table[nibble];
+					if (st.step_index < 0) {
+						st.step_index = 0;
 					}
-					if (p_ima_adpcm[i].step_index > 88) {
-						p_ima_adpcm[i].step_index = 88;
+					if (st.step_index > 88) {
+						st.step_index = 88;
 					}
 
 					diff = step >> 3;
@@ -153,17 +155,17 @@ void AudioStreamPlaybackWAV::decode_samples(const Depth *p_src, AudioFrame *p_ds
 						diff = -diff;
 					}
 
-					p_ima_adpcm[i].predictor += diff;
-					if (p_ima_adpcm[i].predictor < -0x8000) {
-						p_ima_adpcm[i].predictor = -0x8000;
-					} else if (p_ima_adpcm[i].predictor > 0x7FFF) {
-						p_ima_adpcm[i].predictor = 0x7FFF;
+					st.predictor += diff;
+					if (st.predictor < -0x8000) {
+						st.predictor = -0x8000;
+					} else if (st.predictor > 0x7FFF) {
+						st.predictor = 0x7FFF;
 					}
 
 					/* store loop if there */
-					if (p_ima_adpcm[i].last_nibble == p_ima_adpcm[i].loop_pos) {
-						p_ima_adpcm[i].loop_step_index = p_ima_adpcm[i].step_index;
-						p_ima_adpcm[i].loop_predictor = p_ima_adpcm[i].predictor;
+					if (st.last_nibble == st.loop_pos) {
+						st.loop_step_index = st.step_index;
+						st.loop_predictor = st.predictor;
 					}
 
 					//printf("%i - %i - pred %i\n",int(p_ima_adpcm[i].last_nibble),int(nibble),int(p_ima_adpcm[i].predictor));
@@ -218,8 +220,8 @@ void AudioStreamPlaybackWAV::decode_samples(const Depth *p_src, AudioFrame *p_ds
 
 int AudioStreamPlaybackWAV::_mix_internal(AudioFrame *p_buffer, int p_frames) {
 	if (base->data.is_empty() || !active) {
-		for (int i = 0; i < p_frames; i++) {
-			p_buffer[i] = AudioFrame(0, 0);
+		if (p_frames > 0) {
+			memset(p_buffer, 0, sizeof(AudioFrame) * p_frames);
 		}
 		return 0;
 	}
@@ -389,13 +391,11 @@ int AudioStreamPlaybackWAV::_mix_internal(AudioFrame *p_buffer, int p_frames) {
 		dst_buff += target;
 	}
 
-	if (todo) {
+	if (todo > 0) {
 		int mixed_frames = p_frames - todo;
 		//bit was missing from mix
 		int todo_ofs = p_frames - todo;
-		for (int i = todo_ofs; i < p_frames; i++) {
-			p_buffer[i] = AudioFrame(0, 0);
-		}
+		memset(p_buffer + todo_ofs, 0, sizeof(AudioFrame) * todo);
 		return mixed_frames;
 	}
 	return p_frames;
@@ -518,11 +518,12 @@ bool AudioStreamWAV::is_monophonic() const {
 }
 
 void AudioStreamWAV::set_data(const Vector<uint8_t> &p_data) {
-	AudioServer::get_singleton()->lock();
+	AudioServer *audio_server = AudioServer::get_singleton();
+	audio_server->lock();
 
 	data = p_data;
 
-	AudioServer::get_singleton()->unlock();
+	audio_server->unlock();
 }
 
 Vector<uint8_t> AudioStreamWAV::get_data() const {
@@ -588,19 +589,25 @@ Error AudioStreamWAV::save_to_wav(const String &p_path) {
 	// Add data
 	const uint8_t *read_data = data.ptr();
 	switch (format) {
-		case AudioStreamWAV::FORMAT_8_BITS:
-			for (uint64_t i = 0; i < sub_chunk_2_size; i++) {
-				uint8_t data_point = (read_data[i] + 128);
-				file->store_8(data_point);
+		case AudioStreamWAV::FORMAT_8_BITS: {
+			uint8_t buf[4096];
+			uint64_t offset = 0;
+			while (offset < sub_chunk_2_size) {
+				uint64_t chunk = MIN(sub_chunk_2_size - offset, (uint64_t)sizeof(buf));
+				for (uint64_t i = 0; i < chunk; i++) {
+					buf[i] = (uint8_t)(read_data[offset + i] + 128);
+				}
+				file->store_buffer(buf, chunk);
+				offset += chunk;
 			}
-			break;
+		} break;
 		case AudioStreamWAV::FORMAT_16_BITS:
-		case AudioStreamWAV::FORMAT_QOA:
-			for (uint64_t i = 0; i < sub_chunk_2_size / 2; i++) {
-				uint16_t data_point = decode_uint16(&read_data[i * 2]);
-				file->store_16(data_point);
+		case AudioStreamWAV::FORMAT_QOA: {
+			uint64_t byte_count = (sub_chunk_2_size / 2) * 2;
+			if (byte_count > 0) {
+				file->store_buffer(read_data, byte_count);
 			}
-			break;
+		} break;
 		case AudioStreamWAV::FORMAT_IMA_ADPCM:
 			//Unimplemented
 			break;
@@ -941,10 +948,11 @@ Ref<AudioStreamWAV> AudioStreamWAV::load_from_buffer(const Vector<uint8_t> &p_st
 		int64_t new_data_frames = (int64_t)(frames * (float)limit_rate_hz / (float)rate);
 
 		Vector<float> new_data;
-		ERR_FAIL_COND_V(new_data.resize(new_data_frames * format_channels) != OK, Ref<AudioStreamWAV>());
+		ERR_FAIL_COND_V(new_data.resize_uninitialized(new_data_frames * format_channels) != OK, Ref<AudioStreamWAV>());
 
 		const float *data_ptr = data.ptr();
 		float *new_data_ptrw = new_data.ptrw();
+		const float rate_step = (float)rate / (float)limit_rate_hz;
 
 		for (int c = 0; c < format_channels; c++) {
 			float frac = 0.0;
@@ -963,7 +971,7 @@ Ref<AudioStreamWAV> AudioStreamWAV::load_from_buffer(const Vector<uint8_t> &p_st
 				// update position and always keep fractional part within ]0...1]
 				// in order to avoid 32bit floating point precision errors
 
-				frac += (float)rate / (float)limit_rate_hz;
+				frac += rate_step;
 				int64_t tpos = (int64_t)Math::floor(frac);
 				ipos += tpos;
 				frac -= tpos;
@@ -987,8 +995,9 @@ Ref<AudioStreamWAV> AudioStreamWAV::load_from_buffer(const Vector<uint8_t> &p_st
 
 		const float *data_ptr = data.ptr();
 		float *data_ptrw = data.ptrw();
+		const int data_size = data.size();
 
-		for (int i = 0; i < data.size(); i++) {
+		for (int i = 0; i < data_size; i++) {
 			float amp = Math::abs(data_ptr[i]);
 			if (amp > max) {
 				max = amp;
@@ -998,7 +1007,7 @@ Ref<AudioStreamWAV> AudioStreamWAV::load_from_buffer(const Vector<uint8_t> &p_st
 		if (max > 0) {
 			float mult = 1.0 / max;
 
-			for (int i = 0; i < data.size(); i++) {
+			for (int i = 0; i < data_size; i++) {
 				data_ptrw[i] = data_ptr[i] * mult;
 			}
 		}
@@ -1013,8 +1022,9 @@ Ref<AudioStreamWAV> AudioStreamWAV::load_from_buffer(const Vector<uint8_t> &p_st
 		float limit = Math::db_to_linear(TRIM_DB_LIMIT);
 
 		const float *data_ptr = data.ptr();
+		const int64_t frame_count = data.size() / format_channels;
 
-		for (int64_t i = 0; i < data.size() / format_channels; i++) {
+		for (int64_t i = 0; i < frame_count; i++) {
 			float amp_channel_sum = 0.0;
 			for (uint16_t j = 0; j < format_channels; j++) {
 				amp_channel_sum += Math::abs(data_ptr[(i * format_channels) + j]);
@@ -1034,7 +1044,7 @@ Ref<AudioStreamWAV> AudioStreamWAV::load_from_buffer(const Vector<uint8_t> &p_st
 
 		if (first < last) {
 			Vector<float> new_data;
-			ERR_FAIL_COND_V(new_data.resize((last - first) * format_channels) != OK, Ref<AudioStreamWAV>());
+			ERR_FAIL_COND_V(new_data.resize_uninitialized((last - first) * format_channels) != OK, Ref<AudioStreamWAV>());
 
 			float *new_data_ptrw = new_data.ptrw();
 
@@ -1073,7 +1083,7 @@ Ref<AudioStreamWAV> AudioStreamWAV::load_from_buffer(const Vector<uint8_t> &p_st
 
 	if (force_mono && format_channels == 2) {
 		Vector<float> new_data;
-		ERR_FAIL_COND_V(new_data.resize(data.size() / 2) != OK, Ref<AudioStreamWAV>());
+		ERR_FAIL_COND_V(new_data.resize_uninitialized(data.size() / 2) != OK, Ref<AudioStreamWAV>());
 
 		const float *data_ptr = data.ptr();
 		float *new_data_ptrw = new_data.ptrw();
@@ -1104,8 +1114,8 @@ Ref<AudioStreamWAV> AudioStreamWAV::load_from_buffer(const Vector<uint8_t> &p_st
 			Vector<float> right;
 
 			int64_t tframes = data.size() / 2;
-			ERR_FAIL_COND_V(left.resize(tframes) != OK, Ref<AudioStreamWAV>());
-			ERR_FAIL_COND_V(right.resize(tframes) != OK, Ref<AudioStreamWAV>());
+			ERR_FAIL_COND_V(left.resize_uninitialized(tframes) != OK, Ref<AudioStreamWAV>());
+			ERR_FAIL_COND_V(right.resize_uninitialized(tframes) != OK, Ref<AudioStreamWAV>());
 
 			const float *data_ptr = data.ptr();
 			float *left_ptrw = left.ptrw();
@@ -1123,7 +1133,7 @@ Ref<AudioStreamWAV> AudioStreamWAV::load_from_buffer(const Vector<uint8_t> &p_st
 			_compress_ima_adpcm(right, bright);
 
 			int dl = bleft.size();
-			ERR_FAIL_COND_V(dst_data.resize(dl * 2) != OK, Ref<AudioStreamWAV>());
+			ERR_FAIL_COND_V(dst_data.resize_uninitialized(dl * 2) != OK, Ref<AudioStreamWAV>());
 
 			uint8_t *w = dst_data.ptrw();
 			const uint8_t *rl = bleft.ptr();
@@ -1146,7 +1156,7 @@ Ref<AudioStreamWAV> AudioStreamWAV::load_from_buffer(const Vector<uint8_t> &p_st
 		_compress_qoa(data, dst_data, &desc);
 	} else {
 		dst_format = is16 ? AudioStreamWAV::FORMAT_16_BITS : AudioStreamWAV::FORMAT_8_BITS;
-		ERR_FAIL_COND_V(dst_data.resize(data.size() * (is16 ? 2 : 1)) != OK, Ref<AudioStreamWAV>());
+		ERR_FAIL_COND_V(dst_data.resize_uninitialized(data.size() * (is16 ? 2 : 1)) != OK, Ref<AudioStreamWAV>());
 		{
 			uint8_t *w = dst_data.ptrw();
 			const float *data_ptr = data.ptr();
@@ -1179,40 +1189,65 @@ Ref<AudioStreamWAV> AudioStreamWAV::load_from_buffer(const Vector<uint8_t> &p_st
 		// Used to make the metadata tags more unified across different AudioStreams.
 		// See https://www.recordingblogs.com/wiki/list-chunk-of-a-wave-file
 		// https://wiki.hydrogenaudio.org/index.php?title=Tag_Mapping#Mapping_Tables
-		HashMap<String, String> tag_id_remaps;
-		tag_id_remaps.reserve(15);
-		tag_id_remaps["IARL"] = "location";
-		tag_id_remaps["IART"] = "artist";
-		tag_id_remaps["ICMS"] = "organization";
-		tag_id_remaps["ICMT"] = "comment";
-		tag_id_remaps["ICNT"] = "releasecountry";
-		tag_id_remaps["ICOP"] = "copyright";
-		tag_id_remaps["ICRD"] = "date";
-		tag_id_remaps["IENC"] = "encodedby";
-		tag_id_remaps["IENG"] = "engineer";
-		tag_id_remaps["IFRM"] = "tracktotal";
-		tag_id_remaps["IGNR"] = "genre";
-		tag_id_remaps["IKEY"] = "keywords";
-		tag_id_remaps["ILNG"] = "language";
-		tag_id_remaps["IMED"] = "media";
-		tag_id_remaps["IMUS"] = "composer";
-		tag_id_remaps["INAM"] = "title";
-		tag_id_remaps["IPRD"] = "album";
-		tag_id_remaps["IPRO"] = "producer";
-		tag_id_remaps["IPRT"] = "tracknumber";
-		tag_id_remaps["ISBJ"] = "description";
-		tag_id_remaps["ISFT"] = "encoder";
-		tag_id_remaps["ISRF"] = "media";
-		tag_id_remaps["ITCH"] = "encodedby";
-		tag_id_remaps["ITRK"] = "tracknumber";
-		tag_id_remaps["IWRI"] = "author";
-		tag_id_remaps["TLEN"] = "length";
+		struct TagRemap {
+			const char *id;
+			const char *name;
+		};
+		static constexpr TagRemap tag_id_remaps[] = {
+			{ "IARL", "location" },
+			{ "IART", "artist" },
+			{ "ICMS", "organization" },
+			{ "ICMT", "comment" },
+			{ "ICNT", "releasecountry" },
+			{ "ICOP", "copyright" },
+			{ "ICRD", "date" },
+			{ "IENC", "encodedby" },
+			{ "IENG", "engineer" },
+			{ "IFRM", "tracktotal" },
+			{ "IGNR", "genre" },
+			{ "IKEY", "keywords" },
+			{ "ILNG", "language" },
+			{ "IMED", "media" },
+			{ "IMUS", "composer" },
+			{ "INAM", "title" },
+			{ "IPRD", "album" },
+			{ "IPRO", "producer" },
+			{ "IPRT", "tracknumber" },
+			{ "ISBJ", "description" },
+			{ "ISFT", "encoder" },
+			{ "ISRF", "media" },
+			{ "ITCH", "encodedby" },
+			{ "ITRK", "tracknumber" },
+			{ "IWRI", "author" },
+			{ "TLEN", "length" },
+		};
 		Dictionary tag_dictionary;
 		for (const KeyValue<String, String> &E : tag_map) {
-			HashMap<String, String>::ConstIterator remap = tag_id_remaps.find(E.key);
 			String tag_key = E.key;
-			if (remap) {
-				tag_key = remap->value;
+			if (E.key.length() == 4) {
+				const char32_t *key_ptr = E.key.get_data();
+				size_t lo = 0;
+				size_t hi = std_size(tag_id_remaps);
+				while (lo < hi) {
+					size_t mid = lo + (hi - lo) / 2;
+					const char *id = tag_id_remaps[mid].id;
+					int cmp = 0;
+					for (int k = 0; k < 4; k++) {
+						char32_t c = (unsigned char)id[k];
+						if (key_ptr[k] != c) {
+							cmp = (key_ptr[k] < c) ? -1 : 1;
+							break;
+						}
+					}
+					if (cmp == 0) {
+						tag_key = tag_id_remaps[mid].name;
+						break;
+					} else if (cmp < 0) {
+						hi = mid;
+					} else {
+						lo = mid + 1;
+					}
+				}
 			}
 
 			tag_dictionary[tag_key] = E.value;

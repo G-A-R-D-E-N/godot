@@ -47,26 +47,37 @@
 #endif
 
 void RendererCompositorRD::blit_render_targets_to_screen(DisplayServerEnums::WindowID p_screen, const RenderingServerTypes::BlitToScreen *p_render_targets, int p_amount) {
-	if (!RD::get_singleton()->screen_takes_frame(p_screen)) {
+	RD *rd = RD::get_singleton();
+	if (!rd->screen_takes_frame(p_screen)) {
 		return;
 	}
 
-	Error err = RD::get_singleton()->screen_prepare_for_drawing(p_screen);
+	Error err = rd->screen_prepare_for_drawing(p_screen);
 	if (err != OK) {
 		// Window is minimized and does not have valid swapchain, skip drawing without printing errors.
 		return;
 	}
 
-	BlitPipelines blit_pipelines = _get_blit_pipelines_for_format(RD::get_singleton()->screen_get_framebuffer_format(p_screen));
+	BlitPipelines blit_pipelines = _get_blit_pipelines_for_format(rd->screen_get_framebuffer_format(p_screen));
 
-	RD::DrawListID draw_list = RD::get_singleton()->draw_list_begin_for_screen(p_screen);
+	RD::DrawListID draw_list = rd->draw_list_begin_for_screen(p_screen);
 	ERR_FAIL_COND(draw_list == RD::INVALID_ID);
 
-	const RD::ColorSpace color_space = RD::get_singleton()->screen_get_color_space(p_screen);
-	const float reference_luminance = RD::get_singleton()->get_context_driver()->window_get_hdr_output_reference_luminance(p_screen);
-	const float linear_luminance_scale = RD::get_singleton()->get_context_driver()->window_get_hdr_output_linear_luminance_scale(p_screen);
-	const float output_max_value = RD::get_singleton()->get_context_driver()->window_get_output_max_linear_value(p_screen);
+	const RD::ColorSpace color_space = rd->screen_get_color_space(p_screen);
+	RenderingContextDriver *rcd = rd->get_context_driver();
+	const float reference_luminance = rcd->window_get_hdr_output_reference_luminance(p_screen);
+	const float linear_luminance_scale = rcd->window_get_hdr_output_linear_luminance_scale(p_screen);
+	const float output_max_value = rcd->window_get_output_max_linear_value(p_screen);
 	const float reference_multiplier = _compute_reference_multiplier(color_space, reference_luminance, linear_luminance_scale);
+
+	Size2 screen_size(rd->screen_get_width(p_screen), rd->screen_get_height(p_screen));
+	const int screen_rotation_degrees = -rd->screen_get_pre_rotation_degrees(p_screen);
+	const float screen_rotation = Math::deg_to_rad((float)screen_rotation_degrees);
+	const float rotation_cos = Math::cos(screen_rotation);
+	const float rotation_sin = Math::sin(screen_rotation);
+	if (screen_rotation_degrees % 180 != 0) {
+		SWAP(screen_size.width, screen_size.height);
+	}
 
 	for (int i = 0; i < p_amount; i++) {
 		RID rd_texture = texture_storage->render_target_get_rd_texture(p_render_targets[i].render_target);
@@ -75,36 +86,21 @@ void RendererCompositorRD::blit_render_targets_to_screen(DisplayServerEnums::Win
 		BlitMode mode = p_render_targets[i].lens_distortion.apply ? BLIT_MODE_LENS : (p_render_targets[i].multi_view.use_layer ? BLIT_MODE_USE_LAYER : BLIT_MODE_NORMAL);
 
 		HashMap<RID, RID>::Iterator it = render_target_descriptors.find(rd_texture);
-		if (it == render_target_descriptors.end() || !RD::get_singleton()->uniform_set_is_valid(it->value)) {
-			Vector<RD::Uniform> uniforms;
-			RD::Uniform u;
-			u.uniform_type = RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE;
-			u.binding = 0;
-			u.append_id(blit.sampler);
-			u.append_id(rd_texture);
-			uniforms.push_back(u);
-			RID uniform_set = RD::get_singleton()->uniform_set_create(uniforms, blit.shader.version_get_shader(blit.shader_version, mode), 0);
+		if (it == render_target_descriptors.end() || !rd->uniform_set_is_valid(it->value)) {
+			const RD::Uniform u(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, blit.sampler, rd_texture);
+			RID uniform_set = rd->uniform_set_create(VectorView(&u, 1), blit.shader.version_get_shader(blit.shader_version, mode), 0);
 
 			it = render_target_descriptors.insert(rd_texture, uniform_set);
 		}
 
-		Size2 screen_size(RD::get_singleton()->screen_get_width(p_screen), RD::get_singleton()->screen_get_height(p_screen));
 		ERR_CONTINUE(screen_size.width <= 0 || screen_size.height <= 0);
 
-		RD::get_singleton()->draw_list_bind_render_pipeline(draw_list, blit_pipelines.pipelines[mode]);
-		RD::get_singleton()->draw_list_bind_index_array(draw_list, blit.array);
-		RD::get_singleton()->draw_list_bind_uniform_set(draw_list, it->value, 0);
+		rd->draw_list_bind_render_pipeline(draw_list, blit_pipelines.pipelines[mode]);
+		rd->draw_list_bind_index_array(draw_list, blit.array);
+		rd->draw_list_bind_uniform_set(draw_list, it->value, 0);
 
-		// We need to invert the phone rotation.
-		const int screen_rotation_degrees = -RD::get_singleton()->screen_get_pre_rotation_degrees(p_screen);
-		float screen_rotation = Math::deg_to_rad((float)screen_rotation_degrees);
-
-		blit.push_constant.rotation_cos = Math::cos(screen_rotation);
-		blit.push_constant.rotation_sin = Math::sin(screen_rotation);
-		// Swap width and height when the orientation is not the native one.
-		if (screen_rotation_degrees % 180 != 0) {
-			SWAP(screen_size.width, screen_size.height);
-		}
+		blit.push_constant.rotation_cos = rotation_cos;
+		blit.push_constant.rotation_sin = rotation_sin;
 		blit.push_constant.src_rect[0] = p_render_targets[i].src_rect.position.x;
 		blit.push_constant.src_rect[1] = p_render_targets[i].src_rect.position.y;
 		blit.push_constant.src_rect[2] = p_render_targets[i].src_rect.size.width;
@@ -126,11 +122,11 @@ void RendererCompositorRD::blit_render_targets_to_screen(DisplayServerEnums::Win
 		blit.push_constant.reference_multiplier = reference_multiplier;
 		blit.push_constant.output_max_value = output_max_value;
 
-		RD::get_singleton()->draw_list_set_push_constant(draw_list, &blit.push_constant, sizeof(BlitPushConstant));
-		RD::get_singleton()->draw_list_draw(draw_list, true);
+		rd->draw_list_set_push_constant(draw_list, &blit.push_constant, sizeof(BlitPushConstant));
+		rd->draw_list_draw(draw_list, true);
 	}
 
-	RD::get_singleton()->draw_list_end();
+	rd->draw_list_end();
 }
 
 void RendererCompositorRD::begin_frame(double frame_step) {
@@ -177,10 +173,11 @@ void RendererCompositorRD::initialize() {
 			p16[4] = 2;
 			p16[5] = 3;
 		}
-		blit.index_buffer = RD::get_singleton()->index_buffer_create(6, RenderingDevice::INDEX_BUFFER_FORMAT_UINT16, pv);
-		blit.array = RD::get_singleton()->index_array_create(blit.index_buffer, 0, 6);
+		RD *rd = RD::get_singleton();
+		blit.index_buffer = rd->index_buffer_create(6, RenderingDevice::INDEX_BUFFER_FORMAT_UINT16, pv);
+		blit.array = rd->index_array_create(blit.index_buffer, 0, 6);
 
-		blit.sampler = RD::get_singleton()->sampler_create(RD::SamplerState());
+		blit.sampler = rd->sampler_create(RD::SamplerState());
 	}
 }
 
@@ -209,8 +206,9 @@ void RendererCompositorRD::finalize() {
 
 	//only need to erase these, the rest are erased by cascade
 	blit.shader.version_free(blit.shader_version);
-	RD::get_singleton()->free_rid(blit.index_buffer);
-	RD::get_singleton()->free_rid(blit.sampler);
+	RD *rd = RD::get_singleton();
+	rd->free_rid(blit.index_buffer);
+	rd->free_rid(blit.sampler);
 }
 
 RendererCompositorRD::BlitPipelines RendererCompositorRD::_get_blit_pipelines_for_format(RenderingDevice::FramebufferFormatID format) {
@@ -219,9 +217,10 @@ RendererCompositorRD::BlitPipelines RendererCompositorRD::_get_blit_pipelines_fo
 		return it->value;
 	}
 
+	RD *rd = RD::get_singleton();
 	BlitPipelines pipelines;
 	for (int i = 0; i < BLIT_MODE_MAX; i++) {
-		pipelines.pipelines[i] = RD::get_singleton()->render_pipeline_create(blit.shader.version_get_shader(blit.shader_version, i), format, RD::INVALID_ID, RD::RENDER_PRIMITIVE_TRIANGLES, RD::PipelineRasterizationState(), RD::PipelineMultisampleState(), RD::PipelineDepthStencilState(), i == BLIT_MODE_NORMAL_ALPHA ? RenderingDevice::PipelineColorBlendState::create_blend() : RenderingDevice::PipelineColorBlendState::create_disabled(), 0);
+		pipelines.pipelines[i] = rd->render_pipeline_create(blit.shader.version_get_shader(blit.shader_version, i), format, RD::INVALID_ID, RD::RENDER_PRIMITIVE_TRIANGLES, RD::PipelineRasterizationState(), RD::PipelineMultisampleState(), RD::PipelineDepthStencilState(), i == BLIT_MODE_NORMAL_ALPHA ? RenderingDevice::PipelineColorBlendState::create_blend() : RenderingDevice::PipelineColorBlendState::create_disabled(), 0);
 	}
 	blit.pipelines_by_format.insert(format, pipelines);
 	return pipelines;
@@ -241,13 +240,14 @@ void RendererCompositorRD::set_boot_image_with_stretch(const Ref<Image> &p_image
 		return;
 	}
 
-	Error err = RD::get_singleton()->screen_prepare_for_drawing(DisplayServerEnums::MAIN_WINDOW_ID);
+	RD *rd = RD::get_singleton();
+	Error err = rd->screen_prepare_for_drawing(DisplayServerEnums::MAIN_WINDOW_ID);
 	if (err != OK) {
 		// Window is minimized and does not have valid swapchain, skip drawing without printing errors.
 		return;
 	}
 
-	BlitPipelines blit_pipelines = _get_blit_pipelines_for_format(RD::get_singleton()->screen_get_framebuffer_format(DisplayServerEnums::MAIN_WINDOW_ID));
+	BlitPipelines blit_pipelines = _get_blit_pipelines_for_format(rd->screen_get_framebuffer_format(DisplayServerEnums::MAIN_WINDOW_ID));
 
 	RID texture = texture_storage->texture_allocate();
 	texture_storage->texture_2d_initialize(texture, p_image);
@@ -257,24 +257,18 @@ void RendererCompositorRD::set_boot_image_with_stretch(const Ref<Image> &p_image
 	sampler_state.min_filter = p_use_filter ? RD::SAMPLER_FILTER_LINEAR : RD::SAMPLER_FILTER_NEAREST;
 	sampler_state.mag_filter = p_use_filter ? RD::SAMPLER_FILTER_LINEAR : RD::SAMPLER_FILTER_NEAREST;
 	sampler_state.max_lod = 0;
-	RID sampler = RD::get_singleton()->sampler_create(sampler_state);
+	RID sampler = rd->sampler_create(sampler_state);
 
 	RID uset;
 	{
-		Vector<RD::Uniform> uniforms;
-		RD::Uniform u;
-		u.uniform_type = RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE;
-		u.binding = 0;
-		u.append_id(sampler);
-		u.append_id(rd_texture);
-		uniforms.push_back(u);
-		uset = RD::get_singleton()->uniform_set_create(uniforms, blit.shader.version_get_shader(blit.shader_version, BLIT_MODE_NORMAL), 0);
+		const RD::Uniform u(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, sampler, rd_texture);
+		uset = rd->uniform_set_create(VectorView(&u, 1), blit.shader.version_get_shader(blit.shader_version, BLIT_MODE_NORMAL), 0);
 	}
 
 	Size2 window_size = DisplayServer::get_singleton()->window_get_size();
 	if (window_size.x <= 0 || window_size.y <= 0) {
 		texture_storage->texture_free(texture);
-		RD::get_singleton()->free_rid(sampler);
+		rd->free_rid(sampler);
 		return;
 	}
 
@@ -282,10 +276,11 @@ void RendererCompositorRD::set_boot_image_with_stretch(const Ref<Image> &p_image
 	screenrect.position /= window_size;
 	screenrect.size /= window_size;
 
-	const RD::ColorSpace color_space = RD::get_singleton()->screen_get_color_space(DisplayServerEnums::MAIN_WINDOW_ID);
-	const float reference_luminance = RD::get_singleton()->get_context_driver()->window_get_hdr_output_reference_luminance(DisplayServerEnums::MAIN_WINDOW_ID);
-	const float linear_luminance_scale = RD::get_singleton()->get_context_driver()->window_get_hdr_output_linear_luminance_scale(DisplayServerEnums::MAIN_WINDOW_ID);
-	const float output_max_value = RD::get_singleton()->get_context_driver()->window_get_output_max_linear_value(DisplayServerEnums::MAIN_WINDOW_ID);
+	const RD::ColorSpace color_space = rd->screen_get_color_space(DisplayServerEnums::MAIN_WINDOW_ID);
+	RenderingContextDriver *rcd = rd->get_context_driver();
+	const float reference_luminance = rcd->window_get_hdr_output_reference_luminance(DisplayServerEnums::MAIN_WINDOW_ID);
+	const float linear_luminance_scale = rcd->window_get_hdr_output_linear_luminance_scale(DisplayServerEnums::MAIN_WINDOW_ID);
+	const float output_max_value = rcd->window_get_output_max_linear_value(DisplayServerEnums::MAIN_WINDOW_ID);
 	const float reference_multiplier = _compute_reference_multiplier(color_space, reference_luminance, linear_luminance_scale);
 
 	Color clear_color = p_color;
@@ -298,13 +293,13 @@ void RendererCompositorRD::set_boot_image_with_stretch(const Ref<Image> &p_image
 		clear_color.b *= reference_multiplier;
 	}
 
-	RD::DrawListID draw_list = RD::get_singleton()->draw_list_begin_for_screen(DisplayServerEnums::MAIN_WINDOW_ID, clear_color);
+	RD::DrawListID draw_list = rd->draw_list_begin_for_screen(DisplayServerEnums::MAIN_WINDOW_ID, clear_color);
 	if (draw_list != RD::INVALID_ID) {
-		RD::get_singleton()->draw_list_bind_render_pipeline(draw_list, blit_pipelines.pipelines[BLIT_MODE_NORMAL_ALPHA]);
-		RD::get_singleton()->draw_list_bind_index_array(draw_list, blit.array);
-		RD::get_singleton()->draw_list_bind_uniform_set(draw_list, uset, 0);
+		rd->draw_list_bind_render_pipeline(draw_list, blit_pipelines.pipelines[BLIT_MODE_NORMAL_ALPHA]);
+		rd->draw_list_bind_index_array(draw_list, blit.array);
+		rd->draw_list_bind_uniform_set(draw_list, uset, 0);
 
-		const int screen_rotation_degrees = -RD::get_singleton()->screen_get_pre_rotation_degrees(DisplayServerEnums::MAIN_WINDOW_ID);
+		const int screen_rotation_degrees = -rd->screen_get_pre_rotation_degrees(DisplayServerEnums::MAIN_WINDOW_ID);
 		float screen_rotation = Math::deg_to_rad((float)screen_rotation_degrees);
 		blit.push_constant.rotation_cos = Math::cos(screen_rotation);
 		blit.push_constant.rotation_sin = Math::sin(screen_rotation);
@@ -329,16 +324,16 @@ void RendererCompositorRD::set_boot_image_with_stretch(const Ref<Image> &p_image
 		blit.push_constant.reference_multiplier = reference_multiplier;
 		blit.push_constant.output_max_value = output_max_value;
 
-		RD::get_singleton()->draw_list_set_push_constant(draw_list, &blit.push_constant, sizeof(BlitPushConstant));
-		RD::get_singleton()->draw_list_draw(draw_list, true);
+		rd->draw_list_set_push_constant(draw_list, &blit.push_constant, sizeof(BlitPushConstant));
+		rd->draw_list_draw(draw_list, true);
 
-		RD::get_singleton()->draw_list_end();
+		rd->draw_list_end();
 
-		RD::get_singleton()->swap_buffers(true);
+		rd->swap_buffers(true);
 	}
 
 	texture_storage->texture_free(texture);
-	RD::get_singleton()->free_rid(sampler);
+	rd->free_rid(sampler);
 }
 
 RendererCompositorRD *RendererCompositorRD::singleton = nullptr;

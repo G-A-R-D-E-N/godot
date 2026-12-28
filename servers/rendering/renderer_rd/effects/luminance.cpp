@@ -45,6 +45,7 @@ Luminance::Luminance(bool p_prefer_raster_effects) {
 		luminance_reduce_modes.push_back("\n#define FIRST_PASS\n"); // LUMINANCE_REDUCE_FRAGMENT_FIRST
 		luminance_reduce_modes.push_back("\n"); // LUMINANCE_REDUCE_FRAGMENT
 		luminance_reduce_modes.push_back("\n#define FINAL_PASS\n"); // LUMINANCE_REDUCE_FRAGMENT_FINAL
+		luminance_reduce_modes.push_back("\n#define FIRST_PASS\n#define FINAL_PASS\n"); // LUMINANCE_REDUCE_FRAGMENT_FIRST_FINAL
 
 		luminance_reduce_raster.shader.initialize(luminance_reduce_modes);
 		luminance_reduce_raster.shader_version = luminance_reduce_raster.shader.version_create();
@@ -58,9 +59,12 @@ Luminance::Luminance(bool p_prefer_raster_effects) {
 		luminance_reduce_modes.push_back("\n#define READ_TEXTURE\n");
 		luminance_reduce_modes.push_back("\n");
 		luminance_reduce_modes.push_back("\n#define WRITE_LUMINANCE\n");
+		luminance_reduce_modes.push_back("\n#define READ_TEXTURE\n#define WRITE_LUMINANCE\n");
 		luminance_reduce_modes.push_back("\n#define READ_TEXTURE\n#define SKIP_NEAR\n");
 		luminance_reduce_modes.push_back("\n#define SKIP_NEAR\n");
 		luminance_reduce_modes.push_back("\n#define WRITE_LUMINANCE\n#define SKIP_NEAR\n");
+		luminance_reduce_modes.push_back("\n#define READ_TEXTURE\n#define WRITE_LUMINANCE\n#define SKIP_NEAR\n");
+		luminance_reduce_modes.push_back("\n#define READ_TEXTURE\n#define LAST_LEVEL\n#define SKIP_NEAR\n");
 		luminance_reduce_modes.push_back("\n#define LAST_LEVEL\n#define SKIP_NEAR\n");
 
 		luminance_reduce.shader.initialize(luminance_reduce_modes);
@@ -141,7 +145,7 @@ void Luminance::LuminanceBuffers::configure(RenderSceneBuffersRD *p_render_buffe
 
 		if (final) {
 			tf.usage_bits |= RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_CAN_COPY_TO_BIT;
-			if (GLOBAL_GET("rendering/environment/auto_exposure/debug_log")) {
+			if (GLOBAL_GET_CACHED(bool, "rendering/environment/auto_exposure/debug_log")) {
 				tf.usage_bits |= RD::TEXTURE_USAGE_CAN_COPY_FROM_BIT;
 			}
 		}
@@ -255,7 +259,16 @@ void Luminance::luminance_reduction(RID p_source_texture, const Size2i p_source_
 			push_constant.final_level = i == level_count - 1 ? 1 : 0;
 
 			bool final = !p_set && (dest_size.x == 1) && (dest_size.y == 1);
-			LuminanceReduceRasterMode mode = final ? LUMINANCE_REDUCE_FRAGMENT_FINAL : (i == 0 ? LUMINANCE_REDUCE_FRAGMENT_FIRST : LUMINANCE_REDUCE_FRAGMENT);
+			LuminanceReduceRasterMode mode;
+			if (i == 0 && final) {
+				mode = LUMINANCE_REDUCE_FRAGMENT_FIRST_FINAL;
+			} else if (final) {
+				mode = LUMINANCE_REDUCE_FRAGMENT_FINAL;
+			} else if (i == 0) {
+				mode = LUMINANCE_REDUCE_FRAGMENT_FIRST;
+			} else {
+				mode = LUMINANCE_REDUCE_FRAGMENT;
+			}
 			RID shader = luminance_reduce_raster.shader.version_get_shader(luminance_reduce_raster.shader_version, mode);
 
 			RID framebuffer = FramebufferCacheRD::get_singleton()->get_cache(p_luminance_buffers->reduce[i]);
@@ -291,7 +304,7 @@ void Luminance::luminance_reduction(RID p_source_texture, const Size2i p_source_
 		push_constant.hold = (p_hold && !p_set) ? 1 : 0;
 		push_constant.near_depth = p_near_depth;
 
-		const bool skips_near = p_depth.is_valid() && level_count > 1;
+		const bool skips_near = p_depth.is_valid();
 		if (skips_near && p_luminance_buffers->near_sums.is_empty()) {
 			RD::TextureFormat tf;
 			tf.format = RD::DATA_FORMAT_R32G32B32A32_SFLOAT;
@@ -313,7 +326,9 @@ void Luminance::luminance_reduction(RID p_source_texture, const Size2i p_source_
 			push_constant.final_level = i == level_count - 1 ? 1 : 0;
 
 			if (i == 0) {
-				const LuminanceReduceMode mode = skips_near ? LUMINANCE_REDUCE_SKIP_NEAR_READ : LUMINANCE_REDUCE_READ;
+				const LuminanceReduceMode mode = skips_near
+						? (i == level_count - 1 ? (!p_set ? LUMINANCE_REDUCE_SKIP_NEAR_READ_WRITE : LUMINANCE_REDUCE_SKIP_NEAR_READ_LAST) : LUMINANCE_REDUCE_SKIP_NEAR_READ)
+						: (i == level_count - 1 && !p_set ? LUMINANCE_REDUCE_READ_WRITE : LUMINANCE_REDUCE_READ);
 				shader = luminance_reduce.shader.version_get_shader(luminance_reduce.shader_version, mode);
 				RD::Uniform u_source_texture(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, default_sampler, p_source_texture);
 
@@ -327,7 +342,8 @@ void Luminance::luminance_reduction(RID p_source_texture, const Size2i p_source_
 				RD::Uniform u_prev_texture(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, default_sampler, p_luminance_buffers->current);
 				RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 2, u_prev_texture), 2);
 			} else {
-				RD::get_singleton()->compute_list_add_barrier(compute_list); //needs barrier, wait until previous is done
+				RD::get_singleton()->compute_list_end();
+				compute_list = RD::get_singleton()->compute_list_begin();
 
 				if (i == level_count - 1 && !p_set) {
 					const LuminanceReduceMode mode = skips_near ? LUMINANCE_REDUCE_SKIP_NEAR_WRITE : LUMINANCE_REDUCE_WRITE;
@@ -418,7 +434,8 @@ void Luminance::luminance_histogram_meter(RID p_source_texture, const Size2i p_s
 	RD::get_singleton()->compute_list_set_push_constant(compute_list, &push_constant, sizeof(LuminanceHistogramPushConstant));
 	RD::get_singleton()->compute_list_dispatch_threads(compute_list, Math::division_round_up(p_source_size.x, stride), Math::division_round_up(p_source_size.y, stride), 1);
 
-	RD::get_singleton()->compute_list_add_barrier(compute_list);
+	RD::get_singleton()->compute_list_end();
+	compute_list = RD::get_singleton()->compute_list_begin();
 
 	shader = luminance_histogram.shader.version_get_shader(luminance_histogram.shader_version, LUMINANCE_HISTOGRAM_RESOLVE);
 	RD::Uniform u_prev_texture(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, default_sampler, p_luminance_buffers->current);

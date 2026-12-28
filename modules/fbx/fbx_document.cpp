@@ -1533,12 +1533,12 @@ Light3D *FBXDocument::_generate_light(Ref<FBXState> p_state, const GLTFNodeIndex
 		light->set_name(l->get_name());
 		light->set_color(l->get_color());
 		light->set_param(Light3D::PARAM_ENERGY, l->get_intensity());
-		Dictionary additional_data = l->get_additional_data("GODOT_fbx_light");
-		if (additional_data.has("castShadows")) {
-			light->set_shadow(additional_data["castShadows"]);
+		const Dictionary additional_data = l->get_additional_data("GODOT_fbx_light");
+		if (const Variant *cast_shadows = additional_data.getptr("castShadows")) {
+			light->set_shadow(*cast_shadows);
 		}
-		if (additional_data.has("castLight")) {
-			light->set_visible(additional_data["castLight"]);
+		if (const Variant *cast_light = additional_data.getptr("castLight")) {
+			light->set_visible(*cast_light);
 		}
 
 		Transform3D transform;
@@ -1898,7 +1898,7 @@ void FBXDocument::_import_animation(Ref<FBXState> p_state, AnimationPlayer *p_an
 		}
 	}
 
-	Dictionary blend_shape_animations = anim->get_additional_data("GODOT_blend_shape_animations");
+	const Dictionary blend_shape_animations = anim->get_additional_data("GODOT_blend_shape_animations");
 
 	for (GLTFNodeIndex node_index = 0; node_index < p_state->nodes.size(); node_index++) {
 		Ref<GLTFNode> node = p_state->nodes[node_index];
@@ -1931,10 +1931,11 @@ void FBXDocument::_import_animation(Ref<FBXState> p_state, AnimationPlayer *p_an
 
 		for (int i = 0; i < blend_channels.size(); i++) {
 			int blend_i = blend_channels[i];
-			if (!blend_shape_animations.has(blend_i)) {
+			const Variant *blend_v = blend_shape_animations.getptr(blend_i);
+			if (!blend_v) {
 				continue;
 			}
-			Dictionary blend_track = blend_shape_animations[blend_i];
+			Dictionary blend_track = *blend_v;
 
 			GLTFAnimation::Channel<real_t> weights;
 			weights.interpolation = GLTFAnimation::INTERP_LINEAR;

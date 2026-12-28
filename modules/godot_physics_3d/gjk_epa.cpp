@@ -137,10 +137,15 @@ struct	MinkowskiDiff {
 
 	static Vector3 get_support_with_margin(const GodotShape3D* p_shape, const Vector3& p_dir, real_t p_margin) {
 		Vector3 local_dir_norm = p_dir;
-		if (local_dir_norm.length_squared() < CMP_EPSILON2) {
-			local_dir_norm = Vector3(-1.0, -1.0, -1.0);
+		const real_t len_sq = local_dir_norm.length_squared();
+		if (len_sq < CMP_EPSILON2) {
+			constexpr real_t inv_sqrt3 = (real_t)0.57735026918962576451;
+			local_dir_norm = Vector3(-inv_sqrt3, -inv_sqrt3, -inv_sqrt3);
+		} else if (Math::is_finite(len_sq)) {
+			local_dir_norm /= Math::sqrt(len_sq);
+		} else {
+			local_dir_norm = Vector3();
 		}
-		local_dir_norm.normalize();
 
 		return p_shape->get_support(local_dir_norm) + p_margin * local_dir_norm;
 	}
@@ -247,14 +252,15 @@ struct	GJK
 				sSimplex&	cs=m_simplices[m_current];
 				sSimplex&	ns=m_simplices[next];
 				/* Check zero							*/
-				const real_t	rl=m_ray.length();
-				if(rl<GJK_MIN_DISTANCE)
+				const real_t	rl_sq=m_ray.length_squared();
+				if(rl_sq<GJK_MIN_DISTANCE*GJK_MIN_DISTANCE)
 				{/* Touching or inside				*/
 					m_status=eStatus::Inside;
 					break;
 				}
+				const real_t	rl=Math::sqrt(rl_sq);
 				/* Append new vertice in -'v' direction	*/
-				appendvertice(cs,-m_ray);
+				appendvertice_unit(cs,-m_ray/rl);
 				const Vector3&	w=cs.c[cs.rank-1]->w;
 				bool				found=false;
 				for(U i=0;i<4;++i)
@@ -422,6 +428,14 @@ struct	GJK
 			simplex.c[simplex.rank]=m_free[--m_nfree];
 			getsupport(v,*simplex.c[simplex.rank++]);
 		}
+		void				appendvertice_unit(sSimplex& simplex,const Vector3& unit_v)
+		{
+			simplex.p[simplex.rank]=0;
+			sSV* sv=m_free[--m_nfree];
+			simplex.c[simplex.rank++]=sv;
+			sv->d=unit_v;
+			sv->w=m_shape.Support(unit_v);
+		}
 		static real_t		det(const Vector3& a,const Vector3& b,const Vector3& c)
 		{
 			return(	a.y*b.z*c.x+a.z*b.x*c.y-
@@ -477,12 +491,12 @@ struct	GJK
 				if(mindist<0)
 				{
 					const real_t	d=vec3_dot(a,n);
-					const real_t	s=Math::sqrt(l);
+					const real_t	inv_s=(real_t)1.0/Math::sqrt(l);
 					const Vector3	p=n*(d/l);
 					mindist	=	p.length_squared();
 					m		=	7;
-					w[0]	=	(vec3_cross(dl[1],b-p)).length()/s;
-					w[1]	=	(vec3_cross(dl[2],c-p)).length()/s;
+					w[0]	=	(vec3_cross(dl[1],b-p)).length()*inv_s;
+					w[1]	=	(vec3_cross(dl[2],c-p)).length()*inv_s;
 					w[2]	=	1-(w[0]+w[1]);
 				}
 				return(mindist);
@@ -527,11 +541,12 @@ struct	GJK
 				}
 				if(mindist<0)
 				{
+					const real_t	inv_vl=(real_t)1.0/vl;
 					mindist	=	0;
 					m		=	15;
-					w[0]	=	det(c,b,d)/vl;
-					w[1]	=	det(a,c,d)/vl;
-					w[2]	=	det(b,a,d)/vl;
+					w[0]	=	det(c,b,d)*inv_vl;
+					w[1]	=	det(a,c,d)*inv_vl;
+					w[2]	=	det(b,a,d)*inv_vl;
 					w[3]	=	1-(w[0]+w[1]+w[2]);
 				}
 				return(mindist);
@@ -628,10 +643,17 @@ struct	GJK
 				m_normal	=	Vector3(0,0,0);
 				m_depth		=	0;
 				m_nextsv	=	0;
-				for(U i=0;i<EPA_MAX_FACES;++i)
+				m_fc_store[0].l[0] = nullptr;
+				m_fc_store[0].l[1] = &m_fc_store[1];
+				for(U i=1;i<EPA_MAX_FACES-1;++i)
 				{
-					append(m_stock,&m_fc_store[EPA_MAX_FACES-i-1]);
+					m_fc_store[i].l[0] = &m_fc_store[i-1];
+					m_fc_store[i].l[1] = &m_fc_store[i+1];
 				}
+				m_fc_store[EPA_MAX_FACES-1].l[0] = &m_fc_store[EPA_MAX_FACES-2];
+				m_fc_store[EPA_MAX_FACES-1].l[1] = nullptr;
+				m_stock.root = &m_fc_store[0];
+				m_stock.count = EPA_MAX_FACES;
 			}
 			eStatus::_			Evaluate(GJK& gjk,const Vector3& guess)
 			{
@@ -715,10 +737,10 @@ struct	GJK
 							outer.c[0]->w-projection).length();
 						m_result.p[2]	=	vec3_cross(	outer.c[0]->w-projection,
 							outer.c[1]->w-projection).length();
-						const real_t	sum=m_result.p[0]+m_result.p[1]+m_result.p[2];
-						m_result.p[0]	/=	sum;
-						m_result.p[1]	/=	sum;
-						m_result.p[2]	/=	sum;
+						const real_t	inv_sum=(real_t)1.0/(m_result.p[0]+m_result.p[1]+m_result.p[2]);
+						m_result.p[0]	*=	inv_sum;
+						m_result.p[1]	*=	inv_sum;
+						m_result.p[2]	*=	inv_sum;
 						return(m_status);
 					}
 				}
@@ -746,18 +768,17 @@ struct	GJK
 
 				if (a_dot_nab < 0) {
 					// Outside of edge a->b
-					const real_t ba_l2 = ba.length_squared();
 					const real_t a_dot_ba = vec3_dot(a->w, ba);
-					const real_t b_dot_ba = vec3_dot(b->w, ba);
 
 					if (a_dot_ba > 0) {
 						// Pick distance vertex a
 						dist = a->w.length();
-					} else if (b_dot_ba < 0) {
+					} else if (vec3_dot(b->w, ba) < 0) {
 						// Pick distance vertex b
 						dist = b->w.length();
 					} else {
 						// Pick distance to edge a->b
+						const real_t ba_l2 = ba.length_squared();
 						const real_t a_dot_b = vec3_dot(a->w, b->w);
 						dist = Math::sqrt(MAX((a->w.length_squared() * b->w.length_squared() - a_dot_b * a_dot_b) / ba_l2, 0.0));
 					}
@@ -782,14 +803,15 @@ struct	GJK
 					const real_t	l=face->n.length();
 					const bool		v=l>EPA_ACCURACY;
 					if (v) {
+						const real_t inv_l = (real_t)1.0 / l;
 						if (!(getedgedist(face, a, b, face->d) ||
 							  getedgedist(face, b, c, face->d) ||
 							  getedgedist(face, c, a, face->d))) {
 							// Origin projects to the interior of the triangle
 							// Use distance to triangle plane
-							face->d = vec3_dot(a->w, face->n) / l;
+							face->d = vec3_dot(a->w, face->n) * inv_l;
 						}
-						face->n		/=	l;
+						face->n		*=	inv_l;
 						if (forced||(face->d>=-EPA_PLANE_EPS)) {
 							return(face);
 						} else {
@@ -901,11 +923,14 @@ bool Distance(	const GodotShape3D*	shape0,
 	{
 		Vector3	w0=Vector3(0,0,0);
 		Vector3	w1=Vector3(0,0,0);
-		for(U i=0;i<gjk.m_simplex->rank;++i)
+		const GJK::sSimplex *simplex = gjk.m_simplex;
+		const U rank = simplex->rank;
+		for(U i=0;i<rank;++i)
 		{
-			const real_t	p=gjk.m_simplex->p[i];
-			w0+=shape.Support( gjk.m_simplex->c[i]->d,0)*p;
-			w1+=shape.Support(-gjk.m_simplex->c[i]->d,1)*p;
+			const real_t	p=simplex->p[i];
+			const Vector3 &d=simplex->c[i]->d;
+			w0+=shape.Support( d,0)*p;
+			w1+=shape.Support(-d,1)*p;
 		}
 		results.witnesses[0]	=	w0;
 		results.witnesses[1]	=	w1;

@@ -36,13 +36,28 @@ void AudioEffectPannerInstance::process(const AudioFrame *p_src_frames, AudioFra
 	// Interpolate pan to avoid clicks on fast changes.
 	float pan = base->pan;
 	float p = mix_pan;
+	if (pan == p && Math::is_finite(pan)) {
+		const float lvol = CLAMP(1.0 - p, 0, 1);
+		const float rvol = CLAMP(1.0 + p, 0, 1);
+		const double inv_rvol = 1.0 - rvol;
+		const double inv_lvol = 1.0 - lvol;
+		for (int i = 0; i < p_frame_count; i++) {
+			const float l = p_src_frames[i].left;
+			const float r = p_src_frames[i].right;
+			p_dst_frames[i].left = l * lvol + r * inv_rvol;
+			p_dst_frames[i].right = r * rvol + l * inv_lvol;
+		}
+		return;
+	}
 	float pan_inc = (pan - mix_pan) / float(p_frame_count);
 
 	for (int i = 0; i < p_frame_count; i++) {
 		float lvol = CLAMP(1.0 - p, 0, 1);
 		float rvol = CLAMP(1.0 + p, 0, 1);
-		p_dst_frames[i].left = p_src_frames[i].left * lvol + p_src_frames[i].right * (1.0 - rvol);
-		p_dst_frames[i].right = p_src_frames[i].right * rvol + p_src_frames[i].left * (1.0 - lvol);
+		const float l = p_src_frames[i].left;
+		const float r = p_src_frames[i].right;
+		p_dst_frames[i].left = l * lvol + r * (1.0 - rvol);
+		p_dst_frames[i].right = r * rvol + l * (1.0 - lvol);
 		p += pan_inc;
 	}
 	// Set pan for next mix.

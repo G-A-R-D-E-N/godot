@@ -49,6 +49,7 @@ struct VisbufGeometryPool::StepChange {
 	LocalVector<SurfaceRange> ranges;
 	uint64_t uploaded_bytes = 0;
 	bool is_read = false;
+	bool read_unrecoverable = false;
 	bool is_still_wanted = true;
 	bool is_uploaded = false;
 	WorkerThreadPool::TaskID task_id = WorkerThreadPool::INVALID_TASK_ID;
@@ -223,8 +224,14 @@ void VisbufGeometryPool::_read_steps_worker(void *p_userdata) {
 	LocalVector<uint8_t> back;
 	VisbufTreeSteps::View view;
 	LocalVector<VisbufCompactGeometry::Packed> surfaces;
-	if (pool->shutting_down.load(std::memory_order_acquire) || !pool->tree_pack->read_front(*change->saved, front, view) || !pool->tree_pack->read_back(*change->saved, view, change->step, back) ||
-			!VisbufTreeSteps::join_steps(view, front.ptr(), back.ptr(), change->step + 1u, surfaces)) {
+	if (pool->shutting_down.load(std::memory_order_acquire)) {
+		return;
+	}
+	if (!pool->tree_pack->read_front(*change->saved, front, view) || !pool->tree_pack->read_back(*change->saved, view, change->step, back)) {
+		return;
+	}
+	if (!VisbufTreeSteps::join_steps(view, front.ptr(), back.ptr(), change->step + 1u, surfaces)) {
+		change->read_unrecoverable = true;
 		return;
 	}
 	change->surfaces.resize(surfaces.size());
@@ -237,11 +244,17 @@ void VisbufGeometryPool::_read_steps_worker(void *p_userdata) {
 
 void VisbufGeometryPool::_start_step_changes_locked() {
 	static constexpr uint32_t MOST_CHANGES = 16u;
+	const uint64_t frame = RSG::rasterizer->get_frame_number();
 	StepChoice &choice = *step_choice;
+	if (step_changes.size() >= MOST_CHANGES || choice.queue_at >= choice.queue.size()) {
+		return;
+	}
+	WorkerThreadPool *pool = WorkerThreadPool::get_singleton();
+	const bool before_pipelines = GLOBAL_GET_CACHED(bool, "rendering/occlusion/visbuf_trees_before_pipelines");
 	while (step_changes.size() < MOST_CHANGES && choice.queue_at < choice.queue.size()) {
 		const VisbufStepChooser::Change &wanted = choice.queue[choice.queue_at++];
 		StepTree *tree = _find_step_tree_locked(wanted);
-		if (!tree || tree->change || (tree->step == wanted.step && !tree->is_mixed)) {
+		if (!tree || tree->change || tree->read_permanently_failed || (tree->step == wanted.step && !tree->is_mixed) || frame < tree->next_retry_frame) {
 			continue;
 		}
 		StepChange *change = memnew(StepChange);
@@ -251,9 +264,9 @@ void VisbufGeometryPool::_start_step_changes_locked() {
 		change->step = wanted.step;
 		tree->change = change;
 		step_changes.push_back(change);
-		change->task_id = WorkerThreadPool::get_singleton()->add_native_task(&_read_steps_worker, change, false, "VisbufStepRead");
-		if (GLOBAL_GET_CACHED(bool, "rendering/occlusion/visbuf_trees_before_pipelines")) {
-			WorkerThreadPool::get_singleton()->move_task_to_front(change->task_id);
+		change->task_id = pool->add_native_task(&_read_steps_worker, change, false, "VisbufStepRead");
+		if (before_pipelines) {
+			pool->move_task_to_front(change->task_id);
 		}
 	}
 }
@@ -290,6 +303,7 @@ uint64_t VisbufGeometryPool::_upload_step_locked(StepChange &r_change, uint64_t 
 		uint64_t size;
 		const void *data;
 	};
+	RD *rd = RD::get_singleton();
 	uint64_t part_start = 0;
 	uint64_t sent_bytes = 0;
 	for (uint32_t i = 0; i < r_change.ranges.size(); i++) {
@@ -307,7 +321,7 @@ uint64_t VisbufGeometryPool::_upload_step_locked(StepChange &r_change, uint64_t 
 			if (sent_bytes < p_budget && r_change.uploaded_bytes < part_start + part.size) {
 				const uint64_t from = r_change.uploaded_bytes - part_start;
 				const uint64_t count = MIN(part.size - from, p_budget - sent_bytes);
-				RD::get_singleton()->buffer_update(part.buffer, uint32_t(part.offset + from), uint32_t(count), static_cast<const uint8_t *>(part.data) + from);
+				rd->buffer_update(part.buffer, uint32_t(part.offset + from), uint32_t(count), static_cast<const uint8_t *>(part.data) + from);
 				r_change.uploaded_bytes += count;
 				sent_bytes += count;
 			}
@@ -375,14 +389,28 @@ bool VisbufGeometryPool::prepare_steps() {
 			wtp->wait_for_task_completion(change.task_id);
 			change.task_id = WorkerThreadPool::INVALID_TASK_ID;
 			if (is_wanted && !change.is_read) {
-				step_choice->chooser.remove_tree(change.tree);
-				is_wanted = false;
-			} else if (is_wanted && !_take_step_ranges_locked(change)) {
-				if (!tree.lacks_room) {
-					tree.lacks_room = true;
-					step_choice->trees_without_room.push_back(change.tree);
+				if (!shutting_down.load(std::memory_order_acquire)) {
+					static constexpr uint32_t MAX_READ_FAILURES = 4u;
+					static constexpr uint64_t RETRY_BASE_FRAMES = 30u;
+					tree.read_failures++;
+					if (change.read_unrecoverable || tree.read_failures >= MAX_READ_FAILURES) {
+						tree.read_permanently_failed = true;
+						step_choice->chooser.remove_tree(change.tree);
+					} else {
+						tree.next_retry_frame = frame + (RETRY_BASE_FRAMES << (tree.read_failures - 1u));
+					}
 				}
 				is_wanted = false;
+			} else if (is_wanted) {
+				tree.read_failures = 0;
+				tree.next_retry_frame = 0;
+				if (!_take_step_ranges_locked(change)) {
+					if (!tree.lacks_room) {
+						tree.lacks_room = true;
+						step_choice->trees_without_room.push_back(change.tree);
+					}
+					is_wanted = false;
+				}
 			}
 		}
 		if (!is_wanted) {

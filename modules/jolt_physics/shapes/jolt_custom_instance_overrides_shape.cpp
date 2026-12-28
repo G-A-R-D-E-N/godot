@@ -47,12 +47,13 @@ void collide_instance_overrides_vs_shape(const JPH::Shape *p_shape1, const JPH::
 
 	const JoltCustomInstanceOverridesShape *shape1 = static_cast<const JoltCustomInstanceOverridesShape *>(p_shape1);
 
-	JPH::CollideShapeSettings new_collide_shape_settings = p_collide_shape_settings;
-	if (shape1->object_has_back_face_collision() || shape1->shape_has_back_face_collision()) {
+	if (p_collide_shape_settings.mBackFaceMode != JPH::EBackFaceMode::CollideWithBackFaces && (shape1->object_has_back_face_collision() || shape1->shape_has_back_face_collision())) {
+		JPH::CollideShapeSettings new_collide_shape_settings = p_collide_shape_settings;
 		new_collide_shape_settings.mBackFaceMode = JPH::EBackFaceMode::CollideWithBackFaces;
+		JPH::CollisionDispatch::sCollideShapeVsShape(shape1->GetInnerShape(), p_shape2, p_scale1, p_scale2, p_center_of_mass_transform1, p_center_of_mass_transform2, p_sub_shape_id_creator1, p_sub_shape_id_creator2, new_collide_shape_settings, p_collector, p_shape_filter);
+	} else {
+		JPH::CollisionDispatch::sCollideShapeVsShape(shape1->GetInnerShape(), p_shape2, p_scale1, p_scale2, p_center_of_mass_transform1, p_center_of_mass_transform2, p_sub_shape_id_creator1, p_sub_shape_id_creator2, p_collide_shape_settings, p_collector, p_shape_filter);
 	}
-
-	JPH::CollisionDispatch::sCollideShapeVsShape(shape1->GetInnerShape(), p_shape2, p_scale1, p_scale2, p_center_of_mass_transform1, p_center_of_mass_transform2, p_sub_shape_id_creator1, p_sub_shape_id_creator2, new_collide_shape_settings, p_collector, p_shape_filter);
 }
 
 void collide_shape_vs_instance_overrides(const JPH::Shape *p_shape1, const JPH::Shape *p_shape2, JPH::Vec3Arg p_scale1, JPH::Vec3Arg p_scale2, JPH::Mat44Arg p_center_of_mass_transform1, JPH::Mat44Arg p_center_of_mass_transform2, const JPH::SubShapeIDCreator &p_sub_shape_id_creator1, const JPH::SubShapeIDCreator &p_sub_shape_id_creator2, const JPH::CollideShapeSettings &p_collide_shape_settings, JPH::CollideShapeCollector &p_collector, const JPH::ShapeFilter &p_shape_filter) {
@@ -60,12 +61,13 @@ void collide_shape_vs_instance_overrides(const JPH::Shape *p_shape1, const JPH::
 
 	const JoltCustomInstanceOverridesShape *shape2 = static_cast<const JoltCustomInstanceOverridesShape *>(p_shape2);
 
-	JPH::CollideShapeSettings new_collide_shape_settings = p_collide_shape_settings;
-	if (shape2->object_has_back_face_collision() || shape2->shape_has_back_face_collision()) {
+	if (p_collide_shape_settings.mBackFaceMode != JPH::EBackFaceMode::CollideWithBackFaces && (shape2->object_has_back_face_collision() || shape2->shape_has_back_face_collision())) {
+		JPH::CollideShapeSettings new_collide_shape_settings = p_collide_shape_settings;
 		new_collide_shape_settings.mBackFaceMode = JPH::EBackFaceMode::CollideWithBackFaces;
+		JPH::CollisionDispatch::sCollideShapeVsShape(p_shape1, shape2->GetInnerShape(), p_scale1, p_scale2, p_center_of_mass_transform1, p_center_of_mass_transform2, p_sub_shape_id_creator1, p_sub_shape_id_creator2, new_collide_shape_settings, p_collector, p_shape_filter);
+	} else {
+		JPH::CollisionDispatch::sCollideShapeVsShape(p_shape1, shape2->GetInnerShape(), p_scale1, p_scale2, p_center_of_mass_transform1, p_center_of_mass_transform2, p_sub_shape_id_creator1, p_sub_shape_id_creator2, p_collide_shape_settings, p_collector, p_shape_filter);
 	}
-
-	JPH::CollisionDispatch::sCollideShapeVsShape(p_shape1, shape2->GetInnerShape(), p_scale1, p_scale2, p_center_of_mass_transform1, p_center_of_mass_transform2, p_sub_shape_id_creator1, p_sub_shape_id_creator2, new_collide_shape_settings, p_collector, p_shape_filter);
 }
 
 void cast_instance_overrides_vs_shape(const JPH::ShapeCast &p_shape_cast, const JPH::ShapeCastSettings &p_shape_cast_settings, const JPH::Shape *p_shape, JPH::Vec3Arg p_scale, const JPH::ShapeFilter &p_shape_filter, JPH::Mat44Arg p_center_of_mass_transform2, const JPH::SubShapeIDCreator &p_sub_shape_id_creator1, const JPH::SubShapeIDCreator &p_sub_shape_id_creator2, JPH::CastShapeCollector &p_collector) {
@@ -82,12 +84,13 @@ void cast_shape_vs_instance_overrides(const JPH::ShapeCast &p_shape_cast, const 
 
 	const JoltCustomInstanceOverridesShape *shape = static_cast<const JoltCustomInstanceOverridesShape *>(p_shape);
 
-	JPH::ShapeCastSettings new_shape_cast_settings = p_shape_cast_settings;
-	if (shape->object_has_back_face_collision() || shape->shape_has_back_face_collision()) {
+	if (p_shape_cast_settings.mBackFaceModeTriangles != JPH::EBackFaceMode::CollideWithBackFaces && (shape->object_has_back_face_collision() || shape->shape_has_back_face_collision())) {
+		JPH::ShapeCastSettings new_shape_cast_settings = p_shape_cast_settings;
 		new_shape_cast_settings.mBackFaceModeTriangles = JPH::EBackFaceMode::CollideWithBackFaces;
+		JPH::CollisionDispatch::sCastShapeVsShapeLocalSpace(p_shape_cast, new_shape_cast_settings, shape->GetInnerShape(), p_scale, p_shape_filter, p_center_of_mass_transform2, p_sub_shape_id_creator1, p_sub_shape_id_creator2, p_collector);
+	} else {
+		JPH::CollisionDispatch::sCastShapeVsShapeLocalSpace(p_shape_cast, p_shape_cast_settings, shape->GetInnerShape(), p_scale, p_shape_filter, p_center_of_mass_transform2, p_sub_shape_id_creator1, p_sub_shape_id_creator2, p_collector);
 	}
-
-	JPH::CollisionDispatch::sCastShapeVsShapeLocalSpace(p_shape_cast, new_shape_cast_settings, shape->GetInnerShape(), p_scale, p_shape_filter, p_center_of_mass_transform2, p_sub_shape_id_creator1, p_sub_shape_id_creator2, p_collector);
 }
 
 } // namespace
@@ -115,11 +118,12 @@ void JoltCustomInstanceOverridesShape::register_type() {
 }
 
 void JoltCustomInstanceOverridesShape::CastRay(const JPH::RayCast &p_ray, const JPH::RayCastSettings &p_ray_cast_settings, const JPH::SubShapeIDCreator &p_sub_shape_id_creator, JPH::CastRayCollector &p_collector, const JPH::ShapeFilter &p_shape_filter) const {
-	JPH::RayCastSettings new_ray_cast_settings = p_ray_cast_settings;
-	if (!shape_has_back_face_collision()) {
+	if (p_ray_cast_settings.mBackFaceModeTriangles != JPH::EBackFaceMode::IgnoreBackFaces && !shape_has_back_face_collision()) {
+		JPH::RayCastSettings new_ray_cast_settings = p_ray_cast_settings;
 		// While ray-casts in Godot can be configured to hit back-faces, it's only allowed to do so if the `backface_collision` property of the shape is enabled as well.
 		new_ray_cast_settings.mBackFaceModeTriangles = JPH::EBackFaceMode::IgnoreBackFaces;
+		mInnerShape->CastRay(p_ray, new_ray_cast_settings, p_sub_shape_id_creator, p_collector, p_shape_filter);
+	} else {
+		mInnerShape->CastRay(p_ray, p_ray_cast_settings, p_sub_shape_id_creator, p_collector, p_shape_filter);
 	}
-
-	mInnerShape->CastRay(p_ray, new_ray_cast_settings, p_sub_shape_id_creator, p_collector, p_shape_filter);
 }

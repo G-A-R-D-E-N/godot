@@ -82,8 +82,9 @@ void GroupSettingsEditor::_item_edited() {
 
 		undo_redo->create_action(TTR("Set Group Description"));
 
-		undo_redo->add_do_property(ProjectSettings::get_singleton(), name, new_description);
-		undo_redo->add_undo_property(ProjectSettings::get_singleton(), name, old_description);
+		ProjectSettings *ps = ProjectSettings::get_singleton();
+		undo_redo->add_do_property(ps, name, new_description);
+		undo_redo->add_undo_property(ps, name, old_description);
 
 		undo_redo->add_do_method(this, CoreStringName(call_deferred), "update_groups");
 		undo_redo->add_undo_method(this, CoreStringName(call_deferred), "update_groups");
@@ -159,8 +160,9 @@ void GroupSettingsEditor::_add_group(const String &p_name, const String &p_descr
 
 	name = GLOBAL_GROUP_PREFIX + name;
 
-	undo_redo->add_do_property(ProjectSettings::get_singleton(), name, p_description);
-	undo_redo->add_undo_property(ProjectSettings::get_singleton(), name, Variant());
+	ProjectSettings *ps = ProjectSettings::get_singleton();
+	undo_redo->add_do_property(ps, name, p_description);
+	undo_redo->add_undo_property(ps, name, Variant());
 
 	undo_redo->add_do_method(this, CoreStringName(call_deferred), "update_groups");
 	undo_redo->add_undo_method(this, CoreStringName(call_deferred), "update_groups");
@@ -193,7 +195,7 @@ void GroupSettingsEditor::_group_name_text_changed(const String &p_name) {
 void GroupSettingsEditor::_modify_references(const StringName &p_name, const StringName &p_new_name, bool p_is_rename) {
 	HashSet<String> scenes;
 
-	HashMap<StringName, HashSet<StringName>> scene_groups_cache(ProjectSettings::get_singleton()->get_scene_groups_cache());
+	const HashMap<StringName, HashSet<StringName>> &scene_groups_cache = ProjectSettings::get_singleton()->get_scene_groups_cache();
 	for (const KeyValue<StringName, HashSet<StringName>> &E : scene_groups_cache) {
 		if (E.value.has(p_name)) {
 			scenes.insert(E.key);
@@ -269,7 +271,8 @@ bool GroupSettingsEditor::remove_node_references(Node *p_node, const StringName 
 		edited = true;
 	}
 
-	for (int i = 0; i < p_node->get_child_count(); i++) {
+	const int child_count = p_node->get_child_count();
+	for (int i = 0; i < child_count; i++) {
 		edited |= remove_node_references(p_node->get_child(i), p_name);
 	}
 	return edited;
@@ -283,7 +286,8 @@ bool GroupSettingsEditor::rename_node_references(Node *p_node, const StringName 
 		edited = true;
 	}
 
-	for (int i = 0; i < p_node->get_child_count(); i++) {
+	const int child_count = p_node->get_child_count();
+	for (int i = 0; i < child_count; i++) {
 		edited |= rename_node_references(p_node->get_child(i), p_old_name, p_new_name);
 	}
 	return edited;
@@ -299,32 +303,38 @@ void GroupSettingsEditor::update_groups() {
 	tree->clear();
 	TreeItem *root = tree->create_item();
 
-	List<StringName> keys;
+	LocalVector<StringName> keys;
+	keys.reserve(groups_cache.size());
 	for (const KeyValue<StringName, String> &E : groups_cache) {
 		keys.push_back(E.key);
 	}
 	keys.sort_custom<NoCaseComparator>();
 
-	for (const StringName &E : keys) {
-		TreeItem *item = tree->create_item(root);
-		item->set_meta("__name", E);
-		item->set_meta("__description", groups_cache[E]);
+	if (!keys.is_empty()) {
+		const Ref<Texture2D> remove_icon = get_editor_theme_icon(SNAME("Remove"));
+		for (const StringName &E : keys) {
+			const String &desc = groups_cache[E];
+			TreeItem *item = tree->create_item(root);
+			item->set_meta("__name", E);
+			item->set_meta("__description", desc);
 
-		item->set_text(0, E);
-		item->set_editable(0, false);
+			item->set_text(0, E);
+			item->set_editable(0, false);
 
-		item->set_text(1, groups_cache[E]);
-		item->set_editable(1, true);
-		item->add_button(2, get_editor_theme_icon(SNAME("Remove")));
-		item->set_selectable(2, false);
+			item->set_text(1, desc);
+			item->set_editable(1, true);
+			item->add_button(2, remove_icon);
+			item->set_selectable(2, false);
+		}
 	}
 
 	updating_groups = false;
 }
 
 void GroupSettingsEditor::connect_filesystem_dock_signals(FileSystemDock *p_fs_dock) {
-	p_fs_dock->connect("files_moved", callable_mp(ProjectSettings::get_singleton(), &ProjectSettings::remove_scene_groups_cache).unbind(1));
-	p_fs_dock->connect("file_removed", callable_mp(ProjectSettings::get_singleton(), &ProjectSettings::remove_scene_groups_cache));
+	ProjectSettings *ps = ProjectSettings::get_singleton();
+	p_fs_dock->connect("files_moved", callable_mp(ps, &ProjectSettings::remove_scene_groups_cache).unbind(1));
+	p_fs_dock->connect("file_removed", callable_mp(ps, &ProjectSettings::remove_scene_groups_cache));
 }
 
 void GroupSettingsEditor::_confirm_rename() {
@@ -348,11 +358,12 @@ void GroupSettingsEditor::_confirm_rename() {
 
 	String description = ti->get_meta("__description");
 
-	undo_redo->add_do_property(ProjectSettings::get_singleton(), property_new_name, description);
-	undo_redo->add_undo_property(ProjectSettings::get_singleton(), property_new_name, Variant());
+	ProjectSettings *ps = ProjectSettings::get_singleton();
+	undo_redo->add_do_property(ps, property_new_name, description);
+	undo_redo->add_undo_property(ps, property_new_name, Variant());
 
-	undo_redo->add_do_property(ProjectSettings::get_singleton(), property_old_name, Variant());
-	undo_redo->add_undo_property(ProjectSettings::get_singleton(), property_old_name, description);
+	undo_redo->add_do_property(ps, property_old_name, Variant());
+	undo_redo->add_undo_property(ps, property_old_name, description);
 
 	if (rename_check_box->is_pressed()) {
 		undo_redo->add_do_method(this, "rename_references", old_name, new_name);
@@ -381,8 +392,9 @@ void GroupSettingsEditor::_confirm_delete() {
 	EditorUndoRedoManager *undo_redo = EditorUndoRedoManager::get_singleton();
 	undo_redo->create_action(TTR("Remove Group"));
 
-	undo_redo->add_do_property(ProjectSettings::get_singleton(), property_name, Variant());
-	undo_redo->add_undo_property(ProjectSettings::get_singleton(), property_name, description);
+	ProjectSettings *ps = ProjectSettings::get_singleton();
+	undo_redo->add_do_property(ps, property_name, Variant());
+	undo_redo->add_undo_property(ps, property_name, description);
 
 	if (remove_check_box->is_pressed()) {
 		undo_redo->add_do_method(this, "remove_references", name);

@@ -493,11 +493,13 @@ Error CompressedTexture3D::load(const String &p_path) {
 
 	RETURN_IF_ERROR(_load_data(p_path, data, tfmt, tw, th, td, tmm));
 
+	RID new_texture = RS::get_singleton()->texture_3d_create(tfmt, tw, th, td, tmm, data);
+	ERR_FAIL_COND_V_MSG(new_texture.is_null(), ERR_CANT_CREATE, vformat("Failed to create 3D texture for '%s'.", p_path));
+
 	if (texture.is_valid()) {
-		RID new_texture = RS::get_singleton()->texture_3d_create(tfmt, tw, th, td, tmm, data);
 		RS::get_singleton()->texture_replace(texture, new_texture);
 	} else {
-		texture = RS::get_singleton()->texture_3d_create(tfmt, tw, th, td, tmm, data);
+		texture = new_texture;
 	}
 
 	w = tw;
@@ -624,11 +626,12 @@ Error CompressedTextureLayered::_load_data(const String &p_path, Vector<Ref<Imag
 	f->get_32();
 
 	images.resize(layer_count);
+	Ref<Image> *images_ptr = layer_count > 0 ? images.ptrw() : nullptr;
 
 	for (uint32_t i = 0; i < layer_count; i++) {
 		Ref<Image> image = CompressedTexture2D::load_image_from_file(f);
 		ERR_FAIL_COND_V(image.is_null() || image->is_empty(), ERR_CANT_OPEN);
-		images.write[i] = image;
+		images_ptr[i] = image;
 	}
 
 	return OK;

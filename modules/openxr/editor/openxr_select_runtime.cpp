@@ -53,10 +53,8 @@ void OpenXRSelectRuntime::_update_items() {
 	String current_path = os->get_environment("XR_RUNTIME_JSON");
 
 	// Parse the user's home folder.
-	String home_folder = os->get_environment("HOME");
-	if (home_folder.is_empty()) {
-		home_folder = os->get_environment("HOMEDRIVE") + os->get_environment("HOMEPATH");
-	}
+	String home_folder;
+	bool has_home_folder = false;
 
 	clear();
 	add_item("Default", -1);
@@ -66,7 +64,17 @@ void OpenXRSelectRuntime::_update_items() {
 	for (const KeyValue<Variant, Variant> &kv : runtimes) {
 		const String &key = kv.key;
 		const String &path = kv.value;
-		String adj_path = path.replace("~", home_folder);
+		String adj_path = path;
+		if (path.contains_char('~')) {
+			if (!has_home_folder) {
+				home_folder = os->get_environment("HOME");
+				if (home_folder.is_empty()) {
+					home_folder = os->get_environment("HOMEDRIVE") + os->get_environment("HOMEPATH");
+				}
+				has_home_folder = true;
+			}
+			adj_path = path.replace("~", home_folder);
+		}
 
 		if (da->file_exists(adj_path)) {
 			add_item(key, index);
@@ -119,20 +127,24 @@ String OpenXRSelectRuntime::_try_and_get_runtime_name(const String &p_config_fil
 	// Attempt to get a valid runtime name from the json file
 	String file_contents = FileAccess::get_file_as_string(p_config_file);
 	Dictionary root_node = JSON::parse_string(file_contents);
-	if (!root_node.has("runtime")) {
+	const Variant runtime_var = root_node.get("runtime", Variant());
+	if (runtime_var.get_type() != Variant::DICTIONARY) {
 		return "";
 	}
-	Dictionary api_layer = root_node["runtime"];
-	if (!api_layer.has("name") || api_layer["name"].get_type() != Variant::STRING) {
+	Dictionary api_layer = runtime_var;
+	const Variant name_var = api_layer.get("name", Variant());
+	if (name_var.get_type() != Variant::STRING) {
 		return "";
 	}
-	return api_layer["name"];
+	return name_var;
 }
 
 void OpenXRSelectRuntime::_add_runtime(Dictionary &r_runtimes, const String &p_config_file) {
-	if (r_runtimes.values().has(p_config_file)) {
-		// config file already in the list of runtimes, do not add a duplicate
-		return;
+	const Variant config_file(p_config_file);
+	for (const KeyValue<Variant, Variant> &kv : r_runtimes) {
+		if (StringLikeVariantComparator::compare(kv.value, config_file)) {
+			return;
+		}
 	}
 
 	String runtime_name = _try_and_get_runtime_name(p_config_file);
@@ -140,13 +152,15 @@ void OpenXRSelectRuntime::_add_runtime(Dictionary &r_runtimes, const String &p_c
 		runtime_name = GENERIC_PREFIX;
 	}
 
-	if (r_runtimes.keys().has(runtime_name)) {
+	if (r_runtimes.has(runtime_name)) {
 		// Highly unlikely, performance is not critical
 		unsigned int index = 1;
-		while (r_runtimes.keys().has(runtime_name + " " + uitos(index))) {
+		String candidate = runtime_name + " " + uitos(index);
+		while (r_runtimes.has(candidate)) {
 			index++;
+			candidate = runtime_name + " " + uitos(index);
 		}
-		runtime_name = runtime_name + " " + uitos(index);
+		runtime_name = candidate;
 	}
 	r_runtimes[runtime_name] = p_config_file;
 }
@@ -190,7 +204,10 @@ Dictionary OpenXRSelectRuntime::_enumerate_runtimes() {
 	}
 
 	Char16String value_name;
-	value_name.resize_uninitialized(max_value_len + 1);
+	if (value_name.resize_uninitialized(max_value_len + 1) != OK) {
+		RegCloseKey(hkey);
+		return default_runtimes;
+	}
 	DWORD value_len, value_type;
 
 	for (DWORD i = 0; i < value_count; i++) {
@@ -209,7 +226,7 @@ Dictionary OpenXRSelectRuntime::_enumerate_runtimes() {
 			continue;
 		}
 
-		_add_runtime(default_runtimes, String::utf16((const char16_t *)value_name.get_data()));
+		_add_runtime(default_runtimes, String::utf16((const char16_t *)value_name.get_data(), value_len));
 	}
 
 	// Cleanup, close the key we opened
@@ -227,7 +244,7 @@ OpenXRSelectRuntime::OpenXRSelectRuntime() {
 	EDITOR_DEF_RST("xr/openxr/runtime_paths", _enumerate_runtimes());
 
 	set_flat(true);
-	set_theme_type_variation("TopBarOptionButton");
+	set_theme_type_variation(SNAME("TopBarOptionButton"));
 	set_fit_to_longest_item(false);
 	set_focus_mode(Control::FOCUS_NONE);
 	set_tooltip_text(TTR("Choose an XR runtime."));

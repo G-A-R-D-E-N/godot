@@ -138,11 +138,7 @@ void AudioStreamPlayer2D::_update_panning() {
 
 	HashSet<Viewport *> viewports(world_2d->get_viewports());
 
-	volume_vector.resize(4);
-	volume_vector.write[0] = AudioFrame(0, 0);
-	volume_vector.write[1] = AudioFrame(0, 0);
-	volume_vector.write[2] = AudioFrame(0, 0);
-	volume_vector.write[3] = AudioFrame(0, 0);
+	AudioFrame mixed_volume(0, 0);
 
 	StringName actual_bus = _get_actual_bus();
 
@@ -188,11 +184,17 @@ void AudioStreamPlayer2D::_update_panning() {
 		float l = 1.0 - pan;
 		float r = pan;
 
-		const AudioFrame &prev_sample = volume_vector[0];
 		AudioFrame new_sample = AudioFrame(l, r) * multiplier;
 
-		volume_vector.write[0] = AudioFrame(MAX(prev_sample[0], new_sample[0]), MAX(prev_sample[1], new_sample[1]));
+		mixed_volume = AudioFrame(MAX(mixed_volume[0], new_sample[0]), MAX(mixed_volume[1], new_sample[1]));
 	}
+
+	volume_vector.resize(4);
+	AudioFrame *vol_ptr = volume_vector.ptrw();
+	vol_ptr[0] = mixed_volume;
+	vol_ptr[1] = AudioFrame(0, 0);
+	vol_ptr[2] = AudioFrame(0, 0);
+	vol_ptr[3] = AudioFrame(0, 0);
 
 	for (const Ref<AudioStreamPlayback> &playback : internal->stream_playbacks) {
 		AudioServer::get_singleton()->set_playback_bus_exclusive(playback, actual_bus, volume_vector);

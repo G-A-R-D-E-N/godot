@@ -432,10 +432,11 @@ static Vector<Ref<Image>> _dds_load_images(Ref<FileAccess> p_f, DDSFormat p_dds_
 		}
 	} else {
 		images.resize(p_layer_count);
+		Ref<Image> *images_ptr = images.is_empty() ? nullptr : images.ptrw();
 
 		for (uint32_t i = 0; i < p_layer_count; i++) {
-			images.write[i] = _dds_load_layer(p_f, p_dds_format, p_width, p_height, p_mipmaps, p_pitch, p_flags, src_data, false);
-			ERR_FAIL_COND_V(images.write[i].is_null(), Vector<Ref<Image>>());
+			images_ptr[i] = _dds_load_layer(p_f, p_dds_format, p_width, p_height, p_mipmaps, p_pitch, p_flags, src_data, false);
+			ERR_FAIL_COND_V(images_ptr[i].is_null(), Vector<Ref<Image>>());
 		}
 	}
 

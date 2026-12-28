@@ -278,6 +278,7 @@ void ParticlesStorage::_particles_free_data(Particles *particles) {
 		RD::get_singleton()->free_rid(particles->particle_instance_buffer);
 		particles->particle_instance_buffer = RID();
 	}
+	particles->instance_motion_vectors_enabled = false;
 
 	particles->userdata_count = 0;
 
@@ -334,6 +335,7 @@ void ParticlesStorage::_particles_free_data(Particles *particles) {
 void ParticlesStorage::particles_set_amount(RID p_particles, int p_amount) {
 	Particles *particles = particles_owner.get_or_null(p_particles);
 	ERR_FAIL_NULL(particles);
+	ERR_FAIL_COND(p_amount <= 0);
 
 	if (particles->amount == p_amount) {
 		return;
@@ -467,13 +469,45 @@ void ParticlesStorage::particles_set_trails(RID p_particles, bool p_enable, doub
 void ParticlesStorage::particles_set_trail_bind_poses(RID p_particles, const Vector<Transform3D> &p_bind_poses) {
 	Particles *particles = particles_owner.get_or_null(p_particles);
 	ERR_FAIL_NULL(particles);
-	if (particles->trail_bind_pose_buffer.is_valid() && particles->trail_bind_poses.size() != p_bind_poses.size()) {
+	const int64_t old_trail_stride = (particles->trails_enabled && particles->trail_bind_poses.size() > 1) ? int64_t(particles->trail_bind_poses.size()) : int64_t(1);
+	const int64_t new_trail_stride = (particles->trails_enabled && p_bind_poses.size() > 1) ? int64_t(p_bind_poses.size()) : int64_t(1);
+	if (old_trail_stride != new_trail_stride && particles->particle_buffer.is_valid()) {
+		Vector<uint8_t> saved_emission_data;
+		ParticleEmissionBuffer *saved_emission_buffer = particles->emission_buffer;
+		RID saved_emission_storage_buffer = particles->emission_storage_buffer;
+		if (saved_emission_buffer != nullptr) {
+			saved_emission_data = particles->emission_buffer_data;
+			particles->emission_buffer = nullptr;
+			particles->emission_buffer_data.clear();
+			particles->emission_storage_buffer = RID();
+		}
+
 		_particles_free_data(particles);
+
+		if (saved_emission_buffer != nullptr) {
+			particles->emission_buffer_data = saved_emission_data;
+			particles->emission_buffer = reinterpret_cast<ParticleEmissionBuffer *>(particles->emission_buffer_data.ptrw());
+			particles->emission_storage_buffer = saved_emission_storage_buffer;
+		}
 
 		particles->prev_ticks = 0;
 		particles->phase = 0;
 		particles->prev_phase = 0;
 		particles->clear = true;
+	} else {
+		const int64_t old_pose_stride = MAX(int64_t(1), int64_t(particles->trail_bind_poses.size()));
+		const int64_t new_pose_stride = MAX(int64_t(1), int64_t(p_bind_poses.size()));
+		if (old_pose_stride != new_pose_stride) {
+			if (RD::get_singleton()->uniform_set_is_valid(particles->trail_bind_pose_uniform_set)) {
+				RD::get_singleton()->free_rid(particles->trail_bind_pose_uniform_set);
+			}
+			particles->trail_bind_pose_uniform_set = RID();
+
+			if (particles->trail_bind_pose_buffer.is_valid()) {
+				RD::get_singleton()->free_rid(particles->trail_bind_pose_buffer);
+				particles->trail_bind_pose_buffer = RID();
+			}
+		}
 	}
 	particles->trail_bind_poses = p_bind_poses;
 	particles->trail_bind_poses_dirty = true;
@@ -1242,7 +1276,7 @@ void ParticlesStorage::particles_set_view_axis(RID p_particles, const Vector3 &p
 		return;
 	}
 
-	if (particles->particle_buffer.is_null() || particles->trail_bind_pose_uniform_set.is_null()) {
+	if (particles->amount <= 0 || particles->particle_buffer.is_null() || particles->trail_bind_pose_uniform_set.is_null()) {
 		return; //particles have not processed yet
 	}
 
@@ -1407,8 +1441,8 @@ void ParticlesStorage::_particles_update_buffers(Particles *particles) {
 			uint32_t particle_instance_buffer_size = total_amount * (xform_size + 1 + 1) * sizeof(float) * 4;
 			if (uses_motion_vectors) {
 				particle_instance_buffer_size *= 2;
-				particles->instance_motion_vectors_enabled = true;
 			}
+			particles->instance_motion_vectors_enabled = uses_motion_vectors;
 
 			data.resize_initialized(particle_instance_buffer_size);
 
@@ -1463,6 +1497,11 @@ void ParticlesStorage::update_particles() {
 		particles->dirty = false;
 
 		_particles_update_buffers(particles);
+
+		if (particles->amount <= 0) {
+			particles->clear = false;
+			continue;
+		}
 
 		if (particles->restart_request) {
 			particles->prev_ticks = 0;
@@ -1877,6 +1916,22 @@ void ParticlesStorage::particles_collision_free(RID p_rid) {
 	particles_collision_owner.free(p_rid);
 }
 
+static Size2i _particles_collision_get_heightfield_size(const Vector3 &p_extents, RSE::ParticlesCollisionHeightfieldResolution p_resolution) {
+	const int resolutions[RSE::PARTICLES_COLLISION_HEIGHTFIELD_RESOLUTION_MAX] = { 256, 512, 1024, 2048, 4096, 8192 };
+	int res = resolutions[p_resolution];
+	Size2i size;
+	if (MAX(p_extents.x, p_extents.z) <= 0.0f) {
+		size = Size2i(res, res);
+	} else if (p_extents.x > p_extents.z) {
+		size.x = res;
+		size.y = int32_t(p_extents.z / p_extents.x * size.x);
+	} else {
+		size.y = res;
+		size.x = int32_t(p_extents.x / p_extents.z * size.y);
+	}
+	return size.maxi(1);
+}
+
 RID ParticlesStorage::particles_collision_get_heightfield_framebuffer(RID p_particles_collision) const {
 	ParticlesCollision *particles_collision = particles_collision_owner.get_or_null(p_particles_collision);
 	ERR_FAIL_NULL_V(particles_collision, RID());
@@ -1884,19 +1939,7 @@ RID ParticlesStorage::particles_collision_get_heightfield_framebuffer(RID p_part
 
 	if (particles_collision->heightfield_texture == RID()) {
 		//create
-		const int resolutions[RSE::PARTICLES_COLLISION_HEIGHTFIELD_RESOLUTION_MAX] = { 256, 512, 1024, 2048, 4096, 8192 };
-		int res = resolutions[particles_collision->heightfield_resolution];
-		Size2i size;
-		if (MAX(particles_collision->extents.x, particles_collision->extents.z) <= 0.0f) {
-			size = Size2i(res, res);
-		} else if (particles_collision->extents.x > particles_collision->extents.z) {
-			size.x = res;
-			size.y = int32_t(particles_collision->extents.z / particles_collision->extents.x * size.x);
-		} else {
-			size.y = res;
-			size.x = int32_t(particles_collision->extents.x / particles_collision->extents.z * size.y);
-		}
-		size = size.maxi(1);
+		Size2i size = _particles_collision_get_heightfield_size(particles_collision->extents, particles_collision->heightfield_resolution);
 
 		RD::TextureFormat tf;
 		tf.format = RD::DATA_FORMAT_D32_SFLOAT;
@@ -1970,6 +2013,15 @@ void ParticlesStorage::particles_collision_set_box_extents(RID p_particles_colli
 	ERR_FAIL_NULL(particles_collision);
 
 	particles_collision->extents = p_extents;
+	if (particles_collision->type == RSE::PARTICLES_COLLISION_TYPE_HEIGHTFIELD_COLLIDE && particles_collision->heightfield_texture.is_valid()) {
+		Size2i size = _particles_collision_get_heightfield_size(particles_collision->extents, particles_collision->heightfield_resolution);
+		if (size != particles_collision->heightfield_fb_size) {
+			RD::get_singleton()->free_rid(particles_collision->heightfield_texture);
+			particles_collision->heightfield_texture = RID();
+			particles_collision->heightfield_fb = RID();
+			particles_collision->heightfield_fb_size = Size2i();
+		}
+	}
 	particles_collision->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_AABB);
 }
 

@@ -225,25 +225,28 @@ void _compress_etcpak(EtcpakType p_compress_type, Image *r_img) {
 		// Pad textures to nearest block by smearing.
 		if (dest_mip_w != src_mip_w || dest_mip_h != src_mip_h) {
 			// Reserve the buffer for padded image data.
-			padded_src.resize(dest_mip_w * dest_mip_h);
+			padded_src.resize_uninitialized(dest_mip_w * dest_mip_h);
 			uint32_t *ptrw = padded_src.ptrw();
+			const size_t src_row_bytes = (size_t)src_mip_w * sizeof(uint32_t);
+			const size_t dst_row_bytes = (size_t)dest_mip_w * sizeof(uint32_t);
 
-			int x = 0, y = 0;
+			int y = 0;
 			for (y = 0; y < src_mip_h; y++) {
-				for (x = 0; x < src_mip_w; x++) {
-					ptrw[dest_mip_w * y + x] = src_mip_read[src_mip_w * y + x];
-				}
+				uint32_t *dst_row = ptrw + (size_t)dest_mip_w * y;
+				memcpy(dst_row, src_mip_read + (size_t)src_mip_w * y, src_row_bytes);
 
 				// First, smear in x.
-				for (; x < dest_mip_w; x++) {
-					ptrw[dest_mip_w * y + x] = ptrw[dest_mip_w * y + x - 1];
+				const uint32_t last_px = dst_row[src_mip_w - 1];
+				for (int x = src_mip_w; x < dest_mip_w; x++) {
+					dst_row[x] = last_px;
 				}
 			}
 
 			// Then, smear in y.
-			for (; y < dest_mip_h; y++) {
-				for (x = 0; x < dest_mip_w; x++) {
-					ptrw[dest_mip_w * y + x] = ptrw[dest_mip_w * y + x - dest_mip_w];
+			if (y > 0) {
+				const uint32_t *last_row = ptrw + (size_t)dest_mip_w * (y - 1);
+				for (; y < dest_mip_h; y++) {
+					memcpy(ptrw + (size_t)dest_mip_w * y, last_row, dst_row_bytes);
 				}
 			}
 

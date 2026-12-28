@@ -116,13 +116,13 @@ void Texture3DEditor::_texture_changed() {
 }
 
 void Texture3DEditor::_update_material(bool p_texture_changed) {
-	texture_material->set_shader_parameter("layer", (layer->get_value() + 0.5) / texture->get_depth());
+	texture_material->set_shader_parameter(SNAME("layer"), (layer->get_value() + 0.5) / texture->get_depth());
 
 	if (p_texture_changed) {
-		texture_material->set_shader_parameter("tex", texture->get_rid());
+		texture_material->set_shader_parameter(SNAME("tex"), texture->get_rid());
 	}
 
-	texture_material->set_shader_parameter("u_channel_factors", channel_selector->get_selected_channel_factors());
+	texture_material->set_shader_parameter(SNAME("u_channel_factors"), channel_selector->get_selected_channel_factors());
 }
 
 void Texture3DEditor::_draw_outline() {
@@ -133,12 +133,14 @@ void Texture3DEditor::_draw_outline() {
 
 void Texture3DEditor::_texture_rect_update_area() {
 	Size2 size = get_size();
-	int tex_width = texture->get_width() * size.height / texture->get_height();
+	const int w = texture->get_width();
+	const int h = texture->get_height();
+	int tex_width = w * size.height / h;
 	int tex_height = size.height;
 
 	if (tex_width > size.width) {
 		tex_width = size.width;
-		tex_height = texture->get_height() * tex_width / texture->get_width();
+		tex_height = h * tex_width / w;
 	}
 
 	// Prevent the texture from being unpreviewable after the rescale, so that we can still see something
@@ -163,30 +165,33 @@ void Texture3DEditor::_update_gui() {
 
 	_texture_rect_update_area();
 
-	layer->set_max(texture->get_depth() - 1);
+	const int w = texture->get_width();
+	const int h = texture->get_height();
+	const int d = texture->get_depth();
+	layer->set_max(d - 1);
 
 	const Image::Format format = texture->get_format();
 	const String format_name = Image::get_format_name(format);
 
 	if (texture->has_mipmaps()) {
-		const int mip_count = Image::get_image_required_mipmaps(texture->get_width(), texture->get_height(), format);
-		const int memory = Image::get_image_data_size(texture->get_width(), texture->get_height(), format, true) * texture->get_depth();
+		const int mip_count = Image::get_image_required_mipmaps(w, h, format);
+		const int memory = Image::get_image_data_size(w, h, format, true) * d;
 
 		info->set_text(vformat(String::utf8("%d×%d×%d %s\n") + TTR("%s Mipmaps") + "\n" + TTR("Memory: %s"),
-				texture->get_width(),
-				texture->get_height(),
-				texture->get_depth(),
+				w,
+				h,
+				d,
 				format_name,
 				mip_count,
 				String::humanize_size(memory)));
 
 	} else {
-		const int memory = Image::get_image_data_size(texture->get_width(), texture->get_height(), format, false) * texture->get_depth();
+		const int memory = Image::get_image_data_size(w, h, format, false) * d;
 
 		info->set_text(vformat(String::utf8("%d×%d×%d %s\n") + TTR("No Mipmaps") + "\n" + TTR("Memory: %s"),
-				texture->get_width(),
-				texture->get_height(),
-				texture->get_depth(),
+				w,
+				h,
+				d,
 				format_name,
 				String::humanize_size(memory)));
 	}
@@ -206,8 +211,9 @@ void Texture3DEditor::on_selected_channels_changed() {
 }
 
 void Texture3DEditor::_toggle_info() {
-	info->set_visible(!info->is_visible());
-	info_toggle->set_modulate(Color(1, 1, 1, info->is_visible() ? 0.8 : 0.4));
+	const bool info_visible = !info->is_visible();
+	info->set_visible(info_visible);
+	info_toggle->set_modulate(Color(1, 1, 1, info_visible ? 0.8 : 0.4));
 }
 
 void Texture3DEditor::init_shaders() {

@@ -112,21 +112,23 @@ vec3 pt_sample_ggx_vndf(vec3 p_wo_local, float p_alpha, vec2 p_u) {
 	vec3 vh = normalize(vec3(p_alpha * p_wo_local.x, p_alpha * p_wo_local.y, max(p_wo_local.z, 1e-4)));
 	float lensq = vh.x * vh.x + vh.y * vh.y;
 	vec3 t1 = lensq > 1e-10 ? vec3(-vh.y, vh.x, 0.0) * inversesqrt(lensq) : vec3(1.0, 0.0, 0.0);
-	vec3 t2 = cross(vh, t1);
+	vec3 t2 = vec3(-vh.z * t1.y, vh.z * t1.x, vh.x * t1.y - vh.y * t1.x);
 	float r = sqrt(clamp(p_u.x, 0.0, 0.999999));
 	float phi = 2.0 * PT_PI * p_u.y;
 	float p1 = r * cos(phi);
 	float p2 = r * sin(phi);
+	float p1_2 = p1 * p1;
 	float s = 0.5 * (1.0 + vh.z);
-	p2 = (1.0 - s) * sqrt(max(1.0 - p1 * p1, 0.0)) + s * p2;
-	vec3 nh = p1 * t1 + p2 * t2 + sqrt(max(1.0 - p1 * p1 - p2 * p2, 0.0)) * vh;
+	p2 = (1.0 - s) * sqrt(max(1.0 - p1_2, 0.0)) + s * p2;
+	vec3 nh = p1 * t1 + p2 * t2 + sqrt(max(1.0 - p1_2 - p2 * p2, 0.0)) * vh;
 	return normalize(vec3(p_alpha * nh.x, p_alpha * nh.y, max(nh.z, 1e-4)));
 }
 
 vec3 pt_sample_cosine_hemisphere(vec2 p_u) {
-	float r = sqrt(clamp(p_u.x, 0.0, 0.999999));
+	float u0 = clamp(p_u.x, 0.0, 0.999999);
+	float r = sqrt(u0);
 	float phi = 2.0 * PT_PI * p_u.y;
-	return vec3(r * cos(phi), r * sin(phi), sqrt(max(1.0 - r * r, 0.0)));
+	return vec3(r * cos(phi), r * sin(phi), sqrt(1.0 - u0));
 }
 
 void ray_scene_unpack_pbr_ext(RaySceneMaterial p_mat, out float r_coat_w, out float r_coat_r, out float r_trans_w, out float r_ior) {
@@ -166,19 +168,6 @@ RayScenePbrHit ray_scene_make_pbr_hit(vec3 p_pos, vec3 p_geom_n, vec3 p_shade_n,
 	return hit;
 }
 
-void ray_scene_material_pbr(RaySceneMaterial p_mat, out float r_roughness, out float r_metallic, out float r_f0) {
-	uint pbr_packed = floatBitsToUint(p_mat.pad);
-	if ((pbr_packed & (1u << 24u)) == 0u) {
-		r_roughness = 0.7;
-		r_metallic = 0.0;
-		r_f0 = 0.04;
-		return;
-	}
-	r_roughness = float(pbr_packed & 0xFFu) * (1.0 / 255.0);
-	r_metallic = float((pbr_packed >> 8u) & 0xFFu) * (1.0 / 255.0);
-	r_f0 = float((pbr_packed >> 16u) & 0xFFu) * (0.25 / 255.0);
-}
-
 RayScenePbrHit ray_scene_shade_hit(RaySceneHit p_hit, vec3 p_ray_origin, vec3 p_ray_dir) {
 	RayScenePbrHit out_hit;
 	out_hit.position = p_ray_origin + p_ray_dir * p_hit.t;
@@ -205,12 +194,19 @@ RayScenePbrHit ray_scene_shade_hit(RaySceneHit p_hit, vec3 p_ray_origin, vec3 p_
 	return out_hit;
 }
 
-vec4 pt_lobe_probs(RayScenePbrHit p_hit, float p_ndv) {
-	float k = (p_hit.specular_ior - 1.0) / max(p_hit.specular_ior + 1.0, 1e-4);
-	float f0_d = clamp(k * k, 0.0, 0.25);
-	vec3 f0 = mix(vec3(f0_d), p_hit.albedo, p_hit.metallic);
-	float f_spec = dot(pt_fresnel_schlick(p_ndv, f0), luminance_weights);
-	float f_coat = p_hit.clearcoat_weight * pt_fresnel_schlick_scalar(p_ndv, 0.04);
+vec4 pt_lobe_probs_with_f0(RayScenePbrHit p_hit, float p_ndv, out float r_f0_d, out vec3 r_f0) {
+	if (p_hit.specular_ior == 1.5) {
+		r_f0_d = 0.04;
+	} else {
+		float k = (p_hit.specular_ior - 1.0) / max(p_hit.specular_ior + 1.0, 1e-4);
+		r_f0_d = clamp(k * k, 0.0, 0.25);
+	}
+	r_f0 = mix(vec3(r_f0_d), p_hit.albedo, p_hit.metallic);
+	float om = clamp(1.0 - p_ndv, 0.0, 1.0);
+	float om2 = om * om;
+	float om5 = om2 * om2 * om;
+	float f_spec = dot(r_f0 + (vec3(1.0) - r_f0) * om5, luminance_weights);
+	float f_coat = p_hit.clearcoat_weight > 0.0 ? p_hit.clearcoat_weight * (0.04 + (1.0 - 0.04) * om5) : 0.0;
 
 	float w_coat = f_coat;
 	float under = 1.0 - f_coat;
@@ -219,27 +215,21 @@ vec4 pt_lobe_probs(RayScenePbrHit p_hit, float p_ndv) {
 	float w_trans = non_metal * p_hit.transmission_weight;
 	float w_diff = non_metal * (1.0 - p_hit.transmission_weight) * max(dot(p_hit.albedo, luminance_weights), 0.05);
 
-	float total = max(w_diff + w_spec + w_coat + w_trans, 1e-5);
-	return vec4(w_diff, w_spec, w_coat, w_trans) / total;
+	float inv_total = 1.0 / max(w_diff + w_spec + w_coat + w_trans, 1e-5);
+	return vec4(w_diff, w_spec, w_coat, w_trans) * inv_total;
 }
 
-vec3 pt_bsdf_eval(RayScenePbrHit p_hit, vec3 p_wo, vec3 p_wi, out float r_pdf) {
+vec4 pt_lobe_probs(RayScenePbrHit p_hit, float p_ndv) {
+	float f0_d;
+	vec3 f0;
+	return pt_lobe_probs_with_f0(p_hit, p_ndv, f0_d, f0);
+}
+
+vec3 pt_bsdf_eval_prepared(RayScenePbrHit p_hit, vec3 p_wo, vec3 p_wi, float p_ndv, float p_ndl, vec4 p_probs, float p_f0_d, vec3 p_f0, float p_alpha, out float r_pdf) {
 	r_pdf = 0.0;
 	vec3 n = p_hit.shading_normal;
-	float ndv = dot(n, p_wo);
-	float ndl = dot(n, p_wi);
-	if (ndv <= 1e-4) {
-		return vec3(0.0);
-	}
 
-	vec4 probs = pt_lobe_probs(p_hit, ndv);
-	float alpha = max(p_hit.roughness * p_hit.roughness, PT_MIN_ALPHA);
-	float coat_alpha = max(p_hit.clearcoat_roughness * p_hit.clearcoat_roughness, PT_MIN_ALPHA);
-	float k = (p_hit.specular_ior - 1.0) / max(p_hit.specular_ior + 1.0, 1e-4);
-	float f0_d = clamp(k * k, 0.0, 0.25);
-	vec3 f0 = mix(vec3(f0_d), p_hit.albedo, p_hit.metallic);
-
-	if (ndl <= 1e-4) {
+	if (p_ndl <= 1e-4) {
 		if (p_hit.transmission_weight <= 1e-4 || p_hit.metallic >= 0.999) {
 			return vec3(0.0);
 		}
@@ -259,30 +249,42 @@ vec3 pt_bsdf_eval(RayScenePbrHit p_hit, vec3 p_wo, vec3 p_wi, out float r_pdf) {
 			return vec3(0.0);
 		}
 		float ndh = clamp(dot(n, h), 0.0, 1.0);
-		float D = pt_d_ggx(ndh, alpha);
-		float G = pt_g2_ggx(ndv, abs(ndl), alpha);
-		float F = pt_fresnel_schlick_scalar(abs(vdh), f0_d);
+		float a2 = p_alpha * p_alpha;
+		float d_denom = ndh * ndh * (a2 - 1.0) + 1.0;
+		float D = a2 / max(PT_PI * d_denom * d_denom, 1e-10);
+		float ndv_c = max(p_ndv, 1e-4);
+		float ndl_c = max(abs(p_ndl), 1e-4);
+		float one_m_a2 = 1.0 - a2;
+		float vis_v = sqrt(a2 + one_m_a2 * ndv_c * ndv_c);
+		float vis_l = sqrt(a2 + one_m_a2 * ndl_c * ndl_c);
+		float two_ndv = 2.0 * ndv_c;
+		float G = two_ndv * ndl_c / max(ndl_c * vis_v + ndv_c * vis_l, 1e-8);
+		float G1 = two_ndv / (ndv_c + vis_v);
+		float F = pt_fresnel_schlick_scalar(abs(vdh), p_f0_d);
 		float denom = vdh + ldh / eta;
 		float jacobian = abs(ldh) / max(denom * denom * eta * eta, 1e-8);
-		float coat_att = 1.0 - p_hit.clearcoat_weight * pt_fresnel_schlick_scalar(ndv, 0.04);
-		float pdf_t = D * pt_g1_ggx(ndv, alpha) * abs(vdh) * jacobian / max(ndv, 1e-4);
-		r_pdf = probs.w * pdf_t;
-		float bsdf_s = (1.0 - F) * D * G * abs(vdh) * jacobian / max(ndv, 1e-4);
+		float coat_att = p_hit.clearcoat_weight > 0.0 ? (1.0 - p_hit.clearcoat_weight * pt_fresnel_schlick_scalar(p_ndv, 0.04)) : 1.0;
+		float inv_ndv = 1.0 / ndv_c;
+		float pdf_t = D * G1 * abs(vdh) * jacobian * inv_ndv;
+		r_pdf = p_probs.w * pdf_t;
+		float bsdf_s = (1.0 - F) * D * G * abs(vdh) * jacobian * inv_ndv;
 		return p_hit.albedo * (coat_att * (1.0 - p_hit.metallic) * p_hit.transmission_weight * bsdf_s);
 	}
 
 	vec3 h = p_wo + p_wi;
-	float h_len = length(h);
-	if (h_len < 1e-6) {
+	float h_len2 = dot(h, h);
+	if (h_len2 < 1e-12) {
 		return vec3(0.0);
 	}
-	h /= h_len;
-	float ndh = clamp(dot(n, h), 0.0, 1.0);
+	float inv_h = inversesqrt(h_len2);
+	h *= inv_h;
+	float ndh = clamp((p_ndv + p_ndl) * inv_h, 0.0, 1.0);
 	float vdh = clamp(dot(p_wo, h), 0.0, 1.0);
 
-	float f_coat = p_hit.clearcoat_weight * pt_fresnel_schlick_scalar(vdh, 0.04);
-	float coat_att = 1.0 - f_coat;
-	vec3 F_spec = pt_fresnel_schlick(vdh, f0);
+	float vdh_om = clamp(1.0 - vdh, 0.0, 1.0);
+	float vdh_om2 = vdh_om * vdh_om;
+	float vdh_om5 = vdh_om2 * vdh_om2 * vdh_om;
+	vec3 F_spec = p_f0 + (vec3(1.0) - p_f0) * vdh_om5;
 	if (!p_hit.front_face && p_hit.transmission_weight > 1e-4) {
 		float sin2_t = p_hit.specular_ior * p_hit.specular_ior * max(1.0 - vdh * vdh, 0.0);
 		if (sin2_t >= 1.0) {
@@ -290,23 +292,63 @@ vec3 pt_bsdf_eval(RayScenePbrHit p_hit, vec3 p_wo, vec3 p_wi, out float r_pdf) {
 		}
 	}
 
-	float D_s = pt_d_ggx(ndh, alpha);
-	float G_s = pt_g2_ggx(ndv, ndl, alpha);
-	vec3 spec = F_spec * (D_s * G_s / max(4.0 * ndv, 1e-4));
+	float a2 = p_alpha * p_alpha;
+	float ndh2 = ndh * ndh;
+	float d_denom = ndh2 * (a2 - 1.0) + 1.0;
+	float D_s = a2 / max(PT_PI * d_denom * d_denom, 1e-10);
+	float ndv_c = max(p_ndv, 1e-4);
+	float ndl_c = max(p_ndl, 1e-4);
+	float ndv2 = ndv_c * ndv_c;
+	float ndl2 = ndl_c * ndl_c;
+	float one_m_a2 = 1.0 - a2;
+	float vis_v = sqrt(a2 + one_m_a2 * ndv2);
+	float vis_l = sqrt(a2 + one_m_a2 * ndl2);
+	float half_d_s = 0.5 * D_s;
+	vec3 spec = F_spec * (half_d_s * ndl_c / max(ndl_c * vis_v + ndv_c * vis_l, 1e-8));
 
-	float D_c = pt_d_ggx(ndh, coat_alpha);
-	float G_c = pt_g2_ggx(ndv, ndl, coat_alpha);
-	float coat = f_coat * (D_c * G_c / max(4.0 * ndv, 1e-4));
+	float coat_att = 1.0;
+	float coat = 0.0;
+	float pdf_coat = 0.0;
+	if (p_hit.clearcoat_weight > 0.0) {
+		float f_coat = p_hit.clearcoat_weight * (0.04 + (1.0 - 0.04) * vdh_om5);
+		coat_att = 1.0 - f_coat;
+		float coat_alpha = max(p_hit.clearcoat_roughness * p_hit.clearcoat_roughness, PT_MIN_ALPHA);
+		float ca2 = coat_alpha * coat_alpha;
+		float cd_denom = ndh2 * (ca2 - 1.0) + 1.0;
+		float half_d_c = (0.5 * ca2) / max(PT_PI * cd_denom * cd_denom, 1e-10);
+		float one_m_ca2 = 1.0 - ca2;
+		float cvis_v = sqrt(ca2 + one_m_ca2 * ndv2);
+		float cvis_l = sqrt(ca2 + one_m_ca2 * ndl2);
+		coat = f_coat * (half_d_c * ndl_c / max(ndl_c * cvis_v + ndv_c * cvis_l, 1e-8));
+		pdf_coat = half_d_c / (ndv_c + cvis_v);
+	}
 
-	vec3 kd = (vec3(1.0) - F_spec) * (1.0 - p_hit.metallic) * (1.0 - p_hit.transmission_weight);
-	vec3 diff = p_hit.albedo * kd * (PT_INV_PI * ndl);
+	float non_mt = (1.0 - p_hit.metallic) * (1.0 - p_hit.transmission_weight);
+	vec3 diff = non_mt > 0.0 ? p_hit.albedo * ((vec3(1.0) - F_spec) * non_mt) * (PT_INV_PI * p_ndl) : vec3(0.0);
 
-	float pdf_diff = ndl * PT_INV_PI;
-	float pdf_spec = D_s * pt_g1_ggx(ndv, alpha) / max(4.0 * ndv, 1e-4);
-	float pdf_coat = D_c * pt_g1_ggx(ndv, coat_alpha) / max(4.0 * ndv, 1e-4);
-	r_pdf = probs.x * pdf_diff + probs.y * pdf_spec + probs.z * pdf_coat;
+	float pdf_diff = p_ndl * PT_INV_PI;
+	float pdf_spec = half_d_s / (ndv_c + vis_v);
+	r_pdf = p_probs.x * pdf_diff + p_probs.y * pdf_spec + p_probs.z * pdf_coat;
 
 	return coat_att * (diff + spec) + vec3(coat);
+}
+
+vec3 pt_bsdf_eval(RayScenePbrHit p_hit, vec3 p_wo, vec3 p_wi, out float r_pdf) {
+	r_pdf = 0.0;
+	vec3 n = p_hit.shading_normal;
+	float ndv = dot(n, p_wo);
+	float ndl = dot(n, p_wi);
+	if (ndv <= 1e-4) {
+		return vec3(0.0);
+	}
+	if (ndl <= 1e-4 && (p_hit.transmission_weight <= 1e-4 || p_hit.metallic >= 0.999)) {
+		return vec3(0.0);
+	}
+	float f0_d;
+	vec3 f0;
+	vec4 probs = pt_lobe_probs_with_f0(p_hit, ndv, f0_d, f0);
+	float alpha = max(p_hit.roughness * p_hit.roughness, PT_MIN_ALPHA);
+	return pt_bsdf_eval_prepared(p_hit, p_wo, p_wi, ndv, ndl, probs, f0_d, f0, alpha, r_pdf);
 }
 
 bool pt_bsdf_sample(RayScenePbrHit p_hit, vec3 p_wo, vec3 p_xi, out PtBsdfSample r_sample) {
@@ -324,15 +366,17 @@ bool pt_bsdf_sample(RayScenePbrHit p_hit, vec3 p_wo, vec3 p_xi, out PtBsdfSample
 
 	vec3 t, b;
 	pt_build_onb(n, t, b);
-	vec3 wo_l = pt_to_local(p_wo, t, b, n);
-	vec4 probs = pt_lobe_probs(p_hit, ndv);
+	float f0_d;
+	vec3 f0;
+	vec4 probs = pt_lobe_probs_with_f0(p_hit, ndv, f0_d, f0);
 	float alpha = max(p_hit.roughness * p_hit.roughness, PT_MIN_ALPHA);
-	float coat_alpha = max(p_hit.clearcoat_roughness * p_hit.clearcoat_roughness, PT_MIN_ALPHA);
 
 	float u_sel = p_xi.z;
 	vec2 u2 = p_xi.xy;
 
 	if (u_sel < probs.z) {
+		vec3 wo_l = vec3(dot(p_wo, t), dot(p_wo, b), ndv);
+		float coat_alpha = max(p_hit.clearcoat_roughness * p_hit.clearcoat_roughness, PT_MIN_ALPHA);
 		vec3 h_l = pt_sample_ggx_vndf(wo_l, coat_alpha, u2);
 		vec3 wi_l = reflect(-wo_l, h_l);
 		if (wi_l.z <= 1e-4) {
@@ -341,6 +385,7 @@ bool pt_bsdf_sample(RayScenePbrHit p_hit, vec3 p_wo, vec3 p_xi, out PtBsdfSample
 		r_sample.wi = normalize(pt_to_world(wi_l, t, b, n));
 		r_sample.lobe = PT_LOBE_CLEARCOAT;
 	} else if (u_sel < probs.z + probs.y) {
+		vec3 wo_l = vec3(dot(p_wo, t), dot(p_wo, b), ndv);
 		vec3 h_l = pt_sample_ggx_vndf(wo_l, alpha, u2);
 		vec3 wi_l = reflect(-wo_l, h_l);
 		if (wi_l.z <= 1e-4) {
@@ -349,6 +394,7 @@ bool pt_bsdf_sample(RayScenePbrHit p_hit, vec3 p_wo, vec3 p_xi, out PtBsdfSample
 		r_sample.wi = normalize(pt_to_world(wi_l, t, b, n));
 		r_sample.lobe = PT_LOBE_SPECULAR;
 	} else if (u_sel < probs.z + probs.y + probs.w) {
+		vec3 wo_l = vec3(dot(p_wo, t), dot(p_wo, b), ndv);
 		vec3 h_l = pt_sample_ggx_vndf(wo_l, alpha, u2);
 		float eta = p_hit.front_face ? (1.0 / p_hit.specular_ior) : p_hit.specular_ior;
 		float cos_i = dot(wo_l, h_l);
@@ -380,12 +426,13 @@ bool pt_bsdf_sample(RayScenePbrHit p_hit, vec3 p_wo, vec3 p_xi, out PtBsdfSample
 	}
 
 	float pdf = 0.0;
-	vec3 f_cos = pt_bsdf_eval(p_hit, p_wo, r_sample.wi, pdf);
-	if (pdf <= 1e-6 || any(isnan(f_cos)) || any(isinf(f_cos))) {
+	float ndl = dot(n, r_sample.wi);
+	vec3 f_cos = pt_bsdf_eval_prepared(p_hit, p_wo, r_sample.wi, ndv, ndl, probs, f0_d, f0, alpha, pdf);
+	if (pdf <= 1e-6 || any(equal(floatBitsToUint(f_cos) & uvec3(0x7F800000u), uvec3(0x7F800000u)))) {
 		return false;
 	}
 	r_sample.pdf = pdf;
-	r_sample.weight = min(f_cos / pdf, vec3(10.0));
+	r_sample.weight = min(f_cos * (1.0 / pdf), vec3(10.0));
 	return true;
 }
 

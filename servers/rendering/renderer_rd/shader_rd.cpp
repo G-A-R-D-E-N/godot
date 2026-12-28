@@ -46,7 +46,7 @@
 void ShaderRD::_add_stage(const char *p_code, StageType p_stage_type) {
 	Vector<String> lines = String(p_code).split("\n");
 
-	String text;
+	StringBuilder text;
 
 	int line_count = lines.size();
 	for (int i = 0; i < line_count; i++) {
@@ -107,46 +107,57 @@ void ShaderRD::_add_stage(const char *p_code, StageType p_stage_type) {
 					if (!include_code.is_empty()) {
 						// Add these lines into our parse list so we parse them as well.
 						Vector<String> include_lines = include_code.split("\n");
-
-						for (int j = include_lines.size() - 1; j >= 0; j--) {
-							lines.insert(i + 1, include_lines[j]);
+						const int add_count = include_lines.size();
+						if (add_count > 0) {
+							const int old_size = lines.size();
+							lines.resize(old_size + add_count);
+							String *lp = lines.ptrw();
+							for (int j = old_size - 1; j > i; j--) {
+								lp[j + add_count] = std::move(lp[j]);
+							}
+							const String *inc_ptr = include_lines.ptr();
+							for (int j = 0; j < add_count; j++) {
+								lp[i + 1 + j] = inc_ptr[j];
+							}
+							line_count = lines.size();
 						}
-
-						line_count = lines.size();
 					} else {
 						// Add it in as is.
-						text += l + "\n";
+						text.append(l);
+						text.append("\n");
 					}
 				} else {
 					// Add it in as is.
-					text += l + "\n";
+					text.append(l);
+					text.append("\n");
 				}
 			} else {
 				// Add it in as is.
-				text += l + "\n";
+				text.append(l);
+				text.append("\n");
 			}
 		} else {
-			text += l + "\n";
+			text.append(l);
+			text.append("\n");
 		}
 
 		if (push_chunk) {
-			if (!text.is_empty()) {
+			if (text.get_string_length() > 0) {
 				StageTemplate::Chunk text_chunk;
 				text_chunk.type = StageTemplate::Chunk::TYPE_TEXT;
-				text_chunk.text = text.utf8();
+				text_chunk.text = text.as_string().utf8();
 				stage_templates[p_stage_type].chunks.push_back(text_chunk);
-				text = String();
+				text = StringBuilder();
 			}
 			stage_templates[p_stage_type].chunks.push_back(chunk);
 		}
 	}
 
-	if (!text.is_empty()) {
+	if (text.get_string_length() > 0) {
 		StageTemplate::Chunk text_chunk;
 		text_chunk.type = StageTemplate::Chunk::TYPE_TEXT;
-		text_chunk.text = text.utf8();
+		text_chunk.text = text.as_string().utf8();
 		stage_templates[p_stage_type].chunks.push_back(text_chunk);
-		text = String();
 	}
 }
 
@@ -293,6 +304,7 @@ void ShaderRD::_clear_version(Version *p_version) {
 }
 
 void ShaderRD::_build_variant_code(StringBuilder &builder, uint32_t p_variant, const Version *p_version, const StageTemplate &p_template) {
+	const bool use_glsl_460 = strstr(general_defines.get_data(), "#define SHADER_GLSL_VERSION_460") != nullptr;
 	for (const StageTemplate::Chunk &chunk : p_template.chunks) {
 		switch (chunk.type) {
 			case StageTemplate::Chunk::TYPE_VERSION_DEFINES: {
@@ -307,9 +319,13 @@ void ShaderRD::_build_variant_code(StringBuilder &builder, uint32_t p_variant, c
 					builder.append("#define MATERIAL_UNIFORMS_USED\n");
 				}
 				for (const KeyValue<StringName, CharString> &E : p_version->code_sections) {
-					builder.append(String("#define ") + String(E.key) + "_CODE_USED\n");
+					builder.append("#define ");
+					builder.append(String(E.key));
+					builder.append("_CODE_USED\n");
 				}
-				builder.append(String("#define RENDER_DRIVER_") + OS::get_singleton()->get_current_rendering_driver_name().to_upper() + "\n");
+				builder.append("#define RENDER_DRIVER_");
+				builder.append(OS::get_singleton()->get_current_rendering_driver_name().to_upper());
+				builder.append("\n");
 				builder.append("#define samplerExternalOES sampler2D\n");
 				builder.append("#define textureExternalOES texture2D\n");
 			} break;
@@ -341,12 +357,12 @@ void ShaderRD::_build_variant_code(StringBuilder &builder, uint32_t p_variant, c
 				builder.append(p_version->intersection_globals.get_data()); // intersection globals
 			} break;
 			case StageTemplate::Chunk::TYPE_CODE: {
-				if (p_version->code_sections.has(chunk.code)) {
-					builder.append(p_version->code_sections[chunk.code].get_data());
+				if (const CharString *cs = p_version->code_sections.getptr(chunk.code)) {
+					builder.append(cs->get_data());
 				}
 			} break;
 			case StageTemplate::Chunk::TYPE_TEXT: {
-				if (strstr(general_defines.get_data(), "#define SHADER_GLSL_VERSION_460") && strstr(chunk.text.get_data(), "#version 450")) {
+				if (use_glsl_460 && strstr(chunk.text.get_data(), "#version 450")) {
 					builder.append(String::utf8(chunk.text.get_data()).replace("#version 450", "#version 460"));
 				} else {
 					builder.append(chunk.text.get_data());
@@ -614,18 +630,23 @@ String ShaderRD::_version_get_sha1(Version *p_version) const {
 	hash_build.append("[intersection_globals]");
 	hash_build.append(p_version->intersection_globals.get_data());
 
-	Vector<StringName> code_sections;
+	LocalVector<StringName> code_sections;
+	code_sections.reserve(p_version->code_sections.size());
 	for (const KeyValue<StringName, CharString> &E : p_version->code_sections) {
 		code_sections.push_back(E.key);
 	}
 	code_sections.sort_custom<StringName::AlphCompare>();
 
-	for (int i = 0; i < code_sections.size(); i++) {
-		hash_build.append(String("[code:") + String(code_sections[i]) + "]");
+	for (uint32_t i = 0; i < code_sections.size(); i++) {
+		hash_build.append("[code:");
+		hash_build.append(String(code_sections[i]));
+		hash_build.append("]");
 		hash_build.append(p_version->code_sections[code_sections[i]].get_data());
 	}
 	for (int i = 0; i < p_version->custom_defines.size(); i++) {
-		hash_build.append("[custom_defines:" + itos(i) + "]");
+		hash_build.append("[custom_defines:");
+		hash_build.append(itos(i));
+		hash_build.append("]");
 		hash_build.append(p_version->custom_defines[i].get_data());
 	}
 
@@ -677,7 +698,7 @@ bool ShaderRD::_load_from_cache(Version *p_version, int p_group) {
 
 	char header[5] = { 0, 0, 0, 0, 0 };
 	f->get_buffer((uint8_t *)header, 4);
-	ERR_FAIL_COND_V(header != String(shader_file_header), false);
+	ERR_FAIL_COND_V(strncmp(header, shader_file_header, 4) != 0 || shader_file_header[4] != '\0', false);
 
 	uint32_t file_version = f->get_32();
 	if (file_version != cache_file_version) {
@@ -701,13 +722,13 @@ bool ShaderRD::_load_from_cache(Version *p_version, int p_group) {
 			return false;
 		}
 		Vector<uint8_t> variant_bytes;
-		variant_bytes.resize(variant_size);
+		variant_bytes.resize_uninitialized(variant_size);
 
 		uint32_t br = f->get_buffer(variant_bytes.ptrw(), variant_size);
 
 		ERR_FAIL_COND_V(br != variant_size, false);
 
-		p_version->variant_data.write[variant_id] = variant_bytes;
+		p_version->variant_data.write[variant_id] = std::move(variant_bytes);
 	}
 
 	CompileData compile_data;
@@ -932,11 +953,12 @@ bool ShaderRD::version_free(RID p_version) {
 			shader_versions_embedded_set.erase({ this, p_version });
 		}
 
-		version->mutex->lock();
+		Mutex *version_mutex = version->mutex;
+		version_mutex->lock();
 		_clear_version(version);
 		version_owner.free(p_version);
-		version->mutex->unlock();
-		memdelete(version->mutex);
+		version_mutex->unlock();
+		memdelete(version_mutex);
 	} else {
 		return false;
 	}
@@ -1035,11 +1057,13 @@ void ShaderRD::initialize(const Vector<String> &p_variant_defines, const String 
 	group_to_variant_map.insert(0, LocalVector<int>{});
 	group_enabled.push_back(true);
 
+	LocalVector<int> &group0 = group_to_variant_map[0];
+	group0.reserve(p_variant_defines.size());
 	for (int i = 0; i < p_variant_defines.size(); i++) {
 		variant_defines.push_back(VariantDefine(0, p_variant_defines[i], true));
 		variants_enabled.push_back(true);
 		variant_to_group.push_back(0);
-		group_to_variant_map[0].push_back(i);
+		group0.push_back(i);
 	}
 
 	if (!shader_cache_user_dir.is_empty() || !shader_cache_res_dir.is_empty()) {
@@ -1065,7 +1089,9 @@ void ShaderRD::_initialize_cache() {
 		hash_build.append("[group_id]");
 		hash_build.append(itos(E.key));
 		for (uint32_t i = 0; i < E.value.size(); i++) {
-			hash_build.append("[variant_defines:" + itos(E.value[i]) + "]");
+			hash_build.append("[variant_defines:");
+			hash_build.append(itos(E.value[i]));
+			hash_build.append("]");
 			hash_build.append(variant_defines[E.value[i]].text.get_data());
 		}
 

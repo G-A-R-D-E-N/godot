@@ -867,11 +867,11 @@ void FSR2Effect::upscale(const Parameters &p_params) {
 	dispatch_desc.renderSize.height = p_params.internal_size.height;
 	dispatch_desc.enableSharpening = (p_params.sharpness > 1e-6f);
 	dispatch_desc.sharpness = p_params.sharpness;
-	dispatch_desc.frameTimeDelta = p_params.delta_time;
+	dispatch_desc.frameTimeDelta = p_params.delta_time * 1000.0f;
 	dispatch_desc.preExposure = 1.0f;
 	dispatch_desc.cameraNear = p_params.z_near;
 	dispatch_desc.cameraFar = p_params.z_far;
-	dispatch_desc.cameraFovAngleVertical = p_params.fovy;
+	dispatch_desc.cameraFovAngleVertical = float(Math::deg_to_rad(p_params.fovy));
 	dispatch_desc.viewSpaceToMetersFactor = 1.0f;
 	dispatch_desc.enableAutoReactive = false;
 	dispatch_desc.autoTcThreshold = 1.0f;
@@ -891,10 +891,10 @@ void FSR2Effect::rejected_history(FSR2Context *p_context, RID p_output, Size2i p
 	RID shader = rejected_history_shader.version_get_shader(rejected_history_version, 0);
 	ERR_FAIL_COND(shader.is_null());
 
-	RD::Uniform u_prepared(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, { device.point_clamp_sampler, rids[uint32_t(context->srvResources[FFX_FSR2_RESOURCE_IDENTIFIER_PREPARED_INPUT_COLOR].internalIndex)] });
-	RD::Uniform u_motion(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 1, { device.point_clamp_sampler, rids[uint32_t(context->srvResources[FFX_FSR2_RESOURCE_IDENTIFIER_DILATED_MOTION_VECTORS].internalIndex)] });
-	RD::Uniform u_reactive(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 2, { device.point_clamp_sampler, rids[uint32_t(context->srvResources[FFX_FSR2_RESOURCE_IDENTIFIER_DILATED_REACTIVE_MASKS].internalIndex)] });
-	RD::Uniform u_output(RD::UNIFORM_TYPE_IMAGE, 3, { p_output });
+	RD::Uniform u_prepared(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, device.point_clamp_sampler, rids[uint32_t(context->srvResources[FFX_FSR2_RESOURCE_IDENTIFIER_PREPARED_INPUT_COLOR].internalIndex)]);
+	RD::Uniform u_motion(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 1, device.point_clamp_sampler, rids[uint32_t(context->srvResources[FFX_FSR2_RESOURCE_IDENTIFIER_DILATED_MOTION_VECTORS].internalIndex)]);
+	RD::Uniform u_reactive(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 2, device.point_clamp_sampler, rids[uint32_t(context->srvResources[FFX_FSR2_RESOURCE_IDENTIFIER_DILATED_REACTIVE_MASKS].internalIndex)]);
+	RD::Uniform u_output(RD::UNIFORM_TYPE_IMAGE, 3, p_output);
 	uint32_t push_constant[4] = { uint32_t(p_size.x), uint32_t(p_size.y), context->constants.frameIndex == 0 ? 1u : 0u, 0u };
 
 	RD::ComputeListID compute_list = RD::get_singleton()->compute_list_begin();

@@ -60,8 +60,12 @@ void add_sample(float p_ssao_value, float p_edge_value, inout float r_sum, inout
 }
 
 #ifdef MODE_WIDE
-vec2 sample_blurred_wide(vec2 p_coord) {
-	vec2 vC = textureLodOffset(source_ssao, vec2(p_coord), 0.0, ivec2(0, 0)).xy;
+shared vec2 ssao_tile[12][12];
+
+vec2 sample_blurred_wide(ivec2 p_local) {
+	int lx = p_local.x + 2;
+	int ly = p_local.y + 2;
+	vec2 vC = ssao_tile[ly][lx];
 
 	float packed_edges = vC.y;
 	vec4 edgesLRTB = unpack_edges(packed_edges);
@@ -70,19 +74,19 @@ vec2 sample_blurred_wide(vec2 p_coord) {
 	float sum = vC.x * sum_weight;
 
 	if (edgesLRTB.x > 0.0) {
-		vec2 vL = textureLodOffset(source_ssao, vec2(p_coord), 0.0, ivec2(-2, 0)).xy;
+		vec2 vL = ssao_tile[ly][lx - 2];
 		add_sample(vL.x, edgesLRTB.x * unpack_edge_component(vL.y, 4u), sum, sum_weight);
 	}
 	if (edgesLRTB.y > 0.0) {
-		vec2 vR = textureLodOffset(source_ssao, vec2(p_coord), 0.0, ivec2(2, 0)).xy;
+		vec2 vR = ssao_tile[ly][lx + 2];
 		add_sample(vR.x, edgesLRTB.y * unpack_edge_component(vR.y, 6u), sum, sum_weight);
 	}
 	if (edgesLRTB.z > 0.0) {
-		vec2 vT = textureLodOffset(source_ssao, vec2(p_coord), 0.0, ivec2(0, -2)).xy;
+		vec2 vT = ssao_tile[ly - 2][lx];
 		add_sample(vT.x, edgesLRTB.z * unpack_edge_component(vT.y, 0u), sum, sum_weight);
 	}
 	if (edgesLRTB.w > 0.0) {
-		vec2 vB = textureLodOffset(source_ssao, vec2(p_coord), 0.0, ivec2(0, 2)).xy;
+		vec2 vB = ssao_tile[ly + 2][lx];
 		add_sample(vB.x, edgesLRTB.w * unpack_edge_component(vB.y, 2u), sum, sum_weight);
 	}
 
@@ -91,18 +95,20 @@ vec2 sample_blurred_wide(vec2 p_coord) {
 #endif
 
 #ifdef MODE_SMART
-vec2 sample_blurred(vec3 p_pos, vec2 p_coord) {
-	float packed_edges = texelFetch(source_ssao, ivec2(p_pos.xy), 0).y;
+shared vec2 ssao_tile[10][10];
+
+vec2 sample_blurred(ivec2 p_local) {
+	int lx = p_local.x + 1;
+	int ly = p_local.y + 1;
+	vec2 center = ssao_tile[ly][lx];
+	float packed_edges = center.y;
 	vec4 edgesLRTB = unpack_edges(packed_edges);
 
-	vec4 valuesUL = textureGather(source_ssao, vec2(p_coord - params.half_screen_pixel_size * 0.5));
-	vec4 valuesBR = textureGather(source_ssao, vec2(p_coord + params.half_screen_pixel_size * 0.5));
-
-	float ssao_value = valuesUL.y;
-	float ssao_valueL = valuesUL.x;
-	float ssao_valueT = valuesUL.z;
-	float ssao_valueR = valuesBR.z;
-	float ssao_valueB = valuesBR.x;
+	float ssao_value = center.x;
+	float ssao_valueL = ssao_tile[ly][lx - 1].x;
+	float ssao_valueT = ssao_tile[ly - 1][lx].x;
+	float ssao_valueR = ssao_tile[ly][lx + 1].x;
+	float ssao_valueB = ssao_tile[ly + 1][lx].x;
 
 	float sum_weight = 0.5;
 	float sum = ssao_value * sum_weight;
@@ -124,11 +130,12 @@ vec2 sample_blurred(vec3 p_pos, vec2 p_coord) {
 void main() {
 	// Pixel being shaded
 	ivec2 ssC = ivec2(gl_GlobalInvocationID.xy);
-	if (any(greaterThanEqual(ssC, imageSize(dest_image)))) {
-		return;
-	}
+	ivec2 dest_size = imageSize(dest_image);
 
 #ifdef MODE_NON_SMART
+	if (any(greaterThanEqual(ssC, dest_size))) {
+		return;
+	}
 
 	vec2 half_pixel = params.half_screen_pixel_size * 0.5;
 
@@ -146,9 +153,33 @@ void main() {
 
 #else
 #ifdef MODE_SMART
-	vec2 sampled = sample_blurred(vec3(gl_GlobalInvocationID), (vec2(gl_GlobalInvocationID.xy) + vec2(0.5, 0.5)) * params.half_screen_pixel_size);
+	ivec2 tile_origin = ivec2(gl_WorkGroupID.xy) * 8 - ivec2(1);
+	for (uint idx = gl_LocalInvocationIndex; idx < 100u; idx += 64u) {
+		uint tx = idx % 10u;
+		uint ty = idx / 10u;
+		ivec2 coord = tile_origin + ivec2(int(tx), int(ty));
+		ssao_tile[ty][tx] = textureLod(source_ssao, (vec2(coord) + vec2(0.5, 0.5)) * params.half_screen_pixel_size, 0.0).xy;
+	}
+	memoryBarrierShared();
+	barrier();
+	if (any(greaterThanEqual(ssC, dest_size))) {
+		return;
+	}
+	vec2 sampled = sample_blurred(ivec2(gl_LocalInvocationID.xy));
 #else // MODE_WIDE
-	vec2 sampled = sample_blurred_wide((vec2(gl_GlobalInvocationID.xy) + vec2(0.5, 0.5)) * params.half_screen_pixel_size);
+	ivec2 tile_origin = ivec2(gl_WorkGroupID.xy) * 8 - ivec2(2);
+	for (uint idx = gl_LocalInvocationIndex; idx < 144u; idx += 64u) {
+		uint tx = idx % 12u;
+		uint ty = idx / 12u;
+		ivec2 coord = tile_origin + ivec2(int(tx), int(ty));
+		ssao_tile[ty][tx] = textureLod(source_ssao, (vec2(coord) + vec2(0.5, 0.5)) * params.half_screen_pixel_size, 0.0).xy;
+	}
+	memoryBarrierShared();
+	barrier();
+	if (any(greaterThanEqual(ssC, dest_size))) {
+		return;
+	}
+	vec2 sampled = sample_blurred_wide(ivec2(gl_LocalInvocationID.xy));
 #endif
 
 #endif

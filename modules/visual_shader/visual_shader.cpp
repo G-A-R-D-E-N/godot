@@ -287,16 +287,15 @@ void VisualShaderNode::set_input_port_default_value(int p_port, const Variant &p
 }
 
 Variant VisualShaderNode::get_input_port_default_value(int p_port) const {
-	if (default_input_values.has(p_port)) {
-		return default_input_values[p_port];
+	if (const Variant *v = default_input_values.getptr(p_port)) {
+		return *v;
 	}
 
 	return Variant();
 }
 
 void VisualShaderNode::remove_input_port_default_value(int p_port) {
-	if (default_input_values.has(p_port)) {
-		default_input_values.erase(p_port);
+	if (default_input_values.erase(p_port)) {
 		emit_changed();
 	}
 }
@@ -313,10 +312,8 @@ bool VisualShaderNode::is_port_separator(int p_index) const {
 }
 
 bool VisualShaderNode::is_output_port_connected(int p_port) const {
-	if (connected_output_ports.has(p_port)) {
-		return connected_output_ports[p_port] > 0;
-	}
-	return false;
+	const int *count = connected_output_ports.getptr(p_port);
+	return count && *count > 0;
 }
 
 void VisualShaderNode::set_output_port_connected(int p_port, bool p_connected) {
@@ -328,10 +325,8 @@ void VisualShaderNode::set_output_port_connected(int p_port, bool p_connected) {
 }
 
 bool VisualShaderNode::is_input_port_connected(int p_port) const {
-	if (connected_input_ports.has(p_port)) {
-		return connected_input_ports[p_port];
-	}
-	return false;
+	const bool *connected = connected_input_ports.getptr(p_port);
+	return connected && *connected;
 }
 
 void VisualShaderNode::set_input_port_connected(int p_port, bool p_connected) {
@@ -391,10 +386,8 @@ void VisualShaderNode::_set_output_port_expanded(int p_port, bool p_expanded) {
 }
 
 bool VisualShaderNode::_is_output_port_expanded(int p_port) const {
-	if (expanded_output_ports.has(p_port)) {
-		return expanded_output_ports[p_port];
-	}
-	return false;
+	const bool *expanded = expanded_output_ports.getptr(p_port);
+	return expanded && *expanded;
 }
 
 int VisualShaderNode::get_expanded_output_port_count() const {
@@ -1537,11 +1530,8 @@ bool VisualShader::_get(const StringName &p_name, Variant &r_ret) const {
 		return true;
 	} else if (prop_name.begins_with("modes/")) {
 		String mode_name = prop_name.get_slicec('/', 1);
-		if (render_modes.has(mode_name)) {
-			r_ret = render_modes[mode_name];
-		} else {
-			r_ret = 0;
-		}
+		const int *mode_val = render_modes.getptr(mode_name);
+		r_ret = mode_val ? *mode_val : 0;
 		return true;
 	} else if (prop_name == "stencil/enabled") {
 		r_ret = stencil_enabled;
@@ -1555,29 +1545,20 @@ bool VisualShader::_get(const StringName &p_name, Variant &r_ret) const {
 		return true;
 	} else if (prop_name.begins_with("stencil_modes/")) {
 		String mode_name = prop_name.get_slicec('/', 1);
-		if (stencil_modes.has(mode_name)) {
-			r_ret = stencil_modes[mode_name];
-		} else {
-			r_ret = 0;
-		}
+		const int *mode_val = stencil_modes.getptr(mode_name);
+		r_ret = mode_val ? *mode_val : 0;
 		return true;
 	} else if (prop_name.begins_with("varyings/")) {
 		String var_name = prop_name.get_slicec('/', 1);
-		if (varyings.has(var_name)) {
-			r_ret = varyings[var_name].to_string();
-		} else {
-			r_ret = String();
-		}
+		const Varying *var = varyings.getptr(var_name);
+		r_ret = var ? var->to_string() : String();
 		return true;
 	}
 #ifdef TOOLS_ENABLED
 	else if (prop_name.begins_with("preview_params/") && Engine::get_singleton()->is_editor_hint()) {
 		String param_name = prop_name.get_slicec('/', 1);
-		if (preview_params.has(param_name)) {
-			r_ret = VariantUtilityFunctions::var_to_str(preview_params[param_name]);
-		} else {
-			r_ret = String();
-		}
+		const Variant *param = preview_params.getptr(param_name);
+		r_ret = param ? VariantUtilityFunctions::var_to_str(*param) : String();
 		return true;
 	}
 #endif // TOOLS_ENABLED

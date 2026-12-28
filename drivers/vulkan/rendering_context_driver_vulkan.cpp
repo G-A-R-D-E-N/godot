@@ -208,16 +208,17 @@ void RenderingContextDriverVulkan::memory_report_callback(const VkDeviceMemoryRe
 
 	if (p_callback_data->type == VK_DEVICE_MEMORY_REPORT_EVENT_TYPE_ALLOCATE_EXT) {
 		// Realloc, update size
-		if (memory_report_table.has(obj_id)) {
-			memory_report_total_memory.sub(memory_report_table[obj_id]);
-			memory_report_mem_usage[obj_type].sub(memory_report_table[obj_id]);
+		if (size_t *existing = memory_report_table.getptr(obj_id)) {
+			const size_t prev_size = *existing;
+			memory_report_total_memory.sub(prev_size);
+			memory_report_mem_usage[obj_type].sub(prev_size);
 
 			memory_report_total_memory.add(p_callback_data->size);
 			memory_report_mem_usage[obj_type].add(p_callback_data->size);
 
-			memory_report_table[p_callback_data->memoryObjectId] = p_callback_data->size;
+			*existing = p_callback_data->size;
 		} else {
-			memory_report_table[obj_id] = p_callback_data->size;
+			memory_report_table.insert(obj_id, p_callback_data->size);
 
 			memory_report_total_alloc_count.increment();
 			memory_report_allocation_count[obj_type].increment();
@@ -225,13 +226,13 @@ void RenderingContextDriverVulkan::memory_report_callback(const VkDeviceMemoryRe
 			memory_report_total_memory.add(p_callback_data->size);
 		}
 	} else if (p_callback_data->type == VK_DEVICE_MEMORY_REPORT_EVENT_TYPE_FREE_EXT) {
-		if (memory_report_table.has(obj_id)) {
+		if (HashMap<uint64_t, size_t>::Iterator E = memory_report_table.find(obj_id)) {
 			memory_report_total_alloc_count.decrement();
 			memory_report_allocation_count[obj_type].decrement();
 			memory_report_mem_usage[obj_type].sub(p_callback_data->size);
 			memory_report_total_memory.sub(p_callback_data->size);
 
-			memory_report_table.remove(memory_report_table.find(obj_id));
+			memory_report_table.remove(E);
 		}
 	}
 }
@@ -304,24 +305,52 @@ VkAllocationCallbacks *RenderingContextDriverVulkan::get_allocation_callbacks(Vk
 
 			uint8_t *mem = reinterpret_cast<uint8_t *>(p_original);
 			// Retrieve alignment
-			alignment = *reinterpret_cast<size_t *>(mem - sizeof(size_t));
+			const size_t orig_alignment = *reinterpret_cast<size_t *>(mem - sizeof(size_t));
 			// Retrieve allocation data
-			TrackedMemHeader *header = reinterpret_cast<TrackedMemHeader *>(mem - alignment);
+			TrackedMemHeader *header = reinterpret_cast<TrackedMemHeader *>(mem - orig_alignment);
 
-			// Update allocation size
-			driver_memory_total_memory.sub(header->size);
-			driver_memory_total_memory.add(size);
-			driver_memory_tracker[header->type][header->allocation_scope].sub(header->size);
-			driver_memory_tracker[header->type][header->allocation_scope].add(size);
+			if (size == 0) {
+				driver_memory_total_alloc_count.decrement();
+				driver_memory_total_memory.sub(header->size);
+				driver_memory_tracker[header->type][header->allocation_scope].sub(header->size);
+				driver_memory_allocation_count[header->type][header->allocation_scope].decrement();
 
-			uint8_t *ret = reinterpret_cast<uint8_t *>(Memory::realloc_aligned_static(header, size + alignment, MIN(size, header->size) + alignment, alignment));
+				Memory::free_aligned_static(header);
+				return nullptr;
+			}
+
+			const size_t old_size = header->size;
+			const VkSystemAllocationScope old_scope = header->allocation_scope;
+			const VkTrackedObjectType old_type = header->type;
+			const size_t new_alignment = MAX(alignment, orig_alignment);
+			if (new_alignment > (SIZE_MAX - (sizeof(uint32_t) - 1)) / 2) {
+				return nullptr;
+			}
+			const size_t overhead = 2 * new_alignment - 1 + sizeof(uint32_t);
+			if (size > SIZE_MAX - overhead) {
+				return nullptr;
+			}
+
+			uint8_t *ret = reinterpret_cast<uint8_t *>(Memory::alloc_aligned_static(size + new_alignment, new_alignment));
 			if (ret == nullptr) {
 				return nullptr;
 			}
-			// Update tracker
-			header = reinterpret_cast<TrackedMemHeader *>(ret);
-			header->size = size;
-			return ret + alignment;
+
+			memcpy(ret + new_alignment, mem, MIN(old_size, size));
+
+			TrackedMemHeader *new_header = reinterpret_cast<TrackedMemHeader *>(ret);
+			new_header->size = size;
+			new_header->allocation_scope = old_scope;
+			new_header->type = old_type;
+			*reinterpret_cast<size_t *>(ret + new_alignment - sizeof(size_t)) = new_alignment;
+
+			driver_memory_total_memory.sub(old_size);
+			driver_memory_total_memory.add(size);
+			driver_memory_tracker[old_type][old_scope].sub(old_size);
+			driver_memory_tracker[old_type][old_scope].add(size);
+
+			Memory::free_aligned_static(header);
+			return ret + new_alignment;
 		},
 
 		// Free function

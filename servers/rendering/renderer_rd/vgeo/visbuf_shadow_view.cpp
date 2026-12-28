@@ -242,7 +242,7 @@ int32_t VisbufShadowView::end_round(const Light &p_light) {
 	const float error_texels = CLAMP(GLOBAL_GET_CACHED(float, "rendering/occlusion/visbuf_shadow_error_texels"), 0.0f, 4.0f);
 	round.shadow_error = texels > 0.0 && picture_error_px > 0.0f ? float(2.0 / texels) * error_texels : 0.0f;
 	round.picture_error_px = p_light.is_kept && round.shadow_error > 0.0f ? 0.0f : picture_error_px;
-	round.flags = (p_light.flips_winding ? ROUND_FLIP_WINDING : 0u) | (p_light.flattens_near_casters ? ROUND_PANCAKE : 0u);
+	round.flags = (p_light.flips_winding ? uint32_t(ROUND_FLIP_WINDING) : 0u) | (p_light.flattens_near_casters ? uint32_t(ROUND_PANCAKE) : 0u);
 	round.first_batch = taken.batches;
 	round.batch_count = open.batches;
 	round.first_cluster = taken.get_clusters();
@@ -281,25 +281,23 @@ void VisbufShadowView::classify_rounds() {
 	rd->buffer_update(singleton->pieces_dispatch_buffer, 0, round_count * sizeof(dispatches[0]), dispatches);
 	rd->buffer_clear(singleton->counters_buffer, 0, round_count * sizeof(RoundCounters));
 
-	LocalVector<RD::Uniform> uniforms;
-	auto add_buffer = [&](int p_binding, RID p_buffer) { uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, p_binding, p_buffer)); };
-	add_buffer(0, singleton->clusters_buffer);
-	add_buffer(1, VisbufGeometryPool::get_singleton()->get_meshlet_buffer());
-	add_buffer(2, VisbufPass::singleton->placements_buffer);
-	add_buffer(3, singleton->batches_buffer);
-	add_buffer(4, singleton->draws_buffer);
-	add_buffer(5, singleton->counters_buffer);
-	add_buffer(6, singleton->pieces_dispatch_buffer);
-	add_buffer(7, singleton->pieces_buffer);
-	add_buffer(8, singleton->rounds_buffer);
-	add_buffer(9, singleton->stats_buffer);
+	const RD::Uniform u_clusters(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, singleton->clusters_buffer);
+	const RD::Uniform u_meshlets(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, VisbufGeometryPool::get_singleton()->get_meshlet_buffer());
+	const RD::Uniform u_placements(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, VisbufPass::singleton->placements_buffer);
+	const RD::Uniform u_batches(RD::UNIFORM_TYPE_STORAGE_BUFFER, 3, singleton->batches_buffer);
+	const RD::Uniform u_draws(RD::UNIFORM_TYPE_STORAGE_BUFFER, 4, singleton->draws_buffer);
+	const RD::Uniform u_counters(RD::UNIFORM_TYPE_STORAGE_BUFFER, 5, singleton->counters_buffer);
+	const RD::Uniform u_pieces_dispatch(RD::UNIFORM_TYPE_STORAGE_BUFFER, 6, singleton->pieces_dispatch_buffer);
+	const RD::Uniform u_pieces(RD::UNIFORM_TYPE_STORAGE_BUFFER, 7, singleton->pieces_buffer);
+	const RD::Uniform u_rounds(RD::UNIFORM_TYPE_STORAGE_BUFFER, 8, singleton->rounds_buffer);
+	const RD::Uniform u_stats(RD::UNIFORM_TYPE_STORAGE_BUFFER, 9, singleton->stats_buffer);
 
 	rd->draw_command_begin_label("VGeo Shadow Classify");
 	for (int step = 0; step < STEP_MAX; step++) {
 		if (step == STEP_PIECES && singleton->taken.pieces == 0) {
 			break;
 		}
-		const RID uniform_set = UniformSetCacheRD::get_singleton()->get_cache_vec(singleton->classify_shader.version_get_shader(singleton->classify_version, step), 0, uniforms);
+		const RID uniform_set = UniformSetCacheRD::get_singleton()->get_cache(singleton->classify_shader.version_get_shader(singleton->classify_version, step), 0, u_clusters, u_meshlets, u_placements, u_batches, u_draws, u_counters, u_pieces_dispatch, u_pieces, u_rounds, u_stats);
 		const RD::ComputeListID list = rd->compute_list_begin();
 		rd->compute_list_bind_compute_pipeline(list, singleton->classify_pipelines[step]);
 		rd->compute_list_bind_uniform_set(list, uniform_set, 0);
@@ -350,24 +348,24 @@ void VisbufShadowView::draw_round(int32_t p_round, RID p_framebuffer, const Rect
 	push_constant.round_index = uint32_t(p_round);
 	push_constant.texture_bias = -pass->material_table.get_sampler_bias();
 
+	const RD::Uniform u_clusters(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, singleton->clusters_buffer);
+	const RD::Uniform u_meshlets(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, pool->get_meshlet_buffer());
+	const RD::Uniform u_placements(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, pass->placements_buffer);
+	const RD::Uniform u_vertices(RD::UNIFORM_TYPE_STORAGE_BUFFER, 3, pool->get_vertex_buffer());
+	const RD::Uniform u_triangles(RD::UNIFORM_TYPE_STORAGE_BUFFER, 4, pool->get_triangle_buffer());
+	const RD::Uniform u_rounds(RD::UNIFORM_TYPE_STORAGE_BUFFER, 5, singleton->rounds_buffer);
 	RID pipelines[SURFACES_MAX];
 	RID uniform_sets[SURFACES_MAX];
 	for (int i = 0; i < SURFACES_MAX; i++) {
 		if (round.room.clusters[i] == 0) {
 			continue;
 		}
-		LocalVector<RD::Uniform> uniforms;
-		auto add_buffer = [&](int p_binding, RID p_buffer) { uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, p_binding, p_buffer)); };
-		add_buffer(0, singleton->clusters_buffer);
-		add_buffer(1, pool->get_meshlet_buffer());
-		add_buffer(2, pass->placements_buffer);
-		add_buffer(3, pool->get_vertex_buffer());
-		add_buffer(4, pool->get_triangle_buffer());
-		add_buffer(5, singleton->rounds_buffer);
+		const RID draw_shader_rid = singleton->draw_shader.version_get_shader(singleton->draw_version, i);
 		if (i == SURFACES_CUT_OUT) {
-			add_buffer(6, pass->material_table.get_material_buffer());
+			uniform_sets[i] = UniformSetCacheRD::get_singleton()->get_cache(draw_shader_rid, 0, u_clusters, u_meshlets, u_placements, u_vertices, u_triangles, u_rounds, RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 6, pass->material_table.get_material_buffer()));
+		} else {
+			uniform_sets[i] = UniformSetCacheRD::get_singleton()->get_cache(draw_shader_rid, 0, u_clusters, u_meshlets, u_placements, u_vertices, u_triangles, u_rounds);
 		}
-		uniform_sets[i] = UniformSetCacheRD::get_singleton()->get_cache_vec(singleton->draw_shader.version_get_shader(singleton->draw_version, i), 0, uniforms);
 		pipelines[i] = singleton->draw_pipelines[i].get_render_pipeline(RD::INVALID_ID, format);
 	}
 

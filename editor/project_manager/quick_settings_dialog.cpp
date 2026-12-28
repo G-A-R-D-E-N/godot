@@ -57,21 +57,32 @@ void QuickSettingsDialog::_fetch_setting_values() {
 		List<PropertyInfo> editor_settings_properties;
 		EditorSettings::get_singleton()->get_property_list(&editor_settings_properties);
 
+		int found = 0;
 		for (const PropertyInfo &pi : editor_settings_properties) {
 			if (pi.name == "interface/editor/localization/editor_language") {
 				editor_languages = pi.hint_string.split(";", false);
+				found++;
 			} else if (pi.name == "interface/theme/style") {
 				editor_styles = pi.hint_string.split(",");
+				found++;
 			} else if (pi.name == "interface/theme/color_preset") {
 				editor_themes = pi.hint_string.split(",");
+				found++;
 			} else if (pi.name == "interface/editor/appearance/display_scale") {
 				editor_scales = pi.hint_string.split(",");
+				found++;
 			} else if (pi.name == "network/connection/network_mode") {
 				editor_network_modes = pi.hint_string.split(",");
+				found++;
 			} else if (pi.name == "network/connection/check_for_updates") {
 				editor_check_for_updates = pi.hint_string.split(",");
+				found++;
 			} else if (pi.name == "project_manager/directory_naming_convention") {
 				editor_directory_naming_conventions = pi.hint_string.split(",");
+				found++;
+			}
+			if (found == 7) {
+				break;
 			}
 		}
 	}
@@ -100,6 +111,7 @@ void QuickSettingsDialog::_update_current_values() {
 			const String &style_value = editor_styles[i];
 			if (current_style == style_value) {
 				style_option_button->select(i);
+				break;
 			}
 		}
 	}
@@ -116,6 +128,7 @@ void QuickSettingsDialog::_update_current_values() {
 				theme_option_button->set_auto_translate_mode(AUTO_TRANSLATE_MODE_DISABLED);
 
 				custom_theme_label->set_visible(current_theme == "Custom");
+				break;
 			}
 		}
 	}
@@ -124,41 +137,28 @@ void QuickSettingsDialog::_update_current_values() {
 	{
 		const int current_scale = EDITOR_GET("interface/editor/appearance/display_scale");
 
-		for (int i = 0; i < editor_scales.size(); i++) {
-			const String &scale_value = editor_scales[i];
-			if (current_scale == i) {
-				scale_option_button->set_text(scale_value);
-				scale_option_button->select(i);
-			}
+		if (current_scale >= 0 && current_scale < editor_scales.size()) {
+			scale_option_button->set_text(editor_scales[current_scale]);
+			scale_option_button->select(current_scale);
 		}
 	}
 
 	// Network mode options.
-	{
-		const int current_network_mode = EDITOR_GET("network/connection/network_mode");
-
-		for (int i = 0; i < editor_network_modes.size(); i++) {
-			const String &network_mode_value = editor_network_modes[i];
-			if (current_network_mode == i) {
-				network_mode_option_button->set_text(network_mode_value);
-				network_mode_option_button->select(i);
-			}
-		}
+	const int current_network_mode = EDITOR_GET("network/connection/network_mode");
+	if (current_network_mode >= 0 && current_network_mode < editor_network_modes.size()) {
+		network_mode_option_button->set_text(editor_network_modes[current_network_mode]);
+		network_mode_option_button->select(current_network_mode);
 	}
 
 	// Check for updates options.
 	{
 		const int current_update_mode = EDITOR_GET("network/connection/check_for_updates");
 
-		for (int i = 0; i < editor_check_for_updates.size(); i++) {
-			const String &check_for_update_value = editor_check_for_updates[i];
-			if (current_update_mode == i) {
-				check_for_update_button->set_text(check_for_update_value);
-				check_for_update_button->select(i);
+		if (current_update_mode >= 0 && current_update_mode < editor_check_for_updates.size()) {
+			check_for_update_button->set_text(editor_check_for_updates[current_update_mode]);
+			check_for_update_button->select(current_update_mode);
 
-				// Disables Check for Updates selection if Network mode is set to Offline.
-				check_for_update_button->set_disabled(!EDITOR_GET("network/connection/network_mode"));
-			}
+			check_for_update_button->set_disabled(!current_network_mode);
 		}
 	}
 
@@ -166,12 +166,9 @@ void QuickSettingsDialog::_update_current_values() {
 	{
 		const int current_directory_naming = EDITOR_GET("project_manager/directory_naming_convention");
 
-		for (int i = 0; i < editor_directory_naming_conventions.size(); i++) {
-			const String &directory_naming_value = editor_directory_naming_conventions[i];
-			if (current_directory_naming == i) {
-				directory_naming_convention_button->set_text(directory_naming_value);
-				directory_naming_convention_button->select(i);
-			}
+		if (current_directory_naming >= 0 && current_directory_naming < editor_directory_naming_conventions.size()) {
+			directory_naming_convention_button->set_text(editor_directory_naming_conventions[current_directory_naming]);
+			directory_naming_convention_button->select(current_directory_naming);
 		}
 	}
 }
@@ -227,9 +224,10 @@ void QuickSettingsDialog::_directory_naming_convention_selected(int p_id) {
 }
 
 void QuickSettingsDialog::_set_setting_value(const String &p_setting, const Variant &p_value, bool p_restart_required) {
-	EditorSettings::get_singleton()->set(p_setting, p_value);
-	EditorSettings::get_singleton()->notify_changes();
-	EditorSettings::get_singleton()->save();
+	EditorSettings *es = EditorSettings::get_singleton();
+	es->set(p_setting, p_value);
+	es->notify_changes();
+	es->save();
 
 	if (p_restart_required) {
 		restart_required_label->show();

@@ -42,7 +42,7 @@ uint32_t RenderingDeviceGraph::encoded_size(const EncodedDraws &p_draws) {
 template <typename T>
 T *RenderingDeviceGraph::_encode_instruction(EncodedDraws &r_draws, DrawListInstruction::Type p_type, uint32_t p_extra_bytes) {
 	const uint32_t offset = encoded_size(r_draws);
-	r_draws.data.resize_initialized(offset + sizeof(T) + p_extra_bytes);
+	r_draws.data.resize_uninitialized(offset + sizeof(T) + p_extra_bytes);
 	T *instruction = reinterpret_cast<T *>(&r_draws.data[offset]);
 	instruction->type = p_type;
 	return instruction;
@@ -52,11 +52,10 @@ void RenderingDeviceGraph::encode_bind_vertex_buffers(EncodedDraws &r_draws, Spa
 	const uint32_t count = p_buffers.size();
 	DrawListBindVertexBuffersInstruction *instruction = _encode_instruction<DrawListBindVertexBuffersInstruction>(r_draws, DrawListInstruction::TYPE_BIND_VERTEX_BUFFERS, count * (sizeof(RDD::BufferID) + sizeof(uint64_t)));
 	instruction->vertex_buffers_count = count;
-	for (uint32_t i = 0; i < count; i++) {
-		instruction->vertex_buffers()[i] = p_buffers[i];
-		instruction->vertex_buffer_offsets()[i] = p_offsets[i];
-	}
+	instruction->dynamic_offsets_mask = 0;
 	if (count > 0) {
+		memcpy(instruction->vertex_buffers(), p_buffers.ptr(), count * sizeof(RDD::BufferID));
+		memcpy(instruction->vertex_buffer_offsets(), p_offsets.ptr(), count * sizeof(uint64_t));
 		r_draws.stages.set_flag(RDD::PIPELINE_STAGE_VERTEX_INPUT_BIT);
 	}
 }
@@ -81,17 +80,24 @@ void RenderingDeviceGraph::encode_bind_uniform_set(EncodedDraws &r_draws, RDD::S
 	instruction->shader = p_shader;
 	instruction->first_set_index = p_set_index;
 	instruction->set_count = 1;
+	instruction->dynamic_offsets_mask = 0u;
 	instruction->uniform_set_ids()[0] = p_uniform_set;
 }
 
 void RenderingDeviceGraph::encode_push_and_draw_indexed(EncodedDraws &r_draws, RDD::ShaderID p_shader, const void *p_data, uint32_t p_data_size, uint32_t p_index_count, uint32_t p_instance_count) {
-	DrawListSetPushConstantInstruction *push = _encode_instruction<DrawListSetPushConstantInstruction>(r_draws, DrawListInstruction::TYPE_SET_PUSH_CONSTANT, p_data_size);
+	const uint32_t push_offset = encoded_size(r_draws);
+	const uint32_t draw_offset = _align_encoded(push_offset + sizeof(DrawListSetPushConstantInstruction) + p_data_size);
+	r_draws.data.resize_uninitialized(draw_offset + sizeof(DrawListDrawIndexedInstruction));
+	DrawListSetPushConstantInstruction *push = reinterpret_cast<DrawListSetPushConstantInstruction *>(&r_draws.data[push_offset]);
+	push->type = DrawListInstruction::TYPE_SET_PUSH_CONSTANT;
 	push->size = p_data_size;
 	push->shader = p_shader;
 	memcpy(push->data(), p_data, p_data_size);
-	DrawListDrawIndexedInstruction *draw = _encode_instruction<DrawListDrawIndexedInstruction>(r_draws, DrawListInstruction::TYPE_DRAW_INDEXED);
+	DrawListDrawIndexedInstruction *draw = reinterpret_cast<DrawListDrawIndexedInstruction *>(&r_draws.data[draw_offset]);
+	draw->type = DrawListInstruction::TYPE_DRAW_INDEXED;
 	draw->index_count = p_index_count;
 	draw->instance_count = p_instance_count;
+	draw->first_index = 0;
 }
 
 void RenderingDeviceGraph::encode_usage(EncodedDraws &r_draws, ResourceTracker *p_tracker, ResourceUsage p_usage) {

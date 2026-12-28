@@ -3468,17 +3468,22 @@ void Image::fill_rect(const Rect2i &p_rect, const Color &p_color) {
 }
 
 void Image::_set_data(const Dictionary &p_data) {
-	ERR_FAIL_COND(!p_data.has("width"));
-	ERR_FAIL_COND(!p_data.has("height"));
-	ERR_FAIL_COND(!p_data.has("format"));
-	ERR_FAIL_COND(!p_data.has("mipmaps"));
-	ERR_FAIL_COND(!p_data.has("data"));
+	const Variant *width_var = p_data.getptr("width");
+	ERR_FAIL_NULL(width_var);
+	const Variant *height_var = p_data.getptr("height");
+	ERR_FAIL_NULL(height_var);
+	const Variant *format_var = p_data.getptr("format");
+	ERR_FAIL_NULL(format_var);
+	const Variant *mipmaps_var = p_data.getptr("mipmaps");
+	ERR_FAIL_NULL(mipmaps_var);
+	const Variant *data_var = p_data.getptr("data");
+	ERR_FAIL_NULL(data_var);
 
-	int dwidth = p_data["width"];
-	int dheight = p_data["height"];
-	String dformat = p_data["format"];
-	bool dmipmaps = p_data["mipmaps"];
-	Vector<uint8_t> ddata = p_data["data"];
+	int dwidth = *width_var;
+	int dheight = *height_var;
+	String dformat = *format_var;
+	bool dmipmaps = *mipmaps_var;
+	Vector<uint8_t> ddata = *data_var;
 	Format ddformat = FORMAT_MAX;
 	for (int i = 0; i < FORMAT_MAX; i++) {
 		if (dformat == get_format_name(Format(i))) {

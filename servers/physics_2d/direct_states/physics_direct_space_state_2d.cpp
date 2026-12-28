@@ -110,8 +110,9 @@ Vector<real_t> PhysicsDirectSpaceState2D::_cast_motion(RequiredParam<PhysicsShap
 	}
 	Vector<real_t> ret;
 	ret.resize(2);
-	ret.write[0] = closest_safe;
-	ret.write[1] = closest_unsafe;
+	real_t *ret_ptr = ret.ptrw();
+	ret_ptr[0] = closest_safe;
+	ret_ptr[1] = closest_unsafe;
 	return ret;
 }
 

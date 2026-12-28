@@ -111,17 +111,18 @@ void UndoRedo::create_action(const String &p_name, MergeMode p_mode, bool p_back
 				}
 			}
 
+			Action &action = actions.write[actions.size() - 1];
 			if (p_mode == MERGE_ALL) {
-				merge_total = actions.write[current_action + 1].do_ops.size();
+				merge_total = action.do_ops.size();
 			} else {
 				merge_total = 0;
 			}
 
-			actions.write[actions.size() - 1].last_tick = ticks;
+			action.last_tick = ticks;
 
 			// Revert reverse from previous commit.
-			if (actions[actions.size() - 1].backward_undo_ops) {
-				actions.write[actions.size() - 1].undo_ops.reverse();
+			if (action.backward_undo_ops) {
+				action.undo_ops.reverse();
 			}
 
 			merge_mode = p_mode;
@@ -155,8 +156,8 @@ void UndoRedo::add_do_method(const Callable &p_callable) {
 	Operation do_op;
 	do_op.callable = p_callable;
 	do_op.object = object_id;
-	if (Object::cast_to<RefCounted>(object)) {
-		do_op.ref = Ref<RefCounted>(Object::cast_to<RefCounted>(object));
+	if (RefCounted *rc = Object::cast_to<RefCounted>(object)) {
+		do_op.ref = Ref<RefCounted>(rc);
 	}
 	do_op.type = Operation::TYPE_METHOD;
 	do_op.name = p_callable.get_method();
@@ -185,8 +186,8 @@ void UndoRedo::add_undo_method(const Callable &p_callable) {
 	Operation undo_op;
 	undo_op.callable = p_callable;
 	undo_op.object = object_id;
-	if (Object::cast_to<RefCounted>(object)) {
-		undo_op.ref = Ref<RefCounted>(Object::cast_to<RefCounted>(object));
+	if (RefCounted *rc = Object::cast_to<RefCounted>(object)) {
+		undo_op.ref = Ref<RefCounted>(rc);
 	}
 	undo_op.type = Operation::TYPE_METHOD;
 	undo_op.force_keep_in_merge_ends = force_keep_in_merge_ends;
@@ -205,8 +206,8 @@ void UndoRedo::add_do_property(Object *p_object, const StringName &p_property, c
 	ERR_FAIL_COND((current_action + 1) >= actions.size());
 	Operation do_op;
 	do_op.object = p_object->get_instance_id();
-	if (Object::cast_to<RefCounted>(p_object)) {
-		do_op.ref = Ref<RefCounted>(Object::cast_to<RefCounted>(p_object));
+	if (RefCounted *rc = Object::cast_to<RefCounted>(p_object)) {
+		do_op.ref = Ref<RefCounted>(rc);
 	}
 
 	do_op.type = Operation::TYPE_PROPERTY;
@@ -227,8 +228,8 @@ void UndoRedo::add_undo_property(Object *p_object, const StringName &p_property,
 
 	Operation undo_op;
 	undo_op.object = p_object->get_instance_id();
-	if (Object::cast_to<RefCounted>(p_object)) {
-		undo_op.ref = Ref<RefCounted>(Object::cast_to<RefCounted>(p_object));
+	if (RefCounted *rc = Object::cast_to<RefCounted>(p_object)) {
+		undo_op.ref = Ref<RefCounted>(rc);
 	}
 
 	undo_op.type = Operation::TYPE_PROPERTY;
@@ -244,8 +245,8 @@ void UndoRedo::add_do_reference(Object *p_object) {
 	ERR_FAIL_COND((current_action + 1) >= actions.size());
 	Operation do_op;
 	do_op.object = p_object->get_instance_id();
-	if (Object::cast_to<RefCounted>(p_object)) {
-		do_op.ref = Ref<RefCounted>(Object::cast_to<RefCounted>(p_object));
+	if (RefCounted *rc = Object::cast_to<RefCounted>(p_object)) {
+		do_op.ref = Ref<RefCounted>(rc);
 	}
 
 	do_op.type = Operation::TYPE_REFERENCE;
@@ -264,8 +265,8 @@ void UndoRedo::add_undo_reference(Object *p_object) {
 
 	Operation undo_op;
 	undo_op.object = p_object->get_instance_id();
-	if (Object::cast_to<RefCounted>(p_object)) {
-		undo_op.ref = Ref<RefCounted>(Object::cast_to<RefCounted>(p_object));
+	if (RefCounted *rc = Object::cast_to<RefCounted>(p_object)) {
+		undo_op.ref = Ref<RefCounted>(rc);
 	}
 
 	undo_op.type = Operation::TYPE_REFERENCE;

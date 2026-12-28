@@ -36,6 +36,14 @@ struct SurfelCounters {
 	uint previous_saturated_kills;
 };
 
+struct SurfelTraceResult {
+	vec4 sh_r;
+	vec4 sh_g;
+	vec4 sh_b;
+	vec4 stats;
+	uvec4 meta;
+};
+
 layout(set = SURFEL_SET, binding = SURFEL_UBO_BINDING, std140) uniform SurfelData {
 	vec3 camera_to_anchor;
 	float base_cell;

@@ -1191,7 +1191,7 @@ void TextureStorage::texture_3d_initialize(RID p_texture, Image::Format p_format
 	Vector<Texture::BufferSlice3D> slices;
 	{
 		Vector<Ref<Image>> images;
-		uint32_t all_data_size = 0;
+		uint64_t all_data_size = 0;
 		images.resize(p_data.size());
 		for (int i = 0; i < p_data.size(); i++) {
 			TextureToRDFormat f;
@@ -1201,21 +1201,33 @@ void TextureStorage::texture_3d_initialize(RID p_texture, Image::Format p_format
 				validated_format = images[0]->get_format();
 			}
 
-			all_data_size += images[i]->get_data().size();
+			const int64_t raw_size = images[i]->get_data().size();
+			ERR_FAIL_COND_MSG(raw_size < 0, "Invalid 3D texture slice data size.");
+			const uint64_t image_size = uint64_t(raw_size);
+			ERR_FAIL_COND_MSG(image_size > uint64_t(UINT32_MAX) || all_data_size > uint64_t(UINT32_MAX) - image_size, "3D texture data size exceeds maximum supported buffer size.");
+			all_data_size += image_size;
 		}
 
-		all_data.resize(all_data_size); //consolidate all data here
-		uint32_t offset = 0;
+		ERR_FAIL_COND_MSG(all_data_size > uint64_t(INT64_MAX) || all_data_size > uint64_t(UINT32_MAX), "3D texture data size exceeds maximum supported buffer size.");
+		ERR_FAIL_COND_MSG(all_data.resize(int64_t(all_data_size)) != OK, "Failed to allocate buffer for 3D texture data."); //consolidate all data here
+		uint8_t *all_data_w = all_data.ptrw();
+		uint64_t offset = 0;
 		for (int i = 0; i < p_data.size(); i++) {
-			uint32_t s = images[i]->get_data().size();
+			const Vector<uint8_t> img_data = images[i]->get_data();
+			const int64_t raw_size = img_data.size();
+			ERR_FAIL_COND_MSG(raw_size < 0, "Invalid 3D texture slice data size.");
+			const uint64_t s = uint64_t(raw_size);
+			ERR_FAIL_COND(offset > all_data_size || s > all_data_size - offset);
 
-			memcpy(&all_data.write[offset], images[i]->get_data().ptr(), s);
+			if (s > 0) {
+				memcpy(all_data_w + offset, img_data.ptr(), size_t(s));
+			}
 			{
 				Texture::BufferSlice3D slice;
 				slice.size.width = images[i]->get_width();
 				slice.size.height = images[i]->get_height();
-				slice.offset = offset;
-				slice.buffer_size = s;
+				slice.offset = uint32_t(offset);
+				slice.buffer_size = uint32_t(s);
 				slices.push_back(slice);
 			}
 			offset += s;
@@ -1665,6 +1677,9 @@ void TextureStorage::_texture_2d_update(RID p_texture, const Ref<Image> &p_image
 	Texture *base = _texture_get_base(tex);
 	ERR_FAIL_NULL(base);
 	if (RD::get_singleton()->texture_update(tex->rd_texture, p_layer, validated->get_data()) == OK) {
+#ifdef TOOLS_ENABLED
+		base->image_cache_2d.unref();
+#endif
 		base->data_version++;
 	}
 }
@@ -1691,7 +1706,7 @@ void TextureStorage::texture_3d_update(RID p_texture, const Vector<Ref<Image>> &
 	Vector<uint8_t> all_data;
 	{
 		Vector<Ref<Image>> images;
-		uint32_t all_data_size = 0;
+		uint64_t all_data_size = 0;
 		images.resize(p_data.size());
 		for (int i = 0; i < p_data.size(); i++) {
 			Ref<Image> image = p_data[i];
@@ -1699,16 +1714,28 @@ void TextureStorage::texture_3d_update(RID p_texture, const Vector<Ref<Image>> &
 				image = image->duplicate();
 				image->convert(tex->validated_format);
 			}
-			all_data_size += image->get_data().size();
+			const int64_t raw_size = image->get_data().size();
+			ERR_FAIL_COND_MSG(raw_size < 0, "Invalid 3D texture slice data size.");
+			const uint64_t image_size = uint64_t(raw_size);
+			ERR_FAIL_COND_MSG(image_size > uint64_t(UINT32_MAX) || all_data_size > uint64_t(UINT32_MAX) - image_size, "3D texture data size exceeds maximum supported buffer size.");
+			all_data_size += image_size;
 			images.write[i] = image;
 		}
 
-		all_data.resize(all_data_size); //consolidate all data here
-		uint32_t offset = 0;
+		ERR_FAIL_COND_MSG(all_data_size > uint64_t(INT64_MAX) || all_data_size > uint64_t(UINT32_MAX), "3D texture data size exceeds maximum supported buffer size.");
+		ERR_FAIL_COND_MSG(all_data.resize(int64_t(all_data_size)) != OK, "Failed to allocate buffer for 3D texture data."); //consolidate all data here
+		uint8_t *all_data_w = all_data.ptrw();
+		uint64_t offset = 0;
 
 		for (int i = 0; i < p_data.size(); i++) {
-			uint32_t s = images[i]->get_data().size();
-			memcpy(&all_data.write[offset], images[i]->get_data().ptr(), s);
+			const Vector<uint8_t> img_data = images[i]->get_data();
+			const int64_t raw_size = img_data.size();
+			ERR_FAIL_COND_MSG(raw_size < 0, "Invalid 3D texture slice data size.");
+			const uint64_t s = uint64_t(raw_size);
+			ERR_FAIL_COND(offset > all_data_size || s > all_data_size - offset);
+			if (s > 0) {
+				memcpy(all_data_w + offset, img_data.ptr(), size_t(s));
+			}
 			offset += s;
 		}
 	}
@@ -1793,7 +1820,8 @@ void TextureStorage::texture_drawable_blit_rect(const TypedArray<RID> &p_texture
 	int TEX_BLIT_TEXTURE_SET = 0;
 	int srgb_mask = 0;
 	const int srgbMaskArray[4] = { 1, 2, 4, 8 };
-	LocalVector<RD::Uniform> uniforms;
+	thread_local LocalVector<RD::Uniform> uniforms;
+	uniforms.clear();
 
 	int i = 0;
 	while (i < 4) {
@@ -1810,32 +1838,20 @@ void TextureStorage::texture_drawable_blit_rect(const TypedArray<RID> &p_texture
 		}
 
 		// Load and bind source textures, load default Black if source is bad.
-		RD::Uniform u;
-		u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
-		u.binding = i;
+		RID src_rid = default_tex_rid;
 		if (i < p_source_textures.size()) {
 			src_textures[i] = get_texture(p_source_textures[i]);
-			if (!src_textures[i]) {
-				u.append_id(default_tex_rid);
-			} else {
+			if (src_textures[i]) {
 				_keep_streamed_texture_full(p_source_textures[i]);
-				u.append_id(src_textures[i]->rd_texture);
+				src_rid = src_textures[i]->rd_texture;
 			}
-		} else {
-			u.append_id(default_tex_rid);
 		}
-		uniforms.push_back(u);
+		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, i, src_rid));
 
 		i += 1;
 	}
 
-	{
-		RD::Uniform u;
-		u.uniform_type = RD::UNIFORM_TYPE_STORAGE_BUFFER;
-		u.binding = 4;
-		u.append_id(RendererRD::MaterialStorage::get_singleton()->global_shader_uniforms_get_storage_buffer());
-		uniforms.push_back(u);
-	}
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 4, RendererRD::MaterialStorage::get_singleton()->global_shader_uniforms_get_storage_buffer()));
 
 	// Calculates the Rects Offset & Size in UV space for Shader to scale Vertex Quad correctly
 	Vector2i size = texture_2d_get_size(p_textures[0]);
@@ -1916,6 +1932,9 @@ void TextureStorage::texture_drawable_blit_rect(const TypedArray<RID> &p_texture
 	for (int target = 0; target < MIN(p_textures.size(), 4); target++) {
 		Texture *base = _texture_get_base(get_texture(p_textures[target]));
 		if (base != nullptr) {
+#ifdef TOOLS_ENABLED
+			base->image_cache_2d.unref();
+#endif
 			base->data_version++;
 		}
 	}
@@ -1944,7 +1963,7 @@ void TextureStorage::texture_3d_placeholder_initialize(RID p_texture) {
 }
 
 Ref<Image> TextureStorage::texture_2d_get(RID p_texture) const {
-	Texture *tex = texture_owner.get_or_null(p_texture);
+	Texture *tex = _texture_get_base(texture_owner.get_or_null(p_texture));
 	ERR_FAIL_NULL_V(tex, Ref<Image>());
 
 #ifdef TOOLS_ENABLED
@@ -4537,6 +4556,7 @@ void TextureStorage::_clear_render_target(RenderTarget *rt) {
 	rt->overridden.color = RID();
 	rt->overridden.depth = RID();
 	rt->overridden.velocity = RID();
+	rt->overridden.velocity_depth = RID();
 	rt->overridden.cached_slices.clear(); // these are automatically freed when their parent textures are freed so just clear
 
 	// free in reverse dependency order
@@ -5359,44 +5379,51 @@ void TextureStorage::render_target_sdf_process(RID p_render_target) {
 		};
 	}
 
-	RD::ComputeListID compute_list = RD::get_singleton()->compute_list_begin();
+	RD *rd = RD::get_singleton();
+	RD::ComputeListID compute_list = rd->compute_list_begin();
 
 	/* Load */
 
-	RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, rt_sdf.pipelines[shrink ? RenderTargetSDF::SHADER_LOAD_SHRINK : RenderTargetSDF::SHADER_LOAD]);
-	RD::get_singleton()->compute_list_bind_uniform_set(compute_list, rt->sdf_buffer_process_uniform_sets[1], 0); //fill [0]
-	RD::get_singleton()->compute_list_set_push_constant(compute_list, &push_constant, sizeof(RenderTargetSDF::PushConstant));
+	rd->compute_list_bind_compute_pipeline(compute_list, rt_sdf.pipelines[shrink ? RenderTargetSDF::SHADER_LOAD_SHRINK : RenderTargetSDF::SHADER_LOAD]);
+	rd->compute_list_bind_uniform_set(compute_list, rt->sdf_buffer_process_uniform_sets[1], 0);
+	rd->compute_list_set_push_constant(compute_list, &push_constant, sizeof(RenderTargetSDF::PushConstant));
 
-	RD::get_singleton()->compute_list_dispatch_threads(compute_list, push_constant.size[0], push_constant.size[1], 1);
+	rd->compute_list_dispatch_threads(compute_list, push_constant.size[0], push_constant.size[1], 1);
+	rd->compute_list_end();
 
 	/* Process */
 
 	int stride = Math::nearest_power_of_2_templated(MAX(push_constant.size[0], push_constant.size[1]) / 2);
 
-	RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, rt_sdf.pipelines[RenderTargetSDF::SHADER_PROCESS]);
-
-	RD::get_singleton()->compute_list_add_barrier(compute_list);
 	bool swap = false;
 
 	//jumpflood
-	while (stride > 0) {
-		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, rt->sdf_buffer_process_uniform_sets[swap ? 1 : 0], 0);
-		push_constant.stride = stride;
-		RD::get_singleton()->compute_list_set_push_constant(compute_list, &push_constant, sizeof(RenderTargetSDF::PushConstant));
-		RD::get_singleton()->compute_list_dispatch_threads(compute_list, push_constant.size[0], push_constant.size[1], 1);
-		stride /= 2;
-		swap = !swap;
-		RD::get_singleton()->compute_list_add_barrier(compute_list);
+	if (stride > 0) {
+		compute_list = rd->compute_list_begin();
+		rd->compute_list_bind_compute_pipeline(compute_list, rt_sdf.pipelines[RenderTargetSDF::SHADER_PROCESS]);
+		while (stride > 0) {
+			rd->compute_list_bind_uniform_set(compute_list, rt->sdf_buffer_process_uniform_sets[swap ? 1 : 0], 0);
+			push_constant.stride = stride;
+			rd->compute_list_set_push_constant(compute_list, &push_constant, sizeof(RenderTargetSDF::PushConstant));
+			rd->compute_list_dispatch_threads(compute_list, push_constant.size[0], push_constant.size[1], 1);
+			stride /= 2;
+			swap = !swap;
+			if (stride > 0) {
+				rd->compute_list_add_barrier(compute_list);
+			}
+		}
+		rd->compute_list_end();
 	}
 
 	/* Store */
 
-	RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, rt_sdf.pipelines[shrink ? RenderTargetSDF::SHADER_STORE_SHRINK : RenderTargetSDF::SHADER_STORE]);
-	RD::get_singleton()->compute_list_bind_uniform_set(compute_list, rt->sdf_buffer_process_uniform_sets[swap ? 1 : 0], 0);
-	RD::get_singleton()->compute_list_set_push_constant(compute_list, &push_constant, sizeof(RenderTargetSDF::PushConstant));
-	RD::get_singleton()->compute_list_dispatch_threads(compute_list, push_constant.size[0], push_constant.size[1], 1);
+	compute_list = rd->compute_list_begin();
+	rd->compute_list_bind_compute_pipeline(compute_list, rt_sdf.pipelines[shrink ? RenderTargetSDF::SHADER_STORE_SHRINK : RenderTargetSDF::SHADER_STORE]);
+	rd->compute_list_bind_uniform_set(compute_list, rt->sdf_buffer_process_uniform_sets[swap ? 1 : 0], 0);
+	rd->compute_list_set_push_constant(compute_list, &push_constant, sizeof(RenderTargetSDF::PushConstant));
+	rd->compute_list_dispatch_threads(compute_list, push_constant.size[0], push_constant.size[1], 1);
 
-	RD::get_singleton()->compute_list_end();
+	rd->compute_list_end();
 }
 
 void TextureStorage::render_target_copy_to_back_buffer(RID p_render_target, const Rect2i &p_region, bool p_gen_mipmaps) {

@@ -83,6 +83,8 @@ void NavMapBuilder2D::_build_step_gather_region_polygons(NavMapIterationBuild2D 
 
 	// Remove regions connections.
 	region_external_connections.clear();
+	region_external_connections.reserve(regions.size());
+	map_iteration->navbases_polygons_external_connections.reserve(regions.size());
 
 	// Copy all region polygons in the map.
 	int polygon_count = 0;
@@ -91,7 +93,6 @@ void NavMapBuilder2D::_build_step_gather_region_polygons(NavMapIterationBuild2D 
 		polygon_count += polygons_size;
 
 		region_external_connections[region.ptr()] = LocalVector<Connection>();
-		map_iteration->navbases_polygons_external_connections[region.ptr()] = LocalVector<LocalVector<Connection>>();
 		map_iteration->navbases_polygons_external_connections[region.ptr()].resize(polygons_size);
 	}
 
@@ -212,6 +213,10 @@ void NavMapBuilder2D::_build_step_edge_connection_margin_connections(NavMapItera
 		const Connection &free_edge = free_edges[i];
 		const Vector2 &edge_p1 = free_edge.pathway_start;
 		const Vector2 &edge_p2 = free_edge.pathway_end;
+		const Vector2 edge_vector = edge_p2 - edge_p1;
+		const real_t edge_length_squared = edge_vector.length_squared();
+		LocalVector<Connection> *owner_region_connections = nullptr;
+		LocalVector<Connection> *owner_poly_connections = nullptr;
 
 		for (uint32_t j = 0; j < free_edges.size(); j++) {
 			const Connection &other_edge = free_edges[j];
@@ -223,9 +228,8 @@ void NavMapBuilder2D::_build_step_edge_connection_margin_connections(NavMapItera
 			const Vector2 &other_edge_p2 = other_edge.pathway_end;
 
 			// Compute the projection of the opposite edge on the current one
-			Vector2 edge_vector = edge_p2 - edge_p1;
-			real_t projected_p1_ratio = edge_vector.dot(other_edge_p1 - edge_p1) / (edge_vector.length_squared());
-			real_t projected_p2_ratio = edge_vector.dot(other_edge_p2 - edge_p1) / (edge_vector.length_squared());
+			real_t projected_p1_ratio = edge_vector.dot(other_edge_p1 - edge_p1) / edge_length_squared;
+			real_t projected_p2_ratio = edge_vector.dot(other_edge_p2 - edge_p1) / edge_length_squared;
 			if ((projected_p1_ratio < 0.0 && projected_p2_ratio < 0.0) || (projected_p1_ratio > 1.0 && projected_p2_ratio > 1.0)) {
 				continue;
 			}
@@ -260,8 +264,12 @@ void NavMapBuilder2D::_build_step_edge_connection_margin_connections(NavMapItera
 			//free_edge.polygon->connections.push_back(new_connection);
 
 			// Add the connection to the region_connection map.
-			region_external_connections[free_edge.polygon->owner].push_back(new_connection);
-			navbases_polygons_external_connections[free_edge.polygon->owner][free_edge.polygon->id].push_back(new_connection);
+			if (!owner_region_connections) {
+				owner_region_connections = &region_external_connections[free_edge.polygon->owner];
+				owner_poly_connections = &navbases_polygons_external_connections[free_edge.polygon->owner][free_edge.polygon->id];
+			}
+			owner_region_connections->push_back(new_connection);
+			owner_poly_connections->push_back(new_connection);
 			performance_data.pm_edge_connection_count += 1;
 		}
 	}
@@ -364,8 +372,9 @@ void NavMapBuilder2D::_build_step_navlink_connections(NavMapIterationBuild2D &r_
 				exit_connection.edge = -1;
 				exit_connection.pathway_start = new_polygon.vertices[2];
 				exit_connection.pathway_end = new_polygon.vertices[3];
-				navbases_polygons_external_connections[link.ptr()].push_back(LocalVector<Nav2D::Connection>());
-				navbases_polygons_external_connections[link.ptr()][new_polygon.id].push_back(exit_connection);
+				LocalVector<LocalVector<Nav2D::Connection>> &link_connections = navbases_polygons_external_connections[link.ptr()];
+				link_connections.push_back(LocalVector<Nav2D::Connection>());
+				link_connections[new_polygon.id].push_back(exit_connection);
 			}
 
 			// If the link is bi-directional, create connections from the end to the start.
@@ -382,8 +391,9 @@ void NavMapBuilder2D::_build_step_navlink_connections(NavMapIterationBuild2D &r_
 				exit_connection.edge = -1;
 				exit_connection.pathway_start = new_polygon.vertices[0];
 				exit_connection.pathway_end = new_polygon.vertices[1];
-				navbases_polygons_external_connections[link.ptr()].push_back(LocalVector<Nav2D::Connection>());
-				navbases_polygons_external_connections[link.ptr()][new_polygon.id].push_back(exit_connection);
+				LocalVector<LocalVector<Nav2D::Connection>> &link_connections = navbases_polygons_external_connections[link.ptr()];
+				link_connections.push_back(LocalVector<Nav2D::Connection>());
+				link_connections[new_polygon.id].push_back(exit_connection);
 			}
 		}
 	}

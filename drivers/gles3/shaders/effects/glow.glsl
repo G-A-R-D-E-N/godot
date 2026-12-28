@@ -76,7 +76,7 @@ void main() {
 	color += textureLod(source_color, uv - vec2(half_pixel.x, -half_pixel.y), 0.0).rgb;
 	color += textureLod(source_color, uv + vec2(half_pixel.x, -half_pixel.y), 0.0).rgb;
 #endif // USE_MULTIVIEW
-	color /= luminance_multiplier * 8.0;
+	color *= 0.125 / luminance_multiplier;
 
 	float max_value = max(color.r, max(color.g, color.b));
 	float feedback = max(smoothstep(glow_hdr_threshold, glow_hdr_threshold + glow_hdr_scale, max_value), glow_bloom);
@@ -93,21 +93,21 @@ void main() {
 	color += textureLod(source_color, uv_interp + half_pixel, 0.0);
 	color += textureLod(source_color, uv_interp - vec2(half_pixel.x, -half_pixel.y), 0.0);
 	color += textureLod(source_color, uv_interp + vec2(half_pixel.x, -half_pixel.y), 0.0);
-	frag_color = color / 8.0;
+	frag_color = color * 0.125;
 #endif // MODE_DOWNSAMPLE
 
 #ifdef MODE_UPSAMPLE
 	vec2 half_pixel = pixel_size * 0.5;
 
-	vec4 color = textureLod(source_color, uv_interp + vec2(-half_pixel.x * 2.0, 0.0), 0.0);
+	vec4 color = textureLod(source_color, uv_interp + vec2(-pixel_size.x, 0.0), 0.0);
 	color += textureLod(source_color, uv_interp + vec2(-half_pixel.x, half_pixel.y), 0.0) * 2.0;
-	color += textureLod(source_color, uv_interp + vec2(0.0, half_pixel.y * 2.0), 0.0);
+	color += textureLod(source_color, uv_interp + vec2(0.0, pixel_size.y), 0.0);
 	color += textureLod(source_color, uv_interp + vec2(half_pixel.x, half_pixel.y), 0.0) * 2.0;
-	color += textureLod(source_color, uv_interp + vec2(half_pixel.x * 2.0, 0.0), 0.0);
+	color += textureLod(source_color, uv_interp + vec2(pixel_size.x, 0.0), 0.0);
 	color += textureLod(source_color, uv_interp + vec2(half_pixel.x, -half_pixel.y), 0.0) * 2.0;
-	color += textureLod(source_color, uv_interp + vec2(0.0, -half_pixel.y * 2.0), 0.0);
+	color += textureLod(source_color, uv_interp + vec2(0.0, -pixel_size.y), 0.0);
 	color += textureLod(source_color, uv_interp + vec2(-half_pixel.x, -half_pixel.y), 0.0) * 2.0;
 
-	frag_color = color / 12.0;
+	frag_color = color * (1.0 / 12.0);
 #endif // MODE_UPSAMPLE
 }

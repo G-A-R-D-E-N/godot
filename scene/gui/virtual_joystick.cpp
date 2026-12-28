@@ -40,21 +40,21 @@ void VirtualJoystick::gui_input(const Ref<InputEvent> &p_event) {
 		return;
 	}
 
-	Ref<InputEventScreenTouch> touch = p_event;
-	if (touch.is_valid()) {
+	if (const InputEventScreenTouch *touch = Object::cast_to<const InputEventScreenTouch>(p_event.ptr())) {
 		if (touch->is_pressed()) {
-			if (touch_index == -1 && has_point(touch->get_position())) {
+			const Vector2 pos = touch->get_position();
+			if (touch_index == -1 && has_point(pos)) {
 				Rect2 base_rect = Rect2(joystick_pos - Vector2(0.5, 0.5) * joystick_size, Vector2(joystick_size, joystick_size));
-				if (joystick_mode == JOYSTICK_DYNAMIC || joystick_mode == JOYSTICK_FOLLOWING || (base_rect.has_point(touch->get_position()) && joystick_mode == JOYSTICK_FIXED)) {
+				if (joystick_mode == JOYSTICK_DYNAMIC || joystick_mode == JOYSTICK_FOLLOWING || (joystick_mode == JOYSTICK_FIXED && base_rect.has_point(pos))) {
 					if (joystick_mode == JOYSTICK_DYNAMIC || joystick_mode == JOYSTICK_FOLLOWING) {
-						joystick_pos = touch->get_position();
+						joystick_pos = pos;
 					}
 
 					emit_signal(SceneStringName(pressed));
 
 					is_pressed = true;
 					touch_index = touch->get_index();
-					_update_joystick(touch->get_position());
+					_update_joystick(pos);
 				}
 			}
 		} else if (touch->get_index() == touch_index) {
@@ -68,46 +68,53 @@ void VirtualJoystick::gui_input(const Ref<InputEvent> &p_event) {
 			}
 			_reset();
 		}
+		return;
 	}
 
-	Ref<InputEventScreenDrag> drag = p_event;
-	if (drag.is_valid() && drag->get_index() == touch_index) {
-		has_moved = true;
-		_update_joystick(drag->get_position());
-	}
-
-	Ref<InputEventMouseButton> mb = p_event;
-	if (mb.is_valid() && mb->get_button_index() == MouseButton::LEFT) {
-		if (mb->is_pressed() && has_point(mb->get_position())) {
-			Rect2 base_rect = Rect2(joystick_pos - Vector2(0.5, 0.5) * joystick_size, Vector2(joystick_size, joystick_size));
-			if (joystick_mode == JOYSTICK_DYNAMIC || joystick_mode == JOYSTICK_FOLLOWING || (base_rect.has_point(mb->get_position()) && joystick_mode == JOYSTICK_FIXED)) {
-				if (joystick_mode == JOYSTICK_DYNAMIC || joystick_mode == JOYSTICK_FOLLOWING) {
-					joystick_pos = mb->get_position();
-				}
-
-				emit_signal(SceneStringName(pressed));
-
-				is_pressed = true;
-				_update_joystick(mb->get_position());
-			}
-		} else {
-			is_pressed = false;
-			emit_signal(SNAME("released"), input_vector);
-			_reset();
+	if (const InputEventScreenDrag *drag = Object::cast_to<const InputEventScreenDrag>(p_event.ptr())) {
+		if (drag->get_index() == touch_index) {
+			has_moved = true;
+			_update_joystick(drag->get_position());
 		}
+		return;
 	}
 
-	Ref<InputEventMouseMotion> mm = p_event;
-	if (mm.is_valid() && is_pressed) {
-		has_moved = true;
-		_update_joystick(mm->get_position());
+	if (const InputEventMouseButton *mb = Object::cast_to<const InputEventMouseButton>(p_event.ptr())) {
+		if (mb->get_button_index() == MouseButton::LEFT) {
+			const Vector2 pos = mb->get_position();
+			if (mb->is_pressed() && has_point(pos)) {
+				Rect2 base_rect = Rect2(joystick_pos - Vector2(0.5, 0.5) * joystick_size, Vector2(joystick_size, joystick_size));
+				if (joystick_mode == JOYSTICK_DYNAMIC || joystick_mode == JOYSTICK_FOLLOWING || (joystick_mode == JOYSTICK_FIXED && base_rect.has_point(pos))) {
+					if (joystick_mode == JOYSTICK_DYNAMIC || joystick_mode == JOYSTICK_FOLLOWING) {
+						joystick_pos = pos;
+					}
+
+					emit_signal(SceneStringName(pressed));
+
+					is_pressed = true;
+					_update_joystick(pos);
+				}
+			} else {
+				is_pressed = false;
+				emit_signal(SNAME("released"), input_vector);
+				_reset();
+			}
+		}
+		return;
+	}
+
+	if (const InputEventMouseMotion *mm = Object::cast_to<const InputEventMouseMotion>(p_event.ptr())) {
+		if (is_pressed) {
+			has_moved = true;
+			_update_joystick(mm->get_position());
+		}
 	}
 }
 
 void VirtualJoystick::_notification(int p_what) {
 	switch (p_what) {
 		case NOTIFICATION_DRAW: {
-			if (!Engine::get_singleton()->is_editor_hint() && visibility == VISIBILITY_WHEN_TOUCHED && !is_pressed) {
+			if (visibility == VISIBILITY_WHEN_TOUCHED && !is_pressed && !Engine::get_singleton()->is_editor_hint()) {
 				return;
 			}
 
@@ -138,8 +145,10 @@ void VirtualJoystick::_notification(int p_what) {
 
 void VirtualJoystick::_update_joystick(const Vector2 &p_pos) {
 	Vector2 offset = p_pos - joystick_pos;
-	float length = offset.length();
-	Vector2 direction = offset.normalized();
+	const real_t len_sq = offset.length_squared();
+	const real_t len = Math::sqrt(len_sq);
+	float length = len;
+	Vector2 direction = (len_sq > 0 && Math::is_finite(len_sq)) ? offset / len : offset.normalized();
 
 	float clampzone_radius = joystick_size * 0.5f * clampzone_ratio;
 
@@ -156,9 +165,10 @@ void VirtualJoystick::_update_joystick(const Vector2 &p_pos) {
 
 	bool was_pressed = has_input;
 	raw_input_vector = offset / clampzone_radius;
-	if (length > deadzone_ratio * clampzone_radius) {
+	const float deadzone_radius = deadzone_ratio * clampzone_radius;
+	if (length > deadzone_radius) {
 		has_input = true;
-		float scaled = Math::inverse_lerp(deadzone_ratio * clampzone_radius, clampzone_radius, length);
+		float scaled = Math::inverse_lerp(deadzone_radius, clampzone_radius, length);
 		input_vector = direction * scaled;
 	} else {
 		has_input = false;
@@ -221,9 +231,10 @@ void VirtualJoystick::_reset() {
 		// Custom input actions are not defined while in the editor,
 		// so this would lead to error spam due to unknown input actions.
 		Input *input = Input::get_singleton();
-		for (const StringName &action : { action_left, action_right, action_down, action_up }) {
-			if (input->is_action_pressed(action)) {
-				input->action_release(action);
+		const StringName *actions[4] = { &action_left, &action_right, &action_down, &action_up };
+		for (const StringName *action : actions) {
+			if (input->is_action_pressed(*action)) {
+				input->action_release(*action);
 			}
 		}
 	}

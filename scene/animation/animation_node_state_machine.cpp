@@ -34,6 +34,8 @@
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
 
+#include <limits>
+
 /////////////////////////////////////////////////
 
 void AnimationNodeStateMachineTransition::set_switch_mode(SwitchMode p_mode) {
@@ -288,6 +290,7 @@ void AnimationNodeStateMachinePlayback::_travel_main(const StringName &p_state, 
 	travel_request = p_state;
 	reset_request_on_teleport = p_reset_on_teleport;
 	stop_request = false;
+	stopped = false;
 }
 
 void AnimationNodeStateMachinePlayback::_start_main(const StringName &p_state, bool p_reset) {
@@ -296,6 +299,7 @@ void AnimationNodeStateMachinePlayback::_start_main(const StringName &p_state, b
 	reset_request = p_reset;
 	start_request = p_state;
 	stop_request = false;
+	stopped = false;
 }
 
 void AnimationNodeStateMachinePlayback::_next_main() {
@@ -517,6 +521,7 @@ bool AnimationNodeStateMachinePlayback::_travel_children(AnimationNode::ProcessS
 
 void AnimationNodeStateMachinePlayback::_start(AnimationNode::ProcessState &p_process_state, AnimationNodeStateMachine *p_state_machine) {
 	playing = true;
+	stopped = false;
 	_set_current(p_process_state, p_state_machine, start_request != StringName() ? start_request : SceneStringName(Start));
 	teleport_request = true;
 	stop_request = false;
@@ -577,9 +582,12 @@ bool AnimationNodeStateMachinePlayback::_make_travel_path(AnimationNode::Process
 		}
 
 		if (p_state_machine->transitions[i].from == current) {
-			open_list.push_back(i);
 			float cost = p_state_machine->states[p_state_machine->transitions[i].to].position.distance_to(current_pos);
 			cost *= p_state_machine->transitions[i].transition->get_priority();
+			if (!Math::is_finite(cost)) {
+				continue;
+			}
+			open_list.push_back(i);
 			AStarCost ap;
 			ap.prev = current;
 			ap.distance = cost;
@@ -600,16 +608,24 @@ bool AnimationNodeStateMachinePlayback::_make_travel_path(AnimationNode::Process
 
 		// Find the last cost transition.
 		List<int>::Element *least_cost_transition = nullptr;
-		float least_cost = 1e20;
+		float least_cost = std::numeric_limits<float>::infinity();
 
 		for (List<int>::Element *E = open_list.front(); E; E = E->next()) {
 			float cost = cost_map[p_state_machine->transitions[E->get()].to].distance;
 			cost += p_state_machine->states[p_state_machine->transitions[E->get()].to].position.distance_to(target_pos);
 
-			if (cost < least_cost) {
+			if (!Math::is_finite(cost)) {
+				continue;
+			}
+
+			if (!least_cost_transition || cost < least_cost) {
 				least_cost_transition = E;
 				least_cost = cost;
 			}
+		}
+
+		if (!least_cost_transition) {
+			break; // No valid finite-cost path candidate found.
 		}
 
 		StringName transition_prev = p_state_machine->transitions[least_cost_transition->get()].from;
@@ -627,6 +643,9 @@ bool AnimationNodeStateMachinePlayback::_make_travel_path(AnimationNode::Process
 			float distance = p_state_machine->states[p_state_machine->transitions[i].from].position.distance_to(p_state_machine->states[p_state_machine->transitions[i].to].position);
 			distance *= p_state_machine->transitions[i].transition->get_priority();
 			distance += cost_map[p_state_machine->transitions[i].from].distance;
+			if (!Math::is_finite(distance)) {
+				continue;
+			}
 
 			if (cost_map.has(p_state_machine->transitions[i].to)) {
 				// Oh this was visited already, can we win the cost?
@@ -748,10 +767,11 @@ AnimationNode::NodeTimeInfo AnimationNodeStateMachinePlayback::_process(Animatio
 		travel_request = StringName();
 		path.clear();
 		playing = false;
+		stopped = true;
 		return AnimationNode::NodeTimeInfo();
 	}
 
-	if (!playing && start_request != StringName() && travel_request != StringName()) {
+	if (!playing && stopped && start_request == StringName() && travel_request == StringName()) {
 		return AnimationNode::NodeTimeInfo();
 	}
 
@@ -932,8 +952,8 @@ bool AnimationNodeStateMachinePlayback::_transition_to_next_recursive(AnimationN
 	AnimationMixer::PlaybackInfo pi;
 	pi.delta = p_delta;
 	NextInfo next;
-	Vector<StringName> transition_path;
-	transition_path.push_back(current);
+	LocalVector<StringName> transition_path;
+	const StringName start_state = current;
 	while (true) {
 		next = _find_next(p_process_state, p_instance, p_tree, p_state_machine);
 
@@ -941,11 +961,14 @@ bool AnimationNodeStateMachinePlayback::_transition_to_next_recursive(AnimationN
 			break; // Finish transition.
 		}
 
-		if (transition_path.has(next.node)) {
+		if (transition_path.is_empty() ? (next.node == start_state) : transition_path.has(next.node)) {
 			WARN_PRINT_ONCE_ED("AnimationNodeStateMachinePlayback: " + base_path + "playback has detected one or more looped transitions in a single frame and aborted to prevent an infinite loop. You may need to check the transition settings.");
 			break; // Maybe infinity loop, do nothing more.
 		}
 
+		if (transition_path.is_empty()) {
+			transition_path.push_back(start_state);
+		}
 		transition_path.push_back(next.node);
 
 		// Setting for fading.
@@ -1304,6 +1327,7 @@ void AnimationNodeStateMachine::add_node(const StringName &p_name, Ref<Animation
 	ERR_FAIL_COND(states.has(p_name));
 	ERR_FAIL_COND(p_node.is_null());
 	ERR_FAIL_COND(String(p_name).contains_char('/'));
+	ERR_FAIL_COND(!p_position.is_finite());
 
 	State state_new;
 	state_new.node = p_node;
@@ -1639,6 +1663,7 @@ void AnimationNodeStateMachine::_remove_transition(const Ref<AnimationNodeStateM
 }
 
 void AnimationNodeStateMachine::set_graph_offset(const Vector2 &p_offset) {
+	ERR_FAIL_COND(!p_offset.is_finite());
 	graph_offset = p_offset;
 }
 
@@ -1683,7 +1708,7 @@ bool AnimationNodeStateMachine::_set(const StringName &p_name, const Variant &p_
 
 		if (what == "position") {
 			if (states.has(node_name)) {
-				states[node_name].position = p_value;
+				set_node_position(node_name, p_value);
 			}
 			return true;
 		}
@@ -1794,6 +1819,7 @@ void AnimationNodeStateMachine::reset_state() {
 
 void AnimationNodeStateMachine::set_node_position(const StringName &p_name, const Vector2 &p_position) {
 	ERR_FAIL_COND(!states.has(p_name));
+	ERR_FAIL_COND(!p_position.is_finite());
 	states[p_name].position = p_position;
 }
 

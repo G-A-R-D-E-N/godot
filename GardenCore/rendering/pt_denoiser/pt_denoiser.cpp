@@ -400,6 +400,7 @@ bool PtDenoiser::_dispatch_remodulate(RD *p_rd, const FrameInputs &p_inputs, con
 	ubo.has_emission = p_inputs.emission.is_valid() ? 1u : 0u;
 	ubo.max_radiance = p_cfg.max_radiance;
 	ubo.decode_ycocg = p_decode_ycocg ? 1u : 0u;
+	ubo.additive = p_inputs.unified_direct ? 0u : 1u;
 	if (p_rd->buffer_update(remod_ubo, 0, sizeof(ubo), &ubo) != OK) {
 		return false;
 	}
@@ -412,7 +413,8 @@ bool PtDenoiser::_dispatch_remodulate(RD *p_rd, const FrameInputs &p_inputs, con
 			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 4, p_inputs.diffuse_albedo),
 			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 5, p_inputs.specular_f0_rough),
 			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 6, p_inputs.emission.is_valid() ? p_inputs.emission : dummy_black),
-			RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 7, p_inputs.output_hdr));
+			RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 7, p_inputs.output_hdr),
+			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 8, p_inputs.depth));
 	if (!us.is_valid()) {
 		return false;
 	}

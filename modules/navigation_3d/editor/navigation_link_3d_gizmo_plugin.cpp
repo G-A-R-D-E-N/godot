@@ -36,8 +36,9 @@
 #include "servers/navigation_3d/navigation_server_3d.h"
 
 NavigationLink3DGizmoPlugin::NavigationLink3DGizmoPlugin() {
-	create_material("navigation_link_material", NavigationServer3D::get_singleton()->get_debug_navigation_link_connection_color());
-	create_material("navigation_link_material_disabled", NavigationServer3D::get_singleton()->get_debug_navigation_link_connection_disabled_color());
+	NavigationServer3D *nav_server = NavigationServer3D::get_singleton();
+	create_material("navigation_link_material", nav_server->get_debug_navigation_link_connection_color());
+	create_material("navigation_link_material_disabled", nav_server->get_debug_navigation_link_connection_disabled_color());
 	create_handle_material("handles");
 }
 
@@ -57,15 +58,15 @@ void NavigationLink3DGizmoPlugin::redraw(EditorNode3DGizmo *p_gizmo) {
 	NavigationLink3D *link = Object::cast_to<NavigationLink3D>(p_gizmo->get_node_3d());
 
 	RID nav_map = link->get_world_3d()->get_navigation_map();
-	real_t search_radius = NavigationServer3D::get_singleton()->map_get_link_connection_radius(nav_map);
-	Vector3 up_vector = NavigationServer3D::get_singleton()->map_get_up(nav_map);
+	NavigationServer3D *nav_server = NavigationServer3D::get_singleton();
+	real_t search_radius = nav_server->map_get_link_connection_radius(nav_map);
+	Vector3 up_vector = nav_server->map_get_up(nav_map);
 	Vector3::Axis up_axis = up_vector.max_axis_index();
 
 	Vector3 start_position = link->get_start_position();
 	Vector3 end_position = link->get_end_position();
 
-	Ref<Material> link_material = get_material("navigation_link_material", p_gizmo);
-	Ref<Material> link_material_disabled = get_material("navigation_link_material_disabled", p_gizmo);
+	Ref<Material> link_material = get_material(link->is_enabled() ? "navigation_link_material" : "navigation_link_material_disabled", p_gizmo);
 	Ref<Material> handles_material = get_material("handles");
 
 	p_gizmo->clear();
@@ -75,9 +76,10 @@ void NavigationLink3DGizmoPlugin::redraw(EditorNode3DGizmo *p_gizmo) {
 	const uint32_t points_in_octant = 8;
 	real_t inc = (Math::PI / (4 * points_in_octant));
 
+	const bool bidirectional = link->is_bidirectional();
 	Vector<Vector3> lines;
 	// points_in_octant * 8 * 2 per circle * 2 circles. 2 for the start-end. 4 for the arrow, and another 4 if bidirectionnal.
-	lines.resize(points_in_octant * 8 * 2 * 2 + 2 + 4 + (link->is_bidirectional() ? 4 : 0));
+	ERR_FAIL_COND(lines.resize_uninitialized(points_in_octant * 8 * 2 * 2 + 2 + 4 + (bidirectional ? 4 : 0)) != OK);
 	uint32_t index = 0;
 	Vector3 *lines_ptrw = lines.ptrw();
 	// Draw line between the points.
@@ -180,24 +182,22 @@ void NavigationLink3DGizmoPlugin::redraw(EditorNode3DGizmo *p_gizmo) {
 		lines_ptrw[index++] = anchor;
 		lines_ptrw[index++] = anchor + (arrow_dir - direction) * arror_len;
 
-		arrow_dir = -direction.cross(up);
 		lines_ptrw[index++] = anchor;
-		lines_ptrw[index++] = anchor + (arrow_dir - direction) * arror_len;
+		lines_ptrw[index++] = anchor + (-arrow_dir - direction) * arror_len;
 	}
 
-	if (link->is_bidirectional()) {
+	if (bidirectional) {
 		Vector3 anchor = start_position + (link_segment * 0.25);
 		Vector3 direction = end_position.direction_to(start_position);
 		Vector3 arrow_dir = direction.cross(up);
 		lines_ptrw[index++] = anchor;
 		lines_ptrw[index++] = anchor + (arrow_dir - direction) * arror_len;
 
-		arrow_dir = -direction.cross(up);
 		lines_ptrw[index++] = anchor;
-		lines_ptrw[index++] = anchor + (arrow_dir - direction) * arror_len;
+		lines_ptrw[index++] = anchor + (-arrow_dir - direction) * arror_len;
 	}
 
-	p_gizmo->add_lines(lines, link->is_enabled() ? link_material : link_material_disabled);
+	p_gizmo->add_lines(lines, link_material);
 	p_gizmo->add_collision_segments(lines);
 
 	p_gizmo->add_handles(Vector({ start_position, end_position }), handles_material);
@@ -216,7 +216,6 @@ void NavigationLink3DGizmoPlugin::set_handle(const EditorNode3DGizmo *p_gizmo, i
 	NavigationLink3D *link = Object::cast_to<NavigationLink3D>(p_gizmo->get_node_3d());
 
 	Transform3D gt = link->get_global_transform();
-	Transform3D gi = gt.affine_inverse();
 
 	Transform3D ct = p_camera->get_global_transform();
 	Vector3 cam_dir = ct.basis.get_column(Vector3::AXIS_Z);
@@ -232,12 +231,13 @@ void NavigationLink3DGizmoPlugin::set_handle(const EditorNode3DGizmo *p_gizmo, i
 		return;
 	}
 
-	if (Node3DEditor::get_singleton()->is_snap_enabled()) {
-		double snap = Node3DEditor::get_singleton()->get_translate_snap();
+	Node3DEditor *node_3d_editor = Node3DEditor::get_singleton();
+	if (node_3d_editor->is_snap_enabled()) {
+		double snap = node_3d_editor->get_translate_snap();
 		intersection.snapf(snap);
 	}
 
-	position = gi.xform(intersection);
+	position = gt.affine_inverse().xform(intersection);
 	if (p_id == 0) {
 		link->set_start_position(position);
 	} else if (p_id == 1) {

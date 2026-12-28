@@ -46,12 +46,19 @@ bool RenderForwardClustered::SceneState::fits_instance_buffers() {
 	return fits;
 }
 
-void RenderForwardClustered::SceneState::upload_kept_instance_data(RenderListType p_render_list, uint32_t p_element_count) {
-	ERR_FAIL_COND(p_element_count == 0 || p_element_count > kept_instance_data.size());
+bool RenderForwardClustered::SceneState::upload_kept_instance_data(RenderListType p_render_list, uint32_t p_element_count) {
+	if (p_element_count == 0) {
+		return true;
+	}
+	ERR_FAIL_COND_V(p_element_count > kept_instance_data.size(), false);
 	grow_instance_buffer(p_render_list, p_element_count, false);
 	curr_gpu_ptr[p_render_list] = reinterpret_cast<InstanceData *>(instance_buffer[p_render_list].map_raw_for_upload(0u));
-	ERR_FAIL_NULL(curr_gpu_ptr[p_render_list]);
+	if (!curr_gpu_ptr[p_render_list]) {
+		kept_instance_data.clear();
+		ERR_FAIL_V_MSG(false, "Failed to map instance buffer for upload.");
+	}
 	memcpy(curr_gpu_ptr[p_render_list], kept_instance_data.ptr(), p_element_count * sizeof(InstanceData));
+	return true;
 }
 
 void RenderForwardClustered::SceneState::grow_instance_buffer(RenderListType p_render_list, uint32_t p_req_element_count, bool p_append) {
@@ -110,7 +117,7 @@ void RenderForwardClustered::FillPart::move_to(RenderList *p_lists, uint32_t *r_
 }
 
 uint32_t RenderForwardClustered::_get_fill_part_count(uint32_t p_instances) {
-	if (!GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/fill_lists_on_workers")) {
+	if (p_instances < MIN_INSTANCES_PER_FILL_PART * 2u || !GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/fill_lists_on_workers")) {
 		return 1;
 	}
 	return CLAMP(p_instances / MIN_INSTANCES_PER_FILL_PART, 1u, MAX_FILL_PARTS);
@@ -219,32 +226,51 @@ void RenderForwardClustered::_run_instance_write_job(void *p_job) {
 	}
 }
 
-void RenderForwardClustered::_fill_instance_data(RenderListType p_render_list, int *p_render_info, uint32_t p_offset, int32_t p_max_elements, bool p_update_buffer, bool p_shadow_merge) {
+bool RenderForwardClustered::_fill_instance_data(RenderListType p_render_list, int *p_render_info, uint32_t p_offset, int32_t p_max_elements, bool p_update_buffer, bool p_shadow_merge) {
 	RenderList *rl = &render_list[p_render_list];
 	uint32_t element_total = p_max_elements >= 0 ? uint32_t(p_max_elements) : rl->elements.size();
 
 	rl->element_info.resize(p_offset + element_total);
 	if (element_total == 0u) {
-		return;
+		return true;
 	}
 
 	if (p_render_list == RENDER_LIST_OPAQUE) {
 		RenderingDevice::get_singleton()->buffer_write_tasks_wait();
 	}
+	const uint32_t original_offset = p_offset;
+	bool rebuilt_from_zero = false;
 	const bool keeps_data = !p_update_buffer && SceneState::fits_instance_buffers();
+	const bool mirror_secondary = (p_render_list == RENDER_LIST_SECONDARY && !keeps_data);
 	if (keeps_data) {
 		scene_state.kept_instance_data.resize(p_offset + element_total);
 	} else {
 		scene_state.grow_instance_buffer(p_render_list, p_offset + element_total, p_offset != 0u);
 		if (!scene_state.curr_gpu_ptr[p_render_list] && element_total > 0u) {
-			element_total += p_offset;
-			p_offset = 0u;
 			scene_state.curr_gpu_ptr[p_render_list] = reinterpret_cast<SceneState::InstanceData *>(scene_state.instance_buffer[p_render_list].map_raw_for_upload(0u));
+			if (!scene_state.curr_gpu_ptr[p_render_list]) {
+				rl->elements.clear();
+				rl->element_info.clear();
+				if (p_render_list == RENDER_LIST_SECONDARY) {
+					scene_state.secondary_instance_mirror.clear();
+				}
+				ERR_FAIL_V_MSG(false, "Failed to map instance buffer for upload.");
+			}
+			if (mirror_secondary && p_offset > 0u && scene_state.secondary_instance_mirror.size() >= p_offset) {
+				memcpy(scene_state.curr_gpu_ptr[p_render_list], scene_state.secondary_instance_mirror.ptr(), p_offset * sizeof(SceneState::InstanceData));
+			} else {
+				rebuilt_from_zero = p_offset != 0u;
+				element_total += p_offset;
+				p_offset = 0u;
+			}
 		}
+	}
+	if (mirror_secondary) {
+		scene_state.secondary_instance_mirror.resize(p_offset + element_total);
 	}
 
 	if (p_render_info) {
-		p_render_info[RSE::VIEWPORT_RENDER_INFO_OBJECTS_IN_FRAME] += element_total;
+		p_render_info[RSE::VIEWPORT_RENDER_INFO_OBJECTS_IN_FRAME] += rebuilt_from_zero ? (element_total - original_offset) : element_total;
 	}
 
 #ifdef MODULE_TEXTURE_STREAMING_ENABLED
@@ -257,9 +283,11 @@ void RenderForwardClustered::_fill_instance_data(RenderListType p_render_list, i
 
 	static constexpr uint32_t MIN_WORKER_ELEMENTS = 256;
 	const bool on_worker = p_render_list == RENDER_LIST_OPAQUE && p_update_buffer && element_total >= MIN_WORKER_ELEMENTS && GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/instance_data_on_worker");
-	const bool read_ahead = GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/read_ahead");
+	const bool read_ahead = element_total > 5u && GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/read_ahead");
+	GeometryInstanceSurfaceDataCache *const *elements = rl->elements.ptr() + p_offset;
+	RenderElementInfo *element_info = rl->element_info.ptr() + p_offset;
 	if (on_worker) {
-		instance_write_job.surfaces = rl->elements.ptr() + p_offset;
+		instance_write_job.surfaces = elements;
 		instance_write_job.destination = gpu_ptr;
 		instance_write_job.count = element_total;
 		instance_write_job.read_ahead = read_ahead;
@@ -267,16 +295,17 @@ void RenderForwardClustered::_fill_instance_data(RenderListType p_render_list, i
 	}
 
 	uint32_t repeats = 0;
+	uint32_t draw_calls = 0;
 	GeometryInstanceSurfaceDataCache *prev_surface = nullptr;
 	bool prev_dithered_fade = false;
-	const bool merge_across_depth = (p_render_list == RENDER_LIST_OPAQUE || p_render_list == RENDER_LIST_MOTION) && GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/merge_draws_across_depth");
+	const bool merge_across_depth = element_total > 1u && (p_render_list == RENDER_LIST_OPAQUE || p_render_list == RENDER_LIST_MOTION) && GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/merge_draws_across_depth");
 	const uint64_t merge_key_mask = merge_across_depth ? ~uint64_t(0xF000) : ~uint64_t(0);
 	const uint32_t skin_from = p_render_list == RENDER_LIST_OPAQUE ? scene_state.skin_from : (p_render_list == RENDER_LIST_MOTION ? scene_state.motion_skin_from : UINT32_MAX);
 	for (uint32_t i = 0; i < element_total; i++) {
 		if (read_ahead) {
-			_read_ahead_instance(rl->elements.ptr() + p_offset, i, element_total, !on_worker);
+			_read_ahead_instance(elements, i, element_total, !on_worker);
 		}
-		GeometryInstanceSurfaceDataCache *surface = rl->elements[i + p_offset];
+		GeometryInstanceSurfaceDataCache *surface = elements[i];
 		GeometryInstanceForwardClustered *inst = surface->owner;
 
 		uint32_t material_feedback_index = UINT32_MAX;
@@ -302,6 +331,13 @@ void RenderForwardClustered::_fill_instance_data(RenderListType p_render_list, i
 				instance_data.flags = (instance_data.flags & ~INSTANCE_DATA_FLAGS_FADE_MASK) | (fade << INSTANCE_DATA_FLAGS_FADE_SHIFT);
 			}
 			gpu_ptr[i] = instance_data;
+			if (mirror_secondary) {
+				scene_state.secondary_instance_mirror[p_offset + i] = instance_data;
+			}
+		}
+
+		if (rebuilt_from_zero && p_offset + i < original_offset) {
+			continue;
 		}
 
 		const bool cant_repeat = inst->flags_cache & INSTANCE_DATA_FLAG_MULTIMESH || inst->mesh_instance.is_valid();
@@ -310,7 +346,7 @@ void RenderForwardClustered::_fill_instance_data(RenderListType p_render_list, i
 		constexpr uint32_t SHADOW_MERGE_BASE_FLAGS_MASK = INSTANCE_DATA_FLAG_MULTIMESH | INSTANCE_DATA_FLAG_MULTIMESH_FORMAT_2D | INSTANCE_DATA_FLAG_MULTIMESH_HAS_COLOR | INSTANCE_DATA_FLAG_MULTIMESH_HAS_CUSTOM_DATA | INSTANCE_DATA_FLAG_PARTICLES | INSTANCE_DATA_FLAG_MULTIMESH_INDIRECT;
 		const bool can_merge = !cant_repeat && p_offset + i != skin_from && (p_shadow_merge
 				? RendererForwardClusteredFastPath::can_merge_shadow_surface<GeometryInstanceSurfaceDataCache, GeometryInstanceSurfaceDataCache::FLAG_USES_DOUBLE_SIDED_SHADOWS, GeometryInstanceSurfaceDataCache::FLAG_USES_PARTICLE_TRAILS, SHADOW_MERGE_BASE_FLAGS_MASK>(prev_surface, surface, prev_dithered_fade, dithered_fade, repeats, RenderElementInfo::MAX_REPEATS)
-				: (prev_surface != nullptr && ((prev_surface->sort.sort_key1 ^ surface->sort.sort_key1) & merge_key_mask) == 0 && prev_surface->sort.sort_key2 == surface->sort.sort_key2 && prev_surface->uses_lightmap_specular == surface->uses_lightmap_specular && inst->mirror == prev_surface->owner->mirror && dithered_fade == prev_dithered_fade && repeats < RenderElementInfo::MAX_REPEATS));
+				: (prev_surface != nullptr && ((prev_surface->sort.sort_key1 ^ surface->sort.sort_key1) & merge_key_mask) == 0 && prev_surface->sort.sort_key2 == surface->sort.sort_key2 && prev_surface->uses_lightmap_specular == surface->uses_lightmap_specular && prev_surface->color_pass_inclusion_mask == surface->color_pass_inclusion_mask && inst->mirror == prev_surface->owner->mirror && dithered_fade == prev_dithered_fade && repeats < RenderElementInfo::MAX_REPEATS));
 		if (can_merge) {
 			repeats++;
 		} else {
@@ -318,14 +354,16 @@ void RenderForwardClustered::_fill_instance_data(RenderListType p_render_list, i
 				_flush_repeat_run(rl, p_offset + i, repeats);
 			}
 			repeats = 1;
-			if (p_render_info) {
-				p_render_info[RSE::VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME]++;
-			}
+			draw_calls++;
 		}
 
-		rl->element_info[p_offset + i].value = uint32_t(surface->sort.sort_key1 & 0xFFF) | (uint32_t(surface->uses_lightmap_specular) << 12) | (uint32_t(dithered_fade) << 13);
+		element_info[i].value = uint32_t(surface->sort.sort_key1 & 0xFFF) | (uint32_t(surface->uses_lightmap_specular) << 12) | (uint32_t(dithered_fade) << 13);
 		prev_surface = cant_repeat ? nullptr : surface;
 		prev_dithered_fade = dithered_fade;
+	}
+
+	if (p_render_info) {
+		p_render_info[RSE::VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME] += int(draw_calls);
 	}
 
 	if (repeats > 0) {
@@ -337,4 +375,5 @@ void RenderForwardClustered::_fill_instance_data(RenderListType p_render_list, i
 	} else if (p_update_buffer && element_total > 0u) {
 		RenderingDevice::get_singleton()->buffer_flush(scene_state.instance_buffer[p_render_list]._get(0u));
 	}
+	return true;
 }

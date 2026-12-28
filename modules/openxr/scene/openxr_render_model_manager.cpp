@@ -70,24 +70,23 @@ void OpenXRRenderModelManager::_update_models() {
 	ERR_FAIL_NULL(render_model_extension);
 
 	// Make a copy of our current models.
-	HashMap<RID, Node3D *> org_render_models = HashMap<RID, Node3D *>(render_models);
+	HashMap<RID, Node3D *> org_render_models;
+	if (!render_models.is_empty()) {
+		org_render_models = render_models;
+	}
 
 	// Loop through our interaction data so we add new entries.
 	TypedArray<RID> render_model_rids = render_model_extension->render_model_get_all();
-	for (const RID rid : render_model_rids) {
-		bool filter = false;
-
-		if (tracker != 0) {
-			XrPath model_path = render_model_extension->render_model_get_top_level_path(rid);
-			if (model_path != xr_path) {
-				// ignore this.
-				filter = true;
-			}
-		}
+	const int rid_count = render_model_rids.size();
+	for (int i = 0; i < rid_count; i++) {
+		const RID rid = render_model_rids[i];
+		const bool filter = (tracker != 0) && render_model_extension->render_model_get_top_level_path(rid) != xr_path;
 
 		if (!filter) {
 			if (render_models.has(rid)) {
-				org_render_models.erase(rid);
+				if (!org_render_models.is_empty()) {
+					org_render_models.erase(rid);
+				}
 			} else {
 				// Create our container node before adding our first render model.
 				if (container == nullptr) {

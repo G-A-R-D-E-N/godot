@@ -34,6 +34,7 @@
 
 #include "core/config/project_settings.h"
 #include "core/string/print_string.h"
+#include "core/string/string_builder.h"
 
 #include <openxr/openxr.h>
 
@@ -221,67 +222,95 @@ XrBool32 XRAPI_PTR OpenXRDebugUtilsExtension::_debug_callback(XrDebugUtilsMessag
 }
 
 XrBool32 OpenXRDebugUtilsExtension::debug_callback(XrDebugUtilsMessageSeverityFlagsEXT p_message_severity, XrDebugUtilsMessageTypeFlagsEXT p_message_types, const XrDebugUtilsMessengerCallbackDataEXT *p_callback_data, void *p_user_data) {
-	String msg;
-
 	ERR_FAIL_NULL_V(p_callback_data, XR_FALSE);
 
-	if (p_message_types == XR_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT) {
-		msg = ", type: General";
-	} else if (p_message_types == XR_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT) {
-		msg = ", type: Validation";
-	} else if (p_message_types == XR_DEBUG_UTILS_MESSAGE_TYPE_PERFORMANCE_BIT_EXT) {
-		msg = ", type: Performance";
-	} else if (p_message_types == XR_DEBUG_UTILS_MESSAGE_TYPE_CONFORMANCE_BIT_EXT) {
-		msg = ", type: Conformance";
+	const char *severity_prefix = nullptr;
+	if (p_message_severity == XR_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT) {
+		severity_prefix = "OpenXR: Severity: Error";
+	} else if (p_message_severity == XR_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT) {
+		severity_prefix = "OpenXR: Severity: Warning";
+	} else if (p_message_severity == XR_DEBUG_UTILS_MESSAGE_SEVERITY_INFO_BIT_EXT) {
+		severity_prefix = "OpenXR: Severity: Info";
+	} else if (p_message_severity == XR_DEBUG_UTILS_MESSAGE_SEVERITY_VERBOSE_BIT_EXT) {
+		if (!is_print_verbose_enabled()) {
+			return XR_FALSE;
+		}
+		severity_prefix = "OpenXR: Severity: Verbose";
 	} else {
-		msg = ", type: Unknown (" + String::num_uint64(p_message_types) + ")";
+		return XR_FALSE;
+	}
+
+	StringBuilder msg;
+	msg.append(severity_prefix);
+
+	if (p_message_types == XR_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT) {
+		msg.append(", type: General");
+	} else if (p_message_types == XR_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT) {
+		msg.append(", type: Validation");
+	} else if (p_message_types == XR_DEBUG_UTILS_MESSAGE_TYPE_PERFORMANCE_BIT_EXT) {
+		msg.append(", type: Performance");
+	} else if (p_message_types == XR_DEBUG_UTILS_MESSAGE_TYPE_CONFORMANCE_BIT_EXT) {
+		msg.append(", type: Conformance");
+	} else {
+		msg.append(", type: Unknown (");
+		msg.append(String::num_uint64(p_message_types));
+		msg.append(")");
 	}
 
 	if (p_callback_data->functionName) {
-		msg += ", function Name: " + String(p_callback_data->functionName);
+		msg.append(", function Name: ");
+		msg.append(String(p_callback_data->functionName));
 	}
 	if (p_callback_data->messageId) {
-		msg += "\nMessage ID: " + String(p_callback_data->messageId);
+		msg.append("\nMessage ID: ");
+		msg.append(String(p_callback_data->messageId));
 	}
 	if (p_callback_data->message) {
-		msg += "\nMessage: " + String(p_callback_data->message);
+		msg.append("\nMessage: ");
+		msg.append(String(p_callback_data->message));
 	}
 
 	if (p_callback_data->objectCount > 0) {
-		String objects;
+		msg.append("\nObjects: ");
+		bool has_object = false;
 
 		for (uint32_t i = 0; i < p_callback_data->objectCount; i++) {
-			if (!objects.is_empty()) {
-				objects += ", ";
+			if (has_object) {
+				msg.append(", ");
 			}
-			objects += p_callback_data->objects[i].objectName;
+			const char *object_name = p_callback_data->objects[i].objectName;
+			if (object_name && object_name[0] != '\0') {
+				msg.append(String(object_name));
+				has_object = true;
+			}
 		}
-
-		msg += "\nObjects: " + objects;
 	}
 
 	if (p_callback_data->sessionLabelCount > 0) {
-		String labels;
+		msg.append("\nLabels: ");
+		bool has_label = false;
 
 		for (uint32_t i = 0; i < p_callback_data->sessionLabelCount; i++) {
-			if (!labels.is_empty()) {
-				labels += ", ";
+			if (has_label) {
+				msg.append(", ");
 			}
-			labels += p_callback_data->sessionLabels[i].labelName;
+			const char *label_name = p_callback_data->sessionLabels[i].labelName;
+			if (label_name && label_name[0] != '\0') {
+				msg.append(String(label_name));
+				has_label = true;
+			}
 		}
-
-		msg += "\nLabels: " + labels;
 	}
 
 	if (p_message_severity == XR_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT) {
-		ERR_PRINT("OpenXR: Severity: Error" + msg);
+		ERR_PRINT(msg.as_string());
 	} else if (p_message_severity == XR_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT) {
-		WARN_PRINT("OpenXR: Severity: Warning" + msg);
+		WARN_PRINT(msg.as_string());
 	} else if (p_message_severity == XR_DEBUG_UTILS_MESSAGE_SEVERITY_INFO_BIT_EXT) {
-		print_line("OpenXR: Severity: Info" + msg);
+		print_line(msg.as_string());
 	} else if (p_message_severity == XR_DEBUG_UTILS_MESSAGE_SEVERITY_VERBOSE_BIT_EXT) {
 		// This is a bit double because we won't output this unless verbose messaging in Godot is on.
-		print_verbose("OpenXR: Severity: Verbose" + msg);
+		print_verbose(msg.as_string());
 	}
 
 	return XR_FALSE;

@@ -51,28 +51,47 @@ bool OpenXRML2ControllerExtension::is_available() {
 void OpenXRML2ControllerExtension::on_register_metadata(OpenXRInteractionProfileMetadata *p_interaction_profile_metadata) {
 	// Magic Leap 2 Controller
 	const String profile_path = "/interaction_profiles/ml/ml2_controller";
+	const String empty_ext;
+	const String dpad_ext = XR_EXT_DPAD_BINDING_EXTENSION_NAME;
+	const String name_grip_pose = "Grip pose";
+	const String name_aim_pose = "Aim pose";
+	const String name_menu_click = "Menu click";
+	const String name_trigger = "Trigger";
+	const String name_trigger_click = "Trigger click";
+	const String name_shoulder_click = "Shoulder click";
+	const String name_trackpad_click = "Trackpad click";
+	const String name_trackpad_force = "Trackpad force";
+	const String name_trackpad_x = "Trackpad X";
+	const String name_trackpad_y = "Trackpad Y";
+	const String name_trackpad_touch = "Trackpad touch";
+	const String name_trackpad_dpad_up = "Trackpad Dpad Up";
+	const String name_trackpad_dpad_down = "Trackpad Dpad Down";
+	const String name_trackpad_dpad_left = "Trackpad Dpad Left";
+	const String name_trackpad_dpad_right = "Trackpad Dpad Right";
+	const String name_trackpad_dpad_center = "Trackpad Dpad Center";
+	const String name_haptic_output = "Haptic output";
 	p_interaction_profile_metadata->register_interaction_profile("Magic Leap 2 controller", profile_path, XR_ML_ML2_CONTROLLER_INTERACTION_EXTENSION_NAME "," XR_OPENXR_1_1_NAME);
 	for (const String user_path : { "/user/hand/left", "/user/hand/right" }) {
-		p_interaction_profile_metadata->register_io_path(profile_path, "Grip pose", user_path, user_path + "/input/grip/pose", "", OpenXRAction::OPENXR_ACTION_POSE);
-		p_interaction_profile_metadata->register_io_path(profile_path, "Aim pose", user_path, user_path + "/input/aim/pose", "", OpenXRAction::OPENXR_ACTION_POSE);
+		p_interaction_profile_metadata->register_io_path(profile_path, name_grip_pose, user_path, user_path + "/input/grip/pose", empty_ext, OpenXRAction::OPENXR_ACTION_POSE);
+		p_interaction_profile_metadata->register_io_path(profile_path, name_aim_pose, user_path, user_path + "/input/aim/pose", empty_ext, OpenXRAction::OPENXR_ACTION_POSE);
 
-		p_interaction_profile_metadata->register_io_path(profile_path, "Menu click", user_path, user_path + "/input/menu/click", "", OpenXRAction::OPENXR_ACTION_BOOL);
-		p_interaction_profile_metadata->register_io_path(profile_path, "Trigger", user_path, user_path + "/input/trigger/value", "", OpenXRAction::OPENXR_ACTION_FLOAT);
-		p_interaction_profile_metadata->register_io_path(profile_path, "Trigger click", user_path, user_path + "/input/trigger/click", "", OpenXRAction::OPENXR_ACTION_BOOL);
+		p_interaction_profile_metadata->register_io_path(profile_path, name_menu_click, user_path, user_path + "/input/menu/click", empty_ext, OpenXRAction::OPENXR_ACTION_BOOL);
+		p_interaction_profile_metadata->register_io_path(profile_path, name_trigger, user_path, user_path + "/input/trigger/value", empty_ext, OpenXRAction::OPENXR_ACTION_FLOAT);
+		p_interaction_profile_metadata->register_io_path(profile_path, name_trigger_click, user_path, user_path + "/input/trigger/click", empty_ext, OpenXRAction::OPENXR_ACTION_BOOL);
 
-		p_interaction_profile_metadata->register_io_path(profile_path, "Shoulder click", user_path, user_path + "/input/shoulder/click", "", OpenXRAction::OPENXR_ACTION_BOOL);
+		p_interaction_profile_metadata->register_io_path(profile_path, name_shoulder_click, user_path, user_path + "/input/shoulder/click", empty_ext, OpenXRAction::OPENXR_ACTION_BOOL);
 
-		p_interaction_profile_metadata->register_io_path(profile_path, "Trackpad click", user_path, user_path + "/input/trackpad/click", "", OpenXRAction::OPENXR_ACTION_BOOL);
-		p_interaction_profile_metadata->register_io_path(profile_path, "Trackpad force", user_path, user_path + "/input/trackpad/force", "", OpenXRAction::OPENXR_ACTION_FLOAT);
-		p_interaction_profile_metadata->register_io_path(profile_path, "Trackpad X", user_path, user_path + "/input/trackpad/x", "", OpenXRAction::OPENXR_ACTION_FLOAT);
-		p_interaction_profile_metadata->register_io_path(profile_path, "Trackpad Y", user_path, user_path + "/input/trackpad/y", "", OpenXRAction::OPENXR_ACTION_FLOAT);
-		p_interaction_profile_metadata->register_io_path(profile_path, "Trackpad touch", user_path, user_path + "/input/trackpad/touch", "", OpenXRAction::OPENXR_ACTION_VECTOR2);
-		p_interaction_profile_metadata->register_io_path(profile_path, "Trackpad Dpad Up", user_path, user_path + "/input/trackpad/dpad_up", XR_EXT_DPAD_BINDING_EXTENSION_NAME, OpenXRAction::OPENXR_ACTION_BOOL);
-		p_interaction_profile_metadata->register_io_path(profile_path, "Trackpad Dpad Down", user_path, user_path + "/input/trackpad/dpad_down", XR_EXT_DPAD_BINDING_EXTENSION_NAME, OpenXRAction::OPENXR_ACTION_BOOL);
-		p_interaction_profile_metadata->register_io_path(profile_path, "Trackpad Dpad Left", user_path, user_path + "/input/trackpad/dpad_left", XR_EXT_DPAD_BINDING_EXTENSION_NAME, OpenXRAction::OPENXR_ACTION_BOOL);
-		p_interaction_profile_metadata->register_io_path(profile_path, "Trackpad Dpad Right", user_path, user_path + "/input/trackpad/dpad_right", XR_EXT_DPAD_BINDING_EXTENSION_NAME, OpenXRAction::OPENXR_ACTION_BOOL);
-		p_interaction_profile_metadata->register_io_path(profile_path, "Trackpad Dpad Center", user_path, user_path + "/input/trackpad/dpad_center", XR_EXT_DPAD_BINDING_EXTENSION_NAME, OpenXRAction::OPENXR_ACTION_BOOL);
+		p_interaction_profile_metadata->register_io_path(profile_path, name_trackpad_click, user_path, user_path + "/input/trackpad/click", empty_ext, OpenXRAction::OPENXR_ACTION_BOOL);
+		p_interaction_profile_metadata->register_io_path(profile_path, name_trackpad_force, user_path, user_path + "/input/trackpad/force", empty_ext, OpenXRAction::OPENXR_ACTION_FLOAT);
+		p_interaction_profile_metadata->register_io_path(profile_path, name_trackpad_x, user_path, user_path + "/input/trackpad/x", empty_ext, OpenXRAction::OPENXR_ACTION_FLOAT);
+		p_interaction_profile_metadata->register_io_path(profile_path, name_trackpad_y, user_path, user_path + "/input/trackpad/y", empty_ext, OpenXRAction::OPENXR_ACTION_FLOAT);
+		p_interaction_profile_metadata->register_io_path(profile_path, name_trackpad_touch, user_path, user_path + "/input/trackpad/touch", empty_ext, OpenXRAction::OPENXR_ACTION_VECTOR2);
+		p_interaction_profile_metadata->register_io_path(profile_path, name_trackpad_dpad_up, user_path, user_path + "/input/trackpad/dpad_up", dpad_ext, OpenXRAction::OPENXR_ACTION_BOOL);
+		p_interaction_profile_metadata->register_io_path(profile_path, name_trackpad_dpad_down, user_path, user_path + "/input/trackpad/dpad_down", dpad_ext, OpenXRAction::OPENXR_ACTION_BOOL);
+		p_interaction_profile_metadata->register_io_path(profile_path, name_trackpad_dpad_left, user_path, user_path + "/input/trackpad/dpad_left", dpad_ext, OpenXRAction::OPENXR_ACTION_BOOL);
+		p_interaction_profile_metadata->register_io_path(profile_path, name_trackpad_dpad_right, user_path, user_path + "/input/trackpad/dpad_right", dpad_ext, OpenXRAction::OPENXR_ACTION_BOOL);
+		p_interaction_profile_metadata->register_io_path(profile_path, name_trackpad_dpad_center, user_path, user_path + "/input/trackpad/dpad_center", dpad_ext, OpenXRAction::OPENXR_ACTION_BOOL);
 
-		p_interaction_profile_metadata->register_io_path(profile_path, "Haptic output", user_path, user_path + "/output/haptic", "", OpenXRAction::OPENXR_ACTION_HAPTIC);
+		p_interaction_profile_metadata->register_io_path(profile_path, name_haptic_output, user_path, user_path + "/output/haptic", empty_ext, OpenXRAction::OPENXR_ACTION_HAPTIC);
 	}
 }

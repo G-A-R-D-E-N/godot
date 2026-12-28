@@ -301,9 +301,16 @@ void main() {
 
 #if !defined(DISABLE_FOG)
 
+	bool fog_active = sky_scene_data.fog_enabled && sky_scene_data.fog_sky_affect != 0.0;
+#if !defined(USE_CUBEMAP_PASS)
+	bool vol_fog_active = sky_scene_data.volumetric_fog_enabled && sky_scene_data.volumetric_fog_sky_affect != 0.0;
+#else
+	bool vol_fog_active = false;
+#endif
+
 	bool water_owns_fog = false;
 #if !defined(USE_CUBEMAP_PASS) && !defined(USE_HALF_RES_PASS) && !defined(USE_QUARTER_RES_PASS)
-	if (sky_scene_data.fog_enabled || sky_scene_data.volumetric_fog_enabled) {
+	if (fog_active || vol_fog_active) {
 #ifdef USE_MULTIVIEW
 		water_owns_fog = textureLod(sampler2DArray(water_fog_mask, SAMPLER_NEAREST_CLAMP), vec3(uv, ViewIndex), 0.0).r > 0.5;
 #else
@@ -311,13 +318,13 @@ void main() {
 #endif
 	}
 #endif
-	if (sky_scene_data.fog_enabled && !water_owns_fog) {
+	if (fog_active && !water_owns_fog) {
 		vec4 fog = fog_process(cube_normal, frag_color.rgb);
 		frag_color.rgb = mix(frag_color.rgb, fog.rgb, fog.a * sky_scene_data.fog_sky_affect);
 	}
 
 #if !defined(USE_CUBEMAP_PASS)
-	if (sky_scene_data.volumetric_fog_enabled && !water_owns_fog) {
+	if (vol_fog_active && !water_owns_fog) {
 		vec4 fog = volumetric_fog_process(uv);
 		if (sky_scene_data.fog_use_legacy_blending) {
 			frag_color.rgb = mix(frag_color.rgb, fog.rgb, (1.0 - fog.a) * sky_scene_data.volumetric_fog_sky_affect);

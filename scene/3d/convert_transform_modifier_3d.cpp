@@ -131,15 +131,18 @@ bool ConvertTransformModifier3D::_get(const StringName &p_path, Variant &r_ret) 
 void ConvertTransformModifier3D::_get_property_list(List<PropertyInfo> *p_list) const {
 	BoneConstraint3D::get_property_list(p_list);
 
+	const uint32_t setting_count = settings.size();
 	LocalVector<PropertyInfo> props;
+	props.reserve(setting_count * 11);
 
-	for (uint32_t i = 0; i < settings.size(); i++) {
+	for (uint32_t i = 0; i < setting_count; i++) {
 		String path = "settings/" + itos(i) + "/";
 
 		String hint_apply_range;
-		if (get_apply_transform_mode(i) == TRANSFORM_MODE_POSITION) {
+		const TransformMode apply_mode = get_apply_transform_mode(i);
+		if (apply_mode == TRANSFORM_MODE_POSITION) {
 			hint_apply_range = HINT_POSITION;
-		} else if (get_apply_transform_mode(i) == TRANSFORM_MODE_ROTATION) {
+		} else if (apply_mode == TRANSFORM_MODE_ROTATION) {
 			hint_apply_range = HINT_ROTATION;
 		} else {
 			hint_apply_range = HINT_SCALE;
@@ -150,9 +153,10 @@ void ConvertTransformModifier3D::_get_property_list(List<PropertyInfo> *p_list) 
 		props.push_back(PropertyInfo(Variant::FLOAT, path + "apply/range_max", PROPERTY_HINT_RANGE, hint_apply_range));
 
 		String hint_reference_range;
-		if (get_reference_transform_mode(i) == TRANSFORM_MODE_POSITION) {
+		const TransformMode ref_mode = get_reference_transform_mode(i);
+		if (ref_mode == TRANSFORM_MODE_POSITION) {
 			hint_reference_range = HINT_POSITION;
-		} else if (get_reference_transform_mode(i) == TRANSFORM_MODE_ROTATION) {
+		} else if (ref_mode == TRANSFORM_MODE_ROTATION) {
 			hint_reference_range = HINT_ROTATION;
 		} else {
 			hint_reference_range = HINT_SCALE;
@@ -174,13 +178,21 @@ void ConvertTransformModifier3D::_get_property_list(List<PropertyInfo> *p_list) 
 }
 
 void ConvertTransformModifier3D::_validate_dynamic_prop(PropertyInfo &p_property) const {
-	PackedStringArray split = p_property.name.split("/");
-	if (split.size() > 2 && split[0] == "settings") {
-		int which = split[1].to_int();
-		if (get_reference_type(which) != REFERENCE_TYPE_BONE) {
-			if (split[2].begins_with("global") || split[2].begins_with("relative")) {
-				p_property.usage = PROPERTY_USAGE_NONE;
-			}
+	if (!p_property.name.begins_with("settings/")) {
+		return;
+	}
+	const int sep2 = p_property.name.find_char('/', 9);
+	if (sep2 == -1) {
+		return;
+	}
+	const char32_t *ptr = p_property.name.ptr();
+	const int which = (int)String::to_int(ptr + 9, sep2 - 9);
+	if (get_reference_type(which) != REFERENCE_TYPE_BONE) {
+		const int rem = p_property.name.length() - (sep2 + 1);
+		const char32_t *tail = ptr + sep2 + 1;
+		if ((rem >= 6 && tail[0] == 'g' && tail[1] == 'l' && tail[2] == 'o' && tail[3] == 'b' && tail[4] == 'a' && tail[5] == 'l') ||
+				(rem >= 8 && tail[0] == 'r' && tail[1] == 'e' && tail[2] == 'l' && tail[3] == 'a' && tail[4] == 't' && tail[5] == 'i' && tail[6] == 'v' && tail[7] == 'e')) {
+			p_property.usage = PROPERTY_USAGE_NONE;
 		}
 	}
 }
@@ -405,25 +417,24 @@ void ConvertTransformModifier3D::_process_constraint_by_node(int p_index, Skelet
 void ConvertTransformModifier3D::_process_convert(int p_index, Skeleton3D *p_skeleton, int p_apply_bone, const Transform3D &p_destination, float p_amount) {
 	ConvertTransform3DSetting *setting = static_cast<ConvertTransform3DSetting *>(settings[p_index]);
 
-	Transform3D destination = p_destination;
-
 	// Retrieve point from reference.
 	double point = 0.0;
 	int axis = (int)setting->reference_axis;
 	switch (setting->reference_transform_mode) {
 		case TRANSFORM_MODE_POSITION: {
-			point = destination.origin[axis];
+			point = p_destination.origin[axis];
 		} break;
 		case TRANSFORM_MODE_ROTATION: {
-			Quaternion tgt_rot = destination.basis.get_rotation_quaternion();
+			Quaternion tgt_rot = p_destination.basis.get_rotation_quaternion();
 			point = get_roll_angle(tgt_rot, get_vector_from_axis(setting->reference_axis));
 		} break;
 		case TRANSFORM_MODE_SCALE: {
-			point = destination.basis.get_scale()[axis];
+			point = p_destination.basis.get_scale()[axis];
 		} break;
 	}
 	// Convert point to apply.
-	destination = p_skeleton->get_bone_pose(p_apply_bone);
+	const Transform3D orig_pose = p_skeleton->get_bone_pose(p_apply_bone);
+	Transform3D destination = orig_pose;
 	if (Math::is_equal_approx(setting->reference_range_min, setting->reference_range_max)) {
 		point = point <= (double)setting->reference_range_min ? 0 : 1;
 	} else {
@@ -434,7 +445,7 @@ void ConvertTransformModifier3D::_process_convert(int p_index, Skeleton3D *p_ske
 	switch (setting->apply_transform_mode) {
 		case TRANSFORM_MODE_POSITION: {
 			if (setting->additive) {
-				point = p_skeleton->get_bone_pose(p_apply_bone).origin[axis] + point;
+				point = orig_pose.origin[axis] + point;
 			} else if (setting->is_relative()) {
 				point = p_skeleton->get_bone_rest(p_apply_bone).origin[axis] + point;
 			}
@@ -448,7 +459,7 @@ void ConvertTransformModifier3D::_process_convert(int p_index, Skeleton3D *p_ske
 			}
 			Quaternion rot = Quaternion(rot_axis, point);
 			if (setting->additive) {
-				destination.basis = p_skeleton->get_bone_pose(p_apply_bone).basis.get_rotation_quaternion() * rot;
+				destination.basis = orig_pose.basis.get_rotation_quaternion() * rot;
 			} else if (setting->is_relative()) {
 				destination.basis = p_skeleton->get_bone_rest(p_apply_bone).basis.get_rotation_quaternion() * rot;
 			} else {
@@ -458,22 +469,22 @@ void ConvertTransformModifier3D::_process_convert(int p_index, Skeleton3D *p_ske
 			destination.basis.scale_local(dest_scl);
 		} break;
 		case TRANSFORM_MODE_SCALE: {
-			Vector3 dest_scl = Vector3(1, 1, 1);
+			Vector3 dest_scl;
 			if (setting->additive) {
-				dest_scl = p_skeleton->get_bone_pose(p_apply_bone).basis.get_scale();
+				dest_scl = orig_pose.basis.get_scale();
 				dest_scl[axis] = dest_scl[axis] * point;
 			} else if (setting->is_relative()) {
 				dest_scl = p_skeleton->get_bone_rest(p_apply_bone).basis.get_scale();
 				dest_scl[axis] = dest_scl[axis] * point;
 			} else {
-				dest_scl = p_skeleton->get_bone_pose(p_apply_bone).basis.get_scale();
+				dest_scl = orig_pose.basis.get_scale();
 				dest_scl[axis] = point;
 			}
 			destination.basis = destination.basis.orthonormalized().scaled_local(dest_scl);
 		} break;
 	}
 	// Process interpolation depends on the amount.
-	destination = p_skeleton->get_bone_pose(p_apply_bone).interpolate_with(destination, p_amount);
+	destination = orig_pose.interpolate_with(destination, p_amount);
 	// Apply transform depends on the mode.
 	switch (setting->apply_transform_mode) {
 		case TRANSFORM_MODE_POSITION: {

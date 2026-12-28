@@ -105,6 +105,9 @@ private:
 	bool custom_center_of_mass = false;
 	bool custom_integrator = false;
 	bool has_point_gravity = false;
+	bool pending_destroy = false;
+
+	int calling_queries = 0;
 
 	virtual JPH::BroadPhaseLayer _get_broad_phase_layer() const override;
 	virtual JPH::ObjectLayer _get_object_layer() const override;
@@ -137,6 +140,7 @@ private:
 	void _update_sleep_allowed();
 
 	void _destroy_joint_constraints();
+	void _detach_joints();
 
 	void _clear_areas();
 
@@ -249,6 +253,10 @@ public:
 	void remove_joint(JoltJoint3D *p_joint);
 
 	void call_queries();
+
+	bool is_calling_queries() const { return calling_queries > 0; }
+	bool is_pending_destroy() const { return pending_destroy; }
+	void mark_pending_destroy() { pending_destroy = true; }
 
 	virtual void pre_step(float p_step) override;
 

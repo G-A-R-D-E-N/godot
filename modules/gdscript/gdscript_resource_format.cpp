@@ -102,24 +102,32 @@ void ResourceFormatLoaderGDScript::get_classes_used(const String &p_path, HashSe
 	}
 
 	const String source = scr->get_source_code();
+	const String cursor_char = String::chr(0xFFFF);
+	GDScriptEditorLanguage *editor_lang = GDScriptEditorLanguage::get_singleton();
 	GDScriptTokenizerText tokenizer;
 	tokenizer.set_source_code(source);
 	GDScriptTokenizer::Token current = tokenizer.scan();
+	int cached_line = 1;
+	int cached_line_offset = 0;
 	while (current.type != GDScriptTokenizer::Token::TK_EOF) {
 		if (!current.is_identifier()) {
 			current = tokenizer.scan();
 			continue;
 		}
 
-		int insert_idx = 0;
-		for (int i = 0; i < current.start_line - 1; i++) {
-			insert_idx = source.find("\n", insert_idx) + 1;
+		if (current.start_line < cached_line) {
+			cached_line = 1;
+			cached_line_offset = 0;
+		}
+		while (cached_line < current.start_line) {
+			cached_line_offset = source.find_char('\n', cached_line_offset) + 1;
+			cached_line++;
 		}
 		// Insert the "cursor" character, needed for the lookup to work.
-		const String source_with_cursor = source.insert(insert_idx + current.start_column, String::chr(0xFFFF));
+		const String source_with_cursor = source.insert(cached_line_offset + current.start_column, cursor_char);
 
 		EditorLanguage::LookupResult result;
-		if (GDScriptEditorLanguage::get_singleton()->lookup_code(source_with_cursor, current.get_identifier(), p_path, nullptr, result) == OK) {
+		if (editor_lang->lookup_code(source_with_cursor, current.get_identifier(), p_path, nullptr, result) == OK) {
 			if (!result.class_name.is_empty() && ClassDB::class_exists(result.class_name)) {
 				r_classes->insert(result.class_name);
 			}
@@ -165,7 +173,8 @@ Error ResourceFormatSaverGDScript::save(const Ref<Resource> &p_resource, const S
 		ERR_FAIL_COND_V_MSG(err, err, "Cannot save GDScript file '" + p_path + "'.");
 
 		file->store_string(source);
-		if (file->get_error() != OK && file->get_error() != ERR_FILE_EOF) {
+		const Error file_err = file->get_error();
+		if (file_err != OK && file_err != ERR_FILE_EOF) {
 			return ERR_CANT_CREATE;
 		}
 	}

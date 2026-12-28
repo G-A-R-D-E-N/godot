@@ -38,12 +38,14 @@ static_assert(std::is_same_v<Thread::ID, uint64_t>);
 
 GDType::GDType(const GDType *p_super_type, StringName p_name) :
 		super_type(p_super_type), name(std::move(p_name)) {
-	name_hierarchy.push_back(name);
-
 	if (super_type) {
+		name_hierarchy.reserve(1 + super_type->name_hierarchy.size());
+		name_hierarchy.push_back(name);
 		for (const StringName &ancestor_name : super_type->name_hierarchy) {
 			name_hierarchy.push_back(ancestor_name);
 		}
+	} else {
+		name_hierarchy.push_back(name);
 	}
 }
 
@@ -70,11 +72,12 @@ GDType::~GDType() {
 
 void GDType::initialize() {
 	ERR_FAIL_COND(init_state != InitState::UNINITIALIZED);
-	owning_thread_id = Thread::get_caller_id();
+	const Thread::ID caller_id = Thread::get_caller_id();
+	owning_thread_id = caller_id;
 
 	if (super_type) {
 		if (super_type->init_state != InitState::FINALIZED) {
-			if (super_type->owning_thread_id != Thread::get_caller_id()) {
+			if (super_type->owning_thread_id != caller_id) {
 				WARN_PRINT("Finalizing a GDType from a subtype from another thread.");
 			}
 			// Now that a subtype is registered, the supertype cannot change anymore.
@@ -110,11 +113,9 @@ void GDType::bind_integer_constant(const StringName &p_enum, const StringName &p
 
 	EnumInfo *enum_info = nullptr;
 
-	String enum_name = p_enum;
-	if (!enum_name.is_empty()) {
-		if (enum_name.contains_char('.')) {
-			enum_name = enum_name.get_slicec('.', 1);
-		}
+	if (p_enum != StringName()) {
+		const String enum_str = p_enum;
+		const StringName enum_name = enum_str.contains_char('.') ? StringName(enum_str.get_slicec('.', 1)) : p_enum;
 
 		const Member *enum_member = _self_members.getptr(enum_name);
 		ERR_FAIL_COND_MSG(!enum_member && _members.has(enum_name), vformat("Cannot bind integer constant '%s' to enum '%s' from class '%s' because the enum belongs to a parent class.", p_name, enum_name, get_name()));
@@ -162,16 +163,17 @@ void GDType::add_signal(MethodInfo p_signal) {
 
 	const MethodInfo *ptr = memnew(MethodInfo(std::move(p_signal)));
 
-	_members.insert(ptr->name, Member::create_signal(ptr));
-	_self_members.insert(ptr->name, Member::create_signal(ptr));
+	_members.insert(signal_name, Member::create_signal(ptr));
+	_self_members.insert(signal_name, Member::create_signal(ptr));
 }
 
 bool GDType::bind_method(MethodBind *p_method, bool p_take_ownership) {
 	ERR_FAIL_COND_V(Thread::get_caller_id() != owning_thread_id, false);
 	ERR_FAIL_COND_V(init_state != InitState::MUTABLE, false);
 
-	if (_members.has(p_method->get_name())) {
-		ERR_PRINT(vformat("Object '%s' already has member '%s'.", get_name(), p_method->get_name()));
+	const StringName &method_name = p_method->get_name();
+	if (_members.has(method_name)) {
+		ERR_PRINT(vformat("Object '%s' already has member '%s'.", get_name(), method_name));
 		if (p_take_ownership) {
 			memdelete(p_method);
 		}
@@ -181,8 +183,8 @@ bool GDType::bind_method(MethodBind *p_method, bool p_take_ownership) {
 	if (p_take_ownership) {
 		owned_method_map.push_back(p_method);
 	}
-	_members.insert(p_method->get_name(), Member::create_method(p_method));
-	_self_members.insert(p_method->get_name(), Member::create_method(p_method));
+	_members.insert(method_name, Member::create_method(p_method));
+	_self_members.insert(method_name, Member::create_method(p_method));
 
 	return true;
 }
@@ -202,9 +204,6 @@ bool GDType::bind_compatibility_method(MethodBind *p_method) {
 	ERR_FAIL_COND_V(Thread::get_caller_id() != owning_thread_id, false);
 	ERR_FAIL_COND_V(init_state != InitState::MUTABLE, false);
 
-	if (!self_compatibility_method_map.has(p_method->get_name())) {
-		self_compatibility_method_map.insert(p_method->get_name(), LocalVector<MethodBind *>());
-	}
 	self_compatibility_method_map[p_method->get_name()].push_back(p_method);
 	return true;
 }
@@ -214,7 +213,8 @@ void GDType::add_property(const PropertyInfo &p_pinfo, const StringName &p_sette
 	ERR_FAIL_COND(Thread::get_caller_id() != owning_thread_id);
 	ERR_FAIL_COND(init_state != InitState::MUTABLE);
 
-	ERR_FAIL_COND_MSG(_members.has(p_pinfo.name), vformat("Object '%s' already has member '%s'.", get_name(), p_pinfo.name));
+	const StringName prop_name(p_pinfo.name);
+	ERR_FAIL_COND_MSG(_members.has(prop_name), vformat("Object '%s' already has member '%s'.", get_name(), prop_name));
 
 	const MethodBind *mb_set = nullptr;
 	if (p_setter) {
@@ -248,8 +248,8 @@ void GDType::add_property(const PropertyInfo &p_pinfo, const StringName &p_sette
 	psg.getter = mb_get;
 	psg.index = p_index;
 
-	_members.insert(p_pinfo.name, Member::create_property(psg));
-	_self_members.insert(p_pinfo.name, Member::create_property(psg));
+	_members.insert(prop_name, Member::create_property(psg));
+	_self_members.insert(prop_name, Member::create_property(psg));
 	ordered_self_properties.push_back(info);
 }
 

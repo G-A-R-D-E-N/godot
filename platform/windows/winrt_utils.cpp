@@ -161,10 +161,11 @@ private:
 public:
 	HRESULT STDMETHODCALLTYPE Invoke(ROToastNotification *, IInspectable *) {
 		MutexLock lock(noti_mutex);
-		if (!notifications.has(nid)) {
+		Ref<WinRTNotificationData> *nd_ptr = notifications.getptr(nid);
+		if (!nd_ptr) {
 			return S_OK;
 		}
-		Ref<WinRTNotificationData> cur_nd = notifications[nid];
+		Ref<WinRTNotificationData> cur_nd = *nd_ptr;
 		if (cur_nd->cb.is_valid()) {
 			cur_nd->cb.call_deferred(nid, DisplayServerEnums::NOTIFICATION_ACTIVATED);
 		}
@@ -186,10 +187,11 @@ private:
 public:
 	HRESULT STDMETHODCALLTYPE Invoke(ROToastNotification *, ROToastDismissedEventArgs *) {
 		MutexLock lock(noti_mutex);
-		if (!notifications.has(nid)) {
+		Ref<WinRTNotificationData> *nd_ptr = notifications.getptr(nid);
+		if (!nd_ptr) {
 			return S_OK;
 		}
-		Ref<WinRTNotificationData> cur_nd = notifications[nid];
+		Ref<WinRTNotificationData> cur_nd = *nd_ptr;
 		if (cur_nd->cb.is_valid()) {
 			cur_nd->cb.call_deferred(nid, DisplayServerEnums::NOTIFICATION_DISMISSED);
 		}
@@ -211,10 +213,11 @@ private:
 public:
 	HRESULT STDMETHODCALLTYPE Invoke(ROToastNotification *, ROToastFailedEventArgs *) {
 		MutexLock lock(noti_mutex);
-		if (!notifications.has(nid)) {
+		Ref<WinRTNotificationData> *nd_ptr = notifications.getptr(nid);
+		if (!nd_ptr) {
 			return S_OK;
 		}
-		Ref<WinRTNotificationData> cur_nd = notifications[nid];
+		Ref<WinRTNotificationData> cur_nd = *nd_ptr;
 		if (cur_nd->cb.is_valid()) {
 			cur_nd->cb.call_deferred(nid, DisplayServerEnums::NOTIFICATION_FAILED);
 		}
@@ -617,10 +620,11 @@ void WinRTUtils::hide_toast_notification(DisplayServerEnums::NotificationID p_id
 	}
 
 	MutexLock lock(noti_mutex);
-	if (!notifications.has(p_id)) {
+	Ref<WinRTNotificationData> *nd_ptr = notifications.getptr(p_id);
+	if (!nd_ptr) {
 		return;
 	}
-	Ref<WinRTNotificationData> nd = notifications[p_id];
+	Ref<WinRTNotificationData> nd = *nd_ptr;
 	notifications.erase(p_id);
 
 	notifier->Hide(nd->nt.Get());

@@ -107,11 +107,11 @@ layout(location = 0) out vec4 frag_color;
 
 vec3 linear_to_srgb(vec3 color) {
 	const vec3 a = vec3(0.055f);
-	return mix((vec3(1.0f) + a) * pow(max(color.rgb, vec3(0.0)), vec3(1.0f / 2.4f)) - a, 12.92f * color.rgb, lessThan(color.rgb, vec3(0.0031308f)));
+	return mix((vec3(1.0f) + a) * exp2(log2(max(color.rgb, vec3(0.0031308f))) * vec3(1.0f / 2.4f)) - a, 12.92f * color.rgb, lessThan(color.rgb, vec3(0.0031308f)));
 }
 
 vec3 srgb_to_linear(vec3 color) {
-	return mix(pow(max((color.rgb + vec3(0.055)) * (1.0 / (1.0 + 0.055)), vec3(0.0)), vec3(2.4)), color.rgb * (1.0 / 12.92), lessThan(color.rgb, vec3(0.04045)));
+	return mix(exp2(log2(max((color.rgb + vec3(0.055)) * (1.0 / (1.0 + 0.055)), vec3(1e-6))) * vec3(2.4)), color.rgb * (1.0 / 12.92), lessThan(color.rgb, vec3(0.04045)));
 }
 
 void main() {

@@ -317,8 +317,8 @@ Variant Resource::_duplicate_recursive(const Variant &p_variant, const Duplicate
 				}
 			}
 			if (should_duplicate) {
-				if (thread_duplicate_remap_cache->has(sr)) {
-					return thread_duplicate_remap_cache->get(sr);
+				if (const Ref<Resource> *cached = thread_duplicate_remap_cache->getptr(sr)) {
+					return *cached;
 				} else {
 					const Ref<Resource> &dupe = p_params.local_scene
 							? sr->duplicate_for_local_scene(p_params.local_scene, *thread_duplicate_remap_cache)
@@ -504,7 +504,7 @@ void Resource::configure_for_local_scene(Node *p_for_scene, DuplicateRemapCacheT
 		HashSet<Ref<Resource>> sub_resources;
 		_find_sub_resources(p, sub_resources);
 
-		for (Ref<Resource> sr : sub_resources) {
+		for (const Ref<Resource> &sr : sub_resources) {
 			if (sr->is_local_to_scene()) {
 				if (!p_remap_cache.has(sr)) {
 					sr->configure_for_local_scene(p_for_scene, p_remap_cache);
@@ -718,14 +718,15 @@ void Resource::set_resource_id_for_path(const String &p_referrer_path, const Str
 String Resource::get_id_for_path(const String &p_referrer_path) const {
 #ifdef TOOLS_ENABLED
 	ResourceCache::path_cache_lock.read_lock();
-	if (ResourceCache::resource_path_cache[p_referrer_path].has(get_path())) {
-		String result = ResourceCache::resource_path_cache[p_referrer_path][get_path()];
-		ResourceCache::path_cache_lock.read_unlock();
-		return result;
-	} else {
-		ResourceCache::path_cache_lock.read_unlock();
-		return "";
+	if (const HashMap<String, String> *inner = ResourceCache::resource_path_cache.getptr(p_referrer_path)) {
+		if (const String *id = inner->getptr(get_path())) {
+			String result = *id;
+			ResourceCache::path_cache_lock.read_unlock();
+			return result;
+		}
 	}
+	ResourceCache::path_cache_lock.read_unlock();
+	return "";
 #else
 	return "";
 #endif
@@ -876,30 +877,34 @@ Ref<Resource> ResourceCache::get_ref(const String &p_path) {
 void ResourceCache::get_cached_resources(List<Ref<Resource>> *p_resources) {
 	MutexLock mutex_lock(lock);
 
-	LocalVector<String> to_remove;
-
-	LocalVector<Pair<String, Resource *>> entries;
+	LocalVector<String> paths;
+	paths.reserve(resources.size());
 	for (const KeyValue<String, Resource *> &E : resources) {
-		entries.push_back(Pair<String, Resource *>(E.key, E.value));
+		paths.push_back(E.key);
 	}
 
-	for (const Pair<String, Resource *> &E : entries) {
-		Ref<Resource> ref = Ref<Resource>(E.second);
-
-		if (ref.is_null()) {
-			// This resource is in the process of being deleted, ignore its existence
-			E.second->path_cache = String();
-			to_remove.push_back(E.first);
+	for (const String &path : paths) {
+		Resource **res = resources.getptr(path);
+		if (!res) {
 			continue;
 		}
 
-		if (resources.has(E.first)) {
+		Resource *raw_res = *res;
+		Ref<Resource> ref = Ref<Resource>(raw_res);
+
+		Resource **current = resources.getptr(path);
+		if (ref.is_null()) {
+			if (current && *current == raw_res) {
+				// This resource is in the process of being deleted, ignore its existence.
+				// Do not mutate path_cache here because ~Resource() reads it before locking.
+				resources.erase(path);
+			}
+			continue;
+		}
+
+		if (current && *current == raw_res) {
 			p_resources->push_back(ref);
 		}
-	}
-
-	for (const String &E : to_remove) {
-		resources.erase(E);
 	}
 }
 

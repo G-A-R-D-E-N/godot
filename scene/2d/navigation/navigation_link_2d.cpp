@@ -83,11 +83,11 @@ void NavigationLink2D::_bind_methods() {
 
 #ifndef DISABLE_DEPRECATED
 bool NavigationLink2D::_set(const StringName &p_name, const Variant &p_value) {
-	if (p_name == "start_location") {
+	if (p_name == SNAME("start_location")) {
 		set_start_position(p_value);
 		return true;
 	}
-	if (p_name == "end_location") {
+	if (p_name == SNAME("end_location")) {
 		set_end_position(p_value);
 		return true;
 	}
@@ -95,11 +95,11 @@ bool NavigationLink2D::_set(const StringName &p_name, const Variant &p_value) {
 }
 
 bool NavigationLink2D::_get(const StringName &p_name, Variant &r_ret) const {
-	if (p_name == "start_location") {
+	if (p_name == SNAME("start_location")) {
 		r_ret = get_start_position();
 		return true;
 	}
-	if (p_name == "end_location") {
+	if (p_name == SNAME("end_location")) {
 		r_ret = get_end_position();
 		return true;
 	}
@@ -340,15 +340,17 @@ void NavigationLink2D::_link_enter_navigation_map() {
 		return;
 	}
 
+	NavigationServer2D *ns = NavigationServer2D::get_singleton();
 	if (map_override.is_valid()) {
-		NavigationServer2D::get_singleton()->link_set_map(link, map_override);
+		ns->link_set_map(link, map_override);
 	} else {
-		NavigationServer2D::get_singleton()->link_set_map(link, get_world_2d()->get_navigation_map());
+		ns->link_set_map(link, get_world_2d()->get_navigation_map());
 	}
 
-	NavigationServer2D::get_singleton()->link_set_start_position(link, get_global_transform().xform(start_position));
-	NavigationServer2D::get_singleton()->link_set_end_position(link, get_global_transform().xform(end_position));
-	NavigationServer2D::get_singleton()->link_set_enabled(link, enabled);
+	const Transform2D gt = get_global_transform();
+	ns->link_set_start_position(link, gt.xform(start_position));
+	ns->link_set_end_position(link, gt.xform(end_position));
+	ns->link_set_enabled(link, enabled);
 
 	queue_redraw();
 }
@@ -362,8 +364,10 @@ void NavigationLink2D::_link_update_transform() {
 		return;
 	}
 
-	NavigationServer2D::get_singleton()->link_set_start_position(link, get_global_transform().xform(start_position));
-	NavigationServer2D::get_singleton()->link_set_end_position(link, get_global_transform().xform(end_position));
+	NavigationServer2D *ns = NavigationServer2D::get_singleton();
+	const Transform2D gt = get_global_transform();
+	ns->link_set_start_position(link, gt.xform(start_position));
+	ns->link_set_end_position(link, gt.xform(end_position));
 
 	queue_redraw();
 }
@@ -374,64 +378,56 @@ void NavigationLink2D::_update_debug_mesh() {
 		return;
 	}
 
-	if (!Engine::get_singleton()->is_editor_hint() && !NavigationServer2D::get_singleton()->get_debug_enabled()) {
+	NavigationServer2D *ns = NavigationServer2D::get_singleton();
+	if (!Engine::get_singleton()->is_editor_hint() && !ns->get_debug_enabled()) {
 		return;
 	}
 
-	Color color;
-	if (enabled) {
-		color = NavigationServer2D::get_singleton()->get_debug_navigation_link_connection_color();
-	} else {
-		color = NavigationServer2D::get_singleton()->get_debug_navigation_link_connection_disabled_color();
-	}
+	Color color = enabled ? ns->get_debug_navigation_link_connection_color() : ns->get_debug_navigation_link_connection_disabled_color();
 
-	real_t radius = NavigationServer2D::get_singleton()->map_get_link_connection_radius(get_world_2d()->get_navigation_map());
+	real_t radius = ns->map_get_link_connection_radius(get_world_2d()->get_navigation_map());
 
-	draw_line(get_start_position(), get_end_position(), color);
-	draw_arc(get_start_position(), radius, 0, Math::TAU, 10, color);
-	draw_arc(get_end_position(), radius, 0, Math::TAU, 10, color);
+	draw_line(start_position, end_position, color);
+	draw_arc(start_position, radius, 0, Math::TAU, 10, color);
+	draw_arc(end_position, radius, 0, Math::TAU, 10, color);
 
 	const Vector2 link_segment = end_position - start_position;
 	const float arror_len = 5.0;
+	const Vector2 direction = link_segment.normalized();
+	const Vector2 ortho = direction.orthogonal();
 
 	{
 		Vector2 anchor = start_position + (link_segment * 0.75);
-		Vector2 direction = start_position.direction_to(end_position);
-		Vector2 arrow_dir = -direction.orthogonal();
-		draw_line(anchor, anchor + (arrow_dir - direction) * arror_len, color);
-
-		arrow_dir = direction.orthogonal();
-		draw_line(anchor, anchor + (arrow_dir - direction) * arror_len, color);
+		draw_line(anchor, anchor + (-ortho - direction) * arror_len, color);
+		draw_line(anchor, anchor + (ortho - direction) * arror_len, color);
 	}
 
 	if (is_bidirectional()) {
 		Vector2 anchor = start_position + (link_segment * 0.25);
-		Vector2 direction = end_position.direction_to(start_position);
-		Vector2 arrow_dir = -direction.orthogonal();
-		draw_line(anchor, anchor + (arrow_dir - direction) * arror_len, color);
-
-		arrow_dir = direction.orthogonal();
-		draw_line(anchor, anchor + (arrow_dir - direction) * arror_len, color);
+		draw_line(anchor, anchor + (ortho + direction) * arror_len, color);
+		draw_line(anchor, anchor + (-ortho + direction) * arror_len, color);
 	}
 }
 #endif // DEBUG_ENABLED
 
 NavigationLink2D::NavigationLink2D() {
-	link = NavigationServer2D::get_singleton()->link_create();
+	NavigationServer2D *ns = NavigationServer2D::get_singleton();
+	link = ns->link_create();
 
-	NavigationServer2D::get_singleton()->link_set_owner_id(link, get_instance_id());
-	NavigationServer2D::get_singleton()->link_set_enter_cost(link, enter_cost);
-	NavigationServer2D::get_singleton()->link_set_travel_cost(link, travel_cost);
-	NavigationServer2D::get_singleton()->link_set_navigation_layers(link, navigation_layers);
-	NavigationServer2D::get_singleton()->link_set_bidirectional(link, bidirectional);
-	NavigationServer2D::get_singleton()->link_set_enabled(link, enabled);
+	ns->link_set_owner_id(link, get_instance_id());
+	ns->link_set_enter_cost(link, enter_cost);
+	ns->link_set_travel_cost(link, travel_cost);
+	ns->link_set_navigation_layers(link, navigation_layers);
+	ns->link_set_bidirectional(link, bidirectional);
+	ns->link_set_enabled(link, enabled);
 
 	set_notify_transform(true);
 	set_hide_clip_children(true);
 }
 
 NavigationLink2D::~NavigationLink2D() {
-	ERR_FAIL_NULL(NavigationServer2D::get_singleton());
-	NavigationServer2D::get_singleton()->free_rid(link);
+	NavigationServer2D *ns = NavigationServer2D::get_singleton();
+	ERR_FAIL_NULL(ns);
+	ns->free_rid(link);
 	link = RID();
 }

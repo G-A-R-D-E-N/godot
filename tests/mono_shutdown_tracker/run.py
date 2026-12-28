@@ -218,8 +218,12 @@ def judge(version, case, result, elapsed, output, engine):
         warned = EXPECTED_WARNING.get(case, "") in output
         success = result.returncode == 0 and ready and warned and f"PASS {case}:" in output and not diagnostics
         if version == "control":
-            failed = f"FAIL {case}:" in output or result.returncode != 0
-            return passed and failed and f"PASS {case}:" not in output, diagnostics, assembly_lines
+            setup_error = any(
+                line.startswith("FAIL ") and not line.startswith(f"FAIL {case}:")
+                for line in output.splitlines()
+            )
+            failed = f"FAIL {case}:" in output
+            return passed and failed and not setup_error and f"PASS {case}:" not in output, diagnostics, assembly_lines
         return passed and success, diagnostics, assembly_lines
     ready = "READY running finalizer held before base disposal." if running else "READY queued finalizer held."
     tracking = "TRACKING True" if version != "baseline" else "TRACKING False"

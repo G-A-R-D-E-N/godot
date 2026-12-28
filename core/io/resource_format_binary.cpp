@@ -135,18 +135,52 @@ static Error read_reals(real_t *r_dst, Ref<FileAccess> &r_file, size_t p_count) 
 	return OK;
 }
 
+static bool read_u32_exact(Ref<FileAccess> &p_file, uint32_t &r_value) {
+	uint8_t bytes[4];
+	if (p_file->get_buffer(bytes, 4) != 4) {
+		return false;
+	}
+	if (p_file->is_big_endian()) {
+		r_value = (uint32_t(bytes[0]) << 24) | (uint32_t(bytes[1]) << 16) | (uint32_t(bytes[2]) << 8) | uint32_t(bytes[3]);
+	} else {
+		r_value = uint32_t(bytes[0]) | (uint32_t(bytes[1]) << 8) | (uint32_t(bytes[2]) << 16) | (uint32_t(bytes[3]) << 24);
+	}
+	return true;
+}
+
 StringName ResourceLoaderBinary::_get_string() {
-	uint32_t id = f->get_32();
+	uint32_t id = 0;
+	if (!read_u32_exact(f, id)) {
+		error = ERR_FILE_CORRUPT;
+		ERR_FAIL_V_MSG(StringName(), "Unexpected end of file while reading string header, corrupt binary resource.");
+	}
 	if (id & 0x80000000) {
 		uint32_t len = id & 0x7FFFFFFF;
-		if ((int)len > str_buf.size()) {
-			str_buf.resize(len);
-		}
 		if (len == 0) {
 			return StringName();
 		}
-		f->get_buffer((uint8_t *)&str_buf[0], len);
+		const uint64_t file_pos = f->get_position();
+		const uint64_t file_len = f->get_length();
+		if (file_pos > file_len || uint64_t(len) > file_len - file_pos) {
+			error = ERR_FILE_CORRUPT;
+			ERR_FAIL_V_MSG(StringName(), "Invalid string length, corrupt binary resource.");
+		}
+		if (int64_t(len) > str_buf.size()) {
+			if (str_buf.resize(len) != OK) {
+				error = ERR_FILE_CORRUPT;
+				ERR_FAIL_V_MSG(StringName(), "Failed to allocate string buffer, corrupt binary resource.");
+			}
+		}
+		if (f->get_buffer((uint8_t *)&str_buf[0], len) != len) {
+			error = ERR_FILE_CORRUPT;
+			ERR_FAIL_V_MSG(StringName(), "Unexpected end of file while reading string, corrupt binary resource.");
+		}
 		return String::utf8(&str_buf[0], len);
+	}
+
+	if (id >= (uint32_t)string_map.size()) {
+		error = ERR_FILE_CORRUPT;
+		ERR_FAIL_V_MSG(StringName(), vformat("Invalid string index %ud (string table size: %d), corrupt binary resource.", id, string_map.size()));
 	}
 
 	return string_map[id];
@@ -176,6 +210,9 @@ Error ResourceLoaderBinary::parse_variant(Variant &r_v) {
 		} break;
 		case VARIANT_STRING: {
 			r_v = get_unicode_string();
+			if (error != OK) {
+				return error;
+			}
 		} break;
 		case VARIANT_VECTOR2: {
 			Vector2 v;
@@ -339,6 +376,9 @@ Error ResourceLoaderBinary::parse_variant(Variant &r_v) {
 		} break;
 		case VARIANT_STRING_NAME: {
 			r_v = StringName(get_unicode_string());
+			if (error != OK) {
+				return error;
+			}
 		} break;
 
 		case VARIANT_NODE_PATH: {
@@ -355,10 +395,18 @@ Error ResourceLoaderBinary::parse_variant(Variant &r_v) {
 			}
 
 			for (int i = 0; i < name_count; i++) {
-				names.push_back(_get_string());
+				StringName s = _get_string();
+				if (error != OK) {
+					return error;
+				}
+				names.push_back(s);
 			}
 			for (uint32_t i = 0; i < subname_count; i++) {
-				subnames.push_back(_get_string());
+				StringName s = _get_string();
+				if (error != OK) {
+					return error;
+				}
+				subnames.push_back(s);
 			}
 
 			NodePath np = NodePath(names, subnames, absolute);
@@ -389,26 +437,33 @@ Error ResourceLoaderBinary::parse_variant(Variant &r_v) {
 					}
 
 					//always use internal cache for loading internal resources
-					if (!internal_index_cache.has(path)) {
+					const Ref<Resource> *cached = internal_index_cache.getptr(path);
+					if (!cached) {
 						WARN_PRINT(vformat("Couldn't load resource (no cache): %s.", path));
 						r_v = Variant();
 					} else {
-						r_v = internal_index_cache[path];
+						r_v = *cached;
 					}
 				} break;
 				case OBJECT_EXTERNAL_RESOURCE: {
 					//old file format, still around for compatibility
 
 					String exttype = get_unicode_string();
+					if (error != OK) {
+						return error;
+					}
 					String path = get_unicode_string();
+					if (error != OK) {
+						return error;
+					}
 
 					if (!path.contains("://") && path.is_relative_path()) {
 						// path is relative to file being loaded, so convert to a resource path
 						path = ProjectSettings::get_singleton()->localize_path(res_path.get_base_dir().path_join(path));
 					}
 
-					if (remaps.find(path)) {
-						path = remaps[path];
+					if (const String *remapped = remaps.getptr(path)) {
+						path = *remapped;
 					}
 
 					Ref<Resource> res = ResourceLoader::load(path, exttype, cache_mode_for_external);
@@ -546,6 +601,9 @@ Error ResourceLoaderBinary::parse_variant(Variant &r_v) {
 			String *w = array.ptrw();
 			for (uint32_t i = 0; i < len; i++) {
 				w[i] = get_unicode_string();
+				if (error != OK) {
+					return error;
+				}
 			}
 
 			r_v = array;
@@ -622,8 +680,8 @@ Error ResourceLoaderBinary::load() {
 	for (int i = 0; i < external_resources.size(); i++) {
 		String path = external_resources[i].path;
 
-		if (remaps.has(path)) {
-			path = remaps[path];
+		if (const String *remapped = remaps.getptr(path)) {
+			path = *remapped;
 		}
 
 		if (!path.contains("://") && path.is_relative_path()) {
@@ -661,7 +719,7 @@ Error ResourceLoaderBinary::load() {
 				internal_resources.write[i].path = path; // Update path.
 			}
 
-			if (cache_mode == ResourceFormatLoader::CACHE_MODE_REUSE && ResourceCache::has(path)) {
+			if (cache_mode == ResourceFormatLoader::CACHE_MODE_REUSE) {
 				Ref<Resource> cached = ResourceCache::get_ref(path);
 				if (cached.is_valid()) {
 					//already loaded, don't do anything
@@ -681,6 +739,9 @@ Error ResourceLoaderBinary::load() {
 		f->seek(offset);
 
 		String t = get_unicode_string();
+		if (error != OK) {
+			return error;
+		}
 
 		Ref<Resource> res;
 		Resource *r = nullptr;
@@ -755,6 +816,9 @@ Error ResourceLoaderBinary::load() {
 
 		for (int j = 0; j < pc; j++) {
 			StringName name = _get_string();
+			if (error != OK) {
+				return error;
+			}
 
 			if (name == StringName()) {
 				error = ERR_FILE_CORRUPT;
@@ -823,7 +887,7 @@ Error ResourceLoaderBinary::load() {
 #endif
 
 		if (progress) {
-			*progress = (i + 1) / float(internal_resources.size());
+			ResourceLoader::report_load_progress(progress, (i + 1) / float(internal_resources.size()));
 		}
 
 		resource_cache.push_back(res);
@@ -863,15 +927,29 @@ static String get_ustring(Ref<FileAccess> r_file) {
 }
 
 String ResourceLoaderBinary::get_unicode_string() {
-	int len = f->get_32();
-	ERR_FAIL_COND_V_MSG(len < 0 || (uint64_t)len > f->get_length() - f->get_position(), String(), "Invalid string length, corrupt binary resource.");
-	if (len > str_buf.size()) {
-		str_buf.resize(len);
+	uint32_t raw_len = 0;
+	if (!read_u32_exact(f, raw_len)) {
+		error = ERR_FILE_CORRUPT;
+		ERR_FAIL_V_MSG(String(), "Unexpected end of file while reading string header, corrupt binary resource.");
+	}
+	int len = (int)raw_len;
+	if (len < 0 || (uint64_t)len > f->get_length() - f->get_position()) {
+		error = ERR_FILE_CORRUPT;
+		ERR_FAIL_V_MSG(String(), "Invalid string length, corrupt binary resource.");
 	}
 	if (len == 0) {
 		return String();
 	}
-	f->get_buffer((uint8_t *)&str_buf[0], len);
+	if (len > str_buf.size()) {
+		if (str_buf.resize(len) != OK) {
+			error = ERR_FILE_CORRUPT;
+			ERR_FAIL_V_MSG(String(), "Failed to allocate string buffer, corrupt binary resource.");
+		}
+	}
+	if (f->get_buffer((uint8_t *)&str_buf[0], len) != (uint64_t)len) {
+		error = ERR_FILE_CORRUPT;
+		ERR_FAIL_V_MSG(String(), "Unexpected end of file while reading string, corrupt binary resource.");
+	}
 	return String::utf8(&str_buf[0], len);
 }
 
@@ -884,6 +962,9 @@ void ResourceLoaderBinary::get_classes_used(Ref<FileAccess> p_file, HashSet<Stri
 	for (const IntResource &res : internal_resources) {
 		p_file->seek(res.offset);
 		String t = get_unicode_string();
+		if (error != OK) {
+			return;
+		}
 		if (!p_file->get_error() && t != String() && ClassDB::class_exists(t)) {
 			p_classes->insert(t);
 		}
@@ -961,6 +1042,10 @@ void ResourceLoaderBinary::open(Ref<FileAccess> p_file, bool p_no_resources, boo
 	}
 
 	type = get_unicode_string();
+	if (error != OK) {
+		f.unref();
+		return;
+	}
 
 	importmd_ofs = f->get_64();
 	uint32_t flags = f->get_32();
@@ -981,6 +1066,10 @@ void ResourceLoaderBinary::open(Ref<FileAccess> p_file, bool p_no_resources, boo
 
 	if (flags & ResourceFormatSaverBinaryInstance::FORMAT_FLAG_HAS_SCRIPT_CLASS) {
 		script_class = get_unicode_string();
+		if (error != OK) {
+			f.unref();
+			return;
+		}
 	}
 
 	for (int i = 0; i < ResourceFormatSaverBinaryInstance::RESERVED_FIELDS; i++) {
@@ -992,9 +1081,17 @@ void ResourceLoaderBinary::open(Ref<FileAccess> p_file, bool p_no_resources, boo
 	}
 
 	uint32_t string_table_size = f->get_32();
-	string_map.resize(string_table_size);
+	if (string_map.resize(string_table_size) != OK) {
+		error = ERR_FILE_CORRUPT;
+		f.unref();
+		ERR_FAIL_MSG("Failed to allocate string table, corrupt binary resource.");
+	}
 	for (uint32_t i = 0; i < string_table_size; i++) {
 		StringName s = get_unicode_string();
+		if (error != OK) {
+			f.unref();
+			return;
+		}
 		string_map.write[i] = s;
 	}
 
@@ -1002,7 +1099,15 @@ void ResourceLoaderBinary::open(Ref<FileAccess> p_file, bool p_no_resources, boo
 	for (uint32_t i = 0; i < ext_resources_size; i++) {
 		ExtResource er;
 		er.type = get_unicode_string();
+		if (error != OK) {
+			f.unref();
+			return;
+		}
 		er.path = get_unicode_string();
+		if (error != OK) {
+			f.unref();
+			return;
+		}
 		if (using_uids) {
 			er.uid = ResourceUID::ID(f->get_64());
 			if (!p_keep_uuid_paths && er.uid != ResourceUID::INVALID_ID) {
@@ -1030,6 +1135,10 @@ void ResourceLoaderBinary::open(Ref<FileAccess> p_file, bool p_no_resources, boo
 	for (uint32_t i = 0; i < int_resources_size; i++) {
 		IntResource ir;
 		ir.path = get_unicode_string();
+		if (error != OK) {
+			f.unref();
+			return;
+		}
 		ir.offset = f->get_64();
 		internal_resources.push_back(ir);
 	}

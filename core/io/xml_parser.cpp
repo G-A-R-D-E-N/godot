@@ -57,8 +57,9 @@ bool XMLParser::_set_text(const char *p_start, const char *p_end) {
 	}
 
 	// set current text to the parsed text, and replace xml special characters
-	String s = String::utf8(p_start, (int)(p_end - p_start));
-	node_name = s.xml_unescape();
+	const int text_len = (int)(p_end - p_start);
+	String s = String::utf8(p_start, text_len);
+	node_name = (text_len > 0 && memchr(p_start, '&', (size_t)text_len) != nullptr) ? s.xml_unescape() : s;
 
 	// current XML node type is text
 	node_type = NODE_TEXT;
@@ -159,10 +160,18 @@ void XMLParser::_parse_comment() {
 	if (P + 1 < pEndOfInput && P[0] == '-' && P[1] == '-') {
 		// Comment, use '-->' as end.
 		pCommentBegin = P + 2;
-		for (pCommentEnd = pCommentBegin; pCommentEnd + 2 < pEndOfInput; pCommentEnd++) {
-			if (pCommentEnd[0] == '-' && pCommentEnd[1] == '-' && pCommentEnd[2] == '>') {
+		pCommentEnd = pCommentBegin;
+		while (pCommentEnd + 2 < pEndOfInput) {
+			const char *dash = (const char *)memchr(pCommentEnd, '-', (size_t)(pEndOfInput - pCommentEnd - 2));
+			if (!dash) {
+				pCommentEnd = pEndOfInput;
 				break;
 			}
+			if (dash[1] == '-' && dash[2] == '>') {
+				pCommentEnd = dash;
+				break;
+			}
+			pCommentEnd = dash + 1;
 		}
 		if (pCommentEnd + 2 < pEndOfInput) {
 			P = pCommentEnd + 3;
@@ -261,10 +270,10 @@ void XMLParser::_parse_opening_xml_element() {
 				attr.name = String::utf8(attributeNameBegin,
 						(int)(attributeNameEnd - attributeNameBegin));
 
-				String s = String::utf8(attributeValueBegin,
-						(int)(attributeValueEnd - attributeValueBegin));
+				const int val_len = (int)(attributeValueEnd - attributeValueBegin);
+				String s = String::utf8(attributeValueBegin, val_len);
 
-				attr.value = s.xml_unescape();
+				attr.value = (val_len > 0 && memchr(attributeValueBegin, '&', (size_t)val_len) != nullptr) ? s.xml_unescape() : s;
 				attributes.push_back(attr);
 			} else {
 				// tag is closed directly
@@ -413,8 +422,10 @@ String XMLParser::get_attribute_value(int p_idx) const {
 }
 
 bool XMLParser::has_attribute(const String &p_name) const {
-	for (int i = 0; i < attributes.size(); i++) {
-		if (attributes[i].name == p_name) {
+	const int attr_count = attributes.size();
+	const Attribute *attrs = attributes.ptr();
+	for (int i = 0; i < attr_count; i++) {
+		if (attrs[i].name == p_name) {
 			return true;
 		}
 	}
@@ -423,32 +434,27 @@ bool XMLParser::has_attribute(const String &p_name) const {
 }
 
 String XMLParser::get_named_attribute_value(const String &p_name) const {
-	int idx = -1;
-	for (int i = 0; i < attributes.size(); i++) {
-		if (attributes[i].name == p_name) {
-			idx = i;
-			break;
+	const int attr_count = attributes.size();
+	const Attribute *attrs = attributes.ptr();
+	for (int i = 0; i < attr_count; i++) {
+		if (attrs[i].name == p_name) {
+			return attrs[i].value;
 		}
 	}
 
-	ERR_FAIL_COND_V_MSG(idx < 0, "", vformat("Attribute not found: '%s'.", p_name));
-
-	return attributes[idx].value;
+	ERR_FAIL_V_MSG("", vformat("Attribute not found: '%s'.", p_name));
 }
 
 String XMLParser::get_named_attribute_value_safe(const String &p_name) const {
-	int idx = -1;
-	for (int i = 0; i < attributes.size(); i++) {
-		if (attributes[i].name == p_name) {
-			idx = i;
-			break;
+	const int attr_count = attributes.size();
+	const Attribute *attrs = attributes.ptr();
+	for (int i = 0; i < attr_count; i++) {
+		if (attrs[i].name == p_name) {
+			return attrs[i].value;
 		}
 	}
 
-	if (idx < 0) {
-		return "";
-	}
-	return attributes[idx].value;
+	return "";
 }
 
 bool XMLParser::is_empty() const {
@@ -525,10 +531,10 @@ void XMLParser::skip_section() {
 	int tagcount = 1;
 
 	while (tagcount && read() == OK) {
-		if (get_node_type() == XMLParser::NODE_ELEMENT &&
-				!is_empty()) {
+		const NodeType nt = get_node_type();
+		if (nt == XMLParser::NODE_ELEMENT && !is_empty()) {
 			++tagcount;
-		} else if (get_node_type() == XMLParser::NODE_ELEMENT_END) {
+		} else if (nt == XMLParser::NODE_ELEMENT_END) {
 			--tagcount;
 		}
 	}

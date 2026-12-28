@@ -63,6 +63,7 @@ public:
 	struct View {
 		float camera[3] = {};
 		float error_per_meter = 0.0f;
+		bool orthogonal = false;
 		uint64_t now_usec = 0;
 		uint64_t used_bytes = 0;
 		uint64_t most_bytes = UINT64_MAX;
@@ -117,6 +118,8 @@ private:
 
 	Mutex notes_mutex;
 	Notes notes;
+	Notes taken_notes;
+	LocalVector<Change> order_scratch;
 	LocalVector<Tree> trees;
 	LocalVector<Copies> slots;
 	LocalVector<Placement> placements;

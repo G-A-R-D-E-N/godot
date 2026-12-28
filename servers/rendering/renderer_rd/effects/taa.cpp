@@ -112,20 +112,20 @@ void TAA::resolve(RID p_frame, RID p_temp, RID p_depth, RID p_velocity, RID p_pr
 	RD::ComputeListID compute_list = RD::get_singleton()->compute_list_begin();
 	RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, rejected ? (garden ? garden_rejected_pipeline : rejected_pipeline) : (garden ? garden_pipeline : pipeline));
 
-	RD::Uniform u_frame_source(RD::UNIFORM_TYPE_IMAGE, 0, { p_frame });
-	RD::Uniform u_depth(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 1, { default_sampler, p_depth });
-	RD::Uniform u_velocity(RD::UNIFORM_TYPE_IMAGE, 2, { p_velocity });
-	RD::Uniform u_prev_velocity(RD::UNIFORM_TYPE_IMAGE, 3, { p_prev_velocity });
-	RD::Uniform u_history(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 4, { default_sampler, p_history });
-	RD::Uniform u_frame_dest(RD::UNIFORM_TYPE_IMAGE, 5, { p_temp });
-	RD::Uniform u_reactive(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 6, { default_sampler, p_reactive });
+	RD::Uniform u_frame_source(RD::UNIFORM_TYPE_IMAGE, 0, p_frame);
+	RD::Uniform u_depth(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 1, default_sampler, p_depth);
+	RD::Uniform u_velocity(RD::UNIFORM_TYPE_IMAGE, 2, p_velocity);
+	RD::Uniform u_prev_velocity(RD::UNIFORM_TYPE_IMAGE, 3, p_prev_velocity);
+	RD::Uniform u_history(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 4, default_sampler, p_history);
+	RD::Uniform u_frame_dest(RD::UNIFORM_TYPE_IMAGE, 5, p_temp);
+	RD::Uniform u_reactive(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 6, default_sampler, p_reactive);
 	RID water_reactivity = p_reactivity.is_valid() ? p_reactivity : TextureStorage::get_singleton()->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
-	RD::Uniform u_reactivity(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 8, { default_sampler, water_reactivity });
+	RD::Uniform u_reactivity(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 8, default_sampler, water_reactivity);
 	RID average_luminance = p_average_luminance.is_valid() ? p_average_luminance : TextureStorage::get_singleton()->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_WHITE);
-	RD::Uniform u_average_luminance(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 9, { default_sampler, average_luminance });
+	RD::Uniform u_average_luminance(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 9, default_sampler, average_luminance);
 
 	if (rejected) {
-		RD::Uniform u_rejected(RD::UNIFORM_TYPE_IMAGE, 7, { p_rejected });
+		RD::Uniform u_rejected(RD::UNIFORM_TYPE_IMAGE, 7, p_rejected);
 		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 0, u_frame_source, u_depth, u_velocity, u_prev_velocity, u_history, u_frame_dest, u_reactive, u_rejected, u_reactivity, u_average_luminance), 0);
 	} else {
 		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 0, u_frame_source, u_depth, u_velocity, u_prev_velocity, u_history, u_frame_dest, u_reactive, u_reactivity, u_average_luminance), 0);
@@ -145,9 +145,9 @@ void TAA::_store(RID p_resolved, RID p_picture, RID p_history, Size2i p_size) {
 	push_constant.resolution_width = p_size.width;
 	push_constant.resolution_height = p_size.height;
 
-	RD::Uniform u_resolved(RD::UNIFORM_TYPE_IMAGE, 0, { p_resolved });
-	RD::Uniform u_picture(RD::UNIFORM_TYPE_IMAGE, 1, { p_picture });
-	RD::Uniform u_history(RD::UNIFORM_TYPE_IMAGE, 2, { p_history });
+	RD::Uniform u_resolved(RD::UNIFORM_TYPE_IMAGE, 0, p_resolved);
+	RD::Uniform u_picture(RD::UNIFORM_TYPE_IMAGE, 1, p_picture);
+	RD::Uniform u_history(RD::UNIFORM_TYPE_IMAGE, 2, p_history);
 
 	RD::ComputeListID compute_list = RD::get_singleton()->compute_list_begin();
 	RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, store_pipeline);
@@ -282,7 +282,7 @@ void TAA::process(Ref<RenderSceneBuffersRD> p_render_buffers, RD::DataFormat p_f
 		}
 
 		if (!swaps_motion) {
-			copy_effects->copy_to_rect(velocity_buffer, taa_prev_velocity, Rect2(0, 0, internal_size.x, internal_size.y));
+			copy_effects->copy_to_rect(velocity_buffer, taa_prev_velocity, Rect2(0, 0, internal_size.x, internal_size.y), false, false, false, false, false, false, RenderSceneBuffersRD::get_velocity_format() == RD::DATA_FORMAT_R16G16_SFLOAT);
 		}
 	}
 

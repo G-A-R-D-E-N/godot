@@ -34,6 +34,8 @@
 
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
+#include "core/templates/hash_map.h"
+#include "core/templates/local_vector.h"
 #include "editor/editor_string_names.h"
 #include "scene/gui/option_button.h"
 
@@ -57,7 +59,8 @@ void EditorPropertyActionSet::update_property() {
 	}
 
 	Ref<OpenXRActionSet> which = current;
-	for (int i = 0; i < options->get_item_count(); i++) {
+	const int item_count = options->get_item_count();
+	for (int i = 0; i < item_count; i++) {
 		if (which == (Ref<OpenXRActionSet>)options->get_item_metadata(i)) {
 			options->select(i);
 			return;
@@ -113,7 +116,8 @@ void EditorPropertyBindingPath::update_property() {
 	}
 
 	String which = current;
-	for (int i = 0; i < options->get_item_count(); i++) {
+	const int item_count = options->get_item_count();
+	for (int i = 0; i < item_count; i++) {
 		if (which == (String)options->get_item_metadata(i)) {
 			options->select(i);
 			return;
@@ -127,24 +131,27 @@ void EditorPropertyBindingPath::update_property() {
 void EditorPropertyBindingPath::setup(const String &p_interaction_profile_path, Vector<OpenXRAction::ActionType> p_include_action_types) {
 	options->clear();
 
-	const OpenXRInteractionProfileMetadata::InteractionProfile *profile_def = OpenXRInteractionProfileMetadata::get_singleton()->get_profile(p_interaction_profile_path);
+	OpenXRInteractionProfileMetadata *profile_metadata = OpenXRInteractionProfileMetadata::get_singleton();
+	const OpenXRInteractionProfileMetadata::InteractionProfile *profile_def = profile_metadata->get_profile(p_interaction_profile_path);
 
 	// Determine toplevel paths
-	Vector<String> top_level_paths;
+	HashMap<String, LocalVector<const OpenXRInteractionProfileMetadata::IOPath *>> paths_by_top_level;
 	for (const OpenXRInteractionProfileMetadata::IOPath &io_path : profile_def->io_paths) {
-		if (!top_level_paths.has(io_path.top_level_path)) {
-			top_level_paths.push_back(io_path.top_level_path);
+		LocalVector<const OpenXRInteractionProfileMetadata::IOPath *> &group = paths_by_top_level[io_path.top_level_path];
+		if (p_include_action_types.has(io_path.action_type)) {
+			group.push_back(&io_path);
 		}
 	}
 
-	for (const String &top_level_path : top_level_paths) {
-		String top_level_name = OpenXRInteractionProfileMetadata::get_singleton()->get_top_level_name(top_level_path);
+	for (const KeyValue<String, LocalVector<const OpenXRInteractionProfileMetadata::IOPath *>> &E : paths_by_top_level) {
+		if (E.value.is_empty()) {
+			continue;
+		}
+		const String prefix = profile_metadata->get_top_level_name(E.key) + "/";
 
-		for (const OpenXRInteractionProfileMetadata::IOPath &io_path : profile_def->io_paths) {
-			if (io_path.top_level_path == top_level_path && p_include_action_types.has(io_path.action_type)) {
-				options->add_item(top_level_name + "/" + io_path.display_name);
-				options->set_item_metadata(-1, io_path.openxr_path);
-			}
+		for (const OpenXRInteractionProfileMetadata::IOPath *io_path : E.value) {
+			options->add_item(prefix + io_path->display_name);
+			options->set_item_metadata(-1, io_path->openxr_path);
 		}
 	}
 }
@@ -168,13 +175,12 @@ EditorPropertyBindingPath::EditorPropertyBindingPath() {
 // OpenXRBindingModifierEditor
 
 bool EditorInspectorPluginBindingModifier::can_handle(Object *p_object) {
-	Ref<OpenXRBindingModifier> binding_modifier(Object::cast_to<OpenXRBindingModifier>(p_object));
-	return binding_modifier.is_valid();
+	return Object::cast_to<OpenXRBindingModifier>(p_object) != nullptr;
 }
 
 bool EditorInspectorPluginBindingModifier::parse_property(Object *p_object, const Variant::Type p_type, const String &p_path, const PropertyHint p_hint, const String &p_hint_text, const BitField<PropertyUsageFlags> p_usage, const bool p_wide) {
-	Ref<OpenXRActionBindingModifier> action_binding_modifier(Object::cast_to<OpenXRActionBindingModifier>(p_object));
-	if (action_binding_modifier.is_valid()) {
+	OpenXRActionBindingModifier *action_binding_modifier = Object::cast_to<OpenXRActionBindingModifier>(p_object);
+	if (action_binding_modifier) {
 		if (p_type == Variant::OBJECT && p_hint == PROPERTY_HINT_RESOURCE_TYPE && p_hint_text == OpenXRActionSet::get_class_static()) {
 			OpenXRIPBinding *ip_binding = action_binding_modifier->get_ip_binding();
 			ERR_FAIL_NULL_V(ip_binding, false);
@@ -191,8 +197,8 @@ bool EditorInspectorPluginBindingModifier::parse_property(Object *p_object, cons
 		return false;
 	}
 
-	Ref<OpenXRIPBindingModifier> ip_binding_modifier(Object::cast_to<OpenXRIPBindingModifier>(p_object));
-	if (ip_binding_modifier.is_valid()) {
+	OpenXRIPBindingModifier *ip_binding_modifier = Object::cast_to<OpenXRIPBindingModifier>(p_object);
+	if (ip_binding_modifier) {
 		if (p_type == Variant::OBJECT && p_hint == PROPERTY_HINT_RESOURCE_TYPE && p_hint_text == OpenXRActionSet::get_class_static()) {
 			OpenXRInteractionProfile *interaction_profile = ip_binding_modifier->get_interaction_profile();
 			ERR_FAIL_NULL_V(interaction_profile, false);
@@ -207,10 +213,10 @@ bool EditorInspectorPluginBindingModifier::parse_property(Object *p_object, cons
 		}
 
 		if (p_type == Variant::STRING && p_hint == PROPERTY_HINT_TYPE_STRING && p_hint_text == "binding_path") {
-			EditorPropertyBindingPath *binding_path_property = memnew(EditorPropertyBindingPath);
-
 			OpenXRInteractionProfile *interaction_profile = ip_binding_modifier->get_interaction_profile();
 			ERR_FAIL_NULL_V(interaction_profile, false);
+
+			EditorPropertyBindingPath *binding_path_property = memnew(EditorPropertyBindingPath);
 
 			Vector<OpenXRAction::ActionType> action_types;
 			action_types.push_back(OpenXRAction::OPENXR_ACTION_VECTOR2);
@@ -246,7 +252,7 @@ void OpenXRBindingModifierEditor::_notification(int p_what) {
 
 void OpenXRBindingModifierEditor::_on_remove_binding_modifier() {
 	// Tell parent to remove us
-	emit_signal("binding_modifier_removed", this);
+	emit_signal(SNAME("binding_modifier_removed"), this);
 }
 
 OpenXRBindingModifierEditor::OpenXRBindingModifierEditor() {

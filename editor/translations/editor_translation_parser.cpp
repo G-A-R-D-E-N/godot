@@ -42,6 +42,7 @@ Error EditorTranslationParserPlugin::parse_file(const String &p_path, Vector<Vec
 
 	if (GDVIRTUAL_CALL(_parse_file, p_path, ret)) {
 		// Copy over entries directly.
+		r_translations->reserve(r_translations->size() + ret.size());
 		for (const PackedStringArray translation : ret) {
 			r_translations->push_back(translation);
 		}
@@ -54,13 +55,17 @@ Error EditorTranslationParserPlugin::parse_file(const String &p_path, Vector<Vec
 	TypedArray<Array> ids_ctx_plural;
 
 	if (GDVIRTUAL_CALL(_parse_file_bind_compat_99297, p_path, ids, ids_ctx_plural)) {
+		const int ids_count = ids.size();
+		const int ctx_count = ids_ctx_plural.size();
+		r_translations->reserve(r_translations->size() + ids_count + ctx_count);
+
 		// Add user's extracted translatable messages.
-		for (int i = 0; i < ids.size(); i++) {
+		for (int i = 0; i < ids_count; i++) {
 			r_translations->push_back({ ids[i] });
 		}
 
 		// Add user's collected translatable messages with context or plurals.
-		for (int i = 0; i < ids_ctx_plural.size(); i++) {
+		for (int i = 0; i < ctx_count; i++) {
 			Array arr = ids_ctx_plural[i];
 			ERR_FAIL_COND_V_MSG(arr.size() != 3, ERR_INVALID_DATA, "Array entries written into `msgids_context_plural` in `_parse_file` method should have the form [\"message\", \"context\", \"plural message\"]");
 
@@ -100,7 +105,7 @@ void EditorTranslationParserPlugin::customize_strings(Vector<Vector<String>> &r_
 
 	GDVIRTUAL_CALL(_customize_strings, new_strings, new_strings);
 
-	r_strings.resize(new_strings.size());
+	ERR_FAIL_COND(r_strings.resize(new_strings.size()) != OK);
 	PackedStringArray *translation_write = r_strings.ptrw();
 	i = 0;
 	for (const Variant &translation : new_strings) {
@@ -124,13 +129,16 @@ void EditorTranslationParserPlugin::_bind_methods() {
 void EditorTranslationParser::get_recognized_extensions(List<String> *r_extensions) const {
 	HashSet<String> extensions;
 	List<String> temp;
-	for (int i = 0; i < standard_parsers.size(); i++) {
+	const int std_count = standard_parsers.size();
+	for (int i = 0; i < std_count; i++) {
 		standard_parsers[i]->get_recognized_extensions(&temp);
 	}
-	for (int i = 0; i < custom_parsers.size(); i++) {
+	const int custom_count = custom_parsers.size();
+	for (int i = 0; i < custom_count; i++) {
 		custom_parsers[i]->get_recognized_extensions(&temp);
 	}
 	// Remove duplicates.
+	extensions.reserve(temp.size() * 2);
 	for (const String &E : temp) {
 		extensions.insert(E);
 	}
@@ -140,11 +148,25 @@ void EditorTranslationParser::get_recognized_extensions(List<String> *r_extensio
 }
 
 bool EditorTranslationParser::can_parse(const String &p_extension) const {
-	List<String> extensions;
-	get_recognized_extensions(&extensions);
-	for (const String &extension : extensions) {
-		if (p_extension == extension) {
-			return true;
+	List<String> temp;
+	const int custom_count = custom_parsers.size();
+	for (int i = 0; i < custom_count; i++) {
+		temp.clear();
+		custom_parsers[i]->get_recognized_extensions(&temp);
+		for (const String &E : temp) {
+			if (p_extension == E) {
+				return true;
+			}
+		}
+	}
+	const int std_count = standard_parsers.size();
+	for (int i = 0; i < std_count; i++) {
+		temp.clear();
+		standard_parsers[i]->get_recognized_extensions(&temp);
+		for (const String &E : temp) {
+			if (p_extension == E) {
+				return true;
+			}
 		}
 	}
 	return false;
@@ -152,8 +174,10 @@ bool EditorTranslationParser::can_parse(const String &p_extension) const {
 
 Ref<EditorTranslationParserPlugin> EditorTranslationParser::get_parser(const String &p_extension) const {
 	// Consider user-defined parsers first.
-	for (int i = 0; i < custom_parsers.size(); i++) {
-		List<String> temp;
+	List<String> temp;
+	const int custom_count = custom_parsers.size();
+	for (int i = 0; i < custom_count; i++) {
+		temp.clear();
 		custom_parsers[i]->get_recognized_extensions(&temp);
 		for (const String &E : temp) {
 			if (E == p_extension) {
@@ -162,8 +186,9 @@ Ref<EditorTranslationParserPlugin> EditorTranslationParser::get_parser(const Str
 		}
 	}
 
-	for (int i = 0; i < standard_parsers.size(); i++) {
-		List<String> temp;
+	const int std_count = standard_parsers.size();
+	for (int i = 0; i < std_count; i++) {
+		temp.clear();
 		standard_parsers[i]->get_recognized_extensions(&temp);
 		for (const String &E : temp) {
 			if (E == p_extension) {
