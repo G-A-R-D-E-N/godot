@@ -729,11 +729,20 @@ bool DlssStreamlineBackend::_apply_config_locked(
 	const SlUpscaleAbi::ViewportHandle vp(viewport_id);
 	bool ok = true;
 
-	active_dlss_nr = false;
 	if (p_config.neural_rendering) {
-		dlss_nr_status_reason = SL_NR_PENDING_REASON;
-		ok = false;
+		if (!runtime_probes.has_dlss_nr) {
+			dlss_nr_status_reason = "DLSS 5 Neural Rendering is not supported on the active adapter.";
+			active_dlss_nr = false;
+			ok = false;
+		} else {
+			dlss_nr_status_reason = "";
+			active_dlss_nr = true;
+		}
 	} else {
+		if (active_dlss_nr && fn_sl_free_resources != nullptr) {
+			fn_sl_free_resources(SlUpscaleAbi::FEATURE_DLSS_NR, vp);
+		}
+		active_dlss_nr = false;
 		dlss_nr_status_reason = "";
 	}
 

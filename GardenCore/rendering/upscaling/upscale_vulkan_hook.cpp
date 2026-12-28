@@ -275,6 +275,26 @@ bool UpscaleVulkanHook::_on_create_swapchain(
 			VulkanUpscaleHooksRegistry::detach(detach_gen);
 		}
 	};
+	if ((!cfg.fsr_fg_swapchain_active || !_has_complete_fsr_fns(cfg.fsr_swapchain_fns)) && cfg.fsr_fg_setup_fn != nullptr) {
+		uint64_t setup_swapchain = 0;
+		void *setup_context = nullptr;
+		FfxUpscaleAbi::ffxQueryDescSwapchainReplacementFunctionsVK setup_fns = {};
+		if (cfg.fsr_fg_setup_fn(cfg.fsr_fg_setup_user_data, p_vk_device, p_create_info, p_allocator, &setup_swapchain, &setup_context, &setup_fns) &&
+				setup_swapchain != 0 && setup_context != nullptr && _has_complete_fsr_fns(setup_fns)) {
+			SwapchainOwner owner;
+			owner.device = p_vk_device;
+			owner.allocator = p_allocator;
+			owner.ffx_context = setup_context;
+			owner.fns = setup_fns;
+			self->_record_swapchain_owner(setup_swapchain, owner);
+			finish_create();
+			*r_vk_swapchain = setup_swapchain;
+			if (r_vk_result != nullptr) {
+				*r_vk_result = 0;
+			}
+			return true;
+		}
+	}
 	if (!cfg.fsr_fg_swapchain_active || !_has_complete_fsr_fns(cfg.fsr_swapchain_fns)) {
 		finish_create();
 		return false;

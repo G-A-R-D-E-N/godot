@@ -37,6 +37,7 @@
 #ifdef MODULE_GARDENCORE_ENABLED
 #include "GardenCore/rendering/gi_stack/ray_scene.h"
 #include "GardenCore/rendering/gi_stack/rtgi.h"
+#include "GardenCore/rendering/upscaling/upscale_runtime.h"
 #endif
 #include "GardenCore/rendering/gi_stack/positional_shadow_static_cache.h"
 
@@ -2790,10 +2791,17 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		SCALE_NONE,
 		SCALE_FSR2,
 		SCALE_MFX,
+		SCALE_FSR_RUNTIME,
 	} scale_type = SCALE_NONE;
 
 	switch (rb->get_scaling_3d_mode()) {
 		case RSE::VIEWPORT_SCALING_3D_MODE_FSR2:
+#ifdef MODULE_GARDENCORE_ENABLED
+			if (RendererRD::UpscaleRuntime::get_singleton().is_fsr_upscale_ready()) {
+				scale_type = SCALE_FSR_RUNTIME;
+				break;
+			}
+#endif
 			scale_type = SCALE_FSR2;
 			break;
 		case RSE::VIEWPORT_SCALING_3D_MODE_METALFX_TEMPORAL:
@@ -3952,6 +3960,48 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 			}
 
 			RD::get_singleton()->draw_command_end_label();
+		} else if (scale_type == SCALE_FSR_RUNTIME) {
+#ifdef MODULE_GARDENCORE_ENABLED
+			RD::get_singleton()->draw_command_begin_label("FSR Runtime Upscale");
+			RENDER_TIMESTAMP("FSR Runtime Upscale");
+			RID exposure;
+			if (RSG::camera_attributes->camera_attributes_uses_auto_exposure(p_render_data->camera_attributes)) {
+				exposure = luminance->get_current_luminance_buffer(rb);
+			}
+			const Size2i internal_size = rb->get_internal_size();
+			const Size2i target_size = rb->get_target_size();
+			for (uint32_t v = 0; v < rb->get_view_count(); v++) {
+				real_t fov = p_render_data->scene_data->cam_projection.get_fov();
+				real_t aspect = p_render_data->scene_data->cam_projection.get_aspect();
+				real_t fovy = p_render_data->scene_data->cam_projection.get_fovy(fov, 1.0 / aspect);
+				RendererRD::FsrUpscaleFrameInput input;
+				input.color = rb->get_internal_texture(v);
+				input.depth = rb->get_depth_texture(v);
+				input.motion_vectors = rb->get_velocity_buffer(false, v);
+				input.exposure = exposure;
+				input.reactive = p_render_data->water_temporal_reactivity[v].is_valid() ? p_render_data->water_temporal_reactivity[v] : rb->get_internal_texture_reactive(v);
+				input.output = rb->get_upscaled_texture(v);
+				input.render_size = internal_size;
+				input.upscale_size = target_size;
+				input.jitter_offset = p_render_data->scene_data->taa_jitter * Vector2(internal_size) * 0.5f;
+				input.motion_vector_scale = Vector2(1.0f, 1.0f);
+				input.sharpness = CLAMP(1.0f - (rb->get_fsr_sharpness() / 2.0f), 0.0f, 1.0f);
+				input.frame_time_delta = float(time_step);
+				input.pre_exposure = 1.0f;
+				input.reset = reset_history || p_render_data->water_reset_history;
+				input.camera_near = p_render_data->scene_data->z_near;
+				input.camera_far = p_render_data->scene_data->z_far;
+				input.camera_fov_vertical = fovy;
+				RendererRD::UpscaleRuntime::get_singleton().dispatch_fsr_upscale(input);
+				if (RendererRD::UpscaleRuntime::get_singleton().is_fsr_fg_ready()) {
+					RendererRD::UpscaleRuntime::get_singleton().dispatch_fsr_fg_prepare(input);
+				}
+				if (RendererRD::UpscaleRuntime::get_singleton().is_dlss_nr_ready()) {
+					RendererRD::UpscaleRuntime::get_singleton().dispatch_dlss_neural_rendering(input.color, input.output, target_size);
+				}
+			}
+			RD::get_singleton()->draw_command_end_label();
+#endif
 		} else if (scale_type == SCALE_MFX) {
 #ifdef METAL_MFXTEMPORAL_ENABLED
 			bool reset = rb_data->ensure_mfx_temporal(mfx_temporal_effect);

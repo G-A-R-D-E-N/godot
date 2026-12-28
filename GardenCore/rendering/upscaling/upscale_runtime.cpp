@@ -32,7 +32,9 @@
 
 #include "sl_runtime_owner.h"
 
+#include "core/os/memory.h"
 #include "servers/rendering/rendering_device.h"
+#include "servers/rendering/rendering_device_driver.h"
 #include "servers/rendering/storage/utilities.h"
 
 #ifdef VULKAN_ENABLED
@@ -66,6 +68,130 @@ static void _rd_flush_idle(void *) {
 static uint32_t _clamp_u32(int64_t p_val, int64_t p_min, int64_t p_max) {
 	return uint32_t(std::clamp(p_val, p_min, p_max));
 }
+
+#ifdef VULKAN_ENABLED
+static uint32_t _rd_format_to_ffx(RD::DataFormat p_format) {
+	switch (p_format) {
+		case RD::DATA_FORMAT_R16G16B16A16_SFLOAT:
+			return FfxUpscaleAbi::FFX_API_SURFACE_FORMAT_R16G16B16A16_FLOAT;
+		case RD::DATA_FORMAT_R8G8B8A8_UNORM:
+			return FfxUpscaleAbi::FFX_API_SURFACE_FORMAT_R8G8B8A8_UNORM;
+		case RD::DATA_FORMAT_R8G8B8A8_SRGB:
+			return FfxUpscaleAbi::FFX_API_SURFACE_FORMAT_R8G8B8A8_SRGB;
+		case RD::DATA_FORMAT_B8G8R8A8_UNORM:
+			return FfxUpscaleAbi::FFX_API_SURFACE_FORMAT_B8G8R8A8_UNORM;
+		case RD::DATA_FORMAT_B8G8R8A8_SRGB:
+			return FfxUpscaleAbi::FFX_API_SURFACE_FORMAT_B8G8R8A8_SRGB;
+		case RD::DATA_FORMAT_B10G11R11_UFLOAT_PACK32:
+			return FfxUpscaleAbi::FFX_API_SURFACE_FORMAT_R11G11B10_FLOAT;
+		case RD::DATA_FORMAT_R16G16_SFLOAT:
+			return FfxUpscaleAbi::FFX_API_SURFACE_FORMAT_R16G16_FLOAT;
+		case RD::DATA_FORMAT_R16_SFLOAT:
+			return FfxUpscaleAbi::FFX_API_SURFACE_FORMAT_R16_FLOAT;
+		case RD::DATA_FORMAT_R8_UNORM:
+			return FfxUpscaleAbi::FFX_API_SURFACE_FORMAT_R8_UNORM;
+		case RD::DATA_FORMAT_R32_SFLOAT:
+		case RD::DATA_FORMAT_D32_SFLOAT:
+			return FfxUpscaleAbi::FFX_API_SURFACE_FORMAT_R32_FLOAT;
+		case RD::DATA_FORMAT_A2B10G10R10_UNORM_PACK32:
+			return FfxUpscaleAbi::FFX_API_SURFACE_FORMAT_R10G10B10A2_UNORM;
+		default:
+			return 0;
+	}
+}
+
+static bool _make_fsr_resource(RenderingDevice *p_rd, RID p_rid, uint32_t p_usage, uint32_t p_state, FfxUpscaleAbi::FfxApiResource &r_res) {
+	if (p_rd == nullptr || !p_rid.is_valid() || !p_rd->texture_is_valid(p_rid)) {
+		return false;
+	}
+	const uint64_t handle = p_rd->get_driver_resource(RD::DRIVER_RESOURCE_TEXTURE, p_rid, 0);
+	if (handle == 0) {
+		return false;
+	}
+	const RD::TextureFormat tf = p_rd->texture_get_format(p_rid);
+	const uint32_t format = _rd_format_to_ffx(tf.format);
+	if (format == 0 || tf.width == 0 || tf.height == 0) {
+		return false;
+	}
+	r_res = {};
+	r_res.resource = reinterpret_cast<void *>(handle);
+	r_res.description.type = FfxUpscaleAbi::FFX_API_RESOURCE_TYPE_TEXTURE2D;
+	r_res.description.format = format;
+	r_res.description.width = tf.width;
+	r_res.description.height = tf.height;
+	r_res.description.depth = 1;
+	r_res.description.mipCount = 1;
+	r_res.description.flags = 0;
+	r_res.description.usage = p_usage;
+	r_res.state = p_state;
+	return true;
+}
+
+struct FsrUpscaleDispatchPayload {
+	FsrFfxBackend *backend = nullptr;
+	FfxUpscaleAbi::ffxDispatchDescUpscale desc;
+};
+
+static void _fsr_upscale_driver_callback(RDD *p_driver, RDD::CommandBufferID p_cmd_buf, void *p_userdata) {
+	FsrUpscaleDispatchPayload *payload = static_cast<FsrUpscaleDispatchPayload *>(p_userdata);
+	if (payload == nullptr) {
+		return;
+	}
+	void *vk_cmd = p_driver != nullptr ? reinterpret_cast<void *>(p_driver->get_resource_native_handle(RDD::DRIVER_RESOURCE_COMMAND_BUFFER, p_cmd_buf)) : nullptr;
+	if (vk_cmd != nullptr && payload->backend != nullptr) {
+		FfxUpscaleAbi::ffxDispatchDescUpscale desc = payload->desc;
+		desc.commandList = vk_cmd;
+		payload->backend->dispatch_upscale(desc);
+	}
+	memdelete(payload);
+}
+
+struct DlssNrDispatchPayload {
+	DlssStreamlineBackend *backend = nullptr;
+	uint64_t generation = 0;
+	uint32_t frame_index = 0;
+	SlUpscaleAbi::Resource color;
+	SlUpscaleAbi::Resource output;
+	SlUpscaleAbi::Extent extent;
+};
+
+static bool _make_sl_resource(RenderingDevice *p_rd, RID p_rid, const Size2i &p_size, uint32_t p_vk_layout, SlUpscaleAbi::Resource &r_res) {
+	if (p_rd == nullptr || !p_rid.is_valid() || !p_rd->texture_is_valid(p_rid)) {
+		return false;
+	}
+	r_res = SlUpscaleAbi::Resource();
+	r_res.type = SlUpscaleAbi::ResourceType::TEX2D;
+	r_res.native = reinterpret_cast<void *>(p_rd->get_driver_resource(RD::DRIVER_RESOURCE_TEXTURE, p_rid, 0));
+	r_res.view = reinterpret_cast<void *>(p_rd->get_driver_resource(RD::DRIVER_RESOURCE_TEXTURE_VIEW, p_rid, 0));
+	r_res.nativeFormat = uint32_t(p_rd->get_driver_resource(RD::DRIVER_RESOURCE_TEXTURE_DATA_FORMAT, p_rid, 0));
+	r_res.state = p_vk_layout;
+	r_res.width = uint32_t(p_size.x);
+	r_res.height = uint32_t(p_size.y);
+	r_res.mipLevels = 1;
+	r_res.arrayLayers = 1;
+	return r_res.native != nullptr && r_res.view != nullptr && r_res.nativeFormat != 0;
+}
+
+static void _dlss_nr_driver_callback(RDD *p_driver, RDD::CommandBufferID p_cmd_buf, void *p_userdata) {
+	DlssNrDispatchPayload *payload = static_cast<DlssNrDispatchPayload *>(p_userdata);
+	if (payload != nullptr) {
+		void *vk_cmd = p_driver != nullptr ? reinterpret_cast<void *>(p_driver->get_resource_native_handle(RDD::DRIVER_RESOURCE_COMMAND_BUFFER, p_cmd_buf)) : nullptr;
+		if (vk_cmd != nullptr && payload->backend != nullptr) {
+			SlUpscaleAbi::ResourceTag tags[2];
+			tags[0].resource = &payload->color;
+			tags[0].type = SlUpscaleAbi::BUFFER_SCALING_INPUT_COLOR;
+			tags[0].lifecycle = SlUpscaleAbi::ResourceLifecycle::VALID_UNTIL_EVALUATE;
+			tags[0].extent = payload->extent;
+			tags[1].resource = &payload->output;
+			tags[1].type = SlUpscaleAbi::BUFFER_SCALING_OUTPUT_COLOR;
+			tags[1].lifecycle = SlUpscaleAbi::ResourceLifecycle::VALID_UNTIL_EVALUATE;
+			tags[1].extent = payload->extent;
+			payload->backend->evaluate_feature(SlUpscaleAbi::FEATURE_DLSS_NR, payload->frame_index, tags, 2, vk_cmd, payload->generation);
+		}
+		memdelete(payload);
+	}
+}
+#endif
 
 static const char *_upscaler_tech_name(GardenUpscaling::UpscalerTech p_tech) {
 	switch (p_tech) {
@@ -418,6 +544,73 @@ bool UpscaleRuntime::_is_valid_texture_rid(RID p_rid) const {
 	return p_rid.is_valid() && rd != nullptr && rd->texture_is_valid(p_rid);
 }
 
+#ifdef VULKAN_ENABLED
+static uint32_t _vk_format_to_ffx(uint32_t p_vk_format) {
+	switch (VkFormat(p_vk_format)) {
+		case VK_FORMAT_R8G8B8A8_UNORM:
+			return FfxUpscaleAbi::FFX_API_SURFACE_FORMAT_R8G8B8A8_UNORM;
+		case VK_FORMAT_R8G8B8A8_SRGB:
+			return FfxUpscaleAbi::FFX_API_SURFACE_FORMAT_R8G8B8A8_SRGB;
+		case VK_FORMAT_B8G8R8A8_UNORM:
+			return FfxUpscaleAbi::FFX_API_SURFACE_FORMAT_B8G8R8A8_UNORM;
+		case VK_FORMAT_B8G8R8A8_SRGB:
+			return FfxUpscaleAbi::FFX_API_SURFACE_FORMAT_B8G8R8A8_SRGB;
+		case VK_FORMAT_R16G16B16A16_SFLOAT:
+			return FfxUpscaleAbi::FFX_API_SURFACE_FORMAT_R16G16B16A16_FLOAT;
+		case VK_FORMAT_A2B10G10R10_UNORM_PACK32:
+			return FfxUpscaleAbi::FFX_API_SURFACE_FORMAT_R10G10B10A2_UNORM;
+		default:
+			return 0;
+	}
+}
+
+static FfxUpscaleAbi::ffxReturnCode_t _fsr_fg_present_callback(
+		FfxUpscaleAbi::ffxCallbackDescFrameGenerationPresent *p_params,
+		void *p_userdata) {
+	(void)p_params;
+	(void)p_userdata;
+	return FfxUpscaleAbi::FFX_API_RETURN_OK;
+}
+
+static FfxUpscaleAbi::ffxReturnCode_t _fsr_fg_dispatch_callback(
+		FfxUpscaleAbi::ffxDispatchDescFrameGeneration *p_params,
+		void *p_userdata) {
+	(void)p_params;
+	(void)p_userdata;
+	return FfxUpscaleAbi::FFX_API_RETURN_OK;
+}
+
+static bool _fsr_fg_setup_hook_callback(
+		void *p_user_data,
+		void *p_vk_device,
+		const void *p_create_info,
+		const void *p_allocator,
+		uint64_t *r_swapchain,
+		void **r_context,
+		FfxUpscaleAbi::ffxQueryDescSwapchainReplacementFunctionsVK *r_fns) {
+	UpscaleRuntime *self = static_cast<UpscaleRuntime *>(p_user_data);
+	return self != nullptr && self->setup_fsr_fg_on_swapchain(p_vk_device, p_create_info, p_allocator, r_swapchain, r_context, r_fns);
+}
+
+struct FsrFgPreparePayload {
+	FsrFfxBackend *backend = nullptr;
+	FfxUpscaleAbi::ffxDispatchDescFrameGenerationPrepareV2 desc;
+};
+
+static void _fsr_fg_prepare_driver_callback(RDD *p_driver, RDD::CommandBufferID p_cmd_buf, void *p_userdata) {
+	FsrFgPreparePayload *payload = static_cast<FsrFgPreparePayload *>(p_userdata);
+	if (payload != nullptr) {
+		void *vk_cmd = p_driver != nullptr ? reinterpret_cast<void *>(p_driver->get_resource_native_handle(RDD::DRIVER_RESOURCE_COMMAND_BUFFER, p_cmd_buf)) : nullptr;
+		if (vk_cmd != nullptr && payload->backend != nullptr) {
+			FfxUpscaleAbi::ffxDispatchDescFrameGenerationPrepareV2 desc = payload->desc;
+			desc.commandList = vk_cmd;
+			payload->backend->dispatch_fg_prepare(desc);
+		}
+		memdelete(payload);
+	}
+}
+#endif
+
 void UpscaleRuntime::_sync_vulkan_hook(const GardenUpscaling::UpscaleResolvedConfig &p_cfg) {
 	UpscaleVulkanHook::Config hook_cfg;
 	hook_cfg.sl_hook_present = dlss_backend.get_hook_vk_present();
@@ -428,9 +621,20 @@ void UpscaleRuntime::_sync_vulkan_hook(const GardenUpscaling::UpscaleResolvedCon
 			dlss_backend.is_initialized() && hook_cfg.sl_hook_present != nullptr && hook_cfg.sl_hook_after_present != nullptr;
 	hook_cfg.anti_lag = &anti_lag;
 	hook_cfg.anti_lag_active = (p_cfg.low_latency == GardenUpscaling::LowLatencyTech::AmdAntiLag2) && anti_lag.is_available();
-	hook_cfg.fsr_fg_swapchain_active = fsr_backend.is_fg_active();
+	hook_cfg.fsr_fg_swapchain_active = false;
+#ifdef VULKAN_ENABLED
+	if (fsr_backend.is_fg_active() && fsr_backend.get_fg_swapchain_functions(hook_cfg.fsr_swapchain_fns)) {
+		hook_cfg.fsr_fg_swapchain_context = fsr_backend.get_fg_swapchain_context();
+		hook_cfg.fsr_fg_swapchain_active = hook_cfg.fsr_fg_swapchain_context != nullptr;
+	}
+	if ((p_cfg.frame_gen == GardenUpscaling::FrameGenTech::Fsr3Fg || p_cfg.frame_gen == GardenUpscaling::FrameGenTech::Fsr4Fg) && fsr_backend.is_initialized()) {
+		fsr_fg_wants_fsr4 = (p_cfg.frame_gen == GardenUpscaling::FrameGenTech::Fsr4Fg);
+		hook_cfg.fsr_fg_setup_fn = &_fsr_fg_setup_hook_callback;
+		hook_cfg.fsr_fg_setup_user_data = this;
+	}
+#endif
 
-	const bool needs_hook = hook_cfg.sl_dlssg_active || hook_cfg.anti_lag_active || hook_cfg.fsr_fg_swapchain_active;
+	const bool needs_hook = hook_cfg.sl_dlssg_active || hook_cfg.anti_lag_active || hook_cfg.fsr_fg_swapchain_active || hook_cfg.fsr_fg_setup_fn != nullptr;
 	if (needs_hook) {
 		if (vulkan_hook.is_attached()) {
 			vulkan_hook.update_config(hook_cfg);
@@ -440,6 +644,280 @@ void UpscaleRuntime::_sync_vulkan_hook(const GardenUpscaling::UpscaleResolvedCon
 	} else if (vulkan_hook.is_attached()) {
 		vulkan_hook.detach();
 	}
+}
+
+bool UpscaleRuntime::is_fsr_upscale_ready() const {
+	if (shutting_down.load(std::memory_order_acquire)) {
+		return false;
+	}
+	return fsr_backend.is_initialized() && fsr_backend.is_upscale_active();
+}
+
+bool UpscaleRuntime::dispatch_fsr_upscale(const FsrUpscaleFrameInput &p_input) {
+#ifdef VULKAN_ENABLED
+	if (!is_fsr_upscale_ready()) {
+		return false;
+	}
+	RenderingDevice *rd = RenderingDevice::get_singleton();
+	if (rd == nullptr || p_input.render_size.x <= 0 || p_input.render_size.y <= 0 || p_input.upscale_size.x <= 0 || p_input.upscale_size.y <= 0) {
+		return false;
+	}
+
+	FsrUpscaleDispatchPayload *payload = memnew(FsrUpscaleDispatchPayload);
+	payload->backend = &fsr_backend;
+	payload->desc.header.type = FfxUpscaleAbi::FFX_API_DISPATCH_DESC_TYPE_UPSCALE;
+
+	const uint32_t input_usage = FfxUpscaleAbi::FFX_API_RESOURCE_USAGE_READ_ONLY;
+	const uint32_t input_state = FfxUpscaleAbi::FFX_API_RESOURCE_STATE_COMPUTE_READ;
+	const uint32_t output_usage = FfxUpscaleAbi::FFX_API_RESOURCE_USAGE_UAV;
+	const uint32_t output_state = FfxUpscaleAbi::FFX_API_RESOURCE_STATE_UNORDERED_ACCESS;
+
+	const bool has_color = _make_fsr_resource(rd, p_input.color, input_usage, input_state, payload->desc.color);
+	const bool has_depth = _make_fsr_resource(rd, p_input.depth, input_usage, input_state, payload->desc.depth);
+	const bool has_mv = _make_fsr_resource(rd, p_input.motion_vectors, input_usage, input_state, payload->desc.motionVectors);
+	const bool has_output = _make_fsr_resource(rd, p_input.output, output_usage, output_state, payload->desc.output);
+	if (!has_color || !has_depth || !has_mv || !has_output) {
+		memdelete(payload);
+		return false;
+	}
+	const bool has_exposure = _make_fsr_resource(rd, p_input.exposure, input_usage, input_state, payload->desc.exposure);
+	const bool has_reactive = _make_fsr_resource(rd, p_input.reactive, input_usage, input_state, payload->desc.reactive);
+	(void)has_exposure;
+	(void)has_reactive;
+
+	payload->desc.jitterOffset.x = p_input.jitter_offset.x;
+	payload->desc.jitterOffset.y = p_input.jitter_offset.y;
+	payload->desc.motionVectorScale.x = p_input.motion_vector_scale.x;
+	payload->desc.motionVectorScale.y = p_input.motion_vector_scale.y;
+	payload->desc.renderSize.width = uint32_t(p_input.render_size.x);
+	payload->desc.renderSize.height = uint32_t(p_input.render_size.y);
+	payload->desc.upscaleSize.width = uint32_t(p_input.upscale_size.x);
+	payload->desc.upscaleSize.height = uint32_t(p_input.upscale_size.y);
+	payload->desc.enableSharpening = p_input.sharpness > 0.0f;
+	payload->desc.sharpness = p_input.sharpness;
+	payload->desc.frameTimeDelta = p_input.frame_time_delta;
+	payload->desc.preExposure = p_input.pre_exposure;
+	payload->desc.reset = p_input.reset;
+	payload->desc.cameraNear = p_input.camera_near;
+	payload->desc.cameraFar = p_input.camera_far;
+	payload->desc.cameraFovAngleVertical = p_input.camera_fov_vertical;
+	payload->desc.viewSpaceToMetersFactor = 0.0f;
+	payload->desc.flags = 0;
+
+	RD::CallbackResource cb_res[6];
+	int cb_count = 0;
+	cb_res[cb_count++] = { p_input.color, RD::CALLBACK_RESOURCE_TYPE_TEXTURE, RD::CALLBACK_RESOURCE_USAGE_TEXTURE_SAMPLE };
+	cb_res[cb_count++] = { p_input.depth, RD::CALLBACK_RESOURCE_TYPE_TEXTURE, RD::CALLBACK_RESOURCE_USAGE_TEXTURE_SAMPLE };
+	cb_res[cb_count++] = { p_input.motion_vectors, RD::CALLBACK_RESOURCE_TYPE_TEXTURE, RD::CALLBACK_RESOURCE_USAGE_TEXTURE_SAMPLE };
+	if (has_exposure) {
+		cb_res[cb_count++] = { p_input.exposure, RD::CALLBACK_RESOURCE_TYPE_TEXTURE, RD::CALLBACK_RESOURCE_USAGE_TEXTURE_SAMPLE };
+	}
+	if (has_reactive) {
+		cb_res[cb_count++] = { p_input.reactive, RD::CALLBACK_RESOURCE_TYPE_TEXTURE, RD::CALLBACK_RESOURCE_USAGE_TEXTURE_SAMPLE };
+	}
+	cb_res[cb_count++] = { p_input.output, RD::CALLBACK_RESOURCE_TYPE_TEXTURE, RD::CALLBACK_RESOURCE_USAGE_STORAGE_IMAGE_READ_WRITE };
+
+	if (rd->driver_callback_add(&_fsr_upscale_driver_callback, payload, VectorView<RD::CallbackResource>(cb_res, cb_count)) != OK) {
+		memdelete(payload);
+		return false;
+	}
+	return true;
+#else
+	(void)p_input;
+	return false;
+#endif
+}
+
+bool UpscaleRuntime::is_fsr_fg_ready() const {
+#ifdef VULKAN_ENABLED
+	if (shutting_down.load(std::memory_order_acquire)) {
+		return false;
+	}
+	return fsr_backend.is_initialized() && fsr_backend.is_fg_active();
+#else
+	return false;
+#endif
+}
+
+bool UpscaleRuntime::setup_fsr_fg_on_swapchain(
+		void *p_vk_device,
+		const void *p_create_info,
+		const void *p_allocator,
+		uint64_t *r_swapchain,
+		void **r_context,
+		FfxUpscaleAbi::ffxQueryDescSwapchainReplacementFunctionsVK *r_fns) {
+#ifdef VULKAN_ENABLED
+	if (p_vk_device == nullptr || p_create_info == nullptr || r_swapchain == nullptr || r_context == nullptr || r_fns == nullptr || !fsr_backend.is_initialized()) {
+		return false;
+	}
+	RenderingDevice *rd = RenderingDevice::get_singleton();
+	if (rd == nullptr) {
+		return false;
+	}
+	const uint64_t queue_handle = rd->get_driver_resource(RD::DRIVER_RESOURCE_COMMAND_QUEUE, RID(), 0);
+	const uint32_t queue_family = uint32_t(rd->get_driver_resource(RD::DRIVER_RESOURCE_QUEUE_FAMILY, RID(), 0));
+	if (queue_handle == 0) {
+		return false;
+	}
+	const UpscaleVulkanHandles vk = fsr_backend.get_vulkan_handles();
+
+	FfxUpscaleAbi::VkQueueInfoFFXAPI queue_info = {};
+	queue_info.queue = reinterpret_cast<FfxUpscaleAbi::FfxVkQueue>(uintptr_t(queue_handle));
+	queue_info.familyIndex = queue_family;
+
+	VkSwapchainKHR created_swapchain = VK_NULL_HANDLE;
+	FfxUpscaleAbi::ffxCreateContextDescFrameGenerationSwapChainVK swap_desc = {};
+	swap_desc.header.type = FfxUpscaleAbi::FFX_API_CREATE_CONTEXT_DESC_TYPE_FGSWAPCHAIN_VK;
+	swap_desc.physicalDevice = reinterpret_cast<FfxUpscaleAbi::FfxVkPhysicalDevice>(vk.vk_physical_device);
+	swap_desc.device = reinterpret_cast<FfxUpscaleAbi::FfxVkDevice>(p_vk_device);
+	swap_desc.swapchain = &created_swapchain;
+	swap_desc.allocator = reinterpret_cast<FfxUpscaleAbi::FfxVkAllocationCallbacks *>(const_cast<void *>(p_allocator));
+	swap_desc.createInfo = *reinterpret_cast<const VkSwapchainCreateInfoKHR *>(p_create_info);
+	swap_desc.gameQueue = queue_info;
+	swap_desc.asyncComputeQueue = queue_info;
+	swap_desc.presentQueue = queue_info;
+	swap_desc.imageAcquireQueue = queue_info;
+
+	FfxUpscaleAbi::ffxQueryDescSwapchainReplacementFunctionsVK fns = {};
+	if (!fsr_backend.create_fg_swapchain_context(swap_desc, fns)) {
+		return false;
+	}
+	const uint32_t back_buffer_format = _vk_format_to_ffx(uint32_t(swap_desc.createInfo.imageFormat));
+	if (back_buffer_format == 0 || swap_desc.createInfo.imageExtent.width == 0 || swap_desc.createInfo.imageExtent.height == 0) {
+		return false;
+	}
+
+	FfxUpscaleAbi::ffxCreateContextDescFrameGeneration create_desc = {};
+	create_desc.header.type = FfxUpscaleAbi::FFX_API_CREATE_CONTEXT_DESC_TYPE_FRAMEGENERATION;
+	create_desc.flags = FfxUpscaleAbi::FFX_FRAMEGENERATION_ENABLE_HIGH_DYNAMIC_RANGE |
+			FfxUpscaleAbi::FFX_FRAMEGENERATION_ENABLE_DEPTH_INVERTED |
+			FfxUpscaleAbi::FFX_FRAMEGENERATION_ENABLE_DEPTH_INFINITE;
+	create_desc.displaySize.width = swap_desc.createInfo.imageExtent.width;
+	create_desc.displaySize.height = swap_desc.createInfo.imageExtent.height;
+	create_desc.maxRenderSize = create_desc.displaySize;
+	create_desc.backBufferFormat = back_buffer_format;
+	if (!fsr_backend.create_fg_context(create_desc, fsr_fg_wants_fsr4)) {
+		return false;
+	}
+
+	FfxUpscaleAbi::ffxConfigureDescFrameGeneration cfg = {};
+	cfg.header.type = FfxUpscaleAbi::FFX_API_CONFIGURE_DESC_TYPE_FRAMEGENERATION;
+	cfg.swapChain = reinterpret_cast<void *>(created_swapchain);
+	cfg.presentCallback = &_fsr_fg_present_callback;
+	cfg.presentCallbackUserContext = this;
+	cfg.frameGenerationCallback = &_fsr_fg_dispatch_callback;
+	cfg.frameGenerationCallbackUserContext = this;
+	cfg.frameGenerationEnabled = true;
+	cfg.allowAsyncWorkloads = true;
+	if (!fsr_backend.configure_fg(cfg)) {
+		return false;
+	}
+
+	*r_swapchain = uint64_t(created_swapchain);
+	*r_context = fsr_backend.get_fg_swapchain_context();
+	*r_fns = fns;
+	return *r_swapchain != 0 && *r_context != nullptr;
+#else
+	(void)p_vk_device;
+	(void)p_create_info;
+	(void)p_allocator;
+	(void)r_swapchain;
+	(void)r_context;
+	(void)r_fns;
+	return false;
+#endif
+}
+
+bool UpscaleRuntime::dispatch_fsr_fg_prepare(const FsrUpscaleFrameInput &p_input) {
+#ifdef VULKAN_ENABLED
+	if (!is_fsr_fg_ready() || p_input.render_size.x <= 0 || p_input.render_size.y <= 0) {
+		return false;
+	}
+	RenderingDevice *rd = RenderingDevice::get_singleton();
+	if (rd == nullptr) {
+		return false;
+	}
+	FsrFgPreparePayload *payload = memnew(FsrFgPreparePayload);
+	payload->backend = &fsr_backend;
+	payload->desc.header.type = FfxUpscaleAbi::FFX_API_DISPATCH_DESC_TYPE_FRAMEGENERATION_PREPARE_V2;
+	payload->desc.frameID = vulkan_hook.get_frame_index();
+	payload->desc.renderSize.width = uint32_t(p_input.render_size.x);
+	payload->desc.renderSize.height = uint32_t(p_input.render_size.y);
+	payload->desc.jitterOffset.x = p_input.jitter_offset.x;
+	payload->desc.jitterOffset.y = p_input.jitter_offset.y;
+	payload->desc.motionVectorScale.x = p_input.motion_vector_scale.x;
+	payload->desc.motionVectorScale.y = p_input.motion_vector_scale.y;
+	payload->desc.frameTimeDelta = p_input.frame_time_delta;
+	payload->desc.reset = p_input.reset;
+	payload->desc.cameraNear = p_input.camera_near;
+	payload->desc.cameraFar = p_input.camera_far;
+	payload->desc.cameraFovAngleVertical = p_input.camera_fov_vertical;
+	payload->desc.viewSpaceToMetersFactor = 0.0f;
+
+	const bool has_depth = _make_fsr_resource(rd, p_input.depth, FfxUpscaleAbi::FFX_API_RESOURCE_USAGE_READ_ONLY, FfxUpscaleAbi::FFX_API_RESOURCE_STATE_COMPUTE_READ, payload->desc.depth);
+	const bool has_mv = _make_fsr_resource(rd, p_input.motion_vectors, FfxUpscaleAbi::FFX_API_RESOURCE_USAGE_READ_ONLY, FfxUpscaleAbi::FFX_API_RESOURCE_STATE_COMPUTE_READ, payload->desc.motionVectors);
+	if (!has_depth || !has_mv) {
+		memdelete(payload);
+		return false;
+	}
+	RD::CallbackResource cb_res[2] = {
+		{ p_input.depth, RD::CALLBACK_RESOURCE_TYPE_TEXTURE, RD::CALLBACK_RESOURCE_USAGE_TEXTURE_SAMPLE },
+		{ p_input.motion_vectors, RD::CALLBACK_RESOURCE_TYPE_TEXTURE, RD::CALLBACK_RESOURCE_USAGE_TEXTURE_SAMPLE }
+	};
+	if (rd->driver_callback_add(&_fsr_fg_prepare_driver_callback, payload, VectorView<RD::CallbackResource>(cb_res, 2)) != OK) {
+		memdelete(payload);
+		return false;
+	}
+	return true;
+#else
+	(void)p_input;
+	return false;
+#endif
+}
+
+bool UpscaleRuntime::is_dlss_nr_ready() const {
+	if (shutting_down.load(std::memory_order_acquire)) {
+		return false;
+	}
+	return dlss_backend.is_initialized() && dlss_backend.is_dlss_nr_active();
+}
+
+bool UpscaleRuntime::dispatch_dlss_neural_rendering(RID p_color, RID p_output, Size2i p_size) {
+#ifdef VULKAN_ENABLED
+	if (!is_dlss_nr_ready() || p_size.x <= 0 || p_size.y <= 0) {
+		return false;
+	}
+	RenderingDevice *rd = RenderingDevice::get_singleton();
+	if (rd == nullptr) {
+		return false;
+	}
+	DlssNrDispatchPayload *payload = memnew(DlssNrDispatchPayload);
+	payload->backend = &dlss_backend;
+	payload->generation = dlss_backend.get_lifecycle_generation();
+	payload->frame_index = uint32_t(vulkan_hook.get_frame_index());
+	payload->extent.left = 0;
+	payload->extent.top = 0;
+	payload->extent.width = uint32_t(p_size.x);
+	payload->extent.height = uint32_t(p_size.y);
+	if (payload->generation == 0 || !_make_sl_resource(rd, p_color, p_size, 1u, payload->color) || !_make_sl_resource(rd, p_output, p_size, 1u, payload->output)) {
+		memdelete(payload);
+		return false;
+	}
+	RD::CallbackResource cb_res[2] = {
+		{ p_color, RD::CALLBACK_RESOURCE_TYPE_TEXTURE, RD::CALLBACK_RESOURCE_USAGE_TEXTURE_SAMPLE },
+		{ p_output, RD::CALLBACK_RESOURCE_TYPE_TEXTURE, RD::CALLBACK_RESOURCE_USAGE_STORAGE_IMAGE_READ_WRITE }
+	};
+	if (rd->driver_callback_add(&_dlss_nr_driver_callback, payload, VectorView<RD::CallbackResource>(cb_res, 2)) != OK) {
+		memdelete(payload);
+		return false;
+	}
+	return true;
+#else
+	(void)p_color;
+	(void)p_output;
+	(void)p_size;
+	return false;
+#endif
 }
 
 Dictionary UpscaleRuntime::get_capabilities_dict() const {
@@ -644,15 +1122,24 @@ Dictionary UpscaleRuntime::set_config_dict(const Dictionary &p_config) {
 				resolved.frame_gen == GardenUpscaling::FrameGenTech::None &&
 				!resolved.ray_reconstruction && !resolved.neural_rendering;
 		const bool dlssg_hooks_ready = dlss_backend.get_hook_vk_present() != nullptr && dlss_backend.get_hook_vk_after_present() != nullptr;
-		if (resolved.upscaler != GardenUpscaling::UpscalerTech::None || resolved.ray_reconstruction || resolved.neural_rendering) {
+		if (resolved.frame_gen == GardenUpscaling::FrameGenTech::Fsr3Fg || resolved.frame_gen == GardenUpscaling::FrameGenTech::Fsr4Fg) {
+			pending_dispatch = !fsr_backend.is_fg_active();
+			active = configured && fsr_backend.is_fg_active();
+			if (pending_dispatch && reason[0] == '\0') {
+				reason = "Swapchain FG context not yet created.";
+			}
+		} else if (resolved.neural_rendering) {
+			pending_dispatch = !dlss_backend.is_dlss_nr_active();
+			active = configured && dlss_backend.is_dlss_nr_active();
+			if (pending_dispatch && reason[0] == '\0') {
+				reason = "DLSS 5 Neural Rendering is pending dispatch.";
+			}
+		} else if (resolved.upscaler != GardenUpscaling::UpscalerTech::None || resolved.ray_reconstruction) {
 			pending_dispatch = true;
 			active = false;
 			if (configured && reason[0] == '\0') {
 				reason = "Backend configured; waiting for live render-pass dispatch.";
 			}
-		} else if (resolved.frame_gen == GardenUpscaling::FrameGenTech::Fsr3Fg || resolved.frame_gen == GardenUpscaling::FrameGenTech::Fsr4Fg) {
-			pending_dispatch = !fsr_backend.is_fg_active();
-			active = configured && fsr_backend.is_fg_active();
 		} else if (resolved.frame_gen == GardenUpscaling::FrameGenTech::DlssFg) {
 			pending_dispatch = !dlssg_hooks_ready;
 			active = configured && dlssg_hooks_ready;

@@ -29,6 +29,7 @@ register_module_types = env.CommandNoCache(
 
 
 test_headers = []
+meshoptimizer_lib = None
 # libmodule_<name>.a for each active module.
 for name, path in env.module_list.items():
     env.modules_sources = []
@@ -46,6 +47,8 @@ for name, path in env.module_list.items():
     if env.modules_sources:
         lib = env_modules.add_library(f"module_{name}", env.modules_sources)
         env.Prepend(LIBS=[lib])
+        if name == "meshoptimizer":
+            meshoptimizer_lib = lib
 
     if env["tests"]:
         # Lookup potential headers in `tests` subfolder.
@@ -61,6 +64,19 @@ for name, path in env.module_list.items():
 # Generate header to be included in `tests/test_main.cpp` to run module-specific tests.
 if env["tests"]:
     env.CommandNoCache("modules_tests.gen.h", test_headers, env.Run(modules_builders.modules_tests_builder))
+
+# Meshoptimizer's third-party sources are used directly by servers/rendering.
+# Keep its archive after libservers so the linker can resolve symbols introduced
+# by renderer code that is linked after module libraries.
+if meshoptimizer_lib is not None:
+    link_libs = list(env["LIBS"])
+    link_libs = [entry for entry in link_libs if "libmodule_meshoptimizer" not in str(entry)]
+    servers_index = next((i for i, entry in enumerate(link_libs) if "libservers." in str(entry)), None)
+    if servers_index is not None:
+        link_libs.insert(servers_index + 1, meshoptimizer_lib)
+    else:
+        link_libs.insert(0, meshoptimizer_lib)
+    env["LIBS"] = link_libs
 
 # libmodules.a with only register_module_types.
 # Must be last so that all libmodule_<name>.a libraries are on the right side

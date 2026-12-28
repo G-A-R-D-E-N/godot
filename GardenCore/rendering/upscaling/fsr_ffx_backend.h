@@ -114,6 +114,15 @@ public:
 	GardenUpscaling::UpscaleRuntimeProbes get_runtime_probes() const;
 	bool is_fsr4_active() const;
 	bool is_fsr4_fg_active() const;
+	bool is_upscale_active() const;
+#ifdef VULKAN_ENABLED
+	bool get_fg_swapchain_functions(FfxUpscaleAbi::ffxQueryDescSwapchainReplacementFunctionsVK &r_functions) const;
+	FfxUpscaleAbi::ffxContext get_fg_swapchain_context() const;
+#endif
+	UpscaleVulkanHandles get_vulkan_handles() const;
+	bool is_fg_swapchain_ready() const;
+#ifdef VULKAN_ENABLED
+#endif
 	bool is_fg_context_allocated() const;
 	bool is_fg_configured() const;
 	bool is_fg_active() const;

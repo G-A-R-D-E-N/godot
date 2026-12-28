@@ -39,6 +39,7 @@
 #include "core/templates/pair.h"
 #include "core/templates/rid.h"
 #include "core/variant/callable.h"
+#include "core/variant/dictionary.h"
 #include "servers/rendering/rendering_device_enums.h"
 #include "servers/rendering/rendering_server_enums.h"
 
