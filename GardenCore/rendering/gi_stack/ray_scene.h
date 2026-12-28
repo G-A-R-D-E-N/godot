@@ -52,6 +52,7 @@
 #include "servers/rendering/rendering_server_enums.h"
 #include "servers/rendering/rendering_server_types.h"
 
+#include <atomic>
 #include <cstring>
 
 class RenderGeometryInstance;
@@ -790,7 +791,7 @@ private:
 	uint32_t emitter_room_count = 0;
 	uint32_t emitter_room_table_generation = 0;
 	LocalVector<uint32_t> emitter_room_starts;
-	bool alpha_enabled = false;
+	std::atomic<bool> alpha_enabled = { false }; // Worker threads read it through alpha_shader_defines().
 	uint32_t alpha_generation = 0;
 	bool alpha_edge = false;
 	uint32_t instance_capacity = 0;

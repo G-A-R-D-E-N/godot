@@ -190,11 +190,24 @@ bool PtSignals::_allocate_textures(const Size2i &p_size) {
 	return true;
 }
 
+bool PtSignals::warm_up_pipelines() {
+	if (warm_up.is_done()) {
+		return true;
+	}
+	if (!warm_up.is_running()) {
+		warm_up.start(this, &PtSignals::_warm_up);
+	}
+	return false;
+}
+
 bool PtSignals::sync_buffers(const Size2i &p_size) {
 	const bool want = GLOBAL_GET_CACHED(bool, "rendering/global_illumination/path_tracing/signal_buffers");
 	enabled = want;
 	if (!want) {
-		if (allocated_size != Size2i() || mv_pipeline.is_valid() || demod_pipeline.is_valid()) {
+		if (warm_up.is_running() && !warm_up.is_done()) {
+			return false;
+		}
+		if (allocated_size != Size2i() || mv_shader != nullptr || demod_shader != nullptr) {
 			release();
 		}
 		return false;
@@ -354,6 +367,7 @@ void PtSignals::release_textures() {
 }
 
 void PtSignals::release() {
+	warm_up.reset();
 	release_textures();
 	RD *rd = RD::get_singleton();
 	if (rd != nullptr) {
