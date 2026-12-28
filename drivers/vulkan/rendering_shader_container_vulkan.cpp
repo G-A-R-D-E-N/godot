@@ -47,7 +47,6 @@ uint32_t RenderingShaderContainerVulkan::_format_version() const {
 bool RenderingShaderContainerVulkan::_set_code_from_spirv(const ReflectShader &p_shader) {
 	const LocalVector<ReflectShaderStage> &p_spirv = p_shader.shader_stages;
 
-	PackedByteArray code_bytes;
 	shaders.resize(p_spirv.size());
 	for (uint64_t i = 0; i < p_spirv.size(); i++) {
 		RenderingShaderContainer::Shader &shader = shaders.ptrw()[i];
@@ -63,15 +62,13 @@ bool RenderingShaderContainerVulkan::_set_code_from_spirv(const ReflectShader &p
 			bool smolv_encoded = smolv::Encode(spirv.ptr(), spirv.size(), smolv_bytes, smolv::kEncodeFlagStripDebugInfo);
 			ERR_FAIL_COND_V_MSG(!smolv_encoded, false, "Failed to compress SPIR-V into smolv.");
 
-			code_bytes.resize(smolv_bytes.size());
-			memcpy(code_bytes.ptrw(), smolv_bytes.data(), code_bytes.size());
-
 			// Compress.
 			uint32_t compressed_size = 0;
-			shader.code_decompressed_size = code_bytes.size();
-			shader.code_compressed_bytes.resize(code_bytes.size());
+			const uint32_t smolv_size = static_cast<uint32_t>(smolv_bytes.size());
+			shader.code_decompressed_size = smolv_size;
+			shader.code_compressed_bytes.resize(smolv_size);
 
-			bool compressed = compress_code(code_bytes.ptr(), code_bytes.size(), shader.code_compressed_bytes.ptrw(), &compressed_size, &shader.code_compression_flags);
+			bool compressed = compress_code(smolv_bytes.data(), smolv_size, shader.code_compressed_bytes.ptrw(), &compressed_size, &shader.code_compression_flags);
 			ERR_FAIL_COND_V_MSG(!compressed, false, vformat("Failed to compress native code to native for SPIR-V #%d.", i));
 
 			shader.code_compressed_bytes.resize(compressed_size);

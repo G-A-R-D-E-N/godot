@@ -30,19 +30,25 @@
 
 #include "editor_atlas_packer.h"
 
+#include "core/error/error_macros.h"
 #include "core/math/geometry_2d.h"
 #include "core/math/math_funcs_binary.h"
 #include "core/math/vector2.h"
 #include "core/math/vector2i.h"
+#include "core/templates/local_vector.h"
 #include "scene/resources/bit_map.h"
+
+#include <cstring>
 
 void EditorAtlasPacker::chart_pack(Vector<Chart> &charts, int &r_width, int &r_height, int p_atlas_max_size, int p_cell_resolution) {
 	int divide_by = MIN(64, p_cell_resolution);
+	const int chart_count = charts.size();
 	Vector<PlottedBitmap> bitmaps;
+	bitmaps.reserve(chart_count);
 
 	int max_w = 0;
 
-	for (int i = 0; i < charts.size(); i++) {
+	for (int i = 0; i < chart_count; i++) {
 		const Chart &chart = charts[i];
 
 		//generate aabb
@@ -63,18 +69,22 @@ void EditorAtlasPacker::chart_pack(Vector<Chart> &charts, int &r_width, int &r_h
 		src_bitmap.instantiate();
 		src_bitmap->create((aabb.size + Vector2(divide_by - 1, divide_by - 1)) / divide_by);
 
-		int w = src_bitmap->get_size().width;
-		int h = src_bitmap->get_size().height;
+		const Size2i bitmap_size = src_bitmap->get_size();
+		int w = bitmap_size.width;
+		int h = bitmap_size.height;
+		const Vector2 max_coord(w - 1, h - 1);
 
 		//plot triangles, using divisor
 
-		for (int j = 0; j < chart.faces.size(); j++) {
+		const int face_count = chart.faces.size();
+		const Chart::Face *faces = chart.faces.ptr();
+		for (int j = 0; j < face_count; j++) {
 			Vector2i v[3];
 			for (int k = 0; k < 3; k++) {
-				Vector2 vtx = chart.vertices[chart.faces[j].vertex[k]];
+				Vector2 vtx = vertices[faces[j].vertex[k]];
 				vtx -= aabb.position;
 				vtx /= divide_by;
-				vtx = vtx.min(Vector2(w - 1, h - 1));
+				vtx = vtx.min(max_coord);
 				v[k] = vtx;
 			}
 
@@ -91,8 +101,8 @@ void EditorAtlasPacker::chart_pack(Vector<Chart> &charts, int &r_width, int &r_h
 
 		//grow by 1 for each side
 
-		int bmw = src_bitmap->get_size().width + 2;
-		int bmh = src_bitmap->get_size().height + 2;
+		int bmw = w + 2;
+		int bmh = h + 2;
 
 		int heights_size = -1;
 		bool transpose = false;
@@ -107,23 +117,25 @@ void EditorAtlasPacker::chart_pack(Vector<Chart> &charts, int &r_width, int &r_h
 
 		Vector<int> top_heights;
 		Vector<int> bottom_heights;
-		top_heights.resize(heights_size);
-		bottom_heights.resize(heights_size);
+		ERR_FAIL_COND(top_heights.resize(heights_size) != OK);
+		ERR_FAIL_COND(bottom_heights.resize(heights_size) != OK);
+		int *top_w = top_heights.ptrw();
+		int *bottom_w = bottom_heights.ptrw();
 
 		for (int x = 0; x < heights_size; x++) {
-			top_heights.write[x] = -1;
-			bottom_heights.write[x] = 0x7FFFFFFF;
+			top_w[x] = -1;
+			bottom_w[x] = 0x7FFFFFFF;
 		}
 
 		for (int x = 0; x < bmw; x++) {
 			for (int y = 0; y < bmh; y++) {
 				bool found_pixel = false;
 				for (int lx = x - 1; lx < x + 2 && !found_pixel; lx++) {
+					int px = lx - 1;
+					if (px < 0 || px >= w) {
+						continue;
+					}
 					for (int ly = y - 1; ly < y + 2 && !found_pixel; ly++) {
-						int px = lx - 1;
-						if (px < 0 || px >= w) {
-							continue;
-						}
 						int py = ly - 1;
 						if (py < 0 || py >= h) {
 							continue;
@@ -136,38 +148,33 @@ void EditorAtlasPacker::chart_pack(Vector<Chart> &charts, int &r_width, int &r_h
 				}
 				if (found_pixel) {
 					if (transpose) {
-						if (x > top_heights[y]) {
-							top_heights.write[y] = x;
+						if (x > top_w[y]) {
+							top_w[y] = x;
 						}
-						if (x < bottom_heights[y]) {
-							bottom_heights.write[y] = x;
+						if (x < bottom_w[y]) {
+							bottom_w[y] = x;
 						}
 					} else {
-						if (y > top_heights[x]) {
-							top_heights.write[x] = y;
+						if (y > top_w[x]) {
+							top_w[x] = y;
 						}
-						if (y < bottom_heights[x]) {
-							bottom_heights.write[x] = y;
+						if (y < bottom_w[x]) {
+							bottom_w[x] = y;
 						}
 					}
 				}
 			}
 		}
 
-		String row;
-		for (int j = 0; j < top_heights.size(); j++) {
-			row += "(" + itos(top_heights[j]) + "-" + itos(bottom_heights[j]) + "),";
-		}
-
 		PlottedBitmap plotted_bitmap;
 		plotted_bitmap.offset = aabb.position;
-		plotted_bitmap.top_heights = top_heights;
-		plotted_bitmap.bottom_heights = bottom_heights;
+		plotted_bitmap.top_heights = std::move(top_heights);
+		plotted_bitmap.bottom_heights = std::move(bottom_heights);
 		plotted_bitmap.chart_index = i;
 		plotted_bitmap.transposed = transpose;
 		plotted_bitmap.area = bmw * bmh;
 
-		bitmaps.push_back(plotted_bitmap);
+		bitmaps.push_back(std::move(plotted_bitmap));
 	}
 
 	bitmaps.sort();
@@ -175,25 +182,28 @@ void EditorAtlasPacker::chart_pack(Vector<Chart> &charts, int &r_width, int &r_h
 	int atlas_max_width = Math::nearest_power_of_2_templated(p_atlas_max_size) / divide_by;
 	int atlas_w = Math::nearest_power_of_2_templated(max_w);
 	int atlas_h;
+	LocalVector<int> heights;
+	const int bitmap_count = bitmaps.size();
+	const PlottedBitmap *bitmaps_ptr = bitmaps.ptr();
+	Chart *charts_w = charts.ptrw();
 	while (true) {
 		atlas_h = 0;
 
 		//do a tetris
-		Vector<int> heights;
 		heights.resize(atlas_w);
-		for (int i = 0; i < atlas_w; i++) {
-			heights.write[i] = 0;
+		int *atlas_ptr = heights.ptr();
+		if (atlas_w > 0) {
+			memset(atlas_ptr, 0, atlas_w * sizeof(int));
 		}
 
-		int *atlas_ptr = heights.ptrw();
-
-		for (int i = 0; i < bitmaps.size(); i++) {
+		for (int i = 0; i < bitmap_count; i++) {
+			const PlottedBitmap &bm = bitmaps_ptr[i];
 			int best_height = 0x7FFFFFFF;
 			int best_height_offset = -1;
-			int w = bitmaps[i].top_heights.size();
+			int w = bm.top_heights.size();
 
-			const int *top_heights = bitmaps[i].top_heights.ptr();
-			const int *bottom_heights = bitmaps[i].bottom_heights.ptr();
+			const int *top_heights = bm.top_heights.ptr();
+			const int *bottom_heights = bm.bottom_heights.ptr();
 
 			for (int j = 0; j <= atlas_w - w; j++) {
 				int height = 0;
@@ -207,6 +217,9 @@ void EditorAtlasPacker::chart_pack(Vector<Chart> &charts, int &r_width, int &r_h
 					int h = MAX(0, atlas_ptr[j + k] - pixmap_h);
 					if (h > height) {
 						height = h;
+						if (height >= best_height) {
+							break;
+						}
 					}
 				}
 
@@ -226,14 +239,14 @@ void EditorAtlasPacker::chart_pack(Vector<Chart> &charts, int &r_width, int &r_h
 			}
 
 			// set
-			Vector2 offset = bitmaps[i].offset;
-			if (bitmaps[i].transposed) {
+			Vector2 offset = bm.offset;
+			if (bm.transposed) {
 				SWAP(offset.x, offset.y);
 			}
 
 			Vector2 final_pos = Vector2(best_height_offset * divide_by, best_height * divide_by) + Vector2(divide_by, divide_by) - offset;
-			charts.write[bitmaps[i].chart_index].final_offset = final_pos;
-			charts.write[bitmaps[i].chart_index].transposed = bitmaps[i].transposed;
+			charts_w[bm.chart_index].final_offset = final_pos;
+			charts_w[bm.chart_index].transposed = bm.transposed;
 		}
 
 		if (atlas_h <= atlas_w * 2 || atlas_w >= atlas_max_width) {

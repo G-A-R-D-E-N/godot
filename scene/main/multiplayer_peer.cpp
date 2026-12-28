@@ -35,14 +35,16 @@
 
 uint32_t MultiplayerPeer::generate_unique_id() const {
 	uint32_t hash = 0;
+	OS *os = OS::get_singleton();
+	const uint32_t user_dir_hash = (uint32_t)os->get_user_data_dir().hash64();
 
 	while (hash == 0 || hash == 1) {
 		hash = hash_murmur3_one_32(
-				(uint32_t)OS::get_singleton()->get_ticks_usec());
+				(uint32_t)os->get_ticks_usec());
 		hash = hash_murmur3_one_32(
-				(uint32_t)OS::get_singleton()->get_unix_time(), hash);
+				(uint32_t)os->get_unix_time(), hash);
 		hash = hash_murmur3_one_32(
-				(uint32_t)OS::get_singleton()->get_user_data_dir().hash64(), hash);
+				user_dir_hash, hash);
 		hash = hash_murmur3_one_32(
 				(uint32_t)((uint64_t)this), hash); // Rely on ASLR heap
 		hash = hash_murmur3_one_32(
@@ -159,8 +161,10 @@ Error MultiplayerPeerExtension::put_packet(const uint8_t *p_buffer, int p_buffer
 	}
 	if (GDVIRTUAL_IS_OVERRIDDEN(_put_packet_script)) {
 		PackedByteArray a;
-		a.resize(p_buffer_size);
-		memcpy(a.ptrw(), p_buffer, p_buffer_size);
+		ERR_FAIL_COND_V(a.resize_uninitialized(p_buffer_size) != OK, ERR_OUT_OF_MEMORY);
+		if (p_buffer_size > 0) {
+			memcpy(a.ptrw(), p_buffer, p_buffer_size);
+		}
 
 		if (!GDVIRTUAL_CALL(_put_packet_script, a, err)) {
 			return FAILED;

@@ -60,17 +60,17 @@ Plane Plane::normalized() const {
 }
 
 Vector3 Plane::get_any_perpendicular_normal() const {
-	static const Vector3 p1 = Vector3(1, 0, 0);
-	static const Vector3 p2 = Vector3(0, 1, 0);
 	Vector3 p;
-
-	if (Math::abs(normal.dot(p1)) > 0.99f) { // if too similar to p1
-		p = p2; // use p2
+	real_t proj;
+	if (Math::abs(normal.x) > 0.99f) {
+		p = Vector3(0, 1, 0);
+		proj = normal.y;
 	} else {
-		p = p1; // use p1
+		p = Vector3(1, 0, 0);
+		proj = normal.x;
 	}
 
-	p -= normal * normal.dot(p);
+	p -= normal * proj;
 	p.normalize();
 
 	return p;
@@ -79,21 +79,21 @@ Vector3 Plane::get_any_perpendicular_normal() const {
 /* intersections */
 
 bool Plane::intersect_3(const Plane &p_plane1, const Plane &p_plane2, Vector3 *r_result) const {
-	const Plane &p_plane0 = *this;
-	Vector3 normal0 = p_plane0.normal;
-	Vector3 normal1 = p_plane1.normal;
-	Vector3 normal2 = p_plane2.normal;
+	const Vector3 &normal0 = normal;
+	const Vector3 &normal1 = p_plane1.normal;
+	const Vector3 &normal2 = p_plane2.normal;
 
-	real_t denom = vec3_cross(normal0, normal1).dot(normal2);
+	const Vector3 n0_cross_n1 = vec3_cross(normal0, normal1);
+	real_t denom = n0_cross_n1.dot(normal2);
 
 	if (Math::is_zero_approx(denom)) {
 		return false;
 	}
 
 	if (r_result) {
-		*r_result = ((vec3_cross(normal1, normal2) * p_plane0.d) +
+		*r_result = ((vec3_cross(normal1, normal2) * d) +
 							(vec3_cross(normal2, normal0) * p_plane1.d) +
-							(vec3_cross(normal0, normal1) * p_plane2.d)) /
+							(n0_cross_n1 * p_plane2.d)) /
 				denom;
 	}
 
@@ -101,8 +101,7 @@ bool Plane::intersect_3(const Plane &p_plane1, const Plane &p_plane2, Vector3 *r
 }
 
 bool Plane::intersects_ray(const Vector3 &p_from, const Vector3 &p_dir, Vector3 *p_intersection) const {
-	Vector3 segment = p_dir;
-	real_t den = normal.dot(segment);
+	real_t den = normal.dot(p_dir);
 
 	if (Math::is_zero_approx(den)) {
 		return false;
@@ -116,7 +115,7 @@ bool Plane::intersects_ray(const Vector3 &p_from, const Vector3 &p_dir, Vector3 
 	}
 
 	dist = -dist;
-	*p_intersection = p_from + segment * dist;
+	*p_intersection = p_from + p_dir * dist;
 
 	return true;
 }

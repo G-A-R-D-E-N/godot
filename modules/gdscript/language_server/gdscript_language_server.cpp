@@ -80,10 +80,12 @@ void GDScriptLanguageServer::_notification(int p_what) {
 void GDScriptLanguageServer::thread_main(void *p_userdata) {
 	set_current_thread_safe_for_nodes(true);
 	GDScriptLanguageServer *self = static_cast<GDScriptLanguageServer *>(p_userdata);
+	GDScriptLanguageProtocol *protocol = GDScriptLanguageProtocol::get_singleton();
+	OS *os = OS::get_singleton();
 	while (self->thread_running) {
 		// Poll 20 times per second
-		GDScriptLanguageProtocol::get_singleton()->poll(self->poll_limit_usec);
-		OS::get_singleton()->delay_usec(50000);
+		protocol->poll(self->poll_limit_usec);
+		os->delay_usec(50000);
 	}
 }
 

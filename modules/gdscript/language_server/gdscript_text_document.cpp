@@ -161,6 +161,7 @@ Array GDScriptTextDocument::documentHighlight(const Dictionary &p_params) {
 	if (symbol) {
 		String path = GDScriptLanguageProtocol::get_singleton()->get_workspace()->get_file_path(params.textDocument.uri);
 		Vector<LSP::Location> usages = GDScriptLanguageProtocol::get_singleton()->get_workspace()->find_usages_in_file(*symbol, path);
+		arr.reserve(usages.size());
 
 		for (const LSP::Location &usage : usages) {
 			LSP::DocumentHighlight highlight;
@@ -209,12 +210,12 @@ Array GDScriptTextDocument::references(const Dictionary &p_params) {
 		res.resize(usages.size());
 		int declaration_adjustment = 0;
 		for (int i = 0; i < usages.size(); i++) {
-			LSP::Location usage = usages[i];
+			const LSP::Location &usage = usages[i];
 			if (!params.context.includeDeclaration && usage.range == symbol->range) {
 				declaration_adjustment++;
 				continue;
 			}
-			res[i - declaration_adjustment] = usages[i].to_json();
+			res[i - declaration_adjustment] = usage.to_json();
 		}
 
 		if (declaration_adjustment > 0) {
@@ -235,7 +236,7 @@ Dictionary GDScriptTextDocument::resolve(const Dictionary &p_params) {
 	const LSP::DocumentSymbol *symbol = nullptr;
 
 	if (data.get_type() == Variant::DICTIONARY) {
-		params.load(p_params["data"]);
+		params.load(data);
 		symbol = GDScriptLanguageProtocol::get_singleton()->get_workspace()->resolve_symbol(params, item.label, item.kind == LSP::CompletionItemKind::Method || item.kind == LSP::CompletionItemKind::Function);
 	}
 
@@ -271,6 +272,7 @@ Array GDScriptTextDocument::documentLink(const Dictionary &p_params) {
 
 	List<LSP::DocumentLink> links;
 	GDScriptLanguageProtocol::get_singleton()->get_workspace()->resolve_document_links(params.textDocument.uri, links);
+	ret.reserve(links.size());
 	for (const LSP::DocumentLink &E : links) {
 		ret.push_back(E.to_json());
 	}
@@ -295,6 +297,7 @@ Variant GDScriptTextDocument::hover(const Dictionary &p_params) {
 		Array contents;
 		List<const LSP::DocumentSymbol *> list;
 		GDScriptLanguageProtocol::get_singleton()->resolve_related_symbols(params, list);
+		contents.reserve(list.size());
 		const HashSet<String> &allowed_tags = GDScriptLanguageProtocol::get_singleton()->get_client_markdown_allowed_html_tags();
 		for (const LSP::DocumentSymbol *&E : list) {
 			if (const LSP::DocumentSymbol *s = E) {
@@ -395,6 +398,7 @@ Array GDScriptTextDocument::find_symbols(const LSP::TextDocumentPositionParams &
 	} else if (GDScriptLanguageProtocol::get_singleton()->is_smart_resolve_enabled()) {
 		List<const LSP::DocumentSymbol *> list;
 		GDScriptLanguageProtocol::get_singleton()->resolve_related_symbols(p_location, list);
+		arr.reserve(list.size());
 		for (const LSP::DocumentSymbol *&E : list) {
 			if (const LSP::DocumentSymbol *s = E) {
 				if (!s->uri.is_empty()) {

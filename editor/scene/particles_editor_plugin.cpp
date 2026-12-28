@@ -31,6 +31,7 @@
 #include "particles_editor_plugin.h"
 
 #include "core/object/callable_mp.h"
+#include "core/string/string_name.h"
 #include "editor/docks/scene_tree_dock.h"
 #include "editor/editor_undo_redo_manager.h"
 #include "editor/settings/editor_settings.h"
@@ -62,7 +63,7 @@ void ParticlesEditorPlugin::_notification(int p_what) {
 
 bool ParticlesEditorPlugin::need_show_lifetime_dialog(SpinBox *p_seconds) {
 	// Add one second to the default generation lifetime, since the progress is updated every second.
-	p_seconds->set_value(MAX(1.0, std::trunc(edited_node->get("lifetime").operator double()) + 1.0));
+	p_seconds->set_value(MAX(1.0, std::trunc(edited_node->get(SNAME("lifetime")).operator double()) + 1.0));
 
 	if (p_seconds->get_value() >= 11.0 + CMP_EPSILON) {
 		// Only pop up the time dialog if the particle's lifetime is long enough to warrant shortening it.
@@ -85,7 +86,7 @@ void ParticlesEditorPlugin::_menu_callback(int p_idx) {
 		} break;
 
 		case MENU_RESTART: {
-			edited_node->call("restart");
+			edited_node->call(SNAME("restart"));
 		}
 	}
 }
@@ -109,7 +110,7 @@ ParticlesEditorPlugin::ParticlesEditorPlugin() {
 	menu = memnew(MenuButton);
 	menu->set_switch_on_hover(true);
 	menu->set_flat(false);
-	menu->set_theme_type_variation("FlatMenuButtonNoIconTint");
+	menu->set_theme_type_variation(SNAME("FlatMenuButtonNoIconTint"));
 	toolbar->add_child(menu);
 	menu->get_popup()->connect(SceneStringName(id_pressed), callable_mp(this, &ParticlesEditorPlugin::_menu_callback));
 }

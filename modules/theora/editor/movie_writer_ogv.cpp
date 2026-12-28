@@ -42,15 +42,27 @@ void MovieWriterOGV::push_audio(const int32_t *p_audio_data) {
 	float **vorbis_buffer = vorbis_analysis_buffer(&vd, audio_frames);
 
 	// Deinterleave samples.
-	uint32_t count = 0;
-	for (uint32_t i = 0; i < audio_frames; i++) {
-		for (uint32_t j = 0; j < audio_ch; j++) {
-			vorbis_buffer[j][i] = p_audio_data[count] / 2147483647.f;
-			count++;
+	static constexpr float INV_SCALE = 1.0f / 2147483647.f;
+	const uint32_t frames = audio_frames;
+	const uint32_t channels = audio_ch;
+	if (channels == 2) {
+		float *ch0 = vorbis_buffer[0];
+		float *ch1 = vorbis_buffer[1];
+		for (uint32_t i = 0; i < frames; i++) {
+			ch0[i] = p_audio_data[i * 2] * INV_SCALE;
+			ch1[i] = p_audio_data[i * 2 + 1] * INV_SCALE;
+		}
+	} else {
+		uint32_t count = 0;
+		for (uint32_t i = 0; i < frames; i++) {
+			for (uint32_t j = 0; j < channels; j++) {
+				vorbis_buffer[j][i] = p_audio_data[count] * INV_SCALE;
+				count++;
+			}
 		}
 	}
 
-	vorbis_analysis_wrote(&vd, audio_frames);
+	vorbis_analysis_wrote(&vd, frames);
 }
 
 void MovieWriterOGV::pull_audio(bool p_last) {
@@ -74,11 +86,11 @@ void MovieWriterOGV::pull_audio(bool p_last) {
 }
 
 void MovieWriterOGV::push_video(const Ref<Image> &p_image) {
-	PackedByteArray data = p_image->get_data();
+	uint8_t *src = const_cast<uint8_t *>(p_image->ptr());
 	if (p_image->get_format() == Image::FORMAT_RGBA8) {
-		rgba2yuv420(y, u, v, data.ptrw(), p_image->get_width(), p_image->get_height());
+		rgba2yuv420(y, u, v, src, p_image->get_width(), p_image->get_height());
 	} else {
-		rgb2yuv420(y, u, v, data.ptrw(), p_image->get_width(), p_image->get_height());
+		rgb2yuv420(y, u, v, src, p_image->get_width(), p_image->get_height());
 	}
 	th_encode_ycbcr_in(td, ycbcr);
 }
@@ -226,9 +238,7 @@ Error MovieWriterOGV::write_begin(const Size2i &p_movie_size, uint32_t p_fps, co
 		}
 		ret = th_encode_ctl(td, TH_ENCCTL_SET_SPLEVEL, &speed, sizeof(speed));
 		if (ret < 0) {
-			if (ret < 0) {
-				WARN_PRINT(vformat("Couldn't set speed level to %d of %d.", speed, speed_max));
-			}
+			WARN_PRINT(vformat("Couldn't set speed level to %d of %d.", speed, speed_max));
 			if (speed > speed_max) {
 				WARN_PRINT(vformat("Setting speed level to %d instead.", speed_max));
 			}
@@ -343,8 +353,12 @@ void MovieWriterOGV::save_page(ogg_page page) {
 	backup_page.header_len = page.header_len;
 	backup_page.body = backup_page_data + page.header_len;
 	backup_page.body_len = page.body_len;
-	memcpy(backup_page.header, page.header, page.header_len);
-	memcpy(backup_page.body, page.body, page.body_len);
+	if (page.header_len > 0) {
+		memcpy(backup_page.header, page.header, page.header_len);
+	}
+	if (page.body_len > 0) {
+		memcpy(backup_page.body, page.body, page.body_len);
+	}
 }
 
 void MovieWriterOGV::restore_page(ogg_page *page) {
@@ -370,21 +384,27 @@ void MovieWriterOGV::write_to_file(bool p_finish) {
 	}
 
 	bool finishing = p_finish && (audio_flag || video_flag);
+	double audiotime = audio_flag ? vorbis_granule_time(&vd, ogg_page_granulepos(&audio_page)) : 0.0;
+	double videotime = video_flag ? th_granule_time(td, ogg_page_granulepos(&video_page)) : 0.0;
 	while (finishing || (audio_flag && video_flag)) {
-		double audiotime = vorbis_granule_time(&vd, ogg_page_granulepos(&audio_page));
-		double videotime = th_granule_time(td, ogg_page_granulepos(&video_page));
-		bool video_first = audiotime >= videotime;
+		bool video_first = !audio_flag || audiotime >= videotime;
 
 		if (video_flag && video_first) {
 			// Flush a video page.
 			f->store_buffer(video_page.header, video_page.header_len);
 			f->store_buffer(video_page.body, video_page.body_len);
 			video_flag = ogg_stream_flush(&to, &video_page) > 0;
+			if (video_flag) {
+				videotime = th_granule_time(td, ogg_page_granulepos(&video_page));
+			}
 		} else {
 			// Flush an audio page.
 			f->store_buffer(audio_page.header, audio_page.header_len);
 			f->store_buffer(audio_page.body, audio_page.body_len);
 			audio_flag = ogg_stream_flush(&vo, &audio_page) > 0;
+			if (audio_flag) {
+				audiotime = vorbis_granule_time(&vd, ogg_page_granulepos(&audio_page));
+			}
 		}
 		finishing = p_finish && (audio_flag || video_flag);
 	}

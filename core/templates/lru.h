@@ -65,10 +65,12 @@ public:
 				BeforeEvict((*e)->get().key, (*e)->get().data);
 			}
 			GODOT_GCC_WARNING_POP
-			_list.erase(*e);
-			_map.erase(p_key);
+			Element old = *e;
+			*e = n;
+			_list.erase(old);
+		} else {
+			_map.insert(p_key, n);
 		}
-		_map[p_key] = _list.front();
 
 		while (_map.size() > capacity) {
 			Element d = _list.back();
@@ -94,13 +96,13 @@ public:
 	}
 
 	bool erase(const TKey &p_key) {
-		Element *e = _map.getptr(p_key);
+		typename HashMap<TKey, Element, Hasher, Comparator>::Iterator e = _map.find(p_key);
 		if (!e) {
 			return false;
 		}
-		_list.move_to_front(*e);
-		_map.erase(p_key);
-		_list.pop_front();
+		Element elem = e->value;
+		_map.remove(e);
+		_list.erase(elem);
 		return true;
 	}
 

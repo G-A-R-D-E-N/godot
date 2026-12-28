@@ -6,8 +6,27 @@ Every pull request must add at least one timestamped entry below describing what
 
 Format: `- [YYYY-MM-DD HH:MM UTC] Clear description of what the PR changes.`
 
+- [2026-12-27 17:15 UTC] Synchronize AudioServer bus mutations, routing snapshot reclamation, mix callback teardown, channel lookups, and guard null audio effect instances.
+- [2026-12-27 19:11 UTC] Optimize CPU texture mip alpha-coverage and Toksvig AA loops, remove redundant SPIR-V smolv copy in Vulkan shader container, and reserve/hoist terrain LOD lookups.
+- [2026-12-27 19:07 UTC] Optimize GTAO, TAA resolve, SSIL, SSIL blur, and screen-space contact shadow compute shaders by eliminating redundant depth gathers, duplicate velocity loads, and non-finite bit checks.
+- [2026-12-27 18:41 UTC] Eliminate per-entry heap reallocs in RD pipeline/uniform caches and cache per-frame singletons in VisBuf surface uploads.
+- [2026-12-27 17:15 UTC] Fix Jolt area/body callback re-entrancy and deferred destruction, and guard detached body direct-state space lookups.
+- [2026-12-27 17:12 UTC] Guard transfer-worker staging buffer allocation and `buffer_map` calls in `RenderingDevice` to prevent null buffer/pointer crashes and worker pool leaks on allocation or map failure.
+- [2026-12-27 23:34 UTC] Consolidate 32 audited C++ hot-path optimizations across RenderingDeviceGraph, Vulkan context, viewport/canvas/cluster rendering, StyleBox/Timer/FastNoise/glTF/Jolt runtime paths, and editor gizmos/importers/debugger (supersedes non-overlapping files of #591 and #593; includes audited batches HZ-IC).
+- [2026-12-27 23:33 UTC] Consolidate 95 audited C++ hot-path optimizations across editor inspectors, exporters, importers, ObjectDB views, 3D gizmos, dialogs, OpenXR/glTF/FBX/WAV/SVG/noise/physics/debugger tools (supersedes #705, #706; includes audited batches HO-HY).
+- [2026-12-27 23:32 UTC] Consolidate 95 audited C++ hot-path optimizations across server managers, core string/math/IO, Windows WGL/DXIL/GLES3, Jolt/OpenXR/GDScript/ICU/TLS/Mono, and editor folding/highlighters/profilers/importers/gizmos (supersedes #698, #701, #702, #703; includes audited batches HL-HN).
+- [2026-12-27 23:29 UTC] Consolidate 95 audited C++ hot-path optimizations across OpenXR extensions, Jolt and 2D/3D physics, navigation, glTF, Windows drivers, WebSocket/ZIP/audio, core/scene paths, and editor tools (supersedes #693, #694, #695, #697; includes audited batches HI-HK).
+- [2026-12-27 23:28 UTC] Consolidate 95 audited C++ hot-path optimizations across scene 2D/3D/GUI nodes, audio DSP effects, scene resources/textures/worlds, IO/media codecs, 3D IK/skeletons, 2D/3D physics, networking, and editor tools (supersedes #685, #686, #687, #691; includes audited batches HF-HH).
+- [2026-12-27 23:27 UTC] Consolidate 98 audited C++ hot-path optimizations across core I/O/math, D3D12/GLES3/Windows drivers, Jolt/Godot physics, audio DSP, OpenXR, networking, and 2D/3D/GUI scene nodes (supersedes #623, #652, #682, #683, #684).
+- [2026-12-27 21:31 UTC] Optimize CPU BC1/BC2/BC3/BC4/BC5/BC7 texture baker encoders with O(1) RGTC lookup, early-exit SSE pruning, precomputed BC7 palettes, deferred mode-1 packing, and zero-copy RGTC plane extraction.
+- [2026-12-27 23:44 UTC] Hoist COW vector writes and single-lookup maps across audio effects, textures, physics, navigation, and resources, with checked vector resizes.
+- [2026-12-27 23:44 UTC] Hoist COW vector write pointers and remove redundant lookups across CodeEdit, GDScriptVM, Viewport, Navigation, CharacterBody, TextServer, and Audio effects.
+- [2026-12-27 23:44 UTC] Reduce SceneTree COW copies, per-frame animation/audio allocations, PCK overhead, and nested map lookups across 30 core, scene, animation, UI, and server files.
+- [2026-12-27 23:45 UTC] Split cross-pipeline compute barriers and reduce Post-FX, SMAA, compositor, VisBuf, and MediaRenderer per-frame allocations.
 - [2026-12-27 17:15 UTC] Harden audio effects against reverb spread buffer overruns, recording worker data races, invalid capture lengths, and spectrum analyzer divide-by-zero.
 - [2026-12-27 18:50 UTC] Cancel queued async navigation region iteration builds and drain them inline in `NavRegion3D` and `NavRegion2D` destructors so unloading regions never stalls the main thread behind a busy `WorkerThreadPool`.
+- [2026-12-27 20:26 UTC] Drain background-thread `PhysicsServer3D` shape `free_rid` bursts under a per-tick time budget (`physics/3d/background_free_budget_usec`, default 1000 us with adaptive catch-up) in `PhysicsServer3DWrapMT`, keeping body/area frees immediate and preventing 46-52 ms post-GC finalizer stalls on the main thread.
+- [2026-12-27 20:22 UTC] Double-buffer `CommandQueueMT::_flush()` to execute swapped batches in-place without per-command mutex ping-pong or `memcpy`, and bound non-pump flushes to one swapped snapshot unless sync waiters or re-entrant pushes are pending.
 - [2026-12-27 17:18 UTC] Update README, AGENTS.md, and CONTRIBUTING.md to Godot 4.9, remove em dashes, and add a newcomer and AI-assisted (Claude/GPT/Gemini) contributor guide.
 - [2026-12-27 17:12 UTC] Default GodotPlugins.runtimeconfig.json to .NET Server GC with 8 heaps and ConserveMemory=5 so direct editor-binary runs avoid Workstation GC frame stalls.
 - [2026-12-27 16:16 UTC] Update README with Garden Engine branding, official logo, Game Support Roadmap graphic, and fork-PR contribution guide.
@@ -21,6 +40,11 @@ previous feature release. It is equivalent to the listings on our
 
 Changelogs for earlier feature releases are available in their respective Git
 branches, and linked at the [end of this file](#Past-releases).
+
+## Unreleased
+
+- [2026-12-27 16:22 UTC] Add GardenCore GPU upscaling capability matrix, Streamline/FidelityFX ABIs and backends, and Anti-Lag 2 wrapper (with pre-device/device-bound Streamline init, checked FFX teardown, Ada workstation name fallback, and frame-generation off semantics).
+- [2026-12-27 15:54 UTC] Add shared Streamline runtime owner, VK_AMD_anti_lag feature support, RenderingServer adapter/upscaling metadata APIs, and decoupled Vulkan swapchain/present hooks.
 
 ## 4.8 - 2026-12-10
 

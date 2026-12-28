@@ -96,23 +96,27 @@ Error ResourceImporterCSVTranslation::import(ResourceUID::ID p_source_id, const 
 	int context_column = -1;
 	int plural_column = -1;
 	{
+		TranslationServer *ts = TranslationServer::get_singleton();
 		const Vector<String> line = f->get_csv_line(delimiter);
-		for (int i = 1; i < line.size(); i++) {
-			if (line[i].left(1) == "_") {
+		const int header_cols = line.size();
+		const String context_header = "?context";
+		const String plural_header = "?plural";
+		for (int i = 1; i < header_cols; i++) {
+			if (line[i].begins_with("_")) {
 				continue;
 			}
-			if (line[i].to_lower() == "?context") {
+			if (line[i].nocasecmp_to(context_header) == 0) {
 				ERR_CONTINUE_MSG(context_column != -1, "Error importing CSV translation: Multiple '?context' columns found. Only one is allowed. Subsequent ones will be ignored.");
 				context_column = i;
 				continue;
 			}
-			if (line[i].to_lower() == "?plural") {
+			if (line[i].nocasecmp_to(plural_header) == 0) {
 				ERR_CONTINUE_MSG(plural_column != -1, "Error importing CSV translation: Multiple '?plural' columns found. Only one is allowed. Subsequent ones will be ignored.");
 				plural_column = i;
 				continue;
 			}
 
-			const String locale = TranslationServer::get_singleton()->standardize_locale(line[i]);
+			const String locale = ts->standardize_locale(line[i]);
 			ERR_CONTINUE_MSG(locale.is_empty(), vformat("Error importing CSV translation: Invalid locale format '%s', should be 'language_Script_COUNTRY_VARIANT@extra'. This column will be ignored.", line[i]));
 
 			Ref<Translation> translation;
@@ -138,23 +142,28 @@ Error ResourceImporterCSVTranslation::import(ResourceUID::ID p_source_id, const 
 		String plural_msgid;
 		String plural_msgctxt;
 		HashMap<int, Vector<String>> plural_msgstrs;
+		const String pluralrule_key = "?pluralrule";
 
 		do {
 			const Vector<String> line = f->get_csv_line(delimiter);
+			const int cols = line.size();
 
 			// Skip empty lines.
-			if (line.size() == 1 && line[0].is_empty()) {
+			if (cols == 1 && line[0].is_empty()) {
 				continue;
 			}
 
-			if (line[0].to_lower() == "?pluralrule") {
-				for (int i = 1; i < line.size(); i++) {
-					if (line[i].is_empty() || !column_to_translation.has(i)) {
+			if (line[0].nocasecmp_to(pluralrule_key) == 0) {
+				for (int i = 1; i < cols; i++) {
+					if (line[i].is_empty()) {
 						continue;
 					}
-					Ref<Translation> translation = column_to_translation[i];
-					ERR_CONTINUE_MSG(!translation->get_plural_rules_override().is_empty(), vformat("Error importing CSV translation: Multiple '?pluralrule' definitions found for locale '%s'. Only one is allowed. Subsequent ones will be ignored.", translation->get_locale()));
-					translation->set_plural_rules_override(line[i]);
+					Ref<Translation> *tr = column_to_translation.getptr(i);
+					if (!tr) {
+						continue;
+					}
+					ERR_CONTINUE_MSG(!(*tr)->get_plural_rules_override().is_empty(), vformat("Error importing CSV translation: Multiple '?pluralrule' definitions found for locale '%s'. Only one is allowed. Subsequent ones will be ignored.", (*tr)->get_locale()));
+					(*tr)->set_plural_rules_override(line[i]);
 				}
 				continue;
 			}
@@ -165,11 +174,11 @@ Error ResourceImporterCSVTranslation::import(ResourceUID::ID p_source_id, const 
 			}
 
 			// It's okay if you define context or plural columns but don't use them.
-			const String msgctxt = (context_column != -1 && context_column < line.size()) ? line[context_column] : String();
+			const String msgctxt = (context_column != -1 && context_column < cols) ? line[context_column] : String();
 			if (!msgctxt.is_empty()) {
 				context_used = true;
 			}
-			const String msgid_plural = (plural_column != -1 && plural_column < line.size()) ? line[plural_column] : String();
+			const String msgid_plural = (plural_column != -1 && plural_column < cols) ? line[plural_column] : String();
 			if (!msgid_plural.is_empty()) {
 				plural_used = true;
 			}
@@ -178,11 +187,10 @@ Error ResourceImporterCSVTranslation::import(ResourceUID::ID p_source_id, const 
 			if (reading_plural_rows && (!msgid.is_empty() || !msgctxt.is_empty() || !msgid_plural.is_empty())) {
 				reading_plural_rows = false;
 
-				for (KeyValue<int, Ref<Translation>> E : column_to_translation) {
-					Ref<Translation> translation = E.value;
-					const Vector<String> &msgstrs = plural_msgstrs[E.key];
-					if (!msgstrs.is_empty()) {
-						translation->add_plural_message(plural_msgid, msgstrs, plural_msgctxt);
+				for (const KeyValue<int, Ref<Translation>> &E : column_to_translation) {
+					const Vector<String> *msgstrs = plural_msgstrs.getptr(E.key);
+					if (msgstrs && !msgstrs->is_empty()) {
+						E.value->add_plural_message(plural_msgid, *msgstrs, plural_msgctxt);
 					}
 				}
 				plural_msgstrs.clear();
@@ -195,8 +203,9 @@ Error ResourceImporterCSVTranslation::import(ResourceUID::ID p_source_id, const 
 				plural_msgctxt = msgctxt;
 			}
 
-			for (int i = 1; i < line.size(); i++) {
-				if (!column_to_translation.has(i)) {
+			for (int i = 1; i < cols; i++) {
+				Ref<Translation> *tr = column_to_translation.getptr(i);
+				if (!tr) {
 					continue;
 				}
 				const String msgstr = unescape_translations ? line[i].c_unescape() : line[i];
@@ -206,17 +215,16 @@ Error ResourceImporterCSVTranslation::import(ResourceUID::ID p_source_id, const 
 				if (reading_plural_rows) {
 					plural_msgstrs[i].push_back(msgstr);
 				} else {
-					column_to_translation[i]->add_message(msgid, msgstr, msgctxt);
+					(*tr)->add_message(msgid, msgstr, msgctxt);
 				}
 			}
 		} while (!f->eof_reached());
 
 		if (reading_plural_rows) {
-			for (KeyValue<int, Ref<Translation>> E : column_to_translation) {
-				Ref<Translation> translation = E.value;
-				const Vector<String> &msgstrs = plural_msgstrs[E.key];
-				if (!msgstrs.is_empty()) {
-					translation->add_plural_message(plural_msgid, msgstrs, plural_msgctxt);
+			for (const KeyValue<int, Ref<Translation>> &E : column_to_translation) {
+				const Vector<String> *msgstrs = plural_msgstrs.getptr(E.key);
+				if (msgstrs && !msgstrs->is_empty()) {
+					E.value->add_plural_message(plural_msgid, *msgstrs, plural_msgctxt);
 				}
 			}
 		}
@@ -232,11 +240,15 @@ Error ResourceImporterCSVTranslation::import(ResourceUID::ID p_source_id, const 
 		} break;
 	}
 
-	for (KeyValue<int, Ref<Translation>> E : column_to_translation) {
+	const String base_name = p_source_file.get_basename();
+	ResourceUID *resource_uid = ResourceUID::get_singleton();
+
+	for (const KeyValue<int, Ref<Translation>> &E : column_to_translation) {
 		Ref<Translation> xlt = E.value;
+		const String locale = xlt->get_locale();
 
 		if (xlt->get_message_count() == 0) {
-			WARN_PRINT(vformat("Locale '%s' does not contain any translation. This locale will be ignored.", xlt->get_locale()));
+			WARN_PRINT(vformat("Locale '%s' does not contain any translation. This locale will be ignored.", locale));
 			continue;
 		}
 
@@ -245,17 +257,17 @@ Error ResourceImporterCSVTranslation::import(ResourceUID::ID p_source_id, const 
 			if (cxl->generate(xlt)) {
 				xlt = cxl;
 			} else {
-				WARN_PRINT(vformat("Failed to compress locale '%s'.", xlt->get_locale()));
+				WARN_PRINT(vformat("Failed to compress locale '%s'.", locale));
 			}
 		}
 
-		String save_path = p_source_file.get_basename() + "." + xlt->get_locale() + ".translation";
-		ResourceUID::ID save_id = hash64_murmur3_64(xlt->get_locale().hash64(), p_source_id) & 0x7FFFFFFFFFFFFFFF;
-		bool uid_already_exists = ResourceUID::get_singleton()->has_id(save_id);
+		String save_path = base_name + "." + locale + ".translation";
+		ResourceUID::ID save_id = hash64_murmur3_64(locale.hash64(), p_source_id) & 0x7FFFFFFFFFFFFFFF;
+		bool uid_already_exists = resource_uid->has_id(save_id);
 		if (uid_already_exists) {
 			// Avoid creating a new file with a duplicate UID.
 			// Always use this UID, even if the user has moved it to a different path.
-			save_path = ResourceUID::get_singleton()->get_id_path(save_id);
+			save_path = resource_uid->get_id_path(save_id);
 		}
 
 		ResourceSaver::save(xlt, save_path);

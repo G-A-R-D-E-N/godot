@@ -47,12 +47,13 @@ void TouchScreenButton::set_texture_normal(const Ref<Texture2D> &p_texture) {
 	if (texture_normal == p_texture) {
 		return;
 	}
+	const Callable cb = callable_mp((CanvasItem *)this, &CanvasItem::queue_redraw);
 	if (texture_normal.is_valid()) {
-		texture_normal->disconnect(CoreStringName(changed), callable_mp((CanvasItem *)this, &CanvasItem::queue_redraw));
+		texture_normal->disconnect(CoreStringName(changed), cb);
 	}
 	texture_normal = p_texture;
 	if (texture_normal.is_valid()) {
-		texture_normal->connect(CoreStringName(changed), callable_mp((CanvasItem *)this, &CanvasItem::queue_redraw), CONNECT_REFERENCE_COUNTED);
+		texture_normal->connect(CoreStringName(changed), cb, CONNECT_REFERENCE_COUNTED);
 	}
 	queue_redraw();
 }
@@ -65,12 +66,13 @@ void TouchScreenButton::set_texture_pressed(const Ref<Texture2D> &p_texture_pres
 	if (texture_pressed == p_texture_pressed) {
 		return;
 	}
+	const Callable cb = callable_mp((CanvasItem *)this, &CanvasItem::queue_redraw);
 	if (texture_pressed.is_valid()) {
-		texture_pressed->disconnect(CoreStringName(changed), callable_mp((CanvasItem *)this, &CanvasItem::queue_redraw));
+		texture_pressed->disconnect(CoreStringName(changed), cb);
 	}
 	texture_pressed = p_texture_pressed;
 	if (texture_pressed.is_valid()) {
-		texture_pressed->connect(CoreStringName(changed), callable_mp((CanvasItem *)this, &CanvasItem::queue_redraw), CONNECT_REFERENCE_COUNTED);
+		texture_pressed->connect(CoreStringName(changed), cb, CONNECT_REFERENCE_COUNTED);
 	}
 	queue_redraw();
 }
@@ -91,12 +93,13 @@ void TouchScreenButton::set_shape(const Ref<Shape2D> &p_shape) {
 	if (shape == p_shape) {
 		return;
 	}
+	const Callable cb = callable_mp((CanvasItem *)this, &CanvasItem::queue_redraw);
 	if (shape.is_valid()) {
-		shape->disconnect_changed(callable_mp((CanvasItem *)this, &CanvasItem::queue_redraw));
+		shape->disconnect_changed(cb);
 	}
 	shape = p_shape;
 	if (shape.is_valid()) {
-		shape->connect_changed(callable_mp((CanvasItem *)this, &CanvasItem::queue_redraw));
+		shape->connect_changed(cb);
 	}
 	queue_redraw();
 }
@@ -136,19 +139,20 @@ void TouchScreenButton::_notification(int p_what) {
 
 			Rect2 dst_rect(Point2(), texture_normal.is_valid() ? texture_normal->get_size() : Size2());
 
-			AccessibilityServer::get_singleton()->update_set_role(ae, AccessibilityServerEnums::AccessibilityRole::ROLE_BUTTON);
+			AccessibilityServer *as = AccessibilityServer::get_singleton();
+			as->update_set_role(ae, AccessibilityServerEnums::AccessibilityRole::ROLE_BUTTON);
 
-			AccessibilityServer::get_singleton()->update_add_action(ae, AccessibilityServerEnums::AccessibilityAction::ACTION_CLICK, callable_mp(this, &TouchScreenButton::_accessibility_action_click));
+			as->update_add_action(ae, AccessibilityServerEnums::AccessibilityAction::ACTION_CLICK, callable_mp(this, &TouchScreenButton::_accessibility_action_click));
 
-			AccessibilityServer::get_singleton()->update_set_transform(ae, get_transform());
-			AccessibilityServer::get_singleton()->update_set_bounds(ae, dst_rect);
+			as->update_set_transform(ae, get_transform());
+			as->update_set_bounds(ae, dst_rect);
 		} break;
 
 		case NOTIFICATION_DRAW: {
 			if (!is_inside_tree()) {
 				return;
 			}
-			if (!Engine::get_singleton()->is_editor_hint() && !DisplayServer::get_singleton()->is_touchscreen_available() && visibility == VISIBILITY_TOUCHSCREEN_ONLY) {
+			if (visibility == VISIBILITY_TOUCHSCREEN_ONLY && !Engine::get_singleton()->is_editor_hint() && !DisplayServer::get_singleton()->is_touchscreen_available()) {
 				return;
 			}
 
@@ -187,12 +191,13 @@ void TouchScreenButton::_notification(int p_what) {
 		} break;
 
 		case NOTIFICATION_ENTER_TREE: {
-			if (!Engine::get_singleton()->is_editor_hint() && !DisplayServer::get_singleton()->is_touchscreen_available() && visibility == VISIBILITY_TOUCHSCREEN_ONLY) {
+			const bool is_editor = Engine::get_singleton()->is_editor_hint();
+			if (visibility == VISIBILITY_TOUCHSCREEN_ONLY && !is_editor && !DisplayServer::get_singleton()->is_touchscreen_available()) {
 				return;
 			}
 			queue_redraw();
 
-			if (!Engine::get_singleton()->is_editor_hint()) {
+			if (!is_editor) {
 				set_process_input(is_visible_in_tree());
 			}
 		} break;
@@ -248,7 +253,7 @@ void TouchScreenButton::input(const Ref<InputEvent> &p_event) {
 	const InputEventScreenTouch *st = Object::cast_to<InputEventScreenTouch>(*p_event);
 
 	if (passby_press) {
-		const InputEventScreenDrag *sd = Object::cast_to<InputEventScreenDrag>(*p_event);
+		const InputEventScreenDrag *sd = st ? nullptr : Object::cast_to<InputEventScreenDrag>(*p_event);
 
 		if (st && !st->is_pressed() && finger_pressed == st->get_index()) {
 			_release();
@@ -466,6 +471,6 @@ TouchScreenButton::TouchScreenButton() {
 	unit_rect->set_size(Vector2(1, 1));
 
 #if defined(DEBUG_ENABLED) && !defined(PHYSICS_2D_DISABLED)
-	PhysicsServer2D::get_singleton()->connect("_debug_changed", callable_mp((CanvasItem *)this, &CanvasItem::queue_redraw));
+	PhysicsServer2D::get_singleton()->connect(SNAME("_debug_changed"), callable_mp((CanvasItem *)this, &CanvasItem::queue_redraw));
 #endif
 }

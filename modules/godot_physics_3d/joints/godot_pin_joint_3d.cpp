@@ -59,6 +59,17 @@ bool GodotPinJoint3D::setup(real_t p_step) {
 
 	m_appliedImpulse = real_t(0.);
 
+	const Transform3D &xform_A = A->get_transform();
+	const Transform3D &xform_B = B->get_transform();
+	const Basis inv_inertia_axes_A = A->get_principal_inertia_axes().transposed();
+	const Basis inv_inertia_axes_B = B->get_principal_inertia_axes().transposed();
+	const Vector3 rel_pos_A = xform_A.xform(m_pivotInA) - xform_A.origin - A->get_center_of_mass();
+	const Vector3 rel_pos_B = xform_B.xform(m_pivotInB) - xform_B.origin - B->get_center_of_mass();
+	const Vector3 &inv_inertia_A = A->get_inv_inertia();
+	const real_t inv_mass_A = A->get_inv_mass();
+	const Vector3 &inv_inertia_B = B->get_inv_inertia();
+	const real_t inv_mass_B = B->get_inv_mass();
+
 	Vector3 normal(0, 0, 0);
 
 	for (int i = 0; i < 3; i++) {
@@ -66,15 +77,15 @@ bool GodotPinJoint3D::setup(real_t p_step) {
 		memnew_placement(
 				&m_jac[i],
 				GodotJacobianEntry3D(
-						A->get_principal_inertia_axes().transposed(),
-						B->get_principal_inertia_axes().transposed(),
-						A->get_transform().xform(m_pivotInA) - A->get_transform().origin - A->get_center_of_mass(),
-						B->get_transform().xform(m_pivotInB) - B->get_transform().origin - B->get_center_of_mass(),
+						inv_inertia_axes_A,
+						inv_inertia_axes_B,
+						rel_pos_A,
+						rel_pos_B,
 						normal,
-						A->get_inv_inertia(),
-						A->get_inv_mass(),
-						B->get_inv_inertia(),
-						B->get_inv_mass()));
+						inv_inertia_A,
+						inv_mass_A,
+						inv_inertia_B,
+						inv_mass_B));
 		normal[i] = 0;
 	}
 
@@ -82,8 +93,15 @@ bool GodotPinJoint3D::setup(real_t p_step) {
 }
 
 void GodotPinJoint3D::solve(real_t p_step) {
-	Vector3 pivotAInW = A->get_transform().xform(m_pivotInA);
-	Vector3 pivotBInW = B->get_transform().xform(m_pivotInB);
+	const Transform3D &xform_A = A->get_transform();
+	const Transform3D &xform_B = B->get_transform();
+	Vector3 pivotAInW = xform_A.xform(m_pivotInA);
+	Vector3 pivotBInW = xform_B.xform(m_pivotInB);
+	const Vector3 rel_pos1 = pivotAInW - xform_A.origin;
+	const Vector3 rel_pos2 = pivotBInW - xform_B.origin;
+	const Vector3 pivot_diff = pivotAInW - pivotBInW;
+	const real_t tau_inv_step = m_tau / p_step;
+	const real_t impulseClamp = m_impulseClamp;
 
 	Vector3 normal(0, 0, 0);
 
@@ -94,16 +112,11 @@ void GodotPinJoint3D::solve(real_t p_step) {
 		normal[i] = 1;
 		real_t jacDiagABInv = real_t(1.) / m_jac[i].getDiagonal();
 
-		Vector3 rel_pos1 = pivotAInW - A->get_transform().origin;
-		Vector3 rel_pos2 = pivotBInW - B->get_transform().origin;
-		//this jacobian entry could be reused for all iterations
-
 		Vector3 vel1 = A->get_velocity_in_local_point(rel_pos1);
 		Vector3 vel2 = B->get_velocity_in_local_point(rel_pos2);
 		Vector3 vel = vel1 - vel2;
 
-		real_t rel_vel;
-		rel_vel = normal.dot(vel);
+		real_t rel_vel = normal.dot(vel);
 
 		/*
 		//velocity error (first order error)
@@ -112,11 +125,10 @@ void GodotPinJoint3D::solve(real_t p_step) {
 	*/
 
 		//positional error (zeroth order error)
-		real_t depth = -(pivotAInW - pivotBInW).dot(normal); //this is the error projected on the normal
+		real_t depth = -pivot_diff.dot(normal);
 
-		real_t impulse = depth * m_tau / p_step * jacDiagABInv - m_damping * rel_vel * jacDiagABInv;
+		real_t impulse = (depth * tau_inv_step - m_damping * rel_vel) * jacDiagABInv;
 
-		real_t impulseClamp = m_impulseClamp;
 		if (impulseClamp > 0) {
 			if (impulse < -impulseClamp) {
 				impulse = -impulseClamp;
@@ -129,10 +141,10 @@ void GodotPinJoint3D::solve(real_t p_step) {
 		m_appliedImpulse += impulse;
 		Vector3 impulse_vector = normal * impulse;
 		if (dynamic_A) {
-			A->apply_impulse(impulse_vector, pivotAInW - A->get_transform().origin);
+			A->apply_impulse(impulse_vector, rel_pos1);
 		}
 		if (dynamic_B) {
-			B->apply_impulse(-impulse_vector, pivotBInW - B->get_transform().origin);
+			B->apply_impulse(-impulse_vector, rel_pos2);
 		}
 
 		normal[i] = 0;

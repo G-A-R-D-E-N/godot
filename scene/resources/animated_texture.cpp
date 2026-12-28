@@ -51,41 +51,44 @@ void AnimatedTexture::_update_proxy() {
 
 	time += delta;
 
-	float speed = speed_scale == 0 ? 0 : std::abs(1.0 / speed_scale);
+	if (!pause) {
+		float speed = speed_scale == 0 ? 0 : std::abs(1.0 / speed_scale);
 
-	int iter_max = frame_count;
-	while (iter_max && !pause) {
-		float frame_limit = frames[current_frame].duration * speed;
+		int iter_max = frame_count;
+		while (iter_max) {
+			float frame_limit = frames[current_frame].duration * speed;
 
-		if (time > frame_limit) {
-			if (speed_scale > 0.0) {
-				current_frame++;
+			if (time > frame_limit) {
+				if (speed_scale > 0.0) {
+					current_frame++;
+				} else {
+					current_frame--;
+				}
+				if (current_frame >= frame_count) {
+					if (one_shot) {
+						current_frame = frame_count - 1;
+					} else {
+						current_frame = 0;
+					}
+				} else if (current_frame < 0) {
+					if (one_shot) {
+						current_frame = 0;
+					} else {
+						current_frame = frame_count - 1;
+					}
+				}
+				time -= frame_limit;
+
 			} else {
-				current_frame--;
+				break;
 			}
-			if (current_frame >= frame_count) {
-				if (one_shot) {
-					current_frame = frame_count - 1;
-				} else {
-					current_frame = 0;
-				}
-			} else if (current_frame < 0) {
-				if (one_shot) {
-					current_frame = 0;
-				} else {
-					current_frame = frame_count - 1;
-				}
-			}
-			time -= frame_limit;
-
-		} else {
-			break;
+			iter_max--;
 		}
-		iter_max--;
 	}
 
-	if (frames[current_frame].texture.is_valid()) {
-		RenderingServer::get_singleton()->texture_proxy_update(proxy, frames[current_frame].texture->get_rid());
+	const Ref<Texture2D> &cur_tex = frames[current_frame].texture;
+	if (cur_tex.is_valid()) {
+		RenderingServer::get_singleton()->texture_proxy_update(proxy, cur_tex->get_rid());
 	}
 }
 
@@ -180,21 +183,23 @@ float AnimatedTexture::get_speed_scale() const {
 int AnimatedTexture::get_width() const {
 	RWLockRead r(rw_lock);
 
-	if (frames[current_frame].texture.is_null()) {
+	const Ref<Texture2D> &tex = frames[current_frame].texture;
+	if (tex.is_null()) {
 		return 1;
 	}
 
-	return frames[current_frame].texture->get_width();
+	return tex->get_width();
 }
 
 int AnimatedTexture::get_height() const {
 	RWLockRead r(rw_lock);
 
-	if (frames[current_frame].texture.is_null()) {
+	const Ref<Texture2D> &tex = frames[current_frame].texture;
+	if (tex.is_null()) {
 		return 1;
 	}
 
-	return frames[current_frame].texture->get_height();
+	return tex->get_height();
 }
 
 RID AnimatedTexture::get_rid() const {
@@ -204,36 +209,61 @@ RID AnimatedTexture::get_rid() const {
 bool AnimatedTexture::has_alpha() const {
 	RWLockRead r(rw_lock);
 
-	if (frames[current_frame].texture.is_null()) {
+	const Ref<Texture2D> &tex = frames[current_frame].texture;
+	if (tex.is_null()) {
 		return false;
 	}
 
-	return frames[current_frame].texture->has_alpha();
+	return tex->has_alpha();
 }
 
 Ref<Image> AnimatedTexture::get_image() const {
 	RWLockRead r(rw_lock);
 
-	if (frames[current_frame].texture.is_null()) {
+	const Ref<Texture2D> &tex = frames[current_frame].texture;
+	if (tex.is_null()) {
 		return Ref<Image>();
 	}
 
-	return frames[current_frame].texture->get_image();
+	return tex->get_image();
 }
 
 bool AnimatedTexture::is_pixel_opaque(int p_x, int p_y) const {
 	RWLockRead r(rw_lock);
 
-	if (frames[current_frame].texture.is_valid()) {
-		return frames[current_frame].texture->is_pixel_opaque(p_x, p_y);
+	const Ref<Texture2D> &tex = frames[current_frame].texture;
+	if (tex.is_valid()) {
+		return tex->is_pixel_opaque(p_x, p_y);
 	}
 	return true;
 }
 
 void AnimatedTexture::_validate_property(PropertyInfo &p_property) const {
-	String prop = p_property.name;
+	const String &prop = p_property.name;
 	if (prop.begins_with("frame_")) {
-		int frame = prop.get_slicec('/', 0).get_slicec('_', 1).to_int();
+		const int slash = prop.find_char('/', 6);
+		int end = slash == -1 ? prop.length() : slash;
+		const int underscore = prop.find_char('_', 6);
+		if (underscore != -1 && underscore < end) {
+			end = underscore;
+		}
+		const int num_len = end - 6;
+		int frame = 0;
+		bool fast_parsed = num_len > 0 && num_len <= 9;
+		if (fast_parsed) {
+			const char32_t *ptr = prop.ptr() + 6;
+			for (int i = 0; i < num_len; i++) {
+				const char32_t c = ptr[i];
+				if (c < '0' || c > '9') {
+					fast_parsed = false;
+					break;
+				}
+				frame = frame * 10 + int(c - '0');
+			}
+		}
+		if (!fast_parsed) {
+			frame = prop.substr(6, num_len).to_int();
+		}
 		if (frame >= frame_count) {
 			p_property.usage = PROPERTY_USAGE_NONE;
 		}
@@ -282,16 +312,18 @@ void AnimatedTexture::_finish_non_thread_safe_setup() {
 
 AnimatedTexture::AnimatedTexture() {
 	//proxy = RS::get_singleton()->texture_create();
-	proxy_ph = RS::get_singleton()->texture_2d_placeholder_create();
-	proxy = RS::get_singleton()->texture_proxy_create(proxy_ph);
+	RS *rs = RS::get_singleton();
+	proxy_ph = rs->texture_2d_placeholder_create();
+	proxy = rs->texture_proxy_create(proxy_ph);
 
-	RenderingServer::get_singleton()->texture_set_force_redraw_if_visible(proxy, true);
+	rs->texture_set_force_redraw_if_visible(proxy, true);
 
 	MessageQueue::get_main_singleton()->push_callable(callable_mp(this, &AnimatedTexture::_finish_non_thread_safe_setup));
 }
 
 AnimatedTexture::~AnimatedTexture() {
-	ERR_FAIL_NULL(RenderingServer::get_singleton());
-	RS::get_singleton()->free_rid(proxy);
-	RS::get_singleton()->free_rid(proxy_ph);
+	RS *rs = RS::get_singleton();
+	ERR_FAIL_NULL(rs);
+	rs->free_rid(proxy);
+	rs->free_rid(proxy_ph);
 }

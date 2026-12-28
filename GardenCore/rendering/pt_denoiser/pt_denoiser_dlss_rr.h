@@ -70,9 +70,7 @@ private:
 	static_assert(sizeof(PackParamsUbo) == 96);
 
 	void *dll_handle = nullptr;
-	String plugin_dir;
 	bool load_attempted = false;
-	bool sl_initialized = false;
 	bool sl_device_bound = false;
 	bool banner_printed = false;
 	bool viewport_failed = false;
@@ -81,18 +79,11 @@ private:
 	// buffer's denoiser gets its own handle for its whole lifetime.
 	uint32_t viewport_id = 0;
 
-	SlAbi::SlInitFn fn_sl_init = nullptr;
-	SlAbi::SlShutdownFn fn_sl_shutdown = nullptr;
-	SlAbi::SlSetVulkanInfoFn fn_sl_set_vulkan_info = nullptr;
-	SlAbi::SlIsFeatureSupportedFn fn_sl_is_feature_supported = nullptr;
 	SlAbi::SlGetNewFrameTokenFn fn_sl_get_new_frame_token = nullptr;
 	SlAbi::SlSetConstantsFn fn_sl_set_constants = nullptr;
 	SlAbi::SlSetTagForFrameFn fn_sl_set_tag_for_frame = nullptr;
 	SlAbi::SlEvaluateFeatureFn fn_sl_evaluate_feature = nullptr;
-	SlAbi::SlGetFeatureFunctionFn fn_sl_get_feature_function = nullptr;
 	SlAbi::SlDLSSDSetOptionsFn fn_sl_dlssd_set_options = nullptr;
-	SlAbi::SlHookVkPresentFn fn_sl_hook_vk_present = nullptr;
-	SlAbi::SlHookVkAfterPresentFn fn_sl_hook_vk_after_present = nullptr;
 	SlAbi::SlFreeResourcesFn fn_sl_free_resources = nullptr;
 
 	Size2i allocated_size;

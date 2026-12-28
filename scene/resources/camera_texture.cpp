@@ -95,18 +95,25 @@ Ref<Image> CameraTexture::get_image() const {
 }
 
 void CameraTexture::set_camera_feed_id(int p_new_id) {
-	Ref<CameraFeed> feed = CameraServer::get_singleton()->get_feed_by_id(camera_feed_id);
+	CameraServer *cs = CameraServer::get_singleton();
+	const StringName &format_changed = SNAME("format_changed");
+	Callable cb;
+	Ref<CameraFeed> feed = cs->get_feed_by_id(camera_feed_id);
 	if (feed.is_valid()) {
-		if (feed->is_connected("format_changed", callable_mp(this, &CameraTexture::_on_format_changed))) {
-			feed->disconnect("format_changed", callable_mp(this, &CameraTexture::_on_format_changed));
+		cb = callable_mp(this, &CameraTexture::_on_format_changed);
+		if (feed->is_connected(format_changed, cb)) {
+			feed->disconnect(format_changed, cb);
 		}
 	}
 
 	camera_feed_id = p_new_id;
 
-	feed = CameraServer::get_singleton()->get_feed_by_id(camera_feed_id);
+	feed = cs->get_feed_by_id(camera_feed_id);
 	if (feed.is_valid()) {
-		feed->connect("format_changed", callable_mp(this, &CameraTexture::_on_format_changed));
+		if (!cb.is_valid()) {
+			cb = callable_mp(this, &CameraTexture::_on_format_changed);
+		}
+		feed->connect(format_changed, cb);
 	}
 
 	notify_property_list_changed();
@@ -154,7 +161,8 @@ CameraTexture::CameraTexture() {
 
 CameraTexture::~CameraTexture() {
 	if (_texture.is_valid()) {
-		ERR_FAIL_NULL(RenderingServer::get_singleton());
-		RenderingServer::get_singleton()->free_rid(_texture);
+		RenderingServer *rs = RenderingServer::get_singleton();
+		ERR_FAIL_NULL(rs);
+		rs->free_rid(_texture);
 	}
 }

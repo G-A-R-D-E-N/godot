@@ -34,16 +34,16 @@
 #include "core/object/class_db.h"
 
 void Joint3D::_disconnect_signals() {
-	Node *node_a = get_node_or_null(a);
-	PhysicsBody3D *body_a = Object::cast_to<PhysicsBody3D>(node_a);
-	if (body_a) {
-		body_a->disconnect(SceneStringName(tree_exiting), callable_mp(this, &Joint3D::_body_exit_tree));
-	}
-
-	Node *node_b = get_node_or_null(b);
-	PhysicsBody3D *body_b = Object::cast_to<PhysicsBody3D>(node_b);
-	if (body_b) {
-		body_b->disconnect(SceneStringName(tree_exiting), callable_mp(this, &Joint3D::_body_exit_tree));
+	PhysicsBody3D *body_a = Object::cast_to<PhysicsBody3D>(get_node_or_null(a));
+	PhysicsBody3D *body_b = Object::cast_to<PhysicsBody3D>(get_node_or_null(b));
+	if (body_a || body_b) {
+		const Callable cb = callable_mp(this, &Joint3D::_body_exit_tree);
+		if (body_a) {
+			body_a->disconnect(SceneStringName(tree_exiting), cb);
+		}
+		if (body_b) {
+			body_b->disconnect(SceneStringName(tree_exiting), cb);
+		}
 	}
 }
 
@@ -54,9 +54,10 @@ void Joint3D::_body_exit_tree() {
 }
 
 void Joint3D::_update_joint(bool p_only_free) {
+	PhysicsServer3D *ps = PhysicsServer3D::get_singleton();
 	if (ba.is_valid() && bb.is_valid()) {
-		PhysicsServer3D::get_singleton()->body_remove_collision_exception(ba, bb);
-		PhysicsServer3D::get_singleton()->body_remove_collision_exception(bb, ba);
+		ps->body_remove_collision_exception(ba, bb);
+		ps->body_remove_collision_exception(bb, ba);
 	}
 
 	ba = RID();
@@ -65,7 +66,7 @@ void Joint3D::_update_joint(bool p_only_free) {
 	configured = false;
 
 	if (p_only_free || !is_inside_tree()) {
-		PhysicsServer3D::get_singleton()->joint_clear(joint);
+		ps->joint_clear(joint);
 		warning = String();
 		return;
 	}
@@ -93,7 +94,7 @@ void Joint3D::_update_joint(bool p_only_free) {
 	update_configuration_warnings();
 
 	if (!warning.is_empty()) {
-		PhysicsServer3D::get_singleton()->joint_clear(joint);
+		ps->joint_clear(joint);
 		return;
 	}
 
@@ -105,23 +106,24 @@ void Joint3D::_update_joint(bool p_only_free) {
 		_configure_joint(joint, body_b, nullptr);
 	}
 
-	PhysicsServer3D::get_singleton()->joint_set_solver_priority(joint, solver_priority);
+	ps->joint_set_solver_priority(joint, solver_priority);
 
+	const Callable cb = callable_mp(this, &Joint3D::_body_exit_tree);
 	if (body_a) {
 		ba = body_a->get_rid();
-		if (!body_a->is_connected(SceneStringName(tree_exiting), callable_mp(this, &Joint3D::_body_exit_tree))) {
-			body_a->connect(SceneStringName(tree_exiting), callable_mp(this, &Joint3D::_body_exit_tree));
+		if (!body_a->is_connected(SceneStringName(tree_exiting), cb)) {
+			body_a->connect(SceneStringName(tree_exiting), cb);
 		}
 	}
 
 	if (body_b) {
 		bb = body_b->get_rid();
-		if (!body_b->is_connected(SceneStringName(tree_exiting), callable_mp(this, &Joint3D::_body_exit_tree))) {
-			body_b->connect(SceneStringName(tree_exiting), callable_mp(this, &Joint3D::_body_exit_tree));
+		if (!body_b->is_connected(SceneStringName(tree_exiting), cb)) {
+			body_b->connect(SceneStringName(tree_exiting), cb);
 		}
 	}
 
-	PhysicsServer3D::get_singleton()->joint_disable_collisions_between_bodies(joint, exclude_from_collision);
+	ps->joint_disable_collisions_between_bodies(joint, exclude_from_collision);
 }
 
 void Joint3D::set_node_a(const NodePath &p_node_a) {
@@ -241,6 +243,7 @@ Joint3D::Joint3D() {
 }
 
 Joint3D::~Joint3D() {
-	ERR_FAIL_NULL(PhysicsServer3D::get_singleton());
-	PhysicsServer3D::get_singleton()->free_rid(joint);
+	PhysicsServer3D *ps = PhysicsServer3D::get_singleton();
+	ERR_FAIL_NULL(ps);
+	ps->free_rid(joint);
 }

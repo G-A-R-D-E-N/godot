@@ -38,10 +38,14 @@ uint sharc_normal_bucket(vec3 p_normal) {
 }
 
 uint sharc_lod_level(vec3 p_world_pos, vec3 p_camera_pos, float p_voxel_size) {
-	float dist = length(p_world_pos - p_camera_pos);
+	vec3 diff = p_world_pos - p_camera_pos;
+	float dist2 = dot(diff, diff);
 	float base_dist = max(p_voxel_size * 16.0, 0.5);
-	float ratio = max(dist / base_dist, 1.0);
-	return min(uint(floor(log2(ratio))), SHARC_MAX_LOD);
+	float base_dist2 = base_dist * base_dist;
+	if (dist2 <= base_dist2) {
+		return 0u;
+	}
+	return min(uint(floor(0.5 * log2(dist2 / base_dist2))), SHARC_MAX_LOD);
 }
 
 float sharc_cell_size(vec3 p_world_pos, vec3 p_camera_pos, float p_voxel_size) {

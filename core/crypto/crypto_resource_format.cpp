@@ -77,11 +77,9 @@ String ResourceFormatLoaderCrypto::get_resource_type(const String &p_path) const
 
 Error ResourceFormatSaverCrypto::save(const Ref<Resource> &p_resource, const String &p_path, uint32_t p_flags) {
 	Error err;
-	Ref<X509Certificate> cert = p_resource;
-	Ref<CryptoKey> key = p_resource;
-	if (cert.is_valid()) {
+	if (X509Certificate *cert = Object::cast_to<X509Certificate>(p_resource.ptr())) {
 		err = cert->save(p_path);
-	} else if (key.is_valid()) {
+	} else if (CryptoKey *key = Object::cast_to<CryptoKey>(p_resource.ptr())) {
 		err = key->save(p_path, p_path.has_extension("pub"));
 	} else {
 		ERR_FAIL_V(ERR_INVALID_PARAMETER);
@@ -91,12 +89,9 @@ Error ResourceFormatSaverCrypto::save(const Ref<Resource> &p_resource, const Str
 }
 
 void ResourceFormatSaverCrypto::get_recognized_extensions(const Ref<Resource> &p_resource, List<String> *p_extensions) const {
-	const X509Certificate *cert = Object::cast_to<X509Certificate>(*p_resource);
-	const CryptoKey *key = Object::cast_to<CryptoKey>(*p_resource);
-	if (cert) {
+	if (Object::cast_to<X509Certificate>(*p_resource)) {
 		p_extensions->push_back("crt");
-	}
-	if (key) {
+	} else if (const CryptoKey *key = Object::cast_to<CryptoKey>(*p_resource)) {
 		if (!key->is_public_only()) {
 			p_extensions->push_back("key");
 		}

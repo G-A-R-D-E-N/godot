@@ -93,17 +93,19 @@ void VisibleOnScreenNotifier3D::_bind_methods() {
 }
 
 VisibleOnScreenNotifier3D::VisibleOnScreenNotifier3D() {
-	RID notifier = RS::get_singleton()->visibility_notifier_create();
-	RS::get_singleton()->visibility_notifier_set_aabb(notifier, aabb);
-	RS::get_singleton()->visibility_notifier_set_callbacks(notifier, callable_mp(this, &VisibleOnScreenNotifier3D::_visibility_enter), callable_mp(this, &VisibleOnScreenNotifier3D::_visibility_exit));
+	RS *rs = RS::get_singleton();
+	RID notifier = rs->visibility_notifier_create();
+	rs->visibility_notifier_set_aabb(notifier, aabb);
+	rs->visibility_notifier_set_callbacks(notifier, callable_mp(this, &VisibleOnScreenNotifier3D::_visibility_enter), callable_mp(this, &VisibleOnScreenNotifier3D::_visibility_exit));
 	set_base(notifier);
 }
 
 VisibleOnScreenNotifier3D::~VisibleOnScreenNotifier3D() {
 	RID base_old = get_base();
 	set_base(RID());
-	ERR_FAIL_NULL(RenderingServer::get_singleton());
-	RS::get_singleton()->free_rid(base_old);
+	RS *rs = RS::get_singleton();
+	ERR_FAIL_NULL(rs);
+	rs->free_rid(base_old);
 }
 
 //////////////////////////////////////
@@ -149,6 +151,9 @@ NodePath VisibleOnScreenEnabler3D::get_enable_node_path() {
 }
 
 void VisibleOnScreenEnabler3D::_update_enable_mode(bool p_enable) {
+	if (node_id.is_null()) {
+		return;
+	}
 	Node *node = ObjectDB::get_instance<Node>(node_id);
 	if (node) {
 		if (p_enable) {

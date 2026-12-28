@@ -34,6 +34,7 @@
 
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
+#include "core/templates/hash_set.h"
 #include "editor/editor_string_names.h"
 #include "editor/settings/editor_settings.h"
 
@@ -148,8 +149,9 @@ void OpenXRInteractionProfileEditorBase::remove_all_for_action(const Ref<OpenXRA
 		// For our undo/redo we process all paths
 		undo_redo->create_action(TTR("Remove action from interaction profile"));
 		for (const Ref<OpenXRIPBinding> &binding : bindings) {
-			undo_redo->add_do_method(this, "_remove_binding", action_name, binding->get_binding_path());
-			undo_redo->add_undo_method(this, "_add_binding", action_name, binding->get_binding_path());
+			const String path = binding->get_binding_path();
+			undo_redo->add_do_method(this, "_remove_binding", action_name, path);
+			undo_redo->add_undo_method(this, "_add_binding", action_name, path);
 		}
 		undo_redo->commit_action(false);
 
@@ -288,18 +290,25 @@ void OpenXRInteractionProfileEditor::_add_io_path(VBoxContainer *p_container, co
 	type_label->set_custom_minimum_size(Size2(50.0, 0.0));
 	path_hb->add_child(type_label);
 
+	const String io_path = String(p_io_path->openxr_path);
 	Button *path_add = memnew(Button);
 	path_add->set_button_icon(get_theme_icon(SNAME("Add"), EditorStringName(EditorIcons)));
 	path_add->set_flat(true);
-	path_add->connect(SceneStringName(pressed), callable_mp(this, &OpenXRInteractionProfileEditor::select_action_for).bind(String(p_io_path->openxr_path)));
+	path_add->connect(SceneStringName(pressed), callable_mp(this, &OpenXRInteractionProfileEditor::select_action_for).bind(io_path));
 	path_hb->add_child(path_add);
 
 	if (interaction_profile.is_valid()) {
-		String io_path = String(p_io_path->openxr_path);
+		Ref<Texture2D> modifiers_icon;
+		Ref<Texture2D> remove_icon;
 		Array bindings = interaction_profile->get_bindings();
 		for (Ref<OpenXRIPBinding> binding : bindings) {
 			if (binding->get_binding_path() == io_path) {
+				if (modifiers_icon.is_null()) {
+					modifiers_icon = get_theme_icon(SNAME("Modifiers"), EditorStringName(EditorIcons));
+					remove_icon = get_theme_icon(SNAME("Remove"), EditorStringName(EditorIcons));
+				}
 				Ref<OpenXRAction> action = binding->get_action();
+				const String action_name = action->get_name_with_set();
 
 				HBoxContainer *action_hb = memnew(HBoxContainer);
 				action_hb->set_h_size_flags(Control::SIZE_EXPAND_FILL);
@@ -311,7 +320,7 @@ void OpenXRInteractionProfileEditor::_add_io_path(VBoxContainer *p_container, co
 
 				Label *action_label = memnew(Label);
 				action_label->set_focus_mode(FOCUS_ACCESSIBILITY);
-				action_label->set_text(action->get_name_with_set() + ": " + action->get_localized_name());
+				action_label->set_text(action_name + ": " + action->get_localized_name());
 				action_label->set_h_size_flags(Control::SIZE_EXPAND_FILL);
 				action_hb->add_child(action_label);
 
@@ -321,7 +330,7 @@ void OpenXRInteractionProfileEditor::_add_io_path(VBoxContainer *p_container, co
 
 				Button *action_binding_modifiers_btn = memnew(Button);
 				action_binding_modifiers_btn->set_flat(true);
-				action_binding_modifiers_btn->set_button_icon(get_theme_icon(SNAME("Modifiers"), EditorStringName(EditorIcons)));
+				action_binding_modifiers_btn->set_button_icon(modifiers_icon);
 				action_binding_modifiers_btn->connect(SceneStringName(pressed), callable_mp((Window *)action_binding_modifiers_dialog, &Window::popup_centered).bind(Size2i(500, 400)));
 				action_binding_modifiers_btn->set_accessibility_name(TTRC("Modifiers"));
 				// TODO change style of button if there are binding modifiers
@@ -329,8 +338,8 @@ void OpenXRInteractionProfileEditor::_add_io_path(VBoxContainer *p_container, co
 
 				Button *action_rem = memnew(Button);
 				action_rem->set_flat(true);
-				action_rem->set_button_icon(get_theme_icon(SNAME("Remove"), EditorStringName(EditorIcons)));
-				action_rem->connect(SceneStringName(pressed), callable_mp((OpenXRInteractionProfileEditor *)this, &OpenXRInteractionProfileEditor::_on_remove_pressed).bind(action->get_name_with_set(), String(p_io_path->openxr_path)));
+				action_rem->set_button_icon(remove_icon);
+				action_rem->connect(SceneStringName(pressed), callable_mp((OpenXRInteractionProfileEditor *)this, &OpenXRInteractionProfileEditor::_on_remove_pressed).bind(action_name, io_path));
 				action_rem->set_accessibility_name(TTRC("Remove"));
 				action_hb->add_child(action_rem);
 			}
@@ -347,6 +356,13 @@ void OpenXRInteractionProfileEditor::_update_interaction_profile() {
 	}
 
 	PackedStringArray requested_extensions = OpenXRAPI::get_all_requested_extensions(0);
+	HashSet<String> requested_ext_set;
+	if (!requested_extensions.is_empty()) {
+		requested_ext_set.reserve(requested_extensions.size() * 2);
+		for (const String &ext : requested_extensions) {
+			requested_ext_set.insert(ext);
+		}
+	}
 
 	// out with the old...
 	while (interaction_profile_hb->get_child_count() > 0) {
@@ -357,7 +373,8 @@ void OpenXRInteractionProfileEditor::_update_interaction_profile() {
 
 	// Determine toplevel paths
 	Vector<String> top_level_paths;
-	for (int i = 0; i < profile_def->io_paths.size(); i++) {
+	const int io_paths_count = profile_def->io_paths.size();
+	for (int i = 0; i < io_paths_count; i++) {
 		const OpenXRInteractionProfileMetadata::IOPath *io_path = &profile_def->io_paths[i];
 
 		if (!top_level_paths.has(io_path->top_level_path)) {
@@ -365,30 +382,41 @@ void OpenXRInteractionProfileEditor::_update_interaction_profile() {
 		}
 	}
 
+	OpenXRInteractionProfileMetadata *profile_metadata = OpenXRInteractionProfileMetadata::get_singleton();
+	const Ref<StyleBox> tab_panel_sb = top_level_paths.is_empty() ? Ref<StyleBox>() : get_theme_stylebox(SceneStringName(panel), SNAME("TabContainer"));
 	for (int i = 0; i < top_level_paths.size(); i++) {
 		PanelContainer *panel = memnew(PanelContainer);
 		panel->set_v_size_flags(Control::SIZE_EXPAND_FILL);
 		interaction_profile_hb->add_child(panel);
-		panel->add_theme_style_override(SceneStringName(panel), get_theme_stylebox(SceneStringName(panel), SNAME("TabContainer")));
+		panel->add_theme_style_override(SceneStringName(panel), tab_panel_sb);
 
 		VBoxContainer *container = memnew(VBoxContainer);
 		panel->add_child(container);
 
 		Label *label = memnew(Label);
 		label->set_focus_mode(Control::FOCUS_ACCESSIBILITY);
-		label->set_text(OpenXRInteractionProfileMetadata::get_singleton()->get_top_level_name(top_level_paths[i]));
+		label->set_text(profile_metadata->get_top_level_name(top_level_paths[i]));
 		container->add_child(label);
 
-		for (int j = 0; j < profile_def->io_paths.size(); j++) {
+		for (int j = 0; j < io_paths_count; j++) {
 			const OpenXRInteractionProfileMetadata::IOPath *io_path = &profile_def->io_paths[j];
-
-			const Vector<String> extensions = io_path->openxr_extension_names.split(",", false);
-			bool extension_is_requested = extensions.is_empty(); // If none, then yes we can use this.
-			for (const String &extension : extensions) {
-				extension_is_requested |= requested_extensions.has(extension);
+			if (io_path->top_level_path != top_level_paths[i]) {
+				continue;
 			}
 
-			if (io_path->top_level_path == top_level_paths[i] && extension_is_requested) {
+			bool extension_is_requested = true;
+			if (!io_path->openxr_extension_names.is_empty()) {
+				const Vector<String> extensions = io_path->openxr_extension_names.split(",", false);
+				extension_is_requested = extensions.is_empty();
+				for (const String &extension : extensions) {
+					if (requested_ext_set.has(extension)) {
+						extension_is_requested = true;
+						break;
+					}
+				}
+			}
+
+			if (extension_is_requested) {
 				_add_io_path(container, io_path);
 			}
 		}
@@ -405,10 +433,14 @@ void OpenXRInteractionProfileEditor::_theme_changed() {
 		interaction_profile_sc->add_theme_style_override(SceneStringName(panel), get_theme_stylebox(SceneStringName(panel), SNAME("Tree")));
 	}
 
-	for (int i = 0; i < interaction_profile_hb->get_child_count(); i++) {
-		Control *panel = Object::cast_to<Control>(interaction_profile_hb->get_child(i));
-		if (panel) {
-			panel->add_theme_style_override(SceneStringName(panel), get_theme_stylebox(SceneStringName(panel), SNAME("TabContainer")));
+	const int child_count = interaction_profile_hb->get_child_count();
+	if (child_count > 0) {
+		const Ref<StyleBox> tab_panel_sb = get_theme_stylebox(SceneStringName(panel), SNAME("TabContainer"));
+		for (int i = 0; i < child_count; i++) {
+			Control *panel = Object::cast_to<Control>(interaction_profile_hb->get_child(i));
+			if (panel) {
+				panel->add_theme_style_override(SceneStringName(panel), tab_panel_sb);
+			}
 		}
 	}
 }

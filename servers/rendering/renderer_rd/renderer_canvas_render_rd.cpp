@@ -380,83 +380,27 @@ RID RendererCanvasRenderRD::_create_base_uniform_set(RID p_to_render_target, boo
 	RendererRD::TextureStorage *texture_storage = RendererRD::TextureStorage::get_singleton();
 	RendererRD::MaterialStorage *material_storage = RendererRD::MaterialStorage::get_singleton();
 
-	//re create canvas state
 	thread_local LocalVector<RD::Uniform> uniforms;
 	uniforms.clear();
 
-	{
-		RD::Uniform u;
-		u.uniform_type = RD::UNIFORM_TYPE_UNIFORM_BUFFER;
-		u.binding = 1;
-		u.append_id(state.canvas_state_buffer);
-		uniforms.push_back(u);
-	}
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 1, state.canvas_state_buffer));
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, state.lights_storage_buffer));
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, texture_storage->decal_atlas_get_texture()));
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 4, state.shadow_texture));
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 5, state.shadow_sampler));
 
-	{
-		RD::Uniform u;
-		u.uniform_type = RD::UNIFORM_TYPE_STORAGE_BUFFER;
-		u.binding = 2;
-		u.append_id(state.lights_storage_buffer);
-		uniforms.push_back(u);
-	}
-
-	{
-		RD::Uniform u;
-		u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
-		u.binding = 3;
-		u.append_id(RendererRD::TextureStorage::get_singleton()->decal_atlas_get_texture());
-		uniforms.push_back(u);
-	}
-
-	{
-		RD::Uniform u;
-		u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
-		u.binding = 4;
-		u.append_id(state.shadow_texture);
-		uniforms.push_back(u);
-	}
-
-	{
-		RD::Uniform u;
-		u.uniform_type = RD::UNIFORM_TYPE_SAMPLER;
-		u.binding = 5;
-		u.append_id(state.shadow_sampler);
-		uniforms.push_back(u);
-	}
-
-	{
-		RD::Uniform u;
-		u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
-		u.binding = 6;
-		RID screen;
-		if (p_backbuffer) {
-			screen = texture_storage->render_target_get_rd_texture(p_to_render_target);
-		} else {
-			screen = texture_storage->render_target_get_rd_backbuffer(p_to_render_target);
-			if (screen.is_null()) { //unallocated backbuffer
-				screen = RendererRD::TextureStorage::get_singleton()->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_WHITE);
-			}
+	RID screen;
+	if (p_backbuffer) {
+		screen = texture_storage->render_target_get_rd_texture(p_to_render_target);
+	} else {
+		screen = texture_storage->render_target_get_rd_backbuffer(p_to_render_target);
+		if (screen.is_null()) {
+			screen = texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_WHITE);
 		}
-		u.append_id(screen);
-		uniforms.push_back(u);
 	}
-
-	{
-		RD::Uniform u;
-		u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
-		u.binding = 7;
-		RID sdf = texture_storage->render_target_get_sdf_texture(p_to_render_target);
-		u.append_id(sdf);
-		uniforms.push_back(u);
-	}
-
-	{
-		RD::Uniform u;
-		u.uniform_type = RD::UNIFORM_TYPE_STORAGE_BUFFER;
-		u.binding = 9;
-		u.append_id(RendererRD::MaterialStorage::get_singleton()->global_shader_uniforms_get_storage_buffer());
-		uniforms.push_back(u);
-	}
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 6, screen));
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 7, texture_storage->render_target_get_sdf_texture(p_to_render_target)));
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 9, material_storage->global_shader_uniforms_get_storage_buffer()));
 
 	material_storage->samplers_rd_get_default().append_uniforms(uniforms, SAMPLERS_BINDING_FIRST_INDEX);
 
@@ -1013,18 +957,11 @@ void RendererCanvasRenderRD::_update_occluder_buffer(uint32_t p_size) {
 	}
 
 	if (needs_update) {
-		state.shadow_occluder_buffer = RD::get_singleton()->storage_buffer_create(state.shadow_occluder_buffer_size);
+		RD *rd = RD::get_singleton();
+		state.shadow_occluder_buffer = rd->storage_buffer_create(state.shadow_occluder_buffer_size);
 
-		Vector<RD::Uniform> uniforms;
-
-		{
-			RD::Uniform u;
-			u.uniform_type = RD::UNIFORM_TYPE_STORAGE_BUFFER;
-			u.binding = 0;
-			u.append_id(state.shadow_occluder_buffer);
-			uniforms.push_back(u);
-		}
-		state.shadow_ocluder_uniform_set = RD::get_singleton()->uniform_set_create(uniforms, shadow_render.shader.version_get_shader(shadow_render.shader_version, SHADOW_RENDER_MODE_POSITIONAL_SHADOW), 0);
+		const RD::Uniform u(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, state.shadow_occluder_buffer);
+		state.shadow_ocluder_uniform_set = rd->uniform_set_create(VectorView(&u, 1), shadow_render.shader.version_get_shader(shadow_render.shader_version, SHADOW_RENDER_MODE_POSITIONAL_SHADOW), 0);
 	}
 }
 
@@ -1088,16 +1025,17 @@ void RendererCanvasRenderRD::light_update_shadow(RID p_rid, int p_shadow_index, 
 		RD::get_singleton()->buffer_update(state.shadow_occluder_buffer, 0, transforms.size() * sizeof(float), transforms.ptr());
 	}
 
+	RD *rd = RD::get_singleton();
 	Rect2i rect(0, p_shadow_index * 2, state.shadow_texture_size, 2);
-	RD::DrawListID draw_list = RD::get_singleton()->draw_list_begin(state.shadow_fb, RD::DRAW_CLEAR_ALL, VectorView(&cc, 1), 1.0f, 0, rect);
+	RD::DrawListID draw_list = rd->draw_list_begin(state.shadow_fb, RD::DRAW_CLEAR_ALL, VectorView(&cc, 1), 1.0f, 0, rect);
 
 	if (state.shadow_occluder_buffer.is_valid()) {
-		RD::get_singleton()->draw_list_bind_render_pipeline(draw_list, shadow_render.render_pipelines[SHADOW_RENDER_MODE_POSITIONAL_SHADOW]);
-		RD::get_singleton()->draw_list_bind_uniform_set(draw_list, state.shadow_ocluder_uniform_set, 0);
+		rd->draw_list_bind_render_pipeline(draw_list, shadow_render.render_pipelines[SHADOW_RENDER_MODE_POSITIONAL_SHADOW]);
+		rd->draw_list_bind_uniform_set(draw_list, state.shadow_ocluder_uniform_set, 0);
 
 		for (int i = 0; i < 4; i++) {
 			Rect2i sub_rect((state.shadow_texture_size / 4) * i, p_shadow_index * 2, (state.shadow_texture_size / 4), 2);
-			RD::get_singleton()->draw_list_set_viewport(draw_list, sub_rect);
+			rd->draw_list_set_viewport(draw_list, sub_rect);
 
 			static const Vector2 directions[4] = { Vector2(1, 0), Vector2(0, 1), Vector2(-1, 0), Vector2(0, -1) };
 			static const Vector4 rotations[4] = { Vector4(0, -1, 1, 0), Vector4(-1, 0, 0, -1), Vector4(0, 1, -1, 0), Vector4(1, 0, 0, 1) };
@@ -1119,18 +1057,15 @@ void RendererCanvasRenderRD::light_update_shadow(RID p_rid, int p_shadow_index, 
 				push_constant.pad = occluder_indices[j];
 				push_constant.cull_mode = uint32_t(co->cull_mode);
 
-				// The slowest part about this whole function is that we have to draw the occluders one by one, 4 times.
-				// We can optimize this so that all occluders draw at once if we store vertices and indices in a giant
-				// SSBO and just save an index into that SSBO for each occluder.
-				RD::get_singleton()->draw_list_bind_vertex_array(draw_list, co->vertex_array);
-				RD::get_singleton()->draw_list_bind_index_array(draw_list, co->index_array);
-				RD::get_singleton()->draw_list_set_push_constant(draw_list, &push_constant, sizeof(PositionalShadowRenderPushConstant));
+				rd->draw_list_bind_vertex_array(draw_list, co->vertex_array);
+				rd->draw_list_bind_index_array(draw_list, co->index_array);
+				rd->draw_list_set_push_constant(draw_list, &push_constant, sizeof(PositionalShadowRenderPushConstant));
 
-				RD::get_singleton()->draw_list_draw(draw_list, true);
+				rd->draw_list_draw(draw_list, true);
 			}
 		}
 	}
-	RD::get_singleton()->draw_list_end();
+	rd->draw_list_end();
 }
 
 void RendererCanvasRenderRD::light_update_directional_shadow(RID p_rid, int p_shadow_index, const Transform2D &p_light_xform, int p_light_mask, float p_cull_distance, const Rect2 &p_clip_rect, LightOccluderInstance *p_occluders) {
@@ -1160,12 +1095,12 @@ void RendererCanvasRenderRD::light_update_directional_shadow(RID p_rid, int p_sh
 
 	to_light_xform.invert();
 
-	Vector<Color> cc;
-	cc.push_back(Color(1, 1, 1, 1));
+	RD *rd = RD::get_singleton();
+	const Color cc(1, 1, 1, 1);
 
 	Rect2i rect(0, p_shadow_index * 2, state.shadow_texture_size, 2);
-	RD::DrawListID draw_list = RD::get_singleton()->draw_list_begin(state.shadow_fb, RD::DRAW_CLEAR_ALL, cc, 1.0f, 0, rect);
-	RD::get_singleton()->draw_list_bind_render_pipeline(draw_list, shadow_render.render_pipelines[SHADOW_RENDER_MODE_DIRECTIONAL_SHADOW]);
+	RD::DrawListID draw_list = rd->draw_list_begin(state.shadow_fb, RD::DRAW_CLEAR_ALL, VectorView(&cc, 1), 1.0f, 0, rect);
+	rd->draw_list_bind_render_pipeline(draw_list, shadow_render.render_pipelines[SHADOW_RENDER_MODE_DIRECTIONAL_SHADOW]);
 
 	Projection projection;
 	projection.set_orthogonal(-half_size, half_size, -0.5, 0.5, 0.0, distance);
@@ -1195,16 +1130,16 @@ void RendererCanvasRenderRD::light_update_directional_shadow(RID p_rid, int p_sh
 		_update_transform_2d_to_mat2x4(to_light_xform * instance->xform_cache, push_constant.modelview);
 		push_constant.cull_mode = uint32_t(co->cull_mode);
 
-		RD::get_singleton()->draw_list_bind_vertex_array(draw_list, co->vertex_array);
-		RD::get_singleton()->draw_list_bind_index_array(draw_list, co->index_array);
-		RD::get_singleton()->draw_list_set_push_constant(draw_list, &push_constant, sizeof(ShadowRenderPushConstant));
+		rd->draw_list_bind_vertex_array(draw_list, co->vertex_array);
+		rd->draw_list_bind_index_array(draw_list, co->index_array);
+		rd->draw_list_set_push_constant(draw_list, &push_constant, sizeof(ShadowRenderPushConstant));
 
-		RD::get_singleton()->draw_list_draw(draw_list, true);
+		rd->draw_list_draw(draw_list, true);
 
 		instance = instance->next;
 	}
 
-	RD::get_singleton()->draw_list_end();
+	rd->draw_list_end();
 
 	Transform2D to_shadow;
 	to_shadow.columns[0].x = 1.0 / -(half_size * 2.0);
@@ -1231,10 +1166,10 @@ void RendererCanvasRenderRD::render_sdf(RID p_render_target, LightOccluderInstan
 
 	to_clip = to_clip * to_sdf.affine_inverse();
 
-	Vector<Color> cc;
-	cc.push_back(Color(0, 0, 0, 0));
+	RD *rd = RD::get_singleton();
+	const Color cc(0, 0, 0, 0);
 
-	RD::DrawListID draw_list = RD::get_singleton()->draw_list_begin(fb, RD::DRAW_CLEAR_ALL, cc);
+	RD::DrawListID draw_list = rd->draw_list_begin(fb, RD::DRAW_CLEAR_ALL, VectorView(&cc, 1));
 
 	Projection projection;
 
@@ -1262,17 +1197,17 @@ void RendererCanvasRenderRD::render_sdf(RID p_render_target, LightOccluderInstan
 
 		_update_transform_2d_to_mat2x4(to_clip * instance->xform_cache, push_constant.modelview);
 
-		RD::get_singleton()->draw_list_bind_render_pipeline(draw_list, shadow_render.sdf_render_pipelines[co->sdf_is_lines ? SHADOW_RENDER_SDF_LINES : SHADOW_RENDER_SDF_TRIANGLES]);
-		RD::get_singleton()->draw_list_bind_vertex_array(draw_list, co->sdf_vertex_array);
-		RD::get_singleton()->draw_list_bind_index_array(draw_list, co->sdf_index_array);
-		RD::get_singleton()->draw_list_set_push_constant(draw_list, &push_constant, sizeof(ShadowRenderPushConstant));
+		rd->draw_list_bind_render_pipeline(draw_list, shadow_render.sdf_render_pipelines[co->sdf_is_lines ? SHADOW_RENDER_SDF_LINES : SHADOW_RENDER_SDF_TRIANGLES]);
+		rd->draw_list_bind_vertex_array(draw_list, co->sdf_vertex_array);
+		rd->draw_list_bind_index_array(draw_list, co->sdf_index_array);
+		rd->draw_list_set_push_constant(draw_list, &push_constant, sizeof(ShadowRenderPushConstant));
 
-		RD::get_singleton()->draw_list_draw(draw_list, true);
+		rd->draw_list_draw(draw_list, true);
 
 		instance = instance->next;
 	}
 
-	RD::get_singleton()->draw_list_end();
+	rd->draw_list_end();
 
 	texture_storage->render_target_sdf_process(p_render_target); //done rendering, process it
 }
@@ -2040,17 +1975,8 @@ RendererCanvasRenderRD::RendererCanvasRenderRD() {
 	}
 
 	{
-		Vector<RD::Uniform> uniforms;
-
-		{
-			RD::Uniform u;
-			u.uniform_type = RD::UNIFORM_TYPE_STORAGE_BUFFER;
-			u.binding = 0;
-			u.append_id(RendererRD::MeshStorage::get_singleton()->get_default_rd_storage_buffer());
-			uniforms.push_back(u);
-		}
-
-		state.default_transforms_uniform_set = RD::get_singleton()->uniform_set_create(uniforms, shader.default_version_rd_shader, TRANSFORMS_UNIFORM_SET);
+		const RD::Uniform u(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, RendererRD::MeshStorage::get_singleton()->get_default_rd_storage_buffer());
+		state.default_transforms_uniform_set = RD::get_singleton()->uniform_set_create(VectorView(&u, 1), shader.default_version_rd_shader, TRANSFORMS_UNIFORM_SET);
 	}
 
 	default_canvas_texture = texture_storage->canvas_texture_allocate();

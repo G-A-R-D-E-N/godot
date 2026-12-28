@@ -1855,11 +1855,23 @@
 				[/codeblock]
 			</description>
 		</method>
+		<method name="get_upscale_capabilities" qualifiers="const">
+			<return type="Dictionary" />
+			<description>
+				Returns the evaluated upscaling, frame generation, and low-latency capability matrix for the active GPU and loaded runtimes. Keys include [code]vendor[/code], [code]architecture[/code], [code]vendor_id[/code], [code]device_id[/code], [code]used_name_fallback[/code], per-feature [code]supports_*[/code] booleans, [code]max_dlss_mfg_frames[/code], [code]max_frame_gen_multiplier[/code], [code]dynamic_mfg_supported[/code], and human-readable [code]*_reason[/code] strings. Returns an empty [Dictionary] when no upscaling runtime is registered.
+			</description>
+		</method>
 		<method name="get_video_adapter_api_version" qualifiers="const">
 			<return type="String" />
 			<description>
 				Returns the version of the graphics video adapter [i]currently in use[/i] (e.g. "1.2.189" for Vulkan, "3.3.0 NVIDIA 510.60.02" for OpenGL). This version may be different from the actual latest version supported by the hardware, as Godot may not always request the latest version. See also [method OS.get_video_adapter_driver_info].
 				[b]Note:[/b] When running a headless or server binary, this function returns an empty string.
+			</description>
+		</method>
+		<method name="get_video_adapter_info" qualifiers="const">
+			<return type="Dictionary" />
+			<description>
+				Returns low-level metadata for the active video adapter as a [Dictionary]. On Vulkan, contains [code]vendor_id[/code], [code]device_id[/code], [code]driver_version[/code], [code]driver_name[/code], [code]driver_info[/code], [code]device_name[/code], [code]has_vk_amd_anti_lag[/code], and [code]anti_lag_feature_enabled[/code]. Returns an empty [Dictionary] on drivers that do not expose adapter metadata.
 			</description>
 		</method>
 		<method name="get_video_adapter_name" qualifiers="const">
@@ -3913,6 +3925,27 @@
 			<param index="0" name="usec" type="int" />
 			<description>
 				Sets how many microseconds of every frame the rendering thread may at least spend on adding new instances to their scenarios. While a loading screen covers the view, a large value such as [code]100000[/code] lets a loaded area appear in a few frames. Set it back to [code]0[/code] afterwards, which leaves only the automatic budget that keeps frames short. See also [member ProjectSettings.rendering/limits/forward_renderer/leave_out_unready_surfaces].
+			</description>
+		</method>
+		<method name="set_upscale_config">
+			<return type="Dictionary" />
+			<param index="0" name="config" type="Dictionary" />
+			<description>
+				Clamps and applies an upscaling, frame generation, and low-latency request [Dictionary]. Accepted keys include [code]upscaler[/code], [code]quality[/code], [code]frame_gen[/code], [code]frame_gen_multiplier[/code], [code]frame_gen_dynamic[/code], [code]low_latency[/code], [code]neural_rendering[/code], [code]ray_reconstruction[/code], [code]sharpness[/code], [code]output_width[/code], and [code]output_height[/code]. Returns the resolved configuration alongside [code]configured[/code], [code]active[/code], [code]pending_dispatch[/code], [code]fallback_applied[/code], and [code]fallback_reason[/code].
+			</description>
+		</method>
+		<method name="set_upscale_hudless_color">
+			<return type="void" />
+			<param index="0" name="texture" type="RID" />
+			<description>
+				Registers the HUD-less 3D scene color [RenderingDevice] texture [RID] for upscaling and frame generation composition. Passing an invalid or empty [RID] clears the binding. Callers must clear or update the binding before freeing the texture.
+			</description>
+		</method>
+		<method name="set_upscale_ui_texture">
+			<return type="void" />
+			<param index="0" name="texture" type="RID" />
+			<description>
+				Registers the UI composition [RenderingDevice] texture [RID] for frame generation recomposition. Passing an invalid or empty [RID] clears the binding. Callers must clear or update the binding before freeing the texture.
 			</description>
 		</method>
 		<method name="shader_create">

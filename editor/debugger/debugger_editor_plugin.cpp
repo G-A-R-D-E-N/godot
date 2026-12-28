@@ -112,7 +112,8 @@ DebuggerEditorPlugin::~DebuggerEditorPlugin() {
 void DebuggerEditorPlugin::_menu_option(int p_option) {
 	switch (p_option) {
 		case RUN_FILE_SERVER: {
-			bool ischecked = debug_menu->is_item_checked(debug_menu->get_item_index(RUN_FILE_SERVER));
+			const int idx = debug_menu->get_item_index(RUN_FILE_SERVER);
+			bool ischecked = debug_menu->is_item_checked(idx);
 
 			if (ischecked) {
 				file_server->stop();
@@ -122,16 +123,17 @@ void DebuggerEditorPlugin::_menu_option(int p_option) {
 				set_process(true);
 			}
 
-			debug_menu->set_item_checked(debug_menu->get_item_index(RUN_FILE_SERVER), !ischecked);
+			debug_menu->set_item_checked(idx, !ischecked);
 			if (!initializing) {
 				EditorSettings::get_singleton()->set_project_metadata("debug_options", "run_file_server", !ischecked);
 			}
 
 		} break;
 		case RUN_LIVE_DEBUG: {
-			bool ischecked = debug_menu->is_item_checked(debug_menu->get_item_index(RUN_LIVE_DEBUG));
+			const int idx = debug_menu->get_item_index(RUN_LIVE_DEBUG);
+			bool ischecked = debug_menu->is_item_checked(idx);
 
-			debug_menu->set_item_checked(debug_menu->get_item_index(RUN_LIVE_DEBUG), !ischecked);
+			debug_menu->set_item_checked(idx, !ischecked);
 			EditorDebuggerNode::get_singleton()->set_live_debugging(!ischecked);
 			if (!initializing) {
 				EditorSettings::get_singleton()->set_project_metadata("debug_options", "run_live_debug", !ischecked);
@@ -139,16 +141,18 @@ void DebuggerEditorPlugin::_menu_option(int p_option) {
 
 		} break;
 		case RUN_DEPLOY_REMOTE_DEBUG: {
-			bool ischecked = debug_menu->is_item_checked(debug_menu->get_item_index(RUN_DEPLOY_REMOTE_DEBUG));
-			debug_menu->set_item_checked(debug_menu->get_item_index(RUN_DEPLOY_REMOTE_DEBUG), !ischecked);
+			const int idx = debug_menu->get_item_index(RUN_DEPLOY_REMOTE_DEBUG);
+			bool ischecked = debug_menu->is_item_checked(idx);
+			debug_menu->set_item_checked(idx, !ischecked);
 			if (!initializing) {
 				EditorSettings::get_singleton()->set_project_metadata("debug_options", "run_deploy_remote_debug", !ischecked);
 			}
 
 		} break;
 		case RUN_DEBUG_COLLISIONS: {
-			bool enable = !debug_menu->is_item_checked(debug_menu->get_item_index(RUN_DEBUG_COLLISIONS));
-			debug_menu->set_item_checked(debug_menu->get_item_index(RUN_DEBUG_COLLISIONS), enable);
+			const int idx = debug_menu->get_item_index(RUN_DEBUG_COLLISIONS);
+			bool enable = !debug_menu->is_item_checked(idx);
+			debug_menu->set_item_checked(idx, enable);
 			if (!initializing) {
 				EditorSettings::get_singleton()->set_project_metadata("debug_options", "run_debug_collisions", enable);
 				EditorDebuggerNode::get_singleton()->set_debug_collisions(enable);
@@ -156,40 +160,45 @@ void DebuggerEditorPlugin::_menu_option(int p_option) {
 
 		} break;
 		case RUN_DEBUG_PATHS: {
-			bool ischecked = debug_menu->is_item_checked(debug_menu->get_item_index(RUN_DEBUG_PATHS));
-			debug_menu->set_item_checked(debug_menu->get_item_index(RUN_DEBUG_PATHS), !ischecked);
+			const int idx = debug_menu->get_item_index(RUN_DEBUG_PATHS);
+			bool ischecked = debug_menu->is_item_checked(idx);
+			debug_menu->set_item_checked(idx, !ischecked);
 			if (!initializing) {
 				EditorSettings::get_singleton()->set_project_metadata("debug_options", "run_debug_paths", !ischecked);
 			}
 
 		} break;
 		case RUN_DEBUG_NAVIGATION: {
-			bool ischecked = debug_menu->is_item_checked(debug_menu->get_item_index(RUN_DEBUG_NAVIGATION));
-			debug_menu->set_item_checked(debug_menu->get_item_index(RUN_DEBUG_NAVIGATION), !ischecked);
+			const int idx = debug_menu->get_item_index(RUN_DEBUG_NAVIGATION);
+			bool ischecked = debug_menu->is_item_checked(idx);
+			debug_menu->set_item_checked(idx, !ischecked);
 			if (!initializing) {
 				EditorSettings::get_singleton()->set_project_metadata("debug_options", "run_debug_navigation", !ischecked);
 			}
 
 		} break;
 		case RUN_DEBUG_AVOIDANCE: {
-			bool ischecked = debug_menu->is_item_checked(debug_menu->get_item_index(RUN_DEBUG_AVOIDANCE));
-			debug_menu->set_item_checked(debug_menu->get_item_index(RUN_DEBUG_AVOIDANCE), !ischecked);
+			const int idx = debug_menu->get_item_index(RUN_DEBUG_AVOIDANCE);
+			bool ischecked = debug_menu->is_item_checked(idx);
+			debug_menu->set_item_checked(idx, !ischecked);
 			if (!initializing) {
 				EditorSettings::get_singleton()->set_project_metadata("debug_options", "run_debug_avoidance", !ischecked);
 			}
 
 		} break;
 		case RUN_DEBUG_CANVAS_REDRAW: {
-			bool ischecked = debug_menu->is_item_checked(debug_menu->get_item_index(RUN_DEBUG_CANVAS_REDRAW));
-			debug_menu->set_item_checked(debug_menu->get_item_index(RUN_DEBUG_CANVAS_REDRAW), !ischecked);
+			const int idx = debug_menu->get_item_index(RUN_DEBUG_CANVAS_REDRAW);
+			bool ischecked = debug_menu->is_item_checked(idx);
+			debug_menu->set_item_checked(idx, !ischecked);
 			if (!initializing) {
 				EditorSettings::get_singleton()->set_project_metadata("debug_options", "run_debug_canvas_redraw", !ischecked);
 			}
 
 		} break;
 		case RUN_RELOAD_SCRIPTS: {
-			bool ischecked = debug_menu->is_item_checked(debug_menu->get_item_index(RUN_RELOAD_SCRIPTS));
-			debug_menu->set_item_checked(debug_menu->get_item_index(RUN_RELOAD_SCRIPTS), !ischecked);
+			const int idx = debug_menu->get_item_index(RUN_RELOAD_SCRIPTS);
+			bool ischecked = debug_menu->is_item_checked(idx);
+			debug_menu->set_item_checked(idx, !ischecked);
 
 			ScriptEditor::get_singleton()->set_live_auto_reload_running_scripts(!ischecked);
 			if (!initializing) {
@@ -198,8 +207,9 @@ void DebuggerEditorPlugin::_menu_option(int p_option) {
 
 		} break;
 		case SERVER_KEEP_OPEN: {
-			bool ischecked = debug_menu->is_item_checked(debug_menu->get_item_index(SERVER_KEEP_OPEN));
-			debug_menu->set_item_checked(debug_menu->get_item_index(SERVER_KEEP_OPEN), !ischecked);
+			const int idx = debug_menu->get_item_index(SERVER_KEEP_OPEN);
+			bool ischecked = debug_menu->is_item_checked(idx);
+			debug_menu->set_item_checked(idx, !ischecked);
 
 			EditorDebuggerNode::get_singleton()->set_keep_open(!ischecked);
 			if (!initializing) {
@@ -228,16 +238,18 @@ void DebuggerEditorPlugin::_notification(int p_what) {
 }
 
 void DebuggerEditorPlugin::_update_debug_options() {
-	bool check_deploy_remote = EditorSettings::get_singleton()->get_project_metadata("debug_options", "run_deploy_remote_debug", true);
-	bool check_file_server = EditorSettings::get_singleton()->get_project_metadata("debug_options", "run_file_server", false);
-	bool check_debug_collisions = EditorSettings::get_singleton()->get_project_metadata("debug_options", "run_debug_collisions", false);
-	bool check_debug_paths = EditorSettings::get_singleton()->get_project_metadata("debug_options", "run_debug_paths", false);
-	bool check_debug_navigation = EditorSettings::get_singleton()->get_project_metadata("debug_options", "run_debug_navigation", false);
-	bool check_debug_avoidance = EditorSettings::get_singleton()->get_project_metadata("debug_options", "run_debug_avoidance", false);
-	bool check_debug_canvas_redraw = EditorSettings::get_singleton()->get_project_metadata("debug_options", "run_debug_canvas_redraw", false);
-	bool check_live_debug = EditorSettings::get_singleton()->get_project_metadata("debug_options", "run_live_debug", true);
-	bool check_reload_scripts = EditorSettings::get_singleton()->get_project_metadata("debug_options", "run_reload_scripts", true);
-	bool check_server_keep_open = EditorSettings::get_singleton()->get_project_metadata("debug_options", "server_keep_open", false);
+	EditorSettings *es = EditorSettings::get_singleton();
+	const String section = "debug_options";
+	bool check_deploy_remote = es->get_project_metadata(section, "run_deploy_remote_debug", true);
+	bool check_file_server = es->get_project_metadata(section, "run_file_server", false);
+	bool check_debug_collisions = es->get_project_metadata(section, "run_debug_collisions", false);
+	bool check_debug_paths = es->get_project_metadata(section, "run_debug_paths", false);
+	bool check_debug_navigation = es->get_project_metadata(section, "run_debug_navigation", false);
+	bool check_debug_avoidance = es->get_project_metadata(section, "run_debug_avoidance", false);
+	bool check_debug_canvas_redraw = es->get_project_metadata(section, "run_debug_canvas_redraw", false);
+	bool check_live_debug = es->get_project_metadata(section, "run_live_debug", true);
+	bool check_reload_scripts = es->get_project_metadata(section, "run_reload_scripts", true);
+	bool check_server_keep_open = es->get_project_metadata(section, "server_keep_open", false);
 
 	if (check_deploy_remote) {
 		_menu_option(RUN_DEPLOY_REMOTE_DEBUG);

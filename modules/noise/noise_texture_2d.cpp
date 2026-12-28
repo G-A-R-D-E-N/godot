@@ -37,6 +37,8 @@
 #include "core/object/class_db.h"
 #include "servers/rendering/rendering_server.h"
 
+#include <cstring>
+
 NoiseTexture2D::NoiseTexture2D() {
 	noise = Ref<Noise>();
 
@@ -121,13 +123,14 @@ void NoiseTexture2D::_validate_property(PropertyInfo &p_property) const {
 void NoiseTexture2D::_set_texture_image(const Ref<Image> &p_image) {
 	image = p_image;
 	if (image.is_valid()) {
+		RS *rs = RS::get_singleton();
 		if (texture.is_valid()) {
-			RID new_texture = RS::get_singleton()->texture_2d_create(p_image);
-			RS::get_singleton()->texture_replace(texture, new_texture);
+			RID new_texture = rs->texture_2d_create(p_image);
+			rs->texture_replace(texture, new_texture);
 		} else {
-			texture = RS::get_singleton()->texture_2d_create(p_image);
+			texture = rs->texture_2d_create(p_image);
 		}
-		RS::get_singleton()->texture_set_path(texture, get_path());
+		rs->texture_set_path(texture, get_path());
 	}
 	emit_changed();
 }
@@ -188,6 +191,31 @@ Ref<Image> NoiseTexture2D::_generate_texture() {
 Ref<Image> NoiseTexture2D::_modulate_with_gradient(Ref<Image> p_image, Ref<Gradient> p_gradient) {
 	int width = p_image->get_width();
 	int height = p_image->get_height();
+
+	if (width > 0 && height > 0 && p_image->get_format() == Image::FORMAT_L8) {
+		const Vector<uint8_t> src_data = p_image->get_data();
+		const int64_t pixel_count = int64_t(width) * height;
+		if (src_data.size() >= pixel_count && pixel_count <= INT64_MAX / 4) {
+			Vector<uint8_t> dst_data;
+			if (dst_data.resize_uninitialized(pixel_count * 4) == OK) {
+				uint8_t lut[256][4];
+				for (int i = 0; i < 256; i++) {
+					const float l = i / 255.0;
+					const Color ramp_color = p_gradient->get_color_at_offset(Color(l, l, l, 1.0f).get_luminance());
+					lut[i][0] = static_cast<uint8_t>(CLAMP(ramp_color.r * 255.0f + 0.5f, 0.0f, 255.0f));
+					lut[i][1] = static_cast<uint8_t>(CLAMP(ramp_color.g * 255.0f + 0.5f, 0.0f, 255.0f));
+					lut[i][2] = static_cast<uint8_t>(CLAMP(ramp_color.b * 255.0f + 0.5f, 0.0f, 255.0f));
+					lut[i][3] = static_cast<uint8_t>(CLAMP(ramp_color.a * 255.0f + 0.5f, 0.0f, 255.0f));
+				}
+				const uint8_t *src_ptr = src_data.ptr();
+				uint8_t *dst_ptr = dst_data.ptrw();
+				for (int64_t i = 0; i < pixel_count; i++) {
+					memcpy(dst_ptr + i * 4, lut[src_ptr[i]], 4);
+				}
+				return Image::create_from_data(width, height, false, Image::FORMAT_RGBA8, dst_data);
+			}
+		}
+	}
 
 	Ref<Image> new_image = Image::create_empty(width, height, false, Image::FORMAT_RGBA8);
 

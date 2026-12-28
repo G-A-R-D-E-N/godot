@@ -213,7 +213,8 @@ uint32_t RenderingDXIL::patch_specialization_constant(
 	};
 	uint32_t stages_patched_mask = 0;
 	for (int stage = 0; stage < RenderingDeviceCommons::SHADER_STAGE_MAX; stage++) {
-		if (!r_stages_bytecodes.has((RenderingDeviceCommons::ShaderStage)stage)) {
+		Vector<uint8_t> *bytecode_ptr = r_stages_bytecodes.getptr((RenderingDeviceCommons::ShaderStage)stage);
+		if (!bytecode_ptr) {
 			continue;
 		}
 
@@ -223,7 +224,7 @@ uint32_t RenderingDXIL::patch_specialization_constant(
 			continue;
 		}
 
-		Vector<uint8_t> &bytecode = r_stages_bytecodes[(RenderingDeviceCommons::ShaderStage)stage];
+		Vector<uint8_t> &bytecode = *bytecode_ptr;
 #ifdef DEV_ENABLED
 		uint64_t orig_patch_val = tamper_bits(bytecode.ptrw(), offset, (uint64_t)patch_val);
 		// Checking against the value the NIR patch should have set.
@@ -391,14 +392,16 @@ bool RenderingShaderContainerD3D12::_convert_spirv_to_nir(Span<ReflectShaderStag
 
 	// Link NIR shaders.
 	for (int i = RenderingDeviceCommons::SHADER_STAGE_MAX - 1; i >= 0; i--) {
-		if (!r_stages_nir_shaders.has(i)) {
+		nir_shader **shader_ptr = r_stages_nir_shaders.getptr(i);
+		if (!shader_ptr) {
 			continue;
 		}
-		nir_shader *shader = r_stages_nir_shaders[i];
+		nir_shader *shader = *shader_ptr;
 		nir_shader *prev_shader = nullptr;
 		for (int j = i - 1; j >= 0; j--) {
-			if (r_stages_nir_shaders.has(j)) {
-				prev_shader = r_stages_nir_shaders[j];
+			nir_shader **prev_shader_ptr = r_stages_nir_shaders.getptr(j);
+			if (prev_shader_ptr) {
+				prev_shader = *prev_shader_ptr;
 				break;
 			}
 		}
@@ -451,7 +454,7 @@ static dxil_shader_model shader_model_d3d_to_dxil(D3D_SHADER_MODEL p_d3d_shader_
 
 bool RenderingShaderContainerD3D12::_convert_nir_to_dxil(const HashMap<int, nir_shader *> &p_stages_nir_shaders, BitField<RenderingDeviceCommons::ShaderStage> p_stages_processed, HashMap<RenderingDeviceCommons::ShaderStage, Vector<uint8_t>> &r_dxil_blobs) {
 	// Translate NIR to DXIL.
-	for (KeyValue<int, nir_shader *> it : p_stages_nir_shaders) {
+	for (const KeyValue<int, nir_shader *> &it : p_stages_nir_shaders) {
 		RenderingDeviceCommons::ShaderStage stage = (RenderingDeviceCommons::ShaderStage)(it.key);
 		GodotNirCallbackUserData godot_nir_callback_user_data;
 		godot_nir_callback_user_data.container = this;
@@ -486,8 +489,10 @@ bool RenderingShaderContainerD3D12::_convert_nir_to_dxil(const HashMap<int, nir_
 		ERR_FAIL_COND_V_MSG(!ok, false, "Shader translation at stage " + String(RenderingDeviceCommons::SHADER_STAGE_NAMES[stage]) + " failed.");
 
 		Vector<uint8_t> blob_copy;
-		blob_copy.resize(dxil_blob.size);
-		memcpy(blob_copy.ptrw(), dxil_blob.data, dxil_blob.size);
+		if (dxil_blob.size > 0) {
+			blob_copy.resize_uninitialized(dxil_blob.size);
+			memcpy(blob_copy.ptrw(), dxil_blob.data, dxil_blob.size);
+		}
 		blob_finish(&dxil_blob);
 		r_dxil_blobs.insert(stage, blob_copy);
 	}
@@ -569,6 +574,8 @@ bool RenderingShaderContainerD3D12::_generate_root_signature(BitField<RenderingD
 	uint32_t binding_start = 0;
 	Vector<TraceableDescriptorTable> resource_tables_maps;
 	Vector<TraceableDescriptorTable> sampler_tables_maps;
+	resource_tables_maps.reserve(reflection_binding_set_uniforms_count.size());
+	sampler_tables_maps.reserve(reflection_binding_set_uniforms_count.size());
 	for (uint32_t i = 0; i < reflection_binding_set_uniforms_count.size(); i++) {
 		bool first_resource_in_set = true;
 		bool first_sampler_in_set = true;
@@ -767,8 +774,11 @@ bool RenderingShaderContainerD3D12::_generate_root_signature(BitField<RenderingD
 	ID3DBlob *root_sig_blob = nullptr;
 	HRESULT res = D3DX12SerializeVersionedRootSignature(HMODULE(lib_d3d12), &root_sig_desc, D3D_ROOT_SIGNATURE_VERSION_1_1, &root_sig_blob, &error_blob);
 	if (SUCCEEDED(res)) {
-		root_signature_bytes.resize(root_sig_blob->GetBufferSize());
-		memcpy(root_signature_bytes.ptrw(), root_sig_blob->GetBufferPointer(), root_sig_blob->GetBufferSize());
+		const size_t root_sig_size = root_sig_blob->GetBufferSize();
+		root_signature_bytes.resize_uninitialized(root_sig_size);
+		if (root_sig_size > 0) {
+			memcpy(root_signature_bytes.ptrw(), root_sig_blob->GetBufferPointer(), root_sig_size);
+		}
 
 		root_signature_crc = crc32(0, nullptr, 0);
 		root_signature_crc = crc32(root_signature_crc, (const Bytef *)root_sig_blob->GetBufferPointer(), root_sig_blob->GetBufferSize());
@@ -988,12 +998,18 @@ RenderingShaderContainerD3D12::ShaderReflectionD3D12 RenderingShaderContainerD3D
 	// Transform data vector into a vector of vectors that's easier to user.
 	uint32_t uniform_index = 0;
 	reflection.reflection_binding_set_uniforms_d3d12.resize(reflection_binding_set_uniforms_count.size());
-	for (int64_t i = 0; i < reflection.reflection_binding_set_uniforms_d3d12.size(); i++) {
-		Vector<ReflectionBindingDataD3D12> &uniforms = reflection.reflection_binding_set_uniforms_d3d12.ptrw()[i];
-		uniforms.resize(reflection_binding_set_uniforms_count[i]);
-		for (int64_t j = 0; j < uniforms.size(); j++) {
-			uniforms.ptrw()[j] = reflection_binding_set_uniforms_data_d3d12[uniform_index];
-			uniform_index++;
+	if (!reflection.reflection_binding_set_uniforms_d3d12.is_empty()) {
+		Vector<ReflectionBindingDataD3D12> *sets_ptr = reflection.reflection_binding_set_uniforms_d3d12.ptrw();
+		for (int64_t i = 0; i < reflection.reflection_binding_set_uniforms_d3d12.size(); i++) {
+			Vector<ReflectionBindingDataD3D12> &uniforms = sets_ptr[i];
+			uniforms.resize(reflection_binding_set_uniforms_count[i]);
+			if (!uniforms.is_empty()) {
+				ReflectionBindingDataD3D12 *uniforms_ptr = uniforms.ptrw();
+				for (int64_t j = 0; j < uniforms.size(); j++) {
+					uniforms_ptr[j] = reflection_binding_set_uniforms_data_d3d12[uniform_index];
+					uniform_index++;
+				}
+			}
 		}
 	}
 

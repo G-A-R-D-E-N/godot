@@ -410,9 +410,9 @@ bool RenderingLightCuller::_add_light_camera_planes(LightCullPlanes &r_cull_plan
 			}
 		}
 	} else if (p_light_source.type == LightSource::ST_AREA) {
+		const float area_range = p_light_source.range + float(p_light_source.area_size.length() * 0.5);
 		for (int n = 0; n < 6; n++) {
 			float dist = data.frustum_planes[n].distance_to(p_light_source.pos);
-			float half_diagonal = p_light_source.area_size.length() / 2.0;
 			if (dist < 0.0f) {
 				lookup |= 1 << n;
 
@@ -420,7 +420,7 @@ bool RenderingLightCuller::_add_light_camera_planes(LightCullPlanes &r_cull_plan
 				r_cull_planes.add_cull_plane(data.frustum_planes[n]);
 			} else {
 				// Is the light out of range?
-				if (dist >= p_light_source.range + half_diagonal) {
+				if (dist >= area_range) {
 					// If the light is out of range, no need to do anything else, everything will be culled.
 					data.out_of_range = true;
 					return false;
@@ -558,8 +558,9 @@ bool RenderingLightCuller::prepare_camera(const Transform3D &p_cam_transform, co
 	data.camera_projection = p_cam_matrix;
 
 	// Get the camera frustum planes in world space.
-	data.frustum_planes = p_cam_matrix.get_projection_planes(p_cam_transform);
-	DEV_CHECK_ONCE(data.frustum_planes.size() == 6);
+	for (int p = 0; p < NUM_CAM_PLANES; p++) {
+		data.frustum_planes[p] = p_cam_transform.xform(p_cam_matrix.get_projection_plane(Projection::Planes(p)));
+	}
 
 	data.regular_cull_planes.num_cull_planes = 0;
 
@@ -592,7 +593,7 @@ bool RenderingLightCuller::prepare_camera(const Transform3D &p_cam_transform, co
 
 bool RenderingLightCuller::create_frustum_points(const Plane *p_frustum_planes, Vector3 *r_result) const {
 	// We want to calculate the frustum corners in a specific order.
-	const Projection::Planes intersections[8][3] = {
+	static constexpr Projection::Planes intersections[8][3] = {
 		{ Projection::PLANE_FAR, Projection::PLANE_LEFT, Projection::PLANE_TOP },
 		{ Projection::PLANE_FAR, Projection::PLANE_LEFT, Projection::PLANE_BOTTOM },
 		{ Projection::PLANE_FAR, Projection::PLANE_RIGHT, Projection::PLANE_TOP },

@@ -93,17 +93,19 @@ int EditorBottomPanel::get_bottom_panel_offset() {
 }
 
 void EditorBottomPanel::_repaint() {
-	bool panel_collapsed = get_current_tab() == -1;
+	const int current_tab = get_current_tab();
+	bool panel_collapsed = current_tab == -1;
+	Popup *popup = get_popup();
 
-	if (panel_collapsed && get_popup()) {
+	if (panel_collapsed && popup) {
 		set_popup(nullptr);
-	} else if (!panel_collapsed && !get_popup()) {
+	} else if (!panel_collapsed && !popup) {
 		set_popup(dock_context_popup);
 	}
 	if (!panel_collapsed && (previous_tab != -1)) {
 		return;
 	}
-	previous_tab = get_current_tab();
+	previous_tab = current_tab;
 
 	DockSplitContainer *center_split = EditorNode::get_center_split();
 	ERR_FAIL_NULL(center_split);
@@ -151,8 +153,9 @@ Rect2 EditorBottomPanel::get_floating_dock_rect(EditorDock *p_dock) {
 	if (stored_size) {
 		ret.size.y = -(*stored_size);
 	}
-	ret.size.y -= get_tab_bar()->get_size().y;
-	ret.position = get_tab_bar()->get_screen_position() - Vector2(0, ret.size.y);
+	TabBar *tb = get_tab_bar();
+	ret.size.y -= tb->get_size().y;
+	ret.position = tb->get_screen_position() - Vector2(0, ret.size.y);
 	return ret;
 }
 
@@ -176,10 +179,9 @@ void EditorBottomPanel::save_layout_to_config(Ref<ConfigFile> p_config_file, con
 
 void EditorBottomPanel::load_layout_from_config(Ref<ConfigFile> p_config_file, const String &p_section) {
 	const Dictionary offsets = p_config_file->get_value(p_section, "bottom_panel_offsets", Dictionary());
-	const LocalVector<Variant> offset_list = offsets.get_key_list();
 
-	for (const Variant &v : offset_list) {
-		dock_offsets[v] = (int)offsets[v] * EDSCALE;
+	for (const KeyValue<Variant, Variant> &kv : offsets) {
+		dock_offsets[kv.key] = (int)kv.value * EDSCALE;
 	}
 	_update_center_split_offset();
 }
@@ -214,9 +216,10 @@ void EditorBottomPanel::set_expanded(bool p_expanded) {
 void EditorBottomPanel::_expand_button_toggled(bool p_pressed) {
 	EditorNode::get_top_split()->set_visible(!p_pressed);
 
-	Button *distraction_free = EditorNode::get_singleton()->get_distraction_free_button();
+	EditorNode *editor_node = EditorNode::get_singleton();
+	Button *distraction_free = editor_node->get_distraction_free_button();
 	distraction_free->set_meta("_scene_tabs_owned", !p_pressed);
-	EditorNode::get_singleton()->update_distraction_free_button_theme();
+	editor_node->update_distraction_free_button_theme();
 	if (p_pressed) {
 		distraction_free->reparent(bottom_hbox);
 		bottom_hbox->move_child(distraction_free, -3);

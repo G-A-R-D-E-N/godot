@@ -50,7 +50,8 @@ void PackedData::add_path(const String &p_pkg_path, const String &p_path, uint64
 	String simplified_path = p_path.replace_char('\\', '/').simplify_path().trim_prefix("res://");
 	PathMD5 pmd5(simplified_path.md5_buffer());
 
-	bool exists = files.has(pmd5);
+	HashMap<PathMD5, PackedFile, PathMD5>::Iterator E = files.find(pmd5);
+	bool exists = (bool)E;
 
 	PackedFile pf;
 	pf.encrypted = p_encrypted;
@@ -60,16 +61,21 @@ void PackedData::add_path(const String &p_pkg_path, const String &p_path, uint64
 	pf.salt = p_salt;
 	pf.offset = p_ofs;
 	pf.size = p_size;
-	for (int i = 0; i < 16; i++) {
-		pf.md5[i] = p_md5[i];
-	}
+	memcpy(pf.md5, p_md5, 16);
 	pf.src = p_src;
 
 	if (p_delta) {
 		delta_patches[pmd5].push_back(pf);
-	} else if (!exists || p_replace_files) {
-		files[pmd5] = pf;
-		delta_patches[pmd5].clear();
+	} else if (!exists) {
+		files.insert(pmd5, pf);
+		if (!delta_patches.is_empty()) {
+			delta_patches.erase(pmd5);
+		}
+	} else if (p_replace_files) {
+		E->value = pf;
+		if (!delta_patches.is_empty()) {
+			delta_patches.erase(pmd5);
+		}
 	}
 
 	if (!exists) {
@@ -80,14 +86,14 @@ void PackedData::add_path(const String &p_pkg_path, const String &p_path, uint64
 			Vector<String> ds = simplified_path.get_base_dir().split("/");
 
 			for (int j = 0; j < ds.size(); j++) {
-				if (!cd->subdirs.has(ds[j])) {
+				if (PackedDir **sub = cd->subdirs.getptr(ds[j])) {
+					cd = *sub;
+				} else {
 					PackedDir *pd = memnew(PackedDir);
 					pd->name = ds[j];
 					pd->parent = cd;
-					cd->subdirs[pd->name] = pd;
+					cd->subdirs.insert(pd->name, pd);
 					cd = pd;
-				} else {
-					cd = cd->subdirs[ds[j]];
 				}
 			}
 		}
@@ -102,7 +108,8 @@ void PackedData::add_path(const String &p_pkg_path, const String &p_path, uint64
 void PackedData::remove_path(const String &p_path) {
 	String simplified_path = p_path.replace_char('\\', '/').simplify_path().trim_prefix("res://");
 	PathMD5 pmd5(simplified_path.md5_buffer());
-	if (!files.has(pmd5)) {
+	HashMap<PathMD5, PackedFile, PathMD5>::Iterator E = files.find(pmd5);
+	if (!E) {
 		return;
 	}
 
@@ -113,17 +120,18 @@ void PackedData::remove_path(const String &p_path) {
 		Vector<String> ds = simplified_path.get_base_dir().split("/");
 
 		for (int j = 0; j < ds.size(); j++) {
-			if (!cd->subdirs.has(ds[j])) {
+			PackedDir **sub = cd->subdirs.getptr(ds[j]);
+			if (!sub) {
 				return; // Subdirectory does not exist, do not bother creating.
 			} else {
-				cd = cd->subdirs[ds[j]];
+				cd = *sub;
 			}
 		}
 	}
 
 	cd->files.erase(simplified_path.get_file());
 
-	files.erase(pmd5);
+	files.remove(E);
 }
 
 void PackedData::add_pack_source(PackSource *p_source) {
@@ -144,6 +152,9 @@ uint8_t *PackedData::get_file_hash(const String &p_path) {
 }
 
 Vector<PackedData::PackedFile> PackedData::get_delta_patches(const String &p_path) const {
+	if (delta_patches.is_empty()) {
+		return Vector<PackedFile>();
+	}
 	String simplified_path = p_path.replace_char('\\', '/').simplify_path().trim_prefix("res://");
 	PathMD5 pmd5(simplified_path.md5_buffer());
 	HashMap<PathMD5, Vector<PackedFile>, PathMD5>::ConstIterator E = delta_patches.find(pmd5);
@@ -155,6 +166,9 @@ Vector<PackedData::PackedFile> PackedData::get_delta_patches(const String &p_pat
 }
 
 bool PackedData::has_delta_patches(const String &p_path) const {
+	if (delta_patches.is_empty()) {
+		return false;
+	}
 	String simplified_path = p_path.replace_char('\\', '/').simplify_path().trim_prefix("res://");
 	PathMD5 pmd5(simplified_path.md5_buffer());
 	HashMap<PathMD5, Vector<PackedFile>, PathMD5>::ConstIterator E = delta_patches.find(pmd5);
@@ -680,8 +694,8 @@ PackedData::PackedDir *DirAccessPack::_find_dir(const String &p_dir) {
 			if (pd->parent) {
 				pd = pd->parent;
 			}
-		} else if (pd->subdirs.has(p)) {
-			pd = pd->subdirs[p];
+		} else if (PackedData::PackedDir **sub = pd->subdirs.getptr(p)) {
+			pd = *sub;
 
 		} else {
 			return nullptr;

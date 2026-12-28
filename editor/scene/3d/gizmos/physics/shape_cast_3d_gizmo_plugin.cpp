@@ -30,6 +30,8 @@
 
 #include "shape_cast_3d_gizmo_plugin.h"
 
+#include "core/math/vector3.h"
+#include "core/templates/vector.h"
 #include "scene/3d/physics/shape_cast_3d.h"
 #include "scene/main/scene_tree.h"
 
@@ -60,11 +62,12 @@ void ShapeCast3DGizmoPlugin::redraw(EditorNode3DGizmo *p_gizmo) {
 
 	const Ref<StandardMaterial3D> material = shapecast->is_enabled() ? shapecast->get_debug_material() : get_material("shape_material_disabled");
 
-	p_gizmo->add_lines(shapecast->get_debug_line_vertices(), material);
+	const Vector<Vector3> &debug_line_vertices = shapecast->get_debug_line_vertices();
+	p_gizmo->add_lines(debug_line_vertices, material);
 
 	if (shapecast->get_shape().is_valid()) {
 		p_gizmo->add_lines(shapecast->get_debug_shape_vertices(), material);
 	}
 
-	p_gizmo->add_collision_segments(shapecast->get_debug_line_vertices());
+	p_gizmo->add_collision_segments(debug_line_vertices);
 }

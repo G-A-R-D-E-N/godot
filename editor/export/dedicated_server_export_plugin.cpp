@@ -30,6 +30,8 @@
 
 #include "dedicated_server_export_plugin.h"
 
+#include "core/string/string_name.h"
+
 EditorExportPreset::FileExportMode DedicatedServerExportPlugin::_get_export_mode_for_path(const String &p_path) {
 	Ref<EditorExportPreset> preset = get_export_preset();
 	ERR_FAIL_COND_V(preset.is_null(), EditorExportPreset::MODE_FILE_NOT_CUSTOMIZED);
@@ -39,28 +41,17 @@ EditorExportPreset::FileExportMode DedicatedServerExportPlugin::_get_export_mode
 		return mode;
 	}
 
-	String path = p_path;
-	if (path.begins_with("res://")) {
-		path = path.substr(6);
-	}
-
-	Vector<String> parts = path.split("/");
-
-	while (parts.size() > 0) {
-		parts.resize(parts.size() - 1);
-
-		String test_path = "res://";
-		if (parts.size() > 0) {
-			test_path += String("/").join(parts) + "/";
-		}
-
-		mode = preset->get_file_export_mode(test_path);
+	const String full_path = p_path.begins_with("res://") ? p_path : String("res://") + p_path;
+	int slash_pos = full_path.rfind_char('/');
+	while (slash_pos >= 6) {
+		mode = preset->get_file_export_mode(full_path.substr(0, slash_pos + 1));
 		if (mode != EditorExportPreset::MODE_FILE_NOT_CUSTOMIZED) {
-			break;
+			return mode;
 		}
+		slash_pos = full_path.rfind_char('/', slash_pos - 1);
 	}
 
-	return mode;
+	return preset->get_file_export_mode("res://");
 }
 
 PackedStringArray DedicatedServerExportPlugin::_get_export_features(const Ref<EditorExportPlatform> &p_platform, bool p_debug) const {
@@ -115,13 +106,13 @@ Ref<Resource> DedicatedServerExportPlugin::_customize_resource(const Ref<Resourc
 	// If the resource has a path, we use that to get our export mode. But if it
 	// doesn't, we assume that this resource is embedded in the last resource with
 	// a path.
-	if (p_path != "") {
+	if (!p_path.is_empty()) {
 		current_export_mode = _get_export_mode_for_path(p_path);
 	}
 
 	if (p_resource.is_valid() && current_export_mode == EditorExportPreset::MODE_FILE_STRIP) {
 		Callable::CallError err;
-		Ref<Resource> result = p_resource->callp("create_placeholder", nullptr, 0, err);
+		Ref<Resource> result = p_resource->callp(SNAME("create_placeholder"), nullptr, 0, err);
 		if (err.error == Callable::CallError::CALL_OK) {
 			return result;
 		}

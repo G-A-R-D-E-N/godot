@@ -35,12 +35,11 @@
 #include "servers/rendering/shader_types.h"
 
 Ref<Shader> TextShaderLanguagePlugin::create_new_shader(int p_variation_index, Shader::Mode p_shader_mode, int p_template_index) {
-	Ref<Shader> shader;
-	shader.instantiate();
-
 	StringBuilder code;
 	const String &shader_type = ShaderTypes::get_singleton()->get_types_list().get(p_shader_mode);
-	code += vformat("shader_type %s;\n", shader_type);
+	code += "shader_type ";
+	code += shader_type;
+	code += ";\n";
 
 	if (p_template_index == 0) { // Default template.
 		switch (p_shader_mode) {
@@ -116,6 +115,8 @@ void blit() {
 			} break;
 		}
 	}
+	Ref<Shader> shader;
+	shader.instantiate();
 	shader->set_code(code.as_string());
 	return shader;
 }

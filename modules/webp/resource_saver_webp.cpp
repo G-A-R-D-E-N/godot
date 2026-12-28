@@ -55,10 +55,9 @@ Error ResourceSaverWebP::save_image(const String &p_path, const Ref<Image> &p_im
 	Ref<FileAccess> file = FileAccess::open(p_path, FileAccess::WRITE, &err);
 	ERR_FAIL_COND_V_MSG(err, err, vformat("Can't save WebP at path: '%s'.", p_path));
 
-	const uint8_t *reader = buffer.ptr();
-
-	file->store_buffer(reader, buffer.size());
-	if (file->get_error() != OK && file->get_error() != ERR_FILE_EOF) {
+	file->store_buffer(buffer.ptr(), buffer.size());
+	const Error file_err = file->get_error();
+	if (file_err != OK && file_err != ERR_FILE_EOF) {
 		return ERR_CANT_CREATE;
 	}
 
@@ -66,17 +65,11 @@ Error ResourceSaverWebP::save_image(const String &p_path, const Ref<Image> &p_im
 }
 
 Vector<uint8_t> ResourceSaverWebP::save_image_to_buffer(const Ref<Image> &p_img, const bool p_lossy, const float p_quality) {
-	Vector<uint8_t> buffer;
-	if (p_lossy) {
-		buffer = WebPCommon::_webp_lossy_pack(p_img, p_quality);
-	} else {
-		buffer = WebPCommon::_webp_lossless_pack(p_img);
-	}
-	return buffer;
+	return p_lossy ? WebPCommon::_webp_lossy_pack(p_img, p_quality) : WebPCommon::_webp_lossless_pack(p_img);
 }
 
 bool ResourceSaverWebP::recognize(const Ref<Resource> &p_resource) const {
-	return (p_resource.is_valid() && p_resource->is_class("ImageTexture"));
+	return Object::cast_to<ImageTexture>(p_resource.ptr()) != nullptr;
 }
 
 void ResourceSaverWebP::get_recognized_extensions(const Ref<Resource> &p_resource, List<String> *p_extensions) const {

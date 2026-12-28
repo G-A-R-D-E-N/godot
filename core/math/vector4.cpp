@@ -37,11 +37,16 @@
 Vector4::Axis Vector4::min_axis_index() const {
 	uint32_t min_index = 0;
 	real_t min_value = x;
-	for (uint32_t i = 1; i < 4; i++) {
-		if (operator[](i) <= min_value) {
-			min_index = i;
-			min_value = operator[](i);
-		}
+	if (y <= min_value) {
+		min_index = 1;
+		min_value = y;
+	}
+	if (z <= min_value) {
+		min_index = 2;
+		min_value = z;
+	}
+	if (w <= min_value) {
+		min_index = 3;
 	}
 	return Vector4::Axis(min_index);
 }
@@ -49,11 +54,16 @@ Vector4::Axis Vector4::min_axis_index() const {
 Vector4::Axis Vector4::max_axis_index() const {
 	uint32_t max_index = 0;
 	real_t max_value = x;
-	for (uint32_t i = 1; i < 4; i++) {
-		if (operator[](i) > max_value) {
-			max_index = i;
-			max_value = operator[](i);
-		}
+	if (y > max_value) {
+		max_index = 1;
+		max_value = y;
+	}
+	if (z > max_value) {
+		max_index = 2;
+		max_value = z;
+	}
+	if (w > max_value) {
+		max_index = 3;
 	}
 	return Vector4::Axis(max_index);
 }
@@ -144,30 +154,27 @@ Vector4 Vector4::round() const {
 }
 
 Vector4 Vector4::lerp(const Vector4 &p_to, real_t p_weight) const {
-	Vector4 res = *this;
-	res.x = Math::lerp(res.x, p_to.x, p_weight);
-	res.y = Math::lerp(res.y, p_to.y, p_weight);
-	res.z = Math::lerp(res.z, p_to.z, p_weight);
-	res.w = Math::lerp(res.w, p_to.w, p_weight);
-	return res;
+	return Vector4(
+			Math::lerp(x, p_to.x, p_weight),
+			Math::lerp(y, p_to.y, p_weight),
+			Math::lerp(z, p_to.z, p_weight),
+			Math::lerp(w, p_to.w, p_weight));
 }
 
 Vector4 Vector4::cubic_interpolate(const Vector4 &p_b, const Vector4 &p_pre_a, const Vector4 &p_post_b, real_t p_weight) const {
-	Vector4 res = *this;
-	res.x = Math::cubic_interpolate(res.x, p_b.x, p_pre_a.x, p_post_b.x, p_weight);
-	res.y = Math::cubic_interpolate(res.y, p_b.y, p_pre_a.y, p_post_b.y, p_weight);
-	res.z = Math::cubic_interpolate(res.z, p_b.z, p_pre_a.z, p_post_b.z, p_weight);
-	res.w = Math::cubic_interpolate(res.w, p_b.w, p_pre_a.w, p_post_b.w, p_weight);
-	return res;
+	return Vector4(
+			Math::cubic_interpolate(x, p_b.x, p_pre_a.x, p_post_b.x, p_weight),
+			Math::cubic_interpolate(y, p_b.y, p_pre_a.y, p_post_b.y, p_weight),
+			Math::cubic_interpolate(z, p_b.z, p_pre_a.z, p_post_b.z, p_weight),
+			Math::cubic_interpolate(w, p_b.w, p_pre_a.w, p_post_b.w, p_weight));
 }
 
 Vector4 Vector4::cubic_interpolate_in_time(const Vector4 &p_b, const Vector4 &p_pre_a, const Vector4 &p_post_b, real_t p_weight, real_t p_b_t, real_t p_pre_a_t, real_t p_post_b_t) const {
-	Vector4 res = *this;
-	res.x = Math::cubic_interpolate_in_time(res.x, p_b.x, p_pre_a.x, p_post_b.x, p_weight, p_b_t, p_pre_a_t, p_post_b_t);
-	res.y = Math::cubic_interpolate_in_time(res.y, p_b.y, p_pre_a.y, p_post_b.y, p_weight, p_b_t, p_pre_a_t, p_post_b_t);
-	res.z = Math::cubic_interpolate_in_time(res.z, p_b.z, p_pre_a.z, p_post_b.z, p_weight, p_b_t, p_pre_a_t, p_post_b_t);
-	res.w = Math::cubic_interpolate_in_time(res.w, p_b.w, p_pre_a.w, p_post_b.w, p_weight, p_b_t, p_pre_a_t, p_post_b_t);
-	return res;
+	return Vector4(
+			Math::cubic_interpolate_in_time(x, p_b.x, p_pre_a.x, p_post_b.x, p_weight, p_b_t, p_pre_a_t, p_post_b_t),
+			Math::cubic_interpolate_in_time(y, p_b.y, p_pre_a.y, p_post_b.y, p_weight, p_b_t, p_pre_a_t, p_post_b_t),
+			Math::cubic_interpolate_in_time(z, p_b.z, p_pre_a.z, p_post_b.z, p_weight, p_b_t, p_pre_a_t, p_post_b_t),
+			Math::cubic_interpolate_in_time(w, p_b.w, p_pre_a.w, p_post_b.w, p_weight, p_b_t, p_pre_a_t, p_post_b_t));
 }
 
 Vector4 Vector4::posmod(real_t p_mod) const {
@@ -193,15 +200,11 @@ void Vector4::snapf(real_t p_step) {
 }
 
 Vector4 Vector4::snapped(const Vector4 &p_step) const {
-	Vector4 v = *this;
-	v.snap(p_step);
-	return v;
+	return Vector4(Math::snapped(x, p_step.x), Math::snapped(y, p_step.y), Math::snapped(z, p_step.z), Math::snapped(w, p_step.w));
 }
 
 Vector4 Vector4::snappedf(real_t p_step) const {
-	Vector4 v = *this;
-	v.snapf(p_step);
-	return v;
+	return Vector4(Math::snapped(x, p_step), Math::snapped(y, p_step), Math::snapped(z, p_step), Math::snapped(w, p_step));
 }
 
 Vector4 Vector4::inverse() const {
