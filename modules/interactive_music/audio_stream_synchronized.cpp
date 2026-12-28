@@ -265,7 +265,9 @@ int AudioStreamPlaybackSynchronized::mix(AudioFrame *p_buffer, float p_rate_scal
 
 		if (first && to_mix > 0) {
 			// Nothing mixed, put zeroes.
-			memset(p_buffer, 0, static_cast<size_t>(to_mix) * sizeof(AudioFrame));
+			for (int j = 0; j < to_mix; j++) {
+				p_buffer[j] = AudioFrame(0, 0);
+			}
 		}
 
 		p_buffer += to_mix;
