@@ -180,6 +180,22 @@ public:
 		return page_data[page][offset];
 	}
 
+	_FORCE_INLINE_ uint32_t get_page_size_shift() const {
+		return page_size_shift;
+	}
+
+	_FORCE_INLINE_ uint32_t get_page_size_mask() const {
+		return page_size_mask;
+	}
+
+	_FORCE_INLINE_ T *get_page_data(uint32_t p_page) {
+		return page_data[p_page];
+	}
+
+	_FORCE_INLINE_ const T *get_page_data(uint32_t p_page) const {
+		return page_data[p_page];
+	}
+
 	_FORCE_INLINE_ void push_back(const T &p_value) {
 		uint32_t remainder = count & page_size_mask;
 		if (unlikely(remainder == 0)) {

@@ -280,6 +280,7 @@ public:
 		enum Flags : uint32_t {
 			FLAG_BASE_TYPE_MASK = 0x0F,
 			FLAG_IN_CLUSTER_LIST = (1 << 4),
+			FLAG_VISIBILITY_RANGE_END_ONLY = (1 << 5),
 			FLAG_CAST_SHADOWS = (1 << 8),
 			FLAG_CAST_SHADOWS_ONLY = (1 << 9),
 			FLAG_REDRAW_IF_VISIBLE = (1 << 10),

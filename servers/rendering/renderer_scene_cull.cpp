@@ -38,6 +38,7 @@
 #include "core/object/callable_mp.h"
 #include "core/object/worker_thread_pool.h"
 #include "core/os/os.h"
+#include "core/templates/prefetch.h"
 #include "servers/rendering/renderer_scene_seen_depth.h"
 #include "servers/rendering/rendering_light_culler.h"
 #include "servers/rendering/rendering_server.h"
@@ -1937,6 +1938,12 @@ void RendererSceneCull::_update_instance_visibility_dependencies(Instance *p_ins
 		}
 		idata.sync_visibility_dependency_flags();
 
+		if (is_range_end_only_visibility(p_instance)) {
+			idata.flags |= InstanceData::FLAG_VISIBILITY_RANGE_END_ONLY;
+		} else {
+			idata.flags &= ~InstanceData::FLAG_VISIBILITY_RANGE_END_ONLY;
+		}
+
 		if (p_instance->visibility_parent) {
 			idata.parent_array_index = p_instance->visibility_parent->array_index;
 		} else {
@@ -3649,19 +3656,63 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 		geometry_dirty_flags |= InstanceData::FLAG_GEOM_DECAL_DIRTY;
 	}
 
-	for (uint64_t i = kept_cull.next_chosen(p_from, p_to); i < p_to; i = kept_cull.next_chosen(i + 1, p_to)) {
-		bool mesh_visible = false;
+	if (p_from >= p_to) {
+		return;
+	}
 
-		InstanceData &idata = scenario->instance_data[i];
-		if (unlikely(spread_adopt_bit != 0)) {
-			uint8_t &cached_cascades = idata.static_shadow.cached_cascades;
-			cached_cascades = idata.static_shadow.spread_id == spread_adopt_id ? uint8_t(cached_cascades | spread_adopt_bit) : uint8_t(cached_cascades & ~spread_adopt_bit);
+	const uint32_t aabb_shift = scenario->instance_aabbs.get_page_size_shift();
+	const uint32_t aabb_mask = scenario->instance_aabbs.get_page_size_mask();
+	const uint32_t data_shift = scenario->instance_data.get_page_size_shift();
+	const uint32_t data_mask = scenario->instance_data.get_page_size_mask();
+	const bool uniform_pages = (aabb_mask + 1u) >= KeptCullBlocks::BLOCK_SIZE && (data_mask + 1u) >= KeptCullBlocks::BLOCK_SIZE;
+	const uint32_t first_block = uint32_t(p_from / KeptCullBlocks::BLOCK_SIZE);
+	const uint32_t last_block = uint32_t((p_to - 1u) / KeptCullBlocks::BLOCK_SIZE);
+
+	for (uint32_t block_idx = first_block; block_idx <= last_block; block_idx++) {
+		KeptCullBlocks::Block &block = kept_cull.blocks[block_idx];
+		const uint64_t block_start = uint64_t(block_idx) * KeptCullBlocks::BLOCK_SIZE;
+		uint64_t visit_bits = block.visit;
+		if (block_start < p_from) {
+			visit_bits &= ~((uint64_t(1) << (p_from - block_start)) - 1u);
 		}
-		if (unlikely(redrawn_cascades != 0) && (idata.visibility_index != -1 || idata.parent_array_index != -1)) {
-			idata.static_shadow.cached_cascades &= uint8_t(~redrawn_cascades);
+		if (block_start + KeptCullBlocks::BLOCK_SIZE > p_to) {
+			visit_bits &= (uint64_t(1) << (p_to - block_start)) - 1u;
 		}
-		uint32_t visibility_flags = idata.flags & (InstanceData::FLAG_VISIBILITY_DEPENDENCY_HIDDEN_CLOSE_RANGE | InstanceData::FLAG_VISIBILITY_DEPENDENCY_HIDDEN | InstanceData::FLAG_VISIBILITY_DEPENDENCY_FADE_CHILDREN);
-		int32_t visibility_check = -1;
+		if (visit_bits == 0) {
+			continue;
+		}
+
+		const InstanceBounds *block_aabbs = uniform_pages ? (scenario->instance_aabbs.get_page_data(uint32_t(block_start >> aabb_shift)) + (block_start & aabb_mask)) : nullptr;
+		InstanceData *block_data = uniform_pages ? (scenario->instance_data.get_page_data(uint32_t(block_start >> data_shift)) + (block_start & data_mask)) : nullptr;
+
+		uint64_t in_list_set = 0;
+		uint64_t never_casts_set = 0;
+		uint64_t settled_set = 0;
+
+		while (visit_bits != 0) {
+			const uint32_t bit_idx = KeptCullBlocks::first_bit(visit_bits);
+			const uint64_t bit = uint64_t(1) << bit_idx;
+			visit_bits &= visit_bits - 1u;
+			if (visit_bits != 0 && block_aabbs != nullptr) {
+				const uint32_t next_bit = KeptCullBlocks::first_bit(visit_bits);
+				prefetch_read(&block_aabbs[next_bit], sizeof(InstanceBounds));
+				prefetch_read(&block_data[next_bit], sizeof(InstanceData));
+			}
+
+			const uint64_t i = block_start + bit_idx;
+			const InstanceBounds &ibounds = block_aabbs ? block_aabbs[bit_idx] : scenario->instance_aabbs[i];
+			bool mesh_visible = false;
+
+			InstanceData &idata = block_data ? block_data[bit_idx] : scenario->instance_data[i];
+			if (unlikely(spread_adopt_bit != 0)) {
+				uint8_t &cached_cascades = idata.static_shadow.cached_cascades;
+				cached_cascades = idata.static_shadow.spread_id == spread_adopt_id ? uint8_t(cached_cascades | spread_adopt_bit) : uint8_t(cached_cascades & ~spread_adopt_bit);
+			}
+			if (unlikely(redrawn_cascades != 0) && (idata.visibility_index != -1 || idata.parent_array_index != -1)) {
+				idata.static_shadow.cached_cascades &= uint8_t(~redrawn_cascades);
+			}
+			uint32_t visibility_flags = idata.flags & (InstanceData::FLAG_VISIBILITY_DEPENDENCY_HIDDEN_CLOSE_RANGE | InstanceData::FLAG_VISIBILITY_DEPENDENCY_HIDDEN | InstanceData::FLAG_VISIBILITY_DEPENDENCY_FADE_CHILDREN);
+			int32_t visibility_check = -1;
 
 #define HIDDEN_BY_VISIBILITY_CHECKS (visibility_flags == InstanceData::FLAG_VISIBILITY_DEPENDENCY_HIDDEN_CLOSE_RANGE || visibility_flags == InstanceData::FLAG_VISIBILITY_DEPENDENCY_HIDDEN)
 #define LAYER_CHECK (visible_layers & idata.layer_mask)
@@ -3672,22 +3723,21 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 #define OCCLUSION_CULLED (has_occlusion && (idata.flags & InstanceData::FLAG_IGNORE_OCCLUSION_CULLING) == 0 && cull_data.occlusion_buffer->is_occluded(ibounds.bounds, cull_data.cam_transform.origin, inv_cam_transform, *cull_data.camera_matrix, z_near, is_orthogonal, idata.occlusion_timeout))
 #define HIDDEN_BY_LAST_DEPTH ((last_depth_types & (1u << (idata.flags & InstanceData::FLAG_BASE_TYPE_MASK))) != 0 && (idata.flags & InstanceData::FLAG_IGNORE_OCCLUSION_CULLING) == 0 && hidden_by_last_depth(idata, ibounds.bounds))
 
-		if (!HIDDEN_BY_VISIBILITY_CHECKS) {
-			const InstanceBounds &ibounds = scenario->instance_aabbs[i];
-			if (has_ray_scene && !(idata.flags & InstanceData::FLAG_RAY_SCENE_EXCLUDE) && LAYER_CHECK) {
-				uint32_t base_type = idata.flags & InstanceData::FLAG_BASE_TYPE_MASK;
-				if (InstanceData::enters_ray_scene(idata.flags)) {
-					if (ibounds.in_aabb(cull_state->ray_scene_region) && VIS_CHECK) {
-						cull_result.ray_scene_geometry_instances.push_back(idata.instance_geometry);
-					}
-				} else if (base_type == RSE::INSTANCE_LIGHT) {
-					if (ibounds.in_aabb(cull_state->ray_scene_light_region) && VIS_CHECK && RSG::light_storage->light_get_type(idata.base_rid) != RSE::LIGHT_DIRECTIONAL) {
-						cull_result.ray_scene_lights.push_back(RID::from_uint64(idata.instance_data_rid));
+			if (!HIDDEN_BY_VISIBILITY_CHECKS) {
+				if (has_ray_scene && !(idata.flags & InstanceData::FLAG_RAY_SCENE_EXCLUDE) && LAYER_CHECK) {
+					uint32_t base_type = idata.flags & InstanceData::FLAG_BASE_TYPE_MASK;
+					if (InstanceData::enters_ray_scene(idata.flags)) {
+						if (ibounds.in_aabb(cull_state->ray_scene_region) && VIS_CHECK) {
+							cull_result.ray_scene_geometry_instances.push_back(idata.instance_geometry);
+						}
+					} else if (base_type == RSE::INSTANCE_LIGHT) {
+						if (ibounds.in_aabb(cull_state->ray_scene_light_region) && VIS_CHECK && RSG::light_storage->light_get_type(idata.base_rid) != RSE::LIGHT_DIRECTIONAL) {
+							cull_result.ray_scene_lights.push_back(RID::from_uint64(idata.instance_data_rid));
+						}
 					}
 				}
-			}
 
-			if (!(idata.flags & skipped_in_camera) && InstanceData::draws_in_camera(idata.flags) && ((LAYER_CHECK && IN_FRUSTUM(cull_state->frustum) && VIS_CHECK && !OCCLUSION_CULLED && !HIDDEN_BY_LAST_DEPTH) || (idata.flags & InstanceData::FLAG_IGNORE_ALL_CULLING))) {
+				if (!(idata.flags & skipped_in_camera) && InstanceData::draws_in_camera(idata.flags) && ((LAYER_CHECK && IN_FRUSTUM(cull_state->frustum) && VIS_CHECK && !OCCLUSION_CULLED && !HIDDEN_BY_LAST_DEPTH) || (idata.flags & InstanceData::FLAG_IGNORE_ALL_CULLING))) {
 				uint32_t base_type = idata.flags & InstanceData::FLAG_BASE_TYPE_MASK;
 				if (base_type == RSE::INSTANCE_LIGHT) {
 					cull_result.lights.push_back(idata.instance);
@@ -4017,16 +4067,17 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 
 			const uint32_t shadow_base_type = idata.flags & InstanceData::FLAG_BASE_TYPE_MASK;
 			if (shadow_count > 0 && ((1 << shadow_base_type) & RSE::INSTANCE_GEOMETRY_MASK) && InstanceData::casts_raster_shadow(idata.flags)) {
+				const bool range_end_only_ignored = !follow_range_ends && (idata.flags & InstanceData::FLAG_VISIBILITY_RANGE_END_ONLY) != 0;
 				const bool fast_skip_cached_static = all_dir_cascades_cached &&
 						!(idata.flags & (InstanceData::FLAG_DYNAMIC_SHADOW_CASTER | InstanceData::FLAG_ALWAYS_DYNAMIC_SHADOW)) &&
-						idata.visibility_index == -1 && idata.parent_array_index == -1;
+						((idata.visibility_index == -1 && idata.parent_array_index == -1) || range_end_only_ignored);
 				if (!fast_skip_cached_static) {
 				const bool is_inactive_particle = (shadow_base_type == RSE::INSTANCE_PARTICLES) && RSG::particles_storage->particles_is_inactive(idata.base_rid);
 				const bool vis_ok = !is_inactive_particle && VIS_CHECK;
 				const bool promoted_this_frame = static_shadow_cache_active && !is_inactive_particle && most_settling > 0 && try_promote_settled_dynamic_shadow_caster<InstanceData, InstanceGeometryData>(idata, shadow_base_type, scenario, frame_number, static_shadow_cache_any_hit);
 				most_settling -= promoted_this_frame ? 1 : 0;
 				bool popped_in = false;
-				if (unlikely(static_shadow_cache_active && !is_inactive_particle && (idata.visibility_index != -1 || idata.parent_array_index != -1) && ((!vis_ok) != ((idata.flags & InstanceData::FLAG_STATIC_SHADOW_VIS_HIDDEN) != 0)))) {
+				if (unlikely(static_shadow_cache_active && !is_inactive_particle && !range_end_only_ignored && (idata.visibility_index != -1 || idata.parent_array_index != -1) && ((!vis_ok) != ((idata.flags & InstanceData::FLAG_STATIC_SHADOW_VIS_HIDDEN) != 0)))) {
 					const real_t min_cached_split = cull_state->shadows[0].cascade_count > 0 ? cull_state->shadows[0].cascades[0].split : -1.0;
 					const uint8_t static_cascade_mask = static_shadow_cascade_mask_for_instance(cull_state->shadows[0], idata.instance);
 					popped_in = sync_static_shadow_visibility_transition<InstanceData, InstanceGeometryData>(idata, scenario, !vis_ok, static_shadow_cache_any_hit, min_cached_split, static_cascade_mask, &idata.static_shadow.cached_cascades, follow_range_ends);
@@ -4077,7 +4128,7 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 					mesh_visible = true;
 				}
 			}
-		} else if (unlikely(static_shadow_cache_active && shadow_count > 0 && (idata.visibility_index != -1 || idata.parent_array_index != -1) && !(idata.flags & InstanceData::FLAG_STATIC_SHADOW_VIS_HIDDEN) && InstanceData::casts_raster_shadow(idata.flags) && ((1 << (idata.flags & InstanceData::FLAG_BASE_TYPE_MASK)) & RSE::INSTANCE_GEOMETRY_MASK))) {
+		} else if (unlikely(static_shadow_cache_active && shadow_count > 0 && (follow_range_ends || !(idata.flags & InstanceData::FLAG_VISIBILITY_RANGE_END_ONLY)) && (idata.visibility_index != -1 || idata.parent_array_index != -1) && !(idata.flags & InstanceData::FLAG_STATIC_SHADOW_VIS_HIDDEN) && InstanceData::casts_raster_shadow(idata.flags) && ((1 << (idata.flags & InstanceData::FLAG_BASE_TYPE_MASK)) & RSE::INSTANCE_GEOMETRY_MASK))) {
 			const real_t min_cached_split = cull_state->shadows[0].cascade_count > 0 ? cull_state->shadows[0].cascades[0].split : -1.0;
 			const uint8_t static_cascade_mask = static_shadow_cascade_mask_for_instance(cull_state->shadows[0], idata.instance);
 			sync_static_shadow_visibility_transition<InstanceData, InstanceGeometryData>(idata, scenario, true, static_shadow_cache_any_hit, min_cached_split, static_cascade_mask, &idata.static_shadow.cached_cascades, follow_range_ends);
@@ -4093,7 +4144,7 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 #undef HIDDEN_BY_LAST_DEPTH
 
 		for (uint32_t j = 0; j < sdfgi_region_count; j++) {
-			if (scenario->instance_aabbs[i].in_aabb(cull_state->sdfgi.region_aabb[j])) {
+			if (ibounds.in_aabb(cull_state->sdfgi.region_aabb[j])) {
 				uint32_t base_type = idata.flags & InstanceData::FLAG_BASE_TYPE_MASK;
 
 				if (base_type == RSE::INSTANCE_LIGHT) {
@@ -4121,7 +4172,28 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 		if (kept_skip != KeptCullBlocks::SKIP_NONE && !(idata.flags & InstanceData::FLAG_IGNORE_ALL_CULLING)) {
 			const bool casts = idata.static_shadow.cached_cascades != 0 || (((1 << (idata.flags & InstanceData::FLAG_BASE_TYPE_MASK)) & RSE::INSTANCE_GEOMETRY_MASK) && InstanceData::casts_raster_shadow(idata.flags));
 			const bool still = !(idata.flags & (InstanceData::FLAG_DYNAMIC_SHADOW_CASTER | InstanceData::FLAG_ALWAYS_DYNAMIC_SHADOW)) && idata.visibility_index == -1 && idata.parent_array_index == -1;
-			kept_cull.learn(i, idata.flags & InstanceData::FLAG_IN_CLUSTER_LIST, casts, still);
+			if (idata.flags & InstanceData::FLAG_IN_CLUSTER_LIST) {
+				in_list_set |= bit;
+			}
+			if (!casts) {
+				never_casts_set |= bit;
+			}
+			if (!casts || still) {
+				settled_set |= bit;
+			}
+		}
+		}
+
+		if (kept_skip != KeptCullBlocks::SKIP_NONE) {
+			if ((block.in_list | in_list_set) != block.in_list) {
+				block.in_list |= in_list_set;
+			}
+			if ((block.never_casts | never_casts_set) != block.never_casts) {
+				block.never_casts |= never_casts_set;
+			}
+			if ((block.settled | settled_set) != block.settled) {
+				block.settled |= settled_set;
+			}
 		}
 	}
 	if (last_depth_asked > 0) {

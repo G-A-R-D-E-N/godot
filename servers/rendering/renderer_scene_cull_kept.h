@@ -100,13 +100,13 @@ struct KeptCullBlocks {
 	_FORCE_INLINE_ void learn(uint64_t p_index, bool p_in_list, bool p_casts, bool p_still) {
 		Block &block = blocks[p_index / BLOCK_SIZE];
 		const uint64_t bit = uint64_t(1) << (p_index % BLOCK_SIZE);
-		if (p_in_list) {
+		if (p_in_list && (block.in_list & bit) == 0) {
 			block.in_list |= bit;
 		}
-		if (!p_casts) {
+		if (!p_casts && (block.never_casts & bit) == 0) {
 			block.never_casts |= bit;
 		}
-		if (!p_casts || p_still) {
+		if ((!p_casts || p_still) && (block.settled & bit) == 0) {
 			block.settled |= bit;
 		}
 	}
