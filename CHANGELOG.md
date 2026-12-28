@@ -7,6 +7,7 @@ Every pull request must add at least one timestamped entry below describing what
 Format: `- [YYYY-MM-DD HH:MM UTC] Clear description of what the PR changes.`
 
 - [2026-12-27 17:06 UTC] Compile path tracing pipelines on a worker thread behind a project setting (off by default), compile FSR2 passes in parallel, throttle pipeline cache size checks, and raise the default timestamp query limit to 1024.
+- [2026-12-27 18:52 UTC] Optimize GNMP2 CPU PBR transcode and tiled decode with a bit-exact FP16-to-U8 LUT, hoisted resize coordinates, and pre-decoded conv2d weights.
 - [2026-12-28 02:55 UTC] Fix the Windows MSVC build by giving the CPU set type constant the enum type it is compared against.
 - [2026-12-27 17:15 UTC] Synchronize AudioServer bus mutations, routing snapshot reclamation, mix callback teardown, channel lookups, and guard null audio effect instances.
 - [2026-12-27 19:11 UTC] Optimize CPU texture mip alpha-coverage and Toksvig AA loops, remove redundant SPIR-V smolv copy in Vulkan shader container, and reserve/hoist terrain LOD lookups.

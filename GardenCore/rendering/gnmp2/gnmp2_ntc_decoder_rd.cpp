@@ -34,7 +34,9 @@
 
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 
+#include <cmath>
 #include <algorithm>
+#include <array>
 
 namespace RendererRD::Gnmp2 {
 
@@ -151,8 +153,22 @@ bool Gnmp2NtcDecoderRD::decode_to_buffer(
 }
 
 static inline uint8_t to_u8(float v) {
+	if (std::isnan(v)) {
+		return 0;
+	}
 	const float c = std::clamp(v, 0.0f, 1.0f);
 	return static_cast<uint8_t>(c * 255.0f + 0.5f);
+}
+
+static const std::array<uint8_t, 65536> &get_fp16_to_u8_lut() {
+	static const std::array<uint8_t, 65536> lut = []() {
+		std::array<uint8_t, 65536> t{};
+		for (uint32_t i = 0u; i < 65536u; ++i) {
+			t[i] = to_u8(fp16_to_f32(static_cast<uint16_t>(i)));
+		}
+		return t;
+	}();
+	return lut;
 }
 
 Gnmp2DecodedTextureSet Gnmp2NtcDecoderRD::transcode_pbr_to_bcn_images(
@@ -185,21 +201,33 @@ Gnmp2DecodedTextureSet Gnmp2NtcDecoderRD::transcode_pbr_to_bcn_images(
 	uint8_t *rp = rmos_bytes.ptrw();
 	uint8_t *hp = h_bytes.ptrw();
 
+	const uint8_t *lut = get_fp16_to_u8_lut().data();
+	const uint16_t *ch0 = pbr_fp16_chw;
+	const uint16_t *ch1 = ch0 + pixels;
+	const uint16_t *ch2 = ch1 + pixels;
+	const uint16_t *ch3 = ch2 + pixels;
+	const uint16_t *ch4 = ch3 + pixels;
+	const uint16_t *ch5 = ch4 + pixels;
+	const uint16_t *ch6 = ch5 + pixels;
+	const uint16_t *ch7 = ch6 + pixels;
+	const uint16_t *ch8 = ch7 + pixels;
+	const uint16_t *ch9 = ch8 + pixels;
+
 	for (size_t p = 0u; p < pixels; ++p) {
-		ap[p * 4u + 0u] = to_u8(fp16_to_f32(pbr_fp16_chw[0u * pixels + p]));
-		ap[p * 4u + 1u] = to_u8(fp16_to_f32(pbr_fp16_chw[1u * pixels + p]));
-		ap[p * 4u + 2u] = to_u8(fp16_to_f32(pbr_fp16_chw[2u * pixels + p]));
-		ap[p * 4u + 3u] = to_u8(fp16_to_f32(pbr_fp16_chw[9u * pixels + p]));
+		ap[p * 4u + 0u] = lut[ch0[p]];
+		ap[p * 4u + 1u] = lut[ch1[p]];
+		ap[p * 4u + 2u] = lut[ch2[p]];
+		ap[p * 4u + 3u] = lut[ch9[p]];
 
-		np[p * 2u + 0u] = to_u8(fp16_to_f32(pbr_fp16_chw[3u * pixels + p]));
-		np[p * 2u + 1u] = to_u8(fp16_to_f32(pbr_fp16_chw[4u * pixels + p]));
+		np[p * 2u + 0u] = lut[ch3[p]];
+		np[p * 2u + 1u] = lut[ch4[p]];
 
-		rp[p * 4u + 0u] = to_u8(fp16_to_f32(pbr_fp16_chw[5u * pixels + p]));
-		rp[p * 4u + 1u] = to_u8(fp16_to_f32(pbr_fp16_chw[6u * pixels + p]));
-		rp[p * 4u + 2u] = to_u8(fp16_to_f32(pbr_fp16_chw[7u * pixels + p]));
+		rp[p * 4u + 0u] = lut[ch5[p]];
+		rp[p * 4u + 1u] = lut[ch6[p]];
+		rp[p * 4u + 2u] = lut[ch7[p]];
 		rp[p * 4u + 3u] = 255u;
 
-		hp[p] = to_u8(fp16_to_f32(pbr_fp16_chw[8u * pixels + p]));
+		hp[p] = lut[ch8[p]];
 	}
 
 	out.albedo_alpha = Image::create_from_data(static_cast<int>(width), static_cast<int>(height), false, Image::FORMAT_RGBA8, alb_bytes);
