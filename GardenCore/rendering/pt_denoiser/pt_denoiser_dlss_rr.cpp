@@ -31,6 +31,7 @@
 #include "pt_denoiser_dlss_rr.h"
 
 #include "GardenCore/rendering/pt_denoiser/shaders/pt_dlss_rr_pack.glsl.gen.h"
+#include "GardenCore/rendering/upscaling/sl_runtime_owner.h"
 
 #include "core/config/project_settings.h"
 #include "core/io/file_access.h"
@@ -122,35 +123,11 @@ static void _store_col_major(const Projection &p_proj, float r_out[16]) {
 	}
 }
 
-// Process-wide state is kept only for the shared Streamline runtime. Frame-local
-// tag/evaluate failures are recorded per viewport so one bad viewport does not
-// disable DLSS-RR for the others.
-static bool s_sl_initialized = false, s_sl_device_bound = false, s_sl_init_failed = false, s_sl_shutting_down = false;
-static void *s_sl_vk_dev = nullptr, *s_sl_dll_handle = nullptr;
-static SlAbi::SlShutdownFn s_fn_sl_shutdown = nullptr;
+// Per-viewport failure tracking prevents one failing viewport from disabling
+// DLSS-RR for others. Process-wide Streamline ownership lives in SlRuntimeOwner.
+static bool s_sl_init_failed = false;
 static HashSet<uint32_t> s_failed_viewports;
 static uint32_t s_next_viewport_id = 1;
-
-// Streamline SDK sample IDs. Override them with NVIDIA-issued IDs through the
-// project settings or environment before shipping.
-static constexpr uint32_t SL_DEFAULT_APPLICATION_ID = 231313132u;
-static constexpr const char *SL_DEFAULT_PROJECT_ID = "a0f57b54-1daf-4934-90ae-c4035c19df04";
-
-static String _sl_setting(const char *p_env, const char *p_setting, const String &p_default) {
-	if (OS *os = OS::get_singleton(); os != nullptr) {
-		const String env = os->get_environment(p_env).strip_edges();
-		if (!env.is_empty()) {
-			return env;
-		}
-	}
-	if (ProjectSettings *ps = ProjectSettings::get_singleton(); ps != nullptr) {
-		const String value = String(ps->get_setting(p_setting, p_default)).strip_edges();
-		if (!value.is_empty()) {
-			return value;
-		}
-	}
-	return p_default;
-}
 
 PtDenoiserDlssRr::PtDenoiserDlssRr() :
 		viewport_id(s_next_viewport_id++) {
@@ -195,91 +172,44 @@ bool PtDenoiserDlssRr::_load_library() {
 	}
 	load_attempted = true;
 
-	if (s_sl_dll_handle != nullptr) {
-		dll_handle = s_sl_dll_handle;
-		return _resolve_symbols();
-	}
-	OS *os = OS::get_singleton();
-	Vector<String> candidates;
-	const String env_dir = os->get_environment("GARDEN_STREAMLINE_SDK_DIR");
-	if (!env_dir.is_empty()) {
-		candidates.push_back(env_dir.path_join("sl.interposer.dll"));
-		candidates.push_back(env_dir.path_join("bin").path_join("x64").path_join("sl.interposer.dll"));
-	}
-	const String exe_dir = os->get_executable_path().get_base_dir();
-	if (!exe_dir.is_empty()) {
-		candidates.push_back(exe_dir.path_join("sl.interposer.dll"));
-	}
-
-	// Only trusted absolute locations; a bare name could load from the working directory.
-	for (const String &path : candidates) {
-		if (!path.is_absolute_path() || !FileAccess::exists(path)) {
-			continue;
-		}
-		if (os->open_dynamic_library(path, dll_handle) == OK && dll_handle != nullptr) {
-			plugin_dir = path.get_base_dir();
-			break;
-		}
-		dll_handle = nullptr;
-	}
+	dll_handle = SlRuntimeOwner::get_singleton().get_library_handle();
 	if (dll_handle == nullptr) {
 		return false;
 	}
-	if (!_resolve_symbols()) {
-		os->close_dynamic_library(dll_handle);
-		dll_handle = nullptr;
-		return false;
+	return _resolve_symbols();
+}
+
+static void _pt_rr_flush_idle(void *) {
+	if (RD *rd = RD::get_singleton(); rd != nullptr) {
+		rd->flush_and_wait_idle();
 	}
-	s_sl_dll_handle = dll_handle;
-	s_fn_sl_shutdown = fn_sl_shutdown;
-	return true;
 }
 
 bool PtDenoiserDlssRr::_resolve_symbols() {
-	OS *os = OS::get_singleton();
+	SlRuntimeOwner &owner = SlRuntimeOwner::get_singleton();
 	auto load_sym = [&](const char *p_name, auto &r_fn) -> bool {
-		void *sym = nullptr;
-		if (os->get_dynamic_library_symbol_handle(dll_handle, p_name, sym, true) != OK || sym == nullptr) {
+		void *sym = owner.get_symbol(p_name);
+		if (sym == nullptr) {
 			return false;
 		}
 		r_fn = reinterpret_cast<std::remove_reference_t<decltype(r_fn)>>(sym);
 		return true;
 	};
-	return load_sym("slInit", fn_sl_init) &&
-			load_sym("slShutdown", fn_sl_shutdown) &&
-			load_sym("slSetVulkanInfo", fn_sl_set_vulkan_info) &&
-			load_sym("slIsFeatureSupported", fn_sl_is_feature_supported) &&
-			load_sym("slGetNewFrameToken", fn_sl_get_new_frame_token) &&
+	return load_sym("slGetNewFrameToken", fn_sl_get_new_frame_token) &&
 			load_sym("slSetConstants", fn_sl_set_constants) &&
 			load_sym("slSetTagForFrame", fn_sl_set_tag_for_frame) &&
-			load_sym("slEvaluateFeature", fn_sl_evaluate_feature) &&
-			load_sym("slGetFeatureFunction", fn_sl_get_feature_function);
+			load_sym("slEvaluateFeature", fn_sl_evaluate_feature);
 }
 
 void PtDenoiserDlssRr::shutdown_process() {
-	s_sl_shutting_down = true;
-	if (s_sl_initialized && s_fn_sl_shutdown != nullptr) {
-		if (RD *rd = RD::get_singleton(); rd != nullptr) {
-			rd->flush_and_wait_idle();
-		}
-		s_fn_sl_shutdown();
-	}
-	s_sl_initialized = s_sl_device_bound = false;
-	s_sl_vk_dev = nullptr;
-	s_fn_sl_shutdown = nullptr;
-	if (s_sl_dll_handle != nullptr && OS::get_singleton() != nullptr) {
-		OS::get_singleton()->close_dynamic_library(s_sl_dll_handle);
-		s_sl_dll_handle = nullptr;
-	}
+	SlRuntimeOwner::get_singleton().shutdown();
 	s_failed_viewports.clear();
-	s_sl_init_failed = s_sl_shutting_down = false;
+	s_sl_init_failed = false;
 }
 
 struct SlEvalPayload {
 	SlAbi::SlSetTagForFrameFn fn_set_tag = nullptr;
 	SlAbi::SlEvaluateFeatureFn fn_evaluate = nullptr;
-	SlAbi::SlHookVkPresentFn fn_hook_present = nullptr;
-	SlAbi::SlHookVkAfterPresentFn fn_hook_after_present = nullptr;
 	SlAbi::FrameToken *frame_token = nullptr;
 	SlAbi::ViewportHandle viewport;
 	SlAbi::Resource resources[9];
@@ -294,7 +224,8 @@ static void _sl_eval_driver_callback(RDD *p_driver, RDD::CommandBufferID p_cmd_b
 		return;
 	}
 	void *vk_cmd = p_driver ? reinterpret_cast<void *>(p_driver->get_resource_native_handle(RDD::DRIVER_RESOURCE_COMMAND_BUFFER, p_cmd_buf)) : nullptr;
-	if (vk_cmd == nullptr || s_sl_shutting_down || s_failed_viewports.has(payload->viewport.value)) {
+	std::shared_ptr<void> lease = SlRuntimeOwner::get_singleton().acquire_lease();
+	if (vk_cmd == nullptr || lease == nullptr || s_failed_viewports.has(payload->viewport.value)) {
 		memdelete(payload);
 		return;
 	}
@@ -321,21 +252,8 @@ static void _sl_eval_driver_callback(RDD *p_driver, RDD::CommandBufferID p_cmd_b
 			region.size = sizeof(uint32_t);
 			p_driver->command_copy_buffer(p_cmd_buf, payload->eval_ok_src_id, payload->eval_status_id, VectorView<RDD::BufferCopyRegion>(&region, 1));
 		}
-		if (payload->fn_hook_present != nullptr) {
-			bool skip = false;
-			payload->fn_hook_present(nullptr, nullptr, skip);
-		}
-		if (payload->fn_hook_after_present != nullptr) {
-			payload->fn_hook_after_present();
-		}
 	}
 	memdelete(payload);
-}
-
-static void _sl_log_callback(uint32_t p_type, const char *p_msg) {
-	if (p_type >= 1u && p_msg != nullptr) {
-		print_line(vformat("[SL %d] %s", int(p_type), String::utf8(p_msg).strip_edges()));
-	}
 }
 
 bool PtDenoiserDlssRr::_init_streamline(RD *p_rd) {
@@ -345,34 +263,6 @@ bool PtDenoiserDlssRr::_init_streamline(RD *p_rd) {
 	if (s_sl_init_failed) {
 		return false;
 	}
-	if (!_load_library()) {
-		s_sl_init_failed = true;
-		return false;
-	}
-	if (!s_sl_initialized) {
-		Char16String dir_u16 = plugin_dir.utf16();
-		const wchar_t *plugin_paths[1] = { reinterpret_cast<const wchar_t *>(dir_u16.get_data()) };
-		const SlAbi::Feature features[1] = { SlAbi::FEATURE_DLSS_RR };
-		SlAbi::Preferences prefs;
-		prefs.logLevel = SlAbi::LogLevel::DEFAULT;
-		prefs.logMessageCallback = reinterpret_cast<void *>(&_sl_log_callback);
-		prefs.pathsToPlugins = plugin_dir.is_empty() ? nullptr : plugin_paths;
-		prefs.numPathsToPlugins = plugin_dir.is_empty() ? 0u : 1u;
-		prefs.featuresToLoad = features;
-		prefs.numFeaturesToLoad = 1;
-		prefs.applicationId = uint32_t(_sl_setting("GARDEN_STREAMLINE_APP_ID", "rendering/global_illumination/path_tracing/streamline_application_id", itos(SL_DEFAULT_APPLICATION_ID)).to_int());
-		prefs.engine = SlAbi::EngineType::CUSTOM;
-		prefs.engineVersion = "1.0.0";
-		const CharString project_id = _sl_setting("GARDEN_STREAMLINE_PROJECT_ID", "rendering/global_illumination/path_tracing/streamline_project_id", SL_DEFAULT_PROJECT_ID).utf8();
-		prefs.projectId = project_id.get_data();
-		prefs.renderAPI = SlAbi::RenderAPI::VULKAN;
-		if (fn_sl_init(prefs, SlAbi::SDK_VERSION_2_14_16) != SlAbi::RESULT_OK) {
-			s_sl_init_failed = true;
-			return false;
-		}
-		s_sl_initialized = true;
-	}
-	sl_initialized = true;
 
 	void *vk_inst = reinterpret_cast<void *>(p_rd->get_driver_resource(RD::DRIVER_RESOURCE_TOPMOST_OBJECT, RID(), 0));
 	void *vk_phys = reinterpret_cast<void *>(p_rd->get_driver_resource(RD::DRIVER_RESOURCE_PHYSICAL_DEVICE, RID(), 0));
@@ -383,43 +273,30 @@ bool PtDenoiserDlssRr::_init_streamline(RD *p_rd) {
 		return false;
 	}
 
-	SlAbi::AdapterInfo adapter;
-	adapter.vkPhysicalDevice = vk_phys;
-	if (fn_sl_is_feature_supported(SlAbi::FEATURE_DLSS_RR, adapter) != SlAbi::RESULT_OK) {
+	SlRuntimeOwner &owner = SlRuntimeOwner::get_singleton();
+	owner.set_flush_idle_callback(&_pt_rr_flush_idle, nullptr);
+	if (!owner.ensure_initialized(vk_inst, vk_phys, vk_dev, q_fam, q_fam)) {
+		s_sl_init_failed = true;
+		return false;
+	}
+	if (!_load_library()) {
 		s_sl_init_failed = true;
 		return false;
 	}
 
-	if (!s_sl_device_bound || s_sl_vk_dev != vk_dev) {
-		SlAbi::VulkanInfo vk_info;
-		vk_info.instance = vk_inst;
-		vk_info.physicalDevice = vk_phys;
-		vk_info.device = vk_dev;
-		vk_info.graphicsQueueFamily = vk_info.computeQueueFamily = q_fam;
-		if (fn_sl_set_vulkan_info(vk_info) != SlAbi::RESULT_OK) {
-			s_sl_init_failed = true;
-			return false;
-		}
-		s_sl_device_bound = true;
-		s_sl_vk_dev = vk_dev;
+	if (!owner.is_feature_supported(SlAbi::FEATURE_DLSS_RR, vk_phys)) {
+		s_sl_init_failed = true;
+		return false;
 	}
 
 	void *fn_ptr = nullptr;
-	if (fn_sl_get_feature_function(SlAbi::FEATURE_DLSS_RR, "slDLSSDSetOptions", fn_ptr) != SlAbi::RESULT_OK || fn_ptr == nullptr) {
+	if (owner.get_feature_function(SlAbi::FEATURE_DLSS_RR, "slDLSSDSetOptions", fn_ptr) != SlUpscaleAbi::Result::eOk || fn_ptr == nullptr) {
 		s_sl_init_failed = true;
 		return false;
 	}
 	fn_sl_dlssd_set_options = reinterpret_cast<SlAbi::SlDLSSDSetOptionsFn>(fn_ptr);
-	void *present_ptr = nullptr;
-	if (fn_sl_get_feature_function(SlAbi::FEATURE_COMMON, "slHookVkPresent", present_ptr) == SlAbi::RESULT_OK && present_ptr != nullptr) {
-		fn_sl_hook_vk_present = reinterpret_cast<SlAbi::SlHookVkPresentFn>(present_ptr);
-	}
-	void *after_present_ptr = nullptr;
-	if (fn_sl_get_feature_function(SlAbi::FEATURE_COMMON, "slHookVkAfterPresent", after_present_ptr) == SlAbi::RESULT_OK && after_present_ptr != nullptr) {
-		fn_sl_hook_vk_after_present = reinterpret_cast<SlAbi::SlHookVkAfterPresentFn>(after_present_ptr);
-	}
-	void *free_ptr = nullptr;
-	if (OS::get_singleton()->get_dynamic_library_symbol_handle(dll_handle, "slFreeResources", free_ptr, true) == OK && free_ptr != nullptr) {
+	void *free_ptr = owner.get_symbol("slFreeResources");
+	if (free_ptr != nullptr) {
 		fn_sl_free_resources = reinterpret_cast<SlAbi::SlFreeResourcesFn>(free_ptr);
 	}
 	sl_device_bound = true;
@@ -605,7 +482,11 @@ bool PtDenoiserDlssRr::dispatch(const PtDenoiser::FrameInputs &p_inputs, const P
 	if (s_failed_viewports.has(viewport_id)) {
 		viewport_failed = true;
 	}
-	if (viewport_failed || s_sl_shutting_down || rd == nullptr || !_init_streamline(rd) || !_ensure_pack_pipeline(rd) || !_sync_textures(rd, p_inputs.size)) {
+	if (viewport_failed || SlRuntimeOwner::get_singleton().is_shutting_down() || rd == nullptr || !_init_streamline(rd) || !_ensure_pack_pipeline(rd) || !_sync_textures(rd, p_inputs.size)) {
+		return false;
+	}
+	std::shared_ptr<void> lease = SlRuntimeOwner::get_singleton().acquire_lease();
+	if (lease == nullptr) {
 		return false;
 	}
 	// Prepare the composite pass before anything is queued, so a failure here
@@ -682,8 +563,6 @@ bool PtDenoiserDlssRr::dispatch(const PtDenoiser::FrameInputs &p_inputs, const P
 	SlEvalPayload *payload = memnew(SlEvalPayload);
 	payload->fn_set_tag = fn_sl_set_tag_for_frame;
 	payload->fn_evaluate = fn_sl_evaluate_feature;
-	payload->fn_hook_present = fn_sl_hook_vk_present;
-	payload->fn_hook_after_present = fn_sl_hook_vk_after_present;
 	payload->frame_token = frame_token;
 	payload->viewport = viewport;
 	payload->resources[0] = _make_vk_resource(rd, p_inputs.depth, p_inputs.size, VK_LAYOUT_SHADER_READ_ONLY);
@@ -751,11 +630,14 @@ bool PtDenoiserDlssRr::dispatch(const PtDenoiser::FrameInputs &p_inputs, const P
 
 void PtDenoiserDlssRr::release() {
 	RD *rd = RD::get_singleton();
-	if (sl_device_bound && s_sl_initialized && fn_sl_free_resources != nullptr) {
-		if (rd != nullptr) {
-			rd->flush_and_wait_idle();
+	if (sl_device_bound && fn_sl_free_resources != nullptr) {
+		std::shared_ptr<void> lease = SlRuntimeOwner::get_singleton().acquire_lease();
+		if (lease != nullptr) {
+			if (rd != nullptr) {
+				rd->flush_and_wait_idle();
+			}
+			fn_sl_free_resources(SlAbi::FEATURE_DLSS_RR, SlAbi::ViewportHandle(viewport_id));
 		}
-		fn_sl_free_resources(SlAbi::FEATURE_DLSS_RR, SlAbi::ViewportHandle(viewport_id));
 	}
 	s_failed_viewports.erase(viewport_id);
 	if (rd != nullptr) {
@@ -776,7 +658,7 @@ void PtDenoiserDlssRr::release() {
 		_free_sl_rid(rd, eval_status_buf);
 		_free_sl_rid(rd, eval_ok_src_buf);
 	}
-	sl_initialized = sl_device_bound = load_attempted = banner_printed = viewport_failed = false;
+	sl_device_bound = load_attempted = banner_printed = viewport_failed = false;
 	fn_sl_free_resources = nullptr;
 	s_sl_init_failed = false;
 }

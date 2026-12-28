@@ -293,6 +293,7 @@ bool FsrFfxBackend::probe_runtime_capabilities(const UpscaleVulkanHandles &p_vk,
 }
 
 bool FsrFfxBackend::initialize(const UpscaleVulkanHandles &p_vk, const GardenUpscaling::UpscaleCapabilities &p_caps) {
+	std::lock_guard<std::mutex> lifecycle_lock(lifecycle_mutex);
 	std::lock_guard<std::mutex> lock(state_mutex);
 	if (!_shutdown_locked()) {
 		return false;
@@ -309,12 +310,21 @@ bool FsrFfxBackend::initialize(const UpscaleVulkanHandles &p_vk, const GardenUps
 	runtime_probes.has_ffx_vk_loader = true;
 	_probe_providers(p_vk, runtime_probes);
 	initialized = true;
+	++lifecycle_gen;
 	return true;
 }
 
 bool FsrFfxBackend::_destroy_upscale_context_locked() {
 	if (upscale_ctx != nullptr && flush_idle_fn != nullptr) {
-		flush_idle_fn(flush_idle_user_data);
+		const uint64_t gen = lifecycle_gen;
+		FlushIdleFn cb = flush_idle_fn;
+		void *cb_user = flush_idle_user_data;
+		state_mutex.unlock();
+		cb(cb_user);
+		state_mutex.lock();
+		if (gen != lifecycle_gen) {
+			return false;
+		}
 	}
 	if (upscale_ctx != nullptr && fn_destroy_context != nullptr) {
 		const FfxUpscaleAbi::ffxReturnCode_t rc = fn_destroy_context(&upscale_ctx, nullptr);
@@ -338,8 +348,13 @@ bool FsrFfxBackend::_wait_fg_presents_locked() {
 		if (rc != FfxUpscaleAbi::FFX_API_RETURN_OK) {
 			if (flush_idle_fn != nullptr) {
 				print_line(vformat("[FFX-FG] WaitForPresents failed rc=%d; invoking flush-idle fallback.", int(rc)));
-				flush_idle_fn(flush_idle_user_data);
-				return true;
+				const uint64_t gen = lifecycle_gen;
+				FlushIdleFn cb = flush_idle_fn;
+				void *cb_user = flush_idle_user_data;
+				state_mutex.unlock();
+				cb(cb_user);
+				state_mutex.lock();
+				return gen == lifecycle_gen;
 			}
 			print_line(vformat("[FFX-FG] WARNING: WaitForPresents failed rc=%d with no flush-idle callback registered.", int(rc)));
 			return false;
@@ -365,7 +380,15 @@ bool FsrFfxBackend::_destroy_fg_context_only_locked() {
 
 bool FsrFfxBackend::_destroy_fg_contexts_locked() {
 	if ((fg_ctx != nullptr || fg_swapchain_ctx != nullptr) && flush_idle_fn != nullptr) {
-		flush_idle_fn(flush_idle_user_data);
+		const uint64_t gen = lifecycle_gen;
+		FlushIdleFn cb = flush_idle_fn;
+		void *cb_user = flush_idle_user_data;
+		state_mutex.unlock();
+		cb(cb_user);
+		state_mutex.lock();
+		if (gen != lifecycle_gen) {
+			return false;
+		}
 	}
 	if (!_wait_fg_presents_locked()) {
 		print_line("[FFX-FG] Refusing FG teardown after WaitForPresents failure without flush-idle callback.");
@@ -427,6 +450,7 @@ bool FsrFfxBackend::_shutdown_locked() {
 	}
 	initialized = false;
 	load_attempted = false;
+	++lifecycle_gen;
 	if (dll_handle != nullptr && OS::get_singleton() != nullptr) {
 		OS::get_singleton()->close_dynamic_library(dll_handle);
 		dll_handle = nullptr;
@@ -446,16 +470,19 @@ bool FsrFfxBackend::_shutdown_locked() {
 }
 
 bool FsrFfxBackend::try_shutdown() {
+	std::lock_guard<std::mutex> lifecycle_lock(lifecycle_mutex);
 	std::lock_guard<std::mutex> lock(state_mutex);
 	return _shutdown_locked();
 }
 
 void FsrFfxBackend::shutdown() {
+	std::lock_guard<std::mutex> lifecycle_lock(lifecycle_mutex);
 	std::lock_guard<std::mutex> lock(state_mutex);
 	_shutdown_locked();
 }
 
 bool FsrFfxBackend::apply_config(const GardenUpscaling::UpscaleResolvedConfig &p_config, uint32_t p_output_width, uint32_t p_output_height) {
+	std::lock_guard<std::mutex> lifecycle_lock(lifecycle_mutex);
 	std::lock_guard<std::mutex> lock(state_mutex);
 	if (!initialized) {
 		return false;
@@ -532,7 +559,7 @@ bool FsrFfxBackend::_ensure_upscale_context_locked(const UpscaleContextKey &p_ke
 	if (upscale_ctx != nullptr && upscale_verified && active_upscale_key == p_key) {
 		return true;
 	}
-	if (!_destroy_upscale_context_locked()) {
+	if (!_destroy_upscale_context_locked() || !initialized || fn_create_context == nullptr) {
 		return false;
 	}
 
@@ -594,16 +621,19 @@ bool FsrFfxBackend::_ensure_upscale_context_locked(const UpscaleContextKey &p_ke
 }
 
 bool FsrFfxBackend::ensure_upscale_context(const UpscaleContextKey &p_key) {
+	std::lock_guard<std::mutex> lifecycle_lock(lifecycle_mutex);
 	std::lock_guard<std::mutex> lock(state_mutex);
 	return _ensure_upscale_context_locked(p_key);
 }
 
 void FsrFfxBackend::destroy_upscale_context() {
+	std::lock_guard<std::mutex> lifecycle_lock(lifecycle_mutex);
 	std::lock_guard<std::mutex> lock(state_mutex);
 	_destroy_upscale_context_locked();
 }
 
 bool FsrFfxBackend::dispatch_upscale(const FfxUpscaleAbi::ffxDispatchDescUpscale &p_desc) {
+	std::lock_guard<std::mutex> lifecycle_lock(lifecycle_mutex);
 	std::lock_guard<std::mutex> lock(state_mutex);
 	if (upscale_ctx == nullptr || !upscale_verified || fn_dispatch == nullptr) {
 		return false;
@@ -615,6 +645,7 @@ bool FsrFfxBackend::dispatch_upscale(const FfxUpscaleAbi::ffxDispatchDescUpscale
 bool FsrFfxBackend::create_fg_swapchain_context(
 		const FfxUpscaleAbi::ffxCreateContextDescFrameGenerationSwapChainVK &p_desc,
 		FfxUpscaleAbi::ffxQueryDescSwapchainReplacementFunctionsVK &r_functions) {
+	std::lock_guard<std::mutex> lifecycle_lock(lifecycle_mutex);
 	std::lock_guard<std::mutex> lock(state_mutex);
 	if (!initialized || fn_create_context == nullptr || fn_query == nullptr || p_desc.swapchain == nullptr) {
 		return false;
@@ -677,13 +708,22 @@ bool FsrFfxBackend::create_fg_swapchain_context(
 #endif
 
 bool FsrFfxBackend::create_fg_context(const FfxUpscaleAbi::ffxCreateContextDescFrameGeneration &p_desc, bool p_request_fsr4) {
+	std::lock_guard<std::mutex> lifecycle_lock(lifecycle_mutex);
 	std::lock_guard<std::mutex> lock(state_mutex);
 	if (!initialized || fg_swapchain_degraded || fn_create_context == nullptr) {
 		return false;
 	}
+	const uint64_t gen = lifecycle_gen;
 	if (fg_ctx != nullptr) {
 		if (flush_idle_fn != nullptr) {
-			flush_idle_fn(flush_idle_user_data);
+			FlushIdleFn cb = flush_idle_fn;
+			void *cb_user = flush_idle_user_data;
+			state_mutex.unlock();
+			cb(cb_user);
+			state_mutex.lock();
+			if (!initialized || gen != lifecycle_gen || fn_create_context == nullptr || fn_destroy_context == nullptr) {
+				return false;
+			}
 		}
 		if (!_wait_fg_presents_locked()) {
 			return false;
@@ -735,7 +775,11 @@ bool FsrFfxBackend::create_fg_context(const FfxUpscaleAbi::ffxCreateContextDescF
 		fg_configured = false;
 		active_fsr4_fg = false;
 		if (flush_idle_fn != nullptr) {
-			flush_idle_fn(flush_idle_user_data);
+			FlushIdleFn cb = flush_idle_fn;
+			void *cb_user = flush_idle_user_data;
+			state_mutex.unlock();
+			cb(cb_user);
+			state_mutex.lock();
 		}
 		_destroy_fg_context_only_locked();
 		return false;
@@ -761,21 +805,25 @@ bool FsrFfxBackend::_configure_fg_locked(const FfxUpscaleAbi::ffxConfigureDescFr
 }
 
 bool FsrFfxBackend::configure_fg(const FfxUpscaleAbi::ffxConfigureDescFrameGeneration &p_desc) {
+	std::lock_guard<std::mutex> lifecycle_lock(lifecycle_mutex);
 	std::lock_guard<std::mutex> lock(state_mutex);
 	return _configure_fg_locked(p_desc);
 }
 
 bool FsrFfxBackend::try_destroy_fg_contexts() {
+	std::lock_guard<std::mutex> lifecycle_lock(lifecycle_mutex);
 	std::lock_guard<std::mutex> lock(state_mutex);
 	return _destroy_fg_contexts_locked();
 }
 
 void FsrFfxBackend::destroy_fg_contexts() {
+	std::lock_guard<std::mutex> lifecycle_lock(lifecycle_mutex);
 	std::lock_guard<std::mutex> lock(state_mutex);
 	_destroy_fg_contexts_locked();
 }
 
 bool FsrFfxBackend::dispatch_fg_prepare(const FfxUpscaleAbi::ffxDispatchDescFrameGenerationPrepareV2 &p_desc) {
+	std::lock_guard<std::mutex> lifecycle_lock(lifecycle_mutex);
 	std::lock_guard<std::mutex> lock(state_mutex);
 	if (fg_swapchain_degraded || fg_ctx == nullptr || !fg_ctx_verified || fn_dispatch == nullptr) {
 		return false;
@@ -784,6 +832,7 @@ bool FsrFfxBackend::dispatch_fg_prepare(const FfxUpscaleAbi::ffxDispatchDescFram
 }
 
 bool FsrFfxBackend::register_fg_ui_resource(const FfxUpscaleAbi::FfxApiResource &p_ui_resource, uint32_t p_flags) {
+	std::lock_guard<std::mutex> lifecycle_lock(lifecycle_mutex);
 	std::lock_guard<std::mutex> lock(state_mutex);
 	if (fg_swapchain_degraded || fg_swapchain_ctx == nullptr || fn_configure == nullptr) {
 		return false;

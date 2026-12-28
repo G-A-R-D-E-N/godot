@@ -132,7 +132,9 @@ private:
 	bool _destroy_fg_contexts_locked();
 	bool _shutdown_locked();
 
+	mutable std::mutex lifecycle_mutex; // Lock order: lifecycle_mutex -> state_mutex.
 	mutable std::mutex state_mutex;
+	uint64_t lifecycle_gen = 0;
 	void *dll_handle = nullptr;
 	bool load_attempted = false;
 	bool initialized = false;
