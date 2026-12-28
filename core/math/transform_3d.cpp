@@ -80,9 +80,7 @@ Transform3D Transform3D::looking_at(const Vector3 &p_target, const Vector3 &p_up
 #ifdef MATH_CHECKS
 	ERR_FAIL_COND_V_MSG(origin.is_equal_approx(p_target), Transform3D(), "The transform's origin and target can't be equal.");
 #endif
-	Transform3D t = *this;
-	t.basis = Basis::looking_at(p_target - origin, p_up, p_use_model_front);
-	return t;
+	return Transform3D(Basis::looking_at(p_target - origin, p_up, p_use_model_front), origin);
 }
 
 void Transform3D::set_look_at(const Vector3 &p_eye, const Vector3 &p_target, const Vector3 &p_up, bool p_use_model_front) {
@@ -94,20 +92,15 @@ void Transform3D::set_look_at(const Vector3 &p_eye, const Vector3 &p_target, con
 }
 
 Transform3D Transform3D::interpolate_with(const Transform3D &p_transform, real_t p_c) const {
-	Transform3D interp;
-
 	Vector3 src_scale = basis.get_scale();
 	Quaternion src_rot = basis.get_rotation_quaternion();
-	Vector3 src_loc = origin;
 
 	Vector3 dst_scale = p_transform.basis.get_scale();
 	Quaternion dst_rot = p_transform.basis.get_rotation_quaternion();
-	Vector3 dst_loc = p_transform.origin;
 
-	interp.basis.set_quaternion_scale(src_rot.slerp(dst_rot, p_c).normalized(), src_scale.lerp(dst_scale, p_c));
-	interp.origin = src_loc.lerp(dst_loc, p_c);
-
-	return interp;
+	Basis interp_basis;
+	interp_basis.set_quaternion_scale(src_rot.slerp(dst_rot, p_c).normalized(), src_scale.lerp(dst_scale, p_c));
+	return Transform3D(interp_basis, origin.lerp(p_transform.origin, p_c));
 }
 
 void Transform3D::scale(const Vector3 &p_scale) {
@@ -134,9 +127,9 @@ void Transform3D::translate_local(real_t p_tx, real_t p_ty, real_t p_tz) {
 }
 
 void Transform3D::translate_local(const Vector3 &p_translation) {
-	for (int i = 0; i < 3; i++) {
-		origin[i] += basis[i].dot(p_translation);
-	}
+	origin.x += basis.rows[0].dot(p_translation);
+	origin.y += basis.rows[1].dot(p_translation);
+	origin.z += basis.rows[2].dot(p_translation);
 }
 
 Transform3D Transform3D::translated(const Vector3 &p_translation) const {
@@ -188,9 +181,7 @@ void Transform3D::operator*=(const Transform3D &p_transform) {
 }
 
 Transform3D Transform3D::operator*(const Transform3D &p_transform) const {
-	Transform3D t = *this;
-	t *= p_transform;
-	return t;
+	return Transform3D(basis * p_transform.basis, xform(p_transform.origin));
 }
 
 Transform3D::operator String() const {

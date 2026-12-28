@@ -282,34 +282,38 @@ Ref<AudioStreamWAV> AudioEffectRecord::get_recording() const {
 
 	if (dst_format == AudioStreamWAV::FORMAT_8_BITS) {
 		int data_size = data_copy.size();
-		dst_data.resize(data_size);
+		ERR_FAIL_COND_V(dst_data.resize(data_size) != OK, nullptr);
 		uint8_t *w = dst_data.ptrw();
+		const float *rec_ptr = data_copy.ptr();
 
 		for (int i = 0; i < data_size; i++) {
-			int8_t v = CLAMP(data_copy[i] * 128, -128, 127);
+			int8_t v = CLAMP(rec_ptr[i] * 128, -128, 127);
 			w[i] = v;
 		}
 	} else if (dst_format == AudioStreamWAV::FORMAT_16_BITS) {
 		int data_size = data_copy.size();
-		dst_data.resize(data_size * 2);
+		ERR_FAIL_COND_V(dst_data.resize(data_size * 2) != OK, nullptr);
 		uint8_t *w = dst_data.ptrw();
+		const float *rec_ptr = data_copy.ptr();
 
 		for (int i = 0; i < data_size; i++) {
-			int16_t v = CLAMP(data_copy[i] * 32768, -32768, 32767);
+			int16_t v = CLAMP(rec_ptr[i] * 32768, -32768, 32767);
 			encode_uint16(v, &w[i * 2]);
 		}
 	} else if (dst_format == AudioStreamWAV::FORMAT_IMA_ADPCM) {
-		//byte interleave
 		Vector<float> left;
 		Vector<float> right;
 
 		int tframes = data_copy.size() / 2;
-		left.resize(tframes);
-		right.resize(tframes);
+		ERR_FAIL_COND_V(left.resize(tframes) != OK, nullptr);
+		ERR_FAIL_COND_V(right.resize(tframes) != OK, nullptr);
+		float *left_ptr = left.ptrw();
+		float *right_ptr = right.ptrw();
+		const float *rec_ptr = data_copy.ptr();
 
 		for (int i = 0; i < tframes; i++) {
-			left.set(i, data_copy[i * 2 + 0]);
-			right.set(i, data_copy[i * 2 + 1]);
+			left_ptr[i] = rec_ptr[i * 2 + 0];
+			right_ptr[i] = rec_ptr[i * 2 + 1];
 		}
 
 		Vector<uint8_t> bleft;
@@ -319,7 +323,7 @@ Ref<AudioStreamWAV> AudioEffectRecord::get_recording() const {
 		AudioStreamWAV::_compress_ima_adpcm(right, bright);
 
 		int dl = bleft.size();
-		dst_data.resize(dl * 2);
+		ERR_FAIL_COND_V(dst_data.resize(dl * 2) != OK, nullptr);
 
 		uint8_t *w = dst_data.ptrw();
 		const uint8_t *rl = bleft.ptr();

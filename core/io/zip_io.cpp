@@ -58,17 +58,93 @@ int godot_unzip_get_current_file_info(unzFile p_zip_file, unz_file_info64 &r_fil
 
 int godot_unzip_locate_file(unzFile p_zip_file, const String &p_filepath, bool p_case_sensitive) {
 	int err = unzGoToFirstFile(p_zip_file);
+	if (err != UNZ_OK) {
+		return err;
+	}
+
+	const uLong short_file_path_buffer_size = 16384ul;
+	char short_file_path_buffer[short_file_path_buffer_size];
+	const char32_t *target_ptr = p_filepath.get_data();
+	const uLong target_len = (uLong)p_filepath.length();
+	bool target_is_ascii = true;
+	for (uLong i = 0; i < target_len; i++) {
+		const char32_t c = target_ptr[i];
+		if (c == 0 || c >= 0x80) {
+			target_is_ascii = false;
+			break;
+		}
+	}
+
 	while (err == UNZ_OK) {
 		unz_file_info64 current_file_info;
-		String current_filepath;
-		err = godot_unzip_get_current_file_info(p_zip_file, current_file_info, current_filepath);
-		if (err == UNZ_OK) {
-			bool filepaths_are_equal = p_case_sensitive ? (p_filepath == current_filepath) : (p_filepath.nocasecmp_to(current_filepath) == 0);
-			if (filepaths_are_equal) {
-				return UNZ_OK;
-			}
-			err = unzGoToNextFile(p_zip_file);
+		err = unzGetCurrentFileInfo64(p_zip_file, &current_file_info, short_file_path_buffer, short_file_path_buffer_size, nullptr, 0, nullptr, 0);
+		if (err != UNZ_OK) {
+			return err;
 		}
+		bool filepaths_are_equal = false;
+		if (likely(current_file_info.size_filename < short_file_path_buffer_size)) {
+			if (target_is_ascii && current_file_info.size_filename == target_len) {
+				bool all_ascii = true;
+				bool match = true;
+				for (uLong i = 0; i < target_len; i++) {
+					const unsigned char c = (unsigned char)short_file_path_buffer[i];
+					if (c == 0 || c >= 0x80) {
+						all_ascii = false;
+						break;
+					}
+					if (p_case_sensitive) {
+						if (c != (unsigned char)target_ptr[i]) {
+							match = false;
+							break;
+						}
+					} else {
+						const unsigned char t = (unsigned char)target_ptr[i];
+						const unsigned char cu = (c >= 'a' && c <= 'z') ? (c - ('a' - 'A')) : c;
+						const unsigned char tu = (t >= 'a' && t <= 'z') ? (t - ('a' - 'A')) : t;
+						if (cu != tu) {
+							match = false;
+							break;
+						}
+					}
+				}
+				if (all_ascii) {
+					filepaths_are_equal = match;
+				} else {
+					String current_filepath = String::utf8(short_file_path_buffer, current_file_info.size_filename);
+					filepaths_are_equal = p_case_sensitive ? (p_filepath == current_filepath) : (p_filepath.nocasecmp_to(current_filepath) == 0);
+				}
+			} else if (target_is_ascii) {
+				bool all_ascii = true;
+				for (uLong i = 0; i < current_file_info.size_filename; i++) {
+					const unsigned char c = (unsigned char)short_file_path_buffer[i];
+					if (c == 0 || c >= 0x80) {
+						all_ascii = false;
+						break;
+					}
+				}
+				if (!all_ascii) {
+					String current_filepath = String::utf8(short_file_path_buffer, current_file_info.size_filename);
+					filepaths_are_equal = p_case_sensitive ? (p_filepath == current_filepath) : (p_filepath.nocasecmp_to(current_filepath) == 0);
+				}
+			} else {
+				String current_filepath = String::utf8(short_file_path_buffer, current_file_info.size_filename);
+				filepaths_are_equal = p_case_sensitive ? (p_filepath == current_filepath) : (p_filepath.nocasecmp_to(current_filepath) == 0);
+			}
+		} else {
+			LocalVector<char> long_file_path_buffer;
+			long_file_path_buffer.resize(current_file_info.size_filename);
+
+			err = unzGetCurrentFileInfo64(p_zip_file, nullptr, long_file_path_buffer.ptr(), long_file_path_buffer.size(), nullptr, 0, nullptr, 0);
+			if (err != UNZ_OK) {
+				return err;
+			}
+			String current_filepath = String::utf8(long_file_path_buffer.ptr(), current_file_info.size_filename);
+			filepaths_are_equal = p_case_sensitive ? (p_filepath == current_filepath) : (p_filepath.nocasecmp_to(current_filepath) == 0);
+		}
+		if (filepaths_are_equal) {
+			return UNZ_OK;
+		}
+		err = unzGoToNextFile(p_zip_file);
 	}
 	return err;
 }
@@ -165,7 +241,7 @@ int zipio_testerror(voidpf p_opaque, voidpf p_stream) {
 	ERR_FAIL_NULL_V(fa, 1);
 	ERR_FAIL_COND_V(fa->is_null(), 0);
 
-	return (fa->is_valid() && (*fa)->get_error() != OK) ? 1 : 0;
+	return ((*fa)->get_error() != OK) ? 1 : 0;
 }
 
 voidpf zipio_alloc(voidpf p_opaque, uInt p_items, uInt p_size) {

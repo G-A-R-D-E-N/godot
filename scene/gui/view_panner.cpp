@@ -36,17 +36,20 @@
 #include "scene/main/viewport.h"
 
 bool ViewPanner::gui_input(const Ref<InputEvent> &p_event, Rect2 p_canvas_rect) {
-	Ref<InputEventMouseButton> mb = p_event;
-	if (mb.is_valid()) {
-		Vector2 scroll_vec = Vector2((mb->get_button_index() == MouseButton::WHEEL_RIGHT) - (mb->get_button_index() == MouseButton::WHEEL_LEFT), (mb->get_button_index() == MouseButton::WHEEL_DOWN) - (mb->get_button_index() == MouseButton::WHEEL_UP));
+	if (const InputEventMouseButton *mb = Object::cast_to<const InputEventMouseButton>(p_event.ptr())) {
+		const MouseButton button_index = mb->get_button_index();
+		const bool pressed = mb->is_pressed();
+		const bool ctrl_pressed = mb->is_ctrl_pressed();
+		Vector2 scroll_vec = Vector2((button_index == MouseButton::WHEEL_RIGHT) - (button_index == MouseButton::WHEEL_LEFT), (button_index == MouseButton::WHEEL_DOWN) - (button_index == MouseButton::WHEEL_UP));
 		// Moving the scroll wheel sends two events: one with pressed as true,
 		// and one with pressed as false. Make sure we only process one of them.
-		if (scroll_vec != Vector2() && mb->is_pressed()) {
+		if (scroll_vec != Vector2() && pressed) {
 			if (control_scheme == SCROLL_PANS) {
-				if (mb->is_ctrl_pressed()) {
+				if (ctrl_pressed) {
 					if (scroll_vec.y != 0) {
 						// Compute the zoom factor.
-						float zoom_factor = mb->get_factor() <= 0 ? 1.0 : mb->get_factor();
+						const float factor = mb->get_factor();
+						float zoom_factor = factor <= 0 ? 1.0 : factor;
 						zoom_factor = ((scroll_zoom_factor - 1.0) * zoom_factor) + 1.0;
 						float zoom = scroll_vec.y > 0 ? 1.0 / scroll_zoom_factor : scroll_zoom_factor;
 						zoom_callback.call(zoom, mb->get_position(), p_event);
@@ -65,7 +68,7 @@ bool ViewPanner::gui_input(const Ref<InputEvent> &p_event, Rect2 p_canvas_rect) 
 					return true;
 				}
 			} else {
-				if (mb->is_ctrl_pressed()) {
+				if (ctrl_pressed) {
 					Vector2 panning = scroll_vec * mb->get_factor();
 					if (pan_axis == PAN_AXIS_HORIZONTAL) {
 						panning = Vector2(panning.x + panning.y, 0);
@@ -78,7 +81,8 @@ bool ViewPanner::gui_input(const Ref<InputEvent> &p_event, Rect2 p_canvas_rect) 
 					return true;
 				} else if (!mb->is_shift_pressed() && scroll_vec.y != 0) {
 					// Compute the zoom factor.
-					float zoom_factor = mb->get_factor() <= 0 ? 1.0 : mb->get_factor();
+					const float factor = mb->get_factor();
+					float zoom_factor = factor <= 0 ? 1.0 : factor;
 					zoom_factor = ((scroll_zoom_factor - 1.0) * zoom_factor) + 1.0;
 					float zoom = scroll_vec.y > 0 ? 1.0 / scroll_zoom_factor : scroll_zoom_factor;
 					zoom_callback.call(zoom, mb->get_position(), p_event);
@@ -94,31 +98,31 @@ bool ViewPanner::gui_input(const Ref<InputEvent> &p_event, Rect2 p_canvas_rect) 
 
 		drag_type = DragType::DRAG_TYPE_NONE;
 
-		bool is_drag_zoom_event = mb->get_button_index() == MouseButton::MIDDLE && mb->is_ctrl_pressed();
+		bool is_drag_zoom_event = button_index == MouseButton::MIDDLE && ctrl_pressed;
 
 		if (is_drag_zoom_event) {
-			if (mb->is_pressed()) {
+			if (pressed) {
 				drag_type = DragType::DRAG_TYPE_ZOOM;
 				drag_zoom_position = mb->get_position();
 			}
 			return true;
 		}
 
-		bool is_drag_pan_event = mb->get_button_index() == MouseButton::MIDDLE ||
-				(enable_rmb && mb->get_button_index() == MouseButton::RIGHT) ||
-				(!simple_panning_enabled && mb->get_button_index() == MouseButton::LEFT && is_panning()) ||
-				(force_drag && mb->get_button_index() == MouseButton::LEFT);
+		bool is_drag_pan_event = button_index == MouseButton::MIDDLE ||
+				(enable_rmb && button_index == MouseButton::RIGHT) ||
+				(!simple_panning_enabled && button_index == MouseButton::LEFT && is_panning()) ||
+				(force_drag && button_index == MouseButton::LEFT);
 
 		if (is_drag_pan_event) {
-			if (mb->is_pressed()) {
+			if (pressed) {
 				drag_type = DragType::DRAG_TYPE_PAN;
 			}
-			return mb->get_button_index() != MouseButton::LEFT || mb->is_pressed(); // Don't consume LMB release events (it fixes some selection problems).
+			return button_index != MouseButton::LEFT || pressed;
 		}
+		return false;
 	}
 
-	Ref<InputEventMouseMotion> mm = p_event;
-	if (mm.is_valid()) {
+	if (const InputEventMouseMotion *mm = Object::cast_to<const InputEventMouseMotion>(p_event.ptr())) {
 		if (drag_type == DragType::DRAG_TYPE_PAN) {
 			Viewport *warped_panning_viewport = (warped_panning_owner ? warped_panning_owner->get_viewport() : nullptr);
 			if (warped_panning_viewport && p_canvas_rect.has_area()) {
@@ -138,21 +142,21 @@ bool ViewPanner::gui_input(const Ref<InputEvent> &p_event, Rect2 p_canvas_rect) 
 			zoom_callback.call(drag_zoom_factor, drag_zoom_position, p_event);
 			return true;
 		}
+		return false;
 	}
 
-	Ref<InputEventMagnifyGesture> magnify_gesture = p_event;
-	if (magnify_gesture.is_valid()) {
+	if (const InputEventMagnifyGesture *magnify_gesture = Object::cast_to<const InputEventMagnifyGesture>(p_event.ptr())) {
 		// Zoom gesture
 		zoom_callback.call(magnify_gesture->get_factor(), magnify_gesture->get_position(), p_event);
 		return true;
 	}
 
-	Ref<InputEventPanGesture> pan_gesture = p_event;
-	if (pan_gesture.is_valid()) {
+	if (const InputEventPanGesture *pan_gesture = Object::cast_to<const InputEventPanGesture>(p_event.ptr())) {
+		const Vector2 delta = pan_gesture->get_delta();
 		if (pan_gesture->is_ctrl_pressed()) {
 			// Zoom gesture.
 			float pan_zoom_factor = 1.02f;
-			float zoom_direction = pan_gesture->get_delta().x - pan_gesture->get_delta().y;
+			float zoom_direction = delta.x - delta.y;
 			if (zoom_direction == 0.f) {
 				return true;
 			}
@@ -160,22 +164,23 @@ bool ViewPanner::gui_input(const Ref<InputEvent> &p_event, Rect2 p_canvas_rect) 
 			zoom_callback.call(zoom, pan_gesture->get_position(), p_event);
 			return true;
 		}
-		pan_callback.call(-pan_gesture->get_delta(), p_event);
+		pan_callback.call(-delta, p_event);
+		return false;
 	}
 
-	Ref<InputEventScreenDrag> screen_drag = p_event;
-	if (screen_drag.is_valid()) {
-		if (Input::get_singleton()->is_emulating_mouse_from_touch() || Input::get_singleton()->is_emulating_touch_from_mouse()) {
+	if (const InputEventScreenDrag *screen_drag = Object::cast_to<const InputEventScreenDrag>(p_event.ptr())) {
+		Input *input = Input::get_singleton();
+		if (input->is_emulating_mouse_from_touch() || input->is_emulating_touch_from_mouse()) {
 			// This set of events also generates/is generated by
 			// InputEventMouseButton/InputEventMouseMotion events which will be processed instead.
 		} else {
 			pan_callback.call(screen_drag->get_relative(), p_event);
 		}
+		return false;
 	}
 
-	Ref<InputEventKey> k = p_event;
-	if (k.is_valid()) {
-		if (pan_view_shortcut.is_valid() && pan_view_shortcut->matches_event(k)) {
+	if (const InputEventKey *k = Object::cast_to<const InputEventKey>(p_event.ptr())) {
+		if (pan_view_shortcut.is_valid() && pan_view_shortcut->matches_event(p_event)) {
 			pan_key_pressed = k->is_pressed();
 			if (simple_panning_enabled || Input::get_singleton()->get_mouse_button_mask().has_flag(MouseButtonMask::LEFT)) {
 				if (pan_key_pressed) {

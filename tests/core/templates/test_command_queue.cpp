@@ -597,4 +597,116 @@ TEST_CASE("[CommandQueue] Test Releasing Arguments Without The Queue Lock") {
 			"Releasing a command's argument waited on a lock whose holder was blocked pushing to the queue.");
 }
 
+struct DoubleBufferTestState {
+	CommandQueueMT queue;
+	LocalVector<int> log;
+	SafeFlag first_started;
+	SafeFlag second_batch_pushed;
+	SafeFlag sync_done;
+	SafeFlag timed_out;
+	int ret_value = 0;
+
+	void record(int p_val) {
+		log.push_back(p_val);
+	}
+
+	void push_reentrant(int p_val) {
+		log.push_back(p_val);
+		queue.push(this, &DoubleBufferTestState::record, p_val + 100);
+	}
+
+	void wait_for_second_batch(int p_val) {
+		log.push_back(p_val);
+		first_started.set();
+		if (!LockOrderState::wait_for(second_batch_pushed, 5000)) {
+			timed_out.set();
+		}
+	}
+
+	int compute_ret(int p_val) {
+		log.push_back(p_val);
+		return p_val * 2;
+	}
+};
+
+static void push_async_batch_during_flush(void *p_state) {
+	DoubleBufferTestState *state = static_cast<DoubleBufferTestState *>(p_state);
+	if (!LockOrderState::wait_for(state->first_started, 5000)) {
+		state->timed_out.set();
+		return;
+	}
+	state->queue.push(state, &DoubleBufferTestState::record, 20);
+	state->queue.push(state, &DoubleBufferTestState::record, 21);
+	state->second_batch_pushed.set();
+}
+
+static void push_sync_during_flush(void *p_state) {
+	DoubleBufferTestState *state = static_cast<DoubleBufferTestState *>(p_state);
+	if (!LockOrderState::wait_for(state->first_started, 5000)) {
+		state->timed_out.set();
+		return;
+	}
+	state->second_batch_pushed.set();
+	state->queue.push_and_ret(state, &DoubleBufferTestState::compute_ret, &state->ret_value, 21);
+	state->sync_done.set();
+}
+
+TEST_CASE("[CommandQueue] Test Double-Buffered Re-Entrant Push During Flush") {
+	DoubleBufferTestState state;
+	state.queue.push(&state, &DoubleBufferTestState::push_reentrant, 1);
+	state.queue.push(&state, &DoubleBufferTestState::record, 2);
+
+	state.queue.flush_all();
+
+	REQUIRE(state.log.size() == 3);
+	CHECK(state.log[0] == 1);
+	CHECK(state.log[1] == 2);
+	CHECK(state.log[2] == 101);
+}
+
+TEST_CASE("[CommandQueue] Test Non-Pump Flush Bounded Against Concurrent Async Producer") {
+	DoubleBufferTestState state;
+	state.queue.push(&state, &DoubleBufferTestState::wait_for_second_batch, 10);
+	state.queue.push(&state, &DoubleBufferTestState::record, 11);
+
+	Thread producer;
+	producer.start(push_async_batch_during_flush, &state);
+
+	state.queue.flush_all();
+	producer.wait_to_finish();
+
+	CHECK_FALSE(state.timed_out.is_set());
+	REQUIRE(state.log.size() == 2);
+	CHECK(state.log[0] == 10);
+	CHECK(state.log[1] == 11);
+
+	state.queue.flush_if_pending();
+	REQUIRE(state.log.size() == 4);
+	CHECK(state.log[2] == 20);
+	CHECK(state.log[3] == 21);
+}
+
+TEST_CASE("[CommandQueue] Test Concurrent PushAndRet During Flush Without Deadlock") {
+	DoubleBufferTestState state;
+	state.queue.push(&state, &DoubleBufferTestState::wait_for_second_batch, 5);
+
+	Thread caller;
+	caller.start(push_sync_during_flush, &state);
+
+	const uint64_t start = OS::get_singleton()->get_ticks_msec();
+	state.queue.flush_all();
+	while (!state.sync_done.is_set() && OS::get_singleton()->get_ticks_msec() - start < 5000) {
+		state.queue.flush_if_pending();
+		OS::get_singleton()->delay_usec(100);
+	}
+	caller.wait_to_finish();
+
+	CHECK_FALSE(state.timed_out.is_set());
+	CHECK(state.sync_done.is_set());
+	CHECK(state.ret_value == 42);
+	REQUIRE(state.log.size() == 2);
+	CHECK(state.log[0] == 5);
+	CHECK(state.log[1] == 21);
+}
+
 } // namespace TestCommandQueue

@@ -169,10 +169,11 @@ bool InputMap::has_action(const StringName &p_action) const {
 }
 
 String InputMap::get_action_description(const StringName &p_action) const {
-	ERR_FAIL_COND_V_MSG(!input_map.has(p_action), String(), suggest_actions(p_action));
+	const Action *action = input_map.getptr(p_action);
+	ERR_FAIL_NULL_V_MSG(action, String(), suggest_actions(p_action));
 
 	String ret;
-	const List<Ref<InputEvent>> &inputs = input_map[p_action].inputs;
+	const List<Ref<InputEvent>> &inputs = action->inputs;
 	for (Ref<InputEventKey> iek : inputs) {
 		if (iek.is_valid()) {
 			if (!ret.is_empty()) {
@@ -188,21 +189,24 @@ String InputMap::get_action_description(const StringName &p_action) const {
 }
 
 float InputMap::action_get_deadzone(const StringName &p_action) {
-	ERR_FAIL_COND_V_MSG(!input_map.has(p_action), 0.0f, suggest_actions(p_action));
+	const Action *action = input_map.getptr(p_action);
+	ERR_FAIL_NULL_V_MSG(action, 0.0f, suggest_actions(p_action));
 
-	return input_map[p_action].deadzone;
+	return action->deadzone;
 }
 
 void InputMap::action_set_deadzone(const StringName &p_action, float p_deadzone) {
-	ERR_FAIL_COND_MSG(!input_map.has(p_action), suggest_actions(p_action));
+	Action *action = input_map.getptr(p_action);
+	ERR_FAIL_NULL_MSG(action, suggest_actions(p_action));
 
-	input_map[p_action].deadzone = p_deadzone;
+	action->deadzone = p_deadzone;
 }
 
 void InputMap::action_add_event(const StringName &p_action, RequiredParam<InputEvent> p_event) {
 	EXTRACT_PARAM_OR_FAIL_MSG(event, p_event, "It's not a reference to a valid InputEvent object.");
-	ERR_FAIL_COND_MSG(!input_map.has(p_action), suggest_actions(p_action));
-	if (_find_event(input_map[p_action], event, true)) {
+	Action *action = input_map.getptr(p_action);
+	ERR_FAIL_NULL_MSG(action, suggest_actions(p_action));
+	if (_find_event(*action, event, true)) {
 		return; // Already added.
 	}
 
@@ -212,32 +216,38 @@ void InputMap::action_add_event(const StringName &p_action, RequiredParam<InputE
 		switch (event->get_type()) {
 			case InputEventType::KEY:
 				event->set_device(InputEvent::DEVICE_ID_KEYBOARD);
+				action = input_map.getptr(p_action);
+				ERR_FAIL_NULL_MSG(action, suggest_actions(p_action));
 				break;
 			case InputEventType::MOUSE_BUTTON:
 			case InputEventType::MOUSE_MOTION:
 				event->set_device(InputEvent::DEVICE_ID_MOUSE);
+				action = input_map.getptr(p_action);
+				ERR_FAIL_NULL_MSG(action, suggest_actions(p_action));
 				break;
 			default:
 				break;
 		}
 	}
 
-	input_map[p_action].inputs.push_back(event);
+	action->inputs.push_back(event);
 }
 
 bool InputMap::action_has_event(const StringName &p_action, RequiredParam<InputEvent> p_event) {
 	EXTRACT_PARAM_OR_FAIL_V(event, p_event, false);
-	ERR_FAIL_COND_V_MSG(!input_map.has(p_action), false, suggest_actions(p_action));
-	return (_find_event(input_map[p_action], event, true) != nullptr);
+	Action *action = input_map.getptr(p_action);
+	ERR_FAIL_NULL_V_MSG(action, false, suggest_actions(p_action));
+	return (_find_event(*action, event, true) != nullptr);
 }
 
 void InputMap::action_erase_event(const StringName &p_action, RequiredParam<InputEvent> p_event) {
 	EXTRACT_PARAM_OR_FAIL(event, p_event);
-	ERR_FAIL_COND_MSG(!input_map.has(p_action), suggest_actions(p_action));
+	Action *action = input_map.getptr(p_action);
+	ERR_FAIL_NULL_MSG(action, suggest_actions(p_action));
 
-	List<Ref<InputEvent>>::Element *E = _find_event(input_map[p_action], event, true);
+	List<Ref<InputEvent>>::Element *E = _find_event(*action, event, true);
 	if (E) {
-		input_map[p_action].inputs.erase(E);
+		action->inputs.erase(E);
 
 		if (Input::get_singleton()->is_action_pressed(p_action)) {
 			Input::get_singleton()->action_release(p_action);
@@ -246,13 +256,14 @@ void InputMap::action_erase_event(const StringName &p_action, RequiredParam<Inpu
 }
 
 void InputMap::action_erase_events(const StringName &p_action) {
-	ERR_FAIL_COND_MSG(!input_map.has(p_action), suggest_actions(p_action));
+	Action *action = input_map.getptr(p_action);
+	ERR_FAIL_NULL_MSG(action, suggest_actions(p_action));
 
 	if (Input::get_singleton()->is_action_pressed(p_action)) {
 		Input::get_singleton()->action_release(p_action);
 	}
 
-	input_map[p_action].inputs.clear();
+	action->inputs.clear();
 }
 
 TypedArray<InputEvent> InputMap::_action_get_events(const StringName &p_action) {

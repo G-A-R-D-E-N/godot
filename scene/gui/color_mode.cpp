@@ -437,9 +437,10 @@ void ColorModeOKHSL::slider_draw(int p_which) {
 			hue_gradient.instantiate();
 			PackedFloat32Array offsets;
 			offsets.resize(precision);
+			float *offsets_ptr = offsets.is_empty() ? nullptr : offsets.ptrw();
 			for (int i = 0; i < precision; i++) {
 				float h = i / float(precision - 1);
-				offsets.write[i] = h;
+				offsets_ptr[i] = h;
 			}
 			hue_gradient->set_offsets(offsets);
 			hue_gradient->set_interpolation_color_space(Gradient::ColorSpace::GRADIENT_COLOR_SPACE_OKLAB);
@@ -448,10 +449,11 @@ void ColorModeOKHSL::slider_draw(int p_which) {
 
 		PackedColorArray colors;
 		colors.resize(precision);
+		Color *colors_ptr = colors.is_empty() ? nullptr : colors.ptrw();
 
 		for (int i = 0; i < precision; i++) {
 			float h = i / float(precision - 1);
-			colors.write[i] = Color::from_ok_hsl(h, slider_sat, okhsl_l);
+			colors_ptr[i] = Color::from_ok_hsl(h, slider_sat, okhsl_l);
 		}
 		hue_gradient->set_colors(colors);
 		slider->draw_texture_rect(hue_texture, Rect2(Vector2(), Vector2(size.x, margin)), false);

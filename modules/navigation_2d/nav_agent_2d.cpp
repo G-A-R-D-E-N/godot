@@ -90,8 +90,9 @@ void NavAgent2D::set_map(NavMap2D *p_map) {
 
 bool NavAgent2D::is_map_changed() {
 	if (map) {
-		bool is_changed = map->get_iteration_id() != last_map_iteration_id;
-		last_map_iteration_id = map->get_iteration_id();
+		const uint32_t current_iteration_id = map->get_iteration_id();
+		const bool is_changed = current_iteration_id != last_map_iteration_id;
+		last_map_iteration_id = current_iteration_id;
 		return is_changed;
 	} else {
 		return false;
@@ -111,9 +112,7 @@ void NavAgent2D::dispatch_avoidance_callback() {
 		return;
 	}
 
-	Vector2 new_velocity;
-
-	new_velocity = Vector2(rvo_agent.velocity_.x(), rvo_agent.velocity_.y());
+	Vector2 new_velocity(rvo_agent.velocity_.x(), rvo_agent.velocity_.y());
 
 	if (clamp_speed) {
 		new_velocity = new_velocity.limit_length(max_speed);

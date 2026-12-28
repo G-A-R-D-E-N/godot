@@ -134,7 +134,7 @@ void EditorContextMenuPluginManager::remove_plugin(const Ref<EditorContextMenuPl
 }
 
 bool EditorContextMenuPluginManager::has_plugins_for_slot(ContextMenuSlot p_slot) {
-	for (Ref<EditorContextMenuPlugin> &plugin : plugin_list) {
+	for (const Ref<EditorContextMenuPlugin> &plugin : plugin_list) {
 		if (plugin->slot == p_slot) {
 			return true;
 		}
@@ -144,7 +144,8 @@ bool EditorContextMenuPluginManager::has_plugins_for_slot(ContextMenuSlot p_slot
 
 void EditorContextMenuPluginManager::add_options_from_plugins(PopupMenu *p_popup, ContextMenuSlot p_slot, const EditorContextMenuPlugin::OptionsData &p_data, int p_id_offset) {
 	bool separator_added = false;
-	const int icon_size = p_popup->get_theme_constant(SNAME("class_icon_size"), EditorStringName(Editor));
+	int icon_size = 0;
+	bool has_icon_size = false;
 	int id = EditorContextMenuPlugin::BASE_ID + p_id_offset;
 
 	for (Ref<EditorContextMenuPlugin> &plugin : plugin_list) {
@@ -171,6 +172,10 @@ void EditorContextMenuPluginManager::add_options_from_plugins(PopupMenu *p_popup
 			}
 
 			if (item.icon.is_valid()) {
+				if (!has_icon_size) {
+					icon_size = p_popup->get_theme_constant(SNAME("class_icon_size"), EditorStringName(Editor));
+					has_icon_size = true;
+				}
 				p_popup->set_item_icon(-1, item.icon);
 				p_popup->set_item_icon_max_width(-1, icon_size);
 			}
@@ -186,7 +191,8 @@ void EditorContextMenuPluginManager::add_options_from_plugins(PopupMenu *p_popup
 #ifndef DISABLE_DEPRECATED
 void EditorContextMenuPluginManager::add_options_from_plugins(PopupMenu *p_popup, ContextMenuSlot p_slot, const Vector<String> &p_paths, const Variant &p_data, int p_id_offset) {
 	bool separator_added = false;
-	const int icon_size = p_popup->get_theme_constant(SNAME("class_icon_size"), EditorStringName(Editor));
+	int icon_size = 0;
+	bool has_icon_size = false;
 	int id = EditorContextMenuPlugin::BASE_ID + p_id_offset;
 
 	for (Ref<EditorContextMenuPlugin> &plugin : plugin_list) {
@@ -215,6 +221,10 @@ void EditorContextMenuPluginManager::add_options_from_plugins(PopupMenu *p_popup
 			}
 
 			if (item.icon.is_valid()) {
+				if (!has_icon_size) {
+					icon_size = p_popup->get_theme_constant(SNAME("class_icon_size"), EditorStringName(Editor));
+					has_icon_size = true;
+				}
 				p_popup->set_item_icon(-1, item.icon);
 				p_popup->set_item_icon_max_width(-1, icon_size);
 			}
@@ -229,12 +239,12 @@ void EditorContextMenuPluginManager::add_options_from_plugins(PopupMenu *p_popup
 #endif
 
 Callable EditorContextMenuPluginManager::match_custom_shortcut(EditorContextMenuPlugin::ContextMenuSlot p_slot, const Ref<InputEvent> &p_event) {
-	for (Ref<EditorContextMenuPlugin> &plugin : plugin_list) {
+	for (const Ref<EditorContextMenuPlugin> &plugin : plugin_list) {
 		if (plugin->slot != p_slot) {
 			continue;
 		}
 
-		for (KeyValue<Ref<Shortcut>, Callable> &E : plugin->context_menu_shortcuts) {
+		for (const KeyValue<Ref<Shortcut>, Callable> &E : plugin->context_menu_shortcuts) {
 			if (E.key->matches_event(p_event)) {
 #ifndef DISABLE_DEPRECATED
 				if (plugin->has_legacy_shortcuts()) {
@@ -249,12 +259,12 @@ Callable EditorContextMenuPluginManager::match_custom_shortcut(EditorContextMenu
 }
 
 bool EditorContextMenuPluginManager::activate_custom_option(ContextMenuSlot p_slot, int p_option) {
-	for (Ref<EditorContextMenuPlugin> &plugin : plugin_list) {
+	for (const Ref<EditorContextMenuPlugin> &plugin : plugin_list) {
 		if (plugin->slot != p_slot) {
 			continue;
 		}
 
-		for (KeyValue<String, EditorContextMenuPlugin::ContextMenuItem> &E : plugin->context_menu_items) {
+		for (const KeyValue<String, EditorContextMenuPlugin::ContextMenuItem> &E : plugin->context_menu_items) {
 			if (E.value.id == p_option) {
 #ifndef DISABLE_DEPRECATED
 				if (E.value.legacy) {

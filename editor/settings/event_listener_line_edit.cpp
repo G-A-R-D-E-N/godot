@@ -64,10 +64,14 @@ String EventListenerLineEdit::get_event_text(const Ref<InputEvent> &p_event, boo
 	ERR_FAIL_COND_V_MSG(p_event.is_null(), String(), "Provided event is not a valid instance of InputEvent");
 
 	String text;
-	Ref<InputEventKey> key = p_event;
-	if (key.is_valid()) {
+	const InputEvent *ev = p_event.ptr();
+	const InputEventKey *key = Object::cast_to<InputEventKey>(ev);
+	const InputEventJoypadMotion *jp_motion = key ? nullptr : Object::cast_to<InputEventJoypadMotion>(ev);
+	if (key) {
 		String mods_text = key->InputEventWithModifiers::as_text();
-		mods_text = mods_text.is_empty() ? mods_text : mods_text + "+";
+		if (!mods_text.is_empty()) {
+			mods_text += "+";
+		}
 		if (key->is_command_or_control_autoremap()) {
 			if (OS::prefer_meta_over_ctrl()) {
 				mods_text = mods_text.replace("Command", "Command/Ctrl");
@@ -76,47 +80,51 @@ String EventListenerLineEdit::get_event_text(const Ref<InputEvent> &p_event, boo
 			}
 		}
 
-		if (key->get_keycode() != Key::NONE) {
-			text += mods_text + keycode_get_string(key->get_keycode());
+		const Key keycode = key->get_keycode();
+		if (keycode != Key::NONE) {
+			text += mods_text + keycode_get_string(keycode);
 		}
-		if (key->get_physical_keycode() != Key::NONE) {
+		const Key phys_keycode = key->get_physical_keycode();
+		if (phys_keycode != Key::NONE) {
 			if (!text.is_empty()) {
 				text += " " + TTR("or") + " ";
 			}
-			text += mods_text + keycode_get_string(key->get_physical_keycode()) + " (" + TTR("Physical");
+			text += mods_text + keycode_get_string(phys_keycode) + " (" + TTR("Physical");
 			if (key->get_location() != KeyLocation::UNSPECIFIED) {
 				text += " " + key->as_text_location();
 			}
 			text += ")";
 		}
-		if (key->get_key_label() != Key::NONE) {
+		const Key key_label = key->get_key_label();
+		if (key_label != Key::NONE) {
 			if (!text.is_empty()) {
 				text += " " + TTR("or") + " ";
 			}
-			text += mods_text + keycode_get_string(key->get_key_label()) + " (" + TTR("Unicode") + ")";
+			text += mods_text + keycode_get_string(key_label) + " (" + TTR("Unicode") + ")";
 		}
 
 		if (text.is_empty()) {
 			text = "(" + TTR("unset") + ")";
 		}
-	} else {
+	} else if (!jp_motion) {
 		text = p_event->as_text();
 	}
 
-	Ref<InputEventMouse> mouse = p_event;
-	Ref<InputEventJoypadMotion> jp_motion = p_event;
-	Ref<InputEventJoypadButton> jp_button = p_event;
-	if (jp_motion.is_valid()) {
+	if (jp_motion) {
 		// Joypad motion events will display slightly differently than what the event->as_text() provides. See #43660.
-		String desc = TTR("Unknown Joypad Axis");
-		if (jp_motion->get_axis() < JoyAxis::MAX) {
-			desc = TTR(_joy_axis_descriptions[2 * (size_t)jp_motion->get_axis() + (jp_motion->get_axis_value() < 0 ? 0 : 1)]);
+		const JoyAxis axis = jp_motion->get_axis();
+		const float axis_value = jp_motion->get_axis_value();
+		String desc;
+		if (axis < JoyAxis::MAX) {
+			desc = TTR(_joy_axis_descriptions[2 * (size_t)axis + (axis_value < 0 ? 0 : 1)]);
+		} else {
+			desc = TTR("Unknown Joypad Axis");
 		}
 
 		// TRANSLATORS: %d is the axis number, the first %s is either "-" or "+", and the second %s is the description of the axis.
-		text = vformat(TTR("Joypad Axis %d %s (%s)"), (int64_t)jp_motion->get_axis(), jp_motion->get_axis_value() < 0 ? "-" : "+", desc);
+		text = vformat(TTR("Joypad Axis %d %s (%s)"), (int64_t)axis, axis_value < 0 ? "-" : "+", desc);
 	}
-	if (p_include_device && (mouse.is_valid() || jp_button.is_valid() || jp_motion.is_valid())) {
+	if (p_include_device && !key && (jp_motion || Object::cast_to<InputEventMouse>(ev) || Object::cast_to<InputEventJoypadButton>(ev))) {
 		String device_string = get_device_string(p_event->get_device());
 		text += vformat(" - %s", device_string);
 	}
@@ -132,27 +140,23 @@ String EventListenerLineEdit::get_device_string(int p_device) {
 }
 
 bool EventListenerLineEdit::_is_event_allowed(const Ref<InputEvent> &p_event) const {
-	const Ref<InputEventMouseButton> mb = p_event;
-	const Ref<InputEventKey> k = p_event;
-	const Ref<InputEventJoypadButton> jb = p_event;
-	const Ref<InputEventJoypadMotion> jm = p_event;
-
-	return (mb.is_valid() && (allowed_input_types & INPUT_MOUSE_BUTTON)) ||
-			(k.is_valid() && (allowed_input_types & INPUT_KEY)) ||
-			(jb.is_valid() && (allowed_input_types & INPUT_JOY_BUTTON)) ||
-			(jm.is_valid() && (allowed_input_types & INPUT_JOY_MOTION));
+	const InputEvent *ev = p_event.ptr();
+	return ((allowed_input_types & INPUT_MOUSE_BUTTON) && Object::cast_to<InputEventMouseButton>(ev)) ||
+			((allowed_input_types & INPUT_KEY) && Object::cast_to<InputEventKey>(ev)) ||
+			((allowed_input_types & INPUT_JOY_BUTTON) && Object::cast_to<InputEventJoypadButton>(ev)) ||
+			((allowed_input_types & INPUT_JOY_MOTION) && Object::cast_to<InputEventJoypadMotion>(ev));
 }
 
 void EventListenerLineEdit::gui_input(const Ref<InputEvent> &p_event) {
-	const Ref<InputEventMouseMotion> mm = p_event;
-	if (mm.is_valid()) {
+	const InputEvent *ev = p_event.ptr();
+	if (Object::cast_to<InputEventMouseMotion>(ev)) {
 		LineEdit::gui_input(p_event);
 		return;
 	}
 
 	// Allow mouse button click on the clear button without being treated as an event.
-	const Ref<InputEventMouseButton> b = p_event;
-	if (b.is_valid() && _is_over_clear_button(b->get_position())) {
+	const InputEventMouseButton *b = Object::cast_to<InputEventMouseButton>(ev);
+	if (b && _is_over_clear_button(b->get_position())) {
 		LineEdit::gui_input(p_event);
 		return;
 	}
@@ -171,12 +175,13 @@ void EventListenerLineEdit::gui_input(const Ref<InputEvent> &p_event) {
 	// Allow releasing focus by holding "ui_cancel" action.
 	const uint64_t hold_to_unfocus_timeout = 3000;
 	if (p_event->is_action_pressed(SNAME("ui_cancel"), true, true)) {
-		if ((OS::get_singleton()->get_ticks_msec() - hold_next) < hold_to_unfocus_timeout) {
+		const uint64_t now = OS::get_singleton()->get_ticks_msec();
+		if ((now - hold_next) < hold_to_unfocus_timeout) {
 			hold_next = 0;
 			Control *next = find_next_valid_focus();
 			next->grab_focus();
 		} else {
-			hold_next = OS::get_singleton()->get_ticks_msec();
+			hold_next = now;
 			hold_event = p_event;
 		}
 		accept_event();
@@ -195,7 +200,7 @@ void EventListenerLineEdit::gui_input(const Ref<InputEvent> &p_event) {
 
 	event = event_to_check;
 	set_text(get_event_text(event, false));
-	emit_signal("event_changed", event);
+	emit_signal(SNAME("event_changed"), event);
 }
 
 void EventListenerLineEdit::_on_text_changed(const String &p_text) {
@@ -212,7 +217,7 @@ void EventListenerLineEdit::clear_event() {
 	if (event.is_valid()) {
 		event = Ref<InputEvent>();
 		set_text("");
-		emit_signal("event_changed", event);
+		emit_signal(SNAME("event_changed"), event);
 	}
 }
 

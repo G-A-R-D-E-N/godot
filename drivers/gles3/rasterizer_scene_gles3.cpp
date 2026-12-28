@@ -129,6 +129,7 @@ void RasterizerSceneGLES3::GeometryInstanceGLES3::pair_light_instance(
 
 void RasterizerSceneGLES3::GeometryInstanceGLES3::pair_reflection_probe_instances(const RID *p_reflection_probe_instances, uint32_t p_reflection_probe_instance_count) {
 	paired_reflection_probes.clear();
+	paired_reflection_probes.reserve(p_reflection_probe_instance_count);
 
 	for (uint32_t i = 0; i < p_reflection_probe_instance_count; i++) {
 		paired_reflection_probes.push_back(p_reflection_probe_instances[i]);
@@ -137,8 +138,9 @@ void RasterizerSceneGLES3::GeometryInstanceGLES3::pair_reflection_probe_instance
 
 void RasterizerSceneGLES3::GeometryInstanceGLES3::pair_decal_instances(const RID *p_decal_instances, uint32_t p_decal_instance_count) {
 	decals_count = p_decal_instance_count < (uint32_t)MAX_DECAL_CULL ? p_decal_instance_count : (uint32_t)MAX_DECAL_CULL;
+	GLES3::TextureStorage *texture_storage = GLES3::TextureStorage::get_singleton();
 	for (uint32_t i = 0; i < decals_count; i++) {
-		decals[i] = GLES3::TextureStorage::get_singleton()->decal_instance_get_decal_id(p_decal_instances[i]);
+		decals[i] = texture_storage->decal_instance_get_decal_id(p_decal_instances[i]);
 	}
 }
 
@@ -2256,9 +2258,10 @@ void RasterizerSceneGLES3::_render_shadows(const RenderDataGLES3 *p_render_data,
 			RID li = p_render_data->render_shadows[i].light;
 			RID base = light_storage->light_instance_get_base_light(li);
 
-			if (light_storage->light_get_type(base) == RSE::LIGHT_DIRECTIONAL) {
+			const RSE::LightType light_type = light_storage->light_get_type(base);
+			if (light_type == RSE::LIGHT_DIRECTIONAL) {
 				directional_shadows.push_back(i);
-			} else if (light_storage->light_get_type(base) == RSE::LIGHT_OMNI && light_storage->light_omni_get_shadow_mode(base) == RSE::LIGHT_OMNI_SHADOW_CUBE) {
+			} else if (light_type == RSE::LIGHT_OMNI && light_storage->light_omni_get_shadow_mode(base) == RSE::LIGHT_OMNI_SHADOW_CUBE) {
 				cube_shadows.push_back(i);
 			} else {
 				shadows.push_back(i);
@@ -2307,7 +2310,8 @@ void RasterizerSceneGLES3::_render_shadow_pass(RID p_light, RID p_shadow_atlas, 
 	GLuint shadow_fb = 0;
 	Rect2i atlas_rect;
 
-	if (light_storage->light_get_type(base) == RSE::LIGHT_DIRECTIONAL) {
+	const RSE::LightType light_type = light_storage->light_get_type(base);
+	if (light_type == RSE::LIGHT_DIRECTIONAL) {
 		// Set pssm stuff.
 		uint64_t last_scene_shadow_pass = light_storage->light_instance_get_shadow_pass(p_light);
 		if (last_scene_shadow_pass != get_scene_pass()) {
@@ -2318,7 +2322,8 @@ void RasterizerSceneGLES3::_render_shadow_pass(RID p_light, RID p_shadow_atlas, 
 
 		atlas_rect = light_storage->light_instance_get_directional_rect(p_light);
 
-		if (light_storage->light_directional_get_shadow_mode(base) == RSE::LIGHT_DIRECTIONAL_SHADOW_PARALLEL_4_SPLITS) {
+		const RSE::LightDirectionalShadowMode shadow_mode = light_storage->light_directional_get_shadow_mode(base);
+		if (shadow_mode == RSE::LIGHT_DIRECTIONAL_SHADOW_PARALLEL_4_SPLITS) {
 			atlas_rect.size.width /= 2;
 			atlas_rect.size.height /= 2;
 
@@ -2329,7 +2334,7 @@ void RasterizerSceneGLES3::_render_shadow_pass(RID p_light, RID p_shadow_atlas, 
 			} else if (p_pass == 3) {
 				atlas_rect.position += atlas_rect.size;
 			}
-		} else if (light_storage->light_directional_get_shadow_mode(base) == RSE::LIGHT_DIRECTIONAL_SHADOW_PARALLEL_2_SPLITS) {
+		} else if (shadow_mode == RSE::LIGHT_DIRECTIONAL_SHADOW_PARALLEL_2_SPLITS) {
 			atlas_rect.size.height /= 2;
 
 			if (p_pass == 0) {
@@ -2375,7 +2380,7 @@ void RasterizerSceneGLES3::_render_shadow_pass(RID p_light, RID p_shadow_atlas, 
 		zfar = light_storage->light_get_param(base, RSE::LIGHT_PARAM_RANGE);
 		reverse_cull = !light_storage->light_get_reverse_cull_face_mode(base);
 
-		if (light_storage->light_get_type(base) == RSE::LIGHT_OMNI) {
+		if (light_type == RSE::LIGHT_OMNI) {
 			if (light_storage->light_omni_get_shadow_mode(base) == RSE::LIGHT_OMNI_SHADOW_CUBE) {
 				GLuint shadow_texture = light_storage->shadow_atlas_get_quadrant_shadow_texture(p_shadow_atlas, quadrant, shadow);
 				glBindFramebuffer(GL_FRAMEBUFFER, shadow_fb);
@@ -2402,15 +2407,15 @@ void RasterizerSceneGLES3::_render_shadow_pass(RID p_light, RID p_shadow_atlas, 
 
 			shadow_bias = light_storage->light_get_param(base, RSE::LIGHT_PARAM_SHADOW_BIAS);
 
-		} else if (light_storage->light_get_type(base) == RSE::LIGHT_AREA) {
+		} else if (light_type == RSE::LIGHT_AREA) {
 			// TODO: area light shadows also depend on dual paraboloid shadows at the moment, which are not available in the compatibility renderer
-		} else if (light_storage->light_get_type(base) == RSE::LIGHT_SPOT) {
+		} else if (light_type == RSE::LIGHT_SPOT) {
 			light_projection = light_storage->light_instance_get_shadow_camera(p_light, 0);
 			light_transform = light_storage->light_instance_get_shadow_transform(p_light, 0);
 
 			shadow_bias = light_storage->light_get_param(base, RSE::LIGHT_PARAM_SHADOW_BIAS) / 10.0;
 			// Prebake range into bias so we can scale based on distance easily.
-			shadow_bias *= light_storage->light_get_param(base, RSE::LIGHT_PARAM_RANGE);
+			shadow_bias *= zfar;
 		}
 		atlas_rect.size.x = shadow_size;
 		atlas_rect.size.y = shadow_size;
@@ -2466,7 +2471,7 @@ void RasterizerSceneGLES3::_render_shadow_pass(RID p_light, RID p_shadow_atlas, 
 			SceneShaderGLES3::DISABLE_FOG |
 			SceneShaderGLES3::RENDER_SHADOWS;
 
-	if (light_storage->light_get_type(base) == RSE::LIGHT_OMNI) {
+	if (light_type == RSE::LIGHT_OMNI) {
 		spec_constant_base_flags |= SceneShaderGLES3::RENDER_SHADOWS_LINEAR;
 	}
 
@@ -4607,10 +4612,11 @@ TypedArray<Image> RasterizerSceneGLES3::bake_render_uv2(RID p_base, const TypedA
 	uint32_t sc = RSG::mesh_storage->mesh_get_surface_count(p_base);
 	Vector<RID> materials;
 	materials.resize(sc);
-
-	for (uint32_t i = 0; i < sc; i++) {
-		if (i < (uint32_t)p_material_overrides.size()) {
-			materials.write[i] = p_material_overrides[i];
+	const uint32_t override_count = MIN(sc, (uint32_t)p_material_overrides.size());
+	if (override_count > 0) {
+		RID *materials_ptr = materials.ptrw();
+		for (uint32_t i = 0; i < override_count; i++) {
+			materials_ptr[i] = p_material_overrides[i];
 		}
 	}
 
@@ -4625,9 +4631,12 @@ TypedArray<Image> RasterizerSceneGLES3::bake_render_uv2(RID p_base, const TypedA
 	geometry_instance_free(gi_inst);
 
 	TypedArray<Image> ret;
+	ret.reserve(4);
 
 	// Create a dummy texture so we can use texture_2d_get.
-	RID tex_rid = GLES3::TextureStorage::get_singleton()->texture_allocate();
+	GLES3::TextureStorage *texture_storage = GLES3::TextureStorage::get_singleton();
+	GLES3::Utilities *utilities = GLES3::Utilities::get_singleton();
+	RID tex_rid = texture_storage->texture_allocate();
 	GLES3::Texture texture;
 	texture.width = p_image_size.width;
 	texture.height = p_image_size.height;
@@ -4642,27 +4651,27 @@ TypedArray<Image> RasterizerSceneGLES3::bake_render_uv2(RID p_base, const TypedA
 	texture.active = true;
 	texture.is_render_target = true; // Enable this so the texture isn't cached in the editor.
 
-	GLES3::TextureStorage::get_singleton()->texture_2d_initialize_from_texture(tex_rid, texture);
-	GLES3::Texture *tex = GLES3::TextureStorage::get_singleton()->get_texture(tex_rid);
+	texture_storage->texture_2d_initialize_from_texture(tex_rid, texture);
+	GLES3::Texture *tex = texture_storage->get_texture(tex_rid);
 
 	{
 		tex->tex_id = albedo_alpha_tex;
-		Ref<Image> img = GLES3::TextureStorage::get_singleton()->texture_2d_get(tex_rid);
-		GLES3::Utilities::get_singleton()->texture_free_data(albedo_alpha_tex);
+		Ref<Image> img = texture_storage->texture_2d_get(tex_rid);
+		utilities->texture_free_data(albedo_alpha_tex);
 		ret.push_back(img);
 	}
 
 	{
 		tex->tex_id = normal_tex;
-		Ref<Image> img = GLES3::TextureStorage::get_singleton()->texture_2d_get(tex_rid);
-		GLES3::Utilities::get_singleton()->texture_free_data(normal_tex);
+		Ref<Image> img = texture_storage->texture_2d_get(tex_rid);
+		utilities->texture_free_data(normal_tex);
 		ret.push_back(img);
 	}
 
 	{
 		tex->tex_id = orm_tex;
-		Ref<Image> img = GLES3::TextureStorage::get_singleton()->texture_2d_get(tex_rid);
-		GLES3::Utilities::get_singleton()->texture_free_data(orm_tex);
+		Ref<Image> img = texture_storage->texture_2d_get(tex_rid);
+		utilities->texture_free_data(orm_tex);
 		ret.push_back(img);
 	}
 
@@ -4673,16 +4682,16 @@ TypedArray<Image> RasterizerSceneGLES3::bake_render_uv2(RID p_base, const TypedA
 			tex->real_format = Image::FORMAT_RGBAH;
 			tex->gl_type_cache = GL_HALF_FLOAT;
 		}
-		Ref<Image> img = GLES3::TextureStorage::get_singleton()->texture_2d_get(tex_rid);
-		GLES3::Utilities::get_singleton()->texture_free_data(emission_tex);
+		Ref<Image> img = texture_storage->texture_2d_get(tex_rid);
+		utilities->texture_free_data(emission_tex);
 		ret.push_back(img);
 	}
 
 	tex->is_render_target = false;
 	tex->tex_id = 0;
-	GLES3::TextureStorage::get_singleton()->texture_free(tex_rid);
+	texture_storage->texture_free(tex_rid);
 
-	GLES3::Utilities::get_singleton()->texture_free_data(depth_tex);
+	utilities->texture_free_data(depth_tex);
 	glDeleteFramebuffers(1, &fbo);
 	return ret;
 }

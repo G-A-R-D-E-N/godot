@@ -121,6 +121,7 @@ void *OpenXRD3D12Extension::set_session_create_and_get_next_pointer(void *p_next
 }
 
 void OpenXRD3D12Extension::get_usable_swapchain_formats(Vector<int64_t> &p_usable_swap_chains) {
+	p_usable_swap_chains.reserve(p_usable_swap_chains.size() + 4);
 	p_usable_swap_chains.push_back(DXGI_FORMAT_R8G8B8A8_UNORM_SRGB);
 	p_usable_swap_chains.push_back(DXGI_FORMAT_B8G8R8A8_UNORM_SRGB);
 	p_usable_swap_chains.push_back(DXGI_FORMAT_R8G8B8A8_UNORM);
@@ -128,6 +129,7 @@ void OpenXRD3D12Extension::get_usable_swapchain_formats(Vector<int64_t> &p_usabl
 }
 
 void OpenXRD3D12Extension::get_usable_depth_formats(Vector<int64_t> &p_usable_depth_formats) {
+	p_usable_depth_formats.reserve(p_usable_depth_formats.size() + 4);
 	p_usable_depth_formats.push_back(DXGI_FORMAT_D32_FLOAT);
 	p_usable_depth_formats.push_back(DXGI_FORMAT_D32_FLOAT_S8X24_UINT);
 	p_usable_depth_formats.push_back(DXGI_FORMAT_D24_UNORM_S8_UINT);
@@ -250,6 +252,7 @@ bool OpenXRD3D12Extension::get_swapchain_image_data(XrSwapchain p_swapchain, int
 	}
 
 	Vector<RID> texture_rids;
+	texture_rids.reserve(images.size());
 
 	for (const XrSwapchainImageD3D12KHR &swapchain_image : images) {
 		RID texture_rid = rendering_device->texture_create_from_extension(

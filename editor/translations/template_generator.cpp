@@ -31,19 +31,23 @@
 #include "template_generator.h"
 
 #include "core/config/project_settings.h"
+#include "core/string/string_builder.h"
 #include "editor/translations/editor_translation.h"
 #include "editor/translations/editor_translation_parser.h"
 
 TranslationTemplateGenerator::MessageMap TranslationTemplateGenerator::parse(const Vector<String> &p_sources, bool p_add_builtin, bool p_add_title) const {
 	Vector<Vector<String>> raw;
 
+	EditorTranslationParser *parser = EditorTranslationParser::get_singleton();
+
 	for (const String &path : p_sources) {
 		Vector<Vector<String>> parsed_from_file;
 
 		const String &extension = path.get_extension();
-		ERR_CONTINUE_MSG(!EditorTranslationParser::get_singleton()->can_parse(extension), vformat("Cannot parse file '%s': unrecognized file extension. Skipping.", path));
+		ERR_CONTINUE_MSG(!parser->can_parse(extension), vformat("Cannot parse file '%s': unrecognized file extension. Skipping.", path));
 
-		EditorTranslationParser::get_singleton()->get_parser(extension)->parse_file(path, &parsed_from_file);
+		parser->get_parser(extension)->parse_file(path, &parsed_from_file);
+		raw.reserve(raw.size() + parsed_from_file.size());
 
 		for (const Vector<String> &entry : parsed_from_file) {
 			ERR_CONTINUE(entry.is_empty());
@@ -51,18 +55,21 @@ TranslationTemplateGenerator::MessageMap TranslationTemplateGenerator::parse(con
 				continue;
 			}
 
-			const String &msgctxt = (entry.size() > 1) ? entry[1] : String();
-			const String &msgid_plural = (entry.size() > 2) ? entry[2] : String();
-			const String &comment = (entry.size() > 3) ? entry[3] : String();
-			const int source_line = (entry.size() > 4) ? entry[4].to_int() : 0;
-			const String &location = source_line > 0 ? vformat("%s:%d", path, source_line) : path;
+			const int entry_size = entry.size();
+			const String &msgctxt = (entry_size > 1) ? entry[1] : String();
+			const String &msgid_plural = (entry_size > 2) ? entry[2] : String();
+			const String &comment = (entry_size > 3) ? entry[3] : String();
+			const int source_line = (entry_size > 4) ? entry[4].to_int() : 0;
+			const String location = source_line > 0 ? path + ":" + itos(source_line) : path;
 
 			raw.push_back({ entry[0], msgctxt, msgid_plural, comment, location });
 		}
 	}
 
 	if (p_add_builtin) {
-		for (const Vector<String> &extractable_msgids : get_extractable_message_list()) {
+		const Vector<Vector<String>> builtins = get_extractable_message_list();
+		raw.reserve(raw.size() + builtins.size());
+		for (const Vector<String> &extractable_msgids : builtins) {
 			raw.push_back({ extractable_msgids[0], extractable_msgids[1], extractable_msgids[2], String(), String() });
 		}
 	}
@@ -74,11 +81,14 @@ TranslationTemplateGenerator::MessageMap TranslationTemplateGenerator::parse(con
 		}
 	}
 
-	EditorTranslationParser::get_singleton()->customize_strings(raw);
+	parser->customize_strings(raw);
 
 	MessageMap result;
+	result.reserve(raw.size() * 2);
 	for (Vector<String> &entry : raw) {
-		entry.resize(5); // Ensure size, in case the strings were customized.
+		if (entry.size() != 5) {
+			entry.resize(5);
+		}
 
 		const String &msgid = entry[0];
 		const String &msgctxt = entry[1];
@@ -157,13 +167,15 @@ static void _write_pot_field(Ref<FileAccess> p_file, const String &p_name, const
 void TranslationTemplateGenerator::_write_to_pot(Ref<FileAccess> p_file, const MessageMap &p_map) const {
 	const String project_name = GLOBAL_GET("application/config/name").operator String().replace("\n", "\\n");
 	const Vector<String> files = GLOBAL_GET("internationalization/locale/translations_pot_files");
-	String extracted_files;
+	StringBuilder extracted_files;
 	for (const String &file : files) {
-		extracted_files += "# " + file.replace("\n", "\\n") + "\n";
+		extracted_files.append("# ");
+		extracted_files.append(file.replace("\n", "\\n"));
+		extracted_files.append("\n");
 	}
 	const String header =
 			"# LANGUAGE translation for " + project_name + " for the following files:\n" +
-			extracted_files +
+			extracted_files.as_string() +
 			"#\n"
 			"# FIRST AUTHOR <EMAIL@ADDRESS>, YEAR.\n"
 			"#\n"
@@ -199,7 +211,7 @@ void TranslationTemplateGenerator::_write_to_pot(Ref<FileAccess> p_file, const M
 		}
 
 		// Write context.
-		const String msgctxt = E.key.msgctxt;
+		const String &msgctxt = E.key.msgctxt;
 		if (!msgctxt.is_empty()) {
 			p_file->store_line("msgctxt " + msgctxt.json_escape().quote());
 		}
@@ -219,16 +231,19 @@ void TranslationTemplateGenerator::_write_to_pot(Ref<FileAccess> p_file, const M
 }
 
 static String _join_strings(const HashSet<String> &p_strings) {
-	String result;
+	if (p_strings.is_empty()) {
+		return String();
+	}
+	StringBuilder result;
 	bool is_first = true;
 	for (const String &s : p_strings) {
 		if (!is_first) {
-			result += '\n';
+			result.append("\n");
 		}
-		result += s;
+		result.append(s);
 		is_first = false;
 	}
-	return result;
+	return result.as_string();
 }
 
 void TranslationTemplateGenerator::_write_to_csv(Ref<FileAccess> p_file, const MessageMap &p_map) const {
@@ -251,10 +266,15 @@ void TranslationTemplateGenerator::_write_to_csv(Ref<FileAccess> p_file, const M
 			if (!locations_used && !E.value.locations.is_empty()) {
 				locations_used = true;
 			}
+			if (context_used && plural_used && comments_used && locations_used) {
+				break;
+			}
 		}
 	}
 
-	Vector<String> header = { "key" };
+	Vector<String> header;
+	header.reserve(1 + context_used + plural_used + comments_used + locations_used);
+	header.push_back("key");
 	if (context_used) {
 		header.push_back("?context");
 	}
@@ -269,8 +289,11 @@ void TranslationTemplateGenerator::_write_to_csv(Ref<FileAccess> p_file, const M
 	}
 	p_file->store_csv_line(header);
 
+	const int col_count = header.size();
 	for (const KeyValue<Translation::MessageKey, MessageData> &E : p_map) {
-		Vector<String> line = { E.key.msgid };
+		Vector<String> line;
+		line.reserve(col_count);
+		line.push_back(E.key.msgid);
 		if (context_used) {
 			line.push_back(E.key.msgctxt);
 		}

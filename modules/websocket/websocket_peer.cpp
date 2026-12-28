@@ -105,9 +105,12 @@ Error WebSocketPeer::send_text(const String &p_text) {
 
 void WebSocketPeer::set_supported_protocols(const Vector<String> &p_protocols) {
 	// Strip edges from protocols.
-	supported_protocols.resize(p_protocols.size());
-	for (int i = 0; i < p_protocols.size(); i++) {
-		supported_protocols.write[i] = p_protocols[i].strip_edges();
+	const int count = p_protocols.size();
+	ERR_FAIL_COND(supported_protocols.resize(count) != OK);
+	const String *r = p_protocols.ptr();
+	String *w = supported_protocols.ptrw();
+	for (int i = 0; i < count; i++) {
+		w[i] = r[i].strip_edges();
 	}
 }
 
@@ -116,9 +119,7 @@ const Vector<String> WebSocketPeer::get_supported_protocols() const {
 }
 
 Vector<String> WebSocketPeer::_get_supported_protocols() const {
-	Vector<String> out;
-	out.append_array(supported_protocols);
-	return out;
+	return supported_protocols;
 }
 
 void WebSocketPeer::set_handshake_headers(const Vector<String> &p_headers) {
@@ -130,9 +131,7 @@ const Vector<String> WebSocketPeer::get_handshake_headers() const {
 }
 
 Vector<String> WebSocketPeer::_get_handshake_headers() const {
-	Vector<String> out;
-	out.append_array(handshake_headers);
-	return out;
+	return handshake_headers;
 }
 
 void WebSocketPeer::set_outbound_buffer_size(int p_buffer_size) {
