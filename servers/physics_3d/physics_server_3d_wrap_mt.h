@@ -106,6 +106,7 @@ class PhysicsServer3DWrapMT : public PhysicsServer3D {
 	uint64_t _mark_background_frees();
 	uint64_t _resolve_background_free_budget_usec() const;
 	void _run_background_frees(uint64_t p_until, uint64_t p_budget_usec);
+	bool _prepare_mesh_read_call();
 
 	void _assign_mt_ids(WorkerThreadPool::TaskID p_pump_task_id);
 	void _thread_exit();
@@ -321,7 +322,7 @@ public:
 
 	FUNC2(soft_body_update_rendering_server, RID, RequiredParam<PhysicsServer3DRenderingServerHandler>)
 
-	FUNC2(soft_body_set_space, RID, RID)
+	virtual void soft_body_set_space(RID p_body, RID p_space) override;
 	FUNC1RC(RID, soft_body_get_space, RID)
 
 	FUNC2(soft_body_set_ray_pickable, RID, bool);
@@ -362,7 +363,7 @@ public:
 	FUNC2(soft_body_set_drag_coefficient, RID, real_t);
 	FUNC1RC(real_t, soft_body_get_drag_coefficient, RID);
 
-	FUNC2(soft_body_set_mesh, RID, RID);
+	virtual void soft_body_set_mesh(RID p_body, RID p_mesh) override;
 
 	FUNC1RC(AABB, soft_body_get_bounds, RID);
 

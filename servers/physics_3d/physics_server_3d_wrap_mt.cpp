@@ -175,6 +175,35 @@ void PhysicsServer3DWrapMT::_thread_sync() {
 	doing_sync.set();
 }
 
+// Constraint: soft-body mesh and space changes read the mesh from the RenderingServer, so the main thread must not queue them.
+bool PhysicsServer3DWrapMT::_prepare_mesh_read_call() {
+	if (!ASYNC_COND_PUSH) {
+		command_queue.flush_if_pending();
+		return true;
+	}
+	if (Thread::is_main_thread()) {
+		command_queue.sync();
+		return true;
+	}
+	return false;
+}
+
+void PhysicsServer3DWrapMT::soft_body_set_space(RID p_body, RID p_space) {
+	if (_prepare_mesh_read_call()) {
+		physics_server_3d->soft_body_set_space(p_body, p_space);
+	} else {
+		command_queue.push(physics_server_3d, &PhysicsServer3D::soft_body_set_space, p_body, p_space);
+	}
+}
+
+void PhysicsServer3DWrapMT::soft_body_set_mesh(RID p_body, RID p_mesh) {
+	if (_prepare_mesh_read_call()) {
+		physics_server_3d->soft_body_set_mesh(p_body, p_mesh);
+	} else {
+		command_queue.push(physics_server_3d, &PhysicsServer3D::soft_body_set_mesh, p_body, p_mesh);
+	}
+}
+
 /* EVENT QUEUING */
 
 void PhysicsServer3DWrapMT::step(real_t p_step) {
