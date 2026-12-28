@@ -130,11 +130,11 @@ void RayCast2D::set_exclude_parent_body(bool p_exclude_parent_body) {
 		return;
 	}
 
-	if (Object::cast_to<CollisionObject2D>(get_parent())) {
+	if (CollisionObject2D *parent = Object::cast_to<CollisionObject2D>(get_parent())) {
 		if (exclude_parent_body) {
-			exclude.insert(Object::cast_to<CollisionObject2D>(get_parent())->get_rid());
+			exclude.insert(parent->get_rid());
 		} else {
-			exclude.erase(Object::cast_to<CollisionObject2D>(get_parent())->get_rid());
+			exclude.erase(parent->get_rid());
 		}
 	}
 }
@@ -152,11 +152,11 @@ void RayCast2D::_notification(int p_what) {
 				set_physics_process_internal(false);
 			}
 
-			if (Object::cast_to<CollisionObject2D>(get_parent())) {
+			if (CollisionObject2D *parent = Object::cast_to<CollisionObject2D>(get_parent())) {
 				if (exclude_parent_body) {
-					exclude.insert(Object::cast_to<CollisionObject2D>(get_parent())->get_rid());
+					exclude.insert(parent->get_rid());
 				} else {
-					exclude.erase(Object::cast_to<CollisionObject2D>(get_parent())->get_rid());
+					exclude.erase(parent->get_rid());
 				}
 			}
 		} break;
@@ -241,18 +241,17 @@ void RayCast2D::_draw_debug_shape() {
 	// Draw an arrow indicating where the RayCast is pointing to
 	const real_t max_arrow_size = 6;
 	const real_t line_width = 1.4;
-	bool no_line = target_position.length() < line_width;
-	real_t arrow_size = CLAMP(target_position.length() * 2 / 3, line_width, max_arrow_size);
+	const real_t target_len = target_position.length();
+	bool no_line = target_len < line_width;
+	real_t arrow_size = no_line ? target_len : CLAMP(target_len * 2 / 3, line_width, max_arrow_size);
 
-	if (no_line) {
-		arrow_size = target_position.length();
-	} else {
-		draw_line(Vector2(), target_position - target_position.normalized() * arrow_size, draw_col, line_width);
+	if (!no_line) {
+		draw_line(Vector2(), target_position - (target_position / target_len) * arrow_size, draw_col, line_width);
 	}
 
 	Transform2D xf;
 	xf.rotate(target_position.angle());
-	xf.translate_local(Vector2(no_line ? 0 : target_position.length() - arrow_size, 0));
+	xf.translate_local(Vector2(no_line ? 0 : target_len - arrow_size, 0));
 
 	Vector<Vector2> pts = {
 		xf.xform(Vector2(arrow_size, 0)),
@@ -379,6 +378,6 @@ RayCast2D::RayCast2D() {
 	set_hide_clip_children(true);
 
 #ifdef DEBUG_ENABLED
-	PhysicsServer2D::get_singleton()->connect("_debug_changed", callable_mp((CanvasItem *)this, &CanvasItem::queue_redraw));
+	PhysicsServer2D::get_singleton()->connect(SNAME("_debug_changed"), callable_mp((CanvasItem *)this, &CanvasItem::queue_redraw));
 #endif
 }

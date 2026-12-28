@@ -67,7 +67,8 @@ void IPWindows::_resolve_hostname(List<IPAddress> &r_addresses, const String &p_
 	}
 	hints.ai_flags &= ~AI_NUMERICHOST;
 
-	int s = getaddrinfo(p_hostname.utf8().get_data(), nullptr, &hints, &result);
+	const CharString hostname_utf8 = p_hostname.utf8();
+	int s = getaddrinfo(hostname_utf8.get_data(), nullptr, &hints, &result);
 	if (s != 0) {
 		print_verbose("getaddrinfo failed! Cannot resolve hostname.");
 		return;
@@ -81,25 +82,21 @@ void IPWindows::_resolve_hostname(List<IPAddress> &r_addresses, const String &p_
 		return;
 	}
 
-	struct addrinfo *next = result;
-
-	do {
+	for (struct addrinfo *next = result; next != nullptr; next = next->ai_next) {
 		if (next->ai_addr == nullptr) {
-			next = next->ai_next;
 			continue;
 		}
 		IPAddress ip = _sockaddr2ip(next->ai_addr);
 		if (ip.is_valid() && !r_addresses.find(ip)) {
 			r_addresses.push_back(ip);
 		}
-		next = next->ai_next;
-	} while (next);
+	}
 
 	freeaddrinfo(result);
 }
 
 void IPWindows::get_local_interfaces(HashMap<String, Interface_Info> *r_interfaces) const {
-	ULONG buf_size = 1024;
+	ULONG buf_size = 15360;
 	IP_ADAPTER_ADDRESSES *addrs;
 
 	while (true) {
@@ -117,26 +114,28 @@ void IPWindows::get_local_interfaces(HashMap<String, Interface_Info> *r_interfac
 		ERR_FAIL_MSG("Call to GetAdaptersAddresses failed with error " + itos(err) + ".");
 	}
 
-	IP_ADAPTER_ADDRESSES *adapter = addrs;
+	for (IP_ADAPTER_ADDRESSES *adapter = addrs; adapter != nullptr; adapter = adapter->Next) {
+		if (adapter->FirstUnicastAddress == nullptr) {
+			continue;
+		}
 
-	while (adapter != nullptr) {
 		Interface_Info info;
-		info.name = adapter->AdapterName;
-		info.name_friendly = adapter->FriendlyName;
-		info.index = String::num_uint64(adapter->IfIndex);
-
-		IP_ADAPTER_UNICAST_ADDRESS *address = adapter->FirstUnicastAddress;
-		while (address != nullptr) {
+		for (IP_ADAPTER_UNICAST_ADDRESS *address = adapter->FirstUnicastAddress; address != nullptr; address = address->Next) {
+			if (address->Address.lpSockaddr == nullptr) {
+				continue;
+			}
 			int family = address->Address.lpSockaddr->sa_family;
 			if (family != AF_INET && family != AF_INET6) {
 				continue;
 			}
 			info.ip_addresses.push_front(_sockaddr2ip(address->Address.lpSockaddr));
-			address = address->Next;
 		}
-		adapter = adapter->Next;
+
 		// Only add interface if it has at least one IP.
-		if (info.ip_addresses.size() > 0) {
+		if (!info.ip_addresses.is_empty()) {
+			info.name = adapter->AdapterName;
+			info.name_friendly = adapter->FriendlyName;
+			info.index = String::num_uint64(adapter->IfIndex);
 			r_interfaces->insert(info.name, info);
 		}
 	}

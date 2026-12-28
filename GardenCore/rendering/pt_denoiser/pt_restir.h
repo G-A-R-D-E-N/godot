@@ -128,6 +128,8 @@ private:
 	RID spatial_pipeline_hw;
 	bool spatial_hw_attempted = false;
 	uint32_t spatial_hw_alpha_gen = 0;
+	LocalVector<RD::Uniform> uniforms_scratch;
+	LocalVector<RD::Uniform> scene_uniforms_scratch;
 
 	bool _ensure_pipelines();
 	bool _ensure_spatial_hw_pipeline(uint32_t p_alpha_gen);

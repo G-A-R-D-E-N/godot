@@ -41,6 +41,8 @@
 #include "core/string/print_string.h"
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 
+#include <cstring>
+
 using namespace RendererRD;
 
 static void _free_rid_if_valid(RD *p_rd, RID &r_rid) {
@@ -188,11 +190,13 @@ bool PtDenoiser::_ensure_shared_resources(RD *p_rd) {
 	for (uint32_t i = 0; i < MAX_ATROUS_ITERS; i++) {
 		if (!atrous_ubos[i].is_valid()) {
 			atrous_ubos[i] = p_rd->uniform_buffer_create(sizeof(AtrousParamsUbo));
+			cached_atrous_ubo_valid[i] = false;
 		}
 		atrous_ubos_ok = atrous_ubos_ok && atrous_ubos[i].is_valid();
 	}
 	if (!remod_ubo.is_valid()) {
 		remod_ubo = p_rd->uniform_buffer_create(sizeof(RemodulateParamsUbo));
+		cached_remod_ubo_valid = false;
 	}
 	return linear_sampler.is_valid() && nearest_sampler.is_valid() && dummy_black.is_valid() && temporal_ubo.is_valid() && atrous_ubos_ok && remod_ubo.is_valid();
 }
@@ -353,8 +357,12 @@ bool PtDenoiser::_dispatch_atrous(RD *p_rd, const FrameInputs &p_inputs, const C
 		ubo.phi_normal = p_cfg.phi_normal;
 		ubo.phi_depth = p_cfg.phi_depth;
 		ubo.phi_luma = p_cfg.phi_luma;
-		if (p_rd->buffer_update(atrous_ubos[iter], 0, sizeof(ubo), &ubo) != OK) {
-			return false;
+		if (!cached_atrous_ubo_valid[iter] || memcmp(&cached_atrous_ubos[iter], &ubo, sizeof(ubo)) != 0) {
+			if (p_rd->buffer_update(atrous_ubos[iter], 0, sizeof(ubo), &ubo) != OK) {
+				return false;
+			}
+			cached_atrous_ubos[iter] = ubo;
+			cached_atrous_ubo_valid[iter] = true;
 		}
 
 		const RID us = usc->get_cache(sh, 0,
@@ -401,8 +409,12 @@ bool PtDenoiser::_dispatch_remodulate(RD *p_rd, const FrameInputs &p_inputs, con
 	ubo.max_radiance = p_cfg.max_radiance;
 	ubo.decode_ycocg = p_decode_ycocg ? 1u : 0u;
 	ubo.additive = p_inputs.unified_direct ? 0u : 1u;
-	if (p_rd->buffer_update(remod_ubo, 0, sizeof(ubo), &ubo) != OK) {
-		return false;
+	if (!cached_remod_ubo_valid || memcmp(&cached_remod_ubo, &ubo, sizeof(ubo)) != 0) {
+		if (p_rd->buffer_update(remod_ubo, 0, sizeof(ubo), &ubo) != OK) {
+			return false;
+		}
+		cached_remod_ubo = ubo;
+		cached_remod_ubo_valid = true;
 	}
 
 	const RID us = usc->get_cache(sh, 0,
@@ -573,6 +585,10 @@ void PtDenoiser::release() {
 			remod_shader = nullptr;
 		}
 	}
+	for (uint32_t i = 0; i < MAX_ATROUS_ITERS; i++) {
+		cached_atrous_ubo_valid[i] = false;
+	}
+	cached_remod_ubo_valid = false;
 }
 
 void PtDenoiser::register_project_settings() {

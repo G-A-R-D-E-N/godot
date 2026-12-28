@@ -44,13 +44,10 @@ void ResourceImporterStreamedTexture::_texture_reimport_roughness(const Ref<Stre
 	MutexLock lock(singleton->mutex);
 	StringName path = p_tex->get_path();
 
-	if (!singleton->make_flags.has(path)) {
-		singleton->make_flags[path] = MakeInfo();
-	}
-
-	singleton->make_flags[path].flags |= MAKE_ROUGHNESS_FLAG;
-	singleton->make_flags[path].channel_for_roughness = p_channel;
-	singleton->make_flags[path].normal_path_for_roughness = p_normal_path;
+	MakeInfo &info = singleton->make_flags[path];
+	info.flags |= MAKE_ROUGHNESS_FLAG;
+	info.channel_for_roughness = p_channel;
+	info.normal_path_for_roughness = p_normal_path;
 }
 
 void ResourceImporterStreamedTexture::_texture_reimport_normal(const Ref<StreamedTexture2D> &p_tex) {
@@ -58,10 +55,6 @@ void ResourceImporterStreamedTexture::_texture_reimport_normal(const Ref<Streame
 
 	MutexLock lock(singleton->mutex);
 	StringName path = p_tex->get_path();
-
-	if (!singleton->make_flags.has(path)) {
-		singleton->make_flags[path] = MakeInfo();
-	}
 
 	singleton->make_flags[path].flags |= MAKE_NORMAL_FLAG;
 }
@@ -109,9 +102,12 @@ Error ResourceImporterStreamedTexture::import(ResourceUID::ID p_source_id, const
 	Image::UsedChannels used_channels = Image::USED_CHANNELS_RGBA;
 
 	// Compression options.
-	const bool high_quality = p_options.has("compress/high_quality") && bool(p_options["compress/high_quality"]);
-	const int hdr_compression = p_options.has("compress/hdr_compression") ? int(p_options["compress/hdr_compression"]) : 1;
-	const int pack_channels = p_options.has("compress/channel_pack") ? int(p_options["compress/channel_pack"]) : 0;
+	const Variant *hq_opt = p_options.getptr("compress/high_quality");
+	const bool high_quality = hq_opt && bool(*hq_opt);
+	const Variant *hdr_opt = p_options.getptr("compress/hdr_compression");
+	const int hdr_compression = hdr_opt ? int(*hdr_opt) : 1;
+	const Variant *pack_opt = p_options.getptr("compress/channel_pack");
+	const int pack_channels = pack_opt ? int(*pack_opt) : 0;
 	const bool srgb_friendly_pack = pack_channels == 0;
 
 	Image::CompressSource comp_source = srgb_friendly_pack ? Image::COMPRESS_SOURCE_SRGB : Image::COMPRESS_SOURCE_GENERIC;
@@ -172,15 +168,18 @@ Error ResourceImporterStreamedTexture::import(ResourceUID::ID p_source_id, const
 	Array formats_imported;
 
 	// Streaming lod range overrides.
-	const uint32_t streaming_min = p_options.has("streaming/min_lod_override") ? uint32_t(p_options["streaming/min_lod_override"]) : 0;
-	const uint32_t streaming_max = p_options.has("streaming/max_lod_override") ? uint32_t(p_options["streaming/max_lod_override"]) : 0;
+	const Variant *min_lod_opt = p_options.getptr("streaming/min_lod_override");
+	const uint32_t streaming_min = min_lod_opt ? uint32_t(*min_lod_opt) : 0;
+	const Variant *max_lod_opt = p_options.getptr("streaming/max_lod_override");
+	const uint32_t streaming_max = max_lod_opt ? uint32_t(*max_lod_opt) : 0;
 
 	const bool can_s3tc_bptc = ResourceImporterTextureSettings::should_import_s3tc_bptc();
 	const bool can_etc2_astc = ResourceImporterTextureSettings::should_import_etc2_astc();
 	ERR_FAIL_COND_V_MSG(!can_s3tc_bptc && !can_etc2_astc, FAILED, "No supported compression formats are enabled in the project settings for streamed textures.");
 
 	// HDR handling.
-	const bool is_hdr = (image->get_format() >= Image::FORMAT_RF && image->get_format() <= Image::FORMAT_RGBE9995);
+	const Image::Format img_format = image->get_format();
+	const bool is_hdr = (img_format >= Image::FORMAT_RF && img_format <= Image::FORMAT_RGBE9995);
 	bool can_compress_hdr = hdr_compression > 0;
 	bool force_uncompressed = false;
 
@@ -190,9 +189,9 @@ Error ResourceImporterStreamedTexture::import(ResourceUID::ID p_source_id, const
 			// HDR with alpha is not compressible to BC6H/ASTC-HDR.
 			if (hdr_compression == 2) {
 				// User selected "Always", so force an alpha-less format.
-				if (image->get_format() == Image::FORMAT_RGBAF) {
+				if (img_format == Image::FORMAT_RGBAF) {
 					image->convert(Image::FORMAT_RGBF);
-				} else if (image->get_format() == Image::FORMAT_RGBAH) {
+				} else if (img_format == Image::FORMAT_RGBAH) {
 					image->convert(Image::FORMAT_RGBH);
 				}
 			} else {
@@ -223,13 +222,11 @@ Error ResourceImporterStreamedTexture::import(ResourceUID::ID p_source_id, const
 				image_compress_mode = Image::COMPRESS_S3TC;
 				image_compress_format = "s3tc";
 			}
-			Ref<Image> image_s3tc_bptc = image->duplicate();
+			Ref<Image> image_s3tc_bptc = can_etc2_astc ? Ref<Image>(image->duplicate()) : image;
 			image_s3tc_bptc->compress_from_channels(image_compress_mode, used_channels);
 			Error err_s3tc = StreamedTexture2D::_save_data(p_save_path + "." + image_compress_format + ".stex", image_s3tc_bptc, save_flags, streaming_min, streaming_max);
 			ERR_FAIL_COND_V_MSG(err_s3tc != OK, err_s3tc, "Failed to save S3TC/BPTC streamed texture.");
-			if (err_s3tc == OK) {
-				r_platform_variants->push_back(image_compress_format);
-			}
+			r_platform_variants->push_back(image_compress_format);
 		}
 
 		if (can_etc2_astc) {
@@ -243,13 +240,10 @@ Error ResourceImporterStreamedTexture::import(ResourceUID::ID p_source_id, const
 				image_compress_mode = Image::COMPRESS_ETC2;
 				image_compress_format = "etc2";
 			}
-			Ref<Image> image_etc2_astc = image->duplicate();
-			image_etc2_astc->compress_from_channels(image_compress_mode, used_channels);
-			Error err_etc2 = StreamedTexture2D::_save_data(p_save_path + "." + image_compress_format + ".stex", image_etc2_astc, save_flags, streaming_min, streaming_max);
+			image->compress_from_channels(image_compress_mode, used_channels);
+			Error err_etc2 = StreamedTexture2D::_save_data(p_save_path + "." + image_compress_format + ".stex", image, save_flags, streaming_min, streaming_max);
 			ERR_FAIL_COND_V_MSG(err_etc2 != OK, err_etc2, "Failed to save ETC2/ASTC streamed texture.");
-			if (err_etc2 == OK) {
-				r_platform_variants->push_back(image_compress_format);
-			}
+			r_platform_variants->push_back(image_compress_format);
 		}
 	}
 
@@ -278,21 +272,22 @@ ResourceImporterStreamedTexture::ResourceImporterStreamedTexture(bool p_singleto
 }
 
 void ResourceImporterStreamedTexture::update_imports() {
-	if (EditorFileSystem::get_singleton()->is_scanning() || EditorFileSystem::get_singleton()->is_importing()) {
+	EditorFileSystem *efs = EditorFileSystem::get_singleton();
+	if (efs->is_scanning() || efs->is_importing()) {
 		return; // Don't update when EditorFileSystem is doing something else.
 	}
 
 	MutexLock lock(mutex);
-	Vector<String> to_reimport;
-
 	if (make_flags.is_empty()) {
 		return;
 	}
 
+	Vector<String> to_reimport;
 	for (const KeyValue<StringName, MakeInfo> &E : make_flags) {
 		Ref<ConfigFile> cf;
 		cf.instantiate();
-		String src_path = String(E.key) + ".import";
+		const String key_str = String(E.key);
+		String src_path = key_str + ".import";
 
 		Error err = cf->load(src_path);
 		ERR_CONTINUE(err != OK);
@@ -302,7 +297,7 @@ void ResourceImporterStreamedTexture::update_imports() {
 		if (E.value.flags & MAKE_NORMAL_FLAG && int(cf->get_value("params", "compress/normal_map")) == 0) {
 			print_line(
 					vformat("%s: Texture detected as used as a normal map in 3D. Enabling red-green texture compression to reduce memory usage (blue channel is discarded).",
-							String(E.key)));
+							key_str));
 
 			cf->set_value("params", "compress/normal_map", 1);
 			changed = true;
@@ -311,7 +306,7 @@ void ResourceImporterStreamedTexture::update_imports() {
 		if (E.value.flags & MAKE_ROUGHNESS_FLAG && int(cf->get_value("params", "roughness/mode")) == 0) {
 			print_line(
 					vformat("%s: Texture detected as used as a roughness map in 3D. Enabling roughness limiter based on the detected associated normal map at %s.",
-							String(E.key), E.value.normal_path_for_roughness));
+							key_str, E.value.normal_path_for_roughness));
 
 			cf->set_value("params", "roughness/mode", E.value.channel_for_roughness + 2);
 			cf->set_value("params", "roughness/src_normal", E.value.normal_path_for_roughness);
@@ -320,13 +315,13 @@ void ResourceImporterStreamedTexture::update_imports() {
 
 		if (changed) {
 			cf->save(src_path);
-			to_reimport.push_back(E.key);
+			to_reimport.push_back(key_str);
 		}
 	}
 
 	make_flags.clear();
 
 	if (!to_reimport.is_empty()) {
-		EditorFileSystem::get_singleton()->reimport_files(to_reimport);
+		efs->reimport_files(to_reimport);
 	}
 }

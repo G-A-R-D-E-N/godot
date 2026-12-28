@@ -141,8 +141,13 @@ void SkeletonModification2D::editor_draw_angle_constraints(Bone2D *p_operation_b
 	if (arc_angle_min > arc_angle_max) {
 		SWAP(arc_angle_min, arc_angle_max);
 	}
-	arc_angle_min += p_operation_bone->get_bone_angle();
-	arc_angle_max += p_operation_bone->get_bone_angle();
+	const real_t bone_angle = p_operation_bone->get_bone_angle();
+	arc_angle_min += bone_angle;
+	arc_angle_max += bone_angle;
+
+	Skeleton2D *skel = stack->skeleton;
+	const Vector2 bone_local_pos = skel->to_local(p_operation_bone->get_global_position());
+	const real_t bone_length = p_operation_bone->get_length();
 
 	if (p_constraint_enabled) {
 		if (p_constraint_in_localspace) {
@@ -150,30 +155,30 @@ void SkeletonModification2D::editor_draw_angle_constraints(Bone2D *p_operation_b
 			Bone2D *operation_bone_parent_bone = Object::cast_to<Bone2D>(operation_bone_parent);
 
 			if (operation_bone_parent_bone) {
-				stack->skeleton->draw_set_transform(
-						stack->skeleton->to_local(p_operation_bone->get_global_position()),
-						operation_bone_parent_bone->get_global_rotation() - stack->skeleton->get_global_rotation());
+				skel->draw_set_transform(
+						bone_local_pos,
+						operation_bone_parent_bone->get_global_rotation() - skel->get_global_rotation());
 			} else {
-				stack->skeleton->draw_set_transform(stack->skeleton->to_local(p_operation_bone->get_global_position()));
+				skel->draw_set_transform(bone_local_pos);
 			}
 		} else {
-			stack->skeleton->draw_set_transform(stack->skeleton->to_local(p_operation_bone->get_global_position()));
+			skel->draw_set_transform(bone_local_pos);
 		}
 
 		if (p_constraint_inverted) {
-			stack->skeleton->draw_arc(Vector2(0, 0), p_operation_bone->get_length(),
+			skel->draw_arc(Vector2(0, 0), bone_length,
 					arc_angle_min + (Math::PI * 2), arc_angle_max, 32, bone_ik_color, 1.0);
 		} else {
-			stack->skeleton->draw_arc(Vector2(0, 0), p_operation_bone->get_length(),
+			skel->draw_arc(Vector2(0, 0), bone_length,
 					arc_angle_min, arc_angle_max, 32, bone_ik_color, 1.0);
 		}
-		stack->skeleton->draw_line(Vector2(0, 0), Vector2(Math::cos(arc_angle_min), Math::sin(arc_angle_min)) * p_operation_bone->get_length(), bone_ik_color, 1.0);
-		stack->skeleton->draw_line(Vector2(0, 0), Vector2(Math::cos(arc_angle_max), Math::sin(arc_angle_max)) * p_operation_bone->get_length(), bone_ik_color, 1.0);
+		skel->draw_line(Vector2(0, 0), Vector2(Math::cos(arc_angle_min), Math::sin(arc_angle_min)) * bone_length, bone_ik_color, 1.0);
+		skel->draw_line(Vector2(0, 0), Vector2(Math::cos(arc_angle_max), Math::sin(arc_angle_max)) * bone_length, bone_ik_color, 1.0);
 
 	} else {
-		stack->skeleton->draw_set_transform(stack->skeleton->to_local(p_operation_bone->get_global_position()));
-		stack->skeleton->draw_arc(Vector2(0, 0), p_operation_bone->get_length(), 0, Math::PI * 2, 32, bone_ik_color, 1.0);
-		stack->skeleton->draw_line(Vector2(0, 0), Vector2(1, 0) * p_operation_bone->get_length(), bone_ik_color, 1.0);
+		skel->draw_set_transform(bone_local_pos);
+		skel->draw_arc(Vector2(0, 0), bone_length, 0, Math::PI * 2, 32, bone_ik_color, 1.0);
+		skel->draw_line(Vector2(0, 0), Vector2(bone_length, 0), bone_ik_color, 1.0);
 	}
 }
 

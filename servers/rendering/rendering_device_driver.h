@@ -1007,6 +1007,7 @@ public:
 	virtual const FragmentDensityMapCapabilities &get_fragment_density_map_capabilities() = 0;
 	virtual String get_api_name() const = 0;
 	virtual String get_api_version() const = 0;
+	virtual Dictionary get_video_adapter_info() const { return Dictionary(); }
 	virtual String get_pipeline_cache_uuid() const = 0;
 	virtual const Capabilities &get_capabilities() const = 0;
 	virtual const RenderingShaderContainerFormat &get_shader_container_format() const = 0;

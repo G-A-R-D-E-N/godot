@@ -92,8 +92,8 @@ void NavigationRegion2DEditor::_set_polygon(int p_idx, const Variant &p_polygon)
 void NavigationRegion2DEditor::_action_add_polygon(const Variant &p_polygon) {
 	Ref<NavigationPolygon> navpoly = _ensure_navpoly();
 	EditorUndoRedoManager *undo_redo = EditorUndoRedoManager::get_singleton();
-	undo_redo->add_do_method(navpoly.ptr(), "add_outline", p_polygon);
-	undo_redo->add_undo_method(navpoly.ptr(), "remove_outline", navpoly->get_outline_count());
+	undo_redo->add_do_method(navpoly.ptr(), SNAME("add_outline"), p_polygon);
+	undo_redo->add_undo_method(navpoly.ptr(), SNAME("remove_outline"), navpoly->get_outline_count());
 
 	if (rebake_timer && _rebake_timer_delay >= 0.0) {
 		rebake_timer->start();
@@ -103,8 +103,8 @@ void NavigationRegion2DEditor::_action_add_polygon(const Variant &p_polygon) {
 void NavigationRegion2DEditor::_action_remove_polygon(int p_idx) {
 	Ref<NavigationPolygon> navpoly = _ensure_navpoly();
 	EditorUndoRedoManager *undo_redo = EditorUndoRedoManager::get_singleton();
-	undo_redo->add_do_method(navpoly.ptr(), "remove_outline", p_idx);
-	undo_redo->add_undo_method(navpoly.ptr(), "add_outline_at_index", navpoly->get_outline(p_idx), p_idx);
+	undo_redo->add_do_method(navpoly.ptr(), SNAME("remove_outline"), p_idx);
+	undo_redo->add_undo_method(navpoly.ptr(), SNAME("add_outline_at_index"), navpoly->get_outline(p_idx), p_idx);
 
 	if (rebake_timer && _rebake_timer_delay >= 0.0) {
 		rebake_timer->start();
@@ -114,8 +114,8 @@ void NavigationRegion2DEditor::_action_remove_polygon(int p_idx) {
 void NavigationRegion2DEditor::_action_set_polygon(int p_idx, const Variant &p_previous, const Variant &p_polygon) {
 	Ref<NavigationPolygon> navpoly = _ensure_navpoly();
 	EditorUndoRedoManager *undo_redo = EditorUndoRedoManager::get_singleton();
-	undo_redo->add_do_method(navpoly.ptr(), "set_outline", p_idx, p_polygon);
-	undo_redo->add_undo_method(navpoly.ptr(), "set_outline", p_idx, p_previous);
+	undo_redo->add_do_method(navpoly.ptr(), SNAME("set_outline"), p_idx, p_polygon);
+	undo_redo->add_undo_method(navpoly.ptr(), SNAME("set_outline"), p_idx, p_previous);
 
 	if (rebake_timer && _rebake_timer_delay >= 0.0) {
 		rebake_timer->start();
@@ -133,8 +133,8 @@ void NavigationRegion2DEditor::_create_resource() {
 
 	EditorUndoRedoManager *undo_redo = EditorUndoRedoManager::get_singleton();
 	undo_redo->create_action(TTR("Create Navigation Polygon"));
-	undo_redo->add_do_method(node, "set_navigation_polygon", Ref<NavigationPolygon>(memnew(NavigationPolygon)));
-	undo_redo->add_undo_method(node, "set_navigation_polygon", Variant(Ref<RefCounted>()));
+	undo_redo->add_do_method(node, SNAME("set_navigation_polygon"), Ref<NavigationPolygon>(memnew(NavigationPolygon)));
+	undo_redo->add_undo_method(node, SNAME("set_navigation_polygon"), Variant(Ref<RefCounted>()));
 	undo_redo->commit_action();
 
 	_menu_option(MODE_CREATE);
@@ -170,7 +170,7 @@ NavigationRegion2DEditor::NavigationRegion2DEditor() {
 	if (_rebake_timer_delay >= 0.0) {
 		rebake_timer->set_wait_time(_rebake_timer_delay);
 	}
-	rebake_timer->connect("timeout", callable_mp(this, &NavigationRegion2DEditor::_rebake_timer_timeout));
+	rebake_timer->connect(SNAME("timeout"), callable_mp(this, &NavigationRegion2DEditor::_rebake_timer_timeout));
 
 	err_dialog = memnew(AcceptDialog);
 	err_dialog->set_flag(Window::FLAG_RESIZE_DISABLED, true);
@@ -219,10 +219,11 @@ void NavigationRegion2DEditor::_clear_pressed() {
 		rebake_timer->stop();
 	}
 	if (node) {
-		if (node->get_navigation_polygon().is_valid()) {
-			node->get_navigation_polygon()->clear();
+		Ref<NavigationPolygon> navpoly = node->get_navigation_polygon();
+		if (navpoly.is_valid()) {
+			navpoly->clear();
 			// Needed to update all the region internals.
-			node->set_navigation_polygon(node->get_navigation_polygon());
+			node->set_navigation_polygon(navpoly);
 		}
 	}
 
@@ -235,11 +236,11 @@ void NavigationRegion2DEditor::_clear_pressed() {
 }
 
 void NavigationRegion2DEditor::_update_polygon_editing_state() {
-	if (!_get_node()) {
+	if (!node) {
 		return;
 	}
 
-	if (node != nullptr && node->get_navigation_polygon().is_valid()) {
+	if (node->get_navigation_polygon().is_valid()) {
 		bake_hbox->show();
 	} else {
 		bake_hbox->hide();

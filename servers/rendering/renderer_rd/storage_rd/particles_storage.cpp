@@ -825,49 +825,30 @@ void ParticlesStorage::_particles_process(Particles *p_particles, double p_delta
 		thread_local LocalVector<RD::Uniform> uniforms;
 		uniforms.clear();
 
-		{
-			RD::Uniform u;
-			u.uniform_type = RD::UNIFORM_TYPE_STORAGE_BUFFER;
-			u.binding = 0;
-			u.append_id(p_particles->frame_params_buffer);
-			uniforms.push_back(u);
-		}
-		{
-			RD::Uniform u;
-			u.uniform_type = RD::UNIFORM_TYPE_STORAGE_BUFFER;
-			u.binding = 1;
-			u.append_id(p_particles->particle_buffer);
-			uniforms.push_back(u);
-		}
+		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, p_particles->frame_params_buffer));
+		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, p_particles->particle_buffer));
 
-		{
-			RD::Uniform u;
-			u.uniform_type = RD::UNIFORM_TYPE_STORAGE_BUFFER;
-			u.binding = 2;
-			if (p_particles->emission_storage_buffer.is_valid()) {
-				u.append_id(p_particles->emission_storage_buffer);
-			} else {
-				_particles_ensure_unused_emission_buffer(p_particles);
-				u.append_id(p_particles->unused_emission_storage_buffer);
-			}
-			uniforms.push_back(u);
+		RID emission_buf;
+		if (p_particles->emission_storage_buffer.is_valid()) {
+			emission_buf = p_particles->emission_storage_buffer;
+		} else {
+			_particles_ensure_unused_emission_buffer(p_particles);
+			emission_buf = p_particles->unused_emission_storage_buffer;
 		}
-		{
-			RD::Uniform u;
-			u.uniform_type = RD::UNIFORM_TYPE_STORAGE_BUFFER;
-			u.binding = 3;
-			Particles *sub_emitter = particles_owner.get_or_null(p_particles->sub_emitter);
-			if (sub_emitter) {
-				if (sub_emitter->emission_buffer == nullptr) { //no emission buffer, allocate emission buffer
-					_particles_allocate_emission_buffer(sub_emitter);
-				}
-				u.append_id(sub_emitter->emission_storage_buffer);
-			} else {
-				_particles_ensure_unused_emission_buffer(p_particles);
-				u.append_id(p_particles->unused_emission_storage_buffer);
+		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, emission_buf));
+
+		RID sub_emission_buf;
+		Particles *sub_emitter = particles_owner.get_or_null(p_particles->sub_emitter);
+		if (sub_emitter) {
+			if (sub_emitter->emission_buffer == nullptr) {
+				_particles_allocate_emission_buffer(sub_emitter);
 			}
-			uniforms.push_back(u);
+			sub_emission_buf = sub_emitter->emission_storage_buffer;
+		} else {
+			_particles_ensure_unused_emission_buffer(p_particles);
+			sub_emission_buf = p_particles->unused_emission_storage_buffer;
 		}
+		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 3, sub_emission_buf));
 
 		p_particles->particles_material_uniform_set = RD::get_singleton()->uniform_set_create(uniforms, particles_shader.default_shader_rd, 1);
 	}
@@ -1133,35 +1114,24 @@ void ParticlesStorage::_particles_process(Particles *p_particles, double p_delta
 			uniforms.clear();
 
 			{
-				RD::Uniform u;
-				u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
-				u.binding = 0;
+				Vector<RID> tex_3d;
+				tex_3d.resize(ParticlesFrameParams::MAX_3D_TEXTURES);
+				RID *w = tex_3d.ptrw();
+				const RID default_3d = texture_storage->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_3D_WHITE);
 				for (uint32_t i = 0; i < ParticlesFrameParams::MAX_3D_TEXTURES; i++) {
 					RID rd_tex;
 					if (i < collision_3d_textures_used) {
-						if (TextureStorage::get_singleton()->texture_get_type(collision_3d_textures[i]) == TextureStorage::TYPE_3D) {
-							rd_tex = TextureStorage::get_singleton()->texture_get_rd_texture(collision_3d_textures[i]);
+						if (texture_storage->texture_get_type(collision_3d_textures[i]) == TextureStorage::TYPE_3D) {
+							rd_tex = texture_storage->texture_get_rd_texture(collision_3d_textures[i]);
 						}
 					}
 
-					if (rd_tex == RID()) {
-						rd_tex = texture_storage->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_3D_WHITE);
-					}
-					u.append_id(rd_tex);
+					w[i] = rd_tex.is_valid() ? rd_tex : default_3d;
 				}
-				uniforms.push_back(u);
+				uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 0, tex_3d));
 			}
-			{
-				RD::Uniform u;
-				u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
-				u.binding = 1;
-				if (collision_heightmap_texture.is_valid()) {
-					u.append_id(collision_heightmap_texture);
-				} else {
-					u.append_id(texture_storage->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_BLACK));
-				}
-				uniforms.push_back(u);
-			}
+			uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 1,
+					collision_heightmap_texture.is_valid() ? collision_heightmap_texture : texture_storage->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_BLACK)));
 			p_particles->collision_textures_uniform_set = RD::get_singleton()->uniform_set_create(uniforms, particles_shader.default_shader_rd, 2);
 			p_particles->collision_heightmap_texture = collision_heightmap_texture;
 		}

@@ -36,6 +36,12 @@ void AudioEffectAmplifyInstance::process(const AudioFrame *p_src_frames, AudioFr
 	//multiply volume interpolating to avoid clicks if this changes
 	float volume_db = base->volume_db;
 	float vol = Math::db_to_linear(mix_volume_db);
+	if (volume_db == mix_volume_db && Math::is_finite(vol)) {
+		for (int i = 0; i < p_frame_count; i++) {
+			p_dst_frames[i] = p_src_frames[i] * vol;
+		}
+		return;
+	}
 	float vol_inc = (Math::db_to_linear(volume_db) - vol) / float(p_frame_count);
 
 	for (int i = 0; i < p_frame_count; i++) {

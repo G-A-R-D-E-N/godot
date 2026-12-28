@@ -1278,6 +1278,11 @@ public:
 	FUNC0RC(String, get_video_adapter_name)
 	FUNC0RC(String, get_video_adapter_vendor)
 	FUNC0RC(String, get_video_adapter_api_version)
+	FUNC0RC(Dictionary, get_video_adapter_info)
+	FUNC0RC(Dictionary, get_upscale_capabilities)
+	FUNC1R(Dictionary, set_upscale_config, const Dictionary &)
+	FUNC1(set_upscale_hudless_color, RID)
+	FUNC1(set_upscale_ui_texture, RID)
 #undef server_name
 #undef ServerName
 #undef WRITE_ACTION

@@ -82,30 +82,45 @@ Vector<Variant> ShaderWarning::get_extra_args() const {
 	return extra_args;
 }
 
+static constexpr const char *WARNING_NAMES[] = {
+	PNAME("FLOAT_COMPARISON"),
+	PNAME("UNUSED_CONSTANT"),
+	PNAME("UNUSED_FUNCTION"),
+	PNAME("UNUSED_STRUCT"),
+	PNAME("UNUSED_UNIFORM"),
+	PNAME("UNUSED_VARYING"),
+	PNAME("UNUSED_LOCAL_VARIABLE"),
+	PNAME("FORMATTING_ERROR"),
+	PNAME("DEVICE_LIMIT_EXCEEDED"),
+	PNAME("MAGIC_POSITION_WRITE"),
+};
+
+static_assert(std_size(WARNING_NAMES) == ShaderWarning::WARNING_MAX, "Amount of warning types don't match the amount of warning names.");
+
+static constexpr uint32_t CODE_TO_FLAGS[] = {
+	ShaderWarning::FLOAT_COMPARISON_FLAG,
+	ShaderWarning::UNUSED_CONSTANT_FLAG,
+	ShaderWarning::UNUSED_FUNCTION_FLAG,
+	ShaderWarning::UNUSED_STRUCT_FLAG,
+	ShaderWarning::UNUSED_UNIFORM_FLAG,
+	ShaderWarning::UNUSED_VARYING_FLAG,
+	ShaderWarning::UNUSED_LOCAL_VARIABLE_FLAG,
+	ShaderWarning::FORMATTING_ERROR_FLAG,
+	ShaderWarning::DEVICE_LIMIT_EXCEEDED_FLAG,
+	ShaderWarning::MAGIC_POSITION_WRITE_FLAG,
+};
+
+static_assert(std_size(CODE_TO_FLAGS) == ShaderWarning::WARNING_MAX, "Amount of warning types don't match the amount of warning flags.");
+
 String ShaderWarning::get_name_from_code(Code p_code) {
 	ERR_FAIL_INDEX_V(p_code, WARNING_MAX, String());
 
-	static const char *names[] = {
-		PNAME("FLOAT_COMPARISON"),
-		PNAME("UNUSED_CONSTANT"),
-		PNAME("UNUSED_FUNCTION"),
-		PNAME("UNUSED_STRUCT"),
-		PNAME("UNUSED_UNIFORM"),
-		PNAME("UNUSED_VARYING"),
-		PNAME("UNUSED_LOCAL_VARIABLE"),
-		PNAME("FORMATTING_ERROR"),
-		PNAME("DEVICE_LIMIT_EXCEEDED"),
-		PNAME("MAGIC_POSITION_WRITE"),
-	};
-
-	static_assert(std_size(names) == WARNING_MAX, "Amount of warning types don't match the amount of warning names.");
-
-	return names[(int)p_code];
+	return WARNING_NAMES[(int)p_code];
 }
 
 ShaderWarning::Code ShaderWarning::get_code_from_name(const String &p_name) {
 	for (int i = 0; i < WARNING_MAX; i++) {
-		if (get_name_from_code((Code)i) == p_name) {
+		if (p_name == WARNING_NAMES[i]) {
 			return (Code)i;
 		}
 	}
@@ -113,33 +128,13 @@ ShaderWarning::Code ShaderWarning::get_code_from_name(const String &p_name) {
 	ERR_FAIL_V_MSG(WARNING_MAX, "Invalid shader warning name: " + p_name);
 }
 
-static HashMap<int, uint32_t> *code_to_flags_map = nullptr;
-
-static void init_code_to_flags_map() {
-	code_to_flags_map = memnew((HashMap<int, uint32_t>));
-	code_to_flags_map->insert(ShaderWarning::FLOAT_COMPARISON, ShaderWarning::FLOAT_COMPARISON_FLAG);
-	code_to_flags_map->insert(ShaderWarning::UNUSED_CONSTANT, ShaderWarning::UNUSED_CONSTANT_FLAG);
-	code_to_flags_map->insert(ShaderWarning::UNUSED_FUNCTION, ShaderWarning::UNUSED_FUNCTION_FLAG);
-	code_to_flags_map->insert(ShaderWarning::UNUSED_STRUCT, ShaderWarning::UNUSED_STRUCT_FLAG);
-	code_to_flags_map->insert(ShaderWarning::UNUSED_UNIFORM, ShaderWarning::UNUSED_UNIFORM_FLAG);
-	code_to_flags_map->insert(ShaderWarning::UNUSED_VARYING, ShaderWarning::UNUSED_VARYING_FLAG);
-	code_to_flags_map->insert(ShaderWarning::UNUSED_LOCAL_VARIABLE, ShaderWarning::UNUSED_LOCAL_VARIABLE_FLAG);
-	code_to_flags_map->insert(ShaderWarning::FORMATTING_ERROR, ShaderWarning::FORMATTING_ERROR_FLAG);
-	code_to_flags_map->insert(ShaderWarning::DEVICE_LIMIT_EXCEEDED, ShaderWarning::DEVICE_LIMIT_EXCEEDED_FLAG);
-	code_to_flags_map->insert(ShaderWarning::MAGIC_POSITION_WRITE, ShaderWarning::MAGIC_POSITION_WRITE_FLAG);
-}
-
 ShaderWarning::CodeFlags ShaderWarning::get_flags_from_codemap(const HashMap<Code, bool> &p_map) {
 	uint32_t result = 0U;
 
-	if (code_to_flags_map == nullptr) {
-		init_code_to_flags_map();
-	}
-
 	for (const KeyValue<Code, bool> &E : p_map) {
 		if (E.value) {
-			ERR_FAIL_COND_V(!code_to_flags_map->has((int)E.key), ShaderWarning::NONE_FLAG);
-			result |= (*code_to_flags_map)[(int)E.key];
+			ERR_FAIL_INDEX_V((int)E.key, WARNING_MAX, ShaderWarning::NONE_FLAG);
+			result |= CODE_TO_FLAGS[(int)E.key];
 		}
 	}
 	return (CodeFlags)result;

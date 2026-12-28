@@ -54,8 +54,9 @@ Ref<OpenXRStructureBase> OpenXRStructureBase::get_next() const {
 
 void *OpenXRStructureBase::get_header(void *p_next) {
 	void *n = p_next;
-	if (get_next().is_valid()) {
-		n = get_next()->get_header(p_next);
+	Ref<OpenXRStructureBase> next_struct = get_next();
+	if (next_struct.is_valid()) {
+		n = next_struct->get_header(p_next);
 	}
 
 	uint64_t pointer = 0;

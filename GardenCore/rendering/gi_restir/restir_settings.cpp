@@ -236,9 +236,21 @@ RestirReuseValues restir_reuse_defaults() {
 }
 
 RestirReuseValues restir_reuse_read() {
-	return _reuse_values([](const char *p_name) -> Variant {
-		return GLOBAL_GET(String(RESTIR_PREFIX) + p_name);
-	});
+	static_assert(std::is_trivially_destructible<RestirReuseValues>::value, "RestirReuseValues must stay trivially destructible.");
+	static SpinLock lock;
+	static uint32_t cached_version = 0;
+	static RestirReuseValues cached;
+	const uint32_t version = ProjectSettings::get_singleton()->get_version();
+	lock.lock();
+	if (cached_version != version) {
+		cached = _reuse_values([](const char *p_name) -> Variant {
+			return GLOBAL_GET(String(RESTIR_PREFIX) + p_name);
+		});
+		cached_version = version;
+	}
+	const RestirReuseValues values = cached;
+	lock.unlock();
+	return values;
 }
 
 void restir_reuse_apply(const RestirReuseValues &p_values, RestirFrameParams &r_params) {

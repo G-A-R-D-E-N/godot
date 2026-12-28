@@ -115,18 +115,9 @@ void EditorExportPlatformExtension::get_export_options(List<ExportOption> *r_opt
 			ERR_CONTINUE(pinfo.name.is_empty() && (pinfo.usage & PROPERTY_USAGE_STORAGE));
 			ERR_CONTINUE(pinfo.type < 0 || pinfo.type >= Variant::VARIANT_MAX);
 
-			Variant default_value;
-			if (d.has("default_value")) {
-				default_value = d["default_value"];
-			}
-			bool update_visibility = false;
-			if (d.has("update_visibility")) {
-				update_visibility = d["update_visibility"];
-			}
-			bool required = false;
-			if (d.has("required")) {
-				required = d["required"];
-			}
+			Variant default_value = d.get("default_value", Variant());
+			bool update_visibility = d.get("update_visibility", false);
+			bool required = d.get("required", false);
 
 			r_options->push_back(ExportOption(pinfo, default_value, update_visibility, required));
 		}

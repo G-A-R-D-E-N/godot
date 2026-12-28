@@ -256,6 +256,7 @@ void *OpenXRVulkanExtension::set_session_create_and_get_next_pointer(void *p_nex
 void OpenXRVulkanExtension::get_usable_swapchain_formats(Vector<int64_t> &p_usable_swap_chains) {
 	// We might want to do more here especially if we keep things in linear color space
 	// Possibly add in R10G10B10A2 as an option if we're using the mobile renderer.
+	p_usable_swap_chains.reserve(p_usable_swap_chains.size() + 4);
 	p_usable_swap_chains.push_back(VK_FORMAT_R8G8B8A8_SRGB);
 	p_usable_swap_chains.push_back(VK_FORMAT_B8G8R8A8_SRGB);
 	p_usable_swap_chains.push_back(VK_FORMAT_R8G8B8A8_UINT);
@@ -267,6 +268,7 @@ void OpenXRVulkanExtension::get_usable_depth_formats(Vector<int64_t> &p_usable_s
 	// Right now this isn't a problem but once stencil support becomes an issue, we need to check for this in the rendering engine
 	// and create a separate buffer for the stencil.
 
+	p_usable_swap_chains.reserve(p_usable_swap_chains.size() + 3);
 	p_usable_swap_chains.push_back(VK_FORMAT_D24_UNORM_S8_UINT);
 	p_usable_swap_chains.push_back(VK_FORMAT_D32_SFLOAT_S8_UINT);
 	p_usable_swap_chains.push_back(VK_FORMAT_D32_SFLOAT);
@@ -296,7 +298,8 @@ bool OpenXRVulkanExtension::get_swapchain_image_data(XrSwapchain p_swapchain, in
 		image.image = VK_NULL_HANDLE;
 	}
 
-	if (OpenXRFBFoveationExtension::get_singleton()->is_enabled()) {
+	const bool foveation_enabled = OpenXRFBFoveationExtension::get_singleton()->is_enabled();
+	if (foveation_enabled) {
 		density_images.resize(swapchain_length);
 
 		for (uint64_t i = 0; i < swapchain_length; i++) {
@@ -405,6 +408,8 @@ bool OpenXRVulkanExtension::get_swapchain_image_data(XrSwapchain p_swapchain, in
 
 	Vector<RID> texture_rids;
 	Vector<RID> density_map_rids;
+	texture_rids.reserve(swapchain_length);
+	density_map_rids.reserve(swapchain_length);
 
 	// create Godot texture objects for each entry in our swapchain
 	for (uint32_t i = 0; i < swapchain_length; i++) {
@@ -424,7 +429,7 @@ bool OpenXRVulkanExtension::get_swapchain_image_data(XrSwapchain p_swapchain, in
 
 		texture_rids.push_back(image_rid);
 
-		if (OpenXRFBFoveationExtension::get_singleton()->is_enabled() && density_images[i].image != VK_NULL_HANDLE) {
+		if (foveation_enabled && density_images[i].image != VK_NULL_HANDLE) {
 			RID density_map_rid = rendering_device->texture_create_from_extension(
 					p_array_size == 1 ? RenderingDevice::TEXTURE_TYPE_2D : RenderingDevice::TEXTURE_TYPE_2D_ARRAY,
 					RD::DATA_FORMAT_R8G8_UNORM,

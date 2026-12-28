@@ -154,6 +154,7 @@ private:
 	HashMap<RID, Record> records;
 	LocalVector<RetiredSlot> retired;
 	LocalVector<uint32_t> free_slots;
+	LocalVector<RID> gone_scratch;
 	uint32_t next_slot = 1;
 	uint64_t frame = 0;
 	uint64_t generation = 0;

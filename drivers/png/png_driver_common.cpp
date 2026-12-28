@@ -107,7 +107,7 @@ Error png_to_image(const uint8_t *p_source, size_t p_size, bool p_force_linear, 
 
 	const png_uint_32 stride = PNG_IMAGE_ROW_STRIDE(png_img);
 	Vector<uint8_t> buffer;
-	Error err = buffer.resize(PNG_IMAGE_BUFFER_SIZE(png_img, stride));
+	Error err = buffer.resize_uninitialized(PNG_IMAGE_BUFFER_SIZE(png_img, stride));
 	if (err) {
 		png_image_free(&png_img); // only required when we return before finish_read
 		return err;
@@ -126,9 +126,10 @@ Error png_to_image(const uint8_t *p_source, size_t p_size, bool p_force_linear, 
 }
 
 Error image_to_png(const Ref<Image> &p_image, Vector<uint8_t> &p_buffer, bool p_fast) {
-	Ref<Image> source_image = p_image->duplicate();
+	Ref<Image> source_image = p_image;
 
 	if (source_image->is_compressed()) {
+		source_image = p_image->duplicate();
 		source_image->decompress();
 	}
 
@@ -157,6 +158,9 @@ Error image_to_png(const Ref<Image> &p_image, Vector<uint8_t> &p_buffer, bool p_
 			png_img.format = PNG_FORMAT_RGBA;
 			break;
 		default:
+			if (source_image == p_image) {
+				source_image = p_image->duplicate();
+			}
 			if (source_image->detect_alpha() != Image::ALPHA_NONE) {
 				source_image->convert(Image::FORMAT_RGBA8);
 				png_img.format = PNG_FORMAT_RGBA;
@@ -166,7 +170,7 @@ Error image_to_png(const Ref<Image> &p_image, Vector<uint8_t> &p_buffer, bool p_
 			}
 	}
 
-	const Vector<uint8_t> image_data = source_image->get_data();
+	const Vector<uint8_t> &image_data = source_image->get_data();
 	const uint8_t *reader = image_data.ptr();
 
 	// we may be passed a buffer with existing content we're expected to append to
@@ -178,7 +182,7 @@ Error image_to_png(const Ref<Image> &p_image, Vector<uint8_t> &p_buffer, bool p_
 	size_t compressed_size = png_size_estimate;
 	int success = 0;
 	{ // scope writer lifetime
-		Error err = p_buffer.resize(buffer_offset + png_size_estimate);
+		Error err = p_buffer.resize_uninitialized(buffer_offset + png_size_estimate);
 		ERR_FAIL_COND_V(err, err);
 
 		uint8_t *writer = p_buffer.ptrw();
@@ -191,7 +195,7 @@ Error image_to_png(const Ref<Image> &p_image, Vector<uint8_t> &p_buffer, bool p_
 		ERR_FAIL_COND_V(compressed_size <= png_size_estimate, FAILED);
 
 		// write failed due to buffer size, resize and retry
-		Error err = p_buffer.resize(buffer_offset + compressed_size);
+		Error err = p_buffer.resize_uninitialized(buffer_offset + compressed_size);
 		ERR_FAIL_COND_V(err, err);
 
 		uint8_t *writer = p_buffer.ptrw();

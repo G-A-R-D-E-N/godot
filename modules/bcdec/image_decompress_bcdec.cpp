@@ -59,10 +59,13 @@ static inline void _safe_decompress_mipmap(int width, int height, const uint8_t 
 
 	// The pitch of the image in bytes.
 	const int image_pitch = width * pixel_size;
+	const int image_pitch_comp = image_pitch / component_size;
 	// The pitch of a block in bytes.
 	const int block_pitch = 4 * pixel_size;
+	const int block_pitch_comp = block_pitch / component_size;
 	// The pitch of the last block in bytes.
 	const int odd_pitch = width_diff * pixel_size;
+	const int row_skip = 3 * image_pitch;
 
 	size_t src_pos = 0;
 	size_t dst_pos = 0;
@@ -71,14 +74,14 @@ static inline void _safe_decompress_mipmap(int width, int height, const uint8_t 
 	for (int y = 0; y < height_blocks; y += 1) {
 		// Decompress the blocks, starting from the left.
 		for (int x = 0; x < width_blocks; x += 1) {
-			decompress_func(&src[src_pos], &dst[dst_pos], image_pitch / component_size);
+			decompress_func(&src[src_pos], &dst[dst_pos], image_pitch_comp);
 			src_pos += block_size;
 			dst_pos += block_pitch;
 		}
 
 		// Decompress the block on the right.
 		if (width_diff > 0) {
-			decompress_func(&src[src_pos], temp_buf, block_pitch / component_size);
+			decompress_func(&src[src_pos], temp_buf, block_pitch_comp);
 
 			// Copy the data from the temporary buffer to the output.
 			for (int i = 0; i < 4; i++) {
@@ -90,14 +93,14 @@ static inline void _safe_decompress_mipmap(int width, int height, const uint8_t 
 		}
 
 		// Skip to the next row of blocks, the current one has already been filled.
-		dst_pos += 3 * image_pitch;
+		dst_pos += row_skip;
 	}
 
 	// Decompress the blocks at the bottom of the image.
 	if (height_diff > 0) {
 		// Decompress the blocks at the bottom.
 		for (int x = 0; x < width_blocks; x += 1) {
-			decompress_func(&src[src_pos], temp_buf, block_pitch / component_size);
+			decompress_func(&src[src_pos], temp_buf, block_pitch_comp);
 
 			// Copy the data from the temporary buffer to the output.
 			for (int i = 0; i < height_diff; i++) {
@@ -110,7 +113,7 @@ static inline void _safe_decompress_mipmap(int width, int height, const uint8_t 
 
 		// Decompress the block in the lower-right corner.
 		if (width_diff > 0) {
-			decompress_func(&src[src_pos], temp_buf, block_pitch / component_size);
+			decompress_func(&src[src_pos], temp_buf, block_pitch_comp);
 
 			// Copy the data from the temporary buffer to the output.
 			for (int i = 0; i < height_diff; i++) {
@@ -132,16 +135,18 @@ static inline void _decompress_mipmap(int width, int height, const uint8_t *src,
 	const int block_pitch = 4 * pixel_size;
 	// The pitch of the image in bytes.
 	const int image_pitch = width * pixel_size;
+	const int image_pitch_comp = image_pitch / component_size;
+	const int row_skip = 3 * image_pitch;
 
 	for (int y = 0; y < height; y += 4) {
 		for (int x = 0; x < width; x += 4) {
-			decompress_func(&src[src_pos], &dst[dst_pos], image_pitch / component_size);
+			decompress_func(&src[src_pos], &dst[dst_pos], image_pitch_comp);
 			src_pos += block_size;
 			dst_pos += block_pitch;
 		}
 
 		// Skip to the next row of blocks, the current one has already been filled.
-		dst_pos += 3 * image_pitch;
+		dst_pos += row_skip;
 	}
 }
 
@@ -272,12 +277,13 @@ void image_decompress_bcdec(Image *p_image) {
 			break;
 	}
 
-	int mm_count = p_image->has_mipmaps() ? Image::get_image_required_mipmaps(width, height, target_format) : 0;
-	int64_t target_size = Image::get_image_data_size(width, height, target_format, p_image->has_mipmaps());
+	const bool has_mipmaps = p_image->has_mipmaps();
+	int mm_count = has_mipmaps ? Image::get_image_required_mipmaps(width, height, target_format) : 0;
+	int64_t target_size = Image::get_image_data_size(width, height, target_format, has_mipmaps);
 
 	// Decompressed data.
 	Vector<uint8_t> data;
-	data.resize(target_size);
+	data.resize_uninitialized(target_size);
 	uint8_t *wb = data.ptrw();
 
 	// Source data.
@@ -291,7 +297,7 @@ void image_decompress_bcdec(Image *p_image) {
 		decompress_image(bcdec_format, rb + src_ofs, wb + dst_ofs, mipmap_w, mipmap_h);
 	}
 
-	p_image->set_data(width, height, p_image->has_mipmaps(), target_format, data);
+	p_image->set_data(width, height, has_mipmaps, target_format, data);
 
 	// Swap channels if the format is using a channel swizzle.
 	if (source_format == Image::FORMAT_DXT5_RA_AS_RG) {

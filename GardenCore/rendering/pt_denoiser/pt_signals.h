@@ -117,6 +117,8 @@ private:
 	RID dummy_reactive;
 	RID nearest_sampler;
 	RID demod_params_ubo;
+	DemodPackParamsUbo last_demod_ubo = {};
+	bool demod_ubo_valid = false;
 	RID params_ubo;
 	PtDemodPackShaderRD *demod_shader = nullptr;
 	RID demod_version;

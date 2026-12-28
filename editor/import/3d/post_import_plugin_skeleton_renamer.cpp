@@ -31,6 +31,7 @@
 #include "post_import_plugin_skeleton_renamer.h"
 
 #include "core/io/resource_importer.h"
+#include "core/templates/hash_set.h"
 #include "scene/3d/bone_attachment_3d.h"
 #include "scene/3d/importer_mesh_instance_3d.h"
 #include "scene/3d/skeleton_3d.h"
@@ -72,18 +73,15 @@ void PostImportPluginSkeletonRenamer::_internal_process(InternalImportCategory p
 			Ref<Skin> skin = mi->get_skin();
 			if (skin.is_valid()) {
 				Node *node = mi->get_node(mi->get_skeleton_path());
-				if (node) {
-					Skeleton3D *mesh_skeleton = Object::cast_to<Skeleton3D>(node);
-					if (mesh_skeleton && node == skeleton) {
-						int len = skin->get_bind_count();
+				if (skeleton && node == skeleton) {
+					int len = skin->get_bind_count();
 
-						for (int i = 0; i < len; i++) {
-							String current_bone_name = skin->get_bind_name(i);
-							const HashMap<String, String>::ConstIterator new_bone_name = p_rename_map.find(current_bone_name);
+					for (int i = 0; i < len; i++) {
+						String current_bone_name = skin->get_bind_name(i);
+						const HashMap<String, String>::ConstIterator new_bone_name = p_rename_map.find(current_bone_name);
 
-							if (new_bone_name) {
-								skin->set_bind_name(i, new_bone_name->value);
-							}
+						if (new_bone_name) {
+							skin->set_bind_name(i, new_bone_name->value);
 						}
 					}
 				}
@@ -96,26 +94,40 @@ void PostImportPluginSkeletonRenamer::_internal_process(InternalImportCategory p
 		TypedArray<Node> nodes = p_base_scene->find_children("*", "AnimationPlayer");
 		while (nodes.size()) {
 			AnimationPlayer *ap = Object::cast_to<AnimationPlayer>(nodes.pop_back());
+			Node *root_node = nullptr;
+			bool root_node_resolved = false;
 			for (const StringName &name : ap->get_sorted_animation_list()) {
 				Ref<Animation> anim = ap->get_animation(name);
 				int len = anim->get_track_count();
 				for (int i = 0; i < len; i++) {
-					if (anim->track_get_path(i).get_subname_count() != 1 || !(anim->track_get_type(i) == Animation::TYPE_POSITION_3D || anim->track_get_type(i) == Animation::TYPE_ROTATION_3D || anim->track_get_type(i) == Animation::TYPE_SCALE_3D)) {
+					const Animation::TrackType track_type = anim->track_get_type(i);
+					if (track_type != Animation::TYPE_POSITION_3D && track_type != Animation::TYPE_ROTATION_3D && track_type != Animation::TYPE_SCALE_3D) {
 						continue;
 					}
-					String track_path = String(anim->track_get_path(i).get_concatenated_names());
-					Node *node = (ap->get_node(ap->get_root_node()))->get_node(NodePath(track_path));
-					if (node) {
-						Skeleton3D *track_skeleton = Object::cast_to<Skeleton3D>(node);
-						if (track_skeleton && track_skeleton == skeleton) {
-							String current_bone_name = anim->track_get_path(i).get_subname(0);
-							const HashMap<String, String>::ConstIterator new_bone_name = p_rename_map.find(current_bone_name);
-							if (new_bone_name) {
-								String new_track_path = track_path + ":" + new_bone_name->value;
-								anim->track_set_path(i, new_track_path);
-							}
+					const NodePath track_np = anim->track_get_path(i);
+					if (track_np.get_subname_count() != 1) {
+						continue;
+					}
+					String track_path = String(track_np.get_concatenated_names());
+					if (!root_node_resolved) {
+						root_node = ap->get_node(ap->get_root_node());
+						root_node_resolved = true;
+					}
+					if (!root_node) {
+						break;
+					}
+					Node *node = root_node->get_node(NodePath(track_path));
+					if (skeleton && node == skeleton) {
+						String current_bone_name = track_np.get_subname(0);
+						const HashMap<String, String>::ConstIterator new_bone_name = p_rename_map.find(current_bone_name);
+						if (new_bone_name) {
+							String new_track_path = track_path + ":" + new_bone_name->value;
+							anim->track_set_path(i, new_track_path);
 						}
 					}
+				}
+				if (root_node_resolved && !root_node) {
+					break;
 				}
 			}
 		}
@@ -123,16 +135,18 @@ void PostImportPluginSkeletonRenamer::_internal_process(InternalImportCategory p
 
 	// Rename bones in all Nodes by calling method.
 	{
-		Dictionary rename_map_dict;
-		for (HashMap<String, String>::ConstIterator E = p_rename_map.begin(); E; ++E) {
-			rename_map_dict[E->key] = E->value;
-		}
-
 		TypedArray<Node> nodes = p_base_scene->find_children("*", "BoneAttachment3D");
-		while (nodes.size()) {
-			BoneAttachment3D *attachment = Object::cast_to<BoneAttachment3D>(nodes.pop_back());
-			if (attachment) {
-				attachment->notify_skeleton_bones_renamed(p_base_scene, skeleton, rename_map_dict);
+		if (!nodes.is_empty()) {
+			Dictionary rename_map_dict;
+			for (HashMap<String, String>::ConstIterator E = p_rename_map.begin(); E; ++E) {
+				rename_map_dict[E->key] = E->value;
+			}
+
+			while (nodes.size()) {
+				BoneAttachment3D *attachment = Object::cast_to<BoneAttachment3D>(nodes.pop_back());
+				if (attachment) {
+					attachment->notify_skeleton_bones_renamed(p_base_scene, skeleton, rename_map_dict);
+				}
 			}
 		}
 	}
@@ -151,6 +165,7 @@ void PostImportPluginSkeletonRenamer::internal_process(InternalImportCategory p_
 
 		// First, prepare main rename map.
 		HashMap<String, String> main_rename_map;
+		main_rename_map.reserve(len * 2);
 		for (int i = 0; i < len; i++) {
 			String bone_name = skeleton->get_bone_name(i);
 			String target_name = bone_map->find_profile_bone_name(bone_name);
@@ -163,21 +178,22 @@ void PostImportPluginSkeletonRenamer::internal_process(InternalImportCategory p_
 		// Preprocess of renaming bones to avoid to conflict with original bone name.
 		HashMap<String, String> pre_rename_map; // HashMap<skeleton bone name, target(profile) bone name>
 		{
-			Vector<String> solved_name_stack;
+			HashSet<String> solved_name_set;
+			Ref<SkeletonProfile> profile = bone_map->get_profile();
 			for (int i = 0; i < len; i++) {
 				String bone_name = skeleton->get_bone_name(i);
-				String target_name = bone_map->find_profile_bone_name(bone_name);
-				if (target_name.is_empty() || bone_name == target_name || skeleton->find_bone(target_name) == -1) {
-					continue; // No conflicting.
+				const String *target_ptr = main_rename_map.getptr(bone_name);
+				if (!target_ptr || bone_name == *target_ptr || skeleton->find_bone(*target_ptr) == -1) {
+					continue;
 				}
 
 				// Solve conflicting.
-				Ref<SkeletonProfile> profile = bone_map->get_profile();
+				const String &target_name = *target_ptr;
 				String solved_name = target_name;
-				for (int j = 2; skeleton->find_bone(solved_name) >= 0 || profile->find_bone(solved_name) >= 0 || solved_name_stack.has(solved_name); j++) {
+				for (int j = 2; skeleton->find_bone(solved_name) >= 0 || profile->find_bone(solved_name) >= 0 || solved_name_set.has(solved_name); j++) {
 					solved_name = target_name + itos(j);
 				}
-				solved_name_stack.push_back(solved_name);
+				solved_name_set.insert(solved_name);
 				pre_rename_map.insert(target_name, solved_name);
 			}
 			_internal_process(p_category, p_base_scene, p_node, p_resource, p_options, pre_rename_map);
@@ -186,15 +202,17 @@ void PostImportPluginSkeletonRenamer::internal_process(InternalImportCategory p_
 		// Main process of renaming bones.
 		{
 			// Apply pre-renaming result to prepared main rename map.
-			LocalVector<String> remove_queue;
-			for (const KeyValue<String, String> &kv : main_rename_map) {
-				if (pre_rename_map.has(kv.key)) {
-					remove_queue.push_back(kv.key);
+			if (!pre_rename_map.is_empty()) {
+				LocalVector<String> remove_queue;
+				for (const KeyValue<String, String> &kv : main_rename_map) {
+					if (pre_rename_map.has(kv.key)) {
+						remove_queue.push_back(kv.key);
+					}
 				}
-			}
-			for (const String &key : remove_queue) {
-				main_rename_map.insert(pre_rename_map[key], main_rename_map[key]);
-				main_rename_map.erase(key);
+				for (const String &key : remove_queue) {
+					main_rename_map.insert(pre_rename_map[key], main_rename_map[key]);
+					main_rename_map.erase(key);
+				}
 			}
 			_internal_process(p_category, p_base_scene, p_node, p_resource, p_options, main_rename_map);
 		}
@@ -204,36 +222,49 @@ void PostImportPluginSkeletonRenamer::internal_process(InternalImportCategory p_
 			String unique_name = String(p_options["retarget/bone_renamer/unique_node/skeleton_name"]);
 			ERR_FAIL_COND_MSG(unique_name.is_empty(), "Skeleton unique name cannot be empty.");
 
+			const String unique_prefix = UNIQUE_NODE_PREFIX + unique_name;
 			TypedArray<Node> nodes = p_base_scene->find_children("*", "AnimationPlayer");
 			while (nodes.size()) {
 				AnimationPlayer *ap = Object::cast_to<AnimationPlayer>(nodes.pop_back());
+				Node *root_node = nullptr;
+				bool root_node_resolved = false;
 				for (const StringName &name : ap->get_sorted_animation_list()) {
 					Ref<Animation> anim = ap->get_animation(name);
 					int track_len = anim->get_track_count();
 					for (int i = 0; i < track_len; i++) {
-						String track_path = String(anim->track_get_path(i).get_concatenated_names());
-						Node *orig_node = (ap->get_node(ap->get_root_node()))->get_node(NodePath(track_path));
-						Node *node = (ap->get_node(ap->get_root_node()))->get_node(NodePath(track_path));
+						const NodePath track_np = anim->track_get_path(i);
+						String track_path = String(track_np.get_concatenated_names());
+						if (!root_node_resolved) {
+							root_node = ap->get_node(ap->get_root_node());
+							root_node_resolved = true;
+						}
+						if (!root_node) {
+							break;
+						}
+						Node *orig_node = root_node->get_node(NodePath(track_path));
+						Node *node = orig_node;
 						while (node) {
-							Skeleton3D *track_skeleton = Object::cast_to<Skeleton3D>(node);
-							if (track_skeleton && track_skeleton == skeleton) {
+							if (node == skeleton) {
 								if (node == orig_node) {
-									if (anim->track_get_path(i).get_subname_count() > 0) {
-										anim->track_set_path(i, UNIQUE_NODE_PREFIX + unique_name + String(":") + anim->track_get_path(i).get_concatenated_subnames());
+									if (track_np.get_subname_count() > 0) {
+										anim->track_set_path(i, unique_prefix + String(":") + track_np.get_concatenated_subnames());
 									} else {
-										anim->track_set_path(i, UNIQUE_NODE_PREFIX + unique_name);
+										anim->track_set_path(i, unique_prefix);
 									}
 								} else {
-									if (anim->track_get_path(i).get_subname_count() > 0) {
-										anim->track_set_path(i, UNIQUE_NODE_PREFIX + unique_name + "/" + String(node->get_path_to(orig_node)) + String(":") + anim->track_get_path(i).get_concatenated_subnames());
+									if (track_np.get_subname_count() > 0) {
+										anim->track_set_path(i, unique_prefix + "/" + String(node->get_path_to(orig_node)) + String(":") + track_np.get_concatenated_subnames());
 									} else {
-										anim->track_set_path(i, UNIQUE_NODE_PREFIX + unique_name + "/" + String(node->get_path_to(orig_node)));
+										anim->track_set_path(i, unique_prefix + "/" + String(node->get_path_to(orig_node)));
 									}
 								}
 								break;
 							}
 							node = node->get_parent();
 						}
+					}
+					if (root_node_resolved && !root_node) {
+						break;
 					}
 				}
 			}

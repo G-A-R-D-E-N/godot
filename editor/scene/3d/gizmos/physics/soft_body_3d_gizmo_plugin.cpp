@@ -30,9 +30,11 @@
 
 #include "soft_body_3d_gizmo_plugin.h"
 
+#include "core/string/string_name.h"
 #include "editor/editor_undo_redo_manager.h"
 #include "scene/3d/physics/soft_body_3d.h"
 #include "scene/main/scene_tree.h"
+#include "scene/resources/mesh.h"
 
 SoftBody3DGizmoPlugin::SoftBody3DGizmoPlugin() {
 	Color gizmo_color = SceneTree::get_singleton()->get_debug_collisions_color();
@@ -65,25 +67,29 @@ void SoftBody3DGizmoPlugin::redraw(EditorNode3DGizmo *p_gizmo) {
 
 	p_gizmo->clear();
 
-	if (!soft_body || soft_body->get_mesh().is_null()) {
+	if (!soft_body) {
 		return;
 	}
 
-	// find mesh
+	const Ref<Mesh> mesh = soft_body->get_mesh();
+	if (mesh.is_null()) {
+		return;
+	}
 
 	Vector<Vector3> lines;
 
-	soft_body->get_mesh()->generate_debug_mesh_lines(lines);
+	mesh->generate_debug_mesh_lines(lines);
 
-	if (!lines.size()) {
+	if (lines.is_empty()) {
 		return;
 	}
 
-	Ref<TriangleMesh> tm = soft_body->get_mesh()->generate_triangle_mesh();
+	Ref<TriangleMesh> tm = mesh->generate_triangle_mesh();
 
 	Vector<Vector3> points;
-	for (int i = 0; i < soft_body->get_mesh()->get_surface_count(); i++) {
-		Array arrays = soft_body->get_mesh()->surface_get_arrays(i);
+	const int surface_count = mesh->get_surface_count();
+	for (int i = 0; i < surface_count; i++) {
+		Array arrays = mesh->surface_get_arrays(i);
 		ERR_CONTINUE(arrays.is_empty());
 
 		const Vector<Vector3> &vertices = arrays[Mesh::ARRAY_VERTEX];
@@ -112,10 +118,12 @@ void SoftBody3DGizmoPlugin::commit_handle(const EditorNode3DGizmo *p_gizmo, int 
 
 	EditorUndoRedoManager *undo_redo = EditorUndoRedoManager::get_singleton();
 	undo_redo->create_action(vformat(is_pinned ? TTR("Remove SoftBody3D pinned point %d") : TTR("Add SoftBody3D pinned point %d"), p_id));
-	undo_redo->add_do_method(soft_body, "set_point_pinned", p_id, !is_pinned);
-	undo_redo->add_do_method(soft_body, "update_gizmos");
-	undo_redo->add_undo_method(soft_body, "set_point_pinned", p_id, is_pinned);
-	undo_redo->add_undo_method(soft_body, "update_gizmos");
+	const StringName &set_point_pinned_method = SNAME("set_point_pinned");
+	const StringName &update_gizmos_method = SNAME("update_gizmos");
+	undo_redo->add_do_method(soft_body, set_point_pinned_method, p_id, !is_pinned);
+	undo_redo->add_do_method(soft_body, update_gizmos_method);
+	undo_redo->add_undo_method(soft_body, set_point_pinned_method, p_id, is_pinned);
+	undo_redo->add_undo_method(soft_body, update_gizmos_method);
 	undo_redo->commit_action();
 }
 

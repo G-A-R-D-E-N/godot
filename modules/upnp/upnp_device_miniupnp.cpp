@@ -38,6 +38,8 @@
 
 #include <miniupnpc/upnpcommands.h>
 
+#include <cstdio>
+
 UPNPDevice *UPNPDeviceMiniUPNP::_create(bool p_notify_postinitialize) {
 	return static_cast<UPNPDevice *>(ClassDB::creator<UPNPDeviceMiniUPNP>(p_notify_postinitialize));
 }
@@ -71,16 +73,32 @@ int UPNPDeviceMiniUPNP::add_port_mapping(int port, int port_internal, String des
 		port_internal = port;
 	}
 
+	char port_str[16];
+	snprintf(port_str, sizeof(port_str), "%d", port);
+	char port_internal_str[16];
+	const char *port_internal_cstr = port_str;
+	if (port_internal != port) {
+		snprintf(port_internal_str, sizeof(port_internal_str), "%d", port_internal);
+		port_internal_cstr = port_internal_str;
+	}
+	char duration_str[16];
+	const char *duration_cstr = nullptr;
+	if (duration > 0) {
+		snprintf(duration_str, sizeof(duration_str), "%d", duration);
+		duration_cstr = duration_str;
+	}
+	const char *proto_cstr = (proto == "UDP") ? "UDP" : "TCP";
+
 	int i = UPNP_AddPortMapping(
 			igd_control_url.utf8().get_data(),
 			igd_service_type.utf8().get_data(),
-			itos(port).utf8().get_data(),
-			itos(port_internal).utf8().get_data(),
+			port_str,
+			port_internal_cstr,
 			igd_our_addr.utf8().get_data(),
 			desc.is_empty() ? nullptr : desc.utf8().get_data(),
-			proto.utf8().get_data(),
+			proto_cstr,
 			nullptr, // Remote host, always nullptr as IGDs don't support it
-			duration > 0 ? itos(duration).utf8().get_data() : nullptr);
+			duration_cstr);
 
 	ERR_FAIL_COND_V_MSG(i != UPNPCOMMAND_SUCCESS, UPNPMiniUPNP::upnp_result(i), "Couldn't add port mapping.");
 
@@ -91,11 +109,15 @@ int UPNPDeviceMiniUPNP::delete_port_mapping(int port, String proto) const {
 	ERR_FAIL_COND_V_MSG(port < 1 || port > 65535, UPNP::UPNP_RESULT_INVALID_PORT, "The port number must be set between 1 and 65535 (inclusive).");
 	ERR_FAIL_COND_V_MSG(proto != "UDP" && proto != "TCP", UPNP::UPNP_RESULT_INVALID_PROTOCOL, "The protocol must be either TCP or UDP.");
 
+	char port_str[16];
+	snprintf(port_str, sizeof(port_str), "%d", port);
+	const char *proto_cstr = (proto == "UDP") ? "UDP" : "TCP";
+
 	int i = UPNP_DeletePortMapping(
 			igd_control_url.utf8().get_data(),
 			igd_service_type.utf8().get_data(),
-			itos(port).utf8().get_data(),
-			proto.utf8().get_data(),
+			port_str,
+			proto_cstr,
 			nullptr // Remote host, always nullptr as IGDs don't support it
 	);
 

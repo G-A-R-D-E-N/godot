@@ -225,38 +225,44 @@ String ProjectSettings::localize_path(const String &p_path) const {
 }
 
 void ProjectSettings::set_initial_value(const String &p_name, const Variant &p_value) {
-	ERR_FAIL_COND_MSG(!props.has(p_name), vformat("Request for nonexistent project setting: '%s'.", p_name));
+	RBMap<StringName, VariantContainer>::Element *E = props.find(p_name);
+	ERR_FAIL_NULL_MSG(E, vformat("Request for nonexistent project setting: '%s'.", p_name));
 
 	// Duplicate so that if value is array or dictionary, changing the setting will not change the stored initial value.
-	props[p_name].initial = p_value.duplicate();
+	E->get().initial = p_value.duplicate();
 }
 
 void ProjectSettings::set_restart_if_changed(const String &p_name, bool p_restart) {
-	ERR_FAIL_COND_MSG(!props.has(p_name), vformat("Request for nonexistent project setting: '%s'.", p_name));
-	props[p_name].restart_if_changed = p_restart;
+	RBMap<StringName, VariantContainer>::Element *E = props.find(p_name);
+	ERR_FAIL_NULL_MSG(E, vformat("Request for nonexistent project setting: '%s'.", p_name));
+	E->get().restart_if_changed = p_restart;
 }
 
 void ProjectSettings::set_as_basic(const String &p_name, bool p_basic) {
-	ERR_FAIL_COND_MSG(!props.has(p_name), vformat("Request for nonexistent project setting: '%s'.", p_name));
-	props[p_name].basic = p_basic;
+	RBMap<StringName, VariantContainer>::Element *E = props.find(p_name);
+	ERR_FAIL_NULL_MSG(E, vformat("Request for nonexistent project setting: '%s'.", p_name));
+	E->get().basic = p_basic;
 }
 
 void ProjectSettings::set_as_internal(const String &p_name, bool p_internal) {
-	ERR_FAIL_COND_MSG(!props.has(p_name), vformat("Request for nonexistent project setting: '%s'.", p_name));
-	props[p_name].internal = p_internal;
+	RBMap<StringName, VariantContainer>::Element *E = props.find(p_name);
+	ERR_FAIL_NULL_MSG(E, vformat("Request for nonexistent project setting: '%s'.", p_name));
+	E->get().internal = p_internal;
 }
 
 void ProjectSettings::set_ignore_value_in_docs(const String &p_name, bool p_ignore) {
-	ERR_FAIL_COND_MSG(!props.has(p_name), vformat("Request for nonexistent project setting: '%s'.", p_name));
+	RBMap<StringName, VariantContainer>::Element *E = props.find(p_name);
+	ERR_FAIL_NULL_MSG(E, vformat("Request for nonexistent project setting: '%s'.", p_name));
 #ifdef DEBUG_ENABLED
-	props[p_name].ignore_value_in_docs = p_ignore;
+	E->get().ignore_value_in_docs = p_ignore;
 #endif // DEBUG_ENABLED
 }
 
 bool ProjectSettings::get_ignore_value_in_docs(const String &p_name) const {
-	ERR_FAIL_COND_V_MSG(!props.has(p_name), false, vformat("Request for nonexistent project setting: '%s'.", p_name));
+	const RBMap<StringName, VariantContainer>::Element *E = props.find(p_name);
+	ERR_FAIL_NULL_V_MSG(E, false, vformat("Request for nonexistent project setting: '%s'.", p_name));
 #ifdef DEBUG_ENABLED
-	return props[p_name].ignore_value_in_docs;
+	return E->get().ignore_value_in_docs;
 #else
 	return false;
 #endif // DEBUG_ENABLED
@@ -293,22 +299,27 @@ String ProjectSettings::globalize_path(const String &p_path) const {
 bool ProjectSettings::_set(const StringName &p_name, const Variant &p_value) {
 	_THREAD_SAFE_METHOD_
 
+	RBMap<StringName, VariantContainer>::Element *existing = props.find(p_name);
+
 	// Early return if value hasn't changed (unless it's being deleted)
 	if (p_value.get_type() != Variant::NIL) {
-		if (props.has(p_name) && props[p_name].variant == p_value) {
+		if (existing && existing->get().variant == p_value) {
 			return true;
 		}
 	}
 
+	const String name_str = p_name.string();
 	if (p_value.get_type() == Variant::NIL) {
-		props.erase(p_name);
-		if (p_name.string().begins_with("autoload/")) {
-			String node_name = p_name.string().get_slicec('/', 1);
+		if (existing) {
+			props.erase(existing);
+		}
+		if (name_str.begins_with("autoload/")) {
+			String node_name = name_str.get_slicec('/', 1);
 			if (autoloads.has(node_name)) {
 				remove_autoload(node_name);
 			}
-		} else if (p_name.string().begins_with("global_group/")) {
-			String group_name = p_name.string().get_slicec('/', 1);
+		} else if (name_str.begins_with("global_group/")) {
+			String group_name = name_str.get_slicec('/', 1);
 			if (global_groups.has(group_name)) {
 				remove_global_group(group_name);
 			}
@@ -326,30 +337,25 @@ bool ProjectSettings::_set(const StringName &p_name, const Variant &p_value) {
 		}
 
 		{ // Feature overrides.
-			int dot = p_name.string().find_char('.');
+			int dot = name_str.find_char('.');
 			if (dot != -1) {
-				Vector<String> s = p_name.string().split(".");
+				Vector<String> s = name_str.split(".");
+				LocalVector<Pair<StringName, StringName>> &override_list = feature_overrides[s[0]];
 
 				for (int i = 1; i < s.size(); i++) {
 					String feature = s[i].strip_edges();
-					Pair<StringName, StringName> feature_override(feature, p_name);
-
-					if (!feature_overrides.has(s[0])) {
-						feature_overrides[s[0]] = LocalVector<Pair<StringName, StringName>>();
-					}
-
-					feature_overrides[s[0]].push_back(feature_override);
+					override_list.push_back(Pair<StringName, StringName>(feature, p_name));
 				}
 			}
 		}
 
-		if (props.has(p_name)) {
-			props[p_name].variant = p_value;
+		if (existing) {
+			existing->get().variant = p_value;
 		} else {
-			props[p_name] = VariantContainer(p_value, last_order++);
+			props.insert(p_name, VariantContainer(p_value, last_order++));
 		}
-		if (p_name.string().begins_with("autoload_prepend/")) {
-			String node_name = p_name.string().get_slicec('/', 1);
+		if (name_str.begins_with("autoload_prepend/")) {
+			String node_name = name_str.get_slicec('/', 1);
 			AutoloadInfo autoload;
 			autoload.name = node_name;
 			String path = p_value;
@@ -360,8 +366,8 @@ bool ProjectSettings::_set(const StringName &p_name, const Variant &p_value) {
 				autoload.path = path.simplify_path();
 			}
 			add_autoload(autoload, true);
-		} else if (p_name.string().begins_with("autoload/")) {
-			String node_name = p_name.string().get_slicec('/', 1);
+		} else if (name_str.begins_with("autoload/")) {
+			String node_name = name_str.get_slicec('/', 1);
 			AutoloadInfo autoload;
 			autoload.name = node_name;
 			String path = p_value;
@@ -372,8 +378,8 @@ bool ProjectSettings::_set(const StringName &p_name, const Variant &p_value) {
 				autoload.path = path.simplify_path();
 			}
 			add_autoload(autoload);
-		} else if (p_name.string().begins_with("global_group/")) {
-			String group_name = p_name.string().get_slicec('/', 1);
+		} else if (name_str.begins_with("global_group/")) {
+			String group_name = name_str.get_slicec('/', 1);
 			add_global_group(group_name, p_value);
 		}
 	}
@@ -386,34 +392,34 @@ bool ProjectSettings::_set(const StringName &p_name, const Variant &p_value) {
 bool ProjectSettings::_get(const StringName &p_name, Variant &r_ret) const {
 	_THREAD_SAFE_METHOD_
 
-	if (!props.has(p_name)) {
+	const RBMap<StringName, VariantContainer>::Element *E = props.find(p_name);
+	if (!E) {
 		return false;
 	}
-	r_ret = props[p_name].variant;
+	r_ret = E->get().variant;
 	return true;
 }
 
 Variant ProjectSettings::get_setting_with_override_and_custom_features(const StringName &p_name, const Vector<String> &p_features) const {
 	_THREAD_SAFE_METHOD_
 
-	StringName name = p_name;
-	if (feature_overrides.has(name)) {
-		const LocalVector<Pair<StringName, StringName>> &overrides = feature_overrides[name];
-		for (uint32_t i = 0; i < overrides.size(); i++) {
-			if (p_features.has(String(overrides[i].first).to_lower())) {
-				if (props.has(overrides[i].second)) {
-					name = overrides[i].second;
-					break;
+	if (const LocalVector<Pair<StringName, StringName>> *overrides = feature_overrides.getptr(p_name)) {
+		for (uint32_t i = 0; i < overrides->size(); i++) {
+			if (p_features.has(String((*overrides)[i].first).to_lower())) {
+				const RBMap<StringName, VariantContainer>::Element *override_prop = props.find((*overrides)[i].second);
+				if (override_prop) {
+					return override_prop->get().variant;
 				}
 			}
 		}
 	}
 
-	if (!props.has(name)) {
-		WARN_PRINT("Property not found: " + String(name));
+	const RBMap<StringName, VariantContainer>::Element *prop = props.find(p_name);
+	if (!prop) {
+		WARN_PRINT("Property not found: " + String(p_name));
 		return Variant();
 	}
-	return props[name].variant;
+	return prop->get().variant;
 }
 
 Variant ProjectSettings::get_setting_with_override(const StringName &p_name) const {

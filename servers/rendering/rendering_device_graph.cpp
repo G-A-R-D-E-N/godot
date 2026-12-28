@@ -31,6 +31,9 @@
 #include "rendering_device_graph.h"
 #include "servers/rendering/rendering_device_graph_mesh.h"
 
+#include <cstdio>
+#include <memory>
+
 #if defined(_MSC_VER) && (defined(_M_IX86) || (defined(_M_X64) && !defined(_M_ARM64EC)))
 #include <xmmintrin.h>
 #define RDG_PREFETCH(ptr) _mm_prefetch(reinterpret_cast<const char *>(ptr), _MM_HINT_T0)
@@ -1336,22 +1339,19 @@ void RenderingDeviceGraph::_run_label_command_change(RDD::CommandBufferID p_comm
 			driver->command_end_label(p_command_buffer);
 		}
 
-		String label_name;
+		const char *base_label = nullptr;
 		Color label_color;
 		if (p_new_label_index >= 0) {
-			const char *label_chars = &command_label_chars[command_label_offsets[p_new_label_index]];
-			label_name.append_utf8(label_chars);
+			base_label = &command_label_chars[command_label_offsets[p_new_label_index]];
 			label_color = command_label_colors[p_new_label_index];
 		} else if (p_use_label_for_empty) {
-			label_name = "Command Graph";
+			base_label = "Command Graph";
 			label_color = Color(1, 1, 1, 1);
 		} else {
 			return;
 		}
 
-		// Add the level to the name.
-		label_name += " (L" + itos(p_new_level) + ")";
-
+		char ops_buf[32] = {};
 		if (p_sorted_commands != nullptr && p_sorted_commands_count > 0) {
 			// Analyze the commands in the level that have the same label to detect what type of operations are performed.
 			bool copy_commands = false;
@@ -1404,21 +1404,30 @@ void RenderingDeviceGraph::_run_label_command_change(RDD::CommandBufferID p_comm
 				bool plus_after_copy = copy_commands && (compute_commands || draw_commands || custom_commands);
 				bool plus_after_compute = compute_commands && (draw_commands || custom_commands);
 				bool plus_after_draw = draw_commands && custom_commands;
-				label_name += " (";
-				label_name += copy_commands ? "Copy" : "";
-				label_name += plus_after_copy ? "+" : "";
-				label_name += compute_commands ? "Compute" : "";
-				label_name += plus_after_compute ? "+" : "";
-				label_name += draw_commands ? "Draw" : "";
-				label_name += plus_after_draw ? "+" : "";
-				label_name += custom_commands ? "Custom" : "";
-				label_name += ")";
+				std::snprintf(ops_buf, sizeof(ops_buf), " (%s%s%s%s%s%s%s)",
+						copy_commands ? "Copy" : "",
+						plus_after_copy ? "+" : "",
+						compute_commands ? "Compute" : "",
+						plus_after_compute ? "+" : "",
+						draw_commands ? "Draw" : "",
+						plus_after_draw ? "+" : "",
+						custom_commands ? "Custom" : "");
 			}
 		}
 
 		// Start the new label.
-		CharString label_name_utf8 = label_name.utf8();
-		driver->command_begin_label(p_command_buffer, label_name_utf8.get_data(), label_color);
+		char label_buf[256];
+		LocalVector<char> label_overflow;
+		const char *label_ptr = label_buf;
+		int written = std::snprintf(label_buf, sizeof(label_buf), "%s (L%d)%s", base_label, p_new_level, ops_buf);
+		if (written < 0) {
+			label_ptr = base_label;
+		} else if (written >= int(sizeof(label_buf))) {
+			label_overflow.resize(uint32_t(written) + 1u);
+			int overflow_written = std::snprintf(label_overflow.ptr(), label_overflow.size(), "%s (L%d)%s", base_label, p_new_level, ops_buf);
+			label_ptr = overflow_written >= 0 ? label_overflow.ptr() : base_label;
+		}
+		driver->command_begin_label(p_command_buffer, label_ptr, label_color);
 
 		r_current_label_index = p_new_label_index;
 		r_current_label_level = p_new_level;
@@ -1511,34 +1520,46 @@ void RenderingDeviceGraph::_group_barriers_for_render_commands(RDD::CommandBuffe
 		barrier_group.memory_barrier.dst_access = barrier_group.memory_barrier.dst_access | command->memory_barrier.dst_access;
 
 		// Gather texture barriers.
-		for (int32_t j = 0; j < command->normalization_barrier_count; j++) {
-			const RDD::TextureBarrier &recorded_barrier = command_normalization_barriers[command->normalization_barrier_index + j];
-			barrier_group.normalization_barriers.push_back(recorded_barrier);
+		if (command->normalization_barrier_count > 0) {
+			const uint32_t count = uint32_t(command->normalization_barrier_count);
+			const uint32_t old_size = barrier_group.normalization_barriers.size();
+			barrier_group.normalization_barriers.resize_uninitialized(old_size + count);
+			std::uninitialized_copy_n(&command_normalization_barriers[command->normalization_barrier_index], count, &barrier_group.normalization_barriers[old_size]);
 #if PRINT_COMMAND_RECORDING
-			print_line(vformat("Normalization Barrier #%d", barrier_group.normalization_barriers.size() - 1));
+			for (uint32_t j = 0; j < count; j++) {
+				print_line(vformat("Normalization Barrier #%d", old_size + j));
+			}
 #endif
 		}
 
-		for (int32_t j = 0; j < command->transition_barrier_count; j++) {
-			const RDD::TextureBarrier &recorded_barrier = command_transition_barriers[command->transition_barrier_index + j];
-			barrier_group.transition_barriers.push_back(recorded_barrier);
+		if (command->transition_barrier_count > 0) {
+			const uint32_t count = uint32_t(command->transition_barrier_count);
+			const uint32_t old_size = barrier_group.transition_barriers.size();
+			barrier_group.transition_barriers.resize_uninitialized(old_size + count);
+			std::uninitialized_copy_n(&command_transition_barriers[command->transition_barrier_index], count, &barrier_group.transition_barriers[old_size]);
 #if PRINT_COMMAND_RECORDING
-			print_line(vformat("Transition Barrier #%d", barrier_group.transition_barriers.size() - 1));
+			for (uint32_t j = 0; j < count; j++) {
+				print_line(vformat("Transition Barrier #%d", old_size + j));
+			}
 #endif
 		}
 
 #if USE_BUFFER_BARRIERS
 		// Gather buffer barriers.
-		for (int32_t j = 0; j < command->buffer_barrier_count; j++) {
-			const RDD::BufferBarrier &recorded_barrier = command_buffer_barriers[command->buffer_barrier_index + j];
-			barrier_group.buffer_barriers.push_back(recorded_barrier);
+		if (command->buffer_barrier_count > 0) {
+			const uint32_t count = uint32_t(command->buffer_barrier_count);
+			const uint32_t old_size = barrier_group.buffer_barriers.size();
+			barrier_group.buffer_barriers.resize_uninitialized(old_size + count);
+			std::uninitialized_copy_n(&command_buffer_barriers[command->buffer_barrier_index], count, &barrier_group.buffer_barriers[old_size]);
 		}
 #endif
 
 		// Gather acceleration structure barriers.
-		for (int32_t j = 0; j < command->acceleration_structure_barrier_count; j++) {
-			const RDD::AccelerationStructureBarrier &recorded_barrier = command_acceleration_structure_barriers[command->acceleration_structure_barrier_index + j];
-			barrier_group.acceleration_structure_barriers.push_back(recorded_barrier);
+		if (command->acceleration_structure_barrier_count > 0) {
+			const uint32_t count = uint32_t(command->acceleration_structure_barrier_count);
+			const uint32_t old_size = barrier_group.acceleration_structure_barriers.size();
+			barrier_group.acceleration_structure_barriers.resize_uninitialized(old_size + count);
+			std::uninitialized_copy_n(&command_acceleration_structure_barriers[command->acceleration_structure_barrier_index], count, &barrier_group.acceleration_structure_barriers[old_size]);
 		}
 	}
 
@@ -2814,7 +2835,7 @@ void RenderingDeviceGraph::end(bool p_reorder_commands, bool p_full_barriers, RD
 
 	thread_local LocalVector<RecordedCommandSort> commands_sorted;
 	if (p_reorder_commands) {
-		thread_local LocalVector<int64_t> command_stack;
+		thread_local LocalVector<int32_t> command_stack;
 		thread_local LocalVector<int32_t> sorted_command_indices;
 		thread_local LocalVector<uint32_t> command_degrees;
 		int32_t adjacency_list_index = 0;
@@ -2836,13 +2857,15 @@ void RenderingDeviceGraph::end(bool p_reorder_commands, bool p_full_barriers, RD
 
 		// Push to the stack all nodes that have no incoming connections.
 		command_stack.clear();
+		command_stack.reserve(command_count);
 		for (uint32_t i = 0; i < command_count; i++) {
 			if (command_degrees[i] == 0) {
-				command_stack.push_back(i);
+				command_stack.push_back(int32_t(i));
 			}
 		}
 
 		sorted_command_indices.clear();
+		sorted_command_indices.reserve(command_count);
 		while (!command_stack.is_empty()) {
 			// Pop command from the stack.
 			command_index = command_stack[command_stack.size() - 1];

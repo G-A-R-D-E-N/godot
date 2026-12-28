@@ -43,8 +43,9 @@ Dictionary VisibleOnScreenNotifier2D::_edit_get_state() const {
 }
 
 void VisibleOnScreenNotifier2D::_edit_set_state(const Dictionary &p_state) {
-	ERR_FAIL_COND(p_state.is_empty() || !p_state.has("rect"));
-	set_rect(p_state["rect"]);
+	const Variant *rect_ptr = p_state.getptr("rect");
+	ERR_FAIL_NULL(rect_ptr);
+	set_rect(*rect_ptr);
 	Node2D::_edit_set_state(p_state);
 }
 
@@ -190,6 +191,9 @@ NodePath VisibleOnScreenEnabler2D::get_enable_node_path() {
 }
 
 void VisibleOnScreenEnabler2D::_update_enable_mode(bool p_enable) {
+	if (node_id.is_null()) {
+		return;
+	}
 	Node *node = ObjectDB::get_instance<Node>(node_id);
 	if (node) {
 		if (p_enable) {

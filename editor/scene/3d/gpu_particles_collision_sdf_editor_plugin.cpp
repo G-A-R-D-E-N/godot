@@ -38,10 +38,13 @@
 #include "editor/gui/editor_file_dialog.h"
 #include "scene/3d/gpu_particles_collision_3d.h"
 #include "scene/main/scene_tree.h"
+#include "scene/resources/texture.h"
 
 void GPUParticlesCollisionSDF3DEditorPlugin::_bake() {
 	if (col_sdf) {
-		if (col_sdf->get_texture().is_null() || !col_sdf->get_texture()->get_path().is_resource_file()) {
+		Ref<Texture3D> tex = col_sdf->get_texture();
+		const String tex_path = tex.is_valid() ? tex->get_path() : String();
+		if (tex.is_null() || !tex_path.is_resource_file()) {
 			String path = get_tree()->get_edited_scene_root()->get_scene_file_path();
 			if (path.is_empty()) {
 				path = "res://" + col_sdf->get_name() + "_data.exr";
@@ -53,7 +56,7 @@ void GPUParticlesCollisionSDF3DEditorPlugin::_bake() {
 			return;
 		}
 
-		_sdf_save_path_and_bake(col_sdf->get_texture()->get_path());
+		_sdf_save_path_and_bake(tex_path);
 	}
 }
 
@@ -67,7 +70,7 @@ void GPUParticlesCollisionSDF3DEditorPlugin::edit(Object *p_object) {
 }
 
 bool GPUParticlesCollisionSDF3DEditorPlugin::handles(Object *p_object) const {
-	return p_object->is_class("GPUParticlesCollisionSDF3D");
+	return Object::cast_to<GPUParticlesCollisionSDF3D>(p_object) != nullptr;
 }
 
 void GPUParticlesCollisionSDF3DEditorPlugin::_notification(int p_what) {
@@ -152,8 +155,9 @@ void GPUParticlesCollisionSDF3DEditorPlugin::_sdf_save_path_and_bake(const Strin
 		Ref<ConfigFile> config;
 
 		config.instantiate();
-		if (FileAccess::exists(p_path + ".import")) {
-			config->load(p_path + ".import");
+		const String import_path = p_path + ".import";
+		if (FileAccess::exists(import_path)) {
+			config->load(import_path);
 		}
 
 		config->set_value("remap", "importer", "3d_texture");
@@ -164,9 +168,9 @@ void GPUParticlesCollisionSDF3DEditorPlugin::_sdf_save_path_and_bake(const Strin
 		config->set_value("params", "compress/channel_pack", 1);
 		config->set_value("params", "mipmaps/generate", false);
 		config->set_value("params", "slices/horizontal", 1);
-		config->set_value("params", "slices/vertical", bake_img->get_meta("depth"));
+		config->set_value("params", "slices/vertical", bake_img->get_meta(SNAME("depth")));
 
-		config->save(p_path + ".import");
+		config->save(import_path);
 
 		Error err = bake_img->save_exr(p_path, false);
 		ERR_FAIL_COND(err);
@@ -194,7 +198,7 @@ GPUParticlesCollisionSDF3DEditorPlugin::GPUParticlesCollisionSDF3DEditorPlugin()
 	probe_file = memnew(EditorFileDialog);
 	probe_file->set_file_mode(EditorFileDialog::FILE_MODE_SAVE_FILE);
 	probe_file->add_filter("*.exr");
-	probe_file->connect("file_selected", callable_mp(this, &GPUParticlesCollisionSDF3DEditorPlugin::_sdf_save_path_and_bake));
+	probe_file->connect(SNAME("file_selected"), callable_mp(this, &GPUParticlesCollisionSDF3DEditorPlugin::_sdf_save_path_and_bake));
 	EditorInterface::get_singleton()->get_base_control()->add_child(probe_file);
 	probe_file->set_title(TTR("Select path for SDF Texture"));
 

@@ -71,13 +71,14 @@ float occluder_delta_plane_if_closer(int p_index, int p_offset, float p_start_de
 		return p_cur_min;
 	}
 	if (!plane_ready) {
-		vec2 uv = (vec2(plane_write_xy) + 0.5) * plane_inv_screen_size;
+		vec2 center_xy = vec2(plane_write_xy) + 0.5;
+		vec2 uv = center_xy * plane_inv_screen_size;
 		float left = plane_first_neighbor_offset == ivec2(-1, 0) ? plane_first_neighbor_depth : textureLod(depth_buffer, uv - vec2(plane_inv_screen_size.x, 0.0), 0.0).x;
 		float right = plane_first_neighbor_offset == ivec2(1, 0) ? plane_first_neighbor_depth : textureLod(depth_buffer, uv + vec2(plane_inv_screen_size.x, 0.0), 0.0).x;
 		float top = plane_first_neighbor_offset == ivec2(0, -1) ? plane_first_neighbor_depth : textureLod(depth_buffer, uv - vec2(0.0, plane_inv_screen_size.y), 0.0).x;
 		float bottom = plane_first_neighbor_offset == ivec2(0, 1) ? plane_first_neighbor_depth : textureLod(depth_buffer, uv + vec2(0.0, plane_inv_screen_size.y), 0.0).x;
 		plane_gradient = vec2(smaller_slope(plane_center_depth - left, right - plane_center_depth), smaller_slope(plane_center_depth - top, bottom - plane_center_depth));
-		plane_base = plane_center_depth - dot(plane_gradient, vec2(plane_write_xy) + 0.5);
+		plane_base = plane_center_depth - dot(plane_gradient, center_xy);
 		plane_bias = 0.25 * params.surface_thickness;
 		plane_ready = true;
 	}
@@ -189,7 +190,7 @@ void organise_groups(vec4 light, in float converging, int group_id, ivec2 group_
 	// Bake direction into delta so caller can use: pixel_pos += out_delta (same as custom version)
 	float thread_step = float(thread_id ^ (converging > 0.0 ? (WAVE_SIZE - 1) : 0));
 
-	pixel_pos = mix(group_start, group_end, thread_step / float(WAVE_SIZE));
+	pixel_pos = mix(group_start, group_end, thread_step * (1.0 / float(WAVE_SIZE)));
 	pixel_distance = main_axis_start - thread_step;
 	group_delta = converging * (group_start - group_end);
 }
@@ -210,7 +211,7 @@ void organise_groups_orthogonal(vec4 light, int group_id, ivec2 group_offset, in
 	group_end = group_start + WAVE_SIZE * light.xy;
 
 	// Bake direction into delta so caller can use: pixel_pos += out_delta (same as custom version)
-	pixel_pos = mix(group_start, group_end, thread_id / float(WAVE_SIZE));
+	pixel_pos = mix(group_start, group_end, float(thread_id) * (1.0 / float(WAVE_SIZE)));
 	pixel_distance = thread_id;
 	group_delta = group_end - group_start;
 }
@@ -329,7 +330,9 @@ void main() {
 		pixel_pos += group_delta;
 		if (i == 0) {
 			if (sampling_depth[0] > DEPTH_FAR && all(greaterThanEqual(write_xy, ivec2(0))) && all(lessThan(write_xy, params.screen_size))) {
-				atomicOr(AnyReceiver, 1u);
+				if (AnyReceiver == 0u) {
+					atomicOr(AnyReceiver, 1u);
+				}
 			}
 			memoryBarrierShared();
 			barrier();

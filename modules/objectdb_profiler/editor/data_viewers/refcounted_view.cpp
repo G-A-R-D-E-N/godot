@@ -147,12 +147,14 @@ void SnapshotRefCountedView::_set_split_to_center() {
 }
 
 void SnapshotRefCountedView::_insert_data(GameStateSnapshot *p_snapshot, const String &p_name) {
+	TreeItem *list_root = refs_list->get_root();
+	const int offset = diff_data ? 1 : 0;
 	for (const KeyValue<ObjectID, SnapshotDataObject *> &pair : p_snapshot->objects) {
 		if (!pair.value->is_refcounted()) {
 			continue;
 		}
 
-		TreeItem *item = refs_list->create_item(refs_list->get_root());
+		TreeItem *item = refs_list->create_item(list_root);
 		item_data_map[item] = pair.value;
 		data_item_map[pair.value] = item;
 		int total_refs = pair.value->extra_debug_data.has("ref_count") ? (uint64_t)pair.value->extra_debug_data["ref_count"] : 0;
@@ -160,13 +162,12 @@ void SnapshotRefCountedView::_insert_data(GameStateSnapshot *p_snapshot, const S
 		int native_refs = total_refs - objectdb_refs;
 
 		Array ref_cycles = (Array)pair.value->extra_debug_data["ref_cycles"];
+		const int ref_cycles_size = ref_cycles.size();
 
-		int offset = 0;
 		if (diff_data) {
 			item->set_text(0, p_name);
 			item->set_tooltip_text(0, p_snapshot->name);
 			item->set_auto_translate_mode(0, AUTO_TRANSLATE_MODE_DISABLED);
-			offset = 1;
 		}
 
 		item->set_text(offset + 0, pair.value->type_name);
@@ -176,9 +177,9 @@ void SnapshotRefCountedView::_insert_data(GameStateSnapshot *p_snapshot, const S
 		item->set_text(offset + 2, String::num_uint64(native_refs));
 		item->set_text(offset + 3, String::num_uint64(objectdb_refs));
 		item->set_text(offset + 4, String::num_uint64(total_refs));
-		item->set_text(offset + 5, String::num_uint64(ref_cycles.size())); // Compute cycles and attach it to refcounted object.
+		item->set_text(offset + 5, String::num_uint64(ref_cycles_size));
 
-		if (total_refs == ref_cycles.size()) {
+		if (total_refs == ref_cycles_size) {
 			// Often, references are held by the engine so we can't know if we're stuck in a cycle or not
 			// But if the full cycle is visible in the ObjectDB,
 			// tell the user by highlighting the cells in red.
@@ -188,7 +189,8 @@ void SnapshotRefCountedView::_insert_data(GameStateSnapshot *p_snapshot, const S
 }
 
 void SnapshotRefCountedView::_refcounted_selected() {
-	for (int i = 0; i < ref_details->get_child_count(); i++) {
+	const int child_count = ref_details->get_child_count();
+	for (int i = 0; i < child_count; i++) {
 		ref_details->get_child(i)->queue_free();
 	}
 
@@ -268,11 +270,13 @@ void SnapshotRefCountedView::_refcounted_selected() {
 		// We flag for the user if a property is exposed multiple times so it's clearer why there are more references in the list
 		// than the ObjectDB References count would suggest.
 		HashMap<ObjectID, int> property_repeat_count;
+		property_repeat_count.reserve(d->inbound_references.size() * 2);
 		for (const KeyValue<String, ObjectID> &ob : d->inbound_references) {
-			if (!property_repeat_count.has(ob.value)) {
-				property_repeat_count.insert(ob.value, 0);
+			if (int *count = property_repeat_count.getptr(ob.value)) {
+				(*count)++;
+			} else {
+				property_repeat_count.insert(ob.value, 1);
 			}
-			property_repeat_count[ob.value]++;
 		}
 
 		TreeItem *root = inbound_tree->create_item();
@@ -319,8 +323,9 @@ void SnapshotRefCountedView::_ref_selected(Tree *p_source_tree) {
 			// Clear the filter if we can't see the node we just chose.
 			filter_bar->clear_filter();
 		}
-		target->get_tree()->deselect_all();
-		target->get_tree()->set_selected(target);
-		target->get_tree()->ensure_cursor_is_visible();
+		Tree *target_tree = target->get_tree();
+		target_tree->deselect_all();
+		target_tree->set_selected(target);
+		target_tree->ensure_cursor_is_visible();
 	}
 }

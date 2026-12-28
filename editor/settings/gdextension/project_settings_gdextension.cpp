@@ -50,8 +50,8 @@ void ProjectSettingsGDExtension::_notification(int p_what) {
 			}
 		} break;
 		case NOTIFICATION_READY: {
-			extension_list->connect("button_clicked", callable_mp(this, &ProjectSettingsGDExtension::_cell_button_pressed));
-			extension_list->connect("item_activated", callable_mp(this, &ProjectSettingsGDExtension::_on_item_activated));
+			extension_list->connect(SNAME("button_clicked"), callable_mp(this, &ProjectSettingsGDExtension::_cell_button_pressed));
+			extension_list->connect(SNAME("item_activated"), callable_mp(this, &ProjectSettingsGDExtension::_on_item_activated));
 		} break;
 	}
 }
@@ -85,19 +85,27 @@ void ProjectSettingsGDExtension::_update_extension_tree() {
 	TreeItem *root = extension_list->create_item();
 	GDExtensionManager *gdext_man = GDExtensionManager::get_singleton();
 	const Vector<String> extensions = gdext_man->get_loaded_extensions();
+	if (extensions.is_empty()) {
+		return;
+	}
+	Ref<ConfigFile> gdext_config;
+	gdext_config.instantiate();
+	Ref<Texture2D> reload_icon;
 	for (const String &extension_path : extensions) {
 		const Ref<GDExtension> gdextension = gdext_man->get_extension(extension_path);
 		ERR_CONTINUE(gdextension.is_null());
 		TreeItem *item = extension_list->create_item(root);
 		item->set_text(COLUMN_PATH, extension_path);
-		Ref<ConfigFile> gdext_config;
-		gdext_config.instantiate();
+		gdext_config->clear();
 		Error err = gdext_config->load(extension_path);
 		ERR_CONTINUE(err != OK);
 		item->set_text(COLUMN_MIN_VERSION, gdext_config->get_value("configuration", "compatibility_minimum", ""));
 		item->set_text(COLUMN_MAX_VERSION, gdext_config->get_value("configuration", "compatibility_maximum", ""));
 		if (gdextension->is_reloadable()) {
-			item->add_button(COLUMN_RELOAD, get_editor_theme_icon(SNAME("Reload")), COLUMN_RELOAD, false, TTRC("Reload Extension"));
+			if (reload_icon.is_null()) {
+				reload_icon = get_editor_theme_icon(SNAME("Reload"));
+			}
+			item->add_button(COLUMN_RELOAD, reload_icon, COLUMN_RELOAD, false, TTRC("Reload Extension"));
 		}
 		item->set_metadata(COLUMN_PATH, extension_path);
 	}
@@ -107,7 +115,7 @@ ProjectSettingsGDExtension::ProjectSettingsGDExtension() {
 	// Create the title label.
 	HBoxContainer *title_hb = memnew(HBoxContainer);
 	Label *label = memnew(Label(TTRC("Installed GDExtensions:")));
-	label->set_theme_type_variation("HeaderSmall");
+	label->set_theme_type_variation(SNAME("HeaderSmall"));
 	title_hb->add_child(label);
 	title_hb->add_spacer();
 	add_child(title_hb);
@@ -115,7 +123,7 @@ ProjectSettingsGDExtension::ProjectSettingsGDExtension() {
 	extension_list = memnew(Tree);
 	extension_list->set_v_size_flags(SIZE_EXPAND_FILL);
 	extension_list->set_hide_root(true);
-	extension_list->set_theme_type_variation("TreeTable");
+	extension_list->set_theme_type_variation(SNAME("TreeTable"));
 	extension_list->set_hide_folding(true);
 	// Configure tree columns.
 	extension_list->set_columns(COLUMN_MAX);

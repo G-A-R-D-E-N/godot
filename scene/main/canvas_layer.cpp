@@ -57,10 +57,11 @@ void CanvasLayer::set_visible(bool p_visible) {
 	visible = p_visible;
 	emit_signal(SceneStringName(visibility_changed));
 
+	RenderingServer *rs = RenderingServer::get_singleton();
 	for (int i = 0; i < get_child_count(); i++) {
 		CanvasItem *c = Object::cast_to<CanvasItem>(get_child(i));
 		if (c) {
-			RenderingServer::get_singleton()->canvas_item_set_visible(c->get_canvas_item(), p_visible && c->is_visible());
+			rs->canvas_item_set_visible(c->get_canvas_item(), p_visible && c->is_visible());
 
 			c->_propagate_visibility_changed(p_visible);
 		}
@@ -182,13 +183,15 @@ void CanvasLayer::_notification(int p_what) {
 			vp->_canvas_layer_add(this);
 			viewport = vp->get_viewport_rid();
 
-			RenderingServer::get_singleton()->viewport_attach_canvas(viewport, canvas);
-			RenderingServer::get_singleton()->viewport_set_canvas_transform(viewport, canvas, transform);
+			RenderingServer *rs = RenderingServer::get_singleton();
+			rs->viewport_attach_canvas(viewport, canvas);
+			rs->viewport_set_canvas_transform(viewport, canvas, transform);
 			_update_follow_viewport();
 
 			if (vp) {
-				get_parent()->connect(SNAME("child_order_changed"), callable_mp(vp, &Viewport::canvas_parent_mark_dirty).bind(get_parent()), CONNECT_REFERENCE_COUNTED);
-				vp->canvas_parent_mark_dirty(get_parent());
+				Node *parent = get_parent();
+				parent->connect(SNAME("child_order_changed"), callable_mp(vp, &Viewport::canvas_parent_mark_dirty).bind(parent), CONNECT_REFERENCE_COUNTED);
+				vp->canvas_parent_mark_dirty(parent);
 			}
 		} break;
 
@@ -227,9 +230,11 @@ RID CanvasLayer::get_viewport() const {
 
 void CanvasLayer::set_custom_viewport(Node *p_viewport) {
 	ERR_FAIL_NULL_MSG(p_viewport, "Cannot set viewport to nullptr.");
-	if (is_inside_tree()) {
+	const bool inside_tree = is_inside_tree();
+	RenderingServer *rs = inside_tree ? RenderingServer::get_singleton() : nullptr;
+	if (inside_tree) {
 		vp->_canvas_layer_remove(this);
-		RenderingServer::get_singleton()->viewport_remove_canvas(viewport, canvas);
+		rs->viewport_remove_canvas(viewport, canvas);
 		viewport = RID();
 	}
 
@@ -241,7 +246,7 @@ void CanvasLayer::set_custom_viewport(Node *p_viewport) {
 		custom_viewport_id = ObjectID();
 	}
 
-	if (is_inside_tree()) {
+	if (inside_tree) {
 		if (custom_viewport) {
 			vp = custom_viewport;
 		} else {
@@ -251,9 +256,9 @@ void CanvasLayer::set_custom_viewport(Node *p_viewport) {
 		vp->_canvas_layer_add(this);
 		viewport = vp->get_viewport_rid();
 
-		RenderingServer::get_singleton()->viewport_attach_canvas(viewport, canvas);
-		RenderingServer::get_singleton()->viewport_set_canvas_stacking(viewport, canvas, layer, get_index());
-		RenderingServer::get_singleton()->viewport_set_canvas_transform(viewport, canvas, transform);
+		rs->viewport_attach_canvas(viewport, canvas);
+		rs->viewport_set_canvas_stacking(viewport, canvas, layer, get_index());
+		rs->viewport_set_canvas_transform(viewport, canvas, transform);
 	}
 }
 
@@ -361,6 +366,7 @@ CanvasLayer::CanvasLayer() {
 }
 
 CanvasLayer::~CanvasLayer() {
-	ERR_FAIL_NULL(RenderingServer::get_singleton());
-	RS::get_singleton()->free_rid(canvas);
+	RenderingServer *rs = RenderingServer::get_singleton();
+	ERR_FAIL_NULL(rs);
+	rs->free_rid(canvas);
 }

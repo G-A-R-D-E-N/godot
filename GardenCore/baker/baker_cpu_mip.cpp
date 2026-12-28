@@ -83,16 +83,17 @@ float read_source_texel_channel(const SourceView &p_view, int p_x, int p_y) {
 	const int64_t idx = cy * int64_t(p_view.width) + cx;
 	const int64_t total_size = int64_t(p_view.size);
 
+	const float *unorm_lut = get_unorm8_lut();
 	switch (p_view.format) {
 		case SRC_FMT_R8:
-			return idx < total_size ? static_cast<float>(p_view.data[idx]) / 255.0f : 0.0f;
+			return idx < total_size ? unorm_lut[p_view.data[idx]] : 0.0f;
 		case SRC_FMT_RG8: {
 			const int64_t off = idx * 2 + (p_view.channel & 1);
-			return off < total_size ? static_cast<float>(p_view.data[off]) / 255.0f : 0.0f;
+			return off < total_size ? unorm_lut[p_view.data[off]] : 0.0f;
 		}
 		case SRC_FMT_RGBA8: {
 			const int64_t off = idx * 4 + (p_view.channel & 3);
-			return off < total_size ? static_cast<float>(p_view.data[off]) / 255.0f : 0.0f;
+			return off < total_size ? unorm_lut[p_view.data[off]] : 0.0f;
 		}
 		case SRC_FMT_RGBAF: {
 			const int64_t off = (idx * 4 + (p_view.channel & 3)) * 4;
@@ -270,35 +271,69 @@ double compute_filtered_coverage(const MipLevelRGBAF &p_mip, float p_scale, floa
 	const float *rgba = p_mip.rgba.ptr();
 	int64_t passed = 0;
 	for (int y = 0; y < h; y++) {
-		const int ym = (y - 1 + h) % h;
-		const int yp = (y + 1) % h;
+		const int ym = (y == 0) ? (h - 1) : (y - 1);
+		const int yp = (y + 1 == h) ? 0 : (y + 1);
+		const int row = y * w;
+		const int row_m = ym * w;
+		const int row_p = yp * w;
 		for (int x = 0; x < w; x++) {
-			const int xm = (x - 1 + w) % w;
-			const int xp = (x + 1) % w;
-			const float c = rgba[(y * w + x) * 4 + 3];
-			const float l = rgba[(y * w + xm) * 4 + 3];
-			const float r = rgba[(y * w + xp) * 4 + 3];
-			const float u = rgba[(ym * w + x) * 4 + 3];
-			const float d = rgba[(yp * w + x) * 4 + 3];
-			const float ul = rgba[(ym * w + xm) * 4 + 3];
-			const float ur = rgba[(ym * w + xp) * 4 + 3];
-			const float dl = rgba[(yp * w + xm) * 4 + 3];
-			const float dr = rgba[(yp * w + xp) * 4 + 3];
+			const int xm = (x == 0) ? (w - 1) : (x - 1);
+			const int xp = (x + 1 == w) ? 0 : (x + 1);
+			const float c = rgba[(row + x) * 4 + 3];
+			const float l = rgba[(row + xm) * 4 + 3];
+			const float r = rgba[(row + xp) * 4 + 3];
+			const float u = rgba[(row_m + x) * 4 + 3];
+			const float d = rgba[(row_p + x) * 4 + 3];
+			const float ul = rgba[(row_m + xm) * 4 + 3];
+			const float ur = rgba[(row_m + xp) * 4 + 3];
+			const float dl = rgba[(row_p + xm) * 4 + 3];
+			const float dr = rgba[(row_p + xp) * 4 + 3];
 
-			const float q[4] = {
-				0.5625f * c + 0.1875f * (l + u) + 0.0625f * ul,
-				0.5625f * c + 0.1875f * (r + u) + 0.0625f * ur,
-				0.5625f * c + 0.1875f * (l + d) + 0.0625f * dl,
-				0.5625f * c + 0.1875f * (r + d) + 0.0625f * dr,
-			};
-			for (int qi = 0; qi < 4; qi++) {
-				if (clamp01(q[qi] * p_scale) >= p_threshold) {
-					passed++;
-				}
-			}
+			const float q0 = 0.5625f * c + 0.1875f * (l + u) + 0.0625f * ul;
+			const float q1 = 0.5625f * c + 0.1875f * (r + u) + 0.0625f * ur;
+			const float q2 = 0.5625f * c + 0.1875f * (l + d) + 0.0625f * dl;
+			const float q3 = 0.5625f * c + 0.1875f * (r + d) + 0.0625f * dr;
+			passed += (clamp01(q0 * p_scale) >= p_threshold) ? 1 : 0;
+			passed += (clamp01(q1 * p_scale) >= p_threshold) ? 1 : 0;
+			passed += (clamp01(q2 * p_scale) >= p_threshold) ? 1 : 0;
+			passed += (clamp01(q3 * p_scale) >= p_threshold) ? 1 : 0;
 		}
 	}
 	return static_cast<double>(passed) / static_cast<double>(4 * int64_t(w) * int64_t(h));
+}
+
+void build_filtered_sub_alphas(const MipLevelRGBAF &p_mip, Vector<float> &r_sub_alphas) {
+	const int w = p_mip.width;
+	const int h = p_mip.height;
+	const float *rgba = p_mip.rgba.ptr();
+	r_sub_alphas.resize(w * h * 4);
+	float *out = r_sub_alphas.ptrw();
+	for (int y = 0; y < h; y++) {
+		const int ym = (y == 0) ? (h - 1) : (y - 1);
+		const int yp = (y + 1 == h) ? 0 : (y + 1);
+		const int row = y * w;
+		const int row_m = ym * w;
+		const int row_p = yp * w;
+		for (int x = 0; x < w; x++) {
+			const int xm = (x == 0) ? (w - 1) : (x - 1);
+			const int xp = (x + 1 == w) ? 0 : (x + 1);
+			const float c = rgba[(row + x) * 4 + 3];
+			const float l = rgba[(row + xm) * 4 + 3];
+			const float r = rgba[(row + xp) * 4 + 3];
+			const float u = rgba[(row_m + x) * 4 + 3];
+			const float d = rgba[(row_p + x) * 4 + 3];
+			const float ul = rgba[(row_m + xm) * 4 + 3];
+			const float ur = rgba[(row_m + xp) * 4 + 3];
+			const float dl = rgba[(row_p + xm) * 4 + 3];
+			const float dr = rgba[(row_p + xp) * 4 + 3];
+
+			const int oi = (row + x) * 4;
+			out[oi + 0] = 0.5625f * c + 0.1875f * (l + u) + 0.0625f * ul;
+			out[oi + 1] = 0.5625f * c + 0.1875f * (r + u) + 0.0625f * ur;
+			out[oi + 2] = 0.5625f * c + 0.1875f * (l + d) + 0.0625f * dl;
+			out[oi + 3] = 0.5625f * c + 0.1875f * (r + d) + 0.0625f * dr;
+		}
+	}
 }
 
 void preserve_alpha_coverage(MipPyramid &r_pyramid, float p_threshold) {
@@ -306,15 +341,24 @@ void preserve_alpha_coverage(MipPyramid &r_pyramid, float p_threshold) {
 		return;
 	}
 	const double target_cov = compute_filtered_coverage(r_pyramid.levels[0], 1.0f, p_threshold);
+	Vector<float> sub_alphas;
 	for (int k = 1; k < r_pyramid.levels.size(); k++) {
 		MipLevelRGBAF &mip = r_pyramid.levels.write[k];
+		build_filtered_sub_alphas(mip, sub_alphas);
+		const float *sub_ptr = sub_alphas.ptr();
+		const int sub_count = sub_alphas.size();
+		const double inv_sub_count = 1.0 / static_cast<double>(sub_count);
 		float lo = 0.0f;
 		float hi = 16.0f;
 		float best_scale = 1.0f;
 		double best_err = 1e9;
 		for (int step = 0; step < 16; step++) {
 			const float mid = 0.5f * (lo + hi);
-			const double cov = compute_filtered_coverage(mip, mid, p_threshold);
+			int64_t passed = 0;
+			for (int i = 0; i < sub_count; i++) {
+				passed += (clamp01(sub_ptr[i] * mid) >= p_threshold) ? 1 : 0;
+			}
+			const double cov = static_cast<double>(passed) * inv_sub_count;
 			const double err = std::abs(cov - target_cov);
 			if (err < best_err) {
 				best_err = err;
@@ -382,16 +426,16 @@ void assemble_pack_mip0_fast_rgba8(const uint8_t *p_src, int64_t p_texels, uint3
 			const int64_t o = i * 4;
 			const float nx = unorm_lut[p_src[o + 0]] * 2.0f - 1.0f;
 			const float ny = unorm_lut[p_src[o + 1]] * 2.0f - 1.0f;
-			const float nz = std::sqrt(std::max(0.0f, 1.0f - nx * nx - ny * ny));
-			const float len = std::sqrt(nx * nx + ny * ny + nz * nz);
-			if (len > 1e-6f) {
-				r_dst[o + 0] = nx / len;
-				r_dst[o + 1] = ny / len;
-				r_dst[o + 2] = nz / len;
+			const float xy2 = nx * nx + ny * ny;
+			if (xy2 <= 1.0f) {
+				r_dst[o + 0] = nx;
+				r_dst[o + 1] = ny;
+				r_dst[o + 2] = std::sqrt(1.0f - xy2);
 			} else {
-				r_dst[o + 0] = 0.0f;
-				r_dst[o + 1] = 0.0f;
-				r_dst[o + 2] = 1.0f;
+				const float inv_len = 1.0f / std::sqrt(xy2);
+				r_dst[o + 0] = nx * inv_len;
+				r_dst[o + 1] = ny * inv_len;
+				r_dst[o + 2] = 0.0f;
 			}
 			r_dst[o + 3] = unorm_lut[p_src[o + 3]];
 		}
@@ -556,10 +600,11 @@ void apply_toksvig_specular_aa(MipPyramid &r_roughness_pyramid, const Vector<uin
 	normal_mip0.rgba.resize(p_normal_w * p_normal_h * 4);
 	float *dst = normal_mip0.rgba.ptrw();
 	const uint8_t *src = p_normal_rgba8.ptr();
+	const float *unorm_lut = get_unorm8_lut();
 	const int bpp = (p_normal_rgba8.size() >= p_normal_w * p_normal_h * 4) ? 4 : 2;
 	for (int i = 0; i < p_normal_w * p_normal_h; i++) {
-		const float nx = (static_cast<float>(src[i * bpp + 0]) / 255.0f) * 2.0f - 1.0f;
-		const float ny = (static_cast<float>(src[i * bpp + 1]) / 255.0f) * 2.0f - 1.0f;
+		const float nx = unorm_lut[src[i * bpp + 0]] * 2.0f - 1.0f;
+		const float ny = unorm_lut[src[i * bpp + 1]] * 2.0f - 1.0f;
 		const float nz = std::sqrt(std::max(0.0f, 1.0f - nx * nx - ny * ny));
 		dst[i * 4 + 0] = nx;
 		dst[i * 4 + 1] = ny;
@@ -570,21 +615,49 @@ void apply_toksvig_specular_aa(MipPyramid &r_roughness_pyramid, const Vector<uin
 	MipPyramid normal_pyr;
 	build_mip_pyramid(normal_mip0, MIP_FLAG_NORMAL, 0.0f, normal_pyr);
 
+	Vector<int> x_map;
 	for (int k = 1; k < r_roughness_pyramid.levels.size(); k++) {
 		MipLevelRGBAF &rmip = r_roughness_pyramid.levels.write[k];
 		const int n_idx = std::min(k, static_cast<int>(normal_pyr.normal_lengths.size()) - 1);
 		const MipLevelRGBAF &nmip = normal_pyr.levels[n_idx];
-		const Vector<float> &nlen = normal_pyr.normal_lengths[n_idx];
+		const float *nlen_ptr = normal_pyr.normal_lengths[n_idx].ptr();
 		float *rptr = rmip.rgba.ptrw();
+		if (nmip.width == rmip.width && nmip.height == rmip.height) {
+			const int count = rmip.width * rmip.height;
+			for (int i = 0; i < count; i++) {
+				const float r = nlen_ptr[i];
+				const int oi = i * 4 + 1;
+				const float rough = clamp01(rptr[oi]);
+				if (r >= 0.9999f) {
+					rptr[oi] = rough;
+				} else {
+					const float v = 0.25f * (1.0f - r * r) / std::max(3.0f * r - r * r * r, 1e-6f);
+					rptr[oi] = std::min(1.0f, std::sqrt(rough * rough + std::min(p_var_scale * v, p_max_var)));
+				}
+			}
+			continue;
+		}
+		const int rw_safe = std::max(1, rmip.width);
+		const int rh_safe = std::max(1, rmip.height);
+		x_map.resize(rmip.width);
+		int *x_map_ptr = x_map.ptrw();
+		for (int x = 0; x < rmip.width; x++) {
+			x_map_ptr[x] = std::min(nmip.width - 1, (x * nmip.width) / rw_safe);
+		}
 		for (int y = 0; y < rmip.height; y++) {
-			const int ny = std::min(nmip.height - 1, (y * nmip.height) / std::max(1, rmip.height));
+			const int ny = std::min(nmip.height - 1, (y * nmip.height) / rh_safe);
+			const float *nlen_row = nlen_ptr + ny * nmip.width;
+			float *rrow = rptr + y * rmip.width * 4;
 			for (int x = 0; x < rmip.width; x++) {
-				const int nx = std::min(nmip.width - 1, (x * nmip.width) / std::max(1, rmip.width));
-				const float r = nlen[ny * nmip.width + nx];
-				const float v = (r >= 0.9999f) ? 0.0f : (0.25f * (1.0f - r * r) / std::max(3.0f * r - r * r * r, 1e-6f));
-				const int oi = (y * rmip.width + x) * 4;
-				const float rough = clamp01(rptr[oi + 1]); // Green channel in OpenPBR ORM / R-G roughness packing
-				rptr[oi + 1] = std::min(1.0f, std::sqrt(rough * rough + std::min(p_var_scale * v, p_max_var)));
+				const float r = nlen_row[x_map_ptr[x]];
+				const int oi = x * 4 + 1;
+				const float rough = clamp01(rrow[oi]);
+				if (r >= 0.9999f) {
+					rrow[oi] = rough;
+				} else {
+					const float v = 0.25f * (1.0f - r * r) / std::max(3.0f * r - r * r * r, 1e-6f);
+					rrow[oi] = std::min(1.0f, std::sqrt(rough * rough + std::min(p_var_scale * v, p_max_var)));
+				}
 			}
 		}
 	}
@@ -598,26 +671,29 @@ void finalize_mip_to_rgba8(const MipLevelRGBAF &p_level, uint32_t p_mip_flags, V
 	const bool is_srgb = (p_mip_flags & MIP_FLAG_SRGB) != 0;
 	const bool is_normal = (p_mip_flags & MIP_FLAG_NORMAL) != 0;
 
-	for (int i = 0; i < count; i++) {
-		const float r = src[i * 4 + 0];
-		const float g = src[i * 4 + 1];
-		const float b = src[i * 4 + 2];
-		const float a = src[i * 4 + 3];
-		if (is_normal) {
-			dst[i * 4 + 0] = quantize_unorm8(r * 0.5f + 0.5f);
-			dst[i * 4 + 1] = quantize_unorm8(g * 0.5f + 0.5f);
-			dst[i * 4 + 2] = quantize_unorm8(b * 0.5f + 0.5f);
-			dst[i * 4 + 3] = quantize_unorm8(a);
-		} else if (is_srgb) {
-			dst[i * 4 + 0] = quantize_unorm8(linear_to_srgb(r));
-			dst[i * 4 + 1] = quantize_unorm8(linear_to_srgb(g));
-			dst[i * 4 + 2] = quantize_unorm8(linear_to_srgb(b));
-			dst[i * 4 + 3] = quantize_unorm8(a);
-		} else {
-			dst[i * 4 + 0] = quantize_unorm8(r);
-			dst[i * 4 + 1] = quantize_unorm8(g);
-			dst[i * 4 + 2] = quantize_unorm8(b);
-			dst[i * 4 + 3] = quantize_unorm8(a);
+	if (is_normal) {
+		for (int i = 0; i < count; i++) {
+			const int o = i * 4;
+			dst[o + 0] = quantize_unorm8(src[o + 0] * 0.5f + 0.5f);
+			dst[o + 1] = quantize_unorm8(src[o + 1] * 0.5f + 0.5f);
+			dst[o + 2] = quantize_unorm8(src[o + 2] * 0.5f + 0.5f);
+			dst[o + 3] = quantize_unorm8(src[o + 3]);
+		}
+	} else if (is_srgb) {
+		for (int i = 0; i < count; i++) {
+			const int o = i * 4;
+			dst[o + 0] = quantize_unorm8(linear_to_srgb(src[o + 0]));
+			dst[o + 1] = quantize_unorm8(linear_to_srgb(src[o + 1]));
+			dst[o + 2] = quantize_unorm8(linear_to_srgb(src[o + 2]));
+			dst[o + 3] = quantize_unorm8(src[o + 3]);
+		}
+	} else {
+		for (int i = 0; i < count; i++) {
+			const int o = i * 4;
+			dst[o + 0] = quantize_unorm8(src[o + 0]);
+			dst[o + 1] = quantize_unorm8(src[o + 1]);
+			dst[o + 2] = quantize_unorm8(src[o + 2]);
+			dst[o + 3] = quantize_unorm8(src[o + 3]);
 		}
 	}
 }
@@ -643,20 +719,33 @@ void rebuild_linear_mips_tail_rgba8(const LinearMipsTailJob &p_job, Vector<Vecto
 
 	const float *srgb_lut = get_srgb_u8_to_linear_lut();
 	const float *unorm_lut = get_unorm8_lut();
-	for (int i = 0; i < w0 * h0; i++) {
-		const int off = i * 4;
-		const uint8_t r = (off + 0 < chain_size) ? chain[off + 0] : 0;
-		const uint8_t g = (off + 1 < chain_size) ? chain[off + 1] : 0;
-		const uint8_t b = (off + 2 < chain_size) ? chain[off + 2] : 0;
-		const uint8_t a = (off + 3 < chain_size) ? chain[off + 3] : 255;
-		m0_out[off + 0] = r;
-		m0_out[off + 1] = g;
-		m0_out[off + 2] = b;
-		m0_out[off + 3] = a;
-		m0_lin[off + 0] = srgb_lut[r];
-		m0_lin[off + 1] = srgb_lut[g];
-		m0_lin[off + 2] = srgb_lut[b];
-		m0_lin[off + 3] = unorm_lut[a];
+	const int m0_texels = w0 * h0;
+	const int m0_bytes = m0_texels * 4;
+	if (chain_size >= m0_bytes) {
+		std::memcpy(m0_out, chain, static_cast<size_t>(m0_bytes));
+		for (int i = 0; i < m0_texels; i++) {
+			const int off = i * 4;
+			m0_lin[off + 0] = srgb_lut[chain[off + 0]];
+			m0_lin[off + 1] = srgb_lut[chain[off + 1]];
+			m0_lin[off + 2] = srgb_lut[chain[off + 2]];
+			m0_lin[off + 3] = unorm_lut[chain[off + 3]];
+		}
+	} else {
+		for (int i = 0; i < m0_texels; i++) {
+			const int off = i * 4;
+			const uint8_t r = (off + 0 < chain_size) ? chain[off + 0] : 0;
+			const uint8_t g = (off + 1 < chain_size) ? chain[off + 1] : 0;
+			const uint8_t b = (off + 2 < chain_size) ? chain[off + 2] : 0;
+			const uint8_t a = (off + 3 < chain_size) ? chain[off + 3] : 255;
+			m0_out[off + 0] = r;
+			m0_out[off + 1] = g;
+			m0_out[off + 2] = b;
+			m0_out[off + 3] = a;
+			m0_lin[off + 0] = srgb_lut[r];
+			m0_lin[off + 1] = srgb_lut[g];
+			m0_lin[off + 2] = srgb_lut[b];
+			m0_lin[off + 3] = unorm_lut[a];
+		}
 	}
 
 	MipPyramid pyr;

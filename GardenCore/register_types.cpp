@@ -42,6 +42,7 @@
 #include "media/register_types.h"
 #include "rendering/gi_restir/register_types.h"
 #include "rendering/gi_restir_di/register_types.h"
+#include "rendering/upscaling/upscale_runtime.h"
 #endif
 
 void initialize_GardenCore_module(ModuleInitializationLevel p_level) {
@@ -53,6 +54,9 @@ void initialize_GardenCore_module(ModuleInitializationLevel p_level) {
 		if (PackedData::get_singleton() && !GpakPackSource::get_singleton()) {
 			PackedData::get_singleton()->add_pack_source(memnew(GpakPackSource));
 		}
+#ifdef RD_ENABLED
+		RendererRD::UpscaleRuntime::get_singleton().register_server_hooks();
+#endif
 	}
 	initialize_garden_texture_baker_module(p_level);
 #ifdef RD_ENABLED
@@ -65,6 +69,10 @@ void initialize_GardenCore_module(ModuleInitializationLevel p_level) {
 
 void uninitialize_GardenCore_module(ModuleInitializationLevel p_level) {
 #ifdef RD_ENABLED
+	if (p_level == MODULE_INITIALIZATION_LEVEL_CORE) {
+		RendererRD::UpscaleRuntime::get_singleton().unregister_server_hooks();
+		RendererRD::UpscaleRuntime::get_singleton().shutdown();
+	}
 	uninitialize_gi_restir_di_module(p_level);
 	uninitialize_gi_restir_module(p_level);
 	uninitialize_garden_media_module(p_level);

@@ -44,14 +44,14 @@ ColorChannelSelector::ColorChannelSelector() {
 	toggle_button->connect(SceneStringName(toggled), callable_mp(this, &ColorChannelSelector::on_toggled));
 	toggle_button->set_tooltip_text(TTRC("Toggle color channel preview selection."));
 	toggle_button->set_v_size_flags(Control::SIZE_SHRINK_BEGIN);
-	toggle_button->set_theme_type_variation("PreviewLightButton");
+	toggle_button->set_theme_type_variation(SNAME("PreviewLightButton"));
 	add_child(toggle_button);
 
 	panel = memnew(PanelContainer);
 	panel->hide();
 
 	HBoxContainer *container = memnew(HBoxContainer);
-	container->add_theme_constant_override("separation", 0);
+	container->add_theme_constant_override(SNAME("separation"), 0);
 
 	create_button(0, "R", container);
 	create_button(1, "G", container);
@@ -70,14 +70,15 @@ void ColorChannelSelector::_notification(int p_what) {
 	if (p_what == NOTIFICATION_THEME_CHANGED) {
 		// PanelContainer's background is invisible in the editor. We need a background.
 		// And we need this in turn because buttons don't look good without background (for example, hover is transparent).
-		Ref<StyleBox> bg_style = get_theme_stylebox(SceneStringName(panel), "TabContainer");
+		Ref<StyleBox> bg_style = get_theme_stylebox(SceneStringName(panel), SNAME("TabContainer"));
 		ERR_FAIL_COND(bg_style.is_null());
 		bg_style = bg_style->duplicate();
 		// The default content margin makes the widget become a bit too large. It should be like mini-toolbar.
-		bg_style->set_content_margin(SIDE_LEFT, 1.0f * EDSCALE);
-		bg_style->set_content_margin(SIDE_RIGHT, 1.0f * EDSCALE);
-		bg_style->set_content_margin(SIDE_TOP, 1.0f * EDSCALE);
-		bg_style->set_content_margin(SIDE_BOTTOM, 1.0f * EDSCALE);
+		const float margin = 1.0f * EDSCALE;
+		bg_style->set_content_margin(SIDE_LEFT, margin);
+		bg_style->set_content_margin(SIDE_RIGHT, margin);
+		bg_style->set_content_margin(SIDE_TOP, margin);
+		bg_style->set_content_margin(SIDE_BOTTOM, margin);
 		panel->add_theme_style_override(SceneStringName(panel), bg_style);
 
 		Ref<Texture2D> icon = get_editor_theme_icon(SNAME("TexturePreviewChannels"));
@@ -94,15 +95,15 @@ void ColorChannelSelector::set_available_channels_mask(uint32_t p_mask) {
 }
 
 void ColorChannelSelector::on_channel_button_toggled(bool p_unused_pressed) {
-	emit_signal("selected_channels_changed");
+	emit_signal(SNAME("selected_channels_changed"));
 }
 
 uint32_t ColorChannelSelector::get_selected_channels_mask() const {
 	uint32_t mask = 0;
 	for (unsigned int i = 0; i < CHANNEL_COUNT; ++i) {
 		Button *button = channel_buttons[i];
-		if (button->is_visible() && channel_buttons[i]->is_pressed()) {
-			mask |= (1 << i);
+		if (button->is_visible() && button->is_pressed()) {
+			mask |= (1u << i);
 		}
 	}
 	return mask;
@@ -130,7 +131,7 @@ void ColorChannelSelector::create_button(unsigned int p_channel_index, const Str
 	button->set_pressed(true);
 
 	// Don't show focus, it stands out too much and remains visible which can be confusing.
-	button->add_theme_style_override("focus", memnew(StyleBoxEmpty));
+	button->add_theme_style_override(SNAME("focus"), memnew(StyleBoxEmpty));
 
 	// Make it look similar to toolbar buttons.
 	button->set_theme_type_variation(SceneStringName(FlatButton));

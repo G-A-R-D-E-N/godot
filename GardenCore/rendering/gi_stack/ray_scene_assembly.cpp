@@ -130,7 +130,7 @@ bool RayScene::_prepare_referenced_meshes(const Vector3 &p_camera_position, uint
 		} else if (captured) {
 			cpu_blas_builds_frame++;
 		}
-		if (!assembled_meshes.has(geometry->data->base)) {
+		if (!mesh->assembled) {
 			need_assembly = true;
 		}
 		r_referenced.push_back(geometry->data->base);
@@ -183,6 +183,7 @@ bool RayScene::_try_assemble_incremental(const LocalVector<RID> &p_meshes) {
 	delta_uvs.reserve(add_tris);
 	for (uint32_t m = 0; m < added.size(); m++) {
 		assembled_meshes.insert(added_rids[m]);
+		added[m]->assembled = true;
 		_append_mesh_to_buffers(added[m], blas_nodes, triangles, delta_uvs);
 	}
 
@@ -204,16 +205,20 @@ void RayScene::_assemble(const LocalVector<RID> &p_meshes) {
 	blas_nodes.clear();
 	triangles.clear();
 	assembled_meshes.clear();
+	for (KeyValue<RID, MeshEntry> &entry : meshes) {
+		entry.value.assembled = false;
+	}
 	dead_assembled_triangles = 0;
 	LocalVector<MeshEntry *> unique;
 	uint32_t node_total = 0;
 	uint32_t triangle_total = 0;
 	for (const RID &rid : p_meshes) {
 		MeshEntry *mesh = meshes.getptr(rid);
-		if (!mesh || !mesh->built || assembled_meshes.has(rid)) {
+		if (!mesh || !mesh->built || mesh->assembled) {
 			continue;
 		}
 		assembled_meshes.insert(rid);
+		mesh->assembled = true;
 		unique.push_back(mesh);
 		node_total += mesh->nodes.size();
 		triangle_total += mesh->bvh_triangles.size();
@@ -245,14 +250,14 @@ void RayScene::_assemble(const LocalVector<RID> &p_meshes) {
 	assembly_dirty = false;
 }
 
-void RayScene::_upload_materials_if_changed() {
+bool RayScene::_upload_materials_if_changed() {
 	if (materials.is_empty()) {
 		materials.push_back(Material());
 	}
 	const size_t byte_size = materials.size() * sizeof(Material);
 	const uint32_t mat_hash = hash_murmur3_buffer(materials.ptr(), byte_size);
 	if (material_buffer.is_valid() && material_buffer_hash == mat_hash && material_buffer_uploaded.size() == materials.size() && memcmp(material_buffer_uploaded.ptr(), materials.ptr(), byte_size) == 0) {
-		return;
+		return false;
 	}
 	material_buffer_uploaded.clear();
 	_ensure_buffer(material_buffer, material_capacity, materials.size(), sizeof(Material), "Ray Scene Materials");
@@ -260,6 +265,7 @@ void RayScene::_upload_materials_if_changed() {
 		material_buffer_hash = mat_hash;
 		material_buffer_uploaded = materials;
 	}
+	return true;
 }
 
 uint32_t RayScene::_light_tracker_begin(bool p_reset_on, uint64_t p_frame) {

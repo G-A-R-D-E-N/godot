@@ -70,23 +70,11 @@ Size2 PanelContainer::get_inner_combined_maximum_size() const {
 }
 
 Vector<int> PanelContainer::get_allowed_size_flags_horizontal() const {
-	Vector<int> flags;
-	flags.append(SIZE_FILL);
-	flags.append(SIZE_SHRINK_BEGIN);
-	flags.append(SIZE_SHRINK_CENTER);
-	flags.append(SIZE_SHRINK_END);
-	flags.append(SIZE_MAXIMIZE);
-	return flags;
+	return { SIZE_FILL, SIZE_SHRINK_BEGIN, SIZE_SHRINK_CENTER, SIZE_SHRINK_END, SIZE_MAXIMIZE };
 }
 
 Vector<int> PanelContainer::get_allowed_size_flags_vertical() const {
-	Vector<int> flags;
-	flags.append(SIZE_FILL);
-	flags.append(SIZE_SHRINK_BEGIN);
-	flags.append(SIZE_SHRINK_CENTER);
-	flags.append(SIZE_SHRINK_END);
-	flags.append(SIZE_MAXIMIZE);
-	return flags;
+	return { SIZE_FILL, SIZE_SHRINK_BEGIN, SIZE_SHRINK_CENTER, SIZE_SHRINK_END, SIZE_MAXIMIZE };
 }
 
 void PanelContainer::_notification(int p_what) {
@@ -104,13 +92,14 @@ void PanelContainer::_notification(int p_what) {
 				ofs += theme_cache.panel_style->get_offset();
 			}
 
+			const Rect2 child_rect(ofs, size);
 			for (int i = 0; i < get_child_count(); i++) {
 				Control *c = as_sortable_control(get_child(i));
 				if (!c) {
 					continue;
 				}
 
-				fit_child_in_rect(c, Rect2(ofs, size));
+				fit_child_in_rect(c, child_rect);
 			}
 		} break;
 	}

@@ -33,6 +33,7 @@
 #include "GardenCore/rendering/pt_denoiser/pt_denoiser.h"
 #include "GardenCore/rendering/pt_denoiser/pt_denoiser_sl_abi.h"
 
+#include "core/math/projection.h"
 #include "core/math/vector2i.h"
 #include "core/string/ustring.h"
 #include "servers/rendering/rendering_device.h"
@@ -69,9 +70,7 @@ private:
 	static_assert(sizeof(PackParamsUbo) == 96);
 
 	void *dll_handle = nullptr;
-	String plugin_dir;
 	bool load_attempted = false;
-	bool sl_initialized = false;
 	bool sl_device_bound = false;
 	bool banner_printed = false;
 	bool viewport_failed = false;
@@ -80,18 +79,11 @@ private:
 	// buffer's denoiser gets its own handle for its whole lifetime.
 	uint32_t viewport_id = 0;
 
-	SlAbi::SlInitFn fn_sl_init = nullptr;
-	SlAbi::SlShutdownFn fn_sl_shutdown = nullptr;
-	SlAbi::SlSetVulkanInfoFn fn_sl_set_vulkan_info = nullptr;
-	SlAbi::SlIsFeatureSupportedFn fn_sl_is_feature_supported = nullptr;
 	SlAbi::SlGetNewFrameTokenFn fn_sl_get_new_frame_token = nullptr;
 	SlAbi::SlSetConstantsFn fn_sl_set_constants = nullptr;
 	SlAbi::SlSetTagForFrameFn fn_sl_set_tag_for_frame = nullptr;
 	SlAbi::SlEvaluateFeatureFn fn_sl_evaluate_feature = nullptr;
-	SlAbi::SlGetFeatureFunctionFn fn_sl_get_feature_function = nullptr;
 	SlAbi::SlDLSSDSetOptionsFn fn_sl_dlssd_set_options = nullptr;
-	SlAbi::SlHookVkPresentFn fn_sl_hook_vk_present = nullptr;
-	SlAbi::SlHookVkAfterPresentFn fn_sl_hook_vk_after_present = nullptr;
 	SlAbi::SlFreeResourcesFn fn_sl_free_resources = nullptr;
 
 	Size2i allocated_size;
@@ -106,6 +98,11 @@ private:
 	RID in_roughness;
 	RID in_spec_hit_dist;
 	RID in_mv;
+	SlAbi::Resource res_in_mv;
+	SlAbi::Resource res_in_color;
+	SlAbi::Resource res_in_normals;
+	SlAbi::Resource res_in_roughness;
+	SlAbi::Resource res_in_spec_hit_dist;
 	RID out_color;
 	RID dummy_black;
 	RID eval_status_buf;
@@ -117,7 +114,7 @@ private:
 	bool _ensure_pack_pipeline(RD *p_rd);
 	bool _sync_textures(RD *p_rd, const Size2i &p_size);
 	void _release_textures(RD *p_rd);
-	bool _dispatch_pack(RD *p_rd, const PtDenoiser::FrameInputs &p_inputs, const PtDenoiser::Config &p_config);
+	bool _dispatch_pack(RD *p_rd, const PtDenoiser::FrameInputs &p_inputs, const PtDenoiser::Config &p_config, const Projection &p_clip_to_prev);
 	RID _prepare_add_emission_set(const PtDenoiser::FrameInputs &p_inputs);
 	void _dispatch_add_emission(RD *p_rd, const PtDenoiser::FrameInputs &p_inputs, RID p_set);
 	SlAbi::Resource _make_vk_resource(RD *p_rd, RID p_tex, const Size2i &p_size, uint32_t p_vk_layout) const;

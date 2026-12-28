@@ -2038,7 +2038,7 @@ void RenderForwardClustered::_process_ssr(Ref<RenderSceneBuffersRD> p_render_buf
 	temporal.cur_to_prev = rb_data->ss_effects_data.ssr_last_frame_transform.affine_inverse() * p_transform;
 	temporal.frame = uint32_t(RSG::rasterizer->get_frame_number() & 1023);
 	temporal.validate_source = GLOBAL_GET_CACHED(bool, "rendering/environment/screen_space_lighting/temporal_validation");
-	temporal.history_valid = !p_render_buffers->get_history_discard();
+	temporal.history_valid = rb_data->ss_effects_data.ssr.output_valid && !p_render_buffers->get_history_discard();
 	temporal.write_hit_distance = get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_SSR_HIT_DISTANCE || GLOBAL_GET_CACHED(bool, "rendering/global_illumination/path_tracing/signal_buffers");
 	rb_data->ss_effects_data.ssr_last_frame_transform = p_transform;
 
@@ -2104,9 +2104,8 @@ void RenderForwardClustered::_process_ssgi(Ref<RenderSceneBuffersRD> p_render_bu
 	settings.debug_mode = get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_SSGI_TERMINATION ? 1 : (get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_SSGI_CONFIDENCE ? 2 : 0);
 	rb_data->ss_effects_data.ssgi_last_frame_transform = p_transform;
 	rb_data->ss_effects_data.ssgi_last_frame_intensity = settings.intensity;
-	rb_data->ss_effects_data.ssgi_history = settings.debug_mode == 0 && GLOBAL_GET_CACHED(bool, "rendering/environment/ssgi/temporal");
-
 	ss_effects->screen_space_gi(p_render_buffers, rb_data->ss_effects_data.ssgi, p_normal_slices, *copy_effects, settings);
+	rb_data->ss_effects_data.ssgi_history = rb_data->ss_effects_data.ssgi.output_valid && settings.debug_mode == 0 && GLOBAL_GET_CACHED(bool, "rendering/environment/ssgi/temporal");
 }
 
 RID RenderForwardClustered::_get_ss_indirect_output(Ref<RenderSceneBuffersRD> p_render_buffers, const Ref<RenderBufferDataForwardClustered> &p_rb_data, int p_view) const {
@@ -5172,6 +5171,7 @@ RID RenderForwardClustered::_setup_render_pass_uniform_set(RenderListType p_rend
 	p_samplers.append_uniforms(uniforms, 12);
 
 	const RID default_black = texture_storage->texture_rd_get_default(is_multiview ? RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_BLACK : RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
+	const RID default_transparent = texture_storage->texture_rd_get_default(is_multiview ? RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_TRANSPARENT : RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_TRANSPARENT);
 	const RID default_normal = texture_storage->texture_rd_get_default(is_multiview ? RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_NORMAL : RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_NORMAL);
 	{
 		RID texture = (rb.is_valid() && rb->has_texture(RB_SCOPE_BUFFERS, RB_TEX_BACK_DEPTH))
@@ -5233,12 +5233,11 @@ RID RenderForwardClustered::_setup_render_pass_uniform_set(RenderListType p_rend
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 34, ss_diffuse.is_valid() ? ss_diffuse : default_black));
 	}
 	{
-		const RID default_transparent = texture_storage->texture_rd_get_default(is_multiview ? RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_TRANSPARENT : RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_TRANSPARENT);
 		RID ssr = (rb_data.is_valid() && ss_effects && rb_data->ss_effects_data.ssr_active) ? ss_effects->ssr_get_output(rb, rb_data->ss_effects_data.ssr) : RID();
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 35, ssr.is_valid() ? ssr : default_transparent));
 	}
 	{
-		RID ssr_mip_level = (rb_data.is_valid() && !rb_data->ss_effects_data.ssr.half_size && !rb_data->ss_effects_data.ssr.stochastic && rb->has_texture(RB_SCOPE_SSR, RB_MIP_LEVEL)) ? rb->get_texture(RB_SCOPE_SSR, RB_MIP_LEVEL) : RID();
+		RID ssr_mip_level = (rb_data.is_valid() && rb_data->ss_effects_data.ssr.output_valid && !rb_data->ss_effects_data.ssr.half_size && !rb_data->ss_effects_data.ssr.stochastic && rb->has_texture(RB_SCOPE_SSR, RB_MIP_LEVEL)) ? rb->get_texture(RB_SCOPE_SSR, RB_MIP_LEVEL) : RID();
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 36, ssr_mip_level.is_valid() ? ssr_mip_level : default_black));
 	}
 	{

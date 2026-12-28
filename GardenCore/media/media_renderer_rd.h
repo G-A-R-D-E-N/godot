@@ -229,6 +229,7 @@ private:
 	};
 
 	Settings settings;
+	uint64_t settings_version = UINT64_MAX;
 	bool device_tried = false;
 	bool device_ok = false;
 	bool sky_octmap_array = false;
@@ -296,6 +297,12 @@ private:
 	uint64_t refreshed_usec = 0;
 	int splat_rate = 0;
 	LocalVector<GardenMediaServer::Snapshot> incoming;
+	LocalVector<InstanceGPU> instance_gpu_scratch;
+	LocalVector<InstanceGPU> uploaded_instances;
+	LocalVector<uint32_t> resolve_jobs_scratch;
+	LocalVector<uint32_t> resolved_static_scratch;
+	LocalVector<ViewCandidate> candidates_scratch;
+	LocalVector<ViewInstanceGPU> view_instances_scratch;
 	bool warned_atlas = false;
 	bool warned_splat = false;
 

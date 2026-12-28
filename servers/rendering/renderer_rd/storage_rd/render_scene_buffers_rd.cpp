@@ -291,8 +291,9 @@ void RenderSceneBuffersRD::ensure_mfx(RendererRD::MFXSpatialEffect *p_effect) {
 
 bool RenderSceneBuffersRD::has_texture(const StringName &p_context, const StringName &p_texture_name) const {
 	NTKey key(p_context, p_texture_name);
+	const NamedTexture *named_texture = named_textures.getptr(key);
 
-	return named_textures.has(key);
+	return named_texture != nullptr && named_texture->texture.is_valid();
 }
 
 RID RenderSceneBuffersRD::create_texture(const StringName &p_context, const StringName &p_texture_name, const RD::DataFormat p_data_format, const uint32_t p_usage_bits, const RD::TextureSamples p_texture_samples, const Size2i p_size, const uint32_t p_layers, const uint32_t p_mipmaps, bool p_unique, bool p_discardable) {
@@ -340,11 +341,16 @@ RID RenderSceneBuffersRD::create_texture_from_format(const StringName &p_context
 		return existing->texture;
 	}
 
+	const RID texture = RD::get_singleton()->texture_create(p_texture_format, p_view);
+	if (texture.is_null()) {
+		return RID();
+	}
+
 	// Add a new entry..
 	NamedTexture &named_texture = named_textures[key];
 	named_texture.format = p_texture_format;
 	named_texture.is_unique = p_unique;
-	named_texture.texture = RD::get_singleton()->texture_create(p_texture_format, p_view);
+	named_texture.texture = texture;
 
 	Array arr = { p_context, p_texture_name };
 	RD::get_singleton()->set_resource_name(named_texture.texture, String("RenderBuffer {0}/{1}").format(arr));
@@ -381,10 +387,15 @@ RID RenderSceneBuffersRD::create_texture_view(const StringName &p_context, const
 	const bool src_unique = src_texture->is_unique;
 	const RID src_rid = src_texture->texture;
 
+	const RID texture = RD::get_singleton()->texture_create_shared(p_view, src_rid);
+	if (texture.is_null()) {
+		return RID();
+	}
+
 	NamedTexture &view_texture = named_textures[view_key];
 	view_texture.format = src_format;
 	view_texture.is_unique = src_unique;
-	view_texture.texture = RD::get_singleton()->texture_create_shared(p_view, src_rid);
+	view_texture.texture = texture;
 
 	Array arr = { p_context, p_view_name };
 	RD::get_singleton()->set_resource_name(view_texture.texture, String("RenderBuffer View {0}/{1}").format(arr));
@@ -457,8 +468,11 @@ RID RenderSceneBuffersRD::get_texture_slice_view(const StringName &p_context, co
 	}
 
 	// create our slice
-	RID &slice = named_texture.slices[slice_key];
-	slice = RD::get_singleton()->texture_create_shared_from_slice(p_view, named_texture.texture, p_layer, p_mipmap, p_mipmaps, slice_type, p_layers);
+	const RID slice = RD::get_singleton()->texture_create_shared_from_slice(p_view, named_texture.texture, p_layer, p_mipmap, p_mipmaps, slice_type, p_layers);
+	if (slice.is_null()) {
+		return RID();
+	}
+	named_texture.slices[slice_key] = slice;
 
 	Array arr = {
 		p_context,
@@ -788,7 +802,7 @@ uint32_t RenderSceneBuffersRD::get_color_usage_bits(bool p_resolve, bool p_msaa,
 	} else {
 		usage_bits |= (p_storage ? RD::TEXTURE_USAGE_STORAGE_BIT : 0);
 	}
-	if (GLOBAL_GET("rendering/environment/auto_exposure/debug_log_hdr")) {
+	if (GLOBAL_GET_CACHED(bool, "rendering/environment/auto_exposure/debug_log_hdr")) {
 		usage_bits |= RD::TEXTURE_USAGE_CAN_COPY_FROM_BIT;
 	}
 

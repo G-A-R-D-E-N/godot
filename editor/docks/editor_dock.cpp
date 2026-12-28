@@ -304,22 +304,21 @@ void EditorDock::update_tab_style() {
 
 	parent_dock_container->get_tab_bar()->set_font_color_override_all(index, title_color);
 
-	const Ref<Texture2D> icon = get_effective_icon(callable_mp((Control *)this, &Control::get_editor_theme_icon));
-	bool assign_icon = force_show_icon;
+	const DockTabContainer::TabStyle tab_style = parent_dock_container->get_tab_style();
+	const bool assign_icon = force_show_icon || tab_style != DockTabContainer::TabStyle::TEXT_ONLY;
+	const Ref<Texture2D> icon = assign_icon ? get_effective_icon(callable_mp((Control *)this, &Control::get_editor_theme_icon)) : Ref<Texture2D>();
+	const String display_title = get_display_title();
 	String tooltip;
-	switch (parent_dock_container->get_tab_style()) {
+	switch (tab_style) {
 		case DockTabContainer::TabStyle::TEXT_ONLY: {
-			parent_dock_container->set_tab_title(index, get_display_title());
+			parent_dock_container->set_tab_title(index, display_title);
 		} break;
 		case DockTabContainer::TabStyle::ICON_ONLY: {
-			parent_dock_container->set_tab_title(index, icon.is_valid() ? String() : get_display_title());
-			tooltip = TTR(get_display_title());
-			assign_icon = true;
+			parent_dock_container->set_tab_title(index, icon.is_valid() ? String() : display_title);
+			tooltip = TTR(display_title);
 		} break;
 		case DockTabContainer::TabStyle::TEXT_AND_ICON: {
-			parent_dock_container->set_tab_title(index, get_display_title());
-			parent_dock_container->set_tab_tooltip(index, String());
-			assign_icon = true;
+			parent_dock_container->set_tab_title(index, display_title);
 		} break;
 	}
 

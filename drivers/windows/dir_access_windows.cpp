@@ -197,20 +197,22 @@ Error DirAccessWindows::change_dir(String p_dir) {
 
 	String dir = fix_path(p_dir);
 
-	Char16String real_current_dir_name;
+	Char16String prev_dir_utf16;
 	size_t str_len = GetCurrentDirectoryW(0, nullptr);
-	real_current_dir_name.resize_uninitialized(str_len + 1);
-	GetCurrentDirectoryW(real_current_dir_name.size(), (LPWSTR)real_current_dir_name.ptrw());
-	String prev_dir = String::utf16((const char16_t *)real_current_dir_name.get_data());
+	prev_dir_utf16.resize_uninitialized(str_len + 1);
+	GetCurrentDirectoryW(prev_dir_utf16.size(), (LPWSTR)prev_dir_utf16.ptrw());
 
 	SetCurrentDirectoryW((LPCWSTR)(current_dir.utf16().get_data()));
 	bool worked = (SetCurrentDirectoryW((LPCWSTR)(dir.utf16().get_data())) != 0);
 
 	String base = _get_root_path();
+	Char16String real_current_dir_name;
+	bool has_real_dir = false;
 	if (!base.is_empty()) {
 		str_len = GetCurrentDirectoryW(0, nullptr);
 		real_current_dir_name.resize_uninitialized(str_len + 1);
 		GetCurrentDirectoryW(real_current_dir_name.size(), (LPWSTR)real_current_dir_name.ptrw());
+		has_real_dir = true;
 		String new_dir = String::utf16((const char16_t *)real_current_dir_name.get_data()).trim_prefix(R"(\\?\)").replace_char('\\', '/');
 		if (!new_dir.begins_with(base)) {
 			worked = false;
@@ -218,13 +220,15 @@ Error DirAccessWindows::change_dir(String p_dir) {
 	}
 
 	if (worked) {
-		str_len = GetCurrentDirectoryW(0, nullptr);
-		real_current_dir_name.resize_uninitialized(str_len + 1);
-		GetCurrentDirectoryW(real_current_dir_name.size(), (LPWSTR)real_current_dir_name.ptrw());
+		if (!has_real_dir) {
+			str_len = GetCurrentDirectoryW(0, nullptr);
+			real_current_dir_name.resize_uninitialized(str_len + 1);
+			GetCurrentDirectoryW(real_current_dir_name.size(), (LPWSTR)real_current_dir_name.ptrw());
+		}
 		current_dir = String::utf16((const char16_t *)real_current_dir_name.get_data());
 	}
 
-	SetCurrentDirectoryW((LPCWSTR)(prev_dir.utf16().get_data()));
+	SetCurrentDirectoryW((LPCWSTR)prev_dir_utf16.get_data());
 
 	return worked ? OK : ERR_INVALID_PARAMETER;
 }
@@ -539,6 +543,7 @@ String DirAccessWindows::read_link(String p_file) {
 
 	DWORD ret = GetFinalPathNameByHandleW(hfile, nullptr, 0, VOLUME_NAME_DOS | FILE_NAME_NORMALIZED);
 	if (ret == 0) {
+		CloseHandle(hfile);
 		return f;
 	}
 	Char16String cs;
@@ -552,12 +557,13 @@ String DirAccessWindows::read_link(String p_file) {
 Error DirAccessWindows::create_link(String p_source, String p_target) {
 	String source = fix_path(p_source);
 	String target = fix_path(p_target);
+	const Char16String source_utf16 = source.utf16();
 
-	DWORD file_attr = GetFileAttributesW((LPCWSTR)(source.utf16().get_data()));
+	DWORD file_attr = GetFileAttributesW((LPCWSTR)source_utf16.get_data());
 	bool is_dir = (file_attr & FILE_ATTRIBUTE_DIRECTORY);
 
 	DWORD flags = ((is_dir) ? SYMBOLIC_LINK_FLAG_DIRECTORY : 0) | SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE;
-	if (CreateSymbolicLinkW((LPCWSTR)target.utf16().get_data(), (LPCWSTR)source.utf16().get_data(), flags) != 0) {
+	if (CreateSymbolicLinkW((LPCWSTR)target.utf16().get_data(), (LPCWSTR)source_utf16.get_data(), flags) != 0) {
 		return OK;
 	} else {
 		return FAILED;

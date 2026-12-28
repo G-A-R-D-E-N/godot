@@ -32,6 +32,8 @@
 
 #include "core/math/math_funcs.h"
 
+#include <cstring>
+
 using namespace RendererRD;
 
 uint32_t DirectLightTable::pack_flags(uint32_t p_slot, float p_strength) {
@@ -85,19 +87,19 @@ void DirectLightTable::begin_frame(uint64_t p_frame) {
 	if (p_frame == frame) {
 		return;
 	}
-	LocalVector<RID> gone;
+	gone_scratch.clear();
 	for (const KeyValue<RID, Record> &entry : records) {
 		if (entry.value.last_seen != frame) {
-			gone.push_back(entry.key);
+			gone_scratch.push_back(entry.key);
+			RetiredSlot slot;
+			slot.slot = entry.value.slot;
+			slot.free_at = p_frame + SLOT_REUSE_FRAMES;
+			retired.push_back(slot);
 		} else if (frame < entry.value.dynamic_until) {
 			dynamic_lamp_frames++;
 		}
 	}
-	for (const RID &id : gone) {
-		RetiredSlot slot;
-		slot.slot = records[id].slot;
-		slot.free_at = p_frame + SLOT_REUSE_FRAMES;
-		retired.push_back(slot);
+	for (const RID &id : gone_scratch) {
 		records.erase(id);
 	}
 	for (uint32_t i = 0; i < retired.size();) {
@@ -186,8 +188,8 @@ void DirectLightTable::mark_moved(const LocalVector<AABB> &p_moved) {
 
 void DirectLightTable::write_slots(LocalVector<GpuSlot> &r_slots, LocalVector<GpuExclude> &r_excludes, const ShellResolver *p_resolver) const {
 	r_slots.resize(next_slot);
-	for (uint32_t i = 0; i < next_slot; i++) {
-		r_slots[i] = GpuSlot();
+	if (next_slot > 0) {
+		memset(r_slots.ptr(), 0, next_slot * sizeof(GpuSlot));
 	}
 	r_excludes.clear();
 	for (const KeyValue<RID, Record> &entry : records) {
@@ -222,8 +224,8 @@ void DirectLightTable::write_slots(LocalVector<GpuSlot> &r_slots, LocalVector<Gp
 
 void DirectLightTable::write_lamps(LocalVector<float> &r_values) const {
 	r_values.resize(next_slot * LAMP_VALUES);
-	for (uint32_t i = 0; i < r_values.size(); i++) {
-		r_values[i] = 0.0f;
+	if (!r_values.is_empty()) {
+		memset(r_values.ptr(), 0, r_values.size() * sizeof(float));
 	}
 	for (const KeyValue<RID, Record> &entry : records) {
 		const Record &record = entry.value;

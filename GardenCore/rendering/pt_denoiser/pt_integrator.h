@@ -213,6 +213,9 @@ private:
 
 	PtRestir restir;
 	PtDenoiser denoiser;
+	LocalVector<RD::Uniform> uniforms_scratch;
+	LocalVector<RD::Uniform> scene_uniforms_scratch;
+	LocalVector<RD::Uniform> sky_uniforms_scratch;
 
 	struct WarmUpKey {
 		bool hardware = false;

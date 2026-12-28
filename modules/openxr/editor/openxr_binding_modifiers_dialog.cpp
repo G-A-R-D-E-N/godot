@@ -77,7 +77,7 @@ OpenXRBindingModifierEditor *OpenXRBindingModifiersDialog::_add_binding_modifier
 	ERR_FAIL_NULL_V(new_editor, nullptr);
 
 	new_editor->setup(action_map, p_binding_modifier);
-	new_editor->connect("binding_modifier_removed", callable_mp(this, &OpenXRBindingModifiersDialog::_on_remove_binding_modifier));
+	new_editor->connect(SNAME("binding_modifier_removed"), callable_mp(this, &OpenXRBindingModifiersDialog::_on_remove_binding_modifier));
 
 	binding_modifiers_vb->add_child(new_editor);
 	new_editor->add_theme_style_override(SceneStringName(panel), get_theme_stylebox(SceneStringName(panel), SNAME("Tree")));
@@ -96,7 +96,8 @@ void OpenXRBindingModifiersDialog::_create_binding_modifiers() {
 		ERR_FAIL_MSG("No binding nor interaction profile specified.");
 	}
 
-	for (int i = 0; i < new_binding_modifiers.size(); i++) {
+	const int count = new_binding_modifiers.size();
+	for (int i = 0; i < count; i++) {
 		Ref<OpenXRBindingModifier> binding_modifier = new_binding_modifiers[i];
 		_add_binding_modifier_editor(binding_modifier);
 	}
@@ -120,8 +121,8 @@ void OpenXRBindingModifiersDialog::_on_remove_binding_modifier(Object *p_binding
 	ERR_FAIL_COND(binding_modifier_editor->get_parent() != binding_modifiers_vb);
 
 	undo_redo->create_action(TTR("Remove binding modifier"));
-	undo_redo->add_do_method(this, "_do_remove_binding_modifier_editor", binding_modifier_editor);
-	undo_redo->add_undo_method(this, "_do_add_binding_modifier_editor", binding_modifier_editor);
+	undo_redo->add_do_method(this, SNAME("_do_remove_binding_modifier_editor"), binding_modifier_editor);
+	undo_redo->add_undo_method(this, SNAME("_do_add_binding_modifier_editor"), binding_modifier_editor);
 	undo_redo->commit_action(true);
 }
 
@@ -151,8 +152,8 @@ void OpenXRBindingModifiersDialog::_on_dialog_created() {
 
 	// Add undo/redo.
 	undo_redo->create_action(TTR("Add binding modifier"));
-	undo_redo->add_do_method(this, "_do_add_binding_modifier_editor", binding_modifier_editor);
-	undo_redo->add_undo_method(this, "_do_remove_binding_modifier_editor", binding_modifier_editor);
+	undo_redo->add_do_method(this, SNAME("_do_add_binding_modifier_editor"), binding_modifier_editor);
+	undo_redo->add_undo_method(this, SNAME("_do_remove_binding_modifier_editor"), binding_modifier_editor);
 	undo_redo->commit_action(false);
 }
 
@@ -214,14 +215,14 @@ OpenXRBindingModifiersDialog::OpenXRBindingModifiersDialog() {
 
 	add_binding_modifier_btn = memnew(Button);
 	add_binding_modifier_btn->set_text(TTR("Add binding modifier"));
-	add_binding_modifier_btn->connect("pressed", callable_mp(this, &OpenXRBindingModifiersDialog::_on_add_binding_modifier));
+	add_binding_modifier_btn->connect(SceneStringName(pressed), callable_mp(this, &OpenXRBindingModifiersDialog::_on_add_binding_modifier));
 	binding_modifiers_vb->add_child(add_binding_modifier_btn);
 
 	// TODO may need to create our own dialog for this that can filter on binding modifiers recorded on interaction profiles or on individual bindings.
 
 	create_dialog = memnew(CreateDialog);
 	create_dialog->set_transient(true);
-	create_dialog->connect("create", callable_mp(this, &OpenXRBindingModifiersDialog::_on_dialog_created));
+	create_dialog->connect(SNAME("create"), callable_mp(this, &OpenXRBindingModifiersDialog::_on_dialog_created));
 	add_child(create_dialog);
 }
 
