@@ -719,6 +719,7 @@ public:
 	mutable SelfList<Instance>::List _instance_shadow_wait_list;
 	mutable uint64_t _next_shadow_wait_check_usec = 0;
 	mutable HashSet<RID> _scenarios_with_released_shadows;
+	mutable uint64_t _last_shadow_release_usec = 0;
 	static constexpr uint32_t LEAST_NEW_INSTANCES = 32u;
 	mutable bool _adding_ready_instances = false;
 	mutable BinaryMutex _waiting_bounds_mutex;

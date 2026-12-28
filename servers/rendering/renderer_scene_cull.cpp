@@ -5424,6 +5424,7 @@ void RendererSceneCull::_cast_shadows_of_ready_instances() const {
 	constexpr uint64_t LEAST_CHECK_BUDGET_USEC = 200;
 	constexpr uint64_t CONTINUE_AFTER_USEC = 10000;
 	constexpr uint64_t CHECK_AGAIN_AFTER_USEC = 100000;
+	constexpr uint64_t REDRAW_ALL_CAPTURES_AFTER_USEC = 1000000;
 	if (_instance_shadow_wait_list.first() == nullptr && _scenarios_with_released_shadows.is_empty()) {
 		return;
 	}
@@ -5450,9 +5451,10 @@ void RendererSceneCull::_cast_shadows_of_ready_instances() const {
 		if (instance->indexer_id.is_valid()) {
 			_update_captures_around(instance, true);
 			_scenarios_with_released_shadows.insert(instance->scenario->self);
+			_last_shadow_release_usec = start_usec;
 		}
 	}
-	if (_instance_shadow_wait_list.first() == nullptr) {
+	if (_instance_shadow_wait_list.first() == nullptr || start_usec - _last_shadow_release_usec >= REDRAW_ALL_CAPTURES_AFTER_USEC) {
 		const real_t reach = 1e18f;
 		const AABB everywhere(Vector3(-reach, -reach, -reach), Vector3(2, 2, 2) * reach);
 		for (const RID &rid : _scenarios_with_released_shadows) {
