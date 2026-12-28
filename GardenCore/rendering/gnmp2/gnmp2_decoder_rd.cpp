@@ -289,7 +289,8 @@ bool Gnmp2DecoderRD::decode_tile(
 	rd->compute_list_bind_uniform_set(cl, us1, 0);
 	rd->compute_list_set_push_constant(cl, &pc1, sizeof(pc1));
 	rd->compute_list_dispatch_threads(cl, f4_w, f4_h, hidden / 4u);
-	rd->compute_list_add_barrier(cl);
+	rd->compute_list_end();
+	cl = rd->compute_list_begin();
 
 	Fuse2PushConstant pc2{ f2_w, f2_h, f4_w, f4_h, hidden + detail_ch, hidden, hidden, 0u,
 		weights_meta.layers[2].weight_offset_f16, weights_meta.layers[2].bias_offset_f16 };
@@ -304,7 +305,8 @@ bool Gnmp2DecoderRD::decode_tile(
 	rd->compute_list_bind_uniform_set(cl, us3, 0);
 	rd->compute_list_set_push_constant(cl, &pc3, sizeof(pc3));
 	rd->compute_list_dispatch_threads(cl, f2_w, f2_h, hidden / 4u);
-	rd->compute_list_add_barrier(cl);
+	rd->compute_list_end();
+	cl = rd->compute_list_begin();
 
 	OutPushConstant pc4{ tile.dst_w, tile.dst_h, tile.crop_x, tile.crop_y, tile.src_w, tile.src_h, f2_w, f2_h,
 		hidden, hidden / 2u,

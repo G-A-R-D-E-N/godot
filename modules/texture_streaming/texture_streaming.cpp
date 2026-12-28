@@ -65,23 +65,33 @@ TextureStreaming *TextureStreaming::singleton = nullptr;
 
 void TextureStreaming::MaterialFeedbackBuffer::clear() {
 	ERR_NOT_ON_RENDER_THREAD;
+	if (buffer.is_null() || buffer_size == 0) {
+		return;
+	}
 	RD::get_singleton()->buffer_clear(buffer, 0, buffer_size);
 }
 
-void TextureStreaming::MaterialFeedbackBuffer::resize() {
+bool TextureStreaming::MaterialFeedbackBuffer::resize() {
 	uint32_t material_info_count = MAX(TextureStreaming::get_singleton()->material_info_owner.get_count(), TextureStreaming::get_singleton()->numbered_materials.size());
 	uint32_t material_info_count_bytes = material_info_count * 4;
-	if (buffer_size >= material_info_count_bytes && material_info_count_bytes > 0) {
-		return;
+	if (buffer.is_valid() && buffer_size >= material_info_count_bytes && material_info_count_bytes > 0) {
+		return true;
 	}
 
-	// Free the old buffer before creating a new one to avoid RID leaks.
+	const uint32_t new_size = Math::nearest_power_of_2_templated(MAX(4096u, material_info_count_bytes));
+	const RID new_buffer = RD::get_singleton()->storage_buffer_create(new_size, Vector<uint8_t>(), 0, RD::BufferCreationBits::BUFFER_CREATION_AS_STORAGE_BIT);
+	if (new_buffer.is_null()) {
+		return false;
+	}
+
+	// Free the old buffer only after the replacement allocation succeeds.
 	if (buffer.is_valid()) {
 		RD::get_singleton()->free_rid(buffer);
 	}
 
-	buffer_size = Math::nearest_power_of_2_templated(MAX(4096u, material_info_count_bytes));
-	buffer = RD::get_singleton()->storage_buffer_create(buffer_size, Vector<uint8_t>(), 0, RD::BufferCreationBits::BUFFER_CREATION_AS_STORAGE_BIT);
+	buffer = new_buffer;
+	buffer_size = new_size;
+	return true;
 }
 
 TextureStreaming::MaterialFeedbackBuffer::MaterialFeedbackBuffer() {}
@@ -478,11 +488,14 @@ void TextureStreaming::_render_thread_specific_initialization() {
 			materialFeedbackBuffer.buffer_size = 0;
 			materialFeedbackBuffer.self = buffer;
 			feedback_buffer_owner.initialize_rid(buffer, materialFeedbackBuffer);
-			buffer_pool.push_back(buffer);
 
 			MaterialFeedbackBuffer *mb = feedback_buffer_owner.get_or_null(buffer);
-			mb->resize();
+			if (!mb || !mb->resize()) {
+				feedback_buffer_owner.free(buffer);
+				break;
+			}
 			mb->clear();
+			buffer_pool.push_back(buffer);
 
 			RD::get_singleton()->set_resource_name(mb->buffer, "MaterialFeedbackBuffer_" + itos(buffer.get_id()));
 		}
@@ -511,26 +524,36 @@ void TextureStreaming::_feedback_frame_done_callback_render_thread() {
 	}
 
 	if (current_feedback_buffer.is_null()) {
-		WARN_PRINT("TextureStreaming _feedback_frame_done_callback called with invalid feedback buffer RID.");
+		current_feedback_buffer = _feedback_buffer_get_next();
+		if (current_feedback_buffer.is_null()) {
+			WARN_PRINT("TextureStreaming _feedback_frame_done_callback called with invalid feedback buffer RID.");
+			feedback_buffer_last_submit_ticks = current_ticks;
+		}
 		return;
 	}
 
-	// Try to get a new buffer for the next frame
+	MaterialFeedbackBuffer *mb = feedback_buffer_owner.get_or_null(current_feedback_buffer);
+	if (!mb || mb->buffer.is_null() || mb->buffer_size == 0) {
+		WARN_PRINT("TextureStreaming _feedback_frame_done_callback called with invalid feedback buffer.");
+		feedback_buffer_last_submit_ticks = current_ticks;
+		return;
+	}
+
+	// Acquire the replacement buffer only after validating the active one.
 	RID next_buffer = _feedback_buffer_get_next();
 	if (next_buffer.is_null()) {
 		print_verbose("TextureStreaming _feedback_frame_done_callback called but no feedback buffers are available.");
-		feedback_buffer_last_submit_ticks = current_ticks; //
+		feedback_buffer_last_submit_ticks = current_ticks;
 		return;
 	}
 
-	// Submit the current feedback buffer
-	MaterialFeedbackBuffer *mb = feedback_buffer_owner.get_or_null(current_feedback_buffer);
-	Error err = RD::get_singleton()->buffer_get_data_async(mb->buffer, callable_mp(this, &TextureStreaming::_feedback_handle_data).bind(current_feedback_buffer));
+	const Error err = RD::get_singleton()->buffer_get_data_async(mb->buffer, callable_mp(this, &TextureStreaming::_feedback_handle_data).bind(current_feedback_buffer));
 	feedback_buffer_last_submit_ticks = current_ticks;
 	if (err != OK) {
 		WARN_PRINT(vformat("TextureStreaming: Failed to submit feedback buffer readback (error %d); recycling buffer.", (int)err));
 		MutexLock lock(buffer_pool_mutex);
-		buffer_pool.push_back(current_feedback_buffer);
+		buffer_pool.push_back(next_buffer);
+		return;
 	}
 
 	// Swap to the next buffer
@@ -565,15 +588,32 @@ RID TextureStreaming::_feedback_buffer_get_next() {
 
 	RID buffer;
 	if (buffer_pool.size() > 0) {
-		// Use a buffer from the pool
 		buffer = buffer_pool[buffer_pool.size() - 1];
 		buffer_pool.remove_at(buffer_pool.size() - 1);
+	} else if (feedback_buffer_owner.get_rid_count() < 3) {
+		buffer = feedback_buffer_owner.allocate_rid();
+		MaterialFeedbackBuffer materialFeedbackBuffer;
+		materialFeedbackBuffer.buffer_size = 0;
+		materialFeedbackBuffer.self = buffer;
+		feedback_buffer_owner.initialize_rid(buffer, materialFeedbackBuffer);
+		MaterialFeedbackBuffer *mb = feedback_buffer_owner.get_or_null(buffer);
+		if (!mb || !mb->resize()) {
+			feedback_buffer_owner.free(buffer);
+			return RID();
+		}
+		mb->clear();
+		RD::get_singleton()->set_resource_name(mb->buffer, "MaterialFeedbackBuffer_" + itos(buffer.get_id()));
+		mb->turn = ++feedback_turn;
+		return buffer;
 	}
 
 	if (buffer.is_valid()) {
 		MaterialFeedbackBuffer *mb = feedback_buffer_owner.get_or_null(buffer);
 		ERR_FAIL_NULL_V(mb, RID());
-		mb->resize();
+		if (!mb->resize() || mb->buffer.is_null() || mb->buffer_size == 0) {
+			buffer_pool.push_back(buffer);
+			return RID();
+		}
 		mb->clear();
 		mb->turn = ++feedback_turn;
 	}

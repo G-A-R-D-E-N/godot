@@ -38,8 +38,9 @@
 bool WorldBoundaryShape2D::_edit_is_selected_on_click(const Point2 &p_point, double p_tolerance) const {
 	const Vector2 shape_center = distance * normal;
 	// Orthogonal part of the shape editor gizmo (the flat line).
-	const Vector2 ortho_segment_a = shape_center - normal.orthogonal() * 100;
-	const Vector2 ortho_segment_b = shape_center + normal.orthogonal() * 100;
+	const Vector2 ortho_ext = normal.orthogonal() * 100;
+	const Vector2 ortho_segment_a = shape_center - ortho_ext;
+	const Vector2 ortho_segment_b = shape_center + ortho_ext;
 	const Vector2 ortho_closest = Geometry2D::get_closest_point_to_segment(p_point, ortho_segment_a, ortho_segment_b);
 	if (p_point.distance_to(ortho_closest) < p_tolerance) {
 		return true;
@@ -91,11 +92,14 @@ void WorldBoundaryShape2D::draw(const RID &p_to_rid, const Color &p_color) {
 	real_t line_width = 3.0;
 
 	// Draw collision shape line.
+	const Vector2 ortho = normal.orthogonal();
+	const Vector2 ortho_60 = ortho * 60;
+	const Vector2 ortho_100 = ortho * 100;
 	PackedVector2Array line_points = {
-		point - normal.orthogonal() * 100,
-		point - normal.orthogonal() * 60,
-		point + normal.orthogonal() * 60,
-		point + normal.orthogonal() * 100
+		point - ortho_100,
+		point - ortho_60,
+		point + ortho_60,
+		point + ortho_100
 	};
 
 	Color transparent_color = Color(p_color, 0);
@@ -106,7 +110,8 @@ void WorldBoundaryShape2D::draw(const RID &p_to_rid, const Color &p_color) {
 		transparent_color
 	};
 
-	RS::get_singleton()->canvas_item_add_polyline(p_to_rid, line_points, line_colors, line_width);
+	RenderingServer *rs = RS::get_singleton();
+	rs->canvas_item_add_polyline(p_to_rid, line_points, line_colors, line_width);
 
 	// Draw arrow.
 	Color arrow_color = p_color.inverted();
@@ -124,13 +129,14 @@ void WorldBoundaryShape2D::draw(const RID &p_to_rid, const Color &p_color) {
 		xf.xform(Vector2(distance + line_width / 2, 2.5)),
 	};
 
-	RS::get_singleton()->canvas_item_add_polyline(p_to_rid, arrow_points, { arrow_color }, line_width / 2);
+	rs->canvas_item_add_polyline(p_to_rid, arrow_points, { arrow_color }, line_width / 2);
 }
 
 Rect2 WorldBoundaryShape2D::get_rect() const {
 	Vector2 point = distance * normal;
 
-	Vector2 l1[2] = { point - normal.orthogonal() * 100, point + normal.orthogonal() * 100 };
+	const Vector2 ortho_ext = normal.orthogonal() * 100;
+	Vector2 l1[2] = { point - ortho_ext, point + ortho_ext };
 	Vector2 l2[2] = { point, point + normal * 30 };
 	Rect2 rect;
 	rect.position = l1[0];

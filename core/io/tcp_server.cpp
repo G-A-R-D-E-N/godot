@@ -39,8 +39,9 @@ void TCPServer::_bind_methods() {
 }
 
 Error TCPServer::listen(uint16_t p_port, const IPAddress &p_bind_address) {
-	ERR_FAIL_COND_V(_sock.is_null(), ERR_UNAVAILABLE);
-	ERR_FAIL_COND_V(_sock->is_open(), ERR_ALREADY_IN_USE);
+	NetSocket *sock = _sock.ptr();
+	ERR_FAIL_NULL_V(sock, ERR_UNAVAILABLE);
+	ERR_FAIL_COND_V(sock->is_open(), ERR_ALREADY_IN_USE);
 	ERR_FAIL_COND_V(!p_bind_address.is_valid() && !p_bind_address.is_wildcard(), ERR_INVALID_PARAMETER);
 
 	Error err;
@@ -51,11 +52,11 @@ Error TCPServer::listen(uint16_t p_port, const IPAddress &p_bind_address) {
 		ip_type = p_bind_address.is_ipv4() ? IP::TYPE_IPV4 : IP::TYPE_IPV6;
 	}
 
-	err = _sock->open(NetSocket::Family::INET, NetSocket::TYPE_TCP, ip_type);
+	err = sock->open(NetSocket::Family::INET, NetSocket::TYPE_TCP, ip_type);
 
 	ERR_FAIL_COND_V(err != OK, ERR_CANT_CREATE);
 
-	_sock->set_reuse_address_enabled(true);
+	sock->set_reuse_address_enabled(true);
 
 	return _listen(NetSocket::Address(p_bind_address, p_port));
 }

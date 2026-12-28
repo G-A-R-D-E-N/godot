@@ -69,6 +69,7 @@ public:
 
 	struct InstanceRecord {
 		RID mesh;
+		RID blas;
 		RID skinned;
 		uint64_t omm_signature = 0;
 		Transform3D transform;
@@ -159,6 +160,7 @@ private:
 	uint32_t tlas_capacity = 0;
 	bool tlas_built = false;
 	bool blas_changed = false;
+	uint64_t blas_topology_generation = 1;
 	bool cap_logged = false;
 	HashSet<BlasKey, BlasKeyHasher> deferred_seen;
 	struct CompactPending {
@@ -217,7 +219,7 @@ public:
 	RayOmm::AlphaCache &get_omm_alpha_cache() { return omm_alpha_cache; }
 	bool has_blas(RID p_mesh, uint64_t p_generation, uint64_t p_split_key, uint64_t p_omm_signature = 0) const;
 	bool can_build_blas(uint32_t p_count) const;
-	BlasResult ensure_blas(RID p_mesh, uint64_t p_generation, uint64_t p_split_key, uint64_t p_omm_signature, const RayScene::Triangle *p_triangles, uint32_t p_count, const uint32_t *p_order, uint32_t p_opaque_count, const RayOmm::BakeInput *p_omm_input = nullptr);
+	BlasResult ensure_blas(RID p_mesh, uint64_t p_generation, uint64_t p_split_key, uint64_t p_omm_signature, const RayScene::Triangle *p_triangles, uint32_t p_count, const uint32_t *p_order, uint32_t p_opaque_count, const RayOmm::BakeInput *p_omm_input = nullptr, RID *r_blas_out = nullptr);
 	BlasResult ensure_skinned(RID p_instance, RID p_mesh, uint64_t p_generation, uint64_t p_split_key, const RayScene::Triangle *p_triangles, uint32_t p_count, const uint32_t *p_order, uint32_t p_opaque_count, const LocalVector<uint32_t> &p_gather, const LocalVector<uint32_t> &p_ranges);
 	void update_skinned();
 	void mesh_removed(RID p_mesh);
@@ -225,6 +227,7 @@ public:
 	bool update_tlas(const LocalVector<InstanceRecord> &p_records, bool p_force, uint32_t p_skipped_cap, uint32_t p_skipped_unbuilt);
 
 	bool blas_changed_this_frame() const { return blas_changed; }
+	uint64_t get_blas_topology_generation() const { return blas_topology_generation; }
 	RID get_tlas() const { return tlas; }
 	bool is_ready() const { return tlas.is_valid() && tlas_built; }
 	const Counters &get_counters() const { return counters; }

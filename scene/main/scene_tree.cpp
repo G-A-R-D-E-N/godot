@@ -390,11 +390,13 @@ void SceneTree::call_group_flagsp(uint32_t p_call_flags, const StringName &p_gro
 			}
 
 			Vector<Variant> args;
+			args.resize(p_argcount);
+			Variant *args_ptr = args.ptrw();
 			for (int i = 0; i < p_argcount; i++) {
-				args.push_back(*p_args[i]);
+				args_ptr[i] = *p_args[i];
 			}
 
-			unique_group_calls[ug] = args;
+			unique_group_calls.insert(ug, std::move(args));
 			return;
 		}
 
@@ -402,7 +404,7 @@ void SceneTree::call_group_flagsp(uint32_t p_call_flags, const StringName &p_gro
 		nodes_copy = g.nodes;
 	}
 
-	Node **gr_nodes = nodes_copy.ptrw();
+	Node *const *gr_nodes = nodes_copy.ptr();
 	int gr_node_count = nodes_copy.size();
 
 	{
@@ -412,7 +414,7 @@ void SceneTree::call_group_flagsp(uint32_t p_call_flags, const StringName &p_gro
 
 	if (p_call_flags & GROUP_CALL_REVERSE) {
 		for (int i = gr_node_count - 1; i >= 0; i--) {
-			if (nodes_removed_on_group_call_lock && nodes_removed_on_group_call.has(gr_nodes[i])) {
+			if (nodes_removed_on_group_call_lock && !nodes_removed_on_group_call.is_empty() && nodes_removed_on_group_call.has(gr_nodes[i])) {
 				continue;
 			}
 
@@ -430,7 +432,7 @@ void SceneTree::call_group_flagsp(uint32_t p_call_flags, const StringName &p_gro
 
 	} else {
 		for (int i = 0; i < gr_node_count; i++) {
-			if (nodes_removed_on_group_call_lock && nodes_removed_on_group_call.has(gr_nodes[i])) {
+			if (nodes_removed_on_group_call_lock && !nodes_removed_on_group_call.is_empty() && nodes_removed_on_group_call.has(gr_nodes[i])) {
 				continue;
 			}
 
@@ -474,7 +476,7 @@ void SceneTree::notify_group_flags(uint32_t p_call_flags, const StringName &p_gr
 		nodes_copy = g.nodes;
 	}
 
-	Node **gr_nodes = nodes_copy.ptrw();
+	Node *const *gr_nodes = nodes_copy.ptr();
 	int gr_node_count = nodes_copy.size();
 
 	{
@@ -484,7 +486,7 @@ void SceneTree::notify_group_flags(uint32_t p_call_flags, const StringName &p_gr
 
 	if (p_call_flags & GROUP_CALL_REVERSE) {
 		for (int i = gr_node_count - 1; i >= 0; i--) {
-			if (nodes_removed_on_group_call.has(gr_nodes[i])) {
+			if (!nodes_removed_on_group_call.is_empty() && nodes_removed_on_group_call.has(gr_nodes[i])) {
 				continue;
 			}
 
@@ -497,7 +499,7 @@ void SceneTree::notify_group_flags(uint32_t p_call_flags, const StringName &p_gr
 
 	} else {
 		for (int i = 0; i < gr_node_count; i++) {
-			if (nodes_removed_on_group_call.has(gr_nodes[i])) {
+			if (!nodes_removed_on_group_call.is_empty() && nodes_removed_on_group_call.has(gr_nodes[i])) {
 				continue;
 			}
 
@@ -536,7 +538,7 @@ void SceneTree::set_group_flags(uint32_t p_call_flags, const StringName &p_group
 
 		nodes_copy = g.nodes;
 	}
-	Node **gr_nodes = nodes_copy.ptrw();
+	Node *const *gr_nodes = nodes_copy.ptr();
 	int gr_node_count = nodes_copy.size();
 
 	{
@@ -546,7 +548,7 @@ void SceneTree::set_group_flags(uint32_t p_call_flags, const StringName &p_group
 
 	if (p_call_flags & GROUP_CALL_REVERSE) {
 		for (int i = gr_node_count - 1; i >= 0; i--) {
-			if (nodes_removed_on_group_call.has(gr_nodes[i])) {
+			if (!nodes_removed_on_group_call.is_empty() && nodes_removed_on_group_call.has(gr_nodes[i])) {
 				continue;
 			}
 
@@ -559,7 +561,7 @@ void SceneTree::set_group_flags(uint32_t p_call_flags, const StringName &p_group
 
 	} else {
 		for (int i = 0; i < gr_node_count; i++) {
-			if (nodes_removed_on_group_call.has(gr_nodes[i])) {
+			if (!nodes_removed_on_group_call.is_empty() && nodes_removed_on_group_call.has(gr_nodes[i])) {
 				continue;
 			}
 
@@ -1240,7 +1242,7 @@ void SceneTree::_process_group(ProcessGroup *p_group, bool p_physics) {
 
 	for (uint32_t i = 0; i < node_count; i++) {
 		Node *n = nodes_ptr[i];
-		if (nodes_removed_on_group_call.has(n)) {
+		if (!nodes_removed_on_group_call.is_empty() && nodes_removed_on_group_call.has(n)) {
 			// Node may have been removed during process, skip it.
 			// Keep in mind removals can only happen on the main thread.
 			continue;
@@ -1484,7 +1486,7 @@ void SceneTree::_call_input_pause(const StringName &p_group, CallInputType p_cal
 	}
 
 	int gr_node_count = nodes_copy.size();
-	Node **gr_nodes = nodes_copy.ptrw();
+	Node *const *gr_nodes = nodes_copy.ptr();
 
 	{
 		_THREAD_SAFE_METHOD_
@@ -1499,7 +1501,7 @@ void SceneTree::_call_input_pause(const StringName &p_group, CallInputType p_cal
 		}
 
 		Node *n = gr_nodes[i];
-		if (nodes_removed_on_group_call.has(n)) {
+		if (!nodes_removed_on_group_call.is_empty() && nodes_removed_on_group_call.has(n)) {
 			continue;
 		}
 
@@ -1607,7 +1609,7 @@ TypedArray<Node> SceneTree::_get_nodes_in_group(const StringName &p_group) {
 
 	ret.resize(nc);
 
-	Node **ptr = E->value.nodes.ptrw();
+	Node *const *ptr = E->value.nodes.ptr();
 	for (int i = 0; i < nc; i++) {
 		ret[i] = ptr[i];
 	}

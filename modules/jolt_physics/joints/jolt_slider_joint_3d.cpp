@@ -465,7 +465,8 @@ float JoltSliderJoint3D::get_applied_force() const {
 		return constraint->GetTotalLambdaPosition().Length() / last_step;
 	} else {
 		JPH::SliderConstraint *constraint = static_cast<JPH::SliderConstraint *>(jolt_ref.GetPtr());
-		const JPH::Vec3 total_lambda = JPH::Vec3(constraint->GetTotalLambdaPosition()[0], constraint->GetTotalLambdaPosition()[1], constraint->GetTotalLambdaPositionLimits() + constraint->GetTotalLambdaMotor());
+		const JPH::Vector<2> pos_lambda = constraint->GetTotalLambdaPosition();
+		const JPH::Vec3 total_lambda = JPH::Vec3(pos_lambda[0], pos_lambda[1], constraint->GetTotalLambdaPositionLimits() + constraint->GetTotalLambdaMotor());
 		return total_lambda.Length() / last_step;
 	}
 }
@@ -517,7 +518,8 @@ void JoltSliderJoint3D::rebuild() {
 
 	_shift_reference_frames(Vector3(ref_shift, 0.0f, 0.0f), Vector3(), shifted_ref_a, shifted_ref_b);
 
-	if (_is_fixed()) {
+	const bool fixed = _is_fixed();
+	if (fixed) {
 		jolt_ref = _build_fixed(jolt_body_a, jolt_body_b, shifted_ref_a, shifted_ref_b);
 	} else {
 		jolt_ref = _build_slider(jolt_body_a, jolt_body_b, shifted_ref_a, shifted_ref_b, limit);
@@ -527,7 +529,9 @@ void JoltSliderJoint3D::rebuild() {
 
 	_update_joint();
 
-	_update_motor_state();
-	_update_motor_velocity();
-	_update_motor_limit();
+	if (!fixed) {
+		_update_motor_state();
+		_update_motor_velocity();
+		_update_motor_limit();
+	}
 }

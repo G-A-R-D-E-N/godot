@@ -1109,7 +1109,11 @@ bool RenderingDevice::_buffer_create_and_fill(Buffer *p_buffer, Span<uint8_t> p_
 		return false;
 	}
 	if (p_data.size()) {
-		_buffer_initialize(p_buffer, p_data, 32, clear);
+		if (_buffer_initialize(p_buffer, p_data, 32, clear) != OK) {
+			driver->buffer_free(p_buffer->driver_id);
+			p_buffer->driver_id = RDD::BufferID();
+			return false;
+		}
 	}
 	return true;
 }
@@ -1127,16 +1131,17 @@ Error RenderingDevice::_buffer_initialize(Buffer *p_buffer, Span<uint8_t> p_data
 		// Otherwise, use a transfer worker.
 		uint32_t transfer_worker_offset;
 		TransferWorker *transfer_worker = _acquire_transfer_worker(p_clear ? sizeof(uint32_t) : p_data.size(), p_required_align, transfer_worker_offset);
-		p_buffer->transfer_worker_index = transfer_worker->index;
-
-		{
-			MutexLock lock(transfer_worker->operations_mutex);
-			p_buffer->transfer_worker_operation = ++transfer_worker->operations_counter;
-		}
-		p_buffer->upload_worker_index = p_buffer->transfer_worker_index;
-		p_buffer->upload_worker_operation = p_buffer->transfer_worker_operation;
+		ERR_FAIL_NULL_V_MSG(transfer_worker, ERR_CANT_CREATE, "Failed to acquire transfer worker for buffer initialization.");
 
 		if (p_clear) {
+			p_buffer->transfer_worker_index = transfer_worker->index;
+			{
+				MutexLock lock(transfer_worker->operations_mutex);
+				p_buffer->transfer_worker_operation = ++transfer_worker->operations_counter;
+			}
+			p_buffer->upload_worker_index = p_buffer->transfer_worker_index;
+			p_buffer->upload_worker_operation = p_buffer->transfer_worker_operation;
+
 			driver->command_clear_buffer(transfer_worker->command_buffer, p_buffer->driver_id, 0, p_data.size());
 			_release_transfer_worker(transfer_worker);
 			return OK;
@@ -1144,7 +1149,18 @@ Error RenderingDevice::_buffer_initialize(Buffer *p_buffer, Span<uint8_t> p_data
 
 		// Copy to the worker's staging buffer.
 		uint8_t *data_ptr = driver->buffer_map(transfer_worker->staging_buffer);
-		ERR_FAIL_NULL_V(data_ptr, ERR_CANT_CREATE);
+		if (unlikely(data_ptr == nullptr)) {
+			_release_transfer_worker(transfer_worker);
+			ERR_FAIL_V_MSG(ERR_CANT_CREATE, "Could not map transfer worker staging buffer.");
+		}
+
+		p_buffer->transfer_worker_index = transfer_worker->index;
+		{
+			MutexLock lock(transfer_worker->operations_mutex);
+			p_buffer->transfer_worker_operation = ++transfer_worker->operations_counter;
+		}
+		p_buffer->upload_worker_index = p_buffer->transfer_worker_index;
+		p_buffer->upload_worker_operation = p_buffer->transfer_worker_operation;
 
 		memcpy(data_ptr + transfer_worker_offset, p_data.ptr(), p_data.size());
 		driver->buffer_unmap(transfer_worker->staging_buffer);
@@ -2003,7 +2019,10 @@ RID RenderingDevice::texture_buffer_create(uint32_t p_size_elements, DataFormat 
 	}
 
 	if (p_data.size()) {
-		_buffer_initialize(&texture_buffer, p_data);
+		if (_buffer_initialize(&texture_buffer, p_data) != OK) {
+			driver->buffer_free(texture_buffer.driver_id);
+			return RID();
+		}
 	}
 
 	buffer_memory.add(size_bytes);
@@ -2231,7 +2250,11 @@ RID RenderingDevice::texture_create(const TextureFormat &p_format, const Texture
 		const bool use_general_in_copy_queues = driver->api_trait_get(RDD::API_TRAIT_USE_GENERAL_IN_COPY_QUEUES);
 		const RDD::TextureLayout dst_layout = use_general_in_copy_queues ? RDD::TEXTURE_LAYOUT_GENERAL : RDD::TEXTURE_LAYOUT_COPY_DST_OPTIMAL;
 		for (uint32_t i = 0; i < format.array_layers; i++) {
-			_texture_initialize(id, i, data[i], dst_layout, immediate_flush);
+			if (_texture_initialize(id, i, data[i], dst_layout, immediate_flush) != OK) {
+				MutexLock lock(pending_async_free_mutex);
+				pending_async_free_rids.push_back(id);
+				return RID();
+			}
 		}
 
 		if (texture.draw_tracker != nullptr) {
@@ -2617,17 +2640,22 @@ Error RenderingDevice::_texture_initialize(RID p_texture, uint32_t p_layer, cons
 		const bool copy_pass = (pass == 1);
 		if (copy_pass) {
 			transfer_worker = _acquire_transfer_worker(staging_local_offset, required_align, staging_worker_offset);
+			ERR_FAIL_NULL_V_MSG(transfer_worker, ERR_CANT_CREATE, "Failed to acquire transfer worker for texture initialization.");
+
+			staging_local_offset = 0;
+
+			write_ptr = driver->buffer_map(transfer_worker->staging_buffer);
+			if (unlikely(write_ptr == nullptr)) {
+				_release_transfer_worker(transfer_worker);
+				ERR_FAIL_V_MSG(ERR_CANT_CREATE, "Could not map transfer worker staging buffer.");
+			}
+
 			texture->transfer_worker_index = transfer_worker->index;
 
 			{
 				MutexLock lock(transfer_worker->operations_mutex);
 				texture->transfer_worker_operation = ++transfer_worker->operations_counter;
 			}
-
-			staging_local_offset = 0;
-
-			write_ptr = driver->buffer_map(transfer_worker->staging_buffer);
-			ERR_FAIL_NULL_V(write_ptr, ERR_CANT_CREATE);
 
 			if (driver->api_trait_get(RDD::API_TRAIT_HONORS_PIPELINE_BARRIERS) && driver->api_trait_get(RDD::API_TRAIT_TEXTURES_REQUIRE_LAYOUT_TRANSITIONS)) {
 				// Transition the texture to the optimal layout.
@@ -3214,7 +3242,10 @@ Vector<uint8_t> RenderingDevice::texture_get_data(RID p_texture, uint32_t p_laye
 		}
 
 		const uint8_t *read_ptr = driver->buffer_map(tmp_buffer);
-		ERR_FAIL_NULL_V(read_ptr, Vector<uint8_t>());
+		if (unlikely(read_ptr == nullptr)) {
+			driver->buffer_free(tmp_buffer);
+			ERR_FAIL_V_MSG(Vector<uint8_t>(), "Could not map the readback buffer.");
+		}
 
 		uint32_t block_w = 0;
 		uint32_t block_h = 0;
@@ -4900,7 +4931,10 @@ RID RenderingDevice::uniform_buffer_create(uint32_t p_size_bytes, Span<uint8_t> 
 	}
 
 	if (p_data.size()) {
-		_buffer_initialize(&buffer, p_data);
+		if (_buffer_initialize(&buffer, p_data) != OK) {
+			driver->buffer_free(buffer.driver_id);
+			return RID();
+		}
 	}
 
 	buffer_memory.add(buffer.size);
@@ -7684,7 +7718,23 @@ void RenderingDevice::compute_list_bind_compute_pipeline(ComputeListID p_list, R
 	}
 
 	const ComputePipeline *pipeline = compute_pipeline_owner.get_or_null(p_compute_pipeline);
-	ERR_FAIL_NULL(pipeline);
+	if (pipeline == nullptr) {
+		compute_list.state.pipeline = RID();
+		compute_list.state.pipeline_shader = RID();
+		compute_list.state.pipeline_shader_driver_id = RDD::ShaderID();
+		compute_list.state.pipeline_shader_layout_hash = 0;
+		compute_list.state.pipeline_push_constant_size = 0;
+		compute_list.state.push_constant_size = 0;
+		compute_list.state.local_group_size[0] = 0;
+		compute_list.state.local_group_size[1] = 0;
+		compute_list.state.local_group_size[2] = 0;
+#ifdef DEBUG_ENABLED
+		compute_list.validation.pipeline_active = false;
+		compute_list.validation.pipeline_push_constant_size = 0;
+		compute_list.validation.pipeline_push_constant_supplied = false;
+#endif
+		ERR_FAIL_MSG("Invalid compute pipeline.");
+	}
 
 	compute_list.state.pipeline = p_compute_pipeline;
 
@@ -7803,6 +7853,7 @@ void RenderingDevice::compute_list_set_push_constant(ComputeListID p_list, const
 
 	ERR_FAIL_COND(p_list != ID_TYPE_COMPUTE_LIST);
 	ERR_FAIL_COND(!compute_list.active);
+	ERR_FAIL_COND_MSG(compute_list.state.pipeline.is_null() || !compute_list.state.pipeline_shader_driver_id, "No valid compute pipeline was set before attempting to set push constants.");
 	ERR_FAIL_COND_MSG(p_data_size > MAX_PUSH_CONSTANT_SIZE, "Push constants can't be bigger than 128 bytes to maintain compatibility.");
 
 #ifdef DEBUG_ENABLED
@@ -7826,6 +7877,7 @@ void RenderingDevice::compute_list_dispatch(ComputeListID p_list, uint32_t p_x_g
 
 	ERR_FAIL_COND(p_list != ID_TYPE_COMPUTE_LIST);
 	ERR_FAIL_COND(!compute_list.active);
+	ERR_FAIL_COND_MSG(compute_list.state.pipeline.is_null() || !compute_list.state.pipeline_shader_driver_id, "No valid compute pipeline was set before attempting to draw.");
 
 #ifdef DEBUG_ENABLED
 	ERR_FAIL_COND_MSG(p_x_groups == 0, "Dispatch amount of X compute groups (" + itos(p_x_groups) + ") is zero.");
@@ -7883,11 +7935,10 @@ void RenderingDevice::compute_list_dispatch_threads(ComputeListID p_list, uint32
 	ERR_FAIL_COND(p_list != ID_TYPE_COMPUTE_LIST);
 	ERR_FAIL_COND(!compute_list.active);
 
-#ifdef DEBUG_ENABLED
 	ERR_FAIL_COND_MSG(p_x_threads == 0, "Dispatch amount of X compute threads (" + itos(p_x_threads) + ") is zero.");
 	ERR_FAIL_COND_MSG(p_y_threads == 0, "Dispatch amount of Y compute threads (" + itos(p_y_threads) + ") is zero.");
 	ERR_FAIL_COND_MSG(p_z_threads == 0, "Dispatch amount of Z compute threads (" + itos(p_z_threads) + ") is zero.");
-#endif
+	ERR_FAIL_COND_MSG(compute_list.state.local_group_size[0] == 0 || compute_list.state.local_group_size[1] == 0 || compute_list.state.local_group_size[2] == 0, "No valid compute pipeline with non-zero local group size is bound before attempting to dispatch threads.");
 
 #ifdef DEBUG_ENABLED
 
@@ -7909,6 +7960,7 @@ void RenderingDevice::compute_list_dispatch_indirect(ComputeListID p_list, RID p
 
 	ERR_FAIL_COND(p_list != ID_TYPE_COMPUTE_LIST);
 	ERR_FAIL_COND(!compute_list.active);
+	ERR_FAIL_COND_MSG(compute_list.state.pipeline.is_null() || !compute_list.state.pipeline_shader_driver_id, "No valid compute pipeline was set before attempting to draw.");
 
 	Buffer *buffer = storage_buffer_owner.get_or_null(p_buffer);
 	ERR_FAIL_NULL(buffer);
@@ -8021,7 +8073,19 @@ RenderingDevice::TransferWorker *RenderingDevice::_create_transfer_worker() {
 	TransferWorker *transfer_worker = memnew(TransferWorker);
 	transfer_worker->command_fence = driver->fence_create();
 	transfer_worker->command_pool = driver->command_pool_create(transfer_queue_family, RDD::COMMAND_BUFFER_TYPE_PRIMARY);
-	transfer_worker->command_buffer = driver->command_buffer_create(transfer_worker->command_pool);
+	if (transfer_worker->command_pool) {
+		transfer_worker->command_buffer = driver->command_buffer_create(transfer_worker->command_pool);
+	}
+	if (!transfer_worker->command_fence || !transfer_worker->command_pool || !transfer_worker->command_buffer) {
+		if (transfer_worker->command_fence) {
+			driver->fence_free(transfer_worker->command_fence);
+		}
+		if (transfer_worker->command_pool) {
+			driver->command_pool_free(transfer_worker->command_pool);
+		}
+		memdelete(transfer_worker);
+		ERR_FAIL_V_MSG(nullptr, "Failed to create transfer worker.");
+	}
 	transfer_worker->index = transfer_worker_pool_size;
 	transfer_worker_pool[transfer_worker->index] = transfer_worker;
 	transfer_worker_operation_used_by_draw[transfer_worker->index] = 0;
@@ -8035,6 +8099,10 @@ void RenderingDevice::_create_large_transfer_workers(uint32_t p_count) {
 		RDD::BufferID staging_buffer = driver->buffer_create(LARGE_TRANSFER_BUFFER_SIZE, RDD::BUFFER_USAGE_TRANSFER_FROM_BIT, RDD::MEMORY_ALLOCATION_TYPE_CPU, frames_drawn);
 		ERR_FAIL_COND_MSG(!staging_buffer, vformat("Only %d of %d large upload buffers could be created.", large_transfer_workers, p_count));
 		TransferWorker *transfer_worker = _create_transfer_worker();
+		if (unlikely(transfer_worker == nullptr)) {
+			driver->buffer_free(staging_buffer);
+			ERR_FAIL_MSG(vformat("Only %d of %d large upload buffers could be created.", large_transfer_workers, p_count));
+		}
 		transfer_worker->staging_buffer = staging_buffer;
 		transfer_worker->staging_buffer_size_allocated = LARGE_TRANSFER_BUFFER_SIZE;
 		transfer_worker_pool_available_list.push_back(transfer_worker->index);
@@ -8082,7 +8150,7 @@ RenderingDevice::TransferWorker *RenderingDevice::_acquire_transfer_worker(uint3
 
 			// Figure out if the worker can fit the transfer.
 			uint32_t alignment_offset = _get_alignment_offset(candidate_worker->staging_buffer_size_in_use, p_required_align);
-			uint32_t required_size = candidate_worker->staging_buffer_size_in_use + p_transfer_size + alignment_offset;
+			uint64_t required_size = uint64_t(candidate_worker->staging_buffer_size_in_use) + uint64_t(p_transfer_size) + uint64_t(alignment_offset);
 			bool candidate_worker_busy = candidate_worker->submitted;
 			bool candidate_worker_full = required_size > candidate_worker->staging_buffer_size_allocated;
 			bool pick_candidate = false;
@@ -8133,6 +8201,9 @@ RenderingDevice::TransferWorker *RenderingDevice::_acquire_transfer_worker(uint3
 
 			// No existing worker was picked, we create a new one.
 			transfer_worker = _create_transfer_worker();
+			if (unlikely(transfer_worker == nullptr)) {
+				return nullptr;
+			}
 			transfer_worker->thread_mutex.lock();
 		}
 	}
@@ -8143,9 +8214,9 @@ RenderingDevice::TransferWorker *RenderingDevice::_acquire_transfer_worker(uint3
 	}
 
 	uint32_t alignment_offset = _get_alignment_offset(transfer_worker->staging_buffer_size_in_use, p_required_align);
-	transfer_worker->max_transfer_size = MAX(transfer_worker->max_transfer_size, p_transfer_size);
+	uint32_t new_max_transfer_size = MAX(transfer_worker->max_transfer_size, p_transfer_size);
 
-	uint32_t required_size = transfer_worker->staging_buffer_size_in_use + p_transfer_size + alignment_offset;
+	uint64_t required_size = uint64_t(transfer_worker->staging_buffer_size_in_use) + uint64_t(p_transfer_size) + uint64_t(alignment_offset);
 	if (required_size > transfer_worker->staging_buffer_size_allocated) {
 		// If there's not enough bytes to use on the staging buffer, we submit everything pending from the worker and wait for the work to be finished.
 		if (transfer_worker->recording) {
@@ -8161,17 +8232,35 @@ RenderingDevice::TransferWorker *RenderingDevice::_acquire_transfer_worker(uint3
 
 		// If the staging buffer can't fit the transfer, we recreate the buffer.
 		const uint32_t expected_buffer_size_minimum = 16 * 1024;
-		uint32_t expected_buffer_size = MAX(transfer_worker->max_transfer_size, expected_buffer_size_minimum);
+		uint32_t expected_buffer_size = MAX(new_max_transfer_size, expected_buffer_size_minimum);
 		if (expected_buffer_size > transfer_worker->staging_buffer_size_allocated) {
+			uint32_t new_staging_buffer_size = Math::next_power_of_2(expected_buffer_size);
+			if (new_staging_buffer_size < expected_buffer_size) {
+				new_staging_buffer_size = expected_buffer_size;
+			}
+			RDD::BufferID new_staging_buffer = driver->buffer_create(new_staging_buffer_size, RDD::BUFFER_USAGE_TRANSFER_FROM_BIT, RDD::MEMORY_ALLOCATION_TYPE_CPU, frames_drawn);
+			if (!new_staging_buffer) {
+				_release_transfer_worker(transfer_worker);
+				ERR_FAIL_V_MSG(nullptr, vformat("Failed to allocate transfer worker staging buffer (%ud bytes).", new_staging_buffer_size));
+			}
+
 			if (transfer_worker->staging_buffer.id != 0) {
 				driver->buffer_free(transfer_worker->staging_buffer);
 			}
 
-			uint32_t new_staging_buffer_size = Math::next_power_of_2(expected_buffer_size);
 			transfer_worker->staging_buffer_size_allocated = new_staging_buffer_size;
-			transfer_worker->staging_buffer = driver->buffer_create(new_staging_buffer_size, RDD::BUFFER_USAGE_TRANSFER_FROM_BIT, RDD::MEMORY_ALLOCATION_TYPE_CPU, frames_drawn);
+			transfer_worker->staging_buffer = new_staging_buffer;
 		}
 	}
+
+	if (!transfer_worker->staging_buffer) {
+		_release_transfer_worker(transfer_worker);
+		ERR_FAIL_V_MSG(nullptr, "Transfer worker staging buffer is invalid.");
+	}
+
+	transfer_worker->max_transfer_size = new_max_transfer_size;
+
+	uint32_t previous_size_in_use = transfer_worker->staging_buffer_size_in_use;
 
 	// Add the alignment before storing the offset that will be returned.
 	transfer_worker->staging_buffer_size_in_use += alignment_offset;
@@ -8182,7 +8271,11 @@ RenderingDevice::TransferWorker *RenderingDevice::_acquire_transfer_worker(uint3
 
 	if (!transfer_worker->recording) {
 		// Begin the command buffer if the worker wasn't recording yet.
-		driver->command_buffer_begin(transfer_worker->command_buffer);
+		if (!driver->command_buffer_begin(transfer_worker->command_buffer)) {
+			transfer_worker->staging_buffer_size_in_use = previous_size_in_use;
+			_release_transfer_worker(transfer_worker);
+			ERR_FAIL_V_MSG(nullptr, "Failed to begin transfer worker command buffer.");
+		}
 		transfer_worker->recording = true;
 	}
 
@@ -8340,7 +8433,9 @@ void RenderingDevice::_free_transfer_workers() {
 	for (uint32_t i = 0; i < transfer_worker_pool_size; i++) {
 		TransferWorker *worker = transfer_worker_pool[i];
 		driver->fence_free(worker->command_fence);
-		driver->buffer_free(worker->staging_buffer);
+		if (worker->staging_buffer) {
+			driver->buffer_free(worker->staging_buffer);
+		}
 		driver->command_pool_free(worker->command_pool);
 		memdelete(worker);
 	}
@@ -8983,6 +9078,10 @@ String RenderingDevice::get_device_api_version() const {
 	return driver->get_api_version();
 }
 
+Dictionary RenderingDevice::get_video_adapter_info() const {
+	return driver->get_video_adapter_info();
+}
+
 String RenderingDevice::get_device_pipeline_cache_uuid() const {
 	return driver->get_pipeline_cache_uuid();
 }
@@ -9206,6 +9305,23 @@ uint64_t RenderingDevice::get_memory_usage(MemoryType p_type) const {
 	}
 }
 
+void RenderingDevice::_drain_pending_async_frees() {
+	LocalVector<RID> to_free;
+	{
+		MutexLock lock(pending_async_free_mutex);
+		if (pending_async_free_rids.is_empty()) {
+			return;
+		}
+		to_free = std::move(pending_async_free_rids);
+		pending_async_free_rids.clear();
+	}
+	_submit_transfer_workers();
+	_wait_for_transfer_workers();
+	for (const RID &rid : to_free) {
+		_free_internal(rid);
+	}
+}
+
 bool RenderingDevice::_begin_frame(bool p_presented, bool p_mid_frame) {
 	GodotProfileZoneGroupedFirst(_profile_zone, "_stall_for_frame");
 	// Before writing to this frame, wait for it to be finished.
@@ -9260,6 +9376,7 @@ bool RenderingDevice::_begin_frame(bool p_presented, bool p_mid_frame) {
 	// Erase pending resources.
 	GodotProfileZoneGrouped(_profile_zone, "_free_pending_resources");
 	_free_pending_resources(frame);
+	_drain_pending_async_frees();
 	if (finish_downloads_last) {
 		_finish_downloads(frame);
 	}
@@ -9692,15 +9809,24 @@ void RenderingDevice::_finish_downloads(uint32_t p_frame) {
 			packed_byte_array.resize(request.size);
 
 			uint32_t array_offset = 0;
+			bool download_failed = false;
 			for (uint32_t j = 0; j < request.frame_local_count; j++) {
 				uint32_t local_index = request.frame_local_index + j;
 				const RDD::BufferCopyRegion &region = frames[p_frame].download_buffer_copy_regions[local_index];
 				uint8_t *buffer_data = driver->buffer_map(frames[p_frame].download_buffer_staging_buffers[local_index]);
+				if (unlikely(buffer_data == nullptr)) {
+					ERR_PRINT("Could not map download buffer staging buffer.");
+					download_failed = true;
+					break;
+				}
 				memcpy(&packed_byte_array.write[array_offset], &buffer_data[region.dst_offset], region.size);
 				driver->buffer_unmap(frames[p_frame].download_buffer_staging_buffers[local_index]);
 				array_offset += region.size;
 			}
 
+			if (download_failed) {
+				packed_byte_array.clear();
+			}
 			request.callback.call(packed_byte_array);
 		}
 
@@ -9726,6 +9852,7 @@ void RenderingDevice::_finish_downloads(uint32_t p_frame) {
 			uint32_t pixel_size = get_image_format_pixel_size(request.format);
 			uint32_t region_size = texture_download_region_size_px;
 
+			bool download_failed = false;
 			for (uint32_t j = 0; j < request.frame_local_count; j++) {
 				uint32_t local_index = request.frame_local_index + j;
 				const RDD::BufferTextureCopyRegion &region = frames[p_frame].download_buffer_texture_copy_regions[local_index];
@@ -9735,6 +9862,11 @@ void RenderingDevice::_finish_downloads(uint32_t p_frame) {
 				uint32_t region_h = MIN(region_size, h - region.texture_offset.y);
 
 				uint8_t *buffer_data = driver->buffer_map(frames[p_frame].download_texture_staging_buffers[local_index]);
+				if (unlikely(buffer_data == nullptr)) {
+					ERR_PRINT("Could not map download texture staging buffer.");
+					download_failed = true;
+					break;
+				}
 				const uint8_t *read_ptr = buffer_data + region.buffer_offset;
 				uint8_t *write_ptr = packed_byte_array.ptrw() + frames[p_frame].download_texture_mipmap_offsets[local_index];
 				uint32_t unit_size = pixel_size;
@@ -9752,6 +9884,9 @@ void RenderingDevice::_finish_downloads(uint32_t p_frame) {
 				driver->buffer_unmap(frames[p_frame].download_texture_staging_buffers[local_index]);
 			}
 
+			if (download_failed) {
+				packed_byte_array.clear();
+			}
 			request.callback.call(packed_byte_array);
 		}
 
@@ -9788,7 +9923,11 @@ bool RenderingDevice::_flush_and_stall_for_all_frames(bool p_begin_frame) {
 		const bool began = _begin_frame(false, true);
 		return !had_begin_failed && began;
 	} else {
-		return _stall_for_frame(frame);
+		if (!_stall_for_frame(frame)) {
+			return false;
+		}
+		_drain_pending_async_frees();
+		return true;
 	}
 }
 
@@ -9947,6 +10086,10 @@ Error RenderingDevice::initialize(RenderingContextDriver *p_context, DisplayServ
 
 		// Create query pool.
 		frames[i].timestamp_pool = driver->timestamp_query_pool_create(max_timestamp_query_elements);
+		if (!frames[i].timestamp_pool) {
+			frame_failed = true;
+			break;
+		}
 		frames[i].timestamp_names.resize(max_timestamp_query_elements);
 		frames[i].timestamp_cpu_values.resize(max_timestamp_query_elements);
 		frames[i].timestamp_count = 0;
@@ -10526,6 +10669,9 @@ void RenderingDevice::finalize() {
 
 	// Delete everything the graph has created.
 	draw_graph.finalize();
+
+	// Drain any failed async texture allocations before leak reporting and resource teardown.
+	_drain_pending_async_frees();
 
 	// Free all resources.
 	_free_rids(render_pipeline_owner, "Pipeline");

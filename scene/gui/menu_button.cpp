@@ -86,8 +86,9 @@ void MenuButton::show_popup() {
 	emit_signal(SNAME("about_to_popup"));
 	Rect2 rect = get_screen_rect();
 	rect.position.y += rect.size.height;
-	if (get_viewport()->is_embedding_subwindows() && popup->get_force_native()) {
-		Transform2D xform = get_viewport()->get_popup_base_transform_native();
+	Viewport *vp = get_viewport();
+	if (vp && vp->is_embedding_subwindows() && popup->get_force_native()) {
+		Transform2D xform = vp->get_popup_base_transform_native();
 		rect = xform.xform(rect);
 	}
 	Rect2i scr_usable = DisplayServer::get_singleton()->screen_get_usable_rect(get_window()->get_current_screen());
@@ -106,7 +107,8 @@ void MenuButton::show_popup() {
 
 	// If not triggered by the mouse, start the popup with its first enabled item focused.
 	if (!_was_pressed_by_mouse()) {
-		for (int i = 0; i < popup->get_item_count(); i++) {
+		const int item_count = popup->get_item_count();
+		for (int i = 0; i < item_count; i++) {
 			if (!popup->is_item_disabled(i)) {
 				popup->set_focused_item(i);
 				break;
@@ -146,8 +148,9 @@ void MenuButton::_notification(int p_what) {
 			RID ae = get_accessibility_element();
 			ERR_FAIL_COND(ae.is_null());
 
-			AccessibilityServer::get_singleton()->update_set_role(ae, AccessibilityServerEnums::AccessibilityRole::ROLE_BUTTON);
-			AccessibilityServer::get_singleton()->update_set_popup_type(ae, AccessibilityServerEnums::AccessibilityPopupType::POPUP_MENU);
+			AccessibilityServer *as = AccessibilityServer::get_singleton();
+			as->update_set_role(ae, AccessibilityServerEnums::AccessibilityRole::ROLE_BUTTON);
+			as->update_set_popup_type(ae, AccessibilityServerEnums::AccessibilityPopupType::POPUP_MENU);
 		} break;
 
 		case NOTIFICATION_TRANSLATION_CHANGED:
@@ -252,8 +255,8 @@ MenuButton::MenuButton(const String &p_text) :
 	popup = memnew(PopupMenu);
 	popup->hide();
 	add_child(popup, false, INTERNAL_MODE_FRONT);
-	popup->connect("about_to_popup", callable_mp(this, &MenuButton::_popup_visibility_changed).bind(true));
-	popup->connect("popup_hide", callable_mp(this, &MenuButton::_popup_visibility_changed).bind(false));
+	popup->connect(SNAME("about_to_popup"), callable_mp(this, &MenuButton::_popup_visibility_changed).bind(true));
+	popup->connect(SNAME("popup_hide"), callable_mp(this, &MenuButton::_popup_visibility_changed).bind(false));
 
 	property_helper.setup_for_instance(base_property_helper, this);
 }

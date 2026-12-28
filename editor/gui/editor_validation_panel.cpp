@@ -31,6 +31,7 @@
 #include "editor_validation_panel.h"
 
 #include "core/object/callable_mp.h"
+#include "core/string/string_name.h"
 #include "editor/editor_string_names.h"
 #include "editor/themes/editor_scale.h"
 #include "scene/gui/box_container.h"
@@ -62,13 +63,14 @@ void EditorValidationPanel::_notification(int p_what) {
 		} break;
 
 		case NOTIFICATION_THEME_CHANGED: {
-			theme_cache.valid_color = get_theme_color(SNAME("success_color"), EditorStringName(Editor));
-			theme_cache.warning_color = get_theme_color(SNAME("warning_color"), EditorStringName(Editor));
-			theme_cache.error_color = get_theme_color(SNAME("error_color"), EditorStringName(Editor));
+			const StringName &editor_theme_type = EditorStringName(Editor);
+			theme_cache.valid_color = get_theme_color(SNAME("success_color"), editor_theme_type);
+			theme_cache.warning_color = get_theme_color(SNAME("warning_color"), editor_theme_type);
+			theme_cache.error_color = get_theme_color(SNAME("error_color"), editor_theme_type);
 		} break;
 
 		case NOTIFICATION_VISIBILITY_CHANGED: {
-			if (is_visible_in_tree() && pending_update) {
+			if (pending_update && is_visible_in_tree()) {
 				_update();
 			}
 		} break;
@@ -86,8 +88,8 @@ void EditorValidationPanel::add_line(int p_id, const String &p_valid_message) {
 	label->set_auto_translate_mode(AUTO_TRANSLATE_MODE_DISABLED);
 	message_container->add_child(label);
 
-	valid_messages[p_id] = p_valid_message;
-	labels[p_id] = label;
+	valid_messages.insert(p_id, p_valid_message);
+	labels.insert(p_id, label);
 }
 
 void EditorValidationPanel::set_accept_button(Button *p_button) {

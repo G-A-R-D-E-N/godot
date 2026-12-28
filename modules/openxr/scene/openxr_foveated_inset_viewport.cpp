@@ -86,12 +86,12 @@ void OpenXRFoveatedInsetViewport::_validate_property(PropertyInfo &p_property) c
 }
 
 void OpenXRFoveatedInsetViewport::_notification(int p_what) {
-	if (Engine::get_singleton()->is_editor_hint()) {
-		return;
-	}
-
 	switch (p_what) {
 		case NOTIFICATION_INTERNAL_PROCESS: {
+			if (Engine::get_singleton()->is_editor_hint()) {
+				return;
+			}
+
 			// Update the size of our viewport
 			_update_size();
 

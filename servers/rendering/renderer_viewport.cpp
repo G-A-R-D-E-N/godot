@@ -97,38 +97,62 @@ static Transform2D _canvas_get_transform(RendererViewport::Viewport *p_viewport,
 }
 
 Vector<RendererViewport::Viewport *> RendererViewport::_sort_active_viewports() {
-	// We need to sort the viewports in a "topological order", children first and
-	// parents last. We also need to keep sibling viewports in the original order
-	// from top to bottom.
-
 	Vector<Viewport *> result;
-	List<Viewport *> nodes;
+	const int count = active_viewports.size();
+	if (count == 0) {
+		return result;
+	}
+	if (count == 1) {
+		if (!active_viewports[0]->parent.is_valid()) {
+			result.push_back(active_viewports[0]);
+		}
+		return result;
+	}
 
-	for (int i = active_viewports.size() - 1; i >= 0; --i) {
+	thread_local LocalVector<Viewport *> queue;
+	thread_local LocalVector<Viewport *> reversed;
+	queue.clear();
+	reversed.clear();
+
+	for (int i = count - 1; i >= 0; --i) {
 		Viewport *viewport = active_viewports[i];
 		if (viewport->parent.is_valid()) {
 			continue;
 		}
 
-		nodes.push_back(viewport);
-		result.insert(0, viewport);
+		queue.push_back(viewport);
+		reversed.push_back(viewport);
 	}
 
-	while (!nodes.is_empty()) {
-		const Viewport *node = nodes.front()->get();
-		nodes.pop_front();
+	uint32_t head = 0;
+	while (head < queue.size()) {
+		const Viewport *node = queue[head++];
 
-		for (int i = active_viewports.size() - 1; i >= 0; --i) {
+		for (int i = count - 1; i >= 0; --i) {
 			Viewport *child = active_viewports[i];
 			if (child->parent != node->self) {
 				continue;
 			}
 
-			if (!nodes.find(child)) {
-				nodes.push_back(child);
-				result.insert(0, child);
+			bool in_queue = false;
+			for (uint32_t k = head; k < queue.size(); k++) {
+				if (queue[k] == child) {
+					in_queue = true;
+					break;
+				}
+			}
+			if (!in_queue) {
+				queue.push_back(child);
+				reversed.push_back(child);
 			}
 		}
+	}
+
+	const uint32_t out_count = reversed.size();
+	result.resize(out_count);
+	Viewport **dst = result.ptrw();
+	for (uint32_t i = 0; i < out_count; i++) {
+		dst[i] = reversed[out_count - 1 - i];
 	}
 
 	return result;

@@ -459,6 +459,7 @@ void RayScene::_alpha_entry(RID p_material, Material &r_material, float p_alpha_
 }
 
 void RayScene::_sync_material_cache_globals(uint64_t p_frame) {
+	current_material_event_serial = ray_scene_material_event_serial();
 	const uint64_t shader_serial = ray_scene_shader_code_serial();
 	if (emission_scale != cached_emission_scale || skip_additive != cached_skip_additive || alpha_enabled != cached_alpha_enabled || emission_texture_array != cached_emission_texture_array || shader_serial != cached_shader_code_serial) {
 		material_cache.clear();
@@ -467,10 +468,14 @@ void RayScene::_sync_material_cache_globals(uint64_t p_frame) {
 		cached_alpha_enabled = alpha_enabled;
 		cached_emission_texture_array = emission_texture_array;
 		cached_shader_code_serial = shader_serial;
+		last_material_prune_serial = 0;
 		return;
 	}
 	if ((p_frame & 63u) == 0u && !material_cache.is_empty()) {
 		const bool over_cap = material_cache.size() > 4096;
+		if (!over_cap && last_material_prune_serial == current_material_event_serial) {
+			return;
+		}
 		LocalVector<RID> stale;
 		for (const KeyValue<RID, CachedMaterial> &kv : material_cache) {
 			if (ray_scene_material_change_serial(kv.key) == 0 || (over_cap && p_frame > kv.value.last_used_frame && (p_frame - kv.value.last_used_frame) > 300u)) {
@@ -480,17 +485,35 @@ void RayScene::_sync_material_cache_globals(uint64_t p_frame) {
 		for (const RID &rid : stale) {
 			material_cache.erase(rid);
 		}
+		last_material_prune_serial = current_material_event_serial;
 	}
 }
 
 RayScene::CachedMaterial *RayScene::_resolve_cached_material(RID p_material, RID p_mesh, uint32_t p_surface, uint64_t p_frame) {
-	const uint64_t serial = ray_scene_material_change_serial(p_material);
 	CachedMaterial *cached = material_cache.getptr(p_material);
-	if (cached && cached->material_serial == serial) {
-		const uint64_t obs = alpha_store.get_observation_revision();
-		const bool first_this_observation = cached->last_alpha_observation != obs;
+	const uint64_t obs = alpha_store.get_observation_revision();
+	if (cached && cached->last_alpha_observation == obs && cached->validated_global_serial == current_material_event_serial) {
 		cached->last_used_frame = p_frame;
-		if (first_this_observation) {
+		return cached;
+	}
+	uint64_t serial = 0;
+	bool cache_hit = false;
+	if (cached) {
+		if (cached->validated_global_serial == current_material_event_serial) {
+			cache_hit = true;
+		} else {
+			serial = ray_scene_material_change_serial(p_material);
+			if (cached->material_serial == serial) {
+				cached->validated_global_serial = current_material_event_serial;
+				cache_hit = true;
+			}
+		}
+	} else {
+		serial = ray_scene_material_change_serial(p_material);
+	}
+	if (cache_hit) {
+		cached->last_used_frame = p_frame;
+		if (cached->last_alpha_observation != obs) {
 			cached->last_alpha_observation = obs;
 			for (uint32_t k = 0; k < ALBEDO_SOURCE_MAX; k++) {
 				if ((cached->albedo_source_mask & (1u << k)) != 0u) {
@@ -530,6 +553,7 @@ RayScene::CachedMaterial *RayScene::_resolve_cached_material(RID p_material, RID
 	const uint32_t prev_additive = additive_skipped;
 	CachedMaterial entry;
 	entry.material_serial = serial;
+	entry.validated_global_serial = current_material_event_serial;
 	entry.last_used_frame = p_frame;
 	entry.last_alpha_observation = alpha_store.get_observation_revision();
 	float alpha_threshold = -1.0f;
@@ -596,7 +620,7 @@ String RayScene::alpha_shader_defines() {
 		return String();
 	}
 	String defines = "\n#define RAY_SCENE_ALPHA\n";
-	if (int(GLOBAL_GET("rendering/global_illumination/ray_scene/alpha_mode")) == 1) {
+	if (GLOBAL_GET_CACHED(int, "rendering/global_illumination/ray_scene/alpha_mode") == 1) {
 		defines += "\n#define RAY_SCENE_ALPHA_THRESHOLD\n";
 	}
 	return defines;
@@ -670,19 +694,23 @@ float RayScene::light_energy(float p_energy, float p_intensity, RSE::LightType p
 }
 
 static SafeNumeric<uint64_t> s_next_material_change_serial(1);
+static SafeNumeric<uint64_t> s_material_event_serial(1);
 static SafeNumeric<uint64_t> s_shader_code_serial(1);
 static Mutex s_material_serial_mutex;
 static HashMap<RID, uint64_t> s_material_change_serials;
 
 void RendererRD::garden_ray_scene_material_changed(RID p_material) {
-	const uint64_t next = s_next_material_change_serial.increment();
 	MutexLock lock(s_material_serial_mutex);
+	const uint64_t next = s_next_material_change_serial.increment();
 	s_material_change_serials[p_material] = next;
+	s_material_event_serial.increment();
 }
 
 void RendererRD::garden_ray_scene_material_freed(RID p_material) {
 	MutexLock lock(s_material_serial_mutex);
-	s_material_change_serials.erase(p_material);
+	if (s_material_change_serials.erase(p_material)) {
+		s_material_event_serial.increment();
+	}
 }
 
 void RendererRD::garden_ray_scene_shader_changed() {
@@ -710,6 +738,10 @@ uint64_t RendererRD::ray_scene_material_change_serial(RID p_material) {
 		next = storage->material_get_next_pass(next);
 	}
 	return serial == 0 ? 1 : serial;
+}
+
+uint64_t RendererRD::ray_scene_material_event_serial() {
+	return s_material_event_serial.get();
 }
 
 uint64_t RendererRD::ray_scene_shader_code_serial() {

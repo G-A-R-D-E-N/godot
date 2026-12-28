@@ -60,15 +60,15 @@ void AudioDriver::audio_server_process(int p_frames, int32_t *p_buffer, bool p_u
 		update_mix_time(p_frames);
 	}
 
-	if (AudioServer::get_singleton()) {
-		AudioServer::get_singleton()->_driver_process(p_frames, p_buffer);
+	if (AudioServer *audio_server = AudioServer::get_singleton()) {
+		audio_server->_driver_process(p_frames, p_buffer);
 	}
 }
 
 void AudioDriver::update_mix_time(int p_frames) {
 	_last_mix_frames = p_frames;
-	if (OS::get_singleton()) {
-		_last_mix_time = OS::get_singleton()->get_ticks_usec();
+	if (OS *os = OS::get_singleton()) {
+		_last_mix_time = os->get_ticks_usec();
 	}
 }
 
@@ -97,24 +97,25 @@ void AudioDriver::input_buffer_init(int driver_buffer_frames) {
 }
 
 void AudioDriver::input_buffer_write(int32_t sample) {
-	if ((int)input_position < input_buffer.size()) {
+	const int buf_size = input_buffer.size();
+	if ((int)input_position < buf_size) {
 		input_buffer.write[input_position++] = sample;
-		if ((int)input_position >= input_buffer.size()) {
+		if ((int)input_position >= buf_size) {
 			input_position = 0;
 		}
-		if ((int)input_size < input_buffer.size()) {
+		if ((int)input_size < buf_size) {
 			input_size++;
 		}
 	} else {
 		// This protection was added in GH-26505 due to a "possible crash".
 		// This cannot have happened unless two non-locked threads entered function simultaneously, which was possible when multiple calls to
 		// `AudioDriver::input_start()` did not raise an error condition.
-		WARN_PRINT("input_buffer_write: Invalid input_position=" + itos(input_position) + " input_buffer.size()=" + itos(input_buffer.size()));
+		WARN_PRINT("input_buffer_write: Invalid input_position=" + itos(input_position) + " input_buffer.size()=" + itos(buf_size));
 	}
 }
 
 int AudioDriver::_get_configured_mix_rate() {
-	StringName audio_driver_setting = "audio/driver/mix_rate";
+	const StringName &audio_driver_setting = SNAME("audio/driver/mix_rate");
 	int mix_rate = GLOBAL_GET(audio_driver_setting);
 
 #ifdef WEB_ENABLED
@@ -240,7 +241,7 @@ void AudioDriverManager::initialize(int p_driver) {
 		}
 	}
 
-	if (driver_count > 1 && String(AudioDriver::get_singleton()->get_name()) == "Dummy") {
+	if (driver_count > 1 && strcmp(AudioDriver::get_singleton()->get_name(), "Dummy") == 0) {
 		WARN_PRINT("All audio drivers failed, falling back to the dummy driver.");
 	}
 }

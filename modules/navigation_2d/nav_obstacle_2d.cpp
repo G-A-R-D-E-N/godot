@@ -131,8 +131,9 @@ void NavObstacle2D::set_vertices(const Vector<Vector2> &p_vertices) {
 
 bool NavObstacle2D::is_map_changed() {
 	if (map) {
-		bool is_changed = map->get_iteration_id() != last_map_iteration_id;
-		last_map_iteration_id = map->get_iteration_id();
+		const uint32_t current_iteration_id = map->get_iteration_id();
+		const bool is_changed = current_iteration_id != last_map_iteration_id;
+		last_map_iteration_id = current_iteration_id;
 		return is_changed;
 	} else {
 		return false;
@@ -169,7 +170,6 @@ void NavObstacle2D::internal_update_agent() {
 		agent->set_time_horizon_agents(0.0);
 		agent->set_time_horizon_obstacles(0.0);
 		agent->set_avoidance_mask(0.0);
-		agent->set_neighbor_distance(0.0);
 		agent->set_avoidance_priority(1.0);
 		agent->set_map(map);
 		agent->set_paused(paused);

@@ -164,11 +164,12 @@ String GDScriptFunction::_get_callable_call_error(const String &p_where, const C
 	} else {
 		Vector<const Variant *> argptrs;
 		argptrs.resize(p_argcount - args_unbound + binds.size());
+		const Variant **argptrs_ptr = argptrs.is_empty() ? nullptr : argptrs.ptrw();
 		for (int i = 0; i < p_argcount - args_unbound; i++) {
-			argptrs.write[i] = p_argptrs[i];
+			argptrs_ptr[i] = p_argptrs[i];
 		}
 		for (int i = 0; i < binds.size(); i++) {
-			argptrs.write[i + p_argcount - args_unbound] = &binds[i];
+			argptrs_ptr[i + p_argcount - args_unbound] = &binds[i];
 		}
 		return _get_call_error(p_where, (const Variant **)argptrs.ptr(), argptrs.size(), p_ret, p_err);
 	}
@@ -2603,10 +2604,11 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 					gdfs->function = this;
 
 					gdfs->state.stack.resize(alloca_size);
+					uint8_t *stack_ptr = gdfs->state.stack.is_empty() ? nullptr : gdfs->state.stack.ptrw();
 
 					// First `FIXED_ADDRESSES_MAX` stack addresses are special, so we just skip them here.
 					for (int i = FIXED_ADDRESSES_MAX; i < _stack_size; i++) {
-						memnew_placement(&gdfs->state.stack.write[sizeof(Variant) * i], Variant(stack[i]));
+						memnew_placement(&stack_ptr[sizeof(Variant) * i], Variant(stack[i]));
 					}
 					gdfs->state.stack_size = _stack_size;
 					gdfs->state.ip = ip + 2;
@@ -2685,9 +2687,10 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 
 				Vector<Variant> captures;
 				captures.resize(captures_count);
+				Variant *captures_ptr = captures.is_empty() ? nullptr : captures.ptrw();
 				for (int i = 0; i < captures_count; i++) {
 					GET_INSTRUCTION_ARG(arg, i);
-					captures.write[i] = *arg;
+					captures_ptr[i] = *arg;
 				}
 
 				GDScriptLambdaCallable *callable = memnew(GDScriptLambdaCallable(Ref<GDScript>(script), lambda, captures));
@@ -2716,9 +2719,10 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 
 				Vector<Variant> captures;
 				captures.resize(captures_count);
+				Variant *captures_ptr = captures.is_empty() ? nullptr : captures.ptrw();
 				for (int i = 0; i < captures_count; i++) {
 					GET_INSTRUCTION_ARG(arg, i);
-					captures.write[i] = *arg;
+					captures_ptr[i] = *arg;
 				}
 
 				GDScriptLambdaSelfCallable *callable;

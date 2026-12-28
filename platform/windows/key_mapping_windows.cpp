@@ -49,6 +49,10 @@ HashMap<unsigned int, Key, HashMapHasherKeys> scansym_map_ext;
 HashMap<unsigned int, KeyLocation, HashMapHasherKeys> location_map;
 
 void KeyMappingWindows::initialize() {
+	vk_map.reserve(200);
+	scansym_map.reserve(140);
+	scansym_map_ext.reserve(54);
+
 	// VK_LBUTTON (0x01)
 	// VK_RBUTTON (0x02)
 	// VK_CANCEL (0x03)
@@ -337,6 +341,7 @@ void KeyMappingWindows::initialize() {
 	//	scansym_map[0x72] = Key::JIS_EISU;
 	scansym_map[0x76] = Key::F24;
 
+	scansym_map_inv.reserve(scansym_map.size() + scansym_map.size() / 2);
 	for (const KeyValue<unsigned int, Key> &E : scansym_map) {
 		scansym_map_inv[E.value] = E.key;
 	}

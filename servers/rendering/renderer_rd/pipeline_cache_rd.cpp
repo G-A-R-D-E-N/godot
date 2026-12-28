@@ -43,30 +43,33 @@ RID PipelineCacheRD::_create_pipeline(RD::VertexFormatID p_vertex_format_id, RD:
 
 	Vector<RD::PipelineSpecializationConstant> specialization_constants = base_specialization_constants;
 
-	uint32_t bool_index = 0;
-	uint32_t bool_specializations = p_bool_specializations;
-	while (bool_specializations) {
-		RD::PipelineSpecializationConstant sc;
-		sc.bool_value = bool(bool_specializations & (1u << bool_index));
-		sc.constant_id = bool_index;
-		sc.type = RD::PIPELINE_SPECIALIZATION_CONSTANT_TYPE_BOOL;
-		specialization_constants.push_back(sc);
-		bool_specializations &= ~(1u << bool_index);
-		bool_index++;
+	if (p_bool_specializations != 0) {
+		uint32_t tmp = p_bool_specializations;
+		uint32_t bit_count = 0;
+		while (tmp) {
+			tmp >>= 1u;
+			bit_count++;
+		}
+		specialization_constants.reserve(specialization_constants.size() + bit_count);
+
+		uint32_t bool_index = 0;
+		uint32_t bool_specializations = p_bool_specializations;
+		while (bool_specializations) {
+			RD::PipelineSpecializationConstant sc;
+			sc.bool_value = bool(bool_specializations & (1u << bool_index));
+			sc.constant_id = bool_index;
+			sc.type = RD::PIPELINE_SPECIALIZATION_CONSTANT_TYPE_BOOL;
+			specialization_constants.push_back(sc);
+			bool_specializations &= ~(1u << bool_index);
+			bool_index++;
+		}
 	}
 
 	return RD::get_singleton()->render_pipeline_create(shader, p_framebuffer_format_id, p_vertex_format_id, render_primitive, raster_state_version, multisample_state_version, depth_stencil_state, blend_state, dynamic_state_flags, p_render_pass, specialization_constants);
 }
 
 void PipelineCacheRD::_add_version(RD::VertexFormatID p_vertex_format_id, RD::FramebufferFormatID p_framebuffer_format_id, bool p_wireframe, uint32_t p_render_pass, uint32_t p_bool_specializations, RID p_pipeline) {
-	versions = static_cast<Version *>(memrealloc(versions, sizeof(Version) * (version_count + 1)));
-	versions[version_count].framebuffer_id = p_framebuffer_format_id;
-	versions[version_count].vertex_id = p_vertex_format_id;
-	versions[version_count].wireframe = p_wireframe;
-	versions[version_count].pipeline = p_pipeline;
-	versions[version_count].render_pass = p_render_pass;
-	versions[version_count].bool_specializations = p_bool_specializations;
-	version_count++;
+	versions.push_back({ p_vertex_format_id, p_framebuffer_format_id, p_render_pass, p_wireframe, p_bool_specializations, p_pipeline });
 }
 
 RID PipelineCacheRD::_generate_version(RD::VertexFormatID p_vertex_format_id, RD::FramebufferFormatID p_framebuffer_format_id, bool p_wireframe, uint32_t p_render_pass, uint32_t p_bool_specializations) {
@@ -103,8 +106,8 @@ RID PipelineCacheRD::_finish_order(uint32_t p_index) {
 bool PipelineCacheRD::order_render_pipeline(RD::FramebufferFormatID p_framebuffer_format_id, uint32_t p_render_pass) {
 	ERR_FAIL_COND_V(shader.is_null(), true);
 
-	for (uint32_t i = 0; i < version_count; i++) {
-		if (versions[i].vertex_id == RD::INVALID_ID && versions[i].framebuffer_id == p_framebuffer_format_id && versions[i].wireframe == rasterization_state.wireframe && versions[i].render_pass == p_render_pass && versions[i].bool_specializations == 0) {
+	for (const Version &v : versions) {
+		if (v.vertex_id == RD::INVALID_ID && v.framebuffer_id == p_framebuffer_format_id && v.wireframe == rasterization_state.wireframe && v.render_pass == p_render_pass && v.bool_specializations == 0) {
 			return true;
 		}
 	}
@@ -133,16 +136,15 @@ void PipelineCacheRD::_clear() {
 		_finish_order(orders.size() - 1);
 	}
 	// TODO: Clear should probably recompile all the variants already compiled instead to avoid stalls? Needs discussion.
-	if (versions) {
-		for (uint32_t i = 0; i < version_count; i++) {
+	if (!versions.is_empty()) {
+		RD *rd = RD::get_singleton();
+		for (const Version &v : versions) {
 			//shader may be gone, so this may not be valid
-			if (RD::get_singleton()->render_pipeline_is_valid(versions[i].pipeline)) {
-				RD::get_singleton()->free_rid(versions[i].pipeline);
+			if (rd->render_pipeline_is_valid(v.pipeline)) {
+				rd->free_rid(v.pipeline);
 			}
 		}
-		version_count = 0;
-		memfree(versions);
-		versions = nullptr;
+		versions.clear();
 	}
 }
 
@@ -175,8 +177,6 @@ void PipelineCacheRD::clear() {
 }
 
 PipelineCacheRD::PipelineCacheRD() {
-	version_count = 0;
-	versions = nullptr;
 }
 
 PipelineCacheRD::~PipelineCacheRD() {

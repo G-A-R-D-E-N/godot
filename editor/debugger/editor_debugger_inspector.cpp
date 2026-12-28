@@ -46,8 +46,12 @@ bool EditorDebuggerRemoteObjects::_set(const StringName &p_name, const Variant &
 }
 
 bool EditorDebuggerRemoteObjects::_set_impl(const StringName &p_name, const Variant &p_value, const String &p_field) {
+	TypedDictionary<uint64_t, Variant> *values_ptr = prop_values.getptr(p_name);
+	if (!values_ptr) {
+		return false;
+	}
 	String name = p_name;
-	if (!prop_values.has(name) || String(name).begins_with("Constants/")) {
+	if (name.begins_with("Constants/")) {
 		return false;
 	}
 
@@ -58,7 +62,7 @@ bool EditorDebuggerRemoteObjects::_set_impl(const StringName &p_name, const Vari
 		name = name.replace_first("Metadata/", "metadata/");
 	}
 
-	Dictionary &values = prop_values[p_name];
+	Dictionary &values = *values_ptr;
 	Dictionary old_values = values.duplicate();
 	for (const uint64_t key : values.keys()) {
 		values.set(key, p_value);
@@ -76,11 +80,12 @@ bool EditorDebuggerRemoteObjects::_set_impl(const StringName &p_name, const Vari
 }
 
 bool EditorDebuggerRemoteObjects::_get(const StringName &p_name, Variant &r_ret) const {
-	if (!prop_values.has(p_name)) {
+	const TypedDictionary<uint64_t, Variant> *values_ptr = prop_values.getptr(p_name);
+	if (!values_ptr) {
 		return false;
 	}
 
-	r_ret = prop_values[p_name][remote_object_ids[0]];
+	r_ret = (*values_ptr)[remote_object_ids[0]];
 	return true;
 }
 
@@ -173,6 +178,7 @@ EditorDebuggerRemoteObjects *EditorDebuggerInspector::set_objects(const Array &p
 
 	TypedArray<uint64_t> ids;
 	LocalVector<SceneDebuggerObject> objects;
+	objects.reserve(p_array.size());
 	for (const Array arr : p_array) {
 		SceneDebuggerObject obj;
 		obj.deserialize(arr);
@@ -224,37 +230,36 @@ EditorDebuggerRemoteObjects *EditorDebuggerInspector::set_objects(const Array &p
 				pinfo.name = pinfo.name.replace_first("metadata/", "Metadata/");
 			}
 
-			if (!usage.has(pinfo.name)) {
+			UsageData *ud = usage.getptr(pinfo.name);
+			if (!ud) {
 				UsageData usage_dt;
+				usage_dt.qty = 1;
 				usage_dt.prop = prop;
 				usage_dt.prop.first.name = pinfo.name;
 				usage_dt.values[obj.id] = prop.second;
-				usage[pinfo.name] = usage_dt;
-			}
-
-			// Make sure only properties with matching PropertyInfo data will appear.
-			if (usage[pinfo.name].prop.first.name == pinfo.name &&
-					usage[pinfo.name].prop.first.type == pinfo.type &&
-					usage[pinfo.name].prop.first.class_name == pinfo.class_name &&
-					usage[pinfo.name].prop.first.hint == pinfo.hint &&
-					usage[pinfo.name].prop.first.hint_string == pinfo.hint_string) {
-				if (usage[pinfo.name].prop.first.usage != pinfo.usage) {
+				usage.insert(pinfo.name, usage_dt);
+			} else if (ud->prop.first.name == pinfo.name &&
+					ud->prop.first.type == pinfo.type &&
+					ud->prop.first.class_name == pinfo.class_name &&
+					ud->prop.first.hint == pinfo.hint &&
+					ud->prop.first.hint_string == pinfo.hint_string) {
+				if (ud->prop.first.usage != pinfo.usage) {
 					// Checkable properties (mostly theme items) need special treatment.
-					if (usage[pinfo.name].prop.first.usage & PROPERTY_USAGE_CHECKABLE && pinfo.usage & PROPERTY_USAGE_CHECKABLE) {
-						if (usage[pinfo.name].prop.first.usage & PROPERTY_USAGE_CHECKED) {
+					if (ud->prop.first.usage & PROPERTY_USAGE_CHECKABLE && pinfo.usage & PROPERTY_USAGE_CHECKABLE) {
+						if (ud->prop.first.usage & PROPERTY_USAGE_CHECKED) {
 							pinfo.usage |= PROPERTY_USAGE_STORAGE | PROPERTY_USAGE_CHECKED;
 						} else {
 							pinfo.usage &= ~(PROPERTY_USAGE_STORAGE | PROPERTY_USAGE_CHECKED);
 						}
 
-						if (usage[pinfo.name].prop.first.usage != pinfo.usage) {
+						if (ud->prop.first.usage != pinfo.usage) {
 							continue;
 						}
 					}
 				}
 
-				usage[pinfo.name].qty++;
-				usage[pinfo.name].values[obj.id] = prop.second;
+				ud->qty++;
+				ud->values[obj.id] = prop.second;
 			}
 		}
 
@@ -269,10 +274,9 @@ EditorDebuggerRemoteObjects *EditorDebuggerInspector::set_objects(const Array &p
 		HashMap<String, UsageData>::Iterator next = E;
 		++next;
 
-		UsageData usage_dt = E->value;
-		if (nc != usage_dt.qty) {
+		if (nc != E->value.qty) {
 			// Doesn't appear on all of them, remove it.
-			usage.erase(E->key);
+			usage.remove(E);
 		}
 
 		E = next;
@@ -283,9 +287,10 @@ EditorDebuggerRemoteObjects *EditorDebuggerInspector::set_objects(const Array &p
 	remote_objects->prop_list.clear();
 	int new_props_added = 0;
 	HashSet<String> changed;
+	const Variant first_id = remote_objects->remote_object_ids[0];
 	for (KeyValue<String, UsageData> &KV : usage) {
 		const PropertyInfo &pinfo = KV.value.prop.first;
-		Variant var = KV.value.values[remote_objects->remote_object_ids[0]];
+		Variant var = KV.value.values[first_id];
 
 		if (pinfo.type == Variant::OBJECT && var.is_string()) {
 			String path = var;
@@ -300,31 +305,32 @@ EditorDebuggerRemoteObjects *EditorDebuggerInspector::set_objects(const Array &p
 			}
 
 			if (ResourceLoader::exists(path)) {
-				KV.value.values[remote_objects->remote_object_ids[0]] = ResourceLoader::load(path);
+				KV.value.values[first_id] = ResourceLoader::load(path);
 			}
 		}
 
 		// Always add the property, since props may have been added or removed.
 		remote_objects->prop_list.push_back(pinfo);
 
-		if (!remote_objects->prop_values.has(pinfo.name)) {
+		if (TypedDictionary<uint64_t, Variant> *existing_vals = remote_objects->prop_values.getptr(pinfo.name)) {
+			if (bool(Variant::evaluate(Variant::OP_NOT_EQUAL, *existing_vals, var))) {
+				changed.insert(pinfo.name);
+			}
+			*existing_vals = KV.value.values;
+		} else {
 			new_props_added++;
-		} else if (bool(Variant::evaluate(Variant::OP_NOT_EQUAL, remote_objects->prop_values[pinfo.name], var))) {
-			changed.insert(pinfo.name);
+			remote_objects->prop_values.insert(pinfo.name, KV.value.values);
 		}
-
-		remote_objects->prop_values[pinfo.name] = KV.value.values;
 	}
 
 	StringName class_name = objects[0].class_name;
 	bool has_custom_class = true;
 
-	if (usage.has("Script")) {
+	if (const UsageData *script_usage = usage.getptr("Script")) {
 		// Check if all objects have the same script.
 		Ref<Script> common_scr;
-		LocalVector<Variant> keys = usage["Script"].values.get_key_list();
-		for (const Variant &key : keys) {
-			Ref<Script> scr = usage["Script"].values[key];
+		for (const KeyValue<Variant, Variant> &kv : script_usage->values) {
+			Ref<Script> scr = kv.value;
 			if (scr.is_null()) {
 				has_custom_class = false;
 				break;
@@ -414,19 +420,18 @@ void EditorDebuggerInspector::add_undo_redo_action(const Array &p_array) {
 		return;
 	}
 
-	for (const Variant &var : states.get_key_list()) {
-		if (!remote_objects->remote_object_ids.has(var)) {
+	for (const KeyValue<Variant, Variant> &kv : states) {
+		if (!remote_objects->remote_object_ids.has(kv.key)) {
 			return;
 		}
 	}
 
 	Dictionary undo_state;
-	for (const KeyValue<Variant, Variant> &kv : states) {
-		undo_state[kv.key] = Dictionary(kv.value)["undo"];
-	}
 	Dictionary redo_state;
 	for (const KeyValue<Variant, Variant> &kv : states) {
-		redo_state[kv.key] = Dictionary(kv.value)["redo"];
+		const Dictionary state_dict = kv.value;
+		undo_state[kv.key] = state_dict["undo"];
+		redo_state[kv.key] = state_dict["redo"];
 	}
 
 	EditorUndoRedoManager *ur = EditorUndoRedoManager::get_singleton();
@@ -545,10 +550,10 @@ void EditorDebuggerInspector::clear_stack_variables() {
 }
 
 String EditorDebuggerInspector::get_stack_variable(const String &p_var) {
-	for (KeyValue<StringName, TypedDictionary<uint64_t, Variant>> &E : variables->prop_values) {
+	for (const KeyValue<StringName, TypedDictionary<uint64_t, Variant>> &E : variables->prop_values) {
 		String v = E.key.string();
 		if (v.get_slicec('/', 1) == p_var) {
-			return variables->get_variant(v);
+			return E.value[variables->remote_object_ids[0]];
 		}
 	}
 	return String();

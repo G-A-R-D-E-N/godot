@@ -39,36 +39,46 @@ void WorldEnvironment::_notification(int p_what) {
 	switch (p_what) {
 		case Node3D::NOTIFICATION_ENTER_WORLD:
 		case Node3D::NOTIFICATION_ENTER_TREE: {
+			if (environment.is_null() && camera_attributes.is_null() && compositor.is_null()) {
+				return;
+			}
+			const String scenario_id = itos(get_viewport()->find_world_3d()->get_scenario().get_id());
+
 			if (environment.is_valid()) {
-				add_to_group("_world_environment_" + itos(get_viewport()->find_world_3d()->get_scenario().get_id()));
+				add_to_group("_world_environment_" + scenario_id);
 				_update_current_environment();
 			}
 
 			if (camera_attributes.is_valid()) {
-				add_to_group("_world_camera_attributes_" + itos(get_viewport()->find_world_3d()->get_scenario().get_id()));
+				add_to_group("_world_camera_attributes_" + scenario_id);
 				_update_current_camera_attributes();
 			}
 
 			if (compositor.is_valid()) {
-				add_to_group("_world_compositor_" + itos(get_viewport()->find_world_3d()->get_scenario().get_id()));
+				add_to_group("_world_compositor_" + scenario_id);
 				_update_current_compositor();
 			}
 		} break;
 
 		case Node3D::NOTIFICATION_EXIT_WORLD:
 		case Node3D::NOTIFICATION_EXIT_TREE: {
+			if (environment.is_null() && camera_attributes.is_null() && compositor.is_null()) {
+				return;
+			}
+			const String scenario_id = itos(get_viewport()->find_world_3d()->get_scenario().get_id());
+
 			if (environment.is_valid()) {
-				remove_from_group("_world_environment_" + itos(get_viewport()->find_world_3d()->get_scenario().get_id()));
+				remove_from_group("_world_environment_" + scenario_id);
 				_update_current_environment();
 			}
 
 			if (camera_attributes.is_valid()) {
-				remove_from_group("_world_camera_attributes_" + itos(get_viewport()->find_world_3d()->get_scenario().get_id()));
+				remove_from_group("_world_camera_attributes_" + scenario_id);
 				_update_current_camera_attributes();
 			}
 
 			if (compositor.is_valid()) {
-				remove_from_group("_world_compositor_" + itos(get_viewport()->find_world_3d()->get_scenario().get_id()));
+				remove_from_group("_world_compositor_" + scenario_id);
 				_update_current_compositor();
 			}
 		} break;
@@ -76,53 +86,67 @@ void WorldEnvironment::_notification(int p_what) {
 }
 
 void WorldEnvironment::_update_current_environment() {
-	WorldEnvironment *first = Object::cast_to<WorldEnvironment>(get_tree()->get_first_node_in_group("_world_environment_" + itos(get_viewport()->find_world_3d()->get_scenario().get_id())));
+	Ref<World3D> world_3d = get_viewport()->find_world_3d();
+	const StringName group_name = "_world_environment_" + itos(world_3d->get_scenario().get_id());
+	SceneTree *tree = get_tree();
+	WorldEnvironment *first = Object::cast_to<WorldEnvironment>(tree->get_first_node_in_group(group_name));
 
 	if (first) {
-		get_viewport()->find_world_3d()->set_environment(first->environment);
+		world_3d->set_environment(first->environment);
 	} else {
-		get_viewport()->find_world_3d()->set_environment(Ref<Environment>());
+		world_3d->set_environment(Ref<Environment>());
 	}
-	get_tree()->call_group_flags(SceneTree::GROUP_CALL_DEFERRED, "_world_environment_" + itos(get_viewport()->find_world_3d()->get_scenario().get_id()), "update_configuration_warnings");
+	tree->call_group_flags(SceneTree::GROUP_CALL_DEFERRED, group_name, SNAME("update_configuration_warnings"));
 }
 
 void WorldEnvironment::_update_current_camera_attributes() {
-	WorldEnvironment *first = Object::cast_to<WorldEnvironment>(get_tree()->get_first_node_in_group("_world_camera_attributes_" + itos(get_viewport()->find_world_3d()->get_scenario().get_id())));
+	Ref<World3D> world_3d = get_viewport()->find_world_3d();
+	const StringName group_name = "_world_camera_attributes_" + itos(world_3d->get_scenario().get_id());
+	SceneTree *tree = get_tree();
+	WorldEnvironment *first = Object::cast_to<WorldEnvironment>(tree->get_first_node_in_group(group_name));
 	if (first) {
-		get_viewport()->find_world_3d()->set_camera_attributes(first->camera_attributes);
+		world_3d->set_camera_attributes(first->camera_attributes);
 	} else {
-		get_viewport()->find_world_3d()->set_camera_attributes(Ref<CameraAttributes>());
+		world_3d->set_camera_attributes(Ref<CameraAttributes>());
 	}
 
-	get_tree()->call_group_flags(SceneTree::GROUP_CALL_DEFERRED, "_world_camera_attributes_" + itos(get_viewport()->find_world_3d()->get_scenario().get_id()), "update_configuration_warnings");
+	tree->call_group_flags(SceneTree::GROUP_CALL_DEFERRED, group_name, SNAME("update_configuration_warnings"));
 }
 
 void WorldEnvironment::_update_current_compositor() {
-	WorldEnvironment *first = Object::cast_to<WorldEnvironment>(get_tree()->get_first_node_in_group("_world_compositor_" + itos(get_viewport()->find_world_3d()->get_scenario().get_id())));
+	Ref<World3D> world_3d = get_viewport()->find_world_3d();
+	const StringName group_name = "_world_compositor_" + itos(world_3d->get_scenario().get_id());
+	SceneTree *tree = get_tree();
+	WorldEnvironment *first = Object::cast_to<WorldEnvironment>(tree->get_first_node_in_group(group_name));
 	if (first) {
-		get_viewport()->find_world_3d()->set_compositor(first->compositor);
+		world_3d->set_compositor(first->compositor);
 	} else {
-		get_viewport()->find_world_3d()->set_compositor(Ref<Compositor>());
+		world_3d->set_compositor(Ref<Compositor>());
 	}
 
-	get_tree()->call_group_flags(SceneTree::GROUP_CALL_DEFERRED, "_world_compositor_" + itos(get_viewport()->find_world_3d()->get_scenario().get_id()), "update_configuration_warnings");
+	tree->call_group_flags(SceneTree::GROUP_CALL_DEFERRED, group_name, SNAME("update_configuration_warnings"));
 }
 
 void WorldEnvironment::set_environment(const Ref<Environment> &p_environment) {
 	if (environment == p_environment) {
 		return;
 	}
-	if (is_inside_tree() && environment.is_valid()) {
-		remove_from_group("_world_environment_" + itos(get_viewport()->find_world_3d()->get_scenario().get_id()));
+	const bool inside_tree = is_inside_tree();
+	StringName group_name;
+	if (inside_tree) {
+		group_name = "_world_environment_" + itos(get_viewport()->find_world_3d()->get_scenario().get_id());
+	}
+	if (inside_tree && environment.is_valid()) {
+		remove_from_group(group_name);
 	}
 
 	environment = p_environment;
 
-	if (is_inside_tree() && environment.is_valid()) {
-		add_to_group("_world_environment_" + itos(get_viewport()->find_world_3d()->get_scenario().get_id()));
+	if (inside_tree && environment.is_valid()) {
+		add_to_group(group_name);
 	}
 
-	if (is_inside_tree()) {
+	if (inside_tree) {
 		_update_current_environment();
 	} else {
 		update_configuration_warnings();
@@ -138,16 +162,26 @@ void WorldEnvironment::set_camera_attributes(const Ref<CameraAttributes> &p_came
 		return;
 	}
 
-	if (is_inside_tree() && camera_attributes.is_valid() && get_viewport()->find_world_3d()->get_camera_attributes() == camera_attributes) {
-		remove_from_group("_world_camera_attributes_" + itos(get_viewport()->find_world_3d()->get_scenario().get_id()));
+	const bool inside_tree = is_inside_tree();
+	Ref<World3D> world_3d;
+	StringName group_name;
+	if (inside_tree) {
+		world_3d = get_viewport()->find_world_3d();
+	}
+	if (inside_tree && camera_attributes.is_valid() && world_3d->get_camera_attributes() == camera_attributes) {
+		group_name = "_world_camera_attributes_" + itos(world_3d->get_scenario().get_id());
+		remove_from_group(group_name);
 	}
 
 	camera_attributes = p_camera_attributes;
-	if (is_inside_tree() && camera_attributes.is_valid()) {
-		add_to_group("_world_camera_attributes_" + itos(get_viewport()->find_world_3d()->get_scenario().get_id()));
+	if (inside_tree && camera_attributes.is_valid()) {
+		if (group_name.is_empty()) {
+			group_name = "_world_camera_attributes_" + itos(world_3d->get_scenario().get_id());
+		}
+		add_to_group(group_name);
 	}
 
-	if (is_inside_tree()) {
+	if (inside_tree) {
 		_update_current_camera_attributes();
 	} else {
 		update_configuration_warnings();
@@ -162,17 +196,22 @@ void WorldEnvironment::set_compositor(const Ref<Compositor> &p_compositor) {
 	if (compositor == p_compositor) {
 		return;
 	}
-	if (is_inside_tree() && compositor.is_valid()) {
-		remove_from_group("_world_compositor_" + itos(get_viewport()->find_world_3d()->get_scenario().get_id()));
+	const bool inside_tree = is_inside_tree();
+	StringName group_name;
+	if (inside_tree) {
+		group_name = "_world_compositor_" + itos(get_viewport()->find_world_3d()->get_scenario().get_id());
+	}
+	if (inside_tree && compositor.is_valid()) {
+		remove_from_group(group_name);
 	}
 
 	compositor = p_compositor;
 
-	if (is_inside_tree() && compositor.is_valid()) {
-		add_to_group("_world_compositor_" + itos(get_viewport()->find_world_3d()->get_scenario().get_id()));
+	if (inside_tree && compositor.is_valid()) {
+		add_to_group(group_name);
 	}
 
-	if (is_inside_tree()) {
+	if (inside_tree) {
 		_update_current_compositor();
 	} else {
 		update_configuration_warnings();
@@ -190,19 +229,21 @@ PackedStringArray WorldEnvironment::get_configuration_warnings() const {
 		warnings.push_back(RTR("To have any visible effect, WorldEnvironment requires its \"Environment\" property to contain an Environment, its \"Camera Attributes\" property to contain a CameraAttributes resource, or both."));
 	}
 
-	if (!is_inside_tree()) {
+	if (!is_inside_tree() || (environment.is_null() && camera_attributes.is_null() && compositor.is_null())) {
 		return warnings;
 	}
 
-	if (environment.is_valid() && get_viewport()->find_world_3d()->get_environment() != environment) {
+	Ref<World3D> world_3d = get_viewport()->find_world_3d();
+
+	if (environment.is_valid() && world_3d->get_environment() != environment) {
 		warnings.push_back(("Only the first Environment has an effect in a scene (or set of instantiated scenes)."));
 	}
 
-	if (camera_attributes.is_valid() && get_viewport()->find_world_3d()->get_camera_attributes() != camera_attributes) {
+	if (camera_attributes.is_valid() && world_3d->get_camera_attributes() != camera_attributes) {
 		warnings.push_back(RTR("Only one WorldEnvironment is allowed per scene (or set of instantiated scenes)."));
 	}
 
-	if (compositor.is_valid() && get_viewport()->find_world_3d()->get_compositor() != compositor) {
+	if (compositor.is_valid() && world_3d->get_compositor() != compositor) {
 		warnings.push_back(("Only the first Compositor has an effect in a scene (or set of instantiated scenes)."));
 	}
 

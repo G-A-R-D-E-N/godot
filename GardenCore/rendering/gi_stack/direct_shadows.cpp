@@ -41,34 +41,66 @@
 
 #include "modules/modules_enabled.gen.h"
 
+#include <cstring>
+
 #ifdef MODULE_GARDENCORE_ENABLED
 #include "GardenCore/rendering/gi_stack/ray_scene.h"
 #endif
 
 using namespace RendererRD;
 
+String DirectShadows::_get_dump_request() {
+	static SpinLock lock;
+	static uint32_t cached_version = 0;
+	static bool non_empty = false;
+	const uint32_t version = ProjectSettings::get_singleton()->get_version();
+	lock.lock();
+	if (cached_version != version) {
+		const String value = GLOBAL_GET("rendering/global_illumination/direct/dump_request");
+		non_empty = !value.is_empty();
+		cached_version = version;
+		lock.unlock();
+		return value;
+	}
+	const bool active = non_empty;
+	lock.unlock();
+	return active ? String(GLOBAL_GET("rendering/global_illumination/direct/dump_request")) : String();
+}
+
 DirectShadows::Settings DirectShadows::get_project_settings() {
-	Settings settings;
-	settings.entries = CLAMP(int(GLOBAL_GET("rendering/global_illumination/direct/entries")), 2, 8);
-	settings.rays = CLAMP(int(GLOBAL_GET("rendering/global_illumination/direct/rays_per_pixel")), 1, 2);
-	settings.reference = GLOBAL_GET("rendering/global_illumination/direct/reference");
-	settings.debug_view = MAX(int(GLOBAL_GET("rendering/global_illumination/direct/debug_view")), 0);
-	settings.filter = GLOBAL_GET("rendering/global_illumination/direct/filter");
-	settings.force_one = GLOBAL_GET("rendering/global_illumination/direct/force_factor_one");
-	settings.cold_frames = CLAMP(int(GLOBAL_GET("rendering/global_illumination/direct/debug_cold_frames")), 0, 64);
-	settings.history_cap = MAX(int(GLOBAL_GET("rendering/global_illumination/direct/history_cap")), 0);
-	settings.dynamic_history_cap = MAX(int(GLOBAL_GET("rendering/global_illumination/direct/dynamic_history_cap")), 1);
-	settings.clamp_sigmas = GLOBAL_GET("rendering/global_illumination/direct/clamp_sigmas");
-	settings.kernel_scale = GLOBAL_GET("rendering/global_illumination/direct/filter_kernel_scale");
-	settings.range_sigmas = GLOBAL_GET("rendering/global_illumination/direct/filter_range_sigmas");
-	settings.quarter = int(GLOBAL_GET("rendering/global_illumination/direct/trace_resolution")) == 1;
-	settings.block_resolve = GLOBAL_GET("rendering/global_illumination/direct/block_resolve");
-	settings.half_resampled = int(GLOBAL_GET("rendering/global_illumination/direct/trace_resolution_resampled")) == 1;
-	settings.half_miss_unshadowed = int(GLOBAL_GET("rendering/global_illumination/direct/half_res_miss")) == 1;
-	settings.half_donor_plane = GLOBAL_GET("rendering/global_illumination/direct/half_res_donor_plane");
-	settings.second_pass = GLOBAL_GET("rendering/global_illumination/direct/filter_second_pass");
-	settings.emitter_shorten = GLOBAL_GET("rendering/global_illumination/direct/emitter_ray_shorten");
-	settings.emitter_skip_instance = int(GLOBAL_GET("rendering/global_illumination/direct/emitter_skip_instance"));
+	static_assert(std::is_trivially_destructible<Settings>::value, "DirectShadows::Settings must stay trivially destructible.");
+	static SpinLock lock;
+	static uint32_t cached_version = 0;
+	static Settings cached_settings;
+	const uint32_t version = ProjectSettings::get_singleton()->get_version();
+	lock.lock();
+	if (cached_version != version) {
+		Settings settings;
+		settings.entries = CLAMP(int(GLOBAL_GET("rendering/global_illumination/direct/entries")), 2, 8);
+		settings.rays = CLAMP(int(GLOBAL_GET("rendering/global_illumination/direct/rays_per_pixel")), 1, 2);
+		settings.reference = GLOBAL_GET("rendering/global_illumination/direct/reference");
+		settings.debug_view = MAX(int(GLOBAL_GET("rendering/global_illumination/direct/debug_view")), 0);
+		settings.filter = GLOBAL_GET("rendering/global_illumination/direct/filter");
+		settings.force_one = GLOBAL_GET("rendering/global_illumination/direct/force_factor_one");
+		settings.cold_frames = CLAMP(int(GLOBAL_GET("rendering/global_illumination/direct/debug_cold_frames")), 0, 64);
+		settings.history_cap = MAX(int(GLOBAL_GET("rendering/global_illumination/direct/history_cap")), 0);
+		settings.dynamic_history_cap = MAX(int(GLOBAL_GET("rendering/global_illumination/direct/dynamic_history_cap")), 1);
+		settings.clamp_sigmas = GLOBAL_GET("rendering/global_illumination/direct/clamp_sigmas");
+		settings.kernel_scale = GLOBAL_GET("rendering/global_illumination/direct/filter_kernel_scale");
+		settings.range_sigmas = GLOBAL_GET("rendering/global_illumination/direct/filter_range_sigmas");
+		settings.quarter = int(GLOBAL_GET("rendering/global_illumination/direct/trace_resolution")) == 1;
+		settings.block_resolve = GLOBAL_GET("rendering/global_illumination/direct/block_resolve");
+		settings.half_resampled = int(GLOBAL_GET("rendering/global_illumination/direct/trace_resolution_resampled")) == 1;
+		settings.half_miss_unshadowed = int(GLOBAL_GET("rendering/global_illumination/direct/half_res_miss")) == 1;
+		settings.half_donor_plane = GLOBAL_GET("rendering/global_illumination/direct/half_res_donor_plane");
+		settings.second_pass = GLOBAL_GET("rendering/global_illumination/direct/filter_second_pass");
+		settings.emitter_shorten = GLOBAL_GET("rendering/global_illumination/direct/emitter_ray_shorten");
+		settings.emitter_skip_instance = int(GLOBAL_GET("rendering/global_illumination/direct/emitter_skip_instance"));
+		cached_settings = settings;
+		cached_version = version;
+	}
+	const Settings settings = cached_settings;
+	lock.unlock();
 	static bool direct_settings_printed = false;
 	if (!direct_settings_printed) {
 		direct_settings_printed = true;
@@ -501,7 +533,7 @@ bool DirectShadows::prepare_lamps(const FrameInput &p_input, DirectLightTable &p
 		return false;
 	}
 	RD *rd = RD::get_singleton();
-	lamps_dump_request = GLOBAL_GET("rendering/global_illumination/direct/dump_request");
+	lamps_dump_request = _get_dump_request();
 	if (p_input.frame != moved_frame) {
 		moved_frame = p_input.frame;
 		ray_scene->collect_moved_instances(moved);
@@ -522,6 +554,20 @@ bool DirectShadows::prepare_lamps(const FrameInput &p_input, DirectLightTable &p
 		dump_hard_resets = p_table.get_hard_resets();
 		dump_dynamic_lamp_frames = p_table.get_dynamic_lamp_frames();
 	}
+	auto upload_if_changed = [rd](RID p_buffer, const auto &p_data, auto &r_last, bool &r_uploaded) {
+		const uint32_t bytes = p_data.size() * uint32_t(sizeof(p_data[0]));
+		if (bytes == 0) {
+			return;
+		}
+		if (r_uploaded && p_data.size() == r_last.size() && memcmp(p_data.ptr(), r_last.ptr(), bytes) == 0) {
+			return;
+		}
+		r_uploaded = false;
+		if (rd->buffer_update(p_buffer, 0, bytes, p_data.ptr()) == OK) {
+			r_last = p_data;
+			r_uploaded = true;
+		}
+	};
 	const uint32_t lamp_bytes = lamp_data.size() * sizeof(DirectLightTable::GpuSlot);
 	if (lamp_bytes > lamp_buffer_capacity) {
 		if (lamp_buffer.is_valid()) {
@@ -530,10 +576,9 @@ bool DirectShadows::prepare_lamps(const FrameInput &p_input, DirectLightTable &p
 		lamp_buffer_capacity = MAX(lamp_bytes * 2, uint32_t(4096));
 		lamp_buffer = rd->storage_buffer_create(lamp_buffer_capacity);
 		rd->set_resource_name(lamp_buffer, "Direct Shadows Lamps");
+		lamp_uploaded = false;
 	}
-	if (lamp_bytes > 0) {
-		rd->buffer_update(lamp_buffer, 0, lamp_bytes, lamp_data.ptr());
-	}
+	upload_if_changed(lamp_buffer, lamp_data, last_lamp_data, lamp_uploaded);
 	const uint32_t exclude_bytes = exclude_data.size() * sizeof(DirectLightTable::GpuExclude);
 	if (exclude_buffer.is_null() || exclude_bytes > exclude_buffer_capacity) {
 		if (exclude_buffer.is_valid()) {
@@ -542,10 +587,9 @@ bool DirectShadows::prepare_lamps(const FrameInput &p_input, DirectLightTable &p
 		exclude_buffer_capacity = MAX(exclude_bytes * 2, uint32_t(16));
 		exclude_buffer = rd->storage_buffer_create(exclude_buffer_capacity);
 		rd->set_resource_name(exclude_buffer, "Direct Shadows Excludes");
+		exclude_uploaded = false;
 	}
-	if (exclude_bytes > 0) {
-		rd->buffer_update(exclude_buffer, 0, exclude_bytes, exclude_data.ptr());
-	}
+	upload_if_changed(exclude_buffer, exclude_data, last_exclude_data, exclude_uploaded);
 	lamps_prepared = true;
 	return true;
 #else

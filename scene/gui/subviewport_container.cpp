@@ -39,7 +39,8 @@ Size2 SubViewportContainer::get_minimum_size() const {
 		return Size2();
 	}
 	Size2 ms;
-	for (int i = 0; i < get_child_count(); i++) {
+	const int child_count = get_child_count();
+	for (int i = 0; i < child_count; i++) {
 		SubViewport *c = Object::cast_to<SubViewport>(get_child(i));
 		if (!c) {
 			continue;
@@ -101,15 +102,11 @@ int SubViewportContainer::get_stretch_shrink() const {
 }
 
 Vector<int> SubViewportContainer::get_allowed_size_flags_horizontal() const {
-	Vector<int> flags;
-	flags.append(SIZE_MAXIMIZE);
-	return flags;
+	return { SIZE_MAXIMIZE };
 }
 
 Vector<int> SubViewportContainer::get_allowed_size_flags_vertical() const {
-	Vector<int> flags;
-	flags.append(SIZE_MAXIMIZE);
-	return flags;
+	return { SIZE_MAXIMIZE };
 }
 
 void SubViewportContainer::_notification(int p_what) {
@@ -120,31 +117,30 @@ void SubViewportContainer::_notification(int p_what) {
 
 		case NOTIFICATION_ENTER_TREE:
 		case NOTIFICATION_VISIBILITY_CHANGED: {
+			const SubViewport::UpdateMode update_mode = is_visible_in_tree() ? SubViewport::UPDATE_ALWAYS : SubViewport::UPDATE_DISABLED;
 			for (int i = 0; i < get_child_count(); i++) {
 				SubViewport *c = Object::cast_to<SubViewport>(get_child(i));
 				if (!c) {
 					continue;
 				}
 
-				if (is_visible_in_tree()) {
-					c->set_update_mode(SubViewport::UPDATE_ALWAYS);
-				} else {
-					c->set_update_mode(SubViewport::UPDATE_DISABLED);
-				}
+				c->set_update_mode(update_mode);
 
 				c->set_handle_input_locally(false); //do not handle input locally here
 			}
 		} break;
 
 		case NOTIFICATION_DRAW: {
-			for (int i = 0; i < get_child_count(); i++) {
+			const Rect2 stretch_rect = stretch ? Rect2(Vector2(), get_size()) : Rect2();
+			const int child_count = get_child_count();
+			for (int i = 0; i < child_count; i++) {
 				SubViewport *c = Object::cast_to<SubViewport>(get_child(i));
 				if (!c) {
 					continue;
 				}
 
 				if (stretch) {
-					draw_texture_rect(c->get_texture(), Rect2(Vector2(), get_size()));
+					draw_texture_rect(c->get_texture(), stretch_rect);
 				} else {
 					draw_texture_rect(c->get_texture(), Rect2(Vector2(), c->get_size()));
 				}
@@ -275,7 +271,8 @@ PackedStringArray SubViewportContainer::get_configuration_warnings() const {
 	PackedStringArray warnings = Container::get_configuration_warnings();
 
 	bool has_viewport = false;
-	for (int i = 0; i < get_child_count(); i++) {
+	const int child_count = get_child_count();
+	for (int i = 0; i < child_count; i++) {
 		if (Object::cast_to<SubViewport>(get_child(i))) {
 			has_viewport = true;
 			break;

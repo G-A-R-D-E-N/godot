@@ -35,6 +35,7 @@
 #include "core/license.gen.h"
 #include "core/object/callable_mp.h"
 #include "core/os/os.h"
+#include "core/string/string_builder.h"
 #include "editor/editor_node.h"
 #include "editor/editor_string_names.h"
 #include "editor/gui/credits_roll.h"
@@ -62,11 +63,13 @@ void EditorAbout::_notification(int p_what) {
 
 			_project_manager_label->set_text(TTR("Project Manager", "Job Title"));
 
+			const String tooltip_suffix = "\n\n" + TTR("Double-click to open in browser.");
 			for (ItemList *il : name_lists) {
-				for (int i = 0; i < il->get_item_count(); i++) {
+				const int item_count = il->get_item_count();
+				for (int i = 0; i < item_count; i++) {
 					const Variant val = il->get_item_metadata(i);
 					if (val.get_type() == Variant::STRING) {
-						il->set_item_tooltip(i, val.operator String() + "\n\n" + TTR("Double-click to open in browser."));
+						il->set_item_tooltip(i, val.operator String() + tooltip_suffix);
 					}
 				}
 			}
@@ -90,11 +93,14 @@ void EditorAbout::_notification(int p_what) {
 
 			_logo->set_texture(get_editor_theme_icon(SNAME("Logo")));
 
+			const Ref<Texture2D> external_link_icon = get_theme_icon(SNAME("ExternalLink"), EditorStringName(EditorIcons));
+			const Color disabled_color = get_theme_color(SNAME("font_disabled_color"), EditorStringName(Editor));
 			for (ItemList *il : name_lists) {
-				for (int i = 0; i < il->get_item_count(); i++) {
+				const int item_count = il->get_item_count();
+				for (int i = 0; i < item_count; i++) {
 					if (il->get_item_metadata(i)) {
-						il->set_item_icon(i, get_theme_icon(SNAME("ExternalLink"), EditorStringName(EditorIcons)));
-						il->set_item_icon_modulate(i, get_theme_color(SNAME("font_disabled_color"), EditorStringName(Editor)));
+						il->set_item_icon(i, external_link_icon);
+						il->set_item_icon_modulate(i, disabled_color);
 					}
 				}
 			}
@@ -123,7 +129,8 @@ void EditorAbout::_item_activated(int p_idx, ItemList *p_il) {
 		OS::get_singleton()->shell_open(val);
 	} else {
 		// Easter egg! :D
-		if (EditorRunBar::get_singleton() && EditorRunBar::get_singleton()->is_playing()) {
+		EditorRunBar *run_bar = EditorRunBar::get_singleton();
+		if (run_bar && run_bar->is_playing()) {
 			// Don't allow if the game is running, as it will look weird if it's embedded.
 			EditorToaster::get_singleton()->popup_str(TTR("No distractions for this, close that game first."));
 			return;
@@ -165,8 +172,9 @@ Label *EditorAbout::_create_section(Control *p_parent, const String &p_name, con
 
 		while (*names_ptr) {
 			const String name = String::utf8(*names_ptr++);
-			const String identifier = name.get_slicec('<', 0);
-			const String website = name.get_slice_count("<") == 1 ? "" : name.get_slicec('<', 1).trim_suffix(">");
+			const int sep = name.find_char('<');
+			const String identifier = sep < 0 ? name : name.left(sep);
+			const String website = sep < 0 ? String() : name.get_slicec('<', 1).trim_suffix(">");
 
 			il->add_item(identifier, nullptr, !website.is_empty());
 
@@ -334,42 +342,56 @@ EditorAbout::EditorAbout() {
 	tpl_ti_lc->set_text(0, TTRC("Licenses"));
 	tpl_ti_lc->set_auto_translate_mode(0, AUTO_TRANSLATE_MODE_ALWAYS);
 	tpl_ti_lc->set_selectable(0, false);
-	String long_text = "";
+	StringBuilder long_text;
+	const String copyright_prefix = String::utf8("\n    \xc2\xa9 ");
 	for (int component_index = 0; component_index < COPYRIGHT_INFO_COUNT; component_index++) {
 		const ComponentCopyright &component = COPYRIGHT_INFO[component_index];
 		TreeItem *ti = _tpl_tree->create_item(tpl_ti_tp);
 		String component_name = String::utf8(component.name);
 		ti->set_text(0, component_name);
-		String text = component_name + "\n";
-		long_text += "- " + component_name + "\n";
+		StringBuilder text;
+		text.append(component_name);
+		text.append("\n");
+		long_text.append("- ");
+		long_text.append(component_name);
+		long_text.append("\n");
 		for (int part_index = 0; part_index < component.part_count; part_index++) {
 			const ComponentCopyrightPart &part = component.parts[part_index];
-			text += "\n    Files:";
+			text.append("\n    Files:");
 			for (int file_num = 0; file_num < part.file_count; file_num++) {
-				text += "\n        " + String::utf8(part.files[file_num]);
+				text.append("\n        ");
+				text.append(String::utf8(part.files[file_num]));
 			}
-			String copyright;
+			StringBuilder copyright;
 			for (int copyright_index = 0; copyright_index < part.copyright_count; copyright_index++) {
-				copyright += String::utf8("\n    \xc2\xa9 ") + String::utf8(part.copyright_statements[copyright_index]);
+				copyright.append(copyright_prefix);
+				copyright.append(String::utf8(part.copyright_statements[copyright_index]));
 			}
-			text += copyright;
-			long_text += copyright;
+			const String copyright_str = copyright.as_string();
+			text.append(copyright_str);
+			long_text.append(copyright_str);
 			String license = "\n    License: " + String::utf8(part.license) + "\n";
-			text += license;
-			long_text += license + "\n";
+			text.append(license);
+			long_text.append(license);
+			long_text.append("\n");
 		}
-		ti->set_metadata(0, text);
+		ti->set_metadata(0, text.as_string());
 	}
 	for (int i = 0; i < LICENSE_COUNT; i++) {
 		TreeItem *ti = _tpl_tree->create_item(tpl_ti_lc);
 		String licensename = String::utf8(LICENSE_NAMES[i]);
 		ti->set_text(0, licensename);
-		long_text += "- " + licensename + "\n\n";
+		long_text.append("- ");
+		long_text.append(licensename);
+		long_text.append("\n\n");
 		String licensebody = String::utf8(LICENSE_BODIES[i]);
 		ti->set_metadata(0, licensebody);
-		long_text += "    " + licensebody.replace("\n", "\n    ") + "\n\n";
+		long_text.append("    ");
+		long_text.append(licensebody.replace("\n", "\n    "));
+		long_text.append("\n\n");
 	}
-	tpl_ti_all->set_metadata(0, long_text);
+	const String all_text = long_text.as_string();
+	tpl_ti_all->set_metadata(0, all_text);
 	tpl_hbc->add_child(_tpl_tree);
 
 	_tpl_text = memnew(RichTextLabel);
@@ -380,5 +402,5 @@ EditorAbout::EditorAbout() {
 
 	_tpl_tree->connect(SceneStringName(item_selected), callable_mp(this, &EditorAbout::_license_tree_selected));
 	tpl_ti_all->select(0);
-	_tpl_text->set_text(tpl_ti_all->get_metadata(0));
+	_tpl_text->set_text(all_text);
 }

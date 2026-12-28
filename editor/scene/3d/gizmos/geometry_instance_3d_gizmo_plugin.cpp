@@ -46,14 +46,14 @@ int GeometryInstance3DGizmoPlugin::get_priority() const {
 }
 
 void GeometryInstance3DGizmoPlugin::redraw(EditorNode3DGizmo *p_gizmo) {
-	GeometryInstance3D *geometry = Object::cast_to<GeometryInstance3D>(p_gizmo->get_node_3d());
-
 	p_gizmo->clear();
 
 	if (p_gizmo->is_selected()) {
+		GeometryInstance3D *geometry = Object::cast_to<GeometryInstance3D>(p_gizmo->get_node_3d());
 		AABB aabb = geometry->get_custom_aabb();
 
 		Vector<Vector3> lines;
+		lines.reserve(24);
 		for (int i = 0; i < 12; i++) {
 			Vector3 a;
 			Vector3 b;

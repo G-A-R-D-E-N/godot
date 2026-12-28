@@ -1222,7 +1222,8 @@ void SSEffects::screen_space_indirect_lighting(Ref<RenderSceneBuffersRD> p_rende
 			RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(gen_imp_shader, 1, u_importance_map), 1);
 			RD::get_singleton()->compute_list_set_push_constant(compute_list, &ssil.importance_map_push_constant, sizeof(SSILImportanceMapPushConstant));
 			RD::get_singleton()->compute_list_dispatch_threads(compute_list, p_ssil_buffers.half_buffer_width, p_ssil_buffers.half_buffer_height, 1);
-			RD::get_singleton()->compute_list_add_barrier(compute_list);
+			RD::get_singleton()->compute_list_end();
+			compute_list = RD::get_singleton()->compute_list_begin();
 
 			// process Importance Map A
 			RID proc_imp_shader_a = ssil.importance_map_shader.version_get_shader(ssil.importance_map_shader_version, 1);
@@ -1234,7 +1235,8 @@ void SSEffects::screen_space_indirect_lighting(Ref<RenderSceneBuffersRD> p_rende
 			RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(proc_imp_shader_a, 1, u_importance_map_pong), 1);
 			RD::get_singleton()->compute_list_set_push_constant(compute_list, &ssil.importance_map_push_constant, sizeof(SSILImportanceMapPushConstant));
 			RD::get_singleton()->compute_list_dispatch_threads(compute_list, p_ssil_buffers.half_buffer_width, p_ssil_buffers.half_buffer_height, 1);
-			RD::get_singleton()->compute_list_add_barrier(compute_list);
+			RD::get_singleton()->compute_list_end();
+			compute_list = RD::get_singleton()->compute_list_begin();
 
 			// process Importance Map B
 			RID proc_imp_shader_b = ssil.importance_map_shader.version_get_shader(ssil.importance_map_shader_version, 2);
@@ -1246,7 +1248,8 @@ void SSEffects::screen_space_indirect_lighting(Ref<RenderSceneBuffersRD> p_rende
 			RD::get_singleton()->compute_list_bind_uniform_set(compute_list, ssil.counter_uniform_set, 2);
 			RD::get_singleton()->compute_list_set_push_constant(compute_list, &ssil.importance_map_push_constant, sizeof(SSILImportanceMapPushConstant));
 			RD::get_singleton()->compute_list_dispatch_threads(compute_list, p_ssil_buffers.half_buffer_width, p_ssil_buffers.half_buffer_height, 1);
-			RD::get_singleton()->compute_list_add_barrier(compute_list);
+			RD::get_singleton()->compute_list_end();
+			compute_list = RD::get_singleton()->compute_list_begin();
 
 			RD::get_singleton()->draw_command_end_label(); // Importance Map
 
@@ -1322,7 +1325,8 @@ void SSEffects::screen_space_indirect_lighting(Ref<RenderSceneBuffersRD> p_rende
 				RD::get_singleton()->compute_list_dispatch_threads(compute_list, x_groups, y_groups, 1);
 			}
 
-			RD::get_singleton()->compute_list_add_barrier(compute_list);
+			RD::get_singleton()->compute_list_end();
+			compute_list = RD::get_singleton()->compute_list_begin();
 		}
 
 		RD::get_singleton()->draw_command_end_label(); // Blur
@@ -1632,7 +1636,8 @@ void SSEffects::generate_ssao(Ref<RenderSceneBuffersRD> p_render_buffers, SSAORe
 
 			RD::get_singleton()->compute_list_set_push_constant(compute_list, &ssao.importance_map_push_constant, sizeof(SSAOImportanceMapPushConstant));
 			RD::get_singleton()->compute_list_dispatch_threads(compute_list, p_ssao_buffers.half_buffer_width, p_ssao_buffers.half_buffer_height, 1);
-			RD::get_singleton()->compute_list_add_barrier(compute_list);
+			RD::get_singleton()->compute_list_end();
+			compute_list = RD::get_singleton()->compute_list_begin();
 
 			//process importance map A
 			RID proc_imp_shader_a = ssao.importance_map_shader.version_get_shader(ssao.importance_map_shader_version, 1);
@@ -1646,7 +1651,8 @@ void SSEffects::generate_ssao(Ref<RenderSceneBuffersRD> p_render_buffers, SSAORe
 
 			RD::get_singleton()->compute_list_set_push_constant(compute_list, &ssao.importance_map_push_constant, sizeof(SSAOImportanceMapPushConstant));
 			RD::get_singleton()->compute_list_dispatch_threads(compute_list, p_ssao_buffers.half_buffer_width, p_ssao_buffers.half_buffer_height, 1);
-			RD::get_singleton()->compute_list_add_barrier(compute_list);
+			RD::get_singleton()->compute_list_end();
+			compute_list = RD::get_singleton()->compute_list_begin();
 
 			//process Importance Map B
 			RID proc_imp_shader_b = ssao.importance_map_shader.version_get_shader(ssao.importance_map_shader_version, 2);
@@ -1659,7 +1665,8 @@ void SSEffects::generate_ssao(Ref<RenderSceneBuffersRD> p_render_buffers, SSAORe
 			RD::get_singleton()->compute_list_bind_uniform_set(compute_list, ssao.counter_uniform_set, 2);
 			RD::get_singleton()->compute_list_set_push_constant(compute_list, &ssao.importance_map_push_constant, sizeof(SSAOImportanceMapPushConstant));
 			RD::get_singleton()->compute_list_dispatch_threads(compute_list, p_ssao_buffers.half_buffer_width, p_ssao_buffers.half_buffer_height, 1);
-			RD::get_singleton()->compute_list_add_barrier(compute_list);
+			RD::get_singleton()->compute_list_end();
+			compute_list = RD::get_singleton()->compute_list_begin();
 
 			RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, ssao.pipelines[SSAO_GATHER_ADAPTIVE].get_rid());
 			RD::get_singleton()->draw_command_end_label(); // Importance Map
@@ -1729,7 +1736,8 @@ void SSEffects::generate_ssao(Ref<RenderSceneBuffersRD> p_render_buffers, SSAORe
 				RD::get_singleton()->compute_list_dispatch_threads(compute_list, p_ssao_buffers.buffer_width, p_ssao_buffers.buffer_height, 1);
 			}
 
-			RD::get_singleton()->compute_list_add_barrier(compute_list);
+			RD::get_singleton()->compute_list_end();
+			compute_list = RD::get_singleton()->compute_list_begin();
 		}
 		RD::get_singleton()->draw_command_end_label(); // Blur
 	}
@@ -1914,7 +1922,8 @@ void SSEffects::generate_gtao(Ref<RenderSceneBuffersRD> p_render_buffers, GTAORe
 		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache_vec(shader, 1, u_outputs), 1);
 		RD::get_singleton()->compute_list_set_push_constant(compute_list, &push_constant, sizeof(GTAOPushConstant));
 		RD::get_singleton()->compute_list_dispatch_threads(compute_list, (work_size.x + 1) / 2, (work_size.y + 1) / 2, 1);
-		RD::get_singleton()->compute_list_add_barrier(compute_list);
+		RD::get_singleton()->compute_list_end();
+		compute_list = RD::get_singleton()->compute_list_begin();
 	}
 
 	{
@@ -1931,7 +1940,8 @@ void SSEffects::generate_gtao(Ref<RenderSceneBuffersRD> p_render_buffers, GTAORe
 		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 1, u_term, u_edges), 1);
 		RD::get_singleton()->compute_list_set_push_constant(compute_list, &push_constant, sizeof(GTAOPushConstant));
 		RD::get_singleton()->compute_list_dispatch_threads(compute_list, work_size.x, work_size.y, 1);
-		RD::get_singleton()->compute_list_add_barrier(compute_list);
+		RD::get_singleton()->compute_list_end();
+		compute_list = RD::get_singleton()->compute_list_begin();
 	}
 
 	const int denoise_passes = MAX(1, p_settings.denoise_passes);
@@ -1944,16 +1954,11 @@ void SSEffects::generate_gtao(Ref<RenderSceneBuffersRD> p_render_buffers, GTAORe
 	{
 		const GTAOMode denoise_mode = bent_normals ? GTAO_DENOISE_BENT : GTAO_DENOISE;
 		RID denoise_shader = gtao.shader.version_get_shader(gtao.shader_version, denoise_mode);
-		if (denoise_passes > 1 || half_size) {
-			RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, gtao.pipelines[denoise_mode].get_rid());
-		}
 		for (int i = 0; i < denoise_passes; i++) {
 			const bool final_resolve = !half_size && i == denoise_passes - 1;
 			const GTAOMode pass_mode = final_resolve ? (bent_normals ? GTAO_DENOISE_FINAL_BENT : GTAO_DENOISE_FINAL) : denoise_mode;
 			RID shader = final_resolve ? gtao.shader.version_get_shader(gtao.shader_version, pass_mode) : denoise_shader;
-			if (final_resolve) {
-				RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, gtao.pipelines[pass_mode].get_rid());
-			}
+			RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, gtao.pipelines[pass_mode].get_rid());
 			RD::Uniform u_term(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, gtao.point_sampler, terms[i % 2]);
 			RD::Uniform u_edges(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 1, gtao.point_sampler, edges);
 			push_constant.final_apply = i == denoise_passes - 1;
@@ -1966,7 +1971,8 @@ void SSEffects::generate_gtao(Ref<RenderSceneBuffersRD> p_render_buffers, GTAORe
 			RD::get_singleton()->compute_list_set_push_constant(compute_list, &push_constant, sizeof(GTAOPushConstant));
 			RD::get_singleton()->compute_list_dispatch_threads(compute_list, (work_size.x + 1) / 2, work_size.y, 1);
 			if (!final_resolve) {
-				RD::get_singleton()->compute_list_add_barrier(compute_list);
+				RD::get_singleton()->compute_list_end();
+				compute_list = RD::get_singleton()->compute_list_begin();
 			}
 		}
 	}
@@ -2117,7 +2123,8 @@ void SSEffects::generate_cortao(Ref<RenderSceneBuffersRD> p_render_buffers, CORT
 		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache_vec(shader, 1, u_outputs), 1);
 		RD::get_singleton()->compute_list_set_push_constant(compute_list, &prepass_push, sizeof(CORTAOPrepassPushConstant));
 		RD::get_singleton()->compute_list_dispatch_threads(compute_list, size.x, size.y, 1);
-		RD::get_singleton()->compute_list_add_barrier(compute_list);
+		RD::get_singleton()->compute_list_end();
+		compute_list = RD::get_singleton()->compute_list_begin();
 	}
 
 	{
@@ -2137,7 +2144,8 @@ void SSEffects::generate_cortao(Ref<RenderSceneBuffersRD> p_render_buffers, CORT
 	}
 
 	if (filter) {
-		RD::get_singleton()->compute_list_add_barrier(compute_list);
+		RD::get_singleton()->compute_list_end();
+		compute_list = RD::get_singleton()->compute_list_begin();
 
 		const int mode = (p_settings.filter >= 2 ? CORTAO_FILTER_LARGE : CORTAO_FILTER_SMALL) + (p_settings.filter_symmetry ? 1 : 0);
 		RID shader = cortao.filter_shader.version_get_shader(cortao.filter_shader_version, mode);
@@ -2164,6 +2172,9 @@ void SSEffects::ssr_set_half_size(bool p_half_size) {
 }
 
 RID SSEffects::ssr_get_output(Ref<RenderSceneBuffersRD> p_render_buffers, const SSRRenderBuffers &p_ssr_buffers) const {
+	if (!p_ssr_buffers.output_valid) {
+		return RID();
+	}
 	const StringName name = p_ssr_buffers.stochastic ? (p_ssr_buffers.history_index ? RB_SSR_OUTPUT_1 : RB_SSR_OUTPUT_0) : (p_ssr_buffers.half_size ? RB_FINAL : RB_SSR);
 	return p_render_buffers->has_texture(RB_SCOPE_SSR, name) ? p_render_buffers->get_texture(RB_SCOPE_SSR, name) : RID();
 }
@@ -2279,6 +2290,11 @@ void SSEffects::screen_space_reflection(Ref<RenderSceneBuffersRD> p_render_buffe
 	RID nearest_sampler = material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST_WITH_MIPMAPS, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
 
 	const DepthPyramidBinding hiz_binding = _build_depth_pyramid(p_render_buffers, RB_SCOPE_SSR, p_ssr_buffers.size, p_ssr_buffers.mipmaps, ssr_half_size, p_normal_roughness_slices, p_copy_effects, "SSR");
+	if (hiz_binding.hiz_scope == StringName()) {
+		p_ssr_buffers.output_valid = false;
+		return;
+	}
+	p_ssr_buffers.output_valid = true;
 	p_ssr_buffers.hiz_scope = hiz_binding.hiz_scope;
 	p_ssr_buffers.normal_scope = hiz_binding.normal_scope;
 	p_ssr_buffers.hiz_base_mip = hiz_binding.hiz_base_mip;
@@ -2597,6 +2613,9 @@ RID SSEffects::ssil_get_output(Ref<RenderSceneBuffersRD> p_render_buffers, const
 }
 
 RID SSEffects::ssgi_get_output(Ref<RenderSceneBuffersRD> p_render_buffers, const SSGIRenderBuffers &p_ssgi_buffers, int p_view) const {
+	if (!p_ssgi_buffers.output_valid) {
+		return RID();
+	}
 	const StringName name = p_ssgi_buffers.history_index ? RB_SSR_OUTPUT_1 : RB_SSR_OUTPUT_0;
 	if (!p_render_buffers->has_texture(RB_SCOPE_SSGI, name)) {
 		return RID();
@@ -2674,6 +2693,11 @@ void SSEffects::screen_space_gi(Ref<RenderSceneBuffersRD> p_render_buffers, SSGI
 
 	_update_scene_data_ubo(ssgi.ubo, view_count, p_settings.projections, p_settings.reprojections, p_settings.eye_offsets, p_settings.prev_projections, p_settings.cur_to_prev);
 	const DepthPyramidBinding hiz_binding = _build_depth_pyramid(p_render_buffers, RB_SCOPE_SSGI, trace_size, p_ssgi_buffers.mipmaps, half_size, p_normal_roughness_slices, p_copy_effects, "SSGI");
+	if (hiz_binding.hiz_scope == StringName()) {
+		p_ssgi_buffers.output_valid = false;
+		return;
+	}
+	p_ssgi_buffers.output_valid = true;
 
 	p_ssgi_buffers.history_index ^= 1;
 	const StringName output_name = p_ssgi_buffers.history_index ? RB_SSR_OUTPUT_1 : RB_SSR_OUTPUT_0;
