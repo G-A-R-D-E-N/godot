@@ -158,13 +158,15 @@ Error MultiplayerSynchronizer::get_state(const List<NodePath> &p_properties, Obj
 	ERR_FAIL_NULL_V(p_obj, ERR_INVALID_PARAMETER);
 	r_variant.resize(p_properties.size());
 	r_variant_ptrs.resize(r_variant.size());
+	Variant *variant_ptr = r_variant.is_empty() ? nullptr : r_variant.ptrw();
+	const Variant **variant_ptrs_ptr = r_variant_ptrs.is_empty() ? nullptr : r_variant_ptrs.ptrw();
 	int i = 0;
 	for (const NodePath &prop : p_properties) {
 		bool valid = false;
 		const Object *obj = _get_prop_target(p_obj, prop);
 		ERR_FAIL_NULL_V(obj, FAILED);
-		r_variant.write[i] = obj->get_indexed(prop.get_subnames(), &valid);
-		r_variant_ptrs.write[i] = &r_variant[i];
+		variant_ptr[i] = obj->get_indexed(prop.get_subnames(), &valid);
+		variant_ptrs_ptr[i] = &variant_ptr[i];
 		ERR_FAIL_COND_V_MSG(!valid, ERR_INVALID_DATA, vformat("Property '%s' not found.", prop));
 		i++;
 	}

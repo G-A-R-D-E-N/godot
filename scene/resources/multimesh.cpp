@@ -157,10 +157,11 @@ Vector<Color> MultiMesh::_get_color_array() const {
 	}
 
 	Vector<Color> colors;
-	colors.resize(instance_count);
+	ERR_FAIL_COND_V(colors.resize(instance_count) != OK, Vector<Color>());
+	Color *colors_ptr = colors.ptrw();
 
 	for (int i = 0; i < instance_count; i++) {
-		colors.set(i, get_instance_color(i));
+		colors_ptr[i] = get_instance_color(i);
 	}
 
 	return colors;
@@ -187,10 +188,11 @@ Vector<Color> MultiMesh::_get_custom_data_array() const {
 	}
 
 	Vector<Color> custom_datas;
-	custom_datas.resize(instance_count);
+	ERR_FAIL_COND_V(custom_datas.resize(instance_count) != OK, Vector<Color>());
+	Color *custom_datas_ptr = custom_datas.ptrw();
 
 	for (int i = 0; i < instance_count; i++) {
-		custom_datas.set(i, get_instance_custom_data(i));
+		custom_datas_ptr[i] = get_instance_custom_data(i);
 	}
 
 	return custom_datas;

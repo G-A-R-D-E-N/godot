@@ -6,6 +6,7 @@ Every pull request must add at least one timestamped entry below describing what
 
 Format: `- [YYYY-MM-DD HH:MM UTC] Clear description of what the PR changes.`
 
+- [2026-12-27 23:44 UTC] Hoist COW vector writes and single-lookup maps across audio effects, textures, physics, navigation, and resources, with checked vector resizes.
 - [2026-12-27 23:44 UTC] Hoist COW vector write pointers and remove redundant lookups across CodeEdit, GDScriptVM, Viewport, Navigation, CharacterBody, TextServer, and Audio effects.
 - [2026-12-27 23:44 UTC] Reduce SceneTree COW copies, per-frame animation/audio allocations, PCK overhead, and nested map lookups across 30 core, scene, animation, UI, and server files.
 - [2026-12-27 23:45 UTC] Split cross-pipeline compute barriers and reduce Post-FX, SMAA, compositor, VisBuf, and MediaRenderer per-frame allocations.
