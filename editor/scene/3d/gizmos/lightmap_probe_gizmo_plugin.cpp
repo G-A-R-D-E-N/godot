@@ -30,6 +30,7 @@
 
 #include "lightmap_probe_gizmo_plugin.h"
 
+#include "core/templates/local_vector.h"
 #include "editor/editor_node.h"
 #include "editor/editor_string_names.h"
 #include "editor/settings/editor_settings.h"
@@ -60,49 +61,46 @@ int LightmapProbeGizmoPlugin::get_priority() const {
 }
 
 void LightmapProbeGizmoPlugin::redraw(EditorNode3DGizmo *p_gizmo) {
-	Ref<Material> material_lines = get_material("lightprobe_lines", p_gizmo);
-
 	p_gizmo->clear();
 
-	Vector<Vector3> lines;
+	constexpr int stack_count = 8;
+	constexpr int sector_count = 16;
 
-	int stack_count = 8;
-	int sector_count = 16;
-
-	float sector_step = (Math::PI * 2.0) / sector_count;
-	float stack_step = Math::PI / stack_count;
-
-	Vector<Vector3> vertices;
-	// Make the lines' radius slightly smaller than its mesh representation to avoid Z-fighting.
-	float radius = probe_size * 0.495f;
+	const float radius = probe_size * 0.495f;
 
 	if (!Math::is_zero_approx(radius)) {
+		Ref<Material> material_lines = get_material("lightprobe_lines", p_gizmo);
+
+		const float sector_step = (Math::PI * 2.0) / sector_count;
+		const float stack_step = Math::PI / stack_count;
+
+		float sector_cos[sector_count + 1];
+		float sector_sin[sector_count + 1];
+		for (int j = 0; j <= sector_count; ++j) {
+			const float sector_angle = j * sector_step;
+			sector_cos[j] = Math::cos(sector_angle);
+			sector_sin[j] = Math::sin(sector_angle);
+		}
+
+		LocalVector<Vector3> vertices;
+		vertices.reserve((stack_count + 1) * (sector_count + 1));
 		for (int i = 0; i <= stack_count; ++i) {
-			float stack_angle = Math::PI / 2 - i * stack_step; // starting from pi/2 to -pi/2
-			float xy = radius * Math::cos(stack_angle); // r * cos(u)
-			float z = radius * Math::sin(stack_angle); // r * sin(u)
+			const float stack_angle = Math::PI / 2 - i * stack_step;
+			const float xy = radius * Math::cos(stack_angle);
+			const float z = radius * Math::sin(stack_angle);
 
-			// add (sector_count+1) vertices per stack
-			// the first and last vertices have same position and normal, but different tex coords
 			for (int j = 0; j <= sector_count; ++j) {
-				float sector_angle = j * sector_step; // starting from 0 to 2pi
-
-				// vertex position (x, y, z)
-				float x = xy * Math::cos(sector_angle); // r * cos(u) * cos(v)
-				float y = xy * Math::sin(sector_angle); // r * cos(u) * sin(v)
-
-				Vector3 n = Vector3(x, z, y);
-				vertices.push_back(n);
+				vertices.push_back(Vector3(xy * sector_cos[j], z, xy * sector_sin[j]));
 			}
 		}
 
+		Vector<Vector3> lines;
+		lines.reserve(8 * (stack_count - 1) * sector_count);
 		for (int i = 0; i < stack_count; ++i) {
-			int k1 = i * (sector_count + 1); // beginning of current stack
-			int k2 = k1 + sector_count + 1; // beginning of next stack
+			int k1 = i * (sector_count + 1);
+			int k2 = k1 + sector_count + 1;
 
 			for (int j = 0; j < sector_count; ++j, ++k1, ++k2) {
-				// 2 triangles per sector excluding first and last stacks
-				// k1 => k2 => k1+1
 				if (i != 0) {
 					lines.push_back(vertices[k1]);
 					lines.push_back(vertices[k2]);

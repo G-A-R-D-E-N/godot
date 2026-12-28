@@ -54,6 +54,7 @@ void Gizmo3DHelper::get_segment(Camera3D *p_camera, const Point2 &p_point, Vecto
 
 Vector<Vector3> Gizmo3DHelper::box_get_handles(const Vector3 &p_box_size) {
 	Vector<Vector3> handles;
+	handles.reserve(6);
 	for (int i = 0; i < 3; i++) {
 		Vector3 ax;
 		ax[i] = p_box_size[i] / 2;
@@ -93,21 +94,23 @@ void Gizmo3DHelper::box_set_handle(const Vector3 p_segment[2], int p_id, Vector3
 	Geometry3D::get_closest_points_between_segments(axis_segment[0], axis_segment[1], p_segment[0], p_segment[1], ra, rb);
 
 	// Calculate new size.
+	const bool alt_pressed = Input::get_singleton()->is_key_pressed(Key::ALT);
 	r_box_size = initial_size;
-	if (Input::get_singleton()->is_key_pressed(Key::ALT)) {
+	if (alt_pressed) {
 		r_box_size[axis] = ra[axis] * sign * 2;
 	} else {
 		r_box_size[axis] = sign > 0 ? ra[axis] - neg_end : pos_end - ra[axis];
 	}
 
 	// Snap to grid.
-	if (Node3DEditor::get_singleton()->is_snap_enabled()) {
-		r_box_size[axis] = Math::snapped(r_box_size[axis], Node3DEditor::get_singleton()->get_translate_snap());
+	Node3DEditor *node_3d_editor = Node3DEditor::get_singleton();
+	if (node_3d_editor->is_snap_enabled()) {
+		r_box_size[axis] = Math::snapped(r_box_size[axis], node_3d_editor->get_translate_snap());
 	}
 	r_box_size[axis] = MAX(r_box_size[axis], 0.001);
 
 	// Adjust position.
-	if (Input::get_singleton()->is_key_pressed(Key::ALT)) {
+	if (alt_pressed) {
 		r_box_position = initial_transform.get_origin();
 	} else {
 		if (sign > 0) {
@@ -144,6 +147,7 @@ void Gizmo3DHelper::box_commit_handle(const String &p_action_name, bool p_cancel
 
 Vector<Vector3> Gizmo3DHelper::cylinder_get_handles(real_t p_height, real_t p_radius) {
 	Vector<Vector3> handles;
+	handles.reserve(3);
 	handles.push_back(Vector3(0, p_height * 0.5, 0));
 	handles.push_back(Vector3(0, p_height * -0.5, 0));
 	handles.push_back(Vector3(p_radius, 0, 0));
@@ -163,13 +167,15 @@ void Gizmo3DHelper::_cylinder_or_capsule_or_cone_frustum_set_handle(const Vector
 
 	real_t initial_radius_top, initial_radius_bottom, initial_height;
 	if (p_is_frustum) {
-		initial_radius_top = initial_value.operator Vector3().x;
-		initial_radius_bottom = initial_value.operator Vector3().y;
-		initial_height = initial_value.operator Vector3().z;
+		const Vector3 initial_vec = initial_value;
+		initial_radius_top = initial_vec.x;
+		initial_radius_bottom = initial_vec.y;
+		initial_height = initial_vec.z;
 	} else {
-		initial_radius_top = initial_value.operator Vector2().x;
+		const Vector2 initial_vec = initial_value;
+		initial_radius_top = initial_vec.x;
 		initial_radius_bottom = initial_radius_top;
-		initial_height = initial_value.operator Vector2().y;
+		initial_height = initial_vec.y;
 	}
 
 	int sign = p_id == 1 ? -1 : 1;
@@ -182,13 +188,15 @@ void Gizmo3DHelper::_cylinder_or_capsule_or_cone_frustum_set_handle(const Vector
 	float d = axis_vector.dot(ra);
 
 	// Snap to grid.
-	if (Node3DEditor::get_singleton()->is_snap_enabled()) {
-		d = Math::snapped(d, Node3DEditor::get_singleton()->get_translate_snap());
+	Node3DEditor *node_3d_editor = Node3DEditor::get_singleton();
+	if (node_3d_editor->is_snap_enabled()) {
+		d = Math::snapped(d, node_3d_editor->get_translate_snap());
 	}
 
 	if (p_id < 2) {
 		// Adjust height.
-		if (Input::get_singleton()->is_key_pressed(Key::ALT)) {
+		const bool alt_pressed = Input::get_singleton()->is_key_pressed(Key::ALT);
+		if (alt_pressed) {
 			r_height = d * 2.0;
 		} else {
 			r_height = (initial_height * 0.5) + d;
@@ -199,7 +207,7 @@ void Gizmo3DHelper::_cylinder_or_capsule_or_cone_frustum_set_handle(const Vector
 		}
 
 		// Adjust position.
-		if (Input::get_singleton()->is_key_pressed(Key::ALT)) {
+		if (alt_pressed) {
 			r_position = initial_transform.get_origin();
 		} else {
 			Vector3 offset;
@@ -247,9 +255,10 @@ void Gizmo3DHelper::cylinder_commit_handle(int p_id, const String &p_radius_acti
 		p_radius_object = p_position_object;
 	}
 
+	const Vector2 initial_vec = initial_value;
 	if (p_cancel) {
-		p_radius_object->set(p_radius_property, initial_value.operator Vector2().x);
-		p_height_object->set(p_height_property, initial_value.operator Vector2().y);
+		p_radius_object->set(p_radius_property, initial_vec.x);
+		p_height_object->set(p_height_property, initial_vec.y);
 		p_position_object->set(p_position_property, initial_transform.get_origin());
 		return;
 	}
@@ -257,9 +266,9 @@ void Gizmo3DHelper::cylinder_commit_handle(int p_id, const String &p_radius_acti
 	EditorUndoRedoManager *ur = EditorUndoRedoManager::get_singleton();
 	ur->create_action(p_id < 2 ? p_height_action_name : p_radius_action_name);
 	ur->add_do_property(p_radius_object, p_radius_property, p_radius_object->get(p_radius_property));
-	ur->add_undo_property(p_radius_object, p_radius_property, initial_value.operator Vector2().x);
+	ur->add_undo_property(p_radius_object, p_radius_property, initial_vec.x);
 	ur->add_do_property(p_height_object, p_height_property, p_height_object->get(p_height_property));
-	ur->add_undo_property(p_height_object, p_height_property, initial_value.operator Vector2().y);
+	ur->add_undo_property(p_height_object, p_height_property, initial_vec.y);
 	ur->add_do_property(p_position_object, p_position_property, p_position_object->get(p_position_property));
 	ur->add_undo_property(p_position_object, p_position_property, initial_transform.get_origin());
 	ur->commit_action();
@@ -267,6 +276,7 @@ void Gizmo3DHelper::cylinder_commit_handle(int p_id, const String &p_radius_acti
 
 Vector<Vector3> Gizmo3DHelper::cone_frustum_get_handles(real_t p_height, real_t p_radius_top, real_t p_radius_bottom) {
 	Vector<Vector3> handles;
+	handles.reserve(3);
 	handles.push_back(Vector3(0, p_height * 0.5, 0));
 	handles.push_back(Vector3(0, p_height * -0.5, 0));
 	handles.push_back(Vector3((p_radius_top + p_radius_bottom) / 2.0, 0, 0));
@@ -284,10 +294,11 @@ void Gizmo3DHelper::cone_frustum_commit_handle(int p_id, const String &p_radius_
 		p_radius_bottom_object = p_position_object;
 	}
 
+	const Vector3 initial_vec = initial_value;
 	if (p_cancel) {
-		p_radius_top_object->set(p_radius_top_property, initial_value.operator Vector3().x);
-		p_radius_bottom_object->set(p_radius_bottom_property, initial_value.operator Vector3().y);
-		p_height_object->set(p_height_property, initial_value.operator Vector3().z);
+		p_radius_top_object->set(p_radius_top_property, initial_vec.x);
+		p_radius_bottom_object->set(p_radius_bottom_property, initial_vec.y);
+		p_height_object->set(p_height_property, initial_vec.z);
 		p_position_object->set(p_position_property, initial_transform.get_origin());
 		return;
 	}
@@ -296,10 +307,10 @@ void Gizmo3DHelper::cone_frustum_commit_handle(int p_id, const String &p_radius_
 	ur->create_action(p_id < 2 ? p_height_action_name : p_radius_action_name);
 	ur->add_do_property(p_radius_top_object, p_radius_top_property, p_radius_top_object->get(p_radius_top_property));
 	ur->add_do_property(p_radius_bottom_object, p_radius_bottom_property, p_radius_bottom_object->get(p_radius_bottom_property));
-	ur->add_undo_property(p_radius_top_object, p_radius_top_property, initial_value.operator Vector3().x);
-	ur->add_undo_property(p_radius_bottom_object, p_radius_bottom_property, initial_value.operator Vector3().y);
+	ur->add_undo_property(p_radius_top_object, p_radius_top_property, initial_vec.x);
+	ur->add_undo_property(p_radius_bottom_object, p_radius_bottom_property, initial_vec.y);
 	ur->add_do_property(p_height_object, p_height_property, p_height_object->get(p_height_property));
-	ur->add_undo_property(p_height_object, p_height_property, initial_value.operator Vector3().z);
+	ur->add_undo_property(p_height_object, p_height_property, initial_vec.z);
 	ur->add_do_property(p_position_object, p_position_property, p_position_object->get(p_position_property));
 	ur->add_undo_property(p_position_object, p_position_property, initial_transform.get_origin());
 	ur->commit_action();

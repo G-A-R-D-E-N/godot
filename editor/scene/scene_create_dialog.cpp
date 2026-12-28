@@ -72,8 +72,9 @@ void SceneCreateDialog::config(const String &p_dir, const String &p_scene_name) 
 	validation_panel->update();
 
 	Ref<EditorFeatureProfile> profile = EditorFeatureProfileManager::get_singleton()->get_current_profile();
-	node_type_3d->set_visible(profile.is_null() || !profile->is_feature_disabled(EditorFeatureProfile::FEATURE_3D));
-	if (!node_type_3d->is_visible() && node_type_3d->is_pressed()) {
+	const bool show_3d = profile.is_null() || !profile->is_feature_disabled(EditorFeatureProfile::FEATURE_3D);
+	node_type_3d->set_visible(show_3d);
+	if (!show_3d && node_type_3d->is_pressed()) {
 		node_type_2d->set_pressed(true);
 	}
 }
@@ -101,7 +102,8 @@ void SceneCreateDialog::on_type_picked() {
 }
 
 void SceneCreateDialog::update_dialog() {
-	scene_name = scene_name_edit->get_text().strip_edges();
+	const String stripped_scene_name = scene_name_edit->get_text().strip_edges();
+	scene_name = stripped_scene_name;
 
 	if (scene_name.is_empty()) {
 		validation_panel->set_message(MSG_ID_PATH, TTRC("Scene name is empty."), EditorValidationPanel::MSG_ERROR);
@@ -112,19 +114,17 @@ void SceneCreateDialog::update_dialog() {
 			scene_name += ".";
 		}
 		scene_name += scene_extension_picker->get_selected_metadata().operator String();
-	}
 
-	if (validation_panel->is_valid() && !scene_name.is_valid_filename()) {
-		validation_panel->set_message(MSG_ID_PATH, TTRC("File name invalid."), EditorValidationPanel::MSG_ERROR);
-	} else if (validation_panel->is_valid() && scene_name[0] == '.') {
-		validation_panel->set_message(MSG_ID_PATH, TTRC("File name begins with a dot."), EditorValidationPanel::MSG_ERROR);
-	}
-
-	if (validation_panel->is_valid()) {
-		scene_name = directory.path_join(scene_name);
-		Ref<DirAccess> da = DirAccess::create(DirAccess::ACCESS_RESOURCES);
-		if (da->file_exists(scene_name)) {
-			validation_panel->set_message(MSG_ID_PATH, TTRC("File already exists."), EditorValidationPanel::MSG_ERROR);
+		if (!scene_name.is_valid_filename()) {
+			validation_panel->set_message(MSG_ID_PATH, TTRC("File name invalid."), EditorValidationPanel::MSG_ERROR);
+		} else if (scene_name[0] == '.') {
+			validation_panel->set_message(MSG_ID_PATH, TTRC("File name begins with a dot."), EditorValidationPanel::MSG_ERROR);
+		} else {
+			scene_name = directory.path_join(scene_name);
+			Ref<DirAccess> da = DirAccess::create(DirAccess::ACCESS_RESOURCES);
+			if (da->file_exists(scene_name)) {
+				validation_panel->set_message(MSG_ID_PATH, TTRC("File already exists."), EditorValidationPanel::MSG_ERROR);
+			}
 		}
 	}
 
@@ -136,22 +136,29 @@ void SceneCreateDialog::update_dialog() {
 	}
 
 	root_name = root_name_edit->get_text().strip_edges();
+	String validated_root;
 	if (root_name.is_empty()) {
-		root_name = scene_name_edit->get_text().strip_edges();
+		root_name = stripped_scene_name;
 
 		if (root_name.is_empty()) {
 			root_name_edit->set_placeholder(TTR("Leave empty to derive from scene name"));
 		} else {
 			// Respect the desired root node casing from ProjectSettings.
 			root_name = Node::adjust_name_casing(root_name);
-			root_name_edit->set_placeholder(root_name.validate_node_name());
+			validated_root = root_name.validate_node_name();
+			root_name_edit->set_placeholder(validated_root);
 		}
 	}
 
 	if (root_name.is_empty()) {
 		validation_panel->set_message(MSG_ID_ROOT, TTRC("Invalid root node name."), EditorValidationPanel::MSG_ERROR);
-	} else if (root_name != root_name.validate_node_name()) {
-		validation_panel->set_message(MSG_ID_ROOT, TTRC("Invalid root node name characters have been replaced."), EditorValidationPanel::MSG_WARNING);
+	} else {
+		if (validated_root.is_empty()) {
+			validated_root = root_name.validate_node_name();
+		}
+		if (root_name != validated_root) {
+			validation_panel->set_message(MSG_ID_ROOT, TTRC("Invalid root node name characters have been replaced."), EditorValidationPanel::MSG_WARNING);
+		}
 	}
 }
 

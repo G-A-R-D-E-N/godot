@@ -31,12 +31,14 @@
 #include "skeleton_2d_editor_plugin.h"
 
 #include "core/object/callable_mp.h"
+#include "core/string/string_name.h"
 #include "editor/editor_node.h"
 #include "editor/editor_string_names.h"
 #include "editor/editor_undo_redo_manager.h"
 #include "editor/scene/canvas_item_editor_plugin.h"
 #include "scene/gui/dialogs.h"
 #include "scene/gui/menu_button.h"
+#include "scene/gui/popup_menu.h"
 
 void Skeleton2DEditor::_node_removed(Node *p_node) {
 	if (p_node == node) {
@@ -56,33 +58,37 @@ void Skeleton2DEditor::_menu_option(int p_option) {
 
 	switch (p_option) {
 		case MENU_OPTION_SET_REST: {
-			if (node->get_bone_count() == 0) {
+			const int bone_count = node->get_bone_count();
+			if (bone_count == 0) {
 				err_dialog->set_text(TTR("This skeleton has no bones, create some children Bone2D nodes."));
 				err_dialog->popup_centered();
 				return;
 			}
 			EditorUndoRedoManager *ur = EditorUndoRedoManager::get_singleton();
 			ur->create_action(TTR("Set Rest Pose to Bones"));
-			for (int i = 0; i < node->get_bone_count(); i++) {
+			const StringName &set_transform_method = SNAME("set_transform");
+			for (int i = 0; i < bone_count; i++) {
 				Bone2D *bone = node->get_bone(i);
-				ur->add_do_method(bone, "set_transform", bone->get_rest());
-				ur->add_undo_method(bone, "set_transform", bone->get_transform());
+				ur->add_do_method(bone, set_transform_method, bone->get_rest());
+				ur->add_undo_method(bone, set_transform_method, bone->get_transform());
 			}
 			ur->commit_action();
 
 		} break;
 		case MENU_OPTION_MAKE_REST: {
-			if (node->get_bone_count() == 0) {
+			const int bone_count = node->get_bone_count();
+			if (bone_count == 0) {
 				err_dialog->set_text(TTR("This skeleton has no bones, create some children Bone2D nodes."));
 				err_dialog->popup_centered();
 				return;
 			}
 			EditorUndoRedoManager *ur = EditorUndoRedoManager::get_singleton();
 			ur->create_action(TTR("Create Rest Pose from Bones"));
-			for (int i = 0; i < node->get_bone_count(); i++) {
+			const StringName &set_rest_method = SNAME("set_rest");
+			for (int i = 0; i < bone_count; i++) {
 				Bone2D *bone = node->get_bone(i);
-				ur->add_do_method(bone, "set_rest", bone->get_transform());
-				ur->add_undo_method(bone, "set_rest", bone->get_rest());
+				ur->add_do_method(bone, set_rest_method, bone->get_transform());
+				ur->add_undo_method(bone, set_rest_method, bone->get_rest());
 			}
 			ur->commit_action();
 
@@ -98,15 +104,15 @@ Skeleton2DEditor::Skeleton2DEditor() {
 	options->set_text(TTR("Skeleton2D"));
 	options->set_button_icon(EditorNode::get_singleton()->get_editor_theme()->get_icon(SNAME("Skeleton2D"), EditorStringName(EditorIcons)));
 	options->set_flat(false);
-	options->set_theme_type_variation("FlatMenuButtonNoIconTint");
+	options->set_theme_type_variation(SNAME("FlatMenuButtonNoIconTint"));
 
-	options->get_popup()->add_item(TTR("Reset to Rest Pose"), MENU_OPTION_SET_REST);
-	options->get_popup()->add_separator();
-	// Use the "Overwrite" word to highlight that this is a destructive operation.
-	options->get_popup()->add_item(TTR("Overwrite Rest Pose"), MENU_OPTION_MAKE_REST);
+	PopupMenu *popup = options->get_popup();
+	popup->add_item(TTR("Reset to Rest Pose"), MENU_OPTION_SET_REST);
+	popup->add_separator();
+	popup->add_item(TTR("Overwrite Rest Pose"), MENU_OPTION_MAKE_REST);
 	options->set_switch_on_hover(true);
 
-	options->get_popup()->connect(SceneStringName(id_pressed), callable_mp(this, &Skeleton2DEditor::_menu_option));
+	popup->connect(SceneStringName(id_pressed), callable_mp(this, &Skeleton2DEditor::_menu_option));
 
 	err_dialog = memnew(AcceptDialog);
 	err_dialog->set_flag(Window::FLAG_RESIZE_DISABLED, true);
@@ -118,7 +124,7 @@ void Skeleton2DEditorPlugin::edit(Object *p_object) {
 }
 
 bool Skeleton2DEditorPlugin::handles(Object *p_object) const {
-	return p_object->is_class("Skeleton2D");
+	return Object::cast_to<Skeleton2D>(p_object) != nullptr;
 }
 
 void Skeleton2DEditorPlugin::make_visible(bool p_visible) {

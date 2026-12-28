@@ -33,6 +33,7 @@
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
 #include "core/object/script_language.h"
+#include "core/string/string_builder.h"
 
 const uint32_t PROP_EDITOR_SCRIPT_VAR = PROPERTY_USAGE_EDITOR | PROPERTY_USAGE_SCRIPT_VARIABLE;
 
@@ -41,29 +42,29 @@ bool EditorSceneExporterGLTFSettings::_set(const StringName &p_name, const Varia
 	if (name_str.contains_char('/')) {
 		return _set_extension_setting(name_str, p_value);
 	}
-	if (p_name == StringName("image_format")) {
+	if (p_name == SNAME("image_format")) {
 		_document->set_image_format(p_value);
 		emit_signal(CoreStringName(property_list_changed));
 		return true;
 	}
-	if (p_name == StringName("lossy_quality")) {
+	if (p_name == SNAME("lossy_quality")) {
 		_document->set_lossy_quality(p_value);
 		return true;
 	}
-	if (p_name == StringName("fallback_image_format")) {
+	if (p_name == SNAME("fallback_image_format")) {
 		_document->set_fallback_image_format(p_value);
 		emit_signal(CoreStringName(property_list_changed));
 		return true;
 	}
-	if (p_name == StringName("fallback_image_quality")) {
+	if (p_name == SNAME("fallback_image_quality")) {
 		_document->set_fallback_image_quality(p_value);
 		return true;
 	}
-	if (p_name == StringName("root_node_mode")) {
+	if (p_name == SNAME("root_node_mode")) {
 		_document->set_root_node_mode((GLTFDocument::RootNodeMode)(int64_t)p_value);
 		return true;
 	}
-	if (p_name == StringName("visibility_mode")) {
+	if (p_name == SNAME("visibility_mode")) {
 		_document->set_visibility_mode((GLTFDocument::VisibilityMode)(int64_t)p_value);
 		return true;
 	}
@@ -75,27 +76,27 @@ bool EditorSceneExporterGLTFSettings::_get(const StringName &p_name, Variant &r_
 	if (name_str.contains_char('/')) {
 		return _get_extension_setting(name_str, r_ret);
 	}
-	if (p_name == StringName("image_format")) {
+	if (p_name == SNAME("image_format")) {
 		r_ret = _document->get_image_format();
 		return true;
 	}
-	if (p_name == StringName("lossy_quality")) {
+	if (p_name == SNAME("lossy_quality")) {
 		r_ret = _document->get_lossy_quality();
 		return true;
 	}
-	if (p_name == StringName("fallback_image_format")) {
+	if (p_name == SNAME("fallback_image_format")) {
 		r_ret = _document->get_fallback_image_format();
 		return true;
 	}
-	if (p_name == StringName("fallback_image_quality")) {
+	if (p_name == SNAME("fallback_image_quality")) {
 		r_ret = _document->get_fallback_image_quality();
 		return true;
 	}
-	if (p_name == StringName("root_node_mode")) {
+	if (p_name == SNAME("root_node_mode")) {
 		r_ret = _document->get_root_node_mode();
 		return true;
 	}
-	if (p_name == StringName("visibility_mode")) {
+	if (p_name == SNAME("visibility_mode")) {
 		r_ret = _document->get_visibility_mode();
 		return true;
 	}
@@ -103,24 +104,38 @@ bool EditorSceneExporterGLTFSettings::_get(const StringName &p_name, Variant &r_
 }
 
 void EditorSceneExporterGLTFSettings::_get_property_list(List<PropertyInfo> *p_list) const {
-	for (PropertyInfo prop : _property_list) {
-		if (prop.name == "lossy_quality") {
-			const String image_format = get("image_format");
-			const bool is_image_format_lossy = image_format == "JPEG" || image_format.containsn("Lossy");
+	bool has_image_format = false;
+	String image_format;
+	auto get_image_format = [&]() -> const String & {
+		if (!has_image_format) {
+			image_format = get("image_format");
+			has_image_format = true;
+		}
+		return image_format;
+	};
+	for (const PropertyInfo &src_prop : _property_list) {
+		if (src_prop.name == "lossy_quality") {
+			PropertyInfo prop = src_prop;
+			const String &fmt = get_image_format();
+			const bool is_image_format_lossy = fmt == "JPEG" || fmt.containsn("Lossy");
 			prop.usage = is_image_format_lossy ? PROPERTY_USAGE_DEFAULT : PROPERTY_USAGE_STORAGE;
-		}
-		if (prop.name == "fallback_image_format") {
-			const String image_format = get("image_format");
-			const bool is_image_format_extension = image_format != "None" && image_format != "PNG" && image_format != "JPEG";
+			p_list->push_back(prop);
+		} else if (src_prop.name == "fallback_image_format") {
+			PropertyInfo prop = src_prop;
+			const String &fmt = get_image_format();
+			const bool is_image_format_extension = fmt != "None" && fmt != "PNG" && fmt != "JPEG";
 			prop.usage = is_image_format_extension ? PROPERTY_USAGE_DEFAULT : PROPERTY_USAGE_STORAGE;
-		}
-		if (prop.name == "fallback_image_quality") {
-			const String image_format = get("image_format");
-			const bool is_image_format_extension = image_format != "None" && image_format != "PNG" && image_format != "JPEG";
+			p_list->push_back(prop);
+		} else if (src_prop.name == "fallback_image_quality") {
+			PropertyInfo prop = src_prop;
+			const String &fmt = get_image_format();
+			const bool is_image_format_extension = fmt != "None" && fmt != "PNG" && fmt != "JPEG";
 			const String fallback_format = get("fallback_image_format");
 			prop.usage = (is_image_format_extension && fallback_format != "None") ? PROPERTY_USAGE_DEFAULT : PROPERTY_USAGE_STORAGE;
+			p_list->push_back(prop);
+		} else {
+			p_list->push_back(src_prop);
 		}
-		p_list->push_back(prop);
 	}
 }
 
@@ -130,24 +145,30 @@ void EditorSceneExporterGLTFSettings::_on_extension_property_list_changed() {
 }
 
 bool EditorSceneExporterGLTFSettings::_set_extension_setting(const String &p_name_str, const Variant &p_value) {
-	PackedStringArray split = String(p_name_str).split("/", true, 1);
-	if (!_config_name_to_extension_map.has(split[0])) {
+	const int sep = p_name_str.find_char('/');
+	if (sep == -1) {
 		return false;
 	}
-	Ref<GLTFDocumentExtension> extension = _config_name_to_extension_map[split[0]];
+	const Ref<GLTFDocumentExtension> *ext = _config_name_to_extension_map.getptr(p_name_str.substr(0, sep));
+	if (!ext) {
+		return false;
+	}
 	bool valid;
-	extension->set(split[1], p_value, &valid);
+	(*ext)->set(p_name_str.substr(sep + 1), p_value, &valid);
 	return valid;
 }
 
 bool EditorSceneExporterGLTFSettings::_get_extension_setting(const String &p_name_str, Variant &r_ret) const {
-	PackedStringArray split = String(p_name_str).split("/", true, 1);
-	if (!_config_name_to_extension_map.has(split[0])) {
+	const int sep = p_name_str.find_char('/');
+	if (sep == -1) {
 		return false;
 	}
-	Ref<GLTFDocumentExtension> extension = _config_name_to_extension_map[split[0]];
+	const Ref<GLTFDocumentExtension> *ext = _config_name_to_extension_map.getptr(p_name_str.substr(0, sep));
+	if (!ext) {
+		return false;
+	}
 	bool valid;
-	r_ret = extension->get(split[1], &valid);
+	r_ret = (*ext)->get(p_name_str.substr(sep + 1), &valid);
 	return valid;
 }
 
@@ -181,7 +202,8 @@ bool is_any_node_invisible(Node *p_node) {
 	if (err.error == Callable::CallError::CALL_OK && !visible) {
 		return true;
 	}
-	for (int i = 0; i < p_node->get_child_count(); i++) {
+	const int child_count = p_node->get_child_count();
+	for (int i = 0; i < child_count; i++) {
 		if (is_any_node_invisible(p_node->get_child(i))) {
 			return true;
 		}
@@ -193,17 +215,19 @@ bool is_any_node_invisible(Node *p_node) {
 void EditorSceneExporterGLTFSettings::generate_property_list(Ref<GLTFDocument> p_document, Node *p_root) {
 	_property_list.clear();
 	_document = p_document;
-	String image_format_hint_string = "None,PNG,JPEG";
+	StringBuilder image_format_hint_sb;
+	image_format_hint_sb.append("None,PNG,JPEG");
 	const Vector<Ref<GLTFDocumentExtension>> all_extensions = GLTFDocument::get_all_gltf_document_extensions();
 	// If an extension allows saving images in different formats, add to the enum.
 	for (const Ref<GLTFDocumentExtension> &extension : all_extensions) {
-		PackedStringArray saveable_image_formats = extension->get_saveable_image_formats();
+		const PackedStringArray saveable_image_formats = extension->get_saveable_image_formats();
 		for (int i = 0; i < saveable_image_formats.size(); i++) {
-			image_format_hint_string += "," + saveable_image_formats[i];
+			image_format_hint_sb.append(",");
+			image_format_hint_sb.append(saveable_image_formats[i]);
 		}
 	}
 	// Add top-level properties (in addition to what _bind_methods registers).
-	PropertyInfo image_format_prop = PropertyInfo(Variant::STRING, "image_format", PROPERTY_HINT_ENUM, image_format_hint_string);
+	PropertyInfo image_format_prop = PropertyInfo(Variant::STRING, "image_format", PROPERTY_HINT_ENUM, image_format_hint_sb.as_string());
 	_property_list.push_back(image_format_prop);
 	PropertyInfo lossy_quality_prop = PropertyInfo(Variant::FLOAT, "lossy_quality", PROPERTY_HINT_RANGE, "0,1,0.01");
 	_property_list.push_back(lossy_quality_prop);
@@ -219,19 +243,20 @@ void EditorSceneExporterGLTFSettings::generate_property_list(Ref<GLTFDocument> p
 		_property_list.push_back(visibility_mode_prop);
 	}
 	// Now that the above code set up base glTF stuff, add properties from all document extensions.
+	const Callable on_prop_changed = callable_mp(this, &EditorSceneExporterGLTFSettings::_on_extension_property_list_changed);
 	for (const Ref<GLTFDocumentExtension> &extension : all_extensions) {
 		// Set up to listen for property changes.
-		const Callable on_prop_changed = callable_mp(this, &EditorSceneExporterGLTFSettings::_on_extension_property_list_changed);
 		if (!extension->is_connected(CoreStringName(property_list_changed), on_prop_changed)) {
 			extension->connect(CoreStringName(property_list_changed), on_prop_changed);
 		}
 		const String config_prefix = get_friendly_config_prefix(extension);
 		_config_name_to_extension_map[config_prefix] = extension;
+		const String prefix_slash = config_prefix + "/";
 		// Look through the extension's properties and find the relevant ones.
 		List<PropertyInfo> export_prop_list = extension->export_get_property_list(p_root);
 		for (const PropertyInfo &prop : export_prop_list) {
 			PropertyInfo ext_prop = prop;
-			ext_prop.name = config_prefix + "/" + prop.name;
+			ext_prop.name = prefix_slash + prop.name;
 			_property_list.push_back(ext_prop);
 		}
 		List<PropertyInfo> ext_prop_list;
@@ -243,7 +268,7 @@ void EditorSceneExporterGLTFSettings::generate_property_list(Ref<GLTFDocument> p
 			// variables exposed to the editor (PROP_EDITOR_SCRIPT_VAR).
 			if ((prop.usage & PROP_EDITOR_SCRIPT_VAR) == PROP_EDITOR_SCRIPT_VAR) {
 				PropertyInfo ext_prop = prop;
-				ext_prop.name = config_prefix + "/" + prop.name;
+				ext_prop.name = prefix_slash + prop.name;
 				_property_list.push_back(ext_prop);
 			}
 		}

@@ -33,6 +33,7 @@
 #include "core/math/math_fieldwise.h"
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
+#include "core/templates/local_vector.h"
 #include "editor/editor_node.h"
 #include "editor/editor_undo_redo_manager.h"
 #include "scene/property_utils.h"
@@ -42,7 +43,8 @@ bool MultiNodeEdit::_set(const StringName &p_name, const Variant &p_value) {
 }
 
 bool MultiNodeEdit::_set_impl(const StringName &p_name, const Variant &p_value, const String &p_field, bool p_undo_redo) {
-	Node *es = EditorNode::get_singleton()->get_edited_scene();
+	EditorNode *editor_node = EditorNode::get_singleton();
+	Node *es = editor_node->get_edited_scene();
 	if (!es) {
 		return false;
 	}
@@ -52,11 +54,14 @@ bool MultiNodeEdit::_set_impl(const StringName &p_name, const Variant &p_value, 
 	if (name == "scripts") { // Script set is intercepted at object level (check Variant Object::get()), so use a different name.
 		name = "script";
 	} else if (name.begins_with("Metadata/")) {
-		name = name.replace_first("Metadata/", "metadata/");
+		name = "metadata/" + name.substr(9);
 	}
+	const StringName name_sn = name;
 
+	const bool is_node_path = (p_value.get_type() == Variant::NODE_PATH);
+	const bool has_field = !p_field.is_empty();
 	Node *node_path_target = nullptr;
-	if (p_value.get_type() == Variant::NODE_PATH && p_value != NodePath()) {
+	if (is_node_path && p_value != NodePath()) {
 		node_path_target = es->get_node(p_value);
 	}
 
@@ -73,44 +78,45 @@ bool MultiNodeEdit::_set_impl(const StringName &p_name, const Variant &p_value, 
 		}
 
 		Variant new_value;
-		if (p_value.get_type() == Variant::NODE_PATH) {
+		if (is_node_path) {
 			NodePath path;
 			if (node_path_target) {
 				path = n->get_path_to(node_path_target);
 			}
 
 			if (p_undo_redo) {
-				ur->add_do_property(n, name, path);
+				ur->add_do_property(n, name_sn, path);
 			} else {
-				n->set(name, path);
+				n->set(name_sn, path);
 			}
 		} else {
-			if (p_field.is_empty()) {
+			if (!has_field) {
 				// whole value
 				new_value = p_value;
 			} else {
 				// only one field
-				new_value = fieldwise_assign(n->get(name), p_value, p_field);
+				new_value = fieldwise_assign(n->get(name_sn), p_value, p_field);
 			}
 
 			if (p_undo_redo) {
-				ur->add_do_property(n, name, new_value);
+				ur->add_do_property(n, name_sn, new_value);
 			} else {
-				n->set(name, new_value);
+				n->set(name_sn, new_value);
 			}
 		}
 
 		if (p_undo_redo) {
-			ur->add_undo_property(n, name, n->get(name));
-			Variant old_value = n->get(p_name);
+			const Variant current_value = n->get(name_sn);
+			ur->add_undo_property(n, name_sn, current_value);
+			const Variant old_value = (name_sn == p_name) ? current_value : n->get(p_name);
 			Variant::Type type = old_value.get_type();
 			if ((type == Variant::OBJECT || type == Variant::ARRAY || type == Variant::DICTIONARY) && old_value != new_value) {
-				ur->add_do_method(EditorNode::get_singleton(), "update_node_reference", old_value, n, true);
-				ur->add_do_method(EditorNode::get_singleton(), "update_node_reference", new_value, n, false);
+				ur->add_do_method(editor_node, "update_node_reference", old_value, n, true);
+				ur->add_do_method(editor_node, "update_node_reference", new_value, n, false);
 				// Perhaps an inefficient way of updating the resource count.
 				// We could go in depth and check which Resource values changed/got removed and which ones stayed the same, but this is more readable at the moment.
-				ur->add_undo_method(EditorNode::get_singleton(), "update_node_reference", new_value, n, true);
-				ur->add_undo_method(EditorNode::get_singleton(), "update_node_reference", old_value, n, false);
+				ur->add_undo_method(editor_node, "update_node_reference", new_value, n, true);
+				ur->add_undo_method(editor_node, "update_node_reference", old_value, n, false);
 			}
 		}
 	}
@@ -131,8 +137,9 @@ bool MultiNodeEdit::_get(const StringName &p_name, Variant &r_ret) const {
 	if (name == "scripts") { // Script set is intercepted at object level (check Variant Object::get()), so use a different name.
 		name = "script";
 	} else if (name.begins_with("Metadata/")) {
-		name = name.replace_first("Metadata/", "metadata/");
+		name = "metadata/" + name.substr(9);
 	}
+	const StringName name_sn = name;
 
 	for (const NodePath &E : nodes) {
 		const Node *n = es->get_node_or_null(E);
@@ -141,7 +148,7 @@ bool MultiNodeEdit::_get(const StringName &p_name, Variant &r_ret) const {
 		}
 
 		bool found;
-		r_ret = n->get(name, &found);
+		r_ret = n->get(name_sn, &found);
 		if (found) {
 			return true;
 		}
@@ -160,7 +167,7 @@ void MultiNodeEdit::_get_property_list(List<PropertyInfo> *p_list) const {
 
 	int nc = 0;
 
-	List<PLData *> data_list;
+	LocalVector<PLData *> data_list;
 
 	for (const NodePath &E : nodes) {
 		Node *n = es->get_node_or_null(E);
@@ -171,22 +178,21 @@ void MultiNodeEdit::_get_property_list(List<PropertyInfo> *p_list) const {
 		List<PropertyInfo> plist;
 		n->get_property_list(&plist, true);
 
-		for (PropertyInfo F : plist) {
+		for (PropertyInfo &F : plist) {
 			if (F.name == "script") {
 				continue; // Added later manually, since this is intercepted before being set (check Variant Object::get()).
 			} else if (F.name.begins_with("metadata/")) {
-				F.name = F.name.replace_first("metadata/", "Metadata/"); // Trick to not get actual metadata edited from MultiNodeEdit.
+				F.name = "Metadata/" + F.name.substr(9);
 			}
 
 			PLData *usage_data = usage.getptr(F.name);
 			if (!usage_data) {
 				PLData pld;
-				pld.uses = 0;
+				pld.uses = 1;
 				pld.info = F;
-				pld.info.name = F.name;
 				HashMap<String, MultiNodeEdit::PLData>::Iterator I = usage.insert(F.name, pld);
-				usage_data = &I->value;
-				data_list.push_back(usage_data);
+				data_list.push_back(&I->value);
+				continue;
 			}
 
 			// Make sure only properties with matching PropertyInfo data will appear.
@@ -319,7 +325,6 @@ StringName MultiNodeEdit::get_edited_class_name() const {
 		return SNAME("Node");
 	}
 
-	// Get the class name of the first node.
 	StringName class_name;
 	for (const NodePath &E : nodes) {
 		Node *node = es->get_node_or_null(E);
@@ -327,41 +332,25 @@ StringName MultiNodeEdit::get_edited_class_name() const {
 			continue;
 		}
 
-		class_name = node->get_class_name();
-		break;
+		const StringName node_class_name = node->get_class_name();
+		if (class_name == StringName()) {
+			class_name = node_class_name;
+			if (class_name == SNAME("Node")) {
+				return SNAME("Node");
+			}
+			continue;
+		}
+
+		while (class_name != node_class_name && !ClassDB::is_parent_class(node_class_name, class_name)) {
+			class_name = ClassDB::get_parent_class(class_name);
+			if (class_name == SNAME("Node") || class_name == StringName()) {
+				return SNAME("Node");
+			}
+		}
 	}
 
 	if (class_name == StringName()) {
 		return SNAME("Node");
-	}
-
-	bool check_again = true;
-	while (check_again) {
-		check_again = false;
-
-		if (class_name == SNAME("Node") || class_name == StringName()) {
-			// All nodes inherit from Node, so no need to continue checking.
-			return SNAME("Node");
-		}
-
-		// Check that all nodes inherit from class_name.
-		for (const NodePath &E : nodes) {
-			Node *node = es->get_node_or_null(E);
-			if (!node) {
-				continue;
-			}
-
-			const StringName node_class_name = node->get_class_name();
-			if (class_name == node_class_name || ClassDB::is_parent_class(node_class_name, class_name)) {
-				// class_name is the same or a parent of the node's class.
-				continue;
-			}
-
-			// class_name is not a parent of the node's class, so check again with the parent class.
-			class_name = ClassDB::get_parent_class(class_name);
-			check_again = true;
-			break;
-		}
 	}
 
 	return class_name;

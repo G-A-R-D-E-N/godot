@@ -6,6 +6,7 @@ Every pull request must add at least one timestamped entry below describing what
 
 Format: `- [YYYY-MM-DD HH:MM UTC] Clear description of what the PR changes.`
 
+- [2026-12-27 23:33 UTC] Consolidate 95 audited C++ hot-path optimizations across editor inspectors, exporters, importers, ObjectDB views, 3D gizmos, dialogs, OpenXR/glTF/FBX/WAV/SVG/noise/physics/debugger tools (supersedes #705, #706; includes audited batches HO-HY).
 - [2026-12-27 23:32 UTC] Consolidate 95 audited C++ hot-path optimizations across server managers, core string/math/IO, Windows WGL/DXIL/GLES3, Jolt/OpenXR/GDScript/ICU/TLS/Mono, and editor folding/highlighters/profilers/importers/gizmos (supersedes #698, #701, #702, #703; includes audited batches HL-HN).
 - [2026-12-27 23:29 UTC] Consolidate 95 audited C++ hot-path optimizations across OpenXR extensions, Jolt and 2D/3D physics, navigation, glTF, Windows drivers, WebSocket/ZIP/audio, core/scene paths, and editor tools (supersedes #693, #694, #695, #697; includes audited batches HI-HK).
 - [2026-12-27 23:28 UTC] Consolidate 95 audited C++ hot-path optimizations across scene 2D/3D/GUI nodes, audio DSP effects, scene resources/textures/worlds, IO/media codecs, 3D IK/skeletons, 2D/3D physics, networking, and editor tools (supersedes #685, #686, #687, #691; includes audited batches HF-HH).
