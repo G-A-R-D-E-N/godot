@@ -76,6 +76,7 @@ static void _write_block(const VisbufClusterDag::Result &p_tree, const LocalVect
 	const uint32_t start = r_bytes.size();
 	p_head.clusters = p_order.size();
 	LocalVector<float> spheres;
+	spheres.reserve(p_order.size() * 12u);
 	for (uint32_t ci : p_order) {
 		const VisbufClusterDag::Cluster &c = p_tree.clusters[ci];
 		p_head.vertex_numbers += c.vertices.size();
@@ -118,9 +119,17 @@ static void _write_block(const VisbufClusterDag::Result &p_tree, const LocalVect
 		out.parent_error = c.parent_error;
 		out.mesh_surface = p_head.mesh_surface;
 		memcpy(block + p_head.cluster_start + i * sizeof(VisbufTreeCluster), &out, sizeof(out));
-		for (uint32_t v = 0; v < c.vertices.size(); v++) {
-			const uint32_t number = c.vertices[v] - p_surface.first_vertex;
-			memcpy(block + p_head.vertex_number_start + (vertex_start + v) * p_head.vertex_number_size, &number, p_head.vertex_number_size);
+		uint8_t *vnum_dst = block + p_head.vertex_number_start + vertex_start * p_head.vertex_number_size;
+		if (p_head.vertex_number_size == 2u) {
+			for (uint32_t v = 0; v < c.vertices.size(); v++) {
+				const uint16_t number = uint16_t(c.vertices[v] - p_surface.first_vertex);
+				memcpy(vnum_dst + v * 2u, &number, sizeof(uint16_t));
+			}
+		} else {
+			for (uint32_t v = 0; v < c.vertices.size(); v++) {
+				const uint32_t number = c.vertices[v] - p_surface.first_vertex;
+				memcpy(vnum_dst + v * 4u, &number, sizeof(uint32_t));
+			}
 		}
 		memcpy(block + p_head.triangle_start + triangle_start, c.triangles.ptr(), c.triangles.size());
 		vertex_start += c.vertices.size();
@@ -144,6 +153,9 @@ bool VisbufTreeFile::write_set(const VisbufClusterDag::Result &p_tree, const Loc
 	};
 	LocalVector<LocalVector<uint32_t>> orders;
 	orders.resize(p_surfaces.size());
+	if (p_surfaces.size() == 1u) {
+		orders[0].reserve(p_tree.clusters.size());
+	}
 	for (uint32_t ci = 0; ci < p_tree.clusters.size(); ci++) {
 		const VisbufClusterDag::Cluster &c = p_tree.clusters[ci];
 		if (c.surface >= p_surfaces.size()) {
@@ -229,6 +241,9 @@ bool VisbufTreeFile::open_set(const uint8_t *p_bytes, uint64_t p_size, LocalVect
 				memcmp(head->set_hash, first->set_hash, sizeof(head->set_hash)) != 0) {
 			return false;
 		}
+		if (r_blocks.is_empty() && first->set_count > 1u && uint64_t(first->set_count) * sizeof(VisbufTreeHead) <= p_size) {
+			r_blocks.reserve(first->set_count);
+		}
 		r_blocks.push_back(view);
 		at += head->total_size;
 	}
@@ -303,8 +318,14 @@ static const char *_check_cluster(const VisbufTreeFile::View &p_block, const Vis
 }
 
 const char *VisbufTreeFile::check_set(const LocalVector<View> &p_blocks) {
+	uint32_t total_clusters = 0u;
+	for (const View &block : p_blocks) {
+		total_clusters += block.head->clusters;
+	}
 	LocalVector<VisbufTreeGroupKey> made;
 	LocalVector<VisbufTreeGroupKey> used;
+	made.reserve(total_clusters);
+	used.reserve(total_clusters);
 	for (const View &block : p_blocks) {
 		for (uint32_t i = 0; i < block.head->clusters; i++) {
 			const VisbufTreeCluster &c = block.clusters[i];

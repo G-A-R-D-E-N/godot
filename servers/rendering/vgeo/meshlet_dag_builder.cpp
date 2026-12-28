@@ -193,6 +193,17 @@ static void append_meshlets_from_triangles(DagBuildContext &r_ctx, const LocalVe
 			r_ctx.input.positions, r_ctx.input.vertex_count, r_ctx.input.position_stride,
 			r_ctx.config.max_vertices, r_ctx.config.max_triangles, r_ctx.config.cone_weight);
 
+	uint32_t total_new_verts = 0u;
+	uint32_t total_new_tris = 0u;
+	for (size_t i = 0; i < count; i++) {
+		total_new_verts += meshlets[uint32_t(i)].vertex_count;
+		total_new_tris += meshlets[uint32_t(i)].triangle_count * 3u;
+	}
+	r_ctx.dag.meshlet_vertices.reserve(r_ctx.dag.meshlet_vertices.size() + total_new_verts);
+	r_ctx.dag.meshlet_triangles.reserve(r_ctx.dag.meshlet_triangles.size() + total_new_tris);
+	r_ctx.dag.nodes.reserve(r_ctx.dag.nodes.size() + uint32_t(count));
+	r_new_node_indices.reserve(r_new_node_indices.size() + uint32_t(count));
+
 	for (size_t i = 0; i < count; i++) {
 		const meshopt_Meshlet &m = meshlets[uint32_t(i)];
 		unsigned int *mv = m_verts.ptr() + m.vertex_offset;
@@ -202,12 +213,16 @@ static void append_meshlets_from_triangles(DagBuildContext &r_ctx, const LocalVe
 				mv, mt, m.triangle_count, r_ctx.input.positions, r_ctx.input.vertex_count, r_ctx.input.position_stride);
 
 		MeshletNode node = build_meshlet_node(m, bounds, p_info, r_ctx.dag);
-		for (uint32_t v = 0; v < m.vertex_count; v++) {
-			r_ctx.dag.meshlet_vertices.push_back(mv[v]);
+		if (m.vertex_count > 0u) {
+			const uint32_t v_base = r_ctx.dag.meshlet_vertices.size();
+			r_ctx.dag.meshlet_vertices.resize(v_base + m.vertex_count);
+			std::memcpy(r_ctx.dag.meshlet_vertices.ptr() + v_base, mv, m.vertex_count * sizeof(uint32_t));
 		}
 		const uint32_t tri_bytes = m.triangle_count * 3u;
-		for (uint32_t t = 0; t < tri_bytes; t++) {
-			r_ctx.dag.meshlet_triangles.push_back(mt[t]);
+		if (tri_bytes > 0u) {
+			const uint32_t t_base = r_ctx.dag.meshlet_triangles.size();
+			r_ctx.dag.meshlet_triangles.resize(t_base + tri_bytes);
+			std::memcpy(r_ctx.dag.meshlet_triangles.ptr() + t_base, mt, tri_bytes);
 		}
 		r_new_node_indices.push_back(r_ctx.dag.nodes.size());
 		r_ctx.dag.nodes.push_back(node);
@@ -233,14 +248,21 @@ static void partition_level_clusters(
 		return;
 	}
 
-	LocalVector<uint32_t> cluster_indices;
+	uint32_t total_cluster_verts = 0u;
 	LocalVector<uint32_t> cluster_counts;
 	cluster_counts.resize(cluster_count);
 	for (uint32_t i = 0; i < cluster_count; i++) {
+		const uint32_t vc = p_dag.nodes[p_level_nodes[i]].vertex_count;
+		cluster_counts[i] = vc;
+		total_cluster_verts += vc;
+	}
+	LocalVector<uint32_t> cluster_indices;
+	cluster_indices.resize(total_cluster_verts);
+	uint32_t ci_pos = 0u;
+	for (uint32_t i = 0; i < cluster_count; i++) {
 		const MeshletNode &n = p_dag.nodes[p_level_nodes[i]];
-		cluster_counts[i] = n.vertex_count;
 		for (uint32_t v = 0; v < n.vertex_count; v++) {
-			cluster_indices.push_back(p_pos_remap[p_dag.meshlet_vertices[n.vertex_offset + v]]);
+			cluster_indices[ci_pos++] = p_pos_remap[p_dag.meshlet_vertices[n.vertex_offset + v]];
 		}
 	}
 
@@ -271,8 +293,8 @@ static void compute_boundary_vertex_locks(
 		LocalVector<uint8_t> &r_locks) {
 	LocalVector<uint32_t> pos_owner;
 	pos_owner.resize(uint32_t(p_vertex_count));
-	for (uint32_t i = 0; i < uint32_t(p_vertex_count); i++) {
-		pos_owner[i] = OWNER_UNSET;
+	if (p_vertex_count > 0) {
+		std::memset(pos_owner.ptr(), 0xFF, p_vertex_count * sizeof(uint32_t));
 	}
 
 	for (uint32_t g = 0; g < p_groups.size(); g++) {
@@ -305,20 +327,36 @@ static void gather_group_triangles_and_bounds(
 	r_tris.clear();
 	r_max_child_error = 0.0f;
 
-	LocalVector<float> centers;
-	LocalVector<float> radii;
-	centers.reserve(p_group_nodes.size() * 3u);
-	radii.reserve(p_group_nodes.size());
+	const uint32_t node_count = p_group_nodes.size();
+	uint32_t total_tris = 0u;
+	for (uint32_t i = 0; i < node_count; i++) {
+		total_tris += p_dag.nodes[p_group_nodes[i]].triangle_count * 3u;
+	}
+	r_tris.reserve(total_tris);
 
-	for (uint32_t i = 0; i < p_group_nodes.size(); i++) {
+	constexpr uint32_t STACK_NODES = 32u;
+	float stack_centers[STACK_NODES * 3u];
+	float stack_radii[STACK_NODES];
+	LocalVector<float> heap_centers;
+	LocalVector<float> heap_radii;
+	float *centers = stack_centers;
+	float *radii = stack_radii;
+	if (node_count > STACK_NODES) {
+		heap_centers.resize(node_count * 3u);
+		heap_radii.resize(node_count);
+		centers = heap_centers.ptr();
+		radii = heap_radii.ptr();
+	}
+
+	for (uint32_t i = 0; i < node_count; i++) {
 		const MeshletNode &n = p_dag.nodes[p_group_nodes[i]];
 		if (n.self_error > r_max_child_error) {
 			r_max_child_error = n.self_error;
 		}
-		centers.push_back(n.self_group_center[0]);
-		centers.push_back(n.self_group_center[1]);
-		centers.push_back(n.self_group_center[2]);
-		radii.push_back(n.self_group_radius);
+		centers[i * 3u + 0u] = n.self_group_center[0];
+		centers[i * 3u + 1u] = n.self_group_center[1];
+		centers[i * 3u + 2u] = n.self_group_center[2];
+		radii[i] = n.self_group_radius;
 
 		const uint32_t tri_bytes = n.triangle_count * 3u;
 		for (uint32_t t = 0; t < tri_bytes; t++) {
@@ -328,10 +366,10 @@ static void gather_group_triangles_and_bounds(
 	}
 
 	r_group_bounds = meshopt_computeSphereBounds(
-			centers.ptr(),
-			radii.size(),
+			centers,
+			node_count,
 			3 * sizeof(float),
-			radii.ptr(),
+			radii,
 			sizeof(float));
 }
 
@@ -443,18 +481,18 @@ static void build_dag_level(DagBuildContext &r_ctx, const LocalVector<uint32_t> 
 
 	r_next_level.clear();
 	const bool is_root_merge = (groups.size() == 1u);
+	LocalVector<uint32_t> grp_tris;
+	LocalVector<uint32_t> simp_tris;
 
 	for (uint32_t g = 0; g < groups.size(); g++) {
 		const LocalVector<uint32_t> &grp_nodes = groups[g];
 		if (grp_nodes.is_empty()) {
 			continue;
 		}
-		LocalVector<uint32_t> grp_tris;
 		float max_child_err = 0.0f;
 		meshopt_Bounds grp_bounds = {};
 		gather_group_triangles_and_bounds(r_ctx.dag, grp_nodes, grp_tris, max_child_err, grp_bounds);
 
-		LocalVector<uint32_t> simp_tris;
 		float simp_err = 0.0f;
 		if (is_root_merge) {
 			simplify_root_merge(r_ctx, grp_tris, simp_tris, simp_err);
@@ -752,12 +790,12 @@ bool MeshletDagBuilder::build(const MeshletBuildInput &p_input, const MeshletDag
 	uint32_t lod_level = 0u;
 	bool force_single_group = false;
 
+	LocalVector<uint32_t> next_level;
 	while (current_level.size() > 1u && lod_level < MAX_DAG_ITERATIONS) {
-		LocalVector<uint32_t> next_level;
 		build_dag_level(ctx, current_level, lod_level, force_single_group, next_level);
 		lod_level++;
 		force_single_group = (next_level.size() >= current_level.size());
-		current_level = next_level;
+		std::swap(current_level, next_level);
 	}
 
 	r_out.group_count = ctx.next_group_id;

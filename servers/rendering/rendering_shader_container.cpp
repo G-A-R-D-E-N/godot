@@ -351,9 +351,9 @@ Error RenderingShaderContainer::reflect_spirv(const String &p_shader_name, Span<
 			if (binding_count > 0) {
 				// Parse bindings.
 
-				Vector<SpvReflectDescriptorBinding *> bindings;
+				LocalVector<SpvReflectDescriptorBinding *> bindings;
 				bindings.resize(binding_count);
-				result = spvReflectEnumerateDescriptorBindings(&module, &binding_count, bindings.ptrw());
+				result = spvReflectEnumerateDescriptorBindings(&module, &binding_count, bindings.ptr());
 
 				ERR_FAIL_COND_V_MSG(result != SPV_REFLECT_RESULT_SUCCESS, FAILED,
 						"Reflection of SPIR-V shader stage '" + String(RDC::SHADER_STAGE_NAMES[p_spirv[i].shader_stage]) + "' failed getting descriptor bindings.");
@@ -525,10 +525,10 @@ Error RenderingShaderContainer::reflect_spirv(const String &p_shader_name, Span<
 						"Reflection of SPIR-V shader stage '" + String(RDC::SHADER_STAGE_NAMES[p_spirv[i].shader_stage]) + "' failed enumerating specialization constants.");
 
 				if (sc_count) {
-					Vector<SpvReflectSpecializationConstant *> spec_constants;
+					LocalVector<SpvReflectSpecializationConstant *> spec_constants;
 					spec_constants.resize(sc_count);
 
-					result = spvReflectEnumerateSpecializationConstants(&module, &sc_count, spec_constants.ptrw());
+					result = spvReflectEnumerateSpecializationConstants(&module, &sc_count, spec_constants.ptr());
 					ERR_FAIL_COND_V_MSG(result != SPV_REFLECT_RESULT_SUCCESS, FAILED,
 							"Reflection of SPIR-V shader stage '" + String(RDC::SHADER_STAGE_NAMES[p_spirv[i].shader_stage]) + "' failed obtaining specialization constants.");
 
@@ -592,10 +592,10 @@ Error RenderingShaderContainer::reflect_spirv(const String &p_shader_name, Span<
 						"Reflection of SPIR-V shader stage '" + String(RDC::SHADER_STAGE_NAMES[p_spirv[i].shader_stage]) + "' failed enumerating input variables.");
 
 				if (iv_count) {
-					Vector<SpvReflectInterfaceVariable *> input_vars;
+					LocalVector<SpvReflectInterfaceVariable *> input_vars;
 					input_vars.resize(iv_count);
 
-					result = spvReflectEnumerateInputVariables(&module, &iv_count, input_vars.ptrw());
+					result = spvReflectEnumerateInputVariables(&module, &iv_count, input_vars.ptr());
 					ERR_FAIL_COND_V_MSG(result != SPV_REFLECT_RESULT_SUCCESS, FAILED,
 							"Reflection of SPIR-V shader stage '" + String(RDC::SHADER_STAGE_NAMES[p_spirv[i].shader_stage]) + "' failed obtaining input variables.");
 
@@ -622,10 +622,10 @@ Error RenderingShaderContainer::reflect_spirv(const String &p_shader_name, Span<
 						"Reflection of SPIR-V shader stage '" + String(RDC::SHADER_STAGE_NAMES[p_spirv[i].shader_stage]) + "' failed enumerating output variables.");
 
 				if (ov_count) {
-					Vector<SpvReflectInterfaceVariable *> output_vars;
+					LocalVector<SpvReflectInterfaceVariable *> output_vars;
 					output_vars.resize(ov_count);
 
-					result = spvReflectEnumerateOutputVariables(&module, &ov_count, output_vars.ptrw());
+					result = spvReflectEnumerateOutputVariables(&module, &ov_count, output_vars.ptr());
 					ERR_FAIL_COND_V_MSG(result != SPV_REFLECT_RESULT_SUCCESS, FAILED,
 							"Reflection of SPIR-V shader stage '" + String(RDC::SHADER_STAGE_NAMES[p_spirv[i].shader_stage]) + "' failed obtaining output variables.");
 
@@ -649,22 +649,21 @@ Error RenderingShaderContainer::reflect_spirv(const String &p_shader_name, Span<
 				ERR_FAIL_COND_V_MSG(pc_count > 1, FAILED,
 						"Reflection of SPIR-V shader stage '" + String(RDC::SHADER_STAGE_NAMES[p_spirv[i].shader_stage]) + "': Only one push constant is supported, which should be the same across shader stages.");
 
-				Vector<SpvReflectBlockVariable *> pconstants;
-				pconstants.resize(pc_count);
-				result = spvReflectEnumeratePushConstantBlocks(&module, &pc_count, pconstants.ptrw());
+				SpvReflectBlockVariable *pconstant = nullptr;
+				result = spvReflectEnumeratePushConstantBlocks(&module, &pc_count, &pconstant);
 				ERR_FAIL_COND_V_MSG(result != SPV_REFLECT_RESULT_SUCCESS, FAILED,
 						"Reflection of SPIR-V shader stage '" + String(RDC::SHADER_STAGE_NAMES[p_spirv[i].shader_stage]) + "' failed obtaining push constants.");
 #if 0
-				if (pconstants[0] == nullptr) {
+				if (pconstant == nullptr) {
 					Ref<FileAccess> f = FileAccess::open("res://popo.spv", FileAccess::WRITE);
 					f->store_buffer((const uint8_t *)&SpirV[0], SpirV.size() * sizeof(uint32_t));
 				}
 #endif
 
-				ERR_FAIL_COND_V_MSG(reflection.push_constant_size && reflection.push_constant_size != pconstants[0]->size, FAILED,
+				ERR_FAIL_COND_V_MSG(reflection.push_constant_size && reflection.push_constant_size != pconstant->size, FAILED,
 						"Reflection of SPIR-V shader stage '" + String(RDC::SHADER_STAGE_NAMES[p_spirv[i].shader_stage]) + "': Push constant block must be the same across shader stages.");
 
-				reflection.push_constant_size = pconstants[0]->size;
+				reflection.push_constant_size = pconstant->size;
 				reflection.push_constant_stages.set_flag(uniform_stage_flags);
 
 				//print_line("Stage: " + String(RDC::SHADER_STAGE_NAMES[stage]) + " push constant of size=" + itos(push_constant.push_constant_size));
@@ -764,13 +763,15 @@ RenderingDeviceCommons::ShaderReflection RenderingShaderContainer::get_shader_re
 
 	DEV_ASSERT(reflection_binding_set_uniforms_count.size() == reflection_data.set_count && "The amount of elements in the reflection and the shader container can't be different.");
 	uint32_t uniform_index = 0;
+	Vector<RDC::ShaderUniform> *sets_ptr = shader_refl.uniform_sets.ptrw();
 	for (uint32_t i = 0; i < reflection_data.set_count; i++) {
-		Vector<RDC::ShaderUniform> &uniform_set = shader_refl.uniform_sets.ptrw()[i];
+		Vector<RDC::ShaderUniform> &uniform_set = sets_ptr[i];
 		uint32_t uniforms_count = reflection_binding_set_uniforms_count[i];
 		uniform_set.resize(uniforms_count);
+		RDC::ShaderUniform *uniforms_ptr = uniform_set.ptrw();
 		for (uint32_t j = 0; j < uniforms_count; j++) {
 			const ReflectionBindingData &binding = reflection_binding_set_uniforms_data[uniform_index++];
-			RDC::ShaderUniform &uniform = uniform_set.ptrw()[j];
+			RDC::ShaderUniform &uniform = uniforms_ptr[j];
 			uniform.type = RDC::UniformType(binding.type);
 			uniform.writable = binding.writable;
 			uniform.length = binding.length;
@@ -781,19 +782,19 @@ RenderingDeviceCommons::ShaderReflection RenderingShaderContainer::get_shader_re
 		}
 	}
 
-	shader_refl.specialization_constants.resize(reflection_data.specialization_constants_count);
+	RDC::ShaderSpecializationConstant *sc_ptr = shader_refl.specialization_constants.ptrw();
 	for (uint32_t i = 0; i < reflection_data.specialization_constants_count; i++) {
 		const ReflectionSpecializationData &spec = reflection_specialization_data[i];
-		RDC::ShaderSpecializationConstant &sc = shader_refl.specialization_constants.ptrw()[i];
+		RDC::ShaderSpecializationConstant &sc = sc_ptr[i];
 		sc.type = RDC::PipelineSpecializationConstantType(spec.type);
 		sc.constant_id = spec.constant_id;
 		sc.int_value = spec.int_value;
 		sc.stages = spec.stage_flags;
 	}
 
-	shader_refl.stages_vector.resize(reflection_data.stage_count);
+	RDC::ShaderStage *stages_ptr = shader_refl.stages_vector.ptrw();
 	for (uint32_t i = 0; i < reflection_data.stage_count; i++) {
-		shader_refl.stages_vector.set(i, reflection_shader_stages[i]);
+		stages_ptr[i] = reflection_shader_stages[i];
 		shader_refl.stages_bits.set_flag(RDC::ShaderStage(1U << reflection_shader_stages[i]));
 	}
 
@@ -840,18 +841,20 @@ bool RenderingShaderContainer::from_bytes(const PackedByteArray &p_bytes) {
 	reflection_binding_set_uniforms_data.clear();
 
 	uint32_t uniform_index = 0;
+	uint32_t *counts_ptr = reflection_binding_set_uniforms_count.ptrw();
 	for (uint32_t i = 0; i < reflection_data.set_count; i++) {
 		ERR_FAIL_COND_V_MSG(int64_t(bytes_offset + sizeof(uint32_t)) > p_bytes.size(), false, "Not enough bytes for uniform set count in shader container.");
 		uint32_t uniforms_count = *(uint32_t *)(&bytes_ptr[bytes_offset]);
-		reflection_binding_set_uniforms_count.ptrw()[i] = uniforms_count;
+		counts_ptr[i] = uniforms_count;
 		bytes_offset += sizeof(uint32_t);
 
 		reflection_binding_set_uniforms_data.resize(reflection_binding_set_uniforms_data.size() + uniforms_count);
+		ReflectionBindingData *uniforms_data_ptr = reflection_binding_set_uniforms_data.ptrw();
 		bytes_offset += _from_bytes_reflection_binding_uniform_extra_data_start(&bytes_ptr[bytes_offset]);
 
 		for (uint32_t j = 0; j < uniforms_count; j++) {
 			ERR_FAIL_COND_V_MSG(int64_t(bytes_offset + sizeof(ReflectionBindingData)) > p_bytes.size(), false, "Not enough bytes for uniform in shader container.");
-			memcpy(&reflection_binding_set_uniforms_data.ptrw()[uniform_index], &bytes_ptr[bytes_offset], sizeof(ReflectionBindingData));
+			memcpy(&uniforms_data_ptr[uniform_index], &bytes_ptr[bytes_offset], sizeof(ReflectionBindingData));
 			bytes_offset += sizeof(ReflectionBindingData);
 			bytes_offset += _from_bytes_reflection_binding_uniform_extra_data(&bytes_ptr[bytes_offset], uniform_index);
 			uniform_index++;
@@ -861,9 +864,10 @@ bool RenderingShaderContainer::from_bytes(const PackedByteArray &p_bytes) {
 	reflection_specialization_data.resize(reflection_data.specialization_constants_count);
 	bytes_offset += _from_bytes_reflection_specialization_extra_data_start(&bytes_ptr[bytes_offset]);
 
+	ReflectionSpecializationData *spec_data_ptr = reflection_specialization_data.ptrw();
 	for (uint32_t i = 0; i < reflection_data.specialization_constants_count; i++) {
 		ERR_FAIL_COND_V_MSG(int64_t(bytes_offset + sizeof(ReflectionSpecializationData)) > p_bytes.size(), false, "Not enough bytes for specialization in shader container.");
-		memcpy(&reflection_specialization_data.ptrw()[i], &bytes_ptr[bytes_offset], sizeof(ReflectionSpecializationData));
+		memcpy(&spec_data_ptr[i], &bytes_ptr[bytes_offset], sizeof(ReflectionSpecializationData));
 		bytes_offset += sizeof(ReflectionSpecializationData);
 		bytes_offset += _from_bytes_reflection_specialization_extra_data(&bytes_ptr[bytes_offset], i);
 	}
@@ -878,18 +882,21 @@ bool RenderingShaderContainer::from_bytes(const PackedByteArray &p_bytes) {
 	}
 
 	// Read shaders.
+	Shader *shaders_ptr = shaders.ptrw();
 	for (int64_t i = 0; i < shaders.size(); i++) {
 		ERR_FAIL_COND_V_MSG(int64_t(bytes_offset + sizeof(ShaderHeader)) > p_bytes.size(), false, "Not enough bytes for shader header in shader container.");
 		const ShaderHeader &header = *(const ShaderHeader *)(&bytes_ptr[bytes_offset]);
 		bytes_offset += sizeof(ShaderHeader);
 
 		ERR_FAIL_COND_V_MSG(int64_t(bytes_offset + header.code_compressed_size) > p_bytes.size(), false, "Not enough bytes for a shader in shader container.");
-		Shader &shader = shaders.ptrw()[i];
+		Shader &shader = shaders_ptr[i];
 		shader.shader_stage = RDC::ShaderStage(header.shader_stage);
 		shader.code_compression_flags = header.code_compression_flags;
 		shader.code_decompressed_size = header.code_decompressed_size;
-		shader.code_compressed_bytes.resize(header.code_compressed_size);
-		memcpy(shader.code_compressed_bytes.ptrw(), &bytes_ptr[bytes_offset], header.code_compressed_size);
+		shader.code_compressed_bytes.resize_uninitialized(header.code_compressed_size);
+		if (header.code_compressed_size > 0) {
+			memcpy(shader.code_compressed_bytes.ptrw(), &bytes_ptr[bytes_offset], header.code_compressed_size);
+		}
 		bytes_offset = aligned_to(bytes_offset + header.code_compressed_size, alignment);
 		bytes_offset += _from_bytes_shader_extra_data(&bytes_ptr[bytes_offset], i);
 	}
@@ -981,13 +988,13 @@ PackedByteArray RenderingShaderContainer::to_bytes() const {
 
 	for (uint32_t i = 0; i < shaders.size(); i++) {
 		const Shader &shader = shaders[i];
-		ShaderHeader &header = *(ShaderHeader *)(&bytes.ptr()[bytes_offset]);
+		ShaderHeader &header = *(ShaderHeader *)(&bytes_ptr[bytes_offset]);
 		header.shader_stage = shader.shader_stage;
 		header.code_compressed_size = uint32_t(shader.code_compressed_bytes.size());
 		header.code_compression_flags = shader.code_compression_flags;
 		header.code_decompressed_size = shader.code_decompressed_size;
 		bytes_offset += sizeof(ShaderHeader);
-		memcpy(&bytes.ptrw()[bytes_offset], shader.code_compressed_bytes.ptr(), shader.code_compressed_bytes.size());
+		memcpy(&bytes_ptr[bytes_offset], shader.code_compressed_bytes.ptr(), shader.code_compressed_bytes.size());
 		bytes_offset = aligned_to(bytes_offset + shader.code_compressed_bytes.size(), alignment);
 		bytes_offset += _to_bytes_shader_extra_data(&bytes_ptr[bytes_offset], i);
 	}
@@ -1007,11 +1014,16 @@ bool RenderingShaderContainer::compress_code(const uint8_t *p_decompressed_bytes
 
 	*r_compressed_flags = 0;
 
-	PackedByteArray zstd_bytes;
 	const int64_t zstd_max_bytes = Compression::get_max_compressed_buffer_size(p_decompressed_size, Compression::MODE_ZSTD);
-	zstd_bytes.resize(zstd_max_bytes);
+	if (zstd_max_bytes > UINT32_MAX) {
+		memcpy(p_compressed_bytes, p_decompressed_bytes, p_decompressed_size);
+		*r_compressed_size = p_decompressed_size;
+		return true;
+	}
+	LocalVector<uint8_t> zstd_bytes;
+	zstd_bytes.resize_uninitialized(uint32_t(zstd_max_bytes));
 
-	const int64_t zstd_size = Compression::compress(zstd_bytes.ptrw(), p_decompressed_bytes, p_decompressed_size, Compression::MODE_ZSTD);
+	const int64_t zstd_size = Compression::compress(zstd_bytes.ptr(), p_decompressed_bytes, p_decompressed_size, Compression::MODE_ZSTD);
 	if (zstd_size > 0 && (uint32_t)(zstd_size) < p_decompressed_size) {
 		// Only choose Zstd if it results in actual compression.
 		memcpy(p_compressed_bytes, zstd_bytes.ptr(), zstd_size);
