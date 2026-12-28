@@ -272,14 +272,16 @@ void SurfaceTool::add_vertex(const Vector3 &p_vertex) {
 
 			vtx.weights.resize(expected_vertices);
 			vtx.bones.resize(expected_vertices);
+			float *weights_ptr = vtx.weights.is_empty() ? nullptr : vtx.weights.ptrw();
+			int *bones_ptr = vtx.bones.is_empty() ? nullptr : vtx.bones.ptrw();
 
 			for (int i = 0; i < expected_vertices; i++) {
 				if (total > 0) {
-					vtx.weights.write[i] = weights[i].weight / total;
+					weights_ptr[i] = weights[i].weight / total;
 				} else {
-					vtx.weights.write[i] = 0;
+					weights_ptr[i] = 0;
 				}
-				vtx.bones.write[i] = weights[i].index;
+				bones_ptr[i] = weights[i].index;
 			}
 		}
 	}
@@ -889,16 +891,18 @@ void SurfaceTool::create_vertex_array_from_arrays(const Array &p_arrays, LocalVe
 		if (lformat & RSE::ARRAY_FORMAT_BONES) {
 			Vector<int> b;
 			b.resize(wcount);
+			int *b_ptr = b.is_empty() ? nullptr : b.ptrw();
 			for (int j = 0; j < wcount; j++) {
-				b.write[j] = barr[i * wcount + j];
+				b_ptr[j] = barr[i * wcount + j];
 			}
 			v.bones = b;
 		}
 		if (lformat & RSE::ARRAY_FORMAT_WEIGHTS) {
 			Vector<float> w;
 			w.resize(wcount);
+			float *w_ptr = w.is_empty() ? nullptr : w.ptrw();
 			for (int j = 0; j < wcount; j++) {
-				w.write[j] = warr[i * wcount + j];
+				w_ptr[j] = warr[i * wcount + j];
 			}
 			v.weights = w;
 		}

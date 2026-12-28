@@ -653,6 +653,10 @@ Error decode_variant(Variant &r_variant, const uint8_t *p_buffer, int p_len, int
 					(*r_len) += 12;
 				}
 
+				const uint32_t max_possible_strings = (uint32_t)len / 4;
+				names.reserve(MIN(namecount, max_possible_strings));
+				subnames.reserve(MIN(subnamecount, max_possible_strings));
+
 				for (uint32_t i = 0; i < total; i++) {
 					String str;
 					RETURN_IF_ERROR(_decode_string(buf, len, r_len, str));
@@ -863,6 +867,9 @@ Error decode_variant(Variant &r_variant, const uint8_t *p_buffer, int p_len, int
 			if (type.variant_type != Variant::NIL) {
 				array.set_typed(type);
 			}
+			if (count > 0) {
+				array.reserve(MIN(count, len / 4));
+			}
 
 			for (int i = 0; i < count; i++) {
 				int used = 0;
@@ -892,11 +899,8 @@ Error decode_variant(Variant &r_variant, const uint8_t *p_buffer, int p_len, int
 			Vector<uint8_t> data;
 
 			if (count) {
-				data.resize(count);
-				uint8_t *w = data.ptrw();
-				for (int32_t i = 0; i < count; i++) {
-					w[i] = buf[i];
-				}
+				data.resize_uninitialized(count);
+				memcpy(data.ptrw(), buf, count);
 			}
 
 			r_variant = data;
@@ -921,7 +925,7 @@ Error decode_variant(Variant &r_variant, const uint8_t *p_buffer, int p_len, int
 
 			if (count) {
 				//const int *rbuf = (const int *)buf;
-				data.resize(count);
+				data.resize_uninitialized(count);
 				int32_t *w = data.ptrw();
 				for (int32_t i = 0; i < count; i++) {
 					w[i] = decode_uint32(&buf[i * 4]);
@@ -945,7 +949,7 @@ Error decode_variant(Variant &r_variant, const uint8_t *p_buffer, int p_len, int
 
 			if (count) {
 				//const int *rbuf = (const int *)buf;
-				data.resize(count);
+				data.resize_uninitialized(count);
 				int64_t *w = data.ptrw();
 				for (int64_t i = 0; i < count; i++) {
 					w[i] = decode_uint64(&buf[i * 8]);
@@ -969,7 +973,7 @@ Error decode_variant(Variant &r_variant, const uint8_t *p_buffer, int p_len, int
 
 			if (count) {
 				//const float *rbuf = (const float *)buf;
-				data.resize(count);
+				data.resize_uninitialized(count);
 				float *w = data.ptrw();
 				for (int32_t i = 0; i < count; i++) {
 					w[i] = decode_float(&buf[i * 4]);
@@ -993,7 +997,7 @@ Error decode_variant(Variant &r_variant, const uint8_t *p_buffer, int p_len, int
 			Vector<double> data;
 
 			if (count) {
-				data.resize(count);
+				data.resize_uninitialized(count);
 				double *w = data.ptrw();
 				for (int64_t i = 0; i < count; i++) {
 					w[i] = decode_double(&buf[i * 8]);
@@ -1016,6 +1020,10 @@ Error decode_variant(Variant &r_variant, const uint8_t *p_buffer, int p_len, int
 
 			if (r_len) {
 				(*r_len) += 4; // Size of count number.
+			}
+
+			if (count > 0) {
+				strings.reserve(MIN(count, len / 4));
 			}
 
 			for (int32_t i = 0; i < count; i++) {
@@ -1045,7 +1053,7 @@ Error decode_variant(Variant &r_variant, const uint8_t *p_buffer, int p_len, int
 				}
 
 				if (count) {
-					varray.resize(count);
+					varray.resize_uninitialized(count);
 					Vector2 *w = varray.ptrw();
 
 					for (int32_t i = 0; i < count; i++) {
@@ -1070,7 +1078,7 @@ Error decode_variant(Variant &r_variant, const uint8_t *p_buffer, int p_len, int
 				}
 
 				if (count) {
-					varray.resize(count);
+					varray.resize_uninitialized(count);
 					Vector2 *w = varray.ptrw();
 
 					for (int32_t i = 0; i < count; i++) {
@@ -1105,7 +1113,7 @@ Error decode_variant(Variant &r_variant, const uint8_t *p_buffer, int p_len, int
 				}
 
 				if (count) {
-					varray.resize(count);
+					varray.resize_uninitialized(count);
 					Vector3 *w = varray.ptrw();
 
 					for (int32_t i = 0; i < count; i++) {
@@ -1131,7 +1139,7 @@ Error decode_variant(Variant &r_variant, const uint8_t *p_buffer, int p_len, int
 				}
 
 				if (count) {
-					varray.resize(count);
+					varray.resize_uninitialized(count);
 					Vector3 *w = varray.ptrw();
 
 					for (int32_t i = 0; i < count; i++) {
@@ -1168,7 +1176,7 @@ Error decode_variant(Variant &r_variant, const uint8_t *p_buffer, int p_len, int
 			}
 
 			if (count) {
-				carray.resize(count);
+				carray.resize_uninitialized(count);
 				Color *w = carray.ptrw();
 
 				for (int32_t i = 0; i < count; i++) {
@@ -1207,7 +1215,7 @@ Error decode_variant(Variant &r_variant, const uint8_t *p_buffer, int p_len, int
 				}
 
 				if (count) {
-					varray.resize(count);
+					varray.resize_uninitialized(count);
 					Vector4 *w = varray.ptrw();
 
 					for (int32_t i = 0; i < count; i++) {
@@ -1234,7 +1242,7 @@ Error decode_variant(Variant &r_variant, const uint8_t *p_buffer, int p_len, int
 				}
 
 				if (count) {
-					varray.resize(count);
+					varray.resize_uninitialized(count);
 					Vector4 *w = varray.ptrw();
 
 					for (int32_t i = 0; i < count; i++) {

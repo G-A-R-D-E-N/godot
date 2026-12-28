@@ -100,23 +100,19 @@ void SceneDebuggerObject::_parse_script_properties(Script *p_script, ScriptInsta
 
 	ScriptMemberMap members;
 	if (p_instance) {
-		members[p_script] = HashSet<StringName>();
-		p_script->get_members(&(members[p_script]));
+		p_script->get_members(&members[p_script]);
 	}
 
 	ScriptConstantsMap constants;
-	constants[p_script] = HashMap<StringName, Variant>();
-	p_script->get_constants(&(constants[p_script]));
+	p_script->get_constants(&constants[p_script]);
 
 	Ref<Script> base = p_script->get_base_script();
 	while (base.is_valid()) {
 		if (p_instance) {
-			members[base.ptr()] = HashSet<StringName>();
-			base->get_members(&(members[base.ptr()]));
+			base->get_members(&members[base.ptr()]);
 		}
 
-		constants[base.ptr()] = HashMap<StringName, Variant>();
-		base->get_constants(&(constants[base.ptr()]));
+		base->get_constants(&constants[base.ptr()]);
 
 		base = base->get_base_script();
 	}
@@ -139,7 +135,7 @@ void SceneDebuggerObject::_parse_script_properties(Script *p_script, ScriptInsta
 	}
 
 	// Members
-	for (KeyValue<const Script *, HashSet<StringName>> sm : members) {
+	for (const KeyValue<const Script *, HashSet<StringName>> &sm : members) {
 		for (const StringName &E : sm.value) {
 			if (exported_members.has(E)) {
 				continue; // Exported variables already show up in the inspector.
@@ -188,13 +184,18 @@ void SceneDebuggerObject::_parse_script_properties(Script *p_script, ScriptInsta
 
 void SceneDebuggerObject::serialize(Array &r_arr, int p_max_size) {
 	Array send_props;
+	send_props.resize(properties.size());
+	int send_idx = 0;
 	for (SceneDebuggerProperty &property : properties) {
 		const PropertyInfo &pi = property.first;
 		Variant &var = property.second;
 
 		Ref<Resource> res = var;
 
-		Array prop = { pi.name, pi.type };
+		Array prop;
+		prop.resize(6);
+		prop[0] = pi.name;
+		prop[1] = pi.type;
 		PropertyHint hint = pi.hint;
 		String hint_string = pi.hint_string;
 
@@ -205,8 +206,9 @@ void SceneDebuggerObject::serialize(Array &r_arr, int p_max_size) {
 			if (si) {
 				Ref<Script> script = si->get_script();
 				while (script.is_valid()) {
-					if (!script->get_global_name().is_empty()) {
-						hint_string = script->get_global_name();
+					const String global_name = script->get_global_name();
+					if (!global_name.is_empty()) {
+						hint_string = global_name;
 						break;
 					}
 					script = script->get_base_script();
@@ -214,12 +216,13 @@ void SceneDebuggerObject::serialize(Array &r_arr, int p_max_size) {
 			}
 		}
 
-		if (res.is_valid() && !res->get_path().is_empty()) {
+		const String res_path = res.is_valid() ? res->get_path() : String();
+		if (!res_path.is_empty()) {
 			// HACK: Overwrite `PropertyInfo` with the current runtime type.
 			// This allows untyped variables to be displayed correctly.
 			prop[1] = Variant::OBJECT;
 
-			var = res->get_path();
+			var = res_path;
 		} else { //only send information that can be sent..
 			int len = 0; //test how big is this to encode
 			encode_variant(var, nullptr, len);
@@ -229,11 +232,11 @@ void SceneDebuggerObject::serialize(Array &r_arr, int p_max_size) {
 				var = Variant();
 			}
 		}
-		prop.push_back(hint);
-		prop.push_back(hint_string);
-		prop.push_back(pi.usage);
-		prop.push_back(var);
-		send_props.push_back(prop);
+		prop[2] = hint;
+		prop[3] = hint_string;
+		prop[4] = pi.usage;
+		prop[5] = var;
+		send_props[send_idx++] = prop;
 	}
 	r_arr.push_back(uint64_t(id));
 	r_arr.push_back(class_name);
@@ -294,17 +297,20 @@ void SceneDebuggerObject::deserialize(uint64_t p_id, const String &p_class_name,
 
 SceneDebuggerTree::SceneDebuggerTree(Node *p_root) {
 	// Flatten tree into list, depth first, use stack to avoid recursion.
-	List<Node *> stack;
+	LocalVector<Node *> stack;
 	stack.push_back(p_root);
 	bool is_root = true;
 	const StringName &is_visible_in_tree_sn = SNAME("is_visible_in_tree");
-	while (stack.size()) {
-		Node *n = stack.front()->get();
-		stack.pop_front();
+	while (!stack.is_empty()) {
+		Node *n = stack[stack.size() - 1];
+		stack.resize(stack.size() - 1);
 
 		int count = n->get_child_count();
-		for (int i = 0; i < count; i++) {
-			stack.push_front(n->get_child(count - i - 1));
+		if (count > 0) {
+			stack.reserve(stack.size() + count);
+			for (int i = count - 1; i >= 0; i--) {
+				stack.push_back(n->get_child(i));
+			}
 		}
 
 		int view_flags = 0;
@@ -343,13 +349,15 @@ SceneDebuggerTree::SceneDebuggerTree(Node *p_root) {
 }
 
 void SceneDebuggerTree::serialize(Array &p_arr) {
+	int idx = p_arr.size();
+	p_arr.resize(idx + nodes.size() * 6);
 	for (const RemoteNode &n : nodes) {
-		p_arr.push_back(n.child_count);
-		p_arr.push_back(n.name);
-		p_arr.push_back(n.type_name);
-		p_arr.push_back(n.id);
-		p_arr.push_back(n.scene_file_path);
-		p_arr.push_back(n.view_flags);
+		p_arr[idx++] = n.child_count;
+		p_arr[idx++] = n.name;
+		p_arr[idx++] = n.type_name;
+		p_arr[idx++] = n.id;
+		p_arr[idx++] = n.scene_file_path;
+		p_arr[idx++] = n.view_flags;
 	}
 }
 

@@ -98,8 +98,10 @@ void BoneConstraint3D::get_property_list(List<PropertyInfo> *p_list) const {
 	}
 
 	LocalVector<PropertyInfo> props;
+	const uint32_t setting_count = settings.size();
+	props.reserve(setting_count * 7);
 
-	for (uint32_t i = 0; i < settings.size(); i++) {
+	for (uint32_t i = 0; i < setting_count; i++) {
 		String path = "settings/" + itos(i) + "/";
 		props.push_back(PropertyInfo(Variant::FLOAT, path + "amount", PROPERTY_HINT_RANGE, "0,1,0.001"));
 		props.push_back(PropertyInfo(Variant::STRING, path + "apply_bone_name", PROPERTY_HINT_ENUM_SUGGESTION, enum_hint));
@@ -117,13 +119,24 @@ void BoneConstraint3D::get_property_list(List<PropertyInfo> *p_list) const {
 }
 
 void BoneConstraint3D::_validate_dynamic_prop(PropertyInfo &p_property) const {
-	PackedStringArray split = p_property.name.split("/");
-	if (split.size() > 2 && split[0] == "settings") {
-		int which = split[1].to_int();
-		if (split[2].begins_with("reference_bone") && get_reference_type(which) != REFERENCE_TYPE_BONE) {
+	const String &prop_name = p_property.name;
+	if (!prop_name.begins_with("settings/")) {
+		return;
+	}
+	const int slash2 = prop_name.find_char('/', 9);
+	if (slash2 < 0) {
+		return;
+	}
+	const int slash3 = prop_name.find_char('/', slash2 + 1);
+	const String sub = (slash3 >= 0) ? prop_name.substr(slash2 + 1, slash3 - slash2 - 1) : prop_name.substr(slash2 + 1);
+	if (sub.begins_with("reference_bone")) {
+		const int which = prop_name.substr(9, slash2 - 9).to_int();
+		if (get_reference_type(which) != REFERENCE_TYPE_BONE) {
 			p_property.usage = PROPERTY_USAGE_NONE;
 		}
-		if (split[2].begins_with("reference_node") && get_reference_type(which) != REFERENCE_TYPE_NODE) {
+	} else if (sub.begins_with("reference_node")) {
+		const int which = prop_name.substr(9, slash2 - 9).to_int();
+		if (get_reference_type(which) != REFERENCE_TYPE_NODE) {
 			p_property.usage = PROPERTY_USAGE_NONE;
 		}
 	}
@@ -288,18 +301,18 @@ void BoneConstraint3D::_bind_methods() {
 }
 
 void BoneConstraint3D::_validate_bone_names() {
-	for (int i = 0; i < (int)settings.size(); i++) {
-		// Prior bone name.
-		if (!settings[i]->apply_bone_name.is_empty()) {
-			set_apply_bone_name(i, settings[i]->apply_bone_name);
-		} else if (settings[i]->apply_bone != -1) {
-			set_apply_bone(i, settings[i]->apply_bone);
+	const int count = (int)settings.size();
+	for (int i = 0; i < count; i++) {
+		BoneConstraint3DSetting *setting = settings[i];
+		if (!setting->apply_bone_name.is_empty()) {
+			set_apply_bone_name(i, setting->apply_bone_name);
+		} else if (setting->apply_bone != -1) {
+			set_apply_bone(i, setting->apply_bone);
 		}
-		// Prior bone name.
-		if (!settings[i]->reference_bone_name.is_empty()) {
-			set_reference_bone_name(i, settings[i]->reference_bone_name);
-		} else if (settings[i]->reference_bone != -1) {
-			set_reference_bone(i, settings[i]->reference_bone);
+		if (!setting->reference_bone_name.is_empty()) {
+			set_reference_bone_name(i, setting->reference_bone_name);
+		} else if (setting->reference_bone != -1) {
+			set_reference_bone(i, setting->reference_bone);
 		}
 	}
 }
@@ -310,25 +323,27 @@ void BoneConstraint3D::_process_modification(double p_delta) {
 		return;
 	}
 
-	for (int i = 0; i < (int)settings.size(); i++) {
-		float amount = settings[i]->amount;
+	const int count = (int)settings.size();
+	for (int i = 0; i < count; i++) {
+		const BoneConstraint3DSetting *setting = settings[i];
+		const float amount = setting->amount;
 		if (amount <= 0) {
 			continue;
 		}
 
-		int apply_bone = settings[i]->apply_bone;
+		const int apply_bone = setting->apply_bone;
 		if (apply_bone < 0) {
 			continue;
 		}
 
-		if (settings[i]->reference_type == REFERENCE_TYPE_BONE) {
-			int reference_bone = settings[i]->reference_bone;
+		if (setting->reference_type == REFERENCE_TYPE_BONE) {
+			const int reference_bone = setting->reference_bone;
 			if (reference_bone < 0) {
 				continue;
 			}
 			_process_constraint_by_bone(i, skeleton, apply_bone, reference_bone, amount);
 		} else {
-			NodePath pt = settings[i]->reference_node;
+			const NodePath &pt = setting->reference_node;
 			if (pt.is_empty()) {
 				continue;
 			}

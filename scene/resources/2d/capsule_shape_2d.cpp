@@ -37,13 +37,17 @@
 
 Vector<Vector2> CapsuleShape2D::_get_points() const {
 	Vector<Vector2> points;
+	points.resize(26);
+	Vector2 *points_ptr = points.ptrw();
+	int idx = 0;
 	const real_t turn_step = Math::TAU / 24.0;
 	for (int i = 0; i < 24; i++) {
 		Vector2 ofs = Vector2(0, (i > 6 && i <= 18) ? -height * 0.5f + radius : height * 0.5f - radius);
+		const Vector2 circle_pt = Vector2(Math::sin(i * turn_step), Math::cos(i * turn_step)) * radius;
 
-		points.push_back(Vector2(Math::sin(i * turn_step), Math::cos(i * turn_step)) * radius + ofs);
+		points_ptr[idx++] = circle_pt + ofs;
 		if (i == 6 || i == 18) {
-			points.push_back(Vector2(Math::sin(i * turn_step), Math::cos(i * turn_step)) * radius - ofs);
+			points_ptr[idx++] = circle_pt - ofs;
 		}
 	}
 

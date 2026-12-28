@@ -25,7 +25,7 @@ namespace Godot
         internal IntPtr NativePtr;
         private bool _memoryOwn;
 
-        private WeakReference<GodotObject>? _weakReferenceToSelf;
+        private int _trackerSlot;
 
         /// <summary>
         /// Constructs a new <see cref="GodotObject"/>.
@@ -72,7 +72,7 @@ namespace Godot
                     GetType(), cachedType);
             }
 
-            DisposablesTracker.RegisterGodotObject(this, out _weakReferenceToSelf);
+            DisposablesTracker.RegisterGodotObject(this, out _trackerSlot);
         }
 
         internal GodotObject(bool memoryOwn)
@@ -236,11 +236,7 @@ namespace Godot
 
         private void CompleteManagedDisposal()
         {
-            if (_weakReferenceToSelf != null)
-            {
-                DisposablesTracker.UnregisterGodotObject(this, _weakReferenceToSelf);
-            }
-
+            DisposablesTracker.UnregisterGodotObject(ref _trackerSlot);
             Volatile.Write(ref _disposeCompleted, true);
         }
 

@@ -124,8 +124,9 @@ Error Callable::rpcp(int p_id, const Variant **p_arguments, int p_argcount, Call
 Callable Callable::bindp(const Variant **p_arguments, int p_argcount) const {
 	Vector<Variant> args;
 	args.resize(p_argcount);
+	Variant *args_ptr = args.is_empty() ? nullptr : args.ptrw();
 	for (int i = 0; i < p_argcount; i++) {
-		args.write[i] = *p_arguments[i];
+		args_ptr[i] = *p_arguments[i];
 	}
 	return Callable(memnew(CallableCustomBind(*this, args)));
 }
@@ -137,8 +138,9 @@ Callable Callable::bindv(const Array &p_arguments) {
 
 	Vector<Variant> args;
 	args.resize(p_arguments.size());
+	Variant *args_ptr = args.ptrw();
 	for (int i = 0; i < p_arguments.size(); i++) {
-		args.write[i] = p_arguments[i];
+		args_ptr[i] = p_arguments[i];
 	}
 	return Callable(memnew(CallableCustomBind(*this, args)));
 }

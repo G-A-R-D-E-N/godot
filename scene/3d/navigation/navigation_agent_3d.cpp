@@ -1168,10 +1168,14 @@ void NavigationAgent3D::_update_debug_path() {
 	}
 
 	Vector<Vector3> debug_path_lines_vertex_array;
+	const int segment_count = navigation_path.size() - 1;
+	debug_path_lines_vertex_array.resize(segment_count * 2);
+	Vector3 *lines_ptr = debug_path_lines_vertex_array.ptrw();
+	const Vector3 *path_ptr = navigation_path.ptr();
 
-	for (int i = 0; i < navigation_path.size() - 1; i++) {
-		debug_path_lines_vertex_array.push_back(navigation_path[i]);
-		debug_path_lines_vertex_array.push_back(navigation_path[i + 1]);
+	for (int i = 0; i < segment_count; i++) {
+		lines_ptr[i * 2] = path_ptr[i];
+		lines_ptr[i * 2 + 1] = path_ptr[i + 1];
 	}
 
 	Array debug_path_lines_mesh_array;
@@ -1192,15 +1196,9 @@ void NavigationAgent3D::_update_debug_path() {
 	}
 
 	if (debug_path_custom_point_size > 0.0) {
-		Vector<Vector3> debug_path_points_vertex_array;
-
-		for (int i = 0; i < navigation_path.size(); i++) {
-			debug_path_points_vertex_array.push_back(navigation_path[i]);
-		}
-
 		Array debug_path_points_mesh_array;
 		debug_path_points_mesh_array.resize(Mesh::ARRAY_MAX);
-		debug_path_points_mesh_array[Mesh::ARRAY_VERTEX] = debug_path_points_vertex_array;
+		debug_path_points_mesh_array[Mesh::ARRAY_VERTEX] = navigation_path;
 
 		debug_path_mesh->add_surface_from_arrays(Mesh::PRIMITIVE_POINTS, debug_path_points_mesh_array);
 

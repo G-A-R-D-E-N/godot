@@ -210,6 +210,12 @@ void RenderForwardClustered::_prepare_chunk(PreparedList &p_list, uint32_t p_chu
 
 void RenderForwardClustered::_run_prepared_lists(void *p_self) {
 	RenderForwardClustered *self = static_cast<RenderForwardClustered *>(p_self);
+	struct ActiveWorkerGuard {
+		std::atomic<uint32_t> &counter;
+		~ActiveWorkerGuard() {
+			counter.fetch_sub(1, std::memory_order_release);
+		}
+	} guard{ self->prepared_list_active_workers };
 	for (PreparedList &list : self->prepared_lists) {
 		for (uint32_t i = 0; i < list.chunk_count && !list.cancelled.load(std::memory_order_relaxed); i++) {
 			uint32_t expected = PreparedList::CHUNK_FREE;
@@ -274,6 +280,7 @@ void RenderForwardClustered::_start_prepared_lists() {
 	}
 	if (any) {
 		prepared_task_count = CLAMP(GLOBAL_GET_CACHED(int, "rendering/limits/forward_renderer/prepare_lists_tasks"), 1, int(MAX_PREPARED_TASKS));
+		prepared_list_active_workers.store(prepared_task_count, std::memory_order_release);
 		for (uint32_t i = 0; i < prepared_task_count; i++) {
 			prepared_tasks[i] = WorkerThreadPool::get_singleton()->add_native_task(&_run_prepared_lists, this, true);
 		}
@@ -316,6 +323,7 @@ bool RenderForwardClustered::_render_prepared_list(RD::DrawListID p_draw_list, R
 	if (!(list.params == actual) || list.elements != p_params->elements || list.element_info != p_params->element_info || list.element_count != uint32_t(p_params->element_count) || p_params->indirect_pass2_only ||
 			list.specialization_changes != scene_shader.default_specialization_changes || list.instance_count_changes != instance_count_changes || list.indirect_generation != RendererRD::MeshStorage::get_singleton()->get_indirect_draw_generation()) {
 		list.cancelled.store(true, std::memory_order_relaxed);
+		p_params->read_only_vertex_cache = true;
 		return false;
 	}
 
@@ -328,20 +336,28 @@ bool RenderForwardClustered::_render_prepared_list(RD::DrawListID p_draw_list, R
 	static_assert(PUSH_SIZE == sizeof(SceneState::PushConstant) - sizeof(SceneState::PushConstantUbershader));
 	uint32_t slow_from = 0;
 	uint32_t slow_to = 0;
+	bool slow_read_only = false;
 	bool uses_time = false;
 	const auto draw_slow = [&]() {
 		if (slow_from == slow_to) {
 			return;
 		}
-		_render_list(p_draw_list, p_framebuffer_format, p_params, slow_from, slow_to);
+		if (slow_read_only) {
+			RenderListParameters slow_params = *p_params;
+			slow_params.read_only_vertex_cache = true;
+			_render_list(p_draw_list, p_framebuffer_format, &slow_params, slow_from, slow_to);
+		} else {
+			_render_list(p_draw_list, p_framebuffer_format, p_params, slow_from, slow_to);
+		}
 		slow_from = slow_to;
 	};
-	const auto add_slow = [&](uint32_t p_from, uint32_t p_to) {
-		if (slow_from != slow_to && slow_to != p_from) {
+	const auto add_slow = [&](uint32_t p_from, uint32_t p_to, bool p_read_only = false) {
+		if (slow_from != slow_to && (slow_to != p_from || slow_read_only != p_read_only)) {
 			draw_slow();
 		}
 		if (slow_from == slow_to) {
 			slow_from = p_from;
+			slow_read_only = p_read_only;
 		}
 		slow_to = p_to;
 	};
@@ -371,7 +387,7 @@ bool RenderForwardClustered::_render_prepared_list(RD::DrawListID p_draw_list, R
 		}
 		if (state != PreparedList::CHUNK_READY) {
 			if (chunk.from != chunk.to) {
-				add_slow(chunk.from, chunk.to);
+				add_slow(chunk.from, chunk.to, state == PreparedList::CHUNK_WORKER);
 			}
 			continue;
 		}

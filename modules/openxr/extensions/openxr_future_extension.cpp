@@ -199,7 +199,8 @@ Ref<OpenXRFutureResult> OpenXRFutureExtension::_register_future(uint64_t p_futur
 }
 
 void OpenXRFutureExtension::cancel_future(XrFutureEXT p_future) {
-	ERR_FAIL_COND(!futures.has(p_future));
+	Ref<OpenXRFutureResult> *future_ptr = futures.getptr(p_future);
+	ERR_FAIL_NULL(future_ptr);
 
 	OpenXRAPI *openxr_api = OpenXRAPI::get_singleton();
 	ERR_FAIL_NULL(openxr_api);
@@ -214,8 +215,10 @@ void OpenXRFutureExtension::cancel_future(XrFutureEXT p_future) {
 		WARN_PRINT("OpenXR: Failed to cancel future [" + openxr_api->get_error_string(result) + "]");
 	}
 
+	Ref<OpenXRFutureResult> future_result = *future_ptr;
+
 	// Make sure we mark our future result as cancelled
-	futures[p_future]->_mark_as_cancelled();
+	future_result->_mark_as_cancelled();
 
 	// And erase it from the futures we track
 	futures.erase(p_future);

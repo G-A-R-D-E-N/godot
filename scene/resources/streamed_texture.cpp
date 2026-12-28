@@ -433,7 +433,8 @@ Error StreamedTexture2D::_load_internal(const String &p_path, bool p_load_settin
 					h,
 					min_lod_override,
 					max_lod_override,
-					callable_mp(this, &StreamedTexture2D::texture_reload));
+					callable_mp(this, &StreamedTexture2D::texture_reload),
+					_current_mip.load());
 		} else {
 			TextureStreaming::get_singleton()->texture_update(streaming_state, w, h, min_lod_override, max_lod_override);
 		}

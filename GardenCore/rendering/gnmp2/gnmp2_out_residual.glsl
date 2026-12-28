@@ -52,9 +52,31 @@ layout(set = 0, binding = 4, std430) restrict writeonly buffer PbrOutBuf {
 
 shared float s_tile[18][18];
 
-float sample_f2_bilinear_half_pixel(uint c, int y1, int x1) {
-	if (y1 < 0 || y1 >= int(params.full_tile_h) || x1 < 0 || x1 >= int(params.full_tile_w)) {
-		return 0.0;
+int read_residual_i8(uint elem_idx) {
+	return bitfieldExtract(residual_q[elem_idx >> 2u], int((elem_idx & 3u) << 3u), 8);
+}
+
+struct BilinearTap {
+	bool in_bounds;
+	uint i00;
+	uint i01;
+	uint i10;
+	uint i11;
+	float wx;
+	float wy;
+};
+
+BilinearTap setup_f2_tap(int y1, int x1) {
+	BilinearTap t;
+	t.in_bounds = y1 >= 0 && y1 < int(params.full_tile_h) && x1 >= 0 && x1 < int(params.full_tile_w);
+	if (!t.in_bounds) {
+		t.i00 = 0u;
+		t.i01 = 0u;
+		t.i10 = 0u;
+		t.i11 = 0u;
+		t.wx = 0.0;
+		t.wy = 0.0;
+		return t;
 	}
 	float fy = clamp((float(y1) + 0.5) * 0.5 - 0.5, 0.0, float(params.f2_h) - 1.0);
 	float fx = clamp((float(x1) + 0.5) * 0.5 - 0.5, 0.0, float(params.f2_w) - 1.0);
@@ -62,21 +84,26 @@ float sample_f2_bilinear_half_pixel(uint c, int y1, int x1) {
 	int x0 = int(floor(fx));
 	int y_hi = min(y0 + 1, int(params.f2_h) - 1);
 	int x_hi = min(x0 + 1, int(params.f2_w) - 1);
-	float wy = fy - float(y0);
-	float wx = fx - float(x0);
-	uint plane = c * params.f2_h * params.f2_w;
-	float v00 = float(f2_buf[plane + uint(y0) * params.f2_w + uint(x0)]);
-	float v01 = float(f2_buf[plane + uint(y0) * params.f2_w + uint(x_hi)]);
-	float v10 = float(f2_buf[plane + uint(y_hi) * params.f2_w + uint(x0)]);
-	float v11 = float(f2_buf[plane + uint(y_hi) * params.f2_w + uint(x_hi)]);
-	return mix(mix(v00, v01, wx), mix(v10, v11, wx), wy);
+	t.wy = fy - float(y0);
+	t.wx = fx - float(x0);
+	uint r0 = uint(y0) * params.f2_w;
+	uint r1 = uint(y_hi) * params.f2_w;
+	t.i00 = r0 + uint(x0);
+	t.i01 = r0 + uint(x_hi);
+	t.i10 = r1 + uint(x0);
+	t.i11 = r1 + uint(x_hi);
+	return t;
 }
 
-int read_residual_i8(uint elem_idx) {
-	uint word = uint(residual_q[elem_idx >> 2u]);
-	uint shift = (elem_idx & 3u) * 8u;
-	int byte_val = int((word >> shift) & 0xFFu);
-	return byte_val >= 128 ? (byte_val - 256) : byte_val;
+float eval_f2_tap(uint plane, BilinearTap t) {
+	if (!t.in_bounds) {
+		return 0.0;
+	}
+	float v00 = float(f2_buf[plane + t.i00]);
+	float v01 = float(f2_buf[plane + t.i01]);
+	float v10 = float(f2_buf[plane + t.i10]);
+	float v11 = float(f2_buf[plane + t.i11]);
+	return mix(mix(v00, v01, t.wx), mix(v10, v11, t.wx), t.wy);
 }
 
 void main() {
@@ -95,12 +122,27 @@ void main() {
 		f1[mc] = float(weights[params.conv1_b_off + mc]);
 	}
 
+	uint sy0 = tid / 18u;
+	uint sx0 = tid - sy0 * 18u;
+	BilinearTap tap0 = setup_f2_tap(base_y + int(sy0), base_x + int(sx0));
+	bool has_tap1 = tid < 68u;
+	uint sy1 = 0u;
+	uint sx1 = 0u;
+	BilinearTap tap1;
+	if (has_tap1) {
+		uint idx1 = tid + 256u;
+		sy1 = idx1 / 18u;
+		sx1 = idx1 - sy1 * 18u;
+		tap1 = setup_f2_tap(base_y + int(sy1), base_x + int(sx1));
+	}
+
+	uint f2_plane_stride = params.f2_h * params.f2_w;
 	uint stride_mc = params.hidden_ch * 9u;
 	for (uint ic = 0u; ic < params.hidden_ch; ++ic) {
-		for (uint idx = tid; idx < 324u; idx += 256u) {
-			uint sy = idx / 18u;
-			uint sx = idx - sy * 18u;
-			s_tile[sy][sx] = sample_f2_bilinear_half_pixel(ic, base_y + int(sy), base_x + int(sx));
+		uint plane = ic * f2_plane_stride;
+		s_tile[sy0][sx0] = eval_f2_tap(plane, tap0);
+		if (has_tap1) {
+			s_tile[sy1][sx1] = eval_f2_tap(plane, tap1);
 		}
 		barrier();
 
@@ -143,7 +185,7 @@ void main() {
 			for (uint mc = 0u; mc < params.mid_out_ch; ++mc) {
 				raw += f1[mc] * float(weights[w_oc + mc]);
 			}
-			val = 1.0 / (1.0 + exp(-raw));
+			val = 1.0 / (1.0 + exp2(-raw * 1.44269504));
 			if (params.has_residual != 0u) {
 				int rq = read_residual_i8(oc * spatial + pix);
 				val = clamp(val + float(rq) * res_steps[oc], 0.0, 1.0);

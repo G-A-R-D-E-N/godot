@@ -3150,15 +3150,17 @@ void GI::VoxelGIInstance::update(bool p_update_light_instances, const Vector<RID
 						}
 
 						push_constant.cell_offset = mipmaps[i].cell_offset;
-						push_constant.cell_count = mipmaps[i].cell_count;
 
-						int64_t wg_todo = (mipmaps[i].cell_count + wg_size - 1) / wg_size;
-						while (wg_todo) {
+						int64_t cells_remaining = (int64_t)mipmaps[i].cell_count;
+						int64_t wg_todo = (cells_remaining + wg_size - 1) / wg_size;
+						while (wg_todo > 0) {
 							int64_t wg_count = MIN(wg_todo, wg_limit_x);
+							push_constant.cell_count = (uint32_t)MIN(cells_remaining, wg_count * wg_size);
 							RD::get_singleton()->compute_list_set_push_constant(compute_list, &push_constant, sizeof(VoxelGIPushConstant));
 							RD::get_singleton()->compute_list_dispatch(compute_list, wg_count, 1, 1);
 							wg_todo -= wg_count;
-							push_constant.cell_offset += wg_count * wg_size;
+							cells_remaining -= push_constant.cell_count;
+							push_constant.cell_offset += push_constant.cell_count;
 						}
 					}
 
@@ -3171,15 +3173,17 @@ void GI::VoxelGIInstance::update(bool p_update_light_instances, const Vector<RID
 					RD::get_singleton()->compute_list_bind_uniform_set(compute_list, mipmaps[i].write_uniform_set, 0);
 
 					push_constant.cell_offset = mipmaps[i].cell_offset;
-					push_constant.cell_count = mipmaps[i].cell_count;
 
-					int64_t wg_todo = (mipmaps[i].cell_count + wg_size - 1) / wg_size;
-					while (wg_todo) {
+					int64_t cells_remaining = (int64_t)mipmaps[i].cell_count;
+					int64_t wg_todo = (cells_remaining + wg_size - 1) / wg_size;
+					while (wg_todo > 0) {
 						int64_t wg_count = MIN(wg_todo, wg_limit_x);
+						push_constant.cell_count = (uint32_t)MIN(cells_remaining, wg_count * wg_size);
 						RD::get_singleton()->compute_list_set_push_constant(compute_list, &push_constant, sizeof(VoxelGIPushConstant));
 						RD::get_singleton()->compute_list_dispatch(compute_list, wg_count, 1, 1);
 						wg_todo -= wg_count;
-						push_constant.cell_offset += wg_count * wg_size;
+						cells_remaining -= push_constant.cell_count;
+						push_constant.cell_offset += push_constant.cell_count;
 					}
 				}
 			}
@@ -3302,7 +3306,7 @@ void GI::VoxelGIInstance::update(bool p_update_light_instances, const Vector<RID
 				push_constant.limits[0] = octree_size.x;
 				push_constant.limits[1] = octree_size.y;
 				push_constant.limits[2] = octree_size.z;
-				push_constant.light_count = p_light_instances.size();
+				push_constant.light_count = light_count;
 				push_constant.x_dir[0] = x_dir[0];
 				push_constant.x_dir[1] = x_dir[1];
 				push_constant.x_dir[2] = x_dir[2];
@@ -3410,6 +3414,9 @@ void GI::VoxelGIInstance::update(bool p_update_light_instances, const Vector<RID
 		has_dynamic_object_data = true; //clear until dynamic object data is used again
 	}
 
+	if (p_update_light_instances) {
+		transform_dirty = false;
+	}
 	last_probe_version = gi->voxel_gi_get_version(probe);
 }
 
@@ -3473,9 +3480,10 @@ void GI::VoxelGIInstance::debug(RD::DrawListID p_draw_list, RID p_framebuffer, c
 		}
 	}
 
-	if (gi->voxel_gi_debug_uniform_set.is_valid()) {
+	if (RD::get_singleton()->uniform_set_is_valid(gi->voxel_gi_debug_uniform_set)) {
 		RD::get_singleton()->free_rid(gi->voxel_gi_debug_uniform_set);
 	}
+	gi->voxel_gi_debug_uniform_set = RID();
 	Vector<RD::Uniform> uniforms;
 	{
 		RD::Uniform u;
@@ -3981,6 +3989,10 @@ void GI::RenderBuffersGI::free_data() {
 		}
 		uniform_set[v] = RID();
 	}
+	bound_use_sdfgi = false;
+	bound_sdfgi_lightprobe_texture = RID();
+	bound_sdfgi_occlusion_texture = RID();
+	bound_sdfgi_cascade_count = 0;
 
 	if (scene_data_ubo.is_valid()) {
 		RD::get_singleton()->free_rid(scene_data_ubo);
@@ -4101,6 +4113,23 @@ void GI::process_gi(Ref<RenderSceneBuffersRD> p_render_buffers, const RID *p_nor
 	Ref<SDFGI> sdfgi;
 	if (use_sdfgi) {
 		sdfgi = p_render_buffers->get_custom_data(RB_SCOPE_SDFGI);
+		use_sdfgi = sdfgi.is_valid();
+	}
+
+	RID current_sdfgi_lightprobe_texture = use_sdfgi ? sdfgi->lightprobe_texture : RID();
+	RID current_sdfgi_occlusion_texture = use_sdfgi ? sdfgi->occlusion_texture : RID();
+	uint32_t current_sdfgi_cascade_count = use_sdfgi ? sdfgi->cascades.size() : 0;
+	if (rbgi->bound_use_sdfgi != use_sdfgi || rbgi->bound_sdfgi_lightprobe_texture != current_sdfgi_lightprobe_texture || rbgi->bound_sdfgi_occlusion_texture != current_sdfgi_occlusion_texture || rbgi->bound_sdfgi_cascade_count != current_sdfgi_cascade_count) {
+		for (uint32_t v = 0; v < RendererSceneRender::MAX_RENDER_VIEWS; v++) {
+			if (RD::get_singleton()->uniform_set_is_valid(rbgi->uniform_set[v])) {
+				RD::get_singleton()->free_rid(rbgi->uniform_set[v]);
+			}
+			rbgi->uniform_set[v] = RID();
+		}
+		rbgi->bound_use_sdfgi = use_sdfgi;
+		rbgi->bound_sdfgi_lightprobe_texture = current_sdfgi_lightprobe_texture;
+		rbgi->bound_sdfgi_occlusion_texture = current_sdfgi_occlusion_texture;
+		rbgi->bound_sdfgi_cascade_count = current_sdfgi_cascade_count;
 	}
 
 	uint32_t pipeline_specialization = 0;
@@ -4375,14 +4404,17 @@ void GI::voxel_gi_instance_set_transform_to_data(RID p_probe, const Transform3D 
 	VoxelGIInstance *voxel_gi = voxel_gi_instance_owner.get_or_null(p_probe);
 	ERR_FAIL_NULL(voxel_gi);
 
-	voxel_gi->transform = p_xform;
+	if (voxel_gi->transform != p_xform) {
+		voxel_gi->transform = p_xform;
+		voxel_gi->transform_dirty = true;
+	}
 }
 
 bool GI::voxel_gi_needs_update(RID p_probe) const {
 	VoxelGIInstance *voxel_gi = voxel_gi_instance_owner.get_or_null(p_probe);
 	ERR_FAIL_NULL_V(voxel_gi, false);
 
-	return voxel_gi->last_probe_version != voxel_gi_get_version(voxel_gi->probe);
+	return voxel_gi->transform_dirty || voxel_gi->last_probe_version != voxel_gi_get_version(voxel_gi->probe);
 }
 
 void GI::voxel_gi_update(RID p_probe, bool p_update_light_instances, const Vector<RID> &p_light_instances, const PagedArray<RenderGeometryInstance *> &p_dynamic_objects) {

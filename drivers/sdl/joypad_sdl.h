@@ -53,6 +53,8 @@ private:
 
 		bool supports_force_feedback = false;
 		bool supports_motion_sensors = false;
+		bool has_accel = false;
+		bool has_gyro = false;
 		uint64_t ff_effect_timestamp = 0;
 
 		virtual bool has_joy_light() const override;

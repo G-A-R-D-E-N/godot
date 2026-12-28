@@ -43,10 +43,11 @@
 void ShapeCast3D::_notification(int p_what) {
 	switch (p_what) {
 		case NOTIFICATION_ENTER_TREE: {
-			if (Engine::get_singleton()->is_editor_hint()) {
+			const bool is_editor = Engine::get_singleton()->is_editor_hint();
+			if (is_editor) {
 				_update_debug_shape_vertices();
 			}
-			if (enabled && !Engine::get_singleton()->is_editor_hint()) {
+			if (enabled && !is_editor) {
 				set_physics_process_internal(true);
 			} else {
 				set_physics_process_internal(false);
@@ -56,11 +57,11 @@ void ShapeCast3D::_notification(int p_what) {
 				_update_debug_shape();
 			}
 
-			if (Object::cast_to<CollisionObject3D>(get_parent())) {
+			if (CollisionObject3D *parent_co = Object::cast_to<CollisionObject3D>(get_parent())) {
 				if (exclude_parent_body) {
-					exclude.insert(Object::cast_to<CollisionObject3D>(get_parent())->get_rid());
+					exclude.insert(parent_co->get_rid());
 				} else {
-					exclude.erase(Object::cast_to<CollisionObject3D>(get_parent())->get_rid());
+					exclude.erase(parent_co->get_rid());
 				}
 			}
 		} break;
@@ -375,11 +376,11 @@ void ShapeCast3D::set_exclude_parent_body(bool p_exclude_parent_body) {
 	if (!is_inside_tree()) {
 		return;
 	}
-	if (Object::cast_to<CollisionObject3D>(get_parent())) {
+	if (CollisionObject3D *parent_co = Object::cast_to<CollisionObject3D>(get_parent())) {
 		if (exclude_parent_body) {
-			exclude.insert(Object::cast_to<CollisionObject3D>(get_parent())->get_rid());
+			exclude.insert(parent_co->get_rid());
 		} else {
-			exclude.erase(Object::cast_to<CollisionObject3D>(get_parent())->get_rid());
+			exclude.erase(parent_co->get_rid());
 		}
 	}
 }
@@ -483,9 +484,12 @@ bool ShapeCast3D::is_collide_with_bodies_enabled() const {
 
 Array ShapeCast3D::get_collision_result() const {
 	Array ret;
+	const int count = result.size();
+	ret.resize(count);
+	const PS3DT::ShapeRestInfo *res_ptr = result.ptr();
 
-	for (int i = 0; i < result.size(); ++i) {
-		const PS3DT::ShapeRestInfo &sri = result[i];
+	for (int i = 0; i < count; ++i) {
+		const PS3DT::ShapeRestInfo &sri = res_ptr[i];
 
 		Dictionary col;
 		col["point"] = sri.point;
@@ -496,7 +500,7 @@ Array ShapeCast3D::get_collision_result() const {
 		col["shape"] = sri.shape;
 		col["linear_velocity"] = sri.linear_velocity;
 
-		ret.push_back(col);
+		ret[i] = col;
 	}
 	return ret;
 }
@@ -507,8 +511,13 @@ void ShapeCast3D::_update_debug_shape_vertices() {
 
 	if (shape.is_valid()) {
 		debug_shape_vertices.append_array(shape->get_debug_mesh_lines());
-		for (int i = 0; i < debug_shape_vertices.size(); i++) {
-			debug_shape_vertices.set(i, debug_shape_vertices[i] + Vector3(target_position * get_closest_collision_safe_fraction()));
+		const int vert_count = debug_shape_vertices.size();
+		if (vert_count > 0) {
+			const Vector3 offset = target_position * get_closest_collision_safe_fraction();
+			Vector3 *w = debug_shape_vertices.ptrw();
+			for (int i = 0; i < vert_count; i++) {
+				w[i] += offset;
+			}
 		}
 	}
 
@@ -575,7 +584,8 @@ void ShapeCast3D::_update_debug_shape_material(bool p_check_collision) {
 	}
 
 	if (p_check_collision && collided) {
-		if ((color.get_h() < 0.055 || color.get_h() > 0.945) && color.get_s() > 0.5 && color.get_v() > 0.5) {
+		const float hue = color.get_h();
+		if ((hue < 0.055 || hue > 0.945) && color.get_s() > 0.5 && color.get_v() > 0.5) {
 			// If base color is already quite reddish, highlight collision with green color
 			color = Color(0.0, 1.0, 0.0, color.a);
 		} else {
@@ -629,22 +639,24 @@ void ShapeCast3D::_update_debug_shape() {
 		++surface_count;
 	}
 
-	RenderingServer::get_singleton()->instance_set_base(debug_instance, debug_mesh->get_rid());
+	RenderingServer *rs = RenderingServer::get_singleton();
+	rs->instance_set_base(debug_instance, debug_mesh->get_rid());
 	if (is_inside_tree()) {
-		RenderingServer::get_singleton()->instance_set_scenario(debug_instance, get_world_3d()->get_scenario());
-		RenderingServer::get_singleton()->instance_set_visible(debug_instance, is_visible_in_tree());
-		RenderingServer::get_singleton()->instance_set_transform(debug_instance, get_global_transform());
+		rs->instance_set_scenario(debug_instance, get_world_3d()->get_scenario());
+		rs->instance_set_visible(debug_instance, is_visible_in_tree());
+		rs->instance_set_transform(debug_instance, get_global_transform());
 	}
 }
 
 void ShapeCast3D::_clear_debug_shape() {
-	ERR_FAIL_NULL(RenderingServer::get_singleton());
+	RenderingServer *rs = RenderingServer::get_singleton();
+	ERR_FAIL_NULL(rs);
 	if (debug_instance.is_valid()) {
-		RenderingServer::get_singleton()->free_rid(debug_instance);
+		rs->free_rid(debug_instance);
 		debug_instance = RID();
 	}
 	if (debug_mesh.is_valid()) {
-		RenderingServer::get_singleton()->free_rid(debug_mesh->get_rid());
+		rs->free_rid(debug_mesh->get_rid());
 		debug_mesh = Ref<ArrayMesh>();
 	}
 }

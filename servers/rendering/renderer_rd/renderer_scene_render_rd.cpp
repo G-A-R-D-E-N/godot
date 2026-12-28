@@ -1463,7 +1463,7 @@ void RendererSceneRenderRD::_render_buffers_debug_draw(const RenderDataRD *p_ren
 #ifdef MODULE_GARDENCORE_ENABLED
 	if (rb->has_custom_data(RB_SCOPE_DDGI)) {
 		Ref<RendererRD::DDGI::Volume> volume = rb->get_custom_data(RB_SCOPE_DDGI);
-		if (volume->debug_texture.is_valid()) {
+		if (volume->debug_texture.is_valid() && volume->debug_produced_frame == RSG::rasterizer->get_frame_number()) {
 			Size2i rtsize = texture_storage->render_target_get_size(render_target);
 			copy_effects->copy_to_fb_rect(volume->debug_texture, texture_storage->render_target_get_rd_framebuffer(render_target), Rect2i(Vector2(), rtsize), false, false, false, true);
 		}
@@ -1992,6 +1992,10 @@ void RendererSceneRenderRD::render_scene(const Ref<RenderSceneBuffers> &p_render
 			rb->cut_history();
 		}
 #ifdef MODULE_GARDENCORE_ENABLED
+		if (rb->has_custom_data(RB_SCOPE_DDGI)) {
+			Ref<RendererRD::DDGI::Volume> volume = rb->get_custom_data(RB_SCOPE_DDGI);
+			volume->debug_produced_frame = UINT64_MAX;
+		}
 		if (is_dynamic_gi_supported() && get_debug_draw_mode() != RSE::VIEWPORT_DEBUG_DRAW_UNSHADED && !gi_hold) {
 			const bool gi_volume_reset = gi_hold_history_cut || rb->get_history_exposure_changed();
 			ddgi.update(rb, p_camera_data->main_transform.origin, gi_volume_reset);

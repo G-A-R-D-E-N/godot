@@ -221,8 +221,8 @@ void ShaderGraph::write_node(
 		ck.node = p_node;
 		ck.port = i;
 
-		if (p_input_connections.has(ck)) {
-			int from_node = p_input_connections[ck]->get().from_node;
+		if (const List<ShaderGraph::Connection>::Element *const *conn_ptr = p_input_connections.getptr(ck)) {
+			int from_node = (*conn_ptr)->get().from_node;
 			if (r_processed.has(from_node)) {
 				continue;
 			}
@@ -293,25 +293,27 @@ void ShaderGraph::write_node(
 		ck.node = p_node;
 		ck.port = i;
 
-		if (p_input_connections.has(ck)) {
+		if (const List<ShaderGraph::Connection>::Element *const *conn_ptr = p_input_connections.getptr(ck)) {
 			// Connected to something, use that output.
-			int from_node = p_input_connections[ck]->get().from_node;
+			const ShaderGraph::Connection &conn = (*conn_ptr)->get();
+			int from_node = conn.from_node;
+			const Ref<VisualShaderNode> &from_vsnode = nodes[from_node].node;
 
-			if (nodes[from_node].node->is_disabled()) {
+			if (from_vsnode->is_disabled()) {
 				continue;
 			}
 
-			int from_port = p_input_connections[ck]->get().from_port;
+			int from_port = conn.from_port;
 
 			VisualShaderNode::PortType in_type = vsnode->get_input_port_type(i);
-			VisualShaderNode::PortType out_type = nodes[from_node].node->get_output_port_type(from_port);
+			VisualShaderNode::PortType out_type = from_vsnode->get_output_port_type(from_port);
 
 			String src_var = "n_out" + itos(from_node) + "p" + itos(from_port);
 
 			if (in_type == VisualShaderNode::PORT_TYPE_SAMPLER && out_type == VisualShaderNode::PORT_TYPE_SAMPLER) {
-				VisualShaderNode *ptr = const_cast<VisualShaderNode *>(nodes[from_node].node.ptr());
+				VisualShaderNode *ptr = const_cast<VisualShaderNode *>(from_vsnode.ptr());
 				// In preview mode, GroupInput sampler parameters don't exist (no group function).
-				Ref<VisualShaderNodeGroupInput> group_input = nodes[from_node].node;
+				Ref<VisualShaderNodeGroupInput> group_input = from_vsnode;
 				if (group_input.is_valid() && !p_for_preview) {
 					inputs[i] = "p_" + ptr->get_output_port_name(from_port);
 				} else if (ptr->has_method("get_input_real_name")) {
@@ -319,7 +321,7 @@ void ShaderGraph::write_node(
 				} else if (ptr->has_method("get_parameter_name")) {
 					inputs[i] = ptr->call("get_parameter_name");
 				} else {
-					Ref<VisualShaderNodeReroute> reroute = nodes[from_node].node;
+					Ref<VisualShaderNodeReroute> reroute = from_vsnode;
 					if (reroute.is_valid()) {
 						inputs[i] = get_reroute_parameter_name(from_node);
 					} else {
@@ -839,21 +841,23 @@ void ShaderGraph::add_node(const Ref<VisualShaderNode> &p_node, const Vector2 &p
 }
 
 void ShaderGraph::set_node_position(int p_id, const Vector2 &p_position) {
-	ERR_FAIL_COND(!nodes.has(p_id));
-	nodes[p_id].position = p_position;
+	RBMap<int, ShaderGraph::Node>::Element *E = nodes.find(p_id);
+	ERR_FAIL_NULL(E);
+	E->value().position = p_position;
 }
 
 Vector2 ShaderGraph::get_node_position(int p_id) const {
-	ERR_FAIL_COND_V(!nodes.has(p_id), Vector2());
-	return nodes[p_id].position;
+	const RBMap<int, ShaderGraph::Node>::Element *E = nodes.find(p_id);
+	ERR_FAIL_NULL_V(E, Vector2());
+	return E->value().position;
 }
 
 Ref<VisualShaderNode> ShaderGraph::get_node(int p_id) const {
-	if (!nodes.has(p_id)) {
+	const RBMap<int, ShaderGraph::Node>::Element *E = nodes.find(p_id);
+	if (!E) {
 		return Ref<VisualShaderNode>();
 	}
-	ERR_FAIL_COND_V(!nodes.has(p_id), Ref<VisualShaderNode>());
-	return nodes[p_id].node;
+	return E->value().node;
 }
 
 Vector<int> ShaderGraph::get_node_ids() const {
@@ -880,23 +884,28 @@ int ShaderGraph::find_node_id(const Ref<VisualShaderNode> &p_node) const {
 }
 
 void ShaderGraph::remove_node(int p_id) {
-	ERR_FAIL_COND(!nodes.has(p_id));
+	RBMap<int, ShaderGraph::Node>::Element *node_E = nodes.find(p_id);
+	ERR_FAIL_NULL(node_E);
 
 	// Removed nodes can outlive the graph entry, e.g. when undo/redo holds a reference.
-	nodes[p_id].node->disconnect_changed(callable_mp(this, &ShaderGraph::_node_changed));
+	node_E->value().node->disconnect_changed(callable_mp(this, &ShaderGraph::_node_changed));
 
-	nodes.erase(p_id);
+	nodes.erase(node_E);
 
 	for (List<ShaderGraph::Connection>::Element *E = connections.front(); E;) {
 		List<ShaderGraph::Connection>::Element *N = E->next();
 		const ShaderGraph::Connection &connection = E->get();
 		if (connection.from_node == p_id || connection.to_node == p_id) {
-			if (connection.from_node == p_id && nodes.has(connection.to_node)) {
-				nodes[connection.to_node].prev_connected_nodes.erase(p_id);
-				nodes[connection.to_node].node->set_input_port_connected(connection.to_port, false);
-			} else if (connection.to_node == p_id && nodes.has(connection.from_node)) {
-				nodes[connection.from_node].next_connected_nodes.erase(p_id);
-				nodes[connection.from_node].node->set_output_port_connected(connection.from_port, false);
+			if (connection.from_node == p_id) {
+				if (RBMap<int, ShaderGraph::Node>::Element *to_E = nodes.find(connection.to_node)) {
+					to_E->value().prev_connected_nodes.erase(p_id);
+					to_E->value().node->set_input_port_connected(connection.to_port, false);
+				}
+			} else if (connection.to_node == p_id) {
+				if (RBMap<int, ShaderGraph::Node>::Element *from_E = nodes.find(connection.from_node)) {
+					from_E->value().next_connected_nodes.erase(p_id);
+					from_E->value().node->set_output_port_connected(connection.from_port, false);
+				}
 			}
 			connections.erase(E);
 		}
@@ -907,13 +916,15 @@ void ShaderGraph::remove_node(int p_id) {
 }
 
 void ShaderGraph::replace_node(int p_id, const StringName &p_new_class) {
-	ERR_FAIL_COND(!nodes.has(p_id));
+	RBMap<int, ShaderGraph::Node>::Element *node_E = nodes.find(p_id);
+	ERR_FAIL_NULL(node_E);
 
-	if (nodes[p_id].node->get_class_name() == p_new_class) {
+	ShaderGraph::Node &node = node_E->value();
+	if (node.node->get_class_name() == p_new_class) {
 		return;
 	}
 	VisualShaderNode *vsn = Object::cast_to<VisualShaderNode>(ClassDB::instantiate(p_new_class));
-	VisualShaderNode *prev_vsn = nodes[p_id].node.ptr();
+	VisualShaderNode *prev_vsn = node.node.ptr();
 
 	// Update connection data.
 	for (int i = 0; i < vsn->get_output_port_count(); i++) {
@@ -955,9 +966,9 @@ void ShaderGraph::replace_node(int p_id, const StringName &p_new_class) {
 		}
 	}
 
-	nodes[p_id].node->disconnect_changed(callable_mp(this, &ShaderGraph::_node_changed));
-	nodes[p_id].node = Ref<VisualShaderNode>(vsn);
-	nodes[p_id].node->connect_changed(callable_mp(this, &ShaderGraph::_node_changed));
+	node.node->disconnect_changed(callable_mp(this, &ShaderGraph::_node_changed));
+	node.node = Ref<VisualShaderNode>(vsn);
+	node.node->connect_changed(callable_mp(this, &ShaderGraph::_node_changed));
 
 	emit_signal(SNAME("graph_changed"));
 }
@@ -991,7 +1002,8 @@ bool ShaderGraph::is_node_reachable(int p_from, int p_target) const {
 }
 
 bool ShaderGraph::can_connect_nodes(int p_from_node, int p_from_port, int p_to_node, int p_to_port) const {
-	if (!nodes.has(p_from_node)) {
+	const RBMap<int, ShaderGraph::Node>::Element *from_E = nodes.find(p_from_node);
+	if (!from_E) {
 		return false;
 	}
 
@@ -999,22 +1011,25 @@ bool ShaderGraph::can_connect_nodes(int p_from_node, int p_from_port, int p_to_n
 		return false;
 	}
 
-	if (p_from_port < 0 || p_from_port >= nodes[p_from_node].node->get_expanded_output_port_count()) {
+	const Ref<VisualShaderNode> &from_vsnode = from_E->value().node;
+	if (p_from_port < 0 || p_from_port >= from_vsnode->get_expanded_output_port_count()) {
 		return false;
 	}
 
-	if (!nodes.has(p_to_node)) {
+	const RBMap<int, ShaderGraph::Node>::Element *to_E = nodes.find(p_to_node);
+	if (!to_E) {
 		return false;
 	}
 
-	if (p_to_port < 0 || p_to_port >= nodes[p_to_node].node->get_input_port_count()) {
+	const Ref<VisualShaderNode> &to_vsnode = to_E->value().node;
+	if (p_to_port < 0 || p_to_port >= to_vsnode->get_input_port_count()) {
 		return false;
 	}
 
-	VisualShaderNode::PortType from_port_type = nodes[p_from_node].node->get_output_port_type(p_from_port);
-	VisualShaderNode::PortType to_port_type = nodes[p_to_node].node->get_input_port_type(p_to_port);
+	VisualShaderNode::PortType from_port_type = from_vsnode->get_output_port_type(p_from_port);
+	VisualShaderNode::PortType to_port_type = to_vsnode->get_input_port_type(p_to_port);
 
-	Ref<VisualShaderNodeReroute> to_node_reroute = nodes[p_to_node].node;
+	Ref<VisualShaderNodeReroute> to_node_reroute = to_vsnode;
 	if (to_node_reroute.is_valid()) {
 		if (!_check_reroute_subgraph(from_port_type, p_to_node)) {
 			return false;
@@ -1036,18 +1051,21 @@ bool ShaderGraph::can_connect_nodes(int p_from_node, int p_from_port, int p_to_n
 }
 
 Error ShaderGraph::connect_nodes(int p_from_node, int p_from_port, int p_to_node, int p_to_port) {
-	ERR_FAIL_COND_V(!nodes.has(p_from_node), ERR_INVALID_PARAMETER);
-	ERR_FAIL_INDEX_V(p_from_port, nodes[p_from_node].node->get_expanded_output_port_count(), ERR_INVALID_PARAMETER);
-	ERR_FAIL_COND_V(!nodes.has(p_to_node), ERR_INVALID_PARAMETER);
-	ERR_FAIL_INDEX_V(p_to_port, nodes[p_to_node].node->get_input_port_count(), ERR_INVALID_PARAMETER);
+	RBMap<int, ShaderGraph::Node>::Element *from_E = nodes.find(p_from_node);
+	ERR_FAIL_NULL_V(from_E, ERR_INVALID_PARAMETER);
+	ERR_FAIL_INDEX_V(p_from_port, from_E->value().node->get_expanded_output_port_count(), ERR_INVALID_PARAMETER);
+	RBMap<int, ShaderGraph::Node>::Element *to_E = nodes.find(p_to_node);
+	ERR_FAIL_NULL_V(to_E, ERR_INVALID_PARAMETER);
+	ERR_FAIL_INDEX_V(p_to_port, to_E->value().node->get_input_port_count(), ERR_INVALID_PARAMETER);
 
-	Ref<VisualShaderNodeReroute> from_node_reroute = nodes[p_from_node].node;
-	Ref<VisualShaderNodeReroute> to_node_reroute = nodes[p_to_node].node;
+	Ref<VisualShaderNodeReroute> from_node_reroute = from_E->value().node;
+	Ref<VisualShaderNodeReroute> to_node_reroute = to_E->value().node;
 
 	// Allow connection with incompatible port types only if the reroute node isn't connected to anything.
-	VisualShaderNode::PortType from_port_type = nodes[p_from_node].node->get_output_port_type(p_from_port);
-	VisualShaderNode::PortType to_port_type = nodes[p_to_node].node->get_input_port_type(p_to_port);
+	VisualShaderNode::PortType from_port_type = from_E->value().node->get_output_port_type(p_from_port);
+	VisualShaderNode::PortType to_port_type = to_E->value().node->get_input_port_type(p_to_port);
 	bool port_types_are_compatible = is_port_types_compatible(from_port_type, to_port_type);
+	bool reroute_updated = false;
 
 	if (to_node_reroute.is_valid()) {
 		List<int> visited_reroute_nodes;
@@ -1057,10 +1075,12 @@ Error ShaderGraph::connect_nodes(int p_from_node, int p_from_port, int p_to_node
 			for (const int &E : visited_reroute_nodes) {
 				Ref<VisualShaderNodeReroute> reroute_node = nodes[E].node;
 				reroute_node->_set_port_type(from_port_type);
+				reroute_updated = true;
 			}
 		}
 	} else if (from_node_reroute.is_valid() && !from_node_reroute->is_input_port_connected(0)) {
 		from_node_reroute->_set_port_type(to_port_type);
+		reroute_updated = true;
 		port_types_are_compatible = true;
 	}
 
@@ -1072,16 +1092,27 @@ Error ShaderGraph::connect_nodes(int p_from_node, int p_from_port, int p_to_node
 		}
 	}
 
+	if (reroute_updated) {
+		from_E = nodes.find(p_from_node);
+		ERR_FAIL_NULL_V(from_E, ERR_INVALID_PARAMETER);
+		to_E = nodes.find(p_to_node);
+		ERR_FAIL_NULL_V(to_E, ERR_INVALID_PARAMETER);
+	}
+
 	ShaderGraph::Connection c;
 	c.from_node = p_from_node;
 	c.from_port = p_from_port;
 	c.to_node = p_to_node;
 	c.to_port = p_to_port;
 	connections.push_back(c);
-	nodes[p_from_node].next_connected_nodes.push_back(p_to_node);
-	nodes[p_to_node].prev_connected_nodes.push_back(p_from_node);
-	nodes[p_from_node].node->set_output_port_connected(p_from_port, true);
-	nodes[p_to_node].node->set_input_port_connected(p_to_port, true);
+	ShaderGraph::Node &from_node = from_E->value();
+	ShaderGraph::Node &to_node = to_E->value();
+	from_node.next_connected_nodes.push_back(p_to_node);
+	to_node.prev_connected_nodes.push_back(p_from_node);
+	Ref<VisualShaderNode> from_vnode = from_node.node;
+	Ref<VisualShaderNode> to_vnode = to_node.node;
+	from_vnode->set_output_port_connected(p_from_port, true);
+	to_vnode->set_input_port_connected(p_to_port, true);
 
 	emit_signal(SNAME("graph_changed"));
 
@@ -1092,13 +1123,17 @@ void ShaderGraph::disconnect_nodes(int p_from_node, int p_from_port, int p_to_no
 	for (List<ShaderGraph::Connection>::Element *E = connections.front(); E; E = E->next()) {
 		if (E->get().from_node == p_from_node && E->get().from_port == p_from_port && E->get().to_node == p_to_node && E->get().to_port == p_to_port) {
 			connections.erase(E);
-			if (nodes.has(p_from_node) && nodes[p_from_node].node.is_valid()) {
-				nodes[p_from_node].next_connected_nodes.erase(p_to_node);
-				nodes[p_from_node].node->set_output_port_connected(p_from_port, false);
+			if (RBMap<int, ShaderGraph::Node>::Element *from_E = nodes.find(p_from_node)) {
+				if (from_E->value().node.is_valid()) {
+					from_E->value().next_connected_nodes.erase(p_to_node);
+					from_E->value().node->set_output_port_connected(p_from_port, false);
+				}
 			}
-			if (nodes.has(p_to_node) && nodes[p_to_node].node.is_valid()) {
-				nodes[p_to_node].prev_connected_nodes.erase(p_from_node);
-				nodes[p_to_node].node->set_input_port_connected(p_to_port, false);
+			if (RBMap<int, ShaderGraph::Node>::Element *to_E = nodes.find(p_to_node)) {
+				if (to_E->value().node.is_valid()) {
+					to_E->value().prev_connected_nodes.erase(p_from_node);
+					to_E->value().node->set_input_port_connected(p_to_port, false);
+				}
 			}
 
 			emit_signal(SNAME("graph_changed"));
@@ -1108,10 +1143,14 @@ void ShaderGraph::disconnect_nodes(int p_from_node, int p_from_port, int p_to_no
 }
 
 void ShaderGraph::connect_nodes_forced(int p_from_node, int p_from_port, int p_to_node, int p_to_port) {
-	ERR_FAIL_COND(!nodes.has(p_from_node));
-	ERR_FAIL_INDEX(p_from_port, nodes[p_from_node].node->get_expanded_output_port_count());
-	ERR_FAIL_COND(!nodes.has(p_to_node));
-	ERR_FAIL_INDEX(p_to_port, nodes[p_to_node].node->get_input_port_count());
+	RBMap<int, ShaderGraph::Node>::Element *from_E = nodes.find(p_from_node);
+	ERR_FAIL_NULL(from_E);
+	ShaderGraph::Node &from_node = from_E->value();
+	ERR_FAIL_INDEX(p_from_port, from_node.node->get_expanded_output_port_count());
+	RBMap<int, ShaderGraph::Node>::Element *to_E = nodes.find(p_to_node);
+	ERR_FAIL_NULL(to_E);
+	ShaderGraph::Node &to_node = to_E->value();
+	ERR_FAIL_INDEX(p_to_port, to_node.node->get_input_port_count());
 
 	for (const ShaderGraph::Connection &E : connections) {
 		if (E.from_node == p_from_node && E.from_port == p_from_port && E.to_node == p_to_node && E.to_port == p_to_port) {
@@ -1125,10 +1164,10 @@ void ShaderGraph::connect_nodes_forced(int p_from_node, int p_from_port, int p_t
 	c.to_node = p_to_node;
 	c.to_port = p_to_port;
 	connections.push_back(c);
-	nodes[p_from_node].next_connected_nodes.push_back(p_to_node);
-	nodes[p_to_node].prev_connected_nodes.push_back(p_from_node);
-	nodes[p_from_node].node->set_output_port_connected(p_from_port, true);
-	nodes[p_to_node].node->set_input_port_connected(p_to_port, true);
+	from_node.next_connected_nodes.push_back(p_to_node);
+	to_node.prev_connected_nodes.push_back(p_from_node);
+	from_node.node->set_output_port_connected(p_from_port, true);
+	to_node.node->set_input_port_connected(p_to_port, true);
 
 	emit_signal(SNAME("graph_changed"));
 }
@@ -1138,9 +1177,10 @@ bool ShaderGraph::is_port_types_compatible(int p_a, int p_b) const {
 }
 
 void ShaderGraph::attach_node_to_frame(int p_node, int p_frame) {
-	ERR_FAIL_COND(!nodes.has(p_node));
+	RBMap<int, ShaderGraph::Node>::Element *node_E = nodes.find(p_node);
+	ERR_FAIL_NULL(node_E);
 
-	nodes[p_node].node->set_frame(p_frame);
+	node_E->value().node->set_frame(p_frame);
 
 	Ref<VisualShaderNodeFrame> vsnode_frame = nodes[p_frame].node;
 	if (vsnode_frame.is_valid()) {
@@ -1149,21 +1189,24 @@ void ShaderGraph::attach_node_to_frame(int p_node, int p_frame) {
 }
 
 void ShaderGraph::detach_node_from_frame(int p_node) {
-	ERR_FAIL_COND(!nodes.has(p_node));
+	RBMap<int, ShaderGraph::Node>::Element *node_E = nodes.find(p_node);
+	ERR_FAIL_NULL(node_E);
 
-	int parent_frame_id = nodes[p_node].node->get_frame();
+	Ref<VisualShaderNode> target_node = node_E->value().node;
+	int parent_frame_id = target_node->get_frame();
 	Ref<VisualShaderNodeFrame> vsnode_frame = nodes[parent_frame_id].node;
 	if (vsnode_frame.is_valid()) {
 		vsnode_frame->remove_attached_node(p_node);
 	}
 
-	nodes[p_node].node->set_frame(-1);
+	target_node->set_frame(-1);
 }
 
 String ShaderGraph::get_reroute_parameter_name(int p_reroute_node) const {
-	ERR_FAIL_COND_V(!nodes.has(p_reroute_node), "");
+	const RBMap<int, ShaderGraph::Node>::Element *node_E = nodes.find(p_reroute_node);
+	ERR_FAIL_NULL_V(node_E, "");
 
-	const ShaderGraph::Node *node = &nodes[p_reroute_node];
+	const ShaderGraph::Node *node = &node_E->value();
 	while (node->prev_connected_nodes.size() > 0) {
 		int connected_node_id = node->prev_connected_nodes[0];
 		node = &nodes[connected_node_id];

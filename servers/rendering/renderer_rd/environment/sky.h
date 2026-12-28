@@ -38,6 +38,7 @@
 #include "servers/rendering/renderer_rd/shaders/environment/sky.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/environment/sky_half_depth.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/environment/sky_half_resolve.glsl.gen.h"
+#include "servers/rendering/renderer_rd/shaders/environment/sky_quarter_depth.glsl.gen.h"
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 #include "servers/rendering/renderer_scene_render.h"
 #include "servers/rendering/rendering_device.h"
@@ -405,6 +406,12 @@ public:
 		RID shader_version;
 		PipelineCacheRD pipeline;
 	} sky_half_depth;
+
+	struct SkyQuarterDepth {
+		SkyQuarterDepthShaderRD shader;
+		RID shader_version;
+		PipelineCacheRD pipeline;
+	} sky_quarter_depth;
 
 	struct SkyHalfResolvePushConstant {
 		float rel_rot[12];

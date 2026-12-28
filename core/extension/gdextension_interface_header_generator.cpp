@@ -151,9 +151,9 @@ void GDExtensionInterfaceHeaderGenerator::write_simple_type(const Ref<FileAccess
 void GDExtensionInterfaceHeaderGenerator::write_enum_type(const Ref<FileAccess> &p_fa, const Dictionary &p_enum) {
 	p_fa->store_string("typedef enum {\n");
 	Array values = p_enum["values"];
-	for (Dictionary value_dict : values) {
-		if (value_dict.has("description")) {
-			write_doc(p_fa, value_dict["description"], "\t");
+	for (const Dictionary value_dict : values) {
+		if (const Variant *desc_var = value_dict.getptr("description")) {
+			write_doc(p_fa, *desc_var, "\t");
 		}
 		p_fa->store_string(vformat("\t%s = %s,\n", value_dict["name"], (int)value_dict["value"]));
 	}
@@ -161,11 +161,12 @@ void GDExtensionInterfaceHeaderGenerator::write_enum_type(const Ref<FileAccess> 
 }
 
 void GDExtensionInterfaceHeaderGenerator::write_function_type(const Ref<FileAccess> &p_fa, const Dictionary &p_func) {
-	String args_text = p_func.has("arguments") ? make_args_text(p_func["arguments"]) : "";
+	const Variant *args_var = p_func.getptr("arguments");
+	String args_text = args_var ? make_args_text(*args_var) : "";
 	String name_and_args = vformat("(*%s)(%s)", p_func["name"], args_text);
 	String return_type;
-	if (p_func.has("return_value")) {
-		Dictionary ret = p_func["return_value"];
+	if (const Variant *ret_var = p_func.getptr("return_value")) {
+		Dictionary ret = *ret_var;
 		return_type = ret["type"];
 	} else {
 		return_type = "void";
@@ -176,9 +177,9 @@ void GDExtensionInterfaceHeaderGenerator::write_function_type(const Ref<FileAcce
 void GDExtensionInterfaceHeaderGenerator::write_struct_type(const Ref<FileAccess> &p_fa, const Dictionary &p_struct) {
 	p_fa->store_string("typedef struct {\n");
 	Array members = p_struct["members"];
-	for (Dictionary member_dict : members) {
-		if (member_dict.has("description")) {
-			write_doc(p_fa, member_dict["description"], "\t");
+	for (const Dictionary member_dict : members) {
+		if (const Variant *desc_var = member_dict.getptr("description")) {
+			write_doc(p_fa, *desc_var, "\t");
 		}
 		p_fa->store_string(vformat("\t%s;\n", format_type_and_name(member_dict["type"], member_dict["name"])));
 	}
@@ -205,11 +206,11 @@ String GDExtensionInterfaceHeaderGenerator::format_type_and_name(const String &p
 String GDExtensionInterfaceHeaderGenerator::make_deprecated_message(const Dictionary &p_data) {
 	PackedStringArray parts;
 	parts.push_back(vformat("Deprecated in Godot %s.", p_data["since"]));
-	if (p_data.has("message")) {
-		parts.push_back(p_data["message"]);
+	if (const Variant *msg_var = p_data.getptr("message")) {
+		parts.push_back(*msg_var);
 	}
-	if (p_data.has("replace_with")) {
-		parts.push_back(vformat("Use `%s` instead.", p_data["replace_with"]));
+	if (const Variant *rep_var = p_data.getptr("replace_with")) {
+		parts.push_back(vformat("Use `%s` instead.", *rep_var));
 	}
 	return String(" ").join(parts);
 }

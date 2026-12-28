@@ -282,7 +282,7 @@ void TAA::process(Ref<RenderSceneBuffersRD> p_render_buffers, RD::DataFormat p_f
 		}
 
 		if (!swaps_motion) {
-			copy_effects->copy_to_rect(velocity_buffer, taa_prev_velocity, Rect2(0, 0, internal_size.x, internal_size.y));
+			copy_effects->copy_to_rect(velocity_buffer, taa_prev_velocity, Rect2(0, 0, internal_size.x, internal_size.y), false, false, false, false, false, false, RenderSceneBuffersRD::get_velocity_format() == RD::DATA_FORMAT_R16G16_SFLOAT);
 		}
 	}
 

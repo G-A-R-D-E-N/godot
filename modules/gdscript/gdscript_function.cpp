@@ -165,20 +165,20 @@ void GDScriptFunction::debug_get_stack_member_state(int p_line, List<Pair<String
 		}
 
 		if (sd.added) {
-			if (!sdmap.has(sd.identifier)) {
+			if (_GDFKC *entry = sdmap.getptr(sd.identifier)) {
+				entry->pos.push_back(sd.pos);
+			} else {
 				_GDFKC d;
 				d.order = oc++;
 				d.pos.push_back(sd.pos);
-				sdmap[sd.identifier] = d;
-
-			} else {
-				sdmap[sd.identifier].pos.push_back(sd.pos);
+				sdmap.insert(sd.identifier, d);
 			}
 		} else {
-			ERR_CONTINUE(!sdmap.has(sd.identifier));
+			_GDFKC *entry = sdmap.getptr(sd.identifier);
+			ERR_CONTINUE(!entry);
 
-			sdmap[sd.identifier].pos.pop_back();
-			if (sdmap[sd.identifier].pos.is_empty()) {
+			entry->pos.pop_back();
+			if (entry->pos.is_empty()) {
 				sdmap.erase(sd.identifier);
 			}
 		}
@@ -220,8 +220,9 @@ GDScriptFunction::~GDScriptFunction() {
 		memdelete(lambdas[i]);
 	}
 
+	GDScriptDataType *arg_types_ptr = argument_types.is_empty() ? nullptr : argument_types.ptrw();
 	for (int i = 0; i < argument_types.size(); i++) {
-		argument_types.write[i].script_type_ref = Ref<Script>();
+		arg_types_ptr[i].script_type_ref = Ref<Script>();
 	}
 
 	return_type.script_type_ref = Ref<Script>();

@@ -39,6 +39,9 @@ Vector<Vector3> CapsuleShape3D::get_debug_mesh_lines() const {
 	float c_height = get_height();
 
 	Vector<Vector3> points;
+	points.resize(360 * 8 + 4 * 2);
+	Vector3 *points_ptr = points.ptrw();
+	int idx = 0;
 
 	Vector3 d(0, c_height * 0.5f - c_radius, 0);
 	for (int i = 0; i < 360; i++) {
@@ -47,23 +50,23 @@ Vector<Vector3> CapsuleShape3D::get_debug_mesh_lines() const {
 		Point2 a = Vector2(Math::sin(ra), Math::cos(ra)) * c_radius;
 		Point2 b = Vector2(Math::sin(rb), Math::cos(rb)) * c_radius;
 
-		points.push_back(Vector3(a.x, 0, a.y) + d);
-		points.push_back(Vector3(b.x, 0, b.y) + d);
+		points_ptr[idx++] = Vector3(a.x, 0, a.y) + d;
+		points_ptr[idx++] = Vector3(b.x, 0, b.y) + d;
 
-		points.push_back(Vector3(a.x, 0, a.y) - d);
-		points.push_back(Vector3(b.x, 0, b.y) - d);
+		points_ptr[idx++] = Vector3(a.x, 0, a.y) - d;
+		points_ptr[idx++] = Vector3(b.x, 0, b.y) - d;
 
 		if (i % 90 == 0) {
-			points.push_back(Vector3(a.x, 0, a.y) + d);
-			points.push_back(Vector3(a.x, 0, a.y) - d);
+			points_ptr[idx++] = Vector3(a.x, 0, a.y) + d;
+			points_ptr[idx++] = Vector3(a.x, 0, a.y) - d;
 		}
 
 		Vector3 dud = i < 180 ? d : -d;
 
-		points.push_back(Vector3(0, a.x, a.y) + dud);
-		points.push_back(Vector3(0, b.x, b.y) + dud);
-		points.push_back(Vector3(a.y, a.x, 0) + dud);
-		points.push_back(Vector3(b.y, b.x, 0) + dud);
+		points_ptr[idx++] = Vector3(0, a.x, a.y) + dud;
+		points_ptr[idx++] = Vector3(0, b.x, b.y) + dud;
+		points_ptr[idx++] = Vector3(a.y, a.x, 0) + dud;
+		points_ptr[idx++] = Vector3(b.y, b.x, 0) + dud;
 	}
 
 	return points;
@@ -77,9 +80,8 @@ Ref<ArrayMesh> CapsuleShape3D::get_debug_arraymesh_faces(const Color &p_modulate
 	Vector<Color> colors;
 	const PackedVector3Array &verts = capsule_array[RSE::ARRAY_VERTEX];
 	const int32_t verts_size = verts.size();
-	for (int i = 0; i < verts_size; i++) {
-		colors.append(p_modulate);
-	}
+	colors.resize(verts_size);
+	colors.fill(p_modulate);
 
 	Ref<ArrayMesh> capsule_mesh = memnew(ArrayMesh);
 	capsule_array[RSE::ARRAY_COLOR] = colors;

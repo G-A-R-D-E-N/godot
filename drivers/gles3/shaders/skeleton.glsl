@@ -111,7 +111,7 @@ vec3 oct_to_vec3(vec2 oct) {
 }
 
 vec2 vec3_to_oct(vec3 e) {
-	e /= abs(e.x) + abs(e.y) + abs(e.z);
+	e *= 1.0 / (abs(e.x) + abs(e.y) + abs(e.z));
 	vec2 oct = e.z >= 0.0f ? e.xy : (vec2(1.0f) - abs(e.yx)) * signNotZero(e.xy);
 	return oct * 0.5f + 0.5f;
 }
@@ -163,7 +163,7 @@ void main() {
 
 #ifdef USE_SKELETON
 
-#define TEX(m) texelFetch(skeleton_texture, ivec2(m % 256u, m / 256u), 0)
+#define TEX(m) texelFetch(skeleton_texture, ivec2(m & 255u, m >> 8u), 0)
 #define GET_BONE_MATRIX(a, b, w) mat2x4(TEX(a), TEX(b)) * w
 
 	uvec4 bones = in_bone_attrib * uvec4(2u);
@@ -174,13 +174,9 @@ void main() {
 	m += GET_BONE_MATRIX(bones.z, bones_a.z, in_weight_attrib.z);
 	m += GET_BONE_MATRIX(bones.w, bones_a.w, in_weight_attrib.w);
 
-	mat4 skeleton_matrix = mat4(vec4(skeleton_transform_x, 0.0, 0.0), vec4(skeleton_transform_y, 0.0, 0.0), vec4(0.0, 0.0, 1.0, 0.0), vec4(skeleton_transform_offset, 0.0, 1.0));
-	mat4 inverse_matrix = mat4(vec4(inverse_transform_x, 0.0, 0.0), vec4(inverse_transform_y, 0.0, 0.0), vec4(0.0, 0.0, 1.0, 0.0), vec4(inverse_transform_offset, 0.0, 1.0));
-	mat4 bone_matrix = mat4(m[0], m[1], vec4(0.0, 0.0, 1.0, 0.0), vec4(0.0, 0.0, 0.0, 1.0));
-
-	bone_matrix = skeleton_matrix * transpose(bone_matrix) * inverse_matrix;
-
-	out_vertex = (bone_matrix * vec4(out_vertex, 0.0, 1.0)).xy;
+	vec2 inv_v = inverse_transform_x * out_vertex.x + inverse_transform_y * out_vertex.y + inverse_transform_offset;
+	vec2 bone_v = vec2(dot(inv_v, m[0].xy) + m[0].w, dot(inv_v, m[1].xy) + m[1].w);
+	out_vertex = skeleton_transform_x * bone_v.x + skeleton_transform_y * bone_v.y + skeleton_transform_offset;
 #endif // USE_SKELETON
 
 #else // MODE_2D
@@ -189,13 +185,16 @@ void main() {
 #ifdef MODE_BLEND_PASS
 	out_vertex = in_vertex + blend_vertex * blend_weight;
 
+#if !defined(FINAL_PASS) && (defined(USE_NORMAL) || defined(USE_TANGENT))
+	float inv_blend_shape_count = 1.0 / blend_shape_count;
+#endif
 #ifdef USE_NORMAL
 	vec3 normal = vec2_to_vec4(in_normal).xyz * blend_shape_count;
 	vec3 normal_blend = oct_to_vec3(blend_normal) * blend_weight;
 #ifdef FINAL_PASS
 	out_normal = vec3_to_oct(normalize(normal + normal_blend));
 #else
-	out_normal = vec4_to_vec2(vec4(normal + normal_blend, 0.0) / blend_shape_count);
+	out_normal = vec4_to_vec2(vec4((normal + normal_blend) * inv_blend_shape_count, 0.0));
 #endif
 #endif // USE_NORMAL
 
@@ -205,20 +204,23 @@ void main() {
 #ifdef FINAL_PASS
 	out_tangent = tang_to_oct(vec4(normalize(tangent.xyz + tangent_blend.xyz), tangent.w));
 #else
-	out_tangent = vec4_to_vec2(vec4((tangent.xyz + tangent_blend.xyz) / blend_shape_count, tangent.w));
+	out_tangent = vec4_to_vec2(vec4((tangent.xyz + tangent_blend.xyz) * inv_blend_shape_count, tangent.w));
 #endif
 #endif // USE_TANGENT
 
 #else // MODE_BLEND_PASS
 	out_vertex = in_vertex * blend_weight;
 
+#if defined(USE_NORMAL) || defined(USE_TANGENT)
+	float blend_weight_scaled = blend_weight / blend_shape_count;
+#endif
 #ifdef USE_NORMAL
 	vec3 normal = oct_to_vec3(in_normal);
-	out_normal = vec4_to_vec2(vec4(normal * blend_weight / blend_shape_count, 0.0));
+	out_normal = vec4_to_vec2(vec4(normal * blend_weight_scaled, 0.0));
 #endif
 #ifdef USE_TANGENT
 	vec4 tangent = oct_to_tang(in_tangent);
-	out_tangent = vec4_to_vec2(vec4(tangent.rgb * blend_weight / blend_shape_count, tangent.w));
+	out_tangent = vec4_to_vec2(vec4(tangent.rgb * blend_weight_scaled, tangent.w));
 #endif
 #endif // MODE_BLEND_PASS
 #else // USE_BLEND_SHAPES
@@ -235,7 +237,7 @@ void main() {
 
 #ifdef USE_SKELETON
 
-#define TEX(m) texelFetch(skeleton_texture, ivec2(m % 256u, m / 256u), 0)
+#define TEX(m) texelFetch(skeleton_texture, ivec2(m & 255u, m >> 8u), 0)
 #define GET_BONE_MATRIX(a, b, c, w) mat4(TEX(a), TEX(b), TEX(c), vec4(0.0, 0.0, 0.0, 1.0)) * w
 
 	uvec4 bones = in_bone_attrib * uvec4(3);

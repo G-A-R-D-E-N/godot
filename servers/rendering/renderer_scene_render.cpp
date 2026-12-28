@@ -118,9 +118,13 @@ bool RendererSceneRender::is_compositor(RID p_rid) const {
 
 void RendererSceneRender::compositor_set_compositor_effects(RID p_compositor, const TypedArray<RID> &p_effects) {
 	Vector<RID> rids;
-	for (int i = 0; i < p_effects.size(); i++) {
-		RID rid = p_effects[i];
-		rids.push_back(rid);
+	const int effect_count = p_effects.size();
+	if (effect_count > 0) {
+		rids.resize(effect_count);
+		RID *rids_ptr = rids.ptrw();
+		for (int i = 0; i < effect_count; i++) {
+			rids_ptr[i] = p_effects[i];
+		}
 	}
 
 	compositor_storage.compositor_set_compositor_effects(p_compositor, rids);

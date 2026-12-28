@@ -142,78 +142,71 @@ void StaticBody2D::navmesh_parse_source_geometry(const Ref<NavigationPolygon> &p
 
 			const Transform2D static_body_xform = p_source_geometry_data->root_node_transform * static_body->get_global_transform() * static_body->shape_owner_get_transform(shape_owner);
 
-			RectangleShape2D *rectangle_shape = Object::cast_to<RectangleShape2D>(*s);
-			if (rectangle_shape) {
+			if (RectangleShape2D *rectangle_shape = Object::cast_to<RectangleShape2D>(*s)) {
 				Vector<Vector2> shape_outline;
 
 				const Vector2 &rectangle_size = rectangle_shape->get_size();
 
 				shape_outline.resize(5);
-				shape_outline.write[0] = static_body_xform.xform(-rectangle_size * 0.5);
-				shape_outline.write[1] = static_body_xform.xform(Vector2(rectangle_size.x, -rectangle_size.y) * 0.5);
-				shape_outline.write[2] = static_body_xform.xform(rectangle_size * 0.5);
-				shape_outline.write[3] = static_body_xform.xform(Vector2(-rectangle_size.x, rectangle_size.y) * 0.5);
-				shape_outline.write[4] = static_body_xform.xform(-rectangle_size * 0.5);
+				Vector2 *outline_ptr = shape_outline.ptrw();
+				outline_ptr[0] = static_body_xform.xform(-rectangle_size * 0.5);
+				outline_ptr[1] = static_body_xform.xform(Vector2(rectangle_size.x, -rectangle_size.y) * 0.5);
+				outline_ptr[2] = static_body_xform.xform(rectangle_size * 0.5);
+				outline_ptr[3] = static_body_xform.xform(Vector2(-rectangle_size.x, rectangle_size.y) * 0.5);
+				outline_ptr[4] = static_body_xform.xform(-rectangle_size * 0.5);
 
 				p_source_geometry_data->add_obstruction_outline(shape_outline);
-			}
-
-			CapsuleShape2D *capsule_shape = Object::cast_to<CapsuleShape2D>(*s);
-			if (capsule_shape) {
+			} else if (CapsuleShape2D *capsule_shape = Object::cast_to<CapsuleShape2D>(*s)) {
 				const real_t capsule_height = capsule_shape->get_height();
 				const real_t capsule_radius = capsule_shape->get_radius();
 
 				Vector<Vector2> shape_outline;
 				const real_t turn_step = Math::TAU / 12.0;
 				shape_outline.resize(14);
+				Vector2 *outline_ptr = shape_outline.ptrw();
 				int shape_outline_inx = 0;
 				for (int i = 0; i < 12; i++) {
 					Vector2 ofs = Vector2(0, (i > 3 && i <= 9) ? capsule_height * 0.5 - capsule_radius : -capsule_height * 0.5 + capsule_radius);
+					const Vector2 dir = Vector2(Math::sin(i * turn_step), -Math::cos(i * turn_step)) * capsule_radius;
 
-					shape_outline.write[shape_outline_inx] = static_body_xform.xform(Vector2(Math::sin(i * turn_step), -Math::cos(i * turn_step)) * capsule_radius + ofs);
+					outline_ptr[shape_outline_inx] = static_body_xform.xform(dir + ofs);
 					shape_outline_inx += 1;
 					if (i == 3 || i == 9) {
-						shape_outline.write[shape_outline_inx] = static_body_xform.xform(Vector2(Math::sin(i * turn_step), -Math::cos(i * turn_step)) * capsule_radius - ofs);
+						outline_ptr[shape_outline_inx] = static_body_xform.xform(dir - ofs);
 						shape_outline_inx += 1;
 					}
 				}
 
 				p_source_geometry_data->add_obstruction_outline(shape_outline);
-			}
-
-			CircleShape2D *circle_shape = Object::cast_to<CircleShape2D>(*s);
-			if (circle_shape) {
+			} else if (CircleShape2D *circle_shape = Object::cast_to<CircleShape2D>(*s)) {
 				const real_t circle_radius = circle_shape->get_radius();
 
 				Vector<Vector2> shape_outline;
 				int circle_edge_count = 12;
 				shape_outline.resize(circle_edge_count);
+				Vector2 *outline_ptr = shape_outline.ptrw();
 
 				const real_t turn_step = Math::TAU / real_t(circle_edge_count);
 				for (int i = 0; i < circle_edge_count; i++) {
-					shape_outline.write[i] = static_body_xform.xform(Vector2(Math::cos(i * turn_step), Math::sin(i * turn_step)) * circle_radius);
+					outline_ptr[i] = static_body_xform.xform(Vector2(Math::cos(i * turn_step), Math::sin(i * turn_step)) * circle_radius);
 				}
 
 				p_source_geometry_data->add_obstruction_outline(shape_outline);
-			}
-
-			ConcavePolygonShape2D *concave_polygon_shape = Object::cast_to<ConcavePolygonShape2D>(*s);
-			if (concave_polygon_shape) {
+			} else if (ConcavePolygonShape2D *concave_polygon_shape = Object::cast_to<ConcavePolygonShape2D>(*s)) {
 				Vector<Vector2> shape_outline = concave_polygon_shape->get_segments();
+				Vector2 *outline_ptr = shape_outline.is_empty() ? nullptr : shape_outline.ptrw();
 
 				for (int i = 0; i < shape_outline.size(); i++) {
-					shape_outline.write[i] = static_body_xform.xform(shape_outline[i]);
+					outline_ptr[i] = static_body_xform.xform(outline_ptr[i]);
 				}
 
 				p_source_geometry_data->add_obstruction_outline(shape_outline);
-			}
-
-			ConvexPolygonShape2D *convex_polygon_shape = Object::cast_to<ConvexPolygonShape2D>(*s);
-			if (convex_polygon_shape) {
+			} else if (ConvexPolygonShape2D *convex_polygon_shape = Object::cast_to<ConvexPolygonShape2D>(*s)) {
 				Vector<Vector2> shape_outline = convex_polygon_shape->get_points();
+				Vector2 *outline_ptr = shape_outline.is_empty() ? nullptr : shape_outline.ptrw();
 
 				for (int i = 0; i < shape_outline.size(); i++) {
-					shape_outline.write[i] = static_body_xform.xform(shape_outline[i]);
+					outline_ptr[i] = static_body_xform.xform(outline_ptr[i]);
 				}
 
 				p_source_geometry_data->add_obstruction_outline(shape_outline);

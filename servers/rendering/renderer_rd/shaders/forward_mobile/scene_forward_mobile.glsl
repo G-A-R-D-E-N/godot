@@ -632,11 +632,12 @@ void vertex_shader(in vec3 vertex,
 	//for dual paraboloid shadow mapping, this is the fastest but least correct way, as it curves straight edges
 
 	vec3 vtx = vertex_interp;
-	float distance = length(vtx);
-	vtx = normalize(vtx);
-	vtx.xy /= 1.0 - vtx.z;
-	vtx.z = (distance / z_far);
-	vtx.z = vtx.z * 2.0 - 1.0;
+	float d2 = dot(vtx, vtx);
+	float inv_d = inversesqrt(d2);
+	float distance = d2 * inv_d;
+	vtx *= inv_d;
+	vtx.xy *= 1.0 / (1.0 - vtx.z);
+	vtx.z = (distance / z_far) * 2.0 - 1.0;
 	vertex_interp = vtx;
 
 #endif
@@ -1073,26 +1074,29 @@ hvec4 fog_process(vec3 vertex) {
 	}
 
 	if (sc_use_fog_sun_scatter()) {
-		vec4 sun_scatter = vec4(0.0);
-		float sun_total = 0.0;
 		vec3 view = normalize(vertex);
+		vec3 sun_scatter_accum = vec3(0.0);
 
 		uint directional_lights_count = sc_directional_lights(scene_data.directional_light_count);
 		for (uint i = 0; i < directional_lights_count; i++) {
 			vec3 light_color = directional_lights.data[i].color * directional_lights.data[i].energy;
-			float light_amount = pow(max(dot(view, directional_lights.data[i].direction), 0.0), 8.0);
-			fog_color += light_color * light_amount * scene_data_block.data.fog_sun_scatter;
+			float s = max(dot(view, directional_lights.data[i].direction), 0.0);
+			s *= s;
+			s *= s;
+			s *= s;
+			sun_scatter_accum += light_color * s;
 		}
+		fog_color += sun_scatter_accum * scene_data_block.data.fog_sun_scatter;
 	}
 
 	float fog_amount = 0.0;
 
 	if (sc_use_depth_fog()) {
 		float fog_z = smoothstep(scene_data_block.data.fog_depth_begin, scene_data_block.data.fog_depth_end, length(vertex));
-		float fog_quad_amount = pow(fog_z, scene_data_block.data.fog_depth_curve) * scene_data_block.data.fog_density;
+		float fog_quad_amount = (fog_z > 0.0 ? exp2(log2(fog_z) * scene_data_block.data.fog_depth_curve) : 0.0) * scene_data_block.data.fog_density;
 		fog_amount = fog_quad_amount;
 	} else {
-		fog_amount = 1 - exp(min(0.0, -length(vertex) * scene_data_block.data.fog_density));
+		fog_amount = 1.0 - exp2(min(0.0, -length(vertex) * scene_data_block.data.fog_density) * 1.4426950408889634);
 	}
 
 	if (sc_use_fog_height_density()) {
@@ -1104,7 +1108,7 @@ hvec4 fog_process(vec3 vertex) {
 
 		float y_dist = y - scene_data_block.data.fog_height;
 
-		float vfog_amount = 1.0 - exp(min(0.0, y_dist * scene_data_block.data.fog_height_density));
+		float vfog_amount = 1.0 - exp2(min(0.0, y_dist * scene_data_block.data.fog_height_density) * 1.4426950408889634);
 
 		fog_amount = max(vfog_amount, fog_amount);
 	}
@@ -1302,7 +1306,7 @@ void main() {
 #CODE : FRAGMENT
 	}
 
-	if (sc_dithered_instance_fade() && dithered_instance_fade_noise(gl_FragCoord.xy + vec2(scene_data_block.data.transition_frame * 5.588238)) >= float(instances.data[draw_call.instance_index].flags >> INSTANCE_FLAGS_FADE_SHIFT) / float(255.0)) {
+	if (sc_dithered_instance_fade() && dithered_instance_fade_noise(gl_FragCoord.xy + vec2(scene_data_block.data.transition_frame * 5.588238)) >= float(instances.data[draw_call.instance_index].flags >> INSTANCE_FLAGS_FADE_SHIFT) * (1.0 / 255.0)) {
 		discard;
 	}
 
@@ -1704,10 +1708,7 @@ void main() {
 		vec2 ref_uv = vec3_to_oct_with_border(ref_vec, vec2(scene_data_block.data.radiance_border_size, 1.0 - scene_data_block.data.radiance_border_size * 2.0));
 		indirect_specular_light = hvec3(textureLod(sampler2D(radiance_octmap, DEFAULT_SAMPLER_LINEAR_WITH_MIPMAPS_CLAMP), ref_uv, lod).rgb);
 #endif //USE_RADIANCE_OCTMAP_ARRAY
-		indirect_specular_light *= REFLECTION_MULTIPLIER;
-		indirect_specular_light *= half(scene_data.IBL_exposure_normalization);
-		indirect_specular_light *= horizon * horizon;
-		indirect_specular_light *= half(scene_data.ambient_light_color_energy.a);
+		indirect_specular_light *= (REFLECTION_MULTIPLIER * half(scene_data.IBL_exposure_normalization) * half(scene_data.ambient_light_color_energy.a)) * (horizon * horizon);
 	} else if (sc_scene_use_reflection_color()) {
 		indirect_specular_light = hvec3(scene_data.reflection_color.rgb);
 	}
@@ -1813,15 +1814,16 @@ void main() {
 		);
 
 		half norm = half(scene_data.IBL_exposure_normalization);
-		ambient_light += c[0] * hvec3(lightmap_captures.data[index].sh[0].rgb) * norm;
-		ambient_light += c[1] * hvec3(lightmap_captures.data[index].sh[1].rgb) * wnormal.y * norm;
-		ambient_light += c[1] * hvec3(lightmap_captures.data[index].sh[2].rgb) * wnormal.z * norm;
-		ambient_light += c[1] * hvec3(lightmap_captures.data[index].sh[3].rgb) * wnormal.x * norm;
-		ambient_light += c[2] * hvec3(lightmap_captures.data[index].sh[4].rgb) * wnormal.x * wnormal.y * norm;
-		ambient_light += c[2] * hvec3(lightmap_captures.data[index].sh[5].rgb) * wnormal.y * wnormal.z * norm;
-		ambient_light += c[3] * hvec3(lightmap_captures.data[index].sh[6].rgb) * (half(3.0) * wnormal.z * wnormal.z - half(1.0)) * norm;
-		ambient_light += c[2] * hvec3(lightmap_captures.data[index].sh[7].rgb) * wnormal.x * wnormal.z * norm;
-		ambient_light += c[4] * hvec3(lightmap_captures.data[index].sh[8].rgb) * (wnormal.x * wnormal.x - wnormal.y * wnormal.y) * norm;
+		hvec3 sh_sum = c[0] * hvec3(lightmap_captures.data[index].sh[0].rgb);
+		sh_sum += c[1] * hvec3(lightmap_captures.data[index].sh[1].rgb) * wnormal.y;
+		sh_sum += c[1] * hvec3(lightmap_captures.data[index].sh[2].rgb) * wnormal.z;
+		sh_sum += c[1] * hvec3(lightmap_captures.data[index].sh[3].rgb) * wnormal.x;
+		sh_sum += c[2] * hvec3(lightmap_captures.data[index].sh[4].rgb) * (wnormal.x * wnormal.y);
+		sh_sum += c[2] * hvec3(lightmap_captures.data[index].sh[5].rgb) * (wnormal.y * wnormal.z);
+		sh_sum += c[3] * hvec3(lightmap_captures.data[index].sh[6].rgb) * (half(3.0) * wnormal.z * wnormal.z - half(1.0));
+		sh_sum += c[2] * hvec3(lightmap_captures.data[index].sh[7].rgb) * (wnormal.x * wnormal.z);
+		sh_sum += c[4] * hvec3(lightmap_captures.data[index].sh[8].rgb) * (wnormal.x * wnormal.x - wnormal.y * wnormal.y);
+		ambient_light += sh_sum * norm;
 
 	} else if (bool(instances.data[draw_call.instance_index].flags & INSTANCE_FLAGS_USE_LIGHTMAP)) { // has actual lightmap
 		bool uses_sh = bool(instances.data[draw_call.instance_index].flags & INSTANCE_FLAGS_USE_SH_LIGHTMAP);
@@ -1854,11 +1856,7 @@ void main() {
 			hvec3 n = hvec3(normalize(normal_xform * indirect_normal));
 			half exposure_normalization = half(lightmaps.data[ofs].exposure_normalization);
 
-			hvec3 sh_light = lm_light_l0;
-			sh_light += lm_light_l1n1 * n.y * lm_light_l0 * half(4.0);
-			sh_light += lm_light_l1_0 * n.z * lm_light_l0 * half(4.0);
-			sh_light += lm_light_l1p1 * n.x * lm_light_l0 * half(4.0);
-			sh_light *= exposure_normalization;
+			hvec3 sh_light = lm_light_l0 * (hvec3(1.0) + (lm_light_l1n1 * n.y + lm_light_l1_0 * n.z + lm_light_l1p1 * n.x) * half(4.0)) * exposure_normalization;
 			ambient_light += sh_light;
 
 			if (sc_use_lightmap_specular()) {
@@ -1869,22 +1867,21 @@ void main() {
 						dot(vec3(lm_light_l0 * lm_light_l1p1), luminance_weights),
 						dot(vec3(lm_light_l0 * lm_light_l1n1), luminance_weights),
 						dot(vec3(lm_light_l0 * lm_light_l1_0), luminance_weights));
-				float l1_len = length(l1);
+				float l1_len2 = dot(l1, l1);
 				float l0_luminance = dot(vec3(lm_light_l0), luminance_weights);
 
-				if (l1_len > 1e-5 && l0_luminance > 1e-5) {
-					vec3 lightmap_direction = l1 / l1_len;
+				if (l1_len2 > 1e-10 && l0_luminance > 1e-5) {
+					float inv_l1 = inversesqrt(l1_len2);
+					float l1_len = l1_len2 * inv_l1;
+					vec3 lightmap_direction = l1 * inv_l1;
 					vec3 L_view_highp = normalize(lightmap_direction * normal_xform);
 					float NdotL = max(dot(vec3(normal), L_view_highp), 0.0);
 
 					if (NdotL > 1e-4) {
 						vec3 specular_lightmap_normal = normalize(normal_xform * vec3(normal));
-						vec3 specular_irradiance = vec3(lm_light_l0);
-						specular_irradiance += vec3(lm_light_l0 * lm_light_l1n1) * specular_lightmap_normal.y * 4.0;
-						specular_irradiance += vec3(lm_light_l0 * lm_light_l1_0) * specular_lightmap_normal.z * 4.0;
-						specular_irradiance += vec3(lm_light_l0 * lm_light_l1p1) * specular_lightmap_normal.x * 4.0;
+						vec3 specular_irradiance = vec3(lm_light_l0) * (vec3(1.0) + (vec3(lm_light_l1n1) * specular_lightmap_normal.y + vec3(lm_light_l1_0) * specular_lightmap_normal.z + vec3(lm_light_l1p1) * specular_lightmap_normal.x) * 4.0);
 						specular_irradiance *= lightmaps.data[ofs].exposure_normalization;
-						hvec3 specular_light_color = hvec3(max(specular_irradiance, vec3(0.0)) / max(NdotL, 0.1));
+						hvec3 specular_light_color = hvec3(max(specular_irradiance, vec3(0.0)) * (1.0 / max(NdotL, 0.1)));
 
 						hvec3 f0 = F0(metallic, specular, albedo);
 
@@ -1946,7 +1943,8 @@ void main() {
 #endif
 		hvec3 ref_vec = normalize(reflect(-view, bent_normal));
 		// Interpolate between mirror and rough reflection by using linear_roughness * linear_roughness.
-		ref_vec = mix(ref_vec, bent_normal, roughness * roughness * roughness * roughness);
+		half r2 = roughness * roughness;
+		ref_vec = mix(ref_vec, bent_normal, r2 * r2);
 
 		uvec2 reflection_indices = instances.data[draw_call.instance_index].reflection_probes;
 		for (uint i = 0; i < reflection_probe_count; i++) {
@@ -2028,8 +2026,7 @@ void main() {
 #endif
 #endif
 #else // BENT_NORMAL_MAP_USED
-	half specular_occlusion = (ambient_light.r * half(0.3) + ambient_light.g * half(0.59) + ambient_light.b * half(0.11)) * half(2.0); // Luminance of ambient light.
-	specular_occlusion = min(specular_occlusion * half(4.0), half(1.0)); // This multiplication preserves speculars on bright areas.
+	half specular_occlusion = min(dot(ambient_light, hvec3(0.3, 0.59, 0.11)) * half(8.0), half(1.0));
 
 	half reflective_f = (half(1.0) - roughness) * metallic;
 	// 10.0 is a magic number, it gives the intended effect in most scenarios.
@@ -2211,46 +2208,47 @@ void main() {
 						blur_factor = directional_lights.data[i].shadow_split_offsets.x / directional_lights.data[i].shadow_split_offsets.w;
 					}
 
-					pssm_coord /= pssm_coord.w;
+					pssm_coord *= (1.0 / pssm_coord.w);
 
 					bool blend_split = sc_directional_light_blend_split(i);
 					float blend_split_weight = blend_split ? 1.0f : 0.0f;
 					shadow = half(sample_directional_pcf_shadow(directional_shadow_atlas, scene_data.directional_shadow_pixel_size * directional_lights.data[i].soft_shadow_scale * (blur_factor + (1.0 - blur_factor) * blend_split_weight), pssm_coord, scene_data.taa_frame_count));
 
 					if (blend_split) {
-						half pssm_blend;
-						float blur_factor2;
+						half pssm_blend = half(0.0);
+						float blur_factor2 = 1.0;
 
 						if (depth_z < directional_lights.data[i].shadow_split_offsets.x) {
-							vec4 v = vec4(vertex, 1.0);
-							BIAS_FUNC(v, 1)
-							pssm_coord = (directional_lights.data[i].shadow_matrix2 * v);
-							pssm_blend = half(smoothstep(directional_lights.data[i].shadow_split_offsets.x - directional_lights.data[i].shadow_split_offsets.x * 0.1, directional_lights.data[i].shadow_split_offsets.x, depth_z));
-							// Adjust shadow blur with reference to the first split to reduce discrepancy between shadow splits.
-							blur_factor2 = directional_lights.data[i].shadow_split_offsets.x / directional_lights.data[i].shadow_split_offsets.y;
+							pssm_blend = half(smoothstep(directional_lights.data[i].shadow_split_offsets.x * 0.9, directional_lights.data[i].shadow_split_offsets.x, depth_z));
+							if (pssm_blend > half(0.0)) {
+								vec4 v = vec4(vertex, 1.0);
+								BIAS_FUNC(v, 1)
+								pssm_coord = (directional_lights.data[i].shadow_matrix2 * v);
+								blur_factor2 = directional_lights.data[i].shadow_split_offsets.x / directional_lights.data[i].shadow_split_offsets.y;
+							}
 						} else if (depth_z < directional_lights.data[i].shadow_split_offsets.y) {
-							vec4 v = vec4(vertex, 1.0);
-							BIAS_FUNC(v, 2)
-							pssm_coord = (directional_lights.data[i].shadow_matrix3 * v);
-							pssm_blend = half(smoothstep(directional_lights.data[i].shadow_split_offsets.y - directional_lights.data[i].shadow_split_offsets.y * 0.1, directional_lights.data[i].shadow_split_offsets.y, depth_z));
-							// Adjust shadow blur with reference to the first split to reduce discrepancy between shadow splits.
-							blur_factor2 = directional_lights.data[i].shadow_split_offsets.x / directional_lights.data[i].shadow_split_offsets.z;
+							pssm_blend = half(smoothstep(directional_lights.data[i].shadow_split_offsets.y * 0.9, directional_lights.data[i].shadow_split_offsets.y, depth_z));
+							if (pssm_blend > half(0.0)) {
+								vec4 v = vec4(vertex, 1.0);
+								BIAS_FUNC(v, 2)
+								pssm_coord = (directional_lights.data[i].shadow_matrix3 * v);
+								blur_factor2 = directional_lights.data[i].shadow_split_offsets.x / directional_lights.data[i].shadow_split_offsets.z;
+							}
 						} else if (depth_z < directional_lights.data[i].shadow_split_offsets.z) {
-							vec4 v = vec4(vertex, 1.0);
-							BIAS_FUNC(v, 3)
-							pssm_coord = (directional_lights.data[i].shadow_matrix4 * v);
-							pssm_blend = half(smoothstep(directional_lights.data[i].shadow_split_offsets.z - directional_lights.data[i].shadow_split_offsets.z * 0.1, directional_lights.data[i].shadow_split_offsets.z, depth_z));
-							// Adjust shadow blur with reference to the first split to reduce discrepancy between shadow splits.
-							blur_factor2 = directional_lights.data[i].shadow_split_offsets.x / directional_lights.data[i].shadow_split_offsets.w;
-						} else {
-							pssm_blend = half(0.0); //if no blend, same coord will be used (divide by z will result in same value, and already cached)
-							blur_factor2 = 1.0;
+							pssm_blend = half(smoothstep(directional_lights.data[i].shadow_split_offsets.z * 0.9, directional_lights.data[i].shadow_split_offsets.z, depth_z));
+							if (pssm_blend > half(0.0)) {
+								vec4 v = vec4(vertex, 1.0);
+								BIAS_FUNC(v, 3)
+								pssm_coord = (directional_lights.data[i].shadow_matrix4 * v);
+								blur_factor2 = directional_lights.data[i].shadow_split_offsets.x / directional_lights.data[i].shadow_split_offsets.w;
+							}
 						}
 
-						pssm_coord /= pssm_coord.w;
-
-						half shadow2 = half(sample_directional_pcf_shadow(directional_shadow_atlas, scene_data.directional_shadow_pixel_size * directional_lights.data[i].soft_shadow_scale * (blur_factor2 + (1.0 - blur_factor2) * blend_split_weight), pssm_coord, scene_data.taa_frame_count));
-						shadow = mix(shadow, shadow2, pssm_blend);
+						if (pssm_blend > half(0.0)) {
+							pssm_coord *= (1.0 / pssm_coord.w);
+							half shadow2 = half(sample_directional_pcf_shadow(directional_shadow_atlas, scene_data.directional_shadow_pixel_size * directional_lights.data[i].soft_shadow_scale * (blur_factor2 + (1.0 - blur_factor2) * blend_split_weight), pssm_coord, scene_data.taa_frame_count));
+							shadow = mix(shadow, shadow2, pssm_blend);
+						}
 					}
 
 #ifdef USE_LIGHTMAP
@@ -2498,23 +2496,17 @@ void main() {
 
 #else // MODE_RENDER_DEPTH
 
-	// multiply by albedo
+	half one_m_metallic = half(1.0) - metallic;
 #ifdef DIRECT_DIFFUSE_WEIGHTED
-	diffuse_light *= hvec3(direct_diffuse_weight_highp);
+	diffuse_light *= hvec3(direct_diffuse_weight_highp) * ao;
 #else
-	diffuse_light *= albedo; // ambient must be multiplied by albedo at the end
+	diffuse_light *= albedo * (ao * one_m_metallic);
 #endif
 
-	// apply direct light AO
-	diffuse_light *= ao;
 	direct_specular_light *= ao;
 
-	// apply metallic
-#ifndef DIRECT_DIFFUSE_WEIGHTED
-	diffuse_light *= half(1.0) - metallic;
-#endif
 #ifndef INDIRECT_DIFFUSE_WEIGHT_USED
-	ambient_light *= half(1.0) - metallic;
+	ambient_light *= one_m_metallic;
 #endif
 
 #ifdef MODE_MULTIPLE_RENDER_TARGETS
@@ -2534,7 +2526,7 @@ void main() {
 
 #ifndef FOG_DISABLED
 	diffuse_buffer.rgb = mix(diffuse_buffer.rgb, fog.rgb, fog.a);
-	specular_buffer.rgb = mix(specular_buffer.rgb, vec3(0.0), fog.a);
+	specular_buffer.rgb *= (1.0 - fog.a);
 #endif // !FOG_DISABLED
 
 #else //MODE_MULTIPLE_RENDER_TARGETS

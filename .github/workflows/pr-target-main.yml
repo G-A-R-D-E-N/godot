@@ -5,6 +5,7 @@ on:
     types: [opened, edited, synchronize, reopened, ready_for_review]
 
 permissions:
+  contents: read
   pull-requests: read
 
 jobs:
@@ -18,3 +19,22 @@ jobs:
             exit 1
           fi
           echo "OK: PR targets main."
+
+  changelog-entry:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out trusted changelog checker from base commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+
+      - name: Self-test changelog checker
+        run: python3 -I -B misc/scripts/test_check_changelog.py
+
+      - name: Require timestamped CHANGELOG.md entry
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: python3 -I -B misc/scripts/check_changelog.py --repo "$REPO" --pr "$PR_NUMBER"

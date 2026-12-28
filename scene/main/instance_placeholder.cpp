@@ -233,6 +233,9 @@ Node *InstancePlaceholder::try_get_node(InstancePlaceholder *p_placeholder, Node
 Dictionary InstancePlaceholder::get_stored_values(bool p_with_order) {
 	Dictionary ret;
 	PackedStringArray order;
+	if (p_with_order) {
+		order.reserve(stored_values.size());
+	}
 
 	for (const PropSet &E : stored_values) {
 		ret[E.name] = E.value;

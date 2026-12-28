@@ -81,6 +81,7 @@ bool SplineIK3D::_get(const StringName &p_path, Variant &r_ret) const {
 
 void SplineIK3D::_get_property_list(List<PropertyInfo> *p_list) const {
 	LocalVector<PropertyInfo> props;
+	props.reserve(settings.size() * 4);
 	for (uint32_t i = 0; i < settings.size(); i++) {
 		String path = "settings/" + itos(i) + "/";
 		props.push_back(PropertyInfo(Variant::NODE_PATH, path + "path_3d", PROPERTY_HINT_NODE_PATH_VALID_TYPES, "Path3D"));

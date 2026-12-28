@@ -41,24 +41,32 @@
 #include "servers/rendering/rendering_server.h"
 
 void VoxelGIData::_set_data(const Dictionary &p_data) {
-	ERR_FAIL_COND(!p_data.has("bounds"));
-	ERR_FAIL_COND(!p_data.has("octree_size"));
-	ERR_FAIL_COND(!p_data.has("octree_cells"));
-	ERR_FAIL_COND(!p_data.has("octree_data"));
-	ERR_FAIL_COND(!p_data.has("octree_df") && !p_data.has("octree_df_png"));
-	ERR_FAIL_COND(!p_data.has("level_counts"));
-	ERR_FAIL_COND(!p_data.has("to_cell_xform"));
+	const Variant *bounds_var = p_data.getptr("bounds");
+	ERR_FAIL_NULL(bounds_var);
+	const Variant *octree_size_var = p_data.getptr("octree_size");
+	ERR_FAIL_NULL(octree_size_var);
+	const Variant *octree_cells_var = p_data.getptr("octree_cells");
+	ERR_FAIL_NULL(octree_cells_var);
+	const Variant *octree_data_var = p_data.getptr("octree_data");
+	ERR_FAIL_NULL(octree_data_var);
+	const Variant *octree_df_var = p_data.getptr("octree_df");
+	const Variant *octree_df_png_var = octree_df_var ? nullptr : p_data.getptr("octree_df_png");
+	ERR_FAIL_COND(!octree_df_var && !octree_df_png_var);
+	const Variant *level_counts_var = p_data.getptr("level_counts");
+	ERR_FAIL_NULL(level_counts_var);
+	const Variant *to_cell_xform_var = p_data.getptr("to_cell_xform");
+	ERR_FAIL_NULL(to_cell_xform_var);
 
-	AABB bounds_new = p_data["bounds"];
-	Vector3 octree_size_new = p_data["octree_size"];
-	Vector<uint8_t> octree_cells = p_data["octree_cells"];
-	Vector<uint8_t> octree_data = p_data["octree_data"];
+	AABB bounds_new = *bounds_var;
+	Vector3 octree_size_new = *octree_size_var;
+	Vector<uint8_t> octree_cells = *octree_cells_var;
+	Vector<uint8_t> octree_data = *octree_data_var;
 
 	Vector<uint8_t> octree_df;
-	if (p_data.has("octree_df")) {
-		octree_df = p_data["octree_df"];
-	} else if (p_data.has("octree_df_png")) {
-		Vector<uint8_t> octree_df_png = p_data["octree_df_png"];
+	if (octree_df_var) {
+		octree_df = *octree_df_var;
+	} else if (octree_df_png_var) {
+		Vector<uint8_t> octree_df_png = *octree_df_png_var;
 		Ref<Image> img;
 		img.instantiate();
 		Error err = img->load_png_from_buffer(octree_df_png);
@@ -66,8 +74,8 @@ void VoxelGIData::_set_data(const Dictionary &p_data) {
 		ERR_FAIL_COND(img->get_format() != Image::FORMAT_L8);
 		octree_df = img->get_data();
 	}
-	Vector<int> octree_levels = p_data["level_counts"];
-	Transform3D to_cell_xform_new = p_data["to_cell_xform"];
+	Vector<int> octree_levels = *level_counts_var;
+	Transform3D to_cell_xform_new = *to_cell_xform_var;
 
 	allocate(to_cell_xform_new, bounds_new, octree_size_new, octree_cells, octree_data, octree_df, octree_levels);
 }

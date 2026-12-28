@@ -252,8 +252,8 @@ void ShaderGLES3::_build_variant_code(StringBuilder &builder, uint32_t p_variant
 				builder.append(String::utf8(p_version->fragment_globals.get_data())); // fragment globals
 			} break;
 			case StageTemplate::Chunk::TYPE_CODE: {
-				if (p_version->code_sections.has(chunk.code)) {
-					builder.append(String::utf8(p_version->code_sections[chunk.code].get_data()));
+				if (const CharString *code = p_version->code_sections.getptr(chunk.code)) {
+					builder.append(String::utf8(code->get_data()));
 				}
 			} break;
 			case StageTemplate::Chunk::TYPE_TEXT: {

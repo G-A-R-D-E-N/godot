@@ -23,13 +23,10 @@ public partial class ShutdownTrackerProbe : Node
     private static void BlockFinalizers() => _ = new FinalizerGate();
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static (WeakReference Short, WeakReference Long, WeakReference<GodotObject> Tracked) MakeResource(bool running)
+    private static (WeakReference Short, WeakReference Long, TrackerEntry Tracked) MakeResource(bool running)
     {
         GodotObject resource = running ? new RunningFinalizerResource() : new BoxShape3D();
-        var field = typeof(GodotObject).GetField("_weakReferenceToSelf", BindingFlags.NonPublic | BindingFlags.Instance);
-        var tracked = (WeakReference<GodotObject>?)field?.GetValue(resource)
-            ?? throw new Exception("GodotObject tracker reference unavailable.");
-        return (new WeakReference(resource, false), new WeakReference(resource, true), tracked);
+        return (new WeakReference(resource, false), new WeakReference(resource, true), new TrackerEntry(resource));
     }
 
     public override void _Ready()
@@ -159,7 +156,7 @@ public partial class ShutdownTrackerProbe : Node
             if (running && !Entered.Wait(TimeSpan.FromSeconds(5))) throw new Exception("Resource finalizer did not enter.");
             if (observation.Short.IsAlive || !observation.Long.IsAlive)
                 throw new Exception("Expected cleared short reference and pending long-reference target.");
-            GD.Print("TRACKING " + observation.Tracked.TryGetTarget(out _));
+            GD.Print("TRACKING " + observation.Tracked.IsPresent);
             GD.Print(running ? "READY running finalizer held before base disposal." : "READY queued finalizer held.");
             if (args.Contains("--release-before-quit"))
             {

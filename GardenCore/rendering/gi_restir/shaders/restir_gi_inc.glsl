@@ -269,7 +269,7 @@ layout(set = 0, binding = 23, std430) restrict writeonly buffer PassStatsBuffer 
 }
 pass_stats;
 float g_stats[PS_STRIDE];
-shared float partial_ps[64 * PS_STRIDE];
+shared float partial_ps[64];
 #endif
 
 #ifdef MODE_VALIDATE
@@ -476,7 +476,7 @@ float rs_luma(vec3 p_color) {
 }
 
 bool rs_finite3(vec3 p_value) {
-	return !(any(isnan(p_value)) || any(isinf(p_value)));
+	return all(notEqual(floatBitsToUint(p_value) & uvec3(0x7F800000u), uvec3(0x7F800000u)));
 }
 
 mat3 rs_rot(vec4 a, vec4 b, vec4 c) {
@@ -492,16 +492,12 @@ vec3 rs_true_view(vec3 p_view, vec4 p_shift) {
 #define RS_ORIGIN_RASTER 0.00390625
 #define RS_FLOAT_EPSILON 1.1920929e-7
 
-void rs_pick_gap(vec3 p_view, vec4 p_tap, float p_side, inout vec3 r_best, inout float r_gap) {
+void rs_pick_gap(vec3 p_view, vec3 p_vdir, vec4 p_tap, float p_side, inout vec3 r_best, inout float r_gap) {
 	if (p_tap.w <= 0.5) {
 		return;
 	}
 	vec3 delta = (p_tap.xyz - p_view) * p_side;
-	float vl2 = dot(p_view, p_view);
-	if (!(vl2 > 1e-12)) {
-		return;
-	}
-	float gap = abs(dot(delta, p_view * inversesqrt(vl2)));
+	float gap = abs(dot(delta, p_vdir));
 	if (gap < r_gap) {
 		r_gap = gap;
 		r_best = delta;
@@ -513,10 +509,19 @@ vec3 rs_origin_offset_vector(vec3 p_view, vec3 p_anchor_position, vec3 p_view_no
 	vec3 best_y = vec3(0.0);
 	float gap_x = 1e30;
 	float gap_y = 1e30;
-	rs_pick_gap(p_view, p_left, -1.0, best_x, gap_x);
-	rs_pick_gap(p_view, p_right, 1.0, best_x, gap_x);
-	rs_pick_gap(p_view, p_up, -1.0, best_y, gap_y);
-	rs_pick_gap(p_view, p_down, 1.0, best_y, gap_y);
+	float vl2 = dot(p_view, p_view);
+	float view_distance;
+	if (vl2 > 1e-12) {
+		float inv_vl = inversesqrt(vl2);
+		vec3 vdir = p_view * inv_vl;
+		view_distance = vl2 * inv_vl;
+		rs_pick_gap(p_view, vdir, p_left, -1.0, best_x, gap_x);
+		rs_pick_gap(p_view, vdir, p_right, 1.0, best_x, gap_x);
+		rs_pick_gap(p_view, vdir, p_up, -1.0, best_y, gap_y);
+		rs_pick_gap(p_view, vdir, p_down, 1.0, best_y, gap_y);
+	} else {
+		view_distance = sqrt(vl2);
+	}
 	float footprint = max(length(best_x), length(best_y));
 	vec3 direction = p_world_normal;
 	if (gap_x < 1e29 && gap_y < 1e29) {
@@ -535,7 +540,6 @@ vec3 rs_origin_offset_vector(vec3 p_view, vec3 p_anchor_position, vec3 p_view_no
 		}
 	}
 	float anchor_extent = max(abs(p_anchor_position.x), max(abs(p_anchor_position.y), abs(p_anchor_position.z)));
-	float view_distance = length(p_view);
 	float error = RS_FLOAT_EPSILON * (RS_ORIGIN_VIEW_ULPS * view_distance + RS_ORIGIN_ANCHOR_ULPS * anchor_extent) + footprint * RS_ORIGIN_RASTER;
 	return direction * max(rf.origin_scale * error, rf.origin_floor * view_distance);
 }
@@ -647,21 +651,22 @@ float rs_shift_jacobian(Reservoir s, vec3 p_xq, vec3 p_xr, out uint r_reason, ou
 	}
 	vec3 dq = p_xq - s.xs;
 	vec3 dr = p_xr - s.xs;
-	float lq = length(dq);
-	float lr = length(dr);
-	if (lq < rf.d_min || lr < rf.d_min) {
+	float lq2 = dot(dq, dq);
+	float lr2 = dot(dr, dr);
+	float d_min2 = rf.d_min * rf.d_min;
+	if (lq2 < d_min2 || lr2 < d_min2) {
 		r_reason = REJ_DISTANCE;
 		r_kind = KIND_DIST;
 		return 0.0;
 	}
-	float cq = dot(s.ns, dq) / lq;
-	float cr = dot(s.ns, dr) / lr;
+	float cq = dot(s.ns, dq) * inversesqrt(lq2);
+	float cr = dot(s.ns, dr) * inversesqrt(lr2);
 	if (cq < rf.cos_min || cr < rf.cos_min) {
 		r_reason = REJ_JACOBIAN;
 		r_kind = KIND_COS;
 		return 0.0;
 	}
-	float jac = (cr / cq) * (lq * lq) / (lr * lr);
+	float jac = (cr / cq) * (lq2 / lr2);
 	if (!(jac >= 1.0 / rf.jac_max && jac <= rf.jac_max)) {
 		r_reason = REJ_JACOBIAN;
 		r_kind = KIND_JAC;
@@ -686,7 +691,6 @@ float rs_jacobian_raw(Reservoir s, vec3 p_xq, vec3 p_xr) {
 #ifdef RESTIR_RAYS
 bool rs_visible(vec3 p_origin, Reservoir s) {
 	vec3 origin = p_origin;
-	RaySceneHit hit;
 #ifdef RS_ALPHA_SEED
 	uint sky_seed = s.tag;
 	uint seed = s.tag;
@@ -697,7 +701,7 @@ bool rs_visible(vec3 p_origin, Reservoir s) {
 	uint seed = ray_scene_hash(pixel_seed + 0x1f83d9abu);
 #endif
 	if (rs_is_sky(s)) {
-		return !ray_scene_trace(origin, s.xs, rf.sky_distance, true, true, sky_seed, hit);
+		return !ray_scene_trace_occluded_near(origin, s.xs, rf.sky_distance, true, 0u, RAY_SCENE_ALL_CASTERS, sky_seed, 0.0);
 	}
 	vec3 delta = s.xs - origin;
 	float dist = length(delta);
@@ -705,7 +709,7 @@ bool rs_visible(vec3 p_origin, Reservoir s) {
 	if (dist <= eps) {
 		return true;
 	}
-	return !ray_scene_trace(origin, delta / dist, dist - eps, true, true, seed, hit);
+	return !ray_scene_trace_occluded_near(origin, delta / dist, dist - eps, true, 0u, RAY_SCENE_ALL_CASTERS, seed, 0.0);
 }
 #else
 bool rs_visible(vec3 p_origin, Reservoir s) {

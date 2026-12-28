@@ -75,17 +75,20 @@ void CameraServer::set_monitoring_feeds(bool p_monitoring_feeds) {
 int CameraServer::get_free_id() {
 	bool id_exists = true;
 	int newid = 0;
+	const int feed_count = feeds.size();
+	const Ref<CameraFeed> *feeds_ptr = feeds.ptr();
 
 	// find a free id
 	while (id_exists) {
 		newid++;
 		id_exists = false;
-		for (int i = 0; i < feeds.size() && !id_exists; i++) {
-			if (feeds[i]->get_id() == newid) {
+		for (int i = 0; i < feed_count; i++) {
+			if (feeds_ptr[i]->get_id() == newid) {
 				id_exists = true;
-			};
-		};
-	};
+				break;
+			}
+		}
+	}
 
 	return newid;
 }
@@ -93,11 +96,13 @@ int CameraServer::get_free_id() {
 int CameraServer::get_feed_index(int p_id) {
 	ERR_FAIL_COND_V_MSG(!monitoring_feeds, -1, "CameraServer is not actively monitoring feeds; call set_monitoring_feeds(true) first.");
 
-	for (int i = 0; i < feeds.size(); i++) {
-		if (feeds[i]->get_id() == p_id) {
+	const int feed_count = feeds.size();
+	const Ref<CameraFeed> *feeds_ptr = feeds.ptr();
+	for (int i = 0; i < feed_count; i++) {
+		if (feeds_ptr[i]->get_id() == p_id) {
 			return i;
-		};
-	};
+		}
+	}
 
 	return -1;
 }
@@ -127,8 +132,10 @@ void CameraServer::add_feed(const Ref<CameraFeed> &p_feed) {
 }
 
 void CameraServer::remove_feed(const Ref<CameraFeed> &p_feed) {
-	for (int i = 0; i < feeds.size(); i++) {
-		if (feeds[i] == p_feed) {
+	const int feed_count = feeds.size();
+	const Ref<CameraFeed> *feeds_ptr = feeds.ptr();
+	for (int i = 0; i < feed_count; i++) {
+		if (feeds_ptr[i] == p_feed) {
 			int feed_id = p_feed->get_id();
 
 			print_verbose("CameraServer: Removed camera " + p_feed->get_name() + " with ID " + itos(feed_id) + " and position " + itos(p_feed->get_position()));
@@ -158,12 +165,13 @@ int CameraServer::get_feed_count() {
 TypedArray<CameraFeed> CameraServer::get_feeds() {
 	ERR_FAIL_COND_V_MSG(!monitoring_feeds, {}, "CameraServer is not actively monitoring feeds; call set_monitoring_feeds(true) first.");
 	TypedArray<CameraFeed> return_feeds;
-	int cc = get_feed_count();
+	const int cc = feeds.size();
+	const Ref<CameraFeed> *feeds_ptr = feeds.ptr();
 	return_feeds.resize(cc);
 
-	for (int i = 0; i < feeds.size(); i++) {
-		return_feeds[i] = get_feed(i);
-	};
+	for (int i = 0; i < cc; i++) {
+		return_feeds[i] = feeds_ptr[i];
+	}
 
 	return return_feeds;
 }
@@ -173,9 +181,7 @@ RID CameraServer::feed_texture(int p_id, CameraServer::FeedImage p_texture) {
 	int index = get_feed_index(p_id);
 	ERR_FAIL_COND_V(index == -1, RID());
 
-	Ref<CameraFeed> feed = get_feed(index);
-
-	return feed->get_texture(p_texture);
+	return feeds[index]->get_texture(p_texture);
 }
 
 CameraServer::CameraServer() {

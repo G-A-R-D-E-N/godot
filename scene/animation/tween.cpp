@@ -659,16 +659,14 @@ bool PropertyTweener::step(double &r_delta) {
 		do_continue_delayed = false;
 	}
 
-	Ref<Tween> tween = _get_tween();
-
 	double time = MIN(elapsed_time - delay, duration);
 	if (time < duration) {
 		if (custom_method.is_valid()) {
-			const Variant t = tween->interpolate_variant(0.0, 1.0, time, duration, trans_type, ease_type);
+			const Variant t = Tween::interpolate_variant(0.0, 1.0, time, duration, trans_type, ease_type);
 			double result = _get_custom_interpolated_value(t);
 			target_instance->set_indexed(property, Animation::interpolate_variant(initial_val, final_val, result));
 		} else {
-			target_instance->set_indexed(property, tween->interpolate_variant(initial_val, delta_val, time, duration, trans_type, ease_type));
+			target_instance->set_indexed(property, Tween::interpolate_variant(initial_val, delta_val, time, duration, trans_type, ease_type));
 		}
 		r_delta = 0;
 		return true;
@@ -829,23 +827,20 @@ bool MethodTweener::step(double &r_delta) {
 		return true;
 	}
 
-	Ref<Tween> tween = _get_tween();
-
 	Variant current_val;
 	double time = MIN(elapsed_time - delay, duration);
 	if (time < duration) {
-		current_val = tween->interpolate_variant(initial_val, delta_val, time, duration, trans_type, ease_type);
+		current_val = Tween::interpolate_variant(initial_val, delta_val, time, duration, trans_type, ease_type);
 	} else {
 		current_val = final_val;
 	}
-	const Variant **argptr = (const Variant **)alloca(sizeof(Variant *));
-	argptr[0] = &current_val;
+	const Variant *argptr = &current_val;
 
 	Variant result;
 	Callable::CallError ce;
-	callback.callp(argptr, 1, result, ce);
+	callback.callp(&argptr, 1, result, ce);
 	if (ce.error != Callable::CallError::CALL_OK) {
-		ERR_FAIL_V_MSG(false, "Error calling method from MethodTweener: " + Variant::get_callable_error_text(callback, argptr, 1, ce) + ".");
+		ERR_FAIL_V_MSG(false, "Error calling method from MethodTweener: " + Variant::get_callable_error_text(callback, &argptr, 1, ce) + ".");
 	}
 
 	if (time < duration) {

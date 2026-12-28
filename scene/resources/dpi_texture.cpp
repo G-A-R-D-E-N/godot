@@ -160,8 +160,8 @@ void DPITexture::set_color_map(const Dictionary &p_color_map) {
 	}
 	color_map = p_color_map;
 	cmap.clear();
-	for (const Variant *E = color_map.next(); E; E = color_map.next(E)) {
-		cmap[*E] = color_map[*E];
+	for (const KeyValue<Variant, Variant> &kv : color_map) {
+		cmap[kv.key] = kv.value;
 	}
 	_update_texture();
 }
@@ -212,15 +212,17 @@ RID DPITexture::_ensure_scale(double p_scale) const {
 RID DPITexture::_load_at_scale(double p_scale, bool p_set_size) const {
 	Ref<Image> img;
 	img.instantiate();
+	const double scaled = p_scale * base_scale;
 #ifdef MODULE_SVG_ENABLED
-	const bool upsample = !Math::is_equal_approx(Math::round(p_scale * base_scale), p_scale * base_scale);
+	const bool upsample = !Math::is_equal_approx(Math::round(scaled), scaled);
 
-	Error err = ImageLoaderSVG::create_image_from_string(img, source, p_scale * base_scale, upsample, cmap);
+	Error err = ImageLoaderSVG::create_image_from_string(img, source, scaled, upsample, cmap);
 	if (err != OK) {
 		return RID();
 	}
 #else
-	img = Image::create_empty(Math::round(16 * p_scale * base_scale), Math::round(16 * p_scale * base_scale), false, Image::FORMAT_RGBA8);
+	const int empty_dim = Math::round(16 * scaled);
+	img = Image::create_empty(empty_dim, empty_dim, false, Image::FORMAT_RGBA8);
 #endif
 	if (saturation != 1.0) {
 		img->adjust_bcs(1.0, 1.0, saturation);
@@ -255,20 +257,22 @@ RID DPITexture::_load_at_scale(double p_scale, bool p_set_size) const {
 		current_size.y = img->get_height();
 	}
 
-	RID rid = RenderingServer::get_singleton()->texture_2d_create(img);
-	RenderingServer::get_singleton()->texture_set_size_override(rid, current_size.x, current_size.y);
+	RenderingServer *rs = RenderingServer::get_singleton();
+	RID rid = rs->texture_2d_create(img);
+	rs->texture_set_size_override(rid, current_size.x, current_size.y);
 	return rid;
 }
 
 void DPITexture::_clear() {
-	for (KeyValue<double, RID> &tx : texture_cache) {
+	RenderingServer *rs = RenderingServer::get_singleton();
+	for (const KeyValue<double, RID> &tx : texture_cache) {
 		if (tx.value.is_valid()) {
-			RenderingServer::get_singleton()->free_rid(tx.value);
+			rs->free_rid(tx.value);
 		}
 	}
 	texture_cache.clear();
 	if (base_texture.is_valid()) {
-		RenderingServer::get_singleton()->free_rid(base_texture);
+		rs->free_rid(base_texture);
 	}
 	base_texture = RID();
 	alpha_cache.unref();
@@ -337,8 +341,9 @@ bool DPITexture::is_pixel_opaque(int p_x, int p_y) const {
 	}
 
 	if (alpha_cache.is_valid()) {
-		int aw = int(alpha_cache->get_size().width);
-		int ah = int(alpha_cache->get_size().height);
+		const Size2i alpha_size = alpha_cache->get_size();
+		const int aw = alpha_size.width;
+		const int ah = alpha_size.height;
 		if (aw == 0 || ah == 0) {
 			return true;
 		}
@@ -370,13 +375,14 @@ void DPITexture::set_size_override(const Size2i &p_size) {
 	if (size_override.y != 0) {
 		size.y = size_override.y;
 	}
-	for (KeyValue<double, RID> &tx : texture_cache) {
+	RenderingServer *rs = RenderingServer::get_singleton();
+	for (const KeyValue<double, RID> &tx : texture_cache) {
 		if (tx.value.is_valid()) {
-			RenderingServer::get_singleton()->texture_set_size_override(tx.value, size.x, size.y);
+			rs->texture_set_size_override(tx.value, size.x, size.y);
 		}
 	}
 	if (base_texture.is_valid()) {
-		RenderingServer::get_singleton()->texture_set_size_override(base_texture, size.x, size.y);
+		rs->texture_set_size_override(base_texture, size.x, size.y);
 	}
 
 	emit_changed();

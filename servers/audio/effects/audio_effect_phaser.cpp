@@ -34,49 +34,64 @@
 #include "servers/audio/audio_server.h"
 
 void AudioEffectPhaserInstance::process(const AudioFrame *p_src_frames, AudioFrame *p_dst_frames, int p_frame_count) {
-	float sampling_rate = AudioServer::get_singleton()->get_mix_rate();
+	const AudioEffectPhaser *cfg = base.ptr();
+	const float sampling_rate = AudioServer::get_singleton()->get_mix_rate();
+	const double half_sr = sampling_rate / 2.0;
 
-	float dmin = base->range_min / (sampling_rate / 2.0);
-	float dmax = base->range_max / (sampling_rate / 2.0);
+	const float dmin = cfg->range_min / half_sr;
+	const float dmax = cfg->range_max / half_sr;
+	const float d_half_span = (dmax - dmin) * 0.5f;
 
-	float increment = Math::TAU * (base->rate / sampling_rate);
+	const float increment = Math::TAU * (cfg->rate / sampling_rate);
+	const float feedback_val = cfg->feedback;
+	const float depth_val = cfg->depth;
+
+	float cur_phase = phase;
+	float h_left = h.left;
+	float h_right = h.right;
 
 	for (int i = 0; i < p_frame_count; i++) {
-		phase += increment;
+		cur_phase += increment;
 
-		while (phase >= Math::TAU) {
-			phase -= Math::TAU;
+		if (unlikely(cur_phase >= Math::TAU)) {
+			cur_phase -= (float)Math::TAU;
+			if (unlikely(cur_phase >= Math::TAU)) {
+				cur_phase = Math::fmod(cur_phase, (float)Math::TAU);
+			}
 		}
 
-		float d = dmin + (dmax - dmin) * ((std::sin(phase) + 1.f) / 2.f);
+		const float d = dmin + d_half_span * (std::sin(cur_phase) + 1.f);
 
-		//update filter coeffs
 		for (int j = 0; j < 6; j++) {
 			allpass[0][j].delay(d);
 			allpass[1][j].delay(d);
 		}
 
-		//calculate output
+		const float in_l = p_src_frames[i].left;
+		const float in_r = p_src_frames[i].right;
+
 		float y = allpass[0][0].update(
 				allpass[0][1].update(
 						allpass[0][2].update(
 								allpass[0][3].update(
 										allpass[0][4].update(
-												allpass[0][5].update(p_src_frames[i].left + h.left * base->feedback))))));
-		h.left = y;
-
-		p_dst_frames[i].left = p_src_frames[i].left + y * base->depth;
+												allpass[0][5].update(in_l + h_left * feedback_val))))));
+		h_left = y;
+		p_dst_frames[i].left = in_l + y * depth_val;
 
 		y = allpass[1][0].update(
 				allpass[1][1].update(
 						allpass[1][2].update(
 								allpass[1][3].update(
 										allpass[1][4].update(
-												allpass[1][5].update(p_src_frames[i].right + h.right * base->feedback))))));
-		h.right = y;
-
-		p_dst_frames[i].right = p_src_frames[i].right + y * base->depth;
+												allpass[1][5].update(in_r + h_right * feedback_val))))));
+		h_right = y;
+		p_dst_frames[i].right = in_r + y * depth_val;
 	}
+
+	phase = cur_phase;
+	h.left = h_left;
+	h.right = h_right;
 }
 
 Ref<AudioEffectInstance> AudioEffectPhaser::instantiate() {

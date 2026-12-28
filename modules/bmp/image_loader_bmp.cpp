@@ -168,7 +168,7 @@ Error ImageLoaderBMP::convert_to_image(Ref<Image> p_image,
 
 			// Palette data
 			Vector<uint8_t> palette_data;
-			palette_data.resize(color_table_size * 4);
+			palette_data.resize_uninitialized(color_table_size * 4);
 
 			uint8_t *palette_data_w = palette_data.ptrw();
 			uint8_t *pal = palette_data_w;
@@ -185,7 +185,7 @@ Error ImageLoaderBMP::convert_to_image(Ref<Image> p_image,
 			}
 			// Extend palette to image
 			Vector<uint8_t> extended_data;
-			extended_data.resize(data.size() * 4);
+			extended_data.resize_uninitialized(data.size() * 4);
 
 			uint8_t *ex_w = extended_data.ptrw();
 			uint8_t *dest = ex_w;
@@ -287,9 +287,11 @@ Error ImageLoaderBMP::load_image(Ref<Image> p_image, Ref<FileAccess> f, BitField
 
 			Vector<uint8_t> bmp_color_table;
 			// Color table is usually 4 bytes per color -> [B][G][R][0]
-			bmp_color_table.resize(color_table_size * 4);
-			uint8_t *bmp_color_table_w = bmp_color_table.ptrw();
-			f->get_buffer(bmp_color_table_w, color_table_size * 4);
+			if (color_table_size > 0) {
+				bmp_color_table.resize(color_table_size * 4);
+				uint8_t *bmp_color_table_w = bmp_color_table.ptrw();
+				f->get_buffer(bmp_color_table_w, color_table_size * 4);
+			}
 
 			f->seek(bmp_header.bmp_file_header.bmp_file_offset);
 

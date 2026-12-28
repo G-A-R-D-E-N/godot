@@ -45,7 +45,7 @@ void main() {
 	for (int i = 0; i < params.sample_count; i++) {
 		depth_avg += texelFetch(source_depth, pos, i).r;
 	}
-	depth_avg /= float(max(params.sample_count, 1));
+	depth_avg *= 1.0 / float(max(params.sample_count, 1));
 	imageStore(dest_depth, pos, vec4(depth_avg));
 
 #endif
@@ -101,75 +101,85 @@ void main() {
 		best_index = (group1.x < group1.y) ? 1 : 0; // Not much can be done here. Pick the sample closer to the camera.
 		best_depth = (best_index == 1) ? group1.y : group1.x;
 	} else if (params.sample_count == 4) {
-		vec4 freq = vec4(equal(group1, vec4(group1.x)));
-		freq += vec4(equal(group1, vec4(group1.y)));
-		freq += vec4(equal(group1, vec4(group1.z)));
-		freq += vec4(equal(group1, vec4(group1.w)));
+		if (all(equal(group1.yzw, group1.xxx))) {
+			best_index = 0;
+			best_depth = group1.x;
+		} else {
+			vec4 freq = vec4(equal(group1, vec4(group1.x)));
+			freq += vec4(equal(group1, vec4(group1.y)));
+			freq += vec4(equal(group1, vec4(group1.z)));
+			freq += vec4(equal(group1, vec4(group1.w)));
 
-		float min_f = freq.x;
-		best_index = 0;
-		if (freq.y < min_f) {
-			best_index = 1;
-			min_f = freq.y;
+			float min_f = freq.x;
+			best_index = 0;
+			if (freq.y < min_f) {
+				best_index = 1;
+				min_f = freq.y;
+			}
+			if (freq.z < min_f) {
+				best_index = 2;
+				min_f = freq.z;
+			}
+			if (freq.w < min_f) {
+				best_index = 3;
+			}
+			best_depth = group1[best_index];
 		}
-		if (freq.z < min_f) {
-			best_index = 2;
-			min_f = freq.z;
-		}
-		if (freq.w < min_f) {
-			best_index = 3;
-		}
-		best_depth = group1[best_index];
 	} else if (params.sample_count == 8) {
-		vec4 freq0 = vec4(equal(group1, vec4(group1.x)));
-		vec4 freq1 = vec4(equal(group2, vec4(group1.x)));
-		freq0 += vec4(equal(group1, vec4(group1.y)));
-		freq1 += vec4(equal(group2, vec4(group1.y)));
-		freq0 += vec4(equal(group1, vec4(group1.z)));
-		freq1 += vec4(equal(group2, vec4(group1.z)));
-		freq0 += vec4(equal(group1, vec4(group1.w)));
-		freq1 += vec4(equal(group2, vec4(group1.w)));
-		freq0 += vec4(equal(group1, vec4(group2.x)));
-		freq1 += vec4(equal(group2, vec4(group2.x)));
-		freq0 += vec4(equal(group1, vec4(group2.y)));
-		freq1 += vec4(equal(group2, vec4(group2.y)));
-		freq0 += vec4(equal(group1, vec4(group2.z)));
-		freq1 += vec4(equal(group2, vec4(group2.z)));
-		freq0 += vec4(equal(group1, vec4(group2.w)));
-		freq1 += vec4(equal(group2, vec4(group2.w)));
+		if (all(equal(group1.yzw, group1.xxx)) && all(equal(group2, group1.xxxx))) {
+			best_index = 0;
+			best_depth = group1.x;
+		} else {
+			vec4 freq0 = vec4(equal(group1, vec4(group1.x)));
+			vec4 freq1 = vec4(equal(group2, vec4(group1.x)));
+			freq0 += vec4(equal(group1, vec4(group1.y)));
+			freq1 += vec4(equal(group2, vec4(group1.y)));
+			freq0 += vec4(equal(group1, vec4(group1.z)));
+			freq1 += vec4(equal(group2, vec4(group1.z)));
+			freq0 += vec4(equal(group1, vec4(group1.w)));
+			freq1 += vec4(equal(group2, vec4(group1.w)));
+			freq0 += vec4(equal(group1, vec4(group2.x)));
+			freq1 += vec4(equal(group2, vec4(group2.x)));
+			freq0 += vec4(equal(group1, vec4(group2.y)));
+			freq1 += vec4(equal(group2, vec4(group2.y)));
+			freq0 += vec4(equal(group1, vec4(group2.z)));
+			freq1 += vec4(equal(group2, vec4(group2.z)));
+			freq0 += vec4(equal(group1, vec4(group2.w)));
+			freq1 += vec4(equal(group2, vec4(group2.w)));
 
-		float min_f0 = freq0.x;
-		int best_index0 = 0;
-		if (freq0.y < min_f0) {
-			best_index0 = 1;
-			min_f0 = freq0.y;
-		}
-		if (freq0.z < min_f0) {
-			best_index0 = 2;
-			min_f0 = freq0.z;
-		}
-		if (freq0.w < min_f0) {
-			best_index0 = 3;
-			min_f0 = freq0.w;
-		}
+			float min_f0 = freq0.x;
+			int best_index0 = 0;
+			if (freq0.y < min_f0) {
+				best_index0 = 1;
+				min_f0 = freq0.y;
+			}
+			if (freq0.z < min_f0) {
+				best_index0 = 2;
+				min_f0 = freq0.z;
+			}
+			if (freq0.w < min_f0) {
+				best_index0 = 3;
+				min_f0 = freq0.w;
+			}
 
-		float min_f1 = freq1.x;
-		int best_index1 = 4;
-		if (freq1.y < min_f1) {
-			best_index1 = 5;
-			min_f1 = freq1.y;
-		}
-		if (freq1.z < min_f1) {
-			best_index1 = 6;
-			min_f1 = freq1.z;
-		}
-		if (freq1.w < min_f1) {
-			best_index1 = 7;
-			min_f1 = freq1.w;
-		}
+			float min_f1 = freq1.x;
+			int best_index1 = 4;
+			if (freq1.y < min_f1) {
+				best_index1 = 5;
+				min_f1 = freq1.y;
+			}
+			if (freq1.z < min_f1) {
+				best_index1 = 6;
+				min_f1 = freq1.z;
+			}
+			if (freq1.w < min_f1) {
+				best_index1 = 7;
+				min_f1 = freq1.w;
+			}
 
-		best_index = min_f1 < min_f0 ? best_index1 : best_index0;
-		best_depth = (best_index < 4) ? group1[best_index] : group2[best_index - 4];
+			best_index = min_f1 < min_f0 ? best_index1 : best_index0;
+			best_depth = (best_index < 4) ? group1[best_index] : group2[best_index - 4];
+		}
 	} else {
 		best_depth = group1.x;
 	}

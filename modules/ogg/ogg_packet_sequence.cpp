@@ -35,8 +35,13 @@
 
 void OggPacketSequence::push_page(int64_t p_granule_pos, const Vector<PackedByteArray> &p_data) {
 	Vector<PackedByteArray> data_stored;
-	for (int i = 0; i < p_data.size(); i++) {
-		data_stored.push_back(p_data[i]);
+	const int data_count = p_data.size();
+	if (data_count > 0) {
+		data_stored.resize(data_count);
+		PackedByteArray *data_ptr = data_stored.ptrw();
+		for (int i = 0; i < data_count; i++) {
+			data_ptr[i] = p_data[i];
+		}
 	}
 	page_granule_positions.push_back(p_granule_pos);
 	page_data.push_back(data_stored);
@@ -79,8 +84,13 @@ void OggPacketSequence::set_packet_granule_positions(const PackedInt64Array &p_g
 
 PackedInt64Array OggPacketSequence::get_packet_granule_positions() const {
 	PackedInt64Array ret;
-	for (int64_t granule_pos : page_granule_positions) {
-		ret.push_back(granule_pos);
+	const int pos_count = page_granule_positions.size();
+	if (pos_count > 0) {
+		ret.resize(pos_count);
+		int64_t *ret_ptr = ret.ptrw();
+		for (int i = 0; i < pos_count; i++) {
+			ret_ptr[i] = page_granule_positions[i];
+		}
 	}
 	return ret;
 }

@@ -89,20 +89,18 @@ bool XRPositionalTracker::has_pose(const StringName &p_action_name) const {
 }
 
 Ref<XRPose> XRPositionalTracker::get_pose(const StringName &p_action_name) const {
-	Ref<XRPose> pose;
-
-	if (poses.has(p_action_name)) {
-		pose = poses[p_action_name];
+	if (const Ref<XRPose> *pose = poses.getptr(p_action_name)) {
+		return *pose;
 	}
 
-	return pose;
+	return Ref<XRPose>();
 }
 
 void XRPositionalTracker::invalidate_pose(const StringName &p_action_name) {
 	// only update this if we were tracking this pose
-	if (poses.has(p_action_name)) {
+	if (const Ref<XRPose> *pose_ptr = poses.getptr(p_action_name)) {
 		// We just set tracking data as invalid, we leave our current transform and velocity data as is so controllers don't suddenly jump to origin.
-		Ref<XRPose> pose = poses[p_action_name];
+		Ref<XRPose> pose = *pose_ptr;
 		pose->set_has_tracking_data(false);
 
 		emit_signal(SNAME("pose_lost_tracking"), pose);
@@ -112,8 +110,8 @@ void XRPositionalTracker::invalidate_pose(const StringName &p_action_name) {
 void XRPositionalTracker::set_pose(const StringName &p_action_name, const Transform3D &p_transform, const Vector3 &p_linear_velocity, const Vector3 &p_angular_velocity, const XRPose::TrackingConfidence p_tracking_confidence) {
 	Ref<XRPose> new_pose;
 
-	if (poses.has(p_action_name)) {
-		new_pose = poses[p_action_name];
+	if (const Ref<XRPose> *pose_ptr = poses.getptr(p_action_name)) {
+		new_pose = *pose_ptr;
 	} else {
 		new_pose.instantiate();
 		new_pose->set_name(p_action_name);
@@ -137,8 +135,8 @@ Variant XRPositionalTracker::get_input(const StringName &p_action_name) const {
 		WARN_DEPRECATED_MSG(R"*(The "get_input()" method is deprecated, use "XRControllerTracker" instead.)*");
 	}
 
-	if (inputs.has(p_action_name)) {
-		return inputs[p_action_name];
+	if (const Variant *input_ptr = inputs.getptr(p_action_name)) {
+		return *input_ptr;
 	} else {
 		return Variant();
 	}
@@ -152,15 +150,20 @@ void XRPositionalTracker::set_input(const StringName &p_action_name, const Varia
 
 	// XR inputs
 	bool changed;
-	if (inputs.has(p_action_name)) {
-		changed = inputs[p_action_name] != p_value;
+	Variant *input_ptr = inputs.getptr(p_action_name);
+	if (input_ptr) {
+		changed = *input_ptr != p_value;
 	} else {
 		changed = true;
 	}
 
 	if (changed) {
 		// store the new value
-		inputs[p_action_name] = p_value;
+		if (input_ptr) {
+			*input_ptr = p_value;
+		} else {
+			inputs[p_action_name] = p_value;
+		}
 
 		// emit signals to let the rest of the world know
 		switch (p_value.get_type()) {

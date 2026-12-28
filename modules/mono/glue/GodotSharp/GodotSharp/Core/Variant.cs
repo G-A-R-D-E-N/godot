@@ -40,12 +40,20 @@ public partial struct Variant : IDisposable
 
         private void Dispose(bool disposing)
         {
-            if (!disposing && DisposablesTracker.ShuttingDown)
+            if (!disposing && !DisposablesTracker.TryEnterFinalizerDisposal())
                 return;
 
-            _native.DangerousSelfRef.Dispose();
+            try
+            {
+                _native.DangerousSelfRef.Dispose();
 
-            DisposablesTracker.UnregisterDisposable(ref _trackerSlot);
+                DisposablesTracker.UnregisterDisposable(ref _trackerSlot);
+            }
+            finally
+            {
+                if (!disposing)
+                    DisposablesTracker.ExitFinalizerDisposal();
+            }
         }
     }
 

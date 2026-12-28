@@ -80,9 +80,8 @@ void RemoteDebuggerPeerTCP::close() {
 }
 
 RemoteDebuggerPeerTCP::RemoteDebuggerPeerTCP() {
-	// This means remote debugger takes 16 MiB just because it exists...
-	in_buf.resize((8 << 20) + 4); // 8 MiB should be way more than enough (need 4 extra bytes for encoding packet size).
-	out_buf.resize(8 << 20); // 8 MiB should be way more than enough
+	in_buf.resize_uninitialized((8 << 20) + 4);
+	out_buf.resize_uninitialized(8 << 20);
 }
 
 RemoteDebuggerPeerTCP::RemoteDebuggerPeerTCP(Ref<StreamPeerSocket> p_stream) :
@@ -99,8 +98,10 @@ RemoteDebuggerPeerTCP::~RemoteDebuggerPeerTCP() {
 }
 
 void RemoteDebuggerPeerTCP::_write_out() {
-	while (tcp_client->get_status() == StreamPeerTCP::STATUS_CONNECTED && tcp_client->wait(NetSocket::POLL_TYPE_OUT) == OK) {
-		uint8_t *buf = out_buf.ptrw();
+	StreamPeerSocket *client = tcp_client.ptr();
+	uint8_t *buf = out_buf.ptrw();
+	const int max_payload = out_buf.size() - 4;
+	while (client->get_status() == StreamPeerTCP::STATUS_CONNECTED && client->wait(NetSocket::POLL_TYPE_OUT) == OK) {
 		if (out_left <= 0) {
 			mutex.lock();
 			List<Array>::Element *E = out_queue.front();
@@ -113,38 +114,40 @@ void RemoteDebuggerPeerTCP::_write_out() {
 			mutex.unlock();
 			int size = 0;
 			Error err = encode_variant(var, nullptr, size);
-			ERR_CONTINUE(err != OK || size > out_buf.size() - 4); // 4 bytes separator.
+			ERR_CONTINUE(err != OK || size > max_payload);
 			encode_uint32(size, buf);
 			encode_variant(var, buf + 4, size);
 			out_left = size + 4;
 			out_pos = 0;
 		}
 		int sent = 0;
-		tcp_client->put_partial_data(buf + out_pos, out_left, sent);
+		client->put_partial_data(buf + out_pos, out_left, sent);
 		out_left -= sent;
 		out_pos += sent;
 	}
 }
 
 void RemoteDebuggerPeerTCP::_read_in() {
-	while (tcp_client->get_status() == StreamPeerTCP::STATUS_CONNECTED && tcp_client->wait(NetSocket::POLL_TYPE_IN) == OK) {
-		uint8_t *buf = in_buf.ptrw();
+	StreamPeerSocket *client = tcp_client.ptr();
+	uint8_t *buf = in_buf.ptrw();
+	const uint32_t buf_size = (uint32_t)in_buf.size();
+	while (client->get_status() == StreamPeerTCP::STATUS_CONNECTED && client->wait(NetSocket::POLL_TYPE_IN) == OK) {
 		Error err = OK;
 		if (in_left <= 0) {
 			if (in_queue.size() > max_queued_messages) {
-				break; // Too many messages already in queue.
+				break;
 			}
-			if (tcp_client->get_available_bytes() < 4) {
-				break; // Need 4 more bytes.
+			if (client->get_available_bytes() < 4) {
+				break;
 			}
 			uint32_t size = 0;
 			int read = 0;
-			err = tcp_client->get_partial_data((uint8_t *)&size, 4, read);
+			err = client->get_partial_data((uint8_t *)&size, 4, read);
 			if (err != OK || read != 4) {
 				_disconnect_with_error("Remote debugger: Connection lost while reading packet size.");
 				return;
 			}
-			if (size > (uint32_t)in_buf.size()) {
+			if (size > buf_size) {
 				_disconnect_with_error(vformat("Remote debugger: Packet too large (%s > %s bytes). Disconnecting.", String::num_uint64(size), String::num_int64(in_buf.size())));
 				return;
 			}
@@ -152,7 +155,7 @@ void RemoteDebuggerPeerTCP::_read_in() {
 			in_pos = 0;
 		}
 		int read = 0;
-		err = tcp_client->get_partial_data(buf + in_pos, in_left, read);
+		err = client->get_partial_data(buf + in_pos, in_left, read);
 		if (err != OK || read == 0) {
 			_disconnect_with_error("Remote debugger: Connection lost while reading packet payload.");
 			return;
@@ -196,16 +199,17 @@ Error RemoteDebuggerPeerTCP::_try_connect(Ref<StreamPeerSocket> p_tcp_client) {
 void RemoteDebuggerPeerTCP::_thread_func(void *p_ud) {
 	// Update in time for 144hz monitors
 	const uint64_t min_tick = 6900;
+	OS *os = OS::get_singleton();
 	RemoteDebuggerPeerTCP *peer = static_cast<RemoteDebuggerPeerTCP *>(p_ud);
 	while (peer->running && peer->is_peer_connected()) {
-		uint64_t ticks_usec = OS::get_singleton()->get_ticks_usec();
+		uint64_t ticks_usec = os->get_ticks_usec();
 		peer->_poll();
 		if (!peer->is_peer_connected()) {
 			break;
 		}
-		ticks_usec = OS::get_singleton()->get_ticks_usec() - ticks_usec;
+		ticks_usec = os->get_ticks_usec() - ticks_usec;
 		if (ticks_usec < min_tick) {
-			OS::get_singleton()->delay_usec(min_tick - ticks_usec);
+			os->delay_usec(min_tick - ticks_usec);
 		}
 	}
 }
@@ -229,8 +233,8 @@ Ref<RemoteDebuggerPeer> RemoteDebuggerPeerTCP::create_tcp(const String &p_uri) {
 	String debug_host = p_uri.replace("tcp://", "");
 	uint16_t debug_port = 6007;
 
-	if (debug_host.contains_char(':')) {
-		int sep_pos = debug_host.rfind_char(':');
+	const int sep_pos = debug_host.rfind_char(':');
+	if (sep_pos != -1) {
 		debug_port = debug_host.substr(sep_pos + 1).to_int();
 		debug_host = debug_host.substr(0, sep_pos);
 	}
