@@ -430,10 +430,10 @@ void MeshInstance3D::_mesh_changed() {
 	}
 
 	RS *rs = RS::get_singleton();
-	const RID instance = get_instance();
+	const RID instance_rid = get_instance();
 	for (int surface_index = 0; surface_index < surface_count; ++surface_index) {
 		if (surface_override_materials[surface_index].is_valid()) {
-			rs->instance_set_surface_override_material(instance, surface_index, surface_override_materials[surface_index]->get_rid());
+			rs->instance_set_surface_override_material(instance_rid, surface_index, surface_override_materials[surface_index]->get_rid());
 		}
 	}
 

@@ -111,7 +111,9 @@ int AudioStreamPlaybackMP3::_mix_internal(AudioFrame *p_buffer, int p_frames) {
 				loops++;
 			} else {
 				frames_mixed_this_step = out_idx;
-				memset(p_buffer + out_idx, 0, sizeof(AudioFrame) * todo);
+				for (int i = 0; i < todo; i++) {
+					p_buffer[out_idx + i] = AudioFrame(0, 0);
+				}
 				active = false;
 				todo = 0;
 			}

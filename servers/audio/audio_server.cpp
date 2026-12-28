@@ -369,7 +369,9 @@ void AudioServer::_mix_step() {
 			if (bus->channels[k].active && !bus->channels[k].used) {
 				// Buffer was not used, but it's still active, so it must be cleaned.
 				AudioFrame *ch_buf = bus->channels.write[k].buffer.ptrw();
-				memset(ch_buf, 0, sizeof(AudioFrame) * buffer_size);
+				for (int f = 0; f < buffer_size; f++) {
+					ch_buf[f] = AudioFrame(0, 0);
+				}
 			}
 		}
 
@@ -600,7 +602,9 @@ AudioFrame *AudioServer::thread_get_channel_mix_buffer(int p_bus, int p_buffer) 
 		channel.used = true;
 		channel.active = true;
 		channel.last_mix_with_audio = mix_frames;
-		memset(data, 0, sizeof(AudioFrame) * buffer_size);
+		for (int i = 0; i < buffer_size; i++) {
+			data[i] = AudioFrame(0, 0);
+		}
 	}
 
 	return data;

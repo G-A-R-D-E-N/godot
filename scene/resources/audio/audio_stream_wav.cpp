@@ -221,7 +221,9 @@ void AudioStreamPlaybackWAV::decode_samples(const Depth *p_src, AudioFrame *p_ds
 int AudioStreamPlaybackWAV::_mix_internal(AudioFrame *p_buffer, int p_frames) {
 	if (base->data.is_empty() || !active) {
 		if (p_frames > 0) {
-			memset(p_buffer, 0, sizeof(AudioFrame) * p_frames);
+			for (int i = 0; i < p_frames; i++) {
+				p_buffer[i] = AudioFrame(0, 0);
+			}
 		}
 		return 0;
 	}
@@ -395,7 +397,9 @@ int AudioStreamPlaybackWAV::_mix_internal(AudioFrame *p_buffer, int p_frames) {
 		int mixed_frames = p_frames - todo;
 		//bit was missing from mix
 		int todo_ofs = p_frames - todo;
-		memset(p_buffer + todo_ofs, 0, sizeof(AudioFrame) * todo);
+		for (int i = 0; i < todo; i++) {
+			p_buffer[todo_ofs + i] = AudioFrame(0, 0);
+		}
 		return mixed_frames;
 	}
 	return p_frames;
