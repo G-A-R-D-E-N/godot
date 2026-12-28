@@ -6,6 +6,7 @@ Every pull request must add at least one timestamped entry below describing what
 
 Format: `- [YYYY-MM-DD HH:MM UTC] Clear description of what the PR changes.`
 
+- [2026-12-27 17:15 UTC] Synchronize AudioServer bus mutations, routing snapshot reclamation, mix callback teardown, channel lookups, and guard null audio effect instances.
 - [2026-12-27 19:11 UTC] Optimize CPU texture mip alpha-coverage and Toksvig AA loops, remove redundant SPIR-V smolv copy in Vulkan shader container, and reserve/hoist terrain LOD lookups.
 - [2026-12-27 19:07 UTC] Optimize GTAO, TAA resolve, SSIL, SSIL blur, and screen-space contact shadow compute shaders by eliminating redundant depth gathers, duplicate velocity loads, and non-finite bit checks.
 - [2026-12-27 18:41 UTC] Eliminate per-entry heap reallocs in RD pipeline/uniform caches and cache per-frame singletons in VisBuf surface uploads.

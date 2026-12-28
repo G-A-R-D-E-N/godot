@@ -68,7 +68,7 @@ private:
 	float channel_disable_threshold_db = 0.0f;
 	uint32_t channel_disable_frames = 0;
 
-	int channel_count = 0;
+	std::atomic<int> channel_count = 0;
 	int to_mix = 0;
 
 	float playback_speed_scale = 1.0f;
@@ -159,19 +159,23 @@ private:
 		AudioFrame lookahead[AuSC::LOOKAHEAD_BUFFER_SIZE];
 	};
 
+	struct RetiredBusDetails {
+		AudioStreamPlaybackBusDetails *details = nullptr;
+		uint64_t retired_after_generation = 0;
+	};
+
 	SafeList<AudioStreamPlaybackListNode *> playback_list;
 	SafeNumeric<int32_t> playback_stream_count;
-	SafeList<AudioStreamPlaybackBusDetails *> bus_details_graveyard;
+	SafeList<RetiredBusDetails *> bus_details_graveyard;
+	std::atomic<uint64_t> mix_started_generation = 0;
+	std::atomic<uint64_t> mix_completed_generation = 0;
 	uint64_t playback_stream_idle_since_msec = 0;
 	bool output_driver_sleeping = false;
 	void _delete_stream_playback(Ref<AudioStreamPlayback> p_playback);
 	void _delete_stream_playback_list_node(AudioStreamPlaybackListNode *p_node);
 	void _set_output_driver_sleep(bool p_enable);
 
-	void _cleanup_lists();
-
-	// TODO document if this is necessary.
-	SafeList<AudioStreamPlaybackBusDetails *> bus_details_graveyard_frame_old;
+	void _cleanup_lists(bool p_force_reclaim_bus_details = false);
 
 	Vector<Vector<AudioFrame>> temp_buffer; //temp_buffer for each level
 	Vector<AudioFrame> mix_buffer;
