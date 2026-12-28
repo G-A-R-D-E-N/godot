@@ -102,9 +102,11 @@ void NavigationPolygon::_set_polygons(const TypedArray<Vector<int32_t>> &p_array
 		MutexLock lock(navigation_mesh_generation);
 		navigation_mesh.unref();
 	}
-	polygons.resize(p_array.size());
-	for (int i = 0; i < p_array.size(); i++) {
-		polygons.write[i] = p_array[i];
+	const int count = p_array.size();
+	ERR_FAIL_COND(polygons.resize(count) != OK);
+	Vector<int32_t> *polygons_ptr = polygons.ptrw();
+	for (int i = 0; i < count; i++) {
+		polygons_ptr[i] = p_array[i];
 	}
 }
 
@@ -121,9 +123,11 @@ TypedArray<Vector<int32_t>> NavigationPolygon::_get_polygons() const {
 
 void NavigationPolygon::_set_outlines(const TypedArray<Vector<Vector2>> &p_array) {
 	RWLockWrite write_lock(rwlock);
-	outlines.resize(p_array.size());
-	for (int i = 0; i < p_array.size(); i++) {
-		outlines.write[i] = p_array[i];
+	const int count = p_array.size();
+	ERR_FAIL_COND(outlines.resize(count) != OK);
+	Vector<Vector2> *outlines_ptr = outlines.ptrw();
+	for (int i = 0; i < count; i++) {
+		outlines_ptr[i] = p_array[i];
 	}
 	rect_cache_dirty = true;
 }
