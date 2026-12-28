@@ -80,11 +80,15 @@ bool Vector2::is_normalized() const {
 }
 
 real_t Vector2::distance_to(const Vector2 &p_vector2) const {
-	return Math::sqrt((x - p_vector2.x) * (x - p_vector2.x) + (y - p_vector2.y) * (y - p_vector2.y));
+	const real_t dx = x - p_vector2.x;
+	const real_t dy = y - p_vector2.y;
+	return Math::sqrt(dx * dx + dy * dy);
 }
 
 real_t Vector2::distance_squared_to(const Vector2 &p_vector2) const {
-	return (x - p_vector2.x) * (x - p_vector2.x) + (y - p_vector2.y) * (y - p_vector2.y);
+	const real_t dx = x - p_vector2.x;
+	const real_t dy = y - p_vector2.y;
+	return dx * dx + dy * dy;
 }
 
 real_t Vector2::angle_to(const Vector2 &p_vector2) const {
@@ -175,10 +179,9 @@ Vector2 Vector2::limit_length(real_t p_len) const {
 }
 
 Vector2 Vector2::move_toward(const Vector2 &p_to, real_t p_delta) const {
-	Vector2 v = *this;
-	Vector2 vd = p_to - v;
+	Vector2 vd = p_to - *this;
 	real_t len = vd.length();
-	return len <= p_delta || len < (real_t)CMP_EPSILON ? p_to : v + vd / len * p_delta;
+	return len <= p_delta || len < (real_t)CMP_EPSILON ? p_to : *this + vd / len * p_delta;
 }
 
 // slide returns the component of the vector along the given plane, specified by its normal vector.
@@ -190,14 +193,17 @@ Vector2 Vector2::slide(const Vector2 &p_normal) const {
 }
 
 Vector2 Vector2::bounce(const Vector2 &p_normal) const {
-	return -reflect(p_normal);
+#ifdef MATH_CHECKS
+	ERR_FAIL_COND_V_MSG(!p_normal.is_normalized(), Vector2(), "The normal Vector2 " + p_normal.operator String() + "must be normalized.");
+#endif
+	return *this - p_normal * (real_t(2.0) * dot(p_normal));
 }
 
 Vector2 Vector2::reflect(const Vector2 &p_normal) const {
 #ifdef MATH_CHECKS
 	ERR_FAIL_COND_V_MSG(!p_normal.is_normalized(), Vector2(), "The normal Vector2 " + p_normal.operator String() + "must be normalized.");
 #endif
-	return 2.0f * p_normal * dot(p_normal) - *this;
+	return p_normal * (real_t(2.0) * dot(p_normal)) - *this;
 }
 
 bool Vector2::is_equal_approx(const Vector2 &p_v) const {

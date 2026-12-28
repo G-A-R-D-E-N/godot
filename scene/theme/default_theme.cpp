@@ -1145,13 +1145,15 @@ void fill_default_theme(Ref<Theme> &theme, const Ref<Font> &default_font, const 
 		hue_gradient.instantiate();
 		PackedFloat32Array offsets;
 		offsets.resize(precision);
+		float *offsets_ptr = offsets.is_empty() ? nullptr : offsets.ptrw();
 		PackedColorArray colors;
 		colors.resize(precision);
+		Color *colors_ptr = colors.is_empty() ? nullptr : colors.ptrw();
 
 		for (int i = 0; i < precision; i++) {
 			float h = i / float(precision - 1);
-			offsets.write[i] = h;
-			colors.write[i] = Color::from_hsv(h, 1, 1);
+			offsets_ptr[i] = h;
+			colors_ptr[i] = Color::from_hsv(h, 1, 1);
 		}
 		hue_gradient->set_offsets(offsets);
 		hue_gradient->set_colors(colors);

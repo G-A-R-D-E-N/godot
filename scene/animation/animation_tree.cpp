@@ -189,10 +189,8 @@ AnimationNode::NodeTimeInfo AnimationNode::_blend_node(ProcessState &p_process_s
 	if (has_filter() && is_filter_enabled() && p_filter != FILTER_IGNORE) {
 		_update_filter_cache(p_process_state, p_instance);
 		// All to zero by default.
-		memset(blendw, 0, sizeof(real_t) * blend_count);
-
-		for (const int idx : p_instance.filtered_track_indices_cache) {
-			blendw[idx] = 1.0; // Filtered goes to one.
+		if (blend_count > 0) {
+			memset(blendw, 0, sizeof(real_t) * blend_count);
 		}
 
 		switch (p_filter) {
@@ -200,13 +198,9 @@ AnimationNode::NodeTimeInfo AnimationNode::_blend_node(ProcessState &p_process_s
 				break; // Will not happen anyway.
 			case FILTER_PASS: {
 				// Values filtered pass, the rest don't.
-				for (int i = 0; i < blend_count; i++) {
-					if (blendw[i] == 0) { // Not filtered, does not pass.
-						continue;
-					}
-
-					blendw[i] = blendr[i] * p_playback_info.weight;
-					if (!Math::is_zero_approx(blendw[i])) {
+				for (const int idx : p_instance.filtered_track_indices_cache) {
+					blendw[idx] = blendr[idx] * p_playback_info.weight;
+					if (!Math::is_zero_approx(blendw[idx])) {
 						any_valid = true;
 					}
 				}
@@ -214,6 +208,9 @@ AnimationNode::NodeTimeInfo AnimationNode::_blend_node(ProcessState &p_process_s
 			} break;
 			case FILTER_STOP: {
 				// Values filtered don't pass, the rest are blended.
+				for (const int idx : p_instance.filtered_track_indices_cache) {
+					blendw[idx] = 1.0;
+				}
 
 				for (int i = 0; i < blend_count; i++) {
 					if (blendw[i] > 0) { // Filtered, does not pass.
@@ -229,6 +226,9 @@ AnimationNode::NodeTimeInfo AnimationNode::_blend_node(ProcessState &p_process_s
 			} break;
 			case FILTER_BLEND: {
 				// Filtered values are blended, the rest are passed without blending.
+				for (const int idx : p_instance.filtered_track_indices_cache) {
+					blendw[idx] = 1.0;
+				}
 
 				for (int i = 0; i < blend_count; i++) {
 					if (blendw[i] == 1.0) {
@@ -685,7 +685,6 @@ bool AnimationTree::_blend_pre_process(double p_delta, int p_track_count, const 
 		}
 
 		// Init process state.
-		process_state = AnimationNode::ProcessState();
 		process_state.tree = this;
 		process_state.valid = true;
 		process_state.invalid_instances.clear();

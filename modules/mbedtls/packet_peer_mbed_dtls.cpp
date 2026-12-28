@@ -59,20 +59,29 @@ int PacketPeerMbedDTLS::bio_recv(void *ctx, unsigned char *buf, size_t len) {
 
 	ERR_FAIL_NULL_V(sp, 0);
 
-	int pc = sp->base->get_available_packet_count();
+	PacketPeer *peer = sp->base.ptr();
+	int pc = peer->get_available_packet_count();
 	if (pc == 0) {
 		return MBEDTLS_ERR_SSL_WANT_READ;
 	} else if (pc < 0) {
 		ERR_FAIL_V(MBEDTLS_ERR_SSL_INTERNAL_ERROR);
 	}
 
-	const uint8_t *buffer;
+	const uint8_t *buffer = nullptr;
 	int buffer_size = 0;
-	Error err = sp->base->get_packet(&buffer, buffer_size);
+	Error err = peer->get_packet(&buffer, buffer_size);
 	if (err != OK) {
 		return MBEDTLS_ERR_SSL_INTERNAL_ERROR;
 	}
-	memcpy(buf, buffer, buffer_size);
+	if (buffer_size < 0) {
+		ERR_FAIL_V(MBEDTLS_ERR_SSL_INTERNAL_ERROR);
+	}
+	if ((size_t)buffer_size > len) {
+		ERR_FAIL_V(MBEDTLS_ERR_SSL_BUFFER_TOO_SMALL);
+	}
+	if (buffer_size > 0) {
+		memcpy(buf, buffer, buffer_size);
+	}
 	return buffer_size;
 }
 
@@ -93,8 +102,9 @@ int PacketPeerMbedDTLS::_set_cookie() {
 }
 
 Error PacketPeerMbedDTLS::_do_handshake() {
+	mbedtls_ssl_context *ctx = tls_ctx->get_context();
 	int ret = 0;
-	while ((ret = mbedtls_ssl_handshake(tls_ctx->get_context())) != 0) {
+	while ((ret = mbedtls_ssl_handshake(ctx)) != 0) {
 		if (ret != MBEDTLS_ERR_SSL_WANT_READ && ret != MBEDTLS_ERR_SSL_WANT_WRITE) {
 			if (ret != MBEDTLS_ERR_SSL_HELLO_VERIFY_REQUIRED) {
 				ERR_PRINT("TLS handshake error: " + itos(ret));
@@ -120,8 +130,9 @@ Error PacketPeerMbedDTLS::connect_to_peer(Ref<PacketPeerUDP> p_base, const Strin
 
 	base = p_base;
 
-	mbedtls_ssl_set_bio(tls_ctx->get_context(), this, bio_send, bio_recv, nullptr);
-	mbedtls_ssl_set_timer_cb(tls_ctx->get_context(), &timer, mbedtls_timing_set_delay, mbedtls_timing_get_delay);
+	mbedtls_ssl_context *ctx = tls_ctx->get_context();
+	mbedtls_ssl_set_bio(ctx, this, bio_send, bio_recv, nullptr);
+	mbedtls_ssl_set_timer_cb(ctx, &timer, mbedtls_timing_set_delay, mbedtls_timing_get_delay);
 
 	status = STATUS_HANDSHAKING;
 
@@ -142,7 +153,8 @@ Error PacketPeerMbedDTLS::accept_peer(Ref<PacketPeerUDP> p_base, Ref<TLSOptions>
 	base = p_base;
 	base->set_blocking_mode(false);
 
-	mbedtls_ssl_session_reset(tls_ctx->get_context());
+	mbedtls_ssl_context *ctx = tls_ctx->get_context();
+	mbedtls_ssl_session_reset(ctx);
 
 	int ret = _set_cookie();
 	if (ret != 0) {
@@ -150,8 +162,8 @@ Error PacketPeerMbedDTLS::accept_peer(Ref<PacketPeerUDP> p_base, Ref<TLSOptions>
 		ERR_FAIL_V_MSG(FAILED, "Error setting DTLS client cookie");
 	}
 
-	mbedtls_ssl_set_bio(tls_ctx->get_context(), this, bio_send, bio_recv, nullptr);
-	mbedtls_ssl_set_timer_cb(tls_ctx->get_context(), &timer, mbedtls_timing_set_delay, mbedtls_timing_get_delay);
+	mbedtls_ssl_set_bio(ctx, this, bio_send, bio_recv, nullptr);
+	mbedtls_ssl_set_timer_cb(ctx, &timer, mbedtls_timing_set_delay, mbedtls_timing_get_delay);
 
 	status = STATUS_HANDSHAKING;
 
@@ -255,10 +267,11 @@ void PacketPeerMbedDTLS::disconnect_from_peer() {
 	}
 
 	if (status == STATUS_CONNECTED) {
+		mbedtls_ssl_context *ctx = tls_ctx->get_context();
 		int ret = 0;
 		// Send SSL close notification, blocking, but ignore other errors.
 		do {
-			ret = mbedtls_ssl_close_notify(tls_ctx->get_context());
+			ret = mbedtls_ssl_close_notify(ctx);
 		} while (ret == MBEDTLS_ERR_SSL_WANT_WRITE);
 	}
 

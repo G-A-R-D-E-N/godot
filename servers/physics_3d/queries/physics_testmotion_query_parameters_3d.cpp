@@ -47,7 +47,11 @@ TypedArray<RID> PhysicsTestMotionParameters3D::get_exclude_bodies() const {
 
 void PhysicsTestMotionParameters3D::set_exclude_bodies(const TypedArray<RID> &p_exclude) {
 	parameters.exclude_bodies.clear();
-	for (int i = 0; i < p_exclude.size(); i++) {
+	const int count = p_exclude.size();
+	if (count > 0) {
+		parameters.exclude_bodies.reserve(count);
+	}
+	for (int i = 0; i < count; i++) {
 		parameters.exclude_bodies.insert(p_exclude[i]);
 	}
 }
@@ -66,7 +70,11 @@ TypedArray<uint64_t> PhysicsTestMotionParameters3D::get_exclude_objects() const 
 
 void PhysicsTestMotionParameters3D::set_exclude_objects(const TypedArray<uint64_t> &p_exclude) {
 	parameters.exclude_objects.clear();
-	for (int i = 0; i < p_exclude.size(); ++i) {
+	const int count = p_exclude.size();
+	if (count > 0) {
+		parameters.exclude_objects.reserve(count);
+	}
+	for (int i = 0; i < count; ++i) {
 		ObjectID object_id = p_exclude[i];
 		ERR_CONTINUE(object_id.is_null());
 		parameters.exclude_objects.insert(object_id);

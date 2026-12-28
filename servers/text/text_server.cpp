@@ -1740,8 +1740,9 @@ PackedInt32Array TextServer::string_get_character_breaks(const String &p_string,
 	PackedInt32Array ret;
 	if (!p_string.is_empty()) {
 		ret.resize(p_string.size() - 1);
+		int32_t *ret_ptr = ret.is_empty() ? nullptr : ret.ptrw();
 		for (int i = 0; i < p_string.size() - 1; i++) {
-			ret.write[i] = i + 1;
+			ret_ptr[i] = i + 1;
 		}
 	}
 	return ret;
@@ -2120,8 +2121,8 @@ String TextServer::strip_diacritics(const String &p_string) const {
 	String result;
 	for (int i = 0; i < p_string.length(); i++) {
 		if (p_string[i] < 0x02B0 || p_string[i] > 0x036F) { // Skip combining diacritics.
-			if (diacritics_map.has(p_string[i])) {
-				result += diacritics_map[p_string[i]];
+			if (const auto *mapped = diacritics_map.getptr(p_string[i])) {
+				result += *mapped;
 			} else {
 				result += p_string[i];
 			}

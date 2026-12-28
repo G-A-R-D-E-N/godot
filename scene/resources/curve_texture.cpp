@@ -80,12 +80,13 @@ void CurveTexture::ensure_default_setup(float p_min, float p_max) {
 
 void CurveTexture::set_curve(Ref<Curve> p_curve) {
 	if (_curve != p_curve) {
+		const Callable update_cb = callable_mp(this, &CurveTexture::_update);
 		if (_curve.is_valid()) {
-			_curve->disconnect_changed(callable_mp(this, &CurveTexture::_update));
+			_curve->disconnect_changed(update_cb);
 		}
 		_curve = p_curve;
 		if (_curve.is_valid()) {
-			_curve->connect_changed(callable_mp(this, &CurveTexture::_update));
+			_curve->connect_changed(update_cb);
 		}
 		_update();
 	}
@@ -93,7 +94,8 @@ void CurveTexture::set_curve(Ref<Curve> p_curve) {
 
 void CurveTexture::_update() {
 	Vector<uint8_t> data;
-	data.resize(_width * sizeof(float) * (texture_mode == TEXTURE_MODE_RGB ? 3 : 1));
+	const size_t data_size = static_cast<size_t>(_width) * sizeof(float) * (texture_mode == TEXTURE_MODE_RGB ? 3 : 1);
+	data.resize_uninitialized(data_size);
 
 	// The array is locked in that scope
 	{
@@ -102,41 +104,37 @@ void CurveTexture::_update() {
 
 		if (_curve.is_valid()) {
 			Curve &curve = **_curve;
-			for (int i = 0; i < _width; ++i) {
-				float t = i / static_cast<float>(_width);
-				if (texture_mode == TEXTURE_MODE_RGB) {
-					wd[i * 3 + 0] = curve.sample_baked(t);
-					wd[i * 3 + 1] = wd[i * 3 + 0];
-					wd[i * 3 + 2] = wd[i * 3 + 0];
-				} else {
-					wd[i] = curve.sample_baked(t);
+			const float inv_width = 1.0f / static_cast<float>(_width);
+			if (texture_mode == TEXTURE_MODE_RGB) {
+				for (int i = 0; i < _width; ++i) {
+					const float val = curve.sample_baked(i * inv_width);
+					wd[i * 3 + 0] = val;
+					wd[i * 3 + 1] = val;
+					wd[i * 3 + 2] = val;
+				}
+			} else {
+				for (int i = 0; i < _width; ++i) {
+					wd[i] = curve.sample_baked(i * inv_width);
 				}
 			}
 
-		} else {
-			for (int i = 0; i < _width; ++i) {
-				if (texture_mode == TEXTURE_MODE_RGB) {
-					wd[i * 3 + 0] = 0;
-					wd[i * 3 + 1] = 0;
-					wd[i * 3 + 2] = 0;
-				} else {
-					wd[i] = 0;
-				}
-			}
+		} else if (data_size > 0) {
+			memset(wd8, 0, data_size);
 		}
 	}
 
 	Ref<Image> image = memnew(Image(_width, 1, false, texture_mode == TEXTURE_MODE_RGB ? Image::FORMAT_RGBF : Image::FORMAT_RF, data));
 
+	RS *rs = RS::get_singleton();
 	if (_texture.is_valid()) {
 		if (_current_texture_mode != texture_mode || _current_width != _width) {
-			RID new_texture = RS::get_singleton()->texture_2d_create(image);
-			RS::get_singleton()->texture_replace(_texture, new_texture);
+			RID new_texture = rs->texture_2d_create(image);
+			rs->texture_replace(_texture, new_texture);
 		} else {
-			RS::get_singleton()->texture_2d_update(_texture, image);
+			rs->texture_2d_update(_texture, image);
 		}
 	} else {
-		_texture = RS::get_singleton()->texture_2d_create(image);
+		_texture = rs->texture_2d_create(image);
 	}
 	_current_texture_mode = texture_mode;
 	_current_width = _width;
@@ -240,12 +238,13 @@ void CurveXYZTexture::ensure_default_setup(float p_min, float p_max) {
 
 void CurveXYZTexture::set_curve_x(Ref<Curve> p_curve) {
 	if (_curve_x != p_curve) {
+		const Callable update_cb = callable_mp(this, &CurveXYZTexture::_update);
 		if (_curve_x.is_valid()) {
-			_curve_x->disconnect_changed(callable_mp(this, &CurveXYZTexture::_update));
+			_curve_x->disconnect_changed(update_cb);
 		}
 		_curve_x = p_curve;
 		if (_curve_x.is_valid()) {
-			_curve_x->connect_changed(callable_mp(this, &CurveXYZTexture::_update), CONNECT_REFERENCE_COUNTED);
+			_curve_x->connect_changed(update_cb, CONNECT_REFERENCE_COUNTED);
 		}
 		_update();
 	}
@@ -253,12 +252,13 @@ void CurveXYZTexture::set_curve_x(Ref<Curve> p_curve) {
 
 void CurveXYZTexture::set_curve_y(Ref<Curve> p_curve) {
 	if (_curve_y != p_curve) {
+		const Callable update_cb = callable_mp(this, &CurveXYZTexture::_update);
 		if (_curve_y.is_valid()) {
-			_curve_y->disconnect_changed(callable_mp(this, &CurveXYZTexture::_update));
+			_curve_y->disconnect_changed(update_cb);
 		}
 		_curve_y = p_curve;
 		if (_curve_y.is_valid()) {
-			_curve_y->connect_changed(callable_mp(this, &CurveXYZTexture::_update), CONNECT_REFERENCE_COUNTED);
+			_curve_y->connect_changed(update_cb, CONNECT_REFERENCE_COUNTED);
 		}
 		_update();
 	}
@@ -266,12 +266,13 @@ void CurveXYZTexture::set_curve_y(Ref<Curve> p_curve) {
 
 void CurveXYZTexture::set_curve_z(Ref<Curve> p_curve) {
 	if (_curve_z != p_curve) {
+		const Callable update_cb = callable_mp(this, &CurveXYZTexture::_update);
 		if (_curve_z.is_valid()) {
-			_curve_z->disconnect_changed(callable_mp(this, &CurveXYZTexture::_update));
+			_curve_z->disconnect_changed(update_cb);
 		}
 		_curve_z = p_curve;
 		if (_curve_z.is_valid()) {
-			_curve_z->connect_changed(callable_mp(this, &CurveXYZTexture::_update), CONNECT_REFERENCE_COUNTED);
+			_curve_z->connect_changed(update_cb, CONNECT_REFERENCE_COUNTED);
 		}
 		_update();
 	}
@@ -279,64 +280,70 @@ void CurveXYZTexture::set_curve_z(Ref<Curve> p_curve) {
 
 void CurveXYZTexture::_update() {
 	Vector<uint8_t> data;
-	data.resize(_width * sizeof(float) * 3);
+	const size_t data_size = static_cast<size_t>(_width) * sizeof(float) * 3;
+	data.resize_uninitialized(data_size);
 
 	// The array is locked in that scope
 	{
 		uint8_t *wd8 = data.ptrw();
 		float *wd = (float *)wd8;
+		const float inv_width = 1.0f / static_cast<float>(_width);
 
-		if (_curve_x.is_valid()) {
-			Curve &curve_x = **_curve_x;
-			for (int i = 0; i < _width; ++i) {
-				float t = i / static_cast<float>(_width);
-				wd[i * 3 + 0] = curve_x.sample_baked(t);
+		if (_curve_x.is_null() && _curve_y.is_null() && _curve_z.is_null()) {
+			if (data_size > 0) {
+				memset(wd8, 0, data_size);
 			}
-
 		} else {
-			for (int i = 0; i < _width; ++i) {
-				wd[i * 3 + 0] = 0;
-			}
-		}
+			if (_curve_x.is_valid()) {
+				Curve &curve_x = **_curve_x;
+				for (int i = 0; i < _width; ++i) {
+					wd[i * 3 + 0] = curve_x.sample_baked(i * inv_width);
+				}
 
-		if (_curve_y.is_valid()) {
-			Curve &curve_y = **_curve_y;
-			for (int i = 0; i < _width; ++i) {
-				float t = i / static_cast<float>(_width);
-				wd[i * 3 + 1] = curve_y.sample_baked(t);
-			}
-
-		} else {
-			for (int i = 0; i < _width; ++i) {
-				wd[i * 3 + 1] = 0;
-			}
-		}
-
-		if (_curve_z.is_valid()) {
-			Curve &curve_z = **_curve_z;
-			for (int i = 0; i < _width; ++i) {
-				float t = i / static_cast<float>(_width);
-				wd[i * 3 + 2] = curve_z.sample_baked(t);
+			} else {
+				for (int i = 0; i < _width; ++i) {
+					wd[i * 3 + 0] = 0;
+				}
 			}
 
-		} else {
-			for (int i = 0; i < _width; ++i) {
-				wd[i * 3 + 2] = 0;
+			if (_curve_y.is_valid()) {
+				Curve &curve_y = **_curve_y;
+				for (int i = 0; i < _width; ++i) {
+					wd[i * 3 + 1] = curve_y.sample_baked(i * inv_width);
+				}
+
+			} else {
+				for (int i = 0; i < _width; ++i) {
+					wd[i * 3 + 1] = 0;
+				}
+			}
+
+			if (_curve_z.is_valid()) {
+				Curve &curve_z = **_curve_z;
+				for (int i = 0; i < _width; ++i) {
+					wd[i * 3 + 2] = curve_z.sample_baked(i * inv_width);
+				}
+
+			} else {
+				for (int i = 0; i < _width; ++i) {
+					wd[i * 3 + 2] = 0;
+				}
 			}
 		}
 	}
 
 	Ref<Image> image = memnew(Image(_width, 1, false, Image::FORMAT_RGBF, data));
 
+	RS *rs = RS::get_singleton();
 	if (_texture.is_valid()) {
 		if (_current_width != _width) {
-			RID new_texture = RS::get_singleton()->texture_2d_create(image);
-			RS::get_singleton()->texture_replace(_texture, new_texture);
+			RID new_texture = rs->texture_2d_create(image);
+			rs->texture_replace(_texture, new_texture);
 		} else {
-			RS::get_singleton()->texture_2d_update(_texture, image);
+			rs->texture_2d_update(_texture, image);
 		}
 	} else {
-		_texture = RS::get_singleton()->texture_2d_create(image);
+		_texture = rs->texture_2d_create(image);
 	}
 	_current_width = _width;
 
