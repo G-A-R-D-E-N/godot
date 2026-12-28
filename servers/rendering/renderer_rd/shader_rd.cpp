@@ -29,7 +29,6 @@
 /**************************************************************************/
 
 #include "shader_rd.h"
-#include "shader_rd_mesh.h"
 
 #include "core/config/engine.h"
 #include "core/io/compression.h"
@@ -39,6 +38,8 @@
 #include "core/os/os.h"
 #include "core/string/string_builder.h"
 #include "core/version.h"
+#include "servers/rendering/renderer_rd/shader_rd_mesh.h"
+#include "servers/rendering/rendering_server.h"
 #include "servers/rendering/shader_include_db.h"
 
 #define ENABLE_SHADER_CACHE 1
@@ -301,6 +302,11 @@ void ShaderRD::_clear_version(Version *p_version) {
 		p_version->variants.clear();
 		p_version->variant_data.clear();
 	}
+
+	for (const RID &shader : p_version->failed_group_variants) {
+		RD::get_singleton()->free_rid(shader);
+	}
+	p_version->failed_group_variants.clear();
 }
 
 void ShaderRD::_build_variant_code(StringBuilder &builder, uint32_t p_variant, const Version *p_version, const StageTemplate &p_template) {
@@ -829,8 +835,14 @@ void ShaderRD::_compile_version_end(Version *p_version, int p_group) {
 
 	if (!plan.group_ok) {
 		ERR_PRINT(vformat("Shader %s: group %d could not be %s; its variants are unavailable.", name, p_group, end_state.loaded_from_cache ? "loaded from the shader cache" : "compiled"));
+		const bool can_free = RenderingServer::get_singleton()->is_on_render_thread();
 		for (uint32_t index : plan.free_indices) {
-			RD::get_singleton()->free_rid(p_version->variants[group_variants[index]]);
+			const RID variant = p_version->variants[group_variants[index]];
+			if (can_free) {
+				RD::get_singleton()->free_rid(variant);
+			} else {
+				p_version->failed_group_variants.push_back(variant);
+			}
 		}
 		for (int variant_id : group_variants) {
 			p_version->variants.write[variant_id] = RID();

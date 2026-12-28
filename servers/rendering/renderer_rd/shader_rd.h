@@ -100,6 +100,7 @@ private:
 
 		Vector<Vector<uint8_t>> variant_data;
 		Vector<RID> variants;
+		Vector<RID> failed_group_variants; // Found on a worker thread, which can't free them. Freed with the version.
 		Vector<bool> variant_compiled;
 		Vector<bool> variant_failed;
 		struct LazyPrecompileMask {

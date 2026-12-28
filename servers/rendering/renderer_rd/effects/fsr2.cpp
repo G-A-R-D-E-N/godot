@@ -303,13 +303,13 @@ static FfxErrorCode create_pipeline_rd(FfxFsr2Interface *p_backend_interface, Ff
 	FSR2Effect::Device &device = *reinterpret_cast<FSR2Effect::Device *>(scratch.device);
 	FSR2Effect::Pass &effect_pass = device.passes[p_pass];
 
-	if (effect_pass.pipeline.pipeline_rid.is_null()) {
-		// Create pipeline for the device if it hasn't been created yet.
+	if (effect_pass.pipeline.deferred.needs_creation()) {
+		// Create pipeline for the device if it hasn't been created yet, or if that failed.
 		effect_pass.root_signature.shader_rid = effect_pass.shader->version_get_shader(effect_pass.shader_version, effect_pass.shader_variant);
 		ERR_FAIL_COND_V(effect_pass.root_signature.shader_rid.is_null(), FFX_ERROR_BACKEND_API_ERROR);
 
-		effect_pass.pipeline.pipeline_rid = RD::get_singleton()->compute_pipeline_create(effect_pass.root_signature.shader_rid);
-		ERR_FAIL_COND_V(effect_pass.pipeline.pipeline_rid.is_null(), FFX_ERROR_BACKEND_API_ERROR);
+		// The passes compile side by side on worker threads, and the first dispatch waits for them.
+		effect_pass.pipeline.deferred.create_compute_pipeline(effect_pass.root_signature.shader_rid);
 	}
 
 	// While this is not their intended use, we use the pipeline and root signature pointers to store the
@@ -394,7 +394,8 @@ static FfxErrorCode execute_gpu_job_compute_rd(FSR2Context::Scratch &p_scratch, 
 	ERR_FAIL_COND_V(root_signature.shader_rid.is_null(), FFX_ERROR_INVALID_ARGUMENT);
 
 	FSR2Effect::Pipeline &backend_pipeline = *reinterpret_cast<FSR2Effect::Pipeline *>(p_job.pipeline.pipeline);
-	ERR_FAIL_COND_V(backend_pipeline.pipeline_rid.is_null(), FFX_ERROR_INVALID_ARGUMENT);
+	const RID pipeline_rid = backend_pipeline.deferred.get_rid();
+	ERR_FAIL_COND_V(pipeline_rid.is_null(), FFX_ERROR_INVALID_ARGUMENT);
 
 	thread_local LocalVector<RD::Uniform> compute_uniforms;
 	compute_uniforms.clear();
@@ -448,7 +449,7 @@ static FfxErrorCode execute_gpu_job_compute_rd(FSR2Context::Scratch &p_scratch, 
 	RD::Uniform u_linear_clamp_sampler(RD::UniformType::UNIFORM_TYPE_SAMPLER, 1, device.linear_clamp_sampler);
 
 	RD::ComputeListID compute_list = RD::get_singleton()->compute_list_begin();
-	RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, backend_pipeline.pipeline_rid);
+	RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, pipeline_rid);
 	RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(root_signature.shader_rid, 0, u_point_clamp_sampler, u_linear_clamp_sampler), 0);
 	RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache_vec(root_signature.shader_rid, 1, compute_uniforms), 1);
 	RD::get_singleton()->compute_list_dispatch(compute_list, p_job.dimensions[0], p_job.dimensions[1], p_job.dimensions[2]);
@@ -802,6 +803,10 @@ FSR2Effect::~FSR2Effect() {
 	RD::get_singleton()->free_rid(device.linear_clamp_sampler);
 	rejected_history_shader.version_free(rejected_history_version);
 
+	// Both accumulate passes share one shader, and freeing it frees their pipelines, so the pipelines go first.
+	for (uint32_t i = 0; i < FFX_FSR2_PASS_COUNT; i++) {
+		device.passes[i].pipeline.deferred.free();
+	}
 	for (uint32_t i = 0; i < FFX_FSR2_PASS_COUNT; i++) {
 		device.passes[i].shader->version_free(device.passes[i].shader_version);
 	}

@@ -28,11 +28,13 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
-#include "core/config/project_settings.h"
 #include "GardenCore/rendering/gi_stack/ray_scene.h"
+
+#include "core/config/project_settings.h"
 #include "servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.h"
 #include "servers/rendering/renderer_rd/storage_rd/light_storage.h"
 #include "servers/rendering/rendering_device.h"
+#include "servers/rendering/rendering_server_default.h"
 #include "servers/rendering/rendering_server_globals.h"
 
 #include "modules/modules_enabled.gen.h"
@@ -40,6 +42,29 @@
 using namespace RendererSceneRenderImplementation;
 
 #ifdef MODULE_GARDENCORE_ENABLED
+
+bool RenderForwardClustered::_is_path_tracing_compiled_in_background() {
+	// Read once: turning it off during a job would let two threads use the same pipelines.
+	static const bool in_background = GLOBAL_GET("rendering/global_illumination/path_tracing/compile_in_background");
+	return in_background;
+}
+
+bool RenderForwardClustered::_warm_up_path_tracing(const Ref<RenderBufferDataForwardClustered> &p_rb_data, bool p_signals, bool p_path_tracing) {
+	bool compiling = p_signals && !p_rb_data->pt_signals.warm_up_pipelines();
+	bool scene_ready = true;
+	if (p_path_tracing) {
+		const RendererRD::RayScene *ray_scene = RendererRD::RayScene::get_singleton();
+		scene_ready = ray_scene && ray_scene->is_ready();
+		if (scene_ready && !p_rb_data->pt_integrator.warm_up_pipelines(ray_scene->uses_hardware(), is_using_radiance_octmap_array(), ray_scene->get_alpha_generation())) {
+			compiling = true;
+		}
+	}
+	if (compiling) {
+		// Not for a missing ray scene: it may never come, and then this would never stop.
+		RenderingServerDefault::redraw_request();
+	}
+	return scene_ready && !compiling;
+}
 
 void RenderForwardClustered::_fill_pt_sky_inputs(const RenderDataRD *p_render_data, RendererRD::PtIntegrator::FrameInputs &r_inputs) {
 	r_inputs.use_radiance_octmap_array = is_using_radiance_octmap_array();
