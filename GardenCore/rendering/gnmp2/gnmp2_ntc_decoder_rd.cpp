@@ -34,6 +34,7 @@
 
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 
+#include <cmath>
 #include <algorithm>
 #include <array>
 
@@ -152,6 +153,9 @@ bool Gnmp2NtcDecoderRD::decode_to_buffer(
 }
 
 static inline uint8_t to_u8(float v) {
+	if (std::isnan(v)) {
+		return 0;
+	}
 	const float c = std::clamp(v, 0.0f, 1.0f);
 	return static_cast<uint8_t>(c * 255.0f + 0.5f);
 }
