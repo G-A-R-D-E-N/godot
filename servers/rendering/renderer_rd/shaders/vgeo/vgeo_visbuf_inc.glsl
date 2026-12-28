@@ -290,7 +290,7 @@ uint vgeo_unpack_vis64_payload(uint64_t p_packed) {
 #endif
 
 uint vgeo_read_packed_u8(uint p_byte_offset, uint p_word0, uint p_word1) {
-	uint shift = (p_byte_offset & 3u) * 8u;
+	uint shift = (p_byte_offset & 3u) << 3u;
 	return (p_word0 >> shift) & 0xFFu;
 }
 
@@ -318,17 +318,15 @@ VisbufBarycentrics vgeo_compute_barycentrics(vec4 p_clip0, vec4 p_clip1, vec4 p_
 	float inv_sum_e = 1.0 / sum_e;
 	vec3 bary = e * inv_sum_e;
 
-	vec2 ndc_step = 2.0 * p_inv_viewport;
-	vec3 de_dx = vec3(n0.x, n1.x, n2.x) * ndc_step.x;
-	vec3 de_dy = vec3(n0.y, n1.y, n2.y) * ndc_step.y;
-	float dsum_dx = de_dx.x + de_dx.y + de_dx.z;
-	float dsum_dy = de_dy.x + de_dy.y + de_dy.z;
+	vec2 step_scale = (2.0 * inv_sum_e) * p_inv_viewport;
+	vec3 nx = vec3(n0.x, n1.x, n2.x);
+	vec3 ny = vec3(n0.y, n1.y, n2.y);
 
 	vec3 clamped_bary = clamp(bary, vec3(0.0), vec3(1.0));
 	float cb_sum = clamped_bary.x + clamped_bary.y + clamped_bary.z;
-	res.bary = (cb_sum > 1e-6) ? (clamped_bary / cb_sum) : bary;
-	res.dbary_dx = (de_dx - bary * dsum_dx) * inv_sum_e;
-	res.dbary_dy = (de_dy - bary * dsum_dy) * inv_sum_e;
+	res.bary = (cb_sum > 1e-6) ? (clamped_bary * (1.0 / cb_sum)) : bary;
+	res.dbary_dx = (nx - bary * (nx.x + nx.y + nx.z)) * step_scale.x;
+	res.dbary_dy = (ny - bary * (ny.x + ny.y + ny.z)) * step_scale.y;
 	res.valid = true;
 	return res;
 }
@@ -416,8 +414,11 @@ MeshletDesc vgeo_load_meshlet(StoredMeshlet p_stored) {
 }
 
 bool vgeo_faces_away(MeshletDesc p_meshlet, VisbufPlacement p_placement, vec3 p_camera) {
+	if (p_meshlet.cone.w > 1.0) {
+		return false;
+	}
 	mat3 turn = transpose(mat3(p_placement.rows[0].xyz, p_placement.rows[1].xyz, p_placement.rows[2].xyz));
-	if (p_meshlet.cone.w > 1.0 || abs(determinant(turn)) < 1e-12) {
+	if (abs(determinant(turn)) < 1e-12) {
 		return false;
 	}
 	mat3 back = inverse(turn);

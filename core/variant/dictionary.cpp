@@ -107,8 +107,8 @@ Variant &Dictionary::operator[](const Variant &p_key) {
 		VariantInternal::initialize(_p->typed_fallback, _p->typed_value.variant_type);
 		return *_p->typed_fallback;
 	} else if (unlikely(_p->read_only)) {
-		if (likely(_p->variant_map.has(*key))) {
-			*_p->read_only = _p->variant_map[*key];
+		if (const Variant *value = _p->variant_map.getptr(*key); likely(value != nullptr)) {
+			*_p->read_only = *value;
 		} else {
 			VariantInternal::initialize(_p->read_only, _p->typed_value.variant_type);
 		}

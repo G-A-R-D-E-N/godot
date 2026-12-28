@@ -2336,9 +2336,11 @@ uint64_t RenderingDeviceDriverVulkan::buffer_get_dynamic_offsets(Span<BufferID> 
 		if (!buf_info->is_dynamic()) {
 			continue;
 		}
-		mask |= buf_info->frame_idx << shift;
+		ERR_FAIL_COND_V_MSG(shift >= 64u, mask, "Vertex buffer bindings exceeded the dynamic offset mask capacity (32 dynamic buffers).");
+		ERR_FAIL_COND_V_MSG(buf_info->frame_idx >= 4u, mask, vformat("Dynamic vertex buffer frame index (%ud) exceeded the 2-bit encoding limit.", buf_info->frame_idx));
+		mask |= uint64_t(buf_info->frame_idx) << shift;
 		// We can encode the frame index in 2 bits since frame_count won't be > 4.
-		shift += 2UL;
+		shift += 2u;
 	}
 
 	return mask;
@@ -3315,6 +3317,8 @@ Error RenderingDeviceDriverVulkan::fence_wait(FenceID p_fence) {
 	if (fence_status == VK_NOT_READY) {
 		VkResult err = vkWaitForFences(vk_device, 1, &fence->vk_fence, VK_TRUE, UINT64_MAX);
 		ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED, vformat("Couldn't wait for Vulkan fence (VkResult error %d).", err));
+	} else if (fence_status != VK_SUCCESS) {
+		ERR_FAIL_V_MSG(FAILED, vformat("Couldn't get Vulkan fence status (VkResult error %d).", fence_status));
 	}
 
 	VkResult err = vkResetFences(vk_device, 1, &fence->vk_fence);
@@ -3515,7 +3519,7 @@ Error RenderingDeviceDriverVulkan::command_queue_execute_and_present(CommandQueu
 		}
 	}
 
-	if (p_cmd_buffers.size() > 0 || window_swap_chains.size() < p_swap_chains.size()) {
+	if (p_cmd_buffers.size() > 0 || window_swap_chains.size() < p_swap_chains.size() || vk_fence != VK_NULL_HANDLE || p_cmd_semaphores.size() > 0) {
 		thread_local LocalVector<VkCommandBuffer> command_buffers;
 		thread_local LocalVector<VkSemaphore> present_semaphores;
 		thread_local LocalVector<VkSemaphore> signal_semaphores;
@@ -4257,9 +4261,16 @@ Error RenderingDeviceDriverVulkan::swap_chain_resize(CommandQueueID p_cmd_queue,
 	swap_create_info.presentMode = present_mode;
 	swap_create_info.clipped = true;
 	if (!uses_dxgi) {
-		err = device_functions.CreateSwapchainKHR(vk_device, &swap_create_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_SWAPCHAIN_KHR), &swap_chain->vk_swapchain);
+		VkSwapchainKHR new_swapchain = VK_NULL_HANDLE;
+		err = device_functions.CreateSwapchainKHR(vk_device, &swap_create_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_SWAPCHAIN_KHR), &new_swapchain);
+		if (err == VK_SUCCESS) {
+			swap_chain->vk_swapchain = new_swapchain;
+		}
 	}
-	ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, ERR_CANT_CREATE, vformat("Couldn't create Vulkan swapchain (VkResult error %d).", err));
+	if (err != VK_SUCCESS) {
+		_swap_chain_release(swap_chain);
+		ERR_FAIL_V_MSG(ERR_CANT_CREATE, vformat("Couldn't create Vulkan swapchain (VkResult error %d).", err));
+	}
 
 #if defined(SWAPPY_FRAME_PACING_ENABLED)
 	if (swappy_frame_pacer_enable) {
@@ -4300,11 +4311,17 @@ Error RenderingDeviceDriverVulkan::swap_chain_resize(CommandQueueID p_cmd_queue,
 		}
 	} else {
 		err = device_functions.GetSwapchainImagesKHR(vk_device, swap_chain->vk_swapchain, &image_count, nullptr);
-		ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, ERR_CANT_CREATE, vformat("Couldn't get Vulkan swapchain images (VkResult error %d).", err));
+		if (err != VK_SUCCESS) {
+			_swap_chain_release(swap_chain);
+			ERR_FAIL_V_MSG(ERR_CANT_CREATE, vformat("Couldn't get Vulkan swapchain images (VkResult error %d).", err));
+		}
 
 		swap_chain->images.resize(image_count);
 		err = device_functions.GetSwapchainImagesKHR(vk_device, swap_chain->vk_swapchain, &image_count, swap_chain->images.ptr());
-		ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, ERR_CANT_CREATE, vformat("Couldn't get Vulkan swapchain images (VkResult error %d).", err));
+		if (err != VK_SUCCESS) {
+			_swap_chain_release(swap_chain);
+			ERR_FAIL_V_MSG(ERR_CANT_CREATE, vformat("Couldn't get Vulkan swapchain images (VkResult error %d).", err));
+		}
 	}
 
 	VkImageViewCreateInfo view_create_info = {};
@@ -4325,7 +4342,10 @@ Error RenderingDeviceDriverVulkan::swap_chain_resize(CommandQueueID p_cmd_queue,
 	for (uint32_t i = 0; i < image_count; i++) {
 		view_create_info.image = swap_chain->images[i];
 		err = vkCreateImageView(vk_device, &view_create_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_IMAGE_VIEW), &image_view);
-		ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, ERR_CANT_CREATE, vformat("Couldn't create Vulkan image view for swapchain image (VkResult error %d).", err));
+		if (err != VK_SUCCESS) {
+			_swap_chain_release(swap_chain);
+			ERR_FAIL_V_MSG(ERR_CANT_CREATE, vformat("Couldn't create Vulkan image view for swapchain image (VkResult error %d).", err));
+		}
 
 		swap_chain->image_views.push_back(image_view);
 	}
@@ -4363,7 +4383,10 @@ Error RenderingDeviceDriverVulkan::swap_chain_resize(CommandQueueID p_cmd_queue,
 
 	VkRenderPass vk_render_pass = VK_NULL_HANDLE;
 	err = _create_render_pass(vk_device, &pass_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_RENDER_PASS), &vk_render_pass);
-	ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, ERR_CANT_CREATE, vformat("Couldn't create Vulkan render pass for swapchain (VkResult error %d).", err));
+	if (err != VK_SUCCESS) {
+		_swap_chain_release(swap_chain);
+		ERR_FAIL_V_MSG(ERR_CANT_CREATE, vformat("Couldn't create Vulkan render pass for swapchain (VkResult error %d).", err));
+	}
 
 	RenderPassInfo *render_pass_info = VersatileResource::allocate<RenderPassInfo>(resources_allocator);
 	render_pass_info->vk_render_pass = vk_render_pass;
@@ -4383,7 +4406,10 @@ Error RenderingDeviceDriverVulkan::swap_chain_resize(CommandQueueID p_cmd_queue,
 	for (uint32_t i = 0; i < image_count; i++) {
 		fb_create_info.pAttachments = &swap_chain->image_views[i];
 		err = vkCreateFramebuffer(vk_device, &fb_create_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_FRAMEBUFFER), &vk_framebuffer);
-		ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, ERR_CANT_CREATE, vformat("Couldn't create Vulkan framebuffer for swapchain image (VkResult error %d).", err));
+		if (err != VK_SUCCESS) {
+			_swap_chain_release(swap_chain);
+			ERR_FAIL_V_MSG(ERR_CANT_CREATE, vformat("Couldn't create Vulkan framebuffer for swapchain image (VkResult error %d).", err));
+		}
 
 		Framebuffer *framebuffer = memnew(Framebuffer);
 		framebuffer->vk_framebuffer = vk_framebuffer;
@@ -4399,7 +4425,10 @@ Error RenderingDeviceDriverVulkan::swap_chain_resize(CommandQueueID p_cmd_queue,
 		create_info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
 
 		err = vkCreateSemaphore(vk_device, &create_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_SEMAPHORE), &vk_semaphore);
-		ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED, vformat("Couldn't create Vulkan semaphore for swapchain image (VkResult error %d).", err));
+		if (err != VK_SUCCESS) {
+			_swap_chain_release(swap_chain);
+			ERR_FAIL_V_MSG(FAILED, vformat("Couldn't create Vulkan semaphore for swapchain image (VkResult error %d).", err));
+		}
 
 		swap_chain->present_semaphores.push_back(vk_semaphore);
 	}
@@ -4416,7 +4445,7 @@ RDD::FramebufferID RenderingDeviceDriverVulkan::swap_chain_acquire_framebuffer(C
 
 	CommandQueue *command_queue = (CommandQueue *)(p_cmd_queue.id);
 	SwapChain *swap_chain = (SwapChain *)(p_swap_chain.id);
-	const bool uses_dxgi = swap_chain->dxgi_present != nullptr && swap_chain->framebuffers.size() > 0;
+	const bool uses_dxgi = swap_chain->dxgi_present != nullptr && !swap_chain->framebuffers.is_empty() && swap_chain->dxgi_present->get_image_count() == swap_chain->framebuffers.size();
 	if ((swap_chain->vk_swapchain == VK_NULL_HANDLE && !uses_dxgi) || context_driver->surface_get_needs_resize(swap_chain->surface) || (uses_dxgi && !swap_chain->dxgi_present->fits_window())) {
 		// The surface does not have a valid swap chain or it indicates it requires a resize.
 		r_resize_required = true;
@@ -4426,6 +4455,10 @@ RDD::FramebufferID RenderingDeviceDriverVulkan::swap_chain_acquire_framebuffer(C
 	if (uses_dxgi) {
 		swap_chain->dxgi_command_queue = command_queue;
 		swap_chain->image_index = swap_chain->dxgi_present->take_next_image();
+		if (swap_chain->image_index >= swap_chain->framebuffers.size()) {
+			r_resize_required = true;
+			return FramebufferID();
+		}
 		const uint64_t free_at = swap_chain->dxgi_present->get_picture_to_wait_for(swap_chain->image_index);
 		if (free_at > 0) {
 			MutexLock lock(command_queue->semaphores_mutex);
@@ -4474,6 +4507,12 @@ RDD::FramebufferID RenderingDeviceDriverVulkan::swap_chain_acquire_framebuffer(C
 	} else if (err != VK_SUCCESS && err != VK_SUBOPTIMAL_KHR) {
 		// Swap chain failed to present but the reason is unknown.
 		// Refer to the comment in command_queue_present() as to why VK_SUBOPTIMAL_KHR is handled the same as VK_SUCCESS.
+		return FramebufferID();
+	}
+
+	if (swap_chain->image_index >= swap_chain->framebuffers.size()) {
+		command_queue->pending_semaphores_for_execute.push_back(semaphore_index);
+		r_resize_required = true;
 		return FramebufferID();
 	}
 
@@ -5377,12 +5416,14 @@ RDD::UniformSetID RenderingDeviceDriverVulkan::uniform_set_create(VectorView<Bou
 
 	bool linear_pool = p_linear_pool_index >= 0;
 	DescriptorSetPools::Iterator pool_sets_it = linear_pool ? linear_descriptor_set_pools[p_linear_pool_index].find(pool_key) : descriptor_set_pools.find(pool_key);
+	bool inserted_pool_entry = false;
 	if (!pool_sets_it) {
 		if (linear_pool) {
 			pool_sets_it = linear_descriptor_set_pools[p_linear_pool_index].insert(pool_key, HashMap<VkDescriptorPool, DescriptorPoolSets>());
 		} else {
 			pool_sets_it = descriptor_set_pools.insert(pool_key, HashMap<VkDescriptorPool, DescriptorPoolSets>());
 		}
+		inserted_pool_entry = true;
 	}
 
 	VkDescriptorSetAllocateInfo descriptor_set_allocate_info = {};
@@ -5416,11 +5457,28 @@ RDD::UniformSetID RenderingDeviceDriverVulkan::uniform_set_create(VectorView<Bou
 	if (vk_descriptor_set == VK_NULL_HANDLE) {
 		created_capacity = _descriptor_set_pool_capacity(pool_key, linear_pool ? 0 : sets_in_use);
 		descriptor_set_allocate_info.descriptorPool = _descriptor_set_pool_create(pool_key, linear_pool, created_capacity);
+		if (descriptor_set_allocate_info.descriptorPool == VK_NULL_HANDLE) {
+			if (inserted_pool_entry && pool_sets_it->value.is_empty()) {
+				if (linear_pool) {
+					linear_descriptor_set_pools[p_linear_pool_index].remove(pool_sets_it);
+				} else {
+					descriptor_set_pools.remove(pool_sets_it);
+				}
+			}
+			return UniformSetID();
+		}
 		VkResult res = vkAllocateDescriptorSets(vk_device, &descriptor_set_allocate_info, &vk_descriptor_set);
 
 		// All errors are unexpected at this stage.
 		if (res) {
 			vkDestroyDescriptorPool(vk_device, descriptor_set_allocate_info.descriptorPool, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_DESCRIPTOR_POOL));
+			if (inserted_pool_entry && pool_sets_it->value.is_empty()) {
+				if (linear_pool) {
+					linear_descriptor_set_pools[p_linear_pool_index].remove(pool_sets_it);
+				} else {
+					descriptor_set_pools.remove(pool_sets_it);
+				}
+			}
 			ERR_FAIL_V_MSG(UniformSetID(), vformat("Couldn't allocate Vulkan descriptor sets (VkResult error %d).", res));
 		}
 	}
@@ -5506,23 +5564,19 @@ bool RenderingDeviceDriverVulkan::uniform_sets_have_linear_pools() const {
 uint32_t RenderingDeviceDriverVulkan::uniform_sets_get_dynamic_offsets(VectorView<UniformSetID> p_uniform_sets, ShaderID p_shader, uint32_t p_first_set_index, uint32_t p_set_count) const {
 	uint32_t mask = 0u;
 	uint32_t shift = 0u;
-#ifdef DEV_ENABLED
 	uint32_t curr_dynamic_offset = 0u;
-#endif
 
 	for (uint32_t i = 0; i < p_set_count; i++) {
 		const UniformSetInfo *usi = (const UniformSetInfo *)p_uniform_sets[i].id;
-		// At this point this assert should already have been validated.
-		DEV_ASSERT(curr_dynamic_offset + usi->dynamic_buffers.size() <= MAX_DYNAMIC_BUFFERS);
+		const uint32_t dynamic_offset_count = uint32_t(usi->dynamic_buffers.size());
+		ERR_FAIL_COND_V_MSG(curr_dynamic_offset + dynamic_offset_count > MAX_DYNAMIC_BUFFERS, 0u, vformat("Batched uniform sets exceeded the limit of dynamic/persistent buffers (%ud).", MAX_DYNAMIC_BUFFERS));
 
 		for (const BufferInfo *dynamic_buffer : usi->dynamic_buffers) {
-			DEV_ASSERT(dynamic_buffer->frame_idx < 16u);
+			ERR_FAIL_COND_V_MSG(dynamic_buffer->frame_idx >= 16u, 0u, vformat("Dynamic buffer frame index (%ud) exceeded the 4-bit encoding limit.", dynamic_buffer->frame_idx));
 			mask |= dynamic_buffer->frame_idx << shift;
 			shift += 4u;
 		}
-#ifdef DEV_ENABLED
-		curr_dynamic_offset += usi->dynamic_buffers.size();
-#endif
+		curr_dynamic_offset += dynamic_offset_count;
 	}
 
 	return mask;
@@ -6270,9 +6324,9 @@ void RenderingDeviceDriverVulkan::_bind_uniform_sets_vk(VkPipelineBindPoint p_bi
 	for (uint32_t i = 0; i < set_count; i++) {
 		const UniformSetInfo *usi = (const UniformSetInfo *)p_uniform_sets[i].id;
 		sets[i] = usi->vk_descriptor_set;
-		const uint32_t dynamic_offset_count = usi->dynamic_buffers.size();
+		const uint32_t dynamic_offset_count = uint32_t(usi->dynamic_buffers.size());
 		if (unlikely(dynamic_offset_count > 0)) {
-			DEV_ASSERT(curr_dynamic_offset + dynamic_offset_count <= MAX_DYNAMIC_BUFFERS);
+			ERR_FAIL_COND_MSG(curr_dynamic_offset + dynamic_offset_count > MAX_DYNAMIC_BUFFERS, vformat("Batched uniform sets exceeded the limit of dynamic/persistent buffers (%ud).", MAX_DYNAMIC_BUFFERS));
 			for (uint32_t j = 0u; j < dynamic_offset_count; ++j) {
 				const uint32_t frame_idx = (p_dynamic_offsets >> shift) & 0xFu;
 				shift += 4u;
@@ -6333,12 +6387,15 @@ void RenderingDeviceDriverVulkan::command_render_bind_vertex_buffers(CommandBuff
 	uint64_t stack_offsets[STACK_VB_CAP];
 	VkBuffer *vk_buffers = p_binding_count <= STACK_VB_CAP ? stack_buffers : ALLOCA_ARRAY(VkBuffer, p_binding_count);
 	uint64_t *vk_offsets = p_binding_count <= STACK_VB_CAP ? stack_offsets : ALLOCA_ARRAY(uint64_t, p_binding_count);
+	uint32_t dynamic_idx = 0u;
 	for (uint32_t i = 0; i < p_binding_count; i++) {
 		const BufferInfo *buf_info = (const BufferInfo *)p_buffers[i].id;
 		uint64_t offset = p_offsets[i];
 		if (unlikely(buf_info->is_dynamic())) {
+			ERR_FAIL_COND_MSG(dynamic_idx >= 32u, "Dynamic vertex buffer bindings exceeded the dynamic offset mask capacity (32 dynamic buffers).");
 			uint64_t frame_idx = p_dynamic_offsets & 0x3; // Assuming max 4 frames.
 			p_dynamic_offsets >>= 2;
+			dynamic_idx++;
 			offset += frame_idx * buf_info->size;
 		}
 		vk_buffers[i] = buf_info->vk_buffer;

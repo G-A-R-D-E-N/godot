@@ -93,8 +93,9 @@ void NavigationMeshSourceGeometryData2D::_add_obstruction_outline(const Vector<V
 void NavigationMeshSourceGeometryData2D::set_traversable_outlines(const TypedArray<Vector<Vector2>> &p_traversable_outlines) {
 	RWLockWrite write_lock(geometry_rwlock);
 	traversable_outlines.resize(p_traversable_outlines.size());
+	Vector<Vector2> *outlines_ptr = traversable_outlines.is_empty() ? nullptr : traversable_outlines.ptrw();
 	for (int i = 0; i < p_traversable_outlines.size(); i++) {
-		traversable_outlines.write[i] = p_traversable_outlines[i];
+		outlines_ptr[i] = p_traversable_outlines[i];
 	}
 	bounds_dirty = true;
 }
@@ -113,8 +114,9 @@ TypedArray<Vector<Vector2>> NavigationMeshSourceGeometryData2D::get_traversable_
 void NavigationMeshSourceGeometryData2D::set_obstruction_outlines(const TypedArray<Vector<Vector2>> &p_obstruction_outlines) {
 	RWLockWrite write_lock(geometry_rwlock);
 	obstruction_outlines.resize(p_obstruction_outlines.size());
+	Vector<Vector2> *outlines_ptr = obstruction_outlines.is_empty() ? nullptr : obstruction_outlines.ptrw();
 	for (int i = 0; i < p_obstruction_outlines.size(); i++) {
-		obstruction_outlines.write[i] = p_obstruction_outlines[i];
+		outlines_ptr[i] = p_obstruction_outlines[i];
 	}
 	bounds_dirty = true;
 }
@@ -134,8 +136,9 @@ void NavigationMeshSourceGeometryData2D::append_traversable_outlines(const Typed
 	RWLockWrite write_lock(geometry_rwlock);
 	int traversable_outlines_size = traversable_outlines.size();
 	traversable_outlines.resize(traversable_outlines_size + p_traversable_outlines.size());
+	Vector<Vector2> *outlines_ptr = traversable_outlines.is_empty() ? nullptr : traversable_outlines.ptrw();
 	for (int i = traversable_outlines_size; i < p_traversable_outlines.size(); i++) {
-		traversable_outlines.write[i] = p_traversable_outlines[i];
+		outlines_ptr[i] = p_traversable_outlines[i];
 	}
 	bounds_dirty = true;
 }
@@ -144,8 +147,9 @@ void NavigationMeshSourceGeometryData2D::append_obstruction_outlines(const Typed
 	RWLockWrite write_lock(geometry_rwlock);
 	int obstruction_outlines_size = obstruction_outlines.size();
 	obstruction_outlines.resize(obstruction_outlines_size + p_obstruction_outlines.size());
+	Vector<Vector2> *outlines_ptr = obstruction_outlines.is_empty() ? nullptr : obstruction_outlines.ptrw();
 	for (int i = obstruction_outlines_size; i < p_obstruction_outlines.size(); i++) {
-		obstruction_outlines.write[i] = p_obstruction_outlines[i];
+		outlines_ptr[i] = p_obstruction_outlines[i];
 	}
 	bounds_dirty = true;
 }
@@ -155,8 +159,9 @@ void NavigationMeshSourceGeometryData2D::add_traversable_outline(const PackedVec
 		RWLockWrite write_lock(geometry_rwlock);
 		Vector<Vector2> traversable_outline;
 		traversable_outline.resize(p_shape_outline.size());
+		Vector2 *outline_ptr = traversable_outline.ptrw();
 		for (int i = 0; i < p_shape_outline.size(); i++) {
-			traversable_outline.write[i] = p_shape_outline[i];
+			outline_ptr[i] = p_shape_outline[i];
 		}
 		traversable_outlines.push_back(traversable_outline);
 		bounds_dirty = true;
@@ -168,8 +173,9 @@ void NavigationMeshSourceGeometryData2D::add_obstruction_outline(const PackedVec
 		RWLockWrite write_lock(geometry_rwlock);
 		Vector<Vector2> obstruction_outline;
 		obstruction_outline.resize(p_shape_outline.size());
+		Vector2 *outline_ptr = obstruction_outline.ptrw();
 		for (int i = 0; i < p_shape_outline.size(); i++) {
-			obstruction_outline.write[i] = p_shape_outline[i];
+			outline_ptr[i] = p_shape_outline[i];
 		}
 		obstruction_outlines.push_back(obstruction_outline);
 		bounds_dirty = true;
@@ -217,18 +223,22 @@ void NavigationMeshSourceGeometryData2D::set_projected_obstructions(const Array 
 
 	for (int i = 0; i < p_array.size(); i++) {
 		Dictionary data = p_array[i];
-		ERR_FAIL_COND(!data.has("version"));
+		const Dictionary &cdata = data;
+		const Variant *version_ptr = cdata.getptr("version");
+		ERR_FAIL_NULL(version_ptr);
 
-		uint32_t po_version = data["version"];
+		uint32_t po_version = *version_ptr;
+		const Variant *vertices_ptr = cdata.getptr("vertices");
+		const Variant *carve_ptr = cdata.getptr("carve");
 
 		if (po_version == 1) {
-			ERR_FAIL_COND(!data.has("vertices"));
-			ERR_FAIL_COND(!data.has("carve"));
+			ERR_FAIL_NULL(vertices_ptr);
+			ERR_FAIL_NULL(carve_ptr);
 		}
 
 		ProjectedObstruction projected_obstruction;
-		projected_obstruction.vertices = Vector<float>(data["vertices"]);
-		projected_obstruction.carve = data["carve"];
+		projected_obstruction.vertices = vertices_ptr ? Vector<float>(*vertices_ptr) : Vector<float>();
+		projected_obstruction.carve = carve_ptr ? bool(*carve_ptr) : false;
 
 		RWLockWrite write_lock(geometry_rwlock);
 		_projected_obstructions.push_back(projected_obstruction);

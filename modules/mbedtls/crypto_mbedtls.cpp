@@ -385,7 +385,7 @@ PackedByteArray HMACContextMbedTLS::finish() {
 	ERR_FAIL_COND_V_MSG(hash_len == 0, PackedByteArray(), "Unsupported hash type.");
 
 	PackedByteArray out;
-	out.resize(hash_len);
+	out.resize_uninitialized(hash_len);
 	size_t mac_length = 0;
 	int ret = psa_mac_sign_finish(&mac_op, out.ptrw(), (size_t)out.size(), &mac_length);
 	_clear();
@@ -463,7 +463,7 @@ void CryptoMbedTLS::load_default_certificates(const String &p_path) {
 		else {
 			// Use builtin certs if there are no system certs.
 			PackedByteArray certs;
-			certs.resize(_certs_uncompressed_size + 1);
+			certs.resize_uninitialized(_certs_uncompressed_size + 1);
 			const int64_t decompressed_size = Compression::decompress(certs.ptrw(), _certs_uncompressed_size, _certs_compressed, _certs_compressed_size, Compression::MODE_ZSTD);
 			ERR_FAIL_COND_MSG(decompressed_size != _certs_uncompressed_size, "Error decompressing builtin CA certificates. Decompressed size did not match expected size.");
 			certs.write[_certs_uncompressed_size] = 0; // Make sure it ends with string terminator
@@ -498,8 +498,9 @@ Ref<X509Certificate> CryptoMbedTLS::generate_self_signed_certificate(Ref<CryptoK
 	mbedtls_x509write_crt_init(&crt);
 	mbedtls_x509write_crt_set_subject_key(&crt, &ctx);
 	mbedtls_x509write_crt_set_issuer_key(&crt, &ctx);
-	mbedtls_x509write_crt_set_subject_name(&crt, p_issuer_name.utf8().get_data());
-	mbedtls_x509write_crt_set_issuer_name(&crt, p_issuer_name.utf8().get_data());
+	const CharString issuer_utf8 = p_issuer_name.utf8();
+	mbedtls_x509write_crt_set_subject_name(&crt, issuer_utf8.get_data());
+	mbedtls_x509write_crt_set_issuer_name(&crt, issuer_utf8.get_data());
 	mbedtls_x509write_crt_set_version(&crt, MBEDTLS_X509_CRT_VERSION_3);
 	mbedtls_x509write_crt_set_md_alg(&crt, MBEDTLS_MD_SHA256);
 	mbedtls_x509write_crt_set_serial_raw(&crt, rand_serial, sizeof(rand_serial));
@@ -524,7 +525,7 @@ Ref<X509Certificate> CryptoMbedTLS::generate_self_signed_certificate(Ref<CryptoK
 PackedByteArray CryptoMbedTLS::generate_random_bytes(int p_bytes) {
 	ERR_FAIL_COND_V(p_bytes < 1, PackedByteArray());
 	PackedByteArray out;
-	out.resize(p_bytes);
+	out.resize_uninitialized(p_bytes);
 	int ret = psa_generate_random(out.ptrw(), out.size());
 	ERR_FAIL_COND_V(ret != PSA_SUCCESS, PackedByteArray());
 	return out;
@@ -596,10 +597,12 @@ Vector<uint8_t> CryptoMbedTLS::sign(HashingContext::HashType p_hash_type, const 
 		uint8_t der[GODOT_MBEDTLS_ECDSA_DER_MAX_LEN];
 		ret = godot_mbedtls_ecdsa_raw_to_der(key_size, buf, sig_size, der, sizeof(der), &out_size);
 		ERR_FAIL_COND_V_MSG(ret, Vector<uint8_t>(), "Failed to convert signature to DER format: " + itos(ret));
-		out.resize(out_size);
-		memcpy(out.ptrw(), der, out_size);
-	} else {
-		out.resize(sig_size);
+		if (out_size > 0) {
+			out.resize_uninitialized(out_size);
+			memcpy(out.ptrw(), der, out_size);
+		}
+	} else if (sig_size > 0) {
+		out.resize_uninitialized(sig_size);
 		memcpy(out.ptrw(), buf, sig_size);
 	}
 	return out;
@@ -614,27 +617,27 @@ bool CryptoMbedTLS::verify(HashingContext::HashType p_hash_type, const Vector<ui
 	ERR_FAIL_COND_V_MSG(key.is_null(), false, "Invalid key provided.");
 	psa_key_type_t key_type = key->get_key_type();
 	psa_algorithm_t alg = PSA_ALG_NONE;
-	Vector<uint8_t> sig;
+	const uint8_t *sig_ptr = nullptr;
+	size_t sig_size = 0;
+	uint8_t raw_sig[PSA_SIGNATURE_MAX_SIZE];
 	if (PSA_KEY_TYPE_IS_RSA(key_type)) {
 		alg = PSA_ALG_RSA_PKCS1V15_SIGN(hash_type);
-		sig = p_signature;
+		sig_ptr = p_signature.ptr();
+		sig_size = p_signature.size();
 	} else if (PSA_KEY_TYPE_IS_ECC(key_type)) {
 		alg = PSA_ALG_ECDSA(hash_type);
 		// Historically, mbedTLS used DER format for ECDA signatures.
 		// We need to convert the input from DER to raw before returning it for compatility.
 		size_t key_size = key->get_key_size();
-		size_t out_size = 0;
-		uint8_t raw_sig[PSA_SIGNATURE_MAX_SIZE];
-		int ret = godot_mbedtls_ecdsa_der_to_raw(key_size, p_signature.ptr(), p_signature.size(), raw_sig, sizeof(raw_sig), &out_size);
+		int ret = godot_mbedtls_ecdsa_der_to_raw(key_size, p_signature.ptr(), p_signature.size(), raw_sig, sizeof(raw_sig), &sig_size);
 		if (ret) {
 			return false;
 		}
-		sig.resize(out_size);
-		memcpy(sig.ptrw(), raw_sig, out_size);
+		sig_ptr = raw_sig;
 	}
 	ERR_FAIL_COND_V_MSG(alg == PSA_ALG_NONE, false, "Unknown key type: " + itos(key_type));
 	psa_key_id_t pk = key->reimport(PSA_KEY_USAGE_VERIFY_HASH, alg);
-	int ret = psa_verify_hash(pk, alg, p_hash.ptr(), p_hash.size(), sig.ptr(), sig.size());
+	int ret = psa_verify_hash(pk, alg, p_hash.ptr(), p_hash.size(), sig_ptr, sig_size);
 	psa_destroy_key(pk);
 	return ret == PSA_SUCCESS;
 }
@@ -649,8 +652,10 @@ Vector<uint8_t> CryptoMbedTLS::encrypt(Ref<CryptoKey> p_key, const Vector<uint8_
 	psa_destroy_key(pk);
 	ERR_FAIL_COND_V_MSG(ret, Vector<uint8_t>(), "Error while encrypting: " + itos(ret));
 	Vector<uint8_t> out;
-	out.resize(size);
-	memcpy(out.ptrw(), buf, size);
+	if (size > 0) {
+		out.resize_uninitialized(size);
+		memcpy(out.ptrw(), buf, size);
+	}
 	return out;
 }
 
@@ -666,7 +671,9 @@ Vector<uint8_t> CryptoMbedTLS::decrypt(Ref<CryptoKey> p_key, const Vector<uint8_
 	psa_destroy_key(pk);
 	ERR_FAIL_COND_V_MSG(ret, Vector<uint8_t>(), "Error while decrypting: " + itos(ret));
 	Vector<uint8_t> out;
-	out.resize(size);
-	memcpy(out.ptrw(), buf, size);
+	if (size > 0) {
+		out.resize_uninitialized(size);
+		memcpy(out.ptrw(), buf, size);
+	}
 	return out;
 }

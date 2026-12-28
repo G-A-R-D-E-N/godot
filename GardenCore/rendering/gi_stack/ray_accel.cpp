@@ -181,6 +181,28 @@ void RayAccel::begin_frame(const Limits &p_limits) {
 		omm_alpha_cache.clear();
 	}
 	_finish_compactions();
+	_retire_unused_omm_blases();
+}
+
+void RayAccel::_retire_unused_omm_blases() {
+	const uint64_t render_frame = RSG::rasterizer ? RSG::rasterizer->get_frame_number() : counters.frames;
+	LocalVector<BlasKey> to_erase;
+	for (const KeyValue<BlasKey, Blas> &entry : blases) {
+		if (entry.key.omm_signature != 0 && render_frame > entry.value.last_used_frame + OMM_BLAS_RETIRE_FRAMES) {
+			to_erase.push_back(entry.key);
+		}
+	}
+	if (to_erase.is_empty()) {
+		return;
+	}
+	for (const BlasKey &key : to_erase) {
+		Blas *blas = blases.getptr(key);
+		if (blas != nullptr) {
+			_free_blas(*blas);
+			blases.erase(key);
+		}
+	}
+	counters.blas_count = blases.size();
 }
 
 void RayAccel::_finish_compactions() {
@@ -493,7 +515,9 @@ bool RayAccel::can_build_blas(uint32_t p_count) const {
 RayAccel::BlasResult RayAccel::ensure_blas(RID p_mesh, uint64_t p_generation, uint64_t p_split_key, uint64_t p_omm_signature, const RayScene::Triangle *p_triangles, uint32_t p_count, const uint32_t *p_order, uint32_t p_opaque_count, const RayOmm::BakeInput *p_omm_input) {
 	const BlasKey blas_key{ p_mesh, p_omm_signature };
 	Blas *existing = blases.getptr(blas_key);
+	const uint64_t render_frame = RSG::rasterizer ? RSG::rasterizer->get_frame_number() : counters.frames;
 	if (existing && existing->generation == p_generation && existing->split_key == p_split_key) {
+		existing->last_used_frame = render_frame;
 		return existing->failed ? BLAS_FAILED : BLAS_READY;
 	}
 	if (p_count == 0) {
@@ -519,6 +543,7 @@ RayAccel::BlasResult RayAccel::ensure_blas(RID p_mesh, uint64_t p_generation, ui
 	Blas blas;
 	blas.generation = p_generation;
 	blas.split_key = p_split_key;
+	blas.last_used_frame = render_frame;
 	blas.triangles = p_count;
 	const bool split = p_order != nullptr && p_opaque_count > 0 && p_opaque_count < p_count;
 	const uint32_t bytes = p_count * SOUP_BYTES_PER_TRIANGLE;
@@ -677,6 +702,7 @@ bool RayAccel::update_tlas(const LocalVector<InstanceRecord> &p_records, bool p_
 	}
 
 	const uint64_t start = OS::get_singleton()->get_ticks_usec();
+	const uint64_t render_frame = RSG::rasterizer ? RSG::rasterizer->get_frame_number() : counters.frames;
 	thread_local LocalVector<RD::AccelerationStructureInstance> instances;
 	instances.clear();
 	for (const InstanceRecord &record : p_records) {
@@ -689,10 +715,11 @@ bool RayAccel::update_tlas(const LocalVector<InstanceRecord> &p_records, bool p_
 			}
 			blas_rid = entry->blas;
 		} else {
-			const Blas *blas = blases.getptr(BlasKey{ record.mesh, record.omm_signature });
+			Blas *blas = blases.getptr(BlasKey{ record.mesh, record.omm_signature });
 			if (!blas || blas->failed) {
 				continue;
 			}
+			blas->last_used_frame = render_frame;
 			blas_rid = blas->blas;
 			omm_active = blas->omm.micromap.is_valid();
 		}

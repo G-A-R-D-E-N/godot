@@ -117,6 +117,15 @@ void LineBuilder::build() {
 		return;
 	}
 
+	vertices.reserve(vertices.size() + point_count * 2);
+	indices.reserve(indices.size() + (point_count - 1) * 6);
+	if (_interpolate_color) {
+		colors.reserve(colors.size() + point_count * 2);
+	}
+	if (texture_mode != Line2D::LINE_TEXTURE_NONE) {
+		uvs.reserve(uvs.size() + point_count * 2);
+	}
+
 	if (_interpolate_color) {
 		color0 = gradient->get_color(0);
 	} else {
@@ -548,6 +557,16 @@ void LineBuilder::new_arc(Vector2 center, Vector2 vbegin, float angle_delta, Col
 	Vector2 rpos(0, 0);
 	float tt_begin = -Math::PI / 2.0f;
 	float tt = tt_begin;
+
+	const int step_count = steps > 0.f ? (int)Math::ceil(steps) : 0;
+	vertices.reserve(vertices.size() + step_count + 2);
+	if (_interpolate_color) {
+		colors.reserve(colors.size() + step_count + 2);
+	}
+	if (texture_mode != Line2D::LINE_TEXTURE_NONE) {
+		uvs.reserve(uvs.size() + step_count + 2);
+	}
+	indices.reserve(indices.size() + step_count * 3);
 
 	// Center vertice
 	int vi = vertices.size();

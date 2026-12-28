@@ -63,8 +63,7 @@ void main() {
 	offset.y /= aspect_ratio;
 
 	// distort
-	vec2 offset_sq = offset * offset;
-	float radius_sq = offset_sq.x + offset_sq.y;
+	float radius_sq = dot(offset, offset);
 	float radius_s4 = radius_sq * radius_sq;
 	float distortion_scale = 1.0 + (k1 * radius_sq) + (k2 * radius_s4);
 	offset *= distortion_scale;
@@ -73,14 +72,13 @@ void main() {
 	offset.y *= aspect_ratio;
 
 	// add our eye center back in
-	coords = offset + eye_center;
-	coords /= upscale;
+	coords = (offset + eye_center) * (1.0 / upscale);
 
 	// and check our color
 	if (coords.x < -1.0 || coords.y < -1.0 || coords.x > 1.0 || coords.y > 1.0) {
 		frag_color = vec4(0.0, 0.0, 0.0, 1.0);
 	} else {
-		coords = (coords + vec2(1.0)) / vec2(2.0);
+		coords = coords * 0.5 + 0.5;
 		frag_color = texture(source, coords);
 	}
 }

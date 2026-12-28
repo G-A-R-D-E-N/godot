@@ -13,12 +13,12 @@ half compute_alpha_hash_threshold(vec3 pos, float hash_scale) {
 	vec3 dx = dFdx(pos);
 	vec3 dy = dFdy(pos);
 
-	float delta_max_sqr = sqrt(max(dot(dx, dx), dot(dy, dy)));
-	float pix_scale = 1.0 / (hash_scale * delta_max_sqr);
+	float delta_max_sq = max(dot(dx, dx), dot(dy, dy));
+	float pix_scale = inversesqrt(delta_max_sq) / hash_scale;
 	float log_scale = log2(pix_scale);
 
-	vec2 pix_scales =
-			vec2(exp2(floor(log_scale)), exp2(ceil(log_scale)));
+	float pix_scale_lo = exp2(floor(log_scale));
+	vec2 pix_scales = vec2(pix_scale_lo, pix_scale_lo * 2.0);
 
 	vec2 a_thresh = vec2(hash_3d(floor(pix_scales.x * pos.xyz)),
 			hash_3d(floor(pix_scales.y * pos.xyz)));

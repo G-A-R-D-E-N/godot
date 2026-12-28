@@ -197,7 +197,7 @@ vec4 filter_two_dirs(vec2 dir_1, vec2 dir_2, vec2 uv, vec2 pixel_size, vec4 colo
 void main() {
 	ivec2 pos = ivec2(gl_GlobalInvocationID.xy);
 
-	if (any(greaterThan(pos, params.size))) { //too large, do nothing
+	if (any(greaterThanEqual(pos, params.size))) { //too large, do nothing
 		return;
 	}
 

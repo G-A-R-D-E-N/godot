@@ -79,7 +79,7 @@ layout(set = 0, binding = 38) uniform texture2D shadow_atlas;
 layout(set = 0, binding = 39) uniform texture2D area_light_atlas;
 layout(set = 0, binding = 40) uniform texture2D ltc_lut1;
 layout(set = 0, binding = 41) uniform texture2D ltc_lut2;
-layout(set = 0, binding = 42) uniform texture2D own_textures[10];
+layout(set = 0, binding = 42) uniform texture2D own_textures[17];
 layout(set = 0, binding = 43) uniform texture2DArray own_layered_textures[2];
 layout(set = 0, binding = 44) uniform sampler own_samplers[3];
 layout(set = 0, binding = 45, std140) uniform DirectionalLights {
@@ -96,11 +96,11 @@ layout(rgba8, set = 0, binding = 56) uniform writeonly image2D out_mirror_weight
 #define bent_normal_buffer own_textures[2]
 #define scene_depth_buffer own_textures[3]
 #define decal_atlas own_textures[4]
-#define other_sun_clouds own_textures[5]
-#define ssil_buffer own_textures[6]
-#define ssr_buffer own_textures[7]
-#define ssr_mip_level_buffer own_textures[8]
-#define ss_exposure_texture own_textures[9]
+#define ssil_buffer own_textures[5]
+#define ssr_buffer own_textures[6]
+#define ssr_mip_level_buffer own_textures[7]
+#define ss_exposure_texture own_textures[8]
+#define OTHER_SUN_CLOUDS_BASE 9
 #define reflection_atlas own_layered_textures[0]
 #define sscs_buffer own_layered_textures[1]
 #define shadow_sampler own_samplers[0]
@@ -331,7 +331,7 @@ float own_other_sun_shadow(uint p_index, vec3 p_geo_normal) {
 	if (shadow > 0.0 && directional_lights.data[p_index].cloud_shadow_strength > 0.0) {
 		vec2 uv = vec2(dot(directional_lights.data[p_index].cloud_shadow_u.xyz, own_vertex), dot(directional_lights.data[p_index].cloud_shadow_v.xyz, own_vertex)) + vec2(directional_lights.data[p_index].cloud_shadow_u.w, directional_lights.data[p_index].cloud_shadow_v.w);
 		float below = clamp(-dot(directional_lights.data[p_index].cloud_shadow_plane, vec4(own_vertex, 1.0)), 0.0, 1.0);
-		float through = pow(textureLod(sampler2D(other_sun_clouds, linear_repeat_sampler), uv, 0.0).r, directional_lights.data[p_index].cloud_shadow_exponent);
+		float through = pow(textureLod(sampler2D(own_textures[OTHER_SUN_CLOUDS_BASE + p_index], linear_repeat_sampler), uv, 0.0).r, directional_lights.data[p_index].cloud_shadow_exponent);
 		shadow *= mix(1.0, through, directional_lights.data[p_index].cloud_shadow_strength * below);
 	}
 	return shadow;

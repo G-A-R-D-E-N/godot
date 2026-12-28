@@ -72,14 +72,14 @@ params;
 #include "luminance_adaptation_inc.glsl"
 
 void main() {
-	uint t = gl_LocalInvocationID.y * BLOCK_SIZE + gl_LocalInvocationID.x;
+	uint t = (gl_LocalInvocationID.y << 3u) | gl_LocalInvocationID.x;
 	ivec2 pos = ivec2(gl_GlobalInvocationID.xy);
 
 #ifdef READ_TEXTURE
 	if (params.highlight_limit > 0.0) {
 		if (t == 0u) {
 			float prev_avg = texelFetch(prev_luminance, ivec2(0, 0), 0).r;
-			s_highlight_cap = (prev_avg > 0.0 && !isinf(prev_avg)) ? (luminance_unadapt(prev_avg, params.adaptation, params.adaptation_pivot) * params.highlight_limit) : -1.0;
+			s_highlight_cap = (prev_avg > 0.0 && (floatBitsToUint(prev_avg) & 0x7F800000u) != 0x7F800000u) ? (luminance_unadapt(prev_avg, params.adaptation, params.adaptation_pivot) * params.highlight_limit) : -1.0;
 		}
 		memoryBarrierShared();
 		barrier();
@@ -90,9 +90,10 @@ void main() {
 #ifdef READ_TEXTURE
 		vec3 v = texelFetch(source_texture, pos, 0).rgb;
 		float lum = 0.0;
-		if (!any(isnan(v))) {
+		uvec3 vb = floatBitsToUint(v) & 0x7FFFFFFFu;
+		if (max(vb.r, max(vb.g, vb.b)) <= 0x7F800000u) {
 			lum = max(v.r, max(v.g, v.b));
-			lum = isinf(lum) ? (lum > 0.0 ? params.max_luminance : 0.0) : max(lum, 0.0);
+			lum = floatBitsToUint(lum) == 0x7F800000u ? params.max_luminance : max(lum, 0.0);
 		}
 		if (params.highlight_limit > 0.0 && s_highlight_cap >= 0.0) {
 			lum = min(lum, s_highlight_cap);
@@ -105,10 +106,10 @@ void main() {
 #else
 #ifdef SKIP_NEAR
 		vec3 sums = imageLoad(source_luminance, pos).rgb;
-		tmp_data[t] = mix(max(sums, vec3(0.0)), vec3(0.0), bvec3(isnan(sums.x) || isinf(sums.x), isnan(sums.y) || isinf(sums.y), isnan(sums.z) || isinf(sums.z)));
+		tmp_data[t] = mix(max(sums, vec3(0.0)), vec3(0.0), equal(floatBitsToUint(sums) & uvec3(0x7F800000u), uvec3(0x7F800000u)));
 #else
 		float lum = imageLoad(source_luminance, pos).r;
-		tmp_data[t] = (isnan(lum) || isinf(lum)) ? 0.0 : max(lum, 0.0);
+		tmp_data[t] = (floatBitsToUint(lum) & 0x7F800000u) == 0x7F800000u ? 0.0 : max(lum, 0.0);
 #endif
 #endif
 	} else {
@@ -120,7 +121,7 @@ void main() {
 
 	uint size = (BLOCK_SIZE * BLOCK_SIZE) >> 1;
 
-	do {
+	while (size > 1u) {
 		if (t < size) {
 			tmp_data[t] += tmp_data[t + size];
 		}
@@ -128,11 +129,12 @@ void main() {
 		barrier();
 
 		size >>= 1;
-	} while (size >= 1);
+	}
 
-	if (t == 0) {
+	if (t == 0u) {
+		SUM_TYPE total = tmp_data[0] + tmp_data[1];
 #ifdef SKIP_NEAR
-		vec3 sums = tmp_data[0] * params.block_scale;
+		vec3 sums = total * params.block_scale;
 #if defined(WRITE_LUMINANCE) || defined(LAST_LEVEL)
 		float avg = mix(sums.x / max(1.0 - sums.z, 0.01), sums.x + sums.y, smoothstep(NEAR_SHARE_LOW, NEAR_SHARE_HIGH, sums.z));
 #else
@@ -140,25 +142,26 @@ void main() {
 		return;
 #endif
 #else
-		float avg = tmp_data[0] * params.block_scale;
+		float avg = total * params.block_scale;
 #endif
 #if !defined(SKIP_NEAR) || defined(WRITE_LUMINANCE) || defined(LAST_LEVEL)
 		if (params.final_level != 0u) {
 			avg = luminance_adapt(avg, params.adaptation, params.adaptation_pivot);
-			avg = (isnan(avg) || isinf(avg)) ? params.min_luminance : clamp(avg, params.min_luminance, params.max_luminance);
-		} else if (isnan(avg) || isinf(avg)) {
+			avg = (floatBitsToUint(avg) & 0x7F800000u) == 0x7F800000u ? params.min_luminance : clamp(avg, params.min_luminance, params.max_luminance);
+		} else if ((floatBitsToUint(avg) & 0x7F800000u) == 0x7F800000u) {
 			avg = 0.0;
 		}
 #ifdef WRITE_LUMINANCE
 		float prev_lum = texelFetch(prev_luminance, ivec2(0, 0), 0).r; //1 pixel previous exposure
-		bool prev_valid = prev_lum > 0.0 && !isnan(prev_lum) && !isinf(prev_lum);
+		bool prev_valid = prev_lum > 0.0 && (floatBitsToUint(prev_lum) & 0x7F800000u) != 0x7F800000u;
 		if (prev_valid) {
-			avg = clamp(prev_lum + (avg - prev_lum) * clamp(params.exposure_adjust, 0.0, 1.0), params.min_luminance, params.max_luminance);
-			if (params.light_limit > 0.0) {
-				avg = max(min(avg, prev_lum * params.light_limit), params.min_luminance);
-			}
 			if (params.hold != 0u) {
 				avg = prev_lum;
+			} else {
+				avg = clamp(prev_lum + (avg - prev_lum) * clamp(params.exposure_adjust, 0.0, 1.0), params.min_luminance, params.max_luminance);
+				if (params.light_limit > 0.0) {
+					avg = max(min(avg, prev_lum * params.light_limit), params.min_luminance);
+				}
 			}
 		}
 #endif

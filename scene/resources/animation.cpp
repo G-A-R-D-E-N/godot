@@ -35,52 +35,60 @@
 #include "core/object/class_db.h"
 
 bool Animation::_set(const StringName &p_name, const Variant &p_value) {
-	String prop_name = p_name;
-
 	if (p_name == SNAME("_compression")) {
 		ERR_FAIL_COND_V(tracks.size() > 0, false); //can only set compression if no tracks exist
-		Dictionary comp = p_value;
-		ERR_FAIL_COND_V(!comp.has("fps"), false);
-		ERR_FAIL_COND_V(!comp.has("bounds"), false);
-		ERR_FAIL_COND_V(!comp.has("pages"), false);
-		ERR_FAIL_COND_V(!comp.has("format_version"), false);
-		uint32_t format_version = comp["format_version"];
+		const Dictionary comp = p_value;
+		const Variant *fps_v = comp.getptr("fps");
+		const Variant *bounds_v = comp.getptr("bounds");
+		const Variant *pages_v = comp.getptr("pages");
+		const Variant *fmt_v = comp.getptr("format_version");
+		ERR_FAIL_NULL_V(fps_v, false);
+		ERR_FAIL_NULL_V(bounds_v, false);
+		ERR_FAIL_NULL_V(pages_v, false);
+		ERR_FAIL_NULL_V(fmt_v, false);
+		uint32_t format_version = *fmt_v;
 		ERR_FAIL_COND_V(format_version > Compression::FORMAT_VERSION, false); // version does not match this supported version
-		compression.fps = comp["fps"];
-		Array bounds = comp["bounds"];
+		compression.fps = *fps_v;
+		Array bounds = *bounds_v;
 		compression.bounds.resize(bounds.size());
 		for (int i = 0; i < bounds.size(); i++) {
 			compression.bounds[i] = bounds[i];
 		}
-		Array pages = comp["pages"];
+		Array pages = *pages_v;
 		compression.pages.resize(pages.size());
 		for (int i = 0; i < pages.size(); i++) {
-			Dictionary page = pages[i];
-			ERR_FAIL_COND_V(!page.has("data"), false);
-			ERR_FAIL_COND_V(!page.has("time_offset"), false);
-			compression.pages[i].data = page["data"];
-			compression.pages[i].time_offset = page["time_offset"];
+			const Dictionary page = pages[i];
+			const Variant *data_v = page.getptr("data");
+			const Variant *time_offset_v = page.getptr("time_offset");
+			ERR_FAIL_NULL_V(data_v, false);
+			ERR_FAIL_NULL_V(time_offset_v, false);
+			compression.pages[i].data = *data_v;
+			compression.pages[i].time_offset = *time_offset_v;
 		}
 		compression.enabled = true;
 		return true;
-	} else if (prop_name == SNAME("markers")) {
+	} else if (p_name == SNAME("markers")) {
 		Array markers = p_value;
 		for (const Dictionary marker : markers) {
-			ERR_FAIL_COND_V(!marker.has("name"), false);
-			ERR_FAIL_COND_V(!marker.has("time"), false);
-			StringName marker_name = marker["name"];
-			double time = marker["time"];
+			const Variant *name_v = marker.getptr("name");
+			const Variant *time_v = marker.getptr("time");
+			ERR_FAIL_NULL_V(name_v, false);
+			ERR_FAIL_NULL_V(time_v, false);
+			StringName marker_name = *name_v;
+			double time = *time_v;
 			_marker_insert(time, marker_names, MarkerKey(time, marker_name));
 			marker_times.insert(marker_name, time);
 			Color color = Color(1, 1, 1);
-			if (marker.has("color")) {
-				color = marker["color"];
+			if (const Variant *color_v = marker.getptr("color")) {
+				color = *color_v;
 			}
 			marker_colors.insert(marker_name, color);
 		}
 
 		return true;
-	} else if (prop_name.begins_with("tracks/")) {
+	}
+	const String &prop_name = p_name.string();
+	if (prop_name.begins_with("tracks/")) {
 		int track = prop_name.get_slicec('/', 1).to_int();
 		String what = prop_name.get_slicec('/', 2);
 
@@ -246,16 +254,18 @@ bool Animation::_set(const StringName &p_name, const Variant &p_value) {
 
 			} else if (track_get_type(track) == TYPE_VALUE) {
 				ValueTrack *vt = static_cast<ValueTrack *>(tracks[track]);
-				Dictionary d = p_value;
-				ERR_FAIL_COND_V(!d.has("times"), false);
-				ERR_FAIL_COND_V(!d.has("values"), false);
-				if (d.has("cont")) {
-					bool v = d["cont"];
+				const Dictionary d = p_value;
+				const Variant *times_v = d.getptr("times");
+				const Variant *values_v = d.getptr("values");
+				ERR_FAIL_NULL_V(times_v, false);
+				ERR_FAIL_NULL_V(values_v, false);
+				if (const Variant *cont_v = d.getptr("cont")) {
+					bool v = *cont_v;
 					vt->update_mode = v ? UPDATE_CONTINUOUS : UPDATE_DISCRETE;
 				}
 
-				if (d.has("update")) {
-					int um = d["update"];
+				if (const Variant *update_v = d.getptr("update")) {
+					int um = *update_v;
 					if (um < 0) {
 						um = 0;
 					} else if (um > 3) {
@@ -265,8 +275,8 @@ bool Animation::_set(const StringName &p_name, const Variant &p_value) {
 				}
 				capture_included = capture_included || (vt->update_mode == UPDATE_CAPTURE);
 
-				Vector<real_t> times = d["times"];
-				Array values = d["values"];
+				Vector<real_t> times = *times_v;
+				Array values = *values_v;
 
 				ERR_FAIL_COND_V(times.size() != values.size(), false);
 
@@ -282,8 +292,8 @@ bool Animation::_set(const StringName &p_name, const Variant &p_value) {
 						vt->values[i].value = values[i];
 					}
 
-					if (d.has("transitions")) {
-						Vector<real_t> transitions = d["transitions"];
+					if (const Variant *trans_v = d.getptr("transitions")) {
+						Vector<real_t> transitions = *trans_v;
 						ERR_FAIL_COND_V(transitions.size() != valcount, false);
 
 						const real_t *rtr = transitions.ptr();
@@ -301,12 +311,14 @@ bool Animation::_set(const StringName &p_name, const Variant &p_value) {
 					track_remove_key(track, 0); //well shouldn't be set anyway
 				}
 
-				Dictionary d = p_value;
-				ERR_FAIL_COND_V(!d.has("times"), false);
-				ERR_FAIL_COND_V(!d.has("values"), false);
+				const Dictionary d = p_value;
+				const Variant *times_v = d.getptr("times");
+				const Variant *values_v = d.getptr("values");
+				ERR_FAIL_NULL_V(times_v, false);
+				ERR_FAIL_NULL_V(values_v, false);
 
-				Vector<real_t> times = d["times"];
-				Array values = d["values"];
+				Vector<real_t> times = *times_v;
+				Array values = *values_v;
 
 				ERR_FAIL_COND_V(times.size() != values.size(), false);
 
@@ -319,8 +331,8 @@ bool Animation::_set(const StringName &p_name, const Variant &p_value) {
 						track_insert_key(track, rt[i], values[i]);
 					}
 
-					if (d.has("transitions")) {
-						Vector<real_t> transitions = d["transitions"];
+					if (const Variant *trans_v = d.getptr("transitions")) {
+						Vector<real_t> transitions = *trans_v;
 						ERR_FAIL_COND_V(transitions.size() != valcount, false);
 
 						const real_t *rtr = transitions.ptr();
@@ -332,15 +344,17 @@ bool Animation::_set(const StringName &p_name, const Variant &p_value) {
 				}
 			} else if (track_get_type(track) == TYPE_BEZIER) {
 				BezierTrack *bt = static_cast<BezierTrack *>(tracks[track]);
-				Dictionary d = p_value;
-				ERR_FAIL_COND_V(!d.has("times"), false);
-				ERR_FAIL_COND_V(!d.has("points"), false);
-				Vector<real_t> times = d["times"];
-				Vector<real_t> values = d["points"];
+				const Dictionary d = p_value;
+				const Variant *times_v = d.getptr("times");
+				const Variant *points_v = d.getptr("points");
+				ERR_FAIL_NULL_V(times_v, false);
+				ERR_FAIL_NULL_V(points_v, false);
+				Vector<real_t> times = *times_v;
+				Vector<real_t> values = *points_v;
 #ifdef TOOLS_ENABLED
 				Vector<int> handle_modes;
-				if (d.has("handle_modes")) {
-					handle_modes = d["handle_modes"];
+				if (const Variant *hm_v = d.getptr("handle_modes")) {
+					handle_modes = *hm_v;
 				} else {
 					handle_modes.resize_initialized(times.size());
 				}
@@ -376,12 +390,14 @@ bool Animation::_set(const StringName &p_name, const Variant &p_value) {
 				return true;
 			} else if (track_get_type(track) == TYPE_AUDIO) {
 				AudioTrack *ad = static_cast<AudioTrack *>(tracks[track]);
-				Dictionary d = p_value;
-				ERR_FAIL_COND_V(!d.has("times"), false);
-				ERR_FAIL_COND_V(!d.has("clips"), false);
+				const Dictionary d = p_value;
+				const Variant *times_v = d.getptr("times");
+				const Variant *clips_v = d.getptr("clips");
+				ERR_FAIL_NULL_V(times_v, false);
+				ERR_FAIL_NULL_V(clips_v, false);
 
-				Vector<real_t> times = d["times"];
-				Array clips = d["clips"];
+				Vector<real_t> times = *times_v;
+				Array clips = *clips_v;
 
 				ERR_FAIL_COND_V(clips.size() != times.size(), false);
 
@@ -391,24 +407,22 @@ bool Animation::_set(const StringName &p_name, const Variant &p_value) {
 					const real_t *rt = times.ptr();
 
 					ad->values.clear();
+					ad->values.reserve(valcount);
 
 					for (int i = 0; i < valcount; i++) {
-						Dictionary d2 = clips[i];
-						if (!d2.has("start_offset")) {
-							continue;
-						}
-						if (!d2.has("end_offset")) {
-							continue;
-						}
-						if (!d2.has("stream")) {
+						const Dictionary d2 = clips[i];
+						const Variant *start_v = d2.getptr("start_offset");
+						const Variant *end_v = d2.getptr("end_offset");
+						const Variant *stream_v = d2.getptr("stream");
+						if (!start_v || !end_v || !stream_v) {
 							continue;
 						}
 
 						TKey<AudioKey> ak;
 						ak.time = rt[i];
-						ak.value.start_offset = d2["start_offset"];
-						ak.value.end_offset = d2["end_offset"];
-						ak.value.stream = d2["stream"];
+						ak.value.start_offset = *start_v;
+						ak.value.end_offset = *end_v;
+						ak.value.stream = *stream_v;
 
 						ad->values.push_back(ak);
 					}
@@ -417,12 +431,14 @@ bool Animation::_set(const StringName &p_name, const Variant &p_value) {
 				return true;
 			} else if (track_get_type(track) == TYPE_ANIMATION) {
 				AnimationTrack *an = static_cast<AnimationTrack *>(tracks[track]);
-				Dictionary d = p_value;
-				ERR_FAIL_COND_V(!d.has("times"), false);
-				ERR_FAIL_COND_V(!d.has("clips"), false);
+				const Dictionary d = p_value;
+				const Variant *times_v = d.getptr("times");
+				const Variant *clips_v = d.getptr("clips");
+				ERR_FAIL_NULL_V(times_v, false);
+				ERR_FAIL_NULL_V(clips_v, false);
 
-				Vector<real_t> times = d["times"];
-				Vector<String> clips = d["clips"];
+				Vector<real_t> times = *times_v;
+				Vector<String> clips = *clips_v;
 
 				ERR_FAIL_COND_V(clips.size() != times.size(), false);
 

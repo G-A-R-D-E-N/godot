@@ -93,6 +93,9 @@ Array MultiMeshInstance3D::get_meshes() const {
 	Ref<Mesh> mesh = multimesh->get_mesh();
 
 	Array results;
+	if (count > 0) {
+		results.reserve(count * 2);
+	}
 	for (int i = 0; i < count; i++) {
 		results.push_back(multimesh->get_instance_transform(i));
 		results.push_back(mesh);

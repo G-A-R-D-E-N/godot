@@ -318,37 +318,37 @@ TextureStreaming::TextureStreaming() {
 	setting_streaming_is_enabled = GLOBAL_GET("rendering/textures/streaming/enabled");
 	setting_portable_compressed = GLOBAL_GET("rendering/textures/streaming/portable_compressed");
 	setting_keep_unmeasured_full = GLOBAL_GET("rendering/textures/streaming/keep_unmeasured_full");
-	setting_max_ops_per_second = GLOBAL_GET("rendering/textures/streaming/max_ops_per_second");
-	setting_min_lod = uint8_t(CLAMP(int(GLOBAL_GET("rendering/textures/streaming/min_lod")), int(MIN_LOD_LEVEL), int(MAX_LOD_LEVEL)));
-	setting_max_lod = uint8_t(CLAMP(int(GLOBAL_GET("rendering/textures/streaming/max_lod")), int(MIN_LOD_LEVEL), int(MAX_LOD_LEVEL)));
-	setting_budget_mb = GLOBAL_GET("rendering/textures/streaming/memory_budget_mb");
-	setting_budget_enabled = GLOBAL_GET("rendering/textures/streaming/memory_budget_enabled");
-	setting_inactivity_decay_rate_ms = GLOBAL_GET("rendering/textures/streaming/inactivity_decay_rate_ms");
-	setting_unseen_lod = uint8_t(CLAMP(int(GLOBAL_GET("rendering/textures/streaming/unseen_lod")), int(MIN_LOD_LEVEL), int(MAX_LOD_LEVEL)));
-	setting_sharpen_only_in_view = GLOBAL_GET("rendering/textures/streaming/sharpen_only_in_view");
-	setting_coarsen_unseen_at_once = GLOBAL_GET("rendering/textures/streaming/coarsen_unseen_at_once");
-	setting_free_largest_first = GLOBAL_GET("rendering/textures/streaming/free_largest_first");
-	setting_free_before_sharpening = GLOBAL_GET("rendering/textures/streaming/free_before_sharpening");
-	setting_level_hysteresis = CLAMP(float(GLOBAL_GET("rendering/textures/streaming/level_hysteresis")), 0.0f, 0.5f);
-	setting_keep_level_from_materials = GLOBAL_GET("rendering/textures/streaming/keep_level_from_materials");
-	setting_keep_finer_level_msec = GLOBAL_GET("rendering/textures/streaming/keep_finer_level_msec");
-	setting_level_fall_msec = MAX(1u, uint32_t(GLOBAL_GET("rendering/textures/streaming/level_fall_msec")));
-	setting_hold_coarsened_level_msec = GLOBAL_GET("rendering/textures/streaming/hold_coarsened_level_msec");
-	setting_coarsen_least_visible_first = GLOBAL_GET("rendering/textures/streaming/coarsen_least_visible_first");
-	setting_prefer_cut_outs = GLOBAL_GET("rendering/textures/streaming/prefer_cut_outs");
-	setting_budget_grows = GLOBAL_GET("rendering/textures/streaming/memory_budget_grows");
-	setting_budget_least_mb = MAX(1, int(GLOBAL_GET("rendering/textures/streaming/memory_budget_least_mb")));
-	setting_budget_most_mb = MAX(0, int(GLOBAL_GET("rendering/textures/streaming/memory_budget_most_mb")));
-	setting_budget_keep_free_mb = MAX(0, int(GLOBAL_GET("rendering/textures/streaming/memory_budget_keep_free_mb")));
-	setting_budget_card_mb = MAX(0, int(GLOBAL_GET("rendering/textures/streaming/memory_budget_card_mb")));
+	settings.max_ops_per_second = GLOBAL_GET("rendering/textures/streaming/max_ops_per_second");
+	settings.min_lod = uint8_t(CLAMP(int(GLOBAL_GET("rendering/textures/streaming/min_lod")), int(MIN_LOD_LEVEL), int(MAX_LOD_LEVEL)));
+	settings.max_lod = uint8_t(CLAMP(int(GLOBAL_GET("rendering/textures/streaming/max_lod")), int(MIN_LOD_LEVEL), int(MAX_LOD_LEVEL)));
+	settings.budget_mb = GLOBAL_GET("rendering/textures/streaming/memory_budget_mb");
+	settings.budget_enabled = GLOBAL_GET("rendering/textures/streaming/memory_budget_enabled");
+	settings.inactivity_decay_rate_ms = GLOBAL_GET("rendering/textures/streaming/inactivity_decay_rate_ms");
+	settings.unseen_lod = uint8_t(CLAMP(int(GLOBAL_GET("rendering/textures/streaming/unseen_lod")), int(MIN_LOD_LEVEL), int(MAX_LOD_LEVEL)));
+	settings.sharpen_only_in_view = GLOBAL_GET("rendering/textures/streaming/sharpen_only_in_view");
+	settings.coarsen_unseen_at_once = GLOBAL_GET("rendering/textures/streaming/coarsen_unseen_at_once");
+	settings.free_largest_first = GLOBAL_GET("rendering/textures/streaming/free_largest_first");
+	settings.free_before_sharpening = GLOBAL_GET("rendering/textures/streaming/free_before_sharpening");
+	settings.level_hysteresis = CLAMP(float(GLOBAL_GET("rendering/textures/streaming/level_hysteresis")), 0.0f, 0.5f);
+	settings.keep_level_from_materials = GLOBAL_GET("rendering/textures/streaming/keep_level_from_materials");
+	settings.keep_finer_level_msec = GLOBAL_GET("rendering/textures/streaming/keep_finer_level_msec");
+	settings.level_fall_msec = MAX(1u, uint32_t(GLOBAL_GET("rendering/textures/streaming/level_fall_msec")));
+	settings.hold_coarsened_level_msec = GLOBAL_GET("rendering/textures/streaming/hold_coarsened_level_msec");
+	settings.coarsen_least_visible_first = GLOBAL_GET("rendering/textures/streaming/coarsen_least_visible_first");
+	settings.prefer_cut_outs = GLOBAL_GET("rendering/textures/streaming/prefer_cut_outs");
+	settings.budget_grows = GLOBAL_GET("rendering/textures/streaming/memory_budget_grows");
+	settings.budget_least_mb = MAX(1, int(GLOBAL_GET("rendering/textures/streaming/memory_budget_least_mb")));
+	settings.budget_most_mb = MAX(0, int(GLOBAL_GET("rendering/textures/streaming/memory_budget_most_mb")));
+	settings.budget_keep_free_mb = MAX(0, int(GLOBAL_GET("rendering/textures/streaming/memory_budget_keep_free_mb")));
+	settings.budget_card_mb = MAX(0, int(GLOBAL_GET("rendering/textures/streaming/memory_budget_card_mb")));
 
 	ProjectSettings::get_singleton()->connect("settings_changed", callable_mp(this, &TextureStreaming::_on_settings_changed));
 
 	print_verbose(vformat("TextureStreaming settings: enabled=%d, budget_mb=%d, min_lod=%d, max_lod=%d",
 			(int)setting_streaming_is_enabled,
-			(int)setting_budget_mb,
-			setting_min_lod,
-			setting_max_lod));
+			(int)settings.budget_mb,
+			settings.min_lod,
+			settings.max_lod));
 
 	if (setting_streaming_is_enabled) {
 		_start_streaming();
@@ -364,29 +364,36 @@ TextureStreaming::~TextureStreaming() {
 }
 
 void TextureStreaming::_on_settings_changed() {
-	setting_max_ops_per_second = GLOBAL_GET("rendering/textures/streaming/max_ops_per_second");
-	setting_min_lod = uint8_t(CLAMP(int(GLOBAL_GET("rendering/textures/streaming/min_lod")), int(MIN_LOD_LEVEL), int(MAX_LOD_LEVEL)));
-	setting_max_lod = uint8_t(CLAMP(int(GLOBAL_GET("rendering/textures/streaming/max_lod")), int(MIN_LOD_LEVEL), int(MAX_LOD_LEVEL)));
-	setting_budget_mb = GLOBAL_GET("rendering/textures/streaming/memory_budget_mb");
-	setting_budget_enabled = GLOBAL_GET("rendering/textures/streaming/memory_budget_enabled");
-	setting_inactivity_decay_rate_ms = GLOBAL_GET("rendering/textures/streaming/inactivity_decay_rate_ms");
-	setting_unseen_lod = uint8_t(CLAMP(int(GLOBAL_GET("rendering/textures/streaming/unseen_lod")), int(MIN_LOD_LEVEL), int(MAX_LOD_LEVEL)));
-	setting_sharpen_only_in_view = GLOBAL_GET("rendering/textures/streaming/sharpen_only_in_view");
-	setting_coarsen_unseen_at_once = GLOBAL_GET("rendering/textures/streaming/coarsen_unseen_at_once");
-	setting_level_hysteresis = CLAMP(float(GLOBAL_GET("rendering/textures/streaming/level_hysteresis")), 0.0f, 0.5f);
-	setting_keep_level_from_materials = GLOBAL_GET("rendering/textures/streaming/keep_level_from_materials");
-	setting_keep_finer_level_msec = GLOBAL_GET("rendering/textures/streaming/keep_finer_level_msec");
-	setting_level_fall_msec = MAX(1u, uint32_t(GLOBAL_GET("rendering/textures/streaming/level_fall_msec")));
-	setting_hold_coarsened_level_msec = GLOBAL_GET("rendering/textures/streaming/hold_coarsened_level_msec");
-	setting_coarsen_least_visible_first = GLOBAL_GET("rendering/textures/streaming/coarsen_least_visible_first");
-	setting_prefer_cut_outs = GLOBAL_GET("rendering/textures/streaming/prefer_cut_outs");
-	setting_free_largest_first = GLOBAL_GET("rendering/textures/streaming/free_largest_first");
-	setting_free_before_sharpening = GLOBAL_GET("rendering/textures/streaming/free_before_sharpening");
-	setting_budget_grows = GLOBAL_GET("rendering/textures/streaming/memory_budget_grows");
-	setting_budget_least_mb = MAX(1, int(GLOBAL_GET("rendering/textures/streaming/memory_budget_least_mb")));
-	setting_budget_most_mb = MAX(0, int(GLOBAL_GET("rendering/textures/streaming/memory_budget_most_mb")));
-	setting_budget_keep_free_mb = MAX(0, int(GLOBAL_GET("rendering/textures/streaming/memory_budget_keep_free_mb")));
-	setting_budget_card_mb = MAX(0, int(GLOBAL_GET("rendering/textures/streaming/memory_budget_card_mb")));
+	Settings next;
+	next.max_ops_per_second = GLOBAL_GET("rendering/textures/streaming/max_ops_per_second");
+	next.min_lod = uint8_t(CLAMP(int(GLOBAL_GET("rendering/textures/streaming/min_lod")), int(MIN_LOD_LEVEL), int(MAX_LOD_LEVEL)));
+	next.max_lod = uint8_t(CLAMP(int(GLOBAL_GET("rendering/textures/streaming/max_lod")), int(MIN_LOD_LEVEL), int(MAX_LOD_LEVEL)));
+	next.budget_mb = GLOBAL_GET("rendering/textures/streaming/memory_budget_mb");
+	next.budget_enabled = GLOBAL_GET("rendering/textures/streaming/memory_budget_enabled");
+	next.inactivity_decay_rate_ms = GLOBAL_GET("rendering/textures/streaming/inactivity_decay_rate_ms");
+	next.unseen_lod = uint8_t(CLAMP(int(GLOBAL_GET("rendering/textures/streaming/unseen_lod")), int(MIN_LOD_LEVEL), int(MAX_LOD_LEVEL)));
+	next.sharpen_only_in_view = GLOBAL_GET("rendering/textures/streaming/sharpen_only_in_view");
+	next.coarsen_unseen_at_once = GLOBAL_GET("rendering/textures/streaming/coarsen_unseen_at_once");
+	next.level_hysteresis = CLAMP(float(GLOBAL_GET("rendering/textures/streaming/level_hysteresis")), 0.0f, 0.5f);
+	next.keep_level_from_materials = GLOBAL_GET("rendering/textures/streaming/keep_level_from_materials");
+	next.keep_finer_level_msec = GLOBAL_GET("rendering/textures/streaming/keep_finer_level_msec");
+	next.level_fall_msec = MAX(1u, uint32_t(GLOBAL_GET("rendering/textures/streaming/level_fall_msec")));
+	next.hold_coarsened_level_msec = GLOBAL_GET("rendering/textures/streaming/hold_coarsened_level_msec");
+	next.coarsen_least_visible_first = GLOBAL_GET("rendering/textures/streaming/coarsen_least_visible_first");
+	next.prefer_cut_outs = GLOBAL_GET("rendering/textures/streaming/prefer_cut_outs");
+	next.free_largest_first = GLOBAL_GET("rendering/textures/streaming/free_largest_first");
+	next.free_before_sharpening = GLOBAL_GET("rendering/textures/streaming/free_before_sharpening");
+	next.budget_grows = GLOBAL_GET("rendering/textures/streaming/memory_budget_grows");
+	next.budget_least_mb = MAX(1, int(GLOBAL_GET("rendering/textures/streaming/memory_budget_least_mb")));
+	next.budget_most_mb = MAX(0, int(GLOBAL_GET("rendering/textures/streaming/memory_budget_most_mb")));
+	next.budget_keep_free_mb = MAX(0, int(GLOBAL_GET("rendering/textures/streaming/memory_budget_keep_free_mb")));
+	next.budget_card_mb = MAX(0, int(GLOBAL_GET("rendering/textures/streaming/memory_budget_card_mb")));
+
+	MutexLock lock(settings_mutex);
+	next.budget_mb_override = settings.budget_mb_override;
+	next.min_lod_override = settings.min_lod_override;
+	next.max_lod_override = settings.max_lod_override;
+	settings = next;
 }
 
 void TextureStreaming::_start_streaming() {
@@ -518,8 +525,13 @@ void TextureStreaming::_feedback_frame_done_callback_render_thread() {
 
 	// Submit the current feedback buffer
 	MaterialFeedbackBuffer *mb = feedback_buffer_owner.get_or_null(current_feedback_buffer);
-	RD::get_singleton()->buffer_get_data_async(mb->buffer, callable_mp(this, &TextureStreaming::_feedback_handle_data).bind(current_feedback_buffer));
+	Error err = RD::get_singleton()->buffer_get_data_async(mb->buffer, callable_mp(this, &TextureStreaming::_feedback_handle_data).bind(current_feedback_buffer));
 	feedback_buffer_last_submit_ticks = current_ticks;
+	if (err != OK) {
+		WARN_PRINT(vformat("TextureStreaming: Failed to submit feedback buffer readback (error %d); recycling buffer.", (int)err));
+		MutexLock lock(buffer_pool_mutex);
+		buffer_pool.push_back(current_feedback_buffer);
+	}
 
 	// Swap to the next buffer
 	current_feedback_buffer = next_buffer;
@@ -587,13 +599,10 @@ void TextureStreaming::_feedback_handle_data(const PackedByteArray &p_array, RID
 }
 
 void TextureStreaming::_process_material_feedback_buffer(MaterialFeedbackBuffer *p_mb, uint64_t p_ticks_msec) {
-	uint32_t *data_ptr = (uint32_t *)p_mb->data.ptr();
-	ERR_FAIL_NULL(data_ptr);
-
-	// Distribute feedback to materials and their associated textures
-	const uint32_t *p_data = (uint32_t *)data_ptr;
-	const float hysteresis = setting_level_hysteresis;
-	{
+	if (!p_mb->data.is_empty()) {
+		// Distribute feedback to materials and their associated textures
+		const uint32_t *p_data = (const uint32_t *)p_mb->data.ptr();
+		const float hysteresis = _get_settings_snapshot().level_hysteresis;
 		MutexLock lock(material_mutex);
 		const uint32_t measured = MIN(numbered_materials.size(), uint32_t(p_mb->data.size() / 4));
 		for (uint32_t i = 0; i < measured; i++) {
@@ -684,6 +693,7 @@ void TextureStreaming::_feedback_buffer_thread_main() {
 // Phase 2 raises the least important candidates by one mip at a time until the budget fits.
 // Phase 3 stores fit_mip and queues reloads toward it.
 void TextureStreaming::_feedback_buffer_process(uint64_t p_ticks_msec) {
+	const Settings snapshot = _get_settings_snapshot();
 	const LocalVector<RID> buffers = streaming_info_owner.get_owned_list();
 
 	// Reuse vector to reduce allocations.
@@ -692,8 +702,8 @@ void TextureStreaming::_feedback_buffer_process(uint64_t p_ticks_msec) {
 
 	// Phase 1: Build candidate list with initial target mip levels.
 	uint64_t total_requested_bytes = 0;
-	const bool coarsens_unseen = setting_coarsen_unseen_at_once;
-	const bool holds_unseen = setting_budget_enabled && (setting_sharpen_only_in_view || coarsens_unseen);
+	const bool coarsens_unseen = snapshot.coarsen_unseen_at_once;
+	const bool holds_unseen = snapshot.budget_enabled && (snapshot.sharpen_only_in_view || coarsens_unseen);
 	for (uint32_t i = 0; i < buffers.size(); i++) {
 		StreamingState *state = streaming_info_owner.get_or_null(buffers[i]);
 		if (!state || state->removing.load(std::memory_order_relaxed)) {
@@ -703,8 +713,8 @@ void TextureStreaming::_feedback_buffer_process(uint64_t p_ticks_msec) {
 		// Compute effective best/worst mip (0 = highest quality).
 		// Per-texture overrides are hard bounds. System overrides/project settings
 		// are intersected with those bounds rather than replacing them.
-		uint8_t system_min_lod = _get_system_min_lod();
-		uint8_t system_max_lod = _get_system_max_lod();
+		uint8_t system_min_lod = _get_system_min_lod(snapshot);
+		uint8_t system_max_lod = _get_system_max_lod(snapshot);
 		uint8_t texture_min_lod = state->min_lod_override != LOD_NO_OVERRIDE ? state->min_lod_override - 1 : MIN_LOD_LEVEL;
 		uint8_t texture_max_lod = state->max_lod_override != LOD_NO_OVERRIDE ? state->max_lod_override - 1 : MAX_LOD_LEVEL;
 
@@ -731,10 +741,10 @@ void TextureStreaming::_feedback_buffer_process(uint64_t p_ticks_msec) {
 		}
 
 		uint8_t raw_request_mip = state->feedback_mip;
-		state->request_mip = state->update(raw_request_mip, p_ticks_msec, 1.0f / (setting_budget_enabled ? setting_level_fall_msec : 20000));
+		state->request_mip = state->update(raw_request_mip, p_ticks_msec, 1.0f / (snapshot.budget_enabled ? snapshot.level_fall_msec : 20000));
 		uint8_t desired_mip = CLAMP(state->request_mip, selected_min_lod, selected_max_lod);
 		if (state->requested_tick_msec == 0) {
-			desired_mip = MIN(desired_mip, MAX(selected_min_lod, setting_unseen_lod));
+			desired_mip = MIN(desired_mip, MAX(selected_min_lod, snapshot.unseen_lod));
 		}
 
 		const uint64_t msecs_since_request = (state->requested_tick_msec > 0) ? (p_ticks_msec - state->requested_tick_msec) : 0;
@@ -745,8 +755,8 @@ void TextureStreaming::_feedback_buffer_process(uint64_t p_ticks_msec) {
 		uint8_t cached_current_mip = state->current_mip.load(std::memory_order_relaxed);
 		if (cached_fit_mip < INVALID_MIP && cached_fit_mip >= selected_min_lod && cached_fit_mip <= selected_max_lod) {
 			initial_target = start_level(desired_mip, cached_fit_mip, msecs_since_request, holds_unseen);
-			const bool can_wait = !setting_coarsen_least_visible_first || visible_loss(state->seen_level, cached_fit_mip) < MOST_HELD_LOSS;
-			initial_target = held_level(initial_target, cached_fit_mip, can_wait && setting_hold_coarsened_level_msec > 0 && p_ticks_msec < state->held_until_msec);
+			const bool can_wait = !snapshot.coarsen_least_visible_first || visible_loss(state->seen_level, cached_fit_mip) < MOST_HELD_LOSS;
+			initial_target = held_level(initial_target, cached_fit_mip, can_wait && snapshot.hold_coarsened_level_msec > 0 && p_ticks_msec < state->held_until_msec);
 		} else if (cached_current_mip < INVALID_MIP) {
 			initial_target = MIN(desired_mip, cached_current_mip);
 		} else {
@@ -754,8 +764,8 @@ void TextureStreaming::_feedback_buffer_process(uint64_t p_ticks_msec) {
 		}
 
 		// Apply inactivity decay.
-		if (setting_inactivity_decay_rate_ms > 0 && !setting_budget_enabled && !keeps_level(state->materials.load(std::memory_order_relaxed), setting_keep_level_from_materials)) {
-			const uint32_t decay_mips = uint32_t(msecs_since_request / setting_inactivity_decay_rate_ms);
+		if (snapshot.inactivity_decay_rate_ms > 0 && !snapshot.budget_enabled && !keeps_level(state->materials.load(std::memory_order_relaxed), snapshot.keep_level_from_materials)) {
+			const uint32_t decay_mips = uint32_t(msecs_since_request / snapshot.inactivity_decay_rate_ms);
 			if (decay_mips > 0) {
 				// Increase target mip (reduce quality) by decay amount, clamped to max_lod
 				initial_target = uint8_t(MIN(uint32_t(initial_target) + decay_mips, uint32_t(selected_max_lod)));
@@ -773,7 +783,7 @@ void TextureStreaming::_feedback_buffer_process(uint64_t p_ticks_msec) {
 		candidate.target_mip = initial_target;
 		candidate.inactivity_msec = msecs_since_request;
 
-		candidate.loss = _rank_next_loss(candidate);
+		candidate.loss = _rank_next_loss(candidate, snapshot);
 		candidate.bytes = state->get_bytes_at_mip(initial_target);
 		total_requested_bytes += candidate.bytes;
 		fit_candidates.push_back(candidate);
@@ -782,11 +792,11 @@ void TextureStreaming::_feedback_buffer_process(uint64_t p_ticks_msec) {
 		state->feedback_level = float(INVALID_MIP);
 	}
 
-	_update_grown_budget(p_ticks_msec);
+	_update_grown_budget(p_ticks_msec, snapshot);
 
 	// Phase 2: Budget fitting - iteratively reduce textures until within memory budget.
 	uint64_t assigned_bytes = total_requested_bytes;
-	const uint64_t budget_bytes = setting_budget_enabled ? uint64_t(_get_memory_budget_mb()) * 1024ull * 1024ull : 0;
+	const uint64_t budget_bytes = snapshot.budget_enabled ? uint64_t(_get_memory_budget_mb(snapshot)) * 1024ull * 1024ull : 0;
 	if (budget_bytes > 0) {
 		// Symmetric hysteresis with a 10% total deadband.
 		const uint64_t budget_high = budget_bytes + (budget_bytes / 20); // +5% = trigger reduction
@@ -794,18 +804,18 @@ void TextureStreaming::_feedback_buffer_process(uint64_t p_ticks_msec) {
 
 		if (budget_bytes > 0 && assigned_bytes > budget_high) {
 			if (coarsens_unseen) {
-				assigned_bytes = _coarsen_unseen(assigned_bytes, budget_low, p_ticks_msec);
+				assigned_bytes = _coarsen_unseen(assigned_bytes, budget_low, p_ticks_msec, snapshot);
 			}
 
 			for (bool keeps_cut_outs : { true, false }) {
-				if (assigned_bytes <= budget_low || (keeps_cut_outs && !setting_prefer_cut_outs)) {
+				if (assigned_bytes <= budget_low || (keeps_cut_outs && !snapshot.prefer_cut_outs)) {
 					continue;
 				}
 				// Build heap of reducible candidates.
 				reduction_heap.clear();
 				reduction_heap.reserve(fit_candidates.size());
 				for (uint32_t i = 0; i < fit_candidates.size(); i++) {
-					if (fit_candidates[i].state && fit_candidates[i].target_mip < fit_candidates[i].max_lod && !keeps_level(fit_candidates[i].state->materials.load(std::memory_order_relaxed), setting_keep_level_from_materials)) {
+					if (fit_candidates[i].state && fit_candidates[i].target_mip < fit_candidates[i].max_lod && !keeps_level(fit_candidates[i].state->materials.load(std::memory_order_relaxed), snapshot.keep_level_from_materials)) {
 						reduction_heap.push_back(&fit_candidates[i]);
 					}
 				}
@@ -840,7 +850,7 @@ void TextureStreaming::_feedback_buffer_process(uint64_t p_ticks_msec) {
 					uint64_t new_bytes = best->state->get_bytes_at_mip(increased_mip);
 					best->target_mip = increased_mip;
 					best->bytes = new_bytes;
-					best->loss = _rank_next_loss(*best);
+					best->loss = _rank_next_loss(*best, snapshot);
 
 					ERR_FAIL_COND(new_bytes > previous_bytes);
 					assigned_bytes -= (previous_bytes - new_bytes);
@@ -872,10 +882,10 @@ void TextureStreaming::_feedback_buffer_process(uint64_t p_ticks_msec) {
 			continue;
 		}
 
-		if (setting_hold_coarsened_level_msec > 0) {
+		if (snapshot.hold_coarsened_level_msec > 0) {
 			const uint8_t wanted = CLAMP(state->request_mip, candidate.min_lod, candidate.max_lod);
 			if (starts_hold(state->fit_mip.load(std::memory_order_relaxed), candidate.target_mip, wanted, candidate.inactivity_msec)) {
-				state->held_until_msec = p_ticks_msec + setting_hold_coarsened_level_msec;
+				state->held_until_msec = p_ticks_msec + snapshot.hold_coarsened_level_msec;
 			}
 		}
 		state->fit_mip.store(candidate.target_mip, std::memory_order_relaxed);
@@ -897,22 +907,22 @@ void TextureStreaming::_feedback_buffer_process(uint64_t p_ticks_msec) {
 			ReloadRequest request;
 			request.state = candidate.state_rid;
 			const uint64_t unseen_msec = state->keep_full ? 0 : (state->requested_tick_msec == 0 ? UINT64_MAX : candidate.inactivity_msec);
-			const uint64_t freed_bytes = setting_free_largest_first && candidate.target_mip > cur ? state->get_bytes_at_mip(cur) - state->get_bytes_at_mip(candidate.target_mip) : 0;
-			const bool is_preferred = setting_prefer_cut_outs && state->cut_out_materials.load(std::memory_order_relaxed) > 0;
+			const uint64_t freed_bytes = snapshot.free_largest_first && candidate.target_mip > cur ? state->get_bytes_at_mip(cur) - state->get_bytes_at_mip(candidate.target_mip) : 0;
+			const bool is_preferred = snapshot.prefer_cut_outs && state->cut_out_materials.load(std::memory_order_relaxed) > 0;
 			request.bytes = int64_t(state->get_bytes_at_mip(candidate.target_mip)) - int64_t(state->get_bytes_at_mip(cur));
 			request.rank = rank_reload(cur, candidate.target_mip, unseen_msec, free_memory_first, freed_bytes, is_preferred);
 			new_reloads.push_back(request);
 		}
 	}
-	_order_reloads(memory, setting_free_before_sharpening && budget_bytes > 0 ? budget_bytes + budget_bytes / 20 : 0);
+	_order_reloads(memory, snapshot.free_before_sharpening && budget_bytes > 0 ? budget_bytes + budget_bytes / 20 : 0);
 
 	texture_streaming_total_memory.store(memory, std::memory_order_relaxed);
 	textures_waiting.store(waiting_count, std::memory_order_relaxed);
 }
 
-void TextureStreaming::_update_grown_budget(uint64_t p_ticks_msec) {
+void TextureStreaming::_update_grown_budget(uint64_t p_ticks_msec, const Settings &p_settings) {
 	static constexpr uint64_t EVERY_MSEC = 1000;
-	if (!setting_budget_enabled || !setting_budget_grows || (last_budget_msec > 0 && p_ticks_msec - last_budget_msec < EVERY_MSEC)) {
+	if (!p_settings.budget_enabled || !p_settings.budget_grows || (last_budget_msec > 0 && p_ticks_msec - last_budget_msec < EVERY_MSEC)) {
 		return;
 	}
 	last_budget_msec = p_ticks_msec;
@@ -921,21 +931,21 @@ void TextureStreaming::_update_grown_budget(uint64_t p_ticks_msec) {
 		return;
 	}
 	BudgetRoom room;
-	room.least_mb = setting_budget_least_mb;
-	room.usual_mb = setting_budget_mb;
-	room.most_mb = setting_budget_most_mb;
-	room.keep_free_mb = setting_budget_keep_free_mb;
+	room.least_mb = p_settings.budget_least_mb;
+	room.usual_mb = p_settings.budget_mb;
+	room.most_mb = p_settings.budget_most_mb;
+	room.keep_free_mb = p_settings.budget_keep_free_mb;
 	room.card_mb = device->get_memory_usage(RenderingDevice::MEMORY_DEVICE_BUDGET) >> 20;
-	if (setting_budget_card_mb > 0) {
-		room.card_mb = MIN(room.card_mb, uint64_t(setting_budget_card_mb));
+	if (p_settings.budget_card_mb > 0) {
+		room.card_mb = MIN(room.card_mb, uint64_t(p_settings.budget_card_mb));
 	}
 	room.used_mb = device->get_memory_usage(RenderingDevice::MEMORY_DEVICE_USAGE) >> 20;
 	room.textures_mb = texture_streaming_total_memory.load(std::memory_order_relaxed) >> 20;
 	grown_budget_mb = uint32_t(budget_for_room(room, grown_budget_mb));
 }
 
-uint32_t TextureStreaming::_rank_next_loss(const FitCandidate &p_candidate) const {
-	if (!setting_coarsen_least_visible_first) {
+uint32_t TextureStreaming::_rank_next_loss(const FitCandidate &p_candidate, const Settings &p_settings) const {
+	if (!p_settings.coarsen_least_visible_first) {
 		return 0;
 	}
 	const uint8_t next_level = p_candidate.target_mip + 1;
@@ -943,18 +953,18 @@ uint32_t TextureStreaming::_rank_next_loss(const FitCandidate &p_candidate) cons
 	return rank_loss(p_candidate.state->seen_level, next_level, level_before != INVALID_MIP && level_before >= next_level);
 }
 
-uint64_t TextureStreaming::_coarsen_unseen(uint64_t p_assigned_bytes, uint64_t p_limit_bytes, uint64_t p_ticks_msec) {
+uint64_t TextureStreaming::_coarsen_unseen(uint64_t p_assigned_bytes, uint64_t p_limit_bytes, uint64_t p_ticks_msec, const Settings &p_settings) {
 	unseen_textures.clear();
 	for (uint32_t i = 0; i < fit_candidates.size(); i++) {
 		const FitCandidate &candidate = fit_candidates[i];
-		if (candidate.inactivity_msec < IN_VIEW_MSEC || candidate.target_mip >= candidate.max_lod || keeps_level(candidate.state->materials.load(std::memory_order_relaxed), setting_keep_level_from_materials)) {
+		if (candidate.inactivity_msec < IN_VIEW_MSEC || candidate.target_mip >= candidate.max_lod || keeps_level(candidate.state->materials.load(std::memory_order_relaxed), p_settings.keep_level_from_materials)) {
 			continue;
 		}
 		const uint64_t coarsest_bytes = candidate.state->get_bytes_at_mip(candidate.max_lod);
 		if (coarsest_bytes < candidate.bytes) {
 			UnseenTexture unseen;
-			const bool goes_last = setting_prefer_cut_outs && candidate.state->cut_out_materials.load(std::memory_order_relaxed) > 0;
-			unseen.rank = goes_last || candidate.state->swap_history.got_finer_within(setting_keep_finer_level_msec, p_ticks_msec) ? 0 : rank_unseen(candidate.inactivity_msec);
+			const bool goes_last = p_settings.prefer_cut_outs && candidate.state->cut_out_materials.load(std::memory_order_relaxed) > 0;
+			unseen.rank = goes_last || candidate.state->swap_history.got_finer_within(p_settings.keep_finer_level_msec, p_ticks_msec) ? 0 : rank_unseen(candidate.inactivity_msec);
 			unseen.index = i;
 			unseen.saved_bytes = candidate.bytes - coarsest_bytes;
 			unseen_textures.push_back(unseen);
@@ -1100,8 +1110,13 @@ void TextureStreaming::_do_texture_reload(RID p_state_rid) {
 
 	// Throttle I/O operations to limit disk/memory bandwidth usage.
 	// Skip throttling during flush for immediate loading.
-	if (!is_flushing && setting_max_ops_per_second > 0) {
-		const uint64_t min_interval_usec = 1000000 / setting_max_ops_per_second;
+	uint32_t max_ops_per_second = 0;
+	{
+		MutexLock lock(settings_mutex);
+		max_ops_per_second = settings.max_ops_per_second;
+	}
+	if (!is_flushing && max_ops_per_second > 0) {
+		const uint64_t min_interval_usec = 1000000 / max_ops_per_second;
 		if (min_interval_usec > 0) {
 			const uint64_t sleep_threshold_usec = 2000;
 			next_io_op_ticks += min_interval_usec;

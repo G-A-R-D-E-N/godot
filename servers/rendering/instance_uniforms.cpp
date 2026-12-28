@@ -132,6 +132,7 @@ Variant InstanceUniforms::get_default(const StringName &p_name) const {
 
 void InstanceUniforms::get_property_list(List<PropertyInfo> &r_parameters) const {
 	Vector<StringName> names;
+	names.reserve(_parameters.size());
 
 	// Invalid items won't be saved, but will remain in memory in case of shader compilation failure.
 	for (const KeyValue<StringName, Item> &kv : _parameters) {
@@ -143,8 +144,7 @@ void InstanceUniforms::get_property_list(List<PropertyInfo> &r_parameters) const
 	names.sort_custom<StringName::AlphCompare>();
 
 	for (const StringName &n : names) {
-		PropertyInfo pinfo = _parameters[n].info;
-		r_parameters.push_back(pinfo);
+		r_parameters.push_back(_parameters[n].info);
 	}
 }
 

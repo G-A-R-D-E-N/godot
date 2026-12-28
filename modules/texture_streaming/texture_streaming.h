@@ -573,49 +573,61 @@ private:
 	};
 	RID_IndexedOwner<MaterialInfo> material_info_owner;
 
-	// Settings
+	// Settings (immutable after construction)
 	bool setting_streaming_is_enabled = true;
-	uint32_t setting_budget_mb = 512;
-	bool setting_budget_enabled = false;
-	bool setting_budget_grows = false;
-	uint32_t setting_budget_least_mb = 256;
-	uint32_t setting_budget_most_mb = 4096;
-	uint32_t setting_budget_keep_free_mb = 1024;
-	uint32_t setting_budget_card_mb = 0;
-	uint32_t grown_budget_mb = 0;
-	uint64_t last_budget_msec = 0;
-	uint8_t setting_min_lod = MIN_LOD_LEVEL; // Best quality mip level - 0 = full resolution
-	uint8_t setting_max_lod = 3; // Worst quality mip level - 3 ≈ 128px for 8K texture
-	uint32_t setting_max_ops_per_second = 500; // 60 fps would be ~8 ops/frame
-	uint8_t setting_unseen_lod = MAX_LOD_LEVEL;
-	uint64_t setting_inactivity_decay_rate_ms = 5000; // Time per mip level of decay (ms)
 	bool setting_portable_compressed = false;
 	bool setting_keep_unmeasured_full = true;
-	bool setting_sharpen_only_in_view = false;
-	bool setting_coarsen_unseen_at_once = false;
-	bool setting_free_largest_first = false;
-	bool setting_free_before_sharpening = false;
-	float setting_level_hysteresis = 0.0f;
-	uint32_t setting_keep_level_from_materials = 0;
-	uint32_t setting_keep_finer_level_msec = 0;
-	uint32_t setting_level_fall_msec = 20000;
-	uint32_t setting_hold_coarsened_level_msec = 0;
-	bool setting_coarsen_least_visible_first = false;
-	bool setting_prefer_cut_outs = false;
-	uint32_t setting_budget_mb_override = UINT32_MAX;
-	uint8_t setting_min_lod_override = UINT8_MAX;
-	uint8_t setting_max_lod_override = UINT8_MAX;
 
-	void clear_overrides() {
-		setting_budget_mb_override = UINT32_MAX;
-		setting_min_lod_override = UINT8_MAX;
-		setting_max_lod_override = UINT8_MAX;
+	// Live-mutable settings snapshot protected by settings_mutex.
+	struct Settings {
+		uint32_t budget_mb = 512;
+		bool budget_enabled = false;
+		bool budget_grows = false;
+		uint32_t budget_least_mb = 256;
+		uint32_t budget_most_mb = 4096;
+		uint32_t budget_keep_free_mb = 1024;
+		uint32_t budget_card_mb = 0;
+		uint8_t min_lod = MIN_LOD_LEVEL; // Best quality mip level - 0 = full resolution
+		uint8_t max_lod = 3; // Worst quality mip level - 3 ≈ 128px for 8K texture
+		uint32_t max_ops_per_second = 500; // 60 fps would be ~8 ops/frame
+		uint8_t unseen_lod = MAX_LOD_LEVEL;
+		uint64_t inactivity_decay_rate_ms = 5000; // Time per mip level of decay (ms)
+		bool sharpen_only_in_view = false;
+		bool coarsen_unseen_at_once = false;
+		bool free_largest_first = false;
+		bool free_before_sharpening = false;
+		float level_hysteresis = 0.0f;
+		uint32_t keep_level_from_materials = 0;
+		uint32_t keep_finer_level_msec = 0;
+		uint32_t level_fall_msec = 20000;
+		uint32_t hold_coarsened_level_msec = 0;
+		bool coarsen_least_visible_first = false;
+		bool prefer_cut_outs = false;
+		uint32_t budget_mb_override = UINT32_MAX;
+		uint8_t min_lod_override = UINT8_MAX;
+		uint8_t max_lod_override = UINT8_MAX;
+	};
+	mutable BinaryMutex settings_mutex;
+	Settings settings;
+	uint32_t grown_budget_mb = 0;
+	uint64_t last_budget_msec = 0;
+
+	_FORCE_INLINE_ Settings _get_settings_snapshot() const {
+		MutexLock lock(settings_mutex);
+		return settings;
 	}
 
-	void _update_grown_budget(uint64_t p_ticks_msec);
-	_FORCE_INLINE_ uint32_t _get_memory_budget_mb() const { return setting_budget_mb_override != UINT32_MAX ? setting_budget_mb_override : (setting_budget_grows && grown_budget_mb > 0 ? grown_budget_mb : setting_budget_mb); }
-	_FORCE_INLINE_ uint8_t _get_system_min_lod() const { return setting_min_lod_override != UINT8_MAX ? setting_min_lod_override : setting_min_lod; }
-	_FORCE_INLINE_ uint8_t _get_system_max_lod() const { return setting_max_lod_override != UINT8_MAX ? setting_max_lod_override : setting_max_lod; }
+	void clear_overrides() {
+		MutexLock lock(settings_mutex);
+		settings.budget_mb_override = UINT32_MAX;
+		settings.min_lod_override = UINT8_MAX;
+		settings.max_lod_override = UINT8_MAX;
+	}
+
+	void _update_grown_budget(uint64_t p_ticks_msec, const Settings &p_settings);
+	_FORCE_INLINE_ uint32_t _get_memory_budget_mb(const Settings &p_settings) const { return p_settings.budget_mb_override != UINT32_MAX ? p_settings.budget_mb_override : (p_settings.budget_grows && grown_budget_mb > 0 ? grown_budget_mb : p_settings.budget_mb); }
+	_FORCE_INLINE_ uint8_t _get_system_min_lod(const Settings &p_settings) const { return p_settings.min_lod_override != UINT8_MAX ? p_settings.min_lod_override : p_settings.min_lod; }
+	_FORCE_INLINE_ uint8_t _get_system_max_lod(const Settings &p_settings) const { return p_settings.max_lod_override != UINT8_MAX ? p_settings.max_lod_override : p_settings.max_lod; }
 
 	// Feedback buffer processing
 	Thread feedback_buffer_thread;
@@ -638,8 +650,8 @@ private:
 	LocalVector<FitCandidate> fit_candidates; // Reused across _feedback_buffer_process calls to reduce allocations
 	LocalVector<UnseenTexture> unseen_textures;
 	void _count_users(const Vector<RID> &p_textures, std::atomic<uint32_t> StreamingState::*p_counter, int p_change);
-	uint64_t _coarsen_unseen(uint64_t p_assigned_bytes, uint64_t p_limit_bytes, uint64_t p_ticks_msec);
-	uint32_t _rank_next_loss(const FitCandidate &p_candidate) const;
+	uint64_t _coarsen_unseen(uint64_t p_assigned_bytes, uint64_t p_limit_bytes, uint64_t p_ticks_msec, const Settings &p_settings);
+	uint32_t _rank_next_loss(const FitCandidate &p_candidate, const Settings &p_settings) const;
 
 	struct FitCandidateComparator {
 		_FORCE_INLINE_ bool operator()(const FitCandidate *p_a, const FitCandidate *p_b) const {
@@ -773,7 +785,10 @@ public:
 	void texture_update(RID p_rid, int p_width, int p_height, int p_min_lod, int p_max_lod);
 	void texture_remove(RID p_rid);
 	void texture_keep_full(RID p_rid);
-	uint32_t get_initial_mip() const { return MAX(_get_system_min_lod(), _get_system_max_lod()); }
+	uint32_t get_initial_mip() const {
+		const Settings snapshot = _get_settings_snapshot();
+		return MAX(_get_system_min_lod(snapshot), _get_system_max_lod(snapshot));
+	}
 	bool streams_portable_compressed() const { return setting_portable_compressed && feedback_buffer_thread.is_started(); }
 	bool keeps_unmeasured_full() const { return setting_keep_unmeasured_full; }
 
@@ -786,27 +801,33 @@ public:
 
 	// Properties
 	void set_min_lod_override(int32_t p_mip) {
-		setting_min_lod_override = (p_mip >= int32_t(MIN_LOD_LEVEL) && p_mip <= int32_t(MAX_LOD_LEVEL)) ? uint8_t(p_mip) : UINT8_MAX;
+		MutexLock lock(settings_mutex);
+		settings.min_lod_override = (p_mip >= int32_t(MIN_LOD_LEVEL) && p_mip <= int32_t(MAX_LOD_LEVEL)) ? uint8_t(p_mip) : UINT8_MAX;
 	}
 
 	int32_t get_min_lod_override() const {
-		return setting_min_lod_override != UINT8_MAX ? int32_t(setting_min_lod_override) : -1;
+		MutexLock lock(settings_mutex);
+		return settings.min_lod_override != UINT8_MAX ? int32_t(settings.min_lod_override) : -1;
 	}
 
 	void set_max_lod_override(int32_t p_mip) {
-		setting_max_lod_override = (p_mip >= int32_t(MIN_LOD_LEVEL) && p_mip <= int32_t(MAX_LOD_LEVEL)) ? uint8_t(p_mip) : UINT8_MAX;
+		MutexLock lock(settings_mutex);
+		settings.max_lod_override = (p_mip >= int32_t(MIN_LOD_LEVEL) && p_mip <= int32_t(MAX_LOD_LEVEL)) ? uint8_t(p_mip) : UINT8_MAX;
 	}
 
 	int32_t get_max_lod_override() const {
-		return setting_max_lod_override != UINT8_MAX ? int32_t(setting_max_lod_override) : -1;
+		MutexLock lock(settings_mutex);
+		return settings.max_lod_override != UINT8_MAX ? int32_t(settings.max_lod_override) : -1;
 	}
 
 	void set_memory_budget_mb_override(uint32_t p_mb) {
-		setting_budget_mb_override = p_mb;
+		MutexLock lock(settings_mutex);
+		settings.budget_mb_override = p_mb;
 	}
 
 	uint32_t get_memory_budget_mb_override() const {
-		return setting_budget_mb_override;
+		MutexLock lock(settings_mutex);
+		return settings.budget_mb_override;
 	}
 
 	void flush_texture_streaming();

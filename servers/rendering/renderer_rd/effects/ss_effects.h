@@ -180,6 +180,7 @@ public:
 
 	struct SSGISettings {
 		float max_distance = 5.0;
+		float intensity = 1.0;
 		float exposure = 1.0;
 		RID exposure_texture;
 		const Projection *projections = nullptr;
@@ -937,7 +938,8 @@ private:
 		float firefly_luminance;
 		int32_t history_frames;
 		uint32_t debug_mode;
-		int32_t pad[2];
+		float intensity;
+		int32_t pad;
 	};
 
 	enum ScreenSpaceGIMode {

@@ -43,8 +43,8 @@ static bool _read_cache_header(const Ref<FileAccess> &p_file, uint64_t p_file_le
 		return false;
 	}
 
-	char header[5] = { 0, 0, 0, 0, 0 };
-	if (p_file->get_buffer((uint8_t *)header, 4) != 4 || header != String(p_expected_magic)) {
+	char header[4] = {};
+	if (p_file->get_buffer((uint8_t *)header, 4) != 4 || memcmp(header, p_expected_magic, 4) != 0) {
 		return false;
 	}
 	if (p_file->get_32() != p_expected_version) {
@@ -57,7 +57,7 @@ static bool _read_cache_header(const Ref<FileAccess> &p_file, uint64_t p_file_le
 
 static bool _read_and_create_cached_variant(const Ref<FileAccess> &p_file, uint32_t p_variant_size, RID p_placeholder, const Vector<RD::PipelineImmutableSampler> &p_immutable_samplers, RID &r_shader) {
 	Vector<uint8_t> cached_bytes;
-	if (cached_bytes.resize(p_variant_size) != OK) {
+	if (cached_bytes.resize_uninitialized(p_variant_size) != OK) {
 		return false;
 	}
 	if (p_file->get_buffer(cached_bytes.ptrw(), p_variant_size) != p_variant_size) {
@@ -105,6 +105,7 @@ void ShaderRD::register_lazy_precompile_variant(int p_variant, bool p_requested)
 Vector<int> ShaderRD::get_lazy_precompile_variants(bool p_only_requested) {
 	Vector<int> variants;
 	MutexLock lock(lazy_precompile_mutex);
+	variants.reserve(lazy_precompile_variants.size());
 	for (uint32_t i = 0; i < lazy_precompile_registered.size(); i++) {
 		if (p_only_requested ? lazy_precompile_requested[i] : lazy_precompile_registered[i]) {
 			variants.push_back(i);
@@ -161,6 +162,7 @@ void ShaderRD::_lazy_precompile_start(Version *p_version) {
 	}
 
 	LocalVector<int> pending_variants;
+	pending_variants.reserve(targets.size());
 	for (uint32_t i = 0; i < targets.size(); i++) {
 		int variant = targets[i];
 		if (variant < 0 || variant >= variant_defines.size() || !variants_enabled[variant]) {
@@ -238,6 +240,7 @@ void ShaderRD::_lazy_precompile_end(Version *p_version, bool p_discard) {
 		}
 
 		MutexLock lock(lazy_precompile_mutex);
+		lazy_precompile_retired.reserve(lazy_precompile_retired.size() + p_version->extra_lazy_slots.size());
 		for (uint32_t i = 0; i < p_version->extra_lazy_slots.size(); i++) {
 			lazy_precompile_retired.push_back({ p_version->extra_lazy_slots[i], 1u });
 		}
@@ -540,11 +543,12 @@ bool ShaderRD::_compile_variant_into_rid(Version *p_version, int p_variant, RID 
 
 	int group = variant_to_group[p_variant];
 
+	RD *rd = RD::get_singleton();
 #if ENABLE_SHADER_CACHE
 	String rel_path;
 	bool cache_available = (shader_cache_user_dir_valid || shader_cache_res_dir_valid) && group >= 0 && (uint32_t)group < group_sha256.size() && !group_sha256[group].is_empty();
 	if (cache_available) {
-		String api_safe_name = String(RD::get_singleton()->get_device_api_name()).validate_filename().to_lower();
+		String api_safe_name = String(rd->get_device_api_name()).validate_filename().to_lower();
 		rel_path = _get_single_variant_cache_relative_path(p_version, group, p_variant, api_safe_name);
 		if (_try_load_single_variant_cache(p_placeholder, rel_path, r_shader)) {
 			return true;
@@ -565,12 +569,12 @@ bool ShaderRD::_compile_variant_into_rid(Version *p_version, int p_variant, RID 
 		return false;
 	}
 
-	Vector<uint8_t> shader_data = RD::get_singleton()->shader_compile_binary_from_spirv(variant_stages, name + ":" + itos(p_variant));
+	Vector<uint8_t> shader_data = rd->shader_compile_binary_from_spirv(variant_stages, name + ":" + itos(p_variant));
 	if (unlikely(shader_data.is_empty())) {
 		return false;
 	}
 
-	RID shader = RD::get_singleton()->shader_create_from_bytecode_with_samplers(shader_data, p_placeholder, immutable_samplers);
+	RID shader = rd->shader_create_from_bytecode_with_samplers(shader_data, p_placeholder, immutable_samplers);
 	if (unlikely(shader.is_null())) {
 		return false;
 	}

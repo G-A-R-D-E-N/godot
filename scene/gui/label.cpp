@@ -178,6 +178,7 @@ void Label::_shape() const {
 		}
 		String ps = paragraph_separator.c_unescape();
 		Vector<String> para_text = txt.split(ps);
+		paragraphs.reserve(para_text.size());
 		int start = 0;
 		for (const String &str : para_text) {
 			Paragraph para;
@@ -257,8 +258,12 @@ void Label::_shape_internal() const {
 				TS->shaped_text_add_string(para.text_rid, para.text, font->get_rids(), font_size, font->get_opentype_features(), lang);
 			} else {
 				int spans = TS->shaped_get_span_count(para.text_rid);
-				for (int i = 0; i < spans; i++) {
-					TS->shaped_set_span_update_font(para.text_rid, i, font->get_rids(), font_size, font->get_opentype_features());
+				if (spans > 0) {
+					const TypedArray<RID> font_rids = font->get_rids();
+					const Dictionary opentype_features = font->get_opentype_features();
+					for (int i = 0; i < spans; i++) {
+						TS->shaped_set_span_update_font(para.text_rid, i, font_rids, font_size, opentype_features);
+					}
 				}
 			}
 			TS->shaped_text_set_bidi_override(para.text_rid, structured_text_parser(st_parser, st_args, para.text));
@@ -292,6 +297,7 @@ void Label::_shape_internal() const {
 			autowrap_flags = autowrap_flags | autowrap_flags_trim;
 
 			PackedInt32Array line_breaks = TS->shaped_text_get_line_breaks(para.text_rid, width, 0, autowrap_flags);
+			para.lines_rid.reserve(line_breaks.size() / 2);
 			for (int i = 0; i < line_breaks.size(); i = i + 2) {
 				RID line = TS->shaped_text_substr(para.text_rid, line_breaks[i], line_breaks[i + 1] - line_breaks[i]);
 				if (!tab_stops.is_empty()) {

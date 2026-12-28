@@ -580,6 +580,9 @@ bool GodotSoftBody3D::create_from_trimesh(const Vector<int> &p_indices, const Ve
 	chks.resize(node_count * node_count);
 	memset(chks.ptr(), 0, chks.size() * sizeof(bool));
 
+	faces.reserve(triangle_count);
+	links.reserve(triangle_count * 3 / 2);
+
 	for (uint32_t i = 0; i < triangle_count * 3; i += 3) {
 		const int idx[] = { triangles[i], triangles[i + 1], triangles[i + 2] };
 
@@ -631,16 +634,11 @@ void GodotSoftBody3D::generate_bending_constraints(int p_distance) {
 		unsigned *adj = memnew_arr(unsigned, adj_size);
 
 #define IDX(_x_, _y_) ((_y_) * n + (_x_))
+		for (j = 0; j < adj_size; ++j) {
+			adj[j] = inf;
+		}
 		for (j = 0; j < n; ++j) {
-			for (i = 0; i < n; ++i) {
-				int idx_ij = j * n + i;
-				int idx_ji = i * n + j;
-				if (i != j) {
-					adj[idx_ij] = adj[idx_ji] = inf;
-				} else {
-					adj[idx_ij] = adj[idx_ji] = 0;
-				}
-			}
+			adj[j * n + j] = 0;
 		}
 		for (Link &link : links) {
 			const int ia = (int)(link.n[0] - &nodes[0]);
@@ -1016,6 +1014,7 @@ void GodotSoftBody3D::predict_motion(real_t p_delta) {
 
 	int ac = areas.size();
 	if (ac) {
+		wind_areas.reserve(ac);
 		areas.sort();
 		const AreaCMP *aa = &areas[0];
 		for (int i = ac - 1; i >= 0; i--) {

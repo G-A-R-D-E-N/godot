@@ -114,8 +114,9 @@ void ZipArchive::close_handle(unzFile p_file) const {
 }
 
 unzFile ZipArchive::get_file_handle(const String &p_file) const {
-	ERR_FAIL_COND_V_MSG(!file_exists(p_file), nullptr, vformat("File '%s' doesn't exist.", p_file));
-	File file = files[p_file];
+	const File *file_ptr = files.getptr(p_file);
+	ERR_FAIL_NULL_V_MSG(file_ptr, nullptr, vformat("File '%s' doesn't exist.", p_file));
+	File file = *file_ptr;
 
 	zlib_filefunc_def io;
 	memset(&io, 0, sizeof(io));
@@ -148,7 +149,8 @@ bool ZipArchive::try_open_pack(const String &p_path, bool p_replace_files, uint6
 	// load with offset feature only supported for PCK files
 	ERR_FAIL_COND_V_MSG(p_offset != 0, false, "Invalid PCK data. Note that loading files with a non-zero offset isn't supported with ZIP archives.");
 
-	if (p_path.get_extension().nocasecmp_to("zip") != 0 && p_path.get_extension().nocasecmp_to("pcz") != 0) {
+	const String ext = p_path.get_extension();
+	if (ext.nocasecmp_to("zip") != 0 && ext.nocasecmp_to("pcz") != 0) {
 		return false;
 	}
 

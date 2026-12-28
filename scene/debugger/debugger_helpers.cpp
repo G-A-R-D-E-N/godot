@@ -36,12 +36,13 @@
 #include "scene/main/node.h"
 
 bool DebuggerHelpers::is_shortcut_pressed(const int p_idx, const HashMap<int, Ref<Shortcut>> &p_shortcuts, bool p_true_if_empty) {
-	ERR_FAIL_COND_V(!p_shortcuts.has(p_idx), p_true_if_empty);
-	if (is_shortcut_empty(p_idx, p_shortcuts)) {
+	const Ref<Shortcut> *shortcut_ptr = p_shortcuts.getptr(p_idx);
+	ERR_FAIL_NULL_V(shortcut_ptr, p_true_if_empty);
+	const Ref<Shortcut> &shortcut = *shortcut_ptr;
+	if (shortcut.is_null() || shortcut->get_events().is_empty()) {
 		return p_true_if_empty;
 	}
 
-	Ref<Shortcut> shortcut = p_shortcuts[p_idx];
 	for (Ref<InputEventKey> k : shortcut->get_events()) {
 		if (k.is_valid() && (Input::get_singleton()->is_key_pressed(k->get_keycode()) || Input::get_singleton()->is_physical_key_pressed(k->get_physical_keycode()))) {
 			return true;
@@ -68,8 +69,9 @@ bool DebuggerHelpers::SelectResult::operator<(const SelectResult &p_rr) const {
 }
 
 bool DebuggerHelpers::is_shortcut_empty(const int p_idx, const HashMap<int, Ref<Shortcut>> &p_shortcuts) {
-	ERR_FAIL_COND_V(!p_shortcuts.has(p_idx), true);
-	Ref<Shortcut> shortcut = p_shortcuts[p_idx];
+	const Ref<Shortcut> *shortcut_ptr = p_shortcuts.getptr(p_idx);
+	ERR_FAIL_NULL_V(shortcut_ptr, true);
+	const Ref<Shortcut> &shortcut = *shortcut_ptr;
 	return shortcut.is_null() || shortcut->get_events().is_empty();
 }
 

@@ -79,22 +79,27 @@ vec3 pt_decode_oct_normal(vec2 f) {
 	return normalize(n);
 }
 
-void pt_unpack_normal_roughness(vec4 nr, out vec3 view_normal, out float roughness) {
-	vec3 vn = nr.xyz * 2.0 - 1.0;
-	float len = length(vn);
-	view_normal = len > 1e-4 ? (vn / len) : vec3(0.0, 0.0, 1.0);
-	float r = nr.a;
-	if (r > 0.5) {
-		r = 1.0 - r;
-	}
-	roughness = clamp(r / (127.0 / 255.0), 0.04, 1.0);
+float pt_unpack_roughness(float p_a) {
+	float r = p_a > 0.5 ? (1.0 - p_a) : p_a;
+	return clamp(r / (127.0 / 255.0), 0.04, 1.0);
 }
 
-vec3 pt_reconstruct_world_pos(vec2 uv, float depth) {
+vec3 pt_unpack_normal(vec3 p_xyz) {
+	vec3 vn = p_xyz * 2.0 - 1.0;
+	float len2 = dot(vn, vn);
+	return len2 > 1e-8 ? (vn * inversesqrt(len2)) : vec3(0.0, 0.0, 1.0);
+}
+
+void pt_unpack_normal_roughness(vec4 nr, out vec3 view_normal, out float roughness) {
+	view_normal = pt_unpack_normal(nr.xyz);
+	roughness = pt_unpack_roughness(nr.a);
+}
+
+vec3 pt_reconstruct_world_pos(vec2 uv, float depth, mat3 inv_view3, vec3 cam_pos) {
 	vec4 clip = vec4(uv * 2.0 - 1.0, depth, 1.0);
 	vec4 view_pos = params.inv_proj * clip;
-	view_pos.xyz /= max(abs(view_pos.w), 1e-6) * (view_pos.w < 0.0 ? -1.0 : 1.0);
-	return (params.inv_view * vec4(view_pos.xyz, 1.0)).xyz;
+	float inv_w = 1.0 / (max(abs(view_pos.w), 1e-6) * (view_pos.w < 0.0 ? -1.0 : 1.0));
+	return inv_view3 * (view_pos.xyz * inv_w) + cam_pos;
 }
 
 PtRestirReservoir pt_empty_reservoir() {
@@ -106,8 +111,7 @@ PtRestirReservoir pt_empty_reservoir() {
 	return r;
 }
 
-float pt_eval_target(vec3 rad, vec3 n1, vec3 w_dir, float lobe_type, float roughness) {
-	float lum = pt_luminance(rad);
+float pt_eval_target_lum(float lum, vec3 n1, vec3 w_dir, float lobe_type, float roughness) {
 	if (lum <= 1e-12) {
 		return 0.0;
 	}
@@ -115,28 +119,45 @@ float pt_eval_target(vec3 rad, vec3 n1, vec3 w_dir, float lobe_type, float rough
 	if (ndotl <= 1e-4) {
 		return 0.0;
 	}
-	float lobe_gain = mix(ndotl / PI, max(ndotl, 0.15) / max(roughness * roughness, 0.04), step(0.5, lobe_type));
+	float lobe_gain = (lobe_type >= 0.5) ? (max(ndotl, 0.15) / max(roughness * roughness, 0.04)) : (ndotl * (1.0 / PI));
 	return lum * min(lobe_gain, 64.0);
 }
 
+float pt_eval_target(vec3 rad, vec3 n1, vec3 w_dir, float lobe_type, float roughness) {
+	return pt_eval_target_lum(pt_luminance(rad), n1, w_dir, lobe_type, roughness);
+}
+
 float pt_reconnection_jacobian(vec3 x1_p, vec3 x2, vec3 n2, float d_q, float cos_2q, out vec3 w_p, out float d_p, out float cos_2p) {
-	vec3 v_p = x2 - x1_p;
-	d_p = max(length(v_p), 1e-3);
-	w_p = v_p / d_p;
-	cos_2p = abs(dot(n2, -w_p));
-	if (cos_2p <= 1e-3 || d_q <= 1e-3 || cos_2q <= 1e-3) {
+	if (d_q <= 1e-3 || cos_2q <= 1e-3) {
+		w_p = vec3(0.0);
+		d_p = 1e-3;
+		cos_2p = 0.0;
 		return 0.0;
 	}
-	float dist_ratio = (d_q * d_q) / (d_p * d_p);
-	float j = (cos_2p / cos_2q) * dist_ratio;
+	vec3 v_p = x2 - x1_p;
+	float d_p2 = dot(v_p, v_p);
+	if (d_p2 > 1e-6) {
+		float inv_d_p = inversesqrt(d_p2);
+		d_p = d_p2 * inv_d_p;
+		w_p = v_p * inv_d_p;
+	} else {
+		d_p = 1e-3;
+		w_p = v_p * 1000.0;
+		d_p2 = 1e-6;
+	}
+	cos_2p = abs(dot(n2, -w_p));
+	if (cos_2p <= 1e-3) {
+		return 0.0;
+	}
+	float j = (cos_2p * (d_q * d_q)) / (cos_2q * d_p2);
 	return clamp(j, 0.0, 10.0);
 }
 
 PtRestirReservoir pt_init_from_textures(vec2 uv, vec3 world_pos, vec3 world_normal, float roughness, inout uint rng) {
 	vec4 diff_rd = textureLod(sampler2D(in_diffuse_rad_dist, nearest_sampler), uv, 0.0);
 	vec4 spec_rd = textureLod(sampler2D(in_specular_rad_dist, nearest_sampler), uv, 0.0);
-	vec3 diff_c = any(isnan(diff_rd.rgb)) || any(isinf(diff_rd.rgb)) ? vec3(0.0) : max(diff_rd.rgb, vec3(0.0));
-	vec3 spec_c = any(isnan(spec_rd.rgb)) || any(isinf(spec_rd.rgb)) ? vec3(0.0) : max(spec_rd.rgb, vec3(0.0));
+	vec3 diff_c = any(equal(floatBitsToUint(diff_rd.rgb) & uvec3(0x7F800000u), uvec3(0x7F800000u))) ? vec3(0.0) : max(diff_rd.rgb, vec3(0.0));
+	vec3 spec_c = any(equal(floatBitsToUint(spec_rd.rgb) & uvec3(0x7F800000u), uvec3(0x7F800000u))) ? vec3(0.0) : max(spec_rd.rgb, vec3(0.0));
 
 	float lum_d = pt_luminance(diff_c);
 	float lum_s = pt_luminance(spec_c);
@@ -188,11 +209,16 @@ void main() {
 	}
 
 	uint rng = pt_hash_u32(idx ^ (params.frame_index * 747796405u + 2891336453u));
-	vec3 view_n;
-	float roughness;
-	pt_unpack_normal_roughness(textureLod(sampler2D(normal_roughness_tex, nearest_sampler), uv, 0.0), view_n, roughness);
-	vec3 world_pos = pt_reconstruct_world_pos(uv, depth);
-	vec3 world_normal = normalize(mat3(params.inv_view) * view_n);
+	vec3 view_n = vec3(0.0, 0.0, 1.0);
+	float roughness = 1.0;
+	vec3 world_pos = vec3(0.0);
+	vec3 world_normal = vec3(0.0, 1.0, 0.0);
+	if (params.has_initial_reservoirs == 0u || params.has_history != 0u) {
+		pt_unpack_normal_roughness(textureLod(sampler2D(normal_roughness_tex, nearest_sampler), uv, 0.0), view_n, roughness);
+		mat3 inv_view3 = mat3(params.inv_view);
+		world_pos = pt_reconstruct_world_pos(uv, depth, inv_view3, params.inv_view[3].xyz);
+		world_normal = normalize(inv_view3 * view_n);
+	}
 
 	PtRestirReservoir cur = (params.has_initial_reservoirs != 0u)
 			? initial_reservoirs[idx]
@@ -203,43 +229,72 @@ void main() {
 	float m_cur = 1.0;
 
 	if (params.has_history != 0u) {
-		vec4 prev_clip = params.prev_view_proj * vec4(world_pos, 1.0);
-		if (prev_clip.w > 1e-5) {
-			vec2 prev_uv = (prev_clip.xy / prev_clip.w) * 0.5 + 0.5;
+		vec3 prev_clip_xyw = params.prev_view_proj[0].xyw * world_pos.x + params.prev_view_proj[1].xyw * world_pos.y + params.prev_view_proj[2].xyw * world_pos.z + params.prev_view_proj[3].xyw;
+		if (prev_clip_xyw.z > 1e-5) {
+			vec2 prev_uv = (prev_clip_xyw.xy / prev_clip_xyw.z) * 0.5 + 0.5;
 			if (all(greaterThanEqual(prev_uv, vec2(0.0))) && all(lessThan(prev_uv, vec2(1.0)))) {
-				ivec2 prev_px = clamp(ivec2(prev_uv * vec2(params.width, params.height)), ivec2(0), ivec2(int(params.width) - 1, int(params.height) - 1));
 				float prev_depth = textureLod(sampler2D(prev_depth_tex, nearest_sampler), prev_uv, 0.0).r;
-				vec3 prev_vn;
-				float prev_rough;
-				pt_unpack_normal_roughness(textureLod(sampler2D(prev_normal_roughness_tex, nearest_sampler), prev_uv, 0.0), prev_vn, prev_rough);
-				float depth_diff = abs(prev_depth - depth) / max(depth, 1e-4);
-				if (prev_depth > 1e-6 && depth_diff < params.depth_threshold && dot(prev_vn, view_n) > params.normal_threshold) {
-					uint prev_idx = uint(prev_px.y) * params.width + uint(prev_px.x);
-					PtRestirReservoir hist = prev_reservoirs[prev_idx];
-					float m_q = min(hist.rad_m.w, params.max_temporal_m);
-					hist.rad_m.w = m_q;
-					if (m_q > 0.0) {
-						if (hist.meta.x > 0.0 && hist.pos_dist.w > 1e-4 && hist.meta.z >= -0.5) {
-							vec3 w_p;
-							float d_p;
-							float cos_2p;
-							float jacobian = pt_reconnection_jacobian(world_pos, hist.pos_dist.xyz, hist.norm_phat.xyz, hist.pos_dist.w, hist.meta.w, w_p, d_p, cos_2p);
-							float p_hat_p = pt_eval_target(hist.rad_m.rgb, world_normal, w_p, hist.meta.z, roughness);
-							float p_hist_at_p = p_hat_p * jacobian;
-							float mis_hist = (m_q * hist.norm_phat.w) / max(m_q * hist.norm_phat.w + m_c * p_hist_at_p, 1e-12);
-							float hist_w = mis_hist * p_hist_at_p * hist.meta.x;
-							pt_combine_reservoir(res, hist, hist_w, p_hat_p, d_p, cos_2p, rng);
-						} else {
+				if (prev_depth > 1e-6 && abs(prev_depth - depth) < params.depth_threshold * max(depth, 1e-4)) {
+					vec4 prev_nr = textureLod(sampler2D(prev_normal_roughness_tex, nearest_sampler), prev_uv, 0.0);
+					vec3 prev_vn = pt_unpack_normal(prev_nr.xyz);
+					if (dot(prev_vn, view_n) > params.normal_threshold) {
+						ivec2 prev_px = clamp(ivec2(prev_uv * vec2(params.width, params.height)), ivec2(0), ivec2(int(params.width) - 1, int(params.height) - 1));
+						uint prev_idx = uint(prev_px.y) * params.width + uint(prev_px.x);
+						vec4 h_rad_m = prev_reservoirs[prev_idx].rad_m;
+						float m_q = min(h_rad_m.w, params.max_temporal_m);
+						if (m_q > 0.0) {
 							res.rad_m.w += m_q;
-						}
+							float h_lum = pt_luminance(h_rad_m.rgb);
+							if (h_lum > 1e-12) {
+								vec4 h_meta = prev_reservoirs[prev_idx].meta;
+								if (h_meta.x > 0.0 && h_meta.z >= -0.5 && h_meta.w > 1e-3) {
+									vec4 h_pos_dist = prev_reservoirs[prev_idx].pos_dist;
+									if (h_pos_dist.w > 1e-3) {
+										vec4 h_norm_phat = prev_reservoirs[prev_idx].norm_phat;
+										if (h_norm_phat.w > 0.0) {
+											vec3 w_p;
+											float d_p;
+											float cos_2p;
+											float jacobian = pt_reconnection_jacobian(world_pos, h_pos_dist.xyz, h_norm_phat.xyz, h_pos_dist.w, h_meta.w, w_p, d_p, cos_2p);
+											if (jacobian > 0.0) {
+												float p_hat_p = pt_eval_target_lum(h_lum, world_normal, w_p, h_meta.z, roughness);
+												float p_hist_at_p = p_hat_p * jacobian;
+												if (p_hist_at_p > 0.0) {
+													float mq_phat = m_q * h_norm_phat.w;
+													float mis_hist = mq_phat / max(mq_phat + m_c * p_hist_at_p, 1e-12);
+													float hist_w = mis_hist * p_hist_at_p * h_meta.x;
+													res.meta.y += hist_w;
+													if (hist_w > 0.0 && pt_rand01(rng) * res.meta.y < hist_w) {
+														res.pos_dist = vec4(h_pos_dist.xyz, d_p);
+														res.norm_phat = vec4(h_norm_phat.xyz, p_hat_p);
+														res.rad_m.rgb = h_rad_m.rgb;
+														res.meta.z = h_meta.z;
+														res.meta.w = cos_2p;
+													}
+												}
+											}
+										}
+									}
+								}
+							}
 
-						if (cur.meta.z >= -0.5 && cur.norm_phat.w > 1e-12 && cur.pos_dist.w > 1e-4) {
-							vec3 w_q;
-							float d_q;
-							float cos_2q;
-							float j_pq = pt_reconnection_jacobian(world_pos, cur.pos_dist.xyz, cur.norm_phat.xyz, cur.pos_dist.w, cur.meta.w, w_q, d_q, cos_2q);
-							float p_cur_at_q = pt_eval_target(cur.rad_m.rgb, world_normal, w_q, cur.meta.z, prev_rough) * j_pq;
-							m_cur -= (m_q * p_cur_at_q) / max(m_q * p_cur_at_q + m_c * cur.norm_phat.w, 1e-12);
+							if (cur.meta.z >= -0.5 && cur.norm_phat.w > 1e-12 && cur.pos_dist.w > 1e-3 && cur.meta.w > 1e-3) {
+								float cur_lum = pt_luminance(cur.rad_m.rgb);
+								if (cur_lum > 1e-12) {
+									vec3 w_q;
+									float d_q;
+									float cos_2q;
+									float j_pq = pt_reconnection_jacobian(world_pos, cur.pos_dist.xyz, cur.norm_phat.xyz, cur.pos_dist.w, cur.meta.w, w_q, d_q, cos_2q);
+									if (j_pq > 0.0) {
+										float prev_rough = (cur.meta.z >= 0.5) ? pt_unpack_roughness(prev_nr.a) : 1.0;
+										float p_cur_at_q = pt_eval_target_lum(cur_lum, world_normal, w_q, cur.meta.z, prev_rough) * j_pq;
+										if (p_cur_at_q > 0.0) {
+											float mq_pcur = m_q * p_cur_at_q;
+											m_cur -= mq_pcur / max(mq_pcur + m_c * cur.norm_phat.w, 1e-12);
+										}
+									}
+								}
+							}
 						}
 					}
 				}

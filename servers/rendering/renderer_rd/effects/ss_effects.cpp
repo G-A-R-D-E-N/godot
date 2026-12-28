@@ -1040,7 +1040,10 @@ void SSEffects::screen_space_indirect_lighting(Ref<RenderSceneBuffersRD> p_rende
 
 	// Obtain our (cached) buffer slices for the view we are rendering.
 	const bool bounce_source = p_render_buffers->has_texture(RB_SCOPE_BOUNCE_SOURCE, RB_SOURCE);
-	RID last_frame = p_render_buffers->get_texture_slice(bounce_source ? RB_SCOPE_BOUNCE_SOURCE : RB_SCOPE_SSLF, bounce_source ? RB_SOURCE : RB_LAST_FRAME, p_view, 0, 1, 6);
+	const StringName last_frame_scope = bounce_source ? RB_SCOPE_BOUNCE_SOURCE : RB_SCOPE_SSLF;
+	const StringName last_frame_name = bounce_source ? RB_SOURCE : RB_LAST_FRAME;
+	const uint32_t last_frame_mipmaps = MIN(6u, p_render_buffers->get_texture_format(last_frame_scope, last_frame_name).mipmaps);
+	RID last_frame = p_render_buffers->get_texture_slice(last_frame_scope, last_frame_name, p_view, 0, 1, last_frame_mipmaps);
 	RID deinterleaved = p_render_buffers->get_texture_slice(RB_SCOPE_SSIL, RB_DEINTERLEAVED, p_view * 4, 0, 4, 1);
 	RID deinterleaved_pong = p_render_buffers->get_texture_slice(RB_SCOPE_SSIL, RB_DEINTERLEAVED_PONG, 4 * p_view, 0, 4, 1);
 	RID edges = p_render_buffers->get_texture_slice(RB_SCOPE_SSIL, RB_EDGES, 4 * p_view, 0, 4, 1);
@@ -1066,7 +1069,7 @@ void SSEffects::screen_space_indirect_lighting(Ref<RenderSceneBuffersRD> p_rende
 
 	const bool validate = p_settings.depth_ndc.y != 0.0f;
 	const int variant = validate ? SSIL_VALIDATE_VARIANT : 0;
-	const int validate_pipeline = validate ? SSIL_GATHER_VALIDATE : 0;
+	const int validate_pipeline = validate ? int(SSIL_GATHER_VALIDATE) : 0;
 	RID shader = ssil.gather_shader.version_get_shader(ssil.gather_shader_version, variant + SSIL_GATHER);
 	RID default_sampler = material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
 	RID default_mipmap_sampler = material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR_WITH_MIPMAPS, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
@@ -2761,8 +2764,8 @@ void SSEffects::screen_space_gi(Ref<RenderSceneBuffersRD> p_render_buffers, SSGI
 		push_constant.firefly_luminance = firefly_luminance;
 		push_constant.history_frames = history_frames;
 		push_constant.debug_mode = p_settings.debug_mode;
-		push_constant.pad[0] = 0;
-		push_constant.pad[1] = 0;
+		push_constant.intensity = p_settings.intensity;
+		push_constant.pad = 0;
 
 		thread_local LocalVector<RD::Uniform> uniforms;
 		uniforms.clear();

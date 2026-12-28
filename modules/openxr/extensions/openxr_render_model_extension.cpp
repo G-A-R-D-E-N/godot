@@ -353,16 +353,18 @@ RID OpenXRRenderModelExtension::render_model_create(XrRenderModelIdEXT p_render_
 	const HashSet<String> supported_gltf_extensions_hash_set = GLTFDocument::get_supported_gltf_extensions_hashset();
 	Vector<CharString> supported_gltf_extensions_char_string; // Just for temp storage of our c-strings.
 	supported_gltf_extensions_char_string.resize(supported_gltf_extensions_hash_set.size());
+	CharString *ext_cs_ptr = supported_gltf_extensions_char_string.is_empty() ? nullptr : supported_gltf_extensions_char_string.ptrw();
 	int64_t supported_gltf_extension_index = 0;
 	for (const String &ext : supported_gltf_extensions_hash_set) {
-		supported_gltf_extensions_char_string.set(supported_gltf_extension_index, ext.utf8());
+		ext_cs_ptr[supported_gltf_extension_index] = ext.utf8();
 		supported_gltf_extension_index++;
 	}
 	// Now we can convert them to the `const char *` format.
 	Vector<const char *> supported_gltf_extensions;
 	supported_gltf_extensions.resize(supported_gltf_extensions_char_string.size());
+	const char **ext_ptr = supported_gltf_extensions.is_empty() ? nullptr : supported_gltf_extensions.ptrw();
 	for (int64_t i = 0; i < supported_gltf_extensions_char_string.size(); i++) {
-		supported_gltf_extensions.write[i] = supported_gltf_extensions_char_string[i].get_data();
+		ext_ptr[i] = supported_gltf_extensions_char_string[i].get_data();
 	}
 
 	XrRenderModelCreateInfoEXT create_info = {
@@ -625,8 +627,8 @@ Transform3D OpenXRRenderModelExtension::render_model_get_animatable_node_transfo
 }
 
 Ref<OpenXRRenderModelData> OpenXRRenderModelExtension::_get_render_model_data(XrUuidEXT p_cache_id, uint32_t p_animatable_node_count) {
-	if (render_model_data_cache.has(p_cache_id)) {
-		return render_model_data_cache[p_cache_id];
+	if (const Ref<OpenXRRenderModelData> *cached = render_model_data_cache.getptr(p_cache_id)) {
+		return *cached;
 	}
 
 	// We don't have this cached, lets load it up

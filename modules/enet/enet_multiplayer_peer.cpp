@@ -152,9 +152,7 @@ void ENetMultiplayerPeer::_disconnect_inactive_peers() {
 	}
 	for (const int &P : to_drop) {
 		peers.erase(P);
-		if (hosts.has(P)) {
-			hosts.erase(P);
-		}
+		hosts.erase(P);
 		ERR_CONTINUE(active_mode == MODE_CLIENT && P != TARGET_PEER_SERVER);
 		emit_signal(SNAME("peer_disconnected"), P);
 	}
@@ -271,14 +269,13 @@ void ENetMultiplayerPeer::disconnect_peer(int p_peer, bool p_force) {
 	if (active_mode == MODE_CLIENT || active_mode == MODE_SERVER) {
 		hosts[0]->flush();
 	} else {
-		ERR_FAIL_COND(!hosts.has(p_peer));
-		hosts[p_peer]->flush();
+		Ref<ENetConnection> *host_ptr = hosts.getptr(p_peer);
+		ERR_FAIL_NULL(host_ptr);
+		(*host_ptr)->flush();
 	}
 	if (p_force) {
 		peers.erase(p_peer);
-		if (hosts.has(p_peer)) {
-			hosts.erase(p_peer);
-		}
+		hosts.erase(p_peer);
 		if (active_mode == MODE_CLIENT) {
 			hosts.clear(); // Avoid flushing again.
 			close();
@@ -333,7 +330,8 @@ Error ENetMultiplayerPeer::get_packet(const uint8_t **r_buffer, int &r_buffer_si
 Error ENetMultiplayerPeer::put_packet(const uint8_t *p_buffer, int p_buffer_size) {
 	ERR_FAIL_COND_V_MSG(!_is_active(), ERR_UNCONFIGURED, "The multiplayer instance isn't currently active.");
 	ERR_FAIL_COND_V_MSG(connection_status != CONNECTION_CONNECTED, ERR_UNCONFIGURED, "The multiplayer instance isn't currently connected to any server or client.");
-	ERR_FAIL_COND_V_MSG(target_peer != 0 && !peers.has(Math::abs(target_peer)), ERR_INVALID_PARAMETER, vformat("Invalid target peer: %d", target_peer));
+	Ref<ENetPacketPeer> *target_ptr = target_peer != 0 ? peers.getptr(Math::abs(target_peer)) : nullptr;
+	ERR_FAIL_COND_V_MSG(target_peer != 0 && !target_ptr, ERR_INVALID_PARAMETER, vformat("Invalid target peer: %d", target_peer));
 	ERR_FAIL_COND_V(active_mode == MODE_CLIENT && !peers.has(1), ERR_BUG);
 
 	int packet_flags = 0;
@@ -381,15 +379,17 @@ Error ENetMultiplayerPeer::put_packet(const uint8_t *p_buffer, int p_buffer_size
 			}
 			_destroy_unused(packet);
 		} else {
-			peers[target_peer]->send(channel, packet);
+			(*target_ptr)->send(channel, packet);
 		}
-		ERR_FAIL_COND_V(!hosts.has(0), ERR_BUG);
-		hosts[0]->flush();
+		Ref<ENetConnection> *host0 = hosts.getptr(0);
+		ERR_FAIL_NULL_V(host0, ERR_BUG);
+		(*host0)->flush();
 
 	} else if (active_mode == MODE_CLIENT) {
 		peers[1]->send(channel, packet); // Send to server for broadcast.
-		ERR_FAIL_COND_V(!hosts.has(0), ERR_BUG);
-		hosts[0]->flush();
+		Ref<ENetConnection> *host0 = hosts.getptr(0);
+		ERR_FAIL_NULL_V(host0, ERR_BUG);
+		(*host0)->flush();
 
 	} else {
 		if (target_peer <= 0) {
@@ -399,14 +399,16 @@ Error ENetMultiplayerPeer::put_packet(const uint8_t *p_buffer, int p_buffer_size
 					continue;
 				}
 				E.value->send(channel, packet);
-				ERR_CONTINUE(!hosts.has(E.key));
-				hosts[E.key]->flush();
+				Ref<ENetConnection> *host_ptr = hosts.getptr(E.key);
+				ERR_CONTINUE(!host_ptr);
+				(*host_ptr)->flush();
 			}
 			_destroy_unused(packet);
 		} else {
-			peers[target_peer]->send(channel, packet);
-			ERR_FAIL_COND_V(!hosts.has(target_peer), ERR_BUG);
-			hosts[target_peer]->flush();
+			(*target_ptr)->send(channel, packet);
+			Ref<ENetConnection> *host_ptr = hosts.getptr(target_peer);
+			ERR_FAIL_NULL_V(host_ptr, ERR_BUG);
+			(*host_ptr)->flush();
 		}
 	}
 
@@ -455,9 +457,10 @@ Ref<ENetConnection> ENetMultiplayerPeer::get_host() const {
 
 Ref<ENetPacketPeer> ENetMultiplayerPeer::get_peer(int p_id) const {
 	ERR_FAIL_COND_V(!_is_active(), nullptr);
-	ERR_FAIL_COND_V(!peers.has(p_id), nullptr);
+	const Ref<ENetPacketPeer> *peer_ptr = peers.getptr(p_id);
+	ERR_FAIL_NULL_V(peer_ptr, nullptr);
 	ERR_FAIL_COND_V(active_mode == MODE_CLIENT && p_id != 1, nullptr);
-	return peers[p_id];
+	return *peer_ptr;
 }
 
 void ENetMultiplayerPeer::_destroy_unused(ENetPacket *p_packet) {

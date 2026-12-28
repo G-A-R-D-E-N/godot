@@ -262,10 +262,13 @@ Basis Basis::scaled_orthogonal(const Vector3 &p_scale) const {
 	bool sign = std::signbit(s.x + s.y + s.z);
 	Basis b = m.orthonormalized();
 	s = b.xform_inv(s);
+	const Vector3 b_cols[3] = { b.get_column(0), b.get_column(1), b.get_column(2) };
 	Vector3 dots;
 	for (int i = 0; i < 3; i++) {
+		const Vector3 m_col = m.get_column(i).normalized();
+		const real_t si = s[i];
 		for (int j = 0; j < 3; j++) {
-			dots[j] += s[i] * Math::abs(m.get_column(i).normalized().dot(b.get_column(j)));
+			dots[j] += si * Math::abs(m_col.dot(b_cols[j]));
 		}
 	}
 	if (sign != std::signbit(dots.x + dots.y + dots.z)) {
@@ -717,8 +720,7 @@ Quaternion Basis::get_quaternion() const {
 	ERR_FAIL_COND_V_MSG(!is_rotation(), Quaternion(), "Basis " + operator String() + " must be normalized in order to be casted to a Quaternion. Use get_rotation_quaternion() or call orthonormalized() if the Basis contains linearly independent vectors.");
 #endif
 	/* Allow getting a quaternion from an unnormalized transform */
-	Basis m = *this;
-	real_t trace = m.rows[0][0] + m.rows[1][1] + m.rows[2][2];
+	real_t trace = rows[0][0] + rows[1][1] + rows[2][2];
 	real_t temp[4];
 
 	if (trace > 0.0f) {
@@ -726,23 +728,23 @@ Quaternion Basis::get_quaternion() const {
 		temp[3] = (s * 0.5f);
 		s = 0.5f / s;
 
-		temp[0] = ((m.rows[2][1] - m.rows[1][2]) * s);
-		temp[1] = ((m.rows[0][2] - m.rows[2][0]) * s);
-		temp[2] = ((m.rows[1][0] - m.rows[0][1]) * s);
+		temp[0] = ((rows[2][1] - rows[1][2]) * s);
+		temp[1] = ((rows[0][2] - rows[2][0]) * s);
+		temp[2] = ((rows[1][0] - rows[0][1]) * s);
 	} else {
-		int i = m.rows[0][0] < m.rows[1][1]
-				? (m.rows[1][1] < m.rows[2][2] ? 2 : 1)
-				: (m.rows[0][0] < m.rows[2][2] ? 2 : 0);
+		int i = rows[0][0] < rows[1][1]
+				? (rows[1][1] < rows[2][2] ? 2 : 1)
+				: (rows[0][0] < rows[2][2] ? 2 : 0);
 		int j = (i + 1) % 3;
 		int k = (i + 2) % 3;
 
-		real_t s = Math::sqrt(m.rows[i][i] - m.rows[j][j] - m.rows[k][k] + 1.0f);
+		real_t s = Math::sqrt(rows[i][i] - rows[j][j] - rows[k][k] + 1.0f);
 		temp[i] = s * 0.5f;
 		s = 0.5f / s;
 
-		temp[3] = (m.rows[k][j] - m.rows[j][k]) * s;
-		temp[j] = (m.rows[j][i] + m.rows[i][j]) * s;
-		temp[k] = (m.rows[k][i] + m.rows[i][k]) * s;
+		temp[3] = (rows[k][j] - rows[j][k]) * s;
+		temp[j] = (rows[j][i] + rows[i][j]) * s;
+		temp[k] = (rows[k][i] + rows[i][k]) * s;
 	}
 
 	return Quaternion(temp[0], temp[1], temp[2], temp[3]);
@@ -879,8 +881,8 @@ void Basis::set_euler_scale(const Vector3 &p_euler, const Vector3 &p_scale, Eule
 }
 
 void Basis::set_quaternion_scale(const Quaternion &p_quaternion, const Vector3 &p_scale) {
-	_set_diagonal(p_scale);
-	rotate(p_quaternion);
+	set_quaternion(p_quaternion);
+	scale_local(p_scale);
 }
 
 // This also sets the non-diagonal elements to 0, which is misleading from the

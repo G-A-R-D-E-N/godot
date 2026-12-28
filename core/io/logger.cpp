@@ -39,6 +39,7 @@
 #include "core/templates/rb_set.h"
 
 #include <cstdio>
+#include <cstring>
 
 #if defined(MINGW_ENABLED) || defined(_MSC_VER)
 #define sprintf sprintf_s
@@ -105,8 +106,9 @@ void Logger::logf_error(const char *p_format, ...) {
 void RotatedFileLogger::clear_old_backups() {
 	int max_backups = max_files - 1; // -1 for the current file
 
-	String basename = base_path.get_file().get_basename();
-	String extension = base_path.get_extension();
+	const String base_file = base_path.get_file();
+	const String basename = base_file.get_basename();
+	const String extension = base_path.get_extension();
 
 	Ref<DirAccess> da = DirAccess::open(base_path.get_base_dir());
 	if (da.is_null()) {
@@ -119,7 +121,7 @@ void RotatedFileLogger::clear_old_backups() {
 	// RotatedFileLogger depends on this behavior to delete the oldest log file first.
 	RBSet<String> backups;
 	while (!f.is_empty()) {
-		if (!da->current_is_dir() && f.begins_with(basename) && f.get_extension() == extension && f != base_path.get_file()) {
+		if (!da->current_is_dir() && f.begins_with(basename) && f.get_extension() == extension && f != base_file) {
 			backups.insert(f);
 		}
 		f = da->get_next();
@@ -143,8 +145,9 @@ void RotatedFileLogger::rotate_file() {
 		if (max_files > 1) {
 			String timestamp = Time::get_singleton()->get_datetime_string_from_system().replace_char(':', '.');
 			String backup_name = base_path.get_basename() + timestamp;
-			if (!base_path.get_extension().is_empty()) {
-				backup_name += "." + base_path.get_extension();
+			const String ext = base_path.get_extension();
+			if (!ext.is_empty()) {
+				backup_name += "." + ext;
 			}
 
 			Ref<DirAccess> da = DirAccess::open(base_path.get_base_dir());
@@ -196,7 +199,14 @@ void RotatedFileLogger::logv(const char *p_format, va_list p_list, bool p_err) {
 		// Strip ANSI escape codes (such as those inserted by `print_rich()`)
 		// before writing to file, as text editors cannot display those
 		// correctly.
-		file->store_string(strip_ansi_regex->sub(String::utf8(buf), "", true));
+		if (len > 0) {
+			const String line = String::utf8(buf, len);
+			if (memchr(buf, '\x1b', len) != nullptr) {
+				file->store_string(strip_ansi_regex->sub(line, "", true));
+			} else {
+				file->store_string(line);
+			}
+		}
 
 		if (len >= static_buf_size) {
 			Memory::free_static(buf);

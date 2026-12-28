@@ -223,9 +223,10 @@ void TreeItem::set_auto_translate_mode(int p_column, Node::AutoTranslateMode p_m
 		return;
 	}
 
-	cells.write[p_column].auto_translate_mode = p_mode;
-	cells.write[p_column].dirty = true;
-	cells.write[p_column].cached_minimum_size_dirty = true;
+	Cell &cell = cells.write[p_column];
+	cell.auto_translate_mode = p_mode;
+	cell.dirty = true;
+	cell.cached_minimum_size_dirty = true;
 
 	_changed_notify(p_column);
 }
@@ -253,9 +254,10 @@ void TreeItem::set_checked(int p_column, bool p_checked) {
 		return;
 	}
 
-	cells.write[p_column].checked = p_checked;
-	cells.write[p_column].indeterminate = false;
-	cells.write[p_column].cached_minimum_size_dirty = true;
+	Cell &cell = cells.write[p_column];
+	cell.checked = p_checked;
+	cell.indeterminate = false;
+	cell.cached_minimum_size_dirty = true;
 
 	_changed_notify(p_column);
 }
@@ -268,9 +270,10 @@ void TreeItem::set_indeterminate(int p_column, bool p_indeterminate) {
 		return;
 	}
 
-	cells.write[p_column].indeterminate = p_indeterminate;
-	cells.write[p_column].checked = false;
-	cells.write[p_column].cached_minimum_size_dirty = true;
+	Cell &cell = cells.write[p_column];
+	cell.indeterminate = p_indeterminate;
+	cell.checked = false;
+	cell.cached_minimum_size_dirty = true;
 
 	_changed_notify(p_column);
 }
@@ -370,32 +373,34 @@ void TreeItem::set_text(int p_column, String p_text) {
 		return;
 	}
 
-	cells.write[p_column].text = p_text;
-	cells.write[p_column].dirty = true;
+	Cell &cell = cells.write[p_column];
+	cell.text = p_text;
+	cell.dirty = true;
 
-	if (cells[p_column].mode == TreeItem::CELL_MODE_RANGE) {
+	if (cell.mode == TreeItem::CELL_MODE_RANGE) {
 		Vector<String> strings = p_text.split(",");
-		cells.write[p_column].min = INT_MAX;
-		cells.write[p_column].max = INT_MIN;
+		cell.min = INT_MAX;
+		cell.max = INT_MIN;
 		for (int i = 0; i < strings.size(); i++) {
 			int value = i;
-			if (!strings[i].get_slicec(':', 1).is_empty()) {
-				value = strings[i].get_slicec(':', 1).to_int();
+			String slice = strings[i].get_slicec(':', 1);
+			if (!slice.is_empty()) {
+				value = slice.to_int();
 			}
-			cells.write[p_column].min = MIN(cells[p_column].min, value);
-			cells.write[p_column].max = MAX(cells[p_column].max, value);
+			cell.min = MIN(cell.min, value);
+			cell.max = MAX(cell.max, value);
 		}
-		cells.write[p_column].step = 0;
+		cell.step = 0;
 	} else {
 		// Don't auto translate if it's in string mode and editable, as the text can be changed to anything by the user.
-		if (tree && (!cells[p_column].editable || cells[p_column].mode != TreeItem::CELL_MODE_STRING)) {
-			cells.write[p_column].xl_text = atr(p_column, p_text);
+		if (tree && (!cell.editable || cell.mode != TreeItem::CELL_MODE_STRING)) {
+			cell.xl_text = atr(p_column, p_text);
 		} else {
-			cells.write[p_column].xl_text = p_text;
+			cell.xl_text = p_text;
 		}
 	}
 
-	cells.write[p_column].cached_minimum_size_dirty = true;
+	cell.cached_minimum_size_dirty = true;
 
 	_changed_notify(p_column);
 	if (get_tree()) {
@@ -441,8 +446,11 @@ void TreeItem::set_text_direction(int p_column, Control::TextDirection p_text_di
 		return;
 	}
 
-	cells.write[p_column].text_direction = p_text_direction;
-	cells.write[p_column].dirty = true;
+	{
+		Cell &cell = cells.write[p_column];
+		cell.text_direction = p_text_direction;
+		cell.dirty = true;
+	}
 	_changed_notify(p_column);
 	cells.write[p_column].cached_minimum_size_dirty = true;
 }
@@ -460,8 +468,11 @@ void TreeItem::set_autowrap_mode(int p_column, TextServer::AutowrapMode p_mode) 
 		return;
 	}
 
-	cells.write[p_column].autowrap_mode = p_mode;
-	cells.write[p_column].dirty = true;
+	{
+		Cell &cell = cells.write[p_column];
+		cell.autowrap_mode = p_mode;
+		cell.dirty = true;
+	}
 	_changed_notify(p_column);
 	cells.write[p_column].cached_minimum_size_dirty = true;
 }
@@ -480,8 +491,11 @@ void TreeItem::set_autowrap_trim_flags(int p_column, BitField<TextServer::LineBr
 		return;
 	}
 
-	cells.write[p_column].autowrap_trim_flags = masked_flags;
-	cells.write[p_column].dirty = true;
+	{
+		Cell &cell = cells.write[p_column];
+		cell.autowrap_trim_flags = masked_flags;
+		cell.dirty = true;
+	}
 	_changed_notify(p_column);
 	cells.write[p_column].cached_minimum_size_dirty = true;
 }
@@ -498,9 +512,10 @@ void TreeItem::set_text_overrun_behavior(int p_column, TextServer::OverrunBehavi
 		return;
 	}
 
-	cells.write[p_column].text_buf->set_text_overrun_behavior(p_behavior);
-	cells.write[p_column].dirty = true;
-	cells.write[p_column].cached_minimum_size_dirty = true;
+	Cell &cell = cells.write[p_column];
+	cell.text_buf->set_text_overrun_behavior(p_behavior);
+	cell.dirty = true;
+	cell.cached_minimum_size_dirty = true;
 	_changed_notify(p_column);
 }
 
@@ -513,9 +528,10 @@ void TreeItem::set_structured_text_bidi_override(int p_column, TextServer::Struc
 	ERR_FAIL_INDEX(p_column, cells.size());
 
 	if (cells[p_column].st_parser != p_parser) {
-		cells.write[p_column].st_parser = p_parser;
-		cells.write[p_column].dirty = true;
-		cells.write[p_column].cached_minimum_size_dirty = true;
+		Cell &cell = cells.write[p_column];
+		cell.st_parser = p_parser;
+		cell.dirty = true;
+		cell.cached_minimum_size_dirty = true;
 
 		_changed_notify(p_column);
 	}
@@ -533,9 +549,10 @@ void TreeItem::set_structured_text_bidi_override_options(int p_column, const Arr
 		return;
 	}
 
-	cells.write[p_column].st_args = Array(p_args);
-	cells.write[p_column].dirty = true;
-	cells.write[p_column].cached_minimum_size_dirty = true;
+	Cell &cell = cells.write[p_column];
+	cell.st_args = Array(p_args);
+	cell.dirty = true;
+	cell.cached_minimum_size_dirty = true;
 
 	_changed_notify(p_column);
 }
@@ -549,9 +566,10 @@ void TreeItem::set_language(int p_column, const String &p_language) {
 	ERR_FAIL_INDEX(p_column, cells.size());
 
 	if (cells[p_column].language != p_language) {
-		cells.write[p_column].language = p_language;
-		cells.write[p_column].dirty = true;
-		cells.write[p_column].cached_minimum_size_dirty = true;
+		Cell &cell = cells.write[p_column];
+		cell.language = p_language;
+		cell.dirty = true;
+		cell.cached_minimum_size_dirty = true;
 
 		_changed_notify(p_column);
 	}
@@ -569,8 +587,9 @@ void TreeItem::set_suffix(int p_column, String p_suffix) {
 		return;
 	}
 
-	cells.write[p_column].suffix = p_suffix;
-	cells.write[p_column].cached_minimum_size_dirty = true;
+	Cell &cell = cells.write[p_column];
+	cell.suffix = p_suffix;
+	cell.cached_minimum_size_dirty = true;
 
 	_changed_notify(p_column);
 }
@@ -587,8 +606,9 @@ void TreeItem::set_icon(int p_column, const Ref<Texture2D> &p_icon) {
 		return;
 	}
 
-	cells.write[p_column].icon = p_icon;
-	cells.write[p_column].cached_minimum_size_dirty = true;
+	Cell &cell = cells.write[p_column];
+	cell.icon = p_icon;
+	cell.cached_minimum_size_dirty = true;
 
 	_changed_notify(p_column);
 }
@@ -605,8 +625,9 @@ void TreeItem::set_icon_overlay(int p_column, const Ref<Texture2D> &p_icon_overl
 		return;
 	}
 
-	cells.write[p_column].icon_overlay = p_icon_overlay;
-	cells.write[p_column].cached_minimum_size_dirty = true;
+	Cell &cell = cells.write[p_column];
+	cell.icon_overlay = p_icon_overlay;
+	cell.cached_minimum_size_dirty = true;
 
 	_changed_notify(p_column);
 }
@@ -623,8 +644,9 @@ void TreeItem::set_icon_region(int p_column, const Rect2 &p_icon_region) {
 		return;
 	}
 
-	cells.write[p_column].icon_region = p_icon_region;
-	cells.write[p_column].cached_minimum_size_dirty = true;
+	Cell &cell = cells.write[p_column];
+	cell.icon_region = p_icon_region;
+	cell.cached_minimum_size_dirty = true;
 
 	_changed_notify(p_column);
 }
@@ -657,8 +679,9 @@ void TreeItem::set_icon_max_width(int p_column, int p_max) {
 		return;
 	}
 
-	cells.write[p_column].icon_max_w = p_max;
-	cells.write[p_column].cached_minimum_size_dirty = true;
+	Cell &cell = cells.write[p_column];
+	cell.icon_max_w = p_max;
+	cell.cached_minimum_size_dirty = true;
 
 	_changed_notify(p_column);
 }
@@ -684,8 +707,9 @@ void TreeItem::set_range(int p_column, double p_value) {
 		return;
 	}
 
-	cells.write[p_column].val = p_value;
-	cells.write[p_column].dirty = true;
+	Cell &cell = cells.write[p_column];
+	cell.val = p_value;
+	cell.dirty = true;
 	_changed_notify(p_column);
 }
 
@@ -706,10 +730,11 @@ void TreeItem::set_range_config(int p_column, double p_min, double p_max, double
 		return;
 	}
 
-	cells.write[p_column].min = p_min;
-	cells.write[p_column].max = p_max;
-	cells.write[p_column].step = p_step;
-	cells.write[p_column].expr = p_exp;
+	Cell &cell = cells.write[p_column];
+	cell.min = p_min;
+	cell.max = p_max;
+	cell.step = p_step;
+	cell.expr = p_exp;
 	_changed_notify(p_column);
 }
 
@@ -1406,8 +1431,9 @@ void TreeItem::add_button(int p_column, const Ref<Texture2D> &p_button, int p_id
 	button.disabled = p_disabled;
 	button.tooltip = p_tooltip;
 	button.description = p_description;
-	cells.write[p_column].buttons.push_back(button);
-	cells.write[p_column].cached_minimum_size_dirty = true;
+	Cell &cell = cells.write[p_column];
+	cell.buttons.push_back(button);
+	cell.cached_minimum_size_dirty = true;
 
 	_changed_notify(p_column);
 	if (get_tree()) {
@@ -1499,8 +1525,9 @@ void TreeItem::set_button(int p_column, int p_index, const Ref<Texture2D> &p_but
 		return;
 	}
 
-	cells.write[p_column].buttons.write[p_index].texture = p_button;
-	cells.write[p_column].cached_minimum_size_dirty = true;
+	Cell &cell = cells.write[p_column];
+	cell.buttons.write[p_index].texture = p_button;
+	cell.cached_minimum_size_dirty = true;
 
 	_changed_notify(p_column);
 }
@@ -1547,8 +1574,9 @@ void TreeItem::set_button_hover_color(int p_column, int p_index, const Color &p_
 		return;
 	}
 
-	cells.write[p_column].buttons.write[p_index].hover_color = p_color;
-	cells.write[p_column].buttons.write[p_index].has_hover_color = true;
+	Cell::Button &wbutton = cells.write[p_column].buttons.write[p_index];
+	wbutton.hover_color = p_color;
+	wbutton.has_hover_color = true;
 	_changed_notify(p_column);
 }
 
@@ -1575,8 +1603,9 @@ void TreeItem::set_button_disabled(int p_column, int p_index, bool p_disabled) {
 		return;
 	}
 
-	cells.write[p_column].buttons.write[p_index].disabled = p_disabled;
-	cells.write[p_column].cached_minimum_size_dirty = true;
+	Cell &cell = cells.write[p_column];
+	cell.buttons.write[p_index].disabled = p_disabled;
+	cell.cached_minimum_size_dirty = true;
 
 	_changed_notify(p_column);
 }
@@ -1595,8 +1624,9 @@ void TreeItem::set_editable(int p_column, bool p_editable) {
 		return;
 	}
 
-	cells.write[p_column].editable = p_editable;
-	cells.write[p_column].cached_minimum_size_dirty = true;
+	Cell &cell = cells.write[p_column];
+	cell.editable = p_editable;
+	cell.cached_minimum_size_dirty = true;
 
 	_changed_notify(p_column);
 }
@@ -1613,8 +1643,9 @@ void TreeItem::set_custom_color(int p_column, const Color &p_color) {
 		return;
 	}
 
-	cells.write[p_column].custom_color = true;
-	cells.write[p_column].color = p_color;
+	Cell &cell = cells.write[p_column];
+	cell.custom_color = true;
+	cell.color = p_color;
 	_changed_notify(p_column);
 }
 
@@ -1628,8 +1659,9 @@ Color TreeItem::get_custom_color(int p_column) const {
 
 void TreeItem::clear_custom_color(int p_column) {
 	ERR_FAIL_INDEX(p_column, cells.size());
-	cells.write[p_column].custom_color = false;
-	cells.write[p_column].color = Color();
+	Cell &cell = cells.write[p_column];
+	cell.custom_color = false;
+	cell.color = Color();
 	_changed_notify(p_column);
 }
 
@@ -1640,8 +1672,9 @@ void TreeItem::set_custom_font(int p_column, const Ref<Font> &p_font) {
 		return;
 	}
 
-	cells.write[p_column].custom_font = p_font;
-	cells.write[p_column].cached_minimum_size_dirty = true;
+	Cell &cell = cells.write[p_column];
+	cell.custom_font = p_font;
+	cell.cached_minimum_size_dirty = true;
 
 	_changed_notify(p_column);
 }
@@ -1658,8 +1691,9 @@ void TreeItem::set_custom_font_size(int p_column, int p_font_size) {
 		return;
 	}
 
-	cells.write[p_column].custom_font_size = p_font_size;
-	cells.write[p_column].cached_minimum_size_dirty = true;
+	Cell &cell = cells.write[p_column];
+	cell.custom_font_size = p_font_size;
+	cell.cached_minimum_size_dirty = true;
 
 	_changed_notify(p_column);
 }
@@ -1686,16 +1720,18 @@ void TreeItem::set_custom_bg_color(int p_column, const Color &p_color, bool p_bg
 		return;
 	}
 
-	cells.write[p_column].custom_bg_color = true;
-	cells.write[p_column].custom_bg_outline = p_bg_outline;
-	cells.write[p_column].bg_color = p_color;
+	Cell &cell = cells.write[p_column];
+	cell.custom_bg_color = true;
+	cell.custom_bg_outline = p_bg_outline;
+	cell.bg_color = p_color;
 	_changed_notify(p_column);
 }
 
 void TreeItem::clear_custom_bg_color(int p_column) {
 	ERR_FAIL_INDEX(p_column, cells.size());
-	cells.write[p_column].custom_bg_color = false;
-	cells.write[p_column].bg_color = Color();
+	Cell &cell = cells.write[p_column];
+	cell.custom_bg_color = false;
+	cell.bg_color = Color();
 	_changed_notify(p_column);
 }
 
@@ -1714,8 +1750,9 @@ void TreeItem::set_custom_as_button(int p_column, bool p_button) {
 		return;
 	}
 
-	cells.write[p_column].custom_button = p_button;
-	cells.write[p_column].cached_minimum_size_dirty = true;
+	Cell &cell = cells.write[p_column];
+	cell.custom_button = p_button;
+	cell.cached_minimum_size_dirty = true;
 
 	_changed_notify(p_column);
 }
@@ -1732,8 +1769,9 @@ void TreeItem::set_text_alignment(int p_column, HorizontalAlignment p_alignment)
 		return;
 	}
 
-	cells.write[p_column].text_alignment = p_alignment;
-	cells.write[p_column].cached_minimum_size_dirty = true;
+	Cell &cell = cells.write[p_column];
+	cell.text_alignment = p_alignment;
+	cell.cached_minimum_size_dirty = true;
 
 	_changed_notify(p_column);
 }
@@ -1750,8 +1788,9 @@ void TreeItem::set_expand_right(int p_column, bool p_enable) {
 		return;
 	}
 
-	cells.write[p_column].expand_right = p_enable;
-	cells.write[p_column].cached_minimum_size_dirty = true;
+	Cell &cell = cells.write[p_column];
+	cell.expand_right = p_enable;
+	cell.cached_minimum_size_dirty = true;
 
 	_changed_notify(p_column);
 }
@@ -1841,8 +1880,9 @@ Size2 TreeItem::get_minimum_size(int p_column) {
 		}
 
 		size.height += content_height;
-		cells.write[p_column].cached_minimum_size = size;
-		cells.write[p_column].cached_minimum_size_dirty = false;
+		Cell &wcell = cells.write[p_column];
+		wcell.cached_minimum_size = size;
+		wcell.cached_minimum_size_dirty = false;
 	}
 
 	return cell.cached_minimum_size;
@@ -2262,73 +2302,75 @@ void Tree::draw_item_rect(const TreeItem::Cell &p_cell, const Rect2i &p_rect, co
 }
 
 void Tree::update_column(int p_col) {
-	columns.write[p_col].text_buf->clear();
-	if (columns[p_col].text_direction == Control::TEXT_DIRECTION_INHERITED) {
-		columns.write[p_col].text_buf->set_direction(is_layout_rtl() ? TextServer::DIRECTION_RTL : TextServer::DIRECTION_LTR);
+	ColumnInfo &col = columns.write[p_col];
+	col.text_buf->clear();
+	if (col.text_direction == Control::TEXT_DIRECTION_INHERITED) {
+		col.text_buf->set_direction(is_layout_rtl() ? TextServer::DIRECTION_RTL : TextServer::DIRECTION_LTR);
 	} else {
-		columns.write[p_col].text_buf->set_direction((TextServer::Direction)columns[p_col].text_direction);
+		col.text_buf->set_direction((TextServer::Direction)col.text_direction);
 	}
 
-	columns.write[p_col].xl_title = atr(columns[p_col].title);
-	const String &lang = columns[p_col].language.is_empty() ? _get_locale() : columns[p_col].language;
-	columns.write[p_col].text_buf->add_string(columns[p_col].xl_title, theme_cache.tb_font, theme_cache.tb_font_size, lang);
-	columns.write[p_col].cached_minimum_width_dirty = true;
+	col.xl_title = atr(col.title);
+	const String &lang = col.language.is_empty() ? _get_locale() : col.language;
+	col.text_buf->add_string(col.xl_title, theme_cache.tb_font, theme_cache.tb_font_size, lang);
+	col.cached_minimum_width_dirty = true;
 }
 
 void Tree::update_item_cell(TreeItem *p_item, int p_col) const {
 	String valtext;
+	TreeItem::Cell &cell = p_item->cells.write[p_col];
 
-	p_item->cells.write[p_col].text_buf->clear();
-	if (p_item->cells[p_col].mode == TreeItem::CELL_MODE_RANGE) {
-		if (!p_item->cells[p_col].text.is_empty() && !p_item->cells[p_col].editable) {
+	cell.text_buf->clear();
+	if (cell.mode == TreeItem::CELL_MODE_RANGE) {
+		if (!cell.text.is_empty() && !cell.editable) {
 			return;
 		}
-		valtext = _get_range_cell_text(p_item->cells[p_col]);
-		if (!p_item->cells[p_col].text.is_empty()) {
+		valtext = _get_range_cell_text(cell);
+		if (!cell.text.is_empty()) {
 			valtext = p_item->atr(p_col, valtext);
 		}
 	} else {
 		// Don't auto translate if it's in string mode and editable, as the text can be changed to anything by the user.
-		if (!p_item->cells[p_col].editable || p_item->cells[p_col].mode != TreeItem::CELL_MODE_STRING) {
-			p_item->cells.write[p_col].xl_text = p_item->atr(p_col, p_item->cells[p_col].text);
+		if (!cell.editable || cell.mode != TreeItem::CELL_MODE_STRING) {
+			cell.xl_text = p_item->atr(p_col, cell.text);
 		} else {
-			p_item->cells.write[p_col].xl_text = p_item->cells[p_col].text;
+			cell.xl_text = cell.text;
 		}
 
-		valtext = p_item->cells[p_col].xl_text;
+		valtext = cell.xl_text;
 	}
 
-	if (!p_item->cells[p_col].suffix.is_empty()) {
+	if (!cell.suffix.is_empty()) {
 		if (!valtext.is_empty()) {
 			valtext += " ";
 		}
-		valtext += p_item->cells[p_col].suffix;
+		valtext += cell.suffix;
 	}
 
-	if (p_item->cells[p_col].text_direction == Control::TEXT_DIRECTION_INHERITED) {
-		p_item->cells.write[p_col].text_buf->set_direction(is_layout_rtl() ? TextServer::DIRECTION_RTL : TextServer::DIRECTION_LTR);
+	if (cell.text_direction == Control::TEXT_DIRECTION_INHERITED) {
+		cell.text_buf->set_direction(is_layout_rtl() ? TextServer::DIRECTION_RTL : TextServer::DIRECTION_LTR);
 	} else {
-		p_item->cells.write[p_col].text_buf->set_direction((TextServer::Direction)p_item->cells[p_col].text_direction);
+		cell.text_buf->set_direction((TextServer::Direction)cell.text_direction);
 	}
 
 	Ref<Font> font;
-	if (p_item->cells[p_col].custom_font.is_valid()) {
-		font = p_item->cells[p_col].custom_font;
+	if (cell.custom_font.is_valid()) {
+		font = cell.custom_font;
 	} else {
 		font = theme_cache.font;
 	}
 
 	int font_size;
-	if (p_item->cells[p_col].custom_font_size > 0) {
-		font_size = p_item->cells[p_col].custom_font_size;
+	if (cell.custom_font_size > 0) {
+		font_size = cell.custom_font_size;
 	} else {
 		font_size = theme_cache.font_size;
 	}
-	const String &lang = p_item->cells[p_col].language.is_empty() ? _get_locale() : p_item->cells[p_col].language;
-	p_item->cells.write[p_col].text_buf->add_string(valtext, font, font_size, lang);
+	const String &lang = cell.language.is_empty() ? _get_locale() : cell.language;
+	cell.text_buf->add_string(valtext, font, font_size, lang);
 
-	BitField<TextServer::LineBreakFlag> break_flags = TextServer::BREAK_MANDATORY | p_item->cells[p_col].autowrap_trim_flags;
-	switch (p_item->cells.write[p_col].autowrap_mode) {
+	BitField<TextServer::LineBreakFlag> break_flags = TextServer::BREAK_MANDATORY | cell.autowrap_trim_flags;
+	switch (cell.autowrap_mode) {
 		case TextServer::AUTOWRAP_OFF:
 			break;
 		case TextServer::AUTOWRAP_ARBITRARY:
@@ -2342,10 +2384,10 @@ void Tree::update_item_cell(TreeItem *p_item, int p_col) const {
 			break_flags.set_flag(TextServer::BREAK_ADAPTIVE);
 			break;
 	}
-	p_item->cells.write[p_col].text_buf->set_break_flags(break_flags);
+	cell.text_buf->set_break_flags(break_flags);
 
-	TS->shaped_text_set_bidi_override(p_item->cells[p_col].text_buf->get_rid(), structured_text_parser(p_item->cells[p_col].st_parser, p_item->cells[p_col].st_args, valtext));
-	p_item->cells.write[p_col].dirty = false;
+	TS->shaped_text_set_bidi_override(cell.text_buf->get_rid(), structured_text_parser(cell.st_parser, cell.st_args, valtext));
+	cell.dirty = false;
 }
 
 void Tree::update_item_cache(TreeItem *p_item) const {
@@ -5916,8 +5958,9 @@ void Tree::item_edited(int p_column, TreeItem *p_item, MouseButton p_custom_mous
 	edited_item = p_item;
 	edited_col = p_column;
 	if (p_item != nullptr && p_column >= 0 && p_column < p_item->cells.size()) {
-		edited_item->cells.write[p_column].dirty = true;
-		edited_item->cells.write[p_column].cached_minimum_size_dirty = true;
+		TreeItem::Cell &cell = edited_item->cells.write[p_column];
+		cell.dirty = true;
+		cell.cached_minimum_size_dirty = true;
 	}
 	emit_signal(SNAME("item_edited"));
 	if (p_custom_mouse_index != MouseButton::NONE) {
@@ -5932,9 +5975,11 @@ void Tree::item_changed(int p_column, TreeItem *p_item) {
 			p_item->cells.write[p_column].dirty = true;
 			columns.write[p_column].cached_minimum_width_dirty = true;
 		} else if (p_column == -1) {
+			TreeItem::Cell *cells_ptr = p_item->cells.is_empty() ? nullptr : p_item->cells.ptrw();
+			ColumnInfo *cols_ptr = columns.is_empty() ? nullptr : columns.ptrw();
 			for (int i = 0; i < p_item->cells.size(); i++) {
-				p_item->cells.write[i].dirty = true;
-				columns.write[i].cached_minimum_width_dirty = true;
+				cells_ptr[i].dirty = true;
+				cols_ptr[i].cached_minimum_width_dirty = true;
 			}
 		}
 		p_item->accessibility_row_dirty = true;
@@ -5986,8 +6031,9 @@ void Tree::item_deselected(int p_column, TreeItem *p_item) {
 	if (select_mode == SELECT_MULTI || select_mode == SELECT_SINGLE) {
 		p_item->cells.write[p_column].selected = false;
 	} else if (select_mode == SELECT_ROW) {
+		TreeItem::Cell *cells_ptr = p_item->cells.is_empty() ? nullptr : p_item->cells.ptrw();
 		for (int i = 0; i < p_item->cells.size(); i++) {
-			p_item->cells.write[i].selected = false;
+			cells_ptr[i].selected = false;
 		}
 	}
 	p_item->accessibility_row_dirty = true;
@@ -6095,8 +6141,9 @@ void Tree::set_column_custom_minimum_width(int p_column, int p_min_width) {
 	if (p_min_width < 0) {
 		return;
 	}
-	columns.write[p_column].custom_min_width = p_min_width;
-	columns.write[p_column].cached_minimum_width_dirty = true;
+	ColumnInfo &col = columns.write[p_column];
+	col.custom_min_width = p_min_width;
+	col.cached_minimum_width_dirty = true;
 	queue_accessibility_update();
 	queue_redraw();
 }
@@ -6108,8 +6155,9 @@ void Tree::set_column_expand(int p_column, bool p_expand) {
 		return;
 	}
 
-	columns.write[p_column].expand = p_expand;
-	columns.write[p_column].cached_minimum_width_dirty = true;
+	ColumnInfo &col = columns.write[p_column];
+	col.expand = p_expand;
+	col.cached_minimum_width_dirty = true;
 	queue_accessibility_update();
 	queue_redraw();
 }
@@ -6121,8 +6169,9 @@ void Tree::set_column_expand_ratio(int p_column, int p_ratio) {
 		return;
 	}
 
-	columns.write[p_column].expand_ratio = p_ratio;
-	columns.write[p_column].cached_minimum_width_dirty = true;
+	ColumnInfo &col = columns.write[p_column];
+	col.expand_ratio = p_ratio;
+	col.cached_minimum_width_dirty = true;
 	queue_accessibility_update();
 	queue_redraw();
 }
@@ -6134,8 +6183,9 @@ void Tree::set_column_clip_content(int p_column, bool p_fit) {
 		return;
 	}
 
-	columns.write[p_column].clip_content = p_fit;
-	columns.write[p_column].cached_minimum_width_dirty = true;
+	ColumnInfo &col = columns.write[p_column];
+	col.clip_content = p_fit;
+	col.cached_minimum_width_dirty = true;
 	queue_accessibility_update();
 	queue_redraw();
 }
@@ -6587,8 +6637,9 @@ void Tree::set_column_title(int p_column, const String &p_title) {
 		return;
 	}
 
-	columns.write[p_column].title = p_title;
-	columns.write[p_column].xl_title = atr(p_title);
+	ColumnInfo &col = columns.write[p_column];
+	col.title = p_title;
+	col.xl_title = atr(p_title);
 	update_column(p_column);
 	queue_accessibility_update();
 	queue_redraw();

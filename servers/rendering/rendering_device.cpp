@@ -1275,13 +1275,15 @@ Error RenderingDevice::_staging_buffer_allocate(StagingBuffers &p_staging_buffer
 	return OK;
 }
 
-void RenderingDevice::_staging_buffer_execute_required_action(StagingBuffers &p_staging_buffers, StagingRequiredAction p_required_action) {
+bool RenderingDevice::_staging_buffer_execute_required_action(StagingBuffers &p_staging_buffers, StagingRequiredAction p_required_action) {
 	switch (p_required_action) {
 		case STAGING_REQUIRED_ACTION_NONE: {
 			// Do nothing.
 		} break;
 		case STAGING_REQUIRED_ACTION_FLUSH_AND_STALL_ALL: {
-			_flush_and_stall_for_all_frames();
+			if (!_flush_and_stall_for_all_frames()) {
+				return false;
+			}
 
 			// Clear the whole staging buffer.
 			for (int i = 0; i < p_staging_buffers.blocks.size(); i++) {
@@ -1293,7 +1295,9 @@ void RenderingDevice::_staging_buffer_execute_required_action(StagingBuffers &p_
 			p_staging_buffers.blocks.write[p_staging_buffers.current].frame_used = frames_drawn;
 		} break;
 		case STAGING_REQUIRED_ACTION_STALL_PREVIOUS: {
-			_stall_for_previous_frames();
+			if (!_stall_for_previous_frames()) {
+				return false;
+			}
 
 			for (int i = 0; i < p_staging_buffers.blocks.size(); i++) {
 				// Clear all blocks but the ones from this frame.
@@ -1313,6 +1317,7 @@ void RenderingDevice::_staging_buffer_execute_required_action(StagingBuffers &p_
 			DEV_ASSERT(false && "Unknown required action.");
 		} break;
 	}
+	return true;
 }
 
 Error RenderingDevice::buffer_copy(RID p_src_buffer, RID p_dst_buffer, uint32_t p_src_offset, uint32_t p_dst_offset, uint32_t p_size) {
@@ -1398,7 +1403,7 @@ Error RenderingDevice::_buffer_update(Buffer *p_buffer, RID p_buffer_id, uint32_
 			command_buffer_copies_vector.clear();
 		}
 
-		_staging_buffer_execute_required_action(upload_staging_buffers, required_action);
+		ERR_FAIL_COND_V_MSG(!_staging_buffer_execute_required_action(upload_staging_buffers, required_action), FAILED, "Could not wait for GPU completion before reusing upload staging buffer.");
 
 		// Copy to staging buffer.
 		memcpy(upload_staging_buffers.blocks[upload_staging_buffers.current].data_ptr + block_write_offset, src_data + submit_from, block_write_amount);
@@ -1585,7 +1590,10 @@ Vector<uint8_t> RenderingDevice::buffer_get_data(RID p_buffer, uint32_t p_offset
 	draw_graph.add_buffer_get_data(buffer->driver_id, buffer->draw_tracker, tmp_buffer, region);
 
 	// Flush everything so memory can be safely mapped.
-	_flush_and_stall_for_all_frames();
+	if (!_flush_and_stall_for_all_frames()) {
+		ERR_PRINT("Could not wait for GPU completion before mapping buffer readback; leaving temporary buffer unfreed.");
+		return Vector<uint8_t>();
+	}
 
 	uint8_t *buffer_mem = driver->buffer_map(tmp_buffer);
 	if (unlikely(buffer_mem == nullptr)) {
@@ -1649,11 +1657,27 @@ Error RenderingDevice::_copy_from_readback(RDD::BufferID p_source, const LocalVe
 
 Error RenderingDevice::_read_static_buffers(const LocalVector<Buffer *> &p_buffers, const LocalVector<uint64_t> &p_offsets, uint64_t p_total_size, LocalVector<Vector<uint8_t>> &r_data) {
 	StaticReadback &readback = static_readback;
+	if (readback.fence_pending) {
+		const Error wait_err = driver->fence_wait(readback.fence);
+		ERR_FAIL_COND_V_MSG(wait_err != OK, wait_err, "Could not wait for the previous static mesh readback copy.");
+		readback.fence_pending = false;
+		if (!driver->command_pool_reset(readback.command_pool)) {
+			readback.pool_needs_recreate = true;
+		}
+	}
+	if (readback.pool_needs_recreate && readback.command_pool) {
+		driver->command_pool_free(readback.command_pool);
+		readback.command_pool = RDD::CommandPoolID();
+		readback.command_buffer = RDD::CommandBufferID();
+		readback.pool_needs_recreate = false;
+	}
 	if (!readback.command_pool) {
 		readback.command_pool = driver->command_pool_create(transfer_queue_family, RDD::COMMAND_BUFFER_TYPE_PRIMARY);
 		ERR_FAIL_COND_V(!readback.command_pool, ERR_CANT_CREATE);
 		readback.command_buffer = driver->command_buffer_create(readback.command_pool);
-		readback.fence = driver->fence_create();
+		if (!readback.fence) {
+			readback.fence = driver->fence_create();
+		}
 		if (!readback.command_buffer || !readback.fence) {
 			if (readback.fence) {
 				driver->fence_free(readback.fence);
@@ -1694,11 +1718,20 @@ Error RenderingDevice::_read_static_buffers(const LocalVector<Buffer *> &p_buffe
 	}
 	driver->command_buffer_end(readback.command_buffer);
 	const Error submit_err = driver->command_queue_execute_and_present(transfer_queue, {}, readback.command_buffer, {}, readback.fence, {});
-	if (submit_err == OK) {
-		driver->fence_wait(readback.fence);
+	if (submit_err != OK) {
+		if (!driver->command_pool_reset(readback.command_pool)) {
+			readback.pool_needs_recreate = true;
+		}
+		ERR_FAIL_V_MSG(submit_err, "Could not submit the copy for reading mesh data back.");
 	}
-	driver->command_pool_reset(readback.command_pool);
-	ERR_FAIL_COND_V_MSG(submit_err != OK, submit_err, "Could not submit the copy for reading mesh data back.");
+	readback.fence_pending = true;
+	const Error wait_err = driver->fence_wait(readback.fence);
+	ERR_FAIL_COND_V_MSG(wait_err != OK, wait_err, "Could not wait for the copy when reading mesh data back.");
+	readback.fence_pending = false;
+	if (!driver->command_pool_reset(readback.command_pool)) {
+		readback.pool_needs_recreate = true;
+		ERR_FAIL_V_MSG(FAILED, "Could not reset the command pool for reading mesh data back.");
+	}
 
 	const Error err = _copy_from_readback(readback.staging_buffer, p_buffers, p_offsets, r_data);
 	if (readback.staging_size > 4 * 1024 * 1024) {
@@ -1746,7 +1779,10 @@ Error RenderingDevice::buffer_get_data_multiple(const LocalVector<RID> &p_buffer
 		draw_graph.add_buffer_get_data(buffers[i]->driver_id, buffers[i]->draw_tracker, tmp_buffer, region);
 	}
 
-	_flush_and_stall_for_all_frames();
+	if (!_flush_and_stall_for_all_frames()) {
+		ERR_PRINT("Could not wait for GPU completion before mapping buffer readback; leaving temporary buffer unfreed.");
+		return FAILED;
+	}
 
 	const Error err = _copy_from_readback(tmp_buffer, buffers, offsets, r_data);
 	driver->buffer_free(tmp_buffer);
@@ -1797,7 +1833,7 @@ Error RenderingDevice::buffer_get_data_async(RID p_buffer, const Callable &p_cal
 			}
 		}
 
-		_staging_buffer_execute_required_action(download_staging_buffers, required_action);
+		ERR_FAIL_COND_V_MSG(!_staging_buffer_execute_required_action(download_staging_buffers, required_action), FAILED, "Could not wait for GPU completion before reusing download staging buffer.");
 
 		if (flush_frames) {
 			get_data_request.frame_local_count = 0;
@@ -2781,7 +2817,7 @@ Error RenderingDevice::texture_update(RID p_texture, uint32_t p_layer, const Vec
 						command_buffer_to_texture_copies_vector.clear();
 					}
 
-					_staging_buffer_execute_required_action(upload_staging_buffers, required_action);
+					ERR_FAIL_COND_V_MSG(!_staging_buffer_execute_required_action(upload_staging_buffers, required_action), FAILED, "Could not wait for GPU completion before reusing upload staging buffer.");
 
 					uint8_t *write_ptr = upload_staging_buffers.blocks[upload_staging_buffers.current].data_ptr + alloc_offset;
 
@@ -3172,7 +3208,10 @@ Vector<uint8_t> RenderingDevice::texture_get_data(RID p_texture, uint32_t p_laye
 		draw_graph.add_texture_get_data(tex->driver_id, tex->draw_tracker, tmp_buffer, copy_regions);
 
 		// Flush everything so memory can be safely mapped.
-		_flush_and_stall_for_all_frames();
+		if (!_flush_and_stall_for_all_frames()) {
+			ERR_PRINT("Could not wait for GPU completion before mapping texture readback; leaving temporary buffer unfreed.");
+			return Vector<uint8_t>();
+		}
 
 		const uint8_t *read_ptr = driver->buffer_map(tmp_buffer);
 		ERR_FAIL_NULL_V(read_ptr, Vector<uint8_t>());
@@ -3298,7 +3337,7 @@ Error RenderingDevice::texture_get_data_async(RID p_texture, uint32_t p_layer, c
 						}
 					}
 
-					_staging_buffer_execute_required_action(download_staging_buffers, required_action);
+					ERR_FAIL_COND_V_MSG(!_staging_buffer_execute_required_action(download_staging_buffers, required_action), FAILED, "Could not wait for GPU completion before reusing download staging buffer.");
 
 					if (flush_frames) {
 						get_data_request.frame_local_count = 0;
@@ -4980,6 +5019,7 @@ RID RenderingDevice::_uniform_set_make(const VectorView<RD::Uniform> &p_uniforms
 	LocalVector<RID> pending_clear_textures;
 	Vector<RID> acceleration_structures;
 	bool has_dynamic_buffers = false;
+	uint32_t dynamic_buffer_count = 0;
 
 	for (uint32_t i = 0; i < set_uniform_count; i++) {
 		const ShaderUniform &set_uniform = set_uniforms[i];
@@ -5269,6 +5309,7 @@ RID RenderingDevice::_uniform_set_make(const VectorView<RD::Uniform> &p_uniforms
 			case UNIFORM_TYPE_UNIFORM_BUFFER_DYNAMIC: {
 				if (uniform.uniform_type == UNIFORM_TYPE_UNIFORM_BUFFER_DYNAMIC) {
 					has_dynamic_buffers = true;
+					dynamic_buffer_count++;
 				}
 				ERR_FAIL_COND_V_MSG(uniform.get_id_count() != 1, RID(),
 						"Uniform buffer supplied (binding: " + itos(uniform.binding) + ") must provide one ID (" + itos(uniform.get_id_count()) + " provided).");
@@ -5294,6 +5335,7 @@ RID RenderingDevice::_uniform_set_make(const VectorView<RD::Uniform> &p_uniforms
 			case UNIFORM_TYPE_STORAGE_BUFFER_DYNAMIC: {
 				if (uniform.uniform_type == UNIFORM_TYPE_STORAGE_BUFFER_DYNAMIC) {
 					has_dynamic_buffers = true;
+					dynamic_buffer_count++;
 				}
 				ERR_FAIL_COND_V_MSG(uniform.get_id_count() != 1, RID(),
 						"Storage buffer supplied (binding: " + itos(uniform.binding) + ") must provide one ID (" + itos(uniform.get_id_count()) + " provided).");
@@ -5418,6 +5460,7 @@ RID RenderingDevice::_uniform_set_make(const VectorView<RD::Uniform> &p_uniforms
 	uniform_set.shader_id = p_shader;
 	uniform_set.is_linear_pool = p_linear_pool;
 	uniform_set.has_dynamic_buffers = has_dynamic_buffers;
+	uniform_set.dynamic_buffer_count = dynamic_buffer_count;
 
 	// Store the original uniforms so the set can be re-created if a texture is replaced.
 	uniform_set.bound_uniforms.resize(uniform_count);
@@ -6127,6 +6170,9 @@ Error RenderingDevice::screen_prepare_for_drawing(DisplayServerEnums::WindowID p
 	_THREAD_SAFE_METHOD_
 
 	_frame_end_join();
+	if (frames[frame].part_submit_failed || frames[frame].begin_failed) {
+		return ERR_UNAVAILABLE;
+	}
 
 	// After submitting work, acquire the swapchain image(s).
 	HashMap<DisplayServerEnums::WindowID, RDD::SwapChainID>::ConstIterator it = screen_swap_chains.find(p_screen);
@@ -6150,7 +6196,10 @@ Error RenderingDevice::screen_prepare_for_drawing(DisplayServerEnums::WindowID p
 	RDD::FramebufferID framebuffer = driver->swap_chain_acquire_framebuffer(main_queue, it->value, resize_required);
 	if (resize_required) {
 		// Flush everything so nothing can be using the swap chain before resizing it.
-		_flush_and_stall_for_all_frames();
+		if (!_flush_and_stall_for_all_frames()) {
+			ERR_PRINT("Could not wait for GPU completion before resizing swap chain.");
+			return FAILED;
+		}
 
 		Error err = driver->swap_chain_resize(main_queue, it->value, _get_swap_chain_desired_count());
 		if (err != OK) {
@@ -6286,7 +6335,10 @@ Error RenderingDevice::screen_free(DisplayServerEnums::WindowID p_screen) {
 	ERR_FAIL_COND_V_MSG(it == screen_swap_chains.end(), FAILED, "Screen was never created.");
 
 	// Flush everything so nothing can be using the swap chain before erasing it.
-	_flush_and_stall_for_all_frames();
+	if (!_flush_and_stall_for_all_frames()) {
+		ERR_PRINT("Could not wait for GPU completion before freeing swap chain.");
+		return FAILED;
+	}
 
 	const DisplayServerEnums::WindowID screen = it->key;
 	const RDD::SwapChainID swap_chain = it->value;
@@ -6627,6 +6679,7 @@ void RenderingDevice::draw_list_bind_vertex_array(DrawListID p_list, RID p_verte
 
 	VertexArray *vertex_array = vertex_array_owner.get_or_null(p_vertex_array);
 	ERR_FAIL_NULL(vertex_array);
+	ERR_FAIL_COND_MSG(vertex_array->buffers.size() > 32, "Vertex array buffer count exceeded the maximum supported binding count (32).");
 
 	if (unlikely(!vertex_array->transfer_worker_indices.is_empty())) {
 		_check_transfer_worker_vertex_array(vertex_array);
@@ -6658,6 +6711,7 @@ void RenderingDevice::draw_list_bind_vertex_buffers_format(DrawListID p_list, Ve
 		vertex_description = vertex_formats.getptr(p_vertex_format);
 	}
 	ERR_FAIL_NULL_MSG(vertex_description, "Supplied vertex format does not exist.");
+	ERR_FAIL_COND_MSG(p_vertex_buffers.size() > 32, "Vertex buffer count exceeded the maximum supported binding count (32).");
 
 	Span<uint64_t> offsets_span = p_offsets;
 	FixedVector<uint64_t, 32> offsets;
@@ -6897,7 +6951,9 @@ void RenderingDevice::draw_list_draw(DrawListID p_list, bool p_use_indices, uint
 			}
 
 			if (found_first_set) {
+				constexpr uint32_t MAX_BATCH_DYNAMIC_BUFFERS = 8u;
 				bool batch_has_dynamic = false;
+				uint32_t batch_dynamic_count = 0u;
 				for (uint32_t i = first_set_index; i < draw_list.state.set_count; i++) {
 					if (draw_list.state.sets[i].pipeline_expected_format == 0) {
 						continue;
@@ -6906,20 +6962,23 @@ void RenderingDevice::draw_list_draw(DrawListID p_list, bool p_use_indices, uint
 						if (descriptor_set_batching) {
 							UniformSet *uniform_set = draw_list.state.sets[i].uniform_set_ptr;
 							ERR_FAIL_NULL(uniform_set);
-							if (valid_set_count > 0 && i - last_set_index > 1) {
+							if (valid_set_count > 0 && (i - last_set_index > 1 || batch_dynamic_count + uniform_set->dynamic_buffer_count > MAX_BATCH_DYNAMIC_BUFFERS)) {
 								draw_graph.add_draw_list_bind_uniform_sets(draw_list.state.pipeline_shader_driver_id, VectorView<RDD::UniformSetID>(valid_descriptor_ids, valid_set_count), first_set_index, valid_set_count, batch_has_dynamic);
 								first_set_index = i;
 								valid_set_count = 1;
 								valid_descriptor_ids[0] = draw_list.state.sets[i].uniform_set_driver_id;
 								batch_has_dynamic = uniform_set->has_dynamic_buffers;
+								batch_dynamic_count = uniform_set->dynamic_buffer_count;
 							} else {
 								if (valid_set_count == 0) {
 									first_set_index = i;
 									batch_has_dynamic = false;
+									batch_dynamic_count = 0u;
 								}
 								valid_descriptor_ids[valid_set_count] = draw_list.state.sets[i].uniform_set_driver_id;
 								valid_set_count++;
 								batch_has_dynamic |= uniform_set->has_dynamic_buffers;
+								batch_dynamic_count += uniform_set->dynamic_buffer_count;
 							}
 
 							if (unlikely(!uniform_set->shared_textures_to_update.is_empty())) {
@@ -8289,9 +8348,21 @@ void RenderingDevice::_free_transfer_workers() {
 	transfer_worker_pool_size = 0;
 	large_transfer_workers = 0;
 
-	if (static_readback.command_pool) {
-		driver->fence_free(static_readback.fence);
-		driver->command_pool_free(static_readback.command_pool);
+	if (static_readback.command_pool || static_readback.fence || static_readback.staging_buffer) {
+		if (static_readback.fence_pending && static_readback.fence) {
+			const Error wait_err = driver->fence_wait(static_readback.fence);
+			if (wait_err != OK) {
+				ERR_PRINT(vformat("Could not wait for static mesh readback fence during shutdown (error %d); leaving readback handles unfreed.", (int)wait_err));
+				return;
+			}
+			static_readback.fence_pending = false;
+		}
+		if (static_readback.fence) {
+			driver->fence_free(static_readback.fence);
+		}
+		if (static_readback.command_pool) {
+			driver->command_pool_free(static_readback.command_pool);
+		}
 		if (static_readback.staging_buffer) {
 			driver->buffer_free(static_readback.staging_buffer);
 		}
@@ -8923,6 +8994,13 @@ RenderingDevice::DriverWorkarounds RenderingDevice::get_driver_workarounds() con
 void RenderingDevice::swap_buffers(bool p_present) {
 	ERR_RENDER_THREAD_GUARD();
 
+	if (frames[frame].begin_failed) {
+		if (!_begin_frame(true)) {
+			ERR_PRINT("Frame initialization is still failing; skipping submission and frame advance.");
+		}
+		return;
+	}
+
 	GodotProfileZoneGroupedFirst(_profile_zone, "_end_frame");
 	if (!_frame_end_hand_over(p_present)) {
 		_end_frame();
@@ -8935,7 +9013,10 @@ void RenderingDevice::swap_buffers(bool p_present) {
 	frame = (frame + 1) % frames.size();
 
 	GodotProfileZoneGrouped(_profile_zone, "_begin_frame");
-	_begin_frame(true);
+	if (!_begin_frame(true)) {
+		ERR_PRINT("Could not begin next frame after swapping buffers.");
+		return;
+	}
 }
 
 void RenderingDevice::submit() {
@@ -8953,7 +9034,10 @@ void RenderingDevice::sync() {
 	ERR_FAIL_COND_MSG(is_main_instance, "Only local devices can submit and sync.");
 	ERR_FAIL_COND_MSG(!local_device_processing, "sync can only be called after a submit");
 
-	_begin_frame(true);
+	if (!_begin_frame(true)) {
+		ERR_PRINT("Could not wait for local device frame completion during sync; leaving device marked as processing.");
+		return;
+	}
 	local_device_processing = false;
 }
 
@@ -9065,6 +9149,18 @@ void RenderingDevice::_free_pending_resources(int p_frame) {
 	}
 
 	// Buffers.
+	if (frames[p_frame].buffers_to_dispose_of.front() && static_readback.fence_pending && static_readback.fence) {
+		const Error wait_err = driver->fence_wait(static_readback.fence);
+		if (wait_err == OK) {
+			static_readback.fence_pending = false;
+			if (static_readback.command_pool && !driver->command_pool_reset(static_readback.command_pool)) {
+				static_readback.pool_needs_recreate = true;
+			}
+		} else {
+			ERR_PRINT(vformat("Could not wait for static mesh readback fence before freeing buffers (error %d); deferring buffer disposal.", (int)wait_err));
+			return;
+		}
+	}
 	while (frames[p_frame].buffers_to_dispose_of.front()) {
 		Buffer &buffer = frames[p_frame].buffers_to_dispose_of.front()->get();
 		driver->buffer_free(buffer.driver_id);
@@ -9110,19 +9206,29 @@ uint64_t RenderingDevice::get_memory_usage(MemoryType p_type) const {
 	}
 }
 
-void RenderingDevice::_begin_frame(bool p_presented, bool p_mid_frame) {
+bool RenderingDevice::_begin_frame(bool p_presented, bool p_mid_frame) {
 	GodotProfileZoneGroupedFirst(_profile_zone, "_stall_for_frame");
 	// Before writing to this frame, wait for it to be finished.
 	const bool finish_downloads_last = frame_end_thread.pending;
-	_stall_for_frame(frame, !finish_downloads_last);
+	if (!_stall_for_frame(frame, !finish_downloads_last)) {
+		frames[frame].begin_failed = true;
+		ERR_PRINT(vformat("Could not establish GPU completion for frame %u; skipping command-pool reset and frame reuse.", frame));
+		return false;
+	}
 
 	if (command_pool_reset_enabled) {
 		GodotProfileZoneGrouped(_profile_zone, "driver->command_pool_reset");
 		bool reset = driver->command_pool_reset(frames[frame].command_pool);
-		ERR_FAIL_COND(!reset);
+		if (!reset) {
+			frames[frame].begin_failed = true;
+			ERR_FAIL_V(false);
+		}
 		for (Frame::Part &part : frames[frame].parts) {
 			reset = driver->command_pool_reset(part.command_pool);
-			ERR_FAIL_COND(!reset);
+			if (!reset) {
+				frames[frame].begin_failed = true;
+				ERR_FAIL_V(false);
+			}
 		}
 	}
 
@@ -9136,12 +9242,16 @@ void RenderingDevice::_begin_frame(bool p_presented, bool p_mid_frame) {
 	GodotProfileZoneGrouped(_profile_zone, "driver->begin_segment");
 	driver->begin_segment(frame, frames_drawn++);
 	GodotProfileZoneGrouped(_profile_zone, "driver->command_buffer_begin");
-	driver->command_buffer_begin(frames[frame].command_buffer);
+	if (!driver->command_buffer_begin(frames[frame].command_buffer)) {
+		frames[frame].begin_failed = true;
+		ERR_FAIL_V(false);
+	}
 
 	// Reset the graph.
 	GodotProfileZoneGrouped(_profile_zone, "draw_graph.begin");
 	if (!p_mid_frame) {
 		frames[frame].parts_sent = 0;
+		frames[frame].part_submit_failed = false;
 		draw_graph.set_keep_discardable_attachments(frame_parts_mode > 0 && frame_end_thread.enabled && frame_end_thread.thread.is_started());
 		draw_graph.begin_frame(frame * (frame_parts_max + 1));
 	}
@@ -9183,8 +9293,9 @@ void RenderingDevice::_begin_frame(bool p_presented, bool p_mid_frame) {
 		f.timestamp_carry_count = carry + take;
 	}
 	f.timestamp_count = 0;
+	f.begin_failed = false;
 	if (p_mid_frame) {
-		return;
+		return true;
 	}
 
 	SWAP(f.timestamp_carry_names, f.timestamp_result_names);
@@ -9193,6 +9304,7 @@ void RenderingDevice::_begin_frame(bool p_presented, bool p_mid_frame) {
 	f.timestamp_result_count = f.timestamp_carry_count;
 	f.timestamp_carry_count = 0;
 	f.index = Engine::get_singleton()->get_frames_drawn();
+	return true;
 }
 
 void RenderingDevice::_frame_end_thread_main(void *p_device) {
@@ -9240,16 +9352,21 @@ void RenderingDevice::send_frame_part(FramePartEnd p_end) {
 	const bool wanted = p_end == FRAME_PART_EARLY_DEPTH ? frame_parts_mode == 1 : (p_end == FRAME_PART_SHADOWS ? frame_parts_mode >= 2 : frame_parts_mode == 3);
 	FrameEndThread &t = frame_end_thread;
 	Frame &f = frames[frame];
-	if (!wanted || f.parts_sent >= f.parts.size() || !t.enabled || !t.thread.is_started() || !draw_graph.has_commands() || draw_graph.has_driver_callback() || draw_list.active || compute_list.active || raytracing_list.active) {
+	if (!wanted || f.part_submit_failed || f.begin_failed || f.parts_sent >= f.parts.size() || !t.enabled || !t.thread.is_started() || !draw_graph.has_commands() || draw_graph.has_driver_callback() || draw_list.active || compute_list.active || raytracing_list.active) {
 		return;
 	}
 
 	_frame_end_join();
+	if (f.part_submit_failed) {
+		return;
+	}
 	Frame::Part &part = f.parts[f.parts_sent];
 	t.command_buffer = _finish_recording();
 	t.part_waits = f.semaphores_to_wait_on;
 	f.semaphores_to_wait_on.clear();
 	t.part_done = part.done;
+	t.part_failed_semaphore = RDD::SemaphoreID();
+	t.part_submit_error = OK;
 	t.frame = frame;
 	t.present = false;
 	draw_graph.hand_over(t.graph);
@@ -9268,7 +9385,12 @@ void RenderingDevice::send_frame_part(FramePartEnd p_end) {
 
 void RenderingDevice::_execute_frame_part() {
 	FrameEndThread &t = frame_end_thread;
-	driver->command_queue_execute_and_present(main_queue, t.part_waits, t.command_buffer, t.part_done, RDD::FenceID(), {});
+	t.part_submit_error = driver->command_queue_execute_and_present(main_queue, t.part_waits, t.command_buffer, t.part_done, RDD::FenceID(), {});
+	if (t.part_submit_error != OK) {
+		t.part_failed_semaphore = t.part_done;
+	} else {
+		t.part_failed_semaphore = RDD::SemaphoreID();
+	}
 	t.part_done = RDD::SemaphoreID();
 }
 
@@ -9317,6 +9439,30 @@ void RenderingDevice::_frame_end_join() {
 	t.done.wait();
 	t.pending = false;
 	draw_graph.take_back(t.graph);
+	if (t.part_submit_error != OK) {
+		Frame &f = frames[t.frame];
+		if (t.part_failed_semaphore) {
+			f.semaphores_to_wait_on.erase(t.part_failed_semaphore);
+			t.part_failed_semaphore = RDD::SemaphoreID();
+		}
+		LocalVector<RDD::SemaphoreID> merged_waits;
+		merged_waits.reserve(t.part_waits.size() + f.semaphores_to_wait_on.size());
+		for (const RDD::SemaphoreID &sem : t.part_waits) {
+			if (sem && !merged_waits.has(sem)) {
+				merged_waits.push_back(sem);
+			}
+		}
+		for (const RDD::SemaphoreID &sem : f.semaphores_to_wait_on) {
+			if (sem && !merged_waits.has(sem)) {
+				merged_waits.push_back(sem);
+			}
+		}
+		f.semaphores_to_wait_on = merged_waits;
+		f.part_submit_failed = true;
+		t.part_waits.clear();
+		ERR_PRINT(vformat("Failed to submit split-frame part (error %d); skipping wait on its unsignaled semaphore and suppressing present for this frame.", (int)t.part_submit_error));
+		t.part_submit_error = OK;
+	}
 }
 
 void RenderingDevice::_frame_end_thread_stop() {
@@ -9440,41 +9586,87 @@ void RenderingDevice::execute_chained_cmds(uint32_t p_frame, bool p_present_swap
 
 void RenderingDevice::_execute_frame(uint32_t p_frame, bool p_present) {
 	// Check whether this frame should present the swap chains and in which queue.
+	const bool part_failed = frames[p_frame].part_submit_failed;
 	const bool frame_can_present = p_present && !frames[p_frame].swap_chains_to_present.is_empty();
 	const bool separate_present_queue = main_queue != present_queue;
 
 	// The semaphore is required if the frame can be presented and a separate present queue is used;
-	// since the separate queue will wait for that semaphore before presenting.
-	const RDD::SemaphoreID semaphore = (frame_can_present && separate_present_queue)
+	// since the separate queue (or separated recovery present) will wait for that semaphore before presenting.
+	const RDD::SemaphoreID semaphore = (frame_can_present && (separate_present_queue || part_failed))
 			? frames[p_frame].semaphore
 			: RDD::SemaphoreID(nullptr);
 	const bool present_swap_chain = frame_can_present && !separate_present_queue;
 
-	execute_chained_cmds(p_frame, present_swap_chain, frames[p_frame].fence, semaphore);
+	bool fence_submitted = true;
+	if (part_failed) {
+		// A split-frame part failed to submit: do not execute dependent draws/barriers against missing work.
+		// Submit an empty command buffer list with no swapchains so submit success is tracked independently of present.
+		const Error submit_err = driver->command_queue_execute_and_present(
+				main_queue,
+				frames[p_frame].semaphores_to_wait_on,
+				{},
+				semaphore ? VectorView<RDD::SemaphoreID>(semaphore) : VectorView<RDD::SemaphoreID>(),
+				frames[p_frame].fence,
+				{});
+		frames[p_frame].command_buffer_pool.buffers_used = 0;
+		if (submit_err != OK) {
+			ERR_PRINT(vformat("Failed to submit split-frame recovery sync (error %d); preserving wait semaphores.", (int)submit_err));
+			fence_submitted = false;
+		} else {
+			frames[p_frame].semaphores_to_wait_on.clear();
+		}
+	} else {
+		execute_chained_cmds(p_frame, present_swap_chain, frames[p_frame].fence, semaphore);
+	}
 	// Indicate the fence has been signaled so the next time the frame's contents need to be
 	// used, the CPU needs to wait on the work to be completed.
-	frames[p_frame].fence_signaled = true;
+	frames[p_frame].fence_signaled = fence_submitted;
 
 	if (frame_can_present) {
-		if (separate_present_queue) {
-			// Issue the presentation separately if the presentation queue is different from the main queue.
-			driver->command_queue_execute_and_present(present_queue, frames[p_frame].semaphore, {}, {}, {}, frames[p_frame].swap_chains_to_present);
+		if (fence_submitted) {
+			if (separate_present_queue) {
+				// Issue the presentation separately if the presentation queue is different from the main queue.
+				driver->command_queue_execute_and_present(present_queue, frames[p_frame].semaphore, {}, {}, {}, frames[p_frame].swap_chains_to_present);
+			} else if (part_failed) {
+				// Recovery submitted without swapchains to separate submit error from present error; present now.
+				driver->command_queue_execute_and_present(main_queue, frames[p_frame].semaphore, {}, {}, {}, frames[p_frame].swap_chains_to_present);
+			}
+			frames[p_frame].swap_chains_to_present.clear();
 		}
-
-		frames[p_frame].swap_chains_to_present.clear();
 	}
 }
 
-void RenderingDevice::_stall_for_frame(uint32_t p_frame, bool p_finish_downloads) {
+bool RenderingDevice::_stall_for_frame(uint32_t p_frame, bool p_finish_downloads) {
 	if (frame_end_thread.pending && frame_end_thread.frame == p_frame) {
 		_frame_end_join();
+	}
+
+	if (!frames[p_frame].fence_signaled && frames[p_frame].part_submit_failed) {
+		const Error sync_err = driver->command_queue_execute_and_present(
+				main_queue,
+				frames[p_frame].semaphores_to_wait_on,
+				{},
+				{},
+				frames[p_frame].fence,
+				{});
+		if (sync_err == OK) {
+			frames[p_frame].semaphores_to_wait_on.clear();
+			frames[p_frame].fence_signaled = true;
+		} else {
+			ERR_PRINT(vformat("Failed to submit recovery fence while stalling for frame %u (error %d).", p_frame, (int)sync_err));
+			return false;
+		}
 	}
 
 	if (frames[p_frame].fence_signaled) {
 		GodotProfileZoneGroupedFirst(_profile_zone, "driver->fence_wait");
 		const uint64_t window_asked = frames[p_frame].window_asked_usec;
 		const uint64_t window_wait_begin = unlikely(window_asked != 0) ? OS::get_singleton()->get_ticks_usec() : 0;
-		driver->fence_wait(frames[p_frame].fence);
+		const Error wait_err = driver->fence_wait(frames[p_frame].fence);
+		if (wait_err != OK) {
+			ERR_PRINT(vformat("Failed to wait for frame %u fence (error %d).", p_frame, (int)wait_err));
+			return false;
+		}
 		frames[p_frame].fence_signaled = false;
 		if (unlikely(window_asked != 0)) {
 			const uint64_t seen = OS::get_singleton()->get_ticks_usec();
@@ -9485,6 +9677,7 @@ void RenderingDevice::_stall_for_frame(uint32_t p_frame, bool p_finish_downloads
 			_finish_downloads(p_frame);
 		}
 	}
+	return true;
 }
 
 static PackedByteArray &_get_read_back_array(uint32_t p_size) {
@@ -9607,22 +9800,32 @@ void RenderingDevice::_finish_downloads(uint32_t p_frame) {
 	}
 }
 
-void RenderingDevice::_stall_for_previous_frames() {
+bool RenderingDevice::_stall_for_previous_frames() {
+	bool all_ok = true;
 	for (uint32_t i = 0; i < frames.size(); i++) {
-		_stall_for_frame(i);
+		if (!_stall_for_frame(i)) {
+			all_ok = false;
+		}
 	}
+	return all_ok;
 }
 
-void RenderingDevice::_flush_and_stall_for_all_frames(bool p_begin_frame) {
+bool RenderingDevice::_flush_and_stall_for_all_frames(bool p_begin_frame) {
 	_frame_end_join();
-	_stall_for_previous_frames();
-	_end_frame();
-	_execute_frame(frame, false);
+	if (!_stall_for_previous_frames()) {
+		return false;
+	}
+	const bool had_begin_failed = frames[frame].begin_failed;
+	if (!had_begin_failed) {
+		_end_frame();
+		_execute_frame(frame, false);
+	}
 
 	if (p_begin_frame) {
-		_begin_frame(false, true);
+		const bool began = _begin_frame(false, true);
+		return !had_begin_failed && began;
 	} else {
-		_stall_for_frame(frame);
+		return _stall_for_frame(frame);
 	}
 }
 
@@ -9674,7 +9877,7 @@ Error RenderingDevice::initialize(RenderingContextDriver *p_context, DisplayServ
 
 	uint32_t frame_count = 1;
 	if (main_surface != 0) {
-		frame_count = MAX(2U, uint32_t(GLOBAL_GET("rendering/rendering_device/vsync/frame_queue_size")));
+		frame_count = CLAMP(uint32_t(GLOBAL_GET("rendering/rendering_device/vsync/frame_queue_size")), 2U, 4U);
 	}
 
 	frame = 0;
@@ -10074,7 +10277,8 @@ void RenderingDevice::update_pipeline_cache(bool p_closing) {
 		}
 		size_t difference = new_pipelines_cache_size > pipeline_cache_size ? new_pipelines_cache_size - pipeline_cache_size : 0;
 		bool must_save = p_closing ? (difference > 0) : (difference > 0 && difference / (1024.0f * 1024.0f) >= (float)GLOBAL_GET("rendering/rendering_device/pipeline_cache/save_chunk_size_mb"));
-		if (!must_save) {
+		const bool must_join = p_closing && pipeline_cache_new_apart && new_pipelines_cache_size / (1024 * 1024) >= (uint64_t)GLOBAL_GET("rendering/rendering_device/pipeline_cache/join_new_at_mb");
+		if (!must_save && !must_join) {
 			return;
 		}
 		pipeline_cache_size = new_pipelines_cache_size;
@@ -10341,11 +10545,16 @@ uint64_t RenderingDevice::limit_get(Limit p_limit) const {
 void RenderingDevice::finalize() {
 	ERR_RENDER_THREAD_GUARD();
 
+	bool all_frames_idle = true;
 	if (!frames.is_empty()) {
 		// Wait for all frames to have finished rendering.
-		_flush_and_stall_for_all_frames(false);
+		all_frames_idle = _flush_and_stall_for_all_frames(false);
 	}
 	_frame_end_thread_stop();
+	if (!all_frames_idle) {
+		ERR_PRINT("Could not establish GPU completion for all frames during finalize; skipping destruction of potentially in-flight GPU resources.");
+		return;
+	}
 
 	// Wait for transfer workers to finish.
 	_submit_transfer_workers();
@@ -10419,22 +10628,24 @@ void RenderingDevice::finalize() {
 	}
 
 	// Free everything pending.
-	for (uint32_t i = 0; i < frames.size(); i++) {
-		int f = (frame + i) % frames.size();
-		_free_pending_resources(f);
-		driver->command_pool_free(frames[i].command_pool);
-		_frame_part_buffers_free(frames[i]);
-		driver->timestamp_query_pool_free(frames[i].timestamp_pool);
-		driver->semaphore_free(frames[i].semaphore);
-		driver->fence_free(frames[i].fence);
+	if (all_frames_idle) {
+		for (uint32_t i = 0; i < frames.size(); i++) {
+			int f = (frame + i) % frames.size();
+			_free_pending_resources(f);
+			driver->command_pool_free(frames[i].command_pool);
+			_frame_part_buffers_free(frames[i]);
+			driver->timestamp_query_pool_free(frames[i].timestamp_pool);
+			driver->semaphore_free(frames[i].semaphore);
+			driver->fence_free(frames[i].fence);
 
-		RDG::CommandBufferPool &buffer_pool = frames[i].command_buffer_pool;
-		for (uint32_t j = 0; j < buffer_pool.buffers.size(); j++) {
-			driver->semaphore_free(buffer_pool.semaphores[j]);
-		}
+			RDG::CommandBufferPool &buffer_pool = frames[i].command_buffer_pool;
+			for (uint32_t j = 0; j < buffer_pool.buffers.size(); j++) {
+				driver->semaphore_free(buffer_pool.semaphores[j]);
+			}
 
-		for (uint32_t j = 0; j < frames[i].transfer_worker_semaphores.size(); j++) {
-			driver->semaphore_free(frames[i].transfer_worker_semaphores[j]);
+			for (uint32_t j = 0; j < frames[i].transfer_worker_semaphores.size(); j++) {
+				driver->semaphore_free(frames[i].transfer_worker_semaphores[j]);
+			}
 		}
 	}
 

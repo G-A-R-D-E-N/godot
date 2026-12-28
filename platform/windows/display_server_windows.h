@@ -247,6 +247,7 @@ class DisplayServerWindows : public DisplayServer {
 		UINT uMsg;
 		WPARAM wParam;
 		LPARAM lParam;
+		uint64_t surrogate_epoch = 0;
 	};
 
 	DisplayServerEnums::WindowID window_mouseover_id = DisplayServerEnums::INVALID_WINDOW_ID;
@@ -257,6 +258,7 @@ class DisplayServerWindows : public DisplayServer {
 
 	bool old_invalid;
 	int old_x, old_y;
+	bool old_raw_abs_valid = false;
 	Point2i center;
 
 #if defined(GLES3_ENABLED)
@@ -371,6 +373,8 @@ class DisplayServerWindows : public DisplayServer {
 		bool ime_active = false;
 		bool ime_in_progress = false;
 		bool ime_suppress_next_keyup = false;
+		char16_t pending_high_surrogate = 0;
+		uint64_t surrogate_epoch = 0;
 
 		bool layered_window = false;
 

@@ -275,9 +275,10 @@ Vector<SceneState::PackState> PropertyUtils::get_node_states_stack(const Node *p
 		states_stack_ret.resize(states_stack.size());
 		_FastPackState *ps = states_stack.ptr();
 		if (states_stack.size() > 0) {
+			SceneState::PackState *ret_ptr = states_stack_ret.ptrw();
 			for (int i = states_stack.size() - 1; i >= 0; --i) {
-				states_stack_ret.write[i].state.reference_ptr(ps->state);
-				states_stack_ret.write[i].node = ps->node;
+				ret_ptr[i].state.reference_ptr(ps->state);
+				ret_ptr[i].node = ps->node;
 				++ps;
 			}
 		}

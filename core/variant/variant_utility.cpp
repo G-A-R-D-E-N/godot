@@ -806,8 +806,9 @@ PackedInt64Array VariantUtilityFunctions::rand_from_seed(int64_t p_seed) {
 	uint64_t s = p_seed;
 	PackedInt64Array arr;
 	arr.resize(2);
-	arr.write[0] = Math::rand_from_seed(&s);
-	arr.write[1] = s;
+	int64_t *arr_ptr = arr.ptrw();
+	arr_ptr[0] = Math::rand_from_seed(&s);
+	arr_ptr[1] = s;
 	return arr;
 }
 

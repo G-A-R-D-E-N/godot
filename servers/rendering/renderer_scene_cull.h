@@ -296,6 +296,8 @@ public:
 			FLAG_VISIBILITY_DEPENDENCY_HIDDEN_CLOSE_RANGE = (1 << 20),
 			FLAG_VISIBILITY_DEPENDENCY_HIDDEN = (1 << 21),
 			FLAG_VISIBILITY_DEPENDENCY_FADE_CHILDREN = (1 << 22),
+			FLAG_VISIBILITY_DEPENDENCY_SHIFT = 20,
+			FLAG_VISIBILITY_DEPENDENCY_MASK = FLAG_VISIBILITY_DEPENDENCY_HIDDEN_CLOSE_RANGE | FLAG_VISIBILITY_DEPENDENCY_HIDDEN | FLAG_VISIBILITY_DEPENDENCY_FADE_CHILDREN,
 			FLAG_GEOM_PROJECTOR_SOFTSHADOW_DIRTY = (1 << 23),
 			FLAG_IGNORE_ALL_CULLING = (1 << 24),
 			FLAG_RAY_SCENE_ONLY = (1 << 25),
@@ -341,6 +343,15 @@ public:
 		int32_t parent_array_index = -1;
 		int32_t visibility_index = -1;
 		StaticShadowState static_shadow;
+		uint8_t visibility_dependency_flags = 0; // Mirror of FLAG_VISIBILITY_DEPENDENCY_MASK for thread-safe parent reads.
+
+		_FORCE_INLINE_ void sync_visibility_dependency_flags() {
+			visibility_dependency_flags = uint8_t((flags & FLAG_VISIBILITY_DEPENDENCY_MASK) >> FLAG_VISIBILITY_DEPENDENCY_SHIFT);
+		}
+
+		_FORCE_INLINE_ uint32_t get_visibility_dependency_flags() const {
+			return uint32_t(visibility_dependency_flags) << FLAG_VISIBILITY_DEPENDENCY_SHIFT;
+		}
 
 		// Each time occlusion culling determines an instance is visible,
 		// set this to occlusion_frame plus some delay.
@@ -1398,7 +1409,7 @@ public:
 		RID shadow_atlas;
 		Transform3D cam_transform;
 		uint32_t visible_layers;
-		Instance *render_reflection_probe = nullptr;
+		RID render_reflection_probe;
 		const RendererSceneOcclusionCull::HZBuffer *occlusion_buffer;
 		const Projection *camera_matrix;
 		uint64_t visibility_viewport_mask;

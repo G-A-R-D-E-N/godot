@@ -137,6 +137,7 @@ private:
 	void _update_sleep_allowed();
 
 	void _destroy_joint_constraints();
+	void _detach_joints();
 
 	void _clear_areas();
 

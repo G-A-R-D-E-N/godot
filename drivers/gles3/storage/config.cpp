@@ -74,6 +74,9 @@ Config::Config() {
 	{
 		GLint max_extensions = 0;
 		glGetIntegerv(GL_NUM_EXTENSIONS, &max_extensions);
+		if (max_extensions > 0) {
+			extensions.reserve(max_extensions);
+		}
 		for (int i = 0; i < max_extensions; i++) {
 			const GLubyte *s = glGetStringi(GL_EXTENSIONS, i);
 			if (!s) {
@@ -203,19 +206,23 @@ Config::Config() {
 	specular_occlusion = GLOBAL_GET("rendering/reflections/specular_occlusion/enabled");
 	use_nearest_mip_filter = GLOBAL_GET("rendering/textures/default_filters/use_nearest_mipmap_filter");
 
+	const String rendering_device_name = String::utf8((const char *)glGetString(GL_RENDERER));
+
 	use_depth_prepass = bool(GLOBAL_GET("rendering/driver/depth_prepass/enable"));
 	if (use_depth_prepass) {
 		String vendors = GLOBAL_GET("rendering/driver/depth_prepass/disable_for_vendors");
 		Vector<String> vendor_match = vendors.split(",");
-		const String &renderer = String::utf8((const char *)glGetString(GL_RENDERER));
-		for (int i = 0; i < vendor_match.size(); i++) {
-			String v = vendor_match[i].strip_edges();
-			if (v == String()) {
+		const int vendor_count = vendor_match.size();
+		const String *vendors_ptr = vendor_match.ptr();
+		for (int i = 0; i < vendor_count; i++) {
+			String v = vendors_ptr[i].strip_edges();
+			if (v.is_empty()) {
 				continue;
 			}
 
-			if (renderer.containsn(v)) {
+			if (rendering_device_name.containsn(v)) {
 				use_depth_prepass = false;
+				break;
 			}
 		}
 	}
@@ -226,7 +233,6 @@ Config::Config() {
 	max_lights_per_object = GLOBAL_GET("rendering/limits/opengl/max_lights_per_object");
 
 	//Adreno 3xx Compatibility
-	const String rendering_device_name = String::utf8((const char *)glGetString(GL_RENDERER));
 	if (rendering_device_name.left(13) == "Adreno (TM) 3") {
 		disable_particles_workaround = true;
 

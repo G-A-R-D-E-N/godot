@@ -95,8 +95,7 @@ void OpenXRFoveatedInsetExtension::on_state_ready() {
 
 	// It's too early in `on_session_created` to create our viewport.
 	// It would be nicer if we could do this earlier...
-	bool create_inset_viewport = GLOBAL_GET("xr/openxr/create_default_foveated_inset_viewport");
-	if (openxr_api->get_view_configuration() == XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO_WITH_FOVEATED_INSET && create_inset_viewport) {
+	if (openxr_api->get_view_configuration() == XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO_WITH_FOVEATED_INSET && GLOBAL_GET("xr/openxr/create_default_foveated_inset_viewport")) {
 		OS *os = OS::get_singleton();
 		ERR_FAIL_NULL(os);
 
@@ -162,23 +161,25 @@ void OpenXRFoveatedInsetExtension::on_process() {
 TypedArray<Projection> OpenXRFoveatedInsetExtension::get_camera_projections(const StringName &p_tracker_name, double p_aspect, double p_z_near, double p_z_far) {
 	TypedArray<Projection> camera_projections;
 
+	if (p_tracker_name != XR_TRACKER_INSET) {
+		return camera_projections;
+	}
+
 	OpenXRAPI *openxr_api = OpenXRAPI::get_singleton();
 	ERR_FAIL_NULL_V(openxr_api, camera_projections);
 
-	if (p_tracker_name == XR_TRACKER_INSET) {
-		if (openxr_api->get_view_configuration() != XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO_WITH_FOVEATED_INSET) {
-			// It's possible our application was configured to support foveated inset,
-			// but the current hardware used does not support it.
-			return camera_projections;
-		}
+	if (openxr_api->get_view_configuration() != XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO_WITH_FOVEATED_INSET) {
+		// It's possible our application was configured to support foveated inset,
+		// but the current hardware used does not support it.
+		return camera_projections;
+	}
 
-		ERR_FAIL_COND_V(openxr_api->get_view_count() != 4, camera_projections);
+	ERR_FAIL_COND_V(openxr_api->get_view_count() != 4, camera_projections);
 
-		for (uint32_t v = 2; v < 4; v++) {
-			Projection cm;
-			openxr_api->get_view_projection(v, p_z_near, p_z_far, cm);
-			camera_projections.push_back(cm);
-		}
+	for (uint32_t v = 2; v < 4; v++) {
+		Projection cm;
+		openxr_api->get_view_projection(v, p_z_near, p_z_far, cm);
+		camera_projections.push_back(cm);
 	}
 
 	return camera_projections;
@@ -187,32 +188,34 @@ TypedArray<Projection> OpenXRFoveatedInsetExtension::get_camera_projections(cons
 TypedArray<Transform3D> OpenXRFoveatedInsetExtension::get_camera_offsets(const StringName &p_tracker_name) {
 	TypedArray<Transform3D> camera_offsets;
 
+	if (p_tracker_name != XR_TRACKER_INSET) {
+		return camera_offsets;
+	}
+
 	OpenXRAPI *openxr_api = OpenXRAPI::get_singleton();
 	ERR_FAIL_NULL_V(openxr_api, camera_offsets);
 
-	if (p_tracker_name == XR_TRACKER_INSET) {
-		if (openxr_api->get_view_configuration() != XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO_WITH_FOVEATED_INSET) {
-			// It's possible our application was configured to support foveated inset,
-			// but the current hardware used does not support it.
-			return camera_offsets;
-		}
+	if (openxr_api->get_view_configuration() != XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO_WITH_FOVEATED_INSET) {
+		// It's possible our application was configured to support foveated inset,
+		// but the current hardware used does not support it.
+		return camera_offsets;
+	}
 
-		ERR_FAIL_COND_V(openxr_api->get_view_count() != 4, camera_offsets);
+	ERR_FAIL_COND_V(openxr_api->get_view_count() != 4, camera_offsets);
 
-		XRServer *xr_server = XRServer::get_singleton();
-		ERR_FAIL_NULL_V(xr_server, camera_offsets);
+	XRServer *xr_server = XRServer::get_singleton();
+	ERR_FAIL_NULL_V(xr_server, camera_offsets);
 
-		double world_scale = xr_server->get_world_scale();
+	double world_scale = xr_server->get_world_scale();
 
-		for (uint32_t v = 2; v < 4; v++) {
-			Transform3D t;
-			openxr_api->get_view_offset(v, t);
+	for (uint32_t v = 2; v < 4; v++) {
+		Transform3D t;
+		openxr_api->get_view_offset(v, t);
 
-			// Apply our world scale
-			t.origin *= world_scale;
+		// Apply our world scale
+		t.origin *= world_scale;
 
-			camera_offsets.push_back(t);
-		}
+		camera_offsets.push_back(t);
 	}
 
 	return camera_offsets;
@@ -222,12 +225,13 @@ Size2i OpenXRFoveatedInsetExtension::get_render_size() {
 	OpenXRAPI *openxr_api = OpenXRAPI::get_singleton();
 	ERR_FAIL_NULL_V(openxr_api, Size2i());
 
+	const Size2i view_size = openxr_api->get_recommended_view_size(2);
 #ifdef DEBUG_ENABLED
 	// Views 2 and 3 should have the same size!
-	ERR_FAIL_COND_V(openxr_api->get_recommended_view_size(2) != openxr_api->get_recommended_view_size(3), Size2i());
+	ERR_FAIL_COND_V(view_size != openxr_api->get_recommended_view_size(3), Size2i());
 #endif
 
-	return openxr_api->get_recommended_view_size(2);
+	return view_size;
 }
 
 void OpenXRFoveatedInsetExtension::register_viewport(RID p_viewport) {
@@ -284,8 +288,11 @@ void OpenXRFoveatedInsetExtension::on_pre_render() {
 			if (!render_state.swapchains[SWAPCHAIN_COLOR].create(0, XR_SWAPCHAIN_USAGE_SAMPLED_BIT | XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT | XR_SWAPCHAIN_USAGE_MUTABLE_FORMAT_BIT, color_swapchain_format, new_size.width, new_size.height, 1, 2, true)) {
 				return;
 			}
+		}
 
-			openxr_api->set_object_name(XR_OBJECT_TYPE_SWAPCHAIN, uint64_t(render_state.swapchains[SWAPCHAIN_COLOR].get_swapchain()), "Inset color swapchain");
+		const XrSwapchain color_swapchain = render_state.swapchains[SWAPCHAIN_COLOR].get_swapchain();
+		if (color_swapchain_format != 0) {
+			openxr_api->set_object_name(XR_OBJECT_TYPE_SWAPCHAIN, uint64_t(color_swapchain), "Inset color swapchain");
 		}
 
 		// TODO check depth swapchain.
@@ -295,7 +302,7 @@ void OpenXRFoveatedInsetExtension::on_pre_render() {
 
 		// Set projections for views 2 and 3.
 		for (uint32_t i = 2; i < 4; i++) {
-			openxr_api->set_projection_view_swapchain_rt(i, render_state.swapchains[SWAPCHAIN_COLOR].get_swapchain(), i - 2, new_size);
+			openxr_api->set_projection_view_swapchain_rt(i, color_swapchain, i - 2, new_size);
 		}
 
 		// TODO Set depth for views 2 and 3.
@@ -303,9 +310,10 @@ void OpenXRFoveatedInsetExtension::on_pre_render() {
 
 	// Check if we need to acquire our swap chains.
 	for (int i = 0; i < SWAPCHAIN_MAX; i++) {
-		if (!render_state.swapchains[i].is_image_acquired() && render_state.swapchains[i].get_swapchain() != XR_NULL_HANDLE) {
+		OpenXRAPI::OpenXRSwapChainInfo &sc = render_state.swapchains[i];
+		if (!sc.is_image_acquired() && sc.get_swapchain() != XR_NULL_HANDLE) {
 			bool should_render = true;
-			if (!render_state.swapchains[i].acquire(should_render)) {
+			if (!sc.acquire(should_render)) {
 				return;
 			}
 		}

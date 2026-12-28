@@ -17,8 +17,60 @@ layout(push_constant, std430) uniform Params {
 }
 params;
 
+shared float s_half_shadow[36];
+shared float s_half_depth[36];
+shared uint s_any_shadow;
+
 void main() {
 	ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+	ivec2 half_max = max(params.half_size - ivec2(1), ivec2(0));
+	vec2 scale_ratio = vec2(params.half_size) / vec2(params.screen_size);
+	vec2 inv_half = 1.0 / vec2(params.half_size);
+
+	uvec2 wg = gl_WorkGroupID.xy;
+	ivec2 h_min = clamp(ivec2(floor((vec2(wg * 8u) + 0.5) * scale_ratio - 0.5)), ivec2(0), half_max);
+	ivec2 h_max = clamp(ivec2(floor((vec2(wg * 8u + 7u) + 0.5) * scale_ratio - 0.5)) + ivec2(1), ivec2(0), half_max);
+	ivec2 span = h_max - h_min + ivec2(1);
+	bool use_lds = (span.x <= 6) && (span.y <= 6);
+
+	if (use_lds) {
+		uint lid = gl_LocalInvocationIndex;
+		if (lid == 0u) {
+			s_any_shadow = 0u;
+		}
+		memoryBarrierShared();
+		barrier();
+
+		uint total_texels = uint(span.x * span.y);
+		ivec2 load_h = ivec2(0);
+		if (lid < total_texels) {
+			int ly = int(lid) / span.x;
+			int lx = int(lid) - ly * span.x;
+			load_h = h_min + ivec2(lx, ly);
+			float s = texelFetch(source_half_shadow, load_h, 0).r;
+			s_half_shadow[lid] = s;
+			if (s < 1.0) {
+				atomicOr(s_any_shadow, 1u);
+			}
+		}
+		memoryBarrierShared();
+		barrier();
+
+		if (s_any_shadow == 0u) {
+			if (all(lessThan(pixel, params.screen_size))) {
+				imageStore(dest_shadow, pixel, vec4(1.0, 0.0, 0.0, 0.0));
+			}
+			return;
+		}
+
+		if (lid < total_texels) {
+			vec2 tap_uv = (vec2(load_h) + 0.5) * inv_half;
+			s_half_depth[lid] = textureLod(depth_buffer, tap_uv, 0.0).x;
+		}
+		memoryBarrierShared();
+		barrier();
+	}
+
 	if (any(greaterThanEqual(pixel, params.screen_size))) {
 		return;
 	}
@@ -29,11 +81,10 @@ void main() {
 		return;
 	}
 
-	vec2 half_coord = (vec2(pixel) + 0.5) * (vec2(params.half_size) / vec2(params.screen_size)) - 0.5;
+	vec2 half_coord = (vec2(pixel) + 0.5) * scale_ratio - 0.5;
 	ivec2 base = ivec2(floor(half_coord));
 	vec2 f = clamp(half_coord - vec2(base), vec2(0.0), vec2(1.0));
-	vec2 inv_half = 1.0 / vec2(params.half_size);
-	float inv_sigma = 1.0 / max(center_depth * 0.02, 1e-6);
+	float inv_sigma_log2 = 1.4426950408889634 / max(center_depth * 0.02, 1e-6);
 
 	float sum = 0.0;
 	float wsum = 0.0;
@@ -43,16 +94,25 @@ void main() {
 		float wy = dy == 0 ? (1.0 - f.y) : f.y;
 		for (int dx = 0; dx <= 1; dx++) {
 			float wx = dx == 0 ? (1.0 - f.x) : f.x;
-			ivec2 h = clamp(base + ivec2(dx, dy), ivec2(0), params.half_size - ivec2(1));
-			float s = texelFetch(source_half_shadow, h, 0).r;
-			vec2 tap_uv = (vec2(h) + 0.5) * inv_half;
-			float tap_depth = textureLod(depth_buffer, tap_uv, 0.0).x;
+			ivec2 h = clamp(base + ivec2(dx, dy), ivec2(0), half_max);
+			float s;
+			float tap_depth;
+			if (use_lds) {
+				ivec2 rel = h - h_min;
+				int idx = rel.y * span.x + rel.x;
+				s = s_half_shadow[idx];
+				tap_depth = s_half_depth[idx];
+			} else {
+				s = texelFetch(source_half_shadow, h, 0).r;
+				vec2 tap_uv = (vec2(h) + 0.5) * inv_half;
+				tap_depth = textureLod(depth_buffer, tap_uv, 0.0).x;
+			}
 			float diff = abs(center_depth - tap_depth);
 			if (tap_depth > 0.0 && diff < best_diff) {
 				best_diff = diff;
 				best_s = s;
 			}
-			float dw = tap_depth > 0.0 ? exp(-diff * inv_sigma) : 0.0;
+			float dw = tap_depth > 0.0 ? exp2(-diff * inv_sigma_log2) : 0.0;
 			float w = wx * wy * dw;
 			sum += s * w;
 			wsum += w;
@@ -82,6 +142,9 @@ void main() {
 	float shadow = 1.0;
 	for (uint i = 0u; i < params.layer_count; i++) {
 		shadow = min(shadow, texelFetch(source_shadows, ivec3(pixel, int(i * params.layer_stride)), 0).r);
+		if (shadow <= 0.0) {
+			break;
+		}
 	}
 	imageStore(dest_shadow, pixel, vec4(shadow));
 }

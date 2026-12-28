@@ -43,19 +43,17 @@ void ScriptDebugger::set_depth(int p_depth) {
 }
 
 void ScriptDebugger::insert_breakpoint(int p_line, const StringName &p_source) {
-	if (!breakpoints.has(p_line)) {
-		breakpoints[p_line] = HashSet<StringName>();
-	}
 	breakpoints[p_line].insert(p_source);
 }
 
 void ScriptDebugger::remove_breakpoint(int p_line, const StringName &p_source) {
-	if (!breakpoints.has(p_line)) {
+	HashSet<StringName> *bp_set = breakpoints.getptr(p_line);
+	if (!bp_set) {
 		return;
 	}
 
-	breakpoints[p_line].erase(p_source);
-	if (breakpoints[p_line].is_empty()) {
+	bp_set->erase(p_source);
+	if (bp_set->is_empty()) {
 		breakpoints.erase(p_line);
 	}
 }
