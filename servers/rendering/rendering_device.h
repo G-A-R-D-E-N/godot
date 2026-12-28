@@ -2095,7 +2095,7 @@ private:
 
 	int frame = 0;
 	TightLocalVector<Frame> frames;
-	uint64_t frames_drawn = 0;
+	std::atomic<uint64_t> frames_drawn = { 0 };
 
 	// Whenever logic/physics request a graphics operation (not just deleting a resource) that requires
 	// us to flush all graphics commands, we must set frames_pending_resources_for_processing = frames.size().
