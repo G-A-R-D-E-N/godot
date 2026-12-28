@@ -44,8 +44,8 @@ int GDScriptTokenizerBuffer::_token_to_binary(const Token &p_token, Vector<uint8
 			// Add identifier to map.
 			int identifier_pos;
 			StringName id = p_token.get_identifier();
-			if (r_identifiers_map.has(id)) {
-				identifier_pos = r_identifiers_map[id];
+			if (const uint32_t *pos_ptr = r_identifiers_map.getptr(id)) {
+				identifier_pos = *pos_ptr;
 			} else {
 				identifier_pos = r_identifiers_map.size();
 				r_identifiers_map[id] = identifier_pos;
@@ -56,8 +56,8 @@ int GDScriptTokenizerBuffer::_token_to_binary(const Token &p_token, Vector<uint8
 		case GDScriptTokenizer::Token::LITERAL: {
 			// Add literal to map.
 			int constant_pos;
-			if (r_constants_map.has(p_token.literal)) {
-				constant_pos = r_constants_map[p_token.literal];
+			if (const uint32_t *pos_ptr = r_constants_map.getptr(p_token.literal)) {
+				constant_pos = *pos_ptr;
 			} else {
 				constant_pos = r_constants_map.size();
 				r_constants_map[p_token.literal] = constant_pos;
@@ -165,6 +165,7 @@ Error GDScriptTokenizerBuffer::set_code_buffer(const Vector<uint8_t> &p_buffer) 
 	total_len -= 16;
 
 	identifiers.resize(identifier_count);
+	StringName *identifiers_ptr = identifier_count > 0 ? identifiers.ptrw() : nullptr;
 	for (uint32_t i = 0; i < identifier_count; i++) {
 		uint32_t len = decode_uint32(b);
 		total_len -= 4;
@@ -172,28 +173,30 @@ Error GDScriptTokenizerBuffer::set_code_buffer(const Vector<uint8_t> &p_buffer) 
 		b += 4;
 		Vector<uint32_t> cs;
 		cs.resize(len);
+		uint32_t *cs_ptr = len > 0 ? cs.ptrw() : nullptr;
 		for (uint32_t j = 0; j < len; j++) {
 			uint8_t tmp[4];
 			for (uint32_t k = 0; k < 4; k++) {
 				tmp[k] = b[j * 4 + k] ^ 0xb6;
 			}
-			cs.write[j] = decode_uint32(tmp);
+			cs_ptr[j] = decode_uint32(tmp);
 		}
 
 		String s = String::utf32(Span(reinterpret_cast<const char32_t *>(cs.ptr()), len));
 		b += len * 4;
 		total_len -= len * 4;
-		identifiers.write[i] = s;
+		identifiers_ptr[i] = s;
 	}
 
 	constants.resize(constant_count);
+	Variant *constants_ptr = constant_count > 0 ? constants.ptrw() : nullptr;
 	for (uint32_t i = 0; i < constant_count; i++) {
 		Variant v;
 		int len;
 		RETURN_IF_ERROR(decode_variant(v, b, total_len, &len, false));
 		b += len;
 		total_len -= len;
-		constants.write[i] = v;
+		constants_ptr[i] = v;
 	}
 
 	for (uint32_t i = 0; i < token_line_count; i++) {
@@ -216,6 +219,7 @@ Error GDScriptTokenizerBuffer::set_code_buffer(const Vector<uint8_t> &p_buffer) 
 	}
 
 	tokens.resize(token_count);
+	Token *tokens_ptr = token_count > 0 ? tokens.ptrw() : nullptr;
 	for (uint32_t i = 0; i < token_count; i++) {
 		int token_len = 5;
 		if ((*b) & TOKEN_BYTE_MASK) {
@@ -225,7 +229,7 @@ Error GDScriptTokenizerBuffer::set_code_buffer(const Vector<uint8_t> &p_buffer) 
 		Token token = _binary_to_token(b);
 		b += token_len;
 		ERR_FAIL_INDEX_V(token.type, Token::TK_MAX, ERR_INVALID_DATA);
-		tokens.write[i] = token;
+		tokens_ptr[i] = token;
 		total_len -= token_len;
 	}
 
@@ -265,13 +269,19 @@ Vector<uint8_t> GDScriptTokenizerBuffer::parse_code_string(const String &p_code,
 	// Reverse maps.
 	Vector<StringName> rev_identifier_map;
 	rev_identifier_map.resize(identifier_map.size());
-	for (const KeyValue<StringName, uint32_t> &E : identifier_map) {
-		rev_identifier_map.write[E.value] = E.key;
+	if (!rev_identifier_map.is_empty()) {
+		StringName *rev_id_ptr = rev_identifier_map.ptrw();
+		for (const KeyValue<StringName, uint32_t> &E : identifier_map) {
+			rev_id_ptr[E.value] = E.key;
+		}
 	}
 	Vector<Variant> rev_constant_map;
 	rev_constant_map.resize(constant_map.size());
-	for (const KeyValue<Variant, uint32_t> &E : constant_map) {
-		rev_constant_map.write[E.value] = E.key;
+	if (!rev_constant_map.is_empty()) {
+		Variant *rev_const_ptr = rev_constant_map.ptrw();
+		for (const KeyValue<Variant, uint32_t> &E : constant_map) {
+			rev_const_ptr[E.value] = E.key;
+		}
 	}
 	HashMap<uint32_t, uint32_t> rev_token_lines;
 	for (const KeyValue<uint32_t, uint32_t> &E : token_lines) {
@@ -280,9 +290,9 @@ Vector<uint8_t> GDScriptTokenizerBuffer::parse_code_string(const String &p_code,
 
 	// Remove continuation lines from map.
 	for (int line : tokenizer.get_continuation_lines()) {
-		if (rev_token_lines.has(line)) {
-			token_lines.erase(rev_token_lines[line]);
-			token_columns.erase(rev_token_lines[line]);
+		if (const uint32_t *tok_idx = rev_token_lines.getptr(line)) {
+			token_lines.erase(*tok_idx);
+			token_columns.erase(*tok_idx);
 		}
 	}
 
@@ -449,8 +459,8 @@ GDScriptTokenizer::Token GDScriptTokenizerBuffer::scan() {
 		return eof;
 	};
 
-	if (!last_token_was_newline && token_lines.has(current)) {
-		current_line = token_lines[current];
+	if (const int *line_ptr = !last_token_was_newline ? token_lines.getptr(current) : nullptr) {
+		current_line = *line_ptr;
 		uint32_t current_column = token_columns[current];
 
 		// Check if there's a need to indent/dedent.

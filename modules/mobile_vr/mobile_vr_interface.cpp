@@ -514,6 +514,7 @@ TypedArray<Projection> MobileVRInterface::get_camera_projections(const StringNam
 	ERR_FAIL_NULL_V(xr_server, camera_projections);
 
 	if (initialized) {
+		camera_projections.reserve(2);
 		for (int v = 1; v < 3; v++) {
 			Projection projection;
 
@@ -544,6 +545,7 @@ TypedArray<Transform3D> MobileVRInterface::get_camera_offsets(const StringName &
 	if (initialized) {
 		float world_scale = xr_server->get_world_scale();
 
+		camera_offsets.reserve(2);
 		for (int v = 0; v < 2; v++) {
 			Transform3D offset;
 
@@ -621,6 +623,7 @@ Vector<RenderingServerTypes::BlitToScreen> MobileVRInterface::post_draw_viewport
 	Rect2 modified_screen_rect = Rect2(p_screen_rect.position + offset_rect.position * p_screen_rect.size, p_screen_rect.size * offset_rect.size);
 
 	// and add our blits
+	blit_to_screen.reserve(2);
 	RenderingServerTypes::BlitToScreen blit;
 	blit.render_target = p_render_target;
 	blit.multi_view.use_layer = true;
@@ -674,9 +677,13 @@ RID MobileVRInterface::get_vrs_texture() {
 
 	TypedArray<Projection> cms = get_camera_projections(XR_TRACKER_HEAD, aspect_ratio, 0.1, 1000.0);
 	ERR_FAIL_COND_V(((uint32_t)cms.size()) < view_count, RID());
-	for (uint32_t v = 0; v < view_count; v++) {
-		Vector3 center = ((Projection)cms[v]).xform(Vector3(0.0, 0.0, 999.0));
-		eye_foci.push_back(Vector2(center.x, center.y));
+	if (view_count > 0) {
+		eye_foci.resize(view_count);
+		Vector2 *eye_foci_ptr = eye_foci.ptrw();
+		for (uint32_t v = 0; v < view_count; v++) {
+			Vector3 center = ((Projection)cms[v]).xform(Vector3(0.0, 0.0, 999.0));
+			eye_foci_ptr[v] = Vector2(center.x, center.y);
+		}
 	}
 
 	return xr_vrs.make_vrs_texture(target_size, eye_foci);

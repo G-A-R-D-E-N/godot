@@ -56,20 +56,22 @@ void main() {
 			vec2 diff = zk - zm_conj;
 			vec2 gy = vec2(0.5 * diff.y, -0.5 * diff.x);
 
-			float ax = kTwoPi * float(kx) / float(params.dst_w);
-			float ay = kTwoPi * float(ky) / float(params.dst_h);
-			vec2 fx = vec2((cos(ax) - 1.0) * params.d_inv, sin(ax) * params.d_inv);
-			vec2 fy = vec2((cos(ay) - 1.0) * params.d_inv, sin(ay) * params.d_inv);
+			float inv_w = 1.0 / float(params.dst_w);
+			float inv_h = 1.0 / float(params.dst_h);
+			float ax = kTwoPi * float(kx) * inv_w;
+			float ay = kTwoPi * float(ky) * inv_h;
+			vec2 fx = vec2(cos(ax) - 1.0, sin(ax)) * params.d_inv;
+			vec2 fy = vec2(cos(ay) - 1.0, sin(ay)) * params.d_inv;
 
 			float denom = dot(fx, fx) + dot(fy, fy);
 			if (denom <= 1e-18) {
 				h_freq[params.dst_offset_u32 + idx] = vec2(0.0);
 			} else {
 				vec2 num = vec2(
-					(fx.x * gx.x + fx.y * gx.y) + (fy.x * gy.x + fy.y * gy.y),
+					dot(fx, gx) + dot(fy, gy),
 					(fx.x * gx.y - fx.y * gx.x) + (fy.x * gy.y - fy.y * gy.x)
 				);
-				vec2 h = num / denom;
+				vec2 h = num * (1.0 / denom);
 
 				vec2 rx = vec2(fx.x * h.x - fx.y * h.y, fx.x * h.y + fx.y * h.x) - gx;
 				vec2 ry = vec2(fy.x * h.x - fy.y * h.y, fy.x * h.y + fy.y * h.x) - gy;
@@ -78,10 +80,10 @@ void main() {
 				if ((params.flags & 1u) != 0u) {
 					int kx_s = (kx <= (params.dst_w >> 1u)) ? int(kx) : (int(kx) - int(params.dst_w));
 					int ky_s = (ky <= (params.dst_h >> 1u)) ? int(ky) : (int(ky) - int(params.dst_h));
-					float fx_n = float(kx_s) / float(params.dst_w);
-					float fy_n = float(ky_s) / float(params.dst_h);
+					float fx_n = float(kx_s) * inv_w;
+					float fy_n = float(ky_s) * inv_h;
 					float cut = params.two_pi_sq_sig2 * (fx_n * fx_n + fy_n * fy_n);
-					float keep = cut < 1e-3 ? cut * (1.0 - 0.5 * cut) : 1.0 - exp(-cut);
+					float keep = cut < 1e-3 ? cut * (1.0 - 0.5 * cut) : 1.0 - exp2(cut * -1.4426950408889634);
 					h *= keep;
 				}
 				h_freq[params.dst_offset_u32 + idx] = h;

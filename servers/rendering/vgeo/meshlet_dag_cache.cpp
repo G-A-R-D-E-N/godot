@@ -32,10 +32,52 @@
 
 #include "core/io/dir_access.h"
 #include "core/io/file_access.h"
+#include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
+#include "core/object/message_queue.h"
 #include "core/os/thread.h"
 
 #include <utility>
+
+namespace {
+Mutex s_abandoned_tasks_mutex;
+LocalVector<WorkerThreadPool::TaskID> s_abandoned_tasks;
+} // namespace
+
+void MeshletDagCache::_reclaim_abandoned_tasks() {
+	if (!Thread::is_main_thread()) {
+		return;
+	}
+	WorkerThreadPool *pool = WorkerThreadPool::get_singleton();
+	if (pool == nullptr) {
+		return;
+	}
+
+	LocalVector<WorkerThreadPool::TaskID> snapshot;
+	{
+		MutexLock lock(s_abandoned_tasks_mutex);
+		if (s_abandoned_tasks.is_empty()) {
+			return;
+		}
+		snapshot = std::move(s_abandoned_tasks);
+		s_abandoned_tasks.clear();
+	}
+
+	LocalVector<WorkerThreadPool::TaskID> retry;
+	for (uint32_t i = 0; i < snapshot.size(); i++) {
+		const WorkerThreadPool::TaskID id = snapshot[i];
+		if (pool->wait_for_task_completion(id) == ERR_BUSY) {
+			retry.push_back(id);
+		}
+	}
+
+	if (!retry.is_empty()) {
+		MutexLock lock(s_abandoned_tasks_mutex);
+		for (uint32_t i = 0; i < retry.size(); i++) {
+			s_abandoned_tasks.push_back(retry[i]);
+		}
+	}
+}
 
 MeshletDagCache::~MeshletDagCache() {
 	LocalVector<AsyncJob *> pending;
@@ -47,13 +89,25 @@ MeshletDagCache::~MeshletDagCache() {
 		jobs.clear();
 	}
 
-	WorkerThreadPool *pool = WorkerThreadPool::get_singleton();
+	bool queued_any = false;
 	for (uint32_t i = 0; i < pending.size(); i++) {
 		AsyncJob *job = pending[i];
-		if (pool != nullptr && job->task_id != WorkerThreadPool::INVALID_TASK_ID) {
-			pool->wait_for_task_completion(job->task_id);
+		if (job->task_id != WorkerThreadPool::INVALID_TASK_ID) {
+			{
+				MutexLock lock(s_abandoned_tasks_mutex);
+				s_abandoned_tasks.push_back(job->task_id);
+			}
+			if ((job->lifetime_flags.fetch_or(2u, std::memory_order_acq_rel) & 1u) != 0u) {
+				memdelete(job);
+			}
+			queued_any = true;
+			continue;
 		}
 		memdelete(job);
+	}
+
+	if (queued_any && MessageQueue::get_main_singleton() != nullptr) {
+		MessageQueue::get_main_singleton()->push_callable(callable_mp_static(&MeshletDagCache::_reclaim_abandoned_tasks));
 	}
 }
 
@@ -213,23 +267,27 @@ void MeshletDagCache::_run_async_job(void *p_userdata) {
 	PackedByteArray blob;
 	if (_load_blob_from_disk(job->cache_dir, job->content_hash, blob)) {
 		job->result_blob = blob;
-		job->completed.set();
-		return;
-	}
+	} else {
+		VGeo::MeshletBuildInput input;
+		input.positions = job->positions.ptr();
+		input.vertex_count = job->positions.size() / 3u;
+		input.position_stride = 3 * sizeof(float);
+		input.indices = job->indices.ptr();
+		input.index_count = job->indices.size();
 
-	VGeo::MeshletBuildInput input;
-	input.positions = job->positions.ptr();
-	input.vertex_count = job->positions.size() / 3u;
-	input.position_stride = 3 * sizeof(float);
-	input.indices = job->indices.ptr();
-	input.index_count = job->indices.size();
-
-	VGeo::MeshletDagData dag;
-	if (VGeo::MeshletDagBuilder::build(input, job->config, dag) && dag.serialize(blob)) {
-		_save_blob_to_disk(job->cache_dir, job->content_hash, blob);
-		job->result_blob = blob;
+		VGeo::MeshletDagData dag;
+		if (VGeo::MeshletDagBuilder::build(input, job->config, dag) && dag.serialize(blob)) {
+			_save_blob_to_disk(job->cache_dir, job->content_hash, blob);
+			job->result_blob = blob;
+		}
 	}
 	job->completed.set();
+	if ((job->lifetime_flags.fetch_or(1u, std::memory_order_acq_rel) & 2u) != 0u) {
+		memdelete(job);
+		if (MessageQueue::get_main_singleton() != nullptr) {
+			MessageQueue::get_main_singleton()->push_callable(callable_mp_static(&MeshletDagCache::_reclaim_abandoned_tasks));
+		}
+	}
 }
 
 uint64_t MeshletDagCache::compute_content_hash(const PackedVector3Array &p_positions, const PackedInt32Array &p_indices, int p_max_vertices, int p_max_triangles) const {
@@ -294,6 +352,7 @@ PackedByteArray MeshletDagCache::build_sync(const PackedVector3Array &p_position
 }
 
 int64_t MeshletDagCache::build_async(const PackedVector3Array &p_positions, const PackedInt32Array &p_indices, int p_max_vertices, int p_max_triangles) {
+	_reclaim_abandoned_tasks();
 	if (!is_enabled()) {
 		return -1;
 	}
@@ -360,6 +419,7 @@ bool MeshletDagCache::is_job_complete(int64_t p_job_id) const {
 }
 
 PackedByteArray MeshletDagCache::take_job_result(int64_t p_job_id) {
+	_reclaim_abandoned_tasks();
 	AsyncJob *job = nullptr;
 	{
 		MutexLock lock(job_mutex);
@@ -373,7 +433,13 @@ PackedByteArray MeshletDagCache::take_job_result(int64_t p_job_id) {
 
 	WorkerThreadPool *pool = WorkerThreadPool::get_singleton();
 	if (pool != nullptr && job->task_id != WorkerThreadPool::INVALID_TASK_ID) {
-		pool->wait_for_task_completion(job->task_id);
+		const Error err = pool->wait_for_task_completion(job->task_id);
+		if (err != OK) {
+			MutexLock lock(job_mutex);
+			jobs[p_job_id] = job;
+			return PackedByteArray();
+		}
+		job->task_id = WorkerThreadPool::INVALID_TASK_ID;
 	}
 
 	PackedByteArray result = job->result_blob;

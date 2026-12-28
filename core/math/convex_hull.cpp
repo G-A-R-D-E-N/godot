@@ -1613,7 +1613,7 @@ void ConvexHullInternal::compute(const Vector3 *p_coords, int32_t p_count) {
 	center = aabb.position;
 
 	LocalVector<Point32> points;
-	points.resize(p_count);
+	points.resize_uninitialized(p_count);
 	for (int32_t i = 0; i < p_count; i++) {
 		Vector3 p = p_coords[i];
 		p = (p - center) * s;
@@ -1626,7 +1626,7 @@ void ConvexHullInternal::compute(const Vector3 *p_coords, int32_t p_count) {
 	points.sort_custom<PointComparator>();
 
 	vertex_pool.reset(true);
-	original_vertices.resize(p_count);
+	original_vertices.resize_uninitialized(p_count);
 	for (int32_t i = 0; i < p_count; i++) {
 		Vertex *v = vertex_pool.alloc();
 		v->edges = nullptr;
@@ -2250,7 +2250,7 @@ Error ConvexHullComputer::convex_hull(const Vector<Vector3> &p_points, Geometry3
 
 	// Tag which face each edge belongs to
 	LocalVector<int32_t> edge_faces;
-	edge_faces.resize(ch.edges.size());
+	edge_faces.resize_uninitialized(ch.edges.size());
 
 	for (uint32_t i = 0; i < ch.edges.size(); i++) {
 		edge_faces[i] = -1;
@@ -2275,14 +2275,15 @@ Error ConvexHullComputer::convex_hull(const Vector<Vector3> &p_points, Geometry3
 	for (uint32_t i = 0; i < ch.edges.size(); i++) {
 		ERR_CONTINUE(edge_faces[i] == -1); // Safety check.
 
-		uint32_t a = (&ch.edges[i])->get_source_vertex();
-		uint32_t b = (&ch.edges[i])->get_target_vertex();
+		uint32_t a = ch.edges[i].get_source_vertex();
+		uint32_t b = ch.edges[i].get_target_vertex();
 		if (a < b) { // Copy only the "canonical" edge. For the reverse edge, this will be false.
 			ERR_BREAK(edges_copied >= (uint32_t)r_mesh.edges.size());
-			r_mesh.edges[edges_copied].vertex_a = a;
-			r_mesh.edges[edges_copied].vertex_b = b;
-			r_mesh.edges[edges_copied].face_a = edge_faces[i];
-			r_mesh.edges[edges_copied].face_b = -1;
+			Geometry3D::MeshData::Edge &dst_edge = r_mesh.edges[edges_copied];
+			dst_edge.vertex_a = a;
+			dst_edge.vertex_b = b;
+			dst_edge.face_a = edge_faces[i];
+			dst_edge.face_b = -1;
 
 			uint64_t key = a;
 			key <<= 32;
@@ -2320,16 +2321,17 @@ Error ConvexHullComputer::convex_hull(const Vector<Vector3> &p_points, Geometry3
 		} while (e != e_start);
 
 		// reverse indices: Godot wants clockwise, but this is counter-clockwise
-		if (face.indices.size() > 2) {
+		const uint32_t idx_count = face.indices.size();
+		if (idx_count > 2) {
 			// reverse all but the first index.
 			int *indices = face.indices.ptr();
-			for (uint32_t c = 0; c < (face.indices.size() - 1) / 2; c++) {
-				SWAP(indices[c + 1], indices[face.indices.size() - 1 - c]);
+			for (uint32_t c = 0; c < (idx_count - 1) / 2; c++) {
+				SWAP(indices[c + 1], indices[idx_count - 1 - c]);
 			}
 		}
 
 		// compute normal
-		if (face.indices.size() >= 3) {
+		if (idx_count >= 3) {
 			face.plane = Plane(r_mesh.vertices[face.indices[0]], r_mesh.vertices[face.indices[1]], r_mesh.vertices[face.indices[2]]);
 		} else {
 			WARN_PRINT("Too few vertices per face.");

@@ -120,7 +120,7 @@ void RenderForwardClustered::_update_pt_signals(const RenderDataRD *p_render_dat
 		pt_in.frame_index = uint32_t(RSG::rasterizer ? RSG::rasterizer->get_frame_number() : 0);
 		pt_in.matrices_valid = true;
 		Projection unjittered_correction;
-		unjittered_correction.set_depth_correction(p_render_data->scene_data->flip_y, true, false);
+		unjittered_correction.set_depth_correction(p_render_data->scene_data->flip_y, true, true);
 		_store_proj_col_major(unjittered_correction * cur_proj, pt_in.view_to_clip);
 		_store_proj_col_major(unjittered_correction * prev_proj, pt_in.view_to_clip_prev);
 		_store_proj_col_major(Projection(p_render_data->scene_data->cam_transform.affine_inverse()), pt_in.world_to_view);
@@ -196,11 +196,7 @@ void RenderForwardClustered::_render_buffers_debug_draw(const RenderDataRD *p_re
 	const bool ssil_debug = get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_SSGI || get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_SSGI_TERMINATION || get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_SSGI_CONFIDENCE;
 	RID ssil_final;
 	if (ssil_debug && rb_data.is_valid() && ss_effects) {
-		if (p_render_data->environment.is_valid() && environment_get_ssgi_enabled(p_render_data->environment)) {
-			ssil_final = ss_effects->ssgi_get_output(rb, rb_data->ss_effects_data.ssgi, 0);
-		} else {
-			ssil_final = ss_effects->ssil_get_output(rb, rb_data->ss_effects_data.ssil, 0);
-		}
+		ssil_final = _get_ss_indirect_output(rb, rb_data, 0);
 	}
 	if (ssil_final.is_valid()) {
 		Size2i rtsize = texture_storage->render_target_get_size(render_target);

@@ -962,7 +962,7 @@ uint32_t VisbufMaterialTable::get_material_state(RID p_material_rid, bool p_uses
 	} else if (reason == REJECT_TEXTURE_NOT_READY && free_texture_slots.is_empty() && texture_rids.size() >= MAX_BINDLESS_TEXTURES) {
 		reason = REJECT_TABLE_FULL;
 	}
-	return STATE_MATERIAL_REFUSED + reason;
+	return uint32_t(STATE_MATERIAL_REFUSED) + uint32_t(reason);
 }
 
 static bool _clear_dead_tex_ref(uint32_t &r_index, uint32_t &r_flags, uint32_t p_flag_bit, const bool *p_dead, uint32_t p_live_count) {

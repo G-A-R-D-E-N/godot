@@ -2052,6 +2052,29 @@ void RenderingDeviceGraph::add_driver_callback(RDD::DriverCallback p_callback, v
 	int32_t command_index;
 	RecordedDriverCallbackCommand *command = static_cast<RecordedDriverCallbackCommand *>(_allocate_command(sizeof(RecordedDriverCallbackCommand), command_index));
 	command->type = RecordedCommand::TYPE_DRIVER_CALLBACK;
+	BitField<RDD::PipelineStageBits> stages = {};
+	for (uint32_t i = 0; i < p_usages.size(); i++) {
+		switch (p_usages[i]) {
+			case RESOURCE_USAGE_COPY_FROM:
+			case RESOURCE_USAGE_COPY_TO:
+			case RESOURCE_USAGE_RESOLVE_FROM:
+			case RESOURCE_USAGE_RESOLVE_TO: {
+				stages.set_flag(RDD::PIPELINE_STAGE_COPY_BIT);
+			} break;
+			case RESOURCE_USAGE_TEXTURE_SAMPLE:
+			case RESOURCE_USAGE_STORAGE_IMAGE_READ:
+			case RESOURCE_USAGE_STORAGE_IMAGE_READ_WRITE:
+			case RESOURCE_USAGE_STORAGE_BUFFER_READ:
+			case RESOURCE_USAGE_STORAGE_BUFFER_READ_WRITE:
+			case RESOURCE_USAGE_UNIFORM_BUFFER_READ: {
+				stages.set_flag(RDD::PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+			} break;
+			default: {
+				stages.set_flag(RDD::PIPELINE_STAGE_ALL_COMMANDS_BIT);
+			} break;
+		}
+	}
+	command->self_stages = stages;
 	driver_callback_recorded = true;
 	command->callback = p_callback;
 	command->userdata = p_userdata;
@@ -2311,6 +2334,7 @@ void RenderingDeviceGraph::add_draw_list_bind_uniform_sets(RDD::ShaderID p_shade
 
 void RenderingDeviceGraph::add_draw_list_bind_vertex_buffers(Span<RDD::BufferID> p_vertex_buffers, Span<uint64_t> p_vertex_buffer_offsets, bool p_has_dynamic_buffers) {
 	DEV_ASSERT(p_vertex_buffers.size() == p_vertex_buffer_offsets.size());
+	ERR_FAIL_COND_MSG(p_has_dynamic_buffers && p_vertex_buffers.size() > 32, "Vertex buffer bindings with dynamic buffers exceeded the dynamic offset mask capacity (32 buffers).");
 
 	uint32_t instruction_size = sizeof(DrawListBindVertexBuffersInstruction) + sizeof(RDD::BufferID) * p_vertex_buffers.size() + sizeof(uint64_t) * p_vertex_buffer_offsets.size();
 	DrawListBindVertexBuffersInstruction *instruction = reinterpret_cast<DrawListBindVertexBuffersInstruction *>(_allocate_draw_list_instruction(instruction_size));

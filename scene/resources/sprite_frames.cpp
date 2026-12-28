@@ -108,9 +108,11 @@ bool SpriteFrames::has_animation(const StringName &p_anim) const {
 }
 
 void SpriteFrames::duplicate_animation(const StringName &p_from, const StringName &p_to) {
-	ERR_FAIL_COND_MSG(!animations.has(p_from), vformat("SpriteFrames doesn't have animation '%s'.", p_from));
+	const Anim *from_anim = animations.getptr(p_from);
+	ERR_FAIL_NULL_MSG(from_anim, vformat("SpriteFrames doesn't have animation '%s'.", p_from));
 	ERR_FAIL_COND_MSG(animations.has(p_to), vformat("Animation '%s' already exists.", p_to));
-	animations[p_to] = animations[p_from];
+	Anim copy = *from_anim;
+	animations.insert(p_to, copy);
 }
 
 void SpriteFrames::remove_animation(const StringName &p_anim) {
@@ -118,12 +120,13 @@ void SpriteFrames::remove_animation(const StringName &p_anim) {
 }
 
 void SpriteFrames::rename_animation(const StringName &p_prev, const StringName &p_next) {
-	ERR_FAIL_COND_MSG(!animations.has(p_prev), "SpriteFrames doesn't have animation '" + String(p_prev) + "'.");
+	HashMap<StringName, Anim>::Iterator E = animations.find(p_prev);
+	ERR_FAIL_COND_MSG(!E, "SpriteFrames doesn't have animation '" + String(p_prev) + "'.");
 	ERR_FAIL_COND_MSG(animations.has(p_next), "Animation '" + String(p_next) + "' already exists.");
 
-	Anim anim = animations[p_prev];
-	animations.erase(p_prev);
-	animations[p_next] = anim;
+	Anim anim = E->value;
+	animations.remove(E);
+	animations.insert(p_next, anim);
 }
 
 void SpriteFrames::get_animation_list(List<StringName> *r_animations) const {
@@ -134,6 +137,7 @@ void SpriteFrames::get_animation_list(List<StringName> *r_animations) const {
 
 Vector<String> SpriteFrames::get_animation_names() const {
 	Vector<String> names;
+	names.reserve(animations.size());
 	for (const KeyValue<StringName, Anim> &E : animations) {
 		names.push_back(E.key);
 	}
@@ -206,18 +210,22 @@ Array SpriteFrames::_get_animations() const {
 void SpriteFrames::_set_animations(const Array &p_animations) {
 	animations.clear();
 	for (int i = 0; i < p_animations.size(); i++) {
-		Dictionary d = p_animations[i];
+		const Dictionary d = p_animations[i];
 
-		ERR_CONTINUE(!d.has("name"));
-		ERR_CONTINUE(!d.has("speed"));
-		ERR_CONTINUE(!d.has("loop"));
-		ERR_CONTINUE(!d.has("frames"));
+		const Variant *name_v = d.getptr("name");
+		const Variant *speed_v = d.getptr("speed");
+		const Variant *loop_v = d.getptr("loop");
+		const Variant *frames_v = d.getptr("frames");
+		ERR_CONTINUE(!name_v);
+		ERR_CONTINUE(!speed_v);
+		ERR_CONTINUE(!loop_v);
+		ERR_CONTINUE(!frames_v);
 
 		Anim anim;
-		anim.speed = d["speed"];
-		Array frames = d["frames"];
-		Variant loop = d["loop"];
-		anim.loop = static_cast<LoopMode>((int)loop);
+		anim.speed = *speed_v;
+		Array frames = *frames_v;
+		anim.loop = static_cast<LoopMode>((int)(*loop_v));
+		anim.frames.reserve(frames.size());
 
 		for (int j = 0; j < frames.size(); j++) {
 #ifndef DISABLE_DEPRECATED
@@ -230,16 +238,18 @@ void SpriteFrames::_set_animations(const Array &p_animations) {
 			}
 #endif
 
-			Dictionary f = frames[j];
+			const Dictionary f = frames[j];
 
-			ERR_CONTINUE(!f.has("texture"));
-			ERR_CONTINUE(!f.has("duration"));
+			const Variant *tex_v = f.getptr("texture");
+			const Variant *dur_v = f.getptr("duration");
+			ERR_CONTINUE(!tex_v);
+			ERR_CONTINUE(!dur_v);
 
-			Frame frame = { f["texture"], MAX(SPRITE_FRAME_MINIMUM_DURATION, (float)f["duration"]) };
+			Frame frame = { *tex_v, MAX(SPRITE_FRAME_MINIMUM_DURATION, (float)(*dur_v)) };
 			anim.frames.push_back(frame);
 		}
 
-		animations[d["name"]] = anim;
+		animations[*name_v] = anim;
 	}
 }
 

@@ -140,14 +140,15 @@ Variant JSONRPC::process_action(const Variant &p_action, bool p_process_arr_elem
 }
 
 Variant JSONRPC::process_request(const Dictionary &p_request_object) {
-	ERR_FAIL_COND_V(!p_request_object.has("method"), Variant());
+	const Variant *method_v = p_request_object.getptr("method");
+	ERR_FAIL_NULL_V(method_v, Variant());
 
 	Variant ret;
-	String method = p_request_object["method"];
+	String method = *method_v;
 
 	Array args;
-	if (p_request_object.has("params")) {
-		Variant params = p_request_object["params"];
+	if (const Variant *params_v = p_request_object.getptr("params")) {
+		Variant params = *params_v;
 		if (params.get_type() == Variant::ARRAY) {
 			args = params;
 		} else {
@@ -156,11 +157,12 @@ Variant JSONRPC::process_request(const Dictionary &p_request_object) {
 	}
 
 	/// A Notification is a Request object without an "id" member.
-	bool is_notification = !p_request_object.has("id");
+	const Variant *id_v = p_request_object.getptr("id");
+	bool is_notification = !id_v;
 
 	Variant id;
-	if (!is_notification) {
-		id = p_request_object["id"];
+	if (id_v) {
+		id = *id_v;
 
 		// Account for implementations that discern between int and float on the json serialization level, by using an int if there is a .0 fraction. See #100914
 		if (id.get_type() == Variant::FLOAT && id.operator float() == (float)(id.operator int())) {
@@ -168,8 +170,9 @@ Variant JSONRPC::process_request(const Dictionary &p_request_object) {
 		}
 	}
 
-	if (methods.has(method)) {
-		Variant call_ret = methods[method].callv(args);
+	if (const Callable *cb_ptr = methods.getptr(method)) {
+		Callable cb = *cb_ptr;
+		Variant call_ret = cb.callv(args);
 		ret = make_response(call_ret, id);
 	} else {
 		ret = make_response_error(JSONRPC::METHOD_NOT_FOUND, "Method not found: " + method, id);
@@ -183,17 +186,20 @@ Variant JSONRPC::process_request(const Dictionary &p_request_object) {
 }
 
 void JSONRPC::process_response(const Dictionary &p_response_object) {
-	ERR_FAIL_COND_MSG(!p_response_object.has("id"), "JSONRPC: Received response object without id.");
+	const Variant *id_v = p_response_object.getptr("id");
+	ERR_FAIL_NULL_MSG(id_v, "JSONRPC: Received response object without id.");
 
-	const Variant id_var = p_response_object["id"];
+	const Variant id_var = *id_v;
 	ERR_FAIL_COND_MSG(!id_var.is_num(), "JSONRPC: Received response object with non-numeric id: " + id_var.operator String());
 	const int id = id_var.operator int();
-	ERR_FAIL_COND_MSG(!response_handlers.has(id), "JSONRPC: No response handler registered for id: " + id_var.operator String());
+	const Callable *handler_ptr = response_handlers.getptr(id);
+	ERR_FAIL_NULL_MSG(handler_ptr, "JSONRPC: No response handler registered for id: " + id_var.operator String());
 
-	if (p_response_object.has("result")) {
-		response_handlers[id].call(p_response_object["result"]);
-	} else if (p_response_object.has("error")) {
-		ERR_PRINT("JSONRPC: Received error response object: " + p_response_object["error"].to_json_string());
+	if (const Variant *res_v = p_response_object.getptr("result")) {
+		Callable handler = *handler_ptr;
+		handler.call(*res_v);
+	} else if (const Variant *err_v = p_response_object.getptr("error")) {
+		ERR_PRINT("JSONRPC: Received error response object: " + err_v->to_json_string());
 	} else {
 		ERR_PRINT("JSONRPC: Received response object without 'result' or 'error' field.");
 	}

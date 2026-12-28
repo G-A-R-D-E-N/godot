@@ -199,19 +199,23 @@ void CPUParticles2D::_update_mesh_texture() {
 	};
 
 	Vector<Vector2> uvs;
+	uvs.resize_uninitialized(4);
+	Vector2 *uvs_w = uvs.ptrw();
 	AtlasTexture *atlas_texture = Object::cast_to<AtlasTexture>(*texture);
 	if (atlas_texture && atlas_texture->get_atlas().is_valid()) {
 		Rect2 region_rect = atlas_texture->get_region();
 		Size2 atlas_size = atlas_texture->get_atlas()->get_size();
-		uvs.push_back(Vector2(region_rect.position.x / atlas_size.x, region_rect.position.y / atlas_size.y));
-		uvs.push_back(Vector2((region_rect.position.x + region_rect.size.x) / atlas_size.x, region_rect.position.y / atlas_size.y));
-		uvs.push_back(Vector2((region_rect.position.x + region_rect.size.x) / atlas_size.x, (region_rect.position.y + region_rect.size.y) / atlas_size.y));
-		uvs.push_back(Vector2(region_rect.position.x / atlas_size.x, (region_rect.position.y + region_rect.size.y) / atlas_size.y));
+		const real_t inv_w = 1.0 / atlas_size.x;
+		const real_t inv_h = 1.0 / atlas_size.y;
+		uvs_w[0] = Vector2(region_rect.position.x * inv_w, region_rect.position.y * inv_h);
+		uvs_w[1] = Vector2((region_rect.position.x + region_rect.size.x) * inv_w, region_rect.position.y * inv_h);
+		uvs_w[2] = Vector2((region_rect.position.x + region_rect.size.x) * inv_w, (region_rect.position.y + region_rect.size.y) * inv_h);
+		uvs_w[3] = Vector2(region_rect.position.x * inv_w, (region_rect.position.y + region_rect.size.y) * inv_h);
 	} else {
-		uvs.push_back(Vector2(0, 0));
-		uvs.push_back(Vector2(1, 0));
-		uvs.push_back(Vector2(1, 1));
-		uvs.push_back(Vector2(0, 1));
+		uvs_w[0] = Vector2(0, 0);
+		uvs_w[1] = Vector2(1, 0);
+		uvs_w[2] = Vector2(1, 1);
+		uvs_w[3] = Vector2(0, 1);
 	}
 
 	Vector<Color> colors = {
@@ -230,8 +234,9 @@ void CPUParticles2D::_update_mesh_texture() {
 	arr[RSE::ARRAY_COLOR] = colors;
 	arr[RSE::ARRAY_INDEX] = indices;
 
-	RS::get_singleton()->mesh_clear(mesh);
-	RS::get_singleton()->mesh_add_surface_from_arrays(mesh, RSE::PRIMITIVE_TRIANGLES, arr);
+	RS *rs = RS::get_singleton();
+	rs->mesh_clear(mesh);
+	rs->mesh_add_surface_from_arrays(mesh, RSE::PRIMITIVE_TRIANGLES, arr);
 }
 
 void CPUParticles2D::set_texture(const Ref<Texture2D> &p_texture) {
@@ -834,6 +839,8 @@ void CPUParticles2D::_particles_process(double p_delta) {
 	}
 
 	double system_phase = time / lifetime;
+	const double inv_pcount = pcount > 0 ? (1.0 / double(pcount)) : 0.0;
+	const double one_minus_explosiveness = 1.0 - explosiveness_ratio;
 
 	bool should_be_active = false;
 	for (int i = 0; i < pcount; i++) {
@@ -848,7 +855,7 @@ void CPUParticles2D::_particles_process(double p_delta) {
 		// The phase is a ratio between 0 (birth) and 1 (end of life) for each particle.
 		// While we use time in tests later on, for randomness we use the phase as done in the
 		// original shader code, and we later multiply by lifetime to get the time.
-		double restart_phase = double(i) / double(pcount);
+		double restart_phase = double(i) * inv_pcount;
 
 		if (randomness_ratio > 0.0) {
 			uint32_t _seed = cycle;
@@ -858,10 +865,10 @@ void CPUParticles2D::_particles_process(double p_delta) {
 			_seed *= uint32_t(pcount);
 			_seed += uint32_t(i);
 			double random = double(idhash(_seed) % uint32_t(65536)) / 65536.0;
-			restart_phase += randomness_ratio * random * 1.0 / double(pcount);
+			restart_phase += randomness_ratio * random * inv_pcount;
 		}
 
-		restart_phase *= (1.0 - explosiveness_ratio);
+		restart_phase *= one_minus_explosiveness;
 		double restart_time = restart_phase * lifetime;
 		bool restart = false;
 
@@ -890,7 +897,7 @@ void CPUParticles2D::_particles_process(double p_delta) {
 			}
 		}
 
-		if (p.time * (1.0 - explosiveness_ratio) > p.lifetime) {
+		if (p.time * one_minus_explosiveness > p.lifetime) {
 			restart = true;
 		}
 
@@ -1069,14 +1076,23 @@ void CPUParticles2D::_particles_process(double p_delta) {
 			Vector2 pos = p.transform[2];
 
 			//apply linear acceleration
-			force += p.velocity.length() > 0.0f ? p.velocity.normalized() * tex_linear_accel * Math::lerp(parameters_min[PARAM_LINEAR_ACCEL], parameters_max[PARAM_LINEAR_ACCEL], rand_from_seed(_seed)) : Vector2();
+			real_t vel_len = p.velocity.length();
+			if (vel_len > 0.0f) {
+				force += (p.velocity / vel_len) * (tex_linear_accel * Math::lerp(parameters_min[PARAM_LINEAR_ACCEL], parameters_max[PARAM_LINEAR_ACCEL], rand_from_seed(_seed)));
+			}
 			//apply radial acceleration
 			Vector2 org = emission_xform[2];
 			Vector2 diff = pos - org;
-			force += diff.length() > 0.0f ? diff.normalized() * (tex_radial_accel)*Math::lerp(parameters_min[PARAM_RADIAL_ACCEL], parameters_max[PARAM_RADIAL_ACCEL], rand_from_seed(_seed)) : Vector2();
+			real_t diff_len = diff.length();
+			real_t inv_diff_len = diff_len > 0.0f ? (1.0f / diff_len) : 0.0f;
+			if (diff_len > 0.0f) {
+				force += (diff * inv_diff_len) * (tex_radial_accel * Math::lerp(parameters_min[PARAM_RADIAL_ACCEL], parameters_max[PARAM_RADIAL_ACCEL], rand_from_seed(_seed)));
+			}
 			//apply tangential acceleration;
-			Vector2 yx = Vector2(diff.y, diff.x);
-			force += yx.length() > 0.0f ? (yx * Vector2(-1.0f, 1.0f)).normalized() * (tex_tangential_accel * Math::lerp(parameters_min[PARAM_TANGENTIAL_ACCEL], parameters_max[PARAM_TANGENTIAL_ACCEL], rand_from_seed(_seed))) : Vector2();
+			if (diff_len > 0.0f) {
+				Vector2 yx = Vector2(-diff.y, diff.x);
+				force += (yx * inv_diff_len) * (tex_tangential_accel * Math::lerp(parameters_min[PARAM_TANGENTIAL_ACCEL], parameters_max[PARAM_TANGENTIAL_ACCEL], rand_from_seed(_seed)));
+			}
 			//apply attractor forces
 			p.velocity += force * local_delta;
 			//orbit velocity
@@ -1094,13 +1110,13 @@ void CPUParticles2D::_particles_process(double p_delta) {
 			}
 
 			if (parameters_max[PARAM_DAMPING] + tex_damping > 0.0) {
-				real_t v = p.velocity.length();
+				real_t v_orig = p.velocity.length();
 				real_t damp = tex_damping * Math::lerp(parameters_min[PARAM_DAMPING], parameters_max[PARAM_DAMPING], rand_from_seed(_seed));
-				v -= damp * local_delta;
+				real_t v = v_orig - damp * local_delta;
 				if (v < 0.0) {
 					p.velocity = Vector2();
-				} else {
-					p.velocity = p.velocity.normalized() * v;
+				} else if (v_orig > 0.0f) {
+					p.velocity *= (v / v_orig);
 				}
 			}
 			real_t base_angle = (tex_angle)*Math::lerp(parameters_min[PARAM_ANGLE], parameters_max[PARAM_ANGLE], p.angle_rand);
@@ -1142,9 +1158,9 @@ void CPUParticles2D::_particles_process(double p_delta) {
 
 		Basis hue_rot_mat;
 		{
-			Basis mat1(0.299, 0.587, 0.114, 0.299, 0.587, 0.114, 0.299, 0.587, 0.114);
-			Basis mat2(0.701, -0.587, -0.114, -0.299, 0.413, -0.114, -0.300, -0.588, 0.886);
-			Basis mat3(0.168, 0.330, -0.497, -0.328, 0.035, 0.292, 1.250, -1.050, -0.203);
+			static const Basis mat1(0.299, 0.587, 0.114, 0.299, 0.587, 0.114, 0.299, 0.587, 0.114);
+			static const Basis mat2(0.701, -0.587, -0.114, -0.299, 0.413, -0.114, -0.300, -0.588, 0.886);
+			static const Basis mat3(0.168, 0.330, -0.497, -0.328, 0.035, 0.292, 1.250, -1.050, -0.203);
 
 			for (int j = 0; j < 3; j++) {
 				hue_rot_mat[j] = mat1[j] + mat2[j] * hue_rot_c + mat3[j] * hue_rot_s;
@@ -1165,15 +1181,17 @@ void CPUParticles2D::_particles_process(double p_delta) {
 		p.color *= p.base_color * p.start_color_rand;
 
 		if (particle_flags[PARTICLE_FLAG_ALIGN_Y_TO_VELOCITY]) {
-			if (p.velocity.length() > 0.0f) {
+			if (p.velocity.length_squared() > 0.0f) {
 				p.transform.columns[1] = p.velocity;
 			}
 
 			p.transform.columns[1] = p.transform.columns[1].normalized();
 			p.transform.columns[0] = p.transform.columns[1].orthogonal();
 		} else {
-			p.transform.columns[0] = Vector2(Math::cos(p.rotation), -Math::sin(p.rotation));
-			p.transform.columns[1] = Vector2(Math::sin(p.rotation), Math::cos(p.rotation));
+			const real_t cos_r = Math::cos(p.rotation);
+			const real_t sin_r = Math::sin(p.rotation);
+			p.transform.columns[0] = Vector2(cos_r, -sin_r);
+			p.transform.columns[1] = Vector2(sin_r, cos_r);
 		}
 
 		//scale by scale
@@ -1224,15 +1242,10 @@ void CPUParticles2D::_update_particle_data_buffer() {
 	}
 
 	for (int i = 0; i < pc; i++) {
-		int idx = order ? order[i] : i;
+		const Particle &p = r[order ? order[i] : i];
 
-		Transform2D t = r[idx].transform;
-
-		if (!local_coords) {
-			t = inv_emission_transform * t;
-		}
-
-		if (r[idx].active) {
+		if (p.active) {
+			Transform2D t = local_coords ? p.transform : (inv_emission_transform * p.transform);
 			ptr[0] = t.columns[0][0];
 			ptr[1] = t.columns[1][0];
 			ptr[2] = 0;
@@ -1246,17 +1259,17 @@ void CPUParticles2D::_update_particle_data_buffer() {
 			memset(ptr, 0, sizeof(float) * 8);
 		}
 
-		Color c = r[idx].color;
+		const Color &c = p.color;
 
 		ptr[8] = c.r;
 		ptr[9] = c.g;
 		ptr[10] = c.b;
 		ptr[11] = c.a;
 
-		ptr[12] = r[idx].custom[0];
-		ptr[13] = r[idx].custom[1];
-		ptr[14] = r[idx].custom[2];
-		ptr[15] = r[idx].custom[3];
+		ptr[12] = p.custom[0];
+		ptr[13] = p.custom[1];
+		ptr[14] = p.custom[2];
+		ptr[15] = p.custom[3];
 
 		ptr += 16;
 	}
@@ -1270,19 +1283,20 @@ void CPUParticles2D::_set_do_redraw(bool p_do_redraw) {
 
 	{
 		MutexLock lock(update_mutex);
+		RS *rs = RS::get_singleton();
 
 		if (do_redraw) {
-			RS::get_singleton()->connect("frame_pre_draw", callable_mp(this, &CPUParticles2D::_update_render_thread));
-			RS::get_singleton()->canvas_item_set_update_when_visible(get_canvas_item(), true);
+			rs->connect("frame_pre_draw", callable_mp(this, &CPUParticles2D::_update_render_thread));
+			rs->canvas_item_set_update_when_visible(get_canvas_item(), true);
 
-			RS::get_singleton()->multimesh_set_visible_instances(multimesh, -1);
+			rs->multimesh_set_visible_instances(multimesh, -1);
 		} else {
-			if (RS::get_singleton()->is_connected("frame_pre_draw", callable_mp(this, &CPUParticles2D::_update_render_thread))) {
-				RS::get_singleton()->disconnect("frame_pre_draw", callable_mp(this, &CPUParticles2D::_update_render_thread));
+			if (rs->is_connected("frame_pre_draw", callable_mp(this, &CPUParticles2D::_update_render_thread))) {
+				rs->disconnect("frame_pre_draw", callable_mp(this, &CPUParticles2D::_update_render_thread));
 			}
-			RS::get_singleton()->canvas_item_set_update_when_visible(get_canvas_item(), false);
+			rs->canvas_item_set_update_when_visible(get_canvas_item(), false);
 
-			RS::get_singleton()->multimesh_set_visible_instances(multimesh, 0);
+			rs->multimesh_set_visible_instances(multimesh, 0);
 		}
 	}
 

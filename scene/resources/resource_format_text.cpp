@@ -59,12 +59,13 @@ Error ResourceLoaderText::_parse_sub_resource_dummy(DummyReadData *p_data, Varia
 	} else {
 		String unique_id = token.value;
 
-		if (!p_data->resource_map.has(unique_id)) {
+		const Ref<Resource> *res_ptr = p_data->resource_map.getptr(unique_id);
+		if (!res_ptr) {
 			r_err_str = "Found unique_id reference before mapping, sub-resources stored out of order in resource file";
 			return ERR_PARSE_ERROR;
 		}
 
-		r_res = p_data->resource_map[unique_id];
+		r_res = *res_ptr;
 	}
 
 	VariantParser::get_token(p_stream, token, line, r_err_str);
@@ -89,9 +90,10 @@ Error ResourceLoaderText::_parse_ext_resource_dummy(DummyReadData *p_data, Varia
 	} else {
 		String id = token.value;
 
-		ERR_FAIL_COND_V(!p_data->rev_external_resources.has(id), ERR_PARSE_ERROR);
+		const Ref<Resource> *res_ptr = p_data->rev_external_resources.getptr(id);
+		ERR_FAIL_NULL_V(res_ptr, ERR_PARSE_ERROR);
 
-		r_res = p_data->rev_external_resources[id];
+		r_res = *res_ptr;
 	}
 
 	VariantParser::get_token(p_stream, token, line, r_err_str);
@@ -112,8 +114,9 @@ Error ResourceLoaderText::_parse_sub_resource(VariantParser::Stream *p_stream, R
 	}
 
 	String id = token.value;
-	ERR_FAIL_COND_V(!int_resources.has(id), ERR_INVALID_PARAMETER);
-	r_res = int_resources[id];
+	const Ref<Resource> *res_ptr = int_resources.getptr(id);
+	ERR_FAIL_NULL_V(res_ptr, ERR_INVALID_PARAMETER);
+	r_res = *res_ptr;
 
 	VariantParser::get_token(p_stream, token, line, r_err_str);
 	if (token.type != VariantParser::TK_PARENTHESIS_CLOSE) {
@@ -136,14 +139,15 @@ Error ResourceLoaderText::_parse_ext_resource(VariantParser::Stream *p_stream, R
 	Error err = OK;
 
 	if (!ignore_resource_parsing) {
-		if (!ext_resources.has(id)) {
+		ExtResource *ext_res = ext_resources.getptr(id);
+		if (!ext_res) {
 			r_err_str = "Can't load cached ext-resource id: " + id;
 			return ERR_PARSE_ERROR;
 		}
 
-		String path = ext_resources[id].path;
-		String type = ext_resources[id].type;
-		Ref<ResourceLoader::LoadToken> &load_token = ext_resources[id].load_token;
+		String path = ext_res->path;
+		String type = ext_res->type;
+		Ref<ResourceLoader::LoadToken> &load_token = ext_res->load_token;
 
 		if (load_token.is_valid()) { // If not valid, it's OK since then we know this load accepts broken dependencies.
 			Ref<Resource> res = ResourceLoader::_load_complete(*load_token.ptr(), &err);
@@ -168,7 +172,7 @@ Error ResourceLoaderText::_parse_ext_resource(VariantParser::Stream *p_stream, R
 		if (r_res.is_null()) {
 			// Hack to allow checking original path.
 			r_res.instantiate();
-			r_res->set_meta("__load_path__", ext_resources[id].path);
+			r_res->set_meta("__load_path__", path);
 		}
 #endif
 	}
@@ -187,6 +191,7 @@ Ref<PackedScene> ResourceLoaderText::_parse_node_tag(VariantParser::ResourcePars
 	if (packed_scene.is_null()) {
 		packed_scene.instantiate();
 	}
+	Ref<SceneState> state = packed_scene->get_state();
 
 	while (true) {
 		if (next_tag.name == "node") {
@@ -198,57 +203,57 @@ Ref<PackedScene> ResourceLoaderText::_parse_node_tag(VariantParser::ResourcePars
 			int index = -1;
 			int unique_id = Node::UNIQUE_SCENE_ID_UNASSIGNED;
 
-			if (next_tag.fields.has("name")) {
-				name = packed_scene->get_state()->add_name(next_tag.fields["name"]);
+			if (const Variant *field = next_tag.fields.getptr("name")) {
+				name = state->add_name(*field);
 			} else {
 				error = ERR_FILE_CORRUPT;
 				error_text = "Missing 'name' field from node tag";
 				ERR_FAIL_V_MSG(Ref<PackedScene>(), _get_error_string());
 			}
 
-			if (next_tag.fields.has("parent")) {
-				NodePath np = next_tag.fields["parent"];
+			if (const Variant *field = next_tag.fields.getptr("parent")) {
+				NodePath np = *field;
 				np.prepend_period();
 				PackedInt32Array np_id;
-				if (next_tag.fields.has("parent_id_path")) {
-					np_id = next_tag.fields["parent_id_path"];
+				if (const Variant *id_field = next_tag.fields.getptr("parent_id_path")) {
+					np_id = *id_field;
 				}
-				parent = packed_scene->get_state()->add_node_path(np, np_id);
+				parent = state->add_node_path(np, np_id);
 			}
-			if (next_tag.fields.has("unique_id")) {
-				unique_id = next_tag.fields["unique_id"];
+			if (const Variant *field = next_tag.fields.getptr("unique_id")) {
+				unique_id = *field;
 			}
 
-			if (next_tag.fields.has("type")) {
-				type = packed_scene->get_state()->add_name(next_tag.fields["type"]);
+			if (const Variant *field = next_tag.fields.getptr("type")) {
+				type = state->add_name(*field);
 			} else {
 				type = SceneState::TYPE_INSTANTIATED; //no type? assume this was instantiated
 			}
 
 			HashSet<StringName> path_properties;
 
-			if (next_tag.fields.has("node_paths")) {
-				Vector<String> paths = next_tag.fields["node_paths"];
+			if (const Variant *field = next_tag.fields.getptr("node_paths")) {
+				Vector<String> paths = *field;
 				for (int i = 0; i < paths.size(); i++) {
 					path_properties.insert(paths[i]);
 				}
 			}
 
-			if (next_tag.fields.has("instance")) {
-				instance = packed_scene->get_state()->add_value(next_tag.fields["instance"]);
+			if (const Variant *field = next_tag.fields.getptr("instance")) {
+				instance = state->add_value(*field);
 
-				if (packed_scene->get_state()->get_node_count() == 0 && parent == -1) {
-					packed_scene->get_state()->set_base_scene(instance);
+				if (state->get_node_count() == 0 && parent == -1) {
+					state->set_base_scene(instance);
 					instance = -1;
 				}
 			}
 
-			if (next_tag.fields.has("instance_placeholder")) {
-				String path = next_tag.fields["instance_placeholder"];
+			if (const Variant *field = next_tag.fields.getptr("instance_placeholder")) {
+				String path = *field;
 
-				int path_v = packed_scene->get_state()->add_value(path);
+				int path_v = state->add_value(path);
 
-				if (packed_scene->get_state()->get_node_count() == 0) {
+				if (state->get_node_count() == 0) {
 					error = ERR_FILE_CORRUPT;
 					error_text = "Instance Placeholder can't be used for inheritance";
 					ERR_FAIL_V_MSG(Ref<PackedScene>(), _get_error_string());
@@ -257,28 +262,28 @@ Ref<PackedScene> ResourceLoaderText::_parse_node_tag(VariantParser::ResourcePars
 				instance = path_v | SceneState::FLAG_INSTANCE_IS_PLACEHOLDER;
 			}
 
-			if (next_tag.fields.has("owner")) {
+			if (const Variant *field = next_tag.fields.getptr("owner")) {
 				PackedInt32Array np_id;
-				if (next_tag.fields.has("owner_uid_path")) {
-					np_id = next_tag.fields["owner_uid_path"];
+				if (const Variant *id_field = next_tag.fields.getptr("owner_uid_path")) {
+					np_id = *id_field;
 				}
-				owner = packed_scene->get_state()->add_node_path(next_tag.fields["owner"], np_id);
+				owner = state->add_node_path(*field, np_id);
 			} else {
 				if (parent != -1 && !(type == SceneState::TYPE_INSTANTIATED && instance == -1)) {
 					owner = 0; //if no owner, owner is root
 				}
 			}
 
-			if (next_tag.fields.has("index")) {
-				index = next_tag.fields["index"];
+			if (const Variant *field = next_tag.fields.getptr("index")) {
+				index = *field;
 			}
 
-			int node_id = packed_scene->get_state()->add_node(parent, owner, type, name, instance, index, unique_id);
+			int node_id = state->add_node(parent, owner, type, name, instance, index, unique_id);
 
-			if (next_tag.fields.has("groups")) {
-				Array groups = next_tag.fields["groups"];
+			if (const Variant *field = next_tag.fields.getptr("groups")) {
+				Array groups = *field;
 				for (const Variant &group : groups) {
-					packed_scene->get_state()->add_node_group(node_id, packed_scene->get_state()->add_name(group));
+					state->add_node_group(node_id, state->add_name(group));
 				}
 			}
 
@@ -301,79 +306,84 @@ Ref<PackedScene> ResourceLoaderText::_parse_node_tag(VariantParser::ResourcePars
 
 				if (!assign.is_empty()) {
 					StringName assign_name = assign;
-					int nameidx = packed_scene->get_state()->add_name(assign_name);
-					int valueidx = packed_scene->get_state()->add_value(value);
-					packed_scene->get_state()->add_node_property(node_id, nameidx, valueidx, path_properties.has(assign_name));
+					int nameidx = state->add_name(assign_name);
+					int valueidx = state->add_value(value);
+					state->add_node_property(node_id, nameidx, valueidx, !path_properties.is_empty() && path_properties.has(assign_name));
 					//it's assignment
 				} else if (!next_tag.name.is_empty()) {
 					break;
 				}
 			}
 		} else if (next_tag.name == "connection") {
-			if (!next_tag.fields.has("from")) {
+			const Variant *from_field = next_tag.fields.getptr("from");
+			if (!from_field) {
 				error = ERR_FILE_CORRUPT;
 				error_text = "Missing 'from' field from connection tag";
 				ERR_FAIL_V_MSG(Ref<PackedScene>(), _get_error_string());
 			}
 
-			if (!next_tag.fields.has("to")) {
+			const Variant *to_field = next_tag.fields.getptr("to");
+			if (!to_field) {
 				error = ERR_FILE_CORRUPT;
 				error_text = "Missing 'to' field from connection tag";
 				ERR_FAIL_V_MSG(Ref<PackedScene>(), _get_error_string());
 			}
 
-			if (!next_tag.fields.has("signal")) {
+			const Variant *signal_field = next_tag.fields.getptr("signal");
+			if (!signal_field) {
 				error = ERR_FILE_CORRUPT;
 				error_text = "Missing 'signal' field from connection tag";
 				ERR_FAIL_V_MSG(Ref<PackedScene>(), _get_error_string());
 			}
 
-			if (!next_tag.fields.has("method")) {
+			const Variant *method_field = next_tag.fields.getptr("method");
+			if (!method_field) {
 				error = ERR_FILE_CORRUPT;
 				error_text = "Missing 'method' field from connection tag";
 				ERR_FAIL_V_MSG(Ref<PackedScene>(), _get_error_string());
 			}
 
-			NodePath from = next_tag.fields["from"];
-			NodePath to = next_tag.fields["to"];
-			StringName method = next_tag.fields["method"];
-			StringName signal = next_tag.fields["signal"];
+			NodePath from = *from_field;
+			NodePath to = *to_field;
+			StringName method = *method_field;
+			StringName signal = *signal_field;
 			int flags = Object::CONNECT_PERSIST;
 			int unbinds = 0;
 			Array binds;
 
 			PackedInt32Array from_id;
-			if (next_tag.fields.has("from_uid_path")) {
-				from_id = next_tag.fields["from_uid_path"];
+			if (const Variant *field = next_tag.fields.getptr("from_uid_path")) {
+				from_id = *field;
 			}
 
 			PackedInt32Array to_id;
-			if (next_tag.fields.has("to_uid_path")) {
-				to_id = next_tag.fields["to_uid_path"];
+			if (const Variant *field = next_tag.fields.getptr("to_uid_path")) {
+				to_id = *field;
 			}
 
-			if (next_tag.fields.has("flags")) {
-				flags = next_tag.fields["flags"];
+			if (const Variant *field = next_tag.fields.getptr("flags")) {
+				flags = *field;
 			}
 
-			if (next_tag.fields.has("binds")) {
-				binds = next_tag.fields["binds"];
+			if (const Variant *field = next_tag.fields.getptr("binds")) {
+				binds = *field;
 			}
 
-			if (next_tag.fields.has("unbinds")) {
-				unbinds = next_tag.fields["unbinds"];
+			if (const Variant *field = next_tag.fields.getptr("unbinds")) {
+				unbinds = *field;
 			}
 
 			Vector<int> bind_ints;
+			bind_ints.reserve(binds.size());
 			for (const Variant &bind : binds) {
-				bind_ints.push_back(packed_scene->get_state()->add_value(bind));
+				bind_ints.push_back(state->add_value(bind));
 			}
 
-			packed_scene->get_state()->add_connection(
-					packed_scene->get_state()->add_node_path(from.simplified(), from_id),
-					packed_scene->get_state()->add_node_path(to.simplified(), to_id),
-					packed_scene->get_state()->add_name(signal),
-					packed_scene->get_state()->add_name(method),
+			state->add_connection(
+					state->add_node_path(from.simplified(), from_id),
+					state->add_node_path(to.simplified(), to_id),
+					state->add_name(signal),
+					state->add_name(method),
 					flags,
 					unbinds,
 					bind_ints);
@@ -386,15 +396,16 @@ Ref<PackedScene> ResourceLoaderText::_parse_node_tag(VariantParser::ResourcePars
 				return packed_scene;
 			}
 		} else if (next_tag.name == "editable") {
-			if (!next_tag.fields.has("path")) {
+			const Variant *path_field = next_tag.fields.getptr("path");
+			if (!path_field) {
 				error = ERR_FILE_CORRUPT;
 				error_text = "Missing 'path' field from editable tag";
 				ERR_FAIL_V_MSG(Ref<PackedScene>(), _get_error_string());
 			}
 
-			NodePath path = next_tag.fields["path"];
+			NodePath path = *path_field;
 
-			packed_scene->get_state()->add_editable_instance(path.simplified());
+			state->add_editable_instance(path.simplified());
 
 			error = VariantParser::parse_tag(&stream, lines, error_text, next_tag, &parser);
 
@@ -454,30 +465,33 @@ Error ResourceLoaderText::load() {
 			break;
 		}
 
-		if (!next_tag.fields.has("path")) {
+		const Variant *path_field = next_tag.fields.getptr("path");
+		if (!path_field) {
 			error = ERR_FILE_CORRUPT;
 			error_text = "Missing 'path' in external resource tag";
 			ERR_FAIL_V_MSG(error, _get_error_string());
 		}
 
-		if (!next_tag.fields.has("type")) {
+		const Variant *type_field = next_tag.fields.getptr("type");
+		if (!type_field) {
 			error = ERR_FILE_CORRUPT;
 			error_text = "Missing 'type' in external resource tag";
 			ERR_FAIL_V_MSG(error, _get_error_string());
 		}
 
-		if (!next_tag.fields.has("id")) {
+		const Variant *id_field = next_tag.fields.getptr("id");
+		if (!id_field) {
 			error = ERR_FILE_CORRUPT;
 			error_text = "Missing 'id' in external resource tag";
 			ERR_FAIL_V_MSG(error, _get_error_string());
 		}
 
-		String path = next_tag.fields["path"];
-		String type = next_tag.fields["type"];
-		String id = next_tag.fields["id"];
+		String path = *path_field;
+		String type = *type_field;
+		String id = *id_field;
 
-		if (next_tag.fields.has("uid")) {
-			String uidt = next_tag.fields["uid"];
+		if (const Variant *uid_field = next_tag.fields.getptr("uid")) {
+			String uidt = *uid_field;
 			ResourceUID::ID uid = ResourceUID::get_singleton()->text_to_id(uidt);
 			if (uid != ResourceUID::INVALID_ID && ResourceUID::get_singleton()->has_id(uid)) {
 				// If a UID is found and the path is valid, it will be used, otherwise, it falls back to the path.
@@ -499,14 +513,15 @@ Error ResourceLoaderText::load() {
 			path = ProjectSettings::get_singleton()->localize_path(local_path.get_base_dir().path_join(path));
 		}
 
-		if (remaps.has(path)) {
-			path = remaps[path];
+		if (const String *remap = remaps.getptr(path)) {
+			path = *remap;
 		}
 
-		ext_resources[id].path = path;
-		ext_resources[id].type = type;
-		ext_resources[id].load_token = ResourceLoader::_load_start(path, type, use_sub_threads ? ResourceLoader::LOAD_THREAD_DISTRIBUTE : ResourceLoader::LOAD_THREAD_FROM_CURRENT, cache_mode_for_external);
-		if (ext_resources[id].load_token.is_null()) {
+		ExtResource &ext_res = ext_resources[id];
+		ext_res.path = path;
+		ext_res.type = type;
+		ext_res.load_token = ResourceLoader::_load_start(path, type, use_sub_threads ? ResourceLoader::LOAD_THREAD_DISTRIBUTE : ResourceLoader::LOAD_THREAD_FROM_CURRENT, cache_mode_for_external);
+		if (ext_res.load_token.is_null()) {
 			if (ResourceLoader::get_abort_on_missing_resources()) {
 				error = ERR_FILE_CORRUPT;
 				error_text = "[ext_resource] referenced non-existent resource at: " + path;
@@ -533,20 +548,22 @@ Error ResourceLoaderText::load() {
 			break;
 		}
 
-		if (!next_tag.fields.has("type")) {
+		const Variant *type_field = next_tag.fields.getptr("type");
+		if (!type_field) {
 			error = ERR_FILE_CORRUPT;
 			error_text = "Missing 'type' in external resource tag";
 			ERR_FAIL_V_MSG(error, _get_error_string());
 		}
 
-		if (!next_tag.fields.has("id")) {
+		const Variant *id_field = next_tag.fields.getptr("id");
+		if (!id_field) {
 			error = ERR_FILE_CORRUPT;
 			error_text = "Missing 'id' in external resource tag";
 			ERR_FAIL_V_MSG(error, _get_error_string());
 		}
 
-		String type = next_tag.fields["type"];
-		String id = next_tag.fields["id"];
+		String type = *type_field;
+		String id = *id_field;
 
 		String path = local_path + "::" + id;
 
@@ -604,7 +621,7 @@ Error ResourceLoaderText::load() {
 		resource_current++;
 
 		if (progress && resources_total > 0) {
-			*progress = resource_current / float(resources_total);
+			ResourceLoader::report_load_progress(progress, resource_current / float(resources_total));
 		}
 
 		int_resources[id] = res; // Always assign int resources.
@@ -822,7 +839,7 @@ Error ResourceLoaderText::load() {
 		resource_current++;
 
 		if (progress && resources_total > 0) {
-			*progress = resource_current / float(resources_total);
+			ResourceLoader::report_load_progress(progress, resource_current / float(resources_total));
 		}
 
 		if (missing_resource.is_valid()) {
@@ -869,7 +886,7 @@ Error ResourceLoaderText::load() {
 		resource_current++;
 
 		if (progress && resources_total > 0) {
-			*progress = resource_current / float(resources_total);
+			ResourceLoader::report_load_progress(progress, resource_current / float(resources_total));
 		}
 
 		return error;
@@ -902,7 +919,8 @@ void ResourceLoaderText::get_dependencies(Ref<FileAccess> p_f, List<String> *p_d
 	ERR_FAIL_COND(error != OK);
 
 	while (next_tag.name == "ext_resource") {
-		if (!next_tag.fields.has("type")) {
+		const Variant *type_field = next_tag.fields.getptr("type");
+		if (!type_field) {
 			error = ERR_FILE_CORRUPT;
 			error_text = "Missing 'type' in external resource tag";
 			ERR_PRINT(_get_error_string());
@@ -917,13 +935,13 @@ void ResourceLoaderText::get_dependencies(Ref<FileAccess> p_f, List<String> *p_d
 		}
 
 		String path = next_tag.fields["path"];
-		String type = next_tag.fields["type"];
+		String type = *type_field;
 		String fallback_path;
 
 		bool using_uid = false;
-		if (next_tag.fields.has("uid")) {
+		if (const Variant *uid_field = next_tag.fields.getptr("uid")) {
 			// If uid exists, return uid in text format, not the path.
-			String uidt = next_tag.fields["uid"];
+			String uidt = *uid_field;
 			ResourceUID::ID uid = ResourceUID::get_singleton()->text_to_id(uidt);
 			if (uid != ResourceUID::INVALID_ID) {
 				fallback_path = path; // Used by Dependency Editor, in case uid path fails.
@@ -1014,17 +1032,20 @@ Error ResourceLoaderText::rename_dependencies(Ref<FileAccess> p_f, const String 
 				}
 			}
 
-			if (!next_tag.fields.has("path") || !next_tag.fields.has("id") || !next_tag.fields.has("type")) {
+			const Variant *path_field = next_tag.fields.getptr("path");
+			const Variant *id_field = next_tag.fields.getptr("id");
+			const Variant *type_field = next_tag.fields.getptr("type");
+			if (!path_field || !id_field || !type_field) {
 				error = ERR_FILE_CORRUPT;
 				ERR_FAIL_V(error);
 			}
 
-			String path = next_tag.fields["path"];
-			String id = next_tag.fields["id"];
-			String type = next_tag.fields["type"];
+			String path = *path_field;
+			String id = *id_field;
+			String type = *type_field;
 
-			if (next_tag.fields.has("uid")) {
-				String uidt = next_tag.fields["uid"];
+			if (const Variant *uid_field = next_tag.fields.getptr("uid")) {
+				String uidt = *uid_field;
 				ResourceUID::ID uid = ResourceUID::get_singleton()->text_to_id(uidt);
 				if (uid != ResourceUID::INVALID_ID && ResourceUID::get_singleton()->has_id(uid)) {
 					// If a UID is found and the path is valid, it will be used, otherwise, it falls back to the path.
@@ -1037,8 +1058,8 @@ Error ResourceLoaderText::rename_dependencies(Ref<FileAccess> p_f, const String 
 				relative = true;
 			}
 
-			if (p_map.has(path)) {
-				path = p_map[path];
+			if (const String *mapped = p_map.getptr(path)) {
+				path = *mapped;
 			}
 
 			if (relative) {
@@ -1118,8 +1139,8 @@ void ResourceLoaderText::open(Ref<FileAccess> p_f, bool p_skip_first_tag) {
 
 	ERR_FAIL_COND_MSG(error, _get_error_string());
 
-	if (tag.fields.has("format")) {
-		format_version = tag.fields["format"];
+	if (const Variant *fmt_field = tag.fields.getptr("format")) {
+		format_version = *fmt_field;
 		if (format_version > FORMAT_VERSION) {
 			error_text = "Saved with newer format version";
 			ERR_PRINT(_get_error_string());
@@ -1134,18 +1155,19 @@ void ResourceLoaderText::open(Ref<FileAccess> p_f, bool p_skip_first_tag) {
 		is_scene = true;
 
 	} else if (tag.name == "gd_resource") {
-		if (!tag.fields.has("type")) {
+		const Variant *type_field = tag.fields.getptr("type");
+		if (!type_field) {
 			error_text = "Missing 'type' field in 'gd_resource' tag";
 			ERR_PRINT(_get_error_string());
 			error = ERR_PARSE_ERROR;
 			return;
 		}
 
-		if (tag.fields.has("script_class")) {
-			script_class = tag.fields["script_class"];
+		if (const Variant *sc_field = tag.fields.getptr("script_class")) {
+			script_class = *sc_field;
 		}
 
-		res_type = tag.fields["type"];
+		res_type = *type_field;
 
 	} else {
 		error_text = vformat("Unrecognized file type '%s'", tag.name);
@@ -1154,8 +1176,8 @@ void ResourceLoaderText::open(Ref<FileAccess> p_f, bool p_skip_first_tag) {
 		return;
 	}
 
-	if (tag.fields.has("uid")) {
-		res_uid = ResourceUID::get_singleton()->text_to_id(tag.fields["uid"]);
+	if (const Variant *uid_field = tag.fields.getptr("uid")) {
+		res_uid = ResourceUID::get_singleton()->text_to_id(*uid_field);
 	} else {
 		res_uid = ResourceUID::INVALID_ID;
 	}
@@ -1197,13 +1219,14 @@ Error ResourceLoaderText::get_classes_used(HashSet<StringName> *r_classes) {
 
 	while (next_tag.name == "sub_resource" || next_tag.name == "resource") {
 		if (next_tag.name == "sub_resource") {
-			if (!next_tag.fields.has("type")) {
+			const Variant *type_field = next_tag.fields.getptr("type");
+			if (!type_field) {
 				error = ERR_FILE_CORRUPT;
 				error_text = "Missing 'type' in external resource tag";
 				ERR_FAIL_V_MSG(error, _get_error_string());
 			}
 
-			r_classes->insert(next_tag.fields["type"]);
+			r_classes->insert(*type_field);
 
 		} else {
 			r_classes->insert(next_tag.fields["res_type"]);
@@ -1243,8 +1266,8 @@ Error ResourceLoaderText::get_classes_used(HashSet<StringName> *r_classes) {
 			ERR_FAIL_V_MSG(error, _get_error_string());
 		}
 
-		if (next_tag.fields.has("type")) {
-			r_classes->insert(next_tag.fields["type"]);
+		if (const Variant *type_field = next_tag.fields.getptr("type")) {
+			r_classes->insert(*type_field);
 		}
 
 		while (true) {
@@ -1291,8 +1314,8 @@ String ResourceLoaderText::recognize_script_class(Ref<FileAccess> p_f) {
 
 	ERR_FAIL_COND_V_MSG(err, "", _get_error_string());
 
-	if (tag.fields.has("format")) {
-		int fmt = tag.fields["format"];
+	if (const Variant *fmt_field = tag.fields.getptr("format")) {
+		int fmt = *fmt_field;
 		if (fmt > FORMAT_VERSION) {
 			error_text = "Saved with newer format version";
 			ERR_FAIL_V_MSG("", _get_error_string());
@@ -1303,8 +1326,8 @@ String ResourceLoaderText::recognize_script_class(Ref<FileAccess> p_f) {
 		return "";
 	}
 
-	if (tag.fields.has("script_class")) {
-		return tag.fields["script_class"];
+	if (const Variant *sc_field = tag.fields.getptr("script_class")) {
+		return *sc_field;
 	}
 
 	return "";
@@ -1325,8 +1348,8 @@ String ResourceLoaderText::recognize(Ref<FileAccess> p_f) {
 
 	ERR_FAIL_COND_V_MSG(err, "", _get_error_string());
 
-	if (tag.fields.has("format")) {
-		int fmt = tag.fields["format"];
+	if (const Variant *fmt_field = tag.fields.getptr("format")) {
+		int fmt = *fmt_field;
 		if (fmt > FORMAT_VERSION) {
 			error_text = "Saved with newer format version";
 			ERR_FAIL_V_MSG("", _get_error_string());
@@ -1341,12 +1364,13 @@ String ResourceLoaderText::recognize(Ref<FileAccess> p_f) {
 		return "";
 	}
 
-	if (!tag.fields.has("type")) {
+	const Variant *type_field = tag.fields.getptr("type");
+	if (!type_field) {
 		error_text = "Missing 'type' field in 'gd_resource' tag";
 		ERR_FAIL_V_MSG("", _get_error_string());
 	}
 
-	return tag.fields["type"];
+	return *type_field;
 }
 
 ResourceUID::ID ResourceLoaderText::get_uid(Ref<FileAccess> p_f) {
@@ -1364,8 +1388,8 @@ ResourceUID::ID ResourceLoaderText::get_uid(Ref<FileAccess> p_f) {
 
 	ERR_FAIL_COND_V_MSG(err, ResourceUID::INVALID_ID, _get_error_string());
 
-	if (tag.fields.has("uid")) { //field is optional
-		String uidt = tag.fields["uid"];
+	if (const Variant *uid_field = tag.fields.getptr("uid")) {
+		String uidt = *uid_field;
 		return ResourceUID::get_singleton()->text_to_id(uidt);
 	}
 
@@ -1574,11 +1598,11 @@ String ResourceFormatSaverTextInstance::_write_resource(const Ref<Resource> &res
 		return "null";
 	}
 
-	if (external_resources.has(res)) {
-		return "ExtResource(\"" + external_resources[res] + "\")";
+	if (const String *ext_id = external_resources.getptr(res)) {
+		return "ExtResource(\"" + *ext_id + "\")";
 	} else {
-		if (internal_resources.has(res)) {
-			return "SubResource(\"" + internal_resources[res] + "\")";
+		if (const String *int_id = internal_resources.getptr(res)) {
+			return "SubResource(\"" + *int_id + "\")";
 		} else if (!res->is_built_in()) {
 			if (res->get_path() == local_path) { //circular reference attempt
 				return "null";
@@ -1728,12 +1752,14 @@ Error ResourceFormatSaverTextInstance::save(const String &p_path, const Ref<Reso
 
 	if (packed_scene.is_valid()) {
 		// Add instances to external resources if saving a packed scene.
-		for (int i = 0; i < packed_scene->get_state()->get_node_count(); i++) {
-			if (packed_scene->get_state()->is_node_instance_placeholder(i)) {
+		Ref<SceneState> state = packed_scene->get_state();
+		int node_count = state->get_node_count();
+		for (int i = 0; i < node_count; i++) {
+			if (state->is_node_instance_placeholder(i)) {
 				continue;
 			}
 
-			Ref<PackedScene> instance = packed_scene->get_state()->get_node_instance(i);
+			Ref<PackedScene> instance = state->get_node_instance(i);
 			if (instance.is_valid() && !external_resources.has(instance)) {
 				int index = external_resources.size() + 1;
 				external_resources[instance] = itos(index) + "_" + Resource::generate_scene_unique_id(); // Keep the order for improved thread loading performance.
@@ -1810,6 +1836,7 @@ Error ResourceFormatSaverTextInstance::save(const String &p_path, const Ref<Reso
 #endif
 
 	Vector<ResourceSort> sorted_er;
+	sorted_er.reserve(external_resources.size());
 
 	for (const KeyValue<Ref<Resource>, String> &E : external_resources) {
 		ResourceSort rs;
@@ -1904,21 +1931,22 @@ Error ResourceFormatSaverTextInstance::save(const String &p_path, const Ref<Reso
 				continue;
 			}
 
-			if (pi.usage & PROPERTY_USAGE_STORAGE || missing_resource_properties.has(pi.name)) {
+			const bool has_missing_prop = !missing_resource_properties.is_empty() && missing_resource_properties.has(pi.name);
+			if ((pi.usage & PROPERTY_USAGE_STORAGE) || has_missing_prop) {
 				String name = pi.name;
 				Variant value;
 				if (pi.usage & PROPERTY_USAGE_RESOURCE_NOT_PERSISTENT) {
 					NonPersistentKey npk;
 					npk.base = res;
 					npk.property = name;
-					if (non_persistent_map.has(npk)) {
-						value = non_persistent_map[npk];
+					if (const RBMap<NonPersistentKey, Variant>::Element *E_np = non_persistent_map.find(npk)) {
+						value = E_np->value();
 					}
 				} else {
 					value = res->get(name);
 				}
 
-				if (pi.type == Variant::OBJECT && missing_resource_properties.has(pi.name)) {
+				if (pi.type == Variant::OBJECT && has_missing_prop) {
 					// Was this missing resource overridden? If so do not save the old value.
 					Ref<Resource> ures = value;
 					if (ures.is_null()) {

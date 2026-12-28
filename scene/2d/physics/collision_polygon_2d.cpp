@@ -69,12 +69,13 @@ void CollisionPolygon2D::_build_polygon() {
 		Ref<ConcavePolygonShape2D> concave = memnew(ConcavePolygonShape2D);
 
 		Vector<Vector2> segments;
-		segments.resize(polygon_size * 2);
+		segments.resize_uninitialized(polygon_size * 2);
 		Vector2 *w = segments.ptrw();
+		const Vector2 *r = polygon.ptr();
 
 		for (int i = 0; i < polygon_size; i++) {
-			w[(i << 1) + 0] = polygon[i];
-			w[(i << 1) + 1] = polygon[(i + 1) % polygon_size];
+			w[(i << 1) + 0] = r[i];
+			w[(i << 1) + 1] = r[(i + 1) < polygon_size ? (i + 1) : 0];
 		}
 
 		concave->set_segments(segments);
@@ -161,10 +162,11 @@ void CollisionPolygon2D::_notification(int p_what) {
 				draw_line(Vector2(), line_to, dcol, 3);
 				real_t tsize = 8;
 
+				const Vector2 ortho = (Math::SQRT12 * tsize) * one_way_collision_direction.orthogonal();
 				Vector<Vector2> pts = {
 					line_to + tsize * one_way_collision_direction,
-					line_to + Math::SQRT12 * tsize * one_way_collision_direction.orthogonal(),
-					line_to - Math::SQRT12 * tsize * one_way_collision_direction.orthogonal(),
+					line_to + ortho,
+					line_to - ortho,
 				};
 
 				Vector<Color> cols{ dcol, dcol, dcol };
@@ -179,11 +181,12 @@ void CollisionPolygon2D::set_polygon(const Vector<Point2> &p_polygon) {
 	polygon = p_polygon;
 
 	{
-		for (int i = 0; i < polygon.size(); i++) {
-			if (i == 0) {
-				aabb = Rect2(polygon[i], Size2());
-			} else {
-				aabb.expand_to(polygon[i]);
+		const int poly_size = polygon.size();
+		if (poly_size > 0) {
+			const Point2 *r = polygon.ptr();
+			aabb = Rect2(r[0], Size2());
+			for (int i = 1; i < poly_size; i++) {
+				aabb.expand_to(r[i]);
 			}
 		}
 		if (aabb == Rect2()) {

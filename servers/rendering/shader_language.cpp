@@ -1392,30 +1392,42 @@ void ShaderLanguage::clear() {
 void ShaderLanguage::_parse_used_identifier(const StringName &p_identifier, IdentifierType p_type, const StringName &p_function) {
 	switch (p_type) {
 		case IdentifierType::IDENTIFIER_CONSTANT:
-			if (HAS_WARNING(ShaderWarning::UNUSED_CONSTANT_FLAG) && used_constants.has(p_identifier)) {
-				used_constants[p_identifier].used = true;
+			if (HAS_WARNING(ShaderWarning::UNUSED_CONSTANT_FLAG)) {
+				if (Usage *ui = used_constants.getptr(p_identifier)) {
+					ui->used = true;
+				}
 			}
 			break;
 		case IdentifierType::IDENTIFIER_VARYING:
-			if (HAS_WARNING(ShaderWarning::UNUSED_VARYING_FLAG) && used_varyings.has(p_identifier)) {
-				if (shader->varyings[p_identifier].stage == ShaderNode::Varying::STAGE_UNKNOWN) {
-					used_varyings[p_identifier].used = true;
+			if (HAS_WARNING(ShaderWarning::UNUSED_VARYING_FLAG)) {
+				if (Usage *ui = used_varyings.getptr(p_identifier)) {
+					if (shader->varyings[p_identifier].stage == ShaderNode::Varying::STAGE_UNKNOWN) {
+						ui->used = true;
+					}
 				}
 			}
 			break;
 		case IdentifierType::IDENTIFIER_UNIFORM:
-			if (HAS_WARNING(ShaderWarning::UNUSED_UNIFORM_FLAG) && used_uniforms.has(p_identifier)) {
-				used_uniforms[p_identifier].used = true;
+			if (HAS_WARNING(ShaderWarning::UNUSED_UNIFORM_FLAG)) {
+				if (Usage *ui = used_uniforms.getptr(p_identifier)) {
+					ui->used = true;
+				}
 			}
 			break;
 		case IdentifierType::IDENTIFIER_FUNCTION:
-			if (HAS_WARNING(ShaderWarning::UNUSED_FUNCTION_FLAG) && used_functions.has(p_identifier)) {
-				used_functions[p_identifier].used = true;
+			if (HAS_WARNING(ShaderWarning::UNUSED_FUNCTION_FLAG)) {
+				if (Usage *ui = used_functions.getptr(p_identifier)) {
+					ui->used = true;
+				}
 			}
 			break;
 		case IdentifierType::IDENTIFIER_LOCAL_VAR:
-			if (HAS_WARNING(ShaderWarning::UNUSED_LOCAL_VARIABLE_FLAG) && used_local_vars.has(p_function) && used_local_vars[p_function].has(p_identifier)) {
-				used_local_vars[p_function][p_identifier].used = true;
+			if (HAS_WARNING(ShaderWarning::UNUSED_LOCAL_VARIABLE_FLAG)) {
+				if (HashMap<StringName, Usage> *func_vars = used_local_vars.getptr(p_function)) {
+					if (Usage *ui = func_vars->getptr(p_identifier)) {
+						ui->used = true;
+					}
+				}
 			}
 			break;
 		default:
@@ -1428,30 +1440,32 @@ bool ShaderLanguage::_find_identifier(const BlockNode *p_block, bool p_allow_rea
 	if (is_shader_inc) {
 		for (int i = 0; i < RSE::SHADER_MAX; i++) {
 			for (const KeyValue<StringName, FunctionInfo> &E : ShaderTypes::get_singleton()->get_functions(RSE::ShaderMode(i))) {
-				if ((current_function == E.key || E.key == "global" || E.key == "constants") && E.value.built_ins.has(p_identifier)) {
-					if (r_data_type) {
-						*r_data_type = E.value.built_ins[p_identifier].type;
+				if (current_function == E.key || E.key == "global" || E.key == "constants") {
+					if (const BuiltInInfo *bi = E.value.built_ins.getptr(p_identifier)) {
+						if (r_data_type) {
+							*r_data_type = bi->type;
+						}
+						if (r_is_const) {
+							*r_is_const = bi->constant;
+						}
+						if (r_type) {
+							*r_type = IDENTIFIER_BUILTIN_VAR;
+						}
+						return true;
 					}
-					if (r_is_const) {
-						*r_is_const = E.value.built_ins[p_identifier].constant;
-					}
-					if (r_type) {
-						*r_type = IDENTIFIER_BUILTIN_VAR;
-					}
-					return true;
 				}
 			}
 		}
 	} else {
-		if (p_function_info.built_ins.has(p_identifier)) {
+		if (const BuiltInInfo *bi = p_function_info.built_ins.getptr(p_identifier)) {
 			if (r_data_type) {
-				*r_data_type = p_function_info.built_ins[p_identifier].type;
+				*r_data_type = bi->type;
 			}
 			if (r_is_const) {
-				*r_is_const = p_function_info.built_ins[p_identifier].constant;
+				*r_is_const = bi->constant;
 			}
 			if (r_constant_values) {
-				*r_constant_values = p_function_info.built_ins[p_identifier].values;
+				*r_constant_values = bi->values;
 			}
 			if (r_type) {
 				*r_type = IDENTIFIER_BUILTIN_VAR;
@@ -1460,9 +1474,9 @@ bool ShaderLanguage::_find_identifier(const BlockNode *p_block, bool p_allow_rea
 		}
 	}
 
-	if (p_function_info.stage_functions.has(p_identifier)) {
+	if (const StageFunctionInfo *sf = p_function_info.stage_functions.getptr(p_identifier)) {
 		if (r_data_type) {
-			*r_data_type = p_function_info.stage_functions[p_identifier].return_type;
+			*r_data_type = sf->return_type;
 		}
 		if (r_is_const) {
 			*r_is_const = true;
@@ -1476,21 +1490,21 @@ bool ShaderLanguage::_find_identifier(const BlockNode *p_block, bool p_allow_rea
 	FunctionNode *function = nullptr;
 
 	while (p_block) {
-		if (p_block->variables.has(p_identifier)) {
+		if (const BlockNode::Variable *var = p_block->variables.getptr(p_identifier)) {
 			if (r_data_type) {
-				*r_data_type = p_block->variables[p_identifier].type;
+				*r_data_type = var->type;
 			}
 			if (r_is_const) {
-				*r_is_const = p_block->variables[p_identifier].is_const;
+				*r_is_const = var->is_const;
 			}
 			if (r_array_size) {
-				*r_array_size = p_block->variables[p_identifier].array_size;
+				*r_array_size = var->array_size;
 			}
 			if (r_struct_name) {
-				*r_struct_name = p_block->variables[p_identifier].struct_name;
+				*r_struct_name = var->struct_name;
 			}
-			if (r_constant_values && !p_block->variables[p_identifier].values.is_empty()) {
-				*r_constant_values = p_block->variables[p_identifier].values;
+			if (r_constant_values && !var->values.is_empty()) {
+				*r_constant_values = var->values;
 			}
 			if (r_type) {
 				*r_type = IDENTIFIER_LOCAL_VAR;
@@ -1533,12 +1547,12 @@ bool ShaderLanguage::_find_identifier(const BlockNode *p_block, bool p_allow_rea
 		}
 	}
 
-	if (shader->varyings.has(p_identifier)) {
+	if (const ShaderNode::Varying *varying = shader->varyings.getptr(p_identifier)) {
 		if (r_data_type) {
-			*r_data_type = shader->varyings[p_identifier].type;
+			*r_data_type = varying->type;
 		}
 		if (r_array_size) {
-			*r_array_size = shader->varyings[p_identifier].array_size;
+			*r_array_size = varying->array_size;
 		}
 		if (r_type) {
 			*r_type = IDENTIFIER_VARYING;
@@ -1546,12 +1560,12 @@ bool ShaderLanguage::_find_identifier(const BlockNode *p_block, bool p_allow_rea
 		return true;
 	}
 
-	if (shader->uniforms.has(p_identifier)) {
+	if (const ShaderNode::Uniform *uniform = shader->uniforms.getptr(p_identifier)) {
 		if (r_data_type) {
-			*r_data_type = shader->uniforms[p_identifier].type;
+			*r_data_type = uniform->type;
 		}
 		if (r_array_size) {
-			*r_array_size = shader->uniforms[p_identifier].array_size;
+			*r_array_size = uniform->array_size;
 		}
 		if (r_type) {
 			*r_type = IDENTIFIER_UNIFORM;
@@ -1559,21 +1573,21 @@ bool ShaderLanguage::_find_identifier(const BlockNode *p_block, bool p_allow_rea
 		return true;
 	}
 
-	if (shader->constants.has(p_identifier)) {
+	if (const ShaderNode::Constant *constant = shader->constants.getptr(p_identifier)) {
 		if (r_is_const) {
 			*r_is_const = true;
 		}
 		if (r_data_type) {
-			*r_data_type = shader->constants[p_identifier].type;
+			*r_data_type = constant->type;
 		}
 		if (r_array_size) {
-			*r_array_size = shader->constants[p_identifier].array_size;
+			*r_array_size = constant->array_size;
 		}
 		if (r_struct_name) {
-			*r_struct_name = shader->constants[p_identifier].struct_name;
+			*r_struct_name = constant->struct_name;
 		}
-		if (r_constant_values && shader->constants[p_identifier].initializer) {
-			Vector<Scalar> values = _get_node_values(p_block, p_function_info, shader->constants[p_identifier].initializer);
+		if (r_constant_values && constant->initializer) {
+			Vector<Scalar> values = _get_node_values(p_block, p_function_info, constant->initializer);
 			if (!values.is_empty()) {
 				*r_constant_values = values;
 			}
@@ -6573,8 +6587,8 @@ ShaderLanguage::Node *ShaderLanguage::_parse_expression(BlockNode *p_block, cons
 											varname = an->name;
 										}
 
-										if (shader->varyings.has(varname)) {
-											switch (shader->varyings[varname].stage) {
+										if (const ShaderNode::Varying *varying = shader->varyings.getptr(varname)) {
+											switch (varying->stage) {
 												case ShaderNode::Varying::STAGE_UNKNOWN:
 													if (is_out_arg) {
 														error = true;
@@ -6637,9 +6651,8 @@ ShaderLanguage::Node *ShaderLanguage::_parse_expression(BlockNode *p_block, cons
 												error = true;
 											} else if (shader->uniforms.has(varname)) {
 												error = true;
-											} else if (p_function_info.built_ins.has(varname)) {
-												BuiltInInfo info = p_function_info.built_ins[varname];
-												if (info.constant) {
+											} else if (const BuiltInInfo *info = p_function_info.built_ins.getptr(varname)) {
+												if (info->constant) {
 													error = true;
 												}
 											}
@@ -6661,9 +6674,8 @@ ShaderLanguage::Node *ShaderLanguage::_parse_expression(BlockNode *p_block, cons
 											varname = an->name;
 										}
 
-										if (shader->uniforms.has(varname)) {
+										if (ShaderNode::Uniform *u = shader->uniforms.getptr(varname)) {
 											//being sampler, this either comes from a uniform
-											ShaderNode::Uniform *u = &shader->uniforms[varname];
 											ERR_CONTINUE(u->type != call_function->arguments[i].type); //this should have been validated previously
 
 											if (RendererCompositor::get_singleton()->is_xr_enabled() && is_custom_func) {
@@ -6694,9 +6706,6 @@ ShaderLanguage::Node *ShaderLanguage::_parse_expression(BlockNode *p_block, cons
 											bool found = false;
 											for (int j = 0; j < base_function->arguments.size(); j++) {
 												if (base_function->arguments[j].name == varname) {
-													if (!base_function->arguments[j].tex_argument_connect.has(call_function->name)) {
-														base_function->arguments.write[j].tex_argument_connect[call_function->name] = HashSet<int>();
-													}
 													base_function->arguments.write[j].tex_argument_connect[call_function->name].insert(i);
 													found = true;
 													break;

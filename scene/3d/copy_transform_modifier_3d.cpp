@@ -90,6 +90,7 @@ void CopyTransformModifier3D::_get_property_list(List<PropertyInfo> *p_list) con
 	BoneConstraint3D::get_property_list(p_list);
 
 	LocalVector<PropertyInfo> props;
+	props.reserve(settings.size() * 6);
 
 	for (uint32_t i = 0; i < settings.size(); i++) {
 		String path = "settings/" + itos(i) + "/";
@@ -108,13 +109,20 @@ void CopyTransformModifier3D::_get_property_list(List<PropertyInfo> *p_list) con
 }
 
 void CopyTransformModifier3D::_validate_dynamic_prop(PropertyInfo &p_property) const {
-	PackedStringArray split = p_property.name.split("/");
-	if (split.size() > 2 && split[0] == "settings") {
-		int which = split[1].to_int();
+	const String &prop_name = p_property.name;
+	if (!prop_name.begins_with("settings/")) {
+		return;
+	}
+	const int slash2 = prop_name.find_char('/', 9);
+	if (slash2 == -1) {
+		return;
+	}
+	const int slash3 = prop_name.find_char('/', slash2 + 1);
+	const String field = slash3 == -1 ? prop_name.substr(slash2 + 1) : prop_name.substr(slash2 + 1, slash3 - slash2 - 1);
+	if (field.begins_with("global") || field.begins_with("relative")) {
+		const int which = prop_name.substr(9, slash2 - 9).to_int();
 		if (get_reference_type(which) != REFERENCE_TYPE_BONE) {
-			if (split[2].begins_with("global") || split[2].begins_with("relative")) {
-				p_property.usage = PROPERTY_USAGE_NONE;
-			}
+			p_property.usage = PROPERTY_USAGE_NONE;
 		}
 	}
 }
@@ -439,22 +447,29 @@ void CopyTransformModifier3D::_process_constraint_by_node(int p_index, Skeleton3
 
 void CopyTransformModifier3D::_process_copy(int p_index, Skeleton3D *p_skeleton, int p_apply_bone, const Transform3D &p_destination, float p_amount) {
 	CopyTransform3DSetting *setting = static_cast<CopyTransform3DSetting *>(settings[p_index]);
+	if (setting->copy_flags.is_empty()) {
+		return;
+	}
 
-	Transform3D destination = p_destination;
-	Vector3 dest_pos = destination.origin;
-	Quaternion dest_rot = destination.basis.get_rotation_quaternion();
-	Vector3 dest_scl = destination.basis.get_scale();
+	Transform3D destination;
+	Vector3 dest_pos = p_destination.origin;
+	Quaternion dest_rot = p_destination.basis.get_rotation_quaternion();
+	Vector3 dest_scl = p_destination.basis.get_scale();
+
+	const int axis_flags_int = static_cast<int>(setting->axis_flags);
 
 	// Mask pos and scale.
-	for (int i = 0; i < 3; i++) {
-		if (!setting->axis_flags.has_flag(static_cast<AxisFlag>(1 << i))) {
-			dest_pos[i] = 0.0;
-			dest_scl[i] = 1.0;
+	if (axis_flags_int != AXIS_FLAG_ALL) {
+		for (int i = 0; i < 3; i++) {
+			if (!setting->axis_flags.has_flag(static_cast<AxisFlag>(1 << i))) {
+				dest_pos[i] = 0.0;
+				dest_scl[i] = 1.0;
+			}
 		}
 	}
 
 	// Mask rot.
-	switch (static_cast<int>(setting->axis_flags)) {
+	switch (axis_flags_int) {
 		case 0: {
 			dest_rot = Quaternion();
 		} break;
@@ -487,12 +502,14 @@ void CopyTransformModifier3D::_process_copy(int p_index, Skeleton3D *p_skeleton,
 	}
 
 	// Process inversion.
-	for (int i = 0; i < 3; i++) {
-		AxisFlag axis = static_cast<AxisFlag>(1 << i);
-		if (setting->axis_flags.has_flag(axis) && setting->invert_flags.has_flag(axis)) {
-			dest_pos[i] *= -1;
-			dest_rot[i] *= -1;
-			dest_scl[i] = 1.0 / dest_scl[i];
+	if (!setting->invert_flags.is_empty()) {
+		for (int i = 0; i < 3; i++) {
+			AxisFlag axis = static_cast<AxisFlag>(1 << i);
+			if (setting->axis_flags.has_flag(axis) && setting->invert_flags.has_flag(axis)) {
+				dest_pos[i] *= -1;
+				dest_rot[i] *= -1;
+				dest_scl[i] = 1.0 / dest_scl[i];
+			}
 		}
 	}
 	dest_rot.normalize();

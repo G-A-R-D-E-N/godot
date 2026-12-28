@@ -70,9 +70,11 @@ void main() {
 	uint mip_level = 0;
 #ifndef USE_TEXTURE_ARRAY
 	uint res = BASE_RESOLUTION;
-	while ((id.x >= (res * res)) && (res > 1)) {
-		id.x -= res * res;
+	uint res2 = res * res;
+	while ((id.x >= res2) && (res > 1)) {
+		id.x -= res2;
 		res = res >> 1;
+		res2 >>= 2;
 		mip_level++;
 	}
 #else // Using Texture Arrays so all levels are the same resolution
@@ -86,7 +88,7 @@ void main() {
 	id.y = id.x / res;
 	id.x -= id.y * res;
 
-	vec2 inv_res = 1.0 / vec2(res);
+	float inv_res = 1.0 / float(res);
 	vec3 dir = oct_to_vec3_with_border((vec2(id.xy) + vec2(0.5)) * inv_res, params.border_size.y);
 	vec3 adir = abs(dir);
 	vec3 frameZ = dir;
@@ -101,21 +103,18 @@ void main() {
 		const float lowerBound = 0.57735;
 		float frameweight = (max(adir[otherAxis0], adir[otherAxis1]) - lowerBound) * (1.0 / (1.0 - lowerBound));
 		if (frameweight > 0.0) {
-			vec3 UpVector;
-			switch (axis) {
-				case 0:
-					UpVector = vec3(1, 0, 0);
-					break;
-				case 1:
-					UpVector = vec3(0, 1, 0);
-					break;
-				default:
-					UpVector = vec3(0, 0, 1);
-					break;
+			vec3 frameX;
+			vec3 frameY;
+			if (axis == 0) {
+				frameX = normalize(vec3(0.0, -frameZ.z, frameZ.y));
+				frameY = vec3(frameZ.y * frameX.z - frameZ.z * frameX.y, -frameZ.x * frameX.z, frameZ.x * frameX.y);
+			} else if (axis == 1) {
+				frameX = normalize(vec3(frameZ.z, 0.0, -frameZ.x));
+				frameY = vec3(frameZ.y * frameX.z, frameZ.z * frameX.x - frameZ.x * frameX.z, -frameZ.y * frameX.x);
+			} else {
+				frameX = normalize(vec3(-frameZ.y, frameZ.x, 0.0));
+				frameY = vec3(-frameZ.z * frameX.y, frameZ.z * frameX.x, frameZ.x * frameX.y - frameZ.y * frameX.x);
 			}
-
-			vec3 frameX = normalize(cross(UpVector, frameZ));
-			vec3 frameY = cross(frameZ, frameX);
 
 			float Nx = dir[otherAxis0];
 			float Ny = dir[otherAxis1];
@@ -154,22 +153,21 @@ void main() {
 			float phi2 = phi * phi;
 
 			vec4 axis_color = vec4(0.0);
-			uint coeff_mip_level = min(mip_level, 5);
 			for (int iSuperTap = 0; iSuperTap < NUM_TAPS / 4; iSuperTap++) {
 				const int index = (NUM_TAPS / 4) * axis + iSuperTap;
 
 #ifdef USE_HIGH_QUALITY
-				vec4 coeffsDir0 = data.coeffs[coeff_mip_level][0][0][index] + data.coeffs[coeff_mip_level][0][1][index] * theta2 + data.coeffs[coeff_mip_level][0][2][index] * phi2;
-				vec4 coeffsDir1 = data.coeffs[coeff_mip_level][1][0][index] + data.coeffs[coeff_mip_level][1][1][index] * theta2 + data.coeffs[coeff_mip_level][1][2][index] * phi2;
-				vec4 coeffsDir2 = data.coeffs[coeff_mip_level][2][0][index] + data.coeffs[coeff_mip_level][2][1][index] * theta2 + data.coeffs[coeff_mip_level][2][2][index] * phi2;
-				vec4 coeffsLevel = data.coeffs[coeff_mip_level][3][0][index] + data.coeffs[coeff_mip_level][3][1][index] * theta2 + data.coeffs[coeff_mip_level][3][2][index] * phi2;
-				vec4 coeffsWeight = data.coeffs[coeff_mip_level][4][0][index] + data.coeffs[coeff_mip_level][4][1][index] * theta2 + data.coeffs[coeff_mip_level][4][2][index] * phi2;
+				vec4 coeffsDir0 = data.coeffs[mip_level][0][0][index] + data.coeffs[mip_level][0][1][index] * theta2 + data.coeffs[mip_level][0][2][index] * phi2;
+				vec4 coeffsDir1 = data.coeffs[mip_level][1][0][index] + data.coeffs[mip_level][1][1][index] * theta2 + data.coeffs[mip_level][1][2][index] * phi2;
+				vec4 coeffsDir2 = data.coeffs[mip_level][2][0][index] + data.coeffs[mip_level][2][1][index] * theta2 + data.coeffs[mip_level][2][2][index] * phi2;
+				vec4 coeffsLevel = data.coeffs[mip_level][3][0][index] + data.coeffs[mip_level][3][1][index] * theta2 + data.coeffs[mip_level][3][2][index] * phi2;
+				vec4 coeffsWeight = data.coeffs[mip_level][4][0][index] + data.coeffs[mip_level][4][1][index] * theta2 + data.coeffs[mip_level][4][2][index] * phi2;
 #else
-				vec4 coeffsDir0 = data.coeffs[coeff_mip_level][0][index];
-				vec4 coeffsDir1 = data.coeffs[coeff_mip_level][1][index];
-				vec4 coeffsDir2 = data.coeffs[coeff_mip_level][2][index];
-				vec4 coeffsLevel = data.coeffs[coeff_mip_level][3][index];
-				vec4 coeffsWeight = data.coeffs[coeff_mip_level][4][index];
+				vec4 coeffsDir0 = data.coeffs[mip_level][0][index];
+				vec4 coeffsDir1 = data.coeffs[mip_level][1][index];
+				vec4 coeffsDir2 = data.coeffs[mip_level][2][index];
+				vec4 coeffsLevel = data.coeffs[mip_level][3][index];
+				vec4 coeffsWeight = data.coeffs[mip_level][4][index];
 #endif
 
 				for (int iSubTap = 0; iSubTap < 4; iSubTap++) {
@@ -183,15 +181,20 @@ void main() {
 					}
 #ifdef USE_HIGH_QUALITY
 					sample_dir *= 1.0 / max_comp;
-					sample_level += 0.75 * log2(dot(sample_dir, sample_dir));
+					float sd_len2 = dot(sample_dir, sample_dir);
+					sample_level += 0.75 * log2(sd_len2);
 #endif
 
 #ifndef USE_TEXTURE_ARRAY
 					sample_level += mip_bias;
 #endif
-					vec2 sample_uv = vec3_to_oct_with_border(sample_dir, params.border_size);
+#ifdef USE_HIGH_QUALITY
+					vec2 sample_uv = vec3_to_oct_with_border(sample_dir * inversesqrt(sd_len2), params.border_size);
+#else
+					vec2 sample_uv = vec3_to_oct_with_border(normalize(sample_dir), params.border_size);
+#endif
 					vec3 tap = textureLod(source_octmap, sample_uv, sample_level).rgb;
-					if (!any(isnan(tap)) && !any(isinf(tap))) {
+					if (all(notEqual(floatBitsToUint(tap) & uvec3(0x7F800000u), uvec3(0x7F800000u)))) {
 						axis_color.rgb += tap * sample_weight;
 						axis_color.a += sample_weight;
 					}
@@ -201,12 +204,12 @@ void main() {
 		}
 	}
 
-	vec3 filtered = color.a > 1e-6 ? color.rgb * (1.0 / color.a) : vec3(0.0);
-	filtered = (any(isnan(filtered)) || any(isinf(filtered))) ? vec3(0.0) : clamp(filtered, vec3(0.0), vec3(65000.0));
+	vec3 filtered = color.a > 1e-6 ? color.rgb / color.a : vec3(0.0);
+	filtered = any(equal(floatBitsToUint(filtered) & uvec3(0x7F800000u), uvec3(0x7F800000u))) ? vec3(0.0) : clamp(filtered, vec3(0.0), vec3(65000.0));
 	color = vec4(filtered, 1.0);
 
 #ifdef USE_TEXTURE_ARRAY
-	id.xy *= uvec2(2, 2);
+	id.xy <<= 1u;
 #endif
 
 #ifdef USE_TEXTURE_ARRAY

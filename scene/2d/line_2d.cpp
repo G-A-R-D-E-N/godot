@@ -41,14 +41,16 @@ Line2D::Line2D() {
 
 #ifdef DEBUG_ENABLED
 Rect2 Line2D::_edit_get_rect() const {
-	if (_points.is_empty()) {
+	const int count = _points.size();
+	if (count == 0) {
 		return Rect2(0, 0, 0, 0);
 	}
-	Vector2 min = _points[0];
+	const Vector2 *points = _points.ptr();
+	Vector2 min = points[0];
 	Vector2 max = min;
-	for (int i = 1; i < _points.size(); i++) {
-		min = min.min(_points[i]);
-		max = max.max(_points[i]);
+	for (int i = 1; i < count; i++) {
+		min = min.min(points[i]);
+		max = max.max(points[i]);
 	}
 	return Rect2(min, max - min).grow(_width);
 }
@@ -59,17 +61,22 @@ bool Line2D::_edit_use_rect() const {
 
 bool Line2D::_edit_is_selected_on_click(const Point2 &p_point, double p_tolerance) const {
 	const real_t d = _width / 2 + p_tolerance;
+	if (d < 0) {
+		return false;
+	}
+	const real_t d_sq = d * d;
+	const int count = _points.size();
 	const Vector2 *points = _points.ptr();
-	for (int i = 0; i < _points.size() - 1; i++) {
+	for (int i = 0; i < count - 1; i++) {
 		Vector2 p = Geometry2D::get_closest_point_to_segment(p_point, points[i], points[i + 1]);
-		if (p_point.distance_to(p) <= d) {
+		if (p_point.distance_squared_to(p) <= d_sq) {
 			return true;
 		}
 	}
 	// Closing segment between the first and last point.
-	if (_closed && _points.size() > 2) {
-		Vector2 p = Geometry2D::get_closest_point_to_segment(p_point, points[0], points[_points.size() - 1]);
-		if (p_point.distance_to(p) <= d) {
+	if (_closed && count > 2) {
+		Vector2 p = Geometry2D::get_closest_point_to_segment(p_point, points[0], points[count - 1]);
+		if (p_point.distance_squared_to(p) <= d_sq) {
 			return true;
 		}
 	}

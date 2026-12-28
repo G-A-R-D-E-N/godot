@@ -76,25 +76,11 @@ params;
 
 vec3 linear_to_srgb(vec3 color) {
 	const vec3 a = vec3(0.055f);
-	return mix((vec3(1.0f) + a) * pow(color.rgb, vec3(1.0f / 2.4f)) - a, 12.92f * color.rgb, lessThan(color.rgb, vec3(0.0031308f)));
+	return mix((vec3(1.0f) + a) * exp2(log2(max(color.rgb, vec3(0.0031308f))) * vec3(1.0f / 2.4f)) - a, 12.92f * color.rgb, lessThan(color.rgb, vec3(0.0031308f)));
 }
 
 vec3 srgb_to_linear(vec3 color) {
-	return mix(pow((color.rgb + vec3(0.055)) * (1.0 / (1.0 + 0.055)), vec3(2.4)), color.rgb * (1.0 / 12.92), lessThan(color.rgb, vec3(0.04045)));
-}
-
-void SMAAMovc(bvec2 cond, inout vec2 variable, vec2 value) {
-	if (cond.x) {
-		variable.x = value.x;
-	}
-	if (cond.y) {
-		variable.y = value.y;
-	}
-}
-
-void SMAAMovc(bvec4 cond, inout vec4 variable, vec4 value) {
-	SMAAMovc(cond.xy, variable.xy, value.xy);
-	SMAAMovc(cond.zw, variable.zw, value.zw);
+	return mix(exp2(log2(max((color.rgb + vec3(0.055)) * (1.0 / (1.0 + 0.055)), vec3(1e-6))) * vec3(2.4)), color.rgb * (1.0 / 12.92), lessThan(color.rgb, vec3(0.04045)));
 }
 
 // From https://alex.vlachos.com/graphics/Alex_Vlachos_Advanced_VR_Rendering_GDC2015.pdf
@@ -102,7 +88,7 @@ void SMAAMovc(bvec4 cond, inout vec4 variable, vec4 value) {
 // NOTE: `frag_coord` is in pixels (i.e. not normalized UV).
 // This dithering must be applied after encoding changes (linear/nonlinear) have been applied
 // as the final step before quantization from floating point to integer values.
-vec3 screen_space_dither(vec2 frag_coord, float bit_alignment_diviser) {
+vec3 screen_space_dither(vec2 frag_coord, float inv_bit_alignment_diviser) {
 	// Iestyn's RGB dither (7 asm instructions) from Portal 2 X360, slightly modified for VR.
 	// Removed the time component to avoid passing time into this shader.
 	vec3 dither = vec3(dot(vec2(171.0, 231.0), frag_coord));
@@ -110,7 +96,7 @@ vec3 screen_space_dither(vec2 frag_coord, float bit_alignment_diviser) {
 
 	// Subtract 0.5 to avoid slightly brightening the whole viewport.
 	// Use a dither strength of 100% rather than the 37.5% suggested by the original source.
-	return (dither.rgb - 0.5) * (1.0 / bit_alignment_diviser);
+	return (dither.rgb - 0.5) * inv_bit_alignment_diviser;
 }
 
 void main() {
@@ -137,6 +123,6 @@ void main() {
 	}
 	if (bool(params.use_debanding)) {
 		// Divide by 255 to align to 8-bit quantization.
-		out_color.rgb += screen_space_dither(gl_FragCoord.xy, 255.0);
+		out_color.rgb += screen_space_dither(gl_FragCoord.xy, 1.0 / 255.0);
 	}
 }

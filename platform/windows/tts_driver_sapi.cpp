@@ -39,15 +39,16 @@ void __stdcall TTSDriverSAPI::speech_event_callback(WPARAM wParam, LPARAM lParam
 	SPEVENT event;
 	while (singleton->synth->GetEvents(1, &event, nullptr) == S_OK) {
 		uint32_t stream_num = (uint32_t)event.ulStreamNum;
-		if (singleton->ids.has(stream_num)) {
+		if (const UTData *ut = singleton->ids.getptr(stream_num)) {
 			if (event.eEventId == SPEI_START_INPUT_STREAM) {
-				DisplayServer::get_singleton()->tts_post_utterance_event(DisplayServerEnums::TTS_UTTERANCE_STARTED, singleton->ids[stream_num].id);
+				DisplayServer::get_singleton()->tts_post_utterance_event(DisplayServerEnums::TTS_UTTERANCE_STARTED, ut->id);
 			} else if (event.eEventId == SPEI_END_INPUT_STREAM) {
-				DisplayServer::get_singleton()->tts_post_utterance_event(DisplayServerEnums::TTS_UTTERANCE_ENDED, singleton->ids[stream_num].id);
+				int64_t ut_id = ut->id;
 				singleton->ids.erase(stream_num);
 				singleton->update_requested = true;
+				DisplayServer::get_singleton()->tts_post_utterance_event(DisplayServerEnums::TTS_UTTERANCE_ENDED, ut_id);
 			} else if (event.eEventId == SPEI_WORD_BOUNDARY) {
-				const Char16String &string = singleton->ids[stream_num].string;
+				const Char16String &string = ut->string;
 				int pos = 0;
 				for (int i = 0; i < MIN(event.lParam, string.length()); i++) {
 					char16_t c = string[i];
@@ -56,7 +57,7 @@ void __stdcall TTSDriverSAPI::speech_event_callback(WPARAM wParam, LPARAM lParam
 					}
 					pos++;
 				}
-				DisplayServer::get_singleton()->tts_post_utterance_event(DisplayServerEnums::TTS_UTTERANCE_BOUNDARY, singleton->ids[stream_num].id, pos - singleton->ids[stream_num].offset);
+				DisplayServer::get_singleton()->tts_post_utterance_event(DisplayServerEnums::TTS_UTTERANCE_BOUNDARY, ut->id, pos - ut->offset);
 			}
 		}
 	}
@@ -236,9 +237,10 @@ void TTSDriverSAPI::stop() {
 	SPVOICESTATUS status;
 	synth->GetStatus(&status, nullptr);
 	uint32_t current_stream = (uint32_t)status.ulCurrentStream;
-	if (ids.has(current_stream)) {
-		DisplayServer::get_singleton()->tts_post_utterance_event(DisplayServerEnums::TTS_UTTERANCE_CANCELED, ids[current_stream].id);
+	if (const UTData *ut = ids.getptr(current_stream)) {
+		int64_t ut_id = ut->id;
 		ids.erase(current_stream);
+		DisplayServer::get_singleton()->tts_post_utterance_event(DisplayServerEnums::TTS_UTTERANCE_CANCELED, ut_id);
 	}
 	for (TTSUtterance &message : queue) {
 		DisplayServer::get_singleton()->tts_post_utterance_event(DisplayServerEnums::TTS_UTTERANCE_CANCELED, message.id);

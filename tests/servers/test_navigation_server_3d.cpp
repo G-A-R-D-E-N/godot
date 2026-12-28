@@ -37,6 +37,10 @@ TEST_FORCE_LINK(test_navigation_server_3d)
 #ifdef MODULE_NAVIGATION_3D_ENABLED
 
 #include "core/object/callable_mp.h"
+#include "core/object/worker_thread_pool.h"
+#include "core/os/os.h"
+#include "core/os/thread.h"
+#include "core/templates/safe_refcount.h"
 #include "scene/3d/mesh_instance_3d.h"
 #include "scene/main/scene_tree.h"
 #include "scene/main/window.h"
@@ -851,6 +855,89 @@ TEST_SUITE("[Navigation3D]") {
 		source_path.write[6] = Vector3(2.0, 2.0, 5.0);
 		Vector<Vector3> simplified_path = NavigationServer3D::get_singleton()->simplify_path(source_path, simplify_epsilon);
 		CHECK_EQ(simplified_path.size(), 4);
+	}
+
+	TEST_CASE("[NavigationServer3D] Destroying region with queued async build should not wait behind busy workers") {
+		WorkerThreadPool *pool = WorkerThreadPool::get_singleton();
+		const int thread_count = pool ? pool->get_thread_count() : 0;
+		if (thread_count <= 0) {
+			return;
+		}
+
+		struct PoolBlocker {
+			SafeNumeric<int> started;
+			SafeFlag release;
+			SafeFlag done;
+			SafeFlag timed_out;
+
+			static void block_worker(void *p_arg) {
+				PoolBlocker *state = static_cast<PoolBlocker *>(p_arg);
+				state->started.increment();
+				while (!state->release.is_set()) {
+					OS::get_singleton()->delay_usec(200);
+				}
+			}
+
+			static void watchdog_thread(void *p_arg) {
+				PoolBlocker *state = static_cast<PoolBlocker *>(p_arg);
+				const uint64_t deadline = OS::get_singleton()->get_ticks_usec() + 5000000;
+				while (!state->done.is_set()) {
+					if (OS::get_singleton()->get_ticks_usec() >= deadline) {
+						state->timed_out.set();
+						state->release.set();
+						return;
+					}
+					OS::get_singleton()->delay_usec(1000);
+				}
+			}
+		};
+
+		PoolBlocker blocker;
+		Vector<WorkerThreadPool::TaskID> blocker_tasks;
+		blocker_tasks.resize(thread_count);
+		for (int i = 0; i < thread_count; i++) {
+			blocker_tasks.write[i] = pool->add_native_task(&PoolBlocker::block_worker, &blocker, true, SNAME("NavRegionTestBlocker"));
+		}
+
+		const uint64_t start_deadline = OS::get_singleton()->get_ticks_usec() + 5000000;
+		while (blocker.started.get() < thread_count && OS::get_singleton()->get_ticks_usec() < start_deadline) {
+			OS::get_singleton()->delay_usec(200);
+		}
+		CHECK_EQ(blocker.started.get(), thread_count);
+
+		Thread watchdog;
+		watchdog.start(&PoolBlocker::watchdog_thread, &blocker);
+
+		NavigationServer3D *navigation_server = NavigationServer3D::get_singleton();
+		RID map = navigation_server->map_create();
+		RID region = navigation_server->region_create();
+		navigation_server->map_set_active(map, true);
+		navigation_server->region_set_map(region, map);
+
+		Ref<NavigationMesh> navmesh;
+		navmesh.instantiate();
+		navmesh->set_vertices({ Vector3(0, 0, 0), Vector3(10, 0, 0), Vector3(0, 0, 10) });
+		navmesh->add_polygon({ 0, 1, 2 });
+		navigation_server->region_set_navigation_mesh(region, navmesh);
+		navigation_server->physics_process(0.0);
+
+		navigation_server->free_rid(region);
+		navigation_server->physics_process(0.0);
+
+		blocker.done.set();
+		const bool destroyed_without_waiting = !blocker.release.is_set() && !blocker.timed_out.is_set();
+
+		blocker.release.set();
+		for (int i = 0; i < thread_count; i++) {
+			pool->wait_for_task_completion(blocker_tasks[i]);
+		}
+		watchdog.wait_to_finish();
+
+		navigation_server->free_rid(map);
+		navigation_server->physics_process(0.0);
+
+		CHECK(destroyed_without_waiting);
+		CHECK_FALSE(blocker.timed_out.is_set());
 	}
 }
 

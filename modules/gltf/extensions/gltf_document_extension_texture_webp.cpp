@@ -56,16 +56,19 @@ String GLTFDocumentExtensionTextureWebP::get_image_file_extension() {
 }
 
 Error GLTFDocumentExtensionTextureWebP::parse_texture_json(Ref<GLTFState> p_state, const Dictionary &p_texture_json, Ref<GLTFTexture> r_gltf_texture) {
-	if (!p_texture_json.has("extensions")) {
+	const Variant *ext_var = p_texture_json.getptr("extensions");
+	if (!ext_var) {
 		return OK;
 	}
-	const Dictionary &extensions = p_texture_json["extensions"];
-	if (!extensions.has("EXT_texture_webp")) {
+	const Dictionary extensions = *ext_var;
+	const Variant *webp_var = extensions.getptr("EXT_texture_webp");
+	if (!webp_var) {
 		return OK;
 	}
-	const Dictionary &texture_webp = extensions["EXT_texture_webp"];
-	ERR_FAIL_COND_V(!texture_webp.has("source"), ERR_PARSE_ERROR);
-	r_gltf_texture->set_src_image(texture_webp["source"]);
+	const Dictionary texture_webp = *webp_var;
+	const Variant *src_var = texture_webp.getptr("source");
+	ERR_FAIL_NULL_V(src_var, ERR_PARSE_ERROR);
+	r_gltf_texture->set_src_image(*src_var);
 	return OK;
 }
 

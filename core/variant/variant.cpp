@@ -2247,9 +2247,14 @@ Variant::operator PackedVector4Array() const {
 Variant::operator Vector<::RID>() const {
 	Array va = operator Array();
 	Vector<::RID> rids;
-	rids.resize(va.size());
-	for (int i = 0; i < rids.size(); i++) {
-		rids.write[i] = va[i];
+	int va_size = va.size();
+	if (va_size == 0) {
+		return rids;
+	}
+	rids.resize(va_size);
+	::RID *w = rids.ptrw();
+	for (int i = 0; i < va_size; i++) {
+		w[i] = va[i];
 	}
 	return rids;
 }
@@ -2312,9 +2317,14 @@ Variant::operator Vector<StringName>() const {
 	PackedStringArray from = operator PackedStringArray();
 	Vector<StringName> to;
 	int len = from.size();
+	if (len == 0) {
+		return to;
+	}
 	to.resize(len);
+	StringName *w = to.ptrw();
+	const String *r = from.ptr();
 	for (int i = 0; i < len; i++) {
-		to.write[i] = from[i];
+		w[i] = r[i];
 	}
 	return to;
 }
@@ -2676,9 +2686,13 @@ Variant::Variant(const Vector<Variant> &p_array) {
 Variant::Variant(const Vector<StringName> &p_array) {
 	PackedStringArray v;
 	int len = p_array.size();
-	v.resize(len);
-	for (int i = 0; i < len; i++) {
-		v.set(i, p_array[i]);
+	if (len > 0) {
+		v.resize(len);
+		String *w = v.ptrw();
+		const StringName *r = p_array.ptr();
+		for (int i = 0; i < len; i++) {
+			w[i] = r[i];
+		}
 	}
 	*this = v;
 }
@@ -3586,12 +3600,14 @@ String Variant::get_callable_error_text(const Callable &p_callable, const Varian
 		return "Callable unbinds " + itos(args_unbound) + " arguments, but called with " + itos(p_argcount);
 	} else {
 		Vector<const Variant *> argptrs;
-		argptrs.resize(p_argcount - args_unbound + binds.size());
+		const int total_args = p_argcount - args_unbound + binds.size();
+		argptrs.resize(total_args);
+		const Variant **argptrs_ptr = total_args > 0 ? argptrs.ptrw() : nullptr;
 		for (int i = 0; i < p_argcount - args_unbound; i++) {
-			argptrs.write[i] = p_argptrs[i];
+			argptrs_ptr[i] = p_argptrs[i];
 		}
 		for (int i = 0; i < binds.size(); i++) {
-			argptrs.write[i + p_argcount - args_unbound] = &binds[i];
+			argptrs_ptr[i + p_argcount - args_unbound] = &binds[i];
 		}
 		return get_call_error_text(p_callable.get_object(), p_callable.get_method(), (const Variant **)argptrs.ptr(), argptrs.size(), p_ce);
 	}

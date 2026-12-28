@@ -103,8 +103,15 @@ void Reverb::process(float *p_src, float *p_dst, int p_frames) {
 
 	for (int i = 0; i < MAX_COMBS; i++) {
 		Comb &c = comb[i];
+		if (c.size <= 0 || c.buffer == nullptr) {
+			continue;
+		}
 
 		int size_limit = c.size - std::rint((float)c.extra_spread_frames * (1.0 - params.extra_spread));
+		size_limit = CLAMP(size_limit, 1, c.size);
+		if (c.pos < 0 || c.pos >= size_limit) {
+			c.pos = 0;
+		}
 		for (int j = 0; j < p_frames; j++) {
 			if (c.pos >= size_limit) { //reset this now just in case
 				c.pos = 0;
@@ -154,7 +161,14 @@ void Reverb::process(float *p_src, float *p_dst, int p_frames) {
 
 	for (int i = 0; i < MAX_ALLPASS; i++) {
 		AllPass &a = allpass[i];
+		if (a.size <= 0 || a.buffer == nullptr) {
+			continue;
+		}
 		int size_limit = a.size - std::rint((float)a.extra_spread_frames * (1.0 - params.extra_spread));
+		size_limit = CLAMP(size_limit, 1, a.size);
+		if (a.pos < 0 || a.pos >= size_limit) {
+			a.pos = 0;
+		}
 
 		for (int j = 0; j < p_frames; j++) {
 			if (a.pos >= size_limit) {
@@ -176,7 +190,10 @@ void Reverb::process(float *p_src, float *p_dst, int p_frames) {
 }
 
 void Reverb::set_room_size(float p_size) {
-	params.room_size = p_size;
+	if (!Math::is_finite(p_size)) {
+		return;
+	}
+	params.room_size = CLAMP(p_size, 0.0f, 1.0f);
 	update_parameters();
 }
 
@@ -212,7 +229,10 @@ void Reverb::set_highpass(float p_frq) {
 }
 
 void Reverb::set_extra_spread(float p_spread) {
-	params.extra_spread = p_spread;
+	if (!Math::is_finite(p_spread)) {
+		return;
+	}
+	params.extra_spread = CLAMP(p_spread, 0.0f, 1.0f);
 }
 
 void Reverb::set_mix_rate(float p_mix_rate) {

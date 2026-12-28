@@ -386,8 +386,8 @@ void CollisionObject3D::_update_debug_shapes() {
 	}
 
 	for (const uint32_t &shapedata_idx : debug_shapes_to_update) {
-		if (shapes.has(shapedata_idx)) {
-			ShapeData &shapedata = shapes[shapedata_idx];
+		if (RBMap<uint32_t, ShapeData>::Element *E = shapes.find(shapedata_idx)) {
+			ShapeData &shapedata = E->value();
 			ShapeData::ShapeBase *shape_bases = shapedata.shapes.ptrw();
 			for (int i = 0; i < shapedata.shapes.size(); i++) {
 				ShapeData::ShapeBase &s = shape_bases[i];
@@ -559,9 +559,10 @@ void CollisionObject3D::remove_shape_owner(uint32_t owner) {
 }
 
 void CollisionObject3D::shape_owner_set_disabled(uint32_t p_owner, bool p_disabled) {
-	ERR_FAIL_COND(!shapes.has(p_owner));
+	RBMap<uint32_t, ShapeData>::Element *E = shapes.find(p_owner);
+	ERR_FAIL_NULL(E);
 
-	ShapeData &sd = shapes[p_owner];
+	ShapeData &sd = E->value();
 	if (sd.disabled == p_disabled) {
 		return;
 	}
@@ -578,9 +579,10 @@ void CollisionObject3D::shape_owner_set_disabled(uint32_t p_owner, bool p_disabl
 }
 
 bool CollisionObject3D::is_shape_owner_disabled(uint32_t p_owner) const {
-	ERR_FAIL_COND_V(!shapes.has(p_owner), false);
+	const RBMap<uint32_t, ShapeData>::Element *E = shapes.find(p_owner);
+	ERR_FAIL_NULL_V(E, false);
 
-	return shapes[p_owner].disabled;
+	return E->value().disabled;
 }
 
 void CollisionObject3D::get_shape_owners(List<uint32_t> *r_owners) {
@@ -591,17 +593,25 @@ void CollisionObject3D::get_shape_owners(List<uint32_t> *r_owners) {
 
 PackedInt32Array CollisionObject3D::_get_shape_owners() {
 	PackedInt32Array ret;
+	const int count = shapes.size();
+	if (count == 0) {
+		return ret;
+	}
+	ERR_FAIL_COND_V(ret.resize(count) != OK, PackedInt32Array());
+	int32_t *w = ret.ptrw();
+	int idx = 0;
 	for (const KeyValue<uint32_t, ShapeData> &E : shapes) {
-		ret.push_back(E.key);
+		w[idx++] = E.key;
 	}
 
 	return ret;
 }
 
 void CollisionObject3D::shape_owner_set_transform(uint32_t p_owner, const Transform3D &p_transform) {
-	ERR_FAIL_COND(!shapes.has(p_owner));
+	RBMap<uint32_t, ShapeData>::Element *E = shapes.find(p_owner);
+	ERR_FAIL_NULL(E);
 
-	ShapeData &sd = shapes[p_owner];
+	ShapeData &sd = E->value();
 	sd.xform = p_transform;
 	for (int i = 0; i < sd.shapes.size(); i++) {
 		if (area) {
@@ -614,22 +624,25 @@ void CollisionObject3D::shape_owner_set_transform(uint32_t p_owner, const Transf
 	_update_shape_data(p_owner);
 }
 Transform3D CollisionObject3D::shape_owner_get_transform(uint32_t p_owner) const {
-	ERR_FAIL_COND_V(!shapes.has(p_owner), Transform3D());
+	const RBMap<uint32_t, ShapeData>::Element *E = shapes.find(p_owner);
+	ERR_FAIL_NULL_V(E, Transform3D());
 
-	return shapes[p_owner].xform;
+	return E->value().xform;
 }
 
 Object *CollisionObject3D::shape_owner_get_owner(uint32_t p_owner) const {
-	ERR_FAIL_COND_V(!shapes.has(p_owner), nullptr);
+	const RBMap<uint32_t, ShapeData>::Element *E = shapes.find(p_owner);
+	ERR_FAIL_NULL_V(E, nullptr);
 
-	return ObjectDB::get_instance(shapes[p_owner].owner_id);
+	return ObjectDB::get_instance(E->value().owner_id);
 }
 
 void CollisionObject3D::shape_owner_add_shape(uint32_t p_owner, RequiredParam<Shape3D> p_shape) {
-	ERR_FAIL_COND(!shapes.has(p_owner));
+	RBMap<uint32_t, ShapeData>::Element *E = shapes.find(p_owner);
+	ERR_FAIL_NULL(E);
 	EXTRACT_PARAM_OR_FAIL(shape, p_shape);
 
-	ShapeData &sd = shapes[p_owner];
+	ShapeData &sd = E->value();
 	ShapeData::ShapeBase s;
 	s.index = total_subshapes;
 	s.shape = shape;
@@ -648,31 +661,38 @@ void CollisionObject3D::shape_owner_add_shape(uint32_t p_owner, RequiredParam<Sh
 }
 
 int CollisionObject3D::shape_owner_get_shape_count(uint32_t p_owner) const {
-	ERR_FAIL_COND_V(!shapes.has(p_owner), 0);
+	const RBMap<uint32_t, ShapeData>::Element *E = shapes.find(p_owner);
+	ERR_FAIL_NULL_V(E, 0);
 
-	return shapes[p_owner].shapes.size();
+	return E->value().shapes.size();
 }
 
 Ref<Shape3D> CollisionObject3D::shape_owner_get_shape(uint32_t p_owner, int p_shape) const {
-	ERR_FAIL_COND_V(!shapes.has(p_owner), Ref<Shape3D>());
-	ERR_FAIL_INDEX_V(p_shape, shapes[p_owner].shapes.size(), Ref<Shape3D>());
+	const RBMap<uint32_t, ShapeData>::Element *E = shapes.find(p_owner);
+	ERR_FAIL_NULL_V(E, Ref<Shape3D>());
+	const Vector<ShapeData::ShapeBase> &owner_shapes = E->value().shapes;
+	ERR_FAIL_INDEX_V(p_shape, owner_shapes.size(), Ref<Shape3D>());
 
-	return shapes[p_owner].shapes[p_shape].shape;
+	return owner_shapes[p_shape].shape;
 }
 
 int CollisionObject3D::shape_owner_get_shape_index(uint32_t p_owner, int p_shape) const {
-	ERR_FAIL_COND_V(!shapes.has(p_owner), -1);
-	ERR_FAIL_INDEX_V(p_shape, shapes[p_owner].shapes.size(), -1);
+	const RBMap<uint32_t, ShapeData>::Element *E = shapes.find(p_owner);
+	ERR_FAIL_NULL_V(E, -1);
+	const Vector<ShapeData::ShapeBase> &owner_shapes = E->value().shapes;
+	ERR_FAIL_INDEX_V(p_shape, owner_shapes.size(), -1);
 
-	return shapes[p_owner].shapes[p_shape].index;
+	return owner_shapes[p_shape].index;
 }
 
 void CollisionObject3D::shape_owner_remove_shape(uint32_t p_owner, int p_shape) {
 	ERR_FAIL_NULL(RenderingServer::get_singleton());
-	ERR_FAIL_COND(!shapes.has(p_owner));
-	ERR_FAIL_INDEX(p_shape, shapes[p_owner].shapes.size());
+	RBMap<uint32_t, ShapeData>::Element *owner_E = shapes.find(p_owner);
+	ERR_FAIL_NULL(owner_E);
+	Vector<ShapeData::ShapeBase> &owner_shapes = owner_E->value().shapes;
+	ERR_FAIL_INDEX(p_shape, owner_shapes.size());
 
-	ShapeData::ShapeBase &s = shapes[p_owner].shapes.write[p_shape];
+	ShapeData::ShapeBase &s = owner_shapes.write[p_shape];
 	int index_to_remove = s.index;
 
 	if (area) {
@@ -689,12 +709,17 @@ void CollisionObject3D::shape_owner_remove_shape(uint32_t p_owner, int p_shape) 
 		--debug_shapes_count;
 	}
 
-	shapes[p_owner].shapes.remove_at(p_shape);
+	owner_shapes.remove_at(p_shape);
 
 	for (KeyValue<uint32_t, ShapeData> &E : shapes) {
-		for (int i = 0; i < E.value.shapes.size(); i++) {
-			if (E.value.shapes[i].index > index_to_remove) {
-				E.value.shapes.write[i].index -= 1;
+		const int64_t count = E.value.shapes.size();
+		if (count == 0) {
+			continue;
+		}
+		ShapeData::ShapeBase *shape_bases = E.value.shapes.ptrw();
+		for (int64_t i = 0; i < count; i++) {
+			if (shape_bases[i].index > index_to_remove) {
+				shape_bases[i].index -= 1;
 			}
 		}
 	}

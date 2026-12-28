@@ -143,7 +143,7 @@ layout(location = 0) out vec4 frag_color;
 vec3 interleaved_gradient_noise(vec2 pos) {
 	const vec3 magic = vec3(0.06711056f, 0.00583715f, 52.9829189f);
 	float res = fract(magic.z * fract(dot(pos, magic.xy))) * 2.0 - 1.0;
-	return vec3(res, -res, res) / 255.0;
+	return vec3(res, -res, res) * (1.0 / 255.0);
 }
 #endif
 
@@ -152,12 +152,14 @@ vec4 fog_process(vec3 view, vec3 sky_color) {
 	vec3 fog_color = mix(fog_light_color.rgb, sky_color, fog_aerial_perspective);
 
 	if (fog_sun_scatter > 0.001) {
-		vec4 sun_scatter = vec4(0.0);
-		float sun_total = 0.0;
+		float scatter_scale = fog_sun_scatter * M_PI;
 		for (uint i = 0u; i < directional_light_count; i++) {
 			vec3 light_color = srgb_to_linear(directional_lights.data[i].color_size.xyz) * directional_lights.data[i].direction_energy.w;
-			float light_amount = pow(max(dot(view, directional_lights.data[i].direction_energy.xyz), 0.0), 8.0) * M_PI;
-			fog_color += light_color * light_amount * fog_sun_scatter;
+			float sun_dot = max(dot(view, directional_lights.data[i].direction_energy.xyz), 0.0);
+			float sun_dot2 = sun_dot * sun_dot;
+			float sun_dot4 = sun_dot2 * sun_dot2;
+			float light_amount = sun_dot4 * sun_dot4 * scatter_scale;
+			fog_color += light_color * light_amount;
 		}
 	}
 
@@ -177,14 +179,16 @@ float acos_approx(float p_x) {
 // Based on https://math.stackexchange.com/questions/1098487/atan2-faster-approximation
 // but using the Eberly coefficients from https://seblagarde.wordpress.com/2014/12/01/inverse-trigonometric-functions-gpu-optimization-for-amd-gcn-architecture/.
 float atan2_approx(float y, float x) {
-	float a = min(abs(x), abs(y)) / max(abs(x), abs(y));
+	float ax = abs(x);
+	float ay = abs(y);
+	float a = min(ax, ay) / max(ax, ay);
 	float s = a * a;
 	float poly = 0.0872929f;
 	poly = -0.301895f + poly * s;
 	poly = 1.0f + poly * s;
 	poly = poly * a;
 
-	float r = abs(y) > abs(x) ? (M_PI / 2.0) - poly : poly;
+	float r = ay > ax ? (M_PI / 2.0) - poly : poly;
 	r = x < 0.0 ? M_PI - r : r;
 	r = y < 0.0 ? -r : r;
 
@@ -217,7 +221,7 @@ void main() {
 		panorama_coords.x += M_PI * 2.0;
 	}
 
-	panorama_coords /= vec2(M_PI * 2.0, M_PI);
+	panorama_coords *= vec2(1.0 / (M_PI * 2.0), 1.0 / M_PI);
 
 	vec3 color = vec3(0.0, 0.0, 0.0);
 	float alpha = 1.0; // Only available to subpasses

@@ -107,10 +107,11 @@ vec4 weighted_filter_dir(vec2 dir, vec2 uv, vec2 pixel_size, vec4 color) {
 	dir *= pixel_size;
 
 	vec4 accum = color;
-	float total = 1.0;
+	float total = float(params.blur_steps * 2 + 1);
 	float center_abs = abs(color.a);
 
 	float blur_scale = params.blur_size / float(params.blur_steps);
+	vec2 step_dir = dir * blur_scale;
 
 	if (params.use_jitter) {
 		uv += dir * (hash12n(uv + params.jitter_seed) - 0.5);
@@ -120,19 +121,20 @@ vec4 weighted_filter_dir(vec2 dir, vec2 uv, vec2 pixel_size, vec4 color) {
 		if (i == 0) {
 			continue;
 		}
-		float radius = float(i) * blur_scale;
-		vec2 suv = uv + dir * radius;
-		radius = abs(radius);
+		float fi = float(i);
+		vec2 suv = uv + step_dir * fi;
+		float radius = abs(fi) * blur_scale;
 
-		vec4 sample_color = texture(source_color, suv);
-		sample_color.a = texture(source_weight, suv).r;
-		float limit = (sample_color.a < color.a ? abs(sample_color.a) : center_abs) - DEPTH_GAP;
+		float sw = texture(source_weight, suv).r;
+		float limit = (sw < color.a ? abs(sw) : center_abs) - DEPTH_GAP;
 
 		float m = smoothstep(radius - 0.5, radius + 0.5, limit);
-
-		accum += mix(color, sample_color, m);
-
-		total += 1.0;
+		if (m > 0.0) {
+			vec4 sample_color = vec4(texture(source_color, suv).rgb, sw);
+			accum += mix(color, sample_color, m);
+		} else {
+			accum += color;
+		}
 	}
 
 	return accum * (1.0 / total);
@@ -222,24 +224,31 @@ void main() {
 	float accum = 1.0;
 	float max_limit = abs(color.a) * 2.0;
 
-	mat2 golden_rot = mat2(cos(GOLDEN_ANGLE), sin(GOLDEN_ANGLE), -sin(GOLDEN_ANGLE), cos(GOLDEN_ANGLE));
+	const float cos_ga = cos(GOLDEN_ANGLE);
+	const float sin_ga = sin(GOLDEN_ANGLE);
+	mat2 golden_rot = mat2(cos_ga, sin_ga, -sin_ga, cos_ga);
 	vec2 rot = vec2(1.0, 0.0);
 	float radius = params.blur_scale;
 	while (radius < params.blur_size) {
 		vec2 uv_adj = uv + rot * (pixel_size * radius);
 
-		vec4 sample_color = texture(source_color, uv_adj);
-		sample_color.a = texture(source_weight, uv_adj).r;
+		float sw = texture(source_weight, uv_adj).r;
 
-		float limit = abs(sample_color.a);
-		if (sample_color.a > color.a) {
+		float limit = abs(sw);
+		if (sw > color.a) {
 			limit = clamp(limit, 0.0, max_limit);
 		}
 
 		limit -= DEPTH_GAP;
 
 		float m = smoothstep(radius - 0.5, radius + 0.5, limit);
-		color_accum += mix(color_accum * (1.0 / accum), sample_color, m);
+		vec4 avg_color = color_accum * (1.0 / accum);
+		if (m > 0.0) {
+			vec4 sample_color = vec4(texture(source_color, uv_adj).rgb, sw);
+			color_accum += mix(avg_color, sample_color, m);
+		} else {
+			color_accum += avg_color;
+		}
 		accum += 1.0;
 
 		radius += params.blur_scale / radius;

@@ -37,12 +37,11 @@ params;
 
 // Based on distance to line segment from https://www.shadertoy.com/view/3tdSDj
 
-float line_segment(in vec2 p, in vec2 a, in vec2 b) {
-	vec2 aspect = vec2(params.resolution.x / params.resolution.y, 1.0f);
+float line_segment(in vec2 p, in vec2 a, in vec2 b, in vec2 aspect) {
 	vec2 ba = (b - a) * aspect;
 	vec2 pa = (p - a) * aspect;
 	float h = clamp(dot(pa, ba) / dot(ba, ba), 0.0f, 1.0f);
-	return length(pa - h * ba) * (params.resolution.y / 2.0f);
+	return length(pa - h * ba) * (params.resolution.y * 0.5f);
 }
 
 void main() {
@@ -52,9 +51,10 @@ void main() {
 	vec3 nan_color = vec3(1.0f, 0.0f, 0.0f);
 	vec3 active_color = vec3(1.0f, 0.8f, 0.1f);
 	vec3 inactive_color = vec3(0.5f, 0.5f, 0.5f);
+	vec2 inv_resolution = 1.0f / params.resolution;
 	vec2 pos_pixel = uv_interp * params.resolution;
-	vec2 cell_pos_pixel = floor(pos_pixel / cell_size) * cell_size + (cell_size * 0.5f);
-	vec2 cell_pos_uv = cell_pos_pixel / params.resolution;
+	vec2 cell_pos_pixel = floor(pos_pixel * (1.0f / cell_size)) * cell_size + (cell_size * 0.5f);
+	vec2 cell_pos_uv = cell_pos_pixel * inv_resolution;
 	vec2 cell_pos_velocity = textureLod(source_velocity, cell_pos_uv, 0.0f).xy;
 	bool derive_velocity = bool(params.force_derive_from_depth) || all(lessThanEqual(cell_pos_velocity, vec2(-1.0f, -1.0f)));
 	if (derive_velocity) {
@@ -67,7 +67,7 @@ void main() {
 	// Draw the shapes.
 	float epsilon = 1e-6f;
 	vec2 cell_pos_delta_uv = cell_pos_uv - cell_pos_previous_uv;
-	bool motion_active = length(cell_pos_delta_uv) > epsilon;
+	bool motion_active = dot(cell_pos_delta_uv, cell_pos_delta_uv) > epsilon * epsilon;
 	vec3 color;
 	if (any(isnan(cell_pos_delta_uv))) {
 		color = nan_color;
@@ -78,12 +78,14 @@ void main() {
 	}
 
 	float alpha;
-	if (length(cell_pos_pixel - pos_pixel) <= circle_radius) {
+	vec2 pixel_delta = cell_pos_pixel - pos_pixel;
+	if (dot(pixel_delta, pixel_delta) <= circle_radius * circle_radius) {
 		// Circle center.
 		alpha = 1.0f;
 	} else if (motion_active) {
 		// Motion vector line.
-		alpha = 1.0f - line_segment(uv_interp, cell_pos_uv, cell_pos_previous_uv);
+		vec2 aspect = vec2(params.resolution.x * inv_resolution.y, 1.0f);
+		alpha = 1.0f - line_segment(uv_interp, cell_pos_uv, cell_pos_previous_uv, aspect);
 	} else {
 		// Ignore pixel.
 		alpha = 0.0f;

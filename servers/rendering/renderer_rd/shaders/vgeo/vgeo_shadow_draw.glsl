@@ -45,8 +45,9 @@ layout(location = 1) out vec3 v_uv_alpha;
 #endif
 
 void main() {
-	uint raw_triangle = uint(gl_VertexIndex) / 3u;
-	uint corner = uint(gl_VertexIndex) % 3u;
+	uint vidx = uint(gl_VertexIndex);
+	uint raw_triangle = (vidx * 43691u) >> 17u;
+	uint corner = vidx - raw_triangle * 3u;
 	VisbufClusterRef cref = clusters.items[gl_InstanceIndex];
 	MeshletDesc meshlet = vgeo_load_meshlet(meshlets.items[cref.meshlet_index]);
 	VisbufPlacement placement = placements.items[cref.placement_index];
@@ -106,25 +107,29 @@ layout(set = 1, binding = 0) uniform sampler linear_repeat_sampler;
 layout(set = 1, binding = 1) uniform texture2D bindless_textures[VGEO_MAX_TEXTURES];
 
 void main() {
-	VisbufMaterialDesc material = materials.items[v_material_id];
-	float alpha = float((material.flags >> 16u) & 0xFFu) * (1.0 / 255.0);
-	if ((material.extra_flags & VGEO_MATERIAL_VERTEX_ALPHA) != 0u) {
+	uint mat_flags = materials.items[v_material_id].flags;
+	uint mat_extra_flags = materials.items[v_material_id].extra_flags;
+	float alpha = float((mat_flags >> 16u) & 0xFFu) * (1.0 / 255.0);
+	if ((mat_extra_flags & VGEO_MATERIAL_VERTEX_ALPHA) != 0u) {
 		alpha *= v_uv_alpha.z;
 	}
-	if ((material.flags & 1u) != 0u && material.albedo_tex_index < uint(VGEO_MAX_TEXTURES)) {
-		uint texture_index = material.albedo_tex_index;
-		vec2 uv = v_uv_alpha.xy * material.uv_scale_offset.xy + material.uv_scale_offset.zw;
-		if ((material.extra_flags & 16u) != 0u) {
-			vec2 texture_size = vec2(textureSize(sampler2D(bindless_textures[nonuniformEXT(texture_index)], linear_repeat_sampler), 0));
-			vec2 step_x = dFdx(uv) * texture_size;
-			vec2 step_y = dFdy(uv) * texture_size;
-			float lod = 0.5 * log2(max(max(dot(step_x, step_x), dot(step_y, step_y)), 1e-8));
-			alpha *= textureLod(sampler2D(bindless_textures[nonuniformEXT(texture_index)], linear_repeat_sampler), uv, lod + params.texture_bias).a;
-		} else {
-			alpha *= texture(sampler2D(bindless_textures[nonuniformEXT(texture_index)], linear_repeat_sampler), uv, params.texture_bias).a;
+	if ((mat_flags & 1u) != 0u) {
+		uint texture_index = materials.items[v_material_id].albedo_tex_index;
+		if (texture_index < uint(VGEO_MAX_TEXTURES)) {
+			vec4 uv_scale_offset = materials.items[v_material_id].uv_scale_offset;
+			vec2 uv = v_uv_alpha.xy * uv_scale_offset.xy + uv_scale_offset.zw;
+			if ((mat_extra_flags & 16u) != 0u) {
+				vec2 texture_size = vec2(textureSize(sampler2D(bindless_textures[nonuniformEXT(texture_index)], linear_repeat_sampler), 0));
+				vec2 step_x = dFdx(uv) * texture_size;
+				vec2 step_y = dFdy(uv) * texture_size;
+				float lod = 0.5 * log2(max(max(dot(step_x, step_x), dot(step_y, step_y)), 1e-8));
+				alpha *= textureLod(sampler2D(bindless_textures[nonuniformEXT(texture_index)], linear_repeat_sampler), uv, lod + params.texture_bias).a;
+			} else {
+				alpha *= texture(sampler2D(bindless_textures[nonuniformEXT(texture_index)], linear_repeat_sampler), uv, params.texture_bias).a;
+			}
 		}
 	}
-	if (alpha < float((material.flags >> 8u) & 0xFFu) * (1.0 / 255.0)) {
+	if (alpha < float((mat_flags >> 8u) & 0xFFu) * (1.0 / 255.0)) {
 		discard;
 	}
 }

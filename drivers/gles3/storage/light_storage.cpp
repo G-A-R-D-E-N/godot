@@ -449,8 +449,9 @@ void LightStorage::light_instance_free(RID p_light_instance) {
 	// Remove from shadow atlases.
 	for (const RID &E : light_instance->shadow_atlases) {
 		ShadowAtlas *shadow_atlas = shadow_atlas_owner.get_or_null(E);
-		ERR_CONTINUE(!shadow_atlas->shadow_owners.has(p_light_instance));
-		uint32_t key = shadow_atlas->shadow_owners[p_light_instance];
+		const uint32_t *key_ptr = shadow_atlas->shadow_owners.getptr(p_light_instance);
+		ERR_CONTINUE(!key_ptr);
+		uint32_t key = *key_ptr;
 		uint32_t q = (key >> QUADRANT_SHIFT) & 0x3;
 		uint32_t s = key & SHADOW_INDEX_MASK;
 
@@ -1517,8 +1518,8 @@ bool LightStorage::shadow_atlas_update_light(RID p_atlas, RID p_light_instance, 
 	bool should_realloc = false;
 	bool should_redraw = false;
 
-	if (shadow_atlas->shadow_owners.has(p_light_instance)) {
-		old_key = shadow_atlas->shadow_owners[p_light_instance];
+	if (const uint32_t *old_key_ptr = shadow_atlas->shadow_owners.getptr(p_light_instance)) {
+		old_key = *old_key_ptr;
 		old_quadrant = (old_key >> QUADRANT_SHIFT) & 0x3;
 		old_shadow = old_key & SHADOW_INDEX_MASK;
 

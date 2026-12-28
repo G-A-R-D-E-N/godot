@@ -43,22 +43,20 @@ void AABB::merge_with(const AABB &p_aabb) {
 		ERR_PRINT("AABB size is negative, this is not supported. Use AABB.abs() to get an AABB with a positive size.");
 	}
 #endif
-	Vector3 beg_1, beg_2;
-	Vector3 end_1, end_2;
-	Vector3 min, max;
+	const Vector3 &beg_1 = position;
+	const Vector3 &beg_2 = p_aabb.position;
+	const Vector3 end_1 = size + beg_1;
+	const Vector3 end_2 = p_aabb.size + beg_2;
 
-	beg_1 = position;
-	beg_2 = p_aabb.position;
-	end_1 = size + beg_1;
-	end_2 = p_aabb.size + beg_2;
+	const Vector3 min(
+			(beg_1.x < beg_2.x) ? beg_1.x : beg_2.x,
+			(beg_1.y < beg_2.y) ? beg_1.y : beg_2.y,
+			(beg_1.z < beg_2.z) ? beg_1.z : beg_2.z);
 
-	min.x = (beg_1.x < beg_2.x) ? beg_1.x : beg_2.x;
-	min.y = (beg_1.y < beg_2.y) ? beg_1.y : beg_2.y;
-	min.z = (beg_1.z < beg_2.z) ? beg_1.z : beg_2.z;
-
-	max.x = (end_1.x > end_2.x) ? end_1.x : end_2.x;
-	max.y = (end_1.y > end_2.y) ? end_1.y : end_2.y;
-	max.z = (end_1.z > end_2.z) ? end_1.z : end_2.z;
+	const Vector3 max(
+			(end_1.x > end_2.x) ? end_1.x : end_2.x,
+			(end_1.y > end_2.y) ? end_1.y : end_2.y,
+			(end_1.z > end_2.z) ? end_1.z : end_2.z);
 
 	position = min;
 	size = max - min;
@@ -82,33 +80,32 @@ AABB AABB::intersection(const AABB &p_aabb) const {
 		ERR_PRINT("AABB size is negative, this is not supported. Use AABB.abs() to get an AABB with a positive size.");
 	}
 #endif
-	Vector3 src_min = position;
-	Vector3 src_max = position + size;
-	Vector3 dst_min = p_aabb.position;
-	Vector3 dst_max = p_aabb.position + p_aabb.size;
-
-	Vector3 min, max;
-
-	if (src_min.x > dst_max.x || src_max.x < dst_min.x) {
+	const real_t src_max_x = position.x + size.x;
+	const real_t dst_max_x = p_aabb.position.x + p_aabb.size.x;
+	if (position.x > dst_max_x || src_max_x < p_aabb.position.x) {
 		return AABB();
-	} else {
-		min.x = (src_min.x > dst_min.x) ? src_min.x : dst_min.x;
-		max.x = (src_max.x < dst_max.x) ? src_max.x : dst_max.x;
 	}
 
-	if (src_min.y > dst_max.y || src_max.y < dst_min.y) {
+	const real_t src_max_y = position.y + size.y;
+	const real_t dst_max_y = p_aabb.position.y + p_aabb.size.y;
+	if (position.y > dst_max_y || src_max_y < p_aabb.position.y) {
 		return AABB();
-	} else {
-		min.y = (src_min.y > dst_min.y) ? src_min.y : dst_min.y;
-		max.y = (src_max.y < dst_max.y) ? src_max.y : dst_max.y;
 	}
 
-	if (src_min.z > dst_max.z || src_max.z < dst_min.z) {
+	const real_t src_max_z = position.z + size.z;
+	const real_t dst_max_z = p_aabb.position.z + p_aabb.size.z;
+	if (position.z > dst_max_z || src_max_z < p_aabb.position.z) {
 		return AABB();
-	} else {
-		min.z = (src_min.z > dst_min.z) ? src_min.z : dst_min.z;
-		max.z = (src_max.z < dst_max.z) ? src_max.z : dst_max.z;
 	}
+
+	const Vector3 min(
+			(position.x > p_aabb.position.x) ? position.x : p_aabb.position.x,
+			(position.y > p_aabb.position.y) ? position.y : p_aabb.position.y,
+			(position.z > p_aabb.position.z) ? position.z : p_aabb.position.z);
+	const Vector3 max(
+			(src_max_x < dst_max_x) ? src_max_x : dst_max_x,
+			(src_max_y < dst_max_y) ? src_max_y : dst_max_y,
+			(src_max_z < dst_max_z) ? src_max_z : dst_max_z);
 
 	return AABB(min, max - min);
 }
@@ -231,8 +228,6 @@ bool AABB::intersects_segment(const Vector3 &p_from, const Vector3 &p_to, Vector
 		}
 	}
 
-	Vector3 rel = p_to - p_from;
-
 	if (r_normal) {
 		Vector3 normal;
 		normal[axis] = sign;
@@ -240,22 +235,45 @@ bool AABB::intersects_segment(const Vector3 &p_from, const Vector3 &p_to, Vector
 	}
 
 	if (r_intersection_point) {
-		*r_intersection_point = p_from + rel * min;
+		*r_intersection_point = p_from + (p_to - p_from) * min;
 	}
 
 	return true;
 }
 
 bool AABB::intersects_plane(const Plane &p_plane) const {
+	const real_t x0 = position.x;
+	const real_t x1 = position.x + size.x;
+	const real_t y0 = position.y;
+	const real_t y1 = position.y + size.y;
+	const real_t z0 = position.z;
+	const real_t z1 = position.z + size.z;
+
+	if (likely(position.is_finite() && Math::is_finite(x1) && Math::is_finite(y1) && Math::is_finite(z1) && p_plane.normal.is_finite() && Math::is_finite(p_plane.d))) {
+		const real_t min_x = MIN(x0, x1);
+		const real_t max_x = MAX(x0, x1);
+		const real_t min_y = MIN(y0, y1);
+		const real_t max_y = MAX(y0, y1);
+		const real_t min_z = MIN(z0, z1);
+		const real_t max_z = MAX(z0, z1);
+
+		const Vector3 &n = p_plane.normal;
+		const real_t d_max = p_plane.distance_to(Vector3(n.x >= 0 ? max_x : min_x, n.y >= 0 ? max_y : min_y, n.z >= 0 ? max_z : min_z));
+		const real_t d_min = p_plane.distance_to(Vector3(n.x >= 0 ? min_x : max_x, n.y >= 0 ? min_y : max_y, n.z >= 0 ? min_z : max_z));
+		if (likely(Math::is_finite(d_max) && Math::is_finite(d_min))) {
+			return (d_max > 0) && !(d_min > 0);
+		}
+	}
+
 	Vector3 points[8] = {
-		Vector3(position.x, position.y, position.z),
-		Vector3(position.x, position.y, position.z + size.z),
-		Vector3(position.x, position.y + size.y, position.z),
-		Vector3(position.x, position.y + size.y, position.z + size.z),
-		Vector3(position.x + size.x, position.y, position.z),
-		Vector3(position.x + size.x, position.y, position.z + size.z),
-		Vector3(position.x + size.x, position.y + size.y, position.z),
-		Vector3(position.x + size.x, position.y + size.y, position.z + size.z),
+		Vector3(x0, y0, z0),
+		Vector3(x0, y0, z1),
+		Vector3(x0, y1, z0),
+		Vector3(x0, y1, z1),
+		Vector3(x1, y0, z0),
+		Vector3(x1, y0, z1),
+		Vector3(x1, y1, z0),
+		Vector3(x1, y1, z1),
 	};
 
 	bool over = false;
@@ -267,9 +285,12 @@ bool AABB::intersects_plane(const Plane &p_plane) const {
 		} else {
 			under = true;
 		}
+		if (over && under) {
+			return true;
+		}
 	}
 
-	return under && over;
+	return false;
 }
 
 Vector3 AABB::get_longest_axis() const {

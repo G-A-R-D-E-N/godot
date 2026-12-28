@@ -57,43 +57,44 @@ private:
 		mutable real_t squared_gain = 0; // temporary
 	};
 
-	Vector<Speaker> speakers;
+	static constexpr unsigned int MAX_SPEAKERS = 7;
+	Speaker speakers[MAX_SPEAKERS];
+	unsigned int speaker_count = 0;
 
 public:
-	Spcap(unsigned int speaker_count, const Vector3 *speaker_directions) {
-		speakers.resize(speaker_count);
-		Speaker *w = speakers.ptrw();
+	Spcap(unsigned int p_speaker_count, const Vector3 *speaker_directions) {
+		speaker_count = MIN(p_speaker_count, MAX_SPEAKERS);
 		for (unsigned int speaker_num = 0; speaker_num < speaker_count; speaker_num++) {
-			w[speaker_num].direction = speaker_directions[speaker_num];
-			w[speaker_num].squared_gain = 0.0;
-			w[speaker_num].effective_number_of_speakers = 0.0;
+			speakers[speaker_num].direction = speaker_directions[speaker_num];
+			speakers[speaker_num].squared_gain = 0.0;
+			speakers[speaker_num].effective_number_of_speakers = 0.0;
 		}
 		for (unsigned int speaker_num = 0; speaker_num < speaker_count; speaker_num++) {
 			for (unsigned int other_speaker_num = 0; other_speaker_num < speaker_count; other_speaker_num++) {
-				w[speaker_num].effective_number_of_speakers += 0.5 * (1.0 + w[speaker_num].direction.dot(w[other_speaker_num].direction));
+				speakers[speaker_num].effective_number_of_speakers += 0.5 * (1.0 + speakers[speaker_num].direction.dot(speakers[other_speaker_num].direction));
 			}
 		}
 	}
 
 	unsigned int get_speaker_count() const {
-		return (unsigned int)speakers.size();
+		return speaker_count;
 	}
 
 	Vector3 get_speaker_direction(unsigned int index) const {
-		return speakers.ptr()[index].direction;
+		return speakers[index].direction;
 	}
 
 	void calculate(const Vector3 &source_direction, real_t tightness, unsigned int volume_count, real_t *volumes) const {
-		const Speaker *r = speakers.ptr();
 		real_t sum_squared_gains = 0.0;
-		for (unsigned int speaker_num = 0; speaker_num < (unsigned int)speakers.size(); speaker_num++) {
-			real_t initial_gain = 0.5 * std::pow(1.0 + r[speaker_num].direction.dot(source_direction), tightness) / r[speaker_num].effective_number_of_speakers;
-			r[speaker_num].squared_gain = initial_gain * initial_gain;
-			sum_squared_gains += r[speaker_num].squared_gain;
+		for (unsigned int speaker_num = 0; speaker_num < speaker_count; speaker_num++) {
+			real_t initial_gain = 0.5 * std::pow(1.0 + speakers[speaker_num].direction.dot(source_direction), tightness) / speakers[speaker_num].effective_number_of_speakers;
+			speakers[speaker_num].squared_gain = initial_gain * initial_gain;
+			sum_squared_gains += speakers[speaker_num].squared_gain;
 		}
 
-		for (unsigned int speaker_num = 0; speaker_num < MIN(volume_count, (unsigned int)speakers.size()); speaker_num++) {
-			volumes[speaker_num] = std::sqrt(r[speaker_num].squared_gain / sum_squared_gains);
+		const unsigned int out_count = MIN(volume_count, speaker_count);
+		for (unsigned int speaker_num = 0; speaker_num < out_count; speaker_num++) {
+			volumes[speaker_num] = std::sqrt(speakers[speaker_num].squared_gain / sum_squared_gains);
 		}
 	}
 };
@@ -110,8 +111,9 @@ static const Vector3 speaker_directions[7] = {
 };
 
 void AudioStreamPlayer3D::_calc_output_vol(const Vector3 &source_dir, real_t tightness, FixedVector<AudioFrame, VOLUME_VECTOR_SIZE> &output) {
+	const AuSE::SpeakerMode speaker_mode = AudioServer::get_singleton()->get_speaker_mode();
 	unsigned int speaker_count = 0; // only main speakers (no LFE)
-	switch (AudioServer::get_singleton()->get_speaker_mode()) {
+	switch (speaker_mode) {
 		case AuSE::SPEAKER_MODE_STEREO:
 			speaker_count = 2;
 			break;
@@ -130,7 +132,7 @@ void AudioStreamPlayer3D::_calc_output_vol(const Vector3 &source_dir, real_t tig
 	real_t volumes[7] = {};
 	spcap.calculate(source_dir, tightness, speaker_count, volumes);
 
-	switch (AudioServer::get_singleton()->get_speaker_mode()) {
+	switch (speaker_mode) {
 		case AuSE::SPEAKER_SURROUND_71:
 			output[3].left = volumes[5]; // side-left
 			output[3].right = volumes[6]; // side-right
@@ -194,8 +196,8 @@ void AudioStreamPlayer3D::_calc_reverb_vol(Area3D *area, Vector3 listener_area_p
 
 			if (channel_count >= 3) {
 				// Center pair + Side pair
-				float xl = Vector3(-1, 0, -1).normalized().dot(rev_pos) * 0.5 + 0.5;
-				float xr = Vector3(1, 0, -1).normalized().dot(rev_pos) * 0.5 + 0.5;
+				float xl = speaker_directions[0].dot(rev_pos) * 0.5 + 0.5;
+				float xr = speaker_directions[1].dot(rev_pos) * 0.5 + 0.5;
 
 				reverb_vol[1].left = xl;
 				reverb_vol[1].right = xr;
@@ -282,18 +284,19 @@ void AudioStreamPlayer3D::_notification(int p_what) {
 
 		case NOTIFICATION_INTERNAL_PHYSICS_PROCESS: {
 			// Update anything related to position first, if possible of course.
+			AudioServer *audio_server = AudioServer::get_singleton();
 			Vector<AudioFrame> volume_vector;
-			if (setplay.get() >= 0 || (internal->active.is_set() && last_mix_count != AudioServer::get_singleton()->get_mix_count()) || force_update_panning) {
+			if (setplay.get() >= 0 || (internal->active.is_set() && last_mix_count != audio_server->get_mix_count()) || force_update_panning) {
 				force_update_panning = false;
 				volume_vector = _update_panning();
-				last_mix_count = AudioServer::get_singleton()->get_mix_count();
+				last_mix_count = audio_server->get_mix_count();
 			}
 
 			if (setplayback.is_valid() && setplay.get() >= 0) {
 				internal->active.set();
 				HashMap<StringName, Vector<AudioFrame>> bus_map;
 				bus_map[_get_actual_bus()] = volume_vector;
-				AudioServer::get_singleton()->start_playback_stream(setplayback, bus_map, setplay.get(), actual_pitch_scale, linear_attenuation, attenuation_filter_cutoff_hz);
+				audio_server->start_playback_stream(setplayback, bus_map, setplay.get(), actual_pitch_scale, linear_attenuation, attenuation_filter_cutoff_hz);
 				setplayback.unref();
 				setplay.set(-1);
 			}
@@ -383,7 +386,7 @@ static float _get_max_volume(const FixedVector<AudioFrame, AuSC::MAX_CHANNELS_PE
 // Interacts with PhysicsServer3D, so can only be called during _physics_process.
 Vector<AudioFrame> AudioStreamPlayer3D::_update_panning() {
 	Vector<AudioFrame> output_volume_vector;
-	output_volume_vector.resize(VOLUME_VECTOR_SIZE);
+	output_volume_vector.resize_uninitialized(VOLUME_VECTOR_SIZE);
 	output_volume_vector.fill(AudioFrame(0, 0));
 
 	if (!internal->active.is_set() || internal->stream.is_null()) {
@@ -414,9 +417,16 @@ Vector<AudioFrame> AudioStreamPlayer3D::_update_panning() {
 	// this will only change if the Doppler effect is activated
 	actual_pitch_scale = internal->pitch_scale;
 
+#ifndef PHYSICS_3D_DISABLED
 	Vector<AudioFrame> output_reverb_vector;
-	output_reverb_vector.resize(VOLUME_VECTOR_SIZE);
-	output_reverb_vector.fill(AudioFrame(0, 0));
+	if (area && area->is_using_reverb_bus()) {
+		output_reverb_vector.resize_uninitialized(VOLUME_VECTOR_SIZE);
+		output_reverb_vector.fill(AudioFrame(0, 0));
+	}
+#endif
+
+	AudioServer *audio_server = AudioServer::get_singleton();
+	const AuSE::SpeakerMode speaker_mode = audio_server->get_speaker_mode();
 
 	// keep track of a weighted average of the pitch
 	float pitch_scale_sum = 0.0F;
@@ -495,7 +505,7 @@ Vector<AudioFrame> AudioStreamPlayer3D::_update_panning() {
 			frame = AudioFrame(0, 0);
 		}
 
-		if (AudioServer::get_singleton()->get_speaker_mode() == AuSE::SPEAKER_MODE_STEREO) {
+		if (speaker_mode == AuSE::SPEAKER_MODE_STEREO) {
 			listener_volume_vector[0] = _calc_output_vol_stereo(local_pos, cached_global_panning_strength * panning_strength);
 		} else {
 			// Bake in a constant factor here to allow the project setting defaults for 2d and 3d to be normalized to 1.0.
@@ -553,7 +563,7 @@ Vector<AudioFrame> AudioStreamPlayer3D::_update_panning() {
 	}
 
 	for (Ref<AudioStreamPlayback> &playback : internal->stream_playbacks) {
-		AudioServer::get_singleton()->set_playback_highshelf_params(playback, linear_attenuation, attenuation_filter_cutoff_hz);
+		audio_server->set_playback_highshelf_params(playback, linear_attenuation, attenuation_filter_cutoff_hz);
 	}
 
 	bus_volumes.clear();
@@ -582,15 +592,15 @@ Vector<AudioFrame> AudioStreamPlayer3D::_update_panning() {
 
 	if (!skip_setting_volumes) {
 		for (Ref<AudioStreamPlayback> &playback : internal->stream_playbacks) {
-			AudioServer::get_singleton()->set_playback_bus_volumes_linear(playback, bus_volumes);
+			audio_server->set_playback_bus_volumes_linear(playback, bus_volumes);
 		}
 
 		for (Ref<AudioStreamPlayback> &playback : internal->stream_playbacks) {
-			AudioServer::get_singleton()->set_playback_pitch_scale(playback, actual_pitch_scale);
+			audio_server->set_playback_pitch_scale(playback, actual_pitch_scale);
 			if (playback->get_is_sample()) {
 				Ref<AudioSamplePlayback> sample_playback = playback->get_sample_playback();
 				if (sample_playback.is_valid()) {
-					AudioServer::get_singleton()->update_sample_playback_pitch_scale(sample_playback, actual_pitch_scale);
+					audio_server->update_sample_playback_pitch_scale(sample_playback, actual_pitch_scale);
 				}
 			}
 		}
