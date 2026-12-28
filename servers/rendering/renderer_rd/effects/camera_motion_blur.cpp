@@ -118,7 +118,15 @@ RID CameraMotionBlur::process(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_
 
 	const RD::DataFormat format = p_render_buffers->get_base_data_format();
 	ERR_FAIL_COND_V(format != RD::DATA_FORMAT_R16G16B16A16_SFLOAT, RID());
+	ERR_FAIL_COND_V(p_color.is_null() || p_size.width <= 0 || p_size.height <= 0, RID());
+	ERR_FAIL_COND_V(pipeline.is_null() || !RD::get_singleton()->compute_pipeline_is_valid(pipeline), RID());
+
+	const RID rd_shader = shader.version_get_shader(shader_version, 0);
+	ERR_FAIL_COND_V(rd_shader.is_null(), RID());
 	const RID blurred = p_render_buffers->get_work_texture(RB_SCOPE_CAMERA_MOTION_BLUR, p_size);
+	ERR_FAIL_COND_V(blurred.is_null(), RID());
+	const RID depth = p_render_buffers->get_depth_texture(0);
+	ERR_FAIL_COND_V(depth.is_null(), RID());
 
 	Projection correction;
 	correction.set_depth_correction(true, true, false);
@@ -134,18 +142,18 @@ RID CameraMotionBlur::process(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_
 	push_constant.samples = CLAMP(p_settings.samples, 2u, 32u);
 	push_constant.least_samples = p_settings.samples_follow_motion ? MIN(3u, push_constant.samples) : push_constant.samples;
 
-	const RID rd_shader = shader.version_get_shader(shader_version, 0);
-	ERR_FAIL_COND_V(rd_shader.is_null(), RID());
 	const RID linear = material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
 	const RID nearest = material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
 	RD::Uniform u_color(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, linear, p_color);
-	RD::Uniform u_depth(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 1, nearest, p_render_buffers->get_depth_texture(0));
+	RD::Uniform u_depth(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 1, nearest, depth);
 	RD::Uniform u_blurred(RD::UNIFORM_TYPE_IMAGE, 2, blurred);
+	const RID uniform_set = uniform_set_cache->get_cache(rd_shader, 0, u_color, u_depth, u_blurred);
+	ERR_FAIL_COND_V(uniform_set.is_null(), RID());
 
 	RD::get_singleton()->draw_command_begin_label("Camera Motion Blur");
 	RD::ComputeListID compute_list = RD::get_singleton()->compute_list_begin();
 	RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, pipeline);
-	RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(rd_shader, 0, u_color, u_depth, u_blurred), 0);
+	RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set, 0);
 	RD::get_singleton()->compute_list_set_push_constant(compute_list, &push_constant, sizeof(PushConstant));
 	RD::get_singleton()->compute_list_dispatch_threads(compute_list, p_size.width, p_size.height, 1);
 	RD::get_singleton()->compute_list_end();
