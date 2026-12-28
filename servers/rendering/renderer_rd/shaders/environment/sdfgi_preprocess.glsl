@@ -37,16 +37,16 @@ layout(rgba8ui, set = 0, binding = 2) uniform restrict writeonly uimage3D dst_po
 
 #ifdef MODE_JUMPFLOOD_OPTIMIZED
 
-shared uvec4 group_positions[(GROUP_SIZE + 2) * (GROUP_SIZE + 2) * (GROUP_SIZE + 2)]; //4x4x4 with margins
+shared uint group_positions[(GROUP_SIZE + 2) * (GROUP_SIZE + 2) * (GROUP_SIZE + 2)]; // 8x8x8 with margins, packed rgba8ui
 
-void group_store(ivec3 p_pos, uvec4 p_value) {
-	uint offset = uint(p_pos.z * (GROUP_SIZE + 2) * (GROUP_SIZE + 2) + p_pos.y * (GROUP_SIZE + 2) + p_pos.x);
-	group_positions[offset] = p_value;
+uint pack_group_pos(uvec4 p_value) {
+	return p_value.x | (p_value.y << 8u) | (p_value.z << 16u) | (p_value.w << 24u);
 }
 
 uvec4 group_load(ivec3 p_pos) {
 	uint offset = uint(p_pos.z * (GROUP_SIZE + 2) * (GROUP_SIZE + 2) + p_pos.y * (GROUP_SIZE + 2) + p_pos.x);
-	return group_positions[offset];
+	uint p = group_positions[offset];
+	return uvec4(p & 0xFFu, (p >> 8u) & 0xFFu, (p >> 16u) & 0xFFu, p >> 24u);
 }
 
 #endif
@@ -356,23 +356,21 @@ void main() {
 	ivec3 group_offset = ivec3(gl_WorkGroupID.xyz) % params.step_size;
 	ivec3 group_pos = group_offset + (ivec3(gl_WorkGroupID.xyz) / params.step_size) * ivec3(GROUP_SIZE * params.step_size);
 
-	//load data into local group memory
-
-	if (all(lessThan(ivec3(gl_LocalInvocationID.xyz), ivec3((GROUP_SIZE + 2) / 2)))) {
-		//use this thread for loading, this method uses less threads for this but its simpler and less divergent
-		ivec3 base_pos = ivec3(gl_LocalInvocationID.xyz) * 2;
-		for (uint i = 0; i < 8; i++) {
-			ivec3 load_pos = base_pos + ((ivec3(i) >> ivec3(0, 1, 2)) & ivec3(1, 1, 1));
-			ivec3 load_global_pos = group_pos + (load_pos - ivec3(1)) * params.step_size;
-			uvec4 q;
-			if (all(greaterThanEqual(load_global_pos, ivec3(0))) && all(lessThan(load_global_pos, ivec3(params.grid_size)))) {
-				q = imageLoad(src_positions, load_global_pos);
-			} else {
-				q = uvec4(0); //unused
-			}
-
-			group_store(load_pos, q);
+	// Load data into local group memory cooperatively across all 512 threads (max 2 loads/thread vs 8).
+	const int TILE_DIM = GROUP_SIZE + 2;
+	const int TILE_PLANE = TILE_DIM * TILE_DIM;
+	const uint TOTAL_SHARED = uint(TILE_PLANE * TILE_DIM);
+	for (uint idx = gl_LocalInvocationIndex; idx < TOTAL_SHARED; idx += uint(GROUP_SIZE * GROUP_SIZE * GROUP_SIZE)) {
+		int lz = int(idx) / TILE_PLANE;
+		int rem = int(idx) - lz * TILE_PLANE;
+		int ly = rem / TILE_DIM;
+		int lx = rem - ly * TILE_DIM;
+		ivec3 load_global_pos = group_pos + (ivec3(lx, ly, lz) - ivec3(1)) * params.step_size;
+		uint packed = 0u;
+		if (all(greaterThanEqual(load_global_pos, ivec3(0))) && all(lessThan(load_global_pos, ivec3(params.grid_size)))) {
+			packed = pack_group_pos(imageLoad(src_positions, load_global_pos));
 		}
+		group_positions[idx] = packed;
 	}
 
 	//sync
@@ -386,6 +384,12 @@ void main() {
 	}
 
 	ivec3 local_pos = ivec3(gl_LocalInvocationID.xyz) + ivec3(1);
+
+	uvec4 center = group_load(local_pos);
+	if (!params.half_size && center == uvec4(uvec3(global_pos), 255u)) {
+		imageStore(dst_positions, global_pos, center);
+		return; //points to itself and valid, nothing better can be done, just pass
+	}
 
 	const uint offset_count = 27;
 	const ivec3 offsets[offset_count] = ivec3[](
@@ -495,8 +499,6 @@ void main() {
 	region_offset += region * OCCLUSION_SIZE * 2;
 	region_offset += params.probe_offset * OCCLUSION_SIZE;
 
-	bool region_out_of_bounds = false;
-
 	if (params.scroll != ivec3(0)) {
 		//validate scroll region
 		ivec3 region_offset_to = region_offset + ivec3(OCCLUSION_SIZE * 2);
@@ -505,7 +507,7 @@ void main() {
 		ivec3 scroll_to = mix(ivec3(params.grid_size), params.scroll, greaterThan(params.scroll, ivec3(0)));
 
 		if ((uvec3(lessThanEqual(region_offset_to, scroll_from)) | uvec3(greaterThanEqual(region_offset, scroll_to))) * scroll_mask == scroll_mask) { //all axes that scroll are out, exit
-			region_out_of_bounds = true; //region outside scroll bounds, quit
+			return; // Workgroup-uniform early exit: region outside scroll bounds.
 		}
 	}
 
@@ -513,22 +515,20 @@ void main() {
 
 	ivec3 local_ofs = ivec3(uvec3(invocation_idx % OCC_HALF_SIZE, (invocation_idx % (OCC_HALF_SIZE * OCC_HALF_SIZE)) / OCC_HALF_SIZE, invocation_idx / (OCC_HALF_SIZE * OCC_HALF_SIZE))) * 4;
 
-	if (!region_out_of_bounds) {
-		for (int i = 0; i < 16; i++) { //skip x, so it can be packed
+	for (int i = 0; i < 16; i++) { //skip x, so it can be packed
 
-			ivec3 offset = local_ofs + ((ivec3(i * 4) >> ivec3(0, 2, 4)) & ivec3(3, 3, 3));
+		ivec3 offset = local_ofs + ((ivec3(i * 4) >> ivec3(0, 2, 4)) & ivec3(3, 3, 3));
 
-			uint facing_pack = 0;
-			for (int j = 0; j < 4; j++) {
-				ivec3 foffset = region_offset + offset + ivec3(j, 0, 0);
-				if (all(greaterThanEqual(foffset, ivec3(0))) && all(lessThan(foffset, ivec3(params.grid_size)))) {
-					uint f = imageLoad(src_facing, foffset).r;
-					facing_pack |= f << (j * 8);
-				}
+		uint facing_pack = 0;
+		for (int j = 0; j < 4; j++) {
+			ivec3 foffset = region_offset + offset + ivec3(j, 0, 0);
+			if (all(greaterThanEqual(foffset, ivec3(0))) && all(lessThan(foffset, ivec3(params.grid_size)))) {
+				uint f = imageLoad(src_facing, foffset).r;
+				facing_pack |= f << (j * 8);
 			}
-
-			occlusion_facing[(offset.z * (OCCLUSION_SIZE * 2 * OCCLUSION_SIZE * 2) + offset.y * (OCCLUSION_SIZE * 2) + offset.x) >> 2] = facing_pack;
 		}
+
+		occlusion_facing[(offset.z * (OCCLUSION_SIZE * 2 * OCCLUSION_SIZE * 2) + offset.y * (OCCLUSION_SIZE * 2) + offset.x) >> 2] = facing_pack;
 	}
 
 	//sync occlusion saved
@@ -541,11 +541,10 @@ void main() {
 #define OCC_HALF_STEPS (OCC_STEPS / 2)
 
 	for (int step = 0; step < OCC_STEPS; step++) {
-		if (!region_out_of_bounds) {
-			bool shrink = step >= OCC_HALF_STEPS;
-			int occ_step = shrink ? OCC_HALF_STEPS - (step - OCC_HALF_STEPS) - 1 : step;
+		bool shrink = step >= OCC_HALF_STEPS;
+		int occ_step = shrink ? OCC_HALF_STEPS - (step - OCC_HALF_STEPS) - 1 : step;
 
-			if (invocation_idx < group_size_offset[occ_step].x) {
+		if (invocation_idx < group_size_offset[occ_step].x) {
 				uint pv = group_pos[group_size_offset[occ_step].y + invocation_idx];
 				ivec3 proc_abs = (ivec3(int(pv)) >> ivec3(0, 8, 16)) & ivec3(0xFF);
 
@@ -656,7 +655,6 @@ void main() {
 					}
 				}
 			}
-		}
 
 		groupMemoryBarrier();
 		barrier();
@@ -664,8 +662,7 @@ void main() {
 #if 1
 	//bias solid voxels away
 
-	if (!region_out_of_bounds) {
-		for (int i = 0; i < 64; i++) {
+	for (int i = 0; i < 64; i++) {
 			ivec3 local_offset = local_ofs + ((ivec3(i) >> ivec3(0, 2, 4)) & ivec3(3, 3, 3));
 			ivec3 offset = region_offset + local_offset;
 
@@ -795,18 +792,12 @@ void main() {
 				}
 			}
 		}
-	}
 
 #endif
 
 #if 1
 	groupMemoryBarrier();
 	barrier();
-
-	// There are no more barriers after this, so we can early return.
-	if (region_out_of_bounds) {
-		return;
-	}
 
 	for (int i = 0; i < 64; i++) {
 		ivec3 local_offset = local_ofs + ((ivec3(i) >> ivec3(0, 2, 4)) & ivec3(3, 3, 3));

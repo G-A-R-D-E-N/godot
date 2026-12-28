@@ -701,24 +701,26 @@ void CSGShape3D::_build_surfaces_smoothed(CSGBrush *p_brush, Vector<CSGShape3D::
 	}
 
 	//create arrays
+	ShapeUpdateSurface *surfaces_ptr = r_surfaces.is_empty() ? nullptr : r_surfaces.ptrw();
 	for (int i = 0; i < r_surfaces.size(); i++) {
-		r_surfaces.write[i].vertices.resize(r_face_count[i] * 3);
-		r_surfaces.write[i].normals.resize(r_face_count[i] * 3);
-		r_surfaces.write[i].uvs.resize(r_face_count[i] * 3);
+		ShapeUpdateSurface &surface = surfaces_ptr[i];
+		surface.vertices.resize(r_face_count[i] * 3);
+		surface.normals.resize(r_face_count[i] * 3);
+		surface.uvs.resize(r_face_count[i] * 3);
 		if (calculate_tangents) {
-			r_surfaces.write[i].tans.resize(r_face_count[i] * 3 * 4);
+			surface.tans.resize(r_face_count[i] * 3 * 4);
 		}
-		r_surfaces.write[i].last_added = 0;
+		surface.last_added = 0;
 
 		if (i != r_surfaces.size() - 1) {
-			r_surfaces.write[i].material = p_brush->materials[i];
+			surface.material = p_brush->materials[i];
 		}
 
-		r_surfaces.write[i].verticesw = r_surfaces.write[i].vertices.ptrw();
-		r_surfaces.write[i].normalsw = r_surfaces.write[i].normals.ptrw();
-		r_surfaces.write[i].uvsw = r_surfaces.write[i].uvs.ptrw();
+		surface.verticesw = surface.vertices.ptrw();
+		surface.normalsw = surface.normals.ptrw();
+		surface.uvsw = surface.uvs.ptrw();
 		if (calculate_tangents) {
-			r_surfaces.write[i].tansw = r_surfaces.write[i].tans.ptrw();
+			surface.tansw = surface.tans.ptrw();
 		}
 	}
 
@@ -735,7 +737,8 @@ void CSGShape3D::_build_surfaces_smoothed(CSGBrush *p_brush, Vector<CSGShape3D::
 			ERR_CONTINUE(mat < -1 || mat >= r_face_count.size());
 			int idx = mat == -1 ? r_face_count.size() - 1 : mat;
 
-			int last = r_surfaces[idx].last_added;
+			ShapeUpdateSurface &surface = surfaces_ptr[idx];
+			int last = surface.last_added;
 
 			int face_pos_i = i * 3;
 
@@ -749,21 +752,21 @@ void CSGShape3D::_build_surfaces_smoothed(CSGBrush *p_brush, Vector<CSGShape3D::
 				}
 
 				int k = last + order[j];
-				r_surfaces[idx].verticesw[k] = v;
-				r_surfaces[idx].uvsw[k] = p_brush->faces[i].uvs[j];
-				r_surfaces[idx].normalsw[k] = normal;
+				surface.verticesw[k] = v;
+				surface.uvsw[k] = p_brush->faces[i].uvs[j];
+				surface.normalsw[k] = normal;
 
 				if (calculate_tangents) {
 					// zero out our tangents for now
 					k *= 4;
-					r_surfaces[idx].tansw[k++] = 0.0;
-					r_surfaces[idx].tansw[k++] = 0.0;
-					r_surfaces[idx].tansw[k++] = 0.0;
-					r_surfaces[idx].tansw[k++] = 0.0;
+					surface.tansw[k++] = 0.0;
+					surface.tansw[k++] = 0.0;
+					surface.tansw[k++] = 0.0;
+					surface.tansw[k++] = 0.0;
 				}
 			}
 
-			r_surfaces.write[idx].last_added += 3;
+			surface.last_added += 3;
 		}
 	}
 }
@@ -772,6 +775,7 @@ void CSGShape3D::_build_surfaces_default(CSGBrush *p_brush, Vector<CSGShape3D::S
 	AHashMap<Vector3, Vector3> vec_map;
 	vec_map.reserve(p_brush->faces.size() * 3);
 
+	int *face_count_ptr = r_face_count.is_empty() ? nullptr : r_face_count.ptrw();
 	for (int i = 0; i < p_brush->faces.size(); i++) {
 		int mat = p_brush->faces[i].material;
 		ERR_CONTINUE(mat < -1 || mat >= r_face_count.size());
@@ -791,28 +795,30 @@ void CSGShape3D::_build_surfaces_default(CSGBrush *p_brush, Vector<CSGShape3D::S
 			}
 		}
 
-		r_face_count.write[idx]++;
+		face_count_ptr[idx]++;
 	}
 
 	//create arrays
+	ShapeUpdateSurface *surfaces_ptr = r_surfaces.is_empty() ? nullptr : r_surfaces.ptrw();
 	for (int i = 0; i < r_surfaces.size(); i++) {
-		r_surfaces.write[i].vertices.resize(r_face_count[i] * 3);
-		r_surfaces.write[i].normals.resize(r_face_count[i] * 3);
-		r_surfaces.write[i].uvs.resize(r_face_count[i] * 3);
+		ShapeUpdateSurface &surface = surfaces_ptr[i];
+		surface.vertices.resize(face_count_ptr[i] * 3);
+		surface.normals.resize(face_count_ptr[i] * 3);
+		surface.uvs.resize(face_count_ptr[i] * 3);
 		if (calculate_tangents) {
-			r_surfaces.write[i].tans.resize(r_face_count[i] * 3 * 4);
+			surface.tans.resize(face_count_ptr[i] * 3 * 4);
 		}
-		r_surfaces.write[i].last_added = 0;
+		surface.last_added = 0;
 
 		if (i != r_surfaces.size() - 1) {
-			r_surfaces.write[i].material = p_brush->materials[i];
+			surface.material = p_brush->materials[i];
 		}
 
-		r_surfaces.write[i].verticesw = r_surfaces.write[i].vertices.ptrw();
-		r_surfaces.write[i].normalsw = r_surfaces.write[i].normals.ptrw();
-		r_surfaces.write[i].uvsw = r_surfaces.write[i].uvs.ptrw();
+		surface.verticesw = surface.vertices.ptrw();
+		surface.normalsw = surface.normals.ptrw();
+		surface.uvsw = surface.uvs.ptrw();
 		if (calculate_tangents) {
-			r_surfaces.write[i].tansw = r_surfaces.write[i].tans.ptrw();
+			surface.tansw = surface.tans.ptrw();
 		}
 	}
 
@@ -829,7 +835,8 @@ void CSGShape3D::_build_surfaces_default(CSGBrush *p_brush, Vector<CSGShape3D::S
 			ERR_CONTINUE(mat < -1 || mat >= r_face_count.size());
 			int idx = mat == -1 ? r_face_count.size() - 1 : mat;
 
-			int last = r_surfaces[idx].last_added;
+			ShapeUpdateSurface &surface = surfaces_ptr[idx];
+			int last = surface.last_added;
 
 			Plane p(p_brush->faces[i].vertices[0], p_brush->faces[i].vertices[1], p_brush->faces[i].vertices[2]);
 
@@ -850,21 +857,21 @@ void CSGShape3D::_build_surfaces_default(CSGBrush *p_brush, Vector<CSGShape3D::S
 				}
 
 				int k = last + order[j];
-				r_surfaces[idx].verticesw[k] = v;
-				r_surfaces[idx].uvsw[k] = p_brush->faces[i].uvs[j];
-				r_surfaces[idx].normalsw[k] = normal;
+				surface.verticesw[k] = v;
+				surface.uvsw[k] = p_brush->faces[i].uvs[j];
+				surface.normalsw[k] = normal;
 
 				if (calculate_tangents) {
 					// zero out our tangents for now
 					k *= 4;
-					r_surfaces[idx].tansw[k++] = 0.0;
-					r_surfaces[idx].tansw[k++] = 0.0;
-					r_surfaces[idx].tansw[k++] = 0.0;
-					r_surfaces[idx].tansw[k++] = 0.0;
+					surface.tansw[k++] = 0.0;
+					surface.tansw[k++] = 0.0;
+					surface.tansw[k++] = 0.0;
+					surface.tansw[k++] = 0.0;
 				}
 			}
 
-			r_surfaces.write[idx].last_added += 3;
+			surface.last_added += 3;
 		}
 	}
 }

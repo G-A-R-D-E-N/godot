@@ -210,8 +210,8 @@ _FORCE_INLINE_ int32_t ot_tag_from_string(const char *p_str, int p_len) {
 }
 
 int64_t TextServerFallback::_name_to_tag(const String &p_name) const {
-	if (feature_sets.has(p_name)) {
-		return feature_sets[p_name];
+	if (const int32_t *tag = feature_sets.getptr(p_name)) {
+		return *tag;
 	}
 
 	// No readable name, use tag string.
@@ -226,8 +226,8 @@ _FORCE_INLINE_ void ot_tag_to_string(int32_t p_tag, char *p_buf) {
 }
 
 String TextServerFallback::_tag_to_name(int64_t p_tag) const {
-	if (feature_sets_inv.has(p_tag)) {
-		return feature_sets_inv[p_tag];
+	if (const StringName *name = feature_sets_inv.getptr((int32_t)p_tag)) {
+		return *name;
 	}
 
 	// No readable name, use tag string.
@@ -1030,20 +1030,22 @@ bool TextServerFallback::_ensure_cache_for_size(FontFallback *p_font_data, const
 
 			FT_Get_Var_Design_Coordinates(p_font_data->face, coords.size(), coords.ptrw());
 
+			const Dictionary &var_coords = p_font_data->variation_coordinates;
+			FT_Fixed *coords_ptr = coords.ptrw();
 			for (FT_UInt i = 0; i < amaster->num_axis; i++) {
 				// Reset to default.
 				int32_t var_tag = amaster->axis[i].tag;
 				double var_value = (double)amaster->axis[i].def / 65536.0;
-				coords.write[i] = amaster->axis[i].def;
+				coords_ptr[i] = amaster->axis[i].def;
 
-				if (p_font_data->variation_coordinates.has(var_tag)) {
-					var_value = p_font_data->variation_coordinates[var_tag];
-					coords.write[i] = CLAMP(var_value * 65536.0, amaster->axis[i].minimum, amaster->axis[i].maximum);
+				if (const Variant *v = var_coords.getptr(var_tag)) {
+					var_value = *v;
+					coords_ptr[i] = CLAMP(var_value * 65536.0, amaster->axis[i].minimum, amaster->axis[i].maximum);
 				}
 
-				if (p_font_data->variation_coordinates.has(tag_to_name(var_tag))) {
-					var_value = p_font_data->variation_coordinates[tag_to_name(var_tag)];
-					coords.write[i] = CLAMP(var_value * 65536.0, amaster->axis[i].minimum, amaster->axis[i].maximum);
+				if (const Variant *v_name = var_coords.getptr(tag_to_name(var_tag))) {
+					var_value = *v_name;
+					coords_ptr[i] = CLAMP(var_value * 65536.0, amaster->axis[i].minimum, amaster->axis[i].maximum);
 				}
 			}
 
@@ -1868,14 +1870,15 @@ void TextServerFallback::_font_remove_size_cache(const RID &p_font_rid, const Ve
 	MutexLock lock(fd->mutex);
 	MutexLock ftlock(ft_mutex);
 	Vector2i size = Vector2i(p_size.x * 64, p_size.y);
-	if (fd->cache.has(size)) {
-		if (fd->cache[size]->viewport_oversampling != 0) {
-			OversamplingLevel *ol = oversampling_levels.getptr(fd->cache[size]->viewport_oversampling);
+	if (FontForSizeFallback **ffsd_ptr = fd->cache.getptr(size)) {
+		FontForSizeFallback *ffsd = *ffsd_ptr;
+		if (ffsd->viewport_oversampling != 0) {
+			OversamplingLevel *ol = oversampling_levels.getptr(ffsd->viewport_oversampling);
 			if (ol) {
-				ol->fonts.erase(fd->cache[size]);
+				ol->fonts.erase(ffsd);
 			}
 		}
-		memdelete(fd->cache[size]);
+		memdelete(ffsd);
 		fd->cache.erase(size);
 	}
 }
@@ -2697,17 +2700,17 @@ Vector2 TextServerFallback::_font_get_kerning(const RID &p_font_rid, int64_t p_s
 
 	const HashMap<Vector2i, Vector2> &kern = ffsd->kerning_map;
 
-	if (kern.has(p_glyph_pair)) {
+	if (const Vector2 *val = kern.getptr(p_glyph_pair)) {
 		if (fd->msdf) {
-			return kern[p_glyph_pair] * (double)p_size / (double)fd->msdf_source_size;
+			return *val * (double)p_size / (double)fd->msdf_source_size;
 		} else if (fd->fixed_size > 0 && fd->fixed_size_scale_mode != FIXED_SIZE_SCALE_DISABLE && size.x != p_size * 64) {
 			if (fd->fixed_size_scale_mode == FIXED_SIZE_SCALE_ENABLED) {
-				return kern[p_glyph_pair] * (double)p_size / (double)fd->fixed_size;
+				return *val * (double)p_size / (double)fd->fixed_size;
 			} else {
-				return kern[p_glyph_pair] * Math::round((double)p_size / (double)fd->fixed_size);
+				return *val * Math::round((double)p_size / (double)fd->fixed_size);
 			}
 		} else {
-			return kern[p_glyph_pair];
+			return *val;
 		}
 	} else {
 #ifdef MODULE_FREETYPE_ENABLED
@@ -3190,11 +3193,11 @@ bool TextServerFallback::_font_is_language_supported(const RID &p_font_rid, cons
 	ERR_FAIL_NULL_V(fd, false);
 
 	MutexLock lock(fd->mutex);
-	if (fd->language_support_overrides.has(p_language)) {
-		return fd->language_support_overrides[p_language];
+	if (const bool *supported = fd->language_support_overrides.getptr(p_language)) {
+		return *supported;
 	} else {
-		if (fd->language_support_overrides.has("*")) {
-			return fd->language_support_overrides["*"];
+		if (const bool *wildcard = fd->language_support_overrides.getptr("*")) {
+			return *wildcard;
 		}
 		return true;
 	}
@@ -3241,11 +3244,11 @@ bool TextServerFallback::_font_is_script_supported(const RID &p_font_rid, const 
 	ERR_FAIL_NULL_V(fd, false);
 
 	MutexLock lock(fd->mutex);
-	if (fd->script_support_overrides.has(p_script)) {
-		return fd->script_support_overrides[p_script];
+	if (const bool *supported = fd->script_support_overrides.getptr(p_script)) {
+		return *supported;
 	} else {
-		if (fd->script_support_overrides.has("*")) {
-			return fd->script_support_overrides["*"];
+		if (const bool *wildcard = fd->script_support_overrides.getptr("*")) {
+			return *wildcard;
 		}
 		return true;
 	}
@@ -3970,10 +3973,11 @@ bool TextServerFallback::_shaped_text_resize_object(const RID &p_shaped, const V
 	ERR_FAIL_NULL_V(sd, false);
 
 	MutexLock lock(sd->mutex);
-	ERR_FAIL_COND_V(!sd->objects.has(p_key), false);
-	sd->objects[p_key].rect.size = p_size;
-	sd->objects[p_key].inline_align = p_inline_align;
-	sd->objects[p_key].baseline = p_baseline;
+	ShapedTextDataFallback::EmbeddedObject *target_obj = sd->objects.getptr(p_key);
+	ERR_FAIL_NULL_V(target_obj, false);
+	target_obj->rect.size = p_size;
+	target_obj->inline_align = p_inline_align;
+	target_obj->baseline = p_baseline;
 	if (sd->valid.is_set()) {
 		// Recalc string metrics.
 		sd->ascent = 0;
@@ -3999,14 +4003,15 @@ bool TextServerFallback::_shaped_text_resize_object(const RID &p_shaped, const V
 				key = spans[gl.span_index + sd->first_span].embedded_key;
 			}
 			if (key != Variant()) {
+				ShapedTextDataFallback::EmbeddedObject &obj = sd->objects[key];
 				if (sd->orientation == ORIENTATION_HORIZONTAL) {
-					sd->objects[key].rect.position.x = sd->width;
-					sd->width += sd->objects[key].rect.size.x;
-					sd->glyphs.write[i].advance = sd->objects[key].rect.size.x;
+					obj.rect.position.x = sd->width;
+					sd->width += obj.rect.size.x;
+					sd->glyphs.write[i].advance = obj.rect.size.x;
 				} else {
-					sd->objects[key].rect.position.y = sd->width;
-					sd->width += sd->objects[key].rect.size.y;
-					sd->glyphs.write[i].advance = sd->objects[key].rect.size.y;
+					obj.rect.position.y = sd->width;
+					sd->width += obj.rect.size.y;
+					sd->glyphs.write[i].advance = obj.rect.size.y;
 				}
 			} else {
 				if (gl.font_rid.is_valid()) {
@@ -4487,26 +4492,29 @@ RID TextServerFallback::_find_sys_font_for_text(const RID &p_fdef, const String 
 		BitField<FontStyle> font_style = _font_get_style(p_fdef);
 		int font_weight = _font_get_weight(p_fdef);
 		int font_stretch = _font_get_stretch(p_fdef);
-		Dictionary dvar = _font_get_variation_coordinates(p_fdef);
+		const Dictionary dvar = _font_get_variation_coordinates(p_fdef);
 		static int64_t wgth_tag = name_to_tag("weight");
 		static int64_t wdth_tag = name_to_tag("width");
 		static int64_t ital_tag = name_to_tag("italic");
-		if (dvar.has(wgth_tag)) {
-			font_weight = dvar[wgth_tag].operator int();
+		if (const Variant *wgth_v = dvar.getptr(wgth_tag)) {
+			font_weight = wgth_v->operator int();
 		}
-		if (dvar.has(wdth_tag)) {
-			font_stretch = dvar[wdth_tag].operator int();
+		if (const Variant *wdth_v = dvar.getptr(wdth_tag)) {
+			font_stretch = wdth_v->operator int();
 		}
-		if (dvar.has(ital_tag) && dvar[ital_tag].operator int() == 1) {
-			font_style.set_flag(TextServer::FONT_ITALIC);
+		if (const Variant *ital_v = dvar.getptr(ital_tag)) {
+			if (ital_v->operator int() == 1) {
+				font_style.set_flag(TextServer::FONT_ITALIC);
+			}
 		}
 
 		String locale = (p_language.is_empty()) ? TranslationServer::get_singleton()->get_tool_locale() : p_language;
 		PackedStringArray fallback_font_name = OS::get_singleton()->get_system_font_path_for_text(font_name, p_text, locale, p_script_code, font_weight, font_stretch, font_style & TextServer::FONT_ITALIC);
 		for (const String &E : fallback_font_name) {
 			SystemFontKey key = SystemFontKey(E, font_style & TextServer::FONT_ITALIC, font_weight, font_stretch, p_fdef, this);
-			if (system_fonts.has(key)) {
-				const SystemFontCache &sysf_cache = system_fonts[key];
+			const SystemFontCache *cached_font = system_fonts.getptr(key);
+			if (cached_font) {
+				const SystemFontCache &sysf_cache = *cached_font;
 				int best_score = 0;
 				int best_match = -1;
 				for (int face_idx = 0; face_idx < sysf_cache.var.size(); face_idx++) {
@@ -4535,19 +4543,19 @@ RID TextServerFallback::_find_sys_font_for_text(const RID &p_fdef, const String 
 				}
 			}
 			if (!f.is_valid()) {
-				if (system_fonts.has(key)) {
-					const SystemFontCache &sysf_cache = system_fonts[key];
-					if (sysf_cache.max_var == sysf_cache.var.size()) {
+				if (cached_font) {
+					if (cached_font->max_var == cached_font->var.size()) {
 						// All subfonts already tested, skip.
 						continue;
 					}
 				}
 
-				if (!system_font_data.has(E)) {
-					system_font_data[E] = FileAccess::get_file_as_bytes(E);
+				PackedByteArray *font_data_ptr = system_font_data.getptr(E);
+				if (!font_data_ptr) {
+					font_data_ptr = &system_font_data.insert(E, FileAccess::get_file_as_bytes(E))->value;
 				}
 
-				const PackedByteArray &font_data = system_font_data[E];
+				const PackedByteArray &font_data = *font_data_ptr;
 
 				SystemFontCacheRec sysf;
 				sysf.rid = _create_font();
@@ -4643,8 +4651,8 @@ RID TextServerFallback::_find_sys_font_for_text(const RID &p_fdef, const String 
 				_font_set_spacing(sysf.rid, SPACING_SPACE, key.extra_spacing[SPACING_SPACE]);
 				_font_set_spacing(sysf.rid, SPACING_GLYPH, key.extra_spacing[SPACING_GLYPH]);
 
-				if (system_fonts.has(key)) {
-					system_fonts[key].var.push_back(sysf);
+				if (SystemFontCache *existing_cache = system_fonts.getptr(key)) {
+					existing_cache->var.push_back(sysf);
 				} else {
 					SystemFontCache &sysf_cache = system_fonts[key];
 					sysf_cache.max_var = _font_get_face_count(sysf.rid);
@@ -5157,8 +5165,9 @@ Vector2i TextServerFallback::_shaped_text_get_object_range(const RID &p_shaped, 
 	ERR_FAIL_NULL_V(sd, Vector2i());
 
 	MutexLock lock(sd->mutex);
-	ERR_FAIL_COND_V(!sd->objects.has(p_key), Vector2i());
-	return Vector2i(sd->objects[p_key].start, sd->objects[p_key].end);
+	const ShapedTextDataFallback::EmbeddedObject *obj = sd->objects.getptr(p_key);
+	ERR_FAIL_NULL_V(obj, Vector2i());
+	return Vector2i(obj->start, obj->end);
 }
 
 int64_t TextServerFallback::_shaped_text_get_object_glyph(const RID &p_shaped, const Variant &p_key) const {
@@ -5166,12 +5175,12 @@ int64_t TextServerFallback::_shaped_text_get_object_glyph(const RID &p_shaped, c
 	ERR_FAIL_NULL_V(sd, -1);
 
 	MutexLock lock(sd->mutex);
-	ERR_FAIL_COND_V(!sd->objects.has(p_key), -1);
-	const ShapedTextDataFallback::EmbeddedObject &obj = sd->objects[p_key];
+	const ShapedTextDataFallback::EmbeddedObject *obj = sd->objects.getptr(p_key);
+	ERR_FAIL_NULL_V(obj, -1);
 	int sd_size = sd->glyphs.size();
 	const Glyph *sd_glyphs = sd->glyphs.ptr();
 	for (int i = 0; i < sd_size; i++) {
-		if (obj.start == sd_glyphs[i].start) {
+		if (obj->start == sd_glyphs[i].start) {
 			return i;
 		}
 	}

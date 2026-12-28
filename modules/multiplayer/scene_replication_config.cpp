@@ -112,6 +112,7 @@ void SceneReplicationConfig::reset_state() {
 
 TypedArray<NodePath> SceneReplicationConfig::get_properties() const {
 	TypedArray<NodePath> paths;
+	paths.reserve(properties.size());
 	for (const ReplicationProperty &prop : properties) {
 		paths.push_back(prop.name);
 	}

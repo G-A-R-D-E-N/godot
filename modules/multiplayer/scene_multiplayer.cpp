@@ -395,8 +395,7 @@ void SceneMultiplayer::_admit_peer(int p_id) {
 }
 
 void SceneMultiplayer::_del_peer(int p_id) {
-	if (pending_peers.has(p_id)) {
-		pending_peers.erase(p_id);
+	if (pending_peers.erase(p_id)) {
 		emit_signal(SNAME("peer_authentication_failed"), p_id);
 		return;
 	} else if (!connected_peers.has(p_id)) {
@@ -456,10 +455,11 @@ Error SceneMultiplayer::send_bytes(Vector<uint8_t> p_data, int p_to, Multiplayer
 
 Error SceneMultiplayer::send_auth(int p_to, Vector<uint8_t> p_data) {
 	ERR_FAIL_COND_V(multiplayer_peer.is_null() || multiplayer_peer->get_connection_status() != MultiplayerPeer::CONNECTION_CONNECTED, ERR_UNCONFIGURED);
-	ERR_FAIL_COND_V(!pending_peers.has(p_to), ERR_INVALID_PARAMETER);
+	const PendingPeer *pending = pending_peers.getptr(p_to);
+	ERR_FAIL_NULL_V(pending, ERR_INVALID_PARAMETER);
 	ERR_FAIL_COND_V(p_data.is_empty(), ERR_INVALID_PARAMETER);
-	ERR_FAIL_COND_V_MSG(pending_peers[p_to].local, ERR_FILE_CANT_WRITE, "The authentication session was previously marked as completed, no more authentication data can be sent.");
-	ERR_FAIL_COND_V_MSG(pending_peers[p_to].remote, ERR_FILE_CANT_WRITE, "The remote peer notified that the authentication session was completed, no more authentication data can be sent.");
+	ERR_FAIL_COND_V_MSG(pending->local, ERR_FILE_CANT_WRITE, "The authentication session was previously marked as completed, no more authentication data can be sent.");
+	ERR_FAIL_COND_V_MSG(pending->remote, ERR_FILE_CANT_WRITE, "The remote peer notified that the authentication session was completed, no more authentication data can be sent.");
 
 	if (packet_cache.size() < p_data.size() + 2) {
 		packet_cache.resize(p_data.size() + 2);
@@ -477,9 +477,10 @@ Error SceneMultiplayer::send_auth(int p_to, Vector<uint8_t> p_data) {
 
 Error SceneMultiplayer::complete_auth(int p_peer) {
 	ERR_FAIL_COND_V(multiplayer_peer.is_null() || multiplayer_peer->get_connection_status() != MultiplayerPeer::CONNECTION_CONNECTED, ERR_UNCONFIGURED);
-	ERR_FAIL_COND_V(!pending_peers.has(p_peer), ERR_INVALID_PARAMETER);
-	ERR_FAIL_COND_V_MSG(pending_peers[p_peer].local, ERR_FILE_CANT_WRITE, "The authentication session was already marked as completed.");
-	pending_peers[p_peer].local = true;
+	PendingPeer *pending = pending_peers.getptr(p_peer);
+	ERR_FAIL_NULL_V(pending, ERR_INVALID_PARAMETER);
+	ERR_FAIL_COND_V_MSG(pending->local, ERR_FILE_CANT_WRITE, "The authentication session was already marked as completed.");
+	pending->local = true;
 
 	// Notify the remote peer that the authentication has completed.
 	uint8_t buf[2] = { NETWORK_COMMAND_SYS, SYS_COMMAND_AUTH };

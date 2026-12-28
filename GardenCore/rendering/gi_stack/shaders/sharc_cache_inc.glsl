@@ -55,8 +55,8 @@ float sharc_cell_size(vec3 p_world_pos, vec3 p_camera_pos, float p_voxel_size) {
 
 uvec2 sharc_spatial_key(vec3 p_world_pos, vec3 p_normal, vec3 p_camera_pos, float p_voxel_size) {
 	uint lod = sharc_lod_level(p_world_pos, p_camera_pos, p_voxel_size);
-	float cell_size = p_voxel_size * float(1u << lod);
-	ivec3 cell = ivec3(floor(p_world_pos * (1.0 / cell_size)));
+	float cell_size = sharc_cell_size(p_world_pos, p_camera_pos, p_voxel_size);
+	ivec3 cell = ivec3(floor(p_world_pos / cell_size));
 	uint nb = sharc_normal_bucket(p_normal);
 
 	uint ux = sharc_hash32(uint(cell.x) ^ 0x9e3779b1u);

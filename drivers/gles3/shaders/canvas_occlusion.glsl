@@ -22,7 +22,8 @@ out float depth;
 #endif
 
 void main() {
-	highp vec4 vtx = vec4(vertex, 1.0) * mat4(modelview1, modelview2, vec4(0.0, 0.0, 1.0, 0.0), vec4(0.0, 0.0, 0.0, 1.0));
+	highp vec4 vtx_in = vec4(vertex, 1.0);
+	highp vec4 vtx = vec4(dot(vtx_in, modelview1), dot(vtx_in, modelview2), vertex.z, 1.0);
 
 #ifdef MODE_SHADOW
 	depth = dot(direction, vtx.xy);

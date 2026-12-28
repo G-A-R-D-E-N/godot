@@ -59,8 +59,10 @@ Error ImageFormatLoaderExtension::load_image(Ref<Image> p_image, Ref<FileAccess>
 void ImageFormatLoaderExtension::get_recognized_extensions(List<String> *p_extension) const {
 	PackedStringArray ext;
 	if (GDVIRTUAL_CALL(_get_recognized_extensions, ext)) {
-		for (int i = 0; i < ext.size(); i++) {
-			p_extension->push_back(ext[i]);
+		const int count = ext.size();
+		const String *ext_ptr = ext.ptr();
+		for (int i = 0; i < count; i++) {
+			p_extension->push_back(ext_ptr[i]);
 		}
 	}
 }
@@ -97,7 +99,7 @@ Error ImageLoader::load_image(const String &p_file, Ref<Image> p_image, Ref<File
 		if (!loader[i]->recognize(extension)) {
 			continue;
 		}
-		Error err = loader.write[i]->load_image(p_image, f, p_flags, p_scale);
+		Error err = loader[i]->load_image(p_image, f, p_flags, p_scale);
 		if (err != OK) {
 			ERR_PRINT(vformat("Error loading image: '%s'.", file));
 		}
@@ -111,15 +113,21 @@ Error ImageLoader::load_image(const String &p_file, Ref<Image> p_image, Ref<File
 }
 
 void ImageLoader::get_recognized_extensions(List<String> *p_extensions) {
-	for (int i = 0; i < loader.size(); i++) {
-		loader[i]->get_recognized_extensions(p_extensions);
+	const Vector<Ref<ImageFormatLoader>> loaders_copy = loader;
+	const int count = loaders_copy.size();
+	const Ref<ImageFormatLoader> *loaders = loaders_copy.ptr();
+	for (int i = 0; i < count; i++) {
+		loaders[i]->get_recognized_extensions(p_extensions);
 	}
 }
 
 Ref<ImageFormatLoader> ImageLoader::recognize(const String &p_extension) {
-	for (int i = 0; i < loader.size(); i++) {
-		if (loader[i]->recognize(p_extension)) {
-			return loader[i];
+	const Vector<Ref<ImageFormatLoader>> loaders_copy = loader;
+	const int count = loaders_copy.size();
+	const Ref<ImageFormatLoader> *loaders = loaders_copy.ptr();
+	for (int i = 0; i < count; i++) {
+		if (loaders[i]->recognize(p_extension)) {
+			return loaders[i];
 		}
 	}
 

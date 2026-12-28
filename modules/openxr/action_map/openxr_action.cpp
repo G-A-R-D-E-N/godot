@@ -111,8 +111,7 @@ void OpenXRAction::add_toplevel_path(const String &p_toplevel_path) {
 }
 
 void OpenXRAction::rem_toplevel_path(const String &p_toplevel_path) {
-	if (toplevel_paths.has(p_toplevel_path)) {
-		toplevel_paths.erase(p_toplevel_path);
+	if (toplevel_paths.erase(p_toplevel_path)) {
 		emit_changed();
 	}
 }

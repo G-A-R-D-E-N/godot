@@ -280,11 +280,17 @@ void ScriptServer::init_languages() {
 			Array script_classes = GLOBAL_GET("_global_script_classes");
 
 			for (const Variant &script_class : script_classes) {
-				Dictionary c = script_class;
-				if (!c.has("class") || !c.has("language") || !c.has("path") || !c.has("base") || !c.has("is_abstract") || !c.has("is_tool")) {
+				const Dictionary c = script_class;
+				const Variant *cls = c.getptr("class");
+				const Variant *lang = c.getptr("language");
+				const Variant *path = c.getptr("path");
+				const Variant *base = c.getptr("base");
+				const Variant *is_abs = c.getptr("is_abstract");
+				const Variant *is_tl = c.getptr("is_tool");
+				if (!cls || !lang || !path || !base || !is_abs || !is_tl) {
 					continue;
 				}
-				add_global_class(c["class"], c["base"], c["language"], c["path"], c["is_abstract"], c["is_tool"]);
+				add_global_class(*cls, *base, *lang, *path, *is_abs, *is_tl);
 			}
 			ProjectSettings::get_singleton()->clear("_global_script_classes");
 		}
@@ -292,11 +298,17 @@ void ScriptServer::init_languages() {
 
 		Array script_classes = ProjectSettings::get_singleton()->get_global_class_list();
 		for (const Variant &script_class : script_classes) {
-			Dictionary c = script_class;
-			if (!c.has("class") || !c.has("language") || !c.has("path") || !c.has("base") || !c.has("is_abstract") || !c.has("is_tool")) {
+			const Dictionary c = script_class;
+			const Variant *cls = c.getptr("class");
+			const Variant *lang = c.getptr("language");
+			const Variant *path = c.getptr("path");
+			const Variant *base = c.getptr("base");
+			const Variant *is_abs = c.getptr("is_abstract");
+			const Variant *is_tl = c.getptr("is_tool");
+			if (!cls || !lang || !path || !base || !is_abs || !is_tl) {
 				continue;
 			}
-			add_global_class(c["class"], c["base"], c["language"], c["path"], c["is_abstract"], c["is_tool"]);
+			add_global_class(*cls, *base, *lang, *path, *is_abs, *is_tl);
 		}
 	}
 
@@ -426,7 +438,7 @@ void ScriptServer::add_global_class(const StringName &p_class, const StringName 
 		g.base = p_base;
 		g.is_abstract = p_is_abstract;
 		g.is_tool = p_is_tool;
-		global_classes[p_class] = g;
+		global_classes.insert(p_class, g);
 		inheriters_cache_dirty = true;
 	}
 }
@@ -440,9 +452,6 @@ void ScriptServer::get_inheriters_list(const StringName &p_base_type, List<Strin
 	if (inheriters_cache_dirty) {
 		inheriters_cache.clear();
 		for (const KeyValue<StringName, GlobalScriptClass> &K : global_classes) {
-			if (!inheriters_cache.has(K.value.base)) {
-				inheriters_cache[K.value.base] = Vector<StringName>();
-			}
 			inheriters_cache[K.value.base].push_back(K.key);
 		}
 		for (KeyValue<StringName, Vector<StringName>> &K : inheriters_cache) {
@@ -451,13 +460,13 @@ void ScriptServer::get_inheriters_list(const StringName &p_base_type, List<Strin
 		inheriters_cache_dirty = false;
 	}
 
-	if (!inheriters_cache.has(p_base_type)) {
+	const Vector<StringName> *v = inheriters_cache.getptr(p_base_type);
+	if (!v) {
 		return;
 	}
 
-	const Vector<StringName> &v = inheriters_cache[p_base_type];
-	for (int i = 0; i < v.size(); i++) {
-		r_classes->push_back(v[i]);
+	for (int i = 0; i < v->size(); i++) {
+		r_classes->push_back((*v)[i]);
 	}
 }
 
@@ -485,37 +494,43 @@ bool ScriptServer::is_global_class(const StringName &p_class) {
 }
 
 StringName ScriptServer::get_global_class_language(const StringName &p_class) {
-	ERR_FAIL_COND_V(!global_classes.has(p_class), StringName());
-	return global_classes[p_class].language;
+	const GlobalScriptClass *entry = global_classes.getptr(p_class);
+	ERR_FAIL_NULL_V(entry, StringName());
+	return entry->language;
 }
 
 String ScriptServer::get_global_class_path(const String &p_class) {
-	ERR_FAIL_COND_V(!global_classes.has(p_class), String());
-	return global_classes[p_class].path;
+	const GlobalScriptClass *entry = global_classes.getptr(p_class);
+	ERR_FAIL_NULL_V(entry, String());
+	return entry->path;
 }
 
 StringName ScriptServer::get_global_class_base(const String &p_class) {
-	ERR_FAIL_COND_V(!global_classes.has(p_class), String());
-	return global_classes[p_class].base;
+	const GlobalScriptClass *entry = global_classes.getptr(p_class);
+	ERR_FAIL_NULL_V(entry, String());
+	return entry->base;
 }
 
 StringName ScriptServer::get_global_class_native_base(const String &p_class) {
-	ERR_FAIL_COND_V(!global_classes.has(p_class), String());
-	String base = global_classes[p_class].base;
-	while (global_classes.has(base)) {
-		base = global_classes[base].base;
+	const GlobalScriptClass *entry = global_classes.getptr(p_class);
+	ERR_FAIL_NULL_V(entry, String());
+	StringName base = entry->base;
+	while (const GlobalScriptClass *base_entry = global_classes.getptr(base)) {
+		base = base_entry->base;
 	}
 	return base;
 }
 
 bool ScriptServer::is_global_class_abstract(const String &p_class) {
-	ERR_FAIL_COND_V(!global_classes.has(p_class), false);
-	return global_classes[p_class].is_abstract;
+	const GlobalScriptClass *entry = global_classes.getptr(p_class);
+	ERR_FAIL_NULL_V(entry, false);
+	return entry->is_abstract;
 }
 
 bool ScriptServer::is_global_class_tool(const String &p_class) {
-	ERR_FAIL_COND_V(!global_classes.has(p_class), false);
-	return global_classes[p_class].is_tool;
+	const GlobalScriptClass *entry = global_classes.getptr(p_class);
+	ERR_FAIL_NULL_V(entry, false);
+	return entry->is_tool;
 }
 
 // This function only sorts items added by this function.
@@ -537,11 +552,13 @@ void ScriptServer::save_global_classes() {
 
 	Array script_classes = ProjectSettings::get_singleton()->get_global_class_list();
 	for (const Variant &script_class : script_classes) {
-		Dictionary d = script_class;
-		if (!d.has("name") || !d.has("icon")) {
+		const Dictionary d = script_class;
+		const Variant *name = d.getptr("name");
+		const Variant *icon = d.getptr("icon");
+		if (!name || !icon) {
 			continue;
 		}
-		class_icons[d["name"]] = d["icon"];
+		class_icons[*name] = *icon;
 	}
 
 	LocalVector<StringName> gc;
@@ -574,8 +591,9 @@ Vector<Ref<ScriptBacktrace>> ScriptServer::capture_script_backtraces(bool p_incl
 
 	Vector<Ref<ScriptBacktrace>> result;
 	result.resize(_language_count);
+	Ref<ScriptBacktrace> *result_w = result.ptrw();
 	for (int i = 0; i < _language_count; i++) {
-		result.write[i].instantiate(_languages[i], p_include_variables);
+		result_w[i].instantiate(_languages[i], p_include_variables);
 	}
 
 	return result;
@@ -624,13 +642,13 @@ bool PlaceHolderScriptInstance::set(const StringName &p_name, const Variant &p_v
 }
 
 bool PlaceHolderScriptInstance::get(const StringName &p_name, Variant &r_ret) const {
-	if (values.has(p_name)) {
-		r_ret = values[p_name];
+	if (const Variant *val = values.getptr(p_name)) {
+		r_ret = *val;
 		return true;
 	}
 
-	if (constants.has(p_name)) {
-		r_ret = constants[p_name];
+	if (const Variant *cval = constants.getptr(p_name)) {
+		r_ret = *cval;
 		return true;
 	}
 

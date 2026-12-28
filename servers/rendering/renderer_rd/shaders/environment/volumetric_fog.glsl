@@ -94,7 +94,7 @@ layout(set = 2, binding = 0, std140) uniform MaterialUniforms {
 
 float get_depth_at_pos(float cell_depth_size, int z) {
 	float d = float(z) * cell_depth_size + cell_depth_size * 0.5; //center of voxels
-	d = pow(d, scene_params.detail_spread);
+	d = exp2(log2(d) * scene_params.detail_spread);
 	return scene_params.fog_frustum_end * d;
 }
 
@@ -183,7 +183,7 @@ void main() {
 	vec3 posf = vec3(pos);
 
 	vec3 fog_unit_pos = posf * fog_cell_size + fog_cell_size * 0.5; //center of voxels
-	fog_unit_pos.z = pow(fog_unit_pos.z, scene_params.detail_spread);
+	fog_unit_pos.z = exp2(log2(fog_unit_pos.z) * scene_params.detail_spread);
 
 	vec3 view_pos;
 	view_pos.xy = (fog_unit_pos.xy * 2.0 - 1.0) * mix(scene_params.fog_frustum_size_begin, scene_params.fog_frustum_size_end, vec2(fog_unit_pos.z));
@@ -192,14 +192,12 @@ void main() {
 
 	if (scene_params.use_temporal_reprojection) {
 		vec3 prev_view = (scene_params.to_prev_view * vec4(view_pos, 1.0)).xyz;
-		prev_view.z /= -scene_params.fog_frustum_end;
+		prev_view.z *= (-1.0 / scene_params.fog_frustum_end);
 		if (prev_view.z > 0.0 && prev_view.z < 1.0) {
-			prev_view.y = -prev_view.y;
-			prev_view.xy /= mix(scene_params.fog_frustum_size_begin, scene_params.fog_frustum_size_end, vec2(prev_view.z));
-			prev_view.xy = prev_view.xy * 0.5 + 0.5;
-			if (all(greaterThan(prev_view.xy, vec2(0.0))) && all(lessThan(prev_view.xy, vec2(1.0)))) {
+			vec2 prev_frustum = mix(scene_params.fog_frustum_size_begin, scene_params.fog_frustum_size_end, vec2(prev_view.z));
+			if (all(lessThan(abs(prev_view.xy), prev_frustum))) {
 				fog_unit_pos = posf * fog_cell_size + fog_cell_size * halton_map[scene_params.temporal_frame];
-				fog_unit_pos.z = pow(fog_unit_pos.z, scene_params.detail_spread);
+				fog_unit_pos.z = exp2(log2(fog_unit_pos.z) * scene_params.detail_spread);
 
 				view_pos.xy = (fog_unit_pos.xy * 2.0 - 1.0) * mix(scene_params.fog_frustum_size_begin, scene_params.fog_frustum_size_end, vec2(fog_unit_pos.z));
 				view_pos.z = -scene_params.fog_frustum_end * fog_unit_pos.z;
@@ -226,8 +224,8 @@ void main() {
 		vec3 inv_half = 1.0 / half_size;
 		vec3 q0 = local_pos.xyz * inv_half;
 		float k0 = length(q0);
-		float k1 = length(q0 * inv_half);
-		sdf = k0 * (k0 - 1.0) / k1;
+		vec3 q1 = q0 * inv_half;
+		sdf = k0 * (k0 - 1.0) * inversesqrt(dot(q1, q1));
 	} else if (params.shape == 1) {
 		float inv_height = 1.0 / max(0.001, half_size.y);
 		float radius = 1.0 / max(0.001, (min(half_size.x, half_size.z) * 0.5));

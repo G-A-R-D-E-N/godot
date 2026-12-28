@@ -52,9 +52,10 @@ void CSGBrush::build_from_faces(const Vector<Vector3> &p_vertices, const Vector<
 	HashMap<Ref<Material>, int> material_map;
 
 	faces.resize(p_vertices.size() / 3);
+	Face *faces_ptr = faces.is_empty() ? nullptr : faces.ptrw();
 
 	for (int i = 0; i < faces.size(); i++) {
-		Face &f = faces.write[i];
+		Face &f = faces_ptr[i];
 		f.vertices[0] = rv[i * 3 + 0];
 		f.vertices[1] = rv[i * 3 + 1];
 		f.vertices[2] = rv[i * 3 + 2];
@@ -96,8 +97,9 @@ void CSGBrush::build_from_faces(const Vector<Vector3> &p_vertices, const Vector<
 	}
 
 	materials.resize(material_map.size());
+	Ref<Material> *materials_ptr = materials.is_empty() ? nullptr : materials.ptrw();
 	for (const KeyValue<Ref<Material>, int> &E : material_map) {
-		materials.write[E.value] = E.key;
+		materials_ptr[E.value] = E.key;
 	}
 
 	_regen_face_aabbs();
@@ -107,9 +109,11 @@ void CSGBrush::copy_from(const CSGBrush &p_brush, const Transform3D &p_xform) {
 	faces = p_brush.faces;
 	materials = p_brush.materials;
 
+	Face *faces_ptr = faces.is_empty() ? nullptr : faces.ptrw();
+	const Face *src_faces_ptr = p_brush.faces.ptr();
 	for (int i = 0; i < faces.size(); i++) {
 		for (int j = 0; j < 3; j++) {
-			faces.write[i].vertices[j] = p_xform.xform(p_brush.faces[i].vertices[j]);
+			faces_ptr[i].vertices[j] = p_xform.xform(src_faces_ptr[i].vertices[j]);
 		}
 	}
 

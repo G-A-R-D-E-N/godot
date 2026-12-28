@@ -232,6 +232,11 @@ void FuzzySearchMatch::_bind_methods() {
 
 TypedArray<Vector2i> FuzzySearchMatch::get_matched_substrings() const {
 	TypedArray<Vector2i> substrings;
+	int total_substrings = 0;
+	for (const FuzzyTokenMatch &match : token_matches) {
+		total_substrings += match.substrings.size();
+	}
+	substrings.reserve(total_substrings);
 	for (const FuzzyTokenMatch &match : token_matches) {
 		for (const Vector2i &substring : match.substrings) {
 			substrings.append(substring);
@@ -265,12 +270,17 @@ static void remove_low_scores(Vector<Ref<FuzzySearchMatch>> &p_results, float p_
 
 Vector<FuzzySearchToken> FuzzySearch::_get_tokens(const String &p_query) const {
 	Vector<FuzzySearchToken> tokens;
-
-	for (const String &string : p_query.split(" ", false)) {
-		tokens.append({
-				static_cast<int>(tokens.size()),
-				case_sensitive ? string : string.to_lower(),
-		});
+	const PackedStringArray query_parts = p_query.split(" ", false);
+	const int part_count = query_parts.size();
+	if (part_count > 0) {
+		tokens.resize(part_count);
+		FuzzySearchToken *tokens_ptr = tokens.ptrw();
+		for (int i = 0; i < part_count; i++) {
+			tokens_ptr[i] = {
+				i,
+				case_sensitive ? query_parts[i] : query_parts[i].to_lower(),
+			};
+		}
 	}
 
 	struct TokenComparator {

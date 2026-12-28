@@ -40,11 +40,11 @@ Error ImageLoaderTinyEXR::load_image(Ref<Image> p_image, Ref<FileAccess> f, BitF
 	Vector<uint8_t> src_image;
 	uint64_t src_image_len = f->get_length();
 	ERR_FAIL_COND_V(src_image_len == 0, ERR_FILE_CORRUPT);
-	src_image.resize(src_image_len);
+	src_image.resize_uninitialized(src_image_len);
 
 	uint8_t *w = src_image.ptrw();
 
-	f->get_buffer(&w[0], src_image_len);
+	const uint64_t read_len = f->get_buffer(&w[0], src_image_len);
 
 	// Re-implementation of tinyexr's LoadEXRFromMemory using Godot types to store the Image data
 	// and Godot's error codes.
@@ -58,12 +58,12 @@ Error ImageLoaderTinyEXR::load_image(Ref<Image> p_image, Ref<FileAccess> f, BitF
 
 	InitEXRHeader(&exr_header);
 
-	int ret = ParseEXRVersionFromMemory(&exr_version, w, src_image_len);
+	int ret = ParseEXRVersionFromMemory(&exr_version, w, read_len);
 	if (ret != TINYEXR_SUCCESS) {
 		return ERR_FILE_CORRUPT;
 	}
 
-	ret = ParseEXRHeaderFromMemory(&exr_header, &exr_version, w, src_image_len, &err);
+	ret = ParseEXRHeaderFromMemory(&exr_header, &exr_version, w, read_len, &err);
 	if (ret != TINYEXR_SUCCESS) {
 		if (err) {
 			ERR_PRINT(String(err));
@@ -82,7 +82,7 @@ Error ImageLoaderTinyEXR::load_image(Ref<Image> p_image, Ref<FileAccess> f, BitF
 	}
 
 	InitEXRImage(&exr_image);
-	ret = LoadEXRImageFromMemory(&exr_image, &exr_header, w, src_image_len, &err);
+	ret = LoadEXRImageFromMemory(&exr_image, &exr_header, w, read_len, &err);
 	if (ret != TINYEXR_SUCCESS) {
 		if (err) {
 			ERR_PRINT(String(err));
@@ -97,15 +97,16 @@ Error ImageLoaderTinyEXR::load_image(Ref<Image> p_image, Ref<FileAccess> f, BitF
 	int idxB = -1;
 	int idxA = -1;
 	for (int c = 0; c < exr_header.num_channels; c++) {
-		if (strcmp(exr_header.channels[c].name, "R") == 0) {
+		const char *name = exr_header.channels[c].name;
+		if (strcmp(name, "R") == 0) {
 			idxR = c;
-		} else if (strcmp(exr_header.channels[c].name, "G") == 0) {
+		} else if (strcmp(name, "G") == 0) {
 			idxG = c;
-		} else if (strcmp(exr_header.channels[c].name, "B") == 0) {
+		} else if (strcmp(name, "B") == 0) {
 			idxB = c;
-		} else if (strcmp(exr_header.channels[c].name, "A") == 0) {
+		} else if (strcmp(name, "A") == 0) {
 			idxA = c;
-		} else if (strcmp(exr_header.channels[c].name, "Y") == 0) {
+		} else if (strcmp(name, "Y") == 0) {
 			idxR = c;
 			idxG = c;
 			idxB = c;
@@ -173,6 +174,8 @@ Error ImageLoaderTinyEXR::load_image(Ref<Image> p_image, Ref<FileAccess> f, BitF
 		uint8_t *wd = imgdata.ptrw();
 		uint16_t *iw16 = (uint16_t *)wd;
 		float *iw32 = (float *)wd;
+		const bool force_linear = p_flags & FLAG_FORCE_LINEAR;
+		const int row_stride = exr_image.width * output_channels;
 
 		// Assume `out_rgba` have enough memory allocated.
 		for (int tile_index = 0; tile_index < num_tiles; tile_index++) {
@@ -215,7 +218,7 @@ Error ImageLoaderTinyEXR::load_image(Ref<Image> p_image, Ref<FileAccess> f, BitF
 				}
 
 				if (use_float16) {
-					uint16_t *row_w = first_row_w16 + (y * exr_image.width * output_channels);
+					uint16_t *row_w = first_row_w16 + (y * row_stride);
 
 					for (int x = 0; x < tw; x++) {
 						Color color;
@@ -230,7 +233,7 @@ Error ImageLoaderTinyEXR::load_image(Ref<Image> p_image, Ref<FileAccess> f, BitF
 							color.a = *a_channel++;
 						}
 
-						if (p_flags & FLAG_FORCE_LINEAR) {
+						if (force_linear) {
 							color = color.srgb_to_linear();
 						}
 
@@ -246,7 +249,7 @@ Error ImageLoaderTinyEXR::load_image(Ref<Image> p_image, Ref<FileAccess> f, BitF
 						}
 					}
 				} else {
-					float *row_w = first_row_w32 + (y * exr_image.width * output_channels);
+					float *row_w = first_row_w32 + (y * row_stride);
 
 					for (int x = 0; x < tw; x++) {
 						Color color;
@@ -261,7 +264,7 @@ Error ImageLoaderTinyEXR::load_image(Ref<Image> p_image, Ref<FileAccess> f, BitF
 							color.a = *a_channel++;
 						}
 
-						if (p_flags & FLAG_FORCE_LINEAR) {
+						if (force_linear) {
 							color = color.srgb_to_linear();
 						}
 

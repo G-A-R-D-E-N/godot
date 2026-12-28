@@ -42,6 +42,7 @@
 
 void JoltJobSystem::Job::_execute(void *p_user_data) {
 	Job *job = static_cast<Job *>(p_user_data);
+	JoltJobSystem *job_system = job->owner;
 
 #ifdef DEBUG_ENABLED
 	const uint64_t time_start = Time::get_singleton()->get_ticks_usec();
@@ -59,6 +60,7 @@ void JoltJobSystem::Job::_execute(void *p_user_data) {
 #endif
 
 	job->Release();
+	job_system->active_tasks.fetch_sub(1, std::memory_order_release);
 }
 
 bool JoltJobSystem::Job::_is_finished(void *p_user_data) {
@@ -69,13 +71,12 @@ bool JoltJobSystem::Job::run_finished() {
 	return WorkerThreadPool::get_singleton()->run_finished_queued_tasks(&_execute, &_is_finished) > 0;
 }
 
-JoltJobSystem::Job::Job(const char *p_name, JPH::ColorArg p_color, JPH::JobSystem *p_job_system, const JPH::JobSystem::JobFunction &p_job_function, JPH::uint32 p_dependency_count) :
-		JPH::JobSystem::Job(p_name, p_color, p_job_system, p_job_function, p_dependency_count)
+JoltJobSystem::Job::Job(const char *p_name, JPH::ColorArg p_color, JoltJobSystem *p_job_system, const JPH::JobSystem::JobFunction &p_job_function, JPH::uint32 p_dependency_count) :
+		JPH::JobSystem::Job(p_name, p_color, p_job_system, p_job_function, p_dependency_count),
 #ifdef DEBUG_ENABLED
-		,
-		name(p_name)
+		name(p_name),
 #endif
-{
+		owner(p_job_system) {
 }
 
 JoltJobSystem::Job::~Job() {
@@ -84,35 +85,19 @@ JoltJobSystem::Job::~Job() {
 	}
 }
 
-void JoltJobSystem::Job::push_completed(Job *p_job) {
-	Job *prev_head = nullptr;
-
-	do {
-		prev_head = completed_head.load(std::memory_order_relaxed);
-		p_job->completed_next = prev_head;
-	} while (!completed_head.compare_exchange_weak(prev_head, p_job, std::memory_order_release, std::memory_order_relaxed));
-}
-
-JoltJobSystem::Job *JoltJobSystem::Job::pop_completed() {
-	Job *prev_head = nullptr;
-
-	pop_lock.lock();
-	do {
-		prev_head = completed_head.load(std::memory_order_acquire);
-	} while (prev_head != nullptr && !completed_head.compare_exchange_weak(prev_head, prev_head->completed_next, std::memory_order_acquire, std::memory_order_relaxed));
-	pop_lock.unlock();
-
-	return prev_head;
-}
-
 void JoltJobSystem::Job::queue() {
 	AddRef();
+	owner->active_tasks.fetch_add(1, std::memory_order_acq_rel);
 
 	// Ideally we would use Jolt's actual job name here, but I'd rather not incur the overhead of a memory allocation or
 	// thread-safe lookup every time we create/queue a task. So instead we use the same cached description for all of them.
 	static const String task_name(PhysicsServer3DManager::JOLT_PHYSICS_NAME);
 
 	task_id = WorkerThreadPool::get_singleton()->add_native_task(&_execute, this, true, task_name);
+	if (task_id == -1) {
+		owner->active_tasks.fetch_sub(1, std::memory_order_release);
+		Release();
+	}
 }
 
 int JoltJobSystem::GetMaxConcurrency() const {
@@ -163,11 +148,32 @@ void JoltJobSystem::QueueJobs(JPH::JobSystem::Job **p_jobs, JPH::uint p_job_coun
 }
 
 void JoltJobSystem::FreeJob(JPH::JobSystem::Job *p_job) {
-	Job::push_completed(static_cast<Job *>(p_job));
+	_push_completed(static_cast<Job *>(p_job));
+}
+
+void JoltJobSystem::_push_completed(Job *p_job) {
+	Job *prev_head = nullptr;
+
+	do {
+		prev_head = completed_head.load(std::memory_order_relaxed);
+		p_job->completed_next.store(prev_head, std::memory_order_relaxed);
+	} while (!completed_head.compare_exchange_weak(prev_head, p_job, std::memory_order_release, std::memory_order_relaxed));
+}
+
+JoltJobSystem::Job *JoltJobSystem::_pop_completed() {
+	Job *prev_head = nullptr;
+
+	pop_lock.lock();
+	do {
+		prev_head = completed_head.load(std::memory_order_acquire);
+	} while (prev_head != nullptr && !completed_head.compare_exchange_weak(prev_head, prev_head->completed_next.load(std::memory_order_relaxed), std::memory_order_acquire, std::memory_order_relaxed));
+	pop_lock.unlock();
+
+	return prev_head;
 }
 
 void JoltJobSystem::_reclaim_jobs() {
-	while (Job *job = Job::pop_completed()) {
+	while (Job *job = _pop_completed()) {
 		jobs.DestructObject(job);
 	}
 }
@@ -176,6 +182,14 @@ JoltJobSystem::JoltJobSystem() :
 		JPH::JobSystemWithBarrier(JPH::cMaxPhysicsBarriers),
 		thread_count(MAX(1, WorkerThreadPool::get_singleton()->get_thread_count())) {
 	jobs.Init(JPH::cMaxPhysicsJobs, JPH::cMaxPhysicsJobs);
+}
+
+JoltJobSystem::~JoltJobSystem() {
+	while (active_tasks.load(std::memory_order_acquire) != 0) {
+		_reclaim_jobs();
+		OS::get_singleton()->delay_usec(100);
+	}
+	_reclaim_jobs();
 }
 
 void JoltJobSystem::pre_step() {
@@ -192,22 +206,30 @@ void JoltJobSystem::flush_timings() {
 	const StringName profiler_name = SNAME("servers");
 
 	EngineDebugger *engine_debugger = EngineDebugger::get_singleton();
+	const bool is_profiling = engine_debugger->is_profiling(profiler_name);
 
-	if (engine_debugger->is_profiling(profiler_name)) {
+	HashMap<const void *, uint64_t> snapshot;
+
+	timings_lock.lock();
+	if (is_profiling) {
+		snapshot = timings_by_job;
+	}
+	for (KeyValue<const void *, uint64_t> &E : timings_by_job) {
+		E.value = 0;
+	}
+	timings_lock.unlock();
+
+	if (is_profiling) {
 		Array timings;
+		timings.reserve(timings_by_job.size() * 2 + 1);
+		timings.push_back("physics_3d");
 
-		for (const KeyValue<const void *, uint64_t> &E : timings_by_job) {
+		for (const KeyValue<const void *, uint64_t> &E : snapshot) {
 			timings.push_back(static_cast<const char *>(E.key));
 			timings.push_back(USEC_TO_SEC(E.value));
 		}
 
-		timings.push_front("physics_3d");
-
 		engine_debugger->profiler_add_frame_data(profiler_name, timings);
-	}
-
-	for (KeyValue<const void *, uint64_t> &E : timings_by_job) {
-		E.value = 0;
 	}
 }
 

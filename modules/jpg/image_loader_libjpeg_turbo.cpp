@@ -96,13 +96,13 @@ Error ImageLoaderLibJPEGTurbo::load_image(Ref<Image> p_image, Ref<FileAccess> f,
 	Vector<uint8_t> src_image;
 	uint64_t src_image_len = f->get_length();
 	ERR_FAIL_COND_V(src_image_len == 0, ERR_FILE_CORRUPT);
-	src_image.resize(src_image_len);
+	src_image.resize_uninitialized(src_image_len);
 
 	uint8_t *w = src_image.ptrw();
 
-	f->get_buffer(&w[0], src_image_len);
+	uint64_t read_len = f->get_buffer(&w[0], src_image_len);
 
-	Error err = jpeg_turbo_load_image_from_buffer(p_image.ptr(), w, src_image_len);
+	Error err = jpeg_turbo_load_image_from_buffer(p_image.ptr(), w, read_len);
 
 	return err;
 }
@@ -125,15 +125,18 @@ static Vector<uint8_t> _jpeg_turbo_buffer_save_func(const Ref<Image> &p_img, flo
 
 	ERR_FAIL_COND_V(p_img.is_null() || p_img->is_empty(), output);
 
-	Ref<Image> image = p_img->duplicate();
+	Ref<Image> image = p_img;
 	if (image->is_compressed()) {
+		image = image->duplicate();
 		Error error = image->decompress();
 		ERR_FAIL_COND_V_MSG(error != OK, output, "Couldn't decompress image.");
 	}
 
 	if (image->get_format() != Image::FORMAT_RGB8) {
 		// Allow grayscale L8?
-		image = image->duplicate();
+		if (image == p_img) {
+			image = image->duplicate();
+		}
 		image->convert(Image::FORMAT_RGB8);
 	}
 
@@ -176,8 +179,10 @@ static Vector<uint8_t> _jpeg_turbo_buffer_save_func(const Ref<Image> &p_img, flo
 		ERR_FAIL_V_MSG(output, "Couldn't compress jpg");
 	}
 
-	output.resize(jpeg_size);
-	memcpy(output.ptrw(), jpeg_buff, jpeg_size);
+	if (jpeg_size > 0) {
+		output.resize_uninitialized(jpeg_size);
+		memcpy(output.ptrw(), jpeg_buff, jpeg_size);
+	}
 
 	tj3Destroy(tj_instance);
 	tj3Free(jpeg_buff);

@@ -201,7 +201,7 @@ Vector<uint8_t> save_exr_buffer(const Ref<Image> &p_img, bool p_grayscale, bool 
 			// De-interleave channels
 
 			PackedByteArray &dst = channels[channel_index];
-			dst.resize(pixel_count * target_pixel_type_size);
+			dst.resize_uninitialized(pixel_count * target_pixel_type_size);
 
 			uint8_t *dst_w = dst.ptrw();
 
@@ -229,9 +229,9 @@ Vector<uint8_t> save_exr_buffer(const Ref<Image> &p_img, bool p_grayscale, bool 
 				const uint16_t *src_rp = (uint16_t *)src_r;
 				uint16_t *dst_wp = (uint16_t *)dst_w;
 
-				for (int i = 0; i < pixel_count; ++i) {
-					int src_rp_index = channel_index + i * channel_count;
-					if (p_max_value >= 0.f || p_color_image) {
+				if (p_max_value >= 0.f || p_color_image) {
+					for (int i = 0; i < pixel_count; ++i) {
+						int src_rp_index = channel_index + i * channel_count;
 						float src_float = Math::halfptr_to_float(src_rp + src_rp_index);
 						if (p_max_value >= 0.f) {
 							src_float = fmin(p_max_value, src_float);
@@ -240,8 +240,14 @@ Vector<uint8_t> save_exr_buffer(const Ref<Image> &p_img, bool p_grayscale, bool 
 							src_float = fmax(0.f, src_float);
 						}
 						dst_wp[i] = Math::make_half_float(src_float);
-					} else {
-						dst_wp[i] = src_rp[src_rp_index];
+					}
+				} else if (channel_count == 1) {
+					if (pixel_count > 0) {
+						memcpy(dst_wp, src_rp, (size_t)pixel_count * sizeof(uint16_t));
+					}
+				} else {
+					for (int i = 0; i < pixel_count; ++i) {
+						dst_wp[i] = src_rp[channel_index + i * channel_count];
 					}
 				}
 
@@ -302,8 +308,10 @@ Vector<uint8_t> save_exr_buffer(const Ref<Image> &p_img, bool p_grayscale, bool 
 		return Vector<uint8_t>();
 	}
 	Vector<uint8_t> buffer;
-	buffer.resize(bytes);
-	memcpy(buffer.ptrw(), mem, bytes);
+	if (bytes > 0) {
+		buffer.resize_uninitialized(bytes);
+		memcpy(buffer.ptrw(), mem, bytes);
+	}
 	free(mem);
 	return buffer;
 }

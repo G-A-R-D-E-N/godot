@@ -142,6 +142,7 @@ public:
 		uint32_t render_index = 0;
 
 		bool has_dynamic_object_data = false;
+		bool transform_dirty = true;
 
 		Transform3D transform;
 
@@ -468,6 +469,10 @@ public:
 
 		RID uniform_set[RendererSceneRender::MAX_RENDER_VIEWS];
 		RID scene_data_ubo;
+		bool bound_use_sdfgi = false;
+		RID bound_sdfgi_lightprobe_texture;
+		RID bound_sdfgi_occlusion_texture;
+		uint32_t bound_sdfgi_cascade_count = 0;
 
 		RID get_voxel_gi_buffer();
 

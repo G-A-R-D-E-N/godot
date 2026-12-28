@@ -50,12 +50,21 @@ bool left_test(const Vector2 &p1, const Vector2 &p2, const Vector2 &p3) {
 
 bool is_convex(const Vector<Vector2> &p_points) {
 	// Pre-condition: Polygon is in counter-clockwise order.
-	int polygon_size = p_points.size();
-	for (int i = 0; i < polygon_size && polygon_size > 3; i++) {
-		int j = (i + 1) % polygon_size;
-		int k = (j + 1) % polygon_size;
-		// If any consecutive three points fail left-test, then there is a concavity.
-		if (!left_test(p_points[i], p_points[j], p_points[k])) {
+	const int polygon_size = p_points.size();
+	if (polygon_size <= 3) {
+		return true;
+	}
+	const Vector2 *pts = p_points.ptr();
+	for (int i = 0; i < polygon_size; i++) {
+		int j = i + 1;
+		if (j == polygon_size) {
+			j = 0;
+		}
+		int k = j + 1;
+		if (k == polygon_size) {
+			k = 0;
+		}
+		if (!left_test(pts[i], pts[j], pts[k])) {
 			return false;
 		}
 	}
@@ -103,29 +112,33 @@ void ConvexPolygonShape2D::_bind_methods() {
 }
 
 void ConvexPolygonShape2D::draw(const RID &p_to_rid, const Color &p_color) {
-	if (points.size() < 3) {
+	const int count = points.size();
+	if (count < 3) {
 		return;
 	}
 
+	RenderingServer *rs = RenderingServer::get_singleton();
 	Vector<Color> col = { p_color };
-	RenderingServer::get_singleton()->canvas_item_add_polygon(p_to_rid, points, col);
+	rs->canvas_item_add_polygon(p_to_rid, points, col);
 
 	if (is_collision_outline_enabled()) {
-		col = { Color(p_color, 1.0) };
-		RenderingServer::get_singleton()->canvas_item_add_polyline(p_to_rid, points, col);
+		const Color outline_color(p_color, 1.0);
+		col.write[0] = outline_color;
+		rs->canvas_item_add_polyline(p_to_rid, points, col);
 		// Draw the last segment.
-		RenderingServer::get_singleton()->canvas_item_add_line(p_to_rid, points[points.size() - 1], points[0], Color(p_color, 1.0));
+		rs->canvas_item_add_line(p_to_rid, points[count - 1], points[0], outline_color);
 	}
 }
 
 Rect2 ConvexPolygonShape2D::get_rect() const {
-	Rect2 rect;
-	for (int i = 0; i < points.size(); i++) {
-		if (i == 0) {
-			rect.position = points[i];
-		} else {
-			rect.expand_to(points[i]);
-		}
+	const int count = points.size();
+	if (count == 0) {
+		return Rect2();
+	}
+	const Vector2 *pts = points.ptr();
+	Rect2 rect(pts[0], Size2());
+	for (int i = 1; i < count; i++) {
+		rect.expand_to(pts[i]);
 	}
 
 	return rect;
@@ -133,8 +146,10 @@ Rect2 ConvexPolygonShape2D::get_rect() const {
 
 real_t ConvexPolygonShape2D::get_enclosing_radius() const {
 	real_t r = 0.0;
-	for (int i(0); i < get_points().size(); i++) {
-		r = MAX(get_points()[i].length_squared(), r);
+	const int count = points.size();
+	const Vector2 *pts = points.ptr();
+	for (int i = 0; i < count; i++) {
+		r = MAX(pts[i].length_squared(), r);
 	}
 	return Math::sqrt(r);
 }

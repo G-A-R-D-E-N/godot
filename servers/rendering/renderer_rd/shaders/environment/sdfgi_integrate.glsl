@@ -144,6 +144,7 @@ uint rgbe_encode(vec3 color) {
 	return (uint(sRed) & 0x1FF) | ((uint(sGreen) & 0x1FF) << 9) | ((uint(sBlue) & 0x1FF) << 18) | ((uint(exps) & 0x1F) << 27);
 }
 
+#ifdef MODE_PROCESS
 struct SH {
 #if (SH_SIZE == 16)
 	float c[48];
@@ -153,16 +154,45 @@ struct SH {
 };
 
 shared SH sh_accum[64]; //8x8
+#endif
+
+#if defined(MODE_STORE) && (OCT_SIZE >= 4)
+// An 8x8 workgroup spans at most 3x3 probes when OCT_SIZE >= 4 (2x2 for LIGHTPROBE_OCT_SIZE == 6).
+shared vec3 s_probe_sh[9][SH_SIZE];
+#endif
 
 void main() {
 	ivec2 pos = ivec2(gl_GlobalInvocationID.xy);
+
+#if defined(MODE_STORE) && (OCT_SIZE >= 4)
+	ivec2 wg_base = ivec2(gl_WorkGroupID.xy) * 8;
+	ivec2 probe_min = wg_base / OCT_SIZE;
+	ivec2 probe_max = (wg_base + ivec2(7)) / OCT_SIZE;
+	ivec2 probe_span = probe_max - probe_min + ivec2(1);
+	ivec2 max_probe = (params.image_size + ivec2(OCT_SIZE - 1)) / OCT_SIZE;
+	uint total_loads = uint(probe_span.x * probe_span.y) * uint(SH_SIZE);
+
+	for (uint load_idx = gl_LocalInvocationIndex; load_idx < total_loads; load_idx += 64u) {
+		uint p_idx = load_idx / uint(SH_SIZE);
+		uint sh_i = load_idx - p_idx * uint(SH_SIZE);
+		ivec2 p_local = ivec2(int(p_idx % uint(probe_span.x)), int(p_idx / uint(probe_span.x)));
+		ivec2 p_coord = probe_min + p_local;
+		if (all(lessThan(p_coord, max_probe))) {
+			ivec2 avg_pos = ivec2(p_coord.x, p_coord.y * SH_SIZE + int(sh_i));
+			s_probe_sh[p_idx][sh_i] = vec3(imageLoad(lightprobe_average_texture, avg_pos).rgb);
+		}
+	}
+
+	memoryBarrierShared();
+	barrier();
+#endif
+
 	if (any(greaterThanEqual(pos, params.image_size))) { //too large, do nothing
 		return;
 	}
 
-	uint probe_index = gl_LocalInvocationID.x + gl_LocalInvocationID.y * 8;
-
 #ifdef MODE_PROCESS
+	uint probe_index = gl_LocalInvocationID.x + gl_LocalInvocationID.y * 8;
 
 	float probe_cell_size = float(params.grid_size.x / float(params.probe_axis_size - 1)) / cascades.data[params.cascade].to_cell;
 
@@ -260,14 +290,14 @@ void main() {
 				if (j == hit_cascade) {
 					const float EPSILON = 0.001;
 					vec3 hit_normal = normalize(vec3(
-							texture(sampler3D(sdf_cascades[hit_cascade], linear_sampler), uvw + vec3(EPSILON, 0.0, 0.0)).r - texture(sampler3D(sdf_cascades[hit_cascade], linear_sampler), uvw - vec3(EPSILON, 0.0, 0.0)).r,
-							texture(sampler3D(sdf_cascades[hit_cascade], linear_sampler), uvw + vec3(0.0, EPSILON, 0.0)).r - texture(sampler3D(sdf_cascades[hit_cascade], linear_sampler), uvw - vec3(0.0, EPSILON, 0.0)).r,
-							texture(sampler3D(sdf_cascades[hit_cascade], linear_sampler), uvw + vec3(0.0, 0.0, EPSILON)).r - texture(sampler3D(sdf_cascades[hit_cascade], linear_sampler), uvw - vec3(0.0, 0.0, EPSILON)).r));
+							texture(sampler3D(sdf_cascades[j], linear_sampler), uvw + vec3(EPSILON, 0.0, 0.0)).r - texture(sampler3D(sdf_cascades[j], linear_sampler), uvw - vec3(EPSILON, 0.0, 0.0)).r,
+							texture(sampler3D(sdf_cascades[j], linear_sampler), uvw + vec3(0.0, EPSILON, 0.0)).r - texture(sampler3D(sdf_cascades[j], linear_sampler), uvw - vec3(0.0, EPSILON, 0.0)).r,
+							texture(sampler3D(sdf_cascades[j], linear_sampler), uvw + vec3(0.0, 0.0, EPSILON)).r - texture(sampler3D(sdf_cascades[j], linear_sampler), uvw - vec3(0.0, 0.0, EPSILON)).r));
 
-					vec3 hit_light = texture(sampler3D(light_cascades[hit_cascade], linear_sampler), uvw).rgb;
-					vec4 aniso0 = texture(sampler3D(aniso0_cascades[hit_cascade], linear_sampler), uvw);
+					vec3 hit_light = texture(sampler3D(light_cascades[j], linear_sampler), uvw).rgb;
+					vec4 aniso0 = texture(sampler3D(aniso0_cascades[j], linear_sampler), uvw);
 					vec3 hit_aniso0 = aniso0.rgb;
-					vec3 hit_aniso1 = vec3(aniso0.a, texture(sampler3D(aniso1_cascades[hit_cascade], linear_sampler), uvw).rg);
+					vec3 hit_aniso1 = vec3(aniso0.a, texture(sampler3D(aniso1_cascades[j], linear_sampler), uvw).rg);
 
 					//one liner magic
 					light.rgb = hit_light * (dot(max(vec3(0.0), (hit_normal * hit_aniso0)), vec3(1.0)) + dot(max(vec3(0.0), (-hit_normal * hit_aniso1)), vec3(1.0)));
@@ -358,9 +388,9 @@ void main() {
 	// octahedral is much faster to read from the screen than spherical harmonics,
 	// despite the very slight quality loss
 
-	ivec2 sh_pos = (pos / OCT_SIZE) * ivec2(1, SH_SIZE);
-	ivec2 oct_pos = (pos / OCT_SIZE) * (OCT_SIZE + 2) + ivec2(1);
-	ivec2 local_pos = pos % OCT_SIZE;
+	ivec2 probe_coord = pos / OCT_SIZE;
+	ivec2 oct_pos = probe_coord * (OCT_SIZE + 2) + ivec2(1);
+	ivec2 local_pos = pos - probe_coord * OCT_SIZE;
 
 	//compute the octahedral normal for this texel
 	vec3 normal = octahedron_encode(vec2(local_pos) / float(OCT_SIZE));
@@ -417,14 +447,29 @@ void main() {
 	vec3 irradiance = vec3(0.0);
 	vec3 radiance = vec3(0.0);
 
+#if OCT_SIZE >= 4
+	ivec2 p_local = probe_coord - probe_min;
+	uint p_idx = uint(p_local.y * probe_span.x + p_local.x);
+	for (uint i = 0; i < SH_SIZE; i++) {
+		vec3 m = s_probe_sh[p_idx][i] * c[i];
+		if (i < 9u) {
+			irradiance += m * l_mult[i];
+		}
+		radiance += m;
+	}
+#else
+	ivec2 sh_pos = probe_coord * ivec2(1, SH_SIZE);
 	for (uint i = 0; i < SH_SIZE; i++) {
 		// store in history texture
 		ivec2 average_pos = sh_pos + ivec2(0, i);
 		vec3 m = vec3(imageLoad(lightprobe_average_texture, average_pos).rgb) * c[i];
 
-		irradiance += m * l_mult[i];
+		if (i < 9u) {
+			irradiance += m * l_mult[i];
+		}
 		radiance += m;
 	}
+#endif
 	float sh_norm = 4.0 / (float(params.history_size) * float(1 << HISTORY_BITS));
 	irradiance *= sh_norm;
 	radiance *= sh_norm;
@@ -437,39 +482,45 @@ void main() {
 	//store in octahedral map
 
 	ivec3 texture_pos = ivec3(oct_pos, int(params.cascade));
-	ivec3 copy_to[4] = ivec3[](ivec3(-2, -2, -2), ivec3(-2, -2, -2), ivec3(-2, -2, -2), ivec3(-2, -2, -2));
+	ivec3 copy_to[4];
 	copy_to[0] = texture_pos + ivec3(local_pos, 0);
+	int copy_count = 1;
 
 	if (local_pos == ivec2(0, 0)) {
 		copy_to[1] = texture_pos + ivec3(OCT_SIZE - 1, -1, 0);
 		copy_to[2] = texture_pos + ivec3(-1, OCT_SIZE - 1, 0);
 		copy_to[3] = texture_pos + ivec3(OCT_SIZE, OCT_SIZE, 0);
+		copy_count = 4;
 	} else if (local_pos == ivec2(OCT_SIZE - 1, 0)) {
 		copy_to[1] = texture_pos + ivec3(0, -1, 0);
 		copy_to[2] = texture_pos + ivec3(OCT_SIZE, OCT_SIZE - 1, 0);
 		copy_to[3] = texture_pos + ivec3(-1, OCT_SIZE, 0);
+		copy_count = 4;
 	} else if (local_pos == ivec2(0, OCT_SIZE - 1)) {
 		copy_to[1] = texture_pos + ivec3(-1, 0, 0);
 		copy_to[2] = texture_pos + ivec3(OCT_SIZE - 1, OCT_SIZE, 0);
 		copy_to[3] = texture_pos + ivec3(OCT_SIZE, -1, 0);
+		copy_count = 4;
 	} else if (local_pos == ivec2(OCT_SIZE - 1, OCT_SIZE - 1)) {
 		copy_to[1] = texture_pos + ivec3(0, OCT_SIZE, 0);
 		copy_to[2] = texture_pos + ivec3(OCT_SIZE, 0, 0);
 		copy_to[3] = texture_pos + ivec3(-1, -1, 0);
+		copy_count = 4;
 	} else if (local_pos.y == 0) {
 		copy_to[1] = texture_pos + ivec3(OCT_SIZE - local_pos.x - 1, local_pos.y - 1, 0);
+		copy_count = 2;
 	} else if (local_pos.x == 0) {
 		copy_to[1] = texture_pos + ivec3(local_pos.x - 1, OCT_SIZE - local_pos.y - 1, 0);
+		copy_count = 2;
 	} else if (local_pos.y == OCT_SIZE - 1) {
 		copy_to[1] = texture_pos + ivec3(OCT_SIZE - local_pos.x - 1, local_pos.y + 1, 0);
+		copy_count = 2;
 	} else if (local_pos.x == OCT_SIZE - 1) {
 		copy_to[1] = texture_pos + ivec3(local_pos.x + 1, OCT_SIZE - local_pos.y - 1, 0);
+		copy_count = 2;
 	}
 
-	for (int i = 0; i < 4; i++) {
-		if (copy_to[i] == ivec3(-2, -2, -2)) {
-			continue;
-		}
+	for (int i = 0; i < copy_count; i++) {
 		imageStore(lightprobe_texture_data, copy_to[i], uvec4(irradiance_rgbe));
 		imageStore(lightprobe_texture_data, copy_to[i] + ivec3(0, 0, int(params.max_cascades)), uvec4(radiance_rgbe));
 	}

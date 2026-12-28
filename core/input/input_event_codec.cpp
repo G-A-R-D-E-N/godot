@@ -80,7 +80,7 @@ const uint8_t *decode_vector2(Vector2 &r_vector, const uint8_t *p_data) {
 }
 
 void encode_input_event_key(const Ref<InputEventKey> &p_event, PackedByteArray &r_data) {
-	r_data.resize(19);
+	r_data.resize_uninitialized(19);
 
 	uint8_t *data = r_data.ptrw();
 	*data = (uint8_t)InputEventType::KEY;
@@ -98,7 +98,7 @@ void encode_input_event_key(const Ref<InputEventKey> &p_event, PackedByteArray &
 	data++;
 
 	// Assert we had enough space.
-	DEV_ASSERT(r_data.size() >= (data - r_data.ptrw()));
+	DEV_ASSERT(r_data.size() >= (data - r_data.ptr()));
 }
 
 Error decode_input_event_key(const PackedByteArray &p_data, Ref<InputEventKey> &r_event) {
@@ -132,7 +132,7 @@ Error decode_input_event_key(const PackedByteArray &p_data, Ref<InputEventKey> &
 }
 
 void encode_input_event_mouse_button(const Ref<InputEventMouseButton> &p_event, PackedByteArray &r_data) {
-	r_data.resize(12);
+	r_data.resize_uninitialized(12);
 
 	uint8_t *data = r_data.ptrw();
 	*data = (uint8_t)InputEventType::MOUSE_BUTTON;
@@ -155,7 +155,7 @@ void encode_input_event_mouse_button(const Ref<InputEventMouseButton> &p_event, 
 	data++;
 
 	// Assert we had enough space.
-	DEV_ASSERT(r_data.size() >= (data - r_data.ptrw()));
+	DEV_ASSERT(r_data.size() >= (data - r_data.ptr()));
 }
 
 Error decode_input_event_mouse_button(const PackedByteArray &p_data, Ref<InputEventMouseButton> &r_event) {
@@ -183,7 +183,7 @@ Error decode_input_event_mouse_button(const PackedByteArray &p_data, Ref<InputEv
 }
 
 void encode_input_event_mouse_motion(const Ref<InputEventMouseMotion> &p_event, PackedByteArray &r_data) {
-	r_data.resize(31);
+	r_data.resize_uninitialized(31);
 
 	uint8_t *data = r_data.ptrw();
 	*data = (uint8_t)InputEventType::MOUSE_MOTION;
@@ -205,7 +205,7 @@ void encode_input_event_mouse_motion(const Ref<InputEventMouseMotion> &p_event, 
 	data++;
 
 	// Assert we had enough space.
-	DEV_ASSERT(r_data.size() >= (data - r_data.ptrw()));
+	DEV_ASSERT(r_data.size() >= (data - r_data.ptr()));
 }
 
 void decode_input_event_mouse_motion(const PackedByteArray &p_data, Ref<InputEventMouseMotion> &r_event) {
@@ -250,7 +250,7 @@ void decode_input_event_mouse_motion(const PackedByteArray &p_data, Ref<InputEve
 }
 
 void encode_input_event_joypad_button(const Ref<InputEventJoypadButton> &p_event, PackedByteArray &r_data) {
-	r_data.resize(11);
+	r_data.resize_uninitialized(11);
 
 	uint8_t *data = r_data.ptrw();
 	*data = (uint8_t)InputEventType::JOY_BUTTON;
@@ -266,7 +266,7 @@ void encode_input_event_joypad_button(const Ref<InputEventJoypadButton> &p_event
 	data++;
 
 	// Assert we had enough space.
-	DEV_ASSERT(r_data.size() >= (data - r_data.ptrw()));
+	DEV_ASSERT(r_data.size() >= (data - r_data.ptr()));
 }
 
 void decode_input_event_joypad_button(const PackedByteArray &p_data, Ref<InputEventJoypadButton> &r_event) {
@@ -287,7 +287,7 @@ void decode_input_event_joypad_button(const PackedByteArray &p_data, Ref<InputEv
 }
 
 void encode_input_event_joypad_motion(const Ref<InputEventJoypadMotion> &p_event, PackedByteArray &r_data) {
-	r_data.resize(14);
+	r_data.resize_uninitialized(14);
 
 	uint8_t *data = r_data.ptrw();
 	*data = (uint8_t)InputEventType::JOY_MOTION;
@@ -299,7 +299,7 @@ void encode_input_event_joypad_motion(const Ref<InputEventJoypadMotion> &p_event
 	data += encode_float(p_event->get_axis_value(), data);
 
 	// Assert we had enough space.
-	DEV_ASSERT(r_data.size() >= (data - r_data.ptrw()));
+	DEV_ASSERT(r_data.size() >= (data - r_data.ptr()));
 }
 
 void decode_input_event_joypad_motion(const PackedByteArray &p_data, Ref<InputEventJoypadMotion> &r_event) {
@@ -319,7 +319,7 @@ void decode_input_event_joypad_motion(const PackedByteArray &p_data, Ref<InputEv
 }
 
 void encode_input_event_gesture_pan(const Ref<InputEventPanGesture> &p_event, PackedByteArray &r_data) {
-	r_data.resize(18);
+	r_data.resize_uninitialized(18);
 
 	uint8_t *data = r_data.ptrw();
 	*data = (uint8_t)InputEventType::PAN_GESTURE;
@@ -332,7 +332,7 @@ void encode_input_event_gesture_pan(const Ref<InputEventPanGesture> &p_event, Pa
 	data += encode_vector2(p_event->get_delta(), data);
 
 	// Assert we had enough space.
-	DEV_ASSERT(r_data.size() >= (data - r_data.ptrw()));
+	DEV_ASSERT(r_data.size() >= (data - r_data.ptr()));
 }
 
 void decode_input_event_gesture_pan(const PackedByteArray &p_data, Ref<InputEventPanGesture> &r_event) {
@@ -356,7 +356,7 @@ void decode_input_event_gesture_pan(const PackedByteArray &p_data, Ref<InputEven
 }
 
 void encode_input_event_gesture_magnify(const Ref<InputEventMagnifyGesture> &p_event, PackedByteArray &r_data) {
-	r_data.resize(14);
+	r_data.resize_uninitialized(14);
 
 	uint8_t *data = r_data.ptrw();
 	*data = (uint8_t)InputEventType::MAGNIFY_GESTURE;
@@ -369,7 +369,7 @@ void encode_input_event_gesture_magnify(const Ref<InputEventMagnifyGesture> &p_e
 	data += encode_float(p_event->get_factor(), data);
 
 	// Assert we had enough space.
-	DEV_ASSERT(r_data.size() >= (data - r_data.ptrw()));
+	DEV_ASSERT(r_data.size() >= (data - r_data.ptr()));
 }
 
 void decode_input_event_gesture_magnify(const PackedByteArray &p_data, Ref<InputEventMagnifyGesture> &r_event) {

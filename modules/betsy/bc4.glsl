@@ -48,20 +48,20 @@ void main() {
 		const uvec2 pixelsToLoad = pixelsToLoadBase + uvec2(i, blockThreadId);
 
 		const vec4 value = texelFetch(srcTex, ivec2(pixelsToLoad), 0).xyzw;
-		srcPixel[i] = params.p_channelIdx == 0 ? value.x : (params.p_channelIdx == 1 ? value.y : value.w);
-		srcPixel[i] *= 255.0f;
+		srcPixel[i] = params.p_channelIdx == 0u ? value.x : (params.p_channelIdx == 1u ? value.y : value.w);
 	}
+	srcPixel *= 255.0f;
 
-	minVal = min(srcPixel.x, min(srcPixel.y, srcPixel.z));
-	maxVal = max(srcPixel.x, max(srcPixel.y, srcPixel.z));
-	minVal = min(minVal, srcPixel.w);
-	maxVal = max(maxVal, srcPixel.w);
+	minVal = min(min(srcPixel.x, srcPixel.y), min(srcPixel.z, srcPixel.w));
+	maxVal = max(max(srcPixel.x, srcPixel.y), max(srcPixel.z, srcPixel.w));
 
 	const uint minMaxIdxBase = (gl_LocalInvocationID.z << 4u) + (gl_LocalInvocationID.y << 2u);
 	const uint maskIdxBase = (gl_LocalInvocationID.z << 2u) + gl_LocalInvocationID.y;
 
 	g_minMaxValues[minMaxIdxBase + blockThreadId] = vec2(minVal, maxVal);
-	g_mask[maskIdxBase] = uvec2(0u, 0u);
+	if (blockThreadId == 0u) {
+		g_mask[maskIdxBase] = uvec2(0u, 0u);
+	}
 
 	memoryBarrierShared();
 	barrier();
@@ -135,11 +135,10 @@ void main() {
 
 #ifdef SNORM
 		outputBytes.x =
-				packSnorm4x8(vec4(maxVal * (1.0f / 255.0f) * 2.0f - 1.0f,
-						minVal * (1.0f / 255.0f) * 2.0f - 1.0f, 0.0f, 0.0f));
+				packSnorm4x8(vec4(vec2(maxVal, minVal) * (2.0f / 255.0f) - 1.0f, 0.0f, 0.0f));
 #else
 		outputBytes.x = packUnorm4x8(
-				vec4(maxVal * (1.0f / 255.0f), minVal * (1.0f / 255.0f), 0.0f, 0.0f));
+				vec4(vec2(maxVal, minVal) * (1.0f / 255.0f), 0.0f, 0.0f));
 #endif
 
 		outputBytes.x |= g_mask[maskIdxBase].x;

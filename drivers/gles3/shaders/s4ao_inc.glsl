@@ -51,8 +51,8 @@ float s4ao(vec2 UV) {
 			float dz = texture(depth_buffer, UV + duv).r - depth;
 #endif
 			float validity = smoothstep(1.0f, 0.0f, dz * inv_falloff);
-			occlusion += normalize(vec3(duv, dz)).z * validity; // How 'directly overhead' is it?
-			duv += rcos; // March along the rcos direction with i.
+			occlusion += (dz * inversesqrt(dot(duv, duv) + dz * dz)) * validity;
+			duv += rcos;
 		}
 		base_duv += rsin; // March along the rsin direction with j.
 	}

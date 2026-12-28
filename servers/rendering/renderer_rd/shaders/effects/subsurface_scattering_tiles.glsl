@@ -43,20 +43,29 @@ void main() {
 
 	ivec2 last = params.screen_size - 1;
 	bool touched = false;
-	for (int y = -1; y <= TILE_SIZE; y++) {
+	for (int y = -1; y <= TILE_SIZE && !touched; y++) {
+		int cy = clamp(from.y + y, 0, last.y);
 		for (int x = -1; x <= TILE_SIZE; x++) {
-			ivec2 at = from + ivec2(x, y);
-			vec4 color = texelFetch(source_image, clamp(at, ivec2(0), last), 0);
+			vec4 color = texelFetch(source_image, ivec2(clamp(from.x + x, 0, last.x), cy), 0);
 			bool clean = color.a == 0.0 && all(greaterThanEqual(color.rgb, vec3(0.0))) && all(lessThanEqual(color.rgb, vec3(65000.0)));
-			touched = touched || !clean;
+			if (!clean) {
+				touched = true;
+				break;
+			}
 		}
 	}
 
 #ifdef WITH_SPECULAR
-	vec2 pixel_size = 1.0 / vec2(params.screen_size);
-	for (int y = 1; y < TILE_SIZE; y += 2) {
-		for (int x = 1; x < TILE_SIZE; x += 2) {
-			touched = touched || any(notEqual(textureLod(source_specular, vec2(from + ivec2(x, y)) * pixel_size, 0.0), vec4(0.0)));
+	if (!touched) {
+		vec2 pixel_size = 1.0 / vec2(params.screen_size);
+		for (int y = 1; y < TILE_SIZE && !touched; y += 2) {
+			float uy = float(from.y + y) * pixel_size.y;
+			for (int x = 1; x < TILE_SIZE; x += 2) {
+				if (any(notEqual(textureLod(source_specular, vec2(float(from.x + x) * pixel_size.x, uy), 0.0), vec4(0.0)))) {
+					touched = true;
+					break;
+				}
+			}
 		}
 	}
 #endif

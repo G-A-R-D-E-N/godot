@@ -87,8 +87,8 @@ RID DisplayServer::_get_rid_from_name(NativeMenu *p_nmenu, const String &p_menu_
 		return p_nmenu->get_system_menu(NativeMenu::HELP_MENU_ID);
 	} else if (p_menu_root == "_window") {
 		return p_nmenu->get_system_menu(NativeMenu::WINDOW_MENU_ID);
-	} else if (menu_names.has(p_menu_root)) {
-		return menu_names[p_menu_root];
+	} else if (const RID *existing = menu_names.getptr(p_menu_root)) {
+		return *existing;
 	}
 
 	RID rid = p_nmenu->create_menu();
@@ -448,8 +448,10 @@ PackedStringArray DisplayServer::tts_get_voices_for_language(const String &p_lan
 	TypedArray<Dictionary> voices = tts_get_voices();
 	for (int i = 0; i < voices.size(); i++) {
 		const Dictionary &voice = voices[i];
-		if (voice.has("id") && voice.has("language") && voice["language"].operator String().begins_with(p_language)) {
-			ret.push_back(voice["id"]);
+		if (const Variant *id = voice.getptr("id")) {
+			if (const Variant *language = voice.getptr("language"); language && language->operator String().begins_with(p_language)) {
+				ret.push_back(*id);
+			}
 		}
 	}
 	return ret;

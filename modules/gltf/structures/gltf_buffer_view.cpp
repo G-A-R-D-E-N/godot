@@ -186,26 +186,24 @@ GLTFBufferViewIndex GLTFBufferView::write_new_buffer_view_into_state(const Ref<G
 
 Ref<GLTFBufferView> GLTFBufferView::from_dictionary(const Dictionary &p_dict) {
 	// See https://github.com/KhronosGroup/glTF/blob/main/specification/2.0/schema/bufferView.schema.json
-	ERR_FAIL_COND_V_MSG(!p_dict.has("buffer"), Ref<GLTFBufferView>(), "Failed to parse glTF buffer view, missing required field 'buffer'.");
-	ERR_FAIL_COND_V_MSG(!p_dict.has("byteLength"), Ref<GLTFBufferView>(), "Failed to parse glTF buffer view, missing required field 'byteLength'.");
+	const Variant *buffer_v = p_dict.getptr("buffer");
+	ERR_FAIL_NULL_V_MSG(buffer_v, Ref<GLTFBufferView>(), "Failed to parse glTF buffer view, missing required field 'buffer'.");
+	const Variant *byte_length_v = p_dict.getptr("byteLength");
+	ERR_FAIL_NULL_V_MSG(byte_length_v, Ref<GLTFBufferView>(), "Failed to parse glTF buffer view, missing required field 'byteLength'.");
 	Ref<GLTFBufferView> buffer_view;
 	buffer_view.instantiate();
-	if (p_dict.has("buffer")) {
-		buffer_view->set_buffer(p_dict["buffer"]);
+	buffer_view->set_buffer(*buffer_v);
+	buffer_view->set_byte_length(*byte_length_v);
+	if (const Variant *byte_offset_v = p_dict.getptr("byteOffset")) {
+		buffer_view->set_byte_offset(*byte_offset_v);
 	}
-	if (p_dict.has("byteLength")) {
-		buffer_view->set_byte_length(p_dict["byteLength"]);
-	}
-	if (p_dict.has("byteOffset")) {
-		buffer_view->set_byte_offset(p_dict["byteOffset"]);
-	}
-	if (p_dict.has("byteStride")) {
-		const int64_t declared_byte_stride = p_dict["byteStride"];
+	if (const Variant *byte_stride_v = p_dict.getptr("byteStride")) {
+		const int64_t declared_byte_stride = *byte_stride_v;
 		ERR_FAIL_COND_V_MSG(declared_byte_stride < 4 || declared_byte_stride > 252 || declared_byte_stride % 4 != 0, Ref<GLTFBufferView>(), "glTF import: Invalid byte stride " + itos(declared_byte_stride) + " for buffer view. If defined, byte stride must be a multiple of 4 and between 4 and 252.");
 		buffer_view->byte_stride = declared_byte_stride;
 	}
-	if (p_dict.has("target")) {
-		const int target = p_dict["target"];
+	if (const Variant *target_v = p_dict.getptr("target")) {
+		const int target = *target_v;
 		buffer_view->indices = target == ArrayBufferTarget::TARGET_ELEMENT_ARRAY_BUFFER;
 		buffer_view->vertex_attributes = target == ArrayBufferTarget::TARGET_ARRAY_BUFFER;
 	}

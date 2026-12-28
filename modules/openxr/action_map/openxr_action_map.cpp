@@ -61,7 +61,8 @@ void OpenXRActionMap::_bind_methods() {
 void OpenXRActionMap::set_action_sets(const Array &p_action_sets) {
 	action_sets.clear();
 
-	for (int i = 0; i < p_action_sets.size(); i++) {
+	const int count = p_action_sets.size();
+	for (int i = 0; i < count; i++) {
 		Ref<OpenXRActionSet> action_set = p_action_sets[i];
 		if (action_set.is_valid() && !action_sets.has(action_set)) {
 			action_sets.push_back(action_set);
@@ -78,10 +79,11 @@ int OpenXRActionMap::get_action_set_count() const {
 }
 
 Ref<OpenXRActionSet> OpenXRActionMap::find_action_set(const String &p_name) const {
-	for (int i = 0; i < action_sets.size(); i++) {
-		Ref<OpenXRActionSet> action_set = action_sets[i];
-		if (action_set->get_name() == p_name) {
-			return action_set;
+	const int count = action_sets.size();
+	for (int i = 0; i < count; i++) {
+		OpenXRActionSet *action_set = Object::cast_to<OpenXRActionSet>(action_sets[i]);
+		if (action_set && action_set->get_name() == p_name) {
+			return Ref<OpenXRActionSet>(action_set);
 		}
 	}
 
@@ -117,8 +119,12 @@ void OpenXRActionMap::clear_interaction_profiles() {
 	}
 
 	// Interaction profiles held within our action map set should be released and destroyed but just in case they are still used some where else.
-	for (Ref<OpenXRInteractionProfile> interaction_profile : interaction_profiles) {
-		interaction_profile->action_map = nullptr;
+	const int count = interaction_profiles.size();
+	for (int i = 0; i < count; i++) {
+		OpenXRInteractionProfile *interaction_profile = Object::cast_to<OpenXRInteractionProfile>(interaction_profiles[i]);
+		if (interaction_profile) {
+			interaction_profile->action_map = nullptr;
+		}
 	}
 	interaction_profiles.clear();
 	emit_changed();
@@ -142,9 +148,11 @@ int OpenXRActionMap::get_interaction_profile_count() const {
 }
 
 Ref<OpenXRInteractionProfile> OpenXRActionMap::find_interaction_profile(const String &p_path) const {
-	for (Ref<OpenXRInteractionProfile> interaction_profile : interaction_profiles) {
-		if (interaction_profile->get_interaction_profile_path() == p_path) {
-			return interaction_profile;
+	const int count = interaction_profiles.size();
+	for (int i = 0; i < count; i++) {
+		OpenXRInteractionProfile *interaction_profile = Object::cast_to<OpenXRInteractionProfile>(interaction_profiles[i]);
+		if (interaction_profile && interaction_profile->get_interaction_profile_path() == p_path) {
+			return Ref<OpenXRInteractionProfile>(interaction_profile);
 		}
 	}
 
@@ -197,24 +205,25 @@ void OpenXRActionMap::create_default_action_sets() {
 	add_action_set(action_set);
 
 	// Create our actions.
-	Ref<OpenXRAction> trigger = action_set->add_new_action("trigger", "Trigger", OpenXRAction::OPENXR_ACTION_FLOAT, "/user/hand/left,/user/hand/right");
-	Ref<OpenXRAction> trigger_click = action_set->add_new_action("trigger_click", "Trigger click", OpenXRAction::OPENXR_ACTION_BOOL, "/user/hand/left,/user/hand/right");
-	Ref<OpenXRAction> trigger_touch = action_set->add_new_action("trigger_touch", "Trigger touching", OpenXRAction::OPENXR_ACTION_BOOL, "/user/hand/left,/user/hand/right");
-	Ref<OpenXRAction> grip = action_set->add_new_action("grip", "Grip", OpenXRAction::OPENXR_ACTION_FLOAT, "/user/hand/left,/user/hand/right");
-	Ref<OpenXRAction> grip_click = action_set->add_new_action("grip_click", "Grip click", OpenXRAction::OPENXR_ACTION_BOOL, "/user/hand/left,/user/hand/right");
-	Ref<OpenXRAction> grip_force = action_set->add_new_action("grip_force", "Grip force", OpenXRAction::OPENXR_ACTION_FLOAT, "/user/hand/left,/user/hand/right");
-	Ref<OpenXRAction> primary = action_set->add_new_action("primary", "Primary joystick/thumbstick/trackpad", OpenXRAction::OPENXR_ACTION_VECTOR2, "/user/hand/left,/user/hand/right");
-	Ref<OpenXRAction> primary_click = action_set->add_new_action("primary_click", "Primary joystick/thumbstick/trackpad click", OpenXRAction::OPENXR_ACTION_BOOL, "/user/hand/left,/user/hand/right");
-	Ref<OpenXRAction> primary_touch = action_set->add_new_action("primary_touch", "Primary joystick/thumbstick/trackpad touching", OpenXRAction::OPENXR_ACTION_BOOL, "/user/hand/left,/user/hand/right");
-	Ref<OpenXRAction> secondary = action_set->add_new_action("secondary", "Secondary joystick/thumbstick/trackpad", OpenXRAction::OPENXR_ACTION_VECTOR2, "/user/hand/left,/user/hand/right");
-	Ref<OpenXRAction> secondary_click = action_set->add_new_action("secondary_click", "Secondary joystick/thumbstick/trackpad click", OpenXRAction::OPENXR_ACTION_BOOL, "/user/hand/left,/user/hand/right");
-	Ref<OpenXRAction> secondary_touch = action_set->add_new_action("secondary_touch", "Secondary joystick/thumbstick/trackpad touching", OpenXRAction::OPENXR_ACTION_BOOL, "/user/hand/left,/user/hand/right");
-	Ref<OpenXRAction> menu_button = action_set->add_new_action("menu_button", "Menu button", OpenXRAction::OPENXR_ACTION_BOOL, "/user/hand/left,/user/hand/right");
-	Ref<OpenXRAction> select_button = action_set->add_new_action("select_button", "Select button", OpenXRAction::OPENXR_ACTION_BOOL, "/user/hand/left,/user/hand/right");
-	Ref<OpenXRAction> ax_button = action_set->add_new_action("ax_button", "A/X button", OpenXRAction::OPENXR_ACTION_BOOL, "/user/hand/left,/user/hand/right");
-	Ref<OpenXRAction> ax_touch = action_set->add_new_action("ax_touch", "A/X touching", OpenXRAction::OPENXR_ACTION_BOOL, "/user/hand/left,/user/hand/right");
-	Ref<OpenXRAction> by_button = action_set->add_new_action("by_button", "B/Y button", OpenXRAction::OPENXR_ACTION_BOOL, "/user/hand/left,/user/hand/right");
-	Ref<OpenXRAction> by_touch = action_set->add_new_action("by_touch", "B/Y touching", OpenXRAction::OPENXR_ACTION_BOOL, "/user/hand/left,/user/hand/right");
+	constexpr const char *left_right_hands = "/user/hand/left,/user/hand/right";
+	Ref<OpenXRAction> trigger = action_set->add_new_action("trigger", "Trigger", OpenXRAction::OPENXR_ACTION_FLOAT, left_right_hands);
+	Ref<OpenXRAction> trigger_click = action_set->add_new_action("trigger_click", "Trigger click", OpenXRAction::OPENXR_ACTION_BOOL, left_right_hands);
+	Ref<OpenXRAction> trigger_touch = action_set->add_new_action("trigger_touch", "Trigger touching", OpenXRAction::OPENXR_ACTION_BOOL, left_right_hands);
+	Ref<OpenXRAction> grip = action_set->add_new_action("grip", "Grip", OpenXRAction::OPENXR_ACTION_FLOAT, left_right_hands);
+	Ref<OpenXRAction> grip_click = action_set->add_new_action("grip_click", "Grip click", OpenXRAction::OPENXR_ACTION_BOOL, left_right_hands);
+	Ref<OpenXRAction> grip_force = action_set->add_new_action("grip_force", "Grip force", OpenXRAction::OPENXR_ACTION_FLOAT, left_right_hands);
+	Ref<OpenXRAction> primary = action_set->add_new_action("primary", "Primary joystick/thumbstick/trackpad", OpenXRAction::OPENXR_ACTION_VECTOR2, left_right_hands);
+	Ref<OpenXRAction> primary_click = action_set->add_new_action("primary_click", "Primary joystick/thumbstick/trackpad click", OpenXRAction::OPENXR_ACTION_BOOL, left_right_hands);
+	Ref<OpenXRAction> primary_touch = action_set->add_new_action("primary_touch", "Primary joystick/thumbstick/trackpad touching", OpenXRAction::OPENXR_ACTION_BOOL, left_right_hands);
+	Ref<OpenXRAction> secondary = action_set->add_new_action("secondary", "Secondary joystick/thumbstick/trackpad", OpenXRAction::OPENXR_ACTION_VECTOR2, left_right_hands);
+	Ref<OpenXRAction> secondary_click = action_set->add_new_action("secondary_click", "Secondary joystick/thumbstick/trackpad click", OpenXRAction::OPENXR_ACTION_BOOL, left_right_hands);
+	Ref<OpenXRAction> secondary_touch = action_set->add_new_action("secondary_touch", "Secondary joystick/thumbstick/trackpad touching", OpenXRAction::OPENXR_ACTION_BOOL, left_right_hands);
+	Ref<OpenXRAction> menu_button = action_set->add_new_action("menu_button", "Menu button", OpenXRAction::OPENXR_ACTION_BOOL, left_right_hands);
+	Ref<OpenXRAction> select_button = action_set->add_new_action("select_button", "Select button", OpenXRAction::OPENXR_ACTION_BOOL, left_right_hands);
+	Ref<OpenXRAction> ax_button = action_set->add_new_action("ax_button", "A/X button", OpenXRAction::OPENXR_ACTION_BOOL, left_right_hands);
+	Ref<OpenXRAction> ax_touch = action_set->add_new_action("ax_touch", "A/X touching", OpenXRAction::OPENXR_ACTION_BOOL, left_right_hands);
+	Ref<OpenXRAction> by_button = action_set->add_new_action("by_button", "B/Y button", OpenXRAction::OPENXR_ACTION_BOOL, left_right_hands);
+	Ref<OpenXRAction> by_touch = action_set->add_new_action("by_touch", "B/Y touching", OpenXRAction::OPENXR_ACTION_BOOL, left_right_hands);
 	Ref<OpenXRAction> default_pose = action_set->add_new_action("default_pose", "Default pose", OpenXRAction::OPENXR_ACTION_POSE,
 			"/user/hand/left,"
 			"/user/hand/right,"
@@ -236,9 +245,9 @@ void OpenXRActionMap::create_default_action_sets() {
 			"/user/vive_tracker_htcx/role/left_ankle,"
 			"/user/vive_tracker_htcx/role/right_ankle,"
 			"/user/eyes_ext");
-	Ref<OpenXRAction> aim_pose = action_set->add_new_action("aim_pose", "Aim pose", OpenXRAction::OPENXR_ACTION_POSE, "/user/hand/left,/user/hand/right");
-	Ref<OpenXRAction> grip_pose = action_set->add_new_action("grip_pose", "Grip pose", OpenXRAction::OPENXR_ACTION_POSE, "/user/hand/left,/user/hand/right");
-	Ref<OpenXRAction> palm_pose = action_set->add_new_action("palm_pose", "Palm pose", OpenXRAction::OPENXR_ACTION_POSE, "/user/hand/left,/user/hand/right");
+	Ref<OpenXRAction> aim_pose = action_set->add_new_action("aim_pose", "Aim pose", OpenXRAction::OPENXR_ACTION_POSE, left_right_hands);
+	Ref<OpenXRAction> grip_pose = action_set->add_new_action("grip_pose", "Grip pose", OpenXRAction::OPENXR_ACTION_POSE, left_right_hands);
+	Ref<OpenXRAction> palm_pose = action_set->add_new_action("palm_pose", "Palm pose", OpenXRAction::OPENXR_ACTION_POSE, left_right_hands);
 	Ref<OpenXRAction> haptic = action_set->add_new_action("haptic", "Haptic", OpenXRAction::OPENXR_ACTION_HAPTIC,
 			"/user/hand/left,"
 			"/user/hand/right,"
@@ -348,12 +357,33 @@ void OpenXRActionMap::create_editor_action_sets() {
 }
 
 Ref<OpenXRAction> OpenXRActionMap::get_action(const String &p_path) const {
-	PackedStringArray paths = p_path.split("/", false);
-	ERR_FAIL_COND_V(paths.size() != 2, Ref<OpenXRAction>());
+	const char32_t *chars = p_path.ptr();
+	const int len = p_path.length();
+	int idx = 0;
+	while (idx < len && chars[idx] == '/') {
+		idx++;
+	}
+	const int s0 = idx;
+	while (idx < len && chars[idx] != '/') {
+		idx++;
+	}
+	const int e0 = idx;
+	while (idx < len && chars[idx] == '/') {
+		idx++;
+	}
+	const int s1 = idx;
+	while (idx < len && chars[idx] != '/') {
+		idx++;
+	}
+	const int e1 = idx;
+	while (idx < len && chars[idx] == '/') {
+		idx++;
+	}
+	ERR_FAIL_COND_V(s0 == e0 || s1 == e1 || idx != len, Ref<OpenXRAction>());
 
-	Ref<OpenXRActionSet> action_set = find_action_set(paths[0]);
+	Ref<OpenXRActionSet> action_set = find_action_set(p_path.substr(s0, e0 - s0));
 	if (action_set.is_valid()) {
-		return action_set->get_action(paths[1]);
+		return action_set->get_action(p_path.substr(s1, e1 - s1));
 	}
 
 	return Ref<OpenXRAction>();
@@ -381,17 +411,22 @@ void OpenXRActionMap::remove_action(const String &p_path, bool p_remove_interact
 
 PackedStringArray OpenXRActionMap::get_top_level_paths(const Ref<OpenXRAction> &p_action) {
 	PackedStringArray arr;
+	OpenXRInteractionProfileMetadata *profile_metadata = OpenXRInteractionProfileMetadata::get_singleton();
 
-	for (Ref<OpenXRInteractionProfile> ip : interaction_profiles) {
-		const OpenXRInteractionProfileMetadata::InteractionProfile *profile = OpenXRInteractionProfileMetadata::get_singleton()->get_profile(ip->get_interaction_profile_path());
+	const int profile_count = interaction_profiles.size();
+	for (int i = 0; i < profile_count; i++) {
+		OpenXRInteractionProfile *ip = Object::cast_to<OpenXRInteractionProfile>(interaction_profiles[i]);
+		if (!ip) {
+			continue;
+		}
+		const OpenXRInteractionProfileMetadata::InteractionProfile *profile = profile_metadata->get_profile(ip->get_interaction_profile_path());
 
 		if (profile != nullptr) {
 			Vector<Ref<OpenXRIPBinding>> bindings = ip->get_bindings_for_action(p_action);
 			for (const Ref<OpenXRIPBinding> &binding : bindings) {
-				String binding_path = binding->get_binding_path();
-				const OpenXRInteractionProfileMetadata::IOPath *io_path = profile->get_io_path(binding_path);
+				const OpenXRInteractionProfileMetadata::IOPath *io_path = profile->get_io_path(binding->get_binding_path());
 				if (io_path != nullptr) {
-					String top_path = io_path->top_level_path;
+					const String &top_path = io_path->top_level_path;
 
 					if (!arr.has(top_path)) {
 						arr.push_back(top_path);

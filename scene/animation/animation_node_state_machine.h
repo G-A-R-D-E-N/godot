@@ -279,6 +279,7 @@ class AnimationNodeStateMachinePlayback : public Resource {
 
 	Vector<StringName> path;
 	bool playing = false;
+	bool stopped = false;
 
 	StringName start_request;
 	StringName travel_request;

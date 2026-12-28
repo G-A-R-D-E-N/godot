@@ -29,14 +29,15 @@ layout(push_constant, std430) uniform Params {
 const float kMinNz = 0.05;
 
 vec2 sample_cell_slope(uint r, uint c, float y_sign) {
+	const float kMinNzSq = kMinNz * kMinNz;
 	if (params.factor == 1u && params.src_w == params.dst_w && params.src_h == params.dst_h) {
 		uint p = src_rgba8[params.src_offset_u32 + r * params.src_w + c];
-		float nx = (float(p & 0xFFu) / 255.0) * 2.0 - 1.0;
-		float ny = (float((p >> 8u) & 0xFFu) / 255.0) * 2.0 - 1.0;
-		float nz = sqrt(max(0.0, 1.0 - nx * nx - ny * ny));
-		if (nz > kMinNz) {
-			float inv_nz = 1.0 / nz;
-			return vec2(-nx * inv_nz, y_sign * ny * inv_nz);
+		float nx = float(p & 0xFFu) * (2.0 / 255.0) - 1.0;
+		float ny = float((p >> 8u) & 0xFFu) * (2.0 / 255.0) - 1.0;
+		float nz2 = 1.0 - nx * nx - ny * ny;
+		if (nz2 > kMinNzSq) {
+			float inv_nz = inversesqrt(nz2);
+			return vec2(-nx, y_sign * ny) * inv_nz;
 		}
 		return vec2(0.0);
 	}
@@ -46,15 +47,16 @@ vec2 sample_cell_slope(uint r, uint c, float y_sign) {
 	vec2 sum_pq = vec2(0.0);
 	for (uint dy = 0u; dy < params.factor; dy++) {
 		uint sy = min(params.src_h - 1u, base_y + dy);
+		uint row_base = params.src_offset_u32 + sy * params.src_w;
 		for (uint dx = 0u; dx < params.factor; dx++) {
 			uint sx = min(params.src_w - 1u, base_x + dx);
-			uint p = src_rgba8[params.src_offset_u32 + sy * params.src_w + sx];
-			float nx = (float(p & 0xFFu) / 255.0) * 2.0 - 1.0;
-			float ny = (float((p >> 8u) & 0xFFu) / 255.0) * 2.0 - 1.0;
-			float nz = sqrt(max(0.0, 1.0 - nx * nx - ny * ny));
-			if (nz > kMinNz) {
-				float inv_nz = 1.0 / nz;
-				sum_pq += vec2(-nx * inv_nz, y_sign * ny * inv_nz);
+			uint p = src_rgba8[row_base + sx];
+			float nx = float(p & 0xFFu) * (2.0 / 255.0) - 1.0;
+			float ny = float((p >> 8u) & 0xFFu) * (2.0 / 255.0) - 1.0;
+			float nz2 = 1.0 - nx * nx - ny * ny;
+			if (nz2 > kMinNzSq) {
+				float inv_nz = inversesqrt(nz2);
+				sum_pq += vec2(-nx, y_sign * ny) * inv_nz;
 			}
 		}
 	}

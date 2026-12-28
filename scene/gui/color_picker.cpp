@@ -1080,21 +1080,21 @@ Variant ColorPicker::_get_drag_data_fw(const Point2 &p_point, Control *p_from_co
 }
 
 bool ColorPicker::_can_drop_data_fw(const Point2 &p_point, const Variant &p_data, Control *p_from_control) const {
-	Dictionary d = p_data;
-	if (!d.has("type") || String(d["type"]) != "color_preset") {
-		return false;
-	}
-	return true;
+	const Dictionary d = p_data;
+	const Variant *type = d.getptr("type");
+	return type && String(*type) == "color_preset";
 }
 
 void ColorPicker::_drop_data_fw(const Point2 &p_point, const Variant &p_data, Control *p_from_control) {
-	Dictionary d = p_data;
-	if (!d.has("type")) {
+	const Dictionary d = p_data;
+	const Variant *type = d.getptr("type");
+	if (!type) {
 		return;
 	}
 
-	if (String(d["type"]) == "color_preset") {
-		int preset_from_id = d["color_preset"];
+	if (String(*type) == "color_preset") {
+		const Variant *preset_var = d.getptr("color_preset");
+		int preset_from_id = preset_var ? int(*preset_var) : 0;
 		int hover_now = p_from_control->get_index();
 
 		if (preset_from_id == hover_now || hover_now == -1) {
@@ -1243,20 +1243,26 @@ void ColorPicker::erase_recent_preset(const Color &p_color) {
 
 PackedColorArray ColorPicker::get_presets() const {
 	PackedColorArray arr;
-	arr.resize(presets.size());
-	int i = 0;
-	for (List<Color>::ConstIterator itr = presets.begin(); itr != presets.end(); ++itr, ++i) {
-		arr.set(i, *itr);
+	if (!presets.is_empty()) {
+		arr.resize(presets.size());
+		Color *arr_ptr = arr.ptrw();
+		int i = 0;
+		for (List<Color>::ConstIterator itr = presets.begin(); itr != presets.end(); ++itr, ++i) {
+			arr_ptr[i] = *itr;
+		}
 	}
 	return arr;
 }
 
 PackedColorArray ColorPicker::get_recent_presets() const {
 	PackedColorArray arr;
-	arr.resize(recent_presets.size());
-	int i = 0;
-	for (List<Color>::ConstIterator itr = recent_presets.begin(); itr != recent_presets.end(); ++itr, ++i) {
-		arr.set(i, *itr);
+	if (!recent_presets.is_empty()) {
+		arr.resize(recent_presets.size());
+		Color *arr_ptr = arr.ptrw();
+		int i = 0;
+		for (List<Color>::ConstIterator itr = recent_presets.begin(); itr != recent_presets.end(); ++itr, ++i) {
+			arr_ptr[i] = *itr;
+		}
 	}
 	return arr;
 }
@@ -1467,14 +1473,16 @@ void ColorPicker::_alpha_slider_draw() {
 	right_color = color_normalized;
 	right_color.a = 1;
 
-	col.set(0, left_color);
-	col.set(1, right_color);
-	col.set(2, right_color);
-	col.set(3, left_color);
-	pos.set(0, Vector2(0, 0));
-	pos.set(1, Vector2(size.x, 0));
-	pos.set(2, Vector2(size.x, margin));
-	pos.set(3, Vector2(0, margin));
+	Color *col_ptr = col.ptrw();
+	col_ptr[0] = left_color;
+	col_ptr[1] = right_color;
+	col_ptr[2] = right_color;
+	col_ptr[3] = left_color;
+	Vector2 *pos_ptr = pos.ptrw();
+	pos_ptr[0] = Vector2(0, 0);
+	pos_ptr[1] = Vector2(size.x, 0);
+	pos_ptr[2] = Vector2(size.x, margin);
+	pos_ptr[3] = Vector2(0, margin);
 
 	alpha_slider->draw_polygon(pos, col);
 }

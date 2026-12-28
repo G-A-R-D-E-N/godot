@@ -159,8 +159,8 @@ Error EditorExportPlatformWindows::_process_icon(const Ref<EditorExportPreset> &
 	// Write ICONDIRENTRY.
 	uint32_t img_offset = 6 + 16 * valid_icon_count;
 	for (size_t i = 0; i < std_size(icon_size); ++i) {
-		if (images.has(icon_size[i])) {
-			const IconData &di = images[icon_size[i]];
+		if (const IconData *di_ptr = images.getptr(icon_size[i])) {
+			const IconData &di = *di_ptr;
 			fw->store_8(icon_size[i]); // Width in pixels.
 			fw->store_8(icon_size[i]); // Height in pixels.
 			fw->store_8(di.pal_colors); // Number of colors in the palette (0 - no palette).
@@ -176,8 +176,8 @@ Error EditorExportPlatformWindows::_process_icon(const Ref<EditorExportPreset> &
 
 	// Write image data.
 	for (size_t i = 0; i < std_size(icon_size); ++i) {
-		if (images.has(icon_size[i])) {
-			const IconData &di = images[icon_size[i]];
+		if (const IconData *di_ptr = images.getptr(icon_size[i])) {
+			const IconData &di = *di_ptr;
 			fw->store_buffer(di.data.ptr(), di.data.size());
 		}
 	}

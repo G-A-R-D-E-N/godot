@@ -782,33 +782,79 @@ void AudioDriverWASAPI::thread_func(void *p_udata) {
 						hr = ad->audio_output.render_client->GetBuffer(write_frames, &buffer);
 						if (hr == S_OK) {
 							// We're using WASAPI Shared Mode so we must convert the buffer
-							if (ad->channels == ad->audio_output.channels) {
-								for (unsigned int i = 0; i < write_frames * ad->channels; i++) {
-									ad->write_sample(ad->audio_output.format_tag, ad->audio_output.bits_per_sample, buffer, i, ad->samples_in[write_ofs++]);
+							const int32_t *samples_ptr = ad->samples_in.ptr();
+							const WORD fmt = ad->audio_output.format_tag;
+							const int bps = ad->audio_output.bits_per_sample;
+							const unsigned int out_ch = ad->audio_output.channels;
+							const unsigned int drv_ch = ad->channels;
+							if (drv_ch == out_ch) {
+								const unsigned int total_samples = write_frames * drv_ch;
+								const int32_t *in_ptr = samples_ptr + write_ofs;
+								if (fmt == WAVE_FORMAT_IEEE_FLOAT) {
+									float *out = (float *)buffer;
+									for (unsigned int i = 0; i < total_samples; i++) {
+										out[i] = (in_ptr[i] >> 16) / 32768.f;
+									}
+								} else if (fmt == WAVE_FORMAT_PCM) {
+									switch (bps) {
+										case 8: {
+											int8_t *out = (int8_t *)buffer;
+											for (unsigned int i = 0; i < total_samples; i++) {
+												out[i] = in_ptr[i] >> 24;
+											}
+										} break;
+										case 16: {
+											int16_t *out = (int16_t *)buffer;
+											for (unsigned int i = 0; i < total_samples; i++) {
+												out[i] = in_ptr[i] >> 16;
+											}
+										} break;
+										case 24: {
+											int8_t *out = (int8_t *)buffer;
+											for (unsigned int i = 0; i < total_samples; i++) {
+												const int32_t sample = in_ptr[i];
+												out[i * 3 + 2] = sample >> 24;
+												out[i * 3 + 1] = sample >> 16;
+												out[i * 3 + 0] = sample >> 8;
+											}
+										} break;
+										case 32: {
+											memcpy(buffer, in_ptr, total_samples * sizeof(int32_t));
+										} break;
+									}
+								} else {
+									for (unsigned int i = 0; i < total_samples; i++) {
+										ad->write_sample(fmt, bps, buffer, i, in_ptr[i]);
+									}
 								}
-							} else if (ad->channels == ad->audio_output.channels + 1) {
+								write_ofs += total_samples;
+							} else if (drv_ch == out_ch + 1) {
 								// Pass all channels except the last two as-is, and then mix the last two
 								// together as one channel. E.g. stereo -> mono, or 3.1 -> 2.1.
-								unsigned int last_chan = ad->audio_output.channels - 1;
+								unsigned int last_chan = out_ch - 1;
+								unsigned int dst_idx = 0;
 								for (unsigned int i = 0; i < write_frames; i++) {
 									for (unsigned int j = 0; j < last_chan; j++) {
-										ad->write_sample(ad->audio_output.format_tag, ad->audio_output.bits_per_sample, buffer, i * ad->audio_output.channels + j, ad->samples_in[write_ofs++]);
+										ad->write_sample(fmt, bps, buffer, dst_idx++, samples_ptr[write_ofs++]);
 									}
-									int32_t l = ad->samples_in[write_ofs++];
-									int32_t r = ad->samples_in[write_ofs++];
+									int32_t l = samples_ptr[write_ofs++];
+									int32_t r = samples_ptr[write_ofs++];
 									int32_t c = (int32_t)(((int64_t)l + (int64_t)r) / 2);
-									ad->write_sample(ad->audio_output.format_tag, ad->audio_output.bits_per_sample, buffer, i * ad->audio_output.channels + last_chan, c);
+									ad->write_sample(fmt, bps, buffer, dst_idx++, c);
 								}
 							} else {
+								const unsigned int min_ch = MIN(drv_ch, out_ch);
+								unsigned int dst_base = 0;
 								for (unsigned int i = 0; i < write_frames; i++) {
-									for (unsigned int j = 0; j < MIN(ad->channels, ad->audio_output.channels); j++) {
-										ad->write_sample(ad->audio_output.format_tag, ad->audio_output.bits_per_sample, buffer, i * ad->audio_output.channels + j, ad->samples_in[write_ofs++]);
+									for (unsigned int j = 0; j < min_ch; j++) {
+										ad->write_sample(fmt, bps, buffer, dst_base + j, samples_ptr[write_ofs++]);
 									}
-									if (ad->audio_output.channels > ad->channels) {
-										for (unsigned int j = ad->channels; j < ad->audio_output.channels; j++) {
-											ad->write_sample(ad->audio_output.format_tag, ad->audio_output.bits_per_sample, buffer, i * ad->audio_output.channels + j, 0);
+									if (out_ch > drv_ch) {
+										for (unsigned int j = drv_ch; j < out_ch; j++) {
+											ad->write_sample(fmt, bps, buffer, dst_base + j, 0);
 										}
 									}
+									dst_base += out_ch;
 								}
 							}
 
@@ -904,25 +950,34 @@ void AudioDriverWASAPI::thread_func(void *p_udata) {
 					ERR_BREAK(hr != S_OK);
 
 					// fixme: Only works for floating point atm
-					for (UINT32 j = 0; j < num_frames_available; j++) {
-						int32_t l = 0, r = 0;
-
-						if (flags & AUDCLNT_BUFFERFLAGS_SILENT) {
-							l = r = 0;
-						} else {
-							if (ad->audio_input.channels >= 2) {
-								l = read_sample(ad->audio_input.format_tag, ad->audio_input.bits_per_sample, data, j * ad->audio_input.channels);
-								r = read_sample(ad->audio_input.format_tag, ad->audio_input.bits_per_sample, data, j * ad->audio_input.channels + 1);
-							} else if (ad->audio_input.channels == 1) {
-								l = r = read_sample(ad->audio_input.format_tag, ad->audio_input.bits_per_sample, data, j);
-							} else {
-								l = r = 0;
-								ERR_PRINT("WASAPI: unsupported channel count in microphone!");
-							}
+					const bool is_silent = (flags & AUDCLNT_BUFFERFLAGS_SILENT) != 0;
+					const unsigned int in_ch = ad->audio_input.channels;
+					const WORD in_fmt = ad->audio_input.format_tag;
+					const int in_bps = ad->audio_input.bits_per_sample;
+					if (is_silent) {
+						for (UINT32 j = 0; j < num_frames_available; j++) {
+							ad->input_buffer_write(0);
+							ad->input_buffer_write(0);
 						}
-
-						ad->input_buffer_write(l);
-						ad->input_buffer_write(r);
+					} else if (in_ch >= 2) {
+						for (UINT32 j = 0; j < num_frames_available; j++) {
+							int32_t l = read_sample(in_fmt, in_bps, data, j * in_ch);
+							int32_t r = read_sample(in_fmt, in_bps, data, j * in_ch + 1);
+							ad->input_buffer_write(l);
+							ad->input_buffer_write(r);
+						}
+					} else if (in_ch == 1) {
+						for (UINT32 j = 0; j < num_frames_available; j++) {
+							int32_t s = read_sample(in_fmt, in_bps, data, j);
+							ad->input_buffer_write(s);
+							ad->input_buffer_write(s);
+						}
+					} else {
+						for (UINT32 j = 0; j < num_frames_available; j++) {
+							ERR_PRINT("WASAPI: unsupported channel count in microphone!");
+							ad->input_buffer_write(0);
+							ad->input_buffer_write(0);
+						}
 					}
 
 					read_frames += num_frames_available;

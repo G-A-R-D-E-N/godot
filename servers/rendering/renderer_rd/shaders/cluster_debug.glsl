@@ -81,35 +81,33 @@ void main() {
 	float depth = texelFetch(sampler2D(depth_buffer, depth_buffer_sampler), ivec2(screen_pos), 0).r * 2.0 - 1.0;
 
 	if (params.orthogonal) {
-		depth = ((depth + (params.z_far + params.z_near) / (params.z_far - params.z_near)) * (params.z_far - params.z_near)) / 2.0;
+		depth = (0.5 * (depth * (params.z_far - params.z_near) + (params.z_far + params.z_near))) / params.z_far;
 	} else {
-		depth = 2.0 * params.z_near * params.z_far / (params.z_far + params.z_near - depth * (params.z_far - params.z_near));
+		depth = 2.0 * params.z_near / (params.z_far + params.z_near - depth * (params.z_far - params.z_near));
 	}
-	depth /= params.z_far;
 
 	uint slice = uint(clamp(floor(depth * 32.0), 0.0, 31.0));
 	uint slice_minmax = cluster_data.data[offset + params.max_cluster_element_count_div_32 + slice];
-	uint item_min = slice_minmax & 0xFFFF;
-	uint item_max = slice_minmax >> 16;
+	uint item_min = slice_minmax & 0xFFFFu;
+	uint item_max = slice_minmax >> 16u;
 
-	uint item_count = 0;
-	for (uint i = 0; i < params.max_cluster_element_count_div_32; i++) {
-		uint slice_bits = cluster_data.data[offset + i];
-		while (slice_bits != 0) {
-			uint bit = findLSB(slice_bits);
-			uint item = i * 32 + bit;
-			if ((item >= item_min && item < item_max)) {
-				item_count++;
-			}
-			slice_bits &= ~(1 << bit);
+	uint item_count = 0u;
+	if (item_min < item_max && params.max_cluster_element_count_div_32 > 0u) {
+		uint w_start = item_min >> 5u;
+		uint w_end = min((item_max - 1u) >> 5u, params.max_cluster_element_count_div_32 - 1u);
+		for (uint i = w_start; i <= w_end; i++) {
+			uint base = i << 5u;
+			uint lo_mask = (item_min > base) ? (0xFFFFFFFFu << (item_min - base)) : 0xFFFFFFFFu;
+			uint hi_mask = (item_max < base + 32u) ? ((1u << (item_max - base)) - 1u) : 0xFFFFFFFFu;
+			item_count += uint(bitCount(cluster_data.data[offset + i] & lo_mask & hi_mask));
 		}
 	}
 
-	item_count = min(item_count, 32);
+	item_count = min(item_count, 32u);
 
 	vec3 color = usage_gradient[item_count];
 
-	color = mix(color * 1.2, color * 0.3, float(slice) / 31.0);
+	color *= mix(1.2, 0.3, float(slice) * (1.0 / 31.0));
 
 	imageStore(screen_buffer, ivec2(screen_pos), vec4(color, 1.0));
 }

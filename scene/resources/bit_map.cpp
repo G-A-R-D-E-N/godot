@@ -155,11 +155,13 @@ Size2i BitMap::get_size() const {
 }
 
 void BitMap::_set_data(const Dictionary &p_d) {
-	ERR_FAIL_COND(!p_d.has("size"));
-	ERR_FAIL_COND(!p_d.has("data"));
+	const Variant *size_ptr = p_d.getptr("size");
+	ERR_FAIL_NULL(size_ptr);
+	const Variant *data_ptr = p_d.getptr("data");
+	ERR_FAIL_NULL(data_ptr);
 
-	create(p_d["size"]);
-	bitmask = p_d["data"];
+	create(*size_ptr);
+	bitmask = *data_ptr;
 }
 
 Dictionary BitMap::_get_data() const {
@@ -377,7 +379,7 @@ static float perpendicular_distance(const Vector2 &i, const Vector2 &start, cons
 	} else {
 		slope = (end.y - start.y) / (end.x - start.x);
 		intercept = start.y - (slope * start.x);
-		res = Math::abs(slope * i.x - i.y + intercept) / Math::sqrt(Math::pow(slope, 2.0f) + 1.0);
+		res = Math::abs(slope * i.x - i.y + intercept) / Math::sqrt(slope * slope + 1.0);
 	}
 	return res;
 }
@@ -400,20 +402,23 @@ static Vector<Vector2> rdp(const Vector<Vector2> &v, float optimization) {
 	if (dist > optimization) {
 		Vector<Vector2> left, right;
 		left.resize(index);
+		Vector2 *left_ptr = left.is_empty() ? nullptr : left.ptrw();
 		for (int i = 0; i < index; i++) {
-			left.write[i] = v[i];
+			left_ptr[i] = v[i];
 		}
 		right.resize(v.size() - index);
+		Vector2 *right_ptr = right.is_empty() ? nullptr : right.ptrw();
 		for (int i = 0; i < right.size(); i++) {
-			right.write[i] = v[index + i];
+			right_ptr[i] = v[index + i];
 		}
 		Vector<Vector2> r1 = rdp(left, optimization);
 		Vector<Vector2> r2 = rdp(right, optimization);
 
 		int middle = r1.size();
 		r1.resize(r1.size() + r2.size());
+		Vector2 *r1_ptr = r1.is_empty() ? nullptr : r1.ptrw();
 		for (int i = 0; i < r2.size(); i++) {
-			r1.write[middle + i] = r2[i];
+			r1_ptr[middle + i] = r2[i];
 		}
 		return r1;
 	} else {

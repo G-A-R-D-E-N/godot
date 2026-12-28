@@ -13,7 +13,7 @@ layout(set = 0, binding = 0, std140) uniform Params {
 	uint has_emission;
 	float max_radiance;
 	uint decode_ycocg;
-	float pad1;
+	uint additive;
 }
 params;
 
@@ -23,7 +23,8 @@ layout(set = 0, binding = 3) uniform texture2D denoised_specular_tex;
 layout(set = 0, binding = 4) uniform texture2D diffuse_albedo_tex;
 layout(set = 0, binding = 5) uniform texture2D specular_f0_rough_tex;
 layout(set = 0, binding = 6) uniform texture2D emission_tex;
-layout(set = 0, binding = 7, rgba16f) uniform restrict writeonly image2D out_hdr_color;
+layout(set = 0, binding = 7, rgba16f) uniform restrict image2D out_hdr_color;
+layout(set = 0, binding = 8) uniform texture2D depth_tex;
 
 vec3 sanitize_rgb(vec3 p_c) {
 	if (any(isnan(p_c)) || any(isinf(p_c))) {
@@ -48,6 +49,12 @@ void main() {
 	ivec2 px = ivec2(gid);
 	vec2 uv = (vec2(gid) + 0.5) * params.inv_size;
 
+	float depth = textureLod(sampler2D(depth_tex, nearest_sampler), uv, 0.0).r;
+	if (isnan(depth) || isinf(depth) || depth <= 1e-6 || depth >= 1.0 - 1e-6) {
+		return;
+	}
+
+	vec4 orig = imageLoad(out_hdr_color, px);
 	vec3 raw_diff = textureLod(sampler2D(denoised_diffuse_tex, nearest_sampler), uv, 0.0).rgb;
 	vec3 raw_spec = textureLod(sampler2D(denoised_specular_tex, nearest_sampler), uv, 0.0).rgb;
 	vec3 diff = params.decode_ycocg != 0u ? ycocg_to_linear(raw_diff) : sanitize_rgb(raw_diff);
@@ -59,6 +66,8 @@ void main() {
 		emission = sanitize_rgb(textureLod(sampler2D(emission_tex, nearest_sampler), uv, 0.0).rgb);
 	}
 
-	vec3 hdr = min(diff * diff_albedo + spec * spec_f0 + emission, vec3(params.max_radiance));
-	imageStore(out_hdr_color, px, vec4(hdr, 1.0));
+	vec3 pt_rgb = sanitize_rgb(diff * diff_albedo + spec * spec_f0 + emission);
+	vec3 base_rgb = params.additive != 0u ? sanitize_rgb(orig.rgb) : vec3(0.0);
+	vec3 hdr = min(base_rgb + pt_rgb, vec3(params.max_radiance));
+	imageStore(out_hdr_color, px, vec4(hdr, orig.a));
 }

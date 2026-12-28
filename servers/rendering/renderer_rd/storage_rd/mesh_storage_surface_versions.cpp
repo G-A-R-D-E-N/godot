@@ -155,8 +155,11 @@ uint32_t MeshStorage::_get_waiting_buffer_bytes(const Mesh::Surface &p_surface, 
 	if (parts & SURFACE_PART_SHAPE) {
 		r_data.vertex_data = p_surface.waiting->vertex.bytes;
 		r_data.index_data = p_surface.waiting->index.bytes;
-		for (uint32_t i = 0; i < p_surface.lod_count; i++) {
-			r_data.lods.write[i].index_data = p_surface.waiting->lods[i].bytes;
+		if (p_surface.lod_count > 0) {
+			RenderingServerTypes::SurfaceData::LOD *lods_ptr = r_data.lods.ptrw();
+			for (uint32_t i = 0; i < p_surface.lod_count; i++) {
+				lods_ptr[i].index_data = p_surface.waiting->lods[i].bytes;
+			}
 		}
 	}
 	if (parts & SURFACE_PART_NORMAL) {
