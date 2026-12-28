@@ -24,6 +24,10 @@ previous feature release. It is equivalent to the listings on our
 Changelogs for earlier feature releases are available in their respective Git
 branches, and linked at the [end of this file](#Past-releases).
 
+## Unreleased
+
+- [2026-12-27 16:22 UTC] Add GardenCore GPU upscaling capability matrix, Streamline/FidelityFX ABIs and backends, and Anti-Lag 2 wrapper (with pre-device/device-bound Streamline init, checked FFX teardown, Ada workstation name fallback, and frame-generation off semantics).
+
 ## 4.8 - 2026-12-10
 
 - [Release announcement](https://godotengine.org/releases/4.8/)
