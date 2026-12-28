@@ -82,15 +82,15 @@ void BoneMap::set_profile(const Ref<SkeletonProfile> &p_profile) {
 }
 
 StringName BoneMap::get_skeleton_bone_name(const StringName &p_profile_bone_name) const {
-	const StringName *name = bone_map.getptr(p_profile_bone_name);
-	ERR_FAIL_NULL_V(name, StringName());
-	return *name;
+	const StringName *bone_name = bone_map.getptr(p_profile_bone_name);
+	ERR_FAIL_NULL_V(bone_name, StringName());
+	return *bone_name;
 }
 
 void BoneMap::_set_skeleton_bone_name(const StringName &p_profile_bone_name, const StringName &p_skeleton_bone_name) {
-	StringName *name = bone_map.getptr(p_profile_bone_name);
-	ERR_FAIL_NULL(name);
-	*name = p_skeleton_bone_name;
+	StringName *bone_name = bone_map.getptr(p_profile_bone_name);
+	ERR_FAIL_NULL(bone_name);
+	*bone_name = p_skeleton_bone_name;
 }
 
 void BoneMap::set_skeleton_bone_name(const StringName &p_profile_bone_name, const StringName &p_skeleton_bone_name) {
