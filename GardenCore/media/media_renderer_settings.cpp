@@ -98,6 +98,14 @@ void MediaRendererRD::register_settings() {
 }
 
 void MediaRendererRD::_read_settings() {
+	ProjectSettings *ps = ProjectSettings::get_singleton();
+	if (ps != nullptr) {
+		const uint64_t version = ps->get_version();
+		if (settings_version == version) {
+			return;
+		}
+		settings_version = version;
+	}
 	settings.enabled = GLOBAL_GET_CACHED(bool, GARDEN_MEDIA_SETTING("enabled"));
 	settings.step_scale = CLAMP(GLOBAL_GET_CACHED(float, GARDEN_MEDIA_SETTING("step_scale")), 0.25f, 4.0f);
 	settings.max_steps = uint32_t(CLAMP(GLOBAL_GET_CACHED(int, GARDEN_MEDIA_SETTING("max_steps_per_segment")), 4, 512));

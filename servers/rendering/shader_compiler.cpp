@@ -469,32 +469,36 @@ String ShaderCompiler::_dump_node_code(const SL::Node *p_node, int p_level, Gene
 			// Render modes.
 
 			for (int i = 0; i < pnode->render_modes.size(); i++) {
-				if (p_default_actions.render_mode_defines.has(pnode->render_modes[i]) && !used_rmode_defines.has(pnode->render_modes[i])) {
-					r_gen_code.defines.push_back(p_default_actions.render_mode_defines[pnode->render_modes[i]]);
-					used_rmode_defines.insert(pnode->render_modes[i]);
+				const StringName &rmode = pnode->render_modes[i];
+				if (!used_rmode_defines.has(rmode)) {
+					if (const String *def = p_default_actions.render_mode_defines.getptr(rmode)) {
+						r_gen_code.defines.push_back(*def);
+						used_rmode_defines.insert(rmode);
+					}
 				}
 
-				if (p_actions.render_mode_flags.has(pnode->render_modes[i])) {
-					*p_actions.render_mode_flags[pnode->render_modes[i]] = true;
+				if (bool *const *flag = p_actions.render_mode_flags.getptr(rmode)) {
+					**flag = true;
 				}
 
-				if (p_actions.render_mode_values.has(pnode->render_modes[i])) {
-					Pair<int *, int> &p = p_actions.render_mode_values[pnode->render_modes[i]];
-					*p.first = p.second;
+				if (Pair<int *, int> *p = p_actions.render_mode_values.getptr(rmode)) {
+					*p->first = p->second;
 				}
 			}
 
 			// Stencil modes.
 
 			for (int i = 0; i < pnode->stencil_modes.size(); i++) {
-				if (p_default_actions.stencil_mode_defines.has(pnode->stencil_modes[i]) && !used_smode_defines.has(pnode->stencil_modes[i])) {
-					r_gen_code.defines.push_back(p_default_actions.stencil_mode_defines[pnode->stencil_modes[i]]);
-					used_smode_defines.insert(pnode->stencil_modes[i]);
+				const StringName &smode = pnode->stencil_modes[i];
+				if (!used_smode_defines.has(smode)) {
+					if (const String *def = p_default_actions.stencil_mode_defines.getptr(smode)) {
+						r_gen_code.defines.push_back(*def);
+						used_smode_defines.insert(smode);
+					}
 				}
 
-				if (p_actions.stencil_mode_values.has(pnode->stencil_modes[i])) {
-					Pair<int *, int> &p = p_actions.stencil_mode_values[pnode->stencil_modes[i]];
-					*p.first = p.second;
+				if (Pair<int *, int> *p = p_actions.stencil_mode_values.getptr(smode)) {
+					*p->first = p->second;
 				}
 			}
 
@@ -801,8 +805,8 @@ String ShaderCompiler::_dump_node_code(const SL::Node *p_node, int p_level, Gene
 
 				current_func_name = fnode->name;
 
-				if (p_actions.entry_point_stages.has(fnode->name)) {
-					Stage stage = p_actions.entry_point_stages[fnode->name];
+				if (const Stage *stage_ptr = p_actions.entry_point_stages.getptr(fnode->name)) {
+					Stage stage = *stage_ptr;
 					_dump_function_deps(pnode, fnode->name, function_code, r_gen_code.stage_globals[stage], added_funcs_per_stage[stage]);
 					r_gen_code.code[fnode->name] = function_code[fnode->name];
 				}
@@ -904,7 +908,8 @@ String ShaderCompiler::_dump_node_code(const SL::Node *p_node, int p_level, Gene
 			SL::VariableNode *vnode = (SL::VariableNode *)p_node;
 			bool use_fragment_varying = false;
 
-			if (!vnode->is_local && !(p_actions.entry_point_stages.has(current_func_name) && p_actions.entry_point_stages[current_func_name] == STAGE_VERTEX)) {
+			const Stage *func_stage = p_actions.entry_point_stages.getptr(current_func_name);
+			if (!vnode->is_local && !(func_stage && *func_stage == STAGE_VERTEX)) {
 				if (p_assigning) {
 					if (shader->varyings.has(vnode->name)) {
 						use_fragment_varying = true;
@@ -916,26 +921,32 @@ String ShaderCompiler::_dump_node_code(const SL::Node *p_node, int p_level, Gene
 				}
 			}
 
-			if (p_assigning && p_actions.write_flag_pointers.has(vnode->name)) {
-				*p_actions.write_flag_pointers[vnode->name] = true;
-			}
-
-			if (p_default_actions.usage_defines.has(vnode->name) && !used_name_defines.has(vnode->name)) {
-				String define = p_default_actions.usage_defines[vnode->name];
-				if (define.begins_with("@")) {
-					define = p_default_actions.usage_defines[define.substr(1)];
+			if (p_assigning) {
+				if (bool *const *wf = p_actions.write_flag_pointers.getptr(vnode->name)) {
+					**wf = true;
 				}
-				r_gen_code.defines.push_back(define);
-				used_name_defines.insert(vnode->name);
 			}
 
-			if (p_actions.usage_flag_pointers.has(vnode->name) && !used_flag_pointers.has(vnode->name)) {
-				*p_actions.usage_flag_pointers[vnode->name] = true;
-				used_flag_pointers.insert(vnode->name);
+			if (!used_name_defines.has(vnode->name)) {
+				if (const String *ud = p_default_actions.usage_defines.getptr(vnode->name)) {
+					String define = *ud;
+					if (define.begins_with("@")) {
+						define = p_default_actions.usage_defines[define.substr(1)];
+					}
+					r_gen_code.defines.push_back(define);
+					used_name_defines.insert(vnode->name);
+				}
 			}
 
-			if (p_default_actions.renames.has(vnode->name)) {
-				code = p_default_actions.renames[vnode->name];
+			if (!used_flag_pointers.has(vnode->name)) {
+				if (bool *const *uf = p_actions.usage_flag_pointers.getptr(vnode->name)) {
+					**uf = true;
+					used_flag_pointers.insert(vnode->name);
+				}
+			}
+
+			if (const String *rename = p_default_actions.renames.getptr(vnode->name)) {
+				code = *rename;
 			} else {
 				bool param_found = false;
 				if (function) {
@@ -946,9 +957,10 @@ String ShaderCompiler::_dump_node_code(const SL::Node *p_node, int p_level, Gene
 						}
 					}
 				}
-				if (!param_found && shader->uniforms.has(vnode->name)) {
+				const ShaderLanguage::ShaderNode::Uniform *u_ptr = !param_found ? shader->uniforms.getptr(vnode->name) : nullptr;
+				if (u_ptr) {
 					//its a uniform!
-					const ShaderLanguage::ShaderNode::Uniform &u = shader->uniforms[vnode->name];
+					const ShaderLanguage::ShaderNode::Uniform &u = *u_ptr;
 					if (u.is_texture()) {
 						StringName name;
 						if (u.hint == ShaderLanguage::ShaderNode::Uniform::HINT_SCREEN_TEXTURE) {
@@ -1004,11 +1016,10 @@ String ShaderCompiler::_dump_node_code(const SL::Node *p_node, int p_level, Gene
 				}
 			}
 
-			if (vnode->name == time_name) {
-				if (p_actions.entry_point_stages.has(current_func_name) && p_actions.entry_point_stages[current_func_name] == STAGE_VERTEX) {
+			if (vnode->name == time_name && func_stage) {
+				if (*func_stage == STAGE_VERTEX) {
 					r_gen_code.uses_vertex_time = true;
-				}
-				if (p_actions.entry_point_stages.has(current_func_name) && p_actions.entry_point_stages[current_func_name] == STAGE_FRAGMENT) {
+				} else if (*func_stage == STAGE_FRAGMENT) {
 					r_gen_code.uses_fragment_time = true;
 				}
 			}
@@ -1038,7 +1049,8 @@ String ShaderCompiler::_dump_node_code(const SL::Node *p_node, int p_level, Gene
 			SL::ArrayNode *anode = (SL::ArrayNode *)p_node;
 			bool use_fragment_varying = false;
 
-			if (!anode->is_local && !(p_actions.entry_point_stages.has(current_func_name) && p_actions.entry_point_stages[current_func_name] == STAGE_VERTEX)) {
+			const Stage *arr_stage = p_actions.entry_point_stages.getptr(current_func_name);
+			if (!anode->is_local && !(arr_stage && *arr_stage == STAGE_VERTEX)) {
 				if (anode->assign_expression != nullptr && shader->varyings.has(anode->name)) {
 					use_fragment_varying = true;
 				} else {
@@ -1054,26 +1066,32 @@ String ShaderCompiler::_dump_node_code(const SL::Node *p_node, int p_level, Gene
 				}
 			}
 
-			if (p_assigning && p_actions.write_flag_pointers.has(anode->name)) {
-				*p_actions.write_flag_pointers[anode->name] = true;
-			}
-
-			if (p_default_actions.usage_defines.has(anode->name) && !used_name_defines.has(anode->name)) {
-				String define = p_default_actions.usage_defines[anode->name];
-				if (define.begins_with("@")) {
-					define = p_default_actions.usage_defines[define.substr(1)];
+			if (p_assigning) {
+				if (bool *const *wf = p_actions.write_flag_pointers.getptr(anode->name)) {
+					**wf = true;
 				}
-				r_gen_code.defines.push_back(define);
-				used_name_defines.insert(anode->name);
 			}
 
-			if (p_actions.usage_flag_pointers.has(anode->name) && !used_flag_pointers.has(anode->name)) {
-				*p_actions.usage_flag_pointers[anode->name] = true;
-				used_flag_pointers.insert(anode->name);
+			if (!used_name_defines.has(anode->name)) {
+				if (const String *ud = p_default_actions.usage_defines.getptr(anode->name)) {
+					String define = *ud;
+					if (define.begins_with("@")) {
+						define = p_default_actions.usage_defines[define.substr(1)];
+					}
+					r_gen_code.defines.push_back(define);
+					used_name_defines.insert(anode->name);
+				}
 			}
 
-			if (p_default_actions.renames.has(anode->name)) {
-				code = p_default_actions.renames[anode->name];
+			if (!used_flag_pointers.has(anode->name)) {
+				if (bool *const *uf = p_actions.usage_flag_pointers.getptr(anode->name)) {
+					**uf = true;
+					used_flag_pointers.insert(anode->name);
+				}
+			}
+
+			if (const String *rename = p_default_actions.renames.getptr(anode->name)) {
+				code = *rename;
 			} else {
 				bool param_found = false;
 				if (function) {
@@ -1084,9 +1102,10 @@ String ShaderCompiler::_dump_node_code(const SL::Node *p_node, int p_level, Gene
 						}
 					}
 				}
-				if (!param_found && shader->uniforms.has(anode->name)) {
+				const ShaderLanguage::ShaderNode::Uniform *u_ptr = !param_found ? shader->uniforms.getptr(anode->name) : nullptr;
+				if (u_ptr) {
 					//its a uniform!
-					const ShaderLanguage::ShaderNode::Uniform &u = shader->uniforms[anode->name];
+					const ShaderLanguage::ShaderNode::Uniform &u = *u_ptr;
 					if (u.is_texture()) {
 						code = _mkid(anode->name); //texture, use as is
 					} else {
@@ -1124,11 +1143,10 @@ String ShaderCompiler::_dump_node_code(const SL::Node *p_node, int p_level, Gene
 				code += _dump_node_code(anode->assign_expression, p_level, r_gen_code, p_actions, p_default_actions, true, false);
 			}
 
-			if (anode->name == time_name) {
-				if (p_actions.entry_point_stages.has(current_func_name) && p_actions.entry_point_stages[current_func_name] == STAGE_VERTEX) {
+			if (anode->name == time_name && arr_stage) {
+				if (*arr_stage == STAGE_VERTEX) {
 					r_gen_code.uses_vertex_time = true;
-				}
-				if (p_actions.entry_point_stages.has(current_func_name) && p_actions.entry_point_stages[current_func_name] == STAGE_FRAGMENT) {
+				} else if (*arr_stage == STAGE_FRAGMENT) {
 					r_gen_code.uses_fragment_time = true;
 				}
 			}
@@ -1225,9 +1243,11 @@ String ShaderCompiler::_dump_node_code(const SL::Node *p_node, int p_level, Gene
 					} else if (onode->op == SL::OP_CONSTRUCT) {
 						code += String(vnode->name);
 					} else {
-						if (p_actions.usage_flag_pointers.has(vnode->name) && !used_flag_pointers.has(vnode->name)) {
-							*p_actions.usage_flag_pointers[vnode->name] = true;
-							used_flag_pointers.insert(vnode->name);
+						if (!used_flag_pointers.has(vnode->name)) {
+							if (bool *const *uf = p_actions.usage_flag_pointers.getptr(vnode->name)) {
+								**uf = true;
+								used_flag_pointers.insert(vnode->name);
+							}
 						}
 
 						if (is_internal_func) {
@@ -1236,8 +1256,8 @@ String ShaderCompiler::_dump_node_code(const SL::Node *p_node, int p_level, Gene
 							texture_func_no_uv = (vnode->name == "textureSize" || vnode->name == "textureQueryLevels");
 							texture_func_returns_data = texture_func_no_uv || vnode->name == "textureQueryLod";
 							texture_func_simple = vnode->name == "texture";
-						} else if (p_default_actions.renames.has(vnode->name)) {
-							code += p_default_actions.renames[vnode->name];
+						} else if (const String *rename = p_default_actions.renames.getptr(vnode->name)) {
+							code += *rename;
 						} else {
 							code += _mkid(vnode->rname);
 						}
@@ -1288,8 +1308,10 @@ String ShaderCompiler::_dump_node_code(const SL::Node *p_node, int p_level, Gene
 								} while (!done);
 							}
 
-							if (found && p_actions.write_flag_pointers.has(name)) {
-								*p_actions.write_flag_pointers[name] = true;
+							if (found) {
+								if (bool *const *wf = p_actions.write_flag_pointers.getptr(name)) {
+									**wf = true;
+								}
 							}
 						}
 
@@ -1319,11 +1341,11 @@ String ShaderCompiler::_dump_node_code(const SL::Node *p_node, int p_level, Gene
 								String sampler_name;
 								bool is_depth_texture = false;
 
-								if (actions.custom_samplers.has(texture_uniform)) {
-									sampler_name = actions.custom_samplers[texture_uniform];
+								if (const String *cs = actions.custom_samplers.getptr(texture_uniform)) {
+									sampler_name = *cs;
 								} else {
-									if (shader->uniforms.has(texture_uniform)) {
-										const ShaderLanguage::ShaderNode::Uniform &u = shader->uniforms[texture_uniform];
+									if (const ShaderLanguage::ShaderNode::Uniform *u_ptr = shader->uniforms.getptr(texture_uniform)) {
+										const ShaderLanguage::ShaderNode::Uniform &u = *u_ptr;
 										if (u.hint == ShaderLanguage::ShaderNode::Uniform::HINT_SCREEN_TEXTURE) {
 											is_screen_texture = true;
 										} else if (u.hint == ShaderLanguage::ShaderNode::Uniform::HINT_DEPTH_TEXTURE || u.hint == ShaderLanguage::ShaderNode::Uniform::HINT_BACK_DEPTH_TEXTURE) {
@@ -1338,8 +1360,9 @@ String ShaderCompiler::_dump_node_code(const SL::Node *p_node, int p_level, Gene
 										for (int j = 0; j < function->arguments.size(); j++) {
 											if (function->arguments[j].name == texture_uniform) {
 												if (function->arguments[j].tex_builtin_check) {
-													ERR_CONTINUE(!actions.custom_samplers.has(function->arguments[j].tex_builtin));
-													sampler_name = actions.custom_samplers[function->arguments[j].tex_builtin];
+													const String *builtin_cs = actions.custom_samplers.getptr(function->arguments[j].tex_builtin);
+													ERR_CONTINUE(!builtin_cs);
+													sampler_name = *builtin_cs;
 													found = true;
 													break;
 												}

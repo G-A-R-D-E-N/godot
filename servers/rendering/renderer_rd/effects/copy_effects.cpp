@@ -1307,11 +1307,7 @@ void CopyEffects::octmap_filter(RID p_source_octmap, const Vector<RID> &p_dest_o
 	uniforms.clear();
 
 	for (int i = 0; i < p_dest_octmap.size(); i++) {
-		RD::Uniform u;
-		u.uniform_type = RD::UNIFORM_TYPE_IMAGE;
-		u.binding = i;
-		u.append_id(p_dest_octmap[i]);
-		uniforms.push_back(u);
+		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, i, p_dest_octmap[i]));
 	}
 
 	// setup our uniforms
