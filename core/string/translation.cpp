@@ -95,8 +95,9 @@ void Translation::_set_messages(const Dictionary &p_messages) {
 
 				Vector<StringName> msgstrs;
 				msgstrs.resize(storage_value.size());
+				StringName *msgstrs_ptr = msgstrs.is_empty() ? nullptr : msgstrs.ptrw();
 				for (int i = 0; i < storage_value.size(); i++) {
-					msgstrs.write[i] = storage_value[i];
+					msgstrs_ptr[i] = storage_value[i];
 				}
 
 				_check_for_incompatibility(msg_key.msgctxt, msg_key.msgid);
@@ -117,9 +118,10 @@ Vector<String> Translation::_get_message_list() const {
 
 	Vector<String> keys;
 	keys.resize(msgstrs.size());
+	String *keys_ptr = keys.is_empty() ? nullptr : keys.ptrw();
 	int idx = 0;
 	for (const StringName &msgstr : msgstrs) {
-		keys.write[idx++] = msgstr;
+		keys_ptr[idx++] = msgstr;
 	}
 	return keys;
 }
@@ -153,8 +155,9 @@ void Translation::add_plural_message(const StringName &p_src_text, const Vector<
 
 	Vector<StringName> msgstrs;
 	msgstrs.resize(p_plural_xlated_texts.size());
+	StringName *msgstrs_ptr = msgstrs.is_empty() ? nullptr : msgstrs.ptrw();
 	for (int i = 0; i < p_plural_xlated_texts.size(); i++) {
-		msgstrs.write[i] = p_plural_xlated_texts[i];
+		msgstrs_ptr[i] = p_plural_xlated_texts[i];
 	}
 
 	_check_for_incompatibility(p_context, p_src_text);
