@@ -935,6 +935,52 @@ void ShaderRD::version_set_raytracing_code(RID p_version, const HashMap<String, 
 	_version_set(version, p_code, p_custom_defines);
 }
 
+bool ShaderRD::version_has_unfinished_compilation(RID p_version) const {
+	Version *version = version_owner.get_or_null(p_version);
+	if (!version) {
+		return false;
+	}
+	if (version->lazy_precompile_pending.any()) {
+		return true;
+	}
+	if (!version->mutex->try_lock()) {
+		return true;
+	}
+	bool unfinished = version->lazy_precompile_pending.any();
+	WorkerThreadPool *pool = WorkerThreadPool::get_singleton();
+	if (!unfinished && pool != nullptr) {
+		if (version->lazy_precompile_slots != nullptr) {
+			for (uint32_t i = 0; i < version->lazy_precompile_slot_count; i++) {
+				const Version::LazyPrecompileSlot &slot = version->lazy_precompile_slots[i];
+				if (!slot.committed && slot.task_id != WorkerThreadPool::INVALID_TASK_ID && !pool->is_task_completed(slot.task_id)) {
+					unfinished = true;
+					break;
+				}
+			}
+		}
+		if (!unfinished) {
+			for (uint32_t i = 0; i < version->extra_lazy_slots.size(); i++) {
+				const Version::LazyPrecompileSlot *slot = version->extra_lazy_slots[i];
+				if (!slot->committed && slot->task_id != WorkerThreadPool::INVALID_TASK_ID && !pool->is_task_completed(slot->task_id)) {
+					unfinished = true;
+					break;
+				}
+			}
+		}
+		if (!unfinished) {
+			for (int i = 0; i < version->group_compilation_tasks.size(); i++) {
+				WorkerThreadPool::GroupID group_task = version->group_compilation_tasks[i];
+				if (group_task > 0 && !pool->is_group_task_completed(group_task)) {
+					unfinished = true;
+					break;
+				}
+			}
+		}
+	}
+	version->mutex->unlock();
+	return unfinished;
+}
+
 bool ShaderRD::version_is_valid(RID p_version) {
 	Version *version = version_owner.get_or_null(p_version);
 	ERR_FAIL_NULL_V(version, false);

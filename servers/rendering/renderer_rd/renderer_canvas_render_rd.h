@@ -177,6 +177,7 @@ class RendererCanvasRenderRD : public RendererCanvasRender {
 		bool is_valid() const;
 
 		CanvasShaderData();
+		virtual bool has_unfinished_pipelines() const override { return pipeline_hash_map.has_unfinished_tasks(); }
 		virtual ~CanvasShaderData();
 	};
 

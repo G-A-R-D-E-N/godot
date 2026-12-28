@@ -246,6 +246,7 @@ private:
 		virtual Pair<ShaderRD *, RID> get_native_shader_and_version() const;
 
 		FogShaderData() {}
+		virtual bool has_unfinished_pipelines() const override { return pipeline.has_unfinished_task(); }
 		virtual ~FogShaderData();
 	};
 

@@ -123,6 +123,14 @@ private:
 			bool is_set(int p_v) const {
 				return p_v >= 0 && p_v < MAX_VARIANTS && (words[p_v >> 6].load(std::memory_order_acquire) & (uint64_t(1) << (p_v & 63))) != 0;
 			}
+			bool any() const {
+				for (int i = 0; i < WORD_COUNT; i++) {
+					if (words[i].load(std::memory_order_acquire) != 0) {
+						return true;
+					}
+				}
+				return false;
+			}
 		};
 
 		LazyPrecompileSlot *lazy_precompile_slots = nullptr;
@@ -181,7 +189,7 @@ private:
 	LocalVector<uint8_t> lazy_precompile_registered;
 	LocalVector<uint8_t> lazy_precompile_requested;
 
-	RID_Owner<Version, true> version_owner;
+	mutable RID_Owner<Version, true> version_owner;
 	Mutex versions_mutex;
 	HashMap<RID, Mutex *> version_mutexes;
 
@@ -323,6 +331,7 @@ public:
 	Vector<int> get_lazy_precompile_variants(bool p_only_requested);
 	bool version_is_variant_precompiling(RID p_version, int p_variant);
 	bool version_poll_or_start_variant(RID p_version, int p_variant);
+	bool version_has_unfinished_compilation(RID p_version) const;
 	static uint64_t get_lazy_variants_finished() { return lazy_variants_finished.load(std::memory_order_acquire); }
 
 	// Enable/disable variants for things that you know won't be used at engine initialization time .
