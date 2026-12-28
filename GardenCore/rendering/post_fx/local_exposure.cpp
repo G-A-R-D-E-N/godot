@@ -330,7 +330,8 @@ RID LocalExposure::process(RID p_source_texture, const Size2i p_source_size, Ref
 		rd->compute_list_bind_uniform_set(compute_list, u_downsample_set1, 1);
 		rd->compute_list_set_push_constant(compute_list, &push_constant, sizeof(PushConstant));
 		rd->compute_list_dispatch_threads(compute_list, log_size.x, log_size.y, 1);
-		rd->compute_list_add_barrier(compute_list);
+		rd->compute_list_end();
+		compute_list = rd->compute_list_begin();
 	}
 
 	{
@@ -343,11 +344,16 @@ RID LocalExposure::process(RID p_source_texture, const Size2i p_source_size, Ref
 		rd->compute_list_bind_uniform_set(compute_list, u_build_set1, 1);
 		rd->compute_list_set_push_constant(compute_list, &push_constant, sizeof(PushConstant));
 		rd->compute_list_dispatch_threads(compute_list, grid_size.x, grid_size.y, 1);
-		rd->compute_list_add_barrier(compute_list);
+		rd->compute_list_end();
+		compute_list = rd->compute_list_begin();
 	}
 
-	rd->compute_list_bind_compute_pipeline(compute_list, blur_pipeline);
 	for (int pass = 0; pass < 3; pass++) {
+		if (pass > 0) {
+			rd->compute_list_end();
+			compute_list = rd->compute_list_begin();
+		}
+		rd->compute_list_bind_compute_pipeline(compute_list, blur_pipeline);
 		push_constant.axis[0] = blur_axis[pass][0];
 		push_constant.axis[1] = blur_axis[pass][1];
 		push_constant.axis[2] = blur_axis[pass][2];
@@ -356,17 +362,22 @@ RID LocalExposure::process(RID p_source_texture, const Size2i p_source_size, Ref
 		rd->compute_list_bind_uniform_set(compute_list, u_blur_set1[pass], 1);
 		rd->compute_list_set_push_constant(compute_list, &push_constant, sizeof(PushConstant));
 		rd->compute_list_dispatch_threads(compute_list, grid_size.x, grid_size.y, GRID_DEPTH);
-		rd->compute_list_add_barrier(compute_list);
 	}
 
 	if (use_temporal) {
+		rd->compute_list_end();
+		compute_list = rd->compute_list_begin();
 		push_constant.sigma = prev_history_valid && !p_settings.reset_history ? p_settings.temporal_alpha : 1.0;
 		rd->compute_list_bind_compute_pipeline(compute_list, temporal_pipeline);
 		rd->compute_list_bind_uniform_set(compute_list, u_temporal_set0, 0);
 		rd->compute_list_bind_uniform_set(compute_list, u_temporal_set1, 1);
 		rd->compute_list_set_push_constant(compute_list, &push_constant, sizeof(PushConstant));
 		rd->compute_list_dispatch_threads(compute_list, grid_size.x, grid_size.y, GRID_DEPTH);
-		rd->compute_list_add_barrier(compute_list);
+	}
+
+	if (p_settings.compute_wide || p_settings.frame_median) {
+		rd->compute_list_end();
+		compute_list = rd->compute_list_begin();
 	}
 
 	if (p_settings.compute_wide) {

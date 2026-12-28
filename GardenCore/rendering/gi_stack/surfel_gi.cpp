@@ -32,6 +32,7 @@
 
 #include "core/config/project_settings.h"
 #include "core/math/math_funcs_binary.h"
+#include "core/os/spin_lock.h"
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/render_scene_buffers_rd.h"
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
@@ -41,6 +42,8 @@
 #ifdef MODULE_GARDENCORE_ENABLED
 #include "GardenCore/rendering/gi_stack/ray_scene.h"
 #endif
+
+#include <type_traits>
 
 using namespace RendererRD;
 
@@ -53,6 +56,24 @@ bool SurfelGI::is_enabled() {
 }
 
 SurfelGI::Settings SurfelGI::get_project_settings() {
+	static_assert(std::is_trivially_destructible<Settings>::value);
+	static SpinLock cache_lock;
+	static uint64_t cached_version = UINT64_MAX;
+	static Settings cached;
+
+	ProjectSettings *ps = ProjectSettings::get_singleton();
+	if (!ps) {
+		return Settings();
+	}
+	const uint64_t version = ps->get_version();
+	cache_lock.lock();
+	if (cached_version == version) {
+		const Settings copy = cached;
+		cache_lock.unlock();
+		return copy;
+	}
+	cache_lock.unlock();
+
 	Settings settings;
 	settings.capacity = CLAMP(GLOBAL_GET_CACHED(int, "rendering/global_illumination/surfels/capacity"), 4096, 1048576);
 	settings.updates_per_frame = CLAMP(GLOBAL_GET_CACHED(int, "rendering/global_illumination/surfels/updates_per_frame"), 256, 131072);
@@ -65,6 +86,11 @@ SurfelGI::Settings SurfelGI::get_project_settings() {
 	settings.max_samples = CLAMP(GLOBAL_GET_CACHED(int, "rendering/global_illumination/surfels/max_samples"), 1, 1024);
 	settings.ambient_occlusion_strength = CLAMP(GLOBAL_GET_CACHED(float, "rendering/global_illumination/surfels/ambient_occlusion_strength"), 0.0f, 1.0f);
 	settings.debug_view = CLAMP(GLOBAL_GET_CACHED(int, "rendering/global_illumination/surfels/debug_view"), 0, (int)DEBUG_VIEW_SATURATION);
+
+	cache_lock.lock();
+	cached = settings;
+	cached_version = version;
+	cache_lock.unlock();
 	return settings;
 }
 
@@ -241,7 +267,8 @@ void SurfelGI::_dispatch(Mode p_mode, const Ref<SurfelVolume> &p_volume, uint32_
 	ERR_FAIL_NULL(uniform_set_cache);
 	RID shader_rid = shader.version_get_shader(shader_version, p_mode);
 
-	LocalVector<RD::Uniform> uniforms;
+	LocalVector<RD::Uniform> &uniforms = dispatch_uniforms_scratch;
+	uniforms.clear();
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, p_volume->ubo));
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, p_volume->surfels));
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, p_volume->counters));
@@ -298,7 +325,8 @@ void SurfelGI::process(const Ref<SurfelVolume> &p_volume, DDGI &p_ddgi, const Re
 	_dispatch(MODE_INSERT, p_volume, 0);
 
 	RENDER_TIMESTAMP("Surfel Trace");
-	LocalVector<RD::Uniform> uniforms;
+	LocalVector<RD::Uniform> &uniforms = trace_uniforms_scratch;
+	uniforms.clear();
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, p_volume->ubo));
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, p_volume->surfels));
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, p_volume->update_list));

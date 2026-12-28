@@ -121,6 +121,8 @@ private:
 	LocalVector<RID> permanent_pool;
 	LocalVector<RID> transient_pool;
 	LocalVector<CompiledPipeline> pipelines;
+	LocalVector<RD::Uniform> res_uniforms_scratch;
+	LocalVector<RD::Uniform> cb_uniforms_scratch;
 
 	bool _ensure_initialized(RD *p_rd);
 	bool _load_library();
