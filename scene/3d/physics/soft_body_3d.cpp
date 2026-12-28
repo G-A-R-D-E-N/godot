@@ -504,6 +504,17 @@ void SoftBody3D::_clear_rejected_mesh() {
 
 void SoftBody3D::_on_rejected_mesh_changed() {
 	_clear_rejected_mesh();
+#ifdef TOOLS_ENABLED
+	if (Engine::get_singleton()->is_editor_hint() && is_inside_tree()) {
+		callable_mp(this, &SoftBody3D::_prepare_physics_server).call_deferred();
+	}
+#endif
+}
+
+void SoftBody3D::_clear_last_valid_mesh() {
+	last_valid_mesh.unref();
+	last_valid_override_material.unref();
+	last_valid_blend_weights.clear();
 }
 
 void SoftBody3D::_restore_last_valid_mesh() {
@@ -512,17 +523,25 @@ void SoftBody3D::_restore_last_valid_mesh() {
 	if (get_surface_override_material_count() > 0) {
 		set_surface_override_material(0, last_valid_override_material);
 	}
+	const int blend_count = MIN(get_blend_shape_count(), int(last_valid_blend_weights.size()));
+	for (int i = 0; i < blend_count; i++) {
+		set_blend_shape_value(i, last_valid_blend_weights[i]);
+	}
 }
 
-void SoftBody3D::_remember_override_material() {
+void SoftBody3D::_remember_mesh_state() {
 	if (get_surface_override_material_count() > 0) {
 		last_valid_override_material = get_surface_override_material(0);
+	}
+	last_valid_blend_weights.resize(get_blend_shape_count());
+	for (int i = 0; i < get_blend_shape_count(); i++) {
+		last_valid_blend_weights.write[i] = get_blend_shape_value(i);
 	}
 }
 
 void SoftBody3D::_draw_soft_mesh() {
 	if (mesh.is_null()) {
-		last_valid_mesh.unref();
+		_clear_last_valid_mesh();
 		_clear_rejected_mesh();
 		return;
 	}
@@ -556,7 +575,7 @@ void SoftBody3D::_draw_soft_mesh() {
 		}
 	}
 
-	_remember_override_material();
+	_remember_mesh_state();
 
 	if (!rendering_server_handler->is_ready(mesh_rid)) {
 		rendering_server_handler->prepare(mesh_rid, 0);
@@ -590,11 +609,11 @@ void SoftBody3D::_prepare_physics_server() {
 			} else {
 				_clear_rejected_mesh();
 				last_valid_mesh = mesh;
-				_remember_override_material();
+				_remember_mesh_state();
 				PhysicsServer3D::get_singleton()->soft_body_set_mesh(physics_rid, mesh->get_rid());
 			}
 		} else {
-			last_valid_mesh.unref();
+			_clear_last_valid_mesh();
 			_clear_rejected_mesh();
 			PhysicsServer3D::get_singleton()->soft_body_set_mesh(physics_rid, RID());
 		}
@@ -622,7 +641,7 @@ void SoftBody3D::_prepare_physics_server() {
 				if (_become_mesh_owner()) {
 					mesh_rid = mesh->get_rid();
 					last_valid_mesh = mesh;
-					_remember_override_material();
+					_remember_mesh_state();
 					mesh_ready = true;
 				} else {
 					_set_rejected_mesh(mesh);
@@ -644,7 +663,7 @@ void SoftBody3D::_prepare_physics_server() {
 		}
 	} else {
 		if (mesh.is_null()) {
-			last_valid_mesh.unref();
+			_clear_last_valid_mesh();
 			_clear_rejected_mesh();
 		}
 		PhysicsServer3D::get_singleton()->soft_body_set_mesh(physics_rid, RID());
