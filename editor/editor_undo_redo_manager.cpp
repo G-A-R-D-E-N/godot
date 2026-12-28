@@ -43,15 +43,16 @@
 EditorUndoRedoManager *EditorUndoRedoManager::singleton = nullptr;
 
 EditorUndoRedoManager::History &EditorUndoRedoManager::get_or_create_history(int p_idx) {
-	if (!history_map.has(p_idx)) {
-		History history;
-		history.undo_redo = memnew(UndoRedo);
-		history.id = p_idx;
-		history_map[p_idx] = history;
-
-		EditorNode::get_singleton()->get_log()->register_undo_redo(history.undo_redo);
-		EditorDebuggerNode::get_singleton()->register_undo_redo(history.undo_redo);
+	if (History *existing = history_map.getptr(p_idx)) {
+		return *existing;
 	}
+	History history;
+	history.undo_redo = memnew(UndoRedo);
+	history.id = p_idx;
+	history_map[p_idx] = history;
+
+	EditorNode::get_singleton()->get_log()->register_undo_redo(history.undo_redo);
+	EditorDebuggerNode::get_singleton()->register_undo_redo(history.undo_redo);
 	return history_map[p_idx];
 }
 
@@ -76,17 +77,16 @@ int EditorUndoRedoManager::get_history_id_for_object(Object *p_object) const {
 				history_id = idx;
 			}
 		}
-	}
-
-	if (Resource *res = Object::cast_to<Resource>(p_object)) {
+	} else if (Resource *res = Object::cast_to<Resource>(p_object)) {
 		if (res->is_built_in()) {
-			if (res->get_path().is_empty()) {
+			const String &path = res->get_path();
+			if (path.is_empty()) {
 				int idx = EditorNode::get_editor_data().get_current_edited_scene_history_id();
 				if (idx > 0) {
 					history_id = idx;
 				}
 			} else {
-				int idx = EditorNode::get_editor_data().get_scene_history_id_from_path(res->get_path().get_slice("::", 0));
+				int idx = EditorNode::get_editor_data().get_scene_history_id_from_path(path.get_slice("::", 0));
 				if (idx > 0) {
 					history_id = idx;
 				}
@@ -423,21 +423,35 @@ bool EditorUndoRedoManager::is_history_unsaved(int p_id) {
 }
 
 bool EditorUndoRedoManager::has_undo() {
-	for (const KeyValue<int, History> &E : history_map) {
-		if ((E.key == GLOBAL_HISTORY || E.key == REMOTE_HISTORY || E.key == EditorNode::get_editor_data().get_current_edited_scene_history_id()) && !E.value.undo_stack.is_empty()) {
-			return true;
-		}
+	if (history_map.is_empty()) {
+		return false;
 	}
-	return false;
+	const History *h = history_map.getptr(GLOBAL_HISTORY);
+	if (h && !h->undo_stack.is_empty()) {
+		return true;
+	}
+	h = history_map.getptr(REMOTE_HISTORY);
+	if (h && !h->undo_stack.is_empty()) {
+		return true;
+	}
+	h = history_map.getptr(EditorNode::get_editor_data().get_current_edited_scene_history_id());
+	return h && !h->undo_stack.is_empty();
 }
 
 bool EditorUndoRedoManager::has_redo() {
-	for (const KeyValue<int, History> &E : history_map) {
-		if ((E.key == GLOBAL_HISTORY || E.key == REMOTE_HISTORY || E.key == EditorNode::get_editor_data().get_current_edited_scene_history_id()) && !E.value.redo_stack.is_empty()) {
-			return true;
-		}
+	if (history_map.is_empty()) {
+		return false;
 	}
-	return false;
+	const History *h = history_map.getptr(GLOBAL_HISTORY);
+	if (h && !h->redo_stack.is_empty()) {
+		return true;
+	}
+	h = history_map.getptr(REMOTE_HISTORY);
+	if (h && !h->redo_stack.is_empty()) {
+		return true;
+	}
+	h = history_map.getptr(EditorNode::get_editor_data().get_current_edited_scene_history_id());
+	return h && !h->redo_stack.is_empty();
 }
 
 bool EditorUndoRedoManager::has_history(int p_idx) const {
@@ -454,7 +468,7 @@ void EditorUndoRedoManager::clear_history(int p_idx, bool p_increase_version) {
 		if (p_increase_version) {
 			history.saved_version = UNSAVED_VERSION;
 		} else {
-			set_history_as_saved(p_idx);
+			history.saved_version = history.undo_redo->get_version();
 		}
 		emit_signal(SNAME("history_changed"));
 		return;
@@ -467,7 +481,7 @@ void EditorUndoRedoManager::clear_history(int p_idx, bool p_increase_version) {
 		E.value.undo_redo->clear_history(p_increase_version);
 		E.value.undo_stack.clear();
 		E.value.redo_stack.clear();
-		set_history_as_saved(E.key);
+		E.value.saved_version = E.value.undo_redo->get_version();
 	}
 	emit_signal(SNAME("history_changed"));
 }
@@ -589,7 +603,10 @@ EditorUndoRedoManager::EditorUndoRedoManager() {
 }
 
 EditorUndoRedoManager::~EditorUndoRedoManager() {
-	for (const KeyValue<int, History> &E : history_map) {
-		discard_history(E.key, false);
+	for (KeyValue<int, History> &E : history_map) {
+		if (E.value.undo_redo) {
+			memdelete(E.value.undo_redo);
+			E.value.undo_redo = nullptr;
+		}
 	}
 }

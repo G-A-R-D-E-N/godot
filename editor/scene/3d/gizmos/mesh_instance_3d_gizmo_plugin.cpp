@@ -52,16 +52,13 @@ bool MeshInstance3DGizmoPlugin::can_be_hidden() const {
 
 String MeshInstance3DGizmoPlugin::get_handle_name(const EditorNode3DGizmo *p_gizmo, int p_id, bool p_secondary) const {
 	MeshInstance3D *mesh = Object::cast_to<MeshInstance3D>(p_gizmo->get_node_3d());
+	const Ref<Mesh> m = mesh->get_mesh();
 
-	if (Object::cast_to<CapsuleMesh>(*mesh->get_mesh())) {
+	if (Object::cast_to<CapsuleMesh>(m.ptr())) {
 		return helper->capsule_get_handle_name(p_id);
-	}
-
-	if (Object::cast_to<CylinderMesh>(*mesh->get_mesh())) {
+	} else if (Object::cast_to<CylinderMesh>(m.ptr())) {
 		return helper->cone_frustum_get_handle_name(p_id);
-	}
-
-	if (Object::cast_to<BoxMesh>(*mesh->get_mesh())) {
+	} else if (Object::cast_to<BoxMesh>(m.ptr())) {
 		return helper->box_get_handle_name(p_id);
 	}
 
@@ -70,19 +67,13 @@ String MeshInstance3DGizmoPlugin::get_handle_name(const EditorNode3DGizmo *p_giz
 
 Variant MeshInstance3DGizmoPlugin::get_handle_value(const EditorNode3DGizmo *p_gizmo, int p_id, bool p_secondary) const {
 	MeshInstance3D *mesh = Object::cast_to<MeshInstance3D>(p_gizmo->get_node_3d());
+	const Ref<Mesh> m = mesh->get_mesh();
 
-	const Ref<CapsuleMesh> capsule_mesh = mesh->get_mesh();
-	if (capsule_mesh.is_valid()) {
+	if (const CapsuleMesh *capsule_mesh = Object::cast_to<CapsuleMesh>(m.ptr())) {
 		return Vector2(capsule_mesh->get_radius(), capsule_mesh->get_height());
-	}
-
-	const Ref<CylinderMesh> cylinder_mesh = mesh->get_mesh();
-	if (cylinder_mesh.is_valid()) {
+	} else if (const CylinderMesh *cylinder_mesh = Object::cast_to<CylinderMesh>(m.ptr())) {
 		return Vector3(cylinder_mesh->get_top_radius(), cylinder_mesh->get_bottom_radius(), cylinder_mesh->get_height());
-	}
-
-	const Ref<BoxMesh> box_mesh = mesh->get_mesh();
-	if (box_mesh.is_valid()) {
+	} else if (const BoxMesh *box_mesh = Object::cast_to<BoxMesh>(m.ptr())) {
 		return box_mesh->get_size();
 	}
 
@@ -99,18 +90,15 @@ void MeshInstance3DGizmoPlugin::set_handle(const EditorNode3DGizmo *p_gizmo, int
 	Vector3 segment[2];
 	helper->get_segment(p_camera, p_point, segment);
 
-	const Ref<CapsuleMesh> capsule_mesh = mesh->get_mesh();
-	if (capsule_mesh.is_valid()) {
+	const Ref<Mesh> m = mesh->get_mesh();
+	if (CapsuleMesh *capsule_mesh = Object::cast_to<CapsuleMesh>(m.ptr())) {
 		real_t height, radius;
 		Vector3 position;
 		helper->capsule_set_handle(segment, p_id, height, radius, position);
 		capsule_mesh->set_height(height);
 		capsule_mesh->set_radius(radius);
 		mesh->set_global_position(position);
-	}
-
-	const Ref<CylinderMesh> cylinder_mesh = mesh->get_mesh();
-	if (cylinder_mesh.is_valid()) {
+	} else if (CylinderMesh *cylinder_mesh = Object::cast_to<CylinderMesh>(m.ptr())) {
 		real_t height, radius_top, radius_bottom;
 		Vector3 position;
 		helper->cone_frustum_set_handle(segment, p_id, height, radius_top, radius_bottom, position);
@@ -118,10 +106,7 @@ void MeshInstance3DGizmoPlugin::set_handle(const EditorNode3DGizmo *p_gizmo, int
 		cylinder_mesh->set_top_radius(radius_top);
 		cylinder_mesh->set_bottom_radius(radius_bottom);
 		mesh->set_global_position(position);
-	}
-
-	const Ref<BoxMesh> box_mesh = mesh->get_mesh();
-	if (box_mesh.is_valid()) {
+	} else if (BoxMesh *box_mesh = Object::cast_to<BoxMesh>(m.ptr())) {
 		Vector3 box_size, position;
 		helper->box_set_handle(segment, p_id, box_size, position);
 		box_mesh->set_size(box_size);
@@ -131,20 +116,14 @@ void MeshInstance3DGizmoPlugin::set_handle(const EditorNode3DGizmo *p_gizmo, int
 
 void MeshInstance3DGizmoPlugin::commit_handle(const EditorNode3DGizmo *p_gizmo, int p_id, bool p_secondary, const Variant &p_restore, bool p_cancel) {
 	MeshInstance3D *mesh = Object::cast_to<MeshInstance3D>(p_gizmo->get_node_3d());
+	const Ref<Mesh> m = mesh->get_mesh();
 
-	const Ref<CapsuleMesh> capsule_mesh = mesh->get_mesh();
-	if (capsule_mesh.is_valid()) {
-		helper->cylinder_commit_handle(p_id, TTR("Change Capsule Mesh Radius"), TTR("Change Capsule Mesh Height"), p_cancel, mesh, *capsule_mesh, *capsule_mesh);
-	}
-
-	const Ref<CylinderMesh> cylinder_mesh = mesh->get_mesh();
-	if (cylinder_mesh.is_valid()) {
-		helper->cone_frustum_commit_handle(p_id, TTR("Change Cylinder Mesh Radius"), TTR("Change Cylinder Mesh Height"), p_cancel, mesh, *cylinder_mesh, *cylinder_mesh, *cylinder_mesh);
-	}
-
-	const Ref<BoxMesh> box_mesh = mesh->get_mesh();
-	if (box_mesh.is_valid()) {
-		helper->box_commit_handle(TTR("Change Box Mesh Size"), p_cancel, mesh, *box_mesh);
+	if (CapsuleMesh *capsule_mesh = Object::cast_to<CapsuleMesh>(m.ptr())) {
+		helper->cylinder_commit_handle(p_id, TTR("Change Capsule Mesh Radius"), TTR("Change Capsule Mesh Height"), p_cancel, mesh, capsule_mesh, capsule_mesh);
+	} else if (CylinderMesh *cylinder_mesh = Object::cast_to<CylinderMesh>(m.ptr())) {
+		helper->cone_frustum_commit_handle(p_id, TTR("Change Cylinder Mesh Radius"), TTR("Change Cylinder Mesh Height"), p_cancel, mesh, cylinder_mesh, cylinder_mesh, cylinder_mesh);
+	} else if (BoxMesh *box_mesh = Object::cast_to<BoxMesh>(m.ptr())) {
+		helper->box_commit_handle(TTR("Change Box Mesh Size"), p_cancel, mesh, box_mesh);
 	}
 }
 
@@ -154,19 +133,14 @@ void MeshInstance3DGizmoPlugin::redraw(EditorNode3DGizmo *p_gizmo) {
 	p_gizmo->clear();
 
 	Ref<Mesh> m = mesh->get_mesh();
-
-	const Ref<Material> handles_material = get_material("handles");
-
 	if (m.is_null()) {
-		return; //none
+		return;
 	}
 
 	Ref<TriangleMesh> tm;
 
-	Ref<PlaneMesh> plane_mesh = mesh->get_mesh();
-	if (plane_mesh.is_valid() && (plane_mesh->get_subdivide_depth() > 0 || plane_mesh->get_subdivide_width() > 0)) {
-		// PlaneMesh subdiv makes gizmo redraw very slow due to TriangleMesh BVH calculation for every face.
-		// For gizmo collision this is very much unnecessary since a PlaneMesh is always flat, 2 faces is enough.
+	const PlaneMesh *plane_mesh = Object::cast_to<PlaneMesh>(m.ptr());
+	if (plane_mesh && (plane_mesh->get_subdivide_depth() > 0 || plane_mesh->get_subdivide_width() > 0)) {
 		Ref<PlaneMesh> simple_plane_mesh;
 		simple_plane_mesh.instantiate();
 		simple_plane_mesh->set_orientation(plane_mesh->get_orientation());
@@ -181,21 +155,18 @@ void MeshInstance3DGizmoPlugin::redraw(EditorNode3DGizmo *p_gizmo) {
 		p_gizmo->add_collision_triangles(tm);
 	}
 
-	const Ref<CapsuleMesh> capsule_mesh = mesh->get_mesh();
-	if (capsule_mesh.is_valid()) {
+	if (plane_mesh) {
+		return;
+	}
+
+	if (const CapsuleMesh *capsule_mesh = Object::cast_to<CapsuleMesh>(m.ptr())) {
 		const Vector<Vector3> handles = helper->capsule_get_handles(capsule_mesh->get_height(), capsule_mesh->get_radius());
-		p_gizmo->add_handles(handles, handles_material);
-	}
-
-	const Ref<CylinderMesh> cylinder_mesh = mesh->get_mesh();
-	if (cylinder_mesh.is_valid()) {
+		p_gizmo->add_handles(handles, get_material("handles"));
+	} else if (const CylinderMesh *cylinder_mesh = Object::cast_to<CylinderMesh>(m.ptr())) {
 		const Vector<Vector3> handles = helper->cone_frustum_get_handles(cylinder_mesh->get_height(), cylinder_mesh->get_top_radius(), cylinder_mesh->get_bottom_radius());
-		p_gizmo->add_handles(handles, handles_material);
-	}
-
-	const Ref<BoxMesh> box_mesh = mesh->get_mesh();
-	if (box_mesh.is_valid()) {
+		p_gizmo->add_handles(handles, get_material("handles"));
+	} else if (const BoxMesh *box_mesh = Object::cast_to<BoxMesh>(m.ptr())) {
 		const Vector<Vector3> handles = helper->box_get_handles(box_mesh->get_size());
-		p_gizmo->add_handles(handles, handles_material);
+		p_gizmo->add_handles(handles, get_material("handles"));
 	}
 }

@@ -53,6 +53,25 @@ void AudioFilterSW::set_sampling_rate(float p_srate) {
 }
 
 void AudioFilterSW::prepare_coefficients(Coeffs *p_coeffs) {
+	if (mode == BANDLIMIT) {
+		double hicutoff = resonance;
+		double centercutoff = (cutoff + resonance) * 0.5;
+		double bandwidth = (Math::log(centercutoff) - Math::log(hicutoff)) / Math::LN2;
+		double omega = Math::TAU * centercutoff / sampling_rate;
+		double sin_w = Math::sin(omega);
+		double alpha = sin_w * Math::sinh((Math::LN2 * 0.5) * bandwidth * omega / sin_w);
+		double a0 = 1.0 + alpha;
+		double inv_a0 = 1.0 / a0;
+		double neg_inv_a0 = -inv_a0;
+
+		p_coeffs->b0 = alpha * inv_a0;
+		p_coeffs->b1 = 0.0;
+		p_coeffs->b2 = -alpha * inv_a0;
+		p_coeffs->a1 = (-2.0 * Math::cos(omega)) * neg_inv_a0;
+		p_coeffs->a2 = (1.0 - alpha) * neg_inv_a0;
+		return;
+	}
+
 	int sr_limit = (sampling_rate / 2) + 512;
 
 	double final_cutoff = (cutoff > sr_limit) ? sr_limit : cutoff;
@@ -76,41 +95,39 @@ void AudioFilterSW::prepare_coefficients(Coeffs *p_coeffs) {
 		Q *= 3.0;
 	}
 
-	double tmpgain = gain;
-
-	if (tmpgain < 0.001) {
-		tmpgain = 0.001;
+	if (stages > 1 && Q > 1.0) {
+		Q = Math::pow(Q, 1.0 / stages);
 	}
-
-	if (stages > 1) {
-		Q = (Q > 1.0 ? Math::pow(Q, 1.0 / stages) : Q);
-		tmpgain = Math::pow(tmpgain, 1.0 / (stages + 1));
-	}
-	double alpha = sin_v / (2 * Q);
+	double alpha = sin_v / (2.0 * Q);
 
 	double a0 = 1.0 + alpha;
 
 	switch (mode) {
 		case LOWPASS: {
-			p_coeffs->b0 = (1.0 - cos_v) / 2.0;
-			p_coeffs->b1 = 1.0 - cos_v;
-			p_coeffs->b2 = (1.0 - cos_v) / 2.0;
+			const double one_minus_cos = 1.0 - cos_v;
+			const double half_one_minus_cos = one_minus_cos * 0.5;
+			p_coeffs->b0 = half_one_minus_cos;
+			p_coeffs->b1 = one_minus_cos;
+			p_coeffs->b2 = half_one_minus_cos;
 			p_coeffs->a1 = -2.0 * cos_v;
 			p_coeffs->a2 = 1.0 - alpha;
 		} break;
 
 		case HIGHPASS: {
-			p_coeffs->b0 = (1.0 + cos_v) / 2.0;
-			p_coeffs->b1 = -(1.0 + cos_v);
-			p_coeffs->b2 = (1.0 + cos_v) / 2.0;
+			const double one_plus_cos = 1.0 + cos_v;
+			const double half_one_plus_cos = one_plus_cos * 0.5;
+			p_coeffs->b0 = half_one_plus_cos;
+			p_coeffs->b1 = -one_plus_cos;
+			p_coeffs->b2 = half_one_plus_cos;
 			p_coeffs->a1 = -2.0 * cos_v;
 			p_coeffs->a2 = 1.0 - alpha;
 		} break;
 
 		case BANDPASS: {
-			p_coeffs->b0 = alpha * std::sqrt(Q + 1);
+			const double bp_gain = alpha * std::sqrt(Q + 1.0);
+			p_coeffs->b0 = bp_gain;
 			p_coeffs->b1 = 0.0;
-			p_coeffs->b2 = -alpha * std::sqrt(Q + 1);
+			p_coeffs->b2 = -bp_gain;
 			p_coeffs->a1 = -2.0 * cos_v;
 			p_coeffs->a2 = 1.0 - alpha;
 		} break;
@@ -123,65 +140,75 @@ void AudioFilterSW::prepare_coefficients(Coeffs *p_coeffs) {
 			p_coeffs->a2 = 1.0 - alpha;
 		} break;
 		case PEAK: {
-			p_coeffs->b0 = (1.0 + alpha * tmpgain);
-			p_coeffs->b1 = (-2.0 * cos_v);
-			p_coeffs->b2 = (1.0 - alpha * tmpgain);
-			p_coeffs->a1 = -2 * cos_v;
-			p_coeffs->a2 = (1 - alpha / tmpgain);
+			double tmpgain = gain < 0.001 ? 0.001 : (double)gain;
+			if (stages > 1) {
+				tmpgain = Math::pow(tmpgain, 1.0 / (stages + 1));
+			}
+			const double alpha_gain = alpha * tmpgain;
+			const double neg_two_cos = -2.0 * cos_v;
+			p_coeffs->b0 = 1.0 + alpha_gain;
+			p_coeffs->b1 = neg_two_cos;
+			p_coeffs->b2 = 1.0 - alpha_gain;
+			p_coeffs->a1 = neg_two_cos;
+			p_coeffs->a2 = 1.0 - alpha / tmpgain;
 		} break;
 		case BANDLIMIT: {
-			//this one is extra tricky
-			double hicutoff = resonance;
-			double centercutoff = (cutoff + resonance) / 2.0;
-			double bandwidth = (Math::log(centercutoff) - Math::log(hicutoff)) / Math::log((double)2);
-			omega = Math::TAU * centercutoff / sampling_rate;
-			alpha = Math::sin(omega) * Math::sinh(Math::log((double)2) / 2 * bandwidth * omega / Math::sin(omega));
-			a0 = 1 + alpha;
-
-			p_coeffs->b0 = alpha;
-			p_coeffs->b1 = 0;
-			p_coeffs->b2 = -alpha;
-			p_coeffs->a1 = -2 * Math::cos(omega);
-			p_coeffs->a2 = 1 - alpha;
-
 		} break;
 		case LOWSHELF: {
+			double tmpgain = gain < 0.001 ? 0.001 : (double)gain;
+			if (stages > 1) {
+				tmpgain = Math::pow(tmpgain, 1.0 / (stages + 1));
+			}
 			double tmpq = Math::sqrt(Q);
 			if (tmpq <= 0) {
 				tmpq = 0.001;
 			}
 			double beta = Math::sqrt(tmpgain) / tmpq;
+			const double gp1 = tmpgain + 1.0;
+			const double gm1 = tmpgain - 1.0;
+			const double gm1_cos = gm1 * cos_v;
+			const double gp1_cos = gp1 * cos_v;
+			const double beta_sin = beta * sin_v;
 
-			a0 = (tmpgain + 1.0) + (tmpgain - 1.0) * cos_v + beta * sin_v;
-			p_coeffs->b0 = tmpgain * ((tmpgain + 1.0) - (tmpgain - 1.0) * cos_v + beta * sin_v);
-			p_coeffs->b1 = 2.0 * tmpgain * ((tmpgain - 1.0) - (tmpgain + 1.0) * cos_v);
-			p_coeffs->b2 = tmpgain * ((tmpgain + 1.0) - (tmpgain - 1.0) * cos_v - beta * sin_v);
-			p_coeffs->a1 = -2.0 * ((tmpgain - 1.0) + (tmpgain + 1.0) * cos_v);
-			p_coeffs->a2 = ((tmpgain + 1.0) + (tmpgain - 1.0) * cos_v - beta * sin_v);
-
+			a0 = gp1 + gm1_cos + beta_sin;
+			p_coeffs->b0 = tmpgain * (gp1 - gm1_cos + beta_sin);
+			p_coeffs->b1 = 2.0 * tmpgain * (gm1 - gp1_cos);
+			p_coeffs->b2 = tmpgain * (gp1 - gm1_cos - beta_sin);
+			p_coeffs->a1 = -2.0 * (gm1 + gp1_cos);
+			p_coeffs->a2 = gp1 + gm1_cos - beta_sin;
 		} break;
 		case HIGHSHELF: {
+			double tmpgain = gain < 0.001 ? 0.001 : (double)gain;
+			if (stages > 1) {
+				tmpgain = Math::pow(tmpgain, 1.0 / (stages + 1));
+			}
 			double tmpq = Math::sqrt(Q);
 			if (tmpq <= 0) {
 				tmpq = 0.001;
 			}
 			double beta = Math::sqrt(tmpgain) / tmpq;
+			const double gp1 = tmpgain + 1.0;
+			const double gm1 = tmpgain - 1.0;
+			const double gm1_cos = gm1 * cos_v;
+			const double gp1_cos = gp1 * cos_v;
+			const double beta_sin = beta * sin_v;
 
-			a0 = (tmpgain + 1.0) - (tmpgain - 1.0) * cos_v + beta * sin_v;
-			p_coeffs->b0 = tmpgain * ((tmpgain + 1.0) + (tmpgain - 1.0) * cos_v + beta * sin_v);
-			p_coeffs->b1 = -2.0 * tmpgain * ((tmpgain - 1.0) + (tmpgain + 1.0) * cos_v);
-			p_coeffs->b2 = tmpgain * ((tmpgain + 1.0) + (tmpgain - 1.0) * cos_v - beta * sin_v);
-			p_coeffs->a1 = 2.0 * ((tmpgain - 1.0) - (tmpgain + 1.0) * cos_v);
-			p_coeffs->a2 = ((tmpgain + 1.0) - (tmpgain - 1.0) * cos_v - beta * sin_v);
-
+			a0 = gp1 - gm1_cos + beta_sin;
+			p_coeffs->b0 = tmpgain * (gp1 + gm1_cos + beta_sin);
+			p_coeffs->b1 = -2.0 * tmpgain * (gm1 + gp1_cos);
+			p_coeffs->b2 = tmpgain * (gp1 + gm1_cos - beta_sin);
+			p_coeffs->a1 = 2.0 * (gm1 - gp1_cos);
+			p_coeffs->a2 = gp1 - gm1_cos - beta_sin;
 		} break;
 	}
 
-	p_coeffs->b0 /= a0;
-	p_coeffs->b1 /= a0;
-	p_coeffs->b2 /= a0;
-	p_coeffs->a1 /= 0.0 - a0;
-	p_coeffs->a2 /= 0.0 - a0;
+	const double inv_a0 = 1.0 / a0;
+	const double neg_inv_a0 = -inv_a0;
+	p_coeffs->b0 *= inv_a0;
+	p_coeffs->b1 *= inv_a0;
+	p_coeffs->b2 *= inv_a0;
+	p_coeffs->a1 *= neg_inv_a0;
+	p_coeffs->a2 *= neg_inv_a0;
 }
 
 void AudioFilterSW::set_stages(int p_stages) {
@@ -192,25 +219,19 @@ void AudioFilterSW::set_stages(int p_stages) {
 
 float AudioFilterSW::get_response(float p_freq, Coeffs *p_coeffs) {
 	float freq = p_freq / sampling_rate * Math::TAU;
+	const float cos_f = std::cos(freq);
+	const float sin_f = std::sin(freq);
+	const float cos_2f = 2.0f * cos_f * cos_f - 1.0f;
+	const float sin_2f = 2.0f * sin_f * cos_f;
 
-	float cx = p_coeffs->b0, cy = 0.0;
-
-	cx += std::cos(freq) * p_coeffs->b1;
-	cy -= std::sin(freq) * p_coeffs->b1;
-	cx += std::cos(2 * freq) * p_coeffs->b2;
-	cy -= std::sin(2 * freq) * p_coeffs->b2;
+	float cx = p_coeffs->b0 + cos_f * p_coeffs->b1 + cos_2f * p_coeffs->b2;
+	float cy = -(sin_f * p_coeffs->b1 + sin_2f * p_coeffs->b2);
 
 	float H = cx * cx + cy * cy;
-	cx = 1.0;
-	cy = 0.0;
+	cx = 1.0f - cos_f * p_coeffs->a1 - cos_2f * p_coeffs->a2;
+	cy = sin_f * p_coeffs->a1 + sin_2f * p_coeffs->a2;
 
-	cx -= std::cos(freq) * p_coeffs->a1;
-	cy += std::sin(freq) * p_coeffs->a1;
-	cx -= std::cos(2 * freq) * p_coeffs->a2;
-	cy += std::sin(2 * freq) * p_coeffs->a2;
-
-	H = H / (cx * cx + cy * cy);
-	return H;
+	return H / (cx * cx + cy * cy);
 }
 
 AudioFilterSW::Processor::Processor() {
@@ -232,11 +253,12 @@ void AudioFilterSW::Processor::update_coeffs(int p_interp_buffer_len) {
 	if (p_interp_buffer_len) { //interpolate
 		Coeffs old_coeffs = coeffs;
 		filter->prepare_coefficients(&coeffs);
-		incr_coeffs.a1 = (coeffs.a1 - old_coeffs.a1) / p_interp_buffer_len;
-		incr_coeffs.a2 = (coeffs.a2 - old_coeffs.a2) / p_interp_buffer_len;
-		incr_coeffs.b0 = (coeffs.b0 - old_coeffs.b0) / p_interp_buffer_len;
-		incr_coeffs.b1 = (coeffs.b1 - old_coeffs.b1) / p_interp_buffer_len;
-		incr_coeffs.b2 = (coeffs.b2 - old_coeffs.b2) / p_interp_buffer_len;
+		const double inv_len = 1.0 / p_interp_buffer_len;
+		incr_coeffs.a1 = (coeffs.a1 - old_coeffs.a1) * inv_len;
+		incr_coeffs.a2 = (coeffs.a2 - old_coeffs.a2) * inv_len;
+		incr_coeffs.b0 = (coeffs.b0 - old_coeffs.b0) * inv_len;
+		incr_coeffs.b1 = (coeffs.b1 - old_coeffs.b1) * inv_len;
+		incr_coeffs.b2 = (coeffs.b2 - old_coeffs.b2) * inv_len;
 		coeffs = old_coeffs;
 	} else {
 		filter->prepare_coefficients(&coeffs);

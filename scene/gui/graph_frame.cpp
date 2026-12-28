@@ -41,39 +41,38 @@
 void GraphFrame::gui_input(const Ref<InputEvent> &p_ev) {
 	ERR_FAIL_COND(p_ev.is_null());
 
-	Ref<InputEventMouseButton> mb = p_ev;
-	if (mb.is_valid()) {
+	InputEventMouseButton *mb = Object::cast_to<InputEventMouseButton>(p_ev.ptr());
+	if (mb) {
 		ERR_FAIL_NULL_MSG(get_parent_control(), "GraphFrame must be the child of a GraphEdit node.");
 
-		if (mb->is_pressed() && mb->get_button_index() == MouseButton::LEFT) {
-			Vector2 mpos = mb->get_position();
+		if (mb->get_button_index() == MouseButton::LEFT) {
+			if (mb->is_pressed()) {
+				Vector2 mpos = mb->get_position();
+				const Ref<Texture2D> &resizer = theme_cache.resizer;
+				const Size2 cur_size = get_size();
 
-			Ref<Texture2D> resizer = theme_cache.resizer;
+				if (resizable && mpos.x > cur_size.x - resizer->get_width() && mpos.y > cur_size.y - resizer->get_height()) {
+					resizing = true;
+					resizing_from = mpos;
+					resizing_from_size = cur_size;
+					accept_event();
+					return;
+				}
 
-			if (resizable && mpos.x > get_size().x - resizer->get_width() && mpos.y > get_size().y - resizer->get_height()) {
-				resizing = true;
-				resizing_from = mpos;
-				resizing_from_size = get_size();
-				accept_event();
-				return;
-			}
-
-			emit_signal(SNAME("raise_request"));
-		}
-
-		if (!mb->is_pressed() && mb->get_button_index() == MouseButton::LEFT) {
-			if (resizing) {
+				emit_signal(SNAME("raise_request"));
+			} else if (resizing) {
 				resizing = false;
 				emit_signal(SNAME("resize_end"), get_size());
 				return;
 			}
 		}
+		return;
 	}
 
-	Ref<InputEventMouseMotion> mm = p_ev;
+	InputEventMouseMotion *mm = Object::cast_to<InputEventMouseMotion>(p_ev.ptr());
 
 	// Only resize if the frame is not auto-resizing based on linked nodes.
-	if (resizing && !autoshrink_enabled && mm.is_valid()) {
+	if (resizing && !autoshrink_enabled && mm) {
 		Vector2 mpos = mm->get_position();
 
 		Vector2 diff = mpos - resizing_from;
@@ -96,17 +95,17 @@ void GraphFrame::_notification(int p_what) {
 	switch (p_what) {
 		case NOTIFICATION_DRAW: {
 			// Used for layout calculations.
-			Ref<StyleBox> sb_panel = theme_cache.panel;
-			Ref<StyleBox> sb_titlebar = theme_cache.titlebar;
+			const Ref<StyleBox> &sb_panel = theme_cache.panel;
+			const Ref<StyleBox> &sb_titlebar = theme_cache.titlebar;
 
 			// Used for drawing.
-			Ref<StyleBox> sb_to_draw_panel = selected ? theme_cache.panel_selected : sb_panel;
-			Ref<StyleBox> sb_to_draw_titlebar = selected ? theme_cache.titlebar_selected : sb_titlebar;
+			const Ref<StyleBox> &sb_to_draw_panel = selected ? theme_cache.panel_selected : sb_panel;
+			const Ref<StyleBox> &sb_to_draw_titlebar = selected ? theme_cache.titlebar_selected : sb_titlebar;
 			Ref<StyleBoxFlat> sb_panel_flat = sb_to_draw_panel;
-			Ref<StyleBoxTexture> sb_panel_texture = sb_to_draw_panel;
 
+			const Size2 cur_size = get_size();
 			Rect2 titlebar_rect(Point2(), titlebar_hbox->get_bound_minimum_size() + sb_titlebar->get_minimum_size());
-			Size2 body_size = get_size();
+			Size2 body_size = cur_size;
 			titlebar_rect.size.width = body_size.width;
 			body_size.y -= titlebar_rect.size.height;
 			Rect2 body_rect(Point2(0, titlebar_rect.size.height), body_size);
@@ -119,10 +118,13 @@ void GraphFrame::_notification(int p_what) {
 					sb_panel_flat->set_bg_color(tint_color);
 					sb_panel_flat->set_border_color(selected ? original_border_color : tint_color.lightened(0.3));
 					draw_style_box(sb_panel_flat, body_rect);
-				} else if (sb_panel_texture.is_valid()) {
-					sb_panel_texture = sb_panel_texture->duplicate();
-					sb_panel_texture->set_modulate(tint_color);
-					draw_style_box(sb_panel_texture, body_rect);
+				} else {
+					Ref<StyleBoxTexture> sb_panel_texture = sb_to_draw_panel;
+					if (sb_panel_texture.is_valid()) {
+						sb_panel_texture = sb_panel_texture->duplicate();
+						sb_panel_texture->set_modulate(tint_color);
+						draw_style_box(sb_panel_texture, body_rect);
+					}
 				}
 			} else {
 				draw_style_box(sb_panel_flat, body_rect);
@@ -133,11 +135,9 @@ void GraphFrame::_notification(int p_what) {
 
 			// Only draw the resize handle if the frame is not auto-resizing.
 			if (resizable && !autoshrink_enabled) {
-				Ref<Texture2D> resizer = theme_cache.resizer;
+				const Ref<Texture2D> &resizer = theme_cache.resizer;
 				Color resizer_color = theme_cache.resizer_color;
-				if (resizable) {
-					draw_texture(resizer, get_size() - resizer->get_size(), resizer_color);
-				}
+				draw_texture(resizer, cur_size - resizer->get_size(), resizer_color);
 			}
 
 		} break;
@@ -145,28 +145,32 @@ void GraphFrame::_notification(int p_what) {
 }
 
 void GraphFrame::_resort() {
-	Ref<StyleBox> sb_panel = theme_cache.panel;
-	Ref<StyleBox> sb_titlebar = theme_cache.titlebar;
+	const Ref<StyleBox> &sb_panel = theme_cache.panel;
+	const Ref<StyleBox> &sb_titlebar = theme_cache.titlebar;
+	const Size2 titlebar_sb_min = sb_titlebar->get_minimum_size();
 
 	// Resort titlebar first.
 	Size2 titlebar_size = Size2(get_size().width, titlebar_hbox->get_size().height);
-	titlebar_size -= sb_titlebar->get_minimum_size();
+	titlebar_size -= titlebar_sb_min;
 	Rect2 titlebar_rect = Rect2(sb_titlebar->get_offset(), titlebar_size);
 
 	fit_child_in_rect(titlebar_hbox, titlebar_rect);
 
 	// After resort the children of the titlebar container may have changed their height (e.g. Label autowrap).
 	Size2i titlebar_min_size = titlebar_hbox->get_bound_minimum_size();
+	const real_t top_h = titlebar_min_size.height + titlebar_sb_min.height;
 
-	Size2 size = get_size() - sb_panel->get_minimum_size() - Size2(0, titlebar_min_size.height + sb_titlebar->get_minimum_size().height);
-	Point2 offset = Point2(sb_panel->get_margin(SIDE_LEFT), sb_panel->get_margin(SIDE_TOP) + titlebar_min_size.height + sb_titlebar->get_minimum_size().height);
+	Size2 size = get_size() - sb_panel->get_minimum_size() - Size2(0, top_h);
+	Point2 offset = Point2(sb_panel->get_margin(SIDE_LEFT), sb_panel->get_margin(SIDE_TOP) + top_h);
+	const Rect2 child_rect(offset, size);
 
-	for (int i = 0; i < get_child_count(false); i++) {
+	const int child_count = get_child_count(false);
+	for (int i = 0; i < child_count; i++) {
 		Control *child = as_sortable_control(get_child(i, false));
 		if (!child) {
 			continue;
 		}
-		fit_child_in_rect(child, Rect2(offset, size));
+		fit_child_in_rect(child, child_rect);
 	}
 }
 
@@ -298,22 +302,23 @@ Color GraphFrame::get_tint_color() const {
 }
 
 bool GraphFrame::has_point(const Point2 &p_point) const {
-	Ref<StyleBox> sb_panel = theme_cache.panel;
-	Ref<StyleBox> sb_titlebar = theme_cache.titlebar;
-	Ref<Texture2D> resizer = theme_cache.resizer;
+	const Ref<StyleBox> &sb_titlebar = theme_cache.titlebar;
+	const Ref<Texture2D> &resizer = theme_cache.resizer;
+	const Size2 cur_size = get_size();
+	const Size2 resizer_size = resizer->get_size();
 
-	if (Rect2(get_size() - resizer->get_size(), resizer->get_size()).has_point(p_point)) {
+	if (Rect2(cur_size - resizer_size, resizer_size).has_point(p_point)) {
 		return true;
 	}
 
 	// For grabbing on the titlebar.
 	int titlebar_height = titlebar_hbox->get_bound_minimum_size().height + sb_titlebar->get_minimum_size().height;
-	if (Rect2(0, 0, get_size().width, titlebar_height).has_point(p_point)) {
+	if (Rect2(0, 0, cur_size.width, titlebar_height).has_point(p_point)) {
 		return true;
 	}
 
 	// Allow grabbing on all sides of the frame.
-	Rect2 frame_rect = Rect2(0, 0, get_size().width, get_size().height);
+	Rect2 frame_rect = Rect2(0, 0, cur_size.width, cur_size.height);
 	Rect2 no_drag_rect = frame_rect.grow(-drag_margin);
 
 	if (frame_rect.has_point(p_point) && !no_drag_rect.has_point(p_point)) {
@@ -324,12 +329,14 @@ bool GraphFrame::has_point(const Point2 &p_point) const {
 }
 
 Size2 GraphFrame::_get_minimum_size(bool p_use_desired_sizes) const {
-	Ref<StyleBox> sb_panel = theme_cache.panel;
-	Ref<StyleBox> sb_titlebar = theme_cache.titlebar;
+	const Ref<StyleBox> &sb_panel = theme_cache.panel;
+	const Ref<StyleBox> &sb_titlebar = theme_cache.titlebar;
+	const Size2 panel_min = sb_panel->get_minimum_size();
 
 	Size2 minsize = (p_use_desired_sizes ? titlebar_hbox->get_bound_desired_size() : titlebar_hbox->get_minimum_size()) + sb_titlebar->get_minimum_size();
 
-	for (int i = 0; i < get_child_count(false); i++) {
+	const int child_count = get_child_count(false);
+	for (int i = 0; i < child_count; i++) {
 		Control *child = as_sortable_control(get_child(i, false));
 		if (!child) {
 			continue;
@@ -341,13 +348,13 @@ Size2 GraphFrame::_get_minimum_size(bool p_use_desired_sizes) const {
 		real_t width = (child->get_h_size_flags().has_flag(SIZE_MAXIMIZE) && max_size.width >= 0) ? max_size.width : size.width;
 		real_t height = (child->get_v_size_flags().has_flag(SIZE_MAXIMIZE) && max_size.height >= 0) ? max_size.height : size.height;
 
-		width += sb_panel->get_minimum_size().width;
+		width += panel_min.width;
 
 		minsize.width = MAX(minsize.width, width);
 		minsize.height += MAX(minsize.height, height);
 	}
 
-	minsize.height += sb_panel->get_minimum_size().height;
+	minsize.height += panel_min.height;
 
 	return minsize;
 }

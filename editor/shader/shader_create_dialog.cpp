@@ -62,15 +62,21 @@ void ShaderCreateDialog::_notification(int p_what) {
 }
 
 void ShaderCreateDialog::_refresh_type_icons() {
-	for (int i = 0; i < type_menu->get_item_count(); i++) {
+	Ref<Texture2D> fallback_icon;
+	bool fallback_loaded = false;
+	const int item_count = type_menu->get_item_count();
+	for (int i = 0; i < item_count; i++) {
 		const String item_name = type_menu->get_item_text(i);
 		Ref<Texture2D> icon = get_editor_theme_icon(item_name);
 		if (icon.is_valid()) {
 			type_menu->set_item_icon(i, icon);
 		} else {
-			icon = get_editor_theme_icon("TextFile");
-			if (icon.is_valid()) {
-				type_menu->set_item_icon(i, icon);
+			if (!fallback_loaded) {
+				fallback_icon = get_editor_theme_icon("TextFile");
+				fallback_loaded = true;
+			}
+			if (fallback_icon.is_valid()) {
+				type_menu->set_item_icon(i, fallback_icon);
 			}
 		}
 	}
@@ -79,7 +85,8 @@ void ShaderCreateDialog::_refresh_type_icons() {
 void ShaderCreateDialog::_update_language_info() {
 	type_data.clear();
 
-	for (int i = 0; i < EditorShaderLanguagePlugin::get_shader_language_variation_count(); i++) {
+	const int count = EditorShaderLanguagePlugin::get_shader_language_variation_count();
+	for (int i = 0; i < count; i++) {
 		ShaderTypeData shader_type_data;
 		if (i == 0) {
 			// HACK: The ShaderCreateDialog class currently only shows templates for text shaders. Generalize this later.
@@ -160,8 +167,9 @@ void ShaderCreateDialog::_create_new() {
 		shader = shader_lang->create_new_shader(0, Shader::Mode(current_mode), current_template);
 	}
 
+	const String path_text = file_path->get_text();
 	if (shader.is_null()) {
-		String lpath = ProjectSettings::get_singleton()->localize_path(file_path->get_text());
+		String lpath = ProjectSettings::get_singleton()->localize_path(path_text);
 		shader_inc->set_path(lpath);
 
 		Error error = ResourceSaver::save(shader_inc, lpath, ResourceSaver::FLAG_CHANGE_PATH);
@@ -179,7 +187,7 @@ void ShaderCreateDialog::_create_new() {
 				EditorNode::setup_built_in_resource(shader, edited_scene->get_scene_file_path());
 			}
 		} else {
-			String lpath = ProjectSettings::get_singleton()->localize_path(file_path->get_text());
+			String lpath = ProjectSettings::get_singleton()->localize_path(path_text);
 			shader->set_path(lpath);
 
 			Error error = ResourceSaver::save(shader, lpath, ResourceSaver::FLAG_CHANGE_PATH);
@@ -193,7 +201,7 @@ void ShaderCreateDialog::_create_new() {
 		emit_signal(SNAME("shader_created"), shader);
 	}
 
-	file_path->set_text(file_path->get_text().get_base_dir());
+	file_path->set_text(path_text.get_base_dir());
 	hide();
 }
 
@@ -212,7 +220,7 @@ void ShaderCreateDialog::_load_exist() {
 
 void ShaderCreateDialog::_type_changed(int p_language) {
 	current_type = p_language;
-	ShaderTypeData shader_type_data = type_data.get(p_language);
+	const ShaderTypeData &shader_type_data = type_data.get(p_language);
 
 	String selected_ext = "." + shader_type_data.default_extension;
 	String path = file_path->get_text();
@@ -234,7 +242,8 @@ void ShaderCreateDialog::_type_changed(int p_language) {
 	file_path->set_text(path);
 
 	mode_menu->set_disabled(false);
-	for (int i = 0; i < type_menu->get_item_count(); i++) {
+	const int item_count = type_menu->get_item_count();
+	for (int i = 0; i < item_count; i++) {
 		const String item_name = type_menu->get_item_text(i);
 		if (item_name.contains("Include")) {
 			type_menu->set_item_disabled(i, load_enabled);
@@ -248,8 +257,9 @@ void ShaderCreateDialog::_type_changed(int p_language) {
 	template_menu->set_disabled(!shader_type_data.use_templates);
 	template_menu->clear();
 
+	EditorSettings *es = EditorSettings::get_singleton();
 	if (shader_type_data.use_templates) {
-		int last_template = EditorSettings::get_singleton()->get_project_metadata("shader_setup", "last_selected_template", 0);
+		int last_template = es->get_project_metadata("shader_setup", "last_selected_template", 0);
 
 		template_menu->add_item(TTRC("Default"));
 		template_menu->add_item(TTRC("Empty"));
@@ -260,7 +270,7 @@ void ShaderCreateDialog::_type_changed(int p_language) {
 		template_menu->add_item(TTRC("N/A"));
 	}
 
-	EditorSettings::get_singleton()->set_project_metadata("shader_setup", "last_selected_language", type_menu->get_item_text(type_menu->get_selected()));
+	es->set_project_metadata("shader_setup", "last_selected_language", type_menu->get_item_text(type_menu->get_selected()));
 	validation_panel->update();
 }
 
@@ -282,7 +292,7 @@ void ShaderCreateDialog::_browse_path() {
 	file_browse->set_customization_flag_enabled(FileDialog::CUSTOMIZATION_OVERWRITE_WARNING, false);
 	file_browse->clear_filters();
 
-	List<String> extensions(type_data.get(type_menu->get_selected()).extensions);
+	const List<String> &extensions = type_data.get(type_menu->get_selected()).extensions;
 
 	for (const String &E : extensions) {
 		file_browse->add_filter("*." + E);
@@ -299,8 +309,9 @@ void ShaderCreateDialog::_file_selected(const String &p_file) {
 
 	String filename = p.get_file().get_basename();
 	int select_start = p.rfind(filename);
-	file_path->select(select_start, select_start + filename.length());
-	file_path->set_caret_column(select_start + filename.length());
+	const int select_end = select_start + filename.length();
+	file_path->select(select_start, select_end);
+	file_path->set_caret_column(select_end);
 	file_path->grab_focus();
 }
 
@@ -339,7 +350,7 @@ void ShaderCreateDialog::config(const String &p_base_path, bool p_built_in_enabl
 	type_menu->clear();
 	const Vector<Ref<EditorShaderLanguagePlugin>> shader_langs = EditorShaderLanguagePlugin::get_shader_languages_read_only();
 	ERR_FAIL_COND_MSG(shader_langs.is_empty(), "ShaderCreateDialog: Unable to load any shader languages!");
-	for (Ref<EditorShaderLanguagePlugin> shader_lang : shader_langs) {
+	for (const Ref<EditorShaderLanguagePlugin> &shader_lang : shader_langs) {
 		const PackedStringArray variations = shader_lang->get_language_variations();
 		for (const String &variation : variations) {
 			type_menu->add_item(variation);
@@ -347,21 +358,25 @@ void ShaderCreateDialog::config(const String &p_base_path, bool p_built_in_enabl
 	}
 	_refresh_type_icons();
 
+	const int item_count = type_menu->get_item_count();
+	EditorSettings *es = EditorSettings::get_singleton();
 	int preferred_type = -1;
 	// Select preferred type if specified.
-	for (int i = 0; i < type_menu->get_item_count(); i++) {
-		if (type_menu->get_item_text(i) == p_preferred_type && !(p_load_enabled && p_preferred_type.contains("Include"))) {
-			preferred_type = i;
-			break;
+	if (!(p_load_enabled && p_preferred_type.contains("Include"))) {
+		for (int i = 0; i < item_count; i++) {
+			if (type_menu->get_item_text(i) == p_preferred_type) {
+				preferred_type = i;
+				break;
+			}
 		}
 	}
-	if (preferred_type < 0 || preferred_type >= type_menu->get_item_count()) {
+	if (preferred_type < 0 || preferred_type >= item_count) {
 		preferred_type = 0;
 		// Select the last selected language if possible, otherwise default to the first language.
-		String last_lang = EditorSettings::get_singleton()->get_project_metadata("shader_setup", "last_selected_language", "");
-		if (!last_lang.is_empty()) {
-			for (int i = 0; i < type_menu->get_item_count(); i++) {
-				if (type_menu->get_item_text(i) == last_lang && !(p_load_enabled && last_lang.contains("Include"))) {
+		String last_lang = es->get_project_metadata("shader_setup", "last_selected_language", "");
+		if (!last_lang.is_empty() && !(p_load_enabled && last_lang.contains("Include"))) {
+			for (int i = 0; i < item_count; i++) {
+				if (type_menu->get_item_text(i) == last_lang) {
 					preferred_type = i;
 					break;
 				}
@@ -372,9 +387,10 @@ void ShaderCreateDialog::config(const String &p_base_path, bool p_built_in_enabl
 	current_type = 0;
 
 	if (!p_base_path.is_empty()) {
+		const int selected_type = type_menu->get_selected();
 		initial_base_path = p_base_path.get_basename();
-		file_path->set_text(initial_base_path + "." + type_data.get(type_menu->get_selected()).default_extension);
-		current_type = type_menu->get_selected();
+		file_path->set_text(initial_base_path + "." + type_data.get(selected_type).default_extension);
+		current_type = selected_type;
 	} else {
 		initial_base_path = "";
 		file_path->set_text("");
@@ -385,7 +401,7 @@ void ShaderCreateDialog::config(const String &p_base_path, bool p_built_in_enabl
 	load_enabled = p_load_enabled;
 
 	if (built_in_enabled) {
-		internal->set_pressed(EditorSettings::get_singleton()->get_project_metadata("shader_setup", "create_built_in_shader", false));
+		internal->set_pressed(es->get_project_metadata("shader_setup", "create_built_in_shader", false));
 	}
 
 	if (p_preferred_mode > -1) {
@@ -417,10 +433,7 @@ String ShaderCreateDialog::_validate_path(const String &p_path) {
 	Ref<DirAccess> d = DirAccess::create(DirAccess::ACCESS_RESOURCES);
 	if (d->change_dir(stripped_file_path.get_base_dir()) != OK) {
 		missing_base_dir = true;
-	}
-
-	Ref<DirAccess> f = DirAccess::create(DirAccess::ACCESS_RESOURCES);
-	if (f->dir_exists(stripped_file_path)) {
+	} else if (d->dir_exists(stripped_file_path)) {
 		return TTRC("A directory with the same name exists.");
 	}
 
@@ -589,10 +602,11 @@ ShaderCreateDialog::ShaderCreateDialog() {
 	add_child(file_browse);
 
 	alert = memnew(AcceptDialog);
-	alert->get_label()->set_autowrap_mode(TextServer::AUTOWRAP_WORD_SMART);
-	alert->get_label()->set_horizontal_alignment(HORIZONTAL_ALIGNMENT_CENTER);
-	alert->get_label()->set_vertical_alignment(VERTICAL_ALIGNMENT_CENTER);
-	alert->get_label()->set_custom_minimum_size(Size2(325, 60) * EDSCALE);
+	Label *alert_label = alert->get_label();
+	alert_label->set_autowrap_mode(TextServer::AUTOWRAP_WORD_SMART);
+	alert_label->set_horizontal_alignment(HORIZONTAL_ALIGNMENT_CENTER);
+	alert_label->set_vertical_alignment(VERTICAL_ALIGNMENT_CENTER);
+	alert_label->set_custom_minimum_size(Size2(325, 60) * EDSCALE);
 	add_child(alert);
 
 	set_ok_button_text(TTR("Create"));

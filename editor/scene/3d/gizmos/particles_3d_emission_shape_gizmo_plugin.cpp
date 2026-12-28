@@ -78,15 +78,17 @@ void Particles3DEmissionShapeGizmoPlugin::commit_handle(const EditorNode3DGizmo 
 void Particles3DEmissionShapeGizmoPlugin::redraw(EditorNode3DGizmo *p_gizmo) {
 	p_gizmo->clear();
 
-	if (Object::cast_to<GPUParticles3D>(p_gizmo->get_node_3d())) {
-		const GPUParticles3D *particles = Object::cast_to<GPUParticles3D>(p_gizmo->get_node_3d());
+	if (!p_gizmo->is_selected()) {
+		return;
+	}
 
+	Node3D *node_3d = p_gizmo->get_node_3d();
+	if (const GPUParticles3D *particles = Object::cast_to<GPUParticles3D>(node_3d)) {
 		const Ref<ParticleProcessMaterial> mat = particles->get_process_material();
 		if (mat.is_valid()) {
 			const ParticleProcessMaterial::EmissionShape shape = mat->get_emission_shape();
 
 			const Ref<Material> material = get_material("particles_emission_shape_material", p_gizmo);
-			const Ref<Material> handles_material = get_material("handles");
 
 			if (shape == ParticleProcessMaterial::EMISSION_SHAPE_SPHERE || shape == ParticleProcessMaterial::EMISSION_SHAPE_SPHERE_SURFACE) {
 				const Vector3 offset = mat->get_emission_shape_offset();
@@ -94,10 +96,10 @@ void Particles3DEmissionShapeGizmoPlugin::redraw(EditorNode3DGizmo *p_gizmo) {
 
 				const float r = mat->get_emission_sphere_radius();
 				Vector<Vector3> points;
+				points.reserve(121 * 6);
+				Point2 a(0.0f, r);
 				for (int i = 0; i <= 120; i++) {
-					const float ra = Math::deg_to_rad((float)(i * 3));
 					const float rb = Math::deg_to_rad((float)((i + 1) * 3));
-					const Point2 a = Vector2(Math::sin(ra), Math::cos(ra)) * r;
 					const Point2 b = Vector2(Math::sin(rb), Math::cos(rb)) * r;
 
 					points.push_back(Vector3(a.x * scale.x + offset.x, offset.y, a.y * scale.z + offset.z));
@@ -106,11 +108,10 @@ void Particles3DEmissionShapeGizmoPlugin::redraw(EditorNode3DGizmo *p_gizmo) {
 					points.push_back(Vector3(offset.x, b.x * scale.y + offset.y, b.y * scale.z + offset.z));
 					points.push_back(Vector3(a.x * scale.x + offset.x, a.y * scale.y + offset.y, offset.z));
 					points.push_back(Vector3(b.x * scale.x + offset.x, b.y * scale.y + offset.y, offset.z));
+					a = b;
 				}
 
-				if (p_gizmo->is_selected()) {
-					p_gizmo->add_lines(points, material);
-				}
+				p_gizmo->add_lines(points, material);
 			} else if (shape == ParticleProcessMaterial::EMISSION_SHAPE_BOX) {
 				const Vector3 offset = mat->get_emission_shape_offset();
 				const Vector3 scale = mat->get_emission_shape_scale();
@@ -120,6 +121,7 @@ void Particles3DEmissionShapeGizmoPlugin::redraw(EditorNode3DGizmo *p_gizmo) {
 				box.instantiate();
 				const AABB box_aabb = box->get_aabb();
 				Vector<Vector3> lines;
+				lines.reserve(24);
 
 				for (int i = 0; i < 12; i++) {
 					Vector3 a;
@@ -130,9 +132,7 @@ void Particles3DEmissionShapeGizmoPlugin::redraw(EditorNode3DGizmo *p_gizmo) {
 					lines.push_back(b * 2.0 * scale * box_extents + offset);
 				}
 
-				if (p_gizmo->is_selected()) {
-					p_gizmo->add_lines(lines, material);
-				}
+				p_gizmo->add_lines(lines, material);
 			} else if (shape == ParticleProcessMaterial::EMISSION_SHAPE_RING) {
 				const Vector3 offset = mat->get_emission_shape_offset();
 				const Vector3 scale = mat->get_emission_shape_scale();
@@ -147,6 +147,7 @@ void Particles3DEmissionShapeGizmoPlugin::redraw(EditorNode3DGizmo *p_gizmo) {
 				const float ring_inner_radius_top = (ring_inner_radius / ring_radius) * ring_radius_top;
 
 				Vector<Vector3> points;
+				points.reserve(121 * 8 + 5 * 4);
 
 				Basis basis;
 				basis.rows[1] = ring_axis.normalized();
@@ -155,10 +156,9 @@ void Particles3DEmissionShapeGizmoPlugin::redraw(EditorNode3DGizmo *p_gizmo) {
 				basis[2] = basis[0].cross(basis[1]).normalized();
 				basis.invert();
 
+				float ra_sin = 0.0f;
+				float ra_cos = 1.0f;
 				for (int i = 0; i <= 120; i++) {
-					const float ra = Math::deg_to_rad((float)(i * 3));
-					const float ra_sin = Math::sin(ra);
-					const float ra_cos = Math::cos(ra);
 					const float rb = Math::deg_to_rad((float)((i + 1) * 3));
 					const float rb_sin = Math::sin(rb);
 					const float rb_cos = Math::cos(rb);
@@ -186,16 +186,19 @@ void Particles3DEmissionShapeGizmoPlugin::redraw(EditorNode3DGizmo *p_gizmo) {
 					// Inner bottom ring cap.
 					points.push_back(basis.xform(Vector3(inner_a.x, -half_ring_height, inner_a.y)) * scale + offset);
 					points.push_back(basis.xform(Vector3(inner_b.x, -half_ring_height, inner_b.y)) * scale + offset);
+
+					ra_sin = rb_sin;
+					ra_cos = rb_cos;
 				}
 
 				for (int i = 0; i <= 120; i = i + 30) {
 					const float ra = Math::deg_to_rad((float)(i * 3));
-					const float ra_sin = Math::sin(ra);
-					const float ra_cos = Math::cos(ra);
-					const Point2 a = Vector2(ra_sin, ra_cos) * ring_radius;
-					const Point2 a2 = Vector2(ra_sin, ra_cos) * ring_radius_top;
-					const Point2 inner_a = Vector2(ra_sin, ra_cos) * ring_inner_radius;
-					const Point2 inner_a2 = Vector2(ra_sin, ra_cos) * ring_inner_radius_top;
+					const float v_sin = Math::sin(ra);
+					const float v_cos = Math::cos(ra);
+					const Point2 a = Vector2(v_sin, v_cos) * ring_radius;
+					const Point2 a2 = Vector2(v_sin, v_cos) * ring_radius_top;
+					const Point2 inner_a = Vector2(v_sin, v_cos) * ring_inner_radius;
+					const Point2 inner_a2 = Vector2(v_sin, v_cos) * ring_inner_radius_top;
 
 					// Outer 90 degrees vertical lines.
 					points.push_back(basis.xform(Vector3(a2.x, half_ring_height, a2.y)) * scale + offset);
@@ -206,25 +209,21 @@ void Particles3DEmissionShapeGizmoPlugin::redraw(EditorNode3DGizmo *p_gizmo) {
 					points.push_back(basis.xform(Vector3(inner_a.x, -half_ring_height, inner_a.y)) * scale + offset);
 				}
 
-				if (p_gizmo->is_selected()) {
-					p_gizmo->add_lines(points, material);
-				}
+				p_gizmo->add_lines(points, material);
 			}
 		}
-	} else if (Object::cast_to<CPUParticles3D>(p_gizmo->get_node_3d())) {
-		const CPUParticles3D *particles = Object::cast_to<CPUParticles3D>(p_gizmo->get_node_3d());
-		const CPUParticles3D::EmissionShape shape = particles->get_emission_shape();
+	} else if (const CPUParticles3D *cpu_particles = Object::cast_to<CPUParticles3D>(node_3d)) {
+		const CPUParticles3D::EmissionShape shape = cpu_particles->get_emission_shape();
 
 		const Ref<Material> material = get_material("particles_emission_shape_material", p_gizmo);
-		const Ref<Material> handles_material = get_material("handles");
 
 		if (shape == CPUParticles3D::EMISSION_SHAPE_SPHERE || shape == CPUParticles3D::EMISSION_SHAPE_SPHERE_SURFACE) {
-			const float r = particles->get_emission_sphere_radius();
+			const float r = cpu_particles->get_emission_sphere_radius();
 			Vector<Vector3> points;
+			points.reserve(121 * 6);
+			Point2 a(0.0f, r);
 			for (int i = 0; i <= 120; i++) {
-				const float ra = Math::deg_to_rad((float)(i * 3));
 				const float rb = Math::deg_to_rad((float)((i + 1) * 3));
-				const Point2 a = Vector2(Math::sin(ra), Math::cos(ra)) * r;
 				const Point2 b = Vector2(Math::sin(rb), Math::cos(rb)) * r;
 
 				points.push_back(Vector3(a.x, 0.0, a.y));
@@ -233,17 +232,17 @@ void Particles3DEmissionShapeGizmoPlugin::redraw(EditorNode3DGizmo *p_gizmo) {
 				points.push_back(Vector3(0.0, b.x, b.y));
 				points.push_back(Vector3(a.x, a.y, 0.0));
 				points.push_back(Vector3(b.x, b.y, 0.0));
+				a = b;
 			}
 
-			if (p_gizmo->is_selected()) {
-				p_gizmo->add_lines(points, material);
-			}
+			p_gizmo->add_lines(points, material);
 		} else if (shape == CPUParticles3D::EMISSION_SHAPE_BOX) {
-			const Vector3 box_extents = particles->get_emission_box_extents();
+			const Vector3 box_extents = cpu_particles->get_emission_box_extents();
 			Ref<BoxMesh> box;
 			box.instantiate();
 			const AABB box_aabb = box->get_aabb();
 			Vector<Vector3> lines;
+			lines.reserve(24);
 
 			for (int i = 0; i < 12; i++) {
 				Vector3 a;
@@ -254,20 +253,19 @@ void Particles3DEmissionShapeGizmoPlugin::redraw(EditorNode3DGizmo *p_gizmo) {
 				lines.push_back(b * 2.0 * box_extents);
 			}
 
-			if (p_gizmo->is_selected()) {
-				p_gizmo->add_lines(lines, material);
-			}
+			p_gizmo->add_lines(lines, material);
 		} else if (shape == CPUParticles3D::EMISSION_SHAPE_RING) {
-			const float ring_height = particles->get_emission_ring_height();
+			const float ring_height = cpu_particles->get_emission_ring_height();
 			const float half_ring_height = ring_height / 2;
-			const float ring_radius = particles->get_emission_ring_radius();
-			const float ring_inner_radius = particles->get_emission_ring_inner_radius();
-			const Vector3 ring_axis = particles->get_emission_ring_axis();
-			const float ring_cone_angle = particles->get_emission_ring_cone_angle();
+			const float ring_radius = cpu_particles->get_emission_ring_radius();
+			const float ring_inner_radius = cpu_particles->get_emission_ring_inner_radius();
+			const Vector3 ring_axis = cpu_particles->get_emission_ring_axis();
+			const float ring_cone_angle = cpu_particles->get_emission_ring_cone_angle();
 			const float ring_radius_top = MAX(ring_radius - Math::tan(Math::deg_to_rad(90.0 - ring_cone_angle)) * ring_height, 0.0);
 			const float ring_inner_radius_top = (ring_inner_radius / ring_radius) * ring_radius_top;
 
 			Vector<Vector3> points;
+			points.reserve(121 * 8 + 5 * 4);
 
 			Basis basis;
 			basis.rows[1] = ring_axis.normalized();
@@ -276,10 +274,9 @@ void Particles3DEmissionShapeGizmoPlugin::redraw(EditorNode3DGizmo *p_gizmo) {
 			basis[2] = basis[0].cross(basis[1]).normalized();
 			basis.invert();
 
+			float ra_sin = 0.0f;
+			float ra_cos = 1.0f;
 			for (int i = 0; i <= 120; i++) {
-				const float ra = Math::deg_to_rad((float)(i * 3));
-				const float ra_sin = Math::sin(ra);
-				const float ra_cos = Math::cos(ra);
 				const float rb = Math::deg_to_rad((float)((i + 1) * 3));
 				const float rb_sin = Math::sin(rb);
 				const float rb_cos = Math::cos(rb);
@@ -307,16 +304,19 @@ void Particles3DEmissionShapeGizmoPlugin::redraw(EditorNode3DGizmo *p_gizmo) {
 				// Inner bottom ring cap.
 				points.push_back(basis.xform(Vector3(inner_a.x, -half_ring_height, inner_a.y)));
 				points.push_back(basis.xform(Vector3(inner_b.x, -half_ring_height, inner_b.y)));
+
+				ra_sin = rb_sin;
+				ra_cos = rb_cos;
 			}
 
 			for (int i = 0; i <= 120; i = i + 30) {
 				const float ra = Math::deg_to_rad((float)(i * 3));
-				const float ra_sin = Math::sin(ra);
-				const float ra_cos = Math::cos(ra);
-				const Point2 a = Vector2(ra_sin, ra_cos) * ring_radius;
-				const Point2 a2 = Vector2(ra_sin, ra_cos) * ring_radius_top;
-				const Point2 inner_a = Vector2(ra_sin, ra_cos) * ring_inner_radius;
-				const Point2 inner_a2 = Vector2(ra_sin, ra_cos) * ring_inner_radius_top;
+				const float v_sin = Math::sin(ra);
+				const float v_cos = Math::cos(ra);
+				const Point2 a = Vector2(v_sin, v_cos) * ring_radius;
+				const Point2 a2 = Vector2(v_sin, v_cos) * ring_radius_top;
+				const Point2 inner_a = Vector2(v_sin, v_cos) * ring_inner_radius;
+				const Point2 inner_a2 = Vector2(v_sin, v_cos) * ring_inner_radius_top;
 
 				// Outer 90 degrees vertical lines.
 				points.push_back(basis.xform(Vector3(a2.x, half_ring_height, a2.y)));
@@ -327,9 +327,7 @@ void Particles3DEmissionShapeGizmoPlugin::redraw(EditorNode3DGizmo *p_gizmo) {
 				points.push_back(basis.xform(Vector3(inner_a.x, -half_ring_height, inner_a.y)));
 			}
 
-			if (p_gizmo->is_selected()) {
-				p_gizmo->add_lines(points, material);
-			}
+			p_gizmo->add_lines(points, material);
 		}
 	}
 }

@@ -56,12 +56,13 @@ void World3D::_remove_camera(Camera3D *p_camera) {
 RID World3D::get_space() const {
 #ifndef PHYSICS_3D_DISABLED
 	if (space.is_null()) {
-		space = PhysicsServer3D::get_singleton()->space_create();
-		PhysicsServer3D::get_singleton()->space_set_active(space, true);
-		PhysicsServer3D::get_singleton()->area_set_param(space, PS3DE::AREA_PARAM_GRAVITY, GLOBAL_GET("physics/3d/default_gravity"));
-		PhysicsServer3D::get_singleton()->area_set_param(space, PS3DE::AREA_PARAM_GRAVITY_VECTOR, GLOBAL_GET("physics/3d/default_gravity_vector"));
-		PhysicsServer3D::get_singleton()->area_set_param(space, PS3DE::AREA_PARAM_LINEAR_DAMP, GLOBAL_GET("physics/3d/default_linear_damp"));
-		PhysicsServer3D::get_singleton()->area_set_param(space, PS3DE::AREA_PARAM_ANGULAR_DAMP, GLOBAL_GET("physics/3d/default_angular_damp"));
+		PhysicsServer3D *ps = PhysicsServer3D::get_singleton();
+		space = ps->space_create();
+		ps->space_set_active(space, true);
+		ps->area_set_param(space, PS3DE::AREA_PARAM_GRAVITY, GLOBAL_GET("physics/3d/default_gravity"));
+		ps->area_set_param(space, PS3DE::AREA_PARAM_GRAVITY_VECTOR, GLOBAL_GET("physics/3d/default_gravity_vector"));
+		ps->area_set_param(space, PS3DE::AREA_PARAM_LINEAR_DAMP, GLOBAL_GET("physics/3d/default_linear_damp"));
+		ps->area_set_param(space, PS3DE::AREA_PARAM_ANGULAR_DAMP, GLOBAL_GET("physics/3d/default_angular_damp"));
 	}
 #endif // PHYSICS_3D_DISABLED
 	return space;
@@ -70,15 +71,16 @@ RID World3D::get_space() const {
 #ifndef NAVIGATION_3D_DISABLED
 RID World3D::get_navigation_map() const {
 	if (navigation_map.is_null()) {
-		navigation_map = NavigationServer3D::get_singleton()->map_create();
-		NavigationServer3D::get_singleton()->map_set_active(navigation_map, true);
-		NavigationServer3D::get_singleton()->map_set_cell_size(navigation_map, GLOBAL_GET("navigation/3d/default_cell_size"));
-		NavigationServer3D::get_singleton()->map_set_cell_height(navigation_map, GLOBAL_GET("navigation/3d/default_cell_height"));
-		NavigationServer3D::get_singleton()->map_set_up(navigation_map, GLOBAL_GET("navigation/3d/default_up"));
-		NavigationServer3D::get_singleton()->map_set_merge_rasterizer_cell_scale(navigation_map, GLOBAL_GET("navigation/3d/merge_rasterizer_cell_scale"));
-		NavigationServer3D::get_singleton()->map_set_use_edge_connections(navigation_map, GLOBAL_GET("navigation/3d/use_edge_connections"));
-		NavigationServer3D::get_singleton()->map_set_edge_connection_margin(navigation_map, GLOBAL_GET("navigation/3d/default_edge_connection_margin"));
-		NavigationServer3D::get_singleton()->map_set_link_connection_radius(navigation_map, GLOBAL_GET("navigation/3d/default_link_connection_radius"));
+		NavigationServer3D *ns = NavigationServer3D::get_singleton();
+		navigation_map = ns->map_create();
+		ns->map_set_active(navigation_map, true);
+		ns->map_set_cell_size(navigation_map, GLOBAL_GET("navigation/3d/default_cell_size"));
+		ns->map_set_cell_height(navigation_map, GLOBAL_GET("navigation/3d/default_cell_height"));
+		ns->map_set_up(navigation_map, GLOBAL_GET("navigation/3d/default_up"));
+		ns->map_set_merge_rasterizer_cell_scale(navigation_map, GLOBAL_GET("navigation/3d/merge_rasterizer_cell_scale"));
+		ns->map_set_use_edge_connections(navigation_map, GLOBAL_GET("navigation/3d/use_edge_connections"));
+		ns->map_set_edge_connection_margin(navigation_map, GLOBAL_GET("navigation/3d/default_edge_connection_margin"));
+		ns->map_set_link_connection_radius(navigation_map, GLOBAL_GET("navigation/3d/default_link_connection_radius"));
 	}
 	return navigation_map;
 }
@@ -191,27 +193,30 @@ World3D::World3D() {
 }
 
 World3D::~World3D() {
-	ERR_FAIL_NULL(RenderingServer::get_singleton());
+	RenderingServer *rs = RenderingServer::get_singleton();
+	ERR_FAIL_NULL(rs);
 
 #ifndef PHYSICS_3D_DISABLED
-	ERR_FAIL_NULL(PhysicsServer3D::get_singleton());
+	PhysicsServer3D *ps = PhysicsServer3D::get_singleton();
+	ERR_FAIL_NULL(ps);
 #endif // PHYSICS_3D_DISABLED
 
 #ifndef NAVIGATION_3D_DISABLED
-	ERR_FAIL_NULL(NavigationServer3D::get_singleton());
+	NavigationServer3D *ns = NavigationServer3D::get_singleton();
+	ERR_FAIL_NULL(ns);
 #endif // NAVIGATION_3D_DISABLED
 
-	RenderingServer::get_singleton()->free_rid(scenario);
+	rs->free_rid(scenario);
 
 #ifndef PHYSICS_3D_DISABLED
 	if (space.is_valid()) {
-		PhysicsServer3D::get_singleton()->free_rid(space);
+		ps->free_rid(space);
 	}
 #endif // PHYSICS_3D_DISABLED
 
 #ifndef NAVIGATION_3D_DISABLED
 	if (navigation_map.is_valid()) {
-		NavigationServer3D::get_singleton()->free_rid(navigation_map);
+		ns->free_rid(navigation_map);
 	}
 #endif // NAVIGATION_3D_DISABLED
 }

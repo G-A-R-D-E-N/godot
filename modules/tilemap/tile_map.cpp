@@ -82,30 +82,26 @@ void TileMap::_set_tile_map_data_using_compatibility_format(int p_layer, TileMap
 	int offset = (p_format >= TileMapDataFormat::TILE_MAP_DATA_FORMAT_2) ? 3 : 2;
 	ERR_FAIL_COND_MSG(c % offset != 0, vformat("Corrupted tile data. Got size: %d. Expected modulo: %d", c, offset));
 
-	layers[p_layer]->clear();
+	TileMapLayer *layer = layers[p_layer];
+	layer->clear();
 
 	for (int i = 0; i < c; i += offset) {
 		const uint8_t *ptr = (const uint8_t *)&r[i];
-		uint8_t local[12];
-		const int buffer_size = (p_format >= TILE_MAP_DATA_FORMAT_2) ? 12 : 8;
-		for (int j = 0; j < buffer_size; j++) {
-			local[j] = ptr[j];
-		}
 
 		// Extracts position in TileMap.
-		int16_t x = decode_uint16(&local[0]);
-		int16_t y = decode_uint16(&local[2]);
+		int16_t x = decode_uint16(&ptr[0]);
+		int16_t y = decode_uint16(&ptr[2]);
 
 		if (p_format == TileMapDataFormat::TILE_MAP_DATA_FORMAT_3) {
-			uint16_t source_id = decode_uint16(&local[4]);
-			uint16_t atlas_coords_x = decode_uint16(&local[6]);
-			uint16_t atlas_coords_y = decode_uint16(&local[8]);
-			uint16_t alternative_tile = decode_uint16(&local[10]);
-			layers[p_layer]->set_cell(Vector2i(x, y), source_id, Vector2i(atlas_coords_x, atlas_coords_y), alternative_tile);
+			uint16_t source_id = decode_uint16(&ptr[4]);
+			uint16_t atlas_coords_x = decode_uint16(&ptr[6]);
+			uint16_t atlas_coords_y = decode_uint16(&ptr[8]);
+			uint16_t alternative_tile = decode_uint16(&ptr[10]);
+			layer->set_cell(Vector2i(x, y), source_id, Vector2i(atlas_coords_x, atlas_coords_y), alternative_tile);
 		} else {
 #ifndef DISABLE_DEPRECATED
 			// Previous decated format.
-			uint32_t v = decode_uint32(&local[4]);
+			uint32_t v = decode_uint32(&ptr[4]);
 			// Extract the transform flags that used to be in the tilemap.
 			bool flip_h = v & (1UL << 29);
 			bool flip_v = v & (1UL << 30);
@@ -116,20 +112,20 @@ void TileMap::_set_tile_map_data_using_compatibility_format(int p_layer, TileMap
 			int16_t coord_x = 0;
 			int16_t coord_y = 0;
 			if (p_format == TileMapDataFormat::TILE_MAP_DATA_FORMAT_2) {
-				coord_x = decode_uint16(&local[8]);
-				coord_y = decode_uint16(&local[10]);
+				coord_x = decode_uint16(&ptr[8]);
+				coord_y = decode_uint16(&ptr[10]);
 			}
 
 			if (tile_set.is_valid()) {
 				Array a = tile_set->compatibility_tilemap_map(v, Vector2i(coord_x, coord_y), flip_h, flip_v, transpose);
 				if (a.size() == 3) {
-					layers[p_layer]->set_cell(Vector2i(x, y), a[0], a[1], a[2]);
+					layer->set_cell(Vector2i(x, y), a[0], a[1], a[2]);
 				} else {
 					ERR_PRINT(vformat("No valid tile in Tileset for: tile:%s coords:%s flip_h:%s flip_v:%s transpose:%s", v, Vector2i(coord_x, coord_y), flip_h, flip_v, transpose));
 				}
 			} else {
 				int compatibility_alternative_tile = ((int)flip_h) + ((int)flip_v << 1) + ((int)transpose << 2);
-				layers[p_layer]->set_cell(Vector2i(x, y), v, Vector2i(coord_x, coord_y), compatibility_alternative_tile);
+				layer->set_cell(Vector2i(x, y), v, Vector2i(coord_x, coord_y), compatibility_alternative_tile);
 			}
 #endif // DISABLE_DEPRECATED
 		}
@@ -140,9 +136,12 @@ Vector<int> TileMap::_get_tile_map_data_using_compatibility_format(int p_layer) 
 	ERR_FAIL_INDEX_V(p_layer, (int)layers.size(), Vector<int>());
 
 	// Export tile data to raw format.
-	const HashMap<Vector2i, CellData> tile_map_layer_data(layers[p_layer]->get_tile_map_layer_data());
+	const HashMap<Vector2i, CellData> &tile_map_layer_data = layers[p_layer]->get_tile_map_layer_data();
 	Vector<int> tile_data;
-	tile_data.resize(tile_map_layer_data.size() * 3);
+	if (tile_map_layer_data.is_empty()) {
+		return tile_data;
+	}
+	tile_data.resize_uninitialized(tile_map_layer_data.size() * 3);
 	int *w = tile_data.ptrw();
 
 	// Save in highest format.
@@ -243,7 +242,8 @@ void TileMap::set_tileset(const Ref<TileSet> &p_tileset) {
 		tile_set->connect_changed(callable_mp(this, &TileMap::_tile_set_changed));
 	}
 
-	for (int i = 0; i < get_child_count(); i++) {
+	const int child_count = get_child_count();
+	for (int i = 0; i < child_count; i++) {
 		TileMapLayer *layer = Object::cast_to<TileMapLayer>(get_child(i));
 		if (layer) {
 			layer->set_tile_set(tile_set);
@@ -463,9 +463,10 @@ int TileMap::get_cell_source_id(int p_layer, const Vector2i &p_coords, bool p_us
 		}
 		ERR_FAIL_INDEX_V(p_layer, (int)layers.size(), TileSet::INVALID_SOURCE);
 
-		int source_id = layers[p_layer]->get_cell_source_id(p_coords);
-		Vector2i atlas_coords = layers[p_layer]->get_cell_atlas_coords(p_coords);
-		int alternative_id = layers[p_layer]->get_cell_alternative_tile(p_coords);
+		const TileMapLayer *layer = layers[p_layer];
+		int source_id = layer->get_cell_source_id(p_coords);
+		Vector2i atlas_coords = layer->get_cell_atlas_coords(p_coords);
+		int alternative_id = layer->get_cell_alternative_tile(p_coords);
 
 		Array arr = tile_set->map_tile_proxy(source_id, atlas_coords, alternative_id);
 		ERR_FAIL_COND_V(arr.size() != 3, TileSet::INVALID_SOURCE);
@@ -482,9 +483,10 @@ Vector2i TileMap::get_cell_atlas_coords(int p_layer, const Vector2i &p_coords, b
 		}
 		ERR_FAIL_INDEX_V(p_layer, (int)layers.size(), TileSetAtlasSource::INVALID_ATLAS_COORDS);
 
-		int source_id = layers[p_layer]->get_cell_source_id(p_coords);
-		Vector2i atlas_coords = layers[p_layer]->get_cell_atlas_coords(p_coords);
-		int alternative_id = layers[p_layer]->get_cell_alternative_tile(p_coords);
+		const TileMapLayer *layer = layers[p_layer];
+		int source_id = layer->get_cell_source_id(p_coords);
+		Vector2i atlas_coords = layer->get_cell_atlas_coords(p_coords);
+		int alternative_id = layer->get_cell_alternative_tile(p_coords);
 
 		Array arr = tile_set->map_tile_proxy(source_id, atlas_coords, alternative_id);
 		ERR_FAIL_COND_V(arr.size() != 3, TileSetSource::INVALID_ATLAS_COORDS);
@@ -501,9 +503,10 @@ int TileMap::get_cell_alternative_tile(int p_layer, const Vector2i &p_coords, bo
 		}
 		ERR_FAIL_INDEX_V(p_layer, (int)layers.size(), TileSetSource::INVALID_TILE_ALTERNATIVE);
 
-		int source_id = layers[p_layer]->get_cell_source_id(p_coords);
-		Vector2i atlas_coords = layers[p_layer]->get_cell_atlas_coords(p_coords);
-		int alternative_id = layers[p_layer]->get_cell_alternative_tile(p_coords);
+		const TileMapLayer *layer = layers[p_layer];
+		int source_id = layer->get_cell_source_id(p_coords);
+		Vector2i atlas_coords = layer->get_cell_atlas_coords(p_coords);
+		int alternative_id = layer->get_cell_alternative_tile(p_coords);
 
 		Array arr = tile_set->map_tile_proxy(source_id, atlas_coords, alternative_id);
 		ERR_FAIL_COND_V(arr.size() != 3, TileSetSource::INVALID_TILE_ALTERNATIVE);
@@ -520,9 +523,10 @@ TileData *TileMap::get_cell_tile_data(int p_layer, const Vector2i &p_coords, boo
 		}
 		ERR_FAIL_INDEX_V(p_layer, (int)layers.size(), nullptr);
 
-		int source_id = layers[p_layer]->get_cell_source_id(p_coords);
-		Vector2i atlas_coords = layers[p_layer]->get_cell_atlas_coords(p_coords);
-		int alternative_id = layers[p_layer]->get_cell_alternative_tile(p_coords);
+		const TileMapLayer *layer = layers[p_layer];
+		int source_id = layer->get_cell_source_id(p_coords);
+		Vector2i atlas_coords = layer->get_cell_atlas_coords(p_coords);
+		int alternative_id = layer->get_cell_alternative_tile(p_coords);
 
 		Array arr = tile_set->map_tile_proxy(source_id, atlas_coords, alternative_id);
 		ERR_FAIL_COND_V(arr.size() != 3, nullptr);
@@ -674,31 +678,32 @@ Rect2 TileMap::_edit_get_rect() const {
 #endif // DEBUG_ENABLED
 
 bool TileMap::_set(const StringName &p_name, const Variant &p_value) {
-	int index;
-	const String sname = p_name;
-
-	Vector<String> components = String(p_name).split("/", true, 2);
-	if (sname == "format") {
+	if (p_name == SNAME("format")) {
 		if (p_value.get_type() == Variant::INT) {
 			format = (TileMapDataFormat)(p_value.operator int64_t()); // Set format used for loading.
 			return true;
 		}
+		return false;
 	}
 #ifndef DISABLE_DEPRECATED
-	else if (sname == "cell_quadrant_size") {
+	else if (p_name == SNAME("cell_quadrant_size")) {
 		set_rendering_quadrant_size(p_value);
 		return true;
 	}
 #endif // DISABLE_DEPRECATED
-	else if (property_helper.is_property_valid(sname, &index)) {
+
+	int index;
+	const String sname = p_name;
+	if (property_helper.is_property_valid(sname, &index)) {
 		if (index >= (int)layers.size()) {
+			const Callable emit_cb = callable_mp(this, &TileMap::_emit_changed);
 			while (index >= (int)layers.size()) {
 				TileMapLayer *new_layer = memnew(TileMapLayer);
 				add_child(new_layer, false, INTERNAL_MODE_FRONT);
 				new_layer->set_as_tile_map_internal_node(index);
 				new_layer->set_name(vformat("Layer%d", index));
 				new_layer->set_tile_set(tile_set);
-				new_layer->connect(CoreStringName(changed), callable_mp(this, &TileMap::_emit_changed));
+				new_layer->connect(CoreStringName(changed), emit_cb);
 				layers.push_back(new_layer);
 			}
 
@@ -708,7 +713,7 @@ bool TileMap::_set(const StringName &p_name, const Variant &p_value) {
 		}
 
 		if (property_helper.property_set_value(sname, p_value)) {
-			if (components[1] == "tile_data") {
+			if (sname.get_slicec('/', 1) == "tile_data") {
 				_emit_changed();
 			}
 			return true;
@@ -718,21 +723,18 @@ bool TileMap::_set(const StringName &p_name, const Variant &p_value) {
 }
 
 bool TileMap::_get(const StringName &p_name, Variant &r_ret) const {
-	const String sname = p_name;
-
-	if (p_name == "format") {
+	if (p_name == SNAME("format")) {
 		r_ret = TileMapDataFormat::TILE_MAP_DATA_FORMAT_MAX - 1; // When saving, always save highest format.
 		return true;
 	}
+	const String sname = p_name;
 #ifndef DISABLE_DEPRECATED
-	else if (sname == "cell_quadrant_size") { // Kept for compatibility reasons.
+	if (sname == "cell_quadrant_size") {
 		r_ret = get_rendering_quadrant_size();
 		return true;
 	}
 #endif // DISABLE_DEPRECATED
-	else {
-		return property_helper.property_get_value(sname, r_ret);
-	}
+	return property_helper.property_get_value(sname, r_ret);
 }
 
 void TileMap::_get_property_list(List<PropertyInfo> *p_list) const {
@@ -835,56 +837,44 @@ PackedStringArray TileMap::get_configuration_warnings() const {
 	warnings.push_back(RTR("The TileMap node is deprecated as it is superseded by the use of multiple TileMapLayer nodes.\nTo convert a TileMap to a set of TileMapLayer nodes, open the TileMap bottom panel with this node selected, click the toolbox icon in the top-right corner and choose \"Extract TileMap layers as individual TileMapLayer nodes\"."));
 
 	// Retrieve the set of Z index values with a Y-sorted layer.
-	RBSet<int> y_sorted_z_index;
+	HashSet<int> y_sorted_z_index;
+	bool has_y_sorted = false;
+	bool has_non_y_sorted = false;
 	for (const TileMapLayer *layer : layers) {
 		if (layer->is_y_sort_enabled()) {
 			y_sorted_z_index.insert(layer->get_z_index());
+			has_y_sorted = true;
+		} else {
+			has_non_y_sorted = true;
 		}
 	}
 
 	// Check if we have a non-sorted layer in a Z-index with a Y-sorted layer.
-	for (const TileMapLayer *layer : layers) {
-		if (!layer->is_y_sort_enabled() && y_sorted_z_index.has(layer->get_z_index())) {
-			warnings.push_back(RTR("A Y-sorted layer has the same Z-index value as a not Y-sorted layer.\nThis may lead to unwanted behaviors, as a layer that is not Y-sorted will be Y-sorted as a whole with tiles from Y-sorted layers."));
-			break;
+	if (has_y_sorted && has_non_y_sorted) {
+		for (const TileMapLayer *layer : layers) {
+			if (!layer->is_y_sort_enabled() && y_sorted_z_index.has(layer->get_z_index())) {
+				warnings.push_back(RTR("A Y-sorted layer has the same Z-index value as a not Y-sorted layer.\nThis may lead to unwanted behaviors, as a layer that is not Y-sorted will be Y-sorted as a whole with tiles from Y-sorted layers."));
+				break;
+			}
 		}
 	}
 
-	if (!is_y_sort_enabled()) {
+	const bool self_y_sort = is_y_sort_enabled();
+	if (!self_y_sort) {
 		// Check if Y-sort is enabled on a layer but not on the node.
-		for (const TileMapLayer *layer : layers) {
-			if (layer->is_y_sort_enabled()) {
-				warnings.push_back(RTR("A TileMap layer is set as Y-sorted, but Y-sort is not enabled on the TileMap node itself."));
-				break;
-			}
+		if (has_y_sorted) {
+			warnings.push_back(RTR("A TileMap layer is set as Y-sorted, but Y-sort is not enabled on the TileMap node itself."));
 		}
 	} else {
 		// Check if Y-sort is enabled on the node, but not on any of the layers.
-		bool need_warning = true;
-		for (const TileMapLayer *layer : layers) {
-			if (layer->is_y_sort_enabled()) {
-				need_warning = false;
-				break;
-			}
-		}
-		if (need_warning) {
+		if (!has_y_sorted) {
 			warnings.push_back(RTR("The TileMap node is set as Y-sorted, but Y-sort is not enabled on any of the TileMap's layers.\nThis may lead to unwanted behaviors, as a layer that is not Y-sorted will be Y-sorted as a whole."));
 		}
 	}
 
 	// Check if we are in isometric mode without Y-sort enabled.
 	if (tile_set.is_valid() && tile_set->get_tile_shape() == TileSet::TILE_SHAPE_ISOMETRIC) {
-		bool warn = !is_y_sort_enabled();
-		if (!warn) {
-			for (const TileMapLayer *layer : layers) {
-				if (!layer->is_y_sort_enabled()) {
-					warn = true;
-					break;
-				}
-			}
-		}
-
-		if (warn) {
+		if (!self_y_sort || has_non_y_sorted) {
 			warnings.push_back(RTR("Isometric TileSet will likely not look as intended without Y-sort enabled for the TileMap and all of its layers."));
 		}
 	}
@@ -1039,11 +1029,12 @@ TileMap::TileMap() {
 
 #ifndef NAVIGATION_2D_DISABLED
 void TileMap::navmesh_parse_init() {
-	ERR_FAIL_NULL(NavigationServer2D::get_singleton());
+	NavigationServer2D *ns2d = NavigationServer2D::get_singleton();
+	ERR_FAIL_NULL(ns2d);
 	if (!_navmesh_source_geometry_parser.is_valid()) {
 		_navmesh_source_geometry_parsing_callback = callable_mp_static(&TileMap::navmesh_parse_source_geometry);
-		_navmesh_source_geometry_parser = NavigationServer2D::get_singleton()->source_geometry_parser_create();
-		NavigationServer2D::get_singleton()->source_geometry_parser_set_callback(_navmesh_source_geometry_parser, _navmesh_source_geometry_parsing_callback);
+		_navmesh_source_geometry_parser = ns2d->source_geometry_parser_create();
+		ns2d->source_geometry_parser_set_callback(_navmesh_source_geometry_parser, _navmesh_source_geometry_parsing_callback);
 	}
 }
 
@@ -1057,7 +1048,8 @@ void TileMap::navmesh_parse_source_geometry(const Ref<NavigationPolygon> &p_navi
 	// Special case for TileMap, so that internal layer get parsed even if p_recurse_children is false.
 	bool recurse_children = p_navigation_mesh->get_source_geometry_mode() != NavigationPolygon::SOURCE_GEOMETRY_GROUPS_EXPLICIT;
 	if (!recurse_children) {
-		for (int i = 0; i < p_node->get_child_count(); i++) {
+		const int child_count = p_node->get_child_count();
+		for (int i = 0; i < child_count; i++) {
 			TileMapLayer *tile_map_layer = Object::cast_to<TileMapLayer>(p_node->get_child(i));
 			if (tile_map_layer && tile_map_layer->get_index_in_tile_map() >= 0) {
 				tile_map_layer->navmesh_parse_source_geometry(p_navigation_mesh, p_source_geometry_data, tile_map_layer);

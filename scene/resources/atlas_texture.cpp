@@ -77,11 +77,11 @@ void AtlasTexture::set_atlas(const Ref<Texture2D> &p_atlas) {
 		return;
 	}
 	// Support recursive AtlasTextures.
-	if (Ref<AtlasTexture>(atlas).is_valid()) {
+	if (Object::cast_to<AtlasTexture>(atlas.ptr())) {
 		atlas->disconnect_changed(callable_mp((Resource *)this, &AtlasTexture::emit_changed));
 	}
 	atlas = p_atlas;
-	if (Ref<AtlasTexture>(atlas).is_valid()) {
+	if (Object::cast_to<AtlasTexture>(atlas.ptr())) {
 		atlas->connect_changed(callable_mp((Resource *)this, &AtlasTexture::emit_changed));
 	}
 
@@ -201,9 +201,9 @@ bool AtlasTexture::get_rect_region(const Rect2 &p_rect, const Rect2 &p_src_rect,
 	Rect2 src = p_src_rect;
 	if (src.size == Size2()) {
 		src.size = rounded_region.size;
-	}
-	if (src.size == Size2() && atlas.is_valid()) {
-		src.size = atlas->get_size();
+		if (src.size == Size2()) {
+			src.size = atlas->get_size();
+		}
 	}
 	Vector2 scale = p_rect.size / src.size;
 
@@ -235,10 +235,7 @@ bool AtlasTexture::is_pixel_opaque(int p_x, int p_y) const {
 	int y = p_y + rounded_region.position.y - margin.position.y;
 
 	// Margin edge may outside of atlas.
-	if (x < 0 || x >= atlas->get_width()) {
-		return false;
-	}
-	if (y < 0 || y >= atlas->get_height()) {
+	if (x < 0 || y < 0 || x >= atlas->get_width() || y >= atlas->get_height()) {
 		return false;
 	}
 

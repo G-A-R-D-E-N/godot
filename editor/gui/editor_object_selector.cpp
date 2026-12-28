@@ -49,6 +49,7 @@ void EditorObjectSelector::_add_children_to_popup(Object *p_obj, int p_depth) {
 
 	List<PropertyInfo> pinfo;
 	p_obj->get_property_list(&pinfo);
+	EditorNode *editor_node = EditorNode::get_singleton();
 	for (const PropertyInfo &E : pinfo) {
 		if (!(E.usage & PROPERTY_USAGE_EDITOR)) {
 			continue;
@@ -66,16 +67,24 @@ void EditorObjectSelector::_add_children_to_popup(Object *p_obj, int p_depth) {
 			continue;
 		}
 
-		Ref<Texture2D> obj_icon = EditorNode::get_singleton()->get_object_icon(obj);
+		Ref<Texture2D> obj_icon = editor_node->get_object_icon(obj);
 
-		String proper_name = "";
-		Vector<String> name_parts = E.name.split("/");
-
-		for (int i = 0; i < name_parts.size(); i++) {
-			if (i > 0) {
-				proper_name += " > ";
+		String proper_name;
+		int sep = E.name.find_char('/');
+		if (sep == -1) {
+			proper_name = E.name.capitalize();
+		} else {
+			int start = 0;
+			while (sep != -1) {
+				if (start > 0) {
+					proper_name += " > ";
+				}
+				proper_name += E.name.substr(start, sep - start).capitalize();
+				start = sep + 1;
+				sep = E.name.find_char('/', start);
 			}
-			proper_name += name_parts[i].capitalize();
+			proper_name += " > ";
+			proper_name += E.name.substr(start).capitalize();
 		}
 
 		int index = sub_objects_menu->get_item_count();
@@ -119,21 +128,29 @@ void EditorObjectSelector::_about_to_show() {
 }
 
 void EditorObjectSelector::update_path() {
-	for (int i = 0; i < history->get_path_size(); i++) {
-		Object *obj = ObjectDB::get_instance(history->get_path_object(i));
+	const int path_size = history->get_path_size();
+	if (path_size <= 0) {
+		return;
+	}
+
+	EditorNode *editor_node = EditorNode::get_singleton();
+	Object *last_obj = ObjectDB::get_instance(history->get_path_object(path_size - 1));
+	if (last_obj) {
+		const String name = InspectorDock::get_object_display_name(last_obj);
+		current_object_label->set_text(name);
+		set_tooltip_text(name + "\n" + vformat(TTR("Type: %s"), last_obj->get_class()) + "\n" + TTR("Click to open a list of sub-resources."));
+	}
+
+	for (int i = path_size - 1; i >= 0; i--) {
+		Object *obj = (i == path_size - 1) ? last_obj : ObjectDB::get_instance(history->get_path_object(i));
 		if (!obj) {
 			continue;
 		}
 
-		Ref<Texture2D> obj_icon = EditorNode::get_singleton()->get_object_icon(obj);
+		Ref<Texture2D> obj_icon = editor_node->get_object_icon(obj);
 		if (obj_icon.is_valid()) {
 			current_object_icon->set_texture(obj_icon);
-		}
-
-		if (i == history->get_path_size() - 1) {
-			const String name = InspectorDock::get_object_display_name(obj);
-			current_object_label->set_text(name);
-			set_tooltip_text(name + "\n" + vformat(TTR("Type: %s"), obj->get_class()) + "\n" + TTR("Click to open a list of sub-resources."));
+			break;
 		}
 	}
 }
@@ -173,7 +190,7 @@ void EditorObjectSelector::_notification(int p_what) {
 			current_object_icon->set_custom_minimum_size(Size2(icon_size, icon_size));
 			current_object_label->add_theme_font_override(SceneStringName(font), get_theme_font(SNAME("bold"), EditorStringName(EditorFonts)));
 			sub_objects_icon->set_texture(get_theme_icon(SNAME("arrow"), SNAME("OptionButton")));
-			sub_objects_menu->add_theme_constant_override("icon_max_width", icon_size);
+			sub_objects_menu->add_theme_constant_override(SNAME("icon_max_width"), icon_size);
 		} break;
 
 		case NOTIFICATION_TRANSLATION_CHANGED: {
@@ -190,7 +207,7 @@ EditorObjectSelector::EditorObjectSelector(EditorSelectionHistory *p_history) {
 	history = p_history;
 
 	main_mc = memnew(MarginContainer);
-	main_mc->set_theme_type_variation("ObjectSelectorMargin");
+	main_mc->set_theme_type_variation(SNAME("ObjectSelectorMargin"));
 	main_mc->set_anchors_and_offsets_preset(PRESET_FULL_RECT);
 	add_child(main_mc);
 
@@ -218,7 +235,7 @@ EditorObjectSelector::EditorObjectSelector(EditorSelectionHistory *p_history) {
 	sub_objects_menu = memnew(PopupMenu);
 	sub_objects_menu->set_shrink_width(false);
 	add_child(sub_objects_menu);
-	sub_objects_menu->connect("about_to_popup", callable_mp(this, &EditorObjectSelector::_about_to_show));
+	sub_objects_menu->connect(SNAME("about_to_popup"), callable_mp(this, &EditorObjectSelector::_about_to_show));
 	sub_objects_menu->connect(SceneStringName(id_pressed), callable_mp(this, &EditorObjectSelector::_id_pressed));
 
 	set_auto_translate_mode(AUTO_TRANSLATE_MODE_DISABLED);

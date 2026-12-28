@@ -67,17 +67,17 @@ void EditorExpressionEvaluator::_line_edit_gui_input(const Ref<InputEvent> &p_ev
 		return;
 	}
 
-	if (k->is_action_pressed("ui_up", true)) {
-		int size = expression_history.size();
+	if (k->is_action_pressed(SNAME("ui_up"), true)) {
+		const int size = expression_history.size();
 		if (expression_index < size - 1) {
 			expression_index++;
 
-			const String &history_text = expression_history[expression_history.size() - expression_index - 1];
+			const String &history_text = expression_history[size - expression_index - 1];
 			expression_input->set_text(history_text);
 			expression_input->set_caret_column(history_text.size());
 		}
 		accept_event();
-	} else if (k->is_action_pressed("ui_down", true)) {
+	} else if (k->is_action_pressed(SNAME("ui_down"), true)) {
 		if (expression_index > 0) {
 			expression_index--;
 
@@ -137,8 +137,9 @@ void EditorExpressionEvaluator::_on_debugger_clear_execution(Ref<Script> p_stack
 void EditorExpressionEvaluator::_notification(int p_what) {
 	switch (p_what) {
 		case NOTIFICATION_READY: {
-			EditorDebuggerNode::get_singleton()->connect("breaked", callable_mp(this, &EditorExpressionEvaluator::_on_debugger_breaked));
-			EditorDebuggerNode::get_singleton()->connect("clear_execution", callable_mp(this, &EditorExpressionEvaluator::_on_debugger_clear_execution));
+			EditorDebuggerNode *debugger_node = EditorDebuggerNode::get_singleton();
+			debugger_node->connect(SNAME("breaked"), callable_mp(this, &EditorExpressionEvaluator::_on_debugger_breaked));
+			debugger_node->connect(SNAME("clear_execution"), callable_mp(this, &EditorExpressionEvaluator::_on_debugger_clear_execution));
 		} break;
 		case NOTIFICATION_THEME_CHANGED: {
 			expression_input->add_theme_font_override(SceneStringName(font), get_theme_font(SNAME("expression"), EditorStringName(EditorFonts)));
@@ -186,7 +187,7 @@ EditorExpressionEvaluator::EditorExpressionEvaluator() {
 	inspector->set_v_size_flags(SIZE_EXPAND_FILL);
 	inspector->set_property_name_style(EditorPropertyNameProcessor::STYLE_RAW);
 	inspector->set_read_only(true);
-	inspector->connect("object_selected", callable_mp(this, &EditorExpressionEvaluator::_remote_object_selected));
+	inspector->connect(SNAME("object_selected"), callable_mp(this, &EditorExpressionEvaluator::_remote_object_selected));
 	inspector->set_use_filter(true);
 	add_child(inspector);
 

@@ -42,6 +42,9 @@ void EditorColorMap::add_conversion_exception(const StringName &p_icon_name) {
 }
 
 void EditorColorMap::create() {
+	color_conversion_map.reserve(160);
+	color_conversion_exceptions.reserve(96);
+
 	// Some of the colors below are listed for completeness sake.
 	// This can be a basis for proper palette validation later.
 

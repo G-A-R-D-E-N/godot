@@ -125,10 +125,11 @@ void CollisionShape2D::_notification(int p_what) {
 				draw_line(Vector2(), line_to, draw_col, 2);
 				real_t tsize = 8;
 
+				const Vector2 ortho = Math::SQRT12 * tsize * one_way_collision_direction.orthogonal();
 				Vector<Vector2> pts{
 					line_to + tsize * one_way_collision_direction,
-					line_to + Math::SQRT12 * tsize * one_way_collision_direction.orthogonal(),
-					line_to - Math::SQRT12 * tsize * one_way_collision_direction.orthogonal(),
+					line_to + ortho,
+					line_to - ortho,
 				};
 
 				Vector<Color> cols{ draw_col, draw_col, draw_col };
@@ -143,8 +144,9 @@ void CollisionShape2D::set_shape(const Ref<Shape2D> &p_shape) {
 	if (p_shape == shape) {
 		return;
 	}
+	const Callable cb = callable_mp(this, &CollisionShape2D::_shape_changed);
 	if (shape.is_valid()) {
-		shape->disconnect_changed(callable_mp(this, &CollisionShape2D::_shape_changed));
+		shape->disconnect_changed(cb);
 	}
 	shape = p_shape;
 	queue_redraw();
@@ -157,7 +159,7 @@ void CollisionShape2D::set_shape(const Ref<Shape2D> &p_shape) {
 	}
 
 	if (shape.is_valid()) {
-		shape->connect_changed(callable_mp(this, &CollisionShape2D::_shape_changed));
+		shape->connect_changed(cb);
 	}
 
 	update_configuration_warnings();
@@ -189,9 +191,7 @@ PackedStringArray CollisionShape2D::get_configuration_warnings() const {
 		warnings.push_back(RTR("The One Way Collision property will be ignored when the collision object is an Area2D."));
 	}
 
-	Ref<ConvexPolygonShape2D> convex = shape;
-	Ref<ConcavePolygonShape2D> concave = shape;
-	if (convex.is_valid() || concave.is_valid()) {
+	if (Object::cast_to<ConvexPolygonShape2D>(shape.ptr()) || Object::cast_to<ConcavePolygonShape2D>(shape.ptr())) {
 		warnings.push_back(RTR("The CollisionShape2D node has limited editing options for polygon-based shapes. Consider using a CollisionPolygon2D node instead."));
 	}
 
@@ -241,7 +241,7 @@ void CollisionShape2D::set_one_way_collision_direction(const Vector2 &p_directio
 
 	one_way_collision_direction = p_direction.normalized();
 	if (collision_object) {
-		collision_object->shape_owner_set_one_way_collision_direction(owner_id, p_direction.normalized());
+		collision_object->shape_owner_set_one_way_collision_direction(owner_id, one_way_collision_direction);
 	}
 	queue_redraw();
 }
@@ -271,14 +271,14 @@ Color CollisionShape2D::get_debug_color() const {
 #ifdef DEBUG_ENABLED
 
 bool CollisionShape2D::_property_can_revert(const StringName &p_name) const {
-	if (p_name == "debug_color") {
+	if (p_name == SNAME("debug_color")) {
 		return true;
 	}
 	return false;
 }
 
 bool CollisionShape2D::_property_get_revert(const StringName &p_name, Variant &r_property) const {
-	if (p_name == "debug_color") {
+	if (p_name == SNAME("debug_color")) {
 		r_property = _get_default_debug_color();
 		return true;
 	}
@@ -333,6 +333,6 @@ CollisionShape2D::CollisionShape2D() {
 	debug_color = _get_default_debug_color();
 
 #ifdef DEBUG_ENABLED
-	PhysicsServer2D::get_singleton()->connect("_debug_changed", callable_mp((CanvasItem *)this, &CanvasItem::queue_redraw));
+	PhysicsServer2D::get_singleton()->connect(SNAME("_debug_changed"), callable_mp((CanvasItem *)this, &CanvasItem::queue_redraw));
 #endif
 }

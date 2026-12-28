@@ -66,7 +66,17 @@ Transform2D Transform2D::affine_inverse() const {
 }
 
 void Transform2D::rotate(real_t p_angle) {
-	*this = Transform2D(p_angle, Vector2()) * (*this);
+	const real_t cr = Math::cos(p_angle);
+	const real_t sr = Math::sin(p_angle);
+	const real_t x0 = cr * columns[0].x - sr * columns[0].y;
+	const real_t x1 = sr * columns[0].x + cr * columns[0].y;
+	const real_t y0 = cr * columns[1].x - sr * columns[1].y;
+	const real_t y1 = sr * columns[1].x + cr * columns[1].y;
+	const real_t o0 = cr * columns[2].x - sr * columns[2].y;
+	const real_t o1 = sr * columns[2].x + cr * columns[2].y;
+	columns[0] = Vector2(x0, x1);
+	columns[1] = Vector2(y0, y1);
+	columns[2] = Vector2(o0, o1);
 }
 
 real_t Transform2D::get_skew() const {
@@ -85,13 +95,22 @@ real_t Transform2D::get_rotation() const {
 
 void Transform2D::set_rotation(real_t p_rot) {
 	Size2 scale = get_scale();
-	real_t cr = Math::cos(p_rot);
-	real_t sr = Math::sin(p_rot);
-	columns[0][0] = cr;
-	columns[0][1] = sr;
-	columns[1][0] = -sr;
-	columns[1][1] = cr;
-	set_scale(scale);
+	if (Math::is_finite(p_rot)) {
+		real_t cr = Math::cos(p_rot);
+		real_t sr = Math::sin(p_rot);
+		columns[0][0] = cr * scale.x;
+		columns[0][1] = sr * scale.x;
+		columns[1][0] = -sr * scale.y;
+		columns[1][1] = cr * scale.y;
+	} else {
+		real_t cr = Math::cos(p_rot);
+		real_t sr = Math::sin(p_rot);
+		columns[0][0] = cr;
+		columns[0][1] = sr;
+		columns[1][0] = -sr;
+		columns[1][1] = cr;
+		set_scale(scale);
+	}
 }
 
 Transform2D::Transform2D(real_t p_rot, const Vector2 &p_pos) {
@@ -105,10 +124,18 @@ Transform2D::Transform2D(real_t p_rot, const Vector2 &p_pos) {
 }
 
 Transform2D::Transform2D(real_t p_rot, const Size2 &p_scale, real_t p_skew, const Vector2 &p_pos) {
-	columns[0][0] = Math::cos(p_rot) * p_scale.x;
-	columns[1][1] = Math::cos(p_rot + p_skew) * p_scale.y;
-	columns[1][0] = -Math::sin(p_rot + p_skew) * p_scale.y;
-	columns[0][1] = Math::sin(p_rot) * p_scale.x;
+	const real_t cr = Math::cos(p_rot);
+	const real_t sr = Math::sin(p_rot);
+	columns[0][0] = cr * p_scale.x;
+	columns[0][1] = sr * p_scale.x;
+	if (p_skew == 0) {
+		columns[1][0] = -sr * p_scale.y;
+		columns[1][1] = cr * p_scale.y;
+	} else {
+		const real_t rot_skew = p_rot + p_skew;
+		columns[1][0] = -Math::sin(rot_skew) * p_scale.y;
+		columns[1][1] = Math::cos(rot_skew) * p_scale.y;
+	}
 	columns[2] = p_pos;
 }
 
@@ -190,8 +217,12 @@ bool Transform2D::is_finite() const {
 }
 
 Transform2D Transform2D::looking_at(const Vector2 &p_target) const {
-	Transform2D return_trans = Transform2D(get_rotation(), get_origin());
 	Vector2 target_position = affine_inverse().xform(p_target);
+	const real_t rot = get_rotation() + (target_position * get_scale()).angle();
+	if (likely(Math::is_finite(rot))) {
+		return Transform2D(rot, get_origin());
+	}
+	Transform2D return_trans = Transform2D(get_rotation(), get_origin());
 	return_trans.set_rotation(return_trans.get_rotation() + (target_position * get_scale()).angle());
 	return return_trans;
 }
@@ -231,9 +262,7 @@ Transform2D Transform2D::scaled_local(const Size2 &p_scale) const {
 }
 
 Transform2D Transform2D::untranslated() const {
-	Transform2D copy = *this;
-	copy.columns[2] = Vector2();
-	return copy;
+	return Transform2D(columns[0], columns[1], Vector2());
 }
 
 Transform2D Transform2D::translated(const Vector2 &p_offset) const {
@@ -248,12 +277,22 @@ Transform2D Transform2D::translated_local(const Vector2 &p_offset) const {
 
 Transform2D Transform2D::rotated(real_t p_angle) const {
 	// Equivalent to left multiplication
-	return Transform2D(p_angle, Vector2()) * (*this);
+	const real_t cr = Math::cos(p_angle);
+	const real_t sr = Math::sin(p_angle);
+	return Transform2D(
+			Vector2(cr * columns[0].x - sr * columns[0].y, sr * columns[0].x + cr * columns[0].y),
+			Vector2(cr * columns[1].x - sr * columns[1].y, sr * columns[1].x + cr * columns[1].y),
+			Vector2(cr * columns[2].x - sr * columns[2].y, sr * columns[2].x + cr * columns[2].y));
 }
 
 Transform2D Transform2D::rotated_local(real_t p_angle) const {
 	// Equivalent to right multiplication
-	return (*this) * Transform2D(p_angle, Vector2()); // Could be optimized, because origin transform can be skipped.
+	const real_t cr = Math::cos(p_angle);
+	const real_t sr = Math::sin(p_angle);
+	return Transform2D(
+			Vector2(columns[0].x * cr + columns[1].x * sr, columns[0].y * cr + columns[1].y * sr),
+			Vector2(columns[1].x * cr - columns[0].x * sr, columns[1].y * cr - columns[0].y * sr),
+			columns[2]);
 }
 
 real_t Transform2D::determinant() const {

@@ -134,18 +134,21 @@ void ChainIK3DGizmoPlugin::get_joints_mesh(Skeleton3D *p_skeleton, ChainIK3D *p_
 
 	PackedInt32Array bones;
 	PackedFloat32Array weights;
-	bones.resize(4);
-	weights.resize(4);
+	ERR_FAIL_COND(bones.resize(4) != OK || weights.resize(4) != OK);
+	int32_t *bones_ptr = bones.ptrw();
+	float *weights_ptr = weights.ptrw();
 	for (int i = 0; i < 4; i++) {
-		bones.write[i] = 0;
-		weights.write[i] = 0;
+		bones_ptr[i] = 0;
+		weights_ptr[i] = 0;
 	}
-	weights.write[0] = 1;
+	weights_ptr[0] = 1;
 
-	for (int i = 0; i < p_ik->get_setting_count(); i++) {
+	const int setting_count = p_ik->get_setting_count();
+	for (int i = 0; i < setting_count; i++) {
 		int current_bone = -1;
 		int prev_bone = -1;
-		int joint_end = p_ik->get_joint_count(i) - 1;
+		const int joint_count = p_ik->get_joint_count(i);
+		int joint_end = joint_count - 1;
 		float prev_length = INFINITY;
 		bool is_extended = p_ik->is_end_bone_extended(i) && p_ik->get_end_bone_length(i) > 0;
 		Transform3D anc_global_pose = p_ik->get_chain_root_global_rest(i);
@@ -156,17 +159,17 @@ void ChainIK3DGizmoPlugin::get_joints_mesh(Skeleton3D *p_skeleton, ChainIK3D *p_
 				Transform3D parent_global_pose = p_skeleton->get_bone_global_rest(prev_bone);
 				Vector3 bone_vector = p_ik->get_bone_vector(i, prev_joint);
 				float current_length = bone_vector.length();
-				Vector3 center = parent_global_pose.translated_local(bone_vector).origin;
+				Vector3 center = parent_global_pose.xform(bone_vector);
 				draw_line(surface_tool, parent_global_pose.origin, center, bone_color);
 
 				if (it_ik) {
 					// Draw rotation axis vector if not ROTATION_AXIS_ALL.
-					if (j != joint_end || (j == joint_end && is_extended)) {
+					if (j != joint_end || is_extended) {
 						SkeletonModifier3D::RotationAxis rotation_axis = it_ik->get_joint_rotation_axis(i, j);
 						if (rotation_axis != SkeletonModifier3D::ROTATION_AXIS_ALL) {
 							Vector3 axis_vector = it_ik->get_joint_rotation_axis_vector(i, j);
 							if (!axis_vector.is_zero_approx()) {
-								float rot_axis_length = bone_vector.length() * 0.2; // Use 20% of the bone length for the rotation axis vector.
+								float rot_axis_length = current_length * 0.2;
 								Vector3 axis = parent_global_pose.basis.xform(axis_vector.normalized()) * rot_axis_length;
 								draw_line(surface_tool, center - axis, center + axis, bone_color);
 							}
@@ -211,7 +214,7 @@ void ChainIK3DGizmoPlugin::get_joints_mesh(Skeleton3D *p_skeleton, ChainIK3D *p_
 				bones.write[0] = current_bone;
 				surface_tool->set_bones(bones);
 				surface_tool->set_weights(weights);
-				Vector3 center = current_global_pose.translated_local(bone_vector).origin;
+				Vector3 center = current_global_pose.xform(bone_vector);
 				draw_line(surface_tool, current_global_pose.origin, center, bone_color);
 
 				if (it_ik) {
@@ -243,8 +246,7 @@ void ChainIK3DGizmoPlugin::get_joints_mesh(Skeleton3D *p_skeleton, ChainIK3D *p_
 				surface_tool->set_weights(weights);
 				if (j == 0) {
 					// Check if the next bone exists.
-					int count = p_ik->get_joint_count(i);
-					if (count < 2) {
+					if (joint_count < 2) {
 						continue;
 					}
 					if (it_ik) {

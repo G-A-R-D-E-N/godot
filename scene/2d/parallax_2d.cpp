@@ -86,7 +86,8 @@ void Parallax2D::_validate_property(PropertyInfo &p_property) const {
 
 void Parallax2D::_camera_moved(const Transform2D &p_transform, const Point2 &p_screen_offset, const Point2 &p_adj_screen_pos) {
 	if (!ignore_camera_scroll) {
-		if (get_viewport() && get_viewport()->is_snap_2d_transforms_to_pixel_enabled()) {
+		Viewport *vp = get_viewport();
+		if (vp && vp->is_snap_2d_transforms_to_pixel_enabled()) {
 			Size2 vps = get_viewport_rect().size;
 			Vector2 offset;
 			offset.x = ((int)vps.width % 2) ? 0.0 : 0.5;
@@ -112,25 +113,28 @@ void Parallax2D::_update_scroll() {
 	if (!Engine::get_singleton()->is_editor_hint()) {
 		Size2 vps = get_viewport_rect().size;
 
-		if (limit_begin.x <= limit_end.x - vps.x) {
-			scroll_ofs.x = CLAMP(scroll_ofs.x, limit_begin.x, limit_end.x - vps.x);
+		const real_t max_x = limit_end.x - vps.x;
+		if (limit_begin.x <= max_x) {
+			scroll_ofs.x = CLAMP(scroll_ofs.x, limit_begin.x, max_x);
 		}
-		if (limit_begin.y <= limit_end.y - vps.y) {
-			scroll_ofs.y = CLAMP(scroll_ofs.y, limit_begin.y, limit_end.y - vps.y);
+		const real_t max_y = limit_end.y - vps.y;
+		if (limit_begin.y <= max_y) {
+			scroll_ofs.y = CLAMP(scroll_ofs.y, limit_begin.y, max_y);
 		}
 	}
 
 	scroll_ofs *= scroll_scale;
 
+	const Vector2 cur_scale = (repeat_size.x || repeat_size.y) ? get_scale() : Vector2();
 	if (repeat_size.x) {
-		real_t mod = Math::fposmod(scroll_ofs.x - scroll_offset.x, repeat_size.x * get_scale().x);
+		real_t mod = Math::fposmod(scroll_ofs.x - scroll_offset.x, repeat_size.x * cur_scale.x);
 		scroll_ofs.x = screen_offset.x - mod;
 	} else {
 		scroll_ofs.x = screen_offset.x + scroll_offset.x - scroll_ofs.x;
 	}
 
 	if (repeat_size.y) {
-		real_t mod = Math::fposmod(scroll_ofs.y - scroll_offset.y, repeat_size.y * get_scale().y);
+		real_t mod = Math::fposmod(scroll_ofs.y - scroll_offset.y, repeat_size.y * cur_scale.y);
 		scroll_ofs.y = screen_offset.y - mod;
 	} else {
 		scroll_ofs.y = screen_offset.y + scroll_offset.y - scroll_ofs.y;
@@ -148,8 +152,10 @@ void Parallax2D::_update_repeat() {
 		return;
 	}
 
-	RenderingServer::get_singleton()->canvas_set_item_repeat(get_canvas_item(), repeat_size, repeat_times);
-	RenderingServer::get_singleton()->canvas_item_set_interpolated(get_canvas_item(), false);
+	RenderingServer *rs = RenderingServer::get_singleton();
+	const RID ci = get_canvas_item();
+	rs->canvas_set_item_repeat(ci, repeat_size, repeat_times);
+	rs->canvas_item_set_interpolated(ci, false);
 }
 
 void Parallax2D::set_scroll_scale(const Size2 &p_scale) {

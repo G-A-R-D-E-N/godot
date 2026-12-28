@@ -31,14 +31,16 @@
 #include "navigation_region_3d_gizmo_plugin.h"
 
 #include "core/math/random_pcg.h"
+#include "core/templates/local_vector.h"
 #include "scene/3d/navigation/navigation_region_3d.h"
 #include "servers/navigation_3d/navigation_server_3d.h"
 
 NavigationRegion3DGizmoPlugin::NavigationRegion3DGizmoPlugin() {
-	create_material("face_material", NavigationServer3D::get_singleton()->get_debug_navigation_geometry_face_color(), false, false, true);
-	create_material("face_material_disabled", NavigationServer3D::get_singleton()->get_debug_navigation_geometry_face_disabled_color(), false, false, true);
-	create_material("edge_material", NavigationServer3D::get_singleton()->get_debug_navigation_geometry_edge_color());
-	create_material("edge_material_disabled", NavigationServer3D::get_singleton()->get_debug_navigation_geometry_edge_disabled_color());
+	NavigationServer3D *ns = NavigationServer3D::get_singleton();
+	create_material("face_material", ns->get_debug_navigation_geometry_face_color(), false, false, true);
+	create_material("face_material_disabled", ns->get_debug_navigation_geometry_face_disabled_color(), false, false, true);
+	create_material("edge_material", ns->get_debug_navigation_geometry_edge_color());
+	create_material("edge_material_disabled", ns->get_debug_navigation_geometry_edge_disabled_color());
 
 	Color baking_aabb_material_color = Color(0.8, 0.5, 0.7);
 	baking_aabb_material_color.a = 0.1;
@@ -66,20 +68,22 @@ void NavigationRegion3DGizmoPlugin::redraw(EditorNode3DGizmo *p_gizmo) {
 		return;
 	}
 
-	AABB baking_aabb = navigationmesh->get_filter_baking_aabb();
-	if (baking_aabb.has_volume()) {
-		Vector3 baking_aabb_offset = navigationmesh->get_filter_baking_aabb_offset();
-
-		if (p_gizmo->is_selected()) {
+	const bool selected = p_gizmo->is_selected();
+	if (selected) {
+		AABB baking_aabb = navigationmesh->get_filter_baking_aabb();
+		if (baking_aabb.has_volume()) {
+			Vector3 baking_aabb_offset = navigationmesh->get_filter_baking_aabb_offset();
 			Ref<Material> material = get_material("baking_aabb_material", p_gizmo);
 			p_gizmo->add_solid_box(material, baking_aabb.get_size(), baking_aabb.get_center() + baking_aabb_offset);
 		}
 	}
 
+	const int polygon_count = navigationmesh->get_polygon_count();
 	Vector<Vector3> vertices = navigationmesh->get_vertices();
 	const Vector3 *vr = vertices.ptr();
-	List<Face3> faces;
-	for (int i = 0; i < navigationmesh->get_polygon_count(); i++) {
+	LocalVector<Face3> faces;
+	faces.reserve(polygon_count);
+	for (int i = 0; i < polygon_count; i++) {
 		Vector<int> p = navigationmesh->get_polygon(i);
 
 		for (int j = 2; j < p.size(); j++) {
@@ -97,8 +101,10 @@ void NavigationRegion3DGizmoPlugin::redraw(EditorNode3DGizmo *p_gizmo) {
 	}
 
 	HashMap<_EdgeKey, bool, _EdgeKey> edge_map;
+	edge_map.reserve(faces.size() * 2);
 	Vector<Vector3> tmeshfaces;
 	tmeshfaces.resize(faces.size() * 3);
+	uint32_t border_edges = 0;
 
 	{
 		Vector3 *tw = tmeshfaces.ptrw();
@@ -114,18 +120,22 @@ void NavigationRegion3DGizmoPlugin::redraw(EditorNode3DGizmo *p_gizmo) {
 					SWAP(ek.from, ek.to);
 				}
 
-				HashMap<_EdgeKey, bool, _EdgeKey>::Iterator F = edge_map.find(ek);
+				bool *edge_ptr = edge_map.getptr(ek);
 
-				if (F) {
-					F->value = false;
-
+				if (edge_ptr) {
+					if (*edge_ptr) {
+						*edge_ptr = false;
+						border_edges--;
+					}
 				} else {
-					edge_map[ek] = true;
+					edge_map.insert(ek, true);
+					border_edges++;
 				}
 			}
 		}
 	}
 	Vector<Vector3> lines;
+	lines.reserve(border_edges * 2);
 
 	for (const KeyValue<_EdgeKey, bool> &E : edge_map) {
 		if (E.value) {
@@ -141,7 +151,6 @@ void NavigationRegion3DGizmoPlugin::redraw(EditorNode3DGizmo *p_gizmo) {
 	p_gizmo->add_collision_segments(lines);
 
 	Ref<ArrayMesh> debug_mesh = Ref<ArrayMesh>(memnew(ArrayMesh));
-	int polygon_count = navigationmesh->get_polygon_count();
 
 	// build geometry face surface
 	Vector<Vector3> face_vertex_array;
@@ -160,10 +169,11 @@ void NavigationRegion3DGizmoPlugin::redraw(EditorNode3DGizmo *p_gizmo) {
 	face_mesh_array[Mesh::ARRAY_VERTEX] = face_vertex_array;
 
 	// if enabled add vertex colors to colorize each face individually
+	NavigationServer3D *ns = NavigationServer3D::get_singleton();
 	RandomPCG rand;
-	bool enabled_geometry_face_random_color = NavigationServer3D::get_singleton()->get_debug_navigation_enable_geometry_face_random_color();
+	bool enabled_geometry_face_random_color = ns->get_debug_navigation_enable_geometry_face_random_color();
 	if (enabled_geometry_face_random_color) {
-		Color debug_navigation_geometry_face_color = NavigationServer3D::get_singleton()->get_debug_navigation_geometry_face_color();
+		Color debug_navigation_geometry_face_color = ns->get_debug_navigation_geometry_face_color();
 		Color polygon_color = debug_navigation_geometry_face_color;
 
 		Vector<Color> face_color_array;
@@ -183,25 +193,18 @@ void NavigationRegion3DGizmoPlugin::redraw(EditorNode3DGizmo *p_gizmo) {
 
 	debug_mesh->add_surface_from_arrays(Mesh::PRIMITIVE_TRIANGLES, face_mesh_array);
 
-	const String face_material_name = navigationregion->is_enabled() ? "face_material" : "face_material_disabled";
+	const bool enabled = navigationregion->is_enabled();
+	const String face_material_name = enabled ? "face_material" : "face_material_disabled";
 	Ref<StandardMaterial3D> face_material = get_material(face_material_name, p_gizmo);
-	if (navigationregion->is_enabled()) {
-		Color mat_color = NavigationServer3D::get_singleton()->get_debug_navigation_geometry_face_color();
-		if (!p_gizmo->is_selected()) {
-			mat_color.a *= 0.3;
-		}
-		face_material->set_albedo(mat_color);
-	} else {
-		Color mat_color = NavigationServer3D::get_singleton()->get_debug_navigation_geometry_face_disabled_color();
-		if (!p_gizmo->is_selected()) {
-			mat_color.a *= 0.3;
-		}
-		face_material->set_albedo(mat_color);
+	Color face_color = enabled ? ns->get_debug_navigation_geometry_face_color() : ns->get_debug_navigation_geometry_face_disabled_color();
+	if (!selected) {
+		face_color.a *= 0.3;
 	}
+	face_material->set_albedo(face_color);
 	p_gizmo->add_mesh(debug_mesh, face_material);
 
 	// if enabled build geometry edge line surface
-	bool enabled_edge_lines = NavigationServer3D::get_singleton()->get_debug_navigation_enable_edge_lines();
+	bool enabled_edge_lines = ns->get_debug_navigation_enable_edge_lines();
 	if (enabled_edge_lines) {
 		Vector<Vector3> line_vertex_array;
 		line_vertex_array.resize(polygon_count * 6);
@@ -217,21 +220,13 @@ void NavigationRegion3DGizmoPlugin::redraw(EditorNode3DGizmo *p_gizmo) {
 			line_vertex_array.push_back(vertices[polygon[0]]);
 		}
 
-		const String line_material_name = navigationregion->is_enabled() ? "edge_material" : "edge_material_disabled";
+		const String line_material_name = enabled ? "edge_material" : "edge_material_disabled";
 		Ref<StandardMaterial3D> line_material = get_material(line_material_name, p_gizmo);
-		if (navigationregion->is_enabled()) {
-			Color mat_color = NavigationServer3D::get_singleton()->get_debug_navigation_geometry_edge_color();
-			if (!p_gizmo->is_selected()) {
-				mat_color.a *= 0.3;
-			}
-			line_material->set_albedo(mat_color);
-		} else {
-			Color mat_color = NavigationServer3D::get_singleton()->get_debug_navigation_geometry_edge_disabled_color();
-			if (!p_gizmo->is_selected()) {
-				mat_color.a *= 0.3;
-			}
-			line_material->set_albedo(mat_color);
+		Color line_color = enabled ? ns->get_debug_navigation_geometry_edge_color() : ns->get_debug_navigation_geometry_edge_disabled_color();
+		if (!selected) {
+			line_color.a *= 0.3;
 		}
+		line_material->set_albedo(line_color);
 		p_gizmo->add_lines(line_vertex_array, line_material);
 	}
 }

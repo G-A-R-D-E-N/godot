@@ -30,6 +30,8 @@
 
 #include "editor_variant_type_selectors.h"
 
+#include "core/templates/pair.h"
+
 struct CompareVariantTypeNames {
 	bool operator()(const String &p_lhs, const String &p_rhs) const {
 		// Variant type names should not be empty, but just in case.
@@ -45,12 +47,17 @@ struct CompareVariantTypeNames {
 
 		return p_lhs < p_rhs;
 	}
+
+	bool operator()(const Pair<String, Variant::Type> &p_lhs, const Pair<String, Variant::Type> &p_rhs) const {
+		return (*this)(p_lhs.first, p_rhs.first);
+	}
 };
 
 // EditorVariantTypeOptionButton
 
 void EditorVariantTypeOptionButton::_update_menu_icons() {
-	for (int i = 0; i < get_item_count(); i++) {
+	const int item_count = get_item_count();
+	for (int i = 0; i < item_count; i++) {
 		const Variant::Type type = Variant::Type(get_item_id(i));
 		const String &type_name = Variant::get_type_name(type);
 		set_item_icon(i, get_editor_theme_icon(type_name));
@@ -78,28 +85,24 @@ Variant::Type EditorVariantTypeOptionButton::get_selected_type() const {
 }
 
 void EditorVariantTypeOptionButton::populate(const LocalVector<Variant::Type> &p_disabled_types, const HashMap<Variant::Type, String> &p_renames) {
-	LocalVector<String> names;
-	HashMap<String, Variant::Type> name_to_type;
-	names.reserve(Variant::VARIANT_MAX);
-	name_to_type.reserve(Variant::VARIANT_MAX);
+	LocalVector<Pair<String, Variant::Type>> entries;
+	entries.reserve(Variant::VARIANT_MAX);
 
 	for (int i = 0; i < Variant::VARIANT_MAX; i++) {
 		const Variant::Type type = Variant::Type(i);
 
-		if (p_disabled_types.has(type) || type == Variant::RID || type == Variant::CALLABLE || type == Variant::SIGNAL) {
+		if (type == Variant::RID || type == Variant::CALLABLE || type == Variant::SIGNAL || p_disabled_types.has(type)) {
 			continue;
 		}
 
-		const String &type_name = Variant::get_type_name(type);
-		const String &display_name = p_renames.has(type) ? p_renames[type] : type_name;
-		names.push_back(display_name);
-		name_to_type[display_name] = type;
+		const String *renamed = p_renames.getptr(type);
+		entries.push_back(Pair<String, Variant::Type>(renamed ? *renamed : Variant::get_type_name(type), type));
 	}
 
-	names.sort_custom<CompareVariantTypeNames>();
+	entries.sort_custom<CompareVariantTypeNames>();
 
-	for (const String &name : names) {
-		add_item(name, name_to_type[name]);
+	for (const Pair<String, Variant::Type> &entry : entries) {
+		add_item(entry.first, entry.second);
 	}
 
 	_update_menu_icons();
@@ -114,8 +117,8 @@ void EditorVariantTypePopupMenu::_populate() {
 		add_separator();
 	}
 
-	LocalVector<String> names;
-	names.reserve(Variant::VARIANT_MAX);
+	LocalVector<Pair<String, Variant::Type>> entries;
+	entries.reserve(Variant::VARIANT_MAX);
 
 	for (int i = 0; i < Variant::VARIANT_MAX; i++) {
 		const Variant::Type type = Variant::Type(i);
@@ -124,13 +127,13 @@ void EditorVariantTypePopupMenu::_populate() {
 			continue;
 		}
 
-		names.push_back(Variant::get_type_name(type));
+		entries.push_back(Pair<String, Variant::Type>(Variant::get_type_name(type), type));
 	}
 
-	names.sort_custom<CompareVariantTypeNames>();
+	entries.sort_custom<CompareVariantTypeNames>();
 
-	for (const String &name : names) {
-		add_item(name, Variant::get_type_by_name(name));
+	for (const Pair<String, Variant::Type> &entry : entries) {
+		add_item(entry.first, entry.second);
 	}
 }
 
@@ -139,7 +142,8 @@ void EditorVariantTypePopupMenu::_update_menu_icons() {
 		set_item_icon(get_item_index(Variant::VARIANT_MAX), get_editor_theme_icon(SNAME("Remove")));
 	}
 
-	for (int i = 0; i < get_item_count(); i++) {
+	const int item_count = get_item_count();
+	for (int i = 0; i < item_count; i++) {
 		int id = get_item_id(i);
 
 		// Skip the Remove Item option and the separator without hardcoding the index.

@@ -55,19 +55,19 @@ void GLTFSkeleton::_bind_methods() {
 }
 
 Vector<GLTFNodeIndex> GLTFSkeleton::get_joints() {
-	return Vector<GLTFNodeIndex>(joints);
+	return joints;
 }
 
 void GLTFSkeleton::set_joints(const Vector<GLTFNodeIndex> &p_joints) {
-	joints = Vector<GLTFNodeIndex>(p_joints);
+	joints = p_joints;
 }
 
 Vector<GLTFNodeIndex> GLTFSkeleton::get_roots() {
-	return Vector<GLTFNodeIndex>(roots);
+	return roots;
 }
 
 void GLTFSkeleton::set_roots(const Vector<GLTFNodeIndex> &p_roots) {
-	roots = Vector<GLTFNodeIndex>(p_roots);
+	roots = p_roots;
 }
 
 Skeleton3D *GLTFSkeleton::get_godot_skeleton() {

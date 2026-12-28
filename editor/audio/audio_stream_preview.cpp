@@ -58,11 +58,12 @@ float AudioStreamPreview::get_max(float p_time, float p_time_next) const {
 		time_to = time_from + 1;
 	}
 
-	uint8_t vmax = 0;
+	const uint8_t *preview_ptr = preview.ptr();
+	uint8_t vmax = preview_ptr[time_from * 2 + 1];
 
-	for (int i = time_from; i < time_to; i++) {
-		uint8_t v = preview[i * 2 + 1];
-		if (i == 0 || v > vmax) {
+	for (int i = time_from + 1; i < time_to; i++) {
+		uint8_t v = preview_ptr[i * 2 + 1];
+		if (v > vmax) {
 			vmax = v;
 		}
 	}
@@ -89,11 +90,12 @@ float AudioStreamPreview::get_min(float p_time, float p_time_next) const {
 		time_to = time_from + 1;
 	}
 
-	uint8_t vmin = 255;
+	const uint8_t *preview_ptr = preview.ptr();
+	uint8_t vmin = preview_ptr[time_from * 2];
 
-	for (int i = time_from; i < time_to; i++) {
-		uint8_t v = preview[i * 2];
-		if (i == 0 || v < vmin) {
+	for (int i = time_from + 1; i < time_to; i++) {
+		uint8_t v = preview_ptr[i * 2];
+		if (v < vmin) {
 			vmin = v;
 		}
 	}
@@ -117,28 +119,34 @@ void AudioStreamPreviewGenerator::_preview_thread(void *p_preview) {
 	Preview *preview = static_cast<Preview *>(p_preview);
 
 	float muxbuff_chunk_s = 0.25;
+	const float mix_rate = AudioServer::get_singleton()->get_mix_rate();
 
-	int mixbuff_chunk_frames = AudioServer::get_singleton()->get_mix_rate() * muxbuff_chunk_s;
+	int mixbuff_chunk_frames = mix_rate * muxbuff_chunk_s;
 
 	LocalVector<AudioFrame> mix_chunk;
 	mix_chunk.resize(mixbuff_chunk_frames);
+	AudioFrame *mix_ptr = mix_chunk.ptr();
 
-	int frames_total = AudioServer::get_singleton()->get_mix_rate() * preview->preview->length;
+	int frames_total = mix_rate * preview->preview->length;
 	int frames_todo = frames_total;
 
 	const uint64_t update_interval_usec = 16000; // Roughly 60 Hz.
 	uint64_t time_accum_usec = 0;
-	uint64_t last_time_usec = OS::get_singleton()->get_ticks_usec();
+	OS *os = OS::get_singleton();
+	uint64_t last_time_usec = os->get_ticks_usec();
+
+	uint8_t *preview_w = preview->preview->preview.ptr();
+	const uint64_t preview_samples = preview->preview->preview.size() / 2;
 
 	preview->playback->start();
 
 	while (frames_todo) {
-		int ofs_write = uint64_t(frames_total - frames_todo) * uint64_t(preview->preview->preview.size() / 2) / uint64_t(frames_total);
+		int ofs_write = uint64_t(frames_total - frames_todo) * preview_samples / uint64_t(frames_total);
 		int to_read = MIN(frames_todo, mixbuff_chunk_frames);
-		int to_write = uint64_t(to_read) * uint64_t(preview->preview->preview.size() / 2) / uint64_t(frames_total);
-		to_write = MIN(to_write, int(preview->preview->preview.size() / 2) - ofs_write);
+		int to_write = uint64_t(to_read) * preview_samples / uint64_t(frames_total);
+		to_write = MIN(to_write, int(preview_samples) - ofs_write);
 
-		preview->playback->mix(mix_chunk.ptr(), 1.0, to_read);
+		preview->playback->mix(mix_ptr, 1.0, to_read);
 
 		for (int i = 0; i < to_write; i++) {
 			float max = -1000;
@@ -152,23 +160,24 @@ void AudioStreamPreviewGenerator::_preview_thread(void *p_preview) {
 			}
 
 			for (int j = from; j < to; j++) {
-				max = MAX(max, mix_chunk[j].left);
-				max = MAX(max, mix_chunk[j].right);
+				const AudioFrame &frame = mix_ptr[j];
+				max = MAX(max, frame.left);
+				max = MAX(max, frame.right);
 
-				min = MIN(min, mix_chunk[j].left);
-				min = MIN(min, mix_chunk[j].right);
+				min = MIN(min, frame.left);
+				min = MIN(min, frame.right);
 			}
 
 			uint8_t pfrom = CLAMP((min * 0.5 + 0.5) * 255, 0, 255);
 			uint8_t pto = CLAMP((max * 0.5 + 0.5) * 255, 0, 255);
 
-			preview->preview->preview[(ofs_write + i) * 2 + 0] = pfrom;
-			preview->preview->preview[(ofs_write + i) * 2 + 1] = pto;
+			preview_w[(ofs_write + i) * 2 + 0] = pfrom;
+			preview_w[(ofs_write + i) * 2 + 1] = pto;
 		}
 
 		frames_todo -= to_read;
 
-		uint64_t new_time_usec = OS::get_singleton()->get_ticks_usec();
+		uint64_t new_time_usec = os->get_ticks_usec();
 		time_accum_usec += new_time_usec - last_time_usec;
 		last_time_usec = new_time_usec;
 		if (time_accum_usec >= update_interval_usec) {
@@ -189,19 +198,18 @@ void AudioStreamPreviewGenerator::_preview_thread(void *p_preview) {
 Ref<AudioStreamPreview> AudioStreamPreviewGenerator::generate_preview(const Ref<AudioStream> &p_stream) {
 	ERR_FAIL_COND_V(p_stream.is_null(), Ref<AudioStreamPreview>());
 
-	if (previews.has(p_stream->get_instance_id())) {
-		return previews[p_stream->get_instance_id()].preview;
+	const ObjectID id = p_stream->get_instance_id();
+	if (Preview *existing = previews.getptr(id)) {
+		return existing->preview;
 	}
 
 	//no preview exists
 
-	previews[p_stream->get_instance_id()] = Preview();
-
-	Preview *preview = &previews[p_stream->get_instance_id()];
+	Preview *preview = &previews.insert(id, Preview())->value;
 	preview->base_stream = p_stream;
 	preview->playback = preview->base_stream->instantiate_playback();
 	preview->generating.set();
-	preview->id = p_stream->get_instance_id();
+	preview->id = id;
 
 	float len_s = preview->base_stream->get_length();
 	if (len_s == 0) {
@@ -209,16 +217,14 @@ Ref<AudioStreamPreview> AudioStreamPreviewGenerator::generate_preview(const Ref<
 	}
 
 	int frames = AudioServer::get_singleton()->get_mix_rate() * len_s;
-
-	LocalVector<uint8_t> maxmin;
 	int pw = frames / 20;
-	maxmin.resize(pw * 2);
-	for (int i = 0; i < pw * 2; i++) {
-		maxmin[i] = 127;
-	}
+	const int preview_bytes = pw * 2;
 
 	preview->preview.instantiate();
-	preview->preview->preview = maxmin;
+	preview->preview->preview.resize(preview_bytes);
+	if (preview_bytes > 0) {
+		memset(preview->preview->preview.ptr(), 127, preview_bytes);
+	}
 	preview->preview->length = len_s;
 
 	if (preview->playback.is_valid()) {
@@ -239,12 +245,13 @@ AudioStreamPreviewGenerator *AudioStreamPreviewGenerator::singleton = nullptr;
 void AudioStreamPreviewGenerator::_notification(int p_what) {
 	switch (p_what) {
 		case NOTIFICATION_PROCESS: {
-			List<ObjectID> to_erase;
+			LocalVector<ObjectID> to_erase;
+			WorkerThreadPool *wtp = WorkerThreadPool::get_singleton();
 			for (KeyValue<ObjectID, Preview> &E : previews) {
 				if (!E.value.generating.is_set()) {
 					if (E.value.task_id != WorkerThreadPool::INVALID_TASK_ID) {
-						if (WorkerThreadPool::get_singleton()->is_task_completed(E.value.task_id)) {
-							WorkerThreadPool::get_singleton()->wait_for_task_completion(E.value.task_id);
+						if (wtp->is_task_completed(E.value.task_id)) {
+							wtp->wait_for_task_completion(E.value.task_id);
 							E.value.task_id = WorkerThreadPool::INVALID_TASK_ID;
 						}
 					} else if (!ObjectDB::get_instance(E.key)) { //no longer in use, get rid of preview
@@ -253,9 +260,8 @@ void AudioStreamPreviewGenerator::_notification(int p_what) {
 				}
 			}
 
-			while (to_erase.front()) {
-				previews.erase(to_erase.front()->get());
-				to_erase.pop_front();
+			for (const ObjectID &id : to_erase) {
+				previews.erase(id);
 			}
 		} break;
 	}
@@ -267,9 +273,10 @@ AudioStreamPreviewGenerator::AudioStreamPreviewGenerator() {
 }
 
 AudioStreamPreviewGenerator::~AudioStreamPreviewGenerator() {
+	WorkerThreadPool *wtp = WorkerThreadPool::get_singleton();
 	for (KeyValue<ObjectID, Preview> &E : previews) {
 		if (E.value.task_id != WorkerThreadPool::INVALID_TASK_ID) {
-			WorkerThreadPool::get_singleton()->wait_for_task_completion(E.value.task_id);
+			wtp->wait_for_task_completion(E.value.task_id);
 		}
 	}
 	previews.clear();

@@ -98,7 +98,8 @@ void PhysicalBone2D::_find_skeleton_parent() {
 }
 
 void PhysicalBone2D::_find_joint_child() {
-	for (int i = 0; i < get_child_count(); i++) {
+	const int child_count = get_child_count();
+	for (int i = 0; i < child_count; i++) {
 		Node *child_node = get_child(i);
 		Joint2D *potential_joint = Object::cast_to<Joint2D>(child_node);
 		if (potential_joint) {
@@ -158,9 +159,11 @@ void PhysicalBone2D::_start_physics_simulation() {
 	_position_at_bone2d();
 
 	// Apply the layers and masks.
-	PhysicsServer2D::get_singleton()->body_set_collision_layer(get_rid(), get_collision_layer());
-	PhysicsServer2D::get_singleton()->body_set_collision_mask(get_rid(), get_collision_mask());
-	PhysicsServer2D::get_singleton()->body_set_collision_priority(get_rid(), get_collision_priority());
+	PhysicsServer2D *ps = PhysicsServer2D::get_singleton();
+	const RID body_rid = get_rid();
+	ps->body_set_collision_layer(body_rid, get_collision_layer());
+	ps->body_set_collision_mask(body_rid, get_collision_mask());
+	ps->body_set_collision_priority(body_rid, get_collision_priority());
 
 	// Apply the correct mode.
 	_apply_body_mode();
@@ -177,10 +180,12 @@ void PhysicalBone2D::_stop_physics_simulation() {
 		_position_at_bone2d();
 
 		set_physics_process_internal(false);
-		PhysicsServer2D::get_singleton()->body_set_collision_layer(get_rid(), 0);
-		PhysicsServer2D::get_singleton()->body_set_collision_mask(get_rid(), 0);
-		PhysicsServer2D::get_singleton()->body_set_collision_priority(get_rid(), 1.0);
-		PhysicsServer2D::get_singleton()->body_set_mode(get_rid(), PS2DE::BodyMode::BODY_MODE_STATIC);
+		PhysicsServer2D *ps = PhysicsServer2D::get_singleton();
+		const RID body_rid = get_rid();
+		ps->body_set_collision_layer(body_rid, 0);
+		ps->body_set_collision_mask(body_rid, 0);
+		ps->body_set_collision_priority(body_rid, 1.0);
+		ps->body_set_mode(body_rid, PS2DE::BodyMode::BODY_MODE_STATIC);
 	}
 }
 
@@ -290,9 +295,11 @@ void PhysicalBone2D::_bind_methods() {
 
 PhysicalBone2D::PhysicalBone2D() {
 	// Stop the RigidBody from executing its force integration.
-	PhysicsServer2D::get_singleton()->body_set_collision_layer(get_rid(), 0);
-	PhysicsServer2D::get_singleton()->body_set_collision_mask(get_rid(), 0);
-	PhysicsServer2D::get_singleton()->body_set_mode(get_rid(), PS2DE::BodyMode::BODY_MODE_STATIC);
+	PhysicsServer2D *ps = PhysicsServer2D::get_singleton();
+	const RID body_rid = get_rid();
+	ps->body_set_collision_layer(body_rid, 0);
+	ps->body_set_collision_mask(body_rid, 0);
+	ps->body_set_mode(body_rid, PS2DE::BodyMode::BODY_MODE_STATIC);
 
 	child_joint = nullptr;
 }

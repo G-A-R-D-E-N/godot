@@ -1112,7 +1112,8 @@ void VisbufGeometryPool::drain_completed_builds(const CommitTarget &p_target) {
 		}
 		return;
 	}
-	LocalVector<AsyncBuildJob *> batch;
+	thread_local LocalVector<AsyncBuildJob *> batch;
+	batch.clear();
 	{
 		uint32_t kept = 0;
 		for (AsyncBuildJob *job : completed_jobs) {
@@ -1133,17 +1134,18 @@ void VisbufGeometryPool::drain_completed_builds(const CommitTarget &p_target) {
 		}
 		async_mutex.unlock();
 	}
-	const uint64_t batch_from_usec = OS::get_singleton()->get_ticks_usec();
-	for (uint32_t i = 0; i < batch.size(); i++) {
-		AsyncBuildJob *job = batch[i];
-		if (wtp && job->task_id != WorkerThreadPool::INVALID_TASK_ID) {
-			wtp->wait_for_task_completion(job->task_id);
-			job->task_id = WorkerThreadPool::INVALID_TASK_ID;
-		}
-		_finish_job(job, p_target);
-	}
 	if (!batch.is_empty()) {
-		const float batch_usec_per_job = float(OS::get_singleton()->get_ticks_usec() - batch_from_usec) / batch.size();
+		OS *os = OS::get_singleton();
+		const uint64_t batch_from_usec = os->get_ticks_usec();
+		for (uint32_t i = 0; i < batch.size(); i++) {
+			AsyncBuildJob *job = batch[i];
+			if (wtp && job->task_id != WorkerThreadPool::INVALID_TASK_ID) {
+				wtp->wait_for_task_completion(job->task_id);
+				job->task_id = WorkerThreadPool::INVALID_TASK_ID;
+			}
+			_finish_job(job, p_target);
+		}
+		const float batch_usec_per_job = float(os->get_ticks_usec() - batch_from_usec) / batch.size();
 		usec_per_job = MAX(Math::lerp(usec_per_job, batch_usec_per_job, 0.25f), 0.5f);
 	}
 }

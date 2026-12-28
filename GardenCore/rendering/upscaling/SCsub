@@ -1,0 +1,26 @@
+#!/usr/bin/env python
+from misc.utility.scons_hints import *
+
+import os
+
+Import("env")
+Import("env_modules")
+
+env_upscaling = env_modules.Clone()
+
+upscaling_sources = []
+env_upscaling.add_source_files(upscaling_sources, "*.cpp")
+lib_upscaling = env_upscaling.add_library("garden_upscaling", upscaling_sources)
+
+libs = list(env["LIBS"])
+inserted = False
+for i, item in enumerate(libs):
+    node = item[0] if isinstance(item, (list, tuple)) and item else item
+    base = os.path.basename(str(node))
+    if base.startswith(("libservers.", "servers.")):
+        libs.insert(i + 1, lib_upscaling)
+        inserted = True
+        break
+if not inserted:
+    libs.insert(0, lib_upscaling)
+env["LIBS"] = libs

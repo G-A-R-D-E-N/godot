@@ -58,7 +58,8 @@ Error ResourceSaverPNG::save_image(const String &p_path, const Ref<Image> &p_img
 	const uint8_t *reader = buffer.ptr();
 
 	file->store_buffer(reader, buffer.size());
-	if (file->get_error() != OK && file->get_error() != ERR_FILE_EOF) {
+	const Error file_err = file->get_error();
+	if (file_err != OK && file_err != ERR_FILE_EOF) {
 		return ERR_CANT_CREATE;
 	}
 
@@ -73,7 +74,7 @@ Vector<uint8_t> ResourceSaverPNG::save_image_to_buffer(const Ref<Image> &p_img, 
 }
 
 bool ResourceSaverPNG::recognize(const Ref<Resource> &p_resource) const {
-	return (p_resource.is_valid() && p_resource->is_class("ImageTexture"));
+	return (p_resource.is_valid() && Object::cast_to<ImageTexture>(p_resource.ptr()) != nullptr);
 }
 
 void ResourceSaverPNG::get_recognized_extensions(const Ref<Resource> &p_resource, List<String> *p_extensions) const {

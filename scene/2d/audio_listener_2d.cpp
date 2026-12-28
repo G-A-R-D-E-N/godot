@@ -34,7 +34,7 @@
 #include "scene/main/viewport.h"
 
 bool AudioListener2D::_set(const StringName &p_name, const Variant &p_value) {
-	if (p_name == "current") {
+	if (p_name == SNAME("current")) {
 		if (p_value.operator bool()) {
 			make_current();
 		} else {
@@ -47,7 +47,7 @@ bool AudioListener2D::_set(const StringName &p_name, const Variant &p_value) {
 }
 
 bool AudioListener2D::_get(const StringName &p_name, Variant &r_ret) const {
-	if (p_name == "current") {
+	if (p_name == SNAME("current")) {
 		if (is_part_of_edited_scene()) {
 			r_ret = current;
 		} else {
@@ -66,7 +66,7 @@ void AudioListener2D::_get_property_list(List<PropertyInfo> *p_list) const {
 void AudioListener2D::_notification(int p_what) {
 	switch (p_what) {
 		case NOTIFICATION_ENTER_TREE: {
-			if (!is_part_of_edited_scene() && current) {
+			if (current && !is_part_of_edited_scene()) {
 				make_current();
 			}
 		} break;

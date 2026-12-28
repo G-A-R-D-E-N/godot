@@ -46,7 +46,12 @@ void MIDIDriverWinMidi::read(HMIDIIN hMidiIn, UINT wMsg, DWORD_PTR dwInstance, D
 
 Error MIDIDriverWinMidi::open() {
 	int device_index = 0;
-	for (UINT i = 0; i < midiInGetNumDevs(); i++) {
+	const UINT num_devs = midiInGetNumDevs();
+	if (num_devs > 0) {
+		connected_sources.reserve(connected_sources.size() + num_devs);
+		connected_input_names.reserve(connected_input_names.size() + num_devs);
+	}
+	for (UINT i = 0; i < num_devs; i++) {
 		HMIDIIN midi_in;
 		MIDIINCAPS caps;
 
@@ -81,8 +86,7 @@ Error MIDIDriverWinMidi::open() {
 }
 
 void MIDIDriverWinMidi::close() {
-	for (int i = 0; i < connected_sources.size(); i++) {
-		HMIDIIN midi_in = connected_sources[i];
+	for (HMIDIIN midi_in : connected_sources.span()) {
 		midiInStop(midi_in);
 		midiInClose(midi_in);
 	}

@@ -43,9 +43,10 @@
 void TouchActionsPanel::_notification(int p_what) {
 	switch (p_what) {
 		case NOTIFICATION_ENTER_TREE: {
-			DisplayServer::get_singleton()->set_hardware_keyboard_connection_change_callback(callable_mp(this, &TouchActionsPanel::_hardware_keyboard_connected));
-			_hardware_keyboard_connected(DisplayServer::get_singleton()->has_hardware_keyboard());
-			DisplayServer::get_singleton()->connect("orientation_changed", callable_mp(this, &TouchActionsPanel::_screen_orientation_changed));
+			DisplayServer *ds = DisplayServer::get_singleton();
+			ds->set_hardware_keyboard_connection_change_callback(callable_mp(this, &TouchActionsPanel::_hardware_keyboard_connected));
+			_hardware_keyboard_connected(ds->has_hardware_keyboard());
+			ds->connect("orientation_changed", callable_mp(this, &TouchActionsPanel::_screen_orientation_changed));
 			if (!is_floating && !portrait_mode) {
 				get_parent()->move_child(this, embedded_panel_index);
 			}
@@ -107,18 +108,22 @@ void TouchActionsPanel::_screen_orientation_changed(int p_new_orientation) {
 	box->set_alignment(portrait_mode ? BoxContainer::ALIGNMENT_CENTER : BoxContainer::ALIGNMENT_BEGIN);
 	panel_pos_button->set_visible(!portrait_mode);
 	separator->set_color(portrait_mode ? Color(0, 0, 0, 0) : Color(0.5, 0.5, 0.5));
-	get_parent()->move_child(this, portrait_mode ? 1 : embedded_panel_index);
-	get_parent()->call("set_vertical", portrait_mode);
+	Node *parent = get_parent();
+	parent->move_child(this, portrait_mode ? 1 : embedded_panel_index);
+	parent->call("set_vertical", portrait_mode);
 }
 
 void TouchActionsPanel::_simulate_editor_shortcut(const String &p_shortcut_name) {
 	Ref<Shortcut> shortcut = ED_GET_SHORTCUT(p_shortcut_name);
 
-	if (shortcut.is_valid() && !shortcut->get_events().is_empty()) {
-		Ref<InputEventKey> event = shortcut->get_events()[0];
-		if (event.is_valid()) {
-			event->set_pressed(true);
-			Input::get_singleton()->parse_input_event(event);
+	if (shortcut.is_valid()) {
+		const Array events = shortcut->get_events();
+		if (!events.is_empty()) {
+			Ref<InputEventKey> event = events[0];
+			if (event.is_valid()) {
+				event->set_pressed(true);
+				Input::get_singleton()->parse_input_event(event);
+			}
 		}
 	}
 }
@@ -188,36 +193,43 @@ void TouchActionsPanel::_on_drag_handle_gui_input(const Ref<InputEvent> &p_event
 		return;
 	}
 	Ref<InputEventMouseButton> mouse_button_event = p_event;
-	if (mouse_button_event.is_valid() && mouse_button_event->get_button_index() == MouseButton::LEFT) {
-		if (mouse_button_event->is_pressed()) {
-			dragging = true;
-			drag_offset = mouse_button_event->get_position();
-		} else {
-			if (dragging) {
+	if (mouse_button_event.is_valid()) {
+		if (mouse_button_event->get_button_index() == MouseButton::LEFT) {
+			if (mouse_button_event->is_pressed()) {
+				dragging = true;
+				drag_offset = mouse_button_event->get_position();
+			} else if (dragging) {
 				dragging = false;
-				EditorSettings::get_singleton()->set(portrait_mode ? "_touch_actions_panel_portrait_pos" : "_touch_actions_panel_position", get_position());
-				EditorSettings::get_singleton()->save();
+				EditorSettings *es = EditorSettings::get_singleton();
+				es->set(portrait_mode ? "_touch_actions_panel_portrait_pos" : "_touch_actions_panel_position", get_position());
+				es->save();
 			}
 		}
+		return;
 	}
 
-	Ref<InputEventMouseMotion> mouse_motion_event = p_event;
-	if (dragging && mouse_motion_event.is_valid()) {
-		Vector2 new_position = get_position() + mouse_motion_event->get_relative();
-		const float margin = 15.0;
-		Vector2 parent_size = get_parent_area_size();
-		Vector2 panel_size = get_size();
-		new_position = new_position.clamp(Vector2(margin, margin), parent_size - panel_size - Vector2(margin, margin));
-		set_position(new_position);
+	if (dragging) {
+		Ref<InputEventMouseMotion> mouse_motion_event = p_event;
+		if (mouse_motion_event.is_valid()) {
+			Vector2 new_position = get_position() + mouse_motion_event->get_relative();
+			const float margin = 15.0;
+			const Vector2 margin_vec(margin, margin);
+			Vector2 parent_size = get_parent_area_size();
+			Vector2 panel_size = get_size();
+			new_position = new_position.clamp(margin_vec, parent_size - panel_size - margin_vec);
+			set_position(new_position);
+		}
 	}
 }
 
 void TouchActionsPanel::_switch_layout() {
-	box->set_vertical(!box->is_vertical());
+	const bool new_vertical = !box->is_vertical();
+	box->set_vertical(new_vertical);
 	reset_size();
 	queue_redraw();
-	EditorSettings::get_singleton()->set("_touch_actions_panel_vertical_layout", box->is_vertical());
-	EditorSettings::get_singleton()->save();
+	EditorSettings *es = EditorSettings::get_singleton();
+	es->set("_touch_actions_panel_vertical_layout", new_vertical);
+	es->save();
 }
 
 void TouchActionsPanel::_lock_panel_toggled(bool p_pressed) {
@@ -237,8 +249,9 @@ void TouchActionsPanel::_switch_embedded_panel_side() {
 		panel_pos_button->set_button_icon(get_editor_theme_icon(SNAME("ControlAlignRightWide")));
 	}
 	get_parent()->move_child(this, embedded_panel_index); // Parent is a hbox with only two children -- TouchActionsPanel and main Editor UI.
-	EditorSettings::get_singleton()->set("_touch_actions_panel_embed_index", embedded_panel_index);
-	EditorSettings::get_singleton()->save();
+	EditorSettings *es = EditorSettings::get_singleton();
+	es->set("_touch_actions_panel_embed_index", embedded_panel_index);
+	es->save();
 }
 
 TouchActionsPanel::TouchActionsPanel(bool p_floating) {

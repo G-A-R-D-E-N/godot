@@ -70,25 +70,25 @@ bool Window::_set(const StringName &p_name, const Variant &p_value) {
 
 	if (p_value.get_type() == Variant::NIL || (p_value.get_type() == Variant::OBJECT && (Object *)p_value == nullptr)) {
 		if (name.begins_with("theme_override_icons/")) {
-			String dname = name.get_slicec('/', 1);
-			if (theme_icon_override.has(dname)) {
-				theme_icon_override[dname]->disconnect_changed(callable_mp(this, &Window::_notify_theme_override_changed));
+			const StringName dname = name.get_slicec('/', 1);
+			if (auto it = theme_icon_override.find(dname)) {
+				it->value->disconnect_changed(callable_mp(this, &Window::_notify_theme_override_changed));
+				theme_icon_override.remove(it);
 			}
-			theme_icon_override.erase(dname);
 			_notify_theme_override_changed();
 		} else if (name.begins_with("theme_override_styles/")) {
-			String dname = name.get_slicec('/', 1);
-			if (theme_style_override.has(dname)) {
-				theme_style_override[dname]->disconnect_changed(callable_mp(this, &Window::_notify_theme_override_changed));
+			const StringName dname = name.get_slicec('/', 1);
+			if (auto it = theme_style_override.find(dname)) {
+				it->value->disconnect_changed(callable_mp(this, &Window::_notify_theme_override_changed));
+				theme_style_override.remove(it);
 			}
-			theme_style_override.erase(dname);
 			_notify_theme_override_changed();
 		} else if (name.begins_with("theme_override_fonts/")) {
-			String dname = name.get_slicec('/', 1);
-			if (theme_font_override.has(dname)) {
-				theme_font_override[dname]->disconnect_changed(callable_mp(this, &Window::_notify_theme_override_changed));
+			const StringName dname = name.get_slicec('/', 1);
+			if (auto it = theme_font_override.find(dname)) {
+				it->value->disconnect_changed(callable_mp(this, &Window::_notify_theme_override_changed));
+				theme_font_override.remove(it);
 			}
-			theme_font_override.erase(dname);
 			_notify_theme_override_changed();
 		} else if (name.begins_with("theme_override_font_sizes/")) {
 			String dname = name.get_slicec('/', 1);
@@ -103,11 +103,11 @@ bool Window::_set(const StringName &p_name, const Variant &p_value) {
 			theme_constant_override.erase(dname);
 			_notify_theme_override_changed();
 		} else if (name.begins_with("theme_override_sounds/")) {
-			String dname = name.get_slicec('/', 1);
-			if (theme_sound_override.has(dname)) {
-				theme_sound_override[dname]->disconnect_changed(callable_mp(this, &Window::_notify_theme_override_changed));
+			const StringName dname = name.get_slicec('/', 1);
+			if (auto it = theme_sound_override.find(dname)) {
+				it->value->disconnect_changed(callable_mp(this, &Window::_notify_theme_override_changed));
+				theme_sound_override.remove(it);
 			}
-			theme_sound_override.erase(dname);
 			_notify_theme_override_changed();
 		} else {
 			return false;
@@ -150,26 +150,26 @@ bool Window::_get(const StringName &p_name, Variant &r_ret) const {
 	}
 
 	if (sname.begins_with("theme_override_icons/")) {
-		String name = sname.get_slicec('/', 1);
-		r_ret = theme_icon_override.has(name) ? Variant(theme_icon_override[name]) : Variant();
+		const Ref<Texture2D> *val = theme_icon_override.getptr(StringName(sname.get_slicec('/', 1)));
+		r_ret = val ? Variant(*val) : Variant();
 	} else if (sname.begins_with("theme_override_styles/")) {
-		String name = sname.get_slicec('/', 1);
-		r_ret = theme_style_override.has(name) ? Variant(theme_style_override[name]) : Variant();
+		const Ref<StyleBox> *val = theme_style_override.getptr(StringName(sname.get_slicec('/', 1)));
+		r_ret = val ? Variant(*val) : Variant();
 	} else if (sname.begins_with("theme_override_fonts/")) {
-		String name = sname.get_slicec('/', 1);
-		r_ret = theme_font_override.has(name) ? Variant(theme_font_override[name]) : Variant();
+		const Ref<Font> *val = theme_font_override.getptr(StringName(sname.get_slicec('/', 1)));
+		r_ret = val ? Variant(*val) : Variant();
 	} else if (sname.begins_with("theme_override_font_sizes/")) {
-		String name = sname.get_slicec('/', 1);
-		r_ret = theme_font_size_override.has(name) ? Variant(theme_font_size_override[name]) : Variant();
+		const int *val = theme_font_size_override.getptr(StringName(sname.get_slicec('/', 1)));
+		r_ret = val ? Variant(*val) : Variant();
 	} else if (sname.begins_with("theme_override_colors/")) {
-		String name = sname.get_slicec('/', 1);
-		r_ret = theme_color_override.has(name) ? Variant(theme_color_override[name]) : Variant();
+		const Color *val = theme_color_override.getptr(StringName(sname.get_slicec('/', 1)));
+		r_ret = val ? Variant(*val) : Variant();
 	} else if (sname.begins_with("theme_override_constants/")) {
-		String name = sname.get_slicec('/', 1);
-		r_ret = theme_constant_override.has(name) ? Variant(theme_constant_override[name]) : Variant();
+		const int *val = theme_constant_override.getptr(StringName(sname.get_slicec('/', 1)));
+		r_ret = val ? Variant(*val) : Variant();
 	} else if (sname.begins_with("theme_override_sounds/")) {
-		String name = sname.get_slicec('/', 1);
-		r_ret = theme_sound_override.has(name) ? Variant(theme_sound_override[name]) : Variant();
+		const Ref<AudioStream> *val = theme_sound_override.getptr(StringName(sname.get_slicec('/', 1)));
+		r_ret = val ? Variant(*val) : Variant();
 	} else {
 		return false;
 	}
@@ -2713,8 +2713,10 @@ Ref<Texture2D> Window::get_theme_icon(const StringName &p_name, const StringName
 		}
 	}
 
-	if (theme_icon_cache.has(p_theme_type) && theme_icon_cache[p_theme_type].has(p_name)) {
-		return theme_icon_cache[p_theme_type][p_name];
+	if (const Theme::ThemeIconMap *type_cache = theme_icon_cache.getptr(p_theme_type)) {
+		if (const Ref<Texture2D> *cached = type_cache->getptr(p_name)) {
+			return *cached;
+		}
 	}
 
 	Vector<StringName> theme_types;
@@ -2737,8 +2739,10 @@ Ref<StyleBox> Window::get_theme_stylebox(const StringName &p_name, const StringN
 		}
 	}
 
-	if (theme_style_cache.has(p_theme_type) && theme_style_cache[p_theme_type].has(p_name)) {
-		return theme_style_cache[p_theme_type][p_name];
+	if (const Theme::ThemeStyleMap *type_cache = theme_style_cache.getptr(p_theme_type)) {
+		if (const Ref<StyleBox> *cached = type_cache->getptr(p_name)) {
+			return *cached;
+		}
 	}
 
 	Vector<StringName> theme_types;
@@ -2761,8 +2765,10 @@ Ref<Font> Window::get_theme_font(const StringName &p_name, const StringName &p_t
 		}
 	}
 
-	if (theme_font_cache.has(p_theme_type) && theme_font_cache[p_theme_type].has(p_name)) {
-		return theme_font_cache[p_theme_type][p_name];
+	if (const Theme::ThemeFontMap *type_cache = theme_font_cache.getptr(p_theme_type)) {
+		if (const Ref<Font> *cached = type_cache->getptr(p_name)) {
+			return *cached;
+		}
 	}
 
 	Vector<StringName> theme_types;
@@ -2785,8 +2791,10 @@ int Window::get_theme_font_size(const StringName &p_name, const StringName &p_th
 		}
 	}
 
-	if (theme_font_size_cache.has(p_theme_type) && theme_font_size_cache[p_theme_type].has(p_name)) {
-		return theme_font_size_cache[p_theme_type][p_name];
+	if (const Theme::ThemeFontSizeMap *type_cache = theme_font_size_cache.getptr(p_theme_type)) {
+		if (const int *cached = type_cache->getptr(p_name)) {
+			return *cached;
+		}
 	}
 
 	Vector<StringName> theme_types;
@@ -2809,8 +2817,10 @@ Color Window::get_theme_color(const StringName &p_name, const StringName &p_them
 		}
 	}
 
-	if (theme_color_cache.has(p_theme_type) && theme_color_cache[p_theme_type].has(p_name)) {
-		return theme_color_cache[p_theme_type][p_name];
+	if (const Theme::ThemeColorMap *type_cache = theme_color_cache.getptr(p_theme_type)) {
+		if (const Color *cached = type_cache->getptr(p_name)) {
+			return *cached;
+		}
 	}
 
 	Vector<StringName> theme_types;
@@ -2833,8 +2843,10 @@ int Window::get_theme_constant(const StringName &p_name, const StringName &p_the
 		}
 	}
 
-	if (theme_constant_cache.has(p_theme_type) && theme_constant_cache[p_theme_type].has(p_name)) {
-		return theme_constant_cache[p_theme_type][p_name];
+	if (const Theme::ThemeConstantMap *type_cache = theme_constant_cache.getptr(p_theme_type)) {
+		if (const int *cached = type_cache->getptr(p_name)) {
+			return *cached;
+		}
 	}
 
 	Vector<StringName> theme_types;
@@ -2857,8 +2869,10 @@ Ref<AudioStream> Window::get_theme_sound(const StringName &p_name, const StringN
 		}
 	}
 
-	if (theme_audio_cache.has(p_theme_type) && theme_audio_cache[p_theme_type].has(p_name)) {
-		return theme_audio_cache[p_theme_type][p_name];
+	if (const Theme::ThemeSoundMap *type_cache = theme_audio_cache.getptr(p_theme_type)) {
+		if (const Ref<AudioStream> *cached = type_cache->getptr(p_name)) {
+			return *cached;
+		}
 	}
 
 	Vector<StringName> theme_types;

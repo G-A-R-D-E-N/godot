@@ -105,9 +105,10 @@ void NoiseTexture3D::_set_texture_data(const TypedArray<Image> &p_data) {
 		Vector<Ref<Image>> data;
 
 		data.resize(p_data.size());
+		Ref<Image> *data_ptr = data.ptrw();
 
 		for (int i = 0; i < data.size(); i++) {
-			data.write[i] = p_data[i];
+			data_ptr[i] = p_data[i];
 		}
 
 		if (texture.is_valid()) {
@@ -165,8 +166,9 @@ TypedArray<Image> NoiseTexture3D::_generate_texture() {
 	}
 
 	if (color_ramp.is_valid()) {
+		Ref<Image> *images_ptr = images.is_empty() ? nullptr : images.ptrw();
 		for (int i = 0; i < images.size(); i++) {
-			images.write[i] = _modulate_with_gradient(images[i], color_ramp);
+			images_ptr[i] = _modulate_with_gradient(images_ptr[i], color_ramp);
 		}
 	}
 

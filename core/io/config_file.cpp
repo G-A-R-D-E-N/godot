@@ -37,32 +37,36 @@
 
 void ConfigFile::set_value(const String &p_section, const String &p_key, const Variant &p_value) {
 	if (p_value.get_type() == Variant::NIL) { // Erase key.
-		if (!values.has(p_section)) {
+		HashMap<String, HashMap<String, Variant>>::Iterator E = values.find(p_section);
+		if (!E) {
 			return;
 		}
 
-		values[p_section].erase(p_key);
-		if (values[p_section].is_empty()) {
-			values.erase(p_section);
+		E->value.erase(p_key);
+		if (E->value.is_empty()) {
+			values.remove(E);
 		}
 	} else {
-		if (!values.has(p_section)) {
+		HashMap<String, Variant> *section_map = values.getptr(p_section);
+		if (!section_map) {
 			// Insert section-less keys at the beginning.
-			values.insert(p_section, HashMap<String, Variant>(), p_section.is_empty());
+			section_map = &values.insert(p_section, HashMap<String, Variant>(), p_section.is_empty())->value;
 		}
 
-		values[p_section][p_key] = p_value;
+		(*section_map)[p_key] = p_value;
 	}
 }
 
 Variant ConfigFile::get_value(const String &p_section, const String &p_key, const Variant &p_default) const {
-	if (!values.has(p_section) || !values[p_section].has(p_key)) {
+	const HashMap<String, Variant> *section_map = values.getptr(p_section);
+	const Variant *val = section_map ? section_map->getptr(p_key) : nullptr;
+	if (!val) {
 		ERR_FAIL_COND_V_MSG(p_default.get_type() == Variant::NIL, Variant(),
 				vformat("Couldn't find the given section \"%s\" and key \"%s\", and no default was given.", p_section, p_key));
 		return p_default;
 	}
 
-	return values[p_section][p_key];
+	return *val;
 }
 
 bool ConfigFile::has_section(const String &p_section) const {
@@ -70,10 +74,8 @@ bool ConfigFile::has_section(const String &p_section) const {
 }
 
 bool ConfigFile::has_section_key(const String &p_section, const String &p_key) const {
-	if (!values.has(p_section)) {
-		return false;
-	}
-	return values[p_section].has(p_key);
+	const HashMap<String, Variant> *section_map = values.getptr(p_section);
+	return section_map && section_map->has(p_key);
 }
 
 Vector<String> ConfigFile::get_sections() const {
@@ -91,9 +93,10 @@ Vector<String> ConfigFile::get_sections() const {
 
 Vector<String> ConfigFile::get_section_keys(const String &p_section) const {
 	Vector<String> keys;
-	ERR_FAIL_COND_V_MSG(!values.has(p_section), keys, vformat("Cannot get keys from nonexistent section \"%s\".", p_section));
+	const HashMap<String, Variant> *section_map = values.getptr(p_section);
+	ERR_FAIL_NULL_V_MSG(section_map, keys, vformat("Cannot get keys from nonexistent section \"%s\".", p_section));
 
-	const HashMap<String, Variant> &keys_map = values[p_section];
+	const HashMap<String, Variant> &keys_map = *section_map;
 	keys.resize(keys_map.size());
 
 	int i = 0;
@@ -106,17 +109,20 @@ Vector<String> ConfigFile::get_section_keys(const String &p_section) const {
 }
 
 void ConfigFile::erase_section(const String &p_section) {
-	ERR_FAIL_COND_MSG(!values.has(p_section), vformat("Cannot erase nonexistent section \"%s\".", p_section));
-	values.erase(p_section);
+	HashMap<String, HashMap<String, Variant>>::Iterator E = values.find(p_section);
+	ERR_FAIL_COND_MSG(!E, vformat("Cannot erase nonexistent section \"%s\".", p_section));
+	values.remove(E);
 }
 
 void ConfigFile::erase_section_key(const String &p_section, const String &p_key) {
-	ERR_FAIL_COND_MSG(!values.has(p_section), vformat("Cannot erase key \"%s\" from nonexistent section \"%s\".", p_key, p_section));
-	ERR_FAIL_COND_MSG(!values[p_section].has(p_key), vformat("Cannot erase nonexistent key \"%s\" from section \"%s\".", p_key, p_section));
+	HashMap<String, HashMap<String, Variant>>::Iterator E = values.find(p_section);
+	ERR_FAIL_COND_MSG(!E, vformat("Cannot erase key \"%s\" from nonexistent section \"%s\".", p_key, p_section));
+	HashMap<String, Variant>::Iterator K = E->value.find(p_key);
+	ERR_FAIL_COND_MSG(!K, vformat("Cannot erase nonexistent key \"%s\" from section \"%s\".", p_key, p_section));
 
-	values[p_section].erase(p_key);
-	if (values[p_section].is_empty()) {
-		values.erase(p_section);
+	E->value.remove(K);
+	if (E->value.is_empty()) {
+		values.remove(E);
 	}
 }
 

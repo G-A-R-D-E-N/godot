@@ -48,7 +48,8 @@ void LightmapGIEditorPlugin::_bake_select_file(const String &p_file) {
 	if (lightmap) {
 		LightmapGI::BakeError err = LightmapGI::BAKE_ERROR_OK;
 		const uint64_t time_started = OS::get_singleton()->get_ticks_msec();
-		if (get_tree()->get_edited_scene_root()) {
+		Node *edited_scene_root = get_tree()->get_edited_scene_root();
+		if (edited_scene_root) {
 			Ref<LightmapGIData> lightmapGIData = lightmap->get_light_data();
 
 			if (lightmapGIData.is_valid()) {
@@ -58,7 +59,7 @@ void LightmapGIEditorPlugin::_bake_select_file(const String &p_file) {
 					if (srpos != -1) {
 						String base = path.substr(0, srpos);
 						if (ResourceLoader::get_resource_type(base) == "PackedScene") {
-							if (!get_tree()->get_edited_scene_root() || get_tree()->get_edited_scene_root()->get_scene_file_path() != base) {
+							if (edited_scene_root->get_scene_file_path() != base) {
 								err = LightmapGI::BAKE_ERROR_FOREIGN_DATA;
 							}
 						} else {
@@ -75,7 +76,7 @@ void LightmapGIEditorPlugin::_bake_select_file(const String &p_file) {
 			}
 
 			if (err == LightmapGI::BAKE_ERROR_OK) {
-				if (get_tree()->get_edited_scene_root() == lightmap) {
+				if (edited_scene_root == lightmap) {
 					err = lightmap->bake(lightmap, p_file, bake_func_step);
 				} else {
 					err = lightmap->bake(lightmap->get_parent(), p_file, bake_func_step);
@@ -90,8 +91,11 @@ void LightmapGIEditorPlugin::_bake_select_file(const String &p_file) {
 		switch (err) {
 			case LightmapGI::BAKE_ERROR_NO_SAVE_PATH: {
 				String scene_path = lightmap->get_scene_file_path();
-				if (scene_path.is_empty() && lightmap->get_owner()) {
-					scene_path = lightmap->get_owner()->get_scene_file_path();
+				if (scene_path.is_empty()) {
+					Node *owner = lightmap->get_owner();
+					if (owner) {
+						scene_path = owner->get_scene_file_path();
+					}
 				}
 				if (scene_path.is_empty()) {
 					EditorNode::get_singleton()->show_warning(TTR("Can't determine a save path for lightmap images.\nSave your scene and try again."));
@@ -150,7 +154,7 @@ void LightmapGIEditorPlugin::edit(Object *p_object) {
 }
 
 bool LightmapGIEditorPlugin::handles(Object *p_object) const {
-	return p_object->is_class("LightmapGI");
+	return Object::cast_to<LightmapGI>(p_object) != nullptr;
 }
 
 void LightmapGIEditorPlugin::make_visible(bool p_visible) {
@@ -214,7 +218,7 @@ LightmapGIEditorPlugin::LightmapGIEditorPlugin() {
 #endif // MODULE_LIGHTMAPPER_RD_ENABLED
 
 	bake->hide();
-	bake->connect(SceneStringName(pressed), Callable(this, "_bake"));
+	bake->connect(SceneStringName(pressed), Callable(this, SNAME("_bake")));
 	add_control_to_container(CONTAINER_SPATIAL_EDITOR_MENU, bake);
 	lightmap = nullptr;
 
@@ -222,6 +226,6 @@ LightmapGIEditorPlugin::LightmapGIEditorPlugin() {
 	file_dialog->set_file_mode(EditorFileDialog::FILE_MODE_SAVE_FILE);
 	file_dialog->add_filter("*.lmbake", TTR("LightMap Bake"));
 	file_dialog->set_title(TTR("Select lightmap bake file:"));
-	file_dialog->connect("file_selected", callable_mp(this, &LightmapGIEditorPlugin::_bake_select_file));
+	file_dialog->connect(SNAME("file_selected"), callable_mp(this, &LightmapGIEditorPlugin::_bake_select_file));
 	bake->add_child(file_dialog);
 }

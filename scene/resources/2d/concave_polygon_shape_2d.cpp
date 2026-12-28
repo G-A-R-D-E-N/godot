@@ -36,16 +36,20 @@
 #include "servers/rendering/rendering_server.h"
 
 bool ConcavePolygonShape2D::_edit_is_selected_on_click(const Point2 &p_point, double p_tolerance) const {
+	if (p_tolerance <= 0.0) {
+		return false;
+	}
 	Vector<Vector2> s = get_segments();
 	int len = s.size();
 	if (len == 0 || (len % 2) == 1) {
 		return false;
 	}
 
+	const double tol_sq = p_tolerance * p_tolerance;
 	const Vector2 *r = s.ptr();
 	for (int i = 0; i < len; i += 2) {
 		Vector2 closest = Geometry2D::get_closest_point_to_segment(p_point, r[i], r[i + 1]);
-		if (p_point.distance_to(closest) < p_tolerance) {
+		if (p_point.distance_squared_to(closest) < tol_sq) {
 			return true;
 		}
 	}
@@ -69,9 +73,10 @@ void ConcavePolygonShape2D::draw(const RID &p_to_rid, const Color &p_color) {
 		return;
 	}
 
+	RenderingServer *rs = RenderingServer::get_singleton();
 	const Vector2 *r = s.ptr();
 	for (int i = 0; i < len; i += 2) {
-		RenderingServer::get_singleton()->canvas_item_add_line(p_to_rid, r[i], r[i + 1], p_color, 2);
+		rs->canvas_item_add_line(p_to_rid, r[i], r[i + 1], p_color, 2);
 	}
 }
 
@@ -82,15 +87,10 @@ Rect2 ConcavePolygonShape2D::get_rect() const {
 		return Rect2();
 	}
 
-	Rect2 rect;
-
 	const Vector2 *r = s.ptr();
-	for (int i = 0; i < len; i++) {
-		if (i == 0) {
-			rect.position = r[i];
-		} else {
-			rect.expand_to(r[i]);
-		}
+	Rect2 rect(r[0], Size2());
+	for (int i = 1; i < len; i++) {
+		rect.expand_to(r[i]);
 	}
 
 	return rect;
@@ -98,9 +98,10 @@ Rect2 ConcavePolygonShape2D::get_rect() const {
 
 real_t ConcavePolygonShape2D::get_enclosing_radius() const {
 	Vector<Vector2> data = get_segments();
+	const int len = data.size();
 	const Vector2 *read = data.ptr();
 	real_t r = 0.0;
-	for (int i(0); i < data.size(); i++) {
+	for (int i = 0; i < len; i++) {
 		r = MAX(read[i].length_squared(), r);
 	}
 	return Math::sqrt(r);

@@ -1253,6 +1253,7 @@ void AnimationMixer::_blend_process(double p_delta, bool p_update_only) {
 	ObjectID cached_motion_scale_id;
 	real_t cached_motion_scale = 1.0;
 #endif
+	LocalVector<int> key_indices;
 	for (const AnimationInstance &ai : animation_instances) {
 		const Ref<Animation> &a = ai.animation;
 		double time = ai.playback_info.time;
@@ -1719,9 +1720,9 @@ void AnimationMixer::_blend_process(double p_delta, bool p_update_only) {
 								t_obj->set_indexed(t->subpath, value);
 							}
 						} else {
-							LocalVector<int> indices;
-							a->track_get_key_indices_in_range(i, time, delta, start, end, &indices, looped_flag);
-							for (int &F : indices) {
+							key_indices.clear();
+							a->track_get_key_indices_in_range(i, time, delta, start, end, &key_indices, looped_flag);
+							for (int &F : key_indices) {
 								t->use_discrete = true;
 								Variant value = a->track_get_key_value(i, F);
 								value = post_process_key_value(a, i, value, t->object_id);
@@ -1752,9 +1753,9 @@ void AnimationMixer::_blend_process(double p_delta, bool p_update_only) {
 						Vector<Variant> params = a->method_track_get_params(i, idx);
 						_call_object(t->object_id, method, params, callback_mode_method == ANIMATION_CALLBACK_MODE_METHOD_DEFERRED);
 					} else {
-						LocalVector<int> indices;
-						a->track_get_key_indices_in_range(i, time, delta, start, end, &indices, looped_flag);
-						for (int &F : indices) {
+						key_indices.clear();
+						a->track_get_key_indices_in_range(i, time, delta, start, end, &key_indices, looped_flag);
+						for (int &F : key_indices) {
 							StringName method = a->method_track_get_name(i, F);
 							Vector<Variant> params = a->method_track_get_params(i, F);
 							_call_object(t->object_id, method, params, callback_mode_method == ANIMATION_CALLBACK_MODE_METHOD_DEFERRED);
@@ -1771,11 +1772,12 @@ void AnimationMixer::_blend_process(double p_delta, bool p_update_only) {
 						continue;
 					}
 					ObjectID oid = a->get_instance_id();
-					if (!t->playing_streams.has(oid)) {
-						t->playing_streams[oid] = PlayingAudioTrackInfo();
+					PlayingAudioTrackInfo *track_info_ptr = t->playing_streams.getptr(oid);
+					if (!track_info_ptr) {
+						track_info_ptr = &t->playing_streams.insert(oid, PlayingAudioTrackInfo())->value;
 					}
 
-					PlayingAudioTrackInfo &track_info = t->playing_streams[oid];
+					PlayingAudioTrackInfo &track_info = *track_info_ptr;
 					track_info.length = a_length;
 					track_info.time = time;
 					track_info.volume += blend;
@@ -1795,15 +1797,15 @@ void AnimationMixer::_blend_process(double p_delta, bool p_update_only) {
 						// Then, check the current playing stream to prevent to playback doubly.
 						idx = a->track_find_key(i, time, Animation::FIND_MODE_NEAREST, true);
 						// Discard previous stream when seeking.
-						if (map.has(idx)) {
-							t->audio_stream_playback->stop_stream(map[idx].index);
+						if (const PlayingAudioStreamInfo *existing = map.getptr(idx)) {
+							t->audio_stream_playback->stop_stream(existing->index);
 							map.erase(idx);
 						}
 					} else {
-						LocalVector<int> to_play;
-						a->track_get_key_indices_in_range(i, time, delta, start, end, &to_play, looped_flag);
-						if (to_play.size()) {
-							idx = to_play[to_play.size() - 1];
+						key_indices.clear();
+						a->track_get_key_indices_in_range(i, time, delta, start, end, &key_indices, looped_flag);
+						if (!key_indices.is_empty()) {
+							idx = key_indices[key_indices.size() - 1];
 						}
 					}
 					if (idx < 0) {
@@ -1915,10 +1917,10 @@ void AnimationMixer::_blend_process(double p_delta, bool p_update_only) {
 						}
 					} else {
 						// Find stuff to play.
-						LocalVector<int> to_play;
-						a->track_get_key_indices_in_range(i, time, delta, start, end, &to_play, looped_flag);
-						if (to_play.size()) {
-							int idx = to_play[to_play.size() - 1];
+						key_indices.clear();
+						a->track_get_key_indices_in_range(i, time, delta, start, end, &key_indices, looped_flag);
+						if (!key_indices.is_empty()) {
+							int idx = key_indices[key_indices.size() - 1];
 							StringName anim_name = a->animation_track_get_key_animation(i, idx);
 							if (anim_name == SNAME("[stop]") || !player2->has_animation(anim_name)) {
 								if (playing_caches.has(t)) {
@@ -1944,7 +1946,11 @@ void AnimationMixer::_blend_apply() {
 #ifndef _3D_DISABLED
 	ObjectID last_skeleton_id;
 	Skeleton3D *last_skeleton = nullptr;
+	ObjectID last_mesh_id;
+	MeshInstance3D *last_mesh_3d = nullptr;
 #endif
+	LocalVector<ObjectID> erase_maps;
+	LocalVector<int> erase_streams;
 	for (TrackCache *track : track_cache_list) {
 		bool is_zero_amount = Math::is_zero_approx(track->total_weight);
 		if (!deterministic && is_zero_amount) {
@@ -1992,6 +1998,10 @@ void AnimationMixer::_blend_apply() {
 							t_node_3d->set_scale(t->scale);
 						}
 					}
+					last_skeleton_id = ObjectID();
+					last_skeleton = nullptr;
+					last_mesh_id = ObjectID();
+					last_mesh_3d = nullptr;
 				}
 #endif // _3D_DISABLED
 			} break;
@@ -1999,7 +2009,9 @@ void AnimationMixer::_blend_apply() {
 #ifndef _3D_DISABLED
 				TrackCacheBlendShape *t = static_cast<TrackCacheBlendShape *>(track);
 
-				MeshInstance3D *t_mesh_3d = ObjectDB::get_instance<MeshInstance3D>(t->object_id);
+				MeshInstance3D *t_mesh_3d = (t->object_id == last_mesh_id) ? last_mesh_3d : ObjectDB::get_instance<MeshInstance3D>(t->object_id);
+				last_mesh_id = t->object_id;
+				last_mesh_3d = t_mesh_3d;
 				if (t_mesh_3d) {
 					t_mesh_3d->set_blend_shape_value(t->shape_index, t->value);
 				}
@@ -2042,18 +2054,27 @@ void AnimationMixer::_blend_apply() {
 				Object *t_obj = ObjectDB::get_instance(t->object_id);
 				if (t_obj) {
 					t_obj->set_indexed(t->subpath, Animation::cast_from_blendwise(t->value, t->init_value.get_type()));
+#ifndef _3D_DISABLED
+					last_skeleton_id = ObjectID();
+					last_skeleton = nullptr;
+					last_mesh_id = ObjectID();
+					last_mesh_3d = nullptr;
+#endif
 				}
 
 			} break;
 			case Animation::TYPE_AUDIO: {
 				TrackCacheAudio *t = static_cast<TrackCacheAudio *>(track);
+				if (t->playing_streams.is_empty()) {
+					break;
+				}
 
 				// Audio ending process.
-				LocalVector<ObjectID> erase_maps;
+				erase_maps.clear();
 				for (KeyValue<ObjectID, PlayingAudioTrackInfo> &L : t->playing_streams) {
 					PlayingAudioTrackInfo &track_info = L.value;
 					float db = Math::linear_to_db(track_info.use_blend ? track_info.volume : 1.0);
-					LocalVector<int> erase_streams;
+					erase_streams.clear();
 					AHashMap<int, PlayingAudioStreamInfo> &map = track_info.stream_info;
 					for (const KeyValue<int, PlayingAudioStreamInfo> &M : map) {
 						PlayingAudioStreamInfo pasi = M.value;
