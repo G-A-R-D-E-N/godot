@@ -506,6 +506,20 @@ void SoftBody3D::_on_rejected_mesh_changed() {
 	_clear_rejected_mesh();
 }
 
+void SoftBody3D::_restore_last_valid_mesh() {
+	_clear_rejected_mesh();
+	set_mesh(last_valid_mesh);
+	if (get_surface_override_material_count() > 0) {
+		set_surface_override_material(0, last_valid_override_material);
+	}
+}
+
+void SoftBody3D::_remember_override_material() {
+	if (get_surface_override_material_count() > 0) {
+		last_valid_override_material = get_surface_override_material(0);
+	}
+}
+
 void SoftBody3D::_draw_soft_mesh() {
 	if (mesh.is_null()) {
 		last_valid_mesh.unref();
@@ -520,8 +534,7 @@ void SoftBody3D::_draw_soft_mesh() {
 		}
 		if (!validate_soft_body_mesh(mesh)) {
 			if (last_valid_mesh.is_valid()) {
-				_clear_rejected_mesh();
-				set_mesh(last_valid_mesh);
+				_restore_last_valid_mesh();
 				mesh_rid = mesh->get_rid();
 			} else {
 				_set_rejected_mesh(mesh);
@@ -530,7 +543,10 @@ void SoftBody3D::_draw_soft_mesh() {
 		} else {
 			_clear_rejected_mesh();
 			const bool first_valid_mesh = !owned_mesh.is_valid();
-			_become_mesh_owner();
+			if (!_become_mesh_owner()) {
+				_set_rejected_mesh(mesh);
+				return;
+			}
 			mesh_rid = mesh->get_rid();
 			last_valid_mesh = mesh;
 			PhysicsServer3D::get_singleton()->soft_body_set_mesh(physics_rid, mesh_rid);
@@ -539,6 +555,8 @@ void SoftBody3D::_draw_soft_mesh() {
 			}
 		}
 	}
+
+	_remember_override_material();
 
 	if (!rendering_server_handler->is_ready(mesh_rid)) {
 		rendering_server_handler->prepare(mesh_rid, 0);
@@ -564,8 +582,7 @@ void SoftBody3D::_prepare_physics_server() {
 		if (mesh.is_valid()) {
 			if (!validate_soft_body_mesh(mesh)) {
 				if (last_valid_mesh.is_valid()) {
-					_clear_rejected_mesh();
-					set_mesh(last_valid_mesh);
+					_restore_last_valid_mesh();
 				} else {
 					_set_rejected_mesh(mesh);
 					PhysicsServer3D::get_singleton()->soft_body_set_mesh(physics_rid, RID());
@@ -573,6 +590,7 @@ void SoftBody3D::_prepare_physics_server() {
 			} else {
 				_clear_rejected_mesh();
 				last_valid_mesh = mesh;
+				_remember_override_material();
 				PhysicsServer3D::get_singleton()->soft_body_set_mesh(physics_rid, mesh->get_rid());
 			}
 		} else {
@@ -592,8 +610,7 @@ void SoftBody3D::_prepare_physics_server() {
 		if (!mesh_ready) {
 			if (!validate_soft_body_mesh(mesh)) {
 				if (last_valid_mesh.is_valid()) {
-					_clear_rejected_mesh();
-					set_mesh(last_valid_mesh);
+					_restore_last_valid_mesh();
 					mesh_rid = mesh->get_rid();
 					mesh_ready = true;
 				} else {
@@ -602,10 +619,14 @@ void SoftBody3D::_prepare_physics_server() {
 			} else {
 				_clear_rejected_mesh();
 				first_valid_mesh = !owned_mesh.is_valid();
-				_become_mesh_owner();
-				mesh_rid = mesh->get_rid();
-				last_valid_mesh = mesh;
-				mesh_ready = true;
+				if (_become_mesh_owner()) {
+					mesh_rid = mesh->get_rid();
+					last_valid_mesh = mesh;
+					_remember_override_material();
+					mesh_ready = true;
+				} else {
+					_set_rejected_mesh(mesh);
+				}
 			}
 		} else {
 			_clear_rejected_mesh();
@@ -633,10 +654,10 @@ void SoftBody3D::_prepare_physics_server() {
 	}
 }
 
-void SoftBody3D::_become_mesh_owner() {
+bool SoftBody3D::_become_mesh_owner() {
 	Vector<Ref<Material>> copy_materials = surface_override_materials;
 
-	ERR_FAIL_COND(!mesh->get_surface_count());
+	ERR_FAIL_COND_V(!mesh->get_surface_count(), false);
 
 	// Get current mesh array and create new mesh array with necessary flag for SoftBody
 	Array surface_arrays = mesh->surface_get_arrays(0);
@@ -649,7 +670,15 @@ void SoftBody3D::_become_mesh_owner() {
 
 	Ref<ArrayMesh> soft_mesh;
 	soft_mesh.instantiate();
+	for (int i = 0; i < mesh->get_blend_shape_count(); i++) {
+		soft_mesh->add_blend_shape(mesh->get_blend_shape_name(i));
+	}
+	Ref<ArrayMesh> source_array_mesh = mesh;
+	if (source_array_mesh.is_valid()) {
+		soft_mesh->set_blend_shape_mode(source_array_mesh->get_blend_shape_mode());
+	}
 	soft_mesh->add_surface_from_arrays(Mesh::PRIMITIVE_TRIANGLES, surface_arrays, surface_blend_arrays, surface_lods, surface_format);
+	ERR_FAIL_COND_V(!soft_mesh->get_surface_count(), false);
 	soft_mesh->surface_set_material(0, mesh->surface_get_material(0));
 
 	set_mesh(soft_mesh);
@@ -659,6 +688,7 @@ void SoftBody3D::_become_mesh_owner() {
 	}
 
 	owned_mesh = soft_mesh->get_rid();
+	return true;
 }
 
 void SoftBody3D::set_collision_mask(uint32_t p_mask) {

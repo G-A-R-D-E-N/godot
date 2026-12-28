@@ -93,6 +93,7 @@ private:
 	RID owned_mesh;
 	Ref<Mesh> last_valid_mesh;
 	Ref<Mesh> rejected_mesh;
+	Ref<Material> last_valid_override_material;
 	bool pending_initial_transform = false;
 	uint32_t collision_mask = 1;
 	uint32_t collision_layer = 1;
@@ -113,7 +114,9 @@ private:
 	void _draw_soft_mesh();
 
 	void _prepare_physics_server();
-	void _become_mesh_owner();
+	bool _become_mesh_owner();
+	void _restore_last_valid_mesh();
+	void _remember_override_material();
 	void _apply_initial_physics_transform();
 	void _set_rejected_mesh(const Ref<Mesh> &p_mesh);
 	void _clear_rejected_mesh();

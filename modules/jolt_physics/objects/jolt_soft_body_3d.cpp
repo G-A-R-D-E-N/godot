@@ -435,8 +435,22 @@ void JoltSoftBody3D::_mesh_changed() {
 }
 
 void JoltSoftBody3D::_simulation_precision_changed() {
+	if (!in_space()) {
+		_update_simulation_precision();
+		return;
+	}
+
+	JPH::SoftBodyMotionProperties &motion_properties = static_cast<JPH::SoftBodyMotionProperties &>(*jolt_body->GetMotionPropertiesUnchecked());
+	const float old_iterations = (float)motion_properties.GetNumIterations();
 	_update_simulation_precision();
-	_try_rebuild();
+
+	// Constraint: update compliance in place; a rebuild would take the deformed mesh as the new rest shape.
+	const float ratio = old_iterations / (float)motion_properties.GetNumIterations();
+	JPH::SoftBodySharedSettings *settings = const_cast<JPH::SoftBodySharedSettings *>(motion_properties.GetSettings());
+	for (JPH::SoftBodySharedSettings::Edge &edge : settings->mEdgeConstraints) {
+		edge.mCompliance *= ratio * ratio;
+	}
+	wake_up();
 }
 
 void JoltSoftBody3D::_mass_changed() {
