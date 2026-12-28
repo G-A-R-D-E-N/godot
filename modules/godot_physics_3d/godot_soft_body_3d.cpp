@@ -128,7 +128,7 @@ void GodotSoftBody3D::set_space(GodotSpace3D *p_space) {
 	}
 }
 
-void GodotSoftBody3D::set_mesh(RID p_mesh) {
+void GodotSoftBody3D::set_mesh(RID p_mesh, const RenderingServerTypes::SurfaceData &p_surface) {
 	destroy();
 
 	soft_mesh = p_mesh;
@@ -137,11 +137,7 @@ void GodotSoftBody3D::set_mesh(RID p_mesh) {
 		return;
 	}
 
-	// TODO: calling RenderingServer::mesh_surface_get_arrays() from the physics thread
-	// is not safe and can deadlock when physics/3d/run_on_separate_thread is enabled.
-	// This method blocks on the main thread to return data, but the main thread may be
-	// blocked waiting on us in PhysicsServer3D::sync().
-	Array arrays = RenderingServer::get_singleton()->mesh_surface_get_arrays(soft_mesh, 0);
+	Array arrays = RenderingServer::get_singleton()->mesh_create_arrays_from_surface_data(p_surface);
 	ERR_FAIL_COND(arrays.is_empty());
 
 	const Vector<int> &indices = arrays[RSE::ARRAY_INDEX];

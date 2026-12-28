@@ -34,12 +34,17 @@
 
 #include "core/templates/hash_set.h"
 #include "core/templates/local_vector.h"
+#include "core/templates/vector.h"
 #include "servers/physics_3d/physics_server_3d_enums.h"
 
 #include <Jolt/Jolt.h>
 
 #include <Jolt/Physics/SoftBody/SoftBodyCreationSettings.h>
 #include <Jolt/Physics/SoftBody/SoftBodySharedSettings.h>
+
+namespace RenderingServerTypes {
+struct SurfaceData;
+}
 
 class JoltArea3D;
 class JoltSpace3D;
@@ -52,6 +57,9 @@ class JoltSoftBody3D final : public JoltObject3D {
 	LocalVector<JoltArea3D *> areas;
 	LocalVector<Vector3> normals;
 	LocalVector<RID> exceptions;
+
+	Vector<Vector3> mesh_vertices;
+	Vector<int> mesh_indices;
 
 	RID mesh;
 
@@ -120,7 +128,7 @@ public:
 
 	virtual void pre_step(float p_step) override;
 
-	void set_mesh(const RID &p_mesh);
+	void set_mesh(const RID &p_mesh, const RenderingServerTypes::SurfaceData &p_surface);
 
 	bool is_pickable() const { return pickable; }
 	void set_pickable(bool p_enabled) { pickable = p_enabled; }

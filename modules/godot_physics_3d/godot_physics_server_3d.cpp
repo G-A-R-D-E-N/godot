@@ -40,6 +40,7 @@
 
 #include "core/debugger/engine_debugger.h"
 #include "core/os/os.h"
+#include "servers/rendering/rendering_server_types.h"
 
 #define FLUSH_QUERY_CHECK(m_object) \
 	ERR_FAIL_COND_MSG(m_object->get_space() && flushing_queries, "Can't change this state while flushing queries. Use call_deferred() or set_deferred() to change monitoring state instead.");
@@ -1202,10 +1203,14 @@ real_t GodotPhysicsServer3D::soft_body_get_drag_coefficient(RID p_body) const {
 }
 
 void GodotPhysicsServer3D::soft_body_set_mesh(RID p_body, RID p_mesh) {
+	soft_body_set_mesh_surface(p_body, p_mesh, soft_body_read_mesh_surface(p_mesh));
+}
+
+void GodotPhysicsServer3D::soft_body_set_mesh_surface(RID p_body, RID p_mesh, const RenderingServerTypes::SurfaceData &p_surface) {
 	GodotSoftBody3D *soft_body = soft_body_owner.get_or_null(p_body);
 	ERR_FAIL_NULL(soft_body);
 
-	soft_body->set_mesh(p_mesh);
+	soft_body->set_mesh(p_mesh, p_surface);
 }
 
 AABB GodotPhysicsServer3D::soft_body_get_bounds(RID p_body) const {

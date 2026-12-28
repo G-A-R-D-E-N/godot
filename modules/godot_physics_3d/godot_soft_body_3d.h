@@ -40,6 +40,10 @@
 #include "core/templates/local_vector.h"
 #include "core/templates/vset.h"
 
+namespace RenderingServerTypes {
+struct SurfaceData;
+}
+
 class GodotConstraint3D;
 class PhysicsServer3DRenderingServerHandler;
 
@@ -156,7 +160,7 @@ public:
 
 	virtual void set_space(GodotSpace3D *p_space) override;
 
-	void set_mesh(RID p_mesh);
+	void set_mesh(RID p_mesh, const RenderingServerTypes::SurfaceData &p_surface);
 
 	void update_rendering_server(PhysicsServer3DRenderingServerHandler *p_rendering_server_handler);
 

@@ -356,6 +356,7 @@ public:
 	virtual real_t soft_body_get_drag_coefficient(RID p_body) const override;
 
 	virtual void soft_body_set_mesh(RID p_body, RID p_mesh) override;
+	virtual void soft_body_set_mesh_surface(RID p_body, RID p_mesh, const RenderingServerTypes::SurfaceData &p_surface) override;
 
 	virtual AABB soft_body_get_bounds(RID p_body) const override;
 

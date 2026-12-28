@@ -33,6 +33,7 @@
 #include "core/config/project_settings.h"
 #include "core/object/class_db.h"
 #include "core/object/ref_counted.h"
+#include "servers/rendering/rendering_server.h"
 
 PhysicsServer3D *PhysicsServer3D::singleton = nullptr;
 
@@ -94,6 +95,14 @@ RID PhysicsServer3D::shape_create(PS3DE::ShapeType p_shape) {
 		default:
 			return RID();
 	}
+}
+
+RenderingServerTypes::SurfaceData PhysicsServer3D::soft_body_read_mesh_surface(RID p_mesh) {
+	if (p_mesh.is_null()) {
+		return RenderingServerTypes::SurfaceData();
+	}
+	ERR_FAIL_NULL_V(RenderingServer::get_singleton(), RenderingServerTypes::SurfaceData());
+	return RenderingServer::get_singleton()->mesh_get_surface(p_mesh, 0);
 }
 
 void PhysicsServer3D::_bind_methods() {

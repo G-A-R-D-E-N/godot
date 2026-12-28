@@ -53,6 +53,8 @@
 #include "spaces/jolt_space_3d.h"
 #include "spaces/jolt_temp_allocator.h"
 
+#include "servers/rendering/rendering_server_types.h"
+
 #include <utility>
 
 JoltPhysicsServer3D::JoltPhysicsServer3D(bool p_on_separate_thread) :
@@ -1023,10 +1025,14 @@ RID JoltPhysicsServer3D::soft_body_get_space(RID p_body) const {
 }
 
 void JoltPhysicsServer3D::soft_body_set_mesh(RID p_body, RID p_mesh) {
+	soft_body_set_mesh_surface(p_body, p_mesh, soft_body_read_mesh_surface(p_mesh));
+}
+
+void JoltPhysicsServer3D::soft_body_set_mesh_surface(RID p_body, RID p_mesh, const RenderingServerTypes::SurfaceData &p_surface) {
 	JoltSoftBody3D *body = soft_body_owner.get_or_null(p_body);
 	ERR_FAIL_NULL(body);
 
-	body->set_mesh(p_mesh);
+	body->set_mesh(p_mesh, p_surface);
 }
 
 AABB JoltPhysicsServer3D::soft_body_get_bounds(RID p_body) const {

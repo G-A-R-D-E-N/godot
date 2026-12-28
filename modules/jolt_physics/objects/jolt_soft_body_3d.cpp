@@ -61,11 +61,10 @@ void pin_vertices(const JoltSoftBody3D &p_body, const HashSet<int> &p_pinned_ver
 	}
 }
 
-bool extract_validated_mesh_arrays(const JoltSoftBody3D &p_body, const RID &p_mesh, PackedVector3Array &r_vertices, PackedInt32Array &r_indices) {
+bool extract_validated_mesh_arrays(const JoltSoftBody3D &p_body, const RenderingServerTypes::SurfaceData &surface_data, PackedVector3Array &r_vertices, PackedInt32Array &r_indices) {
 	RenderingServer *rendering = RenderingServer::get_singleton();
 	ERR_FAIL_NULL_V(rendering, false);
 
-	const RenderingServerTypes::SurfaceData surface_data = rendering->mesh_get_surface(p_mesh, 0);
 	ERR_FAIL_COND_V_MSG(surface_data.primitive != RSE::PRIMITIVE_TRIANGLES, false, vformat("Failed to build soft body '%s'. Surface 0 must use triangle primitive type (got %d).", p_body.to_string(), (int)surface_data.primitive));
 	ERR_FAIL_COND_V_MSG((surface_data.format & RSE::ARRAY_FORMAT_VERTEX) == 0 || surface_data.vertex_count == 0, false, vformat("Failed to build soft body '%s'. Surface 0 has no vertex data.", p_body.to_string()));
 	ERR_FAIL_COND_V_MSG((surface_data.format & RSE::ARRAY_FORMAT_INDEX) == 0 || surface_data.index_count < 3 || (surface_data.index_count % 3) != 0, false, vformat("Failed to build soft body '%s'. Surface 0 index count (%d) must be a positive multiple of 3.", p_body.to_string(), surface_data.index_count));
@@ -132,6 +131,18 @@ void JoltSoftBody3D::_space_changing() {
 	areas.clear();
 
 	if (in_space()) {
+		const JPH::SoftBodyMotionProperties &motion_properties = static_cast<const JPH::SoftBodyMotionProperties &>(*jolt_body->GetMotionPropertiesUnchecked());
+		const JPH::Array<JPH::SoftBodyVertex> &physics_vertices = motion_properties.GetVertices();
+		const JPH::RVec3 body_position = jolt_body->GetCenterOfMassPosition();
+		Vector3 *vertices = mesh_vertices.ptrw();
+
+		for (int i = 0; i < (int)mesh_to_physics.size(); ++i) {
+			const int physics_index = mesh_to_physics[i];
+			if (physics_index >= 0) {
+				vertices[i] = to_godot(body_position + physics_vertices[(size_t)physics_index].mPosition);
+			}
+		}
+
 		jolt_settings = new JPH::SoftBodyCreationSettings(jolt_body->GetSoftBodyCreationSettings());
 		jolt_settings->mSettings = nullptr;
 		jolt_settings->mVertexRadius = JoltProjectSettings::soft_body_point_radius;
@@ -181,13 +192,7 @@ void JoltSoftBody3D::_add_to_space() {
 }
 
 JPH::SoftBodySharedSettings *JoltSoftBody3D::_create_shared_settings() {
-	// TODO: calling RenderingServer::mesh_get_surface() from the physics thread
-	// is not safe and can deadlock when physics/3d/run_on_separate_thread is enabled.
-	// This method blocks on the main thread to return data, but the main thread may be
-	// blocked waiting on us in PhysicsServer3D::sync().
-	PackedVector3Array mesh_vertices;
-	PackedInt32Array mesh_indices;
-	if (!extract_validated_mesh_arrays(*this, mesh, mesh_vertices, mesh_indices)) {
+	if (mesh_indices.is_empty()) {
 		return nullptr;
 	}
 
@@ -563,13 +568,24 @@ void JoltSoftBody3D::pre_step(float p_step) {
 	_apply_environmental_forces(p_step);
 }
 
-void JoltSoftBody3D::set_mesh(const RID &p_mesh) {
-	if (unlikely(mesh == p_mesh)) {
+void JoltSoftBody3D::set_mesh(const RID &p_mesh, const RenderingServerTypes::SurfaceData &p_surface) {
+	const bool changed = mesh != p_mesh;
+	if (!changed && in_space()) {
 		return;
 	}
 
 	mesh = p_mesh;
-	_mesh_changed();
+	mesh_vertices.clear();
+	mesh_indices.clear();
+	mesh_to_physics.clear();
+
+	if (mesh.is_valid()) {
+		extract_validated_mesh_arrays(*this, p_surface, mesh_vertices, mesh_indices);
+	}
+
+	if (changed) {
+		_mesh_changed();
+	}
 }
 
 bool JoltSoftBody3D::is_sleeping() const {
