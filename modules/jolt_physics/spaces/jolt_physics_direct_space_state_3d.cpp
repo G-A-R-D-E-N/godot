@@ -89,23 +89,23 @@ bool JoltPhysicsDirectSpaceState3D::_cast_motion_impl(const JPH::Shape &p_jolt_s
 
 	JoltCustomMotionShape motion_shape(static_cast<const JPH::ConvexShape &>(p_jolt_shape));
 
-	auto collides = [&](const JPH::Body &p_other_body, float p_fraction) {
-		motion_shape.set_motion(motion_local * p_fraction);
+	JPH::CollideShapeSettings eier_settings = p_settings;
+	if (p_use_edge_removal) {
+		eier_settings.mActiveEdgeMode = JPH::EActiveEdgeMode::CollideWithAll;
+		eier_settings.mCollectFacesMode = JPH::ECollectFacesMode::CollectFaces;
+	}
 
-		const JPH::TransformedShape other_shape = p_other_body.GetTransformedShape();
+	auto collides = [&](const JPH::TransformedShape &p_other_shape, float p_fraction) {
+		motion_shape.set_motion(motion_local * p_fraction);
 
 		JoltQueryCollectorAny<JPH::CollideShapeCollector> collector;
 
 		if (p_use_edge_removal) {
-			JPH::CollideShapeSettings eier_settings = p_settings;
-			eier_settings.mActiveEdgeMode = JPH::EActiveEdgeMode::CollideWithAll;
-			eier_settings.mCollectFacesMode = JPH::ECollectFacesMode::CollectFaces;
-
 			JPH::InternalEdgeRemovingCollector eier_collector(collector, JPH::cDefaultInternalEdgeRemovalVertexToleranceSq);
-			other_shape.CollideShape(&motion_shape, scale, transform_com, eier_settings, base_offset, eier_collector, p_shape_filter);
+			p_other_shape.CollideShape(&motion_shape, scale, transform_com, eier_settings, base_offset, eier_collector, p_shape_filter);
 			eier_collector.Flush();
 		} else {
-			other_shape.CollideShape(&motion_shape, scale, transform_com, p_settings, base_offset, collector, p_shape_filter);
+			p_other_shape.CollideShape(&motion_shape, scale, transform_com, p_settings, base_offset, collector, p_shape_filter);
 		}
 
 		return collector.had_hit();
@@ -115,8 +115,9 @@ bool JoltPhysicsDirectSpaceState3D::_cast_motion_impl(const JPH::Shape &p_jolt_s
 	const int step_count = CLAMP(int(std::log(1000.0f * motion_length) / (float)Math::LN2), 4, 16);
 
 	bool collided = false;
+	const int hit_count = aabb_collector.get_hit_count();
 
-	for (int i = 0; i < aabb_collector.get_hit_count(); ++i) {
+	for (int i = 0; i < hit_count; ++i) {
 		const JPH::BodyID other_jolt_id = aabb_collector.get_hit(i);
 		if (!p_body_filter.ShouldCollide(other_jolt_id)) {
 			continue;
@@ -127,11 +128,13 @@ bool JoltPhysicsDirectSpaceState3D::_cast_motion_impl(const JPH::Shape &p_jolt_s
 			continue;
 		}
 
-		if (!collides(*other_jolt_body, 1.0f)) {
+		const JPH::TransformedShape other_shape = other_jolt_body->GetTransformedShape();
+
+		if (!collides(other_shape, 1.0f)) {
 			continue;
 		}
 
-		if (p_ignore_overlaps && collides(*other_jolt_body, 0.0f)) {
+		if (p_ignore_overlaps && collides(other_shape, 0.0f)) {
 			continue;
 		}
 
@@ -142,7 +145,7 @@ bool JoltPhysicsDirectSpaceState3D::_cast_motion_impl(const JPH::Shape &p_jolt_s
 		for (int j = 0; j < step_count; ++j) {
 			const float fraction = lo + (hi - lo) * coeff;
 
-			if (collides(*other_jolt_body, fraction)) {
+			if (collides(other_shape, fraction)) {
 				collided = true;
 
 				hi = fraction;
@@ -198,18 +201,23 @@ bool JoltPhysicsDirectSpaceState3D::_body_motion_recover(const JoltBody3D &p_bod
 		}
 
 		const int hit_count = collector.get_hit_count();
+		const JoltBody3D *hit_bodies[32];
 
 		float combined_priority = 0.0;
 
 		for (int j = 0; j < hit_count; j++) {
 			const JPH::CollideShapeResult &hit = collector.get_hit(j);
 			const JoltBody3D *other_body = space->try_get_body(hit.mBodyID2);
+			if (j < 32) {
+				hit_bodies[j] = other_body;
+			}
 			ERR_CONTINUE(other_body == nullptr);
 
 			combined_priority += other_body->get_collision_priority();
 		}
 
 		const float average_priority = MAX(combined_priority / (float)hit_count, (float)CMP_EPSILON);
+		const float inv_average_priority = 1.0f / average_priority;
 
 		recovered = true;
 
@@ -233,12 +241,12 @@ bool JoltPhysicsDirectSpaceState3D::_body_motion_recover(const JoltBody3D &p_bod
 				continue;
 			}
 
-			const JoltBody3D *other_body = space->try_get_body(hit.mBodyID2);
+			const JoltBody3D *other_body = (j < 32) ? hit_bodies[j] : space->try_get_body(hit.mBodyID2);
 			ERR_CONTINUE(other_body == nullptr);
 
 			const float recovery_distance = penetration_depth * JoltProjectSettings::motion_query_recovery_amount;
 			const float other_priority = other_body->get_collision_priority();
-			const float other_priority_normalized = other_priority / average_priority;
+			const float other_priority_normalized = other_priority * inv_average_priority;
 			const float scaled_recovery_distance = recovery_distance * other_priority_normalized;
 
 			recovery -= penetration_axis * scaled_recovery_distance;
@@ -262,8 +270,9 @@ bool JoltPhysicsDirectSpaceState3D::_body_motion_cast(const JoltBody3D &p_body, 
 	const JoltMotionFilter3D motion_filter(p_body, p_excluded_bodies, p_excluded_objects, p_collide_separation_ray);
 
 	bool collided = false;
+	const int shape_count = p_body.get_shape_count();
 
-	for (int i = 0; i < p_body.get_shape_count(); ++i) {
+	for (int i = 0; i < shape_count; ++i) {
 		if (p_body.is_shape_disabled(i)) {
 			continue;
 		}
@@ -325,8 +334,9 @@ bool JoltPhysicsDirectSpaceState3D::_body_motion_collide(const JoltBody3D &p_bod
 	}
 
 	int count = 0;
+	const int hit_count = collector.get_hit_count();
 
-	for (int i = 0; i < collector.get_hit_count(); ++i) {
+	for (int i = 0; i < hit_count; ++i) {
 		const JPH::CollideShapeResult &hit = collector.get_hit(i);
 
 		const Vector3 normal = to_godot(-hit.mPenetrationAxis.Normalized());
@@ -350,7 +360,11 @@ bool JoltPhysicsDirectSpaceState3D::_body_motion_collide(const JoltBody3D &p_bod
 		const int collider_shape = collider->find_shape_index(hit.mSubShapeID2);
 		ERR_FAIL_COND_V(collider_shape == -1, false);
 
-		for (JPH::Vec3 contact_point : contact_points2) {
+		const Vector3 collider_angular_velocity = collider->get_angular_velocity();
+		const ObjectID collider_id = collider->get_instance_id();
+		const RID collider_rid = collider->get_rid();
+
+		for (const JPH::Vec3 &contact_point : contact_points2) {
 			const Vector3 position = base_offset + to_godot(contact_point);
 
 			PS3DT::MotionCollision &collision = p_result->collisions[count++];
@@ -358,11 +372,11 @@ bool JoltPhysicsDirectSpaceState3D::_body_motion_collide(const JoltBody3D &p_bod
 			collision.position = position;
 			collision.normal = normal;
 			collision.collider_velocity = collider->get_velocity_at_position(position);
-			collision.collider_angular_velocity = collider->get_angular_velocity();
+			collision.collider_angular_velocity = collider_angular_velocity;
 			collision.depth = penetration_depth;
 			collision.local_shape = local_shape;
-			collision.collider_id = collider->get_instance_id();
-			collision.collider = collider->get_rid();
+			collision.collider_id = collider_id;
+			collision.collider = collider_rid;
 			collision.collider_shape = collider_shape;
 
 			if (count == p_max_collisions) {
@@ -700,8 +714,9 @@ bool JoltPhysicsDirectSpaceState3D::collide_shape(const PS3DT::ShapeParameters &
 	const int max_points = p_result_max * 2;
 
 	int point_count = 0;
+	const int hit_count = collector.get_hit_count();
 
-	for (int i = 0; i < collector.get_hit_count(); ++i) {
+	for (int i = 0; i < hit_count; ++i) {
 		const JPH::CollideShapeResult &hit = collector.get_hit(i);
 
 		const Vector3 penetration_axis = to_godot(hit.mPenetrationAxis.Normalized());
@@ -712,7 +727,8 @@ bool JoltPhysicsDirectSpaceState3D::collide_shape(const PS3DT::ShapeParameters &
 
 		_generate_manifold(hit, contact_points1, contact_points2 JPH_IF_DEBUG_RENDERER(, to_jolt_r(base_offset)));
 
-		for (JPH::uint j = 0; j < contact_points1.size(); ++j) {
+		const JPH::uint contact_count = contact_points1.size();
+		for (JPH::uint j = 0; j < contact_count; ++j) {
 			r_results[point_count++] = base_offset + to_godot(contact_points1[j]) + margin_offset;
 			r_results[point_count++] = base_offset + to_godot(contact_points2[j]);
 
@@ -804,8 +820,9 @@ Vector3 JoltPhysicsDirectSpaceState3D::get_closest_point_to_object_volume(RID p_
 	ERR_FAIL_COND_V(object->get_space() != space, Vector3());
 
 	JoltQueryCollectorAll<JPH::TransformedShapeCollector, 32> collector;
-	const JPH::TransformedShape root_shape = object->get_jolt_body()->GetTransformedShape();
-	root_shape.CollectTransformedShapes(object->get_jolt_body()->GetWorldSpaceBounds(), collector);
+	const JPH::Body *jolt_body = object->get_jolt_body();
+	const JPH::TransformedShape root_shape = jolt_body->GetTransformedShape();
+	root_shape.CollectTransformedShapes(jolt_body->GetWorldSpaceBounds(), collector);
 
 	const JPH::RVec3 point = to_jolt_r(p_point);
 
@@ -813,8 +830,9 @@ Vector3 JoltPhysicsDirectSpaceState3D::get_closest_point_to_object_volume(RID p_
 	JPH::RVec3 closest_point = JPH::RVec3::sZero();
 
 	bool found_point = false;
+	const int hit_count = collector.get_hit_count();
 
-	for (int i = 0; i < collector.get_hit_count(); ++i) {
+	for (int i = 0; i < hit_count; ++i) {
 		const JPH::TransformedShape &shape_transformed = collector.get_hit(i);
 		const JPH::Shape *shape = shape_transformed.mShape;
 		if (unlikely(shape->GetSubType() != JoltCustomShapeSubType::INSTANCE_OVERRIDES)) {
@@ -864,7 +882,7 @@ Vector3 JoltPhysicsDirectSpaceState3D::get_closest_point_to_object_volume(RID p_
 	if (found_point) {
 		return to_godot(closest_point);
 	} else {
-		return to_godot(object->get_jolt_body()->GetPosition());
+		return to_godot(jolt_body->GetPosition());
 	}
 }
 
@@ -908,9 +926,10 @@ bool JoltPhysicsDirectSpaceState3D::body_test_motion(const JoltBody3D &p_body, c
 
 	if (collided) {
 		const PS3DT::MotionCollision &deepest = r_result->collisions[0];
+		const Vector3 safe_motion = p_parameters.motion * safe_fraction;
 
-		r_result->travel = recovery + p_parameters.motion * safe_fraction;
-		r_result->remainder = p_parameters.motion - p_parameters.motion * safe_fraction;
+		r_result->travel = recovery + safe_motion;
+		r_result->remainder = p_parameters.motion - safe_motion;
 		r_result->collision_depth = deepest.depth;
 		r_result->collision_safe_fraction = safe_fraction;
 		r_result->collision_unsafe_fraction = unsafe_fraction;

@@ -45,9 +45,10 @@ Vector<Vector3> ConvexPolygonShape3D::get_debug_mesh_lines() const {
 		if (err == OK) {
 			Vector<Vector3> lines;
 			lines.resize(md.edges.size() * 2);
+			Vector3 *lines_ptr = lines.is_empty() ? nullptr : lines.ptrw();
 			for (uint32_t i = 0; i < md.edges.size(); i++) {
-				lines.write[i * 2 + 0] = md.vertices[md.edges[i].vertex_a];
-				lines.write[i * 2 + 1] = md.vertices[md.edges[i].vertex_b];
+				lines_ptr[i * 2 + 0] = md.vertices[md.edges[i].vertex_a];
+				lines_ptr[i * 2 + 1] = md.vertices[md.edges[i].vertex_b];
 			}
 			return lines;
 		}

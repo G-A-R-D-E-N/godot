@@ -49,32 +49,48 @@ bool OpenXRMxInkExtension::is_available() {
 
 void OpenXRMxInkExtension::on_register_metadata(OpenXRInteractionProfileMetadata *p_interaction_profile_metadata) {
 	// Logitech MX Ink Stylus
-	p_interaction_profile_metadata->register_interaction_profile("Logitech MX Ink Stylus", "/interaction_profiles/logitech/mx_ink_stylus_logitech", XR_LOGITECH_MX_INK_STYLUS_INTERACTION_EXTENSION_NAME);
+	const String profile_path = "/interaction_profiles/logitech/mx_ink_stylus_logitech";
+	const String left_hand = "/user/hand/left";
+	const String right_hand = "/user/hand/right";
+	const String empty_ext;
+	const String name_tip_force = "Tip Force";
+	const String name_middle_force = "Middle force";
+	const String name_front_click = "Front click";
+	const String name_front_double = "Front double";
+	const String name_back_click = "Back click";
+	const String name_back_double = "Back double";
+	const String name_system_click = "System click";
+	const String name_docked = "Docked";
+	const String name_grip_pose = "Grip pose";
+	const String name_aim_pose = "Aim pose";
+	const String name_tip_pose = "Tip pose";
+	const String name_haptic_output = "Haptic output";
+	p_interaction_profile_metadata->register_interaction_profile("Logitech MX Ink Stylus", profile_path, XR_LOGITECH_MX_INK_STYLUS_INTERACTION_EXTENSION_NAME);
 
-	p_interaction_profile_metadata->register_io_path("/interaction_profiles/logitech/mx_ink_stylus_logitech", "Tip Force", "/user/hand/left", "/user/hand/left/input/tip_logitech/force", "", OpenXRAction::OPENXR_ACTION_FLOAT);
-	p_interaction_profile_metadata->register_io_path("/interaction_profiles/logitech/mx_ink_stylus_logitech", "Middle force", "/user/hand/left", "/user/hand/left/input/cluster_middle_logitech/force", "", OpenXRAction::OPENXR_ACTION_FLOAT);
-	p_interaction_profile_metadata->register_io_path("/interaction_profiles/logitech/mx_ink_stylus_logitech", "Front click", "/user/hand/left", "/user/hand/left/input/cluster_front_logitech/click", "", OpenXRAction::OPENXR_ACTION_BOOL);
-	p_interaction_profile_metadata->register_io_path("/interaction_profiles/logitech/mx_ink_stylus_logitech", "Front double", "/user/hand/left", "/user/hand/left/input/cluster_front_logitech/double_tap_logitech", "", OpenXRAction::OPENXR_ACTION_BOOL);
-	p_interaction_profile_metadata->register_io_path("/interaction_profiles/logitech/mx_ink_stylus_logitech", "Back click", "/user/hand/left", "/user/hand/left/input/cluster_back_logitech/click", "", OpenXRAction::OPENXR_ACTION_BOOL);
-	p_interaction_profile_metadata->register_io_path("/interaction_profiles/logitech/mx_ink_stylus_logitech", "Back double", "/user/hand/left", "/user/hand/left/input/cluster_back_logitech/double_tap_logitech", "", OpenXRAction::OPENXR_ACTION_BOOL);
-	p_interaction_profile_metadata->register_io_path("/interaction_profiles/logitech/mx_ink_stylus_logitech", "System click", "/user/hand/left", "/user/hand/left/input/system/click", "", OpenXRAction::OPENXR_ACTION_BOOL);
-	p_interaction_profile_metadata->register_io_path("/interaction_profiles/logitech/mx_ink_stylus_logitech", "Docked", "/user/hand/left", "/user/hand/left/input/dock_logitech/docked_logitech", "", OpenXRAction::OPENXR_ACTION_BOOL);
-	p_interaction_profile_metadata->register_io_path("/interaction_profiles/logitech/mx_ink_stylus_logitech", "Grip pose", "/user/hand/left", "/user/hand/left/input/grip/pose", "", OpenXRAction::OPENXR_ACTION_POSE);
-	p_interaction_profile_metadata->register_io_path("/interaction_profiles/logitech/mx_ink_stylus_logitech", "Aim pose", "/user/hand/left", "/user/hand/left/input/aim/pose", "", OpenXRAction::OPENXR_ACTION_POSE);
-	p_interaction_profile_metadata->register_io_path("/interaction_profiles/logitech/mx_ink_stylus_logitech", "Tip pose", "/user/hand/left", "/user/hand/left/input/tip_logitech/pose", "", OpenXRAction::OPENXR_ACTION_POSE);
+	p_interaction_profile_metadata->register_io_path(profile_path, name_tip_force, left_hand, "/user/hand/left/input/tip_logitech/force", empty_ext, OpenXRAction::OPENXR_ACTION_FLOAT);
+	p_interaction_profile_metadata->register_io_path(profile_path, name_middle_force, left_hand, "/user/hand/left/input/cluster_middle_logitech/force", empty_ext, OpenXRAction::OPENXR_ACTION_FLOAT);
+	p_interaction_profile_metadata->register_io_path(profile_path, name_front_click, left_hand, "/user/hand/left/input/cluster_front_logitech/click", empty_ext, OpenXRAction::OPENXR_ACTION_BOOL);
+	p_interaction_profile_metadata->register_io_path(profile_path, name_front_double, left_hand, "/user/hand/left/input/cluster_front_logitech/double_tap_logitech", empty_ext, OpenXRAction::OPENXR_ACTION_BOOL);
+	p_interaction_profile_metadata->register_io_path(profile_path, name_back_click, left_hand, "/user/hand/left/input/cluster_back_logitech/click", empty_ext, OpenXRAction::OPENXR_ACTION_BOOL);
+	p_interaction_profile_metadata->register_io_path(profile_path, name_back_double, left_hand, "/user/hand/left/input/cluster_back_logitech/double_tap_logitech", empty_ext, OpenXRAction::OPENXR_ACTION_BOOL);
+	p_interaction_profile_metadata->register_io_path(profile_path, name_system_click, left_hand, "/user/hand/left/input/system/click", empty_ext, OpenXRAction::OPENXR_ACTION_BOOL);
+	p_interaction_profile_metadata->register_io_path(profile_path, name_docked, left_hand, "/user/hand/left/input/dock_logitech/docked_logitech", empty_ext, OpenXRAction::OPENXR_ACTION_BOOL);
+	p_interaction_profile_metadata->register_io_path(profile_path, name_grip_pose, left_hand, "/user/hand/left/input/grip/pose", empty_ext, OpenXRAction::OPENXR_ACTION_POSE);
+	p_interaction_profile_metadata->register_io_path(profile_path, name_aim_pose, left_hand, "/user/hand/left/input/aim/pose", empty_ext, OpenXRAction::OPENXR_ACTION_POSE);
+	p_interaction_profile_metadata->register_io_path(profile_path, name_tip_pose, left_hand, "/user/hand/left/input/tip_logitech/pose", empty_ext, OpenXRAction::OPENXR_ACTION_POSE);
 
-	p_interaction_profile_metadata->register_io_path("/interaction_profiles/logitech/mx_ink_stylus_logitech", "Tip Force", "/user/hand/right", "/user/hand/right/input/tip_logitech/force", "", OpenXRAction::OPENXR_ACTION_FLOAT);
-	p_interaction_profile_metadata->register_io_path("/interaction_profiles/logitech/mx_ink_stylus_logitech", "Middle force", "/user/hand/right", "/user/hand/right/input/cluster_middle_logitech/force", "", OpenXRAction::OPENXR_ACTION_FLOAT);
-	p_interaction_profile_metadata->register_io_path("/interaction_profiles/logitech/mx_ink_stylus_logitech", "Front click", "/user/hand/right", "/user/hand/right/input/cluster_front_logitech/click", "", OpenXRAction::OPENXR_ACTION_BOOL);
-	p_interaction_profile_metadata->register_io_path("/interaction_profiles/logitech/mx_ink_stylus_logitech", "Front double", "/user/hand/right", "/user/hand/right/input/cluster_front_logitech/double_tap_logitech", "", OpenXRAction::OPENXR_ACTION_BOOL);
-	p_interaction_profile_metadata->register_io_path("/interaction_profiles/logitech/mx_ink_stylus_logitech", "Back click", "/user/hand/right", "/user/hand/right/input/cluster_back_logitech/click", "", OpenXRAction::OPENXR_ACTION_BOOL);
-	p_interaction_profile_metadata->register_io_path("/interaction_profiles/logitech/mx_ink_stylus_logitech", "Back double", "/user/hand/right", "/user/hand/right/input/cluster_back_logitech/double_tap_logitech", "", OpenXRAction::OPENXR_ACTION_BOOL);
-	p_interaction_profile_metadata->register_io_path("/interaction_profiles/logitech/mx_ink_stylus_logitech", "System click", "/user/hand/right", "/user/hand/right/input/system/click", "", OpenXRAction::OPENXR_ACTION_BOOL);
-	p_interaction_profile_metadata->register_io_path("/interaction_profiles/logitech/mx_ink_stylus_logitech", "Docked", "/user/hand/right", "/user/hand/right/input/dock_logitech/docked_logitech", "", OpenXRAction::OPENXR_ACTION_BOOL);
-	p_interaction_profile_metadata->register_io_path("/interaction_profiles/logitech/mx_ink_stylus_logitech", "Grip pose", "/user/hand/right", "/user/hand/right/input/grip/pose", "", OpenXRAction::OPENXR_ACTION_POSE);
-	p_interaction_profile_metadata->register_io_path("/interaction_profiles/logitech/mx_ink_stylus_logitech", "Aim pose", "/user/hand/right", "/user/hand/right/input/aim/pose", "", OpenXRAction::OPENXR_ACTION_POSE);
-	p_interaction_profile_metadata->register_io_path("/interaction_profiles/logitech/mx_ink_stylus_logitech", "Tip pose", "/user/hand/right", "/user/hand/right/input/tip_logitech/pose", "", OpenXRAction::OPENXR_ACTION_POSE);
+	p_interaction_profile_metadata->register_io_path(profile_path, name_tip_force, right_hand, "/user/hand/right/input/tip_logitech/force", empty_ext, OpenXRAction::OPENXR_ACTION_FLOAT);
+	p_interaction_profile_metadata->register_io_path(profile_path, name_middle_force, right_hand, "/user/hand/right/input/cluster_middle_logitech/force", empty_ext, OpenXRAction::OPENXR_ACTION_FLOAT);
+	p_interaction_profile_metadata->register_io_path(profile_path, name_front_click, right_hand, "/user/hand/right/input/cluster_front_logitech/click", empty_ext, OpenXRAction::OPENXR_ACTION_BOOL);
+	p_interaction_profile_metadata->register_io_path(profile_path, name_front_double, right_hand, "/user/hand/right/input/cluster_front_logitech/double_tap_logitech", empty_ext, OpenXRAction::OPENXR_ACTION_BOOL);
+	p_interaction_profile_metadata->register_io_path(profile_path, name_back_click, right_hand, "/user/hand/right/input/cluster_back_logitech/click", empty_ext, OpenXRAction::OPENXR_ACTION_BOOL);
+	p_interaction_profile_metadata->register_io_path(profile_path, name_back_double, right_hand, "/user/hand/right/input/cluster_back_logitech/double_tap_logitech", empty_ext, OpenXRAction::OPENXR_ACTION_BOOL);
+	p_interaction_profile_metadata->register_io_path(profile_path, name_system_click, right_hand, "/user/hand/right/input/system/click", empty_ext, OpenXRAction::OPENXR_ACTION_BOOL);
+	p_interaction_profile_metadata->register_io_path(profile_path, name_docked, right_hand, "/user/hand/right/input/dock_logitech/docked_logitech", empty_ext, OpenXRAction::OPENXR_ACTION_BOOL);
+	p_interaction_profile_metadata->register_io_path(profile_path, name_grip_pose, right_hand, "/user/hand/right/input/grip/pose", empty_ext, OpenXRAction::OPENXR_ACTION_POSE);
+	p_interaction_profile_metadata->register_io_path(profile_path, name_aim_pose, right_hand, "/user/hand/right/input/aim/pose", empty_ext, OpenXRAction::OPENXR_ACTION_POSE);
+	p_interaction_profile_metadata->register_io_path(profile_path, name_tip_pose, right_hand, "/user/hand/right/input/tip_logitech/pose", empty_ext, OpenXRAction::OPENXR_ACTION_POSE);
 
-	p_interaction_profile_metadata->register_io_path("/interaction_profiles/logitech/mx_ink_stylus_logitech", "Haptic output", "/user/hand/left", "/user/hand/left/output/haptic", "", OpenXRAction::OPENXR_ACTION_HAPTIC);
-	p_interaction_profile_metadata->register_io_path("/interaction_profiles/logitech/mx_ink_stylus_logitech", "Haptic output", "/user/hand/right", "/user/hand/right/output/haptic", "", OpenXRAction::OPENXR_ACTION_HAPTIC);
+	p_interaction_profile_metadata->register_io_path(profile_path, name_haptic_output, left_hand, "/user/hand/left/output/haptic", empty_ext, OpenXRAction::OPENXR_ACTION_HAPTIC);
+	p_interaction_profile_metadata->register_io_path(profile_path, name_haptic_output, right_hand, "/user/hand/right/output/haptic", empty_ext, OpenXRAction::OPENXR_ACTION_HAPTIC);
 }

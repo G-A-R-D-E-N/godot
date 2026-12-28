@@ -31,6 +31,7 @@
 #include "editor_event_search_bar.h"
 
 #include "core/object/callable_mp.h"
+#include "core/string/string_name.h"
 #include "editor/settings/event_listener_line_edit.h"
 #include "scene/gui/button.h"
 #include "scene/gui/dialogs.h"
@@ -61,7 +62,11 @@ void EditorEventSearchBar::_value_changed() {
 }
 
 bool EditorEventSearchBar::is_searching() const {
-	return !get_name().is_empty() || get_event().is_valid();
+	const String text = search_by_name->get_text();
+	if (!text.is_empty() && !text.strip_edges().is_empty()) {
+		return true;
+	}
+	return get_event().is_valid();
 }
 
 String EditorEventSearchBar::get_name() const {
@@ -99,7 +104,7 @@ EditorEventSearchBar::EditorEventSearchBar() {
 	search_by_event->set_h_size_flags(Control::SIZE_EXPAND_FILL);
 	search_by_event->set_stretch_ratio(0.75);
 	search_by_event->set_accessibility_name(TTRC("Action Event"));
-	search_by_event->connect("event_changed", callable_mp(this, &EditorEventSearchBar::_on_event_changed));
+	search_by_event->connect(SNAME("event_changed"), callable_mp(this, &EditorEventSearchBar::_on_event_changed));
 	add_child(search_by_event);
 
 	clear_all = memnew(Button(TTRC("Clear All")));

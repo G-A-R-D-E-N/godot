@@ -449,7 +449,9 @@ void PtIntegrator::_dispatch_trace(RD *p_rd, const FrameInputs &p_inputs, RaySce
 	const bool has_signals = p_inputs.diffuse_albedo_texture.is_valid() && p_inputs.specular_f0_rough_texture.is_valid();
 	RID reservoir_buf = p_use_restir && restir.get_initial_reservoir_buffer().is_valid() ? restir.get_initial_reservoir_buffer() : dummy_reservoir_buffer;
 
-	LocalVector<RD::Uniform> uniforms;
+	LocalVector<RD::Uniform> &uniforms = uniforms_scratch;
+	uniforms.clear();
+	uniforms.reserve(10);
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 0, p_inputs.depth_texture));
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, p_inputs.normal_roughness_texture));
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, has_signals ? p_inputs.diffuse_albedo_texture : dummy_rgba8));
@@ -461,7 +463,8 @@ void PtIntegrator::_dispatch_trace(RD *p_rd, const FrameInputs &p_inputs, RaySce
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 8, reservoir_buf));
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 9, p_inputs.color_texture.is_valid() ? p_inputs.color_texture : dummy_rgba16f));
 
-	LocalVector<RD::Uniform> scene_uniforms;
+	LocalVector<RD::Uniform> &scene_uniforms = scene_uniforms_scratch;
+	scene_uniforms.clear();
 	scene_uniforms.reserve(20);
 	p_ray_scene->append_uniforms(scene_uniforms);
 
@@ -471,7 +474,9 @@ void PtIntegrator::_dispatch_trace(RD *p_rd, const FrameInputs &p_inputs, RaySce
 	RID emitter_cdf_buf = p_ray_scene->get_emitter_cdf_buffer().is_valid() ? p_ray_scene->get_emitter_cdf_buffer() : dummy_reservoir_buffer;
 	RID cloud_tex = p_inputs.cloud_shadow_texture.is_valid() ? p_inputs.cloud_shadow_texture : dummy_rgba8;
 	RID repeat_sampler = RendererRD::MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR_WITH_MIPMAPS, RSE::CANVAS_ITEM_TEXTURE_REPEAT_ENABLED);
-	LocalVector<RD::Uniform> sky_uniforms;
+	LocalVector<RD::Uniform> &sky_uniforms = sky_uniforms_scratch;
+	sky_uniforms.clear();
+	sky_uniforms.reserve(7);
 	sky_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 0, sky_tex));
 	sky_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 1, linear_sampler));
 	sky_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, direct_e_buf));
@@ -630,7 +635,9 @@ void PtIntegrator::_dispatch_composite(RD *p_rd, const FrameInputs &p_inputs, bo
 		return;
 	}
 	const bool has_signals = p_inputs.diffuse_albedo_texture.is_valid() && p_inputs.specular_f0_rough_texture.is_valid();
-	LocalVector<RD::Uniform> uniforms;
+	LocalVector<RD::Uniform> &uniforms = uniforms_scratch;
+	uniforms.clear();
+	uniforms.reserve(10);
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 0, p_inputs.depth_texture));
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, p_inputs.normal_roughness_texture));
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, has_signals ? p_inputs.diffuse_albedo_texture : dummy_rgba8));

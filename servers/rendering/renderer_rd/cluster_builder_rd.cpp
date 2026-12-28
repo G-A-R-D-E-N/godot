@@ -323,38 +323,14 @@ void ClusterBuilderRD::setup(Size2i p_screen_size, uint32_t p_max_elements, RID 
 	_make_cluster_render_buffer(_sizes_by_used_elements() ? MIN(render_element_max, 1024u) : render_element_max);
 
 	if (p_color_buffer.is_valid()) {
-		Vector<RD::Uniform> uniforms;
-		{
-			RD::Uniform u;
-			u.uniform_type = RD::UNIFORM_TYPE_STORAGE_BUFFER;
-			u.binding = 1;
-			u.append_id(cluster_buffer);
-			uniforms.push_back(u);
-		}
-		{
-			RD::Uniform u;
-			u.uniform_type = RD::UNIFORM_TYPE_IMAGE;
-			u.binding = 2;
-			u.append_id(p_color_buffer);
-			uniforms.push_back(u);
-		}
+		const RD::Uniform uniforms[4] = {
+			RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, cluster_buffer),
+			RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 2, p_color_buffer),
+			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, p_depth_buffer),
+			RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 4, p_depth_buffer_sampler),
+		};
 
-		{
-			RD::Uniform u;
-			u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
-			u.binding = 3;
-			u.append_id(p_depth_buffer);
-			uniforms.push_back(u);
-		}
-		{
-			RD::Uniform u;
-			u.uniform_type = RD::UNIFORM_TYPE_SAMPLER;
-			u.binding = 4;
-			u.append_id(p_depth_buffer_sampler);
-			uniforms.push_back(u);
-		}
-
-		debug_uniform_set = RD::get_singleton()->uniform_set_create(uniforms, shared->cluster_debug.shader, 0);
+		debug_uniform_set = RD::get_singleton()->uniform_set_create(VectorView(uniforms, 4), shared->cluster_debug.shader, 0);
 	} else {
 		debug_uniform_set = RID();
 	}
@@ -365,65 +341,31 @@ uint32_t ClusterBuilderRD::_get_cluster_render_size(uint32_t p_elements) const {
 }
 
 void ClusterBuilderRD::_make_cluster_render_buffer(uint32_t p_elements) {
+	RD *rd = RD::get_singleton();
 	if (cluster_render_buffer.is_valid()) {
-		RD::get_singleton()->free_rid(cluster_render_buffer);
+		rd->free_rid(cluster_render_buffer);
 	}
 	cluster_render_room = p_elements;
-	cluster_render_buffer = RD::get_singleton()->storage_buffer_create(_get_cluster_render_size(p_elements));
+	cluster_render_buffer = rd->storage_buffer_create(_get_cluster_render_size(p_elements));
 
 	{
-		Vector<RD::Uniform> uniforms;
-		{
-			RD::Uniform u;
-			u.uniform_type = RD::UNIFORM_TYPE_UNIFORM_BUFFER;
-			u.binding = 1;
-			u.append_id(state_uniform);
-			uniforms.push_back(u);
-		}
-		{
-			RD::Uniform u;
-			u.uniform_type = RD::UNIFORM_TYPE_STORAGE_BUFFER;
-			u.binding = 2;
-			u.append_id(element_buffer);
-			uniforms.push_back(u);
-		}
-		{
-			RD::Uniform u;
-			u.uniform_type = RD::UNIFORM_TYPE_STORAGE_BUFFER;
-			u.binding = 3;
-			u.append_id(cluster_render_buffer);
-			uniforms.push_back(u);
-		}
+		const RD::Uniform uniforms[3] = {
+			RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 1, state_uniform),
+			RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, element_buffer),
+			RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 3, cluster_render_buffer),
+		};
 
-		cluster_render_uniform_set = RD::get_singleton()->uniform_set_create(uniforms, shared->cluster_render.shader, 0);
+		cluster_render_uniform_set = rd->uniform_set_create(VectorView(uniforms, 3), shared->cluster_render.shader, 0);
 	}
 
 	{
-		Vector<RD::Uniform> uniforms;
-		{
-			RD::Uniform u;
-			u.uniform_type = RD::UNIFORM_TYPE_STORAGE_BUFFER;
-			u.binding = 1;
-			u.append_id(cluster_render_buffer);
-			uniforms.push_back(u);
-		}
-		{
-			RD::Uniform u;
-			u.uniform_type = RD::UNIFORM_TYPE_STORAGE_BUFFER;
-			u.binding = 2;
-			u.append_id(cluster_buffer);
-			uniforms.push_back(u);
-		}
+		const RD::Uniform uniforms[3] = {
+			RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, cluster_render_buffer),
+			RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, cluster_buffer),
+			RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 3, element_buffer),
+		};
 
-		{
-			RD::Uniform u;
-			u.uniform_type = RD::UNIFORM_TYPE_STORAGE_BUFFER;
-			u.binding = 3;
-			u.append_id(element_buffer);
-			uniforms.push_back(u);
-		}
-
-		cluster_store_uniform_set = RD::get_singleton()->uniform_set_create(uniforms, shared->cluster_store.shader, 0);
+		cluster_store_uniform_set = rd->uniform_set_create(VectorView(uniforms, 3), shared->cluster_store.shader, 0);
 	}
 }
 
@@ -451,11 +393,12 @@ void ClusterBuilderRD::begin(const Transform3D &p_view_transform, const Projecti
 }
 
 void ClusterBuilderRD::bake_cluster() {
+	RD *rd = RD::get_singleton();
 	if (render_element_count == 0) {
 		if (cluster_buffer_cleared) {
 			return;
 		}
-		RD::get_singleton()->buffer_clear(cluster_buffer, 0, cluster_buffer_size);
+		rd->buffer_clear(cluster_buffer, 0, cluster_buffer_size);
 		cluster_buffer_cleared = true;
 		return;
 	}
@@ -463,19 +406,17 @@ void ClusterBuilderRD::bake_cluster() {
 
 	RENDER_TIMESTAMP("> Bake 3D Cluster");
 
-	RD::get_singleton()->draw_command_begin_label("Bake Light Cluster");
+	rd->draw_command_begin_label("Bake Light Cluster");
 
 	const uint32_t element_room = _sizes_by_used_elements() ? MIN(render_element_max, Math::next_power_of_2(MAX(render_element_count, 32u))) : render_element_max;
 	if (element_room > cluster_render_room) {
 		_make_cluster_render_buffer(element_room);
 	}
 
-	// Clear cluster buffer.
-	RD::get_singleton()->buffer_clear(cluster_buffer, 0, cluster_buffer_size);
+	rd->buffer_clear(cluster_buffer, 0, cluster_buffer_size);
 
 	{
-		// Clear render buffer.
-		RD::get_singleton()->buffer_clear(cluster_render_buffer, 0, _get_cluster_render_size(element_room));
+		rd->buffer_clear(cluster_render_buffer, 0, _get_cluster_render_size(element_room));
 
 		{
 			StateUniform state = {};
@@ -490,25 +431,22 @@ void ClusterBuilderRD::bake_cluster() {
 			state.cluster_data_size = state.cluster_depth_offset + element_room;
 
 			if (!state_uniform_initialized || memcmp(&state, &last_state, sizeof(StateUniform)) != 0) {
-				RD::get_singleton()->buffer_update(state_uniform, 0, sizeof(StateUniform), &state);
+				rd->buffer_update(state_uniform, 0, sizeof(StateUniform), &state);
 				last_state = state;
 				state_uniform_initialized = true;
 			}
 		}
 
-		// Update instances.
-
-		RD::get_singleton()->buffer_update(element_buffer, 0, sizeof(RenderElementData) * render_element_count, render_elements);
+		rd->buffer_update(element_buffer, 0, sizeof(RenderElementData) * render_element_count, render_elements);
 
 		RENDER_TIMESTAMP("Render 3D Cluster Elements");
 
-		// Render elements.
 		{
-			RD::DrawListID draw_list = RD::get_singleton()->draw_list_begin(framebuffer);
+			RD::DrawListID draw_list = rd->draw_list_begin(framebuffer);
 			ClusterBuilderSharedDataRD::ClusterRender::PushConstant push_constant = {};
 
-			RD::get_singleton()->draw_list_bind_render_pipeline(draw_list, shared->cluster_render.shader_pipelines[use_msaa ? ClusterBuilderSharedDataRD::ClusterRender::PIPELINE_MSAA : ClusterBuilderSharedDataRD::ClusterRender::PIPELINE_NORMAL]);
-			RD::get_singleton()->draw_list_bind_uniform_set(draw_list, cluster_render_uniform_set, 0);
+			rd->draw_list_bind_render_pipeline(draw_list, shared->cluster_render.shader_pipelines[use_msaa ? ClusterBuilderSharedDataRD::ClusterRender::PIPELINE_MSAA : ClusterBuilderSharedDataRD::ClusterRender::PIPELINE_NORMAL]);
+			rd->draw_list_bind_uniform_set(draw_list, cluster_render_uniform_set, 0);
 
 			auto shape_of = [](const RenderElementData &p_el) -> uint32_t {
 				if (p_el.type == ELEMENT_TYPE_OMNI_LIGHT) {
@@ -528,29 +466,28 @@ void ClusterBuilderRD::bake_cluster() {
 				}
 				push_constant.base_index = i;
 				if (shape == 0u) {
-					RD::get_singleton()->draw_list_bind_vertex_array(draw_list, shared->sphere_vertex_array);
-					RD::get_singleton()->draw_list_bind_index_array(draw_list, shared->sphere_index_array);
+					rd->draw_list_bind_vertex_array(draw_list, shared->sphere_vertex_array);
+					rd->draw_list_bind_index_array(draw_list, shared->sphere_index_array);
 				} else if (shape == 1u) {
-					RD::get_singleton()->draw_list_bind_vertex_array(draw_list, shared->cone_vertex_array);
-					RD::get_singleton()->draw_list_bind_index_array(draw_list, shared->cone_index_array);
+					rd->draw_list_bind_vertex_array(draw_list, shared->cone_vertex_array);
+					rd->draw_list_bind_index_array(draw_list, shared->cone_index_array);
 				} else {
-					RD::get_singleton()->draw_list_bind_vertex_array(draw_list, shared->box_vertex_array);
-					RD::get_singleton()->draw_list_bind_index_array(draw_list, shared->box_index_array);
+					rd->draw_list_bind_vertex_array(draw_list, shared->box_vertex_array);
+					rd->draw_list_bind_index_array(draw_list, shared->box_index_array);
 				}
 
-				RD::get_singleton()->draw_list_set_push_constant(draw_list, &push_constant, sizeof(ClusterBuilderSharedDataRD::ClusterRender::PushConstant));
-				RD::get_singleton()->draw_list_draw(draw_list, true, instances);
+				rd->draw_list_set_push_constant(draw_list, &push_constant, sizeof(ClusterBuilderSharedDataRD::ClusterRender::PushConstant));
+				rd->draw_list_draw(draw_list, true, instances);
 				i += instances;
 			}
-			RD::get_singleton()->draw_list_end();
+			rd->draw_list_end();
 		}
-		// Store elements.
 		RENDER_TIMESTAMP("Pack 3D Cluster Elements");
 
 		{
-			RD::ComputeListID compute_list = RD::get_singleton()->compute_list_begin();
-			RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, shared->cluster_store.shader_pipeline);
-			RD::get_singleton()->compute_list_bind_uniform_set(compute_list, cluster_store_uniform_set, 0);
+			RD::ComputeListID compute_list = rd->compute_list_begin();
+			rd->compute_list_bind_compute_pipeline(compute_list, shared->cluster_store.shader_pipeline);
+			rd->compute_list_bind_uniform_set(compute_list, cluster_store_uniform_set, 0);
 
 			ClusterBuilderSharedDataRD::ClusterStore::PushConstant push_constant;
 			push_constant.cluster_render_data_size = element_room / 32 + element_room;
@@ -563,22 +500,23 @@ void ClusterBuilderRD::bake_cluster() {
 			push_constant.pad1 = 0;
 			push_constant.pad2 = 0;
 
-			RD::get_singleton()->compute_list_set_push_constant(compute_list, &push_constant, sizeof(ClusterBuilderSharedDataRD::ClusterStore::PushConstant));
+			rd->compute_list_set_push_constant(compute_list, &push_constant, sizeof(ClusterBuilderSharedDataRD::ClusterStore::PushConstant));
 
-			RD::get_singleton()->compute_list_dispatch_threads(compute_list, cluster_screen_size.x, cluster_screen_size.y, 1);
+			rd->compute_list_dispatch_threads(compute_list, cluster_screen_size.x, cluster_screen_size.y, 1);
 
-			RD::get_singleton()->compute_list_end();
+			rd->compute_list_end();
 		}
 	}
 	RENDER_TIMESTAMP("< Bake 3D Cluster");
-	RD::get_singleton()->draw_command_end_label();
+	rd->draw_command_end_label();
 }
 
 void ClusterBuilderRD::debug(ElementType p_element) {
 	ERR_FAIL_COND(debug_uniform_set.is_null());
-	RD::ComputeListID compute_list = RD::get_singleton()->compute_list_begin();
-	RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, shared->cluster_debug.shader_pipeline);
-	RD::get_singleton()->compute_list_bind_uniform_set(compute_list, debug_uniform_set, 0);
+	RD *rd = RD::get_singleton();
+	RD::ComputeListID compute_list = rd->compute_list_begin();
+	rd->compute_list_bind_compute_pipeline(compute_list, shared->cluster_debug.shader_pipeline);
+	rd->compute_list_bind_uniform_set(compute_list, debug_uniform_set, 0);
 
 	ClusterBuilderSharedDataRD::ClusterDebug::PushConstant push_constant;
 	push_constant.screen_size[0] = screen_size.x;
@@ -592,11 +530,11 @@ void ClusterBuilderRD::debug(ElementType p_element) {
 	push_constant.z_near = z_near;
 	push_constant.max_cluster_element_count_div_32 = max_elements_by_type / 32;
 
-	RD::get_singleton()->compute_list_set_push_constant(compute_list, &push_constant, sizeof(ClusterBuilderSharedDataRD::ClusterDebug::PushConstant));
+	rd->compute_list_set_push_constant(compute_list, &push_constant, sizeof(ClusterBuilderSharedDataRD::ClusterDebug::PushConstant));
 
-	RD::get_singleton()->compute_list_dispatch_threads(compute_list, screen_size.x, screen_size.y, 1);
+	rd->compute_list_dispatch_threads(compute_list, screen_size.x, screen_size.y, 1);
 
-	RD::get_singleton()->compute_list_end();
+	rd->compute_list_end();
 }
 
 RID ClusterBuilderRD::get_cluster_buffer() const {

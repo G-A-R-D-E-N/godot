@@ -41,6 +41,7 @@
 #include "drivers/vulkan/vulkan_omm_types.h"
 #include "drivers/vulkan/vulkan_pipeline_store.h"
 #include "drivers/vulkan/vulkan_ser_types.h"
+#include "drivers/vulkan/vulkan_upscale_hooks.h"
 #include "drivers/vulkan/vulkan_vma_reserve.h"
 #include "servers/rendering/rendering_device_driver.h"
 
@@ -190,6 +191,9 @@ class RenderingDeviceDriverVulkan : public RenderingDeviceDriver {
 	VulkanMeshShaderCapabilities mesh_shader_capabilities;
 	bool pipeline_cache_control_support = false;
 	bool device_fault_support = false;
+	bool anti_lag_feature_enabled = false;
+	String driver_name;
+	String driver_info;
 	bool framebuffer_depth_resolve = false;
 #if defined(VK_TRACK_DEVICE_MEMORY)
 	bool device_memory_report_support = false;
@@ -894,6 +898,7 @@ public:
 	virtual const FragmentDensityMapCapabilities &get_fragment_density_map_capabilities() override final;
 	virtual String get_api_name() const override final;
 	virtual String get_api_version() const override final;
+	virtual Dictionary get_video_adapter_info() const override final;
 	virtual String get_pipeline_cache_uuid() const override final;
 	virtual const Capabilities &get_capabilities() const override final;
 	virtual const RenderingShaderContainerFormat &get_shader_container_format() const override final;

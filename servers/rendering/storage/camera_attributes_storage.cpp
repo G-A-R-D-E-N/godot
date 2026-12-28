@@ -72,7 +72,7 @@ void RendererCameraAttributes::camera_attributes_set_dof_blur(RID p_camera_attri
 	CameraAttributes *cam_attributes = camera_attributes_owner.get_or_null(p_camera_attributes);
 	ERR_FAIL_NULL(cam_attributes);
 #ifdef DEBUG_ENABLED
-	if (OS::get_singleton()->get_current_rendering_method() == "gl_compatibility" && (p_far_enable || p_near_enable)) {
+	if ((p_far_enable || p_near_enable) && OS::get_singleton()->get_current_rendering_method() == "gl_compatibility") {
 		WARN_PRINT_ONCE_ED("Depth of field blur is only available when using the Forward+ or Mobile renderer.");
 	}
 #endif
@@ -150,8 +150,11 @@ void RendererCameraAttributes::camera_attributes_set_auto_exposure(RID p_camera_
 		cam_attributes->auto_exposure_version = ++auto_exposure_counter;
 	}
 #ifdef DEBUG_ENABLED
-	if ((OS::get_singleton()->get_current_rendering_method() == "gl_compatibility" || OS::get_singleton()->get_current_rendering_method() == "mobile") && p_enable) {
-		WARN_PRINT_ONCE_ED("Auto-exposure is only available when using the Forward+ renderer.");
+	if (p_enable) {
+		const String rendering_method = OS::get_singleton()->get_current_rendering_method();
+		if (rendering_method == "gl_compatibility" || rendering_method == "mobile") {
+			WARN_PRINT_ONCE_ED("Auto-exposure is only available when using the Forward+ renderer.");
+		}
 	}
 #endif
 	cam_attributes->use_auto_exposure = p_enable;

@@ -93,17 +93,19 @@ void OpenXRActionSetEditor::_on_toggle_expand() {
 }
 
 void OpenXRActionSetEditor::_on_action_set_name_changed(const String &p_new_text) {
-	if (action_set->get_name() != p_new_text) {
+	const String old_name = action_set->get_name();
+	if (old_name != p_new_text) {
 		undo_redo->create_action(TTR("Rename Action Set"));
 		undo_redo->add_do_method(this, "_do_set_name", p_new_text);
-		undo_redo->add_undo_method(this, "_do_set_name", action_set->get_name());
+		undo_redo->add_undo_method(this, "_do_set_name", old_name);
 		undo_redo->commit_action(false);
 
 		// If our localized name matches our action set name, set this too
-		if (action_set->get_name() == action_set->get_localized_name()) {
+		const String old_localized = action_set->get_localized_name();
+		if (old_name == old_localized) {
 			undo_redo->create_action(TTR("Rename Action Sets Localized name"));
 			undo_redo->add_do_method(this, "_do_set_localized_name", p_new_text);
-			undo_redo->add_undo_method(this, "_do_set_localized_name", action_set->get_localized_name());
+			undo_redo->add_undo_method(this, "_do_set_localized_name", old_localized);
 			undo_redo->commit_action(false);
 
 			action_set->set_localized_name(p_new_text);
@@ -123,10 +125,11 @@ void OpenXRActionSetEditor::_do_set_name(const String &p_new_text) {
 }
 
 void OpenXRActionSetEditor::_on_action_set_localized_name_changed(const String &p_new_text) {
-	if (action_set->get_localized_name() != p_new_text) {
+	const String old_localized = action_set->get_localized_name();
+	if (old_localized != p_new_text) {
 		undo_redo->create_action(TTR("Rename Action Sets Localized name"));
 		undo_redo->add_do_method(this, "_do_set_localized_name", p_new_text);
-		undo_redo->add_undo_method(this, "_do_set_localized_name", action_set->get_localized_name());
+		undo_redo->add_undo_method(this, "_do_set_localized_name", old_localized);
 		undo_redo->commit_action(false);
 
 		action_set->set_localized_name(p_new_text);
@@ -141,11 +144,12 @@ void OpenXRActionSetEditor::_do_set_localized_name(const String &p_new_text) {
 
 void OpenXRActionSetEditor::_on_action_set_priority_changed(const double p_new_value) {
 	int64_t value = (int64_t)p_new_value;
+	const int64_t old_priority = action_set->get_priority();
 
-	if (action_set->get_priority() != value) {
+	if (old_priority != value) {
 		undo_redo->create_action(TTR("Change Action Sets priority"));
 		undo_redo->add_do_method(this, "_do_set_priority", value);
-		undo_redo->add_undo_method(this, "_do_set_priority", action_set->get_priority());
+		undo_redo->add_undo_method(this, "_do_set_priority", old_priority);
 		undo_redo->commit_action(false);
 
 		action_set->set_priority(value);
@@ -311,7 +315,8 @@ OpenXRActionSetEditor::OpenXRActionSetEditor(const Ref<OpenXRActionMap> &p_actio
 
 	// Add our existing actions
 	Array actions = action_set->get_actions();
-	for (int i = 0; i < actions.size(); i++) {
+	const int action_count = actions.size();
+	for (int i = 0; i < action_count; i++) {
 		Ref<OpenXRAction> action = actions[i];
 		_add_action_editor(action);
 	}

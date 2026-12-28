@@ -267,6 +267,9 @@ private:
 	RID mean_mip_pipeline;
 	bool fill_created = false;
 	Stats stats;
+	LocalVector<FillRequest> scratch_requests;
+	LocalVector<uint32_t> scratch_selected;
+	LocalVector<uint32_t> scratch_far_pending;
 };
 
 static_assert(sizeof(RayAlphaStore::EntryKey) == 40);

@@ -453,6 +453,7 @@ void VisbufPass::_free_work_buffers() {
 			*buf = RID();
 		}
 	}
+	own_light_ubo_valid = false;
 	if (dummy_rgba8_tex.is_valid()) {
 		rd->free_rid(dummy_rgba8_tex);
 		dummy_rgba8_tex = RID();

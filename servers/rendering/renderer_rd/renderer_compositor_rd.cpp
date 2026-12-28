@@ -43,6 +43,7 @@
 
 #ifdef MODULE_GARDENCORE_ENABLED
 #include "GardenCore/rendering/pt_denoiser/pt_denoiser_dlss_rr.h"
+#include "GardenCore/rendering/upscaling/upscale_runtime.h"
 #endif
 
 void RendererCompositorRD::blit_render_targets_to_screen(DisplayServerEnums::WindowID p_screen, const RenderingServerTypes::BlitToScreen *p_render_targets, int p_amount) {
@@ -183,6 +184,10 @@ void RendererCompositorRD::initialize() {
 uint64_t RendererCompositorRD::frame = 1;
 
 void RendererCompositorRD::finalize() {
+#ifdef MODULE_GARDENCORE_ENABLED
+	RendererRD::UpscaleRuntime::get_singleton().shutdown();
+	RendererRD::PtDenoiserDlssRr::shutdown_process();
+#endif
 	texture_storage->_tex_blit_shader_free();
 	memdelete(scene);
 #ifdef MODULE_GARDENCORE_ENABLED
@@ -427,6 +432,7 @@ RendererCompositorRD::RendererCompositorRD() {
 
 RendererCompositorRD::~RendererCompositorRD() {
 #ifdef MODULE_GARDENCORE_ENABLED
+	RendererRD::UpscaleRuntime::get_singleton().shutdown();
 	RendererRD::PtDenoiserDlssRr::shutdown_process();
 #endif
 	singleton = nullptr;

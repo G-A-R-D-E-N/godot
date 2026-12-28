@@ -41,11 +41,11 @@
 void NavigationLink2DEditor::_notification(int p_what) {
 	switch (p_what) {
 		case NOTIFICATION_ENTER_TREE: {
-			get_tree()->connect("node_removed", callable_mp(this, &NavigationLink2DEditor::_node_removed));
+			get_tree()->connect(SNAME("node_removed"), callable_mp(this, &NavigationLink2DEditor::_node_removed));
 		} break;
 
 		case NOTIFICATION_EXIT_TREE: {
-			get_tree()->disconnect("node_removed", callable_mp(this, &NavigationLink2DEditor::_node_removed));
+			get_tree()->disconnect(SNAME("node_removed"), callable_mp(this, &NavigationLink2DEditor::_node_removed));
 		} break;
 	}
 }
@@ -66,16 +66,21 @@ bool NavigationLink2DEditor::forward_canvas_gui_input(const Ref<InputEvent> &p_e
 		return false;
 	}
 
-	real_t grab_threshold = EDITOR_GET("editors/polygon_editor/point_grab_radius");
-	Transform2D xform = canvas_item_editor->get_canvas_transform() * node->get_screen_transform();
-
 	Ref<InputEventMouseButton> mb = p_event;
-	if (mb.is_valid() && mb->get_button_index() == MouseButton::LEFT) {
+	if (mb.is_valid()) {
+		if (mb->get_button_index() != MouseButton::LEFT) {
+			return false;
+		}
 		if (mb->is_pressed()) {
+			const real_t grab_threshold = EDITOR_GET("editors/polygon_editor/point_grab_radius");
+			const Transform2D xform = canvas_item_editor->get_canvas_transform() * node->get_screen_transform();
+			const Vector2 mb_pos = mb->get_position();
+
 			// Start position
-			if (xform.xform(node->get_start_position()).distance_to(mb->get_position()) < grab_threshold) {
+			const Vector2 start_pos = node->get_start_position();
+			if (xform.xform(start_pos).distance_to(mb_pos) < grab_threshold) {
 				start_grabbed = true;
-				original_start_position = node->get_start_position();
+				original_start_position = start_pos;
 
 				return true;
 			} else {
@@ -83,22 +88,23 @@ bool NavigationLink2DEditor::forward_canvas_gui_input(const Ref<InputEvent> &p_e
 			}
 
 			// End position
-			if (xform.xform(node->get_end_position()).distance_to(mb->get_position()) < grab_threshold) {
+			const Vector2 end_pos = node->get_end_position();
+			if (xform.xform(end_pos).distance_to(mb_pos) < grab_threshold) {
 				end_grabbed = true;
-				original_end_position = node->get_end_position();
+				original_end_position = end_pos;
 
 				return true;
 			} else {
 				end_grabbed = false;
 			}
 		} else {
-			EditorUndoRedoManager *undo_redo = EditorUndoRedoManager::get_singleton();
 			if (start_grabbed) {
+				EditorUndoRedoManager *undo_redo = EditorUndoRedoManager::get_singleton();
 				undo_redo->create_action(TTR("Set start_position"));
-				undo_redo->add_do_method(node, "set_start_position", node->get_start_position());
-				undo_redo->add_do_method(canvas_item_editor, "update_viewport");
-				undo_redo->add_undo_method(node, "set_start_position", original_start_position);
-				undo_redo->add_undo_method(canvas_item_editor, "update_viewport");
+				undo_redo->add_do_method(node, SNAME("set_start_position"), node->get_start_position());
+				undo_redo->add_do_method(canvas_item_editor, SNAME("update_viewport"));
+				undo_redo->add_undo_method(node, SNAME("set_start_position"), original_start_position);
+				undo_redo->add_undo_method(canvas_item_editor, SNAME("update_viewport"));
 				undo_redo->commit_action();
 
 				start_grabbed = false;
@@ -107,11 +113,12 @@ bool NavigationLink2DEditor::forward_canvas_gui_input(const Ref<InputEvent> &p_e
 			}
 
 			if (end_grabbed) {
+				EditorUndoRedoManager *undo_redo = EditorUndoRedoManager::get_singleton();
 				undo_redo->create_action(TTR("Set end_position"));
-				undo_redo->add_do_method(node, "set_end_position", node->get_end_position());
-				undo_redo->add_do_method(canvas_item_editor, "update_viewport");
-				undo_redo->add_undo_method(node, "set_end_position", original_end_position);
-				undo_redo->add_undo_method(canvas_item_editor, "update_viewport");
+				undo_redo->add_do_method(node, SNAME("set_end_position"), node->get_end_position());
+				undo_redo->add_do_method(canvas_item_editor, SNAME("update_viewport"));
+				undo_redo->add_undo_method(node, SNAME("set_end_position"), original_end_position);
+				undo_redo->add_undo_method(canvas_item_editor, SNAME("update_viewport"));
 				undo_redo->commit_action();
 
 				end_grabbed = false;
@@ -119,6 +126,11 @@ bool NavigationLink2DEditor::forward_canvas_gui_input(const Ref<InputEvent> &p_e
 				return true;
 			}
 		}
+		return false;
+	}
+
+	if (!start_grabbed && !end_grabbed) {
+		return false;
 	}
 
 	Ref<InputEventMouseMotion> mm = p_event;
@@ -160,8 +172,9 @@ void NavigationLink2DEditor::forward_canvas_draw_over_viewport(Control *p_overla
 
 	// Only drawing the handles here, since the debug rendering will fill in the rest.
 	const Ref<Texture2D> handle = get_editor_theme_icon(SNAME("EditorHandle"));
-	p_overlay->draw_texture(handle, global_start_position - handle->get_size() / 2);
-	p_overlay->draw_texture(handle, global_end_position - handle->get_size() / 2);
+	const Vector2 half_handle = handle->get_size() / 2;
+	p_overlay->draw_texture(handle, global_start_position - half_handle);
+	p_overlay->draw_texture(handle, global_end_position - half_handle);
 }
 
 void NavigationLink2DEditor::edit(NavigationLink2D *p_node) {

@@ -42,7 +42,8 @@ int Face3::split_by_plane(const Plane &p_plane, Face3 p_res[3], bool p_is_point_
 	int below_count = 0;
 
 	for (int i = 0; i < 3; i++) {
-		if (p_plane.has_point(vertex[i], (real_t)CMP_EPSILON)) { // point is in plane
+		const real_t dist = p_plane.distance_to(vertex[i]);
+		if (Math::abs(dist) <= (real_t)CMP_EPSILON) {
 
 			ERR_FAIL_COND_V(above_count >= 4, 0);
 			above[above_count++] = vertex[i];
@@ -50,7 +51,7 @@ int Face3::split_by_plane(const Plane &p_plane, Face3 p_res[3], bool p_is_point_
 			below[below_count++] = vertex[i];
 
 		} else {
-			if (p_plane.is_point_over(vertex[i])) {
+			if (dist > 0) {
 				//Point is over
 				ERR_FAIL_COND_V(above_count >= 4, 0);
 				above[above_count++] = vertex[i];
@@ -174,23 +175,36 @@ bool Face3::intersects_aabb(const AABB &p_aabb) const {
 		vertex[2] - vertex[0],
 	};
 
-	for (int i = 0; i < 12; i++) {
-		Vector3 from, to;
-		p_aabb.get_edge(i, from, to);
-		Vector3 e1 = from - to;
+	const Vector3 aabb_edges[3] = {
+		Vector3(p_aabb.size.x, 0, 0),
+		Vector3(0, p_aabb.size.y, 0),
+		Vector3(0, 0, p_aabb.size.z),
+	};
+
+	for (int i = 0; i < 3; i++) {
+		const Vector3 &e1 = aabb_edges[i];
 		for (int j = 0; j < 3; j++) {
-			Vector3 e2 = edge_norms[j];
+			const Vector3 &e2 = edge_norms[j];
 
 			Vector3 axis = vec3_cross(e1, e2);
 
-			if (axis.length_squared() < 0.0001f) {
+			const real_t axis_len_sq = axis.length_squared();
+			if (axis_len_sq < 0.0001f) {
 				continue; // coplanar
 			}
-			axis.normalize();
+			if (Math::is_finite(axis_len_sq)) {
+				axis /= Math::sqrt(axis_len_sq);
+			} else {
+				axis = Vector3();
+			}
 
-			real_t minA, maxA, minB, maxB;
+			real_t minA, maxA;
 			p_aabb.project_range_in_plane(Plane(axis), minA, maxA);
-			project_range(axis, Transform3D(), minB, maxB);
+			const real_t d0 = axis.dot(vertex[0]);
+			const real_t d1 = axis.dot(vertex[1]);
+			const real_t d2 = axis.dot(vertex[2]);
+			const real_t minB = MIN(d0, MIN(d1, d2));
+			const real_t maxB = MAX(d0, MAX(d1, d2));
 
 			if (maxA < minB || maxB < minA) {
 				return false;

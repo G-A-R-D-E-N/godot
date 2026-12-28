@@ -66,13 +66,16 @@ Error AESContext::start(Mode p_mode, const PackedByteArray &p_key, const PackedB
 	}
 
 	// Initialization vector.
-	PackedByteArray iv = p_iv;
-	ERR_FAIL_COND_V_MSG(ctx_cipher == AESCipher::CBC && iv.size() != 16, ERR_INVALID_PARAMETER, "The initialization vector (IV) must be exactly 16 bytes.");
-	if (unlikely(ctx_cipher == AESCipher::ECB && iv.size())) {
+	const uint8_t *iv_ptr = nullptr;
+	int iv_size = 0;
+	if (ctx_cipher == AESCipher::CBC) {
+		ERR_FAIL_COND_V_MSG(p_iv.size() != 16, ERR_INVALID_PARAMETER, "The initialization vector (IV) must be exactly 16 bytes.");
+		iv_ptr = p_iv.ptr();
+		iv_size = p_iv.size();
+	} else if (unlikely(ctx_cipher == AESCipher::ECB && !p_iv.is_empty())) {
 		WARN_PRINT("ECB mode does not require an initialization vector (IV). Pass an empty IV argument when using ECB.");
-		iv.clear();
 	}
-	RETURN_IF_ERROR(ctx.setup(ctx_mode, ctx_cipher, p_key.ptr(), p_key.size(), iv.size() ? iv.ptr() : nullptr, iv.size()));
+	RETURN_IF_ERROR(ctx.setup(ctx_mode, ctx_cipher, p_key.ptr(), p_key.size(), iv_ptr, iv_size));
 	mode = p_mode;
 	return OK;
 }
@@ -82,7 +85,7 @@ PackedByteArray AESContext::update(const PackedByteArray &p_src) {
 	int len = p_src.size();
 	ERR_FAIL_COND_V_MSG(len % 16, PackedByteArray(), "The number of bytes to be encrypted must be multiple of 16. Add padding if needed");
 	PackedByteArray out;
-	out.resize(len);
+	ERR_FAIL_COND_V(out.resize_uninitialized(len) != OK, PackedByteArray());
 	Error err = ctx.update(p_src.ptr(), len, out.ptrw(), len);
 	ERR_FAIL_COND_V(err != OK, PackedByteArray());
 	return out;

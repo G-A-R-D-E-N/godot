@@ -34,6 +34,9 @@
 #include "GardenCore/rendering/pt_denoiser/shaders/pt_specular_mv.glsl.gen.h"
 
 #include "core/config/project_settings.h"
+#include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
+
+#include <cstring>
 
 namespace RendererRD {
 
@@ -212,6 +215,10 @@ RID PtSignals::_build_demod_uniform_set(RD *p_rd, const DemodPackInputs &p_input
 	if (!demod_pipeline.is_valid() || p_inputs.depth_texture.is_null() || p_inputs.normal_roughness_texture.is_null()) {
 		return RID();
 	}
+	UniformSetCacheRD *usc = UniformSetCacheRD::get_singleton();
+	if (usc == nullptr) {
+		return RID();
+	}
 	DemodPackParamsUbo ubo = {};
 	ubo.inv_size[0] = 1.0f / float(allocated_size.width);
 	ubo.inv_size[1] = 1.0f / float(allocated_size.height);
@@ -220,25 +227,34 @@ RID PtSignals::_build_demod_uniform_set(RD *p_rd, const DemodPackInputs &p_input
 	const bool has_gbuf = p_inputs.gbuf_albedo_metallic_texture.is_valid() && p_inputs.gbuf_specular_f0_texture.is_valid();
 	ubo.has_reactive = p_inputs.reactive_texture.is_valid() ? 1u : 0u;
 	ubo.has_material_gbuffer = has_gbuf ? 1u : 0u;
-	p_rd->buffer_update(demod_params_ubo, 0, sizeof(DemodPackParamsUbo), &ubo);
-
-	Vector<RD::Uniform> uniforms;
-	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 0, p_inputs.depth_texture));
-	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, p_inputs.normal_roughness_texture));
-	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, has_gbuf ? p_inputs.gbuf_albedo_metallic_texture : dummy_reactive));
-	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, has_gbuf ? p_inputs.gbuf_specular_f0_texture : dummy_reactive));
-	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 4, p_inputs.reactive_texture.is_valid() ? p_inputs.reactive_texture : dummy_reactive));
-	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 5, nearest_sampler));
-	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 6, diffuse_albedo));
-	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 7, specular_f0_rough));
-	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 8, demod_params_ubo));
+	if (!demod_ubo_valid || memcmp(&ubo, &last_demod_ubo, sizeof(DemodPackParamsUbo)) != 0) {
+		demod_ubo_valid = false;
+		if (p_rd->buffer_update(demod_params_ubo, 0, sizeof(DemodPackParamsUbo), &ubo) != OK) {
+			return RID();
+		}
+		last_demod_ubo = ubo;
+		demod_ubo_valid = true;
+	}
 
 	RID shader_rid = demod_shader->version_get_shader(demod_version, 0);
-	return p_rd->uniform_set_create(uniforms, shader_rid, 0);
+	return usc->get_cache(shader_rid, 0,
+			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 0, p_inputs.depth_texture),
+			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, p_inputs.normal_roughness_texture),
+			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, has_gbuf ? p_inputs.gbuf_albedo_metallic_texture : dummy_reactive),
+			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, has_gbuf ? p_inputs.gbuf_specular_f0_texture : dummy_reactive),
+			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 4, p_inputs.reactive_texture.is_valid() ? p_inputs.reactive_texture : dummy_reactive),
+			RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 5, nearest_sampler),
+			RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 6, diffuse_albedo),
+			RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 7, specular_f0_rough),
+			RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 8, demod_params_ubo));
 }
 
 RID PtSignals::_build_mv_uniform_set(RD *p_rd, const SpecularMvInputs &p_inputs) {
 	if (!mv_pipeline.is_valid() || p_inputs.depth_texture.is_null() || p_inputs.normal_roughness_texture.is_null()) {
+		return RID();
+	}
+	UniformSetCacheRD *usc = UniformSetCacheRD::get_singleton();
+	if (usc == nullptr) {
 		return RID();
 	}
 	SpecularMvParamsUbo ubo = {};
@@ -252,16 +268,14 @@ RID PtSignals::_build_mv_uniform_set(RD *p_rd, const SpecularMvInputs &p_inputs)
 	ubo.has_hit_distance = p_inputs.hit_distance_texture.is_valid() ? 1u : 0u;
 	p_rd->buffer_update(params_ubo, 0, sizeof(SpecularMvParamsUbo), &ubo);
 
-	Vector<RD::Uniform> uniforms;
-	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 0, p_inputs.depth_texture));
-	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, p_inputs.normal_roughness_texture));
-	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, p_inputs.hit_distance_texture.is_valid() ? p_inputs.hit_distance_texture : dummy_hit_distance));
-	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 3, nearest_sampler));
-	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 4, specular_mv));
-	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 5, params_ubo));
-
 	RID shader_rid = mv_shader->version_get_shader(mv_version, 0);
-	return p_rd->uniform_set_create(uniforms, shader_rid, 0);
+	return usc->get_cache(shader_rid, 0,
+			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 0, p_inputs.depth_texture),
+			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, p_inputs.normal_roughness_texture),
+			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, p_inputs.hit_distance_texture.is_valid() ? p_inputs.hit_distance_texture : dummy_hit_distance),
+			RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 3, nearest_sampler),
+			RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 4, specular_mv),
+			RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 5, params_ubo));
 }
 
 void PtSignals::dispatch_frame(const DemodPackInputs &p_demod, const SpecularMvInputs &p_mv) {
@@ -285,21 +299,12 @@ void PtSignals::dispatch_frame(const DemodPackInputs &p_demod, const SpecularMvI
 		rd->compute_list_bind_uniform_set(cl, demod_set, 0);
 		rd->compute_list_dispatch(cl, gx, gy, 1u);
 	}
-	if (demod_set.is_valid() && mv_set.is_valid()) {
-		rd->compute_list_add_barrier(cl);
-	}
 	if (mv_set.is_valid()) {
 		rd->compute_list_bind_compute_pipeline(cl, mv_pipeline);
 		rd->compute_list_bind_uniform_set(cl, mv_set, 0);
 		rd->compute_list_dispatch(cl, gx, gy, 1u);
 	}
 	rd->compute_list_end();
-	if (demod_set.is_valid()) {
-		rd->free_rid(demod_set);
-	}
-	if (mv_set.is_valid()) {
-		rd->free_rid(mv_set);
-	}
 }
 
 void PtSignals::compute_specular_mv(const SpecularMvInputs &p_inputs) {
@@ -319,7 +324,6 @@ void PtSignals::compute_specular_mv(const SpecularMvInputs &p_inputs) {
 	rd->compute_list_bind_uniform_set(cl, uniform_set, 0);
 	rd->compute_list_dispatch(cl, (uint32_t(allocated_size.width) + 7u) / 8u, (uint32_t(allocated_size.height) + 7u) / 8u, 1u);
 	rd->compute_list_end();
-	rd->free_rid(uniform_set);
 }
 
 void PtSignals::release_textures() {
@@ -378,6 +382,7 @@ void PtSignals::release() {
 	demod_pipeline = RID();
 	mv_pipeline = RID();
 	demod_params_ubo = RID();
+	demod_ubo_valid = false;
 	params_ubo = RID();
 	nearest_sampler = RID();
 	dummy_hit_distance = RID();

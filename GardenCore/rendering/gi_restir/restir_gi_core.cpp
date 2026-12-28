@@ -213,6 +213,8 @@ bool RestirGiResources::allocate(const Size2i &p_size, bool p_debug) {
 	history_index = 0;
 	final_index = 0;
 	allocated = true;
+	event_ubo_zeroed = false;
+	pass_stats_valid = false;
 	return true;
 }
 
@@ -314,6 +316,8 @@ void RestirGiResources::free_all() {
 	fold_lineage_failed = false;
 	if (!rd) {
 		allocated = false;
+		event_ubo_zeroed = false;
+		pass_stats_valid = false;
 		return;
 	}
 	RID *singles[] = { &reservoir[0], &reservoir[1], &reservoir[2], &vis_state, &info, &radiance, &coverage, &debug, &debug_dummy, &stats, &pass_stats, &sel_image, &sel_dummy, &ubo[0], &ubo[1], &ubo[2], &ubo[3], &ubo[4], &ubo[5], &dirty_ubo, &count_ubo, &event_ubo, &event_bins, &sky_epoch, &fold_dump };
@@ -324,6 +328,8 @@ void RestirGiResources::free_all() {
 		}
 	}
 	allocated = false;
+	event_ubo_zeroed = false;
+	pass_stats_valid = false;
 	group_count = 0;
 }
 
@@ -676,21 +682,21 @@ RID RestirGiCore::_shade_set(RID p_shader, const RestirGiInputs &p_inputs) {
 void RestirGiCore::_dispatch(Variant p_variant, PassMode p_mode, RID p_ubo, const LocalVector<RD::Uniform> &p_set0, const RestirGiInputs &p_inputs, const Size2i &p_size) {
 	UniformSetCacheRD *cache = UniformSetCacheRD::get_singleton();
 	RID shader_rid = _shader_rid(p_variant, p_mode);
-	LocalVector<RD::Uniform> set0;
-	set0.push_back(RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, p_ubo));
+	dispatch_set0_scratch.clear();
+	dispatch_set0_scratch.push_back(RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, p_ubo));
 	for (const RD::Uniform &uniform : p_set0) {
-		set0.push_back(uniform);
+		dispatch_set0_scratch.push_back(uniform);
 	}
 	RD *rd = RD::get_singleton();
 	static const char *const marker_names[PASS_MAX] = { "ReSTIR Clear", "ReSTIR Temporal", "ReSTIR Spatial", "ReSTIR Final", "ReSTIR Source", "ReSTIR Capture", "ReSTIR Spatial", "ReSTIR Pack", "ReSTIR Spatial", "ReSTIR Spatial", "ReSTIR Validate", "ReSTIR Temporal", "ReSTIR Spatial", "ReSTIR Spatial", "ReSTIR Spatial", "ReSTIR Spatial", "ReSTIR Sky Epoch" };
 	RENDER_TIMESTAMP(marker_names[p_mode]);
 	RD::ComputeListID list = rd->compute_list_begin();
 	rd->compute_list_bind_compute_pipeline(list, pipelines[p_variant][p_mode].get_rid());
-	rd->compute_list_bind_uniform_set(list, cache->get_cache_vec(shader_rid, 0, set0), 0);
+	rd->compute_list_bind_uniform_set(list, cache->get_cache_vec(shader_rid, 0, dispatch_set0_scratch), 0);
 	if (p_variant != VARIANT_NONE && p_mode != PASS_SKY_EPOCH) {
-		LocalVector<RD::Uniform> set1;
-		p_inputs.ray_scene->append_uniforms(set1);
-		rd->compute_list_bind_uniform_set(list, cache->get_cache_vec(shader_rid, 1, set1), 1);
+		dispatch_set1_scratch.clear();
+		p_inputs.ray_scene->append_uniforms(dispatch_set1_scratch);
+		rd->compute_list_bind_uniform_set(list, cache->get_cache_vec(shader_rid, 1, dispatch_set1_scratch), 1);
 		const bool sky_pass = p_mode >= PASS_TEMPORAL_SKY && p_mode <= PASS_SPATIAL_COMPAT_WIDE_SKY;
 		if (p_mode == PASS_FINAL || p_mode == PASS_SOURCE || p_mode == PASS_VALIDATE || sky_pass) {
 			rd->compute_list_bind_uniform_set(list, _shade_set(shader_rid, p_inputs), 2);
@@ -808,7 +814,8 @@ bool RestirGiCore::run_capture(const RestirGiInputs &p_inputs, const Size2i &p_s
 	RestirFrameParams params;
 	params.trace_size = p_size;
 	_upload(ubo, params, 0);
-	LocalVector<RD::Uniform> set0;
+	LocalVector<RD::Uniform> &set0 = pass_set0_scratch;
+	set0.clear();
 	set0.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, p_inputs.geo_position));
 	set0.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, p_inputs.geo_normal));
 	set0.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, p_inputs.previous_geo_position));
@@ -829,7 +836,8 @@ void RestirGiCore::run_source(RestirGiResources &r_resources, const RestirFrameP
 		return;
 	}
 	_upload(r_resources.ubo[4], p_params, 0);
-	LocalVector<RD::Uniform> set0;
+	LocalVector<RD::Uniform> &set0 = pass_set0_scratch;
+	set0.clear();
 	set0.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, p_inputs.geo_position));
 	set0.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, p_inputs.geo_normal));
 	set0.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 15, p_inputs.candidate_first));
@@ -869,10 +877,13 @@ void RestirGiCore::run_frame(RestirGiResources &r_resources, const RestirFramePa
 		r_resources.sel_image = _create_texture(RD::DATA_FORMAT_R32G32_UINT, r_resources.size, RD::TEXTURE_TYPE_2D_ARRAY, 2);
 	}
 	const uint32_t hist = r_resources.history_index;
-	RD::get_singleton()->buffer_clear(r_resources.pass_stats, 0, r_resources.group_count * PASS_STATS_ROWS * PASS_STATS_STRIDE * sizeof(float));
+	r_resources.pass_stats_valid = (params.flags & RESTIR_F_PROBE_STATS) != 0u;
+	if (r_resources.pass_stats_valid) {
+		RD::get_singleton()->buffer_clear(r_resources.pass_stats, 0, r_resources.group_count * PASS_STATS_ROWS * PASS_STATS_STRIDE * sizeof(float));
+	}
 
 	_upload(r_resources.ubo[0], params, 0);
-	{
+	if (params.dirty_count > 0u) {
 		RestirDirtyUBO dirty = {};
 		for (uint32_t i = 0; i < MIN(params.dirty_count, 64u); i++) {
 			dirty.box_min[i][0] = float(params.dirty_min[i].x);
@@ -885,13 +896,18 @@ void RestirGiCore::run_frame(RestirGiResources &r_resources, const RestirFramePa
 		RD::get_singleton()->buffer_update(r_resources.dirty_ubo, 0, sizeof(RestirDirtyUBO), &dirty);
 	}
 	const bool events = (params.flags & RESTIR_F_EVENTS) != 0u;
-	if (!events) {
+	if (events) {
+		RD::get_singleton()->buffer_update(r_resources.event_ubo, 0, sizeof(RestirEventsUBO), &params.events);
+		r_resources.event_ubo_zeroed = false;
+	} else if (!r_resources.event_ubo_zeroed) {
 		params.events = RestirEventsUBO();
+		RD::get_singleton()->buffer_update(r_resources.event_ubo, 0, sizeof(RestirEventsUBO), &params.events);
+		r_resources.event_ubo_zeroed = true;
 	}
-	RD::get_singleton()->buffer_update(r_resources.event_ubo, 0, sizeof(RestirEventsUBO), &params.events);
 	const uint32_t event_validate = events ? params.events.gates[3] : uint32_t(RESTIR_EVENT_VALIDATE_NONE);
 	if ((params.reval_pass || event_validate != RESTIR_EVENT_VALIDATE_NONE) && variant != VARIANT_NONE && (params.flags & RESTIR_F_HISTORY) != 0u) {
-		LocalVector<RD::Uniform> set0;
+		LocalVector<RD::Uniform> &set0 = pass_set0_scratch;
+		set0.clear();
 		set0.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, p_inputs.previous_geo_position));
 		set0.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 4, p_inputs.previous_geo_normal));
 		set0.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 5, p_inputs.candidate_first));
@@ -908,7 +924,8 @@ void RestirGiCore::run_frame(RestirGiResources &r_resources, const RestirFramePa
 		_dispatch(variant, PASS_VALIDATE, r_resources.ubo[0], set0, p_inputs, r_resources.size);
 	}
 	if (sky_reread) {
-		LocalVector<RD::Uniform> set0;
+		LocalVector<RD::Uniform> &set0 = pass_set0_scratch;
+		set0.clear();
 		set0.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 29, r_resources.sky_epoch));
 		set0.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 30, _sky_texture(p_inputs)));
 		set0.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 31, MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR_WITH_MIPMAPS, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED)));
@@ -916,7 +933,8 @@ void RestirGiCore::run_frame(RestirGiResources &r_resources, const RestirFramePa
 		_dispatch(variant, PASS_SKY_EPOCH, r_resources.ubo[0], set0, p_inputs, Size2i(1, 1));
 	}
 	{
-		LocalVector<RD::Uniform> set0;
+		LocalVector<RD::Uniform> &set0 = pass_set0_scratch;
+		set0.clear();
 		set0.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, p_inputs.geo_position));
 		set0.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, p_inputs.geo_normal));
 		set0.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, p_inputs.previous_geo_position));
@@ -969,7 +987,8 @@ void RestirGiCore::run_frame(RestirGiResources &r_resources, const RestirFramePa
 	const uint32_t passes = params.spatial_count > 0 ? CLAMP(params.spatial_passes, 1u, 2u) : 0u;
 	for (uint32_t s = 0; s < passes; s++) {
 		_upload(r_resources.ubo[1 + s], params, 1 + s);
-		LocalVector<RD::Uniform> set0;
+		LocalVector<RD::Uniform> &set0 = pass_set0_scratch;
+		set0.clear();
 		set0.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, p_inputs.geo_position));
 		set0.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, p_inputs.geo_normal));
 		const uint32_t read_set = params.spatial_feedback ? ((hist ^ 1u) ^ (s & 1u)) : (s == 0u ? (hist ^ 1u) : 2u);
@@ -991,7 +1010,8 @@ void RestirGiCore::run_frame(RestirGiResources &r_resources, const RestirFramePa
 
 	_upload(r_resources.ubo[3], params, 3);
 	{
-		LocalVector<RD::Uniform> set0;
+		LocalVector<RD::Uniform> &set0 = pass_set0_scratch;
+		set0.clear();
 		set0.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, p_inputs.geo_position));
 		set0.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, p_inputs.geo_normal));
 		set0.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 5, p_inputs.candidate_first));
@@ -1015,7 +1035,8 @@ void RestirGiCore::run_pack(RestirGiResources &r_resources, const RestirGiInputs
 	if (!r_resources.allocated || !_ensure(variant)) {
 		return;
 	}
-	LocalVector<RD::Uniform> set0;
+	LocalVector<RD::Uniform> &set0 = pass_set0_scratch;
+	set0.clear();
 	set0.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, p_inputs.geo_position));
 	set0.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 7, r_resources.reservoir[r_resources.final_index]));
 	set0.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 10, r_resources.info));
@@ -1057,7 +1078,7 @@ RestirFrameStats RestirGiCore::read_stats(const RestirGiResources &p_resources) 
 		}
 	}
 	const size_t pass_bytes = p_resources.group_count * PASS_STATS_ROWS * PASS_STATS_STRIDE * sizeof(float);
-	const Vector<uint8_t> pass_raw = rd->buffer_get_data(p_resources.pass_stats, 0, pass_bytes);
+	const Vector<uint8_t> pass_raw = p_resources.pass_stats_valid ? rd->buffer_get_data(p_resources.pass_stats, 0, pass_bytes) : Vector<uint8_t>();
 	if (size_t(pass_raw.size()) >= pass_bytes) {
 		const float *pv = reinterpret_cast<const float *>(pass_raw.ptr());
 		for (uint32_t i = 0; i < p_resources.group_count * 3; i++) {

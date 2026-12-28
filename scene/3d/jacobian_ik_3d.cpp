@@ -50,11 +50,14 @@ void JacobianIK3D::_solve_iteration(double p_delta, Skeleton3D *p_skeleton, Iter
 		Vector3 effector_to_destination = p_destination - current_effector;
 		Vector3 axis = head_to_effector.cross(effector_to_destination);
 
-		if (Math::is_zero_approx(axis.length_squared())) {
+		const real_t axis_len_sq = axis.length_squared();
+		if (Math::is_zero_approx(axis_len_sq)) {
 			continue;
 		}
 
-		Quaternion to_rot = Quaternion(axis.normalized(), MIN(axis.length() / MAX(CMP_EPSILON, head_to_effector.length_squared()), angular_delta_limit)); // Clip by angular_delta_limit for stability.
+		const real_t axis_len = Math::sqrt(axis_len_sq);
+		const Vector3 axis_dir = Math::is_finite(axis_len_sq) ? axis / axis_len : axis.normalized();
+		Quaternion to_rot = Quaternion(axis_dir, MIN(axis_len / MAX(CMP_EPSILON, head_to_effector.length_squared()), angular_delta_limit));
 
 		for (int j = TAIL; j < chain_size; j++) {
 			Vector3 to_tail = p_setting->chain[j] - current_head;
@@ -65,11 +68,14 @@ void JacobianIK3D::_solve_iteration(double p_delta, Skeleton3D *p_skeleton, Iter
 			if (!limited_joint_solver_info) {
 				continue;
 			}
-			if (p_setting->joint_settings[k]->rotation_axis != ROTATION_AXIS_ALL) {
-				p_setting->update_chain_coordinate_fw(p_skeleton, j, p_setting->chain[k] + p_setting->joint_settings[k]->get_projected_rotation(limited_joint_solver_info->current_grest, p_setting->chain[j] - p_setting->chain[k]));
+			IterateIK3DJointSetting *joint_setting = p_setting->joint_settings[k];
+			if (joint_setting->rotation_axis != ROTATION_AXIS_ALL) {
+				const Vector3 joint_pos = p_setting->chain[k];
+				p_setting->update_chain_coordinate_fw(p_skeleton, j, joint_pos + joint_setting->get_projected_rotation(limited_joint_solver_info->current_grest, p_setting->chain[j] - joint_pos));
 			}
-			if (p_setting->joint_settings[k]->limitation.is_valid()) {
-				p_setting->update_chain_coordinate_fw(p_skeleton, j, p_setting->chain[k] + p_setting->joint_settings[k]->get_limited_rotation(limited_joint_solver_info->current_grest, p_setting->chain[j] - p_setting->chain[k], limited_joint_solver_info->forward_vector));
+			if (joint_setting->limitation.is_valid()) {
+				const Vector3 joint_pos = p_setting->chain[k];
+				p_setting->update_chain_coordinate_fw(p_skeleton, j, joint_pos + joint_setting->get_limited_rotation(limited_joint_solver_info->current_grest, p_setting->chain[j] - joint_pos, limited_joint_solver_info->forward_vector));
 			}
 		}
 	}

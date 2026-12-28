@@ -32,6 +32,7 @@
 
 #include "core/config/project_settings.h"
 #include "core/object/class_db.h"
+#include "core/string/string_builder.h"
 #include "servers/physics_2d/physics_server_2d.h"
 #include "servers/physics_2d/physics_server_2d_dummy.h"
 
@@ -54,11 +55,12 @@ void PhysicsServer2DManager::finalize_server_manager() {
 void PhysicsServer2DManager::initialize_server() {
 #ifndef PHYSICS_2D_DISABLED
 	// 2D Physics server
-	physics_server_2d = PhysicsServer2DManager::get_singleton()->new_server(
-			GLOBAL_GET(PhysicsServer2DManager::get_singleton()->setting_property_name));
+	PhysicsServer2DManager *manager = PhysicsServer2DManager::get_singleton();
+	physics_server_2d = manager->new_server(
+			GLOBAL_GET(PhysicsServer2DManager::setting_property_name));
 	if (!physics_server_2d) {
 		// Physics server not found, Use the default physics
-		physics_server_2d = PhysicsServer2DManager::get_singleton()->new_default_server();
+		physics_server_2d = manager->new_default_server();
 	}
 
 	// Fall back to dummy if no default server has been registered.
@@ -81,13 +83,16 @@ void PhysicsServer2DManager::finalize_server() {
 }
 
 void PhysicsServer2DManager::on_servers_changed() {
-	String physics_servers("DEFAULT");
-	for (int i = get_servers_count() - 1; 0 <= i; --i) {
-		physics_servers += "," + get_server_name(i);
+	StringBuilder physics_servers;
+	physics_servers.append("DEFAULT");
+	for (int i = physics_2d_servers.size() - 1; 0 <= i; --i) {
+		physics_servers.append(",");
+		physics_servers.append(physics_2d_servers[i].name);
 	}
-	ProjectSettings::get_singleton()->set_custom_property_info(PropertyInfo(Variant::STRING, setting_property_name, PROPERTY_HINT_ENUM, physics_servers));
-	ProjectSettings::get_singleton()->set_restart_if_changed(setting_property_name, true);
-	ProjectSettings::get_singleton()->set_as_basic(setting_property_name, true);
+	ProjectSettings *ps = ProjectSettings::get_singleton();
+	ps->set_custom_property_info(PropertyInfo(Variant::STRING, setting_property_name, PROPERTY_HINT_ENUM, physics_servers.as_string()));
+	ps->set_restart_if_changed(setting_property_name, true);
+	ps->set_as_basic(setting_property_name, true);
 }
 
 void PhysicsServer2DManager::_bind_methods() {

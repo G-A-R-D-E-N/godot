@@ -172,11 +172,11 @@ void GLTFNode::set_scale(const Vector3 &p_scale) {
 }
 
 Vector<int> GLTFNode::get_children() {
-	return Vector<int>(children);
+	return children;
 }
 
 void GLTFNode::set_children(const Vector<int> &p_children) {
-	children = Vector<int>(p_children);
+	children = p_children;
 }
 
 void GLTFNode::append_child_index(int p_child_index) {
@@ -222,7 +222,7 @@ NodePath GLTFNode::get_scene_node_path(Ref<GLTFState> p_state, bool p_handle_ske
 		// A path that would otherwise be `A/B/C/Bone1/Bone2/Bone3` becomes `A/B/C/Skeleton3D:Bone3`.
 		subpath.append(get_name());
 		// The generated Skeleton3D node will be named Skeleton3D, so add it to the path.
-		path.append("Skeleton3D");
+		path.push_back(SNAME("Skeleton3D"));
 		do {
 			const int parent_index = current_gltf_node->get_parent();
 			ERR_FAIL_INDEX_V(parent_index, gltf_node_count, NodePath());
@@ -237,15 +237,16 @@ NodePath GLTFNode::get_scene_node_path(Ref<GLTFState> p_state, bool p_handle_ske
 			// should not be included in the path. Ex: A/B/C, A is single root, we want B/C only.
 			break;
 		}
-		path.insert(0, current_gltf_node->get_name());
+		path.push_back(current_gltf_node->get_name());
 		if (!is_godot_single_root && parent_index == -1) {
 			break;
 		}
 		ERR_FAIL_INDEX_V(parent_index, gltf_node_count, NodePath());
 		current_gltf_node = p_state->nodes[parent_index];
 	}
+	path.reverse();
 	if (unlikely(path.is_empty())) {
-		path.append(".");
+		path.push_back(SNAME("."));
 	}
 	return NodePath(path, subpath, false);
 }

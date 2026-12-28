@@ -25,8 +25,11 @@ PackedByteArray GardenTerrainLod::prepare_v1(const PackedInt32Array &p_tiles, co
 		ERR_FAIL_COND_V(tile[0] < p_min_level || tile[0] > p_root_level || tile[1] < 0 || tile[2] < 0 || tile[1] >= (1 << 29) || tile[2] >= (1 << 29), PackedByteArray());
 		cover.insert(Vector3i(tile[1], tile[2], tile[0]));
 	}
-	for (int64_t i = 0; i < p_external.size(); i += 2) {
-		external.insert(Vector2i(p_external[i], p_external[i + 1]));
+	const int ext_count = p_external.size() / 2;
+	external.reserve(ext_count);
+	const int32_t *ext_ptr = p_external.ptr();
+	for (int i = 0; i < ext_count; ++i) {
+		external.insert(Vector2i(ext_ptr[i * 2], ext_ptr[i * 2 + 1]));
 	}
 	auto contains = [&](int level, int x, int y) { return cover.has(Vector3i(x, y, level)); };
 	auto pinned = [&](int x, int y) { return external.has(Vector2i(x, y)); };
@@ -49,9 +52,11 @@ PackedInt32Array GardenTerrainLod::visible_v1(const PackedFloat64Array &p_planes
 	visible.resize(count);
 	int32_t *output = visible.ptrw();
 	const double *boxes = bounds.ptr();
+	const double *planes = p_planes.ptr();
+	const int plane_count = p_planes.size() / 4;
 	int written = 0;
 	for (int i = 0; i < count; ++i) {
-		if (GardenTerrain::intersects(boxes + int64_t(i) * 6, p_planes.ptr(), p_planes.size() / 4)) {
+		if (GardenTerrain::intersects(boxes + int64_t(i) * 6, planes, plane_count)) {
 			output[written++] = i;
 		}
 	}

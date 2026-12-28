@@ -117,7 +117,7 @@ void RenderForwardClustered::FillPart::move_to(RenderList *p_lists, uint32_t *r_
 }
 
 uint32_t RenderForwardClustered::_get_fill_part_count(uint32_t p_instances) {
-	if (!GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/fill_lists_on_workers")) {
+	if (p_instances < MIN_INSTANCES_PER_FILL_PART * 2u || !GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/fill_lists_on_workers")) {
 		return 1;
 	}
 	return CLAMP(p_instances / MIN_INSTANCES_PER_FILL_PART, 1u, MAX_FILL_PARTS);
@@ -284,9 +284,11 @@ bool RenderForwardClustered::_fill_instance_data(RenderListType p_render_list, i
 
 	static constexpr uint32_t MIN_WORKER_ELEMENTS = 256;
 	const bool on_worker = p_render_list == RENDER_LIST_OPAQUE && p_update_buffer && element_total >= MIN_WORKER_ELEMENTS && GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/instance_data_on_worker");
-	const bool read_ahead = GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/read_ahead");
+	const bool read_ahead = element_total > 5u && GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/read_ahead");
+	GeometryInstanceSurfaceDataCache *const *elements = rl->elements.ptr() + p_offset;
+	RenderElementInfo *element_info = rl->element_info.ptr() + p_offset;
 	if (on_worker) {
-		instance_write_job.surfaces = rl->elements.ptr() + p_offset;
+		instance_write_job.surfaces = elements;
 		instance_write_job.destination = gpu_ptr;
 		instance_write_job.count = element_total;
 		instance_write_job.read_ahead = read_ahead;
@@ -294,16 +296,17 @@ bool RenderForwardClustered::_fill_instance_data(RenderListType p_render_list, i
 	}
 
 	uint32_t repeats = 0;
+	uint32_t draw_calls = 0;
 	GeometryInstanceSurfaceDataCache *prev_surface = nullptr;
 	bool prev_dithered_fade = false;
-	const bool merge_across_depth = (p_render_list == RENDER_LIST_OPAQUE || p_render_list == RENDER_LIST_MOTION) && GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/merge_draws_across_depth");
+	const bool merge_across_depth = element_total > 1u && (p_render_list == RENDER_LIST_OPAQUE || p_render_list == RENDER_LIST_MOTION) && GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/merge_draws_across_depth");
 	const uint64_t merge_key_mask = merge_across_depth ? ~uint64_t(0xF000) : ~uint64_t(0);
 	const uint32_t skin_from = p_render_list == RENDER_LIST_OPAQUE ? scene_state.skin_from : (p_render_list == RENDER_LIST_MOTION ? scene_state.motion_skin_from : UINT32_MAX);
 	for (uint32_t i = 0; i < element_total; i++) {
 		if (read_ahead) {
-			_read_ahead_instance(rl->elements.ptr() + p_offset, i, element_total, !on_worker);
+			_read_ahead_instance(elements, i, element_total, !on_worker);
 		}
-		GeometryInstanceSurfaceDataCache *surface = rl->elements[i + p_offset];
+		GeometryInstanceSurfaceDataCache *surface = elements[i];
 		GeometryInstanceForwardClustered *inst = surface->owner;
 
 		uint32_t material_feedback_index = UINT32_MAX;
@@ -352,14 +355,16 @@ bool RenderForwardClustered::_fill_instance_data(RenderListType p_render_list, i
 				_flush_repeat_run(rl, p_offset + i, repeats);
 			}
 			repeats = 1;
-			if (p_render_info) {
-				p_render_info[RSE::VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME]++;
-			}
+			draw_calls++;
 		}
 
-		rl->element_info[p_offset + i].value = uint32_t(surface->sort.sort_key1 & 0xFFF) | (uint32_t(surface->uses_lightmap_specular) << 12) | (uint32_t(dithered_fade) << 13);
+		element_info[i].value = uint32_t(surface->sort.sort_key1 & 0xFFF) | (uint32_t(surface->uses_lightmap_specular) << 12) | (uint32_t(dithered_fade) << 13);
 		prev_surface = cant_repeat ? nullptr : surface;
 		prev_dithered_fade = dithered_fade;
+	}
+
+	if (p_render_info) {
+		p_render_info[RSE::VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME] += int(draw_calls);
 	}
 
 	if (repeats > 0) {

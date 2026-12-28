@@ -33,6 +33,7 @@
 #include "core/config/project_settings.h"
 #include "core/object/callable_mp.h"
 #include "core/string/translation_server.h"
+#include "core/templates/hash_set.h"
 #include "editor/editor_undo_redo_manager.h"
 #include "editor/themes/editor_scale.h"
 #include "scene/gui/check_button.h"
@@ -45,10 +46,11 @@ void EditorLocaleDialog::_notification(int p_what) {
 		// TRANSLATORS: This is the label for a list of writing systems.
 		script_label1->set_text(TTR("Script:", "Locale"));
 		// TRANSLATORS: This refers to a writing system.
-		script_label2->set_text(TTR("Script", "Locale"));
+		const String script_tr = TTR("Script", "Locale");
+		script_label2->set_text(script_tr);
 
-		script_list->set_accessibility_name(TTR("Script", "Locale"));
-		script_code->set_accessibility_name(TTR("Script", "Locale"));
+		script_list->set_accessibility_name(script_tr);
+		script_code->set_accessibility_name(script_tr);
 	}
 }
 
@@ -61,20 +63,22 @@ void EditorLocaleDialog::ok_pressed() {
 		return; // Do not update, if in filter edit mode.
 	}
 
-	String locale;
-	if (lang_code->get_text().is_empty()) {
+	String locale = lang_code->get_text();
+	if (locale.is_empty()) {
 		return; // Language code is required.
 	}
-	locale = lang_code->get_text();
 
-	if (!script_code->get_text().is_empty()) {
-		locale += "_" + script_code->get_text();
+	const String script_str = script_code->get_text();
+	if (!script_str.is_empty()) {
+		locale += "_" + script_str;
 	}
-	if (!country_code->get_text().is_empty()) {
-		locale += "_" + country_code->get_text();
+	const String country_str = country_code->get_text();
+	if (!country_str.is_empty()) {
+		locale += "_" + country_str;
 	}
-	if (!variant_code->get_text().is_empty()) {
-		locale += "_" + variant_code->get_text();
+	const String variant_str = variant_code->get_text();
+	if (!variant_str.is_empty()) {
+		locale += "_" + variant_str;
 	}
 
 	emit_signal(SNAME("locale_selected"), TranslationServer::get_singleton()->standardize_locale(locale));
@@ -135,7 +139,8 @@ void EditorLocaleDialog::_filter_lang_option_changed() {
 	Variant prev;
 	Array f_lang_all;
 
-	if (ProjectSettings::get_singleton()->has_setting("internationalization/locale/language_filter")) {
+	ProjectSettings *ps = ProjectSettings::get_singleton();
+	if (ps->has_setting("internationalization/locale/language_filter")) {
 		f_lang_all = GLOBAL_GET("internationalization/locale/language_filter");
 		prev = f_lang_all;
 	}
@@ -156,8 +161,8 @@ void EditorLocaleDialog::_filter_lang_option_changed() {
 
 	EditorUndoRedoManager *undo_redo = EditorUndoRedoManager::get_singleton();
 	undo_redo->create_action(TTR("Changed Locale Language Filter"));
-	undo_redo->add_do_property(ProjectSettings::get_singleton(), "internationalization/locale/language_filter", f_lang_all);
-	undo_redo->add_undo_property(ProjectSettings::get_singleton(), "internationalization/locale/language_filter", prev);
+	undo_redo->add_do_property(ps, "internationalization/locale/language_filter", f_lang_all);
+	undo_redo->add_undo_property(ps, "internationalization/locale/language_filter", prev);
 	undo_redo->commit_action();
 }
 
@@ -169,7 +174,8 @@ void EditorLocaleDialog::_filter_script_option_changed() {
 	Variant prev;
 	Array f_script_all;
 
-	if (ProjectSettings::get_singleton()->has_setting("internationalization/locale/script_filter")) {
+	ProjectSettings *ps = ProjectSettings::get_singleton();
+	if (ps->has_setting("internationalization/locale/script_filter")) {
 		f_script_all = GLOBAL_GET("internationalization/locale/script_filter");
 		prev = f_script_all;
 	}
@@ -190,8 +196,8 @@ void EditorLocaleDialog::_filter_script_option_changed() {
 
 	EditorUndoRedoManager *undo_redo = EditorUndoRedoManager::get_singleton();
 	undo_redo->create_action(TTR("Changed Locale Script Filter"));
-	undo_redo->add_do_property(ProjectSettings::get_singleton(), "internationalization/locale/script_filter", f_script_all);
-	undo_redo->add_undo_property(ProjectSettings::get_singleton(), "internationalization/locale/script_filter", prev);
+	undo_redo->add_do_property(ps, "internationalization/locale/script_filter", f_script_all);
+	undo_redo->add_undo_property(ps, "internationalization/locale/script_filter", prev);
 	undo_redo->commit_action();
 }
 
@@ -203,7 +209,8 @@ void EditorLocaleDialog::_filter_cnt_option_changed() {
 	Variant prev;
 	Array f_cnt_all;
 
-	if (ProjectSettings::get_singleton()->has_setting("internationalization/locale/country_filter")) {
+	ProjectSettings *ps = ProjectSettings::get_singleton();
+	if (ps->has_setting("internationalization/locale/country_filter")) {
 		f_cnt_all = GLOBAL_GET("internationalization/locale/country_filter");
 		prev = f_cnt_all;
 	}
@@ -224,8 +231,8 @@ void EditorLocaleDialog::_filter_cnt_option_changed() {
 
 	EditorUndoRedoManager *undo_redo = EditorUndoRedoManager::get_singleton();
 	undo_redo->create_action(TTR("Changed Locale Country Filter"));
-	undo_redo->add_do_property(ProjectSettings::get_singleton(), "internationalization/locale/country_filter", f_cnt_all);
-	undo_redo->add_undo_property(ProjectSettings::get_singleton(), "internationalization/locale/country_filter", prev);
+	undo_redo->add_do_property(ps, "internationalization/locale/country_filter", f_cnt_all);
+	undo_redo->add_undo_property(ps, "internationalization/locale/country_filter", prev);
 	undo_redo->commit_action();
 }
 
@@ -233,14 +240,15 @@ void EditorLocaleDialog::_filter_mode_changed(int p_mode) {
 	int f_mode = filter_mode->get_selected_id();
 	Variant prev;
 
-	if (ProjectSettings::get_singleton()->has_setting("internationalization/locale/locale_filter_mode")) {
+	ProjectSettings *ps = ProjectSettings::get_singleton();
+	if (ps->has_setting("internationalization/locale/locale_filter_mode")) {
 		prev = GLOBAL_GET("internationalization/locale/locale_filter_mode");
 	}
 
 	EditorUndoRedoManager *undo_redo = EditorUndoRedoManager::get_singleton();
 	undo_redo->create_action(TTR("Changed Locale Filter Mode"));
-	undo_redo->add_do_property(ProjectSettings::get_singleton(), "internationalization/locale/locale_filter_mode", f_mode);
-	undo_redo->add_undo_property(ProjectSettings::get_singleton(), "internationalization/locale/locale_filter_mode", prev);
+	undo_redo->add_do_property(ps, "internationalization/locale/locale_filter_mode", f_mode);
+	undo_redo->add_undo_property(ps, "internationalization/locale/locale_filter_mode", prev);
 	undo_redo->commit_action();
 
 	_update_tree();
@@ -253,20 +261,21 @@ void EditorLocaleDialog::_edit_filters(bool p_checked) {
 void EditorLocaleDialog::_update_tree() {
 	updating_lists = true;
 
+	ProjectSettings *ps = ProjectSettings::get_singleton();
 	int filter = SHOW_ALL_LOCALES;
-	if (ProjectSettings::get_singleton()->has_setting("internationalization/locale/locale_filter_mode")) {
+	if (ps->has_setting("internationalization/locale/locale_filter_mode")) {
 		filter = GLOBAL_GET_CACHED(int, "internationalization/locale/locale_filter_mode");
 	}
 	Array f_lang_all;
-	if (ProjectSettings::get_singleton()->has_setting("internationalization/locale/language_filter")) {
+	if (ps->has_setting("internationalization/locale/language_filter")) {
 		f_lang_all = GLOBAL_GET("internationalization/locale/language_filter");
 	}
 	Array f_cnt_all;
-	if (ProjectSettings::get_singleton()->has_setting("internationalization/locale/country_filter")) {
+	if (ps->has_setting("internationalization/locale/country_filter")) {
 		f_cnt_all = GLOBAL_GET("internationalization/locale/country_filter");
 	}
 	Array f_script_all;
-	if (ProjectSettings::get_singleton()->has_setting("internationalization/locale/script_filter")) {
+	if (ps->has_setting("internationalization/locale/script_filter")) {
 		f_script_all = GLOBAL_GET("internationalization/locale/script_filter");
 	}
 	bool is_edit_mode = edit_filters->is_pressed();
@@ -274,29 +283,41 @@ void EditorLocaleDialog::_update_tree() {
 	filter_mode->select(filter);
 
 	// Hide text advanced edit and disable OK button if in filter edit mode.
+	const bool is_advanced = advanced->is_pressed();
 	advanced->set_visible(!is_edit_mode);
-	hb_locale->set_visible(!is_edit_mode && advanced->is_pressed());
-	vb_script_list->set_visible(advanced->is_pressed());
+	hb_locale->set_visible(!is_edit_mode && is_advanced);
+	vb_script_list->set_visible(is_advanced);
 	get_ok_button()->set_disabled(is_edit_mode);
+
+	TranslationServer *ts = TranslationServer::get_singleton();
+	const bool need_filters = is_edit_mode || filter != SHOW_ALL_LOCALES;
 
 	// Update language list.
 	lang_list->clear();
 	TreeItem *l_root = lang_list->create_item(nullptr);
 	lang_list->set_hide_root(true);
 
-	Vector<String> languages = TranslationServer::get_singleton()->get_all_languages();
+	HashSet<String> f_lang_set;
+	if (need_filters && !f_lang_all.is_empty()) {
+		f_lang_set.reserve(f_lang_all.size() * 2);
+		for (const Variant &v : f_lang_all) {
+			f_lang_set.insert(v);
+		}
+	}
+	const String cur_lang = is_edit_mode ? String() : lang_code->get_text();
+	Vector<String> languages = ts->get_all_languages();
 	for (const String &E : languages) {
-		if (is_edit_mode || (filter == SHOW_ALL_LOCALES) || f_lang_all.has(E) || f_lang_all.is_empty()) {
-			const String &lang = TranslationServer::get_singleton()->get_language_name(E);
+		if (is_edit_mode || (filter == SHOW_ALL_LOCALES) || f_lang_set.is_empty() || f_lang_set.has(E)) {
+			const String &lang = ts->get_language_name(E);
 			TreeItem *t = lang_list->create_item(l_root);
 			if (is_edit_mode) {
 				t->set_cell_mode(0, TreeItem::CELL_MODE_CHECK);
 				t->set_editable(0, true);
-				t->set_checked(0, f_lang_all.has(E));
-			} else if (lang_code->get_text() == E) {
+				t->set_checked(0, f_lang_set.has(E));
+			} else if (cur_lang == E) {
 				t->select(0);
 			}
-			t->set_text(0, vformat("%s [%s]", lang, E));
+			t->set_text(0, lang + " [" + E + "]");
 			t->set_metadata(0, E);
 		}
 	}
@@ -312,19 +333,27 @@ void EditorLocaleDialog::_update_tree() {
 		t->set_metadata(0, "");
 	}
 
-	Vector<String> scripts = TranslationServer::get_singleton()->get_all_scripts();
+	HashSet<String> f_script_set;
+	if (need_filters && !f_script_all.is_empty()) {
+		f_script_set.reserve(f_script_all.size() * 2);
+		for (const Variant &v : f_script_all) {
+			f_script_set.insert(v);
+		}
+	}
+	const String cur_script = is_edit_mode ? String() : script_code->get_text();
+	Vector<String> scripts = ts->get_all_scripts();
 	for (const String &E : scripts) {
-		if (is_edit_mode || (filter == SHOW_ALL_LOCALES) || f_script_all.has(E) || f_script_all.is_empty()) {
-			const String &scr_code = TranslationServer::get_singleton()->get_script_name(E);
+		if (is_edit_mode || (filter == SHOW_ALL_LOCALES) || f_script_set.is_empty() || f_script_set.has(E)) {
+			const String &scr_code = ts->get_script_name(E);
 			TreeItem *t = script_list->create_item(s_root);
 			if (is_edit_mode) {
 				t->set_cell_mode(0, TreeItem::CELL_MODE_CHECK);
 				t->set_editable(0, true);
-				t->set_checked(0, f_script_all.has(E));
-			} else if (script_code->get_text() == E) {
+				t->set_checked(0, f_script_set.has(E));
+			} else if (cur_script == E) {
 				t->select(0);
 			}
-			t->set_text(0, vformat("%s [%s]", scr_code, E));
+			t->set_text(0, scr_code + " [" + E + "]");
 			t->set_metadata(0, E);
 		}
 	}
@@ -340,19 +369,27 @@ void EditorLocaleDialog::_update_tree() {
 		t->set_metadata(0, "");
 	}
 
-	Vector<String> countries = TranslationServer::get_singleton()->get_all_countries();
+	HashSet<String> f_cnt_set;
+	if (need_filters && !f_cnt_all.is_empty()) {
+		f_cnt_set.reserve(f_cnt_all.size() * 2);
+		for (const Variant &v : f_cnt_all) {
+			f_cnt_set.insert(v);
+		}
+	}
+	const String cur_country = is_edit_mode ? String() : country_code->get_text();
+	Vector<String> countries = ts->get_all_countries();
 	for (const String &E : countries) {
-		if (is_edit_mode || (filter == SHOW_ALL_LOCALES) || f_cnt_all.has(E) || f_cnt_all.is_empty()) {
-			const String &cnt = TranslationServer::get_singleton()->get_country_name(E);
+		if (is_edit_mode || (filter == SHOW_ALL_LOCALES) || f_cnt_set.is_empty() || f_cnt_set.has(E)) {
+			const String &cnt = ts->get_country_name(E);
 			TreeItem *t = cnt_list->create_item(c_root);
 			if (is_edit_mode) {
 				t->set_cell_mode(0, TreeItem::CELL_MODE_CHECK);
 				t->set_editable(0, true);
-				t->set_checked(0, f_cnt_all.has(E));
-			} else if (country_code->get_text() == E) {
+				t->set_checked(0, f_cnt_set.has(E));
+			} else if (cur_country == E) {
 				t->select(0);
 			}
-			t->set_text(0, vformat("%s [%s]", cnt, E));
+			t->set_text(0, cnt + " [" + E + "]");
 			t->set_metadata(0, E);
 		}
 	}
@@ -372,25 +409,27 @@ void EditorLocaleDialog::set_locale(const String &p_locale) {
 		locale_set = true;
 
 		Vector<String> locale_elements = p_locale.split("_");
+		const int elem_count = locale_elements.size();
 		lang_code->set_text(locale_elements[0]);
-		if (locale_elements.size() >= 2) {
-			if (locale_elements[1].length() == 4 && is_ascii_upper_case(locale_elements[1][0]) && is_ascii_lower_case(locale_elements[1][1]) && is_ascii_lower_case(locale_elements[1][2]) && is_ascii_lower_case(locale_elements[1][3])) {
-				script_code->set_text(locale_elements[1]);
+		if (elem_count >= 2) {
+			const String &elem1 = locale_elements[1];
+			if (elem1.length() == 4 && is_ascii_upper_case(elem1[0]) && is_ascii_lower_case(elem1[1]) && is_ascii_lower_case(elem1[2]) && is_ascii_lower_case(elem1[3])) {
+				script_code->set_text(elem1);
 				advanced->set_pressed(true);
-			}
-			if (locale_elements[1].length() == 2 && is_ascii_upper_case(locale_elements[1][0]) && is_ascii_upper_case(locale_elements[1][1])) {
-				country_code->set_text(locale_elements[1]);
+			} else if (elem1.length() == 2 && is_ascii_upper_case(elem1[0]) && is_ascii_upper_case(elem1[1])) {
+				country_code->set_text(elem1);
 			}
 		}
-		if (locale_elements.size() >= 3) {
-			if (locale_elements[2].length() == 2 && is_ascii_upper_case(locale_elements[2][0]) && is_ascii_upper_case(locale_elements[2][1])) {
-				country_code->set_text(locale_elements[2]);
+		if (elem_count >= 3) {
+			const String &elem2 = locale_elements[2];
+			if (elem2.length() == 2 && is_ascii_upper_case(elem2[0]) && is_ascii_upper_case(elem2[1])) {
+				country_code->set_text(elem2);
 			} else {
-				variant_code->set_text(locale_elements[2].to_lower());
+				variant_code->set_text(elem2.to_lower());
 				advanced->set_pressed(true);
 			}
 		}
-		if (locale_elements.size() >= 4) {
+		if (elem_count >= 4) {
 			variant_code->set_text(locale_elements[3].to_lower());
 			advanced->set_pressed(true);
 		}

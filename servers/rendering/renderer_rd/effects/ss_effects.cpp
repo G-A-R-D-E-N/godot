@@ -2171,6 +2171,9 @@ void SSEffects::ssr_set_half_size(bool p_half_size) {
 }
 
 RID SSEffects::ssr_get_output(Ref<RenderSceneBuffersRD> p_render_buffers, const SSRRenderBuffers &p_ssr_buffers) const {
+	if (!p_ssr_buffers.output_valid) {
+		return RID();
+	}
 	const StringName name = p_ssr_buffers.stochastic ? (p_ssr_buffers.history_index ? RB_SSR_OUTPUT_1 : RB_SSR_OUTPUT_0) : (p_ssr_buffers.half_size ? RB_FINAL : RB_SSR);
 	return p_render_buffers->has_texture(RB_SCOPE_SSR, name) ? p_render_buffers->get_texture(RB_SCOPE_SSR, name) : RID();
 }
@@ -2286,6 +2289,11 @@ void SSEffects::screen_space_reflection(Ref<RenderSceneBuffersRD> p_render_buffe
 	RID nearest_sampler = material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST_WITH_MIPMAPS, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
 
 	const DepthPyramidBinding hiz_binding = _build_depth_pyramid(p_render_buffers, RB_SCOPE_SSR, p_ssr_buffers.size, p_ssr_buffers.mipmaps, ssr_half_size, p_normal_roughness_slices, p_copy_effects, "SSR");
+	if (hiz_binding.hiz_scope == StringName()) {
+		p_ssr_buffers.output_valid = false;
+		return;
+	}
+	p_ssr_buffers.output_valid = true;
 	p_ssr_buffers.hiz_scope = hiz_binding.hiz_scope;
 	p_ssr_buffers.normal_scope = hiz_binding.normal_scope;
 	p_ssr_buffers.hiz_base_mip = hiz_binding.hiz_base_mip;
@@ -2604,6 +2612,9 @@ RID SSEffects::ssil_get_output(Ref<RenderSceneBuffersRD> p_render_buffers, const
 }
 
 RID SSEffects::ssgi_get_output(Ref<RenderSceneBuffersRD> p_render_buffers, const SSGIRenderBuffers &p_ssgi_buffers, int p_view) const {
+	if (!p_ssgi_buffers.output_valid) {
+		return RID();
+	}
 	const StringName name = p_ssgi_buffers.history_index ? RB_SSR_OUTPUT_1 : RB_SSR_OUTPUT_0;
 	if (!p_render_buffers->has_texture(RB_SCOPE_SSGI, name)) {
 		return RID();
@@ -2681,6 +2692,11 @@ void SSEffects::screen_space_gi(Ref<RenderSceneBuffersRD> p_render_buffers, SSGI
 
 	_update_scene_data_ubo(ssgi.ubo, view_count, p_settings.projections, p_settings.reprojections, p_settings.eye_offsets, p_settings.prev_projections, p_settings.cur_to_prev);
 	const DepthPyramidBinding hiz_binding = _build_depth_pyramid(p_render_buffers, RB_SCOPE_SSGI, trace_size, p_ssgi_buffers.mipmaps, half_size, p_normal_roughness_slices, p_copy_effects, "SSGI");
+	if (hiz_binding.hiz_scope == StringName()) {
+		p_ssgi_buffers.output_valid = false;
+		return;
+	}
+	p_ssgi_buffers.output_valid = true;
 
 	p_ssgi_buffers.history_index ^= 1;
 	const StringName output_name = p_ssgi_buffers.history_index ? RB_SSR_OUTPUT_1 : RB_SSR_OUTPUT_0;

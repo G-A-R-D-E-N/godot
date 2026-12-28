@@ -88,44 +88,62 @@ void Skin::reset_state() {
 }
 
 bool Skin::_set(const StringName &p_name, const Variant &p_value) {
-	String prop_name = p_name;
-	if (prop_name == "bind_count") {
+	if (p_name == SNAME("bind_count")) {
 		set_bind_count(p_value);
 		return true;
-	} else if (prop_name.begins_with("bind/")) {
-		int index = prop_name.get_slicec('/', 1).to_int();
-		String what = prop_name.get_slicec('/', 2);
-		if (what == "bone") {
-			set_bind_bone(index, p_value);
-			return true;
-		} else if (what == "name") {
-			set_bind_name(index, p_value);
-			return true;
-		} else if (what == "pose") {
-			set_bind_pose(index, p_value);
-			return true;
+	}
+	String prop_name = p_name;
+	if (prop_name.begins_with("bind/")) {
+		const int slash = prop_name.find_char('/', 5);
+		if (slash >= 5) {
+			const int tail_len = prop_name.length() - (slash + 1);
+			if (tail_len >= 4) {
+				const char32_t *tail = prop_name.get_data() + slash + 1;
+				if (tail_len == 4 || tail[4] == '/') {
+					int index = (slash > 5) ? prop_name.substr(5, slash - 5).to_int() : 0;
+					if (tail[0] == 'b' && tail[1] == 'o' && tail[2] == 'n' && tail[3] == 'e') {
+						set_bind_bone(index, p_value);
+						return true;
+					} else if (tail[0] == 'n' && tail[1] == 'a' && tail[2] == 'm' && tail[3] == 'e') {
+						set_bind_name(index, p_value);
+						return true;
+					} else if (tail[0] == 'p' && tail[1] == 'o' && tail[2] == 's' && tail[3] == 'e') {
+						set_bind_pose(index, p_value);
+						return true;
+					}
+				}
+			}
 		}
 	}
 	return false;
 }
 
 bool Skin::_get(const StringName &p_name, Variant &r_ret) const {
-	String prop_name = p_name;
-	if (prop_name == "bind_count") {
+	if (p_name == SNAME("bind_count")) {
 		r_ret = get_bind_count();
 		return true;
-	} else if (prop_name.begins_with("bind/")) {
-		int index = prop_name.get_slicec('/', 1).to_int();
-		String what = prop_name.get_slicec('/', 2);
-		if (what == "bone") {
-			r_ret = get_bind_bone(index);
-			return true;
-		} else if (what == "name") {
-			r_ret = get_bind_name(index);
-			return true;
-		} else if (what == "pose") {
-			r_ret = get_bind_pose(index);
-			return true;
+	}
+	String prop_name = p_name;
+	if (prop_name.begins_with("bind/")) {
+		const int slash = prop_name.find_char('/', 5);
+		if (slash >= 5) {
+			const int tail_len = prop_name.length() - (slash + 1);
+			if (tail_len >= 4) {
+				const char32_t *tail = prop_name.get_data() + slash + 1;
+				if (tail_len == 4 || tail[4] == '/') {
+					int index = (slash > 5) ? prop_name.substr(5, slash - 5).to_int() : 0;
+					if (tail[0] == 'b' && tail[1] == 'o' && tail[2] == 'n' && tail[3] == 'e') {
+						r_ret = get_bind_bone(index);
+						return true;
+					} else if (tail[0] == 'n' && tail[1] == 'a' && tail[2] == 'm' && tail[3] == 'e') {
+						r_ret = get_bind_name(index);
+						return true;
+					} else if (tail[0] == 'p' && tail[1] == 'o' && tail[2] == 's' && tail[3] == 'e') {
+						r_ret = get_bind_pose(index);
+						return true;
+					}
+				}
+			}
 		}
 	}
 	return false;
@@ -133,7 +151,8 @@ bool Skin::_get(const StringName &p_name, Variant &r_ret) const {
 
 void Skin::_get_property_list(List<PropertyInfo> *p_list) const {
 	p_list->push_back(PropertyInfo(Variant::INT, PNAME("bind_count"), PROPERTY_HINT_RANGE, "0,16384,1,or_greater"));
-	for (int i = 0; i < get_bind_count(); i++) {
+	const int count = get_bind_count();
+	for (int i = 0; i < count; i++) {
 		const String prefix = vformat("%s/%d/", PNAME("bind"), i);
 		p_list->push_back(PropertyInfo(Variant::STRING_NAME, prefix + PNAME("name")));
 		p_list->push_back(PropertyInfo(Variant::INT, prefix + PNAME("bone"), PROPERTY_HINT_RANGE, "0,16384,1,or_greater", get_bind_name(i) != StringName() ? PROPERTY_USAGE_NO_EDITOR : PROPERTY_USAGE_DEFAULT));

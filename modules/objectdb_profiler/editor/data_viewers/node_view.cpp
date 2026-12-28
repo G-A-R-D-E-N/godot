@@ -31,6 +31,7 @@
 #include "node_view.h"
 
 #include "core/object/callable_mp.h"
+#include "core/templates/hash_map.h"
 #include "editor/editor_node.h"
 #include "editor/themes/editor_scale.h"
 #include "scene/gui/check_button.h"
@@ -121,18 +122,17 @@ void SnapshotNodeView::_node_selected(Tree *p_tree_selected_from) {
 		// Deselect nodes in non-active tree, if needed.
 		if (active_tree == main_tree.tree) {
 			diff_tree.tree->deselect_all();
-		}
-		if (active_tree == diff_tree.tree) {
+		} else if (active_tree == diff_tree.tree) {
 			main_tree.tree->deselect_all();
 		}
 	}
 
-	const LocalVector<SnapshotDataObject *> &item_data = tree_item_data[p_tree_selected_from->get_selected()];
-	if (item_data.is_empty()) {
+	const LocalVector<SnapshotDataObject *> *item_data = tree_item_data.getptr(p_tree_selected_from->get_selected());
+	if (!item_data || item_data->is_empty()) {
 		return;
-	} else if (item_data.size() == 1) {
-		EditorNode::get_singleton()->push_item(static_cast<Object *>(item_data[0]));
-	} else if (item_data.size() == 2) {
+	} else if (item_data->size() == 1) {
+		EditorNode::get_singleton()->push_item(static_cast<Object *>((*item_data)[0]));
+	} else if (item_data->size() == 2) {
 		// This happens if we're in the combined diff view and the node exists in both trees
 		// The user has to specify which version of the node they want to see in the inspector.
 		_show_choose_object_menu();
@@ -164,13 +164,14 @@ void SnapshotNodeView::_add_snapshot_to_tree(Tree *p_tree, GameStateSnapshot *p_
 		}
 	}
 
+	TreeItem *tree_root = p_tree->get_root();
 	if (scene_root != nullptr) {
-		TreeItem *root_item = _add_item_to_tree(p_tree, p_tree->get_root(), scene_root, p_diff_group);
+		TreeItem *root_item = _add_item_to_tree(p_tree, tree_root, scene_root, p_diff_group);
 		_add_children_to_tree(root_item, scene_root, p_diff_group);
 	}
 
 	if (!orphan_nodes.is_empty()) {
-		TreeItem *orphans_item = _add_item_to_tree(p_tree, p_tree->get_root(), TTRC("Orphan Nodes"), p_diff_group);
+		TreeItem *orphans_item = _add_item_to_tree(p_tree, tree_root, TTRC("Orphan Nodes"), p_diff_group);
 		for (SnapshotDataObject *orphan_node : orphan_nodes) {
 			TreeItem *orphan_item = _add_item_to_tree(p_tree, orphans_item, orphan_node, p_diff_group);
 			_add_children_to_tree(orphan_item, orphan_node, p_diff_group);
@@ -179,9 +180,15 @@ void SnapshotNodeView::_add_snapshot_to_tree(Tree *p_tree, GameStateSnapshot *p_
 }
 
 void SnapshotNodeView::_add_children_to_tree(TreeItem *p_parent_item, SnapshotDataObject *p_data, DiffGroup p_diff_group) {
-	for (const Variant &child_id : (Array)p_data->extra_debug_data["node_children"]) {
-		SnapshotDataObject *child_object = p_data->snapshot->objects[ObjectID((uint64_t)child_id)];
-		TreeItem *child_item = _add_item_to_tree(p_parent_item->get_tree(), p_parent_item, child_object, p_diff_group);
+	const Array children = p_data->extra_debug_data["node_children"];
+	if (children.is_empty()) {
+		return;
+	}
+	Tree *tree = p_parent_item->get_tree();
+	HashMap<ObjectID, SnapshotDataObject *> &objects = p_data->snapshot->objects;
+	for (const Variant &child_id : children) {
+		SnapshotDataObject *child_object = objects[ObjectID((uint64_t)child_id)];
+		TreeItem *child_item = _add_item_to_tree(tree, p_parent_item, child_object, p_diff_group);
 		_add_children_to_tree(child_item, child_object, p_diff_group);
 	}
 }
@@ -190,8 +197,7 @@ TreeItem *SnapshotNodeView::_add_item_to_tree(Tree *p_tree, TreeItem *p_parent, 
 	// Find out if this node already exists.
 	TreeItem *item = nullptr;
 	if (p_diff_group != DIFF_GROUP_NONE) {
-		for (int idx = 0; idx < p_parent->get_child_count(); idx++) {
-			TreeItem *child = p_parent->get_child(idx);
+		for (TreeItem *child = p_parent->get_first_child(); child; child = child->get_next()) {
 			if (child->get_text(0) == p_item_name) {
 				item = child;
 				break;
@@ -227,24 +233,33 @@ TreeItem *SnapshotNodeView::_add_item_to_tree(Tree *p_tree, TreeItem *p_parent, 
 }
 
 void SnapshotNodeView::_refresh_icons() {
-	for (TreeItem *item : _get_children_recursive(main_tree.tree)) {
-		HashMap<TreeItem *, LocalVector<SnapshotDataObject *>>::Iterator E = tree_item_data.find(item);
-		if (E && !E->value.is_empty()) {
-			item->set_icon(0, EditorNode::get_singleton()->get_class_icon(E->value[0]->type_name));
-		} else {
-			item->set_icon(0, EditorNode::get_singleton()->get_class_icon("MissingNode"));
-		}
-	}
+	EditorNode *editor_node = EditorNode::get_singleton();
+	HashMap<String, Ref<Texture2D>> icon_cache;
+	Ref<Texture2D> missing_icon;
 
-	if (diff_tree.tree) {
-		for (TreeItem *item : _get_children_recursive(diff_tree.tree)) {
+	auto refresh_tree_icons = [&](Tree *p_tree) {
+		for (TreeItem *item : _get_children_recursive(p_tree)) {
 			HashMap<TreeItem *, LocalVector<SnapshotDataObject *>>::Iterator E = tree_item_data.find(item);
 			if (E && !E->value.is_empty()) {
-				item->set_icon(0, EditorNode::get_singleton()->get_class_icon(E->value[0]->type_name));
+				const String &type_name = E->value[0]->type_name;
+				Ref<Texture2D> *cached = icon_cache.getptr(type_name);
+				if (!cached) {
+					cached = &icon_cache.insert(type_name, editor_node->get_class_icon(type_name))->value;
+				}
+				item->set_icon(0, *cached);
 			} else {
-				item->set_icon(0, EditorNode::get_singleton()->get_class_icon("MissingNode"));
+				if (missing_icon.is_null()) {
+					missing_icon = editor_node->get_class_icon("MissingNode");
+				}
+				item->set_icon(0, missing_icon);
 			}
 		}
+	};
+
+	refresh_tree_icons(main_tree.tree);
+
+	if (diff_tree.tree) {
+		refresh_tree_icons(diff_tree.tree);
 	}
 }
 

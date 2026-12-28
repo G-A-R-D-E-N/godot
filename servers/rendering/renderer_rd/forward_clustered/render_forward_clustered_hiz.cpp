@@ -556,6 +556,7 @@ void RenderForwardClustered::_fill_own_light_inputs(const RenderDataRD *p_render
 	const RID decal_sampler = samplers.get_sampler(RSE::CanvasItemTextureFilter(int(decals_get_filter()) + 1), RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
 
 	LocalVector<RD::Uniform> &uniforms = r_inputs.uniforms;
+	uniforms.reserve(uniforms.size() + 17);
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 31, scene_state.uniform_buffers[p_uniform_buffer_index]));
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 32, light_storage->get_omni_light_buffer()));
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 33, light_storage->get_spot_light_buffer()));
@@ -574,7 +575,7 @@ void RenderForwardClustered::_fill_own_light_inputs(const RenderDataRD *p_render
 		own_tex_list.push_back(i < p_render_data->directional_light_count && cloud_shadow_textures[i].is_valid() ? cloud_shadow_textures[i] : white);
 	}
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 42, own_tex_list));
-	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 43, Vector<RID>({ reflection_atlas.is_valid() ? reflection_atlas : black_layers, contact_shadows })));
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 43, reflection_atlas.is_valid() ? reflection_atlas : black_layers, contact_shadows));
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 44, Vector<RID>({ scene_shader.shadow_sampler, projector_sampler, decal_sampler })));
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 45, light_storage->get_directional_light_buffer()));
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 53, bounce_source));

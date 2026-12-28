@@ -184,10 +184,16 @@ double JoltConeTwistJoint3D::get_param(PS3DE::ConeTwistJointParam p_param) const
 void JoltConeTwistJoint3D::set_param(PS3DE::ConeTwistJointParam p_param, double p_value) {
 	switch (p_param) {
 		case PS3DE::CONE_TWIST_JOINT_SWING_SPAN: {
+			if (swing_limit_span == p_value) {
+				break;
+			}
 			swing_limit_span = p_value;
 			_limits_changed();
 		} break;
 		case PS3DE::CONE_TWIST_JOINT_TWIST_SPAN: {
+			if (twist_limit_span == p_value) {
+				break;
+			}
 			twist_limit_span = p_value;
 			_limits_changed();
 		} break;
@@ -238,22 +244,37 @@ double JoltConeTwistJoint3D::get_jolt_param(JoltParameter p_param) const {
 void JoltConeTwistJoint3D::set_jolt_param(JoltParameter p_param, double p_value) {
 	switch (p_param) {
 		case JoltPhysicsServer3D::CONE_TWIST_JOINT_SWING_MOTOR_TARGET_VELOCITY_Y: {
+			if (swing_motor_target_speed_y == p_value) {
+				break;
+			}
 			swing_motor_target_speed_y = p_value;
 			_motor_velocity_changed();
 		} break;
 		case JoltPhysicsServer3D::CONE_TWIST_JOINT_SWING_MOTOR_TARGET_VELOCITY_Z: {
+			if (swing_motor_target_speed_z == p_value) {
+				break;
+			}
 			swing_motor_target_speed_z = p_value;
 			_motor_velocity_changed();
 		} break;
 		case JoltPhysicsServer3D::CONE_TWIST_JOINT_TWIST_MOTOR_TARGET_VELOCITY: {
+			if (twist_motor_target_speed == p_value) {
+				break;
+			}
 			twist_motor_target_speed = p_value;
 			_motor_velocity_changed();
 		} break;
 		case JoltPhysicsServer3D::CONE_TWIST_JOINT_SWING_MOTOR_MAX_TORQUE: {
+			if (swing_motor_max_torque == p_value) {
+				break;
+			}
 			swing_motor_max_torque = p_value;
 			_swing_motor_limit_changed();
 		} break;
 		case JoltPhysicsServer3D::CONE_TWIST_JOINT_TWIST_MOTOR_MAX_TORQUE: {
+			if (twist_motor_max_torque == p_value) {
+				break;
+			}
 			twist_motor_max_torque = p_value;
 			_twist_motor_limit_changed();
 		} break;
@@ -286,18 +307,30 @@ bool JoltConeTwistJoint3D::get_jolt_flag(JoltFlag p_flag) const {
 void JoltConeTwistJoint3D::set_jolt_flag(JoltFlag p_flag, bool p_enabled) {
 	switch (p_flag) {
 		case JoltPhysicsServer3D::CONE_TWIST_JOINT_FLAG_USE_SWING_LIMIT: {
+			if (swing_limit_enabled == p_enabled) {
+				break;
+			}
 			swing_limit_enabled = p_enabled;
 			_limits_changed();
 		} break;
 		case JoltPhysicsServer3D::CONE_TWIST_JOINT_FLAG_USE_TWIST_LIMIT: {
+			if (twist_limit_enabled == p_enabled) {
+				break;
+			}
 			twist_limit_enabled = p_enabled;
 			_limits_changed();
 		} break;
 		case JoltPhysicsServer3D::CONE_TWIST_JOINT_FLAG_ENABLE_SWING_MOTOR: {
+			if (swing_motor_enabled == p_enabled) {
+				break;
+			}
 			swing_motor_enabled = p_enabled;
 			_swing_motor_state_changed();
 		} break;
 		case JoltPhysicsServer3D::CONE_TWIST_JOINT_FLAG_ENABLE_TWIST_MOTOR: {
+			if (twist_motor_enabled == p_enabled) {
+				break;
+			}
 			twist_motor_enabled = p_enabled;
 			_twist_motor_state_changed();
 		} break;

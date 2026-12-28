@@ -32,16 +32,19 @@
 
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
+#include "core/string/string_name.h"
 #include "editor/editor_node.h"
 #include "editor/editor_string_names.h"
 #include "editor/gui/editor_file_dialog.h"
 #include "scene/3d/occluder_instance_3d.h"
+#include "scene/main/node.h"
 #include "scene/main/scene_tree.h"
 
 void OccluderInstance3DEditorPlugin::_bake_select_file(const String &p_file) {
 	if (occluder_instance) {
 		OccluderInstance3D::BakeError err;
-		if (get_tree()->get_edited_scene_root() && get_tree()->get_edited_scene_root() == occluder_instance) {
+		Node *edited_scene_root = get_tree()->get_edited_scene_root();
+		if (edited_scene_root == occluder_instance) {
 			err = occluder_instance->bake_scene(occluder_instance, p_file);
 		} else {
 			err = occluder_instance->bake_scene(occluder_instance->get_parent(), p_file);
@@ -91,7 +94,7 @@ void OccluderInstance3DEditorPlugin::edit(Object *p_object) {
 }
 
 bool OccluderInstance3DEditorPlugin::handles(Object *p_object) const {
-	return p_object->is_class("OccluderInstance3D");
+	return Object::cast_to<OccluderInstance3D>(p_object) != nullptr;
 }
 
 void OccluderInstance3DEditorPlugin::make_visible(bool p_visible) {
@@ -112,7 +115,7 @@ OccluderInstance3DEditorPlugin::OccluderInstance3DEditorPlugin() {
 	bake->set_button_icon(EditorNode::get_singleton()->get_editor_theme()->get_icon(SNAME("Bake"), EditorStringName(EditorIcons)));
 	bake->set_text(TTR("Bake Occluders"));
 	bake->hide();
-	bake->connect(SceneStringName(pressed), Callable(this, "_bake"));
+	bake->connect(SceneStringName(pressed), callable_mp(this, &OccluderInstance3DEditorPlugin::_bake));
 	add_control_to_container(CONTAINER_SPATIAL_EDITOR_MENU, bake);
 	occluder_instance = nullptr;
 
@@ -120,6 +123,6 @@ OccluderInstance3DEditorPlugin::OccluderInstance3DEditorPlugin() {
 	file_dialog->set_file_mode(EditorFileDialog::FILE_MODE_SAVE_FILE);
 	file_dialog->add_filter("*.occ", "Occluder3D");
 	file_dialog->set_title(TTR("Select occluder bake file:"));
-	file_dialog->connect("file_selected", callable_mp(this, &OccluderInstance3DEditorPlugin::_bake_select_file));
+	file_dialog->connect(SNAME("file_selected"), callable_mp(this, &OccluderInstance3DEditorPlugin::_bake_select_file));
 	bake->add_child(file_dialog);
 }

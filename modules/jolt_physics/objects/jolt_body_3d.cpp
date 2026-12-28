@@ -1093,6 +1093,8 @@ void JoltBody3D::remove_joint(JoltJoint3D *p_joint) {
 }
 
 void JoltBody3D::call_queries() {
+	calling_queries++;
+
 	if (!custom_integration_callback.is_null()) {
 		const Variant direct_state_variant = get_direct_state();
 		const Variant *args[2] = { &direct_state_variant, &custom_integration_userdata };
@@ -1113,7 +1115,7 @@ void JoltBody3D::call_queries() {
 		}
 	}
 
-	if (!state_sync_callback.is_null()) {
+	if (!is_pending_destroy() && !state_sync_callback.is_null()) {
 		const Variant direct_state_variant = get_direct_state();
 		const Variant *args[1] = { &direct_state_variant };
 
@@ -1131,6 +1133,8 @@ void JoltBody3D::call_queries() {
 			}
 		}
 	}
+
+	calling_queries--;
 }
 
 void JoltBody3D::pre_step(float p_step) {

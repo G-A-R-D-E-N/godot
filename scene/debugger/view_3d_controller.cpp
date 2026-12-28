@@ -74,9 +74,10 @@ View3DController::NavigationMode View3DController::_get_nav_mode_from_shortcuts(
 }
 
 bool View3DController::gui_input(const Ref<InputEvent> &p_event, const Rect2 &p_surface_rect) {
-	Ref<InputEventMouseButton> b = p_event;
-	if (b.is_valid()) {
-		if (b->get_button_index() == MouseButton::RIGHT && b->is_pressed() && navigating) {
+	InputEventMouseButton *b = Object::cast_to<InputEventMouseButton>(p_event.ptr());
+	if (b) {
+		const MouseButton btn_idx = b->get_button_index();
+		if (btn_idx == MouseButton::RIGHT && b->is_pressed() && navigating) {
 			cancel_navigation();
 			return true;
 		}
@@ -86,7 +87,7 @@ bool View3DController::gui_input(const Ref<InputEvent> &p_event, const Rect2 &p_
 		}
 
 		const real_t zoom_factor = 1 + (ZOOM_FREELOOK_MULTIPLIER - 1) * b->get_factor();
-		switch (b->get_button_index()) {
+		switch (btn_idx) {
 			case MouseButton::WHEEL_UP: {
 				if (freelook) {
 					scale_freelook_speed(zoom_factor);
@@ -109,31 +110,35 @@ bool View3DController::gui_input(const Ref<InputEvent> &p_event, const Rect2 &p_
 		return true;
 	}
 
-	Vector<ShortcutCheck> shortcut_checks;
+	auto build_shortcut_checks = [this]() {
+		Vector<ShortcutCheck> checks;
+		if (Input::get_singleton()->get_mouse_mode() != Input::MouseMode::MOUSE_MODE_CAPTURED) {
+			auto get_shortcut_count = [this](int p_name) -> int {
+				const Ref<Shortcut> *sc = inputs.getptr(p_name);
+				return (sc && sc->is_valid()) ? (*sc)->get_events().size() : 0;
+			};
 
-	if (Input::get_singleton()->get_mouse_mode() != Input::MouseMode::MOUSE_MODE_CAPTURED) {
-#define GET_SHORTCUT_COUNT(p_name) (inputs[p_name].is_null() ? 0 : inputs[p_name]->get_events().size())
-
-		bool orbit_mod_pressed = DebuggerHelpers::is_shortcut_pressed(SHORTCUT_ORBIT_MOD_1, inputs, true) && DebuggerHelpers::is_shortcut_pressed(SHORTCUT_ORBIT_MOD_2, inputs, true);
-		bool pan_mod_pressed = DebuggerHelpers::is_shortcut_pressed(SHORTCUT_PAN_MOD_1, inputs, true) && DebuggerHelpers::is_shortcut_pressed(SHORTCUT_PAN_MOD_2, inputs, true);
-		bool zoom_mod_pressed = DebuggerHelpers::is_shortcut_pressed(SHORTCUT_ZOOM_MOD_1, inputs, true) && DebuggerHelpers::is_shortcut_pressed(SHORTCUT_ZOOM_MOD_2, inputs, true);
-		int orbit_mod_input_count = GET_SHORTCUT_COUNT(SHORTCUT_ORBIT_MOD_1) + GET_SHORTCUT_COUNT(SHORTCUT_ORBIT_MOD_2);
-		int pan_mod_input_count = GET_SHORTCUT_COUNT(SHORTCUT_PAN_MOD_1) + GET_SHORTCUT_COUNT(SHORTCUT_PAN_MOD_2);
-		int zoom_mod_input_count = GET_SHORTCUT_COUNT(SHORTCUT_ZOOM_MOD_1) + GET_SHORTCUT_COUNT(SHORTCUT_ZOOM_MOD_2);
-		bool orbit_not_empty = !DebuggerHelpers::is_shortcut_empty(SHORTCUT_ORBIT_MOD_1, inputs) || !DebuggerHelpers::is_shortcut_empty(SHORTCUT_ORBIT_MOD_2, inputs);
-		bool pan_not_empty = !DebuggerHelpers::is_shortcut_empty(SHORTCUT_PAN_MOD_1, inputs) || !DebuggerHelpers::is_shortcut_empty(SHORTCUT_PAN_MOD_2, inputs);
-		bool zoom_not_empty = !DebuggerHelpers::is_shortcut_empty(SHORTCUT_ZOOM_MOD_1, inputs) || !DebuggerHelpers::is_shortcut_empty(SHORTCUT_ZOOM_MOD_2, inputs);
-		shortcut_checks.push_back(ShortcutCheck(orbit_mod_pressed, orbit_not_empty, orbit_mod_input_count, orbit_mouse_button, NAV_MODE_ORBIT));
-		shortcut_checks.push_back(ShortcutCheck(pan_mod_pressed, pan_not_empty, pan_mod_input_count, pan_mouse_button, NAV_MODE_PAN));
-		shortcut_checks.push_back(ShortcutCheck(zoom_mod_pressed, zoom_not_empty, zoom_mod_input_count, zoom_mouse_button, NAV_MODE_ZOOM));
-		shortcut_checks.sort_custom<ShortcutCheckSetComparator>();
-
-#undef GET_SHORTCUT_COUNT
-	}
+			bool orbit_mod_pressed = DebuggerHelpers::is_shortcut_pressed(SHORTCUT_ORBIT_MOD_1, inputs, true) && DebuggerHelpers::is_shortcut_pressed(SHORTCUT_ORBIT_MOD_2, inputs, true);
+			bool pan_mod_pressed = DebuggerHelpers::is_shortcut_pressed(SHORTCUT_PAN_MOD_1, inputs, true) && DebuggerHelpers::is_shortcut_pressed(SHORTCUT_PAN_MOD_2, inputs, true);
+			bool zoom_mod_pressed = DebuggerHelpers::is_shortcut_pressed(SHORTCUT_ZOOM_MOD_1, inputs, true) && DebuggerHelpers::is_shortcut_pressed(SHORTCUT_ZOOM_MOD_2, inputs, true);
+			int orbit_mod_input_count = get_shortcut_count(SHORTCUT_ORBIT_MOD_1) + get_shortcut_count(SHORTCUT_ORBIT_MOD_2);
+			int pan_mod_input_count = get_shortcut_count(SHORTCUT_PAN_MOD_1) + get_shortcut_count(SHORTCUT_PAN_MOD_2);
+			int zoom_mod_input_count = get_shortcut_count(SHORTCUT_ZOOM_MOD_1) + get_shortcut_count(SHORTCUT_ZOOM_MOD_2);
+			bool orbit_not_empty = !DebuggerHelpers::is_shortcut_empty(SHORTCUT_ORBIT_MOD_1, inputs) || !DebuggerHelpers::is_shortcut_empty(SHORTCUT_ORBIT_MOD_2, inputs);
+			bool pan_not_empty = !DebuggerHelpers::is_shortcut_empty(SHORTCUT_PAN_MOD_1, inputs) || !DebuggerHelpers::is_shortcut_empty(SHORTCUT_PAN_MOD_2, inputs);
+			bool zoom_not_empty = !DebuggerHelpers::is_shortcut_empty(SHORTCUT_ZOOM_MOD_1, inputs) || !DebuggerHelpers::is_shortcut_empty(SHORTCUT_ZOOM_MOD_2, inputs);
+			checks.push_back(ShortcutCheck(orbit_mod_pressed, orbit_not_empty, orbit_mod_input_count, orbit_mouse_button, NAV_MODE_ORBIT));
+			checks.push_back(ShortcutCheck(pan_mod_pressed, pan_not_empty, pan_mod_input_count, pan_mouse_button, NAV_MODE_PAN));
+			checks.push_back(ShortcutCheck(zoom_mod_pressed, zoom_not_empty, zoom_mod_input_count, zoom_mouse_button, NAV_MODE_ZOOM));
+			checks.sort_custom<ShortcutCheckSetComparator>();
+		}
+		return checks;
+	};
 
 	Ref<InputEventMouseMotion> m = p_event;
 	if (m.is_valid()) {
-		if (m->get_button_mask() == MouseButtonMask::NONE) {
+		const BitField<MouseButtonMask> mask = m->get_button_mask();
+		if (mask == MouseButtonMask::NONE) {
 			navigation_cancelled = false;
 		}
 
@@ -147,34 +152,40 @@ bool View3DController::gui_input(const Ref<InputEvent> &p_event, const Rect2 &p_
 
 		NavigationMode nav_mode = NAV_MODE_NONE;
 
-		if (m->get_button_mask().has_flag(MouseButtonMask::LEFT)) {
+		if (mask.has_flag(MouseButtonMask::LEFT)) {
+			const Vector<ShortcutCheck> shortcut_checks = build_shortcut_checks();
 			NavigationMode change_nav_from_shortcut = _get_nav_mode_from_shortcuts(NAV_MOUSE_BUTTON_LEFT, shortcut_checks, false);
 			if (change_nav_from_shortcut != NAV_MODE_NONE) {
 				nav_mode = change_nav_from_shortcut;
 			}
-		} else if (freelook || m->get_button_mask().has_flag(MouseButtonMask::RIGHT)) {
+		} else if (mask.has_flag(MouseButtonMask::RIGHT)) {
+			const Vector<ShortcutCheck> shortcut_checks = build_shortcut_checks();
 			NavigationMode change_nav_from_shortcut = _get_nav_mode_from_shortcuts(NAV_MOUSE_BUTTON_RIGHT, shortcut_checks, false);
-			if (m->get_button_mask().has_flag(MouseButtonMask::RIGHT) && change_nav_from_shortcut != NAV_MODE_NONE) {
+			if (change_nav_from_shortcut != NAV_MODE_NONE) {
 				nav_mode = change_nav_from_shortcut;
 			} else if (freelook) {
 				nav_mode = NAV_MODE_LOOK;
 			} else if (orthogonal) {
 				nav_mode = NAV_MODE_PAN;
 			}
-
-		} else if (m->get_button_mask().has_flag(MouseButtonMask::MIDDLE)) {
+		} else if (freelook) {
+			nav_mode = NAV_MODE_LOOK;
+		} else if (mask.has_flag(MouseButtonMask::MIDDLE)) {
+			const Vector<ShortcutCheck> shortcut_checks = build_shortcut_checks();
 			NavigationMode change_nav_from_shortcut = _get_nav_mode_from_shortcuts(NAV_MOUSE_BUTTON_MIDDLE, shortcut_checks, false);
 			if (change_nav_from_shortcut != NAV_MODE_NONE) {
 				nav_mode = change_nav_from_shortcut;
 			}
 
-		} else if (m->get_button_mask().has_flag(MouseButtonMask::MB_XBUTTON1)) {
+		} else if (mask.has_flag(MouseButtonMask::MB_XBUTTON1)) {
+			const Vector<ShortcutCheck> shortcut_checks = build_shortcut_checks();
 			NavigationMode change_nav_from_shortcut = _get_nav_mode_from_shortcuts(NAV_MOUSE_BUTTON_4, shortcut_checks, false);
 			if (change_nav_from_shortcut != NAV_MODE_NONE) {
 				nav_mode = change_nav_from_shortcut;
 			}
 
-		} else if (m->get_button_mask().has_flag(MouseButtonMask::MB_XBUTTON2)) {
+		} else if (mask.has_flag(MouseButtonMask::MB_XBUTTON2)) {
+			const Vector<ShortcutCheck> shortcut_checks = build_shortcut_checks();
 			NavigationMode change_nav_from_shortcut = _get_nav_mode_from_shortcuts(NAV_MOUSE_BUTTON_5, shortcut_checks, false);
 			if (change_nav_from_shortcut != NAV_MODE_NONE) {
 				nav_mode = change_nav_from_shortcut;
@@ -182,6 +193,7 @@ bool View3DController::gui_input(const Ref<InputEvent> &p_event, const Rect2 &p_
 
 		} else if (emulate_3_button_mouse) {
 			// Handle trackpad (no external mouse) use case.
+			const Vector<ShortcutCheck> shortcut_checks = build_shortcut_checks();
 			NavigationMode change_nav_from_shortcut = _get_nav_mode_from_shortcuts(NAV_MOUSE_BUTTON_LEFT, shortcut_checks, true);
 			if (change_nav_from_shortcut != NAV_MODE_NONE) {
 				nav_mode = change_nav_from_shortcut;
@@ -216,8 +228,8 @@ bool View3DController::gui_input(const Ref<InputEvent> &p_event, const Rect2 &p_
 		return true;
 	}
 
-	Ref<InputEventMagnifyGesture> magnify_gesture = p_event;
-	if (magnify_gesture.is_valid()) {
+	InputEventMagnifyGesture *magnify_gesture = Object::cast_to<InputEventMagnifyGesture>(p_event.ptr());
+	if (magnify_gesture) {
 		if (freelook) {
 			scale_freelook_speed(magnify_gesture->get_factor());
 		} else {
@@ -229,6 +241,7 @@ bool View3DController::gui_input(const Ref<InputEvent> &p_event, const Rect2 &p_
 
 	Ref<InputEventPanGesture> pan_gesture = p_event;
 	if (pan_gesture.is_valid()) {
+		const Vector<ShortcutCheck> shortcut_checks = build_shortcut_checks();
 		NavigationMode nav_mode = NAV_MODE_NONE;
 
 		for (const ShortcutCheck &shortcut_check_set : shortcut_checks) {
@@ -263,8 +276,8 @@ bool View3DController::gui_input(const Ref<InputEvent> &p_event, const Rect2 &p_
 		return true;
 	}
 
-	Ref<InputEventKey> k = p_event;
-	if (k.is_valid() && k->is_pressed() && !k->is_echo() && k->get_keycode() == Key::ESCAPE && navigating) {
+	InputEventKey *k = Object::cast_to<InputEventKey>(p_event.ptr());
+	if (k && k->is_pressed() && !k->is_echo() && k->get_keycode() == Key::ESCAPE && navigating) {
 		cancel_navigation();
 		return true;
 	}
@@ -452,17 +465,18 @@ void View3DController::update_camera(const real_t p_delta) {
 		if (freelook) {
 			// Higher inertia should increase "lag" (lerp with factor between 0 and 1).
 			// Inertia of zero should produce instant movement (lerp with factor of 1) in this case it returns a really high value and gets clamped to 1.
-			double factor = (1.0 / freelook_inertia) * p_delta;
+			const double clamped_factor = CLAMP((1.0 / freelook_inertia) * p_delta, 0.0, 1.0);
 
 			// We interpolate a different point here, because in freelook mode the focus point (cursor.pos) orbits around eye_pos
-			cursor_interp.eye_pos_x = Math::lerp(old_camera_cursor.eye_pos_x, cursor.eye_pos_x, CLAMP(factor, 0, 1));
-			cursor_interp.eye_pos_y = Math::lerp(old_camera_cursor.eye_pos_y, cursor.eye_pos_y, CLAMP(factor, 0, 1));
-			cursor_interp.eye_pos_z = Math::lerp(old_camera_cursor.eye_pos_z, cursor.eye_pos_z, CLAMP(factor, 0, 1));
+			cursor_interp.eye_pos_x = Math::lerp(old_camera_cursor.eye_pos_x, cursor.eye_pos_x, clamped_factor);
+			cursor_interp.eye_pos_y = Math::lerp(old_camera_cursor.eye_pos_y, cursor.eye_pos_y, clamped_factor);
+			cursor_interp.eye_pos_z = Math::lerp(old_camera_cursor.eye_pos_z, cursor.eye_pos_z, clamped_factor);
 		}
 
 		if (orbit_inertia > 0) {
-			cursor_interp.x_rot = Math::lerp(old_camera_cursor.x_rot, cursor.x_rot, MIN(1.f, p_delta * (1 / orbit_inertia)));
-			cursor_interp.y_rot = Math::lerp(old_camera_cursor.y_rot, cursor.y_rot, MIN(1.f, p_delta * (1 / orbit_inertia)));
+			const real_t orbit_weight = MIN((real_t)1.0, p_delta * (1 / orbit_inertia));
+			cursor_interp.x_rot = Math::lerp(old_camera_cursor.x_rot, cursor.x_rot, orbit_weight);
+			cursor_interp.y_rot = Math::lerp(old_camera_cursor.y_rot, cursor.y_rot, orbit_weight);
 
 			if (Math::abs(cursor_interp.x_rot - cursor.x_rot) < 0.1) {
 				cursor_interp.x_rot = cursor.x_rot;
@@ -479,9 +493,10 @@ void View3DController::update_camera(const real_t p_delta) {
 			cursor_interp.pos_z = cursor_interp.eye_pos_z + forward.z * cursor_interp.distance;
 		} else {
 			if (translation_inertia > 0) {
-				cursor_interp.pos_x = Math::lerp(old_camera_cursor.pos_x, cursor.pos_x, MIN(1.0, p_delta * (1 / translation_inertia)));
-				cursor_interp.pos_y = Math::lerp(old_camera_cursor.pos_y, cursor.pos_y, MIN(1.0, p_delta * (1 / translation_inertia)));
-				cursor_interp.pos_z = Math::lerp(old_camera_cursor.pos_z, cursor.pos_z, MIN(1.0, p_delta * (1 / translation_inertia)));
+				const double trans_weight = MIN(1.0, p_delta * (1 / translation_inertia));
+				cursor_interp.pos_x = Math::lerp(old_camera_cursor.pos_x, cursor.pos_x, trans_weight);
+				cursor_interp.pos_y = Math::lerp(old_camera_cursor.pos_y, cursor.pos_y, trans_weight);
+				cursor_interp.pos_z = Math::lerp(old_camera_cursor.pos_z, cursor.pos_z, trans_weight);
 			}
 
 			if (zoom_inertia > 0) {
@@ -724,26 +739,28 @@ void View3DController::set_freelook_enabled(const bool p_enabled) {
 			freelook_speed = freelook_base_speed * cursor.distance;
 		}
 
-		previous_mouse_position = Input::get_singleton()->get_mouse_position();
+		Input *input = Input::get_singleton();
+		previous_mouse_position = input->get_mouse_position();
 
 		// Hide mouse like in an FPS (warping doesn't work).
 		if (Engine::get_singleton()->is_editor_hint()) {
-			Input::get_singleton()->set_mouse_mode(Input::MouseMode::MOUSE_MODE_CAPTURED);
+			input->set_mouse_mode(Input::MouseMode::MOUSE_MODE_CAPTURED);
 		} else {
-			Input::get_singleton()->set_mouse_mode_override(Input::MouseMode::MOUSE_MODE_CAPTURED);
+			input->set_mouse_mode_override(Input::MouseMode::MOUSE_MODE_CAPTURED);
 		}
 	} else {
+		Input *input = Input::get_singleton();
 		// Restore mouse.
 		if (Engine::get_singleton()->is_editor_hint()) {
-			Input::get_singleton()->set_mouse_mode(Input::MouseMode::MOUSE_MODE_VISIBLE);
+			input->set_mouse_mode(Input::MouseMode::MOUSE_MODE_VISIBLE);
 		} else {
-			Input::get_singleton()->set_mouse_mode_override(Input::MouseMode::MOUSE_MODE_VISIBLE);
+			input->set_mouse_mode_override(Input::MouseMode::MOUSE_MODE_VISIBLE);
 		}
 
 		// Restore the previous mouse position when leaving freelook mode.
 		// This is done because leaving `Input.MOUSE_MODE_CAPTURED` will center the cursor
 		// due to OS limitations.
-		Input::get_singleton()->warp_mouse(previous_mouse_position);
+		input->warp_mouse(previous_mouse_position);
 	}
 
 	emit_signal(SNAME("freelook_changed"));

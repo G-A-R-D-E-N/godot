@@ -44,6 +44,7 @@
 #include "core/os/mutex.h"
 #include "core/templates/hash_map.h"
 #include "core/templates/hash_set.h"
+#include "core/templates/hashfuncs.h"
 #include "core/templates/local_vector.h"
 #include "core/templates/paged_array.h"
 #include "core/templates/safe_refcount.h"
@@ -51,11 +52,15 @@
 #include "servers/rendering/rendering_server_enums.h"
 #include "servers/rendering/rendering_server_types.h"
 
+#include <cstring>
+
 class RenderGeometryInstance;
+class RenderGeometryInstanceBase;
 
 namespace RendererRD {
 
 uint64_t ray_scene_material_change_serial(RID p_material);
+uint64_t ray_scene_material_event_serial();
 uint64_t ray_scene_shader_code_serial();
 
 class RayAccel;
@@ -448,6 +453,7 @@ private:
 		LocalVector<Triangle> bvh_triangles;
 		LocalVector<TriangleUv> bvh_uvs;
 		bool built = false;
+		bool assembled = false;
 		uint32_t build_serial = 0;
 		uint32_t node_offset = 0;
 		uint32_t triangle_offset = 0;
@@ -458,6 +464,10 @@ private:
 		uint32_t hw_opaque = 0;
 		uint32_t hw_region = 0;
 		bool hw_alpha_on = false;
+		uint64_t hw_blas_topology = 0;
+		uint64_t hw_blas_generation = 0;
+		RID hw_blas_rid;
+		bool hw_blas_failed = false;
 		LocalVector<uint32_t> hw_order;
 		LocalVector<uint32_t> surface_vertex_base;
 		LocalVector<uint32_t> bvh_source;
@@ -504,10 +514,23 @@ private:
 		float window_range = 0.0f;
 	};
 
+	struct InstanceSource {
+		const MeshEntry *mesh = nullptr;
+		const RenderGeometryInstanceBase *geometry = nullptr;
+	};
+
 	Mutex mesh_mutex;
 	HashMap<RID, MeshEntry> meshes;
 	HashSet<RID> assembled_meshes;
 	LocalVector<RenderGeometryInstance *> sorted_instances;
+	LocalVector<SkinnedCandidate> skinned_candidates_scratch;
+	LocalVector<RID> referenced_scratch;
+	HashSet<RID> skinned_characters_scratch;
+	HashMap<RenderGeometryInstance *, RID> shell_geometry_scratch;
+	LocalVector<BuildPrimitive> primitives_scratch;
+	LocalVector<TriangleEmitterSource> emitter_sources_scratch;
+	LocalVector<uint32_t> scene_hashes_scratch;
+	LocalVector<InstanceSource> instance_sources_scratch;
 	bool assembly_dirty = false;
 	uint32_t dead_assembled_triangles = 0;
 	SafeNumeric<uint32_t> feed_consumers;
@@ -580,6 +603,7 @@ private:
 		int32_t color_index = -1;
 		float emission_color_luminance = 0.0f;
 		uint64_t material_serial = 0;
+		uint64_t validated_global_serial = 0;
 		uint64_t last_used_frame = 0;
 		uint64_t last_alpha_observation = 0;
 		uint32_t albedo_source_mask = 0;
@@ -619,6 +643,8 @@ private:
 	bool cached_alpha_enabled = false;
 	RID cached_emission_texture_array;
 	uint64_t cached_shader_code_serial = 0;
+	uint64_t current_material_event_serial = 0;
+	uint64_t last_material_prune_serial = 0;
 	RayAlphaStore alpha_store;
 	SharcCache sharc_cache;
 	uint32_t sharc_frame_index = 1;
@@ -700,8 +726,14 @@ private:
 	RID light_buffer;
 	RID direct_light_energy_buffer;
 	uint32_t direct_light_energy_capacity = 0;
+	uint32_t direct_light_energy_hash = 0;
+	LocalVector<float> direct_light_energy_uploaded;
+	LocalVector<float> direct_light_energy_scratch;
 	RID direct_light_exclude_buffer;
 	uint32_t direct_light_exclude_capacity = 0;
+	uint32_t direct_light_exclude_hash = 0;
+	LocalVector<uint32_t> direct_light_exclude_uploaded;
+	LocalVector<uint32_t> direct_light_exclude_scratch;
 	RID emitter_cdf_buffer;
 	uint32_t emitter_cdf_capacity = 0;
 	uint32_t emitter_cdf_generation = 0;
@@ -736,6 +768,7 @@ private:
 	uint32_t triangle_emitter_emission_state = 0;
 	bool triangle_emitters_capped = false;
 	bool triangle_emitters_built = false;
+	bool uploaded_proxy_emitters_traced = false;
 	LocalVector<TriangleEmitter> triangle_emitters;
 	EmitterInputs emitter_inputs;
 	EmitterInputs emitter_inputs_scratch;
@@ -769,6 +802,8 @@ private:
 	uint64_t cpu_blas_frame_start_us = 0;
 	uint32_t cpu_blas_builds_frame = 0;
 	uint32_t light_capacity = 0;
+	uint32_t light_buffer_hash = 0;
+	LocalVector<Light> light_buffer_uploaded;
 	uint32_t light_grid_offset_capacity = 0;
 	uint32_t light_grid_entry_capacity = 0;
 	LocalVector<uint32_t> light_grid_offsets;
@@ -791,10 +826,13 @@ private:
 	RID hw_remap_buffer;
 	uint32_t hw_remap_capacity = 0;
 	bool hw_remap_dirty = false;
+	bool hw_blend_counted = false;
 	uint64_t hw_mesh_generation = 0;
+	uint64_t hw_blas_topology_start = 0;
 	LocalVector<uint32_t> hw_order;
 	LocalVector<Transform3D> hw_transforms;
 	LocalVector<RID> hw_meshes;
+	LocalVector<RID> hw_blases;
 	LocalVector<uint64_t> hw_omm_signatures;
 	LocalVector<uint32_t> hw_classes;
 	LocalVector<uint8_t> hw_usable;
@@ -826,7 +864,7 @@ private:
 	bool _can_append_incremental() const;
 	bool _try_assemble_incremental(const LocalVector<RID> &p_meshes);
 	void _assemble(const LocalVector<RID> &p_meshes);
-	void _upload_materials_if_changed();
+	bool _upload_materials_if_changed();
 	void _material_entry(RID p_material, RID p_mesh, uint32_t p_surface, Material &r_material, float &r_alpha_threshold, uint32_t &r_cull);
 	void _alpha_entry(RID p_material, Material &r_material, float p_alpha_threshold, uint32_t p_cull, CachedMaterial *r_cached = nullptr);
 	void _sync_material_cache_globals(uint64_t p_frame);
@@ -839,12 +877,24 @@ private:
 	void _print_tlas_rebuilds(bool p_final);
 	void _warn_albedo_fallback(RID p_material, RID p_texture, RID p_mesh, uint32_t p_surface);
 	void _instance_slots(RID p_material, CachedMaterial &r_cached) const;
-	void _pack_light(RID p_light_instance, bool p_physical_units, float p_exposure, uint32_t p_limit, LocalVector<Light> &r_lights, LocalVector<RID> *r_ids = nullptr);
+	void _pack_light(RID p_light_instance, bool p_physical_units, float p_exposure, uint32_t p_limit, LocalVector<Light> &r_lights, LocalVector<RID> *r_ids = nullptr, const Vector3 *p_debug_near = nullptr, float p_debug_radius = 8.0f);
 	void _select_lights(const Vector3 &p_camera, double p_inv_exposure);
 	void _print_census();
 	void _candidate_changes(double p_inv_exposure, uint32_t &r_in, uint32_t &r_out, uint32_t &r_changed);
 	void _pick_settings(float p_cell, bool p_stable);
 	static void _ensure_buffer(RID &r_buffer, uint32_t &r_capacity, uint32_t p_count, uint32_t p_stride, const char *p_name);
+	template <typename T>
+	static void _upload_buffer_if_changed(RID p_buffer, const LocalVector<T> &p_data, uint32_t &r_hash, LocalVector<T> &r_uploaded) {
+		const size_t bytes = p_data.size() * sizeof(T);
+		const uint32_t h = hash_murmur3_buffer(p_data.ptr(), bytes);
+		if (r_hash != h || r_uploaded.size() != p_data.size() || memcmp(r_uploaded.ptr(), p_data.ptr(), bytes) != 0) {
+			r_uploaded.clear();
+			if (RD::get_singleton()->buffer_update(p_buffer, 0, bytes, p_data.ptr()) == OK) {
+				r_hash = h;
+				r_uploaded = p_data;
+			}
+		}
+	}
 	void _update_light_grid();
 	void _update_triangle_emitters(const LocalVector<TriangleEmitterSource> &p_sources, const LocalVector<uint32_t> &p_order);
 	void _gather_emitter_inputs(const LocalVector<TriangleEmitterSource> &p_sources, const LocalVector<uint32_t> &p_order, EmitterInputs &r_inputs) const;
@@ -857,7 +907,7 @@ private:
 	void _hw_begin();
 	void _hw_instance(RID p_mesh_rid, MeshEntry &r_mesh, uint64_t p_material_candidates, uint64_t p_candidates, const Transform3D &p_transform, Instance &r_instance, RID p_mesh_instance);
 	void _hw_gather(MeshEntry &r_mesh);
-	void _hw_update(const LocalVector<BuildPrimitive> &p_primitives, bool p_rebuilt);
+	void _hw_update(const LocalVector<BuildPrimitive> &p_primitives, bool p_rebuilt, bool p_materials_changed);
 	void _hw_assembled();
 	void _hw_mesh_removed(RID p_mesh);
 	void _hw_free();
@@ -916,6 +966,7 @@ public:
 	uint32_t get_triangle_emitter_count() const { return triangle_emitter_count; }
 	bool get_triangle_emitters_capped() const { return triangle_emitters_capped; }
 	uint32_t get_triangle_emitter_generation() const { return triangle_emitter_generation; }
+	bool get_proxy_emitters_traced() const { return uploaded_proxy_emitters_traced; }
 	bool is_alpha_enabled() const { return alpha_enabled; }
 	uint32_t get_alpha_generation() const { return alpha_generation; }
 	static String alpha_shader_defines();

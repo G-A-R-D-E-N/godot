@@ -547,7 +547,7 @@ private:
 		LocalVector<uint8_t> data;
 
 		void clear();
-		void resize();
+		bool resize();
 
 		MaterialFeedbackBuffer();
 		~MaterialFeedbackBuffer();

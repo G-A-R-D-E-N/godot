@@ -238,11 +238,16 @@ Vector3 JoltPhysicsDirectBodyState3D::get_contact_collider_velocity_at_position(
 }
 
 real_t JoltPhysicsDirectBodyState3D::get_step() const {
-	return (real_t)body->get_space()->get_last_step();
+	JoltSpace3D *space = body->get_space();
+	ERR_FAIL_NULL_V_MSG(space, 0.0, vformat("Cannot get step from detached body '%s'.", body->to_string()));
+	return (real_t)space->get_last_step();
 }
 
 void JoltPhysicsDirectBodyState3D::integrate_forces() {
-	const float step = (float)get_step();
+	JoltSpace3D *space = body->get_space();
+	ERR_FAIL_NULL_MSG(space, vformat("Cannot integrate forces for detached body '%s'.", body->to_string()));
+
+	const float step = (float)space->get_last_step();
 
 	Vector3 linear_velocity = get_linear_velocity();
 	Vector3 angular_velocity = get_angular_velocity();
@@ -257,5 +262,7 @@ void JoltPhysicsDirectBodyState3D::integrate_forces() {
 }
 
 RequiredResult<PhysicsDirectSpaceState3D> JoltPhysicsDirectBodyState3D::get_space_state() {
-	return body->get_space()->get_direct_state();
+	JoltSpace3D *space = body->get_space();
+	ERR_FAIL_NULL_V_MSG(space, nullptr, vformat("Cannot get space state from detached body '%s'.", body->to_string()));
+	return space->get_direct_state();
 }

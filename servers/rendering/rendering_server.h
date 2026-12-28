@@ -1041,6 +1041,12 @@ public:
 	virtual String get_video_adapter_vendor() const = 0;
 	virtual RenderingDeviceEnums::DeviceType get_video_adapter_type() const = 0;
 	virtual String get_video_adapter_api_version() const = 0;
+	virtual Dictionary get_video_adapter_info() const = 0;
+
+	virtual Dictionary get_upscale_capabilities() const = 0;
+	virtual Dictionary set_upscale_config(const Dictionary &p_config) = 0;
+	virtual void set_upscale_hudless_color(RID p_texture) = 0;
+	virtual void set_upscale_ui_texture(RID p_texture) = 0;
 
 	virtual void set_frame_profiling_enabled(bool p_enable) = 0;
 	virtual Vector<RenderingServerTypes::FrameProfileArea> get_frame_profile() = 0;

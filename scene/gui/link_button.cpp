@@ -40,9 +40,6 @@ void LinkButton::_shape() {
 		return;
 	}
 
-	Ref<Font> font = theme_cache.font;
-	int font_size = theme_cache.font_size;
-
 	text_buf->clear();
 	text_buf->set_width(-1);
 	if (text_direction == Control::TEXT_DIRECTION_INHERITED) {
@@ -52,7 +49,7 @@ void LinkButton::_shape() {
 	}
 	TS->shaped_text_set_bidi_override(text_buf->get_rid(), structured_text_parser(st_parser, st_args, xl_text));
 	const String &lang = language.is_empty() ? _get_locale() : language;
-	text_buf->add_string(xl_text, font, font_size, lang);
+	text_buf->add_string(xl_text, theme_cache.font, theme_cache.font_size, lang);
 	text_buf->set_text_overrun_behavior(overrun_behavior);
 	text_buf->set_ellipsis_char(el_char);
 
@@ -213,15 +210,20 @@ Control::CursorShape LinkButton::get_cursor_shape(const Point2 &p_pos) const {
 
 String LinkButton::_get_accessibility_name() const {
 	const String &ac_name = Control::_get_accessibility_name();
-	if (!xl_text.is_empty() && ac_name.is_empty()) {
-		return xl_text;
-	} else if (!xl_text.is_empty() && !ac_name.is_empty() && ac_name != xl_text) {
-		return ac_name + ": " + xl_text;
-	} else if (xl_text.is_empty() && ac_name.is_empty() && !get_tooltip_text().is_empty()) {
-		return get_tooltip_text(); // Fall back to tooltip.
-	} else {
-		return ac_name;
+	if (!xl_text.is_empty()) {
+		if (ac_name.is_empty()) {
+			return xl_text;
+		}
+		if (ac_name != xl_text) {
+			return ac_name + ": " + xl_text;
+		}
+	} else if (ac_name.is_empty()) {
+		String tooltip = get_tooltip_text();
+		if (!tooltip.is_empty()) {
+			return tooltip;
+		}
 	}
+	return ac_name;
 }
 
 void LinkButton::_notification(int p_what) {
@@ -230,9 +232,9 @@ void LinkButton::_notification(int p_what) {
 			RID ae = get_accessibility_element();
 			ERR_FAIL_COND(ae.is_null());
 
-			AccessibilityServer::get_singleton()->update_set_role(ae, AccessibilityServerEnums::AccessibilityRole::ROLE_LINK);
-
-			AccessibilityServer::get_singleton()->update_set_url(ae, uri);
+			AccessibilityServer *as = AccessibilityServer::get_singleton();
+			as->update_set_role(ae, AccessibilityServerEnums::AccessibilityRole::ROLE_LINK);
+			as->update_set_url(ae, uri);
 		} break;
 
 		case NOTIFICATION_TRANSLATION_CHANGED: {
@@ -257,12 +259,13 @@ void LinkButton::_notification(int p_what) {
 		case NOTIFICATION_DRAW: {
 			RID ci = get_canvas_item();
 			Size2 size = get_size();
+			const bool focused = has_focus(true);
 			Color color;
 			bool do_underline = false;
 
 			switch (get_draw_mode()) {
 				case DRAW_NORMAL: {
-					if (has_focus(true)) {
+					if (focused) {
 						color = theme_cache.font_focus_color;
 					} else {
 						color = theme_cache.font_color;
@@ -293,9 +296,8 @@ void LinkButton::_notification(int p_what) {
 				} break;
 			}
 
-			if (has_focus(true)) {
-				Ref<StyleBox> style = theme_cache.focus;
-				style->draw(ci, Rect2(Point2(), size));
+			if (focused) {
+				theme_cache.focus->draw(ci, Rect2(Point2(), size));
 			}
 
 			if (overrun_behavior != TextServer::OVERRUN_NO_TRIMMING) {
@@ -303,26 +305,21 @@ void LinkButton::_notification(int p_what) {
 			}
 			int width = text_buf->get_line_width();
 
+			const bool rtl = is_layout_rtl();
+			const Vector2 text_pos(rtl ? size.width - width : 0, 0);
 			Color font_outline_color = theme_cache.font_outline_color;
 			int outline_size = theme_cache.outline_size;
-			if (is_layout_rtl()) {
-				if (outline_size > 0 && font_outline_color.a > 0) {
-					text_buf->draw_outline(get_canvas_item(), Vector2(size.width - width, 0), outline_size, font_outline_color);
-				}
-				text_buf->draw(get_canvas_item(), Vector2(size.width - width, 0), color);
-			} else {
-				if (outline_size > 0 && font_outline_color.a > 0) {
-					text_buf->draw_outline(get_canvas_item(), Vector2(0, 0), outline_size, font_outline_color);
-				}
-				text_buf->draw(get_canvas_item(), Vector2(0, 0), color);
+			if (outline_size > 0 && font_outline_color.a > 0) {
+				text_buf->draw_outline(ci, text_pos, outline_size, font_outline_color);
 			}
+			text_buf->draw(ci, text_pos, color);
 
 			if (do_underline) {
 				int underline_spacing = theme_cache.underline_spacing + text_buf->get_line_underline_position();
 				int y = text_buf->get_line_ascent() + underline_spacing;
 				int underline_thickness = MAX(1, text_buf->get_line_underline_thickness());
 
-				if (is_layout_rtl()) {
+				if (rtl) {
 					draw_line(Vector2(size.width - width, y), Vector2(size.width, y), color, underline_thickness);
 				} else {
 					draw_line(Vector2(0, y), Vector2(width, y), color, underline_thickness);

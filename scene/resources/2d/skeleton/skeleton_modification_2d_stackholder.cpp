@@ -35,39 +35,31 @@
 #include "scene/2d/skeleton_2d.h"
 
 bool SkeletonModification2DStackHolder::_set(const StringName &p_path, const Variant &p_value) {
-	String path = p_path;
-
-	if (path == "held_modification_stack") {
+	if (p_path == SNAME("held_modification_stack")) {
 		set_held_modification_stack(p_value);
+		return true;
 	}
 #ifdef TOOLS_ENABLED
-	else if (path == "editor/draw_gizmo") {
+	if (p_path == SNAME("editor/draw_gizmo")) {
 		set_editor_draw_gizmo(p_value);
+		return true;
 	}
 #endif // TOOLS_ENABLED
-	else {
-		return false;
-	}
-
-	return true;
+	return false;
 }
 
 bool SkeletonModification2DStackHolder::_get(const StringName &p_path, Variant &r_ret) const {
-	String path = p_path;
-
-	if (path == "held_modification_stack") {
+	if (p_path == SNAME("held_modification_stack")) {
 		r_ret = get_held_modification_stack();
+		return true;
 	}
 #ifdef TOOLS_ENABLED
-	else if (path == "editor/draw_gizmo") {
+	if (p_path == SNAME("editor/draw_gizmo")) {
 		r_ret = get_editor_draw_gizmo();
+		return true;
 	}
 #endif // TOOLS_ENABLED
-	else {
-		return false;
-	}
-
-	return true;
+	return false;
 }
 
 void SkeletonModification2DStackHolder::_get_property_list(List<PropertyInfo> *p_list) const {

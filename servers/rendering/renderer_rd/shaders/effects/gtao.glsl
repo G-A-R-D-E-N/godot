@@ -66,7 +66,7 @@ float prefilter_texel(ivec2 p_texel, out uint r_normal) {
 	ivec2 footprint[4];
 	float footprint_depths[4];
 	for (int i = 0; i < 4; i++) {
-		footprint[i] = min(p_texel * 2 + ivec2(i % 2, i / 2), source_max);
+		footprint[i] = min(p_texel * 2 + ivec2(i & 1, i >> 1), source_max);
 		footprint_depths[i] = prefilter_view_depth(footprint[i]);
 	}
 	float filtered_depth = XeGTAO_DepthMIPFilter(footprint_depths[0], footprint_depths[1], footprint_depths[2], footprint_depths[3], params.consts);
@@ -124,15 +124,15 @@ void main() {
 	memoryBarrierShared();
 	barrier();
 
-	if (all(equal(group_thread % uvec2(2), uvec2(0)))) {
+	if (((group_thread.x | group_thread.y) & 1u) == 0u) {
 		float in_tl = scratch_depths[group_thread.y + 0][group_thread.x + 0];
 		float in_tr = scratch_depths[group_thread.y + 0][group_thread.x + 1];
 		float in_bl = scratch_depths[group_thread.y + 1][group_thread.x + 0];
 		float in_br = scratch_depths[group_thread.y + 1][group_thread.x + 1];
 
 		float dm2 = XeGTAO_DepthMIPFilter(in_tl, in_tr, in_bl, in_br, params.consts);
-		if (inside_mip(ivec2(base_coord / 2u), 2)) {
-			imageStore(dest_depth2, ivec2(base_coord / 2u), vec4(dm2));
+		if (inside_mip(ivec2(base_coord >> 1u), 2)) {
+			imageStore(dest_depth2, ivec2(base_coord >> 1u), vec4(dm2));
 		}
 		scratch_depths[group_thread.y][group_thread.x] = dm2;
 	}
@@ -140,15 +140,15 @@ void main() {
 	memoryBarrierShared();
 	barrier();
 
-	if (all(equal(group_thread % uvec2(4), uvec2(0)))) {
+	if (((group_thread.x | group_thread.y) & 3u) == 0u) {
 		float in_tl = scratch_depths[group_thread.y + 0][group_thread.x + 0];
 		float in_tr = scratch_depths[group_thread.y + 0][group_thread.x + 2];
 		float in_bl = scratch_depths[group_thread.y + 2][group_thread.x + 0];
 		float in_br = scratch_depths[group_thread.y + 2][group_thread.x + 2];
 
 		float dm3 = XeGTAO_DepthMIPFilter(in_tl, in_tr, in_bl, in_br, params.consts);
-		if (inside_mip(ivec2(base_coord / 4u), 3)) {
-			imageStore(dest_depth3, ivec2(base_coord / 4u), vec4(dm3));
+		if (inside_mip(ivec2(base_coord >> 2u), 3)) {
+			imageStore(dest_depth3, ivec2(base_coord >> 2u), vec4(dm3));
 		}
 		scratch_depths[group_thread.y][group_thread.x] = dm3;
 	}
@@ -156,15 +156,15 @@ void main() {
 	memoryBarrierShared();
 	barrier();
 
-	if (all(equal(group_thread % uvec2(8), uvec2(0)))) {
+	if (((group_thread.x | group_thread.y) & 7u) == 0u) {
 		float in_tl = scratch_depths[group_thread.y + 0][group_thread.x + 0];
 		float in_tr = scratch_depths[group_thread.y + 0][group_thread.x + 4];
 		float in_bl = scratch_depths[group_thread.y + 4][group_thread.x + 0];
 		float in_br = scratch_depths[group_thread.y + 4][group_thread.x + 4];
 
 		float dm4 = XeGTAO_DepthMIPFilter(in_tl, in_tr, in_bl, in_br, params.consts);
-		if (inside_mip(ivec2(base_coord / 8u), 4)) {
-			imageStore(dest_depth4, ivec2(base_coord / 8u), vec4(dm4));
+		if (inside_mip(ivec2(base_coord >> 3u), 4)) {
+			imageStore(dest_depth4, ivec2(base_coord >> 3u), vec4(dm4));
 		}
 	}
 }
@@ -187,19 +187,28 @@ void main() {
 		return;
 	}
 
+	const vec2 gather_uv = vec2(pix_coord) * params.consts.ViewportPixelSize;
+	const vec4 valuesUL = textureGather(source_working_depth, gather_uv, 0);
+	const vec4 valuesBR = textureGatherOffset(source_working_depth, gather_uv, ivec2(1, 1), 0);
+	const vec4 edgesLRTB = XeGTAO_CalculateEdges(valuesUL.y, valuesUL.x, valuesBR.z, valuesUL.z, valuesBR.x);
+	const float edges = XeGTAO_PackEdges(edgesLRTB);
 	const float raw_sky_z = abs(params.consts.DepthUnpackConsts.y) > 1e-6 ? XeGTAO_ScreenSpaceToViewSpaceDepth(0.0, params.consts) : 65504.0;
-	const bool is_sky = texelFetch(source_working_depth, ivec2(pix_coord), 0).x >= clamp(raw_sky_z, 0.0, 65504.0) * 0.999;
+	if (valuesUL.y >= clamp(raw_sky_z, 0.0, 65504.0) * 0.999) {
+		imageStore(dest_ao_term, ivec2(pix_coord), uvec4(XeGTAO_OutputWorkingTerm(1.0, vec3(0.0, 0.0, -1.0))));
+		imageStore(dest_edges, ivec2(pix_coord), vec4(edges));
+		return;
+	}
+
 #ifdef DEPTH_NORMALS
 	float normal_confidence;
-	vec3 viewspace_normal = is_sky ? vec3(0.0, 0.0, -1.0) : XeGTAO_NormalFromDepth(pix_coord, params.consts, source_working_depth, normal_confidence);
+	vec3 viewspace_normal = XeGTAO_NormalFromDepthGathered(pix_coord, params.consts, valuesUL, valuesBR, edgesLRTB, normal_confidence);
 #else
-	vec3 viewspace_normal = is_sky ? vec3(0.0, 0.0, -1.0) : normalize(XeGTAO_R11G11B10_UNORM_to_FLOAT3(imageLoad(source_working_normal, ivec2(pix_coord)).x) * 2.0 - 1.0);
+	vec3 viewspace_normal = normalize(XeGTAO_R11G11B10_UNORM_to_FLOAT3(imageLoad(source_working_normal, ivec2(pix_coord)).x) * 2.0 - 1.0);
 #endif
-	vec2 local_noise = is_sky ? vec2(0.0) : XeGTAO_SpatioTemporalNoise(pix_coord, uint(params.consts.NoiseIndex));
+	vec2 local_noise = XeGTAO_SpatioTemporalNoise(pix_coord, uint(params.consts.NoiseIndex));
 
 	uint ao_term;
-	float edges;
-	XeGTAO_MainPass(pix_coord, params.slice_count, params.steps_per_slice, local_noise, viewspace_normal, params.consts, source_working_depth, ao_term, edges);
+	XeGTAO_MainPassGathered(pix_coord, params.slice_count, params.steps_per_slice, local_noise, viewspace_normal, params.consts, source_working_depth, valuesUL.y, ao_term);
 #ifdef DEPTH_NORMALS
 	const float open_term = 255.0 / float(XE_GTAO_OCCLUSION_TERM_SCALE);
 	ao_term = uint(mix(float(ao_term), max(float(ao_term), open_term), params.consts.ThinSurfaceRelief * (1.0 - normal_confidence)) + 0.5);
@@ -231,7 +240,7 @@ void store_resolved_term(ivec2 p_pixel, uint p_packed) {
 	bent_normal = normalize(bent_normal);
 	imageStore(dest_bent_normal, p_pixel, vec4(vec3(bent_normal.xy, -bent_normal.z) * 0.5 + 0.5, 1.0));
 #else
-	imageStore(dest_ao, p_pixel, vec4(clamp(float(p_packed) / 255.0, 0.0, 1.0)));
+	imageStore(dest_ao, p_pixel, vec4(clamp(float(p_packed) * (1.0 / 255.0), 0.0, 1.0)));
 #endif
 }
 #else
@@ -285,7 +294,7 @@ AOTermType resolve_term(ivec2 p_texel) {
 	XeGTAO_DecodeVisibilityBentNormal(packed_value, term.w, term.xyz);
 	return term;
 #else
-	return float(packed_value) / 255.0;
+	return float(packed_value) * (1.0 / 255.0);
 #endif
 }
 
@@ -320,7 +329,7 @@ void main() {
 #ifdef DEPTH_NORMALS
 	vec2 gather_position = vec2(base + ivec2(1)) * params.consts.ViewportPixelSize;
 	vec4 tap_z = textureGather(source_working_depth, gather_position, 0);
-	vec4 tap_term = vec4(textureGather(source_ao_term, gather_position, 0)) / 255.0;
+	vec4 tap_term = vec4(textureGather(source_ao_term, gather_position, 0)) * (1.0 / 255.0);
 	vec4 bilinear = vec4((1.0 - fraction.x) * fraction.y, fraction.x * fraction.y, fraction.x * (1.0 - fraction.y), (1.0 - fraction.x) * (1.0 - fraction.y));
 	vec4 weight = bilinear * exp(abs(tap_z - reference_z) * neg_inv_depth_sigma);
 	sum = dot(tap_term, weight);

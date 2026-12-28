@@ -47,7 +47,8 @@ void EditorPropertyVectorN::_set_read_only(bool p_read_only) {
 }
 
 void EditorPropertyVectorN::_value_changed(double val, const String &p_name) {
-	if (linked->is_pressed()) {
+	const bool is_linked = linked->is_pressed();
+	if (is_linked) {
 		int changed_component = -1;
 		for (int i = 0; i < component_count; i++) {
 			if (p_name == COMPONENT_LABELS[i]) {
@@ -57,15 +58,18 @@ void EditorPropertyVectorN::_value_changed(double val, const String &p_name) {
 		}
 		DEV_ASSERT(changed_component >= 0);
 
+		const double changed_val = spin_sliders[changed_component]->get_value();
+		const double *ratio_ptr = ratio.ptr();
+		const int base_ratio = changed_component * (component_count - 1);
 		for (int i = 0; i < component_count - 1; i++) {
 			int slider_idx = (changed_component + 1 + i) % component_count;
-			int ratio_idx = changed_component * (component_count - 1) + i;
+			const double r = ratio_ptr[base_ratio + i];
 
-			if (ratio[ratio_idx] == 0) {
+			if (r == 0) {
 				continue;
 			}
 
-			spin_sliders[slider_idx]->set_value_no_signal(spin_sliders[changed_component]->get_value() * ratio[ratio_idx]);
+			spin_sliders[slider_idx]->set_value_no_signal(changed_val * r);
 		}
 	}
 
@@ -73,22 +77,26 @@ void EditorPropertyVectorN::_value_changed(double val, const String &p_name) {
 	Callable::CallError cerror;
 	Variant::construct(vector_type, v, nullptr, 0, cerror);
 
-	for (int i = 0; i < component_count; i++) {
-		if (radians_as_degrees) {
+	if (radians_as_degrees) {
+		for (int i = 0; i < component_count; i++) {
 			v.set(i, Math::deg_to_rad(spin_sliders[i]->get_value()));
-		} else {
+		}
+	} else {
+		for (int i = 0; i < component_count; i++) {
 			v.set(i, spin_sliders[i]->get_value());
 		}
 	}
-	emit_changed(get_edited_property(), v, linked->is_pressed() ? "" : p_name);
+	emit_changed(get_edited_property(), v, is_linked ? "" : p_name);
 }
 
 void EditorPropertyVectorN::update_property() {
 	Variant val = get_edited_property_value();
-	for (int i = 0; i < component_count; i++) {
-		if (radians_as_degrees) {
+	if (radians_as_degrees) {
+		for (int i = 0; i < component_count; i++) {
 			spin_sliders[i]->set_value_no_signal(Math::rad_to_deg((real_t)val.get(i)));
-		} else {
+		}
+	} else {
+		for (int i = 0; i < component_count; i++) {
 			spin_sliders[i]->set_value_no_signal(val.get(i));
 		}
 	}
@@ -98,22 +106,30 @@ void EditorPropertyVectorN::update_property() {
 void EditorPropertyVectorN::_update_ratio() {
 	linked->set_modulate(Color(1, 1, 1, linked->is_pressed() ? 1.0 : 0.5));
 
-	double *ratio_write = ratio.ptrw();
-	for (int i = 0; i < ratio.size(); i++) {
-		int base_slider_idx = i / (component_count - 1);
-		int secondary_slider_idx = ((base_slider_idx + 1) + i % (component_count - 1)) % component_count;
+	double slider_values[4];
+	for (int i = 0; i < component_count; i++) {
+		slider_values[i] = spin_sliders[i]->get_value();
+	}
 
-		if (spin_sliders[base_slider_idx]->get_value() != 0) {
-			ratio_write[i] = spin_sliders[secondary_slider_idx]->get_value() / spin_sliders[base_slider_idx]->get_value();
+	double *ratio_write = ratio.ptrw();
+	const int ratio_size = ratio.size();
+	const int stride = component_count - 1;
+	for (int i = 0; i < ratio_size; i++) {
+		int base_slider_idx = i / stride;
+		int secondary_slider_idx = ((base_slider_idx + 1) + i % stride) % component_count;
+
+		if (slider_values[base_slider_idx] != 0) {
+			ratio_write[i] = slider_values[secondary_slider_idx] / slider_values[base_slider_idx];
 		}
 	}
 }
 
 void EditorPropertyVectorN::_store_link(bool p_linked) {
-	if (!get_edited_object()) {
+	Object *edited = get_edited_object();
+	if (!edited) {
 		return;
 	}
-	const String key = vformat("%s:%s", get_edited_object()->get_class(), get_edited_property());
+	const String key = vformat("%s:%s", edited->get_class(), get_edited_property());
 	EditorSettings::get_singleton()->set_project_metadata("linked_properties", key, p_linked);
 }
 
@@ -121,8 +137,9 @@ void EditorPropertyVectorN::_notification(int p_what) {
 	switch (p_what) {
 		case NOTIFICATION_READY: {
 			if (linked->is_visible()) {
-				if (get_edited_object()) {
-					const String key = vformat("%s:%s", get_edited_object()->get_class(), get_edited_property());
+				Object *edited = get_edited_object();
+				if (edited) {
+					const String key = vformat("%s:%s", edited->get_class(), get_edited_property());
 					linked->set_pressed_no_signal(EditorSettings::get_singleton()->get_project_metadata("linked_properties", key, true));
 					_update_ratio();
 				}
@@ -138,7 +155,7 @@ void EditorPropertyVectorN::_notification(int p_what) {
 
 			const Color *colors = _get_property_colors();
 			for (int i = 0; i < component_count; i++) {
-				spin_sliders[i]->add_theme_color_override("label_color", colors[i]);
+				spin_sliders[i]->add_theme_color_override(SNAME("label_color"), colors[i]);
 			}
 		} break;
 	}
@@ -207,19 +224,19 @@ EditorPropertyVectorN::EditorPropertyVectorN(Variant::Type p_type, bool p_force_
 	}
 	bc->set_h_size_flags(SIZE_EXPAND_FILL);
 
-	spin_sliders.resize(component_count);
+	ERR_FAIL_COND(spin_sliders.resize(component_count) != OK);
 	EditorSpinSlider **spin = spin_sliders.ptrw();
 
 	for (int i = 0; i < component_count; i++) {
 		spin[i] = memnew(EditorSpinSlider);
 		bc->add_child(spin[i]);
 		spin[i]->set_flat(true);
-		spin[i]->set_label(String(COMPONENT_LABELS[i]));
-		spin[i]->set_accessibility_name(String(COMPONENT_LABELS[i]));
+		spin[i]->set_label(COMPONENT_LABELS[i]);
+		spin[i]->set_accessibility_name(COMPONENT_LABELS[i]);
 		if (horizontal) {
 			spin[i]->set_h_size_flags(SIZE_EXPAND_FILL);
 		}
-		spin[i]->connect(SceneStringName(value_changed), callable_mp(this, &EditorPropertyVectorN::_value_changed).bind(String(COMPONENT_LABELS[i])));
+		spin[i]->connect(SceneStringName(value_changed), callable_mp(this, &EditorPropertyVectorN::_value_changed).bind(COMPONENT_LABELS[i]));
 		add_focusable(spin[i]);
 	}
 

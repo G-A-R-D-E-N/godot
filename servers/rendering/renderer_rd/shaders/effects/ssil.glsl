@@ -183,6 +183,10 @@ vec3 load_normal(ivec2 p_pos, ivec2 p_offset) {
 }
 
 float sample_exposure;
+vec2 screen_size_f;
+#ifndef VALIDATE_SOURCE
+float inv_depth_span;
+#endif
 
 #ifdef VALIDATE_SOURCE
 vec2 inv_prev_depth_size;
@@ -233,10 +237,10 @@ void SSIL_tap_inner(const int p_quality_level, inout vec3 r_color_sum, inout flo
 #ifdef VALIDATE_SOURCE
 	const vec4 sample_pos = projection_constants.reprojection * vec4(p_sampling_uv * 2.0 - 1.0, params.depth_ndc.x + params.depth_ndc.y / viewspace_sample_z, 1.0);
 #else
-	const vec4 sample_pos = projection_constants.reprojection * vec4(p_sampling_uv * 2.0 - 1.0, (viewspace_sample_z - params.z_near) * (2.0 / (params.z_far - params.z_near)) - 1.0, 1.0);
+	const vec4 sample_pos = projection_constants.reprojection * vec4(p_sampling_uv * 2.0 - 1.0, (viewspace_sample_z - params.z_near) * inv_depth_span - 1.0, 1.0);
 #endif
-	vec2 reprojected_sampling_uv = (sample_pos.xy / sample_pos.w) * 0.5 + 0.5;
-	vec3 encoded_normal = load_encoded_normal(ivec2(p_sampling_uv * vec2(params.screen_size)));
+	vec2 reprojected_sampling_uv = sample_pos.xy * (0.5 / sample_pos.w) + 0.5;
+	vec3 encoded_normal = load_encoded_normal(ivec2(p_sampling_uv * screen_size_f));
 	vec3 sample_color = textureLod(last_frame, reprojected_sampling_uv, 5.0).rgb;
 #ifdef VALIDATE_SOURCE
 	float expected_z = sample_pos.w * viewspace_sample_z;
@@ -333,8 +337,11 @@ void generate_SSIL(out vec3 r_color, out vec4 r_edges, out float r_obscurance, o
 	}
 
 	sample_exposure = params.exposure / max(texelFetch(source_exposure, ivec2(0, 0), 0).r, 1e-6);
+	screen_size_f = vec2(params.screen_size);
 #ifdef VALIDATE_SOURCE
 	inv_prev_depth_size = 1.0 / vec2(textureSize(previous_depth_mipmaps, 0).xy);
+#else
+	inv_depth_span = 2.0 / (params.z_far - params.z_near);
 #endif
 
 	vec2 normalized_screen_pos = pos_rounded * params.half_screen_pixel_size + params.half_screen_pixel_size_x025;
@@ -367,7 +374,7 @@ void generate_SSIL(out vec3 r_color, out vec4 r_edges, out float r_obscurance, o
 		}
 
 		// load & update pseudo-random rotation matrix
-		pseudo_random_index = uint(pos_rounded.y * 2 + pos_rounded.x) % 5;
+		pseudo_random_index = (upos.y * 2u + upos.x) % 5u;
 		rotation_scale = constants.rotation_matrices[params.pass * 5 + pseudo_random_index];
 		rot_scale_matrix = mat2(rotation_scale.x * pixel_lookup_radius, rotation_scale.y * pixel_lookup_radius, rotation_scale.z * pixel_lookup_radius, rotation_scale.w * pixel_lookup_radius);
 	}
@@ -490,7 +497,7 @@ void main() {
 	generate_SSIL(out_color, out_edges, out_obscurance, out_weight, uv, params.quality, true);
 
 	imageStore(dest_image, ssC, vec4(out_color, out_obscurance));
-	imageStore(edges_weights_image, ssC, vec4(out_weight / (float(SSIL_ADAPTIVE_TAP_BASE_COUNT) * 4.0)));
+	imageStore(edges_weights_image, ssC, vec4(out_weight * (1.0 / (float(SSIL_ADAPTIVE_TAP_BASE_COUNT) * 4.0))));
 #else
 	generate_SSIL(out_color, out_edges, out_obscurance, out_weight, uv, params.quality, false); // pass in quality levels
 

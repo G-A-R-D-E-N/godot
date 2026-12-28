@@ -55,12 +55,22 @@ void CollisionShape3D::make_convex_from_siblings() {
 		if (mi) {
 			Ref<Mesh> m = mi->get_mesh();
 			if (m.is_valid()) {
-				for (int j = 0; j < m->get_surface_count(); j++) {
+				const Transform3D mi_xform = mi->get_transform();
+				const int surface_count = m->get_surface_count();
+				for (int j = 0; j < surface_count; j++) {
 					Array a = m->surface_get_arrays(j);
 					if (!a.is_empty()) {
 						Vector<Vector3> v = a[RSE::ARRAY_VERTEX];
-						for (int k = 0; k < v.size(); k++) {
-							vertices.append(mi->get_transform().xform(v[k]));
+						const int vert_count = v.size();
+						if (vert_count > 0) {
+							const int prev_size = vertices.size();
+							if (vertices.resize(prev_size + vert_count) == OK) {
+								const Vector3 *src = v.ptr();
+								Vector3 *dst = vertices.ptrw() + prev_size;
+								for (int k = 0; k < vert_count; k++) {
+									dst[k] = mi_xform.xform(src[k]);
+								}
+							}
 						}
 					}
 				}
@@ -135,22 +145,19 @@ PackedStringArray CollisionShape3D::get_configuration_warnings() const {
 		warnings.push_back(RTR("A shape must be provided for CollisionShape3D to function. Please create a shape resource for it."));
 	}
 
-	if (shape.is_valid() && Object::cast_to<RigidBody3D>(col_object)) {
-		String body_type = "RigidBody3D";
-		if (Object::cast_to<VehicleBody3D>(col_object)) {
-			body_type = "VehicleBody3D";
-		}
+	if (shape.is_valid()) {
+		if (Object::cast_to<RigidBody3D>(col_object)) {
+			String body_type = Object::cast_to<VehicleBody3D>(col_object) ? "VehicleBody3D" : "RigidBody3D";
 
-		if (Object::cast_to<ConcavePolygonShape3D>(*shape)) {
-			warnings.push_back(vformat(RTR("When used for collision, ConcavePolygonShape3D is intended to work with static CollisionObject3D nodes like StaticBody3D.\nIt will likely not behave well for %ss (except when frozen and freeze_mode set to FREEZE_MODE_STATIC)."), body_type));
-		} else if (Object::cast_to<WorldBoundaryShape3D>(*shape)) {
-			warnings.push_back(RTR("WorldBoundaryShape3D doesn't support RigidBody3D in another mode than static."));
-		}
-	}
-
-	if (shape.is_valid() && Object::cast_to<CharacterBody3D>(col_object)) {
-		if (Object::cast_to<ConcavePolygonShape3D>(*shape)) {
-			warnings.push_back(RTR("When used for collision, ConcavePolygonShape3D is intended to work with static CollisionObject3D nodes like StaticBody3D.\nIt will likely not behave well for CharacterBody3Ds."));
+			if (Object::cast_to<ConcavePolygonShape3D>(*shape)) {
+				warnings.push_back(vformat(RTR("When used for collision, ConcavePolygonShape3D is intended to work with static CollisionObject3D nodes like StaticBody3D.\nIt will likely not behave well for %ss (except when frozen and freeze_mode set to FREEZE_MODE_STATIC)."), body_type));
+			} else if (Object::cast_to<WorldBoundaryShape3D>(*shape)) {
+				warnings.push_back(RTR("WorldBoundaryShape3D doesn't support RigidBody3D in another mode than static."));
+			}
+		} else if (Object::cast_to<CharacterBody3D>(col_object)) {
+			if (Object::cast_to<ConcavePolygonShape3D>(*shape)) {
+				warnings.push_back(RTR("When used for collision, ConcavePolygonShape3D is intended to work with static CollisionObject3D nodes like StaticBody3D.\nIt will likely not behave well for CharacterBody3Ds."));
+			}
 		}
 	}
 
@@ -197,9 +204,12 @@ void CollisionShape3D::set_shape(const Ref<Shape3D> &p_shape) {
 	if (p_shape == shape) {
 		return;
 	}
+#ifdef DEBUG_ENABLED
+	const Callable shape_cb = callable_mp(this, &CollisionShape3D::_shape_changed);
+#endif
 	if (shape.is_valid()) {
 #ifdef DEBUG_ENABLED
-		shape->disconnect_changed(callable_mp(this, &CollisionShape3D::_shape_changed));
+		shape->disconnect_changed(shape_cb);
 #endif // DEBUG_ENABLED
 #ifdef TOOLS_ENABLED
 		if (gizmo_signal_connected) {
@@ -224,7 +234,7 @@ void CollisionShape3D::set_shape(const Ref<Shape3D> &p_shape) {
 			shape->set_debug_color(debug_color);
 			shape->set_debug_fill(debug_fill);
 		}
-		shape->connect_changed(callable_mp(this, &CollisionShape3D::_shape_changed));
+		shape->connect_changed(shape_cb);
 #endif // DEBUG_ENABLED
 	}
 	update_gizmos();
@@ -298,14 +308,14 @@ bool CollisionShape3D::get_debug_fill_enabled() const {
 #ifdef DEBUG_ENABLED
 
 bool CollisionShape3D::_property_can_revert(const StringName &p_name) const {
-	if (p_name == "debug_color") {
+	if (p_name == SNAME("debug_color")) {
 		return true;
 	}
 	return false;
 }
 
 bool CollisionShape3D::_property_get_revert(const StringName &p_name, Variant &r_property) const {
-	if (p_name == "debug_color") {
+	if (p_name == SNAME("debug_color")) {
 		r_property = _get_default_debug_color();
 		return true;
 	}
@@ -323,11 +333,13 @@ void CollisionShape3D::_validate_property(PropertyInfo &p_property) const {
 }
 
 void CollisionShape3D::_shape_changed() {
-	if (shape->get_debug_color() != debug_color) {
-		set_debug_color(shape->get_debug_color());
+	const Color shape_color = shape->get_debug_color();
+	if (shape_color != debug_color) {
+		set_debug_color(shape_color);
 	}
-	if (shape->get_debug_fill() != debug_fill) {
-		set_debug_fill_enabled(shape->get_debug_fill());
+	const bool shape_fill = shape->get_debug_fill();
+	if (shape_fill != debug_fill) {
+		set_debug_fill_enabled(shape_fill);
 	}
 }
 

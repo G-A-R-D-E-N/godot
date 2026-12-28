@@ -118,6 +118,8 @@ private:
 
 	Mutex notes_mutex;
 	Notes notes;
+	Notes taken_notes;
+	LocalVector<Change> order_scratch;
 	LocalVector<Tree> trees;
 	LocalVector<Copies> slots;
 	LocalVector<Placement> placements;

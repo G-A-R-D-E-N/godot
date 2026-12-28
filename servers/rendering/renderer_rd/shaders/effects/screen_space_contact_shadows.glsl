@@ -239,7 +239,9 @@ void main() {
 		pixel_pos += group_delta;
 		if (i == 0) {
 			if (sampling_depth[0] > DEPTH_FAR && all(greaterThanEqual(write_xy, ivec2(0))) && all(lessThan(write_xy, params.screen_size))) {
-				atomicOr(AnyReceiver, 1u);
+				if (AnyReceiver == 0u) {
+					atomicOr(AnyReceiver, 1u);
+				}
 			}
 			memoryBarrierShared();
 			barrier();

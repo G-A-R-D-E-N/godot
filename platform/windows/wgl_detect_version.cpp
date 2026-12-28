@@ -127,7 +127,7 @@ Dictionary detect_wgl() {
 			HGLRC hRC = gd_wglCreateContext(hDC);
 			if (hRC) {
 				if (gd_wglMakeCurrent(hDC, hRC)) {
-					int attribs[] = {
+					static constexpr int attribs[] = {
 						WGL_CONTEXT_MAJOR_VERSION_ARB, 3,
 						WGL_CONTEXT_MINOR_VERSION_ARB, 3,
 						WGL_CONTEXT_PROFILE_MASK_ARB, WGL_CONTEXT_CORE_PROFILE_BIT_ARB,
@@ -143,21 +143,23 @@ Dictionary detect_wgl() {
 							if (gd_wglMakeCurrent(hDC, new_hRC)) {
 								PFNWGLGETSTRINGPROC gd_wglGetString = (PFNWGLGETSTRINGPROC)(void *)GetProcAddress(module, "glGetString");
 								if (gd_wglGetString) {
-									const char *prefixes[] = {
-										"OpenGL ES-CM ",
-										"OpenGL ES-CL ",
-										"OpenGL ES ",
-										"OpenGL SC ",
-										nullptr
+									struct Prefix {
+										const char *str;
+										size_t len;
+									};
+									static constexpr Prefix prefixes[] = {
+										{ "OpenGL ES-CM ", 13 },
+										{ "OpenGL ES-CL ", 13 },
+										{ "OpenGL ES ", 10 },
+										{ "OpenGL SC ", 10 },
 									};
 									const char *version = (const char *)gd_wglGetString(WGL_VERSION);
 									if (version) {
 										const String device_vendor = String::utf8((const char *)gd_wglGetString(WGL_VENDOR)).strip_edges().trim_suffix(" Corporation");
 										const String device_name = String::utf8((const char *)gd_wglGetString(WGL_RENDERER)).strip_edges().trim_suffix("/PCIe/SSE2");
-										for (int i = 0; prefixes[i]; i++) {
-											size_t length = strlen(prefixes[i]);
-											if (strncmp(version, prefixes[i], length) == 0) {
-												version += length;
+										for (const Prefix &prefix : prefixes) {
+											if (strncmp(version, prefix.str, prefix.len) == 0) {
+												version += prefix.len;
 												break;
 											}
 										}
