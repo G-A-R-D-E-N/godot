@@ -88,8 +88,8 @@ void CAS::process(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_source_rd_te
 
 	RID default_sampler = material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
 
-	RD::Uniform u_source(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, { default_sampler, p_source_rd_texture });
-	RD::Uniform u_destination(RD::UNIFORM_TYPE_IMAGE, 0, { p_destination_texture });
+	RD::Uniform u_source(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, default_sampler, p_source_rd_texture);
+	RD::Uniform u_destination(RD::UNIFORM_TYPE_IMAGE, 0, p_destination_texture);
 
 	RD::ComputeListID compute_list = RD::get_singleton()->compute_list_begin();
 	RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, pipelines[mode].get_rid());

@@ -3096,7 +3096,7 @@ bool Viewport::_sub_windows_forward_input(const Ref<InputEvent> &p_event) {
 	if (mb.is_valid() && mb->is_pressed() && mb->get_button_index() == MouseButton::LEFT) {
 		Window *click_on_window = nullptr;
 		for (int i = gui.sub_windows.size() - 1; i >= 0; i--) {
-			SubWindow sw = gui.sub_windows.write[i];
+			SubWindow sw = gui.sub_windows[i];
 
 			// Clicked inside window?
 
@@ -3242,7 +3242,7 @@ void Viewport::_window_start_drag(Window *p_window) {
 	int index = _sub_window_find(p_window);
 	ERR_FAIL_COND(index == -1);
 
-	SubWindow sw = gui.sub_windows.write[index];
+	SubWindow sw = gui.sub_windows[index];
 
 	if (gui.subwindow_focused != sw.window) {
 		// Refocus.
@@ -3261,7 +3261,7 @@ void Viewport::_window_start_resize(SubWindowResize p_edge, Window *p_window) {
 	int index = _sub_window_find(p_window);
 	ERR_FAIL_COND(index == -1);
 
-	SubWindow sw = gui.sub_windows.write[index];
+	SubWindow sw = gui.sub_windows[index];
 	Rect2i r = Rect2i(sw.window->get_position(), sw.window->get_size());
 
 	if (gui.subwindow_focused != sw.window) {

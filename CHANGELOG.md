@@ -7,8 +7,15 @@ Every pull request must add at least one timestamped entry below describing what
 Format: `- [YYYY-MM-DD HH:MM UTC] Clear description of what the PR changes.`
 
 - [2026-12-27 23:27 UTC] Consolidate 98 audited C++ hot-path optimizations across core I/O/math, D3D12/GLES3/Windows drivers, Jolt/Godot physics, audio DSP, OpenXR, networking, and 2D/3D/GUI scene nodes (supersedes #623, #652, #682, #683, #684).
+- [2026-12-27 21:31 UTC] Optimize CPU BC1/BC2/BC3/BC4/BC5/BC7 texture baker encoders with O(1) RGTC lookup, early-exit SSE pruning, precomputed BC7 palettes, deferred mode-1 packing, and zero-copy RGTC plane extraction.
+- [2026-12-27 23:44 UTC] Hoist COW vector writes and single-lookup maps across audio effects, textures, physics, navigation, and resources, with checked vector resizes.
+- [2026-12-27 23:44 UTC] Hoist COW vector write pointers and remove redundant lookups across CodeEdit, GDScriptVM, Viewport, Navigation, CharacterBody, TextServer, and Audio effects.
+- [2026-12-27 23:44 UTC] Reduce SceneTree COW copies, per-frame animation/audio allocations, PCK overhead, and nested map lookups across 30 core, scene, animation, UI, and server files.
+- [2026-12-27 23:45 UTC] Split cross-pipeline compute barriers and reduce Post-FX, SMAA, compositor, VisBuf, and MediaRenderer per-frame allocations.
 - [2026-12-27 17:15 UTC] Harden audio effects against reverb spread buffer overruns, recording worker data races, invalid capture lengths, and spectrum analyzer divide-by-zero.
 - [2026-12-27 18:50 UTC] Cancel queued async navigation region iteration builds and drain them inline in `NavRegion3D` and `NavRegion2D` destructors so unloading regions never stalls the main thread behind a busy `WorkerThreadPool`.
+- [2026-12-27 20:26 UTC] Drain background-thread `PhysicsServer3D` shape `free_rid` bursts under a per-tick time budget (`physics/3d/background_free_budget_usec`, default 1000 us with adaptive catch-up) in `PhysicsServer3DWrapMT`, keeping body/area frees immediate and preventing 46-52 ms post-GC finalizer stalls on the main thread.
+- [2026-12-27 20:22 UTC] Double-buffer `CommandQueueMT::_flush()` to execute swapped batches in-place without per-command mutex ping-pong or `memcpy`, and bound non-pump flushes to one swapped snapshot unless sync waiters or re-entrant pushes are pending.
 - [2026-12-27 17:18 UTC] Update README, AGENTS.md, and CONTRIBUTING.md to Godot 4.9, remove em dashes, and add a newcomer and AI-assisted (Claude/GPT/Gemini) contributor guide.
 - [2026-12-27 17:12 UTC] Default GodotPlugins.runtimeconfig.json to .NET Server GC with 8 heaps and ConserveMemory=5 so direct editor-binary runs avoid Workstation GC frame stalls.
 - [2026-12-27 16:16 UTC] Update README with Garden Engine branding, official logo, Game Support Roadmap graphic, and fork-PR contribution guide.
@@ -22,6 +29,10 @@ previous feature release. It is equivalent to the listings on our
 
 Changelogs for earlier feature releases are available in their respective Git
 branches, and linked at the [end of this file](#Past-releases).
+
+## Unreleased
+
+- [2026-12-27 16:22 UTC] Add GardenCore GPU upscaling capability matrix, Streamline/FidelityFX ABIs and backends, and Anti-Lag 2 wrapper (with pre-device/device-bound Streamline init, checked FFX teardown, Ada workstation name fallback, and frame-generation off semantics).
 
 ## 4.8 - 2026-12-10
 
