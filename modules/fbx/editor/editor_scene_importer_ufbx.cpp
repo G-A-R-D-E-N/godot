@@ -44,7 +44,8 @@ Node *EditorSceneFormatImporterUFBX::import_scene(const String &p_path, uint32_t
 		const HashMap<StringName, Variant> &p_options,
 		List<String> *r_missing_deps, Error *r_err) {
 	// FIXME: Hack to work around GH-86309.
-	if (p_options.has("fbx/importer") && int(p_options["fbx/importer"]) == FBX_IMPORTER_FBX2GLTF && GLOBAL_GET_CACHED(bool, "filesystem/import/fbx2gltf/enabled")) {
+	const Variant *importer_opt = p_options.getptr(SNAME("fbx/importer"));
+	if (importer_opt && int(*importer_opt) == FBX_IMPORTER_FBX2GLTF && GLOBAL_GET_CACHED(bool, "filesystem/import/fbx2gltf/enabled")) {
 		Ref<EditorSceneFormatImporterFBX2GLTF> fbx2gltf_importer;
 		fbx2gltf_importer.instantiate();
 		Node *scene = fbx2gltf_importer->import_scene(p_path, p_flags, p_options, r_missing_deps, r_err);
@@ -60,23 +61,22 @@ Node *EditorSceneFormatImporterUFBX::import_scene(const String &p_path, uint32_t
 	state.instantiate();
 	print_verbose(vformat("FBX path: %s", p_path));
 	String path = ProjectSettings::get_singleton()->globalize_path(p_path);
-	if (p_options.has("fbx/naming_version")) {
-		int naming_version = p_options["fbx/naming_version"];
+	if (const Variant *opt = p_options.getptr(SNAME("fbx/naming_version"))) {
+		int naming_version = *opt;
 		fbx->set_naming_version(naming_version);
 	}
-	bool allow_geometry_helper_nodes = p_options.has("fbx/allow_geometry_helper_nodes") ? (bool)p_options["fbx/allow_geometry_helper_nodes"] : false;
-	if (allow_geometry_helper_nodes) {
-		state->set_allow_geometry_helper_nodes(allow_geometry_helper_nodes);
+	if (const Variant *opt = p_options.getptr(SNAME("fbx/allow_geometry_helper_nodes")); opt && (bool)*opt) {
+		state->set_allow_geometry_helper_nodes(true);
 	}
-	if (p_options.has("fbx/embedded_image_handling")) {
-		const int32_t enum_option = p_options["fbx/embedded_image_handling"];
+	if (const Variant *opt = p_options.getptr(SNAME("fbx/embedded_image_handling"))) {
+		const int32_t enum_option = *opt;
 		state->set_handle_binary_image_mode((GLTFState::HandleBinaryImageMode)enum_option);
 	}
-	if (p_options.has(SNAME("nodes/import_as_skeleton_bones")) ? (bool)p_options[SNAME("nodes/import_as_skeleton_bones")] : false) {
+	if (const Variant *opt = p_options.getptr(SNAME("nodes/import_as_skeleton_bones")); opt && (bool)*opt) {
 		state->set_import_as_skeleton_bones(true);
 	}
 	p_flags |= EditorSceneFormatImporter::IMPORT_USE_NAMED_SKIN_BINDS;
-	state->set_bake_fps(p_options["animation/fps"]);
+	state->set_bake_fps(p_options[SNAME("animation/fps")]);
 	Error err = fbx->append_from_file(path, state, p_flags, p_path.get_base_dir());
 	if (err != OK) {
 		if (r_err) {
@@ -84,7 +84,7 @@ Node *EditorSceneFormatImporterUFBX::import_scene(const String &p_path, uint32_t
 		}
 		return nullptr;
 	}
-	return fbx->generate_scene(state, state->get_bake_fps(), (bool)p_options["animation/trimming"], false);
+	return fbx->generate_scene(state, state->get_bake_fps(), (bool)p_options[SNAME("animation/trimming")], false);
 }
 
 Variant EditorSceneFormatImporterUFBX::get_option_visibility(const String &p_path, const String &p_scene_import_type,
@@ -104,7 +104,8 @@ void EditorSceneFormatImporterUFBX::get_import_options(const String &p_path,
 }
 
 void EditorSceneFormatImporterUFBX::handle_compatibility_options(HashMap<StringName, Variant> &p_import_params) const {
-	if (!p_import_params.has("fbx/importer")) {
-		p_import_params["fbx/importer"] = EditorSceneFormatImporterUFBX::FBX_IMPORTER_FBX2GLTF;
+	const StringName key = SNAME("fbx/importer");
+	if (!p_import_params.has(key)) {
+		p_import_params.insert(key, EditorSceneFormatImporterUFBX::FBX_IMPORTER_FBX2GLTF);
 	}
 }

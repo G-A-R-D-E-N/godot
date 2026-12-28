@@ -42,11 +42,11 @@
 void Cast2DEditor::_notification(int p_what) {
 	switch (p_what) {
 		case NOTIFICATION_ENTER_TREE: {
-			get_tree()->connect("node_removed", callable_mp(this, &Cast2DEditor::_node_removed));
+			get_tree()->connect(SNAME("node_removed"), callable_mp(this, &Cast2DEditor::_node_removed));
 		} break;
 
 		case NOTIFICATION_EXIT_TREE: {
-			get_tree()->disconnect("node_removed", callable_mp(this, &Cast2DEditor::_node_removed));
+			get_tree()->disconnect(SNAME("node_removed"), callable_mp(this, &Cast2DEditor::_node_removed));
 		} break;
 	}
 }
@@ -67,48 +67,54 @@ bool Cast2DEditor::forward_canvas_gui_input(const Ref<InputEvent> &p_event) {
 		return false;
 	}
 
-	Transform2D xform = canvas_item_editor->get_canvas_transform() * node->get_screen_transform();
-
 	Ref<InputEventMouseButton> mb = p_event;
-	if (mb.is_valid() && mb->get_button_index() == MouseButton::LEFT) {
-		Vector2 target_position = node->get("target_position");
+	if (mb.is_valid()) {
+		if (mb->get_button_index() == MouseButton::LEFT) {
+			Vector2 target_position = node->get(SNAME("target_position"));
 
-		Vector2 gpoint = mb->get_position();
+			Vector2 gpoint = mb->get_position();
 
-		if (mb->is_pressed()) {
-			if (xform.xform(target_position).distance_to(gpoint) < 8) {
-				pressed = true;
-				original_target_position = target_position;
-				original_mouse_pos = gpoint;
+			if (mb->is_pressed()) {
+				Transform2D xform = canvas_item_editor->get_canvas_transform() * node->get_screen_transform();
+				if (xform.xform(target_position).distance_to(gpoint) < 8) {
+					pressed = true;
+					original_target_position = target_position;
+					original_mouse_pos = gpoint;
 
-				return true;
-			} else {
+					return true;
+				} else {
+					pressed = false;
+
+					return false;
+				}
+			} else if (pressed) {
+				if (original_mouse_pos != gpoint) {
+					EditorUndoRedoManager *undo_redo = EditorUndoRedoManager::get_singleton();
+					undo_redo->create_action(TTR("Set Target Position"));
+					undo_redo->add_do_property(node, SNAME("target_position"), target_position);
+					undo_redo->add_do_method(canvas_item_editor, SNAME("update_viewport"));
+					undo_redo->add_undo_property(node, SNAME("target_position"), original_target_position);
+					undo_redo->add_undo_method(canvas_item_editor, SNAME("update_viewport"));
+					undo_redo->commit_action();
+				}
+
 				pressed = false;
-
-				return false;
+				return true;
 			}
-		} else if (pressed) {
-			if (original_mouse_pos != gpoint) {
-				EditorUndoRedoManager *undo_redo = EditorUndoRedoManager::get_singleton();
-				undo_redo->create_action(TTR("Set Target Position"));
-				undo_redo->add_do_property(node, "target_position", target_position);
-				undo_redo->add_do_method(canvas_item_editor, "update_viewport");
-				undo_redo->add_undo_property(node, "target_position", original_target_position);
-				undo_redo->add_undo_method(canvas_item_editor, "update_viewport");
-				undo_redo->commit_action();
-			}
-
-			pressed = false;
-			return true;
 		}
+		return false;
+	}
+
+	if (!pressed) {
+		return false;
 	}
 
 	Ref<InputEventMouseMotion> mm = p_event;
-	if (mm.is_valid() && pressed) {
+	if (mm.is_valid()) {
 		Vector2 point = canvas_item_editor->get_canvas_item_manipulator()->snap_point(canvas_item_editor->get_canvas_transform().affine_inverse().xform(mm->get_position()));
 		point = node->get_screen_transform().affine_inverse().xform(point);
 
-		node->set("target_position", point);
+		node->set(SNAME("target_position"), point);
 		canvas_item_editor->update_viewport();
 
 		return true;
@@ -130,7 +136,7 @@ void Cast2DEditor::forward_canvas_draw_over_viewport(Control *p_overlay) {
 	Transform2D gt = canvas_item_editor->get_canvas_transform() * node->get_screen_transform();
 
 	const Ref<Texture2D> handle = get_editor_theme_icon(SNAME("EditorHandle"));
-	p_overlay->draw_texture(handle, gt.xform((Vector2)node->get("target_position")) - handle->get_size() / 2);
+	p_overlay->draw_texture(handle, gt.xform((Vector2)node->get(SNAME("target_position"))) - handle->get_size() / 2);
 }
 
 void Cast2DEditor::edit(Node2D *p_node) {

@@ -44,7 +44,8 @@ Size2 MarginContainer::get_minimum_size() const {
 Size2 MarginContainer::get_desired_size() const {
 	Size2 ds;
 
-	for (int i = 0; i < get_child_count(); i++) {
+	const int child_count = get_child_count();
+	for (int i = 0; i < child_count; i++) {
 		Control *c = as_sortable_control(get_child(i), SortableVisibilityMode::VISIBLE);
 		if (!c) {
 			continue;
@@ -70,23 +71,11 @@ Size2 MarginContainer::get_inner_combined_maximum_size() const {
 }
 
 Vector<int> MarginContainer::get_allowed_size_flags_horizontal() const {
-	Vector<int> flags;
-	flags.append(SIZE_FILL);
-	flags.append(SIZE_SHRINK_BEGIN);
-	flags.append(SIZE_SHRINK_CENTER);
-	flags.append(SIZE_SHRINK_END);
-	flags.append(SIZE_MAXIMIZE);
-	return flags;
+	return { SIZE_FILL, SIZE_SHRINK_BEGIN, SIZE_SHRINK_CENTER, SIZE_SHRINK_END, SIZE_MAXIMIZE };
 }
 
 Vector<int> MarginContainer::get_allowed_size_flags_vertical() const {
-	Vector<int> flags;
-	flags.append(SIZE_FILL);
-	flags.append(SIZE_SHRINK_BEGIN);
-	flags.append(SIZE_SHRINK_CENTER);
-	flags.append(SIZE_SHRINK_END);
-	flags.append(SIZE_MAXIMIZE);
-	return flags;
+	return { SIZE_FILL, SIZE_SHRINK_BEGIN, SIZE_SHRINK_CENTER, SIZE_SHRINK_END, SIZE_MAXIMIZE };
 }
 
 int MarginContainer::get_margin_size(Side p_side) const {
@@ -110,6 +99,9 @@ void MarginContainer::_notification(int p_what) {
 	switch (p_what) {
 		case NOTIFICATION_SORT_CHILDREN: {
 			Size2 s = get_size();
+			const int w = s.width - theme_cache.margin_left - theme_cache.margin_right;
+			const int h = s.height - theme_cache.margin_top - theme_cache.margin_bottom;
+			const Rect2 child_rect(theme_cache.margin_left, theme_cache.margin_top, w, h);
 
 			for (int i = 0; i < get_child_count(); i++) {
 				Control *c = as_sortable_control(get_child(i));
@@ -117,9 +109,7 @@ void MarginContainer::_notification(int p_what) {
 					continue;
 				}
 
-				int w = s.width - theme_cache.margin_left - theme_cache.margin_right;
-				int h = s.height - theme_cache.margin_top - theme_cache.margin_bottom;
-				fit_child_in_rect(c, Rect2(theme_cache.margin_left, theme_cache.margin_top, w, h));
+				fit_child_in_rect(c, child_rect);
 			}
 		} break;
 

@@ -267,7 +267,8 @@ bool load_hostfxr(void *&r_hostfxr_dll_handle) {
 
 	print_verbose("Found hostfxr: " + hostfxr_path);
 
-	Error err = OS::get_singleton()->open_dynamic_library(hostfxr_path, r_hostfxr_dll_handle);
+	OS *os = OS::get_singleton();
+	Error err = os->open_dynamic_library(hostfxr_path, r_hostfxr_dll_handle);
 
 	if (err != OK) {
 		return false;
@@ -277,19 +278,19 @@ bool load_hostfxr(void *&r_hostfxr_dll_handle) {
 
 	void *symbol = nullptr;
 
-	err = OS::get_singleton()->get_dynamic_library_symbol_handle(lib, "hostfxr_initialize_for_dotnet_command_line", symbol);
+	err = os->get_dynamic_library_symbol_handle(lib, "hostfxr_initialize_for_dotnet_command_line", symbol);
 	ERR_FAIL_COND_V(err != OK, false);
 	hostfxr_initialize_for_dotnet_command_line = (hostfxr_initialize_for_dotnet_command_line_fn)symbol;
 
-	err = OS::get_singleton()->get_dynamic_library_symbol_handle(lib, "hostfxr_initialize_for_runtime_config", symbol);
+	err = os->get_dynamic_library_symbol_handle(lib, "hostfxr_initialize_for_runtime_config", symbol);
 	ERR_FAIL_COND_V(err != OK, false);
 	hostfxr_initialize_for_runtime_config = (hostfxr_initialize_for_runtime_config_fn)symbol;
 
-	err = OS::get_singleton()->get_dynamic_library_symbol_handle(lib, "hostfxr_get_runtime_delegate", symbol);
+	err = os->get_dynamic_library_symbol_handle(lib, "hostfxr_get_runtime_delegate", symbol);
 	ERR_FAIL_COND_V(err != OK, false);
 	hostfxr_get_runtime_delegate = (hostfxr_get_runtime_delegate_fn)symbol;
 
-	err = OS::get_singleton()->get_dynamic_library_symbol_handle(lib, "hostfxr_close", symbol);
+	err = os->get_dynamic_library_symbol_handle(lib, "hostfxr_close", symbol);
 	ERR_FAIL_COND_V(err != OK, false);
 	hostfxr_close = (hostfxr_close_fn)symbol;
 
@@ -316,7 +317,8 @@ bool load_coreclr(void *&r_coreclr_dll_handle) {
 	const String coreclr_name = is_monovm ? "monosgen" : "coreclr";
 	print_verbose("Found " + coreclr_name + ": " + coreclr_path);
 
-	Error err = OS::get_singleton()->open_dynamic_library(coreclr_path, r_coreclr_dll_handle);
+	OS *os = OS::get_singleton();
+	Error err = os->open_dynamic_library(coreclr_path, r_coreclr_dll_handle);
 
 	if (err != OK) {
 		return false;
@@ -326,32 +328,32 @@ bool load_coreclr(void *&r_coreclr_dll_handle) {
 
 	void *symbol = nullptr;
 
-	err = OS::get_singleton()->get_dynamic_library_symbol_handle(lib, "coreclr_initialize", symbol);
+	err = os->get_dynamic_library_symbol_handle(lib, "coreclr_initialize", symbol);
 	ERR_FAIL_COND_V(err != OK, false);
 	coreclr_initialize = (coreclr_initialize_fn)symbol;
 
-	err = OS::get_singleton()->get_dynamic_library_symbol_handle(lib, "coreclr_create_delegate", symbol);
+	err = os->get_dynamic_library_symbol_handle(lib, "coreclr_create_delegate", symbol);
 	ERR_FAIL_COND_V(err != OK, false);
 	coreclr_create_delegate = (coreclr_create_delegate_fn)symbol;
 
 #ifdef ANDROID_ENABLED
-	err = OS::get_singleton()->get_dynamic_library_symbol_handle(lib, "mono_install_assembly_preload_hook", symbol);
+	err = os->get_dynamic_library_symbol_handle(lib, "mono_install_assembly_preload_hook", symbol);
 	ERR_FAIL_COND_V(err != OK, false);
 	mono_install_assembly_preload_hook = (mono_install_assembly_preload_hook_fn)symbol;
 
-	err = OS::get_singleton()->get_dynamic_library_symbol_handle(lib, "mono_assembly_name_get_name", symbol);
+	err = os->get_dynamic_library_symbol_handle(lib, "mono_assembly_name_get_name", symbol);
 	ERR_FAIL_COND_V(err != OK, false);
 	mono_assembly_name_get_name = (mono_assembly_name_get_name_fn)symbol;
 
-	err = OS::get_singleton()->get_dynamic_library_symbol_handle(lib, "mono_assembly_name_get_culture", symbol);
+	err = os->get_dynamic_library_symbol_handle(lib, "mono_assembly_name_get_culture", symbol);
 	ERR_FAIL_COND_V(err != OK, false);
 	mono_assembly_name_get_culture = (mono_assembly_name_get_culture_fn)symbol;
 
-	err = OS::get_singleton()->get_dynamic_library_symbol_handle(lib, "mono_image_open_from_data_with_name", symbol);
+	err = os->get_dynamic_library_symbol_handle(lib, "mono_image_open_from_data_with_name", symbol);
 	ERR_FAIL_COND_V(err != OK, false);
 	mono_image_open_from_data_with_name = (mono_image_open_from_data_with_name_fn)symbol;
 
-	err = OS::get_singleton()->get_dynamic_library_symbol_handle(lib, "mono_assembly_load_from_full", symbol);
+	err = os->get_dynamic_library_symbol_handle(lib, "mono_assembly_load_from_full", symbol);
 	ERR_FAIL_COND_V(err != OK, false);
 	mono_assembly_load_from_full = (mono_assembly_load_from_full_fn)symbol;
 #endif
@@ -391,18 +393,19 @@ load_assembly_and_get_function_pointer_fn initialize_hostfxr_self_contained(
 
 	List<HostFxrCharString> argv_store;
 	Vector<const char_t *> argv;
-	argv.resize(cmdline_args.size() + 1);
+	ERR_FAIL_COND_V(argv.resize_uninitialized(cmdline_args.size() + 1) != OK, nullptr);
+	const char_t **argv_w = argv.ptrw();
 
-	argv.write[0] = p_main_assembly_path;
+	argv_w[0] = p_main_assembly_path;
 
 	int i = 1;
 	for (const String &E : cmdline_args) {
 		HostFxrCharString &stored = argv_store.push_back(str_to_hostfxr(E))->get();
-		argv.write[i] = get_data(stored);
+		argv_w[i] = get_data(stored);
 		i++;
 	}
 
-	int rc = hostfxr_initialize_for_dotnet_command_line(argv.size(), argv.ptrw(), nullptr, &cxt);
+	int rc = hostfxr_initialize_for_dotnet_command_line(argv.size(), argv_w, nullptr, &cxt);
 	if (rc != 0 || cxt == nullptr) {
 		hostfxr_close(cxt);
 		ERR_FAIL_V_MSG(nullptr, "hostfxr_initialize_for_dotnet_command_line failed with code: " + itos(rc));
@@ -432,11 +435,12 @@ using godot_plugins_initialize_fn = bool (*)(void *, GDMonoCache::ManagedCallbac
 godot_plugins_initialize_fn initialize_hostfxr_and_godot_plugins(bool &r_runtime_initialized) {
 	godot_plugins_initialize_fn godot_plugins_initialize = nullptr;
 
+	const String api_assemblies_dir = GodotSharpDirs::get_api_assemblies_dir();
 	HostFxrCharString godot_plugins_path = str_to_hostfxr(
-			GodotSharpDirs::get_api_assemblies_dir().path_join("GodotPlugins.dll"));
+			api_assemblies_dir.path_join("GodotPlugins.dll"));
 
 	HostFxrCharString config_path = str_to_hostfxr(
-			GodotSharpDirs::get_api_assemblies_dir().path_join("GodotPlugins.runtimeconfig.json"));
+			api_assemblies_dir.path_join("GodotPlugins.runtimeconfig.json"));
 
 	load_assembly_and_get_function_pointer_fn load_assembly_and_get_function_pointer =
 			initialize_hostfxr_for_config(get_data(config_path));
@@ -504,7 +508,8 @@ godot_plugins_initialize_fn try_load_native_aot_library(void *&r_aot_dll_handle)
 #error "Platform not supported (yet?)"
 #endif
 
-	Error err = OS::get_singleton()->open_dynamic_library(native_aot_so_path, r_aot_dll_handle);
+	OS *os = OS::get_singleton();
+	Error err = os->open_dynamic_library(native_aot_so_path, r_aot_dll_handle);
 
 	if (err != OK) {
 		return nullptr;
@@ -514,7 +519,7 @@ godot_plugins_initialize_fn try_load_native_aot_library(void *&r_aot_dll_handle)
 
 	void *symbol = nullptr;
 
-	err = OS::get_singleton()->get_dynamic_library_symbol_handle(lib, "godotsharp_game_main_init", symbol);
+	err = os->get_dynamic_library_symbol_handle(lib, "godotsharp_game_main_init", symbol);
 	ERR_FAIL_COND_V(err != OK, nullptr);
 	return (godot_plugins_initialize_fn)symbol;
 }
@@ -553,19 +558,20 @@ MonoAssembly *load_assembly_from_pck(MonoAssemblyName *p_assembly_name, char **p
 
 	MonoImageOpenStatus status = MONO_IMAGE_OK;
 
+	const CharString assembly_name_utf8 = assembly_name.utf8();
 	MonoImage *image = mono_image_open_from_data_with_name(
 			reinterpret_cast<char *>(data.ptrw()), data.size(),
 			/*need_copy*/ true,
 			&status,
 			ref_only,
-			assembly_name.utf8().get_data());
+			assembly_name_utf8.get_data());
 
 	ERR_FAIL_COND_V_MSG(status != MONO_IMAGE_OK || image == nullptr, nullptr, ".NET: Failed to open assembly image.");
 
 	status = MONO_IMAGE_OK;
 
 	MonoAssembly *assembly = mono_assembly_load_from_full(
-			image, assembly_name.utf8().get_data(),
+			image, assembly_name_utf8.get_data(),
 			&status,
 			ref_only);
 
@@ -645,8 +651,9 @@ void GDMono::initialize() {
 
 #if !defined(APPLE_EMBEDDED_ENABLED)
 	// Check that the .NET assemblies directory exists before trying to use it.
-	if (!DirAccess::exists(GodotSharpDirs::get_api_assemblies_dir())) {
-		OS::get_singleton()->alert(vformat(RTR("Unable to find the .NET assemblies directory.\nMake sure the '%s' directory exists and contains the .NET assemblies."), GodotSharpDirs::get_api_assemblies_dir()), RTR(".NET assemblies not found"));
+	const String api_assemblies_dir = GodotSharpDirs::get_api_assemblies_dir();
+	if (!DirAccess::exists(api_assemblies_dir)) {
+		OS::get_singleton()->alert(vformat(RTR("Unable to find the .NET assemblies directory.\nMake sure the '%s' directory exists and contains the .NET assemblies."), api_assemblies_dir), RTR(".NET assemblies not found"));
 		ERR_FAIL_MSG(".NET: Assemblies not found");
 	}
 #endif
@@ -839,11 +846,14 @@ GDMono::GDMono() {
 GDMono::~GDMono() {
 	finalizing_scripts_domain = true;
 
-	if (hostfxr_dll_handle) {
-		OS::get_singleton()->close_dynamic_library(hostfxr_dll_handle);
-	}
-	if (coreclr_dll_handle) {
-		OS::get_singleton()->close_dynamic_library(coreclr_dll_handle);
+	if (hostfxr_dll_handle || coreclr_dll_handle) {
+		OS *os = OS::get_singleton();
+		if (hostfxr_dll_handle) {
+			os->close_dynamic_library(hostfxr_dll_handle);
+		}
+		if (coreclr_dll_handle) {
+			os->close_dynamic_library(coreclr_dll_handle);
+		}
 	}
 
 	finalizing_scripts_domain = false;

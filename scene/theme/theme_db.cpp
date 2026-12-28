@@ -246,13 +246,14 @@ ThemeContext *ThemeDB::create_theme_context(Node *p_node, Vector<Ref<Theme>> &p_
 }
 
 void ThemeDB::destroy_theme_context(Node *p_node) {
-	ERR_FAIL_COND(!theme_contexts.has(p_node));
+	HashMap<Node *, ThemeContext *>::Iterator E = theme_contexts.find(p_node);
+	ERR_FAIL_COND(!E);
 
 	p_node->disconnect(SceneStringName(tree_exited), callable_mp(this, &ThemeDB::destroy_theme_context));
 
-	ThemeContext *context = theme_contexts[p_node];
+	ThemeContext *context = E->value;
 
-	theme_contexts.erase(p_node);
+	theme_contexts.remove(E);
 	_propagate_theme_context(p_node, context->parent);
 
 	memdelete(context);
@@ -273,8 +274,8 @@ void ThemeDB::_propagate_theme_context(Node *p_from_node, ThemeContext *p_contex
 
 		// If the child is the root of another global context, stop the propagation
 		// in this branch.
-		if (theme_contexts.has(child_node)) {
-			theme_contexts[child_node]->parent = p_context;
+		if (ThemeContext **child_ctx = theme_contexts.getptr(child_node)) {
+			(*child_ctx)->parent = p_context;
 			continue;
 		}
 
@@ -314,11 +315,8 @@ void ThemeDB::_finalize_theme_contexts() {
 }
 
 ThemeContext *ThemeDB::get_theme_context(Node *p_node) const {
-	if (!theme_contexts.has(p_node)) {
-		return nullptr;
-	}
-
-	return theme_contexts[p_node];
+	ThemeContext *const *ctx = theme_contexts.getptr(p_node);
+	return ctx ? *ctx : nullptr;
 }
 
 ThemeContext *ThemeDB::get_default_theme_context() const {
@@ -328,10 +326,14 @@ ThemeContext *ThemeDB::get_default_theme_context() const {
 ThemeContext *ThemeDB::get_nearest_theme_context(Node *p_for_node) const {
 	ERR_FAIL_COND_V(!p_for_node->is_inside_tree(), nullptr);
 
+	if (theme_contexts.is_empty()) {
+		return nullptr;
+	}
+
 	Node *parent_node = p_for_node->get_parent();
 	while (parent_node) {
-		if (theme_contexts.has(parent_node)) {
-			return theme_contexts[parent_node];
+		if (ThemeContext *const *ctx = theme_contexts.getptr(parent_node)) {
+			return *ctx;
 		}
 
 		parent_node = parent_node->get_parent();
@@ -343,7 +345,8 @@ ThemeContext *ThemeDB::get_nearest_theme_context(Node *p_for_node) const {
 // Theme item binding.
 
 void ThemeDB::bind_class_item(Theme::DataType p_data_type, const StringName &p_class_name, const StringName &p_prop_name, const StringName &p_item_name, ThemeItemSetter p_setter) {
-	ERR_FAIL_COND_MSG(theme_item_binds[p_class_name].has(p_prop_name), vformat("Failed to bind theme item '%s' in class '%s': already bound", p_prop_name, p_class_name));
+	HashMap<StringName, ThemeItemBind> &class_binds = theme_item_binds[p_class_name];
+	ERR_FAIL_COND_MSG(class_binds.has(p_prop_name), vformat("Failed to bind theme item '%s' in class '%s': already bound", p_prop_name, p_class_name));
 
 	ThemeItemBind bind;
 	bind.data_type = p_data_type;
@@ -351,12 +354,13 @@ void ThemeDB::bind_class_item(Theme::DataType p_data_type, const StringName &p_c
 	bind.item_name = p_item_name;
 	bind.setter = p_setter;
 
-	theme_item_binds[p_class_name][p_prop_name] = bind;
+	class_binds[p_prop_name] = bind;
 	theme_item_binds_list[p_class_name].push_back(bind);
 }
 
 void ThemeDB::bind_class_external_item(Theme::DataType p_data_type, const StringName &p_class_name, const StringName &p_prop_name, const StringName &p_item_name, const StringName &p_type_name, ThemeItemSetter p_setter) {
-	ERR_FAIL_COND_MSG(theme_item_binds[p_class_name].has(p_prop_name), vformat("Failed to bind theme item '%s' in class '%s': already bound", p_prop_name, p_class_name));
+	HashMap<StringName, ThemeItemBind> &class_binds = theme_item_binds[p_class_name];
+	ERR_FAIL_COND_MSG(class_binds.has(p_prop_name), vformat("Failed to bind theme item '%s' in class '%s': already bound", p_prop_name, p_class_name));
 
 	ThemeItemBind bind;
 	bind.data_type = p_data_type;
@@ -366,7 +370,7 @@ void ThemeDB::bind_class_external_item(Theme::DataType p_data_type, const String
 	bind.external = true;
 	bind.setter = p_setter;
 
-	theme_item_binds[p_class_name][p_prop_name] = bind;
+	class_binds[p_prop_name] = bind;
 	theme_item_binds_list[p_class_name].push_back(bind);
 }
 

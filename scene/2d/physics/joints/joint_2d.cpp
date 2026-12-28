@@ -38,16 +38,16 @@
 #include "servers/physics_2d/physics_server_2d.h"
 
 void Joint2D::_disconnect_signals() {
-	Node *node_a = get_node_or_null(a);
-	PhysicsBody2D *body_a = Object::cast_to<PhysicsBody2D>(node_a);
-	if (body_a) {
-		body_a->disconnect(SceneStringName(tree_exiting), callable_mp(this, &Joint2D::_body_exit_tree));
-	}
-
-	Node *node_b = get_node_or_null(b);
-	PhysicsBody2D *body_b = Object::cast_to<PhysicsBody2D>(node_b);
-	if (body_b) {
-		body_b->disconnect(SceneStringName(tree_exiting), callable_mp(this, &Joint2D::_body_exit_tree));
+	PhysicsBody2D *body_a = Object::cast_to<PhysicsBody2D>(get_node_or_null(a));
+	PhysicsBody2D *body_b = Object::cast_to<PhysicsBody2D>(get_node_or_null(b));
+	if (body_a || body_b) {
+		const Callable cb = callable_mp(this, &Joint2D::_body_exit_tree);
+		if (body_a) {
+			body_a->disconnect(SceneStringName(tree_exiting), cb);
+		}
+		if (body_b) {
+			body_b->disconnect(SceneStringName(tree_exiting), cb);
+		}
 	}
 }
 
@@ -58,8 +58,9 @@ void Joint2D::_body_exit_tree() {
 }
 
 void Joint2D::_update_joint(bool p_only_free) {
+	PhysicsServer2D *ps = PhysicsServer2D::get_singleton();
 	if (ba.is_valid() && bb.is_valid() && exclude_from_collision) {
-		PhysicsServer2D::get_singleton()->joint_disable_collisions_between_bodies(joint, false);
+		ps->joint_disable_collisions_between_bodies(joint, false);
 	}
 
 	ba = RID();
@@ -67,7 +68,7 @@ void Joint2D::_update_joint(bool p_only_free) {
 	configured = false;
 
 	if (p_only_free || !is_inside_tree()) {
-		PhysicsServer2D::get_singleton()->joint_clear(joint);
+		ps->joint_clear(joint);
 		warning = String();
 		return;
 	}
@@ -98,7 +99,7 @@ void Joint2D::_update_joint(bool p_only_free) {
 	update_configuration_warnings();
 
 	if (!valid) {
-		PhysicsServer2D::get_singleton()->joint_clear(joint);
+		ps->joint_clear(joint);
 		return;
 	}
 
@@ -116,19 +117,20 @@ void Joint2D::_update_joint(bool p_only_free) {
 
 	ERR_FAIL_COND_MSG(!joint.is_valid(), "Failed to configure the joint.");
 
-	PhysicsServer2D::get_singleton()->joint_set_param(joint, PS2DE::JOINT_PARAM_BIAS, bias);
+	ps->joint_set_param(joint, PS2DE::JOINT_PARAM_BIAS, bias);
 
 	ba = body_a->get_rid();
 	bb = body_b->get_rid();
 
-	if (!body_a->is_connected(SceneStringName(tree_exiting), callable_mp(this, &Joint2D::_body_exit_tree))) {
-		body_a->connect(SceneStringName(tree_exiting), callable_mp(this, &Joint2D::_body_exit_tree));
+	const Callable cb = callable_mp(this, &Joint2D::_body_exit_tree);
+	if (!body_a->is_connected(SceneStringName(tree_exiting), cb)) {
+		body_a->connect(SceneStringName(tree_exiting), cb);
 	}
-	if (!body_b->is_connected(SceneStringName(tree_exiting), callable_mp(this, &Joint2D::_body_exit_tree))) {
-		body_b->connect(SceneStringName(tree_exiting), callable_mp(this, &Joint2D::_body_exit_tree));
+	if (!body_b->is_connected(SceneStringName(tree_exiting), cb)) {
+		body_b->connect(SceneStringName(tree_exiting), cb);
 	}
 
-	PhysicsServer2D::get_singleton()->joint_disable_collisions_between_bodies(joint, exclude_from_collision);
+	ps->joint_disable_collisions_between_bodies(joint, exclude_from_collision);
 }
 
 void Joint2D::set_node_a(const NodePath &p_node_a) {
@@ -252,15 +254,17 @@ void Joint2D::_bind_methods() {
 }
 
 Joint2D::Joint2D() {
-	joint = PhysicsServer2D::get_singleton()->joint_create();
+	PhysicsServer2D *ps = PhysicsServer2D::get_singleton();
+	joint = ps->joint_create();
 	set_hide_clip_children(true);
 
 #ifdef DEBUG_ENABLED
-	PhysicsServer2D::get_singleton()->connect("_debug_changed", callable_mp((CanvasItem *)this, &CanvasItem::queue_redraw));
+	ps->connect(SNAME("_debug_changed"), callable_mp((CanvasItem *)this, &CanvasItem::queue_redraw));
 #endif
 }
 
 Joint2D::~Joint2D() {
-	ERR_FAIL_NULL(PhysicsServer2D::get_singleton());
-	PhysicsServer2D::get_singleton()->free_rid(joint);
+	PhysicsServer2D *ps = PhysicsServer2D::get_singleton();
+	ERR_FAIL_NULL(ps);
+	ps->free_rid(joint);
 }

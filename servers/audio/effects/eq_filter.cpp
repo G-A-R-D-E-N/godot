@@ -69,6 +69,7 @@ EQ::BandProcess::BandProcess() {
 void EQ::recalculate_band_coefficients() {
 #define BAND_LOG(m_f) (Math::log((m_f)) / Math::log(2.))
 
+	Band *band_ptr = band.is_empty() ? nullptr : band.ptrw();
 	for (int i = 0; i < band.size(); i++) {
 		double octave_size;
 
@@ -105,9 +106,9 @@ void EQ::recalculate_band_coefficients() {
 
 		ERR_CONTINUE(roots == 0);
 
-		band.write[i].c1 = 2.0 * ((0.5 - r1) / 2.0);
-		band.write[i].c2 = 2.0 * r1;
-		band.write[i].c3 = 2.0 * (0.5 + r1) * Math::cos(th);
+		band_ptr[i].c1 = 2.0 * ((0.5 - r1) / 2.0);
+		band_ptr[i].c2 = 2.0 * r1;
+		band_ptr[i].c3 = 2.0 * (0.5 + r1) * Math::cos(th);
 		//printf("band %i, coefs = %f,%f,%f\n",i,(float)bands[i].c1,(float)bands[i].c2,(float)bands[i].c3);
 	}
 }
@@ -168,9 +169,11 @@ float EQ::get_band_frequency(int p_band) {
 }
 
 void EQ::set_bands(const Vector<float> &p_bands) {
-	band.resize(p_bands.size());
-	for (int i = 0; i < p_bands.size(); i++) {
-		band.write[i].freq = p_bands[i];
+	const int count = p_bands.size();
+	ERR_FAIL_COND(band.resize(count) != OK);
+	Band *band_ptr = band.ptrw();
+	for (int i = 0; i < count; i++) {
+		band_ptr[i].freq = p_bands[i];
 	}
 
 	recalculate_band_coefficients();

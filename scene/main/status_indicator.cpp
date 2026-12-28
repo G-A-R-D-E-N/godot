@@ -45,26 +45,28 @@ void StatusIndicator::_notification(int p_what) {
 
 	switch (p_what) {
 		case NOTIFICATION_ENTER_TREE: {
-			if (DisplayServer::get_singleton()->has_feature(DisplayServerEnums::FEATURE_STATUS_INDICATOR)) {
+			DisplayServer *ds = DisplayServer::get_singleton();
+			if (ds->has_feature(DisplayServerEnums::FEATURE_STATUS_INDICATOR)) {
 				if (visible && iid == DisplayServerEnums::INVALID_INDICATOR_ID) {
-					iid = DisplayServer::get_singleton()->create_status_indicator(icon, tooltip, callable_mp(this, &StatusIndicator::_callback));
+					iid = ds->create_status_indicator(icon, tooltip, callable_mp(this, &StatusIndicator::_callback));
 					PopupMenu *pm = Object::cast_to<PopupMenu>(get_node_or_null(menu));
 					if (pm) {
 						RID menu_rid = pm->bind_global_menu();
-						DisplayServer::get_singleton()->status_indicator_set_menu(iid, menu_rid);
+						ds->status_indicator_set_menu(iid, menu_rid);
 					}
 				}
 			}
 		} break;
 		case NOTIFICATION_EXIT_TREE: {
-			if (DisplayServer::get_singleton()->has_feature(DisplayServerEnums::FEATURE_STATUS_INDICATOR)) {
+			DisplayServer *ds = DisplayServer::get_singleton();
+			if (ds->has_feature(DisplayServerEnums::FEATURE_STATUS_INDICATOR)) {
 				if (iid != DisplayServerEnums::INVALID_INDICATOR_ID) {
 					PopupMenu *pm = Object::cast_to<PopupMenu>(get_node_or_null(menu));
 					if (pm) {
 						pm->unbind_global_menu();
-						DisplayServer::get_singleton()->status_indicator_set_menu(iid, RID());
+						ds->status_indicator_set_menu(iid, RID());
 					}
-					DisplayServer::get_singleton()->delete_status_indicator(iid);
+					ds->delete_status_indicator(iid);
 					iid = DisplayServerEnums::INVALID_INDICATOR_ID;
 				}
 			}
@@ -162,22 +164,24 @@ void StatusIndicator::set_visible(bool p_visible) {
 	}
 #endif
 
-	if (DisplayServer::get_singleton()->has_feature(DisplayServerEnums::FEATURE_STATUS_INDICATOR)) {
-		if (visible && iid == DisplayServerEnums::INVALID_INDICATOR_ID) {
-			iid = DisplayServer::get_singleton()->create_status_indicator(icon, tooltip, callable_mp(this, &StatusIndicator::_callback));
-			PopupMenu *pm = Object::cast_to<PopupMenu>(get_node_or_null(menu));
-			if (pm) {
-				RID menu_rid = pm->bind_global_menu();
-				DisplayServer::get_singleton()->status_indicator_set_menu(iid, menu_rid);
+	DisplayServer *ds = DisplayServer::get_singleton();
+	if (ds->has_feature(DisplayServerEnums::FEATURE_STATUS_INDICATOR)) {
+		if (visible) {
+			if (iid == DisplayServerEnums::INVALID_INDICATOR_ID) {
+				iid = ds->create_status_indicator(icon, tooltip, callable_mp(this, &StatusIndicator::_callback));
+				PopupMenu *pm = Object::cast_to<PopupMenu>(get_node_or_null(menu));
+				if (pm) {
+					RID menu_rid = pm->bind_global_menu();
+					ds->status_indicator_set_menu(iid, menu_rid);
+				}
 			}
-		}
-		if (!visible && iid != DisplayServerEnums::INVALID_INDICATOR_ID) {
+		} else if (iid != DisplayServerEnums::INVALID_INDICATOR_ID) {
 			PopupMenu *pm = Object::cast_to<PopupMenu>(get_node_or_null(menu));
 			if (pm) {
 				pm->unbind_global_menu();
-				DisplayServer::get_singleton()->status_indicator_set_menu(iid, RID());
+				ds->status_indicator_set_menu(iid, RID());
 			}
-			DisplayServer::get_singleton()->delete_status_indicator(iid);
+			ds->delete_status_indicator(iid);
 			iid = DisplayServerEnums::INVALID_INDICATOR_ID;
 		}
 	}

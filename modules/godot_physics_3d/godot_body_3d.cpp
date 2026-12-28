@@ -36,14 +36,16 @@
 #include "godot_space_3d.h"
 
 void GodotBody3D::_mass_properties_changed() {
-	if (get_space() && !mass_properties_update_list.in_list()) {
-		get_space()->body_add_to_mass_properties_update_list(&mass_properties_update_list);
+	GodotSpace3D *body_space = get_space();
+	if (body_space && !mass_properties_update_list.in_list()) {
+		body_space->body_add_to_mass_properties_update_list(&mass_properties_update_list);
 	}
 }
 
 void GodotBody3D::_update_transform_dependent() {
-	center_of_mass = get_transform().basis.xform(center_of_mass_local);
-	principal_inertia_axes = get_transform().basis * principal_inertia_axes_local;
+	const Basis &xform_basis = get_transform().basis;
+	center_of_mass = xform_basis.xform(center_of_mass_local);
+	principal_inertia_axes = xform_basis * principal_inertia_axes_local;
 
 	// Update inertia tensor.
 	Basis tb = principal_inertia_axes;
@@ -58,8 +60,9 @@ void GodotBody3D::update_mass_properties() {
 
 	switch (mode) {
 		case PS3DE::BODY_MODE_RIGID: {
+			const int shape_count = get_shape_count();
 			real_t total_area = 0;
-			for (int i = 0; i < get_shape_count(); i++) {
+			for (int i = 0; i < shape_count; i++) {
 				if (is_shape_disabled(i)) {
 					continue;
 				}
@@ -72,14 +75,15 @@ void GodotBody3D::update_mass_properties() {
 				center_of_mass_local.zero();
 
 				if (total_area != 0.0) {
-					for (int i = 0; i < get_shape_count(); i++) {
+					const real_t mass_per_area = mass / total_area;
+					for (int i = 0; i < shape_count; i++) {
 						if (is_shape_disabled(i)) {
 							continue;
 						}
 
 						real_t area = get_shape_area(i);
 
-						real_t mass_new = area * mass / total_area;
+						real_t mass_new = area * mass_per_area;
 
 						// NOTE: we assume that the shape origin is also its center of mass.
 						center_of_mass_local += mass_new * get_shape_transform(i).origin;
@@ -94,8 +98,9 @@ void GodotBody3D::update_mass_properties() {
 				Basis inertia_tensor;
 				inertia_tensor.set_zero();
 				bool inertia_set = false;
+				const real_t mass_per_area = (total_area != 0.0) ? (mass / total_area) : 0.0;
 
-				for (int i = 0; i < get_shape_count(); i++) {
+				for (int i = 0; i < shape_count; i++) {
 					if (is_shape_disabled(i)) {
 						continue;
 					}
@@ -109,7 +114,7 @@ void GodotBody3D::update_mass_properties() {
 
 					const GodotShape3D *shape = get_shape(i);
 
-					real_t mass_new = area * mass / total_area;
+					real_t mass_new = area * mass_per_area;
 
 					Basis shape_inertia_tensor = Basis::from_scale(shape->get_moment_of_inertia(mass_new));
 					Transform3D shape_transform = get_shape_transform(i);
@@ -178,15 +183,16 @@ void GodotBody3D::set_active(bool p_active) {
 
 	active = p_active;
 
+	GodotSpace3D *body_space = get_space();
 	if (active) {
 		if (mode == PS3DE::BODY_MODE_STATIC) {
 			// Static bodies can't be active.
 			active = false;
-		} else if (get_space()) {
-			get_space()->body_add_to_active_list(&active_list);
+		} else if (body_space) {
+			body_space->body_add_to_active_list(&active_list);
 		}
-	} else if (get_space()) {
-		get_space()->body_remove_from_active_list(&active_list);
+	} else if (body_space) {
+		body_space->body_remove_from_active_list(&active_list);
 	}
 }
 
@@ -439,25 +445,26 @@ Variant GodotBody3D::get_state(PS3DE::BodyState p_state) const {
 }
 
 void GodotBody3D::set_space(GodotSpace3D *p_space) {
-	if (get_space()) {
+	GodotSpace3D *prev_space = get_space();
+	if (prev_space) {
 		if (mass_properties_update_list.in_list()) {
-			get_space()->body_remove_from_mass_properties_update_list(&mass_properties_update_list);
+			prev_space->body_remove_from_mass_properties_update_list(&mass_properties_update_list);
 		}
 		if (active_list.in_list()) {
-			get_space()->body_remove_from_active_list(&active_list);
+			prev_space->body_remove_from_active_list(&active_list);
 		}
 		if (direct_state_query_list.in_list()) {
-			get_space()->body_remove_from_state_query_list(&direct_state_query_list);
+			prev_space->body_remove_from_state_query_list(&direct_state_query_list);
 		}
 	}
 
 	_set_space(p_space);
 
-	if (get_space()) {
+	if (p_space) {
 		_mass_properties_changed();
 
 		if (active && !active_list.in_list()) {
-			get_space()->body_add_to_active_list(&active_list);
+			p_space->body_add_to_active_list(&active_list);
 		}
 	}
 }
@@ -479,7 +486,8 @@ void GodotBody3D::integrate_forces(real_t p_step) {
 		return;
 	}
 
-	ERR_FAIL_NULL(get_space());
+	GodotSpace3D *body_space = get_space();
+	ERR_FAIL_NULL(body_space);
 
 	int ac = areas.size();
 
@@ -494,16 +502,19 @@ void GodotBody3D::integrate_forces(real_t p_step) {
 	total_linear_damp = 0.0;
 	total_angular_damp = 0.0;
 
+	const Vector3 &body_origin = get_transform().origin;
+
 	// Combine gravity and damping from overlapping areas in priority order.
 	if (ac) {
 		areas.sort();
 		const AreaCMP *aa = &areas[0];
 		for (int i = ac - 1; i >= 0 && !stopped; i--) {
+			GodotArea3D *area = aa[i].area;
 			if (!gravity_done) {
-				PS3DE::AreaSpaceOverrideMode area_gravity_mode = (PS3DE::AreaSpaceOverrideMode)(int)aa[i].area->get_param(PS3DE::AREA_PARAM_GRAVITY_OVERRIDE_MODE);
+				PS3DE::AreaSpaceOverrideMode area_gravity_mode = (PS3DE::AreaSpaceOverrideMode)(int)area->get_param(PS3DE::AREA_PARAM_GRAVITY_OVERRIDE_MODE);
 				if (area_gravity_mode != PS3DE::AREA_SPACE_OVERRIDE_DISABLED) {
 					Vector3 area_gravity;
-					aa[i].area->compute_gravity(get_transform().get_origin(), area_gravity);
+					area->compute_gravity(body_origin, area_gravity);
 					switch (area_gravity_mode) {
 						case PS3DE::AREA_SPACE_OVERRIDE_COMBINE:
 						case PS3DE::AREA_SPACE_OVERRIDE_COMBINE_REPLACE: {
@@ -521,9 +532,9 @@ void GodotBody3D::integrate_forces(real_t p_step) {
 				}
 			}
 			if (!linear_damp_done) {
-				PS3DE::AreaSpaceOverrideMode area_linear_damp_mode = (PS3DE::AreaSpaceOverrideMode)(int)aa[i].area->get_param(PS3DE::AREA_PARAM_LINEAR_DAMP_OVERRIDE_MODE);
+				PS3DE::AreaSpaceOverrideMode area_linear_damp_mode = (PS3DE::AreaSpaceOverrideMode)(int)area->get_param(PS3DE::AREA_PARAM_LINEAR_DAMP_OVERRIDE_MODE);
 				if (area_linear_damp_mode != PS3DE::AREA_SPACE_OVERRIDE_DISABLED) {
-					real_t area_linear_damp = aa[i].area->get_linear_damp();
+					real_t area_linear_damp = area->get_linear_damp();
 					switch (area_linear_damp_mode) {
 						case PS3DE::AREA_SPACE_OVERRIDE_COMBINE:
 						case PS3DE::AREA_SPACE_OVERRIDE_COMBINE_REPLACE: {
@@ -541,9 +552,9 @@ void GodotBody3D::integrate_forces(real_t p_step) {
 				}
 			}
 			if (!angular_damp_done) {
-				PS3DE::AreaSpaceOverrideMode area_angular_damp_mode = (PS3DE::AreaSpaceOverrideMode)(int)aa[i].area->get_param(PS3DE::AREA_PARAM_ANGULAR_DAMP_OVERRIDE_MODE);
+				PS3DE::AreaSpaceOverrideMode area_angular_damp_mode = (PS3DE::AreaSpaceOverrideMode)(int)area->get_param(PS3DE::AREA_PARAM_ANGULAR_DAMP_OVERRIDE_MODE);
 				if (area_angular_damp_mode != PS3DE::AREA_SPACE_OVERRIDE_DISABLED) {
-					real_t area_angular_damp = aa[i].area->get_angular_damp();
+					real_t area_angular_damp = area->get_angular_damp();
 					switch (area_angular_damp_mode) {
 						case PS3DE::AREA_SPACE_OVERRIDE_COMBINE:
 						case PS3DE::AREA_SPACE_OVERRIDE_COMBINE_REPLACE: {
@@ -566,12 +577,12 @@ void GodotBody3D::integrate_forces(real_t p_step) {
 
 	// Add default gravity and damping from space area.
 	if (!stopped) {
-		GodotArea3D *default_area = get_space()->get_default_area();
+		GodotArea3D *default_area = body_space->get_default_area();
 		ERR_FAIL_NULL(default_area);
 
 		if (!gravity_done) {
 			Vector3 default_gravity;
-			default_area->compute_gravity(get_transform().get_origin(), default_gravity);
+			default_area->compute_gravity(body_origin, default_gravity);
 			gravity += default_gravity;
 		}
 
@@ -676,25 +687,26 @@ void GodotBody3D::integrate_velocities(real_t p_step) {
 		return;
 	}
 
-	ERR_FAIL_NULL(get_space());
+	GodotSpace3D *body_space = get_space();
+	ERR_FAIL_NULL(body_space);
 
 	if (fi_callback_data || body_state_callback.is_valid()) {
-		get_space()->body_add_to_state_query_list(&direct_state_query_list);
+		body_space->body_add_to_state_query_list(&direct_state_query_list);
 	}
 
-	//apply axis lock linear
-	for (int i = 0; i < 3; i++) {
-		if (is_axis_locked((PS3DE::BodyAxis)(1 << i))) {
-			linear_velocity[i] = 0;
-			biased_linear_velocity[i] = 0;
-			new_transform.origin[i] = get_transform().origin[i];
+	if (locked_axis != 0) {
+		for (int i = 0; i < 3; i++) {
+			if (is_axis_locked((PS3DE::BodyAxis)(1 << i))) {
+				linear_velocity[i] = 0;
+				biased_linear_velocity[i] = 0;
+				new_transform.origin[i] = get_transform().origin[i];
+			}
 		}
-	}
-	//apply axis lock angular
-	for (int i = 0; i < 3; i++) {
-		if (is_axis_locked((PS3DE::BodyAxis)(1 << (i + 3)))) {
-			angular_velocity[i] = 0;
-			biased_angular_velocity[i] = 0;
+		for (int i = 0; i < 3; i++) {
+			if (is_axis_locked((PS3DE::BodyAxis)(1 << (i + 3)))) {
+				angular_velocity[i] = 0;
+				biased_angular_velocity[i] = 0;
+			}
 		}
 	}
 
@@ -710,10 +722,11 @@ void GodotBody3D::integrate_velocities(real_t p_step) {
 
 	Vector3 total_angular_velocity = angular_velocity + biased_angular_velocity;
 
-	real_t ang_vel = total_angular_velocity.length();
+	const real_t ang_vel_sq = total_angular_velocity.length_squared();
 	Transform3D transform_new = get_transform();
 
-	if (!Math::is_zero_approx(ang_vel)) {
+	if (ang_vel_sq >= (real_t)CMP_EPSILON * (real_t)CMP_EPSILON) {
+		const real_t ang_vel = Math::sqrt(ang_vel_sq);
 		Vector3 ang_vel_axis = total_angular_velocity / ang_vel;
 		Basis rot(ang_vel_axis, ang_vel * p_step);
 		Basis identity3(1, 0, 0, 0, 1, 0, 0, 0, 1);
@@ -787,12 +800,15 @@ bool GodotBody3D::sleep_test(real_t p_step) {
 		return false;
 	}
 
-	ERR_FAIL_NULL_V(get_space(), true);
+	GodotSpace3D *body_space = get_space();
+	ERR_FAIL_NULL_V(body_space, true);
 
-	if (Math::abs(angular_velocity.length()) < get_space()->get_body_angular_velocity_sleep_threshold() && Math::abs(linear_velocity.length_squared()) < get_space()->get_body_linear_velocity_sleep_threshold() * get_space()->get_body_linear_velocity_sleep_threshold()) {
+	const real_t ang_thresh = body_space->get_body_angular_velocity_sleep_threshold();
+	const real_t lin_thresh = body_space->get_body_linear_velocity_sleep_threshold();
+	if (ang_thresh > 0 && angular_velocity.length_squared() < ang_thresh * ang_thresh && lin_thresh > 0 && linear_velocity.length_squared() < lin_thresh * lin_thresh) {
 		still_time += p_step;
 
-		return still_time > get_space()->get_body_time_to_sleep();
+		return still_time > body_space->get_body_time_to_sleep();
 	} else {
 		still_time = 0; //maybe this should be set to 0 on set_active?
 		return false;

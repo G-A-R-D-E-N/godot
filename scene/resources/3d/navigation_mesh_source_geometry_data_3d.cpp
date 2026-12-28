@@ -65,8 +65,12 @@ void NavigationMeshSourceGeometryData3D::append_arrays(const Vector<float> &p_ve
 	vertices.append_array(p_vertices);
 	indices.append_array(p_indices);
 
-	for (int64_t i = number_of_indices_before_merge; i < indices.size(); i++) {
-		indices.set(i, indices[i] + number_of_vertices_before_merge / 3);
+	if (number_of_indices_before_merge < indices.size()) {
+		int *indices_ptr = indices.ptrw();
+		const int64_t vertex_offset = number_of_vertices_before_merge / 3;
+		for (int64_t i = number_of_indices_before_merge; i < indices.size(); i++) {
+			indices_ptr[i] = indices_ptr[i] + vertex_offset;
+		}
 	}
 	bounds_dirty = true;
 }
@@ -241,8 +245,12 @@ void NavigationMeshSourceGeometryData3D::merge(const Ref<NavigationMeshSourceGeo
 	vertices.append_array(other_vertices);
 	indices.append_array(other_indices);
 
-	for (int64_t i = number_of_indices_before_merge; i < indices.size(); i++) {
-		indices.set(i, indices[i] + number_of_vertices_before_merge / 3);
+	if (number_of_indices_before_merge < indices.size()) {
+		int *indices_ptr = indices.ptrw();
+		const int64_t vertex_offset = number_of_vertices_before_merge / 3;
+		for (int64_t i = number_of_indices_before_merge; i < indices.size(); i++) {
+			indices_ptr[i] = indices_ptr[i] + vertex_offset;
+		}
 	}
 
 	_projected_obstructions.append_array(other_projected_obstructions);
@@ -277,23 +285,37 @@ void NavigationMeshSourceGeometryData3D::set_projected_obstructions(const Array 
 	clear_projected_obstructions();
 
 	for (int i = 0; i < p_array.size(); i++) {
-		Dictionary data = p_array[i];
-		ERR_FAIL_COND(!data.has("version"));
+		const Dictionary data = p_array[i];
+		const Variant *version_var = data.getptr("version");
+		ERR_FAIL_NULL(version_var);
 
-		uint32_t po_version = data["version"];
+		uint32_t po_version = *version_var;
+
+		const Variant *vertices_var = data.getptr("vertices");
+		const Variant *elevation_var = data.getptr("elevation");
+		const Variant *height_var = data.getptr("height");
+		const Variant *carve_var = data.getptr("carve");
 
 		if (po_version == 1) {
-			ERR_FAIL_COND(!data.has("vertices"));
-			ERR_FAIL_COND(!data.has("elevation"));
-			ERR_FAIL_COND(!data.has("height"));
-			ERR_FAIL_COND(!data.has("carve"));
+			ERR_FAIL_NULL(vertices_var);
+			ERR_FAIL_NULL(elevation_var);
+			ERR_FAIL_NULL(height_var);
+			ERR_FAIL_NULL(carve_var);
 		}
 
 		ProjectedObstruction projected_obstruction;
-		projected_obstruction.vertices = Vector<float>(data["vertices"]);
-		projected_obstruction.elevation = data["elevation"];
-		projected_obstruction.height = data["height"];
-		projected_obstruction.carve = data["carve"];
+		if (vertices_var) {
+			projected_obstruction.vertices = Vector<float>(*vertices_var);
+		}
+		if (elevation_var) {
+			projected_obstruction.elevation = *elevation_var;
+		}
+		if (height_var) {
+			projected_obstruction.height = *height_var;
+		}
+		if (carve_var) {
+			projected_obstruction.carve = *carve_var;
+		}
 
 		RWLockWrite write_lock(geometry_rwlock);
 		_projected_obstructions.push_back(projected_obstruction);

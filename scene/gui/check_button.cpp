@@ -34,26 +34,14 @@
 #include "servers/display/accessibility_server.h"
 
 Size2 CheckButton::get_icon_size() const {
-	Ref<Texture2D> on_tex;
-	Ref<Texture2D> off_tex;
-
-	if (is_layout_rtl()) {
-		if (is_disabled()) {
-			on_tex = theme_cache.checked_disabled_mirrored;
-			off_tex = theme_cache.unchecked_disabled_mirrored;
-		} else {
-			on_tex = theme_cache.checked_mirrored;
-			off_tex = theme_cache.unchecked_mirrored;
-		}
-	} else {
-		if (is_disabled()) {
-			on_tex = theme_cache.checked_disabled;
-			off_tex = theme_cache.unchecked_disabled;
-		} else {
-			on_tex = theme_cache.checked;
-			off_tex = theme_cache.unchecked;
-		}
-	}
+	const bool rtl = is_layout_rtl();
+	const bool disabled = is_disabled();
+	const Ref<Texture2D> &on_tex = rtl
+			? (disabled ? theme_cache.checked_disabled_mirrored : theme_cache.checked_mirrored)
+			: (disabled ? theme_cache.checked_disabled : theme_cache.checked);
+	const Ref<Texture2D> &off_tex = rtl
+			? (disabled ? theme_cache.unchecked_disabled_mirrored : theme_cache.unchecked_mirrored)
+			: (disabled ? theme_cache.unchecked_disabled : theme_cache.unchecked);
 
 	Size2 tex_size = Size2(0, 0);
 	if (on_tex.is_valid()) {
@@ -108,43 +96,27 @@ void CheckButton::_notification(int p_what) {
 		case NOTIFICATION_DRAW: {
 			RID ci = get_canvas_item();
 			bool rtl = is_layout_rtl();
+			const bool is_btn_pressed = is_pressed();
+			const bool disabled = is_disabled();
 
-			Ref<Texture2D> on_tex;
-			Ref<Texture2D> off_tex;
+			const Ref<Texture2D> &tex = rtl
+					? (disabled ? (is_btn_pressed ? theme_cache.checked_disabled_mirrored : theme_cache.unchecked_disabled_mirrored)
+								: (is_btn_pressed ? theme_cache.checked_mirrored : theme_cache.unchecked_mirrored))
+					: (disabled ? (is_btn_pressed ? theme_cache.checked_disabled : theme_cache.unchecked_disabled)
+								: (is_btn_pressed ? theme_cache.checked : theme_cache.unchecked));
 
-			if (rtl) {
-				if (is_disabled()) {
-					on_tex = theme_cache.checked_disabled_mirrored;
-					off_tex = theme_cache.unchecked_disabled_mirrored;
-				} else {
-					on_tex = theme_cache.checked_mirrored;
-					off_tex = theme_cache.unchecked_mirrored;
-				}
-			} else {
-				if (is_disabled()) {
-					on_tex = theme_cache.checked_disabled;
-					off_tex = theme_cache.unchecked_disabled;
-				} else {
-					on_tex = theme_cache.checked;
-					off_tex = theme_cache.unchecked;
-				}
-			}
-
+			const Size2 size = get_size();
 			Vector2 ofs;
 			Size2 tex_size = get_icon_size();
 
 			if (rtl) {
 				ofs.x = theme_cache.normal_style->get_margin(SIDE_LEFT);
 			} else {
-				ofs.x = get_size().width - (tex_size.width + theme_cache.normal_style->get_margin(SIDE_RIGHT));
+				ofs.x = size.width - (tex_size.width + theme_cache.normal_style->get_margin(SIDE_RIGHT));
 			}
-			ofs.y = (get_size().height - tex_size.height) / 2 + theme_cache.check_v_offset;
+			ofs.y = (size.height - tex_size.height) / 2 + theme_cache.check_v_offset;
 
-			if (is_pressed()) {
-				on_tex->draw_rect(ci, Rect2(ofs, _fit_icon_size(on_tex->get_size())), false, theme_cache.button_checked_color);
-			} else {
-				off_tex->draw_rect(ci, Rect2(ofs, _fit_icon_size(off_tex->get_size())), false, theme_cache.button_unchecked_color);
-			}
+			tex->draw_rect(ci, Rect2(ofs, _fit_icon_size(tex->get_size())), false, is_btn_pressed ? theme_cache.button_checked_color : theme_cache.button_unchecked_color);
 		} break;
 	}
 }

@@ -71,24 +71,27 @@ void AudioStreamInteractiveTransitionEditor::_edited() {
 	AudioStreamInteractive::TransitionToTime to = AudioStreamInteractive::TransitionToTime(transition_to->get_selected());
 	AudioStreamInteractive::FadeMode fade = AudioStreamInteractive::FadeMode(fade_mode->get_selected());
 	float beats = fade_beats->get_value();
-	bool use_filler = filler_clip->get_selected() > 0;
-	int filler = use_filler ? filler_clip->get_selected() - 1 : 0;
+	const int filler_selected = filler_clip->get_selected();
+	bool use_filler = filler_selected > 0;
+	int filler = use_filler ? filler_selected - 1 : 0;
 	bool hold = hold_previous->is_pressed();
 
-	EditorUndoRedoManager::get_singleton()->create_action(TTR("Edit Transitions"));
-	for (int i = 0; i < selected.size(); i++) {
+	EditorUndoRedoManager *ur = EditorUndoRedoManager::get_singleton();
+	ur->create_action(TTR("Edit Transitions"));
+	const int selected_count = selected.size();
+	for (int i = 0; i < selected_count; i++) {
 		if (!enabled) {
 			if (audio_stream_interactive->has_transition(selected[i].x, selected[i].y)) {
-				EditorUndoRedoManager::get_singleton()->add_do_method(audio_stream_interactive, "erase_transition", selected[i].x, selected[i].y);
+				ur->add_do_method(audio_stream_interactive, "erase_transition", selected[i].x, selected[i].y);
 			}
 		} else {
-			EditorUndoRedoManager::get_singleton()->add_do_method(audio_stream_interactive, "add_transition", selected[i].x, selected[i].y, from, to, fade, beats, use_filler, filler, hold);
+			ur->add_do_method(audio_stream_interactive, "add_transition", selected[i].x, selected[i].y, from, to, fade, beats, use_filler, filler, hold);
 		}
 	}
-	EditorUndoRedoManager::get_singleton()->add_undo_property(audio_stream_interactive, "_transitions", audio_stream_interactive->get("_transitions"));
-	EditorUndoRedoManager::get_singleton()->add_do_method(this, "_update_transitions");
-	EditorUndoRedoManager::get_singleton()->add_undo_method(this, "_update_transitions");
-	EditorUndoRedoManager::get_singleton()->commit_action();
+	ur->add_undo_property(audio_stream_interactive, "_transitions", audio_stream_interactive->get("_transitions"));
+	ur->add_do_method(this, "_update_transitions");
+	ur->add_undo_method(this, "_update_transitions");
+	ur->commit_action();
 }
 
 void AudioStreamInteractiveTransitionEditor::_update_selection() {
@@ -98,12 +101,12 @@ void AudioStreamInteractiveTransitionEditor::_update_selection() {
 	Vector2i editing;
 	int editing_order = -1;
 	for (int i = 0; i <= clip_count; i++) {
+		TreeItem *row = rows[i];
 		for (int j = 0; j <= clip_count; j++) {
-			if (rows[i]->is_selected(j)) {
-				Vector2i meta = rows[i]->get_metadata(j);
-				if (selection_order.has(meta)) {
-					int order = selection_order[meta];
-					if (order > editing_order) {
+			if (row->is_selected(j)) {
+				Vector2i meta = row->get_metadata(j);
+				if (const int *order = selection_order.getptr(meta)) {
+					if (*order > editing_order) {
 						editing = meta;
 					}
 				}
@@ -112,15 +115,16 @@ void AudioStreamInteractiveTransitionEditor::_update_selection() {
 		}
 	}
 
-	transition_enabled->set_disabled(selected.is_empty());
-	transition_from->set_disabled(selected.is_empty());
-	transition_to->set_disabled(selected.is_empty());
-	fade_mode->set_disabled(selected.is_empty());
-	fade_beats->set_editable(!selected.is_empty());
-	filler_clip->set_disabled(selected.is_empty());
-	hold_previous->set_disabled(selected.is_empty());
+	const bool is_empty = selected.is_empty();
+	transition_enabled->set_disabled(is_empty);
+	transition_from->set_disabled(is_empty);
+	transition_to->set_disabled(is_empty);
+	fade_mode->set_disabled(is_empty);
+	fade_beats->set_editable(!is_empty);
+	filler_clip->set_disabled(is_empty);
+	hold_previous->set_disabled(is_empty);
 
-	if (selected.is_empty()) {
+	if (is_empty) {
 		return;
 	}
 
@@ -177,45 +181,61 @@ void AudioStreamInteractiveTransitionEditor::_update_transitions() {
 		get_editor_theme_icon(SNAME("FadeCross")),
 		get_editor_theme_icon(SNAME("AutoPlay"))
 	};
+	const String tooltip_any_to_fmt = TTR(U"Using any clip → %s.");
+	const String tooltip_from_any_fmt = TTR(U"Using %s → Any clip.");
+	const String tooltip_all_any = TTR(U"Using all clips → Any clip.");
+	const String tooltip_none = TTR("No transition available.");
+	const String tr_immediate = TTR("Immediate");
+	const String tr_next_beat = TTR("Next Beat");
+	const String tr_next_bar = TTR("Next Bar");
+	const String tr_clip_end = TTR("Clip End");
+	const String tr_same = TTR("Same", "Transition Time Position");
+	const String tr_start = TTR("Start", "Transition Time Position");
+	const String tr_prev = TTR("Prev", "Transition Time Position");
+	const bool has_any_any = audio_stream_interactive->has_transition(AudioStreamInteractive::CLIP_ANY, AudioStreamInteractive::CLIP_ANY);
 	for (int i = 0; i <= clip_count; i++) {
 		for (int j = 0; j <= clip_count; j++) {
 			int from = i == clip_count ? AudioStreamInteractive::CLIP_ANY : i;
 			int to = j == clip_count ? AudioStreamInteractive::CLIP_ANY : j;
 
 			bool exists = audio_stream_interactive->has_transition(from, to);
+			bool has_transition = exists;
 			String tooltip;
 			Ref<Texture> icon;
 			if (!exists) {
 				if (audio_stream_interactive->has_transition(AudioStreamInteractive::CLIP_ANY, to)) {
 					from = AudioStreamInteractive::CLIP_ANY;
-					tooltip = vformat(TTR(U"Using any clip → %s."), audio_stream_interactive->get_clip_name(to));
+					tooltip = vformat(tooltip_any_to_fmt, audio_stream_interactive->get_clip_name(to));
+					has_transition = true;
 				} else if (audio_stream_interactive->has_transition(from, AudioStreamInteractive::CLIP_ANY)) {
 					to = AudioStreamInteractive::CLIP_ANY;
-					tooltip = vformat(TTR(U"Using %s → Any clip."), audio_stream_interactive->get_clip_name(from));
-				} else if (audio_stream_interactive->has_transition(AudioStreamInteractive::CLIP_ANY, AudioStreamInteractive::CLIP_ANY)) {
+					tooltip = vformat(tooltip_from_any_fmt, audio_stream_interactive->get_clip_name(from));
+					has_transition = true;
+				} else if (has_any_any) {
 					from = to = AudioStreamInteractive::CLIP_ANY;
-					tooltip = TTR(U"Using all clips → Any clip.");
+					tooltip = tooltip_all_any;
+					has_transition = true;
 				} else {
-					tooltip = TTR("No transition available.");
+					tooltip = tooltip_none;
 				}
 			}
 
 			String from_time;
 			String to_time;
-			if (audio_stream_interactive->has_transition(from, to)) {
+			if (has_transition) {
 				icon = fade_icons[audio_stream_interactive->get_transition_fade_mode(from, to)];
 				switch (audio_stream_interactive->get_transition_from_time(from, to)) {
 					case AudioStreamInteractive::TRANSITION_FROM_TIME_IMMEDIATE: {
-						from_time = TTR("Immediate");
+						from_time = tr_immediate;
 					} break;
 					case AudioStreamInteractive::TRANSITION_FROM_TIME_NEXT_BEAT: {
-						from_time = TTR("Next Beat");
+						from_time = tr_next_beat;
 					} break;
 					case AudioStreamInteractive::TRANSITION_FROM_TIME_NEXT_BAR: {
-						from_time = TTR("Next Bar");
+						from_time = tr_next_bar;
 					} break;
 					case AudioStreamInteractive::TRANSITION_FROM_TIME_END: {
-						from_time = TTR("Clip End");
+						from_time = tr_clip_end;
 					} break;
 					default: {
 					}
@@ -223,28 +243,29 @@ void AudioStreamInteractiveTransitionEditor::_update_transitions() {
 
 				switch (audio_stream_interactive->get_transition_to_time(from, to)) {
 					case AudioStreamInteractive::TRANSITION_TO_TIME_SAME_POSITION: {
-						to_time = TTR("Same", "Transition Time Position");
+						to_time = tr_same;
 					} break;
 					case AudioStreamInteractive::TRANSITION_TO_TIME_START: {
-						to_time = TTR("Start", "Transition Time Position");
+						to_time = tr_start;
 					} break;
 					case AudioStreamInteractive::TRANSITION_TO_TIME_PREVIOUS_POSITION: {
-						to_time = TTR("Prev", "Transition Time Position");
+						to_time = tr_prev;
 					} break;
 					default: {
 					}
 				}
 			}
 
-			rows[j]->set_icon(i, icon);
-			rows[j]->set_text(i, to_time.is_empty() ? from_time : vformat(U"%s ⮕ %s", from_time, to_time));
-			rows[j]->set_tooltip_text(i, tooltip);
+			TreeItem *row = rows[j];
+			row->set_icon(i, icon);
+			row->set_text(i, to_time.is_empty() ? from_time : vformat(U"%s ⮕ %s", from_time, to_time));
+			row->set_tooltip_text(i, tooltip);
 			if (exists) {
-				rows[j]->set_custom_color(i, font_color);
-				rows[j]->set_icon_modulate(i, Color(1, 1, 1, 1));
+				row->set_custom_color(i, font_color);
+				row->set_icon_modulate(i, Color(1, 1, 1, 1));
 			} else {
-				rows[j]->set_custom_color(i, font_color_default);
-				rows[j]->set_icon_modulate(i, Color(1, 1, 1, 0.5));
+				row->set_custom_color(i, font_color_default);
+				row->set_icon_modulate(i, Color(1, 1, 1, 0.5));
 			}
 		}
 	}
@@ -281,6 +302,7 @@ void AudioStreamInteractiveTransitionEditor::edit(Object *p_obj) {
 	int max_w = 0;
 
 	updating = true;
+	rows.reserve(clip_count + 1);
 	for (int i = 0; i <= clip_count; i++) {
 		int cell_index = i;
 		int clip_i = i == clip_count ? AudioStreamInteractive::CLIP_ANY : i;

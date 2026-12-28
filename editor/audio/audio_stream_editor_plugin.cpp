@@ -30,7 +30,12 @@
 
 #include "audio_stream_editor_plugin.h"
 
+#include "core/error/error_macros.h"
+#include "core/input/input_event.h"
+#include "core/math/vector2.h"
 #include "core/object/callable_mp.h"
+#include "core/object/object.h"
+#include "core/string/string_name.h"
 #include "editor/audio/audio_stream_preview.h"
 #include "editor/editor_string_names.h"
 #include "editor/settings/editor_settings.h"
@@ -92,17 +97,20 @@ void AudioStreamEditor::_draw_preview() {
 	float preview_len = preview->get_length();
 
 	Vector<Vector2> points;
-	points.resize(width * 2);
+	ERR_FAIL_COND(points.resize(width * 2) != OK);
+	Vector2 *points_ptr = points.ptrw();
 
+	const float step = preview_len / size.width;
+	const real_t rect_y = rect.position.y;
+	const real_t rect_h = rect.size.y;
 	for (int i = 0; i < width; i++) {
-		float ofs = i * preview_len / size.width;
-		float ofs_n = (i + 1) * preview_len / size.width;
+		float ofs = i * step;
+		float ofs_n = (i + 1) * step;
 		float max = preview->get_max(ofs, ofs_n) * 0.5 + 0.5;
 		float min = preview->get_min(ofs, ofs_n) * 0.5 + 0.5;
 
-		int idx = i;
-		points.write[idx * 2 + 0] = Vector2(i + 1, rect.position.y + min * rect.size.y);
-		points.write[idx * 2 + 1] = Vector2(i + 1, rect.position.y + max * rect.size.y);
+		points_ptr[i * 2 + 0] = Vector2(i + 1, rect_y + min * rect_h);
+		points_ptr[i * 2 + 1] = Vector2(i + 1, rect_y + max * rect_h);
 	}
 
 	Vector<Color> colors = { get_theme_color(SNAME("contrast_color_2"), EditorStringName(Editor)) };
@@ -181,25 +189,24 @@ void AudioStreamEditor::_draw_indicator() {
 }
 
 void AudioStreamEditor::_on_input_indicator(Ref<InputEvent> p_event) {
-	const Ref<InputEventMouseButton> mb = p_event;
-	if (mb.is_valid() && mb->get_button_index() == MouseButton::LEFT) {
-		if (mb->is_pressed()) {
-			_seek_to(mb->get_position().x);
+	if (const InputEventMouseButton *mb = Object::cast_to<InputEventMouseButton>(p_event.ptr())) {
+		if (mb->get_button_index() == MouseButton::LEFT) {
+			if (mb->is_pressed()) {
+				_seek_to(mb->get_position().x);
+			}
+			_dragging = mb->is_pressed();
 		}
-		_dragging = mb->is_pressed();
-	}
-
-	const Ref<InputEventMouseMotion> mm = p_event;
-	if (mm.is_valid()) {
-		if (_dragging) {
+	} else if (_dragging) {
+		if (const InputEventMouseMotion *mm = Object::cast_to<InputEventMouseMotion>(p_event.ptr())) {
 			_seek_to(mm->get_position().x);
 		}
 	}
 }
 
 void AudioStreamEditor::_seek_to(real_t p_x) {
-	_current = p_x / _preview->get_rect().size.x * stream->get_length();
-	_current = CLAMP(_current, 0, stream->get_length());
+	const double length = stream->get_length();
+	_current = p_x / _preview->get_rect().size.x * length;
+	_current = CLAMP(_current, 0.0, length);
 	_player->seek(_current);
 	_indicator->queue_redraw();
 }
@@ -253,7 +260,7 @@ AudioStreamEditor::AudioStreamEditor() {
 	_preview->add_child(_indicator);
 
 	HBoxContainer *hbox = memnew(HBoxContainer);
-	hbox->add_theme_constant_override("separation", 0);
+	hbox->add_theme_constant_override(SNAME("separation"), 0);
 	vbox->add_child(hbox);
 
 	_play_button = memnew(Button);

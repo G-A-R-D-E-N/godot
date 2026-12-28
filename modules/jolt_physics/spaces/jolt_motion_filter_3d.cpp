@@ -85,7 +85,8 @@ bool JoltMotionFilter3D::ShouldCollideLocked(const JPH::Body &p_jolt_body) const
 	}
 
 	const JoltObject3D *object = reinterpret_cast<const JoltObject3D *>(p_jolt_body.GetUserData());
-	if (excluded_objects.has(object->get_instance_id()) || excluded_bodies.has(object->get_rid())) {
+	if ((!excluded_objects.is_empty() && excluded_objects.has(object->get_instance_id())) ||
+			(!excluded_bodies.is_empty() && excluded_bodies.has(object->get_rid()))) {
 		return false;
 	}
 

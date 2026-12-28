@@ -97,15 +97,19 @@ void AudioDriverXAudio2::thread_func(void *p_udata) {
 			ad->stop_counting_ticks();
 			ad->unlock();
 
-			for (int i = 0; i < ad->buffer_size * ad->channels; i++) {
-				ad->samples_out[ad->current_buffer][i] = ad->samples_in[i] >> 16;
+			const int sample_count = ad->buffer_size * ad->channels;
+			const int32_t *in_ptr = ad->samples_in;
+			int16_t *out_ptr = ad->samples_out[ad->current_buffer];
+			for (int i = 0; i < sample_count; i++) {
+				out_ptr[i] = in_ptr[i] >> 16;
 			}
 
-			ad->xaudio_buffer[ad->current_buffer].Flags = 0;
-			ad->xaudio_buffer[ad->current_buffer].AudioBytes = ad->buffer_size * ad->channels * sizeof(int16_t);
-			ad->xaudio_buffer[ad->current_buffer].pAudioData = (const BYTE *)(ad->samples_out[ad->current_buffer]);
-			ad->xaudio_buffer[ad->current_buffer].PlayBegin = 0;
-			ad->source_voice->SubmitSourceBuffer(&(ad->xaudio_buffer[ad->current_buffer]));
+			XAUDIO2_BUFFER &buf = ad->xaudio_buffer[ad->current_buffer];
+			buf.Flags = 0;
+			buf.AudioBytes = sample_count * sizeof(int16_t);
+			buf.pAudioData = (const BYTE *)out_ptr;
+			buf.PlayBegin = 0;
+			ad->source_voice->SubmitSourceBuffer(&buf);
 
 			ad->current_buffer = (ad->current_buffer + 1) % AUDIO_BUFFERS;
 

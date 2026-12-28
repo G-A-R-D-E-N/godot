@@ -48,12 +48,14 @@ void AtlasMergingDialog::_generate_merged(const Vector<Ref<TileSetAtlasSource>> 
 	merged.instantiate();
 	merged_mapping.clear();
 
-	if (p_atlas_sources.size() >= 2) {
+	const int source_count = p_atlas_sources.size();
+	if (source_count >= 2) {
 		Ref<Image> output_image = Image::create_empty(1, 1, false, Image::FORMAT_RGBA8);
+		merged_mapping.reserve(source_count);
 
 		// Compute the new texture region size.
 		Vector2i new_texture_region_size;
-		for (int source_index = 0; source_index < p_atlas_sources.size(); source_index++) {
+		for (int source_index = 0; source_index < source_count; source_index++) {
 			const Ref<TileSetAtlasSource> &atlas_source = p_atlas_sources[source_index];
 			new_texture_region_size = new_texture_region_size.max(atlas_source->get_texture_region_size());
 		}
@@ -61,7 +63,7 @@ void AtlasMergingDialog::_generate_merged(const Vector<Ref<TileSetAtlasSource>> 
 		// Generate the new texture.
 		Vector2i atlas_offset;
 		int line_height = 0;
-		for (int source_index = 0; source_index < p_atlas_sources.size(); source_index++) {
+		for (int source_index = 0; source_index < source_count; source_index++) {
 			const Ref<TileSetAtlasSource> &atlas_source = p_atlas_sources[source_index];
 			Ref<Image> input_image = atlas_source->get_texture()->get_image();
 			if (input_image->get_format() != Image::FORMAT_RGBA8) {
@@ -72,20 +74,25 @@ void AtlasMergingDialog::_generate_merged(const Vector<Ref<TileSetAtlasSource>> 
 			// Layout the tiles.
 			Vector2i atlas_size;
 
-			for (int tile_index = 0; tile_index < atlas_source->get_tiles_count(); tile_index++) {
+			const int tiles_count = atlas_source->get_tiles_count();
+			for (int tile_index = 0; tile_index < tiles_count; tile_index++) {
 				Vector2i tile_id = atlas_source->get_tile_id(tile_index);
-				atlas_size = atlas_size.max(tile_id + atlas_source->get_tile_size_in_atlas(tile_id));
+				const Vector2i size_in_atlas = atlas_source->get_tile_size_in_atlas(tile_id);
+				atlas_size = atlas_size.max(tile_id + size_in_atlas);
 
-				Rect2i new_tile_rect_in_atlas = Rect2i(atlas_offset + tile_id, atlas_source->get_tile_size_in_atlas(tile_id));
+				Rect2i new_tile_rect_in_atlas = Rect2i(atlas_offset + tile_id, size_in_atlas);
 
 				int columns = atlas_source->get_tile_animation_columns(tile_id);
 				Vector2i anim_separation = atlas_source->get_tile_animation_separation(tile_id);
-				Vector2i size_in_atlas = atlas_source->get_tile_size_in_atlas(tile_id);
+				const Vector2i tile_pixel_size = size_in_atlas * new_texture_region_size;
+				const Vector2i base_position = new_tile_rect_in_atlas.position * new_texture_region_size;
+				const Vector2i frame_stride = size_in_atlas + anim_separation;
 
 				// Copy the texture.
-				for (int frame = 0; frame < atlas_source->get_tile_animation_frames_count(tile_id); frame++) {
+				const int frames_count = atlas_source->get_tile_animation_frames_count(tile_id);
+				for (int frame = 0; frame < frames_count; frame++) {
 					Rect2i src_rect = atlas_source->get_tile_texture_region(tile_id, frame);
-					Vector2i new_position = new_tile_rect_in_atlas.position * new_texture_region_size;
+					Vector2i new_position = base_position;
 
 					if (frame > 0) {
 						Vector2i frame_coords;
@@ -95,10 +102,10 @@ void AtlasMergingDialog::_generate_merged(const Vector<Ref<TileSetAtlasSource>> 
 							// row of columns can be made( `frame` / `column` ).
 							// These two steps combined convert a 1D index(`frame`) into a
 							// 2D coordinate(`frame_coords`).
-							frame_coords = new_tile_rect_in_atlas.position + (size_in_atlas + anim_separation) * Vector2i(frame % columns, frame / columns);
+							frame_coords = new_tile_rect_in_atlas.position + frame_stride * Vector2i(frame % columns, frame / columns);
 						} else {
 							// Godot lays frames out horizontally(`Vector2i(frame,0)`) if columns are set to 0.
-							frame_coords = new_tile_rect_in_atlas.position + (size_in_atlas + anim_separation) * Vector2i(frame, 0);
+							frame_coords = new_tile_rect_in_atlas.position + frame_stride * Vector2i(frame, 0);
 						}
 						// Enlarge the atlas offset if new frame_coords fall outside its current dimensions.
 						atlas_size.x = MAX(frame_coords.x + 1, atlas_size.x);
@@ -106,10 +113,13 @@ void AtlasMergingDialog::_generate_merged(const Vector<Ref<TileSetAtlasSource>> 
 
 						new_position = frame_coords * new_texture_region_size;
 					}
-					Rect2 dst_rect_wide = Rect2i(new_position, new_tile_rect_in_atlas.size * new_texture_region_size);
+					Rect2 dst_rect_wide = Rect2i(new_position, tile_pixel_size);
+					const Vector2 dst_end = dst_rect_wide.get_end();
+					const int out_w = output_image->get_width();
+					const int out_h = output_image->get_height();
 					// Enlarge image if the destination boundary falls outside its current dimensions.
-					if (dst_rect_wide.get_end().x > output_image->get_width() || dst_rect_wide.get_end().y > output_image->get_height()) {
-						output_image->crop(MAX(dst_rect_wide.get_end().x, output_image->get_width()), MAX(dst_rect_wide.get_end().y, output_image->get_height()));
+					if (dst_end.x > out_w || dst_end.y > out_h) {
+						output_image->crop(MAX(dst_end.x, out_w), MAX(dst_end.y, out_h));
 					}
 					output_image->blit_rect(input_image, src_rect, dst_rect_wide.get_center() - src_rect.size / 2);
 				}
@@ -133,11 +143,13 @@ void AtlasMergingDialog::_generate_merged(const Vector<Ref<TileSetAtlasSource>> 
 		merged->set_texture_region_size(new_texture_region_size);
 
 		// Copy the tiles to the merged TileSetAtlasSource.
-		for (int source_index = 0; source_index < p_atlas_sources.size(); source_index++) {
+		const StringName tile_data_class("TileData");
+		for (int source_index = 0; source_index < source_count; source_index++) {
 			const Ref<TileSetAtlasSource> &atlas_source = p_atlas_sources[source_index];
-			for (KeyValue<Vector2i, Vector2i> tile_mapping : merged_mapping[source_index]) {
+			for (const KeyValue<Vector2i, Vector2i> &tile_mapping : merged_mapping[source_index]) {
 				// Create tiles and alternatives, then copy their properties.
-				for (int alternative_index = 0; alternative_index < atlas_source->get_alternative_tiles_count(tile_mapping.key); alternative_index++) {
+				const int alt_count = atlas_source->get_alternative_tiles_count(tile_mapping.key);
+				for (int alternative_index = 0; alternative_index < alt_count; alternative_index++) {
 					int alternative_id = atlas_source->get_alternative_tile_id(tile_mapping.key, alternative_index);
 					int changed_id = -1;
 					if (alternative_id == 0) {
@@ -177,7 +189,7 @@ void AtlasMergingDialog::_generate_merged(const Vector<Ref<TileSetAtlasSource>> 
 					src_tile_data->get_property_list(&properties);
 
 					TileData *dst_tile_data = merged->get_tile_data(tile_mapping.value, changed_id == -1 ? alternative_id : changed_id);
-					for (PropertyInfo property : properties) {
+					for (const PropertyInfo &property : properties) {
 						// Only copy over properties that are used for storage.
 						if (!(property.usage & PROPERTY_USAGE_STORAGE)) {
 							continue;
@@ -185,7 +197,7 @@ void AtlasMergingDialog::_generate_merged(const Vector<Ref<TileSetAtlasSource>> 
 
 						// Only copy over properties that are not default.
 						Variant value = src_tile_data->get(property.name);
-						Variant default_value = ClassDB::class_get_default_property_value("TileData", property.name);
+						Variant default_value = ClassDB::class_get_default_property_value(tile_data_class, property.name);
 						if (default_value.get_type() != Variant::NIL && bool(Variant::evaluate(Variant::OP_EQUAL, value, default_value))) {
 							continue;
 						}
@@ -211,6 +223,7 @@ void AtlasMergingDialog::_update_texture() {
 	Vector<int> selected = atlas_merging_atlases_list->get_selected_items();
 	if (selected.size() >= 2) {
 		Vector<Ref<TileSetAtlasSource>> to_merge;
+		to_merge.reserve(selected.size());
 		for (int i = 0; i < selected.size(); i++) {
 			int source_id = atlas_merging_atlases_list->get_item_metadata(selected[i]);
 			to_merge.push_back(tile_set->get_source(source_id));
@@ -258,7 +271,8 @@ void AtlasMergingDialog::_merge_confirmed(const String &p_path) {
 			undo_redo->add_undo_method(*tile_set, "add_source", tas, source_id);
 
 			// Add the tile proxies.
-			for (int tile_index = 0; tile_index < tas->get_tiles_count(); tile_index++) {
+			const int tiles_count = tas->get_tiles_count();
+			for (int tile_index = 0; tile_index < tiles_count; tile_index++) {
 				Vector2i tile_id = tas->get_tile_id(tile_index);
 				undo_redo->add_do_method(*tile_set, "set_coords_level_tile_proxy", source_id, tile_id, next_id, merged_mapping[i][tile_id]);
 				if (tile_set->has_coords_level_tile_proxy(source_id, tile_id)) {
@@ -328,13 +342,15 @@ void AtlasMergingDialog::update_tile_set(Ref<TileSet> p_tile_set) {
 	tile_set = p_tile_set;
 
 	atlas_merging_atlases_list->clear();
-	for (int i = 0; i < p_tile_set->get_source_count(); i++) {
+	const int source_count = p_tile_set->get_source_count();
+	const String item_fmt = TTR("%s (ID: %d)");
+	for (int i = 0; i < source_count; i++) {
 		int source_id = p_tile_set->get_source_id(i);
 		Ref<TileSetAtlasSource> atlas_source = p_tile_set->get_source(source_id);
 		if (atlas_source.is_valid()) {
 			Ref<Texture2D> texture = atlas_source->get_texture();
 			if (texture.is_valid()) {
-				String item_text = vformat(TTR("%s (ID: %d)"), texture->get_path().get_file(), source_id);
+				String item_text = vformat(item_fmt, texture->get_path().get_file(), source_id);
 				atlas_merging_atlases_list->add_item(item_text, texture);
 				atlas_merging_atlases_list->set_item_metadata(-1, source_id);
 			}

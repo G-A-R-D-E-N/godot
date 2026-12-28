@@ -51,10 +51,9 @@ bool MovieWriterPNGWAV::handles_file(const String &p_path) const {
 
 String MovieWriterPNGWAV::zeros_str(uint32_t p_index) {
 	char zeros[MAX_TRAILING_ZEROS + 1];
-	for (uint32_t i = 0; i < MAX_TRAILING_ZEROS; i++) {
-		uint32_t idx = MAX_TRAILING_ZEROS - i - 1;
-		uint32_t digit = (p_index / uint32_t(Math::pow(double(10), double(idx)))) % 10;
-		zeros[i] = '0' + digit;
+	for (int i = MAX_TRAILING_ZEROS - 1; i >= 0; i--) {
+		zeros[i] = '0' + (p_index % 10);
+		p_index /= 10;
 	}
 	zeros[MAX_TRAILING_ZEROS] = 0;
 	return zeros;
@@ -147,6 +146,7 @@ Error MovieWriterPNGWAV::write_frame(const Ref<Image> &p_image, const int32_t *p
 	Vector<uint8_t> png_buffer = p_image->_save_png_to_buffer(true);
 
 	Ref<FileAccess> fi = FileAccess::open(base_path + zeros_str(frame_count) + ".png", FileAccess::WRITE);
+	ERR_FAIL_COND_V(fi.is_null(), ERR_CANT_OPEN);
 	fi->store_buffer(png_buffer.ptr(), png_buffer.size());
 	f_wav->store_buffer((const uint8_t *)p_audio_data, audio_block_size);
 
@@ -156,13 +156,14 @@ Error MovieWriterPNGWAV::write_frame(const Ref<Image> &p_image, const int32_t *p
 }
 
 void MovieWriterPNGWAV::write_end() {
-	if (f_wav.is_valid()) {
+	FileAccess *wav = f_wav.ptr();
+	if (wav != nullptr) {
 		uint32_t total_size = 4 /* WAVE */ + 8 /* fmt+size */ + 16 /* format */ + 8 /* data+size */;
-		uint32_t datasize = f_wav->get_position() - wav_data_size_pos;
-		f_wav->seek(4);
-		f_wav->store_32(total_size + datasize);
-		f_wav->seek(0x28);
-		f_wav->store_32(datasize);
+		uint32_t datasize = wav->get_position() - wav_data_size_pos;
+		wav->seek(4);
+		wav->store_32(total_size + datasize);
+		wav->seek(0x28);
+		wav->store_32(datasize);
 	}
 }
 

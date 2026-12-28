@@ -30,21 +30,25 @@
 
 #include "margin_container_editor_plugin.h"
 
+#include "core/math/math_defs.h"
+#include "core/math/vector2.h"
 #include "core/object/callable_mp.h"
+#include "core/string/string_name.h"
 #include "editor/scene/canvas_item_editor_plugin.h"
 #include "editor/themes/editor_scale.h"
 
 void MarginContainerEditorPlugin::edit(Object *p_object) {
+	CanvasItemEditor *cie = CanvasItemEditor::get_singleton();
 	if (margin_container) {
-		margin_container->disconnect(SNAME("draw"), callable_mp(CanvasItemEditor::get_singleton(), &CanvasItemEditor::update_viewport));
+		margin_container->disconnect(SNAME("draw"), callable_mp(cie, &CanvasItemEditor::update_viewport));
 	}
 
 	margin_container = Object::cast_to<MarginContainer>(p_object);
 
 	if (margin_container) {
-		margin_container->connect(SNAME("draw"), callable_mp(CanvasItemEditor::get_singleton(), &CanvasItemEditor::update_viewport));
+		margin_container->connect(SNAME("draw"), callable_mp(cie, &CanvasItemEditor::update_viewport));
 	}
-	CanvasItemEditor::get_singleton()->update_viewport();
+	cie->update_viewport();
 }
 
 bool MarginContainerEditorPlugin::handles(Object *p_object) const {
@@ -71,25 +75,18 @@ void MarginContainerEditorPlugin::forward_canvas_draw_over_viewport(Control *p_v
 	int margin_right = margin_container->get_margin_size(SIDE_RIGHT);
 	int margin_bottom = margin_container->get_margin_size(SIDE_BOTTOM);
 
-	Vector2 p1, p2;
+	const real_t left = rect.position.x + margin_left;
+	const real_t top = rect.position.y + margin_top;
+	const real_t right = rect.position.x + (rect.size.x - margin_right);
+	const real_t bottom = rect.position.y + (rect.size.y - margin_bottom);
 
-	// Calculate left margin line.
-	p1 = xform.xform(rect.position + Vector2(margin_left, margin_top));
-	p2 = xform.xform(rect.position + Vector2(margin_left, rect.size.y - margin_bottom));
-	p_viewport_control->draw_line(p1, p2, border_color, border_width);
+	const Vector2 tl = xform.xform(Vector2(left, top));
+	const Vector2 tr = xform.xform(Vector2(right, top));
+	const Vector2 br = xform.xform(Vector2(right, bottom));
+	const Vector2 bl = xform.xform(Vector2(left, bottom));
 
-	// Calculate top margin line.
-	p1 = xform.xform(rect.position + Vector2(margin_left, margin_top));
-	p2 = xform.xform(rect.position + Vector2(rect.size.x - margin_right, margin_top));
-	p_viewport_control->draw_line(p1, p2, border_color, border_width);
-
-	// Calculate right margin line.
-	p1 = xform.xform(rect.position + Vector2(rect.size.x - margin_right, margin_top));
-	p2 = xform.xform(rect.position + Vector2(rect.size.x - margin_right, rect.size.y - margin_bottom));
-	p_viewport_control->draw_line(p1, p2, border_color, border_width);
-
-	// Calculate bottom margin line.
-	p1 = xform.xform(rect.position + Vector2(margin_left, rect.size.y - margin_bottom));
-	p2 = xform.xform(rect.position + Vector2(rect.size.x - margin_right, rect.size.y - margin_bottom));
-	p_viewport_control->draw_line(p1, p2, border_color, border_width);
+	p_viewport_control->draw_line(tl, bl, border_color, border_width);
+	p_viewport_control->draw_line(tl, tr, border_color, border_width);
+	p_viewport_control->draw_line(tr, br, border_color, border_width);
+	p_viewport_control->draw_line(bl, br, border_color, border_width);
 }

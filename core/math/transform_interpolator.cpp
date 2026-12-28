@@ -76,7 +76,7 @@ void TransformInterpolator::interpolate_basis_via_method(const Basis &p_prev, co
 }
 
 Quaternion TransformInterpolator::_basis_to_quat_unchecked(const Basis &p_basis) {
-	Basis m = p_basis;
+	const Basis &m = p_basis;
 	real_t trace = m.rows[0][0] + m.rows[1][1] + m.rows[2][2];
 	real_t temp[4];
 
@@ -108,24 +108,18 @@ Quaternion TransformInterpolator::_basis_to_quat_unchecked(const Basis &p_basis)
 }
 
 Quaternion TransformInterpolator::_quat_slerp_unchecked(const Quaternion &p_from, const Quaternion &p_to, real_t p_fraction) {
-	Quaternion to1;
 	real_t omega, cosom, sinom, scale0, scale1;
 
 	// Calculate cosine.
 	cosom = p_from.dot(p_to);
 
 	// Adjust signs (if necessary)
+	Quaternion to1;
 	if (cosom < 0.0f) {
 		cosom = -cosom;
-		to1.x = -p_to.x;
-		to1.y = -p_to.y;
-		to1.z = -p_to.z;
-		to1.w = -p_to.w;
+		to1 = Quaternion(-p_to.x, -p_to.y, -p_to.z, -p_to.w);
 	} else {
-		to1.x = p_to.x;
-		to1.y = p_to.y;
-		to1.z = p_to.z;
-		to1.w = p_to.w;
+		to1 = p_to;
 	}
 
 	// Calculate coefficients.
@@ -185,13 +179,13 @@ void TransformInterpolator::interpolate_basis_linear(const Basis &p_prev, const 
 	// It turns out we need to guard against zero scale basis.
 	// This is kind of silly, as we should probably fix the bugs elsewhere in Godot that can't deal with
 	// zero scale, but until that time...
+	constexpr real_t smallest = 0.0001f;
+	constexpr real_t smallest_squared = smallest * smallest;
 	for (int n = 0; n < 3; n++) {
 		Vector3 &axis = r_result[n];
 
 		// Not ok, this could cause errors due to bugs elsewhere,
 		// so we will bodge set this to a small value.
-		const real_t smallest = 0.0001f;
-		const real_t smallest_squared = smallest * smallest;
 		if (axis.length_squared() < smallest_squared) {
 			// Setting a different component to the smallest
 			// helps prevent the situation where all the axes are pointing in the same direction,
@@ -259,22 +253,18 @@ TransformInterpolator::Method TransformInterpolator::_test_basis(Basis p_basis, 
 		}
 
 		// Normalize the basis.
-		Basis norm_basis = p_basis;
-
 		al.x = Math::sqrt(al.x);
 		al.y = Math::sqrt(al.y);
 		al.z = Math::sqrt(al.z);
 
-		norm_basis.set_column(0, norm_basis.get_column(0) / al.x);
-		norm_basis.set_column(1, norm_basis.get_column(1) / al.y);
-		norm_basis.set_column(2, norm_basis.get_column(2) / al.z);
+		p_basis.set_column(0, p_basis.get_column(0) / al.x);
+		p_basis.set_column(1, p_basis.get_column(1) / al.y);
+		p_basis.set_column(2, p_basis.get_column(2) / al.z);
 
 		// This doesn't appear necessary, as the later checks will catch it.
 		// if (!_basis_is_orthogonal_any_scale(norm_basis)) {
 		// return INTERP_LERP;
 		// }
-
-		p_basis = norm_basis;
 
 		// Orthonormalize not necessary as normal normalization(!) works if the
 		// axes are orthonormal.

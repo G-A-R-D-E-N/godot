@@ -31,6 +31,7 @@
 #include "shader_editor_plugin.h"
 
 #include "core/object/callable_mp.h"
+#include "core/string/string_name.h"
 #include "core/variant/variant.h"
 #include "editor/docks/editor_dock.h"
 #include "editor/docks/editor_dock_manager.h"
@@ -71,8 +72,10 @@ void ShaderEditorPlugin::edit(Object *p_object) {
 		return;
 	}
 
-	if (Object::cast_to<Shader>(p_object) || Object::cast_to<ShaderInclude>(p_object)) {
-		shader_container->edit(Object::cast_to<Resource>(p_object), false);
+	if (Shader *shader = Object::cast_to<Shader>(p_object)) {
+		shader_container->edit(shader, false);
+	} else if (ShaderInclude *shader_inc = Object::cast_to<ShaderInclude>(p_object)) {
+		shader_container->edit(shader_inc, false);
 	}
 }
 
@@ -82,8 +85,9 @@ bool ShaderEditorPlugin::handles(Object *p_object) const {
 
 void ShaderEditorPlugin::set_window_layout(Ref<ConfigFile> p_layout) {
 #ifndef DISABLE_DEPRECATED
-	for (int i = 0; i < old_layout_keys.size(); i++) {
-		if (new_layout_keys[i] != "" && p_layout->has_section_key(config_section, old_layout_keys[i])) {
+	const int64_t key_count = old_layout_keys.size();
+	for (int64_t i = 0; i < key_count; i++) {
+		if (!new_layout_keys[i].is_empty() && p_layout->has_section_key(config_section, old_layout_keys[i])) {
 			p_layout->set_value(config_section, new_layout_keys[i], p_layout->get_value(config_section, old_layout_keys[i]));
 		}
 	}
@@ -96,7 +100,8 @@ void ShaderEditorPlugin::set_window_layout(Ref<ConfigFile> p_layout) {
 
 void ShaderEditorPlugin::get_window_layout(Ref<ConfigFile> p_layout) {
 #ifndef DISABLE_DEPRECATED
-	for (int i = 0; i < old_layout_keys.size(); i++) {
+	const int64_t key_count = old_layout_keys.size();
+	for (int64_t i = 0; i < key_count; i++) {
 		if (p_layout->has_section_key(config_section, old_layout_keys[i])) {
 			p_layout->erase_section_key(config_section, old_layout_keys[i]);
 		}
@@ -114,24 +119,23 @@ String ShaderEditorPlugin::get_unsaved_status(const String &p_for_scene) const {
 
 	PackedStringArray message;
 	if (!p_for_scene.is_empty()) {
-		PackedStringArray unsaved_built_in_scripts;
-
 		const String scene_file = p_for_scene.get_file();
 		for (const String &E : unsaved_scripts) {
 			if (!E.is_resource_file() && E.contains(scene_file)) {
-				unsaved_built_in_scripts.append(E);
+				if (message.is_empty()) {
+					message.push_back(TTR("There are unsaved changes in the following built-in resource(s)"));
+				}
+				message.push_back(E);
 			}
 		}
 
-		if (unsaved_built_in_scripts.is_empty()) {
+		if (message.is_empty()) {
 			return String();
-		} else {
-			message.push_back(TTR("There are unsaved changes in the following built-in resource(s)"));
-			message.append_array(unsaved_built_in_scripts);
-			return String("\n").join(message);
 		}
+		return String("\n").join(message);
 	}
 
+	message.reserve(unsaved_scripts.size() + 1);
 	message.push_back(TTR("Save changes to the following file(s) before quitting?"));
 	message.append_array(unsaved_scripts);
 	return String("\n").join(message);
@@ -166,7 +170,7 @@ ShaderEditorPlugin::ShaderEditorPlugin() {
 	shader_container->set_handled_resource_types({ "Shader", "VisualShader", "ShaderInclude" });
 
 	shader_dock->add_child(shader_container);
-	shader_dock->connect("_focused", callable_mp(shader_container, &DocumentEditorContainer::focus_active_editor));
+	shader_dock->connect(SNAME("_focused"), callable_mp(shader_container, &DocumentEditorContainer::focus_active_editor));
 }
 
 ShaderEditorPlugin::~ShaderEditorPlugin() {

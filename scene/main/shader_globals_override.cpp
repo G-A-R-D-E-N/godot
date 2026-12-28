@@ -208,15 +208,14 @@ void ShaderGlobalsOverride::_get_property_list(List<PropertyInfo> *p_list) const
 			} break;
 		}
 
-		if (!overrides.has(variables[i])) {
-			Override o;
-			o.in_use = false;
-			Callable::CallError ce;
-			Variant::construct(pinfo.type, o.override, nullptr, 0, ce);
-			overrides[variables[i]] = o;
-		}
-
 		Override *o = overrides.getptr(variables[i]);
+		if (!o) {
+			Override ov;
+			ov.in_use = false;
+			Callable::CallError ce;
+			Variant::construct(pinfo.type, ov.override, nullptr, 0, ce);
+			o = &overrides.insert(variables[i], ov)->value;
+		}
 		if (o->in_use && o->override.get_type() != Variant::NIL) {
 			pinfo.usage |= PROPERTY_USAGE_CHECKED;
 			pinfo.usage |= PROPERTY_USAGE_STORAGE;

@@ -69,8 +69,11 @@ String SignalAwaiterCallable::get_as_text() const {
 	if (base) {
 		String class_name = base->get_class();
 		Ref<Script> script = base->get_script();
-		if (script.is_valid() && script->get_path().is_resource_file()) {
-			class_name += "(" + script->get_path().get_file() + ")";
+		if (script.is_valid()) {
+			const String script_path = script->get_path();
+			if (script_path.is_resource_file()) {
+				class_name += "(" + script_path.get_file() + ")";
+			}
 		}
 		return class_name + "::SignalAwaiterMiddleman::" + String(signal);
 	} else {
@@ -154,8 +157,11 @@ uint32_t EventSignalCallable::hash() const {
 String EventSignalCallable::get_as_text() const {
 	String class_name = owner->get_class();
 	Ref<Script> script = owner->get_script();
-	if (script.is_valid() && script->get_path().is_resource_file()) {
-		class_name += "(" + script->get_path().get_file() + ")";
+	if (script.is_valid()) {
+		const String script_path = script->get_path();
+		if (script_path.is_resource_file()) {
+			class_name += "(" + script_path.get_file() + ")";
+		}
 	}
 	return class_name + "::EventSignalMiddleman::" + String(event_signal_name);
 }

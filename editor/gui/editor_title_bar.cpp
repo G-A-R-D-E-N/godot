@@ -41,44 +41,47 @@ void EditorTitleBar::gui_input(const Ref<InputEvent> &p_event) {
 	}
 
 	Ref<InputEventMouseMotion> mm = p_event;
-	if (mm.is_valid() && moving) {
-		if (mm->get_button_mask().has_flag(MouseButtonMask::LEFT)) {
-			Window *w = Object::cast_to<Window>(get_viewport());
-			if (w) {
-				Point2 mouse = DisplayServer::get_singleton()->mouse_get_position();
-				w->set_position(mouse - click_pos);
+	if (mm.is_valid()) {
+		if (moving) {
+			if (mm->get_button_mask().has_flag(MouseButtonMask::LEFT)) {
+				Window *w = Object::cast_to<Window>(get_viewport());
+				if (w) {
+					Point2 mouse = DisplayServer::get_singleton()->mouse_get_position();
+					w->set_position(mouse - click_pos);
+				}
+			} else {
+				moving = false;
 			}
-		} else {
-			moving = false;
 		}
+		return;
 	}
 
 	Ref<InputEventMouseButton> mb = p_event;
-	if (mb.is_valid() && has_point(mb->get_position())) {
+	if (mb.is_valid() && mb->get_button_index() == MouseButton::LEFT && has_point(mb->get_position())) {
 		Window *w = Object::cast_to<Window>(get_viewport());
 		if (w) {
-			if (mb->get_button_index() == MouseButton::LEFT) {
-				if (mb->is_pressed()) {
-					if (DisplayServer::get_singleton()->has_feature(DisplayServerEnums::FEATURE_WINDOW_DRAG)) {
-						DisplayServer::get_singleton()->window_start_drag(w->get_window_id());
-					} else {
-						click_pos = DisplayServer::get_singleton()->mouse_get_position() - w->get_position();
-						moving = true;
-					}
+			DisplayServer *ds = DisplayServer::get_singleton();
+			if (mb->is_pressed()) {
+				if (ds->has_feature(DisplayServerEnums::FEATURE_WINDOW_DRAG)) {
+					ds->window_start_drag(w->get_window_id());
 				} else {
+					click_pos = ds->mouse_get_position() - w->get_position();
+					moving = true;
+				}
+				if (mb->is_double_click()) {
+					if (ds->window_maximize_on_title_dbl_click()) {
+						const Window::Mode mode = w->get_mode();
+						if (mode == Window::MODE_WINDOWED) {
+							w->set_mode(Window::MODE_MAXIMIZED);
+						} else if (mode == Window::MODE_MAXIMIZED) {
+							w->set_mode(Window::MODE_WINDOWED);
+						}
+					} else if (ds->window_minimize_on_title_dbl_click()) {
+						w->set_mode(Window::MODE_MINIMIZED);
+					}
 					moving = false;
 				}
-			}
-			if (mb->get_button_index() == MouseButton::LEFT && mb->is_double_click() && mb->is_pressed()) {
-				if (DisplayServer::get_singleton()->window_maximize_on_title_dbl_click()) {
-					if (w->get_mode() == Window::MODE_WINDOWED) {
-						w->set_mode(Window::MODE_MAXIMIZED);
-					} else if (w->get_mode() == Window::MODE_MAXIMIZED) {
-						w->set_mode(Window::MODE_WINDOWED);
-					}
-				} else if (DisplayServer::get_singleton()->window_minimize_on_title_dbl_click()) {
-					w->set_mode(Window::MODE_MINIMIZED);
-				}
+			} else {
 				moving = false;
 			}
 		}
@@ -151,19 +154,22 @@ void EditorTitleBar::_notification(int p_what) {
 			if (base && prev && next) {
 				Size2i title_size = get_size();
 				int center = title_size.x / 2;
-				int width = MIN(center - prev->get_position().x, next->get_position().x + next->get_size().x - center) * 1.9;
+				const real_t prev_x = prev->get_position().x;
+				const real_t next_right = next->get_position().x + next->get_size().x;
+				int width = MIN(center - prev_x, next_right - center) * 1.9;
 				width = MAX(width, base->get_combined_minimum_size().x);
 				base->set_custom_maximum_size(Size2i(width, title_size.y));
 				Size2i c_size = base->get_bound_desired_size();
 
-				int min_offset = prev->get_position().x + prev->get_combined_minimum_size().x;
-				int max_offset = next->get_position().x + next->get_size().x - next->get_combined_minimum_size().x - c_size.x;
+				int min_offset = prev_x + prev->get_combined_minimum_size().x;
+				int max_offset = next_right - next->get_combined_minimum_size().x - c_size.x;
 
 				int offset = (title_size.width - c_size.width) / 2;
 				offset = CLAMP(offset, min_offset, max_offset);
+				const int c_end = offset + c_size.width;
 
-				fit_child_in_rect(prev, Rect2i(prev->get_position().x, 0, offset - prev->get_position().x, title_size.height));
-				fit_child_in_rect(next, Rect2i(offset + c_size.width, 0, next->get_position().x + next->get_size().x - (offset + c_size.width), title_size.height));
+				fit_child_in_rect(prev, Rect2i(prev_x, 0, offset - prev_x, title_size.height));
+				fit_child_in_rect(next, Rect2i(c_end, 0, next_right - c_end, title_size.height));
 				fit_child_in_rect(base, Rect2i(offset, 0, c_size.width, title_size.height));
 			}
 		} break;

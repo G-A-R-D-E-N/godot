@@ -44,15 +44,23 @@ void EditorRunNative::_notification(int p_what) {
 		} break;
 
 		case NOTIFICATION_PROCESS: {
-			bool changed = EditorExport::get_singleton()->poll_export_platforms() || first;
+			EditorExport *ee = EditorExport::get_singleton();
+			bool changed = ee->poll_export_platforms() || first;
 
 			if (changed) {
+				static constexpr const char *device_shortcuts[4] = {
+					"remote_deploy/deploy_to_device_1",
+					"remote_deploy/deploy_to_device_2",
+					"remote_deploy/deploy_to_device_3",
+					"remote_deploy/deploy_to_device_4",
+				};
 				PopupMenu *popup = remote_debug->get_popup();
 				popup->clear();
-				int device_shortcut_id = 1;
-				for (int i = 0; i < EditorExport::get_singleton()->get_export_platform_count(); i++) {
-					Ref<EditorExportPlatform> eep = EditorExport::get_singleton()->get_export_platform(i);
-					Ref<EditorExportPreset> preset = EditorExport::get_singleton()->get_runnable_preset_for_platform(eep);
+				int device_shortcut_id = 0;
+				const int platform_count = ee->get_export_platform_count();
+				for (int i = 0; i < platform_count; i++) {
+					Ref<EditorExportPlatform> eep = ee->get_export_platform(i);
+					Ref<EditorExportPreset> preset = ee->get_runnable_preset_for_platform(eep);
 					if (preset.is_null()) {
 						continue;
 					}
@@ -64,9 +72,9 @@ void EditorRunNative::_notification(int p_what) {
 							popup->add_icon_item(eep->get_option_icon(j), eep->get_option_label(j), EditorExport::encode_platform_device_id(i, j));
 							popup->set_item_tooltip(-1, eep->get_option_tooltip(j));
 							popup->set_item_indent(-1, 2);
-							if (device_shortcut_id <= 4 && eep->is_option_runnable(j)) {
+							if (device_shortcut_id < 4 && eep->is_option_runnable(j)) {
 								// Assign shortcuts for the first 4 devices added in the list.
-								popup->set_item_shortcut(-1, ED_GET_SHORTCUT(vformat("remote_deploy/deploy_to_device_%d", device_shortcut_id)), true);
+								popup->set_item_shortcut(-1, ED_GET_SHORTCUT(device_shortcuts[device_shortcut_id]), true);
 								device_shortcut_id += 1;
 							}
 						}
@@ -96,28 +104,32 @@ Error EditorRunNative::start_run_native(int p_id) {
 	const int idx = EditorExport::decode_device_from_id(p_id);
 	resume_id = p_id;
 
-	if (!EditorNode::get_singleton()->ensure_main_scene(true)) {
+	EditorNode *en = EditorNode::get_singleton();
+	if (!en->ensure_main_scene(true)) {
 		return OK;
 	}
 
-	Ref<EditorExportPlatform> eep = EditorExport::get_singleton()->get_export_platform(platform);
+	EditorExport *ee = EditorExport::get_singleton();
+	Ref<EditorExportPlatform> eep = ee->get_export_platform(platform);
 	ERR_FAIL_COND_V(eep.is_null(), ERR_UNAVAILABLE);
 
-	Ref<EditorExportPreset> preset = EditorExport::get_singleton()->get_runnable_preset_for_platform(eep);
+	Ref<EditorExportPreset> preset = ee->get_runnable_preset_for_platform(eep);
 	if (preset.is_null()) {
-		EditorNode::get_singleton()->show_warning(TTR("No runnable export preset found for this platform.\nPlease add a runnable preset in the Export menu or define an existing preset as runnable."));
+		en->show_warning(TTR("No runnable export preset found for this platform.\nPlease add a runnable preset in the Export menu or define an existing preset as runnable."));
 		return ERR_UNAVAILABLE;
 	}
 
-	String architecture = eep->get_device_architecture(idx);
-	if (!run_confirmed && !architecture.is_empty()) {
-		String preset_arch = "architectures/" + architecture;
-		bool is_arch_enabled = preset->get(preset_arch);
+	if (!run_confirmed) {
+		String architecture = eep->get_device_architecture(idx);
+		if (!architecture.is_empty()) {
+			String preset_arch = "architectures/" + architecture;
+			bool is_arch_enabled = preset->get(preset_arch);
 
-		if (!is_arch_enabled) {
-			run_native_confirm->set_text(vformat(TTR("Warning: The CPU architecture \"%s\" is not active in your export preset.\n\nRun \"Remote Deploy\" anyway?"), architecture));
-			run_native_confirm->popup_centered();
-			return OK;
+			if (!is_arch_enabled) {
+				run_native_confirm->set_text(vformat(TTR("Warning: The CPU architecture \"%s\" is not active in your export preset.\n\nRun \"Remote Deploy\" anyway?"), architecture));
+				run_native_confirm->popup_centered();
+				return OK;
+			}
 		}
 	}
 	run_confirmed = false;
@@ -130,10 +142,11 @@ Error EditorRunNative::start_run_native(int p_id) {
 
 	BitField<EditorExportPlatform::DebugFlags> flags = 0;
 
+	EditorSettings *es = EditorSettings::get_singleton();
 	bool deploy_debug_remote = is_deploy_debug_remote_enabled();
-	bool deploy_dumb = EditorSettings::get_singleton()->get_project_metadata("debug_options", "run_file_server", false);
-	bool debug_collisions = EditorSettings::get_singleton()->get_project_metadata("debug_options", "run_debug_collisions", false);
-	bool debug_navigation = EditorSettings::get_singleton()->get_project_metadata("debug_options", "run_debug_navigation", false);
+	bool deploy_dumb = es->get_project_metadata("debug_options", "run_file_server", false);
+	bool debug_collisions = es->get_project_metadata("debug_options", "run_debug_collisions", false);
+	bool debug_navigation = es->get_project_metadata("debug_options", "run_debug_navigation", false);
 
 	if (deploy_debug_remote) {
 		flags.set_flag(EditorExportPlatform::DEBUG_FLAG_REMOTE_DEBUG);
@@ -180,9 +193,10 @@ EditorRunNative::EditorRunNative() {
 
 	remote_debug = memnew(MenuButton);
 	remote_debug->set_flat(false);
-	remote_debug->set_theme_type_variation("RunBarButton");
-	remote_debug->get_popup()->set_auto_translate_mode(AUTO_TRANSLATE_MODE_DISABLED);
-	remote_debug->get_popup()->connect(SceneStringName(id_pressed), callable_mp(this, &EditorRunNative::start_run_native));
+	remote_debug->set_theme_type_variation(SNAME("RunBarButton"));
+	PopupMenu *popup = remote_debug->get_popup();
+	popup->set_auto_translate_mode(AUTO_TRANSLATE_MODE_DISABLED);
+	popup->connect(SceneStringName(id_pressed), callable_mp(this, &EditorRunNative::start_run_native));
 	remote_debug->set_tooltip_text(TTRC("Remote Deploy"));
 	remote_debug->hide();
 

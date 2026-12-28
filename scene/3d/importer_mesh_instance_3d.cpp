@@ -87,6 +87,9 @@ GeometryInstance3D::ShadowCastingSetting ImporterMeshInstance3D::get_cast_shadow
 }
 
 void ImporterMeshInstance3D::set_visibility_range_begin(float p_dist) {
+	if (visibility_range_begin == p_dist) {
+		return;
+	}
 	visibility_range_begin = p_dist;
 	update_configuration_warnings();
 }
@@ -96,6 +99,9 @@ float ImporterMeshInstance3D::get_visibility_range_begin() const {
 }
 
 void ImporterMeshInstance3D::set_visibility_range_end(float p_dist) {
+	if (visibility_range_end == p_dist) {
+		return;
+	}
 	visibility_range_end = p_dist;
 	update_configuration_warnings();
 }
@@ -105,6 +111,9 @@ float ImporterMeshInstance3D::get_visibility_range_end() const {
 }
 
 void ImporterMeshInstance3D::set_visibility_range_begin_margin(float p_dist) {
+	if (visibility_range_begin_margin == p_dist) {
+		return;
+	}
 	visibility_range_begin_margin = p_dist;
 	update_configuration_warnings();
 }
@@ -114,6 +123,9 @@ float ImporterMeshInstance3D::get_visibility_range_begin_margin() const {
 }
 
 void ImporterMeshInstance3D::set_visibility_range_end_margin(float p_dist) {
+	if (visibility_range_end_margin == p_dist) {
+		return;
+	}
 	visibility_range_end_margin = p_dist;
 	update_configuration_warnings();
 }
@@ -123,6 +135,9 @@ float ImporterMeshInstance3D::get_visibility_range_end_margin() const {
 }
 
 void ImporterMeshInstance3D::set_visibility_range_fade_mode(GeometryInstance3D::VisibilityRangeFadeMode p_mode) {
+	if (visibility_range_fade_mode == p_mode) {
+		return;
+	}
 	visibility_range_fade_mode = p_mode;
 	update_configuration_warnings();
 }

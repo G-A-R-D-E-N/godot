@@ -54,12 +54,12 @@ String ResourceImporterWAV::get_resource_type() const {
 }
 
 bool ResourceImporterWAV::get_option_visibility(const String &p_path, const String &p_option, const HashMap<StringName, Variant> &p_options) const {
-	if (p_option == "force/max_rate_hz" && !bool(p_options["force/max_rate"])) {
-		return false;
+	if (p_option == "force/max_rate_hz") {
+		return bool(p_options[SNAME("force/max_rate")]);
 	}
 
 	// Don't show begin/end loop points if loop mode is auto-detected or disabled.
-	if ((int)p_options["edit/loop_mode"] < 2 && (p_option == "edit/loop_begin" || p_option == "edit/loop_end")) {
+	if ((p_option == "edit/loop_begin" || p_option == "edit/loop_end") && (int)p_options[SNAME("edit/loop_mode")] < 2) {
 		return false;
 	}
 

@@ -42,6 +42,7 @@ void UniformSetCacheRD::_bind_methods() {
 RID UniformSetCacheRD::get_cache_array(RID p_shader, uint32_t p_set, const TypedArray<RDUniform> &p_uniforms) {
 	thread_local LocalVector<RD::Uniform> uniforms;
 	uniforms.clear();
+	uniforms.reserve(p_uniforms.size());
 
 	for (int i = 0; i < p_uniforms.size(); i++) {
 		Ref<RDUniform> uniform = p_uniforms[i];
@@ -84,7 +85,22 @@ void UniformSetCacheRD::texture_replaced_in_uniform_set(void *p_cache_userdata, 
 
 	Cache *found = reinterpret_cast<Cache *>(p_cache_userdata);
 
-	// Remove from old hash bucket.
+	// Patch the uniforms: replace old texture RID with new.
+	bool replaced = false;
+	for (uint32_t i = 0; i < found->uniforms.size(); i++) {
+		RD::Uniform &u = found->uniforms[i];
+		uint32_t id_count = u.get_id_count();
+		for (uint32_t j = 0; j < id_count; j++) {
+			if (u.get_id(j) == p_old_texture) {
+				u.set_id(j, p_new_texture);
+				replaced = true;
+			}
+		}
+	}
+	if (!replaced) {
+		return;
+	}
+
 	if (found->prev) {
 		found->prev->next = found->next;
 	} else {
@@ -93,17 +109,6 @@ void UniformSetCacheRD::texture_replaced_in_uniform_set(void *p_cache_userdata, 
 	}
 	if (found->next) {
 		found->next->prev = found->prev;
-	}
-
-	// Patch the uniforms: replace old texture RID with new.
-	for (uint32_t i = 0; i < found->uniforms.size(); i++) {
-		RD::Uniform &u = found->uniforms[i];
-		uint32_t id_count = u.get_id_count();
-		for (uint32_t j = 0; j < id_count; j++) {
-			if (u.get_id(j) == p_old_texture) {
-				u.set_id(j, p_new_texture);
-			}
-		}
 	}
 
 	// Recompute hash.

@@ -51,21 +51,19 @@ class ImportDefaultsEditorSettings : public Object {
 
 protected:
 	bool _set(const StringName &p_name, const Variant &p_value) {
-		if (values.has(p_name)) {
-			values[p_name] = p_value;
+		if (Variant *v = values.getptr(p_name)) {
+			*v = p_value;
 			return true;
-		} else {
-			return false;
 		}
+		return false;
 	}
 	bool _get(const StringName &p_name, Variant &r_ret) const {
-		if (values.has(p_name)) {
-			r_ret = values[p_name];
+		if (const Variant *v = values.getptr(p_name)) {
+			r_ret = *v;
 			return true;
-		} else {
-			r_ret = Variant();
-			return false;
 		}
+		r_ret = Variant();
+		return false;
 	}
 	void _get_property_list(List<PropertyInfo> *p_list) const {
 		if (importer.is_null()) {
@@ -104,23 +102,29 @@ void ImportDefaultsEditor::_save() {
 			}
 		}
 
+		ProjectSettings *ps = ProjectSettings::get_singleton();
+		const String setting_name = "importer_defaults/" + settings->importer->get_importer_name();
 		if (modified.size()) {
-			ProjectSettings::get_singleton()->set("importer_defaults/" + settings->importer->get_importer_name(), modified);
+			ps->set(setting_name, modified);
 		} else {
-			ProjectSettings::get_singleton()->set("importer_defaults/" + settings->importer->get_importer_name(), Variant());
+			ps->set(setting_name, Variant());
 		}
-		ProjectSettings::get_singleton()->save();
+		ps->save();
 	}
 }
 
 void ImportDefaultsEditor::_update_importer() {
-	List<Ref<ResourceImporter>> importer_list;
-	ResourceFormatImporter::get_singleton()->get_importers(&importer_list);
 	Ref<ResourceImporter> importer;
-	for (const Ref<ResourceImporter> &E : importer_list) {
-		if (E->get_visible_name() == importers->get_item_text(importers->get_selected())) {
-			importer = E;
-			break;
+	const int selected = importers->get_selected();
+	if (selected >= 0) {
+		List<Ref<ResourceImporter>> importer_list;
+		ResourceFormatImporter::get_singleton()->get_importers(&importer_list);
+		const String selected_name = importers->get_item_text(selected);
+		for (const Ref<ResourceImporter> &E : importer_list) {
+			if (E->get_visible_name() == selected_name) {
+				importer = E;
+				break;
+			}
 		}
 	}
 
@@ -132,18 +136,16 @@ void ImportDefaultsEditor::_update_importer() {
 		List<ResourceImporter::ImportOption> options;
 		importer->get_import_options("", &options);
 		Dictionary d;
-		if (ProjectSettings::get_singleton()->has_setting("importer_defaults/" + importer->get_importer_name())) {
-			d = GLOBAL_GET("importer_defaults/" + importer->get_importer_name());
+		const String setting_name = "importer_defaults/" + importer->get_importer_name();
+		if (ProjectSettings::get_singleton()->has_setting(setting_name)) {
+			d = GLOBAL_GET(setting_name);
 		}
 
 		for (const ResourceImporter::ImportOption &E : options) {
 			settings->properties.push_back(E.option);
-			if (d.has(E.option.name)) {
-				settings->values[E.option.name] = d[E.option.name];
-			} else {
-				settings->values[E.option.name] = E.default_value;
-			}
-			settings->default_values[E.option.name] = E.default_value;
+			const StringName opt_name(E.option.name);
+			settings->values[opt_name] = d.get(E.option.name, E.default_value);
+			settings->default_values[opt_name] = E.default_value;
 		}
 
 		save_defaults->set_disabled(false);
@@ -169,8 +171,9 @@ void ImportDefaultsEditor::_importer_selected(int p_index) {
 void ImportDefaultsEditor::clear() {
 	String last_selected;
 
-	if (importers->get_selected() >= 0) {
-		last_selected = importers->get_item_text(importers->get_selected());
+	const int selected = importers->get_selected();
+	if (selected >= 0) {
+		last_selected = importers->get_item_text(selected);
 	}
 
 	importers->clear();
@@ -178,9 +181,9 @@ void ImportDefaultsEditor::clear() {
 	List<Ref<ResourceImporter>> importer_list;
 	ResourceFormatImporter::get_singleton()->get_importers(&importer_list);
 	Vector<String> names;
+	names.reserve(importer_list.size());
 	for (const Ref<ResourceImporter> &E : importer_list) {
-		String vn = E->get_visible_name();
-		names.push_back(vn);
+		names.push_back(E->get_visible_name());
 	}
 	names.sort();
 
@@ -189,7 +192,8 @@ void ImportDefaultsEditor::clear() {
 		last_selected = names[0];
 	}
 
-	for (int i = 0; i < names.size(); i++) {
+	const int name_count = names.size();
+	for (int i = 0; i < name_count; i++) {
 		importers->add_item(names[i]);
 
 		if (names[i] == last_selected) {
@@ -216,7 +220,7 @@ ImportDefaultsEditor::ImportDefaultsEditor() {
 	add_child(hb);
 
 	MarginContainer *mc = memnew(MarginContainer);
-	mc->set_theme_type_variation("NoBorderPanel");
+	mc->set_theme_type_variation(SNAME("NoBorderPanel"));
 	mc->set_v_size_flags(SIZE_EXPAND_FILL);
 	add_child(mc);
 

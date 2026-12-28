@@ -40,6 +40,8 @@ namespace {
 
 struct RgtcPlaneParams {
 	const float *vals_grid = nullptr;
+	const uint8_t *rgba8_src = nullptr;
+	int src_chan = 0;
 	int width = 0;
 	int height = 0;
 	int stride_bytes = 8;
@@ -76,30 +78,48 @@ struct RgtcRdoHistory {
 	}
 };
 
-float block_sse_rgba(const uint8_t p_a[64], const uint8_t p_b[64]) {
+float block_sse_rgba(const uint8_t p_a[64], const uint8_t p_b[64], float p_cutoff) {
 	float sse = 0.0f;
 	for (int i = 0; i < 64; i++) {
 		const float d = static_cast<float>(p_a[i]) - static_cast<float>(p_b[i]);
 		sse += d * d;
+		if (sse > p_cutoff) {
+			return sse;
+		}
 	}
 	return sse;
 }
 
-float block_sse_rgtc(const float p_src[16], const uint8_t p_dec[16]) {
+float block_sse_rgtc(const float p_src[16], const uint8_t p_dec[16], float p_cutoff) {
 	float sse = 0.0f;
 	for (int i = 0; i < 16; i++) {
 		const float d = p_src[i] - static_cast<float>(p_dec[i]);
 		sse += d * d;
+		if (sse > p_cutoff) {
+			return sse;
+		}
 	}
 	return sse;
 }
 
 void extract_rgtc_block(const RgtcPlaneParams &p_cfg, int p_bx, int p_by, float r_vals[16]) {
+	if (p_cfg.rgba8_src != nullptr) {
+		for (int py = 0; py < 4; py++) {
+			const int sy = std::min(p_cfg.height - 1, p_by * 4 + py);
+			const int row = sy * p_cfg.width;
+			for (int px = 0; px < 4; px++) {
+				const int sx = std::min(p_cfg.width - 1, p_bx * 4 + px);
+				r_vals[py * 4 + px] = static_cast<float>(p_cfg.rgba8_src[(row + sx) * 4 + p_cfg.src_chan]);
+			}
+		}
+		return;
+	}
 	for (int py = 0; py < 4; py++) {
 		const int sy = std::min(p_cfg.height - 1, p_by * 4 + py);
+		const int row = sy * p_cfg.width;
 		for (int px = 0; px < 4; px++) {
 			const int sx = std::min(p_cfg.width - 1, p_bx * 4 + px);
-			r_vals[py * 4 + px] = p_cfg.vals_grid[sy * p_cfg.width + sx];
+			r_vals[py * 4 + px] = p_cfg.vals_grid[row + sx];
 		}
 	}
 }
@@ -112,7 +132,8 @@ void pick_best_rdo_bc7(const uint8_t p_src[64], float p_base_sse, float p_lambda
 	const float bonus = p_lambda * 480.0f;
 	float best_score = p_base_sse;
 	for (int h = 0; h < p_hist.count; h++) {
-		const float sse = block_sse_rgba(p_src, p_hist.decoded[h].data());
+		const float cutoff = std::min(max_sse, best_score + bonus);
+		const float sse = block_sse_rgba(p_src, p_hist.decoded[h].data(), cutoff);
 		if (sse <= max_sse && (sse - bonus) < best_score) {
 			best_score = sse - bonus;
 			std::memcpy(r_blk, p_hist.blocks[h].data(), 16);
@@ -128,7 +149,8 @@ void pick_best_rdo_rgtc(const float p_vals[16], float p_base_sse, const RgtcPlan
 	const float bonus = p_cfg.lambda * 85.0f;
 	float best_score = p_base_sse;
 	for (int h = 0; h < p_hist.count; h++) {
-		const float sse = block_sse_rgtc(p_vals, p_hist.decoded[h].data());
+		const float cutoff = std::min(max_sse, best_score + bonus);
+		const float sse = block_sse_rgtc(p_vals, p_hist.decoded[h].data(), cutoff);
 		if (sse <= max_sse && (sse - bonus) < best_score) {
 			best_score = sse - bonus;
 			std::memcpy(r_blk, p_hist.blocks[h].data(), 8);
@@ -236,28 +258,13 @@ void encode_mip_rgba8(const uint8_t *p_rgba8, int p_width, int p_height, BakeFor
 			encode_dxt_plane(p_rgba8, w, h, p_format, r_out);
 			break;
 		case FORMAT_BC4: {
-			Vector<float> r_plane;
-			r_plane.resize(w * h);
-			float *rp = r_plane.ptrw();
-			for (int i = 0; i < w * h; i++) {
-				rp[i] = static_cast<float>(p_rgba8[i * 4 + 0]);
-			}
 			r_out.resize(bx_count * by_count * 8);
-			encode_rgtc_plane({ rp, w, h, 8, 0, p_rdo_lambda, 120.0f }, r_out.ptrw());
+			encode_rgtc_plane({ nullptr, p_rgba8, 0, w, h, 8, 0, p_rdo_lambda, 120.0f }, r_out.ptrw());
 		} break;
 		case FORMAT_BC5: {
-			Vector<float> r_plane, g_plane;
-			r_plane.resize(w * h);
-			g_plane.resize(w * h);
-			float *rp = r_plane.ptrw();
-			float *gp = g_plane.ptrw();
-			for (int i = 0; i < w * h; i++) {
-				rp[i] = static_cast<float>(p_rgba8[i * 4 + 0]);
-				gp[i] = static_cast<float>(p_rgba8[i * 4 + 1]);
-			}
 			r_out.resize(bx_count * by_count * 16);
-			encode_rgtc_plane({ rp, w, h, 16, 0, p_rdo_lambda, 28.0f }, r_out.ptrw());
-			encode_rgtc_plane({ gp, w, h, 16, 8, p_rdo_lambda, 28.0f }, r_out.ptrw());
+			encode_rgtc_plane({ nullptr, p_rgba8, 0, w, h, 16, 0, p_rdo_lambda, 28.0f }, r_out.ptrw());
+			encode_rgtc_plane({ nullptr, p_rgba8, 1, w, h, 16, 8, p_rdo_lambda, 28.0f }, r_out.ptrw());
 		} break;
 		case FORMAT_BC7:
 			encode_bc7_plane(p_rgba8, w, h, p_rdo_lambda, r_out);
@@ -278,7 +285,7 @@ void encode_bc4_from_float(const float *p_values, int p_width, int p_height, flo
 		sp[i] = c * 255.0f;
 	}
 	r_out.resize(bx_count * by_count * 8);
-	encode_rgtc_plane({ sp, w, h, 8, 0, p_rdo_lambda, 120.0f }, r_out.ptrw());
+	encode_rgtc_plane({ sp, nullptr, 0, w, h, 8, 0, p_rdo_lambda, 120.0f }, r_out.ptrw());
 }
 
 } // namespace GardenBaker

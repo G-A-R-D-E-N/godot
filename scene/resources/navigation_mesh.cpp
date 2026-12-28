@@ -63,12 +63,13 @@ void NavigationMesh::create_from_mesh(const Ref<Mesh> &p_mesh) {
 		int rlen = iarr.size();
 		const int *r = iarr.ptr();
 
-		Vector<int> polygon;
 		for (int j = 0; j < rlen; j += 3) {
+			Vector<int> polygon;
 			polygon.resize(3);
-			polygon.write[0] = r[j + 0] + from;
-			polygon.write[1] = r[j + 1] + from;
-			polygon.write[2] = r[j + 2] + from;
+			int *poly_ptr = polygon.ptrw();
+			poly_ptr[0] = r[j + 0] + from;
+			poly_ptr[1] = r[j + 1] + from;
+			poly_ptr[2] = r[j + 2] + from;
 			polygons.push_back(polygon);
 		}
 	}
@@ -318,9 +319,11 @@ Vector<Vector3> NavigationMesh::get_vertices() const {
 
 void NavigationMesh::_set_polygons(const Array &p_array) {
 	RWLockWrite write_lock(rwlock);
-	polygons.resize(p_array.size());
-	for (int i = 0; i < p_array.size(); i++) {
-		polygons.write[i] = p_array[i];
+	const int count = p_array.size();
+	ERR_FAIL_COND(polygons.resize(count) != OK);
+	Vector<int> *polygons_ptr = polygons.ptrw();
+	for (int i = 0; i < count; i++) {
+		polygons_ptr[i] = p_array[i];
 	}
 	notify_property_list_changed();
 }

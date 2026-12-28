@@ -93,29 +93,46 @@ Ref<Mesh> OpenXRCompositionLayerCylinder::_create_fallback_mesh() {
 	float delta_angle = central_angle / fallback_segments;
 	float start_angle = (-Math::PI / 2.0) - (central_angle / 2.0);
 
+	const uint32_t vert_count = (fallback_segments + 1) * 2;
+	vertices.resize(vert_count);
+	normals.resize(vert_count);
+	uvs.resize(vert_count);
+	Vector3 *vertices_ptr = vertices.ptrw();
+	Vector3 *normals_ptr = normals.ptrw();
+	Vector2 *uvs_ptr = uvs.ptrw();
+
 	for (uint32_t i = 0; i < fallback_segments + 1; i++) {
 		float current_angle = start_angle + (delta_angle * i);
-		float x = radius * Math::cos(current_angle);
-		float z = radius * Math::sin(current_angle);
-		Vector3 normal(Math::cos(current_angle), 0, Math::sin(current_angle));
+		float cos_angle = Math::cos(current_angle);
+		float sin_angle = Math::sin(current_angle);
+		float x = radius * cos_angle;
+		float z = radius * sin_angle;
+		Vector3 normal(cos_angle, 0, sin_angle);
+		float u = (float)i / fallback_segments;
+		uint32_t v_idx = i * 2;
 
-		vertices.push_back(Vector3(x, -half_height, z));
-		normals.push_back(normal);
-		uvs.push_back(Vector2((float)i / fallback_segments, 1));
+		vertices_ptr[v_idx] = Vector3(x, -half_height, z);
+		normals_ptr[v_idx] = normal;
+		uvs_ptr[v_idx] = Vector2(u, 1);
 
-		vertices.push_back(Vector3(x, half_height, z));
-		normals.push_back(normal);
-		uvs.push_back(Vector2((float)i / fallback_segments, 0));
+		vertices_ptr[v_idx + 1] = Vector3(x, half_height, z);
+		normals_ptr[v_idx + 1] = normal;
+		uvs_ptr[v_idx + 1] = Vector2(u, 0);
 	}
 
-	for (uint32_t i = 0; i < fallback_segments; i++) {
-		uint32_t index = i * 2;
-		indices.push_back(index);
-		indices.push_back(index + 1);
-		indices.push_back(index + 3);
-		indices.push_back(index);
-		indices.push_back(index + 3);
-		indices.push_back(index + 2);
+	if (fallback_segments > 0) {
+		indices.resize(fallback_segments * 6);
+		int *indices_ptr = indices.ptrw();
+		for (uint32_t i = 0; i < fallback_segments; i++) {
+			uint32_t index = i * 2;
+			uint32_t idx_base = i * 6;
+			indices_ptr[idx_base + 0] = index;
+			indices_ptr[idx_base + 1] = index + 1;
+			indices_ptr[idx_base + 2] = index + 3;
+			indices_ptr[idx_base + 3] = index;
+			indices_ptr[idx_base + 4] = index + 3;
+			indices_ptr[idx_base + 5] = index + 2;
+		}
 	}
 
 	arrays[ArrayMesh::ARRAY_VERTEX] = vertices;

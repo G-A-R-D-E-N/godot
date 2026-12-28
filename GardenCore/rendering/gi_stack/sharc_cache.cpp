@@ -144,23 +144,12 @@ bool SharcCache::_ensure_resources(uint32_t p_capacity) {
 		return false;
 	}
 
-	Vector<RD::Uniform> uniforms;
-	{
-		RD::Uniform u;
-		u.uniform_type = RD::UNIFORM_TYPE_STORAGE_BUFFER;
-		u.binding = 0;
-		u.append_id(resolved_buffer);
-		uniforms.push_back(u);
-	}
-	{
-		RD::Uniform u;
-		u.uniform_type = RD::UNIFORM_TYPE_STORAGE_BUFFER;
-		u.binding = 1;
-		u.append_id(accum_buffer);
-		uniforms.push_back(u);
-	}
+	const RD::Uniform uniforms[2] = {
+		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, resolved_buffer),
+		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, accum_buffer),
+	};
 	RID shader = resolve_shader->version_get_shader(resolve_version, 0);
-	resolve_uniform_set = rd->uniform_set_create(uniforms, shader, 0);
+	resolve_uniform_set = rd->uniform_set_create(VectorView(uniforms, 2), shader, 0);
 	if (!resolve_uniform_set.is_valid()) {
 		_free_buffers();
 		return false;

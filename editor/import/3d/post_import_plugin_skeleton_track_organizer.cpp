@@ -67,12 +67,15 @@ void PostImportPluginSkeletonTrackOrganizer::internal_process(InternalImportCate
 			return;
 		}
 
+		const StringName root_bone = profile->get_root_bone();
+		const StringName scale_base_bone = profile->get_scale_base_bone();
 		TypedArray<Node> nodes = p_base_scene->find_children("*", "AnimationPlayer");
 		while (nodes.size()) {
 			AnimationPlayer *ap = Object::cast_to<AnimationPlayer>(nodes.pop_back());
 
 			Ref<AnimationLibrary> unmapped_al;
-			unmapped_al.instantiate();
+			Node *ap_root = nullptr;
+			bool resolved_ap_root = false;
 
 			for (const StringName &name : ap->get_sorted_animation_list()) {
 				Ref<Animation> anim = ap->get_animation(name);
@@ -81,8 +84,16 @@ void PostImportPluginSkeletonTrackOrganizer::internal_process(InternalImportCate
 				Vector<int> mapped_bone_indices;
 				Vector<int> unmapped_bone_indices;
 				for (int i = 0; i < track_len; i++) {
-					String track_path = String(anim->track_get_path(i).get_concatenated_names());
-					Node *node = (ap->get_node(ap->get_root_node()))->get_node(NodePath(track_path));
+					if (!resolved_ap_root) {
+						ap_root = ap->get_node(ap->get_root_node());
+						resolved_ap_root = true;
+					}
+					if (!ap_root) {
+						break;
+					}
+					const NodePath track_node_path = anim->track_get_path(i);
+					String track_path = String(track_node_path.get_concatenated_names());
+					Node *node = ap_root->get_node(NodePath(track_path));
 					if (!node) {
 						if (remove_except_bone) {
 							remove_indices.push_back(i);
@@ -91,22 +102,23 @@ void PostImportPluginSkeletonTrackOrganizer::internal_process(InternalImportCate
 					}
 					Skeleton3D *track_skeleton = Object::cast_to<Skeleton3D>(node);
 					if (track_skeleton && track_skeleton == src_skeleton) {
-						if (anim->track_get_path(i).get_subname_count() != 1 || !(anim->track_get_type(i) == Animation::TYPE_POSITION_3D || anim->track_get_type(i) == Animation::TYPE_ROTATION_3D || anim->track_get_type(i) == Animation::TYPE_SCALE_3D)) {
+						const Animation::TrackType track_type = anim->track_get_type(i);
+						if (track_node_path.get_subname_count() != 1 || !(track_type == Animation::TYPE_POSITION_3D || track_type == Animation::TYPE_ROTATION_3D || track_type == Animation::TYPE_SCALE_3D)) {
 							if (remove_except_bone) {
 								remove_indices.push_back(i);
 							}
 							continue;
 						}
-						StringName bn = anim->track_get_path(i).get_subname(0);
+						StringName bn = track_node_path.get_subname(0);
 						if (bn) {
 							int prof_idx = profile->find_bone(bone_map->find_profile_bone_name(bn));
 							if (prof_idx < 0) {
 								unmapped_bone_indices.push_back(i);
 								continue;
 							}
-							if (remove_positions && anim->track_get_type(i) == Animation::TYPE_POSITION_3D && prof_idx >= 0) {
+							if (remove_positions && track_type == Animation::TYPE_POSITION_3D) {
 								StringName prof_bn = profile->get_bone_name(prof_idx);
-								if (prof_bn == profile->get_root_bone() || prof_bn == profile->get_scale_base_bone()) {
+								if (prof_bn == root_bone || prof_bn == scale_base_bone) {
 									mapped_bone_indices.push_back(i);
 									continue;
 								}
@@ -124,29 +136,29 @@ void PostImportPluginSkeletonTrackOrganizer::internal_process(InternalImportCate
 				if (separate_unmapped_bones == 2 && !unmapped_bone_indices.is_empty()) {
 					Ref<Animation> unmapped_anim = anim->duplicate();
 					Vector<int> to_delete;
+					to_delete.reserve(mapped_bone_indices.size() + remove_indices.size());
 					to_delete.append_array(mapped_bone_indices);
 					to_delete.append_array(remove_indices);
 					to_delete.sort();
-					to_delete.reverse();
-					for (int E : to_delete) {
-						unmapped_anim->remove_track(E);
+					for (int i = to_delete.size() - 1; i >= 0; i--) {
+						unmapped_anim->remove_track(to_delete[i]);
+					}
+					if (unmapped_al.is_null()) {
+						unmapped_al.instantiate();
 					}
 					unmapped_al->add_animation(name, unmapped_anim);
 				}
 
-				if (separate_unmapped_bones >= 1) {
+				if (separate_unmapped_bones >= 1 && !unmapped_bone_indices.is_empty()) {
 					remove_indices.append_array(unmapped_bone_indices);
 					remove_indices.sort();
 				}
-				remove_indices.reverse();
-				for (int i = 0; i < remove_indices.size(); i++) {
+				for (int i = remove_indices.size() - 1; i >= 0; i--) {
 					anim->remove_track(remove_indices[i]);
 				}
 			}
 
-			if (unmapped_al->get_animation_list_size() == 0) {
-				unmapped_al.unref();
-			} else if (separate_unmapped_bones == 2) {
+			if (unmapped_al.is_valid() && unmapped_al->get_animation_list_size() > 0) {
 				ap->add_animation_library("unmapped_bones", unmapped_al);
 			}
 		}
