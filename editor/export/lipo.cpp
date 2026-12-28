@@ -31,7 +31,10 @@
 #include "lipo.h"
 
 #include "core/io/file_access_packed_byte_array.h"
+#include "core/templates/local_vector.h"
 #include "editor/export/macho.h"
+
+#include <cstring>
 
 bool LipO::is_lipo(const String &p_path) {
 	Ref<FileAccess> fb = FileAccess::open(p_path, FileAccess::READ);
@@ -54,6 +57,7 @@ bool LipO::is_lipo(const Ref<FileAccess> &p_fa) {
 
 bool LipO::create_file(const String &p_output_path, const Vector<String> &p_files, const Vector<Vector2i> &p_cputypes) {
 	Vector<Ref<FileAccess>> files;
+	files.reserve(p_files.size());
 	for (const String &file : p_files) {
 		Ref<FileAccess> fb = FileAccess::open(file, FileAccess::READ);
 		ERR_FAIL_COND_V_MSG(fb.is_null(), false, vformat("LipO: Can't open file: \"%s\".", file));
@@ -64,6 +68,7 @@ bool LipO::create_file(const String &p_output_path, const Vector<String> &p_file
 
 bool LipO::create_file(const String &p_output_path, const Vector<PackedByteArray> &p_file_buffers, const Vector<Vector2i> &p_cputypes) {
 	Vector<Ref<FileAccess>> files;
+	files.reserve(p_file_buffers.size());
 	for (const PackedByteArray &file : p_file_buffers) {
 		Ref<FileAccessPackedByteArray> fb;
 		fb.instantiate();
@@ -76,6 +81,7 @@ bool LipO::create_file(const String &p_output_path, const Vector<PackedByteArray
 
 bool LipO::_create_file(const String &p_output_path, const Vector<Ref<FileAccess>> &p_files, const Vector<Vector2i> &p_cputypes) {
 	Vector<FatArch> archs;
+	archs.reserve(p_files.size());
 	Ref<FileAccess> fa = FileAccess::open(p_output_path, FileAccess::WRITE);
 	ERR_FAIL_COND_V_MSG(fa.is_null(), false, vformat("LipO: Can't open file: \"%s\".", p_output_path));
 
@@ -118,46 +124,54 @@ bool LipO::_create_file(const String &p_output_path, const Vector<Ref<FileAccess
 	}
 	fa->store_32(BSWAP32(archs.size()));
 	uint64_t offset = archs.size() * (is_64 ? 32 : 20) + 8;
-	for (int i = 0; i < archs.size(); i++) {
-		archs.write[i].offset = offset + PAD(offset, uint64_t(1) << archs[i].align);
+	FatArch *archs_ptr = archs.ptrw();
+	const int64_t arch_count = archs.size();
+	for (int64_t i = 0; i < arch_count; i++) {
+		FatArch &arch = archs_ptr[i];
+		arch.offset = offset + PAD(offset, uint64_t(1) << arch.align);
 		if (is_64) {
-			fa->store_32(BSWAP32(archs[i].cputype));
-			fa->store_32(BSWAP32(archs[i].cpusubtype));
-			fa->store_64(BSWAP64(archs[i].offset));
-			fa->store_64(BSWAP64(archs[i].size));
-			fa->store_32(BSWAP32(archs[i].align));
+			fa->store_32(BSWAP32(arch.cputype));
+			fa->store_32(BSWAP32(arch.cpusubtype));
+			fa->store_64(BSWAP64(arch.offset));
+			fa->store_64(BSWAP64(arch.size));
+			fa->store_32(BSWAP32(arch.align));
 			fa->store_32(0);
 		} else {
-			fa->store_32(BSWAP32(archs[i].cputype));
-			fa->store_32(BSWAP32(archs[i].cpusubtype));
-			fa->store_32(BSWAP32(archs[i].offset));
-			fa->store_32(BSWAP32(archs[i].size));
-			fa->store_32(BSWAP32(archs[i].align));
+			fa->store_32(BSWAP32(arch.cputype));
+			fa->store_32(BSWAP32(arch.cpusubtype));
+			fa->store_32(BSWAP32(arch.offset));
+			fa->store_32(BSWAP32(arch.size));
+			fa->store_32(BSWAP32(arch.align));
 		}
-		offset = archs[i].offset + archs[i].size;
+		offset = arch.offset + arch.size;
 	}
 
-	// Write files and padding.
-	for (int i = 0; i < archs.size(); i++) {
+	constexpr uint64_t COPY_CHUNK_SIZE = 65536;
+	constexpr uint64_t ZERO_CHUNK_SIZE = 4096;
+	LocalVector<uint8_t> step;
+	step.resize(COPY_CHUNK_SIZE);
+	uint8_t zero_buf[ZERO_CHUNK_SIZE];
+	memset(zero_buf, 0, ZERO_CHUNK_SIZE);
+
+	for (int64_t i = 0; i < arch_count; i++) {
 		uint64_t cur = fa->get_position();
-		for (uint64_t j = cur; j < archs[i].offset; j++) {
-			fa->store_8(0);
+		if (cur < archs_ptr[i].offset) {
+			uint64_t pad_rem = archs_ptr[i].offset - cur;
+			while (pad_rem > 0) {
+				const uint64_t chunk = MIN(pad_rem, ZERO_CHUNK_SIZE);
+				fa->store_buffer(zero_buf, chunk);
+				pad_rem -= chunk;
+			}
 		}
-		int pages = archs[i].size / 4096;
-		int remain = archs[i].size % 4096;
-		unsigned char step[4096];
+		uint64_t remaining = archs_ptr[i].size;
 		p_files[i]->seek(0);
-		for (int j = 0; j < pages; j++) {
-			uint64_t br = p_files[i]->get_buffer(step, 4096);
+		while (remaining > 0) {
+			const uint64_t to_read = MIN(remaining, COPY_CHUNK_SIZE);
+			const uint64_t br = p_files[i]->get_buffer(step.ptr(), to_read);
 			if (br > 0) {
-				fa->store_buffer(step, br);
+				fa->store_buffer(step.ptr(), br);
 			}
-		}
-		if (remain > 0) {
-			uint64_t br = p_files[i]->get_buffer(step, remain);
-			if (br > 0) {
-				fa->store_buffer(step, br);
-			}
+			remaining -= to_read;
 		}
 	}
 	return true;
@@ -271,20 +285,17 @@ bool LipO::extract_arch(int p_index, const String &p_path) {
 
 	fa->seek(archs[p_index].offset);
 
-	int pages = archs[p_index].size / 4096;
-	int remain = archs[p_index].size % 4096;
-	unsigned char step[4096];
-	for (int i = 0; i < pages; i++) {
-		uint64_t br = fa->get_buffer(step, 4096);
+	constexpr uint64_t COPY_CHUNK_SIZE = 65536;
+	LocalVector<uint8_t> step;
+	step.resize(COPY_CHUNK_SIZE);
+	uint64_t remaining = archs[p_index].size;
+	while (remaining > 0) {
+		const uint64_t to_read = MIN(remaining, COPY_CHUNK_SIZE);
+		const uint64_t br = fa->get_buffer(step.ptr(), to_read);
 		if (br > 0) {
-			fb->store_buffer(step, br);
+			fb->store_buffer(step.ptr(), br);
 		}
-	}
-	if (remain > 0) {
-		uint64_t br = fa->get_buffer(step, remain);
-		if (br > 0) {
-			fb->store_buffer(step, br);
-		}
+		remaining -= to_read;
 	}
 	return true;
 }

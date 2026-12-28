@@ -54,18 +54,30 @@ Ref<Texture2D> StyleBoxTexture::get_texture() const {
 void StyleBoxTexture::set_texture_margin(Side p_side, float p_size) {
 	ERR_FAIL_INDEX((int)p_side, 4);
 
+	if (texture_margin[p_side] == p_size) {
+		return;
+	}
 	texture_margin[p_side] = p_size;
 	emit_changed();
 }
 
 void StyleBoxTexture::set_texture_margin_all(float p_size) {
+	bool changed = false;
 	for (int i = 0; i < 4; i++) {
-		texture_margin[i] = p_size;
+		if (texture_margin[i] != p_size) {
+			texture_margin[i] = p_size;
+			changed = true;
+		}
 	}
-	emit_changed();
+	if (changed) {
+		emit_changed();
+	}
 }
 
 void StyleBoxTexture::set_texture_margin_individual(float p_left, float p_top, float p_right, float p_bottom) {
+	if (texture_margin[SIDE_LEFT] == p_left && texture_margin[SIDE_TOP] == p_top && texture_margin[SIDE_RIGHT] == p_right && texture_margin[SIDE_BOTTOM] == p_bottom) {
+		return;
+	}
 	texture_margin[SIDE_LEFT] = p_left;
 	texture_margin[SIDE_TOP] = p_top;
 	texture_margin[SIDE_RIGHT] = p_right;
@@ -81,18 +93,30 @@ float StyleBoxTexture::get_texture_margin(Side p_side) const {
 
 void StyleBoxTexture::set_expand_margin(Side p_side, float p_size) {
 	ERR_FAIL_INDEX((int)p_side, 4);
+	if (expand_margin[p_side] == p_size) {
+		return;
+	}
 	expand_margin[p_side] = p_size;
 	emit_changed();
 }
 
 void StyleBoxTexture::set_expand_margin_all(float p_expand_margin_size) {
+	bool changed = false;
 	for (int i = 0; i < 4; i++) {
-		expand_margin[i] = p_expand_margin_size;
+		if (expand_margin[i] != p_expand_margin_size) {
+			expand_margin[i] = p_expand_margin_size;
+			changed = true;
+		}
 	}
-	emit_changed();
+	if (changed) {
+		emit_changed();
+	}
 }
 
 void StyleBoxTexture::set_expand_margin_individual(float p_left, float p_top, float p_right, float p_bottom) {
+	if (expand_margin[SIDE_LEFT] == p_left && expand_margin[SIDE_TOP] == p_top && expand_margin[SIDE_RIGHT] == p_right && expand_margin[SIDE_BOTTOM] == p_bottom) {
+		return;
+	}
 	expand_margin[SIDE_LEFT] = p_left;
 	expand_margin[SIDE_TOP] = p_top;
 	expand_margin[SIDE_RIGHT] = p_right;
@@ -119,6 +143,9 @@ Rect2 StyleBoxTexture::get_region_rect() const {
 }
 
 void StyleBoxTexture::set_draw_center(bool p_enabled) {
+	if (draw_center == p_enabled) {
+		return;
+	}
 	draw_center = p_enabled;
 	emit_changed();
 }
@@ -129,6 +156,9 @@ bool StyleBoxTexture::is_draw_center_enabled() const {
 
 void StyleBoxTexture::set_h_axis_stretch_mode(AxisStretchMode p_mode) {
 	ERR_FAIL_INDEX((int)p_mode, 3);
+	if (axis_h == p_mode) {
+		return;
+	}
 	axis_h = p_mode;
 	emit_changed();
 }
@@ -139,6 +169,9 @@ StyleBoxTexture::AxisStretchMode StyleBoxTexture::get_h_axis_stretch_mode() cons
 
 void StyleBoxTexture::set_v_axis_stretch_mode(AxisStretchMode p_mode) {
 	ERR_FAIL_INDEX((int)p_mode, 3);
+	if (axis_v == p_mode) {
+		return;
+	}
 	axis_v = p_mode;
 	emit_changed();
 }

@@ -178,6 +178,18 @@ bool RendererSceneSeenDepth::hides(const real_t p_bounds[6]) const {
 	const Vector3 &from = view.transform.origin;
 	const float low[3] = { float(p_bounds[0] - from.x), float(p_bounds[1] - from.y), float(p_bounds[2] - from.z) };
 	const float high[3] = { float(p_bounds[3] - from.x), float(p_bounds[4] - from.y), float(p_bounds[5] - from.z) };
+
+	const float nzx = -float(view_z.x);
+	const float nzy = -float(view_z.y);
+	const float nzz = -float(view_z.z);
+	const float az_x[2] = { nzx * low[0], nzx * high[0] };
+	const float az_y[2] = { nzy * low[1], nzy * high[1] };
+	const float az_z[2] = { nzz * low[2], nzz * high[2] };
+	const float least_ahead = MIN(az_x[0], az_x[1]) + (MIN(az_y[0], az_y[1]) + MIN(az_z[0], az_z[1]));
+	if (!(least_ahead >= LEAST_AHEAD)) {
+		return false;
+	}
+
 	float squared = 0.0f;
 	for (int i = 0; i < 3; i++) {
 		const float closest = CLAMP(0.0f, low[i], high[i]);
@@ -188,27 +200,44 @@ bool RendererSceneSeenDepth::hides(const real_t p_bounds[6]) const {
 		return false;
 	}
 
+	const float vx_x[2] = { float(view_x.x) * low[0], float(view_x.x) * high[0] };
+	const float vx_y[2] = { float(view_x.y) * low[1], float(view_x.y) * high[1] };
+	const float vx_z[2] = { float(view_x.z) * low[2], float(view_x.z) * high[2] };
+	const float vy_x[2] = { float(view_y.x) * low[0], float(view_y.x) * high[0] };
+	const float vy_y[2] = { float(view_y.y) * low[1], float(view_y.y) * high[1] };
+	const float vy_z[2] = { float(view_y.z) * low[2], float(view_y.z) * high[2] };
+
 	float min_x = FLT_MAX;
 	float min_y = FLT_MAX;
 	float max_x = -FLT_MAX;
 	float max_y = -FLT_MAX;
-	float least_ahead = FLT_MAX;
-	for (int i = 0; i < 8; i++) {
-		const float x = (i & 1) ? high[0] : low[0];
-		const float y = (i & 2) ? high[1] : low[1];
-		const float z = (i & 4) ? high[2] : low[2];
-		const float ahead = -(float(view_z.x) * x + float(view_z.y) * y + float(view_z.z) * z);
-		if (ahead < LEAST_AHEAD) {
-			return false;
+	for (int iz = 0; iz < 2; iz++) {
+		const float azz = az_z[iz];
+		const float vxz = vx_z[iz];
+		const float vyz = vy_z[iz];
+		for (int iy = 0; iy < 2; iy++) {
+			const float azy = az_y[iy] + azz;
+			const float vxy = vx_y[iy] + vxz;
+			const float vyy = vy_y[iy] + vyz;
+			for (int ix = 0; ix < 2; ix++) {
+				const float inv_ahead = 1.0f / (az_x[ix] + azy);
+				const float px = (vx_x[ix] + vxy) * inv_ahead;
+				const float py = (vy_x[ix] + vyy) * inv_ahead;
+				min_x = MIN(min_x, px);
+				min_y = MIN(min_y, py);
+				max_x = MAX(max_x, px);
+				max_y = MAX(max_y, py);
+			}
 		}
-		least_ahead = MIN(least_ahead, ahead);
-		const float pixel_x = scale_x * (float(view_x.x) * x + float(view_x.y) * y + float(view_x.z) * z) / ahead + offset_x;
-		const float pixel_y = scale_y * (float(view_y.x) * x + float(view_y.y) * y + float(view_y.z) * z) / ahead + offset_y;
-		min_x = MIN(min_x, pixel_x);
-		min_y = MIN(min_y, pixel_y);
-		max_x = MAX(max_x, pixel_x);
-		max_y = MAX(max_y, pixel_y);
 	}
+	const float sx_min = scale_x * min_x + offset_x;
+	const float sx_max = scale_x * max_x + offset_x;
+	const float sy_min = scale_y * min_y + offset_y;
+	const float sy_max = scale_y * max_y + offset_y;
+	min_x = MIN(sx_min, sx_max);
+	max_x = MAX(sx_min, sx_max);
+	min_y = MIN(sy_min, sy_max);
+	max_y = MAX(sy_min, sy_max);
 	const float width = float(view.size.x);
 	const float height = float(view.size.y);
 	if (!(max_x > 0.0f && max_y > 0.0f && min_x < width && min_y < height)) {

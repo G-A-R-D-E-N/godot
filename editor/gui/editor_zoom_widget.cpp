@@ -34,25 +34,23 @@
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
 #include "core/os/keyboard.h"
+#include "core/string/string_name.h"
 #include "core/string/translation_server.h"
 #include "editor/settings/editor_settings.h"
 #include "editor/themes/editor_scale.h"
 
 void EditorZoomWidget::_update_zoom_label() {
 	const String &lang = _get_locale();
+	TranslationServer *ts = TranslationServer::get_singleton();
+	const float scale = MAX(1.0f, EDSCALE);
 
 	String zoom_text;
-	// The zoom level displayed is relative to the editor scale
-	// (like in most image editors). Its lower bound is clamped to 1 as some people
-	// lower the editor scale to increase the available real estate,
-	// even if their display doesn't have a particularly low DPI.
 	if (zoom >= 10) {
-		zoom_text = TranslationServer::get_singleton()->format_number(rtos(Math::round((zoom / MAX(1, EDSCALE)) * 100)), lang);
+		zoom_text = ts->format_number(rtos(Math::round((zoom / scale) * 100)), lang);
 	} else {
-		// 2 decimal places if the zoom is below 10%, 1 decimal place if it's below 1000%.
-		zoom_text = TranslationServer::get_singleton()->format_number(rtos(Math::snapped((zoom / MAX(1, EDSCALE)) * 100, (zoom >= 0.1) ? 0.1 : 0.01)), lang);
+		zoom_text = ts->format_number(rtos(Math::snapped((zoom / scale) * 100, (zoom >= 0.1) ? 0.1 : 0.01)), lang);
 	}
-	zoom_text += " " + TranslationServer::get_singleton()->get_percent_sign(lang);
+	zoom_text += " " + ts->get_percent_sign(lang);
 	zoom_reset->set_text(zoom_text);
 }
 
@@ -112,64 +110,47 @@ void EditorZoomWidget::setup_zoom_limits(float p_min, float p_max) {
 }
 
 void EditorZoomWidget::set_zoom_by_increments(int p_increment_count, bool p_integer_only) {
-	// Remove editor scale from the index computation.
-	float zoom_noscale = zoom / MAX(1, EDSCALE);
+	if (!p_integer_only && (zoom < CMP_EPSILON || p_increment_count == 0)) {
+		return;
+	}
+
+	const float scale = MAX(1.0f, EDSCALE);
+	float zoom_noscale = zoom / scale;
 
 	if (p_integer_only) {
-		// At certain editor scales, the unscaled value can be very close to an integer value, but not exactly an integer value.
-		// Since this would break the logic below, we need to snap the value to an integer.
-		if (Math::is_equal_approx(zoom_noscale, Math::round(zoom_noscale))) {
-			zoom_noscale = Math::round(zoom_noscale);
+		const float rounded = Math::round(zoom_noscale);
+		if (Math::is_equal_approx(zoom_noscale, rounded)) {
+			zoom_noscale = rounded;
 		}
 
-		// Only visit integer scaling factors above 100%, and fractions with an integer denominator below 100%
-		// (1/2 = 50%, 1/3 = 33.33%, 1/4 = 25%, …).
-		// This is useful when working on pixel art projects to avoid distortion.
-		// This algorithm is designed to handle fractional start zoom values correctly
-		// (e.g. 190% will zoom up to 200% and down to 100%).
 		if (zoom_noscale + p_increment_count * 0.001 >= 1.0 - CMP_EPSILON) {
-			// New zoom is certain to be above 100%.
 			if (p_increment_count >= 1) {
-				// Zooming.
-				set_zoom(Math::floor(zoom_noscale + p_increment_count) * MAX(1, EDSCALE));
+				set_zoom(Math::floor(zoom_noscale + p_increment_count) * scale);
 			} else {
-				// Dezooming.
-				set_zoom(Math::ceil(zoom_noscale + p_increment_count) * MAX(1, EDSCALE));
+				set_zoom(Math::ceil(zoom_noscale + p_increment_count) * scale);
 			}
 		} else {
+			const double base_denom = 1.0 / zoom_noscale - p_increment_count;
 			if (p_increment_count >= 1) {
-				// Zooming in. Convert the current zoom into a denominator.
-				float new_zoom = 1.0 / Math::ceil(1.0 / zoom_noscale - p_increment_count);
+				float new_zoom = 1.0 / Math::ceil(base_denom);
 				if (Math::is_equal_approx(zoom_noscale, new_zoom)) {
-					// New zoom is identical to the old zoom, so try again.
-					// This can happen due to floating-point precision issues.
-					new_zoom = 1.0 / Math::ceil(1.0 / zoom_noscale - p_increment_count - 1);
+					new_zoom = 1.0 / Math::ceil(base_denom - 1);
 				}
-				set_zoom(new_zoom * MAX(1, EDSCALE));
+				set_zoom(new_zoom * scale);
 			} else {
-				// Zooming out. Convert the current zoom into a denominator.
-				float new_zoom = 1.0 / Math::floor(1.0 / zoom_noscale - p_increment_count);
+				float new_zoom = 1.0 / Math::floor(base_denom);
 				if (Math::is_equal_approx(zoom_noscale, new_zoom)) {
-					// New zoom is identical to the old zoom, so try again.
-					// This can happen due to floating-point precision issues.
-					new_zoom = 1.0 / Math::floor(1.0 / zoom_noscale - p_increment_count + 1);
+					new_zoom = 1.0 / Math::floor(base_denom + 1);
 				}
-				set_zoom(new_zoom * MAX(1, EDSCALE));
+				set_zoom(new_zoom * scale);
 			}
 		}
 	} else {
-		if (zoom < CMP_EPSILON || p_increment_count == 0) {
-			return;
-		}
-
-		// Zoom is calculated as pow(zoom_factor, zoom_step).
-		// This ensures the zoom will always equal 100% when zoom_step is 0.
 		float zoom_factor = EDITOR_GET("editors/2d/zoom_speed_factor");
 		float current_zoom_step = Math::round(Math::log(zoom_noscale) / Math::log(zoom_factor));
 		float new_zoom = Math::pow(zoom_factor, current_zoom_step + p_increment_count);
 
-		// Restore Editor scale transformation.
-		new_zoom *= MAX(1, EDSCALE);
+		new_zoom *= scale;
 
 		set_zoom(new_zoom);
 	}
@@ -217,10 +198,10 @@ EditorZoomWidget::EditorZoomWidget() {
 	Ref<StyleBoxEmpty> empty_stylebox = memnew(StyleBoxEmpty);
 	zoom_reset->add_theme_style_override(CoreStringName(normal), empty_stylebox);
 	zoom_reset->add_theme_style_override(SceneStringName(hover), empty_stylebox);
-	zoom_reset->add_theme_style_override("focus", empty_stylebox);
+	zoom_reset->add_theme_style_override(SNAME("focus"), empty_stylebox);
 	zoom_reset->add_theme_style_override(SceneStringName(pressed), empty_stylebox);
-	zoom_reset->add_theme_constant_override("outline_size", Math::ceil(2 * EDSCALE));
-	zoom_reset->add_theme_color_override("font_outline_color", Color(0, 0, 0));
+	zoom_reset->add_theme_constant_override(SNAME("outline_size"), int(Math::ceil(2 * EDSCALE)));
+	zoom_reset->add_theme_color_override(SNAME("font_outline_color"), Color(0, 0, 0));
 	zoom_reset->add_theme_color_override(SceneStringName(font_color), Color(1, 1, 1));
 
 	zoom_reset->set_shortcut(ED_GET_SHORTCUT("canvas_item_editor/zoom_100_percent"));
@@ -241,5 +222,5 @@ EditorZoomWidget::EditorZoomWidget() {
 
 	_update_zoom_label();
 
-	add_theme_constant_override("separation", 0);
+	add_theme_constant_override(SNAME("separation"), 0);
 }
