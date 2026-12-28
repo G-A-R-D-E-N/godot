@@ -121,7 +121,12 @@ void ChainIK3D::get_property_list(List<PropertyInfo> *p_list) const {
 		enum_hint = skeleton->get_concatenated_bone_names();
 	}
 
+	uint32_t prop_count = settings.size() * 8;
+	for (uint32_t i = 0; i < settings.size(); i++) {
+		prop_count += chain_settings[i]->joints.size() * 2;
+	}
 	LocalVector<PropertyInfo> props;
+	props.reserve(prop_count);
 
 	for (uint32_t i = 0; i < settings.size(); i++) {
 		String path = "settings/" + itos(i) + "/";
@@ -427,7 +432,9 @@ void ChainIK3D::_update_joints(int p_index) {
 
 	// Validation.
 	bool valid = false;
+	int chain_len = 0;
 	while (current_bone >= 0) {
+		chain_len++;
 		if (current_bone == root_bone) {
 			valid = true;
 			break;
@@ -441,13 +448,15 @@ void ChainIK3D::_update_joints(int p_index) {
 	}
 
 	Vector<int> new_joints;
+	new_joints.resize(chain_len);
+	int *joints_ptr = new_joints.ptrw();
+	int write_idx = chain_len;
 	current_bone = chain_settings[p_index]->end_bone.bone;
 	while (current_bone != root_bone) {
-		new_joints.push_back(current_bone);
+		joints_ptr[--write_idx] = current_bone;
 		current_bone = sk->get_bone_parent(current_bone);
 	}
-	new_joints.push_back(current_bone);
-	new_joints.reverse();
+	joints_ptr[--write_idx] = current_bone;
 
 	set_joint_count(p_index, new_joints.size());
 	for (uint32_t i = 0; i < new_joints.size(); i++) {

@@ -237,12 +237,13 @@ void NavigationRegion2D::bake_navigation_polygon(bool p_on_thread) {
 	Ref<NavigationMeshSourceGeometryData2D> source_geometry_data;
 	source_geometry_data.instantiate();
 
-	NavigationServer2D::get_singleton()->parse_source_geometry_data(navigation_polygon, source_geometry_data, this);
+	NavigationServer2D *ns2d = NavigationServer2D::get_singleton();
+	ns2d->parse_source_geometry_data(navigation_polygon, source_geometry_data, this);
 
 	if (p_on_thread) {
-		NavigationServer2D::get_singleton()->bake_from_source_geometry_data_async(navigation_polygon, source_geometry_data, callable_mp(this, &NavigationRegion2D::_bake_finished));
+		ns2d->bake_from_source_geometry_data_async(navigation_polygon, source_geometry_data, callable_mp(this, &NavigationRegion2D::_bake_finished));
 	} else {
-		NavigationServer2D::get_singleton()->bake_from_source_geometry_data(navigation_polygon, source_geometry_data, callable_mp(this, &NavigationRegion2D::_bake_finished));
+		ns2d->bake_from_source_geometry_data(navigation_polygon, source_geometry_data, callable_mp(this, &NavigationRegion2D::_bake_finished));
 	}
 }
 
@@ -359,7 +360,7 @@ void NavigationRegion2D::_bind_methods() {
 #ifndef DISABLE_DEPRECATED
 // Compatibility with earlier 4.0 betas.
 bool NavigationRegion2D::_set(const StringName &p_name, const Variant &p_value) {
-	if (p_name == "navpoly") {
+	if (p_name == SNAME("navpoly")) {
 		set_navigation_polygon(p_value);
 		return true;
 	}
@@ -367,7 +368,7 @@ bool NavigationRegion2D::_set(const StringName &p_name, const Variant &p_value) 
 }
 
 bool NavigationRegion2D::_get(const StringName &p_name, Variant &r_ret) const {
-	if (p_name == "navpoly") {
+	if (p_name == SNAME("navpoly")) {
 		r_ret = get_navigation_polygon();
 		return true;
 	}
@@ -379,32 +380,35 @@ NavigationRegion2D::NavigationRegion2D() {
 	set_notify_transform(true);
 	set_hide_clip_children(true);
 
-	region = NavigationServer2D::get_singleton()->region_create();
-	NavigationServer2D::get_singleton()->region_set_owner_id(region, get_instance_id());
-	NavigationServer2D::get_singleton()->region_set_enter_cost(region, get_enter_cost());
-	NavigationServer2D::get_singleton()->region_set_travel_cost(region, get_travel_cost());
-	NavigationServer2D::get_singleton()->region_set_navigation_layers(region, navigation_layers);
-	NavigationServer2D::get_singleton()->region_set_use_edge_connections(region, use_edge_connections);
-	NavigationServer2D::get_singleton()->region_set_enabled(region, enabled);
+	NavigationServer2D *ns2d = NavigationServer2D::get_singleton();
+	region = ns2d->region_create();
+	ns2d->region_set_owner_id(region, get_instance_id());
+	ns2d->region_set_enter_cost(region, get_enter_cost());
+	ns2d->region_set_travel_cost(region, get_travel_cost());
+	ns2d->region_set_navigation_layers(region, navigation_layers);
+	ns2d->region_set_use_edge_connections(region, use_edge_connections);
+	ns2d->region_set_enabled(region, enabled);
 
 #ifdef DEBUG_ENABLED
-	NavigationServer2D::get_singleton()->connect(SNAME("map_changed"), callable_mp(this, &NavigationRegion2D::_navigation_map_changed));
-	NavigationServer2D::get_singleton()->connect(SNAME("navigation_debug_changed"), callable_mp(this, &NavigationRegion2D::_navigation_debug_changed));
+	ns2d->connect(SNAME("map_changed"), callable_mp(this, &NavigationRegion2D::_navigation_map_changed));
+	ns2d->connect(SNAME("navigation_debug_changed"), callable_mp(this, &NavigationRegion2D::_navigation_debug_changed));
 #endif // DEBUG_ENABLED
 }
 
 NavigationRegion2D::~NavigationRegion2D() {
-	ERR_FAIL_NULL(NavigationServer2D::get_singleton());
-	NavigationServer2D::get_singleton()->free_rid(region);
+	NavigationServer2D *ns2d = NavigationServer2D::get_singleton();
+	ERR_FAIL_NULL(ns2d);
+	ns2d->free_rid(region);
 
 #ifdef DEBUG_ENABLED
-	NavigationServer2D::get_singleton()->disconnect(SNAME("map_changed"), callable_mp(this, &NavigationRegion2D::_navigation_map_changed));
-	NavigationServer2D::get_singleton()->disconnect(SNAME("navigation_debug_changed"), callable_mp(this, &NavigationRegion2D::_navigation_debug_changed));
+	ns2d->disconnect(SNAME("map_changed"), callable_mp(this, &NavigationRegion2D::_navigation_map_changed));
+	ns2d->disconnect(SNAME("navigation_debug_changed"), callable_mp(this, &NavigationRegion2D::_navigation_debug_changed));
+	RenderingServer *rs = RS::get_singleton();
 	if (debug_instance_rid.is_valid()) {
-		RS::get_singleton()->free_rid(debug_instance_rid);
+		rs->free_rid(debug_instance_rid);
 	}
 	if (debug_mesh_rid.is_valid()) {
-		RS::get_singleton()->free_rid(debug_mesh_rid);
+		rs->free_rid(debug_mesh_rid);
 	}
 #endif // DEBUG_ENABLED
 }
@@ -414,14 +418,15 @@ void NavigationRegion2D::_region_enter_navigation_map() {
 		return;
 	}
 
+	NavigationServer2D *ns2d = NavigationServer2D::get_singleton();
 	if (map_override.is_valid()) {
-		NavigationServer2D::get_singleton()->region_set_map(region, map_override);
+		ns2d->region_set_map(region, map_override);
 	} else {
-		NavigationServer2D::get_singleton()->region_set_map(region, get_world_2d()->get_navigation_map());
+		ns2d->region_set_map(region, get_world_2d()->get_navigation_map());
 	}
 
-	NavigationServer2D::get_singleton()->region_set_transform(region, get_global_transform());
-	NavigationServer2D::get_singleton()->region_set_enabled(region, enabled);
+	ns2d->region_set_transform(region, get_global_transform());
+	ns2d->region_set_enabled(region, enabled);
 
 	queue_redraw();
 }
@@ -506,24 +511,28 @@ void NavigationRegion2D::_update_debug_mesh() {
 	}
 
 	Vector<Vector2> face_vertex_array;
-	face_vertex_array.resize(vertex_count);
+	face_vertex_array.resize_uninitialized(vertex_count);
 
 	Vector<Color> face_color_array;
 	if (enabled_geometry_face_random_color) {
-		face_color_array.resize(vertex_count);
+		face_color_array.resize_uninitialized(vertex_count);
 	}
 
 	Vector<Vector2> line_vertex_array;
 	if (enabled_edge_lines) {
-		line_vertex_array.resize(line_count);
+		line_vertex_array.resize_uninitialized(line_count);
 	}
 
 	RandomPCG rand;
 	Color polygon_color = debug_face_color;
+	const float base_h = enabled_geometry_face_random_color ? debug_face_color.get_h() : 0.0f;
+	const float base_s = enabled_geometry_face_random_color ? debug_face_color.get_s() : 0.0f;
+	const float base_v = enabled_geometry_face_random_color ? debug_face_color.get_v() : 0.0f;
 
 	int face_vertex_index = 0;
 	int line_vertex_index = 0;
 
+	const Vector2 *verts_ptr = vertices.ptr();
 	Vector2 *face_vertex_array_ptrw = face_vertex_array.ptrw();
 	Color *face_color_array_ptrw = face_color_array.ptrw();
 	Vector2 *line_vertex_array_ptrw = line_vertex_array.ptrw();
@@ -534,17 +543,19 @@ void NavigationRegion2D::_update_debug_mesh() {
 		if (polygon_indices_size < 3) {
 			continue;
 		}
+		const int *poly_ptr = polygon_indices.ptr();
 
 		if (enabled_geometry_face_random_color) {
 			// Generate the polygon color, slightly randomly modified from the settings one.
-			polygon_color.set_hsv(debug_face_color.get_h() + rand.random(-1.0, 1.0) * 0.1, debug_face_color.get_s(), debug_face_color.get_v() + rand.random(-1.0, 1.0) * 0.2);
+			polygon_color.set_hsv(base_h + rand.random(-1.0, 1.0) * 0.1, base_s, base_v + rand.random(-1.0, 1.0) * 0.2);
 			polygon_color.a = debug_face_color.a;
 		}
 
+		const Vector2 v0 = verts_ptr[poly_ptr[0]];
 		for (int polygon_indices_index = 0; polygon_indices_index < polygon_indices_size - 2; polygon_indices_index++) {
-			face_vertex_array_ptrw[face_vertex_index] = vertices[polygon_indices[0]];
-			face_vertex_array_ptrw[face_vertex_index + 1] = vertices[polygon_indices[polygon_indices_index + 1]];
-			face_vertex_array_ptrw[face_vertex_index + 2] = vertices[polygon_indices[polygon_indices_index + 2]];
+			face_vertex_array_ptrw[face_vertex_index] = v0;
+			face_vertex_array_ptrw[face_vertex_index + 1] = verts_ptr[poly_ptr[polygon_indices_index + 1]];
+			face_vertex_array_ptrw[face_vertex_index + 2] = verts_ptr[poly_ptr[polygon_indices_index + 2]];
 			if (enabled_geometry_face_random_color) {
 				face_color_array_ptrw[face_vertex_index] = polygon_color;
 				face_color_array_ptrw[face_vertex_index + 1] = polygon_color;
@@ -555,13 +566,13 @@ void NavigationRegion2D::_update_debug_mesh() {
 
 		if (enabled_edge_lines) {
 			for (int polygon_indices_index = 0; polygon_indices_index < polygon_indices_size; polygon_indices_index++) {
-				line_vertex_array_ptrw[line_vertex_index] = vertices[polygon_indices[polygon_indices_index]];
+				line_vertex_array_ptrw[line_vertex_index] = verts_ptr[poly_ptr[polygon_indices_index]];
 				line_vertex_index += 1;
 				if (polygon_indices_index + 1 == polygon_indices_size) {
-					line_vertex_array_ptrw[line_vertex_index] = vertices[polygon_indices[0]];
+					line_vertex_array_ptrw[line_vertex_index] = v0;
 					line_vertex_index += 1;
 				} else {
-					line_vertex_array_ptrw[line_vertex_index] = vertices[polygon_indices[polygon_indices_index + 1]];
+					line_vertex_array_ptrw[line_vertex_index] = verts_ptr[poly_ptr[polygon_indices_index + 1]];
 					line_vertex_index += 1;
 				}
 			}
@@ -569,7 +580,7 @@ void NavigationRegion2D::_update_debug_mesh() {
 	}
 
 	if (!enabled_geometry_face_random_color) {
-		face_color_array.resize(face_vertex_array.size());
+		face_color_array.resize_uninitialized(vertex_count);
 		face_color_array.fill(debug_face_color);
 	}
 
@@ -582,7 +593,7 @@ void NavigationRegion2D::_update_debug_mesh() {
 
 	if (enabled_edge_lines) {
 		Vector<Color> line_color_array;
-		line_color_array.resize(line_vertex_array.size());
+		line_color_array.resize_uninitialized(line_count);
 		line_color_array.fill(debug_edge_color);
 
 		Array line_mesh_array;
@@ -601,26 +612,30 @@ void NavigationRegion2D::_update_debug_mesh() {
 #ifdef DEBUG_ENABLED
 void NavigationRegion2D::_update_debug_edge_connections_mesh() {
 	const NavigationServer2D *ns2d = NavigationServer2D::get_singleton();
-	bool enable_edge_connections = use_edge_connections && ns2d->get_debug_navigation_enable_edge_connections() && ns2d->map_get_use_edge_connections(get_world_2d()->get_navigation_map());
+	if (!use_edge_connections || !ns2d->get_debug_navigation_enable_edge_connections()) {
+		return;
+	}
+	const RID nav_map = get_world_2d()->get_navigation_map();
+	if (!ns2d->map_get_use_edge_connections(nav_map)) {
+		return;
+	}
 
-	if (enable_edge_connections) {
-		Color debug_edge_connection_color = ns2d->get_debug_navigation_edge_connection_color();
-		// Draw the region edge connections.
-		Transform2D xform = get_global_transform();
-		real_t radius = ns2d->map_get_edge_connection_margin(get_world_2d()->get_navigation_map()) / 2.0;
-		for (int i = 0; i < ns2d->region_get_connections_count(region); i++) {
-			// Two main points
-			Vector2 a = ns2d->region_get_connection_pathway_start(region, i);
-			a = xform.affine_inverse().xform(a);
-			Vector2 b = ns2d->region_get_connection_pathway_end(region, i);
-			b = xform.affine_inverse().xform(b);
-			draw_line(a, b, debug_edge_connection_color);
+	const int conn_count = ns2d->region_get_connections_count(region);
+	if (conn_count == 0) {
+		return;
+	}
 
-			// Draw a circle to illustrate the margins.
-			real_t angle = a.angle_to_point(b);
-			draw_arc(a, radius, angle + Math::PI / 2.0, angle - Math::PI / 2.0 + Math::TAU, 10, debug_edge_connection_color);
-			draw_arc(b, radius, angle - Math::PI / 2.0, angle + Math::PI / 2.0, 10, debug_edge_connection_color);
-		}
+	Color debug_edge_connection_color = ns2d->get_debug_navigation_edge_connection_color();
+	const Transform2D xform_inv = get_global_transform().affine_inverse();
+	real_t radius = ns2d->map_get_edge_connection_margin(nav_map) / 2.0;
+	for (int i = 0; i < conn_count; i++) {
+		Vector2 a = xform_inv.xform(ns2d->region_get_connection_pathway_start(region, i));
+		Vector2 b = xform_inv.xform(ns2d->region_get_connection_pathway_end(region, i));
+		draw_line(a, b, debug_edge_connection_color);
+
+		real_t angle = a.angle_to_point(b);
+		draw_arc(a, radius, angle + Math::PI / 2.0, angle - Math::PI / 2.0 + Math::TAU, 10, debug_edge_connection_color);
+		draw_arc(b, radius, angle - Math::PI / 2.0, angle + Math::PI / 2.0, 10, debug_edge_connection_color);
 	}
 }
 #endif // DEBUG_ENABLED
@@ -642,7 +657,7 @@ void NavigationRegion2D::_set_debug_visible(bool p_visible) {
 	RenderingServer *rs = RenderingServer::get_singleton();
 	ERR_FAIL_NULL(rs);
 	if (debug_instance_rid.is_valid()) {
-		RS::get_singleton()->canvas_item_set_visible(debug_instance_rid, p_visible);
+		rs->canvas_item_set_visible(debug_instance_rid, p_visible);
 	}
 }
 #endif // DEBUG_ENABLED
@@ -654,18 +669,20 @@ void NavigationRegion2D::_update_bounds() {
 	}
 
 	const Vector<Vector2> &vertices = navigation_polygon->get_vertices();
-	if (vertices.is_empty()) {
+	const int vert_count = vertices.size();
+	if (vert_count == 0) {
 		bounds = Rect2();
 		return;
 	}
 
 	const Transform2D gt = is_inside_tree() ? get_global_transform() : get_transform();
+	const Vector2 *verts_ptr = vertices.ptr();
 
 	Rect2 new_bounds;
-	new_bounds.position = gt.xform(vertices[0]);
+	new_bounds.position = gt.xform(verts_ptr[0]);
 
-	for (const Vector2 &vertex : vertices) {
-		new_bounds.expand_to(gt.xform(vertex));
+	for (int i = 1; i < vert_count; i++) {
+		new_bounds.expand_to(gt.xform(verts_ptr[i]));
 	}
 	bounds = new_bounds;
 }

@@ -31,9 +31,9 @@ vec4 unpack_u8(uint p) {
 }
 
 uint pack_rgb565(vec3 rgb) {
-	uint r5 = uint(clamp(floor(rgb.r * 31.0 / 255.0 + 0.5), 0.0, 31.0));
-	uint g6 = uint(clamp(floor(rgb.g * 63.0 / 255.0 + 0.5), 0.0, 63.0));
-	uint b5 = uint(clamp(floor(rgb.b * 31.0 / 255.0 + 0.5), 0.0, 31.0));
+	uint r5 = uint(clamp(floor(rgb.r * (31.0 / 255.0) + 0.5), 0.0, 31.0));
+	uint g6 = uint(clamp(floor(rgb.g * (63.0 / 255.0) + 0.5), 0.0, 63.0));
+	uint b5 = uint(clamp(floor(rgb.b * (31.0 / 255.0) + 0.5), 0.0, 31.0));
 	return (r5 << 11u) | (g6 << 5u) | b5;
 }
 
@@ -49,7 +49,7 @@ uvec2 encode_bc1_color(vec4 tex[16]) {
 	for (int i = 0; i < 16; i++) {
 		mean_c += tex[i].rgb;
 	}
-	mean_c /= 16.0;
+	mean_c *= (1.0 / 16.0);
 
 	mat3 cov = mat3(0.0);
 	for (int i = 0; i < 16; i++) {
@@ -62,8 +62,8 @@ uvec2 encode_bc1_color(vec4 tex[16]) {
 	vec3 axis = vec3(0.57735);
 	for (int it = 0; it < 8; it++) {
 		vec3 next_a = cov * axis;
-		float len = length(next_a);
-		if (len <= 1e-6) {
+		float len2 = dot(next_a, next_a);
+		if (len2 <= 1e-12) {
 			vec3 diag = vec3(cov[0][0], cov[1][1], cov[2][2]);
 			if (diag.x >= diag.y && diag.x >= diag.z) {
 				axis = vec3(1.0, 0.0, 0.0);
@@ -77,7 +77,7 @@ uvec2 encode_bc1_color(vec4 tex[16]) {
 			}
 			continue;
 		}
-		axis = next_a / len;
+		axis = next_a * inversesqrt(len2);
 	}
 
 	float min_t = 1e30;
@@ -94,18 +94,21 @@ uvec2 encode_bc1_color(vec4 tex[16]) {
 	uint c1 = pack_rgb565(cmin);
 	if (c0 < c1) { uint tmp = c0; c0 = c1; c1 = tmp; }
 
+	if (c0 == c1) {
+		return uvec2((c0 & 0xFFFFu) | ((c1 & 0xFFFFu) << 16u), 0u);
+	}
+
 	vec3 pal[4];
 	pal[0] = unpack_rgb565(c0);
 	pal[1] = unpack_rgb565(c1);
-	pal[2] = (c0 > c1) ? floor((2.0 * pal[0] + pal[1] + 1.0) / 3.0) : floor((pal[0] + pal[1]) * 0.5);
-	pal[3] = (c0 > c1) ? floor((pal[0] + 2.0 * pal[1] + 1.0) / 3.0) : vec3(0.0);
+	pal[2] = floor((2.0 * pal[0] + pal[1] + 1.0) * (1.0 / 3.0));
+	pal[3] = floor((pal[0] + 2.0 * pal[1] + 1.0) * (1.0 / 3.0));
 
 	uint indices = 0u;
-	int pal_n = (c0 > c1) ? 4 : 3;
 	for (int i = 0; i < 16; i++) {
 		float best_d = 1e30;
 		uint best_k = 0u;
-		for (int k = 0; k < pal_n; k++) {
+		for (int k = 0; k < 4; k++) {
 			vec3 diff = tex[i].rgb - pal[k];
 			float d2 = dot(diff, diff);
 			if (d2 < best_d) { best_d = d2; best_k = uint(k); }
@@ -131,7 +134,7 @@ uvec2 encode_bc3_alpha(vec4 tex[16]) {
 	pal[0] = float(e0);
 	pal[1] = float(e1);
 	for (int i = 1; i <= 6; i++) {
-		pal[i + 1] = ((7.0 - float(i)) * pal[0] + float(i) * pal[1]) / 7.0;
+		pal[i + 1] = ((7.0 - float(i)) * pal[0] + float(i) * pal[1]) * (1.0 / 7.0);
 	}
 	uint w0 = e0 | (e1 << 8u);
 	uint w1 = 0u;
@@ -139,8 +142,8 @@ uvec2 encode_bc3_alpha(vec4 tex[16]) {
 		float best_d = 1e30;
 		uint best_k = 0u;
 		for (int k = 0; k < 8; k++) {
-			float d = tex[i].a - pal[k];
-			if (d * d < best_d) { best_d = d * d; best_k = uint(k); }
+			float d = abs(tex[i].a - pal[k]);
+			if (d < best_d) { best_d = d; best_k = uint(k); }
 		}
 		uint bit_pos = 16u + uint(i * 3);
 		if (bit_pos < 32u) {
@@ -179,11 +182,11 @@ void main() {
 		uint a_lo = 0u;
 		uint a_hi = 0u;
 		for (int i = 0; i < 8; i++) {
-			uint q = uint(clamp(floor(tex[i].a * 15.0 / 255.0 + 0.5), 0.0, 15.0));
+			uint q = uint(clamp(floor(tex[i].a * (15.0 / 255.0) + 0.5), 0.0, 15.0));
 			a_lo |= (q << uint(i * 4));
 		}
 		for (int i = 0; i < 8; i++) {
-			uint q = uint(clamp(floor(tex[8 + i].a * 15.0 / 255.0 + 0.5), 0.0, 15.0));
+			uint q = uint(clamp(floor(tex[8 + i].a * (15.0 / 255.0) + 0.5), 0.0, 15.0));
 			a_hi |= (q << uint(i * 4));
 		}
 		uint base = params.out_offset_u32 + blk_idx * 4u;

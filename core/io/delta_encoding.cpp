@@ -60,10 +60,11 @@ Error DeltaEncoding::encode_delta(Span<uint8_t> p_old_data, Span<uint8_t> p_new_
 	ERR_FAIL_ZSTD_V_MSG(zstd_result, FAILED, "Failed to encode delta. Calculating compression bounds failed.");
 
 	r_delta.reserve_exact(DELTA_HEADER_SIZE + zstd_result);
-	r_delta.resize(DELTA_HEADER_SIZE + zstd_result);
+	r_delta.resize_uninitialized(DELTA_HEADER_SIZE + zstd_result);
 
-	memcpy(r_delta.ptrw(), DELTA_MAGIC, 4);
-	r_delta.write[4] = DELTA_VERSION_NUMBER;
+	uint8_t *delta_w = r_delta.ptrw();
+	memcpy(delta_w, DELTA_MAGIC, 4);
+	delta_w[4] = DELTA_VERSION_NUMBER;
 
 	ZstdCompressionContext zstd_context;
 
@@ -82,7 +83,7 @@ Error DeltaEncoding::encode_delta(Span<uint8_t> p_old_data, Span<uint8_t> p_new_
 	zstd_result = ZSTD_CCtx_setParameter(zstd_context, ZSTD_c_checksumFlag, 1);
 	ERR_FAIL_ZSTD_V_MSG(zstd_result, FAILED, "Failed to encode delta. Setting checksum flag failed.");
 
-	zstd_result = ZSTD_compress2(zstd_context, r_delta.ptrw() + DELTA_HEADER_SIZE, r_delta.size() - DELTA_HEADER_SIZE, p_new_data.ptr(), p_new_data.size());
+	zstd_result = ZSTD_compress2(zstd_context, delta_w + DELTA_HEADER_SIZE, r_delta.size() - DELTA_HEADER_SIZE, p_new_data.ptr(), p_new_data.size());
 	ERR_FAIL_ZSTD_V_MSG(zstd_result, FAILED, "Failed to encode delta. Compression failed.");
 
 	r_delta.resize(DELTA_HEADER_SIZE + zstd_result);
@@ -93,18 +94,16 @@ Error DeltaEncoding::encode_delta(Span<uint8_t> p_old_data, Span<uint8_t> p_new_
 Error DeltaEncoding::decode_delta(Span<uint8_t> p_old_data, Span<uint8_t> p_delta, Vector<uint8_t> &r_new_data) {
 	ERR_FAIL_COND_V_MSG(p_delta.size() < DELTA_HEADER_SIZE, ERR_INVALID_DATA, vformat("Failed to decode delta. File size (%d) is too small.", p_delta.size()));
 
-	uint8_t magic[4];
-	memcpy(magic, p_delta.ptr(), sizeof(magic));
 	uint8_t version = p_delta[4];
 
-	ERR_FAIL_COND_V_MSG(memcmp(magic, DELTA_MAGIC, 4) != 0, ERR_FILE_CORRUPT, "Failed to decode delta. Header is invalid.");
+	ERR_FAIL_COND_V_MSG(memcmp(p_delta.ptr(), DELTA_MAGIC, 4) != 0, ERR_FILE_CORRUPT, "Failed to decode delta. Header is invalid.");
 	ERR_FAIL_COND_V_MSG(version != DELTA_VERSION_NUMBER, ERR_FILE_UNRECOGNIZED, vformat("Failed to decode delta. Expected version %d but found %d.", DELTA_VERSION_NUMBER, version));
 
 	size_t zstd_result = ZSTD_getFrameContentSize(p_delta.ptr() + DELTA_HEADER_SIZE, p_delta.size() - DELTA_HEADER_SIZE);
 	ERR_FAIL_ZSTD_V_MSG(zstd_result, FAILED, "Failed to decode delta. Unable to find decompressed size.");
 
 	r_new_data.reserve_exact(zstd_result);
-	r_new_data.resize(zstd_result);
+	r_new_data.resize_uninitialized(zstd_result);
 
 	ZstdDecompressionContext zstd_context;
 

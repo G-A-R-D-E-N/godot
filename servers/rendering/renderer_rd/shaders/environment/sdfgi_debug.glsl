@@ -51,7 +51,7 @@ params;
 
 vec3 linear_to_srgb(vec3 color) {
 	const vec3 a = vec3(0.055f);
-	return mix((vec3(1.0f) + a) * pow(color.rgb, vec3(1.0f / 2.4f)) - a, 12.92f * color.rgb, lessThan(color.rgb, vec3(0.0031308f)));
+	return mix((vec3(1.0f) + a) * exp2(log2(max(color.rgb, vec3(1e-20f))) * (1.0f / 2.4f)) - a, 12.92f * color.rgb, lessThan(color.rgb, vec3(0.0031308f)));
 }
 
 vec2 octahedron_wrap(vec2 v) {
@@ -93,7 +93,7 @@ void main() {
 			vec3 c2 = vec3(params.cam_basis[2][0], params.cam_basis[2][1], params.cam_basis[2][2]);
 			cam_basis = mat3(c0, c1, c2);
 		}
-		ray_dir = normalize(cam_basis * ray_dir);
+		ray_dir = cam_basis * ray_dir;
 	}
 
 	ray_pos.y *= params.y_mult;
@@ -132,11 +132,13 @@ void main() {
 
 		float advance = 0.0;
 		vec3 uvw;
+		vec3 pos_uvw = pos * pos_to_uvw;
+		vec3 dir_uvw = ray_dir * pos_to_uvw;
 		hit = false;
 
 		while (advance < max_advance) {
 			//read how much to advance from SDF
-			uvw = (pos + ray_dir * advance) * pos_to_uvw;
+			uvw = pos_uvw + dir_uvw * advance;
 
 			float distance = texture(sampler3D(sdf_cascades[i], linear_sampler), uvw).r * 255.0 - 1.7;
 
@@ -151,7 +153,7 @@ void main() {
 
 		if (!hit) {
 			pos += ray_dir * min(advance, max_advance);
-			pos /= cascades.data[i].to_cell;
+			pos *= (1.0 / cascades.data[i].to_cell);
 			pos += cascades.data[i].offset;
 			ray_pos = pos;
 			continue;

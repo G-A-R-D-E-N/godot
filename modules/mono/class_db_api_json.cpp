@@ -76,6 +76,7 @@ void class_db_api_to_json(const String &p_output_file, ClassDB::APIType p_api) {
 			snames.sort_custom<StringName::AlphCompare>();
 
 			Array methods;
+			methods.reserve(snames.size());
 
 			for (const StringName &F : snames) {
 				Dictionary method_dict;
@@ -87,6 +88,7 @@ void class_db_api_to_json(const String &p_output_file, ClassDB::APIType p_api) {
 				method_dict["return_type"] = mb->get_argument_type(-1);
 
 				Array arguments;
+				arguments.reserve(mb->get_argument_count());
 				method_dict["arguments"] = arguments;
 
 				for (int i = 0; i < mb->get_argument_count(); i++) {
@@ -102,6 +104,7 @@ void class_db_api_to_json(const String &p_output_file, ClassDB::APIType p_api) {
 				method_dict["default_argument_count"] = mb->get_default_argument_count();
 
 				Array default_arguments;
+				default_arguments.reserve(mb->get_default_argument_count());
 				method_dict["default_arguments"] = default_arguments;
 
 				for (int i = 0; i < mb->get_default_argument_count(); i++) {
@@ -134,6 +137,7 @@ void class_db_api_to_json(const String &p_output_file, ClassDB::APIType p_api) {
 			snames.sort_custom<StringName::AlphCompare>();
 
 			Array constants;
+			constants.reserve(snames.size());
 
 			for (const StringName &F : snames) {
 				Dictionary constant_dict;
@@ -162,6 +166,7 @@ void class_db_api_to_json(const String &p_output_file, ClassDB::APIType p_api) {
 			snames.sort_custom<StringName::AlphCompare>();
 
 			Array signals;
+			signals.reserve(snames.size());
 
 			for (const StringName &F : snames) {
 				Dictionary signal_dict;
@@ -171,6 +176,7 @@ void class_db_api_to_json(const String &p_output_file, ClassDB::APIType p_api) {
 				signal_dict["name"] = F;
 
 				Array arguments;
+				arguments.reserve(mi.arguments.size());
 				signal_dict["arguments"] = arguments;
 				for (const PropertyInfo &pi : mi.arguments) {
 					Dictionary argument_dict;
@@ -196,6 +202,7 @@ void class_db_api_to_json(const String &p_output_file, ClassDB::APIType p_api) {
 			snames.sort_custom<StringName::AlphCompare>();
 
 			Array properties;
+			properties.reserve(snames.size());
 
 			for (const StringName &F : snames) {
 				Dictionary property_dict;
@@ -214,10 +221,12 @@ void class_db_api_to_json(const String &p_output_file, ClassDB::APIType p_api) {
 			}
 		}
 
+		const LocalVector<const PropertyInfo *> &ordered_props = t->gdtype->get_ordered_self_properties();
 		Array property_list;
+		property_list.reserve(ordered_props.size());
 
 		//property list
-		for (const PropertyInfo *F : t->gdtype->get_ordered_self_properties()) {
+		for (const PropertyInfo *F : ordered_props) {
 			Dictionary property_dict;
 			property_list.push_back(property_dict);
 

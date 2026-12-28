@@ -787,9 +787,9 @@ uint32_t RenderSceneBuffersRD::get_color_usage_bits(bool p_resolve, bool p_msaa,
 		usage_bits |= RD::TEXTURE_USAGE_CAN_COPY_TO_BIT | (p_storage ? RD::TEXTURE_USAGE_STORAGE_BIT : 0);
 	} else {
 		usage_bits |= (p_storage ? RD::TEXTURE_USAGE_STORAGE_BIT : 0);
-		if (GLOBAL_GET("rendering/environment/auto_exposure/debug_log_hdr")) {
-			usage_bits |= RD::TEXTURE_USAGE_CAN_COPY_FROM_BIT;
-		}
+	}
+	if (GLOBAL_GET("rendering/environment/auto_exposure/debug_log_hdr")) {
+		usage_bits |= RD::TEXTURE_USAGE_CAN_COPY_FROM_BIT;
 	}
 
 	return usage_bits;
@@ -832,7 +832,7 @@ RSE::ViewportMSAA RenderSceneBuffersRD::get_nearest_supported_msaa_3d(RSE::Viewp
 uint32_t RenderSceneBuffersRD::get_depth_usage_bits(bool p_resolve, bool p_msaa, bool p_storage) {
 	DEV_ASSERT((!p_resolve && !p_msaa) || (p_resolve != p_msaa));
 
-	uint32_t usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT;
+	uint32_t usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_CAN_COPY_FROM_BIT;
 	if (p_msaa) {
 		usage_bits |= RD::TEXTURE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | RD::TEXTURE_USAGE_CAN_COPY_FROM_BIT;
 	} else if (p_resolve) {

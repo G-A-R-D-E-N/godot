@@ -182,11 +182,11 @@ void ShapeCast2D::set_exclude_parent_body(bool p_exclude_parent_body) {
 	if (!is_inside_tree()) {
 		return;
 	}
-	if (Object::cast_to<CollisionObject2D>(get_parent())) {
+	if (CollisionObject2D *parent_co = Object::cast_to<CollisionObject2D>(get_parent())) {
 		if (exclude_parent_body) {
-			exclude.insert(Object::cast_to<CollisionObject2D>(get_parent())->get_rid());
+			exclude.insert(parent_co->get_rid());
 		} else {
-			exclude.erase(Object::cast_to<CollisionObject2D>(get_parent())->get_rid());
+			exclude.erase(parent_co->get_rid());
 		}
 	}
 }
@@ -207,11 +207,11 @@ void ShapeCast2D::_notification(int p_what) {
 			} else {
 				set_physics_process_internal(false);
 			}
-			if (Object::cast_to<CollisionObject2D>(get_parent())) {
+			if (CollisionObject2D *parent_co = Object::cast_to<CollisionObject2D>(get_parent())) {
 				if (exclude_parent_body) {
-					exclude.insert(Object::cast_to<CollisionObject2D>(get_parent())->get_rid());
+					exclude.insert(parent_co->get_rid());
 				} else {
-					exclude.erase(Object::cast_to<CollisionObject2D>(get_parent())->get_rid());
+					exclude.erase(parent_co->get_rid());
 				}
 			}
 		} break;
@@ -239,11 +239,13 @@ void ShapeCast2D::_notification(int p_what) {
 				draw_col.b = g;
 			}
 			// Draw continuous chain of shapes along the cast.
-			const int steps = MAX(2, target_position.length() / shape->get_rect().get_size().length() * 4);
+			const real_t target_len = target_position.length();
+			const RID ci = get_canvas_item();
+			const int steps = MAX(2, target_len / shape->get_rect().get_size().length() * 4);
 			for (int i = 0; i <= steps; ++i) {
 				Vector2 t = (real_t(i) / steps) * target_position;
 				draw_set_transform(t, 0.0, Size2(1, 1));
-				shape->draw(get_canvas_item(), draw_col);
+				shape->draw(ci, draw_col);
 			}
 			draw_set_transform(Vector2(), 0.0, Size2(1, 1));
 
@@ -251,18 +253,18 @@ void ShapeCast2D::_notification(int p_what) {
 			if (target_position != Vector2()) {
 				const real_t max_arrow_size = 6;
 				const real_t line_width = 1.4;
-				bool no_line = target_position.length() < line_width;
-				real_t arrow_size = CLAMP(target_position.length() * 2 / 3, line_width, max_arrow_size);
+				bool no_line = target_len < line_width;
+				real_t arrow_size = CLAMP(target_len * 2 / 3, line_width, max_arrow_size);
 
 				if (no_line) {
-					arrow_size = target_position.length();
+					arrow_size = target_len;
 				} else {
-					draw_line(Vector2(), target_position - target_position.normalized() * arrow_size, draw_col, line_width);
+					draw_line(Vector2(), target_position - (target_position / target_len) * arrow_size, draw_col, line_width);
 				}
 
 				Transform2D xf;
 				xf.rotate(target_position.angle());
-				xf.translate_local(Vector2(no_line ? 0 : target_position.length() - arrow_size, 0));
+				xf.translate_local(Vector2(no_line ? 0 : target_len - arrow_size, 0));
 
 				Vector<Vector2> pts = {
 					xf.xform(Vector2(arrow_size, 0)),
@@ -387,9 +389,12 @@ bool ShapeCast2D::is_collide_with_bodies_enabled() const {
 
 Array ShapeCast2D::get_collision_result() const {
 	Array ret;
+	const int count = result.size();
+	ret.resize(count);
+	const PS2DT::ShapeRestInfo *res_ptr = result.ptr();
 
-	for (int i = 0; i < result.size(); ++i) {
-		const PS2DT::ShapeRestInfo &sri = result[i];
+	for (int i = 0; i < count; ++i) {
+		const PS2DT::ShapeRestInfo &sri = res_ptr[i];
 
 		Dictionary col;
 		col["point"] = sri.point;
@@ -400,7 +405,7 @@ Array ShapeCast2D::get_collision_result() const {
 		col["shape"] = sri.shape;
 		col["linear_velocity"] = sri.linear_velocity;
 
-		ret.push_back(col);
+		ret[i] = col;
 	}
 	return ret;
 }

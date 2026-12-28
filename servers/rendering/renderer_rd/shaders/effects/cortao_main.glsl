@@ -44,7 +44,7 @@ uint cortao_sampleOccluderLookupTable(vec3 p_uvw) {
 void store_ao(ivec2 p_pixel, float p_occlusion) {
 	float ao = clamp(p_occlusion, 0.0, 1.0);
 	if (params.apply_power != 0u) {
-		ao = pow(ao, params.final_power);
+		ao = ao > 0.0 ? exp2(log2(ao) * params.final_power) : 0.0;
 	}
 	imageStore(dest_ao, p_pixel, vec4(ao));
 }

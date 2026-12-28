@@ -559,9 +559,9 @@ void TileMapLayer::_rendering_quadrants_update_cell(CellData &r_cell_data, SelfL
 		}
 
 		Ref<RenderingQuadrant> rendering_quadrant;
-		if (rendering_quadrant_map.has(quadrant_coords)) {
+		if (Ref<RenderingQuadrant> *quad_ptr = rendering_quadrant_map.getptr(quadrant_coords)) {
 			// Reuse existing rendering quadrant.
-			rendering_quadrant = rendering_quadrant_map[quadrant_coords];
+			rendering_quadrant = *quad_ptr;
 		} else {
 			// Create a new rendering quadrant.
 			rendering_quadrant.instantiate();
@@ -878,10 +878,11 @@ void TileMapLayer::_physics_update(bool p_force_cleanup) {
 							physics_body_key.one_way_collision_margin = tile_data->get_collision_polygon_one_way_margin(tile_set_physics_layer, polygon_index);
 							physics_body_key.y_origin = map_to_local(cell_data.coords).y;
 
-							if (!physics_quadrant->bodies.has(physics_body_key)) {
+							PhysicsQuadrant::PhysicsBodyValue *body_val = physics_quadrant->bodies.getptr(physics_body_key);
+							if (!body_val) {
 								RID body = ps->body_create();
-								physics_quadrant->bodies[physics_body_key] = {};
-								physics_quadrant->bodies[physics_body_key].body = body;
+								body_val = &physics_quadrant->bodies.insert(physics_body_key, {})->value;
+								body_val->body = body;
 								bodies_coords[body] = physics_quadrant->quadrant_coords;
 
 								// Create or update the body.
@@ -909,16 +910,20 @@ void TileMapLayer::_physics_update(bool p_force_cleanup) {
 								}
 							}
 
+							const Vector2 cell_offset = tile_set->map_to_local(cell_data.coords) - quadrant_origin;
 							for (int shape_index = 0; shape_index < shapes_count; shape_index++) {
 								Ref<ConvexPolygonShape2D> shape = tile_data->get_collision_polygon_shape(tile_set_physics_layer, polygon_index, shape_index, flip_h, flip_v, transpose);
 
 								// Translate the polygon.
 								Vector<Vector2> convex_polygon = shape->get_points();
-								for (int i = 0; i < convex_polygon.size(); i++) {
-									convex_polygon.set(i, convex_polygon[i] + tile_set->map_to_local(cell_data.coords) - quadrant_origin);
+								if (!convex_polygon.is_empty()) {
+									Vector2 *poly_ptr = convex_polygon.ptrw();
+									for (int64_t i = 0; i < convex_polygon.size(); i++) {
+										poly_ptr[i] += cell_offset;
+									}
 								}
 
-								physics_quadrant->bodies[physics_body_key].polygons.push_back(convex_polygon);
+								body_val->polygons.push_back(convex_polygon);
 							}
 						}
 					}
@@ -996,9 +1001,9 @@ void TileMapLayer::_physics_quadrants_update_cell(CellData &r_cell_data, SelfLis
 		Vector2i quadrant_coords = _coords_to_quadrant_coords(coords, physics_quadrant_size);
 
 		Ref<PhysicsQuadrant> physics_quadrant;
-		if (physics_quadrant_map.has(quadrant_coords)) {
+		if (Ref<PhysicsQuadrant> *quad_ptr = physics_quadrant_map.getptr(quadrant_coords)) {
 			// Reuse existing physics quadrant.
-			physics_quadrant = physics_quadrant_map[quadrant_coords];
+			physics_quadrant = *quad_ptr;
 		} else {
 			// Create a new physics quadrant.
 			physics_quadrant.instantiate();
@@ -1134,11 +1139,12 @@ void TileMapLayer::_physics_draw_quadrant_debug(const RID &p_canvas_item, DebugQ
 	for (int x = first_physics_quadrant_coords.x; x < last_physics_quadrant_coords.x; x++) {
 		for (int y = first_physics_quadrant_coords.y; y < last_physics_quadrant_coords.y; y++) {
 			const Vector2i physics_quadrant_coords = Vector2i(x, y);
-			if (!physics_quadrant_map.has(physics_quadrant_coords)) {
+			const Ref<PhysicsQuadrant> *quad_ptr = physics_quadrant_map.getptr(physics_quadrant_coords);
+			if (!quad_ptr) {
 				continue;
 			}
 			r_debug_quadrant.drawn_to = true;
-			Ref<PhysicsQuadrant> physics_quadrant = physics_quadrant_map[physics_quadrant_coords];
+			Ref<PhysicsQuadrant> physics_quadrant = *quad_ptr;
 
 			const Vector2 debug_quadrant_pos = tile_set->map_to_local(r_debug_quadrant.quadrant_coords * TILE_MAP_DEBUG_QUADRANT_SIZE);
 			Transform2D global_to_debug_quadrant = (get_global_transform() * Transform2D(0, debug_quadrant_pos)).affine_inverse();
@@ -1959,10 +1965,11 @@ RBSet<TerrainConstraint> TileMapLayer::_get_terrain_constraints_from_painted_cel
 
 			int terrain = neighbor_tile_data ? neighbor_tile_data->get_terrain_peering_bit(TileSet::CellNeighbor(E_overlapping.value)) : -1;
 			if (!p_ignore_empty_terrains || terrain >= 0) {
-				if (!terrain_count.has(terrain)) {
-					terrain_count[terrain] = 0;
+				if (int *count = terrain_count.getptr(terrain)) {
+					*count += 1;
+				} else {
+					terrain_count[terrain] = 1;
 				}
-				terrain_count[terrain] += 1;
 			}
 		}
 
@@ -2404,9 +2411,7 @@ HashMap<Vector2i, TileSet::TerrainsPattern> TileMapLayer::terrain_fill_constrain
 		// Update the constraint set with the new ones.
 		RBSet<TerrainConstraint> new_constraints = _get_terrain_constraints_from_added_pattern(coords, p_terrain_set, pattern);
 		for (const TerrainConstraint &E_constraint : new_constraints) {
-			if (constraints.has(E_constraint)) {
-				constraints.erase(E_constraint);
-			}
+			constraints.erase(E_constraint);
 			TerrainConstraint c = E_constraint;
 			c.set_priority(5);
 			constraints.insert(c);
@@ -2643,19 +2648,20 @@ HashMap<Vector2i, TileSet::TerrainsPattern> TileMapLayer::terrain_fill_pattern(c
 }
 
 TileMapCell TileMapLayer::get_cell(const Vector2i &p_coords) const {
-	if (!tile_map_layer_data.has(p_coords)) {
+	const CellData *cell_data = tile_map_layer_data.getptr(p_coords);
+	if (!cell_data) {
 		return TileMapCell();
-	} else {
-		return tile_map_layer_data.find(p_coords)->value.cell;
 	}
+	return cell_data->cell;
 }
 
 void TileMapLayer::draw_tile(RID p_canvas_item, const Vector2 &p_position, const Ref<TileSet> p_tile_set, int p_atlas_source_id, const Vector2i &p_atlas_coords, int p_alternative_tile, int p_frame, const TileData *p_tile_data_override, real_t p_normalized_animation_offset) {
 	ERR_FAIL_COND(p_tile_set.is_null());
 	ERR_FAIL_COND(!p_tile_set->has_source(p_atlas_source_id));
-	ERR_FAIL_COND(!p_tile_set->get_source(p_atlas_source_id)->has_tile(p_atlas_coords));
-	ERR_FAIL_COND(!p_tile_set->get_source(p_atlas_source_id)->has_alternative_tile(p_atlas_coords, p_alternative_tile));
-	TileSetSource *source = *p_tile_set->get_source(p_atlas_source_id);
+	Ref<TileSetSource> source_ref = p_tile_set->get_source(p_atlas_source_id);
+	ERR_FAIL_COND(!source_ref->has_tile(p_atlas_coords));
+	ERR_FAIL_COND(!source_ref->has_alternative_tile(p_atlas_coords, p_alternative_tile));
+	TileSetSource *source = *source_ref;
 	TileSetAtlasSource *atlas_source = Object::cast_to<TileSetAtlasSource>(source);
 	if (atlas_source) {
 		// Check for the frame.

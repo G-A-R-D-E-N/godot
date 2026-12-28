@@ -412,17 +412,21 @@ static void _collision_segment_segment(const GodotShape2D *p_a, const Transform2
 
 	if (p_with_margin) {
 		//points grow to circles
+		const Vector2 seg_a0 = p_transform_a.xform(segment_A->get_a());
+		const Vector2 seg_a1 = p_transform_a.xform(segment_A->get_b());
+		const Vector2 seg_b0 = p_transform_b.xform(segment_B->get_a());
+		const Vector2 seg_b1 = p_transform_b.xform(segment_B->get_b());
 
-		if (TEST_POINT(p_transform_a.xform(segment_A->get_a()), p_transform_b.xform(segment_B->get_a()))) {
+		if (TEST_POINT(seg_a0, seg_b0)) {
 			return;
 		}
-		if (TEST_POINT(p_transform_a.xform(segment_A->get_a()), p_transform_b.xform(segment_B->get_b()))) {
+		if (TEST_POINT(seg_a0, seg_b1)) {
 			return;
 		}
-		if (TEST_POINT(p_transform_a.xform(segment_A->get_b()), p_transform_b.xform(segment_B->get_a()))) {
+		if (TEST_POINT(seg_a1, seg_b0)) {
 			return;
 		}
-		if (TEST_POINT(p_transform_a.xform(segment_A->get_b()), p_transform_b.xform(segment_B->get_b()))) {
+		if (TEST_POINT(seg_a1, seg_b1)) {
 			return;
 		}
 	}
@@ -444,18 +448,21 @@ static void _collision_segment_circle(const GodotShape2D *p_a, const Transform2D
 		return;
 	}
 
+	const Vector2 seg_a = p_transform_a.xform(segment_A->get_a());
+	const Vector2 seg_b = p_transform_a.xform(segment_A->get_b());
+
 	//segment normal
-	if (!separator.test_axis(
-				(p_transform_a.xform(segment_A->get_b()) - p_transform_a.xform(segment_A->get_a())).normalized().orthogonal())) {
+	if (!separator.test_axis((seg_b - seg_a).normalized().orthogonal())) {
 		return;
 	}
 
+	const Vector2 &circle_pos = p_transform_b.get_origin();
 	//endpoint a vs circle
-	if (TEST_POINT(p_transform_a.xform(segment_A->get_a()), p_transform_b.get_origin())) {
+	if (TEST_POINT(seg_a, circle_pos)) {
 		return;
 	}
 	//endpoint b vs circle
-	if (TEST_POINT(p_transform_a.xform(segment_A->get_b()), p_transform_b.get_origin())) {
+	if (TEST_POINT(seg_b, circle_pos)) {
 		return;
 	}
 
@@ -555,17 +562,22 @@ static void _collision_segment_capsule(const GodotShape2D *p_a, const Transform2
 	}
 
 	real_t capsule_dir = capsule_B->get_height() * 0.5 - capsule_B->get_radius();
+	const Vector2 seg_a = p_transform_a.xform(segment_A->get_a());
+	const Vector2 seg_b = p_transform_a.xform(segment_A->get_b());
+	const Vector2 cap_offset = p_transform_b.columns[1] * capsule_dir;
+	const Vector2 cap_pos = p_transform_b.get_origin() + cap_offset;
+	const Vector2 cap_neg = p_transform_b.get_origin() - cap_offset;
 
-	if (TEST_POINT(p_transform_a.xform(segment_A->get_a()), (p_transform_b.get_origin() + p_transform_b.columns[1] * capsule_dir))) {
+	if (TEST_POINT(seg_a, cap_pos)) {
 		return;
 	}
-	if (TEST_POINT(p_transform_a.xform(segment_A->get_a()), (p_transform_b.get_origin() - p_transform_b.columns[1] * capsule_dir))) {
+	if (TEST_POINT(seg_a, cap_neg)) {
 		return;
 	}
-	if (TEST_POINT(p_transform_a.xform(segment_A->get_b()), (p_transform_b.get_origin() + p_transform_b.columns[1] * capsule_dir))) {
+	if (TEST_POINT(seg_b, cap_pos)) {
 		return;
 	}
-	if (TEST_POINT(p_transform_a.xform(segment_A->get_b()), (p_transform_b.get_origin() - p_transform_b.columns[1] * capsule_dir))) {
+	if (TEST_POINT(seg_b, cap_neg)) {
 		return;
 	}
 
@@ -590,16 +602,20 @@ static void _collision_segment_convex_polygon(const GodotShape2D *p_a, const Tra
 		return;
 	}
 
-	for (int i = 0; i < convex_B->get_point_count(); i++) {
+	const int point_count = convex_B->get_point_count();
+	const Vector2 seg_a = p_with_margin ? p_transform_a.xform(segment_A->get_a()) : Vector2();
+	const Vector2 seg_b = p_with_margin ? p_transform_a.xform(segment_A->get_b()) : Vector2();
+	for (int i = 0; i < point_count; i++) {
 		if (!separator.test_axis(convex_B->get_xformed_segment_normal(p_transform_b, i))) {
 			return;
 		}
 
 		if (p_with_margin) {
-			if (TEST_POINT(p_transform_a.xform(segment_A->get_a()), p_transform_b.xform(convex_B->get_point(i)))) {
+			const Vector2 pt = p_transform_b.xform(convex_B->get_point(i));
+			if (TEST_POINT(seg_a, pt)) {
 				return;
 			}
-			if (TEST_POINT(p_transform_a.xform(segment_A->get_b()), p_transform_b.xform(convex_B->get_point(i)))) {
+			if (TEST_POINT(seg_b, pt)) {
 				return;
 			}
 		}
@@ -708,12 +724,14 @@ static void _collision_circle_capsule(const GodotShape2D *p_a, const Transform2D
 	}
 
 	real_t capsule_dir = capsule_B->get_height() * 0.5 - capsule_B->get_radius();
+	const Vector2 &circle_pos = p_transform_a.get_origin();
+	const Vector2 cap_offset = p_transform_b.columns[1] * capsule_dir;
 
 	//capsule endpoints
-	if (TEST_POINT(p_transform_a.get_origin(), (p_transform_b.get_origin() + p_transform_b.columns[1] * capsule_dir))) {
+	if (TEST_POINT(circle_pos, (p_transform_b.get_origin() + cap_offset))) {
 		return;
 	}
-	if (TEST_POINT(p_transform_a.get_origin(), (p_transform_b.get_origin() - p_transform_b.columns[1] * capsule_dir))) {
+	if (TEST_POINT(circle_pos, (p_transform_b.get_origin() - cap_offset))) {
 		return;
 	}
 
@@ -735,8 +753,10 @@ static void _collision_circle_convex_polygon(const GodotShape2D *p_a, const Tran
 	}
 
 	//poly faces and poly points vs circle
-	for (int i = 0; i < convex_B->get_point_count(); i++) {
-		if (TEST_POINT(p_transform_a.get_origin(), p_transform_b.xform(convex_B->get_point(i)))) {
+	const int point_count = convex_B->get_point_count();
+	const Vector2 &circle_pos = p_transform_a.get_origin();
+	for (int i = 0; i < point_count; i++) {
+		if (TEST_POINT(circle_pos, p_transform_b.xform(convex_B->get_point(i)))) {
 			return;
 		}
 
@@ -791,22 +811,23 @@ static void _collision_rectangle_rectangle(const GodotShape2D *p_a, const Transf
 		}
 
 		if (p_cast_A || p_cast_B) {
-			Transform2D aofs = p_transform_a;
-			aofs.columns[2] += p_motion_a;
-
-			Transform2D bofs = p_transform_b;
-			bofs.columns[2] += p_motion_b;
-
-			[[maybe_unused]] Transform2D aofsinv = aofs.affine_inverse();
-			[[maybe_unused]] Transform2D bofsinv = bofs.affine_inverse();
-
+			Transform2D aofs;
+			Transform2D aofsinv;
 			if (p_cast_A) {
+				aofs = p_transform_a;
+				aofs.columns[2] += p_motion_a;
+				aofsinv = aofs.affine_inverse();
 				if (!separator.test_axis(rectangle_A->get_box_axis(aofs, aofsinv, rectangle_B, p_transform_b, invB))) {
 					return;
 				}
 			}
 
+			Transform2D bofs;
+			Transform2D bofsinv;
 			if (p_cast_B) {
+				bofs = p_transform_b;
+				bofs.columns[2] += p_motion_b;
+				bofsinv = bofs.affine_inverse();
 				if (!separator.test_axis(rectangle_A->get_box_axis(p_transform_a, invA, rectangle_B, bofs, bofsinv))) {
 					return;
 				}
@@ -858,38 +879,25 @@ static void _collision_rectangle_capsule(const GodotShape2D *p_a, const Transfor
 	real_t capsule_dir = capsule_B->get_height() * 0.5 - capsule_B->get_radius();
 
 	for (int i = 0; i < 2; i++) {
-		{
-			Vector2 capsule_endpoint = p_transform_b.get_origin() + p_transform_b.columns[1] * capsule_dir;
-
-			if (!separator.test_axis(rectangle_A->get_circle_axis(p_transform_a, boxinv, capsule_endpoint))) {
-				return;
-			}
+		const Vector2 capsule_endpoint = p_transform_b.get_origin() + p_transform_b.columns[1] * capsule_dir;
+		if (!separator.test_axis(rectangle_A->get_circle_axis(p_transform_a, boxinv, capsule_endpoint))) {
+			return;
 		}
 
 		if (p_cast_A) {
-			Vector2 capsule_endpoint = p_transform_b.get_origin() + p_transform_b.columns[1] * capsule_dir;
-			capsule_endpoint -= p_motion_a;
-
-			if (!separator.test_axis(rectangle_A->get_circle_axis(p_transform_a, boxinv, capsule_endpoint))) {
+			if (!separator.test_axis(rectangle_A->get_circle_axis(p_transform_a, boxinv, capsule_endpoint - p_motion_a))) {
 				return;
 			}
 		}
 
 		if (p_cast_B) {
-			Vector2 capsule_endpoint = p_transform_b.get_origin() + p_transform_b.columns[1] * capsule_dir;
-			capsule_endpoint += p_motion_b;
-
-			if (!separator.test_axis(rectangle_A->get_circle_axis(p_transform_a, boxinv, capsule_endpoint))) {
+			if (!separator.test_axis(rectangle_A->get_circle_axis(p_transform_a, boxinv, capsule_endpoint + p_motion_b))) {
 				return;
 			}
 		}
 
 		if (p_cast_A && p_cast_B) {
-			Vector2 capsule_endpoint = p_transform_b.get_origin() + p_transform_b.columns[1] * capsule_dir;
-			capsule_endpoint -= p_motion_a;
-			capsule_endpoint += p_motion_b;
-
-			if (!separator.test_axis(rectangle_A->get_circle_axis(p_transform_a, boxinv, capsule_endpoint))) {
+			if (!separator.test_axis(rectangle_A->get_circle_axis(p_transform_a, boxinv, capsule_endpoint - p_motion_a + p_motion_b))) {
 				return;
 			}
 		}
@@ -928,28 +936,30 @@ static void _collision_rectangle_convex_polygon(const GodotShape2D *p_a, const T
 	if (p_with_margin) {
 		boxinv = p_transform_a.affine_inverse();
 	}
-	for (int i = 0; i < convex_B->get_point_count(); i++) {
+	const int point_count = convex_B->get_point_count();
+	for (int i = 0; i < point_count; i++) {
 		if (!separator.test_axis(convex_B->get_xformed_segment_normal(p_transform_b, i))) {
 			return;
 		}
 
 		if (p_with_margin) {
 			//all points vs all points need to be tested if margin exist
-			if (!separator.test_axis(rectangle_A->get_circle_axis(p_transform_a, boxinv, p_transform_b.xform(convex_B->get_point(i))))) {
+			const Vector2 pt = p_transform_b.xform(convex_B->get_point(i));
+			if (!separator.test_axis(rectangle_A->get_circle_axis(p_transform_a, boxinv, pt))) {
 				return;
 			}
 			if (p_cast_A) {
-				if (!separator.test_axis(rectangle_A->get_circle_axis(p_transform_a, boxinv, p_transform_b.xform(convex_B->get_point(i)) - p_motion_a))) {
+				if (!separator.test_axis(rectangle_A->get_circle_axis(p_transform_a, boxinv, pt - p_motion_a))) {
 					return;
 				}
 			}
 			if (p_cast_B) {
-				if (!separator.test_axis(rectangle_A->get_circle_axis(p_transform_a, boxinv, p_transform_b.xform(convex_B->get_point(i)) + p_motion_b))) {
+				if (!separator.test_axis(rectangle_A->get_circle_axis(p_transform_a, boxinv, pt + p_motion_b))) {
 					return;
 				}
 			}
 			if (p_cast_A && p_cast_B) {
-				if (!separator.test_axis(rectangle_A->get_circle_axis(p_transform_a, boxinv, p_transform_b.xform(convex_B->get_point(i)) + p_motion_b - p_motion_a))) {
+				if (!separator.test_axis(rectangle_A->get_circle_axis(p_transform_a, boxinv, pt + p_motion_b - p_motion_a))) {
 					return;
 				}
 			}
@@ -988,18 +998,19 @@ static void _collision_capsule_capsule(const GodotShape2D *p_a, const Transform2
 	//capsule endpoints
 
 	real_t capsule_dir_A = capsule_A->get_height() * 0.5 - capsule_A->get_radius();
+	real_t capsule_dir_B = capsule_B->get_height() * 0.5 - capsule_B->get_radius();
+	const Vector2 cap_offset_B = p_transform_b.columns[1] * capsule_dir_B;
+	const Vector2 cap_B[2] = {
+		p_transform_b.get_origin() + cap_offset_B,
+		p_transform_b.get_origin() - cap_offset_B
+	};
 	for (int i = 0; i < 2; i++) {
 		Vector2 capsule_endpoint_A = p_transform_a.get_origin() + p_transform_a.columns[1] * capsule_dir_A;
 
-		real_t capsule_dir_B = capsule_B->get_height() * 0.5 - capsule_B->get_radius();
 		for (int j = 0; j < 2; j++) {
-			Vector2 capsule_endpoint_B = p_transform_b.get_origin() + p_transform_b.columns[1] * capsule_dir_B;
-
-			if (TEST_POINT(capsule_endpoint_A, capsule_endpoint_B)) {
+			if (TEST_POINT(capsule_endpoint_A, cap_B[j])) {
 				return;
 			}
-
-			capsule_dir_B *= -1.0;
 		}
 
 		capsule_dir_A *= -1.0;
@@ -1029,18 +1040,20 @@ static void _collision_capsule_convex_polygon(const GodotShape2D *p_a, const Tra
 	}
 
 	//poly vs capsule
-	for (int i = 0; i < convex_B->get_point_count(); i++) {
+	const int point_count = convex_B->get_point_count();
+	const real_t capsule_dir = capsule_A->get_height() * 0.5 - capsule_A->get_radius();
+	const Vector2 cap_offset_A = p_transform_a.columns[1] * capsule_dir;
+	const Vector2 cap_A[2] = {
+		p_transform_a.get_origin() + cap_offset_A,
+		p_transform_a.get_origin() - cap_offset_A
+	};
+	for (int i = 0; i < point_count; i++) {
 		Vector2 cpoint = p_transform_b.xform(convex_B->get_point(i));
 
-		real_t capsule_dir = capsule_A->get_height() * 0.5 - capsule_A->get_radius();
 		for (int j = 0; j < 2; j++) {
-			Vector2 capsule_endpoint_A = p_transform_a.get_origin() + p_transform_a.columns[1] * capsule_dir;
-
-			if (TEST_POINT(capsule_endpoint_A, cpoint)) {
+			if (TEST_POINT(cap_A[j], cpoint)) {
 				return;
 			}
-
-			capsule_dir *= -1.0;
 		}
 
 		if (!separator.test_axis(convex_B->get_xformed_segment_normal(p_transform_b, i))) {
@@ -1067,22 +1080,26 @@ static void _collision_convex_polygon_convex_polygon(const GodotShape2D *p_a, co
 		return;
 	}
 
-	for (int i = 0; i < convex_A->get_point_count(); i++) {
+	const int point_count_A = convex_A->get_point_count();
+	const int point_count_B = convex_B->get_point_count();
+
+	for (int i = 0; i < point_count_A; i++) {
 		if (!separator.test_axis(convex_A->get_xformed_segment_normal(p_transform_a, i))) {
 			return;
 		}
 	}
 
-	for (int i = 0; i < convex_B->get_point_count(); i++) {
+	for (int i = 0; i < point_count_B; i++) {
 		if (!separator.test_axis(convex_B->get_xformed_segment_normal(p_transform_b, i))) {
 			return;
 		}
 	}
 
 	if (p_with_margin) {
-		for (int i = 0; i < convex_A->get_point_count(); i++) {
-			for (int j = 0; j < convex_B->get_point_count(); j++) {
-				if (TEST_POINT(p_transform_a.xform(convex_A->get_point(i)), p_transform_b.xform(convex_B->get_point(j)))) {
+		for (int i = 0; i < point_count_A; i++) {
+			const Vector2 pt_a = p_transform_a.xform(convex_A->get_point(i));
+			for (int j = 0; j < point_count_B; j++) {
+				if (TEST_POINT(pt_a, p_transform_b.xform(convex_B->get_point(j)))) {
 					return;
 				}
 			}

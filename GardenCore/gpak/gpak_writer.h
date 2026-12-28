@@ -156,6 +156,11 @@ public:
 			const PackedByteArray &p_data,
 			CompressionMode p_mode = COMPRESSION_ZSTD);
 
+	Error add_bytes_for_session(const String &p_virtual_path,
+			const PackedByteArray &p_data,
+			CompressionMode p_mode,
+			uint64_t p_expected_session_id);
+
 	static Error prepare_blob_bytes(const String &p_virtual_path,
 			std::vector<uint8_t> &&p_data,
 			CompressionMode p_mode,

@@ -114,28 +114,30 @@ void SkeletonModification2DPhysicalBones::_execute(float p_delta) {
 		_update_simulation_state();
 	}
 
+	Skeleton2D *skel = stack->skeleton;
 	for (int i = 0; i < physical_bone_chain.size(); i++) {
-		PhysicalBone_Data2D bone_data = physical_bone_chain[i];
-		if (bone_data.physical_bone_node_cache.is_null()) {
+		const ObjectID bone_cache_id = physical_bone_chain[i].physical_bone_node_cache;
+		if (bone_cache_id.is_null()) {
 			WARN_PRINT_ONCE("PhysicalBone2D cache " + itos(i) + " is out of date. Attempting to update...");
 			_physical_bone_update_cache(i);
 			continue;
 		}
 
-		PhysicalBone2D *physical_bone = ObjectDB::get_instance<PhysicalBone2D>(bone_data.physical_bone_node_cache);
+		PhysicalBone2D *physical_bone = ObjectDB::get_instance<PhysicalBone2D>(bone_cache_id);
 		if (!physical_bone) {
 			ERR_PRINT_ONCE("PhysicalBone2D not found at index " + itos(i) + "!");
 			return;
 		}
-		if (physical_bone->get_bone2d_index() < 0 || physical_bone->get_bone2d_index() > stack->skeleton->get_bone_count()) {
+		const int bone_idx = physical_bone->get_bone2d_index();
+		if (bone_idx < 0 || bone_idx > skel->get_bone_count()) {
 			ERR_PRINT_ONCE("PhysicalBone2D at index " + itos(i) + " has invalid Bone2D!");
 			return;
 		}
-		Bone2D *bone_2d = stack->skeleton->get_bone(physical_bone->get_bone2d_index());
+		Bone2D *bone_2d = skel->get_bone(bone_idx);
 
 		if (physical_bone->get_simulate_physics() && !physical_bone->get_follow_bone_when_simulating()) {
 			bone_2d->set_global_transform(physical_bone->get_global_transform());
-			stack->skeleton->set_bone_local_pose_override(physical_bone->get_bone2d_index(), bone_2d->get_transform(), stack->strength, true);
+			skel->set_bone_local_pose_override(bone_idx, bone_2d->get_transform(), stack->strength, true);
 		}
 	}
 }
@@ -164,16 +166,15 @@ void SkeletonModification2DPhysicalBones::_physical_bone_update_cache(int p_join
 	}
 
 	physical_bone_chain.write[p_joint_idx].physical_bone_node_cache = ObjectID();
-	if (stack->skeleton) {
-		if (stack->skeleton->is_inside_tree()) {
-			if (stack->skeleton->has_node(physical_bone_chain[p_joint_idx].physical_bone_node)) {
-				Node *node = stack->skeleton->get_node(physical_bone_chain[p_joint_idx].physical_bone_node);
-				ERR_FAIL_COND_MSG(!node || stack->skeleton == node,
-						"Cannot update Physical Bone2D " + itos(p_joint_idx) + " cache: node is this modification's skeleton or cannot be found!");
-				ERR_FAIL_COND_MSG(!node->is_inside_tree(),
-						"Cannot update Physical Bone2D " + itos(p_joint_idx) + " cache: node is not in scene tree!");
-				physical_bone_chain.write[p_joint_idx].physical_bone_node_cache = node->get_instance_id();
-			}
+	Skeleton2D *skel = stack->skeleton;
+	if (skel && skel->is_inside_tree()) {
+		Node *node = skel->get_node_or_null(physical_bone_chain[p_joint_idx].physical_bone_node);
+		if (node) {
+			ERR_FAIL_COND_MSG(skel == node,
+					"Cannot update Physical Bone2D " + itos(p_joint_idx) + " cache: node is this modification's skeleton or cannot be found!");
+			ERR_FAIL_COND_MSG(!node->is_inside_tree(),
+					"Cannot update Physical Bone2D " + itos(p_joint_idx) + " cache: node is not in scene tree!");
+			physical_bone_chain.write[p_joint_idx].physical_bone_node_cache = node->get_instance_id();
 		}
 	}
 }
@@ -192,24 +193,25 @@ void SkeletonModification2DPhysicalBones::fetch_physical_bones() {
 	ERR_FAIL_NULL_MSG(stack, "No modification stack found! Cannot fetch physical bones!");
 	ERR_FAIL_NULL_MSG(stack->skeleton, "No skeleton found! Cannot fetch physical bones!");
 
+	Skeleton2D *skel = stack->skeleton;
 	physical_bone_chain.clear();
 
-	List<Node *> node_queue = List<Node *>();
-	node_queue.push_back(stack->skeleton);
+	LocalVector<Node *> node_queue;
+	node_queue.push_back(skel);
 
-	while (node_queue.size() > 0) {
-		Node *node_to_process = node_queue.front()->get();
-		node_queue.pop_front();
+	for (uint32_t head = 0; head < node_queue.size(); head++) {
+		Node *node_to_process = node_queue[head];
 
 		if (node_to_process != nullptr) {
 			PhysicalBone2D *potential_bone = Object::cast_to<PhysicalBone2D>(node_to_process);
 			if (potential_bone) {
 				PhysicalBone_Data2D new_data = PhysicalBone_Data2D();
-				new_data.physical_bone_node = stack->skeleton->get_path_to(potential_bone);
+				new_data.physical_bone_node = skel->get_path_to(potential_bone);
 				new_data.physical_bone_node_cache = potential_bone->get_instance_id();
 				physical_bone_chain.push_back(new_data);
 			}
-			for (int i = 0; i < node_to_process->get_child_count(); i++) {
+			const int child_count = node_to_process->get_child_count();
+			for (int i = 0; i < child_count; i++) {
 				node_queue.push_back(node_to_process->get_child(i));
 			}
 		}
@@ -242,14 +244,16 @@ void SkeletonModification2DPhysicalBones::_update_simulation_state() {
 	}
 	_simulation_state_dirty = false;
 
+	const bool sim_process = _simulation_state_dirty_process;
 	if (_simulation_state_dirty_names.is_empty()) {
+		Skeleton2D *skel = stack->skeleton;
 		for (int i = 0; i < physical_bone_chain.size(); i++) {
-			PhysicalBone2D *physical_bone = Object::cast_to<PhysicalBone2D>(stack->skeleton->get_node(physical_bone_chain[i].physical_bone_node));
+			PhysicalBone2D *physical_bone = Object::cast_to<PhysicalBone2D>(skel->get_node(physical_bone_chain[i].physical_bone_node));
 			if (!physical_bone) {
 				continue;
 			}
 
-			physical_bone->set_simulate_physics(_simulation_state_dirty_process);
+			physical_bone->set_simulate_physics(sim_process);
 		}
 	} else {
 		for (int i = 0; i < physical_bone_chain.size(); i++) {
@@ -258,7 +262,7 @@ void SkeletonModification2DPhysicalBones::_update_simulation_state() {
 				continue;
 			}
 			if (_simulation_state_dirty_names.has(physical_bone->get_name())) {
-				physical_bone->set_simulate_physics(_simulation_state_dirty_process);
+				physical_bone->set_simulate_physics(sim_process);
 			}
 		}
 	}

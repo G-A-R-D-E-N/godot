@@ -335,8 +335,8 @@ bool OpenXRSpatialEntityExtension::supports_component_type(XrSpatialCapabilityEX
 		return false;
 	}
 
-	if (supported_capabilities.has(p_capability)) {
-		return supported_capabilities[p_capability].component_types.has(p_component_type);
+	if (const SpatialEntityCapabality *capability = supported_capabilities.getptr(p_capability)) {
+		return capability->component_types.has(p_component_type);
 	}
 	return false;
 }

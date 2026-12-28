@@ -485,7 +485,13 @@ void NavMap3D::_sync_avoidance() {
 void NavMap3D::_update_rvo_obstacles_tree_2d() {
 	int obstacle_vertex_count = 0;
 	for (NavObstacle3D *obstacle : obstacles) {
-		obstacle_vertex_count += obstacle->get_vertices().size();
+		if (!obstacle->is_avoidance_enabled()) {
+			continue;
+		}
+		int vertex_count = obstacle->get_vertices().size();
+		if (vertex_count >= 2) {
+			obstacle_vertex_count += vertex_count;
+		}
 	}
 
 	// Cleaning old obstacles.
@@ -497,6 +503,8 @@ void NavMap3D::_update_rvo_obstacles_tree_2d() {
 	// Cannot use LocalVector here as RVO library expects std::vector to build KdTree
 	std::vector<RVO2D::Obstacle2D *> &raw_obstacles = rvo_simulation_2d.obstacles_;
 	raw_obstacles.reserve(obstacle_vertex_count);
+
+	std::vector<RVO2D::Vector2> rvo_2d_vertices;
 
 	// The following block is modified copy from RVO2D::AddObstacle()
 	// Obstacles are linked and depend on all other obstacles.
@@ -511,7 +519,7 @@ void NavMap3D::_update_rvo_obstacles_tree_2d() {
 			continue;
 		}
 
-		std::vector<RVO2D::Vector2> rvo_2d_vertices;
+		rvo_2d_vertices.clear();
 		rvo_2d_vertices.reserve(_obstacle_vertices.size());
 
 		uint32_t _obstacle_avoidance_layers = obstacle->get_avoidance_layers();
@@ -594,17 +602,21 @@ void NavMap3D::_update_rvo_simulation() {
 }
 
 void NavMap3D::compute_single_avoidance_step_2d(uint32_t index, NavAgent3D **agent) {
-	(*(agent + index))->get_rvo_agent_2d()->computeNeighbors(&rvo_simulation_2d);
-	(*(agent + index))->get_rvo_agent_2d()->computeNewVelocity(&rvo_simulation_2d);
-	(*(agent + index))->get_rvo_agent_2d()->update(&rvo_simulation_2d);
-	(*(agent + index))->update();
+	NavAgent3D *a = agent[index];
+	RVO2D::Agent2D *rvo_agent = a->get_rvo_agent_2d();
+	rvo_agent->computeNeighbors(&rvo_simulation_2d);
+	rvo_agent->computeNewVelocity(&rvo_simulation_2d);
+	rvo_agent->update(&rvo_simulation_2d);
+	a->update();
 }
 
 void NavMap3D::compute_single_avoidance_step_3d(uint32_t index, NavAgent3D **agent) {
-	(*(agent + index))->get_rvo_agent_3d()->computeNeighbors(&rvo_simulation_3d);
-	(*(agent + index))->get_rvo_agent_3d()->computeNewVelocity(&rvo_simulation_3d);
-	(*(agent + index))->get_rvo_agent_3d()->update(&rvo_simulation_3d);
-	(*(agent + index))->update();
+	NavAgent3D *a = agent[index];
+	RVO3D::Agent3D *rvo_agent = a->get_rvo_agent_3d();
+	rvo_agent->computeNeighbors(&rvo_simulation_3d);
+	rvo_agent->computeNewVelocity(&rvo_simulation_3d);
+	rvo_agent->update(&rvo_simulation_3d);
+	a->update();
 }
 
 void NavMap3D::step(double p_delta_time) {

@@ -431,10 +431,11 @@ void ItemList::select(int p_idx, bool p_single) {
 			return;
 		}
 
+		Item *items_ptr = items.ptrw();
 		for (int i = 0; i < items.size(); i++) {
-			if (items.write[i].selected != (p_idx == i)) {
-				items.write[i].selected = (p_idx == i);
-				items.write[i].accessibility_item_dirty = true;
+			if (items_ptr[i].selected != (p_idx == i)) {
+				items_ptr[i].selected = (p_idx == i);
+				items_ptr[i].accessibility_item_dirty = true;
 			}
 		}
 
@@ -442,8 +443,9 @@ void ItemList::select(int p_idx, bool p_single) {
 		ensure_selected_visible = false;
 	} else {
 		if (items[p_idx].selectable && !items[p_idx].disabled) {
-			items.write[p_idx].selected = true;
-			items.write[p_idx].accessibility_item_dirty = true;
+			Item &item = items.write[p_idx];
+			item.selected = true;
+			item.accessibility_item_dirty = true;
 		}
 	}
 	queue_accessibility_update();
@@ -453,13 +455,14 @@ void ItemList::select(int p_idx, bool p_single) {
 void ItemList::deselect(int p_idx) {
 	ERR_FAIL_INDEX(p_idx, items.size());
 
+	Item &item = items.write[p_idx];
 	if (select_mode == SELECT_SINGLE) {
-		items.write[p_idx].selected = false;
+		item.selected = false;
 		current = -1;
 	} else {
-		items.write[p_idx].selected = false;
+		item.selected = false;
 	}
-	items.write[p_idx].accessibility_item_dirty = true;
+	item.accessibility_item_dirty = true;
 	queue_accessibility_update();
 	queue_redraw();
 }
@@ -469,10 +472,11 @@ void ItemList::deselect_all() {
 		return;
 	}
 
+	Item *items_ptr = items.ptrw();
 	for (int i = 0; i < items.size(); i++) {
-		if (items.write[i].selected) {
-			items.write[i].selected = false;
-			items.write[i].accessibility_item_dirty = true;
+		if (items_ptr[i].selected) {
+			items_ptr[i].selected = false;
+			items_ptr[i].accessibility_item_dirty = true;
 		}
 	}
 	current = -1;
@@ -538,8 +542,9 @@ void ItemList::set_item_count(int p_count) {
 	if (items.size() > p_count) {
 		for (int i = p_count; i < items.size(); i++) {
 			if (items[i].accessibility_item_element.is_valid()) {
-				AccessibilityServer::get_singleton()->free_element(items.write[i].accessibility_item_element);
-				items.write[i].accessibility_item_element = RID();
+				Item &item = items.write[i];
+				AccessibilityServer::get_singleton()->free_element(item.accessibility_item_element);
+				item.accessibility_item_element = RID();
 			}
 		}
 	}
@@ -559,8 +564,9 @@ void ItemList::remove_item(int p_idx) {
 	ERR_FAIL_INDEX(p_idx, items.size());
 
 	if (items[p_idx].accessibility_item_element.is_valid()) {
-		AccessibilityServer::get_singleton()->free_element(items.write[p_idx].accessibility_item_element);
-		items.write[p_idx].accessibility_item_element = RID();
+		Item &item = items.write[p_idx];
+		AccessibilityServer::get_singleton()->free_element(item.accessibility_item_element);
+		item.accessibility_item_element = RID();
 	}
 	items.remove_at(p_idx);
 	if (current == p_idx) {
@@ -576,8 +582,9 @@ void ItemList::remove_item(int p_idx) {
 void ItemList::clear() {
 	for (int i = 0; i < items.size(); i++) {
 		if (items[i].accessibility_item_element.is_valid()) {
-			AccessibilityServer::get_singleton()->free_element(items.write[i].accessibility_item_element);
-			items.write[i].accessibility_item_element = RID();
+			Item &item = items.write[i];
+			AccessibilityServer::get_singleton()->free_element(item.accessibility_item_element);
+			item.accessibility_item_element = RID();
 		}
 	}
 	items.clear();
@@ -624,12 +631,13 @@ void ItemList::set_max_text_lines(int p_lines) {
 	ERR_FAIL_COND(p_lines < 1);
 	if (max_text_lines != p_lines) {
 		max_text_lines = p_lines;
+		const Item *items_ptr = items.ptr();
 		for (int i = 0; i < items.size(); i++) {
 			if (icon_mode == ICON_MODE_TOP && max_text_lines > 0) {
-				items.write[i].text_buf->set_break_flags(TextServer::BREAK_MANDATORY | TextServer::BREAK_WORD_BOUND | TextServer::BREAK_GRAPHEME_BOUND | TextServer::BREAK_TRIM_START_EDGE_SPACES | TextServer::BREAK_TRIM_END_EDGE_SPACES);
-				items.write[i].text_buf->set_max_lines_visible(p_lines);
+				items_ptr[i].text_buf->set_break_flags(TextServer::BREAK_MANDATORY | TextServer::BREAK_WORD_BOUND | TextServer::BREAK_GRAPHEME_BOUND | TextServer::BREAK_TRIM_START_EDGE_SPACES | TextServer::BREAK_TRIM_END_EDGE_SPACES);
+				items_ptr[i].text_buf->set_max_lines_visible(p_lines);
 			} else {
-				items.write[i].text_buf->set_break_flags(TextServer::BREAK_NONE);
+				items_ptr[i].text_buf->set_break_flags(TextServer::BREAK_NONE);
 			}
 		}
 		shape_changed = true;
@@ -677,11 +685,12 @@ void ItemList::set_icon_mode(IconMode p_mode) {
 	ERR_FAIL_INDEX((int)p_mode, 2);
 	if (icon_mode != p_mode) {
 		icon_mode = p_mode;
+		const Item *items_ptr = items.ptr();
 		for (int i = 0; i < items.size(); i++) {
 			if (icon_mode == ICON_MODE_TOP && max_text_lines > 0) {
-				items.write[i].text_buf->set_break_flags(TextServer::BREAK_MANDATORY | TextServer::BREAK_WORD_BOUND | TextServer::BREAK_GRAPHEME_BOUND | TextServer::BREAK_TRIM_START_EDGE_SPACES | TextServer::BREAK_TRIM_END_EDGE_SPACES);
+				items_ptr[i].text_buf->set_break_flags(TextServer::BREAK_MANDATORY | TextServer::BREAK_WORD_BOUND | TextServer::BREAK_GRAPHEME_BOUND | TextServer::BREAK_TRIM_START_EDGE_SPACES | TextServer::BREAK_TRIM_END_EDGE_SPACES);
 			} else {
-				items.write[i].text_buf->set_break_flags(TextServer::BREAK_NONE);
+				items_ptr[i].text_buf->set_break_flags(TextServer::BREAK_NONE);
 			}
 		}
 		shape_changed = true;
@@ -1460,7 +1469,8 @@ void ItemList::_notification(int p_what) {
 			Ref<StyleBox> sbsel;
 			Ref<StyleBox> cursor;
 
-			if (has_focus(true)) {
+			const bool is_focused = has_focus(true);
+			if (is_focused) {
 				sbsel = theme_cache.selected_focus_style;
 				cursor = theme_cache.cursor_focus_style;
 			} else {
@@ -1585,7 +1595,6 @@ void ItemList::_notification(int p_what) {
 				bool is_hovered = (hovered == i);
 				bool is_selected = items[i].selected;
 				bool is_disabled = items[i].disabled;
-				bool is_focused = has_focus(true);
 
 				if (is_disabled) {
 					if (is_hovered) {
@@ -1708,14 +1717,14 @@ void ItemList::_notification(int p_what) {
 						text_ofs.y += MAX(theme_cache.v_separation, 0) / 2;
 						text_ofs.x += MAX(theme_cache.h_separation, 0) / 2;
 
-						items.write[i].text_buf->set_alignment(HORIZONTAL_ALIGNMENT_CENTER);
+						items[i].text_buf->set_alignment(HORIZONTAL_ALIGNMENT_CENTER);
 
 						float text_w = items[i].rect_cache.size.width - text_ofs.x * 2;
 						if (wraparound_items && text_w + text_ofs.x > width) {
 							text_w = width - text_ofs.x;
 							text_w = MAX(1, text_w);
 						}
-						items.write[i].text_buf->set_width(text_w);
+						items[i].text_buf->set_width(text_w);
 
 						text_ofs += base_ofs;
 						text_ofs += items[i].rect_cache.position;
@@ -1743,7 +1752,7 @@ void ItemList::_notification(int p_what) {
 							text_w -= items[i].rect_cache.size.width - width;
 							text_w = MAX(1, text_w);
 						}
-						items.write[i].text_buf->set_width(text_w);
+						items[i].text_buf->set_width(text_w);
 
 						if (rtl) {
 							text_ofs.x = size.width - items[i].rect_cache.size.width + icon_size.x - text_ofs.x + (MAX(theme_cache.h_separation, 0) / 2);
@@ -1753,9 +1762,9 @@ void ItemList::_notification(int p_what) {
 							if (wraparound_items) {
 								text_ofs.x += MAX(items[i].rect_cache.size.width - width, 0);
 							}
-							items.write[i].text_buf->set_alignment(HORIZONTAL_ALIGNMENT_RIGHT);
+							items[i].text_buf->set_alignment(HORIZONTAL_ALIGNMENT_RIGHT);
 						} else {
-							items.write[i].text_buf->set_alignment(HORIZONTAL_ALIGNMENT_LEFT);
+							items[i].text_buf->set_alignment(HORIZONTAL_ALIGNMENT_LEFT);
 						}
 
 						if (theme_cache.font_outline_size > 0 && theme_cache.font_outline_color.a > 0) {
@@ -1828,16 +1837,17 @@ void ItemList::force_update_list_size() {
 	float max_column_width = 0.0;
 
 	//1- compute item minimum sizes
+	Item *items_ptr = items.is_empty() ? nullptr : items.ptrw();
 	for (int i = 0; i < items.size(); i++) {
 		Size2 minsize;
-		if (items[i].icon.is_valid()) {
+		if (items_ptr[i].icon.is_valid()) {
 			if (fixed_icon_size.x > 0 && fixed_icon_size.y > 0) {
 				minsize = fixed_icon_size * icon_scale;
 			} else {
-				minsize = items[i].get_icon_size() * icon_scale;
+				minsize = items_ptr[i].get_icon_size() * icon_scale;
 			}
 
-			if (!items[i].text.is_empty()) {
+			if (!items_ptr[i].text.is_empty()) {
 				if (icon_mode == ICON_MODE_TOP) {
 					minsize.y += theme_cache.icon_margin;
 				} else {
@@ -1846,13 +1856,13 @@ void ItemList::force_update_list_size() {
 			}
 		}
 
-		if (!items[i].text.is_empty()) {
+		if (!items_ptr[i].text.is_empty()) {
 			int max_width = -1;
 			if (fixed_column_width) {
 				max_width = fixed_column_width;
 			}
-			items.write[i].text_buf->set_width(max_width);
-			Size2 s = items[i].text_buf->get_size();
+			items_ptr[i].text_buf->set_width(max_width);
+			Size2 s = items_ptr[i].text_buf->get_size();
 
 			if (icon_mode == ICON_MODE_TOP) {
 				minsize.x = MAX(minsize.x, s.width);
@@ -1877,10 +1887,10 @@ void ItemList::force_update_list_size() {
 		minsize.y += MAX(theme_cache.v_separation, 0);
 		minsize.x += MAX(theme_cache.h_separation, 0);
 
-		items.write[i].rect_cache.size = minsize;
-		items.write[i].min_rect_cache.size = minsize;
+		items_ptr[i].rect_cache.size = minsize;
+		items_ptr[i].min_rect_cache.size = minsize;
 
-		items.write[i].accessibility_item_dirty = true;
+		items_ptr[i].accessibility_item_dirty = true;
 	}
 
 	int fit_size = size.x - theme_cache.panel_style->get_minimum_size().width;
@@ -1905,7 +1915,7 @@ void ItemList::force_update_list_size() {
 		separators.clear();
 
 		for (int i = 0; i < items.size(); i++) {
-			if (current_columns > 1 && items[i].rect_cache.size.width + ofs.x > fit_size && !auto_width && wraparound_items) {
+			if (current_columns > 1 && items_ptr[i].rect_cache.size.width + ofs.x > fit_size && !auto_width && wraparound_items) {
 				// Went past.
 				current_columns = MAX(col, 1);
 				all_fit = false;
@@ -1913,15 +1923,15 @@ void ItemList::force_update_list_size() {
 			}
 
 			if (same_column_width) {
-				items.write[i].rect_cache.size.x = max_column_width + MAX(theme_cache.h_separation, 0);
+				items_ptr[i].rect_cache.size.x = max_column_width + MAX(theme_cache.h_separation, 0);
 			}
-			items.write[i].rect_cache.position = ofs;
+			items_ptr[i].rect_cache.position = ofs;
 
-			max_h = MAX(max_h, items[i].rect_cache.size.y);
-			ofs.x += items[i].rect_cache.size.x;
+			max_h = MAX(max_h, items_ptr[i].rect_cache.size.y);
+			ofs.x += items_ptr[i].rect_cache.size.x;
 			max_w = MAX(max_w, ofs.x);
 
-			items.write[i].column = col;
+			items_ptr[i].column = col;
 			col++;
 			if (col == current_columns) {
 				if (i < items.size() - 1) {
@@ -1929,7 +1939,7 @@ void ItemList::force_update_list_size() {
 				}
 
 				for (int j = i; j >= 0 && col > 0; j--, col--) {
-					items.write[j].rect_cache.size.y = max_h;
+					items_ptr[j].rect_cache.size.y = max_h;
 				}
 
 				ofs.x = 0;
@@ -1953,7 +1963,7 @@ void ItemList::force_update_list_size() {
 
 		if (all_fit) {
 			for (int j = items.size() - 1; j >= 0 && col > 0; j--, col--) {
-				items.write[j].rect_cache.size.y = max_h;
+				items_ptr[j].rect_cache.size.y = max_h;
 			}
 
 			if (auto_height) {

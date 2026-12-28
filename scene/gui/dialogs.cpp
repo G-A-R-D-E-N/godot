@@ -68,8 +68,9 @@ void AcceptDialog::_notification(int p_what) {
 		} break;
 		case NOTIFICATION_VISIBILITY_CHANGED: {
 			if (is_visible()) {
-				if (get_ok_button()->is_inside_tree()) {
-					get_ok_button()->grab_focus();
+				Button *ok = get_ok_button();
+				if (ok->is_inside_tree()) {
+					ok->grab_focus();
 				}
 				_update_child_rects();
 
@@ -124,7 +125,8 @@ void AcceptDialog::_notification(int p_what) {
 }
 
 void AcceptDialog::_text_submitted(const String &p_text) {
-	if (get_ok_button() && get_ok_button()->is_disabled()) {
+	Button *ok = get_ok_button();
+	if (ok && ok->is_disabled()) {
 		return; // Do not allow submission if OK button is disabled.
 	}
 	_ok_pressed();
@@ -221,32 +223,38 @@ void AcceptDialog::register_text_enter(LineEdit *p_line_edit) {
 }
 
 void AcceptDialog::_update_child_rects() {
-	Size2 dlg_size = Vector2(get_size()) / get_content_scale_factor();
-	float h_margins = theme_cache.panel_style->get_margin(SIDE_LEFT) + theme_cache.panel_style->get_margin(SIDE_RIGHT);
-	float v_margins = theme_cache.panel_style->get_margin(SIDE_TOP) + theme_cache.panel_style->get_margin(SIDE_BOTTOM);
+	const Size2 dlg_size = Vector2(get_size()) / get_content_scale_factor();
+	const StyleBox *panel_style = theme_cache.panel_style.ptr();
+	const float margin_left = panel_style->get_margin(SIDE_LEFT);
+	const float margin_right = panel_style->get_margin(SIDE_RIGHT);
+	const float margin_top = panel_style->get_margin(SIDE_TOP);
+	const float margin_bottom = panel_style->get_margin(SIDE_BOTTOM);
+	const float h_margins = margin_left + margin_right;
+	const float v_margins = margin_top + margin_bottom;
 
 	// Fill the entire size of the window with the background.
 	bg_panel->set_position(Point2());
 	bg_panel->set_size(dlg_size);
 
+	const Size2 button_min_size(theme_cache.buttons_min_width, theme_cache.buttons_min_height);
 	for (int i = 0; i < buttons_hbox->get_child_count(); i++) {
 		Button *b = Object::cast_to<Button>(buttons_hbox->get_child(i));
 		if (!b) {
 			continue;
 		}
 
-		b->set_custom_minimum_size(Size2(theme_cache.buttons_min_width, theme_cache.buttons_min_height));
+		b->set_custom_minimum_size(button_min_size);
 	}
 
 	// Place the buttons from the bottom edge to their minimum required size.
 	Size2 buttons_minsize = buttons_hbox->get_bound_minimum_size();
 	Size2 buttons_size = Size2(dlg_size.x - h_margins, buttons_minsize.y);
-	Point2 buttons_position = Point2(theme_cache.panel_style->get_margin(SIDE_LEFT), dlg_size.y - theme_cache.panel_style->get_margin(SIDE_BOTTOM) - buttons_size.y);
+	Point2 buttons_position = Point2(margin_left, dlg_size.y - margin_bottom - buttons_size.y);
 	buttons_hbox->set_position(buttons_position);
 	buttons_hbox->set_size(buttons_size);
 
 	// Place the content from the top to fill the rest of the space (minus the separation).
-	Point2 content_position = Point2(theme_cache.panel_style->get_margin(SIDE_LEFT), theme_cache.panel_style->get_margin(SIDE_TOP));
+	Point2 content_position = Point2(margin_left, margin_top);
 	Size2 content_size = Size2(dlg_size.x - h_margins, dlg_size.y - v_margins - buttons_size.y - theme_cache.buttons_separation);
 
 	for (int i = 0; i < get_child_count(); i++) {
@@ -393,11 +401,13 @@ void AcceptDialog::remove_button(Button *p_button) {
 	}
 
 	p_button->disconnect(SceneStringName(visibility_changed), callable_mp(this, &AcceptDialog::_button_visibility_changed));
-	if (p_button->is_connected(SceneStringName(pressed), callable_mp(this, &AcceptDialog::_custom_action))) {
-		p_button->disconnect(SceneStringName(pressed), callable_mp(this, &AcceptDialog::_custom_action));
+	const Callable custom_cb = callable_mp(this, &AcceptDialog::_custom_action);
+	if (p_button->is_connected(SceneStringName(pressed), custom_cb)) {
+		p_button->disconnect(SceneStringName(pressed), custom_cb);
 	}
-	if (p_button->is_connected(SceneStringName(pressed), callable_mp(this, &AcceptDialog::_cancel_pressed))) {
-		p_button->disconnect(SceneStringName(pressed), callable_mp(this, &AcceptDialog::_cancel_pressed));
+	const Callable cancel_cb = callable_mp(this, &AcceptDialog::_cancel_pressed);
+	if (p_button->is_connected(SceneStringName(pressed), cancel_cb)) {
+		p_button->disconnect(SceneStringName(pressed), cancel_cb);
 	}
 
 	if (bound_spacer) {

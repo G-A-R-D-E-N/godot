@@ -121,16 +121,17 @@ bool Triangulate::triangulate(const Vector<Vector2> &p_contour, Vector<int> &r_r
 
 	Vector<int> V;
 	V.resize(n);
+	int *V_ptr = V.ptrw();
 
 	/* we want a counter-clockwise polygon in V */
 
 	if (0.0f < get_area(p_contour)) {
 		for (int v = 0; v < n; v++) {
-			V.write[v] = v;
+			V_ptr[v] = v;
 		}
 	} else {
 		for (int v = 0; v < n; v++) {
-			V.write[v] = (n - 1) - v;
+			V_ptr[v] = (n - 1) - v;
 		}
 	}
 
@@ -189,7 +190,7 @@ bool Triangulate::triangulate(const Vector<Vector2> &p_contour, Vector<int> &r_r
 
 			/* remove v from remaining polygon */
 			for (s = v, t = v + 1; t < nv; s++, t++) {
-				V.write[s] = V[t];
+				V_ptr[s] = V_ptr[t];
 			}
 
 			nv--;

@@ -341,10 +341,52 @@ static int find_face_blend_shape(const StringName &p_name) {
 				{ "mouthpress" } }
 	};
 
-	// Convert the name to lower-case and strip non-alphanumeric characters.
-	const String name = String(p_name).to_lower().remove_char('_');
+	const String raw_name = p_name;
+	const int raw_len = raw_name.length();
+	if (raw_len == 0) {
+		return -1;
+	}
+	const char32_t *raw_ptr = raw_name.ptr();
+	char norm_buf[64];
+	int norm_len = 0;
+	bool ascii_only = true;
+	for (int i = 0; i < raw_len; i++) {
+		char32_t c = raw_ptr[i];
+		if (c == '_') {
+			continue;
+		}
+		if (c >= 'A' && c <= 'Z') {
+			c += ('a' - 'A');
+		} else if (c > 127) {
+			ascii_only = false;
+			break;
+		}
+		if (norm_len >= (int)sizeof(norm_buf) - 1) {
+			return -1;
+		}
+		norm_buf[norm_len++] = static_cast<char>(c);
+	}
 
-	// Iterate through the blend map.
+	if (ascii_only) {
+		if (norm_len == 0) {
+			return -1;
+		}
+		norm_buf[norm_len] = '\0';
+		const char first_char = norm_buf[0];
+		for (const blend_map_entry &entry : blend_map) {
+			for (const char *n : entry.name) {
+				if (n == nullptr) {
+					break;
+				}
+				if (n[0] == first_char && strcmp(norm_buf, n) == 0) {
+					return entry.blend;
+				}
+			}
+		}
+		return -1;
+	}
+
+	const String name = raw_name.to_lower().remove_char('_');
 	for (const blend_map_entry &entry : blend_map) {
 		for (const char *n : entry.name) {
 			if (n == nullptr) {
@@ -357,7 +399,6 @@ static int find_face_blend_shape(const StringName &p_name) {
 		}
 	}
 
-	// Blend shape not found.
 	return -1;
 }
 
@@ -528,16 +569,10 @@ NodePath XRFaceModifier3D::get_target() const {
 }
 
 MeshInstance3D *XRFaceModifier3D::get_mesh_instance() const {
-	if (!has_node(target)) {
+	if (target.is_empty()) {
 		return nullptr;
 	}
-
-	Node *node = get_node(target);
-	if (!node) {
-		return nullptr;
-	}
-
-	return Object::cast_to<MeshInstance3D>(node);
+	return Object::cast_to<MeshInstance3D>(get_node_or_null(target));
 }
 
 void XRFaceModifier3D::_get_blend_data() {
@@ -574,6 +609,10 @@ void XRFaceModifier3D::_get_blend_data() {
 }
 
 void XRFaceModifier3D::_update_face_blends() const {
+	if (blend_mapping.is_empty()) {
+		return;
+	}
+
 	// Get the XR Server.
 	const XRServer *xr_server = XRServer::get_singleton();
 	if (!xr_server) {
@@ -594,10 +633,14 @@ void XRFaceModifier3D::_update_face_blends() const {
 
 	// Get the blend weights.
 	const PackedFloat32Array weights = tracker->get_blend_shapes();
+	const float *weights_ptr = weights.ptr();
+	const int weights_size = weights.size();
 
 	// Apply all the face blend weights to the mesh.
 	for (const KeyValue<int, int> &it : blend_mapping) {
-		mesh_instance->set_blend_shape_value(it.value, weights[it.key]);
+		if (it.key >= 0 && it.key < weights_size) {
+			mesh_instance->set_blend_shape_value(it.value, weights_ptr[it.key]);
+		}
 	}
 }
 

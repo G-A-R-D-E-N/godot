@@ -637,10 +637,12 @@ void GodotCapsuleShape3D::_setup(real_t p_height, real_t p_radius) {
 }
 
 void GodotCapsuleShape3D::set_data(const Variant &p_data) {
-	Dictionary d = p_data;
-	ERR_FAIL_COND(!d.has("radius"));
-	ERR_FAIL_COND(!d.has("height"));
-	_setup(d["height"], d["radius"]);
+	const Dictionary d = p_data;
+	const Variant *radius_v = d.getptr("radius");
+	ERR_FAIL_NULL(radius_v);
+	const Variant *height_v = d.getptr("height");
+	ERR_FAIL_NULL(height_v);
+	_setup(*height_v, *radius_v);
 }
 
 Variant GodotCapsuleShape3D::get_data() const {
@@ -790,10 +792,12 @@ void GodotCylinderShape3D::_setup(real_t p_height, real_t p_radius) {
 }
 
 void GodotCylinderShape3D::set_data(const Variant &p_data) {
-	Dictionary d = p_data;
-	ERR_FAIL_COND(!d.has("radius"));
-	ERR_FAIL_COND(!d.has("height"));
-	_setup(d["height"], d["radius"]);
+	const Dictionary d = p_data;
+	const Variant *radius_v = d.getptr("radius");
+	ERR_FAIL_NULL(radius_v);
+	const Variant *height_v = d.getptr("height");
+	ERR_FAIL_NULL(height_v);
+	_setup(*height_v, *radius_v);
 }
 
 Variant GodotCylinderShape3D::get_data() const {
@@ -2167,18 +2171,21 @@ void GodotHeightMapShape3D::_setup(const Vector<real_t> &p_heights, int p_width,
 void GodotHeightMapShape3D::set_data(const Variant &p_data) {
 	ERR_FAIL_COND(p_data.get_type() != Variant::DICTIONARY);
 
-	Dictionary d = p_data;
-	ERR_FAIL_COND(!d.has("width"));
-	ERR_FAIL_COND(!d.has("depth"));
-	ERR_FAIL_COND(!d.has("heights"));
+	const Dictionary d = p_data;
+	const Variant *width_v = d.getptr("width");
+	ERR_FAIL_NULL(width_v);
+	const Variant *depth_v = d.getptr("depth");
+	ERR_FAIL_NULL(depth_v);
+	const Variant *heights_v = d.getptr("heights");
+	ERR_FAIL_NULL(heights_v);
 
-	int width_new = d["width"];
-	int depth_new = d["depth"];
+	int width_new = *width_v;
+	int depth_new = *depth_v;
 
 	ERR_FAIL_COND(width_new <= 0.0);
 	ERR_FAIL_COND(depth_new <= 0.0);
 
-	Variant heights_variant = d["heights"];
+	Variant heights_variant = *heights_v;
 	Vector<real_t> heights_buffer;
 #ifdef REAL_T_IS_DOUBLE
 	if (heights_variant.get_type() == Variant::PACKED_FLOAT64_ARRAY) {
@@ -2213,9 +2220,11 @@ void GodotHeightMapShape3D::set_data(const Variant &p_data) {
 	// Compute min and max heights or use precomputed values.
 	real_t min_height = 0.0;
 	real_t max_height = 0.0;
-	if (d.has("min_height") && d.has("max_height")) {
-		min_height = d["min_height"];
-		max_height = d["max_height"];
+	const Variant *min_h_v = d.getptr("min_height");
+	const Variant *max_h_v = min_h_v ? d.getptr("max_height") : nullptr;
+	if (min_h_v && max_h_v) {
+		min_height = *min_h_v;
+		max_height = *max_h_v;
 	} else {
 		int heights_size = heights.size();
 		for (int i = 0; i < heights_size; ++i) {

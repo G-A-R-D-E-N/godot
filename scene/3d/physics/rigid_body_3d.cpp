@@ -162,8 +162,9 @@ void RigidBody3D::_sync_body_state(PhysicsDirectBodyState3D *p_state) {
 
 	contact_count = p_state->get_contact_count();
 
-	if (sleeping != p_state->is_sleeping()) {
-		sleeping = p_state->is_sleeping();
+	const bool state_sleeping = p_state->is_sleeping();
+	if (sleeping != state_sleeping) {
+		sleeping = state_sleeping;
 		emit_signal(SceneStringName(sleeping_state_changed));
 	}
 }
@@ -193,20 +194,28 @@ void RigidBody3D::_body_state_changed(PhysicsDirectBodyState3D *p_state) {
 		//untag all
 		int rc = 0;
 		for (KeyValue<ObjectID, BodyState> &E : contact_monitor->body_map) {
-			for (int i = 0; i < E.value.shapes.size(); i++) {
+			const int shape_count = E.value.shapes.size();
+			for (int i = 0; i < shape_count; i++) {
 				E.value.shapes[i].tagged = false;
-				rc++;
 			}
+			rc += shape_count;
 		}
 
-		_RigidBodyInOut *toadd = (_RigidBodyInOut *)alloca(p_state->get_contact_count() * sizeof(_RigidBodyInOut));
+		const int current_contact_count = p_state->get_contact_count();
+		if (current_contact_count == 0 && rc == 0) {
+			contact_monitor->locked = false;
+			unlock_callback();
+			return;
+		}
+
+		_RigidBodyInOut *toadd = (_RigidBodyInOut *)alloca(current_contact_count * sizeof(_RigidBodyInOut));
 		int toadd_count = 0;
 		RigidBody3D_RemoveAction *toremove = (RigidBody3D_RemoveAction *)alloca(rc * sizeof(RigidBody3D_RemoveAction));
 		int toremove_count = 0;
 
 		//put the ones to add
 
-		for (int i = 0; i < p_state->get_contact_count(); i++) {
+		for (int i = 0; i < current_contact_count; i++) {
 			RID col_rid = p_state->get_contact_collider(i);
 			ObjectID col_obj = p_state->get_contact_collider_id(i);
 			int local_shape = p_state->get_contact_local_shape(i);
@@ -239,11 +248,13 @@ void RigidBody3D::_body_state_changed(PhysicsDirectBodyState3D *p_state) {
 		//put the ones to remove
 
 		for (const KeyValue<ObjectID, BodyState> &E : contact_monitor->body_map) {
-			for (int i = 0; i < E.value.shapes.size(); i++) {
-				if (!E.value.shapes[i].tagged) {
+			const int shape_count = E.value.shapes.size();
+			for (int i = 0; i < shape_count; i++) {
+				const ShapePair &sp = E.value.shapes[i];
+				if (!sp.tagged) {
 					toremove[toremove_count].rid = E.value.rid;
 					toremove[toremove_count].body_id = E.key;
-					toremove[toremove_count].pair = E.value.shapes[i];
+					toremove[toremove_count].pair = sp;
 					toremove_count++;
 				}
 			}
@@ -369,17 +380,19 @@ void RigidBody3D::set_center_of_mass_mode(CenterOfMassMode p_mode) {
 
 	center_of_mass_mode = p_mode;
 
+	PhysicsServer3D *ps = PhysicsServer3D::get_singleton();
+	const RID body_rid = get_rid();
 	switch (center_of_mass_mode) {
 		case CENTER_OF_MASS_MODE_AUTO: {
 			center_of_mass = Vector3();
-			PhysicsServer3D::get_singleton()->body_reset_mass_properties(get_rid());
+			ps->body_reset_mass_properties(body_rid);
 			if (inertia != Vector3()) {
-				PhysicsServer3D::get_singleton()->body_set_param(get_rid(), PS3DE::BODY_PARAM_INERTIA, inertia);
+				ps->body_set_param(body_rid, PS3DE::BODY_PARAM_INERTIA, inertia);
 			}
 		} break;
 
 		case CENTER_OF_MASS_MODE_CUSTOM: {
-			PhysicsServer3D::get_singleton()->body_set_param(get_rid(), PS3DE::BODY_PARAM_CENTER_OF_MASS, center_of_mass);
+			ps->body_set_param(body_rid, PS3DE::BODY_PARAM_CENTER_OF_MASS, center_of_mass);
 		} break;
 	}
 
@@ -644,6 +657,9 @@ TypedArray<Node3D> RigidBody3D::get_colliding_bodies() const {
 	ERR_FAIL_NULL_V(contact_monitor, TypedArray<Node3D>());
 
 	TypedArray<Node3D> ret;
+	if (contact_monitor->body_map.is_empty()) {
+		return ret;
+	}
 	ret.resize(contact_monitor->body_map.size());
 	int idx = 0;
 	for (const KeyValue<ObjectID, BodyState> &E : contact_monitor->body_map) {
@@ -659,12 +675,14 @@ TypedArray<Node3D> RigidBody3D::get_colliding_bodies() const {
 }
 
 void RigidBody3D::_reload_physics_characteristics() {
+	PhysicsServer3D *ps = PhysicsServer3D::get_singleton();
+	const RID body_rid = get_rid();
 	if (physics_material_override.is_null()) {
-		PhysicsServer3D::get_singleton()->body_set_param(get_rid(), PS3DE::BODY_PARAM_BOUNCE, 0);
-		PhysicsServer3D::get_singleton()->body_set_param(get_rid(), PS3DE::BODY_PARAM_FRICTION, 1);
+		ps->body_set_param(body_rid, PS3DE::BODY_PARAM_BOUNCE, 0);
+		ps->body_set_param(body_rid, PS3DE::BODY_PARAM_FRICTION, 1);
 	} else {
-		PhysicsServer3D::get_singleton()->body_set_param(get_rid(), PS3DE::BODY_PARAM_BOUNCE, physics_material_override->computed_bounce());
-		PhysicsServer3D::get_singleton()->body_set_param(get_rid(), PS3DE::BODY_PARAM_FRICTION, physics_material_override->computed_friction());
+		ps->body_set_param(body_rid, PS3DE::BODY_PARAM_BOUNCE, physics_material_override->computed_bounce());
+		ps->body_set_param(body_rid, PS3DE::BODY_PARAM_FRICTION, physics_material_override->computed_friction());
 	}
 }
 

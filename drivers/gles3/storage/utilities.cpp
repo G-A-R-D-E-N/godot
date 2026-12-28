@@ -127,7 +127,7 @@ Vector<uint8_t> Utilities::buffer_get_data(GLenum p_target, GLuint p_buffer, uin
 		return ret;
 	}
 
-	ret.resize(p_buffer_size);
+	ret.resize_uninitialized(p_buffer_size);
 	glBindBuffer(p_target, p_buffer);
 
 #if defined(__EMSCRIPTEN__)
@@ -151,19 +151,24 @@ Vector<uint8_t> Utilities::buffer_get_data(GLenum p_target, GLuint p_buffer, uin
 /* INSTANCES */
 
 RSE::InstanceType Utilities::get_base_type(RID p_rid) const {
-	if (GLES3::MeshStorage::get_singleton()->owns_mesh(p_rid)) {
+	MeshStorage *mesh_storage = GLES3::MeshStorage::get_singleton();
+	if (mesh_storage->owns_mesh(p_rid)) {
 		return RSE::INSTANCE_MESH;
-	} else if (GLES3::MeshStorage::get_singleton()->owns_multimesh(p_rid)) {
+	} else if (mesh_storage->owns_multimesh(p_rid)) {
 		return RSE::INSTANCE_MULTIMESH;
-	} else if (GLES3::LightStorage::get_singleton()->owns_light(p_rid)) {
+	}
+	LightStorage *light_storage = GLES3::LightStorage::get_singleton();
+	if (light_storage->owns_light(p_rid)) {
 		return RSE::INSTANCE_LIGHT;
-	} else if (GLES3::LightStorage::get_singleton()->owns_lightmap(p_rid)) {
+	} else if (light_storage->owns_lightmap(p_rid)) {
 		return RSE::INSTANCE_LIGHTMAP;
-	} else if (GLES3::ParticlesStorage::get_singleton()->owns_particles(p_rid)) {
+	}
+	ParticlesStorage *particles_storage = GLES3::ParticlesStorage::get_singleton();
+	if (particles_storage->owns_particles(p_rid)) {
 		return RSE::INSTANCE_PARTICLES;
-	} else if (GLES3::LightStorage::get_singleton()->owns_reflection_probe(p_rid)) {
+	} else if (light_storage->owns_reflection_probe(p_rid)) {
 		return RSE::INSTANCE_REFLECTION_PROBE;
-	} else if (GLES3::ParticlesStorage::get_singleton()->owns_particles_collision(p_rid)) {
+	} else if (particles_storage->owns_particles_collision(p_rid)) {
 		return RSE::INSTANCE_PARTICLES_COLLISION;
 	} else if (GLES3::TextureStorage::get_singleton()->owns_decal(p_rid)) {
 		return RSE::INSTANCE_DECAL;
@@ -174,59 +179,68 @@ RSE::InstanceType Utilities::get_base_type(RID p_rid) const {
 }
 
 bool Utilities::free(RID p_rid) {
-	if (GLES3::TextureStorage::get_singleton()->owns_render_target(p_rid)) {
-		GLES3::TextureStorage::get_singleton()->render_target_free(p_rid);
+	TextureStorage *texture_storage = GLES3::TextureStorage::get_singleton();
+	if (texture_storage->owns_render_target(p_rid)) {
+		texture_storage->render_target_free(p_rid);
 		return true;
-	} else if (GLES3::TextureStorage::get_singleton()->owns_texture(p_rid)) {
-		GLES3::TextureStorage::get_singleton()->texture_free(p_rid);
+	} else if (texture_storage->owns_texture(p_rid)) {
+		texture_storage->texture_free(p_rid);
 		return true;
-	} else if (GLES3::TextureStorage::get_singleton()->owns_canvas_texture(p_rid)) {
-		GLES3::TextureStorage::get_singleton()->canvas_texture_free(p_rid);
+	} else if (texture_storage->owns_canvas_texture(p_rid)) {
+		texture_storage->canvas_texture_free(p_rid);
 		return true;
-	} else if (GLES3::MaterialStorage::get_singleton()->owns_shader(p_rid)) {
-		GLES3::MaterialStorage::get_singleton()->shader_free(p_rid);
+	}
+	MaterialStorage *material_storage = GLES3::MaterialStorage::get_singleton();
+	if (material_storage->owns_shader(p_rid)) {
+		material_storage->shader_free(p_rid);
 		return true;
-	} else if (GLES3::MaterialStorage::get_singleton()->owns_material(p_rid)) {
-		GLES3::MaterialStorage::get_singleton()->material_free(p_rid);
+	} else if (material_storage->owns_material(p_rid)) {
+		material_storage->material_free(p_rid);
 		return true;
-	} else if (GLES3::MeshStorage::get_singleton()->owns_mesh(p_rid)) {
-		GLES3::MeshStorage::get_singleton()->mesh_free(p_rid);
+	}
+	MeshStorage *mesh_storage = GLES3::MeshStorage::get_singleton();
+	if (mesh_storage->owns_mesh(p_rid)) {
+		mesh_storage->mesh_free(p_rid);
 		return true;
-	} else if (GLES3::MeshStorage::get_singleton()->owns_multimesh(p_rid)) {
-		GLES3::MeshStorage::get_singleton()->multimesh_free(p_rid);
+	} else if (mesh_storage->owns_multimesh(p_rid)) {
+		mesh_storage->multimesh_free(p_rid);
 		return true;
-	} else if (GLES3::MeshStorage::get_singleton()->owns_mesh_instance(p_rid)) {
-		GLES3::MeshStorage::get_singleton()->mesh_instance_free(p_rid);
+	} else if (mesh_storage->owns_mesh_instance(p_rid)) {
+		mesh_storage->mesh_instance_free(p_rid);
 		return true;
-	} else if (GLES3::LightStorage::get_singleton()->owns_light(p_rid)) {
-		GLES3::LightStorage::get_singleton()->light_free(p_rid);
+	}
+	LightStorage *light_storage = GLES3::LightStorage::get_singleton();
+	if (light_storage->owns_light(p_rid)) {
+		light_storage->light_free(p_rid);
 		return true;
-	} else if (GLES3::LightStorage::get_singleton()->owns_lightmap(p_rid)) {
-		GLES3::LightStorage::get_singleton()->lightmap_free(p_rid);
+	} else if (light_storage->owns_lightmap(p_rid)) {
+		light_storage->lightmap_free(p_rid);
 		return true;
-	} else if (GLES3::LightStorage::get_singleton()->owns_reflection_probe(p_rid)) {
-		GLES3::LightStorage::get_singleton()->reflection_probe_free(p_rid);
+	} else if (light_storage->owns_reflection_probe(p_rid)) {
+		light_storage->reflection_probe_free(p_rid);
 		return true;
-	} else if (GLES3::LightStorage::get_singleton()->owns_reflection_atlas(p_rid)) {
-		GLES3::LightStorage::get_singleton()->reflection_atlas_free(p_rid);
+	} else if (light_storage->owns_reflection_atlas(p_rid)) {
+		light_storage->reflection_atlas_free(p_rid);
 		return true;
-	} else if (GLES3::LightStorage::get_singleton()->owns_reflection_probe_instance(p_rid)) {
-		GLES3::LightStorage::get_singleton()->reflection_probe_instance_free(p_rid);
+	} else if (light_storage->owns_reflection_probe_instance(p_rid)) {
+		light_storage->reflection_probe_instance_free(p_rid);
 		return true;
-	} else if (GLES3::ParticlesStorage::get_singleton()->owns_particles(p_rid)) {
-		GLES3::ParticlesStorage::get_singleton()->particles_free(p_rid);
+	}
+	ParticlesStorage *particles_storage = GLES3::ParticlesStorage::get_singleton();
+	if (particles_storage->owns_particles(p_rid)) {
+		particles_storage->particles_free(p_rid);
 		return true;
-	} else if (GLES3::ParticlesStorage::get_singleton()->owns_particles_collision(p_rid)) {
-		GLES3::ParticlesStorage::get_singleton()->particles_collision_free(p_rid);
+	} else if (particles_storage->owns_particles_collision(p_rid)) {
+		particles_storage->particles_collision_free(p_rid);
 		return true;
-	} else if (GLES3::ParticlesStorage::get_singleton()->owns_particles_collision_instance(p_rid)) {
-		GLES3::ParticlesStorage::get_singleton()->particles_collision_instance_free(p_rid);
+	} else if (particles_storage->owns_particles_collision_instance(p_rid)) {
+		particles_storage->particles_collision_instance_free(p_rid);
 		return true;
-	} else if (GLES3::MeshStorage::get_singleton()->owns_skeleton(p_rid)) {
-		GLES3::MeshStorage::get_singleton()->skeleton_free(p_rid);
+	} else if (mesh_storage->owns_skeleton(p_rid)) {
+		mesh_storage->skeleton_free(p_rid);
 		return true;
-	} else if (GLES3::TextureStorage::get_singleton()->owns_decal(p_rid)) {
-		GLES3::TextureStorage::get_singleton()->decal_free(p_rid);
+	} else if (texture_storage->owns_decal(p_rid)) {
+		texture_storage->decal_free(p_rid);
 		return true;
 	} else if (owns_visibility_notifier(p_rid)) {
 		visibility_notifier_free(p_rid);
@@ -239,29 +253,42 @@ bool Utilities::free(RID p_rid) {
 /* DEPENDENCIES */
 
 void Utilities::base_update_dependency(RID p_base, DependencyTracker *p_instance) {
-	if (MeshStorage::get_singleton()->owns_mesh(p_base)) {
-		Mesh *mesh = MeshStorage::get_singleton()->get_mesh(p_base);
+	MeshStorage *mesh_storage = MeshStorage::get_singleton();
+	if (mesh_storage->owns_mesh(p_base)) {
+		Mesh *mesh = mesh_storage->get_mesh(p_base);
 		p_instance->update_dependency(&mesh->dependency);
-	} else if (MeshStorage::get_singleton()->owns_multimesh(p_base)) {
-		MultiMesh *multimesh = MeshStorage::get_singleton()->get_multimesh(p_base);
+		return;
+	} else if (mesh_storage->owns_multimesh(p_base)) {
+		MultiMesh *multimesh = mesh_storage->get_multimesh(p_base);
 		p_instance->update_dependency(&multimesh->dependency);
 		if (multimesh->mesh.is_valid()) {
 			base_update_dependency(multimesh->mesh, p_instance);
 		}
-	} else if (LightStorage::get_singleton()->owns_reflection_probe(p_base)) {
-		Dependency *dependency = LightStorage::get_singleton()->reflection_probe_get_dependency(p_base);
+		return;
+	}
+	LightStorage *light_storage = LightStorage::get_singleton();
+	if (light_storage->owns_reflection_probe(p_base)) {
+		Dependency *dependency = light_storage->reflection_probe_get_dependency(p_base);
 		p_instance->update_dependency(dependency);
-	} else if (LightStorage::get_singleton()->owns_light(p_base)) {
-		Light *l = LightStorage::get_singleton()->get_light(p_base);
+		return;
+	} else if (light_storage->owns_light(p_base)) {
+		Light *l = light_storage->get_light(p_base);
 		p_instance->update_dependency(&l->dependency);
-	} else if (ParticlesStorage::get_singleton()->owns_particles(p_base)) {
-		Dependency *dependency = ParticlesStorage::get_singleton()->particles_get_dependency(p_base);
+		return;
+	}
+	ParticlesStorage *particles_storage = ParticlesStorage::get_singleton();
+	if (particles_storage->owns_particles(p_base)) {
+		Dependency *dependency = particles_storage->particles_get_dependency(p_base);
 		p_instance->update_dependency(dependency);
-	} else if (ParticlesStorage::get_singleton()->owns_particles_collision(p_base)) {
-		Dependency *dependency = ParticlesStorage::get_singleton()->particles_collision_get_dependency(p_base);
+		return;
+	} else if (particles_storage->owns_particles_collision(p_base)) {
+		Dependency *dependency = particles_storage->particles_collision_get_dependency(p_base);
 		p_instance->update_dependency(dependency);
-	} else if (TextureStorage::get_singleton()->owns_decal(p_base)) {
-		Dependency *dependency = TextureStorage::get_singleton()->decal_get_dependency(p_base);
+		return;
+	}
+	TextureStorage *texture_storage = TextureStorage::get_singleton();
+	if (texture_storage->owns_decal(p_base)) {
+		Dependency *dependency = texture_storage->decal_get_dependency(p_base);
 		p_instance->update_dependency(dependency);
 	} else if (owns_visibility_notifier(p_base)) {
 		VisibilityNotifier *vn = get_visibility_notifier(p_base);
@@ -335,38 +362,44 @@ void Utilities::capture_timestamps_begin() {
 }
 
 void Utilities::capture_timestamp(const String &p_name) {
-	ERR_FAIL_COND(frames[frame].timestamp_count >= max_timestamp_query_elements);
+	Frame &cur_frame = frames[frame];
+	const uint32_t ts_idx = cur_frame.timestamp_count;
+	ERR_FAIL_COND(ts_idx >= max_timestamp_query_elements);
 
 #ifdef GL_API_ENABLED
 	if (RasterizerUtilGLES3::is_gles_over_gl()) {
-		glQueryCounter(frames[frame].queries[frames[frame].timestamp_count], GL_TIMESTAMP);
+		glQueryCounter(cur_frame.queries[ts_idx], GL_TIMESTAMP);
 	}
 #endif // GL_API_ENABLED
 
-	frames[frame].timestamp_names[frames[frame].timestamp_count] = p_name;
-	frames[frame].timestamp_cpu_values[frames[frame].timestamp_count] = OS::get_singleton()->get_ticks_usec();
-	frames[frame].timestamp_count++;
+	cur_frame.timestamp_names[ts_idx] = p_name;
+	cur_frame.timestamp_cpu_values[ts_idx] = OS::get_singleton()->get_ticks_usec();
+	cur_frame.timestamp_count = ts_idx + 1;
 }
 
 void Utilities::_capture_timestamps_begin() {
 	// frame is incremented at the end of the frame so this gives us the queries for frame - 2. By then they should be ready.
-	if (frames[frame].timestamp_count) {
+	Frame &cur_frame = frames[frame];
+	const uint32_t ts_count = cur_frame.timestamp_count;
+	if (ts_count) {
 #ifdef GL_API_ENABLED
 		if (RasterizerUtilGLES3::is_gles_over_gl()) {
-			for (uint32_t i = 0; i < frames[frame].timestamp_count; i++) {
+			uint64_t *res_ptr = cur_frame.timestamp_result_values.ptr();
+			const GLuint *queries = cur_frame.queries;
+			for (uint32_t i = 0; i < ts_count; i++) {
 				uint64_t temp = 0;
-				glGetQueryObjectui64v(frames[frame].queries[i], GL_QUERY_RESULT, &temp);
-				frames[frame].timestamp_result_values[i] = temp;
+				glGetQueryObjectui64v(queries[i], GL_QUERY_RESULT, &temp);
+				res_ptr[i] = temp;
 			}
 		}
 #endif // GL_API_ENABLED
-		SWAP(frames[frame].timestamp_names, frames[frame].timestamp_result_names);
-		SWAP(frames[frame].timestamp_cpu_values, frames[frame].timestamp_cpu_result_values);
+		SWAP(cur_frame.timestamp_names, cur_frame.timestamp_result_names);
+		SWAP(cur_frame.timestamp_cpu_values, cur_frame.timestamp_cpu_result_values);
 	}
 
-	frames[frame].timestamp_result_count = frames[frame].timestamp_count;
-	frames[frame].timestamp_count = 0;
-	frames[frame].index = Engine::get_singleton()->get_frames_drawn();
+	cur_frame.timestamp_result_count = ts_count;
+	cur_frame.timestamp_count = 0;
+	cur_frame.index = Engine::get_singleton()->get_frames_drawn();
 	capture_timestamp("Internal Begin");
 }
 
@@ -401,13 +434,16 @@ String Utilities::get_captured_timestamp_name(uint32_t p_index) const {
 /* MISC */
 
 void Utilities::update_dirty_resources() {
-	MaterialStorage::get_singleton()->_update_global_shader_uniforms();
-	MaterialStorage::get_singleton()->_update_queued_materials();
-	MeshStorage::get_singleton()->_update_dirty_skeletons();
-	MeshStorage::get_singleton()->_update_dirty_multimeshes();
-	TextureStorage::get_singleton()->texture_atlas_redraw_textures();
-	TextureStorage::get_singleton()->update_texture_atlas();
-	TextureStorage::get_singleton()->update_decal_atlas();
+	MaterialStorage *material_storage = MaterialStorage::get_singleton();
+	material_storage->_update_global_shader_uniforms();
+	material_storage->_update_queued_materials();
+	MeshStorage *mesh_storage = MeshStorage::get_singleton();
+	mesh_storage->_update_dirty_skeletons();
+	mesh_storage->_update_dirty_multimeshes();
+	TextureStorage *texture_storage = TextureStorage::get_singleton();
+	texture_storage->texture_atlas_redraw_textures();
+	texture_storage->update_texture_atlas();
+	texture_storage->update_decal_atlas();
 }
 
 void Utilities::set_debug_generate_wireframes(bool p_generate) {

@@ -96,13 +96,15 @@ void load_tile(ivec2 p_origin) {
 	if (gl_LocalInvocationIndex == 0u) {
 		tile_any = 0u;
 	}
+	memoryBarrierShared();
 	barrier();
 	uint slot_layers = own_limit + 1u;
 	uint factor_layers = own_limit + 3u;
+	bool local_any = false;
 	for (uint k = gl_LocalInvocationIndex; k < uint(TILE * TILE); k += 64u) {
 		ivec2 at = p_origin + ivec2(int(k % uint(TILE)), int(k / uint(TILE)));
 		tile_guide[k] = uvec2(0u);
-		if (any(lessThan(at, ivec2(0))) || any(greaterThanEqual(at, params.size))) {
+		if (any(greaterThanEqual(uvec2(at), uvec2(params.size)))) {
 			continue;
 		}
 		uvec2 raw = imageLoad(block_guide, at).xy;
@@ -110,7 +112,7 @@ void load_tile(ivec2 p_origin) {
 		if ((raw.x & ~3u) == 0u) {
 			continue;
 		}
-		atomicOr(tile_any, 1u);
+		local_any = true;
 		for (uint j = 0u; j < slot_layers; j += 2u) {
 			uint low = pack_layer(imageLoad(block_slots, ivec3(at, int(j))).r);
 			uint high = j + 1u < slot_layers ? pack_layer(imageLoad(block_slots, ivec3(at, int(j + 1u))).r) : 0u;
@@ -122,6 +124,9 @@ void load_tile(ivec2 p_origin) {
 			tile_factors[k * TILE_FACTOR_WORDS + (j >> 1u)] = low | (high << 16u);
 		}
 	}
+	if (local_any) {
+		atomicOr(tile_any, 1u);
+	}
 	memoryBarrierShared();
 	barrier();
 }
@@ -131,21 +136,30 @@ vec3 to_world(vec3 p_view) {
 }
 
 #ifndef EXTERNAL_ENTRIES
-bool block_coherent(ivec2 p_block) {
+bool block_coherent(ivec2 p_block, out float r_raw, out vec3 r_position, out vec3 r_world, out vec4 r_nr, out vec3 r_normal) {
 	ivec2 first = direct_block_pixel(p_block, 0u);
 	float first_raw = texelFetch(depth_buffer, first, 0).r;
 	bool first_sky = first_raw <= 0.0;
 	vec3 first_position = vec3(0.0);
+	vec3 first_world = vec3(0.0);
+	vec4 first_nr = vec4(0.0);
 	vec3 first_normal = vec3(0.0);
 	float first_depth = 0.0;
 	bool first_in_region = false;
 	if (!first_sky) {
 		vec4 view_h = params.inv_projection * vec4(((vec2(first) + 0.5) * params.pixel_size) * 2.0 - 1.0, first_raw, 1.0);
-		first_position = view_h.xyz / view_h.w;
+		first_position = view_h.xyz * (1.0 / view_h.w);
 		first_depth = -first_position.z;
-		first_normal = normalize(texelFetch(normal_roughness_buffer, first, 0).xyz * 2.0 - 1.0);
-		first_in_region = all(lessThanEqual(abs(to_world(first_position)), params.region_half));
+		first_nr = texelFetch(normal_roughness_buffer, first, 0);
+		first_normal = normalize(first_nr.xyz * 2.0 - 1.0);
+		first_world = to_world(first_position);
+		first_in_region = all(lessThanEqual(abs(first_world), params.region_half));
 	}
+	r_raw = first_raw;
+	r_position = first_position;
+	r_world = first_world;
+	r_nr = first_nr;
+	r_normal = first_normal;
 	for (uint q = 1u; q < 4u; q++) {
 		ivec2 pixel = direct_block_pixel(p_block, q);
 		if (any(greaterThanEqual(pixel, params.full_size))) {
@@ -157,10 +171,13 @@ bool block_coherent(ivec2 p_block) {
 		}
 		if (!first_sky) {
 			vec4 view_h = params.inv_projection * vec4(((vec2(pixel) + 0.5) * params.pixel_size) * 2.0 - 1.0, raw, 1.0);
-			vec3 position = view_h.xyz / view_h.w;
-			vec3 normal = normalize(texelFetch(normal_roughness_buffer, pixel, 0).xyz * 2.0 - 1.0);
+			vec3 position = view_h.xyz * (1.0 / view_h.w);
 			bool in_region = all(lessThanEqual(abs(to_world(position)), params.region_half));
-			if (in_region != first_in_region || !(direct_surface_weight(first_position, first_normal, first_depth, position, normal) >= 0.95)) {
+			if (in_region != first_in_region) {
+				return false;
+			}
+			vec3 normal = normalize(texelFetch(normal_roughness_buffer, pixel, 0).xyz * 2.0 - 1.0);
+			if (!(direct_surface_weight(first_position, first_normal, first_depth, position, normal) >= 0.95)) {
 				return false;
 			}
 		}
@@ -177,6 +194,9 @@ bool block_lists_agree(ivec2 p_block, ivec2 p_tile_origin) {
 	}
 	for (int dy = -2; dy <= 2; dy++) {
 		for (int dx = -2; dx <= 2; dx++) {
+			if (dx == 0 && dy == 0) {
+				continue;
+			}
 			ivec2 at = p_block + ivec2(dx, dy) - p_tile_origin;
 			uint texel = uint(at.y * TILE + at.x);
 			if ((tile_guide[texel].x & ~3u) == 0u) {
@@ -225,8 +245,10 @@ void store_guide(ivec2 p_pixel, bool p_valid, float p_depth, vec3 p_normal) {
 			vec3 normal = p_normal;
 			if (q != 0u) {
 				float raw = texelFetch(depth_buffer, pixel, 0).r;
-				vec4 view_h = params.inv_projection * vec4(((vec2(pixel) + 0.5) * params.pixel_size) * 2.0 - 1.0, raw, 1.0);
-				depth = -view_h.z / view_h.w;
+				vec2 ndc = ((vec2(pixel) + 0.5) * params.pixel_size) * 2.0 - 1.0;
+				float vz = params.inv_projection[0][2] * ndc.x + params.inv_projection[1][2] * ndc.y + params.inv_projection[2][2] * raw + params.inv_projection[3][2];
+				float vw = params.inv_projection[0][3] * ndc.x + params.inv_projection[1][3] * ndc.y + params.inv_projection[2][3] * raw + params.inv_projection[3][3];
+				depth = -vz / vw;
 				normal = normalize(texelFetch(normal_roughness_buffer, pixel, 0).xyz * 2.0 - 1.0);
 			}
 			guide = uvec4(floatBitsToUint(depth), packSnorm2x16(direct_oct_encode(normal)), 0u, 0u);
@@ -265,7 +287,17 @@ void main() {
 	}
 
 #ifndef EXTERNAL_ENTRIES
-	broadcast_block = params.block_resolve != 0u && block_coherent(block) && block_lists_agree(block, tile_origin);
+	if (tile_any == 0u && (params.count & 1u) == 0u) {
+		broadcast_block = true;
+		write_none(direct_block_pixel(block, 0u), TIER_EMPTY, 0.0, 0u);
+		return;
+	}
+	float cached_raw = 0.0;
+	vec3 cached_vertex = vec3(0.0);
+	vec3 cached_world = vec3(0.0);
+	vec4 cached_nr = vec4(0.0);
+	vec3 cached_normal = vec3(0.0);
+	broadcast_block = params.block_resolve != 0u && block_lists_agree(block, tile_origin) && block_coherent(block, cached_raw, cached_vertex, cached_world, cached_nr, cached_normal);
 #endif
 	for (uint q = 0u; q < 4u; q++) {
 		if (broadcast_block && q != 0u) {
@@ -276,26 +308,50 @@ void main() {
 			continue;
 		}
 #ifndef EXTERNAL_ENTRIES
-		if (tile_any == 0u && (params.count & 1u) == 0u) {
-			write_none(pixel, TIER_EMPTY, 0.0, 0u);
+		float raw_depth = broadcast_block ? cached_raw : texelFetch(depth_buffer, pixel, 0).r;
+		if (raw_depth <= 0.0) {
+			uint packed_normal = (params.count & 1u) != 0u ? packUnorm4x8(texelFetch(normal_roughness_buffer, pixel, 0)) : 0u;
+			write_none(pixel, TIER_NONE, 0.0, packed_normal);
 			continue;
 		}
-#endif
-		vec4 normal_roughness = texelFetch(normal_roughness_buffer, pixel, 0);
-		uint packed_normal = packUnorm4x8(normal_roughness);
+		vec3 vertex;
+		vec3 world_pos;
+		if (broadcast_block) {
+			vertex = cached_vertex;
+			world_pos = cached_world;
+		} else {
+			vec4 view_h = params.inv_projection * vec4(((vec2(pixel) + 0.5) * params.pixel_size) * 2.0 - 1.0, raw_depth, 1.0);
+			vertex = view_h.xyz * (1.0 / view_h.w);
+			world_pos = to_world(vertex);
+		}
+		float depth = -vertex.z;
+		if (any(greaterThan(abs(world_pos), params.region_half))) {
+			uint packed_normal = (params.count & 1u) != 0u ? packUnorm4x8(broadcast_block ? cached_nr : texelFetch(normal_roughness_buffer, pixel, 0)) : 0u;
+			write_none(pixel, TIER_NONE, depth, packed_normal);
+			continue;
+		}
+		vec4 normal_roughness = broadcast_block ? cached_nr : texelFetch(normal_roughness_buffer, pixel, 0);
+		uint packed_normal = (params.count & 1u) != 0u ? packUnorm4x8(normal_roughness) : 0u;
+		vec3 normal = broadcast_block ? cached_normal : normalize(normal_roughness.xyz * 2.0 - 1.0);
+#else
 		float raw_depth = texelFetch(depth_buffer, pixel, 0).r;
 		if (raw_depth <= 0.0) {
+			uint packed_normal = (params.count & 1u) != 0u ? packUnorm4x8(texelFetch(normal_roughness_buffer, pixel, 0)) : 0u;
 			write_none(pixel, TIER_NONE, 0.0, packed_normal);
 			continue;
 		}
 		vec4 view_h = params.inv_projection * vec4(((vec2(pixel) + 0.5) * params.pixel_size) * 2.0 - 1.0, raw_depth, 1.0);
-		vec3 vertex = view_h.xyz / view_h.w;
+		vec3 vertex = view_h.xyz * (1.0 / view_h.w);
 		float depth = -vertex.z;
 		if (any(greaterThan(abs(to_world(vertex)), params.region_half))) {
+			uint packed_normal = (params.count & 1u) != 0u ? packUnorm4x8(texelFetch(normal_roughness_buffer, pixel, 0)) : 0u;
 			write_none(pixel, TIER_NONE, depth, packed_normal);
 			continue;
 		}
+		vec4 normal_roughness = texelFetch(normal_roughness_buffer, pixel, 0);
+		uint packed_normal = (params.count & 1u) != 0u ? packUnorm4x8(normal_roughness) : 0u;
 		vec3 normal = normalize(normal_roughness.xyz * 2.0 - 1.0);
+#endif
 		vec3 position = direct_rebuild_position(pixel, depth);
 		vec2 center = vec2(pixel) + 0.5;
 
@@ -325,21 +381,18 @@ void main() {
 						continue;
 					}
 					ivec2 represented = direct_block_pixel(k, raw.x & 3u);
-					float other_depth = direct_guide_depth(raw.x);
+					vec2 gap = vec2(represented) + 0.5 - center;
 #ifdef EXTERNAL_ENTRIES
+					float other_depth = direct_guide_depth(raw.x);
 					float g = direct_donor_weight(position, normal, depth, direct_rebuild_position(represented, other_depth), direct_oct_decode(unpackSnorm2x16(raw.y)));
 					if (g > 0.02) {
 						weak_texel[weak_count] = texel;
 						weak_g[weak_count] = g;
 						weak_count++;
 					}
-#else
-					float g = direct_surface_weight(position, normal, depth, direct_rebuild_position(represented, other_depth), direct_oct_decode(unpackSnorm2x16(raw.y)));
-#endif
 					if (g < 0.25) {
 						continue;
 					}
-					vec2 gap = vec2(represented) + 0.5 - center;
 					float weight;
 					if (wide == 0u) {
 						weight = max(0.0, 1.0 - 0.5 * abs(gap.x)) * max(0.0, 1.0 - 0.5 * abs(gap.y)) * g;
@@ -350,6 +403,27 @@ void main() {
 					if (weight <= 0.0) {
 						continue;
 					}
+#else
+					float spatial_w;
+					if (wide == 0u) {
+						if (abs(gap.x) >= 2.0 || abs(gap.y) >= 2.0) {
+							continue;
+						}
+						spatial_w = (1.0 - 0.5 * abs(gap.x)) * (1.0 - 0.5 * abs(gap.y));
+					} else {
+						float d2 = dot(gap, gap);
+						if (d2 > 9.0) {
+							continue;
+						}
+						spatial_w = 1.0 / (1.0 + d2);
+					}
+					float other_depth = direct_guide_depth(raw.x);
+					float g = direct_surface_weight(position, normal, depth, direct_rebuild_position(represented, other_depth), direct_oct_decode(unpackSnorm2x16(raw.y)));
+					if (g < 0.25) {
+						continue;
+					}
+					float weight = spatial_w * g;
+#endif
 					used_texel[used_count] = texel;
 					used_weight[used_count] = weight;
 					used_count++;
@@ -392,9 +466,9 @@ void main() {
 		for (uint u = 0u; u < used_count; u++) {
 			uint key = tile_slot(used_texel[u], own_limit);
 #ifdef EXTERNAL_ENTRIES
-			if (key == 0u || !tile_known(used_texel[u], own_limit)) {
+			if (key == 0u || key == rest_key || !tile_known(used_texel[u], own_limit)) {
 #else
-			if (key == 0u) {
+			if (key == 0u || key == rest_key) {
 #endif
 				continue;
 			}
@@ -436,9 +510,10 @@ void main() {
 			rest_total += used_weight[u];
 		}
 #ifdef EXTERNAL_ENTRIES
-		vec3 rest_rgb = rest_total > 0.0 ? (weak_only ? rest_lo : rest_sum / rest_total) : vec3(1.0);
+		vec3 rest_rgb = rest_total > 0.0 ? (weak_only ? rest_lo : rest_sum * (1.0 / rest_total)) : vec3(1.0);
 		rest_rgb = mix(rest_rgb, vec3(1.0), greaterThanEqual(rest_rgb, vec3(65534.0 / 65535.0)));
 		bool rest_ratio = rest_total > 0.0 && (params.pad0 & 4u) == 0u;
+		float inv_total_all = 1.0 / max(total_all, 0.5);
 
 		uint misses = 0u;
 		uint pulled = 0u;
@@ -474,29 +549,38 @@ void main() {
 						}
 					}
 				}
-				float miss_value = 1.0;
-				if (rest_ratio && slot < uint(direct_lamps.data.length())) {
-					vec3 mean_color = vec3(direct_lamps.data[slot].mean_r, direct_lamps.data[slot].mean_g, direct_lamps.data[slot].mean_b);
-					miss_value = clamp(dot(rest_rgb, mean_color) / max(mean_color.r + mean_color.g + mean_color.b, 1e-6), 0.0, 1.0);
-				}
 				if (total > 0.0) {
 					float held = weak_only ? lo : sum / total;
-					float trust = weak_only ? 0.0 : smoothstep(0.3, 0.6, total / max(total_all, 0.5));
-					factor = mix(min(held, miss_value), held, trust);
-					if (trust < 1.0 && miss_value < held) {
-						pulled++;
+					float trust = weak_only ? 0.0 : smoothstep(0.3, 0.6, total * inv_total_all);
+					if (trust < 1.0) {
+						float miss_value = 1.0;
+						if (rest_ratio && slot < uint(direct_lamps.data.length())) {
+							vec3 mean_color = vec3(direct_lamps.data[slot].mean_r, direct_lamps.data[slot].mean_g, direct_lamps.data[slot].mean_b);
+							miss_value = clamp(dot(rest_rgb, mean_color) / max(mean_color.r + mean_color.g + mean_color.b, 1e-6), 0.0, 1.0);
+						}
+						factor = mix(min(held, miss_value), held, trust);
+						if (miss_value < held) {
+							pulled++;
+						}
+					} else {
+						factor = held;
 					}
 				} else {
 					misses++;
+					float miss_value = 1.0;
+					if (rest_ratio && slot < uint(direct_lamps.data.length())) {
+						vec3 mean_color = vec3(direct_lamps.data[slot].mean_r, direct_lamps.data[slot].mean_g, direct_lamps.data[slot].mean_b);
+						miss_value = clamp(dot(rest_rgb, mean_color) / max(mean_color.r + mean_color.g + mean_color.b, 1e-6), 0.0, 1.0);
+					}
 					factor = miss_value;
 				}
 				factor = factor >= 65534.0 / 65535.0 ? 1.0 : factor;
 			}
-			imageStore(slot_image, ivec3(pixel, int(i)), vec4(i < head_limit ? float(slot) / 65535.0 : 0.0));
+			imageStore(slot_image, ivec3(pixel, int(i)), vec4(i < head_limit ? float(slot) * (1.0 / 65535.0) : 0.0));
 			imageStore(factor_image, ivec3(pixel, int(i)), vec4(factor));
 		}
 		if (has_entry) {
-			imageStore(slot_image, ivec3(pixel, int(own_limit)), vec4(float(rest_key) / 65535.0));
+			imageStore(slot_image, ivec3(pixel, int(own_limit)), vec4(float(rest_key) * (1.0 / 65535.0)));
 			for (uint c = 0u; c < 3u; c++) {
 				imageStore(factor_image, ivec3(pixel, int(own_limit + c)), vec4(rest_rgb[c]));
 			}
@@ -578,13 +662,14 @@ void main() {
 				}
 				factor = total > 0.0 ? sum / total : 1.0;
 			}
-			store_slot(pixel, int(i), float(slot) / 65535.0);
+			store_slot(pixel, int(i), float(slot) * (1.0 / 65535.0));
 			store_factor(pixel, int(i), factor);
 		}
 
-		store_slot(pixel, int(own_limit), float(rest_key) / 65535.0);
+		store_slot(pixel, int(own_limit), float(rest_key) * (1.0 / 65535.0));
+		float inv_rest_total = rest_total > 0.0 ? (1.0 / rest_total) : 0.0;
 		for (uint c = 0u; c < 3u; c++) {
-			store_factor(pixel, int(own_limit + c), rest_total > 0.0 ? rest_sum[c] / rest_total : 1.0);
+			store_factor(pixel, int(own_limit + c), rest_total > 0.0 ? rest_sum[c] * inv_rest_total : 1.0);
 		}
 
 		store_guide(pixel, kept != 0u || rest_key != 0u, depth, normal);

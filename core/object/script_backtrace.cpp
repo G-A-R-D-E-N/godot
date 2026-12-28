@@ -32,14 +32,19 @@
 
 #include "core/object/class_db.h"
 #include "core/object/script_language.h"
+#include "core/string/string_builder.h"
 
 void ScriptBacktrace::_store_variables(const List<String> &p_names, const List<Variant> &p_values, LocalVector<StackVariable> &r_variables) {
-	r_variables.reserve(p_names.size());
+	const int count = p_names.size();
+	if (count == 0) {
+		return;
+	}
+	r_variables.reserve(count);
 
 	const List<String>::Element *name = p_names.front();
 	const List<Variant>::Element *value = p_values.front();
 
-	for (int i = 0; i < p_names.size(); i++) {
+	for (int i = 0; i < count; i++) {
 		StackVariable variable;
 		variable.name = name->get();
 		variable.value = value->get();
@@ -87,8 +92,10 @@ ScriptBacktrace::ScriptBacktrace(ScriptLanguage *p_language, bool p_include_vari
 		_store_variables(globals_names, globals_values, global_variables);
 	}
 
-	for (int i = 0; i < stack_infos.size(); i++) {
-		const ScriptLanguage::StackInfo &stack_info = stack_infos[i];
+	const int frame_count = stack_infos.size();
+	const ScriptLanguage::StackInfo *infos_ptr = stack_infos.ptr();
+	for (int i = 0; i < frame_count; i++) {
+		const ScriptLanguage::StackInfo &stack_info = infos_ptr[i];
 
 		StackFrame stack_frame;
 		stack_frame.function = stack_info.func;
@@ -184,15 +191,28 @@ String ScriptBacktrace::format(int p_indent_all, int p_indent_frames) const {
 	String indent_frames = space.repeat(p_indent_frames);
 	String indent_total = indent_all + indent_frames;
 
-	String result = indent_all + language_name + " backtrace (most recent call first):";
-	for (int i = 0; i < (int)stack_frames.size(); i++) {
+	StringBuilder sb;
+	sb.append(indent_all);
+	sb.append(language_name);
+	sb.append(" backtrace (most recent call first):");
+	const int frame_count = (int)stack_frames.size();
+	for (int i = 0; i < frame_count; i++) {
 		const StackFrame &stack_frame = stack_frames[i];
-		result += "\n" + indent_total + "[" + itos(i) + "] " + stack_frame.function;
+		sb.append("\n");
+		sb.append(indent_total);
+		sb.append("[");
+		sb.append(itos(i));
+		sb.append("] ");
+		sb.append(stack_frame.function);
 
 		if (!stack_frame.file.is_empty()) {
-			result += " (" + stack_frame.file + ":" + itos(stack_frame.line) + ")";
+			sb.append(" (");
+			sb.append(stack_frame.file);
+			sb.append(":");
+			sb.append(itos(stack_frame.line));
+			sb.append(")");
 		}
 	}
 
-	return result;
+	return sb.as_string();
 }

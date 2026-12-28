@@ -634,8 +634,7 @@ void SoftBody3D::_prepare_physics_server() {
 }
 
 void SoftBody3D::_become_mesh_owner() {
-	Vector<Ref<Material>> copy_materials;
-	copy_materials.append_array(surface_override_materials);
+	Vector<Ref<Material>> copy_materials = surface_override_materials;
 
 	ERR_FAIL_COND(!mesh->get_surface_count());
 
@@ -755,6 +754,7 @@ TypedArray<PhysicsBody3D> SoftBody3D::get_collision_exceptions() {
 	List<RID> exceptions;
 	PhysicsServer3D::get_singleton()->soft_body_get_collision_exceptions(physics_rid, &exceptions);
 	TypedArray<PhysicsBody3D> ret;
+	ret.reserve(exceptions.size());
 	for (const RID &body : exceptions) {
 		ObjectID instance_id = PhysicsServer3D::get_singleton()->body_get_object_instance_id(body);
 		Object *obj = ObjectDB::get_instance(instance_id);

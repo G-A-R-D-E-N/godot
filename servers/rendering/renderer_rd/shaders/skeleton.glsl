@@ -169,24 +169,30 @@ void main() {
 		vec2 weights_01 = unpackUnorm2x16(weights.x);
 		vec2 weights_23 = unpackUnorm2x16(weights.y);
 
-		mat4 m = mat4(bone_transforms.data[bones_01.x], bone_transforms.data[bones_01.x + 1], vec4(0.0, 0.0, 1.0, 0.0), vec4(0.0, 0.0, 0.0, 1.0)) * weights_01.x;
-		m += mat4(bone_transforms.data[bones_01.y], bone_transforms.data[bones_01.y + 1], vec4(0.0, 0.0, 1.0, 0.0), vec4(0.0, 0.0, 0.0, 1.0)) * weights_01.y;
-		m += mat4(bone_transforms.data[bones_23.x], bone_transforms.data[bones_23.x + 1], vec4(0.0, 0.0, 1.0, 0.0), vec4(0.0, 0.0, 0.0, 1.0)) * weights_23.x;
-		m += mat4(bone_transforms.data[bones_23.y], bone_transforms.data[bones_23.y + 1], vec4(0.0, 0.0, 1.0, 0.0), vec4(0.0, 0.0, 0.0, 1.0)) * weights_23.y;
+		vec4 r0 = bone_transforms.data[bones_01.x] * weights_01.x;
+		vec4 r1 = bone_transforms.data[bones_01.x + 1] * weights_01.x;
+		if (weights_01.y > 0.0) {
+			r0 += bone_transforms.data[bones_01.y] * weights_01.y;
+			r1 += bone_transforms.data[bones_01.y + 1] * weights_01.y;
+		}
+		if (weights_23.x > 0.0) {
+			r0 += bone_transforms.data[bones_23.x] * weights_23.x;
+			r1 += bone_transforms.data[bones_23.x + 1] * weights_23.x;
+		}
+		if (weights_23.y > 0.0) {
+			r0 += bone_transforms.data[bones_23.y] * weights_23.y;
+			r1 += bone_transforms.data[bones_23.y + 1] * weights_23.y;
+		}
+		float wsum = weights_01.x + weights_01.y + weights_23.x + weights_23.y;
 
-		mat4 skeleton_matrix = mat4(vec4(params.skeleton_transform_x, 0.0, 0.0), vec4(params.skeleton_transform_y, 0.0, 0.0), vec4(0.0, 0.0, 1.0, 0.0), vec4(params.skeleton_transform_offset, 0.0, 1.0));
-		mat4 inverse_matrix = mat4(vec4(params.inverse_transform_x, 0.0, 0.0), vec4(params.inverse_transform_y, 0.0, 0.0), vec4(0.0, 0.0, 1.0, 0.0), vec4(params.inverse_transform_offset, 0.0, 1.0));
-
-		m = skeleton_matrix * transpose(m) * inverse_matrix;
-
-		vertex = (m * vec4(vertex, 0.0, 1.0)).xy;
+		vec2 v_inv = params.inverse_transform_x * vertex.x + params.inverse_transform_y * vertex.y + params.inverse_transform_offset;
+		vec2 v_bone = vec2(dot(r0.xy, v_inv) + r0.w, dot(r1.xy, v_inv) + r1.w);
+		vertex = params.skeleton_transform_x * v_bone.x + params.skeleton_transform_y * v_bone.y + params.skeleton_transform_offset * wsum;
 	}
 
-	uint dst_offset = index * params.vertex_stride;
-
 	uvec2 uvertex = floatBitsToUint(vertex);
-	dst_vertices.data[dst_offset + 0] = uvertex.x;
-	dst_vertices.data[dst_offset + 1] = uvertex.y;
+	dst_vertices.data[src_offset + 0] = uvertex.x;
+	dst_vertices.data[src_offset + 1] = uvertex.y;
 
 #else
 	vec3 vertex;
@@ -212,15 +218,17 @@ void main() {
 		vec3 blend_vertex = vec3(0.0);
 		vec3 blend_normal = vec3(0.0);
 		vec3 blend_tangent = vec3(0.0);
+		uint shape_stride = params.vertex_count * (params.vertex_stride + params.normal_tangent_stride);
 
 		for (uint i = 0; i < params.blend_shape_count; i++) {
 			float w = blend_shape_weights.data[i];
 			if (abs(w) > 0.0001) {
-				uint base_offset = params.vertex_count * i * (params.vertex_stride + params.normal_tangent_stride) + index * params.vertex_stride;
+				uint shape_off = i * shape_stride;
+				uint base_offset = shape_off + src_offset;
 
 				blend_vertex += uintBitsToFloat(uvec3(src_blend_shapes.data[base_offset + 0], src_blend_shapes.data[base_offset + 1], src_blend_shapes.data[base_offset + 2])) * w;
 
-				uint base_normal = params.vertex_count * i * (params.vertex_stride + params.normal_tangent_stride) + params.vertex_count * params.vertex_stride + index * params.normal_tangent_stride;
+				uint base_normal = shape_off + normal_offset;
 
 				if (params.has_normal) {
 					blend_normal += decode_uint_oct_to_norm(src_blend_shapes.data[base_normal]) * w;
@@ -236,9 +244,14 @@ void main() {
 		}
 
 		if (params.normalized_blend_shapes) {
-			vertex = (1.0 - blend_total) * vertex;
-			normal = (1.0 - blend_total) * normal;
-			tangent.rgb = (1.0 - blend_total) * tangent.rgb;
+			float keep = 1.0 - blend_total;
+			vertex *= keep;
+			if (params.has_normal) {
+				normal *= keep;
+			}
+			if (params.has_tangent) {
+				tangent.rgb *= keep;
+			}
 		}
 
 		vertex += blend_vertex;

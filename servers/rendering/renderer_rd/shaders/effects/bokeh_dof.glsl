@@ -154,7 +154,7 @@ vec4 weighted_filter_dir(vec2 dir, vec2 uv, vec2 pixel_size) {
 void main() {
 	ivec2 pos = ivec2(gl_GlobalInvocationID.xy);
 
-	if (any(greaterThan(pos, params.size))) { //too large, do nothing
+	if (any(greaterThanEqual(pos, params.size))) { //too large, do nothing
 		return;
 	}
 

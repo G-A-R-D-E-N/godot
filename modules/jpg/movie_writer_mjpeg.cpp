@@ -195,31 +195,35 @@ Error MovieWriterMJPEG::write_begin(const Size2i &p_movie_size, uint32_t p_fps, 
 Error MovieWriterMJPEG::write_frame(const Ref<Image> &p_image, const int32_t *p_audio_data) {
 	ERR_FAIL_COND_V(f.is_null(), ERR_UNCONFIGURED);
 
+	FileAccess *file = f.ptr();
 	Vector<uint8_t> jpg_buffer = p_image->save_jpg_to_buffer(quality);
-	uint32_t s = jpg_buffer.size();
+	const uint32_t jpg_size = jpg_buffer.size();
+	uint32_t s = jpg_size;
 
-	f->store_buffer((const uint8_t *)"00db", 4); // Stream 0, Video
-	f->store_32(jpg_buffer.size()); // sizes
-	f->store_buffer(jpg_buffer.ptr(), jpg_buffer.size());
-	if (jpg_buffer.size() & 1) {
-		f->store_8(0);
+	file->store_buffer((const uint8_t *)"00db", 4);
+	file->store_32(jpg_size);
+	file->store_buffer(jpg_buffer.ptr(), jpg_size);
+	if (jpg_size & 1) {
+		file->store_8(0);
 		s++;
 	}
 	jpg_frame_sizes.push_back(s);
 
-	f->store_buffer((const uint8_t *)"01wb", 4); // Stream 1, Audio.
-	f->store_32(audio_block_size);
+	file->store_buffer((const uint8_t *)"01wb", 4);
+	file->store_32(audio_block_size);
 	if (audio_bit_depth == 16) {
-		// Convert from 32bit to 16bit.
-		Vector<int16_t> audio_buffer_16;
-		int num_samples = audio_block_size / 2;
-		audio_buffer_16.resize(num_samples);
-		for (int i = 0; i < num_samples; ++i) {
-			audio_buffer_16.write[i] = (int16_t)(p_audio_data[i] >> 16);
+		const int num_samples = audio_block_size / 2;
+		if (num_samples > 0) {
+			Vector<int16_t> audio_buffer_16;
+			audio_buffer_16.resize_uninitialized(num_samples);
+			int16_t *dst = audio_buffer_16.ptrw();
+			for (int i = 0; i < num_samples; ++i) {
+				dst[i] = (int16_t)(p_audio_data[i] >> 16);
+			}
+			file->store_buffer((const uint8_t *)dst, audio_block_size);
 		}
-		f->store_buffer((const uint8_t *)audio_buffer_16.ptr(), audio_block_size);
 	} else {
-		f->store_buffer((const uint8_t *)p_audio_data, audio_block_size);
+		file->store_buffer((const uint8_t *)p_audio_data, audio_block_size);
 	}
 
 	frame_count++;
@@ -229,41 +233,43 @@ Error MovieWriterMJPEG::write_frame(const Ref<Image> &p_image, const int32_t *p_
 
 void MovieWriterMJPEG::write_end() {
 	if (f.is_valid()) {
-		// Finalize the file (frame indices)
-		f->store_buffer((const uint8_t *)"idx1", 4);
-		f->store_32(8 * 4 * frame_count);
+		FileAccess *file = f.ptr();
+		file->store_buffer((const uint8_t *)"idx1", 4);
+		file->store_32(8 * 4 * frame_count);
 		uint32_t ofs = 4;
 		uint32_t all_data_size = 0;
+		const uint32_t *sizes_ptr = jpg_frame_sizes.ptr();
 		for (uint32_t i = 0; i < frame_count; i++) {
-			f->store_buffer((const uint8_t *)"00db", 4);
-			f->store_32(16); // AVI_KEYFRAME
-			f->store_32(ofs);
-			f->store_32(jpg_frame_sizes[i]);
+			const uint32_t frame_sz = sizes_ptr[i];
+			file->store_buffer((const uint8_t *)"00db", 4);
+			file->store_32(16);
+			file->store_32(ofs);
+			file->store_32(frame_sz);
 
-			ofs += jpg_frame_sizes[i] + 8;
+			ofs += frame_sz + 8;
 
-			f->store_buffer((const uint8_t *)"01wb", 4);
-			f->store_32(16); // AVI_KEYFRAME
-			f->store_32(ofs);
-			f->store_32(audio_block_size);
+			file->store_buffer((const uint8_t *)"01wb", 4);
+			file->store_32(16);
+			file->store_32(ofs);
+			file->store_32(audio_block_size);
 
 			ofs += audio_block_size + 8;
-			all_data_size += jpg_frame_sizes[i] + audio_block_size;
+			all_data_size += frame_sz + audio_block_size;
 		}
 
-		uint32_t file_size = f->get_position();
-		f->seek(4);
-		f->store_32(file_size - 78);
-		f->seek(total_frames_ofs);
-		f->store_32(frame_count);
-		f->seek(total_frames_ofs2);
-		f->store_32(frame_count);
-		f->seek(total_frames_ofs3);
-		f->store_32(frame_count);
-		f->seek(total_audio_frames_ofs4);
-		f->store_32(frame_count * mix_rate / fps);
-		f->seek(movi_data_ofs);
-		f->store_32(all_data_size + 4 + 16 * frame_count);
+		uint32_t file_size = file->get_position();
+		file->seek(4);
+		file->store_32(file_size - 78);
+		file->seek(total_frames_ofs);
+		file->store_32(frame_count);
+		file->seek(total_frames_ofs2);
+		file->store_32(frame_count);
+		file->seek(total_frames_ofs3);
+		file->store_32(frame_count);
+		file->seek(total_audio_frames_ofs4);
+		file->store_32(frame_count * mix_rate / fps);
+		file->seek(movi_data_ofs);
+		file->store_32(all_data_size + 4 + 16 * frame_count);
 
 		f.unref();
 	}

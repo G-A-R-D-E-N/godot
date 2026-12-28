@@ -139,26 +139,28 @@ void rs_stats_store(uint p_row) {
 		return;
 	}
 	uint local = gl_LocalInvocationIndex;
+	uint groups_x = (uint(rf.trace_size.x) + 7u) / 8u;
+	uint groups_y = (uint(rf.trace_size.y) + 7u) / 8u;
+	uint group = gl_WorkGroupID.y * groups_x + gl_WorkGroupID.x;
+	uint base = (p_row * groups_x * groups_y + group) * uint(PS_STRIDE);
 	for (int k = 0; k < PS_STRIDE; k++) {
-		partial_ps[local * uint(PS_STRIDE) + uint(k)] = g_stats[k];
-	}
-	barrier();
-	if (local == 0u) {
-		uint groups_x = (uint(rf.trace_size.x) + 7u) / 8u;
-		uint groups_y = (uint(rf.trace_size.y) + 7u) / 8u;
-		uint group = gl_WorkGroupID.y * groups_x + gl_WorkGroupID.x;
-		uint base = (p_row * groups_x * groups_y + group) * uint(PS_STRIDE);
-		for (int k = 0; k < PS_STRIDE; k++) {
+		partial_ps[local] = g_stats[k];
+		barrier();
+		if (local == 0u) {
 			float sum = 0.0;
 			for (uint t = 0u; t < 64u; t++) {
-				sum += partial_ps[t * uint(PS_STRIDE) + uint(k)];
+				sum += partial_ps[t];
 			}
 			pass_stats.data[base + uint(k)] = sum;
 		}
+		barrier();
 	}
 }
 
 void rs_stats_clear() {
+	if ((rf.flags & F_PROBE_STATS) == 0u) {
+		return;
+	}
 	for (int k = 0; k < PS_STRIDE; k++) {
 		g_stats[k] = 0.0;
 	}
@@ -218,10 +220,13 @@ void rs_fill_neighbour(Reservoir p_sample, float p_m, bool p_usable, uint p_dead
 	r_cand = rs_cand_none();
 	r_reason = REJ_NONE;
 	bool unbiased = (rf.flags & F_UNBIASED) != 0u;
+	bool probe_stats = (rf.flags & F_PROBE_STATS) != 0u;
 	r_cand.present = true;
 	r_cand.s = p_sample;
 	r_cand.m = p_m;
-	g_stats[PS_PRESENT] += 1.0;
+	if (probe_stats) {
+		g_stats[PS_PRESENT] += 1.0;
+	}
 	if (unbiased) {
 		float a_at_c = 0.0;
 		if (p_canonical.on && p_usable) {
@@ -240,7 +245,9 @@ void rs_fill_neighbour(Reservoir p_sample, float p_m, bool p_usable, uint p_dead
 	if (!p_usable) {
 		r_reason = p_dead_reason;
 		r_cand.keep = (rf.flags & F_KEEP_M) != 0u && (p_dead_reason == REJ_VIS || p_dead_reason == REJ_DIRTY);
-		g_stats[PS_ZERO_WEIGHT] += 1.0;
+		if (probe_stats) {
+			g_stats[PS_ZERO_WEIGHT] += 1.0;
+		}
 		return;
 	}
 #ifdef RS_SKY_REREAD
@@ -252,18 +259,24 @@ void rs_fill_neighbour(Reservoir p_sample, float p_m, bool p_usable, uint p_dead
 	uint reason;
 	uint kind;
 	float jac = rs_shift_jacobian(p_sample, p_q.origin, p_r.origin, reason, kind);
-	float phat_r = rs_phat(p_sample, p_r.origin, p_r.nrm);
-	float energy = min(p_m * phat_r * p_sample.w * (jac > 0.0 ? jac : rs_jacobian_raw(p_sample, p_q.origin, p_r.origin)), 1e9);
-	if (isnan(energy) || isinf(energy)) {
-		energy = 0.0;
-	}
-	g_stats[PS_TESTED] += 1.0;
-	g_stats[PS_ENERGY_ALL] += energy;
-	if (!(jac > 0.0)) {
+	if (!probe_stats && !(jac > 0.0)) {
 		r_reason = reason;
-		g_stats[PS_ENERGY_TRUNC] += energy;
-		g_stats[kind == KIND_DIST ? PS_REJ_DIST : (kind == KIND_COS ? PS_REJ_COS : PS_REJ_JAC)] += 1.0;
 		return;
+	}
+	float phat_r = rs_phat(p_sample, p_r.origin, p_r.nrm);
+	if (probe_stats) {
+		float energy = min(p_m * phat_r * p_sample.w * (jac > 0.0 ? jac : rs_jacobian_raw(p_sample, p_q.origin, p_r.origin)), 1e9);
+		if ((floatBitsToUint(energy) & 0x7F800000u) == 0x7F800000u) {
+			energy = 0.0;
+		}
+		g_stats[PS_TESTED] += 1.0;
+		g_stats[PS_ENERGY_ALL] += energy;
+		if (!(jac > 0.0)) {
+			r_reason = reason;
+			g_stats[PS_ENERGY_TRUNC] += energy;
+			g_stats[kind == KIND_DIST ? PS_REJ_DIST : (kind == KIND_COS ? PS_REJ_COS : PS_REJ_JAC)] += 1.0;
+			return;
+		}
 	}
 	if (unbiased && p_dirty) {
 		r_reason = REJ_DIRTY;
@@ -598,11 +611,13 @@ void rs_temporal_pixel(ivec2 px) {
 	c[0].jac = 1.0;
 	c[0].on = fresh.m > 0u && (fresh.flags & RF_VALID) != 0u;
 	c[0].phat_r = c[0].on ? rs_phat(fresh, r.origin, r.nrm) : 0.0;
-	if (c[0].on) {
-		float energy_c = min(c[0].m * c[0].phat_r * fresh.w, 1e9);
-		g_stats[PS_ENERGY_ALL] += (isnan(energy_c) || isinf(energy_c)) ? 0.0 : energy_c;
-	} else {
-		g_stats[PS_NO_CANON] += 1.0;
+	if ((rf.flags & F_PROBE_STATS) != 0u) {
+		if (c[0].on) {
+			float energy_c = min(c[0].m * c[0].phat_r * fresh.w, 1e9);
+			g_stats[PS_ENERGY_ALL] += ((floatBitsToUint(energy_c) & 0x7F800000u) == 0x7F800000u) ? 0.0 : energy_c;
+		} else {
+			g_stats[PS_NO_CANON] += 1.0;
+		}
 	}
 
 	uint reason = REJ_CUT;
@@ -757,9 +772,8 @@ vec2 rs_spatial_offset(int p_index, uvec2 p_pixel) {
 #define COMPAT_KEY_DIM 96u
 #define COMPAT_START_DIM 160u
 
-float rs_compat_score(Receiver p_r, Receiver p_q) {
-	float scale = max(length(p_r.true_view) * rf.compat_scale, 1e-6);
-	float hp = exp(-length(p_r.true_view - p_q.true_view) / scale);
+float rs_compat_score(Receiver p_r, Receiver p_q, float p_neg_inv_scale_log2) {
+	float hp = exp2(length(p_r.true_view - p_q.true_view) * p_neg_inv_scale_log2);
 	float c = clamp(dot(p_r.nrm, p_q.nrm), 0.0, 1.0);
 	float c2 = c * c;
 	float c4 = c2 * c2;
@@ -767,19 +781,23 @@ float rs_compat_score(Receiver p_r, Receiver p_q) {
 	return h < 1.17549435e-38 ? 0.0 : h;
 }
 
-float rs_compat_weight(Receiver p_r, Receiver p_q, out float r_h) {
+float rs_compat_weight(Receiver p_r, Receiver p_q, float p_neg_inv_scale_log2, out float r_h) {
 	r_h = 0.0;
 	if (!p_q.valid) {
 		return 0.0;
 	}
-	r_h = rs_compat_score(p_r, p_q);
 	if ((rf.flags & F_COMPAT_NONE) != 0u) {
-		return abs(p_r.rough - p_q.rough) > rf.class_tol ? 0.0 : r_h;
+		if (abs(p_r.rough - p_q.rough) > rf.class_tol) {
+			return 0.0;
+		}
+		r_h = rs_compat_score(p_r, p_q, p_neg_inv_scale_log2);
+		return r_h;
 	}
 	uint reason;
 	if (!rs_similar(p_r, p_q, reason)) {
 		return 0.0;
 	}
+	r_h = rs_compat_score(p_r, p_q, p_neg_inv_scale_log2);
 	return (rf.flags & F_COMPAT_BINARY) != 0u ? 1.0 : r_h;
 }
 
@@ -815,32 +833,36 @@ int rs_select_neighbours(Receiver p_r, ivec2 p_pixel, int p_wanted, out ivec2 r_
 	int m = clamp(p_wanted, 1, COMPAT_MAX_M);
 	uint budget = min(rf.compat_k, uint(COMPAT_MAX_K));
 	bool early_stop = (rf.flags & F_COMPAT_STOP) != 0u;
+	bool probe_stats = (rf.flags & F_PROBE_STATS) != 0u;
+	float neg_inv_scale_log2 = -1.4426950408889634 / max(length(p_r.true_view) * rf.compat_scale, 1e-6);
 	uint start = uint(rs_rand(uvec2(p_pixel), COMPAT_START_DIM + rf.pass_index) * 16777216.0);
 	uint taps[COMPAT_MAX_K];
 	float keys[COMPAT_MAX_M];
 	float scores[COMPAT_MAX_M];
 	for (int i = 0; i < COMPAT_MAX_M; i++) {
 		keys[i] = 0.0;
-		scores[i] = 0.0;
+		if (probe_stats) {
+			scores[i] = 0.0;
+		}
 		r_picks[i] = ivec2(0);
 	}
+	uint n_taps = 0u;
 	int listed = 0;
 	int above = 0;
 	float scored = 0.0;
 	bool stopped = false;
 	for (uint t = 0u; t < budget; t++) {
 		ivec2 d = rs_compat_offset(start, t);
-		uint tap_key = uint(d.x & 0xFFFF) | (uint(d.y & 0xFFFF) << 16u);
-		taps[t] = tap_key;
 		if (d.x == 0 && d.y == 0) {
 			continue;
 		}
 		ivec2 np = p_pixel + d;
-		if (any(lessThan(np, ivec2(0))) || any(greaterThanEqual(np, rf.trace_size)) || !rs_tile_traced(np)) {
+		if (any(greaterThanEqual(uvec2(np), uvec2(rf.trace_size))) || !rs_tile_traced(np)) {
 			continue;
 		}
+		uint tap_key = uint(d.x & 0xFFFF) | (uint(d.y & 0xFFFF) << 16u);
 		bool seen = false;
-		for (uint j = 0u; j < t; j++) {
+		for (uint j = 0u; j < n_taps; j++) {
 			if (taps[j] == tap_key) {
 				seen = true;
 				break;
@@ -849,15 +871,17 @@ int rs_select_neighbours(Receiver p_r, ivec2 p_pixel, int p_wanted, out ivec2 r_
 		if (seen) {
 			continue;
 		}
+		taps[n_taps] = tap_key;
+		n_taps++;
 		Receiver q = rs_receiver_cur(np);
 		float h;
-		float w = rs_compat_weight(p_r, q, h);
+		float w = rs_compat_weight(p_r, q, neg_inv_scale_log2, h);
 		scored += 1.0;
 		if (!(w > 0.0)) {
 			continue;
 		}
 		float u = max(rs_rand(uvec2(p_pixel), COMPAT_KEY_DIM + t), 5.9604645e-8);
-		float key = log(u) / w;
+		float key = log2(u) / w;
 		if (listed == m && !(key > keys[m - 1])) {
 			if (h > rf.compat_stop_score) {
 				above++;
@@ -872,12 +896,16 @@ int rs_select_neighbours(Receiver p_r, ivec2 p_pixel, int p_wanted, out ivec2 r_
 		while (slot > 0 && key > keys[slot - 1]) {
 			keys[slot] = keys[slot - 1];
 			r_picks[slot] = r_picks[slot - 1];
-			scores[slot] = scores[slot - 1];
+			if (probe_stats) {
+				scores[slot] = scores[slot - 1];
+			}
 			slot--;
 		}
 		keys[slot] = key;
 		r_picks[slot] = d;
-		scores[slot] = h;
+		if (probe_stats) {
+			scores[slot] = h;
+		}
 		if (listed < m) {
 			listed++;
 		}
@@ -889,15 +917,15 @@ int rs_select_neighbours(Receiver p_r, ivec2 p_pixel, int p_wanted, out ivec2 r_
 			break;
 		}
 	}
-	float h_sum = 0.0;
-	for (int i = 0; i < listed; i++) {
-		h_sum += scores[i];
-	}
-	g_stats[PS_COMPAT_TAPS] += scored;
-	g_stats[PS_COMPAT_STOPS] += stopped ? 1.0 : 0.0;
-	g_stats[PS_COMPAT_EMPTY] += listed == 0 ? 1.0 : 0.0;
-	g_stats[PS_COMPAT_HSUM] += h_sum;
-	if ((rf.flags & F_PROBE_STATS) != 0u) {
+	if (probe_stats) {
+		float h_sum = 0.0;
+		for (int i = 0; i < listed; i++) {
+			h_sum += scores[i];
+		}
+		g_stats[PS_COMPAT_TAPS] += scored;
+		g_stats[PS_COMPAT_STOPS] += stopped ? 1.0 : 0.0;
+		g_stats[PS_COMPAT_EMPTY] += listed == 0 ? 1.0 : 0.0;
+		g_stats[PS_COMPAT_HSUM] += h_sum;
 		uvec4 o0 = uvec4(uint(r_picks[0].x) & 0xFFu, uint(r_picks[0].y) & 0xFFu, uint(r_picks[1].x) & 0xFFu, uint(r_picks[1].y) & 0xFFu);
 		uvec2 o2 = uvec2(uint(r_picks[2].x) & 0xFFu, uint(r_picks[2].y) & 0xFFu);
 		uint word_x = uint(listed) | (o0.x << 8u) | (o0.y << 16u) | (o0.z << 24u);
@@ -911,11 +939,11 @@ int rs_select_neighbours(Receiver p_r, ivec2 p_pixel, int p_wanted, out ivec2 r_
 
 void rs_spatial_pixel(ivec2 px) {
 	Receiver r = rs_receiver_cur(px);
-	uint info = imageLoad(info_image, px).x;
 	if (!r.valid) {
 		rs_store(px, rs_empty());
 		return;
 	}
+	uint info = imageLoad(info_image, px).x;
 	Reservoir own = rs_load(px);
 #ifdef RS_SKY_REREAD
 	if (own.m > 0u && (own.flags & RF_VALID) != 0u && rs_is_sky(own)) {
@@ -925,17 +953,15 @@ void rs_spatial_pixel(ivec2 px) {
 	bool event_capped = (rf.flags & F_EVENTS) != 0u && rs_event_caps(r.pos);
 	bool hold_on = (rf.flags & F_SPATIAL_HOLD) != 0u;
 	bool hold_capped = hold_on && rs_hold_caps(r.pos);
-	for (int i = 0; i < MAX_CAND; i++) {
-		c[i] = rs_cand_none();
-	}
+	c[0] = rs_cand_none();
 	c[0].s = own;
 	c[0].m = float(own.m);
 	c[0].jac = 1.0;
-	c[0].phat_r = rs_phat(own, r.origin, r.nrm);
 	c[0].on = own.m > 0u && (own.flags & RF_VALID) != 0u;
-	if (c[0].on) {
+	c[0].phat_r = c[0].on ? rs_phat(own, r.origin, r.nrm) : 0.0;
+	if (c[0].on && (rf.flags & F_PROBE_STATS) != 0u) {
 		float energy_c = min(c[0].m * c[0].phat_r * own.w, 1e9);
-		g_stats[PS_ENERGY_ALL] += (isnan(energy_c) || isinf(energy_c)) ? 0.0 : energy_c;
+		g_stats[PS_ENERGY_ALL] += ((floatBitsToUint(energy_c) & 0x7F800000u) == 0x7F800000u) ? 0.0 : energy_c;
 	}
 
 	int count = 1;
@@ -959,7 +985,7 @@ void rs_spatial_pixel(ivec2 px) {
 #else
 	for (int k = 0; k < wanted; k++) {
 		ivec2 np = px + ivec2(floor(rs_spatial_offset(k, uvec2(px)) + 0.5));
-		if (np == px || any(lessThan(np, ivec2(0))) || any(greaterThanEqual(np, rf.trace_size))) {
+		if (np == px || any(greaterThanEqual(uvec2(np), uvec2(rf.trace_size)))) {
 			spatial_reason = REJ_FRAME;
 			continue;
 		}
@@ -1006,7 +1032,9 @@ void rs_spatial_pixel(ivec2 px) {
 	} else {
 		result = rs_combine(count, uvec2(px), sel, total_m);
 		result = rs_finish(result, sel, total_m, r, RF_SPATIAL, 0u);
-		g_stats[PS_SPATIAL_COMBINES] += 1.0;
+		if ((rf.flags & F_PROBE_STATS) != 0u) {
+			g_stats[PS_SPATIAL_COMBINES] += 1.0;
+		}
 	}
 	if (sel > 0) {
 		info |= INFO_SEL_SPATIAL;
@@ -1127,21 +1155,19 @@ vec4 rs_replay_shade(vec3 p_origin, vec3 p_receiver_pos, vec3 p_receiver_nrm, ve
 
 #ifdef MODE_FINAL
 
-shared float partial[64 * STATS_STRIDE];
+shared float partial[64 * 4];
+shared vec4 s_med_xs_w[100];
+shared vec2 s_med_meta[100];
+shared uint s_tile_any_traced;
 
-float rs_median_w(ivec2 p_pixel, out int r_count) {
+float rs_median_w_lds(ivec2 p_local, out int r_count) {
 	float values[9];
 	int count = 0;
-	for (int dy = -1; dy <= 1; dy++) {
-		for (int dx = -1; dx <= 1; dx++) {
-			ivec2 np = p_pixel + ivec2(dx, dy);
-			if (any(lessThan(np, ivec2(0))) || any(greaterThanEqual(np, rf.trace_size))) {
-				continue;
-			}
-			uvec4 b = texelFetch(res_in, ivec3(np, 1), 0);
-			float w = uintBitsToFloat(b.z);
-			uint m = b.w & 0xFFFFu;
-			if (m > 0u && w > 0.0 && !isinf(w)) {
+	for (int dy = 0; dy < 3; dy++) {
+		int row = (p_local.y + dy) * 10 + p_local.x;
+		for (int dx = 0; dx < 3; dx++) {
+			float w = s_med_xs_w[row + dx].w;
+			if (w > 0.0) {
 				values[count] = w;
 				count++;
 			}
@@ -1160,26 +1186,22 @@ float rs_median_w(ivec2 p_pixel, out int r_count) {
 	return count > 0 ? values[count / 2] : 0.0;
 }
 
-float rs_median_rad(ivec2 p_pixel, vec3 p_origin, vec3 p_nrm, out int r_count) {
+float rs_median_rad_lds(ivec2 p_local, vec3 p_origin, vec3 p_nrm, out int r_count) {
 	float values[9];
 	int count = 0;
-	for (int dy = -1; dy <= 1; dy++) {
-		for (int dx = -1; dx <= 1; dx++) {
-			ivec2 np = p_pixel + ivec2(dx, dy);
-			if (any(lessThan(np, ivec2(0))) || any(greaterThanEqual(np, rf.trace_size))) {
-				continue;
-			}
-			Reservoir n = rs_load(np);
-			if (n.m > 0u && (n.flags & RF_VALID) != 0u && n.w > 0.0 && !isinf(n.w) && !isnan(n.w)) {
-				vec3 n_lo = n.lo;
-#ifdef RESTIR_SHADE
-				if ((rf.flags & F_SKY_REREAD) != 0u && rs_is_sky(n)) {
-					n_lo = rs_sky_radiance(normalize(n.xs));
-				}
-#endif
-				float c = max(dot(p_nrm, rs_dir_to(n, p_origin)), 0.0);
-				float lum = rs_luma(n_lo) * (c * n.w / RS_PI);
-				if (!isinf(lum) && !isnan(lum)) {
+	for (int dy = 0; dy < 3; dy++) {
+		int row = (p_local.y + dy) * 10 + p_local.x;
+		for (int dx = 0; dx < 3; dx++) {
+			int idx = row + dx;
+			vec2 meta = s_med_meta[idx];
+			if (meta.y >= 0.0) {
+				vec4 xs_w = s_med_xs_w[idx];
+				vec3 d = meta.y > 0.5 ? xs_w.xyz : (xs_w.xyz - p_origin);
+				float l2 = dot(d, d);
+				vec3 dir = l2 > 1e-12 ? d * inversesqrt(l2) : vec3(0.0);
+				float c = max(dot(p_nrm, dir), 0.0);
+				float lum = meta.x * (c * xs_w.w * (1.0 / RS_PI));
+				if ((floatBitsToUint(lum) & 0x7F800000u) != 0x7F800000u) {
 					values[count] = lum;
 					count++;
 				}
@@ -1202,11 +1224,81 @@ float rs_median_rad(ivec2 p_pixel, vec3 p_origin, vec3 p_nrm, out int r_count) {
 void main() {
 	ivec2 px = ivec2(gl_GlobalInvocationID.xy);
 	uint local = gl_LocalInvocationIndex;
-	for (int k = 0; k < STATS_STRIDE; k++) {
-		partial[local * uint(STATS_STRIDE) + uint(k)] = 0.0;
+	if (local == 0u) {
+		s_tile_any_traced = 0u;
 	}
+	memoryBarrierShared();
+	barrier();
+
 	bool in_range = all(lessThan(px, rf.trace_size));
 	bool traced = in_range && rs_tile_traced(px);
+	if (traced) {
+		atomicOr(s_tile_any_traced, 1u);
+	}
+	memoryBarrierShared();
+	barrier();
+
+	if (s_tile_any_traced == 0u) {
+		if (in_range) {
+			imageStore(vis_state, px, uvec4(0u));
+			imageStore(out_radiance, px, vec4(0.0, 0.0, 0.0, 1.0));
+			imageStore(out_coverage, px, vec4(0.0));
+			if ((rf.flags & F_DEBUG_OUT) != 0u) {
+				imageStore(out_debug, px, vec4(0.0));
+			}
+		}
+		if (local < uint(STATS_STRIDE)) {
+			uint groups_x = (uint(rf.trace_size.x) + 7u) / 8u;
+			uint group = gl_WorkGroupID.y * groups_x + gl_WorkGroupID.x;
+			stats.data[group * uint(STATS_STRIDE) + local] = 0.0;
+		}
+		return;
+	}
+
+	if ((rf.flags & F_UNBIASED) == 0u) {
+		ivec2 tile_origin = ivec2(gl_WorkGroupID.xy) * 8 - ivec2(1);
+		for (uint k = local; k < 100u; k += 64u) {
+			int ly = int(k) / 10;
+			int lx = int(k) - ly * 10;
+			ivec2 np = tile_origin + ivec2(lx, ly);
+			if (any(greaterThanEqual(uvec2(np), uvec2(rf.trace_size)))) {
+				s_med_xs_w[k] = vec4(0.0, 0.0, 0.0, -1.0);
+				s_med_meta[k] = vec2(0.0, -1.0);
+				continue;
+			}
+			uvec4 b = texelFetch(res_in, ivec3(np, 1), 0);
+			float w = uintBitsToFloat(b.z);
+			uint m = b.w & 0xFFFFu;
+			uint flags = b.y >> 16u;
+			bool ok_w = (m > 0u && w > 0.0 && !isinf(w));
+			bool ok_rad = ok_w && ((flags & RF_VALID) != 0u);
+			if (ok_rad) {
+				uvec4 a = texelFetch(res_in, ivec3(np, 0), 0);
+				vec3 xs = uintBitsToFloat(a.xyz);
+				vec2 rg = unpackHalf2x16(b.x);
+				vec2 bz = unpackHalf2x16(b.y & 0xFFFFu);
+				vec3 n_lo = vec3(rg.x, rg.y, bz.x);
+				bool is_sky = (flags & RF_SKY) != 0u;
+#ifdef RESTIR_SHADE
+				if ((rf.flags & F_SKY_REREAD) != 0u && is_sky) {
+					n_lo = rs_sky_radiance(normalize(xs));
+				}
+#endif
+				s_med_xs_w[k] = vec4(xs, w);
+				s_med_meta[k] = vec2(rs_luma(n_lo), is_sky ? 1.0 : 0.0);
+			} else {
+				s_med_xs_w[k] = vec4(0.0, 0.0, 0.0, ok_w ? w : -1.0);
+				s_med_meta[k] = vec2(0.0, -1.0);
+			}
+		}
+		memoryBarrierShared();
+		barrier();
+	}
+
+	float base[STATS_STRIDE];
+	for (int k = 0; k < STATS_STRIDE; k++) {
+		base[k] = 0.0;
+	}
 	if (in_range && !traced) {
 		imageStore(vis_state, px, uvec4(0u));
 		imageStore(out_radiance, px, vec4(0.0, 0.0, 0.0, 1.0));
@@ -1230,7 +1322,7 @@ void main() {
 			bool clamped = false;
 			if (has && (rf.flags & F_UNBIASED) == 0u) {
 				int count;
-				float median = rs_median_w(px, count);
+				float median = rs_median_w_lds(ivec2(gl_LocalInvocationID.xy), count);
 				if (count >= 3 && w > rf.w_clamp * median) {
 					w = rf.w_clamp * median;
 					clamped = true;
@@ -1292,7 +1384,7 @@ void main() {
 			}
 			if (has && visible && (rf.flags & F_UNBIASED) == 0u) {
 				int rcount;
-				float med_rad = rs_median_rad(px, r.origin, r.nrm, rcount);
+				float med_rad = rs_median_rad_lds(ivec2(gl_LocalInvocationID.xy), r.origin, r.nrm, rcount);
 				float rad_lum = rs_luma(radiance);
 				float rad_cap = min(rf.w_clamp, 4.0) * max(med_rad, 1e-4);
 				if (rcount >= 3 && rad_lum > rad_cap) {
@@ -1305,37 +1397,35 @@ void main() {
 			}
 			coverage = (held && (!(has && !visible) || (rf.flags & F_KEEP_BLOCKED) != 0u)) ? clamp(float(s.m) / float(max(rf.n_target, 1u)), 0.0, 1.0) : 0.0;
 
-			uint view = rf.debug_view;
-			vec3 colour = vec3(0.0);
-			if (view == 57u) {
-				debug_value = float(s.m);
-				colour = rs_heat(debug_value / float(max(rf.m_max, 1u)));
-			} else if (view == 58u) {
-				debug_value = float(s.age);
-				colour = rs_heat(debug_value / 32.0);
-			} else if (view == 59u) {
-				debug_value = float((info & INFO_SEL_TEMPORAL) != 0u ? 1u : 0u) + float((info & INFO_SEL_SPATIAL) != 0u ? 2u : 0u);
-				colour = vec3(float((info & INFO_SEL_TEMPORAL) != 0u), float((info & INFO_SEL_SPATIAL) != 0u), 0.2);
-			} else if (view == 60u) {
-				uint rej_t = info & INFO_TEMPORAL_REJECT_MASK;
-				debug_value = float(rej_t);
-				colour = rej_t == 0u ? vec3(0.0, 0.5, 0.0) : rs_heat(float(rej_t) / 11.0);
-			} else if (view == 61u) {
-				debug_value = w;
-				colour = rs_heat((log2(max(w, 1e-6)) + 8.0) / 16.0);
-			} else if (view == 62u) {
-				debug_value = !has ? 2.0 : (visible ? 1.0 : 0.0);
-				colour = !has ? vec3(0.3) : (visible ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0));
-			} else if (view == 63u) {
-				debug_value = float(rf.mode_code);
-				colour = rs_heat(float(rf.mode_code) / 7.0);
+			if ((rf.flags & F_DEBUG_OUT) != 0u) {
+				uint view = rf.debug_view;
+				vec3 colour = vec3(0.0);
+				if (view == 57u) {
+					debug_value = float(s.m);
+					colour = rs_heat(debug_value / float(max(rf.m_max, 1u)));
+				} else if (view == 58u) {
+					debug_value = float(s.age);
+					colour = rs_heat(debug_value / 32.0);
+				} else if (view == 59u) {
+					debug_value = float((info & INFO_SEL_TEMPORAL) != 0u ? 1u : 0u) + float((info & INFO_SEL_SPATIAL) != 0u ? 2u : 0u);
+					colour = vec3(float((info & INFO_SEL_TEMPORAL) != 0u), float((info & INFO_SEL_SPATIAL) != 0u), 0.2);
+				} else if (view == 60u) {
+					uint rej_t = info & INFO_TEMPORAL_REJECT_MASK;
+					debug_value = float(rej_t);
+					colour = rej_t == 0u ? vec3(0.0, 0.5, 0.0) : rs_heat(float(rej_t) / 11.0);
+				} else if (view == 61u) {
+					debug_value = w;
+					colour = rs_heat((log2(max(w, 1e-6)) + 8.0) / 16.0);
+				} else if (view == 62u) {
+					debug_value = !has ? 2.0 : (visible ? 1.0 : 0.0);
+					colour = !has ? vec3(0.3) : (visible ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0));
+				} else if (view == 63u) {
+					debug_value = float(rf.mode_code);
+					colour = rs_heat(float(rf.mode_code) / 7.0);
+				}
+				debug = vec4(colour, debug_value);
 			}
-			debug = vec4(colour, debug_value);
 
-			float base[STATS_STRIDE];
-			for (int k = 0; k < STATS_STRIDE; k++) {
-				base[k] = 0.0;
-			}
 			base[0] = 1.0;
 			base[1] = coverage > 0.0 ? 1.0 : 0.0;
 			if (coverage > 0.0) {
@@ -1362,9 +1452,6 @@ void main() {
 			bool violation = !(coverage >= 0.0 && coverage <= 1.0) || !rs_finite3(radiance) || any(lessThan(radiance, vec3(0.0))) || any(greaterThan(radiance, vec3(RS_LO_CLAMP)));
 			base[14] = violation ? 1.0 : 0.0;
 			base[15] = has ? 1.0 : 0.0;
-			for (int k = 0; k < STATS_STRIDE; k++) {
-				partial[local * uint(STATS_STRIDE) + uint(k)] = base[k];
-			}
 			if ((rf.flags & F_PROBE_PIXELS) != 0u && (cflags & RTGI_FLAG_NO_CANDIDATE) == 0u) {
 				vec3 clo = rtgi_candidate_radiance(cs);
 				if (rs_finite3(clo)) {
@@ -1379,17 +1466,22 @@ void main() {
 			imageStore(out_debug, px, debug);
 		}
 	}
-	barrier();
-	if (local == 0u) {
-		uint groups_x = (uint(rf.trace_size.x) + 7u) / 8u;
-		uint group = gl_WorkGroupID.y * groups_x + gl_WorkGroupID.x;
-		for (int k = 0; k < STATS_STRIDE; k++) {
+	uint groups_x = (uint(rf.trace_size.x) + 7u) / 8u;
+	uint group = gl_WorkGroupID.y * groups_x + gl_WorkGroupID.x;
+	uint group_base = group * uint(STATS_STRIDE);
+	for (uint chunk = 0u; chunk < uint(STATS_STRIDE); chunk += 4u) {
+		for (uint ci = 0u; ci < 4u; ci++) {
+			partial[local * 4u + ci] = base[chunk + ci];
+		}
+		barrier();
+		if (local < 4u) {
 			float sum = 0.0;
 			for (uint t = 0u; t < 64u; t++) {
-				sum += partial[t * uint(STATS_STRIDE) + uint(k)];
+				sum += partial[t * 4u + local];
 			}
-			stats.data[group * uint(STATS_STRIDE) + uint(k)] = sum;
+			stats.data[group_base + chunk + local] = sum;
 		}
+		barrier();
 	}
 }
 
@@ -1644,15 +1736,21 @@ void rs_validate_replay(ivec2 px, uvec4 a, uvec4 b, uvec4 c, Receiver q) {
 }
 
 bool rs_event_load(ivec2 px, out uvec4 r_a, out uvec4 r_b, out uvec4 r_c, out Receiver r_q) {
-	r_a = imageLoad(res_io, ivec3(px, 0));
 	r_b = imageLoad(res_io, ivec3(px, 1));
-	r_c = imageLoad(res_io, ivec3(px, 2));
-	r_q = rs_receiver_prev(px);
 	uint flags = r_b.y >> 16u;
 	uint m = r_b.w & 0xFFFFu;
-	if (m == 0u || (flags & RF_VALID) == 0u || (flags & RF_SKY) != 0u || r_c.z != rf.prev_epoch_tag || !r_q.valid) {
+	if (m == 0u || (flags & RF_VALID) == 0u || (flags & RF_SKY) != 0u) {
 		return false;
 	}
+	r_c = imageLoad(res_io, ivec3(px, 2));
+	if (r_c.z != rf.prev_epoch_tag) {
+		return false;
+	}
+	r_q = rs_receiver_prev(px);
+	if (!r_q.valid) {
+		return false;
+	}
+	r_a = imageLoad(res_io, ivec3(px, 0));
 	return length(uintBitsToFloat(r_a.xyz) - r_q.origin) >= 1e-3;
 }
 
@@ -1747,18 +1845,21 @@ void rs_validate_pixel(ivec2 px) {
 	} else if ((rtgi_candidate_flags(texelFetch(cand_second, px, 0)) & RTGI_FLAG_NO_CANDIDATE) != 0u) {
 		return;
 	}
-	uvec4 a = imageLoad(res_io, ivec3(px, 0));
 	uvec4 b = imageLoad(res_io, ivec3(px, 1));
-	uvec4 c = imageLoad(res_io, ivec3(px, 2));
 	uint flags = b.y >> 16u;
 	uint m = b.w & 0xFFFFu;
-	if (m == 0u || (flags & RF_VALID) == 0u || c.z != rf.prev_epoch_tag) {
+	if (m == 0u || (flags & RF_VALID) == 0u || (replay && (flags & RF_SKY) != 0u)) {
+		return;
+	}
+	uvec4 c = imageLoad(res_io, ivec3(px, 2));
+	if (c.z != rf.prev_epoch_tag) {
 		return;
 	}
 	Receiver q = rs_receiver_prev(px);
 	if (!q.valid) {
 		return;
 	}
+	uvec4 a = imageLoad(res_io, ivec3(px, 0));
 	Reservoir h = rs_empty();
 	h.xs = uintBitsToFloat(a.xyz);
 	h.flags = flags;
@@ -1825,6 +1926,7 @@ void main() {
 		if (gl_LocalInvocationIndex == 0u) {
 			rs_event_cut = ev.gates.w == RS_EVENT_VALIDATE_EVENT ? rs_event_cut_bin() : 0u;
 		}
+		memoryBarrierShared();
 		barrier();
 	}
 #endif

@@ -53,6 +53,8 @@
 #include "spaces/jolt_space_3d.h"
 #include "spaces/jolt_temp_allocator.h"
 
+#include <utility>
+
 JoltPhysicsServer3D::JoltPhysicsServer3D(bool p_on_separate_thread) :
 		on_separate_thread(p_on_separate_thread) {
 	singleton = this;
@@ -1630,6 +1632,15 @@ void JoltPhysicsServer3D::init() {
 }
 
 void JoltPhysicsServer3D::finish() {
+	flushing_queries = false;
+
+	if (!deferred_free_spaces.is_empty()) {
+		LocalVector<JoltSpace3D *> spaces_to_free = std::move(deferred_free_spaces);
+		for (JoltSpace3D *space : spaces_to_free) {
+			free_space(space);
+		}
+	}
+
 	if (temp_allocator != nullptr) {
 		delete temp_allocator;
 		temp_allocator = nullptr;
@@ -1670,11 +1681,26 @@ void JoltPhysicsServer3D::flush_queries() {
 
 	flushing_queries = true;
 
+	LocalVector<JoltSpace3D *> spaces_to_flush;
+	spaces_to_flush.reserve(active_spaces.size());
 	for (JoltSpace3D *space : active_spaces) {
-		space->call_queries();
+		spaces_to_flush.push_back(space);
+	}
+
+	for (JoltSpace3D *space : spaces_to_flush) {
+		if (active_spaces.has(space) && space->is_active()) {
+			space->call_queries();
+		}
 	}
 
 	flushing_queries = false;
+
+	if (!deferred_free_spaces.is_empty()) {
+		LocalVector<JoltSpace3D *> spaces_to_free = std::move(deferred_free_spaces);
+		for (JoltSpace3D *space : spaces_to_free) {
+			free_space(space);
+		}
+	}
 
 #ifdef DEBUG_ENABLED
 	job_system->flush_timings();
@@ -1692,9 +1718,51 @@ int JoltPhysicsServer3D::get_process_info(PS3DE::ProcessInfo p_process_info) {
 void JoltPhysicsServer3D::free_space(JoltSpace3D *p_space) {
 	ERR_FAIL_NULL(p_space);
 
-	free_area(p_space->get_default_area());
-	space_set_active(p_space->get_rid(), false);
-	space_owner.free(p_space->get_rid());
+	if (flushing_queries || p_space->is_stepping()) {
+		p_space->set_active(false);
+		if (space_owner.owns(p_space->get_rid())) {
+			space_owner.free(p_space->get_rid());
+		}
+		if (!deferred_free_spaces.has(p_space)) {
+			deferred_free_spaces.push_back(p_space);
+		}
+		return;
+	}
+
+	// Flush pending additions while the native PhysicsSystem is still alive so awake state is preserved on detach.
+	p_space->flush_pending_objects();
+
+	// Detach all remaining objects from this space while its native PhysicsSystem is still alive.
+	const LocalVector<RID> soft_body_rids = soft_body_owner.get_owned_list();
+	for (const RID &soft_body_rid : soft_body_rids) {
+		JoltSoftBody3D *soft_body = soft_body_owner.get_or_null(soft_body_rid);
+		if (soft_body != nullptr && soft_body->get_space() == p_space) {
+			soft_body->set_space(nullptr);
+		}
+	}
+
+	const LocalVector<RID> body_rids = body_owner.get_owned_list();
+	for (const RID &body_rid : body_rids) {
+		JoltBody3D *body = body_owner.get_or_null(body_rid);
+		if (body != nullptr && body->get_space() == p_space) {
+			body->set_space(nullptr);
+		}
+	}
+
+	JoltArea3D *default_area = p_space->get_default_area();
+	const LocalVector<RID> area_rids = area_owner.get_owned_list();
+	for (const RID &area_rid : area_rids) {
+		JoltArea3D *area = area_owner.get_or_null(area_rid);
+		if (area != nullptr && area != default_area && area->get_space() == p_space) {
+			area->set_space(nullptr);
+		}
+	}
+
+	free_area(default_area);
+	active_spaces.erase(p_space);
+	if (space_owner.owns(p_space->get_rid())) {
+		space_owner.free(p_space->get_rid());
+	}
 	memdelete(p_space);
 }
 

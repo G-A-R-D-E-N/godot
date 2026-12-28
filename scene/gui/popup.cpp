@@ -53,23 +53,27 @@ void Popup::_initialize_visible_parents() {
 	if (is_embedded()) {
 		visible_parents.clear();
 
-		Window *parent_window = this;
-		while (parent_window) {
-			parent_window = parent_window->get_parent_visible_window();
-			if (parent_window) {
+		Window *parent_window = get_parent_visible_window();
+		if (parent_window) {
+			const Callable focus_cb = callable_mp(this, &Popup::_parent_focused);
+			const Callable exit_cb = callable_mp(this, &Popup::_deinitialize_visible_parents);
+			do {
 				visible_parents.push_back(parent_window);
-				parent_window->connect(SceneStringName(focus_entered), callable_mp(this, &Popup::_parent_focused));
-				parent_window->connect(SceneStringName(tree_exited), callable_mp(this, &Popup::_deinitialize_visible_parents));
-			}
+				parent_window->connect(SceneStringName(focus_entered), focus_cb);
+				parent_window->connect(SceneStringName(tree_exited), exit_cb);
+				parent_window = parent_window->get_parent_visible_window();
+			} while (parent_window);
 		}
 	}
 }
 
 void Popup::_deinitialize_visible_parents() {
-	if (is_embedded()) {
+	if (is_embedded() && !visible_parents.is_empty()) {
+		const Callable focus_cb = callable_mp(this, &Popup::_parent_focused);
+		const Callable exit_cb = callable_mp(this, &Popup::_deinitialize_visible_parents);
 		for (Window *parent_window : visible_parents) {
-			parent_window->disconnect(SceneStringName(focus_entered), callable_mp(this, &Popup::_parent_focused));
-			parent_window->disconnect(SceneStringName(tree_exited), callable_mp(this, &Popup::_deinitialize_visible_parents));
+			parent_window->disconnect(SceneStringName(focus_entered), focus_cb);
+			parent_window->disconnect(SceneStringName(tree_exited), exit_cb);
 		}
 
 		visible_parents.clear();
@@ -172,16 +176,18 @@ Rect2i Popup::_popup_adjust_rect() const {
 		return current;
 	}
 
-	if (current.position.x + current.size.x > parent_rect.position.x + parent_rect.size.x) {
-		current.position.x = parent_rect.position.x + parent_rect.size.x - current.size.x;
+	const int parent_right = parent_rect.position.x + parent_rect.size.x;
+	if (current.position.x + current.size.x > parent_right) {
+		current.position.x = parent_right - current.size.x;
 	}
 
 	if (current.position.x < parent_rect.position.x) {
 		current.position.x = parent_rect.position.x;
 	}
 
-	if (current.position.y + current.size.y > parent_rect.position.y + parent_rect.size.y) {
-		current.position.y = parent_rect.position.y + parent_rect.size.y - current.size.y;
+	const int parent_bottom = parent_rect.position.y + parent_rect.size.y;
+	if (current.position.y + current.size.y > parent_bottom) {
+		current.position.y = parent_bottom - current.size.y;
 	}
 
 	if (current.position.y < parent_rect.position.y) {
@@ -237,8 +243,8 @@ PackedStringArray PopupPanel::get_configuration_warnings() const {
 	PackedStringArray warnings = Popup::get_configuration_warnings();
 
 	if (!DisplayServer::get_singleton()->is_window_transparency_available() && !GLOBAL_GET_CACHED(bool, "display/window/subwindows/embed_subwindows")) {
-		Ref<StyleBoxFlat> sb = theme_cache.panel_style;
-		if (sb.is_valid() && (sb->get_shadow_size() > 0 || sb->get_corner_radius(CORNER_TOP_LEFT) > 0 || sb->get_corner_radius(CORNER_TOP_RIGHT) > 0 || sb->get_corner_radius(CORNER_BOTTOM_LEFT) > 0 || sb->get_corner_radius(CORNER_BOTTOM_RIGHT) > 0)) {
+		const StyleBoxFlat *sb = Object::cast_to<StyleBoxFlat>(theme_cache.panel_style.ptr());
+		if (sb && (sb->get_shadow_size() > 0 || sb->get_corner_radius(CORNER_TOP_LEFT) > 0 || sb->get_corner_radius(CORNER_TOP_RIGHT) > 0 || sb->get_corner_radius(CORNER_BOTTOM_LEFT) > 0 || sb->get_corner_radius(CORNER_BOTTOM_RIGHT) > 0)) {
 			warnings.push_back(RTR("The current theme style has shadows and/or rounded corners for popups, but those won't display correctly if \"display/window/per_pixel_transparency/allowed\" isn't enabled in the Project Settings, nor if it isn't supported."));
 		}
 	}
@@ -253,9 +259,9 @@ void PopupPanel::_input_from_window(const Ref<InputEvent> &p_event) {
 			return;
 		}
 
-		Ref<InputEventMouseButton> b = p_event;
+		const InputEventMouseButton *b = Object::cast_to<InputEventMouseButton>(p_event.ptr());
 		// Hide it if the shadows have been clicked.
-		if (b.is_valid() && b->is_pressed() && b->get_button_index() == MouseButton::LEFT) {
+		if (b && b->is_pressed() && b->get_button_index() == MouseButton::LEFT) {
 			Rect2 panel_area = panel->get_global_rect();
 			float win_scale = get_content_scale_factor();
 			panel_area.position *= win_scale;
@@ -306,12 +312,18 @@ Rect2i PopupPanel::_popup_adjust_rect() const {
 	_update_shadow_offsets();
 	_update_child_rects();
 
+	const float scale = get_content_scale_factor();
+	const float offset_left = panel->get_offset(SIDE_LEFT);
+	const float offset_right = panel->get_offset(SIDE_RIGHT);
+	const float offset_top = panel->get_offset(SIDE_TOP);
+	const float offset_bottom = panel->get_offset(SIDE_BOTTOM);
+
 	if (is_layout_rtl()) {
-		current.position -= Vector2(-panel->get_offset(SIDE_RIGHT), panel->get_offset(SIDE_TOP)) * get_content_scale_factor();
+		current.position -= Vector2(-offset_right, offset_top) * scale;
 	} else {
-		current.position -= Vector2(panel->get_offset(SIDE_LEFT), panel->get_offset(SIDE_TOP)) * get_content_scale_factor();
+		current.position -= Vector2(offset_left, offset_top) * scale;
 	}
-	current.size += Vector2(panel->get_offset(SIDE_LEFT) - panel->get_offset(SIDE_RIGHT), panel->get_offset(SIDE_TOP) - panel->get_offset(SIDE_BOTTOM)) * get_content_scale_factor();
+	current.size += Vector2(offset_left - offset_right, offset_top - offset_bottom) * scale;
 
 	return current;
 }
@@ -322,8 +334,8 @@ void PopupPanel::_update_shadow_offsets() const {
 		return;
 	}
 
-	const Ref<StyleBoxFlat> sb = theme_cache.panel_style;
-	if (sb.is_null()) {
+	const StyleBoxFlat *sb = Object::cast_to<StyleBoxFlat>(theme_cache.panel_style.ptr());
+	if (!sb) {
 		panel->set_offsets_preset(Control::PRESET_FULL_RECT, Control::PRESET_MODE_MINSIZE, 0);
 		return;
 	}
@@ -348,13 +360,18 @@ void PopupPanel::_update_shadow_offsets() const {
 }
 
 void PopupPanel::_update_child_rects() const {
+	const float offset_left = panel->get_offset(SIDE_LEFT);
+	const float offset_right = panel->get_offset(SIDE_RIGHT);
+	const float offset_top = panel->get_offset(SIDE_TOP);
+	const float offset_bottom = panel->get_offset(SIDE_BOTTOM);
+
 	Vector2 cpos(theme_cache.panel_style->get_offset());
-	cpos += Vector2(is_layout_rtl() ? -panel->get_offset(SIDE_RIGHT) : panel->get_offset(SIDE_LEFT), panel->get_offset(SIDE_TOP));
+	cpos += Vector2(is_layout_rtl() ? -offset_right : offset_left, offset_top);
 
 	Vector2 csize = Vector2(get_size()) / get_content_scale_factor() - theme_cache.panel_style->get_minimum_size();
 	// Trim shadows.
-	csize.width -= panel->get_offset(SIDE_LEFT) - panel->get_offset(SIDE_RIGHT);
-	csize.height -= panel->get_offset(SIDE_TOP) - panel->get_offset(SIDE_BOTTOM);
+	csize.width -= offset_left - offset_right;
+	csize.height -= offset_top - offset_bottom;
 
 	for (int i = 0; i < get_child_count(); i++) {
 		Control *c = Object::cast_to<Control>(get_child(i));

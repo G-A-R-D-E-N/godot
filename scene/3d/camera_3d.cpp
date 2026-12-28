@@ -269,8 +269,12 @@ void Camera3D::_notification(int p_what) {
 
 Transform3D Camera3D::_get_adjusted_camera_transform(const Transform3D &p_xform) const {
 	Transform3D tr = p_xform.orthonormalized();
-	tr.origin += tr.basis.get_column(1) * v_offset;
-	tr.origin += tr.basis.get_column(0) * h_offset;
+	if (v_offset != 0) {
+		tr.origin += tr.basis.get_column(1) * v_offset;
+	}
+	if (h_offset != 0) {
+		tr.origin += tr.basis.get_column(0) * h_offset;
+	}
 	return tr;
 }
 
@@ -415,8 +419,9 @@ Vector3 Camera3D::project_ray_normal(const Point2 &p_pos) const {
 Vector3 Camera3D::project_local_ray_normal(const Point2 &p_pos) const {
 	ERR_FAIL_COND_V_MSG(!is_inside_tree(), Vector3(), "Camera is not inside scene.");
 
-	Size2 viewport_size = get_viewport()->get_camera_rect_size();
-	Vector2 cpos = get_viewport()->get_camera_coords(p_pos);
+	Viewport *vp = get_viewport();
+	Size2 viewport_size = vp->get_camera_rect_size();
+	Vector2 cpos = vp->get_camera_coords(p_pos);
 	Vector3 ray;
 
 	if (mode == PROJECTION_ORTHOGONAL) {
@@ -433,8 +438,9 @@ Vector3 Camera3D::project_local_ray_normal(const Point2 &p_pos) const {
 Vector3 Camera3D::project_ray_origin(const Point2 &p_pos) const {
 	ERR_FAIL_COND_V_MSG(!is_inside_tree(), Vector3(), "Camera is not inside scene.");
 
-	Size2 viewport_size = get_viewport()->get_camera_rect_size();
-	Vector2 cpos = get_viewport()->get_camera_coords(p_pos);
+	Viewport *vp = get_viewport();
+	Size2 viewport_size = vp->get_camera_rect_size();
+	Vector2 cpos = vp->get_camera_coords(p_pos);
 	ERR_FAIL_COND_V(viewport_size.y == 0, Vector3());
 
 	if (mode == PROJECTION_ORTHOGONAL) {
@@ -473,13 +479,14 @@ Vector<Vector3> Camera3D::get_near_plane_points() const {
 	Vector3 endpoints[8];
 	cm.get_endpoints(Transform3D(), endpoints);
 
-	Vector<Vector3> points = {
-		Vector3(),
-		endpoints[4],
-		endpoints[5],
-		endpoints[6],
-		endpoints[7]
-	};
+	Vector<Vector3> points;
+	points.resize_uninitialized(5);
+	Vector3 *points_w = points.ptrw();
+	points_w[0] = Vector3();
+	points_w[1] = endpoints[4];
+	points_w[2] = endpoints[5];
+	points_w[3] = endpoints[6];
+	points_w[4] = endpoints[7];
 	return points;
 }
 
@@ -863,8 +870,10 @@ TypedArray<Plane> Camera3D::_get_frustum() const {
 
 bool Camera3D::is_position_in_frustum(const Vector3 &p_position) const {
 	Vector<Plane> frustum = get_frustum();
-	for (int i = 0; i < frustum.size(); i++) {
-		if (frustum[i].is_point_over(p_position)) {
+	const Plane *frustum_ptr = frustum.ptr();
+	const int frustum_size = frustum.size();
+	for (int i = 0; i < frustum_size; i++) {
+		if (frustum_ptr[i].is_point_over(p_position)) {
 			return false;
 		}
 	}
@@ -902,16 +911,19 @@ RID Camera3D::get_pyramid_shape_rid() {
 	ERR_FAIL_COND_V_MSG(!is_inside_tree(), RID(), "Camera is not inside scene.");
 	if (pyramid_shape == RID()) {
 		pyramid_shape_points = get_near_plane_points();
-		pyramid_shape = PhysicsServer3D::get_singleton()->convex_polygon_shape_create();
-		PhysicsServer3D::get_singleton()->shape_set_data(pyramid_shape, pyramid_shape_points);
+		PhysicsServer3D *ps = PhysicsServer3D::get_singleton();
+		pyramid_shape = ps->convex_polygon_shape_create();
+		ps->shape_set_data(pyramid_shape, pyramid_shape_points);
 
 	} else { //check if points changed
 		Vector<Vector3> local_points = get_near_plane_points();
+		const Vector3 *local_ptr = local_points.ptr();
+		const Vector3 *shape_ptr = pyramid_shape_points.ptr();
 
 		bool all_equal = true;
 
 		for (int i = 0; i < 5; i++) {
-			if (local_points[i] != pyramid_shape_points[i]) {
+			if (local_ptr[i] != shape_ptr[i]) {
 				all_equal = false;
 				break;
 			}
@@ -928,9 +940,10 @@ RID Camera3D::get_pyramid_shape_rid() {
 #endif // PHYSICS_3D_DISABLED
 
 Camera3D::Camera3D() {
-	camera = RenderingServer::get_singleton()->camera_create();
+	RenderingServer *rs = RenderingServer::get_singleton();
+	camera = rs->camera_create();
 	set_perspective(75.0, 0.05, 4000.0);
-	RenderingServer::get_singleton()->camera_set_cull_mask(camera, layers);
+	rs->camera_set_cull_mask(camera, layers);
 	//active=false;
 	velocity_tracker.instantiate();
 	set_notify_transform(true);
@@ -938,12 +951,14 @@ Camera3D::Camera3D() {
 }
 
 Camera3D::~Camera3D() {
-	ERR_FAIL_NULL(RenderingServer::get_singleton());
-	RenderingServer::get_singleton()->free_rid(camera);
+	RenderingServer *rs = RenderingServer::get_singleton();
+	ERR_FAIL_NULL(rs);
+	rs->free_rid(camera);
 #ifndef PHYSICS_3D_DISABLED
 	if (pyramid_shape.is_valid()) {
-		ERR_FAIL_NULL(PhysicsServer3D::get_singleton());
-		PhysicsServer3D::get_singleton()->free_rid(pyramid_shape);
+		PhysicsServer3D *ps = PhysicsServer3D::get_singleton();
+		ERR_FAIL_NULL(ps);
+		ps->free_rid(pyramid_shape);
 	}
 #endif // PHYSICS_3D_DISABLED
 }

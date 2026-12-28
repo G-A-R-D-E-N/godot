@@ -252,10 +252,10 @@ Point2 TextureProgressBar::get_relative_center() {
 	if (progress.is_null()) {
 		return Point2();
 	}
-	Point2 p = progress->get_size() / 2;
-	p += rad_center_off;
-	p.x /= progress->get_width();
-	p.y /= progress->get_height();
+	const Size2 tex_size = progress->get_size();
+	Point2 p = tex_size * 0.5 + rad_center_off;
+	p.x /= tex_size.width;
+	p.y /= tex_size.height;
 	p = p.clampf(0, 1);
 	return p;
 }
@@ -453,30 +453,40 @@ void TextureProgressBar::_notification(int p_what) {
 
 			if (progress.is_valid()) {
 				const bool is_radial_mode = (mode == FILL_CLOCKWISE || mode == FILL_COUNTER_CLOCKWISE || mode == FILL_CLOCKWISE_AND_COUNTER_CLOCKWISE);
+				const double ratio = get_as_ratio();
 
 				if (nine_patch_stretch && !is_radial_mode) {
-					draw_nine_patch_stretched(progress, mode, get_as_ratio(), tint_progress);
+					draw_nine_patch_stretched(progress, mode, ratio, tint_progress);
 				} else {
-					Size2 s = progress->get_size();
+					const Size2 tex_size = progress->get_size();
+					Size2 s = tex_size;
 					switch (mode) {
 						case FILL_LEFT_TO_RIGHT: {
-							Rect2 region = Rect2(progress_offset, Size2(s.x * get_as_ratio(), s.y));
-							Rect2 source = Rect2(Point2(), Size2(s.x * get_as_ratio(), s.y));
+							const Size2 filled_size(s.x * ratio, s.y);
+							Rect2 region = Rect2(progress_offset, filled_size);
+							Rect2 source = Rect2(Point2(), filled_size);
 							draw_texture_rect_region(progress, region, source, tint_progress);
 						} break;
 						case FILL_RIGHT_TO_LEFT: {
-							Rect2 region = Rect2(progress_offset + Point2(s.x - s.x * get_as_ratio(), 0), Size2(s.x * get_as_ratio(), s.y));
-							Rect2 source = Rect2(Point2(s.x - s.x * get_as_ratio(), 0), Size2(s.x * get_as_ratio(), s.y));
+							const real_t filled_x = s.x * ratio;
+							const Point2 start_ofs(s.x - filled_x, 0);
+							const Size2 filled_size(filled_x, s.y);
+							Rect2 region = Rect2(progress_offset + start_ofs, filled_size);
+							Rect2 source = Rect2(start_ofs, filled_size);
 							draw_texture_rect_region(progress, region, source, tint_progress);
 						} break;
 						case FILL_TOP_TO_BOTTOM: {
-							Rect2 region = Rect2(progress_offset + Point2(), Size2(s.x, s.y * get_as_ratio()));
-							Rect2 source = Rect2(Point2(), Size2(s.x, s.y * get_as_ratio()));
+							const Size2 filled_size(s.x, s.y * ratio);
+							Rect2 region = Rect2(progress_offset, filled_size);
+							Rect2 source = Rect2(Point2(), filled_size);
 							draw_texture_rect_region(progress, region, source, tint_progress);
 						} break;
 						case FILL_BOTTOM_TO_TOP: {
-							Rect2 region = Rect2(progress_offset + Point2(0, s.y - s.y * get_as_ratio()), Size2(s.x, s.y * get_as_ratio()));
-							Rect2 source = Rect2(Point2(0, s.y - s.y * get_as_ratio()), Size2(s.x, s.y * get_as_ratio()));
+							const real_t filled_y = s.y * ratio;
+							const Point2 start_ofs(0, s.y - filled_y);
+							const Size2 filled_size(s.x, filled_y);
+							Rect2 region = Rect2(progress_offset + start_ofs, filled_size);
+							Rect2 source = Rect2(start_ofs, filled_size);
 							draw_texture_rect_region(progress, region, source, tint_progress);
 						} break;
 						case FILL_CLOCKWISE:
@@ -486,13 +496,14 @@ void TextureProgressBar::_notification(int p_what) {
 								s = get_size();
 							}
 
-							float val = get_as_ratio() * rad_max_degrees / 360;
+							float val = ratio * rad_max_degrees / 360;
 							if (val == 1) {
 								Rect2 region = Rect2(progress_offset, s);
-								Rect2 source = Rect2(Point2(), progress->get_size());
+								Rect2 source = Rect2(Point2(), tex_size);
 								draw_texture_rect_region(progress, region, source, tint_progress);
 							} else if (val != 0) {
-								LocalVector<float> pts;
+								float pts[8];
+								int pt_count = 0;
 								float direction = mode == FILL_COUNTER_CLOCKWISE ? -1 : 1;
 								float start;
 
@@ -505,16 +516,16 @@ void TextureProgressBar::_notification(int p_what) {
 								float end = start + direction * val;
 								float from = MIN(start, end);
 								float to = MAX(start, end);
-								pts.push_back(from);
-								for (float corner = Math::floor(from * 4 + 0.5) * 0.25 + 0.125; corner < to; corner += 0.25) {
-									pts.push_back(corner);
+								pts[pt_count++] = from;
+								for (float corner = Math::floor(from * 4 + 0.5) * 0.25 + 0.125; corner < to && pt_count < 7; corner += 0.25) {
+									pts[pt_count++] = corner;
 								}
-								pts.push_back(to);
+								pts[pt_count++] = to;
 
 								Vector<Point2> uvs;
 								Vector<Point2> points;
-								for (const float &f : pts) {
-									Point2 uv = unit_val_to_uv(f);
+								for (int i = 0; i < pt_count; i++) {
+									Point2 uv = unit_val_to_uv(pts[i]);
 									if (uvs.has(uv)) {
 										continue;
 									}
@@ -535,13 +546,19 @@ void TextureProgressBar::_notification(int p_what) {
 							}
 						} break;
 						case FILL_BILINEAR_LEFT_AND_RIGHT: {
-							Rect2 region = Rect2(progress_offset + Point2(s.x / 2 - s.x * get_as_ratio() / 2, 0), Size2(s.x * get_as_ratio(), s.y));
-							Rect2 source = Rect2(Point2(s.x / 2 - s.x * get_as_ratio() / 2, 0), Size2(s.x * get_as_ratio(), s.y));
+							const real_t filled_x = s.x * ratio;
+							const Point2 start_ofs(s.x * 0.5 - filled_x * 0.5, 0);
+							const Size2 filled_size(filled_x, s.y);
+							Rect2 region = Rect2(progress_offset + start_ofs, filled_size);
+							Rect2 source = Rect2(start_ofs, filled_size);
 							draw_texture_rect_region(progress, region, source, tint_progress);
 						} break;
 						case FILL_BILINEAR_TOP_AND_BOTTOM: {
-							Rect2 region = Rect2(progress_offset + Point2(0, s.y / 2 - s.y * get_as_ratio() / 2), Size2(s.x, s.y * get_as_ratio()));
-							Rect2 source = Rect2(Point2(0, s.y / 2 - s.y * get_as_ratio() / 2), Size2(s.x, s.y * get_as_ratio()));
+							const real_t filled_y = s.y * ratio;
+							const Point2 start_ofs(0, s.y * 0.5 - filled_y * 0.5);
+							const Size2 filled_size(s.x, filled_y);
+							Rect2 region = Rect2(progress_offset + start_ofs, filled_size);
+							Rect2 source = Rect2(start_ofs, filled_size);
 							draw_texture_rect_region(progress, region, source, tint_progress);
 						} break;
 						case FILL_MODE_MAX:

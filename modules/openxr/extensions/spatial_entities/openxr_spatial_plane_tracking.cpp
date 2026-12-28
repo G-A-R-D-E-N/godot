@@ -796,13 +796,12 @@ void OpenXRSpatialPlaneTrackingCapability::stop_built_in_tracking(bool p_clear_t
 		OpenXRSpatialEntityExtension *se_extension = OpenXRSpatialEntityExtension::get_singleton();
 		ERR_FAIL_NULL(se_extension);
 
-		if (p_clear_trackers && plane_trackers.has(spatial_context)) {
+		if (HashMap<XrSpatialEntityIdEXT, Ref<OpenXRPlaneTracker>> *planes = p_clear_trackers ? plane_trackers.getptr(spatial_context) : nullptr) {
 			XRServer *xr_server = XRServer::get_singleton();
 			ERR_FAIL_NULL(xr_server);
 
 			// Free and unregister our anchors
-			HashMap<XrSpatialEntityIdEXT, Ref<OpenXRPlaneTracker>> &planes = plane_trackers[spatial_context];
-			for (const KeyValue<XrSpatialEntityIdEXT, Ref<OpenXRPlaneTracker>> &plane_tracker : planes) {
+			for (const KeyValue<XrSpatialEntityIdEXT, Ref<OpenXRPlaneTracker>> &plane_tracker : *planes) {
 				xr_server->remove_tracker(plane_tracker.value);
 			}
 			plane_trackers.erase(spatial_context);
@@ -931,8 +930,8 @@ void OpenXRSpatialPlaneTrackingCapability::_process_snapshot(RID p_snapshot, RID
 			if (entity_state == XR_SPATIAL_ENTITY_TRACKING_STATE_STOPPED_EXT) {
 				// We should only get this status on updates as a prelude to needing to remove this marker.
 				// So we just update the status.
-				if (planes.has(entity_id)) {
-					Ref<OpenXRPlaneTracker> plane_tracker = planes[entity_id];
+				if (Ref<OpenXRPlaneTracker> *plane_ptr = planes.getptr(entity_id)) {
+					Ref<OpenXRPlaneTracker> plane_tracker = *plane_ptr;
 					plane_tracker->invalidate_pose(SNAME("default"));
 					plane_tracker->set_spatial_tracking_state(XR_SPATIAL_ENTITY_TRACKING_STATE_STOPPED_EXT);
 				}
@@ -941,15 +940,15 @@ void OpenXRSpatialPlaneTrackingCapability::_process_snapshot(RID p_snapshot, RID
 				bool add_to_xr_server = false;
 				Ref<OpenXRPlaneTracker> plane_tracker;
 
-				if (planes.has(entity_id)) {
+				if (Ref<OpenXRPlaneTracker> *plane_ptr = planes.getptr(entity_id)) {
 					// We know about this one already
-					plane_tracker = planes[entity_id];
+					plane_tracker = *plane_ptr;
 				} else {
 					// Create a new anchor
 					plane_tracker.instantiate();
 					plane_tracker->set_spatial_context(p_spatial_context);
 					plane_tracker->set_entity(se_extension->make_spatial_entity(se_extension->get_spatial_snapshot_context(p_snapshot), entity_id));
-					planes[entity_id] = plane_tracker;
+					planes.insert(entity_id, plane_tracker);
 
 					add_to_xr_server = true;
 				}
@@ -1022,8 +1021,8 @@ void OpenXRSpatialPlaneTrackingCapability::_process_snapshot(RID p_snapshot, RID
 
 		// Remove any planes that are no longer there...
 		for (const XrSpatialEntityIdEXT &entity_id : current_planes) {
-			if (planes.has(entity_id)) {
-				Ref<OpenXRPlaneTracker> plane_tracker = planes[entity_id];
+			if (Ref<OpenXRPlaneTracker> *plane_ptr = planes.getptr(entity_id)) {
+				Ref<OpenXRPlaneTracker> plane_tracker = *plane_ptr;
 
 				// Just in case there are still references out there to this marker,
 				// reset some stuff.

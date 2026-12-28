@@ -35,22 +35,15 @@
 #include "core/io/image.h"
 
 Error ImageLoaderTGA::decode_tga_rle(const uint8_t *p_compressed_buffer, size_t p_pixel_size, uint8_t *p_uncompressed_buffer, size_t p_output_size, size_t p_input_size) {
-	Error error;
-
-	Vector<uint8_t> pixels;
-	error = pixels.resize(p_pixel_size);
-	if (error != OK) {
-		return error;
-	}
-
-	uint8_t *pixels_w = pixels.ptrw();
-
 	size_t compressed_pos = 0;
 	size_t output_pos = 0;
 	size_t c = 0;
 	size_t count = 0;
 
 	while (output_pos < p_output_size) {
+		if (compressed_pos >= p_input_size) {
+			return ERR_PARSE_ERROR;
+		}
 		c = p_compressed_buffer[compressed_pos];
 		compressed_pos += 1;
 		count = (c & 0x7f) + 1;
@@ -63,14 +56,10 @@ Error ImageLoaderTGA::decode_tga_rle(const uint8_t *p_compressed_buffer, size_t 
 			if (compressed_pos + p_pixel_size > p_input_size) {
 				return ERR_PARSE_ERROR;
 			}
-			for (size_t i = 0; i < p_pixel_size; i++) {
-				pixels_w[i] = p_compressed_buffer[compressed_pos];
-				compressed_pos += 1;
-			}
+			const uint8_t *pixel_src = p_compressed_buffer + compressed_pos;
+			compressed_pos += p_pixel_size;
 			for (size_t i = 0; i < count; i++) {
-				for (size_t j = 0; j < p_pixel_size; j++) {
-					p_uncompressed_buffer[output_pos + j] = pixels_w[j];
-				}
+				memcpy(p_uncompressed_buffer + output_pos, pixel_src, p_pixel_size);
 				output_pos += p_pixel_size;
 			}
 		} else {
@@ -78,11 +67,9 @@ Error ImageLoaderTGA::decode_tga_rle(const uint8_t *p_compressed_buffer, size_t 
 				return ERR_PARSE_ERROR;
 			}
 			count *= p_pixel_size;
-			for (size_t i = 0; i < count; i++) {
-				p_uncompressed_buffer[output_pos] = p_compressed_buffer[compressed_pos];
-				compressed_pos += 1;
-				output_pos += 1;
-			}
+			memcpy(p_uncompressed_buffer + output_pos, p_compressed_buffer + compressed_pos, count);
+			compressed_pos += count;
+			output_pos += count;
 		}
 	}
 	return OK;
@@ -128,7 +115,7 @@ Error ImageLoaderTGA::convert_to_image(Ref<Image> p_image, const uint8_t *p_buff
 	}
 
 	Vector<uint8_t> image_data;
-	image_data.resize(width * height * sizeof(uint32_t));
+	image_data.resize_uninitialized((size_t)width * height * sizeof(uint32_t));
 	uint8_t *image_data_w = image_data.ptrw();
 
 	size_t i = 0;
@@ -243,6 +230,8 @@ Error ImageLoaderTGA::convert_to_image(Ref<Image> p_image, const uint8_t *p_buff
 			x = x_start;
 			y += y_step;
 		}
+	} else {
+		return ERR_INVALID_DATA;
 	}
 
 	p_image->initialize_data(width, height, false, Image::FORMAT_RGBA8, image_data);
@@ -251,11 +240,9 @@ Error ImageLoaderTGA::convert_to_image(Ref<Image> p_image, const uint8_t *p_buff
 }
 
 Error ImageLoaderTGA::load_image(Ref<Image> p_image, Ref<FileAccess> f, BitField<ImageFormatLoader::LoaderFlags> p_flags, float p_scale) {
-	Vector<uint8_t> src_image;
 	uint64_t src_image_len = f->get_length();
 	ERR_FAIL_COND_V(src_image_len == 0, ERR_FILE_CORRUPT);
 	ERR_FAIL_COND_V(src_image_len < (int64_t)sizeof(tga_header_s), ERR_FILE_CORRUPT);
-	src_image.resize(src_image_len);
 
 	Error err = OK;
 
@@ -323,31 +310,34 @@ Error ImageLoaderTGA::load_image(Ref<Image> p_image, Ref<FileAccess> f, BitField
 			}
 		}
 
-		uint8_t *src_image_w = src_image.ptrw();
-		f->get_buffer(&src_image_w[0], src_image_len - f->get_position());
+		Vector<uint8_t> src_image;
+		const uint64_t remaining = src_image_len - f->get_position();
+		uint64_t read_len = 0;
+		if (remaining > 0) {
+			src_image.resize_uninitialized(remaining);
+			uint8_t *src_image_w = src_image.ptrw();
+			read_len = f->get_buffer(&src_image_w[0], remaining);
+		}
 
 		const uint8_t *src_image_r = src_image.ptr();
 
 		const size_t pixel_size = tga_header.pixel_depth >> 3;
-		size_t buffer_size = (tga_header.image_width * tga_header.image_height) * pixel_size;
+		size_t buffer_size = ((size_t)tga_header.image_width * tga_header.image_height) * pixel_size;
 
 		Vector<uint8_t> uncompressed_buffer;
-		uncompressed_buffer.resize(buffer_size);
-		uint8_t *uncompressed_buffer_w = uncompressed_buffer.ptrw();
-		const uint8_t *uncompressed_buffer_r;
-
 		const uint8_t *buffer = nullptr;
 
 		if (is_encoded) {
-			err = decode_tga_rle(src_image_r, pixel_size, uncompressed_buffer_w, buffer_size, src_image_len);
+			uncompressed_buffer.resize_uninitialized(buffer_size);
+			uint8_t *uncompressed_buffer_w = uncompressed_buffer.ptrw();
+			err = decode_tga_rle(src_image_r, pixel_size, uncompressed_buffer_w, buffer_size, read_len);
 
 			if (err == OK) {
-				uncompressed_buffer_r = uncompressed_buffer.ptr();
-				buffer = uncompressed_buffer_r;
+				buffer = uncompressed_buffer.ptr();
 			}
 		} else {
 			buffer = src_image_r;
-			buffer_size = src_image_len;
+			buffer_size = read_len;
 		};
 
 		if (err == OK) {

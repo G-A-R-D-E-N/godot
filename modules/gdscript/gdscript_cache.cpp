@@ -166,15 +166,17 @@ void GDScriptCache::move_script(const String &p_from, const String &p_to) {
 
 	remove_parser(p_from);
 
-	if (singleton->shallow_gdscript_cache.has(p_from) && !p_from.is_empty()) {
-		singleton->shallow_gdscript_cache[p_to] = singleton->shallow_gdscript_cache[p_from];
+	if (HashMap<String, Ref<GDScript>>::Iterator E = singleton->shallow_gdscript_cache.find(p_from)) {
+		Ref<GDScript> script = E->value;
+		singleton->shallow_gdscript_cache.remove(E);
+		singleton->shallow_gdscript_cache[p_to] = script;
 	}
-	singleton->shallow_gdscript_cache.erase(p_from);
 
-	if (singleton->full_gdscript_cache.has(p_from) && !p_from.is_empty()) {
-		singleton->full_gdscript_cache[p_to] = singleton->full_gdscript_cache[p_from];
+	if (HashMap<String, Ref<GDScript>>::Iterator E = singleton->full_gdscript_cache.find(p_from)) {
+		Ref<GDScript> script = E->value;
+		singleton->full_gdscript_cache.remove(E);
+		singleton->full_gdscript_cache[p_to] = script;
 	}
-	singleton->full_gdscript_cache.erase(p_from);
 }
 
 void GDScriptCache::remove_script(const String &p_path) {
@@ -199,8 +201,8 @@ void GDScriptCache::remove_script(const String &p_path) {
 
 	singleton->abandoned_parser_map.erase(p_path);
 
-	if (singleton->parser_map.has(p_path)) {
-		singleton->parser_map[p_path]->clear();
+	if (GDScriptParserRef **parser_ref = singleton->parser_map.getptr(p_path)) {
+		(*parser_ref)->clear();
 	}
 
 	remove_parser(p_path);
@@ -217,8 +219,8 @@ Ref<GDScriptParserRef> GDScriptCache::get_parser(const String &p_path, GDScriptP
 		singleton->dependencies[p_owner].insert(p_path);
 		singleton->parser_inverse_dependencies[p_path].insert(p_owner);
 	}
-	if (singleton->parser_map.has(p_path)) {
-		ref = Ref<GDScriptParserRef>(singleton->parser_map[p_path]);
+	if (GDScriptParserRef **parser_ref = singleton->parser_map.getptr(p_path)) {
+		ref = Ref<GDScriptParserRef>(*parser_ref);
 		if (ref.is_null()) {
 			r_error = ERR_INVALID_DATA;
 			return ref;
@@ -246,20 +248,25 @@ bool GDScriptCache::has_parser(const String &p_path) {
 void GDScriptCache::remove_parser(const String &p_path) {
 	MutexLock lock(singleton->mutex);
 
-	if (singleton->parser_map.has(p_path)) {
-		GDScriptParserRef *parser_ref = singleton->parser_map[p_path];
+	HashMap<String, GDScriptParserRef *>::Iterator parser_E = singleton->parser_map.find(p_path);
+	if (parser_E) {
+		GDScriptParserRef *parser_ref = parser_E->value;
 		parser_ref->abandoned = true;
 		singleton->abandoned_parser_map[p_path].push_back(parser_ref->get_instance_id());
 	}
 
 	// Can't clear the parser because some other parser might be currently using it in the chain of calls.
-	singleton->parser_map.erase(p_path);
+	if (parser_E) {
+		singleton->parser_map.remove(parser_E);
+	}
 
 	// Have to copy while iterating, because parser_inverse_dependencies is modified.
-	HashSet<String> ideps(singleton->parser_inverse_dependencies[p_path]);
-	singleton->parser_inverse_dependencies.erase(p_path);
-	for (String idep_path : ideps) {
-		remove_parser(idep_path);
+	if (HashMap<String, HashSet<String>>::Iterator E = singleton->parser_inverse_dependencies.find(p_path)) {
+		HashSet<String> ideps(E->value);
+		singleton->parser_inverse_dependencies.remove(E);
+		for (const String &idep_path : ideps) {
+			remove_parser(idep_path);
+		}
 	}
 }
 
@@ -302,11 +309,11 @@ Ref<GDScript> GDScriptCache::get_shallow_script(const String &p_path, Error &r_e
 	if (!p_owner.is_empty() && p_path != p_owner) {
 		singleton->dependencies[p_owner].insert(p_path);
 	}
-	if (singleton->full_gdscript_cache.has(p_path)) {
-		return singleton->full_gdscript_cache[p_path];
+	if (const Ref<GDScript> *full_script = singleton->full_gdscript_cache.getptr(p_path)) {
+		return *full_script;
 	}
-	if (singleton->shallow_gdscript_cache.has(p_path)) {
-		return singleton->shallow_gdscript_cache[p_path];
+	if (const Ref<GDScript> *shallow_script = singleton->shallow_gdscript_cache.getptr(p_path)) {
+		return *shallow_script;
 	}
 
 	const String remapped_path = ResourceLoader::path_remap(p_path);
@@ -348,8 +355,8 @@ Ref<GDScript> GDScriptCache::get_full_script(const String &p_path, Error &r_erro
 
 	Ref<GDScript> script;
 	r_error = OK;
-	if (singleton->full_gdscript_cache.has(p_path)) {
-		script = singleton->full_gdscript_cache[p_path];
+	if (const Ref<GDScript> *cached = singleton->full_gdscript_cache.getptr(p_path)) {
+		script = *cached;
 		if (!p_update_from_disk) {
 			return script;
 		}
@@ -405,12 +412,12 @@ finish:
 Ref<GDScript> GDScriptCache::get_cached_script(const String &p_path) {
 	MutexLock lock(singleton->mutex);
 
-	if (singleton->full_gdscript_cache.has(p_path)) {
-		return singleton->full_gdscript_cache[p_path];
+	if (const Ref<GDScript> *full_script = singleton->full_gdscript_cache.getptr(p_path)) {
+		return *full_script;
 	}
 
-	if (singleton->shallow_gdscript_cache.has(p_path)) {
-		return singleton->shallow_gdscript_cache[p_path];
+	if (const Ref<GDScript> *shallow_script = singleton->shallow_gdscript_cache.getptr(p_path)) {
+		return *shallow_script;
 	}
 
 	return Ref<GDScript>();
@@ -424,7 +431,12 @@ Error GDScriptCache::finish_compiling(const String &p_owner) {
 	singleton->full_gdscript_cache[p_owner] = script;
 	singleton->shallow_gdscript_cache.erase(p_owner);
 
-	HashSet<String> depends(singleton->dependencies[p_owner]);
+	HashSet<String> depends;
+	bool had_deps = false;
+	if (const HashSet<String> *deps_ptr = singleton->dependencies.getptr(p_owner)) {
+		depends = *deps_ptr;
+		had_deps = true;
+	}
 
 	Error err = OK;
 	for (const String &E : depends) {
@@ -437,7 +449,9 @@ Error GDScriptCache::finish_compiling(const String &p_owner) {
 		}
 	}
 
-	singleton->dependencies.erase(p_owner);
+	if (had_deps) {
+		singleton->dependencies.erase(p_owner);
+	}
 
 	return err;
 }

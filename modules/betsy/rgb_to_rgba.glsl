@@ -45,14 +45,14 @@ void main() {
 	}
 
 	// The index of a texel in the source buffer, NOT an index of source.data[]
-	const int texel_index = int(gl_GlobalInvocationID.y * params.p_width + gl_GlobalInvocationID.x);
+	const uint texel_index = gl_GlobalInvocationID.y * params.p_width + gl_GlobalInvocationID.x;
 
 #if defined(VER_FLOAT)
 	// Since 32-bit floats are aligned with RGBF texel data, just retrieve the values from the array.
 	// Multiply by 3 to align with the components.
 
-	int data_index = texel_index * 3;
-	vec3 color_rgb = vec3(source.data[data_index], source.data[data_index + 1], source.data[data_index + 2]);
+	uint data_index = texel_index * 3u;
+	vec3 color_rgb = vec3(source.data[data_index], source.data[data_index + 1u], source.data[data_index + 2u]);
 
 #elif defined(VER_UINT8)
 	// RGB8 texel data and 32-bit uints are not aligned, so we have to use a bit of magic.
@@ -64,21 +64,21 @@ void main() {
 	// The texel index additionally needs to be decremented after every 'cycle' in order to properly fit into the source array.
 
 	vec3 color_rgb = vec3(0.0);
-	int data_index = texel_index - (texel_index / 4);
+	uint data_index = texel_index - (texel_index >> 2u);
 
-	switch ((texel_index * 3) % 4) {
-		case 0:
+	switch ((texel_index * 3u) & 3u) {
+		case 0u:
 			color_rgb = unpackUnorm4x8(source.data[data_index]).xyz;
 			break;
-		case 1:
-			color_rgb = unpackUnorm4x8(source.data[data_index - 1]).yzw;
+		case 1u:
+			color_rgb = unpackUnorm4x8(source.data[data_index - 1u]).yzw;
 			break;
-		case 2:
-			color_rgb.rg = unpackUnorm4x8(source.data[data_index - 1]).zw;
+		case 2u:
+			color_rgb.rg = unpackUnorm4x8(source.data[data_index - 1u]).zw;
 			color_rgb.b = unpackUnorm4x8(source.data[data_index]).x;
 			break;
-		case 3:
-			color_rgb.r = unpackUnorm4x8(source.data[data_index - 1]).w;
+		case 3u:
+			color_rgb.r = unpackUnorm4x8(source.data[data_index - 1u]).w;
 			color_rgb.gb = unpackUnorm4x8(source.data[data_index]).xy;
 			break;
 		default:
@@ -92,26 +92,26 @@ void main() {
 	// The texel index has to be incremented this time, as the size of a texel (6 bytes) is greater than that of a 32-bit uint (4 bytes).
 
 	vec3 color_rgb = vec3(0.0);
-	int data_index = texel_index + (texel_index / 2);
+	uint data_index = texel_index + (texel_index >> 1u);
 
-	switch ((texel_index * 3) % 2) {
+	switch (texel_index & 1u) {
 #if defined(VER_HALF)
-		case 0:
+		case 0u:
 			color_rgb.xy = unpackHalf2x16(source.data[data_index]);
-			color_rgb.z = unpackHalf2x16(source.data[data_index + 1]).x;
+			color_rgb.z = unpackHalf2x16(source.data[data_index + 1u]).x;
 			break;
-		case 1:
+		case 1u:
 			color_rgb.x = unpackHalf2x16(source.data[data_index]).y;
-			color_rgb.yz = unpackHalf2x16(source.data[data_index + 1]);
+			color_rgb.yz = unpackHalf2x16(source.data[data_index + 1u]);
 			break;
 #elif defined(VER_UINT16)
-		case 0:
+		case 0u:
 			color_rgb.xy = unpackUnorm2x16(source.data[data_index]);
-			color_rgb.z = unpackUnorm2x16(source.data[data_index + 1]).x;
+			color_rgb.z = unpackUnorm2x16(source.data[data_index + 1u]).x;
 			break;
-		case 1:
+		case 1u:
 			color_rgb.x = unpackUnorm2x16(source.data[data_index]).y;
-			color_rgb.yz = unpackUnorm2x16(source.data[data_index + 1]);
+			color_rgb.yz = unpackUnorm2x16(source.data[data_index + 1u]);
 			break;
 #endif
 		default:

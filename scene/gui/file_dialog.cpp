@@ -2035,11 +2035,12 @@ void FileDialog::set_option_values(int p_option, const Vector<String> &p_values)
 		p_option += get_option_count();
 	}
 	ERR_FAIL_INDEX(p_option, options.size());
-	options.write[p_option].values = p_values;
+	Option &opt = options.write[p_option];
+	opt.values = p_values;
 	if (p_values.is_empty()) {
-		options.write[p_option].default_idx = CLAMP(options[p_option].default_idx, 0, 1);
+		opt.default_idx = CLAMP(opt.default_idx, 0, 1);
 	} else {
-		options.write[p_option].default_idx = CLAMP(options[p_option].default_idx, 0, options[p_option].values.size() - 1);
+		opt.default_idx = CLAMP(opt.default_idx, 0, opt.values.size() - 1);
 	}
 	options_dirty = true;
 	if (is_visible()) {
@@ -2052,10 +2053,11 @@ void FileDialog::set_option_default(int p_option, int p_index) {
 		p_option += get_option_count();
 	}
 	ERR_FAIL_INDEX(p_option, options.size());
-	if (options[p_option].values.is_empty()) {
-		options.write[p_option].default_idx = CLAMP(p_index, 0, 1);
+	Option &opt = options.write[p_option];
+	if (opt.values.is_empty()) {
+		opt.default_idx = CLAMP(p_index, 0, 1);
 	} else {
-		options.write[p_option].default_idx = CLAMP(p_index, 0, options[p_option].values.size() - 1);
+		opt.default_idx = CLAMP(p_index, 0, opt.values.size() - 1);
 	}
 	options_dirty = true;
 	if (is_visible()) {

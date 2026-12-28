@@ -176,6 +176,7 @@ public:
 	}
 	uint32_t get_layer_state(uint32_t p_layer) const { return layers[p_layer].state; }
 	bool layer_requested(uint32_t p_layer) const { return layers[p_layer].last_observation == observation_revision; }
+	uint64_t get_observation_revision() const { return observation_revision; }
 	uint32_t get_layer_generation(uint32_t p_layer) const { return layers[p_layer].generation; }
 	uint32_t get_max_layers() const { return max_layers; }
 	uint64_t get_change_serial() const { return change_serial; }

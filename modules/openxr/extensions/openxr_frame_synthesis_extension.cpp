@@ -226,6 +226,8 @@ void OpenXRFrameSynthesisExtension::on_main_swapchains_created() {
 		y_scale = -1.0;
 	}
 
+	const XrSwapchain motion_swapchain = render_state.swapchains[SWAPCHAIN_MOTION_VECTOR].get_swapchain();
+	const XrSwapchain depth_swapchain = render_state.swapchains[SWAPCHAIN_DEPTH].get_swapchain();
 	uint32_t index = 0;
 	for (XrFrameSynthesisInfoEXT &frame_synthesis_info : render_state.frame_synthesis_info) {
 		frame_synthesis_info.type = XR_TYPE_FRAME_SYNTHESIS_INFO_EXT;
@@ -233,7 +235,7 @@ void OpenXRFrameSynthesisExtension::on_main_swapchains_created() {
 		frame_synthesis_info.layerFlags = 0;
 
 		// Set up motion vector.
-		frame_synthesis_info.motionVectorSubImage.swapchain = render_state.swapchains[SWAPCHAIN_MOTION_VECTOR].get_swapchain();
+		frame_synthesis_info.motionVectorSubImage.swapchain = motion_swapchain;
 		frame_synthesis_info.motionVectorSubImage.imageArrayIndex = index;
 		frame_synthesis_info.motionVectorSubImage.imageRect.offset.x = 0;
 		frame_synthesis_info.motionVectorSubImage.imageRect.offset.y = 0;
@@ -245,7 +247,7 @@ void OpenXRFrameSynthesisExtension::on_main_swapchains_created() {
 		frame_synthesis_info.appSpaceDeltaPose = { { 0.0, 0.0, 0.0, 1.0 }, { 0.0, 0.0, 0.0 } };
 
 		// Set up depth image.
-		frame_synthesis_info.depthSubImage.swapchain = render_state.swapchains[SWAPCHAIN_DEPTH].get_swapchain();
+		frame_synthesis_info.depthSubImage.swapchain = depth_swapchain;
 		frame_synthesis_info.depthSubImage.imageArrayIndex = index;
 		frame_synthesis_info.depthSubImage.imageRect.offset.x = 0;
 		frame_synthesis_info.depthSubImage.imageRect.offset.y = 0;
@@ -307,16 +309,19 @@ void OpenXRFrameSynthesisExtension::on_pre_draw_viewport(RID p_render_target) {
 	float z_near = openxr_api->get_render_state_z_near();
 
 	// Z near/far can change per frame, so make sure we update this.
-	for (XrFrameSynthesisInfoEXT &frame_synthesis_info : render_state.frame_synthesis_info) {
-		frame_synthesis_info.layerFlags = render_state.relax_frame_interval ? XR_FRAME_SYNTHESIS_INFO_REQUEST_RELAXED_FRAME_INTERVAL_BIT_EXT : 0;
+	const XrFrameSynthesisInfoFlagsEXT layer_flags = render_state.relax_frame_interval ? XR_FRAME_SYNTHESIS_INFO_REQUEST_RELAXED_FRAME_INTERVAL_BIT_EXT : 0;
+	const XrPosef delta_pose = {
+		{ (float)delta_quat.x, (float)delta_quat.y, (float)delta_quat.z, (float)delta_quat.w },
+		{ (float)delta_origin.x, (float)delta_origin.y, (float)delta_origin.z }
+	};
+	const bool update_z = (z_far != z_near);
 
-		frame_synthesis_info.appSpaceDeltaPose = {
-			{ (float)delta_quat.x, (float)delta_quat.y, (float)delta_quat.z, (float)delta_quat.w },
-			{ (float)delta_origin.x, (float)delta_origin.y, (float)delta_origin.z }
-		};
+	for (XrFrameSynthesisInfoEXT &frame_synthesis_info : render_state.frame_synthesis_info) {
+		frame_synthesis_info.layerFlags = layer_flags;
+		frame_synthesis_info.appSpaceDeltaPose = delta_pose;
 
 		// Ensure we only use valid near/far Z values.
-		if (z_far != z_near) {
+		if (update_z) {
 			// Note: reverse-Z.
 			frame_synthesis_info.nearZ = z_far;
 			frame_synthesis_info.farZ = z_near;

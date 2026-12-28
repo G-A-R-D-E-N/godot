@@ -2215,9 +2215,11 @@ void EngineDebugger::register_profiler(const StringName &p_name, Ref<EngineProfi
 }
 
 void EngineDebugger::unregister_profiler(const StringName &p_name) {
-	ERR_FAIL_COND_MSG(!profilers.has(p_name), vformat("Profiler not registered: '%s'.", p_name));
-	profilers[p_name]->unbind();
+	const Ref<EngineProfiler> *prof_ptr = profilers.getptr(p_name);
+	ERR_FAIL_NULL_MSG(prof_ptr, vformat("Profiler not registered: '%s'.", p_name));
+	Ref<EngineProfiler> prof = *prof_ptr;
 	profilers.erase(p_name);
+	prof->unbind();
 }
 
 bool EngineDebugger::is_profiling(const StringName &p_name) {
@@ -2240,8 +2242,7 @@ void EngineDebugger::profiler_enable(const StringName &p_name, bool p_enabled, c
 
 void EngineDebugger::register_message_capture(const StringName &p_name, const Callable &p_callable) {
 	ERR_FAIL_COND_MSG(captures.has(p_name) || has_capture(p_name), vformat("Capture already registered: '%s'.", p_name));
-	captures.insert(p_name, p_callable);
-	Callable &c = captures[p_name];
+	Callable &c = captures.insert(p_name, p_callable)->value;
 	::EngineDebugger::Capture capture(&c, &EngineDebugger::call_capture);
 	::EngineDebugger::register_message_capture(p_name, capture);
 }

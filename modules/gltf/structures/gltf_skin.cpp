@@ -160,50 +160,70 @@ void GLTFSkin::set_godot_skin(const Ref<Skin> &p_godot_skin) {
 }
 
 Error GLTFSkin::from_dictionary(const Dictionary &dict) {
-	ERR_FAIL_COND_V(!dict.has("skin_root"), ERR_INVALID_DATA);
-	skin_root = dict["skin_root"];
+	const Variant *skin_root_v = dict.getptr("skin_root");
+	ERR_FAIL_NULL_V(skin_root_v, ERR_INVALID_DATA);
+	skin_root = *skin_root_v;
 
-	ERR_FAIL_COND_V(!dict.has("joints_original"), ERR_INVALID_DATA);
-	Array joints_original_array = dict["joints_original"];
-	joints_original.clear();
-	for (int i = 0; i < joints_original_array.size(); ++i) {
-		joints_original.push_back(joints_original_array[i]);
+	const Variant *joints_orig_v = dict.getptr("joints_original");
+	ERR_FAIL_NULL_V(joints_orig_v, ERR_INVALID_DATA);
+	Array joints_original_array = *joints_orig_v;
+	const int joints_orig_size = joints_original_array.size();
+	Error resize_err = joints_original.resize_uninitialized(joints_orig_size);
+	ERR_FAIL_COND_V(resize_err != OK, resize_err);
+	GLTFNodeIndex *joints_orig_w = joints_original.ptrw();
+	for (int i = 0; i < joints_orig_size; ++i) {
+		joints_orig_w[i] = joints_original_array[i];
 	}
 
-	ERR_FAIL_COND_V(!dict.has("inverse_binds"), ERR_INVALID_DATA);
-	Array inverse_binds_array = dict["inverse_binds"];
+	const Variant *inv_binds_v = dict.getptr("inverse_binds");
+	ERR_FAIL_NULL_V(inv_binds_v, ERR_INVALID_DATA);
+	Array inverse_binds_array = *inv_binds_v;
 	inverse_binds.clear();
 	for (int i = 0; i < inverse_binds_array.size(); ++i) {
 		ERR_FAIL_COND_V(inverse_binds_array[i].get_type() != Variant::TRANSFORM3D, ERR_INVALID_DATA);
 		inverse_binds.push_back(inverse_binds_array[i]);
 	}
 
-	ERR_FAIL_COND_V(!dict.has("joints"), ERR_INVALID_DATA);
-	Array joints_array = dict["joints"];
-	joints.clear();
-	for (int i = 0; i < joints_array.size(); ++i) {
-		joints.push_back(joints_array[i]);
+	const Variant *joints_v = dict.getptr("joints");
+	ERR_FAIL_NULL_V(joints_v, ERR_INVALID_DATA);
+	Array joints_array = *joints_v;
+	const int joints_size = joints_array.size();
+	resize_err = joints.resize_uninitialized(joints_size);
+	ERR_FAIL_COND_V(resize_err != OK, resize_err);
+	GLTFNodeIndex *joints_w = joints.ptrw();
+	for (int i = 0; i < joints_size; ++i) {
+		joints_w[i] = joints_array[i];
 	}
 
-	ERR_FAIL_COND_V(!dict.has("non_joints"), ERR_INVALID_DATA);
-	Array non_joints_array = dict["non_joints"];
-	non_joints.clear();
-	for (int i = 0; i < non_joints_array.size(); ++i) {
-		non_joints.push_back(non_joints_array[i]);
+	const Variant *non_joints_v = dict.getptr("non_joints");
+	ERR_FAIL_NULL_V(non_joints_v, ERR_INVALID_DATA);
+	Array non_joints_array = *non_joints_v;
+	const int non_joints_size = non_joints_array.size();
+	resize_err = non_joints.resize_uninitialized(non_joints_size);
+	ERR_FAIL_COND_V(resize_err != OK, resize_err);
+	GLTFNodeIndex *non_joints_w = non_joints.ptrw();
+	for (int i = 0; i < non_joints_size; ++i) {
+		non_joints_w[i] = non_joints_array[i];
 	}
 
-	ERR_FAIL_COND_V(!dict.has("roots"), ERR_INVALID_DATA);
-	Array roots_array = dict["roots"];
-	roots.clear();
-	for (int i = 0; i < roots_array.size(); ++i) {
-		roots.push_back(roots_array[i]);
+	const Variant *roots_v = dict.getptr("roots");
+	ERR_FAIL_NULL_V(roots_v, ERR_INVALID_DATA);
+	Array roots_array = *roots_v;
+	const int roots_size = roots_array.size();
+	resize_err = roots.resize_uninitialized(roots_size);
+	ERR_FAIL_COND_V(resize_err != OK, resize_err);
+	GLTFNodeIndex *roots_w = roots.ptrw();
+	for (int i = 0; i < roots_size; ++i) {
+		roots_w[i] = roots_array[i];
 	}
 
-	ERR_FAIL_COND_V(!dict.has("skeleton"), ERR_INVALID_DATA);
-	skeleton = dict["skeleton"];
+	const Variant *skeleton_v = dict.getptr("skeleton");
+	ERR_FAIL_NULL_V(skeleton_v, ERR_INVALID_DATA);
+	skeleton = *skeleton_v;
 
-	ERR_FAIL_COND_V(!dict.has("joint_i_to_bone_i"), ERR_INVALID_DATA);
-	Dictionary joint_i_to_bone_i_dict = dict["joint_i_to_bone_i"];
+	const Variant *j2b_v = dict.getptr("joint_i_to_bone_i");
+	ERR_FAIL_NULL_V(j2b_v, ERR_INVALID_DATA);
+	Dictionary joint_i_to_bone_i_dict = *j2b_v;
 	joint_i_to_bone_i.clear();
 	for (const KeyValue<Variant, Variant> &kv : joint_i_to_bone_i_dict) {
 		int key = kv.key;
@@ -211,16 +231,17 @@ Error GLTFSkin::from_dictionary(const Dictionary &dict) {
 		joint_i_to_bone_i[key] = value;
 	}
 
-	ERR_FAIL_COND_V(!dict.has("joint_i_to_name"), ERR_INVALID_DATA);
-	Dictionary joint_i_to_name_dict = dict["joint_i_to_name"];
+	const Variant *j2n_v = dict.getptr("joint_i_to_name");
+	ERR_FAIL_NULL_V(j2n_v, ERR_INVALID_DATA);
+	Dictionary joint_i_to_name_dict = *j2n_v;
 	joint_i_to_name.clear();
 	for (const KeyValue<Variant, Variant> &kv : joint_i_to_name_dict) {
 		int key = kv.key;
 		StringName value = kv.value;
 		joint_i_to_name[key] = value;
 	}
-	if (dict.has("godot_skin")) {
-		godot_skin = dict["godot_skin"];
+	if (const Variant *gs_v = dict.getptr("godot_skin")) {
+		godot_skin = *gs_v;
 	}
 	return OK;
 }
