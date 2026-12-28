@@ -65,14 +65,16 @@ JPH::ShapeRefC JoltConvexPolygonShape3D::_build() const {
 }
 
 AABB JoltConvexPolygonShape3D::_calculate_aabb() const {
-	AABB result;
+	const int vertex_count = (int)vertices.size();
+	if (vertex_count == 0) {
+		return AABB();
+	}
 
-	for (int i = 0; i < vertices.size(); ++i) {
-		if (i == 0) {
-			result.position = vertices[i];
-		} else {
-			result.expand_to(vertices[i]);
-		}
+	const Vector3 *vertices_ptr = vertices.ptr();
+	AABB result(vertices_ptr[0], Vector3());
+
+	for (int i = 1; i < vertex_count; ++i) {
+		result.expand_to(vertices_ptr[i]);
 	}
 
 	return result;

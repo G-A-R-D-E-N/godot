@@ -79,7 +79,7 @@ Error StreamPeerGZIP::_start(bool p_compress, bool p_is_deflate, int p_buffer_si
 	clear();
 	compressing = p_compress;
 	rb.resize(Math::nearest_shift(uint32_t(p_buffer_size - 1)));
-	buffer.resize(1024);
+	buffer.resize_uninitialized(1024);
 
 	// Create ctx.
 	ctx = memalloc(sizeof(z_stream));
@@ -97,7 +97,11 @@ Error StreamPeerGZIP::_start(bool p_compress, bool p_is_deflate, int p_buffer_si
 	} else {
 		err = inflateInit2(&strm, window_bits);
 	}
-	ERR_FAIL_COND_V(err != Z_OK, FAILED);
+	if (err != Z_OK) {
+		memfree(ctx);
+		ctx = nullptr;
+		ERR_FAIL_V(FAILED);
+	}
 	return OK;
 }
 
@@ -134,15 +138,18 @@ Error StreamPeerGZIP::put_partial_data(const uint8_t *p_data, int p_bytes, int &
 
 	// Ensure we have enough space in temporary buffer.
 	if (buffer.size() < p_bytes) {
-		buffer.resize(p_bytes);
+		ERR_FAIL_COND_V(buffer.resize_uninitialized(p_bytes) != OK, ERR_OUT_OF_MEMORY);
 	}
 
+	uint8_t *buf_ptr = buffer.ptrw();
+	const int buf_size = buffer.size();
 	r_sent = 0;
-	while (r_sent < p_bytes && rb.space_left() > 1024) { // Keep the ring buffer size meaningful.
+	int space_left = rb.space_left();
+	while (r_sent < p_bytes && space_left > 1024) {
 		int sent = 0;
 		int to_write = 0;
 		// Compress or decompress
-		RETURN_IF_ERROR(_process(buffer.ptrw(), MIN(buffer.size(), rb.space_left()), p_data + r_sent, p_bytes - r_sent, sent, to_write));
+		RETURN_IF_ERROR(_process(buf_ptr, MIN(buf_size, space_left), p_data + r_sent, p_bytes - r_sent, sent, to_write));
 		// When decompressing, we might need to do another round.
 		r_sent += sent;
 
@@ -152,8 +159,9 @@ Error StreamPeerGZIP::put_partial_data(const uint8_t *p_data, int p_bytes, int &
 		}
 		if (to_write) {
 			// Copy to ring buffer.
-			int wrote = rb.write(buffer.ptr(), to_write);
+			int wrote = rb.write(buf_ptr, to_write);
 			ERR_FAIL_COND_V(wrote != to_write, ERR_BUG);
+			space_left = rb.space_left();
 		}
 	}
 	return OK;
@@ -185,16 +193,18 @@ int StreamPeerGZIP::get_available_bytes() const {
 Error StreamPeerGZIP::finish() {
 	ERR_FAIL_COND_V(!ctx || !compressing, ERR_UNAVAILABLE);
 	// Ensure we have enough space in temporary buffer.
-	if (buffer.size() < get_available_bytes()) {
-		buffer.resize(get_available_bytes()); // get_available_bytes() is what we can store in RingBuffer.
+	const int avail = get_available_bytes();
+	if (buffer.size() < avail) {
+		ERR_FAIL_COND_V(buffer.resize_uninitialized(avail) != OK, ERR_OUT_OF_MEMORY);
 	}
+	uint8_t *buf_ptr = buffer.ptrw();
 	int consumed = 0;
 	int to_write = 0;
-	Error err = _process(buffer.ptrw(), buffer.size(), nullptr, 0, consumed, to_write, true); // compress
+	Error err = _process(buf_ptr, buffer.size(), nullptr, 0, consumed, to_write, true);
 	if (err != OK) {
 		return err;
 	}
-	int wrote = rb.write(buffer.ptr(), to_write);
+	int wrote = rb.write(buf_ptr, to_write);
 	ERR_FAIL_COND_V(wrote != to_write, ERR_OUT_OF_MEMORY);
 	return OK;
 }

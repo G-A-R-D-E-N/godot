@@ -162,6 +162,9 @@ void RayAlphaStore::release() {
 	textures_ok = false;
 	stats = Stats();
 	fill_cursor = 0;
+	scratch_requests.clear();
+	scratch_selected.clear();
+	scratch_far_pending.clear();
 }
 
 bool RayAlphaStore::_ensure_pipeline() {
@@ -600,9 +603,10 @@ void RayAlphaStore::update(bool p_refresh_dynamic) {
 		_ensure_fallback_textures();
 	}
 
+	RD *rd = RD::get_singleton();
 	TextureStorage *texture_storage = TextureStorage::get_singleton();
-	LocalVector<FillRequest> requests;
-	requests.resize(layers.size());
+	scratch_requests.clear();
+	scratch_requests.resize(layers.size());
 	for (uint32_t i = 0; i < layers.size(); i++) {
 		Layer &layer = layers[i];
 		if (layer.source.is_null()) {
@@ -612,8 +616,8 @@ void RayAlphaStore::update(bool p_refresh_dynamic) {
 		if (dynamic && (!p_refresh_dynamic || !layer_requested(i))) {
 			continue;
 		}
-		const RID rd = texture_storage->texture_get_rd_texture(layer.source, false);
-		if (rd.is_null()) {
+		const RID rd_tex = texture_storage->texture_get_rd_texture(layer.source, false);
+		if (rd_tex.is_null()) {
 			observe_source(i, SourceIdentity{ RID(), 0, 0, 0, dynamic ? observation_revision : 0 });
 			if (layer.state != LAYER_PENDING) {
 				layer.state = LAYER_PENDING;
@@ -622,11 +626,11 @@ void RayAlphaStore::update(bool p_refresh_dynamic) {
 			stats.source_missing_frames++;
 			continue;
 		}
-		const RD::TextureFormat format = RD::get_singleton()->texture_get_format(rd);
+		const RD::TextureFormat format = rd->texture_get_format(rd_tex);
 		const uint64_t observation = dynamic ? observation_revision : 0;
-		const SourceIdentity identity{ rd, format.width, format.height, texture_storage->texture_get_data_version(layer.source), observation };
+		const SourceIdentity identity{ rd_tex, format.width, format.height, texture_storage->texture_get_data_version(layer.source), observation };
 		observe_source(i, identity);
-		FillRequest &request = requests[i];
+		FillRequest &request = scratch_requests[i];
 		request.needs_near = layer.signature != layer.filled_signature || layer.state != LAYER_READY;
 		if (request.needs_near && layer.state != LAYER_PENDING) {
 			layer.state = LAYER_PENDING;
@@ -636,55 +640,65 @@ void RayAlphaStore::update(bool p_refresh_dynamic) {
 		request.cost = (request.needs_near ? uint64_t(format.width) * uint64_t(format.height) : 0) + (request.needs_far ? MEAN_MIP_READS : 0);
 	}
 
-	LocalVector<uint32_t> selected;
+	scratch_selected.clear();
 	if (primary_ready) {
-		plan_fills(requests, texels_per_frame, stats.fill_texels_this_frame, fill_cursor, selected);
+		plan_fills(scratch_requests, texels_per_frame, stats.fill_texels_this_frame, fill_cursor, scratch_selected);
 	}
-	if (!selected.is_empty() && _ensure_pipeline()) {
-		RID shader = fill_shader->version_get_shader(fill_version, 0);
-		RID sampler = MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_ENABLED);
-		RD::ComputeListID list = RD::get_singleton()->compute_list_begin();
-		RD::get_singleton()->compute_list_bind_compute_pipeline(list, fill_pipeline);
-		for (uint32_t index : selected) {
-			if (!requests[index].needs_near) {
-				continue;
+	if (!scratch_selected.is_empty()) {
+		bool has_near = false;
+		for (uint32_t index : scratch_selected) {
+			if (scratch_requests[index].needs_near) {
+				has_near = true;
+				break;
 			}
-			Layer &layer = layers[index];
-			const uint64_t texels = uint64_t(layer.source_identity.width) * uint64_t(layer.source_identity.height);
-			RD::Uniform u_source(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>({ sampler, layer.source_identity.rd }));
-			RD::Uniform u_layers(RD::UNIFORM_TYPE_IMAGE, 1, layer_texture);
-			RD::Uniform u_mean(RD::UNIFORM_TYPE_IMAGE, 2, mean_mip_views[0]);
-			RID set = UniformSetCacheRD::get_singleton()->get_cache(shader, 0, u_source, u_layers, u_mean);
-			if (set.is_null()) {
-				continue;
-			}
-			RD::get_singleton()->compute_list_bind_uniform_set(list, set, 0);
-			FillParams params = {};
-			params.layer = index;
-			params.layer_size = layer_size;
-			params.source_width = layer.source_identity.width;
-			params.source_height = layer.source_identity.height;
-			params.cutoff = _layer_cutoff_k(layer.cutoff);
-			params.invert = _layer_cutoff_invert(layer.cutoff) ? 1u : 0u;
-			RD::get_singleton()->compute_list_set_push_constant(list, &params, sizeof(params));
-			const uint32_t groups = layer_size / 8u;
-			RD::get_singleton()->compute_list_dispatch(list, groups, groups, 1);
-			commit_fill(index, layer.signature);
-			stats.fills_this_frame++;
-			stats.fill_texels_this_frame += texels;
-			stats.fills_total++;
-			stats.fill_texels_total += texels;
 		}
-		RD::get_singleton()->compute_list_end();
-	}
+		if (has_near && _ensure_pipeline()) {
+			RID shader = fill_shader->version_get_shader(fill_version, 0);
+			RID sampler = MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_ENABLED);
+			UniformSetCacheRD *usc = UniformSetCacheRD::get_singleton();
+			RD::ComputeListID list = rd->compute_list_begin();
+			rd->compute_list_bind_compute_pipeline(list, fill_pipeline);
+			for (uint32_t index : scratch_selected) {
+				if (!scratch_requests[index].needs_near) {
+					continue;
+				}
+				Layer &layer = layers[index];
+				const uint64_t texels = uint64_t(layer.source_identity.width) * uint64_t(layer.source_identity.height);
+				RD::Uniform u_source(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, sampler, layer.source_identity.rd);
+				RD::Uniform u_layers(RD::UNIFORM_TYPE_IMAGE, 1, layer_texture);
+				RD::Uniform u_mean(RD::UNIFORM_TYPE_IMAGE, 2, mean_mip_views[0]);
+				RID set = usc->get_cache(shader, 0, u_source, u_layers, u_mean);
+				if (set.is_null()) {
+					continue;
+				}
+				rd->compute_list_bind_uniform_set(list, set, 0);
+				FillParams params = {};
+				params.layer = index;
+				params.layer_size = layer_size;
+				params.source_width = layer.source_identity.width;
+				params.source_height = layer.source_identity.height;
+				params.cutoff = _layer_cutoff_k(layer.cutoff);
+				params.invert = _layer_cutoff_invert(layer.cutoff) ? 1u : 0u;
+				rd->compute_list_set_push_constant(list, &params, sizeof(params));
+				const uint32_t groups = layer_size / 8u;
+				rd->compute_list_dispatch(list, groups, groups, 1);
+				commit_fill(index, layer.signature);
+				stats.fills_this_frame++;
+				stats.fill_texels_this_frame += texels;
+				stats.fills_total++;
+				stats.fill_texels_total += texels;
+			}
+			rd->compute_list_end();
+		}
 
-	LocalVector<uint32_t> far_pending;
-	for (uint32_t index : selected) {
-		if (requests[index].needs_far && layer_needs_far(index)) {
-			far_pending.push_back(index);
+		scratch_far_pending.clear();
+		for (uint32_t index : scratch_selected) {
+			if (scratch_requests[index].needs_far && layer_needs_far(index)) {
+				scratch_far_pending.push_back(index);
+			}
 		}
+		_update_far_mips(scratch_far_pending);
 	}
-	_update_far_mips(far_pending);
 	sync_entries();
 	if (table_dirty) {
 		_upload_table();

@@ -88,13 +88,12 @@ void GradientTexture2DEdit::gui_input(const Ref<InputEvent> &p_event) {
 					queue_redraw();
 				}
 			}
-		}
-
-		if (grabbed != HANDLE_NONE && mb->is_pressed() && mb->get_button_index() == MouseButton::RIGHT) {
+		} else if (grabbed != HANDLE_NONE && mb->is_pressed() && mb->get_button_index() == MouseButton::RIGHT) {
 			texture->set((grabbed == HANDLE_FROM) ? SNAME("fill_from") : SNAME("fill_to"), initial_grab_pos);
 			grabbed = HANDLE_NONE;
 			queue_redraw();
 		}
+		return;
 	}
 
 	// Move handle.
@@ -190,9 +189,10 @@ void GradientTexture2DEdit::_draw() {
 
 	// Get the size and position to draw the texture and handles at.
 	// Subtract handle sizes so they stay inside the preview, but keep the texture's aspect ratio.
+	const Size2 tex_size = texture->get_size();
 	Size2 available_size = rect_size - handle_size;
-	Size2 ratio = available_size / texture->get_size();
-	size = MIN(ratio.x, ratio.y) * texture->get_size();
+	Size2 ratio = available_size / tex_size;
+	size = MIN(ratio.x, ratio.y) * tex_size;
 	offset = ((rect_size - size) / 2).round();
 
 	checkerboard->set_rect(Rect2(offset, size));
@@ -203,10 +203,12 @@ void GradientTexture2DEdit::_draw() {
 	// Draw grid snap lines.
 	if (snap_enabled || (Input::get_singleton()->is_key_pressed(Key::CMD_OR_CTRL) && grabbed != HANDLE_NONE)) {
 		const Color line_color = Color(0.5, 0.5, 0.5, 0.5);
+		const real_t step_x = size.width / snap_count;
+		const real_t step_y = size.height / snap_count;
 
 		for (int idx = 0; idx < snap_count + 1; idx++) {
-			float x = float(idx * size.width) / snap_count;
-			float y = float(idx * size.height) / snap_count;
+			real_t x = idx * step_x;
+			real_t y = idx * step_y;
 			draw_line(Point2(x, 0), Point2(x, size.height), line_color);
 			draw_line(Point2(0, y), Point2(size.width, y), line_color);
 		}
@@ -214,10 +216,11 @@ void GradientTexture2DEdit::_draw() {
 
 	// Draw handles.
 	const Color focus_modulate = Color(0.4, 1, 1);
+	const Size2 half_handle = handle_size * 0.5f;
 	bool modulate_handle_from = grabbed == HANDLE_FROM || hovered == HANDLE_FROM;
 	bool modulate_handle_to = grabbed == HANDLE_TO || hovered == HANDLE_TO;
-	draw_texture(fill_from_icon, (_get_handle_pos(HANDLE_FROM) - handle_size / 2).round(), modulate_handle_from ? focus_modulate : Color(1, 1, 1));
-	draw_texture(fill_to_icon, (_get_handle_pos(HANDLE_TO) - handle_size / 2).round(), modulate_handle_to ? focus_modulate : Color(1, 1, 1));
+	draw_texture(fill_from_icon, (_get_handle_pos(HANDLE_FROM) - half_handle).round(), modulate_handle_from ? focus_modulate : Color(1, 1, 1));
+	draw_texture(fill_to_icon, (_get_handle_pos(HANDLE_TO) - half_handle).round(), modulate_handle_to ? focus_modulate : Color(1, 1, 1));
 }
 
 GradientTexture2DEdit::GradientTexture2DEdit() {
@@ -235,12 +238,14 @@ GradientTexture2DEdit::GradientTexture2DEdit() {
 const int GradientTexture2DEditor::DEFAULT_SNAP = 10;
 
 void GradientTexture2DEditor::_reverse_button_pressed() {
+	const Vector2 fill_from = texture->get_fill_from();
+	const Vector2 fill_to = texture->get_fill_to();
 	EditorUndoRedoManager *undo_redo = EditorUndoRedoManager::get_singleton();
 	undo_redo->create_action(TTR("Swap GradientTexture2D Fill Points"));
-	undo_redo->add_do_property(texture.ptr(), "fill_from", texture->get_fill_to());
-	undo_redo->add_do_property(texture.ptr(), "fill_to", texture->get_fill_from());
-	undo_redo->add_undo_property(texture.ptr(), "fill_from", texture->get_fill_from());
-	undo_redo->add_undo_property(texture.ptr(), "fill_to", texture->get_fill_to());
+	undo_redo->add_do_property(texture.ptr(), "fill_from", fill_to);
+	undo_redo->add_do_property(texture.ptr(), "fill_to", fill_from);
+	undo_redo->add_undo_property(texture.ptr(), "fill_from", fill_from);
+	undo_redo->add_undo_property(texture.ptr(), "fill_to", fill_to);
 	undo_redo->commit_action();
 }
 

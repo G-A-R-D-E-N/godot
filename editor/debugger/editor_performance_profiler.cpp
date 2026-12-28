@@ -107,7 +107,8 @@ void EditorPerformanceProfiler::_monitor_select() {
 }
 
 void EditorPerformanceProfiler::_monitor_draw() {
-	Vector<StringName> active;
+	LocalVector<StringName> active;
+	active.reserve(monitors.size());
 	for (const KeyValue<StringName, Monitor> &E : monitors) {
 		if (E.value.item->is_checked(0)) {
 			active.push_back(E.key);
@@ -125,9 +126,10 @@ void EditorPerformanceProfiler::_monitor_draw() {
 	Ref<Font> graph_font = get_theme_font(SceneStringName(font), SNAME("TextEdit"));
 	int font_size = get_theme_font_size(SceneStringName(font_size), SNAME("TextEdit"));
 
-	int columns = int(Math::ceil(Math::sqrt(float(active.size()))));
-	int rows = int(Math::ceil(float(active.size()) / float(columns)));
-	if (active.size() == 1) {
+	const int active_count = active.size();
+	int columns = int(Math::ceil(Math::sqrt(float(active_count))));
+	int rows = int(Math::ceil(float(active_count) / float(columns)));
+	if (active_count == 1) {
 		rows = 1;
 	}
 	Size2i cell_size = Size2i(monitor_draw->get_size()) / Size2i(columns, rows);
@@ -135,64 +137,77 @@ void EditorPerformanceProfiler::_monitor_draw() {
 	float value_multiplier = EditorThemeManager::is_dark_theme() ? 1.4f : 0.55f;
 	float hue_shift = 1.0f / float(monitors.size());
 
-	for (int i = 0; i < active.size(); i++) {
+	const Point2 style_offset = graph_style_box->get_offset();
+	const Size2 style_min_size = graph_style_box->get_minimum_size();
+	const Color base_accent_color = get_theme_color(SNAME("accent_color"), EditorStringName(Editor));
+	const float accent_s = base_accent_color.get_s() * 0.9f;
+	const float accent_v = base_accent_color.get_v() * value_multiplier;
+	const real_t font_ascent = graph_font->get_ascent(font_size);
+	const real_t font_descent = graph_font->get_descent(font_size);
+	const real_t font_height = graph_font->get_height(font_size);
+	const float line_width = Math::round(EDSCALE);
+
+	for (int i = 0; i < active_count; i++) {
 		Monitor &current = monitors[active[i]];
 		Rect2i rect(Point2i(i % columns, i / columns) * cell_size + Point2i(MARGIN, MARGIN), cell_size - Point2i(MARGIN, MARGIN) * 2);
 		monitor_draw->draw_style_box(graph_style_box, rect);
 
-		rect.position += graph_style_box->get_offset();
-		rect.size -= graph_style_box->get_minimum_size();
-		Color draw_color = get_theme_color(SNAME("accent_color"), EditorStringName(Editor));
-		draw_color.set_hsv(Math::fmod(hue_shift * float(current.frame_index), 0.9f), draw_color.get_s() * 0.9f, draw_color.get_v() * value_multiplier, 0.6f);
-		monitor_draw->draw_string(graph_font, rect.position + Point2(0, graph_font->get_ascent(font_size)), current.item->get_text(0), HORIZONTAL_ALIGNMENT_LEFT, rect.size.x, font_size, draw_color);
+		rect.position += style_offset;
+		rect.size -= style_min_size;
+		Color draw_color = base_accent_color;
+		draw_color.set_hsv(Math::fmod(hue_shift * float(current.frame_index), 0.9f), accent_s, accent_v, 0.6f);
+		monitor_draw->draw_string(graph_font, rect.position + Point2(0, font_ascent), current.item->get_text(0), HORIZONTAL_ALIGNMENT_LEFT, rect.size.x, font_size, draw_color);
 
 		draw_color.a = 0.9f;
-		float value_position = rect.size.width - graph_font->get_string_size(current.item->get_text(1), HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).width;
+		const String value_text = current.item->get_text(1);
+		float value_position = rect.size.width - graph_font->get_string_size(value_text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).width;
 		if (value_position < 0) {
 			value_position = 0;
 		}
-		monitor_draw->draw_string(graph_font, rect.position + Point2(value_position, graph_font->get_ascent(font_size)), current.item->get_text(1), HORIZONTAL_ALIGNMENT_LEFT, rect.size.x, font_size, draw_color);
+		monitor_draw->draw_string(graph_font, rect.position + Point2(value_position, font_ascent), value_text, HORIZONTAL_ALIGNMENT_LEFT, rect.size.x, font_size, draw_color);
 
-		rect.position.y += graph_font->get_height(font_size);
-		rect.size.height -= graph_font->get_height(font_size);
+		rect.position.y += font_height;
+		rect.size.height -= font_height;
 
-		int line_count = rect.size.height / (graph_font->get_height(font_size) * 2);
+		int line_count = rect.size.height / (font_height * 2);
 		if (line_count > 5) {
 			line_count = 5;
 		}
 		if (line_count > 0) {
 			Color horizontal_line_color;
 			horizontal_line_color.set_hsv(draw_color.get_h(), draw_color.get_s() * 0.5f, draw_color.get_v() * 0.5f, 0.3f);
-			monitor_draw->draw_line(rect.position, rect.position + Vector2(rect.size.width, 0), horizontal_line_color, Math::round(EDSCALE));
-			monitor_draw->draw_string(graph_font, rect.position + Vector2(0, graph_font->get_ascent(font_size)), _format_label(current.max, current.type), HORIZONTAL_ALIGNMENT_LEFT, rect.size.width, font_size, horizontal_line_color);
+			monitor_draw->draw_line(rect.position, rect.position + Vector2(rect.size.width, 0), horizontal_line_color, line_width);
+			monitor_draw->draw_string(graph_font, rect.position + Vector2(0, font_ascent), _format_label(current.max, current.type), HORIZONTAL_ALIGNMENT_LEFT, rect.size.width, font_size, horizontal_line_color);
 
 			for (int j = 0; j < line_count; j++) {
 				Vector2 y_offset = Vector2(0, rect.size.height * (1.0f - float(j) / float(line_count)));
-				monitor_draw->draw_line(rect.position + y_offset, rect.position + Vector2(rect.size.width, 0) + y_offset, horizontal_line_color, Math::round(EDSCALE));
-				monitor_draw->draw_string(graph_font, rect.position - Vector2(0, graph_font->get_descent(font_size)) + y_offset, _format_label(current.max * float(j) / float(line_count), current.type), HORIZONTAL_ALIGNMENT_LEFT, rect.size.width, font_size, horizontal_line_color);
+				monitor_draw->draw_line(rect.position + y_offset, rect.position + Vector2(rect.size.width, 0) + y_offset, horizontal_line_color, line_width);
+				monitor_draw->draw_string(graph_font, rect.position - Vector2(0, font_descent) + y_offset, _format_label(current.max * float(j) / float(line_count), current.type), HORIZONTAL_ALIGNMENT_LEFT, rect.size.width, font_size, horizontal_line_color);
 			}
 		}
 
 		float from = rect.size.width;
 		float prev = -1.0f;
 		int count = 0;
-		List<float>::Element *e = current.history.front();
+		const float m = current.max;
+		const bool is_marker_monitor = (marker_key == active[i]);
+		List<float>::Element *front_elem = current.history.front();
+		List<float>::Element *e = front_elem;
 
 		while (from >= 0 && e) {
-			float m = current.max;
 			float h2 = 0;
 			if (m != 0) {
 				h2 = (e->get() / m);
 			}
 			h2 = (1.0f - h2) * float(rect.size.y);
-			if (e != current.history.front()) {
-				monitor_draw->draw_line(rect.position + Point2(from, h2), rect.position + Point2(from + spacing, prev), draw_color, Math::round(EDSCALE));
+			if (e != front_elem) {
+				monitor_draw->draw_line(rect.position + Point2(from, h2), rect.position + Point2(from + spacing, prev), draw_color, line_width);
 			}
 
-			if (marker_key == active[i] && count == marker_frame) {
+			if (is_marker_monitor && count == marker_frame) {
 				Color line_color;
 				line_color.set_hsv(draw_color.get_h(), draw_color.get_s() * 0.8f, draw_color.get_v(), 0.5f);
-				monitor_draw->draw_line(rect.position + Point2(from, 0), rect.position + Point2(from, rect.size.y), line_color, Math::round(EDSCALE));
+				monitor_draw->draw_line(rect.position + Point2(from, 0), rect.position + Point2(from, rect.size.y), line_color, line_width);
 
 				String label = _format_label(e->get(), current.type);
 				Size2 size = graph_font->get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size);
@@ -203,7 +218,7 @@ void EditorPerformanceProfiler::_monitor_draw() {
 				if (text_top_left_position.y < 0) {
 					text_top_left_position.y = h2 + MARKER_MARGIN;
 				}
-				monitor_draw->draw_string(graph_font, rect.position + text_top_left_position + Point2(0, graph_font->get_ascent(font_size)), label, HORIZONTAL_ALIGNMENT_LEFT, rect.size.x, font_size, line_color);
+				monitor_draw->draw_string(graph_font, rect.position + text_top_left_position + Point2(0, font_ascent), label, HORIZONTAL_ALIGNMENT_LEFT, rect.size.x, font_size, line_color);
 			}
 			prev = h2;
 			e = e->next();
@@ -236,8 +251,8 @@ void EditorPerformanceProfiler::_build_monitor_tree() {
 }
 
 TreeItem *EditorPerformanceProfiler::_get_monitor_base(const StringName &p_base_name) {
-	if (base_map.has(p_base_name)) {
-		return base_map[p_base_name];
+	if (TreeItem **existing = base_map.getptr(p_base_name)) {
+		return *existing;
 	}
 
 	TreeItem *base = monitor_tree->create_item(monitor_tree->get_root());
@@ -266,31 +281,35 @@ TreeItem *EditorPerformanceProfiler::_create_monitor_item(const StringName &p_mo
 void EditorPerformanceProfiler::_marker_input(const Ref<InputEvent> &p_event) {
 	Ref<InputEventMouseButton> mb = p_event;
 	if (mb.is_valid() && mb->is_pressed() && mb->get_button_index() == MouseButton::LEFT) {
-		Vector<StringName> active;
-		for (KeyValue<StringName, Monitor> &E : monitors) {
+		LocalVector<StringName> active;
+		active.reserve(monitors.size());
+		for (const KeyValue<StringName, Monitor> &E : monitors) {
 			if (E.value.item->is_checked(0)) {
 				active.push_back(E.key);
 			}
 		}
-		if (active.size() > 0) {
-			int columns = int(Math::ceil(Math::sqrt(float(active.size()))));
-			int rows = int(Math::ceil(float(active.size()) / float(columns)));
-			if (active.size() == 1) {
+		if (!active.is_empty()) {
+			const int active_count = active.size();
+			int columns = int(Math::ceil(Math::sqrt(float(active_count))));
+			int rows = int(Math::ceil(float(active_count) / float(columns)));
+			if (active_count == 1) {
 				rows = 1;
 			}
 			Size2i cell_size = Size2i(monitor_draw->get_size()) / Size2i(columns, rows);
-			Vector2i index = mb->get_position() / cell_size;
+			const Vector2 click_pos = mb->get_position();
+			Vector2i index = click_pos / cell_size;
 			Rect2i rect(index * cell_size + Point2i(MARGIN, MARGIN), cell_size - Point2i(MARGIN, MARGIN) * 2);
-			if (rect.has_point(mb->get_position())) {
-				if (index.x + index.y * columns < active.size()) {
-					marker_key = active[index.x + index.y * columns];
+			if (rect.has_point(click_pos)) {
+				const int cell_idx = index.x + index.y * columns;
+				if (cell_idx < active_count) {
+					marker_key = active[cell_idx];
 				} else {
 					marker_key = "";
 				}
 				Ref<StyleBox> graph_style_box = get_theme_stylebox(CoreStringName(normal), SNAME("TextEdit"));
 				rect.position += graph_style_box->get_offset();
 				rect.size -= graph_style_box->get_minimum_size();
-				Vector2 point = mb->get_position() - rect.position;
+				Vector2 point = click_pos - rect.position;
 				if (point.x >= rect.size.x) {
 					marker_frame = 0;
 				} else {
@@ -338,11 +357,11 @@ void EditorPerformanceProfiler::update_monitors(const Vector<StringName> &p_name
 			HashMap<StringName, Monitor>::Iterator N = E;
 			++N;
 			if (String(E->key).begins_with("custom:")) {
-				if (!names.has(E->key)) {
-					monitors.remove(E);
-				} else {
-					E->value.frame_index = names[E->key];
+				if (int *frame_idx = names.getptr(E->key)) {
+					E->value.frame_index = *frame_idx;
 					names.erase(E->key);
+				} else {
+					monitors.remove(E);
 				}
 			}
 			E = N;
@@ -379,8 +398,8 @@ void EditorPerformanceProfiler::add_profile_frame(const Vector<float> &p_values)
 }
 
 List<float> *EditorPerformanceProfiler::get_monitor_data(const StringName &p_name) {
-	if (monitors.has(p_name)) {
-		return &monitors[p_name].history;
+	if (Monitor *monitor = monitors.getptr(p_name)) {
+		return &monitor->history;
 	}
 	return nullptr;
 }
@@ -397,8 +416,11 @@ void EditorPerformanceProfiler::_notification(int p_what) {
 		} break;
 
 		case NOTIFICATION_THEME_CHANGED: {
-			for (KeyValue<StringName, TreeItem *> &E : base_map) {
-				E.value->set_custom_font(0, get_theme_font(SNAME("bold"), EditorStringName(EditorFonts)));
+			if (!base_map.is_empty()) {
+				const Ref<Font> bold_font = get_theme_font(SNAME("bold"), EditorStringName(EditorFonts));
+				for (KeyValue<StringName, TreeItem *> &E : base_map) {
+					E.value->set_custom_font(0, bold_font);
+				}
 			}
 		} break;
 
@@ -446,12 +468,13 @@ EditorPerformanceProfiler::EditorPerformanceProfiler() {
 	info_message->set_anchors_and_offsets_preset(PRESET_FULL_RECT, PRESET_MODE_KEEP_SIZE, 8 * EDSCALE);
 	monitor_draw->add_child(info_message);
 
+	Performance *perf = Performance::get_singleton();
 	for (int i = 0; i < Performance::MONITOR_MAX; i++) {
 		const Performance::Monitor monitor = Performance::Monitor(i);
-		const String path = Performance::get_singleton()->get_monitor_name(monitor);
+		const String path = perf->get_monitor_name(monitor);
 		const String base = path.get_slicec('/', 0);
 		const String name = path.get_slicec('/', 1);
-		monitors.insert(path, Monitor(name, base, i, Performance::get_singleton()->get_monitor_type(monitor), nullptr));
+		monitors.insert(path, Monitor(name, base, i, perf->get_monitor_type(monitor), nullptr));
 	}
 
 	_build_monitor_tree();

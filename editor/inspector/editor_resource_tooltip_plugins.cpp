@@ -57,7 +57,8 @@ void EditorResourceTooltipPlugin::_bind_methods() {
 
 VBoxContainer *EditorResourceTooltipPlugin::make_default_tooltip(const String &p_resource_path) {
 	VBoxContainer *vb = memnew(VBoxContainer);
-	Ref<StyleBox> sb = EditorNode::get_singleton()->get_gui_base()->get_theme_stylebox(SceneStringName(panel), SNAME("TooltipLabel"));
+	Control *gui_base = EditorNode::get_singleton()->get_gui_base();
+	Ref<StyleBox> sb = gui_base->get_theme_stylebox(SceneStringName(panel), SNAME("TooltipLabel"));
 	if (sb.is_valid()) {
 		vb->add_theme_constant_override(SNAME("separation"), -sb->get_offset().y);
 	}
@@ -84,7 +85,7 @@ VBoxContainer *EditorResourceTooltipPlugin::make_default_tooltip(const String &p
 		} else {
 			Label *label = memnew(Label(TTR("Invalid file or broken link.")));
 			label->set_theme_type_variation(SNAME("TooltipLabel"));
-			label->add_theme_color_override(SceneStringName(font_color), EditorNode::get_singleton()->get_gui_base()->get_theme_color(SNAME("error_color"), EditorStringName(Editor)));
+			label->add_theme_color_override(SceneStringName(font_color), gui_base->get_theme_color(SNAME("error_color"), EditorStringName(Editor)));
 			vb->add_child(label);
 			return vb;
 		}
@@ -127,14 +128,15 @@ Control *EditorResourceTooltipPlugin::make_tooltip_for_path(const String &p_reso
 // EditorTextureTooltipPlugin
 
 bool EditorTextureTooltipPlugin::handles(const String &p_resource_type) const {
-	return ClassDB::is_parent_class(p_resource_type, "Texture2D") || ClassDB::is_parent_class(p_resource_type, "Image");
+	return ClassDB::is_parent_class(p_resource_type, SNAME("Texture2D")) || ClassDB::is_parent_class(p_resource_type, SNAME("Image"));
 }
 
 Control *EditorTextureTooltipPlugin::make_tooltip_for_path(const String &p_resource_path, const Dictionary &p_metadata, Control *p_base) const {
 	HBoxContainer *hb = memnew(HBoxContainer);
 	Ref<StyleBox> sb = EditorNode::get_singleton()->get_gui_base()->get_theme_stylebox(SceneStringName(panel), SNAME("TooltipLabel"));
+	const real_t offset_x = sb.is_valid() ? sb->get_offset().x : 0.0;
 	if (sb.is_valid()) {
-		hb->add_theme_constant_override(SNAME("separation"), sb->get_offset().x);
+		hb->add_theme_constant_override(SNAME("separation"), offset_x);
 	}
 
 	VBoxContainer *vb = Object::cast_to<VBoxContainer>(p_base);
@@ -149,7 +151,7 @@ Control *EditorTextureTooltipPlugin::make_tooltip_for_path(const String &p_resou
 	Control *margin = memnew(Control);
 	hb->add_child(margin);
 	if (sb.is_valid()) {
-		margin->set_custom_minimum_size(Size2(sb->get_offset().x, 0));
+		margin->set_custom_minimum_size(Size2(offset_x, 0));
 	}
 
 	TextureRect *tr = memnew(TextureRect);
@@ -165,7 +167,7 @@ Control *EditorTextureTooltipPlugin::make_tooltip_for_path(const String &p_resou
 // EditorAudioStreamTooltipPlugin
 
 bool EditorAudioStreamTooltipPlugin::handles(const String &p_resource_type) const {
-	return ClassDB::is_parent_class(p_resource_type, "AudioStream");
+	return ClassDB::is_parent_class(p_resource_type, SNAME("AudioStream"));
 }
 
 Control *EditorAudioStreamTooltipPlugin::make_tooltip_for_path(const String &p_resource_path, const Dictionary &p_metadata, Control *p_base) const {

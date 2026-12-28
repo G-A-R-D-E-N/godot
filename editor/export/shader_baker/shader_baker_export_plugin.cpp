@@ -62,7 +62,7 @@ bool ShaderBakerExportPlugin::_initialize_container_format(const Ref<EditorExpor
 	shader_container_driver = p_preset->get_project_setting("rendering/rendering_device/driver");
 	ERR_FAIL_COND_V_MSG(shader_container_driver.is_empty(), false, "Invalid `rendering/rendering_device/driver` setting, disabling shader baking.");
 
-	for (Ref<ShaderBakerExportPluginPlatform> platform : platforms) {
+	for (const Ref<ShaderBakerExportPluginPlatform> &platform : platforms) {
 		if (platform->matches_driver(shader_container_driver)) {
 			shader_container_format = platform->create_shader_container_format(p_platform, p_preset);
 			ERR_FAIL_NULL_V_MSG(shader_container_format, false, "Unable to create shader container format for the export platform.");
@@ -105,8 +105,9 @@ bool ShaderBakerExportPlugin::_begin_customize_resources(const Ref<EditorExportP
 		return false;
 	}
 
+	RendererSceneRenderRD *render_rd = RendererSceneRenderRD::get_singleton();
 	shader_cache_platform_name = p_platform->get_os_name();
-	shader_cache_renderer_name = RendererSceneRenderRD::get_singleton()->get_name();
+	shader_cache_renderer_name = render_rd->get_name();
 	tasks_processed = 0;
 	tasks_total = 0;
 	tasks_cancelled = false;
@@ -138,12 +139,12 @@ bool ShaderBakerExportPlugin::_begin_customize_resources(const Ref<EditorExportP
 	renderer_features.set_flag(RenderingShaderLibrary::FEATURE_FP16_BIT);
 	renderer_features.set_flag(RenderingShaderLibrary::FEATURE_FP32_BIT);
 
-	RendererSceneRenderRD::get_singleton()->enable_features(renderer_features);
+	render_rd->enable_features(renderer_features);
 
 	// Included all shaders created by renderers and effects.
 	ShaderRD::shaders_embedded_set_lock();
 	const ShaderRD::ShaderVersionPairSet &pair_set = ShaderRD::shaders_embedded_set_get();
-	for (Pair<ShaderRD *, RID> pair : pair_set) {
+	for (const Pair<ShaderRD *, RID> &pair : pair_set) {
 		_customize_shader_version(pair.first, pair.second);
 	}
 
@@ -209,18 +210,19 @@ void ShaderBakerExportPlugin::_end_customize_resources() {
 		}
 	}
 
+	WorkerThreadPool *wtp = WorkerThreadPool::get_singleton();
 	String shader_cache_user_dir = ShaderRD::get_shader_cache_user_dir();
 	for (const ShaderGroupItem &group_item : shader_group_items) {
 		// Wait for all shader compilation tasks of the group to be finished.
 		for (WorkerThreadPool::TaskID task_id : group_item.variant_tasks) {
-			WorkerThreadPool::get_singleton()->wait_for_task_completion(task_id);
+			wtp->wait_for_task_completion(task_id);
 		}
 
 		if (!tasks_cancelled) {
 			WorkResult work_result;
 			{
 				MutexLock lock(shader_work_results_mutex);
-				work_result = shader_work_results[group_item.cache_path];
+				work_result = std::move(shader_work_results[group_item.cache_path]);
 			}
 
 			PackedByteArray cache_file_bytes = ShaderRD::save_shader_cache_bytes(group_item.variants, work_result.variant_data);
@@ -304,36 +306,28 @@ Node *ShaderBakerExportPlugin::_customize_scene(Node *p_root, const String &p_pa
 		nodes_to_visit.remove_at(nodes_to_visit.size() - 1);
 
 		Label3D *label_3d = Object::cast_to<Label3D>(node);
-		Sprite3D *sprite_3d = Object::cast_to<Sprite3D>(node);
-		if (label_3d != nullptr || sprite_3d != nullptr) {
+		if (label_3d != nullptr || Object::cast_to<Sprite3D>(node) != nullptr) {
 			// Create materials for Label3D and Sprite3D, which are normally generated at runtime on demand.
-			HashMap<StringName, Variant> properties;
+			auto get_prop_or = [node](const StringName &p_prop, const Variant &p_default) -> Variant {
+				bool valid = false;
+				Variant val = node->get(p_prop, &valid);
+				return valid ? val : p_default;
+			};
 
 			// These must match the defaults set by Sprite3D/Label3D.
-			properties["transparent"] = true; // Label3D doesn't have this property, but it is always true anyway.
-			properties["shaded"] = false;
-			properties["double_sided"] = true;
-			properties["no_depth_test"] = false;
-			properties["fixed_size"] = false;
-			properties["billboard"] = StandardMaterial3D::BILLBOARD_DISABLED;
-			properties["texture_filter"] = StandardMaterial3D::TEXTURE_FILTER_LINEAR_WITH_MIPMAPS;
-			properties["alpha_antialiasing_mode"] = StandardMaterial3D::ALPHA_ANTIALIASING_OFF;
-			properties["alpha_cut"] = SpriteBase3D::ALPHA_CUT_DISABLED;
-
-			List<PropertyInfo> property_list;
-			node->get_property_list(&property_list);
-			for (const PropertyInfo &info : property_list) {
-				bool valid = false;
-				Variant property = node->get(info.name, &valid);
-				if (valid) {
-					properties[info.name] = property;
-				}
-			}
+			const bool transparent = bool(get_prop_or(SNAME("transparent"), true));
+			const bool shaded = bool(get_prop_or(SNAME("shaded"), false));
+			const bool double_sided = bool(get_prop_or(SNAME("double_sided"), true));
+			const bool no_depth_test = bool(get_prop_or(SNAME("no_depth_test"), false));
+			const bool fixed_size = bool(get_prop_or(SNAME("fixed_size"), false));
+			const StandardMaterial3D::BillboardMode billboard_mode = StandardMaterial3D::BillboardMode(int(get_prop_or(SNAME("billboard"), StandardMaterial3D::BILLBOARD_DISABLED)));
+			const BaseMaterial3D::TextureFilter texture_filter = BaseMaterial3D::TextureFilter(int(get_prop_or(SNAME("texture_filter"), StandardMaterial3D::TEXTURE_FILTER_LINEAR_WITH_MIPMAPS)));
+			const BaseMaterial3D::AlphaAntiAliasing alpha_aa = BaseMaterial3D::AlphaAntiAliasing(int(get_prop_or(SNAME("alpha_antialiasing_mode"), StandardMaterial3D::ALPHA_ANTIALIASING_OFF)));
 
 			// This must follow the logic in Sprite3D::draw_texture_rect().
 			BaseMaterial3D::Transparency mat_transparency = BaseMaterial3D::Transparency::TRANSPARENCY_DISABLED;
-			if (properties["transparent"]) {
-				SpriteBase3D::AlphaCutMode acm = SpriteBase3D::AlphaCutMode(int(properties["alpha_cut"]));
+			if (transparent) {
+				SpriteBase3D::AlphaCutMode acm = SpriteBase3D::AlphaCutMode(int(get_prop_or(SNAME("alpha_cut"), SpriteBase3D::ALPHA_CUT_DISABLED)));
 				if (acm == SpriteBase3D::ALPHA_CUT_DISCARD) {
 					mat_transparency = BaseMaterial3D::Transparency::TRANSPARENCY_ALPHA_SCISSOR;
 				} else if (acm == SpriteBase3D::ALPHA_CUT_OPAQUE_PREPASS) {
@@ -345,13 +339,14 @@ Node *ShaderBakerExportPlugin::_customize_scene(Node *p_root, const String &p_pa
 				}
 			}
 
-			StandardMaterial3D::BillboardMode billboard_mode = StandardMaterial3D::BillboardMode(int(properties["billboard"]));
-			Ref<Material> sprite_3d_material = StandardMaterial3D::get_material_for_2d(bool(properties["shaded"]), mat_transparency, bool(properties["double_sided"]), billboard_mode == StandardMaterial3D::BILLBOARD_ENABLED, billboard_mode == StandardMaterial3D::BILLBOARD_FIXED_Y, false, bool(properties["no_depth_test"]), bool(properties["fixed_size"]), BaseMaterial3D::TextureFilter(int(properties["texture_filter"])), BaseMaterial3D::AlphaAntiAliasing(int(properties["alpha_antialiasing_mode"])));
+			const bool billboard_enabled = billboard_mode == StandardMaterial3D::BILLBOARD_ENABLED;
+			const bool billboard_fixed_y = billboard_mode == StandardMaterial3D::BILLBOARD_FIXED_Y;
+			Ref<Material> sprite_3d_material = StandardMaterial3D::get_material_for_2d(shaded, mat_transparency, double_sided, billboard_enabled, billboard_fixed_y, false, no_depth_test, fixed_size, texture_filter, alpha_aa);
 			_customize_resource(sprite_3d_material, String());
 
 			if (label_3d != nullptr) {
 				// Generate variants with and without MSDF support since we don't have access to the font here.
-				Ref<Material> label_3d_material = StandardMaterial3D::get_material_for_2d(bool(properties["shaded"]), mat_transparency, bool(properties["double_sided"]), billboard_mode == StandardMaterial3D::BILLBOARD_ENABLED, billboard_mode == StandardMaterial3D::BILLBOARD_FIXED_Y, true, bool(properties["no_depth_test"]), bool(properties["fixed_size"]), BaseMaterial3D::TextureFilter(int(properties["texture_filter"])), BaseMaterial3D::AlphaAntiAliasing(int(properties["alpha_antialiasing_mode"])));
+				Ref<Material> label_3d_material = StandardMaterial3D::get_material_for_2d(shaded, mat_transparency, double_sided, billboard_enabled, billboard_fixed_y, true, no_depth_test, fixed_size, texture_filter, alpha_aa);
 				_customize_resource(label_3d_material, String());
 			}
 		}
@@ -399,6 +394,13 @@ void ShaderBakerExportPlugin::_customize_shader_version(ShaderRD *p_shader, RID 
 		}
 	}
 
+	if (groups_to_compile.is_empty()) {
+		return;
+	}
+
+	WorkerThreadPool *wtp = WorkerThreadPool::get_singleton();
+	const String &shader_name = p_shader->get_name();
+	const Vector<uint64_t> &dynamic_buffers = p_shader->get_dynamic_buffers();
 	for (int64_t i = 0; i < variant_count; i++) {
 		int group = p_shader->get_variant_to_group(i);
 		if (!p_shader->is_variant_enabled(i) || !groups_to_compile.has(group)) {
@@ -407,18 +409,18 @@ void ShaderBakerExportPlugin::_customize_shader_version(ShaderRD *p_shader, RID 
 
 		WorkItem work_item;
 		work_item.cache_path = group_items[group].cache_path;
-		work_item.shader_name = p_shader->get_name();
+		work_item.shader_name = shader_name;
 		work_item.stage_sources = p_shader->version_build_variant_stage_sources(p_version, i);
-		work_item.dynamic_buffers = p_shader->get_dynamic_buffers();
+		work_item.dynamic_buffers = dynamic_buffers;
 		work_item.variant = i;
 
-		WorkerThreadPool::TaskID task_id = WorkerThreadPool::get_singleton()->add_template_task(this, &ShaderBakerExportPlugin::_process_work_item, work_item);
+		WorkerThreadPool::TaskID task_id = wtp->add_template_task(this, &ShaderBakerExportPlugin::_process_work_item, work_item);
 		group_items[group].variant_tasks.push_back(task_id);
 		tasks_total++;
 	}
 
 	for (uint32_t i : groups_to_compile) {
-		shader_group_items.push_back(group_items[i]);
+		shader_group_items.push_back(std::move(group_items[i]));
 	}
 }
 
@@ -439,7 +441,7 @@ void ShaderBakerExportPlugin::_process_work_item(WorkItem p_work_item) {
 				PackedByteArray shader_bytes = shader_container->to_bytes();
 				{
 					MutexLock lock(shader_work_results_mutex);
-					shader_work_results[p_work_item.cache_path].variant_data.ptrw()[p_work_item.variant] = shader_bytes;
+					shader_work_results[p_work_item.cache_path].variant_data.ptrw()[p_work_item.variant] = std::move(shader_bytes);
 				}
 			}
 		}

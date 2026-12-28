@@ -96,6 +96,7 @@ void DecalGizmoPlugin::redraw(EditorNode3DGizmo *p_gizmo) {
 
 	if (p_gizmo->is_selected()) {
 		Vector<Vector3> lines;
+		lines.reserve(60);
 		Vector3 size = decal->get_size();
 
 		AABB aabb;
@@ -134,25 +135,24 @@ void DecalGizmoPlugin::redraw(EditorNode3DGizmo *p_gizmo) {
 		};
 
 		constexpr int arrow_sides = 2;
+		const Basis base_rot = Basis(Vector3(1, 0, 0), -Math::PI * 0.5);
+		const Basis scale = Basis::from_scale(size * 0.125);
+		const Vector3 arrow_origin(0, size.y * 0.5, 0);
+		const Vector3 arrow_offset(0, 0, arrow_length);
 
 		for (int i = 0; i < arrow_sides; i++) {
+			const Basis rotation = base_rot * Basis(Vector3(0, 0, 1), Math::PI * i / arrow_sides);
+			const Transform3D transform = Transform3D(scale * rotation, arrow_origin);
 			for (int j = 0; j < arrow_points; j++) {
-				// Rotate by 90 degrees on the X axis to match the decal orientation.
-				const Basis rotation = Basis(Vector3(1, 0, 0), -Math::PI * 0.5) * Basis(Vector3(0, 0, 1), Math::PI * i / arrow_sides);
-				const Basis scale = Basis::from_scale(size * 0.125);
-				// Move the arrow to start at the top of the decal (when the decal points downwards).
-				// This ensures the arrow is not within surface geometry, since decals are sometimes placed inside surfaces.
-				const Transform3D transform = Transform3D(scale * rotation, Vector3(0, size.y * 0.5, 0));
-
-				Vector3 v1 = arrow[j] - Vector3(0, 0, arrow_length);
-				Vector3 v2 = arrow[(j + 1) % arrow_points] - Vector3(0, 0, arrow_length);
+				Vector3 v1 = arrow[j] - arrow_offset;
+				Vector3 v2 = arrow[(j + 1) % arrow_points] - arrow_offset;
 
 				lines.push_back(transform.xform(v1));
 				lines.push_back(transform.xform(v2));
 			}
 		}
 
-		Vector<Vector3> handles = helper->box_get_handles(decal->get_size());
+		Vector<Vector3> handles = helper->box_get_handles(size);
 		Ref<Material> material = get_material("decal_material", p_gizmo);
 
 		p_gizmo->add_lines(lines, material);

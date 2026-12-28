@@ -57,8 +57,7 @@ class PipelineCacheRD {
 		RID pipeline;
 	};
 
-	Version *versions = nullptr;
-	uint32_t version_count;
+	LocalVector<Version> versions;
 
 	struct Order {
 		RD::FramebufferFormatID framebuffer_id = RD::INVALID_ID;
@@ -93,9 +92,11 @@ public:
 		p_wireframe |= rasterization_state.wireframe;
 
 		RID result;
+		const uint32_t version_count = versions.size();
 		for (uint32_t i = 0; i < version_count; i++) {
-			if (versions[i].vertex_id == p_vertex_format_id && versions[i].framebuffer_id == p_framebuffer_format_id && versions[i].wireframe == p_wireframe && versions[i].render_pass == p_render_pass && versions[i].bool_specializations == p_bool_specializations) {
-				result = versions[i].pipeline;
+			const Version &v = versions[i];
+			if (v.vertex_id == p_vertex_format_id && v.framebuffer_id == p_framebuffer_format_id && v.wireframe == p_wireframe && v.render_pass == p_render_pass && v.bool_specializations == p_bool_specializations) {
+				result = v.pipeline;
 				spin_lock.unlock();
 				return result;
 			}

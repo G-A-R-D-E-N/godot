@@ -50,7 +50,7 @@ void OpenXRSelectActionDialog::_notification(int p_what) {
 }
 
 void OpenXRSelectActionDialog::_on_select_action(const String &p_action) {
-	if (selected_action != "") {
+	if (!selected_action.is_empty()) {
 		NodePath button_path = action_buttons[selected_action];
 		Button *button = Object::cast_to<Button>(get_node(button_path));
 		if (button != nullptr) {
@@ -60,7 +60,7 @@ void OpenXRSelectActionDialog::_on_select_action(const String &p_action) {
 
 	selected_action = p_action;
 
-	if (selected_action != "") {
+	if (!selected_action.is_empty()) {
 		NodePath button_path = action_buttons[selected_action];
 		Button *button = Object::cast_to<Button>(get_node(button_path));
 		if (button != nullptr) {
@@ -72,17 +72,16 @@ void OpenXRSelectActionDialog::_on_select_action(const String &p_action) {
 void OpenXRSelectActionDialog::open() {
 	ERR_FAIL_COND(action_map.is_null());
 
-	// Out with the old.
-	while (main_vb->get_child_count() > 0) {
-		memdelete(main_vb->get_child(0));
+	for (int i = main_vb->get_child_count() - 1; i >= 0; i--) {
+		memdelete(main_vb->get_child(i));
 	}
 
-	selected_action = "";
+	selected_action.clear();
 	action_buttons.clear();
 
-	// In with the new.
-	Array action_sets = action_map->get_action_sets();
-	for (int i = 0; i < action_sets.size(); i++) {
+	const Array action_sets = action_map->get_action_sets();
+	const int action_set_count = action_sets.size();
+	for (int i = 0; i < action_set_count; i++) {
 		Ref<OpenXRActionSet> action_set = action_sets[i];
 
 		Label *action_set_label = memnew(Label);
@@ -90,8 +89,9 @@ void OpenXRSelectActionDialog::open() {
 		action_set_label->set_text(action_set->get_localized_name());
 		main_vb->add_child(action_set_label);
 
-		Array actions = action_set->get_actions();
-		for (int j = 0; j < actions.size(); j++) {
+		const Array actions = action_set->get_actions();
+		const int action_count = actions.size();
+		for (int j = 0; j < action_count; j++) {
 			Ref<OpenXRAction> action = actions[j];
 
 			HBoxContainer *action_hb = memnew(HBoxContainer);
@@ -116,11 +116,11 @@ void OpenXRSelectActionDialog::open() {
 }
 
 void OpenXRSelectActionDialog::ok_pressed() {
-	if (selected_action == "") {
+	if (selected_action.is_empty()) {
 		return;
 	}
 
-	emit_signal("action_selected", selected_action);
+	emit_signal(SNAME("action_selected"), selected_action);
 
 	hide();
 }

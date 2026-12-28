@@ -31,6 +31,7 @@
 #include "summary_view.h"
 
 #include "core/os/time.h"
+#include "core/string/string_builder.h"
 #include "editor/editor_node.h"
 #include "editor/editor_string_names.h"
 #include "scene/gui/center_container.h"
@@ -98,32 +99,37 @@ void SnapshotSummaryView::show_snapshot(GameStateSnapshot *p_data, GameStateSnap
 	explainer_text->set_visible(false);
 
 	String snapshot_a_name = diff_data == nullptr ? TTR("Snapshot") : TTR("Snapshot A");
-	String snapshot_b_name = TTR("Snapshot B");
+	String snapshot_b_name = diff_data ? TTR("Snapshot B") : String();
 
-	_push_overview_blurb(snapshot_a_name + " " + TTR("Overview"), snapshot_data);
+	const String overview_label = TTR("Overview");
+	_push_overview_blurb(snapshot_a_name + " " + overview_label, snapshot_data);
 	if (diff_data) {
-		_push_overview_blurb(snapshot_b_name + " " + TTR("Overview"), diff_data);
+		_push_overview_blurb(snapshot_b_name + " " + overview_label, diff_data);
 	}
 
-	_push_node_blurb(snapshot_a_name + " " + TTR("Nodes"), snapshot_data);
+	const String nodes_label = TTR("Nodes");
+	_push_node_blurb(snapshot_a_name + " " + nodes_label, snapshot_data);
 	if (diff_data) {
-		_push_node_blurb(snapshot_b_name + " " + TTR("Nodes"), diff_data);
+		_push_node_blurb(snapshot_b_name + " " + nodes_label, diff_data);
 	}
 
-	_push_refcounted_blurb(snapshot_a_name + " " + TTR("RefCounteds"), snapshot_data);
+	const String refcounteds_label = TTR("RefCounteds");
+	_push_refcounted_blurb(snapshot_a_name + " " + refcounteds_label, snapshot_data);
 	if (diff_data) {
-		_push_refcounted_blurb(snapshot_b_name + " " + TTR("RefCounteds"), diff_data);
+		_push_refcounted_blurb(snapshot_b_name + " " + refcounteds_label, diff_data);
 	}
 
-	_push_object_blurb(snapshot_a_name + " " + TTR("Objects"), snapshot_data);
+	const String objects_label = TTR("Objects");
+	_push_object_blurb(snapshot_a_name + " " + objects_label, snapshot_data);
 	if (diff_data) {
-		_push_object_blurb(snapshot_b_name + " " + TTR("Objects"), diff_data);
+		_push_object_blurb(snapshot_b_name + " " + objects_label, diff_data);
 	}
 }
 
 void SnapshotSummaryView::clear_snapshot() {
 	// Just clear out the blurbs and leave the explainer.
-	for (int i = 0; i < blurb_list->get_child_count(); i++) {
+	const int child_count = blurb_list->get_child_count();
+	for (int i = 0; i < child_count; i++) {
 		blurb_list->get_child(i)->queue_free();
 	}
 	snapshot_data = nullptr;
@@ -153,28 +159,29 @@ SummaryBlurb::SummaryBlurb(const String &p_title, const String &p_rtl_content) {
 }
 
 void SnapshotSummaryView::_push_overview_blurb(const String &p_title, GameStateSnapshot *p_snapshot) {
-	String c = "";
+	const Dictionary &ctx = p_snapshot->snapshot_context;
+	StringBuilder c;
 
-	c += "[ul]\n";
-	c += vformat(" [i]%s[/i] %s\n", TTR("Name:"), p_snapshot->name);
-	if (p_snapshot->snapshot_context.has("timestamp")) {
-		c += vformat(" [i]%s[/i] %s\n", TTR("Timestamp:"), Time::get_singleton()->get_datetime_string_from_unix_time((double)p_snapshot->snapshot_context["timestamp"]));
+	c.append("[ul]\n");
+	c.append(vformat(" [i]%s[/i] %s\n", TTR("Name:"), p_snapshot->name));
+	if (ctx.has("timestamp")) {
+		c.append(vformat(" [i]%s[/i] %s\n", TTR("Timestamp:"), Time::get_singleton()->get_datetime_string_from_unix_time((double)ctx["timestamp"])));
 	}
-	if (p_snapshot->snapshot_context.has("game_version")) {
-		c += vformat(" [i]%s[/i] %s\n", TTR("Game Version:"), (String)p_snapshot->snapshot_context["game_version"]);
+	if (ctx.has("game_version")) {
+		c.append(vformat(" [i]%s[/i] %s\n", TTR("Game Version:"), (String)ctx["game_version"]));
 	}
-	if (p_snapshot->snapshot_context.has("editor_version")) {
-		c += vformat(" [i]%s[/i] %s\n", TTR("Editor Version:"), (String)p_snapshot->snapshot_context["editor_version"]);
+	if (ctx.has("editor_version")) {
+		c.append(vformat(" [i]%s[/i] %s\n", TTR("Editor Version:"), (String)ctx["editor_version"]));
 	}
 
 	double bytes_to_mb = 0.000001;
-	if (p_snapshot->snapshot_context.has("mem_usage")) {
-		c += vformat(" [i]%s[/i] %s\n", TTR("Memory Used:"), String::num((double)((uint64_t)p_snapshot->snapshot_context["mem_usage"]) * bytes_to_mb, 3) + " MB");
+	if (ctx.has("mem_usage")) {
+		c.append(vformat(" [i]%s[/i] %s\n", TTR("Memory Used:"), String::num((double)((uint64_t)ctx["mem_usage"]) * bytes_to_mb, 3) + " MB"));
 	}
-	if (p_snapshot->snapshot_context.has("mem_max_usage")) {
-		c += vformat(" [i]%s[/i] %s\n", TTR("Max Memory Used:"), String::num((double)((uint64_t)p_snapshot->snapshot_context["mem_max_usage"]) * bytes_to_mb, 3) + " MB");
+	if (ctx.has("mem_max_usage")) {
+		c.append(vformat(" [i]%s[/i] %s\n", TTR("Max Memory Used:"), String::num((double)((uint64_t)ctx["mem_max_usage"]) * bytes_to_mb, 3) + " MB"));
 	}
-	c += vformat(" [i]%s[/i] %s\n", TTR("Total Objects:"), itos(p_snapshot->objects.size()));
+	c.append(vformat(" [i]%s[/i] %s\n", TTR("Total Objects:"), itos(p_snapshot->objects.size())));
 
 	int node_count = 0;
 	for (const KeyValue<ObjectID, SnapshotDataObject *> &pair : p_snapshot->objects) {
@@ -182,10 +189,10 @@ void SnapshotSummaryView::_push_overview_blurb(const String &p_title, GameStateS
 			node_count++;
 		}
 	}
-	c += vformat(" [i]%s[/i] %s\n", TTR("Total Nodes:"), itos(node_count));
-	c += "[/ul]\n";
+	c.append(vformat(" [i]%s[/i] %s\n", TTR("Total Nodes:"), itos(node_count)));
+	c.append("[/ul]\n");
 
-	blurb_list->add_child(memnew(SummaryBlurb(p_title, c)));
+	blurb_list->add_child(memnew(SummaryBlurb(p_title, c.as_string())));
 }
 
 void SnapshotSummaryView::_push_node_blurb(const String &p_title, GameStateSnapshot *p_snapshot) {
@@ -194,9 +201,10 @@ void SnapshotSummaryView::_push_node_blurb(const String &p_title, GameStateSnaps
 
 	for (const KeyValue<ObjectID, SnapshotDataObject *> &pair : p_snapshot->objects) {
 		// if it's a node AND it doesn't have a parent node
-		if (pair.value->is_node() && !pair.value->extra_debug_data.has("node_parent") && pair.value->extra_debug_data.has("node_is_scene_root") && !pair.value->extra_debug_data["node_is_scene_root"]) {
-			String node_name = pair.value->extra_debug_data["node_name"];
-			nodes.push_back(node_name != "" ? node_name : pair.value->get_name());
+		const Dictionary &debug_data = pair.value->extra_debug_data;
+		if (pair.value->is_node() && !debug_data.has("node_parent") && debug_data.has("node_is_scene_root") && !debug_data["node_is_scene_root"]) {
+			String node_name = debug_data.get("node_name", "");
+			nodes.push_back(!node_name.is_empty() ? node_name : pair.value->get_name());
 		}
 	}
 
@@ -204,14 +212,17 @@ void SnapshotSummaryView::_push_node_blurb(const String &p_title, GameStateSnaps
 		return;
 	}
 
-	String c = TTR("Multiple root nodes [i](possible call to 'remove_child' without 'queue_free')[/i]") + "\n";
-	c += "[ul]\n";
+	StringBuilder c;
+	c.append(TTR("Multiple root nodes [i](possible call to 'remove_child' without 'queue_free')[/i]"));
+	c.append("\n[ul]\n");
 	for (const String &node : nodes) {
-		c += " " + node + "\n";
+		c.append(" ");
+		c.append(node);
+		c.append("\n");
 	}
-	c += "[/ul]\n";
+	c.append("[/ul]\n");
 
-	blurb_list->add_child(memnew(SummaryBlurb(p_title, c)));
+	blurb_list->add_child(memnew(SummaryBlurb(p_title, c.as_string())));
 }
 
 void SnapshotSummaryView::_push_refcounted_blurb(const String &p_title, GameStateSnapshot *p_snapshot) {
@@ -220,8 +231,9 @@ void SnapshotSummaryView::_push_refcounted_blurb(const String &p_title, GameStat
 
 	for (const KeyValue<ObjectID, SnapshotDataObject *> &pair : p_snapshot->objects) {
 		if (pair.value->is_refcounted()) {
-			int ref_count = (uint64_t)pair.value->extra_debug_data["ref_count"];
-			Array ref_cycles = (Array)pair.value->extra_debug_data["ref_cycles"];
+			const Dictionary &debug_data = pair.value->extra_debug_data;
+			int ref_count = (uint64_t)debug_data.get("ref_count", 0);
+			Array ref_cycles = (Array)debug_data.get("ref_cycles", Array());
 
 			if (ref_count == ref_cycles.size()) {
 				rcs.push_back(pair.value->get_name());
@@ -233,14 +245,17 @@ void SnapshotSummaryView::_push_refcounted_blurb(const String &p_title, GameStat
 		return;
 	}
 
-	String c = TTR("RefCounted objects only referenced in cycles [i](cycles often indicate a memory leaks)[/i]") + "\n";
-	c += "[ul]\n";
+	StringBuilder c;
+	c.append(TTR("RefCounted objects only referenced in cycles [i](cycles often indicate a memory leaks)[/i]"));
+	c.append("\n[ul]\n");
 	for (const String &rc : rcs) {
-		c += " " + rc + "\n";
+		c.append(" ");
+		c.append(rc);
+		c.append("\n");
 	}
-	c += "[/ul]\n";
+	c.append("[/ul]\n");
 
-	blurb_list->add_child(memnew(SummaryBlurb(p_title, c)));
+	blurb_list->add_child(memnew(SummaryBlurb(p_title, c.as_string())));
 }
 
 void SnapshotSummaryView::_push_object_blurb(const String &p_title, GameStateSnapshot *p_snapshot) {
@@ -263,12 +278,15 @@ void SnapshotSummaryView::_push_object_blurb(const String &p_title, GameStateSna
 		return;
 	}
 
-	String c = TTR("Scripted objects not referenced by any other objects [i](unreferenced objects may indicate a memory leak)[/i]") + "\n";
-	c += "[ul]\n";
+	StringBuilder c;
+	c.append(TTR("Scripted objects not referenced by any other objects [i](unreferenced objects may indicate a memory leak)[/i]"));
+	c.append("\n[ul]\n");
 	for (const String &object : objects) {
-		c += " " + object + "\n";
+		c.append(" ");
+		c.append(object);
+		c.append("\n");
 	}
-	c += "[/ul]\n";
+	c.append("[/ul]\n");
 
-	blurb_list->add_child(memnew(SummaryBlurb(p_title, c)));
+	blurb_list->add_child(memnew(SummaryBlurb(p_title, c.as_string())));
 }

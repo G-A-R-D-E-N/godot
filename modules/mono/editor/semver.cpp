@@ -31,14 +31,16 @@
 #include "semver.h"
 
 bool godotsharp::SemVer::parse_digit_only_field(const String &p_field, uint64_t &r_result) {
-	if (p_field.is_empty()) {
+	const int len = p_field.length();
+	if (len == 0) {
 		return false;
 	}
 
 	int64_t integer = 0;
+	const char32_t *ptr = p_field.ptr();
 
-	for (int i = 0; i < p_field.length(); i++) {
-		char32_t c = p_field[i];
+	for (int i = 0; i < len; i++) {
+		char32_t c = ptr[i];
 		if (is_digit(c)) {
 			bool overflow = ((uint64_t)integer > UINT64_MAX / 10) || ((uint64_t)integer == UINT64_MAX / 10 && c > '5');
 			ERR_FAIL_COND_V_MSG(overflow, false, "Cannot represent '" + p_field + "' as a 64-bit unsigned integer, since the value is too large.");
@@ -75,52 +77,62 @@ int godotsharp::SemVer::cmp(const godotsharp::SemVer &p_a, const godotsharp::Sem
 	}
 
 	if (p_a.prerelease != p_b.prerelease) {
-		// This could be optimized, but I'm too lazy
+		const int a_len = p_a.prerelease.length();
+		const int b_len = p_b.prerelease.length();
+		const char32_t *a_ptr = p_a.prerelease.ptr();
+		const char32_t *b_ptr = p_b.prerelease.ptr();
 
-		Vector<String> a_field_set = p_a.prerelease.split(".");
-		Vector<String> b_field_set = p_b.prerelease.split(".");
+		int a_pos = 0;
+		int b_pos = 0;
 
-		int a_field_count = a_field_set.size();
-		int b_field_count = b_field_set.size();
+		while (true) {
+			const int a_dot = p_a.prerelease.find_char('.', a_pos);
+			const int b_dot = p_b.prerelease.find_char('.', b_pos);
+			const int a_end = (a_dot == -1) ? a_len : a_dot;
+			const int b_end = (b_dot == -1) ? b_len : b_dot;
+			const int a_seg_len = a_end - a_pos;
+			const int b_seg_len = b_end - b_pos;
 
-		int min_field_count = MIN(a_field_count, b_field_count);
-
-		for (int i = 0; i < min_field_count; i++) {
-			const String &a_field = a_field_set[i];
-			const String &b_field = b_field_set[i];
-
-			if (a_field == b_field) {
-				continue;
-			}
-
-			uint64_t a_num;
-			bool a_is_digit_only = parse_digit_only_field(a_field, a_num);
-
-			uint64_t b_num;
-			bool b_is_digit_only = parse_digit_only_field(b_field, b_num);
-
-			if (a_is_digit_only && b_is_digit_only) {
-				// Identifiers consisting of only digits are compared numerically.
-
-				if (a_num == b_num) {
-					continue;
+			bool equal = (a_seg_len == b_seg_len);
+			if (equal) {
+				for (int i = 0; i < a_seg_len; i++) {
+					if (a_ptr[a_pos + i] != b_ptr[b_pos + i]) {
+						equal = false;
+						break;
+					}
 				}
-
-				return a_num > b_num ? 1 : -1;
 			}
 
-			if (a_is_digit_only || b_is_digit_only) {
-				// Numeric identifiers always have lower precedence than non-numeric identifiers.
-				return b_is_digit_only ? 1 : -1;
+			if (!equal) {
+				const String a_field = p_a.prerelease.substr(a_pos, a_seg_len);
+				const String b_field = p_b.prerelease.substr(b_pos, b_seg_len);
+
+				uint64_t a_num;
+				bool a_is_digit_only = parse_digit_only_field(a_field, a_num);
+
+				uint64_t b_num;
+				bool b_is_digit_only = parse_digit_only_field(b_field, b_num);
+
+				if (a_is_digit_only && b_is_digit_only) {
+					if (a_num != b_num) {
+						return a_num > b_num ? 1 : -1;
+					}
+				} else if (a_is_digit_only || b_is_digit_only) {
+					return b_is_digit_only ? 1 : -1;
+				} else {
+					return a_field > b_field ? 1 : -1;
+				}
 			}
 
-			// Identifiers with letters or hyphens are compared lexically in ASCII sort order.
-			return a_field > b_field ? 1 : -1;
-		}
+			if (a_dot == -1 || b_dot == -1) {
+				if (a_dot != b_dot) {
+					return a_dot != -1 ? 1 : -1;
+				}
+				break;
+			}
 
-		if (a_field_count != b_field_count) {
-			// A larger set of pre-release fields has a higher precedence than a smaller set, if all of the preceding identifiers are equal.
-			return a_field_count > b_field_count ? 1 : -1;
+			a_pos = a_dot + 1;
+			b_pos = b_dot + 1;
 		}
 	}
 

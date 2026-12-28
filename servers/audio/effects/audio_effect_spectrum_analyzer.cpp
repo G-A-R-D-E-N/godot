@@ -229,8 +229,9 @@ Ref<AudioEffectInstance> AudioEffectSpectrumAnalyzer::instantiate() {
 			ins->temporal_fft.clear();
 			return ins;
 		}
+		AudioFrame *bin_ptr = ins->fft_history.write[i].ptrw();
 		for (int j = 0; j < ins->fft_size; j++) {
-			ins->fft_history.write[i].write[j] = AudioFrame(0, 0);
+			bin_ptr[j] = AudioFrame(0, 0);
 		}
 	}
 	return ins;

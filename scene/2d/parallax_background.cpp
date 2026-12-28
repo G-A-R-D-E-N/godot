@@ -74,25 +74,28 @@ void ParallaxBackground::_update_scroll() {
 
 	Vector2 scroll_ofs = base_offset + offset * base_scale;
 
-	Size2 vps = get_viewport_size();
-
-	scroll_ofs = -scroll_ofs;
-	if (limit_begin.x < limit_end.x) {
-		if (scroll_ofs.x < limit_begin.x) {
-			scroll_ofs.x = limit_begin.x;
-		} else if (scroll_ofs.x + vps.x > limit_end.x) {
-			scroll_ofs.x = limit_end.x - vps.x;
+	const bool has_limit_x = limit_begin.x < limit_end.x;
+	const bool has_limit_y = limit_begin.y < limit_end.y;
+	if (has_limit_x || has_limit_y) {
+		Size2 vps = get_viewport_size();
+		scroll_ofs = -scroll_ofs;
+		if (has_limit_x) {
+			if (scroll_ofs.x < limit_begin.x) {
+				scroll_ofs.x = limit_begin.x;
+			} else if (scroll_ofs.x + vps.x > limit_end.x) {
+				scroll_ofs.x = limit_end.x - vps.x;
+			}
 		}
-	}
 
-	if (limit_begin.y < limit_end.y) {
-		if (scroll_ofs.y < limit_begin.y) {
-			scroll_ofs.y = limit_begin.y;
-		} else if (scroll_ofs.y + vps.y > limit_end.y) {
-			scroll_ofs.y = limit_end.y - vps.y;
+		if (has_limit_y) {
+			if (scroll_ofs.y < limit_begin.y) {
+				scroll_ofs.y = limit_begin.y;
+			} else if (scroll_ofs.y + vps.y > limit_end.y) {
+				scroll_ofs.y = limit_end.y - vps.y;
+			}
 		}
+		scroll_ofs = -scroll_ofs;
 	}
-	scroll_ofs = -scroll_ofs;
 
 	final_offset = scroll_ofs;
 

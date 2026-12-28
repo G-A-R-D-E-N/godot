@@ -56,13 +56,13 @@ float unpack_edge_component(float p_packed_val, uint p_shift) {
 }
 
 vec4 sanitize_ssil(vec4 p_v) {
-	bvec4 bad = bvec4(isnan(p_v.x) || isinf(p_v.x), isnan(p_v.y) || isinf(p_v.y), isnan(p_v.z) || isinf(p_v.z), isnan(p_v.w) || isinf(p_v.w));
+	bvec4 bad = equal(floatBitsToUint(p_v) & uvec4(0x7F800000u), uvec4(0x7F800000u));
 	return mix(clamp(p_v, vec4(0.0), vec4(65000.0)), vec4(0.0), bad);
 }
 
 void add_sample(vec4 p_ssil_value, float p_edge_value, inout vec4 r_sum, inout float r_sum_weight) {
 	float weight = p_edge_value;
-	if (weight <= 0.0 || any(isnan(p_ssil_value)) || any(isinf(p_ssil_value))) {
+	if (weight <= 0.0 || any(equal(floatBitsToUint(p_ssil_value) & uvec4(0x7F800000u), uvec4(0x7F800000u)))) {
 		return;
 	}
 

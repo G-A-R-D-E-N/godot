@@ -49,7 +49,8 @@ void EditorInspectorToolButtonPlugin::_call_action(const Variant &p_object, cons
 		Node *edited_scene = EditorNode::get_singleton()->get_edited_scene();
 		if (edited_scene) {
 			const StringName method = callable.get_method();
-			for (int i = 0; i < multinode->get_node_count(); i++) {
+			const int node_count = multinode->get_node_count();
+			for (int i = 0; i < node_count; i++) {
 				Callable retarget(edited_scene->get_node(multinode->get_node(i)), method);
 				_invoke_callable(retarget);
 			}
@@ -75,16 +76,15 @@ bool EditorInspectorToolButtonPlugin::parse_property(Object *p_object, const Var
 		return false;
 	}
 
-	const PackedStringArray splits = p_hint_text.rsplit(",", true, 1);
-	const String &hint_text = splits[0]; // Safe since `splits` cannot be empty.
-	const String &hint_icon = splits.size() > 1 ? splits[1] : "Callable";
+	const int comma_pos = p_hint_text.rfind_char(',');
+	const String hint_text = comma_pos >= 0 ? p_hint_text.substr(0, comma_pos) : p_hint_text;
+	const String hint_icon = comma_pos >= 0 ? p_hint_text.substr(comma_pos + 1) : String("Callable");
 
 	EditorInspectorActionButton *action_button = memnew(EditorInspectorActionButton(hint_text, hint_icon));
 	action_button->set_auto_translate_mode(Node::AUTO_TRANSLATE_MODE_DISABLED);
-	bool is_multinode = Object::cast_to<MultiNodeEdit>(p_object);
 	if (p_usage & PROPERTY_USAGE_READ_ONLY) {
 		action_button->set_disabled(true);
-	} else if (is_multinode) {
+	} else if (Object::cast_to<MultiNodeEdit>(p_object)) {
 		const Callable callback = p_object->get(p_path);
 		if (callback.is_custom()) {
 			action_button->set_disabled(true);

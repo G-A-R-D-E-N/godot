@@ -321,8 +321,8 @@ Size2 Font::get_string_size(const String &p_text, HorizontalAlignment p_alignmen
 	ShapedTextKey key = ShapedTextKey(p_text, p_font_size, fill ? p_width : 0.0, fill ? p_jst_flags : BitField(TextServer::JUSTIFICATION_NONE), TextServer::BREAK_NONE, p_direction, p_orientation);
 
 	Ref<TextLine> buffer;
-	if (cache.has(key)) {
-		buffer = cache.get(key);
+	if (const Ref<TextLine> *cached = cache.getptr(key)) {
+		buffer = *cached;
 	} else {
 		buffer.instantiate();
 		buffer->set_direction(p_direction);
@@ -345,8 +345,8 @@ Size2 Font::get_multiline_string_size(const String &p_text, HorizontalAlignment 
 	ShapedTextKey key = ShapedTextKey(p_text, p_font_size, p_width, p_jst_flags, p_brk_flags, p_direction, p_orientation);
 
 	Ref<TextParagraph> lines_buffer;
-	if (cache_wrap.has(key)) {
-		lines_buffer = cache_wrap.get(key);
+	if (const Ref<TextParagraph> *cached = cache_wrap.getptr(key)) {
+		lines_buffer = *cached;
 	} else {
 		lines_buffer.instantiate();
 		lines_buffer->set_direction(p_direction);
@@ -370,8 +370,8 @@ void Font::draw_string(RID p_canvas_item, const Point2 &p_pos, const String &p_t
 	ShapedTextKey key = ShapedTextKey(p_text, p_font_size, fill ? p_width : 0.0, fill ? p_jst_flags : BitField(TextServer::JUSTIFICATION_NONE), TextServer::BREAK_NONE, p_direction, p_orientation);
 
 	Ref<TextLine> buffer;
-	if (cache.has(key)) {
-		buffer = cache.get(key);
+	if (const Ref<TextLine> *cached = cache.getptr(key)) {
+		buffer = *cached;
 	} else {
 		buffer.instantiate();
 		buffer->set_direction(p_direction);
@@ -401,8 +401,8 @@ void Font::draw_multiline_string(RID p_canvas_item, const Point2 &p_pos, const S
 	ShapedTextKey key = ShapedTextKey(p_text, p_font_size, p_width, p_jst_flags, p_brk_flags, p_direction, p_orientation);
 
 	Ref<TextParagraph> lines_buffer;
-	if (cache_wrap.has(key)) {
-		lines_buffer = cache_wrap.get(key);
+	if (const Ref<TextParagraph> *cached = cache_wrap.getptr(key)) {
+		lines_buffer = *cached;
 	} else {
 		lines_buffer.instantiate();
 		lines_buffer->set_direction(p_direction);
@@ -433,8 +433,8 @@ void Font::draw_string_outline(RID p_canvas_item, const Point2 &p_pos, const Str
 	ShapedTextKey key = ShapedTextKey(p_text, p_font_size, fill ? p_width : 0.0, fill ? p_jst_flags : BitField(TextServer::JUSTIFICATION_NONE), TextServer::BREAK_NONE, p_direction, p_orientation);
 
 	Ref<TextLine> buffer;
-	if (cache.has(key)) {
-		buffer = cache.get(key);
+	if (const Ref<TextLine> *cached = cache.getptr(key)) {
+		buffer = *cached;
 	} else {
 		buffer.instantiate();
 		buffer->set_direction(p_direction);
@@ -464,8 +464,8 @@ void Font::draw_multiline_string_outline(RID p_canvas_item, const Point2 &p_pos,
 	ShapedTextKey key = ShapedTextKey(p_text, p_font_size, p_width, p_jst_flags, p_brk_flags, p_direction, p_orientation);
 
 	Ref<TextParagraph> lines_buffer;
-	if (cache_wrap.has(key)) {
-		lines_buffer = cache_wrap.get(key);
+	if (const Ref<TextParagraph> *cached = cache_wrap.getptr(key)) {
+		lines_buffer = *cached;
 	} else {
 		lines_buffer.instantiate();
 		lines_buffer->set_direction(p_direction);

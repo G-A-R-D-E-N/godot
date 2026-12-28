@@ -33,6 +33,7 @@
 #include "core/io/image.h"
 #include "core/io/image_loader.h"
 #include "core/io/resource_saver.h"
+#include "core/string/string_name.h"
 #include "scene/resources/bit_map.h"
 
 String ResourceImporterBitMap::get_importer_name() const {
@@ -73,8 +74,8 @@ void ResourceImporterBitMap::get_import_options(const String &p_path, List<Impor
 }
 
 Error ResourceImporterBitMap::import(ResourceUID::ID p_source_id, const String &p_source_file, const String &p_save_path, const HashMap<StringName, Variant> &p_options, List<String> *r_platform_variants, List<String> *r_gen_files, Variant *r_metadata) {
-	int create_from = p_options["create_from"];
-	float threshold = p_options["threshold"];
+	int create_from = p_options[SNAME("create_from")];
+	float threshold = p_options[SNAME("threshold")];
 	Ref<Image> image;
 	image.instantiate();
 	RETURN_IF_ERROR(ImageLoader::load_image(p_source_file, image));
@@ -86,17 +87,17 @@ Error ResourceImporterBitMap::import(ResourceUID::ID p_source_id, const String &
 	bitmap.instantiate();
 	bitmap->create(Size2(w, h));
 
-	for (int i = 0; i < h; i++) {
-		for (int j = 0; j < w; j++) {
-			bool bit;
-			Color c = image->get_pixel(j, i);
-			if (create_from == 0) { //b&W
-				bit = c.get_v() > threshold;
-			} else {
-				bit = c.a > threshold;
+	if (create_from == 0) {
+		for (int i = 0; i < h; i++) {
+			for (int j = 0; j < w; j++) {
+				bitmap->set_bit(j, i, image->get_pixel(j, i).get_v() > threshold);
 			}
-
-			bitmap->set_bit(j, i, bit);
+		}
+	} else {
+		for (int i = 0; i < h; i++) {
+			for (int j = 0; j < w; j++) {
+				bitmap->set_bit(j, i, image->get_pixel(j, i).a > threshold);
+			}
 		}
 	}
 

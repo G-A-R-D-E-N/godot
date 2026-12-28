@@ -98,10 +98,13 @@ void ParticleProcessMaterialMinMaxPropertyEditor::_range_edit_draw() {
 
 void ParticleProcessMaterialMinMaxPropertyEditor::_range_edit_gui_input(const Ref<InputEvent> &p_event) {
 	Ref<InputEventMouseButton> mb = p_event;
-	Ref<InputEventMouseMotion> mm = p_event;
-
-	// Prevent unnecessary computations.
-	if ((mb.is_null() || mb->get_button_index() != MouseButton::LEFT) && (mm.is_null())) {
+	Ref<InputEventMouseMotion> mm;
+	if (mb.is_null()) {
+		mm = p_event;
+		if (mm.is_null()) {
+			return;
+		}
+	} else if (mb->get_button_index() != MouseButton::LEFT) {
 		return;
 	}
 
@@ -114,9 +117,11 @@ void ParticleProcessMaterialMinMaxPropertyEditor::_range_edit_gui_input(const Re
 
 		if (mb->is_pressed()) {
 			if (mb->is_shift_pressed()) {
+				const double min_val = min_range->get_value();
+				const double max_val = max_range->get_value();
 				drag = Drag::SCALE;
-				drag_from_value = (max_range->get_value() - min_range->get_value()) * 0.5;
-				drag_midpoint = (max_range->get_value() + min_range->get_value()) * 0.5;
+				drag_from_value = (max_val - min_val) * 0.5;
+				drag_midpoint = (max_val + min_val) * 0.5;
 			} else if (hover == Hover::LEFT) {
 				drag = Drag::LEFT;
 				drag_from_value = min_range->get_value();
@@ -135,54 +140,56 @@ void ParticleProcessMaterialMinMaxPropertyEditor::_range_edit_gui_input(const Re
 		if (drag != prev_drag) {
 			range_edit_widget->queue_redraw();
 		}
+		return;
 	}
 
 	float property_length = property_range.y - property_range.x;
-	if (mm.is_valid()) {
-		switch (drag) {
-			case Drag::NONE: {
-				const Hover prev_hover = hover;
-				float left_icon_offset = _get_left_offset() - range_slider_left_icon->get_width() - 1;
+	const Vector2 mouse_pos = mm->get_position();
+	switch (drag) {
+		case Drag::NONE: {
+			const Hover prev_hover = hover;
+			float left_icon_offset = _get_left_offset() - range_slider_left_icon->get_width() - 1;
 
-				if (Rect2(Vector2(left_icon_offset, 0), range_slider_left_icon->get_size()).has_point(mm->get_position())) {
-					hover = Hover::LEFT;
-				} else if (Rect2(Vector2(_get_right_offset(), 0), range_slider_right_icon->get_size()).has_point(mm->get_position())) {
-					hover = Hover::RIGHT;
-				} else if (_get_middle_rect().has_point(mm->get_position())) {
-					hover = Hover::MIDDLE;
-				} else {
-					hover = Hover::NONE;
-				}
+			if (Rect2(Vector2(left_icon_offset, 0), range_slider_left_icon->get_size()).has_point(mouse_pos)) {
+				hover = Hover::LEFT;
+			} else if (Rect2(Vector2(_get_right_offset(), 0), range_slider_right_icon->get_size()).has_point(mouse_pos)) {
+				hover = Hover::RIGHT;
+			} else if (_get_middle_rect().has_point(mouse_pos)) {
+				hover = Hover::MIDDLE;
+			} else {
+				hover = Hover::NONE;
+			}
 
-				if (hover != prev_hover) {
-					range_edit_widget->queue_redraw();
-				}
-			} break;
+			if (hover != prev_hover) {
+				range_edit_widget->queue_redraw();
+			}
+		} break;
 
-			case Drag::LEFT:
-			case Drag::RIGHT: {
-				float new_value = drag_from_value + (mm->get_position().x - drag_origin) / usable_area.x * property_length;
-				if (drag == Drag::LEFT) {
-					new_value = MIN(new_value, max_range->get_value());
-					_set_clamped_values(new_value, max_range->get_value());
-				} else {
-					new_value = MAX(new_value, min_range->get_value());
-					_set_clamped_values(min_range->get_value(), new_value);
-				}
-			} break;
+		case Drag::LEFT:
+		case Drag::RIGHT: {
+			float new_value = drag_from_value + (mouse_pos.x - drag_origin) / usable_area.x * property_length;
+			if (drag == Drag::LEFT) {
+				const double max_val = max_range->get_value();
+				new_value = MIN(new_value, max_val);
+				_set_clamped_values(new_value, max_val);
+			} else {
+				const double min_val = min_range->get_value();
+				new_value = MAX(new_value, min_val);
+				_set_clamped_values(min_val, new_value);
+			}
+		} break;
 
-			case Drag::MIDDLE: {
-				float delta = (mm->get_position().x - drag_origin) / usable_area.x * property_length;
-				float diff = max_range->get_value() - min_range->get_value();
-				delta = CLAMP(drag_from_value + delta, property_range.x, property_range.y - diff) - drag_from_value;
-				_set_clamped_values(drag_from_value + delta, drag_from_value + delta + diff);
-			} break;
+		case Drag::MIDDLE: {
+			float delta = (mouse_pos.x - drag_origin) / usable_area.x * property_length;
+			float diff = max_range->get_value() - min_range->get_value();
+			delta = CLAMP(drag_from_value + delta, property_range.x, property_range.y - diff) - drag_from_value;
+			_set_clamped_values(drag_from_value + delta, drag_from_value + delta + diff);
+		} break;
 
-			case Drag::SCALE: {
-				float delta = (mm->get_position().x - drag_origin) / usable_area.x * property_length + drag_from_value;
-				_set_clamped_values(MIN(drag_midpoint, drag_midpoint - delta), MAX(drag_midpoint, drag_midpoint + delta));
-			} break;
-		}
+		case Drag::SCALE: {
+			float delta = (mouse_pos.x - drag_origin) / usable_area.x * property_length + drag_from_value;
+			_set_clamped_values(MIN(drag_midpoint, drag_midpoint - delta), MAX(drag_midpoint, drag_midpoint + delta));
+		} break;
 	}
 }
 
@@ -211,13 +218,18 @@ float ParticleProcessMaterialMinMaxPropertyEditor::_get_right_offset() const {
 }
 
 Rect2 ParticleProcessMaterialMinMaxPropertyEditor::_get_middle_rect() const {
-	if (Math::is_equal_approx(min_range->get_value(), max_range->get_value())) {
+	const double min_val = min_range->get_value();
+	const double max_val = max_range->get_value();
+	if (Math::is_equal_approx(min_val, max_val)) {
 		return Rect2();
 	}
 
+	const float range_span = property_range.y - property_range.x;
+	const float min_ratio = (min_val - property_range.x) / range_span;
+	const float max_ratio = (max_val - property_range.x) / range_span;
 	return Rect2(
-			Vector2(_get_left_offset() - 1, margin.y),
-			Vector2(usable_area.x * (_get_max_ratio() - _get_min_ratio()) + 1, usable_area.y));
+			Vector2(margin.x + usable_area.x * min_ratio - 1, margin.y),
+			Vector2(usable_area.x * (max_ratio - min_ratio) + 1, usable_area.y));
 }
 
 void ParticleProcessMaterialMinMaxPropertyEditor::_set_clamped_values(float p_min, float p_max) {
@@ -282,8 +294,10 @@ void ParticleProcessMaterialMinMaxPropertyEditor::_update_slider_values() {
 		} break;
 
 		case Mode::MIDPOINT: {
-			min_edit->set_value_no_signal((min_range->get_value() + max_range->get_value()) * 0.5);
-			max_edit->set_value_no_signal((max_range->get_value() - min_range->get_value()) * 0.5);
+			const double min_val = min_range->get_value();
+			const double max_val = max_range->get_value();
+			min_edit->set_value_no_signal((min_val + max_val) * 0.5);
+			max_edit->set_value_no_signal((max_val - min_val) * 0.5);
 
 			max_edit->set_block_signals(true);
 			max_edit->set_max(_get_max_spread());
@@ -314,8 +328,10 @@ void ParticleProcessMaterialMinMaxPropertyEditor::_sync_sliders(float, const Edi
 				max_edit->set_read_only(max_edit->get_max() == 0);
 				max_edit->set_block_signals(false);
 			}
-			min_range->set_value(min_edit->get_value() - max_edit->get_value());
-			max_range->set_value(min_edit->get_value() + max_edit->get_value());
+			const double min_val = min_edit->get_value();
+			const double max_val = max_edit->get_value();
+			min_range->set_value(min_val - max_val);
+			max_range->set_value(min_val + max_val);
 			_sync_property();
 		} break;
 	}
@@ -369,7 +385,8 @@ void ParticleProcessMaterialMinMaxPropertyEditor::setup(float p_min, float p_max
 	property_range = Vector2(p_min, p_max);
 
 	// Initially all Ranges share properties.
-	for (Range *range : Vector<Range *>{ min_range, min_edit, max_range, max_edit }) {
+	Range *ranges[4] = { min_range, min_edit, max_range, max_edit };
+	for (Range *range : ranges) {
 		range->set_min(p_min);
 		range->set_max(p_max);
 		range->set_step(p_step);
@@ -459,9 +476,20 @@ bool EditorInspectorParticleProcessMaterialPlugin::parse_property(Object *p_obje
 	float min = range_hint[0].to_float();
 	float max = range_hint[1].to_float();
 	float step = range_hint[2].to_float();
-	bool allow_less = range_hint.find("or_less", 3) > -1;
-	bool allow_greater = range_hint.find("or_greater", 3) > -1;
-	bool degrees = range_hint.find("degrees", 3) > -1;
+	bool allow_less = false;
+	bool allow_greater = false;
+	bool degrees = false;
+	const int hint_count = range_hint.size();
+	for (int i = 3; i < hint_count; i++) {
+		const String &flag = range_hint[i];
+		if (flag == "or_less") {
+			allow_less = true;
+		} else if (flag == "or_greater") {
+			allow_greater = true;
+		} else if (flag == "degrees") {
+			degrees = true;
+		}
+	}
 
 	ParticleProcessMaterialMinMaxPropertyEditor *ed = memnew(ParticleProcessMaterialMinMaxPropertyEditor);
 	ed->setup(min, max, step, allow_less, allow_greater, degrees);

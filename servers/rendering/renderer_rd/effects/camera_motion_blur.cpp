@@ -144,9 +144,9 @@ RID CameraMotionBlur::process(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_
 
 	const RID linear = material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
 	const RID nearest = material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
-	RD::Uniform u_color(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, { linear, p_color });
-	RD::Uniform u_depth(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 1, { nearest, depth });
-	RD::Uniform u_blurred(RD::UNIFORM_TYPE_IMAGE, 2, { blurred });
+	RD::Uniform u_color(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, linear, p_color);
+	RD::Uniform u_depth(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 1, nearest, depth);
+	RD::Uniform u_blurred(RD::UNIFORM_TYPE_IMAGE, 2, blurred);
 	const RID uniform_set = uniform_set_cache->get_cache(rd_shader, 0, u_color, u_depth, u_blurred);
 	ERR_FAIL_COND_V(uniform_set.is_null(), RID());
 

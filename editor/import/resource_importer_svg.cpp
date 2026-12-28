@@ -76,17 +76,17 @@ void ResourceImporterSVG::get_import_options(const String &p_path, List<ImportOp
 }
 
 Error ResourceImporterSVG::import(ResourceUID::ID p_source_id, const String &p_source_file, const String &p_save_path, const HashMap<StringName, Variant> &p_options, List<String> *r_platform_variants, List<String> *r_gen_files, Variant *r_metadata) {
-	Ref<DPITexture> dpi_tex;
-	dpi_tex.instantiate();
-
 	String source = FileAccess::get_file_as_string(p_source_file);
 	ERR_FAIL_COND_V_MSG(source.is_empty(), ERR_CANT_OPEN, vformat("Cannot open file from path \"%s\".", p_source_file));
 
-	double base_scale = p_options["base_scale"];
-	double saturation = p_options["saturation"];
-	bool fix_alpha_border = p_options["fix_alpha_border"];
-	bool premult_alpha = p_options["premult_alpha"];
-	Dictionary color_map = p_options["color_map"];
+	Ref<DPITexture> dpi_tex;
+	dpi_tex.instantiate();
+
+	double base_scale = p_options[SNAME("base_scale")];
+	double saturation = p_options[SNAME("saturation")];
+	bool fix_alpha_border = p_options[SNAME("fix_alpha_border")];
+	bool premult_alpha = p_options[SNAME("premult_alpha")];
+	Dictionary color_map = p_options[SNAME("color_map")];
 
 	dpi_tex->set_base_scale(base_scale);
 	dpi_tex->set_saturation(saturation);
@@ -98,14 +98,15 @@ Error ResourceImporterSVG::import(ResourceUID::ID p_source_id, const String &p_s
 	ERR_FAIL_COND_V_MSG(dpi_tex->get_rid().is_null(), ERR_CANT_OPEN, vformat("Failed loading SVG, unsupported or invalid SVG data in \"%s\".", p_source_file));
 
 	int flg = 0;
-	if ((bool)p_options["compress"]) {
+	if ((bool)p_options[SNAME("compress")]) {
 		flg |= ResourceSaver::SaverFlags::FLAG_COMPRESS;
 	}
 
-	print_verbose("Saving to: " + p_save_path + ".dpitex");
-	Error err = ResourceSaver::save(dpi_tex, p_save_path + ".dpitex", flg);
+	const String save_file = p_save_path + ".dpitex";
+	print_verbose("Saving to: " + save_file);
+	Error err = ResourceSaver::save(dpi_tex, save_file, flg);
 	ERR_FAIL_COND_V_MSG(err != OK, err, vformat("Cannot save DPI texture to file \"%s.dpitex\".", p_save_path));
-	print_verbose("Done saving to: " + p_save_path + ".dpitex");
+	print_verbose("Done saving to: " + save_file);
 
 	return OK;
 }

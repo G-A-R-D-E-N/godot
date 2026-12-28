@@ -45,8 +45,9 @@ Ref<Resource> ResourceFormatLoaderShaderInclude::load(const String &p_path, cons
 	ERR_FAIL_COND_V_MSG(error, nullptr, "Cannot load shader include: " + p_path);
 
 	String str;
-	if (buffer.size() > 0) {
-		error = str.append_utf8((const char *)buffer.ptr(), buffer.size());
+	const int64_t buffer_size = buffer.size();
+	if (buffer_size > 0) {
+		error = str.append_utf8((const char *)buffer.ptr(), buffer_size);
 		ERR_FAIL_COND_V_MSG(error, nullptr, "Cannot parse shader include: " + p_path);
 	}
 
@@ -92,7 +93,8 @@ Error ResourceFormatSaverShaderInclude::save(const Ref<Resource> &p_resource, co
 	ERR_FAIL_COND_V_MSG(error, error, "Cannot save shader include '" + p_path + "'.");
 
 	file->store_string(source);
-	if (file->get_error() != OK && file->get_error() != ERR_FILE_EOF) {
+	const Error file_err = file->get_error();
+	if (file_err != OK && file_err != ERR_FILE_EOF) {
 		return ERR_CANT_CREATE;
 	}
 

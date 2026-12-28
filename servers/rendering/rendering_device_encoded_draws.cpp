@@ -157,7 +157,10 @@ bool RenderingDevice::encode_fast_draws(const FastDrawItem *p_items, uint32_t p_
 						}
 						bool other_sets = false;
 						for (uint32_t f = changed; f < format_count; f++) {
-							other_sets = other_sets || (f != set_index[0] && f != set_index[1] && (formats[f] != 0 || next_formats[f] != 0));
+							if (f != set_index[0] && f != set_index[1] && (formats[f] != 0 || next_formats[f] != 0)) {
+								other_sets = true;
+								break;
+							}
 						}
 						if (other_sets) {
 							break;
@@ -273,21 +276,23 @@ void RenderingDevice::_set_fast_run_state(const FastDrawItem &p_last, const Fast
 	state.index_array = p_last.index_array;
 	draw_list.validation.vertex_array_size = p_run.vertex_count;
 	draw_list.validation.index_array_count = p_run.index_count;
+	const RenderPipeline *run_pipeline = nullptr;
 	if (p_last.pipeline != state.pipeline) {
-		const RenderPipeline *pipeline = render_pipeline_owner.get_or_null(p_last.pipeline);
-		ERR_FAIL_NULL(pipeline);
+		run_pipeline = render_pipeline_owner.get_or_null(p_last.pipeline);
+		ERR_FAIL_NULL(run_pipeline);
 		state.pipeline = p_last.pipeline;
-		if (state.pipeline_shader != pipeline->shader) {
-			const uint32_t format_count = pipeline->set_formats.size();
+		if (state.pipeline_shader != run_pipeline->shader) {
+			const uint32_t format_count = run_pipeline->set_formats.size();
 			for (uint32_t i = 0; i < format_count; i++) {
-				state.sets[i].pipeline_expected_format = pipeline->set_formats[i];
+				state.sets[i].pipeline_expected_format = run_pipeline->set_formats[i];
 			}
-			state.pipeline_shader = pipeline->shader;
-			state.pipeline_shader_driver_id = pipeline->shader_driver_id;
-			state.pipeline_shader_layout_hash = pipeline->shader_layout_hash;
+			state.pipeline_shader = run_pipeline->shader;
+			state.pipeline_shader_driver_id = run_pipeline->shader_driver_id;
+			state.pipeline_shader_layout_hash = run_pipeline->shader_layout_hash;
 		}
+	} else {
+		run_pipeline = render_pipeline_owner.get_or_null(state.pipeline);
 	}
-	const RenderPipeline *run_pipeline = render_pipeline_owner.get_or_null(state.pipeline);
 	const uint32_t used_sets = run_pipeline ? uint32_t(run_pipeline->set_formats.size()) : 0u;
 	const uint32_t set_index[2] = { p_xforms_set_index, p_material_set_index };
 	const RID set_rids[2] = { p_run.xforms_uniform_set, p_run.material_uniform_set };

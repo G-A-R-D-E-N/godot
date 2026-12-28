@@ -67,11 +67,9 @@ CubemapFilter::CubemapFilter() {
 		};
 
 		glBufferData(GL_ARRAY_BUFFER, sizeof(float) * 6, qv, GL_STATIC_DRAW);
-		glBindBuffer(GL_ARRAY_BUFFER, 0); //unbind
 
 		glGenVertexArrays(1, &screen_triangle_array);
 		glBindVertexArray(screen_triangle_array);
-		glBindBuffer(GL_ARRAY_BUFFER, screen_triangle);
 		glVertexAttribPointer(RSE::ARRAY_VERTEX, 2, GL_FLOAT, GL_FALSE, sizeof(float) * 2, nullptr);
 		glEnableVertexAttribArray(RSE::ARRAY_VERTEX);
 		glBindVertexArray(0);
@@ -141,12 +139,14 @@ void CubemapFilter::filter_radiance(GLuint p_source_cubemap, GLuint p_dest_cubem
 
 	int size = p_source_size >> p_layer;
 	glViewport(0, 0, size, size);
-	glBindVertexArray(screen_triangle_array);
 
 	bool success = cubemap_filter.shader.version_bind_shader(cubemap_filter.shader_version, mode);
 	if (!success) {
+		glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);
 		return;
 	}
+
+	glBindVertexArray(screen_triangle_array);
 
 	if (p_layer > 0) {
 		const uint32_t sample_counts[5] = { 1, ggx_samples / 16, ggx_samples / 8, ggx_samples / 4, ggx_samples };
@@ -158,9 +158,13 @@ void CubemapFilter::filter_radiance(GLuint p_source_cubemap, GLuint p_dest_cubem
 		roughness4 *= roughness4;
 
 		float solid_angle_texel = 4.0 * Math::PI / float(6 * p_source_size * p_source_size);
+		const float inv_solid_angle_texel = 1.0f / solid_angle_texel;
+		const float mip_bias = float(MAX(1, p_layer - 3));
+		const float sample_count_f = float(sample_count);
 
 		LocalVector<float> sample_directions;
-		sample_directions.resize(4 * sample_count);
+		sample_directions.resize_uninitialized(4 * sample_count);
+		float *dir_ptr = sample_directions.ptr();
 
 		uint32_t index = 0;
 		float weight = 0.0;
@@ -173,27 +177,31 @@ void CubemapFilter::filter_radiance(GLuint p_source_cubemap, GLuint p_dest_cubem
 				continue;
 			}
 
-			sample_directions[index * 4] = light_vec.x;
-			sample_directions[index * 4 + 1] = light_vec.y;
-			sample_directions[index * 4 + 2] = light_vec.z;
+			float *dst = dir_ptr + index * 4;
+			dst[0] = light_vec.x;
+			dst[1] = light_vec.y;
+			dst[2] = light_vec.z;
 
 			float D = distribution_GGX(dir.z, roughness4);
-			float pdf = D * dir.z / (4.0 * dir.z) + 0.0001;
+			float pdf = D * 0.25f + 0.0001f;
 
-			float solid_angle_sample = 1.0 / (float(sample_count) * pdf + 0.0001);
+			float solid_angle_sample = 1.0 / (sample_count_f * pdf + 0.0001);
 
-			float mip_level = MAX(0.5 * std::log2(solid_angle_sample / solid_angle_texel) + float(MAX(1, p_layer - 3)), 1.0);
+			float mip_level = MAX(0.5 * std::log2(solid_angle_sample * inv_solid_angle_texel) + mip_bias, 1.0);
 
-			sample_directions[index * 4 + 3] = mip_level;
+			dst[3] = mip_level;
 			weight += light_vec.z;
 			index++;
 		}
 
-		glUniform4fv(cubemap_filter.shader.version_get_uniform(CubemapFilterShaderGLES3::SAMPLE_DIRECTIONS_MIP, cubemap_filter.shader_version, mode), sample_count, sample_directions.ptr());
+		if (index > 0) {
+			glUniform4fv(cubemap_filter.shader.version_get_uniform(CubemapFilterShaderGLES3::SAMPLE_DIRECTIONS_MIP, cubemap_filter.shader_version, mode), index, dir_ptr);
+		}
 		cubemap_filter.shader.version_set_uniform(CubemapFilterShaderGLES3::WEIGHT, weight, cubemap_filter.shader_version, mode);
 		cubemap_filter.shader.version_set_uniform(CubemapFilterShaderGLES3::SAMPLE_COUNT, index, cubemap_filter.shader_version, mode);
 	}
 
+	const GLint face_id_loc = cubemap_filter.shader.version_get_uniform(CubemapFilterShaderGLES3::FACE_ID, cubemap_filter.shader_version, mode);
 	for (int i = 0; i < 6; i++) {
 		glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_CUBE_MAP_POSITIVE_X + i, p_dest_cubemap, p_layer);
 #ifdef DEBUG_ENABLED
@@ -202,7 +210,7 @@ void CubemapFilter::filter_radiance(GLuint p_source_cubemap, GLuint p_dest_cubem
 			WARN_PRINT("Could not bind sky radiance face: " + itos(i) + ", status: " + GLES3::TextureStorage::get_singleton()->get_framebuffer_error(status));
 		}
 #endif
-		cubemap_filter.shader.version_set_uniform(CubemapFilterShaderGLES3::FACE_ID, i, cubemap_filter.shader_version, mode);
+		glUniform1i(face_id_loc, i);
 
 		glDrawArrays(GL_TRIANGLES, 0, 3);
 	}

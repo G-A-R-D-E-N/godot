@@ -51,13 +51,13 @@ void AudioEffectLimiterInstance::process(const AudioFrame *p_src_frames, AudioFr
 		float sign1 = (spl1 < 0.0 ? -1.0 : 1.0);
 		float abs0 = Math::abs(spl0);
 		float abs1 = Math::abs(spl1);
-		float overdb0 = Math::linear_to_db(abs0) - ceildb;
-		float overdb1 = Math::linear_to_db(abs1) - ceildb;
 
 		if (abs0 > scv) {
+			float overdb0 = Math::linear_to_db(abs0) - ceildb;
 			spl0 = sign0 * (scv + Math::db_to_linear(overdb0 * scmult));
 		}
 		if (abs1 > scv) {
+			float overdb1 = Math::linear_to_db(abs1) - ceildb;
 			spl1 = sign1 * (scv + Math::db_to_linear(overdb1 * scmult));
 		}
 

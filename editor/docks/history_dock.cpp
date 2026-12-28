@@ -64,48 +64,51 @@ void HistoryDock::refresh_history() {
 		return;
 	}
 
-	const EditorUndoRedoManager::History &current_scene_history = ur_manager->get_or_create_history(EditorNode::get_editor_data().get_current_edited_scene_history_id());
-	const EditorUndoRedoManager::History &global_history = ur_manager->get_or_create_history(EditorUndoRedoManager::GLOBAL_HISTORY);
+	const EditorUndoRedoManager::History *current_scene_history = include_scene ? &ur_manager->get_or_create_history(EditorNode::get_editor_data().get_current_edited_scene_history_id()) : nullptr;
+	const EditorUndoRedoManager::History *global_history = include_global ? &ur_manager->get_or_create_history(EditorUndoRedoManager::GLOBAL_HISTORY) : nullptr;
 
 	Vector<EditorUndoRedoManager::Action> full_history;
 	{
 		int full_size = 0;
-		if (include_scene) {
-			full_size += current_scene_history.redo_stack.size() + current_scene_history.undo_stack.size();
+		if (current_scene_history) {
+			full_size += current_scene_history->redo_stack.size() + current_scene_history->undo_stack.size();
 		}
-		if (include_global) {
-			full_size += global_history.redo_stack.size() + global_history.undo_stack.size();
+		if (global_history) {
+			full_size += global_history->redo_stack.size() + global_history->undo_stack.size();
 		}
-		full_history.resize(full_size);
+		ERR_FAIL_COND(full_history.resize(full_size) != OK);
 	}
 
+	EditorUndoRedoManager::Action *hist_w = full_history.ptrw();
 	int i = 0;
-	if (include_scene) {
-		for (const EditorUndoRedoManager::Action &E : current_scene_history.redo_stack) {
-			full_history.write[i] = E;
-			i++;
+	if (current_scene_history) {
+		for (const EditorUndoRedoManager::Action &E : current_scene_history->redo_stack) {
+			hist_w[i++] = E;
 		}
-		for (const EditorUndoRedoManager::Action &E : current_scene_history.undo_stack) {
-			full_history.write[i] = E;
-			i++;
+		for (const EditorUndoRedoManager::Action &E : current_scene_history->undo_stack) {
+			hist_w[i++] = E;
 		}
 	}
-	if (include_global) {
-		for (const EditorUndoRedoManager::Action &E : global_history.redo_stack) {
-			full_history.write[i] = E;
-			i++;
+	if (global_history) {
+		for (const EditorUndoRedoManager::Action &E : global_history->redo_stack) {
+			hist_w[i++] = E;
 		}
-		for (const EditorUndoRedoManager::Action &E : global_history.undo_stack) {
-			full_history.write[i] = E;
-			i++;
+		for (const EditorUndoRedoManager::Action &E : global_history->undo_stack) {
+			hist_w[i++] = E;
 		}
 	}
 
 	full_history.sort_custom<SortActionsByTimestamp>();
+	Color accent_color;
+	bool has_accent_color = false;
 	for (const EditorUndoRedoManager::Action &E : full_history) {
 		action_list->add_item(E.action_name);
 		if (E.history_id == EditorUndoRedoManager::GLOBAL_HISTORY) {
-			action_list->set_item_custom_fg_color(-1, get_theme_color(SNAME("accent_color"), EditorStringName(Editor)));
+			if (!has_accent_color) {
+				accent_color = get_theme_color(SNAME("accent_color"), EditorStringName(Editor));
+				has_accent_color = true;
+			}
+			action_list->set_item_custom_fg_color(-1, accent_color);
 		}
 	}
 
@@ -133,43 +136,43 @@ void HistoryDock::refresh_version() {
 		return;
 	}
 
-	const EditorUndoRedoManager::History &current_scene_history = ur_manager->get_or_create_history(EditorNode::get_editor_data().get_current_edited_scene_history_id());
-	const EditorUndoRedoManager::History &global_history = ur_manager->get_or_create_history(EditorUndoRedoManager::GLOBAL_HISTORY);
+	const EditorUndoRedoManager::History *current_scene_history = include_scene ? &ur_manager->get_or_create_history(EditorNode::get_editor_data().get_current_edited_scene_history_id()) : nullptr;
+	const EditorUndoRedoManager::History *global_history = include_global ? &ur_manager->get_or_create_history(EditorUndoRedoManager::GLOBAL_HISTORY) : nullptr;
 	double newest_undo_timestamp = 0;
 
-	if (include_scene && !current_scene_history.undo_stack.is_empty()) {
-		newest_undo_timestamp = current_scene_history.undo_stack.front()->get().timestamp;
+	if (current_scene_history && !current_scene_history->undo_stack.is_empty()) {
+		newest_undo_timestamp = current_scene_history->undo_stack.front()->get().timestamp;
 	}
 
-	if (include_global && !global_history.undo_stack.is_empty()) {
-		double global_undo_timestamp = global_history.undo_stack.front()->get().timestamp;
+	if (global_history && !global_history->undo_stack.is_empty()) {
+		double global_undo_timestamp = global_history->undo_stack.front()->get().timestamp;
 		if (global_undo_timestamp > newest_undo_timestamp) {
 			newest_undo_timestamp = global_undo_timestamp;
 		}
 	}
 
-	if (include_scene) {
+	if (current_scene_history) {
 		int skip = 0;
-		for (const EditorUndoRedoManager::Action &E : current_scene_history.redo_stack) {
+		for (const EditorUndoRedoManager::Action &E : current_scene_history->redo_stack) {
 			if (E.timestamp < newest_undo_timestamp) {
 				skip++;
 			} else {
 				break;
 			}
 		}
-		idx += current_scene_history.redo_stack.size() - skip;
+		idx += current_scene_history->redo_stack.size() - skip;
 	}
 
-	if (include_global) {
+	if (global_history) {
 		int skip = 0;
-		for (const EditorUndoRedoManager::Action &E : global_history.redo_stack) {
+		for (const EditorUndoRedoManager::Action &E : global_history->redo_stack) {
 			if (E.timestamp < newest_undo_timestamp) {
 				skip++;
 			} else {
 				break;
 			}
 		}
-		idx += global_history.redo_stack.size() - skip;
+		idx += global_history->redo_stack.size() - skip;
 	}
 
 	current_version = idx;
@@ -224,7 +227,7 @@ void HistoryDock::seek_history(int p_index) {
 void HistoryDock::_notification(int p_notification) {
 	switch (p_notification) {
 		case NOTIFICATION_READY: {
-			EditorNode::get_singleton()->connect("scene_changed", callable_mp(this, &HistoryDock::on_history_changed));
+			EditorNode::get_singleton()->connect(SNAME("scene_changed"), callable_mp(this, &HistoryDock::on_history_changed));
 		} break;
 
 		case NOTIFICATION_VISIBILITY_CHANGED: {
@@ -242,8 +245,8 @@ HistoryDock::HistoryDock() {
 	set_default_slot(EditorDock::DOCK_SLOT_LEFT_BR);
 
 	ur_manager = EditorUndoRedoManager::get_singleton();
-	ur_manager->connect("history_changed", callable_mp(this, &HistoryDock::on_history_changed));
-	ur_manager->connect("version_changed", callable_mp(this, &HistoryDock::on_version_changed));
+	ur_manager->connect(SNAME("history_changed"), callable_mp(this, &HistoryDock::on_history_changed));
+	ur_manager->connect(SNAME("version_changed"), callable_mp(this, &HistoryDock::on_version_changed));
 
 	VBoxContainer *main_vb = memnew(VBoxContainer);
 	add_child(main_vb);

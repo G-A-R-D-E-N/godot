@@ -66,13 +66,16 @@ void SpringBoneCollisionSphere3D::_bind_methods() {
 
 Vector3 SpringBoneCollisionSphere3D::_collide_sphere(const Vector3 &p_origin, float p_radius, bool p_inside, float p_bone_radius, float p_bone_length, const Vector3 &p_current) {
 	Vector3 diff = p_current - p_origin;
-	float length = diff.length();
+	const real_t len_sq = diff.length_squared();
+	const real_t len = Math::sqrt(len_sq);
+	float length = len;
 	float r = p_inside ? p_radius - p_bone_radius : p_bone_radius + p_radius;
 	float distance = p_inside ? r - length : length - r;
 	if (distance > 0) {
 		return p_current;
 	}
-	return p_origin + diff.normalized() * r;
+	const Vector3 dir = (len_sq > 0 && Math::is_finite(len_sq)) ? diff / len : diff.normalized();
+	return p_origin + dir * r;
 }
 
 Vector3 SpringBoneCollisionSphere3D::_collide(const Transform3D &p_center, float p_bone_radius, float p_bone_length, const Vector3 &p_current) const {

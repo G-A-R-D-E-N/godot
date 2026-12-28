@@ -63,9 +63,7 @@ String OccluderInstance3DGizmoPlugin::get_handle_name(const EditorNode3DGizmo *p
 
 	if (Object::cast_to<SphereOccluder3D>(*o)) {
 		return "Radius";
-	}
-
-	if (Object::cast_to<BoxOccluder3D>(*o) || Object::cast_to<QuadOccluder3D>(*o)) {
+	} else if (Object::cast_to<BoxOccluder3D>(*o) || Object::cast_to<QuadOccluder3D>(*o)) {
 		return "Size";
 	}
 
@@ -80,18 +78,11 @@ Variant OccluderInstance3DGizmoPlugin::get_handle_value(const EditorNode3DGizmo 
 		return Variant();
 	}
 
-	if (Object::cast_to<SphereOccluder3D>(*o)) {
-		Ref<SphereOccluder3D> so = o;
+	if (const SphereOccluder3D *so = Object::cast_to<SphereOccluder3D>(*o)) {
 		return so->get_radius();
-	}
-
-	if (Object::cast_to<BoxOccluder3D>(*o)) {
-		Ref<BoxOccluder3D> bo = o;
+	} else if (const BoxOccluder3D *bo = Object::cast_to<BoxOccluder3D>(*o)) {
 		return bo->get_size();
-	}
-
-	if (Object::cast_to<QuadOccluder3D>(*o)) {
-		Ref<QuadOccluder3D> qo = o;
+	} else if (const QuadOccluder3D *qo = Object::cast_to<QuadOccluder3D>(*o)) {
 		return qo->get_size();
 	}
 
@@ -114,11 +105,11 @@ void OccluderInstance3DGizmoPlugin::set_handle(const EditorNode3DGizmo *p_gizmo,
 
 	Vector3 sg[2] = { gi.xform(ray_from), gi.xform(ray_from + ray_dir * 4096) };
 
-	bool snap_enabled = Node3DEditor::get_singleton()->is_snap_enabled();
-	float snap = Node3DEditor::get_singleton()->get_translate_snap();
+	Node3DEditor *n3e = Node3DEditor::get_singleton();
+	bool snap_enabled = n3e->is_snap_enabled();
+	float snap = snap_enabled ? n3e->get_translate_snap() : 0.0f;
 
-	if (Object::cast_to<SphereOccluder3D>(*o)) {
-		Ref<SphereOccluder3D> so = o;
+	if (SphereOccluder3D *so = Object::cast_to<SphereOccluder3D>(*o)) {
 		Vector3 ra, rb;
 		Geometry3D::get_closest_points_between_segments(Vector3(), Vector3(4096, 0, 0), sg[0], sg[1], ra, rb);
 		float d = ra.x;
@@ -131,12 +122,9 @@ void OccluderInstance3DGizmoPlugin::set_handle(const EditorNode3DGizmo *p_gizmo,
 		}
 
 		so->set_radius(d);
-	}
-
-	if (Object::cast_to<BoxOccluder3D>(*o)) {
+	} else if (BoxOccluder3D *bo = Object::cast_to<BoxOccluder3D>(*o)) {
 		Vector3 axis;
 		axis[p_id] = 1.0;
-		Ref<BoxOccluder3D> bo = o;
 		Vector3 ra, rb;
 		Geometry3D::get_closest_points_between_segments(Vector3(), axis * 4096, sg[0], sg[1], ra, rb);
 		float d = ra[p_id] * 2;
@@ -151,10 +139,7 @@ void OccluderInstance3DGizmoPlugin::set_handle(const EditorNode3DGizmo *p_gizmo,
 		Vector3 he = bo->get_size();
 		he[p_id] = d;
 		bo->set_size(he);
-	}
-
-	if (Object::cast_to<QuadOccluder3D>(*o)) {
-		Ref<QuadOccluder3D> qo = o;
+	} else if (QuadOccluder3D *qo = Object::cast_to<QuadOccluder3D>(*o)) {
 		Plane p = Plane(Vector3(0.0f, 0.0f, 1.0f), 0.0f);
 		Vector3 intersection;
 		if (!p.intersects_segment(sg[0], sg[1], &intersection)) {
@@ -193,8 +178,7 @@ void OccluderInstance3DGizmoPlugin::commit_handle(const EditorNode3DGizmo *p_giz
 		return;
 	}
 
-	if (Object::cast_to<SphereOccluder3D>(*o)) {
-		Ref<SphereOccluder3D> so = o;
+	if (SphereOccluder3D *so = Object::cast_to<SphereOccluder3D>(*o)) {
 		if (p_cancel) {
 			so->set_radius(p_restore);
 			return;
@@ -202,13 +186,10 @@ void OccluderInstance3DGizmoPlugin::commit_handle(const EditorNode3DGizmo *p_giz
 
 		EditorUndoRedoManager *ur = EditorUndoRedoManager::get_singleton();
 		ur->create_action(TTR("Change Sphere Shape Radius"));
-		ur->add_do_method(so.ptr(), "set_radius", so->get_radius());
-		ur->add_undo_method(so.ptr(), "set_radius", p_restore);
+		ur->add_do_method(so, SNAME("set_radius"), so->get_radius());
+		ur->add_undo_method(so, SNAME("set_radius"), p_restore);
 		ur->commit_action();
-	}
-
-	if (Object::cast_to<BoxOccluder3D>(*o)) {
-		Ref<BoxOccluder3D> bo = o;
+	} else if (BoxOccluder3D *bo = Object::cast_to<BoxOccluder3D>(*o)) {
 		if (p_cancel) {
 			bo->set_size(p_restore);
 			return;
@@ -216,13 +197,10 @@ void OccluderInstance3DGizmoPlugin::commit_handle(const EditorNode3DGizmo *p_giz
 
 		EditorUndoRedoManager *ur = EditorUndoRedoManager::get_singleton();
 		ur->create_action(TTR("Change Box Shape Size"));
-		ur->add_do_method(bo.ptr(), "set_size", bo->get_size());
-		ur->add_undo_method(bo.ptr(), "set_size", p_restore);
+		ur->add_do_method(bo, SNAME("set_size"), bo->get_size());
+		ur->add_undo_method(bo, SNAME("set_size"), p_restore);
 		ur->commit_action();
-	}
-
-	if (Object::cast_to<QuadOccluder3D>(*o)) {
-		Ref<QuadOccluder3D> qo = o;
+	} else if (QuadOccluder3D *qo = Object::cast_to<QuadOccluder3D>(*o)) {
 		if (p_cancel) {
 			qo->set_size(p_restore);
 			return;
@@ -230,8 +208,8 @@ void OccluderInstance3DGizmoPlugin::commit_handle(const EditorNode3DGizmo *p_giz
 
 		EditorUndoRedoManager *ur = EditorUndoRedoManager::get_singleton();
 		ur->create_action(TTR("Change Box Shape Size"));
-		ur->add_do_method(qo.ptr(), "set_size", qo->get_size());
-		ur->add_undo_method(qo.ptr(), "set_size", p_restore);
+		ur->add_do_method(qo, SNAME("set_size"), qo->get_size());
+		ur->add_undo_method(qo, SNAME("set_size"), p_restore);
 		ur->commit_action();
 	}
 }
@@ -254,32 +232,18 @@ void OccluderInstance3DGizmoPlugin::redraw(EditorNode3DGizmo *p_gizmo) {
 		p_gizmo->add_collision_segments(lines);
 	}
 
-	Ref<Material> handles_material = get_material("handles");
-	if (Object::cast_to<SphereOccluder3D>(*o)) {
-		Ref<SphereOccluder3D> so = o;
+	if (const SphereOccluder3D *so = Object::cast_to<SphereOccluder3D>(*o)) {
 		float r = so->get_radius();
 		Vector<Vector3> handles = { Vector3(r, 0, 0) };
-		p_gizmo->add_handles(handles, handles_material);
-	}
-
-	if (Object::cast_to<BoxOccluder3D>(*o)) {
-		Ref<BoxOccluder3D> bo = o;
-
-		Vector<Vector3> handles;
-		for (int i = 0; i < 3; i++) {
-			Vector3 ax;
-			ax[i] = bo->get_size()[i] / 2;
-			handles.push_back(ax);
-		}
-
-		p_gizmo->add_handles(handles, handles_material);
-	}
-
-	if (Object::cast_to<QuadOccluder3D>(*o)) {
-		Ref<QuadOccluder3D> qo = o;
+		p_gizmo->add_handles(handles, get_material("handles"));
+	} else if (const BoxOccluder3D *bo = Object::cast_to<BoxOccluder3D>(*o)) {
+		const Vector3 half_size = bo->get_size() / 2;
+		Vector<Vector3> handles = { Vector3(half_size.x, 0, 0), Vector3(0, half_size.y, 0), Vector3(0, 0, half_size.z) };
+		p_gizmo->add_handles(handles, get_material("handles"));
+	} else if (const QuadOccluder3D *qo = Object::cast_to<QuadOccluder3D>(*o)) {
 		Vector2 size = qo->get_size();
 		Vector3 s = Vector3(size.x, size.y, 0.0f) / 2.0f;
 		Vector<Vector3> handles = { Vector3(s.x, 0.0f, 0.0f), Vector3(0.0f, s.y, 0.0f), Vector3(s.x, s.y, 0.0f) };
-		p_gizmo->add_handles(handles, handles_material);
+		p_gizmo->add_handles(handles, get_material("handles"));
 	}
 }

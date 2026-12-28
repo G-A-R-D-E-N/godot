@@ -95,17 +95,11 @@ bool ContainerTypeValidate::_internal_validate_object(const Variant &p_variant, 
 		return true; // All good, no script requested.
 	}
 
-	Script *other_script = object->get_script_instance() != nullptr ? object->get_script_instance()->get_script() : nullptr;
+	ScriptInstance *script_instance = object->get_script_instance();
+	Script *other_script = script_instance != nullptr ? script_instance->get_script() : nullptr;
 
 	// Check base script..
-	if (other_script == nullptr) {
-		if (p_output_errors) {
-			ERR_FAIL_V_MSG(false, vformat("Attempted to %s an object into a %s of incompatible type '%s'.", String(p_operation), String(where), String(script->get_class_name())));
-		} else {
-			return false;
-		}
-	}
-	if (!other_script->inherits_script(script)) {
+	if (other_script == nullptr || !other_script->inherits_script(script)) {
 		if (p_output_errors) {
 			ERR_FAIL_V_MSG(false, vformat("Attempted to %s an object into a %s of incompatible type '%s'.", String(p_operation), String(where), String(script->get_class_name())));
 		} else {

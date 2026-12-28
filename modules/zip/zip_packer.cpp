@@ -70,17 +70,19 @@ int ZIPPacker::get_compression_level() const {
 Error ZIPPacker::start_file(const String &p_path, BitField<FileAccess::UnixPermissionFlags> p_permissions, uint64_t p_modified_time) {
 	ERR_FAIL_COND_V_MSG(fa.is_null(), FAILED, "ZIPPacker must be opened before use.");
 
-	if (!p_path.get_base_dir().is_empty() && !directories.has(p_path.get_base_dir() + "/")) {
-		add_directory(p_path.get_base_dir(), 0755, p_modified_time);
+	const String base_dir = p_path.get_base_dir();
+	if (!base_dir.is_empty() && !directories.has(base_dir + "/")) {
+		add_directory(base_dir, 0755, p_modified_time);
 	}
 
+	Time *time_singleton = Time::get_singleton();
 	uint64_t time = p_modified_time;
 	if (time == 0) {
-		time = Time::get_singleton()->get_unix_time_from_system();
+		time = time_singleton->get_unix_time_from_system();
 	}
-	Dictionary tz = Time::get_singleton()->get_time_zone_from_system();
+	Dictionary tz = time_singleton->get_time_zone_from_system();
 	time += tz["bias"].operator int() * 60;
-	Dictionary dt = Time::get_singleton()->get_datetime_dict_from_unix_time(time);
+	Dictionary dt = time_singleton->get_datetime_dict_from_unix_time(time);
 
 	zip_fileinfo zipfi;
 	zipfi.tmz_date.tm_year = dt["year"];
@@ -136,17 +138,18 @@ Error ZIPPacker::close_file() {
 }
 
 Error ZIPPacker::add_directory(const String &p_path, BitField<FileAccess::UnixPermissionFlags> p_permissions, uint64_t p_modified_time) {
-	String path = p_path.ends_with("/") ? p_path : p_path + "/";
 	ERR_FAIL_COND_V_MSG(fa.is_null(), FAILED, "ZIPPacker must be opened before use.");
+	String path = p_path.ends_with("/") ? p_path : p_path + "/";
 	ERR_FAIL_COND_V_MSG(directories.has(path), ERR_CANT_CREATE, vformat("Directory '%s' already exists.", path));
 
+	Time *time_singleton = Time::get_singleton();
 	uint64_t time = p_modified_time;
 	if (time == 0) {
-		time = Time::get_singleton()->get_unix_time_from_system();
+		time = time_singleton->get_unix_time_from_system();
 	}
-	Dictionary tz = Time::get_singleton()->get_time_zone_from_system();
+	Dictionary tz = time_singleton->get_time_zone_from_system();
 	time += tz["bias"].operator int() * 60;
-	Dictionary dt = Time::get_singleton()->get_datetime_dict_from_unix_time(time);
+	Dictionary dt = time_singleton->get_datetime_dict_from_unix_time(time);
 
 	zip_fileinfo zipfi;
 	zipfi.tmz_date.tm_year = dt["year"];

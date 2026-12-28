@@ -162,6 +162,7 @@ bool VisbufTreeSteps::write_set(const LocalVector<Surface> &p_surfaces, const ui
 	LocalVector<VisbufStepsStep> steps;
 	LocalVector<VisbufStepsPart> parts;
 	LocalVector<Cut> reached;
+	steps.reserve(errors.size());
 	reached.resize(p_surfaces.size());
 	for (const float error : errors) {
 		VisbufStepsStep step = {};
@@ -218,6 +219,10 @@ bool VisbufTreeSteps::write_set(const LocalVector<Surface> &p_surfaces, const ui
 	head.back_bytes = back_end;
 	head.settings_hash = p_settings_hash;
 	memcpy(head.set_hash, p_set_hash, sizeof(head.set_hash));
+	r_front.reserve(uint32_t(front_end));
+	if (back_end > 0u) {
+		r_back.reserve(uint32_t(back_end));
+	}
 	_append(r_front, &head, 1u);
 	for (uint32_t s = 0; s < p_surfaces.size(); s++) {
 		const VisbufCompactGeometry::Packed &data = p_surfaces[s].data;
@@ -299,7 +304,34 @@ bool VisbufTreeSteps::open_front(const uint8_t *p_front, uint64_t p_size, View &
 
 bool VisbufTreeSteps::join_steps(const View &p_view, const uint8_t *p_front, const uint8_t *p_back, uint32_t p_step_count, LocalVector<VisbufCompactGeometry::Packed> &r_surfaces) {
 	r_surfaces.clear();
-	r_surfaces.resize(p_view.head->surface_count);
+	const uint32_t surface_count = p_view.head->surface_count;
+	r_surfaces.resize(surface_count);
+	LocalVector<Cut> totals;
+	totals.resize(surface_count);
+	for (uint32_t i = 0; i < p_step_count; i++) {
+		const VisbufStepsStep &step = p_view.steps[i];
+		for (uint32_t p = step.first_part; p < step.first_part + step.part_count; p++) {
+			const VisbufStepsPart &part = p_view.parts[p];
+			if (part.surface >= surface_count) {
+				return false;
+			}
+			Cut &t = totals[part.surface];
+			if (t.meshlets != part.first_meshlet || t.vertex_words != part.first_vertex_word || t.triangle_words != part.first_triangle_word) {
+				return false;
+			}
+			if (part.meshlet_count > UINT32_MAX - t.meshlets || part.vertex_word_count > UINT32_MAX - t.vertex_words || part.triangle_word_count > UINT32_MAX - t.triangle_words) {
+				return false;
+			}
+			t.meshlets += part.meshlet_count;
+			t.vertex_words += part.vertex_word_count;
+			t.triangle_words += part.triangle_word_count;
+		}
+	}
+	for (uint32_t s = 0; s < surface_count; s++) {
+		r_surfaces[s].meshlets.reserve(totals[s].meshlets);
+		r_surfaces[s].vertex_words.reserve(totals[s].vertex_words);
+		r_surfaces[s].triangle_words.reserve(totals[s].triangle_words);
+	}
 	for (uint32_t i = 0; i < p_step_count; i++) {
 		const VisbufStepsStep &step = p_view.steps[i];
 		for (uint32_t p = step.first_part; p < step.first_part + step.part_count; p++) {
@@ -378,8 +410,14 @@ const char *VisbufTreeSteps::check_set(const View &p_view, const uint8_t *p_fron
 			}
 		}
 	}
+	uint32_t total_meshlets = 0;
+	for (const VisbufCompactGeometry::Packed &data : all) {
+		total_meshlets += data.meshlets.size();
+	}
 	LocalVector<Group> made;
 	LocalVector<Group> replaced;
+	made.reserve(total_meshlets);
+	replaced.reserve(total_meshlets);
 	for (const VisbufCompactGeometry::Packed &data : all) {
 		for (const VisbufCompactMeshletGpu &meshlet : data.meshlets) {
 			if (meshlet.lod_error > 0.0f) {

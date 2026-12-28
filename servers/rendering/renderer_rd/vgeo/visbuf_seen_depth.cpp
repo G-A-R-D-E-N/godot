@@ -82,7 +82,7 @@ void VisbufSeenDepth::_use(const Vector<uint8_t> &p_data) {
 
 void VisbufSeenDepth::record(const RenderDataRD *p_render_data, const Ref<RenderSceneBuffersRD> &p_render_buffers, RID p_pyramid, uint32_t p_mipmaps, RID p_sampler) {
 	const RenderSceneDataRD *scene_data = p_render_data->scene_data;
-	if (GLOBAL_GET_CACHED(int, "rendering/occlusion/last_depth_hides") == 0 || scene_data->view_count != 1 || scene_data->cam_orthogonal || !scene_data->flip_y) {
+	if (scene_data->view_count != 1 || scene_data->cam_orthogonal || !scene_data->flip_y || GLOBAL_GET_CACHED(int, "rendering/occlusion/last_depth_hides") == 0) {
 		return;
 	}
 	const Size2i size = p_render_buffers->get_internal_size();

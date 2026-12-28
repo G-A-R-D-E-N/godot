@@ -31,6 +31,7 @@
 #include "root_motion_editor_plugin.h"
 
 #include "core/object/callable_mp.h"
+#include "core/templates/local_vector.h"
 #include "editor/editor_node.h"
 #include "editor/themes/editor_scale.h"
 #include "scene/3d/skeleton_3d.h"
@@ -69,17 +70,16 @@ void EditorPropertyRootMotion::_node_assign() {
 	{
 		for (const StringName &E : mixer->get_sorted_animation_list()) {
 			Ref<Animation> anim = mixer->get_animation(E);
-			for (int i = 0; i < anim->get_track_count(); i++) {
-				String pathname = anim->track_get_path(i).get_concatenated_names();
-				if (!paths.has(pathname)) {
-					paths.insert(pathname);
-				}
+			const int track_count = anim->get_track_count();
+			for (int i = 0; i < track_count; i++) {
+				paths.insert(anim->track_get_path(i).get_concatenated_names());
 			}
 		}
 	}
 
 	filters->clear();
 	TreeItem *root = filters->create_item();
+	EditorNode *editor_node = EditorNode::get_singleton();
 
 	HashMap<String, TreeItem *> parenthood;
 
@@ -87,37 +87,35 @@ void EditorPropertyRootMotion::_node_assign() {
 		NodePath path = E;
 		TreeItem *ti = nullptr;
 		String accum;
-		for (int i = 0; i < path.get_name_count(); i++) {
+		const int name_count = path.get_name_count();
+		for (int i = 0; i < name_count; i++) {
 			String name = path.get_name(i);
 			if (!accum.is_empty()) {
 				accum += "/";
 			}
 			accum += name;
-			if (!parenthood.has(accum)) {
+			TreeItem **existing = parenthood.getptr(accum);
+			if (!existing) {
 				if (ti) {
 					ti = filters->create_item(ti);
 				} else {
 					ti = filters->create_item(root);
 				}
-				parenthood[accum] = ti;
+				parenthood.insert(accum, ti);
 				ti->set_text(0, name);
 				ti->set_selectable(0, false);
 				ti->set_editable(0, false);
 
-				if (base->has_node(accum)) {
-					Node *node = base->get_node(accum);
-					ti->set_icon(0, EditorNode::get_singleton()->get_object_icon(node));
+				if (Node *node = base->get_node_or_null(NodePath(accum))) {
+					ti->set_icon(0, editor_node->get_object_icon(node));
 				}
 
 			} else {
-				ti = parenthood[accum];
+				ti = *existing;
 			}
 		}
 
-		Node *node = nullptr;
-		if (base->has_node(accum)) {
-			node = base->get_node(accum);
-		}
+		Node *node = base->get_node_or_null(NodePath(accum));
 		if (!node) {
 			continue; //no node, can't edit
 		}
@@ -125,12 +123,18 @@ void EditorPropertyRootMotion::_node_assign() {
 		Skeleton3D *skeleton = Object::cast_to<Skeleton3D>(node);
 		if (skeleton) {
 			HashMap<int, TreeItem *> items;
+			items.reserve(skeleton->get_bone_count() * 2 + 2);
 			items.insert(-1, ti);
 			Ref<Texture> bone_icon = get_editor_theme_icon(SNAME("Bone"));
-			Vector<int> bones_to_process = skeleton->get_parentless_bones();
-			while (bones_to_process.size() > 0) {
-				int current_bone_idx = bones_to_process[0];
-				bones_to_process.erase(current_bone_idx);
+			Vector<int> parentless = skeleton->get_parentless_bones();
+			LocalVector<int> bones_to_process;
+			bones_to_process.reserve(skeleton->get_bone_count());
+			for (int bone_idx : parentless) {
+				bones_to_process.push_back(bone_idx);
+			}
+			const String accum_prefix = accum + ":";
+			for (uint32_t read_idx = 0; read_idx < bones_to_process.size(); read_idx++) {
+				int current_bone_idx = bones_to_process[read_idx];
 
 				Vector<int> current_bone_child_bones = skeleton->get_bone_children(current_bone_idx);
 				int child_bone_size = current_bone_child_bones.size();
@@ -144,10 +148,11 @@ void EditorPropertyRootMotion::_node_assign() {
 				TreeItem *joint_item = filters->create_item(parent_item);
 				items.insert(current_bone_idx, joint_item);
 
-				joint_item->set_text(0, skeleton->get_bone_name(current_bone_idx));
+				const String bone_name = skeleton->get_bone_name(current_bone_idx);
+				joint_item->set_text(0, bone_name);
 				joint_item->set_icon(0, bone_icon);
 				joint_item->set_selectable(0, true);
-				joint_item->set_metadata(0, accum + ":" + skeleton->get_bone_name(current_bone_idx));
+				joint_item->set_metadata(0, accum_prefix + bone_name);
 				joint_item->set_collapsed(true);
 			}
 		}
@@ -164,7 +169,8 @@ void EditorPropertyRootMotion::_node_clear() {
 
 void EditorPropertyRootMotion::update_property() {
 	NodePath p = get_edited_property_value();
-	assign->set_tooltip_text(String(p));
+	const String p_str = String(p);
+	assign->set_tooltip_text(p_str);
 	if (p == NodePath()) {
 		assign->set_button_icon(Ref<Texture2D>());
 		assign->set_text(TTR("Assign..."));
@@ -173,7 +179,7 @@ void EditorPropertyRootMotion::update_property() {
 	}
 
 	assign->set_button_icon(Ref<Texture2D>());
-	assign->set_text(String(p));
+	assign->set_text(p_str);
 }
 
 void EditorPropertyRootMotion::setup(const NodePath &p_base_hint) {
@@ -214,7 +220,7 @@ EditorPropertyRootMotion::EditorPropertyRootMotion() {
 	filters->set_auto_translate_mode(AUTO_TRANSLATE_MODE_DISABLED);
 	filters->set_v_size_flags(SIZE_EXPAND_FILL);
 	filters->set_hide_root(true);
-	filters->connect("item_activated", callable_mp(this, &EditorPropertyRootMotion::_confirmed));
+	filters->connect(SNAME("item_activated"), callable_mp(this, &EditorPropertyRootMotion::_confirmed));
 	//filters->connect("item_edited", this, "_filter_edited");
 }
 
@@ -225,7 +231,7 @@ bool EditorInspectorRootMotionPlugin::can_handle(Object *p_object) {
 }
 
 bool EditorInspectorRootMotionPlugin::parse_property(Object *p_object, const Variant::Type p_type, const String &p_path, const PropertyHint p_hint, const String &p_hint_text, const BitField<PropertyUsageFlags> p_usage, const bool p_wide) {
-	if (p_path == "root_motion_track" && p_object->is_class("AnimationMixer") && p_type == Variant::NODE_PATH) {
+	if (p_type == Variant::NODE_PATH && p_path == "root_motion_track" && p_object->is_class("AnimationMixer")) {
 		EditorPropertyRootMotion *editor = memnew(EditorPropertyRootMotion);
 		add_property_editor(p_path, editor);
 		return true;
