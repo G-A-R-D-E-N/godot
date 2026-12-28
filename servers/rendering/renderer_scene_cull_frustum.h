@@ -113,42 +113,57 @@ struct RendererSceneCullSimdFrustum {
 
 	_ALWAYS_INLINE_ bool in_frustum(const real_t p_bounds[6], uint32_t p_plane_count, bool &r_handled) const {
 #if RSC_USE_SSE2_FRUSTUM
-		const double bsum = Math::abs(p_bounds[0]) + Math::abs(p_bounds[1]) + Math::abs(p_bounds[2]) +
-				Math::abs(p_bounds[3]) + Math::abs(p_bounds[4]) + Math::abs(p_bounds[5]);
-		if (likely(valid && bsum < 1e30)) {
-			r_handled = true;
-			const float cx = float(0.5 * (p_bounds[0] + p_bounds[3]));
-			const float cy = float(0.5 * (p_bounds[1] + p_bounds[4]));
-			const float cz = float(0.5 * (p_bounds[2] + p_bounds[5]));
-			const float ex0 = float(0.5 * (p_bounds[3] - p_bounds[0]));
-			const float ey0 = float(0.5 * (p_bounds[4] - p_bounds[1]));
-			const float ez0 = float(0.5 * (p_bounds[5] - p_bounds[2]));
-			const float ex = ex0 + (Math::abs(cx) + ex0) * 2.0e-6f + 1.0e-4f;
-			const float ey = ey0 + (Math::abs(cy) + ey0) * 2.0e-6f + 1.0e-4f;
-			const float ez = ez0 + (Math::abs(cz) + ez0) * 2.0e-6f + 1.0e-4f;
-			const __m128 vcx = _mm_set1_ps(cx);
-			const __m128 vcy = _mm_set1_ps(cy);
-			const __m128 vcz = _mm_set1_ps(cz);
-			const __m128 vex = _mm_set1_ps(ex);
-			const __m128 vey = _mm_set1_ps(ey);
-			const __m128 vez = _mm_set1_ps(ez);
-			const __m128 zero = _mm_setzero_ps();
+		if (likely(valid)) {
+#ifdef REAL_T_IS_DOUBLE
+			const double bsum = Math::abs(p_bounds[0]) + Math::abs(p_bounds[1]) + Math::abs(p_bounds[2]) +
+					Math::abs(p_bounds[3]) + Math::abs(p_bounds[4]) + Math::abs(p_bounds[5]);
+			if (likely(bsum < 1e30)) {
+				r_handled = true;
+				const float cx = float(0.5 * (p_bounds[0] + p_bounds[3]));
+				const float cy = float(0.5 * (p_bounds[1] + p_bounds[4]));
+				const float cz = float(0.5 * (p_bounds[2] + p_bounds[5]));
+				const float ex0 = float(0.5 * (p_bounds[3] - p_bounds[0]));
+				const float ey0 = float(0.5 * (p_bounds[4] - p_bounds[1]));
+				const float ez0 = float(0.5 * (p_bounds[5] - p_bounds[2]));
+#else
+			const float bsum = Math::abs(p_bounds[0]) + Math::abs(p_bounds[1]) + Math::abs(p_bounds[2]) +
+					Math::abs(p_bounds[3]) + Math::abs(p_bounds[4]) + Math::abs(p_bounds[5]);
+			if (likely(bsum < 1e30f)) {
+				r_handled = true;
+				const float cx = 0.5f * (p_bounds[0] + p_bounds[3]);
+				const float cy = 0.5f * (p_bounds[1] + p_bounds[4]);
+				const float cz = 0.5f * (p_bounds[2] + p_bounds[5]);
+				const float ex0 = 0.5f * (p_bounds[3] - p_bounds[0]);
+				const float ey0 = 0.5f * (p_bounds[4] - p_bounds[1]);
+				const float ez0 = 0.5f * (p_bounds[5] - p_bounds[2]);
+#endif
+				const float ex = ex0 + (Math::abs(cx) + ex0) * 2.0e-6f + 1.0e-4f;
+				const float ey = ey0 + (Math::abs(cy) + ey0) * 2.0e-6f + 1.0e-4f;
+				const float ez = ez0 + (Math::abs(cz) + ez0) * 2.0e-6f + 1.0e-4f;
+				const __m128 vcx = _mm_set1_ps(cx);
+				const __m128 vcy = _mm_set1_ps(cy);
+				const __m128 vcz = _mm_set1_ps(cz);
+				const __m128 vex = _mm_set1_ps(ex);
+				const __m128 vey = _mm_set1_ps(ey);
+				const __m128 vez = _mm_set1_ps(ez);
+				const __m128 zero = _mm_setzero_ps();
 
-			__m128 dot0 = _mm_add_ps(_mm_add_ps(_mm_mul_ps(_mm_load_ps(nx), vcx), _mm_mul_ps(_mm_load_ps(ny), vcy)), _mm_mul_ps(_mm_load_ps(nz), vcz));
-			__m128 rad0 = _mm_add_ps(_mm_add_ps(_mm_mul_ps(_mm_load_ps(anx), vex), _mm_mul_ps(_mm_load_ps(any), vey)), _mm_mul_ps(_mm_load_ps(anz), vez));
-			__m128 dist0 = _mm_sub_ps(_mm_sub_ps(_mm_sub_ps(dot0, rad0), _mm_load_ps(d)), _mm_load_ps(eps));
-			if (_mm_movemask_ps(_mm_cmpge_ps(dist0, zero)) != 0) {
-				return false;
-			}
-			if (p_plane_count > 4) {
-				__m128 dot1 = _mm_add_ps(_mm_add_ps(_mm_mul_ps(_mm_load_ps(nx + 4), vcx), _mm_mul_ps(_mm_load_ps(ny + 4), vcy)), _mm_mul_ps(_mm_load_ps(nz + 4), vcz));
-				__m128 rad1 = _mm_add_ps(_mm_add_ps(_mm_mul_ps(_mm_load_ps(anx + 4), vex), _mm_mul_ps(_mm_load_ps(any + 4), vey)), _mm_mul_ps(_mm_load_ps(anz + 4), vez));
-				__m128 dist1 = _mm_sub_ps(_mm_sub_ps(_mm_sub_ps(dot1, rad1), _mm_load_ps(d + 4)), _mm_load_ps(eps + 4));
-				if (_mm_movemask_ps(_mm_cmpge_ps(dist1, zero)) != 0) {
+				__m128 dot0 = _mm_add_ps(_mm_add_ps(_mm_mul_ps(_mm_load_ps(nx), vcx), _mm_mul_ps(_mm_load_ps(ny), vcy)), _mm_mul_ps(_mm_load_ps(nz), vcz));
+				__m128 rad0 = _mm_add_ps(_mm_add_ps(_mm_mul_ps(_mm_load_ps(anx), vex), _mm_mul_ps(_mm_load_ps(any), vey)), _mm_mul_ps(_mm_load_ps(anz), vez));
+				__m128 dist0 = _mm_sub_ps(_mm_sub_ps(_mm_sub_ps(dot0, rad0), _mm_load_ps(d)), _mm_load_ps(eps));
+				if (_mm_movemask_ps(_mm_cmpge_ps(dist0, zero)) != 0) {
 					return false;
 				}
+				if (p_plane_count > 4) {
+					__m128 dot1 = _mm_add_ps(_mm_add_ps(_mm_mul_ps(_mm_load_ps(nx + 4), vcx), _mm_mul_ps(_mm_load_ps(ny + 4), vcy)), _mm_mul_ps(_mm_load_ps(nz + 4), vcz));
+					__m128 rad1 = _mm_add_ps(_mm_add_ps(_mm_mul_ps(_mm_load_ps(anx + 4), vex), _mm_mul_ps(_mm_load_ps(any + 4), vey)), _mm_mul_ps(_mm_load_ps(anz + 4), vez));
+					__m128 dist1 = _mm_sub_ps(_mm_sub_ps(_mm_sub_ps(dot1, rad1), _mm_load_ps(d + 4)), _mm_load_ps(eps + 4));
+					if (_mm_movemask_ps(_mm_cmpge_ps(dist1, zero)) != 0) {
+						return false;
+					}
+				}
+				return true;
 			}
-			return true;
 		}
 #endif
 		r_handled = false;

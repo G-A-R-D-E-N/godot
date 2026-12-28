@@ -316,8 +316,9 @@ private:
 			uint32_t previous_buffer = 0;
 			uint64_t last_change = 0;
 
+			static constexpr uint32_t INLINE_VERSION_COUNT = 8;
 			std::atomic<uint32_t> inline_version_count{ 0 };
-			Mesh::Surface::Version inline_versions[Mesh::Surface::INLINE_VERSION_COUNT];
+			Mesh::Surface::Version inline_versions[INLINE_VERSION_COUNT];
 			Mesh::Surface::Version *versions = nullptr;
 			uint32_t version_count = 0;
 
@@ -333,7 +334,7 @@ private:
 					vertex_buffer[i] = p_other.vertex_buffer[i];
 					uniform_set[i] = p_other.uniform_set[i];
 				}
-				for (uint32_t i = 0; i < Mesh::Surface::INLINE_VERSION_COUNT; i++) {
+				for (uint32_t i = 0; i < INLINE_VERSION_COUNT; i++) {
 					inline_versions[i] = p_other.inline_versions[i];
 				}
 			}
@@ -349,7 +350,7 @@ private:
 				previous_buffer = p_other.previous_buffer;
 				last_change = p_other.last_change;
 				inline_version_count.store(p_other.inline_version_count.load(std::memory_order_relaxed), std::memory_order_relaxed);
-				for (uint32_t i = 0; i < Mesh::Surface::INLINE_VERSION_COUNT; i++) {
+				for (uint32_t i = 0; i < INLINE_VERSION_COUNT; i++) {
 					inline_versions[i] = p_other.inline_versions[i];
 				}
 				versions = p_other.versions;
@@ -853,6 +854,32 @@ public:
 		}
 
 		_mesh_instance_surface_get_vertex_arrays_and_format_slow(s, mis, { p_input_mask, p_input_motion_vectors, p_point_size_emulated, current_buffer, previous_buffer }, r_vertex_array_rd, r_vertex_format);
+	}
+
+	_FORCE_INLINE_ bool mesh_instance_surface_try_get_vertex_arrays_and_format(RID p_mesh_instance, uint64_t p_surface_index, uint64_t p_input_mask, bool p_input_motion_vectors, bool p_point_size_emulated, uint64_t p_frame_number, RID &r_vertex_array_rd, RD::VertexFormatID &r_vertex_format) const {
+		const MeshInstance *mi = mesh_instance_owner.get_or_null(p_mesh_instance);
+		if (!mi || p_surface_index >= mi->surfaces.size()) {
+			return false;
+		}
+
+		const MeshInstance::Surface *mis = &mi->surfaces[p_surface_index];
+		const uint32_t current_buffer = mis->current_buffer;
+		const uint32_t previous_buffer = p_input_motion_vectors && (p_frame_number == mis->last_change) ? mis->previous_buffer : current_buffer;
+
+		const uint32_t inline_count = mis->inline_version_count.load(std::memory_order_acquire);
+		for (uint32_t i = 0; i < inline_count; i++) {
+			const Mesh::Surface::Version &v = mis->inline_versions[i];
+			if (v.input_mask == p_input_mask && v.input_motion_vectors == p_input_motion_vectors && v.point_size_emulated == p_point_size_emulated && v.current_buffer == current_buffer && v.previous_buffer == previous_buffer) {
+				if (unlikely(v.vertex_array.is_null())) {
+					return false;
+				}
+				r_vertex_format = v.vertex_format;
+				r_vertex_array_rd = v.vertex_array;
+				return true;
+			}
+		}
+
+		return false;
 	}
 
 	_FORCE_INLINE_ RID mesh_get_default_rd_buffer(DefaultRDBuffer p_buffer) {

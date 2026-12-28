@@ -39,6 +39,7 @@
 #include "core/templates/local_vector.h"
 #include "servers/rendering/renderer_rd/forward_clustered/scene_shader_forward_clustered.h"
 #include "servers/rendering/renderer_rd/forward_mobile/scene_shader_forward_mobile.h"
+#include "servers/rendering/renderer_rd/shader_rd.h"
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
 #include "servers/rendering/storage/variant_converters.h"
 
@@ -2239,7 +2240,14 @@ void MaterialStorage::shader_initialize(RID p_rid, bool p_embedded) {
 
 bool MaterialStorage::shader_has_unfinished_pipelines(RID p_shader) const {
 	const Shader *shader = shader_owner.get_or_null(p_shader);
-	return shader && shader->data && shader->data->has_unfinished_pipelines();
+	if (!shader || !shader->data) {
+		return false;
+	}
+	if (shader->data->has_unfinished_pipelines()) {
+		return true;
+	}
+	Pair<ShaderRD *, RID> native = shader->data->get_native_shader_and_version();
+	return native.first != nullptr && native.second.is_valid() && native.first->version_has_unfinished_compilation(native.second);
 }
 
 void MaterialStorage::shader_free(RID p_rid) {
@@ -2528,7 +2536,7 @@ void MaterialStorage::_material_uniform_set_erased(void *p_material) {
 			// if a texture is deleted, so re-create it.
 			MaterialStorage::get_singleton()->_material_queue_update(material, false, true);
 		}
-		material->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_MATERIAL);
+		material->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_MATERIAL_UNIFORM_SET);
 	}
 }
 
@@ -2578,7 +2586,7 @@ void MaterialStorage::_update_queued_materials() {
 
 		if (uniforms_changed) {
 			//some implementations such as 3D renderer cache the material uniform set, so update is required
-			material->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_MATERIAL);
+			material->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_MATERIAL_UNIFORM_SET);
 		}
 	}
 }

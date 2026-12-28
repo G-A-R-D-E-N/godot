@@ -723,7 +723,7 @@ public:
 	static void drop_live_submissions();
 	static void release_placements(Placements &r_placements);
 	static bool try_submit_surface(Placements &r_placements, const Transform3D &p_xform, RID p_multimesh, uint32_t p_meshlet_offset, uint32_t p_meshlet_count, float p_tree_error, uint32_t p_material_id, bool p_double_sided, bool p_alpha_clip, float p_fade_alpha, uint32_t p_instance_row = 0, uint32_t p_bin = 0);
-	static bool has_fine_step(Placements *r_used, const Transform3D &p_xform, RID p_multimesh, const AABB &p_box, float p_scale, uint32_t p_meshlet_offset, float p_tree_error, bool p_accepts_missing_room = true);
+	static bool has_fine_step(Placements *r_used, const Transform3D &p_xform, RID p_multimesh, const AABB &p_box, float p_scale, uint32_t p_meshlet_offset, float p_tree_error, bool p_accepts_missing_room = true, bool p_already_kept = false);
 	static void change_kept_clusters(uint32_t p_old_offset, uint32_t p_offset, uint32_t p_count, float p_tree_error);
 	static uint32_t get_pending_batch_count() { return singleton ? singleton->pending_batches.size() : 0u; }
 	static bool keep_batches(KeptBatches &r_kept, uint32_t p_first_pending);

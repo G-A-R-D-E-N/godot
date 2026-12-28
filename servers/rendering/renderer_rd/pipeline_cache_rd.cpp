@@ -131,6 +131,22 @@ bool PipelineCacheRD::order_render_pipeline(RD::FramebufferFormatID p_framebuffe
 	return false;
 }
 
+bool PipelineCacheRD::has_unfinished_orders() const {
+	spin_lock.lock();
+	WorkerThreadPool *pool = WorkerThreadPool::get_singleton();
+	bool unfinished = false;
+	if (pool != nullptr) {
+		for (uint32_t i = 0; i < orders.size(); i++) {
+			if (orders[i]->task != WorkerThreadPool::INVALID_TASK_ID && !pool->is_task_completed(orders[i]->task)) {
+				unfinished = true;
+				break;
+			}
+		}
+	}
+	spin_lock.unlock();
+	return unfinished;
+}
+
 void PipelineCacheRD::_clear() {
 	while (!orders.is_empty()) {
 		_finish_order(orders.size() - 1);

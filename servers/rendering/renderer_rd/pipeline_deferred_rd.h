@@ -135,6 +135,11 @@ public:
 		return task == WorkerThreadPool::INVALID_TASK_ID && waiting == nullptr && pipeline.is_null();
 	}
 
+	bool has_unfinished_task() const {
+		WorkerThreadPool *pool = WorkerThreadPool::get_singleton();
+		return task != WorkerThreadPool::INVALID_TASK_ID && pool != nullptr && !pool->is_task_completed(task);
+	}
+
 	RID get_rid() {
 		_wait();
 		_make_waiting();

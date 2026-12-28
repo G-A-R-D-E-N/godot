@@ -678,7 +678,8 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 				vertex_format = prev_vertex_format;
 			} else {
 				const bool read_only_va = p_params->read_only_vertex_cache || (prepared_list_active_workers.load(std::memory_order_acquire) > 0);
-				const auto va_res = RendererForwardClusteredFastPath::resolve_cached_va<RD::VertexFormatID>(mesh_storage, surf, { mesh_surface, input_mask, (p_pass_mode == PASS_MODE_COLOR) ? 1u : 0u, pipeline_motion_vectors, emulate_point_size }, read_only_va);
+				const uint32_t va_slot = (p_pass_mode == PASS_MODE_COLOR) ? 1u : ((shadow_pass || p_pass_mode == PASS_MODE_DEPTH) ? 2u : 0u);
+				const auto va_res = RendererForwardClusteredFastPath::resolve_cached_va<RD::VertexFormatID>(mesh_storage, surf, { mesh_surface, input_mask, va_slot, pipeline_motion_vectors, emulate_point_size }, read_only_va);
 				vertex_array_rd = va_res.vertex_array_rd;
 				vertex_format = va_res.vertex_format;
 				prev_mesh_surface = mesh_surface;
@@ -1489,11 +1490,18 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 			if (p_inst->lightmap_sh && p_inst->lightmap_instance.is_null()) {
 				return true;
 			}
-			if (!visbuf_live || !p_inst->mesh_instance.is_null()) {
+			if (!visbuf_live || debug_overdraw || !p_inst->mesh_instance.is_null() || (p_inst->base_flags & INSTANCE_DATA_FLAG_PARTICLES)) {
 				return false;
 			}
+			if (needs_motion && track_dynamic && p_inst->transform_status == GeometryInstanceForwardClustered::TransformStatus::MOVED) {
+				return false;
+			}
+			const uint32_t vb_skip_flags = VB_SKIP | (needs_motion ? own_motion_flags : 0u);
 			for (const GeometryInstanceSurfaceDataCache *surf = p_inst->surface_caches; surf; surf = surf->next) {
-				if (!(surf->flags & VB_SKIP) && !(keeps_clusters && surf->in_cluster_list) && _can_try_clusters(surf)) {
+				uint32_t vb_off = 0;
+				uint32_t vb_cnt = 0;
+				float vb_err = 0.0f;
+				if ((surf->flags & (GeometryInstanceSurfaceDataCache::FLAG_PASS_DEPTH | GeometryInstanceSurfaceDataCache::FLAG_PASS_OPAQUE)) && (surf->flags & vb_skip_flags) == 0 && !(keeps_clusters && surf->in_cluster_list) && _can_try_clusters(surf) && mesh_storage->mesh_surface_get_visbuf_meshlets(surf->surface, vb_off, vb_cnt, vb_err)) {
 					return true;
 				}
 			}
@@ -6776,6 +6784,18 @@ void RenderForwardClustered::_geometry_instance_dependency_changed(Dependency::D
 		case Dependency::DEPENDENCY_CHANGED_SKELETON_DATA: {
 			static_cast<RenderGeometryInstance *>(p_tracker->userdata)->_mark_dirty();
 			static_cast<GeometryInstanceForwardClustered *>(p_tracker->userdata)->data->dirty_dependencies = true;
+		} break;
+		case Dependency::DEPENDENCY_CHANGED_MATERIAL_UNIFORM_SET: {
+			GeometryInstanceForwardClustered *ginstance = static_cast<GeometryInstanceForwardClustered *>(p_tracker->userdata);
+			for (GeometryInstanceSurfaceDataCache *surf = ginstance->surface_caches; surf; surf = surf->next) {
+				if (surf->material) {
+					const RID uniform_set = surf->material->uniform_set;
+					surf->material_uniform_set = uniform_set;
+					if (!(surf->flags & GeometryInstanceSurfaceDataCache::FLAG_USES_SHARED_SHADOW_MATERIAL)) {
+						surf->material_uniform_set_shadow = uniform_set;
+					}
+				}
+			}
 		} break;
 		case Dependency::DEPENDENCY_CHANGED_MULTIMESH_VISIBLE_INSTANCES: {
 			GeometryInstanceForwardClustered *ginstance = static_cast<GeometryInstanceForwardClustered *>(p_tracker->userdata);

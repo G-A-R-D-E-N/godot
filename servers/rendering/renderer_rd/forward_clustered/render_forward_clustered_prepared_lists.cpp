@@ -46,7 +46,7 @@ _FORCE_INLINE_ bool RenderForwardClustered::_prepare_element(const PreparedList 
 	const bool color = params.pass_mode == PASS_MODE_COLOR;
 	const bool shadow_material = params.pass_mode == PASS_MODE_DEPTH;
 
-	if (owner->mesh_instance.is_valid() || (surf->flags & GeometryInstanceSurfaceDataCache::FLAG_USES_PARTICLE_TRAILS)) {
+	if (surf->flags & GeometryInstanceSurfaceDataCache::FLAG_USES_PARTICLE_TRAILS) {
 		return false;
 	}
 	if (owner->base_flags & (INSTANCE_DATA_FLAG_PARTICLES | INSTANCE_DATA_FLAG_MULTIMESH_INDIRECT)) {
@@ -108,17 +108,32 @@ _FORCE_INLINE_ bool RenderForwardClustered::_prepare_element(const PreparedList 
 	}
 
 	const uint64_t input_mask = shader->get_known_vertex_input_mask(key.version, key.color_pass_flags);
-	const uint8_t vertex_flags = (key.color_pass_flags & SceneShaderForwardClustered::PIPELINE_COLOR_PASS_FLAG_MOTION_VECTORS) ? 1u : 0u;
-	const GeometryInstanceSurfaceDataCache::FastVertexCache &vertices = surf->fast_va[color ? 1 : 0];
-	void *mesh_surface = shadow_material ? surf->surface_shadow : surf->surface;
-	if (input_mask == 0 || vertices.surface != mesh_surface || vertices.input_mask != input_mask || vertices.flags != vertex_flags) {
+	if (input_mask == 0) {
 		return false;
+	}
+	const bool motion_vectors = (key.color_pass_flags & SceneShaderForwardClustered::PIPELINE_COLOR_PASS_FLAG_MOTION_VECTORS) != 0;
+	RendererRD::MeshStorage *mesh_storage = RendererRD::MeshStorage::get_singleton();
+	void *mesh_surface = shadow_material ? surf->surface_shadow : surf->surface;
+	RID vertex_array_rd;
+	RD::VertexFormatID vertex_format = -1;
+	if (owner->mesh_instance.is_valid()) {
+		if (!mesh_storage->mesh_instance_surface_try_get_vertex_arrays_and_format(owner->mesh_instance, surf->surface_index, input_mask, motion_vectors, false, p_list.frame_number, vertex_array_rd, vertex_format)) {
+			return false;
+		}
+	} else {
+		const uint8_t vertex_flags = motion_vectors ? 1u : 0u;
+		const GeometryInstanceSurfaceDataCache::FastVertexCache &vertices = surf->fast_va[color ? 1 : (shadow_material ? 2 : 0)];
+		if (vertices.surface != mesh_surface || vertices.input_mask != input_mask || vertices.flags != vertex_flags) {
+			return false;
+		}
+		vertex_array_rd = vertices.vertex_array_rd;
+		vertex_format = vertices.vertex_format;
 	}
 
 	const bool mirror = params.reverse_cull ? !owner->mirror : owner->mirror;
 	const RD::PolygonCullMode cull_mode = shader->get_cull_mode_from_cull_variant(mirror ? SceneShaderForwardClustered::ShaderData::CULL_VARIANT_REVERSED : SceneShaderForwardClustered::ShaderData::CULL_VARIANT_NORMAL);
-	if (!r_last.matches(shader, r_last_shader, 0, key.primitive_type, cull_mode, vertices.vertex_format, key.color_pass_flags, specialization)) {
-		key.vertex_format_id = vertices.vertex_format;
+	if (!r_last.matches(shader, r_last_shader, 0, key.primitive_type, cull_mode, vertex_format, key.color_pass_flags, specialization)) {
+		key.vertex_format_id = vertex_format;
 		key.shader_specialization = specialization;
 		key.cull_mode = cull_mode;
 		const RID *pipeline = p_list.pipelines.getptr({ shader->pipeline_generation, key.hash() });
@@ -127,13 +142,13 @@ _FORCE_INLINE_ bool RenderForwardClustered::_prepare_element(const PreparedList 
 		}
 		r_last_shader = shader;
 		r_last_pipeline = *pipeline;
-		r_last.record(0, key.primitive_type, cull_mode, vertices.vertex_format, key.color_pass_flags, specialization);
+		r_last.record(0, key.primitive_type, cull_mode, vertex_format, key.color_pass_flags, specialization);
 	}
 
 	r_uses_time = r_uses_time || shader->uses_time;
-	r_item.vertex_array = vertices.vertex_array_rd;
-	r_item.index_array = likely(info.lod_index == 0) ? RendererForwardClusteredFastPath::get_lod0_index_array(RendererRD::MeshStorage::get_singleton(), surf, shadow_material) : RendererRD::MeshStorage::get_singleton()->mesh_surface_get_index_array(mesh_surface, info.lod_index);
-	if (unlikely(r_item.index_array.is_null()) && !RendererRD::MeshStorage::get_singleton()->mesh_surface_has_buffers(mesh_surface)) {
+	r_item.vertex_array = vertex_array_rd;
+	r_item.index_array = likely(info.lod_index == 0) ? RendererForwardClusteredFastPath::get_lod0_index_array(mesh_storage, surf, shadow_material) : mesh_storage->mesh_surface_get_index_array(mesh_surface, info.lod_index);
+	if (unlikely(r_item.index_array.is_null()) && !mesh_storage->mesh_surface_has_buffers(mesh_surface)) {
 		return false;
 	}
 	r_item.pipeline = r_last_pipeline;
@@ -258,6 +273,7 @@ void RenderForwardClustered::_start_prepared_lists() {
 		list.params = list.last_params;
 		list.multimesh_motion_vectors = mesh_storage->has_any_multimesh_motion_vectors();
 		list.indirect_generation = mesh_storage->get_indirect_draw_generation();
+		list.frame_number = RSG::rasterizer->get_frame_number();
 		list.emulate_point_size = scene_shader.emulate_point_size;
 		list.instance_count_changes = instance_count_changes;
 		list.multimesh_offset_changes = mesh_storage->get_multimesh_offset_changes();

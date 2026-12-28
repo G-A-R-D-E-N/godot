@@ -479,7 +479,7 @@ void MeshStorage::_mesh_instance_surface_get_vertex_arrays_and_format_slow(Mesh:
 		return;
 	}
 
-	if (inline_count < Mesh::Surface::INLINE_VERSION_COUNT) {
+	if (inline_count < MeshInstance::Surface::INLINE_VERSION_COUNT) {
 		_mesh_surface_generate_version_for_input_mask(mis->inline_versions[inline_count], s, p_key.input_mask, p_key.input_motion_vectors, p_key.point_size_emulated, mis, p_key.current_buffer, p_key.previous_buffer);
 		r_vertex_format = mis->inline_versions[inline_count].vertex_format;
 		r_vertex_array_rd = mis->inline_versions[inline_count].vertex_array;

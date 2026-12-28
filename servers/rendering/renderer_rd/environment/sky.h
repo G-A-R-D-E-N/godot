@@ -149,6 +149,14 @@ private:
 		virtual Pair<ShaderRD *, RID> get_native_shader_and_version() const;
 
 		SkyShaderData() {}
+		virtual bool has_unfinished_pipelines() const override {
+			for (const PipelineCacheRD &pipeline : pipelines) {
+				if (pipeline.has_unfinished_orders()) {
+					return true;
+				}
+			}
+			return false;
+		}
 		virtual ~SkyShaderData();
 	};
 

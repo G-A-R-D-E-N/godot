@@ -280,6 +280,7 @@ public:
 		enum Flags : uint32_t {
 			FLAG_BASE_TYPE_MASK = 0x0F,
 			FLAG_IN_CLUSTER_LIST = (1 << 4),
+			FLAG_VISIBILITY_RANGE_END_ONLY = (1 << 5),
 			FLAG_CAST_SHADOWS = (1 << 8),
 			FLAG_CAST_SHADOWS_ONLY = (1 << 9),
 			FLAG_REDRAW_IF_VISIBLE = (1 << 10),
@@ -1229,6 +1230,7 @@ public:
 
 	RendererSceneRender::RenderShadowData render_shadow_data[MAX_UPDATE_SHADOWS];
 	uint32_t max_shadows_used = 0;
+	HashMap<RID, uint32_t> positional_shadow_cursors;
 
 	RendererSceneRender::RenderSDFGIData render_sdfgi_data[SDFGI_MAX_CASCADES * SDFGI_MAX_REGIONS_PER_CASCADE];
 	RendererSceneRender::RenderSDFGIUpdateData sdfgi_update_data;

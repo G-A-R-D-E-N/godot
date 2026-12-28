@@ -36,7 +36,7 @@
 #include "servers/rendering/rendering_device.h"
 
 class PipelineCacheRD {
-	SpinLock spin_lock;
+	mutable SpinLock spin_lock;
 
 	RID shader;
 
@@ -107,6 +107,7 @@ public:
 	}
 
 	bool order_render_pipeline(RD::FramebufferFormatID p_framebuffer_format_id, uint32_t p_render_pass = 0);
+	bool has_unfinished_orders() const;
 
 	_FORCE_INLINE_ uint64_t get_vertex_input_mask() {
 		ERR_FAIL_COND_V(shader.is_null(), 0);

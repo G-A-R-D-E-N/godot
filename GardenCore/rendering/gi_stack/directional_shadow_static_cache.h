@@ -736,6 +736,8 @@ struct StaticShadowInvalidationLog {
 
 	uint64_t version = 1;
 	uint64_t pending_version = 0;
+	uint64_t latest_change_version[4] = {};
+	uint64_t latest_cascade_change_version[8][4] = {};
 	mutable uint32_t active_spread_id = 0;
 	Entry ring[RING_SIZE];
 	SpinLock concurrent_lock;
@@ -749,6 +751,10 @@ struct StaticShadowInvalidationLog {
 	void invalidate_all() {
 		version++;
 		pending_version = 0;
+		latest_change_version[3] = version;
+		for (int c = 0; c < 8; c++) {
+			latest_cascade_change_version[c][3] = version;
+		}
 		ring[version & (RING_SIZE - 1)] = { version, AABB(), 0xFF, true, false, false };
 	}
 
@@ -770,6 +776,13 @@ struct StaticShadowInvalidationLog {
 		version++;
 		pending_version = version;
 		ring[version & (RING_SIZE - 1)] = { version, p_aabb, p_cascade_mask, false, p_insert_only, p_range_end };
+		const uint32_t change_idx = p_range_end ? (p_insert_only ? 1u : 2u) : (p_insert_only ? 0u : 3u);
+		latest_change_version[change_idx] = version;
+		for (uint32_t mask = p_cascade_mask, c = 0; mask != 0; mask >>= 1, c++) {
+			if (mask & 1u) {
+				latest_cascade_change_version[c][change_idx] = version;
+			}
+		}
 	}
 
 	void seal_frame() {
@@ -780,11 +793,17 @@ struct StaticShadowInvalidationLog {
 		if (p_cached_version == version) {
 			return CHANGE_NONE;
 		}
-		if (version < p_cached_version || (version - p_cached_version) > RING_SIZE) {
+		if (p_cached_version == 0 || version < p_cached_version || (version - p_cached_version) > RING_SIZE) {
 			return CHANGE_OTHER;
 		}
+		const uint64_t *latest = (p_cascade_idx >= 0 && p_cascade_idx < 8) ? latest_cascade_change_version[p_cascade_idx] : latest_change_version;
+		const uint64_t max_v = MAX(MAX(latest[0], latest[1]), MAX(latest[2], latest[3]));
+		if (max_v <= p_cached_version) {
+			return CHANGE_NONE;
+		}
+		uint64_t scan_end = MIN(version, max_v);
 		uint32_t change = CHANGE_NONE;
-		for (uint64_t v = p_cached_version + 1; v <= version; v++) {
+		for (uint64_t v = p_cached_version + 1; v <= scan_end; v++) {
 			const Entry &e = ring[v & (RING_SIZE - 1)];
 			if (e.version != v || e.full) {
 				return CHANGE_OTHER;
@@ -798,18 +817,49 @@ struct StaticShadowInvalidationLog {
 				if (p_first_is_enough || entry_change == CHANGE_OTHER) {
 					return change;
 				}
+				uint64_t next_end = 0;
+				if ((change & CHANGE_INSERTS) == 0 && latest[0] > v) {
+					next_end = MAX(next_end, latest[0]);
+				}
+				if ((change & CHANGE_RANGE_ENTERED) == 0 && latest[1] > v) {
+					next_end = MAX(next_end, latest[1]);
+				}
+				if ((change & CHANGE_RANGE_LEFT) == 0 && latest[2] > v) {
+					next_end = MAX(next_end, latest[2]);
+				}
+				if ((change & CHANGE_OTHER) == 0 && latest[3] > v) {
+					next_end = MAX(next_end, latest[3]);
+				}
+				if (next_end == 0) {
+					return change;
+				}
+				scan_end = MIN(scan_end, next_end);
 			}
 		}
 		return change;
 	}
 
 	void mark_changes(uint64_t p_cached_version, int p_cascade_idx, DirectionalCascadeCache &r_cc) const {
-		if (version < p_cached_version || (version - p_cached_version) > RING_SIZE) {
+		if (p_cached_version == version) {
+			return;
+		}
+		if (p_cached_version == 0 || version < p_cached_version || (version - p_cached_version) > RING_SIZE) {
 			r_cc.changed_tiles = UINT64_MAX;
 			r_cc.append_waits = true;
 			return;
 		}
-		for (uint64_t v = p_cached_version + 1; v <= version; v++) {
+		const uint64_t *latest = (p_cascade_idx >= 0 && p_cascade_idx < 8) ? latest_cascade_change_version[p_cascade_idx] : latest_change_version;
+		const uint64_t max_non_insert_v = MAX(latest[2], latest[3]);
+		const uint64_t max_v = MAX(MAX(latest[0], latest[1]), max_non_insert_v);
+		if (max_v <= p_cached_version) {
+			return;
+		}
+		const uint64_t scan_end = MIN(version, max_v);
+		const uint64_t tile_scan_end = MIN(version, max_non_insert_v);
+		for (uint64_t v = p_cached_version + 1; v <= scan_end; v++) {
+			if (r_cc.append_waits && (r_cc.changed_tiles == UINT64_MAX || v > tile_scan_end)) {
+				return;
+			}
 			const Entry &e = ring[v & (RING_SIZE - 1)];
 			if (e.version != v || e.full) {
 				r_cc.changed_tiles = UINT64_MAX;
@@ -820,9 +870,14 @@ struct StaticShadowInvalidationLog {
 				continue;
 			}
 			if (!e.insert_only) {
-				r_cc.changed_tiles |= r_cc.get_tiles(e.aabb);
+				const uint64_t tiles = r_cc.get_tiles(e.aabb);
+				if (tiles != 0) {
+					r_cc.changed_tiles |= tiles;
+					r_cc.append_waits = true;
+				}
+			} else if (!r_cc.append_waits && r_cc.intersects_world_aabb(e.aabb)) {
+				r_cc.append_waits = true;
 			}
-			r_cc.append_waits = r_cc.append_waits || r_cc.intersects_world_aabb(e.aabb);
 		}
 	}
 
@@ -1567,14 +1622,16 @@ struct DirectionalShadowLightCacheSession {
 
 	template <typename CascadeT>
 	bool take_hit_with_parts(DirectionalCascadeCache &r_cc, const DirectionalCascadeHitQuery &p_q, uint32_t p_change, CascadeT &r_cascade) const {
-		const uint32_t interval_ms = StaticShadowInvalidationLog::redraw_interval_ms(p_change, added_interval_ms, range_end_interval_ms);
-		const uint64_t now = interval_ms > 0 ? OS::get_singleton()->get_ticks_msec() : 0;
-		if (p_change != StaticShadowInvalidationLog::CHANGE_NONE && r_cc.append_cooldown_frames == 0 && (interval_ms == 0 || now - spread->last_redraw_msec[p_q.split_idx & 7] >= interval_ms)) {
-			invalidation->mark_changes(r_cc.scenario_static_version, p_q.split_idx, r_cc);
-			r_cc.scenario_static_version = scenario_version;
-			r_cc.append_cooldown_frames = 8;
-			if (interval_ms > 0) {
-				spread->last_redraw_msec[p_q.split_idx & 7] = now;
+		if (p_change != StaticShadowInvalidationLog::CHANGE_NONE && r_cc.append_cooldown_frames == 0) {
+			const uint32_t interval_ms = StaticShadowInvalidationLog::redraw_interval_ms(p_change, added_interval_ms, range_end_interval_ms);
+			const uint64_t now = interval_ms > 0 ? OS::get_singleton()->get_ticks_msec() : 0;
+			if (interval_ms == 0 || now - spread->last_redraw_msec[p_q.split_idx & 7] >= interval_ms) {
+				invalidation->mark_changes(r_cc.scenario_static_version, p_q.split_idx, r_cc);
+				r_cc.scenario_static_version = scenario_version;
+				r_cc.append_cooldown_frames = 8;
+				if (interval_ms > 0) {
+					spread->last_redraw_msec[p_q.split_idx & 7] = now;
+				}
 			}
 		}
 		take_hit(r_cc, p_q, r_cascade);
@@ -1604,7 +1661,8 @@ struct DirectionalShadowLightCacheSession {
 		}
 		DirectionalCascadeCache &cc = caches[p_q.split_idx];
 		uint32_t change = StaticShadowInvalidationLog::CHANGE_NONE;
-		if (cc.valid && cc.scenario_static_version != scenario_version) {
+		const bool skip_cooldown_scan = tiles_per_frame > 0 && cc.append_cooldown_frames > 0;
+		if (cc.valid && !skip_cooldown_scan && cc.scenario_static_version != scenario_version) {
 			change = invalidation->change_since(cc.scenario_static_version, cc, p_q.split_idx, !append_inserts && tiles_per_frame == 0 && added_interval_ms == 0 && range_end_interval_ms < 0);
 			if (change == StaticShadowInvalidationLog::CHANGE_NONE) {
 				cc.scenario_static_version = scenario_version;

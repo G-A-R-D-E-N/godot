@@ -739,6 +739,7 @@ private:
 		uint32_t element_count = 0;
 		uint32_t chunk_count = 0;
 		uint32_t indirect_generation = 0;
+		uint64_t frame_number = 0;
 		bool multimesh_motion_vectors = false;
 		bool emulate_point_size = false;
 		bool encode = false;
@@ -874,7 +875,7 @@ private:
 			RD::VertexFormatID vertex_format = -1;
 			uint8_t flags = 0;
 		};
-		mutable FastVertexCache fast_va[2];
+		mutable FastVertexCache fast_va[3];
 
 		RID index_array_lod0;
 		RID index_array_shadow_lod0;

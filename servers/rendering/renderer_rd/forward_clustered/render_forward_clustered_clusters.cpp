@@ -338,6 +338,7 @@ uint32_t RenderForwardClustered::_get_cluster_bin(const GeometryInstanceSurfaceD
 
 void RenderForwardClustered::_use_cluster_bin(uint32_t p_bin) {
 	ClusterDraw::Bin &bin = cluster_draw.bins[p_bin];
+	bin.uniform_set = bin.material->uniform_set;
 #ifdef MODULE_TEXTURE_STREAMING_ENABLED
 	if (bin.has_feedback) {
 		bin.feedback_index = TextureStreaming::get_singleton()->has_feedback_buffer() ? bin.material->material_feedback_number : UINT32_MAX;
@@ -370,6 +371,11 @@ void RenderForwardClustered::_use_kept_bins() {
 		ClusterDraw::Bin &bin = cluster_draw.bins[i];
 		if (bin.kept_surfaces > 0) {
 			bin.is_submitted = false;
+			if (unlikely(bin.has_feedback != bin.material->material_feedback_rid.is_valid())) {
+				bin.is_renumbered = true;
+				to_leave += bin.kept_surfaces;
+				continue;
+			}
 			RendererRD::VisbufPass::set_bin(i);
 			_use_cluster_bin(i);
 			bin.is_renumbered = bin.feedback_index != UINT32_MAX && bin.feedback_index != bin.kept_feedback_index;
