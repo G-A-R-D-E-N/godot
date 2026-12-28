@@ -4694,7 +4694,7 @@ RDD::FramebufferID RenderingDeviceDriverVulkan::swap_chain_acquire_framebuffer(C
 	swap_chain->command_queues_acquired_semaphores.push_back(semaphore_index);
 
 	int32_t hook_result = 0;
-	if (VulkanUpscaleHooksRegistry::try_acquire_next_image(vk_device, uint64_t(swap_chain->vk_swapchain), UINT64_MAX, uint64_t(semaphore), uint64_t(VK_NULL_HANDLE), &swap_chain->image_index, &hook_result)) {
+	if (VulkanUpscaleHooksRegistry::try_acquire_next_image(vk_device, uint64_t(swap_chain->vk_swapchain), UINT64_MAX, uint64_t(semaphore), uint64_t(0), &swap_chain->image_index, &hook_result)) {
 		err = static_cast<VkResult>(hook_result);
 	} else {
 		err = device_functions.AcquireNextImageKHR(vk_device, swap_chain->vk_swapchain, UINT64_MAX, semaphore, VK_NULL_HANDLE, &swap_chain->image_index);
