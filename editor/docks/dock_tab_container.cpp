@@ -52,7 +52,7 @@ void EditorDockDragHint::drop_data(const Point2 &p_point, const Variant &p_data)
 		if (mouse_margin_index == -1) {
 			dock_manager->_move_dock(dock_manager->_get_dock_tab_dragged(), dock_container, drop_tabbar->get_tab_count());
 		} else {
-			DockTabContainer *target_container = EditorDockManager::get_singleton()->get_dock_container(mouse_margin_target_slot);
+			DockTabContainer *target_container = dock_manager->get_dock_container(mouse_margin_target_slot);
 			dock_manager->_move_dock(dock_manager->_get_dock_tab_dragged(), target_container, target_container->get_tab_count());
 		}
 	}
@@ -100,8 +100,9 @@ void EditorDockDragHint::gui_input(const Ref<InputEvent> &p_event) {
 			if (mouse_margin_target_slot == -1) {
 				new_margin_index = -1;
 			} else {
-				EditorDock *dragged_dock = EditorDockManager::get_singleton()->_get_dock_tab_dragged();
-				DockTabContainer *target_container = EditorDockManager::get_singleton()->get_dock_container(mouse_margin_target_slot);
+				EditorDockManager *dock_manager = EditorDockManager::get_singleton();
+				EditorDock *dragged_dock = dock_manager->_get_dock_tab_dragged();
+				DockTabContainer *target_container = dock_manager->get_dock_container(mouse_margin_target_slot);
 				if (!(dragged_dock->get_available_layouts() & target_container->layout)) {
 					new_margin_index = -1;
 				}
@@ -222,7 +223,8 @@ void DockTabContainer::_tab_rmb_clicked(int p_tab_idx) {
 
 	// Right click context menu.
 	dock_context_popup->set_dock(hovered_dock);
-	dock_context_popup->set_position(get_tab_bar()->get_screen_position() + get_tab_bar()->get_local_mouse_position());
+	TabBar *tb = get_tab_bar();
+	dock_context_popup->set_position(tb->get_screen_position() + tb->get_local_mouse_position());
 	dock_context_popup->popup();
 }
 
@@ -272,9 +274,10 @@ int DockTabContainer::get_margin_drop_slot(int p_margin) const {
 }
 
 void DockTabContainer::save_docks_to_config(Ref<ConfigFile> p_layout, const String &p_section) {
+	const int tab_count = get_tab_count();
 	PackedStringArray names;
-	names.reserve_exact(get_tab_count());
-	for (int i = 0; i < get_tab_count(); i++) {
+	names.reserve_exact(tab_count);
+	for (int i = 0; i < tab_count; i++) {
 		const String name = get_dock(i)->get_effective_layout_key();
 		names.append(name);
 	}
@@ -326,7 +329,8 @@ EditorDock *DockTabContainer::get_dock(int p_idx) const {
 }
 
 EditorDock *DockTabContainer::get_dock_by_name(const String &p_name) const {
-	for (int i = 0; i < get_tab_count(); i++) {
+	const int tab_count = get_tab_count();
+	for (int i = 0; i < tab_count; i++) {
 		EditorDock *dock = get_dock(i);
 		ERR_CONTINUE(!dock);
 		if (dock->get_display_title() == p_name) {
@@ -365,9 +369,10 @@ DockTabContainer::DockTabContainer(int p_slot) {
 	drag_hint->hide();
 	EditorNode::get_singleton()->get_gui_base()->add_child(drag_hint);
 
-	get_tab_bar()->set_switch_on_release(true);
-	get_tab_bar()->connect("tab_rmb_clicked", callable_mp(this, &DockTabContainer::_tab_rmb_clicked));
-	get_tab_bar()->connect("tab_clicked", callable_mp(this, &DockTabContainer::_tab_clicked).unbind(1));
+	TabBar *tb = get_tab_bar();
+	tb->set_switch_on_release(true);
+	tb->connect("tab_rmb_clicked", callable_mp(this, &DockTabContainer::_tab_rmb_clicked));
+	tb->connect("tab_clicked", callable_mp(this, &DockTabContainer::_tab_clicked).unbind(1));
 }
 
 Rect2 SideDockTabContainer::get_floating_dock_rect(EditorDock *p_dock) {

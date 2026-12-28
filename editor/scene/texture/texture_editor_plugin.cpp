@@ -134,16 +134,20 @@ void TexturePreview::_draw_outline() {
 }
 
 void TexturePreview::_update_texture_display_ratio() {
-	if (texture_display->get_texture().is_valid()) {
-		centering_container->set_ratio(texture_display->get_texture()->get_size().aspect());
+	const Ref<Texture2D> tex = texture_display->get_texture();
+	if (tex.is_valid()) {
+		centering_container->set_ratio(tex->get_size().aspect());
 	}
 }
 
 static Image::Format get_texture_2d_format(const Ref<Texture2D> &p_texture) {
 #ifdef RD_ENABLED
 	const Ref<Texture2DRD> rd_texture = p_texture;
-	if (rd_texture.is_valid() && RD::get_singleton() && RD::get_singleton()->texture_is_valid(rd_texture->get_texture_rd_rid())) {
-		return rd_texture->get_image()->get_format();
+	if (rd_texture.is_valid()) {
+		RD *rd = RD::get_singleton();
+		if (rd && rd->texture_is_valid(rd_texture->get_texture_rd_rid())) {
+			return rd_texture->get_image()->get_format();
+		}
 	}
 #endif
 
@@ -170,7 +174,8 @@ static int get_texture_mipmaps_count(const Ref<Texture2D> &p_texture) {
 	} else {
 #ifdef RD_ENABLED
 		if (rd_texture.is_valid()) {
-			if (RD::get_singleton() && RD::get_singleton()->texture_is_valid(rd_texture->get_texture_rd_rid())) {
+			RD *rd = RD::get_singleton();
+			if (rd && rd->texture_is_valid(rd_texture->get_texture_rd_rid())) {
 				return -1;
 			}
 			image = p_texture->get_image();
@@ -252,8 +257,9 @@ void TexturePreview::_update_metadata_label_text() {
 }
 
 void TexturePreview::_toggle_metadata_label() {
-	metadata_label->set_visible(!metadata_label->is_visible());
-	metadata_toggle->set_modulate(Color(1, 1, 1, metadata_label->is_visible() ? 0.8 : 0.4));
+	const bool new_visible = !metadata_label->is_visible();
+	metadata_label->set_visible(new_visible);
+	metadata_toggle->set_modulate(Color(1, 1, 1, new_visible ? 0.8 : 0.4));
 }
 
 void TexturePreview::on_selected_channels_changed() {

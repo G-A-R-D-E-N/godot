@@ -53,7 +53,7 @@ SnapshotDataObject::SnapshotDataObject(SceneDebuggerObject &p_obj, GameStateSnap
 	bool is_resource = ClassDB::is_parent_class(type_name, "Resource");
 
 	for (const SceneDebuggerObject::SceneDebuggerProperty &prop : p_obj.properties) {
-		PropertyInfo pinfo = prop.first;
+		const PropertyInfo &pinfo = prop.first;
 		Variant pvalue = prop.second;
 
 		if (is_node && pinfo.name == "name") {
@@ -85,15 +85,18 @@ SnapshotDataObject::SnapshotDataObject(SceneDebuggerObject &p_obj, GameStateSnap
 					resource_cache.hits++;
 				}
 			}
-			if (!resource_cache.cache.has(path)) {
-				if (ResourceLoader::exists(path)) {
-					resource_cache.cache[path] = ResourceLoader::load(path);
-				}
-				resource_cache.misses++;
-			} else {
+			if (Ref<Resource> *cached = resource_cache.cache.getptr(path)) {
 				resource_cache.hits++;
+				pvalue = *cached;
+			} else {
+				Ref<Resource> loaded;
+				if (ResourceLoader::exists(path)) {
+					loaded = ResourceLoader::load(path);
+				}
+				resource_cache.cache[path] = loaded;
+				resource_cache.misses++;
+				pvalue = loaded;
 			}
-			pvalue = resource_cache.cache[path];
 
 			if (pinfo.hint_string == "Script") {
 				if (get_script() != pvalue) {
@@ -236,7 +239,6 @@ HashSet<ObjectID> SnapshotDataObject::get_unique_inbound_references() {
 }
 
 void GameStateSnapshot::_get_outbound_references(Variant &p_var, HashMap<String, ObjectID> &r_ret_val, const String &p_current_path) {
-	String path_divider = p_current_path.size() > 0 ? "/" : ""; // Make sure we don't start with a /.
 	switch (p_var.get_type()) {
 		case Variant::Type::INT:
 		case Variant::Type::OBJECT: { // Means ObjectID.
@@ -250,19 +252,22 @@ void GameStateSnapshot::_get_outbound_references(Variant &p_var, HashMap<String,
 		case Variant::Type::DICTIONARY: {
 			Dictionary dict = (Dictionary)p_var;
 			LocalVector<Variant> keys = dict.get_key_list();
+			const String path_prefix = p_current_path.is_empty() ? String() : p_current_path + "/";
 			for (Variant &k : keys) {
 				// The dictionary key _could be_ an object. If it is, we name the key property with the same name as the value, but with _key appended to it.
-				_get_outbound_references(k, r_ret_val, p_current_path + path_divider + (String)k + "_key");
+				const String base_path = path_prefix + (String)k;
+				_get_outbound_references(k, r_ret_val, base_path + "_key");
 				Variant v = dict.get(k, Variant());
-				_get_outbound_references(v, r_ret_val, p_current_path + path_divider + (String)k);
+				_get_outbound_references(v, r_ret_val, base_path);
 			}
 			break;
 		}
 		case Variant::Type::ARRAY: {
 			Array arr = (Array)p_var;
+			const String path_prefix = p_current_path.is_empty() ? String() : p_current_path + "/";
 			int i = 0;
 			for (Variant &v : arr) {
-				_get_outbound_references(v, r_ret_val, p_current_path + path_divider + itos(i));
+				_get_outbound_references(v, r_ret_val, path_prefix + itos(i));
 				i++;
 			}
 			break;
@@ -286,17 +291,20 @@ void GameStateSnapshot::_get_rc_cycles(
 	}
 
 	// Go through each of our children and try traversing them.
-	for (const KeyValue<String, ObjectID> &next_child : p_obj->outbound_references) {
-		SnapshotDataObject *next_obj = p_obj->snapshot->objects[next_child.value];
-		String next_name = next_obj == p_source_obj ? "self" : next_obj->get_name();
-		String current_name = p_obj == p_source_obj ? "self" : p_obj->get_name();
-		String child_path = current_name + "[\"" + next_child.key + U"\"] → " + next_name;
-		if (p_current_path != "") {
-			child_path = p_current_path + "\n" + child_path;
-		}
+	if (p_obj->outbound_references.is_empty()) {
+		return;
+	}
 
-		SnapshotDataObject *next = objects[next_child.value];
+	const String current_name = p_obj == p_source_obj ? "self" : p_obj->get_name();
+	const String path_prefix = p_current_path.is_empty() ? String() : p_current_path + "\n";
+
+	for (const KeyValue<String, ObjectID> &next_child : p_obj->outbound_references) {
+		SnapshotDataObject *const *next_ptr = objects.getptr(next_child.value);
+		SnapshotDataObject *next = next_ptr ? *next_ptr : nullptr;
 		if (next != nullptr && next->is_class(RefCounted::get_class_static()) && !next->is_class("WeakRef") && !p_traversed_objs.has(next)) {
+			const String next_name = next == p_source_obj ? "self" : next->get_name();
+			const String child_path = path_prefix + current_name + "[\"" + next_child.key + U"\"] → " + next_name;
+
 			HashSet<SnapshotDataObject *> traversed_copy(p_traversed_objs);
 			if (p_obj != p_source_obj) {
 				traversed_copy.insert(p_obj);
@@ -308,22 +316,18 @@ void GameStateSnapshot::_get_rc_cycles(
 
 void GameStateSnapshot::recompute_references() {
 	for (const KeyValue<ObjectID, SnapshotDataObject *> &obj : objects) {
-		Dictionary values;
+		HashMap<String, ObjectID> refs;
 		for (const KeyValue<StringName, Variant> &kv : obj.value->prop_values) {
-			// Should only ever be one entry in this context.
-			values[kv.key] = kv.value;
+			Variant val = kv.value;
+			_get_outbound_references(val, refs, String(kv.key));
 		}
 
-		Variant values_variant(values);
-		HashMap<String, ObjectID> refs;
-		_get_outbound_references(values_variant, refs);
+		obj.value->outbound_references = std::move(refs);
 
-		obj.value->outbound_references = refs;
-
-		for (const KeyValue<String, ObjectID> &kv : refs) {
+		for (const KeyValue<String, ObjectID> &kv : obj.value->outbound_references) {
 			// Get the guy we are pointing to, and indicate the name of _our_ property that is pointing to them.
-			if (objects.has(kv.value)) {
-				objects[kv.value]->inbound_references[kv.key] = obj.key;
+			if (SnapshotDataObject **target = objects.getptr(kv.value)) {
+				(*target)->inbound_references[kv.key] = obj.key;
 			}
 		}
 	}
@@ -336,8 +340,9 @@ void GameStateSnapshot::recompute_references() {
 
 		_get_rc_cycles(obj.value, obj.value, HashSet<SnapshotDataObject *>(), cycles, "");
 		Array cycles_array;
-		for (const String &cycle : cycles) {
-			cycles_array.push_back(cycle);
+		ERR_CONTINUE(cycles_array.resize(cycles.size()) != OK);
+		for (uint32_t i = 0; i < cycles.size(); i++) {
+			cycles_array[i] = cycles[i];
 		}
 		obj.value->extra_debug_data["ref_cycles"] = cycles_array;
 	}
@@ -370,8 +375,9 @@ Ref<GameStateSnapshot> GameStateSnapshot::create_ref(const String &p_snapshot_na
 			continue;
 		}
 
-		snapshot->objects[obj.id] = memnew(SnapshotDataObject(obj, snapshot.ptr(), resource_cache));
-		snapshot->objects[obj.id]->extra_debug_data = (Dictionary)snapshot_data[i + 3];
+		SnapshotDataObject *sdo = memnew(SnapshotDataObject(obj, snapshot.ptr(), resource_cache));
+		sdo->extra_debug_data = (Dictionary)snapshot_data[i + 3];
+		snapshot->objects[obj.id] = sdo;
 	}
 
 	snapshot->recompute_references();

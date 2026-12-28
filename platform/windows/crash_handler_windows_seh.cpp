@@ -83,9 +83,9 @@ public:
 		if (*sym->Name == '\0') {
 			return "<couldn't map PC to fn name>";
 		}
-		std::vector<char> und_name(max_name_len);
-		UnDecorateSymbolName(sym->Name, &und_name[0], max_name_len, UNDNAME_COMPLETE);
-		return std::string(&und_name[0], strlen(&und_name[0]));
+		char und_name[max_name_len] = {};
+		UnDecorateSymbolName(sym->Name, und_name, max_name_len, UNDNAME_COMPLETE);
+		return std::string(und_name, strlen(und_name));
 	}
 };
 
@@ -123,11 +123,12 @@ DWORD CrashHandlerException(EXCEPTION_POINTERS *ep) {
 	DWORD cbNeeded;
 	std::vector<HMODULE> module_handles(1);
 
-	if (OS::get_singleton() == nullptr || OS::get_singleton()->is_disable_crash_handler() || IsDebuggerPresent()) {
+	OS *os = OS::get_singleton();
+	if (os == nullptr || os->is_disable_crash_handler() || IsDebuggerPresent()) {
 		return EXCEPTION_CONTINUE_SEARCH;
 	}
 
-	if (OS::get_singleton()->is_crash_handler_silent()) {
+	if (os->is_crash_handler_silent()) {
 		std::_Exit(0);
 	}
 
@@ -137,8 +138,8 @@ DWORD CrashHandlerException(EXCEPTION_POINTERS *ep) {
 	}
 
 	// Tell MainLoop about the crash. This can be handled by users too in Node.
-	if (OS::get_singleton()->get_main_loop()) {
-		OS::get_singleton()->get_main_loop()->notification(MainLoop::NOTIFICATION_CRASH);
+	if (MainLoop *ml = os->get_main_loop()) {
+		ml->notification(MainLoop::NOTIFICATION_CRASH);
 	}
 
 	print_error("\n================================================================");
@@ -161,6 +162,7 @@ DWORD CrashHandlerException(EXCEPTION_POINTERS *ep) {
 	EnumProcessModules(process, &module_handles[0], module_handles.size() * sizeof(HMODULE), &cbNeeded);
 	module_handles.resize(cbNeeded / sizeof(HMODULE));
 	EnumProcessModules(process, &module_handles[0], module_handles.size() * sizeof(HMODULE), &cbNeeded);
+	modules.reserve(module_handles.size());
 	std::transform(module_handles.begin(), module_handles.end(), std::back_inserter(modules), get_mod_info(process));
 	void *base = modules[0].base_address;
 
@@ -217,7 +219,7 @@ DWORD CrashHandlerException(EXCEPTION_POINTERS *ep) {
 					offset = mod_info.BaseOfImage;
 					if (offset != (uint64_t)base) {
 						if (mod_info.ImageName[0] != 0) {
-							mod_name = String((const char *)mod_info.ImageName).to_lower().get_file();
+							mod_name = String((const char *)mod_info.ImageName).get_file().to_lower();
 						} else if (mod_info.ModuleName[0] != 0) {
 							mod_name = String((const char *)mod_info.ModuleName).to_lower();
 						} else {

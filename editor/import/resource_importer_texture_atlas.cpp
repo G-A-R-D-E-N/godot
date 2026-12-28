@@ -141,10 +141,6 @@ static void _plot_triangle(Vector2i *p_vertices, const Vector2i &p_offset, bool 
 		if (yi >= 0) {
 			for (int xi = (xf > 0 ? int(xf) : 0); xi < (xt <= src_width ? xt : src_width); xi++) {
 				int px = xi, py = yi;
-				int sx = px, sy = py;
-				sx = CLAMP(sx, 0, src_width - 1);
-				sy = CLAMP(sy, 0, src_height - 1);
-				Color color = p_src_image->get_pixel(sx, sy);
 				if (p_transposed) {
 					SWAP(px, py);
 				}
@@ -158,15 +154,14 @@ static void _plot_triangle(Vector2i *p_vertices, const Vector2i &p_offset, bool 
 				if (py < 0 || py >= height) {
 					continue;
 				}
+				int sx = CLAMP(xi, 0, src_width - 1);
+				int sy = CLAMP(yi, 0, src_height - 1);
+				Color color = p_src_image->get_pixel(sx, sy);
 				p_image->set_pixel(px, py, color);
 			}
 
 			for (int xi = (xf < src_width ? int(xf) : src_width - 1); xi >= (xt > 0 ? xt : 0); xi--) {
 				int px = xi, py = yi;
-				int sx = px, sy = py;
-				sx = CLAMP(sx, 0, src_width - 1);
-				sy = CLAMP(sy, 0, src_height - 1);
-				Color color = p_src_image->get_pixel(sx, sy);
 				if (p_transposed) {
 					SWAP(px, py);
 				}
@@ -180,6 +175,9 @@ static void _plot_triangle(Vector2i *p_vertices, const Vector2i &p_offset, bool 
 				if (py < 0 || py >= height) {
 					continue;
 				}
+				int sx = CLAMP(xi, 0, src_width - 1);
+				int sy = CLAMP(yi, 0, src_height - 1);
+				Color color = p_src_image->get_pixel(sx, sy);
 				p_image->set_pixel(px, py, color);
 			}
 		}
@@ -196,13 +194,15 @@ Error ResourceImporterTextureAtlas::import_group_file(const String &p_group_file
 	ERR_FAIL_COND_V(p_source_file_options.is_empty(), ERR_BUG); //should never happen
 
 	Vector<EditorAtlasPacker::Chart> charts;
+	charts.reserve(p_source_file_options.size());
 	Vector<PackData> pack_data_files;
 
-	pack_data_files.resize(p_source_file_options.size());
+	ERR_FAIL_COND_V(pack_data_files.resize(p_source_file_options.size()) != OK, ERR_OUT_OF_MEMORY);
+	PackData *pack_data_w = pack_data_files.ptrw();
 
 	int idx = 0;
 	for (const KeyValue<String, HashMap<StringName, Variant>> &E : p_source_file_options) {
-		PackData &pack_data = pack_data_files.write[idx];
+		PackData &pack_data = pack_data_w[idx];
 		const String &source = E.key;
 		const HashMap<StringName, Variant> &options = E.value;
 
@@ -228,10 +228,12 @@ Error ResourceImporterTextureAtlas::import_group_file(const String &p_group_file
 			}
 			pack_data.region = used_rect;
 
+			chart.vertices.reserve(4);
 			chart.vertices.push_back(used_rect.position);
 			chart.vertices.push_back(used_rect.position + Vector2i(used_rect.size.x, 0));
 			chart.vertices.push_back(used_rect.position + Vector2i(used_rect.size.x, used_rect.size.y));
 			chart.vertices.push_back(used_rect.position + Vector2i(0, used_rect.size.y));
+			chart.faces.reserve(2);
 			EditorAtlasPacker::Chart::Face f;
 			f.vertex[0] = 0;
 			f.vertex[1] = 1;
@@ -254,12 +256,15 @@ Error ResourceImporterTextureAtlas::import_group_file(const String &p_group_file
 			bit_map->create_from_image_alpha(image);
 			Vector<Vector<Vector2>> polygons = bit_map->clip_opaque_to_polygons(Rect2(Vector2(), image->get_size()));
 
+			pack_data.chart_pieces.reserve(polygons.size());
+			pack_data.chart_vertices.reserve(polygons.size());
 			for (int j = 0; j < polygons.size(); j++) {
 				EditorAtlasPacker::Chart chart;
 				chart.vertices = polygons[j];
 				chart.can_transpose = true;
 
 				Vector<int> poly = Geometry2D::triangulate_polygon(polygons[j]);
+				chart.faces.reserve(poly.size() / 3);
 				for (int i = 0; i < poly.size(); i += 3) {
 					EditorAtlasPacker::Chart::Face f;
 					f.vertex[0] = poly[i + 0];
@@ -291,10 +296,11 @@ Error ResourceImporterTextureAtlas::import_group_file(const String &p_group_file
 	Ref<Image> new_atlas = Image::create_empty(atlas_width, atlas_height, false, Image::FORMAT_RGBA8);
 
 	for (int i = 0; i < pack_data_files.size(); i++) {
-		PackData &pack_data = pack_data_files.write[i];
+		PackData &pack_data = pack_data_w[i];
 
 		for (int j = 0; j < pack_data.chart_pieces.size(); j++) {
 			const EditorAtlasPacker::Chart &chart = charts[pack_data.chart_pieces[j]];
+			const Vector2i final_offset = Vector2i(chart.final_offset);
 			for (int k = 0; k < chart.faces.size(); k++) {
 				Vector2i positions[3];
 				for (int l = 0; l < 3; l++) {
@@ -302,7 +308,7 @@ Error ResourceImporterTextureAtlas::import_group_file(const String &p_group_file
 					positions[l] = Vector2i(chart.vertices[vertex_idx]);
 				}
 
-				_plot_triangle(positions, Vector2i(chart.final_offset), chart.transposed, new_atlas, pack_data.image);
+				_plot_triangle(positions, final_offset, chart.transposed, new_atlas, pack_data.image);
 			}
 		}
 	}
@@ -321,14 +327,16 @@ Error ResourceImporterTextureAtlas::import_group_file(const String &p_group_file
 	}
 
 	//save the images
+	const Size2 atlas_size = new_atlas->get_size();
 	idx = 0;
 	for (const KeyValue<String, HashMap<StringName, Variant>> &E : p_source_file_options) {
-		PackData &pack_data = pack_data_files.write[idx];
+		PackData &pack_data = pack_data_w[idx];
 
 		Ref<Texture2D> texture;
 
 		if (!pack_data.is_mesh) {
-			Vector2 offset = charts[pack_data.chart_pieces[0]].vertices[0] + charts[pack_data.chart_pieces[0]].final_offset;
+			const EditorAtlasPacker::Chart &chart = charts[pack_data.chart_pieces[0]];
+			Vector2 offset = chart.vertices[0] + chart.final_offset;
 
 			//region
 			Ref<AtlasTexture> atlas_texture;
@@ -352,30 +360,32 @@ Error ResourceImporterTextureAtlas::import_group_file(const String &p_group_file
 				Vector<Vector2> uvs;
 				int vc = chart.vertices.size();
 				int fc = chart.faces.size();
-				vertices.resize(vc);
-				uvs.resize(vc);
-				indices.resize(fc * 3);
+				ERR_FAIL_COND_V(vertices.resize_uninitialized(vc) != OK, ERR_OUT_OF_MEMORY);
+				ERR_FAIL_COND_V(uvs.resize_uninitialized(vc) != OK, ERR_OUT_OF_MEMORY);
+				ERR_FAIL_COND_V(indices.resize_uninitialized(fc * 3) != OK, ERR_OUT_OF_MEMORY);
 
 				{
 					Vector2 *vw = vertices.ptrw();
 					int *iw = indices.ptrw();
 					Vector2 *uvw = uvs.ptrw();
+					const Vector2 *chart_verts = chart.vertices.ptr();
+					const EditorAtlasPacker::Chart::Face *chart_faces = chart.faces.ptr();
 
 					for (int j = 0; j < vc; j++) {
-						vw[j] = chart.vertices[j];
-						Vector2 uv = chart.vertices[j];
+						vw[j] = chart_verts[j];
+						Vector2 uv = chart_verts[j];
 						if (chart.transposed) {
 							SWAP(uv.x, uv.y);
 						}
 						uv += chart.final_offset;
-						uv /= new_atlas->get_size(); //normalize uv to 0-1 range
+						uv /= atlas_size;
 						uvw[j] = uv;
 					}
 
 					for (int j = 0; j < fc; j++) {
-						iw[j * 3 + 0] = chart.faces[j].vertex[0];
-						iw[j * 3 + 1] = chart.faces[j].vertex[1];
-						iw[j * 3 + 2] = chart.faces[j].vertex[2];
+						iw[j * 3 + 0] = chart_faces[j].vertex[0];
+						iw[j * 3 + 1] = chart_faces[j].vertex[1];
+						iw[j * 3 + 2] = chart_faces[j].vertex[2];
 					}
 				}
 

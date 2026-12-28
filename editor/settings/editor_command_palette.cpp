@@ -74,19 +74,21 @@ void EditorCommandPalette::_update_command_search(const String &search_text) {
 	TreeItem *first_section = nullptr;
 
 	// Filter possible candidates.
-	Vector<CommandEntry> entries;
+	const bool has_search = !search_text.is_empty();
+	LocalVector<CommandEntry> entries;
+	entries.reserve(commands.size());
 	for (const KeyValue<String, Command> &E : commands) {
-		CommandEntry r;
-		r.key_name = E.key;
-		r.display_name = E.value.name;
-		r.shortcut_text = E.value.shortcut_text;
-		r.last_used = E.value.last_used;
-
-		bool is_subsequence_of_key_name = search_text.is_subsequence_ofn(r.key_name);
-		bool is_subsequence_of_display_name = search_text.is_subsequence_ofn(r.display_name);
+		const bool is_subsequence_of_key_name = search_text.is_subsequence_ofn(E.key);
+		const bool is_subsequence_of_display_name = search_text.is_subsequence_ofn(E.value.name);
 
 		if (is_subsequence_of_key_name || is_subsequence_of_display_name) {
-			if (!search_text.is_empty()) {
+			CommandEntry r;
+			r.key_name = E.key;
+			r.display_name = E.value.name;
+			r.shortcut_text = E.value.shortcut_text;
+			r.last_used = E.value.last_used;
+
+			if (has_search) {
 				float key_name_score = is_subsequence_of_key_name ? _score_path(search_text, r.key_name.to_lower()) : .0f;
 				float display_name_score = is_subsequence_of_display_name ? _score_path(search_text, r.display_name.to_lower()) : .0f;
 
@@ -106,21 +108,24 @@ void EditorCommandPalette::_update_command_search(const String &search_text) {
 		return;
 	}
 
-	if (!search_text.is_empty()) {
+	if (has_search) {
 		SortArray<CommandEntry, CommandEntryComparator> sorter;
-		sorter.sort(entries.ptrw(), entries.size());
+		sorter.sort(entries.ptr(), entries.size());
 	} else {
 		SortArray<CommandEntry, CommandHistoryComparator> sorter;
-		sorter.sort(entries.ptrw(), entries.size());
+		sorter.sort(entries.ptr(), entries.size());
 	}
 
-	const int entry_limit = MIN(entries.size(), 300);
+	const Color subsection_bg_color = get_theme_color(SNAME("prop_subsection"), EditorStringName(Editor));
+	const Color shortcut_color = get_theme_color(SceneStringName(font_color), EditorStringName(Editor)) * Color(1, 1, 1, 0.5);
+	const int entry_limit = MIN((int)entries.size(), 300);
 	for (int i = 0; i < entry_limit; i++) {
-		String section_name = entries[i].key_name.get_slicec('/', 0);
+		const CommandEntry &entry = entries[i];
+		String section_name = entry.key_name.get_slicec('/', 0);
 		TreeItem *section;
 
-		if (sections.has(section_name)) {
-			section = sections[section_name];
+		if (TreeItem **existing = sections.getptr(section_name)) {
+			section = *existing;
 		} else {
 			section = search_options->create_item(root);
 
@@ -132,20 +137,18 @@ void EditorCommandPalette::_update_command_search(const String &search_text) {
 			section->set_text(0, item_name);
 			section->set_selectable(0, false);
 			section->set_selectable(1, false);
-			section->set_custom_bg_color(0, get_theme_color(SNAME("prop_subsection"), EditorStringName(Editor)));
-			section->set_custom_bg_color(1, get_theme_color(SNAME("prop_subsection"), EditorStringName(Editor)));
+			section->set_custom_bg_color(0, subsection_bg_color);
+			section->set_custom_bg_color(1, subsection_bg_color);
 
 			sections[section_name] = section;
 		}
 
 		TreeItem *ti = search_options->create_item(section);
-		String shortcut_text = entries[i].shortcut_text == "None" ? "" : entries[i].shortcut_text;
-		ti->set_text(0, entries[i].display_name);
-		ti->set_metadata(0, entries[i].key_name);
+		ti->set_text(0, entry.display_name);
+		ti->set_metadata(0, entry.key_name);
 		ti->set_text_alignment(1, HORIZONTAL_ALIGNMENT_RIGHT);
-		ti->set_text(1, shortcut_text);
-		Color c = get_theme_color(SceneStringName(font_color), EditorStringName(Editor)) * Color(1, 1, 1, 0.5);
-		ti->set_custom_color(1, c);
+		ti->set_text(1, entry.shortcut_text == "None" ? String() : entry.shortcut_text);
+		ti->set_custom_color(1, shortcut_color);
 	}
 
 	TreeItem *to_select = first_section->get_first_child();
@@ -251,13 +254,14 @@ void EditorCommandPalette::_add_command(String p_command_name, String p_key_name
 }
 
 void EditorCommandPalette::execute_command(const String &p_command_key) {
-	ERR_FAIL_COND_MSG(!commands.has(p_command_key), p_command_key + " not found.");
-	commands[p_command_key].last_used = OS::get_singleton()->get_unix_time();
+	Command *cmd = commands.getptr(p_command_key);
+	ERR_FAIL_COND_MSG(cmd == nullptr, p_command_key + " not found.");
+	cmd->last_used = OS::get_singleton()->get_unix_time();
+	const Callable callable = cmd->callable;
 	_save_history();
 
 	Variant ret;
 	Callable::CallError ce;
-	const Callable &callable = commands[p_command_key].callable;
 	callable.callp(nullptr, 0, ret, ce);
 
 	if (ce.error != Callable::CallError::CALL_OK) {
@@ -266,22 +270,25 @@ void EditorCommandPalette::execute_command(const String &p_command_key) {
 }
 
 void EditorCommandPalette::register_shortcuts_as_command() {
-	for (const KeyValue<String, Pair<String, Ref<Shortcut>>> &E : unregistered_shortcuts) {
-		String command_name = E.value.first;
-		Ref<Shortcut> shortcut = E.value.second;
-		Ref<InputEventShortcut> ev;
-		ev.instantiate();
-		ev->set_shortcut(shortcut);
-		add_command(command_name, E.key, callable_mp(EditorNode::get_singleton()->get_viewport(), &Viewport::push_input).bind(ev, false), shortcut);
+	if (!unregistered_shortcuts.is_empty()) {
+		Viewport *editor_viewport = EditorNode::get_singleton()->get_viewport();
+		for (const KeyValue<String, Pair<String, Ref<Shortcut>>> &E : unregistered_shortcuts) {
+			const String &command_name = E.value.first;
+			const Ref<Shortcut> &shortcut = E.value.second;
+			Ref<InputEventShortcut> ev;
+			ev.instantiate();
+			ev->set_shortcut(shortcut);
+			add_command(command_name, E.key, callable_mp(editor_viewport, &Viewport::push_input).bind(ev, false), shortcut);
+		}
+		unregistered_shortcuts.clear();
 	}
-	unregistered_shortcuts.clear();
 
 	// Load command use history.
 	Dictionary command_history = EditorSettings::get_singleton()->get_project_metadata("command_palette", "command_history", Dictionary());
 	for (const KeyValue<Variant, Variant> &history_kv : command_history) {
 		const String &history_key = history_kv.key;
-		if (commands.has(history_key)) {
-			commands[history_key].last_used = history_kv.value;
+		if (Command *cmd = commands.getptr(history_key)) {
+			cmd->last_used = history_kv.value;
 		}
 	}
 }
@@ -293,10 +300,7 @@ Ref<Shortcut> EditorCommandPalette::add_shortcut_command(const String &p_command
 		ev->set_shortcut(p_shortcut);
 		add_command(p_command, p_key, callable_mp(EditorNode::get_singleton()->get_viewport(), &Viewport::push_input).bind(ev, false), p_shortcut);
 	} else {
-		const String key_name = String(p_key);
-		const String command_name = String(p_command);
-		Pair pair = Pair(command_name, p_shortcut);
-		unregistered_shortcuts[key_name] = pair;
+		unregistered_shortcuts[p_key] = Pair(p_command, p_shortcut);
 	}
 	return p_shortcut;
 }

@@ -64,9 +64,10 @@ void Polygon3DEditor::_notification(int p_what) {
 				return;
 			}
 
-			if (_get_depth() != prev_depth) {
+			const float current_depth = _get_depth();
+			if (current_depth != prev_depth) {
 				_polygon_draw();
-				prev_depth = _get_depth();
+				prev_depth = current_depth;
 			}
 
 		} break;
@@ -122,16 +123,16 @@ EditorPlugin::AfterGUIInput Polygon3DEditor::forward_3d_gui_input(Camera3D *p_ca
 		return EditorPlugin::AFTER_GUI_INPUT_PASS;
 	}
 
-	Object *obj = node_resource.is_valid() ? (Object *)node_resource.ptr() : node;
-	Transform3D gt = node->get_global_transform();
-	Transform3D gi = gt.affine_inverse();
-	float depth = _get_depth() * 0.5;
-	Vector3 n = gt.basis.get_column(2).normalized();
-	Plane p(n, gt.origin + n * depth);
-
 	Ref<InputEventMouseButton> mb = p_event;
 
 	if (mb.is_valid()) {
+		Object *obj = node_resource.is_valid() ? (Object *)node_resource.ptr() : node;
+		Transform3D gt = node->get_global_transform();
+		Transform3D gi = gt.affine_inverse();
+		float depth = _get_depth() * 0.5;
+		Vector3 n = gt.basis.get_column(2).normalized();
+		Plane p(n, gt.origin + n * depth);
+
 		Vector2 gpoint = mb->get_position();
 		Vector3 ray_from = p_camera->project_ray_origin(gpoint);
 		Vector3 ray_dir = p_camera->project_ray_normal(gpoint);
@@ -188,10 +189,12 @@ EditorPlugin::AfterGUIInput Polygon3DEditor::forward_3d_gui_input(Camera3D *p_ca
 			} break;
 
 			case MODE_EDIT: {
+				const int poly_size = poly.size();
+				const Vector2 *poly_ptr = poly.ptr();
 				if (mb->get_button_index() == MouseButton::LEFT) {
 					if (mb->is_pressed()) {
 						if (mb->is_command_or_control_pressed()) {
-							if (poly.size() < 3) {
+							if (poly_size < 3) {
 								EditorUndoRedoManager *undo_redo = EditorUndoRedoManager::get_singleton();
 								undo_redo->create_action(TTR("Edit Poly"));
 								undo_redo->add_undo_method(obj, "set_polygon", poly);
@@ -205,22 +208,23 @@ EditorPlugin::AfterGUIInput Polygon3DEditor::forward_3d_gui_input(Camera3D *p_ca
 
 							//search edges
 							int closest_idx = -1;
-							Vector2 closest_pos;
-							real_t closest_dist = 1e10;
-							for (int i = 0; i < poly.size(); i++) {
-								const Vector2 segment_a = p_camera->unproject_position(gt.xform(Vector3(poly[i].x, poly[i].y, depth)));
-								const Vector2 segment_b = p_camera->unproject_position(gt.xform(Vector3(poly[(i + 1) % poly.size()].x, poly[(i + 1) % poly.size()].y, depth)));
+							if (grab_threshold > 0) {
+								const real_t max_dist = MIN(real_t(1e10), grab_threshold);
+								real_t closest_dist_sq = max_dist * max_dist;
+								const Vector2 first_pt = p_camera->unproject_position(gt.xform(Vector3(poly_ptr[0].x, poly_ptr[0].y, depth)));
+								Vector2 segment_a = first_pt;
+								for (int i = 0; i < poly_size; i++) {
+									const Vector2 segment_b = (i + 1 < poly_size) ? p_camera->unproject_position(gt.xform(Vector3(poly_ptr[i + 1].x, poly_ptr[i + 1].y, depth))) : first_pt;
 
-								Vector2 cp = Geometry2D::get_closest_point_to_segment(gpoint, segment_a, segment_b);
-								if (cp.distance_squared_to(segment_a) < CMP_EPSILON2 || cp.distance_squared_to(segment_b) < CMP_EPSILON2) {
-									continue; //not valid to reuse point
-								}
-
-								real_t d = cp.distance_to(gpoint);
-								if (d < closest_dist && d < grab_threshold) {
-									closest_dist = d;
-									closest_pos = cp;
-									closest_idx = i;
+									Vector2 cp = Geometry2D::get_closest_point_to_segment(gpoint, segment_a, segment_b);
+									if (cp.distance_squared_to(segment_a) >= CMP_EPSILON2 && cp.distance_squared_to(segment_b) >= CMP_EPSILON2) {
+										real_t d_sq = cp.distance_squared_to(gpoint);
+										if (d_sq < closest_dist_sq) {
+											closest_dist_sq = d_sq;
+											closest_idx = i;
+										}
+									}
+									segment_a = segment_b;
 								}
 							}
 
@@ -239,23 +243,24 @@ EditorPlugin::AfterGUIInput Polygon3DEditor::forward_3d_gui_input(Camera3D *p_ca
 							//look for points to move
 
 							int closest_idx = -1;
-							Vector2 closest_pos;
-							real_t closest_dist = 1e10;
-							for (int i = 0; i < poly.size(); i++) {
-								Vector2 cp = p_camera->unproject_position(gt.xform(Vector3(poly[i].x, poly[i].y, depth)));
+							if (grab_threshold > 0) {
+								const real_t max_dist = MIN(real_t(1e10), grab_threshold);
+								real_t closest_dist_sq = max_dist * max_dist;
+								for (int i = 0; i < poly_size; i++) {
+									Vector2 cp = p_camera->unproject_position(gt.xform(Vector3(poly_ptr[i].x, poly_ptr[i].y, depth)));
 
-								real_t d = cp.distance_to(gpoint);
-								if (d < closest_dist && d < grab_threshold) {
-									closest_dist = d;
-									closest_pos = cp;
-									closest_idx = i;
+									real_t d_sq = cp.distance_squared_to(gpoint);
+									if (d_sq < closest_dist_sq) {
+										closest_dist_sq = d_sq;
+										closest_idx = i;
+									}
 								}
 							}
 
 							if (closest_idx >= 0) {
 								pre_move_edit = poly;
 								edited_point = closest_idx;
-								edited_point_pos = poly[closest_idx];
+								edited_point_pos = poly_ptr[closest_idx];
 								_polygon_draw();
 								snap_ignore = false;
 								return EditorPlugin::AFTER_GUI_INPUT_STOP;
@@ -284,16 +289,17 @@ EditorPlugin::AfterGUIInput Polygon3DEditor::forward_3d_gui_input(Camera3D *p_ca
 				}
 				if (mb->get_button_index() == MouseButton::RIGHT && mb->is_pressed() && edited_point == -1) {
 					int closest_idx = -1;
-					Vector2 closest_pos;
-					real_t closest_dist = 1e10;
-					for (int i = 0; i < poly.size(); i++) {
-						Vector2 cp = p_camera->unproject_position(gt.xform(Vector3(poly[i].x, poly[i].y, depth)));
+					if (grab_threshold > 0) {
+						const real_t max_dist = MIN(real_t(1e10), grab_threshold);
+						real_t closest_dist_sq = max_dist * max_dist;
+						for (int i = 0; i < poly_size; i++) {
+							Vector2 cp = p_camera->unproject_position(gt.xform(Vector3(poly_ptr[i].x, poly_ptr[i].y, depth)));
 
-						real_t d = cp.distance_to(gpoint);
-						if (d < closest_dist && d < grab_threshold) {
-							closest_dist = d;
-							closest_pos = cp;
-							closest_idx = i;
+							real_t d_sq = cp.distance_squared_to(gpoint);
+							if (d_sq < closest_dist_sq) {
+								closest_dist_sq = d_sq;
+								closest_idx = i;
+							}
 						}
 					}
 
@@ -312,12 +318,19 @@ EditorPlugin::AfterGUIInput Polygon3DEditor::forward_3d_gui_input(Camera3D *p_ca
 
 			} break;
 		}
+		return EditorPlugin::AFTER_GUI_INPUT_PASS;
 	}
 
 	Ref<InputEventMouseMotion> mm = p_event;
 
 	if (mm.is_valid()) {
 		if (edited_point != -1 && (wip_active || mm->get_button_mask().has_flag(MouseButtonMask::LEFT))) {
+			Transform3D gt = node->get_global_transform();
+			Transform3D gi = gt.affine_inverse();
+			float depth = _get_depth() * 0.5;
+			Vector3 n = gt.basis.get_column(2).normalized();
+			Plane p(n, gt.origin + n * depth);
+
 			Vector2 gpoint = mm->get_position();
 
 			Vector3 ray_from = p_camera->project_ray_origin(gpoint);
@@ -337,8 +350,9 @@ EditorPlugin::AfterGUIInput Polygon3DEditor::forward_3d_gui_input(Camera3D *p_ca
 				snap_ignore = false;
 			}
 
-			if (!snap_ignore && Node3DEditor::get_singleton()->is_snap_enabled()) {
-				cpoint = cpoint.snappedf(Node3DEditor::get_singleton()->get_translate_snap());
+			Node3DEditor *n3d = Node3DEditor::get_singleton();
+			if (!snap_ignore && n3d->is_snap_enabled()) {
+				cpoint = cpoint.snappedf(n3d->get_translate_snap());
 			}
 			edited_point_pos = cpoint;
 
@@ -393,14 +407,20 @@ void Polygon3DEditor::_polygon_draw() {
 	imesh->surface_begin(Mesh::PRIMITIVE_LINES);
 
 	Rect2 rect;
+	const int poly_size = poly.size();
+	const Vector2 *poly_ptr = poly.ptr();
 
-	for (int i = 0; i < poly.size(); i++) {
-		Vector2 p, p2;
-		p = i == edited_point ? edited_point_pos : poly[i];
-		if ((wip_active && i == poly.size() - 1) || (((i + 1) % poly.size()) == edited_point)) {
+	if (poly_size > 0) {
+		imesh->surface_set_color(Color(1, 0.3, 0.1, 0.8));
+	}
+	for (int i = 0; i < poly_size; i++) {
+		Vector2 p = i == edited_point ? edited_point_pos : poly_ptr[i];
+		Vector2 p2;
+		const int next_i = (i + 1 < poly_size) ? (i + 1) : 0;
+		if ((wip_active && i == poly_size - 1) || (next_i == edited_point)) {
 			p2 = edited_point_pos;
 		} else {
-			p2 = poly[(i + 1) % poly.size()];
+			p2 = poly_ptr[next_i];
 		}
 
 		if (i == 0) {
@@ -409,17 +429,8 @@ void Polygon3DEditor::_polygon_draw() {
 			rect.expand_to(p);
 		}
 
-		Vector3 point = Vector3(p.x, p.y, depth);
-		Vector3 next_point = Vector3(p2.x, p2.y, depth);
-
-		imesh->surface_set_color(Color(1, 0.3, 0.1, 0.8));
-		imesh->surface_add_vertex(point);
-		imesh->surface_set_color(Color(1, 0.3, 0.1, 0.8));
-		imesh->surface_add_vertex(next_point);
-
-		//Color col=Color(1,0.3,0.1,0.8);
-		//vpc->draw_line(point,next_point,col,2);
-		//vpc->draw_texture(handle,point-handle->get_size()*0.5);
+		imesh->surface_add_vertex(Vector3(p.x, p.y, depth));
+		imesh->surface_add_vertex(Vector3(p2.x, p2.y, depth));
 	}
 
 	rect = rect.grow(1);
@@ -434,43 +445,31 @@ void Polygon3DEditor::_polygon_draw() {
 
 	imesh->surface_set_color(Color(0.8, 0.8, 0.8, 0.2));
 	imesh->surface_add_vertex(r.position);
-	imesh->surface_set_color(Color(0.8, 0.8, 0.8, 0.2));
 	imesh->surface_add_vertex(r.position + Vector3(0.3, 0, 0));
-	imesh->surface_set_color(Color(0.8, 0.8, 0.8, 0.2));
 	imesh->surface_add_vertex(r.position);
-	imesh->surface_set_color(Color(0.8, 0.8, 0.8, 0.2));
 	imesh->surface_add_vertex(r.position + Vector3(0.0, 0.3, 0));
 
-	imesh->surface_set_color(Color(0.8, 0.8, 0.8, 0.2));
-	imesh->surface_add_vertex(r.position + Vector3(r.size.x, 0, 0));
-	imesh->surface_set_color(Color(0.8, 0.8, 0.8, 0.2));
-	imesh->surface_add_vertex(r.position + Vector3(r.size.x, 0, 0) - Vector3(0.3, 0, 0));
-	imesh->surface_set_color(Color(0.8, 0.8, 0.8, 0.2));
-	imesh->surface_add_vertex(r.position + Vector3(r.size.x, 0, 0));
-	imesh->surface_set_color(Color(0.8, 0.8, 0.8, 0.2));
-	imesh->surface_add_vertex(r.position + Vector3(r.size.x, 0, 0) + Vector3(0, 0.3, 0));
+	const Vector3 r_top_right = r.position + Vector3(r.size.x, 0, 0);
+	imesh->surface_add_vertex(r_top_right);
+	imesh->surface_add_vertex(r_top_right - Vector3(0.3, 0, 0));
+	imesh->surface_add_vertex(r_top_right);
+	imesh->surface_add_vertex(r_top_right + Vector3(0, 0.3, 0));
 
-	imesh->surface_set_color(Color(0.8, 0.8, 0.8, 0.2));
-	imesh->surface_add_vertex(r.position + Vector3(0, r.size.y, 0));
-	imesh->surface_set_color(Color(0.8, 0.8, 0.8, 0.2));
-	imesh->surface_add_vertex(r.position + Vector3(0, r.size.y, 0) - Vector3(0, 0.3, 0));
-	imesh->surface_set_color(Color(0.8, 0.8, 0.8, 0.2));
-	imesh->surface_add_vertex(r.position + Vector3(0, r.size.y, 0));
-	imesh->surface_set_color(Color(0.8, 0.8, 0.8, 0.2));
-	imesh->surface_add_vertex(r.position + Vector3(0, r.size.y, 0) + Vector3(0.3, 0, 0));
+	const Vector3 r_bottom_left = r.position + Vector3(0, r.size.y, 0);
+	imesh->surface_add_vertex(r_bottom_left);
+	imesh->surface_add_vertex(r_bottom_left - Vector3(0, 0.3, 0));
+	imesh->surface_add_vertex(r_bottom_left);
+	imesh->surface_add_vertex(r_bottom_left + Vector3(0.3, 0, 0));
 
-	imesh->surface_set_color(Color(0.8, 0.8, 0.8, 0.2));
-	imesh->surface_add_vertex(r.position + r.size);
-	imesh->surface_set_color(Color(0.8, 0.8, 0.8, 0.2));
-	imesh->surface_add_vertex(r.position + r.size - Vector3(0.3, 0, 0));
-	imesh->surface_set_color(Color(0.8, 0.8, 0.8, 0.2));
-	imesh->surface_add_vertex(r.position + r.size);
-	imesh->surface_set_color(Color(0.8, 0.8, 0.8, 0.2));
-	imesh->surface_add_vertex(r.position + r.size - Vector3(0.0, 0.3, 0));
+	const Vector3 r_end = r.position + r.size;
+	imesh->surface_add_vertex(r_end);
+	imesh->surface_add_vertex(r_end - Vector3(0.3, 0, 0));
+	imesh->surface_add_vertex(r_end);
+	imesh->surface_add_vertex(r_end - Vector3(0.0, 0.3, 0));
 
 	imesh->surface_end();
 
-	if (poly.is_empty()) {
+	if (poly_size == 0) {
 		return;
 	}
 
@@ -478,14 +477,11 @@ void Polygon3DEditor::_polygon_draw() {
 	a.resize(Mesh::ARRAY_MAX);
 	Vector<Vector3> va;
 	{
-		va.resize(poly.size());
+		ERR_FAIL_COND(va.resize_uninitialized(poly_size) != OK);
 		Vector3 *w = va.ptrw();
-		for (int i = 0; i < poly.size(); i++) {
-			Vector2 p;
-			p = i == edited_point ? edited_point_pos : poly[i];
-
-			Vector3 point = Vector3(p.x, p.y, depth);
-			w[i] = point;
+		for (int i = 0; i < poly_size; i++) {
+			const Vector2 &p = i == edited_point ? edited_point_pos : poly_ptr[i];
+			w[i] = Vector3(p.x, p.y, depth);
 		}
 	}
 	a[Mesh::ARRAY_VERTEX] = va;
@@ -508,8 +504,8 @@ void Polygon3DEditor::edit(Node *p_node) {
 		wip.clear();
 		wip_active = false;
 		edited_point = -1;
-		if (imgeom->get_parent()) {
-			imgeom->get_parent()->remove_child(imgeom);
+		if (Node *imgeom_parent = imgeom->get_parent()) {
+			imgeom_parent->remove_child(imgeom);
 		}
 		p_node->add_child(imgeom, false, Node::INTERNAL_MODE_FRONT);
 		_polygon_draw();
@@ -523,8 +519,8 @@ void Polygon3DEditor::edit(Node *p_node) {
 		}
 		node_resource.unref();
 
-		if (imgeom->get_parent()) {
-			imgeom->get_parent()->remove_child(imgeom);
+		if (Node *imgeom_parent = imgeom->get_parent()) {
+			imgeom_parent->remove_child(imgeom);
 		}
 
 		set_process(false);

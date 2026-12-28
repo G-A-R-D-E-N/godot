@@ -87,7 +87,8 @@ void CSGShapeEditor::_menu_option(int p_option) {
 }
 
 void CSGShapeEditor::_create_baked_mesh_instance() {
-	if (node == get_tree()->get_edited_scene_root()) {
+	Node *owner = get_tree()->get_edited_scene_root();
+	if (node == owner) {
 		err_dialog->set_text(TTR("Can not add a baked mesh as sibling for the scene root.\nMove the CSG root node below a parent node."));
 		err_dialog->popup_centered();
 		return;
@@ -102,8 +103,6 @@ void CSGShapeEditor::_create_baked_mesh_instance() {
 
 	EditorUndoRedoManager *ur = EditorUndoRedoManager::get_singleton();
 	ur->create_action(TTR("Create baked CSGShape3D Mesh Instance"));
-
-	Node *owner = get_tree()->get_edited_scene_root();
 
 	MeshInstance3D *mi = memnew(MeshInstance3D);
 	mi->set_mesh(mesh);
@@ -120,7 +119,8 @@ void CSGShapeEditor::_create_baked_mesh_instance() {
 }
 
 void CSGShapeEditor::_create_baked_collision_shape() {
-	if (node == get_tree()->get_edited_scene_root()) {
+	Node *owner = get_tree()->get_edited_scene_root();
+	if (node == owner) {
 		err_dialog->set_text(TTR("Can not add a baked collision shape as sibling for the scene root.\nMove the CSG root node below a parent node."));
 		err_dialog->popup_centered();
 		return;
@@ -135,8 +135,6 @@ void CSGShapeEditor::_create_baked_collision_shape() {
 
 	EditorUndoRedoManager *ur = EditorUndoRedoManager::get_singleton();
 	ur->create_action(TTR("Create baked CSGShape3D Collision Shape"));
-
-	Node *owner = get_tree()->get_edited_scene_root();
 
 	CollisionShape3D *cshape = memnew(CollisionShape3D);
 	cshape->set_shape(shape);
@@ -161,10 +159,11 @@ CSGShapeEditor::CSGShapeEditor() {
 	options->set_theme_type_variation("FlatMenuButton");
 	Node3DEditor::get_singleton()->add_control_to_menu_panel(options);
 
-	options->get_popup()->add_item(TTR("Bake Mesh Instance"), MENU_OPTION_BAKE_MESH_INSTANCE);
-	options->get_popup()->add_item(TTR("Bake Collision Shape"), MENU_OPTION_BAKE_COLLISION_SHAPE);
+	PopupMenu *popup = options->get_popup();
+	popup->add_item(TTR("Bake Mesh Instance"), MENU_OPTION_BAKE_MESH_INSTANCE);
+	popup->add_item(TTR("Bake Collision Shape"), MENU_OPTION_BAKE_COLLISION_SHAPE);
 
-	options->get_popup()->connect(SceneStringName(id_pressed), callable_mp(this, &CSGShapeEditor::_menu_option));
+	popup->connect(SceneStringName(id_pressed), callable_mp(this, &CSGShapeEditor::_menu_option));
 
 	err_dialog = memnew(AcceptDialog);
 	err_dialog->set_flag(Window::FLAG_RESIZE_DISABLED, true);
@@ -216,23 +215,19 @@ String CSGShape3DGizmoPlugin::get_handle_name(const EditorNode3DGizmo *p_gizmo, 
 Variant CSGShape3DGizmoPlugin::get_handle_value(const EditorNode3DGizmo *p_gizmo, int p_id, bool p_secondary) const {
 	CSGShape3D *cs = Object::cast_to<CSGShape3D>(p_gizmo->get_node_3d());
 
-	if (Object::cast_to<CSGSphere3D>(cs)) {
-		CSGSphere3D *s = Object::cast_to<CSGSphere3D>(cs);
+	if (CSGSphere3D *s = Object::cast_to<CSGSphere3D>(cs)) {
 		return s->get_radius();
 	}
 
-	if (Object::cast_to<CSGBox3D>(cs)) {
-		CSGBox3D *s = Object::cast_to<CSGBox3D>(cs);
+	if (CSGBox3D *s = Object::cast_to<CSGBox3D>(cs)) {
 		return s->get_size();
 	}
 
-	if (Object::cast_to<CSGCylinder3D>(cs)) {
-		CSGCylinder3D *s = Object::cast_to<CSGCylinder3D>(cs);
+	if (CSGCylinder3D *s = Object::cast_to<CSGCylinder3D>(cs)) {
 		return Vector2(s->get_radius(), s->get_height());
 	}
 
-	if (Object::cast_to<CSGTorus3D>(cs)) {
-		CSGTorus3D *s = Object::cast_to<CSGTorus3D>(cs);
+	if (CSGTorus3D *s = Object::cast_to<CSGTorus3D>(cs)) {
 		return p_id == 0 ? s->get_inner_radius() : s->get_outer_radius();
 	}
 
@@ -249,14 +244,13 @@ void CSGShape3DGizmoPlugin::set_handle(const EditorNode3DGizmo *p_gizmo, int p_i
 	Vector3 sg[2];
 	helper->get_segment(p_camera, p_point, sg);
 
-	if (Object::cast_to<CSGSphere3D>(cs)) {
-		CSGSphere3D *s = Object::cast_to<CSGSphere3D>(cs);
-
+	if (CSGSphere3D *s = Object::cast_to<CSGSphere3D>(cs)) {
 		Vector3 ra, rb;
 		Geometry3D::get_closest_points_between_segments(Vector3(), Vector3(4096, 0, 0), sg[0], sg[1], ra, rb);
 		float d = ra.x;
-		if (Node3DEditor::get_singleton()->is_snap_enabled()) {
-			d = Math::snapped(d, Node3DEditor::get_singleton()->get_translate_snap());
+		Node3DEditor *n3d = Node3DEditor::get_singleton();
+		if (n3d->is_snap_enabled()) {
+			d = Math::snapped(d, n3d->get_translate_snap());
 		}
 
 		if (d < 0.001) {
@@ -264,20 +258,13 @@ void CSGShape3DGizmoPlugin::set_handle(const EditorNode3DGizmo *p_gizmo, int p_i
 		}
 
 		s->set_radius(d);
-	}
-
-	if (Object::cast_to<CSGBox3D>(cs)) {
-		CSGBox3D *s = Object::cast_to<CSGBox3D>(cs);
+	} else if (CSGBox3D *s = Object::cast_to<CSGBox3D>(cs)) {
 		Vector3 size = s->get_size();
 		Vector3 position;
 		helper->box_set_handle(sg, p_id, size, position);
 		s->set_size(size);
 		s->set_global_position(position);
-	}
-
-	if (Object::cast_to<CSGCylinder3D>(cs)) {
-		CSGCylinder3D *s = Object::cast_to<CSGCylinder3D>(cs);
-
+	} else if (CSGCylinder3D *s = Object::cast_to<CSGCylinder3D>(cs)) {
 		real_t height = s->get_height();
 		real_t radius = s->get_radius();
 		Vector3 position;
@@ -285,18 +272,15 @@ void CSGShape3DGizmoPlugin::set_handle(const EditorNode3DGizmo *p_gizmo, int p_i
 		s->set_height(height);
 		s->set_radius(radius);
 		s->set_global_position(position);
-	}
-
-	if (Object::cast_to<CSGTorus3D>(cs)) {
-		CSGTorus3D *s = Object::cast_to<CSGTorus3D>(cs);
-
+	} else if (CSGTorus3D *s = Object::cast_to<CSGTorus3D>(cs)) {
 		Vector3 axis;
 		axis[0] = 1.0;
 		Vector3 ra, rb;
 		Geometry3D::get_closest_points_between_segments(Vector3(), axis * 4096, sg[0], sg[1], ra, rb);
 		float d = axis.dot(ra);
-		if (Node3DEditor::get_singleton()->is_snap_enabled()) {
-			d = Math::snapped(d, Node3DEditor::get_singleton()->get_translate_snap());
+		Node3DEditor *n3d = Node3DEditor::get_singleton();
+		if (n3d->is_snap_enabled()) {
+			d = Math::snapped(d, n3d->get_translate_snap());
 		}
 
 		if (d < 0.001) {
@@ -314,8 +298,7 @@ void CSGShape3DGizmoPlugin::set_handle(const EditorNode3DGizmo *p_gizmo, int p_i
 void CSGShape3DGizmoPlugin::commit_handle(const EditorNode3DGizmo *p_gizmo, int p_id, bool p_secondary, const Variant &p_restore, bool p_cancel) {
 	CSGShape3D *cs = Object::cast_to<CSGShape3D>(p_gizmo->get_node_3d());
 
-	if (Object::cast_to<CSGSphere3D>(cs)) {
-		CSGSphere3D *s = Object::cast_to<CSGSphere3D>(cs);
+	if (CSGSphere3D *s = Object::cast_to<CSGSphere3D>(cs)) {
 		if (p_cancel) {
 			s->set_radius(p_restore);
 			return;
@@ -326,18 +309,11 @@ void CSGShape3DGizmoPlugin::commit_handle(const EditorNode3DGizmo *p_gizmo, int 
 		ur->add_do_method(s, "set_radius", s->get_radius());
 		ur->add_undo_method(s, "set_radius", p_restore);
 		ur->commit_action();
-	}
-
-	if (Object::cast_to<CSGBox3D>(cs)) {
+	} else if (Object::cast_to<CSGBox3D>(cs)) {
 		helper->box_commit_handle(TTR("Change CSG Box Size"), p_cancel, cs);
-	}
-
-	if (Object::cast_to<CSGCylinder3D>(cs)) {
+	} else if (Object::cast_to<CSGCylinder3D>(cs)) {
 		helper->cylinder_commit_handle(p_id, TTR("Change CSG Cylinder Radius"), TTR("Change CSG Cylinder Height"), p_cancel, cs);
-	}
-
-	if (Object::cast_to<CSGTorus3D>(cs)) {
-		CSGTorus3D *s = Object::cast_to<CSGTorus3D>(cs);
+	} else if (CSGTorus3D *s = Object::cast_to<CSGTorus3D>(cs)) {
 		if (p_cancel) {
 			if (p_id == 0) {
 				s->set_inner_radius(p_restore);
@@ -390,22 +366,25 @@ void CSGShape3DGizmoPlugin::redraw(EditorNode3DGizmo *p_gizmo) {
 	}
 
 	Vector<Vector3> lines;
-	lines.resize(faces.size() * 2);
+	ERR_FAIL_COND(lines.resize_uninitialized(faces.size() * 2) != OK);
 	{
 		const Vector3 *r = faces.ptr();
+		Vector3 *w = lines.ptrw();
+		const int lines_size = lines.size();
 
-		for (int i = 0; i < lines.size(); i += 6) {
+		for (int i = 0; i < lines_size; i += 6) {
 			int f = i / 6;
 			for (int j = 0; j < 3; j++) {
 				int j_n = (j + 1) % 3;
-				lines.write[i + j * 2 + 0] = r[f * 3 + j];
-				lines.write[i + j * 2 + 1] = r[f * 3 + j_n];
+				w[i + j * 2 + 0] = r[f * 3 + j];
+				w[i + j * 2 + 1] = r[f * 3 + j_n];
 			}
 		}
 	}
 
+	const CSGShape3D::Operation op = cs->get_operation();
 	Ref<Material> material;
-	switch (cs->get_operation()) {
+	switch (op) {
 		case CSGShape3D::OPERATION_UNION:
 			material = get_material("shape_union_material", p_gizmo);
 			break;
@@ -435,14 +414,8 @@ void CSGShape3DGizmoPlugin::redraw(EditorNode3DGizmo *p_gizmo) {
 
 	if (p_gizmo->is_selected()) {
 		// Draw a translucent representation of the CSG node
-		Ref<ArrayMesh> mesh = memnew(ArrayMesh);
-		Array array;
-		array.resize(Mesh::ARRAY_MAX);
-		array[Mesh::ARRAY_VERTEX] = faces;
-		mesh->add_surface_from_arrays(Mesh::PRIMITIVE_TRIANGLES, array);
-
 		Ref<Material> solid_material;
-		switch (cs->get_operation()) {
+		switch (op) {
 			case CSGShape3D::OPERATION_UNION:
 				solid_material = get_material("shape_union_solid_material", p_gizmo);
 				break;
@@ -454,37 +427,25 @@ void CSGShape3DGizmoPlugin::redraw(EditorNode3DGizmo *p_gizmo) {
 				break;
 		}
 
-		p_gizmo->add_mesh(mesh, solid_material);
+		p_gizmo->add_mesh(collision_mesh, solid_material);
 	}
 
-	if (Object::cast_to<CSGSphere3D>(cs)) {
-		CSGSphere3D *s = Object::cast_to<CSGSphere3D>(cs);
-
+	if (CSGSphere3D *s = Object::cast_to<CSGSphere3D>(cs)) {
 		float r = s->get_radius();
 		Vector<Vector3> handles;
 		handles.push_back(Vector3(r, 0, 0));
 		p_gizmo->add_handles(handles, handles_material);
-	}
-
-	if (Object::cast_to<CSGBox3D>(cs)) {
-		CSGBox3D *s = Object::cast_to<CSGBox3D>(cs);
+	} else if (CSGBox3D *s = Object::cast_to<CSGBox3D>(cs)) {
 		Vector<Vector3> handles = helper->box_get_handles(s->get_size());
 		p_gizmo->add_handles(handles, handles_material);
-	}
-
-	if (Object::cast_to<CSGCylinder3D>(cs)) {
-		CSGCylinder3D *s = Object::cast_to<CSGCylinder3D>(cs);
-
+	} else if (CSGCylinder3D *s = Object::cast_to<CSGCylinder3D>(cs)) {
 		Vector<Vector3> handles = helper->cylinder_get_handles(s->get_height(), s->get_radius());
 		p_gizmo->add_handles(handles, handles_material);
-	}
-
-	if (Object::cast_to<CSGTorus3D>(cs)) {
-		CSGTorus3D *s = Object::cast_to<CSGTorus3D>(cs);
-
-		Vector<Vector3> handles;
-		handles.push_back(Vector3(s->get_inner_radius(), 0, 0));
-		handles.push_back(Vector3(s->get_outer_radius(), 0, 0));
+	} else if (CSGTorus3D *s = Object::cast_to<CSGTorus3D>(cs)) {
+		Vector<Vector3> handles = {
+			Vector3(s->get_inner_radius(), 0, 0),
+			Vector3(s->get_outer_radius(), 0, 0)
+		};
 		p_gizmo->add_handles(handles, handles_material);
 	}
 }
