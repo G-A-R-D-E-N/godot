@@ -678,7 +678,7 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 				vertex_format = prev_vertex_format;
 			} else {
 				const bool read_only_va = p_params->read_only_vertex_cache || (prepared_list_active_workers.load(std::memory_order_acquire) > 0);
-				const uint32_t va_slot = (p_pass_mode == PASS_MODE_COLOR) ? 1u : ((shadow_pass || p_pass_mode == PASS_MODE_BACK_DEPTH) ? 2u : 0u);
+				const uint32_t va_slot = (p_pass_mode == PASS_MODE_COLOR) ? 1u : ((shadow_pass || p_pass_mode == PASS_MODE_DEPTH) ? 2u : 0u);
 				const auto va_res = RendererForwardClusteredFastPath::resolve_cached_va<RD::VertexFormatID>(mesh_storage, surf, { mesh_surface, input_mask, va_slot, pipeline_motion_vectors, emulate_point_size }, read_only_va);
 				vertex_array_rd = va_res.vertex_array_rd;
 				vertex_format = va_res.vertex_format;
@@ -1493,14 +1493,15 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 			if (!visbuf_live || debug_overdraw || !p_inst->mesh_instance.is_null() || (p_inst->base_flags & INSTANCE_DATA_FLAG_PARTICLES)) {
 				return false;
 			}
-			if (needs_motion && (frame < p_inst->moves_until_frame || (track_dynamic && p_inst->transform_status == GeometryInstanceForwardClustered::TransformStatus::MOVED && !(old_moves_are_over && frame > p_inst->prev_transform_change_frame)))) {
+			if (needs_motion && track_dynamic && p_inst->transform_status == GeometryInstanceForwardClustered::TransformStatus::MOVED) {
 				return false;
 			}
+			const uint32_t vb_skip_flags = VB_SKIP | (needs_motion ? own_motion_flags : 0u);
 			for (const GeometryInstanceSurfaceDataCache *surf = p_inst->surface_caches; surf; surf = surf->next) {
 				uint32_t vb_off = 0;
 				uint32_t vb_cnt = 0;
 				float vb_err = 0.0f;
-				if ((surf->flags & (GeometryInstanceSurfaceDataCache::FLAG_PASS_DEPTH | GeometryInstanceSurfaceDataCache::FLAG_PASS_OPAQUE)) && !(keeps_clusters && surf->in_cluster_list) && get_cluster_refusals(surf) == 0 && _can_try_clusters(surf) && mesh_storage->mesh_surface_get_visbuf_meshlets(surf->surface, vb_off, vb_cnt, vb_err)) {
+				if ((surf->flags & (GeometryInstanceSurfaceDataCache::FLAG_PASS_DEPTH | GeometryInstanceSurfaceDataCache::FLAG_PASS_OPAQUE)) && (surf->flags & vb_skip_flags) == 0 && !(keeps_clusters && surf->in_cluster_list) && _can_try_clusters(surf) && mesh_storage->mesh_surface_get_visbuf_meshlets(surf->surface, vb_off, vb_cnt, vb_err)) {
 					return true;
 				}
 			}
