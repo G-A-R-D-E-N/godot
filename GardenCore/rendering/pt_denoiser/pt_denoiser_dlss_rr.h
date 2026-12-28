@@ -64,7 +64,7 @@ private:
 		uint32_t has_emission;
 		float max_radiance;
 		uint32_t use_matrices;
-		uint32_t pad0;
+		uint32_t additive;
 	};
 
 	static_assert(sizeof(PackParamsUbo) == 96);
@@ -112,6 +112,10 @@ private:
 	SlAbi::Resource res_in_normals;
 	SlAbi::Resource res_in_roughness;
 	SlAbi::Resource res_in_spec_hit_dist;
+	RID out_color;
+	RID dummy_black;
+	RID eval_status_buf;
+	RID eval_ok_src_buf;
 
 	bool _load_library();
 	bool _resolve_symbols();

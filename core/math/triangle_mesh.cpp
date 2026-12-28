@@ -95,7 +95,10 @@ void TriangleMesh::get_indices(Vector<int> *r_triangles_indices) const {
 	// Parse vertices indices
 	const Triangle *triangles_read = triangles.ptr();
 
-	r_triangles_indices->resize(triangles_num * 3);
+	r_triangles_indices->resize_uninitialized(triangles_num * 3);
+	if (triangles_num == 0) {
+		return;
+	}
 	int *r_indices_write = r_triangles_indices->ptrw();
 
 	for (int i = 0; i < triangles_num; ++i) {
@@ -127,6 +130,7 @@ void TriangleMesh::create(const Vector<Vector3> &p_faces, const Vector<int32_t> 
 		const int32_t *si = p_surface_indices.ptr();
 		Triangle *w = triangles.ptrw();
 		HashMap<Vector3, int> db;
+		db.reserve(fc);
 
 		for (int i = 0; i < fc; i++) {
 			Triangle &f = w[i];
@@ -160,7 +164,7 @@ void TriangleMesh::create(const Vector<Vector3> &p_faces, const Vector<int32_t> 
 			bw[i].center = bw[i].aabb.get_center();
 		}
 
-		vertices.resize(db.size());
+		vertices.resize_uninitialized(db.size());
 		Vector3 *vw = vertices.ptrw();
 		for (const KeyValue<Vector3, int> &E : db) {
 			vw[E.value] = E.key;
@@ -168,7 +172,7 @@ void TriangleMesh::create(const Vector<Vector3> &p_faces, const Vector<int32_t> 
 	}
 
 	Vector<BVH *> bwptrs;
-	bwptrs.resize(fc);
+	bwptrs.resize_uninitialized(fc);
 	BVH **bwp = bwptrs.ptrw();
 	for (int i = 0; i < fc; i++) {
 		bwp[i] = &bw[i];
@@ -435,12 +439,13 @@ bool TriangleMesh::inside_convex_shape(const Plane *p_planes, int p_plane_count,
 
 		switch (stack[level] >> VISITED_BIT_SHIFT) {
 			case TEST_AABB_BIT: {
-				bool intersects = scale.xform(b.aabb).intersects_convex_shape(p_planes, p_plane_count, p_points, p_point_count);
+				const AABB scaled_aabb = scale.xform(b.aabb);
+				bool intersects = scaled_aabb.intersects_convex_shape(p_planes, p_plane_count, p_points, p_point_count);
 				if (!intersects) {
 					return false;
 				}
 
-				bool inside = scale.xform(b.aabb).inside_convex_shape(p_planes, p_plane_count);
+				bool inside = scaled_aabb.inside_convex_shape(p_planes, p_plane_count);
 				if (inside) {
 					stack[level] = (VISIT_DONE_BIT << VISITED_BIT_SHIFT) | node;
 

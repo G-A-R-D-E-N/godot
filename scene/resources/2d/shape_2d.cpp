@@ -70,9 +70,13 @@ PackedVector2Array Shape2D::collide_with_motion_and_get_contacts(const Transform
 	}
 
 	PackedVector2Array results;
-	results.resize(contacts * 2);
-	for (int i = 0; i < contacts * 2; i++) {
-		results.write[i] = result[i];
+	const int count = contacts * 2;
+	results.resize(count);
+	if (count > 0) {
+		Vector2 *results_ptr = results.ptrw();
+		for (int i = 0; i < count; i++) {
+			results_ptr[i] = result[i];
+		}
 	}
 
 	return results;
@@ -89,9 +93,13 @@ PackedVector2Array Shape2D::collide_and_get_contacts(const Transform2D &p_local_
 	}
 
 	PackedVector2Array results;
-	results.resize(contacts * 2);
-	for (int i = 0; i < contacts * 2; i++) {
-		results.write[i] = result[i];
+	const int count = contacts * 2;
+	results.resize(count);
+	if (count > 0) {
+		Vector2 *results_ptr = results.ptrw();
+		for (int i = 0; i < count; i++) {
+			results_ptr[i] = result[i];
+		}
 	}
 
 	return results;

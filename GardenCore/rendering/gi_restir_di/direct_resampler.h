@@ -287,7 +287,6 @@ private:
 	RID emitter_scan;
 	RID emitter_samples;
 	RID emitter_samples_spatial;
-	Vector<uint8_t> emitter_samples_before;
 	RID emitter_reuse_counters;
 	uint32_t emitter_cdf_capacity = 0;
 	uint32_t emitter_samples_bytes = 0;
@@ -321,7 +320,7 @@ private:
 
 	bool _ensure_device();
 	bool _ensure_emitter_buffers(uint32_t p_count);
-	bool _ensure_emitter_samples(uint32_t p_pixels);
+	bool _ensure_emitter_samples(uint64_t p_pixels);
 	void _free_emitter_buffers();
 	void _write_debug_line();
 	void _flush_debug_line();

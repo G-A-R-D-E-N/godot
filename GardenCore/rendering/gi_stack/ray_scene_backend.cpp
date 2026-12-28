@@ -33,61 +33,9 @@
 
 #include "core/config/project_settings.h"
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
+#include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
 
 using namespace RendererRD;
-
-void RayScene::collect_moved_instances(uint64_t &r_signature, Vector3 &r_anchor, HashMap<uint64_t, AABB> &r_known, LocalVector<AABB> &r_moved) const {
-	r_moved.clear();
-	MutexLock lock(mesh_mutex);
-	for (const AABB &box : skinned_moved) {
-		r_moved.push_back(box);
-	}
-	if (r_signature == instance_signature) {
-		return;
-	}
-	const bool report = !r_known.is_empty() && r_anchor == anchor;
-	HashMap<uint32_t, AABB> mesh_bounds;
-	for (const RID &rid : assembled_meshes) {
-		const MeshEntry *mesh = meshes.getptr(rid);
-		if (mesh) {
-			mesh_bounds.insert(uses_hardware() ? mesh->triangle_offset : mesh->node_offset, mesh->aabb);
-		}
-	}
-	HashMap<uint64_t, AABB> current;
-	current.reserve(instances.size());
-	for (const Instance &instance : instances) {
-		const AABB *mesh_box = mesh_bounds.getptr(instance.blas_root);
-		const AABB box = mesh_box ? *mesh_box : AABB();
-		const uint32_t seed = hash_murmur3_buffer(&box, sizeof(AABB));
-		const uint64_t key = (uint64_t(hash_murmur3_buffer(instance.world_to_object, sizeof(instance.world_to_object), seed)) << 32) | hash_murmur3_buffer(instance.world_to_object, sizeof(instance.world_to_object), ~seed);
-		if (current.has(key)) {
-			continue;
-		}
-		const AABB *known = r_known.getptr(key);
-		if (known) {
-			current.insert(key, *known);
-			continue;
-		}
-		const float *m = instance.world_to_object;
-		const Transform3D world_to_object(m[0], m[1], m[2], m[4], m[5], m[6], m[8], m[9], m[10], m[3], m[7], m[11]);
-		AABB bounds = world_to_object.affine_inverse().xform(box);
-		bounds.position += anchor;
-		current.insert(key, bounds);
-		if (report) {
-			r_moved.push_back(bounds);
-		}
-	}
-	if (report) {
-		for (const KeyValue<uint64_t, AABB> &entry : r_known) {
-			if (!current.has(entry.key)) {
-				r_moved.push_back(entry.value);
-			}
-		}
-	}
-	r_known = current;
-	r_anchor = anchor;
-	r_signature = instance_signature;
-}
 
 uint64_t RayScene::surface_candidates(uint32_t p_surface, uint32_t p_flags) {
 	if ((p_flags & CANDIDATE_FLAGS) == 0) {
@@ -176,6 +124,7 @@ void RayScene::_hw_free() {
 	hw_skinned_instances.clear();
 	hw_group_count = 0;
 	hw_blend_counted = false;
+	hw_omm_selection_signature = 0;
 	memset(hw_groups, 0, sizeof(hw_groups));
 	for (KeyValue<RID, MeshEntry> &entry : meshes) {
 		entry.value.hw_generation = 0;
@@ -325,6 +274,7 @@ static void _omm_hash_u64(uint64_t &r_hash, uint64_t p_val) {
 }
 
 static uint64_t _compute_omm_signature(uint32_t p_surface_count, uint32_t p_material_offset, const LocalVector<RayScene::Material> &p_materials, const RayAlphaStore &p_alpha_store) {
+	TextureStorage *texture_storage = TextureStorage::get_singleton();
 	uint64_t sig = 0xcbf29ce484222325ull;
 	bool any_alpha = false;
 	for (uint32_t s = 0; s < p_surface_count; s++) {
@@ -344,7 +294,18 @@ static uint64_t _compute_omm_signature(uint32_t p_surface_count, uint32_t p_mate
 			continue;
 		}
 		any_alpha = true;
-		_omm_hash_u64(sig, p_alpha_store.get_layer_source(te.layer).get_id());
+		const RID source_rid = p_alpha_store.get_layer_source(te.layer);
+		if (texture_storage == nullptr || texture_storage->texture_has_external_writes(source_rid)) {
+			return 0u;
+		}
+		const RID backing_rd = texture_storage->texture_get_rd_texture(source_rid, false);
+		if (backing_rd.is_null()) {
+			return 0u;
+		}
+		const uint64_t data_version = texture_storage->texture_get_data_version(source_rid);
+		_omm_hash_u64(sig, source_rid.get_id());
+		_omm_hash_u64(sig, backing_rd.get_id());
+		_omm_hash_u64(sig, data_version);
 		_omm_hash_u64(sig, uint64_t(p_alpha_store.get_layer_cutoff(te.layer)) | (uint64_t(te.bits & RayAlphaStore::ENTRY_ALPHA_INVERT_MASK) << 8u));
 		uint32_t uv_bits[4];
 		memcpy(uv_bits, te.scale, sizeof(float) * 2u);
@@ -581,7 +542,20 @@ void RayScene::_hw_update(const LocalVector<BuildPrimitive> &p_primitives, bool 
 	}
 
 	accel->update_skinned();
-	if (!p_rebuilt && !groups_changed && !accel->blas_changed_this_frame() && accel->is_ready()) {
+	uint64_t omm_selection_sig = 0xcbf29ce484222325ull;
+	for (uint32_t j = 0; j < hw_order.size(); j++) {
+		const uint32_t i = hw_order[j];
+		_omm_hash_u64(omm_selection_sig, uint64_t(j));
+		if (i >= hw_usable.size() || !hw_usable[i]) {
+			_omm_hash_u64(omm_selection_sig, 0xffffffffffffffffull);
+			continue;
+		}
+		_omm_hash_u64(omm_selection_sig, i < hw_meshes.size() ? hw_meshes[i].get_id() : 0u);
+		_omm_hash_u64(omm_selection_sig, i < hw_skinned_instances.size() ? hw_skinned_instances[i].get_id() : 0u);
+		_omm_hash_u64(omm_selection_sig, i < hw_omm_signatures.size() ? hw_omm_signatures[i] : 0u);
+	}
+	const bool omm_selection_changed = omm_selection_sig != hw_omm_selection_signature;
+	if (!p_rebuilt && !groups_changed && !omm_selection_changed && !accel->blas_changed_this_frame() && accel->is_ready()) {
 		return;
 	}
 	const bool blas_fast_path = accel->get_blas_topology_generation() == hw_blas_topology_start;
@@ -603,8 +577,11 @@ void RayScene::_hw_update(const LocalVector<BuildPrimitive> &p_primitives, bool 
 		record.instance_class = hw_classes[i];
 		records.push_back(record);
 	}
-	if (accel->update_tlas(records, p_rebuilt || groups_changed, hw_skipped_cap, hw_skipped_unbuilt)) {
+	if (accel->update_tlas(records, p_rebuilt || groups_changed || omm_selection_changed, hw_skipped_cap, hw_skipped_unbuilt)) {
 		hw_tlas_builds++;
+		hw_omm_selection_signature = omm_selection_sig;
+	} else if (accel->is_ready()) {
+		hw_omm_selection_signature = omm_selection_sig;
 	}
 	if (!accel->is_ready()) {
 		refuse_hardware("the TLAS could not be built");

@@ -281,30 +281,32 @@ void main() {
 			float confidence = 1.0 - smoothstep(0.0, params.depth_tolerance, delta);
 			validity *= clamp(confidence * confidence, 0.0, 1.0);
 
-			float margin_blend = 1.0;
-			vec2 reprojected_pixel_pos = reprojected_pos.xy * params.screen_size;
+			if (validity > 0.0) {
+				float margin_blend = 1.0;
+				vec2 reprojected_pixel_pos = reprojected_pos.xy * params.screen_size;
 
-			vec2 margin = vec2((params.screen_size.x + params.screen_size.y) * 0.05);
-			{
-				// Blend fading out towards inner margin.
-				// 0.5 = midpoint of reflection
-				vec2 margin_grad = mix(params.screen_size - reprojected_pixel_pos, reprojected_pixel_pos, lessThan(reprojected_pixel_pos, params.screen_size * 0.5));
-				margin_blend = smoothstep(0.0, margin.x * margin.y, margin_grad.x * margin_grad.y);
+				vec2 margin = vec2((params.screen_size.x + params.screen_size.y) * 0.05);
+				{
+					// Blend fading out towards inner margin.
+					// 0.5 = midpoint of reflection
+					vec2 margin_grad = mix(params.screen_size - reprojected_pixel_pos, reprojected_pixel_pos, lessThan(reprojected_pixel_pos, params.screen_size * 0.5));
+					margin_blend = smoothstep(0.0, margin.x * margin.y, margin_grad.x * margin_grad.y);
+				}
+
+				// Fade In / Fade Out
+				float grad = ray_len;
+				float fade_in = params.curve_fade_in == 0.0 ? 1.0 : pow(clamp(grad, 0.0, 1.0), params.curve_fade_in);
+				float fade_out = params.distance_fade == 0.0 ? 1.0 : pow(clamp(1.0 - grad, 0.0, 1.0), params.distance_fade);
+				float fade = fade_in * fade_out;
+
+				// Ensure that precision errors do not introduce any fade. Even if it is just slightly below 1.0,
+				// strong specular light can leak through the reflection.
+				if (fade > 0.999) {
+					fade = 1.0;
+				}
+
+				validity *= fade * margin_blend;
 			}
-
-			// Fade In / Fade Out
-			float grad = ray_len;
-			float fade_in = params.curve_fade_in == 0.0 ? 1.0 : pow(clamp(grad, 0.0, 1.0), params.curve_fade_in);
-			float fade_out = params.distance_fade == 0.0 ? 1.0 : pow(clamp(1.0 - grad, 0.0, 1.0), params.distance_fade);
-			float fade = fade_in * fade_out;
-
-			// Ensure that precision errors do not introduce any fade. Even if it is just slightly below 1.0,
-			// strong specular light can leak through the reflection.
-			if (fade > 0.999) {
-				fade = 1.0;
-			}
-
-			validity *= fade * margin_blend;
 		}
 
 #ifdef VALIDATE_SOURCE

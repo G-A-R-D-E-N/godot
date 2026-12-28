@@ -629,6 +629,7 @@ void RenderingDeviceDriverD3D12::_resource_transition_batch(CommandBufferInfo *p
 							}
 							// There's another group with the final states; relocate to it.
 							if (br.groups[i].states == final_states) {
+								br.groups[i].subres_mask[subres_qword] |= subres_mask_piece;
 								br.groups[curr_group_idx].subres_mask[subres_qword] &= ~subres_mask_piece;
 								relocated = true;
 								break;
@@ -2964,6 +2965,9 @@ Error RenderingDeviceDriverD3D12::swap_chain_resize(CommandQueueID p_cmd_queue, 
 		res = swap_chain->d3d_swap_chain->ResizeBuffers(p_desired_framebuffer_count, surface->width, surface->height, DXGI_FORMAT_UNKNOWN, creation_flags);
 		ERR_FAIL_COND_V(!SUCCEEDED(res), ERR_UNAVAILABLE);
 	} else {
+		ComPtr<IDXGIFactory2> dxgi_factory = context_driver->dxgi_factory_get();
+		ERR_FAIL_NULL_V(dxgi_factory, ERR_CANT_CREATE);
+
 		DEV_ASSERT(swap_chain->render_pass.id == 0);
 		swap_chain->render_pass = _swap_chain_create_render_pass(new_data_format);
 		ERR_FAIL_COND_V(!swap_chain->render_pass, ERR_CANT_CREATE);
@@ -2987,26 +2991,35 @@ Error RenderingDeviceDriverD3D12::swap_chain_resize(CommandQueueID p_cmd_queue, 
 
 		ComPtr<IDXGISwapChain1> swap_chain_1;
 		if (create_for_composition) {
-			res = context_driver->dxgi_factory_get()->CreateSwapChainForComposition(command_queue->d3d_queue.Get(), &swap_chain_desc, nullptr, swap_chain_1.GetAddressOf());
+			res = dxgi_factory->CreateSwapChainForComposition(command_queue->d3d_queue.Get(), &swap_chain_desc, nullptr, swap_chain_1.GetAddressOf());
 			if (!SUCCEEDED(res)) {
 				WARN_PRINT_ONCE("Window transparency is not supported without DirectComposition on D3D12.");
 				swap_chain_desc.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
 				has_comp_alpha[(uint64_t)p_cmd_queue.id] = false;
 				create_for_composition = false;
 
-				res = context_driver->dxgi_factory_get()->CreateSwapChainForHwnd(command_queue->d3d_queue.Get(), surface->hwnd, &swap_chain_desc, nullptr, nullptr, swap_chain_1.GetAddressOf());
+				res = dxgi_factory->CreateSwapChainForHwnd(command_queue->d3d_queue.Get(), surface->hwnd, &swap_chain_desc, nullptr, nullptr, swap_chain_1.GetAddressOf());
 			}
 		} else {
-			res = context_driver->dxgi_factory_get()->CreateSwapChainForHwnd(command_queue->d3d_queue.Get(), surface->hwnd, &swap_chain_desc, nullptr, nullptr, swap_chain_1.GetAddressOf());
+			res = dxgi_factory->CreateSwapChainForHwnd(command_queue->d3d_queue.Get(), surface->hwnd, &swap_chain_desc, nullptr, nullptr, swap_chain_1.GetAddressOf());
 		}
 
-		ERR_FAIL_COND_V(!SUCCEEDED(res), ERR_CANT_CREATE);
+		if (!SUCCEEDED(res)) {
+			_swap_chain_release(swap_chain);
+			ERR_FAIL_V(ERR_CANT_CREATE);
+		}
 
 		swap_chain_1.As(&swap_chain->d3d_swap_chain);
-		ERR_FAIL_NULL_V(swap_chain->d3d_swap_chain, ERR_CANT_CREATE);
+		if (!swap_chain->d3d_swap_chain) {
+			_swap_chain_release(swap_chain);
+			ERR_FAIL_V(ERR_CANT_CREATE);
+		}
 
-		res = context_driver->dxgi_factory_get()->MakeWindowAssociation(surface->hwnd, DXGI_MWA_NO_ALT_ENTER | DXGI_MWA_NO_WINDOW_CHANGES);
-		ERR_FAIL_COND_V(!SUCCEEDED(res), ERR_CANT_CREATE);
+		res = dxgi_factory->MakeWindowAssociation(surface->hwnd, DXGI_MWA_NO_ALT_ENTER | DXGI_MWA_NO_WINDOW_CHANGES);
+		if (!SUCCEEDED(res)) {
+			_swap_chain_release(swap_chain);
+			ERR_FAIL_V(ERR_CANT_CREATE);
+		}
 	}
 
 	if (swap_chain->color_space != new_color_space) {
@@ -3594,12 +3607,12 @@ RDD::UniformSetID RenderingDeviceDriverD3D12::uniform_set_create(VectorView<Boun
 			uniform_set_info->sampler_descriptor_heap_alloc = &find_result->value;
 			++uniform_set_info->sampler_descriptor_heap_alloc->use_count;
 		} else {
-			uniform_set_info->sampler_descriptor_heap_alloc = &sampler_descriptor_heap_allocations.insert(sampler_key, SamplerDescriptorHeapAllocation())->get();
-			uniform_set_info->sampler_descriptor_heap_alloc->key = sampler_key;
+			SamplerDescriptorHeapAllocation allocation;
+			allocation.key = sampler_key;
 
-			Error err = sampler_descriptor_heap.allocate(uniform_set.sampler_descriptor_count, *uniform_set_info->sampler_descriptor_heap_alloc);
+			Error err = sampler_descriptor_heap.allocate(uniform_set.sampler_descriptor_count, allocation);
 			if (unlikely(err != OK)) {
-				{
+				if (uniform_set_info->resource_descriptor_heap_alloc.virtual_alloc_handle != 0) {
 					MutexLock resource_descriptor_heap_mutex_lock(resource_descriptor_heap_mutex);
 
 					resource_descriptor_heap.free(uniform_set_info->resource_descriptor_heap_alloc);
@@ -3613,6 +3626,7 @@ RDD::UniformSetID RenderingDeviceDriverD3D12::uniform_set_create(VectorView<Boun
 				ERR_FAIL_V_MSG(UniformSetID(), "Failed to allocate sampler descriptors.");
 			}
 
+			uniform_set_info->sampler_descriptor_heap_alloc = &sampler_descriptor_heap_allocations.insert(sampler_key, allocation)->get();
 			create_samplers = true;
 		}
 	}
@@ -3623,6 +3637,21 @@ RDD::UniformSetID RenderingDeviceDriverD3D12::uniform_set_create(VectorView<Boun
 		D3D12_RESOURCE_STATES states = {};
 	};
 	HashMap<ResourceInfo *, NeededState> resource_states;
+
+	auto cleanup_uniform_set = [&]() {
+		if (uniform_set_info->resource_descriptor_heap_alloc.virtual_alloc_handle != 0) {
+			MutexLock lock(resource_descriptor_heap_mutex);
+			resource_descriptor_heap.free(uniform_set_info->resource_descriptor_heap_alloc);
+		}
+		if (uniform_set_info->sampler_descriptor_heap_alloc != nullptr) {
+			MutexLock lock(sampler_descriptor_heap_mutex);
+			if ((--uniform_set_info->sampler_descriptor_heap_alloc->use_count) == 0) {
+				sampler_descriptor_heap.free(*uniform_set_info->sampler_descriptor_heap_alloc);
+				sampler_descriptor_heap_allocations.erase(uniform_set_info->sampler_descriptor_heap_alloc->key);
+			}
+		}
+		VersatileResource::free(resources_allocator, uniform_set_info);
+	};
 
 	for (uint32_t i = 0; i < p_uniforms.size(); i++) {
 		const BoundUniform &uniform = p_uniforms[i];
@@ -3684,8 +3713,11 @@ RDD::UniformSetID RenderingDeviceDriverD3D12::uniform_set_create(VectorView<Boun
 				BufferInfo *buf_info = (BufferInfo *)uniform.ids[0].id;
 
 				if (uniform.type == UNIFORM_TYPE_UNIFORM_BUFFER) {
-					ERR_FAIL_COND_V_MSG(buf_info->is_dynamic(), UniformSetID(),
-							"Sent a buffer with BUFFER_USAGE_DYNAMIC_PERSISTENT_BIT but binding (" + itos(uniform.binding) + "), set (" + itos(p_set_index) + ") is UNIFORM_TYPE_UNIFORM_BUFFER instead of UNIFORM_TYPE_UNIFORM_BUFFER_DYNAMIC.");
+					if (unlikely(buf_info->is_dynamic())) {
+						cleanup_uniform_set();
+						ERR_FAIL_V_MSG(UniformSetID(),
+								"Sent a buffer with BUFFER_USAGE_DYNAMIC_PERSISTENT_BIT but binding (" + itos(uniform.binding) + "), set (" + itos(p_set_index) + ") is UNIFORM_TYPE_UNIFORM_BUFFER instead of UNIFORM_TYPE_UNIFORM_BUFFER_DYNAMIC.");
+					}
 
 					D3D12_CONSTANT_BUFFER_VIEW_DESC cbv_desc = {};
 					cbv_desc.BufferLocation = buf_info->gpu_virtual_address;
@@ -3693,10 +3725,16 @@ RDD::UniformSetID RenderingDeviceDriverD3D12::uniform_set_create(VectorView<Boun
 
 					device->CreateConstantBufferView(&cbv_desc, get_cpu_handle(uniform_set_info->resource_descriptor_heap_alloc.cpu_handle, binding.resource_descriptor_offset, resource_descriptor_heap.increment_size));
 				} else {
-					ERR_FAIL_COND_V_MSG(!buf_info->is_dynamic(), UniformSetID(),
-							"Sent a buffer without BUFFER_USAGE_DYNAMIC_PERSISTENT_BIT but binding (" + itos(uniform.binding) + "), set (" + itos(p_set_index) + ") is UNIFORM_TYPE_UNIFORM_BUFFER_DYNAMIC instead of UNIFORM_TYPE_UNIFORM_BUFFER.");
-					ERR_FAIL_COND_V_MSG(num_dynamic_buffers >= MAX_DYNAMIC_BUFFERS, UniformSetID(),
-							"Uniform set exceeded the limit of dynamic/persistent buffers. (" + itos(MAX_DYNAMIC_BUFFERS) + ").");
+					if (unlikely(!buf_info->is_dynamic())) {
+						cleanup_uniform_set();
+						ERR_FAIL_V_MSG(UniformSetID(),
+								"Sent a buffer without BUFFER_USAGE_DYNAMIC_PERSISTENT_BIT but binding (" + itos(uniform.binding) + "), set (" + itos(p_set_index) + ") is UNIFORM_TYPE_UNIFORM_BUFFER_DYNAMIC instead of UNIFORM_TYPE_UNIFORM_BUFFER.");
+					}
+					if (unlikely(num_dynamic_buffers >= MAX_DYNAMIC_BUFFERS)) {
+						cleanup_uniform_set();
+						ERR_FAIL_V_MSG(UniformSetID(),
+								"Uniform set exceeded the limit of dynamic/persistent buffers. (" + itos(MAX_DYNAMIC_BUFFERS) + ").");
+					}
 
 					UniformSetInfo::DynamicBuffer &dynamic_buffer = dynamic_buffers[num_dynamic_buffers++];
 					dynamic_buffer.info = (const BufferDynamicInfo *)buf_info;
@@ -3713,8 +3751,11 @@ RDD::UniformSetID RenderingDeviceDriverD3D12::uniform_set_create(VectorView<Boun
 				BufferInfo *buf_info = (BufferInfo *)uniform.ids[0].id;
 
 				if (uniform.type == UNIFORM_TYPE_STORAGE_BUFFER) {
-					ERR_FAIL_COND_V_MSG(buf_info->is_dynamic(), UniformSetID(),
-							"Sent a buffer with BUFFER_USAGE_DYNAMIC_PERSISTENT_BIT but binding (" + itos(uniform.binding) + "), set (" + itos(p_set_index) + ") is UNIFORM_TYPE_STORAGE_BUFFER instead of UNIFORM_TYPE_STORAGE_BUFFER_DYNAMIC.");
+					if (unlikely(buf_info->is_dynamic())) {
+						cleanup_uniform_set();
+						ERR_FAIL_V_MSG(UniformSetID(),
+								"Sent a buffer with BUFFER_USAGE_DYNAMIC_PERSISTENT_BIT but binding (" + itos(uniform.binding) + "), set (" + itos(p_set_index) + ") is UNIFORM_TYPE_STORAGE_BUFFER instead of UNIFORM_TYPE_STORAGE_BUFFER_DYNAMIC.");
+					}
 
 					// Create UAV or SRV depending on whether the uniform is writable.
 					if (binding.writable) {
@@ -3740,10 +3781,16 @@ RDD::UniformSetID RenderingDeviceDriverD3D12::uniform_set_create(VectorView<Boun
 					}
 
 				} else {
-					ERR_FAIL_COND_V_MSG(!buf_info->is_dynamic(), UniformSetID(),
-							"Sent a buffer without BUFFER_USAGE_DYNAMIC_PERSISTENT_BIT but binding (" + itos(uniform.binding) + "), set (" + itos(p_set_index) + ") is UNIFORM_TYPE_STORAGE_BUFFER_DYNAMIC instead of UNIFORM_TYPE_STORAGE_BUFFER.");
-					ERR_FAIL_COND_V_MSG(num_dynamic_buffers >= MAX_DYNAMIC_BUFFERS, UniformSetID(),
-							"Uniform set exceeded the limit of dynamic/persistent buffers. (" + itos(MAX_DYNAMIC_BUFFERS) + ").");
+					if (unlikely(!buf_info->is_dynamic())) {
+						cleanup_uniform_set();
+						ERR_FAIL_V_MSG(UniformSetID(),
+								"Sent a buffer without BUFFER_USAGE_DYNAMIC_PERSISTENT_BIT but binding (" + itos(uniform.binding) + "), set (" + itos(p_set_index) + ") is UNIFORM_TYPE_STORAGE_BUFFER_DYNAMIC instead of UNIFORM_TYPE_STORAGE_BUFFER.");
+					}
+					if (unlikely(num_dynamic_buffers >= MAX_DYNAMIC_BUFFERS)) {
+						cleanup_uniform_set();
+						ERR_FAIL_V_MSG(UniformSetID(),
+								"Uniform set exceeded the limit of dynamic/persistent buffers. (" + itos(MAX_DYNAMIC_BUFFERS) + ").");
+					}
 
 					UniformSetInfo::DynamicBuffer &dynamic_buffer = dynamic_buffers[num_dynamic_buffers++];
 					dynamic_buffer.info = (const BufferDynamicInfo *)buf_info;
@@ -6275,11 +6322,14 @@ Error RenderingDeviceDriverD3D12::_initialize_device() {
 	if (D3D12Hooks::get_singleton() != nullptr) {
 		const LUID adapter_luid = D3D12Hooks::get_singleton()->get_adapter_luid();
 		requested_feature_level = D3D12Hooks::get_singleton()->get_feature_level();
+		ComPtr<IDXGIFactory2> dxgi_factory = context_driver->dxgi_factory_get();
+		ERR_FAIL_NULL_V(dxgi_factory, ERR_CANT_CREATE);
+
 		ComPtr<IDXGIAdapter1> desired_adapter;
 		for (UINT adapter_index = 0;; adapter_index++) {
 			// EnumAdapters1 will fail with DXGI_ERROR_NOT_FOUND when there are no more adapters to
 			// enumerate.
-			if (context_driver->dxgi_factory_get()->EnumAdapters1(adapter_index, desired_adapter.ReleaseAndGetAddressOf()) == DXGI_ERROR_NOT_FOUND) {
+			if (dxgi_factory->EnumAdapters1(adapter_index, desired_adapter.ReleaseAndGetAddressOf()) == DXGI_ERROR_NOT_FOUND) {
 				break;
 			}
 			DXGI_ADAPTER_DESC1 desc;

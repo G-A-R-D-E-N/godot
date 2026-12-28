@@ -46,13 +46,21 @@ const RayOmm::AlphaCache::Entry *RayOmm::AlphaCache::get_or_extract(RID p_textur
 	if (ts == nullptr) {
 		return nullptr;
 	}
+	if (ts->texture_has_external_writes(p_texture_rid)) {
+		return nullptr;
+	}
+	const RID backing_rd = ts->texture_get_rd_texture(p_texture_rid, false);
+	if (backing_rd.is_null()) {
+		return nullptr;
+	}
 	const uint64_t version = ts->texture_get_data_version(p_texture_rid);
 	Entry *existing = cache.getptr(p_texture_rid);
-	if (existing != nullptr && existing->data_version == version) {
+	if (existing != nullptr && existing->backing_rd == backing_rd && existing->data_version == version) {
 		return existing->valid ? existing : nullptr;
 	}
 
 	Entry entry;
+	entry.backing_rd = backing_rd;
 	entry.data_version = version;
 	Ref<Image> img = ts->texture_2d_get(p_texture_rid);
 	if (img.is_valid() && !img->is_empty()) {

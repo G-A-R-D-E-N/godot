@@ -44,19 +44,20 @@ void ThemeOwner::set_owner_node(Node *p_node) {
 
 void ThemeOwner::set_owner_context(ThemeContext *p_context, bool p_propagate) {
 	ThemeContext *default_context = ThemeDB::get_singleton()->get_default_theme_context();
+	const Callable cb = callable_mp(this, &ThemeOwner::_owner_context_changed);
 
-	if (owner_context && owner_context->is_connected(CoreStringName(changed), callable_mp(this, &ThemeOwner::_owner_context_changed))) {
-		owner_context->disconnect(CoreStringName(changed), callable_mp(this, &ThemeOwner::_owner_context_changed));
-	} else if (default_context->is_connected(CoreStringName(changed), callable_mp(this, &ThemeOwner::_owner_context_changed))) {
-		default_context->disconnect(CoreStringName(changed), callable_mp(this, &ThemeOwner::_owner_context_changed));
+	if (owner_context && owner_context->is_connected(CoreStringName(changed), cb)) {
+		owner_context->disconnect(CoreStringName(changed), cb);
+	} else if (default_context->is_connected(CoreStringName(changed), cb)) {
+		default_context->disconnect(CoreStringName(changed), cb);
 	}
 
 	owner_context = p_context;
 
 	if (owner_context) {
-		owner_context->connect(CoreStringName(changed), callable_mp(this, &ThemeOwner::_owner_context_changed));
+		owner_context->connect(CoreStringName(changed), cb);
 	} else {
-		default_context->connect(CoreStringName(changed), callable_mp(this, &ThemeOwner::_owner_context_changed));
+		default_context->connect(CoreStringName(changed), cb);
 	}
 
 	if (p_propagate) {
@@ -177,7 +178,7 @@ void ThemeOwner::propagate_theme_changed(Node *p_to_node, Node *p_owner_node, bo
 
 void ThemeOwner::get_theme_type_dependencies(const Node *p_for_node, const StringName &p_theme_type, Vector<StringName> &r_result) const {
 	const Control *for_c = Object::cast_to<Control>(p_for_node);
-	const Window *for_w = Object::cast_to<Window>(p_for_node);
+	const Window *for_w = for_c == nullptr ? Object::cast_to<Window>(p_for_node) : nullptr;
 	ERR_FAIL_COND_MSG(!for_c && !for_w, "Only Control and Window nodes and derivatives can be polled for theming.");
 
 	StringName type_name = p_for_node->get_class_name();
@@ -234,11 +235,13 @@ Variant ThemeOwner::get_theme_item_in_types(Theme::DataType p_data_type, const S
 
 	while (current_owner) {
 		// For each theme resource check the theme types provided and see if p_name exists with any of them.
-		for (const StringName &E : p_theme_types) {
-			Ref<Theme> owner_theme = _get_owner_node_theme(current_owner);
-
-			if (owner_theme.is_valid() && owner_theme->has_theme_item(p_data_type, p_name, E)) {
-				return owner_theme->get_theme_item(p_data_type, p_name, E);
+		Ref<Theme> owner_theme = _get_owner_node_theme(current_owner);
+		if (owner_theme.is_valid()) {
+			const Theme *theme_ptr = owner_theme.ptr();
+			for (const StringName &E : p_theme_types) {
+				if (theme_ptr->has_theme_item(p_data_type, p_name, E)) {
+					return theme_ptr->get_theme_item(p_data_type, p_name, E);
+				}
 			}
 		}
 
@@ -249,9 +252,10 @@ Variant ThemeOwner::get_theme_item_in_types(Theme::DataType p_data_type, const S
 	ThemeContext *global_context = _get_active_owner_context();
 	for (const Ref<Theme> &theme : global_context->get_themes()) {
 		if (theme.is_valid()) {
+			const Theme *theme_ptr = theme.ptr();
 			for (const StringName &E : p_theme_types) {
-				if (theme->has_theme_item(p_data_type, p_name, E)) {
-					return theme->get_theme_item(p_data_type, p_name, E);
+				if (theme_ptr->has_theme_item(p_data_type, p_name, E)) {
+					return theme_ptr->get_theme_item(p_data_type, p_name, E);
 				}
 			}
 		}
@@ -270,11 +274,13 @@ bool ThemeOwner::has_theme_item_in_types(Theme::DataType p_data_type, const Stri
 
 	while (current_owner) {
 		// For each theme resource check the theme types provided and see if p_name exists with any of them.
-		for (const StringName &E : p_theme_types) {
-			Ref<Theme> owner_theme = _get_owner_node_theme(current_owner);
-
-			if (owner_theme.is_valid() && owner_theme->has_theme_item(p_data_type, p_name, E)) {
-				return true;
+		Ref<Theme> owner_theme = _get_owner_node_theme(current_owner);
+		if (owner_theme.is_valid()) {
+			const Theme *theme_ptr = owner_theme.ptr();
+			for (const StringName &E : p_theme_types) {
+				if (theme_ptr->has_theme_item(p_data_type, p_name, E)) {
+					return true;
+				}
 			}
 		}
 
@@ -285,8 +291,9 @@ bool ThemeOwner::has_theme_item_in_types(Theme::DataType p_data_type, const Stri
 	ThemeContext *global_context = _get_active_owner_context();
 	for (const Ref<Theme> &theme : global_context->get_themes()) {
 		if (theme.is_valid()) {
+			const Theme *theme_ptr = theme.ptr();
 			for (const StringName &E : p_theme_types) {
-				if (theme->has_theme_item(p_data_type, p_name, E)) {
+				if (theme_ptr->has_theme_item(p_data_type, p_name, E)) {
 					return true;
 				}
 			}

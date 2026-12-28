@@ -32,6 +32,8 @@
 
 #include "core/math/math_funcs.h"
 
+#include <cstdio>
+
 #include <openxr/openxr_reflection.h>
 
 String OpenXRUtil::get_result_string(XrResult p_result){
@@ -63,75 +65,56 @@ String OpenXRUtil::get_environment_blend_mode_name(XrEnvironmentBlendMode p_blen
 }
 
 String OpenXRUtil::make_xr_version_string(XrVersion p_version) {
-	String version;
-
-	version += String::num_int64(XR_VERSION_MAJOR(p_version));
-	version += String(".");
-	version += String::num_int64(XR_VERSION_MINOR(p_version));
-	version += String(".");
-	version += String::num_int64(XR_VERSION_PATCH(p_version));
-
-	return version;
+	char buf[64];
+	int len = snprintf(buf, sizeof(buf), "%llu.%llu.%llu",
+			(unsigned long long)XR_VERSION_MAJOR(p_version),
+			(unsigned long long)XR_VERSION_MINOR(p_version),
+			(unsigned long long)XR_VERSION_PATCH(p_version));
+	if (likely(len > 0 && len < (int)sizeof(buf))) {
+		return String::ascii(Span(buf, len));
+	}
+	return String();
 }
 
 String OpenXRUtil::get_handle_as_hex_string(void *p_handle) {
-	String hex;
-
 	if (p_handle == XR_NULL_HANDLE) {
 		return "null";
 	}
 
+	static constexpr char hex_chars[16] = { '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f' };
+	char buf[18];
+	int pos = 18;
 	uint64_t handle = (uint64_t)p_handle;
 
 	while (handle != 0) {
 		uint8_t a = handle & 0x0F;
 		uint8_t b = (handle & 0xF0) >> 4;
-		handle = handle >> 8;
-
-		if (a < 10) {
-			hex = (a + '0') + hex;
-		} else {
-			hex = (a + 'a' - 10) + hex;
-		}
-
-		if (b < 10) {
-			hex = (b + '0') + hex;
-		} else {
-			hex = (b + 'a' - 10) + hex;
-		}
+		handle >>= 8;
+		buf[--pos] = hex_chars[a];
+		buf[--pos] = hex_chars[b];
 	}
+	buf[--pos] = 'x';
+	buf[--pos] = '0';
 
-	return "0x" + hex;
+	return String::ascii(Span(buf + pos, 18 - pos));
 }
 
 String OpenXRUtil::string_from_xruuid(const XrUuid &xr_uuid) {
-	String ret;
+	static constexpr char hex_chars[16] = { '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f' };
+	char buf[XR_UUID_SIZE * 2];
 	bool non_zero = false;
 
 	for (int i = 0; i < XR_UUID_SIZE; i++) {
-		non_zero |= xr_uuid.data[i] != 0;
-
-		char a = (xr_uuid.data[i] & 0xF0) >> 4;
-		char b = xr_uuid.data[i] & 0x0F;
-
-		if (a < 10) {
-			ret += '0' + a;
-		} else {
-			ret += 'a' + a - 10;
-		}
-
-		if (b < 10) {
-			ret += '0' + b;
-		} else {
-			ret += 'a' + b - 10;
-		}
+		const uint8_t byte = xr_uuid.data[i];
+		non_zero |= (byte != 0);
+		buf[i * 2] = hex_chars[(byte & 0xF0) >> 4];
+		buf[i * 2 + 1] = hex_chars[byte & 0x0F];
 	}
 
 	if (non_zero) {
-		return ret;
-	} else {
-		return "";
+		return String::ascii(Span(buf, XR_UUID_SIZE * 2));
 	}
+	return String();
 }
 
 XrUuid OpenXRUtil::xruuid_from_string(const String &p_uuid) {
@@ -144,6 +127,7 @@ XrUuid OpenXRUtil::xruuid_from_string(const String &p_uuid) {
 		WARN_PRINT("OpenXR: Unexpected UUID length: " + String::num_int64(len) + " != " + String::num_int64(2 * XR_UUID_SIZE));
 	}
 
+	const char32_t *uuid_ptr = p_uuid.ptr();
 	int j = 0;
 	for (int i = 0; i < XR_UUID_SIZE; i++) {
 		uint8_t val = 0;
@@ -153,7 +137,7 @@ XrUuid OpenXRUtil::xruuid_from_string(const String &p_uuid) {
 			if (j < len) {
 				val <<= 4;
 
-				char32_t c = p_uuid[j++];
+				char32_t c = uuid_ptr[j++];
 				if (c >= '0' && c <= '9') {
 					val += uint8_t(c - '0');
 				} else if (c >= 'a' && c <= 'f') {

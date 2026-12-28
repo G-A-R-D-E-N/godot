@@ -67,9 +67,7 @@ RichTextLabel::ItemImage::~ItemImage() {
 	if (image.is_valid()) {
 		RichTextLabel *owner_rtl = ObjectDB::get_instance<RichTextLabel>(owner);
 		if (owner_rtl) {
-			if (owner_rtl->hr_list.has(rid)) {
-				owner_rtl->hr_list.erase((rid));
-			}
+			owner_rtl->hr_list.erase(rid);
 			image->disconnect_changed(callable_mp(owner_rtl, &RichTextLabel::_texture_changed));
 		}
 	}
@@ -2920,8 +2918,8 @@ void RichTextLabel::_notification(int p_what) {
 						ae = main->lines[0].accessibility_text_element;
 					}
 				}
-				if (ac_element_bounds_cache.has(ae)) {
-					draw_style_box(theme_cache.focus_style, ac_element_bounds_cache[ae]);
+				if (const Rect2 *bounds = ac_element_bounds_cache.getptr(ae)) {
+					draw_style_box(theme_cache.focus_style, *bounds);
 				}
 			}
 		} break;

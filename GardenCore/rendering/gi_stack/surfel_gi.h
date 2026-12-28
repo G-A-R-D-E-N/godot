@@ -52,6 +52,7 @@ namespace RendererRD {
 class SurfelGI {
 public:
 	static constexpr uint32_t SURFEL_SIZE = 112;
+	static constexpr uint32_t TRACE_RESULT_SIZE = 80;
 	static constexpr uint32_t COUNTERS_SIZE = 24;
 	static constexpr uint32_t CELL_RADII = 4;
 	static constexpr uint32_t BUCKETS_PER_SURFEL = 2;
@@ -68,6 +69,7 @@ public:
 		MODE_SCAN_APPLY,
 		MODE_INSERT,
 		MODE_VALIDATE,
+		MODE_TRACE_APPLY,
 		MODE_SMOOTH_GATHER,
 		MODE_SMOOTH_APPLY,
 		MODE_MAX
@@ -153,6 +155,7 @@ public:
 		RID bucket_cursor;
 		RID bucket_blocks;
 		RID cells;
+		RID trace_results;
 		RID smooth_sh;
 		RID dispatch_buffer;
 		RID ubo;

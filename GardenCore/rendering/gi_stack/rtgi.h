@@ -261,6 +261,7 @@ public:
 		uint32_t last_cut = CUT_NONE;
 		uint32_t soft_cuts = 0;
 		bool have_previous = false;
+		bool pending_history_reset = false;
 		bool have_epochs = false;
 		bool previous_hardware = false;
 		Transform3D previous_transform;

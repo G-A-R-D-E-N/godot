@@ -34,7 +34,8 @@
 #include "scene/2d/skeleton_2d.h"
 
 void SkeletonModificationStack2D::_get_property_list(List<PropertyInfo> *p_list) const {
-	for (int i = 0; i < modifications.size(); i++) {
+	const int count = modifications.size();
+	for (int i = 0; i < count; i++) {
 		p_list->push_back(
 				PropertyInfo(Variant::OBJECT, "modifications/" + itos(i),
 						PROPERTY_HINT_RESOURCE_TYPE,
@@ -73,10 +74,11 @@ void SkeletonModificationStack2D::setup() {
 	if (skeleton != nullptr) {
 		is_setup = true;
 		for (int i = 0; i < modifications.size(); i++) {
-			if (modifications[i].is_null()) {
+			Ref<SkeletonModification2D> mod = modifications[i];
+			if (mod.is_null()) {
 				continue;
 			}
-			modifications.get(i)->_setup_modification(this);
+			mod->_setup_modification(this);
 		}
 
 #ifdef TOOLS_ENABLED
@@ -102,13 +104,12 @@ void SkeletonModificationStack2D::execute(float p_delta, int p_execution_mode) {
 	}
 
 	for (int i = 0; i < modifications.size(); i++) {
-		if (modifications[i].is_null()) {
+		const SkeletonModification2D *mod_ptr = modifications[i].ptr();
+		if (!mod_ptr || mod_ptr->get_execution_mode() != p_execution_mode) {
 			continue;
 		}
-
-		if (modifications[i]->get_execution_mode() == p_execution_mode) {
-			modifications.get(i)->_execute(p_delta);
-		}
+		Ref<SkeletonModification2D> mod = modifications[i];
+		mod->_execute(p_delta);
 	}
 }
 
@@ -119,13 +120,12 @@ void SkeletonModificationStack2D::draw_editor_gizmos() {
 
 	if (editor_gizmo_dirty) {
 		for (int i = 0; i < modifications.size(); i++) {
-			if (modifications[i].is_null()) {
+			const SkeletonModification2D *mod_ptr = modifications[i].ptr();
+			if (!mod_ptr || !mod_ptr->editor_draw_gizmo) {
 				continue;
 			}
-
-			if (modifications[i]->editor_draw_gizmo) {
-				modifications.get(i)->_draw_editor_gizmo();
-			}
+			Ref<SkeletonModification2D> mod = modifications[i];
+			mod->_draw_editor_gizmo();
 		}
 		skeleton->draw_set_transform(Vector2(0, 0));
 		editor_gizmo_dirty = false;
@@ -148,11 +148,13 @@ void SkeletonModificationStack2D::set_editor_gizmos_dirty(bool p_dirty) {
 }
 
 void SkeletonModificationStack2D::enable_all_modifications(bool p_enabled) {
-	for (int i = 0; i < modifications.size(); i++) {
-		if (modifications[i].is_null()) {
+	const int count = modifications.size();
+	const Ref<SkeletonModification2D> *mods = modifications.ptr();
+	for (int i = 0; i < count; i++) {
+		if (mods[i].is_null()) {
 			continue;
 		}
-		modifications.get(i)->set_enabled(p_enabled);
+		mods[i]->set_enabled(p_enabled);
 	}
 }
 

@@ -55,7 +55,6 @@ void voxel_gi_compute(uint index, vec3 position, vec3 normal, vec3 ref_vec, mat3
 void voxel_gi_compute(uint index, vec3 position, vec3 normal, vec3 ref_vec, mat3 normal_xform, float roughness, vec3 ambient, vec3 environment, inout vec4 out_spec, inout vec4 out_diff) {
 #endif
 	position = (voxel_gi_instances.data[index].xform * vec4(position, 1.0)).xyz;
-	ref_vec = normalize((voxel_gi_instances.data[index].xform * vec4(ref_vec, 0.0)).xyz);
 	normal = normalize((voxel_gi_instances.data[index].xform * vec4(normal, 0.0)).xyz);
 
 	position += normal * voxel_gi_instances.data[index].normal_bias;
@@ -64,6 +63,8 @@ void voxel_gi_compute(uint index, vec3 position, vec3 normal, vec3 ref_vec, mat3
 	if (any(bvec2(any(lessThan(position, vec3(0.0))), any(greaterThan(position, voxel_gi_instances.data[index].bounds))))) {
 		return;
 	}
+
+	ref_vec = normalize((voxel_gi_instances.data[index].xform * vec4(ref_vec, 0.0)).xyz);
 
 	vec3 blendv = abs(position / voxel_gi_instances.data[index].bounds * 2.0 - 1.0);
 	float blend = clamp(1.0 - max(blendv.x, max(blendv.y, blendv.z)), 0.0, 1.0);
@@ -118,7 +119,6 @@ void voxel_gi_compute(uint index, vec3 position, vec3 normal, vec3 ref_vec, mat3
 #if defined(INDIRECT_COAT_NORMAL_USED) && defined(VOXEL_GI_ENVIRONMENT_WEIGHT)
 void voxel_gi_coat_compute(uint index, vec3 position, vec3 normal, vec3 ref_vec, float roughness, vec3 environment, inout vec4 out_spec, inout float out_environment_weight) {
 	position = (voxel_gi_instances.data[index].xform * vec4(position, 1.0)).xyz;
-	ref_vec = normalize((voxel_gi_instances.data[index].xform * vec4(ref_vec, 0.0)).xyz);
 	normal = normalize((voxel_gi_instances.data[index].xform * vec4(normal, 0.0)).xyz);
 
 	position += normal * voxel_gi_instances.data[index].normal_bias;
@@ -126,6 +126,8 @@ void voxel_gi_coat_compute(uint index, vec3 position, vec3 normal, vec3 ref_vec,
 	if (any(bvec2(any(lessThan(position, vec3(0.0))), any(greaterThan(position, voxel_gi_instances.data[index].bounds))))) {
 		return;
 	}
+
+	ref_vec = normalize((voxel_gi_instances.data[index].xform * vec4(ref_vec, 0.0)).xyz);
 
 	vec3 blendv = abs(position / voxel_gi_instances.data[index].bounds * 2.0 - 1.0);
 	float blend = clamp(1.0 - max(blendv.x, max(blendv.y, blendv.z)), 0.0, 1.0);

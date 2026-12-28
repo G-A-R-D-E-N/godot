@@ -40,11 +40,18 @@ void light_compute_vertex(hvec3 N, hvec3 L, hvec3 V, hvec3 light_color, bool is_
 
 half get_omni_attenuation(float distance, float inv_range, float decay) {
 	float nd = distance * inv_range;
+	if (nd >= 1.0) {
+		return half(0.0);
+	}
 	nd *= nd;
 	nd *= nd; // nd^4
 	nd = max(1.0 - nd, 0.0);
 	nd *= nd; // nd^2
-	return half(nd * pow(max(distance, 0.0001), -decay));
+	float d = max(distance, 0.0001);
+	if (decay == 2.0) {
+		return half(nd / (d * d));
+	}
+	return half(nd * pow(d, -decay));
 }
 
 void light_process_omni_vertex(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, half roughness,

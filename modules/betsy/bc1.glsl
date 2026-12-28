@@ -30,8 +30,8 @@ layout(local_size_x = 8, //
 
 vec3 rgb565to888(float rgb565) {
 	vec3 retVal;
-	retVal.x = floor(rgb565 / 2048.0f);
-	retVal.y = floor(mod(rgb565, 2048.0f) / 32.0f);
+	retVal.x = floor(rgb565 * (1.0f / 2048.0f));
+	retVal.y = floor(mod(rgb565, 2048.0f) * (1.0f / 32.0f));
 	retVal.z = floor(mod(rgb565, 32.0f));
 
 	// This is the correct 565 to 888 conversion:
@@ -56,8 +56,8 @@ vec3 rgb565to888(float rgb565) {
 }
 
 float rgb888to565(vec3 rgbValue) {
-	rgbValue.rb = floor(rgbValue.rb * 31.0f / 255.0f + 0.5f);
-	rgbValue.g = floor(rgbValue.g * 63.0f / 255.0f + 0.5f);
+	rgbValue.rb = floor(rgbValue.rb * (31.0f / 255.0f) + 0.5f);
+	rgbValue.g = floor(rgbValue.g * (63.0f / 255.0f) + 0.5f);
 
 	return rgbValue.r * 2048.0f + rgbValue.g * 32.0f + rgbValue.b;
 }
@@ -69,7 +69,7 @@ vec3 lerp13(vec3 a, vec3 b) {
 	return a + floor((b - a) * (1.0f / 3.0f) + 0.5f);
 #else
 	// without rounding bias
-	return floor((2.0f * a + b) / 3.0f);
+	return floor((2.0f * a + b) * (1.0f / 3.0f));
 #endif
 }
 
@@ -101,7 +101,7 @@ void OptimizeColorsBlock(const uint srcPixelsBlock[16], out float outMinEndp16, 
 		maxColor = max(maxColor, currColorUnorm);
 	}
 
-	avgColor = round(avgColor * 255.0f / 16.0f);
+	avgColor = round(avgColor * (255.0f / 16.0f));
 	maxColor *= 255.0f;
 	minColor *= 255.0f;
 
@@ -125,7 +125,7 @@ void OptimizeColorsBlock(const uint srcPixelsBlock[16], out float outMinEndp16, 
 
 	// convert covariance matrix to float, find principal axis via power iter
 	for (int i = 0; i < 6; ++i) {
-		cov[i] /= 255.0f;
+		cov[i] *= (1.0f / 255.0f);
 	}
 
 	vec3 vF = maxColor - minColor;
@@ -338,12 +338,12 @@ bool RefineBlock(const uint srcPixelsBlock[16], uint mask, inout float inOutMinE
 
 		// extract solutions and decide solvability
 		const float xx = floor(akku / 65535.0f);
-		const float yy = floor(mod(akku, 65535.0f) / 256.0f);
+		const float yy = floor(mod(akku, 65535.0f) * (1.0f / 256.0f));
 		const float xy = mod(akku, 256.0f);
 
 		vec2 f_rb_g;
-		f_rb_g.x = 3.0f * 31.0f / 255.0f / (xx * yy - xy * xy);
-		f_rb_g.y = f_rb_g.x * 63.0f / 31.0f;
+		f_rb_g.x = (3.0f * 31.0f / 255.0f) / (xx * yy - xy * xy);
+		f_rb_g.y = f_rb_g.x * (63.0f / 31.0f);
 
 		// solve.
 		const vec3 newMaxVal = clamp(floor((at1 * yy - at2 * xy) * f_rb_g.xyx + 0.5f),

@@ -120,6 +120,7 @@ public:
 	void release();
 
 	bool is_enabled() const { return config.enabled && raw_diffuse_rad_dist.is_valid() && raw_specular_rad_dist.is_valid(); }
+	bool has_resources() const { return allocated_size != Size2i() || trace_shader != nullptr || trace_shader_hw != nullptr || trace_shader_ser != nullptr || restir.is_ready() || denoiser.get_size() != Size2i(); }
 	Size2i get_size() const { return allocated_size; }
 	RID get_diffuse_radiance() const { return active_diffuse_rad_dist.is_valid() ? active_diffuse_rad_dist : raw_diffuse_rad_dist; }
 	RID get_specular_radiance() const { return active_specular_rad_dist.is_valid() ? active_specular_rad_dist : raw_specular_rad_dist; }
@@ -172,8 +173,6 @@ private:
 	RID active_specular_rad_dist;
 	RID prev_depth_texture;
 	RID prev_normal_roughness_texture;
-	RD::DataFormat prev_depth_format = RD::DATA_FORMAT_MAX;
-	RD::DataFormat prev_nr_format = RD::DATA_FORMAT_MAX;
 	bool has_prev_gbuffer = false;
 
 	RID nearest_sampler;
@@ -195,6 +194,11 @@ private:
 	RID trace_version_ser;
 	RID ser_pipelines[2];
 	RID ser_hit_sbts[2];
+	static constexpr uint8_t SW_PIPELINE_MAX_RETRIES = 3;
+
+	bool sw_attempted = false;
+	bool sw_valid = false;
+	uint8_t sw_pipeline_failures = 0;
 	bool hw_attempted = false;
 	bool hw_valid = false;
 	bool radiance_octmap_array = false;
@@ -211,11 +215,10 @@ private:
 	bool _ensure_hw_pipelines(bool p_use_octmap_array, uint32_t p_alpha_gen);
 	void _release_shaders();
 	bool _allocate_textures(const Size2i &p_size);
-	void _upload_params(RD *p_rd, const FrameInputs &p_inputs, bool p_use_restir, bool p_has_pt_signals);
+	bool _upload_params(RD *p_rd, const FrameInputs &p_inputs, bool p_use_restir, bool p_has_pt_signals, bool p_allow_sharc = true);
 	void _dispatch_trace(RD *p_rd, const FrameInputs &p_inputs, RayScene *p_ray_scene, bool p_hardware, bool p_use_restir);
-	bool _dispatch_denoiser(const FrameInputs &p_inputs, bool p_share_prev_nr);
+	bool _dispatch_denoiser(const FrameInputs &p_inputs);
 	void _dispatch_composite(RD *p_rd, const FrameInputs &p_inputs, bool p_hardware);
-	bool _ensure_prev_gbuffer_textures(RD *p_rd, const FrameInputs &p_inputs);
 	void _copy_prev_gbuffer(RD *p_rd, const FrameInputs &p_inputs);
 	static void _store_projection(const Projection &p_proj, float *r_out);
 	static void _store_transform(const Transform3D &p_xform, float *r_out);

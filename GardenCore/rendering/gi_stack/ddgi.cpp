@@ -216,6 +216,7 @@ void DDGI::Volume::free_data() {
 	for (uint32_t l = 0; l < MAX_LEVELS; l++) {
 		level_valid[l] = false;
 	}
+	debug_produced_frame = UINT64_MAX;
 }
 
 void DDGI::Volume::schedule(const Vector3 &p_camera_position) {
@@ -517,19 +518,22 @@ static uint32_t count_touched(const DDGI::Volume &p_volume, const LocalVector<DD
 }
 
 void DDGI::_reset_counts(const Ref<Volume> &p_volume, const Vector3 &p_camera_position) {
-	LocalVector<DDGILightTracker::Box> boxes;
-	DDGILightTracker::take(boxes);
-	if (boxes.is_empty()) {
+	const uint64_t frame = RSG::rasterizer->get_frame_number();
+	if (light_reset_frame != frame) {
+		light_reset_frame = frame;
+		DDGILightTracker::take(light_reset_boxes);
+	}
+	if (light_reset_boxes.is_empty()) {
 		return;
 	}
 	ResetUBO reset = {};
-	reset.count = MIN(uint32_t(boxes.size()), RESET_BOXES);
+	reset.count = MIN(uint32_t(light_reset_boxes.size()), RESET_BOXES);
 	for (uint32_t i = 0; i < reset.count; i++) {
-		const Vector3 relative = boxes[i].center - p_camera_position;
+		const Vector3 relative = light_reset_boxes[i].center - p_camera_position;
 		reset.boxes[i][0] = float(relative.x);
 		reset.boxes[i][1] = float(relative.y);
 		reset.boxes[i][2] = float(relative.z);
-		reset.boxes[i][3] = boxes[i].half;
+		reset.boxes[i][3] = light_reset_boxes[i].half;
 	}
 	RD::get_singleton()->buffer_update(p_volume->reset_ubo, 0, sizeof(ResetUBO), &reset);
 
@@ -538,7 +542,7 @@ void DDGI::_reset_counts(const Ref<Volume> &p_volume, const Vector3 &p_camera_po
 	stats.dispatched += reset.count;
 	if (GLOBAL_GET_CACHED(bool, "rendering/global_illumination/ddgi/light_change_reset_log")) {
 		uint32_t total = 0;
-		const uint32_t touched = count_touched(*p_volume.ptr(), boxes, total);
+		const uint32_t touched = count_touched(*p_volume.ptr(), light_reset_boxes, total);
 		stats.touched += touched;
 		stats.total_probes = total;
 		stats.share_sum += total > 0 ? double(touched) / double(total) : 0.0;
@@ -732,14 +736,23 @@ void DDGI::_fill_sky(TracePushConstant &r_push_constant, RID &r_sky_texture, RID
 	}
 }
 
-void DDGI::trace_surfels(const Ref<Volume> &p_volume, const LocalVector<RD::Uniform> &p_surfel_uniforms, RID p_indirect_buffer, uint32_t p_indirect_offset) {
+bool DDGI::trace_surfels(const Ref<Volume> &p_volume, const LocalVector<RD::Uniform> &p_surfel_uniforms, RID p_indirect_buffer, uint32_t p_indirect_offset) {
 	RayScene *ray_scene = RayScene::get_singleton();
 	if (!ray_scene || !ray_scene->is_ready() || !_trace_usable(ray_scene)) {
-		return;
+		return false;
+	}
+	const bool hardware = ray_scene->uses_hardware();
+	PipelineDeferredRD &surfel_pipeline = hardware ? trace_pipelines_hw[TRACE_MODE_SURFELS] : trace_pipelines[TRACE_MODE_SURFELS];
+	if (!surfel_pipeline.get_rid().is_valid()) {
+		if (hardware) {
+			ray_scene->refuse_hardware("the hardware surfel trace pipeline could not be made");
+		}
+		return false;
 	}
 	RD::get_singleton()->draw_command_begin_label("Surfel Trace");
 	_trace(TRACE_MODE_SURFELS, p_volume, p_volume->rays, p_volume->trace_constant, 0, 0, p_indirect_buffer, p_indirect_offset, &p_surfel_uniforms);
 	RD::get_singleton()->draw_command_end_label();
+	return true;
 }
 
 bool DDGI::trace_rtgi(const Ref<Volume> &p_volume, RID p_output, const LocalVector<RD::Uniform> &p_uniforms, uint32_t p_x_groups, uint32_t p_y_groups) {
@@ -931,6 +944,7 @@ bool DDGI::trace_reflect(const Ref<Volume> &p_volume, const ReflectInputs &p_inp
 }
 
 void DDGI::process(const Ref<Volume> &p_volume, RID p_environment, SkyRD::Sky *p_sky, RID p_camera_attributes, const Projection &p_projection, const Transform3D &p_camera_transform, const Size2i &p_screen_size, uint64_t p_source) {
+	p_volume->debug_produced_frame = UINT64_MAX;
 	RayScene *ray_scene = RayScene::get_singleton();
 	DDGILightTracker::geometry_begin(ray_scene && p_volume->settings.geometry_change_reset, p_volume->settings.geometry_change_min_size);
 	if (p_volume->settings.geometry_change_reset && p_source != 0) {
@@ -1003,4 +1017,5 @@ void DDGI::process(const Ref<Volume> &p_volume, RID p_environment, SkyRD::Sky *p
 	RD::get_singleton()->draw_command_begin_label("DDGI Debug");
 	_trace(TRACE_MODE_DEBUG, p_volume, p_volume->debug_texture, push_constant, Math::division_round_up(uint32_t(p_screen_size.x), 8u), Math::division_round_up(uint32_t(p_screen_size.y), 8u));
 	RD::get_singleton()->draw_command_end_label();
+	p_volume->debug_produced_frame = RSG::rasterizer->get_frame_number();
 }

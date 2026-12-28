@@ -164,8 +164,9 @@ void Polygon2D::_notification(int p_what) {
 
 			{
 				const Vector2 *polyr = polygon.ptr();
+				Vector2 *points_ptr = points.ptrw();
 				for (int i = 0; i < len; i++) {
-					points.write[i] = polyr[i] + offset;
+					points_ptr[i] = polyr[i] + offset;
 				}
 			}
 
@@ -209,12 +210,13 @@ void Polygon2D::_notification(int p_what) {
 				}
 
 				points.resize(points.size() + 7);
+				Vector2 *inv_pts = points.ptrw();
 				for (int i = points.size() - 1; i >= highest_idx + 7; i--) {
-					points.write[i] = points[i - 7];
+					inv_pts[i] = inv_pts[i - 7];
 				}
 
 				for (int i = 0; i < 7; i++) {
-					points.write[highest_idx + i + 1] = ep[i];
+					inv_pts[highest_idx + i + 1] = ep[i];
 				}
 
 				len = points.size();
@@ -226,17 +228,19 @@ void Polygon2D::_notification(int p_what) {
 				Size2 tex_size = texture->get_size();
 
 				uvs.resize(len);
+				Vector2 *uvs_ptr = uvs.ptrw();
 
 				if (points.size() == uv.size()) {
 					const Vector2 *uvr = uv.ptr();
 
 					for (int i = 0; i < len; i++) {
-						uvs.write[i] = texmat.xform(uvr[i]) / tex_size;
+						uvs_ptr[i] = texmat.xform(uvr[i]) / tex_size;
 					}
 
 				} else {
+					const Vector2 *pts_r = points.ptr();
 					for (int i = 0; i < len; i++) {
-						uvs.write[i] = texmat.xform(points[i]) / tex_size;
+						uvs_ptr[i] = texmat.xform(pts_r[i]) / tex_size;
 					}
 				}
 			}
@@ -308,15 +312,16 @@ void Polygon2D::_notification(int p_what) {
 
 			Vector<Color> colors;
 			colors.resize(len);
+			Color *colors_ptr = colors.ptrw();
 
 			if (vertex_colors.size() == points.size()) {
 				const Color *color_r = vertex_colors.ptr();
 				for (int i = 0; i < len; i++) {
-					colors.write[i] = color_r[i];
+					colors_ptr[i] = color_r[i];
 				}
 			} else {
 				for (int i = 0; i < len; i++) {
-					colors.write[i] = color;
+					colors_ptr[i] = color;
 				}
 			}
 
@@ -336,11 +341,12 @@ void Polygon2D::_notification(int p_what) {
 
 					Vector<Vector2> tmp_points;
 					tmp_points.resize(ic);
+					Vector2 *tmp_ptr = tmp_points.ptrw();
 
 					for (int j = 0; j < ic; j++) {
 						int idx = r[j];
 						ERR_CONTINUE(idx < 0 || idx >= points.size());
-						tmp_points.write[j] = points[r[j]];
+						tmp_ptr[j] = points[idx];
 					}
 					Vector<int> indices = Geometry2D::triangulate_polygon(tmp_points);
 					int ic2 = indices.size();

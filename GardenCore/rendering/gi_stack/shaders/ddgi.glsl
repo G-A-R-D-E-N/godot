@@ -96,7 +96,8 @@ float probe_shift_keep(ProbeRef p_probe) {
 		return 1.0;
 	}
 	vec2 stats_xy = unpackHalf2x16(p_probe.stats.y);
-	if (any(isnan(stats_xy)) || any(isinf(stats_xy))) {
+	uvec2 stats_bits = floatBitsToUint(stats_xy) & 0x7fffffffu;
+	if (max(stats_bits.x, stats_bits.y) >= 0x7f800000u) {
 		return 1.0;
 	}
 	float sigma = max(stats_xy.y, DDGI_SHIFT_NOISE_FLOOR) * sqrt((1.0 - DDGI_SHIFT_DECAY) / (1.0 + DDGI_SHIFT_DECAY));
@@ -127,23 +128,48 @@ float max3(vec3 p_value) {
 
 #if defined(MODE_BLEND_IRRADIANCE) || defined(MODE_BLEND_DISTANCE)
 
-shared vec4 ray_values[DDGI_MAX_RAYS];
+#ifdef MODE_BLEND_IRRADIANCE
+shared uvec2 ray_values[DDGI_MAX_RAYS];
+#else
+shared vec2 ray_values[DDGI_MAX_RAYS];
+#endif
 shared vec3 ray_directions[DDGI_MAX_RAYS];
+shared ProbeRef s_probe;
+shared float s_keep;
 
 void load_rays(uint p_list_index) {
+	if (gl_LocalInvocationIndex == 0u) {
+		s_probe = load_probe(p_list_index);
+		s_keep = probe_shift_keep(s_probe);
+	}
+#ifdef MODE_BLEND_DISTANCE
+	uint probe_level = probe_list.entries[p_list_index] >> 28;
+	float max_distance = min(ddgi.levels[probe_level].spacing * 1.7320508 * 1.5, 255.0);
+#endif
 	uint threads = gl_WorkGroupSize.x * gl_WorkGroupSize.y;
 	for (uint r = gl_LocalInvocationIndex; r < ddgi.rays_per_probe; r += threads) {
 		vec4 ray = imageLoad(ray_image, ivec2(r, p_list_index));
 #ifdef MODE_BLEND_IRRADIANCE
-		if (ray.a < 0.0 || any(isnan(ray)) || any(isinf(ray))) {
+		if (ray.a < 0.0 || !all(lessThanEqual(abs(ray), vec4(3.402823466e+38)))) {
 			ray = vec4(0.0, 0.0, 0.0, -1.0);
 		} else {
 			ray.rgb = clamp(ray.rgb, vec3(0.0), vec3(65000.0));
 		}
+		ray_values[r] = uvec2(packHalf2x16(ray.rg), packHalf2x16(ray.ba));
+#elif defined(MODE_BLEND_DISTANCE)
+		float hit = ray.a;
+		vec2 ray_dist;
+		if (!(abs(hit) <= 3.402823466e+38)) {
+			ray_dist = vec2(-1.0, 0.0);
+		} else {
+			float dist = min(hit < 0.0 ? -hit * 0.2 : hit, max_distance);
+			ray_dist = vec2(dist, dist * dist);
+		}
+		ray_values[r] = ray_dist;
 #endif
-		ray_values[r] = ray;
 		ray_directions[r] = ddgi_ray_direction(r);
 	}
+	memoryBarrierShared();
 	barrier();
 }
 
@@ -158,9 +184,9 @@ shared vec4 tile[DDGI_IRRADIANCE_SIZE][DDGI_IRRADIANCE_SIZE];
 
 void main() {
 	uint list_index = gl_WorkGroupID.x;
-	ProbeRef probe = load_probe(list_index);
 	load_rays(list_index);
-	float keep = probe_shift_keep(probe);
+	ProbeRef probe = s_probe;
+	float keep = s_keep;
 
 	ivec2 tile_origin = ddgi_tile_origin(probe.slot, DDGI_IRRADIANCE_SIZE);
 	ivec2 texel = ivec2(gl_LocalInvocationID.xy) - 1;
@@ -169,20 +195,22 @@ void main() {
 		vec3 sum = vec3(0.0);
 		float weight_sum = 0.0;
 		for (uint r = 0; r < ddgi.rays_per_probe; r++) {
-			vec4 ray = ray_values[r];
-			if (ray.a < 0.0) {
+			uvec2 packed_ray = ray_values[r];
+			vec2 ray_ba = unpackHalf2x16(packed_ray.y);
+			if (ray_ba.y < 0.0) {
 				continue;
 			}
 			float weight = dot(direction, ray_directions[r]);
 			if (weight <= 0.0) {
 				continue;
 			}
-			sum += weight * ray.rgb;
+			vec3 ray_rgb = vec3(unpackHalf2x16(packed_ray.x), ray_ba.x);
+			sum += weight * ray_rgb;
 			weight_sum += weight;
 		}
-		vec3 result = weight_sum > 0.0 ? clamp(sum / weight_sum, vec3(0.0), vec3(65000.0)) : vec3(0.0);
+		vec3 result = weight_sum > 0.0 ? clamp(sum * (1.0 / weight_sum), vec3(0.0), vec3(65000.0)) : vec3(0.0);
 		vec4 previous = imageLoad(irradiance_image, ivec3(tile_origin + texel + 1, int(probe.level)));
-		bool prev_valid = !any(isnan(previous)) && !any(isinf(previous));
+		bool prev_valid = all(lessThanEqual(abs(previous), vec4(3.402823466e+38)));
 		float hysteresis = prev_valid ? probe_hysteresis(probe) : 0.0;
 		float updates = hysteresis > 0.0 ? previous.a : 0.0;
 		hysteresis = min(hysteresis * keep, updates / (updates + 1.0));
@@ -191,32 +219,65 @@ void main() {
 		}
 		tile[texel.y][texel.x] = vec4(hysteresis > 0.0 ? mix(result, previous.rgb, hysteresis) : result, min(updates + 1.0, DDGI_MAX_UPDATES));
 	}
+	memoryBarrierShared();
 	barrier();
 
 	ivec2 source = border_source(ivec2(gl_LocalInvocationID.xy), DDGI_IRRADIANCE_SIZE) - 1;
 	imageStore(irradiance_image, ivec3(tile_origin + ivec2(gl_LocalInvocationID.xy), int(probe.level)), tile[source.y][source.x]);
 
-	if (gl_LocalInvocationIndex == 0u) {
-		vec3 sum = vec3(0.0);
-		vec3 moment_r = vec3(0.0);
-		vec3 moment_g = vec3(0.0);
-		vec3 moment_b = vec3(0.0);
-		float count = 0.0;
-		for (uint r = 0; r < ddgi.rays_per_probe; r++) {
-			vec4 ray = ray_values[r];
-			if (ray.a < 0.0) {
-				continue;
-			}
-			sum += ray.rgb;
-			moment_r += ray.r * ray_directions[r];
-			moment_g += ray.g * ray_directions[r];
-			moment_b += ray.b * ray_directions[r];
-			count += 1.0;
+	uint lid = gl_LocalInvocationIndex;
+	vec3 local_sum = vec3(0.0);
+	vec3 local_mr = vec3(0.0);
+	vec3 local_mg = vec3(0.0);
+	vec3 local_mb = vec3(0.0);
+	float local_count = 0.0;
+	for (uint r = lid; r < ddgi.rays_per_probe; r += 64u) {
+		uvec2 packed_ray = ray_values[r];
+		vec2 ray_ba = unpackHalf2x16(packed_ray.y);
+		if (ray_ba.y < 0.0) {
+			continue;
 		}
-		vec3 result = count > 0.0 ? clamp(sum / count, vec3(0.0), vec3(65000.0)) : vec3(0.0);
+		vec3 ray_rgb = vec3(unpackHalf2x16(packed_ray.x), ray_ba.x);
+		vec3 dir = ray_directions[r];
+		local_sum += ray_rgb;
+		local_mr += ray_rgb.r * dir;
+		local_mg += ray_rgb.g * dir;
+		local_mb += ray_rgb.b * dir;
+		local_count += 1.0;
+	}
+	memoryBarrierShared();
+	barrier();
+
+	ray_directions[lid] = local_sum;
+	ray_directions[64u + lid] = local_mr;
+	ray_directions[128u + lid] = local_mg;
+	ray_directions[192u + lid] = local_mb;
+	ray_values[lid].x = floatBitsToUint(local_count);
+	memoryBarrierShared();
+	barrier();
+	for (uint stride = 32u; stride > 1u; stride >>= 1u) {
+		if (lid < stride) {
+			ray_directions[lid] += ray_directions[lid + stride];
+			ray_directions[64u + lid] += ray_directions[64u + lid + stride];
+			ray_directions[128u + lid] += ray_directions[128u + lid + stride];
+			ray_directions[192u + lid] += ray_directions[192u + lid + stride];
+			ray_values[lid].x = floatBitsToUint(uintBitsToFloat(ray_values[lid].x) + uintBitsToFloat(ray_values[lid + stride].x));
+		}
+		memoryBarrierShared();
+		barrier();
+	}
+
+	if (lid == 0u) {
+		vec3 sum = ray_directions[0] + ray_directions[1];
+		float count = uintBitsToFloat(ray_values[0].x) + uintBitsToFloat(ray_values[1].x);
+		vec3 moment_r = ray_directions[64u] + ray_directions[65u];
+		vec3 moment_g = ray_directions[128u] + ray_directions[129u];
+		vec3 moment_b = ray_directions[192u] + ray_directions[193u];
+		float inv_count = count > 0.0 ? (1.0 / count) : 0.0;
+		vec3 result = count > 0.0 ? clamp(sum * inv_count, vec3(0.0), vec3(65000.0)) : vec3(0.0);
 		ivec3 mean_texel = ddgi_probe_texel(probe.level, probe.slot);
 		vec3 previous = imageLoad(mean_image, mean_texel).rgb;
-		bool prev_valid = !any(isnan(previous)) && !any(isinf(previous));
+		bool prev_valid = all(lessThanEqual(abs(previous), vec3(3.402823466e+38)));
 		float hysteresis = prev_valid ? probe_hysteresis(probe) : 0.0;
 		float updates = hysteresis > 0.0 ? tile[0][0].a - 1.0 : 0.0;
 		hysteresis = min(hysteresis * keep, updates / (updates + 1.0));
@@ -227,9 +288,9 @@ void main() {
 		vec3 moments[3] = vec3[3](moment_r, moment_g, moment_b);
 		for (uint c = 0u; c < 3u; c++) {
 			ivec3 moment_texel = ddgi_moment_texel(probe.level, probe.slot, c);
-			vec3 moment = count > 0.0 ? clamp(moments[c] / count, vec3(-65000.0), vec3(65000.0)) : vec3(0.0);
+			vec3 moment = count > 0.0 ? clamp(moments[c] * inv_count, vec3(-65000.0), vec3(65000.0)) : vec3(0.0);
 			vec3 previous_moment = imageLoad(moment_image, moment_texel).xyz;
-			bool prev_moment_valid = !any(isnan(previous_moment)) && !any(isinf(previous_moment));
+			bool prev_moment_valid = all(lessThanEqual(abs(previous_moment), vec3(3.402823466e+38)));
 			imageStore(moment_image, moment_texel, vec4(hysteresis > 0.0 && prev_moment_valid ? mix(moment, previous_moment, hysteresis) : moment, 0.0));
 		}
 	}
@@ -243,9 +304,9 @@ shared vec2 tile[DDGI_DISTANCE_SIZE][DDGI_DISTANCE_SIZE];
 
 void main() {
 	uint list_index = gl_WorkGroupID.x;
-	ProbeRef probe = load_probe(list_index);
 	load_rays(list_index);
-	float keep = probe_shift_keep(probe);
+	ProbeRef probe = s_probe;
+	float keep = s_keep;
 
 	float spacing = ddgi.levels[probe.level].spacing;
 	float max_distance = min(spacing * 1.7320508 * 1.5, 255.0);
@@ -256,28 +317,33 @@ void main() {
 		vec2 sum = vec2(0.0);
 		float weight_sum = 0.0;
 		for (uint r = 0; r < ddgi.rays_per_probe; r++) {
-			float hit = ray_values[r].a;
-			if (isnan(hit) || isinf(hit)) {
+			vec2 ray = ray_values[r];
+			if (ray.x < 0.0) {
 				continue;
 			}
 			float cos_theta = dot(direction, ray_directions[r]);
 			if (cos_theta <= 0.0) {
 				continue;
 			}
-			float distance = min(hit < 0.0 ? -hit * 0.2 : hit, max_distance);
-			float weight = pow(cos_theta, DDGI_DISTANCE_SHARPNESS);
-			sum += weight * vec2(distance, distance * distance);
+			float c2 = cos_theta * cos_theta;
+			float c4 = c2 * c2;
+			float c8 = c4 * c4;
+			float c16 = c8 * c8;
+			float c32 = c16 * c16;
+			float weight = c32 * c16 * c2;
+			sum += weight * ray;
 			weight_sum += weight;
 		}
-		vec2 result = weight_sum > 0.0 ? sum / weight_sum : vec2(max_distance, max_distance * max_distance);
+		vec2 result = weight_sum > 0.0 ? sum * (1.0 / weight_sum) : vec2(max_distance, max_distance * max_distance);
 		vec2 previous = imageLoad(distance_image, ivec3(tile_origin + texel + 1, int(probe.level))).xy;
-		bool prev_valid = !any(isnan(previous)) && !any(isinf(previous));
-		float hysteresis = prev_valid && probe.stats.w == 0u ? probe_hysteresis(probe) * keep : 0.0;
+		bool prev_valid = all(lessThanEqual(abs(previous), vec2(3.402823466e+38)));
+		float hysteresis = prev_valid ? probe_hysteresis(probe) * keep : 0.0;
 		if (hysteresis > 0.0 && abs(result.x - previous.x) > DDGI_CHANGE_THRESHOLD * spacing) {
 			hysteresis *= 0.5;
 		}
 		tile[texel.y][texel.x] = hysteresis > 0.0 ? mix(result, previous, hysteresis) : result;
 	}
+	memoryBarrierShared();
 	barrier();
 
 	ivec2 source = border_source(ivec2(gl_LocalInvocationID.xy), DDGI_DISTANCE_SIZE) - 1;
@@ -303,44 +369,43 @@ void main() {
 	float closest_front = 1e20;
 	float closest_back = 1e20;
 	float farthest_front = 0.0;
-	vec3 closest_front_direction = vec3(0.0);
-	vec3 closest_back_direction = vec3(0.0);
-	vec3 farthest_front_direction = vec3(0.0);
+	int closest_front_idx = -1;
+	int closest_back_idx = -1;
+	int farthest_front_idx = -1;
 	float closest_surface = 1e20;
-	float log_sum = 0.0;
-	float log_square_sum = 0.0;
+	float log2_sum = 0.0;
+	float log2_square_sum = 0.0;
 	for (uint r = 0; r < ddgi.rays_per_probe; r++) {
 		vec4 ray = imageLoad(ray_image, ivec2(r, list_index));
 		float hit = imageLoad(ray_image, ivec2(ddgi.rays_per_probe + r, list_index)).a;
-		if (isnan(hit) || isinf(hit)) {
+		if (!(abs(hit) <= 3.402823466e+38)) {
 			continue;
 		}
-		if (ray.a >= 0.0 && !isnan(ray.a) && !isinf(ray.a)) {
+		if (ray.a >= 0.0 && abs(ray.a) <= 3.402823466e+38) {
 			closest_surface = min(closest_surface, ray.a);
 		}
-		vec3 direction = ddgi_ray_direction(r);
 		if (hit < 0.0) {
 			backfaces++;
 			if (-hit < closest_back) {
 				closest_back = -hit;
-				closest_back_direction = direction;
+				closest_back_idx = int(r);
 			}
 		} else {
-			if (any(isnan(ray.rgb)) || any(isinf(ray.rgb))) {
+			if (!all(lessThanEqual(abs(ray.rgb), vec3(3.402823466e+38)))) {
 				continue;
 			}
 			vec3 ray_rgb = clamp(ray.rgb, vec3(0.0), vec3(65000.0));
-			float value = log(max(dot(ray_rgb, vec3(0.2126, 0.7152, 0.0722)), 0.0) + DDGI_LOG_EPSILON);
-			log_sum += value;
-			log_square_sum += value * value;
+			float value = log2(max(dot(ray_rgb, vec3(0.2126, 0.7152, 0.0722)), 0.0) + DDGI_LOG_EPSILON);
+			log2_sum += value;
+			log2_square_sum += value * value;
 			front_rays++;
 			if (hit < closest_front) {
 				closest_front = hit;
-				closest_front_direction = direction;
+				closest_front_idx = int(r);
 			}
 			if (hit > farthest_front) {
 				farthest_front = hit;
-				farthest_front_direction = direction;
+				farthest_front_idx = int(r);
 			}
 		}
 	}
@@ -349,26 +414,32 @@ void main() {
 	bool inside = float(backfaces) > DDGI_BACKFACE_FRACTION * float(ddgi.rays_per_probe);
 	vec3 move = vec3(0.0);
 	if (inside) {
+		vec3 closest_back_direction = closest_back_idx >= 0 ? ddgi_ray_direction(uint(closest_back_idx)) : vec3(0.0);
 		move = closest_back_direction * (closest_back + min_front * 0.5);
-	} else if (closest_front < min_front && dot(closest_front_direction, farthest_front_direction) <= 0.0) {
-		move = farthest_front_direction * min(farthest_front, min_front);
+	} else if (closest_front < min_front) {
+		vec3 closest_front_direction = closest_front_idx >= 0 ? ddgi_ray_direction(uint(closest_front_idx)) : vec3(0.0);
+		vec3 farthest_front_direction = farthest_front_idx >= 0 ? ddgi_ray_direction(uint(farthest_front_idx)) : vec3(0.0);
+		if (dot(closest_front_direction, farthest_front_direction) <= 0.0) {
+			move = farthest_front_direction * min(farthest_front, min_front);
+		}
 	}
-	vec3 moved = offset + move / spacing;
+	vec3 moved = offset + move * (1.0 / spacing);
 	if (all(lessThanEqual(abs(moved), vec3(0.45)))) {
 		offset = moved;
 	}
 
-	float front_count = max(float(front_rays), 1.0);
-	float log_mean = log_sum / front_count;
-	float log_variance = max(log_square_sum / front_count - log_mean * log_mean, 0.0);
+	const float LN2 = 0.6931471805599453;
+	float inv_front_count = 1.0 / max(float(front_rays), 1.0);
+	float log_mean = log2_sum * (LN2 * inv_front_count);
+	float log_variance = max(log2_square_sum * (LN2 * LN2 * inv_front_count) - log_mean * log_mean, 0.0);
 	float innovation = 0.0;
 	uint updates = probe.state == DDGI_STATE_NONE ? 0u : probe.stats.z;
 	if (probe.state == DDGI_STATE_ACTIVE || probe.state == DDGI_STATE_IDLE) {
 		float previous_mean = uintBitsToFloat(probe.stats.x);
-		if (!isnan(previous_mean) && !isinf(previous_mean)) {
+		if (abs(previous_mean) <= 3.402823466e+38) {
 			if (updates >= DDGI_SHIFT_WARMUP) {
 				float prev_innov = unpackHalf2x16(probe.stats.y).x;
-				if (isnan(prev_innov) || isinf(prev_innov)) {
+				if (!(abs(prev_innov) <= 3.402823466e+38)) {
 					prev_innov = 0.0;
 				}
 				innovation = mix(log_mean - previous_mean, prev_innov, DDGI_SHIFT_DECAY);
@@ -383,7 +454,7 @@ void main() {
 		state = DDGI_STATE_IDLE;
 	}
 	imageStore(probe_image, ddgi_probe_texel(probe.level, probe.slot), uvec4(floatBitsToUint(offset), (state << 30) | ddgi_tag(probe.level, probe.local)));
-	imageStore(probe_image, ddgi_stats_texel(probe.level, probe.slot), uvec4(floatBitsToUint(log_mean), packHalf2x16(vec2(innovation, sqrt(log_variance / front_count))), min(updates + 1u, 255u), 0u));
+	imageStore(probe_image, ddgi_stats_texel(probe.level, probe.slot), uvec4(floatBitsToUint(log_mean), packHalf2x16(vec2(innovation, sqrt(log_variance * inv_front_count))), min(updates + 1u, 255u), 0u));
 }
 
 #endif
@@ -419,9 +490,6 @@ bool schedule_probe(out uint r_level, out uint r_state, out uint r_tag) {
 	ivec3 local = schedule_local(r_level, slot);
 	uvec4 data = imageLoad(probe_image, ddgi_probe_texel(r_level, slot));
 	r_state = ddgi_state(data, r_level, local);
-	if (r_state != DDGI_STATE_NONE && imageLoad(probe_image, ddgi_stats_texel(r_level, slot)).w != 0u) {
-		r_state = DDGI_STATE_NONE;
-	}
 	r_tag = ddgi_tag(r_level, local);
 	return true;
 }
@@ -436,11 +504,13 @@ void main() {
 	if (gl_LocalInvocationIndex < DDGI_SCHEDULE_SLOTS) {
 		group_values[gl_LocalInvocationIndex] = 0u;
 	}
+	memoryBarrierShared();
 	barrier();
 	uint level, state, tag;
 	if (schedule_probe(level, state, tag)) {
 		atomicAdd(group_values[level * 4u + state], 1u);
 	}
+	memoryBarrierShared();
 	barrier();
 	if (gl_LocalInvocationIndex < DDGI_SCHEDULE_SLOTS && group_values[gl_LocalInvocationIndex] > 0u) {
 		atomicAdd(probe_list.state_counts[gl_LocalInvocationIndex], group_values[gl_LocalInvocationIndex]);
@@ -676,8 +746,8 @@ void main() {
 layout(set = 0, binding = 8, std140) uniform ResetData {
 	vec4 boxes[DDGI_RESET_BOXES];
 	uint count;
-	uint geometry;
-	uint margin_bits;
+	uint pad0;
+	uint pad1;
 	uint pad2;
 }
 reset;
@@ -695,15 +765,8 @@ void main() {
 	bool inside = false;
 	vec3 offset = (state == DDGI_STATE_ACTIVE || state == DDGI_STATE_IDLE) ? ddgi_offset(data) : vec3(0.0);
 	vec3 position = ddgi_probe_position(level, local, offset);
-	if (reset.geometry != 0u) {
-		float grow = uintBitsToFloat(reset.margin_bits) * ddgi.levels[level].spacing;
-		for (uint i = 0u; i < reset.count && !inside; i++) {
-			inside = all(lessThanEqual(abs(position - reset.boxes[i * 2u].xyz), reset.boxes[i * 2u + 1u].xyz + vec3(grow)));
-		}
-	} else {
-		for (uint i = 0u; i < reset.count && !inside; i++) {
-			inside = all(lessThanEqual(abs(position - reset.boxes[i].xyz), vec3(reset.boxes[i].w)));
-		}
+	for (uint i = 0u; i < reset.count && !inside; i++) {
+		inside = all(lessThanEqual(abs(position - reset.boxes[i].xyz), vec3(reset.boxes[i].w)));
 	}
 	if (!inside) {
 		return;
@@ -711,11 +774,6 @@ void main() {
 
 	ivec3 texel = ivec3(ddgi_tile_origin(slot, DDGI_IRRADIANCE_SIZE) + ivec2(gl_LocalInvocationID.xy), int(level));
 	imageStore(irradiance_image, texel, vec4(imageLoad(irradiance_image, texel).rgb, 0.0));
-	if (reset.geometry != 0u && gl_LocalInvocationIndex == 0u) {
-		ivec3 stats_texel = ddgi_stats_texel(level, slot);
-		uvec4 stats = imageLoad(probe_image, stats_texel);
-		imageStore(probe_image, stats_texel, uvec4(stats.xy, 0u, 1u));
-	}
 }
 
 #endif

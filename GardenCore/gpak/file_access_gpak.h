@@ -98,6 +98,7 @@ class FileAccessGpak : public FileAccess {
 	bool _open_zstd_streaming();
 	bool _reset_zstd_stream() const;
 	bool _refill_zstd_input() const;
+	bool _finalize_zstd_stream() const;
 	uint64_t _read_zstd_stream(uint8_t *p_dst, uint64_t p_length) const;
 	void _cleanup();
 

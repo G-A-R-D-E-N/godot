@@ -602,7 +602,7 @@ TypedArray<StringName> Performance::get_custom_monitor_names() {
 	TypedArray<StringName> return_array;
 	return_array.resize(_monitor_map.size());
 	int index = 0;
-	for (KeyValue<StringName, MonitorCall> i : _monitor_map) {
+	for (const KeyValue<StringName, MonitorCall> &i : _monitor_map) {
 		return_array.set(index, i.key);
 		index++;
 	}
@@ -615,9 +615,10 @@ Vector<int> Performance::get_custom_monitor_types() {
 	}
 	Vector<int> ret;
 	ret.resize(_monitor_map.size());
+	int *ret_ptr = ret.ptrw();
 	int index = 0;
 	for (const KeyValue<StringName, MonitorCall> &i : _monitor_map) {
-		ret.set(index, (int)i.value.get_monitor_type());
+		ret_ptr[index] = (int)i.value.get_monitor_type();
 		index++;
 	}
 	return ret;
@@ -646,12 +647,13 @@ Performance::MonitorCall::MonitorCall() {
 
 Variant Performance::MonitorCall::call(bool &r_error, String &r_error_message) {
 	Vector<const Variant *> arguments_mem;
-	arguments_mem.resize(_arguments.size());
-	for (int i = 0; i < _arguments.size(); i++) {
-		arguments_mem.write[i] = &_arguments[i];
+	const int argc = _arguments.size();
+	arguments_mem.resize(argc);
+	const Variant **arguments_ptr = argc > 0 ? arguments_mem.ptrw() : nullptr;
+	for (int i = 0; i < argc; i++) {
+		arguments_ptr[i] = &_arguments[i];
 	}
 	const Variant **args = (const Variant **)arguments_mem.ptr();
-	int argc = _arguments.size();
 	Variant return_value;
 	Callable::CallError error;
 	_callable.callp(args, argc, return_value, error);

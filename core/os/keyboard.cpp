@@ -31,6 +31,7 @@
 #include "keyboard.h"
 
 #include "core/os/os.h"
+#include "core/string/string_builder.h"
 #include "core/string/ustring.h"
 
 struct _KeyCodeText {
@@ -371,56 +372,107 @@ bool keycode_has_unicode(Key p_keycode) {
 	return true;
 }
 
+static constexpr const char *_key_name_shift = "Shift";
+static constexpr const char *_key_name_ctrl = "Ctrl";
+#if defined(MACOS_ENABLED)
+static constexpr const char *_key_name_meta = "Command";
+static constexpr const char *_key_name_alt = "Option";
+#elif defined(WINDOWS_ENABLED)
+static constexpr const char *_key_name_meta = "Windows";
+static constexpr const char *_key_name_alt = "Alt";
+#else
+static constexpr const char *_key_name_meta = "Meta";
+static constexpr const char *_key_name_alt = "Alt";
+#endif
+
 String keycode_get_string(Key p_code) {
-	Vector<String> keycode_string;
-	if ((p_code & KeyModifierMask::CMD_OR_CTRL) != Key::NONE && !OS::prefer_meta_over_ctrl()) {
-		keycode_string.push_back(find_keycode_name(Key::CTRL));
+	const char *parts[7];
+	int part_count = 0;
+
+	const bool has_cmd_or_ctrl = (p_code & KeyModifierMask::CMD_OR_CTRL) != Key::NONE;
+	const bool prefer_meta = has_cmd_or_ctrl && OS::prefer_meta_over_ctrl();
+
+	if (has_cmd_or_ctrl && !prefer_meta) {
+		parts[part_count++] = _key_name_ctrl;
 	}
 	if ((p_code & KeyModifierMask::CTRL) != Key::NONE) {
-		keycode_string.push_back(find_keycode_name(Key::CTRL));
+		parts[part_count++] = _key_name_ctrl;
 	}
 	if ((p_code & KeyModifierMask::ALT) != Key::NONE) {
-		keycode_string.push_back(find_keycode_name(Key::ALT));
+		parts[part_count++] = _key_name_alt;
 	}
 	if ((p_code & KeyModifierMask::SHIFT) != Key::NONE) {
-		keycode_string.push_back(find_keycode_name(Key::SHIFT));
+		parts[part_count++] = _key_name_shift;
 	}
-	if ((p_code & KeyModifierMask::CMD_OR_CTRL) != Key::NONE && OS::prefer_meta_over_ctrl()) {
-		keycode_string.push_back(find_keycode_name(Key::META));
+	if (prefer_meta) {
+		parts[part_count++] = _key_name_meta;
 	}
 	if ((p_code & KeyModifierMask::META) != Key::NONE) {
-		keycode_string.push_back(find_keycode_name(Key::META));
+		parts[part_count++] = _key_name_meta;
 	}
 
 	p_code &= KeyModifierMask::CODE_MASK;
-	if ((char32_t)p_code == 0) {
-		// The key was just a modifier without any code.
-		return String("+").join(keycode_string);
-	}
-
-	// The key is a named keycode.
-	const _KeyCodeText *kct = &_keycodes[0];
-	while (kct->text) {
-		if (kct->code == p_code) {
-			keycode_string.push_back(kct->text);
-			return String("+").join(keycode_string);
+	const char *named_key = nullptr;
+	if ((char32_t)p_code != 0) {
+		// The key is a named keycode.
+		const _KeyCodeText *kct = &_keycodes[0];
+		while (kct->text) {
+			if (kct->code == p_code) {
+				named_key = kct->text;
+				break;
+			}
+			kct++;
 		}
-		kct++;
 	}
 
-	// The key is a single character.
-	keycode_string.push_back(String::chr((char32_t)p_code));
-	return String("+").join(keycode_string);
+	if (part_count == 0) {
+		if ((char32_t)p_code == 0) {
+			return String();
+		}
+		if (named_key) {
+			return String(named_key);
+		}
+		return String::chr((char32_t)p_code);
+	}
+
+	StringBuilder sb;
+	sb.append(parts[0]);
+	for (int i = 1; i < part_count; i++) {
+		sb.append("+");
+		sb.append(parts[i]);
+	}
+	if ((char32_t)p_code != 0) {
+		sb.append("+");
+		if (named_key) {
+			sb.append(named_key);
+		} else {
+			sb.append(String::chr((char32_t)p_code));
+		}
+	}
+	return sb.as_string();
 }
 
 Key find_keycode(const String &p_codestr) {
 	Key keycode = Key::NONE;
+	if (p_codestr.find_char('+') == -1) {
+		const _KeyCodeText *kct = &_keycodes[0];
+		while (kct->text) {
+			if (p_codestr.nocasecmp_to(kct->text) == 0) {
+				return kct->code;
+			}
+			kct++;
+		}
+		return keycode;
+	}
+
 	Vector<String> code_parts = p_codestr.split("+");
 	if (code_parts.is_empty()) {
 		return keycode;
 	}
 
-	const String &last_part = code_parts[code_parts.size() - 1];
+	const int part_count = code_parts.size();
+	const String *parts_ptr = code_parts.ptr();
+	const String &last_part = parts_ptr[part_count - 1];
 	const _KeyCodeText *kct = &_keycodes[0];
 
 	while (kct->text) {
@@ -431,15 +483,15 @@ Key find_keycode(const String &p_codestr) {
 		kct++;
 	}
 
-	for (int part = 0; part < code_parts.size() - 1; part++) {
-		const String &code_part = code_parts[part];
-		if (code_part.nocasecmp_to(find_keycode_name(Key::SHIFT)) == 0) {
+	for (int part = 0; part < part_count - 1; part++) {
+		const String &code_part = parts_ptr[part];
+		if (code_part.nocasecmp_to(_key_name_shift) == 0) {
 			keycode |= KeyModifierMask::SHIFT;
-		} else if (code_part.nocasecmp_to(find_keycode_name(Key::CTRL)) == 0) {
+		} else if (code_part.nocasecmp_to(_key_name_ctrl) == 0) {
 			keycode |= KeyModifierMask::CTRL;
-		} else if (code_part.nocasecmp_to(find_keycode_name(Key::META)) == 0) {
+		} else if (code_part.nocasecmp_to(_key_name_meta) == 0) {
 			keycode |= KeyModifierMask::META;
-		} else if (code_part.nocasecmp_to(find_keycode_name(Key::ALT)) == 0) {
+		} else if (code_part.nocasecmp_to(_key_name_alt) == 0) {
 			keycode |= KeyModifierMask::ALT;
 		}
 	}
@@ -461,14 +513,7 @@ const char *find_keycode_name(Key p_keycode) {
 }
 
 int keycode_get_count() {
-	const _KeyCodeText *kct = &_keycodes[0];
-
-	int count = 0;
-	while (kct->text) {
-		count++;
-		kct++;
-	}
-	return count;
+	return (int)(sizeof(_keycodes) / sizeof(_keycodes[0])) - 1;
 }
 
 int keycode_get_value_by_index(int p_index) {

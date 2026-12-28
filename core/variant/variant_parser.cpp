@@ -1140,8 +1140,8 @@ Error VariantParser::parse_value(Token &r_token, Variant &r_value, Stream *p_str
 			StringName key_class_name;
 			Variant key_script;
 			bool got_comma_token = false;
-			if (builtin_types.has(r_token.value)) {
-				key_type = builtin_types.get(r_token.value);
+			if (const Variant::Type *t = builtin_types.getptr(r_token.value)) {
+				key_type = *t;
 			} else if (r_token.value == "Resource" || r_token.value == "SubResource" || r_token.value == "ExtResource") {
 				Variant resource;
 				err = parse_value(r_token, resource, p_stream, r_line, r_err_str, p_res_parser);
@@ -1186,8 +1186,8 @@ Error VariantParser::parse_value(Token &r_token, Variant &r_value, Stream *p_str
 			StringName value_class_name;
 			Variant value_script;
 			bool got_bracket_token = false;
-			if (builtin_types.has(r_token.value)) {
-				value_type = builtin_types.get(r_token.value);
+			if (const Variant::Type *t = builtin_types.getptr(r_token.value)) {
+				value_type = *t;
 			} else if (r_token.value == "Resource" || r_token.value == "SubResource" || r_token.value == "ExtResource") {
 				Variant resource;
 				err = parse_value(r_token, resource, p_stream, r_line, r_err_str, p_res_parser);
@@ -1277,8 +1277,8 @@ Error VariantParser::parse_value(Token &r_token, Variant &r_value, Stream *p_str
 
 			Array array = Array();
 			bool got_bracket_token = false;
-			if (builtin_types.has(r_token.value)) {
-				array.set_typed(builtin_types.get(r_token.value), StringName(), Variant());
+			if (const Variant::Type *t = builtin_types.getptr(r_token.value)) {
+				array.set_typed(*t, StringName(), Variant());
 			} else if (r_token.value == "Resource" || r_token.value == "SubResource" || r_token.value == "ExtResource") {
 				Variant resource;
 				err = parse_value(r_token, resource, p_stream, r_line, r_err_str, p_res_parser);
@@ -1665,6 +1665,7 @@ Error VariantParser::_parse_tag(Token &r_token, Stream *p_stream, int &r_line, S
 			r_tag.name.clear();
 			r_tag.name.append_utf8(cs.get_data(), cs.length());
 		} else {
+			StringBuffer<128> tag_name;
 			while (true) {
 				char32_t c = p_stream->get_char();
 				if (p_stream->is_eof()) {
@@ -1682,8 +1683,9 @@ Error VariantParser::_parse_tag(Token &r_token, Stream *p_stream, int &r_line, S
 				} else {
 					escaping = false;
 				}
-				r_tag.name += c;
+				tag_name += c;
 			}
+			r_tag.name = tag_name.as_string();
 		}
 
 		r_tag.name = r_tag.name.strip_edges();
@@ -1769,7 +1771,7 @@ Error VariantParser::parse_tag(Stream *p_stream, int &r_line, String &r_err_str,
 Error VariantParser::parse_tag_assign_eof(Stream *p_stream, int &r_line, String &r_err_str, Tag &r_tag, String &r_assign, Variant &r_value, ResourceParser *p_res_parser, bool p_simple_tag) {
 	//assign..
 	r_assign = "";
-	String what;
+	StringBuffer<128> what;
 
 	while (true) {
 		char32_t c;
@@ -1818,12 +1820,13 @@ Error VariantParser::parse_tag_assign_eof(Stream *p_stream, int &r_line, String 
 					return ERR_INVALID_DATA;
 				}
 
-				what = tk.value;
+				what = StringBuffer<128>();
+				what.append(String(tk.value));
 
 			} else if (c != '=') {
 				what += c;
 			} else {
-				r_assign = what;
+				r_assign = what.as_string();
 				Token token;
 				get_token(p_stream, token, r_line, r_err_str);
 				Error err = parse_value(token, r_value, p_stream, r_line, r_err_str, p_res_parser);

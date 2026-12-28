@@ -53,6 +53,13 @@ bool DirectShadows::process(const FrameInput &p_input, DirectLightTable &p_table
 #else
 	const bool prepared = lamps_prepared;
 	lamps_prepared = false;
+	const bool discard_history = p_input.render_buffers.is_valid() && p_input.render_buffers->get_history_discard();
+	if (discard_history && p_input.render_buffers->has_custom_data(RB_SCOPE_DIRECT_SHADOWS)) {
+		Ref<ViewportData> existing = p_input.render_buffers->get_custom_data(RB_SCOPE_DIRECT_SHADOWS);
+		if (existing.is_valid()) {
+			existing->last_frame = 0;
+		}
+	}
 	RayScene *ray_scene = RayScene::get_singleton();
 	if (!ray_scene || !ray_scene->is_ready()) {
 		return false;
@@ -96,7 +103,7 @@ bool DirectShadows::process(const FrameInput &p_input, DirectLightTable &p_table
 		largest_size = frame_size;
 	}
 
-	if (viewport->table_generation != p_input.table_generation) {
+	if (viewport->table_generation != p_input.table_generation || discard_history) {
 		viewport->table_generation = p_input.table_generation;
 		viewport->last_frame = 0;
 	}
@@ -439,7 +446,7 @@ RID DirectShadows::get_factors(const Ref<RenderSceneBuffersRD> &p_render_buffers
 }
 
 bool DirectShadows::get_history(const Ref<RenderSceneBuffersRD> &p_render_buffers, uint64_t p_table_generation, RID &r_slots, RID &r_factors, Transform3D &r_camera, Projection &r_projection, Vector2 &r_jitter, RID &r_guide) const {
-	if (!p_render_buffers->has_custom_data(RB_SCOPE_DIRECT_SHADOWS) || !p_render_buffers->has_texture(RB_SCOPE_DIRECT_SHADOWS, RB_DIRECT_FACTORS)) {
+	if (!p_render_buffers->has_custom_data(RB_SCOPE_DIRECT_SHADOWS) || !p_render_buffers->has_texture(RB_SCOPE_DIRECT_SHADOWS, RB_DIRECT_FACTORS) || p_render_buffers->get_history_discard()) {
 		return false;
 	}
 	Ref<ViewportData> viewport = p_render_buffers->get_custom_data(RB_SCOPE_DIRECT_SHADOWS);

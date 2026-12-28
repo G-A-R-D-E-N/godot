@@ -13,7 +13,7 @@ float s4ao(vec2 UV) {
 	// Random 2D rotation per pixel (0..1 -> parabola approximating a 180 deg arc)
 	mediump float r01 = fract(dot(UV, ssao_prn_UV));
 	mediump vec2 duv = vec2(r01 - 0.5f, 2.0f * (r01 - r01 * r01)) * (2.0f * depth * ssao_radius_frac); // 180 degrees.
-	// Grab the samples and determine the occlusion.
+	mediump float duv2 = dot(duv, duv);
 	mediump float occlusion = 0.0f;
 	for (int s = 0; s < 2; ++s) {
 #ifdef USE_MULTIVIEW
@@ -21,9 +21,7 @@ float s4ao(vec2 UV) {
 #else
 		mediump float dz = texture(depth_buffer, UV + duv).r - depth;
 #endif
-		// How 'directly overhead' is it?  Factor in the falloff depth.
-		occlusion += normalize(vec3(duv, dz)).z * mix(1.0f, 0.0f, dz * inv_falloff);
-		// Mirror the next sample.
+		occlusion += (dz * inversesqrt(duv2 + dz * dz)) * mix(1.0f, 0.0f, dz * inv_falloff);
 		duv = -duv;
 	}
 	// Adjust the occlusion for intensity, and # samples.

@@ -186,10 +186,12 @@ void Area3D::_initialize_wind() {
 	}
 
 	// Set force, source and direction in the physics server.
-	PhysicsServer3D::get_singleton()->area_set_param(get_rid(), PS3DE::AREA_PARAM_WIND_ATTENUATION_FACTOR, wind_attenuation_factor);
-	PhysicsServer3D::get_singleton()->area_set_param(get_rid(), PS3DE::AREA_PARAM_WIND_SOURCE, wind_source);
-	PhysicsServer3D::get_singleton()->area_set_param(get_rid(), PS3DE::AREA_PARAM_WIND_DIRECTION, wind_direction);
-	PhysicsServer3D::get_singleton()->area_set_param(get_rid(), PS3DE::AREA_PARAM_WIND_FORCE_MAGNITUDE, temp_magnitude);
+	PhysicsServer3D *ps = PhysicsServer3D::get_singleton();
+	const RID area_rid = get_rid();
+	ps->area_set_param(area_rid, PS3DE::AREA_PARAM_WIND_ATTENUATION_FACTOR, wind_attenuation_factor);
+	ps->area_set_param(area_rid, PS3DE::AREA_PARAM_WIND_SOURCE, wind_source);
+	ps->area_set_param(area_rid, PS3DE::AREA_PARAM_WIND_DIRECTION, wind_direction);
+	ps->area_set_param(area_rid, PS3DE::AREA_PARAM_WIND_FORCE_MAGNITUDE, temp_magnitude);
 }
 
 void Area3D::_body_enter_tree(ObjectID p_id) {
@@ -307,8 +309,11 @@ void Area3D::_clear_monitoring() {
 	ERR_FAIL_COND_MSG(locked, "This function can't be used during the in/out signal.");
 
 	{
-		HashMap<ObjectID, BodyState> bmcopy(body_map);
-		body_map.clear();
+		HashMap<ObjectID, BodyState> bmcopy;
+		if (!body_map.is_empty()) {
+			bmcopy = body_map;
+			body_map.clear();
+		}
 		//disconnect all monitored stuff
 
 		for (const KeyValue<ObjectID, BodyState> &E : bmcopy) {
@@ -336,8 +341,11 @@ void Area3D::_clear_monitoring() {
 	}
 
 	{
-		HashMap<ObjectID, AreaState> bmcopy(area_map);
-		area_map.clear();
+		HashMap<ObjectID, AreaState> bmcopy;
+		if (!area_map.is_empty()) {
+			bmcopy = area_map;
+			area_map.clear();
+		}
 		//disconnect all monitored stuff
 
 		for (const KeyValue<ObjectID, AreaState> &E : bmcopy) {
@@ -388,12 +396,14 @@ void Area3D::set_monitoring(bool p_enable) {
 
 	monitoring = p_enable;
 
+	PhysicsServer3D *ps = PhysicsServer3D::get_singleton();
+	const RID area_rid = get_rid();
 	if (monitoring) {
-		PhysicsServer3D::get_singleton()->area_set_monitor_callback(get_rid(), callable_mp(this, &Area3D::_body_inout));
-		PhysicsServer3D::get_singleton()->area_set_area_monitor_callback(get_rid(), callable_mp(this, &Area3D::_area_inout));
+		ps->area_set_monitor_callback(area_rid, callable_mp(this, &Area3D::_body_inout));
+		ps->area_set_area_monitor_callback(area_rid, callable_mp(this, &Area3D::_area_inout));
 	} else {
-		PhysicsServer3D::get_singleton()->area_set_monitor_callback(get_rid(), Callable());
-		PhysicsServer3D::get_singleton()->area_set_area_monitor_callback(get_rid(), Callable());
+		ps->area_set_monitor_callback(area_rid, Callable());
+		ps->area_set_area_monitor_callback(area_rid, Callable());
 		_clear_monitoring();
 	}
 }
@@ -516,7 +526,11 @@ bool Area3D::is_monitoring() const {
 TypedArray<Node3D> Area3D::get_overlapping_bodies() const {
 	TypedArray<Node3D> ret;
 	ERR_FAIL_COND_V_MSG(!monitoring, ret, "Can't find overlapping bodies when monitoring is off.");
-	ret.resize(body_map.size());
+	const int map_size = body_map.size();
+	if (map_size == 0) {
+		return ret;
+	}
+	ret.resize(map_size);
 	int idx = 0;
 	for (const KeyValue<ObjectID, BodyState> &E : body_map) {
 		Object *obj = ObjectDB::get_instance(E.key);
@@ -526,7 +540,9 @@ TypedArray<Node3D> Area3D::get_overlapping_bodies() const {
 		}
 	}
 
-	ret.resize(idx);
+	if (idx != map_size) {
+		ret.resize(idx);
+	}
 	return ret;
 }
 
@@ -554,7 +570,11 @@ bool Area3D::is_monitorable() const {
 TypedArray<Area3D> Area3D::get_overlapping_areas() const {
 	TypedArray<Area3D> ret;
 	ERR_FAIL_COND_V_MSG(!monitoring, ret, "Can't find overlapping areas when monitoring is off.");
-	ret.resize(area_map.size());
+	const int map_size = area_map.size();
+	if (map_size == 0) {
+		return ret;
+	}
+	ret.resize(map_size);
 	int idx = 0;
 	for (const KeyValue<ObjectID, AreaState> &E : area_map) {
 		Object *obj = ObjectDB::get_instance(E.key);
@@ -563,7 +583,9 @@ TypedArray<Area3D> Area3D::get_overlapping_areas() const {
 			idx++;
 		}
 	}
-	ret.resize(idx);
+	if (idx != map_size) {
+		ret.resize(idx);
+	}
 	return ret;
 }
 
@@ -603,8 +625,10 @@ void Area3D::set_audio_bus_name(const StringName &p_audio_bus) {
 }
 
 StringName Area3D::get_audio_bus_name() const {
-	for (int i = 0; i < AudioServer::get_singleton()->get_bus_count(); i++) {
-		if (AudioServer::get_singleton()->get_bus_name(i) == audio_bus) {
+	AudioServer *audio_server = AudioServer::get_singleton();
+	const int bus_count = audio_server->get_bus_count();
+	for (int i = 0; i < bus_count; i++) {
+		if (audio_server->get_bus_name(i) == audio_bus) {
 			return audio_bus;
 		}
 	}
@@ -624,8 +648,10 @@ void Area3D::set_reverb_bus_name(const StringName &p_audio_bus) {
 }
 
 StringName Area3D::get_reverb_bus_name() const {
-	for (int i = 0; i < AudioServer::get_singleton()->get_bus_count(); i++) {
-		if (AudioServer::get_singleton()->get_bus_name(i) == reverb_bus) {
+	AudioServer *audio_server = AudioServer::get_singleton();
+	const int bus_count = audio_server->get_bus_count();
+	for (int i = 0; i < bus_count; i++) {
+		if (audio_server->get_bus_name(i) == reverb_bus) {
 			return reverb_bus;
 		}
 	}

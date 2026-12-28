@@ -59,23 +59,27 @@ Vector<RemoteFilesystemClient::FileCache> RemoteFilesystemClient::_load_cache_fi
 	Vector<FileCache> file_cache;
 
 	while (!fa->eof_reached()) {
-		String l = fa->get_line();
-		Vector<String> fields = l.split("::");
-		if (fields.size() != 3) {
+		const String l = fa->get_line();
+		const int pos1 = l.find("::");
+		if (pos1 < 0) {
+			break;
+		}
+		const int pos2 = l.find("::", pos1 + 2);
+		if (pos2 < 0 || l.find("::", pos2 + 2) != -1) {
 			break;
 		}
 		FileCache fc;
-		fc.path = fields[0];
-		fc.server_modified_time = fields[1].to_int();
-		fc.modified_time = fields[2].to_int();
+		fc.path = l.substr(0, pos1);
+		fc.server_modified_time = l.substr(pos1 + 2, pos2 - (pos1 + 2)).to_int();
+		fc.modified_time = l.substr(pos2 + 2).to_int();
 
-		String full_path = file_path.path_join(fc.path);
+		const String full_path = file_path.path_join(fc.path);
 		if (!FileAccess::exists(full_path)) {
-			continue; // File is gone.
+			continue;
 		}
 
 		if (FileAccess::get_modified_time(full_path) != fc.modified_time) {
-			DirAccess::remove_absolute(full_path); // Take the chance to remove this file and assume we no longer have it.
+			DirAccess::remove_absolute(full_path);
 			continue;
 		}
 
@@ -118,9 +122,16 @@ Error RemoteFilesystemClient::_store_cache_file(const Vector<FileCache> &p_cache
 	Ref<FileAccess> f = FileAccess::open(full_path, FileAccess::WRITE);
 	ERR_FAIL_COND_V_MSG(f.is_null(), ERR_FILE_CANT_OPEN, vformat("Unable to open the remote cache file for writing: '%s'.", full_path));
 	f->store_line(itos(FILESYSTEM_CACHE_VERSION));
-	for (int i = 0; i < p_cache.size(); i++) {
-		String l = p_cache[i].path + "::" + itos(p_cache[i].server_modified_time) + "::" + itos(p_cache[i].modified_time);
-		f->store_line(l);
+	const int cache_size = p_cache.size();
+	const FileCache *cache_ptr = p_cache.ptr();
+	for (int i = 0; i < cache_size; i++) {
+		StringBuilder sb;
+		sb.append(cache_ptr[i].path);
+		sb.append("::");
+		sb.append(itos(cache_ptr[i].server_modified_time));
+		sb.append("::");
+		sb.append(itos(cache_ptr[i].modified_time));
+		f->store_line(sb.as_string());
 	}
 	return OK;
 }
@@ -154,9 +165,10 @@ Error RemoteFilesystemClient::_synchronize_with_server(const String &p_host, int
 	Error err = tcp_client->connect_to_host(ip, p_port);
 	ERR_FAIL_COND_V_MSG(err != OK, err, vformat("Unable to open connection to remote file server (%s, port %d) failed.", String(p_host), p_port));
 
+	OS *os = OS::get_singleton();
 	while (tcp_client->get_status() == StreamPeerTCP::STATUS_CONNECTING) {
 		tcp_client->poll();
-		OS::get_singleton()->delay_usec(100);
+		os->delay_usec(100);
 	}
 
 	if (tcp_client->get_status() != StreamPeerTCP::STATUS_CONNECTED) {
@@ -175,20 +187,18 @@ Error RemoteFilesystemClient::_synchronize_with_server(const String &p_host, int
 	// Protocol version
 	tcp_client->put_32(FILESYSTEM_PROTOCOL_VERSION);
 	print_verbose("Remote Filesystem: Sending password");
-	uint8_t password[PASSWORD_LENGTH]; // Send fixed size password, since it's easier and safe to validate.
-	for (int i = 0; i < PASSWORD_LENGTH; i++) {
-		if (i < p_password.length()) {
-			password[i] = p_password[i];
-		} else {
-			password[i] = 0;
-		}
+	uint8_t password[PASSWORD_LENGTH];
+	memset(password, 0, PASSWORD_LENGTH);
+	const int pw_len = MIN(p_password.length(), PASSWORD_LENGTH);
+	for (int i = 0; i < pw_len; i++) {
+		password[i] = p_password[i];
 	}
 	tcp_client->put_data(password, PASSWORD_LENGTH);
 	print_verbose("Remote Filesystem: Tags.");
 	Vector<String> tags;
 	{
-		tags.push_back(OS::get_singleton()->get_identifier());
-		switch (OS::get_singleton()->get_preferred_texture_format()) {
+		tags.push_back(os->get_identifier());
+		switch (os->get_preferred_texture_format()) {
 			case OS::PREFERRED_TEXTURE_FORMAT_S3TC_BPTC: {
 				tags.push_back("bptc");
 				tags.push_back("s3tc");
@@ -200,36 +210,39 @@ Error RemoteFilesystemClient::_synchronize_with_server(const String &p_host, int
 		}
 	}
 
-	tcp_client->put_32(tags.size());
-	for (int i = 0; i < tags.size(); i++) {
+	const int tag_count = tags.size();
+	tcp_client->put_32(tag_count);
+	for (int i = 0; i < tag_count; i++) {
 		tcp_client->put_utf8_string(tags[i]);
 	}
 	// Size of compressed list of files
 	print_verbose("Remote Filesystem: Sending file list");
 
 	Vector<FileCache> file_cache = _load_cache_file();
+	const int64_t file_cache_size = file_cache.size();
+	const FileCache *file_cache_ptr = file_cache.ptr();
 
 	// Encode file cache to send it via network.
 	Vector<uint8_t> file_cache_buffer;
-	if (file_cache.size()) {
+	if (file_cache_size) {
 		StringBuilder sbuild;
-		for (int64_t i = 0; i < file_cache.size(); i++) {
-			sbuild.append(file_cache[i].path);
+		for (int64_t i = 0; i < file_cache_size; i++) {
+			sbuild.append(file_cache_ptr[i].path);
 			sbuild.append("::");
-			sbuild.append(itos(file_cache[i].server_modified_time));
+			sbuild.append(itos(file_cache_ptr[i].server_modified_time));
 			sbuild.append("\n");
 		}
 		String s = sbuild.as_string();
 		CharString cs = s.utf8();
-		file_cache_buffer.resize(Compression::get_max_compressed_buffer_size(cs.length(), Compression::MODE_ZSTD));
+		file_cache_buffer.resize_uninitialized(Compression::get_max_compressed_buffer_size(cs.length(), Compression::MODE_ZSTD));
 		const int64_t res_len = Compression::compress(file_cache_buffer.ptrw(), (const uint8_t *)cs.ptr(), cs.length(), Compression::MODE_ZSTD);
 		file_cache_buffer.resize(res_len);
 
-		tcp_client->put_32(cs.length()); // Size of buffer uncompressed
-		tcp_client->put_32(file_cache_buffer.size()); // Size of buffer compressed
-		tcp_client->put_data(file_cache_buffer.ptr(), file_cache_buffer.size()); // Buffer
+		tcp_client->put_32(cs.length());
+		tcp_client->put_32(file_cache_buffer.size());
+		tcp_client->put_data(file_cache_buffer.ptr(), file_cache_buffer.size());
 	} else {
-		tcp_client->put_32(0); // No file cache buffer
+		tcp_client->put_32(0);
 	}
 
 	tcp_client->poll();
@@ -264,17 +277,17 @@ Error RemoteFilesystemClient::_synchronize_with_server(const String &p_host, int
 	// Since the file changed anyway, this makes it the easiest way to keep robustness.
 
 	bool server_disconnected = false;
+	const FileCache *temp_cache_ptr = temp_file_cache.ptr();
 	for (uint32_t i = 0; i < file_count; i++) {
-		String file = temp_file_cache[i].path;
+		const String &file = temp_cache_ptr[i].path;
 
-		if (temp_file_cache[i].server_modified_time == 0 || server_disconnected) {
-			// File was removed, or server disconnected before transferring it. Since it's no longer valid, remove anyway.
+		if (temp_cache_ptr[i].server_modified_time == 0 || server_disconnected) {
 			_remove_file(file);
 			continue;
 		}
 
 		uint64_t file_size = tcp_client->get_u64();
-		file_buffer.resize(file_size);
+		file_buffer.resize_uninitialized(file_size);
 
 		err = tcp_client->get_data(file_buffer.ptr(), file_size);
 		if (err != OK) {
@@ -283,12 +296,10 @@ Error RemoteFilesystemClient::_synchronize_with_server(const String &p_host, int
 		}
 
 		if (tcp_client->get_status() != StreamPeerTCP::STATUS_CONNECTED) {
-			// Early disconnect, stop accepting files.
 			server_disconnected = true;
 		}
 
 		if (server_disconnected) {
-			// No more server, transfer is invalid, remove this file.
 			_remove_file(file);
 			continue;
 		}
@@ -299,7 +310,7 @@ Error RemoteFilesystemClient::_synchronize_with_server(const String &p_host, int
 			server_disconnected = true;
 			continue;
 		}
-		FileCache fc = temp_file_cache[i];
+		FileCache fc = temp_cache_ptr[i];
 		fc.modified_time = modified_time;
 		new_file_cache.push_back(fc);
 	}
@@ -310,11 +321,11 @@ Error RemoteFilesystemClient::_synchronize_with_server(const String &p_host, int
 	// unchanged (not sent again from the server).
 	// These need to be re-saved in the new list (new_file_cache).
 
-	for (int i = 0; i < file_cache.size(); i++) {
-		if (files_processed.has(file_cache[i].path)) {
-			continue; // This was either added or removed, so skip.
+	for (int64_t i = 0; i < file_cache_size; i++) {
+		if (files_processed.has(file_cache_ptr[i].path)) {
+			continue;
 		}
-		new_file_cache.push_back(file_cache[i]);
+		new_file_cache.push_back(file_cache_ptr[i]);
 	}
 
 	err = _store_cache_file(new_file_cache);

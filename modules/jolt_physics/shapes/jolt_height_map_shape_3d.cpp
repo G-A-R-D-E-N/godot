@@ -36,6 +36,10 @@
 #include <Jolt/Physics/Collision/Shape/HeightFieldShape.h>
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
 
+#include <cfloat>
+#include <cmath>
+#include <limits>
+
 namespace {
 
 bool _is_vertex_hole(const JPH::VertexList &p_vertices, int p_index) {
@@ -50,13 +54,15 @@ bool _is_triangle_hole(const JPH::VertexList &p_vertices, int p_index0, int p_in
 } // namespace
 
 JPH::ShapeRefC JoltHeightMapShape3D::_build() const {
-	const int height_count = (int)heights.size();
+	const int64_t height_count = heights.size();
 	if (unlikely(height_count == 0)) {
 		return nullptr;
 	}
 
-	ERR_FAIL_COND_V_MSG(height_count != width * depth, nullptr, vformat("Failed to build Jolt Physics height map shape with %s. Height count must be the product of width and depth. This shape belongs to %s.", to_string(), _owners_to_string()));
-	ERR_FAIL_COND_V_MSG(width < 2 || depth < 2, nullptr, vformat("Failed to build Jolt Physics height map shape with %s. The height map must be at least 2x2. This shape belongs to %s.", to_string(), _owners_to_string()));
+	if (width < 2 || depth < 2) {
+		return nullptr;
+	}
+	ERR_FAIL_COND_V_MSG(height_count != (int64_t)width * (int64_t)depth, nullptr, vformat("Failed to build Jolt Physics height map shape with %s. Height count must be the product of width and depth. This shape belongs to %s.", to_string(), _owners_to_string()));
 
 	if (width != depth) {
 		return _build_mesh();
@@ -135,7 +141,7 @@ JPH::ShapeRefC JoltHeightMapShape3D::_build_mesh() const {
 	for (int z = 0; z < depth; ++z) {
 		for (int x = 0; x < width; ++x) {
 			const float vertex_x = offset_x + (float)x;
-			const float vertex_y = (float)heights[z * width + x];
+			const float vertex_y = (float)heights[(int64_t)z * (int64_t)width + x];
 			const float vertex_z = offset_z + (float)z;
 
 			vertices.emplace_back(vertex_x, vertex_y, vertex_z);
@@ -177,17 +183,35 @@ AABB JoltHeightMapShape3D::_calculate_aabb() const {
 	const float offset_x = (float)-quad_count_x / 2.0f;
 	const float offset_z = (float)-quad_count_z / 2.0f;
 
+	bool has_valid_height = false;
+	float min_y = 0.0f;
+	float max_y = 0.0f;
+
 	for (int z = 0; z < depth; ++z) {
 		for (int x = 0; x < width; ++x) {
-			const Vector3 vertex(offset_x + (float)x, (float)heights[z * width + x], offset_z + (float)z);
+			const float height = (float)heights[(int64_t)z * (int64_t)width + x];
+			if (std::isnan(height) || height == FLT_MAX) {
+				continue;
+			}
 
-			if (x == 0 && z == 0) {
-				result.position = vertex;
+			if (!has_valid_height) {
+				min_y = height;
+				max_y = height;
+				has_valid_height = true;
 			} else {
-				result.expand_to(vertex);
+				min_y = MIN(min_y, height);
+				max_y = MAX(max_y, height);
 			}
 		}
 	}
+
+	if (!has_valid_height) {
+		min_y = 0.0f;
+		max_y = 0.0f;
+	}
+
+	result.position = Vector3(offset_x, min_y, offset_z);
+	result.size = Vector3((float)quad_count_x, max_y - min_y, (float)quad_count_z);
 
 	return result;
 }
@@ -219,9 +243,72 @@ void JoltHeightMapShape3D::set_data(const Variant &p_data) {
 	const Variant maybe_depth = data.get("depth", Variant());
 	ERR_FAIL_COND(maybe_depth.get_type() != Variant::INT);
 
-	heights = maybe_heights;
-	width = maybe_width;
-	depth = maybe_depth;
+	const int64_t new_width = maybe_width;
+	const int64_t new_depth = maybe_depth;
+
+#ifdef REAL_T_IS_DOUBLE
+	const PackedFloat64Array new_heights = maybe_heights;
+#else
+	const PackedFloat32Array new_heights = maybe_heights;
+#endif
+	const int64_t new_height_count = new_heights.size();
+
+	if (new_height_count == 0) {
+		ERR_FAIL_COND_MSG(new_width != 0 || new_depth != 0, vformat("Failed to set data for Jolt Physics height map shape. Empty height map must have zero width and depth, got width=%d depth=%d.", new_width, new_depth));
+		heights = new_heights;
+		width = 0;
+		depth = 0;
+		aabb = AABB();
+		destroy();
+		return;
+	}
+
+	constexpr int64_t max_int = std::numeric_limits<int>::max();
+	ERR_FAIL_COND_MSG(new_width < 1 || new_depth < 1, vformat("Failed to set data for Jolt Physics height map shape. The height map dimensions must be positive, got width=%d depth=%d.", new_width, new_depth));
+	ERR_FAIL_COND_MSG(new_width > max_int || new_depth > max_int, vformat("Failed to set data for Jolt Physics height map shape. Dimensions exceed maximum supported size, got width=%d depth=%d.", new_width, new_depth));
+	ERR_FAIL_COND_MSG(new_width > max_int / new_depth, vformat("Failed to set data for Jolt Physics height map shape. Sample count overflows supported range for width=%d depth=%d.", new_width, new_depth));
+
+	const int64_t expected_height_count = new_width * new_depth;
+	ERR_FAIL_COND_MSG(new_height_count != expected_height_count, vformat("Failed to set data for Jolt Physics height map shape. Height count (%d) must equal width * depth (%d * %d = %d).", new_height_count, new_width, new_depth, expected_height_count));
+
+	const int64_t quad_count = (new_width - 1) * (new_depth - 1);
+	ERR_FAIL_COND_MSG(quad_count > max_int / 2, vformat("Failed to set data for Jolt Physics height map shape. Triangle count overflows supported range for width=%d depth=%d.", new_width, new_depth));
+
+	bool has_valid_height = false;
+	double min_y = 0.0;
+	double max_y = 0.0;
+
+	const real_t *heights_ptr = new_heights.ptr();
+	for (int64_t i = 0; i < new_height_count; ++i) {
+		const real_t height = heights_ptr[i];
+		if (std::isnan(height)) {
+			continue;
+		}
+		ERR_FAIL_COND_MSG(std::isinf(height), vformat("Failed to set data for Jolt Physics height map shape. Height sample at index %d must be finite or NaN.", i));
+#ifdef REAL_T_IS_DOUBLE
+		ERR_FAIL_COND_MSG(height < -double(FLT_MAX) || height > double(FLT_MAX), vformat("Failed to set data for Jolt Physics height map shape. Height sample at index %d exceeds float range.", i));
+#endif
+		const double height_d = (double)(float)height;
+		if (height_d == double(FLT_MAX)) {
+			continue;
+		}
+		if (!has_valid_height) {
+			min_y = height_d;
+			max_y = height_d;
+			has_valid_height = true;
+		} else {
+			min_y = MIN(min_y, height_d);
+			max_y = MAX(max_y, height_d);
+		}
+	}
+
+	if (has_valid_height) {
+		ERR_FAIL_COND_MSG((max_y - min_y) > double(FLT_MAX), vformat("Failed to set data for Jolt Physics height map shape. Height span (%f) exceeds float range.", max_y - min_y));
+	}
+
+	heights = new_heights;
+	width = (int)new_width;
+	depth = (int)new_depth;
 
 	aabb = _calculate_aabb();
 

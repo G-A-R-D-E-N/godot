@@ -63,6 +63,31 @@ static void _grow(float *r_min, float *r_max, const float *p_min, const float *p
 	}
 }
 
+static bool _is_finite_float_vec3(const Vector3 &p_value) {
+	return Math::is_finite(float(p_value.x)) && Math::is_finite(float(p_value.y)) && Math::is_finite(float(p_value.z));
+}
+
+static float _safe_midpoint(float p_min, float p_max) {
+	const float half_sum = p_min * 0.5f + p_max * 0.5f;
+	if (Math::is_finite(half_sum)) {
+		return half_sum;
+	}
+	const float diff_mid = p_min + (p_max - p_min) * 0.5f;
+	return Math::is_finite(diff_mid) ? diff_mid : 0.0f;
+}
+
+static int _bin_index(float p_value, float p_min, float p_scale, int p_bins) {
+	const float scaled = (p_value - p_min) * p_scale;
+	if (!Math::is_finite(scaled) || scaled <= 0.0f) {
+		return 0;
+	}
+	const float max_bin = float(p_bins - 1);
+	if (scaled >= max_bin) {
+		return p_bins - 1;
+	}
+	return int(scaled);
+}
+
 struct CentroidLess {
 	int axis = 0;
 	bool operator()(const RayScene::BuildPrimitive &p_a, const RayScene::BuildPrimitive &p_b) const {
@@ -130,8 +155,15 @@ void RayScene::build_bvh(LocalVector<BuildPrimitive> &p_primitives, uint32_t p_m
 		int best_split = 0;
 		float best_cost = FLT_MAX;
 		for (int axis = 0; axis < 3; axis++) {
+			if (!Math::is_finite(cmin[axis]) || !Math::is_finite(cmax[axis])) {
+				continue;
+			}
 			const float extent = cmax[axis] - cmin[axis];
-			if (extent <= 1e-12f) {
+			if (!Math::is_finite(extent) || extent <= 1e-12f) {
+				continue;
+			}
+			const float scale = float(BINS) / extent;
+			if (!Math::is_finite(scale) || scale <= 0.0f) {
 				continue;
 			}
 			Bin bins[BINS];
@@ -140,10 +172,9 @@ void RayScene::build_bvh(LocalVector<BuildPrimitive> &p_primitives, uint32_t p_m
 				bin.bmax[0] = bin.bmax[1] = bin.bmax[2] = -FLT_MAX;
 				bin.count = 0;
 			}
-			const float scale = float(BINS) / extent;
 			for (uint32_t i = task.start; i < task.start + task.count; i++) {
 				const BuildPrimitive &p = p_primitives[i];
-				const int b = MIN(BINS - 1, int((p.centroid[axis] - cmin[axis]) * scale));
+				const int b = _bin_index(p.centroid[axis], cmin[axis], scale, BINS);
 				_grow(bins[b].bmin, bins[b].bmax, p.bmin, p.bmax);
 				bins[b].count++;
 			}
@@ -187,7 +218,7 @@ void RayScene::build_bvh(LocalVector<BuildPrimitive> &p_primitives, uint32_t p_m
 			uint32_t i = task.start;
 			uint32_t j = task.start + task.count;
 			while (i < j) {
-				const int b = MIN(BINS - 1, int((p_primitives[i].centroid[best_axis] - cmin[best_axis]) * scale));
+				const int b = _bin_index(p_primitives[i].centroid[best_axis], cmin[best_axis], scale, BINS);
 				if (b < best_split) {
 					i++;
 				} else {
@@ -320,11 +351,16 @@ void RayScene::_capture_surface(MeshEntry &r_mesh, uint32_t p_surface, const Ren
 	for (const Vector3 &v : vertices) {
 		r_mesh.positions.push_back(v);
 	}
-	if (base == 0) {
-		r_mesh.aabb = AABB(vertices[0], Vector3());
-	}
 	for (const Vector3 &v : vertices) {
-		r_mesh.aabb.expand_to(v);
+		if (!_is_finite_float_vec3(v)) {
+			continue;
+		}
+		if (!r_mesh.has_aabb) {
+			r_mesh.aabb = AABB(v, Vector3());
+			r_mesh.has_aabb = true;
+		} else {
+			r_mesh.aabb.expand_to(v);
+		}
 	}
 
 	const uint32_t vertex_count = vertices.size();
@@ -341,9 +377,22 @@ void RayScene::_capture_surface(MeshEntry &r_mesh, uint32_t p_surface, const Ren
 	r_mesh.surface_uv_extent[p_surface] = uv_extent;
 	const uint32_t index_count = index_array.is_empty() ? vertex_count : uint32_t(index_array.size());
 	for (uint32_t i = 0; i + 2 < index_count; i += 3) {
+		uint32_t tri_indices[3];
+		bool finite = true;
 		for (uint32_t k = 0; k < 3; k++) {
 			const uint32_t index = index_array.is_empty() ? i + k : uint32_t(index_array[i + k]);
-			r_mesh.indices.push_back(base + MIN(index, vertex_count - 1));
+			const uint32_t local_index = MIN(index, vertex_count - 1);
+			if (!_is_finite_float_vec3(vertices[local_index])) {
+				finite = false;
+				break;
+			}
+			tri_indices[k] = base + local_index;
+		}
+		if (!finite) {
+			continue;
+		}
+		for (uint32_t k = 0; k < 3; k++) {
+			r_mesh.indices.push_back(tri_indices[k]);
 		}
 		r_mesh.triangle_surface.push_back(p_surface);
 	}
@@ -372,41 +421,52 @@ void RayScene::_build_blas(MeshEntry &p_mesh) {
 	primitives.clear();
 	const bool build_sw_bvh = accel == nullptr;
 	if (build_sw_bvh) {
-		primitives.resize(triangle_count);
+		primitives.reserve(triangle_count);
 		for (uint32_t t = 0; t < triangle_count; t++) {
-			BuildPrimitive &p = primitives[t];
+			BuildPrimitive p = {};
 			p.index = t;
+			bool finite = true;
 			for (int k = 0; k < 3; k++) {
 				p.bmin[k] = FLT_MAX;
 				p.bmax[k] = -FLT_MAX;
 			}
 			for (uint32_t v = 0; v < 3; v++) {
 				const Vector3 &position = p_mesh.positions[p_mesh.indices[t * 3 + v]];
+				if (!_is_finite_float_vec3(position)) {
+					finite = false;
+					break;
+				}
 				for (int k = 0; k < 3; k++) {
-					p.bmin[k] = MIN(p.bmin[k], float(position[k]));
-					p.bmax[k] = MAX(p.bmax[k], float(position[k]));
+					const float value = float(position[k]);
+					p.bmin[k] = MIN(p.bmin[k], value);
+					p.bmax[k] = MAX(p.bmax[k], value);
 				}
 			}
-			for (int k = 0; k < 3; k++) {
-				p.centroid[k] = (p.bmin[k] + p.bmax[k]) * 0.5f;
+			if (!finite) {
+				continue;
 			}
+			for (int k = 0; k < 3; k++) {
+				p.centroid[k] = _safe_midpoint(p.bmin[k], p.bmax[k]);
+			}
+			primitives.push_back(p);
 		}
 		build_bvh(primitives, BLAS_LEAF_SIZE, BLAS_MAX_DEPTH, p_mesh.nodes);
 	} else {
 		p_mesh.nodes.clear();
 	}
+	const uint32_t output_triangle_count = build_sw_bvh ? uint32_t(primitives.size()) : triangle_count;
 	p_mesh.bvh_source.clear();
 	if (p_mesh.skinned) {
-		p_mesh.bvh_source.resize(triangle_count);
-		for (uint32_t i = 0; i < triangle_count; i++) {
+		p_mesh.bvh_source.resize(output_triangle_count);
+		for (uint32_t i = 0; i < output_triangle_count; i++) {
 			p_mesh.bvh_source[i] = build_sw_bvh ? primitives[i].index : i;
 		}
 	}
 
-	p_mesh.bvh_triangles.resize(triangle_count);
+	p_mesh.bvh_triangles.resize(output_triangle_count);
 	p_mesh.bvh_uvs.clear();
-	p_mesh.bvh_uvs.resize(triangle_count);
-	for (uint32_t i = 0; i < triangle_count; i++) {
+	p_mesh.bvh_uvs.resize(output_triangle_count);
+	for (uint32_t i = 0; i < output_triangle_count; i++) {
 		const uint32_t t = build_sw_bvh ? primitives[i].index : i;
 		const Vector3 p0 = p_mesh.positions[p_mesh.indices[t * 3 + 0]];
 		const Vector3 e1 = p_mesh.positions[p_mesh.indices[t * 3 + 1]] - p0;

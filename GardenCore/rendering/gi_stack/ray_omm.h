@@ -108,6 +108,7 @@ public:
 		static constexpr uint32_t MAX_CACHE_ENTRIES = 256u;
 
 		struct Entry {
+			RID backing_rd;
 			uint64_t data_version = 0;
 			uint32_t width = 0;
 			uint32_t height = 0;

@@ -419,17 +419,18 @@ void NavigationRegion3D::_region_update_transform() {
 NavigationRegion3D::NavigationRegion3D() {
 	set_notify_transform(true);
 
-	region = NavigationServer3D::get_singleton()->region_create();
-	NavigationServer3D::get_singleton()->region_set_owner_id(region, get_instance_id());
-	NavigationServer3D::get_singleton()->region_set_enter_cost(region, get_enter_cost());
-	NavigationServer3D::get_singleton()->region_set_travel_cost(region, get_travel_cost());
-	NavigationServer3D::get_singleton()->region_set_navigation_layers(region, navigation_layers);
-	NavigationServer3D::get_singleton()->region_set_use_edge_connections(region, use_edge_connections);
-	NavigationServer3D::get_singleton()->region_set_enabled(region, enabled);
+	NavigationServer3D *ns = NavigationServer3D::get_singleton();
+	region = ns->region_create();
+	ns->region_set_owner_id(region, get_instance_id());
+	ns->region_set_enter_cost(region, get_enter_cost());
+	ns->region_set_travel_cost(region, get_travel_cost());
+	ns->region_set_navigation_layers(region, navigation_layers);
+	ns->region_set_use_edge_connections(region, use_edge_connections);
+	ns->region_set_enabled(region, enabled);
 
 #ifdef DEBUG_ENABLED
-	NavigationServer3D::get_singleton()->connect(SNAME("map_changed"), callable_mp(this, &NavigationRegion3D::_navigation_map_changed));
-	NavigationServer3D::get_singleton()->connect(SNAME("navigation_debug_changed"), callable_mp(this, &NavigationRegion3D::_navigation_debug_changed));
+	ns->connect(SNAME("map_changed"), callable_mp(this, &NavigationRegion3D::_navigation_map_changed));
+	ns->connect(SNAME("navigation_debug_changed"), callable_mp(this, &NavigationRegion3D::_navigation_debug_changed));
 #endif // DEBUG_ENABLED
 }
 
@@ -437,25 +438,27 @@ NavigationRegion3D::~NavigationRegion3D() {
 	if (navigation_mesh.is_valid()) {
 		navigation_mesh->disconnect_changed(callable_mp(this, &NavigationRegion3D::_navigation_mesh_changed));
 	}
-	ERR_FAIL_NULL(NavigationServer3D::get_singleton());
-	NavigationServer3D::get_singleton()->free_rid(region);
+	NavigationServer3D *ns = NavigationServer3D::get_singleton();
+	ERR_FAIL_NULL(ns);
+	ns->free_rid(region);
 
 #ifdef DEBUG_ENABLED
-	NavigationServer3D::get_singleton()->disconnect(SNAME("map_changed"), callable_mp(this, &NavigationRegion3D::_navigation_map_changed));
-	NavigationServer3D::get_singleton()->disconnect(SNAME("navigation_debug_changed"), callable_mp(this, &NavigationRegion3D::_navigation_debug_changed));
+	ns->disconnect(SNAME("map_changed"), callable_mp(this, &NavigationRegion3D::_navigation_map_changed));
+	ns->disconnect(SNAME("navigation_debug_changed"), callable_mp(this, &NavigationRegion3D::_navigation_debug_changed));
 
-	ERR_FAIL_NULL(RenderingServer::get_singleton());
+	RenderingServer *rs = RenderingServer::get_singleton();
+	ERR_FAIL_NULL(rs);
 	if (debug_instance.is_valid()) {
-		RenderingServer::get_singleton()->free_rid(debug_instance);
+		rs->free_rid(debug_instance);
 	}
 	if (debug_mesh.is_valid()) {
-		RenderingServer::get_singleton()->free_rid(debug_mesh->get_rid());
+		rs->free_rid(debug_mesh->get_rid());
 	}
 	if (debug_edge_connections_instance.is_valid()) {
-		RenderingServer::get_singleton()->free_rid(debug_edge_connections_instance);
+		rs->free_rid(debug_edge_connections_instance);
 	}
 	if (debug_edge_connections_mesh.is_valid()) {
-		RenderingServer::get_singleton()->free_rid(debug_edge_connections_mesh->get_rid());
+		rs->free_rid(debug_edge_connections_mesh->get_rid());
 	}
 #endif // DEBUG_ENABLED
 }
@@ -519,19 +522,22 @@ void NavigationRegion3D::_update_debug_mesh() {
 	}
 
 	Vector<Vector3> face_vertex_array;
-	face_vertex_array.resize(vertex_count);
+	face_vertex_array.resize_uninitialized(vertex_count);
 
 	Vector<Color> face_color_array;
 	if (enabled_geometry_face_random_color) {
-		face_color_array.resize(vertex_count);
+		face_color_array.resize_uninitialized(vertex_count);
 	}
 
 	Vector<Vector3> line_vertex_array;
 	if (enabled_edge_lines) {
-		line_vertex_array.resize(line_count);
+		line_vertex_array.resize_uninitialized(line_count);
 	}
 
 	Color debug_navigation_geometry_face_color = NavigationServer3D::get_singleton()->get_debug_navigation_geometry_face_color();
+	const float face_color_h = debug_navigation_geometry_face_color.get_h();
+	const float face_color_s = debug_navigation_geometry_face_color.get_s();
+	const float face_color_v = debug_navigation_geometry_face_color.get_v();
 
 	RandomPCG rand;
 	Color polygon_color = debug_navigation_geometry_face_color;
@@ -539,9 +545,10 @@ void NavigationRegion3D::_update_debug_mesh() {
 	int face_vertex_index = 0;
 	int line_vertex_index = 0;
 
-	Vector3 *face_vertex_array_ptrw = face_vertex_array.ptrw();
-	Color *face_color_array_ptrw = face_color_array.ptrw();
-	Vector3 *line_vertex_array_ptrw = line_vertex_array.ptrw();
+	const Vector3 *vertices_ptr = vertices.ptr();
+	Vector3 *face_vertex_array_ptrw = vertex_count > 0 ? face_vertex_array.ptrw() : nullptr;
+	Color *face_color_array_ptrw = (enabled_geometry_face_random_color && vertex_count > 0) ? face_color_array.ptrw() : nullptr;
+	Vector3 *line_vertex_array_ptrw = (enabled_edge_lines && line_count > 0) ? line_vertex_array.ptrw() : nullptr;
 
 	for (int polygon_index = 0; polygon_index < polygon_count; polygon_index++) {
 		const Vector<int> &polygon_indices = navigation_mesh->get_polygon(polygon_index);
@@ -549,17 +556,19 @@ void NavigationRegion3D::_update_debug_mesh() {
 		if (polygon_indices_size < 3) {
 			continue;
 		}
+		const int *polygon_indices_ptr = polygon_indices.ptr();
 
 		if (enabled_geometry_face_random_color) {
 			// Generate the polygon color, slightly randomly modified from the settings one.
-			polygon_color.set_hsv(debug_navigation_geometry_face_color.get_h() + rand.random(-1.0, 1.0) * 0.1, debug_navigation_geometry_face_color.get_s(), debug_navigation_geometry_face_color.get_v() + rand.random(-1.0, 1.0) * 0.2);
+			polygon_color.set_hsv(face_color_h + rand.random(-1.0, 1.0) * 0.1, face_color_s, face_color_v + rand.random(-1.0, 1.0) * 0.2);
 			polygon_color.a = debug_navigation_geometry_face_color.a;
 		}
 
+		const Vector3 v0 = vertices_ptr[polygon_indices_ptr[0]];
 		for (int polygon_indices_index = 0; polygon_indices_index < polygon_indices_size - 2; polygon_indices_index++) {
-			face_vertex_array_ptrw[face_vertex_index] = vertices[polygon_indices[0]];
-			face_vertex_array_ptrw[face_vertex_index + 1] = vertices[polygon_indices[polygon_indices_index + 1]];
-			face_vertex_array_ptrw[face_vertex_index + 2] = vertices[polygon_indices[polygon_indices_index + 2]];
+			face_vertex_array_ptrw[face_vertex_index] = v0;
+			face_vertex_array_ptrw[face_vertex_index + 1] = vertices_ptr[polygon_indices_ptr[polygon_indices_index + 1]];
+			face_vertex_array_ptrw[face_vertex_index + 2] = vertices_ptr[polygon_indices_ptr[polygon_indices_index + 2]];
 			if (enabled_geometry_face_random_color) {
 				face_color_array_ptrw[face_vertex_index] = polygon_color;
 				face_color_array_ptrw[face_vertex_index + 1] = polygon_color;
@@ -570,13 +579,13 @@ void NavigationRegion3D::_update_debug_mesh() {
 
 		if (enabled_edge_lines) {
 			for (int polygon_indices_index = 0; polygon_indices_index < polygon_indices_size; polygon_indices_index++) {
-				line_vertex_array_ptrw[line_vertex_index] = vertices[polygon_indices[polygon_indices_index]];
+				line_vertex_array_ptrw[line_vertex_index] = vertices_ptr[polygon_indices_ptr[polygon_indices_index]];
 				line_vertex_index += 1;
 				if (polygon_indices_index + 1 == polygon_indices_size) {
-					line_vertex_array_ptrw[line_vertex_index] = vertices[polygon_indices[0]];
+					line_vertex_array_ptrw[line_vertex_index] = v0;
 					line_vertex_index += 1;
 				} else {
-					line_vertex_array_ptrw[line_vertex_index] = vertices[polygon_indices[polygon_indices_index + 1]];
+					line_vertex_array_ptrw[line_vertex_index] = vertices_ptr[polygon_indices_ptr[polygon_indices_index + 1]];
 					line_vertex_index += 1;
 				}
 			}
@@ -679,13 +688,14 @@ void NavigationRegion3D::_update_debug_edge_connections_mesh() {
 	}
 
 	Vector<Vector3> vertex_array;
-	vertex_array.resize(connections_count * 6);
+	vertex_array.resize_uninitialized(connections_count * 6);
 	Vector3 *vertex_array_ptrw = vertex_array.ptrw();
 	int vertex_array_index = 0;
 
+	NavigationServer3D *ns = NavigationServer3D::get_singleton();
 	for (int i = 0; i < connections_count; i++) {
-		Vector3 connection_pathway_start = NavigationServer3D::get_singleton()->region_get_connection_pathway_start(region, i);
-		Vector3 connection_pathway_end = NavigationServer3D::get_singleton()->region_get_connection_pathway_end(region, i);
+		Vector3 connection_pathway_start = ns->region_get_connection_pathway_start(region, i);
+		Vector3 connection_pathway_end = ns->region_get_connection_pathway_end(region, i);
 
 		Vector3 direction_start_end = connection_pathway_start.direction_to(connection_pathway_end);
 		Vector3 direction_end_start = connection_pathway_end.direction_to(connection_pathway_start);
@@ -749,11 +759,13 @@ void NavigationRegion3D::_update_bounds() {
 
 	const Transform3D gt = is_inside_tree() ? get_global_transform() : get_transform();
 
+	const Vector3 *vertices_ptr = vertices.ptr();
 	AABB new_bounds;
-	new_bounds.position = gt.xform(vertices[0]);
+	new_bounds.position = gt.xform(vertices_ptr[0]);
 
-	for (const Vector3 &vertex : vertices) {
-		new_bounds.expand_to(gt.xform(vertex));
+	const int vertex_count = vertices.size();
+	for (int i = 1; i < vertex_count; i++) {
+		new_bounds.expand_to(gt.xform(vertices_ptr[i]));
 	}
 	bounds = new_bounds;
 }

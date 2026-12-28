@@ -170,6 +170,21 @@ public:
 		uint32_t uv[4] = {};
 	};
 
+	struct PlacedInstance {
+		const void *owner = nullptr;
+		float world_to_object[12] = {};
+		AABB box;
+		uint64_t key() const;
+		AABB world_bounds(const Vector3 &p_anchor) const;
+	};
+
+	struct MovedState {
+		uint64_t signature = 0;
+		Vector3 anchor;
+		LocalVector<PlacedInstance> placed;
+		HashMap<uint64_t, AABB> known;
+	};
+
 	struct Instance {
 		float world_to_object[12];
 		uint32_t blas_root;
@@ -443,6 +458,7 @@ private:
 		uint32_t node_offset = 0;
 		uint32_t triangle_offset = 0;
 		AABB aabb;
+		bool has_aabb = false;
 		uint64_t hw_generation = 0;
 		uint64_t hw_split = 0;
 		uint32_t hw_opaque = 0;
@@ -466,6 +482,26 @@ private:
 		RenderGeometryInstance *geometry = nullptr;
 		RID skeleton;
 		bool operator<(const SkinnedCandidate &p_other) const { return distance < p_other.distance; }
+	};
+
+	struct EmitterInputs {
+		struct Source {
+			uint64_t mesh;
+			double transform[12];
+			uint32_t order;
+			uint32_t material_offset;
+			uint32_t surface_count;
+			uint32_t build_serial;
+			uint32_t triangle_offset;
+			float window_range;
+			uint32_t proxied;
+			uint32_t pad;
+		};
+		LocalVector<Source> sources;
+		LocalVector<uint8_t> surfaces;
+		Vector3 anchor;
+		int64_t filter = -2;
+		bool operator==(const EmitterInputs &p_other) const;
 	};
 
 	struct TriangleEmitterSource {
@@ -569,6 +605,7 @@ private:
 		uint64_t material_serial = 0;
 		uint64_t validated_global_serial = 0;
 		uint64_t last_used_frame = 0;
+		uint64_t last_alpha_observation = 0;
 		uint32_t albedo_source_mask = 0;
 		bool additive_skip = false;
 		bool has_alpha_acquire = false;
@@ -733,6 +770,10 @@ private:
 	bool triangle_emitters_built = false;
 	bool uploaded_proxy_emitters_traced = false;
 	LocalVector<TriangleEmitter> triangle_emitters;
+	EmitterInputs emitter_inputs;
+	EmitterInputs emitter_inputs_scratch;
+	MovedState moved_state;
+	LocalVector<PlacedInstance> placed_instances;
 
 	struct EmitterRoomGrid {
 		Vector2 origin;
@@ -802,6 +843,7 @@ private:
 	uint32_t hw_skipped_cap = 0;
 	uint32_t hw_groups[HW_GROUP_COUNT] = {};
 	uint32_t hw_group_count = 0;
+	uint64_t hw_omm_selection_signature = 0;
 
 	void _feed_begin();
 	void _feed_push_raw(const AABB &p_box);
@@ -855,6 +897,9 @@ private:
 	}
 	void _update_light_grid();
 	void _update_triangle_emitters(const LocalVector<TriangleEmitterSource> &p_sources, const LocalVector<uint32_t> &p_order);
+	void _gather_emitter_inputs(const LocalVector<TriangleEmitterSource> &p_sources, const LocalVector<uint32_t> &p_order, EmitterInputs &r_inputs) const;
+	bool _only_changes() const;
+	bool _emitter_inputs_changed(const LocalVector<TriangleEmitterSource> &p_sources, const LocalVector<uint32_t> &p_order);
 	void _refresh_emitter_room_grid();
 	void _poll_room_grid();
 	uint32_t _emitter_room_at(const Vector3 &p_position) const;
@@ -901,7 +946,9 @@ public:
 	bool is_light_list_trimmed() const { return light_list_trimmed; }
 	uint32_t get_cloud_mapped_mask() const { return cloud_mapped_mask; }
 	bool shell_material_range(RID p_instance, uint32_t &r_offset, uint32_t &r_count) const;
-	void collect_moved_instances(uint64_t &r_signature, Vector3 &r_anchor, HashMap<uint64_t, AABB> &r_known, LocalVector<AABB> &r_moved) const;
+	static void diff_all_instances(const LocalVector<PlacedInstance> &p_now, const Vector3 &p_anchor, bool p_report, HashMap<uint64_t, AABB> &r_known, LocalVector<AABB> &r_moved);
+	static void diff_placed_instances(const LocalVector<PlacedInstance> &p_before, const LocalVector<PlacedInstance> &p_now, const Vector3 &p_anchor, LocalVector<AABB> &r_moved);
+	void collect_moved_instances(LocalVector<AABB> &r_moved);
 	RID get_blas_node_buffer() const { return blas_node_buffer; }
 	RID get_triangle_buffer() const { return triangle_buffer; }
 	RID get_instance_buffer() const { return instance_buffer; }

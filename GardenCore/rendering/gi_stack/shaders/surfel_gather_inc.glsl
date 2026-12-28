@@ -8,10 +8,10 @@ struct SurfelLookup {
 	bool saturated;
 };
 
-SurfelLookup surfel_lookup(vec3 p_position, vec3 p_normal, uint p_skip) {
+SurfelLookup surfel_lookup_at(vec3 p_position, vec3 p_normal, uint p_skip, float p_distance) {
 	SurfelLookup result = SurfelLookup(vec4(0.0), vec4(0.0), vec4(0.0), 0.0, 0.0, SURFEL_INVALID, false);
 
-	uint level = surfel_level(length(p_position - surfel_data.camera_to_anchor));
+	uint level = surfel_level(p_distance);
 	uint bucket = surfel_bucket(level, ivec3(floor(p_position / surfel_cell_size(level))));
 	uint begin = min(surfel_offsets.data[bucket], surfel_data.cell_capacity);
 	uint stored = min(surfel_offsets.data[bucket + 1u], surfel_data.cell_capacity);
@@ -47,11 +47,14 @@ SurfelLookup surfel_lookup(vec3 p_position, vec3 p_normal, uint p_skip) {
 			best = weight;
 			result.nearest = index;
 		}
-		weight *= min(1.0, float(surfels.data[index].samples) * (1.0 / SURFEL_CONFIDENT_SAMPLES));
-		result.sh_r += surfels.data[index].sh_r * weight;
-		result.sh_g += surfels.data[index].sh_g * weight;
-		result.sh_b += surfels.data[index].sh_b * weight;
-		result.light_weight += weight;
+		uint s_samples = surfels.data[index].samples;
+		if (s_samples > 0u) {
+			weight *= min(1.0, float(s_samples) * (1.0 / SURFEL_CONFIDENT_SAMPLES));
+			result.sh_r += surfels.data[index].sh_r * weight;
+			result.sh_g += surfels.data[index].sh_g * weight;
+			result.sh_b += surfels.data[index].sh_b * weight;
+			result.light_weight += weight;
+		}
 	}
 	if (result.light_weight > 0.0) {
 		float inv = 1.0 / result.light_weight;
@@ -60,6 +63,10 @@ SurfelLookup surfel_lookup(vec3 p_position, vec3 p_normal, uint p_skip) {
 		result.sh_b *= inv;
 	}
 	return result;
+}
+
+SurfelLookup surfel_lookup(vec3 p_position, vec3 p_normal, uint p_skip) {
+	return surfel_lookup_at(p_position, p_normal, p_skip, length(p_position - surfel_data.camera_to_anchor));
 }
 
 float surfel_blend(SurfelLookup p_lookup) {

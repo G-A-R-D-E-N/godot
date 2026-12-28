@@ -46,7 +46,7 @@ Error FileAccessEncrypted::open_and_parse(Ref<FileAccess> p_base, const Vector<u
 		file = p_base;
 		key = p_key;
 		if (p_iv.is_empty()) {
-			iv.resize(16);
+			iv.resize_uninitialized(16);
 			Error err = CryptoCore::generate_random(iv.ptrw(), 16);
 			ERR_FAIL_COND_V(err != OK, err);
 		} else {
@@ -76,7 +76,7 @@ Error FileAccessEncrypted::open_and_parse(Ref<FileAccess> p_base, const Vector<u
 		if (ds % 16) {
 			ds += 16 - (ds % 16);
 		}
-		data.resize(ds);
+		data.resize_uninitialized(ds);
 
 		uint64_t blen = p_base->get_buffer(data.ptrw(), ds);
 		ERR_FAIL_COND_V(blen != ds, ERR_FILE_CORRUPT);
@@ -87,7 +87,7 @@ Error FileAccessEncrypted::open_and_parse(Ref<FileAccess> p_base, const Vector<u
 		unsigned char hash[16];
 		ERR_FAIL_COND_V(CryptoCore::md5(data.ptr(), data.size(), hash) != OK, ERR_BUG);
 
-		ERR_FAIL_COND_V_MSG(String::md5(hash) != String::md5(md5d), ERR_FILE_CORRUPT, "The MD5 sum of the decrypted file does not match the expected value. It could be that the file is corrupt, or that the provided decryption key is invalid.");
+		ERR_FAIL_COND_V_MSG(memcmp(hash, md5d, 16) != 0, ERR_FILE_CORRUPT, "The MD5 sum of the decrypted file does not match the expected value. It could be that the file is corrupt, or that the provided decryption key is invalid.");
 
 		file = p_base;
 	}
@@ -99,9 +99,10 @@ Error FileAccessEncrypted::open_and_parse_password(Ref<FileAccess> p_base, const
 	String cs = p_key.md5_text();
 	ERR_FAIL_COND_V(cs.length() != 32, ERR_INVALID_PARAMETER);
 	Vector<uint8_t> key_md5;
-	key_md5.resize(32);
+	key_md5.resize_uninitialized(32);
+	uint8_t *key_md5_w = key_md5.ptrw();
 	for (int i = 0; i < 32; i++) {
-		key_md5.write[i] = cs[i];
+		key_md5_w[i] = cs[i];
 	}
 
 	return open_and_parse(p_base, key_md5, p_mode);
@@ -126,9 +127,13 @@ void FileAccessEncrypted::_close() {
 		unsigned char hash[16];
 		ERR_FAIL_COND(CryptoCore::md5(data.ptr(), data.size(), hash) != OK); // Bug?
 
-		compressed.resize(len);
-		memcpy(compressed.ptr(), data.ptr(), data.size());
-		memset(compressed.ptr() + data.size(), 0, len - data.size());
+		compressed.resize_uninitialized(len);
+		if (data.size() > 0) {
+			memcpy(compressed.ptr(), data.ptr(), data.size());
+		}
+		if (len > (uint64_t)data.size()) {
+			memset(compressed.ptr() + data.size(), 0, len - data.size());
+		}
 		Error err = CryptoCore::encrypt_cfb(compressed.ptr(), compressed.ptr(), len, key.ptr(), key.size(), iv.ptr());
 		ERR_FAIL_COND_MSG(err, "Error encrypting file data: " + itos(err));
 

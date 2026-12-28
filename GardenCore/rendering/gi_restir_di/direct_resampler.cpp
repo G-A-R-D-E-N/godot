@@ -307,9 +307,14 @@ bool DirectResamplerRD::_ensure_emitter_buffers(uint32_t p_count) {
 	return emitter_cdf.is_valid() && emitter_scan.is_valid();
 }
 
-bool DirectResamplerRD::_ensure_emitter_samples(uint32_t p_pixels) {
+bool DirectResamplerRD::_ensure_emitter_samples(uint64_t p_pixels) {
 	RD *rd = RD::get_singleton();
-	const uint32_t bytes = MAX(p_pixels, 1u) * EMITTER_SAMPLE_FLOATS * uint32_t(sizeof(float));
+	const uint64_t pixels = MAX(p_pixels, uint64_t(1));
+	const uint64_t stride = uint64_t(EMITTER_SAMPLE_FLOATS) * uint64_t(sizeof(float));
+	if (pixels > uint64_t(UINT32_MAX) / stride) {
+		return false;
+	}
+	const uint32_t bytes = uint32_t(pixels * stride);
 	if (emitter_samples.is_valid() && emitter_samples_spatial.is_valid() && emitter_samples_bytes >= bytes) {
 		return true;
 	}
@@ -487,7 +492,7 @@ bool DirectResamplerRD::run(const Input &p_input, Output &r_output) {
 	emitter_active = emitter_active && !lab;
 #endif
 	if (emitter_active) {
-		emitter_active = _ensure_emitter_samples(uint32_t(size.x) * uint32_t(size.y)) && _ensure_emitter_buffers(ray_scene->get_triangle_emitter_count());
+		emitter_active = size.x > 0 && size.y > 0 && _ensure_emitter_samples(uint64_t(size.x) * uint64_t(size.y)) && _ensure_emitter_buffers(ray_scene->get_triangle_emitter_count());
 	}
 	const bool emitter_temporal = emitter_active && settings.emitter_temporal && emitter_temporal_pipeline.get_rid().is_valid();
 
@@ -779,9 +784,14 @@ bool DirectResamplerRD::run(const Input &p_input, Output &r_output) {
 	rd->compute_list_dispatch(list, Math::division_round_up(uint32_t(size.x), 8u), Math::division_round_up(uint32_t(size.y), 8u), 1);
 	rd->compute_list_end();
 	rd->draw_command_end_label();
+	Vector<uint8_t> emitter_samples_before;
+	const uint64_t emitter_stride_bytes = uint64_t(EMITTER_SAMPLE_FLOATS) * uint64_t(sizeof(float));
+	const uint64_t emitter_pixels = (size.x > 0 && size.y > 0) ? uint64_t(size.x) * uint64_t(size.y) : 0;
+	const bool emitter_pixels_fit = emitter_pixels > 0 && emitter_pixels <= uint64_t(UINT32_MAX) / emitter_stride_bytes;
+	const uint64_t emitter_expected_bytes = emitter_pixels_fit ? emitter_pixels * emitter_stride_bytes : 0;
 	if (emitter_active && debug_due) {
 		const Vector<uint8_t> data = rd->buffer_get_data(emitter_samples);
-		const uint32_t pixels = uint32_t(size.x) * uint32_t(size.y);
+		const uint64_t pixels = emitter_pixels;
 		uint32_t nonzero = 0;
 		uint32_t rejected_area = 0;
 		uint32_t rejected_cos = 0;
@@ -795,9 +805,9 @@ bool DirectResamplerRD::run(const Input &p_input, Output &r_output) {
 		double sum_g = 0.0;
 		double sum_b = 0.0;
 		const float *floats = reinterpret_cast<const float *>(data.ptr());
-		if (data.size() >= int(pixels) * 32) {
-			for (uint32_t i = 0; i < pixels; i++) {
-				const int o = int(i) * 8;
+		if (emitter_pixels_fit && data.size() >= int64_t(emitter_expected_bytes)) {
+			for (uint64_t i = 0; i < pixels; i++) {
+				const size_t o = size_t(i) * size_t(EMITTER_SAMPLE_FLOATS);
 				const float geometric = floats[o + 3];
 				const float lum = floats[o + 4] + floats[o + 5] + floats[o + 6];
 				if (geometric > 0.0f && lum > 0.0f) {
@@ -838,8 +848,10 @@ bool DirectResamplerRD::run(const Input &p_input, Output &r_output) {
 				}
 			}
 		}
-		print_line(vformat("DIRECT_EMITTERS samples: pixels %d nonzero %d best_lum %.4f best_rgb %.3f %.3f %.3f rejected_area %d rejected_cos %d rejected_cos_room %d room_ids %d top_room %d top_room_count %d rejected_shadow %d rejected_other %d sample_sum_rgb %.6f %.6f %.6f sample_sum_lum %.6f eye (%.2f %.2f %.2f)", int(pixels), int(nonzero), best, best_color.x, best_color.y, best_color.z, int(rejected_area), int(rejected_cos), int(rejected_cos_room), int(room_ids), top_room > 0 ? int(top_room - 1) : -1, int(top_room_count), int(rejected_shadow), int(rejected_other), sum_r, sum_g, sum_b, sum_lum, p_input.camera.origin.x, p_input.camera.origin.y, p_input.camera.origin.z));
-		emitter_samples_before = data;
+		print_line(vformat("DIRECT_EMITTERS samples: pixels %d nonzero %d best_lum %.4f best_rgb %.3f %.3f %.3f rejected_area %d rejected_cos %d rejected_cos_room %d room_ids %d top_room %d top_room_count %d rejected_shadow %d rejected_other %d sample_sum_rgb %.6f %.6f %.6f sample_sum_lum %.6f eye (%.2f %.2f %.2f)", int64_t(pixels), int(nonzero), best, best_color.x, best_color.y, best_color.z, int(rejected_area), int(rejected_cos), int(rejected_cos_room), int(room_ids), top_room > 0 ? int(top_room - 1) : -1, int(top_room_count), int(rejected_shadow), int(rejected_other), sum_r, sum_g, sum_b, sum_lum, p_input.camera.origin.x, p_input.camera.origin.y, p_input.camera.origin.z));
+		if (settings.emitter_spatial) {
+			emitter_samples_before = data;
+		}
 	}
 	if (emitter_active && settings.emitter_spatial && emitter_spatial_pipeline.get_rid().is_valid()) {
 		const RID emitter_spatial_rid = shader->version_get_shader(shader_version, VARIANT_EMITTER_SPATIAL);
@@ -872,16 +884,16 @@ bool DirectResamplerRD::run(const Input &p_input, Output &r_output) {
 		rd->draw_command_end_label();
 	}
 	const RID active_emitter_samples = emitter_samples;
-	if (emitter_active && settings.emitter_spatial && debug_due && emitter_samples_before.size() >= int(uint32_t(size.x) * uint32_t(size.y)) * 32) {
+	if (emitter_active && settings.emitter_spatial && debug_due && emitter_pixels_fit && emitter_samples_before.size() >= int64_t(emitter_expected_bytes)) {
 		const Vector<uint8_t> after = rd->buffer_get_data(active_emitter_samples);
-		const uint32_t pixels = uint32_t(size.x) * uint32_t(size.y);
+		const uint64_t pixels = emitter_pixels;
 		uint32_t changed = 0;
-		if (after.size() >= int(pixels) * 32) {
+		if (after.size() >= int64_t(emitter_expected_bytes)) {
 			const float *before_floats = reinterpret_cast<const float *>(emitter_samples_before.ptr());
 			const float *after_floats = reinterpret_cast<const float *>(after.ptr());
-			for (uint32_t i = 0; i < pixels; i++) {
-				const int o = int(i) * 8;
-				for (int k = 0; k < 8; k++) {
+			for (uint64_t i = 0; i < pixels; i++) {
+				const size_t o = size_t(i) * size_t(EMITTER_SAMPLE_FLOATS);
+				for (size_t k = 0; k < size_t(EMITTER_SAMPLE_FLOATS); k++) {
 					if (before_floats[o + k] != after_floats[o + k]) {
 						changed++;
 						break;

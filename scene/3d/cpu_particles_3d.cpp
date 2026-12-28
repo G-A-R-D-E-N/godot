@@ -86,8 +86,9 @@ void CPUParticles3D::set_amount(int p_amount) {
 	}
 
 	particle_data.resize((12 + 4 + 4) * p_amount);
-	RS::get_singleton()->multimesh_set_visible_instances(multimesh, -1);
-	RS::get_singleton()->multimesh_allocate_data(multimesh, p_amount, RSE::MULTIMESH_TRANSFORM_3D, true, true);
+	RenderingServer *rs = RS::get_singleton();
+	rs->multimesh_set_visible_instances(multimesh, -1);
+	rs->multimesh_allocate_data(multimesh, p_amount, RSE::MULTIMESH_TRANSFORM_3D, true, true);
 
 	particle_order.resize(p_amount);
 }
@@ -221,17 +222,21 @@ PackedStringArray CPUParticles3D::get_configuration_warnings() const {
 	bool mesh_found = false;
 	bool anim_material_found = false;
 
-	if (get_mesh().is_valid()) {
+	const Ref<Mesh> cur_mesh = get_mesh();
+	if (cur_mesh.is_valid()) {
 		mesh_found = true;
-		for (int j = 0; j < get_mesh()->get_surface_count(); j++) {
-			anim_material_found = Object::cast_to<ShaderMaterial>(get_mesh()->surface_get_material(j).ptr()) != nullptr;
-			StandardMaterial3D *spat = Object::cast_to<StandardMaterial3D>(get_mesh()->surface_get_material(j).ptr());
+		const int surface_count = cur_mesh->get_surface_count();
+		for (int j = 0; j < surface_count; j++) {
+			const Ref<Material> surf_mat = cur_mesh->surface_get_material(j);
+			anim_material_found = Object::cast_to<ShaderMaterial>(surf_mat.ptr()) != nullptr;
+			const StandardMaterial3D *spat = Object::cast_to<StandardMaterial3D>(surf_mat.ptr());
 			anim_material_found = anim_material_found || (spat && spat->get_billboard_mode() == StandardMaterial3D::BILLBOARD_PARTICLES);
 		}
 	}
 
-	anim_material_found = anim_material_found || Object::cast_to<ShaderMaterial>(get_material_override().ptr()) != nullptr;
-	StandardMaterial3D *spat = Object::cast_to<StandardMaterial3D>(get_material_override().ptr());
+	const Ref<Material> mat_override = get_material_override();
+	anim_material_found = anim_material_found || Object::cast_to<ShaderMaterial>(mat_override.ptr()) != nullptr;
+	const StandardMaterial3D *spat = Object::cast_to<StandardMaterial3D>(mat_override.ptr());
 	anim_material_found = anim_material_found || (spat && spat->get_billboard_mode() == StandardMaterial3D::BILLBOARD_PARTICLES);
 
 	if (!mesh_found) {
@@ -563,8 +568,9 @@ bool CPUParticles3D::get_split_scale() {
 }
 
 AABB CPUParticles3D::capture_aabb() const {
-	RS::get_singleton()->multimesh_set_custom_aabb(multimesh, AABB());
-	return RS::get_singleton()->multimesh_get_aabb(multimesh);
+	RenderingServer *rs = RS::get_singleton();
+	rs->multimesh_set_custom_aabb(multimesh, AABB());
+	return rs->multimesh_get_aabb(multimesh);
 }
 
 void CPUParticles3D::set_use_fixed_seed(bool p_use_fixed_seed) {
@@ -782,7 +788,57 @@ void CPUParticles3D::_particles_process(double p_delta) {
 		velocity_xform = emission_xform.basis;
 	}
 
-	double system_phase = time / lifetime;
+	const double inv_lifetime = 1.0 / lifetime;
+	const double inv_pcount = pcount > 0 ? 1.0 / double(pcount) : 0.0;
+	const double one_minus_explosiveness = 1.0 - explosiveness_ratio;
+	double system_phase = time * inv_lifetime;
+
+	const bool disable_z = particle_flags[PARTICLE_FLAG_DISABLE_Z];
+	const bool align_y = particle_flags[PARTICLE_FLAG_ALIGN_Y_TO_VELOCITY];
+	const bool rotate_y = particle_flags[PARTICLE_FLAG_ROTATE_Y];
+	const real_t dir_angle_2d = disable_z ? Math::atan2(direction.y, direction.x) : 0.0;
+	Vector3 dir_nrm_3d;
+	Vector3 dir_binormal_3d;
+	Vector3 dir_normal_3d;
+	if (!disable_z) {
+		dir_nrm_3d = direction;
+		if (dir_nrm_3d.length_squared() > 0) {
+			dir_nrm_3d.normalize();
+		} else {
+			dir_nrm_3d = Vector3(0, 0, 1);
+		}
+		dir_binormal_3d = Vector3(0.0, 1.0, 0.0).cross(dir_nrm_3d);
+		if (dir_binormal_3d.length_squared() < 0.00000001f) {
+			dir_binormal_3d = Vector3(0.0, 0.0, 1.0);
+		}
+		dir_binormal_3d.normalize();
+		dir_normal_3d = dir_binormal_3d.cross(dir_nrm_3d);
+	}
+	const Vector3 gravity_nrm = gravity.normalized();
+	const real_t ring_radius_clamped = MAX(0.001, emission_ring_radius);
+	const real_t ring_top_radius = emission_shape == EMISSION_SHAPE_RING ? MAX(ring_radius_clamped - Math::tan(Math::deg_to_rad(90.0 - emission_ring_cone_angle)) * emission_ring_height, 0.0) : 0.0;
+	const real_t ring_skew = emission_shape == EMISSION_SHAPE_RING ? MAX(MIN(ring_radius_clamped, ring_top_radius) / MAX(ring_radius_clamped, ring_top_radius), 0.5) : 0.5;
+	const real_t ring_inner_sq = emission_ring_inner_radius * emission_ring_inner_radius;
+	const real_t ring_diff_sq = ring_radius_clamped * ring_radius_clamped - ring_inner_sq;
+	const real_t ring_top_ratio = ring_top_radius / ring_radius_clamped;
+	Vector3 ring_axis;
+	Vector3 ring_ortho_axis;
+	if (emission_shape == EMISSION_SHAPE_RING) {
+		ring_axis = emission_ring_axis == Vector3(0.0, 0.0, 0.0) ? Vector3(0.0, 0.0, 1.0) : emission_ring_axis.normalized();
+		if (ring_axis.abs() == Vector3(1.0, 0.0, 0.0)) {
+			ring_ortho_axis = Vector3(0.0, 1.0, 0.0).cross(ring_axis);
+		} else {
+			ring_ortho_axis = Vector3(1.0, 0.0, 0.0).cross(ring_axis);
+		}
+		ring_ortho_axis.normalize();
+	}
+	const Basis hue_mat1(0.299, 0.587, 0.114, 0.299, 0.587, 0.114, 0.299, 0.587, 0.114);
+	const Basis hue_mat2(0.701, -0.587, -0.114, -0.299, 0.413, -0.114, -0.300, -0.588, 0.886);
+	const Basis hue_mat3(0.168, 0.330, -0.497, -0.328, 0.035, 0.292, 1.250, -1.050, -0.203);
+	Basis hue_mat_zero;
+	for (int j = 0; j < 3; j++) {
+		hue_mat_zero[j] = hue_mat1[j] + hue_mat2[j];
+	}
 
 	bool should_be_active = false;
 	for (int i = 0; i < pcount; i++) {
@@ -797,7 +853,7 @@ void CPUParticles3D::_particles_process(double p_delta) {
 		// The phase is a ratio between 0 (birth) and 1 (end of life) for each particle.
 		// While we use time in tests later on, for randomness we use the phase as done in the
 		// original shader code, and we later multiply by lifetime to get the time.
-		double restart_phase = double(i) / double(pcount);
+		double restart_phase = double(i) * inv_pcount;
 
 		if (randomness_ratio > 0.0) {
 			uint32_t _seed = cycle;
@@ -807,10 +863,10 @@ void CPUParticles3D::_particles_process(double p_delta) {
 			_seed *= uint32_t(pcount);
 			_seed += uint32_t(i);
 			double random = double(idhash(_seed) % uint32_t(65536)) / 65536.0;
-			restart_phase += randomness_ratio * random * 1.0 / double(pcount);
+			restart_phase += randomness_ratio * random * inv_pcount;
 		}
 
-		restart_phase *= (1.0 - explosiveness_ratio);
+		restart_phase *= one_minus_explosiveness;
 		double restart_time = restart_phase * lifetime;
 		bool restart = false;
 
@@ -839,7 +895,7 @@ void CPUParticles3D::_particles_process(double p_delta) {
 			}
 		}
 
-		if (p.time * (1.0 - explosiveness_ratio) > p.lifetime) {
+		if (p.time * one_minus_explosiveness > p.lifetime) {
 			restart = true;
 		}
 
@@ -862,10 +918,7 @@ void CPUParticles3D::_particles_process(double p_delta) {
 				tex_angle = curve_parameters[PARAM_ANGLE]->sample(tv);
 			}
 
-			real_t tex_anim_offset = 1.0;
-			if (curve_parameters[PARAM_ANGLE].is_valid()) {
-				tex_anim_offset = curve_parameters[PARAM_ANGLE]->sample(tv);
-			}
+			real_t tex_anim_offset = tex_angle;
 
 			p.seed = seed + uint32_t(1) + i + cycle * pcount;
 			rng->set_seed(p.seed);
@@ -880,8 +933,8 @@ void CPUParticles3D::_particles_process(double p_delta) {
 				p.start_color_rand = Color(1, 1, 1, 1);
 			}
 
-			if (particle_flags[PARTICLE_FLAG_DISABLE_Z]) {
-				real_t angle1_rad = Math::atan2(direction.y, direction.x) + Math::deg_to_rad((rng->randf() * 2.0 - 1.0) * spread);
+			if (disable_z) {
+				real_t angle1_rad = dir_angle_2d + Math::deg_to_rad((rng->randf() * 2.0 - 1.0) * spread);
 				Vector3 rot = Vector3(Math::cos(angle1_rad), Math::sin(angle1_rad), 0.0);
 				p.velocity = rot * Math::lerp(parameters_min[PARAM_INITIAL_LINEAR_VELOCITY], parameters_max[PARAM_INITIAL_LINEAR_VELOCITY], rng->randf());
 			} else {
@@ -892,21 +945,8 @@ void CPUParticles3D::_particles_process(double p_delta) {
 				Vector3 direction_xz = Vector3(Math::sin(angle1_rad), 0, Math::cos(angle1_rad));
 				Vector3 direction_yz = Vector3(0, Math::sin(angle2_rad), Math::cos(angle2_rad));
 				Vector3 spread_direction = Vector3(direction_xz.x * direction_yz.z, direction_yz.y, direction_xz.z * direction_yz.z);
-				Vector3 direction_nrm = direction;
-				if (direction_nrm.length_squared() > 0) {
-					direction_nrm.normalize();
-				} else {
-					direction_nrm = Vector3(0, 0, 1);
-				}
 				// rotate spread to direction
-				Vector3 binormal = Vector3(0.0, 1.0, 0.0).cross(direction_nrm);
-				if (binormal.length_squared() < 0.00000001f) {
-					// direction is parallel to Y. Choose Z as the binormal.
-					binormal = Vector3(0.0, 0.0, 1.0);
-				}
-				binormal.normalize();
-				Vector3 normal = binormal.cross(direction_nrm);
-				spread_direction = binormal * spread_direction.x + normal * spread_direction.y + direction_nrm * spread_direction.z;
+				spread_direction = dir_binormal_3d * spread_direction.x + dir_normal_3d * spread_direction.y + dir_nrm_3d * spread_direction.z;
 				p.velocity = spread_direction * Math::lerp(parameters_min[PARAM_INITIAL_LINEAR_VELOCITY], parameters_max[PARAM_INITIAL_LINEAR_VELOCITY], rng->randf());
 			}
 
@@ -929,7 +969,7 @@ void CPUParticles3D::_particles_process(double p_delta) {
 					real_t t = Math::TAU * rng->randf();
 					real_t x = rng->randf();
 					real_t radius = emission_sphere_radius * Math::sqrt(1.0 - s * s);
-					p.transform.origin = Vector3(0, 0, 0).lerp(Vector3(radius * Math::cos(t), radius * Math::sin(t), emission_sphere_radius * s), x);
+					p.transform.origin = Vector3(radius * Math::cos(t), radius * Math::sin(t), emission_sphere_radius * s) * x;
 				} break;
 				case EMISSION_SHAPE_SPHERE_SURFACE: {
 					real_t s = 2.0 * rng->randf() - 1.0;
@@ -952,7 +992,7 @@ void CPUParticles3D::_particles_process(double p_delta) {
 					p.transform.origin = emission_points.get(random_idx);
 
 					if (emission_shape == EMISSION_SHAPE_DIRECTED_POINTS && emission_normals.size() == pc) {
-						if (particle_flags[PARTICLE_FLAG_DISABLE_Z]) {
+						if (disable_z) {
 							Vector3 normal = emission_normals.get(random_idx);
 							Vector2 normal_2d(normal.x, normal.y);
 							Transform2D m2;
@@ -980,25 +1020,15 @@ void CPUParticles3D::_particles_process(double p_delta) {
 					}
 				} break;
 				case EMISSION_SHAPE_RING: {
-					real_t radius_clamped = MAX(0.001, emission_ring_radius);
-					real_t top_radius = MAX(radius_clamped - Math::tan(Math::deg_to_rad(90.0 - emission_ring_cone_angle)) * emission_ring_height, 0.0);
 					real_t y_pos = rng->randf();
-					real_t skew = MAX(MIN(radius_clamped, top_radius) / MAX(radius_clamped, top_radius), 0.5);
-					y_pos = radius_clamped < top_radius ? Math::pow(y_pos, skew) : 1.0 - Math::pow(y_pos, skew);
+					y_pos = ring_radius_clamped < ring_top_radius ? Math::pow(y_pos, ring_skew) : 1.0 - Math::pow(y_pos, ring_skew);
 					real_t ring_random_angle = rng->randf() * Math::TAU;
-					real_t ring_random_radius = Math::sqrt(rng->randf() * (radius_clamped * radius_clamped - emission_ring_inner_radius * emission_ring_inner_radius) + emission_ring_inner_radius * emission_ring_inner_radius);
-					ring_random_radius = Math::lerp(ring_random_radius, ring_random_radius * (top_radius / radius_clamped), y_pos);
-					Vector3 axis = emission_ring_axis == Vector3(0.0, 0.0, 0.0) ? Vector3(0.0, 0.0, 1.0) : emission_ring_axis.normalized();
-					Vector3 ortho_axis;
-					if (axis.abs() == Vector3(1.0, 0.0, 0.0)) {
-						ortho_axis = Vector3(0.0, 1.0, 0.0).cross(axis);
-					} else {
-						ortho_axis = Vector3(1.0, 0.0, 0.0).cross(axis);
-					}
-					ortho_axis = ortho_axis.normalized();
-					ortho_axis.rotate(axis, ring_random_angle);
-					ortho_axis = ortho_axis.normalized();
-					p.transform.origin = ortho_axis * ring_random_radius + (y_pos * emission_ring_height - emission_ring_height / 2.0) * axis;
+					real_t ring_random_radius = Math::sqrt(rng->randf() * ring_diff_sq + ring_inner_sq);
+					ring_random_radius = Math::lerp(ring_random_radius, ring_random_radius * ring_top_ratio, y_pos);
+					Vector3 ortho_axis = ring_ortho_axis;
+					ortho_axis.rotate(ring_axis, ring_random_angle);
+					ortho_axis.normalize();
+					p.transform.origin = ortho_axis * ring_random_radius + (y_pos * emission_ring_height - emission_ring_height / 2.0) * ring_axis;
 				} break;
 				case EMISSION_SHAPE_MAX: { // Max value for validity check.
 					break;
@@ -1010,7 +1040,7 @@ void CPUParticles3D::_particles_process(double p_delta) {
 				p.transform = emission_xform * p.transform;
 			}
 
-			if (particle_flags[PARTICLE_FLAG_DISABLE_Z]) {
+			if (disable_z) {
 				p.velocity.z = 0.0;
 				p.transform.origin.z = 0.0;
 			}
@@ -1024,7 +1054,7 @@ void CPUParticles3D::_particles_process(double p_delta) {
 			uint32_t alt_seed = p.seed;
 
 			p.time += local_delta;
-			p.custom[1] = p.time / lifetime;
+			p.custom[1] = p.time * inv_lifetime;
 			tv = p.time / p.lifetime;
 
 			real_t tex_linear_velocity = 1.0;
@@ -1033,7 +1063,7 @@ void CPUParticles3D::_particles_process(double p_delta) {
 			}
 
 			real_t tex_orbit_velocity = 1.0;
-			if (particle_flags[PARTICLE_FLAG_DISABLE_Z]) {
+			if (disable_z) {
 				if (curve_parameters[PARAM_ORBIT_VELOCITY].is_valid()) {
 					tex_orbit_velocity = curve_parameters[PARAM_ORBIT_VELOCITY]->sample(tv);
 				}
@@ -1080,28 +1110,50 @@ void CPUParticles3D::_particles_process(double p_delta) {
 
 			Vector3 force = gravity;
 			Vector3 position = p.transform.origin;
-			if (particle_flags[PARTICLE_FLAG_DISABLE_Z]) {
+			if (disable_z) {
 				position.z = 0.0;
 			}
 			//apply linear acceleration
-			force += p.velocity.length() > 0.0f ? p.velocity.normalized() * tex_linear_accel * Math::lerp(parameters_min[PARAM_LINEAR_ACCEL], parameters_max[PARAM_LINEAR_ACCEL], rand_from_seed(alt_seed)) : Vector3();
+			const real_t vel_len_sq = p.velocity.length_squared();
+			if (vel_len_sq > 0.0f) {
+				const Vector3 vel_nrm = Math::is_finite(vel_len_sq) ? (p.velocity / Math::sqrt(vel_len_sq)) : Vector3();
+				force += vel_nrm * tex_linear_accel * Math::lerp(parameters_min[PARAM_LINEAR_ACCEL], parameters_max[PARAM_LINEAR_ACCEL], rand_from_seed(alt_seed));
+			}
 			//apply radial acceleration
 			Vector3 org = emission_xform.origin;
 			Vector3 diff = position - org;
-			force += diff.length() > 0.0f ? diff.normalized() * (tex_radial_accel)*Math::lerp(parameters_min[PARAM_RADIAL_ACCEL], parameters_max[PARAM_RADIAL_ACCEL], rand_from_seed(alt_seed)) : Vector3();
-			if (particle_flags[PARTICLE_FLAG_DISABLE_Z]) {
+			const real_t diff_len_sq = diff.length_squared();
+			Vector3 diff_nrm;
+			if (diff_len_sq > 0.0f) {
+				if (Math::is_finite(diff_len_sq)) {
+					diff_nrm = diff / Math::sqrt(diff_len_sq);
+				}
+				force += diff_nrm * (tex_radial_accel)*Math::lerp(parameters_min[PARAM_RADIAL_ACCEL], parameters_max[PARAM_RADIAL_ACCEL], rand_from_seed(alt_seed));
+			}
+			if (disable_z) {
 				Vector2 yx = Vector2(diff.y, diff.x);
-				Vector2 yx2 = (yx * Vector2(-1.0, 1.0)).normalized();
-				force += yx.length() > 0.0f ? Vector3(yx2.x, yx2.y, 0.0f) * (tex_tangential_accel * Math::lerp(parameters_min[PARAM_TANGENTIAL_ACCEL], parameters_max[PARAM_TANGENTIAL_ACCEL], rand_from_seed(alt_seed))) : Vector3();
+				const real_t yx_len_sq = yx.length_squared();
+				if (yx_len_sq > 0.0f) {
+					Vector3 tang_dir;
+					if (Math::is_finite(yx_len_sq)) {
+						const real_t inv_yx_len = 1.0f / Math::sqrt(yx_len_sq);
+						tang_dir = Vector3(-yx.x * inv_yx_len, yx.y * inv_yx_len, 0.0f);
+					}
+					force += tang_dir * (tex_tangential_accel * Math::lerp(parameters_min[PARAM_TANGENTIAL_ACCEL], parameters_max[PARAM_TANGENTIAL_ACCEL], rand_from_seed(alt_seed)));
+				}
 
 			} else {
-				Vector3 crossDiff = diff.normalized().cross(gravity.normalized());
-				force += crossDiff.length() > 0.0f ? crossDiff.normalized() * (tex_tangential_accel * Math::lerp(parameters_min[PARAM_TANGENTIAL_ACCEL], parameters_max[PARAM_TANGENTIAL_ACCEL], rand_from_seed(alt_seed))) : Vector3();
+				Vector3 crossDiff = diff_nrm.cross(gravity_nrm);
+				const real_t cross_len_sq = crossDiff.length_squared();
+				if (cross_len_sq > 0.0f) {
+					const Vector3 cross_nrm = Math::is_finite(cross_len_sq) ? (crossDiff / Math::sqrt(cross_len_sq)) : Vector3();
+					force += cross_nrm * (tex_tangential_accel * Math::lerp(parameters_min[PARAM_TANGENTIAL_ACCEL], parameters_max[PARAM_TANGENTIAL_ACCEL], rand_from_seed(alt_seed)));
+				}
 			}
 			//apply attractor forces
 			p.velocity += force * local_delta;
 			//orbit velocity
-			if (particle_flags[PARTICLE_FLAG_DISABLE_Z]) {
+			if (disable_z) {
 				real_t orbit_amount = tex_orbit_velocity * Math::lerp(parameters_min[PARAM_ORBIT_VELOCITY], parameters_max[PARAM_ORBIT_VELOCITY], rand_from_seed(alt_seed));
 				if (orbit_amount != 0.0) {
 					real_t ang = orbit_amount * local_delta * Math::TAU;
@@ -1118,13 +1170,13 @@ void CPUParticles3D::_particles_process(double p_delta) {
 			}
 
 			if (parameters_max[PARAM_DAMPING] + tex_damping > 0.0) {
-				real_t v = p.velocity.length();
+				const real_t orig_v = p.velocity.length();
 				real_t damp = tex_damping * Math::lerp(parameters_min[PARAM_DAMPING], parameters_max[PARAM_DAMPING], rand_from_seed(alt_seed));
-				v -= damp * local_delta;
-				if (v < 0.0) {
+				real_t v = orig_v - damp * local_delta;
+				if (v <= 0.0 || orig_v == 0.0) {
 					p.velocity = Vector3();
 				} else {
-					p.velocity = p.velocity.normalized() * v;
+					p.velocity *= (v / orig_v);
 				}
 			}
 			real_t base_angle = (tex_angle)*Math::lerp(parameters_min[PARAM_ANGLE], parameters_max[PARAM_ANGLE], p.angle_rand);
@@ -1139,18 +1191,12 @@ void CPUParticles3D::_particles_process(double p_delta) {
 		if (split_scale) {
 			if (scale_curve_x.is_valid()) {
 				tex_scale.x = scale_curve_x->sample(tv);
-			} else {
-				tex_scale.x = 1.0;
 			}
 			if (scale_curve_y.is_valid()) {
 				tex_scale.y = scale_curve_y->sample(tv);
-			} else {
-				tex_scale.y = 1.0;
 			}
 			if (scale_curve_z.is_valid()) {
 				tex_scale.z = scale_curve_z->sample(tv);
-			} else {
-				tex_scale.z = 1.0;
 			}
 		} else {
 			if (curve_parameters[PARAM_SCALE].is_valid()) {
@@ -1167,17 +1213,14 @@ void CPUParticles3D::_particles_process(double p_delta) {
 		}
 
 		real_t hue_rot_angle = (tex_hue_variation)*Math::TAU * Math::lerp(parameters_min[PARAM_HUE_VARIATION], parameters_max[PARAM_HUE_VARIATION], p.hue_rot_rand);
-		real_t hue_rot_c = Math::cos(hue_rot_angle);
-		real_t hue_rot_s = Math::sin(hue_rot_angle);
-
 		Basis hue_rot_mat;
-		{
-			Basis mat1(0.299, 0.587, 0.114, 0.299, 0.587, 0.114, 0.299, 0.587, 0.114);
-			Basis mat2(0.701, -0.587, -0.114, -0.299, 0.413, -0.114, -0.300, -0.588, 0.886);
-			Basis mat3(0.168, 0.330, -0.497, -0.328, 0.035, 0.292, 1.250, -1.050, -0.203);
-
+		if (hue_rot_angle == 0.0) {
+			hue_rot_mat = hue_mat_zero;
+		} else {
+			real_t hue_rot_c = Math::cos(hue_rot_angle);
+			real_t hue_rot_s = Math::sin(hue_rot_angle);
 			for (int j = 0; j < 3; j++) {
-				hue_rot_mat[j] = mat1[j] + mat2[j] * hue_rot_c + mat3[j] * hue_rot_s;
+				hue_rot_mat[j] = hue_mat1[j] + hue_mat2[j] * hue_rot_c + hue_mat3[j] * hue_rot_s;
 			}
 		}
 
@@ -1194,10 +1237,11 @@ void CPUParticles3D::_particles_process(double p_delta) {
 
 		p.color *= p.base_color * p.start_color_rand;
 
-		if (particle_flags[PARTICLE_FLAG_DISABLE_Z]) {
-			if (particle_flags[PARTICLE_FLAG_ALIGN_Y_TO_VELOCITY]) {
-				if (p.velocity.length() > 0.0f) {
-					p.transform.basis.set_column(1, p.velocity.normalized());
+		if (disable_z) {
+			if (align_y) {
+				const real_t vel_len_sq = p.velocity.length_squared();
+				if (vel_len_sq > 0.0f) {
+					p.transform.basis.set_column(1, Math::is_finite(vel_len_sq) ? (p.velocity / Math::sqrt(vel_len_sq)) : Vector3());
 				} else {
 					p.transform.basis.set_column(1, p.transform.basis.get_column(1));
 				}
@@ -1205,16 +1249,19 @@ void CPUParticles3D::_particles_process(double p_delta) {
 				p.transform.basis.set_column(2, Vector3(0, 0, 1));
 
 			} else {
-				p.transform.basis.set_column(0, Vector3(Math::cos(p.custom[0]), -Math::sin(p.custom[0]), 0.0));
-				p.transform.basis.set_column(1, Vector3(Math::sin(p.custom[0]), Math::cos(p.custom[0]), 0.0));
+				const real_t angle_cos = Math::cos(p.custom[0]);
+				const real_t angle_sin = Math::sin(p.custom[0]);
+				p.transform.basis.set_column(0, Vector3(angle_cos, -angle_sin, 0.0));
+				p.transform.basis.set_column(1, Vector3(angle_sin, angle_cos, 0.0));
 				p.transform.basis.set_column(2, Vector3(0, 0, 1));
 			}
 
 		} else {
 			//orient particle Y towards velocity
-			if (particle_flags[PARTICLE_FLAG_ALIGN_Y_TO_VELOCITY]) {
-				if (p.velocity.length() > 0.0f) {
-					p.transform.basis.set_column(1, p.velocity.normalized());
+			if (align_y) {
+				const real_t vel_len_sq = p.velocity.length_squared();
+				if (vel_len_sq > 0.0f) {
+					p.transform.basis.set_column(1, Math::is_finite(vel_len_sq) ? (p.velocity / Math::sqrt(vel_len_sq)) : Vector3());
 				} else {
 					p.transform.basis.set_column(1, p.transform.basis.get_column(1).normalized());
 				}
@@ -1230,7 +1277,7 @@ void CPUParticles3D::_particles_process(double p_delta) {
 			}
 
 			//turn particle by rotation in Y
-			if (particle_flags[PARTICLE_FLAG_ROTATE_Y]) {
+			if (rotate_y) {
 				Basis rot_y(Vector3(0, 1, 0), p.custom[0]);
 				p.transform.basis = rot_y;
 			}
@@ -1252,7 +1299,7 @@ void CPUParticles3D::_particles_process(double p_delta) {
 
 		p.transform.basis.scale(base_scale);
 
-		if (particle_flags[PARTICLE_FLAG_DISABLE_Z]) {
+		if (disable_z) {
 			p.velocity.z = 0.0;
 			p.transform.origin.z = 0.0;
 		}
@@ -1315,13 +1362,8 @@ void CPUParticles3D::_update_particle_data_buffer() {
 	for (int i = 0; i < pc; i++) {
 		int idx = order ? order[i] : i;
 
-		Transform3D t = r[idx].transform;
-
-		if (!local_coords) {
-			t = inv_emission_transform * t;
-		}
-
 		if (r[idx].active) {
+			Transform3D t = local_coords ? r[idx].transform : inv_emission_transform * r[idx].transform;
 			ptr[0] = t.basis.rows[0][0];
 			ptr[1] = t.basis.rows[0][1];
 			ptr[2] = t.basis.rows[0][2];
@@ -1365,16 +1407,18 @@ void CPUParticles3D::_set_redraw(bool p_redraw) {
 	{
 		MutexLock lock(update_mutex);
 
+		RenderingServer *rs = RS::get_singleton();
+		const Callable cb = callable_mp(this, &CPUParticles3D::_update_render_thread);
 		if (redraw) {
-			RS::get_singleton()->connect("frame_pre_draw", callable_mp(this, &CPUParticles3D::_update_render_thread));
-			RS::get_singleton()->instance_geometry_set_flag(get_instance(), RSE::INSTANCE_FLAG_DRAW_NEXT_FRAME_IF_VISIBLE, true);
-			RS::get_singleton()->multimesh_set_visible_instances(multimesh, -1);
+			rs->connect(SNAME("frame_pre_draw"), cb);
+			rs->instance_geometry_set_flag(get_instance(), RSE::INSTANCE_FLAG_DRAW_NEXT_FRAME_IF_VISIBLE, true);
+			rs->multimesh_set_visible_instances(multimesh, -1);
 		} else {
-			if (RS::get_singleton()->is_connected("frame_pre_draw", callable_mp(this, &CPUParticles3D::_update_render_thread))) {
-				RS::get_singleton()->disconnect("frame_pre_draw", callable_mp(this, &CPUParticles3D::_update_render_thread));
+			if (rs->is_connected(SNAME("frame_pre_draw"), cb)) {
+				rs->disconnect(SNAME("frame_pre_draw"), cb);
 			}
-			RS::get_singleton()->instance_geometry_set_flag(get_instance(), RSE::INSTANCE_FLAG_DRAW_NEXT_FRAME_IF_VISIBLE, false);
-			RS::get_singleton()->multimesh_set_visible_instances(multimesh, 0);
+			rs->instance_geometry_set_flag(get_instance(), RSE::INSTANCE_FLAG_DRAW_NEXT_FRAME_IF_VISIBLE, false);
+			rs->multimesh_set_visible_instances(multimesh, 0);
 		}
 	}
 }
@@ -1429,9 +1473,8 @@ void CPUParticles3D::_notification(int p_what) {
 				float *ptr = w;
 
 				for (int i = 0; i < pc; i++) {
-					Transform3D t = inv_emission_transform * r[i].transform;
-
 					if (r[i].active) {
+						Transform3D t = inv_emission_transform * r[i].transform;
 						ptr[0] = t.basis.rows[0][0];
 						ptr[1] = t.basis.rows[0][1];
 						ptr[2] = t.basis.rows[0][2];

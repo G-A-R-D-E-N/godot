@@ -508,38 +508,41 @@ Fog::FogShaderData::~FogShaderData() {
 // Volumetric Fog
 
 bool Fog::VolumetricFog::sync_gi_dependent_sets_validity(bool p_ensure_freed) {
-	bool null = gi_dependent_sets.process_uniform_set_density.is_null();
-	bool valid = !null && RD::get_singleton()->uniform_set_is_valid(gi_dependent_sets.process_uniform_set_density);
+	RD *rd = RD::get_singleton();
+	const bool density_valid = gi_dependent_sets.process_uniform_set_density.is_valid() && rd->uniform_set_is_valid(gi_dependent_sets.process_uniform_set_density);
+	const bool density2_valid = gi_dependent_sets.process_uniform_set_density2.is_valid() && rd->uniform_set_is_valid(gi_dependent_sets.process_uniform_set_density2);
+	const bool process_valid = gi_dependent_sets.process_uniform_set.is_valid() && rd->uniform_set_is_valid(gi_dependent_sets.process_uniform_set);
+	const bool process2_valid = gi_dependent_sets.process_uniform_set2.is_valid() && rd->uniform_set_is_valid(gi_dependent_sets.process_uniform_set2);
 
-#ifdef DEV_ENABLED
-	// It's all-or-nothing, or something else has changed that requires dev attention.
-	DEV_ASSERT(null == gi_dependent_sets.process_uniform_set.is_null());
-	DEV_ASSERT(null == gi_dependent_sets.process_uniform_set2.is_null());
-	DEV_ASSERT(valid == RD::get_singleton()->uniform_set_is_valid(gi_dependent_sets.process_uniform_set));
-	DEV_ASSERT(valid == RD::get_singleton()->uniform_set_is_valid(gi_dependent_sets.process_uniform_set2));
-#endif
-
-	if (valid) {
-		if (p_ensure_freed) {
-			RD::get_singleton()->free_rid(gi_dependent_sets.process_uniform_set_density);
-			RD::get_singleton()->free_rid(gi_dependent_sets.process_uniform_set_density2);
-			RD::get_singleton()->free_rid(gi_dependent_sets.process_uniform_set);
-			RD::get_singleton()->free_rid(gi_dependent_sets.process_uniform_set2);
-			valid = false;
-		}
+	const bool all_valid = density_valid && density2_valid && process_valid && process2_valid;
+	if (all_valid && !p_ensure_freed) {
+		return true;
 	}
 
-	if (!valid && !null) {
-		gi_dependent_sets = {};
+	if (density_valid) {
+		rd->free_rid(gi_dependent_sets.process_uniform_set_density);
+	}
+	if (density2_valid) {
+		rd->free_rid(gi_dependent_sets.process_uniform_set_density2);
+	}
+	if (process_valid) {
+		rd->free_rid(gi_dependent_sets.process_uniform_set);
+	}
+	if (process2_valid) {
+		rd->free_rid(gi_dependent_sets.process_uniform_set2);
 	}
 
-	return valid;
+	gi_dependent_sets = {};
+	sky_radiance_rid = RID();
+	return false;
 }
 
 void Fog::VolumetricFog::init(const Vector3i &fog_size, RID p_sky_shader, bool p_exact_color) {
 	width = fog_size.x;
 	height = fog_size.y;
 	depth = fog_size.z;
+	sky_radiance_rid = RID();
+	reset_history = true;
 	atomic_type = RD::get_singleton()->has_feature(RD::SUPPORTS_IMAGE_ATOMIC_32_BIT) ? RD::UNIFORM_TYPE_IMAGE : RD::UNIFORM_TYPE_STORAGE_BUFFER;
 	exact_color_requested = p_exact_color;
 	const bool exact_color_active = p_exact_color && atomic_type == RD::UNIFORM_TYPE_IMAGE && uint64_t(fog_size.z) * FogPrecision::LIGHT_WORDS <= RD::get_singleton()->limit_get(RD::LIMIT_MAX_TEXTURE_SIZE_3D);
@@ -698,10 +701,25 @@ void Fog::volumetric_fog_update(const VolumetricFogSettings &p_settings, const P
 		return;
 	}
 
-	const bool reset_history = p_settings.reset_history || fog->reset_history;
 	RendererEnvironmentStorage *env_storage = RendererEnvironmentStorage::get_singleton();
 	const bool use_temporal_reprojection = env_storage->environment_get_volumetric_fog_temporal_reprojection(p_settings.env);
 	const float detail_spread = env_storage->environment_get_volumetric_fog_detail_spread(p_settings.env);
+
+	const RID default_radiance_texture = texture_storage->texture_rd_get_default(p_settings.is_using_radiance_octmap_array ? RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_BLACK : RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
+	const RID sky_env_rid = env_storage->environment_get_sky(p_settings.env);
+	const RID sky_texture = (p_settings.sky != nullptr && sky_env_rid.is_valid()) ? p_settings.sky->sky_get_radiance_texture_rd(sky_env_rid) : RID();
+	const RID effective_sky_radiance_rid = sky_texture.is_valid() ? sky_texture : default_radiance_texture;
+
+	const bool sky_changed = fog->sky_radiance_rid != effective_sky_radiance_rid;
+	bool gi_dependent_sets_valid = fog->sync_gi_dependent_sets_validity(sky_changed);
+	if (sky_changed || !gi_dependent_sets_valid) {
+		fog->reset_history = true;
+	}
+
+	const bool reset_history = p_settings.reset_history || fog->reset_history || !use_temporal_reprojection || fog->length != fog_end || fog->spread != detail_spread;
+	if (reset_history) {
+		fog->reset_history = true;
+	}
 	const float temporal_blend = reset_history ? 0.0f : env_storage->environment_get_volumetric_fog_temporal_reprojection_amount(p_settings.env);
 	const uint32_t temporal_frame = RSG::rasterizer->get_frame_number() % VolumetricFog::MAX_TEMPORAL_FRAMES;
 	const Transform3D to_prev_cam_view = p_prev_cam_inv_transform * p_cam_transform;
@@ -924,7 +942,6 @@ void Fog::volumetric_fog_update(const VolumetricFogSettings &p_settings, const P
 		RD::get_singleton()->compute_list_end();
 	}
 
-	bool gi_dependent_sets_valid = fog->sync_gi_dependent_sets_validity();
 	if (!fog->copy_uniform_set.is_null() && !RD::get_singleton()->uniform_set_is_valid(fog->copy_uniform_set)) {
 		fog->copy_uniform_set = RID();
 	}
@@ -1115,9 +1132,7 @@ void Fog::volumetric_fog_update(const VolumetricFogSettings &p_settings, const P
 			RD::Uniform u;
 			u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
 			u.binding = 20;
-			RID radiance_texture = texture_storage->texture_rd_get_default(p_settings.is_using_radiance_octmap_array ? RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_BLACK : RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
-			RID sky_texture = RendererEnvironmentStorage::get_singleton()->environment_get_sky(p_settings.env).is_valid() ? p_settings.sky->sky_get_radiance_texture_rd(RendererEnvironmentStorage::get_singleton()->environment_get_sky(p_settings.env)) : RID();
-			u.append_id(sky_texture.is_valid() ? sky_texture : radiance_texture);
+			u.append_id(effective_sky_radiance_rid);
 			uniforms.push_back(u);
 		}
 
@@ -1161,6 +1176,8 @@ void Fog::volumetric_fog_update(const VolumetricFogSettings &p_settings, const P
 
 			uniforms.write[8].set_id(0, aux9);
 			fog->gi_dependent_sets.process_uniform_set_density2 = RD::get_singleton()->uniform_set_create(uniforms, volumetric_fog.process_shader.version_get_shader(volumetric_fog.process_shader_version, _get_fog_process_variant(VolumetricFogShader::VOLUMETRIC_FOG_PROCESS_SHADER_DENSITY)), 0);
+
+			fog->sky_radiance_rid = effective_sky_radiance_rid;
 		}
 	}
 
@@ -1288,10 +1305,13 @@ void Fog::volumetric_fog_update(const VolumetricFogSettings &p_settings, const P
 	params.debug_history_clamp = p_settings.debug_history_clamp && fog->history_clamp_map.is_valid();
 
 	RID sky_rid = env_storage->environment_get_sky(p_settings.env);
-	if (sky_rid.is_valid()) {
+	if (p_settings.sky != nullptr && sky_rid.is_valid()) {
 		float uv_border_size = p_settings.sky->sky_get_uv_border_size(sky_rid);
 		params.sky_border_size[0] = uv_border_size;
 		params.sky_border_size[1] = 1.0f - uv_border_size * 2.0f;
+	} else {
+		params.sky_border_size[0] = 0.0f;
+		params.sky_border_size[1] = 1.0f;
 	}
 
 	{
@@ -1369,13 +1389,15 @@ void Fog::volumetric_fog_update(const VolumetricFogSettings &p_settings, const P
 	}
 
 	// Copy fog to history buffer
-	if (RendererEnvironmentStorage::get_singleton()->environment_get_volumetric_fog_temporal_reprojection(p_settings.env)) {
+	if (use_temporal_reprojection) {
 		compute_list = RD::get_singleton()->compute_list_begin();
 		RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, volumetric_fog.process_pipelines[VolumetricFogShader::VOLUMETRIC_FOG_PROCESS_SHADER_COPY].get_rid());
 		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, fog->copy_uniform_set, 0);
 		RD::get_singleton()->compute_list_dispatch_threads(compute_list, fog->width, fog->height, fog->depth);
 		RD::get_singleton()->compute_list_end();
 		fog->reset_history = false;
+	} else {
+		fog->reset_history = true;
 	}
 	RD::get_singleton()->draw_command_end_label();
 

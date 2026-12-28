@@ -60,11 +60,13 @@ void GodotStep3D::_populate_island(GodotBody3D *p_body, LocalVector<GodotBody3D 
 		all_constraints.push_back(constraint);
 
 		// Find connected rigid bodies.
-		for (int i = 0; i < constraint->get_body_count(); i++) {
+		const int body_count = constraint->get_body_count();
+		GodotBody3D *const *bodies = constraint->get_body_ptr();
+		for (int i = 0; i < body_count; i++) {
 			if (i == E.value) {
 				continue;
 			}
-			GodotBody3D *other_body = constraint->get_body_ptr()[i];
+			GodotBody3D *other_body = bodies[i];
 			if (other_body->get_island_step() == _step) {
 				continue; // Already processed.
 			}
@@ -75,7 +77,8 @@ void GodotStep3D::_populate_island(GodotBody3D *p_body, LocalVector<GodotBody3D 
 		}
 
 		// Find connected soft bodies.
-		for (int i = 0; i < constraint->get_soft_body_count(); i++) {
+		const int soft_body_count = constraint->get_soft_body_count();
+		for (int i = 0; i < soft_body_count; i++) {
 			GodotSoftBody3D *soft_body = constraint->get_soft_body_ptr(i);
 			if (soft_body->get_island_step() == _step) {
 				continue; // Already processed.
@@ -99,8 +102,10 @@ void GodotStep3D::_populate_island_soft_body(GodotSoftBody3D *p_soft_body, Local
 		all_constraints.push_back(constraint);
 
 		// Find connected rigid bodies.
-		for (int i = 0; i < constraint->get_body_count(); i++) {
-			GodotBody3D *body = constraint->get_body_ptr()[i];
+		const int body_count = constraint->get_body_count();
+		GodotBody3D *const *bodies = constraint->get_body_ptr();
+		for (int i = 0; i < body_count; i++) {
+			GodotBody3D *body = bodies[i];
 			if (body->get_island_step() == _step) {
 				continue; // Already processed.
 			}
@@ -119,12 +124,13 @@ void GodotStep3D::_setup_constraint(uint32_t p_constraint_index, void *p_userdat
 
 void GodotStep3D::_pre_solve_island(LocalVector<GodotConstraint3D *> &p_constraint_island) const {
 	uint32_t constraint_count = p_constraint_island.size();
+	GodotConstraint3D **constraints = p_constraint_island.ptr();
 	uint32_t valid_constraint_count = 0;
 	for (uint32_t constraint_index = 0; constraint_index < constraint_count; ++constraint_index) {
-		GodotConstraint3D *constraint = p_constraint_island[constraint_index];
-		if (p_constraint_island[constraint_index]->pre_solve(delta)) {
+		GodotConstraint3D *constraint = constraints[constraint_index];
+		if (constraint->pre_solve(delta)) {
 			// Keep this constraint for solving.
-			p_constraint_island[valid_constraint_count++] = constraint;
+			constraints[valid_constraint_count++] = constraint;
 		}
 	}
 	p_constraint_island.resize(valid_constraint_count);
@@ -132,15 +138,18 @@ void GodotStep3D::_pre_solve_island(LocalVector<GodotConstraint3D *> &p_constrai
 
 void GodotStep3D::_solve_island(uint32_t p_island_index, void *p_userdata) {
 	LocalVector<GodotConstraint3D *> &constraint_island = constraint_islands[p_island_index];
+	GodotConstraint3D **constraints = constraint_island.ptr();
 
 	int current_priority = 1;
+	const int iters = iterations;
+	const real_t d = delta;
 
 	uint32_t constraint_count = constraint_island.size();
 	while (constraint_count > 0) {
-		for (int i = 0; i < iterations; i++) {
+		for (int i = 0; i < iters; i++) {
 			// Go through all iterations.
 			for (uint32_t constraint_index = 0; constraint_index < constraint_count; ++constraint_index) {
-				constraint_island[constraint_index]->solve(delta);
+				constraints[constraint_index]->solve(d);
 			}
 		}
 
@@ -148,10 +157,10 @@ void GodotStep3D::_solve_island(uint32_t p_island_index, void *p_userdata) {
 		uint32_t priority_constraint_count = 0;
 		++current_priority;
 		for (uint32_t constraint_index = 0; constraint_index < constraint_count; ++constraint_index) {
-			GodotConstraint3D *constraint = constraint_island[constraint_index];
+			GodotConstraint3D *constraint = constraints[constraint_index];
 			if (constraint->get_priority() >= current_priority) {
 				// Keep this constraint for the next iteration.
-				constraint_island[priority_constraint_count++] = constraint;
+				constraints[priority_constraint_count++] = constraint;
 			}
 		}
 		constraint_count = priority_constraint_count;
@@ -162,8 +171,9 @@ void GodotStep3D::_check_suspend(const LocalVector<GodotBody3D *> &p_body_island
 	bool can_sleep = true;
 
 	uint32_t body_count = p_body_island.size();
+	GodotBody3D *const *bodies = p_body_island.ptr();
 	for (uint32_t body_index = 0; body_index < body_count; ++body_index) {
-		GodotBody3D *body = p_body_island[body_index];
+		GodotBody3D *body = bodies[body_index];
 
 		if (!body->sleep_test(delta)) {
 			can_sleep = false;
@@ -172,7 +182,7 @@ void GodotStep3D::_check_suspend(const LocalVector<GodotBody3D *> &p_body_island
 
 	// Put all to sleep or wake up everyone.
 	for (uint32_t body_index = 0; body_index < body_count; ++body_index) {
-		GodotBody3D *body = p_body_island[body_index];
+		GodotBody3D *body = bodies[body_index];
 
 		bool active = body->is_active();
 
@@ -198,7 +208,8 @@ void GodotStep3D::step(GodotSpace3D *p_space, real_t p_delta) {
 
 	/* INTEGRATE FORCES */
 
-	uint64_t profile_begtime = OS::get_singleton()->get_ticks_usec();
+	OS *os = OS::get_singleton();
+	uint64_t profile_begtime = os->get_ticks_usec();
 	uint64_t profile_endtime = 0;
 
 	int active_count = 0;
@@ -225,7 +236,7 @@ void GodotStep3D::step(GodotSpace3D *p_space, real_t p_delta) {
 	p_space->update();
 
 	{ //profile
-		profile_endtime = OS::get_singleton()->get_ticks_usec();
+		profile_endtime = os->get_ticks_usec();
 		p_space->set_elapsed_time(GodotSpace3D::ELAPSED_TIME_INTEGRATE_FORCES, profile_endtime - profile_begtime);
 		profile_begtime = profile_endtime;
 	}
@@ -336,19 +347,22 @@ void GodotStep3D::step(GodotSpace3D *p_space, real_t p_delta) {
 	p_space->set_island_count((int)island_count);
 
 	{ //profile
-		profile_endtime = OS::get_singleton()->get_ticks_usec();
+		profile_endtime = os->get_ticks_usec();
 		p_space->set_elapsed_time(GodotSpace3D::ELAPSED_TIME_GENERATE_ISLANDS, profile_endtime - profile_begtime);
 		profile_begtime = profile_endtime;
 	}
 
 	/* SETUP CONSTRAINTS / PROCESS COLLISIONS */
 
+	WorkerThreadPool *wtp = WorkerThreadPool::get_singleton();
 	uint32_t total_constraint_count = all_constraints.size();
-	WorkerThreadPool::GroupID group_task = WorkerThreadPool::get_singleton()->add_template_group_task(this, &GodotStep3D::_setup_constraint, nullptr, total_constraint_count, -1, true, SNAME("Physics3DConstraintSetup"));
-	WorkerThreadPool::get_singleton()->wait_for_group_task_completion(group_task);
+	if (total_constraint_count > 0) {
+		WorkerThreadPool::GroupID group_task = wtp->add_template_group_task(this, &GodotStep3D::_setup_constraint, nullptr, total_constraint_count, -1, true, SNAME("Physics3DConstraintSetup"));
+		wtp->wait_for_group_task_completion(group_task);
+	}
 
 	{ //profile
-		profile_endtime = OS::get_singleton()->get_ticks_usec();
+		profile_endtime = os->get_ticks_usec();
 		p_space->set_elapsed_time(GodotSpace3D::ELAPSED_TIME_SETUP_CONSTRAINTS, profile_endtime - profile_begtime);
 		profile_begtime = profile_endtime;
 	}
@@ -364,11 +378,13 @@ void GodotStep3D::step(GodotSpace3D *p_space, real_t p_delta) {
 
 	// WARNING: `_solve_island` modifies the constraint islands for optimization purpose,
 	// their content is not reliable after these calls and shouldn't be used anymore.
-	group_task = WorkerThreadPool::get_singleton()->add_template_group_task(this, &GodotStep3D::_solve_island, nullptr, island_count, -1, true, SNAME("Physics3DConstraintSolveIslands"));
-	WorkerThreadPool::get_singleton()->wait_for_group_task_completion(group_task);
+	if (island_count > 0) {
+		WorkerThreadPool::GroupID group_task = wtp->add_template_group_task(this, &GodotStep3D::_solve_island, nullptr, island_count, -1, true, SNAME("Physics3DConstraintSolveIslands"));
+		wtp->wait_for_group_task_completion(group_task);
+	}
 
 	{ //profile
-		profile_endtime = OS::get_singleton()->get_ticks_usec();
+		profile_endtime = os->get_ticks_usec();
 		p_space->set_elapsed_time(GodotSpace3D::ELAPSED_TIME_SOLVE_CONSTRAINTS, profile_endtime - profile_begtime);
 		profile_begtime = profile_endtime;
 	}
@@ -397,7 +413,7 @@ void GodotStep3D::step(GodotSpace3D *p_space, real_t p_delta) {
 	}
 
 	{ //profile
-		profile_endtime = OS::get_singleton()->get_ticks_usec();
+		profile_endtime = os->get_ticks_usec();
 		p_space->set_elapsed_time(GodotSpace3D::ELAPSED_TIME_INTEGRATE_VELOCITIES, profile_endtime - profile_begtime);
 		profile_begtime = profile_endtime;
 	}

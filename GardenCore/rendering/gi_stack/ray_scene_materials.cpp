@@ -371,6 +371,18 @@ void RayScene::_alpha_entry(RID p_material, Material &r_material, float p_alpha_
 		key.far_affine[0] = mat_alpha;
 	} else {
 		texture_value = material_storage->material_get_declared_param(p_material, SNAME("texture_albedo"));
+		if (material_storage->material_get_declared_param(p_material, SNAME("uv1_blend_sharpness")).get_type() == Variant::NIL) {
+			const Variant scale_value = material_storage->material_get_declared_param(p_material, SNAME("uv1_scale"));
+			if (scale_value.get_type() == Variant::VECTOR3) {
+				const Vector3 s = scale_value;
+				scale = Vector2(s.x, s.y);
+			}
+			const Variant offset_value = material_storage->material_get_declared_param(p_material, SNAME("uv1_offset"));
+			if (offset_value.get_type() == Variant::VECTOR3) {
+				const Vector3 o = offset_value;
+				offset = Vector2(o.x, o.y);
+			}
+		}
 		Color albedo;
 		if (!_param_color(material_storage->material_get_declared_param(p_material, SNAME("albedo")), albedo) || albedo.a <= 0.0f) {
 			alpha_counts.solid_degenerate++;
@@ -479,7 +491,9 @@ void RayScene::_sync_material_cache_globals(uint64_t p_frame) {
 
 RayScene::CachedMaterial *RayScene::_resolve_cached_material(RID p_material, RID p_mesh, uint32_t p_surface, uint64_t p_frame) {
 	CachedMaterial *cached = material_cache.getptr(p_material);
-	if (cached && cached->last_used_frame == p_frame && cached->validated_global_serial == current_material_event_serial) {
+	const uint64_t obs = alpha_store.get_observation_revision();
+	if (cached && cached->last_alpha_observation == obs && cached->validated_global_serial == current_material_event_serial) {
+		cached->last_used_frame = p_frame;
 		return cached;
 	}
 	uint64_t serial = 0;
@@ -499,35 +513,38 @@ RayScene::CachedMaterial *RayScene::_resolve_cached_material(RID p_material, RID
 	}
 	if (cache_hit) {
 		cached->last_used_frame = p_frame;
-		for (uint32_t k = 0; k < ALBEDO_SOURCE_MAX; k++) {
-			if ((cached->albedo_source_mask & (1u << k)) != 0u) {
-				albedo_sources[k]++;
+		if (cached->last_alpha_observation != obs) {
+			cached->last_alpha_observation = obs;
+			for (uint32_t k = 0; k < ALBEDO_SOURCE_MAX; k++) {
+				if ((cached->albedo_source_mask & (1u << k)) != 0u) {
+					albedo_sources[k]++;
+				}
 			}
-		}
-		if (cached->additive_skip) {
-			additive_skipped++;
-		}
-		if (cached->alpha_vertex_ignored) {
-			alpha_counts.vertex_alpha_ignored++;
-		}
-		switch (cached->alpha_solid_kind) {
-			case 1: alpha_counts.solid_no_texture++; break;
-			case 2: alpha_counts.solid_custom0++; break;
-			case 3: alpha_counts.solid_degenerate++; break;
-			case 4: alpha_counts.solid_always++; break;
-			default: break;
-		}
-		if (cached->has_alpha_acquire) {
-			const uint32_t index = alpha_store.acquire(cached->alpha_texture, cached->alpha_cutoff_k, cached->alpha_key);
-			uint32_t flags = cached->base_flags;
-			if (index == 0) {
-				alpha_counts.solid_refused++;
-			} else {
-				flags |= index << MATERIAL_ALPHA_SHIFT;
-				alpha_counts.cutout_materials++;
+			if (cached->additive_skip) {
+				additive_skipped++;
 			}
-			cached->alpha_flags = flags & MATERIAL_ALPHA_MASK;
-			cached->entry.flags = alpha_slot_flags(flags, alpha_enabled);
+			if (cached->alpha_vertex_ignored) {
+				alpha_counts.vertex_alpha_ignored++;
+			}
+			switch (cached->alpha_solid_kind) {
+				case 1: alpha_counts.solid_no_texture++; break;
+				case 2: alpha_counts.solid_custom0++; break;
+				case 3: alpha_counts.solid_degenerate++; break;
+				case 4: alpha_counts.solid_always++; break;
+				default: break;
+			}
+			if (cached->has_alpha_acquire) {
+				const uint32_t index = alpha_store.acquire(cached->alpha_texture, cached->alpha_cutoff_k, cached->alpha_key);
+				uint32_t flags = cached->base_flags;
+				if (index == 0) {
+					alpha_counts.solid_refused++;
+				} else {
+					flags |= index << MATERIAL_ALPHA_SHIFT;
+					alpha_counts.cutout_materials++;
+				}
+				cached->alpha_flags = flags & MATERIAL_ALPHA_MASK;
+				cached->entry.flags = alpha_slot_flags(flags, alpha_enabled);
+			}
 		}
 		return cached;
 	}
@@ -538,6 +555,7 @@ RayScene::CachedMaterial *RayScene::_resolve_cached_material(RID p_material, RID
 	entry.material_serial = serial;
 	entry.validated_global_serial = current_material_event_serial;
 	entry.last_used_frame = p_frame;
+	entry.last_alpha_observation = alpha_store.get_observation_revision();
 	float alpha_threshold = -1.0f;
 	uint32_t cull = 0;
 	_material_entry(p_material, p_mesh, p_surface, entry.entry, alpha_threshold, cull);

@@ -39,6 +39,9 @@ Vector<Vector3> CylinderShape3D::get_debug_mesh_lines() const {
 	float c_height = get_height();
 
 	Vector<Vector3> points;
+	points.resize(360 * 4 + 4 * 2);
+	Vector3 *points_ptr = points.ptrw();
+	int idx = 0;
 
 	Vector3 d(0, c_height * 0.5, 0);
 	for (int i = 0; i < 360; i++) {
@@ -47,15 +50,15 @@ Vector<Vector3> CylinderShape3D::get_debug_mesh_lines() const {
 		Point2 a = Vector2(Math::sin(ra), Math::cos(ra)) * c_radius;
 		Point2 b = Vector2(Math::sin(rb), Math::cos(rb)) * c_radius;
 
-		points.push_back(Vector3(a.x, 0, a.y) + d);
-		points.push_back(Vector3(b.x, 0, b.y) + d);
+		points_ptr[idx++] = Vector3(a.x, 0, a.y) + d;
+		points_ptr[idx++] = Vector3(b.x, 0, b.y) + d;
 
-		points.push_back(Vector3(a.x, 0, a.y) - d);
-		points.push_back(Vector3(b.x, 0, b.y) - d);
+		points_ptr[idx++] = Vector3(a.x, 0, a.y) - d;
+		points_ptr[idx++] = Vector3(b.x, 0, b.y) - d;
 
 		if (i % 90 == 0) {
-			points.push_back(Vector3(a.x, 0, a.y) + d);
-			points.push_back(Vector3(a.x, 0, a.y) - d);
+			points_ptr[idx++] = Vector3(a.x, 0, a.y) + d;
+			points_ptr[idx++] = Vector3(a.x, 0, a.y) - d;
 		}
 	}
 
@@ -70,9 +73,8 @@ Ref<ArrayMesh> CylinderShape3D::get_debug_arraymesh_faces(const Color &p_modulat
 	Vector<Color> colors;
 	const PackedVector3Array &verts = cylinder_array[RSE::ARRAY_VERTEX];
 	const int32_t verts_size = verts.size();
-	for (int i = 0; i < verts_size; i++) {
-		colors.append(p_modulate);
-	}
+	colors.resize(verts_size);
+	colors.fill(p_modulate);
 
 	Ref<ArrayMesh> cylinder_mesh = memnew(ArrayMesh);
 	cylinder_array[RSE::ARRAY_COLOR] = colors;

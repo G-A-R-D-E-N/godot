@@ -130,14 +130,17 @@ RID XRVRS::make_vrs_texture(const Size2 &p_target_size, const Vector<Vector2> &p
 	// For the density map extension this scales depending on the max texel size.
 
 	if (target_size != vrs_sizei || eye_foci != p_eye_foci || vrs_dirty) {
+		RS *rs = RS::get_singleton();
 		// Out with the old.
 		if (vrs_texture.is_valid()) {
-			RS::get_singleton()->free_rid(vrs_texture);
+			rs->free_rid(vrs_texture);
 			vrs_texture = RID();
 		}
 
 		// In with the new.
+		const int view_count = MIN((int)p_eye_foci.size(), (int)RendererSceneRender::MAX_RENDER_VIEWS);
 		Vector<Ref<Image>> images;
+		images.reserve(view_count);
 		target_size = vrs_sizei;
 		eye_foci = p_eye_foci;
 
@@ -148,34 +151,44 @@ RID XRVRS::make_vrs_texture(const Size2 &p_target_size, const Vector<Vector2> &p
 			region_offset = (Point2)vrs_render_region.position / p_target_size * vrs_sizei;
 		}
 
-		for (int i = 0; i < eye_foci.size() && i < RendererSceneRender::MAX_RENDER_VIEWS; i++) {
+		const int vrs_w = (int)vrs_sizei.x;
+		const int vrs_h = (int)vrs_sizei.y;
+		const int64_t data_size = (int64_t)vrs_w * vrs_h * 2;
+		const real_t min_radius_sq = (real_t)min_radius * (real_t)min_radius;
+		const Vector2 *foci_ptr = eye_foci.ptr();
+
+		for (int i = 0; i < view_count; i++) {
 			PackedByteArray data;
-			data.resize(vrs_sizei.x * vrs_sizei.y * 2);
+			data.resize_uninitialized(data_size);
 			uint8_t *data_ptr = data.ptrw();
 
 			Vector2i view_center;
-			view_center.x = int(vrs_size.x * (eye_foci[i].x + 1.0) * region_ratio.x * 0.5) + region_offset.x;
-			view_center.y = int(vrs_size.y * (-eye_foci[i].y + 1.0) * region_ratio.y * 0.5) + region_offset.y;
+			view_center.x = int(vrs_size.x * (foci_ptr[i].x + 1.0) * region_ratio.x * 0.5) + region_offset.x;
+			view_center.y = int(vrs_size.y * (-foci_ptr[i].y + 1.0) * region_ratio.y * 0.5) + region_offset.y;
 
-			int d = 0;
-			for (int y = 0; y < vrs_sizei.y; y++) {
-				for (int x = 0; x < vrs_sizei.x; x++) {
-					// Generate a density map that represents the distance to the view focus point. While this leaves the opportunities
-					// offered by the density map being different in each direction currently unused, it was found to give better tile
-					// distribution on hardware that supports the feature natively. This area is open to improvements in the future.
-					Vector2 offset = Vector2(x - view_center.x, y - view_center.y) / region_ratio;
-					real_t density = MAX(offset.length() - min_radius, 0.0) / outer_radius;
-					data_ptr[d++] = CLAMP(255.0 * density, 0, 255);
-					data_ptr[d++] = CLAMP(255.0 * density, 0, 255);
+			int64_t d = 0;
+			for (int y = 0; y < vrs_h; y++) {
+				const real_t dy = (y - view_center.y) / region_ratio.y;
+				const real_t dy_sq = dy * dy;
+				for (int x = 0; x < vrs_w; x++) {
+					const real_t dx = (x - view_center.x) / region_ratio.x;
+					const real_t dist_sq = dx * dx + dy_sq;
+					uint8_t density_byte = 0;
+					if (!(dist_sq <= min_radius_sq)) {
+						const real_t density = MAX(Math::sqrt(dist_sq) - min_radius, (real_t)0.0) / outer_radius;
+						density_byte = (uint8_t)CLAMP(255.0 * density, 0.0, 255.0);
+					}
+					data_ptr[d++] = density_byte;
+					data_ptr[d++] = density_byte;
 				}
 			}
-			images.push_back(Image::create_from_data(vrs_sizei.x, vrs_sizei.y, false, Image::FORMAT_RG8, data));
+			images.push_back(Image::create_from_data(vrs_w, vrs_h, false, Image::FORMAT_RG8, data));
 		}
 
 		if (images.size() == 1) {
-			vrs_texture = RS::get_singleton()->texture_2d_create(images[0]);
+			vrs_texture = rs->texture_2d_create(images[0]);
 		} else {
-			vrs_texture = RS::get_singleton()->texture_2d_layered_create(images, RSE::TEXTURE_LAYERED_2D_ARRAY);
+			vrs_texture = rs->texture_2d_layered_create(images, RSE::TEXTURE_LAYERED_2D_ARRAY);
 		}
 
 		vrs_dirty = false;

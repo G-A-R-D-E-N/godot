@@ -14,22 +14,29 @@ vec3 fetch_ltc_lod(vec2 uv, vec4 texture_rect, float lod, float max_mipmap, text
 	float clamped_max = max(max_mipmap, 0.0);
 	float low = clamp(floor(lod), 0.0, max(clamped_max - 1.0, 0.0));
 	float high = clamp(low + 1.0, 0.0, clamped_max);
+	float blend = high - clamp(lod, low, high);
 	vec2 base_pos = texture_rect.xy + clamp(uv, 0.0, 1.0) * texture_rect.zw;
 	vec2 rect_max = texture_rect.xy + texture_rect.zw;
 	vec2 rect_mid = texture_rect.xy + texture_rect.zw * 0.5;
-	vec2 half_texel_low = 0.5 / vec2(max(textureSize(sampler2D(area_light_atlas, texture_sampler), int(low)), ivec2(1)));
-	vec2 sample_pos_low = clamp(base_pos, min(texture_rect.xy + half_texel_low, rect_mid), max(rect_max - half_texel_low, rect_mid));
-	vec4 sample_col_low = textureLod(sampler2D(area_light_atlas, texture_sampler), sample_pos_low, low);
-	if (low == high || lod <= low) {
-		return sample_col_low.rgb * sample_col_low.a;
+	vec4 sample_col;
+	if (blend >= 1.0 || low == high) {
+		vec2 half_texel_low = 0.5 / vec2(max(textureSize(sampler2D(area_light_atlas, texture_sampler), int(low)), ivec2(1)));
+		vec2 sample_pos_low = clamp(base_pos, min(texture_rect.xy + half_texel_low, rect_mid), max(rect_max - half_texel_low, rect_mid));
+		sample_col = textureLod(sampler2D(area_light_atlas, texture_sampler), sample_pos_low, low);
+	} else if (blend <= 0.0) {
+		vec2 half_texel_high = 0.5 / vec2(max(textureSize(sampler2D(area_light_atlas, texture_sampler), int(high)), ivec2(1)));
+		vec2 sample_pos_high = clamp(base_pos, min(texture_rect.xy + half_texel_high, rect_mid), max(rect_max - half_texel_high, rect_mid));
+		sample_col = textureLod(sampler2D(area_light_atlas, texture_sampler), sample_pos_high, high);
+	} else {
+		vec2 half_texel_low = 0.5 / vec2(max(textureSize(sampler2D(area_light_atlas, texture_sampler), int(low)), ivec2(1)));
+		vec2 half_texel_high = 0.5 / vec2(max(textureSize(sampler2D(area_light_atlas, texture_sampler), int(high)), ivec2(1)));
+		vec2 sample_pos_low = clamp(base_pos, min(texture_rect.xy + half_texel_low, rect_mid), max(rect_max - half_texel_low, rect_mid));
+		vec2 sample_pos_high = clamp(base_pos, min(texture_rect.xy + half_texel_high, rect_mid), max(rect_max - half_texel_high, rect_mid));
+		vec4 sample_col_low = textureLod(sampler2D(area_light_atlas, texture_sampler), sample_pos_low, low);
+		vec4 sample_col_high = textureLod(sampler2D(area_light_atlas, texture_sampler), sample_pos_high, high);
+		sample_col = mix(sample_col_high, sample_col_low, blend);
 	}
-	vec2 half_texel_high = 0.5 / vec2(max(textureSize(sampler2D(area_light_atlas, texture_sampler), int(high)), ivec2(1)));
-	vec2 sample_pos_high = clamp(base_pos, min(texture_rect.xy + half_texel_high, rect_mid), max(rect_max - half_texel_high, rect_mid));
-	vec4 sample_col_high = textureLod(sampler2D(area_light_atlas, texture_sampler), sample_pos_high, high);
-
-	float blend = high - clamp(lod, low, high);
-	vec4 sample_col = mix(sample_col_high, sample_col_low, blend);
-	return sample_col.rgb * sample_col.a; // premultiply alpha channel
+	return sample_col.rgb * sample_col.a;
 }
 
 vec3 integrate_edge_hill(vec3 p0, vec3 p1) {
@@ -146,9 +153,7 @@ vec3 fetch_ltc_filtered_texture_with_form_factor(vec4 texture_rect, vec3 L[4], f
 		uv.y = dot(vec3(li), ly_) / dot(ly_, ly_);
 		uv.x = dot(vec3(li), lx) * inv_dot_lxlx - dot_lxy * inv_dot_lxlx * uv.y;
 
-		float inv_r = inversesqrt(dot(ln, ln));
-		lod = abs(dist_x_area) * inv_r * sqrt(inv_r);
-		lod = log2(2048.0 * lod) * (1.0 / log2(3.0));
+		lod = (11.0 + log2(abs(dist_x_area)) - 0.75 * log2(dot(ln, ln))) * (1.0 / log2(3.0));
 	}
 	return fetch_ltc_lod(vec2(1.0) - uv, texture_rect, lod, max_mipmap, area_light_atlas, texture_sampler);
 }
@@ -309,11 +314,14 @@ void ltc_evaluate(vec3 normal, vec3 eye_vec, mat3 M_inv, vec3 points[4], vec4 te
 	L[2] = M_inv * points[2];
 	L[3] = M_inv * points[3];
 
+	bool has_tex = texture_rect != vec4(0.0);
 	vec3 L_unclipped[4];
-	L_unclipped[0] = L[0];
-	L_unclipped[1] = L[1];
-	L_unclipped[2] = L[2];
-	L_unclipped[3] = L[3];
+	if (has_tex) {
+		L_unclipped[0] = L[0];
+		L_unclipped[1] = L[1];
+		L_unclipped[2] = L[2];
+		L_unclipped[3] = L[3];
+	}
 
 	int n;
 	clip_quad_to_horizon(L, n);
@@ -329,13 +337,14 @@ void ltc_evaluate(vec3 normal, vec3 eye_vec, mat3 M_inv, vec3 points[4], vec4 te
 	L_proj[3] = (n >= 4) ? normalize(L[3]) : L_proj[0];
 	L_proj[4] = (n == 5) ? normalize(L[4]) : L_proj[0];
 
-	if (texture_rect != vec4(0.0)) {
+	if (has_tex) {
 		tex_color = vec3(fetch_ltc_filtered_texture_with_form_factor(texture_rect, L_unclipped, max_mipmap, area_light_atlas, texture_sampler));
 	}
 
 	// Prevent abnormal values when the light goes through (or close to) the fragment
-	vec3 pnorm = normalize(cross(L_proj[0] - L_proj[1], L_proj[2] - L_proj[1]));
-	if (abs(dot(pnorm, L_proj[0])) < 1e-10) {
+	vec3 pcross = cross(L_proj[0] - L_proj[1], L_proj[2] - L_proj[1]);
+	float pdot = dot(pcross, L_proj[0]);
+	if (pdot * pdot < 1e-20 * dot(pcross, pcross)) {
 		// we could just return black, but that would lead to some black pixels in front of the light.
 		// Better, we check if the fragment is on the light, and return white if so.
 		vec3 r10 = points[0] - points[1];
@@ -362,10 +371,12 @@ void ltc_evaluate_specular(vec3 normal, vec3 eye_vec, float roughness, vec3 poin
 	vec2 lut_uv = vec2(lut_pos * (float(63.0) / LTC_LUT_SIZE) + vec2(float(0.5) / LTC_LUT_SIZE)); // offset by 1 pixel
 	vec4 M_brdf_abcd = texture(sampler2D(ltc_lut1, lut_sampler), lut_uv);
 	vec3 M_brdf_e_mag_fres = texture(sampler2D(ltc_lut2, lut_sampler), lut_uv).xyz;
-	float scale = 1.0 / (M_brdf_abcd.x * M_brdf_e_mag_fres.x - M_brdf_abcd.y * M_brdf_abcd.w);
+	float det = M_brdf_abcd.x * M_brdf_e_mag_fres.x - M_brdf_abcd.y * M_brdf_abcd.w;
+	float inv_det_z = 1.0 / (det * M_brdf_abcd.z);
+	float scale = M_brdf_abcd.z * inv_det_z;
 
 	mat3 M_inv = mat3(
-			vec3(0, 0, 1.0 / M_brdf_abcd.z),
+			vec3(0, 0, det * inv_det_z),
 			vec3(-M_brdf_abcd.w * scale, M_brdf_abcd.x * scale, 0),
 			vec3(-M_brdf_e_mag_fres.x * scale, M_brdf_abcd.y * scale, 0));
 
@@ -391,11 +402,14 @@ void ltc_evaluate_diff(vec3 normal, vec3 points[4], vec4 texture_rect, float max
 	L[2] = M_inv * points[2];
 	L[3] = M_inv * points[3];
 
+	bool has_tex = texture_rect != vec4(0.0);
 	vec3 L_unclipped[4];
-	L_unclipped[0] = L[0];
-	L_unclipped[1] = L[1];
-	L_unclipped[2] = L[2];
-	L_unclipped[3] = L[3];
+	if (has_tex) {
+		L_unclipped[0] = L[0];
+		L_unclipped[1] = L[1];
+		L_unclipped[2] = L[2];
+		L_unclipped[3] = L[3];
+	}
 
 	int n;
 	clip_quad_to_horizon(L, n);
@@ -412,15 +426,16 @@ void ltc_evaluate_diff(vec3 normal, vec3 points[4], vec4 texture_rect, float max
 	L_proj[4] = (n == 5) ? normalize(L[4]) : L_proj[0];
 
 	// Prevent abnormal values when the light goes through (or close to) the fragment
-	vec3 pnorm = normalize(cross(L_proj[0] - L_proj[1], L_proj[2] - L_proj[1]));
-	if (abs(dot(pnorm, L_proj[0])) < 1e-10) {
+	vec3 pcross = cross(L_proj[0] - L_proj[1], L_proj[2] - L_proj[1]);
+	float pdot = dot(pcross, L_proj[0]);
+	if (pdot * pdot < 1e-20 * dot(pcross, pcross)) {
 		// we could just return black, but that would lead to some black pixels in front of the light.
 		// for global illumination that shouldn't cause any visual artifacts
 		integral = 0.0;
 		return;
 	}
 
-	if (texture_rect != vec4(0.0)) {
+	if (has_tex) {
 		tex_color = fetch_ltc_filtered_texture_with_form_factor(texture_rect, L_unclipped, max_mipmap, area_light_atlas, texture_sampler);
 	}
 

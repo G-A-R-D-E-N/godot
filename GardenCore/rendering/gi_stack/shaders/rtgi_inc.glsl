@@ -115,7 +115,7 @@ vec3 rtgi_candidate_radiance(uvec4 p_second) {
 }
 
 bool rtgi_is_finite(vec3 p_value) {
-	return !(any(isnan(p_value)) || any(isinf(p_value)));
+	return all(notEqual(floatBitsToUint(p_value) & uvec3(0x7F800000u), uvec3(0x7F800000u)));
 }
 
 uint rtgi_candidate_flags(uvec4 p_second) {

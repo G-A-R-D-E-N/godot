@@ -77,11 +77,10 @@ public:
 		RID emission;
 		RID output_hdr;
 		RID luminance_texture;
-		RID prev_normal_roughness_external;
-		bool prev_normal_roughness_external_valid = false;
 		float auto_exposure_scale = 0.4f;
 		float luminance_multiplier = 1.0f;
 		bool history_reset = false;
+		bool unified_direct = false;
 		uint32_t frame_index = 0;
 		bool matrices_valid = false;
 		float view_to_clip[16] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
@@ -127,7 +126,7 @@ public:
 	static const char *get_backend_name(Backend p_backend);
 	bool dispatch_remodulate_external(RD *p_rd, const FrameInputs &p_inputs, const Config &p_cfg, RID p_diff, RID p_spec, bool p_decode_ycocg);
 
-	bool sync_buffers(const Size2i &p_size, RD::DataFormat p_nr_format = RD::DATA_FORMAT_R8G8B8A8_UNORM, bool p_need_prev_nr = true);
+	bool sync_buffers(const Size2i &p_size, RD::DataFormat p_nr_format = RD::DATA_FORMAT_R8G8B8A8_UNORM);
 	bool denoise(const FrameInputs &p_inputs, const Config &p_config);
 	void release_textures();
 	void release();
@@ -170,7 +169,7 @@ private:
 		uint32_t has_emission;
 		float max_radiance;
 		uint32_t decode_ycocg;
-		float pad1;
+		uint32_t additive;
 	};
 
 	static_assert(sizeof(TemporalParamsUbo) == 112);
@@ -219,7 +218,7 @@ private:
 
 	bool _ensure_pipelines();
 	bool _ensure_shared_resources(RD *p_rd);
-	bool _allocate_textures(const Size2i &p_size, RD::DataFormat p_nr_format, bool p_need_prev_nr);
+	bool _allocate_textures(const Size2i &p_size, RD::DataFormat p_nr_format);
 	bool _dispatch_temporal(RD *p_rd, const FrameInputs &p_inputs, const Config &p_cfg, uint32_t p_dst_slot);
 	bool _dispatch_atrous(RD *p_rd, const FrameInputs &p_inputs, const Config &p_cfg, uint32_t p_slot, RID &r_final_diff, RID &r_final_spec);
 	bool _dispatch_remodulate(RD *p_rd, const FrameInputs &p_inputs, const Config &p_cfg, RID p_diff, RID p_spec, bool p_decode_ycocg = false);

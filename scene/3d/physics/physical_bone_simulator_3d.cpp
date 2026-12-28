@@ -36,20 +36,24 @@
 #include "scene/3d/physics/physical_bone_3d.h"
 
 void PhysicalBoneSimulator3D::_skeleton_changed(Skeleton3D *p_old, Skeleton3D *p_new) {
-	if (p_old) {
-		if (p_old->is_connected(SNAME("bone_list_changed"), callable_mp(this, &PhysicalBoneSimulator3D::_bone_list_changed))) {
-			p_old->disconnect(SNAME("bone_list_changed"), callable_mp(this, &PhysicalBoneSimulator3D::_bone_list_changed));
+	if (p_old || p_new) {
+		const Callable bone_list_cb = callable_mp(this, &PhysicalBoneSimulator3D::_bone_list_changed);
+		const Callable pose_cb = callable_mp(this, &PhysicalBoneSimulator3D::_pose_updated);
+		if (p_old) {
+			if (p_old->is_connected(SNAME("bone_list_changed"), bone_list_cb)) {
+				p_old->disconnect(SNAME("bone_list_changed"), bone_list_cb);
+			}
+			if (p_old->is_connected(SceneStringName(pose_updated), pose_cb)) {
+				p_old->disconnect(SceneStringName(pose_updated), pose_cb);
+			}
 		}
-		if (p_old->is_connected(SceneStringName(pose_updated), callable_mp(this, &PhysicalBoneSimulator3D::_pose_updated))) {
-			p_old->disconnect(SceneStringName(pose_updated), callable_mp(this, &PhysicalBoneSimulator3D::_pose_updated));
-		}
-	}
-	if (p_new) {
-		if (!p_new->is_connected(SNAME("bone_list_changed"), callable_mp(this, &PhysicalBoneSimulator3D::_bone_list_changed))) {
-			p_new->connect(SNAME("bone_list_changed"), callable_mp(this, &PhysicalBoneSimulator3D::_bone_list_changed));
-		}
-		if (!p_new->is_connected(SceneStringName(pose_updated), callable_mp(this, &PhysicalBoneSimulator3D::_pose_updated))) {
-			p_new->connect(SceneStringName(pose_updated), callable_mp(this, &PhysicalBoneSimulator3D::_pose_updated));
+		if (p_new) {
+			if (!p_new->is_connected(SNAME("bone_list_changed"), bone_list_cb)) {
+				p_new->connect(SNAME("bone_list_changed"), bone_list_cb);
+			}
+			if (!p_new->is_connected(SceneStringName(pose_updated), pose_cb)) {
+				p_new->connect(SceneStringName(pose_updated), pose_cb);
+			}
 		}
 	}
 	_bone_list_changed();
@@ -62,7 +66,9 @@ void PhysicalBoneSimulator3D::_bone_list_changed() {
 	if (!skeleton) {
 		return;
 	}
-	for (int i = 0; i < skeleton->get_bone_count(); i++) {
+	const int bone_count = skeleton->get_bone_count();
+	bones.reserve(bone_count);
+	for (int i = 0; i < bone_count; i++) {
 		SimulatedBone sb;
 		sb.parent = skeleton->get_bone_parent(i);
 		sb.child_bones = skeleton->get_bone_children(i);
@@ -77,11 +83,13 @@ void PhysicalBoneSimulator3D::_pose_updated() {
 	if (!skeleton || simulating) {
 		return;
 	}
-	if (skeleton->get_bone_count() != (int)bones.size()) {
+	const int bone_count = skeleton->get_bone_count();
+	if (bone_count != (int)bones.size()) {
 		_bone_list_changed();
 	} else if (!is_idle_compat_simulator()) {
-		for (int i = 0; i < skeleton->get_bone_count(); i++) {
-			_bone_pose_updated(skeleton, i);
+		SimulatedBone *bones_ptr = bones.ptr();
+		for (int i = 0; i < bone_count; i++) {
+			bones_ptr[i].global_pose = skeleton->get_bone_global_pose(i);
 		}
 	}
 }
@@ -98,9 +106,11 @@ void PhysicalBoneSimulator3D::_set_active(bool p_active) {
 }
 
 void PhysicalBoneSimulator3D::_reset_physical_bones_state() {
-	for (uint32_t i = 0; i < bones.size(); i += 1) {
-		if (bones[i].physical_bone) {
-			bones[i].physical_bone->reset_physics_simulation_state();
+	const uint32_t bone_count = bones.size();
+	SimulatedBone *bones_ptr = bones.ptr();
+	for (uint32_t i = 0; i < bone_count; i += 1) {
+		if (bones_ptr[i].physical_bone) {
+			bones_ptr[i].physical_bone->reset_physics_simulation_state();
 		}
 	}
 }
@@ -209,12 +219,14 @@ PhysicalBone3D *PhysicalBoneSimulator3D::_get_physical_bone_parent(int p_bone) {
 
 void PhysicalBoneSimulator3D::_rebuild_physical_bones_cache() {
 	const int b_size = bones.size();
+	SimulatedBone *bones_ptr = bones.ptr();
 	for (int i = 0; i < b_size; ++i) {
 		PhysicalBone3D *parent_pb = _get_physical_bone_parent(i);
-		if (parent_pb != bones[i].cache_parent_physical_bone) {
-			bones[i].cache_parent_physical_bone = parent_pb;
-			if (bones[i].physical_bone) {
-				bones[i].physical_bone->_on_bone_parent_changed();
+		SimulatedBone &bone = bones_ptr[i];
+		if (parent_pb != bone.cache_parent_physical_bone) {
+			bone.cache_parent_physical_bone = parent_pb;
+			if (bone.physical_bone) {
+				bone.physical_bone->_on_bone_parent_changed();
 			}
 		}
 	}
@@ -287,8 +299,10 @@ void _pb_start_simulation_compat(const PhysicalBoneSimulator3D *p_simulator, Nod
 		if (p_sim_bones.is_empty()) { // If no bones are specified, activate ragdoll on full body.
 			pb->set_simulate_physics(true);
 		} else {
+			const int bone_id = pb->get_bone_id();
+			const int *sim_bones_ptr = p_sim_bones.ptr();
 			for (int i = p_sim_bones.size() - 1; i >= 0; --i) {
-				if (p_sim_bones[i] == pb->get_bone_id() || p_simulator->is_bone_parent_of(pb->get_bone_id(), p_sim_bones[i])) {
+				if (sim_bones_ptr[i] == bone_id || p_simulator->is_bone_parent_of(bone_id, sim_bones_ptr[i])) {
 					pb->set_simulate_physics(true);
 					break;
 				}
@@ -311,8 +325,10 @@ void _pb_start_simulation(const PhysicalBoneSimulator3D *p_simulator, Node *p_no
 		if (p_sim_bones.is_empty()) { // If no bones are specified, activate ragdoll on full body.
 			pb->set_simulate_physics(true);
 		} else {
+			const int bone_id = pb->get_bone_id();
+			const int *sim_bones_ptr = p_sim_bones.ptr();
 			for (int i = p_sim_bones.size() - 1; i >= 0; --i) {
-				if (p_sim_bones[i] == pb->get_bone_id() || p_simulator->is_bone_parent_of(pb->get_bone_id(), p_sim_bones[i])) {
+				if (sim_bones_ptr[i] == bone_id || p_simulator->is_bone_parent_of(bone_id, sim_bones_ptr[i])) {
 					pb->set_simulate_physics(true);
 					break;
 				}
@@ -334,16 +350,21 @@ void PhysicalBoneSimulator3D::physical_bones_start_simulation_on(const TypedArra
 	_reset_physical_bones_state();
 
 	Vector<int> sim_bones;
-	if (p_bones.size() > 0) {
-		sim_bones.resize(p_bones.size());
-		int c = 0;
-		for (int i = sim_bones.size() - 1; i >= 0; --i) {
-			int bone_id = find_bone(p_bones[i]);
-			if (bone_id != -1) {
-				sim_bones.write[c++] = bone_id;
+	const int bone_arg_count = p_bones.size();
+	if (bone_arg_count > 0) {
+		Skeleton3D *sk = get_skeleton();
+		if (sk) {
+			sim_bones.resize(bone_arg_count);
+			int *sim_bones_w = sim_bones.ptrw();
+			int c = 0;
+			for (int i = bone_arg_count - 1; i >= 0; --i) {
+				int bone_id = sk->find_bone(p_bones[i]);
+				if (bone_id != -1) {
+					sim_bones_w[c++] = bone_id;
+				}
 			}
+			sim_bones.resize(c);
 		}
-		sim_bones.resize(c);
 	}
 
 #ifndef DISABLE_DEPRECATED
@@ -360,19 +381,23 @@ void PhysicalBoneSimulator3D::physical_bones_start_simulation_on(const TypedArra
 #endif // _DISABLE_DEPRECATED
 }
 
-void _physical_bones_add_remove_collision_exception(bool p_add, Node *p_node, RID p_exception) {
+static void _physical_bones_add_remove_collision_exception_ps(bool p_add, Node *p_node, RID p_exception, PhysicsServer3D *p_ps) {
 	for (int i = p_node->get_child_count() - 1; i >= 0; --i) {
-		_physical_bones_add_remove_collision_exception(p_add, p_node->get_child(i), p_exception);
+		_physical_bones_add_remove_collision_exception_ps(p_add, p_node->get_child(i), p_exception, p_ps);
 	}
 
 	CollisionObject3D *co = Object::cast_to<CollisionObject3D>(p_node);
 	if (co) {
 		if (p_add) {
-			PhysicsServer3D::get_singleton()->body_add_collision_exception(co->get_rid(), p_exception);
+			p_ps->body_add_collision_exception(co->get_rid(), p_exception);
 		} else {
-			PhysicsServer3D::get_singleton()->body_remove_collision_exception(co->get_rid(), p_exception);
+			p_ps->body_remove_collision_exception(co->get_rid(), p_exception);
 		}
 	}
+}
+
+void _physical_bones_add_remove_collision_exception(bool p_add, Node *p_node, RID p_exception) {
+	_physical_bones_add_remove_collision_exception_ps(p_add, p_node, p_exception, PhysicsServer3D::get_singleton());
 }
 
 void PhysicalBoneSimulator3D::physical_bones_add_collision_exception(RID p_exception) {
@@ -400,16 +425,19 @@ void PhysicalBoneSimulator3D::_process_modification(double p_delta) {
 	if (!skeleton) {
 		return;
 	}
-	ERR_FAIL_COND(skeleton->get_bone_count() != (int)bones.size());
-	for (int i = 0; i < skeleton->get_bone_count(); i++) {
-		if (!bones[i].physical_bone) {
+	const int bone_count = skeleton->get_bone_count();
+	ERR_FAIL_COND(bone_count != (int)bones.size());
+	SimulatedBone *bones_ptr = bones.ptr();
+	for (int i = 0; i < bone_count; i++) {
+		PhysicalBone3D *pb = bones_ptr[i].physical_bone;
+		if (!pb) {
 			continue;
 		}
-		if (bones[i].physical_bone->is_simulating_physics() == false) {
-			_bone_pose_updated(skeleton, i);
-			bones[i].physical_bone->reset_to_rest_position();
+		if (pb->is_simulating_physics() == false) {
+			bones_ptr[i].global_pose = skeleton->get_bone_global_pose(i);
+			pb->reset_to_rest_position();
 		} else if (simulating) {
-			skeleton->set_bone_global_pose(i, bones[i].global_pose);
+			skeleton->set_bone_global_pose(i, bones_ptr[i].global_pose);
 		}
 	}
 }

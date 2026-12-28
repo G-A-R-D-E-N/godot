@@ -87,17 +87,16 @@ void main() {
 				for (uint i = from_z; i < to_z; i++) {
 					uint slice_ofs = slice_base + i;
 
-					uint minmax = cluster_store.data[slice_ofs];
+					uint old_minmax = cluster_store.data[slice_ofs];
+					uint minmax = old_minmax == 0u ? 0xFFFFu : old_minmax;
 
-					if (minmax == 0) {
-						minmax = 0xFFFF;
+					uint elem_min = min(orig_index, minmax & 0xFFFFu);
+					uint elem_max = max(orig_index_plus1, minmax >> 16u);
+
+					uint new_minmax = elem_min | (elem_max << 16u);
+					if (new_minmax != old_minmax) {
+						cluster_store.data[slice_ofs] = new_minmax;
 					}
-
-					uint elem_min = min(orig_index, minmax & 0xFFFF);
-					uint elem_max = max(orig_index_plus1, minmax >> 16);
-
-					minmax = elem_min | (elem_max << 16);
-					cluster_store.data[slice_ofs] = minmax;
 				}
 
 				uint store_word = orig_index >> 5;
