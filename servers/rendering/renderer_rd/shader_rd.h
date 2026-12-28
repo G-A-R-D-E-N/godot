@@ -133,11 +133,25 @@ private:
 			}
 		};
 
+		struct AtomicBool {
+			std::atomic<bool> value = { false };
+			AtomicBool() = default;
+			AtomicBool(const AtomicBool &p_other) :
+					value(p_other.value.load(std::memory_order_relaxed)) {}
+			AtomicBool &operator=(const AtomicBool &p_other) {
+				value.store(p_other.value.load(std::memory_order_relaxed), std::memory_order_relaxed);
+				return *this;
+			}
+			void set(bool p_value) { value.store(p_value, std::memory_order_release); }
+			bool get() const { return value.load(std::memory_order_acquire); }
+		};
+
 		LazyPrecompileSlot *lazy_precompile_slots = nullptr;
 		uint32_t lazy_precompile_slot_count = 0;
 		LocalVector<LazyPrecompileSlot *> extra_lazy_slots;
 		LazyPrecompileMask lazy_precompile_pending;
 		LazyPrecompileMask lazy_precompile_started;
+		AtomicBool lazy_valid;
 
 		bool valid;
 		bool creation_group_failed = false;
@@ -188,6 +202,8 @@ private:
 	LocalVector<int> lazy_precompile_variants;
 	LocalVector<uint8_t> lazy_precompile_registered;
 	LocalVector<uint8_t> lazy_precompile_requested;
+	Version::LazyPrecompileMask lazy_precompile_registered_mask;
+	Version::LazyPrecompileMask lazy_precompile_requested_mask;
 
 	mutable RID_Owner<Version, true> version_owner;
 	Mutex versions_mutex;

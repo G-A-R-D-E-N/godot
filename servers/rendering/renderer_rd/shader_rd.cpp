@@ -275,6 +275,7 @@ void ShaderRD::_initialize_version(Version *p_version) {
 	_clear_version(p_version);
 
 	p_version->valid = false;
+	p_version->lazy_valid.set(false);
 	p_version->creation_group_failed = false;
 	p_version->dirty = false;
 
@@ -289,6 +290,7 @@ void ShaderRD::_initialize_version(Version *p_version) {
 }
 
 void ShaderRD::_clear_version(Version *p_version) {
+	p_version->lazy_valid.set(false);
 	_compile_ensure_finished(p_version, true);
 
 	// Clear versions if they exist.
@@ -879,6 +881,7 @@ void ShaderRD::_version_set(Version *p_version, const HashMap<String, String> &p
 		p_version->custom_defines.push_back(custom_define.utf8());
 	}
 
+	p_version->lazy_valid.set(false);
 	p_version->dirty = true;
 	if (p_version->initialize_needed) {
 		_prepare_version(p_version);
@@ -984,6 +987,10 @@ bool ShaderRD::version_has_unfinished_compilation(RID p_version) const {
 bool ShaderRD::version_is_valid(RID p_version) {
 	Version *version = version_owner.get_or_null(p_version);
 	ERR_FAIL_NULL_V(version, false);
+
+	if (per_variant_lazy && version->lazy_valid.get()) {
+		return true;
+	}
 
 	MutexLock lock(*version->mutex);
 

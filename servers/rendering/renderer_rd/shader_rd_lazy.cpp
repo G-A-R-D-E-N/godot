@@ -88,18 +88,22 @@ void ShaderRD::register_lazy_precompile_variant(int p_variant, bool p_requested)
 	if (p_variant < 0 || p_variant >= variant_defines.size() || !variants_enabled[p_variant]) {
 		return;
 	}
+	if (p_requested ? lazy_precompile_requested_mask.is_set(p_variant) : lazy_precompile_registered_mask.is_set(p_variant)) {
+		return;
+	}
 	MutexLock lock(lazy_precompile_mutex);
 	if (uint32_t(p_variant) >= lazy_precompile_registered.size()) {
 		return;
 	}
+	if (!lazy_precompile_registered[p_variant]) {
+		lazy_precompile_registered[p_variant] = 1;
+		lazy_precompile_variants.push_back(p_variant);
+		lazy_precompile_registered_mask.set(p_variant);
+	}
 	if (p_requested) {
 		lazy_precompile_requested[p_variant] = 1;
+		lazy_precompile_requested_mask.set(p_variant);
 	}
-	if (lazy_precompile_registered[p_variant]) {
-		return;
-	}
-	lazy_precompile_registered[p_variant] = 1;
-	lazy_precompile_variants.push_back(p_variant);
 }
 
 Vector<int> ShaderRD::get_lazy_precompile_variants(bool p_only_requested) {
@@ -124,6 +128,7 @@ void ShaderRD::_initialize_lazy_version(Version *p_version, bool p_start_async) 
 		_allocate_placeholders(p_version, i);
 	}
 	p_version->valid = true;
+	p_version->lazy_valid.set(true);
 	if (p_start_async) {
 		_lazy_precompile_start(p_version);
 	}
@@ -341,7 +346,14 @@ bool ShaderRD::version_poll_or_start_variant(RID p_version, int p_variant) {
 		_start_awaited_variant(version, p_variant);
 		return false;
 	}
-	MutexLock lock(*version->mutex);
+	if (!version->mutex->try_lock()) {
+		lazy_variants_finished.fetch_add(1, std::memory_order_acq_rel);
+		return false;
+	}
+	struct UnlockGuard {
+		Mutex *mutex;
+		~UnlockGuard() { mutex->unlock(); }
+	} unlock_guard{ version->mutex };
 	if (version->dirty) {
 		_initialize_lazy_version(version, true);
 	}
@@ -592,7 +604,8 @@ void ShaderRD::_compile_single_variant(Version *p_version, int p_variant) {
 	RID shader;
 	if (!_compile_variant_into_rid(p_version, p_variant, p_version->variants[p_variant], shader)) {
 		p_version->variant_failed.write[p_variant] = true;
-		return;
+	} else {
+		p_version->variants.write[p_variant] = shader;
 	}
-	p_version->variants.write[p_variant] = shader;
+	lazy_variants_finished.fetch_add(1, std::memory_order_acq_rel);
 }
