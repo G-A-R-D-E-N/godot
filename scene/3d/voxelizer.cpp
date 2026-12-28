@@ -222,16 +222,17 @@ void Voxelizer::_plot_face(int p_idx, int p_level, int p_x, int p_y, int p_z, co
 		}
 
 		//put this temporarily here, corrected in a later step
-		bake_cells.write[p_idx].albedo[0] += albedo_accum.r;
-		bake_cells.write[p_idx].albedo[1] += albedo_accum.g;
-		bake_cells.write[p_idx].albedo[2] += albedo_accum.b;
-		bake_cells.write[p_idx].emission[0] += emission_accum.r;
-		bake_cells.write[p_idx].emission[1] += emission_accum.g;
-		bake_cells.write[p_idx].emission[2] += emission_accum.b;
-		bake_cells.write[p_idx].normal[0] += normal_accum.x;
-		bake_cells.write[p_idx].normal[1] += normal_accum.y;
-		bake_cells.write[p_idx].normal[2] += normal_accum.z;
-		bake_cells.write[p_idx].alpha += alpha;
+		Cell &cell = bake_cells.write[p_idx];
+		cell.albedo[0] += albedo_accum.r;
+		cell.albedo[1] += albedo_accum.g;
+		cell.albedo[2] += albedo_accum.b;
+		cell.emission[0] += emission_accum.r;
+		cell.emission[1] += emission_accum.g;
+		cell.emission[2] += emission_accum.b;
+		cell.normal[0] += normal_accum.x;
+		cell.normal[1] += normal_accum.y;
+		cell.normal[2] += normal_accum.z;
+		cell.alpha += alpha;
 
 	} else {
 		//go down
@@ -280,10 +281,11 @@ void Voxelizer::_plot_face(int p_idx, int p_level, int p_x, int p_y, int p_z, co
 				uint32_t child_idx = bake_cells.size();
 				bake_cells.write[p_idx].children[i] = child_idx;
 				bake_cells.resize(bake_cells.size() + 1);
-				bake_cells.write[child_idx].level = p_level + 1;
-				bake_cells.write[child_idx].x = nx / half;
-				bake_cells.write[child_idx].y = ny / half;
-				bake_cells.write[child_idx].z = nz / half;
+				Cell &child_cell = bake_cells.write[child_idx];
+				child_cell.level = p_level + 1;
+				child_cell.x = nx / half;
+				child_cell.y = ny / half;
+				child_cell.z = nz / half;
 			}
 
 			_plot_face(bake_cells[p_idx].children[i], p_level + 1, nx, ny, nz, p_vtx, p_normal, p_uv, p_material, aabb);
@@ -295,9 +297,13 @@ Vector<Color> Voxelizer::_get_bake_texture(Ref<Image> p_image, const Color &p_co
 	Vector<Color> ret;
 
 	if (p_image.is_null() || p_image->is_empty()) {
-		ret.resize(bake_texture_size * bake_texture_size);
-		for (int i = 0; i < bake_texture_size * bake_texture_size; i++) {
-			ret.write[i] = p_color_add;
+		int tex_pixels = bake_texture_size * bake_texture_size;
+		ret.resize(tex_pixels);
+		if (tex_pixels > 0) {
+			Color *ret_ptr = ret.ptrw();
+			for (int i = 0; i < tex_pixels; i++) {
+				ret_ptr[i] = p_color_add;
+			}
 		}
 
 		return ret;
@@ -311,23 +317,26 @@ Vector<Color> Voxelizer::_get_bake_texture(Ref<Image> p_image, const Color &p_co
 	p_image->resize(bake_texture_size, bake_texture_size, Image::INTERPOLATE_CUBIC);
 
 	const uint8_t *r = p_image->get_data().ptr();
-	ret.resize(bake_texture_size * bake_texture_size);
+	int tex_pixels = bake_texture_size * bake_texture_size;
+	ret.resize(tex_pixels);
+	if (tex_pixels > 0) {
+		Color *ret_ptr = ret.ptrw();
+		for (int i = 0; i < tex_pixels; i++) {
+			Color c;
+			Color src = Color(
+					r[i * 4 + 0] / 255.0,
+					r[i * 4 + 1] / 255.0,
+					r[i * 4 + 2] / 255.0,
+					r[i * 4 + 3] / 255.0);
+			src = src.srgb_to_linear();
 
-	for (int i = 0; i < bake_texture_size * bake_texture_size; i++) {
-		Color c;
-		Color src = Color(
-				r[i * 4 + 0] / 255.0,
-				r[i * 4 + 1] / 255.0,
-				r[i * 4 + 2] / 255.0,
-				r[i * 4 + 3] / 255.0);
-		src = src.srgb_to_linear();
+			c.r = src.r * p_color_mul.r + p_color_add.r;
+			c.g = src.g * p_color_mul.g + p_color_add.g;
+			c.b = src.b * p_color_mul.b + p_color_add.b;
+			c.a = src.a;
 
-		c.r = src.r * p_color_mul.r + p_color_add.r;
-		c.g = src.g * p_color_mul.g + p_color_add.g;
-		c.b = src.b * p_color_mul.b + p_color_add.b;
-		c.a = src.a;
-
-		ret.write[i] = c;
+			ret_ptr[i] = c;
+		}
 	}
 
 	return ret;
@@ -339,8 +348,8 @@ Voxelizer::MaterialCache Voxelizer::_get_material_cache(Ref<Material> p_material
 
 	Ref<Material> material = mat; //hack for now
 
-	if (material_cache.has(material)) {
-		return material_cache[material];
+	if (const MaterialCache *cached = material_cache.getptr(material)) {
+		return *cached;
 	}
 
 	MaterialCache mc;
@@ -598,35 +607,36 @@ void Voxelizer::_sort() {
 void Voxelizer::_fixup_plot(int p_idx, int p_level) {
 	if (p_level == cell_subdiv) {
 		leaf_voxel_count++;
-		float alpha = bake_cells[p_idx].alpha;
+		Cell &cell = bake_cells.write[p_idx];
+		float alpha = cell.alpha;
 
-		bake_cells.write[p_idx].albedo[0] /= alpha;
-		bake_cells.write[p_idx].albedo[1] /= alpha;
-		bake_cells.write[p_idx].albedo[2] /= alpha;
+		cell.albedo[0] /= alpha;
+		cell.albedo[1] /= alpha;
+		cell.albedo[2] /= alpha;
 
 		//transfer emission to light
-		bake_cells.write[p_idx].emission[0] /= alpha;
-		bake_cells.write[p_idx].emission[1] /= alpha;
-		bake_cells.write[p_idx].emission[2] /= alpha;
+		cell.emission[0] /= alpha;
+		cell.emission[1] /= alpha;
+		cell.emission[2] /= alpha;
 
-		bake_cells.write[p_idx].normal[0] /= alpha;
-		bake_cells.write[p_idx].normal[1] /= alpha;
-		bake_cells.write[p_idx].normal[2] /= alpha;
+		cell.normal[0] /= alpha;
+		cell.normal[1] /= alpha;
+		cell.normal[2] /= alpha;
 
-		Vector3 n(bake_cells[p_idx].normal[0], bake_cells[p_idx].normal[1], bake_cells[p_idx].normal[2]);
+		Vector3 n(cell.normal[0], cell.normal[1], cell.normal[2]);
 		if (n.length() < 0.01f) {
 			//too much fight over normal, zero it
-			bake_cells.write[p_idx].normal[0] = 0;
-			bake_cells.write[p_idx].normal[1] = 0;
-			bake_cells.write[p_idx].normal[2] = 0;
+			cell.normal[0] = 0;
+			cell.normal[1] = 0;
+			cell.normal[2] = 0;
 		} else {
 			n.normalize();
-			bake_cells.write[p_idx].normal[0] = n.x;
-			bake_cells.write[p_idx].normal[1] = n.y;
-			bake_cells.write[p_idx].normal[2] = n.z;
+			cell.normal[0] = n.x;
+			cell.normal[1] = n.y;
+			cell.normal[2] = n.z;
 		}
 
-		bake_cells.write[p_idx].alpha = 1.0;
+		cell.alpha = 1.0;
 
 		/*if (bake_light.size()) {
 			for(int i=0;i<6;i++) {
@@ -636,15 +646,18 @@ void Voxelizer::_fixup_plot(int p_idx, int p_level) {
 	} else {
 		//go down
 
-		bake_cells.write[p_idx].emission[0] = 0;
-		bake_cells.write[p_idx].emission[1] = 0;
-		bake_cells.write[p_idx].emission[2] = 0;
-		bake_cells.write[p_idx].normal[0] = 0;
-		bake_cells.write[p_idx].normal[1] = 0;
-		bake_cells.write[p_idx].normal[2] = 0;
-		bake_cells.write[p_idx].albedo[0] = 0;
-		bake_cells.write[p_idx].albedo[1] = 0;
-		bake_cells.write[p_idx].albedo[2] = 0;
+		{
+			Cell &cell = bake_cells.write[p_idx];
+			cell.emission[0] = 0;
+			cell.emission[1] = 0;
+			cell.emission[2] = 0;
+			cell.normal[0] = 0;
+			cell.normal[1] = 0;
+			cell.normal[2] = 0;
+			cell.albedo[0] = 0;
+			cell.albedo[1] = 0;
+			cell.albedo[2] = 0;
+		}
 
 		float alpha_average = 0;
 

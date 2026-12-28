@@ -270,6 +270,7 @@ void NavRegion3D::_build_iteration() {
 	new_iteration->owner_use_edge_connections = get_use_edge_connections();
 
 	iteration_build.region_iteration = new_iteration;
+	iteration_build_cancelled.clear();
 
 	if (use_async_iterations) {
 		iteration_build_thread_task_id = WorkerThreadPool::get_singleton()->add_native_task(&NavRegion3D::_build_iteration_threaded, &iteration_build, true, SNAME("NavRegionBuilder3D"));
@@ -284,6 +285,9 @@ void NavRegion3D::_build_iteration() {
 
 void NavRegion3D::_build_iteration_threaded(void *p_arg) {
 	NavRegionIterationBuild3D *_iteration_build = static_cast<NavRegionIterationBuild3D *>(p_arg);
+	if (_iteration_build->region && _iteration_build->region->iteration_build_cancelled.is_set()) {
+		return;
+	}
 
 	NavRegionBuilder3D::build_iteration(*_iteration_build);
 }
@@ -372,7 +376,8 @@ NavRegion3D::~NavRegion3D() {
 	cancel_sync_request();
 
 	if (iteration_build_thread_task_id != WorkerThreadPool::INVALID_TASK_ID) {
-		WorkerThreadPool::get_singleton()->wait_for_task_completion(iteration_build_thread_task_id);
+		iteration_build_cancelled.set();
+		WorkerThreadPool::get_singleton()->wait_for_task_completion_or_run_inline(iteration_build_thread_task_id);
 		iteration_build_thread_task_id = WorkerThreadPool::INVALID_TASK_ID;
 	}
 

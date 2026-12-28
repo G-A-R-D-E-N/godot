@@ -538,6 +538,10 @@ Error GpakWriter::add_bytes(const String &p_virtual_path, const PackedByteArray 
 	return _add_raw_bytes(p_virtual_path, p_data.ptr(), static_cast<uint64_t>(p_data.size()), p_mode);
 }
 
+Error GpakWriter::add_bytes_for_session(const String &p_virtual_path, const PackedByteArray &p_data, CompressionMode p_mode, uint64_t p_expected_session_id) {
+	return _add_raw_bytes(p_virtual_path, p_data.ptr(), static_cast<uint64_t>(p_data.size()), p_mode, true, p_expected_session_id);
+}
+
 Error GpakWriter::add_file(const String &p_virtual_path, const String &p_source_file_path, CompressionMode p_mode) {
 	Error err = OK;
 	Ref<FileAccess> src = FileAccess::open(p_source_file_path, FileAccess::READ | FileAccess::SKIP_PACK, &err);

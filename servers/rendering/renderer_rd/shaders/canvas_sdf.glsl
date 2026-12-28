@@ -23,8 +23,29 @@ params;
 
 #define SDF_MAX_LENGTH 16384.0
 
+#ifdef MODE_PROCESS
+shared ivec2 s_rel[10][10];
+#endif
+
 void main() {
 	ivec2 pos = ivec2(gl_GlobalInvocationID.xy);
+
+#ifdef MODE_PROCESS
+	if (params.stride == 1) {
+		ivec2 tile_origin = ivec2(gl_WorkGroupID.xy) * 8 - ivec2(1);
+		for (uint idx = gl_LocalInvocationIndex; idx < 100u; idx += 64u) {
+			int ly = int(idx / 10u);
+			int lx = int(idx - uint(ly * 10));
+			ivec2 p = tile_origin + ivec2(lx, ly);
+			if (all(greaterThanEqual(p, ivec2(0))) && all(lessThan(p, params.size))) {
+				s_rel[ly][lx] = imageLoad(src_process, p).xy;
+			}
+		}
+		memoryBarrierShared();
+		barrier();
+	}
+#endif
+
 	if (any(greaterThanEqual(pos, params.size))) { //too large, do nothing
 		return;
 	}
@@ -77,8 +98,9 @@ void main() {
 
 	ivec2 base = pos << params.shift;
 	ivec2 center = base + ivec2(params.shift);
+	ivec2 lpos = ivec2(gl_LocalInvocationID.xy) + ivec2(1);
 
-	ivec2 rel = imageLoad(src_process, pos).xy;
+	ivec2 rel = (params.stride == 1) ? s_rel[lpos.y][lpos.x] : imageLoad(src_process, pos).xy;
 
 	bool solid = rel.x < 0;
 
@@ -108,7 +130,9 @@ void main() {
 			if (any(lessThan(src_pos, ivec2(0))) || any(greaterThanEqual(src_pos, params.size))) {
 				continue;
 			}
-			ivec2 src_rel = imageLoad(src_process, src_pos).xy;
+			ivec2 src_rel = (params.stride == 1)
+					? s_rel[lpos.y + ofs_table[i].y][lpos.x + ofs_table[i].x]
+					: imageLoad(src_process, src_pos).xy;
 			bool src_solid = src_rel.x < 0;
 			if (src_solid) {
 				src_rel = -src_rel - ivec2(1);

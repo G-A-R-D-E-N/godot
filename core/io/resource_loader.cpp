@@ -437,12 +437,14 @@ void ResourceLoader::_run_load_task(void *p_userdata) {
 		//    and more than one thread thought they had to restart
 
 		ThreadLoadStatus status;
+		bool cleaning = false;
 		LocalVector<int> chain;
 
 		do {
 			chain.clear();
 
 			thread_load_mutex.lock();
+			cleaning = cleaning_tasks;
 
 			int waiting_on_thread = load_task.thread_index;
 			int current_thread = waiting_on_thread;
@@ -529,6 +531,10 @@ void ResourceLoader::_run_load_task(void *p_userdata) {
 				wait = false;
 			}
 
+			if (cleaning) {
+				wait = false;
+			}
+
 			// Only yield if we ultimately found a task that we are waiting on.
 			bool should_yield = progress_blocked && wait && waiting_on_task && thread_index >= 0;
 
@@ -550,6 +556,7 @@ void ResourceLoader::_run_load_task(void *p_userdata) {
 				thread_load_mutex.lock();
 				yielders.erase(thread_index);
 				status = load_task.status;
+				cleaning = cleaning_tasks;
 				thread_load_mutex.unlock();
 			} else if (wait) {
 				_progress_main_thread_wait();
@@ -561,12 +568,12 @@ void ResourceLoader::_run_load_task(void *p_userdata) {
 				// yield.
 				OS::get_singleton()->delay_usec(1000);
 			}
-		} while (wait && status == THREAD_LOAD_IN_PROGRESS && !cleaning_tasks);
+		} while (wait && status == THREAD_LOAD_IN_PROGRESS && !cleaning);
 
-		if (cleaning_tasks || status != THREAD_LOAD_IN_PROGRESS) {
+		if (cleaning || status != THREAD_LOAD_IN_PROGRESS) {
 			curr_load_task = curr_load_task_backup;
 			MutexLock thread_load_lock(thread_load_mutex);
-			if (cleaning_tasks) {
+			if (cleaning || cleaning_tasks) {
 				load_task.status = THREAD_LOAD_FAILED;
 			}
 			_restore_thread_wait(thread_index, thread_waiting_on_backup);
@@ -598,7 +605,14 @@ void ResourceLoader::_run_load_task(void *p_userdata) {
 	const String &remapped_path = _path_remap(load_task.local_path, &xl_remapped);
 
 	Error load_err = OK;
-	Ref<Resource> res = _load(remapped_path, remapped_path != load_task.local_path ? load_task.local_path : String(), load_task.type_hint, load_task.cache_mode, &load_err, load_task.use_sub_threads, &load_task.progress);
+	// Pass a thread-local buffer so format loaders writing through r_progress
+	// cannot race with _task_get_progress() reading load_task.progress.
+	// Built-in loaders publish intermediate updates via report_load_progress().
+	float local_progress = 0.0f;
+	float *curr_load_task_progress_backup = curr_load_task_progress;
+	curr_load_task_progress = &local_progress;
+	Ref<Resource> res = _load(remapped_path, remapped_path != load_task.local_path ? load_task.local_path : String(), load_task.type_hint, load_task.cache_mode, &load_err, load_task.use_sub_threads, &local_progress);
+	curr_load_task_progress = curr_load_task_progress_backup;
 	if (MessageQueue::get_singleton() != MessageQueue::get_main_singleton()) {
 		MessageQueue::get_singleton()->flush();
 	}
@@ -781,19 +795,32 @@ void ResourceLoader::_connect_changed(Ref<Resource> p_source, const Callable &p_
 }
 
 void ResourceLoader::_run_load_task_native(void *p_userdata) {
-	Ref<LoadToken> load_token(((ThreadLoadTask *)p_userdata)->load_token);
+	ThreadLoadTask *load_task = (ThreadLoadTask *)p_userdata;
+	Ref<LoadToken> load_token(load_task->load_token);
+	WorkerThreadPool::TaskID task_id = WorkerThreadPool::INVALID_TASK_ID;
 	bool started_by_other = false;
 	{
 		MutexLock thread_load_lock(thread_load_mutex);
-		started_by_other = ((ThreadLoadTask *)p_userdata)->started_load;
+		task_id = load_task->task_id;
+		started_by_other = load_task->started_load;
 	}
 	if (!started_by_other) {
 		_run_load_task(p_userdata);
 	}
+	Ref<LoadToken> owned_token;
 	{
 		MutexLock thread_load_lock(thread_load_mutex);
-		load_token->native_task_finished = true;
+		load_task->native_task_finished = true;
+		NativeLoadTask *native_task = native_load_tasks.getptr(task_id);
+		if (native_task) {
+			native_task->finished = true;
+			owned_token = std::move(native_task->load_token);
+		}
 	}
+	// Release worker references to the load token outside thread_load_mutex so
+	// completed tasks are not retained until deferred main-thread reclamation.
+	owned_token.unref();
+	load_token.unref();
 	if (MessageQueue::get_main_singleton()) {
 		Error err = MessageQueue::get_main_singleton()->push_callable(callable_mp_static(&ResourceLoader::_clear_finished_load_tasks));
 		ERR_FAIL_COND(err != OK);
@@ -804,13 +831,11 @@ bool ResourceLoader::_clear_finished_load_tasks() {
 	ERR_FAIL_COND_V(!Thread::is_main_thread(), false);
 	while (true) {
 		WorkerThreadPool::TaskID task_id = WorkerThreadPool::INVALID_TASK_ID;
-		Ref<LoadToken> load_token;
 		{
 			MutexLock thread_load_lock(thread_load_mutex);
-			for (const KeyValue<WorkerThreadPool::TaskID, Ref<LoadToken>> &E : native_load_tasks) {
-				if (E.value->native_task_finished) {
+			for (const KeyValue<WorkerThreadPool::TaskID, NativeLoadTask> &E : native_load_tasks) {
+				if (E.value.finished) {
 					task_id = E.key;
-					load_token = E.value;
 					break;
 				}
 			}
@@ -823,7 +848,7 @@ bool ResourceLoader::_clear_finished_load_tasks() {
 		if (err != OK) {
 			{
 				MutexLock thread_load_lock(thread_load_mutex);
-				native_load_tasks.insert(task_id, load_token);
+				native_load_tasks.insert(task_id, { Ref<LoadToken>(), true });
 			}
 			ERR_FAIL_V_MSG(false, "Could not reclaim a resource loading task.");
 		}
@@ -906,26 +931,44 @@ Ref<ResourceLoader::LoadToken> ResourceLoader::_load_start(const String &p_path,
 			return Ref<LoadToken>();
 		}
 
+		bool replacing_cache = p_cache_mode == CACHE_MODE_REPLACE || p_cache_mode == CACHE_MODE_REPLACE_DEEP;
 		if (p_for_user) {
-			LoadToken *existing_token = _load_threaded_request_reuse_user_token(p_path);
-			if (existing_token) {
-				return Ref<LoadToken>(existing_token);
+			HashMap<String, LoadToken *>::Iterator E = user_load_tokens.find(p_path);
+			if (E) {
+				LoadToken *existing_user_token = E->value;
+				ThreadLoadTask *existing_user_task = existing_user_token->task_if_unregistered ? existing_user_token->task_if_unregistered : thread_load_tasks.getptr(existing_user_token->local_path);
+				const bool user_task_failed = existing_user_task && existing_user_task->status == THREAD_LOAD_FAILED;
+				const bool user_task_loaded = existing_user_task && existing_user_task->status == THREAD_LOAD_LOADED;
+				if (!user_task_failed && !(replacing_cache && user_task_loaded)) {
+					return Ref<LoadToken>(_load_threaded_request_reuse_user_token(p_path));
+				}
+				// Existing user token has a failed or completed replacement target.
+				// Do not reuse it or overwrite the existing caller's entry in user_load_tokens.
+				print_verbose("load_threaded_request(): Cannot reuse stale user token for '" + p_path + "' while an uncollected request exists.");
+				return Ref<LoadToken>();
 			}
 		}
-
 		if (!ignoring_cache && thread_load_tasks.has(local_path)) {
-			load_token = Ref<LoadToken>(thread_load_tasks[local_path].load_token);
+			ThreadLoadTask &existing_task = thread_load_tasks[local_path];
+			load_token = Ref<LoadToken>(existing_task.load_token);
 			if (load_token.is_valid()) {
-				if (p_for_user) {
-					// Load task exists, with no user tokens at the moment.
-					// Let's "attach" to it.
-					_load_threaded_request_setup_user_token(load_token.ptr(), p_path);
+				bool task_failed = existing_task.status == THREAD_LOAD_FAILED;
+				bool task_loaded = existing_task.status == THREAD_LOAD_LOADED;
+				if (task_failed || (replacing_cache && task_loaded)) {
+					// Do not reuse completed replacement targets or failed tasks.
+					must_not_register = true;
+				} else {
+					if (p_for_user) {
+						// Load task exists, with no user tokens at the moment.
+						// Let's "attach" to it.
+						_load_threaded_request_setup_user_token(load_token.ptr(), p_path);
+					}
+					return load_token;
 				}
-				return load_token;
 			} else {
 				// The token is dying (reached 0 on another thread).
 				// Ensure it's killed now so the path can be safely reused right away.
-				thread_load_tasks[local_path].load_token->clear();
+				existing_task.load_token->clear();
 			}
 		}
 
@@ -951,14 +994,18 @@ Ref<ResourceLoader::LoadToken> ResourceLoader::_load_start(const String &p_path,
 					load_task.resource = existing;
 					load_task.status = THREAD_LOAD_LOADED;
 					load_task.progress = 1.0;
-					DEV_ASSERT(!thread_load_tasks.has(local_path));
-					thread_load_tasks[local_path] = load_task;
+					if (must_not_register) {
+						load_token->task_if_unregistered = memnew(ThreadLoadTask(load_task));
+					} else {
+						DEV_ASSERT(!thread_load_tasks.has(local_path));
+						thread_load_tasks[local_path] = load_task;
+					}
 					return load_token;
 				}
 			}
 
-			// If we want to ignore cache, but there's another task loading it, we can't add this one to the map.
-			must_not_register = ignoring_cache && thread_load_tasks.has(local_path);
+			// If we want to ignore cache (or cannot reuse an existing completed/failed task), we can't add this one to the map.
+			must_not_register = must_not_register || (ignoring_cache && thread_load_tasks.has(local_path));
 			if (must_not_register) {
 				load_token->task_if_unregistered = memnew(ThreadLoadTask(load_task));
 				load_task_ptr = load_token->task_if_unregistered;
@@ -985,7 +1032,12 @@ Ref<ResourceLoader::LoadToken> ResourceLoader::_load_start(const String &p_path,
 			}
 		} else {
 			load_task_ptr->task_id = WorkerThreadPool::get_singleton()->add_native_task(&ResourceLoader::_run_load_task_native, load_task_ptr);
-			native_load_tasks.insert(load_task_ptr->task_id, load_token);
+			if (load_task_ptr->native_task_finished) {
+				// Executed synchronously (e.g. when WorkerThreadPool has no worker threads).
+				native_load_tasks.insert(load_task_ptr->task_id, { Ref<LoadToken>(), true });
+			} else {
+				native_load_tasks.insert(load_task_ptr->task_id, { load_token, false });
+			}
 		}
 	} // MutexLock(thread_load_mutex).
 
@@ -996,32 +1048,45 @@ Ref<ResourceLoader::LoadToken> ResourceLoader::_load_start(const String &p_path,
 	return load_token;
 }
 
+void ResourceLoader::report_load_progress(float *r_progress, float p_progress) {
+	if (r_progress) {
+		*r_progress = p_progress;
+	}
+	if (curr_load_task && r_progress == curr_load_task_progress) {
+		MutexLock lock(thread_load_mutex);
+		curr_load_task->progress = p_progress;
+	}
+}
+
+float ResourceLoader::_task_get_progress(ThreadLoadTask &p_load_task) {
+	if (p_load_task.in_progress_check) {
+		// Given the fact that any resource loaded when an outer stack frame is
+		// loading another one is considered a dependency of it, for progress
+		// tracking purposes, a cycle can happen if even if the original resource
+		// graphs involved have none. For instance, preload() can cause this.
+		return p_load_task.max_reported_progress;
+	}
+	p_load_task.in_progress_check = true;
+	float current_progress = 0.0;
+	int dep_count = p_load_task.sub_tasks.size();
+	if (dep_count > 0) {
+		for (const String &E : p_load_task.sub_tasks) {
+			current_progress += _dependency_get_progress(E);
+		}
+		current_progress /= float(dep_count);
+		current_progress *= 0.5;
+		current_progress += p_load_task.progress * 0.5;
+	} else {
+		current_progress = p_load_task.progress;
+	}
+	p_load_task.max_reported_progress = MAX(p_load_task.max_reported_progress, current_progress);
+	p_load_task.in_progress_check = false;
+	return p_load_task.max_reported_progress;
+}
+
 float ResourceLoader::_dependency_get_progress(const String &p_path) {
 	if (thread_load_tasks.has(p_path)) {
-		ThreadLoadTask &load_task = thread_load_tasks[p_path];
-		if (load_task.in_progress_check) {
-			// Given the fact that any resource loaded when an outer stack frame is
-			// loading another one is considered a dependency of it, for progress
-			// tracking purposes, a cycle can happen if even if the original resource
-			// graphs involved have none. For instance, preload() can cause this.
-			return load_task.max_reported_progress;
-		}
-		load_task.in_progress_check = true;
-		float current_progress = 0.0;
-		int dep_count = load_task.sub_tasks.size();
-		if (dep_count > 0) {
-			for (const String &E : load_task.sub_tasks) {
-				current_progress += _dependency_get_progress(E);
-			}
-			current_progress /= float(dep_count);
-			current_progress *= 0.5;
-			current_progress += load_task.progress * 0.5;
-		} else {
-			current_progress = load_task.progress;
-		}
-		load_task.max_reported_progress = MAX(load_task.max_reported_progress, current_progress);
-		load_task.in_progress_check = false;
-		return load_task.max_reported_progress;
+		return _task_get_progress(thread_load_tasks[p_path]);
 	} else {
 		return 1.0; //assume finished loading it so it no longer exists
 	}
@@ -1051,7 +1116,7 @@ ResourceLoader::ThreadLoadStatus ResourceLoader::load_threaded_get_status(const 
 
 		status = load_task_ptr->status;
 		if (r_progress) {
-			*r_progress = _dependency_get_progress(local_path);
+			*r_progress = _task_get_progress(*load_task_ptr);
 		}
 
 		// Support userland polling in a loop on the main thread.
@@ -1338,8 +1403,31 @@ Ref<Resource> ResourceLoader::_load_complete_inner(LoadToken &p_load_token, Erro
 							MutexLock lock(main_thread_connections_mutex);
 							main_thread_connections.push_back({ &connections, &done });
 						}
-						MessageQueue::get_main_singleton()->push_callable(callable_mp_static(&ResourceLoader::_flush_main_thread_connections));
-						done.wait();
+						Error queue_err = MessageQueue::get_main_singleton()->push_callable(callable_mp_static(&ResourceLoader::_flush_main_thread_connections));
+						if (queue_err != OK) {
+							bool removed = false;
+							{
+								MutexLock lock(main_thread_connections_mutex);
+								for (uint32_t i = main_thread_connections.size(); i > 0; i--) {
+									if (main_thread_connections[i - 1].done == &done) {
+										main_thread_connections.remove_at(i - 1);
+										removed = true;
+										break;
+									}
+								}
+							}
+							if (removed) {
+								if (r_error && *r_error == OK) {
+									*r_error = queue_err;
+								}
+								ERR_PRINT(vformat("Failed to queue main-thread resource changed connections (error %d).", (int)queue_err));
+							} else {
+								// Main thread already claimed this entry and will post `done`.
+								done.wait();
+							}
+						} else {
+							done.wait();
+						}
 					}
 				}
 			}
@@ -1399,12 +1487,23 @@ void ResourceLoader::resource_changed_disconnect(Resource *p_source, const Calla
 void ResourceLoader::resource_changed_emit(Resource *p_source) {
 	print_lt(vformat("%d\t%ud:%s\t" FUNCTION_STR, Thread::get_caller_id(), p_source->get_instance_id(), p_source->get_class()));
 
-	MutexLock lock(thread_load_mutex);
+	LocalVector<Callable> callables;
+	Ref<Resource> source_ref;
+	{
+		MutexLock lock(thread_load_mutex);
 
-	for (const ThreadLoadTask::ResourceChangedConnection &rcc : curr_load_task->resource_changed_connections) {
-		if (unlikely(rcc.source == p_source)) {
-			rcc.callable.call();
+		for (const ThreadLoadTask::ResourceChangedConnection &rcc : curr_load_task->resource_changed_connections) {
+			if (unlikely(rcc.source == p_source)) {
+				callables.push_back(rcc.callable);
+			}
 		}
+		if (!callables.is_empty()) {
+			source_ref = p_source;
+		}
+	}
+
+	for (const Callable &callable : callables) {
+		callable.call();
 	}
 }
 
@@ -1990,6 +2089,7 @@ thread_local bool ResourceLoader::import_thread = false;
 thread_local int ResourceLoader::load_nesting = 0;
 thread_local HashMap<int, HashMap<String, Ref<Resource>>> ResourceLoader::res_ref_overrides;
 thread_local ResourceLoader::ThreadLoadTask *ResourceLoader::curr_load_task = nullptr;
+thread_local float *ResourceLoader::curr_load_task_progress = nullptr;
 thread_local const ResourceLoader::RunningLoad *ResourceLoader::running_loads = nullptr;
 thread_local int ResourceLoader::loads_on_stack = 0;
 
@@ -2001,7 +2101,7 @@ template <>
 thread_local SafeBinaryMutex<ResourceLoader::BINARY_MUTEX_TAG>::TLSData SafeBinaryMutex<ResourceLoader::BINARY_MUTEX_TAG>::tls_data(_get_res_loader_mutex());
 SafeBinaryMutex<ResourceLoader::BINARY_MUTEX_TAG> ResourceLoader::thread_load_mutex;
 HashMap<String, ResourceLoader::ThreadLoadTask> ResourceLoader::thread_load_tasks;
-HashMap<WorkerThreadPool::TaskID, Ref<ResourceLoader::LoadToken>> ResourceLoader::native_load_tasks;
+HashMap<WorkerThreadPool::TaskID, ResourceLoader::NativeLoadTask> ResourceLoader::native_load_tasks;
 HashMap<int, ResourceLoader::ThreadWait> ResourceLoader::thread_waiting_on;
 LocalVector<int> ResourceLoader::yielders;
 BinaryMutex ResourceLoader::main_thread_connections_mutex;

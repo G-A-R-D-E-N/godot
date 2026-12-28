@@ -176,15 +176,21 @@ int AudioStreamPlaybackOggVorbis::_mix_frames_vorbis(AudioFrame *p_buffer, int p
 		have_samples_left = false;
 	}
 
-	if (info.channels > 1) {
-		for (int frame = 0; frame < frames; frame++) {
-			p_buffer[frame].left = pcm[0][frame];
-			p_buffer[frame].right = pcm[1][frame];
-		}
-	} else {
-		for (int frame = 0; frame < frames; frame++) {
-			p_buffer[frame].left = pcm[0][frame];
-			p_buffer[frame].right = pcm[0][frame];
+	if (frames > 0) {
+		if (info.channels > 1) {
+			const float *ch0 = pcm[0];
+			const float *ch1 = pcm[1];
+			for (int frame = 0; frame < frames; frame++) {
+				p_buffer[frame].left = ch0[frame];
+				p_buffer[frame].right = ch1[frame];
+			}
+		} else {
+			const float *ch0 = pcm[0];
+			for (int frame = 0; frame < frames; frame++) {
+				const float sample = ch0[frame];
+				p_buffer[frame].left = sample;
+				p_buffer[frame].right = sample;
+			}
 		}
 	}
 	vorbis_synthesis_read(&dsp_state, frames);
@@ -665,13 +671,18 @@ Ref<AudioStreamOggVorbis> AudioStreamOggVorbis::load_from_buffer(const Vector<ui
 
 			if (packet.bytes > 0) {
 				PackedByteArray data;
-				data.resize(packet.bytes);
+				data.resize_uninitialized(packet.bytes);
 				memcpy(data.ptrw(), packet.packet, packet.bytes);
 				sorted_packets[granule_pos].push_back(data);
 				packet_count++;
 			}
 		}
+		int64_t total_page_packets = 0;
+		for (const KeyValue<uint64_t, Vector<Vector<uint8_t>>> &pair : sorted_packets) {
+			total_page_packets += pair.value.size();
+		}
 		Vector<Vector<uint8_t>> packet_data;
+		packet_data.reserve(total_page_packets);
 		for (const KeyValue<uint64_t, Vector<Vector<uint8_t>>> &pair : sorted_packets) {
 			for (const Vector<uint8_t> &packets : pair.value) {
 				packet_data.push_back(packets);

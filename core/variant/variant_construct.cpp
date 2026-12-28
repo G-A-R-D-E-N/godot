@@ -52,7 +52,7 @@ static void add_constructor(const Vector<String> &p_arg_names) {
 	cd.get_argument_type = T::get_argument_type;
 	cd.argument_count = T::get_argument_count();
 	cd.arg_names = p_arg_names;
-	construct_data[T::get_base_type()].push_back(cd);
+	construct_data[T::get_base_type()].push_back(std::move(cd));
 }
 
 void Variant::_register_variant_constructors() {
@@ -263,15 +263,18 @@ void Variant::_unregister_variant_constructors() {
 
 void Variant::construct(Variant::Type p_type, Variant &r_base, const Variant **p_args, int p_argcount, Callable::CallError &r_error) {
 	ERR_FAIL_INDEX(p_type, Variant::VARIANT_MAX);
-	uint32_t s = construct_data[p_type].size();
+	const LocalVector<VariantConstructData> &ctors = construct_data[p_type];
+	const uint32_t s = ctors.size();
+	const VariantConstructData *ctors_ptr = ctors.ptr();
 	for (uint32_t i = 0; i < s; i++) {
-		int argc = construct_data[p_type][i].argument_count;
+		const VariantConstructData &cd = ctors_ptr[i];
+		const int argc = cd.argument_count;
 		if (argc != p_argcount) {
 			continue;
 		}
 		bool args_match = true;
 		for (int j = 0; j < argc; j++) {
-			if (!Variant::can_convert_strict(p_args[j]->get_type(), construct_data[p_type][i].get_argument_type(j))) {
+			if (!Variant::can_convert_strict(p_args[j]->get_type(), cd.get_argument_type(j))) {
 				args_match = false;
 				break;
 			}
@@ -281,7 +284,7 @@ void Variant::construct(Variant::Type p_type, Variant &r_base, const Variant **p
 			continue;
 		}
 
-		construct_data[p_type][i].construct(r_base, p_args, r_error);
+		cd.construct(r_base, p_args, r_error);
 		return;
 	}
 
@@ -330,13 +333,14 @@ void Variant::get_constructor_list(Type p_type, List<MethodInfo> *r_list) {
 	mi.return_val.type = p_type;
 	mi.name = get_type_name(p_type);
 
-	for (int i = 0; i < get_constructor_count(p_type); i++) {
-		int ac = get_constructor_argument_count(p_type, i);
+	const LocalVector<VariantConstructData> &ctors = construct_data[p_type];
+	for (const VariantConstructData &cd : ctors) {
+		const int ac = cd.argument_count;
 		mi.arguments.clear();
 		for (int j = 0; j < ac; j++) {
 			PropertyInfo arg;
-			arg.name = get_constructor_argument_name(p_type, i, j);
-			arg.type = get_constructor_argument_type(p_type, i, j);
+			arg.name = cd.arg_names[j];
+			arg.type = cd.get_argument_type(j);
 			mi.arguments.push_back(arg);
 		}
 		r_list->push_back(mi);

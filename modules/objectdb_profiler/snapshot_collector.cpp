@@ -69,7 +69,7 @@ void SnapshotCollector::snapshot_objects(Array *p_arr, Dictionary &p_snapshot_co
 	// Get SnapshotDataTransportObject from ObjectID list now that DB is unlocked.
 	LocalVector<SnapshotDataTransportObject> debugger_objects;
 	debugger_objects.reserve(debugger_object_ids.size());
-	for (Pair<ObjectID, StringName> ids : debugger_object_ids) {
+	for (const Pair<ObjectID, StringName> &ids : debugger_object_ids) {
 		ObjectID oid = ids.first;
 		Object *obj = ObjectDB::get_instance(oid);
 		if (unlikely(obj == nullptr)) {
@@ -102,8 +102,10 @@ void SnapshotCollector::snapshot_objects(Array *p_arr, Dictionary &p_snapshot_co
 
 			debug_data.extra_debug_data["node_is_scene_root"] = SceneTree::get_singleton()->get_root() == node;
 
+			const int child_count = node->get_child_count();
 			Array children;
-			for (int i = 0; i < node->get_child_count(); i++) {
+			children.reserve(child_count);
+			for (int i = 0; i < child_count; i++) {
 				children.push_back(node->get_child(i)->get_instance_id());
 			}
 			debug_data.extra_debug_data["node_children"] = children;
@@ -117,6 +119,7 @@ void SnapshotCollector::snapshot_objects(Array *p_arr, Dictionary &p_snapshot_co
 	p_snapshot_context["mem_max_usage"] = Memory::get_mem_max_usage();
 	p_snapshot_context["timestamp"] = Time::get_singleton()->get_unix_time_from_system();
 	p_snapshot_context["game_version"] = get_godot_version_string();
+	p_arr->reserve(debugger_objects.size() * 4 + 1);
 	p_arr->push_back(p_snapshot_context);
 	for (SnapshotDataTransportObject &debug_data : debugger_objects) {
 		debug_data.serialize(*p_arr);
@@ -144,10 +147,11 @@ Error SnapshotCollector::parse_message(void *p_user, const String &p_msg, const 
 		objs_buffer_compressed.resize(objs_buffer.size());
 		int new_size = Compression::compress(objs_buffer_compressed.ptrw(), objs_buffer.ptrw(), objs_buffer.size(), Compression::MODE_DEFLATE);
 		objs_buffer_compressed.resize(new_size);
+		const int64_t compressed_size = objs_buffer_compressed.size();
 		pending_snapshots[request_id] = objs_buffer_compressed;
 
 		// Tell the editor how long the snapshot is.
-		Array resp = { request_id, pending_snapshots[request_id].size() };
+		Array resp = { request_id, compressed_size };
 		EngineDebugger::get_singleton()->send_message("snapshot:snapshot_prepared", resp);
 
 	} else if (p_msg == "request_snapshot_chunk") {
@@ -155,11 +159,12 @@ Error SnapshotCollector::parse_message(void *p_user, const String &p_msg, const 
 		int begin = p_args[1];
 		int end = p_args[2];
 
-		Array resp = { request_id, pending_snapshots[request_id].slice(begin, end) };
+		const Vector<uint8_t> &snapshot = pending_snapshots[request_id];
+		Array resp = { request_id, snapshot.slice(begin, end) };
 		EngineDebugger::get_singleton()->send_message("snapshot:snapshot_chunk", resp);
 
 		// If we sent the last part of the string, delete it locally.
-		if (end >= pending_snapshots[request_id].size()) {
+		if (end >= snapshot.size()) {
 			pending_snapshots.erase(request_id);
 		}
 	} else {

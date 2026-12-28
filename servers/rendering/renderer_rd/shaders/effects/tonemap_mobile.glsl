@@ -747,7 +747,8 @@ vec3 do_fxaa(vec3 color, float exposure, vec2 uv_interp) {
 
 vec3 apply_night_vision(vec3 color, float exposure) {
 	float luminance = dot(color, vec3(0.2126, 0.7152, 0.0722));
-	float photopic = smoothstep(0.0, 1.0, (log2(max(luminance, 1e-30)) - log2(exposure) - params.night_vision_log_min) * params.night_vision_inv_range);
+	float log_exp = log2(max(exposure, 1e-20));
+	float photopic = smoothstep(0.0, 1.0, (log2(max(luminance, 1e-30)) - log_exp - params.night_vision_log_min) * params.night_vision_inv_range);
 	if (photopic >= 1.0) {
 		return color;
 	}
@@ -757,12 +758,24 @@ vec3 apply_night_vision(vec3 color, float exposure) {
 	float radius = strength_acuity.y * (1.0 - photopic);
 	if (radius > 0.0) {
 		vec2 offset = radius * params.src_pixel_size;
+		float tap_scale = params.luminance_multiplier * exposure;
 #ifdef USE_MULTIVIEW
-		vec3 taps = textureLod(source_color, vec3(uv_interp - offset, ViewIndex), 0.0).rgb + textureLod(source_color, vec3(uv_interp + offset, ViewIndex), 0.0).rgb + textureLod(source_color, vec3(uv_interp + vec2(offset.x, -offset.y), ViewIndex), 0.0).rgb + textureLod(source_color, vec3(uv_interp + vec2(-offset.x, offset.y), ViewIndex), 0.0).rgb;
+		vec3 t0 = textureLod(source_color, vec3(uv_interp - offset, ViewIndex), 0.0).rgb * tap_scale;
+		vec3 t1 = textureLod(source_color, vec3(uv_interp + offset, ViewIndex), 0.0).rgb * tap_scale;
+		vec3 t2 = textureLod(source_color, vec3(uv_interp + vec2(offset.x, -offset.y), ViewIndex), 0.0).rgb * tap_scale;
+		vec3 t3 = textureLod(source_color, vec3(uv_interp + vec2(-offset.x, offset.y), ViewIndex), 0.0).rgb * tap_scale;
 #else
-		vec3 taps = textureLod(source_color, uv_interp - offset, 0.0).rgb + textureLod(source_color, uv_interp + offset, 0.0).rgb + textureLod(source_color, uv_interp + vec2(offset.x, -offset.y), 0.0).rgb + textureLod(source_color, uv_interp + vec2(-offset.x, offset.y), 0.0).rgb;
+		vec3 t0 = textureLod(source_color, uv_interp - offset, 0.0).rgb * tap_scale;
+		vec3 t1 = textureLod(source_color, uv_interp + offset, 0.0).rgb * tap_scale;
+		vec3 t2 = textureLod(source_color, uv_interp + vec2(offset.x, -offset.y), 0.0).rgb * tap_scale;
+		vec3 t3 = textureLod(source_color, uv_interp + vec2(-offset.x, offset.y), 0.0).rgb * tap_scale;
 #endif
-		rod = 0.5 * rod + 0.125 * dot(taps, NIGHT_VISION_ROD_WEIGHTS) * params.luminance_multiplier * exposure;
+		float w0 = 1.0 - smoothstep(0.0, 1.0, (log2(max(dot(t0, vec3(0.2126, 0.7152, 0.0722)), 1e-30)) - log_exp - params.night_vision_log_min) * params.night_vision_inv_range);
+		float w1 = 1.0 - smoothstep(0.0, 1.0, (log2(max(dot(t1, vec3(0.2126, 0.7152, 0.0722)), 1e-30)) - log_exp - params.night_vision_log_min) * params.night_vision_inv_range);
+		float w2 = 1.0 - smoothstep(0.0, 1.0, (log2(max(dot(t2, vec3(0.2126, 0.7152, 0.0722)), 1e-30)) - log_exp - params.night_vision_log_min) * params.night_vision_inv_range);
+		float w3 = 1.0 - smoothstep(0.0, 1.0, (log2(max(dot(t3, vec3(0.2126, 0.7152, 0.0722)), 1e-30)) - log_exp - params.night_vision_log_min) * params.night_vision_inv_range);
+		float rod_sum = rod * 4.0 + dot(t0, NIGHT_VISION_ROD_WEIGHTS) * w0 + dot(t1, NIGHT_VISION_ROD_WEIGHTS) * w1 + dot(t2, NIGHT_VISION_ROD_WEIGHTS) * w2 + dot(t3, NIGHT_VISION_ROD_WEIGHTS) * w3;
+		rod = rod_sum / (4.0 + w0 + w1 + w2 + w3);
 	}
 #endif
 	vec2 xy = unpackHalf2x16(params.night_vision_chromaticity);

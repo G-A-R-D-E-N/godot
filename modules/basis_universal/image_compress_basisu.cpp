@@ -156,8 +156,16 @@ Vector<uint8_t> basis_universal_packer(const Ref<Image> &p_image, Image::UsedCha
 		Vector<uint8_t> image_data = image->get_data();
 		basisu::vector<basisu::image> basisu_mipmaps;
 		basisu::vector<basisu::imagef> basisu_mipmaps_hdr;
+		const int32_t mip_count = image->get_mipmap_count();
+		if (mip_count > 0) {
+			if (is_hdr) {
+				basisu_mipmaps_hdr.reserve(mip_count);
+			} else {
+				basisu_mipmaps.reserve(mip_count);
+			}
+		}
 
-		for (int32_t i = 0; i <= image->get_mipmap_count(); i++) {
+		for (int32_t i = 0; i <= mip_count; i++) {
 			int64_t ofs, size;
 			int mip_width, mip_height;
 			image->get_mipmap_offset_size_and_dimensions(i, ofs, size, mip_width, mip_height);
@@ -170,9 +178,9 @@ Vector<uint8_t> basis_universal_packer(const Ref<Image> &p_image, Image::UsedCha
 				memcpy(reinterpret_cast<uint8_t *>(basisu_image.get_ptr()), image_mip_data, size);
 
 				if (i == 0) {
-					params.m_source_images_hdr.push_back(basisu_image);
+					params.m_source_images_hdr.emplace_back(std::move(basisu_image));
 				} else {
-					basisu_mipmaps_hdr.push_back(basisu_image);
+					basisu_mipmaps_hdr.emplace_back(std::move(basisu_image));
 				}
 
 			} else {
@@ -180,17 +188,17 @@ Vector<uint8_t> basis_universal_packer(const Ref<Image> &p_image, Image::UsedCha
 				memcpy(basisu_image.get_ptr(), image_mip_data, size);
 
 				if (i == 0) {
-					params.m_source_images.push_back(basisu_image);
+					params.m_source_images.emplace_back(std::move(basisu_image));
 				} else {
-					basisu_mipmaps.push_back(basisu_image);
+					basisu_mipmaps.emplace_back(std::move(basisu_image));
 				}
 			}
 		}
 
 		if (is_hdr) {
-			params.m_source_mipmap_images_hdr.push_back(basisu_mipmaps_hdr);
+			params.m_source_mipmap_images_hdr.emplace_back(std::move(basisu_mipmaps_hdr));
 		} else {
-			params.m_source_mipmap_images.push_back(basisu_mipmaps);
+			params.m_source_mipmap_images.emplace_back(std::move(basisu_mipmaps));
 		}
 	}
 
@@ -204,12 +212,14 @@ Vector<uint8_t> basis_universal_packer(const Ref<Image> &p_image, Image::UsedCha
 	const basisu::uint8_vec &basisu_encoded = compressor.get_output_ktx2_file();
 
 	Vector<uint8_t> basisu_data;
-	basisu_data.resize(basisu_encoded.size() + 4);
+	basisu_data.resize_uninitialized(basisu_encoded.size() + 4);
 	uint8_t *basisu_data_ptr = basisu_data.ptrw();
 
 	// Copy the encoded BasisU data into the output buffer.
 	*(uint32_t *)basisu_data_ptr = decompress_format | BASIS_DECOMPRESS_FLAG_KTX2;
-	memcpy(basisu_data_ptr + 4, basisu_encoded.get_ptr(), basisu_encoded.size());
+	if (!basisu_encoded.empty()) {
+		memcpy(basisu_data_ptr + 4, basisu_encoded.get_ptr(), basisu_encoded.size());
+	}
 
 	print_verbose(vformat("BasisU: Encoding a %dx%d image with %d mipmaps took %d ms.", p_image->get_width(), p_image->get_height(), p_image->get_mipmap_count(), OS::get_singleton()->get_ticks_msec() - start_time));
 
@@ -230,12 +240,13 @@ Ref<Image> basis_universal_unpacker_ptr(const uint8_t *p_data, int p_size) {
 	Image::Format image_format = Image::FORMAT_MAX;
 
 	// Get supported compression formats.
-	bool bptc_supported = RS::get_singleton()->has_os_feature("bptc");
-	bool astc_supported = RS::get_singleton()->has_os_feature("astc");
-	bool rgtc_supported = RS::get_singleton()->has_os_feature("rgtc");
-	bool s3tc_supported = RS::get_singleton()->has_os_feature("s3tc");
-	bool etc2_supported = RS::get_singleton()->has_os_feature("etc2");
-	bool astc_hdr_supported = RS::get_singleton()->has_os_feature("astc_hdr");
+	RS *rs = RS::get_singleton();
+	bool bptc_supported = rs->has_os_feature("bptc");
+	bool astc_supported = rs->has_os_feature("astc");
+	bool rgtc_supported = rs->has_os_feature("rgtc");
+	bool s3tc_supported = rs->has_os_feature("s3tc");
+	bool etc2_supported = rs->has_os_feature("etc2");
+	bool astc_hdr_supported = rs->has_os_feature("astc_hdr");
 
 	bool needs_ra_rg_swap = false;
 	bool needs_rg_trim = false;
@@ -351,19 +362,27 @@ Ref<Image> basis_universal_unpacker_ptr(const uint8_t *p_data, int p_size) {
 
 		transcoder.start_transcoding();
 
+		const uint32_t img_width = transcoder.get_width();
+		const uint32_t img_height = transcoder.get_height();
+		const uint32_t img_levels = transcoder.get_levels();
+		const bool is_compressed_fmt = Image::is_format_compressed(image_format);
+
 		// Create the buffer for transcoded/decompressed data.
 		Vector<uint8_t> out_data;
-		out_data.resize(Image::get_image_data_size(transcoder.get_width(), transcoder.get_height(), image_format, transcoder.get_levels() > 1));
+		const int64_t out_size = Image::get_image_data_size(img_width, img_height, image_format, img_levels > 1);
+		out_data.resize_uninitialized(out_size);
 
 		uint8_t *dst = out_data.ptrw();
-		memset(dst, 0, out_data.size());
+		if (out_size > 0) {
+			memset(dst, 0, out_size);
+		}
 
-		for (uint32_t i = 0; i < transcoder.get_levels(); i++) {
+		for (uint32_t i = 0; i < img_levels; i++) {
 			basist::ktx2_image_level_info basisu_level;
 			transcoder.get_image_level_info(basisu_level, i, 0, 0);
 
-			uint32_t mip_block_or_pixel_count = Image::is_format_compressed(image_format) ? basisu_level.m_total_blocks : basisu_level.m_orig_width * basisu_level.m_orig_height;
-			int64_t ofs = Image::get_image_mipmap_offset(transcoder.get_width(), transcoder.get_height(), image_format, i);
+			uint32_t mip_block_or_pixel_count = is_compressed_fmt ? basisu_level.m_total_blocks : basisu_level.m_orig_width * basisu_level.m_orig_height;
+			int64_t ofs = Image::get_image_mipmap_offset(img_width, img_height, image_format, i);
 
 			bool result = transcoder.transcode_image_level(i, 0, 0, dst + ofs, mip_block_or_pixel_count, basisu_format);
 
@@ -373,7 +392,7 @@ Ref<Image> basis_universal_unpacker_ptr(const uint8_t *p_data, int p_size) {
 			}
 		}
 
-		image = Image::create_from_data(transcoder.get_width(), transcoder.get_height(), transcoder.get_levels() > 1, image_format, out_data);
+		image = Image::create_from_data(img_width, img_height, img_levels > 1, image_format, out_data);
 	} else {
 		basist::basisu_transcoder transcoder;
 		ERR_FAIL_COND_V(!transcoder.validate_header(src_ptr, src_size), image);
@@ -382,19 +401,23 @@ Ref<Image> basis_universal_unpacker_ptr(const uint8_t *p_data, int p_size) {
 
 		basist::basisu_image_info basisu_info;
 		transcoder.get_image_info(src_ptr, src_size, basisu_info, 0);
+		const bool is_compressed_fmt = Image::is_format_compressed(image_format);
 
 		// Create the buffer for transcoded/decompressed data.
 		Vector<uint8_t> out_data;
-		out_data.resize(Image::get_image_data_size(basisu_info.m_width, basisu_info.m_height, image_format, basisu_info.m_total_levels > 1));
+		const int64_t out_size = Image::get_image_data_size(basisu_info.m_width, basisu_info.m_height, image_format, basisu_info.m_total_levels > 1);
+		out_data.resize_uninitialized(out_size);
 
 		uint8_t *dst = out_data.ptrw();
-		memset(dst, 0, out_data.size());
+		if (out_size > 0) {
+			memset(dst, 0, out_size);
+		}
 
 		for (uint32_t i = 0; i < basisu_info.m_total_levels; i++) {
 			basist::basisu_image_level_info basisu_level;
 			transcoder.get_image_level_info(src_ptr, src_size, basisu_level, 0, i);
 
-			uint32_t mip_block_or_pixel_count = Image::is_format_compressed(image_format) ? basisu_level.m_total_blocks : basisu_level.m_orig_width * basisu_level.m_orig_height;
+			uint32_t mip_block_or_pixel_count = is_compressed_fmt ? basisu_level.m_total_blocks : basisu_level.m_orig_width * basisu_level.m_orig_height;
 			int64_t ofs = Image::get_image_mipmap_offset(basisu_info.m_width, basisu_info.m_height, image_format, i);
 
 			bool result = transcoder.transcode_image_level(src_ptr, src_size, 0, i, dst + ofs, mip_block_or_pixel_count, basisu_format);

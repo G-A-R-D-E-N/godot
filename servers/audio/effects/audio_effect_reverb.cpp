@@ -34,51 +34,66 @@
 #include "servers/audio/audio_server.h"
 
 void AudioEffectReverbInstance::process(const AudioFrame *p_src_frames, AudioFrame *p_dst_frames, int p_frame_count) {
+	const AudioEffectReverb *cfg = base.ptr();
+	const float predelay = cfg->predelay;
+	const float predelay_fb = cfg->predelay_fb;
+	const float hpf = cfg->hpf;
+	const float room_size = cfg->room_size;
+	const float damping = cfg->damping;
+	const float spread = cfg->spread;
+	const float wet = cfg->wet;
+	const float dry = cfg->dry;
+
 	for (int i = 0; i < 2; i++) {
 		Reverb &r = reverb[i];
 
-		r.set_predelay(base->predelay);
-		r.set_predelay_feedback(base->predelay_fb);
-		r.set_highpass(base->hpf);
-		r.set_room_size(base->room_size);
-		r.set_damp(base->damping);
-		r.set_extra_spread(base->spread);
-		r.set_wet(base->wet);
-		r.set_dry(base->dry);
+		r.set_predelay(predelay);
+		r.set_predelay_feedback(predelay_fb);
+		r.set_highpass(hpf);
+		r.set_room_size(room_size);
+		r.set_damp(damping);
+		r.set_extra_spread(spread);
+		r.set_wet(wet);
+		r.set_dry(dry);
 	}
 
 	int todo = p_frame_count;
-	int offset = 0;
+	const AudioFrame *src = p_src_frames;
+	AudioFrame *dst = p_dst_frames;
+	float *src_buf = tmp_src;
+	float *dst_buf = tmp_dst;
 
-	while (todo) {
-		int to_mix = MIN(todo, Reverb::INPUT_BUFFER_MAX_SIZE);
-
-		for (int j = 0; j < to_mix; j++) {
-			tmp_src[j] = p_src_frames[offset + j].left;
-		}
-
-		reverb[0].process(tmp_src, tmp_dst, to_mix);
+	while (todo > 0) {
+		const int to_mix = MIN(todo, Reverb::INPUT_BUFFER_MAX_SIZE);
 
 		for (int j = 0; j < to_mix; j++) {
-			p_dst_frames[offset + j].left = tmp_dst[j];
-			tmp_src[j] = p_src_frames[offset + j].right;
+			src_buf[j] = src[j].left;
 		}
 
-		reverb[1].process(tmp_src, tmp_dst, to_mix);
+		reverb[0].process(src_buf, dst_buf, to_mix);
 
 		for (int j = 0; j < to_mix; j++) {
-			p_dst_frames[offset + j].right = tmp_dst[j];
+			dst[j].left = dst_buf[j];
+			src_buf[j] = src[j].right;
 		}
 
-		offset += to_mix;
+		reverb[1].process(src_buf, dst_buf, to_mix);
+
+		for (int j = 0; j < to_mix; j++) {
+			dst[j].right = dst_buf[j];
+		}
+
+		src += to_mix;
+		dst += to_mix;
 		todo -= to_mix;
 	}
 }
 
 AudioEffectReverbInstance::AudioEffectReverbInstance() {
-	reverb[0].set_mix_rate(AudioServer::get_singleton()->get_mix_rate());
+	const float mix_rate = AudioServer::get_singleton()->get_mix_rate();
+	reverb[0].set_mix_rate(mix_rate);
 	reverb[0].set_extra_spread_base(0);
-	reverb[1].set_mix_rate(AudioServer::get_singleton()->get_mix_rate());
+	reverb[1].set_mix_rate(mix_rate);
 	reverb[1].set_extra_spread_base(0.000521); //for stereo effect
 }
 
@@ -98,7 +113,8 @@ void AudioEffectReverb::set_predelay_feedback(float p_feedback) {
 }
 
 void AudioEffectReverb::set_room_size(float p_size) {
-	room_size = p_size;
+	ERR_FAIL_COND(!Math::is_finite(p_size));
+	room_size = CLAMP(p_size, 0.0f, 1.0f);
 }
 
 void AudioEffectReverb::set_damping(float p_damping) {
@@ -106,7 +122,8 @@ void AudioEffectReverb::set_damping(float p_damping) {
 }
 
 void AudioEffectReverb::set_spread(float p_spread) {
-	spread = p_spread;
+	ERR_FAIL_COND(!Math::is_finite(p_spread));
+	spread = CLAMP(p_spread, 0.0f, 1.0f);
 }
 
 void AudioEffectReverb::set_dry(float p_dry) {

@@ -25,13 +25,15 @@ layout(location = 0) out vec3 uv_interp;
 
 void main() {
 #ifdef MODE_TRIANGLES
-	uint triangle_idx = params.base_index + gl_VertexIndex / 3;
-	uint triangle_subidx = gl_VertexIndex % 3;
+	uint v_idx = uint(gl_VertexIndex);
+	uint tri = v_idx / 3u;
+	uint triangle_idx = params.base_index + tri;
+	uint triangle_subidx = v_idx - tri * 3u;
 
 	vec2 uv;
-	if (triangle_subidx == 0) {
+	if (triangle_subidx == 0u) {
 		uv = vertices.data[triangles.data[triangle_idx].indices.x].uv;
-	} else if (triangle_subidx == 1) {
+	} else if (triangle_subidx == 1u) {
 		uv = vertices.data[triangles.data[triangle_idx].indices.y].uv;
 	} else {
 		uv = vertices.data[triangles.data[triangle_idx].indices.z].uv;
@@ -42,22 +44,23 @@ void main() {
 #endif
 
 #ifdef MODE_LINES
-	uint seam_idx = params.base_index + gl_VertexIndex / 4;
-	uint seam_subidx = gl_VertexIndex % 4;
+	uint v_idx = uint(gl_VertexIndex);
+	uint seam_idx = params.base_index + (v_idx >> 2u);
+	uint seam_subidx = v_idx & 3u;
 
 	uint src_idx;
 	uint dst_idx;
 
-	if (seam_subidx == 0) {
+	if (seam_subidx == 0u) {
 		src_idx = seams.data[seam_idx].b.x;
 		dst_idx = seams.data[seam_idx].a.x;
-	} else if (seam_subidx == 1) {
+	} else if (seam_subidx == 1u) {
 		src_idx = seams.data[seam_idx].b.y;
 		dst_idx = seams.data[seam_idx].a.y;
-	} else if (seam_subidx == 2) {
+	} else if (seam_subidx == 2u) {
 		src_idx = seams.data[seam_idx].a.x;
 		dst_idx = seams.data[seam_idx].b.x;
-	} else if (seam_subidx == 3) {
+	} else if (seam_subidx == 3u) {
 		src_idx = seams.data[seam_idx].a.y;
 		dst_idx = seams.data[seam_idx].b.y;
 	}

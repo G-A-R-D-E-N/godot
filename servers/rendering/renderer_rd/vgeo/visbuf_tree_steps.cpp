@@ -162,7 +162,6 @@ bool VisbufTreeSteps::write_set(const LocalVector<Surface> &p_surfaces, const ui
 	LocalVector<VisbufStepsStep> steps;
 	LocalVector<VisbufStepsPart> parts;
 	LocalVector<Cut> reached;
-	LocalVector<Cut> part_starts;
 	reached.resize(p_surfaces.size());
 	for (const float error : errors) {
 		VisbufStepsStep step = {};

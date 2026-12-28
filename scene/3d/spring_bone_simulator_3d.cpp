@@ -290,6 +290,11 @@ void SpringBoneSimulator3D::_get_property_list(List<PropertyInfo> *p_list) const
 	}
 
 	LocalVector<PropertyInfo> props;
+	uint32_t prop_count = 0;
+	for (uint32_t i = 0; i < settings.size(); i++) {
+		prop_count += 27 + settings[i]->joints.size() * 9 + settings[i]->exclude_collisions.size() + settings[i]->collisions.size();
+	}
+	props.reserve(prop_count);
 
 	for (uint32_t i = 0; i < settings.size(); i++) {
 		String path = "settings/" + itos(i) + "/";

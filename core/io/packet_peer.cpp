@@ -52,15 +52,13 @@ Error PacketPeer::get_packet_buffer(Vector<uint8_t> &r_buffer) {
 	int buffer_size;
 	RETURN_IF_ERROR(get_packet(&buffer, buffer_size));
 
-	r_buffer.resize(buffer_size);
-	if (buffer_size == 0) {
+	if (buffer_size <= 0) {
+		r_buffer.resize(0);
 		return OK;
 	}
 
-	uint8_t *w = r_buffer.ptrw();
-	for (int i = 0; i < buffer_size; i++) {
-		w[i] = buffer[i];
-	}
+	r_buffer.resize_uninitialized(buffer_size);
+	memcpy(r_buffer.ptrw(), buffer, buffer_size);
 
 	return OK;
 }
@@ -97,8 +95,8 @@ Error PacketPeer::put_var(const Variant &p_packet, bool p_full_objects) {
 	ERR_FAIL_COND_V_MSG(len > encode_buffer_max_size, ERR_OUT_OF_MEMORY, "Failed to encode variant, encode size is bigger then encode_buffer_max_size. Consider raising it via 'set_encode_buffer_max_size'.");
 
 	if (unlikely(encode_buffer.size() < len)) {
-		encode_buffer.resize(0); // Avoid realloc
-		encode_buffer.resize(Math::next_power_of_2((uint32_t)len));
+		encode_buffer.resize(0);
+		encode_buffer.resize_uninitialized(Math::next_power_of_2((uint32_t)len));
 	}
 
 	uint8_t *w = encode_buffer.ptrw();
@@ -191,13 +189,15 @@ Error PacketPeerStream::_poll_buffer() const {
 	ERR_FAIL_COND_V(peer.is_null(), ERR_UNCONFIGURED);
 
 	int read = 0;
-	ERR_FAIL_COND_V(input_buffer.size() < ring_buffer.space_left(), ERR_UNAVAILABLE);
-	RETURN_IF_ERROR(peer->get_partial_data(input_buffer.ptrw(), ring_buffer.space_left(), read));
+	const int space = ring_buffer.space_left();
+	ERR_FAIL_COND_V(input_buffer.size() < space, ERR_UNAVAILABLE);
+	uint8_t *in_ptr = input_buffer.ptrw();
+	RETURN_IF_ERROR(peer->get_partial_data(in_ptr, space, read));
 	if (read == 0) {
 		return OK;
 	}
 
-	int w = ring_buffer.write(&input_buffer[0], read);
+	int w = ring_buffer.write(in_ptr, read);
 	ERR_FAIL_COND_V(w != read, ERR_BUG);
 
 	return OK;
@@ -264,13 +264,13 @@ Error PacketPeerStream::put_packet(const uint8_t *p_buffer, int p_buffer_size) {
 	ERR_FAIL_COND_V(p_buffer_size < 0, ERR_INVALID_PARAMETER);
 	ERR_FAIL_COND_V(p_buffer_size + 4 > output_buffer.size(), ERR_INVALID_PARAMETER);
 
-	encode_uint32(p_buffer_size, output_buffer.ptrw());
-	uint8_t *dst = &output_buffer.write[4];
-	for (int i = 0; i < p_buffer_size; i++) {
-		dst[i] = p_buffer[i];
+	uint8_t *out_ptr = output_buffer.ptrw();
+	encode_uint32(p_buffer_size, out_ptr);
+	if (p_buffer_size > 0) {
+		memcpy(out_ptr + 4, p_buffer, p_buffer_size);
 	}
 
-	return peer->put_data(&output_buffer[0], p_buffer_size + 4);
+	return peer->put_data(out_ptr, p_buffer_size + 4);
 }
 
 int PacketPeerStream::get_max_packet_size() const {
@@ -293,8 +293,9 @@ void PacketPeerStream::set_input_buffer_max_size(int p_max_size) {
 	ERR_FAIL_COND_MSG(p_max_size < 0, "Max size of input buffer size cannot be smaller than 0.");
 	// WARNING: May lose packets.
 	ERR_FAIL_COND_MSG(ring_buffer.data_left(), "Buffer in use, resizing would cause loss of data.");
-	ring_buffer.resize(Math::nearest_shift(Math::next_power_of_2((uint32_t)p_max_size + (uint32_t)4)) - 1);
-	input_buffer.resize(Math::next_power_of_2((uint32_t)p_max_size + (uint32_t)4));
+	const uint32_t buf_size = Math::next_power_of_2((uint32_t)p_max_size + (uint32_t)4);
+	ring_buffer.resize(Math::nearest_shift(buf_size) - 1);
+	input_buffer.resize(buf_size);
 }
 
 int PacketPeerStream::get_input_buffer_max_size() const {

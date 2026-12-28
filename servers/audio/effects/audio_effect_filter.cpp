@@ -35,36 +35,28 @@
 
 template <int S>
 void AudioEffectFilterInstance::_process_filter(const AudioFrame *p_src_frames, AudioFrame *p_dst_frames, int p_frame_count) {
+	AudioFilterSW::Processor *left_proc = filter_process[0];
+	AudioFilterSW::Processor *right_proc = filter_process[1];
 	for (int i = 0; i < p_frame_count; i++) {
-		float f = p_src_frames[i].left;
-		filter_process[0][0].process_one(f);
+		float l = p_src_frames[i].left;
+		float r = p_src_frames[i].right;
+		left_proc[0].process_one(l);
+		right_proc[0].process_one(r);
 		if constexpr (S > 1) {
-			filter_process[0][1].process_one(f);
+			left_proc[1].process_one(l);
+			right_proc[1].process_one(r);
 		}
 		if constexpr (S > 2) {
-			filter_process[0][2].process_one(f);
+			left_proc[2].process_one(l);
+			right_proc[2].process_one(r);
 		}
 		if constexpr (S > 3) {
-			filter_process[0][3].process_one(f);
+			left_proc[3].process_one(l);
+			right_proc[3].process_one(r);
 		}
 
-		p_dst_frames[i].left = f;
-	}
-
-	for (int i = 0; i < p_frame_count; i++) {
-		float f = p_src_frames[i].right;
-		filter_process[1][0].process_one(f);
-		if constexpr (S > 1) {
-			filter_process[1][1].process_one(f);
-		}
-		if constexpr (S > 2) {
-			filter_process[1][2].process_one(f);
-		}
-		if constexpr (S > 3) {
-			filter_process[1][3].process_one(f);
-		}
-
-		p_dst_frames[i].right = f;
+		p_dst_frames[i].left = l;
+		p_dst_frames[i].right = r;
 	}
 }
 
@@ -77,8 +69,9 @@ void AudioEffectFilterInstance::process(const AudioFrame *p_src_frames, AudioFra
 	filter.set_stages(stages);
 	filter.set_sampling_rate(AudioServer::get_singleton()->get_mix_rate());
 
+	const int active_stages = CLAMP(stages, 0, 4);
 	for (int i = 0; i < 2; i++) {
-		for (int j = 0; j < 4; j++) {
+		for (int j = 0; j < active_stages; j++) {
 			filter_process[i][j].update_coeffs();
 		}
 	}

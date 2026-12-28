@@ -59,7 +59,8 @@ void GodotBodyPair2D::_contact_added_callback(const Vector2 &p_point_A, const Ve
 	contact.used = true;
 
 	// Attempt to determine if the contact will be reused.
-	real_t recycle_radius_2 = space->get_contact_recycle_radius() * space->get_contact_recycle_radius();
+	const real_t recycle_radius = space->get_contact_recycle_radius();
+	real_t recycle_radius_2 = recycle_radius * recycle_radius;
 
 	for (int i = 0; i < contact_count; i++) {
 		Contact &c = contacts[i];
@@ -142,7 +143,7 @@ void GodotBodyPair2D::_validate_contacts() {
 			Vector2 axis = global_A - global_B;
 			real_t depth = axis.dot(c.normal);
 
-			if (depth < -max_separation || (global_B + c.normal * depth - global_A).length_squared() > max_separation2) {
+			if (depth < -max_separation || (c.normal * depth - axis).length_squared() > max_separation2) {
 				erase = true;
 			}
 		}
@@ -269,16 +270,17 @@ bool GodotBodyPair2D::setup(real_t p_step) {
 		}
 	}
 
-	//use local A coordinates to avoid numerical issues on collision detection
-	offset_B = B->get_transform().get_origin() - A->get_transform().get_origin();
+	const Transform2D &transform_A = A->get_transform();
+	const Transform2D &transform_B = B->get_transform();
+	const Vector2 &offset_A = transform_A.get_origin();
+	offset_B = transform_B.get_origin() - offset_A;
 
 	_validate_contacts();
 
-	const Vector2 &offset_A = A->get_transform().get_origin();
-	Transform2D xform_Au = A->get_transform().untranslated();
+	Transform2D xform_Au = transform_A.untranslated();
 	Transform2D xform_A = xform_Au * A->get_shape_transform(shape_A);
 
-	Transform2D xform_Bu = B->get_transform();
+	Transform2D xform_Bu = transform_B;
 	xform_Bu.columns[2] -= offset_A;
 	Transform2D xform_B = xform_Bu * B->get_shape_transform(shape_B);
 
@@ -287,10 +289,12 @@ bool GodotBodyPair2D::setup(real_t p_step) {
 
 	Vector2 motion_A, motion_B;
 
-	if (A->get_continuous_collision_detection_mode() == PS2DE::CCD_MODE_CAST_SHAPE) {
+	const PS2DE::CCDMode ccd_A = A->get_continuous_collision_detection_mode();
+	const PS2DE::CCDMode ccd_B = B->get_continuous_collision_detection_mode();
+	if (ccd_A == PS2DE::CCD_MODE_CAST_SHAPE) {
 		motion_A = A->get_motion();
 	}
-	if (B->get_continuous_collision_detection_mode() == PS2DE::CCD_MODE_CAST_SHAPE) {
+	if (ccd_B == PS2DE::CCD_MODE_CAST_SHAPE) {
 		motion_B = B->get_motion();
 	}
 
@@ -300,12 +304,12 @@ bool GodotBodyPair2D::setup(real_t p_step) {
 	if (!collided) {
 		oneway_disabled = false;
 
-		if (A->get_continuous_collision_detection_mode() == PS2DE::CCD_MODE_CAST_RAY && collide_A) {
+		if (ccd_A == PS2DE::CCD_MODE_CAST_RAY && collide_A) {
 			check_ccd = true;
 			return true;
 		}
 
-		if (B->get_continuous_collision_detection_mode() == PS2DE::CCD_MODE_CAST_RAY && collide_B) {
+		if (ccd_B == PS2DE::CCD_MODE_CAST_RAY && collide_B) {
 			check_ccd = true;
 			return true;
 		}
@@ -394,13 +398,15 @@ bool GodotBodyPair2D::pre_solve(real_t p_step) {
 	GodotShape2D *shape_A_ptr = A->get_shape(shape_A);
 	GodotShape2D *shape_B_ptr = B->get_shape(shape_B);
 
-	if (shape_A_ptr->get_custom_bias() || shape_B_ptr->get_custom_bias()) {
-		if (shape_A_ptr->get_custom_bias() == 0) {
-			bias = shape_B_ptr->get_custom_bias();
-		} else if (shape_B_ptr->get_custom_bias() == 0) {
-			bias = shape_A_ptr->get_custom_bias();
+	const real_t custom_bias_A = shape_A_ptr->get_custom_bias();
+	const real_t custom_bias_B = shape_B_ptr->get_custom_bias();
+	if (custom_bias_A || custom_bias_B) {
+		if (custom_bias_A == 0) {
+			bias = custom_bias_B;
+		} else if (custom_bias_B == 0) {
+			bias = custom_bias_A;
 		} else {
-			bias = (shape_B_ptr->get_custom_bias() + shape_A_ptr->get_custom_bias()) * 0.5;
+			bias = (custom_bias_B + custom_bias_A) * 0.5;
 		}
 	}
 
@@ -408,15 +414,23 @@ bool GodotBodyPair2D::pre_solve(real_t p_step) {
 
 	bool do_process = false;
 
-	const Vector2 &offset_A = A->get_transform().get_origin();
 	const Transform2D &transform_A = A->get_transform();
 	const Transform2D &transform_B = B->get_transform();
+	const Vector2 &offset_A = transform_A.get_origin();
+	const Vector2 &com_A = A->get_center_of_mass();
+	const Vector2 &com_B = B->get_center_of_mass();
 
 	real_t inv_inertia_A = collide_A ? A->get_inv_inertia() : 0.0;
 	real_t inv_inertia_B = collide_B ? B->get_inv_inertia() : 0.0;
 
 	real_t inv_mass_A = collide_A ? A->get_inv_mass() : 0.0;
 	real_t inv_mass_B = collide_B ? B->get_inv_mass() : 0.0;
+	const real_t inv_mass_sum = inv_mass_A + inv_mass_B;
+	const real_t neg_bias_inv_dt = -bias * inv_dt;
+	const bool report_A = A->can_report_contacts();
+	const bool report_B = B->can_report_contacts();
+	const bool report_any = report_A || report_B;
+	const real_t combined_bounce = combine_bounce(A, B);
 
 	for (int i = 0; i < contact_count; i++) {
 		Contact &c = contacts[i];
@@ -439,37 +453,39 @@ bool GodotBodyPair2D::pre_solve(real_t p_step) {
 		}
 #endif
 
-		c.rA = global_A - A->get_center_of_mass();
-		c.rB = global_B - B->get_center_of_mass() - offset_B;
+		c.rA = global_A - com_A;
+		c.rB = global_B - com_B - offset_B;
 
 		// Precompute normal mass, tangent mass, and bias.
+		const real_t rA_sq = c.rA.length_squared();
+		const real_t rB_sq = c.rB.length_squared();
 		real_t rnA = c.rA.dot(c.normal);
 		real_t rnB = c.rB.dot(c.normal);
-		real_t kNormal = inv_mass_A + inv_mass_B;
-		kNormal += inv_inertia_A * (c.rA.dot(c.rA) - rnA * rnA) + inv_inertia_B * (c.rB.dot(c.rB) - rnB * rnB);
+		real_t kNormal = inv_mass_sum + inv_inertia_A * (rA_sq - rnA * rnA) + inv_inertia_B * (rB_sq - rnB * rnB);
 		c.mass_normal = 1.0f / kNormal;
 
 		Vector2 tangent = c.normal.orthogonal();
 		real_t rtA = c.rA.dot(tangent);
 		real_t rtB = c.rB.dot(tangent);
-		real_t kTangent = inv_mass_A + inv_mass_B;
-		kTangent += inv_inertia_A * (c.rA.dot(c.rA) - rtA * rtA) + inv_inertia_B * (c.rB.dot(c.rB) - rtB * rtB);
+		real_t kTangent = inv_mass_sum + inv_inertia_A * (rA_sq - rtA * rtA) + inv_inertia_B * (rB_sq - rtB * rtB);
 		c.mass_tangent = 1.0f / kTangent;
 
-		c.bias = -bias * inv_dt * MIN(0.0f, -depth + max_penetration);
+		c.bias = neg_bias_inv_dt * MIN(0.0f, -depth + max_penetration);
 		c.depth = depth;
 
 		Vector2 P = c.acc_normal_impulse * c.normal + c.acc_tangent_impulse * tangent;
 
 		c.acc_impulse -= P;
 
-		if (A->can_report_contacts() || B->can_report_contacts()) {
-			Vector2 crB = Vector2(-B->get_angular_velocity() * c.rB.y, B->get_angular_velocity() * c.rB.x) + B->get_linear_velocity();
-			Vector2 crA = Vector2(-A->get_angular_velocity() * c.rA.y, A->get_angular_velocity() * c.rA.x) + A->get_linear_velocity();
-			if (A->can_report_contacts()) {
+		if (report_any) {
+			const real_t ang_vel_B = B->get_angular_velocity();
+			const real_t ang_vel_A = A->get_angular_velocity();
+			Vector2 crB = Vector2(-ang_vel_B * c.rB.y, ang_vel_B * c.rB.x) + B->get_linear_velocity();
+			Vector2 crA = Vector2(-ang_vel_A * c.rA.y, ang_vel_A * c.rA.x) + A->get_linear_velocity();
+			if (report_A) {
 				A->add_contact(global_A + offset_A, -c.normal, depth, shape_A, crA, global_B + offset_A, shape_B, B->get_instance_id(), B->get_self(), crB, c.acc_impulse);
 			}
-			if (B->can_report_contacts()) {
+			if (report_B) {
 				B->add_contact(global_B + offset_A, c.normal, depth, shape_B, crB, global_A + offset_A, shape_A, A->get_instance_id(), A->get_self(), crA, c.acc_impulse);
 			}
 		}
@@ -483,18 +499,20 @@ bool GodotBodyPair2D::pre_solve(real_t p_step) {
 		{
 			// Apply normal + friction impulse
 			if (collide_A) {
-				A->apply_impulse(-P, c.rA + A->get_center_of_mass());
+				A->apply_impulse(-P, c.rA + com_A);
 			}
 			if (collide_B) {
-				B->apply_impulse(P, c.rB + B->get_center_of_mass());
+				B->apply_impulse(P, c.rB + com_B);
 			}
 		}
 #endif
 
-		c.bounce = combine_bounce(A, B);
+		c.bounce = combined_bounce;
 		if (c.bounce) {
-			Vector2 crA(-A->get_prev_angular_velocity() * c.rA.y, A->get_prev_angular_velocity() * c.rA.x);
-			Vector2 crB(-B->get_prev_angular_velocity() * c.rB.y, B->get_prev_angular_velocity() * c.rB.x);
+			const real_t prev_ang_A = A->get_prev_angular_velocity();
+			const real_t prev_ang_B = B->get_prev_angular_velocity();
+			Vector2 crA(-prev_ang_A * c.rA.y, prev_ang_A * c.rA.x);
+			Vector2 crB(-prev_ang_B * c.rB.y, prev_ang_B * c.rB.x);
 			Vector2 dv = B->get_prev_linear_velocity() + crB - A->get_prev_linear_velocity() - crA;
 			c.bounce = c.bounce * dv.dot(c.normal);
 		}
@@ -515,6 +533,10 @@ void GodotBodyPair2D::solve(real_t p_step) {
 
 	real_t inv_mass_A = collide_A ? A->get_inv_mass() : 0.0;
 	real_t inv_mass_B = collide_B ? B->get_inv_mass() : 0.0;
+	const real_t inv_mass_sum = inv_mass_A + inv_mass_B;
+	const Vector2 &com_A = A->get_center_of_mass();
+	const Vector2 &com_B = B->get_center_of_mass();
+	const real_t friction = combine_friction(A, B);
 
 	for (int i = 0; i < contact_count; ++i) {
 		Contact &c = contacts[i];
@@ -525,12 +547,16 @@ void GodotBodyPair2D::solve(real_t p_step) {
 
 		// Relative velocity at contact
 
-		Vector2 crA(-A->get_angular_velocity() * c.rA.y, A->get_angular_velocity() * c.rA.x);
-		Vector2 crB(-B->get_angular_velocity() * c.rB.y, B->get_angular_velocity() * c.rB.x);
+		const real_t ang_A = A->get_angular_velocity();
+		const real_t ang_B = B->get_angular_velocity();
+		Vector2 crA(-ang_A * c.rA.y, ang_A * c.rA.x);
+		Vector2 crB(-ang_B * c.rB.y, ang_B * c.rB.x);
 		Vector2 dv = B->get_linear_velocity() + crB - A->get_linear_velocity() - crA;
 
-		Vector2 crbA(-A->get_biased_angular_velocity() * c.rA.y, A->get_biased_angular_velocity() * c.rA.x);
-		Vector2 crbB(-B->get_biased_angular_velocity() * c.rB.y, B->get_biased_angular_velocity() * c.rB.x);
+		const real_t bang_A = A->get_biased_angular_velocity();
+		const real_t bang_B = B->get_biased_angular_velocity();
+		Vector2 crbA(-bang_A * c.rA.y, bang_A * c.rA.x);
+		Vector2 crbB(-bang_B * c.rB.y, bang_B * c.rB.x);
 		Vector2 dbv = B->get_biased_linear_velocity() + crbB - A->get_biased_linear_velocity() - crbA;
 
 		real_t vn = dv.dot(c.normal);
@@ -546,38 +572,38 @@ void GodotBodyPair2D::solve(real_t p_step) {
 		Vector2 jb = c.normal * (c.acc_bias_impulse - jbnOld);
 
 		if (collide_A) {
-			A->apply_bias_impulse(-jb, c.rA + A->get_center_of_mass(), max_bias_av);
+			A->apply_bias_impulse(-jb, c.rA + com_A, max_bias_av);
 		}
 		if (collide_B) {
-			B->apply_bias_impulse(jb, c.rB + B->get_center_of_mass(), max_bias_av);
+			B->apply_bias_impulse(jb, c.rB + com_B, max_bias_av);
 		}
 
-		crbA = Vector2(-A->get_biased_angular_velocity() * c.rA.y, A->get_biased_angular_velocity() * c.rA.x);
-		crbB = Vector2(-B->get_biased_angular_velocity() * c.rB.y, B->get_biased_angular_velocity() * c.rB.x);
+		const real_t bang_A2 = A->get_biased_angular_velocity();
+		const real_t bang_B2 = B->get_biased_angular_velocity();
+		crbA = Vector2(-bang_A2 * c.rA.y, bang_A2 * c.rA.x);
+		crbB = Vector2(-bang_B2 * c.rB.y, bang_B2 * c.rB.x);
 		dbv = B->get_biased_linear_velocity() + crbB - A->get_biased_linear_velocity() - crbA;
 
 		vbn = dbv.dot(c.normal);
 
 		if (Math::abs(-vbn + c.bias) > MIN_VELOCITY) {
-			real_t jbn_com = (-vbn + c.bias) / (inv_mass_A + inv_mass_B);
+			real_t jbn_com = (-vbn + c.bias) / inv_mass_sum;
 			real_t jbnOld_com = c.acc_bias_impulse_center_of_mass;
 			c.acc_bias_impulse_center_of_mass = MAX(jbnOld_com + jbn_com, 0.0f);
 
 			Vector2 jb_com = c.normal * (c.acc_bias_impulse_center_of_mass - jbnOld_com);
 
 			if (collide_A) {
-				A->apply_bias_impulse(-jb_com, A->get_center_of_mass(), 0.0f);
+				A->apply_bias_impulse(-jb_com, com_A, 0.0f);
 			}
 			if (collide_B) {
-				B->apply_bias_impulse(jb_com, B->get_center_of_mass(), 0.0f);
+				B->apply_bias_impulse(jb_com, com_B, 0.0f);
 			}
 		}
 
 		real_t jn = -(c.bounce + vn) * c.mass_normal;
 		real_t jnOld = c.acc_normal_impulse;
 		c.acc_normal_impulse = MAX(jnOld + jn, 0.0f);
-
-		real_t friction = combine_friction(A, B);
 
 		real_t jtMax = friction * c.acc_normal_impulse;
 		real_t jt = -vt * c.mass_tangent;
@@ -587,10 +613,10 @@ void GodotBodyPair2D::solve(real_t p_step) {
 		Vector2 j = c.normal * (c.acc_normal_impulse - jnOld) + tangent * (c.acc_tangent_impulse - jtOld);
 
 		if (collide_A) {
-			A->apply_impulse(-j, c.rA + A->get_center_of_mass());
+			A->apply_impulse(-j, c.rA + com_A);
 		}
 		if (collide_B) {
-			B->apply_impulse(j, c.rB + B->get_center_of_mass());
+			B->apply_impulse(j, c.rB + com_B);
 		}
 		c.acc_impulse -= j;
 	}

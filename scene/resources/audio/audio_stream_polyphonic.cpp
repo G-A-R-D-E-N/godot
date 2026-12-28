@@ -81,12 +81,13 @@ void AudioStreamPlaybackPolyphonic::stop() {
 		return;
 	}
 
+	AudioServer *audio_server = AudioServer::get_singleton();
 	bool locked = false;
 	for (Stream &s : streams) {
 		if (s.active.is_set()) {
 			// Need locking because something may still be mixing.
 			locked = true;
-			AudioServer::get_singleton()->lock();
+			audio_server->lock();
 		}
 		s.active.clear();
 		s.finish_request.clear();
@@ -94,7 +95,7 @@ void AudioStreamPlaybackPolyphonic::stop() {
 		s.stream.unref();
 	}
 	if (locked) {
-		AudioServer::get_singleton()->unlock();
+		audio_server->unlock();
 	}
 
 	active = false;
@@ -129,8 +130,8 @@ int AudioStreamPlaybackPolyphonic::mix(AudioFrame *p_buffer, float p_rate_scale,
 	}
 
 	// Pre-clear buffer.
-	for (int i = 0; i < p_frames; i++) {
-		p_buffer[i] = AudioFrame(0, 0);
+	if (p_frames > 0) {
+		memset(p_buffer, 0, sizeof(AudioFrame) * p_frames);
 	}
 
 	for (Stream &s : streams) {
@@ -177,8 +178,9 @@ int AudioStreamPlaybackPolyphonic::mix(AudioFrame *p_buffer, float p_rate_scale,
 			int to_mix = MIN(todo, int(INTERNAL_BUFFER_LEN));
 			int mixed = s.stream_playback->mix(internal_buffer, p_rate_scale * s.pitch_scale, to_mix);
 
+			AudioFrame *dst = p_buffer + offset;
 			for (int i = 0; i < to_mix; i++) {
-				p_buffer[offset + i] += internal_buffer[i] * volume;
+				dst[i] += internal_buffer[i] * volume;
 				volume += volume_inc;
 			}
 
@@ -208,58 +210,60 @@ int AudioStreamPlaybackPolyphonic::mix(AudioFrame *p_buffer, float p_rate_scale,
 AudioStreamPlaybackPolyphonic::ID AudioStreamPlaybackPolyphonic::play_stream(const Ref<AudioStream> &p_stream, float p_from_offset, float p_volume_db, float p_pitch_scale, AuSE::PlaybackType p_playback_type, const StringName &p_bus) {
 	ERR_FAIL_COND_V(p_stream.is_null(), INVALID_ID);
 
+	AudioServer *audio_server = AudioServer::get_singleton();
 	AuSE::PlaybackType playback_type = p_playback_type == AuSE::PlaybackType::PLAYBACK_TYPE_DEFAULT
-			? AudioServer::get_singleton()->get_default_playback_type()
+			? audio_server->get_default_playback_type()
 			: p_playback_type;
 
 	for (uint32_t i = 0; i < streams.size(); i++) {
-		if (streams[i].active.is_set() && streams[i].stream_playback->get_is_sample()) {
-			Ref<AudioSamplePlayback> active_sample_playback = streams[i].stream_playback->get_sample_playback();
-			if (active_sample_playback.is_null() || !AudioServer::get_singleton()->is_sample_playback_active(active_sample_playback)) {
-				streams[i].active.clear();
+		Stream &s = streams[i];
+		if (s.active.is_set() && s.stream_playback->get_is_sample()) {
+			Ref<AudioSamplePlayback> active_sample_playback = s.stream_playback->get_sample_playback();
+			if (active_sample_playback.is_null() || !audio_server->is_sample_playback_active(active_sample_playback)) {
+				s.active.clear();
 			}
 		}
 
-		if (!streams[i].active.is_set()) {
+		if (!s.active.is_set()) {
 			// Can use this stream, as it's not active.
-			streams[i].stream = p_stream;
-			streams[i].stream_playback = streams[i].stream->instantiate_playback();
-			streams[i].play_offset = p_from_offset;
-			streams[i].volume_db = p_volume_db;
-			streams[i].prev_volume_db = p_volume_db;
-			streams[i].pitch_scale = p_pitch_scale;
-			streams[i].id = id_counter++;
-			streams[i].finish_request.clear();
-			streams[i].pending_play.set();
-			streams[i].active.set();
+			s.stream = p_stream;
+			s.stream_playback = s.stream->instantiate_playback();
+			s.play_offset = p_from_offset;
+			s.volume_db = p_volume_db;
+			s.prev_volume_db = p_volume_db;
+			s.pitch_scale = p_pitch_scale;
+			s.id = id_counter++;
+			s.finish_request.clear();
+			s.pending_play.set();
+			s.active.set();
 
 			// Sample playback.
 			if (playback_type == AuSE::PlaybackType::PLAYBACK_TYPE_SAMPLE && p_stream->can_be_sampled()) {
-				streams[i].stream_playback->set_is_sample(true);
-				if (!AudioServer::get_singleton()->is_stream_registered_as_sample(p_stream)) {
-					AudioServer::get_singleton()->register_stream_as_sample(p_stream);
+				s.stream_playback->set_is_sample(true);
+				if (!audio_server->is_stream_registered_as_sample(p_stream)) {
+					audio_server->register_stream_as_sample(p_stream);
 				}
 				float linear_volume = Math::db_to_linear(p_volume_db);
 				Ref<AudioSamplePlayback> sp;
 				sp.instantiate();
-				sp->stream = streams[i].stream;
+				sp->stream = s.stream;
 				sp->offset = p_from_offset;
-				sp->volume_vector.resize(4);
+				sp->volume_vector.resize_uninitialized(4);
 				sp->volume_vector.write[0] = AudioFrame(linear_volume, linear_volume);
 				sp->volume_vector.write[1] = AudioFrame(linear_volume, /* LFE= */ 1.0f);
 				sp->volume_vector.write[2] = AudioFrame(linear_volume, linear_volume);
 				sp->volume_vector.write[3] = AudioFrame(linear_volume, linear_volume);
 				sp->bus = p_bus;
 
-				if (streams[i].stream_playback->get_sample_playback().is_valid()) {
-					AudioServer::get_singleton()->stop_playback_stream(streams[i].stream_playback);
+				if (s.stream_playback->get_sample_playback().is_valid()) {
+					audio_server->stop_playback_stream(s.stream_playback);
 				}
 
-				streams[i].stream_playback->set_sample_playback(sp);
-				AudioServer::get_singleton()->start_sample_playback(sp);
+				s.stream_playback->set_sample_playback(sp);
+				audio_server->start_sample_playback(sp);
 			}
 
-			return (ID(i) << INDEX_SHIFT) | ID(streams[i].id);
+			return (ID(i) << INDEX_SHIFT) | ID(s.id);
 		}
 	}
 

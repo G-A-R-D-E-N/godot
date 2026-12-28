@@ -500,6 +500,7 @@ Error HTTPClientTCP::poll() {
 					// Broken web servers should be fixed.
 					bool keep_alive = true;
 
+					response_headers.reserve(responses.size());
 					for (int i = 0; i < responses.size(); i++) {
 						String header = responses[i].strip_edges();
 						String s = header.to_lower();
@@ -650,11 +651,11 @@ PackedByteArray HTTPClientTCP::read_response_body_chunk() {
 					}
 
 					chunk_left = len + 2;
-					chunk.resize(chunk_left);
+					chunk.resize_uninitialized(chunk_left);
 				}
 			} else {
 				int rec = 0;
-				err = _get_http_data(&chunk.write[chunk.size() - chunk_left], chunk_left, rec);
+				err = _get_http_data(chunk.ptrw() + (chunk.size() - chunk_left), chunk_left, rec);
 				if (rec == 0) {
 					break;
 				}
@@ -668,9 +669,11 @@ PackedByteArray HTTPClientTCP::read_response_body_chunk() {
 						break;
 					}
 
-					ret.resize(chunk_size - 2);
-					uint8_t *w = ret.ptrw();
-					memcpy(w, chunk.ptr(), chunk_size - 2);
+					if (chunk_size > 2) {
+						ret.resize_uninitialized(chunk_size - 2);
+						uint8_t *w = ret.ptrw();
+						memcpy(w, chunk.ptr(), chunk_size - 2);
+					}
 					chunk.clear();
 				}
 
@@ -680,14 +683,14 @@ PackedByteArray HTTPClientTCP::read_response_body_chunk() {
 
 	} else {
 		int to_read = !read_until_eof ? MIN(body_left, read_chunk_size) : read_chunk_size;
-		ret.resize(to_read);
+		if (to_read > 0) {
+			ret.resize_uninitialized(to_read);
+		}
+		uint8_t *w = to_read > 0 ? ret.ptrw() : nullptr;
 		int _offset = 0;
 		while (to_read > 0) {
 			int rec = 0;
-			{
-				uint8_t *w = ret.ptrw();
-				err = _get_http_data(w + _offset, to_read, rec);
-			}
+			err = _get_http_data(w + _offset, to_read, rec);
 			if (rec <= 0) { // Ended up reading less.
 				ret.resize(_offset);
 				break;

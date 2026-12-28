@@ -36,6 +36,7 @@
 
 #include "core/object/worker_thread_pool.h"
 #include "core/os/rw_lock.h"
+#include "core/templates/safe_refcount.h"
 #include "scene/resources/navigation_mesh.h"
 
 class NavRegion3D : public NavBase3D {
@@ -63,6 +64,7 @@ class NavRegion3D : public NavBase3D {
 	bool use_async_iterations = true;
 	SelfList<NavRegion3D> async_list_element;
 	WorkerThreadPool::TaskID iteration_build_thread_task_id = WorkerThreadPool::INVALID_TASK_ID;
+	SafeFlag iteration_build_cancelled;
 	static void _build_iteration_threaded(void *p_arg);
 
 	bool iteration_dirty = true;

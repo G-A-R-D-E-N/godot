@@ -158,7 +158,7 @@ void prepare_depths_and_mips(vec4 p_samples, uvec2 p_output_coord, uvec2 p_gtid)
 #else
 		depth_buffer[depth_array_index][buffer_coord.y][buffer_coord.x] = avg;
 	}
-	still_alive = p_gtid.x % 16 == depth_array_offset.x && p_gtid.y % 16 == depth_array_offset.y;
+	still_alive = ((gl_WorkGroupID.x & 1u) == 0u) && ((gl_WorkGroupID.y & 1u) == 0u) && (p_gtid.x == depth_array_offset.x) && (p_gtid.y == depth_array_offset.y);
 
 	p_output_coord /= 2;
 	memoryBarrierShared();

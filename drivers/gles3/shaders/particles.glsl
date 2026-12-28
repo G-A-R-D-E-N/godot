@@ -174,10 +174,11 @@ uint hash(uint x) {
 
 vec3 safe_normalize(vec3 direction) {
 	const float EPSILON = 0.001;
-	if (length(direction) < EPSILON) {
+	float len_sq = dot(direction, direction);
+	if (len_sq < EPSILON * EPSILON) {
 		return vec3(0.0);
 	}
-	return normalize(direction);
+	return direction * inversesqrt(len_sq);
 }
 
 // Needed whenever 2D sdf texture is read from as it is packed in RGBA8.
@@ -257,7 +258,8 @@ void main() {
 #endif
 	uint index = uint(gl_VertexID);
 	if (emitting) {
-		float restart_phase = float(index) / float(total_particles);
+		float inv_total_particles = 1.0 / float(total_particles);
+		float restart_phase = float(index) * inv_total_particles;
 
 		if (randomness > 0.0) {
 			uint seed = cycle;
@@ -266,8 +268,8 @@ void main() {
 			}
 			seed *= uint(total_particles);
 			seed += index;
-			float random = float(hash(seed) % uint(65536)) / 65536.0;
-			restart_phase += randomness * random * 1.0 / float(total_particles);
+			float random = float(hash(seed) & uint(65535)) * (1.0 / 65536.0);
+			restart_phase += randomness * random * inv_total_particles;
 		}
 
 		restart_phase *= (1.0 - explosiveness);
@@ -323,20 +325,19 @@ void main() {
 			vec3 local_pos = rel_vec * mat3(attractors[i].transform);
 
 			if (attractors[i].type == ATTRACTOR_TYPE_SPHERE) {
-				dir = safe_normalize(rel_vec);
 				float d = length(local_pos) / attractors[i].extents.x;
 				if (d > 1.0) {
 					continue;
 				}
+				dir = safe_normalize(rel_vec);
 				amount = max(0.0, 1.0 - d);
 			} else if (attractors[i].type == ATTRACTOR_TYPE_BOX) {
-				dir = safe_normalize(rel_vec);
-
 				vec3 abs_pos = abs(local_pos / attractors[i].extents.xyz);
 				float d = max(abs_pos.x, max(abs_pos.y, abs_pos.z));
 				if (d > 1.0) {
 					continue;
 				}
+				dir = safe_normalize(rel_vec);
 				amount = max(0.0, 1.0 - d);
 			} else if (attractors[i].type == ATTRACTOR_TYPE_VECTOR_FIELD) {
 			}
@@ -367,9 +368,7 @@ void main() {
 			vec2 uv_pos = sdf_pos * sdf_to_screen.xy + sdf_to_screen.zw;
 
 			if (all(greaterThan(uv_pos, vec2(0.0))) && all(lessThan(uv_pos, vec2(1.0)))) {
-				vec2 pos2 = pos + vec2(0, particle_size);
-				vec2 sdf_pos2 = vec2(dot(vec4(pos2, 0, 1), to_sdf_x), dot(vec4(pos2, 0, 1), to_sdf_y));
-				float sdf_particle_size = distance(sdf_pos, sdf_pos2);
+				float sdf_particle_size = length(vec2(to_sdf_x.y, to_sdf_y.y)) * abs(particle_size);
 
 				float d = vec4_to_float(texture(height_field_texture, uv_pos)) * SDF_MAX_LENGTH;
 
@@ -382,13 +381,15 @@ void main() {
 							vec4_to_float(texture(height_field_texture, uv_pos + vec2(0.0, EPSILON))) - vec4_to_float(texture(height_field_texture, uv_pos - vec2(0.0, EPSILON)))));
 
 					collided = true;
-					sdf_pos2 = sdf_pos + n * d;
-					pos2 = vec2(dot(vec4(sdf_pos2, 0, 1), colliders[0].transform[2]), dot(vec4(sdf_pos2, 0, 1), colliders[0].transform[3]));
+					vec2 sdf_pos2 = sdf_pos + n * d;
+					vec2 pos2 = vec2(dot(vec4(sdf_pos2, 0, 1), colliders[0].transform[2]), dot(vec4(sdf_pos2, 0, 1), colliders[0].transform[3]));
 
 					n = pos - pos2;
 
-					collision_normal = normalize(vec3(n, 0.0));
-					collision_depth = length(n);
+					float n_len_sq = dot(n, n);
+					float n_inv_len = inversesqrt(n_len_sq);
+					collision_normal = vec3(n * n_inv_len, 0.0);
+					collision_depth = n_len_sq * n_inv_len;
 				}
 			}
 
@@ -404,12 +405,14 @@ void main() {
 				// Allowing for a small epsilon to allow particle just touching colliders to count as collided
 				const float EPSILON = 0.001;
 				if (colliders[i].type == COLLIDER_TYPE_SPHERE) {
-					float d = length(rel_vec) - (particle_size + colliders[i].extents.x);
+					float rel_len_sq = dot(rel_vec, rel_vec);
+					float rel_inv_len = inversesqrt(rel_len_sq);
+					float d = rel_len_sq * rel_inv_len - (particle_size + colliders[i].extents.x);
 
 					if (d < EPSILON) {
 						col = true;
 						depth = -d;
-						normal = normalize(rel_vec);
+						normal = rel_vec * rel_inv_len;
 					}
 				} else if (colliders[i].type == COLLIDER_TYPE_BOX) {
 					vec3 abs_pos = abs(local_pos);
@@ -420,10 +423,12 @@ void main() {
 
 						vec3 closest = min(abs_pos, colliders[i].extents.xyz);
 						vec3 rel = abs_pos - closest;
-						depth = length(rel) - particle_size;
+						float rel_len_sq = dot(rel, rel);
+						float rel_inv_len = inversesqrt(rel_len_sq);
+						depth = rel_len_sq * rel_inv_len - particle_size;
 						if (depth < EPSILON) {
 							col = true;
-							normal = mat3(colliders[i].transform) * (normalize(rel) * sgn_pos);
+							normal = mat3(colliders[i].transform) * (rel * rel_inv_len * sgn_pos);
 							depth = -depth;
 						}
 					} else {
@@ -439,7 +444,7 @@ void main() {
 						}
 
 						col = true;
-						depth = dot(normal * axis_len, vec3(1)) + particle_size;
+						depth = dot(normal, axis_len) + particle_size;
 						normal = mat3(colliders[i].transform) * (normal * sgn_pos);
 					}
 				} else if (colliders[i].type == COLLIDER_TYPE_SDF) {
@@ -464,10 +469,9 @@ void main() {
 						vec3 pos3 = (vec3(uvw_pos.x, texture(height_field_texture, uvw_pos.xz + vec2(0, DELTA)).r, uvw_pos.z + DELTA) * 2.0 - 1.0) * colliders[i].extents.xyz;
 
 						normal = normalize(cross(pos1 - pos2, pos1 - pos3));
-						float local_y = (vec3(local_pos / colliders[i].extents.xyz) * 0.5 + 0.5).y;
 
 						col = true;
-						depth = dot(normal, pos1) - dot(normal, local_pos_bottom);
+						depth = dot(normal, pos1 - local_pos_bottom);
 					}
 				}
 
@@ -479,8 +483,10 @@ void main() {
 					} else {
 						vec3 c = collision_normal * collision_depth;
 						c += normal * max(0.0, depth - dot(normal, c));
-						collision_normal = normalize(c);
-						collision_depth = length(c);
+						float c_len_sq = dot(c, c);
+						float c_inv_len = inversesqrt(c_len_sq);
+						collision_normal = c * c_inv_len;
+						collision_depth = c_len_sq * c_inv_len;
 					}
 				}
 			}

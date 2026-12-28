@@ -182,18 +182,19 @@ void SkeletonModification2DJiggle::_execute_jiggle_joint(int p_joint_idx, Node2D
 	Transform2D operation_bone_trans = operation_bone->get_global_transform();
 	Vector2 target_position = p_target->get_global_position();
 
-	jiggle_data_chain.write[p_joint_idx].force = (target_position - jiggle_data_chain[p_joint_idx].dynamic_position) * jiggle_data_chain[p_joint_idx].stiffness * p_delta;
+	Jiggle_Joint_Data2D &joint = jiggle_data_chain.write[p_joint_idx];
+	joint.force = (target_position - joint.dynamic_position) * joint.stiffness * p_delta;
 
-	if (jiggle_data_chain[p_joint_idx].use_gravity) {
-		jiggle_data_chain.write[p_joint_idx].force += jiggle_data_chain[p_joint_idx].gravity * p_delta;
+	if (joint.use_gravity) {
+		joint.force += joint.gravity * p_delta;
 	}
 
-	jiggle_data_chain.write[p_joint_idx].acceleration = jiggle_data_chain[p_joint_idx].force / jiggle_data_chain[p_joint_idx].mass;
-	jiggle_data_chain.write[p_joint_idx].velocity += jiggle_data_chain[p_joint_idx].acceleration * (1 - jiggle_data_chain[p_joint_idx].damping);
+	joint.acceleration = joint.force / joint.mass;
+	joint.velocity += joint.acceleration * (1 - joint.damping);
 
-	jiggle_data_chain.write[p_joint_idx].dynamic_position += jiggle_data_chain[p_joint_idx].velocity + jiggle_data_chain[p_joint_idx].force;
-	jiggle_data_chain.write[p_joint_idx].dynamic_position += operation_bone_trans.get_origin() - jiggle_data_chain[p_joint_idx].last_position;
-	jiggle_data_chain.write[p_joint_idx].last_position = operation_bone_trans.get_origin();
+	joint.dynamic_position += joint.velocity + joint.force;
+	joint.dynamic_position += operation_bone_trans.get_origin() - joint.last_position;
+	joint.last_position = operation_bone_trans.get_origin();
 
 	// Collision detection/response
 	if (use_colliders) {
@@ -205,27 +206,27 @@ void SkeletonModification2DJiggle::_execute_jiggle_joint(int p_joint_idx, Node2D
 
 			PS2DT::RayParameters ray_params;
 			ray_params.from = operation_bone_trans.get_origin();
-			ray_params.to = jiggle_data_chain[p_joint_idx].dynamic_position;
+			ray_params.to = joint.dynamic_position;
 			ray_params.collision_mask = collision_mask;
 
 			// Add exception support?
 			bool ray_hit = space_state->intersect_ray(ray_params, ray_result);
 
 			if (ray_hit) {
-				jiggle_data_chain.write[p_joint_idx].dynamic_position = jiggle_data_chain[p_joint_idx].last_noncollision_position;
-				jiggle_data_chain.write[p_joint_idx].acceleration = Vector2(0, 0);
-				jiggle_data_chain.write[p_joint_idx].velocity = Vector2(0, 0);
+				joint.dynamic_position = joint.last_noncollision_position;
+				joint.acceleration = Vector2(0, 0);
+				joint.velocity = Vector2(0, 0);
 			} else {
-				jiggle_data_chain.write[p_joint_idx].last_noncollision_position = jiggle_data_chain[p_joint_idx].dynamic_position;
+				joint.last_noncollision_position = joint.dynamic_position;
 			}
 		} else {
 			WARN_PRINT_ONCE("Jiggle 2D modifier: You cannot detect colliders without the stack mode being set to _physics_process!");
 		}
 	}
 
-	operation_bone->look_at(jiggle_data_chain[p_joint_idx].dynamic_position);
+	operation_bone->look_at(joint.dynamic_position);
 	operation_bone->rotate(-operation_bone->get_bone_angle());
-	stack->skeleton->set_bone_local_pose_override(jiggle_data_chain[p_joint_idx].bone_idx, operation_bone->get_transform(), stack->strength, true);
+	stack->skeleton->set_bone_local_pose_override(joint.bone_idx, operation_bone->get_transform(), stack->strength, true);
 }
 
 void SkeletonModification2DJiggle::_update_jiggle_joint_data() {
@@ -578,20 +579,21 @@ void SkeletonModification2DJiggle::reset() {
 		return;
 	}
 
+	Jiggle_Joint_Data2D *chain_ptr = jiggle_data_chain.is_empty() ? nullptr : jiggle_data_chain.ptrw();
 	for (int i = 0; i < jiggle_data_chain.size(); i++) {
-		const int bone_idx = jiggle_data_chain[i].bone_idx;
+		const int bone_idx = chain_ptr[i].bone_idx;
 		if (bone_idx <= -1 || bone_idx >= stack->skeleton->get_bone_count()) {
 			continue;
 		}
 		Bone2D *bone = stack->skeleton->get_bone(bone_idx);
 		if (bone) {
 			Vector2 bone_pos = bone->get_global_position();
-			jiggle_data_chain.write[i].dynamic_position = bone_pos;
-			jiggle_data_chain.write[i].last_position = bone_pos;
-			jiggle_data_chain.write[i].last_noncollision_position = bone_pos;
-			jiggle_data_chain.write[i].velocity = Vector2(0, 0);
-			jiggle_data_chain.write[i].acceleration = Vector2(0, 0);
-			jiggle_data_chain.write[i].force = Vector2(0, 0);
+			chain_ptr[i].dynamic_position = bone_pos;
+			chain_ptr[i].last_position = bone_pos;
+			chain_ptr[i].last_noncollision_position = bone_pos;
+			chain_ptr[i].velocity = Vector2(0, 0);
+			chain_ptr[i].acceleration = Vector2(0, 0);
+			chain_ptr[i].force = Vector2(0, 0);
 		}
 	}
 }

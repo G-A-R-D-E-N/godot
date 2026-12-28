@@ -129,8 +129,9 @@ FT_Error tvg_svg_in_ot_preset_slot(FT_GlyphSlot p_slot, FT_Bool p_cache, FT_Poin
 			embox_x = cache.embox_x;
 			embox_y = cache.embox_y;
 
-			ERR_FAIL_COND_V(!cache.node_caches.has(p_slot->glyph_index), FT_Err_Invalid_SVG_Document);
-			Vector<TVG_NodeCache> &ncs = cache.node_caches[p_slot->glyph_index];
+			Vector<TVG_NodeCache> *ncs_ptr = cache.node_caches.getptr(p_slot->glyph_index);
+			ERR_FAIL_NULL_V(ncs_ptr, FT_Err_Invalid_SVG_Document);
+			Vector<TVG_NodeCache> &ncs = *ncs_ptr;
 
 			uint64_t offset = 0;
 			for (TVG_NodeCache &nc : ncs) {
@@ -305,11 +306,12 @@ FT_Error tvg_svg_in_ot_render(FT_GlyphSlot p_slot, FT_Pointer *p_state) {
 	}
 	MutexLock lock(state->mutex);
 
-	if (!state->glyph_map.has(p_slot->glyph_index)) {
+	GL_State *gl_state_ptr = state->glyph_map.getptr(p_slot->glyph_index);
+	if (!gl_state_ptr) {
 		ERR_FAIL_V_MSG(FT_Err_Invalid_SVG_Document, "SVG glyph not loaded.");
 	}
 
-	GL_State &gl_state = state->glyph_map[p_slot->glyph_index];
+	GL_State &gl_state = *gl_state_ptr;
 	ERR_FAIL_COND_V_MSG(!gl_state.ready, FT_Err_Invalid_SVG_Document, "SVG glyph not ready.");
 
 	tvg::Picture *picture = tvg::Picture::gen();

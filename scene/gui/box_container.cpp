@@ -170,8 +170,9 @@ void BoxContainer::_resort() {
 				continue;
 			}
 
-			ERR_FAIL_COND(!min_size_cache.has(c));
-			_MinSizeCache &msc = min_size_cache[c];
+			_MinSizeCache *msc_ptr = min_size_cache.getptr(c);
+			ERR_FAIL_NULL(msc_ptr);
+			_MinSizeCache &msc = *msc_ptr;
 
 			if (msc.will_stretch) {
 				float final_pixel_size = stretch_space * msc.stretch_ratio / stretch_ratio_total;
@@ -220,8 +221,9 @@ void BoxContainer::_resort() {
 			continue;
 		}
 
-		ERR_FAIL_COND(!min_size_cache.has(c));
-		_MinSizeCache &msc = min_size_cache[c];
+		_MinSizeCache *msc_ptr = min_size_cache.getptr(c);
+		ERR_FAIL_NULL(msc_ptr);
+		_MinSizeCache &msc = *msc_ptr;
 		final_stretch_diff -= msc.final_size - msc.min_size;
 	}
 

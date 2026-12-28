@@ -112,11 +112,6 @@ void _compress_astc(Image *r_img, Image::UsedChannels p_channels, Image::Compres
 	print_verbose(vformat("astcenc: Encoding image size %dx%d to format %s%s.", width, height, Image::get_format_name(target_format), has_mipmaps ? ", with mipmaps" : ""));
 
 	// Initialize astcenc.
-	const int64_t dest_size = Image::get_image_data_size(width, height, target_format, has_mipmaps);
-	Vector<uint8_t> dest_data;
-	dest_data.resize(dest_size);
-	uint8_t *dest_write = dest_data.ptrw();
-
 	astcenc_config config;
 	config.block_x = block_x;
 	config.block_y = block_y;
@@ -134,12 +129,27 @@ void _compress_astc(Image *r_img, Image::UsedChannels p_channels, Image::Compres
 	ERR_FAIL_COND_MSG(status != ASTCENC_SUCCESS,
 			vformat("astcenc: Context allocation failed: %s.", astcenc_get_error_string(status)));
 
+	const int64_t dest_size = Image::get_image_data_size(width, height, target_format, has_mipmaps);
+	Vector<uint8_t> dest_data;
+	dest_data.resize(dest_size);
+	uint8_t *dest_write = dest_data.ptrw();
+
 	const int mip_count = has_mipmaps ? Image::get_image_required_mipmaps(width, height, target_format) : 0;
 	const uint8_t *src_data = r_img->ptr();
+	const Image::Format cur_format = r_img->get_format();
+	astcenc_type data_type = ASTCENC_TYPE_F32;
+	if (cur_format == Image::FORMAT_RGBA8) {
+		data_type = ASTCENC_TYPE_U8;
+	} else if (cur_format == Image::FORMAT_RGBAH) {
+		data_type = ASTCENC_TYPE_F16;
+	}
+	const astcenc_swizzle swizzle = {
+		ASTCENC_SWZ_R, ASTCENC_SWZ_G, ASTCENC_SWZ_B, ASTCENC_SWZ_A
+	};
 
 	for (int i = 0; i < mip_count + 1; i++) {
 		int src_mip_w, src_mip_h;
-		const int64_t src_ofs = Image::get_image_mipmap_offset_and_dimensions(width, height, r_img->get_format(), i, src_mip_w, src_mip_h);
+		const int64_t src_ofs = Image::get_image_mipmap_offset_and_dimensions(width, height, cur_format, i, src_mip_w, src_mip_h);
 		const uint8_t *mip_data = &src_data[src_ofs];
 
 		const int64_t dst_ofs = Image::get_image_mipmap_offset(width, height, target_format, i);
@@ -156,25 +166,13 @@ void _compress_astc(Image *r_img, Image::UsedChannels p_channels, Image::Compres
 		image.dim_x = src_mip_w;
 		image.dim_y = src_mip_h;
 		image.dim_z = 1;
-
-		if (r_img->get_format() == Image::FORMAT_RGBA8) {
-			image.data_type = ASTCENC_TYPE_U8;
-		} else if (r_img->get_format() == Image::FORMAT_RGBAH) {
-			image.data_type = ASTCENC_TYPE_F16;
-		} else {
-			image.data_type = ASTCENC_TYPE_F32;
-		}
-
+		image.data_type = data_type;
 		image.data = (void **)(&mip_data);
 
 		// Compute the number of ASTC blocks in each dimension.
 		unsigned int block_count_x = (src_mip_w + block_x - 1) / block_x;
 		unsigned int block_count_y = (src_mip_h + block_y - 1) / block_y;
 		size_t comp_len = block_count_x * block_count_y * 16;
-
-		const astcenc_swizzle swizzle = {
-			ASTCENC_SWZ_R, ASTCENC_SWZ_G, ASTCENC_SWZ_B, ASTCENC_SWZ_A
-		};
 
 		status = astcenc_compress_image(context, &image, &swizzle, dest_mip_write, comp_len, 0);
 		ERR_BREAK_MSG(status != ASTCENC_SUCCESS,
@@ -271,17 +269,19 @@ void _decompress_astc(Image *r_img) {
 	// Decompress image.
 	const int mip_count = has_mipmaps ? Image::get_image_required_mipmaps(width, height, target_format) : 0;
 	const uint8_t *src_data = r_img->ptr();
+	const int64_t total_src_size = r_img->get_data_size();
+	const astcenc_type data_type = is_hdr ? ASTCENC_TYPE_F16 : ASTCENC_TYPE_U8;
+	const astcenc_swizzle swizzle = {
+		ASTCENC_SWZ_R, ASTCENC_SWZ_G, ASTCENC_SWZ_B, ASTCENC_SWZ_A
+	};
 
+	int64_t src_ofs = Image::get_image_mipmap_offset(width, height, src_format, 0);
 	for (int i = 0; i < mip_count + 1; i++) {
-		const int64_t src_ofs = Image::get_image_mipmap_offset(width, height, src_format, i);
 		const uint8_t *mip_data = &src_data[src_ofs];
 
-		int64_t src_size;
-		if (i == mip_count) {
-			src_size = r_img->get_data_size() - src_ofs;
-		} else {
-			src_size = Image::get_image_mipmap_offset(width, height, src_format, i + 1) - src_ofs;
-		}
+		int64_t next_src_ofs = (i == mip_count) ? total_src_size : Image::get_image_mipmap_offset(width, height, src_format, i + 1);
+		const int64_t src_size = next_src_ofs - src_ofs;
+		src_ofs = next_src_ofs;
 
 		int dst_mip_w, dst_mip_h;
 		const int64_t dst_ofs = Image::get_image_mipmap_offset_and_dimensions(width, height, target_format, i, dst_mip_w, dst_mip_h);
@@ -291,12 +291,8 @@ void _decompress_astc(Image *r_img) {
 		image.dim_x = dst_mip_w;
 		image.dim_y = dst_mip_h;
 		image.dim_z = 1;
-		image.data_type = is_hdr ? ASTCENC_TYPE_F16 : ASTCENC_TYPE_U8;
+		image.data_type = data_type;
 		image.data = (void **)(&dest_mip_write);
-
-		const astcenc_swizzle swizzle = {
-			ASTCENC_SWZ_R, ASTCENC_SWZ_G, ASTCENC_SWZ_B, ASTCENC_SWZ_A
-		};
 
 		status = astcenc_decompress_image(context, mip_data, src_size, &image, &swizzle, 0);
 		ERR_BREAK_MSG(status != ASTCENC_SUCCESS, vformat("astcenc: ASTC decompression failed: %s.", astcenc_get_error_string(status)));

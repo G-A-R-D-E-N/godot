@@ -154,17 +154,16 @@ OpenXRHand::BoneUpdate OpenXRHand::get_bone_update() const {
 }
 
 Skeleton3D *OpenXRHand::get_skeleton() {
-	if (!has_node(hand_skeleton)) {
+	if (hand_skeleton.is_empty()) {
 		return nullptr;
 	}
 
-	Node *node = get_node(hand_skeleton);
+	Node *node = get_node_or_null(hand_skeleton);
 	if (!node) {
 		return nullptr;
 	}
 
-	Skeleton3D *skeleton = Object::cast_to<Skeleton3D>(node);
-	return skeleton;
+	return Object::cast_to<Skeleton3D>(node);
 }
 
 void OpenXRHand::_get_joint_data() {
@@ -250,10 +249,12 @@ void OpenXRHand::_get_joint_data() {
 	}
 
 	// Find the skeleton-bones associated with each OpenXR joint.
+	const String &name_format = bone_name_formats[skeleton_rig][hand];
+	const String *rig_bone_names = bone_names[skeleton_rig];
 	int bones[XR_HAND_JOINT_COUNT_EXT];
 	for (int i = 0; i < XR_HAND_JOINT_COUNT_EXT; i++) {
 		// Construct the expected bone name.
-		String bone_name = bone_name_formats[skeleton_rig][hand].replace("<bone>", bone_names[skeleton_rig][i]);
+		String bone_name = name_format.replace("<bone>", rig_bone_names[i]);
 
 		// Find the skeleton bone.
 		bones[i] = skeleton->find_bone(bone_name);
@@ -303,6 +304,21 @@ void OpenXRHand::_update_skeleton() {
 		return;
 	}
 
+	const OpenXRHandTrackingExtension::HandTracker *hand_tracker = hand_tracking_ext->get_hand_tracker(OpenXRHandTrackingExtension::HandTrackedHands(hand));
+
+	if (!hand_tracker->is_initialized || !hand_tracker->locations.isActive) {
+		set_visible(false);
+		return;
+	}
+
+	const XrHandJointLocationEXT &palm_location = hand_tracker->joint_locations[XR_HAND_JOINT_PALM_EXT];
+	const XrPosef &palm_pose = palm_location.pose;
+	if (!(palm_location.locationFlags & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT) ||
+			(palm_pose.orientation.x == 0 && palm_pose.orientation.y == 0 && palm_pose.orientation.z == 0 && palm_pose.orientation.w == 0)) {
+		set_visible(false);
+		return;
+	}
+
 	// Table of bone adjustments for different rig types
 	static const Quaternion bone_adjustments[SKELETON_RIG_MAX] = {
 		// SKELETON_RIG_OPENXR bone adjustment. This is an identity quaternion
@@ -316,80 +332,64 @@ void OpenXRHand::_update_skeleton() {
 	};
 
 	// we cache our transforms so we can quickly calculate local transforms
-	XRPose::TrackingConfidence confidences[XR_HAND_JOINT_COUNT_EXT];
 	Quaternion quaternions[XR_HAND_JOINT_COUNT_EXT];
 	Quaternion inv_quaternions[XR_HAND_JOINT_COUNT_EXT];
 	Vector3 positions[XR_HAND_JOINT_COUNT_EXT];
 
 	const Quaternion &rig_adjustment = bone_adjustments[skeleton_rig];
-	const OpenXRHandTrackingExtension::HandTracker *hand_tracker = hand_tracking_ext->get_hand_tracker(OpenXRHandTrackingExtension::HandTrackedHands(hand));
+	const bool apply_rig_adjustment = (skeleton_rig != SKELETON_RIG_OPENXR);
 	const float ws = XRServer::get_singleton()->get_world_scale();
 
-	if (hand_tracker->is_initialized && hand_tracker->locations.isActive) {
-		for (int i = 0; i < XR_HAND_JOINT_COUNT_EXT; i++) {
-			confidences[i] = XRPose::XR_TRACKING_CONFIDENCE_NONE;
-			quaternions[i] = Quaternion();
-			positions[i] = Vector3();
+	for (int i = 0; i < XR_HAND_JOINT_COUNT_EXT; i++) {
+		const XrHandJointLocationEXT &location = hand_tracker->joint_locations[i];
+		const XrPosef &pose = location.pose;
 
-			const XrHandJointLocationEXT &location = hand_tracker->joint_locations[i];
-			const XrPosef &pose = location.pose;
+		if (location.locationFlags & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT) {
+			if (pose.orientation.x != 0 || pose.orientation.y != 0 || pose.orientation.z != 0 || pose.orientation.w != 0) {
+				const Quaternion raw_q(pose.orientation.x, pose.orientation.y, pose.orientation.z, pose.orientation.w);
+				quaternions[i] = apply_rig_adjustment ? (raw_q * rig_adjustment) : raw_q;
+				inv_quaternions[i] = quaternions[i].inverse();
 
-			if (location.locationFlags & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT) {
-				if (pose.orientation.x != 0 || pose.orientation.y != 0 || pose.orientation.z != 0 || pose.orientation.w != 0) {
-					quaternions[i] = Quaternion(pose.orientation.x, pose.orientation.y, pose.orientation.z, pose.orientation.w) * rig_adjustment;
-					inv_quaternions[i] = quaternions[i].inverse();
+				if (location.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT) {
+					positions[i] = Vector3(pose.position.x * ws, pose.position.y * ws, pose.position.z * ws);
 
-					if (location.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT) {
-						confidences[i] = XRPose::XR_TRACKING_CONFIDENCE_HIGH;
-						positions[i] = Vector3(pose.position.x * ws, pose.position.y * ws, pose.position.z * ws);
-
-						// TODO get inverse of position, we'll do this later. For now we're ignoring bone positions which generally works better anyway
-					} else {
-						confidences[i] = XRPose::XR_TRACKING_CONFIDENCE_LOW;
-					}
+					// TODO get inverse of position, we'll do this later. For now we're ignoring bone positions which generally works better anyway
 				}
 			}
 		}
-
-		if (confidences[XR_HAND_JOINT_PALM_EXT] != XRPose::XR_TRACKING_CONFIDENCE_NONE) {
-			// Iterate over all the OpenXR joints.
-			for (int joint = 0; joint < XR_HAND_JOINT_COUNT_EXT; joint++) {
-				// Get the skeleton bone (skip if none).
-				const int bone = joints[joint].bone;
-				if (bone == -1) {
-					continue;
-				}
-
-				// Calculate the relative relationship to the parent bone joint.
-				const int parent_joint = joints[joint].parent_joint;
-				const Quaternion q = inv_quaternions[parent_joint] * quaternions[joint];
-				const Vector3 p = inv_quaternions[parent_joint].xform(positions[joint] - positions[parent_joint]);
-
-				// Update the bone position if enabled by update mode.
-				if (bone_update == BONE_UPDATE_FULL) {
-					skeleton->set_bone_pose_position(joints[joint].bone, p);
-				}
-
-				// Always update the bone rotation.
-				skeleton->set_bone_pose_rotation(joints[joint].bone, q);
-			}
-
-			// Transform the OpenXRHand to the skeleton pose.
-			Transform3D t;
-			t.basis = Basis(quaternions[XR_HAND_JOINT_PALM_EXT]);
-			t.origin = positions[XR_HAND_JOINT_PALM_EXT];
-			set_transform(t);
-
-			// show it
-			set_visible(true);
-		} else {
-			// hide it
-			set_visible(false);
-		}
-	} else {
-		// hide it
-		set_visible(false);
 	}
+
+	const bool update_position = (bone_update == BONE_UPDATE_FULL);
+	// Iterate over all the OpenXR joints.
+	for (int joint = 0; joint < XR_HAND_JOINT_COUNT_EXT; joint++) {
+		// Get the skeleton bone (skip if none).
+		const int bone = joints[joint].bone;
+		if (bone == -1) {
+			continue;
+		}
+
+		// Calculate the relative relationship to the parent bone joint.
+		const int parent_joint = joints[joint].parent_joint;
+		const Quaternion q = inv_quaternions[parent_joint] * quaternions[joint];
+
+		// Update the bone position if enabled by update mode.
+		if (update_position) {
+			const Vector3 p = inv_quaternions[parent_joint].xform(positions[joint] - positions[parent_joint]);
+			skeleton->set_bone_pose_position(bone, p);
+		}
+
+		// Always update the bone rotation.
+		skeleton->set_bone_pose_rotation(bone, q);
+	}
+
+	// Transform the OpenXRHand to the skeleton pose.
+	Transform3D t;
+	t.basis = Basis(quaternions[XR_HAND_JOINT_PALM_EXT]);
+	t.origin = positions[XR_HAND_JOINT_PALM_EXT];
+	set_transform(t);
+
+	// show it
+	set_visible(true);
 }
 
 void OpenXRHand::_notification(int p_what) {

@@ -540,14 +540,15 @@ void LookAtModifier3D::_process_modification(double p_delta) {
 	}
 
 	// Calculate bone rest space in the world.
+	const Transform3D skeleton_global = skeleton->get_global_transform_interpolated();
 	Transform3D bone_rest = relative ? skeleton->get_bone_pose(bone) : skeleton->get_bone_rest(bone);
 	Transform3D bone_rest_space;
 	int parent_bone = skeleton->get_bone_parent(bone);
 	if (parent_bone < 0) {
-		bone_rest_space = skeleton->get_global_transform_interpolated();
+		bone_rest_space = skeleton_global;
 		bone_rest_space.translate_local(bone_rest.origin);
 	} else {
-		bone_rest_space = skeleton->get_global_transform_interpolated() * skeleton->get_bone_global_pose(parent_bone);
+		bone_rest_space = skeleton_global * skeleton->get_bone_global_pose(parent_bone);
 		bone_rest_space.translate_local(bone_rest.origin);
 	}
 
@@ -561,7 +562,7 @@ void LookAtModifier3D::_process_modification(double p_delta) {
 	if (use_rest_for_limitation) {
 		bone_rest_rotation = skeleton->get_bone_rest(bone).basis.get_rotation_quaternion();
 		Vector3 forward_axis_vector = get_vector_from_bone_axis(forward_axis);
-		Quaternion pose_from_rest = (bone_rest_rotation.inverse() * bone_rest.basis.get_rotation_quaternion()).normalized();
+		Quaternion pose_from_rest = (bone_rest_rotation.inverse() * interpolation_rest).normalized();
 		current_twist = Quaternion(forward_axis_vector, get_roll_angle(pose_from_rest, forward_axis_vector));
 	}
 	Node3D *target = Object::cast_to<Node3D>(get_node_or_null(target_node));
@@ -570,7 +571,7 @@ void LookAtModifier3D::_process_modification(double p_delta) {
 	} else {
 		Transform3D origin_tr;
 		if (origin_from == ORIGIN_FROM_SPECIFIC_BONE && origin_bone >= 0 && origin_bone < skeleton->get_bone_count()) {
-			origin_tr = skeleton->get_global_transform_interpolated() * skeleton->get_bone_global_pose(origin_bone);
+			origin_tr = skeleton_global * skeleton->get_bone_global_pose(origin_bone);
 		} else if (origin_from == ORIGIN_FROM_EXTERNAL_NODE) {
 			Node3D *origin_src = Object::cast_to<Node3D>(get_node_or_null(origin_external_node));
 			if (origin_src) {
@@ -649,7 +650,11 @@ bool LookAtModifier3D::is_intersecting_axis(const Vector3 &p_prev, const Vector3
 	// Prevent that the angular velocity does not become too large.
 	// Check that is p_flipping_axis flipped nearby p_check_axis (close than origin_safe_margin) or not. If p_check_plane is true, check two axes of crossed plane.
 	if (p_check_plane) {
-		if (get_projection_vector(p_prev, p_check_axis).length() > origin_safe_margin && get_projection_vector(p_current, p_check_axis).length() > origin_safe_margin) {
+		if (origin_safe_margin < 0.0f) {
+			return false;
+		}
+		const real_t margin_sq = (real_t)origin_safe_margin * (real_t)origin_safe_margin;
+		if (get_projection_vector(p_prev, p_check_axis).length_squared() > margin_sq && get_projection_vector(p_current, p_check_axis).length_squared() > margin_sq) {
 			return false;
 		}
 	} else if (Math::abs(p_prev[p_check_axis]) > origin_safe_margin && Math::abs(p_current[p_check_axis]) > origin_safe_margin) {
@@ -757,7 +762,11 @@ Transform3D LookAtModifier3D::look_at_with_axes(const Transform3D &p_rest) {
 	Vector2 src_vec2 = get_projection_vector(p_rest.basis.xform_inv(forward_vector_nrm), primary_rotation_axis).normalized();
 	Vector2 dst_vec2 = get_projection_vector(p_rest.basis.xform_inv(current_vector), primary_rotation_axis).normalized();
 	real_t calculated_angle = src_vec2.angle_to(dst_vec2);
-	Transform3D primary_result = p_rest.rotated_local(get_vector_from_axis(primary_rotation_axis), calculated_angle);
+	const Vector3 primary_axis_vec = get_vector_from_axis(primary_rotation_axis);
+	Transform3D primary_result;
+	if (!use_angle_limitation || use_secondary_rotation) {
+		primary_result = p_rest.rotated_local(primary_axis_vec, calculated_angle);
+	}
 	Transform3D current_result = primary_result; // primary_result will be used by calculation of secondary rotation, current_result is rotated by that.
 	float limit_angle = 0.0;
 	float damp_threshold = 0.0;
@@ -779,7 +788,7 @@ Transform3D LookAtModifier3D::look_at_with_axes(const Transform3D &p_rest) {
 			is_within_limitations = false;
 		}
 		calculated_angle = remap_damped(0, limit_angle, damp_threshold, calculated_angle);
-		current_result = p_rest.rotated_local(get_vector_from_axis(primary_rotation_axis), calculated_angle);
+		current_result = p_rest.rotated_local(primary_axis_vec, calculated_angle);
 	}
 
 	// Needs for detecting flipping even if use_secondary_rotation is false.

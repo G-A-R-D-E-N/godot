@@ -70,15 +70,15 @@ PackedByteArray HashingContext::finish() {
 	Error err = FAILED;
 	switch (type) {
 		case HASH_MD5:
-			out.resize(16);
+			out.resize_uninitialized(16);
 			err = ((CryptoCore::MD5Context *)ctx)->finish(out.ptrw());
 			break;
 		case HASH_SHA1:
-			out.resize(20);
+			out.resize_uninitialized(20);
 			err = ((CryptoCore::SHA1Context *)ctx)->finish(out.ptrw());
 			break;
 		case HASH_SHA256:
-			out.resize(32);
+			out.resize_uninitialized(32);
 			err = ((CryptoCore::SHA256Context *)ctx)->finish(out.ptrw());
 			break;
 	}

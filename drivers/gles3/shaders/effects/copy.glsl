@@ -136,8 +136,7 @@ void main() {
 	offset.y /= aspect_ratio;
 
 	// distort
-	vec2 offset_sq = offset * offset;
-	float radius_sq = offset_sq.x + offset_sq.y;
+	float radius_sq = dot(offset, offset);
 	float radius_s4 = radius_sq * radius_sq;
 	float distortion_scale = 1.0 + (k1 * radius_sq) + (k2 * radius_s4);
 	offset *= distortion_scale;
@@ -146,8 +145,7 @@ void main() {
 	offset.y *= aspect_ratio;
 
 	// add our eye center back in
-	uv = offset + eye_center;
-	uv /= upscale;
+	uv = (offset + eye_center) * (1.0 / upscale);
 
 	// and check our color
 	if (uv.x < -1.0 || uv.y < -1.0 || uv.x > 1.0 || uv.y > 1.0) {
@@ -209,14 +207,7 @@ void main() {
 	vec4 L = textureLod(source, uv_interp + pixel_size * vec2(0.0, 1.0), 0.0);
 	vec4 M = textureLod(source, uv_interp + pixel_size * vec2(1.0, 1.0), 0.0);
 
-	float weight = 0.5 / 4.0;
-	float lesser_weight = 0.125 / 4.0;
-
-	frag_color = (D + E + I + J) * weight;
-	frag_color += (A + B + G + F) * lesser_weight;
-	frag_color += (B + C + H + G) * lesser_weight;
-	frag_color += (F + G + L + K) * lesser_weight;
-	frag_color += (G + H + M + L) * lesser_weight;
+	frag_color = (D + E + G + I + J) * 0.125 + (B + F + H + L) * 0.0625 + (A + C + K + M) * 0.03125;
 #endif
 
 #ifdef CUBE_TO_OCTAHEDRAL
@@ -230,13 +221,11 @@ void main() {
 
 	const float PI = 3.14159265359;
 
-	float phi = uv_interp.x * 2.0 * PI;
+	float phi = uv_interp.x * (2.0 * PI);
 	float theta = uv_interp.y * PI;
+	float neg_sin_theta = -sin(theta);
 
-	vec3 normal;
-	normal.x = sin(phi) * sin(theta) * -1.0;
-	normal.y = cos(theta);
-	normal.z = cos(phi) * sin(theta) * -1.0;
+	vec3 normal = vec3(sin(phi) * neg_sin_theta, cos(theta), cos(phi) * neg_sin_theta);
 
 	vec3 color = srgb_to_linear(textureLod(source_cube, normal, mip_level).rgb);
 	frag_color = vec4(color, 1.0);

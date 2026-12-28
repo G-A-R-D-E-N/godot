@@ -141,17 +141,20 @@ static void _generate_contacts_edge_edge(const Vector3 *p_points_A, int p_point_
 
 	Vector3 c = rel_A.cross(rel_B).cross(rel_B);
 
-	if (Math::is_zero_approx(rel_A.dot(c))) {
+	const real_t denom = rel_A.dot(c);
+	if (Math::is_zero_approx(denom)) {
 		// should handle somehow..
 		//ERR_PRINT("TODO FIX");
 		//return;
 
 		Vector3 axis = rel_A.normalized(); //make an axis
-		Vector3 base_A = p_points_A[0] - axis * axis.dot(p_points_A[0]);
-		Vector3 base_B = p_points_B[0] - axis * axis.dot(p_points_B[0]);
+		const real_t dot_a0 = axis.dot(p_points_A[0]);
+		const real_t dot_b0 = axis.dot(p_points_B[0]);
+		Vector3 base_A = p_points_A[0] - axis * dot_a0;
+		Vector3 base_B = p_points_B[0] - axis * dot_b0;
 
 		//sort all 4 points in axis
-		real_t dvec[4] = { axis.dot(p_points_A[0]), axis.dot(p_points_A[1]), axis.dot(p_points_B[0]), axis.dot(p_points_B[1]) };
+		real_t dvec[4] = { dot_a0, axis.dot(p_points_A[1]), dot_b0, axis.dot(p_points_B[1]) };
 
 		SortArray<real_t> sa;
 		sa.sort(dvec, 4);
@@ -163,7 +166,7 @@ static void _generate_contacts_edge_edge(const Vector3 *p_points_A, int p_point_
 		return;
 	}
 
-	real_t d = (c.dot(p_points_B[0]) - p_points_A[0].dot(c)) / rel_A.dot(c);
+	real_t d = (c.dot(p_points_B[0]) - p_points_A[0].dot(c)) / denom;
 
 	if (d < 0.0) {
 		d = 0.0;
@@ -194,7 +197,7 @@ static void _generate_contacts_edge_circle(const Vector3 *p_points_A, int p_poin
 	Vector3 circle_B_line_1 = p_points_B[1] - circle_B_pos;
 	Vector3 circle_B_line_2 = p_points_B[2] - circle_B_pos;
 
-	real_t circle_B_radius = circle_B_line_1.length();
+	const real_t circle_B_radius_sq = circle_B_line_1.length_squared();
 	Vector3 circle_B_normal = circle_B_line_1.cross(circle_B_line_2).normalized();
 
 	Plane circle_plane(circle_B_normal, circle_B_pos);
@@ -211,7 +214,7 @@ static void _generate_contacts_edge_circle(const Vector3 *p_points_A, int p_poin
 	real_t dist_sq = dist_vec.length_squared();
 
 	// Point 1 is inside disk, add as contact point.
-	if (dist_sq <= circle_B_radius * circle_B_radius) {
+	if (dist_sq <= circle_B_radius_sq) {
 		contact_points[num_points] = edge_A_1;
 		++num_points;
 	}
@@ -223,7 +226,7 @@ static void _generate_contacts_edge_circle(const Vector3 *p_points_A, int p_poin
 	real_t dist_sq_2 = dist_vec_2.length_squared();
 
 	// Point 2 is inside disk, add as contact point.
-	if (dist_sq_2 <= circle_B_radius * circle_B_radius) {
+	if (dist_sq_2 <= circle_B_radius_sq) {
 		contact_points[num_points] = edge_A_2;
 		++num_points;
 	}
@@ -237,7 +240,7 @@ static void _generate_contacts_edge_circle(const Vector3 *p_points_A, int p_poin
 
 		a = line_length_sq;
 		b = 2.0 * dist_vec.dot(line_vec);
-		c = dist_sq - circle_B_radius * circle_B_radius;
+		c = dist_sq - circle_B_radius_sq;
 
 		// Solve for t.
 		real_t sqrtterm = b * b - 4.0 * a * c;
@@ -248,8 +251,9 @@ static void _generate_contacts_edge_circle(const Vector3 *p_points_A, int p_poin
 			sqrtterm = Math::sqrt(sqrtterm);
 
 			Vector3 edge_dir = edge_A_2 - edge_A_1;
+			const real_t two_a = 2.0 * a;
 
-			real_t fraction_1 = (-b - sqrtterm) / (2.0 * a);
+			real_t fraction_1 = (-b - sqrtterm) / two_a;
 			if ((fraction_1 > 0.0) && (fraction_1 < 1.0)) {
 				Vector3 face_point_1 = edge_A_1 + fraction_1 * edge_dir;
 				ERR_FAIL_COND(num_points >= max_clip);
@@ -257,7 +261,7 @@ static void _generate_contacts_edge_circle(const Vector3 *p_points_A, int p_poin
 				++num_points;
 			}
 
-			real_t fraction_2 = (-b + sqrtterm) / (2.0 * a);
+			real_t fraction_2 = (-b + sqrtterm) / two_a;
 			if ((fraction_2 > 0.0) && (fraction_2 < 1.0) && !Math::is_equal_approx(fraction_1, fraction_2)) {
 				Vector3 face_point_2 = edge_A_1 + fraction_2 * edge_dir;
 				ERR_FAIL_COND(num_points >= max_clip);
@@ -305,10 +309,16 @@ static void _generate_contacts_face_face(const Vector3 *p_points_A, int p_point_
 
 	// go through all of B points
 	for (int i = 0; i < p_point_count_B; i++) {
-		int i_n = (i + 1) % p_point_count_B;
+		if (clipbuf_len == 0) {
+			return;
+		}
+		int i_n = i + 1;
+		if (i_n == p_point_count_B) {
+			i_n = 0;
+		}
 
-		Vector3 edge0_B = p_points_B[i];
-		Vector3 edge1_B = p_points_B[i_n];
+		const Vector3 &edge0_B = p_points_B[i];
+		const Vector3 &edge1_B = p_points_B[i_n];
 
 		Vector3 clip_normal = (edge0_B - edge1_B).cross(plane_B.normal).normalized();
 		// make a clip plane
@@ -318,10 +328,13 @@ static void _generate_contacts_face_face(const Vector3 *p_points_A, int p_point_
 		int dst_idx = 0;
 		bool edge = clipbuf_len == 2;
 		for (int j = 0; j < clipbuf_len; j++) {
-			int j_n = (j + 1) % clipbuf_len;
+			int j_n = j + 1;
+			if (j_n == clipbuf_len) {
+				j_n = 0;
+			}
 
-			Vector3 edge0_A = clipbuf_src[j];
-			Vector3 edge1_A = clipbuf_src[j_n];
+			const Vector3 &edge0_A = clipbuf_src[j];
+			const Vector3 &edge1_A = clipbuf_src[j_n];
 
 			real_t dist0 = clip.distance_to(edge0_A);
 			real_t dist1 = clip.distance_to(edge1_A);
@@ -329,7 +342,7 @@ static void _generate_contacts_face_face(const Vector3 *p_points_A, int p_point_
 			if (dist0 <= 0) { // behind plane
 
 				ERR_FAIL_COND(dst_idx >= max_clip);
-				clipbuf_dst[dst_idx++] = clipbuf_src[j];
+				clipbuf_dst[dst_idx++] = edge0_A;
 			}
 
 			// check for different sides and non coplanar
@@ -338,7 +351,7 @@ static void _generate_contacts_face_face(const Vector3 *p_points_A, int p_point_
 				// calculate intersection
 				Vector3 rel = edge1_A - edge0_A;
 				real_t den = clip.normal.dot(rel);
-				real_t dist = -(clip.normal.dot(edge0_A) - clip.d) / den;
+				real_t dist = -dist0 / den;
 				Vector3 inters = edge0_A + rel * dist;
 
 				ERR_FAIL_COND(dst_idx >= max_clip);
@@ -379,15 +392,18 @@ static void _generate_contacts_face_circle(const Vector3 *p_points_A, int p_poin
 
 	// Clip face with circle segments.
 	static const int circle_segments = 8;
+	static constexpr real_t circle_cos[circle_segments] = {
+		(real_t)1.0, (real_t)Math::SQRT12, (real_t)0.0, (real_t)-Math::SQRT12,
+		(real_t)-1.0, (real_t)-Math::SQRT12, (real_t)0.0, (real_t)Math::SQRT12
+	};
+	static constexpr real_t circle_sin[circle_segments] = {
+		(real_t)0.0, (real_t)Math::SQRT12, (real_t)1.0, (real_t)Math::SQRT12,
+		(real_t)0.0, (real_t)-Math::SQRT12, (real_t)-1.0, (real_t)-Math::SQRT12
+	};
 	Vector3 circle_points[circle_segments];
 
-	real_t angle_delta = 2.0 * Math::PI / circle_segments;
-
 	for (int i = 0; i < circle_segments; ++i) {
-		Vector3 point_pos = circle_B_pos;
-		point_pos += circle_B_line_1 * Math::cos(i * angle_delta);
-		point_pos += circle_B_line_2 * Math::sin(i * angle_delta);
-		circle_points[i] = point_pos;
+		circle_points[i] = circle_B_pos + circle_B_line_1 * circle_cos[i] + circle_B_line_2 * circle_sin[i];
 	}
 
 	_generate_contacts_face_face(p_points_A, p_point_count_A, circle_points, circle_segments, p_callback);
@@ -402,7 +418,10 @@ static void _generate_contacts_face_circle(const Vector3 *p_points_A, int p_poin
 	int num_points = 0;
 
 	for (int i = 0; i < p_point_count_A; i++) {
-		int i_n = (i + 1) % p_point_count_A;
+		int i_n = i + 1;
+		if (i_n == p_point_count_A) {
+			i_n = 0;
+		}
 
 		const Vector3 &edge0_A = p_points_A[i];
 		const Vector3 &edge1_A = p_points_A[i_n];
@@ -422,7 +441,7 @@ static void _generate_contacts_face_circle(const Vector3 *p_points_A, int p_poin
 			// calculate intersection
 			Vector3 rel = edge1_A - edge0_A;
 			real_t den = circle_plane.normal.dot(rel);
-			real_t dist = -(circle_plane.normal.dot(edge0_A) - circle_plane.d) / den;
+			real_t dist = -dist0 / den;
 			Vector3 inters = edge0_A + rel * dist;
 
 			ERR_FAIL_COND(num_points >= max_clip);
@@ -506,28 +525,15 @@ static void _generate_contacts_circle_circle(const Vector3 *p_points_A, int p_po
 	} // Otherwise circles are concentric, use 3 arbitrary equidistant points.
 
 	if (num_points == 0) {
-		// Generate equidistant points.
+		static constexpr real_t tri_cos[3] = { (real_t)1.0, (real_t)-0.5, (real_t)-0.5 };
+		static constexpr real_t tri_sin[3] = { (real_t)0.0, (real_t)0.86602540378443864676, (real_t)-0.86602540378443864676 };
 		if (circle_A_radius < circle_B_radius) {
-			// Circle A inside circle B.
 			for (int i = 0; i < 3; ++i) {
-				Vector3 circle_A_point = circle_A_pos;
-				circle_A_point += circle_A_line_1 * Math::cos(2.0 * Math::PI * i / 3.0);
-				circle_A_point += circle_A_line_2 * Math::sin(2.0 * Math::PI * i / 3.0);
-
-				contact_points[num_points] = circle_A_point;
-				++num_points;
+				contact_points[num_points++] = circle_A_pos + circle_A_line_1 * tri_cos[i] + circle_A_line_2 * tri_sin[i];
 			}
 		} else {
-			// Circle B inside circle A.
 			for (int i = 0; i < 3; ++i) {
-				Vector3 circle_B_point = circle_B_pos;
-				circle_B_point += circle_B_line_1 * Math::cos(2.0 * Math::PI * i / 3.0);
-				circle_B_point += circle_B_line_2 * Math::sin(2.0 * Math::PI * i / 3.0);
-
-				Vector3 circle_A_point = circle_B_point - norm_proj;
-
-				contact_points[num_points] = circle_A_point;
-				++num_points;
+				contact_points[num_points++] = circle_B_pos + circle_B_line_1 * tri_cos[i] + circle_B_line_2 * tri_sin[i] - norm_proj;
 			}
 		}
 	}
@@ -658,11 +664,13 @@ public:
 			max_B += margin_B;
 		}
 
-		min_B -= (max_A - min_A) * 0.5;
-		max_B += (max_A - min_A) * 0.5;
+		const real_t half_len_A = (max_A - min_A) * 0.5;
+		const real_t mid_A = (min_A + max_A) * 0.5;
+		min_B -= half_len_A;
+		max_B += half_len_A;
 
-		min_B -= (min_A + max_A) * 0.5;
-		max_B -= (min_A + max_A) * 0.5;
+		min_B -= mid_A;
+		max_B -= mid_A;
 
 		if (min_B > 0.0 || max_B < 0.0) {
 			separator_axis = axis;
@@ -781,12 +789,17 @@ static void analytic_sphere_collision(const Vector3 &p_origin_a, real_t p_radius
 
 	// Get the vector from sphere B to A
 	Vector3 b_to_a = p_origin_a - p_origin_b;
+	const real_t radius_sum = p_radius_a + p_radius_b;
+	const real_t b_to_a_len_sq = b_to_a.length_squared();
+	if (radius_sum < 0 || b_to_a_len_sq > radius_sum * radius_sum) {
+		return;
+	}
 
 	// Get the length from B to A
-	real_t b_to_a_len = b_to_a.length();
+	real_t b_to_a_len = Math::sqrt(b_to_a_len_sq);
 
 	// Calculate the sphere overlap, and bail if not overlapping
-	real_t overlap = p_radius_a + p_radius_b - b_to_a_len;
+	real_t overlap = radius_sum - b_to_a_len;
 	if (overlap < 0) {
 		return;
 	}
@@ -855,9 +868,14 @@ static void _collision_sphere_box(const GodotShape3D *p_a, const Transform3D &p_
 	// See if it is inside the sphere.
 
 	Vector3 delta = nearest - p_transform_a.origin;
-	real_t length = delta.length();
-	real_t radius = sphere_A->get_radius() * p_transform_a.basis[0].length();
-	if (length > radius + p_margin_a + p_margin_b) {
+	const real_t radius = sphere_A->get_radius() * p_transform_a.basis[0].length();
+	const real_t max_dist = radius + p_margin_a + p_margin_b;
+	const real_t delta_len_sq = delta.length_squared();
+	if (max_dist < 0 || delta_len_sq > max_dist * max_dist) {
+		return;
+	}
+	real_t length = Math::sqrt(delta_len_sq);
+	if (length > max_dist) {
 		return;
 	}
 	p_collector->collided = true;
@@ -909,11 +927,14 @@ static void analytic_sphere_cylinder_collision(real_t p_radius_a, real_t p_radiu
 	Vector3 center = p_transform_b.affine_inverse().xform(p_transform_a.origin);
 	Vector3 nearest = center;
 	real_t scale_A = p_transform_a.basis[0].length();
-	real_t r = Math::sqrt(center.x * center.x + center.z * center.z);
-	if (r > p_radius_b) {
-		real_t scale = p_radius_b / r;
-		nearest.x *= scale;
-		nearest.z *= scale;
+	const real_t r_sq = center.x * center.x + center.z * center.z;
+	if (p_radius_b < 0 || r_sq > p_radius_b * p_radius_b) {
+		const real_t r = Math::sqrt(r_sq);
+		if (r > p_radius_b) {
+			real_t scale = p_radius_b / r;
+			nearest.x *= scale;
+			nearest.z *= scale;
+		}
 	}
 	real_t half_height = p_height_b / 2;
 	nearest.y = MIN(MAX(center.y, -half_height), half_height);
@@ -922,8 +943,13 @@ static void analytic_sphere_cylinder_collision(real_t p_radius_a, real_t p_radiu
 	// See if it is inside the sphere.
 
 	Vector3 delta = nearest - p_transform_a.origin;
-	real_t length = delta.length();
-	if (length > p_radius_a * scale_A + p_margin_a + p_margin_b) {
+	const real_t max_dist = p_radius_a * scale_A + p_margin_a + p_margin_b;
+	const real_t delta_len_sq = delta.length_squared();
+	if (max_dist < 0 || delta_len_sq > max_dist * max_dist) {
+		return;
+	}
+	real_t length = Math::sqrt(delta_len_sq);
+	if (length > max_dist) {
 		return;
 	}
 	p_collector->collided = true;
@@ -1078,8 +1104,13 @@ static void _collision_box_box(const GodotShape3D *p_a, const Transform3D &p_tra
 
 	// test faces of A
 
+	const Vector3 col_a[3] = {
+		p_transform_a.basis.get_column(0),
+		p_transform_a.basis.get_column(1),
+		p_transform_a.basis.get_column(2),
+	};
 	for (int i = 0; i < 3; i++) {
-		Vector3 axis = p_transform_a.basis.get_column(i).normalized();
+		Vector3 axis = col_a[i].normalized();
 
 		if (!separator.test_axis(axis)) {
 			return;
@@ -1088,8 +1119,13 @@ static void _collision_box_box(const GodotShape3D *p_a, const Transform3D &p_tra
 
 	// test faces of B
 
+	const Vector3 col_b[3] = {
+		p_transform_b.basis.get_column(0),
+		p_transform_b.basis.get_column(1),
+		p_transform_b.basis.get_column(2),
+	};
 	for (int i = 0; i < 3; i++) {
-		Vector3 axis = p_transform_b.basis.get_column(i).normalized();
+		Vector3 axis = col_b[i].normalized();
 
 		if (!separator.test_axis(axis)) {
 			return;
@@ -1099,7 +1135,7 @@ static void _collision_box_box(const GodotShape3D *p_a, const Transform3D &p_tra
 	// test combined edges
 	for (int i = 0; i < 3; i++) {
 		for (int j = 0; j < 3; j++) {
-			Vector3 axis = p_transform_a.basis.get_column(i).cross(p_transform_b.basis.get_column(j));
+			Vector3 axis = col_a[i].cross(col_b[j]);
 
 			if (Math::is_zero_approx(axis.length_squared())) {
 				continue;
@@ -1120,20 +1156,20 @@ static void _collision_box_box(const GodotShape3D *p_a, const Transform3D &p_tra
 		Vector3 ab_vec = p_transform_b.origin - p_transform_a.origin;
 
 		Vector3 cnormal_a = p_transform_a.basis.xform_inv(ab_vec);
+		const Vector3 extents_a = box_A->get_half_extents();
 
 		Vector3 support_a = p_transform_a.xform(Vector3(
-
-				(cnormal_a.x < 0) ? -box_A->get_half_extents().x : box_A->get_half_extents().x,
-				(cnormal_a.y < 0) ? -box_A->get_half_extents().y : box_A->get_half_extents().y,
-				(cnormal_a.z < 0) ? -box_A->get_half_extents().z : box_A->get_half_extents().z));
+				(cnormal_a.x < 0) ? -extents_a.x : extents_a.x,
+				(cnormal_a.y < 0) ? -extents_a.y : extents_a.y,
+				(cnormal_a.z < 0) ? -extents_a.z : extents_a.z));
 
 		Vector3 cnormal_b = p_transform_b.basis.xform_inv(-ab_vec);
+		const Vector3 extents_b = box_B->get_half_extents();
 
 		Vector3 support_b = p_transform_b.xform(Vector3(
-
-				(cnormal_b.x < 0) ? -box_B->get_half_extents().x : box_B->get_half_extents().x,
-				(cnormal_b.y < 0) ? -box_B->get_half_extents().y : box_B->get_half_extents().y,
-				(cnormal_b.z < 0) ? -box_B->get_half_extents().z : box_B->get_half_extents().z));
+				(cnormal_b.x < 0) ? -extents_b.x : extents_b.x,
+				(cnormal_b.y < 0) ? -extents_b.y : extents_b.y,
+				(cnormal_b.z < 0) ? -extents_b.z : extents_b.z));
 
 		Vector3 axis_ab = (support_a - support_b);
 
@@ -1145,14 +1181,14 @@ static void _collision_box_box(const GodotShape3D *p_a, const Transform3D &p_tra
 
 		for (int i = 0; i < 3; i++) {
 			//a ->b
-			Vector3 axis_a = p_transform_a.basis.get_column(i);
+			const Vector3 &axis_a = col_a[i];
 
 			if (!separator.test_axis(axis_ab.cross(axis_a).cross(axis_a).normalized())) {
 				return;
 			}
 
 			//b ->a
-			Vector3 axis_b = p_transform_b.basis.get_column(i);
+			const Vector3 &axis_b = col_b[i];
 
 			if (!separator.test_axis(axis_ab.cross(axis_b).cross(axis_b).normalized())) {
 				return;
@@ -1174,22 +1210,27 @@ static void _collision_box_capsule(const GodotShape3D *p_a, const Transform3D &p
 	}
 
 	// faces of A
+	const Vector3 col_a[3] = {
+		p_transform_a.basis.get_column(0),
+		p_transform_a.basis.get_column(1),
+		p_transform_a.basis.get_column(2),
+	};
 	for (int i = 0; i < 3; i++) {
-		Vector3 axis = p_transform_a.basis.get_column(i).normalized();
+		Vector3 axis = col_a[i].normalized();
 
 		if (!separator.test_axis(axis)) {
 			return;
 		}
 	}
 
-	Vector3 cyl_axis = p_transform_b.basis.get_column(1).normalized();
+	const Vector3 cyl_col = p_transform_b.basis.get_column(1);
+	Vector3 cyl_axis = cyl_col.normalized();
 
 	// edges of A, capsule cylinder
 
 	for (int i = 0; i < 3; i++) {
 		// cylinder
-		Vector3 box_axis = p_transform_a.basis.get_column(i);
-		Vector3 axis = box_axis.cross(cyl_axis);
+		Vector3 axis = col_a[i].cross(cyl_axis);
 		if (Math::is_zero_approx(axis.length_squared())) {
 			continue;
 		}
@@ -1202,20 +1243,19 @@ static void _collision_box_capsule(const GodotShape3D *p_a, const Transform3D &p
 	// points of A, capsule cylinder
 	// this sure could be made faster somehow..
 
+	const Vector3 he_base = box_A->get_half_extents();
+	const Vector3 scaled_col[3] = {
+		col_a[0] * he_base.x,
+		col_a[1] * he_base.y,
+		col_a[2] * he_base.z,
+	};
 	for (int i = 0; i < 2; i++) {
+		const Vector3 sx = (i == 0) ? -scaled_col[0] : scaled_col[0];
 		for (int j = 0; j < 2; j++) {
+			const Vector3 sxy = sx + ((j == 0) ? -scaled_col[1] : scaled_col[1]);
 			for (int k = 0; k < 2; k++) {
-				Vector3 he = box_A->get_half_extents();
-				he.x *= (i * 2 - 1);
-				he.y *= (j * 2 - 1);
-				he.z *= (k * 2 - 1);
-				Vector3 point = p_transform_a.origin;
-				for (int l = 0; l < 3; l++) {
-					point += p_transform_a.basis.get_column(l) * he[l];
-				}
-
-				//Vector3 axis = (point - cyl_axis * cyl_axis.dot(point)).normalized();
-				Vector3 axis = Plane(cyl_axis).project(point).normalized();
+				const Vector3 point = p_transform_a.origin + sxy + ((k == 0) ? -scaled_col[2] : scaled_col[2]);
+				const Vector3 axis = (point - cyl_axis * cyl_axis.dot(point)).normalized();
 
 				if (!separator.test_axis(axis)) {
 					return;
@@ -1226,18 +1266,16 @@ static void _collision_box_capsule(const GodotShape3D *p_a, const Transform3D &p
 
 	// capsule balls, edges of A
 
+	const Vector3 capsule_axis = cyl_col * (capsule_B->get_height() * 0.5 - capsule_B->get_radius());
 	for (int i = 0; i < 2; i++) {
-		Vector3 capsule_axis = p_transform_b.basis.get_column(1) * (capsule_B->get_height() * 0.5 - capsule_B->get_radius());
-
 		Vector3 sphere_pos = p_transform_b.origin + ((i == 0) ? capsule_axis : -capsule_axis);
 
 		Vector3 cnormal = p_transform_a.xform_inv(sphere_pos);
 
 		Vector3 cpoint = p_transform_a.xform(Vector3(
-
-				(cnormal.x < 0) ? -box_A->get_half_extents().x : box_A->get_half_extents().x,
-				(cnormal.y < 0) ? -box_A->get_half_extents().y : box_A->get_half_extents().y,
-				(cnormal.z < 0) ? -box_A->get_half_extents().z : box_A->get_half_extents().z));
+				(cnormal.x < 0) ? -he_base.x : he_base.x,
+				(cnormal.y < 0) ? -he_base.y : he_base.y,
+				(cnormal.z < 0) ? -he_base.z : he_base.z));
 
 		// use point to test axis
 		Vector3 point_axis = (sphere_pos - cpoint).normalized();
@@ -1249,7 +1287,7 @@ static void _collision_box_capsule(const GodotShape3D *p_a, const Transform3D &p
 		// test edges of A
 
 		for (int j = 0; j < 3; j++) {
-			Vector3 axis = point_axis.cross(p_transform_a.basis.get_column(j)).cross(p_transform_a.basis.get_column(j)).normalized();
+			Vector3 axis = point_axis.cross(col_a[j]).cross(col_a[j]).normalized();
 
 			if (!separator.test_axis(axis)) {
 				return;

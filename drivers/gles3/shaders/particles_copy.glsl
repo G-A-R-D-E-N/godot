@@ -116,9 +116,10 @@ void main() {
 			}
 		} else if (align_mode == ALIGN_Y_TO_VELOCITY) {
 			vec3 v = velocity_flags.xyz;
-			float s = (length(txform[0]) + length(txform[1]) + length(txform[2])) / 3.0;
-			if (length(v) > 0.0) {
-				txform[1].xyz = normalize(v);
+			float s = (length(txform[0]) + length(txform[1]) + length(txform[2])) * (1.0 / 3.0);
+			float v_len_sq = dot(v, v);
+			if (v_len_sq > 0.0) {
+				txform[1].xyz = v * inversesqrt(v_len_sq);
 			} else {
 				txform[1].xyz = normalize(txform[1].xyz);
 			}
@@ -128,42 +129,35 @@ void main() {
 			txform[0].xyz *= s;
 			txform[1].xyz *= s;
 		} else if (align_mode == ALIGN_Z_BILLBOARD_Y_TO_VELOCITY) {
-			vec3 sv = velocity_flags.xyz - sort_direction * dot(sort_direction, velocity_flags.xyz); //screen velocity
+			vec3 sv = velocity_flags.xyz - sort_direction * dot(sort_direction, velocity_flags.xyz);
 
-			if (length(sv) == 0.0) {
-				sv = align_up;
-			}
-
-			sv = normalize(sv);
+			float sv_len_sq = dot(sv, sv);
+			sv = sv_len_sq == 0.0 ? normalize(align_up) : sv * inversesqrt(sv_len_sq);
 
 			txform[0].xyz = normalize(cross(sv, sort_direction)) * length(txform[0]);
 			txform[1].xyz = sv * length(txform[1]);
 			txform[2].xyz = sort_direction * length(txform[2]);
 		} else if (align_mode == ALIGN_LOCAL_BILLBOARD) {
 			if (align_axis == ALIGN_AXIS_X) {
-				vec3 len = vec3(
-						length(txform[0].xyz),
-						length(txform[1].xyz),
-						length(txform[2].xyz));
-				txform[0].xyz = normalize(txform[0].xyz);
-				txform[1].xyz = normalize(cross(sort_direction, txform[0].xyz));
-				txform[2].xyz = cross(txform[0].xyz, txform[1].xyz);
+				float x0_len_sq = dot(txform[0].xyz, txform[0].xyz);
+				float x0_inv_len = inversesqrt(x0_len_sq);
+				vec3 x0_dir = txform[0].xyz * x0_inv_len;
+				vec3 y0_dir = normalize(cross(sort_direction, x0_dir));
+				vec3 z0_dir = cross(x0_dir, y0_dir);
 
-				txform[0].xyz *= len.x;
-				txform[1].xyz *= len.y;
-				txform[2].xyz *= len.z;
+				txform[0].xyz = x0_dir * (x0_len_sq * x0_inv_len);
+				txform[1].xyz = y0_dir * length(txform[1].xyz);
+				txform[2].xyz = z0_dir * length(txform[2].xyz);
 			} else if (align_axis == ALIGN_AXIS_Y) {
-				vec3 len = vec3(
-						length(txform[0].xyz),
-						length(txform[1].xyz),
-						length(txform[2].xyz));
-				txform[1].xyz = normalize(txform[1].xyz);
-				txform[0].xyz = normalize(cross(txform[1].xyz, sort_direction));
-				txform[2].xyz = cross(txform[0].xyz, txform[1].xyz);
+				float y0_len_sq = dot(txform[1].xyz, txform[1].xyz);
+				float y0_inv_len = inversesqrt(y0_len_sq);
+				vec3 y0_dir = txform[1].xyz * y0_inv_len;
+				vec3 x0_dir = normalize(cross(y0_dir, sort_direction));
+				vec3 z0_dir = cross(x0_dir, y0_dir);
 
-				txform[0].xyz *= len.x;
-				txform[1].xyz *= len.y;
-				txform[2].xyz *= len.z;
+				txform[0].xyz = x0_dir * length(txform[0].xyz);
+				txform[1].xyz = y0_dir * (y0_len_sq * y0_inv_len);
+				txform[2].xyz = z0_dir * length(txform[2].xyz);
 			}
 		}
 
