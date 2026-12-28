@@ -32,6 +32,7 @@
 
 #include "core/object/worker_thread_pool.h"
 #include "core/os/mutex.h"
+#include "core/os/semaphore.h"
 #include "core/os/thread.h"
 #include "core/templates/command_queue_mt.h"
 #include "core/templates/hash_set.h"
@@ -80,6 +81,8 @@ class PhysicsServer3DWrapMT : public PhysicsServer3D {
 	bool exit = false;
 	bool create_thread = false;
 	SafeFlag doing_sync;
+	Semaphore pump_paused;
+	Semaphore pump_resume;
 
 	struct BackgroundFree {
 		RID rid;
@@ -106,12 +109,14 @@ class PhysicsServer3DWrapMT : public PhysicsServer3D {
 	uint64_t _mark_background_frees();
 	uint64_t _resolve_background_free_budget_usec() const;
 	void _run_background_frees(uint64_t p_until, uint64_t p_budget_usec);
+	void _run_mesh_read_call(void (PhysicsServer3D::*p_method)(RID, RID), RID p_body, RID p_value);
 
 	void _assign_mt_ids(WorkerThreadPool::TaskID p_pump_task_id);
 	void _thread_exit();
 	void _thread_step(real_t p_delta);
 	void _thread_loop();
 	void _thread_sync();
+	void _thread_pause();
 
 public:
 	//FUNC1RID(shape,PS3DE::ShapeType); todo fix
@@ -321,7 +326,7 @@ public:
 
 	FUNC2(soft_body_update_rendering_server, RID, RequiredParam<PhysicsServer3DRenderingServerHandler>)
 
-	FUNC2(soft_body_set_space, RID, RID)
+	virtual void soft_body_set_space(RID p_body, RID p_space) override;
 	FUNC1RC(RID, soft_body_get_space, RID)
 
 	FUNC2(soft_body_set_ray_pickable, RID, bool);
@@ -362,7 +367,7 @@ public:
 	FUNC2(soft_body_set_drag_coefficient, RID, real_t);
 	FUNC1RC(real_t, soft_body_get_drag_coefficient, RID);
 
-	FUNC2(soft_body_set_mesh, RID, RID);
+	virtual void soft_body_set_mesh(RID p_body, RID p_mesh) override;
 
 	FUNC1RC(AABB, soft_body_get_bounds, RID);
 
