@@ -344,7 +344,7 @@ bool VisbufPass::_flush_placements() {
 	return true;
 }
 
-bool VisbufPass::has_fine_step(Placements *r_used, const Transform3D &p_xform, RID p_multimesh, const AABB &p_box, float p_scale, uint32_t p_meshlet_offset, float p_tree_error, bool p_accepts_missing_room) {
+bool VisbufPass::has_fine_step(Placements *r_used, const Transform3D &p_xform, RID p_multimesh, const AABB &p_box, float p_scale, uint32_t p_meshlet_offset, float p_tree_error, bool p_accepts_missing_room, bool p_already_kept) {
 	const VisbufGeometryPool *pool = VisbufGeometryPool::get_singleton_if_exists();
 	if (!singleton || !pool || !pool->get_step_chooser()) {
 		return true;
@@ -354,7 +354,7 @@ bool VisbufPass::has_fine_step(Placements *r_used, const Transform3D &p_xform, R
 	const real_t distance = camera.distance_to(camera.clamp(p_box.position, p_box.position + p_box.size));
 	const real_t lod_distance = view.orthogonal ? real_t(1.0) : distance;
 	bool is_fine = p_tree_error <= 0.0f || (p_multimesh.is_null() && p_tree_error * MAX(Math::abs(p_scale), 1e-4f) <= lod_distance * view.error_per_meter);
-	const bool notes_use = r_used && pool->collects_step_uses();
+	const bool notes_use = r_used && !p_already_kept && pool->collects_step_uses();
 	if (is_fine && !notes_use) {
 		return true;
 	}
@@ -377,11 +377,44 @@ bool VisbufPass::has_fine_step(Placements *r_used, const Transform3D &p_xform, R
 	if (p_multimesh.is_valid() && !xforms) {
 		return true;
 	}
-	if (xforms && r_used && singleton->_update_placements(*r_used, p_xform, p_multimesh) && p_tree_error * r_used->largest_scale <= (view.orthogonal ? 1.0f : (float(distance) - copies.sphere[3] * r_used->largest_scale)) * view.error_per_meter) {
+	const bool placements_ready = xforms && r_used && singleton->_update_placements(*r_used, p_xform, p_multimesh);
+	if (placements_ready && p_tree_error * r_used->largest_scale <= (view.orthogonal ? 1.0f : (float(distance) - copies.sphere[3] * r_used->largest_scale)) * view.error_per_meter) {
 		return true;
 	}
+	if (count > 0 && view.error_per_meter <= 0.0f) {
+		return false;
+	}
+	const float required_ratio = count > 0 ? (p_tree_error / view.error_per_meter + copies.sphere[3]) : 0.0f;
+	const float raw_limit = (placements_ready && r_used->largest_scale > 0.0f && required_ratio > 0.0f) ? (required_ratio * MAX(r_used->largest_scale, 1e-4f) * 1.001f + 1e-3f) : 0.0f;
+	const bool has_scale_bound = !view.orthogonal && raw_limit > 0.0f && raw_limit < 1e15f;
+	const float max_limit_sq = has_scale_bound ? (raw_limit * raw_limit) : 0.0f;
+	const float px00 = float(p_xform.basis.rows[0][0]);
+	const float px01 = float(p_xform.basis.rows[0][1]);
+	const float px02 = float(p_xform.basis.rows[0][2]);
+	const float px10 = float(p_xform.basis.rows[1][0]);
+	const float px11 = float(p_xform.basis.rows[1][1]);
+	const float px12 = float(p_xform.basis.rows[1][2]);
+	const float px20 = float(p_xform.basis.rows[2][0]);
+	const float px21 = float(p_xform.basis.rows[2][1]);
+	const float px22 = float(p_xform.basis.rows[2][2]);
+	const float ox = float(p_xform.origin.x) - view.camera[0];
+	const float oy = float(p_xform.origin.y) - view.camera[1];
+	const float oz = float(p_xform.origin.z) - view.camera[2];
 	is_fine = true;
 	for (uint32_t i = 0; i < count && is_fine; i++) {
+		if (has_scale_bound) {
+			const float *d = xforms + i * stride;
+			const float lx = d[0] * copies.sphere[0] + d[1] * copies.sphere[1] + d[2] * copies.sphere[2] + d[3];
+			const float ly = d[4] * copies.sphere[0] + d[5] * copies.sphere[1] + d[6] * copies.sphere[2] + d[7];
+			const float lz = d[8] * copies.sphere[0] + d[9] * copies.sphere[1] + d[10] * copies.sphere[2] + d[11];
+			const float dx = px00 * lx + px01 * ly + px02 * lz + ox;
+			const float dy = px10 * lx + px11 * ly + px12 * lz + oy;
+			const float dz = px20 * lx + px21 * ly + px22 * lz + oz;
+			const float dist_sq = dx * dx + dy * dy + dz * dz;
+			if (dist_sq > max_limit_sq && Math::is_finite(dist_sq)) {
+				continue;
+			}
+		}
 		const PlacementGpu placement = make_placement(xforms ? p_xform * _get_copy_xform(xforms + i * stride) : p_xform);
 		VisbufStepChooser::Placement values;
 		memcpy(&values, &placement, sizeof(values));
