@@ -75,11 +75,15 @@ void IKModifier3D::_set_active(bool p_active) {
 }
 
 void IKModifier3D::_skeleton_changed(Skeleton3D *p_old, Skeleton3D *p_new) {
-	if (p_old && p_old->is_connected(SNAME("rest_updated"), callable_mp(this, &IKModifier3D::_rest_updated))) {
-		p_old->disconnect(SNAME("rest_updated"), callable_mp(this, &IKModifier3D::_rest_updated));
-	}
-	if (p_new && !p_new->is_connected(SNAME("rest_updated"), callable_mp(this, &IKModifier3D::_rest_updated))) {
-		p_new->connect(SNAME("rest_updated"), callable_mp(this, &IKModifier3D::_rest_updated));
+	if (p_old || p_new) {
+		const StringName &rest_updated = SNAME("rest_updated");
+		const Callable cb = callable_mp(this, &IKModifier3D::_rest_updated);
+		if (p_old && p_old->is_connected(rest_updated, cb)) {
+			p_old->disconnect(rest_updated, cb);
+		}
+		if (p_new && !p_new->is_connected(rest_updated, cb)) {
+			p_new->connect(rest_updated, cb);
+		}
 	}
 	_make_all_joints_dirty();
 }
@@ -185,10 +189,9 @@ Vector3 IKModifier3D::get_bone_axis(Skeleton3D *p_skeleton, int p_end_bone, Bone
 	}
 	Vector3 axis;
 	if (p_direction == BONE_DIRECTION_FROM_PARENT) {
-		if (p_skeleton) {
-			axis = p_skeleton->get_bone_rest(p_end_bone).basis.xform_inv(p_mutable_bone_axes ? p_skeleton->get_bone_pose(p_end_bone).origin : p_skeleton->get_bone_rest(p_end_bone).origin);
-			axis.normalize();
-		}
+		const Transform3D rest = p_skeleton->get_bone_rest(p_end_bone);
+		axis = rest.basis.xform_inv(p_mutable_bone_axes ? p_skeleton->get_bone_pose(p_end_bone).origin : rest.origin);
+		axis.normalize();
 	} else {
 		axis = get_vector_from_bone_axis(static_cast<BoneAxis>((int)p_direction));
 	}
