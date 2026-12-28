@@ -36,6 +36,8 @@
 #include "gpu_upscale_caps.h"
 #include "upscale_vulkan_hook.h"
 
+#include "core/math/vector2.h"
+#include "core/math/vector2i.h"
 #include "core/templates/rid.h"
 #include "core/variant/dictionary.h"
 
@@ -43,6 +45,26 @@
 #include <mutex>
 
 namespace RendererRD {
+
+struct FsrUpscaleFrameInput {
+	RID color;
+	RID depth;
+	RID motion_vectors;
+	RID exposure;
+	RID reactive;
+	RID output;
+	Size2i render_size;
+	Size2i upscale_size;
+	Vector2 jitter_offset;
+	Vector2 motion_vector_scale = Vector2(1.0f, 1.0f);
+	float sharpness = 0.0f;
+	float frame_time_delta = 0.0f;
+	float pre_exposure = 1.0f;
+	bool reset = false;
+	float camera_near = 0.0f;
+	float camera_far = 0.0f;
+	float camera_fov_vertical = 0.0f;
+};
 
 // Coordinates GPU capability evaluation, backend lifetimes, HUD-less/UI texture
 // handles, and Vulkan present hooks behind RenderingServer's upscaling API.
@@ -76,6 +98,19 @@ public:
 	RID get_ui_texture() const;
 
 	void mark_frame_input(uint64_t p_frame_index);
+	bool is_fsr_upscale_ready() const;
+	bool dispatch_fsr_upscale(const FsrUpscaleFrameInput &p_input);
+	bool is_fsr_fg_ready() const;
+	bool dispatch_fsr_fg_prepare(const FsrUpscaleFrameInput &p_input);
+	bool setup_fsr_fg_on_swapchain(
+			void *p_vk_device,
+			const void *p_create_info,
+			const void *p_allocator,
+			uint64_t *r_swapchain,
+			void **r_context,
+			FfxUpscaleAbi::ffxQueryDescSwapchainReplacementFunctionsVK *r_fns);
+	bool is_dlss_nr_ready() const;
+	bool dispatch_dlss_neural_rendering(RID p_color, RID p_output, Size2i p_size);
 	void shutdown();
 
 	static GardenUpscaling::UpscaleRequest parse_request_dict(const Dictionary &p_dict);
@@ -115,6 +150,7 @@ private:
 
 	DlssStreamlineBackend dlss_backend;
 	FsrFfxBackend fsr_backend;
+	bool fsr_fg_wants_fsr4 = false;
 	AntiLagVk anti_lag;
 	UpscaleVulkanHook vulkan_hook;
 };

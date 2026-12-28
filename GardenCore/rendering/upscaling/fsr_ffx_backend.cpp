@@ -153,6 +153,37 @@ bool FsrFfxBackend::is_fg_active() const {
 	return fg_ctx != nullptr && fg_ctx_verified && fg_configured && fg_swapchain_ctx != nullptr && !fg_swapchain_degraded;
 }
 
+bool FsrFfxBackend::is_upscale_active() const {
+	std::lock_guard<std::mutex> lock(state_mutex);
+	return upscale_ctx != nullptr && upscale_verified;
+}
+
+#ifdef VULKAN_ENABLED
+bool FsrFfxBackend::get_fg_swapchain_functions(FfxUpscaleAbi::ffxQueryDescSwapchainReplacementFunctionsVK &r_functions) const {
+	std::lock_guard<std::mutex> lock(state_mutex);
+	if (fg_swapchain_ctx == nullptr || fg_swapchain_degraded || fg_swapchain_fns.pOutCreateSwapchainFFXAPI == nullptr) {
+		return false;
+	}
+	r_functions = fg_swapchain_fns;
+	return true;
+}
+
+FfxUpscaleAbi::ffxContext FsrFfxBackend::get_fg_swapchain_context() const {
+	std::lock_guard<std::mutex> lock(state_mutex);
+	return fg_swapchain_ctx;
+}
+#endif
+
+UpscaleVulkanHandles FsrFfxBackend::get_vulkan_handles() const {
+	std::lock_guard<std::mutex> lock(state_mutex);
+	return vk_handles;
+}
+
+bool FsrFfxBackend::is_fg_swapchain_ready() const {
+	std::lock_guard<std::mutex> lock(state_mutex);
+	return initialized && fg_swapchain_ctx != nullptr && !fg_swapchain_degraded && fg_swapchain_fns.pOutCreateSwapchainFFXAPI != nullptr;
+}
+
 bool FsrFfxBackend::is_fg_swapchain_degraded() const {
 	std::lock_guard<std::mutex> lock(state_mutex);
 	return fg_swapchain_degraded;

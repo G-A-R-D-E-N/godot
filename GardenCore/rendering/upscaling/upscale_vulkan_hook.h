@@ -51,6 +51,15 @@ class UpscaleVulkanHook {
 public:
 	using OwnerLeaseFn = std::shared_ptr<void> (*)(void *p_user_data);
 
+	using FsrFgSetupFn = bool (*)(
+			void *p_user_data,
+			void *p_vk_device,
+			const void *p_create_info,
+			const void *p_allocator,
+			uint64_t *r_swapchain,
+			void **r_context,
+			FfxUpscaleAbi::ffxQueryDescSwapchainReplacementFunctionsVK *r_fns);
+
 	struct Config {
 		SlUpscaleAbi::SlHookVkPresentFn sl_hook_present = nullptr;
 		SlUpscaleAbi::SlHookVkAfterPresentFn sl_hook_after_present = nullptr;
@@ -61,6 +70,8 @@ public:
 		FfxUpscaleAbi::ffxQueryDescSwapchainReplacementFunctionsVK fsr_swapchain_fns = {};
 		void *fsr_fg_swapchain_context = nullptr;
 		bool fsr_fg_swapchain_active = false;
+		FsrFgSetupFn fsr_fg_setup_fn = nullptr;
+		void *fsr_fg_setup_user_data = nullptr;
 
 		AntiLagVk *anti_lag = nullptr;
 		bool anti_lag_active = false;
