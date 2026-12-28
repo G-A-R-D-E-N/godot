@@ -138,9 +138,9 @@ RID CameraMotionBlur::process(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_
 	ERR_FAIL_COND_V(rd_shader.is_null(), RID());
 	const RID linear = material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
 	const RID nearest = material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
-	RD::Uniform u_color(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, { linear, p_color });
-	RD::Uniform u_depth(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 1, { nearest, p_render_buffers->get_depth_texture(0) });
-	RD::Uniform u_blurred(RD::UNIFORM_TYPE_IMAGE, 2, { blurred });
+	RD::Uniform u_color(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, linear, p_color);
+	RD::Uniform u_depth(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 1, nearest, p_render_buffers->get_depth_texture(0));
+	RD::Uniform u_blurred(RD::UNIFORM_TYPE_IMAGE, 2, blurred);
 
 	RD::get_singleton()->draw_command_begin_label("Camera Motion Blur");
 	RD::ComputeListID compute_list = RD::get_singleton()->compute_list_begin();
