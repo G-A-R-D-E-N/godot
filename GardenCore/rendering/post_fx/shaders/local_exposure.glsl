@@ -81,6 +81,7 @@ void main() {
 			break;
 		}
 		float uv_y = float(corner_y) * pixel.y;
+		float rows = corner_y < params.source_size.y ? 1.0 : 0.5;
 		for (int i = 0; i < 4; i++) {
 			int corner_x = origin.x + 2 * i + 1;
 			if (corner_x > params.source_size.x) {
@@ -89,8 +90,9 @@ void main() {
 			vec3 rgb = textureLod(source_color, vec2(float(corner_x) * pixel.x, uv_y), 0.0).rgb;
 			float y = dot(rgb, vec3(0.2126, 0.7152, 0.0722));
 			y = y > LUMINANCE_FLOOR ? min(y, LUMINANCE_CEILING) : LUMINANCE_FLOOR;
-			sum += log2(y);
-			taps += 1.0;
+			float covered = corner_x < params.source_size.x ? rows : 0.5 * rows;
+			sum += covered * log2(y);
+			taps += covered;
 		}
 	}
 	imageStore(dest_log, pos, vec4(taps > 0.0 ? sum / taps : log2(LUMINANCE_FLOOR)));
