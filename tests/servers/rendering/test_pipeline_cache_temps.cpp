@@ -107,4 +107,58 @@ TEST_CASE("[PipelineCache] Stale temp files go and fresh ones stay") {
 	}
 }
 
+TEST_CASE("[PipelineCache] A refused or failed save keeps the last good file") {
+	const String base = TestUtils::get_temp_path("pipeline_cache_replace");
+	REQUIRE(DirAccess::make_dir_recursive_absolute(base) == OK);
+	const String cache = base.path_join("pipelines.test.cache");
+	const String blocked = base.path_join("pipelines.blocked.cache");
+	const String inside = blocked.path_join("kept");
+	REQUIRE(DirAccess::make_dir_recursive_absolute(blocked) == OK);
+	REQUIRE(make_file(inside));
+
+	Vector<uint8_t> good;
+	good.resize_initialized(8);
+	Vector<uint8_t> big;
+	big.resize_initialized(64);
+
+	CHECK(replace_pipeline_cache_file(cache, good, 64));
+	CHECK(FileAccess::get_size(cache) == 8);
+	CHECK_FALSE(replace_pipeline_cache_file(cache, big, 64));
+	CHECK(FileAccess::get_size(cache) == 8);
+	CHECK(replace_pipeline_cache_file(cache, big, 65));
+	CHECK(FileAccess::get_size(cache) == 64);
+
+	ERR_PRINT_OFF;
+	CHECK_FALSE(replace_pipeline_cache_file(blocked, good, 64));
+	ERR_PRINT_ON;
+	CHECK(FileAccess::exists(inside));
+	CHECK_FALSE(FileAccess::exists(blocked + "." + itos(OS::get_singleton()->get_process_id()) + ".tmp"));
+
+	const String files[] = { cache, inside };
+	remove_test_files(blocked, files);
+	DirAccess::remove_absolute(base);
+}
+
+TEST_CASE("[PipelineCache] A failed save is still unsaved when closing") {
+	CHECK(pipeline_cache_unsaved_growth(100, 40, 100, false) == 0);
+	CHECK(pipeline_cache_unsaved_growth(100, 40, 100, true) == 60);
+	CHECK(pipeline_cache_unsaved_growth(130, 40, 100, false) == 30);
+	CHECK(pipeline_cache_unsaved_growth(100, 100, 40, false) == 0);
+	CHECK(pipeline_cache_unsaved_growth(30, 40, 0, true) == 0);
+}
+
+TEST_CASE("[PipelineCache] Saves come closer together only near the size limit") {
+	const uint64_t mib = 1024 * 1024;
+	const uint64_t limit = pipeline_cache_size_limit(3072);
+	CHECK(limit == 3072 * mib);
+	CHECK(pipeline_cache_size_limit(0) == (uint64_t)UINT32_MAX - 16 * mib);
+	CHECK(pipeline_cache_size_limit(4095) == pipeline_cache_size_limit(0));
+
+	CHECK_FALSE(pipeline_cache_headroom_save_due(48 * mib, 1000 * mib, limit));
+	CHECK(pipeline_cache_headroom_save_due(48 * mib, 3000 * mib, limit));
+	CHECK_FALSE(pipeline_cache_headroom_save_due(47 * mib, 3000 * mib, limit));
+	CHECK_FALSE(pipeline_cache_headroom_save_due(0, 3000 * mib, limit));
+	CHECK_FALSE(pipeline_cache_headroom_save_due(48 * mib, limit, limit));
+}
+
 } // namespace TestPipelineCacheTemps
