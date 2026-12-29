@@ -6,6 +6,7 @@ Every pull request must add at least one timestamped entry below describing what
 
 Format: `- [YYYY-MM-DD HH:MM UTC] Clear description of what the PR changes.`
 
+- [2026-12-29 04:17 UTC] Run a threaded load that is still queued on the main thread when the main thread asks for its result, instead of sleeping until a worker is free; keep 3 worker threads away from pipeline compiles by default; do not load a Vulkan pipeline cache file that another engine build saved.
 - [2026-12-27 17:15 UTC] Validate Jolt soft-body triangle mesh topology/indices and enforce positive solver iteration precision.
 - [2026-12-27 17:06 UTC] Compile path tracing pipelines on a worker thread behind a project setting (off by default), compile FSR2 passes in parallel, throttle pipeline cache size checks, and raise the default timestamp query limit to 1024.
 - [2026-12-28 03:43 UTC] Fix a deadlock with `physics/3d/run_on_separate_thread` where creating or re-adding a soft body outside the physics process could leave the main and physics threads waiting on each other while the mesh was read back.
