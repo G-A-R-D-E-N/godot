@@ -81,3 +81,19 @@ The versioned method gives the actor a capability check for positional wind, cap
 ### `GardenCore/baker/tests/test_cloth_and_lod_select.h`
 
 The repeated-step fixture uses managed `ClothChainState.Step` as its reference, with two steps of 21 ms at the same wind time. It checks the final positions within one micrometre and velocities within 0.1 mm/s, and checks exact agreement between serial and parallel batch dispatch.
+
+### `baker_lod_select.cpp:view_cone_sees`
+
+Below 90 degrees the forward projection is compared against the tangent distance, as the managed HLOD view cone does, so the native and managed selectors pick the same tiles.
+
+### `directional_shadow_static_cache.h:DirectionalCascadeCache::covers_light_shape`
+
+A cached cascade's extents include the soft-shadow expansion for one angular size. While the cache is active the angle is rounded up to `SOFT_ANGLE_STEP`, so a slowly growing sun redraws once per step instead of every frame. A larger footprint stays usable for a smaller angle. A pancake size change always redraws.
+
+### `render_forward_clustered.cpp:RenderForwardClustered::_render_scene` sky motion for TAA
+
+Without a motion pass the sky draw writes no velocity. Before the TAA resolve, `MotionVectorsStore` fills only the pixels at cleared depth, using camera rotation and projection without translation. It runs after the MSAA velocity resolve, which would otherwise overwrite it.
+
+### `render_forward_clustered.cpp:RenderForwardClustered::_update_volumetric_fog` partial allocation
+
+The fog buffers are stored on the render buffers only when every texture was created. A failed allocation leaves volumetric fog off for that frame and it is tried again on the next one.

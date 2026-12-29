@@ -538,3 +538,7 @@ and `hold`.
   reference.
 - `tests/servers/rendering/test_local_exposure_limits.cpp`, `test_auto_exposure_guard.cpp`: unit tests for the limits,
   the median reference and the guard helpers.
+
+### `local_exposure.glsl` `MODE_DOWNSAMPLE` edge weights
+
+Each tap is weighted by the source pixels it covers. At an odd width or height the last tap covers one column or row, so it counts half as much as a full 2x2 tap.
