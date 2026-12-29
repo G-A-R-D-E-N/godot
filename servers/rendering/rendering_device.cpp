@@ -10456,6 +10456,9 @@ void RenderingDevice::update_pipeline_cache(bool p_closing) {
 		}
 		_save_pipeline_cache(this);
 	} else {
+		if (pipeline_cache_save_task != WorkerThreadPool::INVALID_TASK_ID) {
+			WorkerThreadPool::get_singleton()->wait_for_task_completion(pipeline_cache_save_task);
+		}
 		pipeline_cache_save_task = WorkerThreadPool::get_singleton()->add_native_task(&_save_pipeline_cache, this, false, "PipelineCacheSave");
 	}
 }
