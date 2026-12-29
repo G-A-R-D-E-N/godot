@@ -6,6 +6,7 @@ Every pull request must add at least one timestamped entry below describing what
 
 Format: `- [YYYY-MM-DD HH:MM UTC] Clear description of what the PR changes.`
 
+- [2026-12-29 20:55 UTC] Keep edge tiles in the native HLOD view cone test, redraw cached sun shadows when the soft angle or pancake size changes, give the sky its camera-turn motion under TAA, place fog volumes without a float world-space round trip, retry partly allocated volumetric fog buffers, and weight local exposure edge taps by the pixels they cover.
 - [2026-12-29 02:45 UTC] Fix five GLSL regressions introduced by `#627`, `#628`, and `#629`: repair `DiResampleShaderRD` (`RAY_SCENE_ALPHA` + `DI_EMITTERS`) and `VgeoShadowClassifyShaderRD` (`VGEO_COMPACT_GEOMETRY`) compile errors, align `screen_space_reflection_stochastic.glsl` resolve/temporal push constants with the 48-byte C++ struct, restore `volumetric_fog_process.glsl` `#544` `has_fog_volumes` UBO field and `FILTER_AXIS_Y` separable filter variant, and restore `ddgi.glsl` `#542` geometry-reset AABB logic.
 - [2026-12-27 17:15 UTC] Validate Jolt soft-body triangle mesh topology/indices and enforce positive solver iteration precision.
 - [2026-12-27 17:06 UTC] Compile path tracing pipelines on a worker thread behind a project setting (off by default), compile FSR2 passes in parallel, throttle pipeline cache size checks, and raise the default timestamp query limit to 1024.
