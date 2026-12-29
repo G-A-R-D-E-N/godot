@@ -6074,9 +6074,12 @@ bool RenderingDeviceDriverVulkan::pipeline_cache_create(const Vector<uint8_t> &p
 		WARN_PRINT("There's already a RenderingDeviceDriverVulkan instance doing PSO caching. Only one can at the same time. This one won't.");
 		return false;
 	}
-	caching_instance_count++;
 	pipelines_cache.vk_cache = _pipeline_cache_from_data(p_data);
-	return pipelines_cache.vk_cache != VK_NULL_HANDLE;
+	if (pipelines_cache.vk_cache == VK_NULL_HANDLE) {
+		return false;
+	}
+	caching_instance_count++;
+	return true;
 }
 
 bool RenderingDeviceDriverVulkan::pipeline_cache_keep_new_apart(const Vector<uint8_t> &p_data) {
