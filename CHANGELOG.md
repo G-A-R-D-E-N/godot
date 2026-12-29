@@ -38,6 +38,7 @@ Format: `- [YYYY-MM-DD HH:MM UTC] Clear description of what the PR changes.`
 - [2026-12-27 17:12 UTC] Default GodotPlugins.runtimeconfig.json to .NET Server GC with 8 heaps and ConserveMemory=5 so direct editor-binary runs avoid Workstation GC frame stalls.
 - [2026-12-27 16:16 UTC] Update README with Garden Engine branding, official logo, Game Support Roadmap graphic, and fork-PR contribution guide.
 - [2026-12-27 15:54 UTC] Require every pull request to add a timestamped description entry to `CHANGELOG.md` in the `PR governance` CI gate.
+- [2026-12-29 04:45 UTC] Keep every soft sun shadow sample inside its own cascade, keep the far cascade filter at least one texel wide when cascades are not blended, and let both soft shadow paths honor `split_blend_part`.
 
 ---
 

@@ -53,22 +53,14 @@
 using namespace RendererRD;
 
 RayScene *RayScene::singleton = nullptr;
-SafeFlag RayScene::needed;
-
-bool RayScene::_settings_need() {
-	return GLOBAL_GET_CACHED(bool, "rendering/global_illumination/ddgi/enabled") || GLOBAL_GET_CACHED(bool, "rendering/global_illumination/direct/enabled");
-}
 
 bool RayScene::is_needed() {
-	if (!needed.is_set() && _settings_need()) {
-		needed.set();
-	}
-	return needed.is_set();
+	return GLOBAL_GET_CACHED(bool, "rendering/global_illumination/ddgi/enabled") || GLOBAL_GET_CACHED(bool, "rendering/global_illumination/direct/enabled") || GLOBAL_GET_CACHED(bool, "rendering/global_illumination/rtgi/enabled") || GLOBAL_GET_CACHED(bool, "rendering/global_illumination/path_tracing/enabled");
 }
 
-void RayScene::watch_needed() {
-	if (needed.is_set() && !_settings_need()) {
-		WARN_PRINT_ONCE("DDGI and direct shadows were turned off after the ray scene started. The ray scene stays on until the next start.");
+void RayScene::release_unused() {
+	if (singleton && !is_needed()) {
+		singleton->_release();
 	}
 }
 
@@ -111,14 +103,132 @@ RayScene::~RayScene() {
 	_print_tlas_rebuilds(true);
 	sharc_cache.release();
 	_hw_free();
-	RID *owned[] = { &blas_node_buffer, &triangle_buffer, &instance_buffer, &tlas_node_buffer, &material_buffer, &light_buffer, &direct_light_energy_buffer, &direct_light_exclude_buffer, &emitter_cdf_buffer, &scene_data_buffer, &light_grid_offset_buffer, &light_grid_entry_buffer, &triangle_uv_buffer, &triangle_emitter_buffer, &emission_dummy, &room_grid_dummy };
-	for (RID *rid : owned) {
+	_free_buffers();
+	for (RID *rid : { &emission_dummy, &room_grid_dummy }) {
 		if (rid->is_valid()) {
 			RD::get_singleton()->free_rid(*rid);
 			*rid = RID();
 		}
 	}
 	singleton = nullptr;
+}
+
+void RayScene::_free_buffers() {
+	RID *owned[] = { &blas_node_buffer, &triangle_buffer, &instance_buffer, &tlas_node_buffer, &material_buffer, &light_buffer, &direct_light_energy_buffer, &direct_light_exclude_buffer, &emitter_cdf_buffer, &scene_data_buffer, &light_grid_offset_buffer, &light_grid_entry_buffer, &triangle_uv_buffer, &triangle_emitter_buffer };
+	for (RID *rid : owned) {
+		if (rid->is_valid()) {
+			RD::get_singleton()->free_rid(*rid);
+			*rid = RID();
+		}
+	}
+	blas_node_capacity = 0;
+	triangle_capacity = 0;
+	triangle_uv_capacity = 0;
+	triangle_emitter_capacity = 0;
+	instance_capacity = 0;
+	tlas_node_capacity = 0;
+	material_capacity = 0;
+	light_capacity = 0;
+	light_grid_offset_capacity = 0;
+	light_grid_entry_capacity = 0;
+	direct_light_energy_capacity = 0;
+	direct_light_exclude_capacity = 0;
+	emitter_cdf_capacity = 0;
+}
+
+void RayScene::_release() {
+	MutexLock lock(mesh_mutex);
+	if (meshes.is_empty() && scene_data_buffer.is_null()) {
+		return;
+	}
+	_feed_stop();
+	_hw_free();
+	_free_buffers();
+	sharc_cache.release();
+	alpha_store.release();
+	backend_requested = -1;
+
+	meshes.clear();
+	assembled_meshes.reset();
+	assembly_dirty = false;
+	dead_assembled_triangles = 0;
+	material_cache.clear();
+	shell_ranges.clear();
+	direct_energy_by_pad.clear();
+	geometry_records.clear();
+	geometry_records_source = 0;
+	geometry_on = false;
+	geometry_added.reset();
+	geometry_removed.reset();
+	hw_skinned.reset();
+	skinned_moved.reset();
+	moved_state = MovedState();
+	placed_instances.reset();
+
+	sorted_instances.reset();
+	skinned_candidates_scratch.reset();
+	referenced_scratch.reset();
+	skinned_characters_scratch.reset();
+	shell_geometry_scratch.clear();
+	primitives_scratch.reset();
+	emitter_sources_scratch.reset();
+	scene_hashes_scratch.reset();
+	instance_sources_scratch.reset();
+	blas_nodes.reset();
+	triangles.reset();
+	instances.reset();
+	materials.reset();
+	lights.reset();
+	local_lights.reset();
+	tlas_nodes.reset();
+	tlas_instance_order.reset();
+	scene_members.reset();
+	local_ids.reset();
+	last_candidates.reset();
+	instance_mesh_names.reset();
+	instance_mesh_positions.reset();
+
+	instance_signature = 0;
+	material_buffer_hash = 0;
+	material_buffer_uploaded.reset();
+	light_buffer_hash = 0;
+	light_buffer_uploaded.reset();
+	direct_light_energy_hash = 0;
+	direct_light_energy_uploaded.reset();
+	direct_light_energy_scratch.reset();
+	direct_light_exclude_hash = 0;
+	direct_light_exclude_uploaded.reset();
+	direct_light_exclude_scratch.reset();
+	emitter_cdf_generation = 0;
+	emitter_cdf_count = 0;
+	emitter_cdf_proxy_traced = false;
+
+	light_grid_offsets.reset();
+	light_grid_entries.reset();
+	light_grid_shape.reset();
+	light_grid_shape_scratch.reset();
+	light_grid_cell_setting = -1.0f;
+	light_grid_on = false;
+	light_grid_built = false;
+
+	triangle_emitters.reset();
+	emitter_inputs = EmitterInputs();
+	emitter_inputs_scratch = EmitterInputs();
+	triangle_emitter_count = 0;
+	triangle_emitters_capped = false;
+	triangle_emitters_built = false;
+	uploaded_proxy_emitters_traced = false;
+	room_grid_source = RID();
+	room_grid_texture = RID();
+	room_grid_origin = Vector4();
+	emitter_room_grid = EmitterRoomGrid();
+	emitter_room_grid_read = RID();
+	emitter_room_grid_read_origin = Vector4();
+	emitter_room_grid_read_done = false;
+	emitter_room_count = 0;
+	emitter_room_starts.reset();
+	emitter_room_table_generation++;
+	structure_generation++;
 }
 
 static float _param_float(const Variant &p_value, float p_default) {
@@ -157,6 +267,9 @@ bool RayScene::shell_material_range(RID p_instance, uint32_t &r_offset, uint32_t
 
 void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, const PagedArray<RID> &p_lights, const Vector<RID> &p_directional_lights, RID p_camera_attributes, const Vector3 &p_camera_position, uint64_t p_source) {
 	MutexLock lock(mesh_mutex);
+	if (!is_needed()) {
+		return;
+	}
 	feed_log_mode = CLAMP(int(GLOBAL_GET_CACHED(int, "rendering/global_illumination/ray_scene/debug_dirty_feed")), 0, 2);
 	if (feed_log_mode != 0) {
 		acquire_dirty_feed(FEED_DEBUG);
@@ -169,10 +282,6 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 	}
 	_backend_tick();
 	const bool rtgi_on = GLOBAL_GET_CACHED(bool, "rendering/global_illumination/rtgi/enabled");
-	if (!_settings_need() && !rtgi_on && !feed_on && !feed_was_on) {
-		sharc_cache.sync_settings();
-		return;
-	}
 	const bool alpha_on = GLOBAL_GET_CACHED(bool, "rendering/global_illumination/ray_scene/alpha_test");
 	alpha_edge = alpha_on != alpha_enabled;
 	if (alpha_edge) {

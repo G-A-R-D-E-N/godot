@@ -1718,7 +1718,7 @@ void SkyRD::update_res_buffers(Ref<RenderSceneBuffersRD> p_render_buffers, RID p
 			res_buffers_left_out |= !_order_pipeline(shader_data, is_multiview ? SKY_VERSION_QUARTER_RES_MULTIVIEW : SKY_VERSION_QUARTER_RES, fb);
 		}
 		if (shader_data->uses_half_res) {
-			RID texture = p_render_buffers->create_texture(RB_SCOPE_SKY, RB_HALF_TEXTURE, texture_format, usage, RD::TEXTURE_SAMPLES_1, sky->screen_size / 2);
+			RID texture = p_render_buffers->create_texture(RB_SCOPE_SKY, RB_HALF_TEXTURE, texture_format, usage | RD::TEXTURE_USAGE_CAN_COPY_FROM_BIT, RD::TEXTURE_SAMPLES_1, sky->screen_size / 2);
 			res_buffers_left_out |= !_order_pipeline(shader_data, is_multiview ? SKY_VERSION_HALF_RES_MULTIVIEW : SKY_VERSION_HALF_RES, FramebufferCacheRD::get_singleton()->get_cache_multiview(sky_scene_state.view_count, texture));
 		}
 		if (res_buffers_left_out) {

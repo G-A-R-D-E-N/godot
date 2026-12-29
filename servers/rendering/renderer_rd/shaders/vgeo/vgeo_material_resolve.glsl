@@ -300,7 +300,7 @@ float sun_cascade_shadow(uint p_cascade, vec3 p_view_pos, vec3 p_light_dir, vec3
 	if (samples == 0u) {
 		return textureLod(sampler2DShadow(directional_shadow_atlas, directional_shadow_sampler), vec3(pos, coord.z), 0.0);
 	}
-	vec2 radius = resolve_frame.sun_filter_pixel.xy * (resolve_frame.sun_filter.x * p_blur);
+	vec2 radius = resolve_frame.sun_filter_pixel.xy * max(resolve_frame.sun_filter.x * p_blur, min(resolve_frame.sun_filter.x, 1.0));
 	float sum = 0.0;
 	if ((samples & 3u) == 0u && uint(resolve_frame.sun_filter_kernel[0].z) >= samples) {
 		for (uint i = 0u; i < samples; i += 4u) {
