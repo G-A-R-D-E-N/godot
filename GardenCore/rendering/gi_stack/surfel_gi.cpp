@@ -233,7 +233,10 @@ void SurfelGI::update(const Ref<RenderSceneBuffersRD> &p_render_buffers, const V
 		volume->frame = 1;
 	}
 
-	const Vector3 shift = volume->anchor_valid ? volume->anchor - p_anchor : Vector3();
+	// The surfels only move in process(), which not every frame reaches.
+	if (volume->anchor_valid) {
+		volume->pending_shift += volume->anchor - p_anchor;
+	}
 	volume->anchor = p_anchor;
 	volume->anchor_valid = true;
 	const Vector3 camera_to_anchor = p_camera_transform.origin - p_anchor;
@@ -241,7 +244,7 @@ void SurfelGI::update(const Ref<RenderSceneBuffersRD> &p_render_buffers, const V
 	UBO ubo = {};
 	for (int k = 0; k < 3; k++) {
 		ubo.camera_to_anchor[k] = camera_to_anchor[k];
-		ubo.anchor_shift[k] = shift[k];
+		ubo.anchor_shift[k] = volume->pending_shift[k];
 	}
 	ubo.base_cell = settings.min_radius * CELL_RADII;
 	ubo.radius_scale = settings.radius_scale;
@@ -327,6 +330,7 @@ void SurfelGI::process(const Ref<SurfelVolume> &p_volume, DDGI &p_ddgi, const Re
 	RENDER_TIMESTAMP("Surfel Maintain");
 	_dispatch(MODE_RESET, p_volume, 1);
 	_dispatch(MODE_MAINTAIN, p_volume, Math::division_round_up(p_volume->settings.capacity, 64u));
+	p_volume->pending_shift = Vector3();
 	RENDER_TIMESTAMP("Surfel Scan");
 	_dispatch(MODE_SCAN_LOCAL, p_volume, p_volume->bucket_count / SCAN_GROUP);
 	_dispatch(MODE_SCAN_BLOCKS, p_volume, 1);

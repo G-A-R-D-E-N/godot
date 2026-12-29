@@ -143,6 +143,7 @@ public:
 		uint32_t frame = 0;
 		uint32_t alpha_generation = 0;
 		Vector3 anchor;
+		Vector3 pending_shift;
 		bool anchor_valid = false;
 
 		RID surfels;

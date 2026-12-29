@@ -638,6 +638,11 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 	const bool physical_units = GLOBAL_GET_CACHED(bool, "rendering/lights_and_shadows/use_physical_light_units");
 	const float exposure = p_camera_attributes.is_valid() ? RSG::camera_attributes->camera_attributes_get_exposure_normalization_factor(p_camera_attributes) : 1.0f;
 	const double inv_exposure = exposure > 0.0f ? 1.0 / double(exposure) : 0.0;
+	if (sharc_exposure != exposure) {
+		// The cache holds light that is already exposed.
+		sharc_exposure = exposure;
+		sharc_cache.request_clear();
+	}
 	max_lights = uint32_t(CLAMP(GLOBAL_GET_CACHED(int, "rendering/global_illumination/ray_scene/max_lights"), int(MIN_LIGHTS), int(MAX_CANDIDATE_LIGHTS)));
 	reserved_area_lights = uint32_t(CLAMP(GLOBAL_GET_CACHED(int, "rendering/global_illumination/ray_scene/reserved_area_lights"), 0, int(max_lights)));
 	const bool stable = GLOBAL_GET_CACHED(int, "rendering/global_illumination/ray_scene/light_pick_mode") == LIGHT_PICK_STABLE;

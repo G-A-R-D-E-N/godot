@@ -7,6 +7,7 @@ Every pull request must add at least one timestamped entry below describing what
 Format: `- [YYYY-MM-DD HH:MM UTC] Clear description of what the PR changes.`
 
 - [2026-12-29 05:27 UTC] Add `RenderingServer.mesh_request_pipelines`, `canvas_request_pipelines`, `pipelines_count_building`, `pipelines_set_builds_closed` and `pipelines_get_late_builds`, so a loading screen can compile everything a scene draws. While builds are closed, drawing never waits for a shader or pipeline: whatever is not ready is left out until its build finishes in the background, and that build is listed by name.
+- [2026-12-29 05:27 UTC] Move surfels by the whole camera anchor shift when a frame skipped their update, and drop the shared radiance cache when the exposure changes, so indirect light no longer drifts off its surfaces or keeps an old brightness.
 - [2026-12-29 05:27 UTC] Keep the texture of skin sharp under screen space subsurface scattering with a radius: the blur now spreads the light only and no longer smears the albedo, which made faces look like wax.
 - [2026-12-29 05:27 UTC] Keep the half resolution sky history per viewport, so two viewports no longer reset each other, and compile its pipelines for the framebuffer that is really drawn to.
 - [2026-12-29 05:27 UTC] Create the virtual geometry programs when the renderer starts instead of in the first frame that shows a cluster.

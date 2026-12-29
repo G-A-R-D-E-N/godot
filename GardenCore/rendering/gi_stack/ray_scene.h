@@ -647,6 +647,7 @@ private:
 	RayAlphaStore alpha_store;
 	SharcCache sharc_cache;
 	uint32_t sharc_frame_index = 1;
+	float sharc_exposure = 0.0f;
 	AlphaCounts alpha_counts;
 	AlphaCounts reported_alpha_counts;
 	uint64_t tlas_rebuilds = 0;
