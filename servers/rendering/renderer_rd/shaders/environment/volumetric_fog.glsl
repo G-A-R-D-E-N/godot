@@ -215,7 +215,7 @@ void main() {
 
 	vec3 uvw = fog_unit_pos;
 
-	vec4 local_pos = params.transform * world;
+	vec4 local_pos = params.transform * vec4(view_pos, 1.0);
 	local_pos.xyz *= (1.0 / local_pos.w);
 
 	vec3 half_size = params.size * 0.5;

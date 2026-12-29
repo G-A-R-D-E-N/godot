@@ -915,7 +915,7 @@ void Fog::volumetric_fog_update(const VolumetricFogSettings &p_settings, const P
 			push_constant.corner[1] = froxel_min.y;
 			push_constant.corner[2] = froxel_min.z;
 			push_constant.shape = uint32_t(volume_type);
-			RendererRD::MaterialStorage::store_transform(fog_volume_instance->transform.affine_inverse(), push_constant.transform);
+			RendererRD::MaterialStorage::store_transform(fog_volume_instance->transform.affine_inverse() * p_cam_transform, push_constant.transform);
 
 			RID pipeline_rid = shader_data->pipeline.get_rid();
 			if (pipeline_rid != prev_pipeline) {
