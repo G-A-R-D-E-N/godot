@@ -148,7 +148,11 @@ void SkyRD::SkyShaderData::set_code(const String &p_code) {
 	ubo_offsets = gen_code.uniform_offsets;
 	texture_uniforms = gen_code.texture_uniforms;
 
-	//update pipelines
+	finish_or_defer_code();
+}
+
+void SkyRD::SkyShaderData::finish_code() {
+	RendererSceneRenderRD *scene_singleton = static_cast<RendererSceneRenderRD *>(RendererSceneRenderRD::singleton);
 
 	for (int i = 0; i < SKY_VERSION_MAX; i++) {
 		RD::PipelineDepthStencilState depth_stencil_state;
@@ -1491,14 +1495,25 @@ void SkyRD::setup_sky(const RenderDataRD *p_render_data, const Size2i p_screen_s
 }
 
 bool SkyRD::_may_leave_out_sky() const {
+	if (PipelineBuildTracker::is_closed()) {
+		return true;
+	}
 	return !is_probe_face && GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/leave_out_unready_sky") && (!sky_was_drawn || RendererSceneRenderRD::get_singleton()->is_covered_by_loading_screen());
 }
 
 bool SkyRD::_order_pipeline(SkyShaderData *p_shader_data, SkyVersion p_version, RID p_framebuffer, uint32_t p_render_pass) const {
+	if (p_shader_data->programs_pending) {
+		return false;
+	}
 	return p_shader_data->pipelines[p_version].order_render_pipeline(RD::get_singleton()->framebuffer_get_format(p_framebuffer), p_render_pass);
 }
 
 void SkyRD::_set_sky_left_out() const {
+	RenderingServerDefault::redraw_request();
+	if (is_probe_face) {
+		RendererSceneRenderRD::get_singleton()->set_probe_has_holes();
+		return;
+	}
 	RendererSceneRenderRD::get_singleton()->set_left_out(RSG::rasterizer->get_frame_number());
 }
 
@@ -1712,6 +1727,7 @@ void SkyRD::update_res_buffers(Ref<RenderSceneBuffersRD> p_render_buffers, RID p
 			if (can_depth_cull && quarter_size.x > 0 && quarter_size.y > 0) {
 				RID quarter_depth = p_render_buffers->create_texture(RB_SCOPE_SKY, RB_QUARTER_DEPTH, RD::DATA_FORMAT_D32_SFLOAT, RD::TEXTURE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT, RD::TEXTURE_SAMPLES_1, quarter_size);
 				fb = FramebufferCacheRD::get_singleton()->get_cache(texture, quarter_depth);
+				res_buffers_left_out |= !sky_quarter_depth.pipeline.order_render_pipeline(RD::get_singleton()->framebuffer_get_format(FramebufferCacheRD::get_singleton()->get_cache(quarter_depth)));
 			} else {
 				fb = FramebufferCacheRD::get_singleton()->get_cache_multiview(sky_scene_state.view_count, texture);
 			}
@@ -1719,7 +1735,20 @@ void SkyRD::update_res_buffers(Ref<RenderSceneBuffersRD> p_render_buffers, RID p
 		}
 		if (shader_data->uses_half_res) {
 			RID texture = p_render_buffers->create_texture(RB_SCOPE_SKY, RB_HALF_TEXTURE, texture_format, usage | RD::TEXTURE_USAGE_CAN_COPY_FROM_BIT, RD::TEXTURE_SAMPLES_1, sky->screen_size / 2);
-			res_buffers_left_out |= !_order_pipeline(shader_data, is_multiview ? SKY_VERSION_HALF_RES_MULTIVIEW : SKY_VERSION_HALF_RES, FramebufferCacheRD::get_singleton()->get_cache_multiview(sky_scene_state.view_count, texture));
+			const Size2i half_size = sky->screen_size / 2;
+			const bool signed_float_format = texture_format == RD::DATA_FORMAT_R16G16B16A16_SFLOAT || texture_format == RD::DATA_FORMAT_R32G32B32A32_SFLOAT;
+			RID fb;
+			if (can_depth_cull && signed_float_format && half_size.x > 0 && half_size.y > 0) {
+				const Size2i tile_size((half_size.x + 3) / 4, (half_size.y + 3) / 4);
+				RID tile_depth = p_render_buffers->create_texture(RB_SCOPE_SKY, RB_HALF_DEPTH, RD::DATA_FORMAT_D32_SFLOAT, RD::TEXTURE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | RD::TEXTURE_USAGE_SAMPLING_BIT, RD::TEXTURE_SAMPLES_1, tile_size);
+				RID tile_texture = p_render_buffers->create_texture(RB_SCOPE_SKY, RB_HALF_TILE, texture_format, usage, RD::TEXTURE_SAMPLES_1, tile_size);
+				fb = FramebufferCacheRD::get_singleton()->get_cache(tile_texture, tile_depth);
+				res_buffers_left_out |= !sky_half_depth.pipeline.order_render_pipeline(RD::get_singleton()->framebuffer_get_format(FramebufferCacheRD::get_singleton()->get_cache(tile_depth)));
+				res_buffers_left_out |= !sky_half_resolve.pipeline.order_render_pipeline(RD::get_singleton()->framebuffer_get_format(FramebufferCacheRD::get_singleton()->get_cache(texture)));
+			} else {
+				fb = FramebufferCacheRD::get_singleton()->get_cache_multiview(sky_scene_state.view_count, texture);
+			}
+			res_buffers_left_out |= !_order_pipeline(shader_data, is_multiview ? SKY_VERSION_HALF_RES_MULTIVIEW : SKY_VERSION_HALF_RES, fb);
 		}
 		if (res_buffers_left_out) {
 			_set_sky_left_out();
@@ -1813,6 +1842,11 @@ void SkyRD::update_res_buffers(Ref<RenderSceneBuffersRD> p_render_buffers, RID p
 				cur_dir0_color = Vector3(dl0.color[0], dl0.color[1], dl0.color[2]);
 				cur_dir0_energy = dl0.energy;
 			}
+			const RenderSceneBuffersRD *temporal_key = p_render_buffers.ptr();
+			if (!half_res_temporal_states.has(temporal_key) && half_res_temporal_states.size() >= MAX_HALF_RES_TEMPORAL_STATES) {
+				half_res_temporal_states.clear();
+			}
+			HalfResTemporalState &half_res_temporal = half_res_temporal_states[temporal_key];
 			bool light_stable = (half_res_temporal.prev_dir_light_count == sky_scene_state.ubo.directional_light_count) &&
 					(cur_dir0_dir - half_res_temporal.prev_dir0_dir).length_squared() < 0.0004f &&
 					(cur_dir0_color - half_res_temporal.prev_dir0_color).length_squared() < 0.0025f &&

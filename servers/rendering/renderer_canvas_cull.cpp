@@ -2059,6 +2059,12 @@ void RendererCanvasCull::canvas_item_set_visibility_notifier(RID p_item, bool p_
 	}
 }
 
+void RendererCanvasCull::canvas_request_pipelines(RID p_viewport, RID p_material) {
+	const RID render_target = RSG::viewport->viewport_get_render_target(p_viewport);
+	ERR_FAIL_COND(render_target.is_null());
+	RSG::canvas_render->request_pipelines(render_target, p_material);
+}
+
 void RendererCanvasCull::canvas_item_set_debug_redraw(bool p_enabled) {
 	debug_redraw = p_enabled;
 	RSG::canvas_render->set_debug_redraw(p_enabled, debug_redraw_time, debug_redraw_color);

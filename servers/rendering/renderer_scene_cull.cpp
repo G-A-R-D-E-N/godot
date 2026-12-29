@@ -2033,6 +2033,19 @@ void RendererSceneCull::mesh_generate_pipelines(RID p_mesh, bool p_background_co
 	scene_render->mesh_generate_pipelines(p_mesh, p_background_compilation);
 }
 
+void RendererSceneCull::mesh_request_pipelines(RID p_mesh, RID p_material) {
+	ERR_FAIL_COND(RSG::utilities->get_base_type(p_mesh) != RSE::INSTANCE_MESH);
+	scene_render->mesh_request_pipelines(p_mesh, p_material);
+}
+
+void RendererSceneCull::pipelines_set_builds_closed(bool p_closed) {
+	RenderingDevice *rd = RenderingDevice::get_singleton();
+	if (p_closed && rd != nullptr && rd->is_pipeline_cache_enabled()) {
+		rd->update_pipeline_cache(false, true);
+	}
+	PipelineBuildTracker::set_closed(p_closed);
+}
+
 uint32_t RendererSceneCull::get_pipeline_compilations(RSE::PipelineSource p_source) {
 	return scene_render->get_pipeline_compilations(p_source);
 }
@@ -4681,6 +4694,10 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 		RSG::viewport->viewport_set_prev_camera_data(p_viewport, p_camera_data);
 	}
 
+	if (scene_render->take_shadow_has_holes()) {
+		_redraw_shadows_with_holes(scenario);
+	}
+
 	for (uint32_t i = 0; i < max_shadows_used; i++) {
 		render_shadow_data[i].instances.clear();
 		clear_directional_shadow_static_cache(render_shadow_data[i]);
@@ -4690,6 +4707,28 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 	for (uint32_t i = 0; i < cull.sdfgi.region_count; i++) {
 		render_sdfgi_data[i].instances.clear();
 	}
+}
+
+void RendererSceneCull::_redraw_shadows_with_holes(Scenario *p_scenario) {
+	for (uint32_t i = 0; i < (uint32_t)scene_cull_result.lights.size(); i++) {
+		InstanceLightData *light = static_cast<InstanceLightData *>(scene_cull_result.lights[i]->base_data);
+		for (uint32_t j = 0; j < max_shadows_used; j++) {
+			if (render_shadow_data[j].light == light->instance) {
+				light->make_static_shadow_dirty();
+				break;
+			}
+		}
+	}
+	for (Instance *instance : p_scenario->directional_lights) {
+		InstanceLightData *light = static_cast<InstanceLightData *>(instance->base_data);
+		for (DirectionalCascadeCache &cache : light->cascade_cache) {
+			cache.valid = false;
+		}
+		if (light->spread_redraw.cascade >= 0) {
+			light->spread_redraw.cancel(&p_scenario->static_shadow_invalidation);
+		}
+	}
+	RenderingServerDefault::redraw_request();
 }
 
 RID RendererSceneCull::_render_get_environment(RID p_camera, RID p_scenario) {

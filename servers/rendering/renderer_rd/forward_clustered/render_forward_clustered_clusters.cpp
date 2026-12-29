@@ -260,7 +260,8 @@ void RenderForwardClustered::_change_cluster_lighting(RenderBufferDataForwardClu
 }
 
 static RID _get_cluster_pipeline(SceneShaderForwardClustered::ShaderData *p_shader, bool p_material_feedback, SceneShaderForwardClustered::PipelineVersion p_version, uint32_t p_flags, RD::FramebufferFormatID p_format, const SceneShaderForwardClustered::ShaderSpecialization &p_specialization, bool &r_is_waiting) {
-	if (!p_shader->poll_or_start_variant(p_version, p_flags, false)) {
+	const bool builds_closed = PipelineBuildTracker::is_closed();
+	if (builds_closed ? !p_shader->is_variant_built(p_version, p_flags, false) : !p_shader->poll_or_start_variant(p_version, p_flags, false)) {
 		r_is_waiting = true;
 		return RID();
 	}
@@ -275,6 +276,11 @@ static RID _get_cluster_pipeline(SceneShaderForwardClustered::ShaderData *p_shad
 	key.shader_specialization = p_specialization;
 	key.shader_specialization.material_feedback = p_material_feedback;
 	const uint32_t hash = key.hash();
+	if (builds_closed) {
+		const RID ready = p_shader->pipeline_hash_map.get_pipeline_if_ready(hash);
+		r_is_waiting = r_is_waiting || ready.is_null();
+		return ready;
+	}
 	const bool was_finished = p_shader->pipeline_hash_map.was_requested(hash) && p_shader->pipeline_hash_map.is_finished(hash);
 	const RID pipeline = p_shader->pipeline_hash_map.get_pipeline(key, hash, false, RSE::PIPELINE_SOURCE_SPECIALIZATION);
 	if (pipeline.is_null() && !was_finished) {

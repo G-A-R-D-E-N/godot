@@ -417,10 +417,15 @@ RID RendererCanvasRenderRD::_create_base_uniform_set(RID p_to_render_target, boo
 RID RendererCanvasRenderRD::_get_pipeline_specialization_or_ubershader(CanvasShaderData *p_shader_data, PipelineKey &r_pipeline_key, PushConstant &r_push_constant, RID p_mesh_instance, void *p_surface, uint32_t p_surface_index, RID *r_vertex_array) {
 	r_pipeline_key.ubershader = 0;
 
+	const bool builds_closed = PipelineBuildTracker::is_closed();
 	const uint32_t ubershader_iterations = 1;
 	while (r_pipeline_key.ubershader < ubershader_iterations) {
 		if (r_vertex_array != nullptr) {
 			RendererRD::MeshStorage *mesh_storage = RendererRD::MeshStorage::get_singleton();
+			if (unlikely(builds_closed && !p_shader_data->is_vertex_input_mask_known(r_pipeline_key.variant, r_pipeline_key.ubershader) && !p_shader_data->programs_ready())) {
+				RenderingServerDefault::redraw_request();
+				return RID();
+			}
 			uint64_t input_mask = p_shader_data->get_vertex_input_mask(r_pipeline_key.variant, r_pipeline_key.ubershader);
 			if (p_mesh_instance.is_valid()) {
 				mesh_storage->mesh_instance_surface_get_vertex_arrays_and_format(p_mesh_instance, p_surface_index, input_mask, false, false, *r_vertex_array, r_pipeline_key.vertex_format_id);
@@ -436,11 +441,14 @@ RID RendererCanvasRenderRD::_get_pipeline_specialization_or_ubershader(CanvasSha
 			r_push_constant.shader_specialization = {};
 		}
 
-		bool wait_for_compilation = r_pipeline_key.ubershader || ubershader_iterations == 1;
+		bool wait_for_compilation = !builds_closed && (r_pipeline_key.ubershader || ubershader_iterations == 1);
 		RSE::PipelineSource source = RSE::PIPELINE_SOURCE_CANVAS;
-		RID pipeline = p_shader_data->pipeline_hash_map.get_pipeline(r_pipeline_key, r_pipeline_key.hash(), wait_for_compilation, source);
+		RID pipeline = p_shader_data->pipeline_hash_map.get_pipeline(r_pipeline_key, r_pipeline_key.hash(), wait_for_compilation, source, true);
 		if (pipeline.is_valid()) {
 			return pipeline;
+		}
+		if (builds_closed) {
+			RenderingServerDefault::redraw_request();
 		}
 
 		r_pipeline_key.ubershader++;
@@ -448,6 +456,46 @@ RID RendererCanvasRenderRD::_get_pipeline_specialization_or_ubershader(CanvasSha
 
 	// This case should never be reached unless the shader wasn't available.
 	return RID();
+}
+
+void RendererCanvasRenderRD::request_pipelines(RID p_render_target, RID p_material) {
+	const RID framebuffer = RendererRD::TextureStorage::get_singleton()->render_target_get_rd_framebuffer(p_render_target);
+	ERR_FAIL_COND(framebuffer.is_null());
+
+	CanvasShaderData *shader_data = shader.default_version_data;
+	if (p_material.is_valid()) {
+		CanvasMaterialData *material_data = static_cast<CanvasMaterialData *>(RendererRD::MaterialStorage::get_singleton()->material_get_data(p_material, RendererRD::MaterialStorage::SHADER_TYPE_2D));
+		ERR_FAIL_COND_MSG(material_data == nullptr || !material_data->shader_data->is_valid(), "The material has no valid canvas_item shader.");
+		shader_data = material_data->shader_data;
+	}
+
+	PipelineKey key;
+	key.framebuffer_format_id = RD::get_singleton()->framebuffer_get_format(framebuffer);
+	const auto request = [&](ShaderVariant p_variant, RD::VertexFormatID p_vertex_format, RD::RenderPrimitive p_primitive) {
+		key.variant = p_variant;
+		key.vertex_format_id = p_vertex_format;
+		key.render_primitive = p_primitive;
+		shader_data->pipeline_hash_map.compile_pipeline(key, key.hash(), RSE::PIPELINE_SOURCE_CANVAS, true);
+	};
+
+	request(SHADER_VARIANT_QUAD, shader.quad_vertex_format_id, RD::RENDER_PRIMITIVE_TRIANGLES);
+	request(SHADER_VARIANT_NINEPATCH, shader.quad_vertex_format_id, RD::RENDER_PRIMITIVE_TRIANGLES);
+	request(SHADER_VARIANT_PRIMITIVE, shader.primitive_vertex_format_id, RD::RENDER_PRIMITIVE_TRIANGLES);
+	request(SHADER_VARIANT_PRIMITIVE, shader.primitive_vertex_format_id, RD::RENDER_PRIMITIVE_LINES);
+	HashSet<RD::VertexFormatID> polygon_formats;
+	for (const KeyValue<PolygonID, PolygonBuffers> &E : polygon_buffers.polygons) {
+		polygon_formats.insert(E.value.vertex_format_id);
+	}
+	for (const RD::VertexFormatID &format : polygon_formats) {
+		request(SHADER_VARIANT_ATTRIBUTES, format, RD::RENDER_PRIMITIVE_TRIANGLES);
+	}
+
+	key.shader_specialization.use_msdf = true;
+	request(SHADER_VARIANT_QUAD, shader.quad_vertex_format_id, RD::RENDER_PRIMITIVE_TRIANGLES);
+	key.shader_specialization = {};
+	key.shader_specialization.use_lcd = true;
+	key.lcd_blend = true;
+	request(SHADER_VARIANT_QUAD, shader.quad_vertex_format_id, RD::RENDER_PRIMITIVE_TRIANGLES);
 }
 
 void RendererCanvasRenderRD::canvas_render_items(RID p_to_render_target, Item *p_item_list, const Color &p_modulate, Light *p_light_list, Light *p_directional_light_list, const Transform2D &p_canvas_transform, RSE::CanvasItemTextureFilter p_default_filter, RSE::CanvasItemTextureRepeat p_default_repeat, bool p_snap_2d_vertices_to_pixel, bool &r_sdf_used, RenderingServerTypes::RenderInfo *r_render_info) {
@@ -1437,6 +1485,7 @@ void RendererCanvasRenderRD::CanvasShaderData::_create_pipeline(PipelineKey p_pi
 			"SPEC PACKED #0:", p_pipeline_key.shader_specialization.packed_0,
 			"LCD:", p_pipeline_key.lcd_blend);
 #endif
+	PipelineBuildTracker::LabelScope label_scope(path);
 
 	RendererRD::MaterialStorage::ShaderData::BlendMode blend_mode_rd = RendererRD::MaterialStorage::ShaderData::BlendMode(blend_mode);
 	RD::PipelineColorBlendState blend_state;
@@ -2250,6 +2299,10 @@ void RendererCanvasRenderRD::_render_batch_items(RenderTarget p_to_render_target
 		CanvasShaderData *shader_data = shader.default_version_data;
 		CanvasMaterialData *material_data = current_batch->material_data;
 		if (material_data) {
+			if (unlikely(PipelineBuildTracker::is_closed() && !material_data->shader_data->programs_ready())) {
+				RenderingServerDefault::redraw_request();
+				continue;
+			}
 			if (material_data->shader_data->version.is_valid() && material_data->shader_data->is_valid()) {
 				shader_data = material_data->shader_data;
 				// Update uniform set.
@@ -2257,6 +2310,9 @@ void RendererCanvasRenderRD::_render_batch_items(RenderTarget p_to_render_target
 				if (uniform_set.is_valid() && RD::get_singleton()->uniform_set_is_valid(uniform_set)) { // Material may not have a uniform set.
 					RD::get_singleton()->draw_list_bind_uniform_set(draw_list, uniform_set, MATERIAL_UNIFORM_SET);
 					material_data->set_as_used();
+				} else if (PipelineBuildTracker::is_closed() && (shader_data->ubo_size > 0 || !shader_data->texture_uniforms.is_empty())) {
+					RenderingServerDefault::redraw_request();
+					continue;
 				}
 			}
 		}
@@ -2992,6 +3048,9 @@ void RendererCanvasRenderRD::_render_batch(RD::DrawListID p_draw_list, CanvasSha
 
 			pipeline_key.vertex_format_id = shader.quad_vertex_format_id;
 			pipeline = _get_pipeline_specialization_or_ubershader(p_shader_data, pipeline_key, push_constant);
+			if (unlikely(pipeline.is_null())) {
+				break;
+			}
 			RD::get_singleton()->draw_list_bind_render_pipeline(p_draw_list, pipeline);
 			if (p_batch->has_blend) {
 				RD::get_singleton()->draw_list_set_blend_constants(p_draw_list, p_batch->modulate);
@@ -3022,6 +3081,9 @@ void RendererCanvasRenderRD::_render_batch(RD::DrawListID p_draw_list, CanvasSha
 
 			pipeline_key.vertex_format_id = pb->vertex_format_id;
 			pipeline = _get_pipeline_specialization_or_ubershader(p_shader_data, pipeline_key, push_constant);
+			if (unlikely(pipeline.is_null())) {
+				break;
+			}
 			RD::get_singleton()->draw_list_bind_render_pipeline(p_draw_list, pipeline);
 
 			RD::get_singleton()->draw_list_set_push_constant(p_draw_list, &push_constant, sizeof(push_constant));
@@ -3046,6 +3108,9 @@ void RendererCanvasRenderRD::_render_batch(RD::DrawListID p_draw_list, CanvasSha
 			PushConstant push_constant = p_batch->push_constant();
 			pipeline_key.vertex_format_id = shader.primitive_vertex_format_id;
 			pipeline = _get_pipeline_specialization_or_ubershader(p_shader_data, pipeline_key, push_constant);
+			if (unlikely(pipeline.is_null())) {
+				break;
+			}
 			RD::get_singleton()->draw_list_bind_render_pipeline(p_draw_list, pipeline);
 
 			RD::get_singleton()->draw_list_set_push_constant(p_draw_list, &push_constant, sizeof(push_constant));
@@ -3132,7 +3197,7 @@ void RendererCanvasRenderRD::_render_batch(RD::DrawListID p_draw_list, CanvasSha
 				pipeline_key.vertex_format_id = RD::INVALID_FORMAT_ID;
 
 				pipeline = _get_pipeline_specialization_or_ubershader(p_shader_data, pipeline_key, push_constant, mesh_instance, surface, j, &vertex_array);
-				if (unlikely(vertex_array.is_null()) && mesh_instance.is_null()) {
+				if (unlikely(pipeline.is_null()) || (unlikely(vertex_array.is_null()) && mesh_instance.is_null())) {
 					continue;
 				}
 				RD::get_singleton()->draw_list_bind_render_pipeline(p_draw_list, pipeline);

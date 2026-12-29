@@ -10387,11 +10387,11 @@ void RenderingDevice::_check_pipeline_cache() {
 	}
 }
 
-void RenderingDevice::update_pipeline_cache(bool p_closing) {
+void RenderingDevice::update_pipeline_cache(bool p_closing, bool p_any_size) {
 	ERR_FAIL_COND(!pipeline_cache_enabled);
 
 	static const bool save_while_running = GLOBAL_GET("rendering/rendering_device/pipeline_cache/save_while_running");
-	if (!p_closing && !save_while_running) {
+	if (!p_closing && !p_any_size && !save_while_running) {
 		return;
 	}
 
@@ -10441,7 +10441,7 @@ void RenderingDevice::update_pipeline_cache(bool p_closing) {
 			return;
 		}
 		size_t difference = new_pipelines_cache_size > pipeline_cache_size ? new_pipelines_cache_size - pipeline_cache_size : 0;
-		bool must_save = p_closing ? (difference > 0) : (difference > 0 && difference / (1024.0f * 1024.0f) >= (float)GLOBAL_GET("rendering/rendering_device/pipeline_cache/save_chunk_size_mb"));
+		bool must_save = p_closing || p_any_size ? (difference > 0) : (difference > 0 && difference / (1024.0f * 1024.0f) >= (float)GLOBAL_GET("rendering/rendering_device/pipeline_cache/save_chunk_size_mb"));
 		const bool must_join = p_closing && pipeline_cache_new_apart && new_pipelines_cache_size / (1024 * 1024) >= (uint64_t)GLOBAL_GET("rendering/rendering_device/pipeline_cache/join_new_at_mb");
 		if (!must_save && !must_join) {
 			return;

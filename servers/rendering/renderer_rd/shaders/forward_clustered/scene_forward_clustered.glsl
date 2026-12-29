@@ -4162,7 +4162,7 @@ void fragment_shader(in SceneData scene_data) {
 	diffuse_buffer = vec4(diffuse_emission + diffuse_light + ambient_light, sss_strength);
 	specular_buffer = vec4(direct_specular_light + indirect_specular_light + specular_emission, clamp(temporal_reactive, 0.0, 1.0) * (1.0 - scene_data.pass_alpha_multiplier));
 #ifdef SSS_RADIUS_OUTPUT
-	sss_radius_buffer = vec4(max(sss_radius, vec3(0.0)), 0.0);
+	sss_radius_buffer = vec4(max(sss_radius, vec3(0.0)), max(dot(albedo, vec3(0.2126, 0.7152, 0.0722)), 0.0));
 #endif
 #endif
 

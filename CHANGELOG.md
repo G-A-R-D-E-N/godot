@@ -6,6 +6,15 @@ Every pull request must add at least one timestamped entry below describing what
 
 Format: `- [YYYY-MM-DD HH:MM UTC] Clear description of what the PR changes.`
 
+- [2026-12-29 05:27 UTC] Add `RenderingServer.mesh_request_pipelines`, `canvas_request_pipelines`, `pipelines_count_building`, `pipelines_set_builds_closed` and `pipelines_get_late_builds`, so a loading screen can compile everything a scene draws. While builds are closed, drawing never waits for a shader or pipeline: whatever is not ready is left out until its build finishes in the background, and that build is listed by name.
+- [2026-12-29 05:27 UTC] Keep the texture of skin sharp under screen space subsurface scattering with a radius: the blur now spreads the light only and no longer smears the albedo, which made faces look like wax.
+- [2026-12-29 05:27 UTC] Keep the half resolution sky history per viewport, so two viewports no longer reset each other, and compile its pipelines for the framebuffer that is really drawn to.
+- [2026-12-29 05:27 UTC] Create the virtual geometry programs when the renderer starts instead of in the first frame that shows a cluster.
+- [2026-12-29 05:27 UTC] Sun shadow edges no longer crawl far from the world origin while the sun turns.
+- [2026-12-29 05:27 UTC] Lamps that come into view get their shadow at once, and waiting shadow updates are served oldest first.
+- [2026-12-29 05:27 UTC] Characters are no longer drawn in pieces while objects wait for their pipelines.
+- [2026-12-29 05:27 UTC] Free the ray scene and its mesh copies when DDGI, direct shadows, RTGI and path tracing are all off, rebuild it when one comes back, and build it when RTGI or path tracing alone is on.
+- [2026-12-29 05:27 UTC] Order the DDGI and surfel compute pipelines only when those features are on.
 - [2026-12-29 04:17 UTC] Run a threaded load that is still queued on the main thread when the main thread asks for its result, instead of sleeping until a worker is free; keep 3 worker threads away from pipeline compiles by default; do not load a Vulkan pipeline cache file that another engine build saved.
 - [2026-12-29 02:45 UTC] Fix five GLSL regressions introduced by `#627`, `#628`, and `#629`: repair `DiResampleShaderRD` (`RAY_SCENE_ALPHA` + `DI_EMITTERS`) and `VgeoShadowClassifyShaderRD` (`VGEO_COMPACT_GEOMETRY`) compile errors, align `screen_space_reflection_stochastic.glsl` resolve/temporal push constants with the 48-byte C++ struct, restore `volumetric_fog_process.glsl` `#544` `has_fog_volumes` UBO field and `FILTER_AXIS_Y` separable filter variant, and restore `ddgi.glsl` `#542` geometry-reset AABB logic.
 - [2026-12-27 17:15 UTC] Validate Jolt soft-body triangle mesh topology/indices and enforce positive solver iteration precision.

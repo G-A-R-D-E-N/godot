@@ -1295,6 +1295,8 @@ public:
 	virtual int count_instances_waiting_for_pipelines(const AABB &p_box) const;
 	virtual int count_reflection_probes_in_work() const override { return int(reflection_probes_in_work.get()); }
 	virtual void set_new_instances_budget(int p_usec);
+	virtual void mesh_request_pipelines(RID p_mesh, RID p_material) override;
+	virtual void pipelines_set_builds_closed(bool p_closed) override;
 
 	virtual void instance_set_custom_aabb(RID p_instance, AABB p_aabb);
 
@@ -1436,6 +1438,7 @@ public:
 
 	bool _render_reflection_probe_step(Instance *p_instance, int p_step);
 
+	void _redraw_shadows_with_holes(Scenario *p_scenario);
 	void _render_scene(const RendererSceneRender::CameraData *p_camera_data, const Ref<RenderSceneBuffers> &p_render_buffers, RID p_environment, RID p_force_camera_attributes, RID p_compositor, uint32_t p_visible_layers, RID p_scenario, RID p_viewport, RID p_shadow_atlas, RID p_reflection_probe, int p_reflection_probe_pass, float p_screen_mesh_lod_threshold, float p_window_output_max_value, bool p_using_shadows = true, RenderingServerTypes::RenderInfo *r_render_info = nullptr);
 	void render_empty_scene(const Ref<RenderSceneBuffers> &p_render_buffers, RID p_scenario, RID p_shadow_atlas, float p_window_output_max_value);
 

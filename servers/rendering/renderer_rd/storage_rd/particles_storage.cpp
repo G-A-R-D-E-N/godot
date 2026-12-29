@@ -34,6 +34,7 @@
 #include "servers/rendering/renderer_rd/renderer_compositor_rd.h"
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
 #include "servers/rendering/renderer_viewport.h"
+#include "servers/rendering/rendering_server_default.h"
 #include "servers/rendering/rendering_server_globals.h"
 
 using namespace RendererRD;
@@ -1251,6 +1252,10 @@ void ParticlesStorage::particles_set_view_axis(RID p_particles, const Vector3 &p
 	}
 
 	bool do_sort = particles->draw_order == RSE::PARTICLES_DRAW_ORDER_VIEW_DEPTH;
+	if (!_are_programs_ready(particles, do_sort)) {
+		RenderingServerDefault::redraw_request();
+		return;
+	}
 
 	//copy to sort buffer
 	if (do_sort && particles->particles_sort_buffer == RID()) {
@@ -1355,6 +1360,24 @@ void ParticlesStorage::particles_set_view_axis(RID p_particles, const Vector3 &p
 	RD::get_singleton()->compute_list_dispatch_threads(compute_list, copy_push_constant.total_particles, 1, 1);
 
 	RD::get_singleton()->compute_list_end();
+}
+
+bool ParticlesStorage::_are_programs_ready(const Particles *p_particles, bool p_sorts) {
+	if (!PipelineBuildTracker::is_closed()) {
+		return true;
+	}
+	MaterialStorage *material_storage = MaterialStorage::get_singleton();
+	ParticleProcessMaterialData *material_data = static_cast<ParticleProcessMaterialData *>(material_storage->material_get_data(p_particles->process_material, MaterialStorage::SHADER_TYPE_PARTICLES));
+	if (material_data == nullptr) {
+		material_data = static_cast<ParticleProcessMaterialData *>(material_storage->material_get_data(particles_shader.default_material, MaterialStorage::SHADER_TYPE_PARTICLES));
+	}
+	bool ready = material_data == nullptr || (!material_data->shader_data->programs_pending && material_data->shader_data->pipeline.is_ready_to_draw());
+	PipelineDeferredRD *copy_pipelines = particles_shader.copy_pipelines[p_particles->userdata_count];
+	if (p_sorts) {
+		ready = copy_pipelines[ParticlesShader::COPY_MODE_FILL_SORT_BUFFER].is_ready_to_draw() && ready;
+		ready = copy_pipelines[ParticlesShader::COPY_MODE_FILL_INSTANCES_WITH_SORT_BUFFER].is_ready_to_draw() && ready;
+	}
+	return copy_pipelines[ParticlesShader::COPY_MODE_FILL_INSTANCES].is_ready_to_draw() && ready;
 }
 
 void ParticlesStorage::_particles_update_buffers(Particles *particles) {
@@ -1480,6 +1503,11 @@ void ParticlesStorage::update_particles() {
 			particles->clear = true;
 			particles->restart_request = false;
 			particles->frame_remainder = 0.0;
+		}
+
+		if (!_are_programs_ready(particles, false)) {
+			RenderingServerDefault::redraw_request();
+			continue;
 		}
 
 		if (particles->inactive && !particles->emitting) {
@@ -1814,8 +1842,11 @@ void ParticlesStorage::ParticlesShaderData::set_code(const String &p_code) {
 	ubo_offsets = gen_code.uniform_offsets;
 	texture_uniforms = gen_code.texture_uniforms;
 
-	//update pipelines
+	finish_or_defer_code();
+}
 
+void ParticlesStorage::ParticlesShaderData::finish_code() {
+	ParticlesStorage *particles_storage = ParticlesStorage::get_singleton();
 	pipeline.create_compute_pipeline(particles_storage->particles_shader.shader.version_get_shader(version, 0));
 
 	valid = true;

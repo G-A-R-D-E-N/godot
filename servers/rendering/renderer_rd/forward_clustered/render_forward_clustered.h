@@ -1113,6 +1113,17 @@ private:
 	void _update_or_retry_surface_pipelines(GeometryInstanceSurfaceDataCache *p_surface_cache, const GlobalPipelineData &p_global);
 	bool _is_pipeline_retry_waiting() const;
 
+	struct MeshPipelineRequest {
+		RID mesh;
+		RID material;
+	};
+	static constexpr uint32_t MAX_MATERIAL_PASSES = 16;
+	Mutex mesh_pipeline_requests_mutex;
+	LocalVector<MeshPipelineRequest> mesh_pipeline_requests;
+	bool _start_mesh_surface_pipelines(RID p_mesh, uint32_t p_surface, RID p_material);
+	bool _start_mesh_pipelines(RID p_mesh, RID p_material);
+	void _retry_mesh_pipeline_requests();
+
 	// Global data about the scene that can be used to pre-allocate resources without relying on culling.
 	struct GlobalSurfaceData {
 		bool screen_texture_used = false;
@@ -1485,6 +1496,7 @@ public:
 	/* PIPELINES */
 
 	virtual void mesh_generate_pipelines(RID p_mesh, bool p_background_compilation) override;
+	virtual void mesh_request_pipelines(RID p_mesh, RID p_material) override;
 	virtual void begin_pipelines_ready_checks() override;
 	virtual uint32_t get_pipeline_compilations(RSE::PipelineSource p_source) override;
 

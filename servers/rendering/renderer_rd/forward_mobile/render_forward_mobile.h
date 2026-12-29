@@ -734,7 +734,9 @@ public:
 
 	/* PIPELINES */
 
+	void _compile_mesh_pipelines(RID p_mesh, RID p_material, Vector<ShaderPipelinePair> &r_pipeline_pairs);
 	virtual void mesh_generate_pipelines(RID p_mesh, bool p_background_compilation) override;
+	virtual void mesh_request_pipelines(RID p_mesh, RID p_material) override;
 	virtual uint32_t get_pipeline_compilations(RSE::PipelineSource p_source) override;
 
 	/* SHADER LIBRARY */

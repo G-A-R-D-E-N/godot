@@ -995,6 +995,24 @@ bool ShaderRD::version_has_unfinished_compilation(RID p_version) const {
 	return unfinished;
 }
 
+bool ShaderRD::version_poll_variant(RID p_version, int p_variant) {
+	if (per_variant_lazy) {
+		return version_poll_or_start_variant(p_version, p_variant);
+	}
+	Version *version = version_owner.get_or_null(p_version);
+	if (!version) {
+		return true;
+	}
+	if (!version->mutex->try_lock()) {
+		return false;
+	}
+	if (version->dirty) {
+		_prepare_version(version);
+	}
+	version->mutex->unlock();
+	return !version_has_unfinished_compilation(p_version);
+}
+
 bool ShaderRD::version_is_valid(RID p_version) {
 	Version *version = version_owner.get_or_null(p_version);
 	ERR_FAIL_NULL_V(version, false);

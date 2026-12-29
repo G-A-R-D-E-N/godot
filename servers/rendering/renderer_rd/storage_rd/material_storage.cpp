@@ -37,10 +37,12 @@
 #include "core/math/projection.h"
 #include "core/os/os.h"
 #include "core/templates/local_vector.h"
+#include "servers/rendering/pipeline_build_tracker.h"
 #include "servers/rendering/renderer_rd/forward_clustered/scene_shader_forward_clustered.h"
 #include "servers/rendering/renderer_rd/forward_mobile/scene_shader_forward_mobile.h"
 #include "servers/rendering/renderer_rd/shader_rd.h"
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
+#include "servers/rendering/rendering_server_default.h"
 #include "servers/rendering/storage/variant_converters.h"
 
 #include "modules/modules_enabled.gen.h"
@@ -2277,6 +2279,51 @@ void MaterialStorage::shader_free(RID p_rid) {
 	shader_owner.free(p_rid);
 }
 
+bool MaterialStorage::ShaderData::programs_ready() {
+	if (!programs_known_ready) {
+		const Pair<ShaderRD *, RID> native = get_native_shader_and_version();
+		programs_known_ready = native.first == nullptr || native.second.is_null() || native.first->version_poll_variant(native.second, 0);
+	}
+	return programs_known_ready;
+}
+
+void MaterialStorage::ShaderData::finish_or_defer_code() {
+	programs_pending = PipelineBuildTracker::is_closed() && !programs_ready();
+	if (!programs_pending) {
+		finish_code();
+	}
+}
+
+void MaterialStorage::_finish_pending_shaders() {
+	LocalVector<RID> waiting;
+	{
+		MutexLock lock(pending_shaders_mutex);
+		SWAP(waiting, pending_shaders);
+	}
+	for (const RID &rid : waiting) {
+		Shader *shader = shader_owner.get_or_null(rid);
+		if (shader == nullptr) {
+			continue;
+		}
+		MutexLock lock(*shader->mutex);
+		if (shader->data == nullptr || !shader->data->programs_pending) {
+			continue;
+		}
+		if (!shader->data->programs_ready()) {
+			MutexLock pending_lock(pending_shaders_mutex);
+			pending_shaders.push_back(rid);
+			continue;
+		}
+		shader->data->programs_pending = false;
+		shader->data->finish_code();
+		for (Material *material : shader->owners) {
+			material->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_MATERIAL);
+			_material_queue_update(material, true, true);
+		}
+	}
+	RenderingServerDefault::redraw_request();
+}
+
 void MaterialStorage::shader_set_code(RID p_shader, const String &p_code) {
 	Shader *shader = shader_owner.get_or_null(p_shader);
 	ERR_FAIL_NULL(shader);
@@ -2349,7 +2396,13 @@ void MaterialStorage::shader_set_code(RID p_shader, const String &p_code) {
 
 	if (shader->data) {
 		shader->data->set_path_hint(shader->path_hint);
+		shader->data->programs_pending = false;
+		shader->data->programs_known_ready = false;
 		shader->data->set_code(p_code);
+		if (shader->data->programs_pending) {
+			MutexLock pending_lock(pending_shaders_mutex);
+			pending_shaders.push_back(p_shader);
+		}
 	}
 
 	for (Material *E : shader->owners) {
@@ -2561,6 +2614,10 @@ void MaterialStorage::_material_queue_update(Material *material, bool p_uniform,
 }
 
 void MaterialStorage::_update_queued_materials() {
+	if (unlikely(!pending_shaders.is_empty())) {
+		_finish_pending_shaders();
+	}
+	const bool builds_closed = PipelineBuildTracker::is_closed();
 	MutexLock lock(material_update_list_mutex);
 	SelfList<Material>::List copy;
 	while (SelfList<Material> *E = material_update_list.first()) {
@@ -2572,6 +2629,11 @@ void MaterialStorage::_update_queued_materials() {
 	while (SelfList<Material> *E = copy.first()) {
 		Material *material = E->self();
 		copy.remove(E);
+		if (unlikely(builds_closed && material->data && material->shader && material->shader->data && !material->shader->data->programs_ready())) {
+			material_update_list.add(E);
+			RenderingServerDefault::redraw_request();
+			continue;
+		}
 		bool uniforms_changed = false;
 
 		if (material->data) {

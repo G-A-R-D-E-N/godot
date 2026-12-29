@@ -793,6 +793,11 @@ public:
 	virtual int count_reflection_probes_in_work() const { return 0; }
 	virtual void set_new_instances_budget(int p_usec) = 0;
 
+	virtual void mesh_request_pipelines(RID p_mesh, RID p_material = RID()) = 0;
+	virtual int pipelines_count_building() const = 0;
+	virtual void pipelines_set_builds_closed(bool p_closed) = 0;
+	virtual PackedStringArray pipelines_get_late_builds() const = 0;
+
 	virtual void instance_set_custom_aabb(RID p_instance, AABB aabb) = 0;
 
 	virtual void instance_attach_skeleton(RID p_instance, RID p_skeleton) = 0;
@@ -924,6 +929,7 @@ public:
 	virtual void canvas_item_set_canvas_group_mode(RID p_item, RSE::CanvasGroupMode p_mode, float p_clear_margin = 5.0, bool p_fit_empty = false, float p_fit_margin = 0.0, bool p_blur_mipmaps = false) = 0;
 
 	virtual void canvas_item_set_debug_redraw(bool p_enabled) = 0;
+	virtual void canvas_request_pipelines(RID p_viewport, RID p_material = RID()) = 0;
 	virtual bool canvas_item_get_debug_redraw() const = 0;
 
 	virtual void canvas_item_set_interpolated(RID p_item, bool p_interpolated) = 0;
