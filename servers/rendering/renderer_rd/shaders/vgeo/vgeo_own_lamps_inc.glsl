@@ -302,7 +302,7 @@ float own_other_sun_tap(uint p_index, uint p_cascade, vec3 p_normal_bias, float 
 	vec2 atlas_size = vec2(shadowed <= 1u ? 1.0 : (shadowed <= 4u ? 0.5 : 0.25), shadowed <= 2u ? 1.0 : 0.5);
 	vec2 pixel = resolve_frame.sun_filter_pixel.xy;
 	vec4 bounds = directional_shadow_pcf_bounds(coord.xy, directional_lights.data[p_index].shadow_split_offsets, p_cascade, atlas_size, pixel);
-	return sample_directional_pcf_shadow(directional_shadow_atlas, pixel * directional_lights.data[p_index].soft_shadow_scale * p_blur, coord, bounds, scene_data_block.data.taa_frame_count);
+	return sample_directional_pcf_shadow(directional_shadow_atlas, pixel * directional_shadow_blur(directional_lights.data[p_index].soft_shadow_scale, p_blur), coord, bounds, scene_data_block.data.taa_frame_count);
 }
 
 float own_other_sun_shadow(uint p_index, vec3 p_geo_normal) {

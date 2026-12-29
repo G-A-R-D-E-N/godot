@@ -173,6 +173,7 @@ private:
 	SurfelShaderRD shader;
 	RID shader_version;
 	PipelineDeferredRD pipelines[MODE_MAX];
+	bool pipelines_ordered = false;
 	LocalVector<RD::Uniform> dispatch_uniforms_scratch;
 	LocalVector<RD::Uniform> trace_uniforms_scratch;
 
@@ -183,6 +184,7 @@ public:
 	static Settings get_project_settings();
 
 	void init();
+	void order_pipelines();
 	void free();
 
 	void update(const Ref<RenderSceneBuffersRD> &p_render_buffers, const Vector3 &p_anchor, const Projection &p_projection, const Transform3D &p_camera_transform, const Size2i &p_screen_size, bool p_reset = false);

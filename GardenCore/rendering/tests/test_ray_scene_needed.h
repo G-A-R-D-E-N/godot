@@ -44,32 +44,27 @@ using RendererRD::RayScene;
 
 constexpr const char *DDGI_SETTING = "rendering/global_illumination/ddgi/enabled";
 constexpr const char *DIRECT_SETTING = "rendering/global_illumination/direct/enabled";
+constexpr const char *RTGI_SETTING = "rendering/global_illumination/rtgi/enabled";
+constexpr const char *PATH_TRACING_SETTING = "rendering/global_illumination/path_tracing/enabled";
 
-void set_settings(bool p_ddgi, bool p_direct) {
-	ProjectSettings::get_singleton()->set_setting(DDGI_SETTING, p_ddgi);
-	ProjectSettings::get_singleton()->set_setting(DIRECT_SETTING, p_direct);
+void set_settings(const char *p_enabled) {
+	for (const char *setting : { DDGI_SETTING, DIRECT_SETTING, RTGI_SETTING, PATH_TRACING_SETTING }) {
+		ProjectSettings::get_singleton()->set_setting(setting, p_enabled != nullptr && String(p_enabled) == setting);
+	}
 }
 
-TEST_CASE("[RayScene] DDGI makes the ray scene needed, and it stays needed after DDGI is turned off") {
-	RayScene::reset_needed_for_tests();
-	set_settings(false, false);
-	CHECK_FALSE(RayScene::is_needed());
-	set_settings(true, false);
-	CHECK(RayScene::is_needed());
-	set_settings(false, false);
-	CHECK(RayScene::is_needed());
-	RayScene::reset_needed_for_tests();
-}
-
-TEST_CASE("[RayScene] Direct shadows alone make the ray scene needed") {
-	RayScene::reset_needed_for_tests();
-	set_settings(false, false);
-	CHECK_FALSE(RayScene::is_needed());
-	set_settings(false, true);
-	CHECK(RayScene::is_needed());
-	set_settings(false, false);
-	CHECK(RayScene::is_needed());
-	RayScene::reset_needed_for_tests();
+TEST_CASE("[RayScene] Each ray traced feature alone makes the ray scene needed, and only while it is on") {
+	for (const char *setting : { DDGI_SETTING, DIRECT_SETTING, RTGI_SETTING, PATH_TRACING_SETTING }) {
+		set_settings(nullptr);
+		CHECK_FALSE(RayScene::is_needed());
+		set_settings(setting);
+		CHECK(RayScene::is_needed());
+		set_settings(nullptr);
+		CHECK_FALSE(RayScene::is_needed());
+		set_settings(setting);
+		CHECK(RayScene::is_needed());
+	}
+	set_settings(nullptr);
 }
 
 } // namespace TestRaySceneNeeded

@@ -440,8 +440,6 @@ public:
 
 private:
 	static RayScene *singleton;
-	static SafeFlag needed;
-	static bool _settings_need();
 
 	struct MeshEntry {
 		LocalVector<Vector3> positions;
@@ -912,6 +910,8 @@ private:
 	void _hw_assembled();
 	void _hw_mesh_removed(RID p_mesh);
 	void _hw_free();
+	void _free_buffers();
+	void _release();
 	void _hw_log_stats() const;
 	static uint32_t _light_tracker_begin(bool p_reset_on, uint64_t p_frame);
 	static void _light_tracker_observe(RID p_light_instance, const Light &p_packed, const Vector3 &p_anchor);
@@ -924,8 +924,7 @@ public:
 	const LocalVector<uint32_t> &get_emitter_room_starts() const { return emitter_room_starts; }
 	uint32_t get_emitter_room_table_generation() const { return emitter_room_table_generation; }
 	static bool is_needed();
-	static void watch_needed();
-	static void reset_needed_for_tests() { needed.clear(); }
+	static void release_unused();
 	static bool should_compact_assembled_triangles(uint32_t p_dead, uint32_t p_total);
 	void mesh_surface_added(RID p_mesh, uint32_t p_surface, const RenderingServerTypes::SurfaceData &p_surface_data);
 	void mesh_cleared(RID p_mesh);

@@ -270,6 +270,7 @@ private:
 	DdgiShaderRD shader;
 	RID shader_version;
 	PipelineDeferredRD pipelines[MODE_MAX];
+	bool pipelines_ordered = false;
 
 	DdgiTraceShaderRD trace_shader;
 	RID trace_shader_version;
@@ -310,6 +311,7 @@ public:
 	static Settings get_project_settings();
 
 	void init(SkyRD *p_sky);
+	void order_pipelines();
 	void free();
 
 	void update(const Ref<RenderSceneBuffersRD> &p_render_buffers, const Vector3 &p_camera_position, bool p_reset = false);

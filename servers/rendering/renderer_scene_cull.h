@@ -45,6 +45,7 @@
 #include "servers/rendering/instance_uniforms.h"
 #include "servers/rendering/renderer_scene_cull_frustum.h"
 #include "servers/rendering/renderer_scene_cull_kept.h"
+#include "servers/rendering/renderer_scene_cull_shadows.h"
 #include "servers/rendering/renderer_scene_occlusion_cull.h"
 #include "servers/rendering/renderer_scene_render.h"
 #include "servers/rendering/rendering_method.h"
@@ -824,6 +825,7 @@ public:
 		RID instance;
 		uint64_t last_version;
 		List<Instance *>::Element *D; // directional light in scenario
+		DirectionalShadowGrid::Pivot shadow_grid;
 
 		bool uses_projector = false;
 		bool uses_softshadow = false;
@@ -1230,7 +1232,8 @@ public:
 
 	RendererSceneRender::RenderShadowData render_shadow_data[MAX_UPDATE_SHADOWS];
 	uint32_t max_shadows_used = 0;
-	HashMap<RID, uint32_t> positional_shadow_cursors;
+	HashMap<RID, PositionalShadowQueue> positional_shadow_queues;
+	PositionalShadowQueue unpaced_positional_shadows;
 
 	RendererSceneRender::RenderSDFGIData render_sdfgi_data[SDFGI_MAX_CASCADES * SDFGI_MAX_REGIONS_PER_CASCADE];
 	RendererSceneRender::RenderSDFGIUpdateData sdfgi_update_data;

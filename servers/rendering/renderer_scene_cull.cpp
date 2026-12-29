@@ -537,7 +537,7 @@ RID RendererSceneCull::scenario_get_environment(RID p_scenario) {
 }
 
 void RendererSceneCull::scenario_remove_viewport_visibility_mask(RID p_scenario, RID p_viewport) {
-	positional_shadow_cursors.erase(p_viewport);
+	positional_shadow_queues.erase(p_viewport);
 	Scenario *scenario = scenario_owner.get_or_null(p_scenario);
 	ERR_FAIL_NULL(scenario);
 	if (!scenario->viewport_visibility_masks.has(p_viewport)) {
@@ -2731,6 +2731,10 @@ void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_in
 	if (round_zones) {
 		farthest_part = Math::sqrt(1.0 + p_cam_projection.get_viewport_half_extents().length_squared() / (p_cam_projection.get_z_near() * p_cam_projection.get_z_near()));
 	}
+	Vector3 grid_origin;
+	if (!cache_session.active) {
+		grid_origin = p_cache_ctx.viewport.is_valid() ? light->shadow_grid.follow(light_transform.basis, p_cam_transform.origin) : light->shadow_grid.origin;
+	}
 	for (int i = 0; i < splits; i++) {
 		RENDER_TIMESTAMP("Cull DirectionalLight3D, Split " + itos(i));
 
@@ -2872,10 +2876,12 @@ void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_in
 			// This trick here is what stabilizes the shadow (make potential jaggies to not move)
 			// at the cost of some wasted resolution. Still, the quality increase is very well worth it.
 			const real_t unit = (radius + soft_shadow_expand) * 4.0 / texture_size;
-			x_max_cam = Math::snapped(x_vec.dot(center) + radius + soft_shadow_expand, unit);
-			x_min_cam = Math::snapped(x_vec.dot(center) - radius - soft_shadow_expand, unit);
-			y_max_cam = Math::snapped(y_vec.dot(center) + radius + soft_shadow_expand, unit);
-			y_min_cam = Math::snapped(y_vec.dot(center) - radius - soft_shadow_expand, unit);
+			const real_t anchor_x = x_vec.dot(grid_origin);
+			const real_t anchor_y = y_vec.dot(grid_origin);
+			x_max_cam = DirectionalShadowGrid::snap(x_vec.dot(center) + radius + soft_shadow_expand, anchor_x, unit);
+			x_min_cam = DirectionalShadowGrid::snap(x_vec.dot(center) - radius - soft_shadow_expand, anchor_x, unit);
+			y_max_cam = DirectionalShadowGrid::snap(y_vec.dot(center) + radius + soft_shadow_expand, anchor_y, unit);
+			y_min_cam = DirectionalShadowGrid::snap(y_vec.dot(center) - radius - soft_shadow_expand, anchor_y, unit);
 		}
 
 		//now that we know all ranges, we can proceed to make the light frustum planes, for culling octree
@@ -4472,12 +4478,12 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 			const bool live_viewport = vp_update_mode != RSE::VIEWPORT_UPDATE_ONCE && vp_update_mode != RSE::VIEWPORT_UPDATE_DISABLED;
 			const bool pace_positional_shadows = p_reflection_probe.is_null() && live_viewport && !OS::get_singleton()->is_in_low_processor_usage_mode() && !scene_render->is_covered_by_loading_screen();
 			const uint32_t positional_shadow_budget = pace_positional_shadows ? 6u : uint32_t(MAX_UPDATE_SHADOWS);
-			const uint32_t *saved_cursor = pace_positional_shadows ? positional_shadow_cursors.getptr(p_viewport) : nullptr;
-			const uint32_t start_light = (saved_cursor != nullptr) ? (*saved_cursor % light_count) : 0u;
-			bool positional_shadows_deferred = false;
+			PositionalShadowQueue &queue = pace_positional_shadows ? positional_shadow_queues[p_viewport] : unpaced_positional_shadows;
+			const LocalVector<uint32_t> &order = queue.start(light_count, [&](uint32_t p_index) {
+				return static_cast<InstanceLightData *>(scene_cull_result.lights[p_index]->base_data)->instance;
+			});
 
-			for (uint32_t step = 0; step < light_count; step++) {
-				const uint32_t i = (start_light + step) % light_count;
+			for (const uint32_t i : order) {
 				Instance *ins = scene_cull_result.lights[i];
 				InstanceLightData *light = static_cast<InstanceLightData *>(ins->base_data);
 
@@ -4486,14 +4492,6 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 				}
 
 				light->detect_light_intersects_multiple_cameras(frames_drawn);
-
-				if (pace_positional_shadows && (max_shadows_used - dir_shadows_used) >= positional_shadow_budget) {
-					if (!positional_shadows_deferred) {
-						positional_shadow_cursors[p_viewport] = i;
-						positional_shadows_deferred = true;
-					}
-					continue;
-				}
 
 				float coverage = 0.f;
 
@@ -4576,6 +4574,15 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 					}
 				}
 
+				const bool over_budget = pace_positional_shadows && (max_shadows_used - dir_shadows_used) >= positional_shadow_budget;
+				bool redraw = over_budget && RSG::light_storage->shadow_atlas_update_light(p_shadow_atlas, light->instance, coverage, light->last_version);
+				if (over_budget && !redraw) {
+					if (light->is_shadow_dirty()) {
+						queue.defer(light->instance);
+					}
+					continue;
+				}
+
 				if (light->is_shadow_dirty()) {
 					bool allow_redraw = light_culler->prepare_regular_light(*ins);
 
@@ -4587,7 +4594,7 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 					}
 				}
 
-				bool redraw = RSG::light_storage->shadow_atlas_update_light(p_shadow_atlas, light->instance, coverage, light->last_version);
+				redraw = RSG::light_storage->shadow_atlas_update_light(p_shadow_atlas, light->instance, coverage, light->last_version) || redraw;
 
 				if (redraw && max_shadows_used < MAX_UPDATE_SHADOWS) {
 					RENDER_TIMESTAMP("> Render Light3D " + itos(i));
@@ -4601,9 +4608,7 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 					}
 				}
 			}
-			if (pace_positional_shadows && !positional_shadows_deferred) {
-				positional_shadow_cursors.erase(p_viewport);
-			}
+			queue.finish();
 		}
 	}
 
@@ -5551,7 +5556,7 @@ void RendererSceneCull::set_new_instances_budget(int p_usec) {
 
 bool RendererSceneCull::_add_at_once(const Instance *p_instance) const {
 	const float size = GLOBAL_GET_CACHED(float, "rendering/limits/forward_renderer/add_at_once_above_size");
-	return size > 0.0f && (p_instance->object_id.is_null() || p_instance->transformed_aabb.get_longest_axis_size() > size);
+	return size > 0.0f && (p_instance->object_id.is_null() || p_instance->mesh_instance.is_valid() || p_instance->transformed_aabb.get_longest_axis_size() > size);
 }
 
 void RendererSceneCull::_publish_waiting_bounds() const {

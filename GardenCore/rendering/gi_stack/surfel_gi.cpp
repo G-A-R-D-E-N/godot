@@ -174,15 +174,23 @@ void SurfelGI::init() {
 	modes.push_back("\n#define MODE_SMOOTH_APPLY\n");
 	shader.initialize(modes);
 	shader_version = shader.version_create();
+}
+
+void SurfelGI::order_pipelines() {
+	if (pipelines_ordered || !shader_version.is_valid() || !is_enabled()) {
+		return;
+	}
 	for (int i = 0; i < MODE_MAX; i++) {
 		pipelines[i].create_compute_pipeline(shader.version_get_shader(shader_version, i));
 	}
+	pipelines_ordered = true;
 }
 
 void SurfelGI::free() {
 	for (int i = 0; i < MODE_MAX; i++) {
 		pipelines[i].free();
 	}
+	pipelines_ordered = false;
 	if (shader_version.is_valid()) {
 		shader.version_free(shader_version);
 		shader_version = RID();
@@ -201,6 +209,8 @@ void SurfelGI::update(const Ref<RenderSceneBuffersRD> &p_render_buffers, const V
 		}
 		return;
 	}
+
+	order_pipelines();
 
 	const Settings settings = get_project_settings();
 #ifdef MODULE_GARDENCORE_ENABLED
