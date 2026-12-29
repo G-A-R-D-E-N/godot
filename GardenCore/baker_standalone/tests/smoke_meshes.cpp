@@ -223,9 +223,9 @@ int test_dds_bake(const std::string &p_dds_b64) {
 	return ok ? 0 : 1;
 }
 
-int test_openpbr_pack(const std::string &p_dds_b64) {
+int test_pbr_pack(const std::string &p_dds_b64) {
 	char *out = nullptr;
-	if (garden_baker_openpbr_pack_v1("{\"mode\":\"bogus\",\"specs\":[]}", &out) == 0 || !expect_contains("pbr_bad_mode", out, "\"ok\":false")) {
+	if (garden_baker_pbr_pack_v1("{\"mode\":\"bogus\",\"specs\":[]}", &out) == 0 || !expect_contains("pbr_bad_mode", out, "\"ok\":false")) {
 		garden_baker_free_string(out);
 		return 1;
 	}
@@ -233,12 +233,12 @@ int test_openpbr_pack(const std::string &p_dds_b64) {
 
 	const std::string slots_req = "{\"mode\":\"slots\",\"specs\":[{\"dds_bytes_base64\":\"" + p_dds_b64 +
 			"\",\"smooth_spec_rel_path\":\"textures/test/brick_s.dds\"}]}";
-	int32_t rc = garden_baker_openpbr_pack_v1(slots_req.c_str(), &out);
+	int32_t rc = garden_baker_pbr_pack_v1(slots_req.c_str(), &out);
 	std::vector<uint8_t> rough_stex;
 	bool ok = rc == 0 && expect_contains("pbr_slots", out, "\"ok\":true") &&
 			decode_b64_key(out, "\"rough_stex_bytes_base64\":\"", rough_stex) && is_gstf_v2(rough_stex);
 	if (!ok) {
-		std::fprintf(stderr, "FAIL [openpbr_slots]: rc=%d json=%s\n", rc, out ? out : "(null)");
+		std::fprintf(stderr, "FAIL [pbr_slots]: rc=%d json=%s\n", rc, out ? out : "(null)");
 		garden_baker_free_string(out);
 		return 1;
 	}
@@ -247,13 +247,13 @@ int test_openpbr_pack(const std::string &p_dds_b64) {
 	const std::vector<uint8_t> nrm = make_normal_16x16_rgba(false);
 	const std::string h_req = "{\"mode\":\"heights\",\"specs\":[{\"normal_rgba8_base64\":\"" + b64_encode(nrm.data(), nrm.size()) +
 			"\",\"normal_width\":16,\"normal_height\":16,\"min_dim\":16,\"max_dim\":16,\"dx\":true,\"min_relief_texels\":0.01}]}";
-	rc = garden_baker_openpbr_pack_v1(h_req.c_str(), &out);
+	rc = garden_baker_pbr_pack_v1(h_req.c_str(), &out);
 	std::vector<uint8_t> h_stex;
 	ok = rc == 0 && expect_contains("pbr_h_ok", out, "\"status\":\"baked\"") &&
-			expect_contains("pbr_h_sidecar", out, "Fo4OpenPbrHeights") &&
+			expect_contains("pbr_h_sidecar", out, "Fo4PbrHeights") &&
 			decode_b64_key(out, "\"stex_bytes_base64\":\"", h_stex) && is_gstf_v2(h_stex);
 	if (!ok) {
-		std::fprintf(stderr, "FAIL [openpbr_heights]: rc=%d json=%s\n", rc, out ? out : "(null)");
+		std::fprintf(stderr, "FAIL [pbr_heights]: rc=%d json=%s\n", rc, out ? out : "(null)");
 		garden_baker_free_string(out);
 		return 1;
 	}
@@ -262,7 +262,7 @@ int test_openpbr_pack(const std::string &p_dds_b64) {
 	const std::vector<uint8_t> flat = make_normal_16x16_rgba(true);
 	const std::string f_req = "{\"mode\":\"heights\",\"specs\":[{\"normal_rgba8_base64\":\"" + b64_encode(flat.data(), flat.size()) +
 			"\",\"normal_width\":16,\"normal_height\":16,\"min_dim\":16,\"max_dim\":16}]}";
-	rc = garden_baker_openpbr_pack_v1(f_req.c_str(), &out);
+	rc = garden_baker_pbr_pack_v1(f_req.c_str(), &out);
 	ok = rc != 0 && expect_contains("pbr_h_flat", out, "\"status\":\"flat\"");
 	garden_baker_free_string(out);
 	return ok ? 0 : 1;
@@ -312,7 +312,7 @@ int main() {
 	if (test_dds_bake(dds_b64) != 0) {
 		return 1;
 	}
-	if (test_openpbr_pack(dds_b64) != 0) {
+	if (test_pbr_pack(dds_b64) != 0) {
 		return 1;
 	}
 	if (test_nif_convert() != 0) {

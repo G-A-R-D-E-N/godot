@@ -142,9 +142,9 @@ public:
 	Array wait_batch(int64_t p_batch_id);
 
 	Array bake_dds_batch_to_gpak(const Array &p_specs, const Ref<GpakWriter> &p_writer = Ref<GpakWriter>());
-	Array bake_openpbr_heights_batch_to_gpak(const Array &p_specs, const Ref<GpakWriter> &p_writer = Ref<GpakWriter>());
-	Array bake_openpbr_slots_batch_to_gpak(const Array &p_specs, const Ref<GpakWriter> &p_writer = Ref<GpakWriter>());
-	Array bake_openpbr_haze_retro_batch_to_gpak(const Array &p_specs, const Ref<GpakWriter> &p_writer = Ref<GpakWriter>());
+	Array bake_pbr_heights_batch_to_gpak(const Array &p_specs, const Ref<GpakWriter> &p_writer = Ref<GpakWriter>());
+	Array bake_pbr_slots_batch_to_gpak(const Array &p_specs, const Ref<GpakWriter> &p_writer = Ref<GpakWriter>());
+	Array bake_pbr_haze_retro_batch_to_gpak(const Array &p_specs, const Ref<GpakWriter> &p_writer = Ref<GpakWriter>());
 	Array bake_mesh_scenes_batch_to_gpak(const Array &p_specs, const Ref<GpakWriter> &p_writer = Ref<GpakWriter>());
 	Array bake_nif_batch_to_gpak(const String &p_radicle_lib_path, const Array &p_specs, const Ref<GpakWriter> &p_writer = Ref<GpakWriter>());
 	bool nif_batch_geometry_passes_supported() const;

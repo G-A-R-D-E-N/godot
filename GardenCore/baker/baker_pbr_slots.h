@@ -1,5 +1,5 @@
 /**************************************************************************/
-/*  baker_openpbr_slots.h                                                 */
+/*  baker_pbr_slots.h                                                 */
 /**************************************************************************/
 /*                         This file is part of:                          */
 /*                             GODOT ENGINE                               */
@@ -47,7 +47,7 @@
 
 namespace GardenBaker {
 
-namespace OpenPbrSlotsDetail {
+namespace PbrSlotsDetail {
 
 static constexpr int SPEC_PACKING_ROUGHNESS_WEIGHT = 1;
 static constexpr int SPEC_PACKING_ROUGHNESS = 2;
@@ -414,14 +414,14 @@ inline bool is_tint_grey(const uint8_t *p_tint, size_t p_n) {
 	return true;
 }
 
-} // namespace OpenPbrSlotsDetail
+} // namespace PbrSlotsDetail
 
-Array execute_openpbr_slots_batch(
+Array execute_pbr_slots_batch(
 		IBakerBackend *p_backend,
 		const Array &p_specs,
 		const Ref<GpakWriter> &p_writer);
 
-Array execute_openpbr_haze_retro_batch(
+Array execute_pbr_haze_retro_batch(
 		IBakerBackend *p_backend,
 		const Array &p_specs,
 		const Ref<GpakWriter> &p_writer);

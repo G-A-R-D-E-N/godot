@@ -1,5 +1,5 @@
 /**************************************************************************/
-/*  smoke_openpbr_bc5.cpp                                                 */
+/*  smoke_pbr_bc5.cpp                                                 */
 /**************************************************************************/
 /*                         This file is part of:                          */
 /*                             GODOT ENGINE                               */
@@ -220,7 +220,7 @@ Baked bake(const std::string &p_specs) {
 	const std::string request = "{\"mode\":\"slots\",\"specs\":[" + p_specs + "]}";
 	char *out = nullptr;
 	const auto start = std::chrono::steady_clock::now();
-	const int32_t rc = garden_baker_openpbr_pack_v1(request.c_str(), &out);
+	const int32_t rc = garden_baker_pbr_pack_v1(request.c_str(), &out);
 	const auto stop = std::chrono::steady_clock::now();
 	Baked baked;
 	baked.ms = std::chrono::duration<double, std::milli>(stop - start).count();
@@ -463,9 +463,9 @@ int main() {
 	test_dedup();
 	time_large_texture();
 	if (failures != 0) {
-		std::fprintf(stderr, "smoke_openpbr_bc5: %d failure(s)\n", failures);
+		std::fprintf(stderr, "smoke_pbr_bc5: %d failure(s)\n", failures);
 		return 1;
 	}
-	std::printf("smoke_openpbr_bc5: all checks passed\n");
+	std::printf("smoke_pbr_bc5: all checks passed\n");
 	return 0;
 }

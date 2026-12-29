@@ -195,7 +195,7 @@ bool VisbufMaterialTable::_is_full_shader(RID p_material_rid) {
 	if (const ShaderCode *known = known_code.getptr(code.ptr())) {
 		return known->full;
 	}
-	const bool full = code.contains("v_opbr_terms");
+	const bool full = code.contains("v_pbr_terms");
 	known_code.insert(code.ptr(), { code, full });
 	return full;
 }
@@ -595,24 +595,24 @@ bool VisbufMaterialTable::_extract_material_desc(RID p_material_rid, VisbufMater
 			return false;
 		}
 	}
-	float opbr_thresh = CLAMP(_read_float(ms->material_get_declared_param(p_material_rid, SNAME("alpha_scissor_threshold")), 0.5f), 0.0f, 1.0f);
-	float opbr_alpha = CLAMP(_read_float(ms->material_get_declared_param(p_material_rid, SNAME("geometry_opacity")), 1.0f), 0.0f, 1.0f);
+	float pbr_thresh = CLAMP(_read_float(ms->material_get_declared_param(p_material_rid, SNAME("alpha_scissor_threshold")), 0.5f), 0.0f, 1.0f);
+	float pbr_alpha = CLAMP(_read_float(ms->material_get_declared_param(p_material_rid, SNAME("geometry_opacity")), 1.0f), 0.0f, 1.0f);
 	if (p_traits.alpha_clip && has_albedo_tex && use_tex_ranges) {
 		const Variant opacity_range_v = ms->material_get_declared_param(p_material_rid, SNAME("geometry_opacity_texture_range"));
 		const Vector2 opacity_range = opacity_range_v.get_type() == Variant::VECTOR2 ? Vector2(opacity_range_v) : Vector2(0.0f, 1.0f);
-		opbr_alpha = float(opacity_range.y);
+		pbr_alpha = float(opacity_range.y);
 		if (Math::abs(opacity_range.x) > 0.001f || opacity_range.y < 0.0f || opacity_range.y > 1.0f) {
 			const float span = float(opacity_range.y - opacity_range.x);
-			opbr_thresh = span > 0.001f ? (opbr_thresh - float(opacity_range.x)) / span : -1.0f;
-			if (opbr_thresh < 0.0f || opbr_thresh > 1.0f || (desc.extra_flags & MAT_EXTRA_VERTEX_ALPHA) != 0u) {
+			pbr_thresh = span > 0.001f ? (pbr_thresh - float(opacity_range.x)) / span : -1.0f;
+			if (pbr_thresh < 0.0f || pbr_thresh > 1.0f || (desc.extra_flags & MAT_EXTRA_VERTEX_ALPHA) != 0u) {
 				r_reason = REJECT_OPACITY_RANGE;
 				return false;
 			}
-			opbr_alpha = 1.0f;
+			pbr_alpha = 1.0f;
 		}
 	}
-	desc.flags |= (uint32_t(Math::round(opbr_thresh * 255.0f)) & 0xFFu) << 8u;
-	desc.flags |= (uint32_t(Math::round(opbr_alpha * 255.0f)) & 0xFFu) << 16u;
+	desc.flags |= (uint32_t(Math::round(pbr_thresh * 255.0f)) & 0xFFu) << 8u;
+	desc.flags |= (uint32_t(Math::round(pbr_alpha * 255.0f)) & 0xFFu) << 16u;
 	if (ms->material_get_declared_param(p_material_rid, SNAME("use_vertex_color")).booleanize()) {
 		desc.flags |= MAT_FLAG_USE_VERTEX_COLOR;
 		if (ms->material_get_declared_param(p_material_rid, SNAME("vertex_color_is_srgb")).booleanize()) {

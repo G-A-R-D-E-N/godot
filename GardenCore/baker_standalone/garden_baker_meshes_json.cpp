@@ -364,7 +364,7 @@ bool convert_dds_spec(const Dictionary &p_raw, Dictionary &r_out, std::string &r
 	return true;
 }
 
-bool convert_openpbr_spec(const Dictionary &p_raw, const std::string &p_mode, Dictionary &r_out, std::string &r_err) {
+bool convert_pbr_spec(const Dictionary &p_raw, const std::string &p_mode, Dictionary &r_out, std::string &r_err) {
 	r_out = clone_dict_basic(p_raw, "dds_bytes_base64");
 	if (!copy_b64_to_bytes_key(p_raw, "dds_bytes_base64", "dds_bytes", r_out)) {
 		r_err = String(r_out["__err"]).std_string();
@@ -386,8 +386,8 @@ bool convert_openpbr_spec(const Dictionary &p_raw, const std::string &p_mode, Di
 	}
 	if (!r_out.has("dds_bytes") && (p_mode != "heights" || !r_out.has("normal_rgba8"))) {
 		r_err = (p_mode == "heights")
-				? "OpenPBR height spec requires 'dds_bytes_base64' or 'normal_rgba8_base64'"
-				: "OpenPBR spec missing required 'dds_bytes_base64'";
+				? "PBR height spec requires 'dds_bytes_base64' or 'normal_rgba8_base64'"
+				: "PBR spec missing required 'dds_bytes_base64'";
 		return false;
 	}
 	return true;

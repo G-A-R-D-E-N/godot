@@ -1,5 +1,5 @@
 /**************************************************************************/
-/*  baker_openpbr_heights.cpp                                             */
+/*  baker_pbr_heights.cpp                                             */
 /**************************************************************************/
 /*                         This file is part of:                          */
 /*                             GODOT ENGINE                               */
@@ -28,7 +28,7 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
-#include "baker_openpbr_heights.h"
+#include "baker_pbr_heights.h"
 
 #include "baker_cpu_backend.h"
 #include "baker_dds_codec.h"
@@ -450,7 +450,7 @@ void run_r32f_fallback_wave(IBakerBackend *p_backend, std::vector<HeightBatchIte
 	const int count = static_cast<int>(r_items.size());
 	std::vector<Vector<uint8_t>> r8_outputs(static_cast<size_t>(count));
 	R32fNormContext norm_ctx{ r_items.data(), &p_bake_results, &r8_outputs };
-	run_pool_or_serial(&height_r32f_norm_cb, &norm_ctx, count, "GardenOpenPbrHeightsR32fNorm");
+	run_pool_or_serial(&height_r32f_norm_cb, &norm_ctx, count, "GardenPbrHeightsR32fNorm");
 
 	Vector<BakeJob> pack_jobs;
 	for (int i = 0; i < count; i++) {
@@ -582,7 +582,7 @@ String build_sidecar_json(const HeightBatchItem &p_item) {
 	domain["height"] = p_item.height;
 	domain["dx"] = inv_longest;
 	domain["dy"] = inv_longest;
-	generator["name"] = "Fo4OpenPbrHeights";
+	generator["name"] = "Fo4PbrHeights";
 	generator["settings"] = settings;
 	generator["slope_residual"] = p_item.slope_residual;
 	root["png16_encoding"] = encoding;
@@ -673,7 +673,7 @@ Dictionary build_height_item_result(HeightBatchItem &r_item, GpakWriter *p_write
 
 } // namespace
 
-Array execute_openpbr_heights_batch(IBakerBackend *p_backend, const Array &p_specs, const Ref<GpakWriter> &p_writer) {
+Array execute_pbr_heights_batch(IBakerBackend *p_backend, const Array &p_specs, const Ref<GpakWriter> &p_writer) {
 	const int count = p_specs.size();
 	Array out;
 	if (count == 0) {
@@ -686,7 +686,7 @@ Array execute_openpbr_heights_batch(IBakerBackend *p_backend, const Array &p_spe
 		const Dictionary spec = p_specs[i];
 		parse_single_height_spec(spec, route_bc4_via_gpu, items[static_cast<size_t>(i)]);
 	}
-	run_pool_or_serial(&height_prep_cb, items.data(), count, "GardenOpenPbrHeightsPrep");
+	run_pool_or_serial(&height_prep_cb, items.data(), count, "GardenPbrHeightsPrep");
 
 	Vector<BakeJobResult> bake_results;
 	run_height_bake_wave(p_backend, items, bake_results);
@@ -695,7 +695,7 @@ Array execute_openpbr_heights_batch(IBakerBackend *p_backend, const Array &p_spe
 	run_r32f_fallback_wave(p_backend, items, bake_results, fallback_results);
 
 	HeightPackContext pack_ctx{ items.data(), &bake_results, &fallback_results };
-	run_pool_or_serial(&height_pack_cb, &pack_ctx, count, "GardenOpenPbrHeightsPack");
+	run_pool_or_serial(&height_pack_cb, &pack_ctx, count, "GardenPbrHeightsPack");
 
 	GpakWriter *writer_ptr = p_writer.is_valid() ? p_writer.ptr() : nullptr;
 	HashSet<String> seen_paths;

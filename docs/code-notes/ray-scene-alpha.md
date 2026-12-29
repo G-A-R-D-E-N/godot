@@ -200,7 +200,7 @@ apply cut-outs. A cut-out surface casts a solid shadow there, while DDGI and ReS
   value is missing), -1 otherwise. No flag bit is set for it.
 - `RayScene::_alpha_entry` (cache miss, alpha-tested and not SKIP) picks the alpha texture and the cutoff by shader
   family:
-  - with `use_base_color_opacity_texture` (OpenPBR-style parameters): `base_color_opacity_texture`, cutoff
+  - with `use_base_color_opacity_texture` (PBR-style parameters): `base_color_opacity_texture`, cutoff
     threshold / `geometry_opacity`, or through `geometry_opacity_texture_range` with `use_texture_ranges`; UV scale
     and offset from `uv_scale` and `uv_offset`. It stays solid when `base_color_opacity_custom0` is set.
     `use_vertex_alpha` is ignored and counted.

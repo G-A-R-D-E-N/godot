@@ -54,7 +54,7 @@ bool read_f32_array(const Variant &p_val, PackedFloat32Array &r_out, std::string
 Dictionary clone_dict_basic(const Dictionary &p_src, const char *p_skip_key = nullptr);
 
 bool convert_dds_spec(const Dictionary &p_raw, Dictionary &r_out, std::string &r_err);
-bool convert_openpbr_spec(const Dictionary &p_raw, const std::string &p_mode, Dictionary &r_out, std::string &r_err);
+bool convert_pbr_spec(const Dictionary &p_raw, const std::string &p_mode, Dictionary &r_out, std::string &r_err);
 int32_t convert_nif_spec(const Dictionary &p_raw, Dictionary &r_out, std::string &r_err);
 
 std::string build_batch_result_json(

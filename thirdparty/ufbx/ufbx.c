@@ -19700,7 +19700,7 @@ static const ufbxi_shader_mapping ufbxi_gltf_material_pbr_mapping[] = {
 	{ UFBX_MATERIAL_PBR_SPECULAR_IOR, 0, 0, ufbxi_mat_string("extension|indexOfRefraction") },
 };
 
-static const ufbxi_shader_mapping ufbxi_openpbr_material_pbr_mapping[] = {
+static const ufbxi_shader_mapping ufbxi_pbr_material_pbr_mapping[] = {
 	{ UFBX_MATERIAL_PBR_BASE_FACTOR, 0, 0, ufbxi_mat_string("base_weight") },
 	{ UFBX_MATERIAL_PBR_BASE_COLOR, UFBXI_SHADER_MAPPING_DEFAULT_W_1, 0, ufbxi_mat_string("base_color") },
 	{ UFBX_MATERIAL_PBR_ROUGHNESS, 0, 0, ufbxi_mat_string("specular_roughness") },
@@ -19746,7 +19746,7 @@ static const ufbxi_shader_mapping ufbxi_openpbr_material_pbr_mapping[] = {
 	{ UFBX_MATERIAL_PBR_OPACITY, UFBXI_SHADER_MAPPING_WIDEN_TO_RGB, 0, ufbxi_mat_string("geometry_opacity") },
 };
 
-static const ufbxi_shader_mapping ufbxi_openpbr_material_features[] = {
+static const ufbxi_shader_mapping ufbxi_pbr_material_features[] = {
 	{ UFBX_MATERIAL_FEATURE_THIN_WALLED, 0, 0, ufbxi_mat_string("geometry_thin_walled") },
 };
 
@@ -19929,9 +19929,9 @@ static const ufbxi_shader_mapping_list ufbxi_shader_pbr_mappings[] = {
 		{ NULL, 0 }, ufbxi_string_literal("Map"), // texture_prefix/suffix
 		{ NULL, 0 }, { NULL, 0 }, // texture_enabled_prefix/suffix
 	},
-	{ // UFBX_SHADER_OPENPBR_MATERIAL
-		ufbxi_openpbr_material_pbr_mapping, ufbxi_arraycount(ufbxi_openpbr_material_pbr_mapping),
-		ufbxi_openpbr_material_features, ufbxi_arraycount(ufbxi_openpbr_material_features),
+	{ // UFBX_SHADER_PBR_MATERIAL
+		ufbxi_pbr_material_pbr_mapping, ufbxi_arraycount(ufbxi_pbr_material_pbr_mapping),
+		ufbxi_pbr_material_features, ufbxi_arraycount(ufbxi_pbr_material_features),
 		(uint32_t)(UFBXI_MAT_PBR | UFBXI_MAT_METALNESS | UFBXI_MAT_DIFFUSE | UFBXI_MAT_SPECULAR | UFBXI_MAT_COAT
 			| UFBXI_MAT_SHEEN | UFBXI_MAT_TRANSMISSION | UFBXI_MAT_OPACITY | UFBXI_MAT_IOR | UFBXI_MAT_DIFFUSE_ROUGHNESS),
 		{ NULL, 0 }, ufbxi_string_literal("_map"),    // texture_prefix/suffix
@@ -22342,7 +22342,7 @@ ufbxi_nodiscard ufbxi_noinline static int ufbxi_finalize_scene(ufbxi_context *uc
 					material->shader_prop_prefix.data = "3dsMax|Parameters|";
 					material->shader_prop_prefix.length = strlen("3dsMax|Parameters|");
 				} else if (classid_a == 0xf1551e33u && classid_b == 0x37fb1337u) {
-					material->shader_type = UFBX_SHADER_OPENPBR_MATERIAL;
+					material->shader_type = UFBX_SHADER_PBR_MATERIAL;
 					material->shader_prop_prefix.data = "3dsMax|Parameters|";
 					material->shader_prop_prefix.length = strlen("3dsMax|Parameters|");
 				} else if (classid_a == 0x38420192u && classid_b == 0x45fe4e1bu) {

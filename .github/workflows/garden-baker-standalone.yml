@@ -51,7 +51,7 @@ jobs:
             garden_baker_compile_animations_v1 \
             garden_baker_dds_bake_batch_v1 \
             garden_baker_nif_convert_batch_v1 \
-            garden_baker_openpbr_pack_v1 \
+            garden_baker_pbr_pack_v1 \
             garden_baker_detect_hex_lattice_batch_v1 \
             garden_baker_bake_mesh_scenes_batch_v1 \
             garden_baker_bake_vertex_occlusion_batch_v1 \
@@ -142,7 +142,7 @@ jobs:
             garden_baker_compile_animations_v1 \
             garden_baker_dds_bake_batch_v1 \
             garden_baker_nif_convert_batch_v1 \
-            garden_baker_openpbr_pack_v1 \
+            garden_baker_pbr_pack_v1 \
             garden_baker_detect_hex_lattice_batch_v1 \
             garden_baker_bake_mesh_scenes_batch_v1 \
             garden_baker_bake_vertex_occlusion_batch_v1 \

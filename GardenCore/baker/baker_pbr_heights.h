@@ -1,5 +1,5 @@
 /**************************************************************************/
-/*  baker_openpbr_heights.h                                               */
+/*  baker_pbr_heights.h                                               */
 /**************************************************************************/
 /*                         This file is part of:                          */
 /*                             GODOT ENGINE                               */
@@ -37,7 +37,7 @@
 
 namespace GardenBaker {
 
-Array execute_openpbr_heights_batch(
+Array execute_pbr_heights_batch(
 		IBakerBackend *p_backend,
 		const Array &p_specs,
 		const Ref<GpakWriter> &p_writer);

@@ -103,7 +103,7 @@ TEST_CASE("[GardenTextureBaker] sRGB linear conversion and linear mip chain") {
 	CHECK(mip1_rgba8[0] <= 192);
 }
 
-TEST_CASE("[GardenTextureBaker] OpenPBR channel packing with invert and constant fill") {
+TEST_CASE("[GardenTextureBaker] PBR channel packing with invert and constant fill") {
 	GardenBaker::PackTextureJob job;
 	job.out_width = 4;
 	job.out_height = 4;
