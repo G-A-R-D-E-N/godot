@@ -31,6 +31,7 @@
 #include "pipeline_cache_rd.h"
 
 #include "core/os/memory.h"
+#include "servers/rendering/pipeline_build_tracker.h"
 
 RID PipelineCacheRD::_create_pipeline(RD::VertexFormatID p_vertex_format_id, RD::FramebufferFormatID p_framebuffer_format_id, bool p_wireframe, uint32_t p_render_pass, uint32_t p_bool_specializations) const {
 	RD::PipelineMultisampleState multisample_state_version = multisample_state;
@@ -88,12 +89,14 @@ RID PipelineCacheRD::_generate_version(RD::VertexFormatID p_vertex_format_id, RD
 }
 
 void PipelineCacheRD::_make_order(Order *p_order) {
+	PipelineBuildTracker::QueuedScope queued_scope;
 	p_order->pipeline = _create_pipeline(RD::INVALID_ID, p_order->framebuffer_id, rasterization_state.wireframe, p_order->render_pass, 0);
 }
 
 RID PipelineCacheRD::_finish_order(uint32_t p_index) {
 	Order *order = orders[p_index];
 	orders.remove_at_unordered(p_index);
+	WorkerThreadPool::get_singleton()->move_task_to_front(order->task);
 	WorkerThreadPool::get_singleton()->wait_for_task_completion(order->task);
 	const RID pipeline = order->pipeline;
 	if (pipeline.is_valid()) {
@@ -126,6 +129,7 @@ bool PipelineCacheRD::order_render_pipeline(RD::FramebufferFormatID p_framebuffe
 	Order *order = memnew(Order);
 	order->framebuffer_id = p_framebuffer_format_id;
 	order->render_pass = p_render_pass;
+	PipelineBuildTracker::build_queued();
 	order->task = WorkerThreadPool::get_singleton()->add_shader_task(this, &PipelineCacheRD::_make_order, order, true, 0, "PipelineCompilation");
 	orders.push_back(order);
 	return false;

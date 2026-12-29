@@ -32,6 +32,7 @@
 #include "core/io/file_access.h"
 #include "core/os/os.h"
 #include "core/templates/safe_refcount.h"
+#include "servers/rendering/pipeline_build_tracker.h"
 #include "servers/rendering/renderer_rd/shader_rd.h"
 
 #define ENABLE_SHADER_CACHE 1
@@ -193,6 +194,7 @@ void ShaderRD::_lazy_precompile_start(Version *p_version) {
 		slot.placeholder = p_version->variants[variant];
 		p_version->lazy_precompile_started.clear(variant);
 		p_version->lazy_precompile_pending.set(variant);
+		PipelineBuildTracker::build_queued();
 		slot.task_id = pool->add_template_task(
 				this,
 				&ShaderRD::_compile_lazy_precompile_slot,
@@ -282,6 +284,7 @@ void ShaderRD::_retire_lazy_precompile_slots(bool p_wait) {
 }
 
 void ShaderRD::_compile_lazy_precompile_slot(Version::LazyPrecompileSlot *p_slot) {
+	PipelineBuildTracker::QueuedScope queued_scope;
 	if (!p_slot->claimed.set_if_clear()) {
 		return;
 	}
@@ -392,6 +395,7 @@ bool ShaderRD::version_poll_or_start_variant(RID p_version, int p_variant) {
 		slot->placeholder = version->variants[p_variant];
 		version->lazy_precompile_started.clear(p_variant);
 		version->lazy_precompile_pending.set(p_variant);
+		PipelineBuildTracker::build_queued();
 		slot->task_id = pool->add_template_task(
 				this,
 				&ShaderRD::_compile_lazy_precompile_slot,
@@ -575,13 +579,15 @@ bool ShaderRD::_compile_variant_into_rid(Version *p_version, int p_variant, RID 
 	compile_data.version = p_version;
 	compile_data.group = group;
 
+	const String variant_name = name + ":" + itos(p_variant);
+	PipelineBuildTracker::BuildScope build_scope("Program", variant_name);
 	Vector<String> variant_stage_sources = _build_variant_stage_sources(p_variant, compile_data);
 	Vector<RD::ShaderStageSPIRVData> variant_stages = compile_stages(variant_stage_sources, dynamic_buffers);
 	if (unlikely(variant_stages.is_empty())) {
 		return false;
 	}
 
-	Vector<uint8_t> shader_data = rd->shader_compile_binary_from_spirv(variant_stages, name + ":" + itos(p_variant));
+	Vector<uint8_t> shader_data = rd->shader_compile_binary_from_spirv(variant_stages, variant_name);
 	if (unlikely(shader_data.is_empty())) {
 		return false;
 	}
