@@ -2684,6 +2684,7 @@ void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_in
 	real_t min_distance = MIN(p_cam_projection.get_z_near(), max_distance);
 
 	real_t pancake_size = RSG::light_storage->light_get_param(p_instance->base, RSE::LIGHT_PARAM_SHADOW_PANCAKE_SIZE);
+	const float light_angle = RSG::light_storage->light_get_param(p_instance->base, RSE::LIGHT_PARAM_SIZE);
 
 	real_t range = max_distance - min_distance;
 
@@ -2722,7 +2723,7 @@ void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_in
 		cull.shadows[p_shadow_index].cascade_count = 0;
 		return;
 	}
-	DirectionalShadowLightCacheSession cache_session(p_cache_ctx, { p_shadow_index, cull.shadows[p_shadow_index].caster_mask, RSG::light_storage->light_directional_get_shadow_mode(p_instance->base) }, light, RSG::light_storage);
+	DirectionalShadowLightCacheSession cache_session(p_cache_ctx, { p_shadow_index, cull.shadows[p_shadow_index].caster_mask, RSG::light_storage->light_directional_get_shadow_mode(p_instance->base), light_angle, pancake_size }, light, RSG::light_storage);
 	if (p_shadow_index == 0) {
 		cache_session.begin_frame(cull.spread);
 	}
@@ -2855,7 +2856,7 @@ void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_in
 			z_min_cam = z_vec.dot(center) - radius;
 
 			{
-				float soft_shadow_angle = RSG::light_storage->light_get_param(p_instance->base, RSE::LIGHT_PARAM_SIZE);
+				const float soft_shadow_angle = cache_session.active ? float(DirectionalCascadeCache::get_covered_soft_angle(light_angle)) : light_angle;
 
 				if (soft_shadow_angle > 0.0) {
 					float z_range = (z_vec.dot(center) + radius + pancake_size) - z_min_cam;

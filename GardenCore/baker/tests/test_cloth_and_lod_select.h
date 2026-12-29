@@ -324,6 +324,59 @@ TEST_CASE("[GardenBaker] HLOD selector returns wanted child and ancestor closure
 	CHECK(wanted[1] == 1);
 }
 
+static bool hlod_cone_keeps_tile(double p_half_degrees, const Vector3 &p_center) {
+	PackedInt32Array roots;
+	roots.push_back(0);
+	PackedInt32Array parents;
+	parents.push_back(-1);
+	PackedInt32Array levels;
+	levels.push_back(0);
+	PackedVector3Array bmin;
+	bmin.push_back(p_center - Vector3(100, 100, 100));
+	PackedVector3Array bmax;
+	bmax.push_back(p_center + Vector3(100, 100, 100));
+	PackedByteArray has_rec;
+	has_rec.push_back(1);
+	PackedInt32Array ch_off;
+	ch_off.push_back(0);
+	ch_off.push_back(0);
+	PackedFloat64Array ranges;
+	ranges.push_back(1000.0);
+
+	Dictionary spec;
+	spec["roots"] = roots;
+	spec["parents"] = parents;
+	spec["levels"] = levels;
+	spec["subtree_min"] = bmin;
+	spec["subtree_max"] = bmax;
+	spec["node_min"] = bmin;
+	spec["node_max"] = bmax;
+	spec["has_record"] = has_rec;
+	spec["children_offsets"] = ch_off;
+	spec["level_ranges"] = ranges;
+	spec["camera"] = Vector3();
+	spec["range_scale"] = 1.0;
+	spec["outside_scale"] = 0.1;
+	spec["use_view_cone"] = true;
+	spec["view_forward"] = Vector3(0, 0, -1);
+	spec["view_cos_half_angle"] = Math::cos(Math::deg_to_rad(p_half_degrees));
+	return !GardenBaker::select_hlod_nodes_batch(spec).is_empty();
+}
+
+TEST_CASE("[GardenBaker] HLOD view cone keeps tiles that touch the edge of a zoomed view") {
+	const double distance = 200.0 * Math::sqrt(3.0);
+	const auto center_at = [distance](double p_degrees) {
+		const double angle = Math::deg_to_rad(p_degrees);
+		return Vector3(distance * Math::sin(angle), 0, -distance * Math::cos(angle));
+	};
+
+	CHECK(hlod_cone_keeps_tile(10.0, center_at(35.0)));
+	CHECK(hlod_cone_keeps_tile(30.0, center_at(55.0)));
+	CHECK_FALSE(hlod_cone_keeps_tile(10.0, center_at(90.0)));
+	CHECK_FALSE(hlod_cone_keeps_tile(30.0, center_at(90.0)));
+	CHECK(hlod_cone_keeps_tile(10.0, Vector3(0, 0, 50)));
+}
+
 TEST_CASE("[GardenBaker] LOD selectors terminate on a node that lists itself as a child") {
 	PackedInt32Array roots;
 	roots.push_back(0);
