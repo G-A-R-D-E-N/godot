@@ -413,6 +413,17 @@ MeshletDesc vgeo_load_meshlet(StoredMeshlet p_stored) {
 	return meshlet;
 }
 
+vec4 vgeo_make_bound_sphere(uint p_counts, uint p_bound_center, float p_bound_radius, uint p_base_x_step, uint p_base_y_uv_step, uint p_base_z_cone_sine) {
+	uvec3 bits = (uvec3(p_counts) >> uvec3(14u, 19u, 24u)) & uvec3(31u);
+	ivec3 base = ivec3(uvec3(p_base_x_step, p_base_y_uv_step, p_base_z_cone_sine) << 8u) >> 8;
+	float position_step = uintBitsToFloat((p_base_x_step >> 24u) << 23u);
+	vec3 center = vec3(uvec3(p_bound_center, p_bound_center >> 10u, p_bound_center >> 20u) & uvec3(1023u)) * (1.0 / 1023.0);
+	return vec4((vec3(base) + center * vec3((uvec3(1u) << bits) - uvec3(1u))) * position_step, p_bound_radius);
+}
+
+#define vgeo_load_bound_sphere(m_buf, m_idx, r_counts, r_base_z) \
+	vgeo_make_bound_sphere(r_counts, (m_buf)[m_idx].bound_center, (m_buf)[m_idx].bound_radius, (m_buf)[m_idx].base_x_step, (m_buf)[m_idx].base_y_uv_step, r_base_z)
+
 bool vgeo_faces_away(MeshletDesc p_meshlet, VisbufPlacement p_placement, vec3 p_camera) {
 	if (p_meshlet.cone.w > 1.0) {
 		return false;

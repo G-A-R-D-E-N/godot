@@ -504,8 +504,7 @@ void di_emitter_pick(ivec2 p_pixel, vec3 p_vertex, vec3 p_normal, uint p_seed) {
 #ifdef RAY_SCENE_ALPHA
 		uint alpha_index = ray_scene_materials.data[emitter.material].flags >> RAY_SCENE_ALPHA_SHIFT;
 		if (alpha_index != 0u) {
-			RaySceneAlphaEntry alpha_entry = ray_scene_alpha_table.data[alpha_index];
-			if (alpha_entry.state == RAY_SCENE_ALPHA_STATE_READY && !ray_scene_alpha_covered(alpha_entry, emitter.uv_index, emitter.instance, vec2(b, c), cseed)) {
+			if (ray_scene_alpha_table.data[alpha_index].state == RAY_SCENE_ALPHA_STATE_READY && !ray_scene_alpha_covered(ray_scene_alpha_table.data[alpha_index].layer, ray_scene_alpha_table.data[alpha_index].scale, ray_scene_alpha_table.data[alpha_index].offset, emitter.uv_index, emitter.instance, vec2(b, c), cseed)) {
 				continue;
 			}
 		}
