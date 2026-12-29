@@ -10423,7 +10423,7 @@ void RenderingDevice::update_pipeline_cache(bool p_closing) {
 				}
 				return;
 			}
-			WARN_PRINT(vformat("The pipeline cache has grown to %d MiB, past rendering/rendering_device/pipeline_cache/max_size_mb (%d MiB). Saving is paused for this session and the last saved file is kept.", (int64_t)(whole_size / (1024 * 1024)), max_size_mb));
+			WARN_PRINT(vformat("The pipeline cache has grown to %d MiB, past rendering/rendering_device/pipeline_cache/max_size_mb (%d MiB). Saving is paused for this session and the last saved file is kept. Raise the limit, or delete the file to rebuild it, to save new pipelines again.", (int64_t)(whole_size / (1024 * 1024)), max_size_mb));
 			return;
 		}
 		size_t difference = pipeline_cache_unsaved_growth(new_pipelines_cache_size, pipeline_cache_size, pipeline_cache_submitted_size, p_closing);
@@ -10468,12 +10468,14 @@ void RenderingDevice::_make_room_for_new_pipelines() {
 	const String new_path = _get_new_pipeline_cache_path();
 	Ref<DirAccess> dir = DirAccess::create_for_path(pipeline_cache_file_path);
 	const bool saved = base_leaves_no_room && _save_pipeline_cache_file();
-	if (dir.is_null() || (!saved && !dir->file_exists(new_path))) {
+	if (dir.is_null()) {
 		return;
 	}
 	if (base_leaves_no_room) {
-		dir->rename(new_path, pipeline_cache_file_path);
-	} else {
+		if (saved) {
+			dir->rename(new_path, pipeline_cache_file_path);
+		}
+	} else if (dir->file_exists(new_path)) {
 		dir->remove(new_path);
 	}
 }

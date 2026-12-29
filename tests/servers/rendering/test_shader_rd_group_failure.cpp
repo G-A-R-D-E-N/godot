@@ -319,6 +319,30 @@ TEST_CASE("[ShaderRD] A group folder without a mark is marked, not retired") {
 	DirAccess::remove_absolute(base);
 }
 
+TEST_CASE("[ShaderRD] Cache groups of the OpenGL renderer are never retired") {
+	const String base = TestUtils::get_temp_path("shader_cache_other_renderer");
+	const String shader_dir = base.path_join("SomeShaderGLES3");
+	const String group = shader_dir.path_join(String("d").repeat(64));
+	const String cached = group.path_join("version.cache");
+	REQUIRE(DirAccess::make_dir_recursive_absolute(group) == OK);
+	{
+		Ref<FileAccess> f = FileAccess::open(cached, FileAccess::WRITE);
+		REQUIRE(f.is_valid());
+		f->store_8(1);
+	}
+	ShaderRD::mark_cache_group_used(group);
+	const String used = group.path_join("used");
+
+	ShaderRD::retire_unused_cache_groups(base, FileAccess::get_modified_time(used) + 400 * 24 * 3600);
+	CHECK(FileAccess::exists(cached));
+
+	DirAccess::remove_absolute(cached);
+	DirAccess::remove_absolute(used);
+	DirAccess::remove_absolute(group);
+	DirAccess::remove_absolute(shader_dir);
+	DirAccess::remove_absolute(base);
+}
+
 } // namespace TestShaderRDGroupFailure
 
 #endif
