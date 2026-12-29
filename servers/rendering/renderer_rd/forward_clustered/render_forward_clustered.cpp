@@ -1736,7 +1736,9 @@ void RenderForwardClustered::_update_volumetric_fog(Ref<RenderSceneBuffersRD> p_
 		fog.instantiate();
 		fog->init(Vector3i(target_width, target_height, get_volumetric_fog_depth()), sky.sky_shader.default_shader_rd, exact_color);
 
-		p_render_buffers->set_custom_data(RB_SCOPE_FOG, fog);
+		if (fog->is_complete()) {
+			p_render_buffers->set_custom_data(RB_SCOPE_FOG, fog);
+		}
 	}
 
 	if (p_render_buffers->has_custom_data(RB_SCOPE_FOG)) {
