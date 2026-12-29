@@ -374,6 +374,8 @@ public:
 	static const String &get_shader_cache_user_dir();
 	static void set_shader_cache_res_dir(const String &p_dir);
 	static const String &get_shader_cache_res_dir();
+	static void mark_cache_group_used(const String &p_group_dir);
+	static void retire_unused_cache_groups(const String &p_cache_dir, uint64_t p_now);
 	static void set_shader_cache_save_compressed(bool p_enable);
 	static void set_shader_cache_save_compressed_zstd(bool p_enable);
 	static void set_shader_cache_save_debug(bool p_enable);

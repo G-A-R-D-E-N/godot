@@ -1176,10 +1176,53 @@ void ShaderRD::_initialize_cache() {
 			} else if (d->change_dir(group_sha256[E.key]) != OK && d->make_dir(group_sha256[E.key]) != OK) {
 				shader_cache_user_dir_valid = false;
 				ERR_PRINT(vformat("Unable to create shader cache directory %s/%s at %s.", name, group_sha256[E.key], shader_cache_user_dir));
+			} else {
+				mark_cache_group_used(shader_cache_user_dir.path_join(name).path_join(group_sha256[E.key]));
 			}
 		}
 
 		print_verbose("Shader '" + name + "' (group " + itos(E.key) + ") SHA256: " + group_sha256[E.key]);
+	}
+}
+
+static constexpr const char *CACHE_GROUP_USED_FILE = "used";
+
+void ShaderRD::mark_cache_group_used(const String &p_group_dir) {
+	const Ref<FileAccess> used = FileAccess::open(p_group_dir.path_join(CACHE_GROUP_USED_FILE), FileAccess::WRITE);
+	if (used.is_valid()) {
+		used->store_8(0);
+	}
+}
+
+void ShaderRD::retire_unused_cache_groups(const String &p_cache_dir, uint64_t p_now) {
+	constexpr uint64_t UNUSED_AFTER_SECONDS = 30 * 24 * 3600;
+	for (const String &shader : DirAccess::get_directories_at(p_cache_dir)) {
+		const String shader_dir = p_cache_dir.path_join(shader);
+		for (const String &group : DirAccess::get_directories_at(shader_dir)) {
+			if (group.length() != 64 || !group.is_valid_hex_number(false)) {
+				continue;
+			}
+			const String group_dir = shader_dir.path_join(group);
+			const String used = group_dir.path_join(CACHE_GROUP_USED_FILE);
+			if (!FileAccess::exists(used)) {
+				mark_cache_group_used(group_dir);
+				continue;
+			}
+			const uint64_t modified = FileAccess::get_modified_time(used);
+			if (modified == 0 || p_now <= modified || p_now - modified <= UNUSED_AFTER_SECONDS) {
+				continue;
+			}
+			bool is_empty = true;
+			for (const String &file : DirAccess::get_files_at(group_dir)) {
+				if (file.ends_with(".cache") || file.ends_with(".tmp")) {
+					is_empty = DirAccess::remove_absolute(group_dir.path_join(file)) == OK && is_empty;
+				}
+			}
+			if (is_empty) {
+				DirAccess::remove_absolute(used);
+				DirAccess::remove_absolute(group_dir);
+			}
+		}
 	}
 }
 
