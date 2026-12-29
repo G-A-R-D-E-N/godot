@@ -470,6 +470,11 @@ void Fog::FogShaderData::set_code(const String &p_code) {
 	ubo_offsets = gen_code.uniform_offsets;
 	texture_uniforms = gen_code.texture_uniforms;
 
+	finish_or_defer_code();
+}
+
+void Fog::FogShaderData::finish_code() {
+	Fog *fog_singleton = Fog::get_singleton();
 	pipeline.create_compute_pipeline(fog_singleton->volumetric_fog.shader.version_get_shader(version, _get_fog_variant()));
 
 	valid = true;
@@ -676,6 +681,19 @@ Vector3i Fog::_point_get_position_in_froxel_volume(const Vector3 &p_point, float
 	return Vector3i(fog_position);
 }
 
+bool Fog::_is_fog_process_ready() {
+	bool ready = true;
+	for (PipelineDeferredRD &pipeline : volumetric_fog.process_pipelines) {
+		ready = pipeline.is_ready_to_draw() && ready;
+	}
+	for (PipelineDeferredRD(&pipelines)[VolumetricFogShader::DDGI_VISIBILITY_VARIANTS] : volumetric_fog.ddgi_pipelines) {
+		for (PipelineDeferredRD &pipeline : pipelines) {
+			ready = pipeline.is_ready_to_draw() && ready;
+		}
+	}
+	return ready;
+}
+
 void Fog::volumetric_fog_update(const VolumetricFogSettings &p_settings, const Projection &p_cam_projection, const Transform3D &p_cam_transform, const Transform3D &p_prev_cam_inv_transform, RID p_shadow_atlas, int p_directional_light_count, bool p_use_directional_shadows, int p_positional_light_count, int p_voxel_gi_count, const PagedArray<RID> &p_fog_volumes) {
 	RendererRD::TextureStorage *texture_storage = RendererRD::TextureStorage::get_singleton();
 	RendererRD::MaterialStorage *material_storage = RendererRD::MaterialStorage::get_singleton();
@@ -686,7 +704,7 @@ void Fog::volumetric_fog_update(const VolumetricFogSettings &p_settings, const P
 	Ref<VolumetricFog> fog = p_settings.vfog;
 
 	const float fog_end = RendererEnvironmentStorage::get_singleton()->environment_get_volumetric_fog_length(p_settings.env);
-	if (!(fog_end > 0.0f)) {
+	if (!(fog_end > 0.0f) || !_is_fog_process_ready()) {
 		fog->length = fog_end;
 		fog->spread = RendererEnvironmentStorage::get_singleton()->environment_get_volumetric_fog_detail_spread(p_settings.env);
 		fog->reset_history = true;
@@ -821,6 +839,10 @@ void Fog::volumetric_fog_update(const VolumetricFogSettings &p_settings, const P
 
 			if (fog_material.is_valid()) {
 				material = static_cast<FogMaterialData *>(material_storage->material_get_data(fog_material, RendererRD::MaterialStorage::SHADER_TYPE_FOG));
+				if (material && PipelineBuildTracker::is_closed() && (material->shader_data->programs_pending || !material->shader_data->pipeline.is_ready_to_draw())) {
+					RenderingServerDefault::redraw_request();
+					continue;
+				}
 				if (!material || !material->shader_data->valid) {
 					material = nullptr;
 				}

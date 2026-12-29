@@ -58,6 +58,7 @@ protected:
 	bool covered_by_loading_screen = false;
 	SafeNumeric<uint64_t> left_out_frame;
 	SafeFlag probe_has_holes;
+	SafeFlag shadow_has_holes;
 
 public:
 	enum {
@@ -80,6 +81,7 @@ public:
 	/* PIPELINES */
 
 	virtual void mesh_generate_pipelines(RID p_mesh, bool p_background_compilation) = 0;
+	virtual void mesh_request_pipelines(RID p_mesh, RID p_material) {}
 	virtual uint32_t get_pipeline_compilations(RSE::PipelineSource p_source) = 0;
 
 	/* SDFGI UPDATE */
@@ -394,9 +396,16 @@ public:
 	bool is_covered_by_loading_screen() const { return covered_by_loading_screen; }
 	void set_left_out(uint64_t p_frame) { left_out_frame.set(p_frame); }
 	bool leaves_out_surfaces(uint64_t p_frame) const { return left_out_frame.get() > 0 && p_frame <= left_out_frame.get() + 2; }
+	void set_probe_has_holes() { probe_has_holes.set(); }
 	bool take_probe_has_holes() {
 		const bool holes = probe_has_holes.is_set();
 		probe_has_holes.clear();
+		return holes;
+	}
+	// A shadow map was drawn without some of its casters because their pipelines are not built yet.
+	bool take_shadow_has_holes() {
+		const bool holes = shadow_has_holes.is_set();
+		shadow_has_holes.clear();
 		return holes;
 	}
 	virtual void set_time(double p_time, double p_step) = 0;

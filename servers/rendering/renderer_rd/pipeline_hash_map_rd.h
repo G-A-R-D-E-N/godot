@@ -38,6 +38,7 @@
 #include "core/templates/local_vector.h"
 #include "core/templates/rid.h"
 #include "core/templates/vector.h"
+#include "servers/rendering/pipeline_build_tracker.h"
 #include "servers/rendering/rendering_device.h"
 #include "servers/rendering/rendering_server_enums.h"
 
@@ -142,6 +143,7 @@ private:
 	}
 
 	void _compile_queued_pipeline(BackgroundCompilation p_compilation) {
+		PipelineBuildTracker::QueuedScope queued_scope;
 		if (RD::is_background_pipeline_compilation_abandoned()) {
 			MutexLock local_lock(local_mutex);
 			compilation_set.erase(p_compilation.key_hash);
@@ -210,6 +212,7 @@ public:
 #endif
 
 		// Queue a background compilation task.
+		PipelineBuildTracker::build_queued();
 		WorkerThreadPool::TaskID task_id;
 		if (WorkerThreadPool::get_singleton()->limits_shader_threads()) {
 			task_id = WorkerThreadPool::get_singleton()->add_shader_task(this, &PipelineHashMapRD::_compile_queued_pipeline, BackgroundCompilation{ p_key, p_key_hash }, p_high_priority, hash_murmur3_one_64(uint64_t(this), _hash_code_only(p_key, p_key_hash, 0)), "PipelineCompilation");
@@ -221,6 +224,15 @@ public:
 			}
 		}
 		compilation_tasks.insert(p_key_hash, task_id);
+	}
+
+	// Never waits and never starts a build.
+	RID get_pipeline_if_ready(uint32_t p_key_hash) {
+		const RID *made = hash_map.getptr(p_key_hash);
+		if (made == nullptr && _add_new_pipelines_to_map()) {
+			made = hash_map.getptr(p_key_hash);
+		}
+		return made != nullptr ? *made : RID();
 	}
 
 	bool was_requested(uint32_t p_key_hash) {
@@ -270,9 +282,7 @@ public:
 		}
 
 		if (task_id_to_wait != WorkerThreadPool::INVALID_TASK_ID) {
-			if (WorkerThreadPool::get_singleton()->limits_shader_threads()) {
-				WorkerThreadPool::get_singleton()->move_task_to_front(task_id_to_wait);
-			}
+			WorkerThreadPool::get_singleton()->move_task_to_front(task_id_to_wait);
 			Error wait_err = WorkerThreadPool::get_singleton()->wait_for_task_completion(task_id_to_wait);
 			if (wait_err == ERR_BUSY) {
 				MutexLock local_lock(local_mutex);

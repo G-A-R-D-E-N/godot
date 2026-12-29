@@ -57,6 +57,7 @@ private:
 
 	static int _get_fog_shader_group();
 	static int _get_fog_variant();
+	bool _is_fog_process_ready();
 	static int _get_fog_process_variant(int p_idx);
 
 	/* FOG VOLUMES */
@@ -240,6 +241,7 @@ private:
 		bool uses_time = false;
 
 		virtual void set_code(const String &p_Code);
+		virtual void finish_code() override;
 		virtual bool is_animated() const;
 		virtual bool casts_shadows() const;
 		virtual RenderingServerTypes::ShaderNativeSourceCode get_native_source_code() const;

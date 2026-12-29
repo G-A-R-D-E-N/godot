@@ -1064,6 +1064,14 @@
 				Sets the shape of the occluder polygon.
 			</description>
 		</method>
+		<method name="canvas_request_pipelines">
+			<return type="void" />
+			<param index="0" name="viewport" type="RID" />
+			<param index="1" name="material" type="RID" default="RID()" />
+			<description>
+				Starts compiling the pipelines that 2D drawing with [param material] needs in [param viewport], without waiting for them. This covers rectangles, nine patches, lines, distance field and LCD text, and the vertex formats of the polygons that exist at the time of the call. If [param material] is empty, the pipelines of items without a material are compiled. Use [method pipelines_count_building] to see when they are done.
+			</description>
+		</method>
 		<method name="canvas_set_disable_scale">
 			<return type="void" />
 			<param index="0" name="disable" type="bool" />
@@ -2777,6 +2785,14 @@
 				Returns a mesh's number of surfaces.
 			</description>
 		</method>
+		<method name="mesh_request_pipelines">
+			<return type="void" />
+			<param index="0" name="mesh" type="RID" />
+			<param index="1" name="material" type="RID" default="RID()" />
+			<description>
+				Starts compiling the shaders and pipelines that drawing [param mesh] needs, without waiting for them. If [param material] is not empty, it is used for every surface in place of the materials of the mesh, as a material override would be. Extra passes of the materials are included. Use [method pipelines_count_building] to see when they are done.
+			</description>
+		</method>
 		<method name="mesh_set_blend_shape_mode">
 			<return type="void" />
 			<param index="0" name="mesh" type="RID" />
@@ -3672,6 +3688,25 @@
 			<param index="1" name="enable" type="bool" />
 			<description>
 				If [code]true[/code], particles use local coordinates. If [code]false[/code] they use global coordinates. Equivalent to [member GPUParticles3D.local_coords].
+			</description>
+		</method>
+		<method name="pipelines_count_building" qualifiers="const">
+			<return type="int" />
+			<description>
+				Returns how many shader and pipeline builds are queued or running. The value is the current one and this does not wait for the rendering thread, so call [method force_sync] first if requests were just made.
+			</description>
+		</method>
+		<method name="pipelines_get_late_builds" qualifiers="const">
+			<return type="PackedStringArray" />
+			<description>
+				Returns one line for each shader or pipeline build that ran after the last call to [method pipelines_set_builds_closed] with [code]true[/code]. Each line names the material shader or the pass that needed it. An empty list means that a loading screen requested everything.
+			</description>
+		</method>
+		<method name="pipelines_set_builds_closed">
+			<return type="void" />
+			<param index="0" name="closed" type="bool" />
+			<description>
+				Set to [code]true[/code] when a loading screen ends. While builds are closed, drawing never waits for a shader or a pipeline: a surface, sky, particle system or canvas item whose build is missing is left out until its build has finished in the background, and the build is listed in [method pipelines_get_late_builds]. No faster variants are compiled for single settings of a material either. Closing also saves the pipeline cache. Set to [code]false[/code] before the next loading screen.
 			</description>
 		</method>
 		<method name="positional_soft_shadow_filter_set_quality">

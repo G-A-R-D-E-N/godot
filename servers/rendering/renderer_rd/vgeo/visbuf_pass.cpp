@@ -176,9 +176,20 @@ bool VisbufPass::_probe_int64_image_atomics() const {
 }
 
 VisbufPass::VisbufPass() {
+	pending_batches.reserve(4096);
 	if (is_placement_tree_enabled() && RD::get_singleton()) {
 		placement_tree = memnew(VisbufPlacementTree);
 	}
+}
+
+void VisbufPass::prepare_programs() {
+	if (!is_visbuf_hybrid_enabled() || !RD::get_singleton()) {
+		return;
+	}
+	if (!singleton) {
+		singleton = memnew(VisbufPass);
+	}
+	singleton->initialize();
 }
 
 VisbufPass::~VisbufPass() {
@@ -204,6 +215,9 @@ void VisbufPass::_init_compute_shaders() {
 
 	bin_shader.initialize({ "\n#define STEP_PREPARE\n", "\n#define STEP_COUNT\n", "\n#define STEP_OFFSETS\n", "\n#define STEP_SORT\n" }, get_geometry_defines());
 	bin_version = bin_shader.version_create();
+	for (int step = 0; step < BIN_STEP_MAX; step++) {
+		bin_pipelines[step] = rd->compute_pipeline_create(bin_shader.version_get_shader(bin_version, step));
+	}
 
 	draw_lists_shader.initialize({ "\n#define STEP_OFFSETS\n", "\n" });
 	draw_lists_version = draw_lists_shader.version_create();
@@ -1076,9 +1090,6 @@ void VisbufPass::_sort_into_bins(const SceneInputs &p_inputs) {
 		sorted_clusters_buffer = rd->storage_buffer_create(MAX_LIVE_CLUSTERS * sizeof(SortedClusterGpu));
 		bin_draws_buffer = rd->storage_buffer_create(MAX_BINS * BIN_SIZE_CLASSES * sizeof(BinDrawGpu), {}, RD::STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT);
 		bin_dispatch_buffer = rd->storage_buffer_create(4u * sizeof(uint32_t), {}, RD::STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT);
-		for (int step = 0; step < BIN_STEP_MAX; step++) {
-			bin_pipelines[step] = rd->compute_pipeline_create(bin_shader.version_get_shader(bin_version, step));
-		}
 	}
 	rd->buffer_update(bin_draws_buffer, 0, pending_bin_draws.size() * sizeof(BinDrawGpu), pending_bin_draws.ptr());
 

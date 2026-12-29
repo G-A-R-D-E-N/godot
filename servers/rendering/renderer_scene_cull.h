@@ -45,6 +45,7 @@
 #include "servers/rendering/instance_uniforms.h"
 #include "servers/rendering/renderer_scene_cull_frustum.h"
 #include "servers/rendering/renderer_scene_cull_kept.h"
+#include "servers/rendering/renderer_scene_cull_shadows.h"
 #include "servers/rendering/renderer_scene_occlusion_cull.h"
 #include "servers/rendering/renderer_scene_render.h"
 #include "servers/rendering/rendering_method.h"
@@ -824,6 +825,7 @@ public:
 		RID instance;
 		uint64_t last_version;
 		List<Instance *>::Element *D; // directional light in scenario
+		DirectionalShadowGrid::Pivot shadow_grid;
 
 		bool uses_projector = false;
 		bool uses_softshadow = false;
@@ -1230,7 +1232,8 @@ public:
 
 	RendererSceneRender::RenderShadowData render_shadow_data[MAX_UPDATE_SHADOWS];
 	uint32_t max_shadows_used = 0;
-	HashMap<RID, uint32_t> positional_shadow_cursors;
+	HashMap<RID, PositionalShadowQueue> positional_shadow_queues;
+	PositionalShadowQueue unpaced_positional_shadows;
 
 	RendererSceneRender::RenderSDFGIData render_sdfgi_data[SDFGI_MAX_CASCADES * SDFGI_MAX_REGIONS_PER_CASCADE];
 	RendererSceneRender::RenderSDFGIUpdateData sdfgi_update_data;
@@ -1292,6 +1295,8 @@ public:
 	virtual int count_instances_waiting_for_pipelines(const AABB &p_box) const;
 	virtual int count_reflection_probes_in_work() const override { return int(reflection_probes_in_work.get()); }
 	virtual void set_new_instances_budget(int p_usec);
+	virtual void mesh_request_pipelines(RID p_mesh, RID p_material) override;
+	virtual void pipelines_set_builds_closed(bool p_closed) override;
 
 	virtual void instance_set_custom_aabb(RID p_instance, AABB p_aabb);
 
@@ -1433,6 +1438,7 @@ public:
 
 	bool _render_reflection_probe_step(Instance *p_instance, int p_step);
 
+	void _redraw_shadows_with_holes(Scenario *p_scenario);
 	void _render_scene(const RendererSceneRender::CameraData *p_camera_data, const Ref<RenderSceneBuffers> &p_render_buffers, RID p_environment, RID p_force_camera_attributes, RID p_compositor, uint32_t p_visible_layers, RID p_scenario, RID p_viewport, RID p_shadow_atlas, RID p_reflection_probe, int p_reflection_probe_pass, float p_screen_mesh_lod_threshold, float p_window_output_max_value, bool p_using_shadows = true, RenderingServerTypes::RenderInfo *r_render_info = nullptr);
 	void render_empty_scene(const Ref<RenderSceneBuffers> &p_render_buffers, RID p_scenario, RID p_shadow_atlas, float p_window_output_max_value);
 

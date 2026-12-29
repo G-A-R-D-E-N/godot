@@ -277,6 +277,8 @@ private:
 	void _particles_ensure_unused_emission_buffer(Particles *particles);
 	void _particles_ensure_unused_trail_buffer(Particles *particles);
 	void _particles_free_data(Particles *particles);
+	// True if the programs that simulate the system exist, or the draw may wait for them.
+	bool _are_programs_ready(const Particles *p_particles, bool p_sorts);
 	void _particles_update_buffers(Particles *particles);
 
 	struct ParticlesShader {
@@ -373,6 +375,7 @@ private:
 		uint32_t userdata_count = 0;
 
 		virtual void set_code(const String &p_Code);
+		virtual void finish_code() override;
 		virtual bool is_animated() const;
 		virtual bool casts_shadows() const;
 		virtual RenderingServerTypes::ShaderNativeSourceCode get_native_source_code() const;

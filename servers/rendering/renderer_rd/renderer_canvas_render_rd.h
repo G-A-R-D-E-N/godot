@@ -174,6 +174,9 @@ class RendererCanvasRenderRD : public RendererCanvasRender {
 		virtual Pair<ShaderRD *, RID> get_native_shader_and_version() const;
 		RID get_shader(ShaderVariant p_shader_variant, bool p_ubershader) const;
 		uint64_t get_vertex_input_mask(ShaderVariant p_shader_variant, bool p_ubershader);
+		bool is_vertex_input_mask_known(ShaderVariant p_shader_variant, bool p_ubershader) const {
+			return vertex_input_masks[p_shader_variant + (p_ubershader ? SHADER_VARIANT_MAX : 0)].load(std::memory_order_relaxed) != 0;
+		}
 		bool is_valid() const;
 
 		CanvasShaderData();
@@ -718,6 +721,7 @@ public:
 	uint32_t get_pipeline_compilations(RSE::PipelineSource p_source) override;
 
 	void set_time(double p_time);
+	void request_pipelines(RID p_render_target, RID p_material) override;
 	void update() override;
 	bool free(RID p_rid) override;
 	RendererCanvasRenderRD();

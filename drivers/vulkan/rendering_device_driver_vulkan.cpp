@@ -34,6 +34,7 @@
 #include "core/config/project_settings.h"
 #include "core/os/os.h"
 #include "core/templates/fixed_vector.h"
+#include "core/version.h"
 #include "drivers/vulkan/vulkan_hooks.h"
 
 #include <thirdparty/misc/smolv.h>
@@ -1791,6 +1792,7 @@ Error RenderingDeviceDriverVulkan::_initialize_pipeline_cache() {
 	header.device_id = physical_device_properties.deviceID;
 	header.vendor_id = physical_device_properties.vendorID;
 	header.driver_version = physical_device_properties.driverVersion;
+	header.engine_build = String(GODOT_VERSION_HASH).hash();
 	memcpy(header.uuid, physical_device_properties.pipelineCacheUUID, VK_UUID_SIZE);
 	header.driver_abi = sizeof(void *);
 
@@ -6046,6 +6048,7 @@ VkPipelineCache RenderingDeviceDriverVulkan::_pipeline_cache_from_data(const Vec
 						loaded_header->vendor_id != current_header.vendor_id ||
 						loaded_header->device_id != current_header.device_id ||
 						loaded_header->driver_version != current_header.driver_version ||
+						loaded_header->engine_build != current_header.engine_build ||
 						memcmp(loaded_header->uuid, current_header.uuid, VK_UUID_SIZE) != 0 ||
 						loaded_header->driver_abi != current_header.driver_abi) {
 					print_verbose("Invalid Vulkan pipelines cache header. This may be due to an engine change, GPU change or graphics driver version change. Existing shader pipeline cache will be ignored, which may result in stuttering during gameplay.");

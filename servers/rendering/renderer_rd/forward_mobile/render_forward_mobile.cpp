@@ -377,15 +377,15 @@ void RenderForwardMobile::setup_render_buffer_data(Ref<RenderSceneBuffersRD> p_r
 	p_render_buffers->set_custom_data(RB_SCOPE_MOBILE, data);
 }
 
-void RenderForwardMobile::mesh_generate_pipelines(RID p_mesh, bool p_background_compilation) {
+void RenderForwardMobile::_compile_mesh_pipelines(RID p_mesh, RID p_material, Vector<ShaderPipelinePair> &r_pipeline_pairs) {
 	RendererRD::MaterialStorage *material_storage = RendererRD::MaterialStorage::get_singleton();
 	RendererRD::MeshStorage *mesh_storage = RendererRD::MeshStorage::get_singleton();
 	RID shadow_mesh = mesh_storage->mesh_get_shadow_mesh(p_mesh);
 	uint32_t surface_count = 0;
 	const RID *materials = mesh_storage->mesh_get_surface_count_and_materials(p_mesh, surface_count);
-	Vector<ShaderPipelinePair> pipeline_pairs;
 	for (uint32_t i = 0; i < surface_count; i++) {
-		if (materials[i].is_null()) {
+		const RID material_rid = p_material.is_valid() ? p_material : materials[i];
+		if (material_rid.is_null()) {
 			continue;
 		}
 
@@ -394,7 +394,7 @@ void RenderForwardMobile::mesh_generate_pipelines(RID p_mesh, bool p_background_
 			continue;
 		}
 		void *mesh_surface_shadow = mesh_surface;
-		SceneShaderForwardMobile::MaterialData *material = static_cast<SceneShaderForwardMobile::MaterialData *>(material_storage->material_get_data(materials[i], RendererRD::MaterialStorage::SHADER_TYPE_3D));
+		SceneShaderForwardMobile::MaterialData *material = static_cast<SceneShaderForwardMobile::MaterialData *>(material_storage->material_get_data(material_rid, RendererRD::MaterialStorage::SHADER_TYPE_3D));
 		if (material == nullptr || !material->shader_data->is_valid()) {
 			continue;
 		}
@@ -428,8 +428,18 @@ void RenderForwardMobile::mesh_generate_pipelines(RID p_mesh, bool p_background_
 		surface.uses_transparent = material->shader_data->uses_alpha_pass();
 		surface.uses_depth = surface.uses_opaque || (surface.uses_transparent && material->shader_data->uses_depth_in_alpha_pass());
 		surface.can_use_lightmap = mesh_storage->mesh_surface_get_format(mesh_surface) & RSE::ARRAY_FORMAT_TEX_UV2;
-		_mesh_compile_pipelines_for_surface(surface, global_pipeline_data_required, RSE::PIPELINE_SOURCE_MESH, &pipeline_pairs);
+		_mesh_compile_pipelines_for_surface(surface, global_pipeline_data_required, RSE::PIPELINE_SOURCE_MESH, &r_pipeline_pairs);
 	}
+}
+
+void RenderForwardMobile::mesh_request_pipelines(RID p_mesh, RID p_material) {
+	Vector<ShaderPipelinePair> pipeline_pairs;
+	_compile_mesh_pipelines(p_mesh, p_material, pipeline_pairs);
+}
+
+void RenderForwardMobile::mesh_generate_pipelines(RID p_mesh, bool p_background_compilation) {
+	Vector<ShaderPipelinePair> pipeline_pairs;
+	_compile_mesh_pipelines(p_mesh, RID(), pipeline_pairs);
 
 	// Try to wait for all the pipelines that were compiled. This will force the loader to wait on all ubershader pipelines to be ready.
 	if (!p_background_compilation && !pipeline_pairs.is_empty()) {
@@ -2706,6 +2716,11 @@ void RenderForwardMobile::_render_list_template(RenderingDevice::DrawListID p_dr
 		RID vertex_array_rd;
 		RID index_array_rd;
 		uint32_t ubershader_iterations = (disable_ubershaders ? 1 : 2);
+		const bool builds_closed = PipelineBuildTracker::is_closed();
+		if (unlikely(builds_closed && !shader->programs_ready())) {
+			RenderingServerDefault::redraw_request();
+			continue;
+		}
 		bool pipeline_valid = false;
 		while (pipeline_key.ubershader < ubershader_iterations) {
 			// Skeleton and blend shape.
@@ -2730,12 +2745,20 @@ void RenderForwardMobile::_render_list_template(RenderingDevice::DrawListID p_dr
 
 			if (shader != prev_shader || pipeline_hash != prev_pipeline_hash) {
 				RSE::PipelineSource pipeline_source = pipeline_key.ubershader ? RSE::PIPELINE_SOURCE_DRAW : RSE::PIPELINE_SOURCE_SPECIALIZATION;
-				pipeline_rd = shader->pipeline_hash_map.get_pipeline(pipeline_key, pipeline_hash, pipeline_key.ubershader == (ubershader_iterations - 1), pipeline_source);
+				const bool last_choice = pipeline_key.ubershader == (ubershader_iterations - 1);
+				if (builds_closed && !last_choice) {
+					pipeline_rd = shader->pipeline_hash_map.get_pipeline_if_ready(pipeline_hash);
+				} else {
+					pipeline_rd = shader->pipeline_hash_map.get_pipeline(pipeline_key, pipeline_hash, last_choice && !builds_closed, pipeline_source, builds_closed);
+				}
 
 				if (pipeline_rd.is_valid()) {
 					pipeline_valid = true;
 					prev_shader = shader;
 					prev_pipeline_hash = pipeline_hash;
+					break;
+				} else if (builds_closed && last_choice) {
+					RenderingServerDefault::redraw_request();
 					break;
 				} else {
 					if (pipeline_key.ubershader == 1) {

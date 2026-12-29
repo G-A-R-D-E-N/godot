@@ -34,6 +34,7 @@
 #include "core/os/thread.h"
 #include "core/templates/command_queue_mt.h"
 #include "core/templates/hash_map.h"
+#include "servers/rendering/pipeline_build_tracker.h"
 #include "servers/rendering/renderer_canvas_cull.h"
 #include "servers/rendering/renderer_compositor.h"
 #include "servers/rendering/renderer_viewport.h"
@@ -1058,6 +1059,15 @@ public:
 	}
 	FUNC1(set_new_instances_budget, int)
 
+	FUNC2(mesh_request_pipelines, RID, RID)
+	virtual int pipelines_count_building() const override {
+		return int(PipelineBuildTracker::count_building());
+	}
+	FUNC1(pipelines_set_builds_closed, bool)
+	virtual PackedStringArray pipelines_get_late_builds() const override {
+		return PipelineBuildTracker::get_late_builds();
+	}
+
 	FUNC2(instance_set_custom_aabb, RID, AABB)
 
 	FUNC2(instance_attach_skeleton, RID, RID)
@@ -1184,6 +1194,7 @@ public:
 	FUNC6(canvas_item_set_canvas_group_mode, RID, RSE::CanvasGroupMode, float, bool, float, bool)
 
 	FUNC1(canvas_item_set_debug_redraw, bool)
+	FUNC2(canvas_request_pipelines, RID, RID)
 	FUNC0RC(bool, canvas_item_get_debug_redraw)
 
 	FUNC2(canvas_item_set_interpolated, RID, bool)

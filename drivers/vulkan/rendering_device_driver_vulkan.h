@@ -649,6 +649,7 @@ private:
 		uint32_t vendor_id = 0;
 		uint32_t device_id = 0;
 		uint32_t driver_version = 0;
+		uint32_t engine_build = 0;
 		uint8_t uuid[VK_UUID_SIZE] = {};
 		uint8_t driver_abi = 0;
 

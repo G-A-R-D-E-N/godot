@@ -74,6 +74,14 @@ public:
 		HashMap<StringName, ShaderLanguage::ShaderNode::Uniform> uniforms;
 		HashMap<StringName, HashMap<int, RID>> default_texture_params;
 
+		// The code was set while builds were closed, so finish_code() runs once the programs are built.
+		bool programs_pending = false;
+		bool programs_known_ready = false;
+
+		virtual void finish_code() {}
+		bool programs_ready();
+		void finish_or_defer_code();
+
 		virtual void set_path_hint(const String &p_hint);
 		virtual void set_default_texture_parameter(const StringName &p_name, RID p_texture, int p_index);
 		virtual Variant get_default_parameter(const StringName &p_parameter) const;
@@ -343,6 +351,9 @@ private:
 
 	SelfList<Material>::List material_update_list;
 	Mutex material_update_list_mutex;
+	Mutex pending_shaders_mutex;
+	LocalVector<RID> pending_shaders;
+	void _finish_pending_shaders();
 	std::atomic<bool> visbuf_notes_changes = { false };
 	SpinLock visbuf_changes_lock;
 	HashSet<RID> visbuf_changed_materials;

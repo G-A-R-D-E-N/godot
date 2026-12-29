@@ -3242,6 +3242,17 @@ void fragment_shader(in SceneData scene_data) {
 #define BIAS_FUNC(m_var, m_idx) \
 	m_var.xyz += light_dir * directional_lights.data[i].shadow_bias[m_idx] + base_normal_bias * directional_lights.data[i].shadow_normal_bias[m_idx];
 
+					vec2 light_atlas_size = vec2(1.0);
+					if (scene_data.directional_light_count > 1u) {
+						uint shadow_dir_count = 0u;
+						for (uint j = 0u; j < 8u && j < scene_data.directional_light_count; j++) {
+							if (directional_lights.data[j].shadow_opacity > 0.001) {
+								shadow_dir_count++;
+							}
+						}
+						light_atlas_size = vec2(shadow_dir_count <= 1u ? 1.0 : (shadow_dir_count <= 4u ? 0.5 : 0.25), shadow_dir_count <= 2u ? 1.0 : 0.5);
+					}
+
 					//version with soft shadows, more expensive
 					if (sc_use_directional_soft_shadows() && directional_lights.data[i].softshadow_angle > 0) {
 						if (bool(scene_data.flags & SCENE_DATA_FLAGS_USE_THIN_CASTER_PCSS)) {
@@ -3285,7 +3296,8 @@ void fragment_shader(in SceneData scene_data) {
 								vec4 pssm_coord = shadow_matrix * v;
 								pssm_coord /= pssm_coord.w;
 								vec2 depth_gradient = directional_shadow_depth_gradient(shadow_matrix, geo_normal, light_dir);
-								float s = sample_directional_thin_caster_shadow(directional_shadow_atlas, pssm_coord.xyz, depth_gradient, uv_per_meter, z_range, penumbra_scale, scene_data.directional_shadow_pixel_size, scene_data.taa_frame_count);
+								vec4 uv_bounds = directional_shadow_pcf_bounds(pssm_coord.xy, split_ends, c, light_atlas_size, scene_data.directional_shadow_pixel_size);
+								float s = sample_directional_thin_caster_shadow(directional_shadow_atlas, pssm_coord.xyz, uv_bounds, depth_gradient, uv_per_meter, z_range, penumbra_scale, scene_data.directional_shadow_pixel_size, scene_data.taa_frame_count);
 								shadow = pass == 0u ? s : mix(shadow, s, pssm_blend);
 							}
 						} else {
@@ -3293,7 +3305,7 @@ void fragment_shader(in SceneData scene_data) {
 							uint last_cascade = split_ends.w > 0.0 ? 3u : (split_ends.y > 0.0 ? 1u : 0u);
 							uint cascade = min(depth_z < split_ends.x ? 0u : (depth_z < split_ends.y ? 1u : (depth_z < split_ends.z ? 2u : 3u)), last_cascade);
 							float split_end = cascade == 0u ? split_ends.x : (cascade == 1u ? split_ends.y : (cascade == 2u ? split_ends.z : split_ends.w));
-							float pssm_blend = directional_lights.data[i].blend_splits && cascade < last_cascade ? smoothstep(split_end * 0.9, split_end, depth_z) : 0.0;
+							float pssm_blend = directional_lights.data[i].blend_splits && cascade < last_cascade ? smoothstep(split_end * directional_lights.data[i].split_blend_start, split_end, depth_z) : 0.0;
 
 							for (uint pass = 0u; pass < 2u && depth_z < split_end; pass++) {
 								if (pass == 1u && pssm_blend <= 0.0) {
@@ -3330,23 +3342,14 @@ void fragment_shader(in SceneData scene_data) {
 								float range_pos = dot(directional_lights.data[i].direction, v.xyz);
 								float test_radius = (range_pos - range_begin) * directional_lights.data[i].softshadow_angle;
 								vec2 tex_scale = uv_scale * test_radius;
-								float s = sample_directional_soft_shadow(directional_shadow_atlas, pssm_coord.xyz, tex_scale * directional_lights.data[i].soft_shadow_scale, scene_data.taa_frame_count);
+								vec4 uv_bounds = directional_shadow_pcf_bounds(pssm_coord.xy, split_ends, c, light_atlas_size, scene_data.directional_shadow_pixel_size);
+								float s = sample_directional_soft_shadow(directional_shadow_atlas, pssm_coord.xyz, uv_bounds, tex_scale * directional_lights.data[i].soft_shadow_scale, scene_data.taa_frame_count);
 								shadow = pass == 0u ? s : mix(shadow, s, pssm_blend);
 							}
 						}
 
 					} else { //no soft shadows
 
-						vec2 pcf_atlas_size = vec2(1.0);
-						if (scene_data.directional_light_count > 1u) {
-							uint shadow_dir_count = 0u;
-							for (uint j = 0u; j < 8u && j < scene_data.directional_light_count; j++) {
-								if (directional_lights.data[j].shadow_opacity > 0.001) {
-									shadow_dir_count++;
-								}
-							}
-							pcf_atlas_size = vec2(shadow_dir_count <= 1u ? 1.0 : (shadow_dir_count <= 4u ? 0.5 : 0.25), shadow_dir_count <= 2u ? 1.0 : 0.5);
-						}
 						vec4 split_ends = directional_lights.data[i].shadow_split_offsets;
 
 						vec4 pssm_coord;
@@ -3385,8 +3388,8 @@ void fragment_shader(in SceneData scene_data) {
 
 						pssm_coord /= pssm_coord.w;
 
-						vec4 uv_bounds = directional_shadow_pcf_bounds(pssm_coord.xy, split_ends, cascade, pcf_atlas_size, scene_data.directional_shadow_pixel_size);
-						shadow = sample_directional_pcf_shadow(directional_shadow_atlas, scene_data.directional_shadow_pixel_size * directional_lights.data[i].soft_shadow_scale * blur_factor, pssm_coord, uv_bounds, scene_data.taa_frame_count);
+						vec4 uv_bounds = directional_shadow_pcf_bounds(pssm_coord.xy, split_ends, cascade, light_atlas_size, scene_data.directional_shadow_pixel_size);
+						shadow = sample_directional_pcf_shadow(directional_shadow_atlas, scene_data.directional_shadow_pixel_size * directional_shadow_blur(directional_lights.data[i].soft_shadow_scale, blur_factor), pssm_coord, uv_bounds, scene_data.taa_frame_count);
 
 						if (directional_lights.data[i].blend_splits) {
 							float pssm_blend = 0.0;
@@ -3419,7 +3422,7 @@ void fragment_shader(in SceneData scene_data) {
 
 								pssm_coord /= pssm_coord.w;
 
-								vec4 uv_bounds2 = directional_shadow_pcf_bounds(pssm_coord.xy, split_ends, cascade2, pcf_atlas_size, scene_data.directional_shadow_pixel_size);
+								vec4 uv_bounds2 = directional_shadow_pcf_bounds(pssm_coord.xy, split_ends, cascade2, light_atlas_size, scene_data.directional_shadow_pixel_size);
 								float shadow2 = sample_directional_pcf_shadow(directional_shadow_atlas, scene_data.directional_shadow_pixel_size * directional_lights.data[i].soft_shadow_scale, pssm_coord, uv_bounds2, scene_data.taa_frame_count);
 								shadow = mix(shadow, shadow2, pssm_blend);
 							}
@@ -4159,7 +4162,7 @@ void fragment_shader(in SceneData scene_data) {
 	diffuse_buffer = vec4(diffuse_emission + diffuse_light + ambient_light, sss_strength);
 	specular_buffer = vec4(direct_specular_light + indirect_specular_light + specular_emission, clamp(temporal_reactive, 0.0, 1.0) * (1.0 - scene_data.pass_alpha_multiplier));
 #ifdef SSS_RADIUS_OUTPUT
-	sss_radius_buffer = vec4(max(sss_radius, vec3(0.0)), 0.0);
+	sss_radius_buffer = vec4(max(sss_radius, vec3(0.0)), max(dot(albedo, vec3(0.2126, 0.7152, 0.0722)), 0.0));
 #endif
 #endif
 

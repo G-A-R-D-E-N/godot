@@ -1182,7 +1182,7 @@ Ref<Resource> ResourceLoader::load_threaded_get(const String &p_path, Error *r_e
 			bool wait_reported = false;
 			bool only_passive = false;
 			while (load_task_ptr->status == THREAD_LOAD_IN_PROGRESS && !_wait_would_lead_back(*load_task_ptr, thread_index, only_passive)) {
-				if (loads_on_stack > 0 && !load_task_ptr->started_load) {
+				if (!load_task_ptr->started_load && (loads_on_stack > 0 || load_task_ptr->task_id != 0)) {
 					break;
 				}
 				String report;

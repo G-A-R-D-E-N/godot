@@ -31,6 +31,7 @@
 #pragma once
 
 #include "core/config/project_settings.h"
+#include "servers/rendering/pipeline_build_tracker.h"
 #include "servers/rendering/rendering_device.h"
 
 // Helper class for automatically deferring compilation of a pipeline to a background task.
@@ -66,13 +67,19 @@ protected:
 		}
 	}
 
+	void _create_queued(const CreationParameters &c) {
+		PipelineBuildTracker::QueuedScope queued_scope;
+		_create(c);
+	}
+
 	void _start(const CreationParameters &c) {
 		free();
 		if (GLOBAL_GET_CACHED(bool, "rendering/rendering_device/make_effect_programs_on_first_use")) {
 			waiting = memnew(CreationParameters(c));
 			return;
 		}
-		task = WorkerThreadPool::get_singleton()->add_shader_task(this, &PipelineDeferredRD::_create, c, true, 0, "PipelineCompilation");
+		PipelineBuildTracker::build_queued();
+		task = WorkerThreadPool::get_singleton()->add_shader_task(this, &PipelineDeferredRD::_create_queued, c, true, 0, "PipelineCompilation");
 	}
 
 	void _make_waiting() {
@@ -86,9 +93,7 @@ protected:
 
 	void _wait() {
 		if (task != WorkerThreadPool::INVALID_TASK_ID) {
-			if (WorkerThreadPool::get_singleton()->limits_shader_threads()) {
-				WorkerThreadPool::get_singleton()->move_task_to_front(task);
-			}
+			WorkerThreadPool::get_singleton()->move_task_to_front(task);
 			WorkerThreadPool::get_singleton()->wait_for_task_completion(task);
 			task = WorkerThreadPool::INVALID_TASK_ID;
 		}
@@ -138,6 +143,26 @@ public:
 	bool has_unfinished_task() const {
 		WorkerThreadPool *pool = WorkerThreadPool::get_singleton();
 		return task != WorkerThreadPool::INVALID_TASK_ID && pool != nullptr && !pool->is_task_completed(task);
+	}
+
+	// Starts the build of a pipeline that waits for its first use.
+	void request() {
+		if (waiting != nullptr) {
+			const CreationParameters c = *waiting;
+			memdelete(waiting);
+			waiting = nullptr;
+			PipelineBuildTracker::build_queued();
+			task = WorkerThreadPool::get_singleton()->add_shader_task(this, &PipelineDeferredRD::_create_queued, c, true, 0, "PipelineCompilation");
+		}
+	}
+
+	// True if get_rid() returns at once. While builds are closed, a caller skips its draw instead of waiting.
+	bool is_ready_to_draw() {
+		if (!PipelineBuildTracker::is_closed()) {
+			return true;
+		}
+		request();
+		return !has_unfinished_task();
 	}
 
 	RID get_rid() {

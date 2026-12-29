@@ -167,6 +167,7 @@ private:
 
 	// Vector will have the size of SHADER_STAGE_MAX and unused stages will have empty strings.
 	void _compile_variant(uint32_t p_variant, CompileData p_data);
+	void _compile_queued_variant(uint32_t p_variant, CompileData p_data);
 
 	void _initialize_version(Version *p_version);
 	void _clear_version(Version *p_version);
@@ -347,6 +348,8 @@ public:
 	Vector<int> get_lazy_precompile_variants(bool p_only_requested);
 	bool version_is_variant_precompiling(RID p_version, int p_variant);
 	bool version_poll_or_start_variant(RID p_version, int p_variant);
+	// True if version_get_shader() returns at once for the variant. Starts its build otherwise.
+	bool version_poll_variant(RID p_version, int p_variant);
 	bool version_has_unfinished_compilation(RID p_version) const;
 	static uint64_t get_lazy_variants_finished() { return lazy_variants_finished.load(std::memory_order_acquire); }
 

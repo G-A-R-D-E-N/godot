@@ -146,7 +146,12 @@ vec3 sss_sanitize_rgb(vec3 p_v) {
 	return mix(clamp(p_v, vec3(0.0), vec3(65000.0)), vec3(0.0), bad);
 }
 
-void do_filter_radius(inout vec3 color_accum, inout vec3 divisor, vec2 uv, vec2 px_step, vec3 neg_inv_two_sigma2_log2e, float growth, float log_growth, float log2_growth, int taps, float jitter, vec2 gather_shift) {
+// Scattering spreads light, not the texture, so each tap is moved to the brightness of the surface it lands on.
+float albedo_brightness(vec2 p_uv) {
+	return max(textureLod(source_radius, p_uv, 0.0).a, 0.02);
+}
+
+void do_filter_radius(inout vec3 color_accum, inout vec3 divisor, vec2 uv, vec2 px_step, vec3 neg_inv_two_sigma2_log2e, float growth, float log_growth, float log2_growth, int taps, float jitter, vec2 gather_shift, float brightness) {
 	float x = RADIUS_START_PX * exp2(log2_growth * jitter);
 	for (int i = 0; i < taps; i++, x *= growth) {
 		vec2 at = uv + x * px_step;
@@ -160,6 +165,7 @@ void do_filter_radius(inout vec3 color_accum, inout vec3 divisor, vec2 uv, vec2 
 		if (any(equal(floatBitsToUint(color.rgb) & uvec3(0x7F800000u), uvec3(0x7F800000u)))) {
 			continue;
 		}
+		color.rgb *= clamp(brightness / albedo_brightness(at), 0.0, 8.0);
 		vec3 w = exp2((x * x) * neg_inv_two_sigma2_log2e) * (x * log_growth);
 		color_accum += color.rgb * w;
 		divisor += w;
@@ -258,10 +264,11 @@ void main() {
 				float jitter = interleaved_gradient_noise(noise_pos);
 				vec3 sigma_px = max(radius * px_per_unit, vec3(1e-5));
 				vec3 neg_inv_two_sigma2_log2e = (-0.5 * 1.44269504) / (sigma_px * sigma_px);
+				float brightness = albedo_brightness(uv);
 				vec3 radius_divisor = vec3(1.0);
 				vec3 radius_color = base_color.rgb;
-				do_filter_radius(radius_color, radius_divisor, uv, px_step, neg_inv_two_sigma2_log2e, growth, log_growth, log2_growth, taps, jitter, gather_shift);
-				do_filter_radius(radius_color, radius_divisor, uv, -px_step, neg_inv_two_sigma2_log2e, growth, log_growth, log2_growth, taps, fract(jitter + 0.5), gather_shift);
+				do_filter_radius(radius_color, radius_divisor, uv, px_step, neg_inv_two_sigma2_log2e, growth, log_growth, log2_growth, taps, jitter, gather_shift, brightness);
+				do_filter_radius(radius_color, radius_divisor, uv, -px_step, neg_inv_two_sigma2_log2e, growth, log_growth, log2_growth, taps, fract(jitter + 0.5), gather_shift, brightness);
 				base_color.rgb = sss_sanitize_rgb(mix(base_color.rgb, radius_color / radius_divisor, strength));
 			}
 			write_color(ssC, base_color);

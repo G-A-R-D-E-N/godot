@@ -143,6 +143,7 @@ private:
 		bool uses_light = false;
 
 		virtual void set_code(const String &p_Code);
+		virtual void finish_code() override;
 		virtual bool is_animated() const;
 		virtual bool casts_shadows() const;
 		virtual RenderingServerTypes::ShaderNativeSourceCode get_native_source_code() const;
@@ -455,7 +456,10 @@ public:
 		Vector3 prev_dir0_color;
 		float prev_dir0_energy = 0.0f;
 		uint32_t frame_index = 0;
-	} half_res_temporal;
+	};
+
+	static constexpr uint32_t MAX_HALF_RES_TEMPORAL_STATES = 16;
+	HashMap<const RenderSceneBuffersRD *, HalfResTemporalState> half_res_temporal_states;
 
 	static inline const uint32_t SH_BUFFER_SIZE = 160;
 	static inline const uint32_t SH_SOURCE_MAX_SIZE = 320;

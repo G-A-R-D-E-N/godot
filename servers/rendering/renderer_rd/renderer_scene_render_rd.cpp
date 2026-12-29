@@ -2066,7 +2066,9 @@ void RendererSceneRenderRD::set_debug_draw_mode(RSE::ViewportDebugDraw p_debug_d
 
 void RendererSceneRenderRD::update() {
 #ifdef MODULE_GARDENCORE_ENABLED
-	RendererRD::RayScene::watch_needed();
+	RendererRD::RayScene::release_unused();
+	ddgi.order_pipelines();
+	surfel_gi.order_pipelines();
 #endif
 	sky.publish_completed_cycles();
 	sky.update_dirty_skys();

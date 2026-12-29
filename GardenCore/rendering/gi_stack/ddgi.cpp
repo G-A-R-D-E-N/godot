@@ -297,12 +297,19 @@ void DDGI::init(SkyRD *p_sky) {
 	modes.push_back("\n#define MODE_RESET_COUNTS\n");
 	shader.initialize(modes);
 	shader_version = shader.version_create();
-	for (int i = 0; i < MODE_MAX; i++) {
-		pipelines[i].create_compute_pipeline(shader.version_get_shader(shader_version, i));
-	}
 
 	use_octmap_array = p_sky->sky_use_octmap_array;
 	trace_defines = vformat("\n#define RAY_SCENE_BLAS_STACK_SIZE %d\n#define RAY_SCENE_TLAS_STACK_SIZE %d\n", RayScene::BLAS_MAX_DEPTH, RayScene::TLAS_MAX_DEPTH) + (use_octmap_array ? "\n#define USE_RADIANCE_OCTMAP_ARRAY\n" : "") + RayScene::alpha_shader_defines();
+}
+
+void DDGI::order_pipelines() {
+	if (pipelines_ordered || !shader_version.is_valid() || !is_enabled()) {
+		return;
+	}
+	for (int i = 0; i < MODE_MAX; i++) {
+		pipelines[i].create_compute_pipeline(shader.version_get_shader(shader_version, i));
+	}
+	pipelines_ordered = true;
 }
 
 Vector<ShaderRD::VariantDefine> DDGI::_trace_modes() {
@@ -367,6 +374,7 @@ void DDGI::free() {
 	for (int i = 0; i < MODE_MAX; i++) {
 		pipelines[i].free();
 	}
+	pipelines_ordered = false;
 	if (shader_version.is_valid()) {
 		shader.version_free(shader_version);
 		shader_version = RID();
@@ -404,6 +412,8 @@ void DDGI::update(const Ref<RenderSceneBuffersRD> &p_render_buffers, const Vecto
 		DDGILightTracker::geometry_begin(false);
 		return;
 	}
+
+	order_pipelines();
 
 	const Settings settings = get_project_settings();
 	RayScene *ray_scene = RayScene::get_singleton();

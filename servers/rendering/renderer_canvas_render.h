@@ -544,6 +544,7 @@ public:
 	virtual void occluder_polygon_set_cull_mode(RID p_occluder, RSE::CanvasOccluderPolygonCullMode p_mode) = 0;
 	virtual void set_shadow_texture_size(int p_size) = 0;
 
+	virtual void request_pipelines(RID p_render_target, RID p_material) {}
 	virtual bool free(RID p_rid) = 0;
 	virtual void update() = 0;
 

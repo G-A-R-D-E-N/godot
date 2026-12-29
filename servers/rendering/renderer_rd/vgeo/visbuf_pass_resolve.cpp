@@ -264,6 +264,12 @@ void VisbufPass::resolve_materials(Ref<RenderSceneBuffersRD> p_render_buffers, c
 
 	RID pipeline = material_resolve_pipelines[active];
 	if (GLOBAL_GET_CACHED(bool, "rendering/occlusion/visbuf_resolve_variants")) {
+		const auto find_variant = [&](const ResolveVariantKey &p_key) {
+			if (PipelineBuildTracker::is_closed()) {
+				return material_resolve_variants.get_pipeline_if_ready(p_key.hash());
+			}
+			return material_resolve_variants.get_pipeline(p_key, p_key.hash(), false, RSE::PIPELINE_SOURCE_SPECIALIZATION);
+		};
 		ResolveVariantKey key;
 		key.shader = shader;
 		key.known_switches = RESOLVE_VARIANT_SWITCHES;
@@ -279,10 +285,10 @@ void VisbufPass::resolve_materials(Ref<RenderSceneBuffersRD> p_render_buffers, c
 			full_key.shader_choices = numbers.shader_choices;
 			full_key.effects = numbers.ss_effects_flags & p_own_light.known_effects;
 			full_key.light_facts = numbers.suns | (numbers.has_area_lights << 16) | (numbers.multi_bounce << 17) | (numbers.opens_engine_mirror << 18);
-			variant = material_resolve_variants.get_pipeline(full_key, full_key.hash(), false, RSE::PIPELINE_SOURCE_SPECIALIZATION);
+			variant = find_variant(full_key);
 		}
 		if (variant.is_null()) {
-			variant = material_resolve_variants.get_pipeline(key, key.hash(), false, RSE::PIPELINE_SOURCE_SPECIALIZATION);
+			variant = find_variant(key);
 		}
 		if (variant.is_valid()) {
 			pipeline = variant;
@@ -332,7 +338,6 @@ void VisbufPass::begin_live_frame(const RenderDataRD *p_render_data, bool p_lead
 	}
 	if (!singleton) {
 		singleton = memnew(VisbufPass);
-		singleton->pending_batches.reserve(4096);
 	}
 	singleton->pending_batches.clear();
 	singleton->pending_bin_draws.clear();

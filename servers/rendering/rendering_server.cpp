@@ -3374,6 +3374,12 @@ void RenderingServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("count_reflection_probes_in_work"), &RenderingServer::count_reflection_probes_in_work);
 	ClassDB::bind_method(D_METHOD("set_new_instances_budget", "usec"), &RenderingServer::set_new_instances_budget);
 
+	ClassDB::bind_method(D_METHOD("mesh_request_pipelines", "mesh", "material"), &RenderingServer::mesh_request_pipelines, DEFVAL(RID()));
+	ClassDB::bind_method(D_METHOD("canvas_request_pipelines", "viewport", "material"), &RenderingServer::canvas_request_pipelines, DEFVAL(RID()));
+	ClassDB::bind_method(D_METHOD("pipelines_count_building"), &RenderingServer::pipelines_count_building);
+	ClassDB::bind_method(D_METHOD("pipelines_set_builds_closed", "closed"), &RenderingServer::pipelines_set_builds_closed);
+	ClassDB::bind_method(D_METHOD("pipelines_get_late_builds"), &RenderingServer::pipelines_get_late_builds);
+
 	ClassDB::bind_method(D_METHOD("instance_set_custom_aabb", "instance", "aabb"), &RenderingServer::instance_set_custom_aabb);
 
 	ClassDB::bind_method(D_METHOD("instance_attach_skeleton", "instance", "skeleton"), &RenderingServer::instance_attach_skeleton);

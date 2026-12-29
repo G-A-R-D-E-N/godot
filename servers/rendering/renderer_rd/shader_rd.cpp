@@ -38,6 +38,7 @@
 #include "core/os/os.h"
 #include "core/string/string_builder.h"
 #include "core/version.h"
+#include "servers/rendering/pipeline_build_tracker.h"
 #include "servers/rendering/renderer_rd/shader_rd_mesh.h"
 #include "servers/rendering/rendering_server.h"
 #include "servers/rendering/shader_include_db.h"
@@ -449,12 +450,19 @@ Vector<String> ShaderRD::_build_variant_stage_sources(uint32_t p_variant, Compil
 	return stage_sources;
 }
 
+void ShaderRD::_compile_queued_variant(uint32_t p_variant, CompileData p_data) {
+	PipelineBuildTracker::QueuedScope queued_scope;
+	_compile_variant(p_variant, p_data);
+}
+
 void ShaderRD::_compile_variant(uint32_t p_variant, CompileData p_data) {
 	uint32_t variant = group_to_variant_map[p_data.group][p_variant];
 	if (!variants_enabled[variant]) {
 		return; // Variant is disabled, return.
 	}
 
+	const String variant_name = name + ":" + itos(variant);
+	PipelineBuildTracker::BuildScope build_scope("Program", variant_name);
 	Vector<String> variant_stage_sources = _build_variant_stage_sources(variant, p_data);
 	Vector<RD::ShaderStageSPIRVData> variant_stages = compile_stages(variant_stage_sources, dynamic_buffers);
 	if (unlikely(variant_stages.is_empty())) {
@@ -462,7 +470,7 @@ void ShaderRD::_compile_variant(uint32_t p_variant, CompileData p_data) {
 		return;
 	}
 
-	Vector<uint8_t> shader_data = RD::get_singleton()->shader_compile_binary_from_spirv(variant_stages, name + ":" + itos(variant));
+	Vector<uint8_t> shader_data = RD::get_singleton()->shader_compile_binary_from_spirv(variant_stages, variant_name);
 	if (unlikely(shader_data.is_empty())) {
 		p_data.version->variant_data.write[variant] = Vector<uint8_t>();
 		return;
@@ -673,6 +681,7 @@ String ShaderRD::_get_cache_file_path(Version *p_version, int p_group, const Str
 }
 
 void ShaderRD::_load_variant_from_cache(uint32_t p_variant, CompileData p_data) {
+	PipelineBuildTracker::QueuedScope queued_scope;
 	uint32_t variant = group_to_variant_map[p_data.group][p_variant];
 	if (!variants_enabled[variant]) {
 		return; // Variant is disabled, return.
@@ -746,6 +755,7 @@ bool ShaderRD::_load_from_cache(Version *p_version, int p_group) {
 	// Set before spawning the group task. If a cached shader fails to load, this will be set to `false`, allowing the recompiled shader to be resaved to the cache.
 	p_version->group_loaded_from_cache.write[p_group] = true;
 
+	PipelineBuildTracker::build_queued(variant_count);
 	WorkerThreadPool::GroupID group_task = WorkerThreadPool::get_singleton()->add_template_group_task(this, &ShaderRD::_load_variant_from_cache, compile_data, variant_count, -1, true, "LoadVariantFromCache");
 	p_version->group_compilation_tasks.write[p_group] = group_task;
 
@@ -802,7 +812,8 @@ void ShaderRD::_compile_version_start(Version *p_version, int p_group) {
 	compile_data.version = p_version;
 	compile_data.group = p_group;
 
-	WorkerThreadPool::GroupID group_task = WorkerThreadPool::get_singleton()->add_template_group_task(this, &ShaderRD::_compile_variant, compile_data, group_to_variant_map[p_group].size(), -1, true, SNAME("ShaderCompilation"));
+	PipelineBuildTracker::build_queued(group_to_variant_map[p_group].size());
+	WorkerThreadPool::GroupID group_task = WorkerThreadPool::get_singleton()->add_template_group_task(this, &ShaderRD::_compile_queued_variant, compile_data, group_to_variant_map[p_group].size(), -1, true, SNAME("ShaderCompilation"));
 	p_version->group_compilation_tasks.write[p_group] = group_task;
 	p_version->group_loaded_from_cache.write[p_group] = false;
 }
@@ -982,6 +993,24 @@ bool ShaderRD::version_has_unfinished_compilation(RID p_version) const {
 	}
 	version->mutex->unlock();
 	return unfinished;
+}
+
+bool ShaderRD::version_poll_variant(RID p_version, int p_variant) {
+	if (per_variant_lazy) {
+		return version_poll_or_start_variant(p_version, p_variant);
+	}
+	Version *version = version_owner.get_or_null(p_version);
+	if (!version) {
+		return true;
+	}
+	if (!version->mutex->try_lock()) {
+		return false;
+	}
+	if (version->dirty) {
+		_prepare_version(version);
+	}
+	version->mutex->unlock();
+	return !version_has_unfinished_compilation(p_version);
 }
 
 bool ShaderRD::version_is_valid(RID p_version) {

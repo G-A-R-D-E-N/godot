@@ -39,6 +39,7 @@
 #include "core/os/os.h"
 #include "core/profiling/profiling.h"
 #include "core/templates/fixed_vector.h"
+#include "servers/rendering/pipeline_build_tracker.h"
 #include "servers/rendering/pipeline_cache_temps.h"
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 #include "servers/rendering/rendering_device_binds.h"
@@ -5766,19 +5767,22 @@ RID RenderingDevice::render_pipeline_create(RID p_shader, FramebufferFormatID p_
 	}
 
 	RenderPipeline pipeline;
-	pipeline.driver_id = driver->render_pipeline_create(
-			shader->driver_id,
-			driver_vertex_format,
-			p_render_primitive,
-			p_rasterization_state,
-			p_multisample_state,
-			p_depth_stencil_state,
-			p_blend_state,
-			pass.color_attachments,
-			p_dynamic_state_flags,
-			fb_format.render_pass,
-			p_for_render_pass,
-			p_specialization_constants);
+	{
+		PipelineBuildTracker::BuildScope build_scope("Render pipeline", shader->name);
+		pipeline.driver_id = driver->render_pipeline_create(
+				shader->driver_id,
+				driver_vertex_format,
+				p_render_primitive,
+				p_rasterization_state,
+				p_multisample_state,
+				p_depth_stencil_state,
+				p_blend_state,
+				pass.color_attachments,
+				p_dynamic_state_flags,
+				fb_format.render_pass,
+				p_for_render_pass,
+				p_specialization_constants);
+	}
 
 	// Don't print error when it's expected.
 	if (unlikely(!pipeline.driver_id && driver->get_driver_workarounds().dont_print_on_render_pipeline_creation_failure)) {
@@ -5872,7 +5876,10 @@ RID RenderingDevice::compute_pipeline_create(RID p_shader, const Vector<Pipeline
 	}
 
 	ComputePipeline pipeline;
-	pipeline.driver_id = driver->compute_pipeline_create(shader->driver_id, p_specialization_constants);
+	{
+		PipelineBuildTracker::BuildScope build_scope("Compute pipeline", shader->name);
+		pipeline.driver_id = driver->compute_pipeline_create(shader->driver_id, p_specialization_constants);
+	}
 	ERR_FAIL_COND_V(!pipeline.driver_id, RID());
 
 	if (pipeline_cache_enabled) {
@@ -6109,13 +6116,16 @@ RID RenderingDevice::raytracing_pipeline_create(Span<PipelineShader> p_raygen_sh
 	ERR_FAIL_NULL_V(layout_defining_shader, RID());
 
 	RaytracingPipeline pipeline;
-	pipeline.driver_id = driver->raytracing_pipeline_create(
-			shaders,
-			VectorView(raygen_and_miss_shader_indices.ptr(), p_raygen_shaders.size()),
-			VectorView(raygen_and_miss_shader_indices.ptr() + p_raygen_shaders.size(), p_miss_shaders.size()),
-			hit_groups,
-			p_max_trace_recursion_depth,
-			layout_defining_shader->driver_id);
+	{
+		PipelineBuildTracker::BuildScope build_scope("Ray tracing pipeline", layout_defining_shader->name);
+		pipeline.driver_id = driver->raytracing_pipeline_create(
+				shaders,
+				VectorView(raygen_and_miss_shader_indices.ptr(), p_raygen_shaders.size()),
+				VectorView(raygen_and_miss_shader_indices.ptr() + p_raygen_shaders.size(), p_miss_shaders.size()),
+				hit_groups,
+				p_max_trace_recursion_depth,
+				layout_defining_shader->driver_id);
+	}
 
 	ERR_FAIL_COND_V(!pipeline.driver_id, RID());
 
@@ -10377,11 +10387,11 @@ void RenderingDevice::_check_pipeline_cache() {
 	}
 }
 
-void RenderingDevice::update_pipeline_cache(bool p_closing) {
+void RenderingDevice::update_pipeline_cache(bool p_closing, bool p_any_size) {
 	ERR_FAIL_COND(!pipeline_cache_enabled);
 
 	static const bool save_while_running = GLOBAL_GET("rendering/rendering_device/pipeline_cache/save_while_running");
-	if (!p_closing && !save_while_running) {
+	if (!p_closing && !p_any_size && !save_while_running) {
 		return;
 	}
 
@@ -10431,7 +10441,7 @@ void RenderingDevice::update_pipeline_cache(bool p_closing) {
 			return;
 		}
 		size_t difference = new_pipelines_cache_size > pipeline_cache_size ? new_pipelines_cache_size - pipeline_cache_size : 0;
-		bool must_save = p_closing ? (difference > 0) : (difference > 0 && difference / (1024.0f * 1024.0f) >= (float)GLOBAL_GET("rendering/rendering_device/pipeline_cache/save_chunk_size_mb"));
+		bool must_save = p_closing || p_any_size ? (difference > 0) : (difference > 0 && difference / (1024.0f * 1024.0f) >= (float)GLOBAL_GET("rendering/rendering_device/pipeline_cache/save_chunk_size_mb"));
 		const bool must_join = p_closing && pipeline_cache_new_apart && new_pipelines_cache_size / (1024 * 1024) >= (uint64_t)GLOBAL_GET("rendering/rendering_device/pipeline_cache/join_new_at_mb");
 		if (!must_save && !must_join) {
 			return;

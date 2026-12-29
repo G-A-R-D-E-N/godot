@@ -70,10 +70,6 @@ layout(push_constant, std430) uniform Params {
 	bool orthogonal;
 	int view_index;
 	float exposure;
-	bool skip_rough_tiles;
-	int pad;
-	int pad2;
-	int pad3;
 }
 params;
 
@@ -653,7 +649,6 @@ const float MOMENT_W = NEIGHBORHOOD_WEIGHTS[0] + 2.0 * (NEIGHBORHOOD_WEIGHTS[1] 
 const float INV_MOMENT_W2 = 1.0 / (MOMENT_W * MOMENT_W);
 
 shared uvec2 s_buf[640];
-shared uint tile_active;
 
 vec4 load_neighborhood(int p_row, int p_col) {
 	uvec2 p = s_buf[p_row * 16 + p_col];
@@ -697,29 +692,6 @@ void main() {
 	ivec2 tile_origin = ivec2(gl_WorkGroupID.xy) * 8 - NEIGHBORHOOD_RADIUS;
 	vec4 normal_roughness = depth != 0.0 ? texelFetch(source_normal_roughness, pixel, 0) : vec4(0.0);
 	float roughness = depth != 0.0 ? decode_roughness(normal_roughness.w) : 1.0;
-	if (params.skip_rough_tiles) {
-		if (gl_LocalInvocationIndex == 0u) {
-			tile_active = 0u;
-		}
-		memoryBarrierShared();
-		barrier();
-
-		bool glossy = depth != 0.0 && roughness < params.roughness_cutoff;
-		if (glossy || any(notEqual(textureGather(resolved, (vec2(tile_origin + local_pos * 2) + 1.0) * inv_screen_size, 3), vec4(0.0)))) {
-			atomicOr(tile_active, 1u);
-		}
-		memoryBarrierShared();
-		barrier();
-
-		if (tile_active == 0u) {
-			if (in_bounds) {
-				imageStore(output_color, pixel_pos, vec4(0.0));
-				imageStore(output_length, pixel_pos, vec4(depth == 0.0 ? 0.0 : 1.0 / 255.0));
-			}
-			return;
-		}
-	}
-
 	for (int i = 0; i < 4; i++) {
 		ivec2 tile_pos = local_pos + ivec2(i & 1, i >> 1) * 8;
 		ivec2 tile_pixel = clamp(tile_origin + tile_pos, ivec2(0), params.screen_size - 1);

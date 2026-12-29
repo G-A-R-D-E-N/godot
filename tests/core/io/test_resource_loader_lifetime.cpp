@@ -41,6 +41,7 @@ TEST_FORCE_LINK(test_resource_loader_lifetime)
 #include "core/os/os.h"
 #include "core/os/semaphore.h"
 #include "core/string/string_name.h"
+#include "core/templates/local_vector.h"
 #include "core/variant/variant.h"
 
 #include <atomic>
@@ -682,6 +683,39 @@ TEST_CASE("[ResourceLoader] Full deferred queue preserves native task ownership"
 	ERR_PRINT_ON;
 	ResourceLoader::clear_thread_load_tasks();
 	require_test_gate_unchanged();
+	ResourceLoader::remove_resource_format_loader(loader);
+}
+
+static void hold_worker(void *p_gate) {
+	static_cast<GatedLoader *>(p_gate)->await_release();
+}
+
+TEST_CASE("[ResourceLoader] A blocking get on the main thread runs a load that is still queued") {
+	reset_test_gate();
+	Ref<GatedLoader> loader;
+	loader.instantiate();
+	Ref<GatedLoader> gate;
+	gate.instantiate();
+	ResourceLoader::add_resource_format_loader(loader, true);
+	auto *pool = WorkerThreadPool::get_singleton();
+	LocalVector<WorkerThreadPool::TaskID> blockers;
+	for (int i = 0; i < pool->get_thread_count(); i++) {
+		blockers.push_back(pool->add_native_task(&hold_worker, gate.ptr(), true));
+	}
+	loader->release.post();
+	const String path = "user://queued.loader_lifetime";
+	CHECK(ResourceLoader::load_threaded_request(path) == OK);
+	Ref<Resource> resource = ResourceLoader::load_threaded_get(path);
+	CHECK(resource.is_valid());
+	CHECK_MESSAGE(loader->task_id == WorkerThreadPool::INVALID_TASK_ID, "The awaited load waited for a pool worker");
+	require_test_gate_unchanged();
+	for (uint32_t i = 0; i < blockers.size(); i++) {
+		gate->release.post();
+	}
+	for (WorkerThreadPool::TaskID blocker : blockers) {
+		pool->wait_for_task_completion(blocker);
+	}
+	ResourceLoader::clear_thread_load_tasks();
 	ResourceLoader::remove_resource_format_loader(loader);
 }
 
