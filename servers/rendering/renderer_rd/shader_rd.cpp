@@ -1197,6 +1197,9 @@ void ShaderRD::mark_cache_group_used(const String &p_group_dir) {
 void ShaderRD::retire_unused_cache_groups(const String &p_cache_dir, uint64_t p_now) {
 	constexpr uint64_t UNUSED_AFTER_SECONDS = 30 * 24 * 3600;
 	for (const String &shader : DirAccess::get_directories_at(p_cache_dir)) {
+		if (!shader.ends_with("ShaderRD")) {
+			continue;
+		}
 		const String shader_dir = p_cache_dir.path_join(shader);
 		for (const String &group : DirAccess::get_directories_at(shader_dir)) {
 			if (group.length() != 64 || !group.is_valid_hex_number(false)) {
