@@ -1,5 +1,5 @@
 /**************************************************************************/
-/*  test_garden_openpbr_slots.h                                           */
+/*  test_garden_pbr_slots.h                                           */
 /**************************************************************************/
 /*                         This file is part of:                          */
 /*                             GODOT ENGINE                               */
@@ -38,14 +38,14 @@
 #include "core/io/marshalls.h"
 #include "GardenCore/baker/baker_cpu_backend.h"
 #include "GardenCore/baker/baker_cpu_bc.h"
-#include "GardenCore/baker/baker_openpbr_slots.h"
+#include "GardenCore/baker/baker_pbr_slots.h"
 #include "tests/test_utils.h"
 
 #include <cmath>
 #include <cstring>
 #include <vector>
 
-namespace TestGardenOpenPbrSlots {
+namespace TestGardenPbrSlots {
 
 static PackedByteArray build_bc5_dds_from_rgba8(int p_w, int p_h, const Vector<uint8_t> &p_rgba) {
 	Vector<uint8_t> enc;
@@ -149,8 +149,8 @@ static bool is_valid_gstf_v2(const PackedByteArray &p_bytes, int p_w, int p_h, i
 			static_cast<int>(decode_uint32(p + 20)) == p_expected_format;
 }
 
-TEST_CASE("[GardenOpenPbrSlots] texture key normalization and builtin non-sheeting box table") {
-	using namespace GardenBaker::OpenPbrSlotsDetail;
+TEST_CASE("[GardenPbrSlots] texture key normalization and builtin non-sheeting box table") {
+	using namespace GardenBaker::PbrSlotsDetail;
 	CHECK(compute_texture_key("textures\\Architecture\\Wall_S.DDS") == "architecture/wall_s");
 	CHECK(compute_texture_key("/Textures/a.b/Crate_s.dds") == "a.b/crate_s");
 	CHECK(compute_texture_key("a.b/plain_no_ext") == "a.b/plain_no_ext");
@@ -169,7 +169,7 @@ TEST_CASE("[GardenOpenPbrSlots] texture key normalization and builtin non-sheeti
 	CHECK(boxes.empty());
 }
 
-TEST_CASE("[GardenOpenPbrSlots] uniform vs textured slots batch commits GSTF v2 to GPAK with dedup") {
+TEST_CASE("[GardenPbrSlots] uniform vs textured slots batch commits GSTF v2 to GPAK with dedup") {
 	GardenBaker::BakerCpuBackend backend;
 	Array specs;
 	Dictionary s0;
@@ -184,12 +184,12 @@ TEST_CASE("[GardenOpenPbrSlots] uniform vs textured slots batch commits GSTF v2 
 	specs.push_back(s1);
 	specs.push_back(s1);
 
-	const String gpak_path = TestUtils::get_temp_path("garden_openpbr_slots.gpak");
+	const String gpak_path = TestUtils::get_temp_path("garden_pbr_slots.gpak");
 	Ref<GpakWriter> writer;
 	writer.instantiate();
-	CHECK(writer->open(gpak_path, 0, "user://openpbr/", false, 3) == OK);
+	CHECK(writer->open(gpak_path, 0, "user://pbr/", false, 3) == OK);
 
-	const Array res = GardenBaker::execute_openpbr_slots_batch(&backend, specs, writer);
+	const Array res = GardenBaker::execute_pbr_slots_batch(&backend, specs, writer);
 	CHECK(writer->finish() == OK);
 
 	REQUIRE(res.size() == 3);
@@ -216,7 +216,7 @@ TEST_CASE("[GardenOpenPbrSlots] uniform vs textured slots batch commits GSTF v2 
 	CHECK(int(r2["textures_written"]) == 0);
 }
 
-TEST_CASE("[GardenOpenPbrSlots] optional spec_tint_rgb8 colored, grey shortcut, and mismatch") {
+TEST_CASE("[GardenPbrSlots] optional spec_tint_rgb8 colored, grey shortcut, and mismatch") {
 	GardenBaker::BakerCpuBackend backend;
 	const PackedByteArray dds = make_split_s_dds(8, 80, 200, 100, 180);
 
@@ -246,15 +246,15 @@ TEST_CASE("[GardenOpenPbrSlots] optional spec_tint_rgb8 colored, grey shortcut, 
 	s_mis["spec_tint_height"] = 4;
 	specs.push_back(s_mis);
 
-	const Array res = GardenBaker::execute_openpbr_slots_batch(&backend, specs, Ref<GpakWriter>());
+	const Array res = GardenBaker::execute_pbr_slots_batch(&backend, specs, Ref<GpakWriter>());
 	REQUIRE(res.size() == 3);
 
 	const Dictionary r_col = res[0];
 	CHECK(bool(r_col["ok"]) == true);
 	CHECK(bool(r_col["tinted"]) == true);
 	CHECK(int(r_col["packing"]) == 2);
-	CHECK(String(r_col["rough_rel"]).contains(".openpbr_r."));
-	CHECK(String(r_col["spec_rel"]).contains(".openpbr_spec."));
+	CHECK(String(r_col["rough_rel"]).contains(".pbr_r."));
+	CHECK(String(r_col["spec_rel"]).contains(".pbr_spec."));
 	CHECK(int(r_col["textures_written"]) == 2);
 	CHECK(is_valid_gstf_v2(PackedByteArray(r_col["rough_stex_bytes"]), 8, 8, Image::FORMAT_RGTC_R));
 	CHECK(is_valid_gstf_v2(PackedByteArray(r_col["spec_stex_bytes"]), 8, 8, Image::FORMAT_BPTC_RGBA));
@@ -271,7 +271,7 @@ TEST_CASE("[GardenOpenPbrSlots] optional spec_tint_rgb8 colored, grey shortcut, 
 	CHECK(int(r_mis["packing"]) == 1);
 }
 
-TEST_CASE("[GardenOpenPbrSlots] haze/retro uniform shortcut, non-sheeting boxes, and GPAK verify") {
+TEST_CASE("[GardenPbrSlots] haze/retro uniform shortcut, non-sheeting boxes, and GPAK verify") {
 	GardenBaker::BakerCpuBackend backend;
 	const PackedByteArray dds_sign = make_split_s_dds(16, 100, 220, 128, 128);
 
@@ -293,12 +293,12 @@ TEST_CASE("[GardenOpenPbrSlots] haze/retro uniform shortcut, non-sheeting boxes,
 	h3["non_sheeting_boxes"] = Array();
 	specs.push_back(h3);
 
-	const String gpak_path = TestUtils::get_temp_path("garden_openpbr_haze.gpak");
+	const String gpak_path = TestUtils::get_temp_path("garden_pbr_haze.gpak");
 	Ref<GpakWriter> writer;
 	writer.instantiate();
-	CHECK(writer->open(gpak_path, 0, "user://openpbr/", false, 3) == OK);
+	CHECK(writer->open(gpak_path, 0, "user://pbr/", false, 3) == OK);
 
-	const Array res = GardenBaker::execute_openpbr_haze_retro_batch(&backend, specs, writer);
+	const Array res = GardenBaker::execute_pbr_haze_retro_batch(&backend, specs, writer);
 	CHECK(writer->finish() == OK);
 
 	REQUIRE(res.size() == 4);
@@ -323,8 +323,8 @@ TEST_CASE("[GardenOpenPbrSlots] haze/retro uniform shortcut, non-sheeting boxes,
 	CHECK(String(r3["virtual_path"]) != String(r1["virtual_path"]));
 }
 
-TEST_CASE("[GardenOpenPbrSlots] haze/retro channel mapping and custom box outside mask") {
-	using namespace GardenBaker::OpenPbrSlotsDetail;
+TEST_CASE("[GardenPbrSlots] haze/retro channel mapping and custom box outside mask") {
+	using namespace GardenBaker::PbrSlotsDetail;
 	HazeItem item;
 	item.src_width = 8;
 	item.src_height = 8;
@@ -349,7 +349,7 @@ TEST_CASE("[GardenOpenPbrSlots] haze/retro channel mapping and custom box outsid
 	hi["non_sheeting_boxes"] = cboxes;
 	specs.push_back(hi);
 
-	const Array res = GardenBaker::execute_openpbr_haze_retro_batch(&backend, specs, Ref<GpakWriter>());
+	const Array res = GardenBaker::execute_pbr_haze_retro_batch(&backend, specs, Ref<GpakWriter>());
 	REQUIRE(res.size() == 1);
 	const Dictionary ri = res[0];
 	CHECK(bool(ri["ok"]) == true);
@@ -362,7 +362,7 @@ TEST_CASE("[GardenOpenPbrSlots] haze/retro channel mapping and custom box outsid
 	sr["dds_bytes"] = make_uncompressed_rgba8_dds(8, 160, 200);
 	sr["smooth_spec_rel_path"] = "textures/props/uncompressed_s.dds";
 	raw_specs.push_back(sr);
-	const Array raw_res = GardenBaker::execute_openpbr_slots_batch(nullptr, raw_specs, Ref<GpakWriter>());
+	const Array raw_res = GardenBaker::execute_pbr_slots_batch(nullptr, raw_specs, Ref<GpakWriter>());
 	REQUIRE(raw_res.size() == 1);
 	const Dictionary rr = raw_res[0];
 	CHECK(bool(rr["ok"]) == true);
@@ -371,4 +371,4 @@ TEST_CASE("[GardenOpenPbrSlots] haze/retro channel mapping and custom box outsid
 	CHECK(is_valid_gstf_v2(PackedByteArray(rr["rough_stex_bytes"]), 8, 8, Image::FORMAT_RGTC_RG));
 }
 
-} // namespace TestGardenOpenPbrSlots
+} // namespace TestGardenPbrSlots

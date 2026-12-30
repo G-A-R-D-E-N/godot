@@ -1,5 +1,5 @@
 /**************************************************************************/
-/*  baker_openpbr_slots.cpp                                               */
+/*  baker_pbr_slots.cpp                                               */
 /**************************************************************************/
 /*                         This file is part of:                          */
 /*                             GODOT ENGINE                               */
@@ -28,7 +28,7 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
-#include "baker_openpbr_slots.h"
+#include "baker_pbr_slots.h"
 
 #include "baker_cpu_backend.h"
 
@@ -43,11 +43,11 @@
 
 namespace GardenBaker {
 
-using namespace OpenPbrSlotsDetail;
+using namespace PbrSlotsDetail;
 
 namespace {
 
-static constexpr char MAPPING_VERSION[] = "fo4-openpbr-4";
+static constexpr char MAPPING_VERSION[] = "fo4-pbr-4";
 static constexpr size_t MAPPING_VERSION_LEN = sizeof(MAPPING_VERSION) - 1;
 static constexpr float LEGACY_MAX_CUBE_SCALE = 2.0f;
 static constexpr float REC709_R = static_cast<float>(0.2126);
@@ -356,7 +356,7 @@ bool init_slot_out(const SlotOutInit &p_in, const Vector<uint8_t> &p_buf, Textur
 
 bool emit_slot_outputs(const String &p_base, const DdsTopResult &p_dec, bool p_grey, const SlotBuffers &p_bufs, SlotItem &r_it) {
 	r_it.packing = p_grey ? SPEC_PACKING_ROUGHNESS_WEIGHT : SPEC_PACKING_ROUGHNESS;
-	const SlotOutInit r_in{ &p_base, p_grey ? ".openpbr_rw." : ".openpbr_r.", p_grey ? 2 : 1,
+	const SlotOutInit r_in{ &p_base, p_grey ? ".pbr_rw." : ".pbr_r.", p_grey ? 2 : 1,
 		static_cast<int>(p_grey ? Image::FORMAT_RGTC_RG : Image::FORMAT_RGTC_R),
 		{ p_dec.width, p_dec.height, 2, p_grey ? FORMAT_BC5 : FORMAT_BC4, MIP_FLAG_NONE, r_it.common.rdo_lambda } };
 	if (!init_slot_out(r_in, p_bufs.rough, r_it.rough_out, r_it.error)) {
@@ -365,7 +365,7 @@ bool emit_slot_outputs(const String &p_base, const DdsTopResult &p_dec, bool p_g
 	if (p_grey) {
 		return true;
 	}
-	const SlotOutInit s_in{ &p_base, ".openpbr_spec.", 4, static_cast<int>(Image::FORMAT_BPTC_RGBA),
+	const SlotOutInit s_in{ &p_base, ".pbr_spec.", 4, static_cast<int>(Image::FORMAT_BPTC_RGBA),
 		{ p_dec.width, p_dec.height, 4, FORMAT_BC7, MIP_FLAG_SRGB, r_it.common.rdo_lambda } };
 	return init_slot_out(s_in, p_bufs.spec, r_it.spec_out, r_it.error);
 }
@@ -545,7 +545,7 @@ void prepare_haze_item(HazeItem &r_it) {
 		r_it.error = "SHA-256 failed for haze/retro content key";
 		return;
 	}
-	r_it.mask_out.rel = base + String(".openpbr_hr.") + hash;
+	r_it.mask_out.rel = base + String(".pbr_hr.") + hash;
 	if (!build_stex_vpath(r_it.mask_out.rel, r_it.mask_out.vpath)) {
 		r_it.error = "invalid haze/retro virtual path";
 		return;
@@ -594,7 +594,7 @@ Dictionary commit_haze_dict(std::vector<HazeItem> &r_items, size_t p_i, GpakWrit
 
 } // namespace
 
-Array execute_openpbr_slots_batch(IBakerBackend *p_backend, const Array &p_specs, const Ref<GpakWriter> &p_writer) {
+Array execute_pbr_slots_batch(IBakerBackend *p_backend, const Array &p_specs, const Ref<GpakWriter> &p_writer) {
 	const int count = p_specs.size();
 	Array out;
 	if (count == 0) {
@@ -611,7 +611,7 @@ Array execute_openpbr_slots_batch(IBakerBackend *p_backend, const Array &p_specs
 		it.spec_tint_height = int(spec.get("spec_tint_height", 0));
 		it.spec_tint_peak = static_cast<float>(double(spec.get("spec_tint_peak", 1.0)));
 	}
-	run_group_or_serial(&prep_cb<SlotItem, &prepare_slot_item>, items.data(), count, "GardenOpenPbrSlotsPrep");
+	run_group_or_serial(&prep_cb<SlotItem, &prepare_slot_item>, items.data(), count, "GardenPbrSlotsPrep");
 	Vector<BakeJob> jobs;
 	HashMap<String, int> seen;
 	for (size_t i = 0; i < items.size(); i++) {
@@ -624,7 +624,7 @@ Array execute_openpbr_slots_batch(IBakerBackend *p_backend, const Array &p_specs
 	Vector<BakeJobResult> results;
 	run_bake_wave(p_backend, jobs, results);
 	PackCtx<SlotItem> ctx{ items.data(), &results };
-	run_group_or_serial(&slot_pack_cb, &ctx, count, "GardenOpenPbrSlotsPack");
+	run_group_or_serial(&slot_pack_cb, &ctx, count, "GardenPbrSlotsPack");
 	GpakWriter *writer = p_writer.is_valid() ? p_writer.ptr() : nullptr;
 	out.resize(count);
 	for (int i = 0; i < count; i++) {
@@ -633,7 +633,7 @@ Array execute_openpbr_slots_batch(IBakerBackend *p_backend, const Array &p_specs
 	return out;
 }
 
-Array execute_openpbr_haze_retro_batch(IBakerBackend *p_backend, const Array &p_specs, const Ref<GpakWriter> &p_writer) {
+Array execute_pbr_haze_retro_batch(IBakerBackend *p_backend, const Array &p_specs, const Ref<GpakWriter> &p_writer) {
 	const int count = p_specs.size();
 	Array out;
 	if (count == 0) {
@@ -649,7 +649,7 @@ Array execute_openpbr_haze_retro_batch(IBakerBackend *p_backend, const Array &p_
 			parse_custom_boxes(Array(spec["non_sheeting_boxes"]), it.custom_boxes);
 		}
 	}
-	run_group_or_serial(&prep_cb<HazeItem, &prepare_haze_item>, items.data(), count, "GardenOpenPbrHazePrep");
+	run_group_or_serial(&prep_cb<HazeItem, &prepare_haze_item>, items.data(), count, "GardenPbrHazePrep");
 	Vector<BakeJob> jobs;
 	HashMap<String, int> seen;
 	for (size_t i = 0; i < items.size(); i++) {
@@ -662,7 +662,7 @@ Array execute_openpbr_haze_retro_batch(IBakerBackend *p_backend, const Array &p_
 	Vector<BakeJobResult> results;
 	run_bake_wave(p_backend, jobs, results);
 	PackCtx<HazeItem> ctx{ items.data(), &results };
-	run_group_or_serial(&haze_pack_cb, &ctx, count, "GardenOpenPbrHazePack");
+	run_group_or_serial(&haze_pack_cb, &ctx, count, "GardenPbrHazePack");
 	GpakWriter *writer = p_writer.is_valid() ? p_writer.ptr() : nullptr;
 	out.resize(count);
 	for (int i = 0; i < count; i++) {

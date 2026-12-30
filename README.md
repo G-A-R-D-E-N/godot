@@ -19,7 +19,7 @@ This repository (`G-A-R-D-E-N/godot`) is our custom **Godot 4.9** engine fork. I
 ### Key Additions Over Upstream Godot 4.9
 
 - **Double-Precision World Coordinates & C#/.NET Runtime:** Built with `precision=double` and `module_mono_enabled=yes` for jitter-free massive open worlds.
-- **GardenCore Rendering & Streaming:** Custom OpenPBR material pipeline, authentic multi-layer sky and weather support, HLOD and near-field multi-draw indirect (MDI) batching, path tracing / ReSTIR / DDGI / SSGI, and asynchronous texture streaming.
+- **GardenCore Rendering & Streaming:** Custom PBR material pipeline, authentic multi-layer sky and weather support, HLOD and near-field multi-draw indirect (MDI) batching, path tracing / ReSTIR / DDGI / SSGI, and asynchronous texture streaming.
 - **Modern Upscaling & Frame Generation:** GPU-gated integration architecture for DLSS 5 / DLSS 4.5, FSR 4 / FSR 3, and frame generation.
 - **Hardened Jolt Physics, Vulkan & D3D12 Backends:** High-entity-count stability, real-time fracture and destruction support, and reduced pipeline stalls.
 - **Modern 64-Bit Stability:** Thread-safe scene instantiation, zero legacy plugin limits, and clean modding extensibility.
@@ -32,9 +32,9 @@ This repository (`G-A-R-D-E-N/godot`) is our custom **Godot 4.9** engine fork. I
   <img src="misc/logo/garden_engine_roadmap.png" width="100%" alt="Garden Engine Game Support Roadmap: Phase 01 Fallout 4 (Q1 2027 Target) -> Phase 02 Fallout 3 (Full-Scope Upgrade) -> Phase 03 Fallout: New Vegas (Full-Scope Upgrade) -> Phase 04 Beyond">
 </p>
 
-1. **Phase 01: Fallout 4 *(Current Focus, Target Release: Q1 2027)***: Core engine, OpenPBR, VanillaSky and Jolt physics, real-time destruction, driveable vehicles, co-op multiplayer, DLSS/FSR, zero plugin limit, full mod and script parity, and full questline completion.
-2. **Phase 02: Fallout 3 *(Next, Full-Scope Engine Upgrade)***: Full Capital Wasteland world, OpenPBR and weather pipeline, real-time destruction, driveable vehicles, co-op multiplayer, full quests/AI/combat/DLC/script parity, zero plugin limit, and full mod ecosystem compatibility.
-3. **Phase 03: Fallout: New Vegas *(Planned, Full-Scope Engine Upgrade)***: Full Mojave Wasteland world, OpenPBR and weather pipeline, real-time destruction, driveable vehicles, co-op multiplayer, factions, reputation, Hardcore mode, full quest parity, zero plugin limit, and full mod ecosystem compatibility.
+1. **Phase 01: Fallout 4 *(Current Focus, Target Release: Q1 2027)***: Core engine, PBR, VanillaSky and Jolt physics, real-time destruction, driveable vehicles, co-op multiplayer, DLSS/FSR, zero plugin limit, full mod and script parity, and full questline completion.
+2. **Phase 02: Fallout 3 *(Next, Full-Scope Engine Upgrade)***: Full Capital Wasteland world, PBR and weather pipeline, real-time destruction, driveable vehicles, co-op multiplayer, full quests/AI/combat/DLC/script parity, zero plugin limit, and full mod ecosystem compatibility.
+3. **Phase 03: Fallout: New Vegas *(Planned, Full-Scope Engine Upgrade)***: Full Mojave Wasteland world, PBR and weather pipeline, real-time destruction, driveable vehicles, co-op multiplayer, factions, reputation, Hardcore mode, full quest parity, zero plugin limit, and full mod ecosystem compatibility.
 4. **Phase 04: Beyond *(Future)***: Expanding Garden Engine's shared modern renderer, physics, and multiplayer core to additional classic open-world RPGs and community-driven worlds.
 
 ---

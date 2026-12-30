@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <class name="GardenTextureBaker" inherits="Object" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../doc/class.xsd">
 	<brief_description>
-		Batched Vulkan compute and CPU-fallback texture baker for OpenPBR packing, linear mipmaps, normal-to-height integration, and BCn/RDO block compression.
+		Batched Vulkan compute and CPU-fallback texture baker for PBR packing, linear mipmaps, normal-to-height integration, and BCn/RDO block compression.
 	</brief_description>
 	<description>
 		[GardenTextureBaker] is an engine singleton that accelerates bulk texture baking on a local Vulkan [RenderingDevice] compute backend, with a deterministic multi-threaded C++ CPU fallback for headless CI or non-Vulkan environments.
@@ -112,7 +112,7 @@
 				Converts a batch of NIF meshes to Godot binary [code].scn[/code] payloads in parallel C++ worker threads. Each NIF is read through the Radicle native library at [param radicle_lib_path], then gets skin rest-pose, collision, sky cover, vertex occlusion and scene emission. A spec with [code]unwrap_texel_size[/code] greater than zero also gets lightmap UV2 from xatlas per mesh chunk (no vertex occlusion for that NIF), and [code]mesh_lods[/code] adds meshoptimizer LODs to each surface. When [param writer] is provided, each scene is compressed with Zstd and committed directly into [param writer]; when [param writer] is [code]null[/code], raw [code]scn_bytes[/code] are returned per item. Items the native path cannot handle return [code]fallback = true[/code] without failing the rest of the batch.
 			</description>
 		</method>
-		<method name="bake_openpbr_haze_retro_batch_to_gpak">
+		<method name="bake_pbr_haze_retro_batch_to_gpak">
 			<return type="Array" />
 			<param index="0" name="specs" type="Array" />
 			<param index="1" name="writer" type="GpakWriter" default="null" />
@@ -120,7 +120,7 @@
 				Processes a batch of Fallout 4 [code]_s.dds[/code] specular maps in parallel across C++ worker threads, applies non-sheeting atlas masks and uniform-level shortcuts, encodes BC7 haze/retro mask mip chains in a single GPU/CPU wave, packs each result into GSTF v2 [code].stex[/code], and optionally commits entries directly into [param writer].
 			</description>
 		</method>
-		<method name="bake_openpbr_heights_batch_to_gpak">
+		<method name="bake_pbr_heights_batch_to_gpak">
 			<return type="Array" />
 			<param index="0" name="specs" type="Array" />
 			<param index="1" name="writer" type="GpakWriter" default="null" />
@@ -128,7 +128,7 @@
 				Decodes a batch of Fallout 4 normal maps in parallel across C++ worker threads, rejects flat/unusable/high-residual maps, runs Poisson FFT normal-to-height integration and BC4/R16 mipmap encoding in a single GPU/CPU wave, packs GSTF v2 [code].stex[/code] and JSON sidecar metadata, and optionally commits both entries directly into [param writer].
 			</description>
 		</method>
-		<method name="bake_openpbr_slots_batch_to_gpak">
+		<method name="bake_pbr_slots_batch_to_gpak">
 			<return type="Array" />
 			<param index="0" name="specs" type="Array" />
 			<param index="1" name="writer" type="GpakWriter" default="null" />
@@ -315,7 +315,7 @@
 			<param index="0" name="batch_id" type="int" />
 			<param index="1" name="spec" type="Dictionary" />
 			<description>
-				Enqueues an OpenPBR channel-packing, mipmap generation, and block compression job using keys in [param spec]: [code]channel_sources[/code] ([Array] of [PackedByteArray]), [code]source_dims[/code] ([PackedInt32Array]), [code]constant_fills[/code] ([PackedFloat32Array]), [code]out_width[/code] ([int]), [code]out_height[/code] ([int]), [code]format[/code] ([enum BakeFormat]), [code]mip_flags[/code] ([int]), [code]alpha_coverage_threshold[/code] ([float]), [code]rdo_lambda[/code] ([float]), [code]normal_for_roughness[/code] ([PackedByteArray]), [code]normal_width[/code] ([int]), and [code]normal_height[/code] ([int]).
+				Enqueues an PBR channel-packing, mipmap generation, and block compression job using keys in [param spec]: [code]channel_sources[/code] ([Array] of [PackedByteArray]), [code]source_dims[/code] ([PackedInt32Array]), [code]constant_fills[/code] ([PackedFloat32Array]), [code]out_width[/code] ([int]), [code]out_height[/code] ([int]), [code]format[/code] ([enum BakeFormat]), [code]mip_flags[/code] ([int]), [code]alpha_coverage_threshold[/code] ([float]), [code]rdo_lambda[/code] ([float]), [code]normal_for_roughness[/code] ([PackedByteArray]), [code]normal_width[/code] ([int]), and [code]normal_height[/code] ([int]).
 				[code]source_dims[/code] stores six integers per output channel (R, G, B, A — up to 24 integers total) in the order [code][src_idx, width, height, format, channel, invert][/code]:
 				- [code]src_idx[/code]: zero-based index into [code]channel_sources[/code], or [code]-1[/code] to use the corresponding [code]constant_fills[/code] entry instead.
 				- [code]width[/code], [code]height[/code]: dimensions of the source buffer in pixels.

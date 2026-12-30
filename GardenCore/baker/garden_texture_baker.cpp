@@ -459,9 +459,9 @@ void GardenTextureBaker::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("submit_batch", "batch_id"), &GardenTextureBaker::submit_batch);
 	ClassDB::bind_method(D_METHOD("wait_batch", "batch_id"), &GardenTextureBaker::wait_batch);
 	ClassDB::bind_method(D_METHOD("bake_dds_batch_to_gpak", "specs", "writer"), &GardenTextureBaker::bake_dds_batch_to_gpak, DEFVAL(Ref<GpakWriter>()));
-	ClassDB::bind_method(D_METHOD("bake_openpbr_heights_batch_to_gpak", "specs", "writer"), &GardenTextureBaker::bake_openpbr_heights_batch_to_gpak, DEFVAL(Ref<GpakWriter>()));
-	ClassDB::bind_method(D_METHOD("bake_openpbr_slots_batch_to_gpak", "specs", "writer"), &GardenTextureBaker::bake_openpbr_slots_batch_to_gpak, DEFVAL(Ref<GpakWriter>()));
-	ClassDB::bind_method(D_METHOD("bake_openpbr_haze_retro_batch_to_gpak", "specs", "writer"), &GardenTextureBaker::bake_openpbr_haze_retro_batch_to_gpak, DEFVAL(Ref<GpakWriter>()));
+	ClassDB::bind_method(D_METHOD("bake_pbr_heights_batch_to_gpak", "specs", "writer"), &GardenTextureBaker::bake_pbr_heights_batch_to_gpak, DEFVAL(Ref<GpakWriter>()));
+	ClassDB::bind_method(D_METHOD("bake_pbr_slots_batch_to_gpak", "specs", "writer"), &GardenTextureBaker::bake_pbr_slots_batch_to_gpak, DEFVAL(Ref<GpakWriter>()));
+	ClassDB::bind_method(D_METHOD("bake_pbr_haze_retro_batch_to_gpak", "specs", "writer"), &GardenTextureBaker::bake_pbr_haze_retro_batch_to_gpak, DEFVAL(Ref<GpakWriter>()));
 	ClassDB::bind_method(D_METHOD("bake_mesh_scenes_batch_to_gpak", "specs", "writer"), &GardenTextureBaker::bake_mesh_scenes_batch_to_gpak, DEFVAL(Ref<GpakWriter>()));
 	ClassDB::bind_method(D_METHOD("bake_nif_batch_to_gpak", "radicle_lib_path", "specs", "writer"), &GardenTextureBaker::bake_nif_batch_to_gpak, DEFVAL(Ref<GpakWriter>()));
 	ClassDB::bind_method(D_METHOD("bake_npc_rigs_batch", "radicle_lib_path", "specs", "max_threads"), &GardenTextureBaker::bake_npc_rigs_batch, DEFVAL(0));

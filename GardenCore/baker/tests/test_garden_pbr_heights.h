@@ -1,5 +1,5 @@
 /**************************************************************************/
-/*  test_garden_openpbr_heights.h                                         */
+/*  test_garden_pbr_heights.h                                         */
 /**************************************************************************/
 /*                         This file is part of:                          */
 /*                             GODOT ENGINE                               */
@@ -42,14 +42,14 @@
 #include "GardenCore/baker/baker_cpu_bc.h"
 #include "GardenCore/baker/baker_cpu_fft.h"
 #include "GardenCore/baker/baker_gpu_backend.h"
-#include "GardenCore/baker/baker_openpbr_heights.h"
+#include "GardenCore/baker/baker_pbr_heights.h"
 #include "tests/test_utils.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstring>
 
-namespace TestGardenOpenPbrHeights {
+namespace TestGardenPbrHeights {
 
 static uint8_t quantize_normal_axis(double p_axis) {
 	const double v = std::clamp((p_axis * 0.5 + 0.5) * 255.0, 0.0, 255.0);
@@ -187,10 +187,10 @@ static void check_sidecar_json(const Dictionary &p_res, int p_expected_side) {
 	CHECK(int(dom["width"]) == p_expected_side);
 	CHECK(int(dom["height"]) == p_expected_side);
 	CHECK(double(dom["dx"]) * static_cast<double>(p_expected_side) == doctest::Approx(1.0).epsilon(1e-6));
-	CHECK(String(gen["name"]) == "Fo4OpenPbrHeights");
+	CHECK(String(gen["name"]) == "Fo4PbrHeights");
 }
 
-TEST_CASE("[GardenTextureBaker] OpenPBR heights rejects flat, curl non-surface, unusable, and missing inputs") {
+TEST_CASE("[GardenTextureBaker] PBR heights rejects flat, curl non-surface, unusable, and missing inputs") {
 	GardenBaker::BakerCpuBackend cpu;
 	const PackedByteArray near_flat = make_bumpy_normal_rgba(64, 0.10, 4);
 	PackedByteArray corrupt_dds;
@@ -209,12 +209,12 @@ TEST_CASE("[GardenTextureBaker] OpenPBR heights rejects flat, curl non-surface, 
 	specs.push_back(make_dds_spec(corrupt_dds, "textures/corrupt_h.stex"));
 	specs.push_back(missing_spec);
 
-	const String gpak_path = TestUtils::get_temp_path("garden_openpbr_heights_reject.gpak");
+	const String gpak_path = TestUtils::get_temp_path("garden_pbr_heights_reject.gpak");
 	Ref<GpakWriter> writer;
 	writer.instantiate();
 	CHECK(writer->open(gpak_path, 0, "user://heights_rej/", false, 3) == OK);
 
-	const Array res = GardenBaker::execute_openpbr_heights_batch(&cpu, specs, writer);
+	const Array res = GardenBaker::execute_pbr_heights_batch(&cpu, specs, writer);
 	CHECK(writer->finish() == OK);
 	REQUIRE(res.size() == 7);
 	CHECK(writer->get_entry_count() == 0);
@@ -230,26 +230,26 @@ TEST_CASE("[GardenTextureBaker] OpenPBR heights rejects flat, curl non-surface, 
 	CHECK(String(Dictionary(res[6])["status"]) == "failed");
 }
 
-TEST_CASE("[GardenTextureBaker] OpenPBR heights bakes BC5 DDS to GSTF v2 stex, sidecar, and verified GPAK") {
+TEST_CASE("[GardenTextureBaker] PBR heights bakes BC5 DDS to GSTF v2 stex, sidecar, and verified GPAK") {
 	GardenBaker::BakerCpuBackend cpu;
 	const PackedByteArray bump_dds = build_bc5_dds_from_rgba(make_bumpy_normal_rgba(64, 2.0, 4), 64, 64);
 
 	Dictionary spec;
 	spec["dds_bytes"] = bump_dds;
-	spec["virtual_path"] = "textures/brick.openpbr_height.abcd1234.stex";
-	spec["sidecar_virtual_path"] = "textures/brick.openpbr_height.abcd1234.json";
+	spec["virtual_path"] = "textures/brick.pbr_height.abcd1234.stex";
+	spec["sidecar_virtual_path"] = "textures/brick.pbr_height.abcd1234.json";
 	spec["streaming_min"] = 1;
 	spec["streaming_max"] = 4;
 	spec["zstd_level"] = 3;
 	Array specs;
 	specs.push_back(spec);
 
-	const String gpak_path = TestUtils::get_temp_path("garden_openpbr_heights_valid.gpak");
+	const String gpak_path = TestUtils::get_temp_path("garden_pbr_heights_valid.gpak");
 	Ref<GpakWriter> writer;
 	writer.instantiate();
 	CHECK(writer->open(gpak_path, 0, "user://heights_ok/", false, 3) == OK);
 
-	const Array res = GardenBaker::execute_openpbr_heights_batch(&cpu, specs, writer);
+	const Array res = GardenBaker::execute_pbr_heights_batch(&cpu, specs, writer);
 	CHECK(writer->finish() == OK);
 	REQUIRE(res.size() == 1);
 	CHECK(writer->get_entry_count() == 2);
@@ -268,14 +268,14 @@ TEST_CASE("[GardenTextureBaker] OpenPBR heights bakes BC5 DDS to GSTF v2 stex, s
 	check_sidecar_json(r0, 64);
 }
 
-TEST_CASE("[GardenTextureBaker] OpenPBR heights null-writer mode returns valid GSTF v2 stex_bytes for BC5 and uncompressed RGBA8 DDS") {
+TEST_CASE("[GardenTextureBaker] PBR heights null-writer mode returns valid GSTF v2 stex_bytes for BC5 and uncompressed RGBA8 DDS") {
 	GardenBaker::BakerCpuBackend cpu;
 	const PackedByteArray bump_rgba = make_bumpy_normal_rgba(64, 2.0, 4);
 	Array specs;
 	specs.push_back(make_dds_spec(build_bc5_dds_from_rgba(bump_rgba, 64, 64), String()));
 	specs.push_back(make_dds_spec(build_rgba8_dds_from_rgba(bump_rgba, 64, 64), String()));
 
-	const Array res = GardenBaker::execute_openpbr_heights_batch(&cpu, specs, Ref<GpakWriter>());
+	const Array res = GardenBaker::execute_pbr_heights_batch(&cpu, specs, Ref<GpakWriter>());
 	REQUIRE(res.size() == 2);
 	for (int i = 0; i < 2; i++) {
 		const Dictionary ri = res[i];
@@ -292,7 +292,7 @@ TEST_CASE("[GardenTextureBaker] OpenPBR heights null-writer mode returns valid G
 	}
 }
 
-TEST_CASE("[GardenTextureBaker] OpenPBR heights parity with solve_normal_to_height_cpu, R32F fallback, and max_dim") {
+TEST_CASE("[GardenTextureBaker] PBR heights parity with solve_normal_to_height_cpu, R32F fallback, and max_dim") {
 	GardenBaker::BakerCpuBackend cpu;
 	const PackedByteArray bump_rgba = make_bumpy_normal_rgba(64, 2.0, 4);
 
@@ -318,7 +318,7 @@ TEST_CASE("[GardenTextureBaker] OpenPBR heights parity with solve_normal_to_heig
 	push_mode(32, true, GardenBaker::FORMAT_BC4);
 	push_mode(64, true, GardenBaker::FORMAT_R16);
 
-	const Array res = GardenBaker::execute_openpbr_heights_batch(&cpu, specs, Ref<GpakWriter>());
+	const Array res = GardenBaker::execute_pbr_heights_batch(&cpu, specs, Ref<GpakWriter>());
 	REQUIRE(res.size() == 4);
 
 	const Dictionary r_bc4 = res[0];
@@ -342,7 +342,7 @@ TEST_CASE("[GardenTextureBaker] OpenPBR heights parity with solve_normal_to_heig
 	CHECK(int(Dictionary(res[3])["mip_count"]) == 7);
 }
 
-TEST_CASE("[GardenTextureBaker] OpenPBR heights rejects cross-item virtual_path and sidecar collisions before GpakWriter commit") {
+TEST_CASE("[GardenTextureBaker] PBR heights rejects cross-item virtual_path and sidecar collisions before GpakWriter commit") {
 	GardenBaker::BakerCpuBackend cpu;
 	const PackedByteArray bump_rgba = make_bumpy_normal_rgba(32, 2.0, 2);
 
@@ -363,12 +363,12 @@ TEST_CASE("[GardenTextureBaker] OpenPBR heights rejects cross-item virtual_path 
 	specs.push_back(s2);
 	specs.push_back(s3);
 
-	const String gpak_path = TestUtils::get_temp_path("garden_openpbr_heights_collision.gpak");
+	const String gpak_path = TestUtils::get_temp_path("garden_pbr_heights_collision.gpak");
 	Ref<GpakWriter> writer;
 	writer.instantiate();
 	CHECK(writer->open(gpak_path, 0, "user://heights_dup/", false, 3) == OK);
 
-	const Array res = GardenBaker::execute_openpbr_heights_batch(&cpu, specs, writer);
+	const Array res = GardenBaker::execute_pbr_heights_batch(&cpu, specs, writer);
 	CHECK(writer->finish() == OK);
 	REQUIRE(res.size() == 4);
 	CHECK(writer->get_entry_count() == 2);
@@ -480,8 +480,8 @@ TEST_CASE("[GardenTextureBaker] FFT CPU rectangular/downsampled and GPU Vulkan p
 		specs.push_back(make_rgba_spec(sq64, 64, String()));
 		const uint64_t fft_h_before = gpu.get_gpu_fft_jobs_executed();
 		const uint64_t bc_h_before = gpu.get_gpu_jobs_executed();
-		const Array gpu_heights = GardenBaker::execute_openpbr_heights_batch(&gpu, specs, Ref<GpakWriter>());
-		const Array cpu_heights = GardenBaker::execute_openpbr_heights_batch(&cpu, specs, Ref<GpakWriter>());
+		const Array gpu_heights = GardenBaker::execute_pbr_heights_batch(&gpu, specs, Ref<GpakWriter>());
+		const Array cpu_heights = GardenBaker::execute_pbr_heights_batch(&cpu, specs, Ref<GpakWriter>());
 		CHECK(gpu.get_gpu_fft_jobs_executed() - fft_h_before == 2u);
 		CHECK(gpu.get_gpu_jobs_executed() - bc_h_before == 2u);
 		REQUIRE(gpu_heights.size() == 2);
@@ -500,4 +500,4 @@ TEST_CASE("[GardenTextureBaker] FFT CPU rectangular/downsampled and GPU Vulkan p
 	}
 }
 
-} // namespace TestGardenOpenPbrHeights
+} // namespace TestGardenPbrHeights

@@ -35,12 +35,12 @@ The tap count is the setting `emitters/spatial_taps` (12 to 64, default 64; 12 w
 4 % sample density, 12 taps leave about 60 % of footprints with no lit tap, and 64 leave about 8 %.
 
 ## Emitter radiance units (ray_scene.cpp _store_material, di_resample.glsl emitter reads)
-Masked emission without texture ranges: the raster OpenPBR path computes
-`emission_color x emission_luminance x tex.rgb x tex.a x openpbr_emission_scale`; the ray
-path used `tex.rgb x tex.a x openpbr_emission_scale`, dropping the nits while the pick pdf
+Masked emission without texture ranges: the raster PBR path computes
+`emission_color x emission_luminance x tex.rgb x tex.a x pbr_emission_scale`; the ray
+path used `tex.rgb x tex.a x pbr_emission_scale`, dropping the nits while the pick pdf
 used the material's full nits, so textured emitters came out short by about
 1/emission_luminance. `emission_texel_scale` now carries `emission_luminance x bounce x
-openpbr_emission_scale` for those materials. The emission_color tint, oc_emission_scale and
+pbr_emission_scale` for those materials. The emission_color tint, oc_emission_scale and
 flicker are still not on the ray path (no room in the material struct).
 The emitter term is now multiplied by `ray_scene_emissive_exposure_normalization()` at both
 emitter reads, as lamps (light_energy) and raster emission already are.
@@ -59,7 +59,7 @@ EMITTER_NEAR also prints, per emissive surface, its triangle count, world area a
 LAMP_NEAR (ray_scene.cpp _pack_light): with debug_emitters_near set, each packed lamp within the radius is printed once with type, world position, intensity (lm), energy, indirect energy, linear colour, range and cull mask (0 = stood down), so traced surface flux can be compared with the authored lamp that stands for the same fixture.
 
 ## Per-instance emitter colour and scale (ray_scene.cpp _instance_slots / instance assembly; MaterialStorage vec4 instance read)
-The ray scene now honors the OpenPBR instance uniform `oc_emission_color` (vec4, alpha > 0 means placed) the way the raster OPBR_PLACED_EMISSION does: for an untextured emissive surface the stored emission becomes `placed.rgb x nits`, with nits = mean_luminance / luminance(linear emission_color). `oc_emission_scale` now also scales `emission_texel_scale`, so textured emitters follow it too. The game uses both to give a fixture traced in place of an authored lamp that lamp's chromaticity and lumens (MC decision 26 Nov 08:30).
+The ray scene now honors the PBR instance uniform `oc_emission_color` (vec4, alpha > 0 means placed) the way the raster PBR_PLACED_EMISSION does: for an untextured emissive surface the stored emission becomes `placed.rgb x nits`, with nits = mean_luminance / luminance(linear emission_color). `oc_emission_scale` now also scales `emission_texel_scale`, so textured emitters follow it too. The game uses both to give a fixture traced in place of an authored lamp that lamp's chromaticity and lumens (MC decision 26 Nov 08:30).
 
 ## Lamp window on traced fixtures (ray_scene.cpp instance assembly / _update_triangle_emitters, di_resample.glsl di_emitter_window)
 The placed instance colour's alpha carries the linked lamp's range in meters (the raster only tests alpha > 0). The ray scene keeps the max over the instance's surfaces as TriangleEmitterSource.window_range and stores it in the triangle emitter's pad[1] (GLSL pad1; pad[0] stays the room). The resampler multiplies the sample's geometric term by the lamp's own window (1-(d/r)^4)^2, for fresh and held samples alike, so a fixture traced in place of a lamp lights exactly where that lamp lit and nowhere past its radius (MC decision 26 Nov 09:18). Range 0 (no placement) means no window. EMITTER_NEAR prints window_range.

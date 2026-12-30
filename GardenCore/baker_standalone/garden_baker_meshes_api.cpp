@@ -33,8 +33,8 @@
 #include "baker_cpu_backend.h"
 #include "baker_dds_batch.h"
 #include "baker_nif_converter.h"
-#include "baker_openpbr_heights.h"
-#include "baker_openpbr_slots.h"
+#include "baker_pbr_heights.h"
+#include "baker_pbr_slots.h"
 #include "garden_baker_json.h"
 #include "garden_baker_meshes_json.h"
 
@@ -124,22 +124,22 @@ void configure_cpu_backend(const Dictionary &p_req, GardenBaker::BakerCpuBackend
 	}
 }
 
-int32_t run_openpbr_mode(
+int32_t run_pbr_mode(
 		const std::string &p_mode,
 		const Array &p_specs,
 		const Ref<GpakWriter> &p_writer,
 		GardenBaker::BakerCpuBackend &r_backend,
 		Array &r_results) {
 	if (p_mode == "slots") {
-		r_results = GardenBaker::execute_openpbr_slots_batch(&r_backend, p_specs, p_writer);
+		r_results = GardenBaker::execute_pbr_slots_batch(&r_backend, p_specs, p_writer);
 		return 0;
 	}
 	if (p_mode == "haze_retro") {
-		r_results = GardenBaker::execute_openpbr_haze_retro_batch(&r_backend, p_specs, p_writer);
+		r_results = GardenBaker::execute_pbr_haze_retro_batch(&r_backend, p_specs, p_writer);
 		return 0;
 	}
 	if (p_mode == "heights") {
-		r_results = GardenBaker::execute_openpbr_heights_batch(&r_backend, p_specs, p_writer);
+		r_results = GardenBaker::execute_pbr_heights_batch(&r_backend, p_specs, p_writer);
 		return 0;
 	}
 	return static_cast<int32_t>(ERR_INVALID_PARAMETER);
@@ -239,7 +239,7 @@ int32_t garden_baker_nif_convert_batch_v1(const char *p_request_json, char **r_r
 	}
 }
 
-int32_t garden_baker_openpbr_pack_v1(const char *p_request_json, char **r_result_json) {
+int32_t garden_baker_pbr_pack_v1(const char *p_request_json, char **r_result_json) {
 	if (r_result_json != nullptr) {
 		*r_result_json = nullptr;
 	}
@@ -266,7 +266,7 @@ int32_t garden_baker_openpbr_pack_v1(const char *p_request_json, char **r_result
 		Array specs;
 		for (int64_t i = 0; i < raw_specs.size(); i++) {
 			Dictionary conv;
-			if (!GardenBakerMeshes::convert_openpbr_spec(Dictionary(raw_specs[i]), mode, conv, err)) {
+			if (!GardenBakerMeshes::convert_pbr_spec(Dictionary(raw_specs[i]), mode, conv, err)) {
 				set_result_json(r_result_json, GardenBakerCApi::make_error_json(err));
 				return static_cast<int32_t>(ERR_INVALID_PARAMETER);
 			}
@@ -281,13 +281,13 @@ int32_t garden_baker_openpbr_pack_v1(const char *p_request_json, char **r_result
 		GardenBaker::BakerCpuBackend backend;
 		configure_cpu_backend(req, backend);
 		Array results;
-		run_openpbr_mode(mode, specs, writer, backend, results);
+		run_pbr_mode(mode, specs, writer, backend, results);
 		return finish_and_emit_json(mode, results, writer, r_result_json);
 	} catch (const std::exception &e) {
 		set_error_noexcept(r_result_json, e.what());
 		return 1;
 	} catch (...) {
-		set_error_noexcept(r_result_json, "Unhandled exception in garden_baker_openpbr_pack_v1");
+		set_error_noexcept(r_result_json, "Unhandled exception in garden_baker_pbr_pack_v1");
 		return 1;
 	}
 }

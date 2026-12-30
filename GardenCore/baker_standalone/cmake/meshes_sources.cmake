@@ -19,8 +19,8 @@ set(_GARDEN_MESHES_SOURCES
 	"${REPO_ROOT}/GardenCore/baker/baker_cpu_mip.cpp"
 	"${REPO_ROOT}/GardenCore/baker/baker_dds_codec.cpp"
 	"${REPO_ROOT}/GardenCore/baker/baker_dds_batch.cpp"
-	"${REPO_ROOT}/GardenCore/baker/baker_openpbr_slots.cpp"
-	"${REPO_ROOT}/GardenCore/baker/baker_openpbr_heights.cpp"
+	"${REPO_ROOT}/GardenCore/baker/baker_pbr_slots.cpp"
+	"${REPO_ROOT}/GardenCore/baker/baker_pbr_heights.cpp"
 	"${REPO_ROOT}/GardenCore/baker/baker_gi_emission.cpp"
 	"${REPO_ROOT}/GardenCore/baker/baker_mesh_packer.cpp"
 	"${REPO_ROOT}/GardenCore/baker/baker_vertex_occlusion.cpp"
@@ -55,11 +55,11 @@ if(GARDEN_BAKER_BUILD_SMOKE)
 	endif()
 	target_link_libraries(garden_baker_smoke_meshes PRIVATE garden_baker)
 
-	add_executable(garden_baker_smoke_openpbr_bc5
-		"${CMAKE_CURRENT_SOURCE_DIR}/tests/smoke_openpbr_bc5.cpp"
+	add_executable(garden_baker_smoke_pbr_bc5
+		"${CMAKE_CURRENT_SOURCE_DIR}/tests/smoke_pbr_bc5.cpp"
 	)
-	target_compile_features(garden_baker_smoke_openpbr_bc5 PRIVATE cxx_std_17)
-	target_include_directories(garden_baker_smoke_openpbr_bc5 PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
-	target_compile_definitions(garden_baker_smoke_openpbr_bc5 PRIVATE GARDEN_BAKER_STANDALONE=1)
-	target_link_libraries(garden_baker_smoke_openpbr_bc5 PRIVATE garden_baker ${GARDEN_ZSTD_TARGET})
+	target_compile_features(garden_baker_smoke_pbr_bc5 PRIVATE cxx_std_17)
+	target_include_directories(garden_baker_smoke_pbr_bc5 PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+	target_compile_definitions(garden_baker_smoke_pbr_bc5 PRIVATE GARDEN_BAKER_STANDALONE=1)
+	target_link_libraries(garden_baker_smoke_pbr_bc5 PRIVATE garden_baker ${GARDEN_ZSTD_TARGET})
 endif()

@@ -73,7 +73,7 @@ GARDEN_BAKER_EXPORT int32_t garden_baker_nif_convert_batch_v1(
 		const char *p_request_json,
 		char **r_result_json);
 
-// Packs OpenPBR derived textures on the deterministic CPU backend.
+// Packs PBR derived textures on the deterministic CPU backend.
 // Request JSON object:
 //   {
 //     "mode": "slots" | "haze_retro" | "heights",
@@ -83,7 +83,7 @@ GARDEN_BAKER_EXPORT int32_t garden_baker_nif_convert_batch_v1(
 //   }
 // Writes UTF-8 JSON summary/results into *r_result_json (free with garden_baker_free_string).
 // Returns 0 when all items succeed, non-zero otherwise.
-GARDEN_BAKER_EXPORT int32_t garden_baker_openpbr_pack_v1(
+GARDEN_BAKER_EXPORT int32_t garden_baker_pbr_pack_v1(
 		const char *p_request_json,
 		char **r_result_json);
 

@@ -39,8 +39,8 @@
 #include "baker_navmesh_scene.h"
 #include "baker_nif_converter.h"
 #include "baker_npc_rig_batch.h"
-#include "baker_openpbr_heights.h"
-#include "baker_openpbr_slots.h"
+#include "baker_pbr_heights.h"
+#include "baker_pbr_slots.h"
 #include "baker_resource_batch.h"
 #include "baker_scene_emitter.h"
 #include "baker_skin_tint_batch.h"
@@ -51,16 +51,16 @@ Array GardenTextureBaker::bake_dds_batch_to_gpak(const Array &p_specs, const Ref
 	return GardenBaker::execute_dds_stex_batch(_get_active_backend(), p_specs, p_writer);
 }
 
-Array GardenTextureBaker::bake_openpbr_heights_batch_to_gpak(const Array &p_specs, const Ref<GpakWriter> &p_writer) {
-	return GardenBaker::execute_openpbr_heights_batch(_get_active_backend(), p_specs, p_writer);
+Array GardenTextureBaker::bake_pbr_heights_batch_to_gpak(const Array &p_specs, const Ref<GpakWriter> &p_writer) {
+	return GardenBaker::execute_pbr_heights_batch(_get_active_backend(), p_specs, p_writer);
 }
 
-Array GardenTextureBaker::bake_openpbr_slots_batch_to_gpak(const Array &p_specs, const Ref<GpakWriter> &p_writer) {
-	return GardenBaker::execute_openpbr_slots_batch(_get_active_backend(), p_specs, p_writer);
+Array GardenTextureBaker::bake_pbr_slots_batch_to_gpak(const Array &p_specs, const Ref<GpakWriter> &p_writer) {
+	return GardenBaker::execute_pbr_slots_batch(_get_active_backend(), p_specs, p_writer);
 }
 
-Array GardenTextureBaker::bake_openpbr_haze_retro_batch_to_gpak(const Array &p_specs, const Ref<GpakWriter> &p_writer) {
-	return GardenBaker::execute_openpbr_haze_retro_batch(_get_active_backend(), p_specs, p_writer);
+Array GardenTextureBaker::bake_pbr_haze_retro_batch_to_gpak(const Array &p_specs, const Ref<GpakWriter> &p_writer) {
+	return GardenBaker::execute_pbr_haze_retro_batch(_get_active_backend(), p_specs, p_writer);
 }
 
 Array GardenTextureBaker::bake_mesh_scenes_batch_to_gpak(const Array &p_specs, const Ref<GpakWriter> &p_writer) {

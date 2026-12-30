@@ -6,7 +6,7 @@
 All self-contained Garden subsystems now live under top-level `GardenCore/` — **consolidation complete** (across PRs #169, #171, #172, #173, #174, #176, and PR 5/5):
 
 - `GardenCore/gpak/` — `.gpak` v1 archive reader/writer/pack-source + unit tests
-- `GardenCore/baker/` — GPU/CPU texture baking, native asset converters (BA2/DDS/Hex/OpenPBR/NIF/Audio/Anim/Scene/RSRC/Radicle ABI), scenery/HLOD/proxy/impostor/AO/skin-tint baking + shaders + tests
+- `GardenCore/baker/` — GPU/CPU texture baking, native asset converters (BA2/DDS/Hex/PBR/NIF/Audio/Anim/Scene/RSRC/Radicle ABI), scenery/HLOD/proxy/impostor/AO/skin-tint baking + shaders + tests
 - `GardenCore/fx/` — GPU particle/FX simulation server & instances
 - `GardenCore/media/` — Participating volumetric media renderer & server
 - `GardenCore/rendering/` — `gnmp2/`, `pt_denoiser/`, `post_fx/` (CAS + Local Exposure), `gi_stack/` (`ray_scene*`, `ray_accel*`, `ray_omm*`, `ddgi*`, `rtgi*`, `gi_compositor*`, `gi_epochs*`, `gi_provider.h`, `fog_ddgi.h`, `fog_precision.h`, `directional_shadow_static_cache.h`, `sharc_cache*`, `surfel_gi*`, `direct_*`, `shaders/sky_sh.glsl`), `gi_restir/`, `gi_restir_di/`, `garden_render_hooks.h`, and `tests/`
