@@ -50,7 +50,7 @@ MotionVectorsStore::~MotionVectorsStore() {
 
 void MotionVectorsStore::process(Ref<RenderSceneBuffersRD> p_render_buffers,
 		const Projection &p_current_projection, const Transform3D &p_current_transform,
-		const Projection &p_previous_projection, const Transform3D &p_previous_transform) {
+		const Projection &p_previous_projection, const Transform3D &p_previous_transform, bool p_sky_only) {
 	MaterialStorage *material_storage = MaterialStorage::get_singleton();
 	ERR_FAIL_NULL(material_storage);
 
@@ -60,8 +60,9 @@ void MotionVectorsStore::process(Ref<RenderSceneBuffersRD> p_render_buffers,
 	uint32_t view_count = p_render_buffers->get_view_count();
 	Size2i internal_size = p_render_buffers->get_internal_size();
 
-	PushConstant push_constant;
+	PushConstant push_constant = {};
 	{
+		push_constant.sky_only = p_sky_only;
 		push_constant.resolution[0] = internal_size.width;
 		push_constant.resolution[1] = internal_size.height;
 

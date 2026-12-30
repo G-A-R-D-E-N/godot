@@ -17,7 +17,8 @@ layout(rg16f, set = 0, binding = 1) uniform restrict writeonly image2D velocity_
 layout(push_constant, std430) uniform Params {
 	highp mat4 reprojection_matrix;
 	vec2 resolution;
-	uint pad[2];
+	uint sky_only;
+	uint pad;
 }
 params;
 
@@ -30,6 +31,9 @@ void main() {
 	ivec2 pos = ivec2(gl_GlobalInvocationID.xy);
 
 	float depth = texelFetch(depth_buffer, pos, 0).x;
+	if (params.sky_only != 0u && depth > 0.0) {
+		return;
+	}
 	vec2 uv = (vec2(pos) + 0.5f) / params.resolution;
 	vec2 velocity = derive_motion_vector(uv, depth, params.reprojection_matrix);
 	imageStore(velocity_buffer, pos, vec4(velocity, 0.0f, 0.0f));

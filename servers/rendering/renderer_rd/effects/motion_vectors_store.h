@@ -38,7 +38,8 @@ class MotionVectorsStore {
 	struct PushConstant {
 		float reprojection_matrix[16];
 		float resolution[2];
-		uint32_t pad[2];
+		uint32_t sky_only;
+		uint32_t pad;
 	};
 
 	MotionVectorsStoreShaderRD motion_shader;
@@ -51,6 +52,6 @@ public:
 
 	void process(Ref<RenderSceneBuffersRD> p_render_buffers,
 			const Projection &p_current_projection, const Transform3D &p_current_transform,
-			const Projection &p_previous_projection, const Transform3D &p_previous_transform);
+			const Projection &p_previous_projection, const Transform3D &p_previous_transform, bool p_sky_only = false);
 };
 } //namespace RendererRD

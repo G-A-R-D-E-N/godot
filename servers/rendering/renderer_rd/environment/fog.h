@@ -374,6 +374,9 @@ public:
 		bool sync_gi_dependent_sets_validity(bool p_ensure_freed = false);
 
 		void init(const Vector3i &fog_size, RID p_sky_shader, bool p_exact_color);
+		bool is_complete() const {
+			return light_density_map.is_valid() && prev_light_density_map.is_valid() && fog_map.is_valid() && density_map.is_valid() && light_map.is_valid() && emissive_map.is_valid() && (atomic_type == RD::UNIFORM_TYPE_STORAGE_BUFFER || history_clamp_view.is_valid());
+		}
 		~VolumetricFog();
 	};
 

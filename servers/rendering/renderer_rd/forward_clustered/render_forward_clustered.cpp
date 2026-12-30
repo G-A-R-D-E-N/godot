@@ -1736,7 +1736,9 @@ void RenderForwardClustered::_update_volumetric_fog(Ref<RenderSceneBuffersRD> p_
 		fog.instantiate();
 		fog->init(Vector3i(target_width, target_height, get_volumetric_fog_depth()), sky.sky_shader.default_shader_rd, exact_color);
 
-		p_render_buffers->set_custom_data(RB_SCOPE_FOG, fog);
+		if (fog->is_complete()) {
+			p_render_buffers->set_custom_data(RB_SCOPE_FOG, fog);
+		}
 	}
 
 	if (p_render_buffers->has_custom_data(RB_SCOPE_FOG)) {
@@ -4058,6 +4060,21 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 					average_luminance = luminance->get_current_luminance_buffer(rb);
 				}
 				exposure_scale *= average_luminance.is_valid() ? RSG::camera_attributes->camera_attributes_get_auto_exposure_scale(p_render_data->camera_attributes) : rb->get_luminance_multiplier();
+			}
+			if (draw_sky && !using_motion_pass && !p_render_data->scene_data->cam_orthogonal && p_render_data->scene_data->view_count == 1) {
+				if (motion_vectors_store == nullptr) {
+					motion_vectors_store = memnew(RendererRD::MotionVectorsStore);
+				}
+				Projection sky_projection = p_render_data->scene_data->cam_projection;
+				Projection prev_sky_projection = p_render_data->scene_data->prev_cam_projection;
+				const float sky_fov = p_render_data->environment.is_valid() ? environment_get_sky_custom_fov(p_render_data->environment) : 0.0f;
+				if (sky_fov > 0.0f) {
+					sky_projection.set_perspective(sky_fov, sky_projection.get_aspect(), sky_projection.get_z_near(), sky_projection.get_z_far());
+					prev_sky_projection.set_perspective(sky_fov, prev_sky_projection.get_aspect(), prev_sky_projection.get_z_near(), prev_sky_projection.get_z_far());
+				}
+				motion_vectors_store->process(rb,
+						sky_projection, Transform3D(p_render_data->scene_data->cam_transform.basis),
+						prev_sky_projection, Transform3D(p_render_data->scene_data->prev_cam_transform.basis), true);
 			}
 			taa->process(rb, rb->get_base_data_format(), p_render_data->scene_data->z_near, p_render_data->scene_data->z_far, GLOBAL_GET_CACHED(bool, "rendering/anti_aliasing/quality/garden_taa"), reset_history || p_render_data->water_reset_history, get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_REJECTED_HISTORY, p_render_data->water_temporal_reactivity, average_luminance, exposure_scale);
 			RD::get_singleton()->draw_command_end_label();

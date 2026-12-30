@@ -94,6 +94,8 @@ struct DirectionalCascadeMatchArgs {
 	uint64_t atlas_generation = 0;
 	uint64_t scenario_version = 0;
 	uint32_t effective_caster_mask = 0;
+	real_t soft_angle = 0;
+	real_t pancake_size = 0;
 	Basis light_basis;
 	real_t x_min = 0;
 	real_t x_max = 0;
@@ -113,6 +115,8 @@ struct DirectionalCascadeStoreArgs {
 	uint64_t atlas_generation = 0;
 	uint64_t scenario_version = 0;
 	uint32_t effective_caster_mask = 0;
+	real_t soft_angle = 0;
+	real_t pancake_size = 0;
 	Basis light_basis;
 	real_t x_min = 0;
 	real_t x_max = 0;
@@ -130,6 +134,7 @@ struct DirectionalCascadeCache {
 	static constexpr int TILES_PER_SIDE = 8;
 	static constexpr real_t ROUND_LEAST_PART = 0.85;
 	static constexpr real_t ROUND_LATEST_SUN_TURN = 4.0;
+	static constexpr real_t SOFT_ANGLE_STEP = 0.25;
 
 	bool valid = false;
 	RID viewport;
@@ -137,6 +142,8 @@ struct DirectionalCascadeCache {
 	RSE::LightDirectionalShadowMode shadow_mode = RSE::LIGHT_DIRECTIONAL_SHADOW_ORTHOGONAL;
 	uint64_t atlas_generation = 0;
 	uint32_t effective_caster_mask = 0;
+	real_t soft_angle = 0;
+	real_t pancake_size = 0;
 	Basis light_basis;
 	real_t x_min = 0;
 	real_t x_max = 0;
@@ -285,6 +292,14 @@ struct DirectionalCascadeCache {
 		return p_args.x_min >= x_min && p_args.x_max <= x_max && p_args.y_min >= y_min && p_args.y_max <= y_max && p_args.z_min >= z_min_cam && p_args.z_max <= z_max;
 	}
 
+	static real_t get_covered_soft_angle(real_t p_angle) {
+		return p_angle > 0 ? Math::ceil(p_angle / SOFT_ANGLE_STEP) * SOFT_ANGLE_STEP : real_t(0.0);
+	}
+
+	bool covers_light_shape(const DirectionalCascadeMatchArgs &p_args) const {
+		return p_args.soft_angle <= soft_angle && p_args.pancake_size == pancake_size;
+	}
+
 	bool matches(const DirectionalCascadeMatchArgs &p_args) const {
 		if (!valid || viewport != p_args.viewport || light_instance != p_args.light_instance || p_args.atlas_owner != p_args.light_instance) {
 			return false;
@@ -298,7 +313,7 @@ struct DirectionalCascadeCache {
 				light_basis.get_column(2).dot(p_args.light_basis.get_column(2)) <= turn_limit) {
 			return false;
 		}
-		return covers(p_args);
+		return covers_light_shape(p_args) && covers(p_args);
 	}
 
 	const char *mismatch_reason(const DirectionalCascadeMatchArgs &p_args) const {
@@ -307,6 +322,9 @@ struct DirectionalCascadeCache {
 		}
 		if (shadow_mode != p_args.shadow_mode || atlas_generation != p_args.atlas_generation || effective_caster_mask != p_args.effective_caster_mask) {
 			return "setup";
+		}
+		if (!covers_light_shape(p_args)) {
+			return "light_shape";
 		}
 		for (int i = 0; i < 3; i++) {
 			if (light_basis.get_column(i).dot(p_args.light_basis.get_column(i)) <= sun_turn_limit(p_args.redraw_can_wait ? ROUND_LATEST_SUN_TURN : real_t(1.0))) {
@@ -393,6 +411,8 @@ struct DirectionalCascadeCache {
 		atlas_generation = p_args.atlas_generation;
 		scenario_static_version = p_args.scenario_version;
 		effective_caster_mask = p_args.effective_caster_mask;
+		soft_angle = p_args.soft_angle;
+		pancake_size = p_args.pancake_size;
 		light_basis = p_args.light_basis;
 		x_min = p_args.x_min;
 		x_max = p_args.x_max;
@@ -1428,6 +1448,8 @@ struct DirectionalShadowSessionKey {
 	int shadow_index = 0;
 	uint32_t caster_mask = 0;
 	RSE::LightDirectionalShadowMode shadow_mode = RSE::LIGHT_DIRECTIONAL_SHADOW_ORTHOGONAL;
+	real_t soft_angle = 0;
+	real_t pancake_size = 0;
 };
 
 struct DirectionalCascadeHitQuery {
@@ -1482,6 +1504,8 @@ struct DirectionalShadowLightCacheSession {
 	const StaticShadowInvalidationLog *invalidation = nullptr;
 	uint64_t scenario_version = 0;
 	uint32_t effective_caster_mask = 0;
+	real_t soft_angle = 0;
+	real_t pancake_size = 0;
 	DirectionalCascadeCache *caches = nullptr;
 	DirectionalShadowSpreadRedraw *spread = nullptr;
 
@@ -1499,6 +1523,8 @@ struct DirectionalShadowLightCacheSession {
 		invalidation = p_ctx.invalidation;
 		scenario_version = p_ctx.invalidation->version;
 		effective_caster_mask = p_ctx.visible_layers & p_key.caster_mask;
+		soft_angle = p_key.soft_angle;
+		pancake_size = p_key.pancake_size;
 		caches = p_light->cascade_cache;
 		spread = &p_light->spread_redraw;
 		spread_frames = GLOBAL_GET_CACHED(int, "rendering/lights_and_shadows/directional_shadow/redraw_spread_frames");
@@ -1676,6 +1702,8 @@ struct DirectionalShadowLightCacheSession {
 		args.atlas_generation = atlas_generation;
 		args.scenario_version = scenario_version;
 		args.effective_caster_mask = effective_caster_mask;
+		args.soft_angle = soft_angle;
+		args.pancake_size = pancake_size;
 		args.light_basis = p_q.light_basis;
 		args.x_min = p_q.x_min;
 		args.x_max = p_q.x_max;
@@ -1735,6 +1763,8 @@ struct DirectionalShadowLightCacheSession {
 		args.atlas_generation = atlas_generation;
 		args.scenario_version = scenario_version;
 		args.effective_caster_mask = effective_caster_mask;
+		args.soft_angle = DirectionalCascadeCache::get_covered_soft_angle(soft_angle);
+		args.pancake_size = pancake_size;
 		args.light_basis = p_rec.light_basis;
 		args.x_min = p_rec.x_min_cam;
 		args.x_max = p_rec.x_max_cam;

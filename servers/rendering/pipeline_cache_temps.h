@@ -32,6 +32,7 @@
 
 #include "core/io/dir_access.h"
 #include "core/io/file_access.h"
+#include "core/os/os.h"
 
 inline void remove_stale_pipeline_cache_temps(const String &p_cache_path, uint64_t p_now) {
 	const uint64_t stale_seconds = 3600;
@@ -50,4 +51,43 @@ inline void remove_stale_pipeline_cache_temps(const String &p_cache_path, uint64
 			dir->remove(name);
 		}
 	}
+}
+
+inline uint64_t pipeline_cache_size_limit(int64_t p_max_size_mb) {
+	const uint64_t largest_loadable = (uint64_t)UINT32_MAX - 16ULL * 1024ULL * 1024ULL;
+	return p_max_size_mb > 0 ? MIN((uint64_t)p_max_size_mb * 1024ULL * 1024ULL, largest_loadable) : largest_loadable;
+}
+
+inline uint64_t pipeline_cache_unsaved_growth(uint64_t p_size, uint64_t p_persisted_size, uint64_t p_submitted_size, bool p_closing) {
+	const uint64_t covered_size = p_closing ? p_persisted_size : MAX(p_persisted_size, p_submitted_size);
+	return p_size > covered_size ? p_size - covered_size : 0;
+}
+
+inline bool pipeline_cache_headroom_save_due(uint64_t p_growth, uint64_t p_covered_size, uint64_t p_limit) {
+	return p_covered_size < p_limit && p_growth >= MAX((p_limit - p_covered_size) / 2, p_limit / 64);
+}
+
+inline bool replace_pipeline_cache_file(const String &p_cache_path, const Vector<uint8_t> &p_blob, uint64_t p_limit) {
+	if ((uint64_t)p_blob.size() >= p_limit) {
+		return false;
+	}
+	remove_stale_pipeline_cache_temps(p_cache_path, (uint64_t)OS::get_singleton()->get_unix_time());
+
+	const String temp_path = p_cache_path + "." + itos(OS::get_singleton()->get_process_id()) + ".tmp";
+	Ref<DirAccess> dir = DirAccess::create_for_path(temp_path);
+	ERR_FAIL_COND_V(dir.is_null(), false);
+	bool written = false;
+	{
+		Ref<FileAccess> f = FileAccess::open(temp_path, FileAccess::WRITE, nullptr);
+		if (f.is_valid()) {
+			written = f->store_buffer(p_blob);
+			f->flush();
+			written = written && f->get_error() == OK;
+		}
+	}
+	if (!written || FileAccess::get_size(temp_path) != (int64_t)p_blob.size() || dir->rename(temp_path, p_cache_path) != OK) {
+		dir->remove(temp_path);
+		return false;
+	}
+	return true;
 }

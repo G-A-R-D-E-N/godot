@@ -82,3 +82,7 @@ There is no density clamp to 0..1, no emission cap of 4 and no packing, so the b
 - the in-scatter weight.
 
 The word counts for the deeper maps come from here too. The shaders cannot include it, so any change to one must be mirrored in the other.
+
+### `fog.cpp:Fog::volumetric_fog_update` fog volume transform
+
+The per-volume push constant maps view space to volume space: inverse volume transform times camera transform, composed on the CPU in double precision. Going through world space in shader floats loses small camera motion far from the origin. `WORLD_POSITION` still comes from the camera transform.

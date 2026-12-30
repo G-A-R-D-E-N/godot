@@ -60,7 +60,8 @@ bool view_cone_sees(const Vector3 &p_cam, const Vector3 &p_fwd, double p_cos_hal
 	}
 	const double sin_half = std::sqrt(std::max(0.0, 1.0 - p_cos_half * p_cos_half));
 	const double proj = double(to_center.dot(p_fwd));
-	return proj >= dist * p_cos_half - radius * sin_half;
+	const double reach = p_cos_half > 0.0 ? std::sqrt(std::max(0.0, dist * dist - radius * radius)) : dist;
+	return proj >= reach * p_cos_half - radius * sin_half;
 }
 
 uint64_t pack_tile_key(int32_t p_level, int32_t p_x, int32_t p_y) {

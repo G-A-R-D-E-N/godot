@@ -438,6 +438,9 @@ RendererCompositorRD::~RendererCompositorRD() {
 	singleton = nullptr;
 	memdelete(uniform_set_cache);
 	memdelete(framebuffer_cache);
+	if (!ShaderRD::get_shader_cache_user_dir().is_empty()) {
+		ShaderRD::retire_unused_cache_groups(ShaderRD::get_shader_cache_user_dir(), (uint64_t)OS::get_singleton()->get_unix_time());
+	}
 	ShaderRD::set_shader_cache_user_dir(String());
 	ShaderRD::set_shader_cache_res_dir(String());
 }

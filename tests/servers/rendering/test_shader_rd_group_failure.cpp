@@ -34,7 +34,10 @@ TEST_FORCE_LINK(test_shader_rd_group_failure)
 
 #ifdef RD_ENABLED
 
+#include "core/io/dir_access.h"
+#include "core/io/file_access.h"
 #include "servers/rendering/renderer_rd/shader_rd.h"
+#include "tests/test_utils.h"
 
 namespace TestShaderRDGroupFailure {
 
@@ -253,6 +256,91 @@ TEST_CASE("[ShaderRD] A lazy group failure does not stop a later group from keep
 	CHECK(other_plan.version_valid);
 	CHECK_FALSE(other_plan.creation_group_failed);
 	CHECK(other_plan.save_to_cache);
+}
+
+TEST_CASE("[ShaderRD] Only cache groups unused for a month are retired") {
+	const uint64_t day = 24 * 3600;
+	const String base = TestUtils::get_temp_path("shader_cache_retirement");
+	const String shader_dir = base.path_join("SomeShaderRD");
+	const String used_group = shader_dir.path_join(String("a").repeat(64));
+	const String unmarked_group = shader_dir.path_join(String("b").repeat(64));
+	const String other_folder = shader_dir.path_join("not_a_group");
+	const String folders[] = { used_group, unmarked_group, other_folder };
+	for (const String &folder : folders) {
+		REQUIRE(DirAccess::make_dir_recursive_absolute(folder) == OK);
+		Ref<FileAccess> f = FileAccess::open(folder.path_join("version.vulkan.cache"), FileAccess::WRITE);
+		REQUIRE(f.is_valid());
+		f->store_8(1);
+	}
+	ShaderRD::mark_cache_group_used(used_group);
+	const uint64_t marked_at = FileAccess::get_modified_time(used_group.path_join("used"));
+	REQUIRE(marked_at > 0);
+
+	ShaderRD::retire_unused_cache_groups(base, marked_at + 29 * day);
+	for (const String &folder : folders) {
+		CHECK(FileAccess::exists(folder.path_join("version.vulkan.cache")));
+	}
+	CHECK(FileAccess::exists(unmarked_group.path_join("used")));
+	CHECK_FALSE(FileAccess::exists(other_folder.path_join("used")));
+
+	ShaderRD::retire_unused_cache_groups(base, marked_at + 31 * day);
+	CHECK_FALSE(DirAccess::exists(used_group));
+	CHECK(FileAccess::exists(other_folder.path_join("version.vulkan.cache")));
+
+	DirAccess::remove_absolute(other_folder.path_join("version.vulkan.cache"));
+	DirAccess::remove_absolute(other_folder);
+	DirAccess::remove_absolute(unmarked_group.path_join("version.vulkan.cache"));
+	DirAccess::remove_absolute(unmarked_group.path_join("used"));
+	DirAccess::remove_absolute(unmarked_group);
+	DirAccess::remove_absolute(shader_dir);
+	DirAccess::remove_absolute(base);
+}
+
+TEST_CASE("[ShaderRD] A group folder without a mark is marked, not retired") {
+	const String base = TestUtils::get_temp_path("shader_cache_adoption");
+	const String shader_dir = base.path_join("SomeShaderRD");
+	const String group = shader_dir.path_join(String("c").repeat(64));
+	const String cached = group.path_join("version.vulkan.cache");
+	REQUIRE(DirAccess::make_dir_recursive_absolute(group) == OK);
+	{
+		Ref<FileAccess> f = FileAccess::open(cached, FileAccess::WRITE);
+		REQUIRE(f.is_valid());
+		f->store_8(1);
+	}
+
+	ShaderRD::retire_unused_cache_groups(base, FileAccess::get_modified_time(cached) + 400 * 24 * 3600);
+	CHECK(FileAccess::exists(cached));
+	CHECK(FileAccess::exists(group.path_join("used")));
+
+	DirAccess::remove_absolute(cached);
+	DirAccess::remove_absolute(group.path_join("used"));
+	DirAccess::remove_absolute(group);
+	DirAccess::remove_absolute(shader_dir);
+	DirAccess::remove_absolute(base);
+}
+
+TEST_CASE("[ShaderRD] Cache groups of the OpenGL renderer are never retired") {
+	const String base = TestUtils::get_temp_path("shader_cache_other_renderer");
+	const String shader_dir = base.path_join("SomeShaderGLES3");
+	const String group = shader_dir.path_join(String("d").repeat(64));
+	const String cached = group.path_join("version.cache");
+	REQUIRE(DirAccess::make_dir_recursive_absolute(group) == OK);
+	{
+		Ref<FileAccess> f = FileAccess::open(cached, FileAccess::WRITE);
+		REQUIRE(f.is_valid());
+		f->store_8(1);
+	}
+	ShaderRD::mark_cache_group_used(group);
+	const String used = group.path_join("used");
+
+	ShaderRD::retire_unused_cache_groups(base, FileAccess::get_modified_time(used) + 400 * 24 * 3600);
+	CHECK(FileAccess::exists(cached));
+
+	DirAccess::remove_absolute(cached);
+	DirAccess::remove_absolute(used);
+	DirAccess::remove_absolute(group);
+	DirAccess::remove_absolute(shader_dir);
+	DirAccess::remove_absolute(base);
 }
 
 } // namespace TestShaderRDGroupFailure

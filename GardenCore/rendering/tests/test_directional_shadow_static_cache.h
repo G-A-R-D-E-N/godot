@@ -840,6 +840,36 @@ TEST_CASE("[ShadowCache] Zones around the camera stay valid when the light turns
 	CHECK_FALSE(cache.matches(args));
 }
 
+TEST_CASE("[ShadowCache] A cached cascade is redrawn when the light outgrows its footprint") {
+	DirectionalCascadeStoreArgs drawn;
+	drawn.x_max = 10.0;
+	drawn.y_max = 10.0;
+	drawn.z_max = 10.0;
+	drawn.soft_angle = DirectionalCascadeCache::get_covered_soft_angle(0.53);
+	drawn.pancake_size = 20.0;
+	DirectionalCascadeCache cache;
+	cache.store(drawn);
+
+	DirectionalCascadeMatchArgs args;
+	args.x_max = 5.0;
+	args.y_max = 5.0;
+	args.z_max = 5.0;
+	args.soft_angle = 0.53;
+	args.pancake_size = 20.0;
+	CHECK(cache.matches(args));
+	args.soft_angle = 0.75;
+	CHECK(cache.matches(args));
+	args.soft_angle = 0.3;
+	CHECK(cache.matches(args));
+	args.soft_angle = 0.8;
+	CHECK_FALSE(cache.matches(args));
+	CHECK(String(cache.mismatch_reason(args)) == "light_shape");
+	args.soft_angle = 0.53;
+	args.pancake_size = 30.0;
+	CHECK_FALSE(cache.matches(args));
+	CHECK(DirectionalCascadeCache::get_covered_soft_angle(0.0) == real_t(0.0));
+}
+
 TEST_CASE("[ShadowCache] A spread redraw takes as many frames as its casters need") {
 	DirectionalShadowSpreadRedraw spread;
 	CHECK(spread.get_slice_count_for_casters(3, 2500, 24) == 24);

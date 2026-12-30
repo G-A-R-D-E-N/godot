@@ -10336,11 +10336,10 @@ Vector<uint8_t> RenderingDevice::_load_pipeline_cache() {
 	DirAccess::make_dir_recursive_absolute(pipeline_cache_file_path.get_base_dir());
 
 	if (FileAccess::exists(pipeline_cache_file_path)) {
-		const int64_t max_size_mb = GLOBAL_GET("rendering/rendering_device/pipeline_cache/max_size_mb");
 		const int64_t raw_size = FileAccess::get_size(pipeline_cache_file_path);
-		const uint64_t hard_cap = (uint64_t)UINT32_MAX - (16ULL * 1024ULL * 1024ULL);
-		if (raw_size > 0 && ((uint64_t)raw_size >= hard_cap || (max_size_mb > 0 && (uint64_t)raw_size >= (uint64_t)max_size_mb * 1024ULL * 1024ULL))) {
-			print_verbose(vformat("Pipeline cache file is %d MiB (limit %d MiB). Existing shader pipeline cache will be ignored and rebuilt.", raw_size / (1024LL * 1024LL), max_size_mb));
+		if (raw_size > 0 && (uint64_t)raw_size >= pipeline_cache_size_limit(0)) {
+			pipeline_cache_over_limit = true;
+			WARN_PRINT(vformat("The pipeline cache file is %d MiB, too large to load. It is left in place and saving is paused for this session.", raw_size / (1024LL * 1024LL)));
 			return Vector<uint8_t>();
 		}
 
@@ -10414,7 +10413,8 @@ void RenderingDevice::update_pipeline_cache(bool p_closing) {
 		ERR_FAIL_COND(!new_pipelines_cache_size);
 		const int64_t max_size_mb = GLOBAL_GET("rendering/rendering_device/pipeline_cache/max_size_mb");
 		const size_t whole_size = new_pipelines_cache_size + pipeline_cache_base_size;
-		if (whole_size > UINT32_MAX || (max_size_mb > 0 && whole_size / (1024 * 1024) >= (uint64_t)max_size_mb)) {
+		const uint64_t size_limit = pipeline_cache_size_limit(max_size_mb);
+		if (whole_size >= size_limit) {
 			pipeline_cache_over_limit = true;
 			if (pipeline_cache_new_apart) {
 				WARN_PRINT(vformat("The pipeline cache has grown to %d MiB, past rendering/rendering_device/pipeline_cache/max_size_mb (%d MiB). Saving is paused for this session, and room is made when it ends.", (int64_t)(whole_size / (1024 * 1024)), max_size_mb));
@@ -10423,25 +10423,22 @@ void RenderingDevice::update_pipeline_cache(bool p_closing) {
 				}
 				return;
 			}
-			Ref<DirAccess> dir = DirAccess::create_for_path(pipeline_cache_file_path);
-			if (dir.is_valid()) {
-				dir->remove(pipeline_cache_file_path);
-			}
-			WARN_PRINT(vformat("The pipeline cache has grown to %d MiB, past rendering/rendering_device/pipeline_cache/max_size_mb (%d MiB). Saving is paused for this session and the cache file was cleared so the next start rebuilds cleanly.", (int64_t)(new_pipelines_cache_size / (1024 * 1024)), max_size_mb));
+			WARN_PRINT(vformat("The pipeline cache has grown to %d MiB, past rendering/rendering_device/pipeline_cache/max_size_mb (%d MiB). Saving is paused for this session and the last saved file is kept. Raise the limit, or delete the file to rebuild it, to save new pipelines again.", (int64_t)(whole_size / (1024 * 1024)), max_size_mb));
 			return;
 		}
-		size_t difference = new_pipelines_cache_size > pipeline_cache_size ? new_pipelines_cache_size - pipeline_cache_size : 0;
+		size_t difference = pipeline_cache_unsaved_growth(new_pipelines_cache_size, pipeline_cache_size, pipeline_cache_submitted_size, p_closing);
 		bool must_save = p_closing ? (difference > 0) : (difference > 0 && difference / (1024.0f * 1024.0f) >= (float)GLOBAL_GET("rendering/rendering_device/pipeline_cache/save_chunk_size_mb"));
 		const bool must_join = p_closing && pipeline_cache_new_apart && new_pipelines_cache_size / (1024 * 1024) >= (uint64_t)GLOBAL_GET("rendering/rendering_device/pipeline_cache/join_new_at_mb");
+		must_save = must_save || pipeline_cache_headroom_save_due(difference, whole_size - difference, size_limit);
 		if (!must_save && !must_join) {
 			return;
 		}
-		pipeline_cache_size = new_pipelines_cache_size;
+		pipeline_cache_submitted_size = new_pipelines_cache_size;
 	}
 
 	if (p_closing) {
 		const uint64_t join_mb = GLOBAL_GET("rendering/rendering_device/pipeline_cache/join_new_at_mb");
-		if (pipeline_cache_new_apart && pipeline_cache_size / (1024 * 1024) >= join_mb) {
+		if (pipeline_cache_new_apart && pipeline_cache_submitted_size / (1024 * 1024) >= join_mb) {
 			if (!_save_pipeline_cache_file() || !driver->pipeline_cache_join_new()) {
 				return;
 			}
@@ -10456,6 +10453,9 @@ void RenderingDevice::update_pipeline_cache(bool p_closing) {
 		}
 		_save_pipeline_cache(this);
 	} else {
+		if (pipeline_cache_save_task != WorkerThreadPool::INVALID_TASK_ID) {
+			WorkerThreadPool::get_singleton()->wait_for_task_completion(pipeline_cache_save_task);
+		}
 		pipeline_cache_save_task = WorkerThreadPool::get_singleton()->add_native_task(&_save_pipeline_cache, this, false, "PipelineCacheSave");
 	}
 }
@@ -10468,12 +10468,14 @@ void RenderingDevice::_make_room_for_new_pipelines() {
 	const String new_path = _get_new_pipeline_cache_path();
 	Ref<DirAccess> dir = DirAccess::create_for_path(pipeline_cache_file_path);
 	const bool saved = base_leaves_no_room && _save_pipeline_cache_file();
-	if (dir.is_null() || (!saved && !dir->file_exists(new_path))) {
+	if (dir.is_null()) {
 		return;
 	}
 	if (base_leaves_no_room) {
-		dir->rename(new_path, pipeline_cache_file_path);
-	} else {
+		if (saved) {
+			dir->rename(new_path, pipeline_cache_file_path);
+		}
+	} else if (dir->file_exists(new_path)) {
 		dir->remove(new_path);
 	}
 }
@@ -10483,6 +10485,7 @@ void RenderingDevice::_save_pipeline_cache(void *p_data) {
 }
 
 bool RenderingDevice::_save_pipeline_cache_file() {
+	const size_t size_at_save = driver->pipeline_cache_query_size();
 	Vector<uint8_t> cache_blob = driver->pipeline_cache_serialize();
 
 	if (cache_blob.is_empty()) {
@@ -10490,25 +10493,11 @@ bool RenderingDevice::_save_pipeline_cache_file() {
 	}
 
 	const String cache_path = pipeline_cache_new_apart ? _get_new_pipeline_cache_path() : pipeline_cache_file_path;
-	remove_stale_pipeline_cache_temps(cache_path, (uint64_t)OS::get_singleton()->get_unix_time());
-
-	const String temp_path = cache_path + "." + itos(OS::get_singleton()->get_process_id()) + ".tmp";
-	Ref<DirAccess> dir = DirAccess::create_for_path(temp_path);
-	ERR_FAIL_COND_V(dir.is_null(), false);
-	bool written = false;
-	{
-		Ref<FileAccess> f = FileAccess::open(temp_path, FileAccess::WRITE, nullptr);
-		if (f.is_valid()) {
-			written = f->store_buffer(cache_blob);
-			f->flush();
-			written = written && f->get_error() == OK;
-		}
-	}
-	if (!written || FileAccess::get_size(temp_path) != (int64_t)cache_blob.size() || dir->rename(temp_path, cache_path) != OK) {
-		dir->remove(temp_path);
-		WARN_PRINT(vformat("Couldn't save the pipeline cache to '%s'. The previous file is kept.", cache_path));
+	if (!replace_pipeline_cache_file(cache_path, cache_blob, pipeline_cache_size_limit(GLOBAL_GET("rendering/rendering_device/pipeline_cache/max_size_mb")))) {
+		WARN_PRINT(vformat("Couldn't save the %d MiB pipeline cache to '%s'. The previous file is kept.", (int64_t)(cache_blob.size() / (1024 * 1024)), cache_path));
 		return false;
 	}
+	pipeline_cache_size = size_at_save;
 	print_verbose(vformat("Updated PSO cache (%.1f MiB)", cache_blob.size() / (1024.0f * 1024.0f)));
 	return true;
 }

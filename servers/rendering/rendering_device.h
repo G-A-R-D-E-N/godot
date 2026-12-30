@@ -801,6 +801,7 @@ private:
 
 	RID_Owner<Buffer, true> vertex_buffer_owner;
 
+public:
 	struct VertexDescriptionKey {
 		Vector<VertexAttribute> vertex_formats;
 
@@ -817,6 +818,9 @@ private:
 					const VertexAttribute &a = a_ptr[i];
 					const VertexAttribute &b = b_ptr[i];
 
+					if (a.binding != b.binding) {
+						return false;
+					}
 					if (a.location != b.location) {
 						return false;
 					}
@@ -843,6 +847,7 @@ private:
 			const VertexAttribute *ptr = vertex_formats.ptr();
 			for (int i = 0; i < vdc; i++) {
 				const VertexAttribute &vd = ptr[i];
+				h = hash_murmur3_one_32(vd.binding, h);
 				h = hash_murmur3_one_32(vd.location, h);
 				h = hash_murmur3_one_32(vd.offset, h);
 				h = hash_murmur3_one_32(vd.format, h);
@@ -859,6 +864,7 @@ private:
 		}
 	};
 
+private:
 	// This is a cache and it's never freed, it ensures that
 	// ID used for a specific format always remain the same.
 	HashMap<VertexDescriptionKey, VertexFormatID, VertexDescriptionHash> vertex_format_cache;
@@ -1335,6 +1341,7 @@ private:
 
 	bool pipeline_cache_enabled = false;
 	size_t pipeline_cache_size = 0;
+	size_t pipeline_cache_submitted_size = 0;
 	bool pipeline_cache_over_limit = false;
 	void _make_room_for_new_pipelines();
 	String pipeline_cache_file_path;
